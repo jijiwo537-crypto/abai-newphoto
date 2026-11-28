@@ -10015,11 +10015,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /* 整體特效（光暈、曝光溢出這類看整張的效果）存大圖：以前直接在成品尺寸上算，特效那一步同時要三張成品大小的暫存
      （成品 2000 萬像素時光這三張就 270MB 以上），iPhone 上網頁直接被系統關掉（真機全面驗證抓到的閃退）。
      改成跟修圖存大照片同一套做法（導向上採樣，見 utils/fullResExport）：
-       ① 把成品縮到工作尺寸（約 800 萬像素，跟預覽一樣是整張一起算，所以看整張的效果不會被切塊切壞）
+       ① 把成品縮到工作尺寸（約 400 萬像素，跟預覽一樣是整張一起算，所以看整張的效果不會被切塊切壞）
        ② 在工作尺寸上套整體特效
        ③ 學「縮小的成品 → 套完特效」的局部關係，一條一條套回原尺寸的成品上（原尺寸的細節保留）
      暫存從三張成品大小降到三張工作尺寸＋一小段，記憶體約剩三分之一以下。透明的地方照原本的透明度。 */
-  const exportFxWorkPixels = () => Number((window as any).__abaiExportFxWork) || 8_000_000;
+  const exportFxWorkPixels = () => Number((window as any).__abaiExportFxWork) || 4_000_000;
   const applyGlobalGuided = (cv: HTMLCanvasElement, ctx: CanvasRenderingContext2D, W: number, H: number, gfx: PhotoFx, out: HTMLCanvasElement) => {
     const k = Math.sqrt(exportFxWorkPixels() / (W * H));
     const sw = Math.max(1, Math.round(W * k)), sh = Math.max(1, Math.round(H * k));
