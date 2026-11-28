@@ -112,8 +112,9 @@ async function developRawWithEngine(file: File, ext: string, onPreview?: (url: s
   /* 從 App 自己的相簿來的有原生路徑；系統檔案 app 來的沒有，就分段寫成原生檔（不會一次產生一整個檔案大小的文字） */
   let path = nativePathOf(file);
   if (!path) { const { blobToNativeFile } = await import('./nativeImage'); path = await blobToNativeFile(file, ext || 'dng'); }
-  /* 沖原尺寸要一兩秒：先給內嵌的預覽墊著（跟原本一樣） */
-  if (onPreview) { try { const pv = await extractLargestJpegFromRaw(file); if (pv) onPreview(pv); } catch { /* 沒有就算了 */ } }
+  /* 不先抽內嵌預覽：那要把整個 RAW 檔（幾十 MB）讀進網頁再一個位元組一個位元組掃，一次導入很多張 RAW 時
+     網頁的記憶體會直接被吃光（跨頁拼圖導入大量 RAW 閃退）。匯入過場本來就有相簿的縮圖墊著 */
+  void onPreview;
   return rawDevelopFull(path, { exposure: 0, highlights: 0, shadows: 0 }, null, 'jpeg');
 }
 

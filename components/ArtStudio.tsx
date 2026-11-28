@@ -12,6 +12,7 @@ import {trackingDefaults,renderTracking,invalidateTracking,redistributeRegions,t
 import {ArtColorControls} from './ArtColorControls';
 import {paintTrackingMaterials} from '../utils/artTrackingGpu';
 import {processImageFile} from '../utils/imageLoader';
+import {HeldBusy,afterBusyPainted} from './BusyLayer';
 import {SaveButton} from './SaveButton';
 import {ExportActionLift} from './ExportActionLift';
 import {canExportHeic,exportHeic} from '../utils/heicExport';
@@ -47,7 +48,7 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
  const [src,setSrc]=useState(initialSrc),[settings,setSettings]=useState(ASCII_DEFAULTS);
  const [effect,setEffect]=useState<EffectId>('ascii'),[tab,setTab]=useState('效果'),[section,setSection]=useState('偵測');
  const [tracking,setTracking]=useState(()=>({...trackingDefaults,zones:[] as {x:number;y:number}[]}));
- const [error,setError]=useState(''),[busy,setBusy]=useState(false),[compare,setCompare]=useState(false),[ready,setReady]=useState(false);
+ const [error,setError]=useState(''),[busy,setBusy]=useState(false),[saving,setSaving]=useState(false),[compare,setCompare]=useState(false),[ready,setReady]=useState(false);
  const [placing,setPlacing]=useState(false),[sourceRevision,setSourceRevision]=useState(0);
  useEffect(()=>{
   // 只擋掉這一列邊緣的回彈。列裡面的左右滑動照舊是原生的，其他手勢都不受影響
@@ -154,8 +155,10 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
  useEffect(()=>{if(section==='細節'&&!tracking.materials.length)setSection('編輯');},[section,tracking.materials.length]);
  const selectTab=(name:string)=>{setTab(name);setPlacing(false);setSection(name==='節點'?'偵測':'編輯');};
  const save=async()=>{
-  if(!ready||busy)return;setBusy(true);setFormatOpen(false);let url='',heicUrl='';
+  if(!ready||busy)return;setBusy(true);setSaving(true);setFormatOpen(false);let url='',heicUrl='';
   try{
+   /* 先讓「儲存中」轉圈畫上螢幕，再開始算（以前按下去要等整張算完才有反應，像延遲了一下） */
+   await afterBusyPainted();
    draw(false);const raster=(effect==='ascii'?asciiCanvas.current:trackingGpu.current?.style.display==='block'?trackingGpu.current:trackingCanvas.current)!;
    const c=document.createElement('canvas'),scale=Math.max(1,3200/Math.max(dimensions.w,dimensions.h));c.width=Math.round(dimensions.w*scale);c.height=Math.round(dimensions.h*scale);
    const ctx=c.getContext('2d')!;ctx.drawImage(raster,0,0,c.width,c.height);
@@ -166,7 +169,7 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
    if(exportFormat==='heic'){heicUrl=await exportHeic(c);blob=await (await fetch(heicUrl)).blob();setExportPreview(c.toDataURL('image/png'));}
    else{blob=await new Promise<Blob|null>(resolve=>c.toBlob(resolve,exportFormat==='jpg'?'image/jpeg':'image/png',1));setExportPreview('');}
    if(!blob)throw Error('無法儲存圖片');setExportFile(new File([blob],`${effect==='ascii'?'ABAI-ASCII':'ABAI-Vision'}.${exportFormat}`,{type:blob.type}));
-  }catch(e){setError(String(e));}finally{if(url)URL.revokeObjectURL(url);if(heicUrl)URL.revokeObjectURL(heicUrl);setBusy(false);}
+  }catch(e){setError(String(e));}finally{if(url)URL.revokeObjectURL(url);if(heicUrl)URL.revokeObjectURL(heicUrl);setBusy(false);setSaving(false);}
  };
  const placeStart=useRef<{id:number;x:number;y:number}|null>(null);
  const placeDown=(e:React.PointerEvent<HTMLCanvasElement>)=>{if(!placing)return;if(placeStart.current){placeStart.current=null;return;}placeStart.current={id:e.pointerId,x:e.clientX,y:e.clientY};};
@@ -214,6 +217,7 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
    </>}
   </div></section>
   <input hidden ref={input} type="file" accept="image/*" onChange={async e=>{const f=e.target.files?.[0];e.target.value='';if(!f)return;const revision=++importRevision.current;setBusy(true);setReady(false);setError('');setCompare(false);try{const next=(isNative()?await import('../utils/nativeImage').then(m=>m.nativeImportCapped(f,MOBILE_MAX_PIXELS)).catch(()=>null):null)??await processImageFile(f);if(revision===importRevision.current){setSrc(next);setSourceRevision(revision);setTracking(s=>({...s,zones:[]}));}}catch(err){if(revision===importRevision.current)setError(String(err));}finally{if(revision===importRevision.current)setBusy(false);}}}/>
+  {saving&&<HeldBusy label="儲存中"/>}
   {exportFile&&<div data-export-screen className="art-export" role="dialog" aria-modal="true" aria-label="儲存預覽"><ExportActionLift/><header><button aria-label="返回主頁" onClick={onClose}><ChevronLeft size={22}/></button></header><div data-export-media className="art-export-image">{exportUrl&&<img className="allow-callout" src={exportPreview||exportUrl} alt="匯出預覽"/>}</div><footer data-export-actions>{exportUrl&&<SaveButton urls={[exportUrl]}/>}<div><button onClick={()=>void slideBack(()=>setExportFile(null))}>繼續編輯</button><button onClick={()=>{setExportFile(null);input.current?.click();}}>修下一張</button></div></footer></div>}
   {error&&<div role="alert" className="art-error" onClick={()=>setError('')}>{error}</div>}
  </div>;
