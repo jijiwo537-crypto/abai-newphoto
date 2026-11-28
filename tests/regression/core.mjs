@@ -15,6 +15,7 @@ async function newPage(b) {
   p.on('dialog', d => d.dismiss());
   const errors = [];
   p.on('pageerror', e => errors.push(e.message));
+  if (process.env.FXWORK) await p.addInitScript(v => { window.__abaiExportFxWork = Number(v); }, process.env.FXWORK);
   await p.addInitScript(() => {
     globalThis.__ABAI_ALLOW_SOFT_GL = true;
     const urls = new Set(); const cu = URL.createObjectURL; URL.createObjectURL = function (x) { const u = cu.call(URL, x); urls.add(u); return u; };

@@ -28,6 +28,7 @@ import { glintHasRing } from '../utils/starBursts';
 import { isFrameShape, paintFrameShape, frameRangeDefault, FRAME_SLIDERS, FRAME_SCATTER, isScatterFrame, scatterAllNoGlow, POLAROID_DEFAULT_FORMAT, polaroidBox, polaroidResize, onFramePhotoReady, polaroidPhotoRect, photoCellHit, switchPhotoCell, polaroidWindowAt, setPhotoCell, photoCellOf, framePhotoSize } from '../utils/frameShapes';
 import { isMistFrame, MIST_RANGE_DEFAULT, MIST_FEATHER_DEFAULT, MIST_ROUND_DEFAULT, MIST_TEX_SIZE_DEFAULT, MIST_TEX_GAP_DEFAULT, mistGapToUi, mistGapFromUi, mistRangeToUi, mistRangeFromUi, mistSizeToUi, mistSizeFromUi } from '../utils/mistFrame';
 import { get2dWide } from '../utils/colorSpace';
+import { buildTransfer, applyStrip } from '../utils/fullResExport';
 import { CREATIVE_PHOTO_LIMIT, PHOTO_SWAP_HOLD_MS, PHOTO_LAYOUT_COUNTS, regionRects, photoCrop, photoTemplates, quickPhotoTemplateIndices, changePhotoTemplate, photoRegionHit, paintPhotoRegion, drawDimmedPhoto, clearPhotoDimmer, seamlessPhotoBase } from '../utils/creativePhotoLayout';
 import { hasActiveFx, type FxScene, type FxPlacement } from '../utils/glEffects';
 import { stampBounds, brushStepReached, type StampBounds } from '../utils/patternBrushSpacing';
@@ -9999,6 +10000,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           ctx.drawImage(R, 0, 0, tw, th, x, y, tw, th);
         }
         releasePhotoFxReadbacks(tile); forgetPhotoFxSource(tile); tile.width = tile.height = 0;
+      } else if (W * H > exportFxWorkPixels() * 1.05) {
+        ctx.restore();
+        applyGlobalGuided(cv, ctx, W, H, gfx, out);
+        return;
       } else {
         const R = applyPhotoFx(cv, W, H, gfx, { cacheSource: true, gpuSurface: true, out });
         ctx.drawImage(R, 0, 0);
@@ -10006,6 +10011,43 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       }
       ctx.restore();
     } finally { releasePhotoFxSurface(out); out.width = out.height = 0; }
+  };
+  /* 整體特效（光暈、曝光溢出這類看整張的效果）存大圖：以前直接在成品尺寸上算，特效那一步同時要三張成品大小的暫存
+     （成品 2000 萬像素時光這三張就 270MB 以上），iPhone 上網頁直接被系統關掉（真機全面驗證抓到的閃退）。
+     改成跟修圖存大照片同一套做法（導向上採樣，見 utils/fullResExport）：
+       ① 把成品縮到工作尺寸（約 800 萬像素，跟預覽一樣是整張一起算，所以看整張的效果不會被切塊切壞）
+       ② 在工作尺寸上套整體特效
+       ③ 學「縮小的成品 → 套完特效」的局部關係，一條一條套回原尺寸的成品上（原尺寸的細節保留）
+     暫存從三張成品大小降到三張工作尺寸＋一小段，記憶體約剩三分之一以下。透明的地方照原本的透明度。 */
+  const exportFxWorkPixels = () => Number((window as any).__abaiExportFxWork) || 8_000_000;
+  const applyGlobalGuided = (cv: HTMLCanvasElement, ctx: CanvasRenderingContext2D, W: number, H: number, gfx: PhotoFx, out: HTMLCanvasElement) => {
+    const k = Math.sqrt(exportFxWorkPixels() / (W * H));
+    const sw = Math.max(1, Math.round(W * k)), sh = Math.max(1, Math.round(H * k));
+    const small = document.createElement('canvas'); small.width = sw; small.height = sh;
+    const pc = document.createElement('canvas'); pc.width = sw; pc.height = sh;
+    try {
+      const sg = get2dWide(small, { willReadFrequently: true })!;
+      sg.imageSmoothingEnabled = true; sg.imageSmoothingQuality = 'high';
+      sg.drawImage(cv, 0, 0, sw, sh);
+      const D = sg.getImageData(0, 0, sw, sh).data;
+      const R = applyPhotoFx(small, sw, sh, gfx, { cacheSource: true, gpuSurface: true, out });
+      const pg = get2dWide(pc, { willReadFrequently: true })!;
+      pg.drawImage(R, 0, 0);
+      releasePhotoFxReadbacks(small); forgetPhotoFxSource(small); releasePhotoFxSurface(out); out.width = out.height = 0;
+      const P = pg.getImageData(0, 0, sw, sh).data;
+      pc.width = pc.height = 0; small.width = small.height = 0;
+      const T = buildTransfer(P, D, sw, sh);
+      const STRIP = Math.max(8, Math.min(256, Math.floor(2_000_000 / W)));
+      for (let y0 = 0; y0 < H; y0 += STRIP) {
+        const rows = Math.min(STRIP, H - y0);
+        const img = ctx.getImageData(0, y0, W, rows);
+        const d = img.data, alpha = new Uint8ClampedArray(W * rows);
+        for (let i = 0; i < alpha.length; i++) alpha[i] = d[i * 4 + 3];
+        applyStrip(T, d, W, H, y0, rows);
+        for (let i = 0; i < alpha.length; i++) d[i * 4 + 3] = alpha[i];
+        ctx.putImageData(img, 0, y0);
+      }
+    } finally { pc.width = pc.height = 0; small.width = small.height = 0; }
   };
   const hashKey = (t: string) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
   const renderToCanvas = useCallback((targetCanvas: HTMLCanvasElement, renderScale: number = 1, previewCapture = false) => {

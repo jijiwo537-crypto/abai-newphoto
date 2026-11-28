@@ -124,7 +124,7 @@ export function buildTransfer(P: Uint8ClampedArray, D: Uint8ClampedArray, pw: nu
 }
 
 /** 把局部關係套到原尺寸的一條（rows 列，從 y0 開始），就地改寫 RGBA */
-function applyStrip(T: Transfer, O: Uint8ClampedArray, W: number, H: number, y0: number, rows: number) {
+export function applyStrip(T: Transfer, O: Uint8ClampedArray, W: number, H: number, y0: number, rows: number) {
   const { gw, gh, pw, ph } = T;
   const kx = pw / W, ky = ph / H;
   let minG = Infinity, minP = Infinity;
