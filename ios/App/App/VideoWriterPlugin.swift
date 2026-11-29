@@ -8,7 +8,7 @@
 //
 //  網頁那邊的對應：utils/nativeVideo.ts
 //    begin({ width, height, fps, bitrate, codec })  → { id }
-//    append({ id, data, index })   data 是一格的 JPEG（base64）
+//    append({ id, path, index })   path 是一格的 JPEG 暫存檔（二進位通道寫好的）；通道不能用時改送 data（base64）
 //    finish({ id })  → { path }      cancel({ id })
 //
 
@@ -107,7 +107,16 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func append(_ call: CAPPluginCall) {
         let id = call.getInt("id") ?? 0, index = call.getInt("index") ?? 0
-        guard let b64 = call.getString("data"), let data = Data(base64Encoded: b64) else { call.reject("沒有畫面資料"); return }
+        /* 畫面資料兩種送法：path＝網頁經二進位通道（abai-io）寫好的暫存 JPEG（新版，沒有 base64 的轉換與 1.33 倍的體積），
+           data＝base64（舊的送法，通道不能用時的備用）。暫存檔讀完就刪 */
+        var frameData: Data?
+        if let path = call.getString("path"), let url = ABAIImageCore.fileURL(from: path) {
+            frameData = try? Data(contentsOf: url)
+            try? FileManager.default.removeItem(at: url)
+        } else if let b64 = call.getString("data") {
+            frameData = Data(base64Encoded: b64)
+        }
+        guard let data = frameData, !data.isEmpty else { call.reject("沒有畫面資料"); return }
         queue.async {
             guard let job = self.jobs[id] else { call.reject("找不到這個輸出"); return }
             autoreleasepool {

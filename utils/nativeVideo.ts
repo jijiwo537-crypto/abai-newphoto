@@ -1,10 +1,11 @@
 /* 原生影片輸出（對應 ios/App/App/VideoWriterPlugin.swift）：硬體 HEVC、切到背景也能編完。
  * 網頁版回 null，呼叫端照舊用 WebCodecs。 */
 import { nativePlugin, fileSrc, blobToBase64 } from './nativeBridge';
+import { writeNativeFileFast, nativeImage } from './nativeImage';
 
 interface VideoWriterApi {
   begin(o: { width: number; height: number; fps: number; bitrate: number; codec: 'hevc' | 'h264' }): Promise<{ id: number }>;
-  append(o: { id: number; data: string; index: number }): Promise<void>;
+  append(o: { id: number; index: number; data?: string; path?: string }): Promise<void>;
   finish(o: { id: number }): Promise<{ path: string }>;
   cancel(o: { id: number }): Promise<void>;
 }
@@ -34,6 +35,25 @@ export async function encodeCanvasFramesNative(o: {
      最多同時 3 格在路上：記憶體有上限（4K 一格 JPEG 約 2～4MB），不會越積越多。
      送進原生端的順序仍然一格接一格（串成一條），時間戳不會亂。 */
   const MAX_INFLIGHT = 3;
+  /* 每一格走二進位通道：JPEG 原封不動寫成原生暫存檔、只把路徑交過去。
+     以前是 JPEG → base64 字串（大 1.33 倍，網頁記憶體裡還要再多一份字串）→ 過橋 → 原生再解 base64，
+     4K 影片一格要多搬好幾 MB。通道不能用、或原生端不認得路徑的送法，就退回 base64（同一份 JPEG，畫面完全一樣） */
+  let viaFile = true;
+  const sendFrame = async (blob: Blob, index: number) => {
+    if (viaFile) {
+      const path = await writeNativeFileFast([blob], 'jpg').catch(() => null);
+      if (path) {
+        try { await within(p.append({ id, path, index }), 15000, '寫入畫面'); return; }
+        catch (e) {
+          void nativeImage().then(n => n?.remove({ path })).catch(() => {});
+          /* 原生端已經在編（只是這一格失敗）就照常往外丟；不認得 path 的舊版才改走 base64 */
+          if (!/沒有畫面資料/.test(String((e as Error)?.message || e))) throw e;
+        }
+      }
+      viaFile = false;
+    }
+    await within(p.append({ id, data: await blobToBase64(blob), index }), 15000, '寫入畫面');
+  };
   let chain: Promise<void> = Promise.resolve();
   const pending: Promise<void>[] = [];
   let failure: unknown = null;
@@ -48,7 +68,7 @@ export async function encodeCanvasFramesNative(o: {
         if (failure) return;
         const blob = await shot;
         if (!blob) throw new Error('frame encode failed');
-        await within(p.append({ id, data: await blobToBase64(blob), index }), 15000, '寫入畫面');
+        await sendFrame(blob, index);
         o.onProgress?.((index + 1) / o.frames);
       }).catch(e => { failure = failure || e; });
       pending.push(chain);
