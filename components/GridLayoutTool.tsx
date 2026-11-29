@@ -4361,7 +4361,7 @@ const sliderArea = (() => {
       v => setFx({ lutAmount: v * cap / 100 }), undefined, false, 1, 100);
   }
   if (adjustSub === 'tune') {
-    const t = TUNE_TOOLS.find(x => x[0] === tuneTool) || (deferSlider ? null : TUNE_TOOLS[0]);
+    const t = TUNE_TOOLS.find(x => x[0] === tuneTool && (x[0] !== 'opacity' || (img.opacity ?? 100) !== 100)) || (deferSlider ? null : TUNE_TOOLS[0]);
     if (!t) return null;
     const isOpacity = t[0] === 'opacity';
     return editorSlider(
@@ -4557,7 +4557,8 @@ return (
         );
       })}
 
-      {adjustSub === 'tune' && TUNE_TOOLS.map(([id, label, icon, , , dflt]) =>
+      {/* 圖片透明度已從調節拿掉；只有舊專案裡已經調過透明度的那張還會出現這顆，讓它能調回 100 */}
+      {adjustSub === 'tune' && TUNE_TOOLS.filter(([id]) => id !== 'opacity' || (img.opacity ?? 100) !== 100).map(([id, label, icon, , , dflt]) =>
         toolBtn(id, label, icon, tuneTool === id,
           id === 'opacity' ? (img.opacity ?? 100) !== 100 : fxVal(id, dflt) !== dflt,
           () => setTuneTool(id))

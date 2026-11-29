@@ -3,6 +3,7 @@ import './styles.css';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { CrashGuard } from './components/CrashGuard';
 import { installSliderTouch } from './utils/sliderTouch';
 import { installTapOnly } from './utils/tapOnly';
 import { setupNativeShell } from './utils/native';
@@ -35,6 +36,8 @@ installAlphaGuard();
 const root = ReactDOM.createRoot(rootElement);
 root.render(
   <React.StrictMode>
-    <App />
+    <CrashGuard>
+      <App />
+    </CrashGuard>
   </React.StrictMode>
 );

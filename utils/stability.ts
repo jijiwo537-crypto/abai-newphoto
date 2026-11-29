@@ -25,6 +25,21 @@ export function startStability(where: () => string) {
     const log = (msg: string) => { if (n++ < 20) p.log({ msg }).catch(() => {}); };
     window.addEventListener('error', e => log(`網頁錯誤：${e.message} @ ${(e.filename || '').replace(/^.*\//, '')}:${e.lineno}（${where()}）`));
     window.addEventListener('unhandledrejection', e => log(`網頁錯誤：${String((e.reason && (e.reason.message || e.reason)) || e.reason).slice(0, 300)}（${where()}）`));
+    /* 畫布記憶體用光時 iOS 的 getContext 會回傳 null（不是丟錯），之後的繪圖就會失敗。
+       這裡只記一筆「哪個尺寸的畫布拿不到」，行為完全不變；10 秒內只記一次 */
+    try {
+      const proto = HTMLCanvasElement.prototype as any;
+      const orig = proto.getContext;
+      let lastAt = 0;
+      proto.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+        const ctx = orig.call(this, type, ...rest);
+        if (!ctx && type === '2d' && this.width > 0 && this.height > 0) {
+          const now = Date.now();
+          if (now - lastAt > 10_000) { lastAt = now; log(`⚠️ 畫布記憶體不足：${type} ${this.width}×${this.height} 拿不到繪圖環境（${where()}）`); }
+        }
+        return ctx;
+      };
+    } catch { /* 裝不上就不記 */ }
   }).catch(() => {});
 }
 

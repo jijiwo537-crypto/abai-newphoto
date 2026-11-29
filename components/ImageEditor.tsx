@@ -1898,6 +1898,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     return () => { active = false; };
   }, [imageSrc, originalFile]);
   const [loadingLutId, setLoadingLutId] = useState<string | null>(null);
+  const loadingLutIdRef = useRef<string | null>(null);
+  loadingLutIdRef.current = loadingLutId;
   /* 又有一顆濾鏡下載解析好了。
      縮圖那一支 effect 靠這個知道「可以把那一格重算了」——
      背景預載不會動到 loadingLutId，少了這個通知，還沒載完就先算過的那幾格
@@ -7687,6 +7689,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
 
   // 自己處理載入狀態，建立暫存可能要一秒左右
   const [isEditorLoading, setIsEditorLoading] = useState(true);
+  /** 繪製迴圈完整畫過幾次（草稿接回的載入畫面用來確認調整已經畫上去） */
+  const paintCountRef = useRef(0);
   /* App 裡：這次的成品存回「原本那張照片」的可逆編輯（Photos 保留原圖、可以回復）。
      只有單張、而且照片是從系統選擇器選來的才會這樣存；其他情況照樣存成新照片。 */
   useEffect(() => {
@@ -8184,6 +8188,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                         }
                         const start = performance.now();
                         render(currentParams, mergeFreezeRef.current?.lutIdx);
+                        paintCountRef.current++;
                         /* 剛從人像／仿色出來：編輯器這一格已經畫好新照片，工具那張同一格收掉（不會閃回舊照片） */
                         if (studioPaintNowRef.current) {
                             studioPaintNowRef.current = false;
@@ -9346,7 +9351,26 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
      （不然剛打開就去點濾鏡，剛好撞上換底圖，看起來就是閃一下）。最多等 8 秒 */
   const [rawFirstDone, setRawFirstDone] = useState(!rawOn);
   useEffect(() => { if (rawFirstDone) return; const t = window.setTimeout(() => setRawFirstDone(true), 8000); return () => window.clearTimeout(t); }, [rawFirstDone]);
-  useEffect(() => { if (!firstReady && !isEditorLoading && previewLayoutReady && rawFirstDone) setFirstReady(true); }, [firstReady, isEditorLoading, previewLayoutReady, rawFirstDone]);
+  /* 從草稿接回：載入畫面（「草稿還原中」）要等到照片「連同草稿的調整」真的畫上去才收。
+     判斷：照片讀好之後（讀好時會標記要重畫），繪製迴圈已經畫過、沒有待畫的變更、濾鏡也沒在讀，連續兩格都這樣才算好。
+     最多等 6 秒（任何原因卡住都一定會收掉，不會永遠蓋著） */
+  const fromDraft = useState(() => !!initialState)[0];
+  const [draftPainted, setDraftPainted] = useState(!fromDraft);
+  useEffect(() => {
+    if (draftPainted || isEditorLoading || !previewLayoutReady || !rawFirstDone) return;
+    let raf = 0, calm = 0, alive = true;
+    const give = window.setTimeout(() => { if (alive) setDraftPainted(true); }, 6000);
+    const tick = () => {
+      if (!alive) return;
+      const idle = paintCountRef.current > 0 && !isDirtyRef.current && !loadingLutIdRef.current;
+      calm = idle ? calm + 1 : 0;
+      if (calm >= 2) { setDraftPainted(true); return; }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => { alive = false; cancelAnimationFrame(raf); window.clearTimeout(give); };
+  }, [draftPainted, isEditorLoading, previewLayoutReady, rawFirstDone]);
+  useEffect(() => { if (!firstReady && !isEditorLoading && previewLayoutReady && rawFirstDone && draftPainted) setFirstReady(true); }, [firstReady, isEditorLoading, previewLayoutReady, rawFirstDone, draftPainted]);
   /* 載入畫面收掉：「正在解析RAW」的提示也收掉 */
   useEffect(() => { if (firstReady) setRawImportHint(false); }, [firstReady]);
   /* 預覽區在螢幕上的實際位置（不四捨五入）：構圖、人像、仿色要把圖放在跟編輯器一模一樣的像素上 */
@@ -10621,13 +10645,13 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         .channel-dot.active { transform: scale(1.1); }
       `}</style>
       
-      {saveState === 'idle' && !firstReady && !heroCovering && (isEditorLoading || !previewLayoutReady || !rawFirstDone) && (
+      {saveState === 'idle' && !firstReady && !heroCovering && (isEditorLoading || !previewLayoutReady || !rawFirstDone || !draftPainted) && (
         /* 首次解碼期間必須完全遮住預覽；半透明遮罩會把底下 canvas 從初始尺寸
            切換到正確比例的那一幀透出來，看起來就像圖片上下抖了一下。 */
         <div data-editor-initial-loading className="fixed inset-0 z-[120] flex items-center justify-center bg-black">
           {/* 純黑：跟前面相簿「匯出中」、App「匯入中」那兩層同一個顏色，整段載入過程背景不會變色 */}
           {/* 跟匯入時同一款、同一個位置（蓋滿工具頁的框、正中央），從匯入接過來不會跳、不會換字 */}
-          <ImportSpinner />
+          <ImportSpinner text={fromDraft ? '草稿還原中' : undefined} />
         </div>
       )}
 

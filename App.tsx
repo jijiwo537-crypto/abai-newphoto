@@ -848,7 +848,7 @@ const App: React.FC = () => {
       {motionTunerOn && <MotionTuner />}
       {(isImporting || (resuming && currentView === 'home')) && (
         <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black">
-          <ImportSpinner belowStatusBar />
+          <ImportSpinner belowStatusBar text={resuming && !isImporting ? '草稿還原中' : undefined} />
         </div>
       )}
 
