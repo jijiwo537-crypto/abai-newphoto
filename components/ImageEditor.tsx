@@ -833,6 +833,30 @@ const cleanIndexed = (v: unknown, n: number, ok: (x: unknown) => boolean): Recor
   return out;
 };
 const validHistoryItem = (v: unknown) => isObj(v) && isObj(v.params) && typeof v.selectedLutIdx === 'number';
+/* ── 每張照片各自的復原紀錄（批量編輯）──
+   切走時把這張的紀錄存起來、切回來還原。以前切一次就清空，批量裡只有「剛切過去、又動過」的那一張能復原。
+   每張最多留 HIST_STASH_MAX 步（一步是一整份參數，二十張全留 500 步會白白吃記憶體）；存進草稿的更少。 */
+const HIST_STASH_MAX = 100;
+const DRAFT_OTHER_HISTORY_MAX = 30;
+type HistStash = { items: HistoryItem[]; idx: number };
+/** 取一段長度不超過 max、一定包含目前那一步（idx）的連續區段，盡量靠近最新 */
+const windowOf = <T,>(items: T[], idx: number, max: number): { items: T[]; idx: number } => {
+  const s = Math.min(Math.max(0, items.length - max), Math.max(0, idx));
+  return { items: items.slice(s, s + max), idx: idx - s };
+};
+/** 還原時只留「來源清單跟現在一樣」的那一段（中間有人加照片、刪照片、合併過，更早的那幾步要退回舊清單，不能亂套） */
+const fitHistoryToList = (st: HistStash, list: string[]): HistStash | null => {
+  if (!st || !Array.isArray(st.items) || !st.items.length || !st.items.every(validHistoryItem)) return null;
+  const key = list.join('\n');
+  let from = 0;
+  for (let k = st.items.length - 1; k >= 0; k--) {
+    const sr = st.items[k].srcs;
+    if (sr && sr.join('\n') !== key) { from = k + 1; break; }
+  }
+  const idx = Math.max(0, Math.min(st.items.length - 1, Number(st.idx) || 0));
+  if (idx < from) return null;
+  return { items: st.items.slice(from).map(it => ({ ...it, params: { ...DEFAULT_PARAMS, ...it.params } as EditorParams, srcs: [...list] })), idx: idx - from };
+};
 interface HistoryItem {
   params: EditorParams;
   selectedLutIdx: number;
@@ -2044,6 +2068,25 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   };
   const sharedSnapRef = useRef<BatchSnap | null>(resumeOnce.current!.shared);
   const soloSnapsRef = useRef<Record<number, BatchSnap>>(resumeOnce.current!.solo);
+  /** 每張照片各自的復原紀錄（網址 → 紀錄）。接續草稿時先放進來（見 resumeBatch.hist） */
+  const histStashRef = useRef<Map<string, HistStash>>(new Map());
+  const histStashVerRef = useRef(0);
+  const histReconcileRef = useRef(false);
+  if (resumeBatch && isObj(resumeBatch.hist) && !histStashRef.current.size) {
+    for (const [k, h] of Object.entries(resumeBatch.hist)) {
+      const i = Number(k), src = srcListRef.current[i];
+      if (!Number.isInteger(i) || !src || !isObj(h) || !Array.isArray(h.items) || !h.items.length || h.items.length > DRAFT_OTHER_HISTORY_MAX * 2 || !h.items.every(validHistoryItem)) continue;
+      histStashRef.current.set(src, { items: safeClone(h.items, []) as HistoryItem[], idx: Math.max(0, Math.min(h.items.length - 1, Number(h.idx) || 0)) });
+    }
+  }
+  /** 切走之前：把這張的復原紀錄存起來（只有一步的沒東西可還原，就不存） */
+  const stashHistory = (src: string | undefined) => {
+    if (!src) return;
+    const items = historyRef.current, idx = historyIdxRef.current;
+    if (items.length <= 1) histStashRef.current.delete(src);
+    else histStashRef.current.set(src, windowOf(items, idx, HIST_STASH_MAX));
+    histStashVerRef.current++;
+  };
   /** 換照片時要套上去的那一份，以及它是給哪一張的 */
   const pendingSnapRef = useRef<BatchSnap | null>(null);
   const pendingSnapSrcRef = useRef<string | null>(null);
@@ -2186,6 +2229,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     veilUp(true);
     keepMaskShot();
     stashCurrent();
+    stashHistory(srcList[safeIdx]);
     // 上一張的紅色遮色片範圍不能留在下一張上（看起來就像遮色片被帶過去了）
     if (maskOverlayCanvasRef.current) maskOverlayCanvasRef.current.style.display = 'none';
     hideMaskLive();
@@ -2365,6 +2409,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const removePhoto = (i: number) => {
     if (srcList.length <= 1) return;
     const nextIdx = i < safeIdx ? safeIdx - 1 : Math.min(safeIdx, srcList.length - 2);
+    histStashRef.current.delete(srcList[i]); histStashVerRef.current++;   // 刪掉的那張，它的復原紀錄也不用留
     // 各自那份參數的索引要跟著往前挪（含遮色片與構圖那兩份）
     const reindex = <T,>(src: Record<number, T>): Record<number, T> => {
       const out: Record<number, T> = {};
@@ -2460,6 +2505,10 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         list: list.map(src => ({ src })),
         idx: safeIdxRef.current,
         solo: soloSnapsRef.current,
+        /* 其他張各自的復原紀錄（目前這張的在最上層的 history）：最多 DRAFT_OTHER_HISTORY_MAX 步，來源清單不存（接回時填現在的） */
+        hist: Object.fromEntries(list.map((src, i) => [i, i === safeIdxRef.current ? undefined : histStashRef.current.get(src)])
+          .filter(([, st]) => !!st && (st as HistStash).items.length > 1)
+          .map(([i, st]) => { const w = windowOf((st as HistStash).items, (st as HistStash).idx, DRAFT_OTHER_HISTORY_MAX); return [i, { items: w.items.map(({ srcs: _s, ...rest }) => rest), idx: w.idx }]; })),
         ownGeo: ownGeoRef.current,
         ownMask: ownMaskRef.current,
         shared: sharedSnapRef.current,
@@ -2467,6 +2516,23 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       } : undefined,
     };
   };
+  /* 切回一張有復原紀錄的照片之後：參數落定的那一格，跟紀錄最後一步對一次。
+     用這一輪畫面拿到的 params（paramsRef 不會每一輪都同步，讀它會讀到舊的）。
+     參數是同一份但欄位順序不同（快照套回來時展開的順序不一樣）不算不一樣，用不看順序的比法；
+     看的方式（紅色範圍開關）也不算。不一樣才補記一步（例如中間按過「應用全部」），復原才退得回去 */
+  useEffect(() => {
+    if (!histReconcileRef.current) return;
+    histReconcileRef.current = false;
+    try {
+      const cur = historyRef.current[historyIdxRef.current];
+      let p = params;
+      if (rawOn) p = { ...p, exposure: 0, temp: 0, tint: 0, highlights: 0, shadows: 0 };
+      const neutral = (x: EditorParams) => stableJson({ ...x, maskShowOverlay: undefined });
+      const same = !!cur && cur.selectedLutIdx === selectedLutIdx && neutral(cur.params) === neutral(p);
+      if (!same) addToHistory(params, selectedLutIdx);
+    } catch { /* 補記失敗不影響編輯 */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params, selectedLutIdx]);
   useEffect(() => {
     if (!imageSrc || prewarm) return;
     const timer = window.setInterval(() => { try {
@@ -2484,7 +2550,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       /* 先用便宜的方式判斷有沒有變（物件是不是換了一份、游標、第幾張），沒變就不整份序列化、也不寫 */
       const live = liveRef.current;
       const sig = [objId(latest.params), objId(latest.geo), latest.selectedLutIdx, objId(historyRef.current), historyIdxRef.current,
-        objId(srcListRef.current), safeIdxRef.current, objId(linkedRef.current), applyAllTickRef.current, hasEditedContent,
+        objId(srcListRef.current), safeIdxRef.current, objId(linkedRef.current), applyAllTickRef.current, histStashVerRef.current, hasEditedContent,
         live ? [live.isSoftActive, live.isBlurActive, live.isGrainActive, live.isHalationActive].join('') : ''].join('|');
       if (!first && sig === draftSigRef.current) return;
       draftSigRef.current = sig;
@@ -4882,7 +4948,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   useEffect(() => {
     let alive = true;
     void nativeImage().then(p => p?.memory()).then(m => {
-      /* 一張的份約 8MB：最多留 15 張的份（批量可以到 50 張，全留會超過 iOS 網頁畫布的總量上限） */
+      /* 一張的份約 8MB：最多留 15 張的份（批量上限 20 張，全留會超過 iOS 網頁畫布的總量上限） */
       if (alive && m && m.physical >= 7.5 * 1024 * 1024 * 1024) thumbCacheSrcsRef.current = Math.min(BATCH_MAX, 15);
       if (alive && m) deviceRamRef.current = m.physical;
     }).catch(() => {});
@@ -7497,7 +7563,12 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       grainManuallyAdjusted: false,
       halationManuallyAdjusted: false
     };
-    writeHistory([initialItem], 0);
+    /* 批量：這張以前切走時留下的復原紀錄還原回來（沒有就從頭開始）。留著不刪：StrictMode 會把 effect 跑兩次，刪掉的話第二次就沒了；
+       下一次切走時會用最新的蓋掉 */
+    const stashed = srcListRef.current.length > 1 ? fitHistoryToList(histStashRef.current.get(activeSrc) as HistStash, srcListRef.current) : null;
+    writeHistory(stashed ? stashed.items : [initialItem], stashed ? stashed.idx : 0);
+    /* 還原之後如果這張的參數跟紀錄最後一步不一樣（例如中間按過「應用全部」），補記一步，復原才退得回去 */
+    histReconcileRef.current = !!stashed;
     if (resumeFx) {
       setIsSoftActive(!!resumeFx.isSoftActive); setIsBlurActive(!!resumeFx.isBlurActive);
       setIsGrainActive(!!resumeFx.isGrainActive); setIsHalationActive(!!resumeFx.isHalationActive);

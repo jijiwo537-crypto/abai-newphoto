@@ -5,7 +5,7 @@
 //  記錄：
 //    ‧ 網頁程序被 iOS 關掉（App 最常見的「閃退」）：網頁每 5 秒回報一次「在哪個工具、剩多少記憶體」，只放在記憶體裡；
 //      網頁被關掉、自己重新載入時會再打一次招呼，原生這邊就知道剛剛發生了什麼，把最後一次回報寫進紀錄
-//    ‧ App 本身沒有正常結束（下次打開時記一筆）
+//    ‧ App 上次怎麼結束的（下次打開時記一筆）：在前景當掉＝⚠️閃退；在背景被系統收掉＝ℹ️（iOS 正常回收，不算閃退）；正常結束不記
 //    ‧ 系統記憶體警告
 //    ‧ Apple MetricKit 的正式診斷（當掉、卡死、被系統終止的原因；系統最晚隔天才交給 App）
 //    ‧ 網頁的程式錯誤（網頁那邊有限制次數）
@@ -34,7 +34,8 @@ public class StabilityPlugin: CAPPlugin, CAPBridgedPlugin, MXMetricManagerSubscr
     private static let queue = DispatchQueue(label: "abai.stability")
     private static var url: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("stability.log") }
     private static let maxBytes = 200_000
-    private static let cleanKey = "abai.stability.running"
+    /// 三種狀態：fg＝在前景執行中、bg＝在背景（可能被系統回收）、clean＝正常結束
+    private static let stateKey = "abai.stability.state"
 
     private static func stamp() -> String {
         let f = DateFormatter(); f.dateFormat = "MM/dd HH:mm:ss"; return f.string(from: Date())
@@ -61,20 +62,22 @@ public class StabilityPlugin: CAPPlugin, CAPBridgedPlugin, MXMetricManagerSubscr
 
     public override func load() {
         let d = UserDefaults.standard
-        if d.bool(forKey: Self.cleanKey) {
-            Self.write("⚠️ 上次 App 沒有正常結束（閃退、或在背景被系統關掉）")
+        switch d.string(forKey: Self.stateKey) {
+        case "fg": Self.write("⚠️ 上次 App 在前景執行時被關掉（閃退、或記憶體不足被系統終止）")
+        case "bg": Self.write("ℹ️ 上次 App 在背景時被系統回收（iOS 正常行為，不是閃退）")
+        default: break
         }
-        d.set(true, forKey: Self.cleanKey)
+        d.set("fg", forKey: Self.stateKey)
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         Self.write("啟動 App \(v)，iOS \(UIDevice.current.systemVersion)，可用記憶體 \(Self.memMB)MB")
         let nc = NotificationCenter.default
         nc.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             Self.write("記憶體警告：可用 \(Self.memMB)MB；最後回報：\(self?.lastBeat ?? "")")
         }
-        // 正常離開（切到背景）就不算閃退；回到前景再標回「執行中」
-        nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in d.set(false, forKey: Self.cleanKey) }
-        nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in d.set(true, forKey: Self.cleanKey) }
-        nc.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { _ in d.set(false, forKey: Self.cleanKey) }
+        // 切到背景標 bg（之後被回收只記 ℹ️），回前景標回 fg；willTerminate 才是正常結束
+        nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in d.set("bg", forKey: Self.stateKey) }
+        nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in d.set("fg", forKey: Self.stateKey) }
+        nc.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { _ in d.set("clean", forKey: Self.stateKey) }
         if #available(iOS 14.0, *) { MXMetricManager.shared.add(self) }
     }
 

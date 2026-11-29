@@ -1,4 +1,5 @@
 import { memBlob } from './memBlob';
+import { isNative } from './native';
 /**
  * 「跳出應用、回來還在」用的草稿。
  *
@@ -30,8 +31,10 @@ export interface ToolDraftMeta {
 }
 
 export interface LoadedToolDraft extends ToolDraftMeta {
-  /** 還原出來的照片網址（object URL） */
+  /** 還原出來的照片網址（object URL；批量時是第一張） */
   src: string;
+  /** 批量草稿裡讀不回來、被略過的照片張數（其餘照常接回）。沒有就是 0 或不存在 */
+  lost?: number;
 }
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
@@ -144,13 +147,18 @@ let queued: { tool: ToolKind; src: string | null; state: any; resumable: boolean
    不能原封不動塞進 meta，否則重開 App 後物件仍可選、內容卻完全透明。 */
 let assetSeq = 0;
 const storedAssets = new Map<string, string>();
+/** 資料庫裡這個附加照片「確認還在」的時間：30 秒內確認過就不再讀一次
+ *  （批量二十張，每次存草稿都把二十張各讀一遍檢查，是白做的工） */
+const verifiedAt = new Map<string, number>();
+const VERIFY_EVERY_MS = 30_000;
 
 async function storeStateAsset(src: string): Promise<string | null> {
   const cached = storedAssets.get(src);
   if (cached) {
+    if (Date.now() - (verifiedAt.get(cached) ?? 0) < VERIFY_EVERY_MS) return cached;
     const hit = await tx<Blob>('readonly', s => s.get(cached) as IDBRequest<Blob>);
-    if (hit instanceof Blob && hit.size > 0) return cached;
-    storedAssets.delete(src);
+    if (hit instanceof Blob && hit.size > 0) { verifiedAt.set(cached, Date.now()); return cached; }
+    storedAssets.delete(src); verifiedAt.delete(cached);
   }
   try {
     const response = await fetch(src);
@@ -161,7 +169,7 @@ async function storeStateAsset(src: string): Promise<string | null> {
     if (written == null) return null;
     const verified = await tx<Blob>('readonly', s => s.get(key) as IDBRequest<Blob>);
     if (!(verified instanceof Blob) || !verified.size) return null;
-    storedAssets.set(src, key);
+    storedAssets.set(src, key); verifiedAt.set(key, Date.now());
     return key;
   } catch {
     return null;
@@ -173,7 +181,8 @@ const isVolatileAsset = (v: string) => v.startsWith('blob:') || v.includes('/_ca
 const ASSET_KEYS = new Set(['src', 'url', 'origSrc', 'referenceSrc']);
 
 async function externalizeState(value: any, seen = new Map<string, string>()): Promise<any> {
-  if (Array.isArray(value)) return Promise.all(value.map(v => externalizeState(v, seen)));
+  /* 一項一項來（不用 Promise.all）：批量有二十張照片時，同時開二十個讀取＋寫入，資料庫與記憶體都會瞬間塞滿 */
+  if (Array.isArray(value)) { const out: any[] = []; for (const v of value) out.push(await externalizeState(v, seen)); return out; }
   if (value && typeof value === 'object') {
     const out: any = {};
     for (const [key, raw] of Object.entries(value)) {
@@ -201,8 +210,55 @@ async function externalizeState(value: any, seen = new Map<string, string>()): P
   return value;
 }
 
+/* ── 接回草稿時把附加照片讀出來 ───────────────────────────────────────────
+ * 原生 App 的批量照片：寫成原生檔案、網頁只拿「檔案網址」（網頁記憶體裡不留照片位元組；存檔時原生端也能直接讀原檔，
+ * 保留廣色域與拍攝資訊）。這一次啟動寫出的檔案記在 localStorage，下一次啟動先清掉（同一次執行中照片還在用，不能清）。
+ * 其他情況（網頁版、寫不出來）退回原本的記憶體複本。 */
+const FILES_KEY = FLAG_KEY + ':files';
+let filesPurged = false;
+const runFiles: string[] = [];
+async function purgeOldFiles(): Promise<void> {
+  if (filesPurged) return;
+  filesPurged = true;
+  try {
+    const old = JSON.parse(localStorage.getItem(FILES_KEY) || '[]');
+    localStorage.removeItem(FILES_KEY);
+    if (!isNative() || !Array.isArray(old) || !old.length) return;
+    const { nativeImage } = await import('./nativeImage');
+    const api = await nativeImage();
+    for (const p of old) if (typeof p === 'string') await api?.remove({ path: p }).catch(() => {});
+  } catch { /* 清不掉就算了，系統會清暫存 */ }
+}
+const EXT_OF: Record<string, string> = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/heic': 'heic', 'image/heif': 'heif', 'image/webp': 'webp', 'image/gif': 'gif' };
+/** 一張批量照片的位元組 → 網址。asFile：App 裡優先走原生檔案 */
+async function blobToUrl(blob: Blob, asFile: boolean): Promise<string> {
+  if (asFile && isNative() && blob.size > 256 * 1024 && !blob.type.startsWith('video/')) {
+    try {
+      const [{ blobToNativeFile }, bridge] = await Promise.all([import('./nativeImage'), import('./nativeBridge')]);
+      const path = await blobToNativeFile(blob, EXT_OF[blob.type] || 'jpg');
+      if (path) {
+        runFiles.push(path);
+        try { localStorage.setItem(FILES_KEY, JSON.stringify(runFiles)); } catch { /* 私密瀏覽 */ }
+        const url = bridge.fileSrc(path);
+        bridge.rememberNativePath(url, path);   // nativePathOf(網址) 要認得它（原生存檔、縮圖都靠這個）
+        return url;
+      }
+    } catch { /* 寫不出來：退回記憶體複本 */ }
+  }
+  return URL.createObjectURL(await memBlob(blob));
+}
+/** 從資料庫讀一個附加照片。iOS 的資料庫偶爾第一次讀不到，等一下再讀一次 */
+async function readAsset(id: string): Promise<Blob | null> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const blob = await tx<Blob>('readonly', s => s.get(id) as IDBRequest<Blob>);
+    if (blob instanceof Blob && blob.size > 0) return blob;
+    if (attempt === 0) await new Promise(r => setTimeout(r, 150));
+  }
+  return null;
+}
+/** 一項一項來（不用 Promise.all）：不會同時把整批照片的資料都拿在手上 */
 async function internalizeState(value: any, urls = new Map<string, string>()): Promise<any> {
-  if (Array.isArray(value)) return Promise.all(value.map(v => internalizeState(v, urls)));
+  if (Array.isArray(value)) { const out: any[] = []; for (const v of value) out.push(await internalizeState(v, urls)); return out; }
   if (value && typeof value === 'object') {
     const out: any = {};
     for (const [key, raw] of Object.entries(value)) {
@@ -210,10 +266,11 @@ async function internalizeState(value: any, urls = new Map<string, string>()): P
         const id = raw.slice(8);
         let url = urls.get(id);
         if (!url) {
-          const blob = await tx<Blob>('readonly', s => s.get(id) as IDBRequest<Blob>);
-          if (blob instanceof Blob && blob.size > 0) {
-            url = URL.createObjectURL(await memBlob(blob));
+          const blob = await readAsset(id);
+          if (blob) {
+            url = await blobToUrl(blob, false);
             urls.set(id, url);
+            storedAssets.set(url, id); verifiedAt.set(id, Date.now());   // 下次存草稿直接沿用，不用把同一張照片再寫一次
           }
         }
         if (!url) throw new Error('tool-draft-asset-missing');
@@ -225,6 +282,66 @@ async function internalizeState(value: any, urls = new Map<string, string>()): P
     return out;
   }
   return value;
+}
+
+const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
+const SNAP_FX_KEYS = ['isSoftActive', 'isBlurActive', 'isGrainActive', 'isHalationActive', 'softManuallyAdjusted', 'blurManuallyAdjusted',
+  'grainManuallyAdjusted', 'halationManuallyAdjusted', 'userSoft', 'userBlur', 'userHalation', 'userGrain'];
+
+/**
+ * 批量編輯的草稿（state.batch）：照片一張一張讀回來。
+ * 有讀不到的（資料庫偶爾失敗、檔案不見）→ 略過那幾張、其餘照常接回，並把每張各自的資料（調整、構圖、遮色片、復原紀錄、連結）
+ * 跟著重新編號；以前只要一張讀不到，整份草稿（所有照片的調整）都被當成壞掉刪掉。
+ * 回傳 null＝這份草稿沒有批量（走一般流程）；{ dead:true }＝一張都讀不回來。
+ */
+async function internalizeBatch(state: any, urls: Map<string, string>): Promise<{ state: any; firstSrc: string; lost: number } | { dead: true } | null> {
+  const b = state?.batch;
+  if (!isObj(b) || !Array.isArray(b.list) || !b.list.length) return null;
+  const n = b.list.length;
+  const got: (string | null)[] = [];
+  for (const it of b.list) {
+    const v = isObj(it) ? it.src : null;
+    if (typeof v !== 'string' || !v) { got.push(null); continue; }
+    if (!v.startsWith('idbtool:')) { got.push(v); continue; }
+    const id = v.slice(8);
+    let url = urls.get(id) ?? null;
+    if (!url) {
+      const blob = await readAsset(id);
+      if (blob) {
+        try { url = await blobToUrl(blob, true); } catch { url = null; }
+        if (url) { urls.set(id, url); storedAssets.set(url, id); verifiedAt.set(id, Date.now()); }
+      }
+    }
+    got.push(url);
+  }
+  const ok = got.map((u, i) => (u ? i : -1)).filter(i => i >= 0);
+  if (!ok.length) return { dead: true };
+  const map = new Map<number, number>(ok.map((o, i) => [o, i]));
+  const remap = (o: any) => { const out: Record<number, any> = {}; if (isObj(o)) for (const [k, v] of Object.entries(o)) { const i = Number(k); if (map.has(i)) out[map.get(i)!] = v; } return out; };
+  const curKept = map.has(Number(b.idx));
+  const nb: any = {
+    ...b,
+    list: ok.map(i => ({ ...(isObj(b.list[i]) ? b.list[i] : {}), src: got[i] })),
+    solo: remap(b.solo), ownGeo: remap(b.ownGeo), ownMask: remap(b.ownMask), hist: remap(b.hist),
+    linked: Array.isArray(b.linked) ? ok.map(i => b.linked[i]) : undefined,
+    idx: map.get(Number(b.idx)) ?? 0,
+  };
+  let top = { ...state };
+  if (!curKept) {
+    /* 「目前這張」讀不回來：最上層那份（目前這張即時的參數、復原紀錄）就不能套到別張去。
+       換成新的目前這張自己的那一份（切走時留下的），沒有就從預設開始 */
+    top.params = top.geo = top.selectedLutIdx = top.fx = top.history = undefined;
+    const snap = nb.solo[nb.idx];
+    if (isObj(snap) && isObj(snap.params) && isObj(snap.geo)) {
+      top.params = snap.params; top.geo = snap.geo; top.selectedLutIdx = snap.selectedLutIdx;
+      top.fx = Object.fromEntries(SNAP_FX_KEYS.filter(k => k in snap).map(k => [k, snap[k]]));
+      if (isObj(nb.hist[nb.idx])) top.history = nb.hist[nb.idx];
+    }
+    delete nb.solo[nb.idx]; delete nb.hist[nb.idx];
+  }
+  /* 只剩一張：不再是批量，就是一般的單張編輯 */
+  top.batch = ok.length > 1 ? nb : undefined;
+  return { state: top, firstSrc: got[ok[0]]!, lost: n - ok.length };
 }
 
 /** 這份參數裡用到的附加照片（idbtool:asset:…） */
@@ -243,6 +360,7 @@ async function pruneAssets(keep: Set<string> | null): Promise<void> {
     if (typeof k !== 'string' || !k.startsWith('asset:') || (keep && keep.has(k))) continue;
     await tx('readwrite', s => s.delete(k));
     for (const [src, key] of storedAssets) if (key === k) storedAssets.delete(src);
+    verifiedAt.delete(k);
   }
 }
 
@@ -331,23 +449,27 @@ export async function loadDraft(): Promise<LoadedToolDraft | null> {
   if (!hasDraft()) return null;
   const meta = await tx<ToolDraftMeta>('readonly', s => s.get(META_KEY) as IDBRequest<ToolDraftMeta>);
   const blob = await tx<Blob>('readonly', s => s.get(BLOB_KEY) as IDBRequest<Blob>);
+  const bad = () => {
+    try {
+      localStorage.removeItem(FLAG_KEY);
+      localStorage.removeItem(FLAG_KEY + ':tool');
+    } catch { /* ignore */ }
+    return null;
+  };
   if (!meta || Date.now() - (meta.savedAt || 0) > MAX_AGE_MS
-      || !(blob instanceof Blob) || !blob.size) {
-    try {
-      localStorage.removeItem(FLAG_KEY);
-      localStorage.removeItem(FLAG_KEY + ':tool');
-    } catch { /* ignore */ }
-    return null;
-  }
+      || !(blob instanceof Blob) || !blob.size) return bad();
   try {
-    const restoredState = await internalizeState(meta.state);
-    return { ...meta, state: restoredState, src: URL.createObjectURL(await memBlob(blob)) };
+    await purgeOldFiles();
+    const urls = new Map<string, string>();
+    const got = await internalizeBatch(meta.state, urls);
+    if (got && 'dead' in got) return bad();
+    const batch = got as { state: any; firstSrc: string; lost: number } | null;
+    const restoredState = await internalizeState(batch ? batch.state : meta.state, urls);
+    /* 批量：第一張就是批量清單的第一張（上面已經讀好、不必再複製一份主照片）；其他照舊 */
+    const src = batch ? batch.firstSrc : URL.createObjectURL(await memBlob(blob));
+    return { ...meta, state: restoredState, src, ...(batch && batch.lost ? { lost: batch.lost } : {}) };
   } catch {
-    try {
-      localStorage.removeItem(FLAG_KEY);
-      localStorage.removeItem(FLAG_KEY + ':tool');
-    } catch { /* ignore */ }
-    return null;
+    return bad();
   }
 }
 
@@ -357,7 +479,7 @@ export async function clearDraft(): Promise<void> {
   while (saving) await new Promise(resolve => setTimeout(resolve, 0));
   queued = null;
   backoffUntil = 0; failures = 0;
-  storedAssets.clear();
+  storedAssets.clear(); verifiedAt.clear();
   try {
     localStorage.removeItem(FLAG_KEY);
     localStorage.removeItem(FLAG_KEY + ':tool');

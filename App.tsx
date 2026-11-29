@@ -679,6 +679,8 @@ const App: React.FC = () => {
         setCurrentView('collage');
       }
       setResume(null);
+      /* 批量草稿有幾張讀不回來：其他的照常接回，但要明講（不能默默少掉照片） */
+      if (draft.lost && draft.lost > 0) window.setTimeout(() => alert(`有 ${draft.lost} 張照片沒能接回，其他的都已經回來了`), 700);
     } catch {
       setResume(null);
     } finally {

@@ -88,7 +88,7 @@ export function installNativeFilePicker() {
     if (qa) files = qa(filter);
     if (!files) try {
       /* 去背圖只有帶 data-allow-alpha 的匯入入口能選（見 utils/alphaGuard） */
-      /* data-raw-max：選到 RAW 時最多幾張（批量編輯：RAW 10 張、一般照片 50 張） */
+      /* data-raw-max：選到 RAW 時最多幾張（批量編輯：RAW 10 張、一般照片 20 張） */
       const rawLimit = Math.max(0, Math.floor(Number(input.getAttribute('data-raw-max')) || 0));
       /* data-instant：點了照片就直接進工具（點陣文字）。照片一點下去先發 abai-pick-begin（帶縮圖），
          讓工具馬上打開；原檔拿好後照常發 change。拿不到發 abai-pick-fail */
