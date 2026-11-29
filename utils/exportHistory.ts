@@ -14,6 +14,13 @@ import { leaseDraftUrl } from './toolDraft';
 const DB_NAME = 'abai-exports';
 const DB_VERSION = 1;
 const STORE = 'items';
+/* 原圖與附加素材另外放一個 store（key＝那一筆的 id）。
+   以前整筆（原圖位元組＋素材＋參數）都放在 items：首頁每次回來列「最近輸出」都 getAll()，
+   等於把最多 40 張原圖的位元組全部讀進記憶體，只為了顯示縮圖。
+   分開之後 items 只剩輕量資料（縮圖、參數、時間），列清單不會碰到原圖。
+   舊的紀錄第一次列清單時一筆一筆搬過去（見 migrateSplit）。 */
+const BLOBS = 'blobs';
+interface BlobRecord { photoBytes?: Bytes; photo?: Blob | null; assets?: Record<string, Blob>; assetBytes?: Record<string, Bytes> }
 const STAMP_KEY = 'abai:exports';
 /** 留最近幾筆就好，超過的連原圖一起丟掉。
     「我的」那一頁的歷史紀錄是 40 格，這裡就留 40 筆，剛好對得起來 ——
@@ -159,6 +166,7 @@ function rawOpen(version?: number): Promise<IDBDatabase | null> {
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' });
+      if (!db.objectStoreNames.contains(BLOBS)) db.createObjectStore(BLOBS);
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => resolve(null);
@@ -184,12 +192,13 @@ function openDb(): Promise<IDBDatabase | null> {
   if (dbPromise) return dbPromise;
   dbPromise = (async () => {
     let db = await rawOpen();
-    if (db && !db.objectStoreNames.contains(STORE)) {
+    const complete = (d: IDBDatabase) => d.objectStoreNames.contains(STORE) && d.objectStoreNames.contains(BLOBS);
+    if (db && !complete(db)) {
       const next = db.version + 1;
       db.close();
       db = await rawOpen(next);
     }
-    if (db && !db.objectStoreNames.contains(STORE)) return null;
+    if (db && !complete(db)) return null;
     return db;
   })();
   return dbPromise;
@@ -203,9 +212,9 @@ function openDb(): Promise<IDBDatabase | null> {
 export async function exportsStatus(): Promise<{ ok: boolean; rows: number; usable: number }> {
   const db = await openDb();
   if (!db) return { ok: false, rows: 0, usable: 0 };
-  const all = await tx<ExportRecord[]>('readonly', s => s.getAll() as IDBRequest<ExportRecord[]>);
+  const all = await allMeta();
   if (!all) return { ok: false, rows: 0, usable: 0 };
-  return { ok: true, rows: all.length, usable: all.filter(r => !!(r.photoBytes?.buf || r.photo)).length };
+  return { ok: true, rows: all.length, usable: all.filter(r => r.hasPhoto || !!(r.photoBytes?.buf || r.photo)).length };
 }
 
 function tx<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T | null> {
@@ -222,6 +231,74 @@ function tx<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<
       }
     });
   });
+}
+
+/** 跨兩個 store 的交易：全部成功才算（oncomplete），任何一步失敗整筆都不生效。
+ *  lastTxmQuota：最近一次失敗是不是「空間不足」（只有這種情況才值得刪舊紀錄騰位子） */
+let lastTxmQuota = false;
+const isQuota = (e: unknown) => { const n = (e as DOMException | null)?.name || ''; return n === 'QuotaExceededError' || /quota/i.test(String((e as Error)?.message || '')); };
+function txm(mode: IDBTransactionMode, run: (items: IDBObjectStore, blobs: IDBObjectStore) => void): Promise<boolean> {
+  return openDb().then(db => {
+    if (!db) { lastTxmQuota = false; return false; }
+    return new Promise<boolean>(resolve => {
+      try {
+        const t = db.transaction([STORE, BLOBS], mode);
+        run(t.objectStore(STORE), t.objectStore(BLOBS));
+        t.oncomplete = () => { lastTxmQuota = false; resolve(true); };
+        t.onerror = () => { lastTxmQuota = isQuota(t.error); resolve(false); };
+        t.onabort = () => { lastTxmQuota = isQuota(t.error); resolve(false); };
+      } catch (e) { lastTxmQuota = isQuota(e); resolve(false); }
+    });
+  });
+}
+/** 只讀輕量資料（items），一筆一筆用游標走，不用 getAll 一次全拿 */
+function listMeta(): Promise<ExportRecord[] | null> {
+  return openDb().then(db => {
+    if (!db) return null;
+    return new Promise<ExportRecord[] | null>(resolve => {
+      try {
+        const out: ExportRecord[] = [];
+        const req = db.transaction(STORE, 'readonly').objectStore(STORE).openCursor();
+        req.onsuccess = () => { const c = req.result; if (c) { out.push(c.value as ExportRecord); c.continue(); } else resolve(out); };
+        req.onerror = () => resolve(null);
+      } catch { resolve(null); }
+    });
+  });
+}
+/** 這一筆的原圖／素材是不是還放在 items 裡（舊格式） */
+const unsplit = (r: ExportRecord) => !!(r.photoBytes || r.photo || r.assets || r.assetBytes);
+/** 舊格式的紀錄：原圖與素材搬到 blobs，items 只留輕量資料。一筆一個交易（中途被關掉也不會壞：沒搬完的下次再搬） */
+let migrating: Promise<void> | null = null;
+function migrateSplit(): Promise<void> {
+  if (migrating) return migrating;
+  migrating = (async () => {
+    const ids = (await listIds()) || [];
+    for (const id of ids) {
+      const rec = await tx<ExportRecord>('readonly', s => s.get(id) as IDBRequest<ExportRecord>);
+      if (!rec || !unsplit(rec)) continue;
+      const { photoBytes, photo, assets, assetBytes, ...meta } = rec;
+      const hasPhoto = !!(photoBytes?.buf || photo);
+      await txm('readwrite', (items, blobs) => {
+        blobs.put({ photoBytes, photo, assets, assetBytes } as BlobRecord, id);
+        items.put({ ...meta, hasPhoto } as ExportRecord);
+      });
+    }
+  })().finally(() => { migrating = null; });
+  return migrating;
+}
+function listIds(): Promise<string[] | null> {
+  return openDb().then(db => {
+    if (!db) return null;
+    return new Promise<string[] | null>(resolve => {
+      try { const req = db.transaction(STORE, 'readonly').objectStore(STORE).getAllKeys(); req.onsuccess = () => resolve(req.result as string[]); req.onerror = () => resolve(null); }
+      catch { resolve(null); }
+    });
+  });
+}
+/** 列清單用：先把舊格式搬完（之後就不會再讀到原圖），再讀輕量資料 */
+async function allMeta(): Promise<ExportRecord[] | null> {
+  await migrateSplit();
+  return listMeta();
 }
 
 /**
@@ -456,13 +533,9 @@ export async function addExport(
     }
     if (!photo) return;   // 兩條路都拿不到就整筆不要記，不要留死磚
     const photoKey = key || await hashBlob(photo);
-    // 同一張照片只留最新的那一次導出 —— 舊的先刪掉
-    if (photoKey) {
-      const all = await tx<ExportRecord[]>('readonly', s => s.getAll() as IDBRequest<ExportRecord[]>);
-      for (const old of (all || [])) {
-        if (old.photoKey === photoKey) await tx('readwrite', s => s.delete(old.id));
-      }
-    }
+    /* 同一張照片只留最新的那一次導出。以前是「先刪舊的、再寫新的」：新的寫不進去時舊的已經沒了。
+       現在先把新的寫好（原圖與輕量資料同一個交易，要嘛都在、要嘛都不在），確認成功才刪舊的 */
+    const sameWork = photoKey ? ((await allMeta()) || []).filter(r => r.photoKey === photoKey).map(r => r.id) : [];
     const assets: Record<string, Blob> = {};
     let saveState: any = null;
     if (state && !bakedIn) {
@@ -479,23 +552,21 @@ export async function addExport(
       state: saveState,
       photoKey,
       hasPhoto: true,
-      /* 存位元組，不存 Blob（見 ExportRecord.photoBytes 的說明） */
+    };
+    /* 存位元組，不存 Blob（見 ExportRecord.photoBytes 的說明） */
+    const heavy: BlobRecord = {
       photoBytes: await toBytes(photo),
       assetBytes: Object.fromEntries(
         await Promise.all(Object.entries(assets).map(async ([k, v]) => [k, await toBytes(v)] as const)),
       ),
     };
-    /* 寫進去。這裡有一個一直存在的盲點：tx() 失敗時是**回傳 null**，不是丟例外，
-       所以 `await tx(...)` 包在 try/catch 裡完全攔不到 —— 空間不夠時這一筆就
-       靜靜地沒寫進去，使用者看到的是「導出了，但歷史紀錄那一格永遠是空的」，
-       而且沒有任何跡象。要看回傳值才知道成不成功（put 成功會回傳 key）。
-
+    /* 寫進去。要看結果才知道成不成功（交易 oncomplete 才算）。
        確認失敗之後一步一步退：
          ① 先丟掉最佔空間的那一欄（主視覺用的大圖，一張一百多 KB），
             畫面會自動退回用小縮圖，只是主視覺糊一點
-         ② 還是不行就從最舊的一筆開始刪，騰出位子再試（最多騰五次）
+         ② 還是不行就從最舊的一筆開始刪（不刪同一件作品的上一版：新的還沒寫進去前它是唯一的一份），騰出位子再試（最多騰五次）
        全部都失敗才放棄，那時候是真的一點空間都沒有了。 */
-    const write = async () => (await tx('readwrite', st => st.put(rec))) != null;
+    const write = () => txm('readwrite', (items, blobs) => { blobs.put(heavy, rec.id); items.put(rec); });
 
     let saved = await write();
 
@@ -504,14 +575,16 @@ export async function addExport(
       saved = await write();
     }
 
-    for (let i = 0; !saved && i < 5; i++) {
-      const all = await tx<ExportRecord[]>('readonly', st => st.getAll() as IDBRequest<ExportRecord[]>);
-      const oldest = (all || []).filter(r => r.id !== rec.id).sort((a, b) => (a.at || 0) - (b.at || 0))[0];
+    /* 只有「空間不足」才刪舊紀錄騰位子；其他原因失敗（資料庫壞掉、程式錯誤）刪了也沒用，只會白白丟掉作品 */
+    for (let i = 0; !saved && lastTxmQuota && i < 5; i++) {
+      const all = await allMeta();
+      const oldest = (all || []).filter(r => r.id !== rec.id && !sameWork.includes(r.id)).sort((a, b) => (a.at || 0) - (b.at || 0))[0];
       if (!oldest) break;
-      await tx('readwrite', st => st.delete(oldest.id));
+      await txm('readwrite', (items, blobs) => { items.delete(oldest.id); blobs.delete(oldest.id); });
       saved = await write();
     }
 
+    if (saved && sameWork.length) await txm('readwrite', (items, blobs) => { for (const id of sameWork) { items.delete(id); blobs.delete(id); } });
     if (!saved) return;
     stamp();
     await prune();
@@ -522,26 +595,30 @@ export async function addExport(
 
 /** 新的在前面。只回 meta，不把原圖 Blob 一起拉出來 */
 export async function listExports(): Promise<ExportMeta[]> {
-  const all = await tx<ExportRecord[]>('readonly', s => s.getAll() as IDBRequest<ExportRecord[]>);
+  const all = await allMeta();
   if (!all) return [];
   return all
     .sort((a, b) => (b.at || 0) - (a.at || 0))
     // 舊版本可能留下沒有原圖的紀錄 —— 那種點開來是沒有反應的，直接不要列出來
-    .filter(r => !!(r.photoBytes?.buf || r.photo))
+    .filter(r => r.hasPhoto || !!(r.photoBytes?.buf || r.photo))
     // state 裡還是 hist: 參考 —— 首頁只用得到縮圖，真的要還原時才走 loadExport
     .map(({ id, tool, at, thumb, hero, photoKey }) => ({ id, tool, at, thumb, hero, state: null, photoKey, hasPhoto: true }));
 }
 
 /** 還原用：連原圖一起拿出來 */
 export async function loadExport(id: string): Promise<{ meta: ExportMeta; src: string } | null> {
-  const rec = await tx<ExportRecord>('readonly', s => s.get(id) as IDBRequest<ExportRecord>);
+  const item = await tx<ExportRecord>('readonly', s => s.get(id) as IDBRequest<ExportRecord>);
+  /* 新格式：原圖在 blobs；舊格式（還沒搬）：就在這一筆裡 */
+  const heavy = item && !unsplit(item) ? await txGetBlob(id) : null;
+  if (item && !unsplit(item) && heavy === undefined) return null;   // 讀取失敗（不是沒有）：這次不動它
+  const rec = item ? ({ ...item, ...(heavy || {}) } as ExportRecord) : null;
   const photo = rec ? recPhoto(rec) : null;
   if (!rec || !photo) {
-    // 開不起來的紀錄就順手清掉，磚塊才不會一直留在首頁讓人白點
-    if (rec) { await tx('readwrite', s => s.delete(id)); emitChanged(); }
+    // 確定開不起來的紀錄就順手清掉，磚塊才不會一直留在首頁讓人白點
+    if (rec) { await txm('readwrite', (items, blobs) => { items.delete(id); blobs.delete(id); }); emitChanged(); }
     return null;
   }
-  const { photo: _p, assets, assetBytes, ...meta } = rec as any;
+  const { photo: _p, photoBytes: _pb, assets, assetBytes, ...meta } = rec as any;
   /* state 裡的 hist: 參考換回可以直接用的網址（拼圖的每一張、仿色的參考圖…）。
      新版存的是位元組，先組回 Blob；舊版的紀錄本來就是 Blob，直接用。 */
   const assetMap: Record<string, Blob> = {};
@@ -558,20 +635,31 @@ export async function loadExport(id: string): Promise<{ meta: ExportMeta; src: s
 }
 
 async function prune(): Promise<void> {
-  const all = await tx<ExportRecord[]>('readonly', s => s.getAll() as IDBRequest<ExportRecord[]>);
+  const all = await allMeta();
   if (!all || all.length <= MAX_ITEMS) return;
   const doomed = all.sort((a, b) => (b.at || 0) - (a.at || 0)).slice(MAX_ITEMS);
-  for (const d of doomed) await tx('readwrite', s => s.delete(d.id));
+  for (const d of doomed) await txm('readwrite', (items, blobs) => { items.delete(d.id); blobs.delete(d.id); });
+}
+
+/** blobs 裡的那一份：undefined＝讀取失敗，null＝沒有 */
+function txGetBlob(id: string): Promise<BlobRecord | null | undefined> {
+  return openDb().then(db => {
+    if (!db) return undefined;
+    return new Promise<BlobRecord | null | undefined>(resolve => {
+      try { const req = db.transaction(BLOBS, 'readonly').objectStore(BLOBS).get(id); req.onsuccess = () => resolve((req.result as BlobRecord) ?? null); req.onerror = () => resolve(undefined); }
+      catch { resolve(undefined); }
+    });
+  });
 }
 
 /** 刪掉一筆（歷史紀錄長按刪除） */
 export async function removeExport(id: string): Promise<void> {
-  await tx('readwrite', s => s.delete(id));
+  await txm('readwrite', (items, blobs) => { items.delete(id); blobs.delete(id); });
   emitChanged();
 }
 
 export async function clearExports(): Promise<void> {
   try { localStorage.removeItem(STAMP_KEY); } catch { /* ignore */ }
-  await tx('readwrite', s => s.clear());
+  await txm('readwrite', (items, blobs) => { items.clear(); blobs.clear(); });
   emitChanged();
 }

@@ -37,7 +37,11 @@ export async function fileHasAlpha(f: File): Promise<boolean> {
 
 /** 拿掉去背圖。回傳留下來的與被拿掉幾張 */
 export async function dropAlphaFiles(files: File[]): Promise<{ kept: File[]; dropped: number }> {
-  const flags = await Promise.all(files.map(f => fileHasAlpha(f).catch(() => false)));
+  /* 一次最多看 2 張：批量選了很多張大 PNG／WebP 時，同時解碼會讓記憶體瞬間暴衝 */
+  const flags: boolean[] = new Array(files.length).fill(false);
+  let next = 0;
+  const worker = async () => { while (next < files.length) { const i = next++; flags[i] = await fileHasAlpha(files[i]).catch(() => false); } };
+  await Promise.all([worker(), worker()]);
   const kept = files.filter((_, i) => !flags[i]);
   return { kept, dropped: files.length - kept.length };
 }

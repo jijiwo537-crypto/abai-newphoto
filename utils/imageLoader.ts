@@ -141,10 +141,13 @@ export async function processImageFile(file: File, onPreview?: (url: string) => 
      沖不出來（舊版 App、系統不認得的格式）就照原本的路走。 */
   if (isRaw && isNative()) {
     /* 原生萬一卡住沒回應：60 秒後放棄，照原本的路走（不會一直停在載入中） */
+    /* 逾時就回報失敗，不在原生還在沖洗的時候再開網頁那條（同樣很吃記憶體，原生又不能中途取消） */
+    const TIMEOUT = Symbol('timeout');
     const dev = await Promise.race([
       developRawWithEngine(file, extension, onPreview).catch(() => null),
-      new Promise<null>(r => setTimeout(() => r(null), 60000)),
+      new Promise<typeof TIMEOUT>(r => setTimeout(() => r(TIMEOUT), 60000)),
     ]);
+    if (dev === TIMEOUT) throw new Error('RAW 解析逾時');
     if (dev) return dev;
   }
   // 1. 先看瀏覽器能不能直接顯示這個檔

@@ -33,6 +33,8 @@ export function canvasToUrl(cvs: HTMLCanvasElement, type = 'image/png', quality?
       cvs.toBlob(
         b => {
           clearTimeout(timer);
+          /* 已經逾時、走了備援才回來的：不要再建一個沒人會用、也沒人收的網址（那會一直扣著整張圖的位元組） */
+          if (settled) return;
           if (b) finish(URL.createObjectURL(b));
           else fallback();
         },

@@ -6,8 +6,11 @@ export async function exportHeic(canvas: HTMLCanvasElement): Promise<string> {
   /* 優先：畫布像素直接分塊交給原生、原生編 HEIC（跟編輯器同一條路）。
      舊的做法是整張先壓成 PNG、再變成一大串 base64 一次傳過去 —— 2000 萬像素的拼圖要好幾百 MB 記憶體。
      有透明、或原生那條不通就照舊 */
-  /* 原生萬一卡住沒回應：60 秒後放棄，改走舊的那條（不會一直停在「儲存中」） */
-  const native = await Promise.race([heicViaPixels(canvas).catch(() => null), new Promise<null>(r => setTimeout(() => r(null), 60000))]);
+  /* 原生卡住 60 秒：直接回報失敗（呼叫端會改存 PNG），不在原生還在跑的時候再開一條同樣吃記憶體的備援 ——
+     原生沒有辦法中途取消，兩條同時跑正好在記憶體最緊的時候加倍 */
+  const TIMEOUT = Symbol('timeout');
+  const native = await Promise.race([heicViaPixels(canvas).catch(() => null), new Promise<typeof TIMEOUT>(r => setTimeout(() => r(TIMEOUT), 60000))]);
+  if (native === TIMEOUT) throw new Error('HEIC 編碼逾時');
   if (native) return native;
   const { base64 } = await encoder.encode({ png: canvas.toDataURL('image/png').split(',')[1] });
   const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
