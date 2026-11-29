@@ -65,7 +65,6 @@ import { IgPreview } from './IgPreview';
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { flushSync, createPortal } from 'react-dom';
 import { saveDraft as saveToolDraft } from '../utils/toolDraft';
-import { addExport } from '../utils/exportHistory';
 import { canvasToUrl, revokeUrls, revokeUrlsLater } from '../utils/blobUrl';
 import { canExportHeic, exportHeic, exportHeicFromUrl } from '../utils/heicExport';
 import { PREMIUM_GLASS, SAVE_MENU_GLASS, SAVE_MENU_BUTTON } from '../utils/premiumGlass';
@@ -8660,28 +8659,6 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     return await loadImg(await resolveFullSrc(u));
   };
 
-  /** 離開編輯器時，如果調整過但沒導出，也記一筆到歷史紀錄。
-      縮圖直接用畫面上的預覽（已經是顯示解析度，很小很安全）。 */
-  const recordProgress = useCallback(async () => {
-    /* 是否需要詢問已由 requestLeave 按實際成品判斷。
-       恢復的已編輯專案會把當前成品設成 history 第 0 格，因此這裡不能再用
-       historyIndex <= 0 跳過；否則按了「儲存」也不會寫入歷史紀錄。 */
-    const cv = visibleEditorCanvas();
-    if (!cv || !cv.width || !cv.height) return;
-    try {
-      const p = paramsRef.current;
-      // 畫面上這一張可能正蓋著遮色片的紅色遮罩（那只是編輯時的輔助顯示）。
-      // 直接抓的話首頁的歷史縮圖就會是紅的 —— 先用同一支 render 重畫一張沒有遮罩的。
-      if (anyMask(p) && p.maskShowOverlay && activeCategory === 'mask') {
-        render({ ...p, maskShowOverlay: false });
-      }
-      await addExport('editor', cv.toDataURL('image/png'), srcList[safeIdx] || imageSrc, {
-        params: p, geo, selectedLutIdx,
-      }, histKey || undefined);
-    } catch { /* 記錄失敗不能影響離開 */ }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [historyIndex, srcList, safeIdx, imageSrc, geo, selectedLutIdx, activeCategory, render]);
-
   const requestLeave = useCallback(async () => {
     /* 是否要詢問不能只看「這次進來後有沒有新增 history」。
        從自動暫存恢復時 history 會從 0 重新開始，但畫面本身可能早已不是原圖；
@@ -8704,10 +8681,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         params: paramsRef.current, geo, selectedLutIdx,
         __histKey: histKey || initialState?.__histKey || null,
       });
-      await recordProgress();
     }
     onCancel(choice === 'save');
-  }, [historyIndex, initialState, onRequestExit, onCancel, imageSrc, activeSrc, geo, selectedLutIdx, recordProgress]);
+  }, [historyIndex, initialState, onRequestExit, onCancel, imageSrc, activeSrc, geo, selectedLutIdx]);
   const requestLeaveRef = useRef(requestLeave); requestLeaveRef.current = requestLeave;
 
   /* 「合併」：把現在畫面上的樣子用全解析度烤成一張新的原圖，參數整組歸零。
@@ -9277,10 +9253,6 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
             setFinalImages(out);
             setFinalImage(out[safeIdx] || out[0]);
             setSaveState('success');
-            // 首頁的「最近輸出」：記下成品縮圖＋這張圖導出當下的原圖與參數
-            addExport('editor', out[safeIdx] || out[0], srcListRef.current[safeIdx] || imageSrc, {
-              params: paramsRef.current, geo, selectedLutIdx,
-            }, histKey || undefined);
         } catch (e) { console.error("Save failed", e); if (request === saveRequestRef.current) setSaveState('idle'); }
         finally { if (request === saveRequestRef.current) saveBusyRef.current = false; releasePixelPool(30000); }
     }, 100);
@@ -10662,7 +10634,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
               <ExportActionLift />
               <header className="h-14 flex items-center px-5 shrink-0 z-20 bg-black/40 backdrop-blur-xl">
                 <button 
-                  onClick={(e) => { e.stopPropagation(); recordProgress(); if(onHome) onHome(); }}
+                  onClick={(e) => { e.stopPropagation(); if(onHome) onHome(); }}
                   className="p-2 -ml-2 text-[#888] hover:text-white transition-colors active:scale-90"
                 >
                   <ChevronLeft size={22} />

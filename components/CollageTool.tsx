@@ -55,7 +55,6 @@ import type { PhotoRegion } from '../utils/creativePhotoLayout';
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { saveDraft as saveToolDraftImpl } from '../utils/toolDraft';
 import { patternDefaultSize } from '../utils/patternDefaults';
-import { addExport } from '../utils/exportHistory';
 import { Download, RefreshCw, Type, Circle, Heart, Star, Square, Shapes, Hexagon, Blocks, Sparkles, Asterisk, Crop, Palette, X, Plus, ChevronLeft, ArrowLeft, Paintbrush, Eraser, MousePointer, Link, Link2Off, SlidersHorizontal, MoveUp, MoveDown, Copy, Sliders, Trash2, Play, Pause, ImageIcon, Film } from 'lucide-react';
 import { Icon } from './Icon';
 import { SYMBOLS } from '../utils/symbols';
@@ -5591,9 +5590,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /** 這一次重畫不要畫選取框／對齊線那一組。只有「離開前拍縮圖」那一下會立起來。 */
   const hideChromeRef = useRef(false);
   /** 每次重畫順手留下的「乾淨成品縮圖」（沒有選取框）。返回鍵直接拿它用。 */
-  const thumbRef = useRef<HTMLCanvasElement | null>(null);
   /** 上一次留縮圖的時間 —— 0.4 秒留一次就夠 */
-  const thumbAtRef = useRef(0);
   /** 播動畫時實際用的倍率（見 MAX_MOTION_PIXELS）。跑不動時會被保險絲往下調 */
   const motionScaleRef = useRef(1);
   /** 上面那個值的上限：畫得動的話會慢慢升回來 */
@@ -6373,7 +6370,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
      iPhone 的 WebKit 要等垃圾回收才會真的放掉畫布的記憶體；離開時主頁同時在載入，
      兩邊疊在一起的那一下就可能超過系統上限 → 網頁被系統砍掉重開（又看到開場 logo）。
      所以這裡不等回收：畫布縮成 0、快取清掉，記憶體立刻還回去。
-     縮圖 thumbRef 不動 —— 離開後才寫歷史紀錄的那一步還要用它。 */
+*/
   /* 拍立得裡的照片是非同步載入的（重開草稿、從歷史紀錄打開時）：載好那一刻，
      靜止畫面的圖塊、物件快取、底下那張快照都是「還沒有照片」的版本，全部作廢再重畫 */
   useEffect(()=>onFramePhotoReady(()=>{
@@ -6749,7 +6746,6 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         pinchBackingCapacity.current={w:backingW,h:backingH};
       }else pinchBackingCapacity.current=null;
     }
-    if(!previewCapture&&windowed && thumbRef.current){thumbRef.current.width=thumbRef.current.height=1;thumbRef.current=null;}
     if (isMain) {
       Object.assign(targetCanvas.style,windowed||bucketed
         ? {position:'absolute',left:`${vp.x/tW*100}%`,top:`${vp.y/tH*100}%`,width:`${backingW/tW*100}%`,height:`${backingH/tH*100}%`}
@@ -9728,29 +9724,6 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const sg=get2dWide(snap);
       if(sg){sg.setTransform(1,0,0,1,0,0);sg.globalCompositeOperation='copy';sg.drawImage(targetCanvas,0,0);sg.globalCompositeOperation='source-over';pinchSnapRef.current={key:liveSceneKey,canvas:snap};}
     }else if(!heavyForPinch&&pinchSnapRef.current&&targetCanvas===canvasRef.current){pinchSnapRef.current.canvas.width=pinchSnapRef.current.canvas.height=1;pinchSnapRef.current=null;}
-    if (isMain && !windowed) {
-      const nowT = performance.now();
-      // 手勢期間不額外縮製歷史縮圖；畫面仍以原解析度繪製。
-      if (!previewCapture && !isPhotoInteractionBusy() && activePointers.current.size === 0 && !regionSliderHeld.current && nowT > regionLiveUntil.current && nowT - thumbAtRef.current > 400) {
-        thumbAtRef.current = nowT;
-        try {
-          let tc = thumbRef.current;
-          if (!tc) { tc = document.createElement('canvas'); thumbRef.current = tc; }
-          const tk = Math.min(1, 720 / Math.max(targetCanvas.width, targetCanvas.height));
-          const tw = Math.max(1, Math.round(targetCanvas.width * tk));
-          const th = Math.max(1, Math.round(targetCanvas.height * tk));
-          if (tc.width !== tw || tc.height !== th) { tc.width = tw; tc.height = th; }
-          const tg = tc.getContext('2d');
-          if (tg) {
-            tg.imageSmoothingQuality = 'high';
-            // 底圖的選取刻意算在場景順序裡，但絕不能跑進歷史紀錄和草稿縮圖。這次乾淨的重畫限制在現有的縮圖大小，
-            // 不是即時預覽的大小
-            if (selectedRegionPhotoRef.current !== null || creativeSeam.current?.shown) renderToCanvas(tc, s * tk);
-            else tg.drawImage(targetCanvas, 0, 0, tw, th);
-          }
-        } catch { /* 拍不成就算了，下次再拍 */ }
-      }
-    }
 
     // 對齊輔助是場景上方有動畫的 SVG，虛線的相位在動時絕不能重畫原圖或羽化畫布
 
@@ -10161,38 +10134,17 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [renderScene, simple, imageState, layout, canvasRatio, imageTransform, lutRevision]);
 
-  /* ── 首頁的歷史紀錄 ────────────────────────────────────────────────
-     離開創意拼圖時記一筆。key 用「這一次拼圖」的 id（從歷史紀錄點進來的話
-     就沿用那一筆的），所以同一件作品不管進出幾次都只會留最新的一筆，
-     不會每點進去看一次就多一張一模一樣的。 */
-  const histIdRef = useRef(histKey || `collage-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
   /**
-   * 按返回鍵要做的事。原則只有一條：**這條路上不准有任何跟資料量有關的工作**。
-   *
-   * 上一版已經把「把影片寫進資料庫」搬走了，但還留了三件同步的重活在路上：
-   *   ① 為了抹掉選取框，整張拼圖重畫一次；
-   *   ② 把成品編成一張 JPEG（toDataURL）；
-   *   ③ 底是照片時，還要把**原尺寸**那張（可能是 4000×3000）再編一次 JPEG。
-   * 三件都跟素材大小成正比 —— 所以「照片大一點、影片長一點就要等更久」。
-   * 這也是為什麼上一輪量到的 58ms 在手機上仍然是「等很久」：
-   *   量的是桌機，而這三件事在手機上要乘好幾倍。
-   *
-   * 現在整條路只剩兩個動作，兩個都是常數時間、跟素材大小完全無關：
-   *   ① 立旗子 ＋ 暫停影片；② onHome()。
-   * ①～③ 全部搬到 whenIdle：縮圖改成畫面每畫一次就順手留一張乾淨的
-   * （見 renderToCanvas 末尾），另外兩個編碼在主頁畫出來之後才做。
+   * 按返回鍵要做的事：**這條路上不准有任何跟資料量有關的工作**，
+   * 只有兩個常數時間的動作：① 立旗子 ＋ 暫停影片；② onHome()。
    */
   const leaveToHome = useCallback(() => {
     leavingRef.current = true;
     /* 這條路上**只准有這兩件事**，兩件都是常數時間：
          ① 立旗子 ＋ 暫停影片（純狀態改動，不碰任何像素）
-         ② onHome()
-       記錄歷史、編 JPEG、把影片寫進資料庫全部搬到 whenIdle —— 那時候
-       主頁已經畫出來了，慢慢做沒有人會感覺到。縮圖不用現拍：畫面每畫一次
-       就已經留了一張乾淨的（見 renderToCanvas 裡拍縮圖那一段）。 */
+         ② onHome() */
     try { pauseVideos(allVideosRef.current()); } catch { /* 停不了就算了 */ }
     onHome();
-    whenIdle(() => { try { recordHistoryRef.current?.(); } catch { /* 記錄失敗不影響任何事 */ } });
   }, [onHome]);
 
   const requestLeaveToHome = useCallback(async () => {
@@ -10215,7 +10167,6 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         objects: objectsRef.current.map(({ img, ...rest }: any) => rest),
         __histKey: histKey || initialState?.__histKey || null,
       });
-      await recordHistoryRef.current?.();
     }
     onHome(choice === 'save');
   }, [onRequestExit, onHome, initialState, histKey, layout, maskScale, canvasRatio, canvasRatioBeforeFull, holeType, customText, holeSize, sizeJitter,
@@ -10223,82 +10174,6 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       symmetryEnabled, stripeN, stripeDir, stripeAPick, stripeB, glowMode, holeGlow, holeGlowColor,
       glowIdle, glowAmp, glowSpeed, glowMoImg, glowMoText, linkColor]);
 
-  const recordHistory = useCallback(async () => {
-    if (!imageState || sandbox) return;
-    try {
-      const off = getLayoutOffsets();
-      if (!off) return;
-      /* 縮圖用的成品：小一張就夠，首頁只拿它當格子。
-         **拿畫圖時順手留下的那一張**（thumbRef，見 renderToCanvas 末尾）——
-         那張天生沒有選取框，而且早就畫好了。這支現在是在「畫面已經切走」
-         之後才跑的，主畫布已經拆掉，本來也拿不到了。
-         真的沒有留成（極少見：一次都還沒畫完就離開）才退回原本那條路。 */
-      const cv = document.createElement('canvas');
-      const snap = thumbRef.current;
-      const k = Math.max(0.25, 720 / Math.max(off.cw, off.ch));
-      if (snap && snap.width > 0 && snap.height > 0) {
-        cv.width = snap.width; cv.height = snap.height;
-        const g = cv.getContext('2d');
-        if (g) g.drawImage(snap, 0, 0);
-      } else {
-        renderToCanvas(cv, k);
-      }
-      const out = cv.toDataURL('image/jpeg', 0.86);
-      cv.width = cv.height = 0;
-      /* 原圖：當初那個 object URL 載完就收掉了，所以直接把記憶體裡那張
-         重新編一次 —— 點回來的時候才有東西可以接續。 */
-      let srcUrl = out;
-      /* 底是影片的話，要留的是那段影片本人，不是它的某一格。
-         addExport 會 fetch 這條網址、把位元組收成附件，所以直接把 object URL
-         交出去就行 —— 從歷史紀錄點回來時拿到的還是一段影片，不是一張截圖。 */
-      const p0 = photoRegionRef.current?.photos[0];
-      if (isVideoEl(imageState.img) && photoUrlRef.current) {
-        srcUrl = photoUrlRef.current;
-      } else if (p0?.src && tierOf(p0.src)) {
-        /* 分級管理的照片（見 utils/photoTiers）：畫用的那張可能是縮小過的，直接交原始檔（畫質跟原圖一樣） */
-        srcUrl = p0.src;
-      } else {
-        const sc = document.createElement('canvas');
-        sc.width = imageState.originalW || imageState.baseW;
-        sc.height = imageState.originalH || imageState.baseH;
-        const sx = sc.getContext('2d');
-        if (sx) {
-          sx.drawImage(imageState.img, 0, 0, sc.width, sc.height);
-          srcUrl = sc.toDataURL('image/jpeg', 0.92);
-        }
-        sc.width = sc.height = 0;
-      }
-      /* ── 重的那一段排到「畫面已經切走」之後 ──────────────────────────
-         addExport 要把整段影片讀進 IndexedDB（一段 20MB 的片子就是 20MB 的
-         fetch ＋ SHA-256 ＋ 寫入），全部在主執行緒上。放在這裡直接跑的話，
-         使用者按下返回之後就是盯著原地不動的畫面等它做完。
-         參數在這一行**同步**準備好（下面那個物件），只把「真的去做」延到
-         連續兩格畫面之後 —— 那時候主頁已經畫出來了，慢一點也沒人感覺得到。 */
-      const payload = {
-        simple: simple ? 1 : 0,
-        photoRegion: photoRegionRef.current,
-        layout, maskScale, canvasRatio, canvasRatioBeforeFull, holeType, customText, holeSize, sizeJitter, holeAngle,
-        holeCount, holes, maskColor, patternType, dotColor, dotSize, dotGap, dotSquash, symmetryEnabled,
-        stripeN, stripeDir, stripeA: stripeAPick, stripeB,
-        glowMode, holeGlow, holeGlowColor, glowIdle, glowAmp, glowSpeed, glowMoImg, glowMoText, linkColor,
-        /* 新增進來的內容（圖片／文字／圖形）也要一起記 —— 少了這一項的話，
-           所以從歷史紀錄點回來時，設定都在、但「先前導入的東西」整批不見。
-
-           img 是 DOM 元素，JSON 化之後只會剩一個空物件，所以先拿掉；
-           照片本身靠 src 留著（addExport 會把 src 的內容另外收成附件，
-           點回來時再換成一條新的網址），回來之後照 src 重載一張就行。 */
-        objects: objectsRef.current.map(({ img, ...rest }: any) => rest),
-      };
-      const key = histIdRef.current;
-      await addExport('collage', out, srcUrl, payload, key);
-    } catch { /* 記錄失敗不能影響離開 */ }
-  }, [imageState, getLayoutOffsets, renderToCanvas, layout, maskScale, canvasRatio, canvasRatioBeforeFull, holeType, customText,
-      holeSize, sizeJitter, holeAngle, holeCount, holes, maskColor, patternType, dotColor,
-      dotSize, dotGap, dotSquash, symmetryEnabled, glowMode, holeGlow, holeGlowColor, glowIdle, glowAmp, glowSpeed,
-      glowMoImg, glowMoText, linkColor]);
-  /* leaveToHome 定義在 recordHistory 前面（它要先煞車再記錄），所以走 ref */
-  const recordHistoryRef = useRef(recordHistory);
-  recordHistoryRef.current = recordHistory;
 
   /** 下面那個 useLayoutEffect 已經同步畫過的那一版（哪一支 renderToCanvas、畫在幾倍） */
   const syncDrawnRef = useRef<{ fn: any; ps: number } | null>(null);

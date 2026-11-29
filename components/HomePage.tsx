@@ -7,7 +7,6 @@ import { Icon } from './Icon';
 import { LOCALES, changeLocale, getLocale } from '../utils/locale';
 import { isNative } from '../utils/native';
 import { nativeDialog, closeNativeDialog, nativeSheet, closeNativeSheet, onNativeSheet, type NativeSheetPage } from '../utils/nativeGlass';
-import { exportsStatus, subscribeExports, removeExport, type ExportMeta } from '../utils/exportHistory';
 import { haptic } from '../utils/haptics';
 import {
   type AuthUser, isAuthReady, authErrText, getUser, onAuthChange,
@@ -34,8 +33,6 @@ interface HomePageProps {
   /** 點陣文字（圖片轉點字圖案） */
   onOpenDotArt?: () => void;
   /** 導出紀錄，新的在前面 */
-  recent?: ExportMeta[];
-  onOpenRecent?: (id: string) => void;
 }
 
 /** Material Symbols 沒有 IG 的標誌，自己畫：圓角方框 + 鏡頭圓 + 右上角那點 */
@@ -46,17 +43,6 @@ const InstagramGlyph: React.FC<{ className?: string }> = ({ className = 'w-[18px
     <circle cx="17.2" cy="6.8" r="1.15" fill="currentColor" />
   </svg>
 );
-
-/** 「3 小時前」這種相對時間。剛存的就寫「剛剛」 */
-const timeAgo = (at: number): string => {
-  const s = Math.max(0, Math.floor((Date.now() - at) / 1000));
-  if (s < 60) return '剛剛';
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m} 分鐘前`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h} 小時前`;
-  return `${Math.floor(h / 24)} 天前`;
-};
 
 /** 還沒有內容的格子：跟上面那排功能按鈕同一個底色，不要另外畫斜線 */
 const EMPTY_TILE = 'bg-white/[0.06] border border-white/10';
@@ -149,10 +135,10 @@ const LEGAL: Record<'terms' | 'privacy', { updated: string; intro?: string; sect
   privacy: {
     updated: '2026 年 11 月',
     sections: [
-      ['一、照片與影片', 'Abai 的所有編輯皆於您的裝置上完成，草稿與歷史紀錄亦僅儲存於本機。Abai 未設置自有伺服器，不會上傳您的照片或影片。'],
+      ['一、照片與影片', 'Abai 的所有編輯皆於您的裝置上完成，草稿亦僅儲存於本機。Abai 未設置自有伺服器，不會上傳您的照片或影片。'],
       ['二、裝置權限', '相機權限僅於拍攝時使用；照片權限僅於匯入照片或儲存作品時使用。您可隨時於系統設定中調整權限。'],
       ['三、帳號資料', '登入為選用功能。登入後，帳號資料由 Supabase 保存，僅用於辨識帳號，不包含任何照片或影片。使用 Google 或 Apple 登入時，另適用其隱私權政策。'],
-      ['四、資料刪除', '您可於 App 內刪除帳號，帳號資料將一併刪除。裝置上的草稿與歷史紀錄可由您隨時自行刪除。'],
+      ['四、資料刪除', '您可於 App 內刪除帳號，帳號資料將一併刪除。裝置上的草稿可由您隨時自行刪除。'],
       ['五、政策修訂', '本政策如有修訂，將於 App 內公告。'],
       ['六、聯絡我們', `如對隱私權有任何疑問，請透過「問題反饋」聯繫：\n${CONTACT_EMAIL}`],
     ],
@@ -303,7 +289,7 @@ const NAV_ITEMS = [
 
 export const HomePage: React.FC<HomePageProps> = ({
   onOpenCamera, onImportPhoto, onImportToCollage, onOpenLayout, onOpenBeauty, onOpenMatch, onOpenArt, onOpenDotArt,
-  recent = [], onOpenRecent,
+
 }) => {
   const [nav, setNav] = useState<string>('home');
   const [libQuery, setLibQuery] = useState('');
@@ -883,7 +869,6 @@ export const HomePage: React.FC<HomePageProps> = ({
 
   /* 歷史紀錄的張數會影響上半屏的高度，模板那一段的位置跟著變 —— 門檻要重算。
      只是把快取作廢，下一次捲動才會真的去量，這裡不做任何量測。 */
-  useEffect(() => { resetNavThresh(); }, [recent.length]);
 
   /** 捲動停下來之後才做的事（目前只有補寫 --hero-range） */
   const scrollIdle = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -945,9 +930,6 @@ export const HomePage: React.FC<HomePageProps> = ({
     match: onOpenMatch,
   };
 
-  /* 歷史紀錄 —— 點一張就回到它導出當下的編輯狀態，沒導出過的位子留空格。
-     本來在首頁第一屏，現在搬到「我的」；抽成一個變數，之後想放回去或
-     兩邊都放都只要引用它。 */
   /* ── 暫時的：示意圖（主視覺／橫幅／模板格子共用一套）──────────── */
   const previewInputRef = useRef<HTMLInputElement>(null);
   const previewKeyRef = useRef<string>('');
@@ -987,17 +969,6 @@ export const HomePage: React.FC<HomePageProps> = ({
     } catch { /* 這張讀不進來就維持原狀 */ }
     finally { URL.revokeObjectURL(url); }
   };
-
-  /* 歷史紀錄的狀態。「一筆都沒有」跟「資料庫開不起來」看起來一模一樣，
-     所以在「我的」那一頁寫一行出來 —— 出問題時看得出是哪一種。 */
-  const [histStat, setHistStat] = useState<{ ok: boolean; rows: number; usable: number } | null>(null);
-  useEffect(() => {
-    let alive = true;
-    const read = () => { exportsStatus().then(r => { if (alive) setHistStat(r); }).catch(() => {}); };
-    read();
-    const off = subscribeExports(read);
-    return () => { alive = false; off(); };
-  }, []);
 
   /** 主視覺要畫哪一張：**只認自己匯入的那張**。
       沒挑的時候不要自動抓最近一張作品（recent[0]）—— 不然每存一次檔，
@@ -1087,47 +1058,6 @@ export const HomePage: React.FC<HomePageProps> = ({
     </span>
   );
 
-  /**
-   * 歷史紀錄的格子。首頁放 10 格（每排五個、兩排），「我的」那一頁也是 10 格。
-   * 格子是正方形。
-   * 兩邊是同一顆元件、同一份資料，只有格數不一樣。
-   * 空的位子畫虛線框加一個加號，點下去就直接去挑照片 ——
-   * 本來只是灰底，看不出來可以做什麼。
-   */
-  /* 長按一張歷史紀錄（0.5 秒）→ 問一次 → 刪除。長按觸發後，放開時那一下 click 不算（不會順便打開它）。
-     手指移動超過 10px 就當作在捲動，取消長按。 */
-  const [histDel, setHistDel] = useState<string | null>(null);
-  const [histDelBusy, setHistDelBusy] = useState(false);
-  const pressRef = useRef<{ id: string; x: number; y: number; timer: number; fired: boolean } | null>(null);
-  const pressStart = (id: string, e: React.PointerEvent) => {
-    if (pressRef.current) window.clearTimeout(pressRef.current.timer);
-    const p = { id, x: e.clientX, y: e.clientY, fired: false, timer: 0 };
-    p.timer = window.setTimeout(() => { p.fired = true; haptic('press'); askHistDel(id); }, 500);
-    pressRef.current = p;
-  };
-  const pressMove = (e: React.PointerEvent) => {
-    const p = pressRef.current;
-    if (p && !p.fired && (Math.abs(e.clientX - p.x) > 10 || Math.abs(e.clientY - p.y) > 10)) { window.clearTimeout(p.timer); pressRef.current = null; }
-  };
-  const pressEnd = () => { const p = pressRef.current; if (p && !p.fired) { window.clearTimeout(p.timer); pressRef.current = null; } };
-  const confirmHistDel = async (target = histDel) => {
-    if (!target || histDelBusy) return;
-    setHistDelBusy(true);
-    try { await removeExport(target); haptic('success'); } catch { haptic('error'); }
-    finally { setHistDelBusy(false); setHistDel(null); }
-  };
-  /* App 裡：原生的深色詢問框（跟儲存旁 ⋯ 選單同一種材質）；外掛不在才用網頁的框 */
-  const askHistDel = (id: string) => {
-    if (!isNative()) { setHistDel(id); return; }
-    void nativeDialog({
-      title: '刪除這筆紀錄', message: '只會刪除 App 內的紀錄，已存到相簿的照片不受影響',
-      buttons: [{ id: 'delete', title: '刪除', role: 'primary' }, { id: 'cancel', title: '取消' }], style: 'dark',
-    }).then(r => {
-      if (pressRef.current?.id === id) pressRef.current = null;
-      if (r === null) setHistDel(id);
-      else if (r === 'delete') void confirmHistDel(id);
-    });
-  };
   const copyEmailRef = useRef(copyEmail); copyEmailRef.current = copyEmail;
   /* ── 設定（App 裡改成原生的深色玻璃面板，跟儲存旁 ⋯ 選單同一種材質）──
      設定、語言、條款、隱私權每一頁都由原生面板顯示（原地換頁）；外掛不在才用網頁的面板 */
@@ -1162,50 +1092,6 @@ export const HomePage: React.FC<HomePageProps> = ({
     void nativeSheet(page).then(ok => { if (!ok) setWebSettings(true); });
   }, [settingsOpen, settingsPage, webSettings, copied]);
   useEffect(() => () => { void closeNativeSheet(); }, []);
-  const historyGrid = (slots: number) => (
-    <div className="grid grid-cols-5 gap-2">
-      {Array.from({ length: slots }, (_, i) => {
-        const item = recent[i];
-        if (!item) {
-          return (
-            <button
-              key={`slot-${i}`}
-              onClick={onImportPhoto}
-              aria-label="匯入照片"
-              className="aspect-square rounded-[10px] border border-dashed border-white/15 flex items-center justify-center text-white/25 active:scale-[0.97] transition-transform duration-300"
-            >
-              <Icon name="add" className="text-[20px]" />
-            </button>
-          );
-        }
-          /* 縮圖偶爾會做不出來（手機解不動那張成品）。那時候不要掛一張破圖，
-             畫成一塊素色的磚就好 —— 這一筆照樣點得開。 */
-          const src = item.thumb || item.hero || '';
-          return (
-            <button
-              key={item.id}
-              onClick={() => {
-                const p = pressRef.current;
-                if (p && p.id === item.id && p.fired) { pressRef.current = null; return; }   // 剛剛是長按，不要順便打開
-                onOpenRecent?.(item.id);
-              }}
-              onPointerDown={e => pressStart(item.id, e)}
-              onPointerMove={pressMove}
-              onPointerUp={pressEnd}
-              onPointerCancel={pressEnd}
-              onContextMenu={e => e.preventDefault()}
-              title={`${timeAgo(item.at)}導出`}
-              className={`relative aspect-square rounded-[10px] overflow-hidden border border-white/10 p-0 active:scale-[0.97] transition-transform duration-300 ${src ? '' : 'bg-white/[0.07] flex items-center justify-center text-white/25'}`}
-            >
-              {src
-                ? <img src={src} alt="" className="w-full h-full object-cover" draggable={false} />
-                : <Icon name="image" className="text-[18px]" />}
-            </button>
-          );
-      })}
-    </div>
-  );
-
   /** 修圖首頁的推薦：五格直式 3:4，每格都能自行上傳圖片預覽。 */
   const recommendationSection = (
     /* 高度維持原本兩排歷史紀錄所佔的空間，首頁其餘內容不會因換區塊而下移。 */
@@ -1310,24 +1196,6 @@ export const HomePage: React.FC<HomePageProps> = ({
             </button>
           </div>
 
-
-          {/* 歷史紀錄（完整版）——首頁那一排的「查看全部」就是跳到這裡。
-               20 格、每排五個（四排）；還沒導出過的位子留空格，點下去直接去挑照片。
-               首頁那一排維持 10 格（那裡只是快捷，不是全部）。 */}
-          <div className="mt-8">
-            <div className="flex items-baseline justify-between mb-2">
-              <span className="text-[12px] font-bold tracking-[0.14em] text-white/55">歷史紀錄</span>
-              {/* 小小一行狀態。正常時就是「已存 N 筆」；
-                   資料庫開不起來時會直接說出來，不會再靜靜地什麼都不顯示。 */}
-              <span className="text-[10px] tracking-[0.1em] text-white/25">
-                {histStat == null ? ''
-                  : !histStat.ok ? '無法讀取紀錄'
-                  : histStat.rows === histStat.usable ? `已存 ${histStat.rows} 筆`
-                  : `已存 ${histStat.rows} 筆・${histStat.rows - histStat.usable} 筆缺原圖`}
-              </span>
-            </div>
-            {historyGrid(20)}
-          </div>
 
           {/* 登出與刪除帳號都收進帳號設定那一頁了（點上面那列右邊的箭頭） */}
         </div>
@@ -1564,7 +1432,7 @@ export const HomePage: React.FC<HomePageProps> = ({
         </button>
         </div>
 
-        {/* 首頁只顯示推薦；歷史紀錄集中在「我的」。 */}
+        {/* 首頁只顯示推薦 */}
         <div className="relative z-10 mt-[12px] shrink-0">{recommendationSection}</div>
       </div>
 
@@ -2003,54 +1871,6 @@ export const HomePage: React.FC<HomePageProps> = ({
         )}
       </AnimatePresence>
 
-      {/* --- 刪除一筆歷史紀錄（長按觸發）：跟刪除帳號同一款確認視窗 --- */}
-      <AnimatePresence>
-        {histDel && (
-          <motion.div
-            key="histdel"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: motionSec('homeBackdrop') }}
-            onClick={() => {
-              /* 長按到 0.5 秒時視窗就出來了，手指放開時那一下 click 會落在這層背景上 —— 那一下不算，不然視窗一出來就被關掉 */
-              const p = pressRef.current;
-              if (p && p.fired) { pressRef.current = null; return; }
-              if (!histDelBusy) setHistDel(null);
-            }}
-            className="absolute inset-0 z-[70] flex items-center justify-center px-8 bg-black/80 backdrop-blur-sm"
-          >
-            <motion.div
-              initial={{ scale: 0.94, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.94, opacity: 0 }}
-              transition={{ duration: motionSec('homeDialog'), ease: [0.16, 1, 0.3, 1] }}
-              onClick={e => e.stopPropagation()}
-              className="w-full max-w-[320px] rounded-[20px] bg-[#141414] border border-white/10 p-6"
-            >
-              <p className="text-[15px] font-black tracking-[0.04em] text-white">刪除這筆紀錄</p>
-              {/* 一行放完：字級跟著視窗內容的寬度縮（視窗最寬 320px、左右各留 24px），最大 11px，很窄的手機也不會換行 */}
-              <p className="mt-2 whitespace-nowrap leading-relaxed text-white/45" style={{ fontSize: 'min(11px, calc((min(320px, 100vw - 64px) - 48px) / 23.5))' }}>只會刪除 App 內的紀錄，已存到相簿的照片不受影響</p>
-              <div className="mt-5 flex gap-3">
-                <button
-                  onClick={() => setHistDel(null)}
-                  disabled={histDelBusy}
-                  className="flex-1 h-[46px] rounded-[12px] bg-white/[0.06] border border-white/10 text-[13px] font-bold text-white/70 active:scale-[0.98] transition-transform disabled:opacity-30"
-                >
-                  取消
-                </button>
-                <button
-                  onClick={() => void confirmHistDel()}
-                  disabled={histDelBusy}
-                  className="flex-1 h-[46px] rounded-[12px] bg-white text-black text-[13px] font-black active:scale-[0.98] transition-transform disabled:opacity-40"
-                >
-                  刪除
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
       {/* --- 刪除帳號：不可逆，所以一定要再問一次 --- */}
       <AnimatePresence>

@@ -11,7 +11,6 @@ import { BusyLayer, HeldBusy, afterBusyPainted } from './BusyLayer';
 import { ImportSpinner } from './BusySpinner';
 import React, { useState, useRef, useEffect, useCallback, useLayoutEffect } from 'react';
 import { saveDraft as saveToolDraft } from '../utils/toolDraft';
-import { addExport } from '../utils/exportHistory';
 import { Icon } from './Icon';
 import { useAlignPad, ALIGN_FILL_CSS, paintedWhenDecoded, useOriginalImage, drawOriginalInto, centerViewToShared, sharedToCenterView, type AlignRect, type StudioViewApi } from './studioAlign';
 import { ChevronLeft } from 'lucide-react';
@@ -1555,27 +1554,6 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     else render();
   }, [showOriginal, isLoading, render]);
 
-  /* 上一次「存進歷史紀錄」時做到第幾步。
-     按過儲存之後直接離開，不該又用預覽再蓋一筆一模一樣的。 */
-  const recordedOpsRef = useRef(-1);
-
-  /** 離開美顏時，如果動過但沒有儲存，也記一筆到歷史紀錄。
-      縮圖直接用畫面上的預覽（已經是顯示解析度，很小很安全）——
-      跟「修圖」那邊的做法完全一樣。 */
-  const recordProgress = useCallback(async () => {
-    const s = sessionRef.current;
-    if (!s || s.opsApplied <= 0) return;                 // 一筆都沒動過
-    if (recordedOpsRef.current === s.opsApplied) return; // 這個狀態剛剛已經記過了
-    const cv = viewRef.current;
-    if (!cv || !cv.width || !cv.height) return;
-    try {
-      // 畫面上可能正按著「看原圖」，那張是原圖不是成品 —— 先用同一支 render 重畫回來
-      if (showOriginal) render();
-      recordedOpsRef.current = s.opsApplied;
-      await addExport('beauty', cv.toDataURL('image/png'), imageSrc, { ops: s.ops.slice(0, s.opsApplied) });
-    } catch { /* 記錄失敗不能影響離開 */ }
-  }, [imageSrc, showOriginal, render]);
-
   const requestLeave = useCallback(async () => {
     const currentOps = sessionRef.current?.opsApplied ?? 0;
     if (currentOps === initialOpsCountRef.current) {
@@ -1587,10 +1565,9 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     if (choice === 'save') {
       const s = sessionRef.current;
       if (s) await saveToolDraft('beauty', imageSrc, { ops: s.ops.slice(0, s.opsApplied) });
-      await recordProgress();
     }
     onCancel(choice === 'save');
-  }, [initialState, onRequestExit, onCancel, imageSrc, recordProgress]);
+  }, [initialState, onRequestExit, onCancel, imageSrc]);
 
   // ---------------------------------------------------------------
   // 全解析度輸出：把記錄下來的每一筆操作，在原圖解析度重跑一次
@@ -1710,10 +1687,6 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
         finalUrlRef.current = url;
         setFinalImage(url);
         setSaveState('success');
-        // 首頁的「最近輸出」：記下成品縮圖＋這張圖導出當下的原圖與筆觸
-        const cur = sessionRef.current;
-        if (cur) recordedOpsRef.current = cur.opsApplied;
-        addExport('beauty', url, imageSrc, cur ? { ops: cur.ops.slice(0, cur.opsApplied) } : null);
       }
       else setSaveState('idle');
     }, 40);
@@ -1825,7 +1798,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
           <ExportActionLift />
           <header className="h-14 flex items-center px-5 shrink-0 z-20 bg-black/40 backdrop-blur-xl">
             <button
-              onClick={() => { recordProgress(); onHome(); }}
+              onClick={() => { onHome(); }}
               className="p-2 -ml-2 text-[#888] hover:text-white transition-colors active:scale-90"
             >
               <Icon name="chevron_left" className="text-2xl" />

@@ -119,7 +119,6 @@ import {effectDetailIcon} from '../utils/effectDetailIcons';
 import { orderEffectCards } from '../utils/effectDisplayOrder';
 import { saveDraft, loadDraft, clearDraft, hasDraft } from '../utils/collageDraft';
 import { CLASSIC_COORDINATE_VERSION, joinLegacyPages } from '../utils/classicPageCoordinates';
-import { addExport } from '../utils/exportHistory';
 // 匯出成品一律走這一支（內建 toBlob 的看門狗，見那個檔案的說明）
 import { canvasToUrl } from '../utils/blobUrl';
 import { SYMBOLS, SYMBOL_LAYOUT } from '../utils/symbols';
@@ -14243,11 +14242,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       不然剛排隊的那次存檔會在清掉之後又寫回去。 */
   const leftRef = useRef(false);
 
-  /* ── 歷史紀錄 ────────────────────────────────────────────────────
-     一份拼圖是好幾張照片拼起來的，沒有「那一張原圖」——
-     所以用一個開工具時產生的 id 當識別，同一份不管記幾次都只留最新的一筆。 */
-  const histKeyRef = useRef(`layout-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
-  const recordedRef = useRef('');
   const exitBaselineRef = useRef('');
   useEffect(() => {
     if (!draftReady || exitBaselineRef.current) return;
@@ -14256,43 +14250,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     }, 500);
     return () => clearTimeout(t);
   }, [draftReady, pages, floatingImages, brushStrokes, selectedRatio, isLandscape]);
-  const recordProgress = async () => {
-    const empty = floatingImages.length === 0 && brushStrokes.length === 0 && pages.every(p => p.layouts.length === 0);
-    if (empty) return;
-    const state = { pages, floatingImages, brushStrokes, selectedRatio, isLandscape,
-      coordinateVersion: CLASSIC_COORDINATE_VERSION, pageWidth: previewW };
-    const sig = JSON.stringify(state);
-    if (recordedRef.current === sig) return;
-    recordedRef.current = sig;
-    try {
-      /* 版面是 DOM 畫的，沒有現成的畫布可以截 —— 用導出那一支靜靜地烤一張小的。
-         stillOnly：歷史紀錄的縮圖只要一張圖，不必為它錄一整段影片。 */
-      const r = await handleExport({ silent: true, previewWidth: 480, stillOnly: true });
-      const url = r && 'urls' in r ? r.urls[0] : null;
-      if (!url) return;
-      /* 原圖那一格放的是「拼好的成品」：真正還原用的是 state（裡面每一張照片
-         都會被 exportHistory 收成附件）。 */
-      await addExport('layout', url, url, state, histKey || histKeyRef.current);
-      URL.revokeObjectURL(url);
-    } catch { /* 記錄失敗不能影響離開 */ }
-  };
 
-  /**
-   * 離開拼圖＝這一份結束了。
-   *
-   * **不等歷史紀錄做完**。這裡不 `await recordProgress()` 才 onHome()，
-   * 而 recordProgress 要把整張拼圖重烤一次 —— 按下返回鍵之後要乾等好幾秒，
-   * 畫面完全沒有反應。
-   *
-   * 做法：先把烤縮圖那件事「發動」（它前面那段是同步的，趁元件還在時跑掉），
-   * 然後**立刻**回主頁；剩下的部分在背景自己跑完再寫進歷史。
-   * 這樣做安全的原因是 handleExport 只依賴：
-   *   ‧ 閉包裡的 pages / floatingImages（值，元件收掉也還在）
-   *   ‧ 每一層的 blob 網址（沒有人在卸載時回收它們）
-   *   ‧ 自己開的離屏畫布
-   * 全都不需要這顆元件還掛在畫面上。實測：按下去 18ms、主頁 186ms 就出來，
-   * 縮圖在 1.2 秒後才在背景烤，完全不擋路。
-   */
+  /** 離開拼圖＝這一份結束了。選「保存」就存草稿，選「放棄」就清掉 */
   const leavingRef = useRef(false);
   const handleLeave = async () => {
     if (leavingRef.current) return;
@@ -14309,11 +14268,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     leavingRef.current = true;
     leftRef.current = true;
     if (choice === 'save') {
-      await Promise.all([
-        recordProgress(),
-        saveDraft({ pages, floatingImages, brushStrokes, selectedRatio, isLandscape,
-          coordinateVersion: CLASSIC_COORDINATE_VERSION, pageWidth: previewW }),
-      ]);
+      await saveDraft({ pages, floatingImages, brushStrokes, selectedRatio, isLandscape,
+        coordinateVersion: CLASSIC_COORDINATE_VERSION, pageWidth: previewW });
     } else {
       await clearDraft();
     }

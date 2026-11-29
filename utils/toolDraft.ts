@@ -68,7 +68,7 @@ function rawOpen(version?: number): Promise<IDBDatabase | null> {
  * 被 tx() 吞成 null。使用者看到的就是「離開再回來，草稿永遠不見」，
  * 而且完全沒有錯誤訊息，重開 App 也不會好。
  *
- * 修法跟 exportHistory.ts 完全一樣（那邊踩過同一個坑）：
+ * 修法：
  * 先用「現在的版本」開，發現沒有那個 store 就把版本加一、逼它跑一次升級補上；
  * 也不再寫死版本 1 —— 萬一裝置上的版本比 1 高，指定 1 會直接 VersionError。
  */
@@ -218,7 +218,7 @@ async function keepAsFile(src: string): Promise<string | null> {
  * 現在：
  *   ‧ 讀取一定要「確定成功」才清；任何一步讀不到就整次不清（寧可多留，不可錯刪）
  *   ‧ 清理和存檔共用同一把鎖：清理進行中，存檔等它；存檔進行中，清理等它
- *   ‧ 草稿以外的人要讀草稿檔（例如「最近輸出」讀原圖）先借用（leaseDraftUrl），借用中的檔案不刪
+ *   ‧ 草稿以外的程式要讀草稿檔時先借用（leaseDraftUrl），借用中的檔案不刪
  * 延後幾秒只是把連續的存檔合併成一次清理（省工），不再拿來當安全機制。 */
 let pruning: Promise<void> | null = null;
 const leases = new Map<string, number>();

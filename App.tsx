@@ -77,7 +77,6 @@ import {
   clearDraft as clearToolDraft,
   type ToolKind,
 } from './utils/toolDraft';
-import { listExports, loadExport, subscribeExports, type ExportMeta } from './utils/exportHistory';
 import type { ExitChoice } from './types';
 import { watchAppUpdates } from './utils/appUpdate';
 import { trimMemory, watchMemoryPressure } from './utils/memoryPressure';
@@ -109,18 +108,6 @@ const HistoryLoadingIndicator: React.FC = () => (
   </div>
 );
 
-/** 歷史作品先解碼再換頁，避免編輯器先以空白／黑底掛載一幀。 */
-const preloadHistoryImage = async (src?: string | null) => {
-  if (!src) return;
-  await new Promise<void>((resolve) => {
-    const image = new Image();
-    image.onload = () => resolve();
-    image.onerror = () => resolve();
-    image.src = src;
-    if (image.complete) resolve();
-  });
-};
-
 const App: React.FC = () => {
   useEffect(() => {
     // 選用字型的下載不能卡住開機時等字型的那一步
@@ -150,9 +137,16 @@ const App: React.FC = () => {
   const [resuming, setResuming] = useState(false);
   /* 以前「被系統關掉就自動接回」的記號（已拿掉這個功能，一律先問）：舊版留下的兩筆資料清掉一次 */
   useState(() => { try { localStorage.removeItem('abai-active-tool'); localStorage.removeItem('abai-crash-log'); } catch { /* 私密瀏覽 */ } return 0; });
+  /* 歷史紀錄（最近輸出）整個拿掉了：舊版存在手機裡的紀錄（每筆都有一張原圖）清掉，把空間還給使用者。
+     等首頁畫出來、閒下來才清，不擋開機。草稿（abai-tools、經典拼圖的草稿）完全不碰 */
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      try { localStorage.removeItem('abai:exports'); } catch { /* 私密瀏覽 */ }
+      try { if (typeof indexedDB !== 'undefined') indexedDB.deleteDatabase('abai-exports'); } catch { /* 刪不了就算了 */ }
+    }, 4000);
+    return () => window.clearTimeout(t);
+  }, []);
 
-  /* 首頁的「最近輸出」。每次回到首頁重讀一次，剛導出的那張才會馬上出現 */
-  const [recentExports, setRecentExports] = useState<ExportMeta[]>([]);
   const [toolDraftState, setToolDraftState] = useState<any>(null);
   const [currentView, setCurrentView] = useState<AppView>('home');
   /* 主畫面 App 不會自己換新版：回到前景時檢查，只在首頁才重新載入。 */
@@ -688,61 +682,6 @@ const App: React.FC = () => {
     }
   };
 
-  /**
-   * 回首頁就把導出紀錄重讀一次。
-   * 另外訂閱變動 —— 離開工具時那筆是非同步寫進去的，會晚於這次重讀。
-   */
-  useEffect(() => {
-    if (currentView !== 'home') return;
-    let alive = true;
-    const reload = () => { listExports().then(list => { if (alive) setRecentExports(list); }); };
-    reload();
-    const off = subscribeExports(reload);
-    return () => { alive = false; off(); };
-  }, [currentView]);
-
-  /** 點最近輸出：把當時的原圖與參數餵回工具，回到導出當下的編輯狀態 */
-  const handleOpenRecent = async (id: string) => {
-    const rec = await loadExport(id);
-    if (!rec) return;
-    await preloadHistoryImage(rec.src);
-    setToolDraftState(rec.meta.state ?? null);
-    // 沿用這一筆的 key：等一下工具再記一次的時候是「更新這一筆」，不是多一筆
-    setHistKey(rec.meta.photoKey ?? null);
-    if (rec.meta.tool === 'layout') {
-      /* 經典拼圖的紀錄要回到經典拼圖：state 裡有每一頁與每一個圖層
-         （照片是當附件存的），所以回來之後每個物件都還能拖、還能改，
-         不是一張已經拼死的圖。 */
-      setLayoutInitialFiles([]);
-      setLayoutKey(prev => prev + 1);
-      setCurrentView('layout');
-      return;
-    }
-    if (rec.meta.tool === 'collage') {
-      /* 創意拼圖的紀錄要回到創意拼圖 —— 丟去編輯器的話開起來是另一個工具。
-         存的是圖片內容，轉成 File 再餵回去（工具本來就吃 File）。 */
-      try {
-        const blob = await (await fetch(rec.src)).blob();
-        setCollageInitialFile(new File([blob], 'abai.jpg', { type: blob.type || 'image/jpeg' }));
-        setCollageSimple(rec.meta.state?.simple === 1);
-        setCollageKey(prev => prev + 1);
-        setCurrentView('collage');
-        return;
-      } catch { /* 拿不到就照舊丟去編輯器 */ }
-    }
-    if (rec.meta.tool === 'beauty') {
-      setBeautyImage(rec.src);
-      setBeautyKey(prev => prev + 1);
-      setCurrentView('beauty');
-    } else {
-      setEditorImage(rec.src);
-      setEditorImages([rec.src]);
-      setEditorFile(null);
-      setEditorKey(prev => prev + 1);
-      setCurrentView('editor');
-    }
-  };
-
   /** 不接續：兩份草稿都收掉，從乾淨的首頁開始 */
   /* 回到主頁：導入過場的替身（掛在整個頁面上的那張照片）一定收掉。它只用在「從主頁飛進工具」，
      回到主頁代表這趟已經結束了 —— 不然還沒落地就返回時，它會蓋在主頁上最久 12 秒 */
@@ -985,8 +924,6 @@ const App: React.FC = () => {
             /* 使用者挑照片的這段時間，背景先把線稿模型下載、載好 */
             import('./utils/dotArt').then(m => m.warmLineArtModel()).catch(() => {});
           }}
-          recent={recentExports}
-          onOpenRecent={handleOpenRecent}
         />
       )}
 

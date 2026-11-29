@@ -11,7 +11,6 @@ const readPixels = (c: HTMLCanvasElement): Uint8ClampedArray | null => {
     const d = g.getImageData(0, 0, t.width, t.height).data; t.width = t.height = 0; return d;
   } catch { return null; }
 };
-import { addExport } from '../utils/exportHistory';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { saveDraft } from '../utils/toolDraft';
 import type { ExitChoice } from '../types';
@@ -768,23 +767,6 @@ skinRef.current=null;weightRef.current=null;setSrcImg(image);/* 還沒選參考�
     },
   };
 
-  const recordedRef = useRef('');
-  const record = useCallback(async (outUrl?: string) => {
-    if (!srcImg || !luts || !referenceSrc) return;   // 還沒挑參考圖＝什麼都還沒做
-    const sig = JSON.stringify({ picked, strength, referenceSrc });
-    if (recordedRef.current === sig) return;
-    recordedRef.current = sig;
-    let url = outUrl || null;
-    const mine = !outUrl;
-    try {
-      if (!url) url = await renderResult();
-      if (!url) return;
-      await addExport('match', url, imageSrc, { picked, strength, referenceSrc });
-    } catch { /* 記錄失敗不能影響離開 */ }
-    finally { if (mine && url) revokeUrl(url); }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [srcImg, luts, referenceSrc, picked, strength, imageSrc, renderResult]);
-
   const exitPending=useRef(false);
   const leave = async () => {
     if(exitPending.current)return;exitPending.current=true;
@@ -792,7 +774,7 @@ skinRef.current=null;weightRef.current=null;setSrcImg(image);/* 還沒選參考�
       if(!referenceSrc){onCancel();return;}
       const choice=onRequestExit?await onRequestExit():'discard';
       if(choice==='cancel')return;
-      if(choice==='save'){await saveDraft('match',imageSrc,matchState());await record();}
+      if(choice==='save'){await saveDraft('match',imageSrc,matchState());}
       onCancel(choice==='save');
     }finally{exitPending.current=false;}
   };
@@ -812,7 +794,6 @@ skinRef.current=null;weightRef.current=null;setSrcImg(image);/* 還沒選參考�
         finalPreviewRef.current = previewUrl;
         setFinalPreview(previewUrl);
         putFinal(fin);
-        await record(previewUrl);
         return;
       }
       if (base) revokeUrl(base);
@@ -828,7 +809,6 @@ skinRef.current=null;weightRef.current=null;setSrcImg(image);/* 還沒選參考�
         finalPreviewRef.current = previewUrl;
         setFinalPreview(previewUrl);
         putFinal(big);
-        await record(previewUrl);
         return;
       }
     }
@@ -845,7 +825,6 @@ skinRef.current=null;weightRef.current=null;setSrcImg(image);/* 還沒選參考�
     finalPreviewRef.current = previewUrl;
     setFinalPreview(previewUrl);
     putFinal(fileUrl);
-    await record(previewUrl);
   };
 
   const handleSave = () => {
