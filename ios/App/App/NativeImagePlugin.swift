@@ -36,6 +36,8 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "persist", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "keepDir", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "draftFile", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "draftFiles", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "beginBackgroundTask", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "endBackgroundTask", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "capabilities", returnType: CAPPluginReturnPromise),
@@ -322,6 +324,59 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
             return !FileManager.default.fileExists(atPath: u.path)
         }
         call.resolve(["path": ABAIImageCore.keepDir.standardizedFileURL.path, "missing": missing])
+    }
+
+    // ── 草稿用的照片檔 ─────────────────────────────────────────────
+    // 草稿不再把照片的位元組複製進網頁的資料庫：原生檔案「複製」進草稿資料夾，草稿只記路徑。
+    // APFS 上 copyItem 是檔案複製（clonefile）：不實際複製資料、不多佔空間、幾乎瞬間完成。
+    // 放在 Application Support（系統清暫存不會清到），並且不進 iCloud 備份。
+    private static let draftDir: URL = {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+        var dir = base.appendingPathComponent("abai-drafts", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var rv = URLResourceValues(); rv.isExcludedFromBackup = true
+        try? dir.setResourceValues(rv)
+        return dir
+    }()
+
+    /// 把一個原生檔案放進草稿資料夾，回傳草稿裡的路徑（已經在裡面就原樣回傳）
+    @objc func draftFile(_ call: CAPPluginCall) {
+        guard let url = ABAIImageCore.fileURL(from: call.getString("path") ?? "") else { call.reject("沒有路徑"); return }
+        queue.async {
+            let dir = Self.draftDir.resolvingSymlinksInPath().path
+            let src = url.resolvingSymlinksInPath()
+            if src.path.hasPrefix(dir + "/") {
+                if FileManager.default.fileExists(atPath: src.path) { call.resolve(["path": src.path]) } else { call.reject("檔案不見了") }
+                return
+            }
+            guard FileManager.default.fileExists(atPath: src.path) else { call.reject("檔案不見了"); return }
+            let ext = src.pathExtension.isEmpty ? "jpg" : src.pathExtension
+            let dest = Self.draftDir.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+            do { try FileManager.default.copyItem(at: src, to: dest); call.resolve(["path": dest.path]) }
+            catch { call.reject(error.localizedDescription) }
+        }
+    }
+
+    /// 草稿資料夾的整理：keep 以外的檔案刪掉；回傳 keep 裡不存在的（給接回草稿時判斷哪張不見了）。
+    /// prune 給 false 就只檢查、不刪
+    @objc func draftFiles(_ call: CAPPluginCall) {
+        let keep = (call.getArray("keep") as? [String]) ?? []
+        let prune = call.getBool("prune") ?? true
+        queue.async {
+            let fm = FileManager.default
+            let keepSet = Set(keep.compactMap { ABAIImageCore.fileURL(from: $0)?.resolvingSymlinksInPath().path })
+            let missing = keep.filter { p in
+                guard let u = ABAIImageCore.fileURL(from: p) else { return true }
+                return !fm.fileExists(atPath: u.path)
+            }
+            var removed = 0
+            if prune, let items = try? fm.contentsOfDirectory(at: Self.draftDir, includingPropertiesForKeys: nil) {
+                for it in items where !keepSet.contains(it.resolvingSymlinksInPath().path) {
+                    if (try? fm.removeItem(at: it)) != nil { removed += 1 }
+                }
+            }
+            call.resolve(["missing": missing, "removed": removed])
+        }
     }
 
     /// 暫存資料夾裡的檔案搬進相機相簿資料夾（永久保存），回傳新路徑。已經在裡面就原樣回傳

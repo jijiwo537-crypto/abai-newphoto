@@ -15,6 +15,10 @@ interface NativeImageApi {
   /** 搬進相機相簿資料夾（永久保存）；舊版 App 沒有這支 */
   persist?(o: { path: string }): Promise<{ path: string }>;
   keepDir?(o?: { paths?: string[] }): Promise<{ path: string; missing?: string[] }>;
+  /** 原生檔案放進草稿資料夾（檔案複製，不多佔空間），回傳草稿裡的路徑；舊版 App 沒有這支 */
+  draftFile?(o: { path: string }): Promise<{ path: string }>;
+  /** 草稿資料夾整理：keep 以外刪掉（prune:false 只檢查），回傳 keep 裡不見的 */
+  draftFiles?(o: { keep: string[]; prune?: boolean }): Promise<{ missing: string[]; removed: number }>;
   beginBackgroundTask(o: { name: string }): Promise<{ id: number }>;
   endBackgroundTask(o: { id: number }): Promise<void>;
   capabilities(): Promise<{ hdrGainMap: boolean; heic10: boolean; edrHeadroom: number }>;

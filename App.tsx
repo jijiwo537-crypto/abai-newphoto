@@ -304,6 +304,27 @@ const App: React.FC = () => {
     let ready = list;
     try {
       ready = await normalizeImageFiles(list, (u) => setImportPreviewUrl(u));
+      /* App 裡：超過 1600 萬像素的照片在原生端就縮好再交給創意拼圖。
+         創意拼圖以前每張都用原圖解碼（最多 9 張；一張 4800 萬像素解開約 190MB），疊起來就可能被系統收掉。
+         成品畫布本來就壓在 1600 萬像素以內（見 CollageTool 的 MAX_EXPORT_PIXELS），所以成品畫質不變；
+         縮不了（網頁版、不是原生檔、格式特殊）就照原本用原圖 */
+      if (isNative()) {
+        const capped: File[] = [];
+        for (const f of ready) {
+          let out = f;
+          if (!f.type.startsWith('video/')) {
+            try {
+              const url = await import('./utils/nativeImage').then(m => m.nativeImportCapped(f, MOBILE_MAX_PIXELS));
+              if (url) {
+                const blob = await (await fetch(url)).blob();
+                if (blob.size) out = new File([blob], f.name.replace(/\.[^.]+$/, '') + '.jpg', { type: blob.type || 'image/jpeg' });
+              }
+            } catch { /* 用原圖 */ }
+          }
+          capped.push(out);
+        }
+        ready = capped;
+      }
     } catch (err) {
       console.error('Failed to process image:', err);
     } finally {

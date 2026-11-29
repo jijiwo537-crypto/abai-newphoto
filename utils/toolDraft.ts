@@ -152,8 +152,72 @@ const storedAssets = new Map<string, string>();
 const verifiedAt = new Map<string, number>();
 const VERIFY_EVERY_MS = 30_000;
 
+/* ── 照片檔只記路徑（App 裡） ─────────────────────────────────────────────
+ * App 裡的照片本來就是原生檔案：草稿不再把位元組讀進網頁、寫進資料庫，
+ * 而是請原生端把檔案「複製」進草稿資料夾（APFS 檔案複製：不實際複製資料、不多佔空間、幾乎瞬間），
+ * 草稿裡只記 `file:路徑`。接回時直接用那個檔案，網頁記憶體裡完全不經手照片。
+ * 不是原生檔案的（網頁版、網頁自己算出來的圖）照舊存進資料庫。 */
+const FILE_PREFIX = 'file:';
+const isFileRef = (v: unknown): v is string => typeof v === 'string' && v.startsWith(FILE_PREFIX);
+/** 接回草稿時確認過「已經不見」的草稿檔（loadDraft 一開始一次問完） */
+let missingFiles = new Set<string>();
+async function draftApi() {
+  if (!isNative()) return null;
+  try { const { nativeImage } = await import('./nativeImage'); const p = await nativeImage(); return p && p.draftFile && p.draftFiles ? p : null; } catch { return null; }
+}
+/** 這個網址是原生檔案的話，放進草稿資料夾，回傳 `file:路徑`；不是／舊版 App／失敗就回 null（呼叫端改存資料庫） */
+async function keepAsFile(src: string): Promise<string | null> {
+  try {
+    const api = await draftApi(); if (!api) return null;
+    const { nativePathOf } = await import('./nativeBridge');
+    const path = nativePathOf(src); if (!path) return null;
+    const r = await api.draftFile!({ path });
+    return r && typeof r.path === 'string' && r.path ? FILE_PREFIX + r.path : null;
+  } catch { return null; }
+}
+/* 草稿資料夾的整理一律延後 30 秒、而且到時候才重新讀「現在這份草稿用到哪些檔案」：
+   ‧ 剛存完圖，「最近輸出」還在讀原圖；這時就把檔案刪掉，那一筆就記不到原圖
+   ‧ 這 30 秒內又開了新的草稿：照「當下」的草稿留檔案，不會誤刪新草稿的照片
+   正在用的草稿檔一定被草稿引用著，所以永遠不會被刪。App 一打開也會整理一次（清掉上次留下的） */
+let pruneTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleFilePrune(delay = 30_000) {
+  if (!isNative()) return;
+  if (pruneTimer) clearTimeout(pruneTimer);
+  const ms = Number((globalThis as any).__draftPruneMs) || delay;   // 自動測試用來縮短等待
+  pruneTimer = setTimeout(() => { pruneTimer = null; void pruneFilesNow(); }, ms);
+}
+async function pruneFilesNow(): Promise<void> {
+  try {
+    const api = await draftApi(); if (!api) return;
+    while (saving) await new Promise(r => setTimeout(r, 50));
+    const meta = await tx<ToolDraftMeta>('readonly', s => s.get(META_KEY) as IDBRequest<ToolDraftMeta>);
+    const main = await tx<Blob | string>('readonly', s => s.get(BLOB_KEY) as IDBRequest<Blob | string>);
+    const refs = [...assetRefs(meta?.state)].filter(isFileRef);
+    if (isFileRef(main)) refs.push(main);
+    const keep = refs.map(r => r.slice(FILE_PREFIX.length));
+    await api.draftFiles!({ keep, prune: true });
+    for (const [src, key] of storedAssets) if (isFileRef(key) && !refs.includes(key)) { storedAssets.delete(src); verifiedAt.delete(key); }
+  } catch { /* 清不掉就下次再清 */ }
+}
+if (typeof window !== 'undefined') scheduleFilePrune(20_000);
+/** `file:路徑` → 網頁能顯示的網址（原生存檔、縮圖認得它是哪個檔案） */
+async function fileRefUrl(ref: string): Promise<string> {
+  const path = ref.slice(FILE_PREFIX.length);
+  const bridge = await import('./nativeBridge');
+  const url = bridge.fileSrc(path);
+  bridge.rememberNativePath(url, path);
+  storedAssets.set(url, ref); verifiedAt.set(ref, Date.now());
+  return url;
+}
+
 async function storeStateAsset(src: string): Promise<string | null> {
   const cached = storedAssets.get(src);
+  /* 草稿資料夾的檔案只有這裡會刪（pruneAssets），不用一直重新確認 */
+  if (cached && isFileRef(cached)) return cached;
+  if (!cached) {
+    const ref = await keepAsFile(src);
+    if (ref) { storedAssets.set(src, ref); verifiedAt.set(ref, Date.now()); return ref; }
+  }
   if (cached) {
     if (Date.now() - (verifiedAt.get(cached) ?? 0) < VERIFY_EVERY_MS) return cached;
     const hit = await tx<Blob>('readonly', s => s.get(cached) as IDBRequest<Blob>);
@@ -265,7 +329,9 @@ async function internalizeState(value: any, urls = new Map<string, string>()): P
       if (typeof raw === 'string' && raw.startsWith('idbtool:')) {
         const id = raw.slice(8);
         let url = urls.get(id);
-        if (!url) {
+        if (!url && isFileRef(id)) {
+          if (!missingFiles.has(id)) { url = await fileRefUrl(id); urls.set(id, url); }
+        } else if (!url) {
           const blob = await readAsset(id);
           if (blob) {
             url = await blobToUrl(blob, false);
@@ -305,7 +371,9 @@ async function internalizeBatch(state: any, urls: Map<string, string>): Promise<
     if (!v.startsWith('idbtool:')) { got.push(v); continue; }
     const id = v.slice(8);
     let url = urls.get(id) ?? null;
-    if (!url) {
+    if (!url && isFileRef(id)) {
+      if (!missingFiles.has(id)) { try { url = await fileRefUrl(id); urls.set(id, url); } catch { url = null; } }
+    } else if (!url) {
       const blob = await readAsset(id);
       if (blob) {
         try { url = await blobToUrl(blob, true); } catch { url = null; }
@@ -354,6 +422,7 @@ function assetRefs(value: any, out = new Set<string>()): Set<string> {
 /** 清掉「這份草稿已經用不到」的附加照片。以前從來不清：每換一張照片、每次批量編輯都多留一份在手機裡，越積越多。
  *  keep 給 null＝全部清掉（放棄草稿） */
 async function pruneAssets(keep: Set<string> | null): Promise<void> {
+  scheduleFilePrune();
   const keys = await tx<IDBValidKey[]>('readonly', s => s.getAllKeys());
   if (!keys) return;
   for (const k of keys) {
@@ -389,7 +458,14 @@ export async function saveDraft(tool: ToolKind, src: string | null, state: any, 
   try {
     if (src) {
       let stored = false;
-      try {
+      /* App 裡的原生照片：只記路徑（見上面 keepAsFile） */
+      const hit = storedAssets.get(src);
+      const ref = hit && isFileRef(hit) ? hit : await keepAsFile(src);
+      if (ref) {
+        storedAssets.set(src, ref); verifiedAt.set(ref, Date.now());
+        const written = await tx<IDBValidKey>('readwrite', s => s.put(ref, BLOB_KEY));
+        stored = written != null;
+      } else try {
         const response = await fetch(src);
         const blob = await response.blob();
         if (blob.size > 0) {
@@ -403,8 +479,8 @@ export async function saveDraft(tool: ToolKind, src: string | null, state: any, 
          變成「物件可選、圖片全透明」的壞草稿。 */
       if (!stored) { noteFailure(); return; }
     } else {
-      const existing = await tx<Blob>('readonly', s => s.get(BLOB_KEY) as IDBRequest<Blob>);
-      if (!(existing instanceof Blob) || !existing.size) return;
+      const existing = await tx<Blob | string>('readonly', s => s.get(BLOB_KEY) as IDBRequest<Blob | string>);
+      if (!isFileRef(existing) && (!(existing instanceof Blob) || !existing.size)) return;
     }
     /* state 給 null 的意思跟 src 一樣是「不要動它」（見上面的說明）。
        不能不分青紅皂白直接寫進去，不然「只存照片」那一次
@@ -448,7 +524,7 @@ export async function saveDraft(tool: ToolKind, src: string | null, state: any, 
 export async function loadDraft(): Promise<LoadedToolDraft | null> {
   if (!hasDraft()) return null;
   const meta = await tx<ToolDraftMeta>('readonly', s => s.get(META_KEY) as IDBRequest<ToolDraftMeta>);
-  const blob = await tx<Blob>('readonly', s => s.get(BLOB_KEY) as IDBRequest<Blob>);
+  const blob = await tx<Blob | string>('readonly', s => s.get(BLOB_KEY) as IDBRequest<Blob | string>);
   const bad = () => {
     try {
       localStorage.removeItem(FLAG_KEY);
@@ -457,16 +533,30 @@ export async function loadDraft(): Promise<LoadedToolDraft | null> {
     return null;
   };
   if (!meta || Date.now() - (meta.savedAt || 0) > MAX_AGE_MS
-      || !(blob instanceof Blob) || !blob.size) return bad();
+      || (!isFileRef(blob) && (!(blob instanceof Blob) || !blob.size))) return bad();
   try {
     await purgeOldFiles();
+    /* 草稿檔一次問完哪些不見了（只檢查、不刪） */
+    missingFiles = new Set();
+    const refs = [...assetRefs(meta.state)].filter(isFileRef);
+    if (isFileRef(blob)) refs.push(blob);
+    if (refs.length) {
+      const api = await draftApi();
+      /* 新版草稿卻是沒有這支的 App（不可能，保險）：當成全部不見 */
+      const r = api ? await api.draftFiles!({ keep: refs.map(x => x.slice(FILE_PREFIX.length)), prune: false }).catch(() => null) : null;
+      const miss = r ? new Set(r.missing) : null;
+      for (const x of refs) if (!miss || miss.has(x.slice(FILE_PREFIX.length))) missingFiles.add(x);
+    }
+    if (isFileRef(blob) && missingFiles.has(blob) && !meta.state?.batch) return bad();
     const urls = new Map<string, string>();
     const got = await internalizeBatch(meta.state, urls);
     if (got && 'dead' in got) return bad();
     const batch = got as { state: any; firstSrc: string; lost: number } | null;
     const restoredState = await internalizeState(batch ? batch.state : meta.state, urls);
     /* 批量：第一張就是批量清單的第一張（上面已經讀好、不必再複製一份主照片）；其他照舊 */
-    const src = batch ? batch.firstSrc : URL.createObjectURL(await memBlob(blob));
+    const src = batch ? batch.firstSrc
+      : isFileRef(blob) ? await fileRefUrl(blob)
+      : URL.createObjectURL(await memBlob(blob as Blob));
     return { ...meta, state: restoredState, src, ...(batch && batch.lost ? { lost: batch.lost } : {}) };
   } catch {
     return bad();

@@ -655,6 +655,27 @@ skinRef.current=null;weightRef.current=null;setSrcImg(image);/* 還沒選參考�
   /** 現在這一組設定。參考圖也一起存 —— 少了它就重算不出同一組顏色。 */
   const matchState = () => ({ picked, strength, referenceSrc });
 
+  /* 自動草稿：跟編輯器、人像一樣，停手 1 秒就存一次。
+     以前只在「離開時選保存」才存，中途當掉或被系統收掉，這次的仿色就全沒了。
+     要有參考圖才存（沒有參考圖就沒有作品）；內嵌在編輯器裡的那份由編輯器自己存。
+     照片只在第一次存（之後只存設定），不會每次都重寫整張圖。 */
+  const matchDraftSrcRef = useRef<string | null>(null);
+  const matchDraftArmed = useRef(false);
+  useEffect(() => {
+    if (embedded || !referenceSrc || !imageSrc) return;
+    /* 剛打開的第一輪是預設值或剛還原的值，不算使用者的編輯 */
+    if (!matchDraftArmed.current) { matchDraftArmed.current = true; if (!initialState) return; }
+    const t = window.setTimeout(() => {
+      try {
+        const first = matchDraftSrcRef.current !== imageSrc;
+        matchDraftSrcRef.current = imageSrc;
+        void saveDraft('match', first ? imageSrc : null, { picked, strength, referenceSrc }).catch(() => { matchDraftSrcRef.current = null; });
+      } catch { matchDraftSrcRef.current = null; }
+    }, 1000);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [picked, strength, referenceSrc, imageSrc, embedded]);
+
   /** 用目前這組設定把任一張圖算成指定大小（GPU 一次畫完；沒有 WebGL2 才走 CPU） */
   const renderAt = (img: HTMLImageElement, w: number, h: number): HTMLCanvasElement | null => {
     if (!luts) return null;
