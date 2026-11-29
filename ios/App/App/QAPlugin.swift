@@ -85,6 +85,12 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func scenario(_ call: CAPPluginCall) {
         let s = Self.scenarioName
+        /* 專業測試（pro-…）自己記得做到哪一項：網頁程序被收掉、重新載入後要接著做（並把那一項記成閃退），所以照樣交出情境 */
+        if !s.isEmpty && Self.answered && s.hasPrefix("pro-") {
+            Self.write("web reloaded (WebContent process was killed); resuming \(s)")
+            StabilityPlugin.write("⚠️ 專業測試中：網頁程序被 iOS 關掉後重新載入，接著做下一項")
+            call.resolve(["scenario": s]); return
+        }
         if !s.isEmpty && Self.answered {
             Self.write("web asked again after a reload: not restarting \(s)")
             StabilityPlugin.write("⚠️ 自動測試中斷：網頁程序被 iOS 關掉了（上面那一行「開始」就是當時在做的那一項），不從頭重跑")

@@ -114,6 +114,12 @@ export function installNativeFilePicker() {
       if (files === null) files = await pickNativeFiles(limit, filter);
     }
     catch (e: any) { alert(`開不了相簿：${String(e?.message ?? e ?? '')}`); return; }
+    /* 編輯的導入（主頁的編輯、批量）：相簿一關上，主頁的「匯入中」轉圈就要立刻蓋上去。
+       以前要等下面幾個非同步步驟做完、App 收到 change 才蓋 —— 中間那一下露出主頁，看起來就是轉圈被拆成兩段。
+       同一拍發出去（相簿要 40ms 後才真的拿掉），App 收到就馬上蓋；最後沒有照片時再收掉 */
+    const cover = !!files?.length && input.hasAttribute('data-pick-modes');
+    if (cover) window.dispatchEvent(new CustomEvent('abai-import-cover', { detail: true }));
+    const uncover = () => { if (cover) window.dispatchEvent(new CustomEvent('abai-import-cover', { detail: false })); };
     if (files && limit > 1 && files.length > limit) files = files.slice(0, limit);
     /* 從主頁導入單張的過場：工具畫出來後，替身飛到照片的位置；其他情況收掉 */
     const { landImportHero, cancelImportHero, importHeroActive, setImportHeroFile } = await import('./importHero');
@@ -123,21 +129,21 @@ export function installNativeFilePicker() {
     }
     /* 直接進工具的那種（已經先打開工具了）：最後沒有拿到照片就通知它退回去 */
     const failInstant = () => { if (input.hasAttribute('data-instant')) input.dispatchEvent(new CustomEvent('abai-pick-fail')); };
-    if (!files) { failInstant(); return; }
-    if (!files.length) { failInstant(); return; }    // 使用者按了取消
+    if (!files) { uncover(); failInstant(); return; }
+    if (!files.length) { uncover(); failInstant(); return; }    // 使用者按了取消
     /* 系統照片選擇器（或舊版 App 的相簿）沒辦法事先藏去背圖：選完再過濾 */
     if (!allowsAlpha(input) && filter !== 'videos') {
       const { kept, dropped } = await dropAlphaFiles(files);
       if (dropped) { cancelImportHero(); alert(ALPHA_NOT_ALLOWED_MSG); }
       files = kept;
-      if (!files.length) { failInstant(); return; }
+      if (!files.length) { uncover(); failInstant(); return; }
     }
     if (pickMode) input.dataset.pickMode = pickMode;
     try {
       const dt = new DataTransfer();
       files.forEach(f => dt.items.add(f));
       input.files = dt.files;
-    } catch (e: any) { alert(`照片交不進來：${String(e?.message ?? e ?? '')}`); return; }
+    } catch (e: any) { uncover(); alert(`照片交不進來：${String(e?.message ?? e ?? '')}`); return; }
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
   };

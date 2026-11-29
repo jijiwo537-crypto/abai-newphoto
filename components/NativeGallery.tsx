@@ -601,7 +601,9 @@ export const NativeGallery: React.FC<{
             style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', transform: trayShown ? 'translateY(0)' : 'translateY(100%)',
               transition: `transform .38s ${EASE}`, pointerEvents: trayShown ? 'auto' : 'none', touchAction: 'pan-x' }}>
             <div className="px-4 pt-3.5 pb-3.5 flex items-center justify-between gap-3">
-              <span className="text-[12.5px] text-white/60 leading-none">{modes && mode === 'collage' ? `選 ${COLLAGE_MIN}～${COLLAGE_MAX} 張照片` : trayHint}</span>
+              <span className="text-[12.5px] text-white/60 leading-none">{modes && mode === 'collage' ? `選 ${COLLAGE_MIN}～${COLLAGE_MAX} 張照片`
+                : modes && mode === 'batch' ? `選 ${minPick}～${limit} 張照片${rawLimit > 0 && rawLimit < limit ? `（RAW 最多 ${rawLimit} 張）` : ''}`
+                : trayHint}</span>
               <button type="button" disabled={picked.length < minPick || exporting} onClick={() => void finish(picked)} key={shake}
                 className="h-7 px-3.5 text-[12.5px] font-bold active:opacity-70"
                 style={{ background: picked.length >= minPick ? '#fff' : 'rgba(255,255,255,.18)', color: picked.length >= minPick ? '#000' : 'rgba(255,255,255,.45)',

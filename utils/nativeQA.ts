@@ -312,7 +312,10 @@ async function makeSized(w: number, h: number, i: number, png = false): Promise<
 }
 /** 成品頁上的成品圖：張數、最大那張的尺寸、每張是不是全黑／全白 */
 async function resultImages() {
-  const ims = Array.from(document.querySelectorAll('img')).filter(i => visible(i) && i.naturalWidth >= 400) as HTMLImageElement[];
+  /* 成品頁裡的成品圖全部算（批量時一排可以左右滑，畫面外的也要算進張數）；不在成品頁時才退回「畫面上看得到的大圖」 */
+  const screen = document.querySelector('[data-export-screen]');
+  const ims = (screen ? Array.from(screen.querySelectorAll('img')).filter(i => (i as HTMLImageElement).naturalWidth >= 400)
+    : Array.from(document.querySelectorAll('img')).filter(i => visible(i) && (i as HTMLImageElement).naturalWidth >= 400)) as HTMLImageElement[];
   const out: { w: number; h: number; lum: number }[] = [];
   for (const im of ims) {
     await im.decode().catch(() => {});
@@ -324,9 +327,30 @@ async function resultImages() {
 }
 async function scenarioFull(rounds = 1) {
   const { stabilityLog } = await import('./stability');
-  const results: { name: string; ok: boolean }[] = [];
+  const results: { name: string; ok: boolean; sec?: number; minMB?: number; detail: string }[] = [];
   const note = (m: string) => { log(m); stabilityLog('全面驗證：' + m); };
-  const pass = (name: string, ok: boolean, detail: string) => { results.push({ name, ok }); note(`${ok ? '✅' : '❌'} ${name}　${detail}`); };
+  const pass = (name: string, ok: boolean, detail: string, extra: { sec?: number; minMB?: number } = {}) => {
+    results.push({ name, ok, detail, ...extra });
+    note(`${ok ? '✅' : '❌'} ${name}　${detail}${extra.minMB != null ? `；過程中最低可用記憶體 ${extra.minMB}MB` : ''}`);
+  };
+  /* 每一項都在背景每秒量一次「手機還能給這個 App 多少記憶體」，記下最低點：
+     閃退（被系統收掉）幾乎都發生在這個數字見底的時候，比只看開始／結束準得多 */
+  const sampleMem = () => {
+    let min = Infinity, alive = true;
+    const tick = async () => { while (alive) { const m = await memMB(); if (typeof m === 'number' && m > 0) min = Math.min(min, m); await sleep(1000); } };
+    void tick();
+    return () => { alive = false; return Number.isFinite(min) ? min : undefined; };
+  };
+  /* 等工具真的準備好（載入畫面收掉、儲存按鈕可以按），不再固定乾等 9 秒：快的工具馬上往下，慢的最多等 45 秒 */
+  const settle = async (maxMs = 45000) => {
+    await sleep(1200);
+    await waitFor(() => {
+      const busy = document.querySelector('[data-editor-initial-loading],[data-import-spinner]');
+      const save = findButton(/^儲存$/) as HTMLButtonElement | undefined;
+      return !busy && save && !save.disabled ? true : null;
+    }, maxMs, '工具準備好').catch(() => null);
+    await sleep(800);
+  };
   (window as any).__abaiQAExitAnswer = 'discard';
   note(`開始，共 ${rounds} 輪；可用記憶體 ${await memMB()}MB`);
   const big12 = [] as File[]; for (let i = 0; i < 5; i++) big12.push(await makeSized(i % 2 ? 3024 : 4032, i % 2 ? 4032 : 3024, i));
@@ -336,10 +360,12 @@ async function scenarioFull(rounds = 1) {
   const runTool = async (name: string, entry: RegExp, files: File[], done: RegExp, expect: number, prep?: () => Promise<void>, enter?: () => void) => {
     const t0 = Date.now();
     note(`開始：${name}`);
+    const stopMem = sampleMem();
+    const ex = () => ({ sec: Math.round((Date.now() - t0) / 1000), minMB: stopMem() });
     try {
       (window as any).__abaiQAFiles = () => files;
       if (enter) enter(); else click(await waitFor(() => findButton(entry), 20000, `${name}按鈕`));
-      await sleep(9000);
+      await settle();
       if (prep) await prep();
       const save = await waitFor(() => findButton(/^儲存$/), 20000, '儲存按鈕'); click(save);
       const item = await waitFor(() => findButton(/^儲存圖片$|儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
@@ -349,8 +375,8 @@ async function scenarioFull(rounds = 1) {
       /* 讀不到成品像素（lum = -1）不能當作沒問題：那代表根本沒驗證到成品，一律算失敗 */
       const bad = imgs.filter(x => x.lum < 0 || (name !== '點陣文字' && (x.lum < 8 || x.lum > 250)));
       const ok = imgs.length >= expect && bad.length === 0;
-      pass(name, ok, `${Math.round((Date.now() - t0) / 1000)} 秒；成品 ${imgs.map(x => `${x.w}×${x.h}${x.lum < 0 ? '' : `(亮度${x.lum})`}`).join('、') || '沒看到'}${bad.length ? (bad.some(x => x.lum < 0) ? '；有成品讀不到像素' : '；有全黑或全白') : ''}${imgs.length < expect ? `；應該有 ${expect} 張` : ''}`);
-    } catch (e: any) { pass(name, false, String(e?.message ?? e)); }
+      pass(name, ok, `${Math.round((Date.now() - t0) / 1000)} 秒；成品 ${imgs.map(x => `${x.w}×${x.h}${x.lum < 0 ? '' : `(亮度${x.lum})`}`).join('、') || '沒看到'}${bad.length ? (bad.some(x => x.lum < 0) ? '；有成品讀不到像素' : '；有全黑或全白') : ''}${imgs.length < expect ? `；應該有 ${expect} 張` : ''}`, ex());
+    } catch (e: any) { pass(name, false, String(e?.message ?? e), ex()); }
     const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(1200); }
     if (!(await backHome())) { pass(`${name}：回主頁`, false, '回不到主頁'); }
     await sleep(2500);
@@ -423,7 +449,317 @@ async function scenarioFull(rounds = 1) {
     note(`── 第 ${r} 輪結束，可用記憶體 ${await memMB()}MB（開始時 ${m0}MB）`);
   }
   const bad = results.filter(x => !x.ok);
+  /* 給 Mac 上的測試腳本讀的機器可讀摘要（一行 JSON） */
+  log(`ABAIQA-SUMMARY ${JSON.stringify({ rounds, total: results.length, failed: bad.length, results })}`);
   note(bad.length ? `全面驗證結束：❌ ${bad.length} 項沒過（${[...new Set(bad.map(x => x.name))].join('、')}），沒有閃退` : `全面驗證結束：✅ 全部 ${results.length} 項通過，沒有閃退`);
+}
+
+/* ── 草稿接回實測（滑掉 App 再進來）───────────────────────────────────────
+ * draftprep：批量編輯 3 張，photo0 曝光 30、photo1 曝光 60，等自動存草稿，寫「draftprep ready」。
+ *            接著由 Mac 上的測試腳本直接把 App 砍掉（跟使用者往上滑掉一樣）。
+ * draftcheck：重開 App → 應該問「要不要繼續」→ 選繼續 → 3 張都在、停在 photo1 曝光 60、
+ *            切到 photo0 曝光 30、photo0 按復原回到 0。每一項都是明確的通過／失敗。 */
+const qaRange = () => document.querySelector('input[type=range]') as HTMLInputElement | null;
+async function qaOpenExposure() {
+  const tab = document.querySelector('button[data-edit-tab="adjust"]') as HTMLElement | null; if (tab) { click(tab); await sleep(900); }
+  const b = await waitFor(() => findButton(/曝光/), 8000, '曝光按鈕'); click(b); await sleep(900);
+}
+async function qaSetRange(v: number) {
+  const el = await waitFor(qaRange, 5000, '滑桿');
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  for (const x of [Math.round(v / 2), v]) { set.call(el, String(x)); el.dispatchEvent(new Event('input', { bubbles: true })); await sleep(120); }
+  el.dispatchEvent(new Event('change', { bubbles: true })); el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+  await sleep(1500);
+}
+/** 像手指一樣點一下這個元素（批量縮圖列只認「按下、放開」，單純 click 點不動） */
+async function qaTap(el: HTMLElement) {
+  el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const r = el.getBoundingClientRect();
+  await tapAt(r.left + r.width / 2, r.top + r.height / 2);
+}
+async function qaWaitEditor() {
+  await waitFor(() => !document.querySelector('[data-editor-initial-loading]') && document.querySelectorAll('[data-batch-thumb]').length > 0 ? true : null, 60000, '編輯器準備好');
+  await sleep(1500);
+}
+async function scenarioDraftPrep() {
+  const files: File[] = []; for (let i = 0; i < 3; i++) files.push(await makeSized(i ? 3024 : 4032, i ? 4032 : 3024, i));
+  (window as any).__abaiQAFiles = () => files;
+  click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '編輯按鈕'));
+  await qaWaitEditor();
+  await qaOpenExposure(); await qaSetRange(30);
+  const t1 = document.querySelector('[data-batch-thumb="1"]') as HTMLElement | null;
+  if (!t1) throw new Error('沒有進到批量編輯（找不到第二張縮圖）');
+  await qaTap(t1); await sleep(2500); await qaOpenExposure(); await qaSetRange(60);
+  await sleep(4000);   // 自動存草稿每秒一次；多等幾秒確定寫進去
+  log(`draftprep ready thumbs=${document.querySelectorAll('[data-batch-thumb]').length} exp=${qaRange()?.value}`);
+}
+async function scenarioDraftCheck() {
+  const results: { name: string; ok: boolean; detail: string }[] = [];
+  const pass = (name: string, ok: boolean, detail: string) => { results.push({ name, ok, detail }); log(`${ok ? '✅' : '❌'} ${name}　${detail}`); };
+  /* 原生詢問框（網頁點不到，用 App 留的測試掛勾回答）；原生框叫不出來時 App 會改用網頁的框，那就直接點它的「繼續編輯」 */
+  const go = await waitFor(() => {
+    const hook = (window as any).__abaiQAResume as (() => void) | undefined;
+    if (hook) return hook;
+    const b = findButton(/^繼續編輯$/);
+    return b ? () => click(b) : null;
+  }, 30000, '「要繼續上次的編輯嗎？」詢問').catch(() => null);
+  pass('草稿：重開後有問要不要繼續', !!go, go ? '有出現' : '30 秒內沒有出現');
+  if (go) {
+    const t0 = Date.now();
+    go();
+    try {
+      await qaWaitEditor();
+      const n = document.querySelectorAll('[data-batch-thumb]').length;
+      pass('草稿：照片全部接回', n === 3, `接回 ${n} 張（應 3 張），花 ${((Date.now() - t0) / 1000).toFixed(1)} 秒`);
+      await qaOpenExposure();
+      const v1 = qaRange()?.value;
+      pass('草稿：目前這張的調整還在', v1 === '60', `曝光 ${v1}（應 60）`);
+      const t0b = document.querySelector('[data-batch-thumb="0"]') as HTMLElement | null;
+      if (t0b) { await qaTap(t0b); await sleep(2500); await qaOpenExposure(); }
+      const v0 = qaRange()?.value;
+      pass('草稿：另一張的調整還在', v0 === '30', `曝光 ${v0}（應 30）`);
+      const undo = findButton(/^undo$/);
+      if (undo && !(undo as HTMLButtonElement).disabled) { click(undo); await sleep(1500); }
+      const vu = qaRange()?.value;
+      pass('草稿：接回後可以復原', vu === '0', `按復原後曝光 ${vu}（應 0）`);
+    } catch (e: any) { pass('草稿：接回後的編輯器', false, String(e?.message ?? e)); }
+  }
+  log(`ABAIQA-SUMMARY ${JSON.stringify({ scenario: 'draft', total: results.length, failed: results.filter(r => !r.ok).length, results })}`);
+}
+
+/* ══ 專業測試（pro-輪數-執行編號）══════════════════════════════════════════
+ * 每個功能、每種情況各一項，每一項都有明確的通過／失敗、花的時間、過程中最低可用記憶體、成品尺寸。
+ * 會跑完全部：iOS 因為記憶體不足把網頁程序收掉（畫面自己重新載入，看起來就是「App 一直被重啟」）時，
+ * 進度存在 localStorage，重新載入後把當時那一項記成「💥 閃退」並附上當時的記憶體，接著做下一項。
+ * 多輪（例如 pro-3）＝壓力測試：同一套重複做，比較每一輪開始時的記憶體，看有沒有越用越吃記憶體。
+ * 最後一行 ABAIQA-SUMMARY 是給 Mac 上 ABAI專業測試.command 讀的完整結果。 */
+interface ProResult { round: number; id: string; name: string; ok: boolean; crash?: boolean; sec?: number; minMB?: number; detail: string }
+interface ProState { run: string; rounds: number; idx: number; current: { id: string; name: string; round: number; at: number; minMB?: number } | null; results: ProResult[]; roundMem: Record<number, number | string>; startMB?: number | string }
+const PRO_KEY = 'abaiqa:pro';
+const proLoad = (): ProState | null => { try { return JSON.parse(localStorage.getItem(PRO_KEY) || 'null'); } catch { return null; } };
+const proSave = (s: ProState) => { try { localStorage.setItem(PRO_KEY, JSON.stringify(s)); } catch { /* 存不了就算了 */ } };
+
+async function scenarioPro(run: string) {
+  const { stabilityLog } = await import('./stability');
+  const note = (m: string) => { log(m); stabilityLog('專業測試：' + m); };
+  const rounds = Math.max(1, Math.min(10, Number(run.split('-')[1]) || 1));
+  (window as any).__abaiQAExitAnswer = 'discard';
+  let st = proLoad();
+  if (!st || st.run !== run) {
+    st = { run, rounds, idx: 0, current: null, results: [], roundMem: {}, startMB: await memMB() };
+    note(`開始，共 ${rounds} 輪；可用記憶體 ${st.startMB}MB`);
+  } else if (st.current) {
+    /* 上一次做到這一項時網頁程序被收掉（或整個 App 被關掉）：記成閃退，跳到下一項 */
+    const c = st.current;
+    st.results.push({ round: c.round, id: c.id, name: c.name, ok: false, crash: true, sec: Math.round((Date.now() - c.at) / 1000), minMB: c.minMB,
+      detail: `💥 閃退：做這一項時 App 被 iOS 關掉（記憶體不足最常見），${Math.round((Date.now() - c.at) / 1000)} 秒時發生，當時最低可用記憶體 ${c.minMB ?? '?'}MB` });
+    note(`💥 ${c.name}（第 ${c.round} 輪）：做到一半 App 被 iOS 關掉，最低可用記憶體 ${c.minMB ?? '?'}MB；接著做下一項`);
+    st.current = null; st.idx++; proSave(st);
+    await sleep(3000);
+  }
+  /* ── 共用的小工具 ── */
+  const tapText = async (re: RegExp) => { const b = buttons().find(x => re.test((x.textContent || '').trim())); if (b) { click(b); await sleep(1800); return true; } return false; };
+  const settle = async (maxMs = 45000) => {
+    await sleep(1200);
+    await waitFor(() => { const busy = document.querySelector('[data-editor-initial-loading],[data-import-spinner]'); const save = findButton(/^儲存$/) as HTMLButtonElement | undefined; return !busy && save && !save.disabled ? true : null; }, maxMs, '工具準備好').catch(() => null);
+    await sleep(800);
+  };
+  const photos = async (n: number, opt: { w?: number; h?: number; mixed?: boolean; png?: boolean } = {}) => {
+    const out: File[] = [];
+    for (let i = 0; i < n; i++) {
+      const [w, h] = opt.mixed ? [[3024, 4032], [4032, 3024], [3000, 3000]][i % 3] : [opt.w ?? (i % 2 ? 3024 : 4032), opt.h ?? (i % 2 ? 4032 : 3024)];
+      out.push(await makeSized(w, h, i, !!opt.png));
+    }
+    return out;
+  };
+  const seamless = async () => {
+    const setting = document.querySelector('[data-creative-tab="setting"]') as HTMLElement | null; if (setting) { click(setting); await sleep(800); }
+    const seam = document.querySelector('[data-creative-seamless] input[type=range]') as HTMLInputElement | null;
+    if (!seam) throw new Error('找不到無縫滑桿');
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    for (const v of [20, 40, 60]) { set.call(seam, String(v)); seam.dispatchEvent(new Event('input', { bubbles: true })); await sleep(300); }
+    seam.dispatchEvent(new Event('change', { bubbles: true })); await sleep(1500);
+  };
+  /* 修圖：濾鏡分頁套 F3，再到特效分頁套「柔光」（編輯器的分頁按鈕有 data-edit-tab） */
+  const filterAndFx = async () => {
+    const ft = document.querySelector('button[data-edit-tab="filter"]') as HTMLElement | null; if (ft) { click(ft); await sleep(900); }
+    if (!(await tapText(/^F3$/))) throw new Error('找不到濾鏡 F3');
+    const et = document.querySelector('button[data-edit-tab="effects"]') as HTMLElement | null;
+    if (!et) throw new Error('找不到特效分頁'); click(et); await sleep(1200);
+    const soft = buttons().find(b => /柔光/.test(b.textContent || ''));
+    if (!soft) throw new Error('找不到特效「柔光」'); click(soft); await sleep(3500);
+  };
+  /** 進工具 → 準備 → 儲存 → 等成品頁 → 驗成品（張數、尺寸、不是全黑全白、讀得到像素）→ 回主頁 */
+  const tool = (entry: RegExp | null, files: () => Promise<File[]>, done: RegExp, expect: number, prep?: () => Promise<void>, opt: { anyLum?: boolean; enter?: (f: File[]) => void } = {}) =>
+    async (): Promise<{ ok: boolean; detail: string }> => {
+      const f = await files();
+      (window as any).__abaiQAFiles = () => f;
+      try {
+        if (opt.enter) opt.enter(f); else click(await waitFor(() => findButton(entry!), 20000, '工具入口'));
+        await settle();
+        if (prep) await prep();
+        click(await waitFor(() => findButton(/^儲存$/), 20000, '儲存按鈕'));
+        const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
+        await waitFor(() => findButton(done), 300000, '存檔完成');
+        await sleep(1200);
+        const imgs = await resultImages();
+        const unread = imgs.filter(x => x.lum < 0), blank = opt.anyLum ? [] : imgs.filter(x => x.lum >= 0 && (x.lum < 8 || x.lum > 250));
+        /* 批量的成品頁只把目前這張附近的幾張真的畫出來（省記憶體），張數要數成品格子 */
+        const count = Math.max(imgs.length, document.querySelectorAll('[data-export-screen] .snap-center').length);
+        const ok = count >= expect && !unread.length && !blank.length;
+        return { ok, detail: `成品 ${count} 張（檢查了畫出來的 ${imgs.length} 張）：${imgs.slice(0, 4).map(x => `${x.w}×${x.h}${x.lum < 0 ? '（讀不到像素）' : `（亮度 ${x.lum}）`}`).join('、') || '沒有'}${imgs.length > 4 ? '…' : ''}${count < expect ? `；應該至少 ${expect} 張` : ''}${blank.length ? '；有全黑或全白' : ''}` };
+      } finally {
+        const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(1000); }
+        await backHome(); await sleep(1500);
+      }
+    };
+  const editInput = () => document.querySelector('input[data-pick-modes]') as HTMLInputElement | null;
+  const pickInto = (mode: string) => (f: File[]) => { const input = editInput(); if (!input) throw new Error('找不到匯入入口'); const dt = new DataTransfer(); for (const x of f) dt.items.add(x); input.files = dt.files; input.dataset.pickMode = mode; input.dispatchEvent(new Event('change', { bubbles: true })); };
+  const videoExport = async (): Promise<{ ok: boolean; detail: string }> => {
+    const f = await photos(2); (window as any).__abaiQAFiles = () => f;
+    try {
+      click(await waitFor(() => findButton(TOOL_ENTRY.collage), 20000, '創意拼圖入口')); await settle();
+      click(await waitFor(() => findButton(/^儲存$/), 20000, '儲存按鈕')); await sleep(1200);
+      click(await waitFor(() => findButton(/儲存影片/), 5000, '儲存影片'));
+      const v = await waitFor(() => document.querySelector('[data-export-media] video') as HTMLVideoElement | null, 300000, '影片成品');
+      await waitFor(() => v.readyState >= 2, 20000, '影片可以播');
+      const c = document.createElement('canvas'); c.width = 16; c.height = 16; const g = c.getContext('2d')!; g.drawImage(v, 0, 0, 16, 16);
+      const d = g.getImageData(0, 0, 16, 16).data; let l = 0; for (let i = 0; i < d.length; i += 4) l += d[i] + d[i + 1] + d[i + 2]; l = Math.round(l / 256 / 3);
+      return { ok: v.duration > 0.5 && l > 8 && l < 250, detail: `${v.videoWidth}×${v.videoHeight}、${v.duration.toFixed(1)} 秒、亮度 ${l}` };
+    } finally { const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(1000); } await backHome(); await sleep(1500); }
+  };
+  /* ── 流暢度：模擬手指拖 60 格，量每一格真的畫出來要多久 ──
+     iPhone 一秒 60 格＝每格 16.7ms。p90（最慢的那 10% 以外）在 20ms 內才算順；第一格（剛開始拖）在 50ms 內才不會「一開始卡一下」 */
+  type Fluency = { first: number; median: number; p90: number; max: number };
+  const fmt = (f: Fluency) => `第一格 ${f.first.toFixed(0)}ms、中位 ${f.median.toFixed(1)}ms、p90 ${f.p90.toFixed(1)}ms、最慢 ${f.max.toFixed(0)}ms（約 ${Math.min(60, Math.round(1000 / Math.max(16.7, f.median)))} 格／秒）`;
+  const smooth = (f: Fluency) => f.p90 <= 20 && f.first <= 50;
+  const stats = (frames: number[]): Fluency => { const first = frames[0]; const s = [...frames].sort((a, b) => a - b); return { first, median: s[Math.floor(s.length / 2)], p90: s[Math.floor(s.length * 0.9)], max: s[s.length - 1] }; };
+  const nextFrame = () => new Promise<void>(r => requestAnimationFrame(() => r()));
+  const dragSlider = async (el: HTMLInputElement, n = 60): Promise<Fluency> => {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    const min = +el.min || 0, max = +el.max || 100;
+    el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
+    await nextFrame();
+    const frames: number[] = []; let last = performance.now();
+    for (let i = 0; i < n; i++) {
+      set.call(el, String(min + (max - min) * (0.2 + 0.6 * Math.abs(Math.sin(i / 10)))));
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      await nextFrame(); const now = performance.now(); frames.push(now - last); last = now;
+    }
+    el.dispatchEvent(new Event('change', { bubbles: true })); el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
+    await sleep(1200);
+    return stats(frames);
+  };
+  /** 在 (x,y) 按住、拖一圈、放開，量每一格（跨頁拼圖拖照片） */
+  const dragAt = async (x: number, y: number, n = 60): Promise<Fluency> => {
+    const el = document.elementFromPoint(x, y) as HTMLElement | null; if (!el) throw new Error('那個位置沒有東西可以拖');
+    const ev = (t: string, cx: number, cy: number) => el.dispatchEvent(new PointerEvent(t, { bubbles: true, cancelable: true, clientX: cx, clientY: cy, pointerType: 'touch', isPrimary: true, pointerId: 9 }));
+    ev('pointerdown', x, y); await nextFrame();
+    const frames: number[] = []; let last = performance.now();
+    for (let i = 1; i <= n; i++) { ev('pointermove', x + 40 * Math.sin(i / 8), y + 30 * Math.cos(i / 8) - 30); await nextFrame(); const now = performance.now(); frames.push(now - last); last = now; }
+    ev('pointerup', x, y); await sleep(1200);
+    return stats(frames);
+  };
+  /** 滑桿旁邊寫的名稱（往上找最近一層有字的） */
+  const sliderName = (sl: HTMLElement) => { let el: HTMLElement | null = sl; for (let k = 0; k < 4 && el; k++) { el = el.parentElement; const t = (el?.textContent || '').replace(/[0-9%.\-\s]+/g, '').trim(); if (t) return `（${t.slice(0, 8)}）`; } return ''; };
+  const visibleSliders = () => Array.from(document.querySelectorAll('input[type=range]')).filter(visible) as HTMLInputElement[];
+  /** 進工具 → 量幾種操作的流暢度 → 回主頁（不存檔） */
+  const fluency = (enter: (f: File[]) => void, files: () => Promise<File[]>, probes: () => Promise<string[]>) => async (): Promise<{ ok: boolean; detail: string }> => {
+    const f = await files(); (window as any).__abaiQAFiles = () => f;
+    try { enter(f); await settle(); await sleep(1500); const lines = await probes(); return { ok: lines.every(l => l.startsWith('✓')), detail: lines.join('；') }; }
+    finally { await backHome(); await sleep(1500); }
+  };
+  const line = (name: string, f: Fluency) => `${smooth(f) ? '✓' : '✗'} ${name}：${fmt(f)}`;
+  const enterTool = (re: RegExp) => () => { const b = findButton(re); if (!b) throw new Error('找不到工具入口'); click(b); };
+
+  /* ── 測試清單：每個功能、每種情況 ── */
+  const steps: { id: string; name: string; run: () => Promise<{ ok: boolean; detail: string }> }[] = [
+    { id: 'edit12', name: '修圖：1200 萬像素＋濾鏡＋特效', run: tool(TOOL_ENTRY.edit, () => photos(1), /修下一張/, 1, filterAndFx) },
+    { id: 'edit48', name: '修圖：4800 萬像素＋濾鏡＋特效', run: tool(TOOL_ENTRY.edit, () => photos(1, { w: 8064, h: 6048 }), /修下一張/, 1, filterAndFx) },
+    { id: 'batch3', name: '批量修圖：直＋橫＋方 3 張', run: tool(TOOL_ENTRY.edit, () => photos(3, { mixed: true }), /修下一張/, 3, async () => { await tapText(/^F5$/); }) },
+    { id: 'batch20', name: '批量修圖：20 張（上限）', run: tool(TOOL_ENTRY.edit, () => photos(20), /修下一張/, 20, async () => { await tapText(/^F5$/); }) },
+    { id: 'beauty', name: '人像：1200 萬像素', run: tool(TOOL_ENTRY.beauty, () => photos(1), /修下一張/, 1) },
+    { id: 'match', name: '仿色：1200 萬像素', run: tool(TOOL_ENTRY.match, () => photos(1), /接著調色/, 1) },
+    { id: 'art', name: '藝術效果：1200 萬像素', run: tool(TOOL_ENTRY.art, () => photos(1), /修下一張/, 1) },
+    { id: 'dot', name: '點陣文字', run: tool(TOOL_ENTRY.dot, () => photos(1), /繼續編輯/, 1, async () => {
+      await waitFor(() => { const b = findButton(/^儲存$/) as HTMLButtonElement | undefined; return b && !b.disabled && getComputedStyle(b).opacity !== '0.4' ? b : null; }, 120000, '點陣文字算好');
+    }, { anyLum: true }) },
+    { id: 'collage5', name: '創意拼圖：5 張＋無縫', run: tool(TOOL_ENTRY.collage, () => photos(5), /拼下一張/, 1, seamless) },
+    { id: 'collage48', name: '創意拼圖：3 張 4800 萬像素', run: tool(TOOL_ENTRY.collage, () => photos(3, { w: 8064, h: 6048 }), /拼下一張/, 1) },
+    { id: 'collagePng', name: '創意拼圖：底圖＋去背 PNG', run: tool(TOOL_ENTRY.collage, async () => [...await photos(1), ...await photos(1, { w: 2000, h: 2000, png: true })], /拼下一張/, 1) },
+    { id: 'editCollage', name: '編輯裡的拼圖：5 張＋無縫＋整體特效', run: tool(null, () => photos(5), /拼下一張/, 1, async () => {
+      await seamless();
+      const objTab = document.querySelector('[data-creative-tab="objedit"]') as HTMLElement | null, stage = document.querySelector('[data-creative-stage]') as HTMLElement | null;
+      if (!objTab || !stage) throw new Error('找不到物件分頁');
+      click(objTab); await sleep(800); const rc = stage.getBoundingClientRect(); await tapAt(5, rc.top + 20); await sleep(1000);
+      if (!(await tapText(/^特效$/))) throw new Error('找不到特效分頁');
+      const c = document.querySelector('[data-fx-card="fxExposureSpill"]') as HTMLElement | null; if (!c) throw new Error('找不到整體特效卡'); click(c); await sleep(4000);
+      const setting = document.querySelector('[data-creative-tab="setting"]') as HTMLElement | null; if (setting) { click(setting); await sleep(1200); }
+    }, { enter: pickInto('collage') }) },
+    { id: 'layout3', name: '跨頁拼圖：3 張', run: tool(TOOL_ENTRY.layout, () => photos(3), /拼下一組/, 1) },
+    { id: 'layout20', name: '跨頁拼圖：20 張', run: tool(TOOL_ENTRY.layout, () => photos(20), /拼下一組/, 1) },
+    { id: 'video', name: '影片匯出：創意拼圖 2 張', run: videoExport },
+    { id: 'flowEdit', name: '流暢度：修圖 1200 萬像素拖曝光', run: fluency(enterTool(TOOL_ENTRY.edit), () => photos(1), async () => {
+      const tab = document.querySelector('button[data-edit-tab="adjust"]') as HTMLElement | null; if (tab) { click(tab); await sleep(900); }
+      const b = findButton(/曝光/); if (b) { click(b); await sleep(900); }
+      const sl = visibleSliders()[0]; if (!sl) return ['✗ 找不到曝光滑桿'];
+      return [line('曝光滑桿', await dragSlider(sl))];
+    }) },
+    { id: 'flowEditCollage', name: '流暢度：編輯裡的拼圖（5 張）', run: fluency(pickInto('collage'), () => photos(5), async () => {
+      const out: string[] = [];
+      const setting = document.querySelector('[data-creative-tab="setting"]') as HTMLElement | null; if (setting) { click(setting); await sleep(1000); }
+      const seam = document.querySelector('[data-creative-seamless] input[type=range]') as HTMLInputElement | null;
+      out.push(seam ? line('無縫滑桿', await dragSlider(seam)) : '✗ 找不到無縫滑桿');
+      for (const [i, sl] of visibleSliders().filter(x => x !== seam).slice(0, 3).entries()) out.push(line(`設定頁滑桿 ${i + 1}${sliderName(sl)}`, await dragSlider(sl)));
+      const stage = document.querySelector('[data-creative-stage]') as HTMLElement | null;
+      if (stage) { const r = stage.getBoundingClientRect(); out.push(line('在畫面上拖照片', await dragAt(r.left + r.width * 0.3, r.top + r.height * 0.4))); }
+      return out;
+    }) },
+    { id: 'flowCollage', name: '流暢度：創意拼圖（5 張）', run: fluency(enterTool(TOOL_ENTRY.collage), () => photos(5), async () => {
+      const out: string[] = [];
+      for (const [i, sl] of visibleSliders().slice(0, 3).entries()) out.push(line(`滑桿 ${i + 1}${sliderName(sl)}`, await dragSlider(sl)));
+      const stage = document.querySelector('[data-creative-stage]') as HTMLElement | null;
+      if (stage) { const r = stage.getBoundingClientRect(); out.push(line('在畫面上拖', await dragAt(r.left + r.width * 0.5, r.top + r.height * 0.5))); }
+      return out.length ? out : ['✗ 沒有可以量的滑桿'];
+    }) },
+    { id: 'flowLayout', name: '流暢度：跨頁拼圖（3 張）', run: fluency(enterTool(TOOL_ENTRY.layout), () => photos(3), async () => {
+      const out: string[] = [];
+      const page = document.querySelector('canvas[data-layout-photo-surface], [data-layout-page] img, [data-floating-image], canvas[data-layout-base]') as HTMLElement | null;
+      if (!page) return ['✗ 找不到版面'];
+      const r = page.getBoundingClientRect(); const x = r.left + r.width * 0.5, y = r.top + r.height * 0.55;
+      await tapAt(x, y); await sleep(1200);
+      out.push(line('拖照片', await dragAt(x, y)));
+      const adj = buttons().find(b => /調整|tune/.test((b.getAttribute('aria-label') || '') + (b.textContent || ''))); if (adj) { click(adj); await sleep(1200); }
+      const tuneTab = buttons().find(b => (b.textContent || '').trim() === '調節'); if (tuneTab) { click(tuneTab); await sleep(1000); }
+      const bright = buttons().find(b => /亮度/.test(b.textContent || '')); if (bright) { click(bright); await sleep(900); }
+      const sl = visibleSliders()[0];
+      out.push(sl ? line('照片調節滑桿', await dragSlider(sl)) : '✗ 找不到照片的調節滑桿');
+      return out;
+    }) },
+  ];
+  const total = steps.length * rounds;
+  for (; st.idx < total; st.idx++) {
+    const round = Math.floor(st.idx / steps.length) + 1, step = steps[st.idx % steps.length];
+    if (st.idx % steps.length === 0 && st.roundMem[round] == null) { st.roundMem[round] = await memMB(); note(`── 第 ${round} 輪開始，可用記憶體 ${st.roundMem[round]}MB`); }
+    st.current = { id: step.id, name: step.name, round, at: Date.now() }; proSave(st);
+    note(`開始：${step.name}（第 ${round} 輪）`);
+    let min = Infinity, alive = true;
+    const s = st;
+    void (async () => { while (alive) { const m = await memMB(); if (typeof m === 'number' && m > 0 && m < min) { min = m; if (s.current) { s.current.minMB = m; proSave(s); } } await sleep(1000); } })();
+    const t0 = Date.now();
+    let r: { ok: boolean; detail: string };
+    try { r = await step.run(); } catch (e: any) { r = { ok: false, detail: `失敗：${String(e?.message ?? e)}` }; }
+    alive = false;
+    const res: ProResult = { round, id: step.id, name: step.name, ok: r.ok, sec: Math.round((Date.now() - t0) / 1000), minMB: Number.isFinite(min) ? min : undefined, detail: r.detail };
+    st.results.push(res); st.current = null; proSave(st);
+    note(`${r.ok ? '✅' : '❌'} ${step.name}（第 ${round} 輪）　${res.sec} 秒；最低可用記憶體 ${res.minMB ?? '?'}MB；${r.detail}`);
+  }
+  const endMB = await memMB();
+  const bad = st.results.filter(x => !x.ok), crashes = st.results.filter(x => x.crash);
+  log(`ABAIQA-SUMMARY ${JSON.stringify({ scenario: 'pro', run, rounds, total: st.results.length, failed: bad.length, crashes: crashes.length, startMB: st.startMB, endMB, roundMem: st.roundMem, results: st.results })}`);
+  note(`專業測試結束：${st.results.length} 項，❌ ${bad.length} 項沒過（其中 💥 閃退 ${crashes.length} 次）；開始 ${st.startMB}MB → 結束 ${endMB}MB`);
+  try { localStorage.removeItem(PRO_KEY); } catch { /* ignore */ }
 }
 
 async function scenarioLayoutVideo() {
@@ -993,6 +1329,9 @@ export async function runNativeQA(forced?: string) {
     else if (scenario.startsWith('alphaidle')) await scenarioAlphaIdle(scenario.split('-')[1] || 'collage', scenario.split('-')[2] || 'alpha');
     else if (scenario === 'rings') await scenarioRings();
     else if (scenario === 'layoutvideo') await scenarioLayoutVideo();
+    else if (scenario.startsWith('pro-')) await scenarioPro(scenario);
+    else if (scenario === 'draftprep') await scenarioDraftPrep();
+    else if (scenario === 'draftcheck') await scenarioDraftCheck();
     else if (scenario === 'layoutundo') await scenarioLayoutUndo();
     else if (scenario === 'oddvideo') await scenarioOddVideo();
     else if (scenario === 'creativevideo') await scenarioCreativeVideo();

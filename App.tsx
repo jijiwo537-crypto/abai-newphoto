@@ -496,6 +496,16 @@ const App: React.FC = () => {
     setCurrentView('editor');
   };
 
+  /* 相簿一關上就先蓋「匯入中」（見 utils/nativePhotos 的 abai-import-cover），不露出主頁；
+     之後 handleFileChange 接手，做完照常收掉。沒有照片時相簿那邊會再送一次 false 收掉 */
+  useEffect(() => {
+    const on = (e: Event) => {
+      const show = !!(e as CustomEvent).detail;
+      if (show) { setImportPreviewUrl(null); setIsImporting(true); } else setIsImporting(false);
+    };
+    window.addEventListener('abai-import-cover', on);
+    return () => window.removeEventListener('abai-import-cover', on);
+  }, []);
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     /* 從 App 自己的相簿選的：上面那排選了哪一種（編輯／拼圖／批量編輯，見 utils/nativePhotos 的 data-pick-modes）。
        讀完就清掉，下一次沒有帶的（系統選擇器、網頁版）照原本：一張＝編輯、多張＝批量 */
@@ -766,6 +776,8 @@ const App: React.FC = () => {
   useEffect(() => {
     if (!resumeAsk || resuming || !nativeAsk || webResumeFallback || !resume) return;
     let live = true;
+    /* 手機上的自動測試（Debug 版、-abaiQA）用：詢問框出現期間可以直接選「繼續編輯」（原生框網頁點不到） */
+    (window as any).__abaiQAResume = () => { void closeNativeDialog(); void resumeActs.current.go(); };
     void nativeDialog({
       title: '要繼續上次的編輯嗎？',
       message: `上次在「${TOOL_NAMES[resume.kind]}」還有沒完成的內容`,
@@ -777,7 +789,7 @@ const App: React.FC = () => {
       if (id === 'resume') void resumeActs.current.go();
       else if (id === 'discard') void resumeActs.current.drop();
     });
-    return () => { live = false; void closeNativeDialog(); };
+    return () => { live = false; delete (window as any).__abaiQAResume; void closeNativeDialog(); };
   }, [resumeAsk, resuming, nativeAsk, webResumeFallback, resume]);
 
   return (
