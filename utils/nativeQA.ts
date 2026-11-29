@@ -388,7 +388,7 @@ async function scenarioFull(rounds = 1) {
     await runTool('修圖 4800 萬像素＋濾鏡＋特效', TOOL_ENTRY.edit, [big48], /修下一張/, 1, async () => {
       /* 要驗證的步驟做不到就是失敗，不能只記一句「略過」然後整項照樣通過 */
       if (!(await tapText(/^F3$/))) pass('修圖：套用濾鏡 F3', false, '找不到 F3');
-      if (await tapText(/^特效$/)) { const c = document.querySelector('[data-fx-card]:not([data-fx-card=""])') as HTMLElement | null; if (c) { click(c); await sleep(4000); } else pass('修圖：套用特效', false, '找不到特效卡'); }
+      if (await tapText(/^特效$/)) { const c = document.querySelector('[data-fx-tool]:not([data-fx-tool="fxNone"])') as HTMLElement | null; if (c) { click(c); await sleep(4000); } else pass('修圖：套用特效', false, '找不到特效卡'); }
       else pass('修圖：套用特效', false, '找不到特效分頁');
     });
     await runTool('批量：直＋橫＋方 三張', TOOL_ENTRY.edit, mixed, /修下一張/, 3, async () => { await tapText(/^F5$/); });

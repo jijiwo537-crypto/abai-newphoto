@@ -84,6 +84,11 @@ jobs:
             tag=$(echo "$1" | tr ':' '-')
             xcrun simctl terminate "$DEV" com.abai.photo >/dev/null 2>&1 || true
             sleep 1
+            # Earlier save tests can grant add-only access. Gallery needs read access;
+            # refresh it immediately before launch so the iOS upgrade prompt cannot block the grid.
+            if [ "$1" = gallery ]; then
+              xcrun simctl privacy "$DEV" grant photos com.abai.photo
+            fi
             xcrun simctl launch "$DEV" com.abai.photo -abaiQA "$1" -AppleLanguages '(zh-Hant)' -AppleLocale zh_TW
             for i in $(seq 1 $(( $2 / 4 ))); do
               sleep 4; xcrun simctl io "$DEV" screenshot "shots/$tag-$(printf %02d $i).png" >/dev/null 2>&1 || true
