@@ -1,4 +1,5 @@
 import { memBlob } from './memBlob';
+import { leaseDraftUrl } from './toolDraft';
 /**
  * 導出紀錄。
  *
@@ -412,6 +413,9 @@ export async function addExport(
    */
   key?: string,
 ): Promise<void> {
+  /* 原圖可能是草稿資料夾裡的檔案：在第一個 await 之前（呼叫的當下）就借用，
+     使用者緊接著按「完成」放棄草稿時，清理也不會刪到這裡還沒讀完的原圖 */
+  const unlease = leaseDraftUrl(srcUrl);
   try {
     /* 成品只抓一次 blob，大小兩張共用 —— 導出的 data URL 動輒幾十 MB，
        fetch 兩次是實打實的成本。 */
@@ -424,6 +428,7 @@ export async function addExport(
     if (srcUrl) {
       try { photo = await (await fetch(srcUrl)).blob(); } catch { photo = null; }
     }
+    unlease();   // 原圖已經讀進來了
 
     /* 縮圖做不出來時的兩層退路。
        手機（尤其 iOS）把幾千萬像素的成品 drawImage 進 canvas 時會靜靜地失敗 ——
@@ -512,6 +517,7 @@ export async function addExport(
     await prune();
     emitChanged();
   } catch { /* 記錄失敗不影響導出 */ }
+  finally { unlease(); }
 }
 
 /** 新的在前面。只回 meta，不把原圖 Blob 一起拉出來 */

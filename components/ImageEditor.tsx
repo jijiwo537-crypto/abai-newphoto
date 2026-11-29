@@ -2558,7 +2558,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       draftSigRef.current = sig;
       const state = { ...buildDraftState(), __histKey: histKey || initialState?.__histKey || null };
       /* 未編輯時仍可預存原圖，但不能建立首頁的「繼續編輯」提示。 */
-      void saveToolDraft('editor', first ? imageSrc : null, state, hasEditedContent).catch(() => { draftSigRef.current = ''; });
+      /* 沒真的寫進去（暫停重試中、空間不足、資料庫失敗）：下一次重來，而且要再帶照片 —— 不能只存參數 */
+      const retry = () => { draftSigRef.current = ''; if (draftSrcSavedRef.current === imageSrc) draftSrcSavedRef.current = null; };
+      void saveToolDraft('editor', first ? imageSrc : null, state, hasEditedContent).then(ok => { if (!ok) retry(); }, retry);
     } catch { draftSigRef.current = ''; /* 這一次存不了就下一秒再試，絕不影響編輯 */ } }, 1000);
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps

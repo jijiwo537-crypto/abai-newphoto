@@ -1,4 +1,5 @@
 import { nativePathOf, fileSrc } from './nativeBridge';
+import { remapContainerUrl } from './nativeImage';
 import { memBlob } from './memBlob';
 /**
  * 經典拼圖的自動存檔。
@@ -131,7 +132,8 @@ async function putBlobOnce(src: string): Promise<string | null> {
 
 /** 把版面裡所有的圖檔換成 idb: 參考，順便把 blob 存進去 */
 async function externalize(value: any, seen: Map<string, string>): Promise<any> {
-  if (Array.isArray(value)) return Promise.all(value.map(v => externalize(v, seen)));
+  /* 一項一項來（不用 Promise.all）：很多張素材時不會同時讀寫一大堆、記憶體不會瞬間塞滿 */
+  if (Array.isArray(value)) { const out: any[] = []; for (const v of value) out.push(await externalize(v, seen)); return out; }
   if (value && typeof value === 'object') {
     const out: any = {};
     for (const [k, v] of Object.entries(value)) {
@@ -166,7 +168,7 @@ async function externalize(value: any, seen: Map<string, string>): Promise<any> 
 }
 
 async function internalize(value: any, urls: Map<string, string>): Promise<any> {
-  if (Array.isArray(value)) return Promise.all(value.map(v => internalize(v, urls)));
+  if (Array.isArray(value)) { const out: any[] = []; for (const v of value) out.push(await internalize(v, urls)); return out; }
   if (value && typeof value === 'object') {
     const out: any = {};
     for (const [k, v] of Object.entries(value)) {
@@ -182,6 +184,9 @@ async function internalize(value: any, urls: Map<string, string>): Promise<any> 
         }
         if (!url) throw new Error('draft-image-missing');
         out[k] = url;
+      } else if (typeof v === 'string' && v.includes('/_capacitor_file_/')) {
+        /* 存的是 App 檔案網址（影片）：App 更新後沙盒路徑可能換了，換成現在的才找得到 */
+        out[k] = await remapContainerUrl(v);
       } else {
         out[k] = await internalize(v, urls);
       }

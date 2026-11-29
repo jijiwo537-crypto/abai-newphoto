@@ -507,7 +507,9 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
       draftSrcSavedRef.current = imageSrc;
       const cur = sessionRef.current;
       if (!cur || embedded) return;
-      saveToolDraft('beauty', first ? imageSrc : null, { ops: cur.ops.slice(0, cur.opsApplied) });
+      /* 沒真的寫進去：下一次要再帶照片（不能只存參數） */
+      const retry = () => { if (draftSrcSavedRef.current === imageSrc) draftSrcSavedRef.current = null; };
+      void saveToolDraft('beauty', first ? imageSrc : null, { ops: cur.ops.slice(0, cur.opsApplied) }).then(ok => { if (!ok) retry(); }, retry);
     }, 1000);
   }, [imageSrc, embedded]);
   useEffect(() => () => { if (draftTimerRef.current) clearTimeout(draftTimerRef.current); }, []);

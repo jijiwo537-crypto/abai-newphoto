@@ -669,7 +669,8 @@ skinRef.current=null;weightRef.current=null;setSrcImg(image);/* 還沒選參考�
       try {
         const first = matchDraftSrcRef.current !== imageSrc;
         matchDraftSrcRef.current = imageSrc;
-        void saveDraft('match', first ? imageSrc : null, { picked, strength, referenceSrc }).catch(() => { matchDraftSrcRef.current = null; });
+        /* 沒真的寫進去（暫停重試中、空間不足、資料庫失敗）：下一次要再帶照片，不能只存參數 */
+        void saveDraft('match', first ? imageSrc : null, { picked, strength, referenceSrc }).then(ok => { if (!ok) matchDraftSrcRef.current = null; }, () => { matchDraftSrcRef.current = null; });
       } catch { matchDraftSrcRef.current = null; }
     }, 1000);
     return () => window.clearTimeout(t);

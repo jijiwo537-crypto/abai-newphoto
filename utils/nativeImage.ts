@@ -16,9 +16,9 @@ interface NativeImageApi {
   persist?(o: { path: string }): Promise<{ path: string }>;
   keepDir?(o?: { paths?: string[] }): Promise<{ path: string; missing?: string[] }>;
   /** 原生檔案放進草稿資料夾（檔案複製，不多佔空間），回傳草稿裡的路徑；舊版 App 沒有這支 */
-  draftFile?(o: { path: string }): Promise<{ path: string }>;
-  /** 草稿資料夾整理：keep 以外刪掉（prune:false 只檢查），回傳 keep 裡不見的 */
-  draftFiles?(o: { keep: string[]; prune?: boolean }): Promise<{ missing: string[]; removed: number }>;
+  draftFile?(o: { path: string }): Promise<{ path: string; name?: string }>;
+  /** 草稿資料夾整理：keep（檔名）以外刪掉（prune:false 只檢查），回傳 keep 裡不見的、以及資料夾現在的位置 */
+  draftFiles?(o: { keep: string[]; prune?: boolean }): Promise<{ missing: string[]; removed: number; dir?: string }>;
   beginBackgroundTask(o: { name: string }): Promise<{ id: number }>;
   endBackgroundTask(o: { id: number }): Promise<void>;
   capabilities(): Promise<{ hdrGainMap: boolean; heic10: boolean; edrHeadroom: number }>;
@@ -186,4 +186,25 @@ export async function blobToNativeFile(blob: Blob, ext: string): Promise<string>
     if (blob.size === 0) break;
   }
   return path!;
+}
+
+/* ── App 沙盒路徑在更新後可能改變 ─────────────────────────────────────────
+ * iOS 更新 App 時，「/Containers/Data/Application/〈ID〉/」那一段可能換成新的 ID。
+ * 存了完整檔案網址的舊資料（例如創意拼圖草稿裡的影片）要換成現在的沙盒才找得到檔案 */
+const CONTAINER_RE = /\/Containers\/Data\/Application\/[^/]+\//;
+let containerP: Promise<string | null> | null = null;
+/** 現在這次執行的沙盒前綴（例如 /var/mobile/Containers/Data/Application/XXXX/）；不是 App 或問不到就是 null */
+export function appContainer(): Promise<string | null> {
+  if (!containerP) containerP = (async () => {
+    try { const p = await nativeImage(); const r = p?.keepDir ? await p.keepDir() : null; const m = r?.path?.match(/^(.*\/Containers\/Data\/Application\/[^/]+\/)/); return m ? m[1] : null; }
+    catch { return null; }
+  })().then(v => { if (!v) containerP = null; return v; });
+  return containerP;
+}
+/** App 檔案網址或路徑裡的舊沙盒換成現在的；不需要換（或換不了）就原樣回傳 */
+export async function remapContainerUrl(u: string): Promise<string> {
+  if (!CONTAINER_RE.test(u)) return u;
+  const cur = await appContainer();
+  const seg = cur?.match(CONTAINER_RE)?.[0];
+  return seg ? u.replace(CONTAINER_RE, seg) : u;
 }

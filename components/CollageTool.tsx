@@ -3687,7 +3687,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const sourceEnv = envSrcRef.current || {};
       /* 選中狀態屬於臨時 UI，不是作品內容；草稿永遠只保存編輯結果。 */
       const { selectedObj: _selectedObj, selectedTarget: _selectedTarget, ...env } = sourceEnv;
-      saveToolDraft('collage', null, {
+      /* 底圖上次沒真的存進去（暫停重試中、空間不足）：這次連底圖一起存，不能只存參數 */
+      const withPhoto = !collagePhotoSavedRef.current ? photoUrlRef.current : null;
+      void saveToolDraft('collage', withPhoto, {
         ...env,
         __completeDraft: 1,
         /* 簡易拼圖的草稿：接續時要回到簡易拼圖（見 App 的 collageSimple） */
@@ -3695,7 +3697,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         holes: holesRef.current.map((h: any) => ({ ...h })),
         objects: objectsRef.current.map(({ img, ...rest }: any) => rest),
         __histKey: histKey || initialState?.__histKey || null,
-      });
+      }).then(ok => { if (withPhoto && ok) collagePhotoSavedRef.current = true; }, () => {});
     };
     /* 首次恢復的 setState 要先完成；第一份新快照從一秒後開始寫，避免預設值
        在同一輪 effect 中覆蓋剛載入的草稿。 */
@@ -3722,6 +3724,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       （正是這裡本來要修的那個 bug）。最後那一張留到分頁關掉為止，
       跟編輯、美顏兩個工具的做法一致。 */
   const photoUrlRef = useRef<string | null>(null);
+  /** 底圖（photoUrlRef）是不是已經真的存進草稿了；沒有的話自動存檔要連底圖一起存 */
+  const collagePhotoSavedRef = useRef(false);
   /* 這個工具替導入的照片／影片開的檔案網址。網址還在，瀏覽器就得一直扣著整份原始檔（一張 3～10MB）——
      以前離開工具沒有收，反覆「拼圖 → 存檔 → 回主頁 → 再導入」每一輪都留下一整批原檔，
      幾輪之後 iPhone 就把頁面殺掉（閃退）。離開時全部收掉；延後一下是讓還在讀的草稿存檔讀完 */
@@ -3787,7 +3791,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       try { URL.revokeObjectURL(photoUrlRef.current); } catch { /* 收過了就算了 */ }
     }
     photoUrlRef.current = url;
-    saveToolDraft('collage', url, null, false);
+    collagePhotoSavedRef.current = false;
+    void saveToolDraft('collage', url, null, false).then(ok => { if (ok && photoUrlRef.current === url) collagePhotoSavedRef.current = true; }, () => {});
     /* 照片跟影片只差在「怎麼把來源生出來」，生出來之後的擺放完全一樣 ——
        所以擺放這一段抽出來共用，兩條路走的是同一份程式碼。
        w0 / h0 一定要傳進來：影片的原始尺寸在 videoWidth / videoHeight，
