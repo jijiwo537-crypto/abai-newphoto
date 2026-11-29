@@ -92,7 +92,7 @@ jobs:
           LIST="${{ inputs.scenarios }}"
           # 推到 main 時只編譯＋開機截圖（幾分鐘）；完整的自動測試只在手動執行時跑
           if [ "${{ github.event_name }}" = "push" ]; then LIST="none"; fi
-          [ -z "$LIST" ] && LIST="save:40 video:60 tool:art:32 tool:dot:32 tool:edit:32 tool:beauty:32 tool:match:32 tool:collage:32 tool:layout:32 layoutvideo:150 gallery:32"
+          [ -z "$LIST" ] && LIST="save:40 video:150 tool:art:32 tool:dot:32 tool:edit:32 tool:beauty:32 tool:match:32 tool:collage:32 tool:layout:32 layoutvideo:150 gallery:32"
           # 相簿情境放最後：模擬器會跳系統的權限詢問框，而且框會一直留在畫面上
           [ "$LIST" = "none" ] && LIST=""
           for item in $LIST; do run_qa "${item%:*}" "${item##*:}"; done
