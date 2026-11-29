@@ -1,3 +1,4 @@
+import { nativePathOf, fileSrc } from './nativeBridge';
 import { memBlob } from './memBlob';
 /**
  * 經典拼圖的自動存檔。
@@ -91,7 +92,20 @@ export function draftTime(): number {
 const savedSrc = new Map<string, string>();
 let blobSeq = 0;
 
+/** 存失敗過的網址：同一個網址不要每次自動存草稿都再整個讀一次（跨頁拼圖放了影片時，
+ *  每秒一次把幾百 MB 的檔案讀進記憶體、失敗、再讀，網頁最後被系統關掉） */
+const failedSrc = new Set<string>();
+/** 影片：iOS 上用 fetch 讀 App 檔案網址的影片常常直接失敗，而且整段讀進記憶體也沒必要 —— 不存檔案本身，只記網址 */
+const isVideoSrc = (src: string) => /\.(mov|mp4|m4v|3gp|hevc|webm)(\?|#|$)/i.test(src);
+
 async function putBlob(src: string): Promise<string | null> {
+  if (failedSrc.has(src)) return null;
+  const id = await putBlobOnce(src);
+  if (!id) failedSrc.add(src);
+  return id;
+}
+
+async function putBlobOnce(src: string): Promise<string | null> {
   const hit = savedSrc.get(src);
   if (hit) {
     const existing = await tx<Blob>(STORE_BLOBS, 'readonly', s => s.get(hit) as IDBRequest<Blob>);
@@ -124,6 +138,12 @@ async function externalize(value: any, seen: Map<string, string>): Promise<any> 
       /* 固定欄位以外的 blob:／App 暫存檔網址也存檔案本身（重開 App 後網址就失效了） */
       const known = k === 'src' || k === 'url' || k === 'origSrc';
       const volatile = typeof v === 'string' && (v.startsWith('blob:') || v.includes('/_capacitor_file_/'));
+      /* 影片：不把整段讀進網頁存起來。App 檔案網址就留著；相簿選的影片是「空殼」blob 網址（重開就失效），換成它在 App 裡的檔案網址 */
+      if (typeof v === 'string' && v.includes('/_capacitor_file_/') && isVideoSrc(v)) { out[k] = v; continue; }
+      if (typeof v === 'string' && v.startsWith('blob:')) {
+        const np = nativePathOf(v);
+        if (np && isVideoSrc(np)) { out[k] = fileSrc(np); continue; }
+      }
       if (typeof v === 'string' && v && !v.startsWith('idb:') && (known || volatile)) {
         let id = seen.get(v);
         if (!id) {
@@ -131,7 +151,8 @@ async function externalize(value: any, seen: Map<string, string>): Promise<any> 
           if (stored) { id = stored; seen.set(v, stored); }
         }
         if (!id) {
-          if (known) throw new Error('draft-image-persistence-failed');
+          /* App 檔案網址存不進去：留網址（檔案還在 App 裡）；只有 blob 網址（重開就消失）才算真的存不了 */
+          if (known && !v.includes('/_capacitor_file_/')) throw new Error('draft-image-persistence-failed');
           out[k] = v; continue;
         }
         out[k] = `idb:${id}`;
