@@ -194,7 +194,7 @@ export async function renderBeautyOn(src: string, ops: Op[], count: number, sess
   const img = await new Promise<HTMLImageElement | null>((res) => {
     const im = new Image();
     if (!src.startsWith('blob:') && !src.startsWith('data:')) im.crossOrigin = 'anonymous';
-    im.onload = () => res(im);
+    im.onload = () => { if (im.decode) im.decode().then(() => res(im), () => res(im)); else res(im); };   // 等真的解碼完（iPhone 上大照片不等會畫出空白）
     im.onerror = () => res(null);
     im.src = src;
   });
@@ -573,7 +573,11 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     let cancelled = false;
     const img = new Image();
     img.crossOrigin = 'anonymous';
-    img.onload = () => {
+    img.onload = async () => {
+      if (cancelled) return;
+      /* iPhone 上大照片（例如 RAW 沖好的檔案）onload 時常常還沒真的解碼，這時畫進畫布會是一片空白（不報錯）：
+         先等 decode()；畫出來還是空白，就直接讀檔、用 createImageBitmap 解碼再畫一次（仿色那邊一直是這樣做的） */
+      try { await img.decode?.(); } catch { /* 舊系統沒有 decode：照舊 */ }
       if (cancelled) return;
       const sc = Math.min(1, WORK_MAX / Math.max(img.width, img.height));
       const W = Math.max(2, Math.round(img.width * sc));
@@ -583,7 +587,17 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
       const cx = c.getContext('2d', { willReadFrequently: true })!;
       cx.imageSmoothingQuality = 'high';
       cx.drawImage(img, 0, 0, W, H);
-      const orig = cx.getImageData(0, 0, W, H);
+      let orig = cx.getImageData(0, 0, W, H);
+      const blank = (d: Uint8ClampedArray) => { for (const [fx, fy] of [[0.5, 0.5], [0.25, 0.25], [0.75, 0.75], [0.25, 0.75], [0.75, 0.25]]) { const i = ((Math.floor(fy * H) * W) + Math.floor(fx * W)) * 4; if (d[i + 3] !== 0 || d[i] || d[i + 1] || d[i + 2]) return false; } return true; };
+      if (blank(orig.data) && typeof createImageBitmap === 'function') {
+        try {
+          const bmp = await createImageBitmap(await (await fetch(imageSrc)).blob());
+          if (cancelled) { bmp.close?.(); return; }
+          cx.clearRect(0, 0, W, H); cx.drawImage(bmp, 0, 0, W, H); bmp.close?.();
+          orig = cx.getImageData(0, 0, W, H);
+        } catch { /* 讀不到就用原本那張 */ }
+      }
+      if (cancelled) return;
 
       sessionRef.current = {
         W, H, orig,
@@ -1587,7 +1601,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     const img = await new Promise<HTMLImageElement | null>((res) => {
       const im = new Image();
       im.crossOrigin = 'anonymous';
-      im.onload = () => res(im);
+      im.onload = () => { if (im.decode) im.decode().then(() => res(im), () => res(im)); else res(im); };   // 等真的解碼完（iPhone 上大照片不等會畫出空白）
       im.onerror = () => res(null);
       im.src = imageSrc;
     });
