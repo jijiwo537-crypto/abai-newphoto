@@ -673,6 +673,79 @@ async function scenarioPro(run: string) {
   const line = (name: string, f: Fluency) => `${smooth(f) ? '✓' : '✗'} ${name}：${fmt(f)}`;
   const enterTool = (re: RegExp) => () => { const b = findButton(re); if (!b) throw new Error('找不到工具入口'); click(b); };
 
+  /* ── 全面操作探索 ──────────────────────────────────────────────────────
+     進工具後把下方面板裡「每一個點得到的東西」都點一遍：分頁、工具、新增文字／圖形／貼圖…，
+     每點一個就把畫面上的滑桿拖一下；接著連按復原到底、再連按重做到底；最後存檔並檢查成品。
+     全程監聽程式錯誤（js error、未處理的 promise）：出現任何一個就算失敗，並寫出是點了哪一個之後出現的。
+     不點的：儲存、返回、刪除、分享、取消這類會離開或破壞流程的按鈕 */
+  const SKIP = /儲存|返回|主頁|home|刪除|delete|完成|取消|分享|share|匯出選項|more_horiz|chevron_left|arrow_back|undo|redo|登入|設定|close|關閉|放棄|相簿|匯入|替換|拍照|相機/i;
+  const explore = (enter: (f: File[]) => void, files: () => Promise<File[]>, maxActions = 90) => async (): Promise<{ ok: boolean; detail: string }> => {
+    const f = await files(); (window as any).__abaiQAFiles = () => f;
+    const errs: string[] = [];
+    let lastAction = '（進入工具）';
+    const onErr = (e: ErrorEvent) => errs.push(`${e.message}（在「${lastAction}」之後）`);
+    const onRej = (e: PromiseRejectionEvent) => errs.push(`${String((e.reason && (e.reason.message || e.reason)) || e.reason).slice(0, 120)}（在「${lastAction}」之後）`);
+    window.addEventListener('error', onErr); window.addEventListener('unhandledrejection', onRej);
+    const label = (b: HTMLElement) => ((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')).replace(/\s+/g, ' ').trim().slice(0, 24);
+    const panelButtons = () => buttons().filter(b => { const r = b.getBoundingClientRect(); return r.top > innerHeight * 0.5 && !b.disabled && !SKIP.test(label(b)); });
+    let actions = 0, sliders = 0, undos = 0, redos = 0;
+    const clicked = new Set<string>();
+    try {
+      enter(f); await settle(); await sleep(1000);
+      /* 一層一層點：每輪抓目前畫面上還沒點過的按鈕，點完再抓（點分頁會冒出新的工具） */
+      for (let pass = 0; pass < 6 && actions < maxActions; pass++) {
+        const todo = panelButtons().filter(b => !clicked.has(label(b)));
+        if (!todo.length) break;
+        for (const b of todo) {
+          if (actions >= maxActions) break;
+          const name = label(b); if (clicked.has(name) || !b.isConnected || !visible(b)) continue;
+          clicked.add(name); lastAction = `點「${name}」`; actions++;
+          click(b); await sleep(700);
+          if (document.querySelector('[data-export-screen]')) { const c = findButton(/繼續編輯/); if (c) { click(c); await sleep(900); } }
+          const sl = visibleSliders()[0];
+          if (sl) { lastAction = `拖「${name}」的滑桿`; await dragSlider(sl, 8); sliders++; }
+        }
+      }
+      /* 復原到底、再重做到底 */
+      /* 先從子畫面（構圖、遮色片、曲線…）回到主畫面：按「完成」或打勾，最多三次 */
+      for (let i = 0; i < 3 && !findButton(/^儲存$/); i++) {
+        const done = buttons().find(b => /^(完成|確定|check|done)$/i.test(label(b)) || /^(check|done)\b/i.test((b.textContent || '').trim()));
+        if (!done) break; lastAction = `按「${label(done)}」回主畫面`; click(done); await sleep(900);
+      }
+      const undoBtn = () => buttons().find(b => /^(undo|復原|撤銷|上一步)$/i.test(label(b)) || /^undo/i.test((b.textContent || '').trim())) as HTMLButtonElement | undefined;
+      const redoBtn = () => buttons().find(b => /^(redo|重做|下一步)$/i.test(label(b)) || /^redo/i.test((b.textContent || '').trim())) as HTMLButtonElement | undefined;
+      for (let i = 0; i < 60; i++) { const u = undoBtn(); if (!u || u.disabled) break; lastAction = '連按復原'; click(u); undos++; await sleep(250); }
+      for (let i = 0; i < 60; i++) { const r = redoBtn(); if (!r || r.disabled) break; lastAction = '連按重做'; click(r); redos++; await sleep(250); }
+      /* 存檔、檢查成品 */
+      lastAction = '存檔';
+      const saveBtn = await waitFor(() => findButton(/^儲存$/), 20000, '儲存按鈕').catch(() => null);
+      if (!saveBtn) throw new Error(`找不到「儲存」（畫面停在：${buttons().slice(0, 12).map(label).join(' | ')}）`);
+      click(saveBtn);
+      const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
+      await waitFor(() => document.querySelector('[data-export-screen]'), 300000, '存檔完成');
+      await sleep(1200);
+      const imgs = await resultImages();
+      /* 點過「動畫」之後成品會是影片：等它能播、看第一格有沒有畫面 */
+      let vid = '';
+      if (!imgs.length) {
+        const v = await waitFor(() => document.querySelector('[data-export-screen] video') as HTMLVideoElement | null, 120000, '影片成品').catch(() => null);
+        if (v) {
+          const ready = await waitFor(() => v.readyState >= 2, 20000, '影片可以播').then(() => true, () => false);
+          vid = ready ? `影片 ${v.videoWidth}×${v.videoHeight}、${v.duration.toFixed(1)} 秒` : '影片放不出來';
+        }
+      }
+      const bad = imgs.filter(x => x.lum < 0 || x.lum < 3 || x.lum > 252);
+      const ok = !errs.length && (imgs.length > 0 || vid.startsWith('影片 ')) && !bad.length;
+      return { ok, detail: `點了 ${actions} 個東西、拖了 ${sliders} 個滑桿、復原 ${undos} 次、重做 ${redos} 次；成品 ${imgs.map(x => `${x.w}×${x.h}${x.lum < 0 ? '（讀不到像素）' : `（亮度 ${x.lum}）`}`).join('、') || vid || '沒有'}${errs.length ? `；❗程式錯誤 ${errs.length} 個：${errs.slice(0, 3).join('｜')}` : '；沒有程式錯誤'}` };
+    } catch (e: any) {
+      return { ok: false, detail: `在「${lastAction}」時失敗：${String(e?.message ?? e)}；已點 ${actions} 個${errs.length ? `；程式錯誤：${errs.slice(0, 3).join('｜')}` : ''}` };
+    } finally {
+      window.removeEventListener('error', onErr); window.removeEventListener('unhandledrejection', onRej);
+      const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(1000); }
+      await backHome(); await sleep(1500);
+    }
+  };
+
   /* ── 測試清單：每個功能、每種情況 ── */
   const steps: { id: string; name: string; run: () => Promise<{ ok: boolean; detail: string }> }[] = [
     { id: 'edit12', name: '修圖：1200 萬像素＋濾鏡＋特效', run: tool(TOOL_ENTRY.edit, () => photos(1), /修下一張/, 1, filterAndFx) },
@@ -700,6 +773,13 @@ async function scenarioPro(run: string) {
     { id: 'layout3', name: '跨頁拼圖：3 張', run: tool(TOOL_ENTRY.layout, () => photos(3), /拼下一組/, 1) },
     { id: 'layout20', name: '跨頁拼圖：20 張', run: tool(TOOL_ENTRY.layout, () => photos(20), /拼下一組/, 1) },
     { id: 'video', name: '影片匯出：創意拼圖 2 張', run: videoExport },
+    { id: 'deepEdit', name: '全面操作：修圖（每個分頁、每個工具、每個滑桿）', run: explore(enterTool(TOOL_ENTRY.edit), () => photos(1), 120) },
+    { id: 'deepBatch', name: '全面操作：批量修圖 3 張', run: explore(enterTool(TOOL_ENTRY.edit), () => photos(3, { mixed: true }), 80) },
+    { id: 'deepBeauty', name: '全面操作：人像', run: explore(enterTool(TOOL_ENTRY.beauty), () => photos(1), 60) },
+    { id: 'deepMatch', name: '全面操作：仿色', run: explore(enterTool(TOOL_ENTRY.match), () => photos(2), 40) },
+    { id: 'deepCollage', name: '全面操作：創意拼圖（排版、圖案、新增文字／圖形、特效）', run: explore(enterTool(TOOL_ENTRY.collage), () => photos(4), 140) },
+    { id: 'deepEditCollage', name: '全面操作：編輯裡的拼圖', run: explore(pickInto('collage'), () => photos(5), 100) },
+    { id: 'deepLayout', name: '全面操作：跨頁拼圖（頁面、新增、背景、動畫）', run: explore(enterTool(TOOL_ENTRY.layout), () => photos(4), 140) },
     { id: 'flowEdit', name: '流暢度：修圖 1200 萬像素拖曝光', run: fluency(enterTool(TOOL_ENTRY.edit), () => photos(1), async () => {
       const tab = document.querySelector('button[data-edit-tab="adjust"]') as HTMLElement | null; if (tab) { click(tab); await sleep(900); }
       const b = findButton(/曝光/); if (b) { click(b); await sleep(900); }
@@ -738,6 +818,9 @@ async function scenarioPro(run: string) {
       return out;
     }) },
   ];
+  /* 只跑某幾項（除錯用）：pro-1-編號:deep,flow ＝只跑 id 開頭是 deep 或 flow 的 */
+  const only = (run.split(':')[1] || '').split(',').filter(Boolean);
+  if (only.length) steps.splice(0, steps.length, ...steps.filter(x => only.some(o => x.id.startsWith(o))));
   const total = steps.length * rounds;
   for (; st.idx < total; st.idx++) {
     const round = Math.floor(st.idx / steps.length) + 1, step = steps[st.idx % steps.length];
@@ -758,6 +841,8 @@ async function scenarioPro(run: string) {
   const endMB = await memMB();
   const bad = st.results.filter(x => !x.ok), crashes = st.results.filter(x => x.crash);
   log(`ABAIQA-SUMMARY ${JSON.stringify({ scenario: 'pro', run, rounds, total: st.results.length, failed: bad.length, crashes: crashes.length, startMB: st.startMB, endMB, roundMem: st.roundMem, results: st.results })}`);
+  /* App 設定裡「複製穩定性紀錄」就能拿到整份結果（每一項上面已經各寫了一行）：最後再寫一份精簡總表 */
+  for (const r of st.results.filter(x => !x.ok)) stabilityLog(`專業測試總表 ❌ ${r.name}（第 ${r.round} 輪）：${r.detail}`.slice(0, 480));
   note(`專業測試結束：${st.results.length} 項，❌ ${bad.length} 項沒過（其中 💥 閃退 ${crashes.length} 次）；開始 ${st.startMB}MB → 結束 ${endMB}MB`);
   try { localStorage.removeItem(PRO_KEY); } catch { /* ignore */ }
 }
