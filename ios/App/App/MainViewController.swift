@@ -68,7 +68,11 @@ class MainViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(NativeGlassPlugin())
         bridge?.registerPluginInstance(VideoWriterPlugin())
         bridge?.registerPluginInstance(PhotoLibraryPlugin())
+        /* 自動測試外掛只在 Debug（模擬器 CI、「更新到手機」裝到自己手機的版本）裡；
+           TestFlight／App Store 的 Release 版完全不包含 */
+        #if DEBUG
         bridge?.registerPluginInstance(QAPlugin())
+        #endif
         bridge?.registerPluginInstance(StabilityPlugin())
     }
 }

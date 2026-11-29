@@ -62,7 +62,8 @@ export async function encodeCanvasFramesNative(o: {
       if (o.aborted?.()) { await chain.catch(() => {}); await p.cancel({ id }); return null; }
       if (failure) throw failure;
       await o.draw(i, i / fps);
-      const shot = new Promise<Blob | null>(r => o.canvas.toBlob(r, 'image/jpeg', 0.92));
+      /* iOS 的 toBlob 偶爾永遠不回來（見 utils/blobUrl）：15 秒沒回來就當這一格失敗（整段交給網頁編碼器重做），不會永遠卡住 */
+      const shot = within(new Promise<Blob | null>(r => o.canvas.toBlob(r, 'image/jpeg', 0.92)), 15000, '擷取畫面');
       const index = i;
       chain = chain.then(async () => {
         if (failure) return;

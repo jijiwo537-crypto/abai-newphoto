@@ -346,9 +346,10 @@ async function scenarioFull(rounds = 1) {
       await waitFor(() => findButton(done), 300000, `${name}存檔完成`);
       await sleep(1500);
       const imgs = await resultImages();
-      const bad = name === '點陣文字' ? [] : imgs.filter(x => x.lum >= 0 && (x.lum < 8 || x.lum > 250));
+      /* 讀不到成品像素（lum = -1）不能當作沒問題：那代表根本沒驗證到成品，一律算失敗 */
+      const bad = imgs.filter(x => x.lum < 0 || (name !== '點陣文字' && (x.lum < 8 || x.lum > 250)));
       const ok = imgs.length >= expect && bad.length === 0;
-      pass(name, ok, `${Math.round((Date.now() - t0) / 1000)} 秒；成品 ${imgs.map(x => `${x.w}×${x.h}${x.lum < 0 ? '' : `(亮度${x.lum})`}`).join('、') || '沒看到'}${bad.length ? '；有全黑或全白' : ''}${imgs.length < expect ? `；應該有 ${expect} 張` : ''}`);
+      pass(name, ok, `${Math.round((Date.now() - t0) / 1000)} 秒；成品 ${imgs.map(x => `${x.w}×${x.h}${x.lum < 0 ? '' : `(亮度${x.lum})`}`).join('、') || '沒看到'}${bad.length ? (bad.some(x => x.lum < 0) ? '；有成品讀不到像素' : '；有全黑或全白') : ''}${imgs.length < expect ? `；應該有 ${expect} 張` : ''}`);
     } catch (e: any) { pass(name, false, String(e?.message ?? e)); }
     const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(1200); }
     if (!(await backHome())) { pass(`${name}：回主頁`, false, '回不到主頁'); }
@@ -359,15 +360,17 @@ async function scenarioFull(rounds = 1) {
     const m0 = await memMB();
     note(`── 第 ${r} 輪開始，可用記憶體 ${m0}MB`);
     await runTool('修圖 4800 萬像素＋濾鏡＋特效', TOOL_ENTRY.edit, [big48], /修下一張/, 1, async () => {
-      if (!(await tapText(/^F3$/))) note('（找不到 F3，略過濾鏡）');
-      if (await tapText(/^特效$/)) { const c = document.querySelector('[data-fx-card]:not([data-fx-card=""])') as HTMLElement | null; if (c) { click(c); await sleep(4000); } else note('（找不到特效卡，略過特效）'); }
+      /* 要驗證的步驟做不到就是失敗，不能只記一句「略過」然後整項照樣通過 */
+      if (!(await tapText(/^F3$/))) pass('修圖：套用濾鏡 F3', false, '找不到 F3');
+      if (await tapText(/^特效$/)) { const c = document.querySelector('[data-fx-card]:not([data-fx-card=""])') as HTMLElement | null; if (c) { click(c); await sleep(4000); } else pass('修圖：套用特效', false, '找不到特效卡'); }
+      else pass('修圖：套用特效', false, '找不到特效分頁');
     });
     await runTool('批量：直＋橫＋方 三張', TOOL_ENTRY.edit, mixed, /修下一張/, 3, async () => { await tapText(/^F5$/); });
     const seamless = async () => {
       const setting = document.querySelector('[data-creative-tab="setting"]') as HTMLElement | null; if (setting) { click(setting); await sleep(800); }
       const seam = document.querySelector('[data-creative-seamless] input[type=range]') as HTMLInputElement | null;
       if (seam) { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!; for (const v of [20, 40, 60]) { set.call(seam, String(v)); seam.dispatchEvent(new Event('input', { bubbles: true })); await sleep(300); } seam.dispatchEvent(new Event('change', { bubbles: true })); await sleep(3000); return true; }
-      note('（找不到無縫滑桿）'); return false;
+      pass('創意拼圖：無縫滑桿', false, '找不到無縫滑桿'); return false;
     };
     await runTool('創意拼圖：5 張＋無縫', TOOL_ENTRY.collage, big12, /拼下一張/, 1, async () => { await seamless(); });
     /* 編輯裡的拼圖（相簿上排選「拼圖」）：5 張、無縫＋整體特效 —— 存檔最吃記憶體的情況 */

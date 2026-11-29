@@ -107,17 +107,41 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func append(_ call: CAPPluginCall) {
         let id = call.getInt("id") ?? 0, index = call.getInt("index") ?? 0
-        /* 畫面資料兩種送法：path＝網頁經二進位通道（abai-io）寫好的暫存 JPEG（新版，沒有 base64 的轉換與 1.33 倍的體積），
-           data＝base64（舊的送法，通道不能用時的備用）。暫存檔讀完就刪 */
-        var frameData: Data?
-        if let path = call.getString("path"), let url = ABAIImageCore.fileURL(from: path) {
-            frameData = try? Data(contentsOf: url)
-            try? FileManager.default.removeItem(at: url)
-        } else if let b64 = call.getString("data") {
-            frameData = Data(base64Encoded: b64)
-        }
-        guard let data = frameData, !data.isEmpty else { call.reject("沒有畫面資料"); return }
+        /* 畫面資料兩種送法：path＝網頁經二進位通道（abai-io）寫好的暫存 JPEG（沒有 base64 的轉換與 1.33 倍的體積），
+           data＝base64（通道不能用時的備用）。
+           path 只接受 App 暫存資料夾（ABAIImageCore.tempDir）裡、副檔名 jpg、一般檔案（不是捷徑／資料夾）、不超過 64MB 的；
+           而且先確認這個輸出任務存在，才讀檔、讀完才刪 —— 傳錯路徑時絕不會碰到使用者的作品或草稿 */
+        let framePath = call.getString("path")
+        let b64 = call.getString("data")
         queue.async {
+            guard self.jobs[id] != nil else { call.reject("找不到這個輸出"); return }
+            var frameData: Data?
+            if let path = framePath {
+                guard let url = Self.safeFrameURL(path) else { call.reject("畫面檔不在暫存資料夾"); return }
+                frameData = try? Data(contentsOf: url)
+                try? FileManager.default.removeItem(at: url)
+            } else if let b64 = b64 {
+                frameData = Data(base64Encoded: b64)
+            }
+            guard let data = frameData, !data.isEmpty else { call.reject("沒有畫面資料"); return }
+            self.appendFrame(call, id: id, index: index, data: data)
+        }
+    }
+
+    /// 畫面暫存檔的安全檢查（見 append 的說明）
+    private static func safeFrameURL(_ path: String) -> URL? {
+        guard let raw = ABAIImageCore.fileURL(from: path) else { return nil }
+        let fm = FileManager.default
+        let tmp = ABAIImageCore.tempDir.resolvingSymlinksInPath().path + "/"
+        guard let attrs = try? fm.attributesOfItem(atPath: raw.path),
+              (attrs[.type] as? FileAttributeType) == .typeRegular else { return nil }   // 捷徑本身是 .typeSymbolicLink，不接受
+        let url = raw.resolvingSymlinksInPath()
+        guard url.path.hasPrefix(tmp), url.pathExtension.lowercased() == "jpg" else { return nil }
+        if let size = attrs[.size] as? Int, size <= 0 || size > 64 * 1024 * 1024 { return nil }
+        return url
+    }
+
+    private func appendFrame(_ call: CAPPluginCall, id: Int, index: Int, data: Data) {
             guard let job = self.jobs[id] else { call.reject("找不到這個輸出"); return }
             autoreleasepool {
                 guard let src = CGImageSourceCreateWithData(data as CFData, nil),
@@ -148,7 +172,6 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                 let ok = job.adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: job.fps))
                 if ok { job.lastIndex = index; call.resolve() } else { call.reject(job.writer.error?.localizedDescription ?? "寫入失敗") }
             }
-        }
     }
 
     @objc func finish(_ call: CAPPluginCall) {
@@ -165,7 +188,10 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
             job.writer.finishWriting {
                 DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(job.task) }
                 if job.writer.status == .completed { call.resolve(["path": job.url.path]) }
-                else { call.reject(job.writer.error?.localizedDescription ?? "影片輸出失敗") }
+                else {
+                    try? FileManager.default.removeItem(at: job.url)   // 沒完成的半截檔不留
+                    call.reject(job.writer.error?.localizedDescription ?? "影片輸出失敗")
+                }
             }
         }
     }
