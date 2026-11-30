@@ -68,7 +68,7 @@ say "手機：$DEVICE_DESC"
 if [ "${ABAI_SKIP_INSTALL:-0}" != 1 ]; then
   say "建置並安裝 GitHub main 最新版（約 3～6 分鐘）…"
   ABAI_REPO="$REPO" ABAI_PHONE="$PHONE" ABAI_UPDATE_LOG="$OUT/安裝.txt" bash "$(cd "$(dirname "$0")" && pwd -P)/更新到手機.command" < /dev/null > /dev/null 2>&1 \
-    || fail "安裝失敗，原因見 $OUT/安裝.txt"
+    || { echo "── 安裝紀錄的最後幾行 ──"; tail -15 "$OUT/安裝.txt" 2>/dev/null; fail "安裝失敗（上面就是原因；完整紀錄：$OUT/安裝.txt）"; }
   VERSION="$(grep -m1 '版本：' "$OUT/安裝.txt" | sed 's/.*版本：//')"
   say "已安裝：$VERSION"
 else
