@@ -15,6 +15,7 @@ for c in meta {
     p.exposure = d("exposure"); p.brightness = d("brightness"); p.contrast = d("contrast"); p.shadows = d("shadows"); p.highlights = d("highlights")
     p.whites = d("whites"); p.blacks = d("blacks"); p.temp = d("temp"); p.tint = d("tint"); p.sat = d("sat"); p.vib = d("vib")
     p.lutAmount = (pj["lutAmount"] as? NSNumber)?.doubleValue ?? 100
+    p.grade = pj["grade"] as? [String: Any]
     if let h = pj["hsl"] as? [[String: Any]] { p.hsl = h.map { (($0["h"] as! NSNumber).doubleValue, ($0["s"] as! NSNumber).doubleValue, ($0["l"] as! NSNumber).doubleValue) } }
     var curveP = p
     if let cl = pj["curveLuts"] as? [String: [Int]] {

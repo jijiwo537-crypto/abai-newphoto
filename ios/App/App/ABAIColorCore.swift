@@ -7,6 +7,98 @@ import Foundation
 /// 其餘照 JavaScript 的 64 位元算。調色輪（utils/colorGrade）下一步移植，這裡先不支援（有給就回報）。
 enum ABAIColorCore {
 
+    // MARK: 調色輪（utils/colorGrade.ts、utils/grade/*）
+    struct GradeFast { var hdrZ: [Double]?; var hdrG: [Double]?; var off = [Double](), L = [Double](), E = [Double](), K = [Double](), m = [Double](), logS = [Double](), logM = [Double](), logH = [Double](); var wheels = false }
+    static let WHEEL_NEUTRAL: [(String, Double, Bool)] = [("lift", 0, true), ("gamma", 0, true), ("gain", 1, true), ("offset", 25, false), ("logSh", 0, false), ("logMid", 0, false), ("logHi", 0, false)]
+    static let HDR_ZONES: [(String, Bool, Double)] = [("black", true, -3.5), ("dark", true, -2.0), ("shadow", true, 0.75), ("light", false, -0.75), ("highlight", false, 1.5), ("specular", false, 2.2)]
+    static let HDR_EDGE = 0.6, KR = 0.2126, KG = 0.7152, KB = 0.0722
+    static func num(_ v: Any?, _ d: Double) -> Double { if let n = v as? NSNumber, n.doubleValue.isFinite { return n.doubleValue }; return d }
+    static func makeGrade(_ g0: [String: Any]?) -> GradeFast? {
+        guard let g0 = g0 else { return nil }
+        let EPS = 1e-6
+        // normGrade：缺的補預設
+        var W: [String: [String: Double]] = [:]
+        for (id, n, _) in WHEEL_NEUTRAL {
+            let w = g0[id] as? [String: Any]
+            W[id] = Dictionary(uniqueKeysWithValues: ["y", "r", "g", "b"].map { ($0, num(w?[$0], n)) })
+        }
+        var H: [String: [String: Double]] = [:]
+        let hj = g0["hdr"] as? [String: Any]
+        for (id, _, range) in HDR_ZONES {
+            let z = hj?[id] as? [String: Any]
+            H[id] = ["x": num(z?["x"], 0), "y": num(z?["y"], 0), "exp": num(z?["exp"], 0), "sat": num(z?["sat"], 1), "range": num(z?["range"], range), "falloff": num(z?["falloff"], 1)]
+        }
+        let gj = hj?["global"] as? [String: Any]
+        H["global"] = ["x": num(gj?["x"], 0), "y": num(gj?["y"], 0), "exp": num(gj?["exp"], 0), "sat": num(gj?["sat"], 1)]
+        let hdrNeutral: ([String: Double]) -> Bool = { abs($0["x"]!) < EPS && abs($0["y"]!) < EPS && abs($0["exp"]!) < EPS && abs($0["sat"]! - 1) < EPS }
+        let wheelNeutral: (String, Double, Bool) -> Bool = { id, n, hasY in
+            let w = W[id]!; return ["r", "g", "b"].allSatisfy { abs(w[$0]! - n) < EPS } && (!hasY || abs(w["y"]! - n) < EPS)
+        }
+        let wheelsId = WHEEL_NEUTRAL.allSatisfy { wheelNeutral($0.0, $0.1, $0.2) }
+        let hdrId = (HDR_ZONES.map { $0.0 } + ["global"]).allSatisfy { hdrNeutral(H[$0]!) }
+        if wheelsId && hdrId { return nil }
+        var G = GradeFast(hdrZ: nil, hdrG: nil)
+        if !hdrId {
+            func bal(_ x: Double, _ y: Double) -> (Double, Double, Double) { let cb = x * HDR_EDGE, cr = y * HDR_EDGE; let r = 1.5748 * cr, b = 1.8556 * cb; return (r, -(KR * r + KB * b) / KG, b) }
+            var z = [Double](repeating: 0, count: 48)
+            for (i, d) in HDR_ZONES.enumerated() {
+                let w = H[d.0]!, (r, g, b) = bal(w["x"]!, w["y"]!)
+                let vals = [w["range"]!, max(0, w["falloff"]!), d.1 ? 1 : 0, r + w["exp"]!, g + w["exp"]!, b + w["exp"]!, w["sat"]!, hdrNeutral(w) ? 0 : 1]
+                for k in 0..<8 { z[i * 8 + k] = f32(vals[k]) }
+            }
+            let gw = H["global"]!, (r, g, b) = bal(gw["x"]!, gw["y"]!)
+            G.hdrZ = z; G.hdrG = [r + gw["exp"]!, g + gw["exp"]!, b + gw["exp"]!, gw["sat"]!].map(f32)
+        }
+        if !wheelsId {
+            let gExp = { (v: Double) in pow(2, -1.5 * v) }
+            let f3 = { (fn: (String) -> Double) in ["r", "g", "b"].map { f32(fn($0)) } }
+            G.wheels = true
+            G.off = f3 { (W["offset"]![$0]! - 25) * 0.01 }; G.L = f3 { W["lift"]![$0]! }; G.E = f3 { gExp(W["gamma"]![$0]!) }; G.K = f3 { W["gain"]![$0]! }
+            G.m = [W["lift"]!["y"]!, gExp(W["gamma"]!["y"]!), W["gain"]!["y"]!].map(f32)
+            G.logS = f3 { W["logSh"]![$0]! }; G.logM = f3 { W["logMid"]![$0]! }; G.logH = f3 { W["logHi"]![$0]! }
+        }
+        return G
+    }
+    static func gsstep(_ e0: Double, _ e1: Double, _ x: Double) -> Double { let t = min(1, max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t) }
+    static func gToSrgb(_ v: Double) -> Double { v <= 0.0031308 ? v * 12.92 : 1.055 * pow(max(v, 0), 1 / 2.4) - 0.055 }
+    /// applyGrade：c 是 0…255（呼叫端已截成 32 位元），回傳 0…255（呼叫端再截）
+    static func applyGrade(_ G: GradeFast, _ c: (Double, Double, Double)) -> (Double, Double, Double) {
+        var x = [c.0 / 255, c.1 / 255, c.2 / 255]
+        if let z = G.hdrZ, let gl = G.hdrG {
+            var L = x.map { srgbToLinear(min(1, max(0, $0))) }
+            let ev = log2(max(KR * L[0] + KG * L[1] + KB * L[2], 1.0 / 4096) / 0.18)
+            var gr = 0.0, gg = 0.0, gb = 0.0, S = 1.0
+            for i in 0..<6 {
+                let o = i * 8
+                if z[o + 7] == 0 { continue }
+                let range = z[o], falloff = z[o + 1]
+                let t = falloff < 1e-3 ? (ev >= range ? 1.0 : 0.0) : gsstep(range - falloff / 2, range + falloff / 2, ev)
+                let w = z[o + 2] > 0.5 ? 1 - t : t
+                gr += w * z[o + 3]; gg += w * z[o + 4]; gb += w * z[o + 5]
+                S *= 1 + (z[o + 6] - 1) * w
+            }
+            L[0] *= pow(2, gr); L[1] *= pow(2, gg); L[2] *= pow(2, gb)
+            var Y = KR * L[0] + KG * L[1] + KB * L[2]
+            for i in 0..<3 { L[i] = max(0, Y + S * (L[i] - Y)) }
+            L[0] *= pow(2, gl[0]); L[1] *= pow(2, gl[1]); L[2] *= pow(2, gl[2])
+            Y = KR * L[0] + KG * L[1] + KB * L[2]
+            for i in 0..<3 { L[i] = max(0, Y + gl[3] * (L[i] - Y)) }
+            let m = max(L[0], L[1], L[2]), k = m > 1 ? 1 / m : 1
+            for i in 0..<3 { x[i] = gToSrgb(L[i] * k) }
+        }
+        if G.wheels {
+            let prim = { (v: Double, L: Double, E: Double, K: Double) in pow(max((v + L * (1 - v)) * K, 0), E) }
+            for i in 0..<3 { x[i] = prim(x[i] + G.off[i], G.L[i], G.E[i], G.K[i]) }
+            let y0 = KR * x[0] + KG * x[1] + KB * x[2], dy = prim(y0, G.m[0], G.m[1], G.m[2]) - y0
+            for i in 0..<3 { x[i] += dy }
+            let Y = KR * x[0] + KG * x[1] + KB * x[2]
+            let wS = 1 - gsstep(0.333 - 0.12, 0.333 + 0.12, Y), wH = gsstep(0.55 - 0.12, 0.55 + 0.12, Y), wM = max(0, 1 - wS - wH)
+            for i in 0..<3 { x[i] = min(1, max(0, x[i] + G.logS[i] * wS + G.logM[i] * wM + G.logH[i] * wH)) }
+        }
+        let o = x.map { v -> Double in let q = v * 255; return q < 0 ? 0 : q > 255 ? 255 : q }
+        return (o[0], o[1], o[2])
+    }
+
     struct Params {
         var exposure = 0.0, brightness = 0.0, contrast = 0.0, shadows = 0.0, highlights = 0.0
         var whites = 0.0, blacks = 0.0, temp = 0.0, tint = 0.0, sat = 0.0, vib = 0.0
@@ -15,6 +107,8 @@ enum ABAIColorCore {
         var hsl: [(h: Double, s: Double, l: Double)] = Array(repeating: (0, 0, 0), count: 8)
         /// 曲線編輯器已經算好的 256 項表（rgb、r、g、b）；nil＝沒有曲線
         var curves: (rgb: [UInt8], r: [UInt8], g: [UInt8], b: [UInt8])? = nil
+        /// 調色輪（params.grade，跟網頁同一個 JSON 結構）；nil＝沒有
+        var grade: [String: Any]? = nil
     }
 
     @inline(__always) static func f32(_ v: Double) -> Double { Double(Float(v)) }
@@ -237,6 +331,7 @@ enum ABAIColorCore {
         let hasHsl = !p.hsl.allSatisfy { $0.h == 0 && $0.s == 0 && $0.l == 0 }
         let hslH = p.hsl.map { f32($0.h / 100) }, hslS = p.hsl.map { f32($0.s / 100 * HSL_MAX_SAT) }, hslL = p.hsl.map { f32($0.l / 100 * HSL_MAX_LUM) }
         let C = HSL_CENTERS.map { f32($0) }
+        let grade = makeGrade(p.grade)
         var R = [Double](repeating: 0, count: 32768), G = R, B = R
         var idx = 0
         for lb in 0..<32 { for lg in 0..<32 { for lr in 0..<32 {
@@ -310,9 +405,10 @@ enum ABAIColorCore {
                     r = r < 0 ? 0 : r > 255 ? 255 : r; g = g < 0 ? 0 : g > 255 ? 255 : g; b = b < 0 ? 0 : b > 255 ? 255 : b
                 }
             }
+            if let GF = grade { let o = applyGrade(GF, (f32(r), f32(g), f32(b))); r = f32(o.0); g = f32(o.1); b = f32(o.2) }
             R[idx] = f32(r); G[idx] = f32(g); B[idx] = f32(b); idx += 1
         } } }
-        let separable = !hasLut && !hasHsl && p.curves == nil && stage.wb == nil && !hasVib && stage.sat == 1 && stage.tone == nil && stage.peak <= 1
+        let separable = grade == nil && !hasLut && !hasHsl && p.curves == nil && stage.wb == nil && !hasVib && stage.sat == 1 && stage.tone == nil && stage.peak <= 1
         return (R, G, B, separable)
     }
 

@@ -37,6 +37,18 @@ for (const id of ['f1', 'f5', 'f10', 'f17', 'f23']) for (const a of [100, 50]) a
 add('濾鏡 f10 0%', { film: 'f10', lutAmount: 0 });
 add('濾鏡 f5＋曝光+40 色溫-30 HSL', { film: 'f5', lutAmount: 80, exposure: 40, temp: -30, hsl: Array.from({ length: 8 }, (_, i) => ({ h: i * 10 - 40, s: 20, l: -10 })) });
 
+/* 調色輪：一級色輪（lift／gamma／gain／offset）、Log 色輪、HDR 六區＋全域 */
+const W = (n, d = {}) => ({ y: n, r: n, g: n, b: n, ...d });
+add('色輪 lift', { grade: { lift: W(0, { y: 0.1, r: 0.08, b: -0.05 }) } });
+add('色輪 gamma', { grade: { gamma: W(0, { y: -0.2, g: 0.1, b: 0.15 }) } });
+add('色輪 gain', { grade: { gain: W(1, { y: 1.3, r: 1.2, b: 0.85 }) } });
+add('色輪 offset', { grade: { offset: W(25, { r: 30, g: 22 }) } });
+add('Log 色輪', { grade: { logSh: W(0, { r: 0.05, b: -0.04 }), logMid: W(0, { g: 0.03 }), logHi: W(0, { r: -0.05, b: 0.06 }) } });
+for (const z of ['black', 'dark', 'shadow', 'light', 'highlight', 'specular']) add(`HDR ${z}`, { grade: { hdr: { [z]: { x: 0.4, y: -0.3, exp: 0.6, sat: 1.3 } } } });
+add('HDR 全域', { grade: { hdr: { global: { x: -0.2, y: 0.25, exp: -0.4, sat: 0.7 } } } });
+add('HDR 柔化 0', { grade: { hdr: { shadow: { x: 0.2, y: 0.2, exp: 0.5, sat: 1, falloff: 0 } } } });
+add('色輪＋HDR＋濾鏡＋調節', { film: 'f17', lutAmount: 70, exposure: 30, contrast: 20, grade: { gain: W(1, { y: 1.1, r: 1.05 }), hdr: { light: { x: 0.1, y: 0.2, exp: 0.3, sat: 1.1 } } } });
+
 (async () => {
   const b = await chromium.launch(); const p = await b.newPage();
   const errs = []; p.on('pageerror', e => errs.push(e.message));
