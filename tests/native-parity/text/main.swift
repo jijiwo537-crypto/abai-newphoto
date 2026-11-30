@@ -3,6 +3,9 @@ import JavaScriptCore
 
 /// 文字／符號：同一份場景程式（scenes.ts）—— WebKit 畫的 vs 共用核心（JavaScriptCore）＋原生畫布（CoreGraphics＋CoreText）畫的。
 /// 用法：texttest <標準答案資料夾> <abai-core.js> <scenes.js> <public/fonts>
+// CI 被中斷時輸出不能卡在緩衝區：逐行送出
+setvbuf(stdout, nil, _IOLBF, 0)
+let t0 = Date()
 let dir = URL(fileURLWithPath: CommandLine.arguments[1])
 let meta = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("cases.json"))) as! [String: Any]
 let nav = meta["nav"] as! [String: Any]
@@ -17,6 +20,7 @@ ABAIFontLoader.load(family: "Anton", source: (meta["anton"] as? [String: String]
 _ = sem.wait(timeout: .now() + 60)
 print("Anton 字體：\(antonOK ? "下載、登記完成" : "✗ 失敗")")
 
+print("字體就緒，載入共用核心…")
 let core = ABAICore(path: CommandLine.arguments[2], navigator: nav)
 guard core.ready else { print("✗ 核心載入失敗：\(core.loadError ?? "")"); exit(1) }
 core.evaluate(try String(contentsOfFile: CommandLine.arguments[3], encoding: .utf8))
@@ -25,6 +29,7 @@ if let e = core.lastError { print("✗ 場景載入失敗：\(e)"); exit(1) }
 var failed = 0, worst: [(Double, String)] = []
 for c in meta["cases"] as! [[String: Any]] {
     let i = c["i"] as! Int, id = c["id"] as! String, W = c["W"] as! Int, H = c["H"] as! Int
+    print("→ \(id)")
     let px: [UInt8]? = core.run { ctx, _ in
         ctx.setObject(id, forKeyedSubscript: "__sceneId" as NSString)
         let r = ctx.evaluateScript("ABAIScenes.paintScene(__sceneId, \(W), \(H), document.createElement('canvas'))._id")

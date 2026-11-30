@@ -4,6 +4,9 @@ import JavaScriptCore
 /// 創意拼圖物件（文字、符號、貼圖、圖形、每種動畫的幾個時間點）：
 /// WebKit 畫的 vs 共用核心（JavaScriptCore 跑 utils/collageObjectPaint＋collageAnim）＋原生畫布（CoreGraphics＋CoreText）畫的。
 /// 用法：objtest <標準答案資料夾> <abai-core.js> <objscene.js> <public/fonts>
+// CI 被中斷時輸出不能卡在緩衝區：逐行送出
+setvbuf(stdout, nil, _IOLBF, 0)
+let t0 = Date()
 let dir = URL(fileURLWithPath: CommandLine.arguments[1])
 let meta = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("cases.json"))) as! [String: Any]
 let nav = meta["nav"] as! [String: Any]
@@ -17,6 +20,7 @@ for (fam, src) in (meta["fonts"] as? [String: [String: String]]) ?? [:] {
     _ = sem.wait(timeout: .now() + 90)
     print("\(fam) 字體：\(ok ? "下載、登記完成" : "✗ 失敗")")
 }
+print("字體就緒，載入共用核心…")
 let core = ABAICore(path: CommandLine.arguments[2], navigator: nav)
 guard core.ready else { print("✗ 核心載入失敗：\(core.loadError ?? "")"); exit(1) }
 core.evaluate(try String(contentsOfFile: CommandLine.arguments[3], encoding: .utf8))
@@ -30,6 +34,7 @@ for c in meta["cases"] as! [[String: Any]] {
     if let e = c["err"] as? String { print("－ \(id)：網頁本身就畫不出來（\(e)），略過"); skipped += 1; continue }
     let spec = c["spec"] as! [String: Any], W = spec["W"] as! Int, H = spec["H"] as! Int
     let specJSON = String(data: try JSONSerialization.data(withJSONObject: spec), encoding: .utf8)!
+    print("→ \(id)")
     let px: [UInt8]? = core.run { ctx, _ in
         ctx.setObject(specJSON, forKeyedSubscript: "__spec" as NSString)
         let r = ctx.evaluateScript("ABAIObj.paintObjectScene(JSON.parse(__spec), document.createElement('canvas'))._id")
