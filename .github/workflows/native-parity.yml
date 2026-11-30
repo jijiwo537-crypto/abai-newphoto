@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - 'ios/App/App/ABAIColorCore.swift'
+      - 'ios/App/App/ABAIFxEngine.swift'
       - 'tests/native-parity/**'
       - 'utils/photoPixelCore.ts'
       - 'utils/photoToneMath.ts'
@@ -48,3 +49,9 @@ jobs:
         run: swiftc -O ios/App/App/ABAIColorCore.swift tests/native-parity/color/main.swift -o colortest
       - name: 逐位元比對
         run: ./colortest golden
+      - name: Metal 套色彩表（編譯機沒有 Metal 時標成略過）
+        run: |
+          swiftc -O ios/App/App/ABAIFxEngine.swift tests/native-parity/color/metal.swift -o metaltest
+          set +e; ./metaltest golden; code=$?; set -e
+          if [ $code -eq 2 ]; then echo "::warning::這台編譯機沒有 Metal，GPU 比對要在實機上跑"; exit 0; fi
+          exit $code
