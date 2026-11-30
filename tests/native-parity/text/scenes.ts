@@ -74,3 +74,23 @@ export const paintScene = (id: string, W: number, H: number, cv: HTMLCanvasEleme
   }
   return cv;
 };
+
+/** 字型數據：兩邊各量一次、直接對照（基準線、上下緣差多少一看就知道） */
+export const metrics = () => {
+  const cv = document.createElement('canvas'); cv.width = 8; cv.height = 8;
+  const g = cv.getContext('2d')!;
+  const out: any[] = [];
+  for (const f of FAM) for (const w of [400, 800]) {
+    g.font = `${w} 44px ${fontStack(f)}`;
+    const r: any = { font: `${f} ${w}` };
+    for (const b of ['top', 'middle', 'alphabetic', 'bottom', 'hanging', 'ideographic']) {
+      g.textBaseline = b as CanvasTextBaseline;
+      const m = g.measureText('Ag中');
+      r[b] = [m.actualBoundingBoxAscent, m.actualBoundingBoxDescent, (m as any).fontBoundingBoxAscent, (m as any).fontBoundingBoxDescent].map(v => Math.round(v * 100) / 100);
+    }
+    g.textBaseline = 'alphabetic';
+    r.width = Math.round(g.measureText('Ag中').width * 100) / 100;
+    out.push(r);
+  }
+  return JSON.stringify(out);
+};

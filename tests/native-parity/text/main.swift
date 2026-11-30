@@ -40,6 +40,14 @@ guard core.ready else { print("✗ 核心載入失敗：\(core.loadError ?? "")"
 core.evaluate(try String(contentsOfFile: CommandLine.arguments[3], encoding: .utf8))
 if let e = core.lastError { print("✗ 場景載入失敗：\(e)"); exit(1) }
 
+// 字型數據對照：網頁（WebKit）vs 原生
+if let wm = meta["metrics"] as? String, let nm = core.evaluate("ABAIScenes.metrics()")?.toString(),
+   let wa = try? JSONSerialization.jsonObject(with: Data(wm.utf8)) as? [[String: Any]], let na = try? JSONSerialization.jsonObject(with: Data(nm.utf8)) as? [[String: Any]] {
+    for (w, n) in zip(wa, na) {
+        print("字型數據 \(w["font"] ?? "")：寬 網頁 \(w["width"] ?? "") ／ 原生 \(n["width"] ?? "")")
+        for b in ["top", "middle", "alphabetic", "bottom", "hanging", "ideographic"] { print("   \(b)：網頁 \(w[b] ?? "") ／ 原生 \(n[b] ?? "")") }
+    }
+}
 var failed = 0, worst: [(Double, String)] = []
 for c in meta["cases"] as! [[String: Any]] {
     let i = c["i"] as! Int, id = c["id"] as! String, W = c["W"] as! Int, H = c["H"] as! Int

@@ -245,16 +245,54 @@ final class ABAICanvas2D {
     }
 
     // MARK: 文字（CoreText：跟 iOS 上的網頁畫布同一套字型引擎）
-    private func textLine(_ text: String) -> (CTLine, ABAIFont)? {
+    /// 排好的一行字：CTLine、主字型、哪些段落要合成粗體（那段字型本身沒有粗體時，跟 WebKit 一樣往右 1 單位再畫一次）
+    private struct TextLine { let line: CTLine; let font: ABAIFont; let fakeBoldRuns: [CTRun] }
+    private func textLine(_ text: String) -> TextLine? {
         guard let f = ABAIFont.parse(state.font) else { return nil }
-        let attr = NSMutableAttributedString(string: text, attributes: [
-            NSAttributedString.Key(kCTFontAttributeName as String): f.ctFont,
-            NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
-        ])
-        // WebKit 合成粗體時每個字的前進寬度多 1（跟字距一起加）
-        let kern = state.letterSpacing + (f.syntheticBold ? 1 : 0)
-        if kern != 0 { attr.addAttribute(NSAttributedString.Key(kCTKernAttributeName as String), value: kern, range: NSRange(location: 0, length: attr.length)) }
-        return (CTLineCreateWithAttributedString(attr), f)
+        let full = NSRange(location: 0, length: (text as NSString).length)
+        func make(_ fake: [NSRange]) -> CTLine {
+            let attr = NSMutableAttributedString(string: text, attributes: [
+                NSAttributedString.Key(kCTFontAttributeName as String): f.ctFont,
+                NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
+            ])
+            if state.letterSpacing != 0 { attr.addAttribute(NSAttributedString.Key(kCTKernAttributeName as String), value: state.letterSpacing, range: full) }
+            // WebKit 合成粗體時，那個字型的每個字前進寬度多 1
+            for r in fake { attr.addAttribute(NSAttributedString.Key(kCTKernAttributeName as String), value: state.letterSpacing + 1, range: r) }
+            return CTLineCreateWithAttributedString(attr)
+        }
+        var line = make([])
+        guard f.wantsBold else { return TextLine(line: line, font: f, fakeBoldRuns: []) }
+        // 要粗體：逐段看實際用到的字型（主字型或備用字型）有沒有粗體
+        var fake: [NSRange] = []
+        for run in (CTLineGetGlyphRuns(line) as? [CTRun]) ?? [] where f.needsFakeBold(runFont(run)) {
+            let r = CTRunGetStringRange(run); fake.append(NSRange(location: r.location, length: r.length))
+        }
+        if fake.isEmpty { return TextLine(line: line, font: f, fakeBoldRuns: []) }
+        line = make(fake)
+        let runs = ((CTLineGetGlyphRuns(line) as? [CTRun]) ?? []).filter { f.needsFakeBold(runFont($0)) }
+        return TextLine(line: line, font: f, fakeBoldRuns: runs)
+    }
+    private func runFont(_ run: CTRun) -> CTFont? {
+        let attrs = CTRunGetAttributes(run) as NSDictionary
+        guard let v = attrs[kCTFontAttributeName as String] else { return nil }
+        return (v as! CTFont)
+    }
+    /// 整行字（含合成粗體的那幾段）的字形外框，文字座標（y 往上）
+    private func glyphPath(_ t: TextLine) -> CGPath {
+        let path = CGMutablePath()
+        func add(_ run: CTRun, dx: CGFloat) {
+            guard let font = runFont(run) else { return }
+            let n = CTRunGetGlyphCount(run); if n == 0 { return }
+            var glyphs = [CGGlyph](repeating: 0, count: n), pos = [CGPoint](repeating: .zero, count: n)
+            CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &glyphs); CTRunGetPositions(run, CFRange(location: 0, length: 0), &pos)
+            for i in 0..<n {
+                var m = CGAffineTransform(translationX: pos[i].x + dx, y: pos[i].y)
+                if let g = CTFontCreatePathForGlyph(font, glyphs[i], &m) { path.addPath(g) }
+            }
+        }
+        for run in (CTLineGetGlyphRuns(t.line) as? [CTRun]) ?? [] { add(run, dx: 0) }
+        for run in t.fakeBoldRuns { add(run, dx: 1) }
+        return path
     }
     struct TextMetrics { var width: CGFloat; var left: CGFloat; var right: CGFloat; var ascent: CGFloat; var descent: CGFloat; var fontAscent: CGFloat; var fontDescent: CGFloat }
     private func baselineShift(_ f: ABAIFont) -> CGFloat {
@@ -271,14 +309,16 @@ final class ABAICanvas2D {
         switch state.textAlign { case "center": return -w / 2; case "right", "end": return -w; default: return 0 }
     }
     func measureText(_ text: String) -> TextMetrics {
-        guard let (line, f) = textLine(text) else { return TextMetrics(width: 0, left: 0, right: 0, ascent: 0, descent: 0, fontAscent: 0, fontDescent: 0) }
+        guard let t = textLine(text) else { return TextMetrics(width: 0, left: 0, right: 0, ascent: 0, descent: 0, fontAscent: 0, fontDescent: 0) }
+        let line = t.line, f = t.font
         let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
         let gb = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
         let ax = alignShift(w), by = baselineShift(f)
         return TextMetrics(width: w, left: -(gb.minX + ax), right: gb.maxX + ax, ascent: gb.maxY - by, descent: -gb.minY + by, fontAscent: f.ascent - by, fontDescent: f.descent + by)
     }
     private func drawText(_ text: String, _ x: CGFloat, _ y: CGFloat, _ maxWidth: CGFloat?, stroke: Bool) {
-        guard let (line, f) = textLine(text) else { return }
+        guard let t = textLine(text) else { return }
+        let line = t.line, f = t.font
         let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
         let sx: CGFloat = (maxWidth.map { $0 > 0 && w > $0 ? $0 / w : 1 }) ?? 1
         let ox = alignShift(w * sx), oy = baselineShift(f)
@@ -293,12 +333,14 @@ final class ABAICanvas2D {
             case .color(let c):
                 if stroke { ctx.setStrokeColor(c); ctx.setTextDrawingMode(.stroke) } else { ctx.setFillColor(c); ctx.setTextDrawingMode(.fill) }
                 CTLineDraw(line, ctx)
-                if f.syntheticBold { ctx.textPosition = CGPoint(x: 1, y: 0); CTLineDraw(line, ctx) }
+                for run in t.fakeBoldRuns { ctx.textPosition = CGPoint(x: 1, y: 0); CTRunDraw(run, ctx, CFRange(location: 0, length: 0)) }
             default:
                 // 漸層／圖樣字：先用字形當裁切，再用一般的填色流程鋪（座標回到網頁的使用者座標）
                 if hasShadow { ctx.beginTransparencyLayer(auxiliaryInfo: nil) }
-                ctx.setTextDrawingMode(stroke ? .strokeClip : .clip); CTLineDraw(line, ctx)
-                if f.syntheticBold { ctx.textPosition = CGPoint(x: 1, y: 0); CTLineDraw(line, ctx) }
+                // 字形外框當裁切範圍（描邊字：外框描出來的範圍）
+                ctx.addPath(glyphPath(t))
+                if stroke { ctx.replacePathWithStrokedPath() }
+                ctx.clip()
                 ctx.scaleBy(x: 1 / sx, y: -1); ctx.translateBy(x: -(x + ox), y: -(y + oy))   // 回到網頁的使用者座標
                 paintStyleNoShadow(style)
                 if hasShadow { ctx.endTransparencyLayer() }

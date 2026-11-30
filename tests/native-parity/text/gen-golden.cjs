@@ -20,10 +20,10 @@ fs.mkdirSync(OUT, { recursive: true });
       const cv = S.paintScene(c.id, c.W, c.H, document.createElement('canvas'));
       out.push({ ...c, px: b64(new Uint8Array(cv.getContext('2d').getImageData(0, 0, c.W, c.H).data.buffer)) });
     }
-    return { cases: out, nav: { userAgent: navigator.userAgent, platform: navigator.platform, maxTouchPoints: navigator.maxTouchPoints }, anton: F.fontSource('Anton') };
+    return { metrics: S.metrics(), cases: out, nav: { userAgent: navigator.userAgent, platform: navigator.platform, maxTouchPoints: navigator.maxTouchPoints }, anton: F.fontSource('Anton') };
   });
   res.cases.forEach((c, i) => fs.writeFileSync(path.join(OUT, `t-${i}.bin`), Buffer.from(c.px, 'base64')));
-  fs.writeFileSync(path.join(OUT, 'cases.json'), JSON.stringify({ nav: res.nav, anton: res.anton, cases: res.cases.map((c, i) => ({ i, id: c.id, W: c.W, H: c.H })) }));
+  fs.writeFileSync(path.join(OUT, 'cases.json'), JSON.stringify({ metrics: res.metrics, nav: res.nav, anton: res.anton, cases: res.cases.map((c, i) => ({ i, id: c.id, W: c.W, H: c.H })) }));
   console.log(`文字／符號標準答案 ${res.cases.length} 組 → ${OUT}`, errs.slice(0, 3).join(' | '));
   await b.close();
 })();

@@ -13,10 +13,23 @@ final class ABAIFont {
     let ctFont: CTFont
     let size: CGFloat
     let syntheticBold: Bool
+    /// 要的字重（CSS 100～900）
+    let weight: Int
+    var wantsBold: Bool { weight >= 600 }
+    private let primaryFamily: String
+    /// 這個字型（主字型或備用字型）要不要合成粗體：要粗體、而它本身不是粗體（跟 WebKit 一樣看字型自己的字重）
+    func needsFakeBold(_ font: CTFont?) -> Bool {
+        guard wantsBold, let font = font else { return false }
+        if (CTFontCopyFamilyName(font) as String) == primaryFamily { return syntheticBold }
+        if CTFontGetSymbolicTraits(font).contains(.traitBold) { return false }
+        let traits = CTFontCopyTraits(font) as NSDictionary
+        let w = (traits[kCTFontWeightTrait as String] as? NSNumber)?.doubleValue ?? 0
+        return w < 0.3   // CoreText：semibold ≈ 0.3、bold ≈ 0.4
+    }
     var ascent: CGFloat { CTFontGetAscent(ctFont) }
     var descent: CGFloat { CTFontGetDescent(ctFont) }
 
-    private init(_ f: CTFont, size: CGFloat, syntheticBold: Bool) { ctFont = f; self.size = size; self.syntheticBold = syntheticBold }
+    private init(_ f: CTFont, size: CGFloat, syntheticBold: Bool, weight: Int) { ctFont = f; self.size = size; self.syntheticBold = syntheticBold; self.weight = weight; primaryFamily = CTFontCopyFamilyName(f) as String }
 
     struct Spec: Hashable { var families: [String]; var size: CGFloat; var weight: Int; var italic: Bool }
 
@@ -130,6 +143,20 @@ final class ABAIFont {
         return (d, [], t.contains(.traitBold), t.contains(.traitItalic))
     }
 
+    /// CSS 字重 → CoreText 的字重值（-1～1）
+    static func ctWeight(_ w: Int) -> CGFloat {
+        let t: [(Int, CGFloat)] = [(100, -0.8), (200, -0.6), (300, -0.4), (400, 0), (500, 0.23), (600, 0.3), (700, 0.4), (800, 0.56), (900, 0.62)]
+        if w <= 100 { return -0.8 }; if w >= 900 { return 0.62 }
+        for i in 1..<t.count where w <= t[i].0 { let (a, va) = t[i - 1], (b, vb) = t[i]; return va + (vb - va) * CGFloat(w - a) / CGFloat(b - a) }
+        return 0
+    }
+    /// 備用字型：照要求的字重、斜體找同一家族最接近的那一款
+    private static func withWeight(_ d: CTFontDescriptor, _ spec: Spec) -> CTFontDescriptor {
+        if spec.weight == 400 && !spec.italic { return d }
+        var traits: [CFString: Any] = [kCTFontWeightTrait: ctWeight(spec.weight)]
+        if spec.italic { traits[kCTFontSymbolicTrait] = CTFontSymbolicTraits.traitItalic.rawValue }
+        return CTFontDescriptorCreateCopyWithAttributes(d, [kCTFontTraitsAttribute: traits] as CFDictionary)
+    }
     private static func cssWeightDistance(_ have: Int, _ want: Int) -> Int {
         if have == want { return 0 }
         if want > 500 { return have > want ? have - want : 1000 + want - have }
@@ -149,14 +176,14 @@ final class ABAIFont {
         for f in found.dropFirst() { cascade.append(f.0); cascade.append(contentsOf: f.1) }
         let base = CTFontCreateWithFontDescriptor(primary, spec.size, nil)
         var desc = CTFontCopyFontDescriptor(base)
-        if !cascade.isEmpty {
-            let sys = CTFontCopyDefaultCascadeListForLanguages(base, nil) as? [CTFontDescriptor] ?? []
+        do {
+            let sys = (CTFontCopyDefaultCascadeListForLanguages(base, nil) as? [CTFontDescriptor] ?? []).map { withWeight($0, spec) }
             desc = CTFontDescriptorCreateCopyWithAttributes(desc, [kCTFontCascadeListAttribute: cascade + sys] as CFDictionary)
         }
         var m = CGAffineTransform.identity
         let fakeItalic = spec.italic && !isItalic
         if fakeItalic { m = CGAffineTransform(a: 1, b: 0, c: tan(14 * .pi / 180), d: 1, tx: 0, ty: 0) }
         let font = withUnsafePointer(to: &m) { CTFontCreateWithFontDescriptor(desc, spec.size, fakeItalic ? $0 : nil) }
-        return ABAIFont(font, size: spec.size, syntheticBold: spec.weight >= 600 && !isBold)
+        return ABAIFont(font, size: spec.size, syntheticBold: spec.weight >= 600 && !isBold, weight: spec.weight)
     }
 }
