@@ -88,8 +88,14 @@ final class ABAIPipeline {
         p.lutAmount = amount * amount * 100
         var filmTex: MTLTexture? = nil, filmSize = 0
         if let id = fx["lut"] as? String, id != "none", let f = film(id) { filmTex = f.0; filmSize = f.1 }
-        guard dev.run(dev.prepare(p, filmSize: filmSize), src: src, film: filmTex, dst: coloured, dither: dither) else { lastError = "色彩失敗"; return nil }
-        var cur: MTLTexture = coloured
+        /* 沒有任何調色（網頁的 identityColour）：色彩那一步整個跳過 —— 網頁這時不重畫、不加抖色；
+           原生如果照樣跑一次，多出來的抖色會被後面的銳化之類放大 */
+        let identity = filmTex == nil && [p.brightness, p.exposure, p.contrast, p.highlights, p.shadows, p.whites, p.blacks, p.temp, p.tint, p.sat, p.vib].allSatisfy { $0 == 0 }
+        var cur: MTLTexture = src
+        if !identity {
+            guard dev.run(dev.prepare(p, filmSize: filmSize), src: src, film: filmTex, dst: coloured, dither: dither) else { lastError = "色彩失敗"; return nil }
+            cur = coloured
+        }
         // 2. 光學
         var optical: [String: Double] = [:]
         for k in ["soft", "softThreshold", "softRadius", "softColor", "fringeIntensity", "fringeSize", "fringeFeather", "fringeHue", "leakOpacity", "leakAngle", "leakHue", "blur", "colorNoise", "vignette"] {

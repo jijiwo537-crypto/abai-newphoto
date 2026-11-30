@@ -104,6 +104,7 @@ jobs:
           echo "$LIST" > shots/scenarios.txt
           DATA=$(xcrun simctl get_app_container "$DEV" com.abai.photo data 2>/dev/null || true)
           cp "$DATA/Documents/abaiqa.log" shots/qa.log 2>/dev/null || echo "沒有 abaiqa.log" > shots/qa.log
+          cp -R "$DATA/Documents/qa-parity" shots/ 2>/dev/null || true
           xcrun simctl spawn "$DEV" log show --style compact --last 40m --predicate 'process == "App"' 2>/dev/null | grep -E "ABAIQA|⚡️|error|Error|JS Eval" | tail -600 > shots/app.log || true
           # 閃退紀錄（有的話）
           mkdir -p shots/crash

@@ -24,6 +24,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "makePhoto", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "assets", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "nativeRender", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "keepFile", returnType: CAPPluginReturnPromise),
     ]
 
     /// 同一份紀錄也寫進 App 的 Documents/abaiqa.log，CI 從模擬器裡直接拿檔案（不靠系統紀錄）
@@ -97,6 +98,17 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// 原生化比對（tests/native-parity）：用原生整條照片處理（ABAIPipeline）算一張圖，結果寫成 PNG。
     /// path：輸入圖（PNG／JPEG）；fx：跟網頁 PhotoFx 同一個物件。回傳 path、ms、w、h
+    /// 比對沒過的圖留下來（Documents/qa-parity/，CI 會一起收）：path 複製成 name
+    @objc func keepFile(_ call: CAPPluginCall) {
+        guard let path = call.getString("path"), let name = call.getString("name") else { call.reject("缺 path／name"); return }
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-parity", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dest = dir.appendingPathComponent(name)
+        try? FileManager.default.removeItem(at: dest)
+        do { try FileManager.default.copyItem(at: URL(fileURLWithPath: path.hasPrefix("file://") ? String(path.dropFirst(7)) : path), to: dest); call.resolve(["path": dest.path]) }
+        catch { call.reject(error.localizedDescription) }
+    }
+
     @objc func nativeRender(_ call: CAPPluginCall) {
         guard let path = call.getString("path"), let fx = call.getObject("fx") else { call.reject("缺 path／fx"); return }
         DispatchQueue.global(qos: .userInitiated).async {
