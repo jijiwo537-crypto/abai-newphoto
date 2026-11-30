@@ -17,6 +17,8 @@ on:
       - 'scripts/gen-native-fx.mjs'
       - 'scripts/gen-native-layout.mjs'
       - 'ios/App/App/ABAICollageLayout.swift'
+      - 'ios/App/App/ABAICollageRenderer.swift'
+      - 'utils/coveredPhoto.ts'
       - 'ios/App/App/ABAILayoutTemplates.swift'
       - 'utils/creativePhotoLayout.ts'
       - 'utils/layoutTemplates.ts'
@@ -47,6 +49,7 @@ jobs:
       - name: 版面範本（ABAILayoutTemplates.swift）跟網頁同步
         run: node scripts/gen-native-layout.mjs --check
       - run: OUT=golden/layout node tests/native-parity/layout/gen-golden.mjs
+      - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/collage node tests/native-parity/collage/gen-golden.cjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/fx node tests/native-parity/fx/gen-golden.cjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/optics node tests/native-parity/optics/gen-golden.cjs
       - uses: actions/upload-artifact@v4
@@ -101,3 +104,10 @@ jobs:
           mkdir -p /tmp/lt && cp tests/native-parity/layout/main.swift /tmp/lt/main.swift
           swiftc -O ios/App/App/ABAILayoutTemplates.swift ios/App/App/ABAICollageLayout.swift /tmp/lt/main.swift -o layouttest
           ./layouttest golden/layout
+      - name: 照片區繪製 vs 網頁 paintPhotoRegion ΔE2000
+        run: |
+          mkdir -p /tmp/ct && cp tests/native-parity/collage/main.swift /tmp/ct/main.swift
+          swiftc -O ios/App/App/ABAILayoutTemplates.swift ios/App/App/ABAICollageLayout.swift ios/App/App/ABAICollageRenderer.swift tests/native-parity/common/deltaE.swift /tmp/ct/main.swift -o collagetest
+          set +e; ./collagetest golden/collage; code=$?; set -e
+          if [ $code -eq 2 ]; then echo "::warning::這台編譯機沒有 Metal"; exit 0; fi
+          exit $code
