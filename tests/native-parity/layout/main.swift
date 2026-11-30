@@ -38,5 +38,19 @@ for c in j["hits"] as! [[String: Any]] {
     let m = ABAICollageLayout.photoRegionHit(ABAICollageLayout.regionRects(region, width: 1080, height: 1350), d(c["x"]), d(c["y"]))
     if m != c["out"] as! Int { bad += 1; if bad < 8 { print("✗ 點擊 \(c)：原生 \(m)") } }
 }
+for c in j["geo"] as! [[String: Any]] {
+    total += 1
+    let m = ABAICollageGeometry.layoutGeometry(c["layout"] as! String, d(c["bw"]), d(c["bh"]), d(c["ms"]), c["ratio"] as? String)
+    let g = c["out"] as! [String: Any]
+    let mine = [m.cw, m.ch, m.iw, m.ih, m.mw, m.mh, m.ix, m.iy, m.mx, m.my, m.padX, m.padY], keys = ["cw", "ch", "iw", "ih", "mw", "mh", "ix", "iy", "mx", "my", "padX", "padY"]
+    if !zip(mine, keys).allSatisfy({ same($0, d(g[$1])) }) { bad += 1; if bad < 8 { print("✗ 幾何 \(c["layout"]!) \(c["ratio"] ?? "-")：原生 \(mine) 網頁 \(g)") } }
+}
+for c in j["masks"] as! [[String: Any]] {
+    total += 1
+    let tj = c["t"] as? [String: Any]
+    let t = tj.map { ABAICollageGeometry.MaskPhoto(x: d($0["x"]), y: d($0["y"]), w: d($0["w"]), h: d($0["h"]), frameW: d($0["frameW"]), frameH: d($0["frameH"])) }
+    let m = ABAICollageGeometry.resolveMaskPhotoTransform(t, d(c["iw"]), d(c["ih"]), d(c["fw"]), d(c["fh"])), g = c["out"] as! [String: Any]
+    if !(same(m.x, d(g["x"])) && same(m.y, d(g["y"])) && same(m.w, d(g["w"])) && same(m.h, d(g["h"]))) { bad += 1; if bad < 8 { print("✗ 遮罩照片 \(c)：原生 \(m)") } }
+}
 print(bad == 0 ? "版面：\(total) 項全部逐位元一致" : "✗ 版面：\(bad)/\(total) 項不一致")
 exit(bad == 0 ? 0 : 1)

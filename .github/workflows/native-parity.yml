@@ -17,6 +17,8 @@ on:
       - 'scripts/gen-native-fx.mjs'
       - 'scripts/gen-native-layout.mjs'
       - 'ios/App/App/ABAICollageLayout.swift'
+      - 'ios/App/App/ABAICollageGeometry.swift'
+      - 'utils/collageGeometry.ts'
       - 'ios/App/App/ABAICollageRenderer.swift'
       - 'utils/coveredPhoto.ts'
       - 'ios/App/App/ABAILayoutTemplates.swift'
@@ -102,7 +104,7 @@ jobs:
       - name: 創意拼圖版面（格子、裁切、點陣邊界、點擊）逐位元比對
         run: |
           mkdir -p /tmp/lt && cp tests/native-parity/layout/main.swift /tmp/lt/main.swift
-          swiftc -O ios/App/App/ABAILayoutTemplates.swift ios/App/App/ABAICollageLayout.swift /tmp/lt/main.swift -o layouttest
+          swiftc -O ios/App/App/ABAILayoutTemplates.swift ios/App/App/ABAICollageLayout.swift ios/App/App/ABAICollageGeometry.swift /tmp/lt/main.swift -o layouttest
           ./layouttest golden/layout
       - name: 照片區繪製 vs 網頁 paintPhotoRegion ΔE2000
         run: |

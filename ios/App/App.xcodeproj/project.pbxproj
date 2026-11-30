@@ -41,6 +41,7 @@
 		AB0000000000000000000C18 /* ABAILayoutTemplates.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000C08 /* ABAILayoutTemplates.swift */; };
 		AB0000000000000000000C19 /* ABAICollageLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000C09 /* ABAICollageLayout.swift */; };
 		AB0000000000000000000C1A /* ABAICollageRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000C0A /* ABAICollageRenderer.swift */; };
+		AB0000000000000000000C1B /* ABAICollageGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000C0B /* ABAICollageGeometry.swift */; };
 		AB0000000000000000000B02 /* StabilityPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000B01 /* StabilityPlugin.swift */; };
 		AB000000000000000000010E /* ABAICameraFx.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000000000000000000000E /* ABAICameraFx.swift */; };
 		AB0000000000000000000A02 /* ABAIDateStamp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000A01 /* ABAIDateStamp.swift */; };
@@ -87,6 +88,7 @@
 		AB0000000000000000000C08 /* ABAILayoutTemplates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAILayoutTemplates.swift; sourceTree = "<group>"; };
 		AB0000000000000000000C09 /* ABAICollageLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICollageLayout.swift; sourceTree = "<group>"; };
 		AB0000000000000000000C0A /* ABAICollageRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICollageRenderer.swift; sourceTree = "<group>"; };
+		AB0000000000000000000C0B /* ABAICollageGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICollageGeometry.swift; sourceTree = "<group>"; };
 		AB0000000000000000000B01 /* StabilityPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StabilityPlugin.swift; sourceTree = "<group>"; };
 		AB000000000000000000000E /* ABAICameraFx.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICameraFx.swift; sourceTree = "<group>"; };
 		AB0000000000000000000A01 /* ABAIDateStamp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIDateStamp.swift; sourceTree = "<group>"; };
@@ -189,6 +191,7 @@
 				AB0000000000000000000C08 /* ABAILayoutTemplates.swift */,
 				AB0000000000000000000C09 /* ABAICollageLayout.swift */,
 				AB0000000000000000000C0A /* ABAICollageRenderer.swift */,
+				AB0000000000000000000C0B /* ABAICollageGeometry.swift */,
 				AB0000000000000000000B01 /* StabilityPlugin.swift */,
 				AB000000000000000000000E /* ABAICameraFx.swift */,
 				AB0000000000000000000A01 /* ABAIDateStamp.swift */,
@@ -374,6 +377,7 @@
 				AB0000000000000000000C18 /* ABAILayoutTemplates.swift in Sources */,
 				AB0000000000000000000C19 /* ABAICollageLayout.swift in Sources */,
 				AB0000000000000000000C1A /* ABAICollageRenderer.swift in Sources */,
+				AB0000000000000000000C1B /* ABAICollageGeometry.swift in Sources */,
 				AB0000000000000000000B02 /* StabilityPlugin.swift in Sources */,
 				AB000000000000000000010E /* ABAICameraFx.swift in Sources */,
 				AB0000000000000000000A02 /* ABAIDateStamp.swift in Sources */,
