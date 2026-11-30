@@ -10,7 +10,7 @@ final class ABAICanvas2D {
     private(set) var data: UnsafeMutableRawPointer
 
     // 狀態（save／restore 一起存）
-    struct State { var fill: CGColor; var stroke: CGColor; var alpha: CGFloat; var op: String; var lineWidth: CGFloat; var lineCap: CGLineCap; var lineJoin: CGLineJoin; var dash: [CGFloat] }
+    struct State { var fill: CGColor; var stroke: CGColor; var alpha: CGFloat; var op: String; var lineWidth: CGFloat; var lineCap: CGLineCap; var lineJoin: CGLineJoin; var dash: [CGFloat]; var transform: CGAffineTransform = .identity }
     private var state = State(fill: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1), stroke: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1), alpha: 1, op: "source-over", lineWidth: 1, lineCap: .butt, lineJoin: .miter, dash: [])
     private var stack: [State] = []
     private var path = CGMutablePath()
@@ -30,8 +30,9 @@ final class ABAICanvas2D {
     }
 
     // MARK: 狀態
-    func save() { stack.append(state); ctx.saveGState() }
-    func restore() { if let s = stack.popLast() { state = s; ctx.restoreGState() } }
+    /// 跟網頁一樣：變換、顏色、透明度、合成模式、線條設定、裁切都一起存、一起還原
+    func save() { state.transform = transform; stack.append(state); ctx.saveGState() }
+    func restore() { if let s = stack.popLast() { state = s; transform = s.transform; ctx.restoreGState() } }
     var globalAlpha: CGFloat { get { state.alpha } set { state.alpha = newValue } }
     var globalCompositeOperation: String { get { state.op } set { state.op = newValue } }
     var lineWidth: CGFloat { get { state.lineWidth } set { state.lineWidth = newValue } }
