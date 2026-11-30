@@ -95,5 +95,51 @@ for c in meta {
     if !ok { failed += 1 }
     print(String(format: "%@ %@：對公式 ΔE 平均 %.3f、99%% %.3f、最大 %.2f｜對網頁色彩表 平均 %.3f、99%% %.3f、最大 %.2f", ok ? "✓" : "✗", name, em, e99, emx, wm, w99, wmx))
 }
+// 局部陰影／亮部：GPU vs 逐像素精確（底圖雙邊上取樣 → 增益 → 亮部保護 → 線性光乘回 → 其餘色彩鏈）
+do {
+    let lj = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("local.json"))) as! [String: Any]
+    let LW = lj["w"] as! Int, LH = lj["h"] as! Int
+    let limg = [UInt8](try Data(contentsOf: dir.appendingPathComponent("local-img.bin")))
+    let base = ABAIColorCore.buildLocalBase(limg, LW, LH)
+    let btex = dev.makeLocalBase(base.data, base.w, base.h)!
+    let lsrc = tex(LW, LH, limg), lout = tex(LW, LH, nil)
+    for pc in lj["cases"] as! [[String: Any]] {
+        var p = ABAIColorCore.Params()
+        func d(_ key: String) -> Double { (pc[key] as? NSNumber)?.doubleValue ?? 0 }
+        p.shadows = d("shadows"); p.highlights = d("highlights"); p.exposure = d("exposure"); p.contrast = d("contrast"); p.brightness = d("brightness")
+        guard dev.run(dev.prepare(p, filmSize: 0, local: true), src: lsrc, film: nil, dst: lout, localBase: btex, dither: false) else { print("✗ 局部執行失敗"); failed += 1; continue }
+        var got = [UInt8](repeating: 0, count: LW * LH * 4)
+        got.withUnsafeMutableBytes { lout.getBytes($0.baseAddress!, bytesPerRow: LW * 4, from: MTLRegionMake2D(0, 0, LW, LH), mipmapLevel: 0) }
+        let gain = ABAIColorCore.makeLocalGain(p), D = ABAIColorCore.makeDeveloper(p, film: nil, filmSize: 0, noSH: true)
+        var es = [Double]()
+        for y in 0..<LH { for x in 0..<LW {
+            let i = (y * LW + x) * 4, r = Double(limg[i]), g = Double(limg[i + 1]), b = Double(limg[i + 2])
+            let Y = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+            let fx = (Double(x) + 0.5) / Double(LW) * Double(base.w) - 0.5, fy = (Double(y) + 0.5) / Double(LH) * Double(base.h) - 0.5
+            let x0 = Int(floor(fx)), y0 = Int(floor(fy)), tx = fx - Double(x0), ty = fy - Double(y0)
+            let cl = { (v: Int, m: Int) in min(m - 1, max(0, v)) }
+            let xa = cl(x0, base.w), xb = cl(x0 + 1, base.w), ya = cl(y0, base.h), yb = cl(y0 + 1, base.h)
+            let bv = { (xx: Int, yy: Int) in base.data[yy * base.w + xx] }
+            let k = 1 / (0.12 * 0.12), rw = { (bb: Double) in 1 / (1 + (Y - bb) * (Y - bb) * k) }
+            let b00 = bv(xa, ya), b10 = bv(xb, ya), b01 = bv(xa, yb), b11 = bv(xb, yb)
+            let w00 = (1 - tx) * (1 - ty) * rw(b00), w10 = tx * (1 - ty) * rw(b10), w01 = (1 - tx) * ty * rw(b01), w11 = tx * ty * rw(b11)
+            let ws = w00 + w10 + w01 + w11
+            let B = min(1, max(0, ws > 1e-6 ? (w00 * b00 + w10 * b10 + w01 * b01 + w11 * b11) / ws : (b00 + b10 + b01 + b11) * 0.25))
+            let f = B * 1024, j = min(1023, Int(f))
+            var kk = gain[j] + (gain[j + 1] - gain[j]) * (f - Double(j))
+            let M = max(r, g, b) / 255, mL = ABAIColorCore.srgbToLinear(M)
+            if kk > 1 { let t = M <= 0.75 ? 0 : M >= 1 ? 1 : (M - 0.75) / 0.25; kk = 1 + (kk - 1) * (1 - t * t * (3 - 2 * t)); let cap = mL > 1e-6 ? 1 / mL : kk; kk = kk < cap ? kk : (cap < 1 ? 1 : cap) }
+            let enc = { (v: Double) in ABAIColorCore.linearToSrgb(min(1, max(0, ABAIColorCore.srgbToLinear(v / 255) * kk))) * 255 }
+            let lr = enc(r), lg = enc(g), lb = enc(b)
+            let e = D.color(ABAIColorCore.f32(D.fast.toLinear(lr)), ABAIColorCore.f32(D.fast.toLinear(lg)), ABAIColorCore.f32(D.fast.toLinear(lb)))
+            es.append(de2000(lab(e.0.rounded(), e.1.rounded(), e.2.rounded()), lab(Double(got[i]), Double(got[i + 1]), Double(got[i + 2]))))
+        } }
+        es.sort()
+        let mean = es.reduce(0, +) / Double(es.count), p99 = es[es.count * 99 / 100], mx = es.last!
+        let ok = p99 < 0.5 && mx < 1.5
+        if !ok { failed += 1 }
+        print(String(format: "%@ 局部 %@：對公式 ΔE 平均 %.3f、99%% %.3f、最大 %.2f", ok ? "✓" : "✗", "\(pc)", mean, p99, mx))
+    }
+}
 print(failed == 0 ? "正式引擎外觀：全部在門檻內（略過 \(skipped) 組調色輪）" : "✗ \(failed) 組超過門檻（略過 \(skipped) 組）")
 exit(failed == 0 ? 0 : 1)

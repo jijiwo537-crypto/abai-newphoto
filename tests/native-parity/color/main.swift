@@ -47,5 +47,27 @@ for c in meta {
     if !ok { failed += 1 }
     print("\(ok ? "✓" : "✗") \(name)：主表不同 \(masterDiff)/98304（最大差 \(masterMax * 255) /255）；33³ 不同 \(bakeDiff)/\(gold33.count)（最大差 \(bakeMax)）")
 }
+// 局部陰影／亮部：底圖、增益表逐位元
+do {
+    let lj = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("local.json"))) as! [String: Any]
+    let LW = lj["w"] as! Int, LH = lj["h"] as! Int
+    let base = ABAIColorCore.buildLocalBase(bytes("local-img.bin"), LW, LH)
+    let gb = bytes("local-base.bin")
+    var bd = 0
+    gb.withUnsafeBytes { raw in let g = raw.bindMemory(to: Float.self); for k in 0..<g.count where Float(base.data[k]).bitPattern != g[k].bitPattern { bd += 1 } }
+    let okB = bd == 0 && base.w == lj["bw"] as! Int && base.h == lj["bh"] as! Int
+    if !okB { failed += 1 }
+    print("\(okB ? "✓" : "✗") 局部底圖 \(base.w)×\(base.h)：不同 \(bd)")
+    for (k, pc) in (lj["cases"] as! [[String: Any]]).enumerated() {
+        var p = ABAIColorCore.Params()
+        func d(_ key: String) -> Double { (pc[key] as? NSNumber)?.doubleValue ?? 0 }
+        p.shadows = d("shadows"); p.highlights = d("highlights"); p.exposure = d("exposure"); p.contrast = d("contrast"); p.brightness = d("brightness")
+        let gain = ABAIColorCore.makeLocalGain(p), gg = bytes("local-gain-\(k).bin")
+        var gd = 0
+        gg.withUnsafeBytes { raw in let g = raw.bindMemory(to: Float.self); for j in 0..<g.count where Float(gain[j]).bitPattern != g[j].bitPattern { gd += 1 } }
+        if gd != 0 { failed += 1 }
+        print("\(gd == 0 ? "✓" : "✗") 局部增益表 \(pc)：不同 \(gd)/1025")
+    }
+}
 print(failed == 0 ? "全部 \(meta.count) 組逐位元一致" : "✗ \(failed)/\(meta.count) 組不一致")
 exit(failed == 0 ? 0 : 1)

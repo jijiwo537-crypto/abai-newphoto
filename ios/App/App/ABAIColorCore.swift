@@ -227,11 +227,11 @@ enum ABAIColorCore {
     }
 
     struct ToneStage { var tone: [Double]?; var ev: Double; var peak: Double; var wb: [Double]?; var sat: Double }
-    static func makeToneStage(_ p: Params) -> ToneStage {
+    static func makeToneStage(_ p: Params, noSH: Bool = false) -> ToneStage {
         let ev = exposureEv(p.exposure), wb = whiteBalanceMatrix(p.temp, p.tint)
         let wbPeak = wb.map { max($0[0] + $0[1] + $0[2], $0[3] + $0[4] + $0[5], $0[6] + $0[7] + $0[8]) } ?? 1
         let peak = wbPeak * pow(2, ev)
-        let b = p.brightness / 100, c = p.contrast / 100, s = p.shadows / 100, h = p.highlights / 100
+        let b = p.brightness / 100, c = p.contrast / 100, s = noSH ? 0 : p.shadows / 100, h = noSH ? 0 : p.highlights / 100
         let wh = p.whites / 100, bk = -p.blacks / 100
         var tone: [Double]? = nil
         if b != 0 || c != 0 || s != 0 || h != 0 || wh != 0 || bk != 0 {
@@ -321,8 +321,8 @@ enum ABAIColorCore {
     /// 輸出 0…255（每一步照網頁版截成 32 位元）。主表在 32 個格點上呼叫它；逐像素的精確參考也用它
     struct Developer { let stage: ToneStage; let fast: ToneFast; let grade: GradeFast?; let color: (Double, Double, Double) -> (Double, Double, Double)
         let hasLut: Bool, hasHsl: Bool, hasVib: Bool }
-    static func makeDeveloper(_ p: Params, film: [UInt8]?, filmSize: Int) -> Developer {
-        let stage = makeToneStage(p), fast = ToneFast(stage)
+    static func makeDeveloper(_ p: Params, film: [UInt8]?, filmSize: Int, noSH: Bool = false) -> Developer {
+        let stage = makeToneStage(p, noSH: noSH), fast = ToneFast(stage)
         let curveAt: ([UInt8], Double) -> Double = { t, v in
             let f = v < 0 ? 0 : v > 255 ? 255 : v, i = Int(f)
             return i >= 255 ? Double(t[255]) : Double(t[i]) + (Double(t[i + 1]) - Double(t[i])) * (f - Double(i))
@@ -479,5 +479,95 @@ enum ABAIColorCore {
             i += 4
         } } }
         return out
+    }
+
+    // MARK: 局部陰影／亮部（utils/localTone.ts）
+    /// applyToneStage（精確版，有 pow）：0…255 → 0…255（寫進 Float32Array → 截成 32 位元）
+    static func applyToneStage(_ t: ToneStage, _ r: Double, _ g: Double, _ b: Double) -> (Double, Double, Double) {
+        var x = r / 255, y = g / 255, z = b / 255
+        if t.wb != nil || t.ev != 0 {
+            x = srgbToLinear(x); y = srgbToLinear(y); z = srgbToLinear(z)
+            if let m = t.wb { let a = m[0] * x + m[1] * y + m[2] * z, bb = m[3] * x + m[4] * y + m[5] * z, cc = m[6] * x + m[7] * y + m[8] * z; x = a; y = bb; z = cc }
+            if t.ev != 0 { let k = pow(2, t.ev); x *= k; y *= k; z *= k }
+            var v = (max(0, x), max(0, y), max(0, z))
+            if t.peak > 1 { let pk = t.peak; hueTone({ softTop($0, KNEE, pk) }, &v) }
+            x = linearToSrgb(clamp01(v.0)); y = linearToSrgb(clamp01(v.1)); z = linearToSrgb(clamp01(v.2))
+        }
+        if let tt = t.tone { var v = (clamp01(x), clamp01(y), clamp01(z)); hueTone({ lookup(tt, $0) }, &v); x = v.0; y = v.1; z = v.2 }
+        return (f32(clamp01(x) * 255), f32(clamp01(y) * 255), f32(clamp01(z) * 255))
+    }
+    static let LOCAL_GAIN_SIZE = 1024, LOCAL_RANGE_SIGMA = 0.12
+    /// makeLocalGain：1025 項（Float32）
+    static func makeLocalGain(_ p: Params) -> [Double] {
+        let s = p.shadows / 100, hh = p.highlights / 100
+        let stage = makeToneStage(p, noSH: true)
+        let N = LOCAL_GAIN_SIZE, M = 4096
+        var T = [Double](repeating: 0, count: M + 1)
+        var prev = 0.0
+        for i in 0...M {
+            let v = Double(i) / Double(M) * 255, c = applyToneStage(stage, v, v, v)
+            let y = (0.2126 * c.0 + 0.7152 * c.1 + 0.0722 * c.2) / 255
+            prev = i > 0 ? max(prev, y) : y; T[i] = f32(prev)
+        }
+        let at = { (v: Double) -> Double in let f = v * Double(M), i = min(M - 1, Int(f)); return T[i] + (T[i + 1] - T[i]) * (f - Double(i)) }
+        let inv = { (t: Double) -> Double in
+            if t <= T[0] { return 0 }; if t >= T[M] { return 1 }
+            var lo = 0, hi = M
+            while hi - lo > 1 { let mid = (lo + hi) >> 1; if T[mid] < t { lo = mid } else { hi = mid } }
+            let d = T[hi] - T[lo]; return (Double(lo) + (d > 1e-9 ? (t - T[lo]) / d : 0)) / Double(M)
+        }
+        var gain = [Double](repeating: 0, count: N + 1)
+        for i in 0...N {
+            let v = Double(i) / Double(N), bt = at(v)
+            var t = bt; if s != 0 { t += shDelta(t, s, 0) }; if hh != 0 { t += shDelta(t, 0, hh) }
+            t = t < 0 ? 0 : t > 1 ? 1 : t
+            let v2 = inv(t), l0 = srgbToLinear(v), l1 = srgbToLinear(v2)
+            let g = l0 > 1e-4 ? l1 / l0 : (l1 + 1e-4) / (l0 + 1e-4)
+            gain[i] = f32(g < 0.2 ? 0.2 : g > 6 ? 6 : g)
+        }
+        return gain
+    }
+    /// buildLocalBase：保邊亮度底圖（長邊 256，Float32）
+    static func buildLocalBase(_ src: [UInt8], _ w: Int, _ h: Int) -> (data: [Double], w: Int, h: Int) {
+        let k = min(1, 256.0 / Double(max(w, h)))
+        let bw = max(1, Int((Double(w) * k + 0.5).rounded(.down))), bh = max(1, Int((Double(h) * k + 0.5).rounded(.down))), n = bw * bh
+        var sum = [Double](repeating: 0, count: n), cnt = sum
+        let sx = Double(bw) / Double(w), sy = Double(bh) / Double(h)
+        for y in 0..<h {
+            let row = min(bh - 1, Int(Double(y) * sy)) * bw
+            var i = y * w * 4
+            for x in 0..<w {
+                let j = row + min(bw - 1, Int(Double(x) * sx))
+                sum[j] = f32(sum[j] + (0.2126 * Double(src[i]) + 0.7152 * Double(src[i + 1]) + 0.0722 * Double(src[i + 2]))); cnt[j] = f32(cnt[j] + 1)
+                i += 4
+            }
+        }
+        var I = [Double](repeating: 0, count: n)
+        for j in 0..<n { I[j] = cnt[j] != 0 ? f32(sum[j] / cnt[j] / 255) : 0 }
+        let r = max(2, Int((Double(max(bw, bh)) / 20 + 0.5).rounded(.down)))
+        return (guided(I, bw, bh, r, 0.01), bw, bh)
+    }
+    static func box(_ src: [Double], _ w: Int, _ h: Int, _ r: Int) -> [Double] {
+        var S = [Double](repeating: 0, count: (w + 1) * (h + 1))
+        for y in 0..<h { var acc = 0.0; for x in 0..<w { acc += src[y * w + x]; S[(y + 1) * (w + 1) + x + 1] = S[y * (w + 1) + x + 1] + acc } }
+        var out = [Double](repeating: 0, count: w * h)
+        for y in 0..<h {
+            let y0 = max(0, y - r), y1 = min(h, y + r + 1)
+            for x in 0..<w {
+                let x0 = max(0, x - r), x1 = min(w, x + r + 1)
+                let s = S[y1 * (w + 1) + x1] - S[y0 * (w + 1) + x1] - S[y1 * (w + 1) + x0] + S[y0 * (w + 1) + x0]
+                out[y * w + x] = f32(s / Double((x1 - x0) * (y1 - y0)))
+            }
+        }
+        return out
+    }
+    static func guided(_ I: [Double], _ w: Int, _ h: Int, _ r: Int, _ eps: Double) -> [Double] {
+        let n = w * h
+        let II = I.map { f32($0 * $0) }
+        let mI = box(I, w, h, r), mII = box(II, w, h, r)
+        var a = [Double](repeating: 0, count: n), b = a
+        for j in 0..<n { let v = mII[j] - mI[j] * mI[j]; a[j] = f32(v / (v + eps)); b[j] = f32(mI[j] - a[j] * mI[j]) }
+        let ma = box(a, w, h, r), mb = box(b, w, h, r)
+        return (0..<n).map { f32(ma[$0] * I[$0] + mb[$0]) }
     }
 }

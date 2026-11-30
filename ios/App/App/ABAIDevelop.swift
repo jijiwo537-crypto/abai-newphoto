@@ -28,6 +28,8 @@ final class ABAIDevelop {
         var hslH: (Float, Float, Float, Float, Float, Float, Float, Float) = (0, 0, 0, 0, 0, 0, 0, 0)
         var hslS: (Float, Float, Float, Float, Float, Float, Float, Float) = (0, 0, 0, 0, 0, 0, 0, 0)
         var hslL: (Float, Float, Float, Float, Float, Float, Float, Float) = (0, 0, 0, 0, 0, 0, 0, 0)
+        /// 局部陰影／亮部（utils/localTone）：底圖貼圖＋增益表（1025 項）
+        var hasLocal: UInt32 = 0
     }
 
     static let source = """
@@ -40,6 +42,7 @@ final class ABAIDevelop {
       uint hasHsl, hasFilm; float filmMix, filmScale, filmOffset;
       uint dither, flipY, height;
       float hslH[8], hslS[8], hslL[8];
+      uint hasLocal;
     };
     constant float KNEE = 0.55;
     constant float HC[8] = {0., 30., 60., 120., 180., 240., 270., 300.};
@@ -159,8 +162,29 @@ final class ABAIDevelop {
       }
       return clamp(x, 0., 1.);
     }
+    /* 局部陰影／亮部：保邊底圖（聯合雙邊上取樣）→ 增益表 → 亮部保護 → 線性光裡乘回去（同 lutGpu 的 localTone） */
+    static float3 localTone(float3 c, float2 uv, texture2d<float> base, constant float* gain){
+      float Y = dot(c, float3(.2126, .7152, .0722));
+      int2 sz = int2(base.get_width(), base.get_height()); float2 f = uv * float2(sz) - .5, fl = floor(f), t = f - fl;
+      int2 m = sz - 1, p0 = clamp(int2(fl), int2(0), m), p1 = clamp(int2(fl) + 1, int2(0), m);
+      float b00 = base.read(uint2(p0.x, p0.y)).r, b10 = base.read(uint2(p1.x, p0.y)).r, b01 = base.read(uint2(p0.x, p1.y)).r, b11 = base.read(uint2(p1.x, p1.y)).r;
+      const float K = 1. / (.12 * .12);
+      float w00 = (1. - t.x) * (1. - t.y) / (1. + (Y - b00) * (Y - b00) * K), w10 = t.x * (1. - t.y) / (1. + (Y - b10) * (Y - b10) * K);
+      float w01 = (1. - t.x) * t.y / (1. + (Y - b01) * (Y - b01) * K), w11 = t.x * t.y / (1. + (Y - b11) * (Y - b11) * K);
+      float ws = w00 + w10 + w01 + w11;
+      float B = clamp(ws > 1e-6 ? (w00 * b00 + w10 * b10 + w01 * b01 + w11 * b11) / ws : (b00 + b10 + b01 + b11) * .25, 0., 1.);
+      float g = table(gain, 1025, B);
+      float3 l = toLinear(c);
+      if (g > 1.) {
+        float M = max(c.r, max(c.g, c.b)), mL = max(l.r, max(l.g, l.b)), tt = clamp((M - .75) / .25, 0., 1.);
+        g = 1. + (g - 1.) * (1. - tt * tt * (3. - 2. * tt));
+        if (mL > 1e-6) g = max(1., min(g, 1. / mL));
+      }
+      return toSrgb(clamp(l * g, 0., 1.));
+    }
     static float hashq(uint2 q){ q = q * uint2(1597334673u, 3812015801u); uint n = (q.x ^ q.y) * 1597334673u; return float(n) * (1.0 / 4294967296.0); }
-    static float3 develop(float3 base, constant U& u, constant float* tone, constant float* curve, constant float* gr, texture3d<float> film, sampler s){
+    static float3 develop(float3 base, float2 uv, constant U& u, constant float* tone, constant float* curve, constant float* gr, texture3d<float> film, texture2d<float> lbase, constant float* lgain, sampler s){
+      if (u.hasLocal != 0) base = localTone(base, uv, lbase, lgain);
       // 順序跟存檔用的 CPU 路線（photoPixelCore）一樣：自然飽和度 → 濾鏡（依強度混合）→ HSL
       float3 c = vibrance(front(base, u, tone, curve), u.vib);
       if (u.hasFilm != 0) c = mix(c, filmAt(film, c), u.filmMix);
@@ -169,21 +193,21 @@ final class ABAIDevelop {
     }
     kernel void develop8(texture2d<float, access::read> src [[texture(0)]], texture3d<float> film [[texture(1)]],
                          texture2d<float, access::write> dst [[texture(2)]], sampler s [[sampler(0)]],
-                         constant U& u [[buffer(0)]], constant float* tone [[buffer(1)]], constant float* curve [[buffer(2)]], constant float* gr [[buffer(3)]],
+                         constant U& u [[buffer(0)]], constant float* tone [[buffer(1)]], constant float* curve [[buffer(2)]], constant float* gr [[buffer(3)]], texture2d<float> lbase [[texture(3)]], constant float* lgain [[buffer(4)]],
                          uint2 gid [[thread_position_in_grid]]) {
       if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
       float4 px = src.read(gid);
-      float3 o = develop(clamp(px.rgb, 0., 1.), u, tone, curve, gr, film, s);
+      float3 o = develop(clamp(px.rgb, 0., 1.), (float2(gid) + .5) / float2(dst.get_width(), dst.get_height()), u, tone, curve, gr, film, lbase, lgain, s);
       if (u.dither != 0) { uint2 q = uint2(gid.x, u.flipY != 0 ? (u.height - 1 - gid.y) : gid.y); float d = hashq(q) + hashq(q + uint2(7919u, 104729u)) - 1.; o = clamp(o + d / 255., 0., 1.); }
       dst.write(float4(o, px.a), gid);
     }
     kernel void develop16(texture2d<float, access::read> src [[texture(0)]], texture3d<float> film [[texture(1)]],
                           texture2d<float, access::write> dst [[texture(2)]], sampler s [[sampler(0)]],
-                          constant U& u [[buffer(0)]], constant float* tone [[buffer(1)]], constant float* curve [[buffer(2)]], constant float* gr [[buffer(3)]],
+                          constant U& u [[buffer(0)]], constant float* tone [[buffer(1)]], constant float* curve [[buffer(2)]], constant float* gr [[buffer(3)]], texture2d<float> lbase [[texture(3)]], constant float* lgain [[buffer(4)]],
                           uint2 gid [[thread_position_in_grid]]) {
       if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
       float4 px = src.read(gid);
-      dst.write(float4(develop(clamp(px.rgb, 0., 1.), u, tone, curve, gr, film, s), px.a), gid);
+      dst.write(float4(develop(clamp(px.rgb, 0., 1.), (float2(gid) + .5) / float2(dst.get_width(), dst.get_height()), u, tone, curve, gr, film, lbase, lgain, s), px.a), gid);
     }
     """
 
@@ -208,9 +232,11 @@ final class ABAIDevelop {
 
     /// 參數（跟網頁 EditorParams 同單位）→ GPU 的 uniforms 與兩張表。用 ABAIColorCore 同一套前置計算（白平衡矩陣、色調表）
     /// grade：調色輪，78 個浮點數 [有 HDR, 有一級, HDR 6 區 × 8, 全域 4, off L E K m logS logM logH 各 3]
-    struct Prepared { var u: Uniforms; var tone: [Float]; var curve: [Float]; var grade: [Float] }
-    func prepare(_ p: ABAIColorCore.Params, filmSize: Int) -> Prepared {
-        let st = ABAIColorCore.makeToneStage(p)
+    struct Prepared { var u: Uniforms; var tone: [Float]; var curve: [Float]; var grade: [Float]; var gain: [Float] = [1, 1] }
+    /// local：編輯器在陰影或亮部不是 0 時用局部版（色調表不含陰影／亮部，改由底圖＋增益表在局部套）
+    func prepare(_ p: ABAIColorCore.Params, filmSize: Int, local: Bool = false) -> Prepared {
+        let useLocal = local && (p.shadows != 0 || p.highlights != 0)
+        let st = ABAIColorCore.makeToneStage(p, noSH: useLocal)
         var u = Uniforms()
         u.linear = (st.wb != nil || st.ev != 0) ? 1 : 0
         if let m = st.wb { u.hasWB = 1; u.wb = (Float(m[0]), Float(m[1]), Float(m[2]), Float(m[3]), Float(m[4]), Float(m[5]), Float(m[6]), Float(m[7]), Float(m[8])) }
@@ -234,7 +260,9 @@ final class ABAIDevelop {
             if let z = G.hdrZ, let g = G.hdrG { grade[0] = 1; for i in 0..<48 { grade[2 + i] = Float(z[i]) }; for i in 0..<4 { grade[50 + i] = Float(g[i]) } }
             if G.wheels { grade[1] = 1; for (k, a) in [G.off, G.L, G.E, G.K, G.m, G.logS, G.logM, G.logH].enumerated() { for i in 0..<3 { grade[54 + k * 3 + i] = Float(a[i]) } } }
         }
-        return Prepared(u: u, tone: tone, curve: curve, grade: grade)
+        var prep = Prepared(u: u, tone: tone, curve: curve, grade: grade)
+        if useLocal { prep.u.hasLocal = 1; prep.gain = ABAIColorCore.makeLocalGain(p).map { Float($0) } }
+        return prep
     }
 
     /// 濾鏡（size³×3、8 位元）→ 32 位元浮點 3D 貼圖（64³ 約 4MB）
@@ -250,21 +278,36 @@ final class ABAIDevelop {
         return t
     }
     private lazy var emptyFilm: MTLTexture? = makeFilm([0, 0, 0], size: 1)
+    private lazy var emptyBase: MTLTexture? = makeLocalBase([0.5], 1, 1)
+    /// 局部陰影／亮部的底圖（ABAIColorCore.buildLocalBase 的結果）→ 32 位元浮點貼圖
+    func makeLocalBase(_ data: [Double], _ w: Int, _ h: Int) -> MTLTexture? {
+        guard let d = device else { return nil }
+        let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Float, width: w, height: h, mipmapped: false)
+        td.usage = .shaderRead; td.storageMode = .shared
+        guard let t = d.makeTexture(descriptor: td) else { return nil }
+        let f = data.map { Float($0) }
+        f.withUnsafeBytes { t.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: w * 4) }
+        return t
+    }
 
     /// src → dst（dst 是 rgba8Unorm 就抖色；rgba16Float 不抖）
-    func run(_ prep: Prepared, src: MTLTexture, film: MTLTexture?, dst: MTLTexture, dither: Bool = true, flipY: Bool = true) -> Bool {
+    /// localBase：makeLocalBase 的結果（prep 用了局部時必須給）
+    func run(_ prep: Prepared, src: MTLTexture, film: MTLTexture?, dst: MTLTexture, localBase: MTLTexture? = nil, dither: Bool = true, flipY: Bool = true) -> Bool {
         let half = dst.pixelFormat == .rgba16Float
         guard ready, let pipe = half ? pipe16 : pipe8, let q = queue, let cb = q.makeCommandBuffer(), let enc = cb.makeComputeCommandEncoder(),
               let f = film ?? emptyFilm else { return false }
         var u = prep.u; u.dither = dither && !half ? 1 : 0; u.flipY = flipY ? 1 : 0; u.height = UInt32(dst.height)
         if film == nil { u.hasFilm = 0 }
+        if localBase == nil { u.hasLocal = 0 }
+        guard let lb = localBase ?? emptyBase else { return false }
         enc.setComputePipelineState(pipe)
-        enc.setTexture(src, index: 0); enc.setTexture(f, index: 1); enc.setTexture(dst, index: 2)
+        enc.setTexture(src, index: 0); enc.setTexture(f, index: 1); enc.setTexture(dst, index: 2); enc.setTexture(lb, index: 3)
         enc.setSamplerState(sampler!, index: 0)
         enc.setBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
         prep.tone.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 1) }
         prep.curve.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 2) }
         prep.grade.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 3) }
+        prep.gain.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 4) }
         let w = pipe.threadExecutionWidth, h = max(1, pipe.maxTotalThreadsPerThreadgroup / w)
         enc.dispatchThreadgroups(MTLSize(width: (dst.width + w - 1) / w, height: (dst.height + h - 1) / h, depth: 1), threadsPerThreadgroup: MTLSize(width: w, height: h, depth: 1))
         enc.endEncoding(); cb.commit(); cb.waitUntilCompleted()

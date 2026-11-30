@@ -83,7 +83,18 @@ add('色輪＋HDR＋濾鏡＋調節', { film: 'f17', lutAmount: 70, exposure: 30
       out.push({ name: c.name, params: { ...c.p, curves: undefined, curveLuts: c.p.curves === 'S' ? { rgb: Array.from(S), r: Array.from(Rr) } : undefined, hsl: params.hsl, lutAmount: params.lutAmount, film: c.p.film || null },
         master: b64(new Uint8Array(master.buffer)), bake33: b64(baked) });
     }
-    return { out, films };
+    /* 局部陰影／亮部：一張 320×240 的合成圖（有明暗交界與漸層），底圖與幾組增益表 */
+    const lt = await import('/utils/localTone.ts');
+    const LW = 320, LH = 240, img = new Uint8ClampedArray(LW * LH * 4);
+    for (let y = 0; y < LH; y++) for (let x = 0; x < LW; x++) {
+      const i = (y * LW + x) * 4, dark = x < LW * 0.45 ? 0.25 : 1, wave = 0.5 + 0.5 * Math.sin(x / 9) * Math.cos(y / 13);
+      img[i] = Math.round(255 * dark * (0.2 + 0.7 * wave)); img[i + 1] = Math.round(255 * dark * (0.15 + 0.6 * (y / LH))); img[i + 2] = Math.round(255 * dark * (0.1 + 0.8 * (1 - wave))); img[i + 3] = 255;
+    }
+    const base = lt.buildLocalBase(img, LW, LH);
+    const localCases = [{ shadows: 60 }, { shadows: -60 }, { highlights: 60 }, { highlights: -60 }, { shadows: 100, highlights: -100 }, { shadows: -40, highlights: 50, exposure: 30, contrast: 40, brightness: -20 }];
+    const local = { w: LW, h: LH, img: b64(new Uint8Array(img.buffer)), bw: base.w, bh: base.h, base: b64(new Uint8Array(base.data.buffer)),
+      cases: localCases.map(p => ({ p, gain: b64(new Uint8Array(lt.makeLocalGain({ ...D, ...p }).buffer)) })) };
+    return { out, films, local };
   }, cases);
   if (res.error) { console.error(res.error); process.exit(1); }
   for (const [id, f] of Object.entries(res.films)) fs.writeFileSync(path.join(OUT, `film-${id}.bin`), Buffer.from(f.data, 'base64'));
@@ -93,6 +104,11 @@ add('色輪＋HDR＋濾鏡＋調節', { film: 'f17', lutAmount: 70, exposure: 30
     return { i, name: c.name, params: c.params, filmSize: c.params.film ? res.films[c.params.film].size : 0 };
   });
   fs.writeFileSync(path.join(OUT, 'cases.json'), JSON.stringify(meta));
+  const L = res.local;
+  fs.writeFileSync(path.join(OUT, 'local-img.bin'), Buffer.from(L.img, 'base64'));
+  fs.writeFileSync(path.join(OUT, 'local-base.bin'), Buffer.from(L.base, 'base64'));
+  L.cases.forEach((c, k) => fs.writeFileSync(path.join(OUT, `local-gain-${k}.bin`), Buffer.from(c.gain, 'base64')));
+  fs.writeFileSync(path.join(OUT, 'local.json'), JSON.stringify({ w: L.w, h: L.h, bw: L.bw, bh: L.bh, cases: L.cases.map(c => c.p) }));
   console.log(`標準答案 ${meta.length} 組 → ${OUT}`, errs.length ? '頁面錯誤：' + errs.slice(0, 3).join(' | ') : '');
   await b.close();
 })();
