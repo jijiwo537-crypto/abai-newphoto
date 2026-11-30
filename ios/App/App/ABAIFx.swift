@@ -7,7 +7,8 @@ import Metal
 ///   來源 → 複製到第 0 張 → 每個開著的特效依序跑它的 pass（三張貼圖輪流用；fromSource 的 pass 讀本層輸入；
 ///   preserveOutput 的 pass 結果另存一份給 uAux）→ 跟本層輸入依強度混合（handlesAmount 的特效自己套強度）
 /// 柔光ll（fxExposureSpill）要的亮部門檻：整張來源的亮度直方圖，跟網頁 highlightSelection 同一套。
-/// 中間的貼圖預設用 16 位元浮點（頂級 App 的做法：多段模糊不會一段一段掉精度）；比對網頁時可以改成 8 位元。
+/// 中間的貼圖用 8 位元，跟網頁一樣：特效是風格效果，網頁每一段的 8 位元取整是外觀的一部分（變形光斑在 16 位元浮點下
+/// 擷取到的亮部範圍不同，ΔE 差到 9）。色彩流程（ABAIDevelop）照樣全程浮點。
 final class ABAIFx {
     static let shared = ABAIFx()
     let device: MTLDevice?
@@ -77,7 +78,7 @@ final class ABAIFx {
         return t
     }
 
-    func apply(_ params: [String: Double], src: MTLTexture, sourceRGBA: [UInt8]? = nil, format: MTLPixelFormat = .rgba16Float) -> MTLTexture? {
+    func apply(_ params: [String: Double], src: MTLTexture, sourceRGBA: [UInt8]? = nil, format: MTLPixelFormat = .rgba8Unorm) -> MTLTexture? {
         let act = ABAIFx.active(params)
         guard ready, !act.isEmpty, let q = queue, let cb = q.makeCommandBuffer() else { return nil }
         let w = src.width, h = src.height
