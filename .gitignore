@@ -10,3 +10,5 @@ tests/native-parity/collage/out/
 tests/native-parity/pattern/out/
 tests/native-parity/shapes/out/
 tests/native-parity/holes/out/
+tests/native-parity/objects/out/
+tests/native-parity/text/out/

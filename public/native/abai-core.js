@@ -136,6 +136,12 @@
   Canvas.prototype.addEventListener = function () {}; Canvas.prototype.removeEventListener = function () {};
   Canvas.prototype.getBoundingClientRect = function () { return { x: 0, y: 0, left: 0, top: 0, width: this._w, height: this._h, right: this._w, bottom: this._h }; };
   C._reset = function () { for (var k in DEF) this._s[k] = DEF[k]; this._m = new M(1, 0, 0, 1, 0, 0); this._stack = []; this._dash = []; };
+  /* new ImageData(w, h)／new ImageData(data, w, h) */
+  G.ImageData = function (a, b, c) {
+    if (typeof a === 'number') { this.width = a; this.height = b; this.data = new Uint8ClampedArray(a * b * 4); }
+    else { this.data = a; this.width = b; this.height = c === undefined ? (a.length / 4 / b) : c; }
+    this.colorSpace = 'srgb';
+  };
   G.HTMLCanvasElement = Canvas; G.CanvasRenderingContext2D = Ctx; G.OffscreenCanvas = Canvas;
   /* 原生交進來的圖片（照片、貼圖）：ABAINative.image(id, w, h) */
   function Img(id, w, h) { this._img = id; this.width = this.naturalWidth = w; this.height = this.naturalHeight = h; this.complete = true; }

@@ -32,6 +32,11 @@ on:
       - 'utils/textDeco.ts'
       - 'utils/fonts.ts'
       - 'utils/symbols.ts'
+      - 'utils/collageObjectPaint.ts'
+      - 'utils/collageAnim.ts'
+      - 'utils/gridShapePaint.ts'
+      - 'utils/selectedAnimations.ts'
+      - 'components/CollageTool.tsx'
       - 'utils/shapePaths.ts'
       - 'utils/holeShapes.ts'
       - 'utils/vectorShapes.ts'
@@ -185,3 +190,13 @@ jobs:
           mkdir -p /tmp/tx && cp tests/native-parity/text/main.swift /tmp/tx/main.swift
           swiftc -O ios/App/App/ABAICore.swift ios/App/App/ABAICanvasHost.swift ios/App/App/ABAICanvas2D.swift ios/App/App/ABAIFont.swift ios/App/App/ABAISVGPath.swift ios/App/App/ABAIFontLoader.swift tests/native-parity/common/deltaE.swift /tmp/tx/main.swift -o texttest
           ./texttest golden/text public/native/abai-core.js scenes.js public/fonts
+      - name: 創意拼圖物件標準答案（WebKit：文字、符號、圖形、每種動畫）
+        if: success() || failure()
+        run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/objects node tests/native-parity/objects/gen-golden.cjs
+      - name: 創意拼圖物件（共用核心＋原生畫布）vs WebKit ΔE2000
+        if: success() || failure()
+        run: |
+          node_modules/.bin/esbuild tests/native-parity/objects/scene.ts --bundle --format=iife --global-name=ABAIObj --platform=neutral --main-fields=module,main --define:import.meta.env.DEV=false --loader:.svg=dataurl --loader:.jpg=empty --loader:.png=empty --loader:.webp=empty --loader:.wasm=empty --log-level=error --outfile=objscene.js
+          mkdir -p /tmp/ob && cp tests/native-parity/objects/main.swift /tmp/ob/main.swift
+          swiftc -O ios/App/App/ABAICore.swift ios/App/App/ABAICanvasHost.swift ios/App/App/ABAICanvas2D.swift ios/App/App/ABAIFont.swift ios/App/App/ABAISVGPath.swift ios/App/App/ABAIFontLoader.swift tests/native-parity/common/deltaE.swift /tmp/ob/main.swift -o objtest
+          ./objtest golden/objects public/native/abai-core.js objscene.js public/fonts

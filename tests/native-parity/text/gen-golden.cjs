@@ -1,6 +1,6 @@
 /* 文字／符號的標準答案：Playwright WebKit（跟 iOS App 同一套 WebKit＋CoreText）執行 scenes.ts，存每個場景的像素。
    要在 macOS 上跑（原生比對程式在同一台機器上、用同一套系統字型）。輸出 OUT：cases.json、t-<n>.bin */
-const { webkit } = require('playwright');
+const pw = require('playwright'), webkit = pw[process.env.BROWSER || 'webkit'];
 const fs = require('fs'), path = require('path');
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:4321/';
 const OUT = process.env.OUT || path.join(__dirname, 'out');

@@ -275,9 +275,11 @@ function buildLevel(st:Stack,k:number):Lv|null{
 const queue:{st:Stack;k:number;key:object;up?:boolean}[]=[];
 let idleOn=false;
 const ric:(f:()=>void)=>void=(f)=>{const w=globalThis as any;if(typeof w.requestIdleCallback==='function')w.requestIdleCallback(f,{timeout:60});else setTimeout(f,16);};
-function pump(){
+function pump(all?:unknown){
+ /* requestIdleCallback 會把 IdleDeadline 當第一個參數傳進來：只認 true（測試的一次算完） */
+ all=all===true;
  idleOn=false;const t0=performance.now();
- while(queue.length&&performance.now()-t0<5){
+ while(queue.length&&(all||performance.now()-t0<5)){
   const {st,k,key,up}=queue.shift()!;st.pending.delete(k);
   const cur=stacks.get(key);
   if(up?(!cur||cur.up!==st):cur!==st)continue;
@@ -285,8 +287,10 @@ function pump(){
   const l=buildLevel(st,k);if(!l)continue;
   st.lv.set(k,l);st.bytes+=l.bytes;if(!up){stackBytes+=l.bytes;evictStacks(key);}
  }
- if(queue.length&&!idleOn){idleOn=true;ric(pump);}
+ if(!all&&queue.length&&!idleOn){idleOn=true;ric(pump);}
 }
+/** 比對測試用：把空閒時間要補算的模糊檔一次算完（畫面會停在「全部算好」的那個狀態，網頁跟原生才能逐格比） */
+export const settleBlurForTest=()=>pump(true);
 function wantOn(st:Stack,k:number,key:object){if(k<0||st.lv.has(k)||st.pending.has(k))return;st.pending.add(k);queue.push({st,k,key,up:true});if(!idleOn){idleOn=true;ric(pump);}}
 function want(st:Stack,k:number,key:object){if(k<0||st.lv.has(k)||st.pending.has(k))return;st.pending.add(k);queue.push({st,k,key});if(!idleOn){idleOn=true;ric(pump);}}
 function levelBlur(ctx:CanvasRenderingContext2D,sigma:number,extent:number,paint:(g:CanvasRenderingContext2D)=>void,cx:number,cy:number,cacheKey:object,rect?:{hw:number;hh:number}):boolean{
