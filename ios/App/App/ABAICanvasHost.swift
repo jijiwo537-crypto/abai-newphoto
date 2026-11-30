@@ -16,6 +16,9 @@ final class ABAICanvasHost {
     /// 一次畫面最多同時存在的畫布像素（防止 JS 一直開新畫布把記憶體吃光；超過就拒絕配置，那張畫布畫不出東西但不會閃退）
     var maxPixels = 120_000_000
     private var livePixels = 0
+    /// 診斷用：累計呼叫次數與最後一個指令（看門狗執行緒讀，可能不同步，只看大概）
+    static var calls = 0
+    static var lastOp = ""
 
     func install(in ctx: JSContext) {
         context = ctx
@@ -40,6 +43,7 @@ final class ABAICanvasHost {
 
     private func num(_ v: JSValue?) -> CGFloat { CGFloat(v?.toDouble() ?? 0) }
     private func handle(_ op: String, _ id: Int, _ args: JSValue) -> Any? {
+        Self.calls += 1; Self.lastOp = op == "call" || op == "set" ? op + ":" + (args.atIndex(0).toString() ?? "") : op
         let a = args.toArray() ?? []
         func d(_ i: Int) -> CGFloat { i < a.count ? CGFloat((a[i] as? NSNumber)?.doubleValue ?? 0) : 0 }
         func s(_ i: Int) -> String { i < a.count ? (a[i] as? String ?? "\(a[i])") : "" }

@@ -7,6 +7,19 @@ import JavaScriptCore
 // CI 被中斷時輸出不能卡在緩衝區：逐行送出
 setvbuf(stdout, nil, _IOLBF, 0)
 let t0 = Date()
+
+/// 看門狗：每 15 秒印一次共用核心的畫布呼叫次數（卡住時分辨是 JS 在打轉還是原生卡住）
+let __wdCore = Box()
+final class Box { var core: ABAICore? }
+Thread.detachNewThread {
+    var last = -1
+    while true {
+        Thread.sleep(forTimeInterval: 15)
+        let c = ABAICanvasHost.calls
+        print(String(format: "［看門狗］%.0f 秒：畫布呼叫 %d 次（%@）最後：%@", Date().timeIntervalSince(t0), c, c == last ? "沒有動" : "還在動", ABAICanvasHost.lastOp))
+        last = c
+    }
+}
 let dir = URL(fileURLWithPath: CommandLine.arguments[1])
 let meta = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("cases.json"))) as! [String: Any]
 let nav = meta["nav"] as! [String: Any]
@@ -22,6 +35,7 @@ for (fam, src) in (meta["fonts"] as? [String: [String: String]]) ?? [:] {
 }
 print("字體就緒，載入共用核心…")
 let core = ABAICore(path: CommandLine.arguments[2], navigator: nav)
+__wdCore.core = core
 guard core.ready else { print("✗ 核心載入失敗：\(core.loadError ?? "")"); exit(1) }
 core.evaluate(try String(contentsOfFile: CommandLine.arguments[3], encoding: .utf8))
 if let e = core.lastError { print("✗ 場景載入失敗：\(e)"); exit(1) }
