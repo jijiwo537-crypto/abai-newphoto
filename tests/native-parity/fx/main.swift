@@ -15,6 +15,7 @@ td.usage = .shaderRead; td.storageMode = .shared
 let src = device.makeTexture(descriptor: td)!
 img.withUnsafeBytes { src.replace(region: MTLRegionMake2D(0, 0, W, H), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: W * 4) }
 let queue = device.makeCommandQueue()!
+if let at = meta["atlas"] as? [Int] { fx.lowfiAtlas = fx.makeAtlas([UInt8](try Data(contentsOf: dir.appendingPathComponent("lowfi-atlas.bin"))), at[0], at[1]) }
 func readBack(_ t: MTLTexture) -> [UInt8] {
     let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: t.pixelFormat, width: W, height: H, mipmapped: false)
     d.storageMode = .shared; d.usage = .shaderRead
@@ -47,5 +48,5 @@ for c in meta["cases"] as! [[String: Any]] {
     if !ok { failed += 1 }
     print(String(format: "%@ %@：8 位元 ΔE 平均 %.3f、99%% %.3f、最大 %.2f｜16 位元 平均 %.3f、99%% %.3f、最大 %.2f", ok ? "✓" : "✗", name, m8, p8, x8, m16, p16, x16))
 }
-print(failed == 0 ? "特效：全部在門檻內（還沒移植：\(ABAIFxShaders.notPorted.joined(separator: "、"))）" : "✗ \(failed) 組超過門檻")
+print(failed == 0 ? "特效：全部在門檻內" : "✗ \(failed) 組超過門檻")
 exit(failed == 0 ? 0 : 1)

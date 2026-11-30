@@ -25,7 +25,7 @@ final class ABAIFx {
             // 雜湊（hash11／hash21…）對 fract 的精度很敏感：不准編譯器用近似的快速數學，結果才跟網頁（IEEE 單精度）一樣
             if #available(iOS 18.0, macOS 15.0, *) { opts.mathMode = .safe } else { opts.fastMathEnabled = false }
             let lib = try d.makeLibrary(source: ABAIFxShaders.source, options: opts)
-            var names = ["fxCopy", "fxBlend"]
+            var names = ["fxCopy", "fxBlend", "lowfiSeed", "lowfiBlur"]
             for e in ABAIFxShaders.effects { names += e.passes.map { $0.kernel } }
             for n in names { pipes[n] = try d.makeComputePipelineState(function: lib.makeFunction(name: n)!) }
         } catch { setupError = "特效著色器：\(error)" }
@@ -67,6 +67,16 @@ final class ABAIFx {
 
     /// 跑所有開著的特效：src → 回傳結果貼圖（nil＝沒有開著的特效或失敗）。
     /// sourceRGBA：柔光ll 需要整張來源的亮度直方圖；沒開柔光ll 可以不給
+    /// 低保真的色階圖（網頁 lowfiLut 修補後的 1024² 圖，第 0 列＝上緣；App 裡從 public/native/lowfi-lut.png 載入）
+    var lowfiAtlas: MTLTexture?
+    func makeAtlas(_ rgba: [UInt8], _ w: Int, _ h: Int) -> MTLTexture? {
+        let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false)
+        td.usage = .shaderRead; td.storageMode = .shared
+        guard let t = device?.makeTexture(descriptor: td) else { return nil }
+        rgba.withUnsafeBytes { t.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: w * 4) }
+        return t
+    }
+
     func apply(_ params: [String: Double], src: MTLTexture, sourceRGBA: [UInt8]? = nil, format: MTLPixelFormat = .rgba16Float) -> MTLTexture? {
         let act = ABAIFx.active(params)
         guard ready, !act.isEmpty, let q = queue, let cb = q.makeCommandBuffer() else { return nil }
@@ -74,6 +84,8 @@ final class ABAIFx {
         guard let t0 = makeTexture(w, h, format), let t1 = makeTexture(w, h, format), let t2 = makeTexture(w, h, format), let blank = makeTexture(1, 1, format) else { return nil }
         let texs = [t0, t1, t2]
         var aux: MTLTexture? = nil
+        guard let blank8 = makeTexture(1, 1, .rgba8Unorm) else { return nil }
+        var halo: MTLTexture? = nil
         var U = [Float](repeating: 0, count: ABAIFxShaders.uniformCount)
         func setU(_ k: String, _ v: Float) { if let i = ABAIFxShaders.uniformIndex[k] { U[i] = v } }
         let REF: Float = 1000
@@ -89,10 +101,11 @@ final class ABAIFx {
             guard let p = pipes[name], let enc = cb.makeComputeCommandEncoder() else { return false }
             enc.setComputePipelineState(p)
             enc.setTexture(a, index: 0); enc.setTexture(b, index: 1); enc.setTexture(c ?? blank, index: 2); enc.setTexture(blank, index: 3); enc.setTexture(out, index: 4)
+            enc.setTexture(lowfiAtlas ?? blank8, index: 5); enc.setTexture(halo ?? blank8, index: 6)
             enc.setSamplerState(sampler!, index: 0)
             enc.setBytes(bytes.0, length: bytes.1, index: 0)
-            let tw = p.threadExecutionWidth, th = max(1, p.maxTotalThreadsPerThreadgroup / tw)
-            enc.dispatchThreadgroups(MTLSize(width: (w + tw - 1) / tw, height: (h + th - 1) / th, depth: 1), threadsPerThreadgroup: MTLSize(width: tw, height: th, depth: 1))
+            let tw = p.threadExecutionWidth, th = max(1, p.maxTotalThreadsPerThreadgroup / tw), ow = out.width, oh = out.height
+            enc.dispatchThreadgroups(MTLSize(width: (ow + tw - 1) / tw, height: (oh + th - 1) / th, depth: 1), threadsPerThreadgroup: MTLSize(width: tw, height: th, depth: 1))
             enc.endEncoding(); return true
         }
         func run(_ name: String, _ a: MTLTexture, _ b: MTLTexture, _ c: MTLTexture?, _ out: MTLTexture) -> Bool {
@@ -105,6 +118,21 @@ final class ABAIFx {
             if let bl = cb.makeBlitCommandEncoder() { bl.copy(from: from, to: to); bl.endEncoding() }
         }
         guard run("fxCopy", src, src, nil, texs[0]) else { return nil }
+        if act.contains(where: { $0.id == "fxLowfi" }) {
+            setU("uLowfiLutReady", lowfiAtlas != nil ? 1 : 0)
+            // 光暈遮罩：長邊最多 800，8 位元（跟網頁 RGBA8 一樣每一步取整）
+            let k = min(1, 800 / Double(max(w, h))), mw = max(1, Int(Double(w) * k)), mh = max(1, Int(Double(h) * k))
+            guard let m0 = makeTexture(mw, mh, .rgba8Unorm), let m1 = makeTexture(mw, mh, .rgba8Unorm) else { return nil }
+            guard U.withUnsafeBytes({ dispatch("lowfiSeed", src, src, nil, m0, bytes: ($0.baseAddress!, $0.count)) }) else { return nil }
+            let radius = Float(floor(max(1, Double(mw) * 0.08 * 0.8553125 * 0.1)))
+            for _ in 0..<2 {
+                var a: (Float, Float, Float, Float) = (1 / Float(mw), 0, radius, 0)
+                guard withUnsafeBytes(of: &a, { dispatch("lowfiBlur", m0, m0, nil, m1, bytes: ($0.baseAddress!, 16)) }) else { return nil }
+                var b: (Float, Float, Float, Float) = (0, 1 / Float(mh), radius, 0)
+                guard withUnsafeBytes(of: &b, { dispatch("lowfiBlur", m1, m1, nil, m0, bytes: ($0.baseAddress!, 16)) }) else { return nil }
+            }
+            halo = m0
+        }
         var cur = 0
         for d in act {
             let layerIn = cur

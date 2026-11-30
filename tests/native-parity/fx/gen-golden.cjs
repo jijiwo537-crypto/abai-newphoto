@@ -25,7 +25,6 @@ fs.mkdirSync(OUT, { recursive: true });
     const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 32768) s += String.fromCharCode.apply(null, u8.subarray(i, i + 32768)); return btoa(s); };
     const cases = [];
     for (const d of fx.FX_DEFS) {
-      if (d.id === 'fxLowfi') continue;
       for (const a of [d.onAmount ?? 100, 50]) cases.push({ name: `${d.id} ${a}`, params: { [d.id]: a } });
     }
     /* 細項改過的（不全用預設） */
@@ -34,20 +33,31 @@ fs.mkdirSync(OUT, { recursive: true });
     cases.push({ name: 'fxExposureSpill 範圍 40', params: { fxExposureSpill: 100, fxSpillRange: 40 } });
     /* 疊加（順序照 FX_DEFS） */
     cases.push({ name: '疊加 動態＋暗角＋色差', params: { fxMotion: 70, fxVignette: 80, fxAberration: 100 } });
+    cases.push({ name: 'fxLowfi 細項', params: { fxLowfi: 100, fxLowfiGrain: 80, fxLowfiFilter: 60, fxLowfiAberration: 50, fxLowfiContrast: 30, fxLowfiHalo: 90 } });
     cases.push({ name: '疊加 柔光ll＋VHS＋馬賽克', params: { fxExposureSpill: 80, fxVhs: 100, fxMosaic: 100 } });
+    /* 低保真：先把色階圖載好（不然第一次是「還沒準備好」）；色階圖修補後的像素另外輸出，App 用無損 PNG 裝同一份 */
+    const lut = await import('/utils/lowfiLut.ts'); await lut.warmLowfiLut();
+    const url = (await import('/assets/lowfi-lut.jpg?url')).default;
+    const im = new Image(); await new Promise((r, j) => { im.onload = r; im.onerror = j; im.src = url; });
+    const atlasCanvas = (await import('/utils/lutAtlasRepair.ts')).repairedLutCanvas(im);
+    const atlas = atlasCanvas.getContext('2d').getImageData(0, 0, atlasCanvas.width, atlasCanvas.height);
+    const atlasPng = atlasCanvas.toDataURL('image/png');
     const out = [];
     for (const c of cases) {
       const cv = mk(), ctx = cv.getContext('2d'); ctx.drawImage(src, 0, 0);
-      const r = fx.applyGlEffects(ctx, W, H, c.params, undefined, undefined, true);
+      /* 低保真的光暈遮罩在網頁 auditReference 路線上走 CPU（瀏覽器縮圖），正式路線走 GPU（跟原生同一套）：低保真用正式路線 */
+      const r = fx.applyGlEffects(ctx, W, H, c.params, undefined, undefined, !('fxLowfi' in c.params));
       if (!r) return { error: `${c.name}：applyGlEffects 沒有結果（WebGL 不可用？）` };
       out.push({ name: c.name, params: c.params, px: b64(new Uint8Array(ctx.getImageData(0, 0, W, H).data.buffer)) });
     }
-    return { W, H, img: b64(new Uint8Array(img.data.buffer)), out };
+    return { W, H, img: b64(new Uint8Array(img.data.buffer)), out, atlas: { w: atlas.width, h: atlas.height, px: b64(new Uint8Array(atlas.data.buffer)), png: atlasPng } };
   });
   if (res.error) { console.error(res.error, errs.slice(0, 3)); process.exit(1); }
   fs.writeFileSync(path.join(OUT, 'img.bin'), Buffer.from(res.img, 'base64'));
   res.out.forEach((c, i) => fs.writeFileSync(path.join(OUT, `fx-${i}.bin`), Buffer.from(c.px, 'base64')));
-  fs.writeFileSync(path.join(OUT, 'cases.json'), JSON.stringify({ w: res.W, h: res.H, cases: res.out.map((c, i) => ({ i, name: c.name, params: c.params })) }));
+  fs.writeFileSync(path.join(OUT, 'lowfi-atlas.bin'), Buffer.from(res.atlas.px, 'base64'));
+  if (process.env.WRITE_ATLAS_PNG) fs.writeFileSync(process.env.WRITE_ATLAS_PNG, Buffer.from(res.atlas.png.split(',')[1], 'base64'));
+  fs.writeFileSync(path.join(OUT, 'cases.json'), JSON.stringify({ w: res.W, h: res.H, atlas: [res.atlas.w, res.atlas.h], cases: res.out.map((c, i) => ({ i, name: c.name, params: c.params })) }));
   console.log(`特效標準答案 ${res.out.length} 組 → ${OUT}`, errs.length ? '｜頁面訊息：' + errs.slice(0, 3).join(' | ') : '');
   await b.close();
 })();

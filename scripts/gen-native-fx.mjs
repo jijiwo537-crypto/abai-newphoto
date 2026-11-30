@@ -9,16 +9,38 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = path.join(root, '.qa-tmp', 'fxbundle.mjs');
 fs.mkdirSync(path.dirname(tmp), { recursive: true });
-execFileSync(path.join(root, 'node_modules/.bin/esbuild'), [path.join(root, 'utils/glEffects.ts'), '--bundle', '--format=esm', '--platform=browser',
+const entry = path.join(root, '.qa-tmp', 'fxentry.ts');
+fs.writeFileSync(entry, "export * from '../utils/glEffects';\nexport { LOWFI_LUT_GLSL } from '../utils/lowfiLut';\n");
+execFileSync(path.join(root, 'node_modules/.bin/esbuild'), [entry, '--bundle', '--format=esm', '--platform=browser',
   `--outfile=${tmp}`, '--define:import.meta.env.DEV=false', '--loader:.jpg=empty', '--log-level=error']);
 const m = await import(pathToFileURL(tmp).href + '?t=' + Date.now());
 const defs = m.FX_DEFS;
 
-const SKIP = new Set(['fxLowfi']);   // 需要低保真 LUT 與光暈遮罩，另外處理
+const SKIP = new Set();
 const params = [...new Set(defs.flatMap(d => [d.id, ...d.params.map(p => p.id)]))];
 const COMMON = ['uEffectAmount', 'uHighlightReady', 'uHighlightCut', 'uHighlightTie', 'uTime', 'uLowfiLutReady'];
 const COMMON2 = ['uRes', 'uTexel', 'uRefRes', 'uDir'];
 
+/* 低保真色階圖：網頁上傳時沒有翻轉（第 0 列＝圖的上緣），讀取座標照原樣用 —— 這一段暫時換掉 texture2D 的定義 */
+const lowfiBody = m.LOWFI_LUT_GLSL.replace(/uniform[^;]*;/g, '').replace('vec3 lowfiLookup(vec3 c){', 'static float3 lowfiLookupF(float3 c, constant FxU& U, texture2d<float> uLowfiLut, sampler smp){');
+const lowfiMsl = `#undef texture2D
+#define texture2D(t, p) t.sample(smp, p)
+${lowfiBody}
+#undef texture2D
+#define texture2D(t, p) t.sample(smp, glUv(p))
+#define lowfiLookup(c) lowfiLookupF(c, U, uLowfiLut, smp)
+/* 低保真光暈遮罩（utils/lowfiHalo 的 GPU 路線）：800px 亮部 → 兩次（橫＋直）方框模糊，每次取整成 8 位元 */
+kernel void lowfiSeed(texture2d<float> uTex [[texture(0)]], texture2d<float, access::write> dst [[texture(4)]], sampler smp [[sampler(0)]], uint2 gid [[thread_position_in_grid]]) {
+  if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+  float2 vUv = float2((float(gid.x) + 0.5) / float(dst.get_width()), 1.0 - (float(gid.y) + 0.5) / float(dst.get_height()));
+  float l = dot(texture2D(uTex, vUv).rgb, float3(.299, .587, .114)); float a = pow(max(0., (l - 160. / 255.) / (95. / 255.)), 1.5);
+  dst.write(float4(0., 0., 0., floor(a * 255. + .5) / 255.), gid); }
+kernel void lowfiBlur(texture2d<float> uTex [[texture(0)]], texture2d<float, access::write> dst [[texture(4)]], sampler smp [[sampler(0)]], constant float3& sr [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+  if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+  float2 vUv = float2((float(gid.x) + 0.5) / float(dst.get_width()), 1.0 - (float(gid.y) + 0.5) / float(dst.get_height()));
+  float2 uStep = sr.xy; float uRadius = sr.z; float a = 0.;
+  for (int i = -5; i <= 5; i++) { if (abs(float(i)) <= uRadius) a += texture2D(uTex, vUv + float(i) * uStep).a; }
+  dst.write(float4(0., 0., 0., floor(a / (2. * uRadius + 1.) * 255. + .5) / 255.), gid); }`;
 const header = `#include <metal_stdlib>
 using namespace metal;
 struct FxU {
@@ -55,13 +77,15 @@ static float vnoise(float2 p){ float2 i = floor(p), f = fract(p); f = f * f * (3
   return mix(mix(hash21(i), hash21(i + float2(1.0, 0.0)), f.x), mix(hash21(i + float2(0.0, 1.0)), hash21(i + float2(1.0, 1.0)), f.x), f.y); }
 static float fbm(float2 p){ float v = 0.0, a = 0.5; for(int i = 0; i < 5; i++){ v += a * vnoise(p); p *= 2.02; a *= 0.5; } return v; }
 static float3 blendScreen(float3 b, float3 s){ return 1.0 - (1.0 - b) * (1.0 - s); }
-#define TEXARGS texture2d<float> uTex, texture2d<float> uSrc, texture2d<float> uAux, texture2d<float> uHighlightSelection, sampler smp
+${lowfiMsl}
+#define TEXARGS texture2d<float> uTex, texture2d<float> uSrc, texture2d<float> uAux, texture2d<float> uHighlightSelection, texture2d<float> uLowfiLut, texture2d<float> uLowfiHalo, sampler smp
 #define KERNEL(NAME, FN) kernel void NAME(texture2d<float> uTex [[texture(0)]], texture2d<float> uSrc [[texture(1)]], texture2d<float> uAux [[texture(2)]], \\
-  texture2d<float> uHighlightSelection [[texture(3)]], texture2d<float, access::write> dst [[texture(4)]], sampler smp [[sampler(0)]], \\
+  texture2d<float> uHighlightSelection [[texture(3)]], texture2d<float, access::write> dst [[texture(4)]], \\
+  texture2d<float> uLowfiLut [[texture(5)]], texture2d<float> uLowfiHalo [[texture(6)]], sampler smp [[sampler(0)]], \\
   constant FxU& U [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) { \\
   if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return; \\
   float2 uv = float2((float(gid.x) + 0.5) / float(dst.get_width()), 1.0 - (float(gid.y) + 0.5) / float(dst.get_height())); \\
-  dst.write(FN(uv, U, uTex, uSrc, uAux, uHighlightSelection, smp), gid); }
+  dst.write(FN(uv, U, uTex, uSrc, uAux, uHighlightSelection, uLowfiLut, uLowfiHalo, smp), gid); }
 kernel void fxCopy(texture2d<float> uTex [[texture(0)]], texture2d<float, access::write> dst [[texture(4)]], sampler smp [[sampler(0)]], uint2 gid [[thread_position_in_grid]]) {
   if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
   float2 t = float2((float(gid.x) + 0.5) / float(dst.get_width()), (float(gid.y) + 0.5) / float(dst.get_height()));
@@ -96,7 +120,7 @@ enum ABAIFxShaders {
     static let effects: [Effect] = [
 ${meta.filter(x => !x.trimStart().startsWith('//')).join(',\n')}
     ]
-    static let notPorted: [String] = [${[...SKIP].map(s => `"${s}"`).join(', ')}]
+    static let notPorted: [String] = []
     /// FxU 裡每個欄位的位置（以 4 位元組為單位）
     static let uniformIndex: [String: Int] = [${offsets}]
     static let uniformCount = ${COMMON2.length * 2 + COMMON.length + params.length}

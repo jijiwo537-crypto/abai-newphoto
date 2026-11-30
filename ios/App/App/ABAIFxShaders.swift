@@ -7,6 +7,8 @@ enum ABAIFxShaders {
     struct Effect { let id: String; let handlesAmount: Bool; let params: [Param]; let passes: [Pass] }
     /// 特效清單（順序＝套用順序，跟網頁一樣）
     static let effects: [Effect] = [
+    .init(id: "fxLowfi", handlesAmount: false, params: [.init(id: "fxLowfiGrain", def: 50, scale: 1), .init(id: "fxLowfiFilter", def: 80, scale: 1), .init(id: "fxLowfiAberration", def: 50, scale: 1), .init(id: "fxLowfiContrast", def: 10, scale: 1), .init(id: "fxLowfiHalo", def: 50, scale: 1)],
+          passes: [.init(kernel: "k_fxLowfi_0", dir: nil, fromSource: false, preserveOutput: false)]),
     .init(id: "fxExposureSpill", handlesAmount: true, params: [.init(id: "fxSpillRange", def: 20, scale: 1), .init(id: "fxSpillDiffusion", def: 50, scale: 0.02), .init(id: "fxSpillHue", def: 0, scale: 1)],
           passes: [.init(kernel: "k_fxExposureSpill_0", dir: nil, fromSource: true, preserveOutput: false),
                    .init(kernel: "k_fxExposureSpill_1", dir: (1, 0), fromSource: false, preserveOutput: false),
@@ -63,7 +65,7 @@ enum ABAIFxShaders {
     .init(id: "fxSharpen", handlesAmount: false, params: [.init(id: "fxSharpenSpread", def: 1, scale: 1)],
           passes: [.init(kernel: "k_fxSharpen_0", dir: nil, fromSource: false, preserveOutput: false)])
     ]
-    static let notPorted: [String] = ["fxLowfi"]
+    static let notPorted: [String] = []
     /// FxU 裡每個欄位的位置（以 4 位元組為單位）
     static let uniformIndex: [String: Int] = ["uRes.x": 0, "uRes.y": 1, "uTexel.x": 2, "uTexel.y": 3, "uRefRes.x": 4, "uRefRes.y": 5, "uDir.x": 6, "uDir.y": 7, "uEffectAmount": 8, "uHighlightReady": 9, "uHighlightCut": 10, "uHighlightTie": 11, "uTime": 12, "uLowfiLutReady": 13, "fxLowfi": 14, "fxLowfiGrain": 15, "fxLowfiFilter": 16, "fxLowfiAberration": 17, "fxLowfiContrast": 18, "fxLowfiHalo": 19, "fxExposureSpill": 20, "fxSpillRange": 21, "fxSpillDiffusion": 22, "fxSpillHue": 23, "fxMotion": 24, "fxMotionAngle": 25, "fxMotionLength": 26, "fxZoom": 27, "fxZoomStrength": 28, "fxZoomCx": 29, "fxZoomCy": 30, "fxSpin": 31, "fxSpinAngle": 32, "fxSpinCx": 33, "fxSpinCy": 34, "fxAnamorphic": 35, "fxAnaThresh": 36, "fxAnaLength": 37, "fxAnaHue": 38, "fxY2k": 39, "fxY2kThresh": 40, "fxY2kHueA": 41, "fxY2kHueB": 42, "fxPearl": 43, "fxPearlFreq": 44, "fxPearlPhase": 45, "fxPearlGate": 46, "fxPearlSpatial": 47, "fxAberration": 48, "fxAbStrength": 49, "fxAbFalloff": 50, "fxRgbShift": 51, "fxRgbAmount": 52, "fxRgbAngle": 53, "fxMist": 54, "fxMistRange": 55, "fxMistFeather": 56, "fxMistWarm": 57, "fxVignette": 58, "fxVigRange": 59, "fxVigFeather": 60, "fxVigShape": 61, "fxBlocks": 62, "fxBlocksSize": 63, "fxBlocksDensity": 64, "fxBlocksAmount": 65, "fxBlocksColor": 66, "fxBlocksSeed": 67, "fxSlice": 68, "fxSliceCount": 69, "fxSliceAmount": 70, "fxSliceDensity": 71, "fxSliceRgb": 72, "fxSliceSeed": 73, "fxVhs": 74, "fxVhsChroma": 75, "fxVhsShift": 76, "fxVhsJitter": 77, "fxVhsNoise": 78, "fxVhsScan": 79, "fxVhsSeed": 80, "fxCrt": 81, "fxCrtMask": 82, "fxCrtScan": 83, "fxCrtScanSize": 84, "fxCrtGlow": 85, "fxCrtVig": 86, "fxMosaic": 87, "fxMosaicBlocks": 88, "fxMosaicShape": 89, "fxMosaicGap": 90, "fxGlass": 91, "fxGlassBlocks": 92, "fxGlassRefract": 93, "fxGlassBevel": 94, "fxGlassRound": 95, "fxSharpen": 96, "fxSharpenSpread": 97]
     static let uniformCount = 98
@@ -197,13 +199,41 @@ static float vnoise(float2 p){ float2 i = floor(p), f = fract(p); f = f * f * (3
   return mix(mix(hash21(i), hash21(i + float2(1.0, 0.0)), f.x), mix(hash21(i + float2(0.0, 1.0)), hash21(i + float2(1.0, 1.0)), f.x), f.y); }
 static float fbm(float2 p){ float v = 0.0, a = 0.5; for(int i = 0; i < 5; i++){ v += a * vnoise(p); p *= 2.02; a *= 0.5; } return v; }
 static float3 blendScreen(float3 b, float3 s){ return 1.0 - (1.0 - b) * (1.0 - s); }
-#define TEXARGS texture2d<float> uTex, texture2d<float> uSrc, texture2d<float> uAux, texture2d<float> uHighlightSelection, sampler smp
+#undef texture2D
+#define texture2D(t, p) t.sample(smp, p)
+
+
+
+static float3 lowfiLookupF(float3 c, constant FxU& U, texture2d<float> uLowfiLut, sampler smp){
+ if(uLowfiLutReady<.5)return c;
+ c=clamp(c,0.,1.);float b=c.b*63.;vec2 rg=c.rg*(127./1024.)+vec2(.5/1024.);
+ vec2 lo=vec2(mod(floor(b),8.),floor(floor(b)/8.))/8.+rg;
+ vec2 hi=vec2(mod(ceil(b),8.),floor(ceil(b)/8.))/8.+rg;
+ return mix(texture2D(uLowfiLut,lo).rgb,texture2D(uLowfiLut,hi).rgb,fract(b));
+}
+#undef texture2D
+#define texture2D(t, p) t.sample(smp, glUv(p))
+#define lowfiLookup(c) lowfiLookupF(c, U, uLowfiLut, smp)
+/* 低保真光暈遮罩（utils/lowfiHalo 的 GPU 路線）：800px 亮部 → 兩次（橫＋直）方框模糊，每次取整成 8 位元 */
+kernel void lowfiSeed(texture2d<float> uTex [[texture(0)]], texture2d<float, access::write> dst [[texture(4)]], sampler smp [[sampler(0)]], uint2 gid [[thread_position_in_grid]]) {
+  if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+  float2 vUv = float2((float(gid.x) + 0.5) / float(dst.get_width()), 1.0 - (float(gid.y) + 0.5) / float(dst.get_height()));
+  float l = dot(texture2D(uTex, vUv).rgb, float3(.299, .587, .114)); float a = pow(max(0., (l - 160. / 255.) / (95. / 255.)), 1.5);
+  dst.write(float4(0., 0., 0., floor(a * 255. + .5) / 255.), gid); }
+kernel void lowfiBlur(texture2d<float> uTex [[texture(0)]], texture2d<float, access::write> dst [[texture(4)]], sampler smp [[sampler(0)]], constant float3& sr [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+  if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+  float2 vUv = float2((float(gid.x) + 0.5) / float(dst.get_width()), 1.0 - (float(gid.y) + 0.5) / float(dst.get_height()));
+  float2 uStep = sr.xy; float uRadius = sr.z; float a = 0.;
+  for (int i = -5; i <= 5; i++) { if (abs(float(i)) <= uRadius) a += texture2D(uTex, vUv + float(i) * uStep).a; }
+  dst.write(float4(0., 0., 0., floor(a / (2. * uRadius + 1.) * 255. + .5) / 255.), gid); }
+#define TEXARGS texture2d<float> uTex, texture2d<float> uSrc, texture2d<float> uAux, texture2d<float> uHighlightSelection, texture2d<float> uLowfiLut, texture2d<float> uLowfiHalo, sampler smp
 #define KERNEL(NAME, FN) kernel void NAME(texture2d<float> uTex [[texture(0)]], texture2d<float> uSrc [[texture(1)]], texture2d<float> uAux [[texture(2)]], \
-  texture2d<float> uHighlightSelection [[texture(3)]], texture2d<float, access::write> dst [[texture(4)]], sampler smp [[sampler(0)]], \
+  texture2d<float> uHighlightSelection [[texture(3)]], texture2d<float, access::write> dst [[texture(4)]], \
+  texture2d<float> uLowfiLut [[texture(5)]], texture2d<float> uLowfiHalo [[texture(6)]], sampler smp [[sampler(0)]], \
   constant FxU& U [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) { \
   if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return; \
   float2 uv = float2((float(gid.x) + 0.5) / float(dst.get_width()), 1.0 - (float(gid.y) + 0.5) / float(dst.get_height())); \
-  dst.write(FN(uv, U, uTex, uSrc, uAux, uHighlightSelection, smp), gid); }
+  dst.write(FN(uv, U, uTex, uSrc, uAux, uHighlightSelection, uLowfiLut, uLowfiHalo, smp), gid); }
 kernel void fxCopy(texture2d<float> uTex [[texture(0)]], texture2d<float, access::write> dst [[texture(4)]], sampler smp [[sampler(0)]], uint2 gid [[thread_position_in_grid]]) {
   if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
   float2 t = float2((float(gid.x) + 0.5) / float(dst.get_width()), (float(gid.y) + 0.5) / float(dst.get_height()));
@@ -213,6 +243,27 @@ kernel void fxBlend(texture2d<float> uTex [[texture(0)]], texture2d<float> uSrc 
   if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
   float2 t = float2((float(gid.x) + 0.5) / float(dst.get_width()), (float(gid.y) + 0.5) / float(dst.get_height()));
   dst.write(float4(mix(uSrc.sample(smp, t).rgb, uTex.sample(smp, t).rgb, amount), 1.0), gid); }
+
+static float4 fx_fxLowfi_0(float2 uv, constant FxU& U, TEXARGS) {
+
+      vec2 delta=uv-.5;float rad=dot(delta,delta);vec2 shift=delta*fxLowfiAberration*.00008*(.15+rad*3.);
+      vec3 c=vec3(texture2D(uTex,uv+shift).r,texture2D(uTex,uv).g,texture2D(uTex,uv-shift).b);
+      float l=luma(texture2D(uTex,uv).rgb);vec2 cell=floor(uv*vec2(1200.,1200.*uRes.y/uRes.x)/1.75);
+      float mono=hash21(cell+731.)-.5;vec3 noise=vec3(hash21(cell+1949.),hash21(cell+2896.),hash21(cell+3843.))-.5;
+      c=mix(c,lowfiLookup(c),fxLowfiFilter/100.);
+      c=((c-.5)*(1.+fxLowfiContrast*.004)+.5)*exp2(0.08);
+      c+=fxLowfiGrain*1.6*(.55+.45*(1.-l))*(mono*.55+noise*.85)/255.;
+      // Fixed legacy halation: diffusion 10, range 100, hue 254.
+      float alpha=texture2D(uLowfiHalo,uv).a;
+      float darkMask=max(0.,1.-dot(texture2D(uTex,uv).rgb,vec3(.299,.587,.114)));
+      float halo=min(1.,alpha*darkMask*(fxLowfiHalo/50.*3.));
+      if(alpha>.005&&halo>.001){
+        vec3 tint=vec3(51.,18.,161.)/255.; // Same rounded HSL(254°, 80%, 35%) as halation.
+        c=blendScreen(c,floor(tint*255.*halo+.5)/255.);
+      }
+      return vec4(clamp(c,0.,1.),1.);
+}
+KERNEL(k_fxLowfi_0, fx_fxLowfi_0)
 
 static float4 fx_fxExposureSpill_0(float2 uv, constant FxU& U, TEXARGS) {
 vec3 c=texture2D(uTex,uv).rgb;float m=clamp((dot(c,vec3(1./3.))-.55)/.45,0.,1.);if(uHighlightReady>.5){vec2 selection=uHighlightReady>1.5?texture2D(uHighlightSelection,vec2(.5)).rg:vec2(uHighlightCut,uHighlightTie);float bin=floor(dot(c,vec3(.299,.587,.114))*255.+.5);m=bin>selection.x?1.:bin==selection.x?selection.y:0.;}else{m*=m;}return vec4(c*m,1.);
