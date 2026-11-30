@@ -6,7 +6,7 @@ import Metal
 /// 沒有 Metal 時印「略過」、以 2 結束。
 let dir = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "tests/native-parity/fx/out")
 let fx = ABAIFx.shared
-guard fx.ready, let device = fx.device else { print("⏭ 略過：\(fx.setupError ?? "Metal 不可用")"); exit(fx.device == nil ? 2 : 1) }
+guard fx.ready, let device = fx.device else { print(fx.device == nil ? "⏭ 略過：沒有 Metal" : "✗ \(fx.setupError ?? "初始化失敗")"); exit(fx.device == nil ? 2 : 1) }
 let meta = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("cases.json"))) as! [String: Any]
 let W = meta["w"] as! Int, H = meta["h"] as! Int
 let img = [UInt8](try Data(contentsOf: dir.appendingPathComponent("img.bin")))

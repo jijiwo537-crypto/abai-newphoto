@@ -187,6 +187,9 @@ static float3 gmod(float3 x, float y) { return x - y * floor(x / y); }
 static float2 gmod(float2 x, float2 y) { return x - y * floor(x / y); }
 static float3 gmod(float3 x, float3 y) { return x - y * floor(x / y); }
 #define mod gmod
+/* GLSL 內建、Metal 沒有的 */
+static float radians(float d){ return d * 0.017453292519943295; }
+static float degrees(float r){ return r * 57.29577951308232; }
 static float luma(float3 c){ return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 /* GLSL 的 mat2(c, -s, s, c) 是按欄填：第一欄 (c, -s)、第二欄 (s, c) */
 static float2x2 rot(float a){ float s = sin(a), c = cos(a); return float2x2(float2(c, -s), float2(s, c)); }
