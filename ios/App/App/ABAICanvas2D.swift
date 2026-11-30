@@ -139,11 +139,13 @@ final class ABAICanvas2D {
         default: return .normal
         }
     }
+    static var shadowBlurScale: CGFloat = 1.12
     private var hasShadow: Bool { state.shadowColor.alpha > 0 && (state.shadowBlur > 0 || state.shadowX != 0 || state.shadowY != 0) }
     /// 畫一筆：透明度、合成模式、陰影。陰影跟網頁一樣不受變換影響（畫布像素）；我們的座標上下翻過，所以 y 位移反號
     private func paint(_ body: () -> Void) {
         ctx.saveGState(); ctx.setAlpha(state.alpha); ctx.setBlendMode(blend())
-        if hasShadow { ctx.setShadow(offset: CGSize(width: state.shadowX, height: -state.shadowY), blur: state.shadowBlur, color: state.shadowColor) }
+        // 模糊量：實測 WebKit 的畫布陰影比 CoreGraphics 同一個數值寬約 1.12 倍（透明度曲線換算的 σ：blur 10／18／30 → 網頁 4.5／8.7／13.6、CG 4.0／7.6／11.9）
+        if hasShadow { ctx.setShadow(offset: CGSize(width: state.shadowX, height: -state.shadowY), blur: state.shadowBlur * Self.shadowBlurScale, color: state.shadowColor) }
         // 網頁的 copy／source-in／destination-in 等會清掉畫的範圍以外的地方：CoreGraphics 只影響畫到的範圍，用透明圖層補
         if Self.unbounded.contains(state.op) {
             ctx.beginTransparencyLayer(auxiliaryInfo: nil); ctx.setBlendMode(.normal); body(); ctx.endTransparencyLayer()

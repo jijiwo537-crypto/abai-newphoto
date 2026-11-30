@@ -17,6 +17,9 @@ fs.mkdirSync(OUT, { recursive: true });
     await F.ensureFont(F.DEFAULT_FONT);
     for (const f of [`400 40px "${F.DEFAULT_FONT}"`, `800 40px "${F.DEFAULT_FONT}"`, `italic 400 40px "${F.DEFAULT_FONT}"`, '400 40px "Inter"', '800 40px "Inter"'])
       await document.fonts.load(f, '中文 Ag');
+    // 每個字所在的字型分包都先下載（同文字比對的說明）
+    const all = ['拼圖 ABAI', '第一行', '第二行長一點', 'A', '右對齊', '直排文字', ...SY.SYMBOLS].join('');
+    for (const fam of [F.DEFAULT_FONT, 'Inter', F.SYMBOL_FONT]) for (const w of [400, 800]) for (const it of ['', 'italic ']) await document.fonts.load(`${it}${w} 44px "${fam}"`, all).catch(() => {});
     await document.fonts.ready;
     const specs = [];
     const W = 360, H = 240;

@@ -14,6 +14,8 @@ const CASES = ['mask-right-star', 'mask-bottom-dots', 'around-glow-link', 'gingh
     await p.goto(`${BASE}creative-scene-parity.html?case=${c}`);
     await p.waitForFunction(() => window.__abaiCreativeProbe && document.querySelector('[data-creative-stage] canvas')?.getAttribute('width'), null, { timeout: 60000 }).catch(() => {});
     await p.waitForTimeout(3000);
+    // 畫面上會用到的字所在的字型分包先下載好（之後的那一張才是穩定狀態）
+    await p.evaluate(async () => { for (const w of [400, 800]) await document.fonts.load(`${w} 44px "Noto Sans TC"`, '拼圖 ABAI★彡Abai').catch(() => {}); await document.fonts.ready; });
     const r = await p.evaluate(() => {
       const probe = window.__abaiCreativeProbe; const A = probe.render(1);
       const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 32768) s += String.fromCharCode.apply(null, u8.subarray(i, i + 32768)); return btoa(s); };
