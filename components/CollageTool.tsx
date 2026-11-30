@@ -2730,8 +2730,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
      第二個固定從純白開始。 */
   const [stripeAPick, setStripeAPick] = useState<string | null>(null);
 
-  const [stripeB, setStripeB] = useState('#FFFFFF');
-  const stripeA = stripeAPick || texStripeColorFor(maskColor);
+  /* 第二個顏色也一樣：沒挑過存 null。
+     格紋：第二個顏色（底色）跟著遮罩顏色走、第一個顏色（格線）預設白色 —— 格紋鋪在遮罩色塊上，底色就該是遮罩本身的顏色。
+     條紋：維持原本（第一個跟著遮罩、第二個白色）。 */
+  const [stripeBPick, setStripeBPick] = useState<string | null>(null);
+  const isGingham = patternType === 'gingham';
+  const stripeB = stripeBPick || (isGingham ? maskColor : '#FFFFFF');
+  const setStripeB = (c: string) => setStripeBPick(c);
+  const stripeA = stripeAPick || (isGingham ? '#FFFFFF' : texStripeColorFor(maskColor));
   const dotColor = dotPick || texDotColorFor(maskColor);
   const setStripeA = (c: string) => setStripeAPick(c);
   const [saveState, setSaveState] = useState<'idle' | 'processing' | 'success'>('idle');
@@ -3075,7 +3081,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (st.stripeN !== undefined) setStripeN(st.stripeN);
     if (st.stripeDir === 'h' || st.stripeDir === 'v') setStripeDir(st.stripeDir);
     if (st.stripeA !== undefined) setStripeAPick(autoTex(st.stripeA, st.maskColor ?? maskColor, texStripeColorFor));
-    if (st.stripeB !== undefined) setStripeB(st.stripeB);
+    if (st.stripeB !== undefined) setStripeBPick(!st.stripeB || String(st.stripeB).toUpperCase() === '#FFFFFF' ? null : st.stripeB);
     if (st.symmetryEnabled !== undefined) setSymmetryEnabled(st.symmetryEnabled);
     // 'mask' 是舊版才有的選項，讀到就當「開啟」
     if (st.holeGlow !== undefined) setHoleGlow(st.holeGlow);
@@ -8500,7 +8506,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         photoRegion: photoRegionRef.current,
         layout, maskScale, canvasRatio, canvasRatioBeforeFull, holeType, customText, holeSize, sizeJitter, holeAngle,
         holeCount, holes, maskColor, patternType, dotColor, dotSize, dotGap, dotSquash, symmetryEnabled,
-        stripeN, stripeDir, stripeA: stripeAPick, stripeB,
+        stripeN, stripeDir, stripeA: stripeAPick, stripeB: stripeBPick,
         glowMode, holeGlow, holeGlowColor, glowIdle, glowAmp, glowSpeed, glowMoImg, glowMoText, linkColor,
         objects: objectsRef.current.map(({ img, ...rest }: any) => rest),
         __histKey: histKey || initialState?.__histKey || null,
@@ -8509,7 +8515,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     onHome(choice === 'save');
   }, [onRequestExit, onHome, initialState, histKey, layout, maskScale, canvasRatio, canvasRatioBeforeFull, holeType, customText, holeSize, sizeJitter,
       holeAngle, holeCount, holes, maskColor, patternType, dotColor, dotSize, dotGap, dotSquash,
-      symmetryEnabled, stripeN, stripeDir, stripeAPick, stripeB, glowMode, holeGlow, holeGlowColor,
+      symmetryEnabled, stripeN, stripeDir, stripeAPick, stripeBPick, stripeB, glowMode, holeGlow, holeGlowColor,
       glowIdle, glowAmp, glowSpeed, glowMoImg, glowMoText, linkColor]);
 
 
@@ -9355,7 +9361,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   envSrcRef.current = {
     layout, maskScale, canvasRatio, canvasRatioBeforeFull, photoRegion,
     maskColor, patternType, dotColor, dotSize, dotGap, dotSquash,
-    stripeN, stripeDir, stripeA: stripeAPick, stripeB,
+    stripeN, stripeDir, stripeA: stripeAPick, stripeB: stripeBPick,
     maskImageState, maskTransform, imageTransform,
     // 底是影片時它自己的濾鏡／特效／構圖（照片的底記在 photoRegion 裡）
     baseVidFx: bvEdit?.fx ?? null, baseVidGeo: bvEdit?.geo ?? null,
@@ -9385,7 +9391,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (e.stripeN !== undefined) setStripeN(e.stripeN);
     if (e.stripeDir === 'h' || e.stripeDir === 'v') setStripeDir(e.stripeDir);
     if (e.stripeA !== undefined) setStripeAPick(autoTex(e.stripeA, e.maskColor, texStripeColorFor));
-    if (e.stripeB !== undefined) setStripeB(e.stripeB);
+    if (e.stripeB !== undefined) setStripeBPick(!e.stripeB || String(e.stripeB).toUpperCase() === '#FFFFFF' ? null : e.stripeB);
     setMaskImageState(e.maskImageState ?? null);
     setMaskTransform(e.maskTransform); setImageTransform(e.imageTransform);
     // 底是影片時，它的濾鏡／特效／構圖也一起回到那一步
