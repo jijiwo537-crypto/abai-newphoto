@@ -1734,6 +1734,18 @@ const texFollow = (o: any, d: any) => {
   return { ...d, dotColor: texDotColorFor(c), stripeA: texStripeColorFor(c) };
 };
 
+/* 離開工具 15 秒後收掉導入檔案的網址。這支一定要寫在元件外面：
+   寫在元件裡的話，這個延遲的函式會跟元件裡所有其他函式共用同一份「範圍」（JavaScript 引擎的做法），
+   等於把整個工具（拼好的大畫布、羽化快取、整體特效的畫布…上百 MB）多扣住 15 秒 ——
+   這段時間裡打開下一個工具，兩份就疊在一起，iPhone 就把網頁收掉。 */
+function revokeOwnedLater(alive: { current: boolean }, owned: Set<string>) {
+  setTimeout(() => {
+    if (alive.current) return;
+    for (const u of owned) { try { URL.revokeObjectURL(u); } catch { /* 收過了就算了 */ } }
+    owned.clear();
+  }, 15000);
+}
+
 export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit, initialFile, initialExtras, onImportNew, initialState, histKey, lutList = [], sandbox = false, patternSizes = null, initialPattern = 'star', onPatternSizeTuned, onMotionChange, tunerMotion = null, simple = false }) => {
   const saveToolDraft: typeof saveToolDraftImpl = (...args) => sandbox ? Promise.resolve() as any : saveToolDraftImpl(...args);
   useKeyboardRecovery();
@@ -3735,15 +3747,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const urlsAlive = useRef(true);
   useEffect(() => {
     urlsAlive.current = true;
-    return () => {
-      urlsAlive.current = false;
-      const owned = ownedUrls.current;
-      setTimeout(() => {
-        if (urlsAlive.current) return;
-        for (const u of owned) { try { URL.revokeObjectURL(u); } catch { /* 收過了就算了 */ } }
-        owned.clear();
-      }, 15000);
-    };
+    const alive = urlsAlive, owned = ownedUrls.current;
+    return () => { alive.current = false; revokeOwnedLater(alive, owned); };
   }, []);
   /** 現在當底的那一段影片（沒有影片就是 null）。換底、離開時要收掉。 */
   const baseVidRef = useRef<HTMLVideoElement | null>(null);
@@ -9950,7 +9955,18 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     globalOverlay.current = G; globalLast.current = null;
     return true;
   };
-  useEffect(() => () => { hideGlobalOverlay(); if (globalSettle.current) clearTimeout(globalSettle.current); }, []);
+  /* 離開工具：整體特效那幾張畫布（拼好的整張、即時重拼、效果輸出、裁切）當場清空並放掉 GPU 那份，
+     不等垃圾回收 —— 以前離開後它們還留著，羽化快取那張就扣著近 200MB */
+  useEffect(() => () => {
+    hideGlobalOverlay(); if (globalSettle.current) clearTimeout(globalSettle.current);
+    const drop = (c: HTMLCanvasElement | null | undefined) => { if (!c) return; try { releasePhotoFxSurface(c); releasePhotoFxReadbacks(c); forgetPhotoFxSource(c); } catch { /* 已經放過 */ } c.width = c.height = 0; };
+    drop(globalComp.current?.canvas); globalComp.current = null;
+    drop(globalOut.current); globalOut.current = null;
+    drop(globalDrag.current); globalDrag.current = null;
+    for (const c of globalCrops.current) drop(c); globalCrops.current = [];
+    drop(regionSpatialInput.current); regionSpatialInput.current = null;
+    globalLast.current = null;
+  }, []);
   /** 存檔：在成品畫布上原地套整體那一層。濾鏡、調節是逐像素的 —— 切成 1024 的方塊一塊一塊算（結果一樣，記憶體只要一小塊）；
       有特效（模糊、暗角…要看整張圖）才整張算一次，算完立刻把 GPU 那幾份放掉 */
   const applyGlobalInPlace = (cv: HTMLCanvasElement, gfx: PhotoFx) => {
