@@ -32,5 +32,6 @@ for (let i = 0; i < 400; i++) {
 const edges = []; for (let i = 0; i < 400; i++) { const e = rnd() * 4000 - 100, s = rnd() * 4, t = rnd() * 50 - 25; edges.push({ e, s, t, out: G.scenePixelEdge(e, s, t) }); }
 edges.push(...[0.5, 1.5, -0.5, 2.4999999, 2.5, 3.5].map(e => ({ e, s: 1, t: 0, out: G.scenePixelEdge(e) })));
 const hits = []; for (let i = 0; i < 300; i++) { const n = 2 + (i % 9), ts = L.photoTemplates(n), t = i % ts.length; const r = L.regionRects({ photos: Array.from({ length: n }, () => ({ src: 'x', width: 1, height: 1 })), arrangement: 'grid', templateIndex: t }, 1080, 1350); const x = rnd() * 1.1 - 0.05, y = rnd() * 1.1 - 0.05; hits.push({ n, t, x, y, out: L.photoRegionHit(r, x, y) }); }
-fs.writeFileSync(path.join(OUT, 'layout.json'), JSON.stringify({ rects, crops, edges, hits }));
+/* 小數一律寫成字串：iOS 的 JSONSerialization 讀某些小數不保證取到最接近的值（差最後一位），Swift 端用 Double(String) 才精確 */
+fs.writeFileSync(path.join(OUT, 'layout.json'), JSON.stringify({ rects, crops, edges, hits }, (k, v) => typeof v === 'number' && !Number.isInteger(v) ? String(v) : v));
 console.log(`版面標準答案：格子 ${rects.length} 組、裁切 ${crops.length}、邊界 ${edges.length}、點擊 ${hits.length} → ${OUT}`);

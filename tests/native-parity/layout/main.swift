@@ -3,8 +3,9 @@ import Foundation
 /// 創意拼圖版面（ABAICollageLayout）vs 網頁 creativePhotoLayout：每個數值逐位元一樣才算過。
 let dir = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "tests/native-parity/layout/out")
 let j = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("layout.json"))) as! [String: Any]
-func d(_ v: Any?) -> Double { (v as? NSNumber)?.doubleValue ?? 0 }
-func od(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
+/// 小數在 JSON 裡是字串（見 gen-golden.mjs），用 Double(String) 才保證精確
+func od(_ v: Any?) -> Double? { if let s = v as? String { return Double(s) }; return (v as? NSNumber)?.doubleValue }
+func d(_ v: Any?) -> Double { od(v) ?? 0 }
 var bad = 0, total = 0
 func same(_ a: Double, _ b: Double) -> Bool { a.bitPattern == b.bitPattern || (a == 0 && b == 0) }
 for c in j["rects"] as! [[String: Any]] {
