@@ -12,6 +12,7 @@ on:
       - 'ios/App/App/ABAIFx.swift'
       - 'ios/App/App/ABAIGLHost.swift'
       - 'utils/selectedMotionWarp.ts'
+      - 'utils/waveWarp.ts'
       - 'ios/App/App/ABAIFxShaders.swift'
       - 'ios/App/App/ABAIOptics.swift'
       - 'utils/halationLayer.ts'
@@ -63,6 +64,7 @@ on:
     paths:
       - 'ios/App/App/ABAIGLHost.swift'
       - 'utils/selectedMotionWarp.ts'
+      - 'utils/waveWarp.ts'
       - 'tests/native-parity/warp/**'
   workflow_dispatch:
 jobs:
@@ -204,7 +206,7 @@ jobs:
           swiftc -O ios/App/App/ABAICore.swift ios/App/App/ABAICanvasHost.swift ios/App/App/ABAICanvas2D.swift ios/App/App/ABAIFont.swift ios/App/App/ABAISVGPath.swift ios/App/App/ABAIFontLoader.swift tests/native-parity/common/deltaE.swift /tmp/ob/main.swift -o objtest
           perl -e 'alarm 1500; exec @ARGV' ./objtest golden/objects public/native/abai-core.js objscene.js public/fonts
 
-      - name: Metal 動畫變形 vs 網頁 WebGL ΔE2000
+      - name: Metal 動畫變形／波浪 vs 網頁 WebGL ΔE2000
         if: success() || failure()
         run: |
           swiftc -O ios/App/App/ABAIGLHost.swift ios/App/App/ABAICanvasHost.swift ios/App/App/ABAICanvas2D.swift ios/App/App/ABAIFont.swift ios/App/App/ABAISVGPath.swift tests/native-parity/common/deltaE.swift tests/native-parity/warp/main.swift -o warptest

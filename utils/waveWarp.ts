@@ -89,6 +89,17 @@ const initGL = (): GLState | null => {
   } catch { return null; }
 };
 
+let nativeCanvas: HTMLCanvasElement | undefined;
+
+function nativeWaveCanvas(width: number, height: number) {
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
+      width < 1 || height < 1 || Math.max(width, height) > 16384 || width * height > 24_000_000) return;
+  nativeCanvas ||= document.createElement('canvas');
+  if (nativeCanvas.width !== width) nativeCanvas.width = width;
+  if (nativeCanvas.height !== height) nativeCanvas.height = height;
+  return nativeCanvas;
+}
+
 let fallbackCanvas: HTMLCanvasElement | null = null;
 
 /**
@@ -107,6 +118,15 @@ export function waveWarp(
   const W = Math.max(1, Math.round(sw)), Hs = Math.max(1, Math.round(sh));
   const padY = Math.ceil(Math.abs(amp)) + 2;
   const H = Hs + padY * 2;
+  const nativeWarp = (globalThis as any).__ncWarp;
+  const sourceId = (src as any)._id;
+  if (typeof nativeWarp === 'function' && sourceId && !(globalThis as any).__waveCPU) {
+    const canvas = nativeWaveCanvas(W, H);
+    if (canvas && nativeWarp('wave', sourceId, (canvas as any)._id,
+      [sx, sy, W, Hs, padY, amp, freq, off, Math.min(revealW, 1e9), 1])) {
+      return { canvas, padY, w: W, h: H };
+    }
+  }
   if (glState === undefined || (glState === null && performance.now() > glRetryAt)) {
     glState = initGL();
     if (!glState) glRetryAt = performance.now() + 1500;
@@ -263,6 +283,25 @@ export function drawWaveBatch(ctx: CanvasRenderingContext2D, jobs: WaveJob[]) {
   const rects = jobs.map(j => { const pad = Math.ceil(Math.abs(j.amp)) + 2; return { x: Math.round(j.dx), y: Math.round(j.dy) - pad, w: j.src.width, h: j.src.height + pad * 2, pad }; });
   const ux = Math.min(...rects.map(r => r.x)), uy = Math.min(...rects.map(r => r.y));
   const UW = Math.max(...rects.map(r => r.x + r.w)) - ux, UH = Math.max(...rects.map(r => r.y + r.h)) - uy;
+  const nativeBatch = (globalThis as any).__ncWaveBatch;
+  if (typeof nativeBatch === 'function' && jobs.every(j => (j.src as any)._id) && !(globalThis as any).__waveCPU) {
+    const canvas = nativeWaveCanvas(UW, UH);
+    if (canvas) {
+      const draws = jobs.map((j, i) => {
+        const r = rects[i];
+        return [(j.src as any)._id, r.x - ux, r.y - uy, 0, 0, r.w, j.src.height,
+          r.pad, j.amp, j.freq, j.off, 1e9, Math.max(0, Math.min(1, j.alpha))];
+      });
+      if (nativeBatch((canvas as any)._id, draws)) {
+        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(canvas, 0, 0, UW, UH, ux, uy, UW, UH);
+        ctx.restore();
+        return;
+      }
+    }
+  }
+
   if (glState === undefined || (glState === null && performance.now() > glRetryAt)) { glState = initGL(); if (!glState) glRetryAt = performance.now() + 1500; }
   const st = glState;
   if (!st || st.gl.isContextLost() || Math.max(UW, UH) > glMaxTex || jobs.some(j => Math.max(j.src.width, j.src.height) > glMaxTex) || (globalThis as any).__waveCPU) { jobs.forEach(one); return; }
