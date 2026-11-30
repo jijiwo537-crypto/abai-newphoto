@@ -69,6 +69,23 @@ export async function runNativeParity(source: HTMLCanvasElement, fxIds: string[]
       const ok = (colour ? p99 < 1.5 && mean < 0.5 : p99 < 1 && mean < 0.3) && big <= W * H / 1000;
       if (!ok) {
         failed++;
+        /* 診斷（沒過才算）：① 原生上下翻過來再比（方向問題？）② 各色版平均差（整體偏亮／偏色？）
+           ③ 有光學效果又有調色時：網頁「先調色、再對結果加光學」分兩步做，跟網頁一步做完、跟原生各比一次（網頁一步做完的順序是不是不一樣？） */
+        try {
+          const stat = (a: Uint8ClampedArray | Uint8Array, b: Uint8ClampedArray | Uint8Array, flipB = false) => { let s2 = 0; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const p = (y * W + x) * 4, q = ((flipB ? H - 1 - y : y) * W + x) * 4; s2 += de2000(lab(a[p], a[p + 1], a[p + 2]), lab(b[q], b[q + 1], b[q + 2])); } return s2 / (W * H); };
+          let br = 0, bg = 0, bb = 0; for (let p = 0; p < W * H; p++) { br += mine[p * 4] - web[p * 4]; bg += mine[p * 4 + 1] - web[p * 4 + 1]; bb += mine[p * 4 + 2] - web[p * 4 + 2]; }
+          let diag = `診斷：翻轉後平均 ${stat(web, mine, true).toFixed(3)}；平均偏差（原生−網頁）R ${(br / W / H).toFixed(2)} G ${(bg / W / H).toFixed(2)} B ${(bb / W / H).toFixed(2)}`;
+          const f2: any = fx, optical = ['soft', 'fringeIntensity', 'leakOpacity', 'blur', 'colorNoise', 'vignette'];
+          if (optical.some(k => f2[k])) {
+            const colourOnly: any = {}, opticalOnly: any = {};
+            for (const [k, v] of Object.entries(f2)) (optical.includes(k) ? opticalOnly : colourOnly)[k] = v;
+            const step1 = document.createElement('canvas'); step1.width = W; step1.height = H; step1.getContext('2d')!.drawImage(applyPhotoFx(source, W, H, colourOnly, { cacheSource: false }), 0, 0, W, H);
+            const two = read(applyPhotoFx(step1, W, H, opticalOnly, { cacheSource: false }));
+            diag += `；網頁分兩步 vs 網頁一步 ${stat(two, web).toFixed(3)}、vs 原生 ${stat(two, mine).toFixed(3)}`;
+          }
+          onLine('  ' + diag); lines.push('  ' + diag);
+        } catch (e: any) { onLine('  診斷失敗：' + String(e?.message ?? e)); }
+
         /* 沒過的那組：網頁和原生的圖都留下來（Documents/qa-parity，CI 收進產出檔），看圖找原因 */
         try {
           const wc = document.createElement('canvas'); wc.width = W; wc.height = H; wc.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(web), W, H), 0, 0);
