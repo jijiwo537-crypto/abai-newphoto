@@ -6,7 +6,7 @@ import Metal
 /// 公式是網頁 utils/lutGpu.ts 的 front()／vibrance()／hslAdjust()，但兩處照存檔用的 CPU 路線（photoPixelCore）：
 /// 白平衡後的負值保留到肩部之後才夾、濾鏡混合在 HSL 之前。精度升級：
 ///  · 全程 32 位元浮點；色調曲線（1025 項）與曲線（256 項）放在浮點緩衝區自己內插（網頁是 16 位元貼圖）
-///  · 濾鏡 LUT 是 16 位元浮點 3D 貼圖、線性取樣
+///  · 濾鏡 LUT 是 32 位元浮點 3D 貼圖，在著色器裡自己做三線性內插
 ///  · 只在輸出 8 位元時抖色（輸出成 16 位元浮點時不抖）
 /// 跟網頁版的外觀比對：ΔE2000（tests/native-parity/color/develop.swift）。
 final class ABAIDevelop {
@@ -110,11 +110,25 @@ final class ABAIDevelop {
       float3 o = hp < 1. ? float3(cc, xx, 0.) : hp < 2. ? float3(xx, cc, 0.) : hp < 3. ? float3(0., cc, xx) : hp < 4. ? float3(0., xx, cc) : hp < 5. ? float3(xx, 0., cc) : float3(cc, 0., xx);
       return clamp(o + (l2 - cc * .5), 0., 1.);
     }
+    /* 濾鏡 LUT：自己讀 8 個格點、用 32 位元浮點做三線性內插（跟 CPU 的 photoPixelCore 同一種對法：座標＝顏色 × (size−1)）。
+       不用硬體取樣器：GPU 的線性取樣內插權重精度有限，在濾鏡變化劇烈處會差到肉眼邊緣 */
+    static float3 filmAt(texture3d<float> t, float3 c){
+      int m = int(t.get_width()) - 1;
+      float3 f = clamp(c, 0., 1.) * float(m);
+      int3 i0 = min(int3(f), int3(m)), i1 = min(i0 + 1, int3(m));
+      float3 d = f - float3(i0);
+      float3 c000 = t.read(uint3(i0.x, i0.y, i0.z)).rgb, c100 = t.read(uint3(i1.x, i0.y, i0.z)).rgb;
+      float3 c010 = t.read(uint3(i0.x, i1.y, i0.z)).rgb, c110 = t.read(uint3(i1.x, i1.y, i0.z)).rgb;
+      float3 c001 = t.read(uint3(i0.x, i0.y, i1.z)).rgb, c101 = t.read(uint3(i1.x, i0.y, i1.z)).rgb;
+      float3 c011 = t.read(uint3(i0.x, i1.y, i1.z)).rgb, c111 = t.read(uint3(i1.x, i1.y, i1.z)).rgb;
+      float3 x00 = mix(c000, c100, d.x), x10 = mix(c010, c110, d.x), x01 = mix(c001, c101, d.x), x11 = mix(c011, c111, d.x);
+      return mix(mix(x00, x10, d.y), mix(x01, x11, d.y), d.z);
+    }
     static float hashq(uint2 q){ q = q * uint2(1597334673u, 3812015801u); uint n = (q.x ^ q.y) * 1597334673u; return float(n) * (1.0 / 4294967296.0); }
     static float3 develop(float3 base, constant U& u, constant float* tone, constant float* curve, texture3d<float> film, sampler s){
       // 順序跟存檔用的 CPU 路線（photoPixelCore）一樣：自然飽和度 → 濾鏡（依強度混合）→ HSL
       float3 c = vibrance(front(base, u, tone, curve), u.vib);
-      if (u.hasFilm != 0) c = mix(c, film.sample(s, c * u.filmScale + u.filmOffset).rgb, u.filmMix);
+      if (u.hasFilm != 0) c = mix(c, filmAt(film, c), u.filmMix);
       return u.hasHsl != 0 ? hslAdjust(c, u) : c;
     }
     kernel void develop8(texture2d<float, access::read> src [[texture(0)]], texture3d<float> film [[texture(1)]],
@@ -181,16 +195,16 @@ final class ABAIDevelop {
         return Prepared(u: u, tone: tone, curve: curve)
     }
 
-    /// 濾鏡（size³×3、8 位元）→ 16 位元浮點 3D 貼圖
+    /// 濾鏡（size³×3、8 位元）→ 32 位元浮點 3D 貼圖（64³ 約 4MB）
     func makeFilm(_ rgb: [UInt8], size: Int) -> MTLTexture? {
         guard let d = device else { return nil }
         let td = MTLTextureDescriptor()
-        td.textureType = .type3D; td.pixelFormat = .rgba16Float; td.width = size; td.height = size; td.depth = size
+        td.textureType = .type3D; td.pixelFormat = .rgba32Float; td.width = size; td.height = size; td.depth = size
         td.usage = .shaderRead; td.storageMode = .shared
         guard let t = d.makeTexture(descriptor: td) else { return nil }
-        var h = [Float16](repeating: 1, count: size * size * size * 4)
-        for i in 0..<(size * size * size) { for c in 0..<3 { h[i * 4 + c] = Float16(Float(rgb[i * 3 + c]) / 255) } }
-        h.withUnsafeBytes { t.replace(region: MTLRegionMake3D(0, 0, 0, size, size, size), mipmapLevel: 0, slice: 0, withBytes: $0.baseAddress!, bytesPerRow: size * 8, bytesPerImage: size * size * 8) }
+        var h = [Float](repeating: 1, count: size * size * size * 4)
+        for i in 0..<(size * size * size) { for c in 0..<3 { h[i * 4 + c] = Float(rgb[i * 3 + c]) / 255 } }
+        h.withUnsafeBytes { t.replace(region: MTLRegionMake3D(0, 0, 0, size, size, size), mipmapLevel: 0, slice: 0, withBytes: $0.baseAddress!, bytesPerRow: size * 16, bytesPerImage: size * size * 16) }
         return t
     }
     private lazy var emptyFilm: MTLTexture? = makeFilm([0, 0, 0], size: 1)
