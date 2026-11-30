@@ -29,23 +29,35 @@ private func verifyStrips() throws {
     } catch ABAIPipeline.TiledExportError.requiresFullScene { print("✅ 全圖效果安全交還呼叫端") }
 }
 
-private func verifyBlur() throws {
+private func verifySpatialEffects() throws {
     let w = 873, h = 911
     let source = Data((0..<w * h * 4).map { i in UInt8(i % 4 == 3 ? 255 : (i * 37 + i / 19) % 256) })
-    guard let expected = pipeline.render([UInt8](source), w, h, ["blur": 75]) else { throw Failure.badImage }
-    var output = Data()
-    try ABAIOptics.shared.tiledBlur(width: w, height: h, amount: 75, format: .rgba8Unorm, stripPixels: w * 29,
-                                   read: { y, count, stride in source.subdata(in: (y * stride)..<((y + count) * stride)) },
-                                   write: { _, _, strip in output.append(strip) })
-    guard output.count == expected.count else { throw Failure.mismatch }
-    var maxDiff = 0, different = 0
-    for (a, b) in zip(output, expected) {
-        let d = abs(Int(a) - Int(b))
-        maxDiff = max(maxDiff, d)
-        if d != 0 { different += 1 }
+    let cases: [(String, [String: Any], ABAIOptics.TiledEffect)] = [
+        ("模糊", ["blur": 75], .blur(amount: 75)),
+        ("柔焦", ["soft": 63, "softThreshold": 31, "softRadius": 47, "softColor": 20],
+            .soft(amount: 63, threshold: 31, radius: 47, hue: 20)),
+        ("光暈", ["fringeIntensity": 72, "fringeSize": 25, "fringeFeather": 66, "fringeHue": 235],
+            .halo(amount: 72, size: 25, feather: 66, hue: 235)),
+        ("彩色雜訊", ["colorNoise": 59], .grain(amount: 59)),
+        ("漏光", ["leakOpacity": 83, "leakAngle": 45, "leakHue": 236], .leak(amount: 83, angle: 45, hue: 236)),
+        ("暈影", ["vignette": 73], .vignette(amount: 73)),
+    ]
+    for (name, params, effect) in cases {
+        guard let expected = pipeline.render([UInt8](source), w, h, params) else { throw Failure.badImage }
+        var output = Data()
+        try ABAIOptics.shared.tiledEffect(width: w, height: h, effect: effect, format: .rgba8Unorm, stripPixels: w * 29,
+            read: { y, count, stride in source.subdata(in: (y * stride)..<((y + count) * stride)) },
+            write: { _, _, strip in output.append(strip) })
+        guard output.count == expected.count else { throw Failure.mismatch }
+        var maxDiff = 0, different = 0
+        for (a, b) in zip(output, expected) {
+            let d = abs(Int(a) - Int(b))
+            maxDiff = max(maxDiff, d)
+            if d != 0 { different += 1 }
+        }
+        print("\(name)29 列分塊，最大誤差 \(maxDiff)/255，不同通道 \(different)/\(output.count)")
+        guard maxDiff <= 1 else { throw Failure.mismatch }
     }
-    print("模糊工作縮圖＋29 列混合，最大誤差 \(maxDiff)/255，不同通道 \(different)/\(output.count)")
-    guard maxDiff <= 1 else { throw Failure.mismatch }
 }
 
 private func scene(_ width: Int, _ height: Int) -> CIImage {
@@ -67,7 +79,9 @@ private func verifyEncoders(large: Bool) throws {
         [(.jpeg, "jpg"), (.heic, "heic"), (.heic10, "10bit.heic")]
     for (format, ext) in formats {
         let target = folder.appendingPathComponent("out").appendingPathExtension(ext)
-        try pipeline.exportTiledColour(image, to: target, fx: adjustments.merging(["blur": 30]) { _, new in new }, format: format,
+        let effects: [String: Any] = large ? ["blur": 30] :
+            ["blur": 30, "soft": 20, "fringeIntensity": 20, "colorNoise": 15, "leakOpacity": 20, "vignette": 30]
+        try pipeline.exportTiledColour(image, to: target, fx: adjustments.merging(effects) { _, new in new }, format: format,
                                        stripPixels: large ? 524_288 : w * 11)
         guard let file = CGImageSourceCreateWithURL(target as CFURL, nil),
               let info = CGImageSourceCopyPropertiesAtIndex(file, 0, nil) as? [CFString: Any],
@@ -91,7 +105,7 @@ private func verifyEncoders(large: Bool) throws {
 guard MTLCreateSystemDefaultDevice() != nil else { exit(2) }
 do {
     try verifyStrips()
-    try verifyBlur()
+    try verifySpatialEffects()
     try verifyEncoders(large: CommandLine.arguments.contains("--large"))
 } catch {
     print("❌", error)

@@ -210,8 +210,25 @@ final class ABAIPipeline {
         defer { try? file.close() }
         // CI 的區域座標原點在左下，但每塊讀回的像素列從上往下。
         var colourFx = fx
-        let blur = (colourFx.removeValue(forKey: "blur") as? NSNumber)?.doubleValue ?? 0
-        guard blur.isFinite, blur >= 0, blur <= 100 else { throw TiledExportError.invalidImage }
+        var effects: [ABAIOptics.TiledEffect] = []
+        func amount(_ key: String, _ fallback: Double = 0) -> Double {
+            (colourFx.removeValue(forKey: key) as? NSNumber)?.doubleValue ?? fallback
+        }
+        let grain = amount("colorNoise"), blur = amount("blur"), soft = amount("soft")
+        let leak = amount("leakOpacity"), halo = amount("fringeIntensity"), vignette = amount("vignette")
+        guard [grain, blur, soft, leak, halo, vignette].allSatisfy({ $0.isFinite && (0...100).contains($0) }) else { throw TiledExportError.invalidImage }
+        if grain > 0 { effects.append(.grain(amount: grain)) }
+        if blur > 0 { effects.append(.blur(amount: blur)) }
+        if soft > 0 {
+            effects.append(.soft(amount: soft, threshold: amount("softThreshold", Self.defaultSoftThreshold),
+                                 radius: amount("softRadius", 100), hue: amount("softColor")))
+        }
+        if leak > 0 { effects.append(.leak(amount: leak, angle: amount("leakAngle", 45), hue: amount("leakHue", 15))) }
+        if halo > 0 {
+            effects.append(.halo(amount: halo, size: amount("fringeSize", 10),
+                                 feather: amount("fringeFeather", 100), hue: amount("fringeHue", 8)))
+        }
+        if vignette > 0 { effects.append(.vignette(amount: vignette)) }
         try renderColourStrips(width: w, height: h, fx: colourFx, inputFormat: .rgba16Float, stripPixels: stripPixels, read: { y, rows, stride in
             var strip = Data(count: stride * rows)
             strip.withUnsafeMutableBytes { bytes in
@@ -227,12 +244,12 @@ final class ABAIPipeline {
         })
         try file.close()
 
-        if blur > 0 {
+        for effect in effects {
             // 縮圖在寫入前已完成。混合階段每塊只讀自己的像素，可在原區段覆寫。
             let update = try FileHandle(forUpdating: fixture)
             defer { try? update.close() }
             _ = fcntl(update.fileDescriptor, F_NOCACHE, 1)
-            try ABAIOptics.shared.tiledBlur(width: w, height: h, amount: blur, format: .rgba16Float, stripPixels: stripPixels, read: { y, rows, stride in
+            try ABAIOptics.shared.tiledEffect(width: w, height: h, effect: effect, format: .rgba16Float, stripPixels: stripPixels, read: { y, rows, stride in
                 try update.seek(toOffset: UInt64(y * stride))
                 guard let data = try update.read(upToCount: stride * rows) else { throw TiledExportError.backingFile }
                 return data

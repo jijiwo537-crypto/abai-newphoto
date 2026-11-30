@@ -63,8 +63,37 @@ final class ABAIOptics {
       GUARD
       float2 pos = (float2(gid) + float2(.5, .5 + params.x)) / float2(dst.get_width(), params.y);
       float4 b = base.read(gid), l = lay.sample(sm, pos);
-      float4 result = mix(b, l, params.z);
-      dst.write(float4(result.rgb, params.w > .5 ? result.a : 1.), gid);
+      bool screen = params.w >= 2.0, keepAlpha = fract(params.w * .5) > .25;
+      float4 result = screen ? float4(b.rgb + (1.0 - b.rgb) * l.rgb * params.z, b.a) : mix(b, l, params.z);
+      dst.write(float4(keepAlpha ? min(result.rgb, float3(result.a)) : result.rgb, keepAlpha ? result.a : 1.), gid);
+    }
+    kernel void tiledPoint(texture2d<float, access::read> base [[texture(0)]], texture2d<float> noise [[texture(1)]],
+                           sampler sm [[sampler(2)]], constant float *u [[buffer(0)]], OUT) {
+      GUARD
+      float2 size = float2(u[0], u[1]);
+      float2 pixel = float2(gid) + float2(.5, .5 + u[2]);
+      float4 c = base.read(gid);
+      float a = u[5] > .5f ? c.a : 1.0f;
+      float3 b = u[5] > .5f ? c.rgb / max(c.a, .00001f) : c.rgb;
+      float amount = u[4], longest = max(size.x, size.y);
+      if (u[3] < .5f) {
+        float3 n = noise.sample(sm, fract(pixel / (longest / 1080.0f * 512.0f))).rgb;
+        float3 overlay = mix(2.0f * b * n, 1.0f - 2.0f * (1.0f - b) * (1.0f - n), step(float3(.5), b));
+        b = mix(b, overlay, amount * .63f);
+      } else if (u[3] < 1.5f) {
+        float radial = clamp((length(pixel - size * .5f) - size.x / 3.0f) / (longest - size.x / 3.0f), 0.0f, 1.0f);
+        b *= 1.0f - radial * min(1.0f, amount * .8f);
+      } else {
+        float2 direction = float2(u[6], u[7]);
+        float3 color = float3(u[8], u[9], u[10]);
+        float strength = clamp(dot(pixel - size * .5f, direction) / (longest * 1.5f), 0.0f, 1.0f) * amount;
+        b += (1.0f - b) * color * strength;
+      }
+      dst.write(float4(b * a, a), gid);
+    }
+    kernel void histogramInput(texture2d<float, access::read> src [[texture(0)]], OUT) {
+      GUARD
+      dst.write(src.read(gid), gid);
     }
     kernel void softSeed(texture2d<float> src [[texture(0)]], sampler sm [[sampler(0)]], constant float2& ct [[buffer(0)]], OUT) {
       GUARD
@@ -129,7 +158,7 @@ final class ABAIOptics {
             let opts = MTLCompileOptions()
             if #available(iOS 18.0, macOS 15.0, *) { opts.mathMode = .safe } else { opts.fastMathEnabled = false }
             let lib = try d.makeLibrary(source: ABAIOptics.source, options: opts)
-            for n in ["down", "tiledDown", "tiledBlurMix", "softSeed", "haloSeed", "softBlur", "layer", "composite", "leak", "simple"] { pipes[n] = try d.makeComputePipelineState(function: lib.makeFunction(name: n)!) }
+            for n in ["down", "tiledDown", "tiledBlurMix", "tiledPoint", "histogramInput", "softSeed", "haloSeed", "softBlur", "layer", "composite", "leak", "simple"] { pipes[n] = try d.makeComputePipelineState(function: lib.makeFunction(name: n)!) }
         } catch { setupError = "光學著色器：\(error)" }
         func samp(_ f: MTLSamplerMinMagFilter, _ a: MTLSamplerAddressMode) -> MTLSamplerState? {
             let sd = MTLSamplerDescriptor(); sd.minFilter = f; sd.magFilter = f; sd.sAddressMode = a; sd.tAddressMode = a
@@ -271,41 +300,69 @@ final class ABAIOptics {
         cb.commit(); cb.waitUntilCompleted()
         return cb.status == .completed && cur !== src ? cur : nil
     }
-    enum TiledBlurError: Error { case render }
+    enum TiledEffectError: Error { case render }
 
-    /// 模糊需先產生全圖共用的工作縮圖，再逐條與來源混合。
+    enum TiledEffect {
+        case blur(amount: Double)
+        case soft(amount: Double, threshold: Double, radius: Double, hue: Double)
+        case halo(amount: Double, size: Double, feather: Double, hue: Double)
+
+        case grain(amount: Double)
+        case leak(amount: Double, angle: Double, hue: Double)
+        case vignette(amount: Double)
+
+        var needsProxy: Bool {
+            switch self {
+            case .blur, .soft, .halo: return true
+            default: return false
+            }
+        }
+
+        var values: [Double] {
+            switch self {
+            case .blur(let amount): return [amount]
+            case .soft(let amount, let threshold, let radius, let hue): return [amount, threshold, radius, hue]
+            case .halo(let amount, let size, let feather, let hue): return [amount, size, feather, hue]
+            case .grain(let amount), .vignette(let amount): return [amount]
+            case .leak(let amount, let angle, let hue): return [amount, angle, hue]
+            }
+        }
+    }
+
+    /// 模糊、柔焦、光暈先產生全圖共用的工作縮圖，再逐條混合。
     /// read 的列序從上到下；同一列可能被讀取兩次。輸出以相同列序交給 write。
-    func tiledBlur(width: Int, height: Int, amount: Double, format: MTLPixelFormat,
-                   stripPixels: Int = 524_288, read: (Int, Int, Int) throws -> Data,
-                   write: (Int, Int, Data) throws -> Void) throws {
+    func tiledEffect(width: Int, height: Int, effect: TiledEffect, format: MTLPixelFormat,
+                      stripPixels: Int = 524_288, read: (Int, Int, Int) throws -> Data,
+                      write: (Int, Int, Data) throws -> Void) throws {
         let half = format == .rgba16Float
-        let failure = TiledBlurError.render
-        guard let device, let queue, let nearest, let linear, amount.isFinite, amount > 0,
+        let failure = TiledEffectError.render
+        guard let device, let queue, let nearest, let linear, let repeatLinear, effect.values.allSatisfy({ $0.isFinite }),
               (1...16384).contains(width), (1...16384).contains(height),
               [.rgba8Unorm, .rgba16Float].contains(format), (width...2_097_152).contains(stripPixels) else { throw failure }
         let bytesPerRow = width * (half ? 8 : 4)
         let longest = max(width, height)
         let ratio = min(1, 800 / Double(longest))
         let pw = max(1, Int(Double(width) * ratio)), ph = max(1, Int(Double(height) * ratio))
-        let radius = floor(amount / 6 * Double(longest) / 1080 * ratio * 1.5)
-        let strength = Float(min(1, amount / 240 * 1.5))
-        func texture(_ w: Int, _ h: Int) throws -> MTLTexture {
-            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: w, height: h, mipmapped: false)
+        let scale1080 = Double(longest) / 1080
+        func texture(_ w: Int, _ h: Int, _ pixelFormat: MTLPixelFormat? = nil) throws -> MTLTexture {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat ?? format, width: w, height: h, mipmapped: false)
             desc.storageMode = .shared
             desc.usage = [.shaderRead, .shaderWrite]
             guard let t = device.makeTexture(descriptor: desc) else { throw failure }
             return t
         }
         func pass(_ name: String, _ command: MTLCommandBuffer, _ input: [MTLTexture], _ output: MTLTexture,
-                  _ params: SIMD4<Float>, rows: SIMD2<UInt32>? = nil) throws {
+                  _ params: [Float], rows: SIMD2<UInt32>? = nil) throws {
             guard let pipe = pipes[name], let encoder = command.makeComputeCommandEncoder() else { throw failure }
             encoder.setComputePipelineState(pipe)
             for (i, t) in input.enumerated() { encoder.setTexture(t, index: i) }
             encoder.setTexture(output, index: 7)
             encoder.setSamplerState(linear, index: 0)
             encoder.setSamplerState(nearest, index: 1)
-            var u = params
-            encoder.setBytes(&u, length: MemoryLayout.size(ofValue: u), index: 0)
+            encoder.setSamplerState(repeatLinear, index: 2)
+            params.withUnsafeBytes { bytes in
+                if let p = bytes.baseAddress { encoder.setBytes(p, length: bytes.count, index: 0) }
+            }
             if var rows { encoder.setBytes(&rows, length: MemoryLayout.size(ofValue: rows), index: 1) }
             let tx = pipe.threadExecutionWidth, ty = min(8, pipe.maxTotalThreadsPerThreadgroup / tx)
             encoder.dispatchThreads(MTLSize(width: output.width, height: output.height, depth: 1),
@@ -329,46 +386,124 @@ final class ABAIOptics {
             return image
         }
 
-        let proxy = try texture(pw, ph)
-        let sourcePerProxyRow = Double(height) / Double(ph)
-        // 兩個額外來源列涵蓋浮點邊界；不把條帶邊緣當成整張照片的邊緣。
-        let group = max(1, Int(Double(stripPixels / width) / sourcePerProxyRow) - 1)
-        let global = SIMD4(Float(width), Float(height), Float(pw), Float(ph))
-        for row in stride(from: 0, to: ph, by: group) {
-            try autoreleasepool {
-                let count = min(group, ph - row)
-                let first = max(0, Int(floor(Double(row) * sourcePerProxyRow)) - 2)
-                let end = min(height, Int(ceil(Double(row + count) * sourcePerProxyRow)) + 2)
-                let src = try upload(first, end - first), dest = try texture(pw, count)
-                guard let command = queue.makeCommandBuffer() else { throw failure }
-                try pass("tiledDown", command, [src], dest, global, rows: SIMD2(UInt32(first), UInt32(row)))
-                guard let copy = command.makeBlitCommandEncoder() else { throw failure }
-                copy.copy(from: dest, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
-                          sourceSize: MTLSize(width: pw, height: count, depth: 1), to: proxy, destinationSlice: 0,
-                          destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: row, z: 0))
-                copy.endEncoding()
-                try finish(command)
+        func makeOverlay() throws -> (MTLTexture, Float, Bool) {
+            let proxy = try texture(pw, ph)
+            let sourcePerProxyRow = Double(height) / Double(ph)
+            // 兩個額外來源列涵蓋浮點邊界；不把條帶邊緣當成整張照片的邊緣。
+            let group = max(1, Int(Double(stripPixels / width) / sourcePerProxyRow) - 1)
+            let global = [Float(width), Float(height), Float(pw), Float(ph)]
+            for row in stride(from: 0, to: ph, by: group) {
+                try autoreleasepool {
+                    let count = min(group, ph - row)
+                    let first = max(0, Int(floor(Double(row) * sourcePerProxyRow)) - 2)
+                    let end = min(height, Int(ceil(Double(row + count) * sourcePerProxyRow)) + 2)
+                    let src = try upload(first, end - first), dest = try texture(pw, count)
+                    guard let command = queue.makeCommandBuffer() else { throw failure }
+                    try pass("tiledDown", command, [src], dest, global, rows: SIMD2(UInt32(first), UInt32(row)))
+                    guard let copy = command.makeBlitCommandEncoder() else { throw failure }
+                    copy.copy(from: dest, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                              sourceSize: MTLSize(width: pw, height: count, depth: 1), to: proxy, destinationSlice: 0,
+                              destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: row, z: 0))
+                    copy.endEncoding()
+                    try finish(command)
+                }
+            }
+
+            func blurred(_ original: MTLTexture, radius: Double, command: MTLCommandBuffer) throws -> MTLTexture {
+                let a = try texture(pw, ph), b = try texture(pw, ph)
+                var now = original
+                for i in 0..<4 {
+                    let target = i.isMultiple(of: 2) ? a : b
+                    try pass("softBlur", command, [now], target, [i.isMultiple(of: 2) ? 1 / Float(pw) : 0,
+                                                                   i.isMultiple(of: 2) ? 0 : 1 / Float(ph), Float(radius), 0])
+                    now = target
+                }
+                return now
+            }
+            guard let command = queue.makeCommandBuffer() else { throw failure }
+            let overlay: MTLTexture, strength: Float, screen: Bool
+            switch effect {
+            case .blur(let amount):
+                overlay = try blurred(proxy, radius: floor(amount / 6 * scale1080 * ratio * 1.5), command: command)
+                strength = Float(min(1, amount / 240 * 1.5))
+                screen = false
+            case .soft(let amount, let threshold, let radius, let hue):
+                let histogram: MTLTexture
+                if half {
+                    histogram = try texture(pw, ph, .rgba8Unorm)
+                    guard let copy = queue.makeCommandBuffer() else { throw failure }
+                    try pass("histogramInput", copy, [proxy], histogram, [])
+                    try finish(copy)
+                } else { histogram = proxy }
+                var rgba = [UInt8](repeating: 0, count: pw * ph * 4)
+                rgba.withUnsafeMutableBytes { bytes in
+                    if let p = bytes.baseAddress {
+                        histogram.getBytes(p, bytesPerRow: pw * 4, from: MTLRegionMake2D(0, 0, pw, ph), mipmapLevel: 0)
+                    }
+                }
+                let selection = ABAIFx.highlightSelection(rgba, coverage: 100 - threshold)
+                let seed = try texture(pw, ph)
+                try pass("softSeed", command, [proxy], seed, [selection.0, selection.1])
+                let effectiveRadius = floor(radius / 100 * 80 * scale1080 * ratio)
+                let mask = effectiveRadius >= 1 ? try blurred(seed, radius: effectiveRadius, command: command) : seed
+                overlay = try texture(pw, ph)
+                let color = ABAIOptics.hslToRgb(hue / 100, 1, 0.5)
+                try pass("layer", command, [mask, mask], overlay,
+                         [hue > 0 ? Float(color.0) : -1, Float(color.1), Float(color.2), 0, 0, 1, 1, 1])
+                strength = Float(min(1, amount / 100 * (hue > 0 ? 3 : 1.5)))
+                screen = true
+            case .halo(let amount, let size, let feather, let hue):
+                let seed = try texture(pw, ph)
+                try pass("haloSeed", command, [proxy], seed, [0])
+                let radius = floor(max(1, Double(pw) * 0.08 * 0.8553125 * size / 100))
+                let mask = try blurred(seed, radius: radius, command: command)
+                overlay = try texture(pw, ph)
+                let color = ABAIOptics.hslToRgb(hue / 360, 0.8, 0.35)
+                try pass("layer", command, [proxy, mask], overlay,
+                         [Float(color.0), Float(color.1), Float(color.2), 0,
+                          Float(amount / 50 * 3), Float(1 + (100 - feather) / 100 * 4), 0, 1])
+                strength = 1
+                screen = true
+            default:
+                throw failure
+            }
+            try finish(command)
+            return (overlay, strength, screen)
+
+        }
+        let spatial = effect.needsProxy ? try makeOverlay() : nil
+        func pointParams(_ row: Int) throws -> [Float] {
+            let header = [Float(width), Float(height), Float(row)]
+            let keepAlpha: Float = half ? 1 : 0
+            switch effect {
+            case .grain(let amount): return header + [0, Float(amount / 100), keepAlpha]
+            case .vignette(let amount): return header + [1, Float(amount / 100), keepAlpha]
+            case .leak(let amount, let angle, let hue):
+                let radians = (angle - 180) * .pi / 180
+                let col = Self.hslToRgb(hue / 360, 1, 0.5)
+                return header + [2, Float(amount / 100), keepAlpha, Float(cos(radians)), Float(sin(radians)),
+                                 Float(col.0 / 255), Float(col.1 / 255), Float(col.2 / 255)]
+            default: throw failure
             }
         }
-
-        guard let command = queue.makeCommandBuffer() else { throw failure }
-        let a = try texture(pw, ph), b = try texture(pw, ph)
-        var blurred = proxy
-        for i in 0..<4 {
-            let target = i.isMultiple(of: 2) ? a : b
-            try pass("softBlur", command, [blurred], target, SIMD4(i.isMultiple(of: 2) ? 1 / Float(pw) : 0,
-                                                                 i.isMultiple(of: 2) ? 0 : 1 / Float(ph), Float(radius), 0))
-            blurred = target
-        }
-        try finish(command)
-
         let rows = stripPixels / width
         for row in stride(from: 0, to: height, by: rows) {
             try autoreleasepool {
                 let count = min(rows, height - row)
                 let base = try upload(row, count), dest = try texture(width, count)
                 guard let command = queue.makeCommandBuffer() else { throw failure }
-                try pass("tiledBlurMix", command, [base, blurred], dest, SIMD4(Float(row), Float(height), strength, half ? 1 : 0))
+                if let (overlay, strength, screen) = spatial {
+                    try pass("tiledBlurMix", command, [base, overlay], dest,
+                             [Float(row), Float(height), strength, (screen ? 2 : 0) + (half ? 1 : 0)])
+                } else {
+                    // Only the grain branch samples the noise texture.
+                    let secondary: MTLTexture
+                    if case .grain = effect {
+                        guard let texture = noiseOverride ?? noise else { throw failure }
+                        secondary = texture
+                    } else { secondary = base }
+                    try pass("tiledPoint", command, [base, secondary], dest, try pointParams(row))
+                }
                 try finish(command)
                 var data = Data(count: bytesPerRow * count)
                 data.withUnsafeMutableBytes {
