@@ -124,30 +124,66 @@ final class ABAIDevelop {
       float3 x00 = mix(c000, c100, d.x), x10 = mix(c010, c110, d.x), x01 = mix(c001, c101, d.x), x11 = mix(c011, c111, d.x);
       return mix(mix(x00, x10, d.y), mix(x01, x11, d.y), d.z);
     }
+    /* 調色輪（utils/colorGrade：HDR 色輪 → 一級色輪／Log 色輪），同 ABAIColorCore.applyGrade */
+    static float gss(float a, float b, float x){ float t = clamp((x - a) / (b - a), 0., 1.); return t * t * (3. - 2. * t); }
+    static float3 colourGrade(float3 c, constant float* g){
+      float3 x = c;
+      const float3 Kw = float3(.2126, .7152, .0722);
+      if (g[0] != 0.) {
+        float3 L = toLinear(clamp(x, 0., 1.));
+        float ev = log2(max(dot(L, Kw), 1. / 4096.) / .18);
+        float3 gain = 0.; float S = 1.;
+        for (int i = 0; i < 6; i++) {
+          constant float* z = g + 2 + i * 8;
+          if (z[7] == 0.) continue;
+          float t = z[1] < 1e-3 ? (ev >= z[0] ? 1. : 0.) : gss(z[0] - z[1] / 2., z[0] + z[1] / 2., ev);
+          float w = z[2] > .5 ? 1. - t : t;
+          gain += w * float3(z[3], z[4], z[5]); S *= 1. + (z[6] - 1.) * w;
+        }
+        L *= exp2(gain);
+        float Y = dot(L, Kw); L = max(0., Y + S * (L - Y));
+        L *= exp2(float3(g[50], g[51], g[52]));
+        Y = dot(L, Kw); L = max(0., Y + g[53] * (L - Y));
+        float m = max(L.r, max(L.g, L.b)); L *= m > 1. ? 1. / m : 1.;
+        x = toSrgb(L);
+      }
+      if (g[1] != 0.) {
+        constant float* w = g + 54;
+        float3 off = float3(w[0], w[1], w[2]), Lf = float3(w[3], w[4], w[5]), E = float3(w[6], w[7], w[8]), K = float3(w[9], w[10], w[11]), M = float3(w[12], w[13], w[14]);
+        float3 lS = float3(w[15], w[16], w[17]), lM = float3(w[18], w[19], w[20]), lH = float3(w[21], w[22], w[23]);
+        float3 v = x + off; x = pow(max((v + Lf * (1. - v)) * K, 0.), E);
+        float y0 = dot(x, Kw); x += pow(max((y0 + M.x * (1. - y0)) * M.z, 0.), M.y) - y0;
+        float Y = dot(x, Kw);
+        float wS = 1. - gss(.333 - .12, .333 + .12, Y), wH = gss(.55 - .12, .55 + .12, Y), wM = max(0., 1. - wS - wH);
+        x = clamp(x + lS * wS + lM * wM + lH * wH, 0., 1.);
+      }
+      return clamp(x, 0., 1.);
+    }
     static float hashq(uint2 q){ q = q * uint2(1597334673u, 3812015801u); uint n = (q.x ^ q.y) * 1597334673u; return float(n) * (1.0 / 4294967296.0); }
-    static float3 develop(float3 base, constant U& u, constant float* tone, constant float* curve, texture3d<float> film, sampler s){
+    static float3 develop(float3 base, constant U& u, constant float* tone, constant float* curve, constant float* gr, texture3d<float> film, sampler s){
       // 順序跟存檔用的 CPU 路線（photoPixelCore）一樣：自然飽和度 → 濾鏡（依強度混合）→ HSL
       float3 c = vibrance(front(base, u, tone, curve), u.vib);
       if (u.hasFilm != 0) c = mix(c, filmAt(film, c), u.filmMix);
-      return u.hasHsl != 0 ? hslAdjust(c, u) : c;
+      if (u.hasHsl != 0) c = hslAdjust(c, u);
+      return colourGrade(c, gr);
     }
     kernel void develop8(texture2d<float, access::read> src [[texture(0)]], texture3d<float> film [[texture(1)]],
                          texture2d<float, access::write> dst [[texture(2)]], sampler s [[sampler(0)]],
-                         constant U& u [[buffer(0)]], constant float* tone [[buffer(1)]], constant float* curve [[buffer(2)]],
+                         constant U& u [[buffer(0)]], constant float* tone [[buffer(1)]], constant float* curve [[buffer(2)]], constant float* gr [[buffer(3)]],
                          uint2 gid [[thread_position_in_grid]]) {
       if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
       float4 px = src.read(gid);
-      float3 o = develop(clamp(px.rgb, 0., 1.), u, tone, curve, film, s);
+      float3 o = develop(clamp(px.rgb, 0., 1.), u, tone, curve, gr, film, s);
       if (u.dither != 0) { uint2 q = uint2(gid.x, u.flipY != 0 ? (u.height - 1 - gid.y) : gid.y); float d = hashq(q) + hashq(q + uint2(7919u, 104729u)) - 1.; o = clamp(o + d / 255., 0., 1.); }
       dst.write(float4(o, px.a), gid);
     }
     kernel void develop16(texture2d<float, access::read> src [[texture(0)]], texture3d<float> film [[texture(1)]],
                           texture2d<float, access::write> dst [[texture(2)]], sampler s [[sampler(0)]],
-                          constant U& u [[buffer(0)]], constant float* tone [[buffer(1)]], constant float* curve [[buffer(2)]],
+                          constant U& u [[buffer(0)]], constant float* tone [[buffer(1)]], constant float* curve [[buffer(2)]], constant float* gr [[buffer(3)]],
                           uint2 gid [[thread_position_in_grid]]) {
       if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
       float4 px = src.read(gid);
-      dst.write(float4(develop(clamp(px.rgb, 0., 1.), u, tone, curve, film, s), px.a), gid);
+      dst.write(float4(develop(clamp(px.rgb, 0., 1.), u, tone, curve, gr, film, s), px.a), gid);
     }
     """
 
@@ -171,7 +207,8 @@ final class ABAIDevelop {
     var ready: Bool { pipe8 != nil && pipe16 != nil && sampler != nil && queue != nil }
 
     /// 參數（跟網頁 EditorParams 同單位）→ GPU 的 uniforms 與兩張表。用 ABAIColorCore 同一套前置計算（白平衡矩陣、色調表）
-    struct Prepared { var u: Uniforms; var tone: [Float]; var curve: [Float] }
+    /// grade：調色輪，78 個浮點數 [有 HDR, 有一級, HDR 6 區 × 8, 全域 4, off L E K m logS logM logH 各 3]
+    struct Prepared { var u: Uniforms; var tone: [Float]; var curve: [Float]; var grade: [Float] }
     func prepare(_ p: ABAIColorCore.Params, filmSize: Int) -> Prepared {
         let st = ABAIColorCore.makeToneStage(p)
         var u = Uniforms()
@@ -192,7 +229,12 @@ final class ABAIDevelop {
             u.hslH = (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]); u.hslS = (s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]); u.hslL = (l[0], l[1], l[2], l[3], l[4], l[5], l[6], l[7])
         }
         if filmSize > 0 && p.lutAmount > 0 { u.hasFilm = 1; u.filmMix = Float(p.lutAmount / 100); u.filmScale = Float(filmSize - 1) / Float(filmSize); u.filmOffset = 0.5 / Float(filmSize) }
-        return Prepared(u: u, tone: tone, curve: curve)
+        var grade = [Float](repeating: 0, count: 78)
+        if let G = ABAIColorCore.makeGrade(p.grade) {
+            if let z = G.hdrZ, let g = G.hdrG { grade[0] = 1; for i in 0..<48 { grade[2 + i] = Float(z[i]) }; for i in 0..<4 { grade[50 + i] = Float(g[i]) } }
+            if G.wheels { grade[1] = 1; for (k, a) in [G.off, G.L, G.E, G.K, G.m, G.logS, G.logM, G.logH].enumerated() { for i in 0..<3 { grade[54 + k * 3 + i] = Float(a[i]) } } }
+        }
+        return Prepared(u: u, tone: tone, curve: curve, grade: grade)
     }
 
     /// 濾鏡（size³×3、8 位元）→ 32 位元浮點 3D 貼圖（64³ 約 4MB）
@@ -222,6 +264,7 @@ final class ABAIDevelop {
         enc.setBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
         prep.tone.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 1) }
         prep.curve.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 2) }
+        prep.grade.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 3) }
         let w = pipe.threadExecutionWidth, h = max(1, pipe.maxTotalThreadsPerThreadgroup / w)
         enc.dispatchThreadgroups(MTLSize(width: (dst.width + w - 1) / w, height: (dst.height + h - 1) / h, depth: 1), threadsPerThreadgroup: MTLSize(width: w, height: h, depth: 1))
         enc.endEncoding(); cb.commit(); cb.waitUntilCompleted()

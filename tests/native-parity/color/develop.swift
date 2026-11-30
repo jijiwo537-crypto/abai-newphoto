@@ -50,12 +50,12 @@ var films: [String: MTLTexture] = [:]
 var failed = 0, skipped = 0
 for c in meta {
     let i = c["i"] as! Int, name = c["name"] as! String, pj = c["params"] as! [String: Any]
-    if pj["grade"] != nil { skipped += 1; print("⏭ \(name)：調色輪還沒接進正式引擎"); continue }
     var p = ABAIColorCore.Params()
     func d(_ k: String) -> Double { (pj[k] as? NSNumber)?.doubleValue ?? 0 }
     p.exposure = d("exposure"); p.brightness = d("brightness"); p.contrast = d("contrast"); p.shadows = d("shadows"); p.highlights = d("highlights")
     p.whites = d("whites"); p.blacks = d("blacks"); p.temp = d("temp"); p.tint = d("tint"); p.sat = d("sat"); p.vib = d("vib")
     p.lutAmount = (pj["lutAmount"] as? NSNumber)?.doubleValue ?? 100
+    p.grade = pj["grade"] as? [String: Any]
     if let h = pj["hsl"] as? [[String: Any]] { p.hsl = h.map { (($0["h"] as! NSNumber).doubleValue, ($0["s"] as! NSNumber).doubleValue, ($0["l"] as! NSNumber).doubleValue) } }
     if let cl = pj["curveLuts"] as? [String: [Int]] { let id = (0..<256).map { UInt8($0) }; p.curves = (cl["rgb"]!.map { UInt8($0) }, cl["r"]!.map { UInt8($0) }, id, id) }
     var film: MTLTexture? = nil, size = 0
