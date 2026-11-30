@@ -33,10 +33,13 @@ test('special pattern tiles reuse exact-resolution pixels without rerasterizing 
 });
 test('group size still scales individually resized patterns',()=>{
   const source=fs.readFileSync('components/CollageTool.tsx','utf8');
+  // getHoleSize 的計算搬到 utils/collageHoles.holeSizeOf（原生共用）：兩段一起執行
+  const holes=fs.readFileSync('utils/collageHoles.ts','utf8');
+  const fn=holes.slice(holes.indexOf('export const holeSizeOf'),holes.indexOf('export type HoleInsideParams')).replace('export const','const');
   const start=source.indexOf('const getHoleSize =');
-  const end=source.indexOf('\n\n',source.indexOf('  }, [holeSize',start));
-  const scope={useCallback:fn=>fn,imageState:{globalScale:1},holeSize:0,sizeJitter:0,layout:'mask-right',AROUND:'around'};
-  vm.runInNewContext(compile(source.slice(start,end)+'\nglobalThis.size=getHoleSize;'),scope);
+  const end=source.indexOf('\n',source.indexOf('[holeSize, sizeJitter',start));
+  const scope={useCallback:fn=>fn,imageState:{globalScale:1},holeSize:0,sizeJitter:0,layout:'mask-right',AROUND:'around',AROUND_SCALE:.6};
+  vm.runInNewContext(compile(fn+'\n'+source.slice(start,end)+'\nglobalThis.size=getHoleSize;'),scope);
   const individual={localScale:2};assert.equal(scope.size(individual),50);
   scope.holeSize=100;assert.equal(scope.size(individual),300);assert.equal(scope.size({}),150);
 });

@@ -158,6 +158,7 @@ import type { MoFrame } from '../utils/collageAnim';
 import { makePatternPainter, drawTextShape, LINK_TYPES, linkableType, segDist, linkEdges, GLOW_BASE, hslToHex, GLOW_SWATCHES, nearestGlowSwatch } from '../utils/collagePatternPaint';
 import { makeMaskTopPainter } from '../utils/collageMaskTop';
 import { renderCollageScene } from '../utils/collageScene';
+import { holeSizeOf, holeFullyInsideMask } from '../utils/collageHoles';
 export { LINK_EASES, linkEase } from '../utils/collageAnim';
 export type { MoFrame } from '../utils/collageAnim';
 // 原本在這個檔、別的地方也在用的：照舊從這裡匯出
@@ -3722,22 +3723,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     return { xs: [], ys: [] };
   };
 
-  const getHoleSize = useCallback((h: any) => {
-    const gs = imageState?.globalScale || 1;
-    const mappedHoleSize = 25 + (holeSize / 100) * 125;
-    const baseSize = Math.max(25, mappedHoleSize + (h.randomFactor || 0) * sizeJitter);
-    /* 四周包圍：中間那張照片是「等比例縮小」塞進畫布中間的，圖案要跟著一起縮。
-       不跟著縮的話，同一個「大小」值在這裡會比別的排版大一大截 ——
-       比例 1/3 時照片只有畫布的 0.6 倍，圖案卻照原尺寸畫，
-       壓在照片上就是 1.67 倍大（主人說的「圖案異常變大」）。
-       滑到滿版時這個倍率剛好是 1，跟其他排版完全一致。 */
-    /* 但這個倍率要「固定」，不能跟著比例滑桿跑。
-       跟著跑的話，調比例等於同時在調圖案大小 —— 滑桿一動整片圖案就一起
-       脹縮，那不是這根滑桿該做的事。改成鎖在進入包圍排版時的預設比例
-       （AROUND_SCALE），大小就只由「大小」滑桿決定，跟其他排版一樣。 */
-    const k = layout === AROUND ? AROUND_SCALE : 1;
-    return baseSize * gs * k * (h.localScale || 1);
-  }, [holeSize, sizeJitter, imageState?.globalScale, layout]);
+  /* 圖案大小：utils/collageHoles.holeSizeOf（原生共用） */
+  const getHoleSize = useCallback((h: any) => holeSizeOf(h, { holeSize, sizeJitter, globalScale: imageState?.globalScale, layout }),
+    [holeSize, sizeJitter, imageState?.globalScale, layout]);
 
   useEffect(()=>{
     if(!isTextHole(holeType))whenIdle(()=>patternPathBounds(holeType,1));
@@ -3770,37 +3758,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if(next.length!==objectsRef.current.length){objectsRef.current=next;setObjects(next);}
   };
 
-  const isHoleFullyInsideMask = useCallback((h: any, s: number, maskW: number, maskH: number) => {
-    // 自動產生的圖案照樣內縮；手動放的圖案在畫布邊緣裁掉，不會一碰到邊就整個消失
-    if (h.manuallyPlaced) return true;
-    /* 並排的四種（2～5）跟四周包圍一樣：圖案可以跨過遮罩的邊，跨出去的那一半由另一側畫
-       （見 render 裡的 maskPlacements），所以不再因為沒完全落在遮罩裡就整顆拿掉。 */
-    if (layout !== AROUND && layout !== FULL) return true;
-    const sz = getHoleSize(h) * s;
-    const hx = h.x * s;
-    const hy = h.y * s;
-
-    if (isTextHole(holeType)) {
-      const renderStr = holeGlyph(holeType, customText, h);
-      // 量的是「看得見的那一塊」，跟畫出來的完全一致（不是另一支字型的前進寬度）
-      const ink = glyphInk(holeType, renderStr, sz);
-      const tw = ink.w, th = ink.h;
-      return (
-        hx - tw / 2 >= 0 &&
-        hx + tw / 2 <= maskW &&
-        hy - th / 2 >= 0 &&
-        hy + th / 2 <= maskH
-      );
-    } else {
-      const r = sz / 2;
-      return (
-        hx - r >= 0 &&
-        hx + r <= maskW &&
-        hy - r >= 0 &&
-        hy + r <= maskH
-      );
-    }
-  }, [getHoleSize, holeType, customText]);
+  /* 圖案是否整顆在遮罩裡：utils/collageHoles.holeFullyInsideMask（原生共用） */
+  const isHoleFullyInsideMask = useCallback((h: any, s: number, maskW: number, maskH: number) =>
+    holeFullyInsideMask(h, s, maskW, maskH, { layout, holeType, customText, sizeOf: getHoleSize }),
+    [getHoleSize, holeType, customText, layout]);
 
   const checkHitHole = useCallback((hx: number, hy: number, h: any, gs: number, offs: any, clickedSide?: 'image' | 'mask') => {
     const s = getHoleSize(h);
