@@ -28,15 +28,15 @@ const SKIP = /儲存|存檔|導出|匯出|返回|回主頁|首頁|刪除|清除|
       const SK = new RegExp(skip);
       const controls = () => {
         const c = new Map();
-        for (const x of document.querySelectorAll('button,[role=button]')) if (vis(x) && x.getBoundingClientRect().top > innerHeight * 0.45) { const l = lab(x); if (l) c.set('按鈕:' + l, x); }
+        for (const x of document.querySelectorAll('button,[role=button]')) if (vis(x)) { const l = lab(x); if (l) c.set('按鈕:' + l, x); }
         for (const x of document.querySelectorAll('input[type=range]')) if (vis(x)) c.set('滑桿:' + (x.getAttribute('aria-label') || x.closest('[data-slider-name]')?.getAttribute('data-slider-name') || `${x.min}~${x.max}`), x);
         for (const x of document.querySelectorAll('[data-lut-card],[data-fx-card]')) if (vis(x)) c.set((x.hasAttribute('data-fx-card') ? '特效卡:' + x.getAttribute('data-fx-card') : '濾鏡卡:' + x.getAttribute('data-lut-card')), x);
         return c; };
       const top = controls(); const tree = []; const seen = new Set(top.keys());
-      let budget = 260;
+      let budget = 600;
       const visit = async (key, el, depth, into) => {
         const node = { k: key, kids: [] }; into.push(node);
-        if (!key.startsWith('按鈕:') || SK.test(key) || depth > 3 || budget-- <= 0) return;
+        if (!key.startsWith('按鈕:') || SK.test(key) || depth > 4 || budget-- <= 0) return;
         const before = new Set(controls().keys());
         try { el.click(); } catch { node.err = 'click'; return; }
         await sl(500);

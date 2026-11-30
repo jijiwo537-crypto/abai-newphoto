@@ -2,3 +2,4 @@ node_modules/
 dist/
 ios/debug.local.xcconfig
 ios/build-device/
+tests/native-parity/color/out/

@@ -1,0 +1,50 @@
+name: 原生比對測試
+# 原生化（tests/native-parity/PLAN.md）每一步的驗證：網頁版是標準答案，原生版要跟它一樣。
+#  ① ubuntu：用 App 自己的網頁模組產生標準答案（每次現場產生，不放進 repo）
+#  ② macOS：編譯 Swift 版、算同一組參數、逐位元比對；任何一個值不同，這個流程就失敗
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ios/App/App/ABAIColorCore.swift'
+      - 'tests/native-parity/**'
+      - 'utils/photoPixelCore.ts'
+      - 'utils/photoToneMath.ts'
+      - 'utils/lutBake.ts'
+      - 'utils/colorGrade.ts'
+      - 'utils/grade/**'
+      - 'public/luts/**'
+      - '.github/workflows/native-parity.yml'
+  workflow_dispatch:
+jobs:
+  golden:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm i --no-save playwright@1.56.1 && npx playwright install --with-deps chromium
+      - run: (npx vite --port 4321 --host 127.0.0.1 > vite.log 2>&1 &) ; until curl -s -o /dev/null http://127.0.0.1:4321/; do sleep 1; done
+      - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden node tests/native-parity/color/gen-golden.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: color-golden
+          path: golden
+          retention-days: 3
+  swift:
+    needs: golden
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: color-golden
+          path: golden
+      - name: 編譯色彩核心比對程式
+        run: swiftc -O ios/App/App/ABAIColorCore.swift tests/native-parity/color/main.swift -o colortest
+      - name: 逐位元比對
+        run: ./colortest golden
