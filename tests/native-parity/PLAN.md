@@ -94,7 +94,9 @@
 | SVG 路徑解析 | ABAISVGPath.swift | 59 種圖形 × 2 尺寸在門檻內 | ✅ |
 | 原生共用核心（JavaScriptCore 跑同一份純幾何） | ABAICore.swift、public/native/abai-core.js | 112 組圖形路徑逐字一致 | ✅ |
 | 挖洞圖案（共用核心錄畫布指令、原生重播） | ABAICore.holeShapeOps、ABAICanvas2D.replay | 20 種 × 2 尺寸 vs 網頁 fillShapePath：平均 ΔE ≤ 0.12 | ✅ |
-| 遮罩層、發光、連線 | — | — | 待做 |
+| 物件／圖案／發光／連線／遮罩層繪製程式共用 | utils/collageObjectPaint.ts、collagePatternPaint.ts、collageMaskTop.ts、collageAnim.ts、gridShapePaint.ts（從 CollageTool／GridLayoutTool 原封搬出） | 網頁版型別檢查、建置、回歸測試跟搬移前完全相同 | ✅ |
+| 原生畫布接 JS（共用核心直接跑網頁繪圖程式）、CoreText 字型、字體下載 | scripts/native-core/canvas-shim.js、ABAICanvasHost.swift、ABAICanvas2D.swift、ABAIFont.swift、ABAIFontLoader.swift | 文字 207 組、物件 1,266 組 WebKit vs 原生：符號大多過，文字尚未過（修正中） | 進行中 |
+| 三個 WebGL 效果改 Metal（波浪 waveWarp、動畫變形 selectedMotionWarp、遮罩材質 backdropMasks） | ABAIGLHost.swift（Codex） | 見 CODEX.md | 交給 Codex |
 | 物件（文字／符號／貼圖／圖形）、每種動畫：要求跟網頁完全一樣 | — | 文字／符號在 iOS 模擬器與實機比對（同一套 CoreText 字型與備用字型）；動畫逐格比對（第 0 格、中段、最後、循環接回） | 進行中 |
 | 原生畫面（UI、手勢、草稿、復原、存檔） | — | — | 待做 |
 
@@ -102,3 +104,8 @@
 - 純幾何、不碰畫面的程式（圖形路徑等）用 iOS 內建 JavaScriptCore 執行網頁同一份來源：沒有 WebView／DOM，兩邊永遠一致
 - 隨機圖樣類特效（掃描切片等）在雜湊剛好貼著門檻的那幾列可能選到不同的列（同一個效果、同樣密度）
 - 網頁「調色＋光學」一步做完的 GPU 路線順序跟網頁自己其他路線不一致；原生照正規順序（調色 → 光學）
+
+## 協作（Claude ＋ Codex）
+
+- 分工與檔案歸屬見 tests/native-parity/CODEX.md。各自在自己的分支，合併前由 Claude 審查。
+- 進度以這份 PLAN.md 與 git log 為準。
