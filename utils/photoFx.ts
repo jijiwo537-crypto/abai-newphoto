@@ -839,7 +839,14 @@ export function sourceHasAlpha(source: CanvasImageSource): boolean {
     if (g) {
       g.drawImage(source, 0, 0, c.width, c.height);
       const d = g.getImageData(0, 0, c.width, c.height).data;
-      for (let i = 3; i < d.length; i += 4) if (d[i] < 255) { has = true; break; }
+      /* 去背圖一定同時有「不透明」和「透明」的像素。整張畫出來一個不透明像素都沒有＝
+         圖還沒解碼完（iPhone 第一次畫超大圖，例如 RAW 沖出來的 2400 萬像素以上，會先畫成一片透明），
+         不是去背圖：這次當不透明、不記結果，下次再看。以前會把 RAW 誤判成去背圖並永久記住，
+         跨頁拼圖的編輯面板就少了特效、造型只剩描邊／發光。 */
+      let opaque = false, clear = false;
+      for (let i = 3; i < d.length; i += 4) { if (d[i] === 255) opaque = true; else clear = true; if (opaque && clear) break; }
+      if (!opaque) { c.width = c.height = 0; return false; }
+      has = clear;
     }
     c.width = c.height = 0;
   } catch { has = false; }

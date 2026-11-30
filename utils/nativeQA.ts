@@ -782,7 +782,7 @@ async function scenarioPro(run: string) {
   /* 單張照片拖調節：點畫面上一張照片 → 調節 → 亮度／曝光／對比各拖 60 格。
      同時記：滑桿每一格的時間、拖的過程中畫面「實際換了幾次」（畫面一格一格就是這個數字遠小於 60）、
      背景算色表一次要多久 */
-  const photoTune = (enter: (f: File[]) => void, withGlobal = false) => async (): Promise<StepOut> => {
+  const photoTune = (enter: (f: File[]) => void, withGlobal = false, creative = false) => async (): Promise<StepOut> => {
     const f = await photos(5); (window as any).__abaiQAFiles = () => f;
     const lines: string[] = []; let allOk = true;
     try {
@@ -792,6 +792,8 @@ async function scenarioPro(run: string) {
       if (withGlobal) { const f1 = buttons().find(b => (b.textContent || '').trim() === 'F1'); if (!f1) return { ok: false, detail: '找不到整體濾鏡 F1' }; click(f1); await sleep(2500); }
       const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
       const r = st.getBoundingClientRect(); await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3); await sleep(1200);
+      /* 創意拼圖：第一次點是「整張選中」，再點一次才是單張 */
+      if (creative) { await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3); await sleep(1200); }
       if (withGlobal) lines.push('（已先套整體濾鏡 F1）');
       const tune = buttons().find(b => (b.textContent || '').trim() === '調節'); if (!tune) return { ok: false, detail: '點了照片之後找不到「調節」' };
       click(tune); await sleep(900);
@@ -807,6 +809,37 @@ async function scenarioPro(run: string) {
         lines.push(`${ok ? '✓' : '✗'} ${name}：${fmt(fl)}；拖 60 格畫面實際換了 ${shown} 次；背景算色表中位 ${bakeMed}ms（${bakes.length} 次）`);
       }
       return { ok: allOk, detail: lines.join('；') };
+    } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+    finally { await backHome(); await sleep(800); }
+  };
+
+  /* 使用者回報：創意拼圖對幾張照片調過濾鏡、調節後，單張按特效（前面幾個）時閃退重啟。
+     照同樣的順序做一遍：每張都先點兩下（整張 → 單張）、套 F1、拖亮度；最後在一張上連按前 8 個特效。
+     每一步記下可用記憶體；App 中途被系統收掉的話，這一項不會回報、Mac 腳本會記成網頁被重開。 */
+  const fxAfterTune = async (): Promise<StepOut> => {
+    const f = await photos(4); (window as any).__abaiQAFiles = () => f;
+    const lines: string[] = [];
+    try {
+      enterTool(TOOL_ENTRY.collage)(); await settle(); await sleep(800);
+      const tab = document.querySelector('[data-creative-tab="objedit"]') as HTMLElement | null; if (tab) { click(tab); await sleep(1000); }
+      const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
+      const r = st.getBoundingClientRect();
+      const named = (n: string) => buttons().find(b => (b.textContent || '').trim() === n);
+      for (const [fx, fy] of [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]) {
+        await tapAt(r.left + r.width * fx, r.top + r.height * fy); await sleep(900);
+        await tapAt(r.left + r.width * fx, r.top + r.height * fy); await sleep(900);
+        const fl = named('濾鏡'); if (fl) { click(fl); await sleep(700); }
+        const f1 = named('F1'); if (f1) { click(f1); await sleep(1500); }
+        const tune = named('調節'); if (tune) { click(tune); await sleep(700); }
+        const br = buttons().find(x => (x.textContent || '').includes('亮度')); if (br) { click(br); await sleep(600); }
+        const sl = visibleSliders()[0]; if (sl) await dragSlider(sl, 30);
+        await sleep(800); lines.push(`照片 ${fx},${fy}：濾鏡${f1 ? '✓' : '✗'} 調節${sl ? '✓' : '✗'}，可用 ${await memMB()}MB`);
+      }
+      const ef = named('特效'); if (!ef) return { ok: false, detail: `找不到「特效」；${lines.join('；')}` };
+      click(ef); await sleep(1200);
+      const cards = [...document.querySelectorAll('[data-fx-card]')].filter(c => (c as HTMLElement).getBoundingClientRect().height > 0).slice(0, 8) as HTMLElement[];
+      for (const c of cards) { click(c); await sleep(1800); lines.push(`${c.getAttribute('data-fx-card') || '原圖'}：可用 ${await memMB()}MB`); }
+      return { ok: cards.length >= 6, detail: `沒有閃退；${lines.join('；')}` };
     } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
     finally { await backHome(); await sleep(800); }
   };
@@ -882,7 +915,8 @@ async function scenarioPro(run: string) {
     { id: 'realVideoLayout', name: '真實影片：跨頁拼圖（影片＋照片）存檔', run: needAssets(VIDEO_RE, '影片', realMedia(TOOL_ENTRY.layout, async () => [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 2)], true)) },
     { id: 'tuneEditCollage', name: '流暢度：編輯裡的拼圖，單張照片拖調節', run: photoTune(pickInto('collage')) },
     { id: 'tuneEditCollageGlobal', name: '流暢度：編輯裡的拼圖，先套整體濾鏡再拖單張調節', run: photoTune(pickInto('collage'), true) },
-    { id: 'tuneCollage', name: '流暢度：創意拼圖，單張照片拖調節（對照）', run: photoTune(enterTool(TOOL_ENTRY.collage)) },
+    { id: 'tuneCollage', name: '流暢度：創意拼圖，單張照片拖調節（對照）', run: photoTune(enterTool(TOOL_ENTRY.collage), false, true) },
+    { id: 'fxAfterTuneCollage', name: '穩定性：創意拼圖，四張各套濾鏡＋調節後，單張連按前面 8 個特效', run: fxAfterTune },
     { id: 'deepEdit', name: '全面操作：修圖（每個分頁、每個工具、每個滑桿）', run: explore(enterTool(TOOL_ENTRY.edit), () => photos(1), 120, { flowName: '流暢度：修圖' }) },
     { id: 'deepBatch', name: '全面操作：批量修圖 3 張', run: explore(enterTool(TOOL_ENTRY.edit), () => photos(3, { mixed: true }), 80) },
     { id: 'deepBeauty', name: '全面操作：人像', run: explore(enterTool(TOOL_ENTRY.beauty), () => photos(1), 60, { flowName: '流暢度：人像' }) },

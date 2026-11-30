@@ -427,7 +427,8 @@ const floatingIsAlpha = (item: Partial<FloatingImage> | null | undefined): boole
   const known = floatingAlpha.get(item.src);
   if (known !== undefined) return known;
   const im = new Image();
-  im.onload = () => floatingAlpha.set(item.src!, sourceHasAlpha(im));
+  /* 等真的解碼完才看透明像素：大圖（RAW 沖出來的）剛 onload 時畫出來可能是一片透明 */
+  im.onload = () => { const src = item.src!; void (im.decode ? im.decode() : Promise.resolve()).catch(() => {}).then(() => floatingAlpha.set(src, sourceHasAlpha(im))); };
   im.src = item.src;
   if (im.complete && im.naturalWidth) { const v = sourceHasAlpha(im); floatingAlpha.set(item.src, v); return v; }
   return false;
@@ -4010,7 +4011,7 @@ const useImgIsAlpha = (src: string | undefined, hint?: boolean | null): boolean 
     if (!src || now !== null) return;
     let alive = true;
     const im = new Image();
-    im.onload = () => { alphaBySrc.set(src, sourceHasAlpha(im)); if (alive) bump(v => v + 1); };
+    im.onload = () => { void (im.decode ? im.decode() : Promise.resolve()).catch(() => {}).then(() => { alphaBySrc.set(src, sourceHasAlpha(im)); if (alive) bump(v => v + 1); }); };
     im.onerror = () => { alphaBySrc.set(src, false); if (alive) bump(v => v + 1); };
     im.src = src;
     return () => { alive = false; };

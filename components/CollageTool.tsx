@@ -1913,6 +1913,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const [selectedObj, setSelectedObj] = useState<string | null>(null);
   /** 最初匯入的底圖不是「新增圖片」物件；它有自己獨立、只負責構圖的選取狀態。 */
   const [baseSelected, setBaseSelected] = useState(false);
+  /* 創意拼圖：底圖區「整張選中」——編輯頁第一次點底圖區先選中全部照片（濾鏡／調節／特效一次套在每一張上，
+     寫在整張上面那一層 globalFx，跟簡易拼圖的「全部照片」同一套）；整張選中時再點某一張才是單張編輯 */
+  const [regionAll, setRegionAllState] = useState(false);
+  const regionAllRef = useRef(false);
+  const setRegionAll = (v: boolean) => { regionAllRef.current = v; setRegionAllState(v); };
   const baseSelectedRef = useRef(false);
   baseSelectedRef.current = baseSelected;
   const [maskSelected, setMaskSelected] = useState(false);
@@ -2983,7 +2988,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
      footer 也要夠高（5rem 滑桿 ＋ 6rem 工具列 ＋ h-11 分類列 ＋ 分頁列）。 */
   /* 簡易拼圖的編輯頁沒選照片＝整體：濾鏡／調節一次套在全部照片上。
      面板顯示的值：剛進整體時取「每一張都一樣」的那些（各張調得不一樣的那一項就從預設開始） */
-  const simpleAllEditing = simple && activeTab === 'objedit' && !colorPickerTarget && selectedRegionPhoto === null && !baseSelected && !selectedObj
+  const simpleAllEditing = (simple || regionAll) && activeTab === 'objedit' && !colorPickerTarget && selectedRegionPhoto === null && !baseSelected && !selectedObj
     && !!photoRegion?.photos.some(p => p.src);
   const simpleAllFxRef = useRef<PhotoFx>({});
   const simpleAllOpenRef = useRef(false);
@@ -2991,7 +2996,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /* 剛進整體、或照片的設定換了（放開滑桿、復原／重做）：重新算一次面板要顯示的值 */
   /* 面板顯示的是整張拼圖上面那一層（globalFx）的值 */
   if (simpleAllEditing && (!simpleAllOpenRef.current || simpleAllRegionRef.current !== photoRegion)) {
-    simpleAllFxRef.current = { ...((photoRegionRef.current?.globalFx as PhotoFx) || {}) };
+    if (simple) simpleAllFxRef.current = { ...((photoRegionRef.current?.globalFx as PhotoFx) || {}) };
+    else {
+      /* 創意拼圖的整張：面板顯示「每一張都一樣」的那幾項；各張不一樣的那一項從預設開始 */
+      const list = (photoRegionRef.current?.photos || []).filter(p => p.src).map(p => (p.fx || {}) as any);
+      const common: any = {};
+      if (list.length) for (const k of new Set<string>(list.flatMap((f: any) => Object.keys(f)))) { const v = list[0][k]; if (list.every(f => JSON.stringify(f[k]) === JSON.stringify(v))) common[k] = v; }
+      simpleAllFxRef.current = common;
+    }
   }
   simpleAllOpenRef.current = simpleAllEditing;
   simpleAllRegionRef.current = photoRegion;
@@ -3176,7 +3188,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
      手指拖的時候只是把這三張交疊（跟單張編輯一樣，見 PhotoAdjustmentBlend），不必每一格把每張照片重算一次；
      放手就照實際的值精確重畫，存出來的、停下來看到的都是精確的結果。 */
   /* 調節（−100～100）或特效的「強度」（0～100）；特效最外層調的是別的參數（例如馬賽克格數）、或打開細項時不交疊 */
-  const allBlendFx = simpleAllEditing && adjustSub === 'effect' && !effectDetail ? (effectStrengthKey(effectCard) || '') : '';
+  const allBlendFx = simple && simpleAllEditing && adjustSub === 'effect' && !effectDetail ? (effectStrengthKey(effectCard) || '') : '';
   /* 全部照片改成「整張圖上面一層」之後，每一格只算一次整張圖，直接精確地畫 —— 不再用交疊的近似畫面 */
   const allBlendTool = '' as string; void allBlendFx;
   const allBlendRangeRef = useRef<[number, number]>([-100, 100]);
@@ -3878,7 +3890,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       })));
       if (epoch !== photoImportEpoch.current) return;
       setPhotoRegion({ photos, arrangement: 'grid', templateIndex: 0, multi: photos.length > 1, landscape: photos[0].width > photos[0].height });
-      setSelectedRegionPhoto(null);
+      (setRegionAll(false),setSelectedRegionPhoto(null));
       const img = decodedRegionPhotos.current.get(url)!;
       place(img, photos[0].width, photos[0].height, photos.length > 1);
       addExtras();
@@ -4748,7 +4760,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     regionHold.current=null;setRegionSwapPhoto(null);swapHoverRef.current=null;setSwapSource(null);clearPhotoDimmer();
   };
   useEffect(()=>()=>{if(regionHold.current)window.clearTimeout(regionHold.current.timer);clearPhotoDimmer();},[]);
-  useEffect(()=>{if(selectedObj||selectedTarget||maskSelected)setSelectedRegionPhoto(null);},[selectedObj,selectedTarget,maskSelected]);
+  useEffect(()=>{if(selectedObj||selectedTarget||maskSelected)(setRegionAll(false),setSelectedRegionPhoto(null));},[selectedObj,selectedTarget,maskSelected]);
+  useEffect(()=>{if(baseSelected||activeTab!=='objedit')setRegionAll(false);},[baseSelected,activeTab]);
   const resetRegionGesture=()=>{
     const index=selectedRegionPhotoRef.current,region=photoRegionRef.current;
     if(index===null||!region||!regionTouches.current.size){regionGesture.current=null;return;}
@@ -4790,7 +4803,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const second=activePointers.current.size||regionTouches.current.size||regionHold.current;
     if(second)cancelRegionHold();
     const source=photoAt(e.clientX,e.clientY);
-    if(second&&regionTap.current){regionScenePinch.current=true;regionTap.current=null;selectedRegionPhotoRef.current=null;selectedObjRef.current=null;baseSelectedRef.current=false;maskSelectedRef.current=false;setSelectedRegionPhoto(null);setSelectedObj(null);setSelectedTarget(null);setBaseSelected(false);setMaskSelected(false);}
+    if(second&&regionTap.current){regionScenePinch.current=true;regionTap.current=null;selectedRegionPhotoRef.current=null;selectedObjRef.current=null;baseSelectedRef.current=false;maskSelectedRef.current=false;(setRegionAll(false),setSelectedRegionPhoto(null));setSelectedObj(null);setSelectedTarget(null);setBaseSelected(false);setMaskSelected(false);}
     const multi=source?.kind==='region'&&photoRegionRef.current?.multi;
     const leavingSelectedPhoto=!!source&&(
       selectedRegionPhotoRef.current!==null&&(source.kind!=='region'||source.index!==selectedRegionPhotoRef.current)
@@ -4835,7 +4848,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           return;
         }
         regionScenePinch.current=false;regionTap.current={id:e.pointerId,index:source.index,x:e.clientX,y:e.clientY,moved:false};
-      }else{selectedRegionPhotoRef.current=null;setSelectedRegionPhoto(null);}
+      }else{selectedRegionPhotoRef.current=null;(setRegionAll(false),setSelectedRegionPhoto(null));}
     }
     const holdSource=source||photoAt(e.clientX,e.clientY,true);
     if(second||!holdSource||!photoContent(holdSource)?.src)return;
@@ -4909,9 +4922,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       regionTap.current=null;
       /* 簡易拼圖：再點一次已選中的那張＝放掉，回到「全部照片」 */
       if(simple&&!hold?.active&&!tap.moved&&e.type!=='pointercancel'&&activePointers.current.size===1&&selectedRegionPhotoRef.current===tap.index){
-        selectedRegionPhotoRef.current=null;setSelectedRegionPhoto(null);regionPaintRef.current();
+        selectedRegionPhotoRef.current=null;(setRegionAll(false),setSelectedRegionPhoto(null));regionPaintRef.current();
+      }else if(!simple&&!hold?.active&&!tap.moved&&e.type!=='pointercancel'&&activePointers.current.size===1&&activeTabRef.current==='objedit'
+        &&!regionAllRef.current&&selectedRegionPhotoRef.current===null&&photoRegionRef.current?.photos.some(p=>p.src)){
+        /* 創意拼圖：第一次點底圖區＝整張選中（全部照片）；整張選中時再點才進單張 */
+        selectedObjRef.current=null;baseSelectedRef.current=false;maskSelectedRef.current=false;
+        setSelectedObj(null);setSelectedTarget(null);setBaseSelected(false);setMaskSelected(false);
+        setRegionAll(true);regionPaintRef.current();
       }else if(!hold?.active&&!tap.moved&&e.type!=='pointercancel'&&activePointers.current.size===1){
-        regionSelectionFeedbackPending.current=true;
+        regionSelectionFeedbackPending.current=true;setRegionAll(false);
         selectedRegionPhotoRef.current=tap.index;setSelectedRegionPhoto(tap.index);
         selectedObjRef.current=null;baseSelectedRef.current=false;maskSelectedRef.current=false;
         setSelectedObj(null);setSelectedTarget(null);setBaseSelected(false);setMaskSelected(false);
@@ -4942,13 +4961,13 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         const tapObj=regionEditTap.current;
         if(e.type!=='pointercancel'&&tapObj&&!tapObj.moved&&tapObj.pickObjId){
           // 點到物件：換成選中那個物件
-          selectedRegionPhotoRef.current=null;setSelectedRegionPhoto(null);
+          selectedRegionPhotoRef.current=null;(setRegionAll(false),setSelectedRegionPhoto(null));
           selectedObjRef.current=tapObj.pickObjId;setSelectedTarget(null);setSelectedObj(tapObj.pickObjId);
         }else if(simple&&e.type!=='pointercancel'&&tapObj&&!tapObj.moved&&!tapObj.away&&!tapObj.pickHoleId){
           /* 簡易拼圖：再點一次已選中的那張＝放掉，回到「全部照片」 */
-          selectedRegionPhotoRef.current=null;setSelectedRegionPhoto(null);regionPaintRef.current();
+          selectedRegionPhotoRef.current=null;(setRegionAll(false),setSelectedRegionPhoto(null));regionPaintRef.current();
         }else if(e.type!=='pointercancel'&&regionEditTap.current?.away&&!regionEditTap.current.moved){
-          selectedRegionPhotoRef.current=null;setSelectedRegionPhoto(null);
+          selectedRegionPhotoRef.current=null;(setRegionAll(false),setSelectedRegionPhoto(null));
           // 點到的是圖案：換成選中那顆圖案
           const pk=regionEditTap.current.pickHoleId;
           if(pk){if(regionEditTap.current.pickSide)setSelectedPatternSide(regionEditTap.current.pickSide);setSelectedTarget(pk);}
@@ -7247,6 +7266,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       drawEmptyCellPrompts();
       // 底圖的外框屬於底圖層，在物件和圖案下面
       const index = selectedRegionPhotoRef.current;
+      /* 創意拼圖的整張選中：沿整個照片區畫一圈虛線（跟單張的外框同一種樣式） */
+      if (isMain && regionAllRef.current && index === null && photoRegion && activeTab !== 'motion' && !hideChromeRef.current && !animRef.current && !globalInner.current) {
+        ctx.save();ctx.beginPath();ctx.rect(offs.ix,offs.iy,iw,ih);ctx.clip();
+        ctx.strokeStyle='white';ctx.lineWidth=uiPx;ctx.setLineDash([4*uiPx,4*uiPx]);
+        ctx.strokeRect(offs.ix+uiPx/2,offs.iy+uiPx/2,Math.max(0,iw-uiPx),Math.max(0,ih-uiPx));
+        ctx.restore();
+        return;
+      }
       if (!isMain || !photoRegion?.multi || index === null || activeTab === 'motion' || hideChromeRef.current || animRef.current || globalInner.current) return;
       const t=imageTransform,rects=regionRects(photoRegion,t.w*s*kIn,t.h*s*kIn),r=rects[index];
       if (!r) return;
@@ -11145,7 +11172,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   };
   applyEnvRef.current = (e: any) => {
     if (!e) return;
-    setSelectedRegionPhoto(null);regionTouches.current.clear();regionGesture.current=null;cancelRegionHold();
+    (setRegionAll(false),setSelectedRegionPhoto(null));regionTouches.current.clear();regionGesture.current=null;cancelRegionHold();
     if (e.photoRegion && e.photoRegion !== photoRegionRef.current) {
       const epoch = ++photoRegionEpoch.current;
       void loadRegion(e.photoRegion).then(region => {
@@ -11222,7 +11249,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     selectedObjRef.current = null; baseSelectedRef.current = false; maskSelectedRef.current = false;
     selectedRegionPhotoRef.current = null;
     setSelectedObj(null); setSelectedTarget(null); setBaseSelected(false); setMaskSelected(false);
-    setSelectedRegionPhoto(null);
+    (setRegionAll(false),setSelectedRegionPhoto(null));
     // FLIP 過渡一開始一定要是完整的場景，不能是 viewport 的圖塊
     forceFullPreviewRef.current=true;
     if(canvasRef.current)renderToCanvasRef.current(canvasRef.current,previewScaleRef.current);
@@ -11794,7 +11821,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   </svg>;
   const applyPhotoTemplate=(count:number,index:number)=>{
     if(photoRegionRef.current)commitRegion(changePhotoTemplate(photoRegionRef.current,count,index));
-    setSelectedRegionPhoto(null);setBaseSelected(false);
+    (setRegionAll(false),setSelectedRegionPhoto(null));setBaseSelected(false);
   };
   const photoLayoutTimerRef=useRef<number>();
   useEffect(()=>()=>window.clearTimeout(photoLayoutTimerRef.current),[]);
@@ -12384,7 +12411,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         className="flex-1 flex items-center justify-center relative p-4 interactive-area overflow-hidden no-callout no-select"
         onPointerDown={(e) => { setSelectedTarget(null); setBaseSelected(false); setMaskSelected(false); setExportAsk(false);
           /* 簡易拼圖：點照片外面的空白＝放掉選中的照片，回到「全部照片」 */
-          if (simple && e.target === e.currentTarget && selectedRegionPhotoRef.current !== null) { selectedRegionPhotoRef.current = null; setSelectedRegionPhoto(null); regionPaintRef.current(); } }}
+          if (simple && e.target === e.currentTarget && selectedRegionPhotoRef.current !== null) { selectedRegionPhotoRef.current = null; (setRegionAll(false),setSelectedRegionPhoto(null)); regionPaintRef.current(); } }}
       >
         {imageState && (
           <div
@@ -12989,7 +13016,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                     selectedObjRef.current = null; baseSelectedRef.current = false; maskSelectedRef.current = false;
                     selectedRegionPhotoRef.current = null;
                     setSelectedObj(null); setSelectedTarget(null); setBaseSelected(false); setMaskSelected(false);
-                    setSelectedRegionPhoto(null);
+                    (setRegionAll(false),setSelectedRegionPhoto(null));
                   }
                   setActiveTab(id);
                   // 按主工具列的「編輯」：選中的是一般文字就打開文字編輯頁
@@ -13604,6 +13631,22 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                     if (!('fx' in d)) return;
                     const next: any = { ...(d.fx || {}) };
                     for (const k of Object.keys(next)) if (next[k] === undefined) delete next[k];
+                    if (!simple) {
+                      /* 創意拼圖的整張：這一次改了哪幾項，就把那幾項寫進每一張自己的設定（其他項各自保留） */
+                      const prev: any = simpleAllFxRef.current || {};
+                      const changed = [...new Set([...Object.keys(prev), ...Object.keys(next)])].filter(k => JSON.stringify(prev[k]) !== JSON.stringify(next[k]));
+                      simpleAllFxRef.current = next;
+                      if (!changed.length) return;
+                      clearPhotoDimmer();
+                      const cur = photoRegionRef.current;
+                      commitRegion({ ...cur, photos: cur.photos.map(p => {
+                        if (!p.src) return p;
+                        const fx: any = { ...(p.fx || {}) };
+                        for (const k of changed) { if (next[k] === undefined) delete fx[k]; else fx[k] = next[k]; }
+                        return { ...p, fx };
+                      }) }, true);
+                      return;
+                    }
                     simpleAllFxRef.current = next;
                     clearPhotoDimmer();
                     photoRegionRef.current = { ...photoRegionRef.current, globalFx: next };
