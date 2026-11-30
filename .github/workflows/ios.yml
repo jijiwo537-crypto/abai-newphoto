@@ -131,7 +131,8 @@ jobs:
             grep -qF "start $sc" shots/qa.log || { echo "::error::情境 $sc 沒有開始"; fail=1; continue; }
             grep -qF "end $sc" shots/qa.log || { echo "::error::情境 $sc 沒有跑完（中途失敗、卡住或閃退）"; fail=1; }
           done
-          if grep -nE "FAILED|❌" shots/qa.log; then echo "::error::有測試項目失敗（見上面的行）"; fail=1; fi
+          # 結尾摘要「❌ 0 項沒過」不是失敗
+          if grep -nE "FAILED|❌" shots/qa.log | grep -v "❌ 0 項沒過"; then echo "::error::有測試項目失敗（見上面的行）"; fail=1; fi
           if [ -n "$(ls -A shots/crash 2>/dev/null)" ]; then echo "::error::有閃退報告：$(ls shots/crash | tr '\n' ' ')"; fail=1; fi
           exit $fail
   testflight:
