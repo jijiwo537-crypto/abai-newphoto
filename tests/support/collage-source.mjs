@@ -8,6 +8,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const target = path.join(root, 'components/CollageTool.tsx');
+// GridLayoutTool 搬出去的頂層宣告（圖形繪製、特效參數預設）：讀它時接在後面
+const gridTarget = path.join(root, 'components/GridLayoutTool.tsx');
+const GRID_MOVED = ['utils/gridShapePaint.ts', 'utils/fxParamDefaults.ts'];
 // 搬出去的函式：名稱 → 檔案
 const MOVED = [
   ['renderCollageScene', 'utils/collageScene.ts'],
@@ -54,6 +57,11 @@ fs.readFileSync = function (p, ...rest) {
   try {
     const f = p instanceof URL ? fileURLToPath(p) : typeof p === 'string' ? path.resolve(p) : null;
     if (f === target) { const enc = rest[0]; const s = restored(); return enc ? s : Buffer.from(s); }
+    if (f === gridTarget) {
+      const enc = rest[0];
+      const s = orig(gridTarget, 'utf8') + '\n' + GRID_MOVED.filter(m => fs.existsSync(path.join(root, m))).map(m => orig(path.join(root, m), 'utf8')).join('\n');
+      return enc ? s : Buffer.from(s);
+    }
   } catch { /* 照原本 */ }
   return orig.call(this, p, ...rest);
 };
