@@ -1,0 +1,76 @@
+/* 文字／符號的比對場景：同一份程式在兩邊跑 ——
+   網頁：Playwright WebKit（跟 iOS App 一樣的 WebKit＋CoreText）直接執行；
+   原生：打包後在共用核心（JavaScriptCore）執行，畫布指令經 canvas-shim 到原生 ABAICanvas2D（CoreGraphics＋CoreText）。
+   場景直接呼叫 App 本身的文字／符號模組（stableText、symbolGeometry、textDeco），不另寫一份。 */
+import { SYMBOLS } from '../../../utils/symbols';
+import { rasterizeSymbolSticker, measureSymbolStickerInk, symbolStickerFontPx } from '../../../utils/symbolGeometry';
+import { drawStableText, drawGlowText } from '../../../utils/stableText';
+import { layoutText, drawTextRuns } from '../../../utils/textDeco';
+import { fontStack, SYMBOL_FONT } from '../../../utils/fonts';
+
+export type Scene = { id: string; W: number; H: number };
+const T = ['ABAI 拼圖 Ag', '你好，世界！', 'Hello world', '安安 ♡ 123', 'Ég ýá Ñ ß 😀'];
+const FAM = ['Inter', 'Anton', 'Playfair Display', 'PingFang TC', 'sans-serif'];
+
+export const scenes = (): Scene[] => {
+  const out: Scene[] = [];
+  FAM.forEach((f, i) => [400, 800].forEach(w => [false, true].forEach(it => out.push({ id: `text|${i}|${w}|${it ? 1 : 0}`, W: 420, H: 120 }))));
+  ['left', 'center', 'right'].forEach(a => ['top', 'middle', 'alphabetic', 'bottom'].forEach(b => out.push({ id: `align|${a}|${b}`, W: 300, H: 100 })));
+  [0, 4, 12].forEach(sp => out.push({ id: `spacing|${sp}`, W: 460, H: 100 }));
+  out.push({ id: 'stroke', W: 420, H: 120 }, { id: 'shadow', W: 420, H: 140 }, { id: 'gradient', W: 420, H: 120 }, { id: 'stable', W: 420, H: 120 },
+    { id: 'glow', W: 420, H: 140 }, { id: 'rotate', W: 300, H: 300 }, { id: 'layout', W: 420, H: 260 });
+  SYMBOLS.forEach((_, i) => out.push({ id: `sym|${i}`, W: 420, H: 160 }));
+  return out;
+};
+
+export const paintScene = (id: string, W: number, H: number, cv: HTMLCanvasElement) => {
+  cv.width = W; cv.height = H;
+  const g = cv.getContext('2d')!;
+  g.fillStyle = '#20242a'; g.fillRect(0, 0, W, H);
+  const p = id.split('|');
+  g.fillStyle = '#ffffff'; g.textBaseline = 'middle'; g.textAlign = 'center';
+  switch (p[0]) {
+    case 'text': {
+      const f = FAM[+p[1]];
+      g.font = `${p[3] === '1' ? 'italic ' : ''}${p[2]} 44px ${fontStack(f)}`;
+      g.fillText(T[+p[1] % T.length], W / 2, H / 2); break;
+    }
+    case 'align': {
+      g.textAlign = p[1] as CanvasTextAlign; g.textBaseline = p[2] as CanvasTextBaseline;
+      g.font = `400 36px ${fontStack('Inter')}`; g.fillText('Ag 中', W / 2, H / 2);
+      g.fillStyle = '#ff3b30'; g.fillRect(W / 2 - 1, 0, 2, H); g.fillRect(0, H / 2 - 1, W, 2); break;
+    }
+    case 'spacing': (g as any).letterSpacing = `${p[1]}px`; g.font = `800 40px ${fontStack('Inter')}`; g.fillText('SPACING 字距', W / 2, H / 2); break;
+    case 'stroke':
+      g.font = `800 56px ${fontStack('Inter')}`; g.lineJoin = 'round'; g.lineWidth = 8; g.strokeStyle = '#ff2d55';
+      g.strokeText('Stroke 描邊', W / 2, H / 2); g.fillText('Stroke 描邊', W / 2, H / 2); break;
+    case 'shadow':
+      g.font = `800 56px ${fontStack('Inter')}`; g.shadowColor = 'rgba(255,200,0,.9)'; g.shadowBlur = 18; g.shadowOffsetX = 6; g.shadowOffsetY = 8;
+      g.fillText('Shadow 陰影', W / 2, H / 2); break;
+    case 'gradient': {
+      const gr = g.createLinearGradient(0, H / 2 - 30, 0, H / 2 + 30); gr.addColorStop(0, '#ffd60a'); gr.addColorStop(1, '#ff375f');
+      g.fillStyle = gr; g.font = `800 60px ${fontStack('Anton')}`; g.fillText('GRADIENT 漸層', W / 2, H / 2); break;
+    }
+    case 'stable': g.font = `400 48px ${fontStack('Playfair Display')}`; if (!drawStableText(g, 'fill', 'Stable 文字', W / 2, H / 2)) g.fillText('Stable 文字', W / 2, H / 2); break;
+    case 'glow': g.font = `800 52px ${fontStack('Inter')}`; drawGlowText(g, 'Glow 發光', W / 2, H / 2, [4, 12, 24], '#5ac8fa', true); g.fillText('Glow 發光', W / 2, H / 2); break;
+    case 'rotate':
+      g.translate(W / 2, H / 2); g.rotate(0.6); g.scale(1.3, 0.8); g.font = `800 40px ${fontStack('Inter')}`; g.fillText('Rotate 旋轉', 0, 0); break;
+    case 'layout': {
+      const o: any = { textAlign: 'left', vertical: false, underline: true };
+      g.font = `400 34px ${fontStack('Inter')}`;
+      const L = layoutText(g, o, '第一行 First line\n第二行比較長 second\n三', 34, 40, 0);
+      g.translate(W / 2, H / 2); drawTextRuns(g, L, false); break;
+    }
+    case 'sym': {
+      const text = SYMBOLS[+p[1]], size = 40;
+      const ink = measureSymbolStickerInk(text, SYMBOL_FONT), px = symbolStickerFontPx(text), k = size / px;
+      const st = rasterizeSymbolSticker(text, SYMBOL_FONT, 'fill', '#ffffff', 0);
+      if (st) {
+        g.translate(W / 2 - ink.cx * size, H / 2 - ink.cy * size);
+        g.drawImage(st.canvas, st.x * k, st.y * k, st.w * k, st.h * k);
+      }
+      break;
+    }
+  }
+  return cv;
+};

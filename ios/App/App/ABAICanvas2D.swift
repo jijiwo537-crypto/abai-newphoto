@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import CoreText
 
 /// Canvas 2D 相容層（CoreGraphics）：方法名稱、參數、座標系（原點左上、y 往下）跟網頁的 CanvasRenderingContext2D 一樣，
 /// 網頁的繪圖程式（拼圖場景、紋理、圖案、文字…）移植過來可以逐行對照。像素是 RGBA8、預乘、sRGB（跟網頁畫布一樣）。
@@ -10,8 +11,31 @@ final class ABAICanvas2D {
     private(set) var data: UnsafeMutableRawPointer
 
     // 狀態（save／restore 一起存）
-    struct State { var fill: CGColor; var stroke: CGColor; var alpha: CGFloat; var op: String; var lineWidth: CGFloat; var lineCap: CGLineCap; var lineJoin: CGLineJoin; var dash: [CGFloat]; var transform: CGAffineTransform = .identity }
-    private var state = State(fill: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1), stroke: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1), alpha: 1, op: "source-over", lineWidth: 1, lineCap: .butt, lineJoin: .miter, dash: [])
+    /// 填色／描邊樣式：純色、漸層、圖樣（跟網頁 fillStyle 可以給 CanvasGradient／CanvasPattern 一樣）
+    enum Style { case color(CGColor); case gradient(Gradient); case pattern(Pattern) }
+    final class Gradient {
+        let radial: Bool; let p: [CGFloat]; var stops: [(CGFloat, CGColor)] = []
+        init(linear x0: CGFloat, _ y0: CGFloat, _ x1: CGFloat, _ y1: CGFloat) { radial = false; p = [x0, y0, x1, y1] }
+        init(radial x0: CGFloat, _ y0: CGFloat, _ r0: CGFloat, _ x1: CGFloat, _ y1: CGFloat, _ r1: CGFloat) { radial = true; p = [x0, y0, r0, x1, y1, r1] }
+        func addColorStop(_ o: CGFloat, _ css: String) { if let c = ABAICanvas2D.cssColor(css) { stops.append((max(0, min(1, o)), c)) } }
+        var cg: CGGradient? {
+            guard !stops.isEmpty, let cs = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+            // 網頁：同一位置可以有兩個色標（硬邊），照加入順序排
+            let st = stops.enumerated().sorted { $0.element.0 != $1.element.0 ? $0.element.0 < $1.element.0 : $0.offset < $1.offset }.map { $0.element }
+            return CGGradient(colorsSpace: cs, colors: st.map { $0.1 } as CFArray, locations: st.map { $0.0 })
+        }
+    }
+    final class Pattern { let image: CGImage; let repeatX: Bool; let repeatY: Bool
+        init(_ i: CGImage, _ rep: String) { image = i; repeatX = rep == "repeat" || rep == "repeat-x" || rep.isEmpty; repeatY = rep == "repeat" || rep == "repeat-y" || rep.isEmpty } }
+    struct State {
+        var fill: Style; var stroke: Style; var alpha: CGFloat; var op: String; var lineWidth: CGFloat; var lineCap: CGLineCap; var lineJoin: CGLineJoin; var dash: [CGFloat]
+        var transform: CGAffineTransform = .identity
+        var miterLimit: CGFloat = 10; var dashOffset: CGFloat = 0
+        var shadowColor: CGColor = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0); var shadowBlur: CGFloat = 0; var shadowX: CGFloat = 0; var shadowY: CGFloat = 0
+        var font = "10px sans-serif"; var textAlign = "start"; var textBaseline = "alphabetic"; var letterSpacing: CGFloat = 0
+        var smoothing = true; var smoothingQuality = "low"; var filter = "none"
+    }
+    private var state = State(fill: .color(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)), stroke: .color(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)), alpha: 1, op: "source-over", lineWidth: 1, lineCap: .butt, lineJoin: .miter, dash: [])
     private var stack: [State] = []
     private var path = CGMutablePath()
     /// 目前的變換（canvas 座標 → 畫布像素，原點左上）
@@ -41,8 +65,23 @@ final class ABAICanvas2D {
     var lineJoin: String { get { state.lineJoin == .round ? "round" : state.lineJoin == .bevel ? "bevel" : "miter" }
         set { state.lineJoin = newValue == "round" ? .round : newValue == "bevel" ? .bevel : .miter } }
     func setLineDash(_ d: [CGFloat]) { state.dash = d }
-    var fillStyle: String { get { "" } set { if let c = ABAICanvas2D.cssColor(newValue) { state.fill = c } } }
-    var strokeStyle: String { get { "" } set { if let c = ABAICanvas2D.cssColor(newValue) { state.stroke = c } } }
+    var fillStyle: String { get { "" } set { if let c = ABAICanvas2D.cssColor(newValue) { state.fill = .color(c) } } }
+    var strokeStyle: String { get { "" } set { if let c = ABAICanvas2D.cssColor(newValue) { state.stroke = .color(c) } } }
+    func setFill(_ st: Style) { state.fill = st }
+    func setStroke(_ st: Style) { state.stroke = st }
+    var miterLimit: CGFloat { get { state.miterLimit } set { if newValue > 0 { state.miterLimit = newValue } } }
+    var lineDashOffset: CGFloat { get { state.dashOffset } set { state.dashOffset = newValue } }
+    var shadowColor: String { get { "" } set { if let c = ABAICanvas2D.cssColor(newValue) { state.shadowColor = c } } }
+    var shadowBlur: CGFloat { get { state.shadowBlur } set { if newValue >= 0 { state.shadowBlur = newValue } } }
+    var shadowOffsetX: CGFloat { get { state.shadowX } set { state.shadowX = newValue } }
+    var shadowOffsetY: CGFloat { get { state.shadowY } set { state.shadowY = newValue } }
+    var font: String { get { state.font } set { if ABAIFont.parse(newValue) != nil { state.font = newValue } } }
+    var textAlign: String { get { state.textAlign } set { state.textAlign = newValue } }
+    var textBaseline: String { get { state.textBaseline } set { state.textBaseline = newValue } }
+    /// 網頁 letterSpacing 是字串（"3px"）；這裡存像素
+    var letterSpacing: CGFloat { get { state.letterSpacing } set { state.letterSpacing = newValue } }
+    var imageSmoothingEnabled: Bool { get { state.smoothing } set { state.smoothing = newValue } }
+    var imageSmoothingQuality: String { get { state.smoothingQuality } set { state.smoothingQuality = newValue } }
 
     // MARK: 變換（跟網頁一樣後乘）
     func translate(_ x: CGFloat, _ y: CGFloat) { transform = CGAffineTransform(translationX: x, y: y).concatenating(transform) }
@@ -77,6 +116,18 @@ final class ABAICanvas2D {
         case "destination-in": return .destinationIn
         case "source-in": return .sourceIn
         case "source-atop": return .sourceAtop
+        case "source-out": return .sourceOut
+        case "destination-atop": return .destinationAtop
+        case "color-dodge": return .colorDodge
+        case "color-burn": return .colorBurn
+        case "hard-light": return .hardLight
+        case "soft-light": return .softLight
+        case "difference": return .difference
+        case "exclusion": return .exclusion
+        case "hue": return .hue
+        case "saturation": return .saturation
+        case "color": return .color
+        case "luminosity": return .luminosity
         case "destination-over": return .destinationOver
         case "multiply": return .multiply
         case "screen": return .screen
@@ -88,27 +139,189 @@ final class ABAICanvas2D {
         default: return .normal
         }
     }
+    private var hasShadow: Bool { state.shadowColor.alpha > 0 && (state.shadowBlur > 0 || state.shadowX != 0 || state.shadowY != 0) }
+    /// 畫一筆：透明度、合成模式、陰影。陰影跟網頁一樣不受變換影響（畫布像素）；我們的座標上下翻過，所以 y 位移反號
     private func paint(_ body: () -> Void) {
-        ctx.saveGState(); ctx.setAlpha(state.alpha); ctx.setBlendMode(blend()); body(); ctx.restoreGState()
+        ctx.saveGState(); ctx.setAlpha(state.alpha); ctx.setBlendMode(blend())
+        if hasShadow { ctx.setShadow(offset: CGSize(width: state.shadowX, height: -state.shadowY), blur: state.shadowBlur, color: state.shadowColor) }
+        // 網頁的 copy／source-in／destination-in 等會清掉畫的範圍以外的地方：CoreGraphics 只影響畫到的範圍，用透明圖層補
+        if Self.unbounded.contains(state.op) {
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil); ctx.setBlendMode(.normal); body(); ctx.endTransparencyLayer()
+        } else { body() }
+        ctx.restoreGState()
+    }
+    private static let unbounded: Set<String> = ["copy", "source-in", "destination-in", "source-out", "destination-atop"]
+    /// 用目前的樣式把「已經放進 ctx 的路徑」填滿／描邊；漸層、圖樣先裁切再鋪
+    private func paintStyle(_ st: Style, clipRule: CGPathFillRule, setPath: () -> Void, strokeMode: Bool) {
+        switch st {
+        case .color(let c):
+            setPath()
+            if strokeMode { ctx.setStrokeColor(c); ctx.strokePath() } else { ctx.setFillColor(c); ctx.fillPath(using: clipRule) }
+        case .gradient(let g):
+            guard let cg = g.cg else { return }
+            if hasShadow { ctx.beginTransparencyLayer(auxiliaryInfo: nil); ctx.setShadow(offset: .zero, blur: 0, color: nil) }
+            ctx.saveGState(); setPath()
+            if strokeMode { ctx.replacePathWithStrokedPath() }
+            ctx.clip(using: strokeMode ? .winding : clipRule)
+            ctx.concatenate(transform)
+            if g.radial { ctx.drawRadialGradient(cg, startCenter: CGPoint(x: g.p[0], y: g.p[1]), startRadius: g.p[2], endCenter: CGPoint(x: g.p[3], y: g.p[4]), endRadius: g.p[5], options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]) }
+            else { ctx.drawLinearGradient(cg, start: CGPoint(x: g.p[0], y: g.p[1]), end: CGPoint(x: g.p[2], y: g.p[3]), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]) }
+            ctx.restoreGState()
+            if hasShadow { ctx.endTransparencyLayer() }
+        case .pattern(let pt):
+            ctx.saveGState(); setPath()
+            if strokeMode { ctx.replacePathWithStrokedPath() }
+            ctx.clip(using: strokeMode ? .winding : clipRule)
+            ctx.concatenate(transform)
+            let w = CGFloat(pt.image.width), h = CGFloat(pt.image.height)
+            let box = ctx.boundingBoxOfClipPath
+            let x0 = pt.repeatX ? (box.minX / w).rounded(.down) : 0, x1 = pt.repeatX ? (box.maxX / w).rounded(.up) : 1
+            let y0 = pt.repeatY ? (box.minY / h).rounded(.down) : 0, y1 = pt.repeatY ? (box.maxY / h).rounded(.up) : 1
+            ctx.interpolationQuality = state.smoothing ? .high : .none
+            if (x1 - x0) * (y1 - y0) < 40000 {
+                var y = y0
+                while y < y1 { var x = x0; while x < x1 { drawFlipped(pt.image, CGRect(x: x * w, y: y * h, width: w, height: h)); x += 1 }; y += 1 }
+            }
+            ctx.restoreGState()
+        }
+    }
+    /// 我們的座標 y 往下；CoreGraphics 畫圖時把 y 翻正
+    private func drawFlipped(_ img: CGImage, _ r: CGRect) {
+        ctx.saveGState(); ctx.translateBy(x: 0, y: r.minY + r.maxY); ctx.scaleBy(x: 1, y: -1); ctx.draw(img, in: r); ctx.restoreGState()
+    }
+    private func applyLine() {
+        let k = sqrt(abs(transform.a * transform.d - transform.b * transform.c))
+        ctx.setLineCap(state.lineCap); ctx.setLineJoin(state.lineJoin); ctx.setMiterLimit(state.miterLimit)
+        ctx.setLineWidth(state.lineWidth * k); ctx.setLineDash(phase: state.dashOffset * k, lengths: state.dash.map { $0 * k })
     }
     func fill(_ rule: String = "nonzero") {
-        paint { ctx.addPath(path); ctx.setFillColor(state.fill); ctx.fillPath(using: rule == "evenodd" ? .evenOdd : .winding) }
+        let p = path
+        paint { paintStyle(state.fill, clipRule: rule == "evenodd" ? .evenOdd : .winding, setPath: { ctx.addPath(p) }, strokeMode: false) }
     }
     func stroke() {
-        paint {
-            ctx.addPath(path); ctx.setStrokeColor(state.stroke); ctx.setLineCap(state.lineCap); ctx.setLineJoin(state.lineJoin)
-            // 線寬要跟著目前的變換縮放（網頁是在變換後的座標裡描），路徑已經是畫布像素了：用變換的平均縮放
-            let k = sqrt(abs(transform.a * transform.d - transform.b * transform.c))
-            ctx.setLineWidth(state.lineWidth * k); ctx.setLineDash(phase: 0, lengths: state.dash.map { $0 * k })
-            ctx.strokePath()
-        }
+        let p = path
+        // 線寬要跟著目前的變換縮放（網頁是在變換後的座標裡描），路徑已經是畫布像素了：用變換的平均縮放
+        paint { applyLine(); paintStyle(state.stroke, clipRule: .winding, setPath: { ctx.addPath(p) }, strokeMode: true) }
     }
     /// 網頁的 ctx.fill(new Path2D(d))：路徑是 canvas 座標，套上目前的變換
     func fill(_ p: CGPath, _ rule: String = "nonzero") {
         var t = transform
         guard let tp = p.copy(using: &t) else { return }
-        paint { ctx.addPath(tp); ctx.setFillColor(state.fill); ctx.fillPath(using: rule == "evenodd" ? .evenOdd : .winding) }
+        paint { paintStyle(state.fill, clipRule: rule == "evenodd" ? .evenOdd : .winding, setPath: { ctx.addPath(tp) }, strokeMode: false) }
     }
+    func stroke(_ p: CGPath) {
+        var t = transform
+        guard let tp = p.copy(using: &t) else { return }
+        paint { applyLine(); paintStyle(state.stroke, clipRule: .winding, setPath: { ctx.addPath(tp) }, strokeMode: true) }
+    }
+    func clip(_ p: CGPath, _ rule: String = "nonzero") {
+        var t = transform
+        guard let tp = p.copy(using: &t) else { return }
+        ctx.addPath(tp); ctx.clip(using: rule == "evenodd" ? .evenOdd : .winding)
+    }
+    func strokeRect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) { let p = path; beginPath(); rect(x, y, w, h); stroke(); path = p }
+    /// 目前路徑（畫布像素座標；Path2D 包裝用）
+    var currentPath: CGPath { path }
+    func roundRect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat) {
+        let rr = max(0, min(r, min(abs(w), abs(h)) / 2))
+        path.addPath(CGPath(roundedRect: CGRect(x: x, y: y, width: w, height: h).standardized, cornerWidth: rr, cornerHeight: rr, transform: nil), transform: transform)
+    }
+    /// arcTo：在使用者座標算好切線圓弧，再整段套上目前的變換接到路徑後面
+    func arcTo(_ x1: CGFloat, _ y1: CGFloat, _ x2: CGFloat, _ y2: CGFloat, _ r: CGFloat) {
+        if path.isEmpty { path.move(to: CGPoint(x: x1, y: y1), transform: transform); return }
+        let local = CGMutablePath()
+        local.move(to: path.currentPoint.applying(transform.inverted()))
+        local.addArc(tangent1End: CGPoint(x: x1, y: y1), tangent2End: CGPoint(x: x2, y: y2), radius: r)
+        let t = transform
+        local.applyWithBlock { e in
+            let pt = e.pointee.points
+            switch e.pointee.type {
+            case .addLineToPoint: path.addLine(to: pt[0], transform: t)
+            case .addQuadCurveToPoint: path.addQuadCurve(to: pt[1], control: pt[0], transform: t)
+            case .addCurveToPoint: path.addCurve(to: pt[2], control1: pt[0], control2: pt[1], transform: t)
+            default: break
+            }
+        }
+    }
+
+    // MARK: 文字（CoreText：跟 iOS 上的網頁畫布同一套字型引擎）
+    private func textLine(_ text: String) -> (CTLine, ABAIFont)? {
+        guard let f = ABAIFont.parse(state.font) else { return nil }
+        let attr = NSMutableAttributedString(string: text, attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): f.ctFont,
+            NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
+        ])
+        // WebKit 合成粗體時每個字的前進寬度多 1（跟字距一起加）
+        let kern = state.letterSpacing + (f.syntheticBold ? 1 : 0)
+        if kern != 0 { attr.addAttribute(NSAttributedString.Key(kCTKernAttributeName as String), value: kern, range: NSRange(location: 0, length: attr.length)) }
+        return (CTLineCreateWithAttributedString(attr), f)
+    }
+    struct TextMetrics { var width: CGFloat; var left: CGFloat; var right: CGFloat; var ascent: CGFloat; var descent: CGFloat; var fontAscent: CGFloat; var fontDescent: CGFloat }
+    private func baselineShift(_ f: ABAIFont) -> CGFloat {
+        let a = f.ascent, d = f.descent
+        switch state.textBaseline {
+        case "top": return a
+        case "hanging": return a * 0.8
+        case "middle": return (a - d) / 2
+        case "bottom", "ideographic": return -d
+        default: return 0
+        }
+    }
+    private func alignShift(_ w: CGFloat) -> CGFloat {
+        switch state.textAlign { case "center": return -w / 2; case "right", "end": return -w; default: return 0 }
+    }
+    func measureText(_ text: String) -> TextMetrics {
+        guard let (line, f) = textLine(text) else { return TextMetrics(width: 0, left: 0, right: 0, ascent: 0, descent: 0, fontAscent: 0, fontDescent: 0) }
+        let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        let gb = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        let ax = alignShift(w), by = baselineShift(f)
+        return TextMetrics(width: w, left: -(gb.minX + ax), right: gb.maxX + ax, ascent: gb.maxY - by, descent: -gb.minY + by, fontAscent: f.ascent - by, fontDescent: f.descent + by)
+    }
+    private func drawText(_ text: String, _ x: CGFloat, _ y: CGFloat, _ maxWidth: CGFloat?, stroke: Bool) {
+        guard let (line, f) = textLine(text) else { return }
+        let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        let sx: CGFloat = (maxWidth.map { $0 > 0 && w > $0 ? $0 / w : 1 }) ?? 1
+        let ox = alignShift(w * sx), oy = baselineShift(f)
+        let style = stroke ? state.stroke : state.fill
+        paint {
+            ctx.saveGState()
+            ctx.concatenate(transform)
+            ctx.translateBy(x: x + ox, y: y + oy); ctx.scaleBy(x: sx, y: -1)
+            ctx.textMatrix = .identity; ctx.textPosition = .zero
+            if stroke { ctx.setLineWidth(state.lineWidth); ctx.setLineJoin(state.lineJoin); ctx.setLineCap(state.lineCap); ctx.setMiterLimit(state.miterLimit) }
+            switch style {
+            case .color(let c):
+                if stroke { ctx.setStrokeColor(c); ctx.setTextDrawingMode(.stroke) } else { ctx.setFillColor(c); ctx.setTextDrawingMode(.fill) }
+                CTLineDraw(line, ctx)
+                if f.syntheticBold { ctx.textPosition = CGPoint(x: 1, y: 0); CTLineDraw(line, ctx) }
+            default:
+                // 漸層／圖樣字：先用字形當裁切，再用一般的填色流程鋪（座標回到網頁的使用者座標）
+                if hasShadow { ctx.beginTransparencyLayer(auxiliaryInfo: nil) }
+                ctx.setTextDrawingMode(stroke ? .strokeClip : .clip); CTLineDraw(line, ctx)
+                if f.syntheticBold { ctx.textPosition = CGPoint(x: 1, y: 0); CTLineDraw(line, ctx) }
+                ctx.scaleBy(x: 1 / sx, y: -1); ctx.translateBy(x: -(x + ox), y: -(y + oy))   // 回到網頁的使用者座標
+                paintStyleNoShadow(style)
+                if hasShadow { ctx.endTransparencyLayer() }
+            }
+            ctx.restoreGState()
+        }
+    }
+    private func paintStyleNoShadow(_ st: Style) {
+        // 已經在使用者座標（ctx 已 concatenate 變換）：漸層直接鋪
+        switch st {
+        case .gradient(let g):
+            guard let cg = g.cg else { return }
+            if g.radial { ctx.drawRadialGradient(cg, startCenter: CGPoint(x: g.p[0], y: g.p[1]), startRadius: g.p[2], endCenter: CGPoint(x: g.p[3], y: g.p[4]), endRadius: g.p[5], options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]) }
+            else { ctx.drawLinearGradient(cg, start: CGPoint(x: g.p[0], y: g.p[1]), end: CGPoint(x: g.p[2], y: g.p[3]), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]) }
+        case .pattern(let pt):
+            let w = CGFloat(pt.image.width), h = CGFloat(pt.image.height), box = ctx.boundingBoxOfClipPath
+            var y = (box.minY / h).rounded(.down)
+            while y < (box.maxY / h).rounded(.up) { var x = (box.minX / w).rounded(.down); while x < (box.maxX / w).rounded(.up) { drawFlipped(pt.image, CGRect(x: x * w, y: y * h, width: w, height: h)); x += 1 }; y += 1 }
+        case .color(let c): ctx.setFillColor(c); ctx.fill(ctx.boundingBoxOfClipPath)
+        }
+    }
+    func fillText(_ text: String, _ x: CGFloat, _ y: CGFloat, _ maxWidth: CGFloat? = nil) { drawText(text, x, y, maxWidth, stroke: false) }
+    func strokeText(_ text: String, _ x: CGFloat, _ y: CGFloat, _ maxWidth: CGFloat? = nil) { drawText(text, x, y, maxWidth, stroke: true) }
     /// 重播共用核心錄下的畫布指令（ABAICore.recordPath）：B 開新路徑、M L Q C A E R Z 加路徑、F 依當時的透明度填色
     func replay(_ ops: [[Any]]) {
         let base = globalAlpha
@@ -132,6 +345,20 @@ final class ABAICanvas2D {
     }
     func clip(_ rule: String = "nonzero") { ctx.addPath(path); ctx.clip(using: rule == "evenodd" ? .evenOdd : .winding) }
     func fillRect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) { let p = path; beginPath(); rect(x, y, w, h); fill(); path = p }
+    func resetTransform() { transform = .identity }
+    /// ctx.reset()／重設畫布寬高：清空像素、狀態回到預設
+    func reset() {
+        while !stack.isEmpty { restore() }
+        state = State(fill: .color(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)), stroke: .color(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)), alpha: 1, op: "source-over", lineWidth: 1, lineCap: .butt, lineJoin: .miter, dash: [])
+        transform = .identity; path = CGMutablePath()
+        memset(data, 0, width * height * 4)
+    }
+    /// isPointInPath：點是畫布像素座標（不受變換影響）；Path2D 先套目前的變換
+    func isPointInPath(_ p: CGPath?, _ x: CGFloat, _ y: CGFloat, _ rule: String) -> Bool {
+        var t = transform
+        let target: CGPath = p.flatMap { $0.copy(using: &t) } ?? path
+        return target.contains(CGPoint(x: x, y: y), using: rule == "evenodd" ? .evenOdd : .winding)
+    }
     func clearRect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) {
         let p = CGMutablePath(); p.addRect(CGRect(x: x, y: y, width: w, height: h), transform: transform)
         ctx.saveGState(); ctx.setBlendMode(.clear); ctx.addPath(p); ctx.fillPath(); ctx.restoreGState()
@@ -142,6 +369,7 @@ final class ABAICanvas2D {
         paint {
             // 目標矩形在目前變換下畫；整張圖依來源矩形對到目標矩形，再用目標矩形裁切
             let kx = dw / sw, ky = dh / sh
+            ctx.interpolationQuality = state.smoothing ? (state.smoothingQuality == "low" ? .low : state.smoothingQuality == "medium" ? .medium : .high) : .none
             ctx.concatenate(transform)
             ctx.clip(to: CGRect(x: dx, y: dy, width: dw, height: dh))
             let full = CGRect(x: dx - sx * kx, y: dy - sy * ky, width: CGFloat(img.width) * kx, height: CGFloat(img.height) * ky)
@@ -152,6 +380,28 @@ final class ABAICanvas2D {
     }
     func drawImage(_ img: CGImage, _ dx: CGFloat, _ dy: CGFloat) { drawImage(img, 0, 0, CGFloat(img.width), CGFloat(img.height), dx, dy, CGFloat(img.width), CGFloat(img.height)) }
     func makeImage() -> CGImage? { ctx.makeImage() }
+
+    /// getImageData(x, y, w, h)：超出畫布的地方是透明
+    func getImageData(_ x: Int, _ y: Int, _ w: Int, _ h: Int) -> [UInt8] {
+        var out = [UInt8](repeating: 0, count: max(0, w * h * 4))
+        let src = data.assumingMemoryBound(to: UInt8.self)
+        for j in 0..<max(0, h) { let sy = y + j; if sy < 0 || sy >= height { continue }
+            for i in 0..<max(0, w) { let sx = x + i; if sx < 0 || sx >= width { continue }
+                let si = (sy * width + sx) * 4, di = (j * w + i) * 4, a = Int(src[si + 3]); out[di + 3] = UInt8(a)
+                for c in 0..<3 { let v = Int(src[si + c]); out[di + c] = a == 0 ? 0 : a == 255 ? UInt8(v) : UInt8(min(255, (v * 255 + a / 2) / a)) }
+            } }
+        return out
+    }
+    /// putImageData：不受變換、透明度、合成模式影響，直接覆寫像素（輸入不預乘）
+    func putImageData(_ px: [UInt8], _ w: Int, _ h: Int, _ x: Int, _ y: Int) {
+        let dst = data.assumingMemoryBound(to: UInt8.self)
+        for j in 0..<h { let dy = y + j; if dy < 0 || dy >= height { continue }
+            for i in 0..<w { let dx = x + i; if dx < 0 || dx >= width { continue }
+                let si = (j * w + i) * 4, di = (dy * width + dx) * 4; guard si + 3 < px.count else { continue }
+                let a = Int(px[si + 3]); dst[di + 3] = UInt8(a)
+                for c in 0..<3 { dst[di + c] = UInt8((Int(px[si + c]) * a + 127) / 255) }
+            } }
+    }
 
     /// 畫布的 RGBA8（不預乘，跟網頁 getImageData 一樣；第 0 列在上）
     func getImageData() -> [UInt8] {

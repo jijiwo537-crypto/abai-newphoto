@@ -1,0 +1,51 @@
+import Foundation
+import JavaScriptCore
+
+/// 文字／符號：同一份場景程式（scenes.ts）—— WebKit 畫的 vs 共用核心（JavaScriptCore）＋原生畫布（CoreGraphics＋CoreText）畫的。
+/// 用法：texttest <標準答案資料夾> <abai-core.js> <scenes.js> <public/fonts>
+let dir = URL(fileURLWithPath: CommandLine.arguments[1])
+let meta = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("cases.json"))) as! [String: Any]
+let nav = meta["nav"] as! [String: Any]
+ABAIFontLoader.userAgent = nav["userAgent"] as? String ?? ABAIFontLoader.userAgent
+let fonts = URL(fileURLWithPath: CommandLine.arguments[4])
+// 跟 styles.css 的 @font-face 一樣
+ABAIFont.register(family: "Inter", weight: 100...900, italic: false, files: [fonts.appendingPathComponent("Inter.woff2")])
+ABAIFont.register(family: "Playfair Display", weight: 400...900, italic: false, files: [fonts.appendingPathComponent("PlayfairDisplay.woff2")])
+// Anton：跟網頁同一個來源（fontSource）下載
+let sem = DispatchSemaphore(value: 0); var antonOK = false
+ABAIFontLoader.load(family: "Anton", source: (meta["anton"] as? [String: String]) ?? [:]) { ok in antonOK = ok; sem.signal() }
+_ = sem.wait(timeout: .now() + 60)
+print("Anton 字體：\(antonOK ? "下載、登記完成" : "✗ 失敗")")
+
+let core = ABAICore(path: CommandLine.arguments[2], navigator: nav)
+guard core.ready else { print("✗ 核心載入失敗：\(core.loadError ?? "")"); exit(1) }
+core.evaluate(try String(contentsOfFile: CommandLine.arguments[3], encoding: .utf8))
+if let e = core.lastError { print("✗ 場景載入失敗：\(e)"); exit(1) }
+
+var failed = 0, worst: [(Double, String)] = []
+for c in meta["cases"] as! [[String: Any]] {
+    let i = c["i"] as! Int, id = c["id"] as! String, W = c["W"] as! Int, H = c["H"] as! Int
+    let px: [UInt8]? = core.run { ctx, _ in
+        ctx.setObject(id, forKeyedSubscript: "__sceneId" as NSString)
+        let r = ctx.evaluateScript("ABAIScenes.paintScene(__sceneId, \(W), \(H), document.createElement('canvas'))._id")
+        guard let cid = r?.toNumber()?.intValue, let cv = core.host.canvas(cid) else { return nil }
+        return cv.getImageData()
+    } ?? nil
+    guard let a = px else { print("✗ \(id)：沒有畫出來 \(core.lastError ?? "")"); failed += 1; continue }
+    let g = [UInt8](try Data(contentsOf: dir.appendingPathComponent("t-\(i).bin")))
+    var e = [Double](); e.reserveCapacity(W * H); var big = 0
+    for p in 0..<(W * H) {
+        let d = de2000(lab(Double(a[p * 4]), Double(a[p * 4 + 1]), Double(a[p * 4 + 2])), lab(Double(g[p * 4]), Double(g[p * 4 + 1]), Double(g[p * 4 + 2])))
+        e.append(d); if d > 10 { big += 1 }
+    }
+    e.sort()
+    let mean = e.reduce(0, +) / Double(e.count), p99 = e[e.count * 99 / 100]
+    // 同一套字型引擎：只容許反鋸齒等級的差異（ΔE 平均 < 0.3、99% < 3、明顯不同的像素 < 0.2%）
+    let ok = mean < 0.3 && p99 < 3 && Double(big) / Double(W * H) < 0.002
+    if !ok { failed += 1 }
+    worst.append((mean, id))
+    print(String(format: "%@ %@：ΔE 平均 %.3f、99%% %.3f、最大 %.1f、明顯不同 %.2f%%", ok ? "✓" : "✗", id, mean, p99, e.last!, Double(big) * 100 / Double(W * H)))
+}
+let n = (meta["cases"] as! [Any]).count
+print(failed == 0 ? "文字／符號：\(n) 組全部在門檻內" : "✗ 文字／符號：\(failed)/\(n) 組超過門檻")
+exit(failed == 0 ? 0 : 1)

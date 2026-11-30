@@ -1,0 +1,162 @@
+import Foundation
+import CoreText
+import CoreGraphics
+
+/// 網頁 ctx.font 字串（"italic 700 48px \"Inter\", \"Noto Sans TC\", sans-serif"）→ CoreText 字型。
+/// iOS 上的網頁畫布也是用 CoreText 畫字，所以規則照 WebKit：
+///  ‧ 字體清單依序找，第一個有的當主字型，其餘（加上系統預設備用清單）當逐字備用 —— 冷門符號、中文字跟網頁一樣落到同一個字型
+///  ‧ 要粗體但字型沒有粗體：WebKit 合成粗體（同一行字往右 1 單位再畫一次）
+///  ‧ 要斜體但字型沒有斜體：WebKit 合成斜體（傾斜 14°）
+///  ‧ App 下載的字體（Google Fonts、jsdelivr；中文字體拆很多小份）用 register 登記：每一份依網頁 CSS 的順序串成同一個字體的備用清單，
+///    效果等於網頁的 unicode-range（每一份涵蓋的字不重疊，CoreText 逐字找到的就是網頁會用的那一份）
+final class ABAIFont {
+    let ctFont: CTFont
+    let size: CGFloat
+    let syntheticBold: Bool
+    var ascent: CGFloat { CTFontGetAscent(ctFont) }
+    var descent: CGFloat { CTFontGetDescent(ctFont) }
+
+    private init(_ f: CTFont, size: CGFloat, syntheticBold: Bool) { ctFont = f; self.size = size; self.syntheticBold = syntheticBold }
+
+    struct Spec: Hashable { var families: [String]; var size: CGFloat; var weight: Int; var italic: Bool }
+
+    private static let lock = NSLock()
+    private static var cache: [String: ABAIFont] = [:]
+    /// 已登記的下載字體：家族名 → [(字重, 斜體, 依 CSS 順序的每一份字型描述)]
+    struct Face { var lo: Int; var hi: Int; var italic: Bool; var parts: [CTFontDescriptor] }
+    private static var registered: [String: [Face]] = [:]
+
+    /// 登記字體檔（woff2／ttf／otf）：對應網頁的一個 @font-face（字重範圍 lo～hi、斜體與否）。
+    /// 同一個 @font-face 有很多份（中文字體的 unicode-range 分包）時，照網頁 CSS 的順序全部給
+    @discardableResult
+    static func register(family: String, weight: ClosedRange<Int>, italic: Bool, files: [URL]) -> Bool {
+        var parts: [CTFontDescriptor] = []
+        for u in files {
+            guard let d = try? Data(contentsOf: u), let arr = CTFontManagerCreateFontDescriptorsFromData(d as CFData) as? [CTFontDescriptor] else { continue }
+            parts.append(contentsOf: arr)
+        }
+        return register(family: family, weight: weight, italic: italic, descriptors: parts)
+    }
+    @discardableResult
+    static func register(family: String, weight: ClosedRange<Int>, italic: Bool, descriptors parts: [CTFontDescriptor]) -> Bool {
+        guard !parts.isEmpty else { return false }
+        lock.lock(); defer { lock.unlock() }
+        var list = registered[family.lowercased()] ?? []
+        if let i = list.firstIndex(where: { $0.lo == weight.lowerBound && $0.hi == weight.upperBound && $0.italic == italic }) { list[i].parts.append(contentsOf: parts) }
+        else { list.append(Face(lo: weight.lowerBound, hi: weight.upperBound, italic: italic, parts: parts)) }
+        registered[family.lowercased()] = list
+        cache.removeAll()
+        return true
+    }
+    static func isRegistered(_ family: String) -> Bool { lock.lock(); defer { lock.unlock() }; return registered[family.lowercased()] != nil }
+
+    /// CSS font 縮寫：[style] [variant] [weight] size[/line-height] family-list
+    static func parseSpec(_ css: String) -> Spec? {
+        var weight = 400, italic = false, size: CGFloat? = nil
+        var rest = Substring(css.trimmingCharacters(in: .whitespaces))
+        while let sp = rest.firstIndex(of: " ") {
+            let tok = rest[..<sp].lowercased()
+            if tok == "italic" || tok == "oblique" { italic = true }
+            else if tok == "bold" || tok == "bolder" { weight = 700 }
+            else if tok == "lighter" { weight = 300 }
+            else if tok == "normal" || tok == "small-caps" { }
+            else if let w = Int(tok), w >= 1, w <= 1000 { weight = w }
+            else if tok.hasSuffix("px") || tok.contains("px/") {
+                let num = tok.split(separator: "/")[0].dropLast(2)
+                guard let v = Double(num), v > 0 else { return nil }
+                size = CGFloat(v); rest = rest[rest.index(after: sp)...]; break
+            } else { return nil }
+            rest = rest[rest.index(after: sp)...]
+        }
+        guard let sz = size else { return nil }
+        let fams = rest.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) }.filter { !$0.isEmpty }
+        guard !fams.isEmpty else { return nil }
+        return Spec(families: fams, size: sz, weight: weight, italic: italic)
+    }
+
+    static func parse(_ css: String) -> ABAIFont? {
+        lock.lock(); if let f = cache[css] { lock.unlock(); return f }; lock.unlock()
+        guard let spec = parseSpec(css) else { return nil }
+        let f = resolve(spec)
+        lock.lock(); if cache.count > 256 { cache.removeAll() }; cache[css] = f; lock.unlock()
+        return f
+    }
+
+    /// WebKit 的 CSS 泛用字體名稱（iOS／macOS）
+    private static func generic(_ name: String) -> String? {
+        switch name.lowercased() {
+        case "sans-serif": return "Helvetica"
+        case "serif": return "Times"
+        case "monospace": return "Courier"
+        case "cursive": return "Snell Roundhand"
+        case "fantasy": return "Papyrus"
+        case "system-ui", "-apple-system", "ui-sans-serif": return ".AppleSystemUIFont"
+        default: return nil
+        }
+    }
+
+    /// 一個家族名在這個字重／斜體下的字型描述（下載字體：多份串成備用清單）
+    private static func descriptors(_ fam: String, _ spec: Spec) -> (primary: CTFontDescriptor, extra: [CTFontDescriptor], isBold: Bool, isItalic: Bool)? {
+        lock.lock(); let reg = registered[fam.lowercased()]; lock.unlock()
+        if let faces = reg, !faces.isEmpty {
+            // CSS 字型比對（跟 WebKit 一樣）：同斜體優先，字重在範圍內就用，否則找最接近的
+            let sameStyle = faces.filter { $0.italic == spec.italic }
+            let pool = sameStyle.isEmpty ? faces : sameStyle
+            func dist(_ f: Face) -> Int { spec.weight >= f.lo && spec.weight <= f.hi ? 0 : min(cssWeightDistance(f.lo, spec.weight), cssWeightDistance(f.hi, spec.weight)) }
+            let best = pool.min { dist($0) < dist($1) }!
+            // 這個 face 實際用的字重：要的字重夾在 face 的範圍裡（可變字體照這個值設 wght 軸）
+            let used = min(max(spec.weight, best.lo), best.hi)
+            let parts = best.parts.map { d -> CTFontDescriptor in
+                let probe = CTFontCreateWithFontDescriptor(d, 12, nil)
+                guard let axes = CTFontCopyVariationAxes(probe) as? [[CFString: Any]],
+                      axes.contains(where: { ($0[kCTFontVariationAxisIdentifierKey] as? NSNumber)?.uint32Value == 0x7767_6874 }) else { return d }
+                return CTFontDescriptorCreateCopyWithVariation(d, NSNumber(value: 0x7767_6874), CGFloat(used))
+            }
+            return (parts[0], Array(parts.dropFirst()), used >= 600, best.italic)
+        }
+        let name = generic(fam) ?? fam
+        var traits: [CFString: Any] = [:]
+        var sym: CTFontSymbolicTraits = []
+        if spec.weight >= 600 { sym.insert(.traitBold) }
+        if spec.italic { sym.insert(.traitItalic) }
+        traits[kCTFontSymbolicTrait] = sym.rawValue
+        let attrs: [CFString: Any] = [kCTFontFamilyNameAttribute: name, kCTFontTraitsAttribute: traits]
+        let d = CTFontDescriptorCreateWithAttributes(attrs as CFDictionary)
+        // 確認系統真的有這個家族（CoreText 找不到時會悄悄換成別的字型）
+        let probe = CTFontCreateWithFontDescriptor(d, 12, nil)
+        let got = CTFontCopyFamilyName(probe) as String
+        guard got.caseInsensitiveCompare(name) == .orderedSame || name.hasPrefix(".") else { return nil }
+        let t = CTFontGetSymbolicTraits(probe)
+        return (d, [], t.contains(.traitBold), t.contains(.traitItalic))
+    }
+
+    private static func cssWeightDistance(_ have: Int, _ want: Int) -> Int {
+        if have == want { return 0 }
+        if want > 500 { return have > want ? have - want : 1000 + want - have }
+        if want < 400 { return have < want ? want - have : 1000 + have - want }
+        // 400／500：先 400～500，再往輕，最後往重
+        if have >= want && have <= 500 { return have - want }
+        return have < want ? 500 + want - have : 1500 + have - want
+    }
+
+    private static func resolve(_ spec: Spec) -> ABAIFont {
+        var found: [(CTFontDescriptor, [CTFontDescriptor], Bool, Bool)] = []
+        for fam in spec.families { if let r = descriptors(fam, spec) { found.append((r.primary, r.extra, r.isBold, r.isItalic)) } }
+        if found.isEmpty, let r = descriptors("sans-serif", spec) { found.append((r.primary, r.extra, r.isBold, r.isItalic)) }
+        let (primary, extra, isBold, isItalic) = found[0]
+        // 備用清單：主字型其餘的分包 → 後面的家族（含它們的分包）→ 系統預設備用清單（CoreText 本身會接上）
+        var cascade = extra
+        for f in found.dropFirst() { cascade.append(f.0); cascade.append(contentsOf: f.1) }
+        let base = CTFontCreateWithFontDescriptor(primary, spec.size, nil)
+        var desc = CTFontCopyFontDescriptor(base)
+        if !cascade.isEmpty {
+            let sys = CTFontCopyDefaultCascadeListForLanguages(base, nil) as? [CTFontDescriptor] ?? []
+            desc = CTFontDescriptorCreateCopyWithAttributes(desc, [kCTFontCascadeListAttribute: cascade + sys] as CFDictionary)
+        }
+        var m = CGAffineTransform.identity
+        let fakeItalic = spec.italic && !isItalic
+        if fakeItalic { m = CGAffineTransform(a: 1, b: 0, c: tan(14 * .pi / 180), d: 1, tx: 0, ty: 0) }
+        let font = withUnsafePointer(to: &m) { CTFontCreateWithFontDescriptor(desc, spec.size, fakeItalic ? $0 : nil) }
+        return ABAIFont(font, size: spec.size, syntheticBold: spec.weight >= 600 && !isBold)
+    }
+}

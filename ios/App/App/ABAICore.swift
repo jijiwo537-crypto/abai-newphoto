@@ -10,19 +10,28 @@ final class ABAICore {
     private var context: JSContext?
     private var core: JSValue?
     private(set) var loadError: String?
+    /// 共用核心裡的畫布 → 原生 ABAICanvas2D（scripts/native-core/canvas-shim.js）
+    let host = ABAICanvasHost()
     private var cache: [String: String] = [:]
 
     /// path：測試時直接指定檔案；App 裡從 bundle 的 public/native/abai-core.js 載入
-    init(path: String? = nil) {
+    /// navigator：給網頁模組看的裝置資訊（有些排版依 iOS／Mac 分支）；預設跟 App 裡的 iPhone WebView 一樣
+    static let iPhoneNavigator: [String: Any] = ["userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148", "platform": "iPhone", "maxTouchPoints": 5]
+    init(path: String? = nil, navigator: [String: Any] = ABAICore.iPhoneNavigator) {
         queue.sync {
             let url = path.map { URL(fileURLWithPath: $0) } ?? Bundle.main.url(forResource: "public/native/abai-core", withExtension: "js")
             guard let u = url, let code = try? String(contentsOf: u, encoding: .utf8), let ctx = JSContext() else { loadError = "找不到 abai-core.js"; return }
             ctx.exceptionHandler = { [weak self] _, e in self?.loadError = e?.toString() }
+            host.install(in: ctx)
+            ctx.setObject(navigator, forKeyedSubscript: "navigator" as NSString)
             ctx.evaluateScript(code)
+            ctx.exceptionHandler = { [weak self] _, e in self?.lastError = e?.toString() }
             context = ctx; core = ctx.objectForKeyedSubscript("ABAICore")
             if core?.isUndefined ?? true { loadError = loadError ?? "abai-core.js 沒有 ABAICore" }
         }
     }
+    /// 最近一次呼叫丟出的例外（載入之後）
+    private(set) var lastError: String?
     var ready: Bool { core != nil && !(core?.isUndefined ?? true) && loadError == nil }
 
     private func call(_ fn: String, _ args: [Any]) -> String? {
@@ -30,6 +39,21 @@ final class ABAICore {
             guard let f = core?.objectForKeyedSubscript(fn), !f.isUndefined else { return nil }
             let r = f.call(withArguments: args)
             return r?.isString == true ? r?.toString() : nil
+        }
+    }
+    /// 在核心的佇列上執行一段工作（可以用 host 建畫布、呼叫核心函式、讀像素）
+    func run<T>(_ body: (JSContext, JSValue) -> T) -> T? {
+        queue.sync { guard let c = context, let k = core else { return nil }; return body(c, k) }
+    }
+    /// 在同一個環境再執行一段程式（測試場景之類）
+    @discardableResult
+    func evaluate(_ code: String) -> JSValue? { queue.sync { lastError = nil; return context?.evaluateScript(code) } }
+    /// 呼叫核心函式（任何回傳型別）
+    func invoke(_ fn: String, _ args: [Any]) -> JSValue? {
+        queue.sync {
+            lastError = nil
+            guard let f = core?.objectForKeyedSubscript(fn), !f.isUndefined else { return nil }
+            return f.call(withArguments: args)
         }
     }
     /// 挖洞圖案（utils/holeShapes.fillShapePath）錄下來的路徑指令，交給 ABAICanvas2D.replay 畫

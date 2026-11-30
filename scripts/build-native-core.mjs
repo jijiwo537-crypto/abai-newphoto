@@ -11,6 +11,7 @@ fs.mkdirSync(path.dirname(entry), { recursive: true });
 fs.writeFileSync(entry, `export { shapePathD, trackSquaresD, stitchLineD } from '../utils/shapePaths';
 import { fillShapePath } from '../utils/holeShapes';
 import { VECTOR_SHAPES } from '../utils/vectorShapes';
+export { fontSource } from '../utils/fonts';
 /* 記錄用的假畫布：網頁「用畫布指令描路徑」的函式照常執行，每個指令記成陣列（JSON），原生（ABAICanvas2D.replay）原樣重播。
    不用逐行改寫那些函式，結果也一定跟網頁一樣 */
 export function recordPath(fn: (ctx: any) => void): string {
@@ -37,7 +38,9 @@ const tmp = path.join(root, '.qa-tmp', 'abai-core.js');
 execFileSync(path.join(root, 'node_modules/.bin/esbuild'), [entry, '--bundle', '--format=iife', '--global-name=ABAICore', '--platform=neutral',
   '--loader:.jpg=empty', '--loader:.png=empty', '--loader:.webp=empty', '--loader:.svg=dataurl', '--define:import.meta.env.DEV=false',
   '--main-fields=module,main', '--minify-whitespace', '--legal-comments=none', `--outfile=${tmp}`, '--log-level=error']);
-const out = '/* 自動產生（scripts/build-native-core.mjs），不要手改 */\n' + fs.readFileSync(tmp, 'utf8');
+// 畫布轉接（canvas-shim.js）要排在最前面：網頁模組載入時就可能建立畫布、讀 document
+const shim = fs.readFileSync(path.join(root, 'scripts/native-core/canvas-shim.js'), 'utf8');
+const out = '/* 自動產生（scripts/build-native-core.mjs），不要手改 */\n' + shim + '\n' + fs.readFileSync(tmp, 'utf8');
 const file = path.join(root, 'public/native/abai-core.js');
 if (process.argv.includes('--check')) {
   if ((fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '') !== out) { console.error('public/native/abai-core.js 過期了：請跑 node scripts/build-native-core.mjs'); process.exit(1); }

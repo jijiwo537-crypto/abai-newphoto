@@ -24,6 +24,14 @@ on:
       - 'ios/App/App/ABAIPattern.swift'
       - 'ios/App/App/ABAISVGPath.swift'
       - 'ios/App/App/ABAICore.swift'
+      - 'ios/App/App/ABAICanvasHost.swift'
+      - 'ios/App/App/ABAIFont.swift'
+      - 'ios/App/App/ABAIFontLoader.swift'
+      - 'utils/stableText.ts'
+      - 'utils/symbolGeometry.ts'
+      - 'utils/textDeco.ts'
+      - 'utils/fonts.ts'
+      - 'utils/symbols.ts'
       - 'utils/shapePaths.ts'
       - 'utils/holeShapes.ts'
       - 'utils/vectorShapes.ts'
@@ -143,10 +151,31 @@ jobs:
       - name: 原生共用核心（JavaScriptCore）圖形路徑逐字比對
         run: |
           mkdir -p /tmp/co && cp tests/native-parity/core/main.swift /tmp/co/main.swift
-          swiftc -O ios/App/App/ABAICore.swift /tmp/co/main.swift -o coretest
+          swiftc -O ios/App/App/ABAICore.swift ios/App/App/ABAICanvasHost.swift ios/App/App/ABAICanvas2D.swift ios/App/App/ABAIFont.swift ios/App/App/ABAISVGPath.swift /tmp/co/main.swift -o coretest
           ./coretest golden/shapes public/native/abai-core.js
       - name: 挖洞圖案（共用核心錄指令＋重播）vs 網頁 ΔE2000
         run: |
           mkdir -p /tmp/ho && cp tests/native-parity/holes/main.swift /tmp/ho/main.swift
-          swiftc -O ios/App/App/ABAICore.swift ios/App/App/ABAICanvas2D.swift tests/native-parity/common/deltaE.swift /tmp/ho/main.swift -o holetest
+          swiftc -O ios/App/App/ABAICore.swift ios/App/App/ABAICanvasHost.swift ios/App/App/ABAICanvas2D.swift ios/App/App/ABAIFont.swift ios/App/App/ABAISVGPath.swift tests/native-parity/common/deltaE.swift /tmp/ho/main.swift -o holetest
           ./holetest golden/holes public/native/abai-core.js
+  text:
+    # 文字／符號要在 macOS 上比：WebKit 跟原生用同一台機器的 CoreText 與系統字型（Linux 的 Chromium 字型不同，比了不準）
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm i --no-save playwright@1.56.1 && npx playwright install webkit
+      - run: (npx vite --port 4321 --host 127.0.0.1 > vite.log 2>&1 &) ; until curl -s -o /dev/null http://127.0.0.1:4321/; do sleep 1; done
+      - name: 標準答案（Playwright WebKit）
+        run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/text node tests/native-parity/text/gen-golden.cjs
+      - name: 場景打包給共用核心
+        run: node_modules/.bin/esbuild tests/native-parity/text/scenes.ts --bundle --format=iife --global-name=ABAIScenes --platform=neutral --main-fields=module,main --define:import.meta.env.DEV=false --loader:.svg=dataurl --loader:.jpg=empty --loader:.png=empty --loader:.webp=empty --log-level=error --outfile=scenes.js
+      - name: 文字／符號（共用核心＋原生畫布）vs WebKit ΔE2000
+        run: |
+          mkdir -p /tmp/tx && cp tests/native-parity/text/main.swift /tmp/tx/main.swift
+          swiftc -O ios/App/App/ABAICore.swift ios/App/App/ABAICanvasHost.swift ios/App/App/ABAICanvas2D.swift ios/App/App/ABAIFont.swift ios/App/App/ABAISVGPath.swift ios/App/App/ABAIFontLoader.swift tests/native-parity/common/deltaE.swift /tmp/tx/main.swift -o texttest
+          ./texttest golden/text public/native/abai-core.js scenes.js public/fonts
