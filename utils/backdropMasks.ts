@@ -332,13 +332,74 @@ const dropRenderer=(renderer:MaskGpu|null)=>{if(renderer&&renderer.gl.isContextL
 export const warmBackdropMasks=()=>{try{maskRenderer();}catch{}};
 export const backdropMaskDiagnostics={gpuFrames:0,cpuFrames:0,uploads:0,reuses:0,lastError:'',renderMs:0,compositeMs:0,uploadMs:0};
 const featherSurfaces=new WeakMap<HTMLCanvasElement,HTMLCanvasElement>();
-export const disposeBackdropMasks=(canvas:HTMLCanvasElement)=>{renderers.shared?.release(canvas);const f=featherSurfaces.get(canvas);if(f)f.width=f.height=1;featherSurfaces.delete(canvas);};
+export const disposeBackdropMasks=(canvas:HTMLCanvasElement)=>{renderers.shared?.release(canvas);const native=nativeMaskSurface.get(canvas);if(native){native.width=native.height=1;nativeMaskSurface.delete(canvas);}const f=featherSurfaces.get(canvas);if(f)f.width=f.height=1;featherSurfaces.delete(canvas);};
+type MaskBounds = ReturnType<typeof maskPhysicalBounds>;
+const nativeMaskSurface = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
+const nativePhotoSurfaces = new WeakMap<HTMLImageElement, HTMLCanvasElement>();
+
+function nativeMaskLayer(layer: BackdropMaskLayer, bounds: MaskBounds, batch: boolean) {
+ const {kind,w,h,settings,matrix:m,opacity}=layer;
+ const inv=m.inverse(),shape=maskGeometry(kind,settings);
+ const physicalW=w*Math.hypot(m.a,m.b),physicalH=h*Math.hypot(m.c,m.d);
+ const mode=kind==='mask-mosaic'?0:kind==='mask-bricks'?1:kind==='mask-negative'?3:kind==='mask-monochrome'?4:kind==='mask-thermal'?5:kind==='mask-negative-mono'?6:2;
+ const amount=mode<=3||mode===6?1:(settings.maskAmount??100)/100;
+ const sigma=mode===2?Math.min(physicalW,physicalH)*.12*(settings.maskAmount??50)/100:0;
+ const cells=Math.max(1,Math.floor((settings.maskCells??15)+.5));
+ return [w,h,m.a,m.c,m.e,m.b,m.d,m.f,inv.a,inv.c,inv.e,inv.b,inv.d,inv.f,mode,
+  batch?(shape==='star'?2:shape==='circle'?1:0):0,1/Math.max(1,Math.min(physicalW,physicalH)),
+  amount,opacity,cells,glassCells(settings),(settings.maskRefract??100)/100,sigma,
+  mosaicSamples(w,cells,m),bounds.left,bounds.top,bounds.width,bounds.height,
+  !batch&&kind==='mask-frost-feather'?Math.max(0,(settings.maskFeather??35)/200):0];
+}
+
+function tryNativeMasks(source: HTMLCanvasElement, layers: number[][], width: number, height: number,
+ batch: boolean, photos?: BackdropPhotoLayer[], limit?: {w:number;h:number}) {
+ const bridge=(globalThis as any).__ncBackdropMasks,sourceId=(source as any)._id;
+ if(typeof bridge!=='function'||!sourceId||width<1||height<1||Math.max(width,height)>16384||
+    width*height>16_000_000||layers.length>128||layers.some(row=>row.some(n=>!Number.isFinite(n))))return;
+ try{
+  const photoRows:number[][]=[];
+  let photoPixels=0;
+  for(const photo of photos??[]){
+   let canvas=photo.source as HTMLCanvasElement;
+   if(!(canvas as any)._id){
+    const img=photo.source as HTMLImageElement;
+    if(!(img as any)._img||!img.naturalWidth||!img.naturalHeight)return;
+    photoPixels+=img.naturalWidth*img.naturalHeight;
+    if(photoPixels>16_000_000)return;
+    const cached=nativePhotoSurfaces.get(img);
+    if(cached)canvas=cached;
+    else{
+     canvas=document.createElement('canvas');canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;
+     const g=canvas.getContext('2d');if(!g)return;g.drawImage(img,0,0);nativePhotoSurfaces.set(img,canvas);
+    }
+   }
+   photoRows.push([(canvas as any)._id,...photo.rect,...photo.uv,...photo.clip]);
+  }
+  const output=nativeMaskSurface.get(source)??document.createElement('canvas');
+  nativeMaskSurface.set(source,output);
+  if(output.width!==width)output.width=width;
+  if(output.height!==height)output.height=height;
+  return bridge(sourceId,(output as any)._id,batch,layers,photoRows,
+   Math.max(1,Math.min(width,Math.ceil(limit?.w??width))),Math.max(1,Math.min(height,Math.ceil(limit?.h??height))))?output:undefined;
+ }catch{return;}
+}
+
 export function drawBackdropMaskBatch(ctx:CanvasRenderingContext2D,layers:BackdropMaskLayer[],photos?:BackdropPhotoLayer[],limit?:{w:number;h:number}){
  layers=layers.filter(layer=>layer.opacity>0);
  if(!layers.length)return;let renderer:MaskGpu|null=null;const start=performance.now();
  try{
-  renderer=maskRenderer();
-  if(!renderer)throw Error('mask batch fallback');const output=renderer.renderBatch(ctx.canvas,layers,photos,limit);backdropMaskDiagnostics.gpuFrames+=layers.length;backdropMaskDiagnostics.renderMs=performance.now()-start;
+  let output:HTMLCanvasElement|undefined;
+  if(typeof (globalThis as any).__ncBackdropMasks==='function'){
+   const {width,height}=ctx.canvas;
+   output=tryNativeMasks(ctx.canvas,layers.map(layer=>nativeMaskLayer(layer,
+    maskPhysicalBounds(layer.matrix,layer.w,layer.h,width,height,2),true)),width,height,true,photos,limit);
+  }
+  if(!output){
+   renderer=maskRenderer();
+   if(!renderer)throw Error('mask batch fallback');
+   output=renderer.renderBatch(ctx.canvas,layers,photos,limit);
+  }backdropMaskDiagnostics.gpuFrames+=layers.length;backdropMaskDiagnostics.renderMs=performance.now()-start;
   const t=performance.now();ctx.save();try{
    // 材質範圍外沒動到的廣色域像素保持原樣。聯集的輪廓全部共用同一個繞行方向，就算物件被鏡像也一樣
    ctx.beginPath();for(const layer of layers){const m=layer.matrix;ctx.setTransform(m.a,m.b,m.c,m.d,m.e,m.f);const shape=maskGeometry(layer.kind,layer.settings),reverse=m.a*m.d-m.b*m.c<0;
@@ -377,16 +438,25 @@ export function drawBackdropMask(ctx:CanvasRenderingContext2D,kind:string,w:numb
  if(w<=0||h<=0)return;const m=ctx.getTransform();if(![m.a,m.b,m.c,m.d,m.e,m.f].every(Number.isFinite)||Math.abs(m.a*m.d-m.b*m.c)<1e-8)return;
  const sigma=kind.includes('frost')?Math.min(w*Math.hypot(m.a,m.b),h*Math.hypot(m.c,m.d))*.12*(settings.maskAmount??50)/100:0;
  const b=maskPhysicalBounds(m,w,h,source.width,source.height,Math.max(sigma*3,kind==='mask-mosaic'||kind==='mask-bricks'?Math.max(w*Math.hypot(m.a,m.b),h*Math.hypot(m.c,m.d))*.1:0)+2);if(!b.width||!b.height)return;
- let renderer:MaskGpu|null=null,output:HTMLCanvasElement;const renderStart=performance.now();
+ let renderer:MaskGpu|null=null,output:HTMLCanvasElement,native=false;const renderStart=performance.now();
  try{
-  renderer=maskRenderer();
-  output=renderer?renderer.render(source,m,w,h,kind,settings,b,sigma,sourceStamp,sourceKey):fallbackMask(source,m,w,h,kind,settings,b,sigma);
-  if(renderer)backdropMaskDiagnostics.gpuFrames++;else backdropMaskDiagnostics.cpuFrames++;
+  let result:HTMLCanvasElement|undefined;
+  if(typeof (globalThis as any).__ncBackdropMasks==='function'){
+   const frost=kind.includes('frost'),bandwidth=blurBandwidth(sigma);
+   const downsampled=frost&&!(kind==='mask-frost-feather'&&(settings.maskFeather??35)>0);
+   result=tryNativeMasks(source,[nativeMaskLayer({kind,w,h,matrix:m,settings,opacity:1},b,false)],
+    downsampled?Math.max(1,Math.ceil(source.width*bandwidth)):b.width,
+    downsampled?Math.max(1,Math.ceil(source.height*bandwidth)):b.height,false);
+  }
+  native=!!result;
+  if(!result)renderer=maskRenderer();
+  output=result??(renderer?renderer.render(source,m,w,h,kind,settings,b,sigma,sourceStamp,sourceKey):fallbackMask(source,m,w,h,kind,settings,b,sigma));
+  if(renderer||native)backdropMaskDiagnostics.gpuFrames++;else backdropMaskDiagnostics.cpuFrames++;
  }catch(error){dropRenderer(renderer);renderer=null;backdropMaskDiagnostics.lastError=String(error);backdropMaskDiagnostics.cpuFrames++;console.warn('遮罩 GPU 改用安全備援',error);output=fallbackMask(source,m,w,h,kind,settings,b,sigma);}
  backdropMaskDiagnostics.renderMs=performance.now()-renderStart;const compositeStart=performance.now();ctx.save();try{
   // 形狀交給原生的解析裁切，不是低解析度的模糊點陣
   clipMask(ctx,w,h,maskGeometry(kind,settings));
-  if(renderer&&kind.includes('frost')){
+  if((renderer||native)&&kind.includes('frost')&&!(native&&kind==='mask-frost-feather'&&(settings.maskFeather??35)>0)){
    const sx=output.width*b.left/source.width,sy=output.height*b.top/source.height,sw=output.width*b.width/source.width,sh=output.height*b.height/source.height;
    if(kind==='mask-frost-feather'&&(settings.maskFeather??35)>0){
     const surface=featherSurfaces.get(ctx.canvas)??document.createElement('canvas');featherSurfaces.set(ctx.canvas,surface);
