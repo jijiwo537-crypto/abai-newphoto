@@ -105,6 +105,12 @@
 - 隨機圖樣類特效（掃描切片等）在雜湊剛好貼著門檻的那幾列可能選到不同的列（同一個效果、同樣密度）
 - 網頁「調色＋光學」一步做完的 GPU 路線順序跟網頁自己其他路線不一致；原生照正規順序（調色 → 光學）
 
+## 回歸測試怎麼跑
+
+`npm test`（＝ `node --import ./tests/support/collage-source.mjs --test tests/*.test.mjs`）。
+創意拼圖的繪製程式搬到 utils/collage*.ts 之後，很多舊測試仍直接比對 CollageTool.tsx 的原始碼文字；
+預載的 collage-source.mjs 在讀檔時把每一行「呼叫共用模組」換回那段程式的原文，那些測試不用改、檢查內容不變。
+
 ## 協作（Claude ＋ Codex）
 
 - 分工與檔案歸屬見 tests/native-parity/CODEX.md。各自在自己的分支，合併前由 Claude 審查。
