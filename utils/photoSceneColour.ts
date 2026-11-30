@@ -185,8 +185,11 @@ export class PhotoSceneColour {
  private canPair(fx:PhotoFx){return !!getLoadedLut(fx.lut)&&photoFxParams(fx).hsl.every(b=>!b.h&&!b.s&&!b.l);}
  private bakeKey(fx:PhotoFx){return this.canPair(fx)?'pair:'+colorKeyOf({...fx,lutAmount:100}):colorKeyOf(fx);}
  private setFilmWeight(){const gl=this.gl!;gl.uniform1f(uniformLocation(gl,this.program!,'filmWeight'),Math.pow((this.latestFx.lutAmount??100)/100,2));}
+ private lastCounted='';
  private recordFrame(){
   const displayed=this.paired?this.key+'|amount:'+(this.latestFx.lutAmount??100):this.key;
+  /* 測試用計數（一直開著，成本只有一個加法）：拖滑桿時畫面實際換了幾次 */
+  if(displayed!==this.lastCounted){this.lastCounted=displayed;const q=(globalThis as any).__sceneColourStats||((globalThis as any).__sceneColourStats={frames:0,bakes:[] as number[]});q.frames++;}
   if(!import.meta.env.DEV||this.canvas.dataset.presentedColourKey===displayed)return;
   this.canvas.dataset.presentedColourKey=displayed;
   const times=JSON.parse(this.canvas.dataset.colourFrameTimes||'[]');times.push(performance.now());this.canvas.dataset.colourFrameTimes=JSON.stringify(times.slice(-100));
@@ -214,6 +217,7 @@ export class PhotoSceneColour {
       gl.drawArrays(gl.TRIANGLES,0,3);this.recordFrame();
       // 還沒顯示（見 draw）：讓擁有者現在用它重畫
       if(this.canvas.style.display==='none')this.onReady?.();
+      {const q=(globalThis as any).__sceneColourStats||((globalThis as any).__sceneColourStats={frames:0,bakes:[] as number[]});q.bakes.push(performance.now()-this.workerStarted);if(q.bakes.length>200)q.bakes.shift();}
       if(import.meta.env.DEV){const jobs=JSON.parse(this.canvas.dataset.colourJobs||'[]');jobs.push({at:performance.now(),bake:e.data.bakeMs,total:performance.now()-this.workerStarted});this.canvas.dataset.colourJobs=JSON.stringify(jobs.slice(-100));}
      }
      this.runWorker();

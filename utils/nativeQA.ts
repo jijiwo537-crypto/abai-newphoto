@@ -779,6 +779,38 @@ async function scenarioPro(run: string) {
     }
   };
 
+  /* 單張照片拖調節：點畫面上一張照片 → 調節 → 亮度／曝光／對比各拖 60 格。
+     同時記：滑桿每一格的時間、拖的過程中畫面「實際換了幾次」（畫面一格一格就是這個數字遠小於 60）、
+     背景算色表一次要多久 */
+  const photoTune = (enter: (f: File[]) => void, withGlobal = false) => async (): Promise<StepOut> => {
+    const f = await photos(5); (window as any).__abaiQAFiles = () => f;
+    const lines: string[] = []; let allOk = true;
+    try {
+      enter(f); await settle(); await sleep(800);
+      const tab = document.querySelector('[data-creative-tab="objedit"]') as HTMLElement | null; if (tab) { click(tab); await sleep(1000); }
+      /* 先在「全部照片」套一個濾鏡（實際使用時很常見），再去調單張：這時每一格可能要重拼整張＋重套整體濾鏡 */
+      if (withGlobal) { const f1 = buttons().find(b => (b.textContent || '').trim() === 'F1'); if (!f1) return { ok: false, detail: '找不到整體濾鏡 F1' }; click(f1); await sleep(2500); }
+      const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
+      const r = st.getBoundingClientRect(); await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3); await sleep(1200);
+      if (withGlobal) lines.push('（已先套整體濾鏡 F1）');
+      const tune = buttons().find(b => (b.textContent || '').trim() === '調節'); if (!tune) return { ok: false, detail: '點了照片之後找不到「調節」' };
+      click(tune); await sleep(900);
+      for (const name of ['亮度', '曝光', '對比']) {
+        const b = buttons().find(x => (x.textContent || '').includes(name)); if (!b) { lines.push(`✗ 找不到「${name}」`); allOk = false; continue; }
+        click(b); await sleep(700);
+        const sl = visibleSliders()[0]; if (!sl) { lines.push(`✗ 「${name}」沒有滑桿`); allOk = false; continue; }
+        const q = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] as number[] }); const f0 = q.frames, b0 = q.bakes.length;
+        const fl = await dragSlider(sl, 60);
+        const shown = q.frames - f0, bakes = (q.bakes as number[]).slice(b0).sort((a, b) => a - b);
+        const bakeMed = bakes.length ? bakes[Math.floor(bakes.length / 2)].toFixed(0) : '-';
+        const ok = smooth(fl) && shown >= 40; if (!ok) allOk = false;
+        lines.push(`${ok ? '✓' : '✗'} ${name}：${fmt(fl)}；拖 60 格畫面實際換了 ${shown} 次；背景算色表中位 ${bakeMed}ms（${bakes.length} 次）`);
+      }
+      return { ok: allOk, detail: lines.join('；') };
+    } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+    finally { await backHome(); await sleep(800); }
+  };
+
   /* ── 測試清單：每個功能、每種情況 ── */
   const steps: { id: string; name: string; run: () => Promise<StepOut> }[] = [
     { id: 'edit48', name: '修圖：4800 萬像素＋濾鏡＋特效', run: tool(TOOL_ENTRY.edit, () => photos(1, { w: 8064, h: 6048 }), /修下一張/, 1, filterAndFx) },
@@ -800,6 +832,9 @@ async function scenarioPro(run: string) {
     }, { enter: pickInto('collage') }) },
     { id: 'layout20', name: '跨頁拼圖：20 張', run: tool(TOOL_ENTRY.layout, () => photos(20), /拼下一組/, 1) },
     { id: 'video', name: '影片匯出：創意拼圖 2 張', run: videoExport },
+    { id: 'tuneEditCollage', name: '流暢度：編輯裡的拼圖，單張照片拖調節', run: photoTune(pickInto('collage')) },
+    { id: 'tuneEditCollageGlobal', name: '流暢度：編輯裡的拼圖，先套整體濾鏡再拖單張調節', run: photoTune(pickInto('collage'), true) },
+    { id: 'tuneCollage', name: '流暢度：創意拼圖，單張照片拖調節（對照）', run: photoTune(enterTool(TOOL_ENTRY.collage)) },
     { id: 'deepEdit', name: '全面操作：修圖（每個分頁、每個工具、每個滑桿）', run: explore(enterTool(TOOL_ENTRY.edit), () => photos(1), 120, { flowName: '流暢度：修圖' }) },
     { id: 'deepBatch', name: '全面操作：批量修圖 3 張', run: explore(enterTool(TOOL_ENTRY.edit), () => photos(3, { mixed: true }), 80) },
     { id: 'deepBeauty', name: '全面操作：人像', run: explore(enterTool(TOOL_ENTRY.beauty), () => photos(1), 60, { flowName: '流暢度：人像' }) },
