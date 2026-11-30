@@ -52,13 +52,15 @@ jobs:
         run: ./colortest golden
       - name: Metal 套色彩表（編譯機沒有 Metal 時標成略過）
         run: |
-          swiftc -O ios/App/App/ABAIFxEngine.swift tests/native-parity/color/metal.swift -o metaltest
+          mkdir -p /tmp/mt && cp tests/native-parity/color/metal.swift /tmp/mt/main.swift
+          swiftc -O ios/App/App/ABAIFxEngine.swift /tmp/mt/main.swift -o metaltest
           set +e; ./metaltest golden; code=$?; set -e
           if [ $code -eq 2 ]; then echo "::warning::這台編譯機沒有 Metal，GPU 比對要在實機上跑"; exit 0; fi
           exit $code
       - name: 正式引擎（逐像素浮點）外觀 ΔE2000 比對
         run: |
-          swiftc -O ios/App/App/ABAIColorCore.swift ios/App/App/ABAIDevelop.swift tests/native-parity/color/develop.swift -o developtest
+          mkdir -p /tmp/dt && cp tests/native-parity/color/develop.swift /tmp/dt/main.swift
+          swiftc -O ios/App/App/ABAIColorCore.swift ios/App/App/ABAIDevelop.swift /tmp/dt/main.swift -o developtest
           set +e; ./developtest golden; code=$?; set -e
           if [ $code -eq 2 ]; then echo "::warning::這台編譯機沒有 Metal，GPU 比對要在實機上跑"; exit 0; fi
           exit $code
