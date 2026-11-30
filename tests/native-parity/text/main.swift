@@ -32,6 +32,13 @@ let sem = DispatchSemaphore(value: 0); var antonOK = false
 ABAIFontLoader.load(family: "Anton", source: (meta["anton"] as? [String: String]) ?? [:]) { ok in antonOK = ok; sem.signal() }
 _ = sem.wait(timeout: .now() + 60)
 print("Anton 字體：\(antonOK ? "下載、登記完成" : "✗ 失敗")")
+// 網頁頁面也載入了預設字體（Noto Sans TC）：一樣的來源下載、登記
+for (fam, src) in (meta["fonts"] as? [String: [String: String]]) ?? [:] {
+    let sm = DispatchSemaphore(value: 0); var ok = false
+    ABAIFontLoader.load(family: fam, source: src) { r in ok = r; sm.signal() }
+    _ = sm.wait(timeout: .now() + 90)
+    print("\(fam) 字體：\(ok ? "下載、登記完成" : "✗ 失敗")")
+}
 
 print("字體就緒，載入共用核心…")
 let core = ABAICore(path: CommandLine.arguments[2], navigator: nav)

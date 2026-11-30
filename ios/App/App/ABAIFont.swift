@@ -106,7 +106,13 @@ final class ABAIFont {
             rest = rest[rest.index(after: sp)...]
         }
         guard let sz = size else { return nil }
-        let fams = rest.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) }.filter { !$0.isEmpty }
+        // CSS：有引號的是字型的名稱（"sans-serif" 就是找一個叫 sans-serif 的字型，找不到就跳過），沒引號的才是泛用字體。
+        // 泛用字體記成「?sans-serif」，跟真的名稱分開
+        let fams = rest.split(separator: ",").map { part -> String in
+            let t = part.trimmingCharacters(in: .whitespaces)
+            if t.hasPrefix("\"") || t.hasPrefix("'") { return t.trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) }
+            return generic(t) != nil ? "?" + t : t
+        }.filter { !$0.isEmpty && $0 != "?" }
         guard !fams.isEmpty else { return nil }
         return Spec(families: fams, size: sz, weight: weight, italic: italic)
     }
@@ -151,7 +157,7 @@ final class ABAIFont {
             }
             return (parts[0], Array(parts.dropFirst()), used >= 600, best.italic)
         }
-        let name = generic(fam) ?? fam
+        let name = fam.hasPrefix("?") ? (generic(String(fam.dropFirst())) ?? String(fam.dropFirst())) : fam
         var traits: [CFString: Any] = [:]
         var sym: CTFontSymbolicTraits = []
         if spec.weight >= 600 { sym.insert(.traitBold) }
@@ -193,7 +199,7 @@ final class ABAIFont {
     private static func resolve(_ spec: Spec) -> ABAIFont {
         var found: [(CTFontDescriptor, [CTFontDescriptor], Bool, Bool)] = []
         for fam in spec.families { if let r = descriptors(fam, spec) { found.append((r.primary, r.extra, r.isBold, r.isItalic)) } }
-        if found.isEmpty, let r = descriptors("sans-serif", spec) { found.append((r.primary, r.extra, r.isBold, r.isItalic)) }
+        if found.isEmpty, let r = descriptors("?sans-serif", spec) { found.append((r.primary, r.extra, r.isBold, r.isItalic)) }
         let (primary, extra, isBold, isItalic) = found[0]
         // 備用清單：主字型其餘的分包 → 後面的家族（含它們的分包）→ 系統預設備用清單（CoreText 本身會接上）
         var cascade = extra
