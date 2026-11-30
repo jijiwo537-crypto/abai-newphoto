@@ -70,6 +70,10 @@ on:
       - 'tests/native-parity/warp/**'
       - 'tests/native-parity/masks/**'
   workflow_dispatch:
+# GitHub 的 Mac 測試機容量很少：同一時間只跑一輪（後來的排隊；排隊中只留最新的一輪），不然互相搶機器、排 15 分鐘就被放棄
+concurrency:
+  group: native-parity-mac
+  cancel-in-progress: false
 jobs:
   golden:
     runs-on: ubuntu-24.04
