@@ -84,7 +84,8 @@ for c in meta {
         let mine = lab(Double(got[px * 4]), Double(got[px * 4 + 1]), Double(got[px * 4 + 2]))
         des.append(de2000(lab(v[0], v[1], v[2]), mine))
         let e = ABAIColorCore.exactPixel(D, img[px * 4], img[px * 4 + 1], img[px * 4 + 2])
-        exact.append(de2000(lab(e.0, e.1, e.2), mine))
+        // 參考值也照輸出一樣取整成 8 位元：比的是引擎算得對不對，不是 8 位元取整本身的誤差
+        exact.append(de2000(lab(e.0.rounded(), e.1.rounded(), e.2.rounded()), mine))
     }
     des.sort(); exact.sort()
     let st = { (a: [Double]) in (a.reduce(0, +) / Double(a.count), a[a.count * 99 / 100], a.last!) }
