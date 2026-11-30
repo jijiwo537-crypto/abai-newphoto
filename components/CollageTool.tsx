@@ -2731,13 +2731,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const [stripeAPick, setStripeAPick] = useState<string | null>(null);
 
   /* 第二個顏色也一樣：沒挑過存 null。
-     格紋：第二個顏色（底色）跟著遮罩顏色走、第一個顏色（格線）預設白色 —— 格紋鋪在遮罩色塊上，底色就該是遮罩本身的顏色。
-     條紋：維持原本（第一個跟著遮罩、第二個白色）。 */
+     條紋、格紋：第二個顏色（底色）跟著遮罩顏色走、第一個顏色預設白色 —— 紋理鋪在遮罩色塊上，底色就該是遮罩本身的顏色。 */
   const [stripeBPick, setStripeBPick] = useState<string | null>(null);
-  const isGingham = patternType === 'gingham';
-  const stripeB = stripeBPick || (isGingham ? maskColor : '#FFFFFF');
+  const stripeB = stripeBPick || maskColor;
   const setStripeB = (c: string) => setStripeBPick(c);
-  const stripeA = stripeAPick || (isGingham ? '#FFFFFF' : texStripeColorFor(maskColor));
+  const stripeA = stripeAPick || '#FFFFFF';
   const dotColor = dotPick || texDotColorFor(maskColor);
   const setStripeA = (c: string) => setStripeAPick(c);
   const [saveState, setSaveState] = useState<'idle' | 'processing' | 'success'>('idle');
