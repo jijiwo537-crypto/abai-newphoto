@@ -19,14 +19,14 @@ cleanup() {
     git -C "$REPO" worktree remove --force "$WORK" >/dev/null 2>&1 || true
   fi
   if [ -n "$TEMP" ]; then
-    case "$TEMP" in /tmp/abai-phone.*) rm -rf -- "$TEMP" ;; esac
+    case "$TEMP" in /tmp/abai-phone.*) rm -r -- "$TEMP" >/dev/null 2>&1 || true ;; esac
   fi
 }
 on_error() {
-  local code=$?
+  local failure_code=$?
   trap - ERR
   echo
-  echo "✗ $STAGE 失敗（代碼 $code）。手機上的舊版沒有被替換。"
+  echo "✗ ${STAGE} 失敗（代碼 ${failure_code}）。手機上的舊版沒有被替換。"
   if [ -n "$TEMP" ] && [ -f "$TEMP/xcodebuild.log" ]; then
     echo '── Xcode 錯誤 ──'
     grep -E 'error:|BUILD FAILED|No profiles for|No Account for Team' "$TEMP/xcodebuild.log" | head -35 || true
@@ -35,7 +35,7 @@ on_error() {
   fi
   echo "完整紀錄：$LOG"
   if [ -t 0 ] && [ "${ABAI_CI:-0}" != 1 ]; then read -r -p '按 Enter 關閉…' _; fi
-  exit "$code"
+  exit "${failure_code}"
 }
 trap cleanup EXIT
 trap on_error ERR
@@ -53,7 +53,15 @@ xcodebuild -version >/dev/null
 if [ "${ABAI_CI:-0}" != 1 ]; then
   [ -n "$TEAM" ] || TEAM="$(cat "$HOME/.abai-team-id" 2>/dev/null || true)"
   [ -n "$TEAM" ] || { echo '找不到開發團隊 ID；請在桌面啟動「更新ABAI到手機.command」。'; false; }
-  xcrun devicectl list devices | grep -q "$PHONE"
+  DEVICE_LIST="$(xcrun devicectl list devices)"
+  grep -Fq "$PHONE" <<< "$DEVICE_LIST" || { echo '找不到已連線的 iPhone。請確認手機已解鎖並信任這台 Mac。'; false; }
+fi
+
+STAGE='磁碟空間檢查'
+FREE_MB="$(df -Pm "$REPO" | awk 'NR == 2 { print $4 }')"
+if [ "$FREE_MB" -lt "${ABAI_MIN_FREE_MB:-1500}" ]; then
+  echo "Mac 可用空間只有 ${FREE_MB} MB，建置至少需要 1500 MB；請先清理可重建的快取。"
+  false
 fi
 
 STAGE='下載 GitHub 最新版本'
