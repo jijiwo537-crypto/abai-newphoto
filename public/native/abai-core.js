@@ -129,9 +129,21 @@
   C.getContextAttributes = function () { return { alpha: true, colorSpace: 'srgb', desynchronized: false, willReadFrequently: false }; };
 
   /* 畫布：寬高改了就重新配置（跟網頁一樣：內容清空、狀態重設） */
-  /* 畫布不用了（JS 回收）就通知原生釋放那塊點陣：不然每開一張就永遠佔著記憶體 */
-  var reg = typeof FinalizationRegistry === 'function' ? new FinalizationRegistry(function (id) { nc('free', id, []); }) : null;
-  function Canvas(w, h) { this._w = w || 300; this._h = h || 150; this._id = nc('new', 0, [this._w, this._h]); this._ctx = null; this.style = {}; if (reg) reg.register(this, this._id); }
+  /* 畫布不用了（JS 回收）就請原生釋放那塊點陣：不然每開一張就永遠佔著記憶體。
+     不用 FinalizationRegistry：它的通知要靠事件循環才會送出，共用核心跑在背景佇列上（沒有事件循環），永遠等不到。
+     改成記每張畫布的弱參照，回收過後（__ncSweep，原生在 GC 之後呼叫；每開 64 張也掃一次）已經被回收的就釋放 */
+  var live = [], made = 0;
+  function sweep() {
+    if (typeof WeakRef !== 'function') return 0;
+    var keep = [], freed = 0;
+    for (var i = 0; i < live.length; i++) { if (live[i].r.deref()) keep.push(live[i]); else { nc('free', live[i].id, []); freed++; } }
+    live = keep; return freed;
+  }
+  G.__ncSweep = sweep;
+  function Canvas(w, h) {
+    this._w = w || 300; this._h = h || 150; this._id = nc('new', 0, [this._w, this._h]); this._ctx = null; this.style = {};
+    if (typeof WeakRef === 'function') { live.push({ r: new WeakRef(this), id: this._id }); if (++made % 64 === 0) sweep(); }
+  }
   Object.defineProperty(Canvas.prototype, 'width', { get: function () { return this._w; }, set: function (v) { v = Math.max(0, Math.floor(+v) || 0); this._w = v; nc('resize', this._id, [this._w, this._h]); if (this._ctx) this._ctx._reset(); } });
   Object.defineProperty(Canvas.prototype, 'height', { get: function () { return this._h; }, set: function (v) { v = Math.max(0, Math.floor(+v) || 0); this._h = v; nc('resize', this._id, [this._w, this._h]); if (this._ctx) this._ctx._reset(); } });
   Canvas.prototype.getContext = function (t) { if (t !== '2d') return null; return this._ctx || (this._ctx = new Ctx(this)); };

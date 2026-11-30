@@ -25,7 +25,10 @@ final class ABAICore {
             host.install(in: ctx)
             // 原生畫布佔太多時：排在核心佇列上（JS 這一段跑完之後）請 JS 回收，不用的畫布會通知原生釋放
             host.onPressure = { [weak self] in
-                self?.queue.async { [weak self] in if let c = self?.context?.jsGlobalContextRef { JSGarbageCollect(c) } }
+                self?.queue.async { [weak self] in
+                    guard let ctx = self?.context, let c = ctx.jsGlobalContextRef else { return }
+                    JSGarbageCollect(c); ctx.evaluateScript("typeof __ncSweep === 'function' && __ncSweep()")
+                }
             }
             // 波浪、動畫變形改用 Metal（Metal 不能用時 JS 自動走原本路線）
             ABAIGLHost.install(in: ctx, host: host)
@@ -79,7 +82,12 @@ final class ABAICore {
         queue.sync { guard let c = context, let k = core else { return nil }; return body(c, k) }
     }
     /// 請 JavaScriptCore 回收不用的物件（畫布回收後會通知原生釋放點陣）。不能在 JS 正在執行時呼叫：排在核心佇列上
-    func collectGarbage() { queue.sync { if let c = context?.jsGlobalContextRef { JSGarbageCollect(c) } } }
+    func collectGarbage() {
+        queue.sync {
+            guard let ctx = context, let c = ctx.jsGlobalContextRef else { return }
+            JSGarbageCollect(c); ctx.evaluateScript("typeof __ncSweep === 'function' && __ncSweep()")
+        }
+    }
     /// 在同一個環境再執行一段程式（測試場景之類）
     @discardableResult
     func evaluate(_ code: String) -> JSValue? { queue.sync { lastError = nil; return context?.evaluateScript(code) } }
