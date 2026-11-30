@@ -207,7 +207,7 @@ open(os.path.join(out, '報告.txt'), 'w', encoding='utf-8').write(text)
 print(text)
 PY
 pbcopy < "$OUT/報告.txt" 2>/dev/null && say "報告已複製到剪貼簿：直接貼給 Claude 就好"
-say "完整資料在桌面：$OUT（報告.txt、測試紀錄、穩定性紀錄、閃退報告）"
+say "完整資料在桌面：${OUT}（報告.txt、測試紀錄、穩定性紀錄、閃退報告）"
 open "$OUT" 2>/dev/null || true
 [ -t 0 ] && read -r -p '按 Enter 關閉…' _
 exit 0
