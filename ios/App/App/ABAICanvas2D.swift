@@ -109,6 +109,27 @@ final class ABAICanvas2D {
         guard let tp = p.copy(using: &t) else { return }
         paint { ctx.addPath(tp); ctx.setFillColor(state.fill); ctx.fillPath(using: rule == "evenodd" ? .evenOdd : .winding) }
     }
+    /// 重播共用核心錄下的畫布指令（ABAICore.recordPath）：B 開新路徑、M L Q C A E R Z 加路徑、F 依當時的透明度填色
+    func replay(_ ops: [[Any]]) {
+        let base = globalAlpha
+        func n(_ op: [Any], _ i: Int) -> CGFloat { CGFloat((op[i] as? NSNumber)?.doubleValue ?? 0) }
+        for op in ops {
+            guard let k = op.first as? String else { continue }
+            switch k {
+            case "B": beginPath()
+            case "M": moveTo(n(op, 1), n(op, 2))
+            case "L": lineTo(n(op, 1), n(op, 2))
+            case "Q": quadraticCurveTo(n(op, 1), n(op, 2), n(op, 3), n(op, 4))
+            case "C": bezierCurveTo(n(op, 1), n(op, 2), n(op, 3), n(op, 4), n(op, 5), n(op, 6))
+            case "A": arc(n(op, 1), n(op, 2), n(op, 3), n(op, 4), n(op, 5), n(op, 6) != 0)
+            case "E": ellipse(n(op, 1), n(op, 2), n(op, 3), n(op, 4), n(op, 5), n(op, 6), n(op, 7), n(op, 8) != 0)
+            case "R": rect(n(op, 1), n(op, 2), n(op, 3), n(op, 4))
+            case "Z": closePath()
+            case "F": globalAlpha = base * n(op, 1); fill(op.count > 2 ? (op[2] as? String ?? "nonzero") : "nonzero"); globalAlpha = base
+            default: break
+            }
+        }
+    }
     func clip(_ rule: String = "nonzero") { ctx.addPath(path); ctx.clip(using: rule == "evenodd" ? .evenOdd : .winding) }
     func fillRect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) { let p = path; beginPath(); rect(x, y, w, h); fill(); path = p }
     func clearRect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) {

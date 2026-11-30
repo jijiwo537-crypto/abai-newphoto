@@ -25,6 +25,8 @@ on:
       - 'ios/App/App/ABAISVGPath.swift'
       - 'ios/App/App/ABAICore.swift'
       - 'utils/shapePaths.ts'
+      - 'utils/holeShapes.ts'
+      - 'utils/vectorShapes.ts'
       - 'utils/*Shapes.ts'
       - 'scripts/build-native-core.mjs'
       - 'public/native/**'
@@ -66,6 +68,7 @@ jobs:
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/collage node tests/native-parity/collage/gen-golden.cjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/pattern node tests/native-parity/pattern/gen-golden.cjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/shapes node tests/native-parity/shapes/gen-golden.cjs
+      - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/holes node tests/native-parity/holes/gen-golden.cjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/fx node tests/native-parity/fx/gen-golden.cjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/optics node tests/native-parity/optics/gen-golden.cjs
       - uses: actions/upload-artifact@v4
@@ -142,3 +145,8 @@ jobs:
           mkdir -p /tmp/co && cp tests/native-parity/core/main.swift /tmp/co/main.swift
           swiftc -O ios/App/App/ABAICore.swift /tmp/co/main.swift -o coretest
           ./coretest golden/shapes public/native/abai-core.js
+      - name: 挖洞圖案（共用核心錄指令＋重播）vs 網頁 ΔE2000
+        run: |
+          mkdir -p /tmp/ho && cp tests/native-parity/holes/main.swift /tmp/ho/main.swift
+          swiftc -O ios/App/App/ABAICore.swift ios/App/App/ABAICanvas2D.swift tests/native-parity/common/deltaE.swift /tmp/ho/main.swift -o holetest
+          ./holetest golden/holes public/native/abai-core.js

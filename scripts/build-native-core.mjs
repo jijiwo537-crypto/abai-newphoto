@@ -8,7 +8,31 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const entry = path.join(root, '.qa-tmp', 'native-core-entry.ts');
 fs.mkdirSync(path.dirname(entry), { recursive: true });
-fs.writeFileSync(entry, `export { shapePathD, trackSquaresD, stitchLineD } from '../utils/shapePaths';\n`);
+fs.writeFileSync(entry, `export { shapePathD, trackSquaresD, stitchLineD } from '../utils/shapePaths';
+import { fillShapePath } from '../utils/holeShapes';
+import { VECTOR_SHAPES } from '../utils/vectorShapes';
+/* 記錄用的假畫布：網頁「用畫布指令描路徑」的函式照常執行，每個指令記成陣列（JSON），原生（ABAICanvas2D.replay）原樣重播。
+   不用逐行改寫那些函式，結果也一定跟網頁一樣 */
+export function recordPath(fn: (ctx: any) => void): string {
+  const ops: any[] = [];
+  const ctx: any = { globalAlpha: 1,
+    beginPath: () => ops.push(['B']), closePath: () => ops.push(['Z']),
+    moveTo: (x: number, y: number) => ops.push(['M', x, y]), lineTo: (x: number, y: number) => ops.push(['L', x, y]),
+    quadraticCurveTo: (a: number, b: number, x: number, y: number) => ops.push(['Q', a, b, x, y]),
+    bezierCurveTo: (a: number, b: number, c: number, d: number, x: number, y: number) => ops.push(['C', a, b, c, d, x, y]),
+    arc: (x: number, y: number, r: number, a0: number, a1: number, ccw?: boolean) => ops.push(['A', x, y, r, a0, a1, ccw ? 1 : 0]),
+    ellipse: (x: number, y: number, rx: number, ry: number, rot: number, a0: number, a1: number, ccw?: boolean) => ops.push(['E', x, y, rx, ry, rot, a0, a1, ccw ? 1 : 0]),
+    rect: (x: number, y: number, w: number, h: number) => ops.push(['R', x, y, w, h]),
+    fill: (a?: any) => ops.push(['F', ctx.globalAlpha, typeof a === 'string' ? a : 'nonzero']),
+    save: () => {}, restore: () => {}, clip: () => {}, translate: () => { throw Error('recordPath：不支援 translate'); },
+  };
+  fn(ctx);
+  return JSON.stringify(ops);
+}
+/** 挖洞圖案（utils/holeShapes.fillShapePath）的路徑指令 */
+export const holeShapeOps = (type: string, cx: number, cy: number, size: number) => recordPath(c => fillShapePath(c, type, cx, cy, size));
+export const vectorShapeIds = () => JSON.stringify(Object.keys(VECTOR_SHAPES));
+`);
 const tmp = path.join(root, '.qa-tmp', 'abai-core.js');
 execFileSync(path.join(root, 'node_modules/.bin/esbuild'), [entry, '--bundle', '--format=iife', '--global-name=ABAICore', '--platform=neutral',
   '--loader:.jpg=empty', '--loader:.png=empty', '--loader:.webp=empty', '--loader:.svg=dataurl', '--define:import.meta.env.DEV=false',

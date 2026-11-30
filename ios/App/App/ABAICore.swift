@@ -32,6 +32,11 @@ final class ABAICore {
             return r?.isString == true ? r?.toString() : nil
         }
     }
+    /// 挖洞圖案（utils/holeShapes.fillShapePath）錄下來的路徑指令，交給 ABAICanvas2D.replay 畫
+    func holeShapeOps(_ type: String, _ cx: Double, _ cy: Double, _ size: Double) -> [[Any]]? {
+        guard let json = call("holeShapeOps", [type, cx, cy, size]), let d = json.data(using: .utf8) else { return nil }
+        return try? JSONSerialization.jsonObject(with: d) as? [[Any]]
+    }
     /// 網頁 shapePathD（utils/shapePaths）：圖形的 SVG d 字串
     func shapePathD(_ kind: String, _ w: Double, _ h: Double, gridBaseW: Double? = nil, gridBaseH: Double? = nil, gridDotRadius: Double? = nil, ringReveal: Double? = nil) -> String? {
         var args: [Any] = [kind, w, h]

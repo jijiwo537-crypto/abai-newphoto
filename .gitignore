@@ -9,3 +9,4 @@ tests/native-parity/layout/out/
 tests/native-parity/collage/out/
 tests/native-parity/pattern/out/
 tests/native-parity/shapes/out/
+tests/native-parity/holes/out/
