@@ -62,7 +62,8 @@ final class ABAICanvasHost {
             // 0 尺寸或配置失敗的畫布：量字還是要回答（版面計算會用到），其他指令忽略
             if op == "call", s(0) == "measureText" { return measure(ABAICanvas2D(width: 1, height: 1), args) }
             if op == "call", s(0) == "getImageData" { let r = args.atIndex(1).toArray() as? [NSNumber] ?? []; return typedArray(count: r.count == 4 ? max(0, r[2].intValue * r[3].intValue * 4) : 0) }
-            return op == "set" ? true : nil
+            if op == "set" { return true }
+            return nil
         }
         switch op {
         case "set": return set(cv, s(0), a.count > 1 ? a[1] : nil)

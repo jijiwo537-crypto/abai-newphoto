@@ -110,7 +110,7 @@ final class ABAIFont {
                 let probe = CTFontCreateWithFontDescriptor(d, 12, nil)
                 guard let axes = CTFontCopyVariationAxes(probe) as? [[CFString: Any]],
                       axes.contains(where: { ($0[kCTFontVariationAxisIdentifierKey] as? NSNumber)?.uint32Value == 0x7767_6874 }) else { return d }
-                return CTFontDescriptorCreateCopyWithVariation(d, NSNumber(value: 0x7767_6874), CGFloat(used))
+                return CTFontDescriptorCreateCopyWithVariation(d, NSNumber(value: 0x7767_6874) as CFNumber, CGFloat(used))
             }
             return (parts[0], Array(parts.dropFirst()), used >= 600, best.italic)
         }
