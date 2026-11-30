@@ -93,7 +93,9 @@
 | 紋理（點點、星星、愛心、條紋、格紋） | ABAIPattern.swift | 24 組在門檻內 | ✅ |
 | SVG 路徑解析 | ABAISVGPath.swift | 59 種圖形 × 2 尺寸在門檻內 | ✅ |
 | 原生共用核心（JavaScriptCore 跑同一份純幾何） | ABAICore.swift、public/native/abai-core.js | 112 組圖形路徑逐字一致 | ✅ |
-| 遮罩層、挖洞圖案、發光、連線、物件（文字／圖形／符號／貼圖）、動畫 | — | — | 待做 |
+| 挖洞圖案（共用核心錄畫布指令、原生重播） | ABAICore.holeShapeOps、ABAICanvas2D.replay | 20 種 × 2 尺寸 vs 網頁 fillShapePath：平均 ΔE ≤ 0.12 | ✅ |
+| 遮罩層、發光、連線 | — | — | 待做 |
+| 物件（文字／符號／貼圖／圖形）、每種動畫：要求跟網頁完全一樣 | — | 文字／符號在 iOS 模擬器與實機比對（同一套 CoreText 字型與備用字型）；動畫逐格比對（第 0 格、中段、最後、循環接回） | 進行中 |
 | 原生畫面（UI、手勢、草稿、復原、存檔） | — | — | 待做 |
 
 已知取捨（第 2 階段）：
