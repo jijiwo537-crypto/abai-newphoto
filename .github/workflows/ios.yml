@@ -26,7 +26,8 @@ on:
       - 'utils/native.ts'
       - '.github/workflows/ios.yml'
 concurrency:
-  group: ios-${{ github.ref }}
+  # 手動跑的自動測試（workflow_dispatch）跟推送觸發的編譯分開排隊：推送不能把正在跑的測試取消掉
+  group: ios-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 jobs:
   build:
