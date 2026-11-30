@@ -2,7 +2,7 @@
  * 規矩跟 utils/native.ts 一樣：網頁版跑起來要跟沒有這個檔案時一模一樣 ——
  * 不是 App 就直接回 null，@capacitor/core 以外什麼都不載。 */
 import { Capacitor } from '@capacitor/core';
-import { isNative } from './native';
+import { isNative } from './isNative';
 
 const probes = new Map<string, Promise<any | null>>();
 

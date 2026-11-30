@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { transform } from 'esbuild';
 
-const source = fs.readFileSync(new URL('../components/GridLayoutTool.tsx', import.meta.url), 'utf8');
-const section = source.slice(source.indexOf('export const cornerR ='), source.indexOf('/* ── 圖片的外形'));
+// 圖形繪製搬到 utils/gridShapePaint.ts（網頁與原生共用）：兩個檔接起來讀（gridShapePaint 在前，區段順序跟原本一樣）
+const source = fs.readFileSync(new URL('../utils/gridShapePaint.ts', import.meta.url), 'utf8') + '\n' + fs.readFileSync(new URL('../components/GridLayoutTool.tsx', import.meta.url), 'utf8');
+// cornerR、roundRectPath 那一段（現在在 gridShapePaint.ts，下一個宣告是 isImgShaped）
+const section = source.slice(source.indexOf('export const cornerR ='), source.indexOf('export const isImgShaped'));
 const compiled = await transform(section, { loader: 'ts', format: 'esm' });
 const { cornerR, roundRectPath } = await import(`data:text/javascript;base64,${Buffer.from(compiled.code).toString('base64')}`);
 

@@ -5,7 +5,7 @@
  *   ‧ App 版：原生外掛 MemoryPressure（ios/App/App/MemoryPressurePlugin.swift）收到系統警告就通知這裡；
  *   ‧ 網頁版：瀏覽器沒有這個通知，改成「切到背景時」清一次（iOS 最常在背景時把網頁收掉）。
  * 登記的清理一定要是「清了之後畫面照樣正確、只是之後要重算／重讀」的東西。 */
-import { isNative } from './native';
+import { isNative } from './isNative';
 
 export type TrimLevel = 'background' | 'critical';
 type Trim = (level: TrimLevel) => void;

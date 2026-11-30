@@ -21,13 +21,8 @@ import { Capacitor } from '@capacitor/core';
 export const isHomeScreenWebApp = (): boolean =>
   (navigator as Navigator & { standalone?: boolean }).standalone === true && !isNative();
 
-export const isNative = (): boolean => {
-  try {
-    return Capacitor.isNativePlatform();
-  } catch {
-    return false;
-  }
-};
+export { isNative } from './isNative';
+import { isNative } from './isNative';
 
 /**
  * App 的自訂網址協定。第三方登入授權完，系統瀏覽器要靠它把使用者送回 App。
