@@ -255,6 +255,13 @@ final class ABAICanvas2D {
                 NSAttributedString.Key(kCTFontAttributeName as String): f.ctFont,
                 NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
             ])
+            // 逐字選字型（跟 WebKit 一樣：每個字連同疊加記號整串找第一個都有字形的字型），再交給 CoreText 排版
+            var loc = 0
+            for ch in text {
+                let len = String(ch).utf16.count
+                attr.addAttribute(NSAttributedString.Key(kCTFontAttributeName as String), value: f.font(for: String(ch)), range: NSRange(location: loc, length: len))
+                loc += len
+            }
             if state.letterSpacing != 0 { attr.addAttribute(NSAttributedString.Key(kCTKernAttributeName as String), value: state.letterSpacing, range: full) }
             // WebKit 合成粗體時，那個字型的每個字前進寬度多 1
             for r in fake { attr.addAttribute(NSAttributedString.Key(kCTKernAttributeName as String), value: state.letterSpacing + 1, range: r) }

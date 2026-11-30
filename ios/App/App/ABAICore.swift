@@ -23,6 +23,10 @@ final class ABAICore {
             guard let u = url, let code = try? String(contentsOf: u, encoding: .utf8), let ctx = JSContext() else { loadError = "找不到 abai-core.js"; return }
             ctx.exceptionHandler = { [weak self] _, e in self?.loadError = e?.toString() }
             host.install(in: ctx)
+            // 原生畫布佔太多時：排在核心佇列上（JS 這一段跑完之後）請 JS 回收，不用的畫布會通知原生釋放
+            host.onPressure = { [weak self] in
+                self?.queue.async { [weak self] in if let c = self?.context?.jsGlobalContextRef { JSGarbageCollect(c) } }
+            }
             // 波浪、動畫變形改用 Metal（Metal 不能用時 JS 自動走原本路線）
             ABAIGLHost.install(in: ctx, host: host)
             installTimers(ctx)

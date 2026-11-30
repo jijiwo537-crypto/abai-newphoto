@@ -17,6 +17,27 @@ final class ABAIFont {
     let weight: Int
     var wantsBold: Bool { weight >= 600 }
     private let primaryFamily: String
+    /// 字體清單依序的字型（主字型、它的分包、後面的家族與分包）：逐字選字型用（跟 WebKit 一樣）
+    let chain: [CTFont]
+    private var pick: [String: CTFont] = [:]
+    private let pickLock = NSLock()
+    /// 一個字（含後面的疊加記號）要用哪個字型：清單裡第一個整串都有字形的；都沒有就交給系統備用字型（CTFontCreateForString，WebKit 也是用它）
+    func font(for cluster: String) -> CTFont {
+        pickLock.lock(); if let f = pick[cluster] { pickLock.unlock(); return f }; pickLock.unlock()
+        let u = Array(cluster.utf16)
+        var chosen: CTFont? = nil
+        for f in chain {
+            var glyphs = [CGGlyph](repeating: 0, count: u.count)
+            if CTFontGetGlyphsForCharacters(f, u, &glyphs, u.count), !glyphs.contains(0) { chosen = f; break }
+        }
+        if chosen == nil {
+            // 整串沒有的話，至少讓「基本字」用清單裡有的字型（WebKit：疊加記號再各自找）
+            let fb = CTFontCreateForString(ctFont, cluster as CFString, CFRange(location: 0, length: u.count))
+            chosen = fb
+        }
+        pickLock.lock(); if pick.count > 4096 { pick.removeAll() }; pick[cluster] = chosen!; pickLock.unlock()
+        return chosen!
+    }
     /// 這個字型（主字型或備用字型）要不要合成粗體：要粗體、而它本身不是粗體（跟 WebKit 一樣看字型自己的字重）
     func needsFakeBold(_ font: CTFont?) -> Bool {
         guard wantsBold, let font = font else { return false }
@@ -32,7 +53,7 @@ final class ABAIFont {
     var intAscent: Int { Int(ascent.rounded()) }
     var intDescent: Int { Int(descent.rounded()) }
 
-    private init(_ f: CTFont, size: CGFloat, syntheticBold: Bool, weight: Int) { ctFont = f; self.size = size; self.syntheticBold = syntheticBold; self.weight = weight; primaryFamily = CTFontCopyFamilyName(f) as String }
+    private init(_ f: CTFont, size: CGFloat, syntheticBold: Bool, weight: Int, chain: [CTFont]) { ctFont = f; self.size = size; self.syntheticBold = syntheticBold; self.weight = weight; primaryFamily = CTFontCopyFamilyName(f) as String; self.chain = chain }
 
     struct Spec: Hashable { var families: [String]; var size: CGFloat; var weight: Int; var italic: Bool }
 
@@ -187,6 +208,11 @@ final class ABAIFont {
         let fakeItalic = spec.italic && !isItalic
         if fakeItalic { m = CGAffineTransform(a: 1, b: 0, c: tan(14 * .pi / 180), d: 1, tx: 0, ty: 0) }
         let font = withUnsafePointer(to: &m) { CTFontCreateWithFontDescriptor(desc, spec.size, fakeItalic ? $0 : nil) }
-        return ABAIFont(font, size: spec.size, syntheticBold: spec.weight >= 600 && !isBold, weight: spec.weight)
+        // 清單依序的字型：主字型（含合成斜體）放第一個，其餘照 CSS 順序
+        var chain: [CTFont] = [font]
+        for d in (extra + found.dropFirst().flatMap { [$0.0] + $0.1 }) {
+            chain.append(withUnsafePointer(to: &m) { CTFontCreateWithFontDescriptor(d, spec.size, fakeItalic ? $0 : nil) })
+        }
+        return ABAIFont(font, size: spec.size, syntheticBold: spec.weight >= 600 && !isBold, weight: spec.weight, chain: chain)
     }
 }

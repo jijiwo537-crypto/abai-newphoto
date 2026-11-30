@@ -18,6 +18,9 @@ final class ABAICanvasHost {
     private(set) var livePixels = 0
     /// 目前還沒釋放的畫布數（診斷用）
     var liveCanvases: Int { sizes.count }
+    /// 畫布佔的像素超過這個量就請 JS 回收一次（JS 不知道原生點陣有多大，不會自己回收）。ABAICore 設定實際動作
+    var onPressure: (() -> Void)?
+    private var pressureAt = 48_000_000
     /// 診斷用：累計呼叫次數與最後一個指令（看門狗執行緒讀，可能不同步，只看大概）
     static var calls = 0
     static var lastOp = ""
@@ -41,6 +44,8 @@ final class ABAICanvasHost {
         guard w > 0, h > 0, w <= 16384, h <= 16384, livePixels + w * h <= maxPixels else { return }
         canvases[id] = ABAICanvas2D(width: w, height: h)
         if canvases[id] != nil { livePixels += w * h }
+        if livePixels > pressureAt { pressureAt = livePixels + 24_000_000; onPressure?() }
+        else if livePixels < pressureAt - 48_000_000 { pressureAt = max(48_000_000, livePixels + 24_000_000) }
     }
 
     private func num(_ v: JSValue?) -> CGFloat { CGFloat(v?.toDouble() ?? 0) }
