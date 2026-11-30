@@ -23,6 +23,7 @@ final class ABAIGLHost {
             }
             return renderer.render(jobs, target: target)
         }
+        BackdropMetal.install(in: ctx, host: host, device: renderer.device, queue: renderer.queue)
         ctx.setObject(batch, forKeyedSubscript: "__ncWaveBatch" as NSString)
         ctx.setObject(warp, forKeyedSubscript: "__ncWarp" as NSString)
     }
@@ -179,6 +180,344 @@ final class ABAIGLHost {
         if (s.y < 0.0f || s.y > region.y || s.x < 0.0f || s.x > region.x) return float4(0);
         float2 sp = clamp(s, float2(0.5f), region - 0.5f) + float2(u[0], u[1]);
         return tex.sample(linearClamp, sp / float2(tex.get_width(), tex.get_height())) * u[9];
+    }
+    """
+}
+
+/// 多道遮罩保留在同一個指令緩衝，只有最後一張會讀回原生畫布。
+private final class BackdropMetal {
+    private let device: MTLDevice
+    private let queue: MTLCommandQueue
+    private let stages: [String: MTLComputePipelineState]
+    private var reusable: [TextureKey: MTLTexture] = [:]
+
+    init?(device: MTLDevice, queue: MTLCommandQueue, options: MTLCompileOptions) {
+        guard let library = try? device.makeLibrary(source: Self.shaders, options: options) else { return nil }
+        var stages: [String: MTLComputePipelineState] = [:]
+        for name in ["alphaConvert", "gaussian", "cellAverage", "material", "placePhoto", "featherMask"] {
+            guard let function = library.makeFunction(name: name),
+                  let stage = try? device.makeComputePipelineState(function: function) else { return nil }
+            stages[name] = stage
+        }
+        self.device = device
+        self.queue = queue
+        self.stages = stages
+    }
+
+    static func install(in ctx: JSContext, host: ABAICanvasHost, device: MTLDevice, queue: MTLCommandQueue) {
+        var engine: BackdropMetal?
+        var attempted = false
+        let render: @convention(block) (Int32, Int32, Bool, JSValue, JSValue, Int32, Int32) -> Bool = {
+            [weak host] sourceID, targetID, batch, layers, photos, limitW, limitH in
+            guard let host, let source = host.canvas(Int(sourceID)), let target = host.canvas(Int(targetID)),
+                  let rows = layers.toArray() as? [[NSNumber]], !rows.isEmpty, rows.count <= 128,
+                  let photoRows = photos.toArray() as? [[NSNumber]], photoRows.count <= 20 else { return false }
+            var inputs: [(ABAICanvas2D, [Float])] = []
+            for row in photoRows {
+                guard row.count == 13, let photo = host.canvas(Int(row[0].int32Value)) else { return false }
+                inputs.append((photo, row.dropFirst().map { $0.floatValue }))
+            }
+            if !attempted {
+                attempted = true
+                let options = MTLCompileOptions()
+                if #available(iOS 18, macOS 15, *) { options.mathMode = .safe }
+                else { options.fastMathEnabled = false }
+                engine = BackdropMetal(device: device, queue: queue, options: options)
+            }
+            return engine?.render(source, target, batch, rows.map { $0.map { $0.floatValue } }, inputs,
+                               Int(limitW), Int(limitH)) ?? false
+        }
+        ctx.setObject(render, forKeyedSubscript: "__ncBackdropMasks" as NSString)
+    }
+
+    private func render(_ source: ABAICanvas2D, _ target: ABAICanvas2D, _ batch: Bool, _ layers: [[Float]],
+                        _ photos: [(ABAICanvas2D, [Float])], _ limitW: Int, _ limitH: Int) -> Bool {
+        let w = source.width, h = source.height
+        guard !batch || (w == target.width && h == target.height),
+              batch || (layers.count == 1 && photos.isEmpty),
+              (1...target.width).contains(limitW), (1...target.height).contains(limitH),
+              let command = queue.makeCommandBuffer() else { return false }
+
+        var oldTextures = reusable
+        reusable.removeAll()
+        var allocatedPixels = 0
+        var scratch: [TextureKey: MTLTexture] = [:]
+        var residentPhotos: [ObjectIdentifier: MTLTexture] = [:]
+        func texture(_ width: Int, _ height: Int, slot: Int, mipmapped: Bool = false) -> MTLTexture? {
+            guard (1...16384).contains(width), (1...16384).contains(height) else { return nil }
+            let key = TextureKey(slot: slot, width: width, height: height)
+            if slot >= 0, let existing = scratch[key] { return existing }
+            allocatedPixels += width * height * (mipmapped ? 2 : 1)
+            guard allocatedPixels <= 24_000_000 else { return nil }
+            if let previous = oldTextures.removeValue(forKey: key) {
+                scratch[key] = previous
+                return previous
+            }
+            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: width, height: height, mipmapped: mipmapped)
+            desc.storageMode = slot < 0 || slot < 3 ? .shared : .private
+            desc.usage = [.shaderRead, .shaderWrite]
+            guard let result = device.makeTexture(descriptor: desc) else { return nil }
+            if slot >= 0 { scratch[key] = result }
+            return result
+        }
+
+        func upload(_ canvas: ABAICanvas2D, into image: MTLTexture) {
+            canvas.ctx.flush()
+            image.replace(region: MTLRegionMake2D(0, 0, canvas.width, canvas.height), mipmapLevel: 0,
+                          withBytes: canvas.data, bytesPerRow: canvas.width * 4)
+        }
+
+        func pass(_ name: String, _ input: [MTLTexture], _ output: MTLTexture, _ values: [Float]) -> Bool {
+            guard let stage = stages[name], let encoder = command.makeComputeCommandEncoder() else { return false }
+            encoder.setComputePipelineState(stage)
+            for (i, image) in input.enumerated() { encoder.setTexture(image, index: i) }
+            encoder.setTexture(output, index: input.count)
+            values.withUnsafeBytes { bytes in
+                if let p = bytes.baseAddress { encoder.setBytes(p, length: bytes.count, index: 0) }
+            }
+            let tx = stage.threadExecutionWidth
+            let ty = min(8, stage.maxTotalThreadsPerThreadgroup / tx)
+            encoder.dispatchThreads(MTLSize(width: output.width, height: output.height, depth: 1),
+                                    threadsPerThreadgroup: MTLSize(width: tx, height: ty, depth: 1))
+            encoder.endEncoding()
+            return true
+        }
+
+        guard let base = texture(w, h, slot: 0) else { return false }
+        var input = base
+        var parity = 0
+        func next() -> MTLTexture? {
+            parity = 1 - parity
+            return texture(w, h, slot: 1 + parity)
+        }
+        if photos.isEmpty {
+            upload(source, into: base)
+        } else {
+            for (canvas, params) in photos {
+                guard params.allSatisfy({ $0.isFinite }), params[2] > 0, params[3] > 0,
+                      let output = next() else { return false }
+                let id = ObjectIdentifier(canvas)
+                let first = residentPhotos.isEmpty
+                let photo: MTLTexture
+                if let existing = residentPhotos[id] { photo = existing }
+                else {
+                    guard let image = texture(canvas.width, canvas.height, slot: -1, mipmapped: true),
+                          let blit = command.makeBlitCommandEncoder() else { return false }
+                    upload(canvas, into: image)
+                    blit.generateMipmaps(for: image)
+                    blit.endEncoding()
+                    residentPhotos[id] = image
+                    photo = image
+                }
+                guard pass("placePhoto", [input, photo], output, params + [first ? 1 : 0]) else { return false }
+                input = output
+            }
+        }
+
+        if !batch {
+            guard let straight = texture(w, h, slot: 3), pass("alphaConvert", [input], straight, [0]) else { return false }
+            input = straight
+        }
+        for layer in layers {
+            guard layer.count == 29, layer.allSatisfy({ $0.isFinite }), layer[0] > 0, layer[1] > 0,
+                  (0...6).contains(layer[14]), (0...16384).contains(layer[19]),
+                  (5...32).contains(layer[23]) else { return false }
+            let mode = layer[14], sigma = Double(layer[22])
+            var softened = input
+            if mode == 2, !batch || sigma > 0.25 {
+                let bandwidth = min(1, pow(2, floor(log2(6 / max(1, sigma)) * 4) / 4))
+                let bw = max(1, Int(ceil(Double(w) * bandwidth)))
+                let bh = max(1, Int(ceil(Double(h) * bandwidth)))
+                guard let horizontal = texture(bw, bh, slot: 4),
+                      let vertical = texture(bw, bh, slot: 5) else { return false }
+                let radius = max(0.25, sigma * bandwidth), step = max(1, radius / 8)
+                let raw = (0...24).map { i -> Float in
+                    let d = Double(i) * step
+                    return Float(exp(-(d * d) / (2 * radius * radius)))
+                }
+                let total = raw.enumerated().reduce(0.0) { $0 + Double($1.element) * ($1.offset == 0 ? 1 : 2) }
+                let weights = raw.map { Float(Double($0) / total) }
+                guard pass("gaussian", [input], horizontal, [Float(step / Double(bw)), 0] + weights),
+                      pass("gaussian", [horizontal], vertical, [0, Float(step / Double(bh))] + weights) else { return false }
+                softened = vertical
+                if !batch {
+                    guard let result = texture(bw, bh, slot: 2),
+                          pass("alphaConvert", [softened], result, [1]) else { return false }
+                    if layer[28] > 0 {
+                        guard let feathered = texture(target.width, target.height, slot: 1),
+                              pass("featherMask", [result], feathered, layer + [Float(w), Float(h)]) else { return false }
+                        input = feathered
+                    } else {
+                        input = result
+                    }
+                    break
+                }
+            }
+
+            var cells = input
+            if mode == 0 {
+                let count = Double(layer[19])
+                let rows = ceil(count * Double(layer[1]) / Double(layer[0]) - 1e-6)
+                guard rows.isFinite, count >= 1, count <= 16384, rows <= 16384,
+                      let grid = texture(Int(count), max(1, Int(rows)), slot: 6),
+                      pass("cellAverage", [input], grid, layer + [batch ? 1 : 0]) else { return false }
+                cells = grid
+            }
+
+            let output = batch ? next() : texture(target.width, target.height, slot: 2)
+            guard let output,
+                  pass("material", [input, softened, cells], output,
+                       layer + [batch ? 1 : 0, Float(limitW), Float(limitH)]) else { return false }
+            input = output
+        }
+
+        oldTextures.removeAll()
+        command.commit()
+        command.waitUntilCompleted()
+        guard command.status == .completed, input.width == target.width, input.height == target.height else { return false }
+        target.ctx.flush()
+        input.getBytes(target.data, bytesPerRow: target.width * 4,
+                       from: MTLRegionMake2D(0, 0, target.width, target.height), mipmapLevel: 0)
+        if allocatedPixels <= 8_000_000 { reusable = scratch }
+        return true
+    }
+
+    private struct TextureKey: Hashable {
+        let slot: Int, width: Int, height: Int
+    }
+
+    private static let shaders = """
+    #include <metal_stdlib>
+    using namespace metal;
+    constexpr sampler linearClamp(coord::normalized, address::clamp_to_edge, filter::linear);
+    constexpr sampler photoSampler(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
+    constexpr sampler nearestClamp(coord::normalized, address::clamp_to_edge, filter::nearest);
+    constant float3 luminance = float3(.2126f, .7152f, .0722f);
+
+    float2 sizeOf(texture2d<float> image) { return float2(image.get_width(), image.get_height()); }
+    float4 straight(float4 c) { return float4(c.rgb / max(c.a, .00001f), c.a); }
+    float4 sampleBackdrop(texture2d<float> input, float2 uv, constant float *u, bool batch) {
+        float3 q = float3((uv - .5f) * float2(u[0], u[1]), 1);
+        float2 pos = float2(dot(float3(u[2], u[3], u[4]), q), dot(float3(u[5], u[6], u[7]), q));
+        float4 c = input.sample(linearClamp, pos / sizeOf(input));
+        return batch ? straight(c) : c;
+    }
+
+    kernel void alphaConvert(texture2d<float> image [[texture(0)]], texture2d<float,access::write> out [[texture(1)]],
+                             constant float *u [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {
+        float4 c = image.read(p);
+        out.write(u[0] > .5f ? float4(c.rgb * c.a, c.a) : straight(c), p);
+    }
+
+    kernel void placePhoto(texture2d<float> backdrop [[texture(0)]], texture2d<float> photo [[texture(1)]],
+                           texture2d<float,access::write> out [[texture(2)]],
+                           constant float *u [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {
+        float2 point = float2(p) + .5f, dims = float2(u[2], u[3]);
+        float2 clip = float2(u[8], u[9]);
+        float4 base = u[12] > .5f ? float4(0) : backdrop.read(p);
+        if (any(point < clip) || any(point > clip + float2(u[10], u[11]))) { out.write(base, p); return; }
+        float2 crop = float2(u[6], u[7]);
+        float2 q = float2(u[4], u[5]) + (point - float2(u[0], u[1])) / dims * crop;
+        float2 footprint = abs(crop / dims) * sizeOf(photo);
+        float lod = log2(max(max(footprint.x, footprint.y), 1.0f));
+        float4 c = photo.sample(photoSampler, q, level(lod));
+        out.write(c + base * (1 - c.a), p);
+    }
+
+    kernel void gaussian(texture2d<float> image [[texture(0)]], texture2d<float,access::write> out [[texture(1)]],
+                         constant float *u [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {
+        float2 uv = (float2(p) + .5f) / float2(out.get_width(), out.get_height());
+        float4 c = image.sample(linearClamp, uv) * u[2];
+        for (int i = 1; i <= 24; ++i) {
+            float2 d = float2(u[0], u[1]) * float(i);
+            c += (image.sample(linearClamp, uv + d) + image.sample(linearClamp, uv - d)) * u[i + 2];
+        }
+        out.write(c, p);
+    }
+
+    kernel void cellAverage(texture2d<float> image [[texture(0)]], texture2d<float,access::write> out [[texture(1)]],
+                            constant float *u [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {
+        float2 grid = u[19] * float2(1, u[1] / u[0]);
+        float samples = u[23];
+        float3 c = float3(0);
+        for (int i = 0; i < int(samples); ++i)
+            for (int j = 0; j < int(samples); ++j)
+                c += sampleBackdrop(image, (float2(p) + (float2(i,j) + .5f) / samples) / grid, u, u[29] > .5f).rgb;
+        out.write(float4(c / (samples * samples), 1), p);
+    }
+
+    float starCoverage(float2 p, float aa) {
+        bool inside = false;
+        float nearest = 2;
+        for (int i = 0; i < 10; ++i) {
+            int j = (i + 1) % 10;
+            float ia = -M_PI_F / 2 + float(i) * M_PI_F / 5, ja = -M_PI_F / 2 + float(j) * M_PI_F / 5;
+            float2 a = float2(cos(ia), sin(ia)) * (i % 2 ? .225f : .5f);
+            float2 b = float2(cos(ja), sin(ja)) * (j % 2 ? .225f : .5f);
+            float2 v = b - a;
+            nearest = min(nearest, length(p - a - v * clamp(dot(p - a, v) / dot(v,v), 0.0f, 1.0f)));
+            if ((a.y > p.y) != (b.y > p.y) && p.x < v.x * (p.y - a.y) / v.y + a.x) inside = !inside;
+        }
+        return smoothstep(-aa * .5f, aa * .5f, inside ? nearest : -nearest);
+    }
+
+    kernel void featherMask(texture2d<float> blur [[texture(0)]], texture2d<float,access::write> out [[texture(1)]],
+                            constant float *u [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {
+        float2 point = float2(p) + .5f + float2(u[24], u[25]);
+        float3 screen = float3(point, 1);
+        float2 local = float2(dot(float3(u[8],u[9],u[10]),screen),dot(float3(u[11],u[12],u[13]),screen)) / float2(u[0],u[1]);
+        float alpha = clamp((.5f - length(local)) / min(.5f, u[28]), 0.0f, 1.0f);
+        float4 c = blur.sample(linearClamp, point / float2(u[29],u[30]));
+        out.write(round(c * 255.0f) * (alpha / 255.0f), p);
+    }
+
+    kernel void material(texture2d<float> image [[texture(0)]], texture2d<float> blur [[texture(1)]],
+                         texture2d<float> cells [[texture(2)]], texture2d<float,access::write> out [[texture(3)]],
+                         constant float *u [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {
+        bool batch = u[29] > .5f;
+        if (float(p.x) >= u[30] || float(p.y) >= u[31]) { out.write(float4(0), p); return; }
+        float2 origin = float2(u[24], u[25]);
+        float2 point = float2(p) + .5f + (batch ? float2(0) : origin);
+        float4 raw = image.sample(linearClamp, point / sizeOf(image));
+        if (batch && (any(float2(p) < origin) || any(float2(p) >= origin + float2(u[26], u[27])))) {
+            out.write(raw, p); return;
+        }
+        float3 screen = float3(point, 1);
+        float2 dims = float2(u[0], u[1]);
+        float2 local = float2(dot(float3(u[8],u[9],u[10]),screen),dot(float3(u[11],u[12],u[13]),screen)) / dims + .5f;
+        float2 delta = local - .5f;
+        float aa = u[16], distance = u[15] > .5f ? length(delta) : max(abs(delta.x), abs(delta.y));
+        float alpha = u[15] > 1.5f ? starCoverage(delta, aa) : 1 - smoothstep(.5f - aa, .5f, distance);
+        float4 original = batch ? straight(raw) : raw;
+        float3 c = original.rgb;
+        float mode = u[14];
+        if (mode < .5f) {
+            float2 grid = u[19] * float2(1, dims.y / dims.x);
+            float2 cell = floor(local * grid);
+            c = cells.sample(nearestClamp, (cell + .5f) / sizeOf(cells)).rgb;
+        } else if (mode < 1.5f) {
+            float2 grid = float2(u[20], max(1.0f, floor(u[20] * dims.y / dims.x + .001f)));
+            float2 f = fract(local * grid) - .5f;
+            float2 q = clamp(local - f * 2 * u[21] * .1875f / grid, 0.0f, 1.0f);
+            c = sampleBackdrop(image, q, u, batch).rgb;
+        } else if (mode < 2.5f) {
+            c = straight(blur.sample(linearClamp, point / sizeOf(image))).rgb;
+        } else if (mode < 3.5f) c = 1 - c;
+        else if (mode < 4.5f) c = float3(dot(c, luminance));
+        else if (mode > 5.5f) c = float3(1 - dot(c, luminance));
+        else {
+            constexpr float3 stops[] = {float3(8,4,40),float3(45,14,124),float3(190,20,101),
+                                       float3(255,85,25),float3(255,222,66),float3(255,255,238)};
+            float l = clamp(dot(c,luminance), 0.0f, 1.0f) * 5;
+            int i = min(4, int(l));
+            c = mix(stops[i], stops[i+1], min(1.0f, l - float(i))) / 255;
+        }
+        if (mode < 1.5f || mode > 2.5f) c = mix(original.rgb, c, u[17]);
+        if (batch) out.write(float4(mix(original.rgb, c, alpha * u[18]) * original.a, original.a), p);
+        else {
+            alpha *= original.a;
+            out.write(float4(c * alpha, alpha), p);
+        }
     }
     """
 }

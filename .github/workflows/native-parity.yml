@@ -11,6 +11,7 @@ on:
       - 'ios/App/App/ABAIDevelop.swift'
       - 'ios/App/App/ABAIFx.swift'
       - 'ios/App/App/ABAIGLHost.swift'
+      - 'utils/backdropMasks.ts'
       - 'utils/selectedMotionWarp.ts'
       - 'utils/waveWarp.ts'
       - 'ios/App/App/ABAIFxShaders.swift'
@@ -63,9 +64,11 @@ on:
   pull_request:
     paths:
       - 'ios/App/App/ABAIGLHost.swift'
+      - 'utils/backdropMasks.ts'
       - 'utils/selectedMotionWarp.ts'
       - 'utils/waveWarp.ts'
       - 'tests/native-parity/warp/**'
+      - 'tests/native-parity/masks/**'
   workflow_dispatch:
 jobs:
   golden:
@@ -94,6 +97,7 @@ jobs:
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/fx node tests/native-parity/fx/gen-golden.cjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/optics node tests/native-parity/optics/gen-golden.cjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/warp node tests/native-parity/warp/gen-golden.cjs
+      - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/masks node tests/native-parity/masks/gen-golden.cjs
       - uses: actions/upload-artifact@v4
         with:
           name: color-golden
@@ -212,4 +216,13 @@ jobs:
           swiftc -O ios/App/App/ABAIGLHost.swift ios/App/App/ABAICanvasHost.swift ios/App/App/ABAICanvas2D.swift ios/App/App/ABAIFont.swift ios/App/App/ABAISVGPath.swift tests/native-parity/common/deltaE.swift tests/native-parity/warp/main.swift -o warptest
           set +e; ./warptest golden/warp; code=$?; set -e
           if [ $code -eq 2 ]; then echo "::warning::這台編譯機沒有 Metal；需另查本機的 Metal 比對結果"; exit 0; fi
+          exit $code
+
+      - name: Metal 遮罩材質 vs 網頁 WebGL ΔE2000
+        if: success() || failure()
+        run: |
+          node_modules/.bin/esbuild tests/native-parity/masks/scenes.ts --bundle --format=iife --global-name=ABAIMaskScenes --platform=neutral --main-fields=module,main --define:import.meta.env.DEV=false --loader:.svg=empty --loader:.jpg=empty --loader:.png=empty --loader:.webp=empty --log-level=error --outfile=mask-scenes.js
+          swiftc -O ios/App/App/ABAIGLHost.swift ios/App/App/ABAICanvasHost.swift ios/App/App/ABAICanvas2D.swift ios/App/App/ABAIFont.swift ios/App/App/ABAISVGPath.swift tests/native-parity/common/deltaE.swift tests/native-parity/masks/main.swift -o masktest
+          set +e; ./masktest golden/masks public/native/abai-core.js mask-scenes.js; code=$?; set -e
+          if [ $code -eq 2 ]; then echo "::warning::此編譯機沒有 Metal，遮罩 GPU 比對略過"; exit 0; fi
           exit $code
