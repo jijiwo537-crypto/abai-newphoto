@@ -8,9 +8,9 @@
  *   tool:<名稱>   從主頁點進工具（art、dot、collage、layout、beauty、match、edit），
  *                 從相簿選第一張照片，進到工具畫面後記錄版面位置
  *   layoutvideo   跨頁拼圖選一段影片、按儲存，盯著輸出進度 */
-import { nativePlugin } from './nativeBridge';
+import { nativePlugin, fileSrc, rememberNativeFile, nativeVideoFile } from './nativeBridge';
 
-interface QAApi { scenario(): Promise<{ scenario: string }>; log(o: { msg: string }): Promise<void> }
+interface QAApi { scenario(): Promise<{ scenario: string }>; log(o: { msg: string }): Promise<void>; assets?(): Promise<{ items: { name: string; path: string; size: number }[] }> }
 
 let qa: QAApi | null = null;
 /* 紀錄同時放進 window.__abaiQALog：原生那邊每秒來收一次（外掛呼叫不通時也拿得到） */
@@ -534,7 +534,7 @@ async function scenarioDraftCheck() {
  * 進度存在 localStorage，重新載入後把當時那一項記成「💥 閃退」並附上當時的記憶體，接著做下一項。
  * 多輪（例如 pro-3）＝壓力測試：同一套重複做，比較每一輪開始時的記憶體，看有沒有越用越吃記憶體。
  * 最後一行 ABAIQA-SUMMARY 是給 Mac 上 ABAI專業測試.command 讀的完整結果。 */
-interface ProResult { round: number; id: string; name: string; ok: boolean; crash?: boolean; sec?: number; minMB?: number; canvasMB?: number; canvasAfterMB?: number; detail: string }
+interface ProResult { round: number; id: string; name: string; ok: boolean; skipped?: boolean; crash?: boolean; sec?: number; minMB?: number; canvasMB?: number; canvasAfterMB?: number; detail: string }
 interface ProState { run: string; rounds: number; idx: number; current: { id: string; name: string; round: number; at: number; minMB?: number } | null; results: ProResult[]; roundMem: Record<number, number | string>; startMB?: number | string }
 const PRO_KEY = 'abaiqa:pro';
 const proLoad = (): ProState | null => { try { return JSON.parse(localStorage.getItem(PRO_KEY) || 'null'); } catch { return null; } };
@@ -657,7 +657,7 @@ async function scenarioPro(run: string) {
   /* ── 流暢度：模擬手指拖 60 格，量每一格真的畫出來要多久 ──
      iPhone 一秒 60 格＝每格 16.7ms。p90（最慢的那 10% 以外）在 20ms 內才算順；第一格（剛開始拖）在 50ms 內才不會「一開始卡一下」 */
   type Fluency = { first: number; median: number; p90: number; max: number };
-  type StepOut = { ok: boolean; detail: string; extra?: { name: string; ok: boolean; detail: string }[] };
+  type StepOut = { ok: boolean; detail: string; skipped?: boolean; extra?: { name: string; ok: boolean; detail: string }[] };
   const fmt = (f: Fluency) => `第一格 ${f.first.toFixed(0)}ms、中位 ${f.median.toFixed(1)}ms、p90 ${f.p90.toFixed(1)}ms、最慢 ${f.max.toFixed(0)}ms（約 ${Math.min(60, Math.round(1000 / Math.max(16.7, f.median)))} 格／秒）`;
   /* 60Hz 一格是 16.7ms：中位 17ms 就是剛好每格都有畫，不是卡。「卡」的定義改成：
      一般那一格超過 18.5ms（等於經常掉格）、或 p90 超過 25ms（每 10 格就有 1 格掉成 2 格以上）、或第一格超過 50ms */
@@ -811,6 +811,50 @@ async function scenarioPro(run: string) {
     finally { await backHome(); await sleep(800); }
   };
 
+  /* ── 真實素材（Mac 測試腳本從「桌面／ABAI測試素材」複製到 App 的 Documents/qa-assets）──
+     用 App 平常匯入的方式交給工具：照片／RAW 讀成檔案並記住原生路徑（RAW 引擎、原生存檔都靠它），影片只交路徑（不整段讀進網頁） */
+  let assetList: { name: string; path: string; size: number }[] | null = null;
+  const assets = async () => { if (!assetList) { try { assetList = (qa?.assets ? (await qa.assets()).items : []) || []; } catch { assetList = []; } } return assetList; };
+  const RAW_RE = /\.(dng|cr2|cr3|nef|arw|orf|rw2|raf|srw)$/i, VIDEO_RE = /\.(mov|mp4|m4v)$/i, PHOTO_RE = /\.(jpe?g|heic|heif|png)$/i;
+  const asFile = async (a: { name: string; path: string }) => {
+    if (VIDEO_RE.test(a.name)) return nativeVideoFile({ path: a.path, name: a.name, type: /\.mov$/i.test(a.name) ? 'video/quicktime' : 'video/mp4' });
+    const blob = await (await fetch(fileSrc(a.path))).blob();
+    const f = new File([blob], a.name, { type: blob.type || (RAW_RE.test(a.name) ? 'image/x-adobe-dng' : 'image/jpeg'), lastModified: Date.now() });
+    rememberNativeFile(f, a.path); return f;
+  };
+  const real = async (re: RegExp, n: number) => { const list = (await assets()).filter(a => re.test(a.name)).slice(0, n); const out: File[] = []; for (const a of list) out.push(await asFile(a)); return out; };
+  const needAssets = (re: RegExp, what: string, run: () => Promise<StepOut>) => async (): Promise<StepOut> => {
+    const has = (await assets()).some(a => re.test(a.name));
+    if (!has) return { ok: true, skipped: true, detail: `沒有放真實的${what}（桌面「ABAI測試素材」資料夾），這項略過` };
+    return run();
+  };
+  /** 存出來的是影片（或圖片）：等成品頁，影片要能播、有畫面 */
+  const saveAndCheckMedia = async (preferVideo: boolean): Promise<{ ok: boolean; detail: string }> => {
+    click(await waitFor(() => findButton(/^儲存$/), 20000, '儲存按鈕')); await sleep(1000);
+    const vb = preferVideo ? await waitFor(() => findButton(/儲存影片/), 4000, '儲存影片').catch(() => null) : null; if (vb) click(vb);
+    else { const ib = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (ib) click(ib); }
+    await waitFor(() => document.querySelector('[data-export-screen]'), 600000, '存檔完成'); await sleep(1500);
+    const v = document.querySelector('[data-export-screen] video') as HTMLVideoElement | null;
+    if (v) {
+      const ready = await waitFor(() => v.readyState >= 2, 30000, '影片可以播').then(() => true, () => false);
+      if (!ready) return { ok: false, detail: '影片成品放不出來' };
+      const c = document.createElement('canvas'); c.width = 16; c.height = 16; const g = c.getContext('2d')!; g.drawImage(v, 0, 0, 16, 16);
+      const d = g.getImageData(0, 0, 16, 16).data; let l = 0; for (let i = 0; i < d.length; i += 4) l += d[i] + d[i + 1] + d[i + 2]; l = Math.round(l / 256 / 3);
+      return { ok: v.duration > 0.5 && l > 3 && l < 252, detail: `影片 ${v.videoWidth}×${v.videoHeight}、${v.duration.toFixed(1)} 秒、亮度 ${l}` };
+    }
+    const imgs = await resultImages();
+    const bad = imgs.filter(x => x.lum < 0 || x.lum < 3 || x.lum > 252);
+    return { ok: imgs.length > 0 && !bad.length, detail: `成品 ${imgs.map(x => `${x.w}×${x.h}${x.lum < 0 ? '（讀不到像素）' : `（亮度 ${x.lum}）`}`).join('、') || '沒有'}` };
+  };
+  const realMedia = (enter: RegExp, files: () => Promise<File[]>, preferVideo: boolean) => async (): Promise<StepOut> => {
+    const f = await files(); (window as any).__abaiQAFiles = () => f;
+    try {
+      click(await waitFor(() => findButton(enter), 20000, '工具入口')); await settle(); await sleep(1500);
+      const r = await saveAndCheckMedia(preferVideo);
+      return { ok: r.ok, detail: `素材：${f.map(x => x.name).join('、')}；${r.detail}` };
+    } finally { const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); } await backHome(); await sleep(800); }
+  };
+
   /* ── 測試清單：每個功能、每種情況 ── */
   const steps: { id: string; name: string; run: () => Promise<StepOut> }[] = [
     { id: 'edit48', name: '修圖：4800 萬像素＋濾鏡＋特效', run: tool(TOOL_ENTRY.edit, () => photos(1, { w: 8064, h: 6048 }), /修下一張/, 1, filterAndFx) },
@@ -832,6 +876,10 @@ async function scenarioPro(run: string) {
     }, { enter: pickInto('collage') }) },
     { id: 'layout20', name: '跨頁拼圖：20 張', run: tool(TOOL_ENTRY.layout, () => photos(20), /拼下一組/, 1) },
     { id: 'video', name: '影片匯出：創意拼圖 2 張', run: videoExport },
+    { id: 'realRaw', name: '真實 RAW：單張修圖＋濾鏡＋特效', run: needAssets(RAW_RE, ' RAW', tool(TOOL_ENTRY.edit, () => real(RAW_RE, 1), /修下一張/, 1, filterAndFx)) },
+    { id: 'realRawBatch', name: '真實 RAW：批量（最多 10 張）', run: needAssets(RAW_RE, ' RAW', async () => { const n = (await assets()).filter(a => RAW_RE.test(a.name)).slice(0, 10).length; return tool(TOOL_ENTRY.edit, () => real(RAW_RE, 10), /修下一張/, n, async () => { await tapText(/^F5$/); })(); }) },
+    { id: 'realVideoCollage', name: '真實影片：創意拼圖（影片當底＋一張照片）存影片', run: needAssets(VIDEO_RE, '影片', realMedia(TOOL_ENTRY.collage, async () => [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 1)], true)) },
+    { id: 'realVideoLayout', name: '真實影片：跨頁拼圖（影片＋照片）存檔', run: needAssets(VIDEO_RE, '影片', realMedia(TOOL_ENTRY.layout, async () => [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 2)], true)) },
     { id: 'tuneEditCollage', name: '流暢度：編輯裡的拼圖，單張照片拖調節', run: photoTune(pickInto('collage')) },
     { id: 'tuneEditCollageGlobal', name: '流暢度：編輯裡的拼圖，先套整體濾鏡再拖單張調節', run: photoTune(pickInto('collage'), true) },
     { id: 'tuneCollage', name: '流暢度：創意拼圖，單張照片拖調節（對照）', run: photoTune(enterTool(TOOL_ENTRY.collage)) },
@@ -864,11 +912,11 @@ async function scenarioPro(run: string) {
     let r: StepOut;
     try { r = await step.run(); } catch (e: any) { r = { ok: false, detail: `失敗：${String(e?.message ?? e)}` }; }
     alive = false;
-    const res: ProResult = { round, id: step.id, name: step.name, ok: r.ok, sec: Math.round((Date.now() - t0) / 1000), minMB: Number.isFinite(min) ? min : undefined, canvasMB: canvasPeak, canvasAfterMB: canvasMB(), detail: r.detail };
+    const res: ProResult = { round, id: step.id, name: step.name, ok: r.ok, ...(r.skipped ? { skipped: true } : {}), sec: Math.round((Date.now() - t0) / 1000), minMB: Number.isFinite(min) ? min : undefined, canvasMB: canvasPeak, canvasAfterMB: canvasMB(), detail: r.detail };
     st.results.push(res);
     for (const x of r.extra || []) st.results.push({ round, id: step.id + ':flow', name: x.name, ok: x.ok, detail: x.detail });
     st.current = null; proSave(st);
-    note(`${r.ok ? '✅' : '❌'} ${step.name}（第 ${round} 輪）　${res.sec} 秒；網頁畫布最高 ${res.canvasMB}MB、回主頁後還佔 ${res.canvasAfterMB}MB；App 程序可用記憶體最低 ${res.minMB ?? '?'}MB；${r.detail}`);
+    note(`${r.skipped ? '⏭' : r.ok ? '✅' : '❌'} ${step.name}（第 ${round} 輪）　${res.sec} 秒；網頁畫布最高 ${res.canvasMB}MB、回主頁後還佔 ${res.canvasAfterMB}MB；App 程序可用記憶體最低 ${res.minMB ?? '?'}MB；${r.detail}`);
     for (const x of r.extra || []) note(`${x.ok ? '✅' : '❌'} ${x.name}（第 ${round} 輪）　${x.detail}`);
   }
   const endMB = await memMB();

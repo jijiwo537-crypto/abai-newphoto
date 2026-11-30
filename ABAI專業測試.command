@@ -91,6 +91,21 @@ pull stability.log "$OUT/.stab-before.log"; SBASE=$(lines "$OUT/.stab-before.log
 START_EPOCH=$(date +%s)
 touch "$OUT/.start"
 
+# ── 真實素材：桌面「ABAI測試素材」裡的 RAW、影片、照片複製到 App 裡（每次都整批重放，檔案多大就花多久）──
+ASSETS="${ABAI_ASSETS:-$HOME/Desktop/ABAI測試素材}"
+if [ -d "$ASSETS" ]; then
+  N=0
+  while IFS= read -r -d '' f; do
+    name="$(basename "$f")"
+    case "$name" in .*) continue ;; esac
+    if xcrun devicectl device copy to --device "$PHONE" --domain-type appDataContainer --domain-identifier "$BUNDLE" \
+         --source "$f" --destination "Documents/qa-assets/$name" >/dev/null 2>&1; then N=$((N + 1)); else say "⚠️ 素材複製失敗：$name"; fi
+  done < <(find "$ASSETS" -maxdepth 1 -type f -print0)
+  say "真實素材：已放 $N 個檔到手機（RAW、影片、照片）"
+else
+  say "（沒有「桌面／ABAI測試素材」資料夾：真實 RAW／影片那幾項會略過）"
+fi
+
 # ── 3. 專業測試（每一項做完才換下一項；App 被關掉就接著做）────────────────────
 say "開始專業測試：$ROUNDS 輪（每輪約 15～25 分鐘）。手機保持亮著、不要操作。"
 launch "$RUN" || fail "App 打不開：確認手機已解鎖、App 已安裝"
@@ -181,7 +196,7 @@ else:
     R.append('')
     R.append('── 每個功能、每種情況 ──')
     for r in res:
-        mark = '💥' if r.get('crash') else ('✅' if r.get('ok') else '❌')
+        mark = '💥' if r.get('crash') else ('⏭' if r.get('skipped') else ('✅' if r.get('ok') else '❌'))
         mem = f'｜網頁畫布最高 {r["canvasMB"]}MB、回主頁後 {r.get("canvasAfterMB", "?")}MB' if r.get('canvasMB') is not None else ''
         R.append(f'{mark} {r.get("name")}（第 {r.get("round")} 輪）｜{r.get("sec", "?")} 秒{mem}｜App 程序可用記憶體最低 {r.get("minMB", "?")}MB')
         R.append(f'     {r.get("detail", "")}')

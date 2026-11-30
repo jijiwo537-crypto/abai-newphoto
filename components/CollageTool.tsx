@@ -9951,6 +9951,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (G.isConnected && G !== globalOverlay.current) return false;      // 別處正在顯示的畫布，不搶
     if (globalOverlay.current && globalOverlay.current !== G) hideGlobalOverlay();
     placeOverMain(G, main); G.style.display = '';
+    { const q = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }); q.frames++; }
     if (!G.isConnected) main.parentElement.append(G);
     globalOverlay.current = G; globalLast.current = null;
     return true;
@@ -10113,6 +10114,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 拼好的圖已經在 GPU 上了：CPU 那份讀回的像素（最大幾十 MB）不要留著 */
     if (!reuse) releasePhotoFxReadbacks(comp.canvas);
     if (!stale) globalLast.current = { key: gKey, G };
+    if (!reuse) { const q = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }); q.frames++; }
     const offsC = layoutGeometry(layout, imageState.baseW * sC, imageState.baseH * sC, maskScaleValue.current, canvasRatio);
     const kx = G.width / Math.max(1, offsC.cw), ky = G.height / Math.max(1, offsC.ch);
     const rects = regionRects(region, t.w * sC, t.h * sC);
@@ -13612,7 +13614,21 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                     globalSettle.current = window.setTimeout(() => { globalSettle.current = 0; hideGlobalOverlay(); globalLast.current = null; commitRegion(photoRegionRef.current!, true); }, 280);
                   } else if (regionEditing && photoRegionRef.current) {
                     clearPhotoDimmer();
-                    commitRegion({...photoRegionRef.current,photos:photoRegionRef.current.photos.map((p,i)=>i===editRegionIndex ? {...p,...d} : p)},!!d.fx);
+                    const nextRegion = {...photoRegionRef.current,photos:photoRegionRef.current.photos.map((p,i)=>i===editRegionIndex ? {...p,...d} : p)};
+                    /* 編輯裡的拼圖、「全部照片」已經套了整體那一層：調單張時正式路線每一格要
+                       整張重拼 → 重套整體 → 切回每一塊 → 整個畫面重畫，而且會被節流，拖 60 格畫面只換 10 次（一頓一頓）。
+                       改成跟拖「無縫」同一條即時路：重拼、GPU 套整體那一層、直接蓋在預覽上（少了切塊和整個畫面重畫）。
+                       手停下來 280ms 才正式重畫一次（含復原紀錄），畫面跟存檔完全一樣 */
+                    const gfx = simple && 'fx' in d && nextRegion.globalFx && hasPhotoFx(nextRegion.globalFx as PhotoFx) ? nextRegion.globalFx as PhotoFx : null;
+                    if (gfx) {
+                      photoRegionRef.current = nextRegion;
+                      if (showGlobalOverlay(gfx, true)) {
+                        if (globalSettle.current) clearTimeout(globalSettle.current);
+                        globalSettle.current = window.setTimeout(() => { globalSettle.current = 0; hideGlobalOverlay(); globalLast.current = null; commitRegion(photoRegionRef.current!, true); }, 280);
+                        return;
+                      }
+                    }
+                    commitRegion(nextRegion,!!d.fx);
                   } else if (maskSliderLive.current?.id === sel?.id) {
                     /* 貼圖的滑桿拖動中：只改畫布要用的那份、直接重畫，不重新整理整個工具（放開時才寫回狀態，見 shapeLive） */
                     maskSliderLive.current!.patch = { ...maskSliderLive.current!.patch, ...d };

@@ -21,6 +21,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "scenario", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "log", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "makePhoto", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "assets", returnType: CAPPluginReturnPromise),
     ]
 
     /// 同一份紀錄也寫進 App 的 Documents/abaiqa.log，CI 從模擬器裡直接拿檔案（不靠系統紀錄）
@@ -78,6 +79,19 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func available(_ call: CAPPluginCall) { call.resolve(["available": true]) }
+
+    /// 真實測試素材：Mac 上的測試腳本把「桌面／ABAI測試素材」裡的 RAW、影片、照片複製到 App 的 Documents/qa-assets，
+    /// 這裡列出來（檔名、完整路徑、大小），網頁那邊就能照 App 平常匯入的方式（原生檔案路徑）拿去用
+    @objc func assets(_ call: CAPPluginCall) {
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-assets", isDirectory: true)
+        let items = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey])) ?? []
+        let list: [[String: Any]] = items.compactMap { u in
+            let v = try? u.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            guard v?.isRegularFile == true, !u.lastPathComponent.hasPrefix(".") else { return nil }
+            return ["name": u.lastPathComponent, "path": u.path, "size": v?.fileSize ?? 0]
+        }.sorted { ($0["name"] as? String ?? "") < ($1["name"] as? String ?? "") }
+        call.resolve(["items": list])
+    }
 
     /// 這次開 App 已經交出過情境了嗎：網頁程序被 iOS 關掉、自己重新載入後又來問，就不要再從頭跑一次
     /// （以前會一直從頭重跑、一直被關掉，看起來像無限循環）
