@@ -48,6 +48,7 @@
 		AB0000000000000000000C1F /* ABAICore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000C0F /* ABAICore.swift */; };
 		AB0000000000000000000D13 /* ABAIFontLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000D03 /* ABAIFontLoader.swift */; };
 		AB0000000000000000000D12 /* ABAIFont.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000D02 /* ABAIFont.swift */; };
+		AB0000000000000000000E11 /* ABAIGLHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000E01 /* ABAIGLHost.swift */; };
 		AB0000000000000000000D11 /* ABAICanvasHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000D01 /* ABAICanvasHost.swift */; };
 		AB0000000000000000000B02 /* StabilityPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000B01 /* StabilityPlugin.swift */; };
 		AB000000000000000000010E /* ABAICameraFx.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000000000000000000000E /* ABAICameraFx.swift */; };
@@ -102,6 +103,7 @@
 		AB0000000000000000000C0F /* ABAICore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICore.swift; sourceTree = "<group>"; };
 		AB0000000000000000000D03 /* ABAIFontLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIFontLoader.swift; sourceTree = "<group>"; };
 		AB0000000000000000000D02 /* ABAIFont.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIFont.swift; sourceTree = "<group>"; };
+		AB0000000000000000000E01 /* ABAIGLHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIGLHost.swift; sourceTree = "<group>"; };
 		AB0000000000000000000D01 /* ABAICanvasHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICanvasHost.swift; sourceTree = "<group>"; };
 		AB0000000000000000000B01 /* StabilityPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StabilityPlugin.swift; sourceTree = "<group>"; };
 		AB000000000000000000000E /* ABAICameraFx.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICameraFx.swift; sourceTree = "<group>"; };
@@ -212,6 +214,7 @@
 				AB0000000000000000000C0F /* ABAICore.swift */,
 				AB0000000000000000000D03 /* ABAIFontLoader.swift */,
 				AB0000000000000000000D02 /* ABAIFont.swift */,
+				AB0000000000000000000E01 /* ABAIGLHost.swift */,
 				AB0000000000000000000D01 /* ABAICanvasHost.swift */,
 				AB0000000000000000000B01 /* StabilityPlugin.swift */,
 				AB000000000000000000000E /* ABAICameraFx.swift */,
@@ -405,6 +408,7 @@
 				AB0000000000000000000C1F /* ABAICore.swift in Sources */,
 				AB0000000000000000000D13 /* ABAIFontLoader.swift in Sources */,
 				AB0000000000000000000D12 /* ABAIFont.swift in Sources */,
+				AB0000000000000000000E11 /* ABAIGLHost.swift in Sources */,
 				AB0000000000000000000D11 /* ABAICanvasHost.swift in Sources */,
 				AB0000000000000000000B02 /* StabilityPlugin.swift in Sources */,
 				AB000000000000000000010E /* ABAICameraFx.swift in Sources */,

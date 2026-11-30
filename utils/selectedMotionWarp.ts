@@ -1,5 +1,6 @@
 /** One reusable GPU surface for horizontal displacement. Premultiplied alpha avoids strip seams. */
 let source: HTMLCanvasElement | undefined;
+let nativeOutput: HTMLCanvasElement | undefined;
 let state: {canvas:HTMLCanvasElement;gl:WebGLRenderingContext;tex:WebGLTexture;u:Record<string,WebGLUniformLocation|null>} | null | undefined;
 function gpu() {
  if(state!==undefined)return state;
@@ -32,7 +33,7 @@ export function paintSelectedWarp(ctx:CanvasRenderingContext2D,w:number,h:number
   top=Math.max(top,Math.min(...points.map(p=>p.y))-2/density);bottom=Math.min(bottom,Math.max(...points.map(p=>p.y))+2/density);
  }catch{}
  if(right<=left||bottom<=top)return;
- const width=Math.ceil((right-left)*density),height=Math.ceil((bottom-top)*density),st=gpu();
+ const width=Math.ceil((right-left)*density),height=Math.ceil((bottom-top)*density);
  source ||= document.createElement('canvas');
  if(source.width!==width)source.width=width;if(source.height!==height)source.height=height;
  const g=source.getContext('2d');if(!g){paint(ctx);return;}
@@ -41,7 +42,18 @@ export function paintSelectedWarp(ctx:CanvasRenderingContext2D,w:number,h:number
  g.lineJoin=ctx.lineJoin;g.lineCap=ctx.lineCap;g.shadowColor=ctx.shadowColor;g.shadowBlur=ctx.shadowBlur;g.filter=ctx.filter;
  paint(g);
  ctx.save();ctx.shadowColor='transparent';ctx.shadowBlur=0;ctx.filter='none';
- if(st&&width<=st.gl.getParameter(st.gl.MAX_TEXTURE_SIZE)&&height<=st.gl.getParameter(st.gl.MAX_TEXTURE_SIZE)){
+ const nativeWarp = (globalThis as any).__ncWarp;
+ let nativeDrawn = false;
+ if (typeof nativeWarp === 'function' && (source as any)._id) {
+  nativeOutput ||= document.createElement('canvas');
+  if (nativeOutput.width !== width) nativeOutput.width = width;
+  if (nativeOutput.height !== height) nativeOutput.height = height;
+  nativeDrawn = nativeWarp('selected', (source as any)._id, (nativeOutput as any)._id, [radius, amp, phase, fold ? 1 : 0, top, density]);
+ }
+ const st = nativeDrawn ? null : gpu();
+ if (nativeDrawn && nativeOutput) {
+  ctx.drawImage(nativeOutput, left, top, width / density, height / density);
+ } else if(st&&width<=st.gl.getParameter(st.gl.MAX_TEXTURE_SIZE)&&height<=st.gl.getParameter(st.gl.MAX_TEXTURE_SIZE)){
   const {gl,canvas,u,tex}=st;if(canvas.width!==width)canvas.width=width;if(canvas.height!==height)canvas.height=height;
   gl.viewport(0,0,width,height);gl.bindTexture(gl.TEXTURE_2D,tex);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source);gl.uniform2f(u.size,width,height);gl.uniform1f(u.radius,radius);gl.uniform1f(u.amp,amp);gl.uniform1f(u.phase,phase);gl.uniform1f(u.fold,fold?1:0);gl.uniform1f(u.top,top);gl.uniform1f(u.density,density);gl.drawArrays(gl.TRIANGLES,0,6);
@@ -54,6 +66,7 @@ export function paintSelectedWarp(ctx:CanvasRenderingContext2D,w:number,h:number
 }
 
 export function releaseSelectedMotionSurfaces() {
+ if(nativeOutput){nativeOutput.width=nativeOutput.height=1;nativeOutput=undefined;}
  if(source){source.width=source.height=1;source=undefined;}
  if(state){state.gl.deleteTexture(state.tex);state.gl.getExtension('WEBGL_lose_context')?.loseContext();state.canvas.width=state.canvas.height=1;}
  state=undefined;
