@@ -19,7 +19,12 @@ final class ABAICore {
     static let iPhoneNavigator: [String: Any] = ["userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148", "platform": "iPhone", "maxTouchPoints": 5]
     init(path: String? = nil, navigator: [String: Any] = ABAICore.iPhoneNavigator) {
         queue.sync {
-            let url = path.map { URL(fileURLWithPath: $0) } ?? Bundle.main.url(forResource: "public/native/abai-core", withExtension: "js")
+            let url = path.map { URL(fileURLWithPath: $0) } ?? Bundle.main.url(forResource: "abai-core", withExtension: "js", subdirectory: "public/native")
+            // App 裡：包在 App 裡的字體先登記（跟網頁 styles.css 的 @font-face 一樣），其他字體用到時由 ABAIFontLoader 下載
+            if path == nil, let fonts = Bundle.main.url(forResource: "fonts", withExtension: nil, subdirectory: "public") {
+                ABAIFont.register(family: "Inter", weight: 100...900, italic: false, files: [fonts.appendingPathComponent("Inter.woff2")])
+                ABAIFont.register(family: "Playfair Display", weight: 400...900, italic: false, files: [fonts.appendingPathComponent("PlayfairDisplay.woff2")])
+            }
             guard let u = url, let code = try? String(contentsOf: u, encoding: .utf8), let ctx = JSContext() else { loadError = "找不到 abai-core.js"; return }
             ctx.exceptionHandler = { [weak self] _, e in self?.loadError = e?.toString() }
             host.install(in: ctx)

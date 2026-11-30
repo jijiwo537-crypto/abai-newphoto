@@ -25,6 +25,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "assets", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "nativeRender", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "keepFile", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openNativeCollage", returnType: CAPPluginReturnPromise),
     ]
 
     /// 同一份紀錄也寫進 App 的 Documents/abaiqa.log，CI 從模擬器裡直接拿檔案（不靠系統紀錄）
@@ -99,6 +100,24 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     /// 原生化比對（tests/native-parity）：用原生整條照片處理（ABAIPipeline）算一張圖，結果寫成 PNG。
     /// path：輸入圖（PNG／JPEG）；fx：跟網頁 PhotoFx 同一個物件。回傳 path、ms、w、h
     /// 比對沒過的圖留下來（Documents/qa-parity/，CI 會一起收）：path 複製成 name
+    /// 開原生創意拼圖畫面：state＝作品狀態 JSON（照片用 {__img: 代號}）、images＝[{key, path}]、regionSrc＝照片區 src → 代號
+    @objc func openNativeCollage(_ call: CAPPluginCall) {
+        guard let json = call.getString("state"), let d = json.data(using: .utf8), let state = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { call.reject("state"); return }
+        var images: [String: CGImage] = [:]
+        for item in call.getArray("images") as? [[String: Any]] ?? [] {
+            guard let key = item["key"] as? String, let path = item["path"] as? String,
+                  let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { continue }
+            images[key] = img
+        }
+        let region = call.getObject("regionSrc") as? [String: String] ?? [:]
+        DispatchQueue.main.async {
+            let doc = ABAICollageDocument(state: state, images: images, regionSrc: region)
+            let vc = ABAICollageViewController(document: doc)
+            vc.modalPresentationStyle = .fullScreen
+            self.bridge?.viewController?.present(vc, animated: true) { call.resolve(["opened": true]) }
+        }
+    }
+
     @objc func keepFile(_ call: CAPPluginCall) {
         guard let path = call.getString("path"), let name = call.getString("name") else { call.reject("缺 path／name"); return }
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-parity", isDirectory: true)

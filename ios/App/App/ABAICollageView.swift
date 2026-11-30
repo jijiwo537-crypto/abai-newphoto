@@ -1,0 +1,173 @@
+import UIKit
+
+/// 原生創意拼圖的畫面：拼圖（CALayer）＋選取框（獨立圖層，不跟拼圖重畫搶時間）＋手勢。
+/// ‧ 拼圖由 ABAICollageDocument 在背景佇列畫好再換上（主執行緒不卡）
+/// ‧ 雙指縮放／拖動畫面：手勢中只改圖層變換（不重畫），放手後依新的倍率重畫一次（清楚）
+/// ‧ 點一下：放手的那一格就判定點到什麼（共用核心 pickSceneJSON），選取框立刻畫上
+final class ABAICollageView: UIView, UIGestureRecognizerDelegate {
+    let document: ABAICollageDocument
+    var onPick: (([String: Any]) -> Void)?
+
+    private let sceneLayer = CALayer()
+    private let selection = CAShapeLayer()
+    private let renderQueue = DispatchQueue(label: "abai.collage.render", qos: .userInitiated)
+    /// 作品原始尺寸（scale 1 時畫出來的大小）
+    private var sceneSize: CGSize = .zero
+    private var rendering = false, renderAgain = false
+    /// 畫面縮放（使用者兩指縮放）：1＝剛好放進畫面
+    private var zoom: CGFloat = 1, pan: CGPoint = .zero
+    private var gestureZoom: CGFloat = 1, gesturePan: CGPoint = .zero
+    private var selected: [String: Any] = ["kind": "none"]
+
+    init(document: ABAICollageDocument) {
+        self.document = document
+        super.init(frame: .zero)
+        backgroundColor = .black
+        clipsToBounds = true
+        sceneLayer.contentsGravity = .resize
+        sceneLayer.magnificationFilter = .linear
+        layer.addSublayer(sceneLayer)
+        selection.fillColor = nil
+        selection.strokeColor = UIColor.white.cgColor
+        selection.lineWidth = 1.5
+        selection.shadowColor = UIColor.black.cgColor; selection.shadowOpacity = 0.35; selection.shadowRadius = 1.5; selection.shadowOffset = .zero
+        layer.addSublayer(selection)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(onTap(_:)))
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(onPinch(_:)))
+        let drag = UIPanGestureRecognizer(target: self, action: #selector(onPan(_:)))
+        drag.minimumNumberOfTouches = 2
+        [pinch, drag].forEach { $0.delegate = self }
+        [tap, pinch, drag].forEach(addGestureRecognizer)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { true }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        applyFrame()
+        if sceneLayer.contents == nil { requestRender() }
+    }
+
+    /// 作品放進畫面（置中、等比），再套上使用者的縮放與拖動
+    private var fitRect: CGRect {
+        guard sceneSize.width > 0, sceneSize.height > 0, bounds.width > 0 else { return bounds }
+        let k = min(bounds.width / sceneSize.width, bounds.height / sceneSize.height)
+        let w = sceneSize.width * k, h = sceneSize.height * k
+        return CGRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
+    }
+    private func applyFrame() {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        let r = fitRect
+        sceneLayer.frame = r
+        let z = zoom * gestureZoom, p = CGPoint(x: pan.x + gesturePan.x, y: pan.y + gesturePan.y)
+        let t = CATransform3DTranslate(CATransform3DMakeScale(z, z, 1), p.x / z, p.y / z, 0)
+        sceneLayer.transform = t
+        selection.frame = bounds
+        selection.path = selectionPath()
+        CATransaction.commit()
+    }
+
+    /// 重畫：背景佇列畫，主執行緒換上。畫的期間又要求重畫的話，畫完再補一次（不排一長串）
+    func requestRender() {
+        if rendering { renderAgain = true; return }
+        rendering = true
+        let screen = window?.screen.scale ?? UIScreen.main.scale
+        let fitWidth = fitRect.width, z = zoom
+        let size = sceneSize
+        renderQueue.async { [weak self] in
+            guard let self = self else { return }
+            // 第一次還不知道作品大小：先用 1 倍畫，知道大小後再照螢幕像素畫
+            let scale: Double = size.width > 0 ? Double(min(4, max(0.1, fitWidth * screen * z / size.width))) : 1
+            let img = self.document.render(scale: scale)
+            DispatchQueue.main.async {
+                self.rendering = false
+                if let img = img {
+                    if self.sceneSize == .zero { self.sceneSize = CGSize(width: Double(img.width) / scale, height: Double(img.height) / scale); self.renderAgain = true }
+                    self.sceneLayer.contents = img
+                    self.applyFrame()
+                }
+                if self.renderAgain { self.renderAgain = false; self.requestRender() }
+            }
+        }
+    }
+
+    /// 畫面座標 → 作品座標
+    private func scenePoint(_ p: CGPoint) -> CGPoint? {
+        guard sceneSize.width > 0 else { return nil }
+        let local = sceneLayer.convert(p, from: layer)
+        let b = sceneLayer.bounds
+        guard b.width > 0, b.height > 0 else { return nil }
+        return CGPoint(x: local.x / b.width * sceneSize.width, y: local.y / b.height * sceneSize.height)
+    }
+    /// 作品座標 → 畫面座標
+    private func viewPoint(_ p: CGPoint) -> CGPoint {
+        let b = sceneLayer.bounds
+        let local = CGPoint(x: p.x / max(1, sceneSize.width) * b.width, y: p.y / max(1, sceneSize.height) * b.height)
+        return layer.convert(local, from: sceneLayer)
+    }
+
+    private func selectionPath() -> CGPath? {
+        guard (selected["kind"] as? String) == "object", let id = selected["id"] as? String, let f = document.objectFrame(id: id) else { return nil }
+        let c = CGPoint(x: f.rect.midX, y: f.rect.midY), a = f.rot * .pi / 180
+        let corners = [CGPoint(x: -f.rect.width / 2, y: -f.rect.height / 2), CGPoint(x: f.rect.width / 2, y: -f.rect.height / 2),
+                       CGPoint(x: f.rect.width / 2, y: f.rect.height / 2), CGPoint(x: -f.rect.width / 2, y: f.rect.height / 2)]
+            .map { CGPoint(x: c.x + $0.x * cos(a) - $0.y * sin(a), y: c.y + $0.x * sin(a) + $0.y * cos(a)) }.map(viewPoint)
+        let p = CGMutablePath(); p.addLines(between: corners); p.closeSubpath()
+        return p
+    }
+
+    @objc private func onTap(_ g: UITapGestureRecognizer) {
+        guard g.state == .ended, let p = scenePoint(g.location(in: self)) else { return }
+        // 判定很快（純計算），直接在這一格做完：選取框在放手的那一格出現
+        selected = document.pick(x: Double(p.x), y: Double(p.y))
+        applyFrame()
+        onPick?(selected)
+    }
+    @objc private func onPinch(_ g: UIPinchGestureRecognizer) {
+        switch g.state {
+        case .changed: gestureZoom = g.scale; applyFrame()
+        case .ended, .cancelled:
+            zoom = max(1, min(6, zoom * gestureZoom)); gestureZoom = 1
+            if zoom == 1 { pan = .zero }
+            applyFrame(); requestRender()   // 放手後照新的倍率畫清楚
+        default: break
+        }
+    }
+    @objc private func onPan(_ g: UIPanGestureRecognizer) {
+        switch g.state {
+        case .changed: gesturePan = g.translation(in: self); applyFrame()
+        case .ended, .cancelled:
+            pan = CGPoint(x: pan.x + gesturePan.x, y: pan.y + gesturePan.y); gesturePan = .zero
+            applyFrame()
+        default: break
+        }
+    }
+
+    /// 作品內容改了（狀態或照片）：重畫
+    func documentChanged() { requestRender() }
+}
+
+/// 測試用的畫面：放一個 ABAICollageView、右上角關閉鍵（QA 從網頁開啟原生拼圖比對用）
+final class ABAICollageViewController: UIViewController {
+    let collage: ABAICollageView
+    init(document: ABAICollageDocument) { collage = ABAICollageView(document: document); super.init(nibName: nil, bundle: nil) }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        collage.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(collage)
+        let close = UIButton(type: .system)
+        close.setTitle("關閉", for: .normal); close.tintColor = .white
+        close.translatesAutoresizingMaskIntoConstraints = false
+        close.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
+        view.addSubview(close)
+        NSLayoutConstraint.activate([
+            collage.leadingAnchor.constraint(equalTo: view.leadingAnchor), collage.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            collage.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 44), collage.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            close.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6), close.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+        ])
+    }
+    @objc private func closeTapped() { dismiss(animated: true) }
+}
