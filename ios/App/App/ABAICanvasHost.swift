@@ -149,7 +149,13 @@ final class ABAICanvasHost {
         guard let m = args.atIndex(0).toString() else { return nil }
         let av = args.atIndex(1)
         // putImageData 的像素直接讀記憶體（見下面），不轉成陣列
-        let a: [Any] = m == "putImageData" ? [0, (av?.atIndex(1).toNumber() ?? 0), (av?.atIndex(2).toNumber() ?? 0), (av?.atIndex(3).toNumber() ?? 0), (av?.atIndex(4).toNumber() ?? 0)] : (av?.toArray() ?? [])
+        var a: [Any]
+        if m == "putImageData" {
+            func num(_ i: Int) -> NSNumber { av?.atIndex(i).toNumber() ?? 0 }
+            a = [NSNumber(value: 0), num(1), num(2), num(3), num(4)]
+        } else {
+            a = av?.toArray() ?? []
+        }
         func d(_ i: Int) -> CGFloat { i < a.count ? CGFloat((a[i] as? NSNumber)?.doubleValue ?? 0) : 0 }
         func s(_ i: Int) -> String { i < a.count ? (a[i] as? String ?? "") : "" }
         func path2D() -> CGPath? { guard let ops = a.first as? [Any] else { return nil }; let p = CGMutablePath(); buildPath(ops, into: p); return p }
