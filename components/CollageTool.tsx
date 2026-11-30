@@ -4772,7 +4772,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   };
   useEffect(()=>()=>{if(regionHold.current)window.clearTimeout(regionHold.current.timer);clearPhotoDimmer();},[]);
   useEffect(()=>{if(selectedObj||selectedTarget||maskSelected)(setRegionAll(false),setSelectedRegionPhoto(null));},[selectedObj,selectedTarget,maskSelected]);
-  useEffect(()=>{if(baseSelected||activeTab!=='objedit')setRegionAll(false);},[baseSelected,activeTab]);
+  useEffect(()=>{if(baseSelected||activeTab==='motion')setRegionAll(false);},[baseSelected,activeTab]);
   const resetRegionGesture=()=>{
     const index=selectedRegionPhotoRef.current,region=photoRegionRef.current;
     if(index===null||!region||!regionTouches.current.size){regionGesture.current=null;return;}
@@ -4934,7 +4934,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       /* 簡易拼圖：再點一次已選中的那張＝放掉，回到「全部照片」 */
       if(simple&&!hold?.active&&!tap.moved&&e.type!=='pointercancel'&&activePointers.current.size===1&&selectedRegionPhotoRef.current===tap.index){
         selectedRegionPhotoRef.current=null;(setRegionAll(false),setSelectedRegionPhoto(null));regionPaintRef.current();
-      }else if(!simple&&!hold?.active&&!tap.moved&&e.type!=='pointercancel'&&activePointers.current.size===1&&activeTabRef.current==='objedit'
+      }else if(!simple&&!hold?.active&&!tap.moved&&e.type!=='pointercancel'&&activePointers.current.size===1&&activeTabRef.current!=='motion'
         &&!regionAllRef.current&&selectedRegionPhotoRef.current===null&&photoRegionRef.current?.photos.some(p=>p.src)){
         /* 創意拼圖：第一次點底圖區＝整張選中（全部照片）；整張選中時再點才進單張 */
         selectedObjRef.current=null;baseSelectedRef.current=false;maskSelectedRef.current=false;
