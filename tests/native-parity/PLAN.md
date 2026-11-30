@@ -73,7 +73,7 @@
 | 正式色彩引擎（GPU 逐像素浮點） | ABAIDevelop.swift | 對公式 ΔE：99% 0.000、最大 < 1；局部 6 組同樣 | ✅ |
 | 特效 FX_DEFS 19 個（由 glEffects.ts 自動轉譯） | ABAIFx.swift、ABAIFxShaders.swift（產生檔） | 44 組 vs 網頁：全部 99% < 1；低保真顆粒有 0.08% 像素雜湊翻轉 | ✅ |
 | 光學效果（柔焦、光暈、漏光、模糊、暈影、雜訊） | ABAIOptics.swift | 12 組 vs 網頁 HalationLayer：平均 ΔE ≈ 0 | ✅ |
-| 整條流程（色彩 → 光學 → 特效）接進 App | ABAIPipeline.swift、QAPlugin.nativeRender | iOS 編譯通過；實機／模擬器「網頁 vs 原生」比對項目：專業測試 nativeParity | 進行中 |
+| 整條流程（色彩 → 光學 → 特效）接進 App | ABAIPipeline.swift、QAPlugin.nativeRender | iOS 模擬器「網頁 vs 原生」54/54 組在門檻內、沒有閃退；實機待跑 | ✅（實機待確認） |
 | 編輯器專屬（銳化、顆粒、彩色雜訊 II、遮色片） | — | — | 第 3 階段跟編輯器一起 |
 | 大圖分塊存檔、P3 廣色域 | — | — | 待做 |
 
@@ -81,3 +81,22 @@
 - 特效中間貼圖用 8 位元（跟網頁同外觀）；色彩流程用浮點
 - 彩色雜訊圖樣：網頁每次亂數產生，原生用固定種子（同一張照片每次存出來一樣）
 - 光學效果多種同時開：網頁走 CPU 畫布（順序 雜訊→模糊→柔焦→漏光→光暈→暈影），原生走 GPU 同一順序，兩者本來就略有不同
+
+## 進度（第 2 階段：創意拼圖）
+
+| 部分 | 原生檔案 | 驗證 | 狀態 |
+|---|---|---|---|
+| 版面範本（由網頁原始碼產生）、格子、裁切、點陣邊界、點擊 | ABAILayoutTemplates.swift、ABAICollageLayout.swift | 1,347 項逐位元一致 | ✅ |
+| 版面幾何（比例、遮罩區、四周包圍、遮罩照片） | ABAICollageGeometry.swift（網頁抽成 utils/collageGeometry.ts） | 452 項逐位元一致 | ✅ |
+| 照片區繪製 | ABAICollageRenderer.swift | 7 組 vs 網頁 paintPhotoRegion 在門檻內 | ✅ |
+| Canvas 2D 相容層 | ABAICanvas2D.swift | 紋理、圖形測試一起驗 | ✅ |
+| 紋理（點點、星星、愛心、條紋、格紋） | ABAIPattern.swift | 24 組在門檻內 | ✅ |
+| SVG 路徑解析 | ABAISVGPath.swift | 59 種圖形 × 2 尺寸在門檻內 | ✅ |
+| 原生共用核心（JavaScriptCore 跑同一份純幾何） | ABAICore.swift、public/native/abai-core.js | 112 組圖形路徑逐字一致 | ✅ |
+| 遮罩層、挖洞圖案、發光、連線、物件（文字／圖形／符號／貼圖）、動畫 | — | — | 待做 |
+| 原生畫面（UI、手勢、草稿、復原、存檔） | — | — | 待做 |
+
+已知取捨（第 2 階段）：
+- 純幾何、不碰畫面的程式（圖形路徑等）用 iOS 內建 JavaScriptCore 執行網頁同一份來源：沒有 WebView／DOM，兩邊永遠一致
+- 隨機圖樣類特效（掃描切片等）在雜湊剛好貼著門檻的那幾列可能選到不同的列（同一個效果、同樣密度）
+- 網頁「調色＋光學」一步做完的 GPU 路線順序跟網頁自己其他路線不一致；原生照正規順序（調色 → 光學）
