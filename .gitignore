@@ -5,3 +5,4 @@ ios/build-device/
 tests/native-parity/color/out/
 tests/native-parity/fx/out/
 tests/native-parity/optics/out/
+tests/native-parity/layout/out/

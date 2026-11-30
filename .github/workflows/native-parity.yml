@@ -15,6 +15,11 @@ on:
       - 'utils/halationLayer.ts'
       - 'utils/glEffects.ts'
       - 'scripts/gen-native-fx.mjs'
+      - 'scripts/gen-native-layout.mjs'
+      - 'ios/App/App/ABAICollageLayout.swift'
+      - 'ios/App/App/ABAILayoutTemplates.swift'
+      - 'utils/creativePhotoLayout.ts'
+      - 'utils/layoutTemplates.ts'
       - 'tests/native-parity/**'
       - 'utils/photoPixelCore.ts'
       - 'utils/photoToneMath.ts'
@@ -39,6 +44,9 @@ jobs:
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden node tests/native-parity/color/gen-golden.cjs
       - name: 特效著色器（ABAIFxShaders.swift）跟 glEffects.ts 同步
         run: node scripts/gen-native-fx.mjs --check
+      - name: 版面範本（ABAILayoutTemplates.swift）跟網頁同步
+        run: node scripts/gen-native-layout.mjs --check
+      - run: OUT=golden/layout node tests/native-parity/layout/gen-golden.mjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/fx node tests/native-parity/fx/gen-golden.cjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/optics node tests/native-parity/optics/gen-golden.cjs
       - uses: actions/upload-artifact@v4
@@ -88,3 +96,8 @@ jobs:
           set +e; ./optest golden/optics; code=$?; set -e
           if [ $code -eq 2 ]; then echo "::warning::這台編譯機沒有 Metal，GPU 比對要在實機上跑"; exit 0; fi
           exit $code
+      - name: 創意拼圖版面（格子、裁切、點陣邊界、點擊）逐位元比對
+        run: |
+          mkdir -p /tmp/lt && cp tests/native-parity/layout/main.swift /tmp/lt/main.swift
+          swiftc -O ios/App/App/ABAILayoutTemplates.swift ios/App/App/ABAICollageLayout.swift /tmp/lt/main.swift -o layouttest
+          ./layouttest golden/layout
