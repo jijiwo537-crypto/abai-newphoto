@@ -92,5 +92,11 @@ export const metrics = () => {
     r.width = Math.round(g.measureText('Ag中').width * 100) / 100;
     out.push(r);
   }
+  // 泛用字體名稱跟候選字體：兩邊都量，找出 WebKit 的 sans-serif／serif 實際用哪個字型
+  for (const f of ['sans-serif', 'serif', 'system-ui', '-apple-system', 'Helvetica', 'Helvetica Neue', 'Arial', 'Times', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'PingFang TC', 'PingFang SC', 'Apple SD Gothic Neo', 'Lucida Grande', 'Geneva', 'Verdana', 'Noto Sans TC']) {
+    g.font = `400 44px ${/^[a-z-]+$/.test(f) ? f : `"${f}"`}`;
+    const m = g.measureText('Hamburgefonstiv 123');
+    out.push({ font: `探測 ${f}`, width: Math.round(m.width * 100) / 100, alphabetic: [(m as any).fontBoundingBoxAscent, (m as any).fontBoundingBoxDescent] });
+  }
   return JSON.stringify(out);
 };

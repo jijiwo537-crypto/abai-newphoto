@@ -295,13 +295,14 @@ final class ABAICanvas2D {
         return path
     }
     struct TextMetrics { var width: CGFloat; var left: CGFloat; var right: CGFloat; var ascent: CGFloat; var descent: CGFloat; var fontAscent: CGFloat; var fontDescent: CGFloat }
+    /// 基準線位移：照 WebKit（iOS 網頁畫布）的做法 —— 字型上緣／下緣先四捨五入成整數像素，
+    /// middle ＝ (上緣＋下緣)÷2（整數除法）－下緣；hanging 跟 top 一樣是上緣（實測 WebKit 就是這樣）
     private func baselineShift(_ f: ABAIFont) -> CGFloat {
-        let a = f.ascent, d = f.descent
+        let a = f.intAscent, d = f.intDescent
         switch state.textBaseline {
-        case "top": return a
-        case "hanging": return a * 0.8
-        case "middle": return (a - d) / 2
-        case "bottom", "ideographic": return -d
+        case "top", "hanging": return CGFloat(a)
+        case "middle": return CGFloat((a + d) / 2 - d)
+        case "bottom", "ideographic": return CGFloat(-d)
         default: return 0
         }
     }
@@ -314,7 +315,7 @@ final class ABAICanvas2D {
         let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
         let gb = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
         let ax = alignShift(w), by = baselineShift(f)
-        return TextMetrics(width: w, left: -(gb.minX + ax), right: gb.maxX + ax, ascent: gb.maxY - by, descent: -gb.minY + by, fontAscent: f.ascent - by, fontDescent: f.descent + by)
+        return TextMetrics(width: w, left: -(gb.minX + ax), right: gb.maxX + ax, ascent: gb.maxY - by, descent: -gb.minY + by, fontAscent: CGFloat(f.intAscent) - by, fontDescent: CGFloat(f.intDescent) + by)
     }
     private func drawText(_ text: String, _ x: CGFloat, _ y: CGFloat, _ maxWidth: CGFloat?, stroke: Bool) {
         guard let t = textLine(text) else { return }

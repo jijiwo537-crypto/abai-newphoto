@@ -28,6 +28,9 @@ final class ABAIFont {
     }
     var ascent: CGFloat { CTFontGetAscent(ctFont) }
     var descent: CGFloat { CTFontGetDescent(ctFont) }
+    /// WebKit 的字型度量是四捨五入過的整數（實測：Inter 44px 上緣 42.63 → 43、下緣 10.61 → 11）
+    var intAscent: Int { Int(ascent.rounded()) }
+    var intDescent: Int { Int(descent.rounded()) }
 
     private init(_ f: CTFont, size: CGFloat, syntheticBold: Bool, weight: Int) { ctFont = f; self.size = size; self.syntheticBold = syntheticBold; self.weight = weight; primaryFamily = CTFontCopyFamilyName(f) as String }
 

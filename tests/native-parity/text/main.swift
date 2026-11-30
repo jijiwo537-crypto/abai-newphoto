@@ -45,7 +45,10 @@ if let wm = meta["metrics"] as? String, let nm = core.evaluate("ABAIScenes.metri
    let wa = try? JSONSerialization.jsonObject(with: Data(wm.utf8)) as? [[String: Any]], let na = try? JSONSerialization.jsonObject(with: Data(nm.utf8)) as? [[String: Any]] {
     for (w, n) in zip(wa, na) {
         print("字型數據 \(w["font"] ?? "")：寬 網頁 \(w["width"] ?? "") ／ 原生 \(n["width"] ?? "")")
-        for b in ["top", "middle", "alphabetic", "bottom", "hanging", "ideographic"] { print("   \(b)：網頁 \(w[b] ?? "") ／ 原生 \(n[b] ?? "")") }
+        for b in ["top", "middle", "alphabetic", "bottom", "hanging", "ideographic"] {
+            guard let wb = w[b] as? [Any], let nb = n[b] as? [Any] else { continue }
+            print("   \(b)：網頁 \(wb.map { "\($0)" }.joined(separator: " ")) ／ 原生 \(nb.map { "\($0)" }.joined(separator: " "))")
+        }
     }
 }
 var failed = 0, worst: [(Double, String)] = []
