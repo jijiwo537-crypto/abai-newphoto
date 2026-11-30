@@ -25,7 +25,7 @@ const CASES = ['mask-right-star', 'mask-bottom-dots', 'around-glow-link', 'gingh
       const walk = v => { if (isImg(v)) return { __img: keyOf(v) }; if (Array.isArray(v)) return v.map(walk); if (v && typeof v === 'object' && !(v instanceof Map) && !(v instanceof Set)) { const o = {}; for (const kk of Object.keys(v)) { const x = v[kk]; if (typeof x !== 'function') o[kk] = walk(x); } return o; } return typeof v === 'function' ? undefined : v; };
       const state = walk(probe.state());
       const regionSrc = {}; for (const [src, el] of probe.decodedRegionPhotos) regionSrc[src] = keyOf(el);
-      return { w: A.width, h: A.height, px: b64(new Uint8Array(A.getContext('2d').getImageData(0, 0, A.width, A.height).data.buffer)), state: JSON.stringify(state), imgs, regionSrc,
+      return { w: A.width, h: A.height, px: b64(new Uint8Array(A.getContext('2d').getImageData(0, 0, A.width, A.height, { colorSpace: 'srgb' }).data.buffer)), state: JSON.stringify(state), imgs, regionSrc,
         nav: { userAgent: navigator.userAgent, platform: navigator.platform, maxTouchPoints: navigator.maxTouchPoints } };
     });
     nav = r.nav;
