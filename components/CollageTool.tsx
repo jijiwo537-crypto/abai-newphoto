@@ -159,6 +159,7 @@ import { makePatternPainter, drawTextShape, LINK_TYPES, linkableType, segDist, l
 import { makeMaskTopPainter } from '../utils/collageMaskTop';
 import { renderCollageScene } from '../utils/collageScene';
 import { holeSizeOf, holeFullyInsideMask } from '../utils/collageHoles';
+import { holeHit, objectAtIn } from '../utils/collageHit';
 export { LINK_EASES, linkEase } from '../utils/collageAnim';
 export type { MoFrame } from '../utils/collageAnim';
 // 原本在這個檔、別的地方也在用的：照舊從這裡匯出
@@ -3763,55 +3764,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     holeFullyInsideMask(h, s, maskW, maskH, { layout, holeType, customText, sizeOf: getHoleSize }),
     [getHoleSize, holeType, customText, layout]);
 
-  const checkHitHole = useCallback((hx: number, hy: number, h: any, gs: number, offs: any, clickedSide?: 'image' | 'mask') => {
-    const s = getHoleSize(h);
-    const { mw, mh } = layoutGeometry(layout, imageState.baseW, imageState.baseH, maskScale, canvasRatio);
-
-    const side = h.side || 'both';
-    /* 並排排版：圖案只屬於自己那一側，但跨到另一側的那一半也要點得到 ——
-       一律用它自己那一側的原點來判斷，不管手指落在哪一側。 */
-    if (layout !== AROUND && layout !== FULL && side !== 'both') clickedSide = side;
-    else if (clickedSide) {
-      if (side !== 'both' && side !== clickedSide) {
-        return false;
-      }
-    }
-
-    if (isTextHole(holeType)) {
-      const renderStr = holeGlyph(holeType, customText, h);
-      /* 命中範圍跟著「看得見的那一塊」走，跟選取框畫的是同一個方框。
-         墨水比字級小很多的字（例如 ⊹）不要縮到很難點，所以給個下限。 */
-      const ink = glyphInk(holeType, renderStr, s);
-      const tw = Math.max(ink.w, s * 0.55);
-      const th = Math.max(ink.h, s * 0.55);
-
-      const checkInRectImg = (ox: number, oy: number) => (hx >= ox + h.x - tw/2 && hx <= ox + h.x + tw/2 && hy >= oy + h.y - th/2 && hy <= oy + h.y + th/2);
-      const checkInRectMask = (ox: number, oy: number) => (hx >= ox + h.x - tw/2 && hx <= ox + h.x + tw/2 && hy >= oy + h.y - th/2 && hy <= oy + h.y + th/2);
-
-      if (clickedSide === 'image') {
-        return checkInRectImg(offs.ix, offs.iy);
-      } else if (clickedSide === 'mask') {
-        return (layout === AROUND || isHoleFullyInsideMask(h, 1, mw, mh)) && checkInRectMask(offs.mx, offs.my);
-      }
-
-      const hitImg = (side === 'both' || side === 'image') && checkInRectImg(offs.ix, offs.iy);
-      const hitMask = (side === 'both' || side === 'mask') && isHoleFullyInsideMask(h, 1, mw, mh) && checkInRectMask(offs.mx, offs.my);
-      return hitImg || hitMask;
-    } else {
-      const checkInCircleImg = (ox: number, oy: number) => Math.hypot(hx - (h.x + ox), hy - (h.y + oy)) <= s / 2;
-      const checkInCircleMask = (ox: number, oy: number) => Math.hypot(hx - (h.x + ox), hy - (h.y + oy)) <= s / 2;
-
-      if (clickedSide === 'image') {
-        return checkInCircleImg(offs.ix, offs.iy);
-      } else if (clickedSide === 'mask') {
-        return (layout === AROUND || isHoleFullyInsideMask(h, 1, mw, mh)) && checkInCircleMask(offs.mx, offs.my);
-      }
-
-      const hitImg = (side === 'both' || side === 'image') && checkInCircleImg(offs.ix, offs.iy);
-      const hitMask = (side === 'both' || side === 'mask') && isHoleFullyInsideMask(h, 1, mw, mh) && checkInCircleMask(offs.mx, offs.my);
-      return hitImg || hitMask;
-    }
-  }, [getHoleSize, holeType, customText, layout, maskScale, canvasRatio, imageState, isHoleFullyInsideMask]);
+  /* 點到哪一顆圖案：utils/collageHit.holeHit（原生共用） */
+  const checkHitHole = useCallback((hx: number, hy: number, h: any, gs: number, offs: any, clickedSide?: 'image' | 'mask') =>
+    holeHit(hx, hy, h, offs, clickedSide, { layout, holeType, customText, maskScale, canvasRatio, imageState, getHoleSize, isHoleFullyInsideMask }),
+    [getHoleSize, holeType, customText, layout, maskScale, canvasRatio, imageState, isHoleFullyInsideMask]);
 
   const checkHitHoleSegment = useCallback((pA: { x: number, y: number }, pB: { x: number, y: number }, h: any, gs: number, offs: any, clickedSide?: 'image' | 'mask') => {
     const s = getHoleSize(h);
@@ -4072,21 +4028,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   },[regionSwapPhoto]);
   /** 畫布座標 (x,y) 底下最上面的那個物件。wantBelow：只找「圖案之下」的（true）或「之上」的（false）。
       跟著動態的位移／縮放／旋轉一起算，跟畫面上看到的位置一致。 */
-  const objectAt=(x:number,y:number,wantBelow:boolean):any=>{
-    const list=objectsRef.current;
-    for(let i=list.length-1;i>=0;i--){
-      const o=list[i];
-      if(!!o.below!==wantBelow)continue;
-      const f:any=animRef.current?.obj(o,i);
-      if(f&&(f.k<=.002||f.a<=.004))continue;
-      const kx=Math.max(.002,Math.abs((f?.k??1)*(f?.fx??1))),ky=Math.max(.002,Math.abs(f?.k??1));
-      const cxo=o.x+o.w/2+(f?.dx??0)*o.w,cyo=o.y+o.h/2+(f?.dy??0)*o.h;
-      const rad=-((o.rot||0)+(f?.rot??0))*Math.PI/180,dx0=x-cxo,dy0=y-cyo;
-      const lx=(dx0*Math.cos(rad)-dy0*Math.sin(rad))/kx,ly=(dx0*Math.sin(rad)+dy0*Math.cos(rad))/ky;
-      if(Math.abs(lx)<=o.w/2&&Math.abs(ly)<=o.h/2)return o;
-    }
-    return null;
-  };
+  /* 點到哪一個物件：utils/collageHit.objectAt（原生共用） */
+  const objectAt=(x:number,y:number,wantBelow:boolean):any=>objectAtIn(objectsRef.current,x,y,wantBelow,animRef.current);
   const regionPointerDown=(e:React.PointerEvent)=>{
     if(motionLockRef.current||brushMode!=='off'||(e.target as Element).closest('button,input,.no-pointer-events'))return;
     // 第二根手指會把等待中的空格點擊變成手勢
