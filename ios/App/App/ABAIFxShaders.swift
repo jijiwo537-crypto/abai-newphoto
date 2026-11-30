@@ -179,9 +179,15 @@ struct FxU {
 #define ivec2 int2
 #define ivec3 int3
 #define bvec2 bool2
-/* GLSL 的貼圖座標：原點在左下（網頁上傳時 UNPACK_FLIP_Y）；Metal 的貼圖第 0 列在上面 */
-#define texture2D(t, p) t.sample(smp, glUv(p))
-static float2 glUv(float2 p) { return float2(p.x, 1.0 - p.y); }
+/* 網頁的頂點著色器（FX_VS）：一個蓋滿畫面的大三角形 (-1,-1) (3,-1) (-1,3)，vUv = aPos*.5+.5。
+   y 翻過來畫（ANGLE 在 Metal 上畫 WebGL 的做法）：目標貼圖第 0 列＝畫面最下面，跟網頁同樣的列序與插值 */
+struct VOut { float4 pos [[position]]; float2 vUv; };
+vertex VOut fxVS(uint vid [[vertex_id]]) {
+  float2 a = vid == 0 ? float2(-1., -1.) : vid == 1 ? float2(3., -1.) : float2(-1., 3.);
+  VOut o; o.pos = float4(a.x, -a.y, 0., 1.); o.vUv = a * .5 + .5; return o; }
+/* 跟網頁（iPhone 上 WebGL＝ANGLE 轉 Metal）同一套慣例：特效裡的貼圖都是「第 0 列＝畫面最下面」（WebGL 的列序），
+   畫的時候用同一個大三角形、y 翻過來（見 fxVS），硬體算出來的 vUv 跟網頁一模一樣。所以讀貼圖直接用 uv，不必換算 */
+#define texture2D(t, p) t.sample(smp, p)
 /* GLSL 的 mod：x − y·floor(x/y)（Metal 的 fmod 是往 0 截斷，負數時不同） */
 static float gmod(float x, float y) { return x - y * floor(x / y); }
 static float2 gmod(float2 x, float y) { return x - y * floor(x / y); }
@@ -204,8 +210,6 @@ static float vnoise(float2 p){ float2 i = floor(p), f = fract(p); f = f * f * (3
   return mix(mix(hash21(i), hash21(i + float2(1.0, 0.0)), f.x), mix(hash21(i + float2(0.0, 1.0)), hash21(i + float2(1.0, 1.0)), f.x), f.y); }
 static float fbm(float2 p){ float v = 0.0, a = 0.5; for(int i = 0; i < 5; i++){ v += a * vnoise(p); p *= 2.02; a *= 0.5; } return v; }
 static float3 blendScreen(float3 b, float3 s){ return 1.0 - (1.0 - b) * (1.0 - s); }
-#undef texture2D
-#define texture2D(t, p) t.sample(smp, p)
 
 
 
@@ -216,38 +220,26 @@ static float3 lowfiLookupF(float3 c, constant FxU& U, texture2d<float> uLowfiLut
  vec2 hi=vec2(mod(ceil(b),8.),floor(ceil(b)/8.))/8.+rg;
  return mix(texture2D(uLowfiLut,lo).rgb,texture2D(uLowfiLut,hi).rgb,fract(b));
 }
-#undef texture2D
-#define texture2D(t, p) t.sample(smp, glUv(p))
 #define lowfiLookup(c) lowfiLookupF(c, U, uLowfiLut, smp)
 /* 低保真光暈遮罩（utils/lowfiHalo 的 GPU 路線）：800px 亮部 → 兩次（橫＋直）方框模糊，每次取整成 8 位元 */
-kernel void lowfiSeed(texture2d<float> uTex [[texture(0)]], texture2d<float, access::write> dst [[texture(4)]], sampler smp [[sampler(0)]], uint2 gid [[thread_position_in_grid]]) {
-  if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
-  float2 vUv = float2((float(gid.x) + 0.5) / float(dst.get_width()), 1.0 - (float(gid.y) + 0.5) / float(dst.get_height()));
-  float l = dot(texture2D(uTex, vUv).rgb, float3(.299, .587, .114)); float a = pow(max(0., (l - 160. / 255.) / (95. / 255.)), 1.5);
-  dst.write(float4(0., 0., 0., floor(a * 255. + .5) / 255.), gid); }
-kernel void lowfiBlur(texture2d<float> uTex [[texture(0)]], texture2d<float, access::write> dst [[texture(4)]], sampler smp [[sampler(0)]], constant float3& sr [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
-  if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
-  float2 vUv = float2((float(gid.x) + 0.5) / float(dst.get_width()), 1.0 - (float(gid.y) + 0.5) / float(dst.get_height()));
+fragment float4 lowfiSeed(VOut in [[stage_in]], texture2d<float> uTex [[texture(0)]], sampler smp [[sampler(0)]]) {
+  float l = dot(texture2D(uTex, in.vUv).rgb, float3(.299, .587, .114)); float a = pow(max(0., (l - 160. / 255.) / (95. / 255.)), 1.5);
+  return float4(0., 0., 0., floor(a * 255. + .5) / 255.); }
+fragment float4 lowfiBlur(VOut in [[stage_in]], texture2d<float> uTex [[texture(0)]], sampler smp [[sampler(0)]], constant float4& sr [[buffer(0)]]) {
   float2 uStep = sr.xy; float uRadius = sr.z; float a = 0.;
-  for (int i = -5; i <= 5; i++) { if (abs(float(i)) <= uRadius) a += texture2D(uTex, vUv + float(i) * uStep).a; }
-  dst.write(float4(0., 0., 0., floor(a / (2. * uRadius + 1.) * 255. + .5) / 255.), gid); }
+  for (int i = -5; i <= 5; i++) { if (abs(float(i)) <= uRadius) a += texture2D(uTex, in.vUv + float(i) * uStep).a; }
+  return float4(0., 0., 0., floor(a / (2. * uRadius + 1.) * 255. + .5) / 255.); }
 #define TEXARGS texture2d<float> uTex, texture2d<float> uSrc, texture2d<float> uAux, texture2d<float> uHighlightSelection, texture2d<float> uLowfiLut, texture2d<float> uLowfiHalo, sampler smp
-#define KERNEL(NAME, FN) kernel void NAME(texture2d<float> uTex [[texture(0)]], texture2d<float> uSrc [[texture(1)]], texture2d<float> uAux [[texture(2)]], \
-  texture2d<float> uHighlightSelection [[texture(3)]], texture2d<float, access::write> dst [[texture(4)]], \
-  texture2d<float> uLowfiLut [[texture(5)]], texture2d<float> uLowfiHalo [[texture(6)]], sampler smp [[sampler(0)]], \
-  constant FxU& U [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) { \
-  if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return; \
-  float2 uv = float2((float(gid.x) + 0.5) / float(dst.get_width()), 1.0 - (float(gid.y) + 0.5) / float(dst.get_height())); \
-  dst.write(FN(uv, U, uTex, uSrc, uAux, uHighlightSelection, uLowfiLut, uLowfiHalo, smp), gid); }
-kernel void fxCopy(texture2d<float> uTex [[texture(0)]], texture2d<float, access::write> dst [[texture(4)]], sampler smp [[sampler(0)]], uint2 gid [[thread_position_in_grid]]) {
+#define KERNEL(NAME, FN) fragment float4 NAME(VOut in [[stage_in]], texture2d<float> uTex [[texture(0)]], texture2d<float> uSrc [[texture(1)]], texture2d<float> uAux [[texture(2)]], \
+  texture2d<float> uHighlightSelection [[texture(3)]], texture2d<float> uLowfiLut [[texture(5)]], texture2d<float> uLowfiHalo [[texture(6)]], \
+  sampler smp [[sampler(0)]], constant FxU& U [[buffer(0)]]) { return FN(in.vUv, U, uTex, uSrc, uAux, uHighlightSelection, uLowfiLut, uLowfiHalo, smp); }
+fragment float4 fxCopy(VOut in [[stage_in]], texture2d<float> uTex [[texture(0)]], sampler smp [[sampler(0)]]) { return float4(uTex.sample(smp, in.vUv).rgb, 1.0); }
+fragment float4 fxBlend(VOut in [[stage_in]], texture2d<float> uTex [[texture(0)]], texture2d<float> uSrc [[texture(1)]], sampler smp [[sampler(0)]], constant float& amount [[buffer(0)]]) {
+  return float4(mix(uSrc.sample(smp, in.vUv).rgb, uTex.sample(smp, in.vUv).rgb, amount), 1.0); }
+/* 進出特效時把列序翻過來（一般貼圖第 0 列在上 ⇄ 網頁列序第 0 列在下） */
+kernel void flipRows(texture2d<float, access::read> src [[texture(0)]], texture2d<float, access::write> dst [[texture(4)]], uint2 gid [[thread_position_in_grid]]) {
   if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
-  float2 t = float2((float(gid.x) + 0.5) / float(dst.get_width()), (float(gid.y) + 0.5) / float(dst.get_height()));
-  dst.write(float4(uTex.sample(smp, t).rgb, 1.0), gid); }
-kernel void fxBlend(texture2d<float> uTex [[texture(0)]], texture2d<float> uSrc [[texture(1)]], texture2d<float, access::write> dst [[texture(4)]], sampler smp [[sampler(0)]],
-  constant float& amount [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
-  if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
-  float2 t = float2((float(gid.x) + 0.5) / float(dst.get_width()), (float(gid.y) + 0.5) / float(dst.get_height()));
-  dst.write(float4(mix(uSrc.sample(smp, t).rgb, uTex.sample(smp, t).rgb, amount), 1.0), gid); }
+  dst.write(float4(src.read(uint2(gid.x, src.get_height() - 1 - gid.y)).rgb, 1.0), gid); }
 
 static float4 fx_fxLowfi_0(float2 uv, constant FxU& U, TEXARGS) {
 
