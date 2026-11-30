@@ -20,6 +20,9 @@ on:
       - 'ios/App/App/ABAICollageGeometry.swift'
       - 'utils/collageGeometry.ts'
       - 'ios/App/App/ABAICollageRenderer.swift'
+      - 'ios/App/App/ABAICanvas2D.swift'
+      - 'ios/App/App/ABAIPattern.swift'
+      - 'utils/pattern.ts'
       - 'utils/coveredPhoto.ts'
       - 'ios/App/App/ABAILayoutTemplates.swift'
       - 'utils/creativePhotoLayout.ts'
@@ -52,6 +55,7 @@ jobs:
         run: node scripts/gen-native-layout.mjs --check
       - run: OUT=golden/layout node tests/native-parity/layout/gen-golden.mjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/collage node tests/native-parity/collage/gen-golden.cjs
+      - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/pattern node tests/native-parity/pattern/gen-golden.cjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/fx node tests/native-parity/fx/gen-golden.cjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/optics node tests/native-parity/optics/gen-golden.cjs
       - uses: actions/upload-artifact@v4
@@ -113,3 +117,8 @@ jobs:
           set +e; ./collagetest golden/collage; code=$?; set -e
           if [ $code -eq 2 ]; then echo "::warning::這台編譯機沒有 Metal"; exit 0; fi
           exit $code
+      - name: 紋理（Canvas 2D 相容層）vs 網頁 paintPattern ΔE2000
+        run: |
+          mkdir -p /tmp/pt && cp tests/native-parity/pattern/main.swift /tmp/pt/main.swift
+          swiftc -O ios/App/App/ABAICanvas2D.swift ios/App/App/ABAIPattern.swift tests/native-parity/common/deltaE.swift /tmp/pt/main.swift -o patterntest
+          ./patterntest golden/pattern
