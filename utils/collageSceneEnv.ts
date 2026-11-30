@@ -85,7 +85,10 @@ export function collageSceneEnv(st: CollageSceneState, targetCanvas: any, render
     placeOverMain: () => {}, backdropSceneFingerprint: '', patternSceneIdentity: {}, objEditImage: false,
     fxCanvasOf: hooks.fxCanvasOf ?? ((o: any) => o?.img ?? null),
     // ── 網頁專用的 GPU／照片特效（掛勾；沒給就是安全的預設） ──
-    sliderHeld: () => false, CreativeSeamless: undefined, applyPhotoFx: (src: any) => src, supportsResidentPhotoEffects: () => false,
+    sliderHeld: () => false,
+    /* 無縫拼接（照片之間羽化）：網頁是 WebGL。預設空殼的 paint 回傳 false → 照片照一般方式畫（沒開無縫時結果完全一樣）；
+       開了無縫的照片需要原生提供實作（hooks.gpu.CreativeSeamless） */
+    CreativeSeamless: class { beginFrame() {} present() { return false; } hide() {} paint() { return false; } flush() {} }, applyPhotoFx: (src: any) => src, supportsResidentPhotoEffects: () => false,
     hasPhotoFx: (fx: any) => !!fx && Object.keys(fx).some(k => !!fx[k]), getLoadedLut: () => null, warmPhotoFxSurface: () => {}, warmPhotoSceneColour: () => {},
     awaitPhotoIdle: () => Promise.resolve(), warmLowfiLut: () => {}, PhotoSceneColour: undefined, supportsSceneColour: () => false,
     ...(hooks.gpu || {}),

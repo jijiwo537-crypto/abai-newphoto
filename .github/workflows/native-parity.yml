@@ -37,6 +37,9 @@ on:
       - 'utils/fonts.ts'
       - 'utils/symbols.ts'
       - 'utils/collageObjectPaint.ts'
+      - 'utils/collageScene.ts'
+      - 'utils/collageSceneEnv.ts'
+      - 'utils/collageSceneNative.ts'
       - 'utils/collageAnim.ts'
       - 'utils/gridShapePaint.ts'
       - 'utils/selectedAnimations.ts'
@@ -230,3 +233,14 @@ jobs:
           set +e; ./masktest golden/masks public/native/abai-core.js mask-scenes.js; code=$?; set -e
           if [ $code -eq 2 ]; then echo "::warning::此編譯機沒有 Metal，遮罩 GPU 比對略過"; exit 0; fi
           exit $code
+
+      - name: 整張創意拼圖標準答案（WebKit：真正的 CollageTool 存檔路線）
+        if: success() || failure()
+        run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/scene node tests/native-parity/scene/gen-golden.cjs
+      - name: 整張創意拼圖（共用核心 renderSceneJSON＋原生畫布）vs WebKit ΔE2000
+        if: success() || failure()
+        run: |
+          mkdir -p /tmp/sc && cp tests/native-parity/scene/main.swift /tmp/sc/main.swift
+          swiftc -O ios/App/App/ABAICore.swift ios/App/App/ABAIGLHost.swift ios/App/App/ABAICanvasHost.swift ios/App/App/ABAICanvas2D.swift ios/App/App/ABAIFont.swift ios/App/App/ABAISVGPath.swift ios/App/App/ABAIFontLoader.swift tests/native-parity/common/deltaE.swift /tmp/sc/main.swift -o scenetest
+          perl -e 'alarm 900; exec @ARGV' ./scenetest golden/scene public/native/abai-core.js public/fonts
+
