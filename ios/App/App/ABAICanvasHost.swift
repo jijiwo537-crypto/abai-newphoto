@@ -44,7 +44,8 @@ final class ABAICanvasHost {
     private func num(_ v: JSValue?) -> CGFloat { CGFloat(v?.toDouble() ?? 0) }
     private func handle(_ op: String, _ id: Int, _ args: JSValue) -> Any? {
         Self.calls += 1; Self.lastOp = op == "call" || op == "set" ? op + ":" + (args.atIndex(0).toString() ?? "") : op
-        let a = args.toArray() ?? []
+        // 'call' 的參數可能含整塊像素（putImageData）：不在這裡整串轉成陣列（那樣一張圖要轉幾十萬個數字，非常慢）
+        let a: [Any] = op == "call" ? [args.atIndex(0).toString() ?? ""] : (args.toArray() ?? [])
         func d(_ i: Int) -> CGFloat { i < a.count ? CGFloat((a[i] as? NSNumber)?.doubleValue ?? 0) : 0 }
         func s(_ i: Int) -> String { i < a.count ? (a[i] as? String ?? "\(a[i])") : "" }
         switch op {
@@ -145,7 +146,8 @@ final class ABAICanvasHost {
     private func call(_ cv: ABAICanvas2D, _ args: JSValue) -> Any? {
         guard let m = args.atIndex(0).toString() else { return nil }
         let av = args.atIndex(1)
-        let a = av?.toArray() ?? []
+        // putImageData 的像素直接讀記憶體（見下面），不轉成陣列
+        let a: [Any] = m == "putImageData" ? [0, (av?.atIndex(1).toNumber() ?? 0), (av?.atIndex(2).toNumber() ?? 0), (av?.atIndex(3).toNumber() ?? 0), (av?.atIndex(4).toNumber() ?? 0)] : (av?.toArray() ?? [])
         func d(_ i: Int) -> CGFloat { i < a.count ? CGFloat((a[i] as? NSNumber)?.doubleValue ?? 0) : 0 }
         func s(_ i: Int) -> String { i < a.count ? (a[i] as? String ?? "") : "" }
         func path2D() -> CGPath? { guard let ops = a.first as? [Any] else { return nil }; let p = CGMutablePath(); buildPath(ops, into: p); return p }

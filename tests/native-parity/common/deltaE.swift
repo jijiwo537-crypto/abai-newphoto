@@ -28,3 +28,16 @@ func de2000(_ a: (Double, Double, Double), _ b: (Double, Double, Double)) -> Dou
     return sqrt(pow(dL / SL, 2) + pow(dC / SC, 2) + pow(dH / SH, 2) + RT * (dC / SC) * (dH / SH))
 }
 
+
+/// 診斷：畫面上「有畫東西」的範圍（跟底色 #20242a 差夠多的像素）、重心、面積。
+/// 比對沒過時印出網頁 vs 原生各自的範圍，一眼看出是位置偏、大小不同還是字型不同。
+func inkBox(_ px: [UInt8], _ W: Int, _ H: Int) -> String {
+    var x0 = W, y0 = H, x1 = -1, y1 = -1, n = 0, sx = 0.0, sy = 0.0
+    for y in 0..<H { for x in 0..<W {
+        let i = (y * W + x) * 4
+        let d = abs(Int(px[i]) - 0x20) + abs(Int(px[i + 1]) - 0x24) + abs(Int(px[i + 2]) - 0x2a)
+        if d > 60 { n += 1; sx += Double(x); sy += Double(y); x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y) }
+    } }
+    if n == 0 { return "（空白）" }
+    return String(format: "x %d～%d、y %d～%d、重心 (%.1f, %.1f)、面積 %d", x0, x1, y0, y1, sx / Double(n), sy / Double(n), n)
+}

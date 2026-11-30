@@ -68,6 +68,7 @@ for c in meta["cases"] as! [[String: Any]] {
     let mean = e.reduce(0, +) / Double(e.count), p99 = e[e.count * 99 / 100]
     let ok = mean < 0.3 && p99 < 3 && Double(big) / Double(W * H) < 0.002
     groups[group, default: (0, 0)].n += 1
+    if !ok { print("   網頁：\(inkBox(g, W, H))\n   原生：\(inkBox(a, W, H))") }
     if !ok { failed += 1; groups[group]!.bad += 1 }
     print(String(format: "%@ %@：ΔE 平均 %.3f、99%% %.3f、最大 %.1f、明顯不同 %.2f%%", ok ? "✓" : "✗", id, mean, p99, e.last!, Double(big) * 100 / Double(W * H)))
 }
