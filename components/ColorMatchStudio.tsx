@@ -21,7 +21,8 @@ import { BusySpinner } from './BusySpinner';
 import { ExportActionLift } from './ExportActionLift';
 import { canExportHeic, exportHeic } from '../utils/heicExport';
 import { PREMIUM_GLASS, SAVE_MENU_GLASS, SAVE_MENU_BUTTON } from '../utils/premiumGlass';
-import { openGlassMenu } from '../utils/nativeGlass';
+import { openGlassMenu, nativeDialog } from '../utils/nativeGlass';
+import { flushSync } from 'react-dom';
 import { nativeFinish } from '../utils/nativeFinish';
 import { isNative } from '../utils/native';
 import {useStandaloneToolViewport,standaloneToolViewportCSS} from '../utils/useStandaloneToolViewport';
@@ -158,11 +159,34 @@ export const ColorMatchStudio: React.FC<Props> = ({
     try { const added = await addMatchRefs(files); if (added[0]) setReferenceSrc(added[0].url); }
     finally { setRefAdding(false); }
   };
+  /* 刪參考圖：按下「刪除」的那一格就從畫面上拿掉（先在這裡藏起來，資料庫那邊背景再刪），不等任何非同步的步驟 */
+  const [hiddenRefs, setHiddenRefs] = useState<Set<string>>(() => new Set());
   const deleteRef = (id: string, url: string) => {
-    removeMatchRef(id);
+    flushSync(() => setHiddenRefs(prev => new Set(prev).add(id)));
+    void removeMatchRef(id);
     /* 刪的是正在仿的那張：仿色整個停下來（AI 那段也關掉），轉圈一起收掉 */
     if (referenceSrc === url) { setReferenceSrc(null); cancelAiColorMatch(); setBusy(false); setAiBusy(false); }
   };
+  /* 長按參考圖：0.5 秒 → 震一下 → 原生詢問框「刪除／取消」。手指移動超過 10px 當作在左右捲，不算長按 */
+  const refPress = useRef<{ id: string; x: number; y: number; timer: number; fired: boolean } | null>(null);
+  const askDeleteRef = (id: string, url: string) => {
+    void nativeDialog({ title: '刪除這張參考圖？', buttons: [{ id: 'delete', title: '刪除', role: 'primary' }, { id: 'cancel', title: '取消' }], style: 'dark' })
+      .then(r => {
+        if (r === 'delete') deleteRef(id, url);
+        else if (r === null && window.confirm('刪除這張參考圖？')) deleteRef(id, url);   // 網頁版沒有原生框
+      });
+  };
+  const refPressStart = (id: string, url: string, e: React.PointerEvent) => {
+    if (refPress.current) window.clearTimeout(refPress.current.timer);
+    const p = { id, x: e.clientX, y: e.clientY, timer: 0, fired: false };
+    p.timer = window.setTimeout(() => { p.fired = true; void import('../utils/haptics').then(m => m.haptic('press')).catch(() => {}); askDeleteRef(id, url); }, 500);
+    refPress.current = p;
+  };
+  const refPressMove = (e: React.PointerEvent) => {
+    const p = refPress.current;
+    if (p && !p.fired && (Math.abs(e.clientX - p.x) > 10 || Math.abs(e.clientY - p.y) > 10)) { window.clearTimeout(p.timer); refPress.current = null; }
+  };
+  const refPressEnd = () => { const p = refPress.current; if (p && !p.fired) { window.clearTimeout(p.timer); refPress.current = null; } };
   const [srcImg, setSrcImg] = useState<HTMLImageElement | null>(null);
   const srcImgRef = useRef(srcImg); srcImgRef.current = srcImg;
 
@@ -1057,10 +1081,12 @@ skinRef.current=null;weightRef.current=null;setSrcImg(image);/* 還沒選參考�
         {/* 仿色做法：懸空在預覽下緣、靠左（跟點陣的線稿／陰影同一款，不加外框），滑桿那一列就整列給強度 */}
         {/* 還沒選參考圖也可以先選做法（選好參考圖就照這個做法算）；圖庫裡一張參考圖都沒有時才不出現 */}
         {/* 算的時候也一樣清楚、一樣能按（蓋在壓暗那一層上面，不跟著變暗）；按另一個就改用那個做法算 */}
+        {/* 沒選中的那顆用固定的半透明黑底，不用毛玻璃（backdrop-blur）：從存檔頁按「繼續編輯」回來時，
+             iPhone 要過幾秒才重算毛玻璃後面的畫面，按鈕一開始的材質就會怪怪的。固定底色第一格就是對的 */}
         {refs.length > 0 && <div role="group" aria-label="仿色方法" data-cm-float className={`absolute bottom-3 ${embedded ? 'left-3' : 'left-[68px]'} h-11 flex items-center gap-2 z-[6]`}>
                     {(['cap', 'mkl'] as Pick[]).map(m => (   // 從主頁進來的跟編輯器裡的一樣：只有標準、專業兩種
             <button key={m} onClick={() => { warmFor(m); setPicked(m); }} data-cm-method={m} aria-pressed={picked === m}
-              className={`px-3.5 py-1 rounded-full text-[11px] shrink-0 whitespace-nowrap transition-[background-color,color,transform] active:scale-95 ${picked === m ? 'bg-white text-black font-bold' : 'bg-black/40 text-white/60 backdrop-blur-md'}`}>
+              className={`px-3.5 py-1 rounded-full text-[11px] shrink-0 whitespace-nowrap transition-[background-color,color,transform] active:scale-95 ${picked === m ? 'bg-white text-black font-bold' : 'bg-black/60 text-white/60'}`}>
               {PICK_LABEL(m)}
             </button>
           ))}
@@ -1125,19 +1151,19 @@ skinRef.current=null;weightRef.current=null;setSrcImg(image);/* 還沒選參考�
               <span className="absolute inset-x-0 top-[42px] text-center text-[9px] font-medium leading-[12px] tracking-[0.01em] text-white/65 whitespace-nowrap">新增參考圖</span>
             </div>
           </button>
-          {refs.map(r => {
+          {refs.filter(r => !hiddenRefs.has(r.id)).map(r => {
             const on = referenceSrc === r.url;
             return (
               <div key={r.id} className="relative shrink-0 w-[64px] h-[76px]">
-                <button onClick={() => { if (!on) setReferenceSrc(r.url); }} data-cm-ref={r.id} aria-pressed={on} aria-label="參考圖片"
-                  className="block w-full h-full rounded-lg overflow-hidden bg-[#1a1a1a] active:scale-95 transition-transform">
-                  <img src={r.url} alt="" draggable={false} className="w-full h-full object-cover" />
+                {/* 點一下＝換成仿這一張；長按 0.5 秒＝問要不要刪（原生的詢問框），按「刪除」當場就從這一排拿掉 */}
+                <button onClick={() => { if (refPress.current?.fired) { refPress.current = null; return; } if (!on) setReferenceSrc(r.url); }}
+                  onPointerDown={e => refPressStart(r.id, r.url, e)} onPointerMove={refPressMove} onPointerUp={refPressEnd} onPointerCancel={refPressEnd}
+                  onContextMenu={e => e.preventDefault()}
+                  data-cm-ref={r.id} aria-pressed={on} aria-label="參考圖片（長按可刪除）"
+                  className="block w-full h-full rounded-lg overflow-hidden bg-[#1a1a1a] active:scale-95 transition-transform select-none" style={{ WebkitTouchCallout: 'none' }}>
+                  <img src={r.url} alt="" draggable={false} className="w-full h-full object-cover pointer-events-none" />
                   {on && <div className="absolute inset-0 rounded-lg border border-white pointer-events-none" />}
                 </button>
-                {on && <button onClick={() => deleteRef(r.id, r.url)} data-cm-delref aria-label="刪除這張參考圖"
-                  className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/70 text-white flex items-center justify-center active:scale-90">
-                  <Icon name="close" className="text-[13px]" />
-                </button>}
               </div>
             );
           })}
