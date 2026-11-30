@@ -23,6 +23,7 @@ final class ABAICore {
             guard let u = url, let code = try? String(contentsOf: u, encoding: .utf8), let ctx = JSContext() else { loadError = "找不到 abai-core.js"; return }
             ctx.exceptionHandler = { [weak self] _, e in self?.loadError = e?.toString() }
             host.install(in: ctx)
+            installTimers(ctx)
             ctx.setObject(navigator, forKeyedSubscript: "navigator" as NSString)
             ctx.evaluateScript(code)
             ctx.exceptionHandler = { [weak self] _, e in self?.lastError = e?.toString() }
@@ -40,6 +41,32 @@ final class ABAICore {
             let r = f.call(withArguments: args)
             return r?.isString == true ? r?.toString() : nil
         }
+    }
+    /// 網頁模組的 setTimeout／requestIdleCallback（例如失焦模糊在空閒時間補算更好的檔）：排在同一條佇列上執行
+    private var timers: [Int: JSManagedValue] = [:]
+    private var nextTimer = 1
+    private func installTimers(_ ctx: JSContext) {
+        // 只抓 virtualMachine（不抓 ctx 本身：ctx 會持有這兩個函式，抓 ctx 就變成互相持有、永遠不釋放）
+        let vm: JSVirtualMachine = ctx.virtualMachine
+        let set: @convention(block) (Double, JSValue) -> Int = { [weak self] ms, fn in
+            guard let self = self else { return 0 }
+            let id = self.nextTimer; self.nextTimer += 1
+            let mv = JSManagedValue(value: fn)
+            vm.addManagedReference(mv, withOwner: self)
+            self.timers[id] = mv
+            self.queue.asyncAfter(deadline: .now() + max(0, ms) / 1000) { [weak self] in
+                guard let self = self, let mv = self.timers.removeValue(forKey: id) else { return }
+                mv.value?.call(withArguments: [])
+                vm.removeManagedReference(mv, withOwner: self)
+            }
+            return id
+        }
+        let clear: @convention(block) (Int) -> Void = { [weak self] id in
+            guard let self = self, let mv = self.timers.removeValue(forKey: id) else { return }
+            vm.removeManagedReference(mv, withOwner: self)
+        }
+        ctx.setObject(set, forKeyedSubscript: "__ncTimer" as NSString)
+        ctx.setObject(clear, forKeyedSubscript: "__ncClear" as NSString)
     }
     /// 在核心的佇列上執行一段工作（可以用 host 建畫布、呼叫核心函式、讀像素）
     func run<T>(_ body: (JSContext, JSValue) -> T) -> T? {

@@ -166,7 +166,13 @@
   G.performance = G.performance || { now: function () { return Date.now(); } };
   G.requestAnimationFrame = G.requestAnimationFrame || function (f) { return 0; };
   G.cancelAnimationFrame = G.cancelAnimationFrame || noop;
-  G.setTimeout = G.setTimeout || function (f) { return 0; }; G.clearTimeout = G.clearTimeout || noop;
+  /* 計時器：原生的 __ncTimer(ms, fn) 排在核心的同一條佇列上（ABAICore），回傳 id；__ncClear(id) 取消 */
+  if (typeof G.__ncTimer === 'function') {
+    G.setTimeout = function (f, ms) { var a = Array.prototype.slice.call(arguments, 2); return G.__ncTimer(+ms || 0, function () { f.apply(null, a); }); };
+    G.clearTimeout = function (id) { if (id) G.__ncClear(id); };
+    G.requestIdleCallback = function (f) { return G.__ncTimer(1, function () { f({ didTimeout: false, timeRemaining: function () { return 8; } }); }); };
+    G.cancelIdleCallback = G.clearTimeout;
+  } else { G.setTimeout = G.setTimeout || function () { return 0; }; G.clearTimeout = G.clearTimeout || noop; }
   G.localStorage = G.localStorage || { getItem: function () { return null; }, setItem: noop, removeItem: noop };
 })();
 
