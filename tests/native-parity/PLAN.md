@@ -98,7 +98,8 @@
 | 原生畫布接 JS（共用核心直接跑網頁繪圖程式）、CoreText 字型、字體下載 | scripts/native-core/canvas-shim.js、ABAICanvasHost.swift、ABAICanvas2D.swift、ABAIFont.swift、ABAIFontLoader.swift | 文字 207 組、物件 1,266 組 WebKit vs 原生：符號大多過，文字尚未過（修正中） | 進行中 |
 | 三個 WebGL 效果改 Metal（波浪 waveWarp、動畫變形 selectedMotionWarp、遮罩材質 backdropMasks） | ABAIGLHost.swift（Codex） | 見 CODEX.md | 交給 Codex |
 | 物件（文字／符號／貼圖／圖形）、每種動畫：要求跟網頁完全一樣 | — | 文字／符號在 iOS 模擬器與實機比對（同一套 CoreText 字型與備用字型）；動畫逐格比對（第 0 格、中段、最後、循環接回） | 進行中 |
-| 原生畫面（UI、手勢、草稿、復原、存檔） | — | — | 待做 |
+| 整張畫面共用（renderScene 整段搬出；作品狀態 → 畫面狀態） | utils/collageScene.ts、collageSceneEnv.ts、collageSceneNative.ts（renderSceneJSON） | Chromium：真正的 CollageTool 存檔路線 vs 狀態轉換＋renderCollageScene，7 種作品逐像素相同；Mac：WebKit vs 共用核心＋原生畫布（比對中） | 進行中 |
+| 原生畫面（UI、手勢、草稿、復原、存檔） | 見下方設計 | — | 待做 |
 
 已知取捨（第 2 階段）：
 - 純幾何、不碰畫面的程式（圖形路徑等）用 iOS 內建 JavaScriptCore 執行網頁同一份來源：沒有 WebView／DOM，兩邊永遠一致
@@ -115,3 +116,14 @@
 
 - 分工與檔案歸屬見 tests/native-parity/CODEX.md。各自在自己的分支，合併前由 Claude 審查。
 - 進度以這份 PLAN.md 與 git log 為準。
+
+## 第 2 階段原生畫面：設計
+
+- **畫面**：SwiftUI 的工具列／面板＋一個 UIView 顯示拼圖（CALayer 放 CGImage）。拼圖內容一律由共用核心的 renderSceneJSON 畫（跟網頁同一份程式），原生只負責顯示、手勢、狀態。
+- **作品狀態**：Swift 端一份跟 CollageSceneState 同欄位的 Codable 結構（＝網頁 envSrcRef＋圖案＋物件），草稿 JSON 跟網頁版互通（舊草稿可以直接打開）。
+- **手勢**：UIKit 手勢辨識（點、長按、拖、捏、旋轉），點選判定用共用核心的同一份點擊程式（photoRegionHit、圖案／物件命中，從 CollageTool 搬出），點下去在「放手的那一格」選中。
+- **選取框**：獨立的 CAShapeLayer 疊在拼圖上，不跟拼圖重畫搶時間（網頁時代「選取框晚一格」的取捨刪除）。
+- **流暢度**：手勢中只改變換（CALayer transform），放手才重畫；動畫用 CADisplayLink 逐格呼叫 buildCollageAnim＋renderSceneJSON，量每格時間，超過 16ms 再做分塊快取。
+- **復原／重做**：Swift 端存作品狀態的快照（跟網頁一樣只記內容、不記選取）。
+- **存檔**：成品用 renderSceneJSON 以成品解析度畫一次，照片特效走 ABAIPipeline（Codex B），HEIC／JPEG（P3）。
+- **切換方式**：先在 QA 模式（DEBUG）開原生畫面跟網頁版並排比對，全部項目過了才換掉網頁版。
