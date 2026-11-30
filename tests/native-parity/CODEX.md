@@ -7,24 +7,40 @@
 - `git log --oneline -40`：最新進度
 - 本檔的分工規則
 
-## 你的任務（照順序做；做完一項再做下一項）
+## 你的工作清單（照順序做；一項做完、PR 開好，再做下一項）
 
-網頁版有三個效果是用 WebGL 畫的。原生 App 裡，共用核心（JavaScriptCore 跑網頁同一份繪圖程式，畫布指令交給原生 `ABAICanvas2D`）**沒有 WebGL**，所以這三個現在會走退回路線，畫出來跟網頁不同。請把它們改成原生 Metal，讓結果跟網頁 WebGL 版一致。
+已完成：① 動畫變形 ② 波浪（PR #343，已合併，ABAIGLHost 已接上 ABAICore）。
 
-1. **`utils/selectedMotionWarp.ts`**（約 60 行，動畫的變形效果）——最小，先做這個，把整個流程走通
-2. **`utils/waveWarp.ts`**（約 300 行，物件「波浪」常駐動畫）
-3. **`utils/backdropMasks.ts`** 的 WebGL 渲染器（約 400 行，遮罩材質：毛玻璃、馬賽克、磚牆、負片、單色等）——時間不夠就留到下一次
+每一項都是「網頁版是標準答案，原生版跟它比對」：新增原生 Swift／Metal 實作 ＋ `tests/native-parity/<名稱>/` 比對測試（標準答案用網頁模組本身在瀏覽器產生，原生算同一組參數比 ΔE2000，門檻平均 < 0.3、99% < 1，例外要寫明原因）。每一項一個分支、一個 PR。
 
-每一項的做法：
-- **著色器逐行照搬**：GLSL → Metal（MSL）。座標系、取樣方式（`texture2D` 的線性取樣、邊界 clamp）、預乘透明度、8 位元中間結果都要跟 WebGL 一樣。可以參考現成的轉譯器 `scripts/gen-native-fx.mjs`（它把 `utils/glEffects.ts` 的 GLSL 自動轉成 `ios/App/App/ABAIFxShaders.swift`）和執行器 `ios/App/App/ABAIFx.swift`（用 render pipeline＋全螢幕三角形，跟 WebGL 一樣）。
-- **新增 `ios/App/App/ABAIGLHost.swift`**：提供 `ABAIGLHost.install(in ctx: JSContext, host: ABAICanvasHost)`，在 JS 裡註冊一個原生函式（例如 `__ncWarp(kind, srcCanvasId, dstCanvasId, params)`），用 `host.canvas(id)` 拿到原生畫布（`ABAICanvas2D`，RGBA8 預乘、sRGB、第 0 列在上）。**不要改 `ABAICore.swift`**：寫好之後告訴 Claude，Claude 來接上 `install`。
-- **網頁模組加「原生優先」的接口**：在那三個 `utils/*.ts` 裡，取得 WebGL 之前先檢查 `(globalThis as any).__ncWarp`，有的話交給原生、沒有就照原本的 WebGL 路線。**網頁版的行為必須完全不變**（瀏覽器裡沒有 `__ncWarp`）。
-- **比對測試**（驗收標準）：照 `tests/native-parity/fx/` 的樣子新增 `tests/native-parity/warp/`：
-  - `gen-golden.cjs`：在瀏覽器（Playwright）用網頁模組本身產生標準答案
-  - `main.swift`：Metal 版算同一組參數，跟標準答案比 ΔE2000（用 `tests/native-parity/common/deltaE.swift`）
-  - 門檻：平均 < 0.3、99% < 1（隨機圖樣類最多 1% 像素可以不同，要寫明原因）
-  - 加進 `.github/workflows/native-parity.yml`：標準答案在 `golden` 工作（ubuntu）產生，比對放在 `swift` 工作（macOS）**既有的步驟後面**。**不要新增第二個 macOS 工作**：GitHub 的 Mac 測試機常常排不到，第二個 Mac 工作排 15 分鐘就會被放棄。
-- 新增的 Swift 檔要加進 `ios/App/App.xcodeproj/project.pbxproj`（照現有 `AB0000000000000000000Dxx` 的寫法，用 `E01`～`E0F`／`E11`～`E1F` 當 ID，避免撞號）。
+**A. 遮罩材質 Metal**（分支 `codex/metal-masks`）
+- `utils/backdropMasks.ts` 的 WebGL 渲染器（毛玻璃、馬賽克、磚牆、負片、單色、熱感等，含多階段模糊、格子取樣、多遮罩一次合成）改成 Metal，擴充現有 `ios/App/App/ABAIGLHost.swift`，網頁模組加「原生優先」接口。
+
+**B. 第 1 階段收尾：大圖分塊存檔、P3 廣色域**（分支 `codex/tiled-export`）
+- `ios/App/App/ABAIPipeline.swift`（照片處理整條流程，Claude 第 1 階段寫的，現在不會改）：4800 萬像素的照片分塊處理、不爆記憶體（iPhone 13 Pro 的可用記憶體為準）；色彩流程支援 Display P3 輸出（JPEG／HEIC 保留 P3，可選 10 位元 HEIC）。
+- 驗收：分塊結果跟整張處理逐像素比對（接縫不能有差，模糊類效果要處理好重疊邊界）；記憶體峰值寫進 PR。
+
+**C. 編輯器專屬效果（第 3 階段的一部分）**（分支 `codex/editor-fx`）
+- 找出 `components/ImageEditor.tsx`／`utils/photoFx.ts` 用到、但 `ABAIPipeline` 還沒有的效果：銳化、顆粒、彩色雜訊 II、遮色片（局部調整的遮罩）等，原生實作在新檔（例如 `ios/App/App/ABAIEditorFx.swift`），接進 `ABAIPipeline`（只新增、不改既有流程的結果）。
+- 驗收：每個效果、每個關鍵參數至少一組比對。
+
+**D. 點陣（第 5 階段）**（分支 `codex/dot-art`）
+- `utils/dotArt.ts`、`utils/dotArtCore.ts`（＋ worker）的影像運算移植成原生（Swift＋必要時 Metal），`components/DotArtStudio.tsx` 不動。
+- 驗收：各種點陣樣式、參數比對。
+
+**E. 仿色（第 5 階段）**（分支 `codex/color-match`）
+- `utils/aiColorMatch.ts`、`utils/matchRefs.ts` 等的色彩轉移運算移植成原生；`components/ColorMatchStudio.tsx` 不動。
+
+**F. 美顏（第 5 階段）**（分支 `codex/beauty`）
+- `utils/beauty/` 的影像運算（磨皮、液化等）移植成原生；臉部偵測可以用 Apple Vision 取代 MediaPipe，但要寫清楚差異與比對方式。`components/BeautyStudio.tsx` 不動。
+
+**G. 藝術字元畫（第 5 階段）**（分支 `codex/art`）
+- `utils/art*.ts`（`artGlyphGpu`、`artTrackingGpu`、`artSampling`、`artMaterials` 等）的運算移植成原生／Metal；`components/ArtStudio.tsx` 不動。
+
+**H. 相機效果（第 5 階段）**（分支 `codex/camera`）
+- `utils/cameraEffects.ts`、`utils/cameraLuts.ts`、`utils/cameraPreview.ts` 移植成原生（`ios/App/App/ABAICameraFx.swift` 已經存在，先讀懂它再擴充）。
+
+原則：只移植「運算／繪圖引擎」，各工具的畫面（React 元件）先不動——原生畫面由 Claude 統一做（手勢、選取、草稿、復原、存檔要全 App 一致）。
 
 ## 不要碰的檔案（Claude 正在改，同時改會衝突）
 
@@ -38,7 +54,7 @@
 
 ## 工作規則
 
-- 在自己的分支工作：`codex/metal-warp`（從最新的 `main` 開）。**不要推到 `main`**。
+- 每一項在自己的分支工作（上面寫的名稱，從最新的 `main` 開）。**不要推到 `main`**。
 - 每完成一項就 commit，訊息用繁體中文，說清楚改了什麼、怎麼驗證的。
 - 驗證要照實寫：CI 的結果（有過／沒過、數字）貼在 PR 說明裡。沒驗證到的不要寫成通過。
 - 不能有閃退風險：所有 Metal 資源建立失敗、尺寸是 0、超過上限，都要安全退回（回傳 false 讓 JS 走原本路線），不能 crash。
