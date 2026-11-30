@@ -15,7 +15,9 @@ final class ABAICanvasHost {
     private weak var context: JSContext?
     /// 一次畫面最多同時存在的畫布像素（防止 JS 一直開新畫布把記憶體吃光；超過就拒絕配置，那張畫布畫不出東西但不會閃退）
     var maxPixels = 120_000_000
-    private var livePixels = 0
+    private(set) var livePixels = 0
+    /// 目前還沒釋放的畫布數（診斷用）
+    var liveCanvases: Int { sizes.count }
     /// 診斷用：累計呼叫次數與最後一個指令（看門狗執行緒讀，可能不同步，只看大概）
     static var calls = 0
     static var lastOp = ""

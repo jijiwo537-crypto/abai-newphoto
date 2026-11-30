@@ -72,6 +72,8 @@ final class ABAICore {
     func run<T>(_ body: (JSContext, JSValue) -> T) -> T? {
         queue.sync { guard let c = context, let k = core else { return nil }; return body(c, k) }
     }
+    /// 請 JavaScriptCore 回收不用的物件（畫布回收後會通知原生釋放點陣）。不能在 JS 正在執行時呼叫：排在核心佇列上
+    func collectGarbage() { queue.sync { if let c = context?.jsGlobalContextRef { JSGarbageCollect(c) } } }
     /// 在同一個環境再執行一段程式（測試場景之類）
     @discardableResult
     func evaluate(_ code: String) -> JSValue? { queue.sync { lastError = nil; return context?.evaluateScript(code) } }

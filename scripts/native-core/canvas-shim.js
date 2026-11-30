@@ -128,7 +128,9 @@
   C.getContextAttributes = function () { return { alpha: true, colorSpace: 'srgb', desynchronized: false, willReadFrequently: false }; };
 
   /* 畫布：寬高改了就重新配置（跟網頁一樣：內容清空、狀態重設） */
-  function Canvas(w, h) { this._w = w || 300; this._h = h || 150; this._id = nc('new', 0, [this._w, this._h]); this._ctx = null; this.style = {}; }
+  /* 畫布不用了（JS 回收）就通知原生釋放那塊點陣：不然每開一張就永遠佔著記憶體 */
+  var reg = typeof FinalizationRegistry === 'function' ? new FinalizationRegistry(function (id) { nc('free', id, []); }) : null;
+  function Canvas(w, h) { this._w = w || 300; this._h = h || 150; this._id = nc('new', 0, [this._w, this._h]); this._ctx = null; this.style = {}; if (reg) reg.register(this, this._id); }
   Object.defineProperty(Canvas.prototype, 'width', { get: function () { return this._w; }, set: function (v) { v = Math.max(0, Math.floor(+v) || 0); this._w = v; nc('resize', this._id, [this._w, this._h]); if (this._ctx) this._ctx._reset(); } });
   Object.defineProperty(Canvas.prototype, 'height', { get: function () { return this._h; }, set: function (v) { v = Math.max(0, Math.floor(+v) || 0); this._h = v; nc('resize', this._id, [this._w, this._h]); if (this._ctx) this._ctx._reset(); } });
   Canvas.prototype.getContext = function (t) { if (t !== '2d') return null; return this._ctx || (this._ctx = new Ctx(this)); };

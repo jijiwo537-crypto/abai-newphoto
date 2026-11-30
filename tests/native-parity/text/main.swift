@@ -15,7 +15,7 @@ Thread.detachNewThread {
     while true {
         Thread.sleep(forTimeInterval: 15)
         let c = ABAICanvasHost.calls
-        print(String(format: "［看門狗］%.0f 秒：畫布呼叫 %d 次（%@）最後：%@", Date().timeIntervalSince(t0), c, c == last ? "沒有動" : "還在動", ABAICanvasHost.lastOp))
+        print(String(format: "［看門狗］%.0f 秒：畫布呼叫 %d 次（%@）最後：%@；畫布 %d 張、%.0f 百萬像素；程式記憶體 %.0f MB", Date().timeIntervalSince(t0), c, c == last ? "沒有動" : "還在動", ABAICanvasHost.lastOp, __wdCore.core?.host.liveCanvases ?? -1, Double(__wdCore.core?.host.livePixels ?? 0) / 1e6, residentMB()))
         last = c
     }
 }
@@ -44,6 +44,7 @@ var failed = 0, worst: [(Double, String)] = []
 for c in meta["cases"] as! [[String: Any]] {
     let i = c["i"] as! Int, id = c["id"] as! String, W = c["W"] as! Int, H = c["H"] as! Int
     print("→ \(id)")
+    core.collectGarbage()
     let px: [UInt8]? = core.run { ctx, _ in
         ctx.setObject(id, forKeyedSubscript: "__sceneId" as NSString)
         let r = ctx.evaluateScript("ABAIScenes.paintScene(__sceneId, \(W), \(H), document.createElement('canvas'))._id")

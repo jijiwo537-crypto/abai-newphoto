@@ -41,3 +41,11 @@ func inkBox(_ px: [UInt8], _ W: Int, _ H: Int) -> String {
     if n == 0 { return "（空白）" }
     return String(format: "x %d～%d、y %d～%d、重心 (%.1f, %.1f)、面積 %d", x0, x1, y0, y1, sx / Double(n), sy / Double(n), n)
 }
+
+/// 這個程式目前佔用的記憶體（MB，診斷用）
+func residentMB() -> Double {
+    var info = mach_task_basic_info()
+    var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<natural_t>.size)
+    let kr = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count) } }
+    return kr == KERN_SUCCESS ? Double(info.resident_size) / 1_048_576 : -1
+}
