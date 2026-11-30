@@ -106,6 +106,14 @@ export const metrics = () => {
     for (let x = 0; x < 60; x += 3) prof.push(row[x * 4 + 3]);
     out.push({ font: `陰影 blur ${blur}`, width: 0, alphabetic: prof });
   }
+  // 字的覆蓋量（透明底、白字、小數位置）：比對 CoreGraphics 畫字選項用
+  for (const [f, t] of [['Inter', 'Ag你★彡'], ['PingFang TC', '˚₊‧꒰ა ☆ ໒꒱ ‧₊˚'], ['Playfair Display', 'Hello']]) {
+    const c3 = document.createElement('canvas'); c3.width = 300; c3.height = 80;
+    const g3 = c3.getContext('2d')!; g3.font = `400 40px ${fontStack(f)}`; g3.fillStyle = '#fff'; g3.fillText(t, 10.3, 55.4);
+    const d = g3.getImageData(0, 0, 300, 80).data; let sum = 0, edge = 0;
+    for (let i = 3; i < d.length; i += 4) { sum += d[i]; if (d[i] > 0 && d[i] < 255) edge++; }
+    out.push({ font: `覆蓋 ${f}`, width: 0, alphabetic: [sum, edge] });
+  }
   // 泛用字體名稱跟候選字體：兩邊都量，找出 WebKit 的 sans-serif／serif 實際用哪個字型
   for (const f of ['sans-serif', 'serif', 'system-ui', '-apple-system', 'Helvetica', 'Helvetica Neue', 'Arial', 'Times', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'PingFang TC', 'PingFang SC', 'Apple SD Gothic Neo', 'Lucida Grande', 'Geneva', 'Verdana', 'Noto Sans TC']) {
     g.font = `400 44px ${/^[a-z-]+$/.test(f) ? f : `"${f}"`}`;

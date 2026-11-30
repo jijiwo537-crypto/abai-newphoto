@@ -61,6 +61,20 @@ if let wm = meta["metrics"] as? String, let nm = core.evaluate("ABAIScenes.metri
         }
     }
 }
+// 畫字選項：四種組合各量一次覆蓋量，跟網頁比（最接近的那組就是 WebKit 用的）
+if let wm = meta["metrics"] as? String, let wa = try? JSONSerialization.jsonObject(with: Data(wm.utf8)) as? [[String: Any]] {
+    let combos: [(String, Bool?, Bool?, Bool?)] = [("預設", nil, nil, nil), ("不平滑", false, nil, nil), ("平滑", true, nil, nil), ("不平滑＋次像素定位關", false, false, false), ("平滑＋次像素定位關", true, false, false), ("不平滑＋次像素開", false, true, true)]
+    for (name, sm, sp, sq) in combos {
+        ABAICanvas2D.textSmoothing = sm; ABAICanvas2D.textSubpixelPositioning = sp; ABAICanvas2D.textSubpixelQuantize = sq
+        guard let nm = core.evaluate("ABAIScenes.metrics()")?.toString(), let na = try? JSONSerialization.jsonObject(with: Data(nm.utf8)) as? [[String: Any]] else { continue }
+        var line = "畫字選項 \(name)："
+        for (w, n) in zip(wa, na) where (w["font"] as? String ?? "").hasPrefix("覆蓋") {
+            line += " \(w["font"]!) 網頁 \((w["alphabetic"] as? [Any])?.map { "\($0)" }.joined(separator: "/") ?? "") 原生 \((n["alphabetic"] as? [Any])?.map { "\($0)" }.joined(separator: "/") ?? "")；"
+        }
+        print(line)
+    }
+    ABAICanvas2D.textSmoothing = nil; ABAICanvas2D.textSubpixelPositioning = nil; ABAICanvas2D.textSubpixelQuantize = nil
+}
 var failed = 0, worst: [(Double, String)] = []
 for c in meta["cases"] as! [[String: Any]] {
     let i = c["i"] as! Int, id = c["id"] as! String, W = c["W"] as! Int, H = c["H"] as! Int

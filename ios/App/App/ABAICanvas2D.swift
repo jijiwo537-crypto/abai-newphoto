@@ -245,6 +245,13 @@ final class ABAICanvas2D {
     }
 
     // MARK: 文字（CoreText：跟 iOS 上的網頁畫布同一套字型引擎）
+    /// CoreGraphics 畫字的選項（字型平滑、次像素定位／量化）：nil＝CoreGraphics 預設。比對測試用來找出跟 WebKit 一致的那一組
+    static var textSmoothing: Bool? = nil, textSubpixelPositioning: Bool? = nil, textSubpixelQuantize: Bool? = nil
+    private func applyTextOptions() {
+        if let v = Self.textSmoothing { ctx.setAllowsFontSmoothing(true); ctx.setShouldSmoothFonts(v) }
+        if let v = Self.textSubpixelPositioning { ctx.setAllowsFontSubpixelPositioning(true); ctx.setShouldSubpixelPositionFonts(v) }
+        if let v = Self.textSubpixelQuantize { ctx.setAllowsFontSubpixelQuantization(true); ctx.setShouldSubpixelQuantizeFonts(v) }
+    }
     /// 排好的一行字：CTLine、主字型、哪些段落要合成粗體（那段字型本身沒有粗體時，跟 WebKit 一樣往右 1 單位再畫一次）
     private struct TextLine { let line: CTLine; let font: ABAIFont; let fakeBoldRuns: [CTRun] }
     private func textLine(_ text: String) -> TextLine? {
@@ -336,6 +343,7 @@ final class ABAICanvas2D {
             ctx.concatenate(transform)
             ctx.translateBy(x: x + ox, y: y + oy); ctx.scaleBy(x: sx, y: -1)
             ctx.textMatrix = .identity; ctx.textPosition = .zero
+            applyTextOptions()
             if stroke { ctx.setLineWidth(state.lineWidth); ctx.setLineJoin(state.lineJoin); ctx.setLineCap(state.lineCap); ctx.setMiterLimit(state.miterLimit) }
             switch style {
             case .color(let c):
