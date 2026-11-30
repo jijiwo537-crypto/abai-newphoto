@@ -92,7 +92,7 @@ jobs:
   swift:
     needs: golden
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -163,12 +163,7 @@ jobs:
           mkdir -p /tmp/ho && cp tests/native-parity/holes/main.swift /tmp/ho/main.swift
           swiftc -O ios/App/App/ABAICore.swift ios/App/App/ABAICanvasHost.swift ios/App/App/ABAICanvas2D.swift ios/App/App/ABAIFont.swift ios/App/App/ABAISVGPath.swift tests/native-parity/common/deltaE.swift /tmp/ho/main.swift -o holetest
           ./holetest golden/holes public/native/abai-core.js
-  text:
-    # 文字／符號要在 macOS 上比：WebKit 跟原生用同一台機器的 CoreText 與系統字型（Linux 的 Chromium 字型不同，比了不準）
-    runs-on: macos-15
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
+      # ── 文字／符號／創意拼圖物件：WebKit vs 共用核心＋原生畫布（跟上面同一台 Mac：GitHub 的 Mac 測試機常排不到，分兩個工作會被放棄）──
       - uses: actions/setup-node@v4
         with:
           node-version: 22
