@@ -1,0 +1,217 @@
+import Foundation
+import Metal
+
+/// 原生正式引擎：調節＋濾鏡＋HSL 逐像素在 GPU 上算（不經 8 位元色彩表）。
+///
+/// 公式是網頁 utils/lutGpu.ts 的 front()／vibrance()／hslAdjust() 那條「逐像素」路線，精度升級：
+///  · 全程 32 位元浮點；色調曲線（1025 項）與曲線（256 項）放在浮點緩衝區自己內插（網頁是 16 位元貼圖）
+///  · 濾鏡 LUT 是 16 位元浮點 3D 貼圖、線性取樣
+///  · 只在輸出 8 位元時抖色（輸出成 16 位元浮點時不抖）
+/// 跟網頁版的外觀比對：ΔE2000（tests/native-parity/color/develop.swift）。
+final class ABAIDevelop {
+    static let shared = ABAIDevelop()
+    let device: MTLDevice?
+    private let queue: MTLCommandQueue?
+    private var pipe8: MTLComputePipelineState?
+    private var pipe16: MTLComputePipelineState?
+    private let sampler: MTLSamplerState?
+    private(set) var setupError: String?
+
+    /// 跟 MSL 的 Uniforms 一一對應（全部 4 位元組欄位，沒有對齊問題）
+    struct Uniforms {
+        var linear: UInt32 = 0, hasWB: UInt32 = 0, hasTone: UInt32 = 0, hasCurve: UInt32 = 0
+        var wb: (Float, Float, Float, Float, Float, Float, Float, Float, Float) = (1, 0, 0, 0, 1, 0, 0, 0, 1)
+        var k: Float = 1, peak: Float = 1, sat: Float = 1, vib: Float = 0
+        var hasHsl: UInt32 = 0, hasFilm: UInt32 = 0, filmMix: Float = 0, filmScale: Float = 1, filmOffset: Float = 0
+        var dither: UInt32 = 1, flipY: UInt32 = 1, height: UInt32 = 0
+        var hslH: (Float, Float, Float, Float, Float, Float, Float, Float) = (0, 0, 0, 0, 0, 0, 0, 0)
+        var hslS: (Float, Float, Float, Float, Float, Float, Float, Float) = (0, 0, 0, 0, 0, 0, 0, 0)
+        var hslL: (Float, Float, Float, Float, Float, Float, Float, Float) = (0, 0, 0, 0, 0, 0, 0, 0)
+    }
+
+    static let source = """
+    #include <metal_stdlib>
+    using namespace metal;
+    struct U {
+      uint linear, hasWB, hasTone, hasCurve;
+      float wb[9];
+      float k, peak, sat, vib;
+      uint hasHsl, hasFilm; float filmMix, filmScale, filmOffset;
+      uint dither, flipY, height;
+      float hslH[8], hslS[8], hslL[8];
+    };
+    constant float KNEE = 0.55;
+    constant float HC[8] = {0., 30., 60., 120., 180., 240., 270., 300.};
+    static float3 toLinear(float3 v){ return select(pow((v + .055) / 1.055, float3(2.4)), v / 12.92, v < float3(.04045)); }
+    static float3 toSrgb(float3 v){ return select(1.055 * pow(max(v, 0.), float3(1. / 2.4)) - .055, v * 12.92, v < float3(.0031308)); }
+    static float shoulder(float x, float peak){
+      if (peak <= 1. || x <= KNEE) return x;
+      float a = (peak - 1.) / (1. - KNEE), t = (x - KNEE) / (peak - KNEE);
+      return KNEE + (1. - KNEE) * min(1., ((1. + a) * t) / (1. + a * t));
+    }
+    static float table(constant float* t, int n, float x){ float f = clamp(x, 0., 1.) * float(n - 1); int i = min(int(f), n - 2); return mix(t[i], t[i + 1], f - float(i)); }
+    static float3 hueMix(float3 c, float mx, float mn, float fmx, float fmn){ return mx > mn ? fmn + (fmx - fmn) * (c - mn) / (mx - mn) : float3(fmx); }
+    static float3 front(float3 c, constant U& u, constant float* tone, constant float* curve){
+      if (u.linear != 0) {
+        c = toLinear(c);
+        if (u.hasWB != 0) c = float3(u.wb[0]*c.r + u.wb[1]*c.g + u.wb[2]*c.b, u.wb[3]*c.r + u.wb[4]*c.g + u.wb[5]*c.b, u.wb[6]*c.r + u.wb[7]*c.g + u.wb[8]*c.b);
+        c = max(c * u.k, 0.);
+        if (u.peak > 1.) { float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)); c = hueMix(c, mx, mn, shoulder(mx, u.peak), shoulder(mn, u.peak)); }
+        c = toSrgb(clamp(c, 0., 1.));
+      }
+      if (u.hasTone != 0) { c = clamp(c, 0., 1.); float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)); c = hueMix(c, mx, mn, table(tone, 1025, mx), table(tone, 1025, mn)); }
+      if (u.hasCurve != 0) {
+        // 曲線：先總曲線（第 0 條），再各通道（1、2、3 條），每條 256 項（0…1）
+        c = float3(table(curve + 256, 256, table(curve, 256, c.r)), table(curve + 512, 256, table(curve, 256, c.g)), table(curve + 768, 256, table(curve, 256, c.b)));
+      }
+      if (u.sat != 1.) {
+        float l = dot(c, float3(.2126, .7152, .0722)), k = u.sat;
+        if (k > 1.) { float3 d = c - l; for (int i = 0; i < 3; i++) { float di = d[i]; if (di > 0. && di * k > 1. - l) k = (1. - l) / di; else if (di < 0. && di * k < -l) k = l / -di; } }
+        c = l + (c - l) * k;
+      }
+      return clamp(c, 0., 1.);
+    }
+    static float skinWeight(float3 c){
+      float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)), ch = mx - mn;
+      if (mx <= 0. || ch <= 0.) return 0.;
+      float s = ch / mx, h;
+      if (mx == c.r) h = 60. * ((c.g - c.b) / ch); else if (mx == c.g) h = 60. * ((c.b - c.r) / ch + 2.); else h = 60. * ((c.r - c.g) / ch + 4.);
+      if (h > 180.) h -= 360.;
+      float hueW = smoothstep(-12., 5., h) * (1. - smoothstep(38., 55., h));
+      float satW = smoothstep(.06, .15, s) * (1. - smoothstep(.6, .85, s));
+      return hueW * satW * smoothstep(.03, .1, mx);
+    }
+    static float3 vibrance(float3 c, float vib){
+      if (vib == 0.) return c;
+      float avg = (c.r + c.g + c.b) * .33333, mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+      float s = mx == 0. ? 0. : (mx - mn) / mx;
+      float k = vib > 0. ? 1. + vib * (1. - s * s) * (1. - .7 * skinWeight(c)) : max(0., 1. + vib);
+      return clamp(avg + (c - avg) * k, 0., 1.);
+    }
+    static float gmod(float x, float y){ return x - y * floor(x / y); }
+    static float3 hslAdjust(float3 c, constant U& u){
+      float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)), chroma = mx - mn;
+      float tg = clamp((chroma - .03) / .09, 0., 1.), gate = tg * tg * (3. - 2. * tg);
+      if (gate <= 0.) return c;
+      float hue;
+      if (mx == c.r) hue = 60. * gmod((c.g - c.b) / chroma, 6.); else if (mx == c.g) hue = 60. * ((c.b - c.r) / chroma + 2.); else hue = 60. * ((c.r - c.g) / chroma + 4.);
+      if (hue < 0.) hue += 360.;
+      float lgt = (mx + mn) * .5, sat = chroma / (1. - abs(mx + mn - 1.));
+      int i0 = 7; for (int k = 0; k < 7; k++) { if (hue < HC[k + 1]) { i0 = k; break; } }
+      float c0 = HC[i0], c1 = i0 == 7 ? 360. : HC[i0 + 1]; int i1 = i0 == 7 ? 0 : i0 + 1;
+      float tt = c1 == c0 ? 0. : (hue - c0) / (c1 - c0), wb = tt * tt * (3. - 2. * tt), wa = 1. - wb;
+      float dh = (u.hslH[i0] * wa + u.hslH[i1] * wb) * gate, ds = (u.hslS[i0] * wa + u.hslS[i1] * wb) * gate, dl = (u.hslL[i0] * wa + u.hslL[i1] * wb) * gate;
+      float h2 = hue + dh; if (h2 < 0.) h2 += 360.; else if (h2 >= 360.) h2 -= 360.;
+      float s2 = clamp(sat * (1. + ds), 0., 1.), l2 = clamp(dl >= 0. ? lgt + (1. - lgt) * dl : lgt * (1. + dl), 0., 1.);
+      float cc = (1. - abs(2. * l2 - 1.)) * s2, hp = h2 / 60., xx = cc * (1. - abs(gmod(hp, 2.) - 1.));
+      float3 o = hp < 1. ? float3(cc, xx, 0.) : hp < 2. ? float3(xx, cc, 0.) : hp < 3. ? float3(0., cc, xx) : hp < 4. ? float3(0., xx, cc) : hp < 5. ? float3(xx, 0., cc) : float3(cc, 0., xx);
+      return clamp(o + (l2 - cc * .5), 0., 1.);
+    }
+    static float hashq(uint2 q){ q = q * uint2(1597334673u, 3812015801u); uint n = (q.x ^ q.y) * 1597334673u; return float(n) * (1.0 / 4294967296.0); }
+    static float3 develop(float3 base, constant U& u, constant float* tone, constant float* curve, texture3d<float> film, sampler s){
+      float3 c = vibrance(front(base, u, tone, curve), u.vib);
+      float3 o = u.hasHsl != 0 ? hslAdjust(c, u) : c;
+      if (u.hasFilm != 0) {
+        float3 f = film.sample(s, c * u.filmScale + u.filmOffset).rgb;
+        if (u.hasHsl != 0) f = hslAdjust(f, u);
+        o = mix(o, f, u.filmMix);
+      }
+      return o;
+    }
+    kernel void develop8(texture2d<float, access::read> src [[texture(0)]], texture3d<float> film [[texture(1)]],
+                         texture2d<float, access::write> dst [[texture(2)]], sampler s [[sampler(0)]],
+                         constant U& u [[buffer(0)]], constant float* tone [[buffer(1)]], constant float* curve [[buffer(2)]],
+                         uint2 gid [[thread_position_in_grid]]) {
+      if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+      float4 px = src.read(gid);
+      float3 o = develop(clamp(px.rgb, 0., 1.), u, tone, curve, film, s);
+      if (u.dither != 0) { uint2 q = uint2(gid.x, u.flipY != 0 ? (u.height - 1 - gid.y) : gid.y); float d = hashq(q) + hashq(q + uint2(7919u, 104729u)) - 1.; o = clamp(o + d / 255., 0., 1.); }
+      dst.write(float4(o, px.a), gid);
+    }
+    kernel void develop16(texture2d<float, access::read> src [[texture(0)]], texture3d<float> film [[texture(1)]],
+                          texture2d<float, access::write> dst [[texture(2)]], sampler s [[sampler(0)]],
+                          constant U& u [[buffer(0)]], constant float* tone [[buffer(1)]], constant float* curve [[buffer(2)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+      if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+      float4 px = src.read(gid);
+      dst.write(float4(develop(clamp(px.rgb, 0., 1.), u, tone, curve, film, s), px.a), gid);
+    }
+    """
+
+    private init() {
+        device = MTLCreateSystemDefaultDevice()
+        queue = device?.makeCommandQueue()
+        var samp: MTLSamplerState? = nil
+        if let d = device {
+            do {
+                let lib = try d.makeLibrary(source: ABAIDevelop.source, options: nil)
+                pipe8 = try d.makeComputePipelineState(function: lib.makeFunction(name: "develop8")!)
+                pipe16 = try d.makeComputePipelineState(function: lib.makeFunction(name: "develop16")!)
+            } catch { setupError = "著色器：\(error)" }
+            let sd = MTLSamplerDescriptor()
+            sd.minFilter = .linear; sd.magFilter = .linear
+            sd.sAddressMode = .clampToEdge; sd.tAddressMode = .clampToEdge; sd.rAddressMode = .clampToEdge
+            samp = d.makeSamplerState(descriptor: sd)
+        } else { setupError = "沒有 Metal 裝置" }
+        sampler = samp
+    }
+    var ready: Bool { pipe8 != nil && pipe16 != nil && sampler != nil && queue != nil }
+
+    /// 參數（跟網頁 EditorParams 同單位）→ GPU 的 uniforms 與兩張表。用 ABAIColorCore 同一套前置計算（白平衡矩陣、色調表）
+    struct Prepared { var u: Uniforms; var tone: [Float]; var curve: [Float] }
+    func prepare(_ p: ABAIColorCore.Params, filmSize: Int) -> Prepared {
+        let st = ABAIColorCore.makeToneStage(p)
+        var u = Uniforms()
+        u.linear = (st.wb != nil || st.ev != 0) ? 1 : 0
+        if let m = st.wb { u.hasWB = 1; u.wb = (Float(m[0]), Float(m[1]), Float(m[2]), Float(m[3]), Float(m[4]), Float(m[5]), Float(m[6]), Float(m[7]), Float(m[8])) }
+        u.k = Float(st.ev != 0 ? pow(2, st.ev) : 1); u.peak = Float(st.peak); u.sat = Float(st.sat)
+        u.vib = Float(p.vib * 0.5 / 100)
+        var tone: [Float] = [0, 1]
+        if let t = st.tone { u.hasTone = 1; tone = t.map { Float($0) } }
+        var curve = [Float](repeating: 0, count: 1024)
+        for i in 0..<256 { for c in 0..<4 { curve[c * 256 + i] = Float(i) / 255 } }
+        if let cv = p.curves { u.hasCurve = 1; for (c, t) in [cv.rgb, cv.r, cv.g, cv.b].enumerated() { for i in 0..<256 { curve[c * 256 + i] = Float(t[i]) / 255 } } }
+        let hasHsl = !p.hsl.allSatisfy { $0.h == 0 && $0.s == 0 && $0.l == 0 }
+        if hasHsl {
+            u.hasHsl = 1
+            var h = [Float](repeating: 0, count: 8), s = h, l = h
+            for k in 0..<8 { h[k] = Float(p.hsl[k].h / 100 * 15); s[k] = Float(p.hsl[k].s / 100 * 0.5); l[k] = Float(p.hsl[k].l / 100 * 0.1) }
+            u.hslH = (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]); u.hslS = (s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]); u.hslL = (l[0], l[1], l[2], l[3], l[4], l[5], l[6], l[7])
+        }
+        if filmSize > 0 && p.lutAmount > 0 { u.hasFilm = 1; u.filmMix = Float(p.lutAmount / 100); u.filmScale = Float(filmSize - 1) / Float(filmSize); u.filmOffset = 0.5 / Float(filmSize) }
+        return Prepared(u: u, tone: tone, curve: curve)
+    }
+
+    /// 濾鏡（size³×3、8 位元）→ 16 位元浮點 3D 貼圖
+    func makeFilm(_ rgb: [UInt8], size: Int) -> MTLTexture? {
+        guard let d = device else { return nil }
+        let td = MTLTextureDescriptor()
+        td.textureType = .type3D; td.pixelFormat = .rgba16Float; td.width = size; td.height = size; td.depth = size
+        td.usage = .shaderRead; td.storageMode = .shared
+        guard let t = d.makeTexture(descriptor: td) else { return nil }
+        var h = [Float16](repeating: 1, count: size * size * size * 4)
+        for i in 0..<(size * size * size) { for c in 0..<3 { h[i * 4 + c] = Float16(Float(rgb[i * 3 + c]) / 255) } }
+        h.withUnsafeBytes { t.replace(region: MTLRegionMake3D(0, 0, 0, size, size, size), mipmapLevel: 0, slice: 0, withBytes: $0.baseAddress!, bytesPerRow: size * 8, bytesPerImage: size * size * 8) }
+        return t
+    }
+    private lazy var emptyFilm: MTLTexture? = makeFilm([0, 0, 0], size: 1)
+
+    /// src → dst（dst 是 rgba8Unorm 就抖色；rgba16Float 不抖）
+    func run(_ prep: Prepared, src: MTLTexture, film: MTLTexture?, dst: MTLTexture, dither: Bool = true, flipY: Bool = true) -> Bool {
+        let half = dst.pixelFormat == .rgba16Float
+        guard ready, let pipe = half ? pipe16 : pipe8, let q = queue, let cb = q.makeCommandBuffer(), let enc = cb.makeComputeCommandEncoder(),
+              let f = film ?? emptyFilm else { return false }
+        var u = prep.u; u.dither = dither && !half ? 1 : 0; u.flipY = flipY ? 1 : 0; u.height = UInt32(dst.height)
+        if film == nil { u.hasFilm = 0 }
+        enc.setComputePipelineState(pipe)
+        enc.setTexture(src, index: 0); enc.setTexture(f, index: 1); enc.setTexture(dst, index: 2)
+        enc.setSamplerState(sampler!, index: 0)
+        enc.setBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
+        prep.tone.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 1) }
+        prep.curve.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 2) }
+        let w = pipe.threadExecutionWidth, h = max(1, pipe.maxTotalThreadsPerThreadgroup / w)
+        enc.dispatchThreadgroups(MTLSize(width: (dst.width + w - 1) / w, height: (dst.height + h - 1) / h, depth: 1), threadsPerThreadgroup: MTLSize(width: w, height: h, depth: 1))
+        enc.endEncoding(); cb.commit(); cb.waitUntilCompleted()
+        return cb.status == .completed
+    }
+}

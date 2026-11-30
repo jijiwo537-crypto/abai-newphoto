@@ -8,6 +8,7 @@ on:
     paths:
       - 'ios/App/App/ABAIColorCore.swift'
       - 'ios/App/App/ABAIFxEngine.swift'
+      - 'ios/App/App/ABAIDevelop.swift'
       - 'tests/native-parity/**'
       - 'utils/photoPixelCore.ts'
       - 'utils/photoToneMath.ts'
@@ -53,5 +54,11 @@ jobs:
         run: |
           swiftc -O ios/App/App/ABAIFxEngine.swift tests/native-parity/color/metal.swift -o metaltest
           set +e; ./metaltest golden; code=$?; set -e
+          if [ $code -eq 2 ]; then echo "::warning::這台編譯機沒有 Metal，GPU 比對要在實機上跑"; exit 0; fi
+          exit $code
+      - name: 正式引擎（逐像素浮點）外觀 ΔE2000 比對
+        run: |
+          swiftc -O ios/App/App/ABAIColorCore.swift ios/App/App/ABAIDevelop.swift tests/native-parity/color/develop.swift -o developtest
+          set +e; ./developtest golden; code=$?; set -e
           if [ $code -eq 2 ]; then echo "::warning::這台編譯機沒有 Metal，GPU 比對要在實機上跑"; exit 0; fi
           exit $code

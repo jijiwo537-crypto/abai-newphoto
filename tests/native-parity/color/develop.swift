@@ -1,0 +1,92 @@
+import Foundation
+import Metal
+
+/// 正式引擎（ABAIDevelop，逐像素浮點）vs 網頁版外觀（33³ 色彩表＋三線性內插，ABAIColorCore 已證明逐位元等於網頁）。
+/// 指標：ΔE2000。門檻：每組 99% 的像素 < 1（人眼看不出），最大值另外列出。沒有 Metal 時印「略過」、以 2 結束。
+let dir = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "tests/native-parity/color/out")
+let dev = ABAIDevelop.shared
+guard dev.ready, let device = dev.device else { print("⏭ 略過：\(dev.setupError ?? "Metal 不可用")"); exit(2) }
+let meta = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("cases.json"))) as! [[String: Any]]
+
+func lab(_ r: Double, _ g: Double, _ b: Double) -> (Double, Double, Double) {
+    func lin(_ v: Double) -> Double { let c = v / 255; return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+    let R = lin(r), G = lin(g), B = lin(b)
+    let x = (0.4124564 * R + 0.3575761 * G + 0.1804375 * B) / 0.95047, y = 0.2126729 * R + 0.7151522 * G + 0.0721750 * B, z = (0.0193339 * R + 0.1191920 * G + 0.9503041 * B) / 1.08883
+    func f(_ t: Double) -> Double { t > 216.0 / 24389 ? cbrt(t) : (24389.0 / 27 * t + 16) / 116 }
+    return (116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z)))
+}
+func de2000(_ a: (Double, Double, Double), _ b: (Double, Double, Double)) -> Double {
+    let (L1, a1, b1) = a, (L2, a2, b2) = b
+    let C1 = hypot(a1, b1), C2 = hypot(a2, b2), Cm = (C1 + C2) / 2
+    let G = 0.5 * (1 - sqrt(pow(Cm, 7) / (pow(Cm, 7) + pow(25, 7))))
+    let a1p = a1 * (1 + G), a2p = a2 * (1 + G), C1p = hypot(a1p, b1), C2p = hypot(a2p, b2)
+    func hp(_ x: Double, _ y: Double) -> Double { if x == 0 && y == 0 { return 0 }; let h = atan2(y, x) * 180 / .pi; return h < 0 ? h + 360 : h }
+    let h1 = hp(a1p, b1), h2 = hp(a2p, b2)
+    let dL = L2 - L1, dC = C2p - C1p
+    var dh = 0.0
+    if C1p * C2p != 0 { dh = h2 - h1; if dh > 180 { dh -= 360 } else if dh < -180 { dh += 360 } }
+    let dH = 2 * sqrt(C1p * C2p) * sin(dh * .pi / 360)
+    let Lm = (L1 + L2) / 2, Cmp = (C1p + C2p) / 2
+    var hm = h1 + h2
+    if C1p * C2p != 0 { if abs(h1 - h2) > 180 { hm = h1 + h2 < 360 ? (h1 + h2 + 360) / 2 : (h1 + h2 - 360) / 2 } else { hm = (h1 + h2) / 2 } }
+    let T = 1 - 0.17 * cos((hm - 30) * .pi / 180) + 0.24 * cos(2 * hm * .pi / 180) + 0.32 * cos((3 * hm + 6) * .pi / 180) - 0.20 * cos((4 * hm - 63) * .pi / 180)
+    let SL = 1 + 0.015 * pow(Lm - 50, 2) / sqrt(20 + pow(Lm - 50, 2)), SC = 1 + 0.045 * Cmp, SH = 1 + 0.015 * Cmp * T
+    let RT = -2 * sqrt(pow(Cmp, 7) / (pow(Cmp, 7) + pow(25, 7))) * sin(60 * exp(-pow((hm - 275) / 25, 2)) * .pi / 180)
+    return sqrt(pow(dL / SL, 2) + pow(dC / SC, 2) + pow(dH / SH, 2) + RT * (dC / SC) * (dH / SH))
+}
+
+let N = 52, W = N * N, H = N
+var img = [UInt8](repeating: 255, count: W * H * 4)
+for b in 0..<N { for g in 0..<N { for r in 0..<N { let i = ((b * W) + g * N + r) * 4; img[i] = UInt8(r * 5); img[i + 1] = UInt8(g * 5); img[i + 2] = UInt8(b * 5) } } }
+func tex(_ w: Int, _ h: Int, _ data: [UInt8]?) -> MTLTexture {
+    let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false)
+    td.usage = [.shaderRead, .shaderWrite]; td.storageMode = .shared
+    let t = device.makeTexture(descriptor: td)!
+    if let d = data { d.withUnsafeBytes { t.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: w * 4) } }
+    return t
+}
+let src = tex(W, H, img), out = tex(W, H, nil)
+var films: [String: MTLTexture] = [:]
+var failed = 0, skipped = 0
+for c in meta {
+    let i = c["i"] as! Int, name = c["name"] as! String, pj = c["params"] as! [String: Any]
+    if pj["grade"] != nil { skipped += 1; print("⏭ \(name)：調色輪還沒接進正式引擎"); continue }
+    var p = ABAIColorCore.Params()
+    func d(_ k: String) -> Double { (pj[k] as? NSNumber)?.doubleValue ?? 0 }
+    p.exposure = d("exposure"); p.brightness = d("brightness"); p.contrast = d("contrast"); p.shadows = d("shadows"); p.highlights = d("highlights")
+    p.whites = d("whites"); p.blacks = d("blacks"); p.temp = d("temp"); p.tint = d("tint"); p.sat = d("sat"); p.vib = d("vib")
+    p.lutAmount = (pj["lutAmount"] as? NSNumber)?.doubleValue ?? 100
+    if let h = pj["hsl"] as? [[String: Any]] { p.hsl = h.map { (($0["h"] as! NSNumber).doubleValue, ($0["s"] as! NSNumber).doubleValue, ($0["l"] as! NSNumber).doubleValue) } }
+    if let cl = pj["curveLuts"] as? [String: [Int]] { let id = (0..<256).map { UInt8($0) }; p.curves = (cl["rgb"]!.map { UInt8($0) }, cl["r"]!.map { UInt8($0) }, id, id) }
+    var film: MTLTexture? = nil, size = 0
+    if let fid = pj["film"] as? String {
+        size = c["filmSize"] as! Int
+        if films[fid] == nil { films[fid] = dev.makeFilm([UInt8](try Data(contentsOf: dir.appendingPathComponent("film-\(fid).bin"))), size: size) }
+        film = films[fid]
+    }
+    guard dev.run(dev.prepare(p, filmSize: size), src: src, film: film, dst: out, dither: false) else { print("✗ \(name)：執行失敗"); failed += 1; continue }
+    var got = [UInt8](repeating: 0, count: W * H * 4)
+    got.withUnsafeMutableBytes { out.getBytes($0.baseAddress!, bytesPerRow: W * 4, from: MTLRegionMake2D(0, 0, W, H), mipmapLevel: 0) }
+    let ref = [UInt8](try Data(contentsOf: dir.appendingPathComponent("bake33-\(i).bin")))
+    var des = [Double](); des.reserveCapacity(W * H)
+    for px in 0..<(W * H) {
+        let r = Double(img[px * 4]), g = Double(img[px * 4 + 1]), b = Double(img[px * 4 + 2])
+        let fr = r / 255 * 32, fg = g / 255 * 32, fb = b / 255 * 32
+        let r0 = min(32, Int(fr)), g0 = min(32, Int(fg)), b0 = min(32, Int(fb)), r1 = min(32, r0 + 1), g1 = min(32, g0 + 1), b1 = min(32, b0 + 1)
+        let dr = fr - Double(r0), dg = fg - Double(g0), db = fb - Double(b0)
+        var v = [0.0, 0.0, 0.0]
+        for k in 0..<8 {
+            let ri = k & 1 != 0 ? r1 : r0, gi = k & 2 != 0 ? g1 : g0, bi = k & 4 != 0 ? b1 : b0
+            let w = (k & 1 != 0 ? dr : 1 - dr) * (k & 2 != 0 ? dg : 1 - dg) * (k & 4 != 0 ? db : 1 - db)
+            for ch in 0..<3 { v[ch] += Double(ref[((bi * 33 + gi) * 33 + ri) * 4 + ch]) * w }
+        }
+        des.append(de2000(lab(v[0], v[1], v[2]), lab(Double(got[px * 4]), Double(got[px * 4 + 1]), Double(got[px * 4 + 2]))))
+    }
+    des.sort()
+    let mean = des.reduce(0, +) / Double(des.count), p99 = des[des.count * 99 / 100], mx = des.last!
+    let ok = p99 < 1
+    if !ok { failed += 1 }
+    print(String(format: "%@ %@：ΔE 平均 %.3f、99%% %.3f、最大 %.2f", ok ? "✓" : "✗", name, mean, p99, mx))
+}
+print(failed == 0 ? "正式引擎外觀：全部在門檻內（略過 \(skipped) 組調色輪）" : "✗ \(failed) 組超過門檻（略過 \(skipped) 組）")
+exit(failed == 0 ? 0 : 1)
