@@ -92,6 +92,20 @@ export const metrics = () => {
     r.width = Math.round(g.measureText('Ag中').width * 100) / 100;
     out.push(r);
   }
+  // 中文字當備用字型時的上下緣（主字型不同、同一個字）：看 WebKit 怎麼擺備用字型的字
+  for (const f of ['Inter', 'Anton', 'Playfair Display', 'Noto Sans TC', 'PingFang TC']) for (const w of [400, 800]) {
+    g.font = `${w} 44px ${fontStack(f)}`; g.textBaseline = 'alphabetic';
+    const m1 = g.measureText('你'), m2 = g.measureText('Ag你');
+    out.push({ font: `備用 ${f} ${w}`, width: Math.round(m2.width * 100) / 100, alphabetic: [m1.actualBoundingBoxAscent, m1.actualBoundingBoxDescent, m1.width, m2.actualBoundingBoxAscent].map(v => Math.round(v * 100) / 100) });
+  }
+  // 陰影模糊的換算：透明底上畫一個帶陰影的方塊，從方塊右邊往外每 3px 讀一次透明度（各種 shadowBlur）
+  for (const blur of [4, 10, 18, 30]) {
+    const c2 = document.createElement('canvas'); c2.width = 200; c2.height = 100;
+    const g2 = c2.getContext('2d')!; g2.shadowColor = 'rgba(0,0,0,1)'; g2.shadowBlur = blur; g2.fillStyle = '#000'; g2.fillRect(20, 20, 60, 60);
+    const row = g2.getImageData(80, 50, 60, 1).data, prof: number[] = [];
+    for (let x = 0; x < 60; x += 3) prof.push(row[x * 4 + 3]);
+    out.push({ font: `陰影 blur ${blur}`, width: 0, alphabetic: prof });
+  }
   // 泛用字體名稱跟候選字體：兩邊都量，找出 WebKit 的 sans-serif／serif 實際用哪個字型
   for (const f of ['sans-serif', 'serif', 'system-ui', '-apple-system', 'Helvetica', 'Helvetica Neue', 'Arial', 'Times', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'PingFang TC', 'PingFang SC', 'Apple SD Gothic Neo', 'Lucida Grande', 'Geneva', 'Verdana', 'Noto Sans TC']) {
     g.font = `400 44px ${/^[a-z-]+$/.test(f) ? f : `"${f}"`}`;
