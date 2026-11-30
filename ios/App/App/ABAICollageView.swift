@@ -63,7 +63,9 @@ final class ABAICollageView: UIView, UIGestureRecognizerDelegate {
     private func applyFrame() {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         let r = fitRect
-        sceneLayer.frame = r
+        // 有變換的圖層不能設 frame（結果未定義）：用 bounds＋position
+        sceneLayer.bounds = CGRect(origin: .zero, size: r.size)
+        sceneLayer.position = CGPoint(x: r.midX, y: r.midY)
         let z = zoom * gestureZoom, p = CGPoint(x: pan.x + gesturePan.x, y: pan.y + gesturePan.y)
         let t = CATransform3DTranslate(CATransform3DMakeScale(z, z, 1), p.x / z, p.y / z, 0)
         sceneLayer.transform = t
