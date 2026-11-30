@@ -182,7 +182,8 @@ else:
     R.append('── 每個功能、每種情況 ──')
     for r in res:
         mark = '💥' if r.get('crash') else ('✅' if r.get('ok') else '❌')
-        R.append(f'{mark} {r.get("name")}（第 {r.get("round")} 輪）｜{r.get("sec", "?")} 秒｜最低可用記憶體 {r.get("minMB", "?")}MB')
+        mem = f'｜網頁畫布最高 {r["canvasMB"]}MB、回主頁後 {r.get("canvasAfterMB", "?")}MB' if r.get('canvasMB') is not None else ''
+        R.append(f'{mark} {r.get("name")}（第 {r.get("round")} 輪）｜{r.get("sec", "?")} 秒{mem}｜App 程序可用記憶體最低 {r.get("minMB", "?")}MB')
         R.append(f'     {r.get("detail", "")}')
 R.append('')
 R.append('── 草稿實測（編輯到一半把 App 砍掉再開回來）──')
