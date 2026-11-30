@@ -12,7 +12,8 @@ test('pattern entrance uses spatial ranks in all four directions and stable rand
  }
  assert.deepEqual([...patternEntranceRanks(holes,'random')],[...patternEntranceRanks(holes,'random')]);
  assert.equal(new Set(patternEntranceRanks(holes,'random').values()).size,3);
- const c=read('components/CollageTool.tsx');assert.match(c,/patternEntranceRanks\(holesRef.current,moShape.direction\)/);
+ // buildAnim 的內容搬到 utils/collageAnim.buildCollageAnim（原生共用）：CollageTool 把 holesRef.current 交進去
+ const c=read('components/CollageTool.tsx')+'\n'+read('utils/collageAnim.ts');assert.match(c,/buildCollageAnim\(\{ holes: holesRef.current, moShape/);assert.match(c,/patternEntranceRanks\(p.holes,moShape.direction\)/);
  assert.match(c,/ranks.get\(h.id\)/);assert.match(c,/ranks.get\(orderedHoles\[i\]\?\.id\)/);assert.doesNotMatch(c,/shapeCfg\(i\)/);
 });
 test('brush eraser handles palette objects and pinch cancels both kinds of unfinished ink',()=>{
