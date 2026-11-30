@@ -3,3 +3,4 @@ dist/
 ios/debug.local.xcconfig
 ios/build-device/
 tests/native-parity/color/out/
+tests/native-parity/fx/out/

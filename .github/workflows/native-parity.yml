@@ -9,6 +9,10 @@ on:
       - 'ios/App/App/ABAIColorCore.swift'
       - 'ios/App/App/ABAIFxEngine.swift'
       - 'ios/App/App/ABAIDevelop.swift'
+      - 'ios/App/App/ABAIFx.swift'
+      - 'ios/App/App/ABAIFxShaders.swift'
+      - 'utils/glEffects.ts'
+      - 'scripts/gen-native-fx.mjs'
       - 'tests/native-parity/**'
       - 'utils/photoPixelCore.ts'
       - 'utils/photoToneMath.ts'
@@ -31,6 +35,9 @@ jobs:
       - run: npm i --no-save playwright@1.56.1 && npx playwright install --with-deps chromium
       - run: (npx vite --port 4321 --host 127.0.0.1 > vite.log 2>&1 &) ; until curl -s -o /dev/null http://127.0.0.1:4321/; do sleep 1; done
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden node tests/native-parity/color/gen-golden.cjs
+      - name: 特效著色器（ABAIFxShaders.swift）跟 glEffects.ts 同步
+        run: node scripts/gen-native-fx.mjs --check
+      - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/fx node tests/native-parity/fx/gen-golden.cjs
       - uses: actions/upload-artifact@v4
         with:
           name: color-golden
@@ -62,5 +69,12 @@ jobs:
           mkdir -p /tmp/dt && cp tests/native-parity/color/develop.swift /tmp/dt/main.swift
           swiftc -O ios/App/App/ABAIColorCore.swift ios/App/App/ABAIDevelop.swift /tmp/dt/main.swift -o developtest
           set +e; ./developtest golden; code=$?; set -e
+          if [ $code -eq 2 ]; then echo "::warning::這台編譯機沒有 Metal，GPU 比對要在實機上跑"; exit 0; fi
+          exit $code
+      - name: 特效（從網頁 FX_DEFS 轉譯）vs 網頁 ΔE2000
+        run: |
+          mkdir -p /tmp/ft && cp tests/native-parity/fx/main.swift /tmp/ft/main.swift
+          swiftc -O ios/App/App/ABAIFxShaders.swift ios/App/App/ABAIFx.swift tests/native-parity/common/deltaE.swift /tmp/ft/main.swift -o fxtest
+          set +e; ./fxtest golden/fx; code=$?; set -e
           if [ $code -eq 2 ]; then echo "::warning::這台編譯機沒有 Metal，GPU 比對要在實機上跑"; exit 0; fi
           exit $code
