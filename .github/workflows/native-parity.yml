@@ -168,6 +168,8 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --no-audit --no-fund
+      # package-lock 在 Linux 產生：補上 macOS（arm64）的 rollup／esbuild 原生套件（npm 的 optional dependencies 已知問題）
+      - run: npm i --no-save @rollup/rollup-darwin-arm64 @esbuild/darwin-arm64
       - run: npm i --no-save playwright@1.56.1 && npx playwright install webkit
       - name: 啟動 vite（最多等 3 分鐘）
         run: |
