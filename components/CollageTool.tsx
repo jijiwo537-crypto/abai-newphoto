@@ -2085,6 +2085,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
    * 匯出走的是另一條路（isMain 為 false、倍率是匯出倍率），
    * 算出來的 onScreenPx 本來就是全解析度，所以一個像素都不會少。
    */
+  const capGrowPending=useRef(false);
+  const zoomCheckRef=useRef<()=>boolean>(()=>false);
+  /* 縮放手勢結束：中途被擋下來的解析度升級，現在補畫一次 */
+  const flushCapGrow=()=>{if(!capGrowPending.current)return;capGrowPending.current=false;window.setTimeout(()=>{if(!zoomCheckRef.current())regionPaintRef.current?.();},60);};
   const regionEffectCapacity=(photo:any,index:number,w:number,h:number,onScreenPx:number)=>{
     const transform=latestImageTransform.current,sourceSize=Math.max(w,h);
     const cell=photoRegionRef.current&&regionRects(photoRegionRef.current,Math.abs(transform.w),Math.abs(transform.h))[index];
@@ -2104,7 +2108,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        不設 2048 的下限 —— 6 格排版裡一格在畫面上才 500 多像素，每張編輯過的照片
        光暫存就多佔十幾 MB，反覆編輯幾張照片之後 iPhone 會因為記憶體不夠把網頁關掉 */
     required*=1.5;
-    const cap=photoPreviewCapacity(required,regionPreviewCaps.current.get(id)||0,sourceSize,1024);
+    const prevCap=regionPreviewCaps.current.get(id)||0;
+    /* 雙指／滾輪縮放中：已經有一份就先沿用，不在手勢中途長解析度。長一級＝每張編輯過的照片都要在更大的尺寸上
+       整張重算特效，縮放就一頓一頓（「編輯過才會卡」）。手放開後補畫一次（見 capGrowPending），再換成更清楚的那一級 */
+    if(prevCap>0&&zoomCheckRef.current()){
+      if(photoPreviewCapacity(required,prevCap,sourceSize,1024)>prevCap)capGrowPending.current=true;
+      return prevCap;
+    }
+    const cap=photoPreviewCapacity(required,prevCap,sourceSize,1024);
     regionPreviewCaps.current.set(id,cap);return cap;
   };
   /** 存檔＋無縫時複製出來的 2D 版特效結果（見 regionForPaint）：存完一起放掉 */
@@ -2881,7 +2892,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       } else if ('pointerId' in event) {
         activePointers.current.delete((event as PointerEvent).pointerId);
       }
-      if (activePointers.current.size < 2) viewPinchRef.current = null;
+      if (activePointers.current.size < 2) { viewPinchRef.current = null; flushCapGrow(); }
       if (activePointers.current.size !== 0) return;
       interactionRef.current = null;
       strokeStartHolesRef.current = null;
@@ -5638,6 +5649,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const viewFrameRef = useRef(0);
   const wheelCommitRef=useRef<ReturnType<typeof setTimeout>|null>(null);
   const wheelUntilRef=useRef(0);
+  zoomCheckRef.current=()=>!!viewPinchRef.current||performance.now()<wheelUntilRef.current;
   const wheelPhotoReleaseRef=useRef<(()=>void)|null>(null);
   const liveViewPaintRef = useRef<((next:{k:number;tx:number;ty:number})=>void)|null>(null);
   const flushView = useCallback((commit = false) => {
@@ -6317,7 +6329,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       }
     }
     activePointers.current.delete(e.pointerId);
-    if (activePointers.current.size < 2) viewPinchRef.current = null;
+    if (activePointers.current.size < 2) { viewPinchRef.current = null; flushCapGrow(); }
     if (activePointers.current.size === 0) {
       regionScenePinch.current=false;
       interactionRef.current = null;
@@ -12457,7 +12469,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
               deferHeavyWork();wheelUntilRef.current=performance.now()+160;
               wheelPhotoReleaseRef.current??=holdPhotoInteraction();
               if(wheelCommitRef.current!==null)clearTimeout(wheelCommitRef.current);
-              wheelCommitRef.current=setTimeout(()=>{wheelCommitRef.current=null;wheelUntilRef.current=0;flushView(true);wheelPhotoReleaseRef.current?.();wheelPhotoReleaseRef.current=null;},160);
+              wheelCommitRef.current=setTimeout(()=>{wheelCommitRef.current=null;wheelUntilRef.current=0;flushView(true);flushCapGrow();wheelPhotoReleaseRef.current?.();wheelPhotoReleaseRef.current=null;},160);
               const c = stageBox();
               const v = viewTRef.current;
               // 觸控板會用螢幕更新率送出很小的位移。每次固定跳 18% 的話，動一點點也會讓暫存大小大幅變動；改成照距離算，
