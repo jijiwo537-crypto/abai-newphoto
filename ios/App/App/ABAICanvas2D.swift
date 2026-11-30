@@ -103,6 +103,12 @@ final class ABAICanvas2D {
             ctx.strokePath()
         }
     }
+    /// 網頁的 ctx.fill(new Path2D(d))：路徑是 canvas 座標，套上目前的變換
+    func fill(_ p: CGPath, _ rule: String = "nonzero") {
+        var t = transform
+        guard let tp = p.copy(using: &t) else { return }
+        paint { ctx.addPath(tp); ctx.setFillColor(state.fill); ctx.fillPath(using: rule == "evenodd" ? .evenOdd : .winding) }
+    }
     func clip(_ rule: String = "nonzero") { ctx.addPath(path); ctx.clip(using: rule == "evenodd" ? .evenOdd : .winding) }
     func fillRect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) { let p = path; beginPath(); rect(x, y, w, h); fill(); path = p }
     func clearRect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) {

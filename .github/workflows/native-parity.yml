@@ -22,6 +22,8 @@ on:
       - 'ios/App/App/ABAICollageRenderer.swift'
       - 'ios/App/App/ABAICanvas2D.swift'
       - 'ios/App/App/ABAIPattern.swift'
+      - 'ios/App/App/ABAISVGPath.swift'
+      - 'components/GridLayoutTool.tsx'
       - 'utils/pattern.ts'
       - 'utils/coveredPhoto.ts'
       - 'ios/App/App/ABAILayoutTemplates.swift'
@@ -56,6 +58,7 @@ jobs:
       - run: OUT=golden/layout node tests/native-parity/layout/gen-golden.mjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/collage node tests/native-parity/collage/gen-golden.cjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/pattern node tests/native-parity/pattern/gen-golden.cjs
+      - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/shapes node tests/native-parity/shapes/gen-golden.cjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/fx node tests/native-parity/fx/gen-golden.cjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/optics node tests/native-parity/optics/gen-golden.cjs
       - uses: actions/upload-artifact@v4
@@ -122,3 +125,8 @@ jobs:
           mkdir -p /tmp/pt && cp tests/native-parity/pattern/main.swift /tmp/pt/main.swift
           swiftc -O ios/App/App/ABAICanvas2D.swift ios/App/App/ABAIPattern.swift tests/native-parity/common/deltaE.swift /tmp/pt/main.swift -o patterntest
           ./patterntest golden/pattern
+      - name: 圖形（SVG d 解析）vs 網頁 Path2D ΔE2000
+        run: |
+          mkdir -p /tmp/sh && cp tests/native-parity/shapes/main.swift /tmp/sh/main.swift
+          swiftc -O ios/App/App/ABAICanvas2D.swift ios/App/App/ABAISVGPath.swift tests/native-parity/common/deltaE.swift /tmp/sh/main.swift -o shapetest
+          ./shapetest golden/shapes
