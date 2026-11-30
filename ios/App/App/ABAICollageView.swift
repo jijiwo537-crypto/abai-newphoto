@@ -117,9 +117,15 @@ final class ABAICollageView: UIView, UIGestureRecognizerDelegate {
     private func selectionPath() -> CGPath? {
         guard (selected["kind"] as? String) == "object", let id = selected["id"] as? String, let f = document.objectFrame(id: id) else { return nil }
         let c = CGPoint(x: f.rect.midX, y: f.rect.midY), a = f.rot * .pi / 180
-        let corners = [CGPoint(x: -f.rect.width / 2, y: -f.rect.height / 2), CGPoint(x: f.rect.width / 2, y: -f.rect.height / 2),
-                       CGPoint(x: f.rect.width / 2, y: f.rect.height / 2), CGPoint(x: -f.rect.width / 2, y: f.rect.height / 2)]
-            .map { CGPoint(x: c.x + $0.x * cos(a) - $0.y * sin(a), y: c.y + $0.x * sin(a) + $0.y * cos(a)) }.map(viewPoint)
+        let ca = cos(a), sa = sin(a)
+        let hw = f.rect.width / 2, hh = f.rect.height / 2
+        let local: [CGPoint] = [CGPoint(x: -hw, y: -hh), CGPoint(x: hw, y: -hh), CGPoint(x: hw, y: hh), CGPoint(x: -hw, y: hh)]
+        var corners: [CGPoint] = []
+        for q in local {
+            let x: CGFloat = c.x + q.x * ca - q.y * sa
+            let y: CGFloat = c.y + q.x * sa + q.y * ca
+            corners.append(viewPoint(CGPoint(x: x, y: y)))
+        }
         let p = CGMutablePath(); p.addLines(between: corners); p.closeSubpath()
         return p
     }
