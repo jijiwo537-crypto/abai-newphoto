@@ -36,6 +36,10 @@ final class ABAICollageView: UIView, UIGestureRecognizerDelegate {
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(onPinch(_:)))
         let drag = UIPanGestureRecognizer(target: self, action: #selector(onPan(_:)))
         drag.minimumNumberOfTouches = 2
+        // 單指拖：拖選中的物件（沒選物件時不動作）
+        let move = UIPanGestureRecognizer(target: self, action: #selector(onMove(_:)))
+        move.maximumNumberOfTouches = 1
+        addGestureRecognizer(move)
         [pinch, drag].forEach { $0.delegate = self }
         [tap, pinch, drag].forEach(addGestureRecognizer)
     }
@@ -75,11 +79,12 @@ final class ABAICollageView: UIView, UIGestureRecognizerDelegate {
         let screen = window?.screen.scale ?? UIScreen.main.scale
         let fitWidth = fitRect.width, z = zoom
         let size = sceneSize
+        let snap = document.snapshot()   // 主執行緒拍快照：背景只讀這份，不跟編輯同時存取
         renderQueue.async { [weak self] in
             guard let self = self else { return }
             // 第一次還不知道作品大小：先用 1 倍畫，知道大小後再照螢幕像素畫
             let scale: Double = size.width > 0 ? Double(min(4, max(0.1, fitWidth * screen * z / size.width))) : 1
-            let img = self.document.render(scale: scale)
+            let img = self.document.render(snap, scale: scale)
             DispatchQueue.main.async {
                 self.rendering = false
                 if let img = img {
@@ -143,6 +148,27 @@ final class ABAICollageView: UIView, UIGestureRecognizerDelegate {
         default: break
         }
     }
+
+    private var moveStart: (id: String, origin: CGPoint, finger: CGPoint)?
+    @objc private func onMove(_ g: UIPanGestureRecognizer) {
+        switch g.state {
+        case .began:
+            guard (selected["kind"] as? String) == "object", let id = selected["id"] as? String,
+                  let o = document.objectOrigin(id: id), let f = scenePoint(g.location(in: self)) else { moveStart = nil; return }
+            document.checkpoint()   // 拖之前記一步：復原回到拖之前
+            moveStart = (id, o, f)
+        case .changed:
+            guard let m = moveStart, let f = scenePoint(g.location(in: self)) else { return }
+            document.updateObject(id: m.id, ["x": m.origin.x + f.x - m.finger.x, "y": m.origin.y + f.y - m.finger.y])
+            applyFrame()        // 選取框跟著手指（這一格就到位）
+            requestRender()     // 拼圖背景重畫，畫的期間的要求會合併成一次
+        case .ended, .cancelled:
+            moveStart = nil; requestRender()
+        default: break
+        }
+    }
+    func undo() { if document.undo() { applyFrame(); requestRender() } }
+    func redo() { if document.redo() { applyFrame(); requestRender() } }
 
     /// 作品內容改了（狀態或照片）：重畫
     func documentChanged() { requestRender() }

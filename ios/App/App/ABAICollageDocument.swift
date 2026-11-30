@@ -46,17 +46,22 @@ final class ABAICollageDocument {
         return String(data: d, encoding: .utf8) ?? "{}"
     }
 
-    /// 畫整張：scale＝相對於作品原始尺寸的倍率（預覽依螢幕像素、存檔依成品）。失敗回傳 nil，不會閃退
-    func render(scale: Double) -> CGImage? {
-        let json = stateJSON, imgs = imagesJS, region = regionJS, host = core.host
+    /// 要畫的內容（在主執行緒拍下來，背景畫的時候不會跟正在進行的編輯同時讀寫同一份資料）
+    struct Snapshot { let json: String; let imgs: String; let region: String }
+    func snapshot() -> Snapshot { Snapshot(json: stateJSON, imgs: imagesJS, region: regionJS) }
+
+    /// 畫整張：scale＝相對於作品原始尺寸的倍率（預覽依螢幕像素、存檔依成品）。失敗回傳 nil，不會閃退。可以在背景呼叫（只讀快照）
+    func render(_ snap: Snapshot, scale: Double) -> CGImage? {
+        let host = core.host
         let out: CGImage?? = core.run { ctx, _ in
-            ctx.setObject(json, forKeyedSubscript: "__collageState" as NSString)
-            let r = ctx.evaluateScript("ABAICore.renderSceneJSON(__collageState, \(scale.isFinite && scale > 0 ? scale : 1), \(imgs), \(region))")
+            ctx.setObject(snap.json, forKeyedSubscript: "__collageState" as NSString)
+            let r = ctx.evaluateScript("ABAICore.renderSceneJSON(__collageState, \(scale.isFinite && scale > 0 ? scale : 1), \(snap.imgs), \(snap.region))")
             guard let id = r?.objectForKeyedSubscript("_id")?.toNumber()?.intValue else { return nil }
             return host.canvas(id)?.makeImage()
         }
         return out ?? nil
     }
+    func render(scale: Double) -> CGImage? { render(snapshot(), scale: scale) }
 
     /// 作品座標 (x, y) 點到什麼：kind＝object／hole／photo／none（跟網頁同順序）
     func pick(x: Double, y: Double) -> [String: Any] {
@@ -67,6 +72,27 @@ final class ABAICollageDocument {
         }
         guard let str = s ?? nil, let d = str.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return ["kind": "none"] }
         return obj
+    }
+
+    // MARK: 編輯＋復原／重做（跟網頁一樣只記作品內容，不記選取）
+    private var undoStack: [[String: Any]] = [], redoStack: [[String: Any]] = []
+    var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
+    /// 記一步（改之前呼叫）：最多 100 步
+    func checkpoint() { undoStack.append(state); if undoStack.count > 100 { undoStack.removeFirst() }; redoStack.removeAll() }
+    func undo() -> Bool { guard let prev = undoStack.popLast() else { return false }; redoStack.append(state); state = prev; return true }
+    func redo() -> Bool { guard let next = redoStack.popLast() else { return false }; undoStack.append(state); state = next; return true }
+
+    /// 改一個物件的欄位（patch 裡的值直接蓋上去）
+    func updateObject(id: String, _ patch: [String: Any]) {
+        guard var objs = state["objects"] as? [[String: Any]], let i = objs.firstIndex(where: { ($0["id"] as? String) == id }) else { return }
+        for (k, v) in patch { objs[i][k] = v }
+        state["objects"] = objs
+    }
+    /// 物件目前的位置（作品座標）
+    func objectOrigin(id: String) -> CGPoint? {
+        guard let objs = state["objects"] as? [[String: Any]], let o = objs.first(where: { ($0["id"] as? String) == id }) else { return nil }
+        return CGPoint(x: (o["x"] as? NSNumber)?.doubleValue ?? 0, y: (o["y"] as? NSNumber)?.doubleValue ?? 0)
     }
 
     /// 物件的框（作品座標，旋轉角度）：選取框用
