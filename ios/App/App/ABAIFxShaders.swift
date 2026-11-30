@@ -71,6 +71,8 @@ enum ABAIFxShaders {
     static let uniformCount = 98
     static let source = #"""
 #include <metal_stdlib>
+/* 不准編譯器把「乘再加」合併成 FMA：雜湊（hash21…）對最後一位很敏感，合併後顆粒雜訊會跟網頁差一格 */
+#pragma METAL fp contract(off)
 using namespace metal;
 struct FxU {
   float2 uRes; float2 uTexel; float2 uRefRes; float2 uDir;

@@ -42,6 +42,8 @@ kernel void lowfiBlur(texture2d<float> uTex [[texture(0)]], texture2d<float, acc
   for (int i = -5; i <= 5; i++) { if (abs(float(i)) <= uRadius) a += texture2D(uTex, vUv + float(i) * uStep).a; }
   dst.write(float4(0., 0., 0., floor(a / (2. * uRadius + 1.) * 255. + .5) / 255.), gid); }`;
 const header = `#include <metal_stdlib>
+/* 不准編譯器把「乘再加」合併成 FMA：雜湊（hash21…）對最後一位很敏感，合併後顆粒雜訊會跟網頁差一格 */
+#pragma METAL fp contract(off)
 using namespace metal;
 struct FxU {
   ${COMMON2.map(n => `float2 ${n};`).join(' ')}
