@@ -17,7 +17,7 @@
 # 跑的時候：手機接著線、保持解鎖、螢幕亮著、不要操作。
 set -uo pipefail
 
-REPO="$(cd "$(dirname "$0")" && pwd -P)"
+REPO="${ABAI_REPO:-$(cd "$(dirname "$0")" && pwd -P)}"   # 桌面捷徑會用 ABAI_REPO 指到專案資料夾
 ROUNDS="${1:-1}"
 case "$ROUNDS" in ''|*[!0-9]*) ROUNDS=1 ;; esac
 [ "$ROUNDS" -lt 1 ] && ROUNDS=1
@@ -67,7 +67,7 @@ say "手機：$DEVICE_DESC"
 # ── 2. 裝最新版（失敗就停：手機上的舊版不會被動到）──────────────────────────
 if [ "${ABAI_SKIP_INSTALL:-0}" != 1 ]; then
   say "建置並安裝 GitHub main 最新版（約 3～6 分鐘）…"
-  ABAI_PHONE="$PHONE" ABAI_UPDATE_LOG="$OUT/安裝.txt" bash "$REPO/更新到手機.command" < /dev/null > /dev/null 2>&1 \
+  ABAI_REPO="$REPO" ABAI_PHONE="$PHONE" ABAI_UPDATE_LOG="$OUT/安裝.txt" bash "$(cd "$(dirname "$0")" && pwd -P)/更新到手機.command" < /dev/null > /dev/null 2>&1 \
     || fail "安裝失敗，原因見 $OUT/安裝.txt"
   VERSION="$(grep -m1 '版本：' "$OUT/安裝.txt" | sed 's/.*版本：//')"
   say "已安裝：$VERSION"

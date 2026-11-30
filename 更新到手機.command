@@ -2,7 +2,7 @@
 # 從 GitHub main 建立隔離的暫存工作樹；失敗時不會改動手機上已安裝的版本。
 set -Eeuo pipefail
 
-REPO="$(cd "$(dirname "$0")" && pwd -P)"
+REPO="${ABAI_REPO:-$(cd "$(dirname "$0")" && pwd -P)}"   # 桌面捷徑會用 ABAI_REPO 指到專案資料夾
 BRANCH=main
 LOG="${ABAI_UPDATE_LOG:-$HOME/Desktop/ABAI更新紀錄.txt}"
 TEAM="${ABAI_TEAM:-}"
