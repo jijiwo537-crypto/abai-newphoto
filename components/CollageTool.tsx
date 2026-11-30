@@ -9947,7 +9947,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const t1 = performance.now();
     const out = (globalOut.current ??= document.createElement('canvas'));
     let G: HTMLCanvasElement;
-    try { G = applyPhotoFx(src, src.width, src.height, gfx, { cacheSource: true, gpuSurface: true, out }); } catch { return false; }
+    try { G = applyPhotoFx(src, src.width, src.height, gfx, { cacheSource: true, gpuSurface: true, out, liveStrength: true }); } catch { return false; }
     if (G.isConnected && G !== globalOverlay.current) return false;      // 別處正在顯示的畫布，不搶
     if (globalOverlay.current && globalOverlay.current !== G) hideGlobalOverlay();
     placeOverMain(G, main); G.style.display = '';

@@ -899,7 +899,10 @@ function applyPhotoFxRaw(
     /** 內部用：這一趟的來源已經是「原圖＋光」 */
     afterGlow?: boolean;
     /** 只有顏色、要畫進 scene：在效果表面自己的 context 裡算顏色、直接合成進場景（同上面那條） */
-    sceneColour?: boolean },
+    sceneColour?: boolean;
+    /** 手指還在滑桿上的即時預覽：濾鏡強度改用「兩端色表在著色器裡混合」（跟編輯器、拼圖照片格的即時路線同一套），
+     *  不必每一格在 CPU 上重烤兩張色表、畫兩次再用 2D 疊一次。放手後呼叫端會用一般路線正式重畫一次 */
+    liveStrength?: boolean },
 ): HTMLCanvasElement {
   // 還沒畫出來的「原圖＋光」被當成一般來源（不是發光那一趟）：先照原本的方式畫出來
   if (!opts?.afterGlow) realizeGlow(source);
@@ -951,7 +954,7 @@ function applyPhotoFxRaw(
     /* 色彩階段放在圖層自己的 GPU context：圖層把色彩結果當貼圖讀（見 surfaceColourImage）。
        不然每種色彩狀態把結果畫進 optical.source 一次 */
     const plainColour=!getLoadedLut(baseFx.lut)&&ADJUST_KEYS.every(([k])=>!baseFx[k]);
-    const image=!plainColour&&optical.canvas?surfaceColourImage(optical.canvas,source,oW,oH,baseFx,false):null;
+    const image=!plainColour&&optical.canvas?surfaceColourImage(optical.canvas,source,oW,oH,baseFx,!!opts?.liveStrength):null;
     if(image)optical.key='';
     else if(optical.key!==sourceKey){
       applyPhotoFxRaw(source,oW,oH,baseFx,{cacheSource:true,out:optical.source,gpuSurface:true});
@@ -995,7 +998,7 @@ function applyPhotoFxRaw(
   const colourOnly=!getLoadedLut(fx.lut)&&ADJUST_KEYS.every(([k])=>!fx[k]);
   if(residentEffects&&!colourOnly&&!(fx as any).fxLowfi&&![fx.soft,fx.fringeIntensity,fx.leakOpacity,fx.blur,fx.colorNoise,fx.vignette].some(Boolean)){
     const record:EffectInput=retained||inputRecord(out);
-    const image=surfaceColourImage(record.surface,source,oW,oH,fx,!!opts?.scene);
+    const image=surfaceColourImage(record.surface,source,oW,oH,fx,!!opts?.scene||!!opts?.liveStrength);
     if(image){
       record.key=inputKey;record.viaImage=true;record.colourInput=undefined;record.rawKey=undefined;effectInputs.set(out,record);
       const result=applyGlEffects(record.source.getContext('2d')!,oW,oH,fx,inputKey,record.surface,false,opts?.scene,undefined,{image});
@@ -1028,7 +1031,7 @@ function applyPhotoFxRaw(
   if(opts?.gpuSurface&&opts.cacheSource&&!opts.scene&&!colourOnly&&!hasActiveFx(fx)&&!(fx as any).fxLowfi
     &&![fx.soft,fx.fringeIntensity,fx.leakOpacity,fx.blur,fx.colorNoise,fx.vignette].some(Boolean)){
     const record:EffectInput=retained||inputRecord(out);
-    const image=surfaceColourImage(record.surface,source,oW,oH,fx,false);
+    const image=surfaceColourImage(record.surface,source,oW,oH,fx,!!opts?.liveStrength);
     if(image&&presentFxSource(record.source.getContext('2d')!,oW,oH,record.surface,image)){
       record.key='';record.viaImage=true;record.colourInput=undefined;record.rawKey=undefined;effectInputs.set(out,record);
       return record.surface;
@@ -1098,7 +1101,7 @@ function applyPhotoFxRaw(
     const k = `${srcToken(source)}|${out.width}x${out.height}`;
     const separable = !lut && !p.temp && !p.tint && !p.sat && !p.vib && !p.shadows && !p.highlights && !p.whites && !p.blacks;
     if (!(opts?.preferSeparableCpu && separable))
-      gpuOk = !!gpuColorChain(ctx, readPixels, out.width, out.height, p, lut, amt, baseLut, k, colorKeyOf(fx),!!opts?.scene,
+      gpuOk = !!gpuColorChain(ctx, readPixels, out.width, out.height, p, lut, amt, baseLut, k, colorKeyOf(fx),!!opts?.scene||!!opts?.liveStrength,
         source instanceof HTMLCanvasElement && (opts?.afterGlow || directSources.has(source)) ? source : undefined);
   }
 
