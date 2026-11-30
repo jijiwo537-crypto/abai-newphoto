@@ -10,6 +10,7 @@
 import Foundation
 import Capacitor
 import UIKit
+import ImageIO
 import os
 
 @objc(QAPlugin)
@@ -22,6 +23,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "log", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "makePhoto", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "assets", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "nativeRender", returnType: CAPPluginReturnPromise),
     ]
 
     /// 同一份紀錄也寫進 App 的 Documents/abaiqa.log，CI 從模擬器裡直接拿檔案（不靠系統紀錄）
@@ -91,6 +93,28 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             return ["name": u.lastPathComponent, "path": u.path, "size": v?.fileSize ?? 0]
         }.sorted { ($0["name"] as? String ?? "") < ($1["name"] as? String ?? "") }
         call.resolve(["items": list])
+    }
+
+    /// 原生化比對（tests/native-parity）：用原生整條照片處理（ABAIPipeline）算一張圖，結果寫成 PNG。
+    /// path：輸入圖（PNG／JPEG）；fx：跟網頁 PhotoFx 同一個物件。回傳 path、ms、w、h
+    @objc func nativeRender(_ call: CAPPluginCall) {
+        guard let path = call.getString("path"), let fx = call.getObject("fx") else { call.reject("缺 path／fx"); return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let url = URL(fileURLWithPath: path.hasPrefix("file://") ? String(path.dropFirst(7)) : path)
+            guard let src = CGImageSourceCreateWithURL(url as CFURL, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { call.reject("讀不到輸入圖"); return }
+            let w = img.width, h = img.height
+            var px = [UInt8](repeating: 0, count: w * h * 4)
+            guard let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { call.reject("畫布"); return }
+            ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+            let t0 = CFAbsoluteTimeGetCurrent()
+            guard var out = ABAIPipeline.shared.render(px, w, h, fx as [String: Any]) else { call.reject(ABAIPipeline.shared.lastError ?? "原生處理失敗"); return }
+            let ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000
+            let dest = FileManager.default.temporaryDirectory.appendingPathComponent("native-\(UUID().uuidString).png")
+            guard let octx = CGContext(data: &out, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                  let oimg = octx.makeImage(), let d = CGImageDestinationCreateWithURL(dest as CFURL, "public.png" as CFString, 1, nil) else { call.reject("寫檔"); return }
+            CGImageDestinationAddImage(d, oimg, nil); CGImageDestinationFinalize(d)
+            call.resolve(["path": dest.path, "ms": ms, "w": w, "h": h])
+        }
     }
 
     /// 這次開 App 已經交出過情境了嗎：網頁程序被 iOS 關掉、自己重新載入後又來問，就不要再從頭跑一次

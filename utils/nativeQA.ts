@@ -915,6 +915,22 @@ async function scenarioPro(run: string) {
     { id: 'realVideoLayout', name: '真實影片：跨頁拼圖（影片＋照片）存檔', run: needAssets(VIDEO_RE, '影片', realMedia(TOOL_ENTRY.layout, async () => [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 2)], true)) },
     { id: 'tuneEditCollage', name: '流暢度：編輯裡的拼圖，單張照片拖調節', run: photoTune(pickInto('collage')) },
     { id: 'tuneEditCollageGlobal', name: '流暢度：編輯裡的拼圖，先套整體濾鏡再拖單張調節', run: photoTune(pickInto('collage'), true) },
+    { id: 'nativeParity', name: '原生化：照片處理 網頁 vs 原生（ΔE2000，每一項調節／濾鏡／光學／特效）', run: async () => {
+      const { runNativeParity } = await import('./nativeParityQA');
+      const { FX_DEFS } = await import('./glEffects');
+      const real1 = (await assets()).find(a => PHOTO_RE.test(a.name));
+      const c = document.createElement('canvas');
+      if (real1) {
+        const im = new Image(); im.src = fileSrc(real1.path); await im.decode();
+        const k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight)); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+        c.getContext('2d')!.drawImage(im, 0, 0, c.width, c.height);
+      } else {
+        const p = (await photos(1, { w: 1600, h: 1200 }))[0]; const im = new Image(); im.src = URL.createObjectURL(p); await im.decode();
+        c.width = 1600; c.height = 1200; c.getContext('2d')!.drawImage(im, 0, 0);
+      }
+      const r = await runNativeParity(c, FX_DEFS.map(d => d.id), line => log(`native parity ${line}`));
+      return { ok: r.ok, detail: `${real1 ? `真實照片 ${real1.name}` : '合成照片'} ${c.width}×${c.height}：${r.detail}` };
+    } },
     { id: 'tuneCollage', name: '流暢度：創意拼圖，單張照片拖調節（對照）', run: photoTune(enterTool(TOOL_ENTRY.collage), false, true) },
     { id: 'fxAfterTuneCollage', name: '穩定性：創意拼圖，四張各套濾鏡＋調節後，單張連按前面 8 個特效', run: fxAfterTune },
     { id: 'deepEdit', name: '全面操作：修圖（每個分頁、每個工具、每個滑桿）', run: explore(enterTool(TOOL_ENTRY.edit), () => photos(1), 120, { flowName: '流暢度：修圖' }) },

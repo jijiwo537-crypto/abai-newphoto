@@ -31,6 +31,13 @@
 		AB000000000000000000010B /* VideoWriterPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000000000000000000000B /* VideoWriterPlugin.swift */; };
 		AB000000000000000000010C /* PhotoLibraryPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000000000000000000000C /* PhotoLibraryPlugin.swift */; };
 		AB000000000000000000010D /* QAPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000000000000000000000D /* QAPlugin.swift */; };
+		AB0000000000000000000C11 /* ABAIColorCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000C01 /* ABAIColorCore.swift */; };
+		AB0000000000000000000C12 /* ABAIFxEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000C02 /* ABAIFxEngine.swift */; };
+		AB0000000000000000000C13 /* ABAIDevelop.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000C03 /* ABAIDevelop.swift */; };
+		AB0000000000000000000C14 /* ABAIFx.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000C04 /* ABAIFx.swift */; };
+		AB0000000000000000000C15 /* ABAIFxShaders.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000C05 /* ABAIFxShaders.swift */; };
+		AB0000000000000000000C16 /* ABAIOptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000C06 /* ABAIOptics.swift */; };
+		AB0000000000000000000C17 /* ABAIPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000C07 /* ABAIPipeline.swift */; };
 		AB0000000000000000000B02 /* StabilityPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000B01 /* StabilityPlugin.swift */; };
 		AB000000000000000000010E /* ABAICameraFx.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000000000000000000000E /* ABAICameraFx.swift */; };
 		AB0000000000000000000A02 /* ABAIDateStamp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000A01 /* ABAIDateStamp.swift */; };
@@ -67,6 +74,13 @@
 		AB000000000000000000000B /* VideoWriterPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoWriterPlugin.swift; sourceTree = "<group>"; };
 		AB000000000000000000000C /* PhotoLibraryPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoLibraryPlugin.swift; sourceTree = "<group>"; };
 		AB000000000000000000000D /* QAPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QAPlugin.swift; sourceTree = "<group>"; };
+		AB0000000000000000000C01 /* ABAIColorCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIColorCore.swift; sourceTree = "<group>"; };
+		AB0000000000000000000C02 /* ABAIFxEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIFxEngine.swift; sourceTree = "<group>"; };
+		AB0000000000000000000C03 /* ABAIDevelop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIDevelop.swift; sourceTree = "<group>"; };
+		AB0000000000000000000C04 /* ABAIFx.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIFx.swift; sourceTree = "<group>"; };
+		AB0000000000000000000C05 /* ABAIFxShaders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIFxShaders.swift; sourceTree = "<group>"; };
+		AB0000000000000000000C06 /* ABAIOptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIOptics.swift; sourceTree = "<group>"; };
+		AB0000000000000000000C07 /* ABAIPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIPipeline.swift; sourceTree = "<group>"; };
 		AB0000000000000000000B01 /* StabilityPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StabilityPlugin.swift; sourceTree = "<group>"; };
 		AB000000000000000000000E /* ABAICameraFx.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICameraFx.swift; sourceTree = "<group>"; };
 		AB0000000000000000000A01 /* ABAIDateStamp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIDateStamp.swift; sourceTree = "<group>"; };
@@ -159,6 +173,13 @@
 				AB000000000000000000000B /* VideoWriterPlugin.swift */,
 				AB000000000000000000000C /* PhotoLibraryPlugin.swift */,
 				AB000000000000000000000D /* QAPlugin.swift */,
+				AB0000000000000000000C01 /* ABAIColorCore.swift */,
+				AB0000000000000000000C02 /* ABAIFxEngine.swift */,
+				AB0000000000000000000C03 /* ABAIDevelop.swift */,
+				AB0000000000000000000C04 /* ABAIFx.swift */,
+				AB0000000000000000000C05 /* ABAIFxShaders.swift */,
+				AB0000000000000000000C06 /* ABAIOptics.swift */,
+				AB0000000000000000000C07 /* ABAIPipeline.swift */,
 				AB0000000000000000000B01 /* StabilityPlugin.swift */,
 				AB000000000000000000000E /* ABAICameraFx.swift */,
 				AB0000000000000000000A01 /* ABAIDateStamp.swift */,
@@ -334,6 +355,13 @@
 				AB000000000000000000010B /* VideoWriterPlugin.swift in Sources */,
 				AB000000000000000000010C /* PhotoLibraryPlugin.swift in Sources */,
 				AB000000000000000000010D /* QAPlugin.swift in Sources */,
+				AB0000000000000000000C11 /* ABAIColorCore.swift in Sources */,
+				AB0000000000000000000C12 /* ABAIFxEngine.swift in Sources */,
+				AB0000000000000000000C13 /* ABAIDevelop.swift in Sources */,
+				AB0000000000000000000C14 /* ABAIFx.swift in Sources */,
+				AB0000000000000000000C15 /* ABAIFxShaders.swift in Sources */,
+				AB0000000000000000000C16 /* ABAIOptics.swift in Sources */,
+				AB0000000000000000000C17 /* ABAIPipeline.swift in Sources */,
 				AB0000000000000000000B02 /* StabilityPlugin.swift in Sources */,
 				AB000000000000000000010E /* ABAICameraFx.swift in Sources */,
 				AB0000000000000000000A02 /* ABAIDateStamp.swift in Sources */,

@@ -1,0 +1,73 @@
+/* 原生化的實機比對（tests/native-parity/PLAN.md 第 1 階段）：同一張照片、同一組 PhotoFx，
+   網頁（utils/photoFx.applyPhotoFx，拼圖預覽用的 GPU 路線）跟原生（QAPlugin.nativeRender → ABAIPipeline）各算一次，
+   在手機上直接比 ΔE2000。iPhone 上網頁的 WebGL 底層就是 Metal，跟原生同一顆 GPU：這一項才是最後的關卡。
+   只在 DEBUG 版、專業測試裡用。 */
+import { applyPhotoFx, loadLut, type PhotoFx } from './photoFx';
+import { nativePlugin, fileSrc } from './nativeBridge';
+import { blobToNativeFile } from './nativeImage';
+
+const lin = (v: number) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+const f = (t: number) => t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116;
+function lab(r: number, g: number, b: number): [number, number, number] {
+  const R = lin(r), G = lin(g), B = lin(b);
+  const x = (0.4124564 * R + 0.3575761 * G + 0.1804375 * B) / 0.95047, y = 0.2126729 * R + 0.7151522 * G + 0.0721750 * B, z = (0.0193339 * R + 0.1191920 * G + 0.9503041 * B) / 1.08883;
+  return [116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))];
+}
+function de2000([L1, a1, b1]: number[], [L2, a2, b2]: number[]) {
+  const C1 = Math.hypot(a1, b1), C2 = Math.hypot(a2, b2), Cm = (C1 + C2) / 2, G = 0.5 * (1 - Math.sqrt(Cm ** 7 / (Cm ** 7 + 25 ** 7)));
+  const a1p = a1 * (1 + G), a2p = a2 * (1 + G), C1p = Math.hypot(a1p, b1), C2p = Math.hypot(a2p, b2);
+  const hp = (x: number, y: number) => { if (!x && !y) return 0; const h = Math.atan2(y, x) * 180 / Math.PI; return h < 0 ? h + 360 : h; };
+  const h1 = hp(a1p, b1), h2 = hp(a2p, b2), dL = L2 - L1, dC = C2p - C1p;
+  let dh = 0; if (C1p * C2p) { dh = h2 - h1; if (dh > 180) dh -= 360; else if (dh < -180) dh += 360; }
+  const dH = 2 * Math.sqrt(C1p * C2p) * Math.sin(dh * Math.PI / 360), Lm = (L1 + L2) / 2, Cmp = (C1p + C2p) / 2;
+  let hm = h1 + h2; if (C1p * C2p) hm = Math.abs(h1 - h2) > 180 ? (h1 + h2 < 360 ? (h1 + h2 + 360) / 2 : (h1 + h2 - 360) / 2) : (h1 + h2) / 2;
+  const T = 1 - 0.17 * Math.cos((hm - 30) * Math.PI / 180) + 0.24 * Math.cos(2 * hm * Math.PI / 180) + 0.32 * Math.cos((3 * hm + 6) * Math.PI / 180) - 0.2 * Math.cos((4 * hm - 63) * Math.PI / 180);
+  const SL = 1 + 0.015 * (Lm - 50) ** 2 / Math.sqrt(20 + (Lm - 50) ** 2), SC = 1 + 0.045 * Cmp, SH = 1 + 0.015 * Cmp * T;
+  const RT = -2 * Math.sqrt(Cmp ** 7 / (Cmp ** 7 + 25 ** 7)) * Math.sin(60 * Math.exp(-(((hm - 275) / 25) ** 2)) * Math.PI / 180);
+  return Math.sqrt((dL / SL) ** 2 + (dC / SC) ** 2 + (dH / SH) ** 2 + RT * (dC / SC) * (dH / SH));
+}
+
+/** 比對案例：每一項調節、濾鏡、每種光學效果、每個 FX_DEFS 特效（預設細項），再加幾組疊加 */
+export function parityCases(fxIds: string[]): { name: string; fx: PhotoFx }[] {
+  const c: { name: string; fx: PhotoFx }[] = [];
+  for (const k of ['exposure', 'brightness', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'temp', 'tint', 'sat', 'vib'])
+    for (const v of [60, -60]) c.push({ name: `${k} ${v}`, fx: { [k]: v } as PhotoFx });
+  for (const id of ['f1', 'f5', 'f10', 'f17', 'f23']) c.push({ name: `濾鏡 ${id}`, fx: { lut: id, lutAmount: 80 } as PhotoFx });
+  c.push({ name: '濾鏡 f3（要修補的）', fx: { lut: 'f3', lutAmount: 100 } as PhotoFx });
+  c.push({ name: '柔焦', fx: { soft: 60 } as PhotoFx }, { name: '光暈', fx: { fringeIntensity: 60, fringeSize: 30 } as PhotoFx },
+    { name: '漏光', fx: { leakOpacity: 70, leakAngle: 120 } as PhotoFx }, { name: '模糊', fx: { blur: 50 } as PhotoFx },
+    { name: '暈影', fx: { vignette: 70 } as PhotoFx });
+  for (const id of fxIds) c.push({ name: `特效 ${id}`, fx: { [id]: 100 } as PhotoFx });
+  c.push({ name: '疊加：曝光＋濾鏡＋柔焦', fx: { exposure: 30, lut: 'f5', lutAmount: 70, soft: 40 } as PhotoFx });
+  c.push({ name: '疊加：色溫＋暈影＋動態模糊', fx: { temp: -40, vignette: 50, fxMotion: 70 } as PhotoFx });
+  return c;
+}
+
+export async function runNativeParity(source: HTMLCanvasElement, fxIds: string[], onLine: (line: string) => void): Promise<{ ok: boolean; detail: string }> {
+  const qa = await nativePlugin<{ nativeRender(o: { path: string; fx: PhotoFx }): Promise<{ path: string; ms: number; w: number; h: number }> }>('ABAIQA');
+  if (!qa) return { ok: false, detail: '沒有 QA 外掛（不是 DEBUG 版）' };
+  const W = source.width, H = source.height;
+  const png = await new Promise<Blob>((r, j) => source.toBlob(b => b ? r(b) : j(Error('toBlob')), 'image/png'));
+  const path = await blobToNativeFile(png, 'png');
+  for (const id of ['f1', 'f3', 'f5', 'f10', 'f17', 'f23']) await loadLut(id, `./luts/${id}.webp?v=2`, true);
+  const read = (cv: CanvasImageSource) => { const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(cv, 0, 0, W, H); return g.getImageData(0, 0, W, H).data; };
+  let failed = 0; const lines: string[] = [];
+  for (const { name, fx } of parityCases(fxIds)) {
+    try {
+      const webOut = applyPhotoFx(source, W, H, fx, { cacheSource: true, gpuSurface: true });
+      const web = read(webOut);
+      const nat = await qa.nativeRender({ path, fx });
+      const im = new Image(); im.src = fileSrc(nat.path); await im.decode();
+      const mine = read(im);
+      const e = new Float64Array(W * H); let big = 0;
+      for (let p = 0; p < W * H; p++) { const v = de2000(lab(web[p * 4], web[p * 4 + 1], web[p * 4 + 2]), lab(mine[p * 4], mine[p * 4 + 1], mine[p * 4 + 2])); e[p] = v; if (v > 2) big++; }
+      e.sort(); let s = 0; for (const v of e) s += v;
+      const mean = s / e.length, p99 = e[Math.floor(e.length * 0.99)], mx = e[e.length - 1];
+      const ok = p99 < 1 && mean < 0.3 && big <= W * H / 1000;
+      if (!ok) failed++;
+      const line = `${ok ? '✓' : '✗'} ${name}：ΔE 平均 ${mean.toFixed(3)}、99% ${p99.toFixed(3)}、最大 ${mx.toFixed(2)}、>2 的 ${big} 個；原生 ${nat.ms.toFixed(0)}ms`;
+      lines.push(line); onLine(line);
+    } catch (err: any) { failed++; const line = `✗ ${name}：${String(err?.message ?? err)}`; lines.push(line); onLine(line); }
+  }
+  return { ok: failed === 0, detail: `${lines.length - failed}/${lines.length} 組在門檻內；${lines.filter(l => l.startsWith('✗')).slice(0, 6).join('；')}` };
+}
