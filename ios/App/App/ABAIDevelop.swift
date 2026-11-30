@@ -3,7 +3,8 @@ import Metal
 
 /// 原生正式引擎：調節＋濾鏡＋HSL 逐像素在 GPU 上算（不經 8 位元色彩表）。
 ///
-/// 公式是網頁 utils/lutGpu.ts 的 front()／vibrance()／hslAdjust() 那條「逐像素」路線，精度升級：
+/// 公式是網頁 utils/lutGpu.ts 的 front()／vibrance()／hslAdjust()，但兩處照存檔用的 CPU 路線（photoPixelCore）：
+/// 白平衡後的負值保留到肩部之後才夾、濾鏡混合在 HSL 之前。精度升級：
 ///  · 全程 32 位元浮點；色調曲線（1025 項）與曲線（256 項）放在浮點緩衝區自己內插（網頁是 16 位元貼圖）
 ///  · 濾鏡 LUT 是 16 位元浮點 3D 貼圖、線性取樣
 ///  · 只在輸出 8 位元時抖色（輸出成 16 位元浮點時不抖）
@@ -49,14 +50,16 @@ final class ABAIDevelop {
       float a = (peak - 1.) / (1. - KNEE), t = (x - KNEE) / (peak - KNEE);
       return KNEE + (1. - KNEE) * min(1., ((1. + a) * t) / (1. + a * t));
     }
+    static float shoulderC(float x, float peak){ return x <= 0. ? 0. : clamp(shoulder(x, peak), 0., 1.); }
     static float table(constant float* t, int n, float x){ float f = clamp(x, 0., 1.) * float(n - 1); int i = min(int(f), n - 2); return mix(t[i], t[i + 1], f - float(i)); }
     static float3 hueMix(float3 c, float mx, float mn, float fmx, float fmn){ return mx > mn ? fmn + (fmx - fmn) * (c - mn) / (mx - mn) : float3(fmx); }
     static float3 front(float3 c, constant U& u, constant float* tone, constant float* curve){
       if (u.linear != 0) {
         c = toLinear(c);
         if (u.hasWB != 0) c = float3(u.wb[0]*c.r + u.wb[1]*c.g + u.wb[2]*c.b, u.wb[3]*c.r + u.wb[4]*c.g + u.wb[5]*c.b, u.wb[6]*c.r + u.wb[7]*c.g + u.wb[8]*c.b);
-        c = max(c * u.k, 0.);
-        if (u.peak > 1.) { float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)); c = hueMix(c, mx, mn, shoulder(mx, u.peak), shoulder(mn, u.peak)); }
+        // 負值（白平衡把飽和色推到色域外）先保留：跟存檔用的 CPU 路線一樣，肩部表在 ≤0 時取 0、其餘夾在 0…1
+        c = c * u.k;
+        if (u.peak > 1.) { float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)); c = hueMix(c, mx, mn, shoulderC(mx, u.peak), shoulderC(mn, u.peak)); }
         c = toSrgb(clamp(c, 0., 1.));
       }
       if (u.hasTone != 0) { c = clamp(c, 0., 1.); float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)); c = hueMix(c, mx, mn, table(tone, 1025, mx), table(tone, 1025, mn)); }
@@ -109,14 +112,10 @@ final class ABAIDevelop {
     }
     static float hashq(uint2 q){ q = q * uint2(1597334673u, 3812015801u); uint n = (q.x ^ q.y) * 1597334673u; return float(n) * (1.0 / 4294967296.0); }
     static float3 develop(float3 base, constant U& u, constant float* tone, constant float* curve, texture3d<float> film, sampler s){
+      // 順序跟存檔用的 CPU 路線（photoPixelCore）一樣：自然飽和度 → 濾鏡（依強度混合）→ HSL
       float3 c = vibrance(front(base, u, tone, curve), u.vib);
-      float3 o = u.hasHsl != 0 ? hslAdjust(c, u) : c;
-      if (u.hasFilm != 0) {
-        float3 f = film.sample(s, c * u.filmScale + u.filmOffset).rgb;
-        if (u.hasHsl != 0) f = hslAdjust(f, u);
-        o = mix(o, f, u.filmMix);
-      }
-      return o;
+      if (u.hasFilm != 0) c = mix(c, film.sample(s, c * u.filmScale + u.filmOffset).rgb, u.filmMix);
+      return u.hasHsl != 0 ? hslAdjust(c, u) : c;
     }
     kernel void develop8(texture2d<float, access::read> src [[texture(0)]], texture3d<float> film [[texture(1)]],
                          texture2d<float, access::write> dst [[texture(2)]], sampler s [[sampler(0)]],

@@ -317,10 +317,12 @@ enum ABAIColorCore {
     static let HSL_MAX_HUE_SHIFT = 15.0, HSL_MAX_SAT = 0.5, HSL_MAX_LUM = 0.1
     static let HSL_CENTERS: [Double] = [0, 30, 60, 120, 180, 240, 270, 300]
 
-    /// 回傳 32³ 主表（r、g、b 各一份，已截成 32 位元），以及「可分離」快路是否適用
-    static func masterTable(_ p: Params, film: [UInt8]?, filmSize: Int) -> (r: [Double], g: [Double], b: [Double], separable: Bool) {
+    /// 一個顏色的整條色彩鏈（photoPixelCore 主表那一格的運算）。輸入是線性光（已經過 toLinear、截成 32 位元），
+    /// 輸出 0…255（每一步照網頁版截成 32 位元）。主表在 32 個格點上呼叫它；逐像素的精確參考也用它
+    struct Developer { let stage: ToneStage; let fast: ToneFast; let grade: GradeFast?; let color: (Double, Double, Double) -> (Double, Double, Double)
+        let hasLut: Bool, hasHsl: Bool, hasVib: Bool }
+    static func makeDeveloper(_ p: Params, film: [UInt8]?, filmSize: Int) -> Developer {
         let stage = makeToneStage(p), fast = ToneFast(stage)
-        let gridLin = (0..<32).map { f32(fast.toLinear(Double($0) * 255 / 31)) }
         let curveAt: ([UInt8], Double) -> Double = { t, v in
             let f = v < 0 ? 0 : v > 255 ? 255 : v, i = Int(f)
             return i >= 255 ? Double(t[255]) : Double(t[i]) + (Double(t[i + 1]) - Double(t[i])) * (f - Double(i))
@@ -332,12 +334,10 @@ enum ABAIColorCore {
         let hslH = p.hsl.map { f32($0.h / 100) }, hslS = p.hsl.map { f32($0.s / 100 * HSL_MAX_SAT) }, hslL = p.hsl.map { f32($0.l / 100 * HSL_MAX_LUM) }
         let C = HSL_CENTERS.map { f32($0) }
         let grade = makeGrade(p.grade)
-        var R = [Double](repeating: 0, count: 32768), G = R, B = R
-        var idx = 0
-        for lb in 0..<32 { for lg in 0..<32 { for lr in 0..<32 {
+        let color: (Double, Double, Double) -> (Double, Double, Double) = { lx, ly, lz in
             var r: Double, g: Double, b: Double
             do {
-                let x = gridLin[lr], y = gridLin[lg], z = gridLin[lb]
+                let x = lx, y = ly, z = lz
                 let tc: (Double, Double, Double)
                 if let m = fast.wb { tc = fast.applyLinear(m[0] * x + m[1] * y + m[2] * z, m[3] * x + m[4] * y + m[5] * z, m[6] * x + m[7] * y + m[8] * z) }
                 else { tc = fast.applyLinear(x, y, z) }
@@ -406,10 +406,27 @@ enum ABAIColorCore {
                 }
             }
             if let GF = grade { let o = applyGrade(GF, (f32(r), f32(g), f32(b))); r = f32(o.0); g = f32(o.1); b = f32(o.2) }
-            R[idx] = f32(r); G[idx] = f32(g); B[idx] = f32(b); idx += 1
+            return (f32(r), f32(g), f32(b))
+        }
+        return Developer(stage: stage, fast: fast, grade: grade, color: color, hasLut: hasLut, hasHsl: hasHsl, hasVib: hasVib)
+    }
+
+    /// 32³ 主表（r、g、b 各一份，已截成 32 位元），以及「可分離」快路是否適用
+    static func masterTable(_ p: Params, film: [UInt8]?, filmSize: Int) -> (r: [Double], g: [Double], b: [Double], separable: Bool) {
+        let D = makeDeveloper(p, film: film, filmSize: filmSize), stage = D.stage
+        let gridLin = (0..<32).map { f32(D.fast.toLinear(Double($0) * 255 / 31)) }
+        var R = [Double](repeating: 0, count: 32768), G = R, B = R
+        var idx = 0
+        for lb in 0..<32 { for lg in 0..<32 { for lr in 0..<32 {
+            let o = D.color(gridLin[lr], gridLin[lg], gridLin[lb])
+            R[idx] = o.0; G[idx] = o.1; B[idx] = o.2; idx += 1
         } } }
-        let separable = grade == nil && !hasLut && !hasHsl && p.curves == nil && stage.wb == nil && !hasVib && stage.sat == 1 && stage.tone == nil && stage.peak <= 1
+        let separable = D.grade == nil && !D.hasLut && !D.hasHsl && p.curves == nil && stage.wb == nil && !D.hasVib && stage.sat == 1 && stage.tone == nil && stage.peak <= 1
         return (R, G, B, separable)
+    }
+    /// 逐像素精確參考（不經格點內插）：0…255 的 sRGB → 0…255
+    static func exactPixel(_ D: Developer, _ r: UInt8, _ g: UInt8, _ b: UInt8) -> (Double, Double, Double) {
+        D.color(f32(D.fast.toLinear(Double(r))), f32(D.fast.toLinear(Double(g))), f32(D.fast.toLinear(Double(b))))
     }
 
     /// Uint8ClampedArray 的寫入：四捨五入、剛好 .5 取偶數

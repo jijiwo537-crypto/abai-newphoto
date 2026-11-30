@@ -2,7 +2,7 @@ import Foundation
 import Metal
 
 /// 正式引擎（ABAIDevelop，逐像素浮點）vs 網頁版外觀（33³ 色彩表＋三線性內插，ABAIColorCore 已證明逐位元等於網頁）。
-/// 指標：ΔE2000。門檻：每組 99% 的像素 < 1（人眼看不出），最大值另外列出。沒有 Metal 時印「略過」、以 2 結束。
+/// 指標：ΔE2000。關卡：對同一套公式逐像素精確值，99% < 0.5、最大 < 1.5；對網頁 33³ 色彩表（網頁自己也有格點內插誤差）只列數字。沒有 Metal 時印「略過」、以 2 結束。
 let dir = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "tests/native-parity/color/out")
 let dev = ABAIDevelop.shared
 guard dev.ready, let device = dev.device else { print("⏭ 略過：\(dev.setupError ?? "Metal 不可用")"); exit(2) }
@@ -68,7 +68,8 @@ for c in meta {
     var got = [UInt8](repeating: 0, count: W * H * 4)
     got.withUnsafeMutableBytes { out.getBytes($0.baseAddress!, bytesPerRow: W * 4, from: MTLRegionMake2D(0, 0, W, H), mipmapLevel: 0) }
     let ref = [UInt8](try Data(contentsOf: dir.appendingPathComponent("bake33-\(i).bin")))
-    var des = [Double](); des.reserveCapacity(W * H)
+    let D = ABAIColorCore.makeDeveloper(p, film: (pj["film"] as? String).map { [UInt8](try! Data(contentsOf: dir.appendingPathComponent("film-\($0).bin"))) }, filmSize: size)
+    var des = [Double](), exact = [Double](); des.reserveCapacity(W * H); exact.reserveCapacity(W * H)
     for px in 0..<(W * H) {
         let r = Double(img[px * 4]), g = Double(img[px * 4 + 1]), b = Double(img[px * 4 + 2])
         let fr = r / 255 * 32, fg = g / 255 * 32, fb = b / 255 * 32
@@ -80,13 +81,18 @@ for c in meta {
             let w = (k & 1 != 0 ? dr : 1 - dr) * (k & 2 != 0 ? dg : 1 - dg) * (k & 4 != 0 ? db : 1 - db)
             for ch in 0..<3 { v[ch] += Double(ref[((bi * 33 + gi) * 33 + ri) * 4 + ch]) * w }
         }
-        des.append(de2000(lab(v[0], v[1], v[2]), lab(Double(got[px * 4]), Double(got[px * 4 + 1]), Double(got[px * 4 + 2]))))
+        let mine = lab(Double(got[px * 4]), Double(got[px * 4 + 1]), Double(got[px * 4 + 2]))
+        des.append(de2000(lab(v[0], v[1], v[2]), mine))
+        let e = ABAIColorCore.exactPixel(D, img[px * 4], img[px * 4 + 1], img[px * 4 + 2])
+        exact.append(de2000(lab(e.0, e.1, e.2), mine))
     }
-    des.sort()
-    let mean = des.reduce(0, +) / Double(des.count), p99 = des[des.count * 99 / 100], mx = des.last!
-    let ok = p99 < 1
+    des.sort(); exact.sort()
+    let st = { (a: [Double]) in (a.reduce(0, +) / Double(a.count), a[a.count * 99 / 100], a.last!) }
+    let (em, e99, emx) = st(exact), (wm, w99, wmx) = st(des)
+    // 關卡：跟「同一套公式逐像素精確算」比（引擎本身算對沒）；跟網頁 33³ 色彩表（網頁自己也有格點內插誤差）只列數字
+    let ok = e99 < 0.5 && emx < 1.5
     if !ok { failed += 1 }
-    print(String(format: "%@ %@：ΔE 平均 %.3f、99%% %.3f、最大 %.2f", ok ? "✓" : "✗", name, mean, p99, mx))
+    print(String(format: "%@ %@：對公式 ΔE 平均 %.3f、99%% %.3f、最大 %.2f｜對網頁色彩表 平均 %.3f、99%% %.3f、最大 %.2f", ok ? "✓" : "✗", name, em, e99, emx, wm, w99, wmx))
 }
 print(failed == 0 ? "正式引擎外觀：全部在門檻內（略過 \(skipped) 組調色輪）" : "✗ \(failed) 組超過門檻（略過 \(skipped) 組）")
 exit(failed == 0 ? 0 : 1)
