@@ -9,6 +9,7 @@ on:
       - 'ios/App/App/ABAIColorCore.swift'
       - 'ios/App/App/ABAIFxEngine.swift'
       - 'ios/App/App/ABAIDevelop.swift'
+      - 'ios/App/App/ABAIPipeline.swift'
       - 'ios/App/App/ABAIFx.swift'
       - 'ios/App/App/ABAIGLHost.swift'
       - 'utils/backdropMasks.ts'
@@ -69,6 +70,8 @@ on:
       - 'utils/waveWarp.ts'
       - 'tests/native-parity/warp/**'
       - 'tests/native-parity/masks/**'
+      - 'tests/native-parity/tiled-export/**'
+      - 'ios/App/App/ABAIPipeline.swift'
   workflow_dispatch:
 jobs:
   golden:
@@ -225,4 +228,12 @@ jobs:
           swiftc -O ios/App/App/ABAIGLHost.swift ios/App/App/ABAICanvasHost.swift ios/App/App/ABAICanvas2D.swift ios/App/App/ABAIFont.swift ios/App/App/ABAISVGPath.swift tests/native-parity/common/deltaE.swift tests/native-parity/masks/main.swift -o masktest
           set +e; ./masktest golden/masks public/native/abai-core.js mask-scenes.js; code=$?; set -e
           if [ $code -eq 2 ]; then echo "::warning::此編譯機沒有 Metal，遮罩 GPU 比對略過"; exit 0; fi
+          exit $code
+
+      - name: 大圖分塊調色、模糊與 P3 匯出
+        if: success() || failure()
+        run: |
+          swiftc -O ios/App/App/ABAIPipeline.swift ios/App/App/ABAIDevelop.swift ios/App/App/ABAIColorCore.swift ios/App/App/ABAIFx.swift ios/App/App/ABAIFxShaders.swift ios/App/App/ABAIOptics.swift tests/native-parity/tiled-export/main.swift -o tiledtest
+          set +e; ./tiledtest; code=$?; set -e
+          if [ $code -eq 2 ]; then echo "::warning::此編譯機沒有 Metal，分塊 GPU 比對略過"; exit 0; fi
           exit $code
