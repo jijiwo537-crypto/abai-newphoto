@@ -81,9 +81,9 @@ final class ABAIFx {
         return (0, 1)
     }
 
-    func makeTexture(_ w: Int, _ h: Int, _ format: MTLPixelFormat) -> MTLTexture? {
+    func makeTexture(_ w: Int, _ h: Int, _ format: MTLPixelFormat, shared: Bool = false) -> MTLTexture? {
         let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: w, height: h, mipmapped: false)
-        td.usage = [.shaderRead, .shaderWrite, .renderTarget]; td.storageMode = .private
+        td.usage = [.shaderRead, .shaderWrite, .renderTarget]; td.storageMode = shared ? .shared : .private
         return device?.makeTexture(descriptor: td)
     }
 
@@ -97,14 +97,129 @@ final class ABAIFx {
         return t
     }
 
+    struct Strip {
+        let imageHeight: Int
+        let top: Int
+    }
+
+    /// 僅開放已驗證取樣上限的效果。各層最大位移相加，避免先前的效果把條帶外誤差傳進來。
+    static func stripOverlap(_ params: [String: Double], width: Int, height: Int) -> Int? {
+        func bounded(_ key: String, _ fallback: Double, _ max: Double) -> Double? {
+            let value = params[key] ?? fallback
+            return (0...max).contains(value) ? value : nil
+        }
+        let w = Double(width), h = Double(height)
+        var pixels = 0
+        for effect in active(params) {
+            let radius: Double // 最遠的垂直來源列，以整張圖的像素為單位
+            switch effect.id {
+            case "fxPearl", "fxMist", "fxVignette", "fxAnamorphic", "fxSlice", "fxCrt":
+                radius = 0
+            case "fxVhs":
+                // 帶雜訊版本的雜湊會放大 GPU 插值末位差異。預設的零雜訊可精確分塊。
+                guard (params["fxVhsNoise"] ?? 0) == 0 else { return nil }
+                radius = 0
+            case "fxY2k":
+                radius = 36 * w / 1000
+            case "fxMotion":
+                guard let length = bounded("fxMotionLength", 20, 80) else { return nil }
+                radius = length * w / 1000
+            case "fxRgbShift":
+                guard let amount = bounded("fxRgbAmount", 5, 40) else { return nil }
+                radius = amount * w / 1000
+            case "fxSharpen":
+                guard let spread = bounded("fxSharpenSpread", 1, 6) else { return nil }
+                radius = spread * w / 1000
+            case "fxZoom":
+                guard let amount = bounded("fxZoomStrength", 10, 100),
+                      bounded("fxZoomCy", 50, 100) != nil else { return nil }
+                radius = amount * 0.0035 * h
+            case "fxSpin":
+                guard let angle = bounded("fxSpinAngle", 10, 60),
+                      let cx = bounded("fxSpinCx", 50, 100), let cy = bounded("fxSpinCy", 50, 100) else { return nil }
+                let radians = angle * .pi / 360
+                radius = sin(radians) * w * max(cx, 100 - cx) / 100 +
+                    (1 - cos(radians)) * h * max(cy, 100 - cy) / 100
+            case "fxAberration":
+                guard let strength = bounded("fxAbStrength", 6, 40),
+                      bounded("fxAbFalloff", 2, 4) != nil else { return nil }
+                // |uv.y-.5| <= .5；length(uv-.5) < 1，非負次方不會放大。
+                radius = strength * 0.006 * h
+            case "fxMosaic":
+                guard let blocks = bounded("fxMosaicBlocks", 50, 200), blocks >= 5 else { return nil }
+                radius = w / (2 * floor(blocks + 0.5))
+            case "fxGlass":
+                guard let blocks = bounded("fxGlassBlocks", 22, 60), blocks >= 4, floor(blocks * h / w) >= 1,
+                      let refract = bounded("fxGlassRefract", 100, 100),
+                      bounded("fxGlassRound", 0, 100) != nil else { return nil }
+                radius = refract * 0.0006 * h
+            default:
+                return nil
+            }
+            if radius > 0 { pixels += Int(ceil(radius)) + 2 }
+        }
+        return pixels
+    }
+
+    enum TiledError: Error { case unsupported, render }
+
+    static func stripPlan(_ params: [String: Double], width: Int, height: Int, stripPixels: Int) -> (rows: Int, overlap: Int)? {
+        guard (1...16384).contains(width), (1...16384).contains(height), (width...2_097_152).contains(stripPixels),
+              params.values.allSatisfy({ $0.isFinite }),
+              let overlap = stripOverlap(params, width: width, height: height) else { return nil }
+        let capacity = 6_000_000 / width
+        let remaining = height <= capacity ? height : capacity - 2 * overlap
+        guard remaining > 0 else { return nil }
+        return (min(remaining, stripPixels / width), overlap)
+    }
+
+    /// 回傳條帶中心列；給讀取端的區段包含相鄰重疊列，並以圖片外框為界。
+    func applyStrips(_ params: [String: Double], width: Int, height: Int, format: MTLPixelFormat, stripPixels: Int,
+                     read: (Int, Int, Int) throws -> Data, write: (Int, Int, Data) throws -> Void) throws {
+        guard [.rgba8Unorm, .rgba16Float].contains(format),
+              let (rows, overlap) = Self.stripPlan(params, width: width, height: height,
+                                                  stripPixels: stripPixels) else { throw TiledError.unsupported }
+        let rowBytes = width * (format == .rgba16Float ? 8 : 4)
+        for y in stride(from: 0, to: height, by: rows) {
+            try autoreleasepool {
+                let core = min(rows, height - y)
+                let top = max(0, y - overlap), end = min(height, y + core + overlap)
+                let input = try read(top, end - top, rowBytes)
+                guard input.count == (end - top) * rowBytes,
+                      let source = makeTexture(width, end - top, format, shared: true) else { throw TiledError.render }
+                input.withUnsafeBytes {
+                    if let bytes = $0.baseAddress {
+                        source.replace(region: MTLRegionMake2D(0, 0, width, end - top), mipmapLevel: 0,
+                                       withBytes: bytes, bytesPerRow: rowBytes)
+                    }
+                }
+                guard let result = apply(params, src: source, strip: Strip(imageHeight: height, top: top)) else {
+                    throw TiledError.render
+                }
+                var tile = Data(count: core * rowBytes)
+                tile.withUnsafeMutableBytes {
+                    if let bytes = $0.baseAddress {
+                        result.getBytes(bytes, bytesPerRow: rowBytes, from: MTLRegionMake2D(0, y - top, width, core), mipmapLevel: 0)
+                    }
+                }
+                try write(y, core, tile)
+            }
+        }
+    }
+
     /// 跑所有開著的特效：src（一般列序，第 0 列在上）→ 回傳結果貼圖（一般列序；nil＝沒有開著的特效或失敗）。
     /// sourceRGBA：柔光ll 需要整張來源的亮度直方圖；沒開柔光ll 可以不給
-    func apply(_ params: [String: Double], src: MTLTexture, sourceRGBA: [UInt8]? = nil, format: MTLPixelFormat = .rgba8Unorm) -> MTLTexture? {
+    func apply(_ params: [String: Double], src: MTLTexture, sourceRGBA: [UInt8]? = nil, format: MTLPixelFormat = .rgba8Unorm, strip: Strip? = nil) -> MTLTexture? {
         let act = ABAIFx.active(params)
         guard ready, !act.isEmpty, let q = queue, let cb = q.makeCommandBuffer() else { return nil }
         let w = src.width, h = src.height
+        let sceneHeight = strip?.imageHeight ?? h
+        if let strip {
+            guard strip.top >= 0, sceneHeight <= 16384, strip.top <= sceneHeight - h,
+                  Self.stripOverlap(params, width: w, height: sceneHeight) != nil else { return nil }
+        }
         guard let t0 = makeTexture(w, h, format), let t1 = makeTexture(w, h, format), let t2 = makeTexture(w, h, format),
-              let glSrc = makeTexture(w, h, format), let out = makeTexture(w, h, format),
+              let glSrc = makeTexture(w, h, format), let out = makeTexture(w, h, strip == nil ? format : src.pixelFormat, shared: strip != nil),
               let blank = makeTexture(1, 1, format), let blank8 = makeTexture(1, 1, .rgba8Unorm) else { return nil }
         let texs = [t0, t1, t2]
         var aux: MTLTexture? = nil
@@ -112,9 +227,13 @@ final class ABAIFx {
         var U = [Float](repeating: 0, count: ABAIFxShaders.uniformCount)
         func setU(_ k: String, _ v: Float) { if let i = ABAIFxShaders.uniformIndex[k] { U[i] = v } }
         let REF: Float = 1000
-        setU("uRes.x", Float(w)); setU("uRes.y", Float(h))
-        setU("uTexel.x", 1 / REF); setU("uTexel.y", (Float(w) / Float(h)) / REF)
-        setU("uRefRes.x", REF); setU("uRefRes.y", REF * Float(h) / Float(w))
+        setU("uRes.x", Float(w)); setU("uRes.y", Float(sceneHeight))
+        setU("uTexel.x", 1 / REF); setU("uTexel.y", (Float(w) / Float(sceneHeight)) / REF)
+        setU("uRefRes.x", REF); setU("uRefRes.y", REF * Float(sceneHeight) / Float(w))
+        if let strip, strip.top != 0 || h != sceneHeight {
+            setU("uTileBottom", Float(sceneHeight - strip.top - h))
+            setU("uTileHeight", Float(h))
+        }
         if act.contains(where: { $0.id == "fxExposureSpill" }) {
             guard let px = sourceRGBA else { return nil }
             let sel = ABAIFx.highlightSelection(px, coverage: params["fxSpillRange"] ?? 20)
@@ -134,6 +253,12 @@ final class ABAIFx {
             rp.colorAttachments[0].texture = target; rp.colorAttachments[0].loadAction = .dontCare; rp.colorAttachments[0].storeAction = .store
             guard let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return false }
             enc.setRenderPipelineState(pipe)
+            if let strip, name.hasPrefix("k_") {
+                let bottom = sceneHeight - strip.top - h
+                // 用整張圖的 viewport 插值，讓掃描切片、雜湊等座標跟整張渲染一樣。
+                enc.setViewport(MTLViewport(originX: 0, originY: -Double(bottom), width: Double(w),
+                                           height: Double(sceneHeight), znear: 0, zfar: 1))
+            }
             enc.setFragmentTexture(a, index: 0); enc.setFragmentTexture(b ?? blank, index: 1); enc.setFragmentTexture(c ?? blank, index: 2)
             enc.setFragmentTexture(blank, index: 3); enc.setFragmentTexture(lowfiAtlas ?? blank8, index: 5); enc.setFragmentTexture(halo ?? blank8, index: 6)
             enc.setFragmentSamplerState(sampler, index: 0)

@@ -18,7 +18,7 @@ const defs = m.FX_DEFS;
 
 const SKIP = new Set();
 const params = [...new Set(defs.flatMap(d => [d.id, ...d.params.map(p => p.id)]))];
-const COMMON = ['uEffectAmount', 'uHighlightReady', 'uHighlightCut', 'uHighlightTie', 'uTime', 'uLowfiLutReady'];
+const COMMON = ['uEffectAmount', 'uHighlightReady', 'uHighlightCut', 'uHighlightTie', 'uTime', 'uLowfiLutReady', 'uTileBottom', 'uTileHeight'];
 const COMMON2 = ['uRes', 'uTexel', 'uRefRes', 'uDir'];
 
 /* 低保真色階圖：網頁上傳時沒有翻轉（第 0 列＝圖的上緣），原生也照原樣上傳、照原樣讀 */
@@ -58,6 +58,11 @@ vertex VOut fxVS(uint vid [[vertex_id]]) {
 /* 跟網頁（iPhone 上 WebGL＝ANGLE 轉 Metal）同一套慣例：特效裡的貼圖都是「第 0 列＝畫面最下面」（WebGL 的列序），
    畫的時候用同一個大三角形、y 翻過來（見 fxVS），硬體算出來的 vUv 跟網頁一模一樣。所以讀貼圖直接用 uv，不必換算 */
 #define texture2D(t, p) t.sample(smp, p)
+/* 一律以全圖 UV 算效果；讀取條帶貼圖前才轉成區域座標。無條帶時沿用原本取樣。 */
+static float4 windowSample(texture2d<float> tex, sampler smp, float2 uv, constant FxU& U) {
+  if (uTileHeight > 0.0f) uv.y = (uv.y * uRes.y - uTileBottom) / uTileHeight;
+  return tex.sample(smp, uv);
+}
 /* GLSL 的 mod：x − y·floor(x/y)（Metal 的 fmod 是往 0 截斷，負數時不同） */
 static float gmod(float x, float y) { return x - y * floor(x / y); }
 static float2 gmod(float2 x, float y) { return x - y * floor(x / y); }
@@ -81,6 +86,7 @@ static float vnoise(float2 p){ float2 i = floor(p), f = fract(p); f = f * f * (3
 static float fbm(float2 p){ float v = 0.0, a = 0.5; for(int i = 0; i < 5; i++){ v += a * vnoise(p); p *= 2.02; a *= 0.5; } return v; }
 static float3 blendScreen(float3 b, float3 s){ return 1.0 - (1.0 - b) * (1.0 - s); }
 ${lowfiMsl}
+#define WINDOW_SAMPLE(t, p) windowSample(t, smp, p, U)
 #define TEXARGS texture2d<float> uTex, texture2d<float> uSrc, texture2d<float> uAux, texture2d<float> uHighlightSelection, texture2d<float> uLowfiLut, texture2d<float> uLowfiHalo, sampler smp
 #define KERNEL(NAME, FN) fragment float4 NAME(VOut in [[stage_in]], texture2d<float> uTex [[texture(0)]], texture2d<float> uSrc [[texture(1)]], texture2d<float> uAux [[texture(2)]], \\
   texture2d<float> uHighlightSelection [[texture(3)]], texture2d<float> uLowfiLut [[texture(5)]], texture2d<float> uLowfiHalo [[texture(6)]], \\
@@ -99,7 +105,8 @@ for (const d of defs) {
   if (SKIP.has(d.id)) { meta.push(`    // ${d.id}：還沒移植（需要低保真 LUT 與光暈遮罩）`); continue; }
   const passes = d.passes.map((p, i) => {
     const fn = `fx_${d.id}_${i}`;
-    msl += `\nstatic float4 ${fn}(float2 uv, constant FxU& U, TEXARGS) {\n${p.body}\n}\nKERNEL(k_${d.id}_${i}, ${fn})\n`;
+    const body = p.body.replace(/texture2D\(\s*(uTex|uSrc|uAux)\s*,/g, 'WINDOW_SAMPLE($1,');
+    msl += `\nstatic float4 ${fn}(float2 uv, constant FxU& U, TEXARGS) {\n${body}\n}\nKERNEL(k_${d.id}_${i}, ${fn})\n`;
     return `.init(kernel: "k_${d.id}_${i}", dir: ${p.dir ? `(${p.dir[0]}, ${p.dir[1]})` : 'nil'}, fromSource: ${!!p.fromSource}, preserveOutput: ${!!p.preserveOutput})`;
   });
   const ps = d.params.map(p => `.init(id: "${p.id}", def: ${p.def}, scale: ${p.scale ?? 1})`);

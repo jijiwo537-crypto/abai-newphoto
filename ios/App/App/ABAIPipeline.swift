@@ -203,7 +203,11 @@ final class ABAIPipeline {
         let w = Int(bounds.width), h = Int(bounds.height)
         let context = CIContext(options: [.workingColorSpace: space, .workingFormat: CIFormat.RGBAh, .cacheIntermediates: false])
         let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: fixture) }
+        let fxFixture = fixture.appendingPathExtension("fx")
+        defer {
+            try? FileManager.default.removeItem(at: fixture)
+            try? FileManager.default.removeItem(at: fxFixture)
+        }
         guard FileManager.default.createFile(atPath: fixture.path, contents: nil) else { throw TiledExportError.backingFile }
         let file = try FileHandle(forWritingTo: fixture)
         _ = fcntl(file.fileDescriptor, F_NOCACHE, 1)
@@ -211,6 +215,22 @@ final class ABAIPipeline {
         // CI 的區域座標原點在左下，但每塊讀回的像素列從上往下。
         var colourFx = fx
         var effects: [ABAIOptics.TiledEffect] = []
+        var special: [String: Double] = [:]
+        for effect in ABAIFxShaders.effects {
+            // 只移除已知的特效鍵，未知的非中性調整由條帶驗證器拒絕。
+            if let raw = colourFx.removeValue(forKey: effect.id) {
+                guard let number = raw as? NSNumber, number.doubleValue.isFinite else { throw TiledExportError.invalidImage }
+                special[effect.id] = number.doubleValue
+            }
+            for param in effect.params {
+                if let raw = colourFx.removeValue(forKey: param.id) {
+                    guard let number = raw as? NSNumber, number.doubleValue.isFinite else { throw TiledExportError.invalidImage }
+                    special[param.id] = number.doubleValue
+                }
+            }
+        }
+        let hasSpecial = !ABAIFx.active(special).isEmpty
+        if hasSpecial && ABAIFx.stripPlan(special, width: w, height: h, stripPixels: stripPixels) == nil { throw TiledExportError.requiresFullScene }
         func amount(_ key: String, _ fallback: Double = 0) -> Double {
             (colourFx.removeValue(forKey: key) as? NSNumber)?.doubleValue ?? fallback
         }
@@ -259,7 +279,27 @@ final class ABAIPipeline {
             })
         }
 
-        let reader = try FileHandle(forReadingFrom: fixture)
+        if hasSpecial {
+            guard FileManager.default.createFile(atPath: fxFixture.path, contents: nil) else { throw TiledExportError.backingFile }
+            let input = try FileHandle(forReadingFrom: fixture)
+            let output = try FileHandle(forWritingTo: fxFixture)
+            defer { try? input.close(); try? output.close() }
+            _ = fcntl(input.fileDescriptor, F_NOCACHE, 1)
+            _ = fcntl(output.fileDescriptor, F_NOCACHE, 1)
+            // 保持讀取來源完整。否則已寫回的上方條帶會再次進入下一條的重疊取樣。
+            do {
+                try ABAIFx.shared.applyStrips(special, width: w, height: h, format: .rgba16Float, stripPixels: stripPixels,
+                    read: { y, rows, stride in
+                        try input.seek(toOffset: UInt64(y * stride))
+                        guard let data = try input.read(upToCount: stride * rows) else { throw TiledExportError.backingFile }
+                        return data
+                    }, write: { _, _, data in try output.write(contentsOf: data) })
+            } catch ABAIFx.TiledError.unsupported {
+                throw TiledExportError.requiresFullScene
+            }
+        }
+
+        let reader = try FileHandle(forReadingFrom: hasSpecial ? fxFixture : fixture)
         _ = fcntl(reader.fileDescriptor, F_NOCACHE, 1)
         let info = Unmanaged.passRetained(reader).toOpaque()
         var callbacks = CGDataProviderDirectCallbacks(version: 0, getBytePointer: nil, releaseBytePointer: nil,

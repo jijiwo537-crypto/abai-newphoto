@@ -60,6 +60,56 @@ private func verifySpatialEffects() throws {
     }
 }
 
+private func verifySpecialEffects() throws {
+    let w = 287, h = 213
+    let source = Data((0..<w * h * 4).map { i in UInt8(i % 4 == 3 ? 255 : (i * 37 + i / 19) % 256) })
+    let cases: [(String, [String: Double])] = [
+        ("亮角", ["fxMist": 74, "fxMistWarm": 22]),
+        ("暗角", ["fxVignette": 92, "fxVigShape": 76]),
+        ("珍珠光澤", ["fxPearl": 100, "fxPearlFreq": 19]),
+        ("變形光斑", ["fxAnamorphic": 100, "fxAnaLength": 280]),
+        ("霓虹", ["fxY2k": 100]),
+        ("動態模糊", ["fxMotion": 100, "fxMotionAngle": 90, "fxMotionLength": 80]),
+        ("色散", ["fxRgbShift": 100, "fxRgbAngle": 60, "fxRgbAmount": 40]),
+        ("銳化", ["fxSharpen": 87, "fxSharpenSpread": 4]),
+        ("掃描切片", ["fxSlice": 100, "fxSliceAmount": 23]),
+        ("VHS", ["fxVhs": 100, "fxVhsNoise": 0, "fxVhsChroma": 10, "fxVhsScan": 40]),
+        ("螢幕", ["fxCrt": 100, "fxCrtMask": 45]),
+        ("放射模糊", ["fxZoom": 100, "fxZoomStrength": 57, "fxZoomCy": 72]),
+        ("旋轉模糊", ["fxSpin": 100, "fxSpinAngle": 37, "fxSpinCx": 30]),
+        ("色差", ["fxAberration": 100, "fxAbStrength": 25, "fxAbFalloff": 0]),
+        ("馬賽克", ["fxMosaic": 100, "fxMosaicBlocks": 11]),
+        ("玻璃磚", ["fxGlass": 100, "fxGlassBlocks": 13, "fxGlassRefract": 100]),
+        ("霓虹＋動態模糊＋色散", ["fxY2k": 90, "fxMotion": 50, "fxMotionAngle": 45,
+                                "fxMotionLength": 55, "fxRgbShift": 100, "fxRgbAngle": 106, "fxRgbAmount": 20]),
+    ]
+    var failed = false
+    for (name, params) in cases {
+        guard let expected = pipeline.render([UInt8](source), w, h, params) else { throw Failure.badImage }
+        var output = Data()
+        try ABAIFx.shared.applyStrips(params, width: w, height: h, format: .rgba8Unorm, stripPixels: w * 17,
+            read: { y, count, stride in source.subdata(in: (y * stride)..<((y + count) * stride)) },
+            write: { _, _, strip in output.append(strip) })
+        guard output.count == expected.count else { throw Failure.mismatch }
+        var maximum = 0, differences = 0
+        for (a, b) in zip(output, expected) {
+            let difference = abs(Int(a) - Int(b))
+            maximum = max(maximum, difference)
+            if difference > 1 { differences += 1 }
+        }
+        print("\(name) 17 列分塊，最大誤差 \(maximum)/255，超過 1 的通道 \(differences)/\(output.count)")
+        if maximum > 2 || differences * 1000 > output.count { failed = true }
+    }
+    if failed { throw Failure.mismatch }
+    for unsupported: [String: Double] in [["fxBlocks": 80], ["fxVhs": 100, "fxVhsNoise": 1]] {
+        do {
+            try ABAIFx.shared.applyStrips(unsupported, width: w, height: h, format: .rgba8Unorm, stripPixels: w * 17,
+            read: { _, _, _ in throw Failure.unexpectedSupport }, write: { _, _, _ in })
+            throw Failure.unexpectedSupport
+        } catch ABAIFx.TiledError.unsupported { print("✅ 特效安全交還呼叫端") }
+    }
+}
+
 private func scene(_ width: Int, _ height: Int) -> CIImage {
     let lower = CIColor(red: 0.12, green: 0.91, blue: 0.17, colorSpace: p3)!
     let upper = CIColor(red: 0.92, green: 0.16, blue: 0.12, colorSpace: p3)!
@@ -77,10 +127,22 @@ private func verifyEncoders(large: Bool) throws {
     defer { try? FileManager.default.removeItem(at: folder) }
     let formats: [(ABAIPipeline.TiledFormat, String)] = large ? [(.jpeg, "jpg")] :
         [(.jpeg, "jpg"), (.heic, "heic"), (.heic10, "10bit.heic")]
+    if !large {
+        let sentinel = Data([1, 2, 3]), existing = folder.appendingPathComponent("existing.jpg")
+        try sentinel.write(to: existing)
+        do {
+            try pipeline.exportTiledColour(image, to: existing, fx: ["fxLowfi": 100], format: .jpeg)
+            throw Failure.unexpectedSupport
+        } catch ABAIPipeline.TiledExportError.requiresFullScene {
+            guard try Data(contentsOf: existing) == sentinel else { throw Failure.mismatch }
+            print("✅ 整圖特效要求原路線，保留既有成品")
+        }
+    }
     for (format, ext) in formats {
         let target = folder.appendingPathComponent("out").appendingPathExtension(ext)
-        let effects: [String: Any] = large ? ["blur": 30] :
-            ["blur": 30, "soft": 20, "fringeIntensity": 20, "colorNoise": 15, "leakOpacity": 20, "vignette": 30]
+        let effects: [String: Any] = large ? ["blur": 30, "fxPearl": 35, "fxVignette": 25] :
+            ["blur": 30, "soft": 20, "fringeIntensity": 20, "colorNoise": 15, "leakOpacity": 20, "vignette": 30, "fxPearl": 20,
+             "fxY2k": 20]
         try pipeline.exportTiledColour(image, to: target, fx: adjustments.merging(effects) { _, new in new }, format: format,
                                        stripPixels: large ? 524_288 : w * 11)
         guard let file = CGImageSourceCreateWithURL(target as CFURL, nil),
@@ -106,6 +168,7 @@ guard MTLCreateSystemDefaultDevice() != nil else { exit(2) }
 do {
     try verifyStrips()
     try verifySpatialEffects()
+    try verifySpecialEffects()
     try verifyEncoders(large: CommandLine.arguments.contains("--large"))
 } catch {
     print("❌", error)

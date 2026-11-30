@@ -311,10 +311,21 @@ final class ABAIDevelop {
         enc.setTexture(src, index: 0); enc.setTexture(f, index: 1); enc.setTexture(dst, index: 2); enc.setTexture(lb, index: 3)
         enc.setSamplerState(sampler!, index: 0)
         enc.setBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
-        prep.tone.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 1) }
-        prep.curve.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 2) }
-        prep.grade.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 3) }
-        prep.gain.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 4) }
+        // 1025 個 Float 是 4100 bytes，超過 Metal inline setBytes 的上限。
+        let tables = [prep.tone, prep.curve, prep.grade, prep.gain]
+        for (index, table) in tables.enumerated() {
+            let bound = table.withUnsafeBytes { bytes -> Bool in
+                guard let address = bytes.baseAddress, !bytes.isEmpty else { return false }
+                if bytes.count <= 4096 {
+                    enc.setBytes(address, length: bytes.count, index: index + 1)
+                } else {
+                    guard let buffer = device?.makeBuffer(bytes: address, length: bytes.count, options: .storageModeShared) else { return false }
+                    enc.setBuffer(buffer, offset: 0, index: index + 1)
+                }
+                return true
+            }
+            if !bound { enc.endEncoding(); return false }
+        }
         let w = pipe.threadExecutionWidth, h = max(1, pipe.maxTotalThreadsPerThreadgroup / w)
         enc.dispatchThreadgroups(MTLSize(width: (dst.width + w - 1) / w, height: (dst.height + h - 1) / h, depth: 1), threadsPerThreadgroup: MTLSize(width: w, height: h, depth: 1))
         enc.endEncoding(); cb.commit(); cb.waitUntilCompleted()

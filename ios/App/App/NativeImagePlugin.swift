@@ -32,6 +32,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "writeTemp", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "appendTemp", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "render", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "renderTiled", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "encode", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "persist", returnType: CAPPluginReturnPromise),
@@ -278,6 +279,38 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                     }
                     call.resolve(res)
                 } catch { call.reject(error.localizedDescription) }
+            }
+        }
+    }
+
+    /// 原生分塊匯出入口。呼叫端收到 fallback 時可以沿用自己的匯出路線。
+    @objc func renderTiled(_ call: CAPPluginCall) {
+        guard let url = ABAIImageCore.fileURL(from: call.getString("path") ?? "") else {
+            call.reject("沒有來源路徑")
+            return
+        }
+        let format: ABAIPipeline.TiledFormat, ext: String
+        switch call.getString("format") ?? "jpeg" {
+        case "jpeg": (format, ext) = (.jpeg, "jpg")
+        case "heic": (format, ext) = (.heic, "heic")
+        case "heic10": (format, ext) = (.heic10, "heic")
+        default:
+            call.resolve(["fallback": true, "reason": "format"])
+            return
+        }
+        let fx = call.getObject("fx") ?? [:]
+        let quality = call.getDouble("quality") ?? 0.97
+        queue.async {
+            guard let image = ABAIImageCore.ciImage(url) else { call.reject("讀不出影像"); return }
+            let target = ABAIImageCore.newFileURL(ext: ext)
+            do {
+                try ABAIPipeline.shared.exportTiledColour(image, to: target, fx: fx, format: format, quality: quality)
+                call.resolve(["path": target.path, "width": Int(image.extent.width), "height": Int(image.extent.height)])
+            } catch ABAIPipeline.TiledExportError.requiresFullScene {
+                call.resolve(["fallback": true, "reason": "effect"])
+            } catch {
+                // 沒有成品路徑時，呼叫端可以完整沿用既有匯出流程。
+                call.resolve(["fallback": true, "reason": "render"])
             }
         }
     }

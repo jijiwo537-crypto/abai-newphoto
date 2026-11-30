@@ -216,7 +216,18 @@ final class ABAIOptics {
             enc.dispatchThreadgroups(MTLSize(width: (out.width + tw - 1) / tw, height: (out.height + th - 1) / th, depth: 1), threadsPerThreadgroup: MTLSize(width: tw, height: th, depth: 1))
             enc.endEncoding()
         }
-        func runV<T>(_ name: String, _ ins: [MTLTexture?], _ out: MTLTexture, _ v: T) { var x = v; withUnsafeBytes(of: &x) { run(name, ins, out, $0) } }
+        func runV<T>(_ name: String, _ ins: [MTLTexture?], _ out: MTLTexture, _ v: T) {
+            withUnsafeBytes(of: v) { bytes in
+                if bytes.count == MemoryLayout<T>.stride {
+                    run(name, ins, out, bytes)
+                } else {
+                    // Metal 驗證使用結構的 stride，包含 float3 等向量後面的對齊空間。
+                    var padded = [UInt8](repeating: 0, count: MemoryLayout<T>.stride)
+                    for (index, byte) in bytes.enumerated() { padded[index] = byte }
+                    padded.withUnsafeBytes { run(name, ins, out, $0) }
+                }
+            }
+        }
         var cur: MTLTexture = src
         func next() -> MTLTexture? { tex(w, h) }
         /// 從目前的照片做工作複本（面積平均縮圖）

@@ -234,6 +234,6 @@ jobs:
         if: success() || failure()
         run: |
           swiftc -O ios/App/App/ABAIPipeline.swift ios/App/App/ABAIDevelop.swift ios/App/App/ABAIColorCore.swift ios/App/App/ABAIFx.swift ios/App/App/ABAIFxShaders.swift ios/App/App/ABAIOptics.swift tests/native-parity/tiled-export/main.swift -o tiledtest
-          set +e; ./tiledtest; code=$?; set -e
+          set +e; MTL_DEBUG_LAYER=1 ./tiledtest; code=$?; set -e
           if [ $code -eq 2 ]; then echo "::warning::此編譯機沒有 Metal，分塊 GPU 比對略過"; exit 0; fi
           exit $code
