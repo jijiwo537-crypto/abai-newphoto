@@ -5779,7 +5779,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const canvas = (mainLike && globalComp.current?.canvas) || document.createElement('canvas');
       const keepForce = forceFullPreviewRef.current;
       globalInner.current = true; forceFullPreviewRef.current = true;
+      const tRender = performance.now();
       try { renderScene(canvas, sC, mainLike); } finally { globalInner.current = false; forceFullPreviewRef.current = keepForce; }
+      /* 專業測試量流暢度用：重拼整張花多久（整體濾鏡＋拖單張調節時，每一格都會走到這裡） */
+      ((globalThis as any).__globalCompStats ||= { render: [], fx: [] }).render.push(performance.now() - tRender);
       forgetPhotoFxSource(canvas);
       /* 拼好的這張直接從畫布傳上 GPU（GPU 對 GPU），不要整張 getImageData 讀回 CPU 再傳上去 ——
          讀回那一下（一張螢幕大小的圖，手機上幾百毫秒）就是「滑桿剛開始拖時畫面卡一下」。
@@ -5806,7 +5809,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       });
     }
     const reuse = stale || globalLast.current?.key === gKey;
+    const tFx = performance.now();
     const G = reuse ? globalLast.current!.G : applyPhotoFx(comp.canvas, comp.canvas.width, comp.canvas.height, gfx, { cacheSource: true, gpuSurface: true, out });
+    if (!reuse) ((globalThis as any).__globalCompStats ||= { render: [], fx: [] }).fx.push(performance.now() - tFx);
     /* 拼好的圖已經在 GPU 上了：CPU 那份讀回的像素（最大幾十 MB）不要留著 */
     if (!reuse) releasePhotoFxReadbacks(comp.canvas);
     if (!stale) globalLast.current = { key: gKey, G };
