@@ -7343,6 +7343,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           const res = await exportTiled(t.W, t.H, t.margin, (c, win) => renderTileRef.current(c, t.scale, win), imageExportFormat === 'jpg' ? 'jpeg' : imageExportFormat);
           releaseExportFx();
           if (res) {
+            stabilityLog(`ℹ️ 創意拼圖分塊存檔：${t.W}×${t.H}（${(t.W * t.H / 1e6).toFixed(1)}MP）`);
             revokeUrl(finalUrlRef.current);
             finalUrlRef.current = res.url;
             setFinalImage(res.url);
