@@ -53,8 +53,21 @@ export const CASES: Record<string, any> = {
 };
 const name = params.get('case') || 'mask-right-star';
 const st = CASES[name];
+/* ?video：底圖用一段影片（跟使用者匯入影片同一條路）。用畫布錄 1 秒的 webm 當測試影片 */
+async function testVideo(): Promise<File> {
+  const c = document.createElement('canvas'); c.width = 900; c.height = 675; const g = c.getContext('2d')!;
+  const rec = new MediaRecorder((c as any).captureStream(30), { mimeType: 'video/webm' });
+  const chunks: Blob[] = []; rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  const done = new Promise<void>(r => { rec.onstop = () => r(); });
+  rec.start();
+  const t0 = performance.now();
+  await new Promise<void>(r => { const f = () => { const t = performance.now() - t0; g.fillStyle = `hsl(${t / 5 % 360},60%,45%)`; g.fillRect(0, 0, 900, 675); g.fillStyle = '#fff'; g.font = 'bold 120px sans-serif'; g.fillText('VIDEO', 200, 380); if (t > 1000) r(); else requestAnimationFrame(f); }; f(); });
+  rec.stop(); await done;
+  return new File([new Blob(chunks, { type: 'video/webm' })], 'test.webm', { type: 'video/webm' });
+}
+const baseFile = params.has('video') ? await testVideo() : files[0];
 createRoot(document.getElementById('root')!).render(
-  <CollageTool onHome={() => {}} onImportNew={() => {}} initialFile={files[0]} initialExtras={st.multi ? files.slice(1, 3) : []} initialState={st} />
+  <CollageTool onHome={() => {}} onImportNew={() => {}} initialFile={baseFile} initialExtras={st.multi ? files.slice(1, 3) : []} initialState={st} />
 );
 
 (window as any).__abaiSceneCompare = async (scale = 1) => {
@@ -108,4 +121,72 @@ createRoot(document.getElementById('root')!).render(
     if (d > 8 && (nearSeam(x) || nearSeam(y))) seam++;
   }
   return { w: W, h: H, tiles, diff, maxd, firstAt, seam, big, ok: seam <= 10 && big === 0 && (diff < W * H * 0.005 || maxd <= 8) };
+};
+
+/* 影片原生合成（utils/videoSplit）：底圖換成影片，「直接畫這一格」vs「四張參考圖＋這一格用公式算」要一樣。
+   影片元件是假的（不播放），每一格的畫面用 setVideoFrameOverride 餵進去，跟存影片時原生逐格讀出來的路完全一樣 */
+(window as any).__abaiVideoSplitCompare = async (scale = 1, frames = 3) => {
+  const probe = (window as any).__abaiCreativeProbe;
+  if (!probe?.setBaseImg) return { error: '沒有探針' };
+  const { setVideoFrameOverride } = await import('../../../utils/videoSource');
+  const { splitFrames, reconstruct } = await import('../../../utils/videoSplit');
+  const vw = 900, vh = 675;
+  // 底圖本來就是影片（?video）：直接用畫面上那個影片元件；不是的話換成一個假的
+  const st0 = probe.state();
+  const vid: HTMLVideoElement = st0.imageState?.img instanceof HTMLVideoElement ? st0.imageState.img : document.createElement('video');
+  let tok = 1;
+  const feed = (src: HTMLCanvasElement) => setVideoFrameOverride(vid, { tok: 2e9 + (tok++), src, w: vw, h: vh });
+  const black = document.createElement('canvas'); black.width = vw; black.height = vh;
+  feed(black);
+  if (!(st0.imageState?.img instanceof HTMLVideoElement)) probe.setBaseImg(vid);
+  await new Promise(r => setTimeout(r, 1500));
+  const grab = (src: HTMLCanvasElement) => { feed(src); const c = probe.render(scale); return { w: c.width, h: c.height, d: (c.getContext('2d') as any).getImageData(0, 0, c.width, c.height, { colorSpace: 'srgb' }).data as Uint8ClampedArray }; };
+  const S = splitFrames(vw, vh);
+  const A = grab(S.black), B = grab(S.white), C = grab(S.coarse), D = grab(S.fine), E = grab(S.fine2);
+  // 影片在畫面上被縮放了多少（從座標圖量：中間一列相鄰兩點的 u 差）
+  let scaleX = 0; { const { unfold } = await import('../../../utils/videoSplit'); const y = Math.floor(A.h / 2); const us: number[] = [];
+    for (let x = 0; x < A.w; x++) { const i = (y * A.w + x) * 4, k = B.d[i] - A.d[i]; if (k > 250) us.push(unfold((C.d[i] - A.d[i]) / k, (D.d[i] - A.d[i]) / k, (E.d[i] - A.d[i]) / k)); else us.push(NaN); }
+    const ds: number[] = []; for (let x = 1; x < us.length; x++) if (!isNaN(us[x]) && !isNaN(us[x - 1])) ds.push(us[x] - us[x - 1]);
+    ds.sort((a, b) => a - b); scaleX = ds.length ? 1 / (ds[Math.floor(ds.length / 2)] * vw) : 0;
+    // 除錯：這一列解出來的 u 跟直線擬合差多少（單位：影片像素）
+    const pts = us.map((u, x) => [x, u]).filter(p => !isNaN(p[1]));
+    const n = pts.length, sx = pts.reduce((a, p) => a + p[0], 0), su = pts.reduce((a, p) => a + p[1], 0), sxx = pts.reduce((a, p) => a + p[0] * p[0], 0), sxu = pts.reduce((a, p) => a + p[0] * p[1], 0);
+    const m = (n * sxu - sx * su) / (n * sxx - sx * sx), c0 = (su - m * sx) / n;
+    const res = pts.map(p => (p[1] - (m * p[0] + c0)) * vw); const absr = res.map(Math.abs).sort((a, b) => a - b);
+    const med = ds[Math.floor(ds.length / 2)];
+    const jumps: string[] = []; for (let x = 1; x < us.length; x++) if (!isNaN(us[x]) && !isNaN(us[x - 1]) && Math.abs(us[x] - us[x - 1] - med) * vw > 0.5) jumps.push(`${x}:${((us[x] - us[x - 1] - med) * vw).toFixed(1)}`);
+    (window as any).__vsJumps = jumps.slice(0, 30).join(' ') + ` （共 ${jumps.length}）`;
+    (window as any).__vsUv = { n, p50: absr[Math.floor(n * .5)], p90: absr[Math.floor(n * .9)], max: absr[n - 1], sample: res.slice(100, 140).map(r => r.toFixed(2)).join(' ') }; }
+  const results: any[] = [];
+  // 檢查影片真的有畫進去：黑白兩張不同的像素數（影片佔的面積）
+  let videoPx = 0; for (let i = 0; i < A.d.length; i += 4) if (B.d[i + 1] - A.d[i + 1] > 8) videoPx++;
+  let prevDirect: Uint8ClampedArray | null = null;
+  for (let f = 0; f < frames; f++) {
+    // 測試畫面：漸層＋細線＋文字（邊緣多，取樣位置錯一點就看得出來）
+    const v = document.createElement('canvas'); v.width = vw; v.height = vh; const g = v.getContext('2d')!;
+    const gr = g.createLinearGradient(0, 0, vw, vh); gr.addColorStop(0, ['#e63946', '#2a9d8f', '#f4a261'][f % 3]); gr.addColorStop(1, '#1d3557'); g.fillStyle = gr; g.fillRect(0, 0, vw, vh);
+    g.strokeStyle = '#fff'; g.lineWidth = 2; for (let x = f * 7; x < vw; x += 23) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x - 200, vh); g.stroke(); }
+    g.fillStyle = '#ffe66d'; g.font = 'bold 90px sans-serif'; g.fillText('ABAI ' + f, 120 + f * 40, 360);
+    const direct = grab(v);
+    /* 跟 videoFrame 一樣先把這一格縮到「這次畫面需要的大小」（高品質縮圖），再照座標取樣 */
+    const { videoFrameSize } = await import('../../../utils/videoSource');
+    const fs = videoFrameSize(vid) || { w: vw, h: vh };
+    const mid = document.createElement('canvas'); mid.width = fs.w; mid.height = fs.h;
+    const mg = mid.getContext('2d', { alpha: false })!; mg.imageSmoothingQuality = 'high'; mg.drawImage(v, 0, 0, fs.w, fs.h);
+    const V = mg.getImageData(0, 0, fs.w, fs.h).data;
+    const rec = reconstruct(A.d, B.d, C.d, D.d, E.d, A.w, A.h, V, fs.w, fs.h);
+    if (f === 0) (window as any).__vsMid = fs;
+    let diff = 0, big = 0, maxd = 0, sum = 0;
+    for (let i = 0; i < rec.length; i += 4) {
+      const d = Math.max(Math.abs(rec[i] - direct.d[i]), Math.abs(rec[i + 1] - direct.d[i + 1]), Math.abs(rec[i + 2] - direct.d[i + 2]));
+      if (d) diff++; if (d > 40) big++; if (d > maxd) maxd = d; sum += d;
+    }
+    if (f === 1) { const dump = (d: Uint8ClampedArray) => { const c = document.createElement('canvas'); c.width = A.w; c.height = A.h; const id = new ImageData(new Uint8ClampedArray(d), A.w, A.h); c.getContext('2d')!.putImageData(id, 0, 0); return c.toDataURL(); };
+      (window as any).__vsDump = { direct: dump(direct.d), rec: dump(rec), A: dump(A.d), B: dump(B.d) }; }
+    let changed = 0; if (prevDirect) for (let i = 0; i < rec.length; i += 4) if (prevDirect[i] !== direct.d[i]) changed++;
+    prevDirect = direct.d;
+    results.push({ w: A.w, h: A.h, diff, big, maxd, mean: sum / (rec.length / 4), videoPx, changed, scaleX });
+  }
+  setVideoFrameOverride(vid, null);
+  return { results };
 };

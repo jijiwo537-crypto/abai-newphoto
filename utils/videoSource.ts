@@ -48,6 +48,11 @@ const frameOverride = new WeakMap<HTMLVideoElement, { tok: number; src: CanvasIm
 export const setVideoFrameOverride = (el: HTMLVideoElement, o: { tok: number; src: CanvasImageSource; w: number; h: number } | null) => {
   if (o) frameOverride.set(el, o); else frameOverride.delete(el);
 };
+/** 這支影片上一次交出去的影格畫布有多大（videoFrame 會先把影片縮到畫面需要的大小，影片原生合成要照同一個尺寸先縮） */
+export const videoFrameSize = (el: any): { w: number; h: number } | null => {
+  const e = isVideoEl(el) ? frameCache.get(el) : undefined;
+  return e && e.tok >= 0 ? { w: e.cv.width, h: e.cv.height } : null;
+};
 /** 直接畫 <video> 的地方用這個：存影片時有原生讀出的那一格就交那一格，沒有就交影片本身 */
 export const currentVideoSource = (el: any): any => (isVideoEl(el) ? frameOverride.get(el)?.src ?? el : el);
 export const videoToken = (x: any): number =>

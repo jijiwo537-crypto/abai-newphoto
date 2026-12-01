@@ -172,8 +172,13 @@
     - **每一格**：成品 = A + (B − A) × 影片在 uv 位置的取樣，其中 uv = (C − A)/(B − A) 解出粗值，再用 D 補細，精度約 1/8000。
     - **適用範圍（第一版）**：作品裡只有一段影片、沒有動畫、沒有毛玻璃類背景遮罩（會取鄰近像素）、沒有無縫、整體濾鏡只有逐點調色（或沒有）。影片本身的濾鏡在原生先套在影片那一格上。
     - **步驟**：
-      1. 網頁 `splitVideoRender`：用 `setVideoFrameOverride` 換影片那一格，畫 4 張參考圖。在 Chromium 用 JS 模擬上面的公式，跟直接畫的結果逐格比對（ΔE < 1）。
-      2. 原生 `VideoWriter` 新增「參考圖＋原始影片 → 成品」：AVAssetReader 讀影片 → 套公式 → AVAssetWriter，聲音照第 1 步混。
+      1. ✅ **已完成（2026-12-01）**：`utils/videoSplit.ts` 包含 `splitFrames`（產生 5 種特殊畫面）、`unfold`、`reconstruct`（公式的 JS 標準答案）。比對測試 `tests/native-parity/scene/video-split.cjs` 用影片當底圖，6 種排版各 3 格，「直接畫 vs 參考圖＋公式」全部一致（平均差 < 1.5、差超過 40 的像素 < 影片面積 0.5%；剩下的差只在硬邊細線上）。做的過程學到四件事：
+         - 參考圖要用 `getImageData({colorSpace:'srgb'})` 讀，因為場景畫布是 P3，換算本身不是線性的。
+         - 細值要用兩組錯開 1/4 週期的三角波，因為波峰會被磨圓。週期用 1/16。
+         - 影片被縮小時，要用縮小版本（2×2 平均）依每個像素的縮小程度內插，就像 mipmap。
+         - 影片畫進場景前會先被 `videoFrame` 縮到一個中間尺寸，要用 `videoFrameSize(el)` 拿到那個尺寸、先照它縮。
+         `CollageTool` 的 DEV 探針有 `setBaseImg`。比對頁 `creative-scene-parity.html?case=…&video` 會錄一段 webm 當底圖。
+      2. **下一步**：原生 `VideoWriter` 新增「5 張參考圖（.abpx）＋原始影片 → 成品」：AVAssetReader 讀影片 → 先縮到 `videoFrameSize` → 照 `reconstruct` 同一套算（Metal 或 vImage 多執行緒；縮小版本可用 vImage／CI 的縮圖）→ AVAssetWriter，聲音照第 1 步混。網頁端在 `encodeCanvasFrames` 之前判斷是否符合適用範圍，再畫 5 張參考圖交給原生。
       3. 不符合適用範圍、或任何一步失敗 → 照現在的逐格網頁合成。
   - **影片匯出量測**已寫進穩定性紀錄：每格「畫／擷取／傳原生」各花多少毫秒、每格大小、有沒有聲音。用這些數字決定第 2 步：原始像素每格約 8MB，JPEG 約 0.5MB，要量過才知道會不會變慢。
 - 這是大工程，**要拆成多個可以各自驗收的小步驟**，每一步都推送、跑 CI。建議順序：

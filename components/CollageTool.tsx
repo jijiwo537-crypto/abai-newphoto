@@ -6395,6 +6395,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   if (import.meta.env.DEV) (window as any).__abaiCreativeProbe = {
     render: (scale: number) => { const cv = document.createElement('canvas'); renderToCanvas(cv, scale, false); return cv; },
     renderTile: (scale: number, win: { x: number; y: number; w: number; h: number }) => { const cv = document.createElement('canvas'); renderTileRef.current(cv, scale, win); return cv; },
+    /* 測試用：把底圖換成一個影片元件（影片原生合成的比對：每一格的畫面用 setVideoFrameOverride 餵） */
+    setBaseImg: (el: any) => setImageState((st: any) => st ? { ...st, img: el } : st),
     /* 測試用：改照片區的設定（例如打開無縫），比對各種作品 */
     patchRegion: (patch: any) => setPhotoRegion((r: any) => r ? { ...r, ...patch } : r),
     state: () => ({ ...envSrcRef.current, holes, objects: objectsRef.current, imageState }),
