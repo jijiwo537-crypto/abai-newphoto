@@ -6442,6 +6442,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     state: () => ({ ...envSrcRef.current, holes, objects: objectsRef.current, imageState }),
     decodedRegionPhotos: decodedRegionPhotos.current,
     fxCanvasOf,
+    /* QA：用原生畫面打開「現在這份作品」（跟草稿存的內容一樣：作品設定＋圖案＋物件，不含照片元素） */
+    openNative: () => import('../utils/nativeCollageOpen').then(m => m.openDraftInNative({ ...envSrcRef.current, __completeDraft: 1, holes, objects: objectsRef.current.map(({ img, ...rest }: any) => rest) }, photoUrlRef.current)),
   };
   useEffect(()=>{
     if(!imageState||stableScene.current.key===stableSceneKey||objEditImage||selectedRegionPhoto!==null||baseSelected||shapeSel||selectedTarget)return;

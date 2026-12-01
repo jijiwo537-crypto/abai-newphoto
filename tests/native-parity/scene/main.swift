@@ -45,16 +45,9 @@ for c in meta["cases"] as! [[String: Any]] {
     } ?? nil
     guard let a = px else { print("✗ \(id)：沒有畫出來 \(core.lastError ?? "")"); failed += 1; continue }
     let g = [UInt8](try Data(contentsOf: dir.appendingPathComponent("s-\(i).bin")))
-    var e = [Double](); e.reserveCapacity(W * H); var big = 0
-    for p in 0..<(W * H) {
-        let d = de2000(lab(Double(a[p * 4]), Double(a[p * 4 + 1]), Double(a[p * 4 + 2])), lab(Double(g[p * 4]), Double(g[p * 4 + 1]), Double(g[p * 4 + 2])))
-        e.append(d); if d > 10 { big += 1 }
-    }
-    e.sort()
-    let mean = e.reduce(0, +) / Double(e.count), p99 = e[e.count * 99 / 100]
-    let ok = mean < 0.3 && p99 < 3 && Double(big) / Double(W * H) < 0.002
+    let vr = visualCompare(a, g, W, H), ok = vr.ok
     if !ok { failed += 1; print("   網頁：\(inkBox(g, W, H))\n   原生：\(inkBox(a, W, H))") }
-    print(String(format: "%@ %@：ΔE 平均 %.3f、99%% %.3f、最大 %.1f、明顯不同 %.2f%%", ok ? "✓" : "✗", id, mean, p99, e.last!, Double(big) * 100 / Double(W * H)))
+    print(String(format: "%@ %@：ΔE 平均 %.3f、99%% %.3f、最大 %.1f、明顯不同 %.2f%%（逐點原始平均 %.3f）%@", ok ? "✓" : "✗", id, vr.mean, vr.p99, vr.maxDE, vr.bigFrac * 100, vr.rawMean, vr.layout))
     core.collectGarbage()
 }
 let n = (meta["cases"] as! [Any]).count

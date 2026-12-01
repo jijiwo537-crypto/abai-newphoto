@@ -49,3 +49,50 @@ func residentMB() -> Double {
     let kr = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count) } }
     return kr == KERN_SUCCESS ? Double(info.resident_size) / 1_048_576 : -1
 }
+
+/// 「肉眼看起來一樣」的比對（文字、符號、物件、整張畫面用）：
+/// ① 排版要一樣：有畫東西的範圍每邊差 ≤ 1px、重心差 ≤ 0.5px、面積差 ≤ 3%
+/// ② 顏色容許 1px 內的反鋸齒位移：每個像素跟對方 3×3 鄰近像素裡最接近的比（雙向取大）
+///    —— 邊緣灰階差一點（肉眼看不出）不算錯，真的畫錯（位置、顏色、形狀）還是會抓到
+struct VisualResult { let ok: Bool; let mean: Double; let p99: Double; let maxDE: Double; let bigFrac: Double; let rawMean: Double; let layout: String }
+private func inkStats(_ px: [UInt8], _ W: Int, _ H: Int) -> (x0: Int, x1: Int, y0: Int, y1: Int, cx: Double, cy: Double, n: Int) {
+    var x0 = W, y0 = H, x1 = -1, y1 = -1, n = 0, sx = 0.0, sy = 0.0
+    for y in 0..<H { for x in 0..<W {
+        let i = (y * W + x) * 4
+        let d = abs(Int(px[i]) - 0x20) + abs(Int(px[i + 1]) - 0x24) + abs(Int(px[i + 2]) - 0x2a)
+        if d > 60 { n += 1; sx += Double(x); sy += Double(y); x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y) }
+    } }
+    return (x0, x1, y0, y1, n > 0 ? sx / Double(n) : 0, n > 0 ? sy / Double(n) : 0, n)
+}
+func visualCompare(_ a: [UInt8], _ g: [UInt8], _ W: Int, _ H: Int) -> VisualResult {
+    func L(_ px: [UInt8], _ p: Int) -> (Double, Double, Double) { lab(Double(px[p * 4]), Double(px[p * 4 + 1]), Double(px[p * 4 + 2])) }
+    var e = [Double](); e.reserveCapacity(W * H); var big = 0, raw = 0.0
+    for y in 0..<H { for x in 0..<W {
+        let p = y * W + x
+        let la = L(a, p), lg = L(g, p)
+        var d = de2000(la, lg); raw += d
+        if d > 1 {
+            // 雙向：原生這點在網頁鄰近找得到、網頁這點在原生鄰近也找得到，才算反鋸齒位移
+            var ba = d, bg = d
+            for dy in -1...1 { for dx in -1...1 where dx != 0 || dy != 0 {
+                let xx = x + dx, yy = y + dy
+                guard xx >= 0, yy >= 0, xx < W, yy < H else { continue }
+                let q = yy * W + xx
+                ba = min(ba, de2000(la, L(g, q))); bg = min(bg, de2000(lg, L(a, q)))
+            } }
+            d = max(ba, bg)
+        }
+        e.append(d); if d > 10 { big += 1 }
+    } }
+    e.sort()
+    let mean = e.reduce(0, +) / Double(max(1, e.count)), p99 = e[e.count * 99 / 100]
+    let sa = inkStats(a, W, H), sg = inkStats(g, W, H)
+    var layout = ""
+    if sa.n > 0 || sg.n > 0 {
+        let edge = max(abs(sa.x0 - sg.x0), abs(sa.x1 - sg.x1), abs(sa.y0 - sg.y0), abs(sa.y1 - sg.y1))
+        let cd = hypot(sa.cx - sg.cx, sa.cy - sg.cy), area = abs(Double(sa.n - sg.n)) / Double(max(1, sg.n))
+        if edge > 1 || cd > 0.5 || area > 0.03 { layout = String(format: "排版不同（邊 %dpx、重心 %.2fpx、面積 %.1f%%）", edge, cd, area * 100) }
+    }
+    let bigFrac = Double(big) / Double(W * H)
+    return VisualResult(ok: layout.isEmpty && mean < 0.3 && p99 < 3 && bigFrac < 0.002, mean: mean, p99: p99, maxDE: e.last ?? 0, bigFrac: bigFrac, rawMean: raw / Double(max(1, W * H)), layout: layout)
+}
