@@ -14,6 +14,7 @@
 //
 
 import Foundation
+import ImageIO
 import Capacitor
 import CoreImage
 import UIKit
@@ -32,6 +33,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "writeTemp", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "appendTemp", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "render", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "renderTiled", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "encode", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "persist", returnType: CAPPluginReturnPromise),
@@ -58,7 +60,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         let screen = UIScreen.main
         var headroom = 1.0
         if #available(iOS 16.0, *) { headroom = Double(screen.potentialEDRHeadroom) }
-        call.resolve(["hdrGainMap": hdr, "heic10": heic10, "edrHeadroom": headroom])
+        call.resolve(["hdrGainMap": hdr, "heic10": heic10, "edrHeadroom": headroom, "tiledExport": true])
     }
 
     /// available：系統現在還讓這個 App 再用多少位元組（超過就會被系統關掉）
@@ -216,6 +218,8 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         let outW = call.getInt("outW") ?? 0, outH = call.getInt("outH") ?? 0
         /* preview：另外輸出一張長邊這麼大的 JPEG 給成品頁顯示（0＝不要） */
         let preview = call.getInt("preview") ?? 0
+        let tiledOnly = call.getBool("tiledOnly") ?? false
+        let tiledEffects = call.getObject("tiledEffects") ?? [:]
         queue.async {
             autoreleasepool {
                 var image: CIImage?
@@ -260,7 +264,45 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                 /* 套了濾鏡、又要存成 8 位元（JPEG／一般 HEIC）：存檔前加約一階的抖色。
                    色彩表在漸層（天空、皮膚）上會讓相鄰顏色擠在一起，直接截成 8 位元就是一圈一圈的色階；
                    跟網頁編輯頁的著色器同一招（±½ 階），肉眼看不到雜訊，但色階會被打散。10 位元不需要。 */
-                if cube != nil && format != .heic10 { sdr = ABAIImageCore.dither(sdr) }
+                if cube != nil && format != .heic10 && tiledEffects.isEmpty { sdr = ABAIImageCore.dither(sdr) }
+                if tiledOnly {
+                    let tiledFormat: ABAIPipeline.TiledFormat
+                    switch format {
+                    case .jpeg: tiledFormat = .jpeg
+                    case .heic: tiledFormat = .heic
+                    case .heic10: tiledFormat = .heic10
+                    default: call.reject("分塊格式不支援"); return
+                    }
+                    guard !wantHDR, !baseOnly, basePath == nil, !fx.isOn, gps == nil else {
+                        call.reject("分塊匯出需要原本的處理流程"); return
+                    }
+                    if !tiledEffects.isEmpty {
+                        guard dateText == nil, ["jpg", "jpeg", "heic", "heif"].contains(url.pathExtension.lowercased()),
+                              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                              properties[kCGImagePropertyHasAlpha] as? Bool != true else {
+                            call.reject("特效分塊匯出需要原本的處理流程"); return
+                        }
+                    }
+                    let target = ABAIImageCore.newFileURL(ext: format == .jpeg ? "jpg" : "heic")
+                    do {
+                        try ABAIPipeline.shared.exportTiledColour(sdr, to: target, fx: tiledEffects,
+                                                                  format: tiledFormat, quality: quality,
+                                                                  useSRGBEffects: !tiledEffects.isEmpty)
+                        let data = try Data(contentsOf: target, options: .mappedIfSafe)
+                        try ABAIImageCore.copyMetadata(data, from: metaURL ?? url).write(to: target, options: .atomic)
+                        var result: [String: Any] = ["path": target.path, "width": Int(sdr.extent.width), "height": Int(sdr.extent.height)]
+                        if preview > 0, let image = ABAIImageCore.ciImage(target),
+                           let thumb = ABAIImageCore.writePreview(image, maxPixel: preview, space: nil) {
+                            result["previewPath"] = thumb.path
+                        }
+                        call.resolve(result)
+                    } catch {
+                        try? FileManager.default.removeItem(at: target)
+                        call.reject(error.localizedDescription)
+                    }
+                    return
+                }
                 do {
                     /* baseOnly：網頁成品是 sRGB，照 sRGB 存（像素不轉色彩空間，跟網頁成品一模一樣） */
                     var data = try ABAIImageCore.encode(sdr, format: format, quality: quality, hdr: hdr, space: baseOnly ? CGColorSpace(name: CGColorSpace.sRGB) : nil)
@@ -278,6 +320,38 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                     }
                     call.resolve(res)
                 } catch { call.reject(error.localizedDescription) }
+            }
+        }
+    }
+
+    /// 原生分塊匯出入口。呼叫端收到 fallback 時可以沿用自己的匯出路線。
+    @objc func renderTiled(_ call: CAPPluginCall) {
+        guard let url = ABAIImageCore.fileURL(from: call.getString("path") ?? "") else {
+            call.reject("沒有來源路徑")
+            return
+        }
+        let format: ABAIPipeline.TiledFormat, ext: String
+        switch call.getString("format") ?? "jpeg" {
+        case "jpeg": (format, ext) = (.jpeg, "jpg")
+        case "heic": (format, ext) = (.heic, "heic")
+        case "heic10": (format, ext) = (.heic10, "heic")
+        default:
+            call.resolve(["fallback": true, "reason": "format"])
+            return
+        }
+        let fx = call.getObject("fx") ?? [:]
+        let quality = call.getDouble("quality") ?? 0.97
+        queue.async {
+            guard let image = ABAIImageCore.ciImage(url) else { call.reject("讀不出影像"); return }
+            let target = ABAIImageCore.newFileURL(ext: ext)
+            do {
+                try ABAIPipeline.shared.exportTiledColour(image, to: target, fx: fx, format: format, quality: quality)
+                call.resolve(["path": target.path, "width": Int(image.extent.width), "height": Int(image.extent.height)])
+            } catch ABAIPipeline.TiledExportError.requiresFullScene {
+                call.resolve(["fallback": true, "reason": "effect"])
+            } catch {
+                // 沒有成品路徑時，呼叫端可以完整沿用既有匯出流程。
+                call.resolve(["fallback": true, "reason": "render"])
             }
         }
     }

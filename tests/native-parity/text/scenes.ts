@@ -120,6 +120,16 @@ export const metrics = () => {
     const t = T[fi % T.length], words = t.split(' ');
     out.push({ font: `字寬 ${f} ${w}${it ? ' 斜' : ''}`, width: Math.round(g.measureText(t).width * 100) / 100, alphabetic: [...words.map(x => g.measureText(x).width), g.measureText(' ').width].map(v => Math.round(v * 100) / 100) });
   }
+  // 符號逐字寬度：每個符號拆成一個一個字（含疊加記號），兩邊各量 —— 寬度不同的字＝兩邊用了不同的備用字型
+  {
+    g.font = `400 40px ${SYMBOL_FONT}`; g.textBaseline = 'alphabetic';
+    const Seg = (Intl as any).Segmenter;
+    const split = (t: string): string[] => Seg ? Array.from(new Seg(undefined, { granularity: 'grapheme' }).segment(t), (x: any) => x.segment) : Array.from(t);
+    SYMBOLS.forEach((t, i) => {
+      const parts = split(t);
+      out.push({ font: `符號字寬 ${i}`, width: Math.round(g.measureText(t).width * 100) / 100, chars: parts, alphabetic: parts.map(c => Math.round(g.measureText(c).width * 100) / 100) });
+    });
+  }
   // 泛用字體名稱跟候選字體：兩邊都量，找出 WebKit 的 sans-serif／serif 實際用哪個字型
   for (const f of ['sans-serif', 'serif', 'system-ui', '-apple-system', 'Helvetica', 'Helvetica Neue', 'Arial', 'Times', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'PingFang TC', 'PingFang SC', 'Apple SD Gothic Neo', 'Lucida Grande', 'Geneva', 'Verdana', 'Noto Sans TC']) {
     g.font = `400 44px ${/^[a-z-]+$/.test(f) ? f : `"${f}"`}`;

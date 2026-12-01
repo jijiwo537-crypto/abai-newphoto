@@ -9,6 +9,7 @@ on:
       - 'ios/App/App/ABAIColorCore.swift'
       - 'ios/App/App/ABAIFxEngine.swift'
       - 'ios/App/App/ABAIDevelop.swift'
+      - 'ios/App/App/ABAIPipeline.swift'
       - 'ios/App/App/ABAIFx.swift'
       - 'ios/App/App/ABAIGLHost.swift'
       - 'utils/backdropMasks.ts'
@@ -72,6 +73,8 @@ on:
       - 'utils/waveWarp.ts'
       - 'tests/native-parity/warp/**'
       - 'tests/native-parity/masks/**'
+      - 'tests/native-parity/tiled-export/**'
+      - 'ios/App/App/ABAIPipeline.swift'
   workflow_dispatch:
 # GitHub 的 Mac 測試機容量很少：同一時間只跑一輪（後來的排隊；排隊中只留最新的一輪），不然互相搶機器、排 15 分鐘就被放棄
 concurrency:
@@ -236,6 +239,13 @@ jobs:
           if [ $code -eq 2 ]; then echo "::warning::此編譯機沒有 Metal，遮罩 GPU 比對略過"; exit 0; fi
           exit $code
 
+      - name: 大圖分塊調色、模糊與 P3 匯出
+        if: success() || failure()
+        run: |
+          swiftc -O ios/App/App/ABAIPipeline.swift ios/App/App/ABAIDevelop.swift ios/App/App/ABAIColorCore.swift ios/App/App/ABAIFx.swift ios/App/App/ABAIFxShaders.swift ios/App/App/ABAIOptics.swift tests/native-parity/tiled-export/main.swift -o tiledtest
+          set +e; MTL_DEBUG_LAYER=1 ./tiledtest; code=$?; set -e
+          if [ $code -eq 2 ]; then echo "::warning::此編譯機沒有 Metal，分塊 GPU 比對略過"; exit 0; fi
+          exit $code
       - name: Metal 無縫羽化與網頁 WebGL 比對
         if: success() || failure()
         run: |

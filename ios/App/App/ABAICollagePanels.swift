@@ -70,7 +70,8 @@ final class ABAICollageSettingPanel: UIView {
     var onOccupancyBegin: (() -> Void)?, onOccupancy: ((Double) -> String)?, onOccupancyEnd: (() -> Void)?
     private var icons: [ABAILayoutIcon] = []
     private let occBox = UIView(), occValue = UILabel(), occSlider = ABAIPremiumSlider()
-    var onMaskColor: (() -> Void)?, onMaskUpload: (() -> Void)?, onMaskReset: (() -> Void)?
+    var onMaskColor: (() -> Void)?, onMaskUpload: (() -> Void)?, onMaskReset: (() -> Void)?, onReplace: (() -> Void)?
+    private let replaceRow = UIView()
     private var customMask = false
     /// 比例（右上，網頁 data-photo-ratio-control）：按鈕依共用核心 ratioButtons
     var onRatio: ((String, String) -> Void)?
@@ -130,7 +131,21 @@ final class ABAICollageSettingPanel: UIView {
             ratioGrid.topAnchor.constraint(equalTo: ratioBox.topAnchor, constant: 4), ratioGrid.bottomAnchor.constraint(equalTo: ratioBox.bottomAnchor, constant: -4),
             ratioGrid.leadingAnchor.constraint(equalTo: ratioBox.leadingAnchor, constant: 4), ratioGrid.trailingAnchor.constraint(equalTo: ratioBox.trailingAnchor, constant: -4),
         ])
-        [title, field, occBox, maskRow, texture].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        // 更換圖片（左格，網頁 h-[47px]：小標＋白色「上傳」）
+        replaceRow.backgroundColor = ABAIUI.fieldBG; replaceRow.layer.borderColor = ABAIUI.fieldBorder.cgColor; replaceRow.layer.borderWidth = 1; replaceRow.layer.cornerRadius = 6
+        let replaceLabel = UILabel(); replaceLabel.text = "更換圖片"; replaceLabel.font = UIFont.systemFont(ofSize: 10, weight: .bold); replaceLabel.textColor = ABAIUI.label
+        let replaceButton = UIButton(type: .custom)
+        replaceButton.setAttributedTitle(NSAttributedString(string: "上傳", attributes: [.font: UIFont.systemFont(ofSize: 9, weight: .bold), .foregroundColor: UIColor.black, .kern: 0.5]), for: .normal)
+        replaceButton.backgroundColor = .white; replaceButton.layer.cornerRadius = 4; replaceButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
+        replaceButton.accessibilityLabel = "更換圖片"
+        replaceButton.addAction(UIAction { [weak self] _ in self?.onReplace?() }, for: .touchUpInside)
+        [replaceLabel, replaceButton].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; replaceRow.addSubview($0) }
+        NSLayoutConstraint.activate([
+            replaceLabel.leadingAnchor.constraint(equalTo: replaceRow.leadingAnchor, constant: 10), replaceLabel.centerYAnchor.constraint(equalTo: replaceRow.centerYAnchor),
+            replaceButton.trailingAnchor.constraint(equalTo: replaceRow.trailingAnchor, constant: -10), replaceButton.centerYAnchor.constraint(equalTo: replaceRow.centerYAnchor),
+            replaceButton.heightAnchor.constraint(equalToConstant: 24),
+        ])
+        [title, field, occBox, maskRow, texture, replaceRow].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         textureCollapse = texture.heightAnchor.constraint(equalToConstant: 0)
         [occTitle, occValue, occSlider].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; occBox.addSubview($0) }
         row.translatesAutoresizingMaskIntoConstraints = false; field.addSubview(row)
@@ -144,7 +159,9 @@ final class ABAICollageSettingPanel: UIView {
             occBox.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 16), occBox.leadingAnchor.constraint(equalTo: leadingAnchor),
             occBox.trailingAnchor.constraint(equalTo: trailingAnchor),
             // 網頁 !mt-3：12
-            maskRow.topAnchor.constraint(equalTo: occBox.bottomAnchor, constant: 12), maskRow.leadingAnchor.constraint(equalTo: leadingAnchor),
+            replaceRow.topAnchor.constraint(equalTo: occBox.bottomAnchor, constant: 12), replaceRow.leadingAnchor.constraint(equalTo: leadingAnchor),
+            replaceRow.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.5, constant: -6), replaceRow.heightAnchor.constraint(equalToConstant: 47),
+            maskRow.topAnchor.constraint(equalTo: occBox.bottomAnchor, constant: 12), maskRow.trailingAnchor.constraint(equalTo: trailingAnchor),
             maskRow.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.5, constant: -6), maskRow.heightAnchor.constraint(equalToConstant: 47),
             // 紋理整格在遮罩顏色下面（網頁 col-span-2 order-3）；藏起來時高度 0
             texture.topAnchor.constraint(equalTo: maskRow.bottomAnchor, constant: 12), texture.leadingAnchor.constraint(equalTo: leadingAnchor),

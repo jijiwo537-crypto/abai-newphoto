@@ -18,7 +18,7 @@ const defs = m.FX_DEFS;
 
 const SKIP = new Set();
 const params = [...new Set(defs.flatMap(d => [d.id, ...d.params.map(p => p.id)]))];
-const COMMON = ['uEffectAmount', 'uHighlightReady', 'uHighlightCut', 'uHighlightTie', 'uTime', 'uLowfiLutReady'];
+const COMMON = ['uEffectAmount', 'uHighlightReady', 'uHighlightCut', 'uHighlightTie', 'uTime', 'uLowfiLutReady', 'uTileBottom', 'uTileHeight'];
 const COMMON2 = ['uRes', 'uTexel', 'uRefRes', 'uDir'];
 
 /* 低保真色階圖：網頁上傳時沒有翻轉（第 0 列＝圖的上緣），原生也照原樣上傳、照原樣讀 */
@@ -28,6 +28,12 @@ const lowfiMsl = `${lowfiBody}
 /* 低保真光暈遮罩（utils/lowfiHalo 的 GPU 路線）：800px 亮部 → 兩次（橫＋直）方框模糊，每次取整成 8 位元 */
 fragment float4 lowfiSeed(VOut in [[stage_in]], texture2d<float> uTex [[texture(0)]], sampler smp [[sampler(0)]]) {
   float l = dot(texture2D(uTex, in.vUv).rgb, float3(.299, .587, .114)); float a = pow(max(0., (l - 160. / 255.) / (95. / 255.)), 1.5);
+  return float4(0., 0., 0., floor(a * 255. + .5) / 255.); }
+fragment float4 lowfiSeedStrip(VOut in [[stage_in]], texture2d<float> input [[texture(0)]],
+                             sampler smp [[sampler(0)]], constant float2& rows [[buffer(0)]]) {
+  float2 uv = float2(in.vUv.x, ((1.0f - in.vUv.y) * rows.x - rows.y) / float(input.get_height()));
+  float l = dot(input.sample(smp, uv).rgb, float3(.299, .587, .114));
+  float a = pow(max(0., (l - 160. / 255.) / (95. / 255.)), 1.5);
   return float4(0., 0., 0., floor(a * 255. + .5) / 255.); }
 fragment float4 lowfiBlur(VOut in [[stage_in]], texture2d<float> uTex [[texture(0)]], sampler smp [[sampler(0)]], constant float4& sr [[buffer(0)]]) {
   float2 uStep = sr.xy; float uRadius = sr.z; float a = 0.;
@@ -58,6 +64,19 @@ vertex VOut fxVS(uint vid [[vertex_id]]) {
 /* 跟網頁（iPhone 上 WebGL＝ANGLE 轉 Metal）同一套慣例：特效裡的貼圖都是「第 0 列＝畫面最下面」（WebGL 的列序），
    畫的時候用同一個大三角形、y 翻過來（見 fxVS），硬體算出來的 vUv 跟網頁一模一樣。所以讀貼圖直接用 uv，不必換算 */
 #define texture2D(t, p) t.sample(smp, p)
+/* 一律以全圖 UV 算效果；讀取條帶貼圖前才轉成區域座標。無條帶時沿用原本取樣。 */
+static float4 windowSample(texture2d<float> tex, sampler smp, float2 uv, constant FxU& U) {
+  if (uTileHeight > 0.0f) uv.y = (uv.y * uRes.y - uTileBottom) / uTileHeight;
+  return tex.sample(smp, uv);
+}
+static float4 wrappedWindowSample(texture2d<float> tex, sampler smp, float2 uv, float globalY, constant FxU& U) {
+  if (uTileHeight <= 0.0f) return tex.sample(smp, uv);
+  float originalY = uv.y;
+  uv.y -= floor(uv.y - globalY + .5f);
+  // WebGL uses CLAMP_TO_EDGE after fract, not bilinear blending across the wrap.
+  uv.y += clamp(originalY, .5f / uRes.y, 1.0f - .5f / uRes.y) - originalY;
+  return windowSample(tex, smp, uv, U);
+}
 /* GLSL 的 mod：x − y·floor(x/y)（Metal 的 fmod 是往 0 截斷，負數時不同） */
 static float gmod(float x, float y) { return x - y * floor(x / y); }
 static float2 gmod(float2 x, float y) { return x - y * floor(x / y); }
@@ -81,10 +100,11 @@ static float vnoise(float2 p){ float2 i = floor(p), f = fract(p); f = f * f * (3
 static float fbm(float2 p){ float v = 0.0, a = 0.5; for(int i = 0; i < 5; i++){ v += a * vnoise(p); p *= 2.02; a *= 0.5; } return v; }
 static float3 blendScreen(float3 b, float3 s){ return 1.0 - (1.0 - b) * (1.0 - s); }
 ${lowfiMsl}
+#define WINDOW_SAMPLE(t, p) windowSample(t, smp, p, U)
 #define TEXARGS texture2d<float> uTex, texture2d<float> uSrc, texture2d<float> uAux, texture2d<float> uHighlightSelection, texture2d<float> uLowfiLut, texture2d<float> uLowfiHalo, sampler smp
 #define KERNEL(NAME, FN) fragment float4 NAME(VOut in [[stage_in]], texture2d<float> uTex [[texture(0)]], texture2d<float> uSrc [[texture(1)]], texture2d<float> uAux [[texture(2)]], \\
   texture2d<float> uHighlightSelection [[texture(3)]], texture2d<float> uLowfiLut [[texture(5)]], texture2d<float> uLowfiHalo [[texture(6)]], \\
-  sampler smp [[sampler(0)]], constant FxU& U [[buffer(0)]]) { return FN(in.vUv, U, uTex, uSrc, uAux, uHighlightSelection, uLowfiLut, uLowfiHalo, smp); }
+  sampler smp [[sampler(0)]], constant FxU& U [[buffer(0)]]) { return FN(in.vUv, in.pos.xy, U, uTex, uSrc, uAux, uHighlightSelection, uLowfiLut, uLowfiHalo, smp); }
 fragment float4 fxCopy(VOut in [[stage_in]], texture2d<float> uTex [[texture(0)]], sampler smp [[sampler(0)]]) { return float4(uTex.sample(smp, in.vUv).rgb, 1.0); }
 fragment float4 fxBlend(VOut in [[stage_in]], texture2d<float> uTex [[texture(0)]], texture2d<float> uSrc [[texture(1)]], sampler smp [[sampler(0)]], constant float& amount [[buffer(0)]]) {
   return float4(mix(uSrc.sample(smp, in.vUv).rgb, uTex.sample(smp, in.vUv).rgb, amount), 1.0); }
@@ -99,7 +119,19 @@ for (const d of defs) {
   if (SKIP.has(d.id)) { meta.push(`    // ${d.id}：還沒移植（需要低保真 LUT 與光暈遮罩）`); continue; }
   const passes = d.passes.map((p, i) => {
     const fn = `fx_${d.id}_${i}`;
-    msl += `\nstatic float4 ${fn}(float2 uv, constant FxU& U, TEXARGS) {\n${p.body}\n}\nKERNEL(k_${d.id}_${i}, ${fn})\n`;
+    let body = p.body.replace(/texture2D\(\s*(uTex|uSrc|uAux)\s*,/g, 'WINDOW_SAMPLE($1,');
+    if (d.id === 'fxBlocks') {
+      const source = 'WINDOW_SAMPLE(uTex, fract(uv + off))';
+      if (!body.includes(source)) throw new Error('區塊錯位環繞取樣公式已改變');
+      body = body.replace(source, 'wrappedWindowSample(uTex, smp, fract(uv + off), uv.y, U)');
+    }
+    if (d.id === 'fxVhs') {
+      // 雜訊雜湊對插值的末位敏感，直接用全圖像素中心，避免條帶位置改變隨機圖樣。
+      const source = 'hash21(uv * uRefRes * 0.7 + t * 9.1)';
+      if (!body.includes(source)) throw new Error('VHS 雜訊取樣公式已改變');
+      body = body.replace(source, 'hash21((float2(pixel.x, pixel.y + uTileBottom) / uRes) * uRefRes * 0.7 + t * 9.1)');
+    }
+    msl += `\nstatic float4 ${fn}(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {\n${body}\n}\nKERNEL(k_${d.id}_${i}, ${fn})\n`;
     return `.init(kernel: "k_${d.id}_${i}", dir: ${p.dir ? `(${p.dir[0]}, ${p.dir[1]})` : 'nil'}, fromSource: ${!!p.fromSource}, preserveOutput: ${!!p.preserveOutput})`;
   });
   const ps = d.params.map(p => `.init(id: "${p.id}", def: ${p.def}, scale: ${p.scale ?? 1})`);

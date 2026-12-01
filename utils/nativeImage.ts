@@ -10,6 +10,9 @@ interface NativeImageApi {
   writeTemp(o: { data: string; ext: string }): Promise<{ path: string }>;
   appendTemp(o: { data: string; ext: string; path?: string }): Promise<{ path: string }>;
   render(o: Record<string, unknown>): Promise<{ path: string; width: number; height: number; previewPath?: string }>;
+  /** 新版原生引擎的分塊匯出。舊版與未支援的格式／特效由呼叫端走既有流程。 */
+  renderTiled?(o: { path: string; format: 'jpeg' | 'heic' | 'heic10'; quality?: number; fx: Record<string, unknown> }):
+    Promise<{ path: string; width: number; height: number } | { fallback: true; reason: 'effect' | 'format' | 'render' }>;
   encode(o: { path?: string; data?: string; format: string; quality?: number }): Promise<{ path: string }>;
   remove(o: { path: string }): Promise<void>;
   /** 搬進相機相簿資料夾（永久保存）；舊版 App 沒有這支 */
@@ -21,7 +24,7 @@ interface NativeImageApi {
   draftFiles?(o: { keep: string[]; prune?: boolean }): Promise<{ missing: string[]; removed: number; dir?: string }>;
   beginBackgroundTask(o: { name: string }): Promise<{ id: number }>;
   endBackgroundTask(o: { id: number }): Promise<void>;
-  capabilities(): Promise<{ hdrGainMap: boolean; heic10: boolean; edrHeadroom: number }>;
+  capabilities(): Promise<{ hdrGainMap: boolean; heic10: boolean; edrHeadroom: number; tiledExport?: boolean }>;
 }
 
 export const nativeImage = () => nativePlugin<NativeImageApi>('NativeImage');

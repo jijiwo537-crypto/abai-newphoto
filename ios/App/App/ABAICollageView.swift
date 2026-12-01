@@ -258,11 +258,8 @@ final class ABAICollageViewController: UIViewController, PHPickerViewControllerD
             self.refresh()
         }
         // 自訂遮罩：系統照片選擇器（不用相簿權限）→ 複製到 App 的資料夾 → 照 EXIF 轉正、限制解析度讀進來
-        panel.setting.onMaskUpload = { [weak self] in
-            var cfg = PHPickerConfiguration(); cfg.filter = .images; cfg.selectionLimit = 1
-            let p = PHPickerViewController(configuration: cfg); p.delegate = self
-            self?.present(p, animated: true)
-        }
+        panel.setting.onMaskUpload = { [weak self] in self?.pickPhoto(for: .mask) }
+        panel.setting.onReplace = { [weak self] in self?.pickPhoto(for: .base) }
         panel.setting.onMaskReset = { [weak self] in self?.collage.document.clearCustomMask(); self?.collage.documentChanged(); self?.refresh() }
         [collage, close, undoButton, redoButton, panel].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; view.addSubview($0) }
         let g = view.safeAreaLayoutGuide
@@ -287,9 +284,18 @@ final class ABAICollageViewController: UIViewController, PHPickerViewControllerD
         let o = collage.document.occupancy()
         panel.setting.refreshOccupancy(value: o.value, max: o.max, label: o.label, disabled: o.disabled)
     }
+    private enum PickTarget { case mask, base }
+    private var pickTarget: PickTarget = .mask
+    private func pickPhoto(for t: PickTarget) {
+        pickTarget = t
+        var cfg = PHPickerConfiguration(); cfg.filter = .images; cfg.selectionLimit = 1
+        let p = PHPickerViewController(configuration: cfg); p.delegate = self
+        present(p, animated: true)
+    }
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true)
         guard let item = results.first?.itemProvider, item.hasItemConformingToTypeIdentifier(UTType.image.identifier) else { return }
+        let target = pickTarget
         item.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { [weak self] url, _ in
             // 暫存檔只在這個區塊裡有效：先複製出來，再到背景讀
             guard let url = url, let kept = ABAICollageDocument.persistPhoto(url) else { return }
@@ -297,7 +303,10 @@ final class ABAICollageViewController: UIViewController, PHPickerViewControllerD
                 guard let r = QAPlugin.loadCollagePhoto(kept.path) else { return }
                 DispatchQueue.main.async {
                     guard let self = self else { return }
-                    self.collage.document.setCustomMask(path: kept.path, image: r.img)
+                    switch target {
+                    case .mask: self.collage.document.setCustomMask(path: kept.path, image: r.img)
+                    case .base: self.collage.document.replaceBase(path: kept.path, image: r.img, width: r.w, height: r.h)
+                    }
                     self.collage.documentChanged(); self.refresh()
                 }
             }

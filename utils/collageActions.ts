@@ -148,3 +148,38 @@ export function customMaskTransform(layout: string, baseW: number, baseH: number
   const geo = layoutGeometry(layout, baseW, baseH, maskScale, canvasRatio);
   return resolveMaskPhotoTransform(null, imgW, imgH, geo.mw, geo.mh);
 }
+
+/* ── 放底圖（匯入或更換圖片）：工作尺寸、排版／比例／圖案數量的切換、底圖在版面裡的位置
+      跟 CollageTool.handleImageUpload 裡的 place 一樣 ── */
+export type BasePlaceInput = {
+  layout: string; canvasRatio: string; canvasRatioBeforeFull: string | null; maskScale: number;
+  holeCount: number; fullCount: number; otherCount: number;
+  /** 更換圖片：排版不動；第一次匯入：簡易拼圖滿版，其他右側遮罩 */
+  preserveLayout: boolean; simple?: boolean;
+  /** 好幾張照片排成照片區：底圖鋪滿圖片那一塊（不照單張比例） */
+  grouped?: boolean;
+};
+export function placeBasePhoto(s: BasePlaceInput, w0: number, h0: number) {
+  let bw = w0, bh = h0;
+  // 為了穩定，工作解析度最多 1080px
+  if (Math.max(bw, bh) > 1080) { const k = 1080 / Math.max(bw, bh); bw *= k; bh *= k; }
+  bw = Math.round(bw); bh = Math.round(bh);
+  const gs = Math.max(bw, bh) / 1080;
+  const layout = s.layout, nextLayout = s.preserveLayout ? layout : s.simple ? FULL : 'mask-right';
+  let canvasRatio = s.canvasRatio, canvasRatioBeforeFull = s.canvasRatioBeforeFull, holeCount = s.holeCount, fullCount = s.fullCount, otherCount = s.otherCount;
+  if (!s.preserveLayout && nextLayout === FULL && layout !== FULL) {
+    canvasRatioBeforeFull = s.canvasRatio; canvasRatio = '3:4'; otherCount = s.holeCount; holeCount = s.fullCount;
+  } else if (!s.preserveLayout && nextLayout !== FULL && layout === FULL) {
+    canvasRatio = s.canvasRatioBeforeFull || s.canvasRatio; canvasRatioBeforeFull = null; fullCount = s.holeCount; holeCount = s.otherCount;
+  }
+  const geo = layoutGeometry(nextLayout, bw, bh, s.maskScale,
+    nextLayout === FULL ? '3:4' : layout === FULL && !s.preserveLayout ? (s.canvasRatioBeforeFull || s.canvasRatio) : s.canvasRatio);
+  const kk = nextLayout === AROUND ? Math.max(geo.iw / Math.max(1, bw), geo.ih / Math.max(1, bh)) : 1;
+  const cover = Math.max(1, geo.iw / Math.max(1, bw * kk), geo.ih / Math.max(1, bh * kk));
+  const w = s.grouped ? geo.iw / kk : bw * cover, h = s.grouped ? geo.ih / kk : bh * cover;
+  return {
+    imageState: { baseW: bw, baseH: bh, originalW: w0, originalH: h0, globalScale: gs },
+    imageTransform: { x: (geo.iw - w * kk) / (2 * kk), y: (geo.ih - h * kk) / (2 * kk), w, h },
+    layout: nextLayout, canvasRatio, canvasRatioBeforeFull, holeCount, fullCount, otherCount,
+  };
+}
