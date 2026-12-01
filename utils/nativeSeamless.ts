@@ -1,5 +1,5 @@
 import { paintPhotoRegion, regionRects, seamlessPhotoBase, type PhotoRegion } from './creativePhotoLayout';
-import { seamGeometry, seamImageTransform } from './seamlessLayout';
+import { seamGeometry, seamImageTransform } from './seamGeometry';
 
 type NativeCanvas = HTMLCanvasElement & { _id?: number };
 type SeamBridge = (target: number, photos: number[][], view: number[]) => boolean;
