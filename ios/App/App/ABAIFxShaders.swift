@@ -195,6 +195,14 @@ static float4 windowSample(texture2d<float> tex, sampler smp, float2 uv, constan
   if (uTileHeight > 0.0f) uv.y = (uv.y * uRes.y - uTileBottom) / uTileHeight;
   return tex.sample(smp, uv);
 }
+static float4 wrappedWindowSample(texture2d<float> tex, sampler smp, float2 uv, float globalY, constant FxU& U) {
+  if (uTileHeight <= 0.0f) return tex.sample(smp, uv);
+  float originalY = uv.y;
+  uv.y -= floor(uv.y - globalY + .5f);
+  // WebGL uses CLAMP_TO_EDGE after fract, not bilinear blending across the wrap.
+  uv.y += clamp(originalY, .5f / uRes.y, 1.0f - .5f / uRes.y) - originalY;
+  return windowSample(tex, smp, uv, U);
+}
 /* GLSL 的 mod：x − y·floor(x/y)（Metal 的 fmod 是往 0 截斷，負數時不同） */
 static float gmod(float x, float y) { return x - y * floor(x / y); }
 static float2 gmod(float2 x, float y) { return x - y * floor(x / y); }
@@ -544,7 +552,7 @@ static float4 fx_fxBlocks_0(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
   float broken = step(1.0 - fxBlocksDensity, hash21(cell + t * 1.37));
   vec2 off = (hash22(cell + t * 3.11) - 0.5) * fxBlocksAmount * broken;
   off.y *= 0.35;
-  vec3 c = WINDOW_SAMPLE(uTex, fract(uv + off)).rgb;
+  vec3 c = wrappedWindowSample(uTex, smp, fract(uv + off), uv.y, U).rgb;
   float ce = step(1.0 - fxBlocksColor * fxBlocksDensity, hash21(cell + t * 7.7));
   c = mix(c, c.gbr, ce);
   c = mix(c, 1.0 - c, step(0.985, hash21(cell + t * 5.3)) * fxBlocksColor);

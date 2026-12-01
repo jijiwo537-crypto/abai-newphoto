@@ -64,6 +64,7 @@ private func verifySpecialEffects() throws {
     let w = 287, h = 213
     let source = Data((0..<w * h * 4).map { i in UInt8(i % 4 == 3 ? 255 : (i * 37 + i / 19) % 256) })
     let cases: [(String, [String: Double])] = [
+        ("區塊錯位", ["fxBlocks": 100, "fxBlocksDensity": 100, "fxBlocksAmount": 50, "fxBlocksSeed": 42]),
         ("柔光 ll", ["fxExposureSpill": 87, "fxSpillRange": 31, "fxSpillDiffusion": 25, "fxSpillHue": 42]),
         ("亮角", ["fxMist": 74, "fxMistWarm": 22]),
         ("暗角", ["fxVignette": 92, "fxVigShape": 76]),
@@ -102,7 +103,7 @@ private func verifySpecialEffects() throws {
         if maximum > 2 || differences * 1000 > output.count { failed = true }
     }
     if failed { throw Failure.mismatch }
-    for unsupported: [String: Double] in [["fxBlocks": 80]] {
+    for unsupported: [String: Double] in [["fxBlocks": 80, "fxPearl": 50]] {
         do {
             try ABAIFx.shared.applyStrips(unsupported, width: w, height: h, format: .rgba8Unorm, stripPixels: w * 17,
             read: { _, _, _ in throw Failure.unexpectedSupport }, write: { _, _, _ in })
@@ -143,7 +144,7 @@ private func verifyEncoders(large: Bool) throws {
         let target = folder.appendingPathComponent("out").appendingPathExtension(ext)
         let effects: [String: Any] = large ? ["blur": 30, "fxPearl": 35, "fxVignette": 25] :
             ["blur": 30, "soft": 20, "fringeIntensity": 20, "colorNoise": 15, "leakOpacity": 20, "vignette": 30, "fxPearl": 20,
-             "fxY2k": 20]
+             "fxY2k": 20, "fxBlocks": 20, "fxCrt": 20]
         try pipeline.exportTiledColour(image, to: target, fx: adjustments.merging(effects) { _, new in new }, format: format,
                                        stripPixels: large ? 524_288 : w * 11)
         guard let file = CGImageSourceCreateWithURL(target as CFURL, nil),

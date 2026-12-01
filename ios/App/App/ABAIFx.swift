@@ -119,13 +119,18 @@ final class ABAIFx {
         }
         let w = Double(width), h = Double(height)
         var pixels = 0
-        for effect in active(params) {
+        let effects = active(params)
+        for effect in effects {
             let radius: Double // 最遠的垂直來源列，以整張圖的像素為單位
             switch effect.id {
             case "fxPearl", "fxMist", "fxVignette", "fxAnamorphic", "fxSlice", "fxCrt":
                 radius = 0
             case "fxVhs":
                 radius = 0
+            case "fxBlocks":
+                // Only the wrapped stage can consume the duplicated edge rows.
+                guard effects.count == 1, let amount = bounded("fxBlocksAmount", 9, 50) else { return nil }
+                radius = amount * 0.01 * 0.5 * 0.35 * h
             case "fxExposureSpill":
                 guard let diffusion = bounded("fxSpillDiffusion", 50, 100) else { return nil }
                 // 三道垂直取樣使用較寬的核，最後還有 36/1200 畫面高度的取樣。
@@ -179,7 +184,8 @@ final class ABAIFx {
               params.values.allSatisfy({ $0.isFinite }),
               let overlap = stripOverlap(params, width: width, height: height) else { return nil }
         let capacity = 6_000_000 / width
-        let remaining = height <= capacity ? height : capacity - 2 * overlap
+        let wrapped = (params["fxBlocks"] ?? 0) > 0 && overlap > 0
+        let remaining = !wrapped && height <= capacity ? height : capacity - 2 * overlap
         guard remaining > 0 else { return nil }
         return (min(remaining, stripPixels / width), overlap)
     }
@@ -215,11 +221,22 @@ final class ABAIFx {
             }
             highlights = Self.selectHighlights(bins, coverage: params["fxSpillRange"] ?? 20)
         }
+        let wrapped = (params["fxBlocks"] ?? 0) > 0 && overlap > 0
         for y in stride(from: 0, to: height, by: rows) {
             try autoreleasepool {
                 let core = min(rows, height - y)
-                let top = max(0, y - overlap), end = min(height, y + core + overlap)
-                let input = try read(top, end - top, rowBytes)
+                let top = wrapped ? y - overlap : max(0, y - overlap)
+                let end = wrapped ? y + core + overlap : min(height, y + core + overlap)
+                var input = Data()
+                var cursor = top
+                while cursor < end {
+                    let row = (cursor % height + height) % height
+                    let count = min(end - cursor, height - row)
+                    let part = try read(row, count, rowBytes)
+                    guard part.count == count * rowBytes else { throw TiledError.render }
+                    input.append(part)
+                    cursor += count
+                }
                 guard input.count == (end - top) * rowBytes,
                       let source = makeTexture(width, end - top, format, shared: true) else { throw TiledError.render }
                 input.withUnsafeBytes {
@@ -250,8 +267,11 @@ final class ABAIFx {
         let w = src.width, h = src.height
         let sceneHeight = strip?.imageHeight ?? h
         if let strip {
-            guard strip.top >= 0, sceneHeight <= 16384, strip.top <= sceneHeight - h,
-                  Self.stripOverlap(params, width: w, height: sceneHeight) != nil else { return nil }
+            guard (1...16384).contains(sceneHeight), h <= 16384,
+                  let overlap = Self.stripOverlap(params, width: w, height: sceneHeight) else { return nil }
+            let wrapped = (params["fxBlocks"] ?? 0) > 0
+            let edge = wrapped ? overlap : 0
+            guard strip.top >= -edge, strip.top <= sceneHeight - h + edge else { return nil }
         }
         guard let t0 = makeTexture(w, h, format), let t1 = makeTexture(w, h, format), let t2 = makeTexture(w, h, format),
               let glSrc = makeTexture(w, h, format), let out = makeTexture(w, h, strip == nil ? format : src.pixelFormat, shared: strip != nil),

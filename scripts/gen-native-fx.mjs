@@ -63,6 +63,14 @@ static float4 windowSample(texture2d<float> tex, sampler smp, float2 uv, constan
   if (uTileHeight > 0.0f) uv.y = (uv.y * uRes.y - uTileBottom) / uTileHeight;
   return tex.sample(smp, uv);
 }
+static float4 wrappedWindowSample(texture2d<float> tex, sampler smp, float2 uv, float globalY, constant FxU& U) {
+  if (uTileHeight <= 0.0f) return tex.sample(smp, uv);
+  float originalY = uv.y;
+  uv.y -= floor(uv.y - globalY + .5f);
+  // WebGL uses CLAMP_TO_EDGE after fract, not bilinear blending across the wrap.
+  uv.y += clamp(originalY, .5f / uRes.y, 1.0f - .5f / uRes.y) - originalY;
+  return windowSample(tex, smp, uv, U);
+}
 /* GLSL 的 mod：x − y·floor(x/y)（Metal 的 fmod 是往 0 截斷，負數時不同） */
 static float gmod(float x, float y) { return x - y * floor(x / y); }
 static float2 gmod(float2 x, float y) { return x - y * floor(x / y); }
@@ -106,6 +114,11 @@ for (const d of defs) {
   const passes = d.passes.map((p, i) => {
     const fn = `fx_${d.id}_${i}`;
     let body = p.body.replace(/texture2D\(\s*(uTex|uSrc|uAux)\s*,/g, 'WINDOW_SAMPLE($1,');
+    if (d.id === 'fxBlocks') {
+      const source = 'WINDOW_SAMPLE(uTex, fract(uv + off))';
+      if (!body.includes(source)) throw new Error('區塊錯位環繞取樣公式已改變');
+      body = body.replace(source, 'wrappedWindowSample(uTex, smp, fract(uv + off), uv.y, U)');
+    }
     if (d.id === 'fxVhs') {
       // 雜訊雜湊對插值的末位敏感，直接用全圖像素中心，避免條帶位置改變隨機圖樣。
       const source = 'hash21(uv * uRefRes * 0.7 + t * 9.1)';

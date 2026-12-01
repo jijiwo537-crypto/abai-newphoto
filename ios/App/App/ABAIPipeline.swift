@@ -229,8 +229,23 @@ final class ABAIPipeline {
                 }
             }
         }
-        let hasSpecial = !ABAIFx.active(special).isEmpty
-        if hasSpecial && ABAIFx.stripPlan(special, width: w, height: h, stripPixels: stripPixels) == nil { throw TiledExportError.requiresFullScene }
+        let activeSpecial = ABAIFx.active(special)
+        var specialStages: [[String: Double]] = []
+        if let index = activeSpecial.firstIndex(where: { $0.id == "fxBlocks" }) {
+            // 環繞必須讀完整上一層的邊緣，不能讀同一條帶堆疊後的邊界。
+            let groups = [Array(activeSpecial[..<index]), [activeSpecial[index]], Array(activeSpecial[(index + 1)...])]
+            for group in groups where !group.isEmpty {
+                var subset = special
+                let enabled = Set(group.map { $0.id })
+                for effect in activeSpecial where !enabled.contains(effect.id) { subset[effect.id] = 0 }
+                specialStages.append(subset)
+            }
+        } else if !activeSpecial.isEmpty {
+            specialStages.append(special)
+        }
+        guard specialStages.allSatisfy({ ABAIFx.stripPlan($0, width: w, height: h, stripPixels: stripPixels) != nil }) else {
+            throw TiledExportError.requiresFullScene
+        }
         func amount(_ key: String, _ fallback: Double = 0) -> Double {
             (colourFx.removeValue(forKey: key) as? NSNumber)?.doubleValue ?? fallback
         }
@@ -279,16 +294,19 @@ final class ABAIPipeline {
             })
         }
 
-        if hasSpecial {
-            guard FileManager.default.createFile(atPath: fxFixture.path, contents: nil) else { throw TiledExportError.backingFile }
-            let input = try FileHandle(forReadingFrom: fixture)
-            let output = try FileHandle(forWritingTo: fxFixture)
+        var renderedFixture = fixture
+        for stage in specialStages {
+            let destination = renderedFixture == fixture ? fxFixture : fixture
+            guard FileManager.default.createFile(atPath: destination.path, contents: nil) else { throw TiledExportError.backingFile }
+            let input = try FileHandle(forReadingFrom: renderedFixture)
+            let output = try FileHandle(forWritingTo: destination)
+            try output.truncate(atOffset: 0)
             defer { try? input.close(); try? output.close() }
             _ = fcntl(input.fileDescriptor, F_NOCACHE, 1)
             _ = fcntl(output.fileDescriptor, F_NOCACHE, 1)
             // 保持讀取來源完整。否則已寫回的上方條帶會再次進入下一條的重疊取樣。
             do {
-                try ABAIFx.shared.applyStrips(special, width: w, height: h, format: .rgba16Float, stripPixels: stripPixels,
+                try ABAIFx.shared.applyStrips(stage, width: w, height: h, format: .rgba16Float, stripPixels: stripPixels,
                     read: { y, rows, stride in
                         try input.seek(toOffset: UInt64(y * stride))
                         guard let data = try input.read(upToCount: stride * rows) else { throw TiledExportError.backingFile }
@@ -297,9 +315,10 @@ final class ABAIPipeline {
             } catch ABAIFx.TiledError.unsupported {
                 throw TiledExportError.requiresFullScene
             }
+            renderedFixture = destination
         }
 
-        let reader = try FileHandle(forReadingFrom: hasSpecial ? fxFixture : fixture)
+        let reader = try FileHandle(forReadingFrom: renderedFixture)
         _ = fcntl(reader.fileDescriptor, F_NOCACHE, 1)
         let info = Unmanaged.passRetained(reader).toOpaque()
         var callbacks = CGDataProviderDirectCallbacks(version: 0, getBytePointer: nil, releaseBytePointer: nil,
