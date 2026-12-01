@@ -192,3 +192,35 @@ guard let preMask = ABAIPipeline.editorMaskRaster(range, mode: "luma", width: ma
     print("❌ 疊加時明度遮色片未以套用任何遮色片前的畫面選取"); exit(1)
 }
 print("✅ 疊加遮色片使用套用前的明度作為選取基準")
+
+// 第二個參數可傳入一張有清楚前景人物的照片，實際執行兩種 Vision 請求。
+if let path = CommandLine.arguments.dropFirst(2).first {
+    let url = URL(fileURLWithPath: path)
+    guard let photo = CIImage(contentsOf: url, options: [.applyOrientationProperty: true]),
+          photo.extent.width <= 2048, photo.extent.height <= 2048 else {
+        print("❌ 請傳入長邊不超過 2048 像素且有清楚前景人物的照片")
+        exit(1)
+    }
+    let width = Int(photo.extent.width), height = Int(photo.extent.height)
+    for kind in [ABAIMaskSelection.Kind.subject, .person] {
+        let mask = try ABAIMaskSelection.select(photo, kind: kind, context: selectionContext)
+        let gray = CGColorSpaceCreateDeviceGray()
+        guard let direct = ABAIMaskSelection.coverage(mask, width: width, height: height, context: selectionContext),
+              direct.contains(where: { $0 < 128 }), direct.contains(where: { $0 > 128 }),
+              let png = selectionContext.pngRepresentation(of: mask, format: .L8, colorSpace: gray),
+              let decoded = CIImage(data: png),
+              let roundTrip = ABAIMaskSelection.coverage(decoded, width: width, height: height, context: selectionContext),
+              direct.count == roundTrip.count else {
+            print("❌ \(kind.rawValue) 無有效遮罩或灰階 PNG 轉換失敗")
+            exit(1)
+        }
+        var maximum = 0
+        var changed = 0
+        for (a, b) in zip(direct, roundTrip) {
+            maximum = max(maximum, abs(Int(a) - Int(b)))
+            if a != b { changed += 1 }
+        }
+        print("\(kind.rawValue) 灰階 PNG 比對：\(changed)/\(direct.count) 像素有差，最大差 \(maximum)/255")
+        guard maximum <= 1, Double(changed) / Double(direct.count) < 0.01 else { exit(1) }
+    }
+}
