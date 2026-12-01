@@ -42,8 +42,16 @@ export const isVideoEl = (x: any): x is HTMLVideoElement =>
  * 用「播放時間（毫秒）」而不是「跑一個計數器」：暫停的時候它不會變，
  * 所以暫停時那些快取一樣全部命中，一格都不會白算。
  */
+/* 存影片時由原生逐格讀出的畫面（見 utils/frameExactVideo 的 nativeFrameSession）：
+   有的話，這支影片「現在這一格」就是它（時間記號跟著換，所有依影格快取的圖層都會跟著更新），不看 <video> 本身 */
+const frameOverride = new WeakMap<HTMLVideoElement, { tok: number; src: CanvasImageSource; w: number; h: number }>();
+export const setVideoFrameOverride = (el: HTMLVideoElement, o: { tok: number; src: CanvasImageSource; w: number; h: number } | null) => {
+  if (o) frameOverride.set(el, o); else frameOverride.delete(el);
+};
+/** 直接畫 <video> 的地方用這個：存影片時有原生讀出的那一格就交那一格，沒有就交影片本身 */
+export const currentVideoSource = (el: any): any => (isVideoEl(el) ? frameOverride.get(el)?.src ?? el : el);
 export const videoToken = (x: any): number =>
-  isVideoEl(x) ? Math.round((x.currentTime || 0) * 1000) : 0;
+  isVideoEl(x) ? (frameOverride.get(x)?.tok ?? Math.round((x.currentTime || 0) * 1000)) : 0;
 
 /** 一組來源裡所有的影片（重複的只留一份） */
 export const videosIn = (sources: any[]): HTMLVideoElement[] => {
@@ -214,8 +222,9 @@ const frameCache = new WeakMap<HTMLVideoElement, { cv: HTMLCanvasElement; tok: n
  */
 export const videoFrame = (el: any, maxPx = 0, freeze = false): CanvasImageSource => {
   if (!isVideoEl(el)) return el;
-  const vw = el.videoWidth | 0, vh = el.videoHeight | 0;
-  if (!vw || !vh || el.readyState < 2) return el;
+  const ov = frameOverride.get(el);
+  const vw = ov ? ov.w : el.videoWidth | 0, vh = ov ? ov.h : el.videoHeight | 0;
+  if (!vw || !vh || (!ov && el.readyState < 2)) return el;
   /* maxPx：這一格最後會被畫成多大。一段 1080p 的影片顯示在 268px 的框裡，
      落格時就直接落成 308px 就好 —— 落成 1920px 再讓每一次 drawImage 去做
      高品質縮圖，等於同一件事做很多遍，而且每一遍都比這一次貴。
@@ -247,7 +256,7 @@ export const videoFrame = (el: any, maxPx = 0, freeze = false): CanvasImageSourc
     const g = cv.getContext('2d', { alpha: false });
     if (!g) return el;
     g.imageSmoothingQuality = 'high';
-    try { g.drawImage(el, 0, 0, w, h); } catch { return el; }
+    try { g.drawImage(ov ? ov.src : el, 0, 0, w, h); } catch { return el; }
     e.tok = tok;
   }
   return cv;

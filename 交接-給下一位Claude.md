@@ -162,6 +162,8 @@
 - **進度（2026-12-01）**：
   - **第 1 步「原聲」已完成，等實機驗收**（commit `d7e3fe6d`）。`VideoWriterPlugin.finish({id, audio:[路徑]})` 會用 AVAssetReader 讀原始影片的聲音，各自從 0 秒開始循環，混成 AAC；畫面直接搬過去，不重新壓縮。失敗就交出無聲版，並記進穩定性紀錄。網頁端透過 `encodeCanvasFrames({audioSources})` 交出影片。
   - **第 2 步「每格改傳原始像素」已完成，等實機驗收**：`utils/nativeVideo.ts` 前 10 格兩種送法各試 5 格（JPEG／`.abpx` 原始像素），原始像素每格不比 JPEG 慢超過 15% 就全程用它。原生 `VideoWriterPlugin.frameImage` 兩種都收。超過約 370 萬像素的畫面不試，避免記憶體暴增。穩定性紀錄會寫選了哪一種、各花多少毫秒。
+  - **第 3 步（前半）「原生逐格讀影片」已完成，等實機驗收**：存影片時，`encodeCanvasFrames` 會替畫面上的影片開原生讀取器（`VideoWriter.frameOpen／frameAt／frameClose`，AVAssetReader 照順序解碼，輸出 BT.709 8 位元，HDR 在解碼時轉成 SDR，並依 preferredTransform 轉正）。`seekVideosTo` 改用原生那一格（`utils/videoSource` 的 `setVideoFrameOverride`／`currentVideoSource`，時間記號跟著換，所有依影格快取的圖層都會更新）。讀不到的那一支自動退回 `<video>` 跳時間點。版面在存影片時改用 `currentVideoSource(img)`。穩定性紀錄會寫「影片原生逐格讀取：N 格，平均 ms，退回 M 支」。
+  - **第 3 步（後半）還沒做**：合成本身還在網頁畫布。下一步是原生合成：網頁只畫不會動的那幾層，交給原生用 Metal 疊影片；做法見下面「建議設計」。
   - **影片匯出量測**已寫進穩定性紀錄：每格「畫／擷取／傳原生」各花多少毫秒、每格大小、有沒有聲音。用這些數字決定第 2 步：原始像素每格約 8MB，JPEG 約 0.5MB，要量過才知道會不會變慢。
 - 這是大工程，**要拆成多個可以各自驗收的小步驟**，每一步都推送、跑 CI。建議順序：
   1. 先接上聲音。

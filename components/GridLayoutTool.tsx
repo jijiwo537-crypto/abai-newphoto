@@ -153,7 +153,7 @@ import { paintPattern, PatternOpts, isStripeLikeTex, stripeDirArg, gingAngleUi, 
 import { maskTextureSquashFromUi, maskTextureSquashToUi } from '../utils/maskTexture';
 import { PatternLayer } from './PatternLayer';
 import { ComposeStudio } from './ComposeStudio';
-import { VIDEO_ACCEPT, loadVideoEl, isVideoEl } from '../utils/videoSource';
+import { VIDEO_ACCEPT, loadVideoEl, isVideoEl, currentVideoSource } from '../utils/videoSource';
 import { nativePathOf, fileSrc } from '../utils/nativeBridge';
 import { VideoGl } from '../utils/videoGl';
 import { normalizeImageFiles } from '../utils/imageLoader';
@@ -15602,6 +15602,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       }
       let img: any = fImg.isVideo ? await loadExportVideo(fImg.src) : await loadExportImage(fImg.src);
       if (!img) { if (frame) ctx.restore(); continue; }
+      // 存影片時：原生精準讀出的那一格（見 utils/frameExactVideo），沒有就是影片本身
+      if (fImg.isVideo) img = currentVideoSource(img);
       /* 影片的構圖是「留著參數、畫的時候才套」（照片是烤成一張新圖）。
          這裡用的是跟預覽完全同一個矩陣，所以匯出跟畫面上看到的一致。 */
       if (fImg.isVideo && fImg.geo && !isGeoIdentity(fImg.geo)) {

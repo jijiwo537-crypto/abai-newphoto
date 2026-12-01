@@ -33,7 +33,92 @@ async function encoderConfig(width: number, height: number, fps: number, bitrate
  * 把一張畫布逐格編成 MP4。draw(i, t) 負責把第 i 格（時間 t 秒）畫好在 canvas 上。
  * 回傳 null＝這台裝置做不到（呼叫端改走即時錄影）；拋錯＝中途失敗。
  */
-export async function encodeCanvasFrames(o: {
+/* ── 存影片時由原生逐格讀影片（影片原生化第 3 步）─────────────────────────
+   App 裡存影片時，畫面上的影片不再叫 <video> 一格一格跳時間點（慢、不保證停在同一格、HDR 轉法不可控），
+   改由原生 AVAssetReader 照順序解出精準的那一格（HDR 在解碼時正規轉成一般亮度），交給原本的合成程式畫。
+   哪一支讀不開、或中途讀不到，那一支就退回原本的跳時間點（畫面一定有） */
+type FrameReaderApi = {
+  frameOpen(o: { path: string; maxSide: number }): Promise<{ id: number; duration: number; width: number; height: number }>;
+  frameAt(o: { id: number; time: number }): Promise<{ path: string; width: number; height: number }>;
+  frameClose(o: { id: number }): Promise<void>;
+};
+const nativeSession = new Map<HTMLVideoElement, { id: number; bitmap: ImageBitmap | null }>();
+let nativeReaderApi: FrameReaderApi | null = null;
+export const nativeFrameStats = { used: 0, fallback: 0, ms: 0, note: '' };
+
+async function openNativeFrames(vids: HTMLVideoElement[]): Promise<void> {
+  if (!isNative() || !vids.length) return;
+  const { nativePlugin, nativePathOf } = await import('./nativeBridge');
+  const api = await nativePlugin<FrameReaderApi>('VideoWriter');
+  if (!api || typeof (api as any).frameOpen !== 'function') return;
+  nativeReaderApi = api;
+  nativeFrameStats.used = 0; nativeFrameStats.fallback = 0; nativeFrameStats.ms = 0; nativeFrameStats.note = '';
+  for (const v of vids) {
+    const src = v.currentSrc || v.src;
+    let path = nativePathOf(src);
+    if (!path) { const i = src.indexOf('/_capacitor_file_'); if (i >= 0) { try { path = decodeURIComponent(src.slice(i + '/_capacitor_file_'.length)); } catch { /* 沒有 */ } } }
+    if (!path) { nativeFrameStats.note += '有影片找不到原生檔案；'; continue; }
+    try {
+      const r = await api.frameOpen({ path, maxSide: Math.max(v.videoWidth || 0, v.videoHeight || 0) || 4096 });
+      nativeSession.set(v, { id: r.id, bitmap: null });
+    } catch (e: any) { nativeFrameStats.note += `讀不開：${String(e?.message ?? e).slice(0, 40)}；`; }
+  }
+}
+
+async function closeNativeFrames(): Promise<void> {
+  const { setVideoFrameOverride } = await import('./videoSource');
+  for (const [v, s] of nativeSession) {
+    setVideoFrameOverride(v, null);
+    s.bitmap?.close?.();
+    nativeReaderApi?.frameClose({ id: s.id }).catch(() => {});
+  }
+  nativeSession.clear();
+}
+
+/** 原生讀出時間 t 的那一格、設成這支影片現在的畫面。失敗回 false（呼叫端改用跳時間點） */
+async function nativeFrameTo(v: HTMLVideoElement, t: number): Promise<boolean> {
+  const s = nativeSession.get(v), api = nativeReaderApi;
+  if (!s || !api) return false;
+  const t0 = performance.now();
+  try {
+    const { fileSrc } = await import('./nativeBridge');
+    const { setVideoFrameOverride } = await import('./videoSource');
+    const r = await api.frameAt({ id: s.id, time: t });
+    let blob: Blob;
+    try { blob = await (await fetch(fileSrc(r.path))).blob(); }
+    finally { void import('./nativeImage').then(m => m.nativeImage()).then(n => n?.remove({ path: r.path })).catch(() => {}); }
+    const bmp = await createImageBitmap(blob);
+    const prev = s.bitmap;
+    s.bitmap = bmp;
+    // 時間記號用「第幾毫秒」加一個不會跟 <video> 撞的偏移：依影格快取的圖層一定會更新
+    setVideoFrameOverride(v, { tok: 1e9 + Math.round(t * 1000), src: bmp, w: v.videoWidth || r.width, h: v.videoHeight || r.height });
+    prev?.close?.();
+    nativeFrameStats.used++; nativeFrameStats.ms += performance.now() - t0;
+    return true;
+  } catch {
+    // 這一支之後都改用跳時間點
+    const { setVideoFrameOverride } = await import('./videoSource');
+    setVideoFrameOverride(v, null); s.bitmap?.close?.();
+    nativeSession.delete(v);
+    api.frameClose({ id: s.id }).catch(() => {});
+    nativeFrameStats.fallback++;
+    return false;
+  }
+}
+
+export async function encodeCanvasFrames(o: Parameters<typeof encodeCanvasFramesInner>[0]): Promise<Blob | null> {
+  if (!isNative() || o.webOnly || !o.audioSources?.length) return encodeCanvasFramesInner(o);
+  await openNativeFrames(o.audioSources).catch(() => {});
+  try { return await encodeCanvasFramesInner(o); }
+  finally {
+    if (nativeSession.size || nativeFrameStats.used || nativeFrameStats.fallback) {
+      try { const { stabilityLog } = await import('./stability'); stabilityLog(`ℹ️ 影片原生逐格讀取：${nativeFrameStats.used} 格（平均 ${(nativeFrameStats.ms / Math.max(1, nativeFrameStats.used)).toFixed(0)}ms），退回跳時間點 ${nativeFrameStats.fallback} 支${nativeFrameStats.note ? '；' + nativeFrameStats.note : ''}`); } catch { /* ignore */ }
+    }
+    await closeNativeFrames().catch(() => {});
+  }
+}
+
+async function encodeCanvasFramesInner(o: {
   canvas: HTMLCanvasElement; fps: number; frames: number; bitrate: number;
   draw: (index: number, time: number) => Promise<void> | void;
   onProgress?: (fraction: number) => void;
@@ -41,7 +126,7 @@ export async function encodeCanvasFrames(o: {
   type?: string;
   /** 只用網頁的編碼器（自動測試用） */
   webOnly?: boolean;
-  /** 原始影片（要保留聲音的那些）。App 裡原生編碼時會把它們的聲音混進成品（各自從 0 秒開始循環，跟畫面同步） */
+  /** 畫面上的原始影片。App 裡：它們的聲音混進成品（各自從 0 秒開始循環，跟畫面同步），而且每一格改由原生精準讀出（見 nativeFrameSession） */
   audioSources?: HTMLVideoElement[];
 }): Promise<Blob | null> {
   /* 編碼器要求寬高都是偶數（H.264／HEVC 的色度取樣），奇數的話網頁編碼器整個拒絕、原生端也要硬縮。
@@ -52,7 +137,7 @@ export async function encodeCanvasFrames(o: {
     const g = even.getContext('2d')!;
     const draw = o.draw;
     try {
-      return await encodeCanvasFrames({ ...o, canvas: even, draw: async (i, t) => {
+      return await encodeCanvasFramesInner({ ...o, canvas: even, draw: async (i, t) => {
         await draw(i, t);
         g.clearRect(0, 0, even.width, even.height); g.drawImage(src, 0, 0, even.width, even.height, 0, 0, even.width, even.height);
       } });
@@ -142,6 +227,13 @@ export function isPlayableVideo(blob: Blob): Promise<boolean> {
 
 /** 把每一段影片停在時間 t 的那一格（等畫面真的換好才回來） */
 export async function seekVideosTo(videos: HTMLVideoElement[], t: number): Promise<void> {
+  /* 存影片時（見 nativeFrameSession）：原生讀得到的那幾支直接用原生的那一格，其餘照舊跳時間點 */
+  if (nativeSession.size) {
+    const rest: HTMLVideoElement[] = [];
+    await Promise.all(videos.map(async v => { if (!nativeSession.has(v) || !(await nativeFrameTo(v, t))) rest.push(v); }));
+    videos = rest;
+    if (!videos.length) return;
+  }
   await Promise.all(videos.map(v => new Promise<void>(resolve => {
     try { if (!v.paused) v.pause(); } catch { /* 照樣跳 */ }
     const dur = isFinite(v.duration) && v.duration > 0 ? v.duration : Infinity;

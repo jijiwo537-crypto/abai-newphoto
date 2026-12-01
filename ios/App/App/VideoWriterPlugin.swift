@@ -29,6 +29,9 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "append", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "finish", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancel", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "frameOpen", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "frameAt", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "frameClose", returnType: CAPPluginReturnPromise),
     ]
 
     private final class Job {
@@ -234,6 +237,103 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.reject(job.writer.error?.localizedDescription ?? "影片輸出失敗")
             }
         }
+    }
+
+    // MARK: 逐格讀影片（存影片時用：取代網頁 <video> 一格一格跳時間點）
+    /* AVAssetReader 照順序解碼，每一格都是精準的那一格（網頁的 seek 慢、也不保證停在同一格）。
+       輸出直接要 8 位元 BT.709：HDR（HLG／杜比視界）在解碼時由系統正規地轉成一般亮度（使用者規定不出 HDR）。
+       照影片的旋轉方向轉正，長邊不超過 maxSide，存成 JPEG 暫存檔給網頁畫 */
+    private final class FrameReader {
+        let asset: AVURLAsset, track: AVAssetTrack
+        var reader: AVAssetReader?, output: AVAssetReaderTrackOutput?
+        var last: CMSampleBuffer?, next: CMSampleBuffer?
+        let duration: CMTime, maxSide: Int
+        init(asset: AVURLAsset, track: AVAssetTrack, maxSide: Int) { self.asset = asset; self.track = track; self.duration = asset.duration; self.maxSide = maxSide }
+        func restart(at t: CMTime) -> Bool {
+            reader?.cancelReading(); reader = nil; output = nil; last = nil; next = nil
+            guard let r = try? AVAssetReader(asset: asset) else { return false }
+            let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                AVVideoColorPropertiesKey: [
+                    AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                    AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                    AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+                ],
+            ])
+            out.alwaysCopiesSampleData = false
+            guard r.canAdd(out) else { return false }
+            r.add(out)
+            r.timeRange = CMTimeRange(start: t, duration: .positiveInfinity)
+            guard r.startReading() else { return false }
+            reader = r; output = out
+            next = out.copyNextSampleBuffer()
+            return true
+        }
+        /// 時間 t 正在顯示的那一格（顯示時間 ≤ t 的最後一格）
+        func frame(at t: CMTime) -> CVPixelBuffer? {
+            let curStart = last.map { CMSampleBufferGetPresentationTimeStamp($0) }
+            if reader == nil || (curStart != nil && t < curStart!) || (curStart == nil && next == nil) {
+                guard restart(at: t) else { return nil }
+            }
+            var guardCount = 0
+            while let n = next, CMSampleBufferGetPresentationTimeStamp(n) <= t, guardCount < 100_000 {
+                last = n; next = output?.copyNextSampleBuffer(); guardCount += 1
+            }
+            if last == nil, let n = next { last = n; next = output?.copyNextSampleBuffer() }   // t 在第一格之前：用第一格
+            return last.flatMap { CMSampleBufferGetImageBuffer($0) }
+        }
+    }
+    private var frameReaders: [Int: FrameReader] = [:]
+    private var nextReaderId = 1
+    private let frameQueue = DispatchQueue(label: "abai.video.frames", qos: .userInitiated)
+
+    @objc func frameOpen(_ call: CAPPluginCall) {
+        guard let url = ABAIImageCore.fileURL(from: call.getString("path") ?? ""), FileManager.default.fileExists(atPath: url.path) else { call.reject("找不到影片檔"); return }
+        let maxSide = max(64, min(8192, call.getInt("maxSide") ?? 4096))
+        frameQueue.async {
+            let asset = AVURLAsset(url: url)
+            guard let track = asset.tracks(withMediaType: .video).first else { call.reject("沒有畫面軌"); return }
+            let fr = FrameReader(asset: asset, track: track, maxSide: maxSide)
+            guard fr.restart(at: .zero) else { call.reject("讀不開影片"); return }
+            let id = self.nextReaderId; self.nextReaderId += 1   // 只在 frameQueue 上改（跟編碼的 nextId 分開，不會兩條佇列搶）
+            self.frameReaders[id] = fr
+            let size = track.naturalSize.applying(track.preferredTransform)
+            call.resolve(["id": id, "duration": fr.duration.seconds, "width": abs(size.width), "height": abs(size.height)])
+        }
+    }
+
+    @objc func frameAt(_ call: CAPPluginCall) {
+        let id = call.getInt("id") ?? 0, time = call.getDouble("time") ?? 0
+        frameQueue.async {
+            guard let fr = self.frameReaders[id] else { call.reject("找不到讀取器"); return }
+            autoreleasepool {
+                var t = CMTime(seconds: max(0, time), preferredTimescale: 600)
+                if fr.duration.seconds > 0.01 { t = CMTime(seconds: time.truncatingRemainder(dividingBy: fr.duration.seconds), preferredTimescale: 600) }   // 比成品短：循環（跟網頁一樣）
+                guard let pb = fr.frame(at: t) else { call.reject("讀不到這一格"); return }
+                var img = CIImage(cvPixelBuffer: pb)
+                // 轉正（手機直拍的影片畫面本身是橫的，靠 preferredTransform 轉）
+                let tf = fr.track.preferredTransform
+                let orient: CGImagePropertyOrientation
+                if tf.a == 0 && tf.b == 1 && tf.c == -1 && tf.d == 0 { orient = .right }        // 直拿拍（主鏡頭）
+                else if tf.a == 0 && tf.b == -1 && tf.c == 1 && tf.d == 0 { orient = .left }
+                else if tf.a == -1 && tf.b == 0 && tf.c == 0 && tf.d == -1 { orient = .down }
+                else { orient = .up }
+                img = img.oriented(orient)
+                img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
+                let long = max(img.extent.width, img.extent.height)
+                if long > CGFloat(fr.maxSide) { let k = CGFloat(fr.maxSide) / long; img = img.transformed(by: CGAffineTransform(scaleX: k, y: k)) }
+                guard let data = ABAIImageCore.context.jpegRepresentation(of: img, colorSpace: ABAIImageCore.sRGB,
+                        options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.95]) else { call.reject("轉不出畫面"); return }
+                let out = ABAIImageCore.newFileURL(ext: "jpg")
+                do { try data.write(to: out); call.resolve(["path": out.path, "width": Int(img.extent.width), "height": Int(img.extent.height)]) }
+                catch { call.reject(error.localizedDescription) }
+            }
+        }
+    }
+
+    @objc func frameClose(_ call: CAPPluginCall) {
+        let id = call.getInt("id") ?? 0
+        frameQueue.async { self.frameReaders.removeValue(forKey: id)?.reader?.cancelReading(); call.resolve() }
     }
 
     @objc func cancel(_ call: CAPPluginCall) {
