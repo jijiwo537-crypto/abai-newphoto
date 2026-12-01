@@ -879,6 +879,48 @@ async function scenarioPro(run: string) {
     }
   };
 
+  const layoutPhotoSliders = async (): Promise<StepOut> => {
+    const files = await photos(4, { mixed: true });
+    (window as any).__abaiQAFiles = () => files;
+    const results: string[] = [];
+    let ok = true;
+    try {
+      enterTool(TOOL_ENTRY.layout)();
+      await settle();
+      const target = await waitFor(() => {
+        for (const layer of document.querySelectorAll('[data-floating-id]')) {
+          const r = layer.getBoundingClientRect();
+          const x = r.left + r.width / 2, y = r.top + r.height / 2;
+          if (layer === document.elementFromPoint(x, y)?.closest('[data-floating-id]')) return { x, y };
+        }
+        return null;
+      }, 10000, '畫布上可點選的照片');
+      await tapAt(target.x, target.y);
+      const edit = await waitFor(() => buttons().find(b => b.getAttribute('aria-label') === '編輯'), 5000, '跨頁拼圖編輯分頁');
+      click(edit);
+      const tune = await waitFor(() => buttons().find(b => b.textContent?.trim() === '調節'), 5000, '選中照片後的調節分頁');
+      click(tune);
+      for (const name of ['亮度', '曝光', '對比']) {
+        const tool = await waitFor(() => buttons().find(b => b.textContent?.trim().endsWith(name)), 5000, `照片調節「${name}」`);
+        click(tool);
+        // 調節共用一根滑桿，名稱顯示在選中的工具按鈕上。
+        const slider = await waitFor(() => tool.querySelector('.scale-110')
+          ? visibleSliders().find(sl => sl.closest('[data-adjust-slider]')) : null, 5000, `照片調節「${name}」滑桿`);
+        const result = await profileLayoutSlider(slider, 60);
+        if (!result || !smooth(result.f)) ok = false;
+        const detail = result ? `${fmt(result.f)}；${result.detail}` : '無有效拖曳樣本';
+        note(`跨頁拼圖照片調節「${name}」${detail}`);
+        results.push(`${name}：${detail}`);
+        await sleep(900);
+      }
+      return { ok, detail: results.join('｜') };
+    } catch (e) {
+      return { ok: false, detail: [...results, String(e)].join('｜') };
+    } finally {
+      await backHome();
+    }
+  };
+
   /* 單張照片拖調節：點畫面上一張照片 → 調節 → 亮度／曝光／對比各拖 60 格。
      同時記：滑桿每一格的時間、拖的過程中畫面「實際換了幾次」（畫面一格一格就是這個數字遠小於 60）、
      背景算色表一次要多久 */
@@ -1026,6 +1068,7 @@ async function scenarioPro(run: string) {
     { id: 'realVideoLayout', name: '真實影片：跨頁拼圖（影片＋照片）存檔', run: needAssets(VIDEO_RE, '影片', realMedia(TOOL_ENTRY.layout, async () => [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 2)], true)) },
     { id: 'tuneEditCollage', name: '流暢度：編輯裡的拼圖，單張照片拖調節', run: photoTune(pickInto('collage')) },
     { id: 'tuneEditCollageGlobal', name: '流暢度：編輯裡的拼圖，先套整體濾鏡再拖單張調節', run: photoTune(pickInto('collage'), true) },
+    { id: 'layoutPhotoSliders', name: '流暢度：跨頁拼圖選中照片後拖亮度、曝光、對比', run: layoutPhotoSliders },
     { id: 'nativeParity', name: '原生化：照片處理 網頁 vs 原生（ΔE2000，每一項調節／濾鏡／光學／特效）', run: async () => {
       const { runNativeParity } = await import('./nativeParityQA');
       const { FX_DEFS } = await import('./glEffects');
