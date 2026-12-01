@@ -240,6 +240,12 @@ static float3 lowfiLookupF(float3 c, constant FxU& U, texture2d<float> uLowfiLut
 fragment float4 lowfiSeed(VOut in [[stage_in]], texture2d<float> uTex [[texture(0)]], sampler smp [[sampler(0)]]) {
   float l = dot(texture2D(uTex, in.vUv).rgb, float3(.299, .587, .114)); float a = pow(max(0., (l - 160. / 255.) / (95. / 255.)), 1.5);
   return float4(0., 0., 0., floor(a * 255. + .5) / 255.); }
+fragment float4 lowfiSeedStrip(VOut in [[stage_in]], texture2d<float> input [[texture(0)]],
+                             sampler smp [[sampler(0)]], constant float2& rows [[buffer(0)]]) {
+  float2 uv = float2(in.vUv.x, ((1.0f - in.vUv.y) * rows.x - rows.y) / float(input.get_height()));
+  float l = dot(input.sample(smp, uv).rgb, float3(.299, .587, .114));
+  float a = pow(max(0., (l - 160. / 255.) / (95. / 255.)), 1.5);
+  return float4(0., 0., 0., floor(a * 255. + .5) / 255.); }
 fragment float4 lowfiBlur(VOut in [[stage_in]], texture2d<float> uTex [[texture(0)]], sampler smp [[sampler(0)]], constant float4& sr [[buffer(0)]]) {
   float2 uStep = sr.xy; float uRadius = sr.z; float a = 0.;
   for (int i = -5; i <= 5; i++) { if (abs(float(i)) <= uRadius) a += texture2D(uTex, in.vUv + float(i) * uStep).a; }

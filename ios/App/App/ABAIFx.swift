@@ -109,6 +109,7 @@ final class ABAIFx {
         let imageHeight: Int
         let top: Int
         var highlights: (Float, Float)? = nil
+        var lowfiHalo: MTLTexture? = nil
     }
 
     /// 僅開放已驗證取樣上限的效果。各層最大位移相加，避免先前的效果把條帶外誤差傳進來。
@@ -127,6 +128,9 @@ final class ABAIFx {
                 radius = 0
             case "fxVhs":
                 radius = 0
+            case "fxLowfi":
+                guard let aberration = bounded("fxLowfiAberration", 50, 100) else { return nil }
+                radius = aberration * 0.00008 * 0.5 * 1.65 * h
             case "fxBlocks":
                 // Only the wrapped stage can consume the duplicated edge rows.
                 guard effects.count == 1, let amount = bounded("fxBlocksAmount", 9, 50) else { return nil }
@@ -190,6 +194,65 @@ final class ABAIFx {
         return (min(remaining, stripPixels / width), overlap)
     }
 
+    /// 低保真的光暈用長邊至多 800 的全圖貼圖，來源只讀該縮圖列所需的區域。
+    private func makeStripLowfiHalo(width: Int, height: Int, format: MTLPixelFormat,
+                                   read: (Int, Int, Int) throws -> Data) throws -> MTLTexture {
+        let scale = min(1, 800 / Double(max(width, height)))
+        let w = max(1, Int(Double(width) * scale)), h = max(1, Int(Double(height) * scale))
+        guard let queue, let sampler, let first = makeTexture(w, h, .rgba8Unorm),
+              let second = makeTexture(w, h, .rgba8Unorm) else { throw TiledError.render }
+        func draw<T>(_ kernel: String, _ source: MTLTexture, _ target: MTLTexture,
+                     viewport: MTLViewport?, scissor: MTLScissorRect?, _ value: T) throws {
+            guard let cb = queue.makeCommandBuffer() else { throw TiledError.render }
+            let state = try pipeline(kernel, .rgba8Unorm)
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = target
+            pass.colorAttachments[0].loadAction = scissor == nil ? .dontCare : .load
+            pass.colorAttachments[0].storeAction = .store
+            guard let e = cb.makeRenderCommandEncoder(descriptor: pass) else { throw TiledError.render }
+            e.setRenderPipelineState(state)
+            if let viewport { e.setViewport(viewport) }
+            if let scissor { e.setScissorRect(scissor) }
+            e.setFragmentTexture(source, index: 0)
+            e.setFragmentSamplerState(sampler, index: 0)
+            withUnsafeBytes(of: value) { e.setFragmentBytes($0.baseAddress!, length: $0.count, index: 0) }
+            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            e.endEncoding()
+            cb.commit()
+            cb.waitUntilCompleted()
+            guard cb.status == .completed else { throw TiledError.render }
+        }
+        let rowBytes = width * (format == .rgba16Float ? 8 : 4)
+        let sourceRowsPerProxyRow = Double(height) / Double(h)
+        let proxyRows = max(1, Int(Double(524_288 / width) / sourceRowsPerProxyRow))
+        for row in stride(from: 0, to: h, by: proxyRows) {
+            try autoreleasepool {
+                let stop = min(row + proxyRows, h)
+                let top = max(0, Int(floor(Double(h - stop) * sourceRowsPerProxyRow)) - 1)
+                let bottom = min(height, Int(ceil(Double(h - row) * sourceRowsPerProxyRow)) + 1)
+                let bytes = try read(top, bottom - top, rowBytes)
+                guard bytes.count == (bottom - top) * rowBytes,
+                      let source = makeTexture(width, bottom - top, format, shared: true) else { throw TiledError.render }
+                bytes.withUnsafeBytes {
+                    if let p = $0.baseAddress {
+                        source.replace(region: MTLRegionMake2D(0, 0, width, bottom - top), mipmapLevel: 0,
+                                       withBytes: p, bytesPerRow: rowBytes)
+                    }
+                }
+                try draw("lowfiSeedStrip", source, first,
+                         viewport: MTLViewport(originX: 0, originY: 0, width: Double(w), height: Double(h), znear: 0, zfar: 1),
+                         scissor: MTLScissorRect(x: 0, y: row, width: w, height: stop - row),
+                         SIMD2(Float(height), Float(top)))
+            }
+        }
+        let radius = Float(floor(max(1, Double(w) * 0.08 * 0.8553125 * 0.1)))
+        for _ in 0..<2 {
+            try draw("lowfiBlur", first, second, viewport: nil, scissor: nil, SIMD4(1 / Float(w), 0, radius, 0))
+            try draw("lowfiBlur", second, first, viewport: nil, scissor: nil, SIMD4(0, 1 / Float(h), radius, 0))
+        }
+        return first
+    }
+
     /// 回傳條帶中心列；給讀取端的區段包含相鄰重疊列，並以圖片外框為界。
     func applyStrips(_ params: [String: Double], width: Int, height: Int, format: MTLPixelFormat, stripPixels: Int,
                      read: (Int, Int, Int) throws -> Data, write: (Int, Int, Data) throws -> Void) throws {
@@ -221,6 +284,8 @@ final class ABAIFx {
             }
             highlights = Self.selectHighlights(bins, coverage: params["fxSpillRange"] ?? 20)
         }
+        let lowfiHalo = (params["fxLowfi"] ?? 0) > 0
+            ? try makeStripLowfiHalo(width: width, height: height, format: format, read: read) : nil
         let wrapped = (params["fxBlocks"] ?? 0) > 0 && overlap > 0
         for y in stride(from: 0, to: height, by: rows) {
             try autoreleasepool {
@@ -245,7 +310,7 @@ final class ABAIFx {
                                        withBytes: bytes, bytesPerRow: rowBytes)
                     }
                 }
-                guard let result = apply(params, src: source, strip: Strip(imageHeight: height, top: top, highlights: highlights)) else {
+                guard let result = apply(params, src: source, strip: Strip(imageHeight: height, top: top, highlights: highlights, lowfiHalo: lowfiHalo)) else {
                     throw TiledError.render
                 }
                 var tile = Data(count: core * rowBytes)
@@ -332,17 +397,22 @@ final class ABAIFx {
         guard flip(src, glSrc), run("fxCopy", glSrc, nil, nil, into: texs[0]) else { return nil }
         if act.contains(where: { $0.id == "fxLowfi" }) {
             setU("uLowfiLutReady", lowfiAtlas != nil ? 1 : 0)
-            // 光暈遮罩：長邊最多 800，8 位元（跟網頁 RGBA8 一樣每一步取整）
-            let k = min(1, 800 / Double(max(w, h))), mw = max(1, Int(Double(w) * k)), mh = max(1, Int(Double(h) * k))
-            guard let m0 = makeTexture(mw, mh, .rgba8Unorm), let m1 = makeTexture(mw, mh, .rgba8Unorm) else { return nil }
-            guard run("lowfiSeed", glSrc, nil, nil, into: m0) else { return nil }
-            let radius = Float(floor(max(1, Double(mw) * 0.08 * 0.8553125 * 0.1)))
-            for _ in 0..<2 {
-                var a = SIMD4<Float>(1 / Float(mw), 0, radius, 0), b = SIMD4<Float>(0, 1 / Float(mh), radius, 0)
-                guard withUnsafeBytes(of: &a, { draw("lowfiBlur", m0, nil, nil, into: m1, bytes: $0) }),
-                      withUnsafeBytes(of: &b, { draw("lowfiBlur", m1, nil, nil, into: m0, bytes: $0) }) else { return nil }
+            if let strip {
+                guard let sharedHalo = strip.lowfiHalo else { return nil }
+                halo = sharedHalo
+            } else {
+                // 光暈遮罩：長邊最多 800，8 位元（跟網頁 RGBA8 一樣每一步取整）
+                let k = min(1, 800 / Double(max(w, h))), mw = max(1, Int(Double(w) * k)), mh = max(1, Int(Double(h) * k))
+                guard let m0 = makeTexture(mw, mh, .rgba8Unorm), let m1 = makeTexture(mw, mh, .rgba8Unorm) else { return nil }
+                guard run("lowfiSeed", glSrc, nil, nil, into: m0) else { return nil }
+                let radius = Float(floor(max(1, Double(mw) * 0.08 * 0.8553125 * 0.1)))
+                for _ in 0..<2 {
+                    var a = SIMD4<Float>(1 / Float(mw), 0, radius, 0), b = SIMD4<Float>(0, 1 / Float(mh), radius, 0)
+                    guard withUnsafeBytes(of: &a, { draw("lowfiBlur", m0, nil, nil, into: m1, bytes: $0) }),
+                          withUnsafeBytes(of: &b, { draw("lowfiBlur", m1, nil, nil, into: m0, bytes: $0) }) else { return nil }
+                }
+                halo = m0
             }
-            halo = m0
         }
         var cur = 0
         for d in act {

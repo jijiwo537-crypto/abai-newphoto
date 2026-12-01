@@ -305,6 +305,9 @@ final class ABAIPipeline {
             _ = fcntl(input.fileDescriptor, F_NOCACHE, 1)
             _ = fcntl(output.fileDescriptor, F_NOCACHE, 1)
             // 保持讀取來源完整。否則已寫回的上方條帶會再次進入下一條的重疊取樣。
+            if (stage["fxLowfi"] ?? 0) > 0, ABAIFx.shared.lowfiAtlas == nil {
+                ABAIFx.shared.lowfiAtlas = lowfiAtlas
+            }
             do {
                 try ABAIFx.shared.applyStrips(stage, width: w, height: h, format: .rgba16Float, stripPixels: stripPixels,
                     read: { y, rows, stride in

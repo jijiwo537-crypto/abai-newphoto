@@ -64,6 +64,7 @@ private func verifySpecialEffects() throws {
     let w = 287, h = 213
     let source = Data((0..<w * h * 4).map { i in UInt8(i % 4 == 3 ? 255 : (i * 37 + i / 19) % 256) })
     let cases: [(String, [String: Double])] = [
+        ("低保真", ["fxLowfi": 90, "fxLowfiAberration": 72]),
         ("區塊錯位", ["fxBlocks": 100, "fxBlocksDensity": 100, "fxBlocksAmount": 50, "fxBlocksSeed": 42]),
         ("柔光 ll", ["fxExposureSpill": 87, "fxSpillRange": 31, "fxSpillDiffusion": 25, "fxSpillHue": 42]),
         ("亮角", ["fxMist": 74, "fxMistWarm": 22]),
@@ -133,7 +134,7 @@ private func verifyEncoders(large: Bool) throws {
         let sentinel = Data([1, 2, 3]), existing = folder.appendingPathComponent("existing.jpg")
         try sentinel.write(to: existing)
         do {
-            try pipeline.exportTiledColour(image, to: existing, fx: ["fxLowfi": 100], format: .jpeg)
+            try pipeline.exportTiledColour(image, to: existing, fx: ["fxMotion": 100, "fxMotionLength": 81], format: .jpeg)
             throw Failure.unexpectedSupport
         } catch ABAIPipeline.TiledExportError.requiresFullScene {
             guard try Data(contentsOf: existing) == sentinel else { throw Failure.mismatch }
