@@ -360,13 +360,14 @@ final class ABAICanvas2D {
             var loc = 0
             for ch in text {
                 let len = String(ch).utf16.count
-                attr.addAttribute(NSAttributedString.Key(kCTFontAttributeName as String), value: f.font(for: String(ch)), range: NSRange(location: loc, length: len))
+                let chosen = f.font(for: String(ch))
+                attr.addAttribute(NSAttributedString.Key(kCTFontAttributeName as String), value: ch == " " ? Self.spaceFont(chosen) : chosen, range: NSRange(location: loc, length: len))
                 loc += len
             }
             if state.letterSpacing != 0 { attr.addAttribute(NSAttributedString.Key(kCTKernAttributeName as String), value: state.letterSpacing, range: full) }
             // WebKit 合成粗體時，那個字型的每個字前進寬度多「字級÷36」
             for r in fake { attr.addAttribute(NSAttributedString.Key(kCTKernAttributeName as String), value: state.letterSpacing + f.size / 36, range: r) }
-            return wordShaped(attr)
+            return CTLineCreateWithAttributedString(attr)
         }
         var line = make([])
         guard f.wantsBold else { return TextLine(line: line, font: f, fakeBoldRuns: []) }
@@ -380,36 +381,19 @@ final class ABAICanvas2D {
         let runs = ((CTLineGetGlyphRuns(line) as? [CTRun]) ?? []).filter { f.needsFakeBold(runFont($0)) }
         return TextLine(line: line, font: f, fakeBoldRuns: runs)
     }
-    /// WebKit 以空白切段各自排版（空白前後不做字距調整）：CoreText 整行排會跨空白調字距，
-    /// 這裡把每段起點校正到「各段分開排版、寬度相加」的位置（差多少就加在前一個字的字距上）
-    private func wordShaped(_ attr: NSMutableAttributedString) -> CTLine {
-        let line = CTLineCreateWithAttributedString(attr)
-        let ns = attr.string as NSString, n = ns.length
-        guard n > 1, ns.range(of: " ").location != NSNotFound else { return line }
-        // 段落：連續非空白一段，每個空白自己一段
-        var starts: [Int] = [0]
-        for i in 1..<n where ns.character(at: i) == 32 || ns.character(at: i - 1) == 32 { starts.append(i) }
-        guard starts.count > 1 else { return line }
-        let key = NSAttributedString.Key(kCTKernAttributeName as String)
-        var expected: CGFloat = 0, prevDelta: CGFloat = 0, changed = false
-        for (k, st) in starts.enumerated() {
-            let end = k + 1 < starts.count ? starts[k + 1] : n
-            if k > 0 {
-                let actual = CTLineGetOffsetForStringIndex(line, st, nil)
-                let delta = expected - actual
-                let d = delta - prevDelta
-                if abs(d) > 0.001 {
-                    let i = st - 1
-                    let cur = (attr.attribute(key, at: i, effectiveRange: nil) as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
-                    attr.addAttribute(key, value: cur + d, range: NSRange(location: i, length: 1))
-                    changed = true
-                }
-                prevDelta = delta
-            }
-            let seg = CTLineCreateWithAttributedString(attr.attributedSubstring(from: NSRange(location: st, length: end - st)) as CFAttributedString)
-            expected += CGFloat(CTLineGetTypographicBounds(seg, nil, nil, nil))
-        }
-        return changed ? CTLineCreateWithAttributedString(attr) : line
+    /// 空白專用的字型實例（同一個字型，多一個不影響空白的 OpenType 設定）：字型不同 → CoreText 分段排版，
+    /// 空白前後就不會做字距調整（跟 WebKit 以空白切段排版一樣）。空白的寬度不變
+    private static var spaceFonts: [CTFont: CTFont] = [:]
+    private static let spaceFontLock = NSLock()
+    private static func spaceFont(_ f: CTFont) -> CTFont {
+        spaceFontLock.lock(); defer { spaceFontLock.unlock() }
+        if let hit = spaceFonts[f] { return hit }
+        let feat: [[CFString: Any]] = [[kCTFontOpenTypeFeatureTag: "liga", kCTFontOpenTypeFeatureValue: 0]]
+        let d = CTFontDescriptorCreateWithAttributes([kCTFontFeatureSettingsAttribute: feat] as CFDictionary)
+        let out = CTFontCreateCopyWithAttributes(f, 0, nil, d)
+        if spaceFonts.count > 256 { spaceFonts.removeAll() }
+        spaceFonts[f] = out
+        return out
     }
     private func runFont(_ run: CTRun) -> CTFont? {
         let attrs = CTRunGetAttributes(run) as NSDictionary
