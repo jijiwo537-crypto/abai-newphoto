@@ -107,6 +107,12 @@ async function nativeFrameTo(v: HTMLVideoElement, t: number): Promise<boolean> {
 }
 
 export async function encodeCanvasFrames(o: Parameters<typeof encodeCanvasFramesInner>[0]): Promise<Blob | null> {
+  // 存影片的過程中編輯畫面的影片會被一格一格跳時間點：聲音先關掉，存完再打開
+  const { suspendPreviewAudio, resumePreviewAudio } = await import('./videoSource');
+  suspendPreviewAudio();
+  try { return await encodeCanvasFramesSession(o); } finally { resumePreviewAudio(); }
+}
+async function encodeCanvasFramesSession(o: Parameters<typeof encodeCanvasFramesInner>[0]): Promise<Blob | null> {
   if (!isNative() || o.webOnly || !o.audioSources?.length) return encodeCanvasFramesInner(o);
   await openNativeFrames(o.audioSources).catch(() => {});
   try { return await encodeCanvasFramesInner(o); }

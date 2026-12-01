@@ -153,7 +153,7 @@ import { paintPattern, PatternOpts, isStripeLikeTex, stripeDirArg, gingAngleUi, 
 import { maskTextureSquashFromUi, maskTextureSquashToUi } from '../utils/maskTexture';
 import { PatternLayer } from './PatternLayer';
 import { ComposeStudio } from './ComposeStudio';
-import { VIDEO_ACCEPT, loadVideoEl, isVideoEl, currentVideoSource } from '../utils/videoSource';
+import { VIDEO_ACCEPT, loadVideoEl, isVideoEl, currentVideoSource, enablePreviewAudio, releasePreviewAudio, suspendPreviewAudio, resumePreviewAudio } from '../utils/videoSource';
 import { nativePathOf, fileSrc } from '../utils/nativeBridge';
 import { VideoGl } from '../utils/videoGl';
 import { normalizeImageFiles } from '../utils/imageLoader';
@@ -5293,8 +5293,10 @@ const VideoLayer: React.FC<{
       previous.load();
     }
     previewVideos.set(image.src, video);
+    enablePreviewAudio(video, image.src);   // 編輯時聽得到這段影片的聲音（App 裡；同一段影片只有一個出聲）
     return () => {
       if (previewVideos.get(image.src) === video) previewVideos.delete(image.src);
+      releasePreviewAudio(video);
     };
   }, [image.src]);
   useEffect(() => {
@@ -10801,6 +10803,12 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     };
   }, []);
   const [exportState, setExportState] = useState<'idle' | 'processing' | 'success'>('idle');
+  /* 存好那一頁：成品影片自己有聲音，編輯畫面的影片先靜音（不然兩個聲音疊在一起）；回到編輯再打開 */
+  useEffect(() => {
+    if (exportState !== 'success') return;
+    suspendPreviewAudio();
+    return () => resumePreviewAudio();
+  }, [exportState]);
   /* 存好了（成品頁）：匯出是記憶體用最多的時候，先把可以重建的快取放掉 ——
      不然按「繼續編輯」回去時再長一次，iPhone 可能直接把 App 重開（又播一次開場動畫） */
   useEffect(() => { if (exportState !== 'success') return; const t = setTimeout(() => trimMemory('background'), 400); return () => clearTimeout(t); }, [exportState]);
@@ -10849,11 +10857,40 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     if (finalImages.length === 0) return;
     const el = resultStripRef.current;
     if (!el) return;
+    /* 第一張、最後一張要能停在正中間：左右留白照「那一張實際多寬」算。
+       原本假設每張都是 80vw 寬，但很多比例（例如 9:16）是被高度限制住、實際比較窄，第一張就偏左；
+       圖還沒載入時寬度是 0，偏得更多。每次圖載入、尺寸改變都重算一次，並回到第一張 */
+    let userMoved = false;
+    const pad = () => {
+      const kids = Array.from(el.children) as HTMLElement[];
+      if (!kids.length) return;
+      // 電腦版寬螢幕是換行排列、不左右捲：不加留白
+      const ox = getComputedStyle(el).overflowX;
+      if (ox !== 'auto' && ox !== 'scroll') { el.style.paddingLeft = el.style.paddingRight = ''; return; }
+      const w = el.clientWidth;
+      const first = kids[0].offsetWidth, last = kids[kids.length - 1].offsetWidth;
+      if (!first || !w) return;
+      el.style.paddingLeft = `${Math.max(0, (w - first) / 2)}px`;
+      el.style.paddingRight = `${Math.max(0, (w - last) / 2)}px`;
+      if (!userMoved) el.scrollLeft = 0;
+    };
+    const onUser = () => { userMoved = true; };
+    el.addEventListener('touchstart', onUser, { passive: true });
+    el.addEventListener('wheel', onUser, { passive: true });
+    const media = Array.from(el.querySelectorAll<HTMLElement>('img,video')) as HTMLElement[];
+    for (const m of media) { m.addEventListener('load', pad); m.addEventListener('loadedmetadata', pad); }
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(pad) : null;
+    ro?.observe(el); for (const k of Array.from(el.children) as HTMLElement[]) ro?.observe(k);
+    pad();
     el.scrollLeft = 0;
     setResultIdx(0);
-    const t = setTimeout(() => { if (resultStripRef.current) resultStripRef.current.scrollLeft = 0; }, 60);
-    return () => clearTimeout(t);
-  }, [finalImages]);
+    const t = setTimeout(pad, 60);
+    return () => {
+      clearTimeout(t); ro?.disconnect();
+      el.removeEventListener('touchstart', onUser); el.removeEventListener('wheel', onUser);
+      for (const m of media) { m.removeEventListener('load', pad); m.removeEventListener('loadedmetadata', pad); }
+    };
+  }, [finalImages, exportState]);
   /* 頁數只放一個，固定在圖片下面 —— 跟著捲到中間的那一頁走，
      不用每張圖底下都掛一個。用 rAF 跟捲動，慣性滑完也對得上。 */
   useEffect(() => {
@@ -16881,7 +16918,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                           src={src}
                           autoPlay
                           loop
-                          muted
+                          muted={!isNative()}
                           playsInline
                           /* 匯出結果只是「看成品」，不該有播放器那一套控制項
                              （暫停、快轉、音量、AirPlay…）。拿掉 controls＝單純自動輪播；

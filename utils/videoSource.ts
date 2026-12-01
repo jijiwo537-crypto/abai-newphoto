@@ -156,8 +156,49 @@ export const parkVideoEl = (el: any) => {
 };
 
 /** 收掉一段影片：停下來、解掉解碼器、從角落拿走 */
+/* ── 編輯時聽得到影片的聲音（只在 App 裡：網頁瀏覽器不准有聲音的影片自動播放）─────────
+   同一段影片可能有好幾個播放元件（預覽、匯出、效果用），每段影片只讓一個出聲，不會重疊成回音。
+   存影片的過程中、存好那一頁播成品時，編輯畫面的聲音先關掉（suspend），結束再打開（resume） */
+const audible = new Map<string, HTMLVideoElement>();
+let audioSuspended = 0;
+const nativeApp = () => { try { return !!(window as any).Capacitor?.isNativePlatform?.(); } catch { return false; } };
+const audioKeyOf = new WeakMap<HTMLVideoElement, string>();
+/** 這個影片元件目前在不在畫面上用：不在（例如物件被刪掉、復原紀錄裡）就靜音，回來再出聲 */
+export const setPreviewAudioActive = (el: HTMLVideoElement, active: boolean) => {
+  const key = audioKeyOf.get(el);
+  if (!key) return;
+  if (active) enablePreviewAudio(el, key);
+  else { if (audible.get(key) === el) audible.delete(key); try { el.muted = true; } catch { /* ignore */ } }
+};
+export const enablePreviewAudio = (el: HTMLVideoElement | null | undefined, key: string | undefined) => {
+  if (!el || !key || !nativeApp()) return;
+  audioKeyOf.set(el, key);
+  const cur = audible.get(key);
+  if (cur && cur !== el && cur.isConnected && (cur.currentSrc || cur.src)) return;   // 這段影片已經有一個在出聲
+  audible.set(key, el);
+  if (!audioSuspended) { el.muted = false; (el as any).defaultMuted = false; el.removeAttribute('muted'); }
+};
+export const releasePreviewAudio = (el: any) => {
+  if (!isVideoEl(el)) return;
+  for (const [k, v] of audible) if (v === el) audible.delete(k);
+  try { el.muted = true; } catch { /* ignore */ }
+};
+export const suspendPreviewAudio = () => {
+  audioSuspended++;
+  for (const v of audible.values()) { try { v.muted = true; } catch { /* ignore */ } }
+};
+export const resumePreviewAudio = () => {
+  audioSuspended = Math.max(0, audioSuspended - 1);
+  if (audioSuspended) return;
+  for (const [k, v] of audible) {
+    if (!v.isConnected && !(v.currentSrc || v.src)) { audible.delete(k); continue; }
+    try { v.muted = false; } catch { /* ignore */ }
+  }
+};
+
 export const releaseVideoEl = (el: any) => {
   if (!isVideoEl(el)) return;
+  releasePreviewAudio(el);
   try {
     el.pause();
     el.removeAttribute('src');

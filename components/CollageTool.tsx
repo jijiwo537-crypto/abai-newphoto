@@ -117,7 +117,7 @@ import { ImportSpinner } from './BusySpinner';
 /* 影片：包成一個「長得跟 <img> 一樣」的來源，畫布那邊一行都不必改。
    詳細的理由與做法寫在 utils/videoSource.ts 的檔頭。 */
 import {
-  isVideoFile, isVideoEl, loadVideoEl, releaseVideoEl, videoToken, videoTokenOf,
+  isVideoFile, isVideoEl, loadVideoEl, releaseVideoEl, videoToken, videoTokenOf, enablePreviewAudio, suspendPreviewAudio, resumePreviewAudio, setPreviewAudioActive,
   videosIn, rewindVideos, playVideos, pauseVideos, longestDuration, videoFrame,
 } from '../utils/videoSource';
 /* IG 預覽跟經典拼圖共用同一顆元件 —— 同一份程式碼，兩邊不可能有差 */
@@ -3006,7 +3006,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         // 影片物件：vid 這個旗標是純資料，存得進去也讀得回來
         if (o.vid) {
           loadVideoEl(o.src)
-            .then(v => { bornVidsRef.current.add(v); put(v); })
+            .then(v => { bornVidsRef.current.add(v); enablePreviewAudio(v, o.src); put(v); })
             .catch(() => { /* 讀不回來就留一個空框 */ });
           return;
         }
@@ -3176,6 +3176,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (isVideoFile(file)) {
       loadVideoEl(url)
         .then(v => {
+          enablePreviewAudio(v, url);   // 編輯時聽得到這段影片的聲音（App 裡）
           place(v, v.videoWidth, v.videoHeight); addExtras();
           /* 第一格烤成小圖：編輯面板的濾鏡／特效卡片拿它畫縮圖（影片網址畫不出卡片） */
           void videoPoster(url).then(poster => { if (poster) setBaseVidPoster({ img: v, poster, src: url }); });
@@ -3556,6 +3557,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (isVideoFile(f)) {
       loadVideoEl(url).then(v => {
         bornVidsRef.current.add(v);
+        enablePreviewAudio(v, url);   // 編輯時聽得到這段影片的聲音（App 裡）
         /* 第一格烤成一張小圖當卡片牆的來源。長邊 512 綽綽有餘（卡片本身才 64px）。
            存成 blob 網址而不是 data 網址：data 網址是一條四萬字的字串，
            它會被塞進物件的指紋、快取鑰匙與歷史紀錄裡，每一次都要整條比一遍。 */
@@ -6710,6 +6712,19 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     });
   }, [objects]);
 
+  /* 編輯時的影片聲音：只有畫面上真的在用的影片出聲（刪掉的物件、換掉的底在復原紀錄裡留著元件，要靜音；復原回來再出聲） */
+  useEffect(() => {
+    const inUse = new Set<any>([imageState?.img, ...objects.map(o => o.img)]);
+    for (const v of bornVidsRef.current) setPreviewAudioActive(v, inUse.has(v));
+    if (isVideoEl(imageState?.img)) setPreviewAudioActive(imageState!.img as HTMLVideoElement, true);
+  }, [objects, imageState]);
+  /* 存好那一頁：成品影片自己有聲音，編輯畫面的影片先靜音（不然兩個聲音疊在一起）；回到編輯再打開 */
+  useEffect(() => {
+    if (saveState !== 'success') return;
+    suspendPreviewAudio();
+    return () => resumePreviewAudio();
+  }, [saveState]);
+
   /* 離開這個工具時把影片收乾淨（解碼器不收會一直佔著記憶體） */
   useEffect(() => () => {
     /* 收解碼器（el.load()）在主執行緒上是有成本的，而這裡正好落在
@@ -7852,7 +7867,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
               {finalIsVideo ? (
                 <video
                   src={finalImage}
-                  autoPlay loop muted playsInline
+                  autoPlay loop muted={!isNative()} playsInline
                   /* 匯出結果只是「看成品」，不該有播放器那一套控制項
                      （暫停、快轉、進度條、AirPlay…）。拿掉 controls＝單純自動輪播；
                      再擋掉子母畫面與長按跳出的原生選單。 */
