@@ -92,8 +92,11 @@ final class ABAIPipeline {
            原生如果照樣跑一次，多出來的抖色會被後面的銳化之類放大 */
         let identity = filmTex == nil && [p.brightness, p.exposure, p.contrast, p.highlights, p.shadows, p.whites, p.blacks, p.temp, p.tint, p.sat, p.vib].allSatisfy { $0 == 0 }
         var cur: MTLTexture = src
-        if !identity {
-            guard dev.run(dev.prepare(p, filmSize: filmSize), src: src, film: filmTex, dst: coloured, dither: dither) else { lastError = "色彩失敗"; return nil }
+        let sharpen = num("sharpen")
+        guard sharpen.isFinite, (0...100).contains(sharpen) else { lastError = "銳化參數超出範圍"; return nil }
+        if !identity || sharpen > 0 {
+            guard dev.run(dev.prepare(p, filmSize: filmSize), src: src, film: filmTex, dst: coloured,
+                          dither: dither, editorSharpen: sharpen, identityColour: identity) else { lastError = "色彩失敗"; return nil }
             cur = coloured
         }
         // 2. 光學
