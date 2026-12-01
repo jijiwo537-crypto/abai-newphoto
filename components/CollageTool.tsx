@@ -5635,8 +5635,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const drag = (globalDrag.current ??= document.createElement('canvas'));
       photoRegionRef.current = { ...region, globalFx: undefined };
       globalInner.current = true; forceFullPreviewRef.current = true;
+      const tR = performance.now();
       try { renderScene(drag, comp.sC, true); } catch { return false; }
       finally { globalInner.current = false; forceFullPreviewRef.current = keepForce; photoRegionRef.current = keep; }
+      ((globalThis as any).__globalCompStats ||= { render: [], fx: [], liveRender: [], liveFx: [] }).liveRender ||= [];
+      (globalThis as any).__globalCompStats.liveRender.push(performance.now() - tR);
       forgetPhotoFxSource(drag); markDirectSource(drag); src = drag;
       comp.key = 'stale';                                            // 下一次正式重畫一定重拼
     }
@@ -5644,6 +5647,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const out = (globalOut.current ??= document.createElement('canvas'));
     let G: HTMLCanvasElement;
     try { G = applyPhotoFx(src, src.width, src.height, gfx, { cacheSource: true, gpuSurface: true, out, liveStrength: true }); } catch { return false; }
+    { const gs = ((globalThis as any).__globalCompStats ||= { render: [], fx: [] }); (gs.liveFx ||= []).push(performance.now() - t1); }
     if (G.isConnected && G !== globalOverlay.current) return false;      // 別處正在顯示的畫布，不搶
     if (globalOverlay.current && globalOverlay.current !== G) hideGlobalOverlay();
     placeOverMain(G, main); G.style.display = '';

@@ -802,13 +802,15 @@ async function scenarioPro(run: string) {
         click(b); await sleep(700);
         const sl = visibleSliders()[0]; if (!sl) { lines.push(`✗ 「${name}」沒有滑桿`); allOk = false; continue; }
         const q = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] as number[] }); const f0 = q.frames, b0 = q.bakes.length;
-        const gs = ((globalThis as any).__globalCompStats ||= { render: [] as number[], fx: [] as number[] }); const r0 = gs.render.length, x0 = gs.fx.length;
+        const gs = ((globalThis as any).__globalCompStats ||= { render: [] as number[], fx: [] as number[] }); gs.liveRender ||= []; gs.liveFx ||= [];
+        const r0 = gs.render.length, x0 = gs.fx.length, lr0 = gs.liveRender.length, lf0 = gs.liveFx.length;
         const fl = await dragSlider(sl, 60);
         const shown = q.frames - f0, bakes = (q.bakes as number[]).slice(b0).sort((a, b) => a - b);
         // 套了整體濾鏡時：每一格「重拼整張」跟「套整體濾鏡」各花多久（決定要優化哪一段）
         const med = (a: number[]) => a.length ? a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)].toFixed(0) : '-';
         const rr = (gs.render as number[]).slice(r0), xx = (gs.fx as number[]).slice(x0);
-        if (rr.length || xx.length) lines.push(`（${name}：重拼整張 ${rr.length} 次、中位 ${med(rr)}ms；套整體濾鏡 ${xx.length} 次、中位 ${med(xx)}ms）`);
+        const lr = (gs.liveRender as number[]).slice(lr0), lf = (gs.liveFx as number[]).slice(lf0);
+        if (rr.length || xx.length || lr.length || lf.length) lines.push(`（${name}：拖動中每格 重拼 ${lr.length} 次、中位 ${med(lr)}ms；套整體濾鏡 ${lf.length} 次、中位 ${med(lf)}ms｜放手後 重拼 ${rr.length} 次 ${med(rr)}ms、套濾鏡 ${xx.length} 次 ${med(xx)}ms）`);
         const bakeMed = bakes.length ? bakes[Math.floor(bakes.length / 2)].toFixed(0) : '-';
         const ok = smooth(fl) && shown >= 40; if (!ok) allOk = false;
         lines.push(`${ok ? '✓' : '✗'} ${name}：${fmt(fl)}；拖 60 格畫面實際換了 ${shown} 次；背景算色表中位 ${bakeMed}ms（${bakes.length} 次）`);
