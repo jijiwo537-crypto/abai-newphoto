@@ -9,9 +9,21 @@ private let adjustments: [String: Any] = ["exposure": 20, "temp": -19, "sat": 15
 
 private enum Failure: Error { case mismatch, badImage, unexpectedSupport }
 
+private func fixturePixels(width: Int, height: Int) -> Data {
+    let count = width * height * 4
+    var pixels = Data(count: count)
+    pixels.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
+        for i in 0..<count {
+            let value = (i * 37 + i / 19) % 256
+            bytes[i] = i % 4 == 3 ? UInt8.max : UInt8(value)
+        }
+    }
+    return pixels
+}
+
 private func verifyStrips() throws {
     let w = 101, h = 83
-    let data = Data((0..<w * h * 4).map { i in UInt8(i % 4 == 3 ? 255 : (i * 37 + i / 19) % 256) })
+    let data = fixturePixels(width: w, height: h)
     guard let expected = pipeline.render([UInt8](data), w, h, adjustments) else { throw Failure.badImage }
     for rows in [1, 7, 32] {
         var result = Data()
@@ -31,7 +43,7 @@ private func verifyStrips() throws {
 
 private func verifySpatialEffects() throws {
     let w = 873, h = 911
-    let source = Data((0..<w * h * 4).map { i in UInt8(i % 4 == 3 ? 255 : (i * 37 + i / 19) % 256) })
+    let source = fixturePixels(width: w, height: h)
     let cases: [(String, [String: Any], ABAIOptics.TiledEffect)] = [
         ("模糊", ["blur": 75], .blur(amount: 75)),
         ("柔焦", ["soft": 63, "softThreshold": 31, "softRadius": 47, "softColor": 20],
@@ -62,7 +74,7 @@ private func verifySpatialEffects() throws {
 
 private func verifySpecialEffects() throws {
     let w = 287, h = 213
-    let source = Data((0..<w * h * 4).map { i in UInt8(i % 4 == 3 ? 255 : (i * 37 + i / 19) % 256) })
+    let source = fixturePixels(width: w, height: h)
     let cases: [(String, [String: Double])] = [
         ("低保真", ["fxLowfi": 90, "fxLowfiAberration": 72]),
         ("區塊錯位", ["fxBlocks": 100, "fxBlocksDensity": 100, "fxBlocksAmount": 50, "fxBlocksSeed": 42]),
@@ -124,7 +136,7 @@ private func scene(_ width: Int, _ height: Int) -> CIImage {
 
 private func verifyLowfiSharedHalo() throws {
     let width = 242, height = 817
-    let source = Data((0..<width * height * 4).map { i in UInt8(i % 4 == 3 ? 255 : (i * 37 + i / 19) % 256) })
+    let source = fixturePixels(width: width, height: height)
     let engine = ABAIFx.shared
     guard let atlas = ABAIPipeline.loadLowfiAtlas(URL(fileURLWithPath: "public/native/lowfi-lut.png")) else { throw Failure.badImage }
     engine.lowfiAtlas = atlas
