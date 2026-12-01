@@ -223,10 +223,19 @@ const compile = (gl: WebGL2RenderingContext, type: number, src: string) => {
   return sh;
 };
 
+/* 來源畫布這一格只有一小塊變了（例如拼圖裡只調了一張照片）：呼叫端標記那一塊，
+   setSourceImage 就只重傳那一塊（texSubImage2D），不必整張重傳 —— 結果跟整張重傳逐位元相同。
+   只在 GPU 上那張貼圖確定就是「同一張畫布的上一次」時才這樣做，其他情況一律整張傳 */
+const dirtyRects = new WeakMap<HTMLCanvasElement, { x: number; y: number; w: number; h: number }>();
+export function markSourceDirtyRect(canvas: HTMLCanvasElement, rect: { x: number; y: number; w: number; h: number }) { dirtyRects.set(canvas, rect); }
+let dirtyScratch: HTMLCanvasElement | null = null;
+
 export class LutGpu {
   private gl: WebGL2RenderingContext;
   private prog: WebGLProgram;
   private imgTex: WebGLTexture;
+  /** 上一次整張傳上來的畫布、那時的貼圖與世代（判斷能不能只補一小塊） */
+  private lastImage: HTMLCanvasElement | null = null; private lastImageTex: WebGLTexture | null = null; private lastImageGen = -1;
   private lutTex: WebGLTexture;
   private plainTex: WebGLTexture|null=null;
   private lastLut:Uint8Array|null=null;
@@ -425,9 +434,26 @@ export class LutGpu {
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
-    try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image); }
+    const dirty = dirtyRects.get(image); dirtyRects.delete(image);
+    const canPatch = !!dirty && this.lastImage === image && this.lastImageTex === this.imgTex && this.lastImageGen === this.srcGen && this.srcW === w && this.srcH === h;
+    try {
+      if (canPatch) {
+        // 只補變了的那一塊：先原樣複製到一張小畫布（1:1、不縮放，位元組不變），再傳到貼圖的對應位置
+        const x = Math.max(0, Math.floor(dirty!.x)), y = Math.max(0, Math.floor(dirty!.y));
+        const rw = Math.min(w, Math.ceil(dirty!.x + dirty!.w)) - x, rh = Math.min(h, Math.ceil(dirty!.y + dirty!.h)) - y;
+        if (rw > 0 && rh > 0) {
+          const sc = (dirtyScratch ||= document.createElement('canvas'));
+          if (sc.width !== rw) sc.width = rw; if (sc.height !== rh) sc.height = rh;
+          const g = sc.getContext('2d')!;
+          g.globalCompositeOperation = 'copy'; g.imageSmoothingEnabled = false;
+          g.drawImage(image, x, y, rw, rh, 0, 0, rw, rh);
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, sc);
+        }
+      } else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    }
     finally { gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.BROWSER_DEFAULT_WEBGL); }
     this.srcW = w; this.srcH = h; this.srcGen++;
+    this.lastImage = image; this.lastImageTex = this.imgTex; this.lastImageGen = this.srcGen;
     if (this.shared) return true;
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
     return true;

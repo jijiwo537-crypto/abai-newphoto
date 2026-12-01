@@ -149,6 +149,7 @@ const warmedPatternIcons=new Set<string>();
 
 import { pushHistory as pushHistoryEntry } from '../utils/history';
 import { randomHoles } from '../utils/collageHoleGen';
+import { markSourceDirtyRect } from '../utils/lutGpu';
 import { switchLayout, occupancySlider, occupancyFromSlider, occupancyLabel, CANVAS_RATIO_BUTTONS, ratioButtonActive, nextCanvasRatio, customMaskTransform, placeBasePhoto, pickPattern, rotateAllHoles } from '../utils/collageActions';
 import { AROUND, FULL, type CanvasRatio, CANVAS_RATIO_VALUES, isCanvasRatio, canvasRatioValue, cropSizeToRatio, aroundK, aroundB, maskDims, layoutGeometry, collageSizeOf, creativePreviewFit, resolveMaskPhotoTransform } from '../utils/collageGeometry';
 export { creativePreviewFit, resolveMaskPhotoTransform };
@@ -5622,7 +5623,21 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const globalOverlay = useRef<HTMLCanvasElement | null>(null), globalSettle = useRef(0), globalDrag = useRef<HTMLCanvasElement | null>(null);
   const hideGlobalOverlay = () => { const o = globalOverlay.current; if (o) { o.style.display = 'none'; o.remove(); globalOverlay.current = null; } };
   /** 調整「全部照片」時蓋在預覽上的那一層。做不到（還沒有拼好的那張、畫面放大中…）就回 false，照原本的方式畫 */
-  const showGlobalOverlay = (gfx: PhotoFx, recompose = false): boolean => {
+  /** 只調一張照片時：拼好的整張圖上那一張會變的範圍（那一格＋無縫羽化最多伸進鄰格的寬度＋邊緣 4px）。
+   *  GPU 上的來源只重傳這一塊（見 utils/lutGpu markSourceDirtyRect），結果跟整張重傳逐位元相同 */
+  const photoDirtyRect = (index: number, sC: number) => {
+    const region = photoRegionRef.current, t = imageTransform;
+    if (!region || !imageState || !t) return null;
+    const offsC = layoutGeometry(layout, imageState.baseW * sC, imageState.baseH * sC, maskScaleValue.current, canvasRatio);
+    const rw = t.w * sC, rh = t.h * sC, rects = regionRects(region, rw, rh), r = rects[index];
+    if (!r) return null;
+    // 無縫羽化最寬＝最小那一格短邊的 25%（seamGeometry：.012＋.238）；沒開無縫也留著，寧可多傳一點
+    const smallest = Math.min(...rects.map(q => Math.min(q.w * rw, q.h * rh)));
+    const pad = smallest * 0.25 + 4;
+    const x = offsC.ix + t.x * sC + r.x * rw - pad, y = offsC.iy + t.y * sC + r.y * rh - pad;
+    return { x, y, w: r.w * rw + pad * 2, h: r.h * rh + pad * 2 };
+  };
+  const showGlobalOverlay = (gfx: PhotoFx, recompose = false, dirtyIndex = -1): boolean => {
     const main = canvasRef.current, comp = globalComp.current;
     if (!main || !comp || !comp.sC || viewT.k !== 1 || !main.parentElement || !hasPhotoFx(gfx)) return false;
     let src = comp.canvas;
@@ -5641,6 +5656,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       ((globalThis as any).__globalCompStats ||= { render: [], fx: [], liveRender: [], liveFx: [] }).liveRender ||= [];
       (globalThis as any).__globalCompStats.liveRender.push(performance.now() - tR);
       forgetPhotoFxSource(drag); markDirectSource(drag); src = drag;
+      // 只調了一張照片：GPU 只重傳那一張的範圍（其他地方跟上一格一模一樣）
+      if (dirtyIndex >= 0) { const d = photoDirtyRect(dirtyIndex, comp.sC); if (d) markSourceDirtyRect(drag, d); }
       comp.key = 'stale';                                            // 下一次正式重畫一定重拼
     }
     const t1 = performance.now();
@@ -9223,7 +9240,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                     const gfx = simple && 'fx' in d && nextRegion.globalFx && hasPhotoFx(nextRegion.globalFx as PhotoFx) ? nextRegion.globalFx as PhotoFx : null;
                     if (gfx) {
                       photoRegionRef.current = nextRegion;
-                      if (showGlobalOverlay(gfx, true)) {
+                      if (showGlobalOverlay(gfx, true, editRegionIndex)) {
                         if (globalSettle.current) clearTimeout(globalSettle.current);
                         globalSettle.current = window.setTimeout(() => { globalSettle.current = 0; hideGlobalOverlay(); globalLast.current = null; commitRegion(photoRegionRef.current!, true); }, 280);
                         return;
