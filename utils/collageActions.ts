@@ -141,3 +141,10 @@ export function nextCanvasRatio(current: string, portrait: string, landscape: st
 }
 /** 比例那排要畫什麼 */
 export const ratioButtons = (current: string) => CANVAS_RATIO_BUTTONS.map(([label, portrait, landscape]) => ({ label, portrait, landscape, active: ratioButtonActive(current, portrait, landscape) }));
+
+/* ── 自訂遮罩圖：上傳後的初始擺放（跟 CollageTool.handleMaskImageUpload 一樣：鋪滿遮罩那一塊） ── */
+import { layoutGeometry, resolveMaskPhotoTransform } from './collageGeometry';
+export function customMaskTransform(layout: string, baseW: number, baseH: number, maskScale: number, canvasRatio: any, imgW: number, imgH: number) {
+  const geo = layoutGeometry(layout, baseW, baseH, maskScale, canvasRatio);
+  return resolveMaskPhotoTransform(null, imgW, imgH, geo.mw, geo.mh);
+}

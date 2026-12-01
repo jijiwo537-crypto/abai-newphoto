@@ -149,7 +149,7 @@ const warmedPatternIcons=new Set<string>();
 
 import { pushHistory as pushHistoryEntry } from '../utils/history';
 import { randomHoles } from '../utils/collageHoleGen';
-import { switchLayout, occupancySlider, occupancyFromSlider, occupancyLabel, CANVAS_RATIO_BUTTONS, ratioButtonActive, nextCanvasRatio } from '../utils/collageActions';
+import { switchLayout, occupancySlider, occupancyFromSlider, occupancyLabel, CANVAS_RATIO_BUTTONS, ratioButtonActive, nextCanvasRatio, customMaskTransform } from '../utils/collageActions';
 import { AROUND, FULL, type CanvasRatio, CANVAS_RATIO_VALUES, isCanvasRatio, canvasRatioValue, cropSizeToRatio, aroundK, aroundB, maskDims, layoutGeometry, collageSizeOf, creativePreviewFit, resolveMaskPhotoTransform } from '../utils/collageGeometry';
 export { creativePreviewFit, resolveMaskPhotoTransform };
 import { preferredVideoFrameRate } from '../utils/videoFrameRate';
@@ -3235,13 +3235,13 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const img = new Image();
     img.onload = () => {
       if (!imageState) return;
-      const geo = layoutGeometry(layout, imageState.baseW, imageState.baseH, maskScale, canvasRatio);
       if (maskDraftUrlRef.current && maskDraftUrlRef.current !== url) {
         try { URL.revokeObjectURL(maskDraftUrlRef.current); } catch { /* ignore */ }
       }
       maskDraftUrlRef.current = url;
       setMaskImageState({ img, src: url });
-      setMaskTransform(resolveMaskPhotoTransform(null, img.width, img.height, geo.mw, geo.mh));
+      // 初始擺放在 utils/collageActions（原生拼圖畫面同一份）
+      setMaskTransform(customMaskTransform(layout, imageState.baseW, imageState.baseH, maskScale, canvasRatio, img.width, img.height));
       setMaskSelected(false);
       setSelectedTarget(null);
     };

@@ -70,7 +70,8 @@ final class ABAICollageSettingPanel: UIView {
     var onOccupancyBegin: (() -> Void)?, onOccupancy: ((Double) -> String)?, onOccupancyEnd: (() -> Void)?
     private var icons: [ABAILayoutIcon] = []
     private let occBox = UIView(), occValue = UILabel(), occSlider = ABAIPremiumSlider()
-    var onMaskColor: (() -> Void)?
+    var onMaskColor: (() -> Void)?, onMaskUpload: (() -> Void)?, onMaskReset: (() -> Void)?
+    private var customMask = false
     /// 比例（右上，網頁 data-photo-ratio-control）：按鈕依共用核心 ratioButtons
     var onRatio: ((String, String) -> Void)?
     private let ratioBox = UIView(), ratioGrid = UIStackView()
@@ -108,9 +109,11 @@ final class ABAICollageSettingPanel: UIView {
         maskLabel.font = UIFont.systemFont(ofSize: 10, weight: .bold); maskLabel.textColor = ABAIUI.label
         maskSwatch.layer.cornerRadius = 4; maskSwatch.layer.borderWidth = 1; maskSwatch.layer.borderColor = UIColor.white.withAlphaComponent(0.1).cgColor
         maskSwatch.accessibilityLabel = "遮罩顏色"
-        maskSwatch.addAction(UIAction { [weak self] _ in self?.onMaskColor?() }, for: .touchUpInside)
+        maskSwatch.addAction(UIAction { [weak self] _ in guard let self = self else { return }; if self.customMask { self.onMaskReset?() } else { self.onMaskColor?() } }, for: .touchUpInside)
         maskUpload.setAttributedTitle(NSAttributedString(string: "上傳", attributes: [.font: UIFont.systemFont(ofSize: 9, weight: .bold), .foregroundColor: UIColor.black, .kern: 0.5]), for: .normal)
-        maskUpload.backgroundColor = .white; maskUpload.layer.cornerRadius = 4; maskUpload.isEnabled = false; maskUpload.alpha = 0.35
+        maskUpload.backgroundColor = .white; maskUpload.layer.cornerRadius = 4
+        maskUpload.accessibilityLabel = "上傳遮罩圖片"
+        maskUpload.addAction(UIAction { [weak self] _ in self?.onMaskUpload?() }, for: .touchUpInside)
         maskUpload.contentEdgeInsets = UIEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
         [maskLabel, maskSwatch, maskUpload].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; maskRow.addSubview($0) }
         // 比例：小標「比例」（網頁沒有 uppercase）＋高 36 的五格（底 #111、框 #222、內距 4、圓角 6、格距 4）
@@ -182,8 +185,13 @@ final class ABAICollageSettingPanel: UIView {
         texture.apply(m)
         textureCollapse.isActive = texture.isHidden
     }
-    func refreshMask(color: String, layout: String) {
-        maskSwatch.backgroundColor = UIColor(hexString: color)
+    func refreshMask(color: String, layout: String, custom: Bool = false) {
+        // 有自訂遮罩圖：色塊換成「還原素色」（網頁 ReplayIcon）
+        customMask = custom && layout != "image-full"
+        maskSwatch.backgroundColor = customMask ? .clear : UIColor(hexString: color)
+        maskSwatch.setImage(customMask ? UIImage(systemName: "arrow.counterclockwise", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)) : nil, for: .normal)
+        maskSwatch.tintColor = .white
+        maskSwatch.accessibilityLabel = customMask ? "還原素色" : "遮罩顏色"
         maskLabel.text = layout == "image-full" ? "遮罩顏色" : "自訂遮罩"
         maskUpload.isHidden = layout == "image-full"
     }

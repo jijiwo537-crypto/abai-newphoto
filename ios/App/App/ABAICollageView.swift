@@ -1,4 +1,6 @@
 import UIKit
+import PhotosUI
+import UniformTypeIdentifiers
 
 /// 原生創意拼圖的畫面：拼圖（CALayer）＋選取框（獨立圖層，不跟拼圖重畫搶時間）＋手勢。
 /// ‧ 拼圖由 ABAICollageDocument 在背景佇列畫好再換上（主執行緒不卡）
@@ -187,7 +189,7 @@ final class ABAICollageView: UIView, UIGestureRecognizerDelegate {
 }
 
 /// 原生創意拼圖畫面：上方關閉／復原／重做，中間拼圖，下方分頁面板（QA 從網頁開啟原生拼圖比對用）
-final class ABAICollageViewController: UIViewController {
+final class ABAICollageViewController: UIViewController, PHPickerViewControllerDelegate {
     let collage: ABAICollageView
     private let panel = ABAICollageEditorPanel()
     private let undoButton = UIButton(type: .system), redoButton = UIButton(type: .system)
@@ -255,6 +257,13 @@ final class ABAICollageViewController: UIViewController {
             if self.collage.document.tapRatio(portrait: p, landscape: l) { self.collage.documentChanged() }
             self.refresh()
         }
+        // 自訂遮罩：系統照片選擇器（不用相簿權限）→ 複製到 App 的資料夾 → 照 EXIF 轉正、限制解析度讀進來
+        panel.setting.onMaskUpload = { [weak self] in
+            var cfg = PHPickerConfiguration(); cfg.filter = .images; cfg.selectionLimit = 1
+            let p = PHPickerViewController(configuration: cfg); p.delegate = self
+            self?.present(p, animated: true)
+        }
+        panel.setting.onMaskReset = { [weak self] in self?.collage.document.clearCustomMask(); self?.collage.documentChanged(); self?.refresh() }
         [collage, close, undoButton, redoButton, panel].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; view.addSubview($0) }
         let g = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
@@ -272,11 +281,27 @@ final class ABAICollageViewController: UIViewController {
         undoButton.isEnabled = collage.document.canUndo; redoButton.isEnabled = collage.document.canRedo
         undoButton.tintColor = undoButton.isEnabled ? .white : ABAIUI.tabOff; redoButton.tintColor = redoButton.isEnabled ? .white : ABAIUI.tabOff
         panel.setting.refresh(layout: collage.document.layout)
-        panel.setting.refreshMask(color: collage.document.maskColor, layout: collage.document.layout)
+        panel.setting.refreshMask(color: collage.document.maskColor, layout: collage.document.layout, custom: collage.document.hasCustomMask)
         panel.setting.refreshTexture(collage.document.textureModel())
         panel.setting.refreshRatio(collage.document.ratioButtons())
         let o = collage.document.occupancy()
         panel.setting.refreshOccupancy(value: o.value, max: o.max, label: o.label, disabled: o.disabled)
+    }
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard let item = results.first?.itemProvider, item.hasItemConformingToTypeIdentifier(UTType.image.identifier) else { return }
+        item.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { [weak self] url, _ in
+            // 暫存檔只在這個區塊裡有效：先複製出來，再到背景讀
+            guard let url = url, let kept = ABAICollageDocument.persistPhoto(url) else { return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                guard let r = QAPlugin.loadCollagePhoto(kept.path) else { return }
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    self.collage.document.setCustomMask(path: kept.path, image: r.img)
+                    self.collage.documentChanged(); self.refresh()
+                }
+            }
+        }
     }
     @objc private func closeTapped() { dismiss(animated: true) }
 }

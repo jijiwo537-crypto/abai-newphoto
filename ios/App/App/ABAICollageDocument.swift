@@ -176,6 +176,28 @@ final class ABAICollageDocument {
         checkpoint(); state["canvasRatio"] = next
         return true
     }
+    /// 照片存放處（App 自己的資料夾：草稿之後還讀得到；系統選擇器給的暫存檔會被清掉）
+    static func persistPhoto(_ src: URL) -> URL? {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("collage-photos", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dst = dir.appendingPathComponent(UUID().uuidString + "." + (src.pathExtension.isEmpty ? "jpg" : src.pathExtension.lowercased()))
+        do { try FileManager.default.copyItem(at: src, to: dst); return dst } catch { return nil }
+    }
+    /// 自訂遮罩圖（網頁 handleMaskImageUpload）：記一步、換上遮罩圖、照共用核心 customMaskTransform 鋪滿遮罩那一塊
+    func setCustomMask(path: String, image: CGImage) {
+        guard let im = state["imageState"] as? [String: Any] else { return }
+        // 每張遮罩圖一個代號：復原回上一張時，照片代號還指向原本那張
+        let key = "mask:" + UUID().uuidString
+        let t = coreCall("customMaskTransform", [layout, im["baseW"] ?? 0, im["baseH"] ?? 0, maskScale, canvasRatio, image.width, image.height])
+        checkpoint()
+        setImage(key, image)
+        state["maskImageState"] = ["src": path, "img": ["__img": key]]
+        if let t = t { state["maskTransform"] = t }
+    }
+    /// 還原素色（網頁「還原素色」按鈕）
+    func clearCustomMask() { guard state["maskImageState"] != nil, !(state["maskImageState"] is NSNull) else { return }; checkpoint(); state["maskImageState"] = NSNull() }
+    var hasCustomMask: Bool { (state["maskImageState"] as? [String: Any]) != nil }
+
     /// 目前的排版
     var layout: String { state["layout"] as? String ?? "mask-bottom" }
     /// 點了排版按鈕：回傳有沒有改（有改就已經記了一步復原）
