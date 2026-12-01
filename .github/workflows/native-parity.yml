@@ -75,7 +75,8 @@ on:
   workflow_dispatch:
 # GitHub 的 Mac 測試機容量很少：同一時間只跑一輪（後來的排隊；排隊中只留最新的一輪），不然互相搶機器、排 15 分鐘就被放棄
 concurrency:
-  group: native-parity-mac
+  # 每個分支各自排隊：不同分支（Claude 的 main、Codex 的 PR）不會互相把排隊中的那一次取消
+  group: native-parity-mac-${{ github.head_ref || github.ref }}
   cancel-in-progress: false
 jobs:
   golden:
