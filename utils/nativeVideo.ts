@@ -1,7 +1,7 @@
 /* 原生影片輸出（對應 ios/App/App/VideoWriterPlugin.swift）：硬體 HEVC、切到背景也能編完。
  * 網頁版回 null，呼叫端照舊用 WebCodecs。 */
 import { nativePlugin, fileSrc, blobToBase64 } from './nativeBridge';
-import { writeNativeFileFast, nativeImage } from './nativeImage';
+import { writeNativeFileFast, nativeImage, pixelsToNativeFile } from './nativeImage';
 
 interface VideoWriterApi {
   begin(o: { width: number; height: number; fps: number; bitrate: number; codec: 'hevc' | 'h264' }): Promise<{ id: number }>;
@@ -57,7 +57,10 @@ export async function encodeCanvasFramesNative(o: {
   };
   /* 量測（寫進穩定性紀錄）：每格畫、擷取（JPEG）、傳給原生各花多久、每格多大 —— 決定要不要改成直接傳原始像素 */
   const t0 = performance.now();
-  let drawMs = 0, shotMs = 0, sendMs = 0, bytes = 0;
+  let drawMs = 0, shotMs = 0, sendMs = 0, bytes = 0, rawFrames = 0;
+  /* 太大的畫面（每格超過約 370 萬像素＝15MB，最多 3 格同時在路上）不試原始像素：記憶體會一下子多出上百 MB */
+  let rawMode = (o.frames >= 20 && o.canvas.width * o.canvas.height <= 2560 * 1440 ? 'probe' : 'off') as 'probe' | 'on' | 'off';
+  const probe = { raw: [] as number[], jpeg: [] as number[], choice: '' };
   let chain: Promise<void> = Promise.resolve();
   const pending: Promise<void>[] = [];
   let failure: unknown = null;
@@ -68,13 +71,43 @@ export async function encodeCanvasFramesNative(o: {
       { const td = performance.now(); await o.draw(i, i / fps); drawMs += performance.now() - td; }
       /* iOS 的 toBlob 偶爾永遠不回來（見 utils/blobUrl）：15 秒沒回來就當這一格失敗（整段交給網頁編碼器重做），不會永遠卡住 */
       const ts = performance.now();
-      const shot = within(new Promise<Blob | null>(r => o.canvas.toBlob(r, 'image/jpeg', 0.92)), 15000, '擷取畫面').then(b => { shotMs += performance.now() - ts; bytes += b?.size || 0; return b; });
       const index = i;
+      /* 原始像素（沒有 JPEG 的有損壓縮，畫質比較好）：前 10 格兩種各試 5 格，原始像素每格的「擷取＋傳原生」
+         不比 JPEG 慢超過 15% 就全程用它，不然照舊用 JPEG。讀不到像素（例如有透明）的那一格自動改用 JPEG */
+      const tryRaw = rawMode === 'on' || (rawMode === 'probe' && i >= 5 && i < 10);
+      let rawPath: Promise<string | null> | null = null;
+      if (tryRaw) {
+        try {
+          const ctx = o.canvas.getContext('2d') as CanvasRenderingContext2D | null;
+          if (ctx) {
+            const px = ctx.getImageData(0, 0, o.canvas.width, o.canvas.height, { colorSpace: 'srgb' } as any).data;
+            rawPath = pixelsToNativeFile(px, o.canvas.width, o.canvas.height, false).catch(() => null);
+          }
+        } catch { rawPath = null; }
+      }
+      const shot: Promise<Blob | null> = rawPath ? Promise.resolve(null)
+        : within(new Promise<Blob | null>(r => o.canvas.toBlob(r, 'image/jpeg', 0.92)), 15000, '擷取畫面');
       chain = chain.then(async () => {
         if (failure) return;
-        const blob = await shot;
-        if (!blob) throw new Error('frame encode failed');
-        { const tt = performance.now(); await sendFrame(blob, index); sendMs += performance.now() - tt; }
+        const path = rawPath ? await rawPath : null;
+        if (path) {
+          shotMs += performance.now() - ts;
+          const tt = performance.now();
+          await within(p.append({ id, path, index }), 15000, '寫入畫面');
+          sendMs += performance.now() - tt; rawFrames++;
+          if (index >= 5 && index < 10) probe.raw.push(performance.now() - ts);
+        } else {
+          const blob = rawPath ? await within(new Promise<Blob | null>(r => o.canvas.toBlob(r, 'image/jpeg', 0.92)), 15000, '擷取畫面') : await shot;
+          if (!blob) throw new Error('frame encode failed');
+          shotMs += performance.now() - ts; bytes += blob.size;
+          const tt = performance.now(); await sendFrame(blob, index); sendMs += performance.now() - tt;
+          if (index < 5) probe.jpeg.push(performance.now() - ts);
+        }
+        if (rawMode === 'probe' && index === 9) {
+          const avg = (a: number[]) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : Infinity;
+          rawMode = probe.raw.length >= 3 && avg(probe.raw) <= avg(probe.jpeg) * 1.15 ? 'on' : 'off';
+          probe.choice = `原始像素每格 ${avg(probe.raw).toFixed(0)}ms vs JPEG ${avg(probe.jpeg).toFixed(0)}ms → ${rawMode === 'on' ? '用原始像素' : '用 JPEG'}`;
+        }
         o.onProgress?.((index + 1) / o.frames);
       }).catch(e => { failure = failure || e; });
       pending.push(chain);
@@ -99,7 +132,7 @@ export async function encodeCanvasFramesNative(o: {
     const { path } = fin;
     try {
       const n = Math.max(1, o.frames), { stabilityLog } = await import('./stability');
-      stabilityLog(`ℹ️ 影片匯出：${o.canvas.width}×${o.canvas.height}、${o.frames} 格、共 ${((performance.now() - t0) / 1000).toFixed(1)} 秒（每格 畫 ${(drawMs / n).toFixed(0)}ms、擷取 ${(shotMs / n).toFixed(0)}ms、傳原生 ${(sendMs / n).toFixed(0)}ms、${(bytes / n / 1024).toFixed(0)}KB）；收尾 ${((performance.now() - tf) / 1000).toFixed(1)} 秒；聲音 ${fin.audio ? '有' : audio.length ? '沒成功' : '原始影片沒有可用的'}`);
+      stabilityLog(`ℹ️ 影片匯出：${o.canvas.width}×${o.canvas.height}、${o.frames} 格、共 ${((performance.now() - t0) / 1000).toFixed(1)} 秒（每格 畫 ${(drawMs / n).toFixed(0)}ms、擷取 ${(shotMs / n).toFixed(0)}ms、傳原生 ${(sendMs / n).toFixed(0)}ms、JPEG 平均 ${(bytes / Math.max(1, n - rawFrames) / 1024).toFixed(0)}KB）；原始像素 ${rawFrames} 格${probe.choice ? `（${probe.choice}）` : ''}；收尾 ${((performance.now() - tf) / 1000).toFixed(1)} 秒；聲音 ${fin.audio ? '有' : audio.length ? '沒成功' : '原始影片沒有可用的'}`);
     } catch { /* 紀錄失敗不影響存檔 */ }
     return await (await fetch(fileSrc(path))).blob().then(b => new Blob([b], { type: 'video/mp4' }));
   } catch (e) {

@@ -136,17 +136,17 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         guard let attrs = try? fm.attributesOfItem(atPath: raw.path),
               (attrs[.type] as? FileAttributeType) == .typeRegular else { return nil }   // 捷徑本身是 .typeSymbolicLink，不接受
         let url = raw.resolvingSymlinksInPath()
-        guard url.path.hasPrefix(tmp), url.pathExtension.lowercased() == "jpg" else { return nil }
-        if let size = attrs[.size] as? Int, size <= 0 || size > 64 * 1024 * 1024 { return nil }
+        guard url.path.hasPrefix(tmp), ["jpg", "abpx"].contains(url.pathExtension.lowercased()) else { return nil }
+        // JPEG 不超過 64MB；原始像素（.abpx）最大到 8K×8K×4
+        let limit = url.pathExtension.lowercased() == "abpx" ? 8192 * 8192 * 4 + 16 : 64 * 1024 * 1024
+        if let size = attrs[.size] as? Int, size <= 0 || size > limit { return nil }
         return url
     }
 
     private func appendFrame(_ call: CAPPluginCall, id: Int, index: Int, data: Data) {
             guard let job = self.jobs[id] else { call.reject("找不到這個輸出"); return }
             autoreleasepool {
-                guard let src = CGImageSourceCreateWithData(data as CFData, nil),
-                      let img = CGImageSourceCreateImageAtIndex(src, 0, nil),
-                      let pool = job.adaptor.pixelBufferPool else { call.reject("畫面解不開"); return }
+                guard let img = Self.frameImage(data), let pool = job.adaptor.pixelBufferPool else { call.reject("畫面解不開"); return }
                 var pb: CVPixelBuffer?
                 CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb)
                 guard let buffer = pb else { call.reject("配置畫面失敗"); return }
@@ -172,6 +172,26 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                 let ok = job.adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: job.fps))
                 if ok { job.lastIndex = index; call.resolve() } else { call.reject(job.writer.error?.localizedDescription ?? "寫入失敗") }
             }
+    }
+
+    /// 一格畫面 → CGImage。兩種：JPEG（舊的送法），或原始像素 .abpx（RGBA8、不透明、由上往下，最後 16 位元組是檔尾
+    /// "ABPX"＋寬＋高；沒有有損壓縮，畫質比 JPEG 好）。之後的畫法完全一樣
+    static func frameImage(_ data: Data) -> CGImage? {
+        if data.count > 16 {
+            let tail = [UInt8](data.suffix(16))
+            if tail[0] == 0x41, tail[1] == 0x42, tail[2] == 0x50, tail[3] == 0x58 {
+                func u32(_ o: Int) -> Int { Int(tail[o]) | Int(tail[o + 1]) << 8 | Int(tail[o + 2]) << 16 | Int(tail[o + 3]) << 24 }
+                let w = u32(4), h = u32(8)
+                guard w > 0, h > 0, data.count == w * h * 4 + 16,
+                      let provider = CGDataProvider(data: data.prefix(w * h * 4) as CFData) else { return nil }
+                let space = tail[12] == 1 ? (CGColorSpace(name: CGColorSpace.displayP3) ?? ABAIImageCore.sRGB) : ABAIImageCore.sRGB
+                return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: space,
+                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: provider,
+                               decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+            }
+        }
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(src, 0, nil)
     }
 
     @objc func finish(_ call: CAPPluginCall) {
