@@ -694,6 +694,66 @@ async function scenarioPro(run: string) {
   const visibleSliders = () => Array.from(document.querySelectorAll('input[type=range]')).filter(visible) as HTMLInputElement[];
   const enterTool = (re: RegExp) => () => { const b = findButton(re); if (!b) throw new Error('找不到工具入口'); click(b); };
 
+  /* 只在指定 editorHotspots 時執行。用同一張 12MP 測試照片、同一組手勢比對改動前後。 */
+  const editorHotspots = async (): Promise<StepOut> => {
+    const files = await photos(1);
+    (window as any).__abaiQAFiles = () => files;
+    const results: { name: string; timing: Fluency }[] = [];
+    const locate = <T extends Element>(selector: string, description: string) =>
+      waitFor(() => document.querySelector<T>(selector), 8000, description);
+    const tap = async (selector: string, description: string) => click(await locate<HTMLElement>(selector, description));
+    const measure = async (name: string, aria: string) => {
+      const slider = await waitFor(() => visibleSliders().find(el => !el.disabled && el.getAttribute('aria-label') === aria),
+        8000, `${name}的${aria}滑桿`);
+      let backgrounded = document.hidden;
+      const watchVisibility = () => { if (document.hidden) backgrounded = true; };
+      document.addEventListener('visibilitychange', watchVisibility);
+      const timing = await dragSlider(slider, 60).finally(() => document.removeEventListener('visibilitychange', watchVisibility));
+      if (backgrounded) throw new Error(`${name}測試期間離開前景，幀率無效`);
+      results.push({ name, timing });
+      note(`編輯器定向量測「${name}」${fmt(timing)}`);
+    };
+    try {
+      enterTool(TOOL_ENTRY.edit)();
+      await settle();
+      await tap('[data-edit-tab="filter"]', '濾鏡分頁');
+      for (const name of ['F7', 'F8']) {
+        const button = await waitFor(() => Array.from(document.querySelectorAll<HTMLButtonElement>('[data-filter-card]'))
+          .find(b => b.textContent?.trim() === name), 8000, `濾鏡 ${name}`);
+        button.scrollIntoView({ block: 'nearest', inline: 'center' });
+        await sleep(450);
+        click(button);
+        await sleep(900);
+        await measure(name, '強度');
+      }
+      // 清掉前面的整體濾鏡，單獨量線性遮色片的調節。
+      const unfiltered = await waitFor(() => Array.from(document.querySelectorAll<HTMLButtonElement>('[data-filter-card]'))
+        .find(b => /^(原圖|原始|無)$/.test(b.textContent?.trim() || '')), 8000, '原圖濾鏡');
+      click(unfiltered);
+      await tap('[data-edit-tab="mask"]', '遮色片分頁');
+      await tap('[data-mask-type="linear"]', '線性漸層');
+      const hit = await locate<SVGRectElement>('#mask-svg-overlay #ui-bg-hit', '遮色片畫布');
+      const r = hit.getBoundingClientRect(), y = r.top + r.height / 2;
+      const pointer = (type: string, x: number) => hit.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, cancelable: true, pointerId: 9, pointerType: 'touch', isPrimary: true,
+        clientX: r.left + r.width * x, clientY: y,
+      }));
+      pointer('pointerdown', 0.25);
+      pointer('pointermove', 0.75);
+      pointer('pointerup', 0.75);
+      await locate('[data-mask-axis]', '已建立線性遮色片');
+      await tap('[data-mask-tool="maskExposure"]', '遮色片曝光');
+      await sleep(450);
+      await measure('線性遮色片・曝光', '曝光');
+      const detail = results.map(({ name, timing }) => `${name} ${fmt(timing)}`).join('；');
+      return { ok: results.every(({ timing }) => timing.median <= 16.7 && timing.first <= 50), detail };
+    } catch (error) {
+      return { ok: false, detail: String(error) };
+    } finally {
+      await backHome();
+    }
+  };
+
   /* ── 全面操作探索 ──────────────────────────────────────────────────────
      進工具後把下方面板裡「每一個點得到的東西」都點一遍：分頁、工具、新增文字／圖形／貼圖…，
      每點一個就把畫面上的滑桿拖一下；接著連按復原到底、再連按重做到底；最後存檔並檢查成品。
@@ -956,6 +1016,7 @@ async function scenarioPro(run: string) {
   ];
   /* 只跑某幾項（除錯用）：pro-1-編號:deep,flow ＝只跑 id 開頭是 deep 或 flow 的 */
   const only = (run.split(':')[1] || '').split(',').filter(Boolean);
+  if (only.includes('editorHotspots')) steps.push({ id: 'editorHotspots', name: '流暢度：修圖指定濾鏡與遮色片', run: editorHotspots });
   if (only.length) steps.splice(0, steps.length, ...steps.filter(x => only.some(o => x.id.startsWith(o))));
   const total = steps.length * rounds;
   for (; st.idx < total; st.idx++) {
