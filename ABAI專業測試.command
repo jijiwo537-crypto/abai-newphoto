@@ -49,7 +49,7 @@ fail() { say "✗ $*"; echo "（過程紀錄：$OUT/過程.txt）"; [ -t 0 ] && 
 command -v python3 >/dev/null || fail "找不到 python3（安裝 Xcode 的命令列工具：xcode-select --install）"
 
 # ── 1. 找手機 ─────────────────────────────────────────────────────────────
-say "測試程式版本：$QA_SCRIPT_VERSION（GitHub main 上這支程式最後一次修改）"
+say "測試程式版本：${QA_SCRIPT_VERSION}（GitHub main 上這支程式最後一次修改）"
 say "找接著的 iPhone…"
 xcrun devicectl list devices --json-output "$OUT/.devices.json" >/dev/null 2>&1 || true
 PHONE="${ABAI_PHONE:-}"
