@@ -1,4 +1,5 @@
 import { writeFileSync } from 'node:fs';
+import { freshMask, maskAlpha } from '../../../utils/masks';
 import { makeHslFast } from '../../../utils/maskColour';
 import { bakeColorLut, sampleBaked } from '../../../utils/lutBake';
 import { applyGrade, makeGrade } from '../../../utils/colorGrade';
@@ -47,4 +48,33 @@ const cases = fixtures.map(f => {
   }
   return { ...f, pixels: Array.from(dst), preview: Array.from(preview) };
 });
-writeFileSync(process.argv[2], JSON.stringify({ width, height, rgba: Array.from(rgba), weights: Array.from(weights), cases }));
+// The web selection code uses same-size raster copies. Supply those operations
+// in Node so the reference is the production selection algorithm.
+class Canvas {
+  width = width;
+  height = height;
+  data = new Uint8ClampedArray(width * height * 4);
+  globalCompositeOperation = 'source-over';
+  getContext() { return this; }
+  setTransform() {}
+  fillRect() { this.data.fill(0); }
+  drawImage(source: Canvas) { this.data.set(source.data); }
+  createImageData(w: number, h: number) { return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }; }
+  getImageData() { return { data: this.data.slice(), width: this.width, height: this.height }; }
+  putImageData(img: { data: Uint8ClampedArray }) { this.data.set(img.data); }
+}
+Object.defineProperty(globalThis, 'document', { value: { createElement: () => new Canvas() } });
+const input = new Canvas();
+input.data.set(rgba);
+const rangeCases = [
+  { ...freshMask('luma'), maskLumLo: 72, maskLumHi: 25, maskLumSmooth: 63 },
+  { ...freshMask('luma'), maskLumLo: 40, maskLumHi: 40, maskLumSmooth: 0 },
+  { ...freshMask('color'), maskColorRange: 39, maskColorSmooth: 76,
+    maskColors: [{ r: 200, g: 34, b: 70, x: 0, y: 0 }, { r: 56, g: 115, b: 184, x: 0, y: 0 }] },
+].map((settings, i) => {
+  const output = new Canvas();
+  maskAlpha(output as unknown as HTMLCanvasElement, String(i), settings, width, height,
+    input as unknown as HTMLCanvasElement, 'reference');
+  return { settings, alpha: Array.from(output.data.filter((_, index) => index % 4 === 3)) };
+});
+writeFileSync(process.argv[2], JSON.stringify({ width, height, rgba: Array.from(rgba), weights: Array.from(weights), cases, rangeCases }));

@@ -116,6 +116,18 @@ if let path = CommandLine.arguments.dropFirst().first {
           let w = fixture["width"] as? Int, let h = fixture["height"] as? Int,
           let bytes = fixture["rgba"] as? [UInt8], let weights = fixture["weights"] as? [UInt8],
           let cases = fixture["cases"] as? [[String: Any]], !cases.isEmpty else { exit(1) }
+    if let rangeCases = fixture["rangeCases"] as? [[String: Any]] {
+        for item in rangeCases {
+            guard let settings = item["settings"] as? [String: Any],
+                  let mode = settings["maskType"] as? String,
+                  let expected = item["alpha"] as? [UInt8],
+                  let actual = ABAIPipeline.editorMaskRaster(settings, mode: mode, width: w, height: h, rgba: bytes),
+                  actual.count == expected.count else { exit(1) }
+            let error = zip(actual, expected).map { abs(Int($0) - Int($1)) }.max() ?? 0
+            print("遮色片範圍 \(mode)，與網頁 alpha 最大差 \(error)/255")
+            guard error == 0 else { exit(1) }
+        }
+    }
     for item in cases {
         guard let name = item["name"] as? String, let expected = item["pixels"] as? [UInt8] else { exit(1) }
         let mask: [String: Any] = ["maskType": "brush", "alpha": Data(weights),

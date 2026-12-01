@@ -68,6 +68,9 @@ final class ABAIPipeline {
 
     /// RGBA8（上到下）→ RGBA8。dither：色彩那一步輸出 8 位元時加抖色（網頁 GPU 路線也有）
     func render(_ rgba: [UInt8], _ w: Int, _ h: Int, _ fx: [String: Any], dither: Bool = true) -> [UInt8]? {
+        guard (1...16384).contains(w), (1...16384).contains(h), rgba.count == w * h * 4 else {
+            lastError = "影像尺寸或像素資料無效"; return nil
+        }
         let dev = ABAIDevelop.shared
         guard dev.ready, let device = dev.device, let queue = device.makeCommandQueue() else { lastError = dev.setupError ?? "Metal 不可用"; return nil }
         func num(_ k: String) -> Double { (fx[k] as? NSNumber)?.doubleValue ?? 0 }
@@ -116,6 +119,18 @@ final class ABAIPipeline {
             guard let masks = rawMasks as? [[String: Any]], masks.count <= 16 else {
                 lastError = "遮色片參數無效"; return nil
             }
+            var rangePixels: [UInt8]?
+            let needsRange = masks.contains { mask in
+                let kind = mask["maskType"] as? String
+                return (kind == "color" || kind == "luma") && mask["alpha"] == nil
+            }
+            if needsRange {
+                // 範圍判斷一律看第一張未套遮色片的畫面。
+                guard w * h <= 25_000_000, let pixels = read(cur, w, h, device, queue) else {
+                    lastError = "無法讀取遮色片來源畫面"; return nil
+                }
+                rangePixels = pixels
+            }
             // 和編輯器一樣依序套用；每個遮色片看見前一個已合成的顏色。
             for mask in masks {
                 guard let mode = mask["maskType"] as? String,
@@ -125,7 +140,7 @@ final class ABAIPipeline {
                 if !geometric {
                     // 色彩／明度範圍、筆刷與主體／人物使用呼叫端依原有演算法算出的未反轉覆蓋率。
                     guard ["brush", "color", "luma", "subject", "person"].contains(mode),
-                          let alpha = Self.editorMaskRaster(mask, mode: mode, width: w, height: h), alpha.count == w * h else {
+                          let alpha = Self.editorMaskRaster(mask, mode: mode, width: w, height: h, rgba: rangePixels), alpha.count == w * h else {
                         lastError = "遮色片缺少選取範圍"; return nil
                     }
                     let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm,
@@ -192,15 +207,21 @@ final class ABAIPipeline {
             let fxe = ABAIFx.shared
             if fxe.lowfiAtlas == nil { fxe.lowfiAtlas = lowfiAtlas }
             var sourceRGBA: [UInt8]? = nil
-            if fxParams["fxExposureSpill"] ?? 0 > 0 { sourceRGBA = read(cur, w, h, device, queue) }
+            if fxParams["fxExposureSpill"] ?? 0 > 0 {
+                guard let pixels = read(cur, w, h, device, queue) else { lastError = "無法讀取亮部"; return nil }
+                sourceRGBA = pixels
+            }
             guard let src2 = sourceRGBA.flatMap({ tex($0, shared: true) }) ?? Optional(cur), let o = fxe.apply(fxParams, src: src2, sourceRGBA: sourceRGBA) else { lastError = fxe.setupError ?? "特效失敗"; return nil }
             cur = o
         }
         return read(cur, w, h, device, queue)
     }
     /// 已有選取範圍時直接沿用。筆刷也可由草稿筆跡繪製，不須先經過網頁畫布。
-    static func editorMaskRaster(_ mask: [String: Any], mode: String, width: Int, height: Int) -> Data? {
+    static func editorMaskRaster(_ mask: [String: Any], mode: String, width: Int, height: Int, rgba: [UInt8]? = nil) -> Data? {
         if let alpha = mask["alpha"] as? Data { return alpha }
+        if (mode == "luma" || mode == "color"), let rgba {
+            return editorRangeMask(mask, mode: mode, rgba: rgba)
+        }
         guard mode == "brush", (1...16384).contains(width), (1...16384).contains(height),
               width * height <= 25_000_000, let strokes = mask["maskStrokes"] as? [[String: Any]], strokes.count <= 20_000 else { return nil }
         let feather = (mask["maskBrushFeather"] as? NSNumber)?.doubleValue ?? 50
@@ -237,15 +258,88 @@ final class ABAIPipeline {
         return pixels
     }
 
+    private static let maskLinear = (0...255).map { i -> Double in
+        let value = Double(i) / 255
+        return Double(Float(value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)))
+    }
+
+    private static func editorRangeMask(_ mask: [String: Any], mode: String, rgba: [UInt8]) -> Data? {
+        func parameter(_ key: String, default value: Double) -> Double {
+            (mask[key] as? NSNumber)?.doubleValue ?? value
+        }
+        func step(_ low: Double, _ high: Double, _ x: Double) -> Double {
+            let t = min(1, max(0, (x - low) / (high - low)))
+            return t * t * (3 - 2 * t)
+        }
+        func labCurve(_ x: Double) -> Double {
+            x > 0.008856 ? cbrt(x) : 7.787 * x + 16.0 / 116
+        }
+        var output = Data(count: rgba.count / 4)
+        if mode == "luma" {
+            let a = parameter("maskLumLo", default: 0), b = parameter("maskLumHi", default: 100)
+            let smooth = parameter("maskLumSmooth", default: 50)
+            guard [a, b, smooth].allSatisfy({ (0...100).contains($0) }) else { return nil }
+            let lo = min(a, b), hi = max(a, b), feather = max(0.5, smooth * 0.3)
+            let r = maskLinear.map { Double(Float($0 * 0.2126)) }
+            let g = maskLinear.map { Double(Float($0 * 0.7152)) }
+            let bValues = maskLinear.map { Double(Float($0 * 0.0722)) }
+            let table = (0...1024).map { k -> UInt8 in
+                let l = 116 * labCurve(Double(k) / 1024) - 16
+                return UInt8((255 * step(lo - feather, lo, l) * (1 - step(hi, hi + feather, l))).rounded())
+            }
+            for i in output.indices {
+                let p = i * 4
+                let y = Float(r[Int(rgba[p])] + g[Int(rgba[p + 1])] + bValues[Int(rgba[p + 2])])
+                output[i] = table[min(1024, Int((Double(y) * 1024).rounded()))]
+            }
+        } else {
+            let range = parameter("maskColorRange", default: 50), smooth = parameter("maskColorSmooth", default: 50)
+            guard (0...100).contains(range), (0...100).contains(smooth),
+                  let colors = mask["maskColors"] as? [[String: Any]], colors.count <= 32 else { return nil }
+            func lab(_ r: UInt8, _ g: UInt8, _ b: UInt8) -> SIMD3<Double> {
+                let r = maskLinear[Int(r)], g = maskLinear[Int(g)], b = maskLinear[Int(b)]
+                let x = labCurve((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047)
+                let y = labCurve(0.2126 * r + 0.7152 * g + 0.0722 * b)
+                let z = labCurve((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883)
+                return SIMD3((116 * y - 16) * 0.6, 500 * (x - y), 200 * (y - z))
+            }
+            var samples = [SIMD3<Double>]()
+            for color in colors {
+                guard let r = (color["r"] as? NSNumber)?.intValue,
+                      let g = (color["g"] as? NSNumber)?.intValue,
+                      let b = (color["b"] as? NSNumber)?.intValue,
+                      let R = UInt8(exactly: r), let G = UInt8(exactly: g), let B = UInt8(exactly: b) else { return nil }
+                samples.append(lab(R, G, B))
+            }
+            let tolerance = 3 + range * 0.34
+            let edge = tolerance + max(0.5, (6 + tolerance * 0.4) * (smooth / 50))
+            let scale = 1024 / (edge * edge)
+            let table = (0...1024).map { UInt8((255 * (1 - step(tolerance, edge, sqrt(Double($0) / scale)))).rounded()) }
+            for i in output.indices {
+                let p = i * 4
+                let rgb = SIMD3<Double>(SIMD3<Float>(lab(rgba[p], rgba[p + 1], rgba[p + 2])))
+                var best = 1e9
+                for sample in samples {
+                    let delta = rgb - sample
+                    best = min(best, delta.x * delta.x + delta.y * delta.y + delta.z * delta.z)
+                }
+                let value = best * scale
+                if value < 1024 { output[i] = table[Int(value)] }
+            }
+        }
+        return output
+    }
+
     /// 網頁 DEFAULT_PARAMS.softThreshold
     static let defaultSoftThreshold = 80.0
 
-    private func read(_ t: MTLTexture, _ w: Int, _ h: Int, _ device: MTLDevice, _ queue: MTLCommandQueue) -> [UInt8] {
+    private func read(_ t: MTLTexture, _ w: Int, _ h: Int, _ device: MTLDevice, _ queue: MTLCommandQueue) -> [UInt8]? {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false)
         d.storageMode = .shared; d.usage = .shaderRead
         var o = [UInt8](repeating: 0, count: w * h * 4)
-        guard let s = device.makeTexture(descriptor: d), let cb = queue.makeCommandBuffer(), let bl = cb.makeBlitCommandEncoder() else { return o }
+        guard let s = device.makeTexture(descriptor: d), let cb = queue.makeCommandBuffer(), let bl = cb.makeBlitCommandEncoder() else { return nil }
         bl.copy(from: t, to: s); bl.endEncoding(); cb.commit(); cb.waitUntilCompleted()
+        guard cb.status == .completed else { return nil }
         o.withUnsafeMutableBytes { s.getBytes($0.baseAddress!, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0) }
         return o
     }
