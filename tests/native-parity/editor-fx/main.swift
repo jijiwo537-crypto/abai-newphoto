@@ -124,6 +124,9 @@ if let path = CommandLine.arguments.dropFirst().first {
               result.count == expected.count else { print(ABAIPipeline.shared.lastError ?? "空成品"); exit(1) }
         let difference = zip(result, expected).map { abs(Int($0) - Int($1)) }.max() ?? 0
         print("遮色片 \(name) 對網頁公式最大差 \(difference)/255")
-        guard difference <= 1 else { exit(1) }
+        guard difference <= 1, let preview = item["preview"] as? [UInt8], preview.count == result.count else { exit(1) }
+        let previewDifference = zip(result, preview).map { abs(Int($0) - Int($1)) }.max() ?? 0
+        print("遮色片 \(name) 對網頁 33³ LUT 最大差 \(previewDifference)/255")
+        guard previewDifference <= 3 else { exit(1) }
     }
 }
