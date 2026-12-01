@@ -24,7 +24,7 @@ interface NativeImageApi {
   draftFiles?(o: { keep: string[]; prune?: boolean }): Promise<{ missing: string[]; removed: number; dir?: string }>;
   beginBackgroundTask(o: { name: string }): Promise<{ id: number }>;
   endBackgroundTask(o: { id: number }): Promise<void>;
-  capabilities(): Promise<{ hdrGainMap: boolean; heic10: boolean; edrHeadroom: number }>;
+  capabilities(): Promise<{ hdrGainMap: boolean; heic10: boolean; edrHeadroom: number; tiledExport?: boolean }>;
 }
 
 export const nativeImage = () => nativePlugin<NativeImageApi>('NativeImage');

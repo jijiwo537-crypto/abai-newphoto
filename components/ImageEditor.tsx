@@ -8526,7 +8526,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const api = await nativeImage();
     if (!api) return null;
     const size = await nativeImageSize(path);
-    if (!size || size.width * size.height > NATIVE_MAX_PIXELS) return null;
+    if (!size) return null;
+    const tiledOnly = size.width * size.height > NATIVE_MAX_PIXELS;
+    if (tiledOnly && (base || fmt === 'png' || !isGeoIdentity(snap.geo))) return null;
     const geoArgs = nativeGeoArgs(size.width, size.height, snap.geo);
     if (!geoArgs) return null;
     const common = { path, format: fmt, quality: 1, hdr: fmt !== 'png', keepGamut: true, metaPath: rawOf(src)?.path, date: opt.date || undefined, preview: PREVIEW_PX, ...geoArgs };
@@ -8537,10 +8539,11 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         const basePath = base.path || (tmp = await blobToNativeFile(await (await fetch(base.url!)).blob(), 'png'));
         r = await api.render({ ...common, basePath });
       } else {
+        if (tiledOnly && !(await api.capabilities()).tiledExport) return null;
         const cube = await bakeNativeCube(snap);
         if (!cube) return null;
         cubePath = cube.cubePath;
-        r = await api.render({ ...common, ...cube });
+        r = await api.render({ ...common, ...cube, tiledOnly });
       }
       if (!r?.path) return null;
       qaLog(`wide ${base ? 'hybrid ' : ''}save: ${fmt} ${r.width}x${r.height}`);
