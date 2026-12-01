@@ -664,16 +664,18 @@ async function scenarioPro(run: string) {
   const smooth = (f: Fluency) => f.median <= 18.5 && f.p90 <= 25 && f.first <= 50;
   const stats = (frames: number[]): Fluency => { const first = frames[0]; const s = [...frames].sort((a, b) => a - b); return { first, median: s[Math.floor(s.length / 2)], p90: s[Math.floor(s.length * 0.9)], max: s[s.length - 1] }; };
   const nextFrame = () => new Promise<void>(r => requestAnimationFrame(() => r()));
-  const dragSlider = async (el: HTMLInputElement, n = 60): Promise<Fluency> => {
+  const dragSlider = async (el: HTMLInputElement, n = 60, cadence?: number[]): Promise<Fluency> => {
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     const min = +el.min || 0, max = +el.max || 100;
     el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
-    await nextFrame();
+    let previousRaf = await new Promise<number>(resolve => requestAnimationFrame(resolve));
     const frames: number[] = []; let last = performance.now();
     for (let i = 0; i < n; i++) {
       set.call(el, String(min + (max - min) * (0.2 + 0.6 * Math.abs(Math.sin(i / 10)))));
       el.dispatchEvent(new Event('input', { bubbles: true }));
-      await nextFrame(); const now = performance.now(); frames.push(now - last); last = now;
+      const raf = await new Promise<number>(resolve => requestAnimationFrame(resolve));
+      cadence?.push(raf - previousRaf); previousRaf = raf;
+      const now = performance.now(); frames.push(now - last); last = now;
     }
     el.dispatchEvent(new Event('change', { bubbles: true })); el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
     await sleep(1200);
@@ -708,10 +710,14 @@ async function scenarioPro(run: string) {
       let backgrounded = document.hidden;
       const watchVisibility = () => { if (document.hidden) backgrounded = true; };
       document.addEventListener('visibilitychange', watchVisibility);
-      const timing = await dragSlider(slider, 60).finally(() => document.removeEventListener('visibilitychange', watchVisibility));
+      const cadence: number[] = [];
+      const timing = await dragSlider(slider, 60, cadence).finally(() => document.removeEventListener('visibilitychange', watchVisibility));
       if (backgrounded) throw new Error(`${name}測試期間離開前景，幀率無效`);
       results.push({ name, timing });
       note(`編輯器定向量測「${name}」${fmt(timing)}`);
+      const total = cadence.reduce((sum, gap) => sum + gap, 0);
+      const sorted = [...cadence].sort((a, b) => a - b);
+      note(`編輯器動畫影格時間戳「${name}」${cadence.length} 格；平均 ${(total / cadence.length).toFixed(3)}ms；p90 ${sorted[Math.floor(sorted.length * 0.9)].toFixed(3)}ms；超過 25ms ${cadence.filter(gap => gap > 25).length} 格`);
     };
     try {
       enterTool(TOOL_ENTRY.edit)();
