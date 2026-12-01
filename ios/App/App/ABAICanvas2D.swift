@@ -388,6 +388,8 @@ final class ABAICanvas2D {
         let line = CTLineCreateWithAttributedString(attr)
         let ns = attr.string as NSString, n = ns.length
         guard n > 1, ns.range(of: " ").location != NSNotFound else { return line }
+        // 只校正純拉丁字母的字（實測：Playfair「Hello world」網頁逐字排版；符號、組合記號、其他文字網頁整串排，原本就對得上）
+        guard attr.string.unicodeScalars.allSatisfy({ $0.value <= 0x024F }) else { return line }
         var starts: [Int] = [0]
         for i in 1..<n where ns.character(at: i) == 32 || ns.character(at: i - 1) == 32 { starts.append(i) }
         guard starts.count > 1 else { return line }
