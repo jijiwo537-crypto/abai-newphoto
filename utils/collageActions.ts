@@ -183,3 +183,36 @@ export function placeBasePhoto(s: BasePlaceInput, w0: number, h0: number) {
     layout: nextLayout, canvasRatio, canvasRatioBeforeFull, holeCount, fullCount, otherCount,
   };
 }
+
+/* ── 圖案分頁（沒選中單顆圖案時：改的是整組）：跟 CollageTool 圖案那一頁同一組規則 ── */
+import { patternDefaultSize } from './patternDefaults';
+import { linkableType } from './collagePatternPaint';
+import { PATTERN_ORDER } from './pickerOrder';
+export type PatternState = { layout?: string; holeType?: string; holeSize?: number; holeCount?: number; sizeJitter?: number; holeAngle?: number;
+  holeGlow?: number; holeGlowColor?: string; linkMode?: string; linkColor?: string | null; maskColor?: string; customText?: string };
+/** 圖案頁要畫什麼（預設值跟 CollageTool 一樣） */
+export function patternModel(st: PatternState) {
+  const type = st.holeType ?? 'star', mc = st.maskColor ?? '#A8C3E6';
+  return {
+    patterns: PATTERN_ORDER, type, customText: st.customText ?? 'Abai', showText: type === 'text',
+    sliders: [
+      { key: 'holeSize', label: '大小', value: Math.round(st.holeSize ?? 25), min: 0, max: 100, step: 0 },
+      { key: 'holeCount', label: '數量', value: st.holeCount ?? 15, min: 0, max: 30, step: 1 },
+      { key: 'sizeJitter', label: '變化', value: st.sizeJitter ?? 0, min: 0, max: 50, step: 0 },
+      { key: 'holeAngle', label: '角度', value: st.holeAngle ?? 0, min: 0, max: 360, step: 1 },
+    ],
+    glow: { value: st.holeGlow ?? 0, color: st.holeGlowColor || mc },
+    // 連線：不支援的圖案三顆按鈕都停用；顏色沒挑過就顯示遮罩色（線在圖片上本來就是那個顏色）
+    link: { supported: linkableType(type), mode: st.linkMode ?? 'none', color: st.linkColor || mc,
+      modes: [{ id: 'none', label: '關閉' }, { id: 'solid', label: '實線' }, { id: 'dash', label: '虛線' }] },
+  };
+}
+/** 選了圖案：每種圖案有自己的起始大小；四周包圍補 +10（跟排版按鈕一樣） */
+export function pickPattern(layout: string, id: string, patternSizes: Record<string, number> | null = null) {
+  return { holeType: id, holeSize: Math.min(100, patternDefaultSize(id, patternSizes) + (layout === AROUND ? 10 : 0)) };
+}
+/** 轉整組的角度：每顆有自己角度的跟著轉同樣的量 */
+export function rotateAllHoles(holes: any[], oldAngle: number, newAngle: number) {
+  const delta = newAngle - oldAngle;
+  return holes.map(h => h.angle === undefined ? h : { ...h, angle: ((h.angle + delta) % 360 + 360) % 360 });
+}

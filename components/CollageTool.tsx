@@ -149,7 +149,7 @@ const warmedPatternIcons=new Set<string>();
 
 import { pushHistory as pushHistoryEntry } from '../utils/history';
 import { randomHoles } from '../utils/collageHoleGen';
-import { switchLayout, occupancySlider, occupancyFromSlider, occupancyLabel, CANVAS_RATIO_BUTTONS, ratioButtonActive, nextCanvasRatio, customMaskTransform, placeBasePhoto } from '../utils/collageActions';
+import { switchLayout, occupancySlider, occupancyFromSlider, occupancyLabel, CANVAS_RATIO_BUTTONS, ratioButtonActive, nextCanvasRatio, customMaskTransform, placeBasePhoto, pickPattern, rotateAllHoles } from '../utils/collageActions';
 import { AROUND, FULL, type CanvasRatio, CANVAS_RATIO_VALUES, isCanvasRatio, canvasRatioValue, cropSizeToRatio, aroundK, aroundB, maskDims, layoutGeometry, collageSizeOf, creativePreviewFit, resolveMaskPhotoTransform } from '../utils/collageGeometry';
 export { creativePreviewFit, resolveMaskPhotoTransform };
 import { preferredVideoFrameRate } from '../utils/videoFrameRate';
@@ -3263,9 +3263,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        來回切換看起來越變越大；現在沒列到的一律回到 25。
        四周包圍進來時大小會補 +10（見排版按鈕），換圖案也要照樣補上 ——
        不然在包圍裡換一次圖案、再離開，就會比原本小 10。 */
-    const nextSize = Math.min(100, patternDefaultSize(id, patternSizes) + (layout === AROUND ? 10 : 0));
-    setHoleSize(nextSize);
-    setHoleType(id);
+    const next = pickPattern(layout, id, patternSizes);   // utils/collageActions（原生拼圖畫面同一份）
+    setHoleSize(next.holeSize);
+    setHoleType(next.holeType);
   };
 
   /* record='reset' 清空歷史（換照片）｜'push' 自己記一格｜'none' 不記
@@ -7381,10 +7381,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       patchSelectedPattern({ angle: val });
       return;
     }
-    const delta = val - holeAngle;
-    setHoles(prev => prev.map(h => h.angle === undefined ? h : {
-      ...h, angle: ((h.angle + delta) % 360 + 360) % 360,
-    }));
+    setHoles(prev => rotateAllHoles(prev, holeAngle, val));   // utils/collageActions（原生拼圖畫面同一份）
     setHoleAngle(val);
   };
 

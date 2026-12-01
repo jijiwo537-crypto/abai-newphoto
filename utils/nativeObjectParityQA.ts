@@ -77,7 +77,10 @@ export async function runObjectParity(onLine: (line: string) => void): Promise<{
   await qa.parityPrepare({ families: [F.DEFAULT_FONT, F.SYMBOL_FONT, 'Anton', 'Noto Sans TC'] });
 
   const groups: Record<string, { n: number; ok: number }> = {}, fails: { id: string; mean: number; why: string }[] = [];
+  // 每 50 組回報一次進度：通過的組不會留紀錄，太久沒新紀錄的話專業測試會以為 App 卡住而重開
+  let done = 0;
   const check = async (group: string, id: string, W: number, H: number, web: HTMLCanvasElement, nat: { kind: 'text' | 'obj'; spec?: string }) => {
+    if (++done % 50 === 0) onLine(`進度：已比 ${done} 組`);
     const g = (groups[group] ||= { n: 0, ok: 0 }); g.n++;
     let r: ReturnType<typeof visualCompare> | null = null, err = '';
     try {
