@@ -2,7 +2,7 @@
    照片原本多大就能存多大；網頁不必開一張成品大小的畫布（記憶體大幅降低）。
    每一塊四邊多畫 margin 再裁掉：會取樣「周圍畫面」的圖層（背景遮罩的模糊、折射）在接縫處才跟整張畫的一樣。
    任何一步不行就回 null（呼叫端照原本整張的方式存），絕不存出缺一塊的圖 */
-import { nativeImage, pixelsToNativeFile } from './nativeImage';
+import { nativeImage, pixelsToNativeFile, nativeDownsample } from './nativeImage';
 import { fileSrc } from './nativeBridge';
 
 export type TileWindow = { x: number; y: number; w: number; h: number };
@@ -25,7 +25,8 @@ function guarded<T>(fn: () => T): { v: T | null; bad: string } {
   const cp = HTMLCanvasElement.prototype as any;
   const saved: [string, PropertyDescriptor][] = [];
   let bad = '';
-  const check = (c: HTMLCanvasElement) => { if (!bad && c.width * c.height > TILE_MAX_PIXELS + 1_000_000) bad = `暫存畫布 ${c.width}×${c.height} 超過上限`; };
+  // iPhone 單張畫布的上限就是 4096×4096（16,777,216 像素）：超過不會報錯，只會畫不出東西
+  const check = (c: HTMLCanvasElement) => { if (!bad && c.width * c.height > 16_777_216) bad = `暫存畫布 ${c.width}×${c.height} 超過上限`; };
   const origCtx = cp.getContext;
   try {
     for (const k of ['width', 'height']) {
@@ -73,7 +74,7 @@ async function tileFile(t: { x: number; y: number; w: number; h: number }, margi
 
 /** 分塊存檔。回傳成品的網址（blob:）；不行就 null */
 export async function exportTiled(W: number, H: number, margin: number, render: (c: HTMLCanvasElement, win: TileWindow) => void,
-  format: 'heic' | 'jpeg', quality = 0.97): Promise<{ url: string; path: string } | null> {
+  format: 'heic' | 'jpeg' | 'png', quality = 0.97): Promise<{ url: string; preview: string | null } | null> {
   const api = await nativeImage() as unknown as AssembleApi | null;
   lastTiledFailure = '';
   if (!api || typeof (api as any).assembleTiles !== 'function' || W < 1 || H < 1) { lastTiledFailure = '沒有原生拼接'; return null; }
@@ -89,9 +90,23 @@ export async function exportTiled(W: number, H: number, margin: number, render: 
     }
     const r = await api.assembleTiles({ width: W, height: H, p3: !!p3, format, quality, tiles: done });
     done.length = 0;   // 原生拼好後自己刪掉每一塊
+    done.push({ path: r.path, x: 0, y: 0 });   // 成品檔讀進來之後也刪（跟其他存檔一樣交出 blob 網址）
     const blob = await (await fetch(fileSrc(r.path))).blob();
     if (!blob.size) return null;
-    return { url: URL.createObjectURL(new Blob([blob], { type: format === 'heic' ? 'image/heic' : 'image/jpeg' })), path: r.path };
+    const type = format === 'heic' ? 'image/heic' : format === 'png' ? 'image/png' : 'image/jpeg';
+    const url = URL.createObjectURL(blob.type === type ? blob : new Blob([blob], { type }));
+    /* 存好的那一頁只是「看成品」：成品可能到 4000 萬像素，網頁整張解開要 160MB，跟還在記憶體裡的照片加起來可能被系統關掉。
+       另外請原生縮一張長邊 2048 的給畫面看（存到相簿的還是原尺寸那張）。縮不出來就直接顯示原檔 */
+    let preview: string | null = null;
+    try {
+      const d = await nativeDownsample(r.path, 2048);
+      if (d) {
+        done.push({ path: d.path, x: 0, y: 0 });
+        const pb = await (await fetch(d.url)).blob();
+        if (pb.size) preview = URL.createObjectURL(pb);
+      }
+    } catch { preview = null; }
+    return { url, preview };
   } catch (e: any) { lastTiledFailure = `原生拼接失敗：${String(e?.message ?? e).slice(0, 80)}`; return null; }
   finally { for (const d of done) api.remove({ path: d.path }).catch(() => {}); }
 }

@@ -2643,6 +2643,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
      不然按「繼續編輯」回去時再長一次，iPhone 可能直接把 App 重開（又播一次開場動畫） */
   useEffect(() => { if (saveState !== 'success') return; const t = setTimeout(() => trimMemory('background'), 400); return () => clearTimeout(t); }, [saveState]);
   const [finalImage, setFinalImage] = useState<string | null>(null);
+  /** 存好那一頁顯示用的小張（分塊存檔的成品太大時才有；存到相簿的永遠是 finalImage） */
+  const [finalPreview, setFinalPreview] = useState<string | null>(null);
+  const finalPreviewRef = useRef<string | null>(null);
   /** 成品是影片還是圖片 —— 完成頁要換成 <video>，副檔名也不一樣 */
   const [finalIsVideo, setFinalIsVideo] = useState(false);
   /* 成品是 blob 網址：換一張新的之前先回收，離開時也要回收 */
@@ -2650,7 +2653,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /* 離開時晚一點再回收：導出紀錄的縮圖與分享用的檔案都是非同步去讀這個
      網址的，按下儲存後馬上離開的話會來不及讀完。 */
   // 計時器在 utils/blobUrl 裡跑：寫在這裡的話會抓住整個元件（所有像素），離開後 15 秒都放不掉
-  useEffect(() => () => revokeUrlsLater([finalUrlRef.current], 15000), []);
+  useEffect(() => () => revokeUrlsLater([finalUrlRef.current, finalPreviewRef.current], 15000), []);
   const [, setForceRender] = useState(0);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -7153,6 +7156,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       /* 交給成品頁之前先確認真的播得出來：播不出來就明確報錯，不要顯示一個空白的成功畫面 */
       if(!(await isPlayableVideo(blob)))throw Error('影片輸出失敗，請換一個畫質或稍後再試');
       revokeUrl(finalUrlRef.current);
+      revokeUrl(finalPreviewRef.current); finalPreviewRef.current = null; setFinalPreview(null);
       const url = URL.createObjectURL(blob);
       finalUrlRef.current = url;
       setFinalIsVideo(true);
@@ -7345,6 +7349,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           if (res) {
             stabilityLog(`ℹ️ 創意拼圖分塊存檔：${t.W}×${t.H}（${(t.W * t.H / 1e6).toFixed(1)}MP）`);
             revokeUrl(finalUrlRef.current);
+            revokeUrl(finalPreviewRef.current); finalPreviewRef.current = res.preview; setFinalPreview(res.preview);
             finalUrlRef.current = res.url;
             setFinalImage(res.url);
             setSaveState('success');
@@ -7401,6 +7406,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         // 兩條路都轉不出來（見 canvasToUrl）——當成失敗收掉，不要停在「正在存檔」
         if (!url) throw new Error('導出的圖轉不出來');
         revokeUrl(finalUrlRef.current);
+        revokeUrl(finalPreviewRef.current); finalPreviewRef.current = null; setFinalPreview(null);
         finalUrlRef.current = url;
         setFinalImage(url);
         setSaveState('success');
@@ -7854,7 +7860,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                 />
               ) : (
                 <img 
-                  src={finalImage} 
+                  src={finalPreview || finalImage} 
                   alt="Final Result" 
                   className="max-w-full max-h-[60vh] object-contain allow-callout relative z-10" 
                 />
