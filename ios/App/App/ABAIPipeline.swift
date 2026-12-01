@@ -196,7 +196,7 @@ final class ABAIPipeline {
 
     /// Core Image 按條帶轉成 Display P3 半浮點資料；中間像素留在磁碟，由編碼器按需讀取。
     func exportTiledColour(_ source: CIImage, to url: URL, fx: [String: Any], format: TiledFormat,
-                           quality: Double = 0.97, stripPixels: Int = 524_288) throws {
+                           quality: Double = 0.97, stripPixels: Int = 524_288, useSRGBEffects: Bool = false) throws {
         let bounds = source.extent
         guard !bounds.isInfinite, !bounds.isEmpty, bounds == bounds.integral,
               (1...16384).contains(bounds.width), (1...16384).contains(bounds.height),
@@ -204,6 +204,9 @@ final class ABAIPipeline {
             throw TiledExportError.invalidImage
         }
         let w = Int(bounds.width), h = Int(bounds.height)
+        guard let pixelSpace = useSRGBEffects ? CGColorSpace(name: CGColorSpace.sRGB) : space else {
+            throw TiledExportError.invalidImage
+        }
         let context = CIContext(options: [.workingColorSpace: space, .workingFormat: CIFormat.RGBAh, .cacheIntermediates: false])
         let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let fxFixture = fixture.appendingPathExtension("fx")
@@ -233,6 +236,12 @@ final class ABAIPipeline {
             }
         }
         let activeSpecial = ABAIFx.active(special)
+        if useSRGBEffects {
+            guard activeSpecial.count == 1,
+                  ["fxLowfi", "fxExposureSpill", "fxBlocks", "fxVhs"].contains(activeSpecial[0].id) else {
+                throw TiledExportError.requiresFullScene
+            }
+        }
         var specialStages: [[String: Double]] = []
         if let index = activeSpecial.firstIndex(where: { $0.id == "fxBlocks" }) {
             // 環繞必須讀完整上一層的邊緣，不能讀同一條帶堆疊後的邊界。
@@ -272,7 +281,7 @@ final class ABAIPipeline {
             strip.withUnsafeMutableBytes { bytes in
                 if let base = bytes.baseAddress {
                     let tile = CGRect(x: bounds.minX, y: bounds.minY + CGFloat(y), width: CGFloat(w), height: CGFloat(rows))
-                    context.render(source, toBitmap: base, rowBytes: stride, bounds: tile, format: .RGBAh, colorSpace: space)
+                    context.render(source, toBitmap: base, rowBytes: stride, bounds: tile, format: .RGBAh, colorSpace: pixelSpace)
                 }
             }
             return strip
@@ -310,6 +319,9 @@ final class ABAIPipeline {
             // 保持讀取來源完整。否則已寫回的上方條帶會再次進入下一條的重疊取樣。
             if (stage["fxLowfi"] ?? 0) > 0, ABAIFx.shared.lowfiAtlas == nil {
                 ABAIFx.shared.lowfiAtlas = lowfiAtlas
+                if useSRGBEffects && (stage["fxLowfiFilter"] ?? 80) > 0 && ABAIFx.shared.lowfiAtlas == nil {
+                    throw TiledExportError.requiresFullScene
+                }
             }
             do {
                 try ABAIFx.shared.applyStrips(stage, width: w, height: h, format: .rgba16Float, stripPixels: stripPixels,
@@ -348,7 +360,7 @@ final class ABAIPipeline {
         let bitmap = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
             .union(.floatComponents).union(.byteOrder16Little)
         guard let cg = CGImage(width: w, height: h, bitsPerComponent: 16, bitsPerPixel: 64, bytesPerRow: w * 8,
-                               space: space, bitmapInfo: bitmap, provider: provider, decode: nil,
+                               space: pixelSpace, bitmapInfo: bitmap, provider: provider, decode: nil,
                                shouldInterpolate: false, intent: .defaultIntent) else { throw TiledExportError.render }
         let image = CIImage(cgImage: cg)
         let opts = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): max(0, min(1, quality))]

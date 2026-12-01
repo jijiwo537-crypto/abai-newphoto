@@ -8463,8 +8463,18 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
      有局部、空間類的東西（陰影／高光、遮色片、特效、顆粒、銳化、構圖…）就不走這條，照原本的方式存。
      任何一步失敗都回 null，呼叫端照原本的方式存，所以不會比原本差。 */
   const NATIVE_CUBE = 64;
-  const nativeColorOnly = (p: EditorParams) =>
-    !uses2dEffects(p) && !hasGlow(p) && !hasActiveFx(p) && !p.sharpen && !p.colorNoise2 && !p.shadows && !p.highlights && !(Number(p.fxLowfi) > 0);
+  const nativeColorCompatible = (p: EditorParams) =>
+    !uses2dEffects(p) && !hasGlow(p) && !p.sharpen && !p.shadows && !p.highlights;
+  const nativeColorOnly = (p: EditorParams) => nativeColorCompatible(p) && !hasActiveFx(p);
+  const nativeTiledEffects = (p: EditorParams): Record<string, number> | undefined => {
+    if (!nativeColorCompatible(p)) return;
+    const active = FX_DEFS.filter(d => Number(p[d.id as keyof EditorParams]) > 0);
+    if (active.length !== 1 || !['fxLowfi', 'fxExposureSpill', 'fxBlocks', 'fxVhs'].includes(active[0].id)) return;
+    return Object.fromEntries(active.flatMap(d => [
+      [d.id, Number(p[d.id as keyof EditorParams])],
+      ...d.params.map(param => [param.id, Number(p[param.id as keyof EditorParams] ?? param.def)]),
+    ]));
+  };
   /** 有局部、空間類編輯，但還能「網頁成品＋原圖超出 sRGB 的部分」補回廣色域的：
       不能有模糊類（柔光、光暈、漏光、模糊、發光、GLSL 特效）—— 補回的清晰細節會跟模糊的畫面錯開；
       也不能有低保真（它本來就是要壓色）。構圖要沒動（像素位置要跟原圖對得上）。 */
@@ -8514,9 +8524,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       直接編碼成最後的格式。成品留在原生（存相簿時直接用這個檔），另外出一張顯示用的小圖。
       opt.base：網頁算好的成品（原生檔路徑或 PNG 網址；路徑由呼叫端負責刪）。任何一步失敗都回 null，呼叫端照原本的方式存 */
   const nativeWideSave = async (src: string, snap: BatchSnap, fmt: 'heic10' | 'jpeg' | 'png',
-    opt: { base?: { path?: string; url?: string }; date?: string } = {}): Promise<NativeOut | null> => {
+    opt: { base?: { path?: string; url?: string }; date?: string; tiledEffects?: Record<string, number> } = {}): Promise<NativeOut | null> => {
     const p = snap.params, base = opt.base;
-    if (!(base ? nativeHybridOk(p) : nativeColorOnly(p))) return null;
+    if (!(base ? nativeHybridOk(p) : opt.tiledEffects ? nativeColorCompatible(p) : nativeColorOnly(p))) return null;
     /* 換過人像／仿色（或合併過）的照片：畫面一定要用網頁的成品（base），原生只負責從「最原始的那張原圖」補回廣色域與 HDR 亮部。
        沒有成品就不能只套色彩表（那會把人像／仿色的效果丟掉）。最原始那張是 RAW 的照舊走網頁那條 */
     const root = fullJobsRef.current[src] ? rootSrcOf(src) : src;
@@ -8529,6 +8539,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     if (!size) return null;
     const tiledOnly = size.width * size.height > NATIVE_MAX_PIXELS;
     if (tiledOnly && (base || fmt === 'png' || !isGeoIdentity(snap.geo))) return null;
+    if (opt.tiledEffects && (!tiledOnly || opt.date || !/\.(?:jpe?g|heic|heif)$/i.test(path))) return null;
     const geoArgs = nativeGeoArgs(size.width, size.height, snap.geo);
     if (!geoArgs) return null;
     const common = { path, format: fmt, quality: 1, hdr: fmt !== 'png', keepGamut: true, metaPath: rawOf(src)?.path, date: opt.date || undefined, preview: PREVIEW_PX, ...geoArgs };
@@ -8543,7 +8554,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         const cube = await bakeNativeCube(snap);
         if (!cube) return null;
         cubePath = cube.cubePath;
-        r = await api.render({ ...common, ...cube, tiledOnly });
+        r = await api.render({ ...common, ...cube, tiledOnly, tiledEffects: opt.tiledEffects });
       }
       if (!r?.path) return null;
       qaLog(`wide ${base ? 'hybrid ' : ''}save: ${fmt} ${r.width}x${r.height}`);
@@ -9153,6 +9164,13 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 if (isNative() && nativeColorOnly(p)) {
                   const r = ri ? await rawNativeSave(ri, snap, nfmt, { date }) : await nativeWideSave(srcs[i], snap, nfmt, { date });
                   if (r) return { ...fromNative(r), route: ri ? 'raw-native' : 'native-color' };
+                }
+                if (!ri && isNative() && exportFormat !== 'png' && !date) {
+                  const tiledEffects = nativeTiledEffects(p);
+                  if (tiledEffects) {
+                    const r = await nativeWideSave(srcs[i], snap, nfmt, { tiledEffects });
+                    if (r) return { ...fromNative(r), route: 'native-tiled-effects' };
+                  }
                 }
                 let rawFullPath: string | undefined;
                 try {

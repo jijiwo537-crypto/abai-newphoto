@@ -14,6 +14,7 @@
 //
 
 import Foundation
+import ImageIO
 import Capacitor
 import CoreImage
 import UIKit
@@ -218,6 +219,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         /* preview：另外輸出一張長邊這麼大的 JPEG 給成品頁顯示（0＝不要） */
         let preview = call.getInt("preview") ?? 0
         let tiledOnly = call.getBool("tiledOnly") ?? false
+        let tiledEffects = call.getObject("tiledEffects") ?? [:]
         queue.async {
             autoreleasepool {
                 var image: CIImage?
@@ -262,7 +264,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                 /* 套了濾鏡、又要存成 8 位元（JPEG／一般 HEIC）：存檔前加約一階的抖色。
                    色彩表在漸層（天空、皮膚）上會讓相鄰顏色擠在一起，直接截成 8 位元就是一圈一圈的色階；
                    跟網頁編輯頁的著色器同一招（±½ 階），肉眼看不到雜訊，但色階會被打散。10 位元不需要。 */
-                if cube != nil && format != .heic10 { sdr = ABAIImageCore.dither(sdr) }
+                if cube != nil && format != .heic10 && tiledEffects.isEmpty { sdr = ABAIImageCore.dither(sdr) }
                 if tiledOnly {
                     let tiledFormat: ABAIPipeline.TiledFormat
                     switch format {
@@ -274,9 +276,19 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                     guard !wantHDR, !baseOnly, basePath == nil, !fx.isOn, gps == nil else {
                         call.reject("分塊匯出需要原本的處理流程"); return
                     }
+                    if !tiledEffects.isEmpty {
+                        guard dateText == nil, ["jpg", "jpeg", "heic", "heif"].contains(url.pathExtension.lowercased()),
+                              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                              properties[kCGImagePropertyHasAlpha] as? Bool != true else {
+                            call.reject("特效分塊匯出需要原本的處理流程"); return
+                        }
+                    }
                     let target = ABAIImageCore.newFileURL(ext: format == .jpeg ? "jpg" : "heic")
                     do {
-                        try ABAIPipeline.shared.exportTiledColour(sdr, to: target, fx: [:], format: tiledFormat, quality: quality)
+                        try ABAIPipeline.shared.exportTiledColour(sdr, to: target, fx: tiledEffects,
+                                                                  format: tiledFormat, quality: quality,
+                                                                  useSRGBEffects: !tiledEffects.isEmpty)
                         let data = try Data(contentsOf: target, options: .mappedIfSafe)
                         try ABAIImageCore.copyMetadata(data, from: metaURL ?? url).write(to: target, options: .atomic)
                         var result: [String: Any] = ["path": target.path, "width": Int(sdr.extent.width), "height": Int(sdr.extent.height)]

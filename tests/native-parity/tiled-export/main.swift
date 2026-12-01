@@ -141,6 +141,52 @@ private func verifyLowfiSharedHalo() throws {
     guard maxDiff <= 2 else { throw Failure.mismatch }
 }
 
+private func verifySRGBEffects() throws {
+    let w = 191, h = 127
+    let image = scene(w, h)
+    let fixtures: [[String: Double]] = [
+        ["fxVhs": 65, "fxVhsNoise": 100],
+        ["fxBlocks": 75, "fxBlocksAmount": 26],
+        ["fxExposureSpill": 45],
+        ["fxLowfi": 75, "fxLowfiAberration": 62, "fxLowfiFilter": 80],
+    ]
+    let engine = ABAIFx.shared
+    guard let atlas = ABAIPipeline.loadLowfiAtlas(URL(fileURLWithPath: "public/native/lowfi-lut.png")) else { throw Failure.badImage }
+    engine.lowfiAtlas = atlas
+    defer { engine.lowfiAtlas = nil }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    for settings in fixtures {
+        let full = dir.appendingPathComponent("full.jpg"), strips = dir.appendingPathComponent("strips.jpg")
+        try pipeline.exportTiledColour(image, to: full, fx: settings, format: .jpeg, quality: 1,
+                                       stripPixels: w * h, useSRGBEffects: true)
+        try pipeline.exportTiledColour(image, to: strips, fx: settings, format: .jpeg, quality: 1,
+                                       stripPixels: w * 13, useSRGBEffects: true)
+        guard let ss = CGImageSourceCreateWithURL(strips as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(ss, 0, nil) as? [CFString: Any],
+              (properties[kCGImagePropertyProfileName] as? String)?.contains("P3") == true,
+              let ciWhole = CIImage(contentsOf: full), let ciStrip = CIImage(contentsOf: strips)
+              else { throw Failure.badImage }
+        let context = CIContext(options: [.workingColorSpace: p3])
+        var whole = [UInt8](repeating: 0, count: w*h*4), tiled = whole
+        context.render(ciWhole, toBitmap: &whole, rowBytes: w*4, bounds: ciWhole.extent, format: .RGBA8, colorSpace: p3)
+        context.render(ciStrip, toBitmap: &tiled, rowBytes: w*4, bounds: ciStrip.extent, format: .RGBA8, colorSpace: p3)
+        let maxDiff = zip(whole, tiled).map { abs(Int($0) - Int($1)) }.max() ?? 0
+        guard let id = ABAIFx.active(settings).first?.id else { throw Failure.badImage }
+        print("sRGB \(id) → P3 JPEG，13 列對整張最大誤差 \(maxDiff)/255")
+        guard maxDiff <= 3 else { throw Failure.mismatch }
+    }
+    let rejected = dir.appendingPathComponent("rejected.jpg")
+    do {
+        try pipeline.exportTiledColour(image, to: rejected, fx: ["fxBlocks": 75, "fxVhs": 65],
+                                       format: .jpeg, useSRGBEffects: true)
+        throw Failure.unexpectedSupport
+    } catch ABAIPipeline.TiledExportError.requiresFullScene {
+        guard !FileManager.default.fileExists(atPath: rejected.path) else { throw Failure.mismatch }
+    }
+}
+
 private func verifyEncoders(large: Bool) throws {
     let w = large ? 8000 : 192, h = large ? 6000 : 128
     let image = scene(w, h)
@@ -191,6 +237,7 @@ do {
     try verifySpatialEffects()
     try verifySpecialEffects()
     try verifyLowfiSharedHalo()
+    try verifySRGBEffects()
     try verifyEncoders(large: CommandLine.arguments.contains("--large"))
 } catch {
     print("❌", error)
