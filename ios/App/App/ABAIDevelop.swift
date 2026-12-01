@@ -30,6 +30,7 @@ final class ABAIDevelop {
         var hslL: (Float, Float, Float, Float, Float, Float, Float, Float) = (0, 0, 0, 0, 0, 0, 0, 0)
         /// 局部陰影／亮部（utils/localTone）：底圖貼圖＋增益表（1025 項）
         var hasLocal: UInt32 = 0
+        var originY: UInt32 = 0, premultiplied: UInt32 = 0
     }
 
     static let source = """
@@ -42,7 +43,7 @@ final class ABAIDevelop {
       uint hasHsl, hasFilm; float filmMix, filmScale, filmOffset;
       uint dither, flipY, height;
       float hslH[8], hslS[8], hslL[8];
-      uint hasLocal;
+      uint hasLocal, originY, premultiplied;
     };
     constant float KNEE = 0.55;
     constant float HC[8] = {0., 30., 60., 120., 180., 240., 270., 300.};
@@ -198,7 +199,7 @@ final class ABAIDevelop {
       if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
       float4 px = src.read(gid);
       float3 o = develop(clamp(px.rgb, 0., 1.), (float2(gid) + .5) / float2(dst.get_width(), dst.get_height()), u, tone, curve, gr, film, lbase, lgain, s);
-      if (u.dither != 0) { uint2 q = uint2(gid.x, u.flipY != 0 ? (u.height - 1 - gid.y) : gid.y); float d = hashq(q) + hashq(q + uint2(7919u, 104729u)) - 1.; o = clamp(o + d / 255., 0., 1.); }
+      if (u.dither != 0) { uint row = gid.y + u.originY; uint2 q = uint2(gid.x, u.flipY != 0 ? (u.height - 1 - row) : row); float d = hashq(q) + hashq(q + uint2(7919u, 104729u)) - 1.; o = clamp(o + d / 255., 0., 1.); }
       dst.write(float4(o, px.a), gid);
     }
     kernel void develop16(texture2d<float, access::read> src [[texture(0)]], texture3d<float> film [[texture(1)]],
@@ -207,7 +208,9 @@ final class ABAIDevelop {
                           uint2 gid [[thread_position_in_grid]]) {
       if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
       float4 px = src.read(gid);
-      dst.write(float4(develop(clamp(px.rgb, 0., 1.), (float2(gid) + .5) / float2(dst.get_width(), dst.get_height()), u, tone, curve, gr, film, lbase, lgain, s), px.a), gid);
+      float3 base = u.premultiplied != 0 ? px.rgb / max(px.a, .00001f) : px.rgb;
+      float3 rgb = develop(clamp(base, 0., 1.), (float2(gid) + .5) / float2(dst.get_width(), dst.get_height()), u, tone, curve, gr, film, lbase, lgain, s);
+      dst.write(float4(u.premultiplied != 0 ? rgb * px.a : rgb, px.a), gid);
     }
     """
 
@@ -292,11 +295,15 @@ final class ABAIDevelop {
 
     /// src → dst（dst 是 rgba8Unorm 就抖色；rgba16Float 不抖）
     /// localBase：makeLocalBase 的結果（prep 用了局部時必須給）
-    func run(_ prep: Prepared, src: MTLTexture, film: MTLTexture?, dst: MTLTexture, localBase: MTLTexture? = nil, dither: Bool = true, flipY: Bool = true) -> Bool {
+    func run(_ prep: Prepared, src: MTLTexture, film: MTLTexture?, dst: MTLTexture, localBase: MTLTexture? = nil, dither: Bool = true, flipY: Bool = true, imageY: Int = 0, imageHeight: Int? = nil,
+             premultiplied: Bool = false) -> Bool {
         let half = dst.pixelFormat == .rgba16Float
-        guard ready, let pipe = half ? pipe16 : pipe8, let q = queue, let cb = q.makeCommandBuffer(), let enc = cb.makeComputeCommandEncoder(),
+        guard imageY >= 0, imageY <= Int(UInt32.max), let fullHeight = UInt32(exactly: imageHeight ?? dst.height),
+              Int(fullHeight) >= dst.height + imageY, localBase == nil || imageY == 0 && Int(fullHeight) == dst.height,
+              ready, let pipe = half ? pipe16 : pipe8, let q = queue, let cb = q.makeCommandBuffer(), let enc = cb.makeComputeCommandEncoder(),
               let f = film ?? emptyFilm else { return false }
-        var u = prep.u; u.dither = dither && !half ? 1 : 0; u.flipY = flipY ? 1 : 0; u.height = UInt32(dst.height)
+        var u = prep.u; u.dither = dither && !half ? 1 : 0; u.flipY = flipY ? 1 : 0; u.height = fullHeight
+        u.originY = UInt32(imageY); u.premultiplied = premultiplied ? 1 : 0
         if film == nil { u.hasFilm = 0 }
         if localBase == nil { u.hasLocal = 0 }
         guard let lb = localBase ?? emptyBase else { return false }
@@ -304,10 +311,21 @@ final class ABAIDevelop {
         enc.setTexture(src, index: 0); enc.setTexture(f, index: 1); enc.setTexture(dst, index: 2); enc.setTexture(lb, index: 3)
         enc.setSamplerState(sampler!, index: 0)
         enc.setBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
-        prep.tone.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 1) }
-        prep.curve.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 2) }
-        prep.grade.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 3) }
-        prep.gain.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 4) }
+        // 1025 個 Float 是 4100 bytes，超過 Metal inline setBytes 的上限。
+        let tables = [prep.tone, prep.curve, prep.grade, prep.gain]
+        for (index, table) in tables.enumerated() {
+            let bound = table.withUnsafeBytes { bytes -> Bool in
+                guard let address = bytes.baseAddress, !bytes.isEmpty else { return false }
+                if bytes.count <= 4096 {
+                    enc.setBytes(address, length: bytes.count, index: index + 1)
+                } else {
+                    guard let buffer = device?.makeBuffer(bytes: address, length: bytes.count, options: .storageModeShared) else { return false }
+                    enc.setBuffer(buffer, offset: 0, index: index + 1)
+                }
+                return true
+            }
+            if !bound { enc.endEncoding(); return false }
+        }
         let w = pipe.threadExecutionWidth, h = max(1, pipe.maxTotalThreadsPerThreadgroup / w)
         enc.dispatchThreadgroups(MTLSize(width: (dst.width + w - 1) / w, height: (dst.height + h - 1) / h, depth: 1), threadsPerThreadgroup: MTLSize(width: w, height: h, depth: 1))
         enc.endEncoding(); cb.commit(); cb.waitUntilCompleted()
