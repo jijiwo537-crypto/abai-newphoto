@@ -86,7 +86,7 @@ export async function runObjectParity(onLine: (line: string) => void): Promise<{
     } catch (e: any) { err = String(e?.message ?? e); }
     if (r?.ok) { g.ok++; return; }
     const why = r ? `ΔE 平均 ${r.mean.toFixed(3)}、99% ${r.p99.toFixed(2)}、明顯不同 ${(r.bigFrac * 100).toFixed(2)}% ${r.layout}` : `原生失敗：${err}`;
-    fails.push({ id, mean: r?.mean ?? 99, why });
+    fails.push({ id, mean: r?.mean ?? 99, why: r ? `ΔE${r.mean.toFixed(2)}/${r.p99.toFixed(1)}${r.layout ? ' ' + r.layout.replace(/排版不同（|）/g, '') : ''}` : `原生失敗 ${err.slice(0, 60)}` });
     onLine(`✗ ${id}：${why}`);
   };
   // 文字／符號場景
@@ -103,6 +103,7 @@ export async function runObjectParity(onLine: (line: string) => void): Promise<{
   }
   const total = Object.values(groups).reduce((s, g) => s + g.n, 0), passed = Object.values(groups).reduce((s, g) => s + g.ok, 0);
   const sum = Object.entries(groups).map(([k, g]) => `${k} ${g.ok}/${g.n}`).join('、');
-  const worst = fails.sort((a, b) => b.mean - a.mean).slice(0, 12).map(f => f.id).join('、');
-  return { ok: passed === total, detail: `${passed}/${total} 組通過（${sum}）${worst ? `；最差：${worst}` : ''}` };
+  // 報告會整份貼給 Claude：最差的 40 組連原因一起列（ΔE 平均／99%、邊、重心、面積）
+  const worst = fails.sort((a, b) => b.mean - a.mean).slice(0, 40).map(f => `${f.id}［${f.why}］`).join('；');
+  return { ok: passed === total, detail: `${passed}/${total} 組通過（${sum}）${worst ? `；最差 ${Math.min(40, fails.length)} 組：${worst}` : ''}` };
 }
