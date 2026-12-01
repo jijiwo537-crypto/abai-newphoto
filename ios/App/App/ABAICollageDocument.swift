@@ -127,6 +127,28 @@ final class ABAICollageDocument {
         guard let s = out ?? nil, let data = s.data(using: .utf8), let holes = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return }
         state["holes"] = holes
     }
+    /// 呼叫共用核心的函式（參數照順序），回傳結果（JSON 能表示的值）
+    func coreCall(_ fn: String, _ args: [Any]) -> Any? {
+        guard JSONSerialization.isValidJSONObject(args), let d = try? JSONSerialization.data(withJSONObject: args), let js = String(data: d, encoding: .utf8) else { return nil }
+        let out: String?? = core.run { ctx, _ in
+            ctx.setObject(js, forKeyedSubscript: "__args" as NSString)
+            return ctx.evaluateScript("(function(){ var f = ABAICore['\(fn)']; return typeof f === 'function' ? JSON.stringify([f.apply(null, JSON.parse(__args))]) : null })()")?.toString()
+        }
+        guard let s = out ?? nil, let data = s.data(using: .utf8), let arr = (try? JSONSerialization.jsonObject(with: data)) as? [Any] else { return nil }
+        return arr.first
+    }
+    var maskScale: Double { num("maskScale", 0.5) }
+    /// 佔比滑桿：位置、最大值、文字、是否停用（共用核心 occupancySlider）
+    func occupancy() -> (value: Double, max: Double, label: String, disabled: Bool) {
+        let r = coreCall("occupancySlider", [layout, maskScale]) as? [String: Any]
+        return ((r?["value"] as? NSNumber)?.doubleValue ?? 0, (r?["max"] as? NSNumber)?.doubleValue ?? 100, r?["label"] as? String ?? "", r?["disabled"] as? Bool ?? false)
+    }
+    /// 拖佔比滑桿（拖動中每一格呼叫；開始拖之前呼叫 checkpoint 記一步）：回傳新的文字
+    func setOccupancy(slider v: Double) -> String {
+        guard let k = (coreCall("occupancyFromSlider", [layout, v]) as? NSNumber)?.doubleValue, k.isFinite, k > 0 else { return occupancy().label }
+        state["maskScale"] = k
+        return coreCall("occupancyLabel", [layout, k]) as? String ?? ""
+    }
     /// 目前的排版
     var layout: String { state["layout"] as? String ?? "mask-bottom" }
     /// 點了排版按鈕：回傳有沒有改（有改就已經記了一步復原）

@@ -208,6 +208,15 @@ final class ABAICollageViewController: UIViewController {
             if self.collage.document.switchLayout(to: t) { self.collage.documentChanged() }
             self.refresh()
         }
+        // 佔比：開始拖記一步復原；拖動中每一格改作品並要求重畫（畫的期間的要求會合併）；放手更新按鈕狀態
+        panel.setting.onOccupancyBegin = { [weak self] in self?.collage.document.checkpoint() }
+        panel.setting.onOccupancy = { [weak self] v in
+            guard let self = self else { return "" }
+            let label = self.collage.document.setOccupancy(slider: v)
+            self.collage.documentChanged()
+            return label
+        }
+        panel.setting.onOccupancyEnd = { [weak self] in self?.refresh() }
         [collage, close, undoButton, redoButton, panel].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; view.addSubview($0) }
         let g = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
@@ -225,6 +234,8 @@ final class ABAICollageViewController: UIViewController {
         undoButton.isEnabled = collage.document.canUndo; redoButton.isEnabled = collage.document.canRedo
         undoButton.tintColor = undoButton.isEnabled ? .white : ABAIUI.tabOff; redoButton.tintColor = redoButton.isEnabled ? .white : ABAIUI.tabOff
         panel.setting.refresh(layout: collage.document.layout)
+        let o = collage.document.occupancy()
+        panel.setting.refreshOccupancy(value: o.value, max: o.max, label: o.label, disabled: o.disabled)
     }
     @objc private func closeTapped() { dismiss(animated: true) }
 }

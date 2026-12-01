@@ -36,3 +36,16 @@ test('灑圖案：固定亂數結果固定、最多 30 顆、滿版全部在底�
   assert.equal(a.length, 30); assert.deepEqual(a, b);
   assert.ok(a.every(h => h.side === 'image' && h.canvasX === undefined));
 });
+
+const occ = await load('../utils/collageActions.ts');
+test('佔比：並排 0＝1/1、50＝1/3、100＝1/5；來回換算一致；滿版停用', () => {
+  assert.equal(occ.occupancyLabel('mask-bottom', occ.occupancyFromSlider('mask-bottom', 0)), '1/1');
+  assert.equal(occ.occupancyLabel('mask-bottom', occ.occupancyFromSlider('mask-bottom', 50)), '1/3');
+  assert.equal(occ.occupancyLabel('mask-bottom', occ.occupancyFromSlider('mask-bottom', 100)), '1/5');
+  for (const v of [0, 13, 50, 87, 100]) assert.equal(occ.occupancySlider('mask-left', occ.occupancyFromSlider('mask-left', v)).value, v);
+  assert.equal(occ.occupancySlider('image-full', 0.5).disabled, true);
+});
+test('佔比：四周包圍滑到最後是滿版', () => {
+  const s = occ.occupancySlider('mask-around', occ.occupancyFromSlider('mask-around', occ.AROUND_STEPS));
+  assert.equal(s.label, '滿版'); assert.equal(s.max, 125);
+});

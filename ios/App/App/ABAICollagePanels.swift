@@ -66,7 +66,10 @@ final class ABAICollageSettingPanel: UIView {
     /// 排版按鈕順序跟網頁一樣
     static let layouts = ["image-full", "mask-right", "mask-left", "mask-bottom", "mask-top", "mask-around"]
     var onLayout: ((String) -> Void)?
+    /// 佔比：開始拖（記一步復原）、拖動中（回傳新的文字）、放手
+    var onOccupancyBegin: (() -> Void)?, onOccupancy: ((Double) -> String)?, onOccupancyEnd: (() -> Void)?
     private var icons: [ABAILayoutIcon] = []
+    private let occBox = UIView(), occValue = UILabel(), occSlider = ABAIPremiumSlider()
 
     init() {
         super.init(frame: .zero)
@@ -86,18 +89,38 @@ final class ABAICollageSettingPanel: UIView {
             b.addAction(UIAction { [weak self] _ in self?.onLayout?(t) }, for: .touchUpInside)
             row.addArrangedSubview(b)
         }
-        [title, field].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        // 佔比：小標＋右邊白色數值（網頁 data-creative-occupancy），下面一條滑桿（高 36、左右 4）
+        let occTitle = ABAIUI.sectionLabel("佔比")
+        occValue.font = UIFont.monospacedDigitSystemFont(ofSize: 10, weight: .bold); occValue.textColor = .white; occValue.textAlignment = .right
+        occSlider.addAction(UIAction { [weak self] _ in self?.onOccupancyBegin?() }, for: .editingDidBegin)
+        occSlider.addAction(UIAction { [weak self] _ in guard let self = self else { return }; self.occValue.text = self.onOccupancy?(self.occSlider.value.rounded()) ?? self.occValue.text }, for: .valueChanged)
+        occSlider.addAction(UIAction { [weak self] _ in self?.onOccupancyEnd?() }, for: .editingDidEnd)
+        [title, field, occBox].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        [occTitle, occValue, occSlider].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; occBox.addSubview($0) }
         row.translatesAutoresizingMaskIntoConstraints = false; field.addSubview(row)
         NSLayoutConstraint.activate([
             title.topAnchor.constraint(equalTo: topAnchor), title.leadingAnchor.constraint(equalTo: leadingAnchor),
             field.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 8), field.leadingAnchor.constraint(equalTo: leadingAnchor),
             field.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.5, constant: -6), field.heightAnchor.constraint(equalToConstant: 36),
-            field.bottomAnchor.constraint(equalTo: bottomAnchor),
             row.leadingAnchor.constraint(equalTo: field.leadingAnchor, constant: 6), row.trailingAnchor.constraint(equalTo: field.trailingAnchor, constant: -6),
             row.centerYAnchor.constraint(equalTo: field.centerYAnchor),
+            // 網頁 space-y-4：區塊之間 16
+            occBox.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 16), occBox.leadingAnchor.constraint(equalTo: leadingAnchor),
+            occBox.trailingAnchor.constraint(equalTo: trailingAnchor), occBox.bottomAnchor.constraint(equalTo: bottomAnchor),
+            occTitle.topAnchor.constraint(equalTo: occBox.topAnchor), occTitle.leadingAnchor.constraint(equalTo: occBox.leadingAnchor),
+            occValue.firstBaselineAnchor.constraint(equalTo: occTitle.firstBaselineAnchor), occValue.trailingAnchor.constraint(equalTo: occBox.trailingAnchor),
+            occSlider.topAnchor.constraint(equalTo: occTitle.bottomAnchor, constant: 8 + 10), occSlider.heightAnchor.constraint(equalToConstant: 16),
+            occSlider.leadingAnchor.constraint(equalTo: occBox.leadingAnchor, constant: 4), occSlider.trailingAnchor.constraint(equalTo: occBox.trailingAnchor, constant: -4),
+            occSlider.bottomAnchor.constraint(equalTo: occBox.bottomAnchor, constant: -10),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
+    /// 佔比：拖動中不從外面改（避免白點跳回去）；滿版時半透明、不能拖（網頁 opacity-35 pointer-events-none）
+    func refreshOccupancy(value: Double, max: Double, label: String, disabled: Bool) {
+        guard !occSlider.dragging else { return }
+        occSlider.maximumValue = max; occSlider.value = value; occValue.text = label
+        occBox.alpha = disabled ? 0.35 : 1; occBox.isUserInteractionEnabled = !disabled
+    }
     func refresh(layout: String) { for i in icons { i.active = i.type == layout } }
 }
 
@@ -140,4 +163,42 @@ final class ABAICollageEditorPanel: UIView {
         for (i, t) in Self.tabs.enumerated() { tabButtons[i].tintColor = t.id == id ? .white : ABAIUI.tabOff }
         setting.isHidden = id != "setting"
     }
+}
+
+/// 網頁 .premium-slider：軌道 2px #333、白點 14px；白點的行程兩端各縮 7px（拉到底白點邊緣貼齊軌道兩端）。
+/// 觸控範圍比外觀大（上下各多 14px），跟網頁 .slider-wrap 一樣好抓。拖動中每一格送 valueChanged，放手送 editingDidEnd
+final class ABAIPremiumSlider: UIControl {
+    var minimumValue: Double = 0, maximumValue: Double = 100
+    var value: Double = 0 { didSet { setNeedsLayout() } }
+    private let track = UIView(), thumb = UIView()
+    private(set) var dragging = false
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        track.backgroundColor = ABAIUI.iconOff; track.layer.cornerRadius = 1; track.isUserInteractionEnabled = false
+        thumb.backgroundColor = .white; thumb.layer.cornerRadius = 7; thumb.isUserInteractionEnabled = false
+        addSubview(track); addSubview(thumb)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: 16) }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let b = bounds
+        track.frame = CGRect(x: 7, y: b.midY - 1, width: max(0, b.width - 14), height: 2)
+        let span = max(1e-9, maximumValue - minimumValue), t = min(1, max(0, (value - minimumValue) / span))
+        thumb.frame = CGRect(x: t * max(0, b.width - 14), y: b.midY - 7, width: 14, height: 14)
+    }
+    override func point(inside p: CGPoint, with e: UIEvent?) -> Bool { bounds.insetBy(dx: -7, dy: -14).contains(p) }
+    private func valueAt(_ p: CGPoint) -> Double {
+        let w = max(1, bounds.width - 14), t = min(1, max(0, (p.x - 7) / w))
+        return minimumValue + t * (maximumValue - minimumValue)
+    }
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        dragging = true; sendActions(for: .editingDidBegin)
+        value = valueAt(touch.location(in: self)); sendActions(for: .valueChanged); return true
+    }
+    override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        value = valueAt(touch.location(in: self)); sendActions(for: .valueChanged); return true
+    }
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) { dragging = false; sendActions(for: .editingDidEnd) }
+    override func cancelTracking(with event: UIEvent?) { dragging = false; sendActions(for: .editingDidEnd) }
 }

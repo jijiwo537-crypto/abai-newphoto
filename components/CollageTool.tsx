@@ -149,7 +149,7 @@ const warmedPatternIcons=new Set<string>();
 
 import { pushHistory as pushHistoryEntry } from '../utils/history';
 import { randomHoles } from '../utils/collageHoleGen';
-import { switchLayout } from '../utils/collageActions';
+import { switchLayout, occupancySlider, occupancyFromSlider, occupancyLabel } from '../utils/collageActions';
 import { AROUND, FULL, type CanvasRatio, CANVAS_RATIO_VALUES, isCanvasRatio, canvasRatioValue, cropSizeToRatio, aroundK, aroundB, maskDims, layoutGeometry, collageSizeOf, creativePreviewFit, resolveMaskPhotoTransform } from '../utils/collageGeometry';
 export { creativePreviewFit, resolveMaskPhotoTransform };
 import { preferredVideoFrameRate } from '../utils/videoFrameRate';
@@ -8818,20 +8818,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                   <div className={photoRegion?.multi ? 'grid grid-cols-2 gap-3' : ''}>
                   {photoRegion?.multi && ratioControls}
                   {(() => {
-                    const around = layout === AROUND;
-                    const b = around ? aroundB(maskScale) : 0;
-                    const num = (v: number) => v.toFixed(1).replace(/\.0$/, '');
-                    const label = around
-                      ? (b < 0.004 ? '滿版' : `1/${num(1 / b)}`)
-                      : `1/${num(1 / maskScale)}`;
-                    const max = around ? AROUND_STEPS : 100;
-                    const value = around
-                      ? Math.round(Math.max(0, Math.min(max, (1 - b) * AROUND_STEPS)))
-                      : Math.round(Math.max(0, Math.min(100, (1 / maskScale - 1) * 25)));
+                    /* 換算與文字在 utils/collageActions（原生拼圖畫面同一份） */
+                    const { label, max, value } = occupancySlider(layout, maskScale);
                     const apply = (v: number) => {
-                      liveMaskScale.current=around?aroundK((AROUND_STEPS-v)/AROUND_STEPS):1/(1+v*.04);
+                      liveMaskScale.current=occupancyFromSlider(layout, v);
                       const output=document.querySelector('[data-creative-occupancy-value]');
-                      if(output){const border=aroundB(liveMaskScale.current);output.textContent=around?(border<.004?'滿版':`1/${num(1/border)}`):`1/${num(1/liveMaskScale.current)}`;}
+                      if(output)output.textContent=occupancyLabel(layout, liveMaskScale.current);
                       if(occupancyFrame.current)return;
                       occupancyFrame.current=requestAnimationFrame(()=>{
                         occupancyFrame.current=0;
