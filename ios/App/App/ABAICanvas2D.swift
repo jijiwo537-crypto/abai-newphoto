@@ -366,7 +366,7 @@ final class ABAICanvas2D {
             if state.letterSpacing != 0 { attr.addAttribute(NSAttributedString.Key(kCTKernAttributeName as String), value: state.letterSpacing, range: full) }
             // WebKit 合成粗體時，那個字型的每個字前進寬度多「字級÷36」
             for r in fake { attr.addAttribute(NSAttributedString.Key(kCTKernAttributeName as String), value: state.letterSpacing + f.size / 36, range: r) }
-            return CTLineCreateWithAttributedString(attr)
+            return wordShaped(attr)
         }
         var line = make([])
         guard f.wantsBold else { return TextLine(line: line, font: f, fakeBoldRuns: []) }
@@ -379,6 +379,37 @@ final class ABAICanvas2D {
         line = make(fake)
         let runs = ((CTLineGetGlyphRuns(line) as? [CTRun]) ?? []).filter { f.needsFakeBold(runFont($0)) }
         return TextLine(line: line, font: f, fakeBoldRuns: runs)
+    }
+    /// WebKit 以空白切段各自排版（空白前後不做字距調整）：CoreText 整行排會跨空白調字距，
+    /// 這裡把每段起點校正到「各段分開排版、寬度相加」的位置（差多少就加在前一個字的字距上）
+    private func wordShaped(_ attr: NSMutableAttributedString) -> CTLine {
+        let line = CTLineCreateWithAttributedString(attr)
+        let ns = attr.string as NSString, n = ns.length
+        guard n > 1, ns.range(of: " ").location != NSNotFound else { return line }
+        // 段落：連續非空白一段，每個空白自己一段
+        var starts: [Int] = [0]
+        for i in 1..<n where ns.character(at: i) == 32 || ns.character(at: i - 1) == 32 { starts.append(i) }
+        guard starts.count > 1 else { return line }
+        let key = NSAttributedString.Key(kCTKernAttributeName as String)
+        var expected: CGFloat = 0, prevDelta: CGFloat = 0, changed = false
+        for (k, st) in starts.enumerated() {
+            let end = k + 1 < starts.count ? starts[k + 1] : n
+            if k > 0 {
+                let actual = CTLineGetOffsetForStringIndex(line, st, nil)
+                let delta = expected - actual
+                let d = delta - prevDelta
+                if abs(d) > 0.001 {
+                    let i = st - 1
+                    let cur = (attr.attribute(key, at: i, effectiveRange: nil) as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
+                    attr.addAttribute(key, value: cur + d, range: NSRange(location: i, length: 1))
+                    changed = true
+                }
+                prevDelta = delta
+            }
+            let seg = CTLineCreateWithAttributedString(attr.attributedSubstring(from: NSRange(location: st, length: end - st)) as CFAttributedString)
+            expected += CGFloat(CTLineGetTypographicBounds(seg, nil, nil, nil))
+        }
+        return changed ? CTLineCreateWithAttributedString(attr) : line
     }
     private func runFont(_ run: CTRun) -> CTFont? {
         let attrs = CTRunGetAttributes(run) as NSDictionary
@@ -394,7 +425,7 @@ final class ABAICanvas2D {
             var glyphs = [CGGlyph](repeating: 0, count: n), pos = [CGPoint](repeating: .zero, count: n)
             CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &glyphs); CTRunGetPositions(run, CFRange(location: 0, length: 0), &pos)
             for i in 0..<n {
-                var m = CGAffineTransform(translationX: pos[i].x + dx, y: pos[i].y)
+                var m = (t.font.fakeItalic ? ABAIFont.obliqueMatrix : .identity).concatenating(CGAffineTransform(translationX: pos[i].x + dx, y: pos[i].y))
                 if let g = CTFontCreatePathForGlyph(font, glyphs[i], &m) { path.addPath(g) }
             }
         }
@@ -439,7 +470,7 @@ final class ABAICanvas2D {
             ctx.saveGState()
             ctx.concatenate(transform)
             ctx.translateBy(x: x + ox, y: y + oy); ctx.scaleBy(x: sx, y: -1)
-            ctx.textMatrix = .identity; ctx.textPosition = .zero
+            ctx.textMatrix = f.fakeItalic ? ABAIFont.obliqueMatrix : .identity; ctx.textPosition = .zero
             applyTextOptions()
             if stroke { ctx.setLineWidth(state.lineWidth); ctx.setLineJoin(state.lineJoin); ctx.setLineCap(state.lineCap); ctx.setMiterLimit(state.miterLimit) }
             switch style {
