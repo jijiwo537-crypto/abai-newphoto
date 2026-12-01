@@ -345,7 +345,9 @@ final class ABAICanvas2D {
         if let v = Self.textSubpixelQuantize { ctx.setAllowsFontSubpixelQuantization(true); ctx.setShouldSubpixelQuantizeFonts(v) }
     }
     /// 排好的一行字：CTLine、主字型、哪些段落要合成粗體（那段字型本身沒有粗體時，跟 WebKit 一樣往右 1 單位再畫一次）
-    private struct TextLine { let line: CTLine; let font: ABAIFont; let fakeBoldRuns: [CTRun] }
+    private struct TextLine { let line: CTLine; let font: ABAIFont; let fakeBoldRuns: [CTRun]
+        /// WebKit 合成粗體的位移：字級÷36（實測 44px 時每字多 1.22，跟網頁寬度完全吻合）
+        var boldOffset: CGFloat { font.size / 36 } }
     private func textLine(_ text: String) -> TextLine? {
         guard let f = ABAIFont.parse(state.font) else { return nil }
         let full = NSRange(location: 0, length: (text as NSString).length)
@@ -362,8 +364,8 @@ final class ABAICanvas2D {
                 loc += len
             }
             if state.letterSpacing != 0 { attr.addAttribute(NSAttributedString.Key(kCTKernAttributeName as String), value: state.letterSpacing, range: full) }
-            // WebKit 合成粗體時，那個字型的每個字前進寬度多 1
-            for r in fake { attr.addAttribute(NSAttributedString.Key(kCTKernAttributeName as String), value: state.letterSpacing + 1, range: r) }
+            // WebKit 合成粗體時，那個字型的每個字前進寬度多「字級÷36」
+            for r in fake { attr.addAttribute(NSAttributedString.Key(kCTKernAttributeName as String), value: state.letterSpacing + f.size / 36, range: r) }
             return CTLineCreateWithAttributedString(attr)
         }
         var line = make([])
@@ -397,7 +399,7 @@ final class ABAICanvas2D {
             }
         }
         for run in (CTLineGetGlyphRuns(t.line) as? [CTRun]) ?? [] { add(run, dx: 0) }
-        for run in t.fakeBoldRuns { add(run, dx: 1) }
+        for run in t.fakeBoldRuns { add(run, dx: t.boldOffset) }
         return path
     }
     struct TextMetrics { var width: CGFloat; var left: CGFloat; var right: CGFloat; var ascent: CGFloat; var descent: CGFloat; var fontAscent: CGFloat; var fontDescent: CGFloat }
@@ -444,7 +446,7 @@ final class ABAICanvas2D {
             case .color(let c):
                 if stroke { ctx.setStrokeColor(c); ctx.setTextDrawingMode(.stroke) } else { ctx.setFillColor(c); ctx.setTextDrawingMode(.fill) }
                 CTLineDraw(line, ctx)
-                for run in t.fakeBoldRuns { ctx.textPosition = CGPoint(x: 1, y: 0); CTRunDraw(run, ctx, CFRange(location: 0, length: 0)) }
+                for run in t.fakeBoldRuns { ctx.textPosition = CGPoint(x: t.boldOffset, y: 0); CTRunDraw(run, ctx, CFRange(location: 0, length: 0)) }
             default:
                 // 漸層／圖樣字：先用字形當裁切，再用一般的填色流程鋪（座標回到網頁的使用者座標）
                 if hasShadow { ctx.beginTransparencyLayer(auxiliaryInfo: nil) }
