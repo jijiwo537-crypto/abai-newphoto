@@ -67,3 +67,37 @@ createRoot(document.getElementById('root')!).render(
   let nonBg = 0; for (let i = 0; i < a.length; i += 4) if (a[i] + a[i + 1] + a[i + 2] > 30) nonBg++;
   return { w: A.width, h: A.height, diff, maxd, nonBg };
 };
+
+/* 分塊存檔（utils/tiledExport）：同一份作品「整張畫」和「一塊一塊畫（每塊多畫 margin 再裁掉）再拼起來」要逐像素相同。
+   故意用很小的塊（core），接縫越多越容易抓到「某一層沒照分塊的範圍畫」 */
+(window as any).__abaiTiledCompare = async (scale = 1, core = 300, margin = 64) => {
+  const probe = (window as any).__abaiCreativeProbe;
+  if (!probe?.renderTile) return { error: '沒有探針' };
+  const A = probe.render(scale);
+  const W = A.width, H = A.height;
+  const a = A.getContext('2d')!.getImageData(0, 0, W, H).data;
+  const out = new Uint8ClampedArray(W * H * 4);
+  let tiles = 0;
+  for (let y = 0; y < H; y += core) for (let x = 0; x < W; x += core) {
+    const tw = Math.min(core, W - x), th = Math.min(core, H - y);
+    const c = probe.renderTile(scale, { x: x - margin, y: y - margin, w: tw + margin * 2, h: th + margin * 2 });
+    if (c.width !== tw + margin * 2 || c.height !== th + margin * 2) return { error: `塊的大小不對 ${c.width}x${c.height}` };
+    const d = c.getContext('2d')!.getImageData(margin, margin, tw, th).data;
+    for (let r = 0; r < th; r++) out.set(d.subarray(r * tw * 4, (r + 1) * tw * 4), ((y + r) * W + x) * 4);
+    tiles++;
+  }
+  /* 圖形、文字邊緣那一圈反鋸齒會差一點點（瀏覽器畫小數位置的邊時的取整，肉眼看不出來）；
+     真正要抓的是「接縫」：接縫出問題會是一整條線（幾百個像素）。剛好落在接縫上的圖形邊緣只會有零星幾個，容許 10 個以內；明顯差（>40）一個都不行 */
+  let diff = 0, maxd = 0, firstAt = '', seam = 0, big = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    const d = Math.max(Math.abs(a[i] - out[i]), Math.abs(a[i + 1] - out[i + 1]), Math.abs(a[i + 2] - out[i + 2]), Math.abs(a[i + 3] - out[i + 3]));
+    if (!d) continue;
+    const x = (i / 4) % W, y = Math.floor(i / 4 / W);
+    diff++; if (!firstAt) firstAt = `${x},${y}`;
+    if (d > maxd) maxd = d;
+    if (d > 40) big++;
+    const nearSeam = (v: number) => { const r = v % core; return v >= core && (r < 2 || r >= core - 2); };
+    if (d > 8 && (nearSeam(x) || nearSeam(y))) seam++;
+  }
+  return { w: W, h: H, tiles, diff, maxd, firstAt, seam, big, ok: seam <= 10 && big === 0 && diff < W * H * 0.005 };
+};

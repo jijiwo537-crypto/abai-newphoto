@@ -35,6 +35,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "render", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "renderTiled", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "encode", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "assembleTiles", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "persist", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "keepDir", returnType: CAPPluginReturnPromise),
@@ -376,6 +377,68 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                     if b64 != nil { try? FileManager.default.removeItem(at: s) }
                     call.resolve(["path": out.path])
                 } catch { call.reject(error.localizedDescription) }
+            }
+        }
+    }
+
+    /// 分塊存檔：網頁把成品一塊一塊畫好（每塊各是一個 .abpx 原始像素檔），這裡依位置拼成一整張大的 .abpx（寫在檔案裡、不佔記憶體），
+    /// 再交給原本的 encode 編成 HEIC／JPEG。網頁的單張畫布有 4096 邊長、約 1600 萬像素的上限；拼起來就不受這個限制，照片原本多大就能存多大。
+    /// tiles：[{path, x, y}]；width／height：成品大小；p3：像素是不是 Display P3。任何一步不對就整個失敗（呼叫端照原本的方式存），不會存出缺一塊的圖
+    @objc func assembleTiles(_ call: CAPPluginCall) {
+        let W = call.getInt("width") ?? 0, H = call.getInt("height") ?? 0, p3 = call.getBool("p3") ?? false
+        let format = ABAIImageCore.Format(rawValue: call.getString("format") ?? "heic") ?? .heic
+        let quality = call.getDouble("quality") ?? 0.97
+        let tiles = (call.getArray("tiles") as? [[String: Any]]) ?? []
+        guard W > 0, H > 0, W <= 20000, H <= 20000, W * H <= 80_000_000, !tiles.isEmpty else { call.reject("尺寸不對"); return }
+        queue.async {
+            autoreleasepool {
+                let big = ABAIImageCore.newFileURL(ext: "abpx")
+                var tilePaths: [URL] = []
+                defer { for u in tilePaths { try? FileManager.default.removeItem(at: u) } }
+                do {
+                    // 先開一個「寬×高×4＋檔尾」的檔案，每一塊照列寫進對應的位置
+                    FileManager.default.createFile(atPath: big.path, contents: nil)
+                    let out = try FileHandle(forWritingTo: big)
+                    defer { try? out.close() }
+                    try out.truncate(atOffset: UInt64(W * H * 4 + 16))
+                    var covered = 0
+                    for t in tiles {
+                        guard let p = t["path"] as? String, let u = ABAIImageCore.fileURL(from: p),
+                              let x = (t["x"] as? NSNumber)?.intValue, let y = (t["y"] as? NSNumber)?.intValue else { throw NSError(domain: "tiles", code: 1) }
+                        tilePaths.append(u)
+                        let d = try Data(contentsOf: u, options: .alwaysMapped)
+                        guard d.count > 16 else { throw NSError(domain: "tiles", code: 2) }
+                        let tail = [UInt8](d.suffix(16))
+                        guard tail[0] == 0x41, tail[1] == 0x42, tail[2] == 0x50, tail[3] == 0x58 else { throw NSError(domain: "tiles", code: 3) }
+                        func u32(_ o: Int) -> Int { Int(tail[o]) | Int(tail[o + 1]) << 8 | Int(tail[o + 2]) << 16 | Int(tail[o + 3]) << 24 }
+                        let tw = u32(4), th = u32(8)
+                        // 每一塊一定要整塊落在成品裡面，而且大小對得上
+                        guard tw > 0, th > 0, x >= 0, y >= 0, x + tw <= W, y + th <= H, d.count == tw * th * 4 + 16 else { throw NSError(domain: "tiles", code: 4) }
+                        for row in 0..<th {
+                            try out.seek(toOffset: UInt64(((y + row) * W + x) * 4))
+                            out.write(d.subdata(in: (row * tw * 4)..<((row + 1) * tw * 4)))
+                        }
+                        covered += tw * th
+                    }
+                    // 每一塊都要剛好鋪滿（不能少一塊、不能重疊）
+                    guard covered == W * H else { throw NSError(domain: "tiles", code: 5) }
+                    var tail = [UInt8](repeating: 0, count: 16)
+                    tail[0] = 0x41; tail[1] = 0x42; tail[2] = 0x50; tail[3] = 0x58
+                    for (o, v) in [(4, W), (8, H)] { for k in 0..<4 { tail[o + k] = UInt8((v >> (8 * k)) & 255) } }
+                    if p3 { tail[12] = 1 }
+                    try out.seek(toOffset: UInt64(W * H * 4)); out.write(Data(tail))
+                    try out.close()
+                    // 拼好的這張就是一般的 .abpx：照原本的 encode 編碼（保留色彩空間）
+                    guard let img = ABAIImageCore.ciImage(big) else { throw NSError(domain: "tiles", code: 6) }
+                    let data = try ABAIImageCore.encode(img, format: format, quality: quality, space: CGColorSpace(name: p3 ? CGColorSpace.displayP3 : CGColorSpace.sRGB))
+                    let file = ABAIImageCore.newFileURL(ext: format == .png ? "png" : (format == .jpeg ? "jpg" : "heic"))
+                    try data.write(to: file)
+                    try? FileManager.default.removeItem(at: big)
+                    call.resolve(["path": file.path, "width": W, "height": H])
+                } catch {
+                    try? FileManager.default.removeItem(at: big)
+                    call.reject("分塊存檔失敗：\(error.localizedDescription)")
+                }
             }
         }
     }
