@@ -804,12 +804,16 @@ async function scenarioPro(run: string) {
         const q = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] as number[] }); const f0 = q.frames, b0 = q.bakes.length;
         const gs = ((globalThis as any).__globalCompStats ||= { render: [] as number[], fx: [] as number[] }); gs.liveRender ||= []; gs.liveFx ||= [];
         const r0 = gs.render.length, x0 = gs.fx.length, lr0 = gs.liveRender.length, lf0 = gs.liveFx.length;
+        const rf = ((globalThis as any).__regionFxStats ||= [] as any[]); const rf0 = rf.length;
         const fl = await dragSlider(sl, 60);
         const shown = q.frames - f0, bakes = (q.bakes as number[]).slice(b0).sort((a, b) => a - b);
         // 套了整體濾鏡時：每一格「重拼整張」跟「套整體濾鏡」各花多久（決定要優化哪一段）
         const med = (a: number[]) => a.length ? a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)].toFixed(0) : '-';
         const rr = (gs.render as number[]).slice(r0), xx = (gs.fx as number[]).slice(x0);
         const lr = (gs.liveRender as number[]).slice(lr0), lf = (gs.liveFx as number[]).slice(lf0);
+        // 拼整張時每張照片的調節：花多久、走 GPU 還是 CPU、多大
+        const rfs = (rf as any[]).slice(rf0);
+        if (rfs.length) { const backs = [...new Set(rfs.map(x => x.backend))].join('/'); lines.push(`（${name}：照片調節 ${rfs.length} 次、中位 ${med(rfs.map(x => x.ms))}ms、走 ${backs}、寬 ${rfs[rfs.length - 1].w}px）`); }
         if (rr.length || xx.length || lr.length || lf.length) lines.push(`（${name}：拖動中每格 重拼 ${lr.length} 次、中位 ${med(lr)}ms；套整體濾鏡 ${lf.length} 次、中位 ${med(lf)}ms｜放手後 重拼 ${rr.length} 次 ${med(rr)}ms、套濾鏡 ${xx.length} 次 ${med(xx)}ms）`);
         const bakeMed = bakes.length ? bakes[Math.floor(bakes.length / 2)].toFixed(0) : '-';
         const ok = smooth(fl) && shown >= 40; if (!ok) allOk = false;

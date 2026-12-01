@@ -656,9 +656,11 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
       // 常駐的合成器就默默顯示沒變的圖
       const capturingPhoto=regionWarmStage.current?.index===i;
       if (!original || (!capturingPhoto&&(!p.fx || !hasPhotoFx(p.fx)) && !(isMain&&objEditImage&&regionBlendTool.current&&i===(selectedRegionPhotoRef.current??0)))) return p;
-      const fxStarted = import.meta.env.DEV ? performance.now() : 0;
+      const fxStarted = performance.now();
       const onPx=Math.max(Math.abs(imageTransform.w),Math.abs(imageTransform.h))*s;
       const processed = fxCanvasOf({...p,id:`region-fx-${i}@${p.src}`,img:original}, isMain,onPx);
+      /* 專業測試量流暢度用：每張照片的調節（拼整張時）花多久、走哪條路（GPU／CPU） */
+      { const q=((globalThis as any).__regionFxStats||=[] as any[]);q.push({ms:performance.now()-fxStarted,backend:(processed as HTMLCanvasElement|null)?.dataset?.colorBackend||'?',w:(processed as any)?.width||0});if(q.length>400)q.splice(0,200); }
       if (import.meta.env.DEV && isMain && processed) {
         targetCanvas.dataset.regionBlendReady=String(regionBlend.current?.isReady);
         targetCanvas.dataset.regionFxSize=JSON.stringify([(processed as HTMLCanvasElement).width,(processed as HTMLCanvasElement).height]);

@@ -1112,7 +1112,7 @@ function applyPhotoFxRaw(
         source instanceof HTMLCanvasElement && (opts?.afterGlow || directSources.has(source)) ? source : undefined);
   }
 
-  if (import.meta.env.DEV) out.dataset.colorBackend = gpuOk ? 'gpu' : 'cpu';
+  out.dataset.colorBackend = gpuOk ? 'gpu' : 'cpu';   // 專業測試要看走哪條路（正式版也記，只是一個標記）
   if (!gpuOk) {
 
   readPixels();
