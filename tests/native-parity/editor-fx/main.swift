@@ -3,7 +3,11 @@ import Metal
 
 guard MTLCreateSystemDefaultDevice() != nil else { exit(2) }
 let w = 11, h = 7
-let source = (0..<w*h*4).map { UInt8($0 % 4 == 3 ? 255 : ($0 * 53 + $0 / 7) % 256) }
+var source = [UInt8](repeating: 255, count: w * h * 4)
+for i in source.indices where i % 4 != 3 {
+    let value = (i * 53 + i / 7) % 256
+    source[i] = UInt8(value)
+}
 for amount in [0, 1, 37, 100] {
     guard let pixels = ABAIPipeline.shared.render(source, w, h, ["sharpen": amount], dither: false),
           pixels.count == source.count else {
@@ -104,4 +108,22 @@ for kind in ["brush", "color", "luma", "subject", "person"] {
         guard abs(Int(expected) - Int(result[i * 4])) <= 1 else { exit(1) }
     }
     print("\(kind) 位元遮罩覆蓋率比對通過")
+}
+
+if let path = CommandLine.arguments.dropFirst().first {
+    let data = try Data(contentsOf: URL(fileURLWithPath: path))
+    guard let fixture = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let w = fixture["width"] as? Int, let h = fixture["height"] as? Int,
+          let bytes = fixture["rgba"] as? [UInt8], let weights = fixture["weights"] as? [UInt8],
+          let cases = fixture["cases"] as? [[String: Any]], !cases.isEmpty else { exit(1) }
+    for item in cases {
+        guard let name = item["name"] as? String, let expected = item["pixels"] as? [UInt8] else { exit(1) }
+        let mask: [String: Any] = ["maskType": "brush", "alpha": Data(weights),
+                                   "maskHsl": item["bands"] ?? NSNull(), "maskGrade": item["grade"] ?? NSNull()]
+        guard let result = ABAIPipeline.shared.render(bytes, w, h, ["editorMasks": [mask]], dither: false),
+              result.count == expected.count else { print(ABAIPipeline.shared.lastError ?? "空成品"); exit(1) }
+        let difference = zip(result, expected).map { abs(Int($0) - Int($1)) }.max() ?? 0
+        print("遮色片 \(name) 對網頁公式最大差 \(difference)/255")
+        guard difference <= 1 else { exit(1) }
+    }
 }

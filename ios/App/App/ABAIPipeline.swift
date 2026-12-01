@@ -119,7 +119,6 @@ final class ABAIPipeline {
             // 和編輯器一樣依序套用；每個遮色片看見前一個已合成的顏色。
             for mask in masks {
                 guard let mode = mask["maskType"] as? String,
-                      mask["maskHsl"] == nil, mask["maskGrade"] == nil,
                       let dst = tex(nil, shared: false) else { lastError = "遮色片需要原有流程"; return nil }
                 let geometric = mode == "linear" || mode == "radial"
                 var raster: MTLTexture?
@@ -164,6 +163,17 @@ final class ABAIPipeline {
                        adjustments.highlights, adjustments.whites, adjustments.blacks, adjustments.temp,
                        adjustments.tint, adjustments.sat, adjustments.vib].allSatisfy({ (-100...100).contains($0) }) else {
                     lastError = "遮色片調節超出範圍"; return nil
+                }
+                if let raw = mask["maskHsl"], !(raw is NSNull) {
+                    guard let bands = raw as? [[String: Double]], bands.count == 8,
+                          bands.allSatisfy({ band in
+                              ["h", "s", "l"].allSatisfy { key in band[key].map { (-100...100).contains($0) } ?? false }
+                          }) else { lastError = "遮色片 HSL 參數無效"; return nil }
+                    adjustments.hsl = bands.map { ($0["h"] ?? 0, $0["s"] ?? 0, $0["l"] ?? 0) }
+                }
+                if let raw = mask["maskGrade"], !(raw is NSNull) {
+                    guard let grade = raw as? [String: Any] else { lastError = "遮色片色輪參數無效"; return nil }
+                    adjustments.grade = grade
                 }
                 let xRadius = mode == "linear" ? sx * Double(w) : max(1, sx * Double(w))
                 let kind = mode == "linear" ? 1.0 : mode == "radial" ? 2.0 : 3.0
