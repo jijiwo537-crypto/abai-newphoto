@@ -194,7 +194,7 @@ final class ABAIDevelop {
     kernel void develop8(texture2d<float, access::read> src [[texture(0)]], texture3d<float> film [[texture(1)]],
                          texture2d<float, access::write> dst [[texture(2)]], sampler s [[sampler(0)]],
                          constant U& u [[buffer(0)]], constant float* tone [[buffer(1)]], constant float* curve [[buffer(2)]], constant float* gr [[buffer(3)]], texture2d<float> lbase [[texture(3)]], constant float* lgain [[buffer(4)]],
-                         constant float2& editor [[buffer(5)]], constant float* mask [[buffer(6)]], uint2 gid [[thread_position_in_grid]]) {
+                         constant float2& editor [[buffer(5)]], constant float* mask [[buffer(6)]], texture2d<float, access::read> editorAlpha [[texture(4)]], uint2 gid [[thread_position_in_grid]]) {
       if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
       float4 px = src.read(gid);
       float3 o = editor.y > 0. ? px.rgb : develop(clamp(px.rgb, 0., 1.), (float2(gid) + .5) / float2(dst.get_width(), dst.get_height()), u, tone, curve, gr, film, lbase, lgain, s);
@@ -211,7 +211,9 @@ final class ABAIDevelop {
         float2 dir = float2(mask[3], mask[4]);
         float2 local = float2(dot(p, dir), dot(p, float2(-dir.y, dir.x)));
         float alpha;
-        if (mask[0] == 1.) {
+        if (mask[0] == 3.) {
+          alpha = editorAlpha.read(gid).r;
+        } else if (mask[0] == 1.) {
           alpha = clamp(.5 - local.x / (2. * mask[5]), 0., 1.);
         } else {
           float radius = length(local / float2(mask[5], mask[6]));
@@ -318,9 +320,12 @@ final class ABAIDevelop {
 
     /// src → dst（dst 是 rgba8Unorm 就抖色；rgba16Float 不抖）
     /// localBase：makeLocalBase 的結果（prep 用了局部時必須給）
-    func run(_ prep: Prepared, src: MTLTexture, film: MTLTexture?, dst: MTLTexture, localBase: MTLTexture? = nil, dither: Bool = true, flipY: Bool = true, editorSharpen: Double = 0, identityColour: Bool = false, editorMask: [Float] = []) -> Bool {
+    func run(_ prep: Prepared, src: MTLTexture, film: MTLTexture?, dst: MTLTexture, localBase: MTLTexture? = nil, dither: Bool = true, flipY: Bool = true, editorSharpen: Double = 0, identityColour: Bool = false, editorMask: [Float] = [], editorMaskAlpha: MTLTexture? = nil) -> Bool {
         let half = dst.pixelFormat == .rgba16Float
         guard editorMask.isEmpty || (!half && editorMask.count == 9) else { return false }
+        if editorMask.first == 3 {
+            guard let editorMaskAlpha, editorMaskAlpha.width == dst.width, editorMaskAlpha.height == dst.height else { return false }
+        }
         guard ready, let pipe = half ? pipe16 : pipe8, let q = queue, let cb = q.makeCommandBuffer(), let enc = cb.makeComputeCommandEncoder(),
               let f = film ?? emptyFilm else { return false }
         var u = prep.u; u.dither = dither && !half ? 1 : 0; u.flipY = flipY ? 1 : 0; u.height = UInt32(dst.height)
@@ -336,6 +341,7 @@ final class ABAIDevelop {
         prep.grade.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 3) }
         prep.gain.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 4) }
         if !half {
+            enc.setTexture(editorMaskAlpha ?? lb, index: 4)
             var editor = SIMD2<Float>(Float(editorSharpen / 100 * 1.18 / 255), identityColour ? 1 : 0)
             enc.setBytes(&editor, length: MemoryLayout<SIMD2<Float>>.stride, index: 5)
             let mask = editorMask.isEmpty ? [Float(0)] : editorMask

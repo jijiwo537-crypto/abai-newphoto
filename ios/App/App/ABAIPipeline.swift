@@ -118,9 +118,32 @@ final class ABAIPipeline {
             }
             // 和編輯器一樣依序套用；每個遮色片看見前一個已合成的顏色。
             for mask in masks {
-                guard let mode = mask["maskType"] as? String, mode == "linear" || mode == "radial",
+                guard let mode = mask["maskType"] as? String,
                       mask["maskHsl"] == nil, mask["maskGrade"] == nil,
                       let dst = tex(nil, shared: false) else { lastError = "遮色片需要原有流程"; return nil }
+                let geometric = mode == "linear" || mode == "radial"
+                var raster: MTLTexture?
+                if !geometric {
+                    // 色彩／明度範圍、筆刷與主體／人物使用呼叫端依原有演算法算出的未反轉覆蓋率。
+                    guard ["brush", "color", "luma", "subject", "person"].contains(mode),
+                          let alpha = mask["alpha"] as? Data, alpha.count == w * h else {
+                        lastError = "遮色片缺少選取範圍"; return nil
+                    }
+                    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm,
+                        width: w, height: h, mipmapped: false)
+                    descriptor.usage = .shaderRead
+                    descriptor.storageMode = .shared
+                    guard let texture = device.makeTexture(descriptor: descriptor) else {
+                        lastError = "遮色片記憶體不足"; return nil
+                    }
+                    alpha.withUnsafeBytes {
+                        if let bytes = $0.baseAddress {
+                            texture.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0,
+                                            withBytes: bytes, bytesPerRow: w)
+                        }
+                    }
+                    raster = texture
+                }
                 func value(_ key: String, _ fallback: Double = 0) -> Double {
                     (mask[key] as? NSNumber)?.doubleValue ?? fallback
                 }
@@ -143,11 +166,12 @@ final class ABAIPipeline {
                     lastError = "遮色片調節超出範圍"; return nil
                 }
                 let xRadius = mode == "linear" ? sx * Double(w) : max(1, sx * Double(w))
-                let settings = [mode == "linear" ? 1.0 : 2.0, cx, cy, cos(angle), sin(angle), xRadius,
+                let kind = mode == "linear" ? 1.0 : mode == "radial" ? 2.0 : 3.0
+                let settings = [kind, cx, cy, cos(angle), sin(angle), xRadius,
                                 max(1, sy * Double(w)), min(0.999, 1 - feather / 100),
                                 mask["maskInvert"] as? Bool == true ? 1.0 : 0.0].map(Float.init)
                 guard dev.run(dev.prepare(adjustments, filmSize: 0), src: cur, film: nil, dst: dst, dither: dither,
-                              editorMask: settings) else { lastError = "遮色片渲染失敗"; return nil }
+                              editorMask: settings, editorMaskAlpha: raster) else { lastError = "遮色片渲染失敗"; return nil }
                 cur = dst
             }
         }

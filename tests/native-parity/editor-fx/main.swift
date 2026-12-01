@@ -92,3 +92,16 @@ for mode in ["linear", "radial"] {
     }
 }
 guard ABAIPipeline.shared.render(input, maskWidth, maskHeight, ["editorMasks": [["maskType":"brush"]]]) == nil else { exit(1) }
+
+
+let alpha = (0..<(maskWidth * maskHeight)).map { UInt8($0 % 256) }
+for kind in ["brush", "color", "luma", "subject", "person"] {
+    let mask: [String: Any] = ["maskType": kind, "alpha": Data(alpha), "maskExposure": 50]
+    guard let result = ABAIPipeline.shared.render(input, maskWidth, maskHeight, ["editorMasks": [mask]], dither: false) else { exit(1) }
+    for (i, weight) in alpha.enumerated() {
+        let a = Double(weight) / 255
+        let expected = (Double(shade) * (1 - a) + Double(full[i * 4]) * a).rounded(.toNearestOrEven)
+        guard abs(Int(expected) - Int(result[i * 4])) <= 1 else { exit(1) }
+    }
+    print("\(kind) 位元遮罩覆蓋率比對通過")
+}
