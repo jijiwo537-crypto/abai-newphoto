@@ -148,6 +148,8 @@ import type { ExitChoice } from '../types';
 const warmedPatternIcons=new Set<string>();
 
 import { pushHistory as pushHistoryEntry } from '../utils/history';
+import { randomHoles } from '../utils/collageHoleGen';
+import { switchLayout, occupancySlider, occupancyFromSlider, occupancyLabel, CANVAS_RATIO_BUTTONS, ratioButtonActive, nextCanvasRatio, customMaskTransform } from '../utils/collageActions';
 import { AROUND, FULL, type CanvasRatio, CANVAS_RATIO_VALUES, isCanvasRatio, canvasRatioValue, cropSizeToRatio, aroundK, aroundB, maskDims, layoutGeometry, collageSizeOf, creativePreviewFit, resolveMaskPhotoTransform } from '../utils/collageGeometry';
 export { creativePreviewFit, resolveMaskPhotoTransform };
 import { preferredVideoFrameRate } from '../utils/videoFrameRate';
@@ -168,16 +170,7 @@ export type { MoCfg };
 
 /* 按鈕仍只顯示五種比例；每顆內部各有直式／橫式兩個實際方向。
    按鈕上寫的是直式（第一次點擊）的比例，跟其他幾顆一致：9:16 第一次是直式，第二次才是橫式 16:9。 */
-const CANVAS_RATIO_BUTTONS = [
-  ['1:1', '1:1', '1:1'],
-  ['3:4', '3:4', '4:3'],
-  ['2:3', '2:3', '3:2'],
-  ['4:5', '4:5', '5:4'],
-  ['9:16', '9:16', '16:9'],
-] as const;
-const ratioButtonActive = (ratio: CanvasRatio, portrait: CanvasRatio, landscape: CanvasRatio) =>
-  ratio === portrait || ratio === landscape;
-
+/* 比例按鈕與「按了變成哪個比例」在 utils/collageActions（原生拼圖畫面同一份） */
 /* ── 四周包圍的「比例」 ────────────────────────────────────────────────
    跟其他排版一致：滑桿上的 1/N 指的都是「遮罩那一塊相對於圖片」。
    四周包圍的遮罩就是圖片周圍那一圈，所以 1/N ＝ 單邊的邊框寬度是圖片的 1/N。
@@ -3242,13 +3235,13 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const img = new Image();
     img.onload = () => {
       if (!imageState) return;
-      const geo = layoutGeometry(layout, imageState.baseW, imageState.baseH, maskScale, canvasRatio);
       if (maskDraftUrlRef.current && maskDraftUrlRef.current !== url) {
         try { URL.revokeObjectURL(maskDraftUrlRef.current); } catch { /* ignore */ }
       }
       maskDraftUrlRef.current = url;
       setMaskImageState({ img, src: url });
-      setMaskTransform(resolveMaskPhotoTransform(null, img.width, img.height, geo.mw, geo.mh));
+      // 初始擺放在 utils/collageActions（原生拼圖畫面同一份）
+      setMaskTransform(customMaskTransform(layout, imageState.baseW, imageState.baseH, maskScale, canvasRatio, img.width, img.height));
       setMaskSelected(false);
       setSelectedTarget(null);
     };
@@ -3310,59 +3303,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                                            record: 'reset' | 'push' | 'none' = isInitial ? 'reset' : 'push',
                                            countOverride?: number, ratioOverride?:CanvasRatio) => {
     if (!imageState) return;
-    const { baseW, baseH, globalScale: gs } = imageState;
-    const mappedHoleSize = 25 + (holeSize / 100) * 125;
-    const s = mappedHoleSize * gs;
-    /* 四周包圍時遮罩是整張畫布，圖案就單純隨機灑在整圈上 ——
-       這種排版沒有「左右兩塊要對稱」的概念，所以一律 side: 'mask'。 */
-    const lay = layoutOverride || layout;
-    const around = lay === AROUND;
-    /* 邊界安全距離。四周包圍時圖案灑在整張畫布上，只留半個圖案的話
-       最外圈會有一半跑到畫面外，所以多留將近一個圖案的餘裕
-       —— 但使用者自己拖出去仍然可以（那是刻意的）。 */
-    /* 四周包圍的圖案會跟著中間那張照片一起縮（見 getHoleSize），
-       所以「灑得多開、離邊多遠」也要照縮過的大小算。 */
-    // 跟 getHoleSize 用同一個固定倍率（不再跟著比例滑桿變）
-    const drawnS = around ? s * AROUND_SCALE : s;
-    const p = around ? drawnS * 0.75 + 25 * gs : s / 2 + 25 * gs;
-    const geo = layoutGeometry(lay, baseW, baseH, maskScale, ratioOverride||canvasRatio);
-    /* 並排的四種（2～5）也跟四周包圍一樣不再成對：圖案灑在整張畫布上，
-       落在遮罩那一塊就是挖空、落在圖片那一塊就是實心（跨在交界上就一半一半）。 */
-    const spread = lay !== FULL && !around;
-    const fieldW = around ? geo.mw : spread ? geo.cw : geo.iw;
-    const fieldH = around ? geo.mh : spread ? geo.ch : geo.ih;
-
-    const newHoles: any[] = [];
-    const count = Math.min(30, Math.max(0, countOverride ?? holeCount));
-    for (let i = 0; i < count; i++) {
-      let att = 0, valid = false, hx = 0, hy = 0;
-      while (!valid && att < 500) {
-        hx = p + Math.random() * (fieldW - p * 2); hy = p + Math.random() * (fieldH - p * 2); valid = true;
-        /* 並排排版：隨機灑的時候不放在交界上 —— 跟以前一樣，每一顆都完整落在
-           自己那一塊裡、離那一塊的四邊至少 p（自己拖過去跨在交界上則可以）。 */
-        if (spread) {
-          const inImg = hx >= geo.ix && hx <= geo.ix + geo.iw && hy >= geo.iy && hy <= geo.iy + geo.ih;
-          const bx = inImg ? geo.ix : geo.mx, by = inImg ? geo.iy : geo.my, bw = inImg ? geo.iw : geo.mw, bh = inImg ? geo.ih : geo.mh;
-          if (hx - bx < p || bx + bw - hx < p || hy - by < p || by + bh - hy < p) { valid = false; att++; continue; }
-        }
-        for (let ex of newHoles) if (Math.hypot((ex.canvasX ?? ex.x) - hx, (ex.canvasY ?? ex.y) - hy) < drawnS * 1.2) { valid = false; break; }
-        att++;
-      }
-      // 並排排版：看落在哪一塊，就換成那一塊自己的座標
-      const onImage = spread && hx >= geo.ix && hx <= geo.ix + geo.iw && hy >= geo.iy && hy <= geo.iy + geo.ih;
-      const ox = spread ? (onImage ? geo.ix : geo.mx) : 0, oy = spread ? (onImage ? geo.iy : geo.my) : 0;
-      newHoles.push({
-        id: Math.random().toString(36).substr(2, 9), x: hx - ox, y: hy - oy, canvasX: hx, canvasY: hy,
-        randomFactor: Math.random() * 2 - 1, randomNumber: Math.floor(Math.random() * 10),
-        /* 對稱關閉時不再全部堆在圖片上 —— 兩邊隨機各半，遮罩上也會有圖案 */
-        /* 滿版沒有遮罩側，八顆圖案全部屬於底圖；不能沿用隨機 image/mask，
-           否則資料裡雖然是 8，實際最多只看得到其中一半。 */
-        side: lay === FULL
-          ? 'image'
-          : around ? 'mask' : onImage ? 'image' : 'mask',
-      });
-    }
-    newHoles.forEach((h: any) => { delete h.canvasX; delete h.canvasY; });
+    /* 灑法本身在 utils/collageHoleGen（原生拼圖畫面呼叫同一份） */
+    const newHoles = randomHoles({ imageState, holeSize, layout: layoutOverride || layout, maskScale, canvasRatio: ratioOverride || canvasRatio,
+      count: countOverride ?? holeCount });
     setHoles(newHoles);
     if (record === 'reset') resetHistory(newHoles);
     else if (record === 'push') pushHistory(newHoles);
@@ -7476,10 +7419,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const ratioControls = <div className="flex flex-col min-w-0" data-photo-ratio-control>
     <span className="text-[10px] font-bold text-[#888] mb-2 tracking-widest">比例</span>
     <div className="h-9 grid grid-cols-5 gap-1 bg-[#111] border border-[#222] p-1 rounded-[6px]">
-      {CANVAS_RATIO_BUTTONS.map(([label,portrait,landscape])=><button key={label} onClick={()=>setCanvasRatio(current=>{
-        if(!ratioButtonActive(current,portrait,landscape))return photoRegion?.landscape ? landscape : portrait;
-        return portrait===landscape?portrait:current===portrait?landscape:portrait;
-      })} className={`min-w-0 rounded-[3px] text-[9px] font-bold tabular-nums ${ratioButtonActive(canvasRatio,portrait,landscape)?'bg-white text-black':'text-[#777]'}`}>{label}</button>)}
+      {CANVAS_RATIO_BUTTONS.map(([label,portrait,landscape])=><button key={label} onClick={()=>setCanvasRatio(current=>nextCanvasRatio(current,portrait,landscape,!!photoRegion?.landscape) as CanvasRatio)} className={`min-w-0 rounded-[3px] text-[9px] font-bold tabular-nums ${ratioButtonActive(canvasRatio,portrait,landscape)?'bg-white text-black':'text-[#777]'}`}>{label}</button>)}
     </div>
   </div>;
   const layoutThumbnail=(rects:any[],active=false,large=false) => large?<svg viewBox="0 0 100 100" className="w-full h-full text-white/60">
@@ -8833,41 +8773,21 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                     <div className="h-9 flex items-center justify-between gap-1.5 bg-[#111] border border-[#222] px-1.5 rounded-[6px] w-full">
                       {[FULL, 'mask-right', 'mask-left', 'mask-bottom', 'mask-top', AROUND].map(t => (
                         <button key={t} onClick={() => {
-                          if(t===FULL){
-                            if(layout!==FULL||canvasRatioBeforeFull===null)setCanvasRatioBeforeFull(canvasRatio);
-                            setCanvasRatio('3:4');
-                          }
-                          if (t === layout) return;
-                          const leavingFull = layout === FULL && t !== FULL;
-                          const restoredRatio = canvasRatioBeforeFull || canvasRatio;
-                          // 滿版與其他排版各記各的數量
-                          if (layout === FULL) fullCountRef.current = holeCount;
-                          else if (t === FULL) otherCountRef.current = holeCount;
-                          const desiredCount=creativePatternCountForLayout(t === FULL ? fullCountRef.current : layout === FULL ? otherCountRef.current : holeCount,layout,t);
-                          setHoleCount(desiredCount);
-                          if (leavingFull) {
-                            setCanvasRatio(restoredRatio);
-                            setCanvasRatioBeforeFull(null);
-                          }
+                          /* 邏輯在 utils/collageActions.switchLayout（原生拼圖畫面呼叫同一份） */
+                          const r = switchLayout({ layout, target: t, canvasRatio, canvasRatioBeforeFull, holeCount, holeSize, maskScale,
+                            fullCount: fullCountRef.current, otherCount: otherCountRef.current });
+                          if (r.canvasRatioBeforeFull !== canvasRatioBeforeFull) setCanvasRatioBeforeFull(r.canvasRatioBeforeFull as any);
+                          if (r.canvasRatio !== canvasRatio) setCanvasRatio(r.canvasRatio as any);
+                          if (r.unchanged) return;
+                          fullCountRef.current = r.fullCount; otherCountRef.current = r.otherCount;
+                          setHoleCount(r.holeCount);
                           // 排版、比例、圖案在同一批更新裡一起換，中間不會露出半舊半新的那一格
-                          setLayout(t);
-                          if (t === AROUND) setMaskScale(AROUND_SCALE);
-                          /* 從四周包圍切回四邊那幾種時，比例要回到預設的 1/2 ——
-                             包圍用的是自己那套刻度，數值直接留著的話會變成
-                             1/1.7 這種莫名其妙的值（四邊之間互相切換則不動，
-                             那是使用者自己調過的比例，不該被蓋掉）。 */
-                          else if (layout === AROUND) setMaskScale(DEFAULT_MASK_SCALE);
-                          /* 包圍排版的圖案本來就會再乘一個固定倍率縮小，
-                             同一個「大小」值看起來會比別的排版小一點點，
-                             所以進來時把大小補 +10、離開時原封退回去 ——
-                             來回切換不會愈疊愈大。 */
-                          if (t === AROUND && layout !== AROUND) setHoleSize(v => Math.min(100, v + 10));
-                          else if (t !== AROUND && layout === AROUND) setHoleSize(v => Math.max(0, v - 10));
+                          setLayout(r.layout);
+                          if (r.maskScale !== maskScale) setMaskScale(r.maskScale);
+                          if (r.holeSize !== holeSize) setHoleSize(r.holeSize);
                           setSelectedTarget(null);
                           // 數量變了由現有的 effect 重新產生一次；數量沒變（包含到達上限）就在這裡重新產生
-                          if (holeCount === desiredCount) {
-                            generateRandomHoles(true, t, 'none', desiredCount,t===FULL?'3:4':leavingFull?restoredRatio:undefined);
-                          }
+                          if (r.regenerate) generateRandomHoles(true, r.regenerate.layout, 'none', r.regenerate.count, r.regenerate.canvasRatio as any);
                         }} className="focus:outline-none" aria-label={t === FULL ? '滿版' : `遮罩排版 ${t}`} title={t === FULL ? '滿版' : undefined}>
                           <LayoutIcon type={t} active={layout === t} />
                         </button>
@@ -8886,20 +8806,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                   <div className={photoRegion?.multi ? 'grid grid-cols-2 gap-3' : ''}>
                   {photoRegion?.multi && ratioControls}
                   {(() => {
-                    const around = layout === AROUND;
-                    const b = around ? aroundB(maskScale) : 0;
-                    const num = (v: number) => v.toFixed(1).replace(/\.0$/, '');
-                    const label = around
-                      ? (b < 0.004 ? '滿版' : `1/${num(1 / b)}`)
-                      : `1/${num(1 / maskScale)}`;
-                    const max = around ? AROUND_STEPS : 100;
-                    const value = around
-                      ? Math.round(Math.max(0, Math.min(max, (1 - b) * AROUND_STEPS)))
-                      : Math.round(Math.max(0, Math.min(100, (1 / maskScale - 1) * 25)));
+                    /* 換算與文字在 utils/collageActions（原生拼圖畫面同一份） */
+                    const { label, max, value } = occupancySlider(layout, maskScale);
                     const apply = (v: number) => {
-                      liveMaskScale.current=around?aroundK((AROUND_STEPS-v)/AROUND_STEPS):1/(1+v*.04);
+                      liveMaskScale.current=occupancyFromSlider(layout, v);
                       const output=document.querySelector('[data-creative-occupancy-value]');
-                      if(output){const border=aroundB(liveMaskScale.current);output.textContent=around?(border<.004?'滿版':`1/${num(1/border)}`):`1/${num(1/liveMaskScale.current)}`;}
+                      if(output)output.textContent=occupancyLabel(layout, liveMaskScale.current);
                       if(occupancyFrame.current)return;
                       occupancyFrame.current=requestAnimationFrame(()=>{
                         occupancyFrame.current=0;

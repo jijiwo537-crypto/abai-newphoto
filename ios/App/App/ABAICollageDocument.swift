@@ -30,6 +30,12 @@ final class ABAICollageDocument {
         nativeIDs[key] = core.run { _, _ in host.addImage(img) } ?? 0
     }
 
+    /// 作品用到的字體（物件的 fontFamily＋預設字體、符號字體）
+    var fontFamilies: [String] {
+        let objs = state["objects"] as? [[String: Any]] ?? []
+        return objs.compactMap { $0["fontFamily"] as? String } + core.defaultFonts
+    }
+
     var stateJSON: String {
         guard JSONSerialization.isValidJSONObject(state), let d = try? JSONSerialization.data(withJSONObject: state) else { return "{}" }
         return String(data: d, encoding: .utf8) ?? "{}"
@@ -93,6 +99,128 @@ final class ABAICollageDocument {
     func objectOrigin(id: String) -> CGPoint? {
         guard let objs = state["objects"] as? [[String: Any]], let o = objs.first(where: { ($0["id"] as? String) == id }) else { return nil }
         return CGPoint(x: (o["x"] as? NSNumber)?.doubleValue ?? 0, y: (o["y"] as? NSNumber)?.doubleValue ?? 0)
+    }
+
+    // MARK: 版面操作（邏輯在共用核心 utils/collageActions、collageHoleGen：跟網頁按同一個按鈕結果一樣）
+    /// 滿版與其他排版各記各的圖案數量（網頁的 fullCountRef／otherCountRef，不存進作品）
+    private var fullCount: Int?, otherCount: Int?
+    private func num(_ k: String, _ d: Double) -> Double { (state[k] as? NSNumber)?.doubleValue ?? d }
+    private func callCore(_ fn: String, _ arg: [String: Any]) -> [String: Any]? {
+        guard JSONSerialization.isValidJSONObject(arg), let d = try? JSONSerialization.data(withJSONObject: arg), let js = String(data: d, encoding: .utf8) else { return nil }
+        let out: String?? = core.run { ctx, _ in
+            ctx.setObject(js, forKeyedSubscript: "__arg" as NSString)
+            return ctx.evaluateScript("JSON.stringify(ABAICore.\(fn)(JSON.parse(__arg)))")?.toString()
+        }
+        guard let s = out ?? nil, let data = s.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+    /// 重新灑圖案（共用核心 randomHoles）
+    private func regenerateHoles(layout: String, count: Int, canvasRatio: String) {
+        guard let im = state["imageState"] as? [String: Any] else { return }
+        let inp: [String: Any] = ["imageState": ["baseW": im["baseW"] ?? 0, "baseH": im["baseH"] ?? 0, "globalScale": im["globalScale"] ?? 1],
+                                  "holeSize": num("holeSize", 50), "layout": layout, "maskScale": num("maskScale", 0.5), "canvasRatio": canvasRatio, "count": count]
+        guard JSONSerialization.isValidJSONObject(inp), let d = try? JSONSerialization.data(withJSONObject: inp), let js = String(data: d, encoding: .utf8) else { return }
+        let out: String?? = core.run { ctx, _ in
+            ctx.setObject(js, forKeyedSubscript: "__arg" as NSString)
+            return ctx.evaluateScript("JSON.stringify(ABAICore.randomHoles(JSON.parse(__arg)))")?.toString()
+        }
+        guard let s = out ?? nil, let data = s.data(using: .utf8), let holes = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return }
+        state["holes"] = holes
+    }
+    /// 呼叫共用核心的函式（參數照順序），回傳結果（JSON 能表示的值）
+    func coreCall(_ fn: String, _ args: [Any]) -> Any? {
+        guard JSONSerialization.isValidJSONObject(args), let d = try? JSONSerialization.data(withJSONObject: args), let js = String(data: d, encoding: .utf8) else { return nil }
+        let out: String?? = core.run { ctx, _ in
+            ctx.setObject(js, forKeyedSubscript: "__args" as NSString)
+            return ctx.evaluateScript("(function(){ var f = ABAICore['\(fn)']; return typeof f === 'function' ? JSON.stringify([f.apply(null, JSON.parse(__args))]) : null })()")?.toString()
+        }
+        guard let s = out ?? nil, let data = s.data(using: .utf8), let arr = (try? JSONSerialization.jsonObject(with: data)) as? [Any] else { return nil }
+        return arr.first
+    }
+    var maskScale: Double { num("maskScale", 0.5) }
+    /// 佔比滑桿：位置、最大值、文字、是否停用（共用核心 occupancySlider）
+    func occupancy() -> (value: Double, max: Double, label: String, disabled: Bool) {
+        let r = coreCall("occupancySlider", [layout, maskScale]) as? [String: Any]
+        return ((r?["value"] as? NSNumber)?.doubleValue ?? 0, (r?["max"] as? NSNumber)?.doubleValue ?? 100, r?["label"] as? String ?? "", r?["disabled"] as? Bool ?? false)
+    }
+    /// 拖佔比滑桿（拖動中每一格呼叫；開始拖之前呼叫 checkpoint 記一步）：回傳新的文字
+    func setOccupancy(slider v: Double) -> String {
+        guard let k = (coreCall("occupancyFromSlider", [layout, v]) as? NSNumber)?.doubleValue, k.isFinite, k > 0 else { return occupancy().label }
+        state["maskScale"] = k
+        return coreCall("occupancyLabel", [layout, k]) as? String ?? ""
+    }
+    var maskColor: String { state["maskColor"] as? String ?? "#A8C3E6" }
+    /// 換遮罩顏色：跟網頁一樣發光顏色一起換成同一色（紋理顏色沒手動挑過的，畫的時候自動跟著遮罩色算）
+    func setMaskColor(_ c: String) { state["maskColor"] = c; state["holeGlowColor"] = c }
+    /// 紋理面板的內容（共用核心 textureModel）
+    private var textureFields: [String: Any] {
+        var t: [String: Any] = [:]
+        for k in ["patternType", "maskColor", "dotColor", "dotSize", "dotGap", "dotSquash", "stripeN", "stripeDir", "stripeA", "stripeB", "maskImageState", "layout"] { if let v = state[k], !(v is NSNull) { t[k] = v } }
+        return t
+    }
+    func textureModel() -> [String: Any] { coreCall("textureModel", [textureFields]) as? [String: Any] ?? [:] }
+    /// 把共用核心算出來要改的欄位蓋上去
+    private func patch(_ p: [String: Any]?) { for (k, v) in p ?? [:] { state[k] = v } }
+    func selectTexture(_ t: String) { patch(coreCall("selectTexture", [textureFields, t]) as? [String: Any]) }
+    func textureSlider(_ key: String, _ v: Double) { patch(coreCall("textureSlider", [key, v]) as? [String: Any]) }
+    func setStripeDir(_ d: String) { state["stripeDir"] = d }
+    /// 紋理顏色（dotColor／stripeA／stripeB：網頁存的是「手動挑的」，畫的時候沒挑就自動算）
+    func setTextureColor(_ key: String, _ c: String) { state[key] = c }
+    var canvasRatio: String { state["canvasRatio"] as? String ?? "4:5" }
+    func ratioButtons() -> [[String: Any]] { coreCall("ratioButtons", [canvasRatio]) as? [[String: Any]] ?? [] }
+    /// 按了比例按鈕（共用核心 nextCanvasRatio）：有變才記一步。照片區是橫式時預設選橫式
+    @discardableResult
+    func tapRatio(portrait: String, landscape: String) -> Bool {
+        let regionLandscape = ((state["photoRegion"] as? [String: Any])?["landscape"] as? Bool) ?? false
+        guard let next = coreCall("nextCanvasRatio", [canvasRatio, portrait, landscape, regionLandscape]) as? String, next != canvasRatio else { return false }
+        checkpoint(); state["canvasRatio"] = next
+        return true
+    }
+    /// 照片存放處（App 自己的資料夾：草稿之後還讀得到；系統選擇器給的暫存檔會被清掉）
+    static func persistPhoto(_ src: URL) -> URL? {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("collage-photos", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dst = dir.appendingPathComponent(UUID().uuidString + "." + (src.pathExtension.isEmpty ? "jpg" : src.pathExtension.lowercased()))
+        do { try FileManager.default.copyItem(at: src, to: dst); return dst } catch { return nil }
+    }
+    /// 自訂遮罩圖（網頁 handleMaskImageUpload）：記一步、換上遮罩圖、照共用核心 customMaskTransform 鋪滿遮罩那一塊
+    func setCustomMask(path: String, image: CGImage) {
+        guard let im = state["imageState"] as? [String: Any] else { return }
+        // 每張遮罩圖一個代號：復原回上一張時，照片代號還指向原本那張
+        let key = "mask:" + UUID().uuidString
+        let t = coreCall("customMaskTransform", [layout, im["baseW"] ?? 0, im["baseH"] ?? 0, maskScale, canvasRatio, image.width, image.height])
+        checkpoint()
+        setImage(key, image)
+        state["maskImageState"] = ["src": path, "img": ["__img": key]]
+        if let t = t { state["maskTransform"] = t }
+    }
+    /// 還原素色（網頁「還原素色」按鈕）
+    func clearCustomMask() { guard state["maskImageState"] != nil, !(state["maskImageState"] is NSNull) else { return }; checkpoint(); state["maskImageState"] = NSNull() }
+    var hasCustomMask: Bool { (state["maskImageState"] as? [String: Any]) != nil }
+
+    /// 目前的排版
+    var layout: String { state["layout"] as? String ?? "mask-bottom" }
+    /// 點了排版按鈕：回傳有沒有改（有改就已經記了一步復原）
+    @discardableResult
+    func switchLayout(to target: String) -> Bool {
+        let count = Int(num("holeCount", Double((state["holes"] as? [Any])?.count ?? 8)))
+        let inp: [String: Any] = ["layout": layout, "target": target, "canvasRatio": state["canvasRatio"] as? String ?? "4:5",
+                                  "canvasRatioBeforeFull": state["canvasRatioBeforeFull"] ?? NSNull(), "holeCount": count,
+                                  "holeSize": num("holeSize", 50), "maskScale": num("maskScale", 0.5),
+                                  "fullCount": fullCount ?? count, "otherCount": otherCount ?? count]
+        guard let r = callCore("switchLayout", inp) else { return false }
+        let ratioChanged = (r["canvasRatio"] as? String) != (state["canvasRatio"] as? String)
+        if (r["unchanged"] as? Bool) == true && !ratioChanged { return false }
+        checkpoint()
+        for k in ["layout", "canvasRatio", "canvasRatioBeforeFull", "holeCount", "holeSize", "maskScale"] { state[k] = r[k] ?? NSNull() }
+        if (r["unchanged"] as? Bool) == true { return true }
+        fullCount = (r["fullCount"] as? NSNumber)?.intValue; otherCount = (r["otherCount"] as? NSNumber)?.intValue
+        // 網頁：數量沒變就在按鈕裡重灑；數量變了由「數量改變」那條路重灑 —— 兩條路的參數都是新的排版、數量、比例
+        let reg = r["regenerate"] as? [String: Any]
+        regenerateHoles(layout: reg?["layout"] as? String ?? (r["layout"] as? String ?? target),
+                        count: (reg?["count"] as? NSNumber)?.intValue ?? (r["holeCount"] as? NSNumber)?.intValue ?? count,
+                        canvasRatio: reg?["canvasRatio"] as? String ?? (r["canvasRatio"] as? String ?? "4:5"))
+        return true
     }
 
     /// 物件的框（作品座標，旋轉角度）：選取框用

@@ -32,7 +32,7 @@ test('adding a selected shape does not reset palette scrolling',()=>{
 });
 test('pattern count is capped for controls and generation',()=>{
   assert.ok(creative.includes('value={holeCount} min={0} max={30}'));
-  assert.ok(creative.includes('Math.min(30, Math.max(0, countOverride ?? holeCount))'));
+  assert.ok(creative.includes('Math.min(30, Math.max(0, inp.count))'));   // 灑圖案搬到 utils/collageHoleGen（網頁與原生共用）
 });
 test('preview content does not use a full-surface CSS blur filter',()=>{
   assert.ok(!creative.includes('drop-shadow-[0_20px_50px'));

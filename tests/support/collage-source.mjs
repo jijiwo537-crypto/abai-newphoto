@@ -49,7 +49,7 @@ function restored() {
     tails.push(src.slice(0, fStart));
   }
   // 其他搬出去的模組（頂層輔助函式）接在最後，只用來「找得到」
-  for (const f of ['utils/collageAnim.ts', 'utils/gridShapePaint.ts']) if (fs.existsSync(path.join(root, f))) tails.push(orig(path.join(root, f), 'utf8'));
+  for (const f of ['utils/collageAnim.ts', 'utils/gridShapePaint.ts', 'utils/collageHoleGen.ts']) if (fs.existsSync(path.join(root, f))) tails.push(orig(path.join(root, f), 'utf8'));
   cache = text + '\n' + tails.join('\n');
   return cache;
 }

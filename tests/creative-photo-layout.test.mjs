@@ -91,7 +91,7 @@ test('painting uses the original decoded images, exact shared boundaries and cov
 test('imports, gestures, drafts and readonly IG statistics are wired into the mounted tools',()=>{
  const app=readFileSync(new URL('../App.tsx',import.meta.url),'utf8'),creative=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8'),grid=readFileSync(new URL('../components/GridLayoutTool.tsx',import.meta.url),'utf8'),ig=readFileSync(new URL('../components/IgPreview.tsx',import.meta.url),'utf8');
  assert.match(app,/handleImportToCollage[\s\S]*?\.slice\(0, 9\)/);assert.match(creative,/slice\(0, CREATIVE_PHOTO_LIMIT\)/);assert.doesNotMatch(creative,/pendingExtrasRef/);
- assert.match(creative,/photoRegion\?\.landscape \? landscape : portrait/);assert.match(creative,/onPointerDownCapture=\{regionPointerDown\}/);
+ assert.match(creative,/nextCanvasRatio\(current,portrait,landscape,!!photoRegion\?\.landscape\)/);assert.match(creative,/onPointerDownCapture=\{regionPointerDown\}/);
  assert.match(creative,/if\(second\)cancelRegionHold\(\)/);assert.match(creative,/photoRegion: photoRegionRef.current/);assert.match(creative,/loadRegion\(st.photoRegion\)/);
  assert.match(grid,/const LONG_PRESS_MS = 304/);assert.doesNotMatch(grid,/border-2 border-white\/80/);
  const stat=ig.slice(ig.indexOf('const statInput'),ig.indexOf('/* 這裡本來有一顆右下角'));

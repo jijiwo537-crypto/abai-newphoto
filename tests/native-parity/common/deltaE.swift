@@ -51,18 +51,23 @@ func residentMB() -> Double {
 }
 
 /// 「肉眼看起來一樣」的比對（文字、符號、物件、整張畫面用）：
-/// ① 排版要一樣：有畫東西的範圍每邊差 ≤ 1px、重心差 ≤ 0.5px、面積差 ≤ 3%
+/// ① 排版要一樣：有畫東西的範圍每邊差 ≤ 1px、加權重心差 ≤ 1px、加權面積差 ≤ 8%（字變粗、大小不對會差 15% 以上），
+///    逐點原始平均 ΔE < 1（整體偏 1px 會超過）
 /// ② 顏色容許 1px 內的反鋸齒位移：每個像素跟對方 3×3 鄰近像素裡最接近的比（雙向取大）
 ///    —— 邊緣灰階差一點（肉眼看不出）不算錯，真的畫錯（位置、顏色、形狀）還是會抓到
 struct VisualResult { let ok: Bool; let mean: Double; let p99: Double; let maxDE: Double; let bigFrac: Double; let rawMean: Double; let layout: String }
-private func inkStats(_ px: [UInt8], _ W: Int, _ H: Int) -> (x0: Int, x1: Int, y0: Int, y1: Int, cx: Double, cy: Double, n: Int) {
-    var x0 = W, y0 = H, x1 = -1, y1 = -1, n = 0, sx = 0.0, sy = 0.0
+/// 有畫東西的範圍（門檻像素）＋依「跟底色差多少」加權的重心與面積：邊緣半透明的像素按比例算，
+/// 反鋸齒差一點不會讓面積、重心跳動（符號、細線的邊緣像素比例很高）
+private func inkStats(_ px: [UInt8], _ W: Int, _ H: Int) -> (x0: Int, x1: Int, y0: Int, y1: Int, cx: Double, cy: Double, n: Double) {
+    var x0 = W, y0 = H, x1 = -1, y1 = -1, n = 0.0, sx = 0.0, sy = 0.0
     for y in 0..<H { for x in 0..<W {
         let i = (y * W + x) * 4
         let d = abs(Int(px[i]) - 0x20) + abs(Int(px[i + 1]) - 0x24) + abs(Int(px[i + 2]) - 0x2a)
-        if d > 60 { n += 1; sx += Double(x); sy += Double(y); x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y) }
+        if d > 60 { x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y) }
+        let w = Double(min(d, 300)) / 300
+        n += w; sx += w * Double(x); sy += w * Double(y)
     } }
-    return (x0, x1, y0, y1, n > 0 ? sx / Double(n) : 0, n > 0 ? sy / Double(n) : 0, n)
+    return (x0, x1, y0, y1, n > 0 ? sx / n : 0, n > 0 ? sy / n : 0, n)
 }
 func visualCompare(_ a: [UInt8], _ g: [UInt8], _ W: Int, _ H: Int) -> VisualResult {
     func L(_ px: [UInt8], _ p: Int) -> (Double, Double, Double) { lab(Double(px[p * 4]), Double(px[p * 4 + 1]), Double(px[p * 4 + 2])) }
@@ -90,9 +95,11 @@ func visualCompare(_ a: [UInt8], _ g: [UInt8], _ W: Int, _ H: Int) -> VisualResu
     var layout = ""
     if sa.n > 0 || sg.n > 0 {
         let edge = max(abs(sa.x0 - sg.x0), abs(sa.x1 - sg.x1), abs(sa.y0 - sg.y0), abs(sa.y1 - sg.y1))
-        let cd = hypot(sa.cx - sg.cx, sa.cy - sg.cy), area = abs(Double(sa.n - sg.n)) / Double(max(1, sg.n))
-        if edge > 1 || cd > 0.5 || area > 0.03 { layout = String(format: "排版不同（邊 %dpx、重心 %.2fpx、面積 %.1f%%）", edge, cd, area * 100) }
+        let cd = hypot(sa.cx - sg.cx, sa.cy - sg.cy), area = abs(sa.n - sg.n) / max(1, sg.n)
+        if edge > 1 || cd > 1 || area > 0.08 { layout = String(format: "排版不同（邊 %dpx、重心 %.2fpx、面積 %.1f%%）", edge, cd, area * 100) }
     }
     let bigFrac = Double(big) / Double(W * H)
-    return VisualResult(ok: layout.isEmpty && mean < 0.3 && p99 < 3 && bigFrac < 0.002, mean: mean, p99: p99, maxDE: e.last ?? 0, bigFrac: bigFrac, rawMean: raw / Double(max(1, W * H)), layout: layout)
+    let rawMean = raw / Double(max(1, W * H))
+    // 逐點原始平均 < 1：整體偏 1px（鄰近比對會放過）在這裡抓
+    return VisualResult(ok: layout.isEmpty && mean < 0.3 && p99 < 3 && bigFrac < 0.002 && rawMean < 1, mean: mean, p99: p99, maxDE: e.last ?? 0, bigFrac: bigFrac, rawMean: raw / Double(max(1, W * H)), layout: layout)
 }

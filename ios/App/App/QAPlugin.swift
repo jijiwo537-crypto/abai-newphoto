@@ -26,6 +26,8 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "nativeRender", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "keepFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openNativeCollage", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "parityPrepare", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "parityPaint", returnType: CAPPluginReturnPromise),
     ]
 
     /// 同一份紀錄也寫進 App 的 Documents/abaiqa.log，CI 從模擬器裡直接拿檔案（不靠系統紀錄）
@@ -147,6 +149,42 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 vc.modalPresentationStyle = .fullScreen
                 self.bridge?.viewController?.present(vc, animated: true) { call.resolve(["opened": true]) }
             }
+        }
+    }
+
+    // MARK: 實機比對（文字／符號／物件）：場景由 public/native/qa-scenes.js（跟 Mac 比對同一份程式）在原生核心畫
+    /// 準備：載入比對場景、下載用到的網頁字體（跟原生拼圖畫面同一個 ensureFonts）
+    @objc func parityPrepare(_ call: CAPPluginCall) {
+        let families = (call.getArray("families") as? [String]) ?? []
+        DispatchQueue.global(qos: .userInitiated).async {
+            let core = ABAICore.shared
+            guard let url = Bundle.main.url(forResource: "qa-scenes", withExtension: "js", subdirectory: "public/native"),
+                  let code = try? String(contentsOf: url, encoding: .utf8) else { call.reject("找不到 qa-scenes.js"); return }
+            _ = core.evaluate(code)
+            let ok = core.evaluate("typeof ABAIQAScenes === 'object'")?.toBool() ?? false
+            guard ok else { call.reject("比對場景載入失敗：\(core.lastError ?? "")"); return }
+            core.ensureFonts(families + core.defaultFonts) { call.resolve(["ok": true]) }
+        }
+    }
+    /// 畫一組：kind＝text（tests/native-parity/text 的場景 id）或 obj（物件場景規格 JSON）。回傳 RGBA（base64）
+    @objc func parityPaint(_ call: CAPPluginCall) {
+        let kind = call.getString("kind") ?? "text", id = call.getString("id") ?? "", spec = call.getString("spec") ?? "{}"
+        let W = call.getInt("W") ?? 0, H = call.getInt("H") ?? 0
+        guard W > 0, H > 0, W * H <= 4_000_000 else { call.reject("尺寸"); return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let core = ABAICore.shared
+            let px: [UInt8]?? = core.run { ctx, _ in
+                ctx.setObject(id, forKeyedSubscript: "__pid" as NSString)
+                ctx.setObject(spec, forKeyedSubscript: "__pspec" as NSString)
+                let js = kind == "obj"
+                    ? "ABAIQAScenes.obj.paintObjectScene(JSON.parse(__pspec), document.createElement('canvas'))._id"
+                    : "ABAIQAScenes.text.paintScene(__pid, \(W), \(H), document.createElement('canvas'))._id"
+                guard let cid = ctx.evaluateScript(js)?.toNumber()?.intValue, let cv = core.host.canvas(cid) else { return nil }
+                return cv.getImageData()
+            }
+            core.collectGarbage()
+            guard let p = px ?? nil, p.count == W * H * 4 else { call.reject("原生沒有畫出來：\(core.lastError ?? "")"); return }
+            call.resolve(["px": Data(p).base64EncodedString()])
         }
     }
 

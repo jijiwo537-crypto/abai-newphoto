@@ -8,12 +8,12 @@ import { blobToNativeFile } from './nativeImage';
 
 const lin = (v: number) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
 const f = (t: number) => t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116;
-function lab(r: number, g: number, b: number): [number, number, number] {
+export function lab(r: number, g: number, b: number): [number, number, number] {
   const R = lin(r), G = lin(g), B = lin(b);
   const x = (0.4124564 * R + 0.3575761 * G + 0.1804375 * B) / 0.95047, y = 0.2126729 * R + 0.7151522 * G + 0.0721750 * B, z = (0.0193339 * R + 0.1191920 * G + 0.9503041 * B) / 1.08883;
   return [116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))];
 }
-function de2000([L1, a1, b1]: number[], [L2, a2, b2]: number[]) {
+export function de2000([L1, a1, b1]: number[], [L2, a2, b2]: number[]) {
   const C1 = Math.hypot(a1, b1), C2 = Math.hypot(a2, b2), Cm = (C1 + C2) / 2, G = 0.5 * (1 - Math.sqrt(Cm ** 7 / (Cm ** 7 + 25 ** 7)));
   const a1p = a1 * (1 + G), a2p = a2 * (1 + G), C1p = Math.hypot(a1p, b1), C2p = Math.hypot(a2p, b2);
   const hp = (x: number, y: number) => { if (!x && !y) return 0; const h = Math.atan2(y, x) * 180 / Math.PI; return h < 0 ? h + 360 : h; };

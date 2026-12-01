@@ -53,7 +53,7 @@ jobs:
           if ! xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO build > xcodebuild.log 2>&1; then
-            grep -E "error:|warning: 找不到" xcodebuild.log | sort -u | head -80
+            grep -E "error:|warning: 找不到" xcodebuild.log | sort -u | head -80 || true   # 找不到 error: 也要繼續印出最後幾行（不然失敗原因看不到）
             tail -30 xcodebuild.log
             exit 1
           fi

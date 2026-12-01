@@ -11,9 +11,14 @@ fs.mkdirSync(path.dirname(entry), { recursive: true });
 fs.writeFileSync(entry, `export { shapePathD, trackSquaresD, stitchLineD } from '../utils/shapePaths';
 import { fillShapePath } from '../utils/holeShapes';
 import { VECTOR_SHAPES } from '../utils/vectorShapes';
-export { fontSource } from '../utils/fonts';
+export { fontSource, DEFAULT_FONT, SYMBOL_FONT } from '../utils/fonts';
 export { renderSceneJSON, hydrateScene, pickSceneJSON } from '../utils/collageSceneNative';
 export { draftToSceneJSON, draftImageNeeds, baseImageState } from '../utils/collageDraftScene';
+export { switchLayout, occupancySlider, occupancyFromSlider, occupancyLabel, textureModel, selectTexture, textureSlider, nextCanvasRatio, ratioButtons, customMaskTransform } from '../utils/collageActions';
+export { randomHoles } from '../utils/collageHoleGen';
+export { hsvToHex, hexToHsv } from '../utils/hsv';
+export { isDarkSwatch } from '../utils/swatch';
+export { DEFAULT_COLORS, CREATIVE_MASK_COLORS, STROKE_COLORS } from '../utils/colorPalettes';
 /* 記錄用的假畫布：網頁「用畫布指令描路徑」的函式照常執行，每個指令記成陣列（JSON），原生（ABAICanvas2D.replay）原樣重播。
    不用逐行改寫那些函式，結果也一定跟網頁一樣 */
 export function recordPath(fn: (ctx: any) => void): string {
@@ -55,3 +60,20 @@ if (process.argv.includes('--check')) {
   if ((fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '') !== out) { console.error('public/native/abai-core.js 過期了：請跑 node scripts/build-native-core.mjs'); process.exit(1); }
   console.log('abai-core.js 是最新的');
 } else { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, out); console.log(`產生 ${file}（${(out.length / 1024).toFixed(0)}KB）`); }
+
+/* 實機比對用的場景（只有專業測試會載入，一般使用不會讀）：文字／符號場景＋創意拼圖物件場景，
+   跟 Mac 比對用的是同一份 tests/native-parity 程式。手機上網頁畫一次、這份在原生核心畫一次，直接在手機上比 */
+const qaEntry = path.join(root, '.qa-tmp', 'qa-scenes-entry.ts');
+fs.writeFileSync(qaEntry, `export * as text from '../tests/native-parity/text/scenes';
+export * as obj from '../tests/native-parity/objects/scene';
+`);
+const qaTmp = path.join(root, '.qa-tmp', 'qa-scenes.js');
+execFileSync(path.join(root, 'node_modules/.bin/esbuild'), [qaEntry, '--bundle', '--format=iife', '--global-name=ABAIQAScenes', '--platform=neutral',
+  '--loader:.jpg=empty', '--loader:.png=empty', '--loader:.webp=empty', '--loader:.wasm=empty', '--loader:.svg=dataurl', '--define:import.meta.env.DEV=false',
+  '--main-fields=module,main', '--minify-whitespace', '--legal-comments=none', `--outfile=${qaTmp}`, '--log-level=error']);
+const qaOut = '/* 自動產生（scripts/build-native-core.mjs），不要手改：實機比對場景 */\n' + fs.readFileSync(qaTmp, 'utf8');
+const qaFile = path.join(root, 'public/native/qa-scenes.js');
+if (/process\.env\.NODE_ENV/.test(qaOut)) { console.error('✗ 實機比對場景混進了 React'); process.exit(1); }
+if (process.argv.includes('--check')) {
+  if ((fs.existsSync(qaFile) ? fs.readFileSync(qaFile, 'utf8') : '') !== qaOut) { console.error('public/native/qa-scenes.js 過期了：請跑 node scripts/build-native-core.mjs'); process.exit(1); }
+} else { fs.writeFileSync(qaFile, qaOut); console.log(`產生 ${qaFile}（${(qaOut.length / 1024).toFixed(0)}KB）`); }
