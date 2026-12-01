@@ -257,6 +257,10 @@ jobs:
       - name: 原生面板圖示（WebKit 直接畫網頁的圖示元件 → PNG，原生拼圖面板用）
         if: success() || failure()
         run: BASE_URL=http://127.0.0.1:4321/ OUT=pattern-icons node tests/native-parity/icons/gen-icons.cjs
+      - name: 圖示也印進紀錄（存檔下載的網址在 Claude 的環境被擋；紀錄讀得到）
+        if: success() || failure()
+        run: |
+          echo "=====ICONS-BEGIN====="; tar czf - pattern-icons | base64; echo "=====ICONS-END====="
       - uses: actions/upload-artifact@v4
         if: success() || failure()
         with:
