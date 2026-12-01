@@ -101,6 +101,57 @@ final class ABAICollageDocument {
         return CGPoint(x: (o["x"] as? NSNumber)?.doubleValue ?? 0, y: (o["y"] as? NSNumber)?.doubleValue ?? 0)
     }
 
+    // MARK: 版面操作（邏輯在共用核心 utils/collageActions、collageHoleGen：跟網頁按同一個按鈕結果一樣）
+    /// 滿版與其他排版各記各的圖案數量（網頁的 fullCountRef／otherCountRef，不存進作品）
+    private var fullCount: Int?, otherCount: Int?
+    private func num(_ k: String, _ d: Double) -> Double { (state[k] as? NSNumber)?.doubleValue ?? d }
+    private func callCore(_ fn: String, _ arg: [String: Any]) -> [String: Any]? {
+        guard JSONSerialization.isValidJSONObject(arg), let d = try? JSONSerialization.data(withJSONObject: arg), let js = String(data: d, encoding: .utf8) else { return nil }
+        let out: String?? = core.run { ctx, _ in
+            ctx.setObject(js, forKeyedSubscript: "__arg" as NSString)
+            return ctx.evaluateScript("JSON.stringify(ABAICore.\(fn)(JSON.parse(__arg)))")?.toString()
+        }
+        guard let s = out ?? nil, let data = s.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+    /// 重新灑圖案（共用核心 randomHoles）
+    private func regenerateHoles(layout: String, count: Int, canvasRatio: String) {
+        guard let im = state["imageState"] as? [String: Any] else { return }
+        let inp: [String: Any] = ["imageState": ["baseW": im["baseW"] ?? 0, "baseH": im["baseH"] ?? 0, "globalScale": im["globalScale"] ?? 1],
+                                  "holeSize": num("holeSize", 50), "layout": layout, "maskScale": num("maskScale", 0.5), "canvasRatio": canvasRatio, "count": count]
+        guard JSONSerialization.isValidJSONObject(inp), let d = try? JSONSerialization.data(withJSONObject: inp), let js = String(data: d, encoding: .utf8) else { return }
+        let out: String?? = core.run { ctx, _ in
+            ctx.setObject(js, forKeyedSubscript: "__arg" as NSString)
+            return ctx.evaluateScript("JSON.stringify(ABAICore.randomHoles(JSON.parse(__arg)))")?.toString()
+        }
+        guard let s = out ?? nil, let data = s.data(using: .utf8), let holes = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return }
+        state["holes"] = holes
+    }
+    /// 目前的排版
+    var layout: String { state["layout"] as? String ?? "mask-bottom" }
+    /// 點了排版按鈕：回傳有沒有改（有改就已經記了一步復原）
+    @discardableResult
+    func switchLayout(to target: String) -> Bool {
+        let count = Int(num("holeCount", Double((state["holes"] as? [Any])?.count ?? 8)))
+        let inp: [String: Any] = ["layout": layout, "target": target, "canvasRatio": state["canvasRatio"] as? String ?? "4:5",
+                                  "canvasRatioBeforeFull": state["canvasRatioBeforeFull"] ?? NSNull(), "holeCount": count,
+                                  "holeSize": num("holeSize", 50), "maskScale": num("maskScale", 0.5),
+                                  "fullCount": fullCount ?? count, "otherCount": otherCount ?? count]
+        guard let r = callCore("switchLayout", inp) else { return false }
+        let ratioChanged = (r["canvasRatio"] as? String) != (state["canvasRatio"] as? String)
+        if (r["unchanged"] as? Bool) == true && !ratioChanged { return false }
+        checkpoint()
+        for k in ["layout", "canvasRatio", "canvasRatioBeforeFull", "holeCount", "holeSize", "maskScale"] { state[k] = r[k] ?? NSNull() }
+        if (r["unchanged"] as? Bool) == true { return true }
+        fullCount = (r["fullCount"] as? NSNumber)?.intValue; otherCount = (r["otherCount"] as? NSNumber)?.intValue
+        // 網頁：數量沒變就在按鈕裡重灑；數量變了由「數量改變」那條路重灑 —— 兩條路的參數都是新的排版、數量、比例
+        let reg = r["regenerate"] as? [String: Any]
+        regenerateHoles(layout: reg?["layout"] as? String ?? (r["layout"] as? String ?? target),
+                        count: (reg?["count"] as? NSNumber)?.intValue ?? (r["holeCount"] as? NSNumber)?.intValue ?? count,
+                        canvasRatio: reg?["canvasRatio"] as? String ?? (r["canvasRatio"] as? String ?? "4:5"))
+        return true
+    }
+
     /// 物件的框（作品座標，旋轉角度）：選取框用
     func objectFrame(id: String) -> (rect: CGRect, rot: CGFloat)? {
         guard let objs = state["objects"] as? [[String: Any]], let o = objs.first(where: { ($0["id"] as? String) == id }) else { return nil }

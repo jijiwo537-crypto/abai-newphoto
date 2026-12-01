@@ -92,7 +92,9 @@ final class ABAICollageView: UIView, UIGestureRecognizerDelegate {
             DispatchQueue.main.async {
                 self.rendering = false
                 if let img = img {
-                    if self.sceneSize == .zero { self.sceneSize = CGSize(width: Double(img.width) / scale, height: Double(img.height) / scale); self.renderAgain = true }
+                    // 作品尺寸每次都重新量（切換排版、比例後會變）：變了就照新尺寸的螢幕倍率再畫一次
+                    let size = CGSize(width: Double(img.width) / scale, height: Double(img.height) / scale)
+                    if abs(size.width - self.sceneSize.width) > 0.5 || abs(size.height - self.sceneSize.height) > 0.5 { self.sceneSize = size; self.renderAgain = true }
                     self.sceneLayer.contents = img
                     self.applyFrame()
                 }
@@ -184,26 +186,45 @@ final class ABAICollageView: UIView, UIGestureRecognizerDelegate {
     func documentChanged() { requestRender() }
 }
 
-/// 測試用的畫面：放一個 ABAICollageView、右上角關閉鍵（QA 從網頁開啟原生拼圖比對用）
+/// 原生創意拼圖畫面：上方關閉／復原／重做，中間拼圖，下方分頁面板（QA 從網頁開啟原生拼圖比對用）
 final class ABAICollageViewController: UIViewController {
     let collage: ABAICollageView
+    private let panel = ABAICollageEditorPanel()
+    private let undoButton = UIButton(type: .system), redoButton = UIButton(type: .system)
     init(document: ABAICollageDocument) { collage = ABAICollageView(document: document); super.init(nibName: nil, bundle: nil) }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
-        collage.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(collage)
         let close = UIButton(type: .system)
         close.setTitle("關閉", for: .normal); close.tintColor = .white
-        close.translatesAutoresizingMaskIntoConstraints = false
         close.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
-        view.addSubview(close)
+        undoButton.setImage(UIImage(systemName: "arrow.uturn.backward"), for: .normal)
+        redoButton.setImage(UIImage(systemName: "arrow.uturn.forward"), for: .normal)
+        undoButton.addAction(UIAction { [weak self] _ in self?.collage.undo(); self?.refresh() }, for: .touchUpInside)
+        redoButton.addAction(UIAction { [weak self] _ in self?.collage.redo(); self?.refresh() }, for: .touchUpInside)
+        panel.setting.onLayout = { [weak self] t in
+            guard let self = self else { return }
+            if self.collage.document.switchLayout(to: t) { self.collage.documentChanged() }
+            self.refresh()
+        }
+        [collage, close, undoButton, redoButton, panel].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; view.addSubview($0) }
+        let g = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
+            close.topAnchor.constraint(equalTo: g.topAnchor, constant: 6), close.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            redoButton.centerYAnchor.constraint(equalTo: close.centerYAnchor), redoButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            undoButton.centerYAnchor.constraint(equalTo: close.centerYAnchor), undoButton.trailingAnchor.constraint(equalTo: redoButton.leadingAnchor, constant: -20),
             collage.leadingAnchor.constraint(equalTo: view.leadingAnchor), collage.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            collage.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 44), collage.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
-            close.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6), close.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            collage.topAnchor.constraint(equalTo: g.topAnchor, constant: 44), collage.bottomAnchor.constraint(equalTo: panel.topAnchor),
+            panel.leadingAnchor.constraint(equalTo: view.leadingAnchor), panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            panel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+        refresh()
+    }
+    private func refresh() {
+        undoButton.isEnabled = collage.document.canUndo; redoButton.isEnabled = collage.document.canRedo
+        undoButton.tintColor = undoButton.isEnabled ? .white : ABAIUI.tabOff; redoButton.tintColor = redoButton.isEnabled ? .white : ABAIUI.tabOff
+        panel.setting.refresh(layout: collage.document.layout)
     }
     @objc private func closeTapped() { dismiss(animated: true) }
 }
