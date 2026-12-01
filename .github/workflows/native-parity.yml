@@ -254,6 +254,15 @@ jobs:
           if [ $code -eq 2 ]; then echo "::warning::此編譯機沒有 Metal，羽化 GPU 比對略過"; exit 0; fi
           exit $code
 
+      - name: 原生面板圖示（WebKit 直接畫網頁的圖示元件 → PNG，原生拼圖面板用）
+        if: success() || failure()
+        run: BASE_URL=http://127.0.0.1:4321/ OUT=pattern-icons node tests/native-parity/icons/gen-icons.cjs
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: pattern-icons
+          path: pattern-icons
+          retention-days: 7
       - name: 整張創意拼圖標準答案（WebKit：真正的 CollageTool 存檔路線）
         if: success() || failure()
         run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/scene node tests/native-parity/scene/gen-golden.cjs
