@@ -36,6 +36,12 @@ final class ABAICollageDocument {
         return objs.compactMap { $0["fontFamily"] as? String } + core.defaultFonts
     }
 
+    /// 放掉一張照片（原生畫布的圖片代號一起收）
+    func removeImage(_ key: String) {
+        images[key] = nil
+        if let id = nativeIDs.removeValue(forKey: key) { let host = core.host; _ = core.run { _, _ in host.removeImage(id) } }
+    }
+
     var stateJSON: String {
         guard JSONSerialization.isValidJSONObject(state), let d = try? JSONSerialization.data(withJSONObject: state) else { return "{}" }
         return String(data: d, encoding: .utf8) ?? "{}"
@@ -193,6 +199,28 @@ final class ABAICollageDocument {
         setImage(key, image)
         state["maskImageState"] = ["src": path, "img": ["__img": key]]
         if let t = t { state["maskTransform"] = t }
+    }
+    /// 更換圖片（網頁版面「更換圖片」：排版不動；底圖照共用核心 placeBasePhoto 放好、重新灑圖案、復原紀錄從這裡重新開始）
+    func replaceBase(path: String, image: CGImage, width w0: Int, height h0: Int) {
+        let count = Int(num("holeCount", Double((state["holes"] as? [Any])?.count ?? 8)))
+        let inp: [String: Any] = ["layout": layout, "canvasRatio": canvasRatio, "canvasRatioBeforeFull": state["canvasRatioBeforeFull"] ?? NSNull(),
+                                  "maskScale": maskScale, "holeCount": count, "fullCount": fullCount ?? count, "otherCount": otherCount ?? count, "preserveLayout": true]
+        guard let r = coreCall("placeBasePhoto", [inp, w0, h0]) as? [String: Any], var im = r["imageState"] as? [String: Any] else { return }
+        let oldKey = ((state["imageState"] as? [String: Any])?["img"] as? [String: Any])?["__img"] as? String
+        let key = "base:" + UUID().uuidString
+        setImage(key, image)
+        im["img"] = ["__img": key]; im["vid"] = false
+        state["imageState"] = im
+        state["imageTransform"] = r["imageTransform"] ?? NSNull()
+        for k in ["canvasRatio", "canvasRatioBeforeFull", "holeCount"] { state[k] = r[k] ?? NSNull() }
+        fullCount = (r["fullCount"] as? NSNumber)?.intValue; otherCount = (r["otherCount"] as? NSNumber)?.intValue
+        // 照片區：這一張（網頁 setPhotoRegion：grid、第 0 個範本、直橫看照片）
+        state["photoRegion"] = ["photos": [["src": path, "width": w0, "height": h0]], "arrangement": "grid", "templateIndex": 0, "multi": false, "landscape": w0 > h0] as [String: Any]
+        regionSrc = [path: key]
+        regenerateHoles(layout: layout, count: (r["holeCount"] as? NSNumber)?.intValue ?? count, canvasRatio: canvasRatio)
+        undoStack.removeAll(); redoStack.removeAll()
+        // 復原紀錄清掉了，舊的底圖不會再用到：馬上放掉（換很多次也不會越吃越多記憶體）
+        if let k = oldKey, k != key { removeImage(k) }
     }
     /// 還原素色（網頁「還原素色」按鈕）
     func clearCustomMask() { guard state["maskImageState"] != nil, !(state["maskImageState"] is NSNull) else { return }; checkpoint(); state["maskImageState"] = NSNull() }

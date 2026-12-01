@@ -149,7 +149,7 @@ const warmedPatternIcons=new Set<string>();
 
 import { pushHistory as pushHistoryEntry } from '../utils/history';
 import { randomHoles } from '../utils/collageHoleGen';
-import { switchLayout, occupancySlider, occupancyFromSlider, occupancyLabel, CANVAS_RATIO_BUTTONS, ratioButtonActive, nextCanvasRatio, customMaskTransform } from '../utils/collageActions';
+import { switchLayout, occupancySlider, occupancyFromSlider, occupancyLabel, CANVAS_RATIO_BUTTONS, ratioButtonActive, nextCanvasRatio, customMaskTransform, placeBasePhoto } from '../utils/collageActions';
 import { AROUND, FULL, type CanvasRatio, CANVAS_RATIO_VALUES, isCanvasRatio, canvasRatioValue, cropSizeToRatio, aroundK, aroundB, maskDims, layoutGeometry, collageSizeOf, creativePreviewFit, resolveMaskPhotoTransform } from '../utils/collageGeometry';
 export { creativePreviewFit, resolveMaskPhotoTransform };
 import { preferredVideoFrameRate } from '../utils/videoFrameRate';
@@ -3141,17 +3141,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        w0 / h0 一定要傳進來：影片的原始尺寸在 videoWidth / videoHeight，
        不是 width / height（那兩個是版面用的）。 */
     const place = (src: HTMLImageElement | HTMLVideoElement, w0: number, h0: number, grouped = false) => {
-      let bw = w0, bh = h0;
-      const originalW = bw;
-      const originalH = bh;
-      // 為了穩定，工作解析度最多 1080px
-      if (Math.max(bw, bh) > 1080) {
-        const s = 1080 / Math.max(bw, bh);
-        bw *= s;
-        bh *= s;
-      }
-      bw = Math.round(bw); bh = Math.round(bh);
-      const gs = Math.max(bw, bh) / 1080;
+      /* 工作尺寸、排版／比例／圖案數量的切換、底圖位置：utils/collageActions.placeBasePhoto（原生拼圖畫面同一份） */
+      const r = placeBasePhoto({ layout, canvasRatio, canvasRatioBeforeFull, maskScale, holeCount, fullCount: fullCountRef.current, otherCount: otherCountRef.current,
+        preserveLayout, simple, grouped }, w0, h0);
       // 換掉舊的那一段影片：不收的話它會一直在背景解碼，白吃記憶體與電
       if (baseVidRef.current && baseVidRef.current !== src) {
         bornVidsRef.current.delete(baseVidRef.current);
@@ -3159,35 +3151,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       }
       baseVidRef.current = isVideoEl(src) ? src : null;
       if (baseVidRef.current) bornVidsRef.current.add(baseVidRef.current);
-      setImageState({ img: src, baseW: bw, baseH: bh, originalW, originalH, globalScale: gs, vid: isVideoEl(src) });
-      /* 一開始就匯入不只一張：預設用排版那一排的第五個（右側遮罩）；只有一張照舊看直橫 */
-      /* 預設排版：滿版（排版那一排的第一個）。滿版固定 3:4，原本的比例記起來，離開滿版時還原 */
-      /* 預設排版：一開始就匯入好幾張 → 滿版；只有一張 → 右側遮罩（照舊）。
+      setImageState({ img: src, ...r.imageState, vid: isVideoEl(src) });
+      /* 創意拼圖：一張、好幾張都預設排版那一排的第二個（右側遮罩）。簡易拼圖沒有遮罩，一律滿版。
          滿版固定 3:4，原本的比例記起來，離開滿版時還原；兩邊的圖案數量各記各的。 */
-      /* 創意拼圖：一張、好幾張都預設排版那一排的第二個（右側遮罩）。簡易拼圖沒有遮罩，一律滿版 */
-      const nextLayout = preserveLayout ? layout : simple ? FULL : 'mask-right';
-      if (!preserveLayout && nextLayout === FULL && layout !== FULL) {
-        setCanvasRatioBeforeFull(canvasRatio);
-        setCanvasRatio('3:4');
-        otherCountRef.current = holeCount;
-        setHoleCount(fullCountRef.current);
-      } else if (!preserveLayout && nextLayout !== FULL && layout === FULL) {
-        setCanvasRatio(canvasRatioBeforeFull || canvasRatio);
-        setCanvasRatioBeforeFull(null);
-        fullCountRef.current = holeCount;
-        setHoleCount(otherCountRef.current);
-      }
-      const geo = layoutGeometry(nextLayout, bw, bh, maskScale, nextLayout === FULL ? '3:4' : layout === FULL && !preserveLayout ? (canvasRatioBeforeFull || canvasRatio) : canvasRatio);
-      const kk = nextLayout === AROUND
-        ? Math.max(geo.iw / Math.max(1, bw), geo.ih / Math.max(1, bh)) : 1;
-      const cover = Math.max(1, geo.iw / Math.max(1, bw * kk), geo.ih / Math.max(1, bh * kk));
-      const w = grouped ? geo.iw / kk : bw * cover, h = grouped ? geo.ih / kk : bh * cover;
-      setImageTransform({
-        x: (geo.iw - w * kk) / (2 * kk),
-        y: (geo.ih - h * kk) / (2 * kk),
-        w, h,
-      });
-      if (!preserveLayout) setLayout(nextLayout);
+      if (r.canvasRatioBeforeFull !== canvasRatioBeforeFull) setCanvasRatioBeforeFull(r.canvasRatioBeforeFull as any);
+      if (r.canvasRatio !== canvasRatio) setCanvasRatio(r.canvasRatio as any);
+      fullCountRef.current = r.fullCount; otherCountRef.current = r.otherCount;
+      if (r.holeCount !== holeCount) setHoleCount(r.holeCount);
+      setImageTransform(r.imageTransform);
+      if (!preserveLayout) setLayout(r.layout);
       setBaseSelected(false);
       setSelectedTarget(null);
     };

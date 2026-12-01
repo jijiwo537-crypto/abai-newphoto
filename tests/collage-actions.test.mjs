@@ -73,3 +73,14 @@ test('比例：沒選中→直式（照片區橫式時→橫式）；按選中�
   assert.equal(occ.nextCanvasRatio('1:1', '1:1', '1:1'), '1:1');
   assert.deepEqual(occ.ratioButtons('16:9').filter(b => b.active).map(b => b.label), ['9:16']);
 });
+
+test('放底圖：長邊 1080、更換圖片排版不動；第一次匯入預設右側遮罩、從滿版切出來比例還原', () => {
+  const base = { layout: 'mask-bottom', canvasRatio: '4:5', canvasRatioBeforeFull: null, maskScale: 0.5, holeCount: 8, fullCount: 8, otherCount: 8 };
+  const a = occ.placeBasePhoto({ ...base, preserveLayout: true }, 4032, 3024);
+  assert.deepEqual(a.imageState, { baseW: 1080, baseH: 810, originalW: 4032, originalH: 3024, globalScale: 1 });
+  assert.equal(a.layout, 'mask-bottom');
+  assert.ok(a.imageTransform.w >= 1080 - 1e-9 && Number.isFinite(a.imageTransform.x));
+  const b = occ.placeBasePhoto({ ...base, layout: 'image-full', canvasRatio: '3:4', canvasRatioBeforeFull: '9:16', holeCount: 5, otherCount: 12, preserveLayout: false }, 800, 600);
+  assert.equal(b.layout, 'mask-right'); assert.equal(b.canvasRatio, '9:16'); assert.equal(b.canvasRatioBeforeFull, null);
+  assert.equal(b.holeCount, 12); assert.equal(b.fullCount, 5);
+});
