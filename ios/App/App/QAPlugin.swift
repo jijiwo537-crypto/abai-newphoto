@@ -101,20 +101,52 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     /// path：輸入圖（PNG／JPEG）；fx：跟網頁 PhotoFx 同一個物件。回傳 path、ms、w、h
     /// 比對沒過的圖留下來（Documents/qa-parity/，CI 會一起收）：path 複製成 name
     /// 開原生創意拼圖畫面：state＝作品狀態 JSON（照片用 {__img: 代號}）、images＝[{key, path}]、regionSrc＝照片區 src → 代號
+    /// 讀照片給原生拼圖：照 EXIF 方向轉正、長邊最多 3072（4800 萬像素的原圖不整張解開，記憶體才不會爆）。
+    /// 回傳照片＋轉正後的原始尺寸（網頁的 naturalWidth／naturalHeight，算底圖工作尺寸用）
+    static func loadCollagePhoto(_ path: String, maxSide: Int = 3072) -> (img: CGImage, w: Int, h: Int)? {
+        let url = path.hasPrefix("file://") ? URL(string: path) : URL(fileURLWithPath: path)
+        guard let u = url, let src = CGImageSourceCreateWithURL(u as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let pw = props[kCGImagePropertyPixelWidth] as? Int, let ph = props[kCGImagePropertyPixelHeight] as? Int, pw > 0, ph > 0 else { return nil }
+        let orient = props[kCGImagePropertyOrientation] as? Int ?? 1
+        let (w, h) = orient >= 5 && orient <= 8 ? (ph, pw) : (pw, ph)
+        let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                                     kCGImageSourceThumbnailMaxPixelSize: min(maxSide, max(w, h)), kCGImageSourceShouldCacheImmediately: true]
+        guard let img = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        return (img, w, h)
+    }
+
+    /// 開原生創意拼圖。兩種給法：
+    /// ‧ state：已經是作品狀態（照片用 {__img: 代號}）
+    /// ‧ draft：網頁草稿（toolDraft 'collage' 的 state）＋ baseKey：底圖是 images 裡哪一張 —— 由共用核心 draftToSceneJSON 轉換（規則跟網頁讀草稿同一份）
+    /// images：[{key, path}]；regionSrc：照片區 src → 代號。讀不到的照片略過（該格空著），不會閃退
     @objc func openNativeCollage(_ call: CAPPluginCall) {
-        guard let json = call.getString("state"), let d = json.data(using: .utf8), let state = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { call.reject("state"); return }
-        var images: [String: CGImage] = [:]
-        for item in call.getArray("images") as? [[String: Any]] ?? [] {
-            guard let key = item["key"] as? String, let path = item["path"] as? String,
-                  let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { continue }
-            images[key] = img
-        }
+        let stateStr = call.getString("state"), draftStr = call.getString("draft")
+        let items = call.getArray("images") as? [[String: Any]] ?? []
         let region = call.getObject("regionSrc") as? [String: String] ?? [:]
-        DispatchQueue.main.async {
-            let doc = ABAICollageDocument(state: state, images: images, regionSrc: region)
-            let vc = ABAICollageViewController(document: doc)
-            vc.modalPresentationStyle = .fullScreen
-            self.bridge?.viewController?.present(vc, animated: true) { call.resolve(["opened": true]) }
+        let baseKey = call.getString("baseKey") ?? "base"
+        DispatchQueue.global(qos: .userInitiated).async {
+            var images: [String: CGImage] = [:], dims: [String: (Int, Int)] = [:]
+            for item in items {
+                guard let key = item["key"] as? String, let path = item["path"] as? String, let r = Self.loadCollagePhoto(path) else { continue }
+                images[key] = r.img; dims[key] = (r.w, r.h)
+            }
+            var json = stateStr
+            if json == nil, let draft = draftStr {
+                guard let (bw, bh) = dims[baseKey] else { call.reject("base photo"); return }
+                let out: String?? = ABAICore.shared.run { ctx, _ in
+                    ctx.setObject(draft, forKeyedSubscript: "__draft" as NSString)
+                    return ctx.evaluateScript("ABAICore.draftToSceneJSON(__draft, \(bw), \(bh))")?.toString()
+                }
+                json = out ?? nil
+            }
+            guard let str = json, let d = str.data(using: .utf8), let state = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { call.reject("state"); return }
+            DispatchQueue.main.async {
+                let doc = ABAICollageDocument(state: state, images: images, regionSrc: region)
+                let vc = ABAICollageViewController(document: doc)
+                vc.modalPresentationStyle = .fullScreen
+                self.bridge?.viewController?.present(vc, animated: true) { call.resolve(["opened": true]) }
+            }
         }
     }
 
