@@ -80,7 +80,8 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
         colorPixelFormat = .rgba16Float
         if let layer = layer as? CAMetalLayer {
             layer.colorspace = ABAIImageCore.linearP3
-            if #available(iOS 16.0, *) { layer.wantsExtendedDynamicRangeContent = true }
+            // 不開高亮度（EDR）：預覽跟成品一樣是一般亮度，不會出現 HDR 那種超亮的亮部（使用者規定）
+            if #available(iOS 16.0, *) { layer.wantsExtendedDynamicRangeContent = false }
             layer.isOpaque = false
         }
         isUserInteractionEnabled = false
@@ -204,7 +205,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         if let path = call.getString("path"), path != loadedPath, let url = ABAIImageCore.fileURL(from: path) {
             loadedPath = path
-            let hdr = call.getBool("hdr") ?? false
+            let hdr = false   // 一律用照片的一般亮度那一張（不展開 HDR 增益圖），見上面 EDR 的說明
             /* 只解到畫面需要的大小（再多留一點縮放空間），HDR 照片則交給 Core Image 延遲解碼 */
             let need = Int(max(v.bounds.width, v.bounds.height) * UIScreen.main.scale * 1.5)
             loadQueue.async {

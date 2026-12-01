@@ -41,6 +41,8 @@ export async function encodeCanvasFrames(o: {
   type?: string;
   /** 只用網頁的編碼器（自動測試用） */
   webOnly?: boolean;
+  /** 原始影片（要保留聲音的那些）。App 裡原生編碼時會把它們的聲音混進成品（各自從 0 秒開始循環，跟畫面同步） */
+  audioSources?: HTMLVideoElement[];
 }): Promise<Blob | null> {
   /* 編碼器要求寬高都是偶數（H.264／HEVC 的色度取樣），奇數的話網頁編碼器整個拒絕、原生端也要硬縮。
      畫布是奇數時，每一格先抄進一張偶數大小的畫布（只少最外面一排像素，不縮放）再交出去。 */

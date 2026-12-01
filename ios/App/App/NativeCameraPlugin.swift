@@ -60,6 +60,7 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
         CAPPluginMethod(name: "setLocation", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "showMenu", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setPreviewHidden", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stats", returnType: CAPPluginReturnPromise),
     ]
 
     private let session = AVCaptureSession()
@@ -327,9 +328,43 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
 
     public func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        statFrames += 1   // 量測（專業測試）：只在 videoQueue 上改
         if previewFrozen { return }   // 小框構圖拍照的那一下（見 capture）
         let img = CIImage(cvPixelBuffer: pb)
-        DispatchQueue.main.async { self.view?.source = img }
+        let t = CACurrentMediaTime()
+        DispatchQueue.main.async {
+            // 鏡頭給畫面 → 主執行緒換上觀景窗的延遲（主執行緒被卡住時會變大＝觀景窗會頓）
+            let lag = CACurrentMediaTime() - t
+            self.statLagSum += lag; self.statLagN += 1; if lag > self.statLagMax { self.statLagMax = lag }
+            if lag > 0.05 { self.statLagSlow += 1 }
+            self.view?.source = img
+        }
+    }
+
+    /// 鏡頭來不及處理而丟掉的畫面（觀景窗掉格）
+    public func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        statDropped += 1
+    }
+
+    // MARK: 量測（專業測試用，不影響畫面）
+    private var statFrames = 0, statDropped = 0            // videoQueue 上改
+    private var statLagSum = 0.0, statLagMax = 0.0, statLagN = 0, statLagSlow = 0   // 主執行緒上改
+    private var statSince = CACurrentMediaTime()
+
+    /// 從上次呼叫到現在：鏡頭給了幾格、丟了幾格、換上觀景窗的平均／最大延遲、超過 50ms 的次數；讀完歸零
+    @objc func stats(_ call: CAPPluginCall) {
+        videoQueue.async {
+            let frames = self.statFrames, dropped = self.statDropped
+            self.statFrames = 0; self.statDropped = 0
+            DispatchQueue.main.async {
+                let now = CACurrentMediaTime(), sec = max(0.001, now - self.statSince)
+                call.resolve(["seconds": sec, "frames": frames, "dropped": dropped, "fps": Double(frames) / sec,
+                              "lagAvgMs": self.statLagN > 0 ? self.statLagSum / Double(self.statLagN) * 1000 : 0,
+                              "lagMaxMs": self.statLagMax * 1000, "lagSlow": self.statLagSlow,
+                              "running": self.session.isRunning])
+                self.statSince = now; self.statLagSum = 0; self.statLagMax = 0; self.statLagN = 0; self.statLagSlow = 0
+            }
+        }
     }
 
     // MARK: 日期戳記

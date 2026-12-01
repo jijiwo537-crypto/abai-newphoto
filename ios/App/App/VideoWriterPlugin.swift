@@ -176,6 +176,10 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func finish(_ call: CAPPluginCall) {
         let id = call.getInt("id") ?? 0
+        /* audio：原始影片的檔案路徑（每段都從 0 秒開始、比成品短就循環，跟預覽一樣）。
+           畫面編好後把這些影片的聲音混成一軌 AAC 加進去；畫面原封不動搬過去，不重新壓縮。
+           混聲音任何一步不行，就交出原本無聲的那支（影片本身一定存得出來） */
+        let audioPaths = (call.getArray("audio") as? [String]) ?? []
         queue.async {
             guard let job = self.jobs.removeValue(forKey: id) else { call.reject("找不到這個輸出"); return }
             /* 編碼器已經出錯就不能 markAsFinished／finishWriting（一樣會丟例外） */
@@ -186,12 +190,28 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             job.input.markAsFinished()
             job.writer.finishWriting {
-                DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(job.task) }
-                if job.writer.status == .completed { call.resolve(["path": job.url.path]) }
-                else {
-                    try? FileManager.default.removeItem(at: job.url)   // 沒完成的半截檔不留
-                    call.reject(job.writer.error?.localizedDescription ?? "影片輸出失敗")
+                if job.writer.status == .completed {
+                    let sources = audioPaths.compactMap { ABAIImageCore.fileURL(from: $0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
+                    let total = CMTime(value: CMTimeValue(max(1, job.lastIndex + 1)), timescale: job.fps)
+                    guard !sources.isEmpty else {
+                        DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(job.task) }
+                        call.resolve(["path": job.url.path, "audio": false]); return
+                    }
+                    Self.addAudio(video: job.url, sources: sources, duration: total) { out, why in
+                        DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(job.task) }
+                        if let out = out {
+                            try? FileManager.default.removeItem(at: job.url)
+                            call.resolve(["path": out.path, "audio": true])
+                        } else {
+                            StabilityPlugin.write("影片加聲音沒成功，存成無聲：\(why)")
+                            call.resolve(["path": job.url.path, "audio": false])
+                        }
+                    }
+                    return
                 }
+                DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(job.task) }
+                try? FileManager.default.removeItem(at: job.url)   // 沒完成的半截檔不留
+                call.reject(job.writer.error?.localizedDescription ?? "影片輸出失敗")
             }
         }
     }
@@ -199,6 +219,96 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func cancel(_ call: CAPPluginCall) {
         let id = call.getInt("id") ?? 0
         queue.async { self.abort(id); call.resolve() }
+    }
+
+    /// 把 sources 的聲音（各自從 0 秒開始、循環到 duration）混成一軌 AAC，跟 video 的畫面（直接搬、不重新壓縮）合成新檔。
+    /// 失敗回 nil＋原因。所有 append 都先確認 isReadyForMoreMediaData、寫入器還在寫（不然 AVAssetWriter 會丟例外閃退）
+    private static func addAudio(video: URL, sources: [URL], duration: CMTime, done: @escaping (URL?, String) -> Void) {
+        let comp = AVMutableComposition()
+        for src in sources {
+            let asset = AVURLAsset(url: src)
+            guard let track = asset.tracks(withMediaType: .audio).first else { continue }
+            let len = track.timeRange.duration
+            guard len.isValid, len.seconds > 0.05, let ct = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
+            var at = CMTime.zero
+            var guardCount = 0
+            while at < duration && guardCount < 2000 {
+                let piece = CMTimeMinimum(len, duration - at)
+                do { try ct.insertTimeRange(CMTimeRange(start: track.timeRange.start, duration: piece), of: track, at: at) } catch { break }
+                at = at + piece; guardCount += 1
+            }
+        }
+        let audioTracks = comp.tracks(withMediaType: .audio)
+        guard !audioTracks.isEmpty else { done(nil, "原始影片都沒有聲音"); return }
+        let vAsset = AVURLAsset(url: video)
+        guard let vTrack = vAsset.tracks(withMediaType: .video).first,
+              let hint = vTrack.formatDescriptions.first else { done(nil, "讀不到畫面"); return }
+        let out = ABAIImageCore.newFileURL(ext: "mp4")
+        do {
+            let vReader = try AVAssetReader(asset: vAsset)
+            let vOut = AVAssetReaderTrackOutput(track: vTrack, outputSettings: nil)   // 不解碼：畫面原封不動
+            guard vReader.canAdd(vOut) else { done(nil, "畫面讀取器"); return }
+            vReader.add(vOut)
+            let aReader = try AVAssetReader(asset: comp)
+            aReader.timeRange = CMTimeRange(start: .zero, duration: duration)
+            let aOut = AVAssetReaderAudioMixOutput(audioTracks: audioTracks, audioSettings: [
+                AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 2,
+                AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
+            ])
+            guard aReader.canAdd(aOut) else { done(nil, "聲音讀取器"); return }
+            aReader.add(aOut)
+            let writer = try AVAssetWriter(outputURL: out, fileType: .mp4)
+            let vIn = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: (hint as! CMFormatDescription))
+            vIn.expectsMediaDataInRealTime = false
+            let aIn = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 192_000,
+            ])
+            aIn.expectsMediaDataInRealTime = false
+            guard writer.canAdd(vIn), writer.canAdd(aIn) else { done(nil, "寫入器不接受"); return }
+            writer.add(vIn); writer.add(aIn)
+            guard vReader.startReading(), aReader.startReading() else { done(nil, "讀取開始失敗"); return }
+            guard writer.startWriting() else { done(nil, writer.error?.localizedDescription ?? "寫入開始失敗"); return }
+            writer.startSession(atSourceTime: .zero)
+            let group = DispatchGroup()
+            var failed: String?
+            let lock = NSLock()   // 兩條佇列可能同時記錯誤
+            let fail = { (why: String) in lock.lock(); if failed == nil { failed = why }; lock.unlock() }
+            let pump = { (input: AVAssetWriterInput, output: AVAssetReaderOutput, reader: AVAssetReader, q: DispatchQueue) in
+                group.enter()
+                var finished = false
+                input.requestMediaDataWhenReady(on: q) {
+                    if finished { return }
+                    while input.isReadyForMoreMediaData {
+                        guard writer.status == .writing else { fail(writer.error?.localizedDescription ?? "寫入停止"); finished = true; input.markAsFinished(); group.leave(); return }
+                        if let sb = output.copyNextSampleBuffer() {
+                            if !input.append(sb) { fail(writer.error?.localizedDescription ?? "寫入失敗"); finished = true; input.markAsFinished(); group.leave(); return }
+                        } else {
+                            if reader.status == .failed { fail(reader.error?.localizedDescription ?? "讀取失敗") }
+                            finished = true; input.markAsFinished(); group.leave(); return
+                        }
+                    }
+                }
+            }
+            pump(vIn, vOut, vReader, DispatchQueue(label: "abai.mux.video"))
+            pump(aIn, aOut, aReader, DispatchQueue(label: "abai.mux.audio"))
+            group.notify(queue: DispatchQueue(label: "abai.mux.done")) {
+                lock.lock(); let f0 = failed; lock.unlock()
+                if let f = f0 {
+                    if writer.status == .writing { writer.cancelWriting() }
+                    vReader.cancelReading(); aReader.cancelReading()
+                    try? FileManager.default.removeItem(at: out)
+                    done(nil, f); return
+                }
+                guard writer.status == .writing else { try? FileManager.default.removeItem(at: out); done(nil, writer.error?.localizedDescription ?? "寫入停止"); return }
+                writer.finishWriting {
+                    if writer.status == .completed { done(out, "") }
+                    else { try? FileManager.default.removeItem(at: out); done(nil, writer.error?.localizedDescription ?? "完成失敗") }
+                }
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: out)
+            done(nil, error.localizedDescription)
+        }
     }
 
     private func abort(_ id: Int) {

@@ -215,7 +215,7 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
         createNew(url: url, isVideo: isVideo, raw: rawURL, finish: finish)
     }
 
-    /// rawMode：0＝DNG 主檔＋成品附屬，1＝只有 DNG，2＝成品主檔＋DNG 附屬（舊的配對方式）。前一種被系統拒絕才退到下一種
+    /// rawMode：0＝成品主檔＋DNG 附屬，1＝只存成品。前一種被系統拒絕才退到下一種
     private func createNew(url: URL, isVideo: Bool, raw: URL? = nil, rawMode: Int = 0, attempt: Int = 0, finish: @escaping (Result<[String: Any], Error>) -> Void) {
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
@@ -225,20 +225,12 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
             PHPhotoLibrary.shared().performChanges({
                 let req = PHAssetCreationRequest.forAsset()
                 let opts = PHAssetResourceCreationOptions()
-                /* 相機 RAW：DNG 本身就是這張照片的原始檔（不疊任何編輯）—— 在「照片」App 或任何 App 裡編輯、匯出，
-                   拿到的都是真正的 RAW（寬容度完整）。套了濾鏡、日期的成品 JPEG 一起存成這張照片的附屬檔案。
-                   （之前把成品當「編輯過的版本」疊在 DNG 上：相簿顯示 RAW，但編輯、匯出拿到的都是那張 JPEG） */
+                /* 相機 RAW：套好濾鏡、日期的成品當主檔（相簿裡看到的就是成品，一般亮度），DNG 附在同一張照片裡保留。
+                   以前是 DNG 當主檔：「照片」App 顯示 ProRAW 時可能用 HDR 的超亮亮部 —— 使用者規定成品不能出現 HDR 超亮，所以改成成品為主。
+                   rawMode：0＝成品主檔＋DNG 附屬；1＝只存成品（系統不接受附屬檔時的退路） */
                 if !isVideo, let r = raw, FileManager.default.fileExists(atPath: r.path) {
-                    switch rawMode {
-                    case 0:
-                        req.addResource(with: .photo, fileURL: r, options: PHAssetResourceCreationOptions())
-                        req.addResource(with: .alternatePhoto, fileURL: url, options: opts)
-                    case 1:
-                        req.addResource(with: .photo, fileURL: r, options: PHAssetResourceCreationOptions())
-                    default:
-                        req.addResource(with: .photo, fileURL: url, options: opts)
-                        req.addResource(with: .alternatePhoto, fileURL: r, options: PHAssetResourceCreationOptions())
-                    }
+                    req.addResource(with: .photo, fileURL: url, options: opts)
+                    if rawMode == 0 { req.addResource(with: .alternatePhoto, fileURL: r, options: PHAssetResourceCreationOptions()) }
                 } else {
                     req.addResource(with: isVideo ? .video : .photo, fileURL: url, options: opts)
                 }
@@ -253,7 +245,7 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
                     }
                     return
                 }
-                if !isVideo, raw != nil, rawMode < 2 {
+                if !isVideo, raw != nil, rawMode < 1 {
                     self.createNew(url: url, isVideo: isVideo, raw: raw, rawMode: rawMode + 1, finish: finish); return
                 }
                 finish(.failure(err ?? NSError(domain: "abai", code: 2, userInfo: [NSLocalizedDescriptionKey: "存檔失敗"])))

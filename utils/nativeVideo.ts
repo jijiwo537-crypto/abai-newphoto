@@ -6,7 +6,7 @@ import { writeNativeFileFast, nativeImage } from './nativeImage';
 interface VideoWriterApi {
   begin(o: { width: number; height: number; fps: number; bitrate: number; codec: 'hevc' | 'h264' }): Promise<{ id: number }>;
   append(o: { id: number; index: number; data?: string; path?: string }): Promise<void>;
-  finish(o: { id: number }): Promise<{ path: string }>;
+  finish(o: { id: number; audio?: string[] }): Promise<{ path: string; audio?: boolean }>;
   cancel(o: { id: number }): Promise<void>;
 }
 
@@ -22,6 +22,7 @@ export async function encodeCanvasFramesNative(o: {
   draw: (index: number, time: number) => Promise<void> | void;
   onProgress?: (fraction: number) => void;
   aborted?: () => boolean;
+  audioSources?: HTMLVideoElement[];
 }): Promise<Blob | null> {
   const p = await nativePlugin<VideoWriterApi>('VideoWriter');
   if (!p) return null;
@@ -54,6 +55,9 @@ export async function encodeCanvasFramesNative(o: {
     }
     await within(p.append({ id, data: await blobToBase64(blob), index }), 15000, '寫入畫面');
   };
+  /* 量測（寫進穩定性紀錄）：每格畫、擷取（JPEG）、傳給原生各花多久、每格多大 —— 決定要不要改成直接傳原始像素 */
+  const t0 = performance.now();
+  let drawMs = 0, shotMs = 0, sendMs = 0, bytes = 0;
   let chain: Promise<void> = Promise.resolve();
   const pending: Promise<void>[] = [];
   let failure: unknown = null;
@@ -61,15 +65,16 @@ export async function encodeCanvasFramesNative(o: {
     for (let i = 0; i < o.frames; i++) {
       if (o.aborted?.()) { await chain.catch(() => {}); await p.cancel({ id }); return null; }
       if (failure) throw failure;
-      await o.draw(i, i / fps);
+      { const td = performance.now(); await o.draw(i, i / fps); drawMs += performance.now() - td; }
       /* iOS 的 toBlob 偶爾永遠不回來（見 utils/blobUrl）：15 秒沒回來就當這一格失敗（整段交給網頁編碼器重做），不會永遠卡住 */
-      const shot = within(new Promise<Blob | null>(r => o.canvas.toBlob(r, 'image/jpeg', 0.92)), 15000, '擷取畫面');
+      const ts = performance.now();
+      const shot = within(new Promise<Blob | null>(r => o.canvas.toBlob(r, 'image/jpeg', 0.92)), 15000, '擷取畫面').then(b => { shotMs += performance.now() - ts; bytes += b?.size || 0; return b; });
       const index = i;
       chain = chain.then(async () => {
         if (failure) return;
         const blob = await shot;
         if (!blob) throw new Error('frame encode failed');
-        await sendFrame(blob, index);
+        { const tt = performance.now(); await sendFrame(blob, index); sendMs += performance.now() - tt; }
         o.onProgress?.((index + 1) / o.frames);
       }).catch(e => { failure = failure || e; });
       pending.push(chain);
@@ -77,7 +82,25 @@ export async function encodeCanvasFramesNative(o: {
     }
     await chain;
     if (failure) throw failure;
-    const { path } = await within(p.finish({ id }), 120000, '完成影片');
+    /* 聲音：原始影片在原生的檔案路徑（找不到路徑的那段就沒有聲音）。原生混聲音失敗也會交出無聲的那支，不會整個失敗 */
+    const audio: string[] = [];
+    if (o.audioSources?.length) {
+      const { nativePathOf } = await import('./nativeBridge');
+      const nativeFilePath = (src: string): string | undefined => {
+        const known = nativePathOf(src); if (known) return known;
+        const i = src.indexOf('/_capacitor_file_');
+        if (i >= 0) { try { return decodeURIComponent(src.slice(i + '/_capacitor_file_'.length)); } catch { return undefined; } }
+        return src.startsWith('file://') ? src : undefined;
+      };
+      for (const v of o.audioSources) { const path = nativeFilePath(v.currentSrc || v.src); if (path && !audio.includes(path)) audio.push(path); }
+    }
+    const tf = performance.now();
+    const fin = await within(p.finish({ id, audio }), 180000, '完成影片');
+    const { path } = fin;
+    try {
+      const n = Math.max(1, o.frames), { stabilityLog } = await import('./stability');
+      stabilityLog(`ℹ️ 影片匯出：${o.canvas.width}×${o.canvas.height}、${o.frames} 格、共 ${((performance.now() - t0) / 1000).toFixed(1)} 秒（每格 畫 ${(drawMs / n).toFixed(0)}ms、擷取 ${(shotMs / n).toFixed(0)}ms、傳原生 ${(sendMs / n).toFixed(0)}ms、${(bytes / n / 1024).toFixed(0)}KB）；收尾 ${((performance.now() - tf) / 1000).toFixed(1)} 秒；聲音 ${fin.audio ? '有' : audio.length ? '沒成功' : '原始影片沒有可用的'}`);
+    } catch { /* 紀錄失敗不影響存檔 */ }
     return await (await fetch(fileSrc(path))).blob().then(b => new Blob([b], { type: 'video/mp4' }));
   } catch (e) {
     p.cancel({ id }).catch(() => {});
