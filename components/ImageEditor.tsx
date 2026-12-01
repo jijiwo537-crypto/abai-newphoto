@@ -3157,6 +3157,14 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
 
   // 所有繪製共用一張畫布
   const displayCanvasRef = useRef<HTMLCanvasElement>(null);
+  const attachDisplayCanvas = useCallback((canvas: HTMLCanvasElement | null) => {
+    displayCanvasRef.current = canvas;
+    if (!canvas) return;
+    return () => {
+      canvas.width = canvas.height = 0;
+      displayCanvasRef.current = null;
+    };
+  }, []);
   const fxSurfaceRef=useRef<HTMLCanvasElement>(null);
   /** 這一次重畫是按了濾鏡／特效按鈕觸發的：走 GPU 直出 */
   const tapFastRef=useRef(false);
@@ -4973,6 +4981,17 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const pristineRef = useRef<{ key: string; canvas: HTMLCanvasElement }[]>([]);
   const PRISTINE_KEEP = 3;   // 批量編輯時最多留幾張（一張預覽尺寸就好幾 MB，不能無限留）
   const pristineOf = (src: string) => pristineRef.current.find(x => x.key === src)?.canvas || null;
+  useEffect(() => () => {
+    // 元件卸載後縮圖和前後對比都不再使用。直接歸還畫布像素，不等 WebKit 回收物件。
+    for (const { canvas } of pristineRef.current.splice(0)) canvas.width = canvas.height = 0;
+    for (const store of [filterThumbStore, fxThumbStore]) {
+      for (const { cvs } of Object.values(store.current)) cvs.width = cvs.height = 0;
+      store.current = {};
+    }
+    const scratch = pixelBufferCanvasRef.current;
+    if (scratch) scratch.width = scratch.height = 0;
+    pixelBufferCanvasRef.current = null;
+  }, []);
   /* 鍵裡放照片的短編號，不放網址本身：照片網址可能是好幾 MB 的 data URL，
      每次重畫 React 比對 25 顆縮圖的 id 字串都要逐字比過一遍，點一下就卡上百毫秒。 */
   const thumbSrcKey = (src: string) => 's' + srcIdOf(thumbSrcOf(src));
@@ -7825,7 +7844,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         keep.width = pw; keep.height = ph;
         keep.getContext('2d')!.drawImage(pc, 0, 0);
         pristineRef.current.unshift({ key: warmKey, canvas: keep });
-        pristineRef.current.length = Math.min(pristineRef.current.length, PRISTINE_KEEP);
+        for (const entry of pristineRef.current.splice(PRISTINE_KEEP)) {
+          entry.canvas.width = entry.canvas.height = 0;
+        }
       }
       // 背景先算好的「調節 + 濾鏡」像素圖，塞回 render() 本來就在用的快取，
       // 待會第一次帶著參數繪製時就直接拿來用，不用當場重算。
@@ -10888,7 +10909,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                     只要畫布尺寸換一下（全解析度↔代理）黑邊就會跟著變、圖片就位移。
                     填滿之後畫布尺寸怎麼換，畫面上的位置都完全不動。 */}
                 <canvas 
-                    ref={displayCanvasRef} 
+                    ref={attachDisplayCanvas}
                     style={{ objectFit: 'fill' }}
                     className="absolute inset-0 w-full h-full pointer-events-auto rounded-sm"
                 />
