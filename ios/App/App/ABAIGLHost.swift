@@ -23,6 +23,7 @@ final class ABAIGLHost {
             }
             return renderer.render(jobs, target: target)
         }
+        renderer.installSeam(in: ctx, host: host)
         BackdropMetal.install(in: ctx, host: host, device: renderer.device, queue: renderer.queue)
         ctx.setObject(batch, forKeyedSubscript: "__ncWaveBatch" as NSString)
         ctx.setObject(warp, forKeyedSubscript: "__ncWarp" as NSString)
@@ -149,6 +150,129 @@ final class ABAIGLHost {
         output.getBytes(target.data, bytesPerRow: dw * 4, from: MTLRegionMake2D(0, 0, dw, dh), mipmapLevel: 0)
         return true
     }
+
+    private var seamPipeline: MTLRenderPipelineState?
+    private var seamSources: [Int: MTLTexture] = [:]
+
+    private func installSeam(in context: JSContext, host: ABAICanvasHost) {
+        let render: @convention(block) (Int32, JSValue, JSValue) -> Bool = { [weak host] targetID, rows, view in
+            guard let host, let target = host.canvas(Int(targetID)), let rows = rows.toArray() as? [[NSNumber]],
+                  let view = view.toArray() as? [NSNumber] else { return false }
+            return self.renderSeam(rows, view: view.map { $0.floatValue }, target: target, host: host)
+        }
+        context.setObject(render, forKeyedSubscript: "__ncSeam" as NSString)
+    }
+
+    private func renderSeam(_ rows: [[NSNumber]], view: [Float], target: ABAICanvas2D, host: ABAICanvasHost) -> Bool {
+        let w = target.width, h = target.height
+        guard (1...4096).contains(w), (1...4096).contains(h), w * h <= 4_194_304,
+              (2...9).contains(rows.count), rows.allSatisfy({ $0.count == 13 }),
+              view.count == 6, view.allSatisfy({ $0.isFinite }), view[2...5].allSatisfy({ $0 > 0 }) else { return false }
+
+        var uniforms = view + [Float(rows.count)]
+        var sources: [(Int, ABAICanvas2D)] = []
+        var sourcePixels = 0
+        var seen = Set<Int>()
+        for row in rows {
+            let id = row[0].intValue
+            guard let canvas = host.canvas(id), (1...16384).contains(canvas.width), (1...16384).contains(canvas.height) else { return false }
+            let data = row.dropFirst().map { $0.floatValue }
+            guard data.allSatisfy({ $0.isFinite }), data[2] > 0, data[3] > 0, data[10] > 0, data[11] > 0 else { return false }
+            if seen.insert(id).inserted { sourcePixels += canvas.width * canvas.height }
+            guard sourcePixels <= 16_000_000 else { return false }
+            sources.append((id, canvas))
+            uniforms.append(contentsOf: data)
+        }
+        seamSources = seamSources.filter { seen.contains($0.key) }
+        let missing = sources.filter { seamSources[$0.0] == nil }
+        if !missing.isEmpty {
+            guard let upload = queue.makeCommandBuffer(), let blit = upload.makeBlitCommandEncoder() else { return false }
+            var pending: [Int: MTLTexture] = [:]
+            for (id, canvas) in missing where pending[id] == nil {
+                let sw = canvas.width, sh = canvas.height
+                let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm,
+                    width: sw, height: sh, mipmapped: true)
+                descriptor.storageMode = .shared
+                descriptor.usage = .shaderRead
+                guard let tex = device.makeTexture(descriptor: descriptor) else { blit.endEncoding(); return false }
+                canvas.ctx.flush()
+                tex.replace(region: MTLRegionMake2D(0, 0, sw, sh), mipmapLevel: 0, withBytes: canvas.data, bytesPerRow: sw * 4)
+                if tex.mipmapLevelCount > 1 { blit.generateMipmaps(for: tex) }
+                pending[id] = tex
+            }
+            blit.endEncoding()
+            upload.commit()
+            upload.waitUntilCompleted()
+            guard upload.status == .completed else { return false }
+            seamSources.merge(pending) { current, _ in current }
+        }
+        if seamPipeline == nil,
+           let library = try? device.makeLibrary(source: Self.seamShader, options: nil) {
+            let descriptor = MTLRenderPipelineDescriptor()
+            descriptor.vertexFunction = library.makeFunction(name: "seamVertex")
+            descriptor.fragmentFunction = library.makeFunction(name: "seamFragment")
+            descriptor.colorAttachments[0].pixelFormat = .rgba8Unorm
+            seamPipeline = try? device.makeRenderPipelineState(descriptor: descriptor)
+        }
+        output = texture(output, width: w, height: h, usage: .renderTarget)
+        guard let seamPipeline, let output, let command = queue.makeCommandBuffer() else { return false }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = output
+        pass.colorAttachments[0].loadAction = .dontCare
+        pass.colorAttachments[0].storeAction = .store
+        guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return false }
+        encoder.setRenderPipelineState(seamPipeline)
+        for index in 0..<9 {
+            encoder.setFragmentTexture(seamSources[sources[min(index, sources.count - 1)].0], index: index)
+        }
+        uniforms.withUnsafeBufferPointer { args in
+            if let base = args.baseAddress { encoder.setFragmentBytes(base, length: args.count * MemoryLayout<Float>.stride, index: 0) }
+        }
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+        command.commit()
+        command.waitUntilCompleted()
+        guard command.status == .completed else { return false }
+        target.ctx.flush()
+        output.getBytes(target.data, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        return true
+    }
+
+    private static let seamShader = """
+    #include <metal_stdlib>
+    using namespace metal;
+
+    vertex float4 seamVertex(uint id [[vertex_id]]) {
+        return float4(float2((id << 1) & 2, id & 2) * 2.0f - 1.0f, 0, 1);
+    }
+
+    fragment float4 seamFragment(float4 pos [[position]], array<texture2d<float>, 9> photos [[texture(0)]],
+                                 constant float *u [[buffer(0)]]) {
+        constexpr sampler linearClamp(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
+        float2 p = clamp(float2(u[0], u[1]) + pos.xy * float2(u[2], u[3]),
+                         float2(.00001f), float2(u[4], u[5]) - .00001f);
+        float3 total = 0;
+        float coverage = 0;
+        for (uint index = 0; index < uint(u[6]); ++index) {
+            constant float *row = u + 7 + index * 12;
+            const float2 lo = float2(row[0], row[1]);
+            const float2 hi = lo + float2(row[2], row[3]);
+            if (any(p < lo) || any(p > hi)) continue;
+            float weight = 1;
+            if (row[4] > 0) weight *= smoothstep(lo.x, lo.x + 2 * row[4], p.x);
+            if (row[5] > 0) weight *= smoothstep(lo.y, lo.y + 2 * row[5], p.y);
+            if (row[6] > 0) weight *= 1 - smoothstep(hi.x - 2 * row[6], hi.x, p.x);
+            if (row[7] > 0) weight *= 1 - smoothstep(hi.y - 2 * row[7], hi.y, p.y);
+            const float2 scale = float2(row[10], row[11]);
+            const float2 uv = (p - float2(row[8], row[9])) / scale + .5f;
+            const gradient2d footprint(float2(u[2] / scale.x, 0), float2(0, u[3] / scale.y));
+            const float4 pixel = photos[index].sample(linearClamp, uv, footprint);
+            total += weight * (pixel.rgb + (18.0f / 255.0f) * (1 - pixel.a));
+            coverage += weight;
+        }
+        return float4(total / max(coverage, .000001f), 1);
+    }
+    """
 
     private static let shaders = """
     #include <metal_stdlib>

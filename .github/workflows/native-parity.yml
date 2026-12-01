@@ -105,6 +105,7 @@ jobs:
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/optics node tests/native-parity/optics/gen-golden.cjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/warp node tests/native-parity/warp/gen-golden.cjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/masks node tests/native-parity/masks/gen-golden.cjs
+      - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/seamless node tests/native-parity/seamless/gen-golden.cjs
       - uses: actions/upload-artifact@v4
         with:
           name: color-golden
@@ -232,6 +233,14 @@ jobs:
           swiftc -O ios/App/App/ABAIGLHost.swift ios/App/App/ABAICanvasHost.swift ios/App/App/ABAICanvas2D.swift ios/App/App/ABAIFont.swift ios/App/App/ABAISVGPath.swift tests/native-parity/common/deltaE.swift tests/native-parity/masks/main.swift -o masktest
           set +e; ./masktest golden/masks public/native/abai-core.js mask-scenes.js; code=$?; set -e
           if [ $code -eq 2 ]; then echo "::warning::此編譯機沒有 Metal，遮罩 GPU 比對略過"; exit 0; fi
+          exit $code
+
+      - name: Metal 無縫羽化與網頁 WebGL 比對
+        if: success() || failure()
+        run: |
+          swiftc -O ios/App/App/ABAIGLHost.swift ios/App/App/ABAICanvasHost.swift ios/App/App/ABAICanvas2D.swift ios/App/App/ABAIFont.swift ios/App/App/ABAISVGPath.swift tests/native-parity/seamless/main.swift -o seamtest
+          set +e; MTL_DEBUG_LAYER=1 ./seamtest golden/seamless/cases.json; code=$?; set -e
+          if [ $code -eq 2 ]; then echo "::warning::此編譯機沒有 Metal，羽化 GPU 比對略過"; exit 0; fi
           exit $code
 
       - name: 整張創意拼圖標準答案（WebKit：真正的 CollageTool 存檔路線）
