@@ -195,6 +195,12 @@ final class ABAICollageViewController: UIViewController, PHPickerViewControllerD
     private let undoButton = UIButton(type: .system), redoButton = UIButton(type: .system)
     private var pickerEdited = false, pickerTarget = "mask"
     /// 一次性的修改：記一步復原、改、重畫、更新面板
+    /// 打開取色器（預設色票，跟網頁發光／連線一樣）
+    private func openPicker(target: String, hex: String) {
+        pickerEdited = false; pickerTarget = target
+        panel.picker.setSwatches(ABAIColorCoreJS.list("DEFAULT_COLORS"))
+        panel.showPicker(hex)
+    }
     private func edit(_ f: (ABAICollageDocument) -> Void) { collage.document.checkpoint(); f(collage.document); collage.documentChanged(); refresh() }
     init(document: ABAICollageDocument) { collage = ABAICollageView(document: document); super.init(nibName: nil, bundle: nil) }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -232,7 +238,11 @@ final class ABAICollageViewController: UIViewController, PHPickerViewControllerD
         panel.picker.onChange = { [weak self] c in
             guard let self = self else { return }
             if !self.pickerEdited { self.collage.document.checkpoint(); self.pickerEdited = true }
-            if self.pickerTarget == "mask" { self.collage.document.setMaskColor(c) } else { self.collage.document.setTextureColor(self.pickerTarget, c) }
+            switch self.pickerTarget {
+            case "mask": self.collage.document.setMaskColor(c)
+            case "holeGlowColor", "linkColor": self.collage.document.setPatternColor(self.pickerTarget, c)
+            default: self.collage.document.setTextureColor(self.pickerTarget, c)
+            }
             self.collage.documentChanged()
         }
         // 紋理：種類、顏色（預設色票，跟網頁一樣）、方向一按就記一步；滑桿開始拖時記一步
@@ -261,6 +271,16 @@ final class ABAICollageViewController: UIViewController, PHPickerViewControllerD
         panel.setting.onMaskUpload = { [weak self] in self?.pickPhoto(for: .mask) }
         panel.setting.onReplace = { [weak self] in self?.pickPhoto(for: .base) }
         panel.setting.onMaskReset = { [weak self] in self?.collage.document.clearCustomMask(); self?.collage.documentChanged(); self?.refresh() }
+        // 圖案分頁：選圖案、文字、滑桿（開始拖記一步）、發光／連線顏色（預設色票，跟網頁一樣）、連線種類
+        let pat = panel.pattern
+        pat.onPick = { [weak self] id in self?.edit { $0.pickPattern(id) } }
+        pat.onText = { [weak self] t in self?.collage.document.setCustomText(t); self?.collage.documentChanged() }
+        pat.onSliderBegin = { [weak self] in self?.collage.document.checkpoint() }
+        pat.onSlider = { [weak self] k, v in self?.collage.document.setPatternSlider(k, v); self?.collage.documentChanged() }
+        pat.onSliderEnd = { [weak self] in self?.refresh() }
+        pat.onLinkMode = { [weak self] m in self?.edit { $0.setLinkMode(m) } }
+        pat.onGlowColor = { [weak self] hex in self?.openPicker(target: "holeGlowColor", hex: hex) }
+        pat.onLinkColor = { [weak self] hex in self?.openPicker(target: "linkColor", hex: hex) }
         [collage, close, undoButton, redoButton, panel].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; view.addSubview($0) }
         let g = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
@@ -281,6 +301,7 @@ final class ABAICollageViewController: UIViewController, PHPickerViewControllerD
         panel.setting.refreshMask(color: collage.document.maskColor, layout: collage.document.layout, custom: collage.document.hasCustomMask)
         panel.setting.refreshTexture(collage.document.textureModel())
         panel.setting.refreshRatio(collage.document.ratioButtons())
+        panel.pattern.apply(collage.document.patternModel())
         let o = collage.document.occupancy()
         panel.setting.refreshOccupancy(value: o.value, max: o.max, label: o.label, disabled: o.disabled)
     }

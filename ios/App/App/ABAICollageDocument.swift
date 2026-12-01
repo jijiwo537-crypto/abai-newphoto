@@ -226,6 +226,40 @@ final class ABAICollageDocument {
     func clearCustomMask() { guard state["maskImageState"] != nil, !(state["maskImageState"] is NSNull) else { return }; checkpoint(); state["maskImageState"] = NSNull() }
     var hasCustomMask: Bool { (state["maskImageState"] as? [String: Any]) != nil }
 
+    // MARK: 圖案分頁（規則在共用核心 patternModel／pickPattern／rotateAllHoles，跟網頁同一份）
+    private var patternFields: [String: Any] {
+        var t: [String: Any] = [:]
+        for k in ["layout", "holeType", "holeSize", "holeCount", "sizeJitter", "holeAngle", "holeGlow", "holeGlowColor", "linkMode", "linkColor", "maskColor", "customText"] {
+            if let v = state[k], !(v is NSNull) { t[k] = v }
+        }
+        return t
+    }
+    func patternModel() -> [String: Any] { coreCall("patternModel", [patternFields]) as? [String: Any] ?? [:] }
+    /// 選了圖案（每種圖案有自己的起始大小）
+    func pickPattern(_ id: String) { patch(coreCall("pickPattern", [layout, id]) as? [String: Any]) }
+    /// 拖圖案的滑桿：數量變了重新灑（跟網頁一樣拖的時候每一格都灑）；角度是整組一起轉
+    func setPatternSlider(_ key: String, _ v: Double) {
+        switch key {
+        case "holeCount":
+            let n = Int(v.rounded())
+            guard n != Int(num("holeCount", 15)) else { return }
+            state["holeCount"] = n
+            regenerateHoles(layout: layout, count: n, canvasRatio: canvasRatio)
+        case "holeAngle":
+            let nv = v.rounded()
+            if let holes = coreCall("rotateAllHoles", [state["holes"] ?? [], num("holeAngle", 0), nv]) as? [[String: Any]] { state["holes"] = holes }
+            state["holeAngle"] = nv
+        case "holeSize": state["holeSize"] = v
+        case "sizeJitter": state["sizeJitter"] = v
+        case "holeGlow": state["holeGlow"] = v.rounded()
+        default: break
+        }
+    }
+    func setLinkMode(_ m: String) { state["linkMode"] = m }
+    func setCustomText(_ t: String) { state["customText"] = String(t.prefix(15)) }   // 網頁 maxLength 15
+    /// 發光顏色、連線顏色
+    func setPatternColor(_ key: String, _ c: String) { state[key] = c }
+
     /// 目前的排版
     var layout: String { state["layout"] as? String ?? "mask-bottom" }
     /// 點了排版按鈕：回傳有沒有改（有改就已經記了一步復原）

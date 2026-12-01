@@ -223,9 +223,10 @@ final class ABAICollageSettingPanel: UIView {
 /// 下方分頁列＋面板（網頁同樣五個分頁、同樣順序；還沒做好的分頁先灰掉，不會點了沒反應或閃退）
 final class ABAICollageEditorPanel: UIView {
     static let tabs: [(id: String, title: String, symbol: String, ready: Bool)] = [
-        ("setting", "版面", "crop", true), ("shape", "圖案", "star", false), ("add", "新增", "plus", false),
+        ("setting", "版面", "crop", true), ("shape", "圖案", "star", true), ("add", "新增", "plus", false),
         ("objedit", "編輯", "slider.horizontal.3", false), ("motion", "動畫", "film", false)]
     let setting = ABAICollageSettingPanel()
+    let pattern = ABAIPatternPanel()
     let picker = ABAIColorPicker(swatches: ABAIColorCoreJS.list("CREATIVE_MASK_COLORS"))
     private var tabButtons: [UIButton] = []
     private(set) var active = "setting"
@@ -245,7 +246,7 @@ final class ABAICollageEditorPanel: UIView {
             tabButtons.append(b); bar.addArrangedSubview(b)
         }
         picker.isHidden = true
-        [setting, bar, picker].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        [setting, bar, picker, pattern].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         NSLayoutConstraint.activate([
             setting.topAnchor.constraint(equalTo: topAnchor, constant: 20), setting.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
             setting.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
@@ -255,6 +256,9 @@ final class ABAICollageEditorPanel: UIView {
             picker.topAnchor.constraint(equalTo: topAnchor, constant: 20), picker.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
             picker.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
             picker.bottomAnchor.constraint(lessThanOrEqualTo: bar.topAnchor, constant: -8),
+            // 圖案分頁：左右貼齊（左邊那排直接貼邊，網頁 -ml-5），上下佔面板內容那一塊
+            pattern.topAnchor.constraint(equalTo: topAnchor), pattern.leadingAnchor.constraint(equalTo: leadingAnchor),
+            pattern.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12), pattern.bottomAnchor.constraint(equalTo: bar.topAnchor),
         ])
         select("setting")
     }
@@ -263,9 +267,10 @@ final class ABAICollageEditorPanel: UIView {
         active = id
         for (i, t) in Self.tabs.enumerated() { tabButtons[i].tintColor = t.id == id ? .white : ABAIUI.tabOff }
         setting.isHidden = id != "setting" || !picker.isHidden
+        pattern.isHidden = id != "shape" || !picker.isHidden
     }
     /// 取色：面板內容換成取色器（分頁列留著）；關掉回到原本的分頁
-    func showPicker(_ color: String) { picker.setColor(color); picker.isHidden = false; setting.isHidden = true }
+    func showPicker(_ color: String) { picker.setColor(color); picker.isHidden = false; setting.isHidden = true; pattern.isHidden = true }
     func hidePicker() { picker.isHidden = true; select(active) }
 }
 
@@ -477,4 +482,173 @@ final class ABAITextureBox: UIView {
             dirs.set(d.map { (id: $0["id"] as? String ?? "", label: $0["label"] as? String ?? "") }, active: d.first { ($0["active"] as? Bool) == true }?["id"] as? String ?? "")
         }
     }
+}
+
+/// 「圖案」分頁（網頁 activeTab 'shape'）：左邊直排兩顆（圖案／參數），右邊內容；內容照共用核心 patternModel
+final class ABAIPatternPanel: UIView, UITextFieldDelegate {
+    var onPick: ((String) -> Void)?, onText: ((String) -> Void)?
+    var onSliderBegin: (() -> Void)?, onSlider: ((String, Double) -> Void)?, onSliderEnd: (() -> Void)?
+    var onGlowColor: ((String) -> Void)?, onLinkMode: ((String) -> Void)?, onLinkColor: ((String) -> Void)?
+    private(set) var sub = "shape"
+    private let shapeTab = UIButton(type: .custom), styleTab = UIButton(type: .custom)
+    private let scroll = UIScrollView(), shapeView = UIView(), styleView = UIView()
+    private let grid = UIStackView(), textField = UITextField()
+    private var patternButtons: [(id: String, button: UIButton, icon: UIImageView)] = []
+    private var sliders: [String: ABAICompactSlider] = [:]
+    private let glowColor = UIButton(type: .custom), linkColor = UIButton(type: .custom), linkModes = ABAISegmented(fill: false)
+    private var glowHex = "#FFFFFF", linkHex = "#FFFFFF"
+    private var built = false
+
+    /// 圖示：Mac 上用 WebKit 照網頁元件畫好的 PNG（PatternIcons/pat-<id>-on／off.png），跟網頁一模一樣
+    static func icon(_ id: String, on: Bool) -> UIImage? {
+        guard let url = Bundle.main.url(forResource: "pat-\(id)-\(on ? "on" : "off")", withExtension: "png", subdirectory: "PatternIcons"),
+              let d = try? Data(contentsOf: url) else { return nil }
+        return UIImage(data: d, scale: 3)
+    }
+
+    init() {
+        super.init(frame: .zero)
+        // 左邊直排：寬 44、右邊細線；選中白色、沒選中 #5a5a5a
+        let strip = UIView(), line = UIView(), mid = UIView()
+        line.backgroundColor = UIColor.white.withAlphaComponent(0.1); mid.backgroundColor = UIColor.white.withAlphaComponent(0.1)
+        for (b, sym, id) in [(shapeTab, "star", "shape"), (styleTab, "slider.horizontal.3", "style")] {
+            b.setImage(UIImage(systemName: sym, withConfiguration: UIImage.SymbolConfiguration(pointSize: 16)), for: .normal)
+            b.accessibilityLabel = id == "shape" ? "圖案" : "參數"
+            b.addAction(UIAction { [weak self] _ in self?.selectSub(id) }, for: .touchUpInside)
+        }
+        [shapeTab, styleTab, mid].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; strip.addSubview($0) }
+        [strip, line, scroll].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        scroll.showsVerticalScrollIndicator = false
+        [shapeView, styleView].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; scroll.addSubview($0) }
+        NSLayoutConstraint.activate([
+            strip.leadingAnchor.constraint(equalTo: leadingAnchor), strip.topAnchor.constraint(equalTo: topAnchor), strip.bottomAnchor.constraint(equalTo: bottomAnchor),
+            strip.widthAnchor.constraint(equalToConstant: 44),
+            shapeTab.topAnchor.constraint(equalTo: strip.topAnchor), shapeTab.leadingAnchor.constraint(equalTo: strip.leadingAnchor), shapeTab.trailingAnchor.constraint(equalTo: strip.trailingAnchor),
+            mid.topAnchor.constraint(equalTo: shapeTab.bottomAnchor), mid.leadingAnchor.constraint(equalTo: strip.leadingAnchor), mid.trailingAnchor.constraint(equalTo: strip.trailingAnchor), mid.heightAnchor.constraint(equalToConstant: 1),
+            styleTab.topAnchor.constraint(equalTo: mid.bottomAnchor), styleTab.leadingAnchor.constraint(equalTo: strip.leadingAnchor), styleTab.trailingAnchor.constraint(equalTo: strip.trailingAnchor),
+            styleTab.bottomAnchor.constraint(equalTo: strip.bottomAnchor), styleTab.heightAnchor.constraint(equalTo: shapeTab.heightAnchor),
+            line.leadingAnchor.constraint(equalTo: strip.trailingAnchor), line.topAnchor.constraint(equalTo: topAnchor), line.bottomAnchor.constraint(equalTo: bottomAnchor), line.widthAnchor.constraint(equalToConstant: 1),
+            // 網頁 pl-3 pr-2 py-5
+            scroll.leadingAnchor.constraint(equalTo: line.trailingAnchor, constant: 12), scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            shapeView.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20), shapeView.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            shapeView.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor), shapeView.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
+            styleView.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20), styleView.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            styleView.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
+        ])
+        selectSub("shape")
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var contentBottom: NSLayoutConstraint?
+    func selectSub(_ id: String) {
+        sub = id
+        shapeTab.tintColor = id == "shape" ? .white : ABAIUI.hex(0x5A5A5A); styleTab.tintColor = id == "style" ? .white : ABAIUI.hex(0x5A5A5A)
+        shapeView.isHidden = id != "shape"; styleView.isHidden = id != "style"
+        contentBottom?.isActive = false
+        contentBottom = (id == "shape" ? shapeView : styleView).bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -20)
+        contentBottom?.isActive = true
+        scroll.setContentOffset(.zero, animated: false)
+    }
+
+    /// 第一次拿到內容時排版（圖案清單、滑桿清單來自共用核心）
+    private func build(_ m: [String: Any]) {
+        built = true
+        // 圖案：一排 5 格、間距 8、高 44、圓角 8（網頁 grid-cols-5 gap-2 h-11 rounded-[8px]）
+        let ids = m["patterns"] as? [String] ?? []
+        grid.axis = .vertical; grid.spacing = 8
+        var row: UIStackView?
+        for id in ids {
+            if row == nil || row!.arrangedSubviews.count == 5 {
+                let r = UIStackView(); r.axis = .horizontal; r.spacing = 8; r.distribution = .fillEqually; grid.addArrangedSubview(r); row = r
+            }
+            let b = UIButton(type: .custom); b.layer.cornerRadius = 8; b.layer.borderWidth = 1; b.clipsToBounds = false
+            b.accessibilityLabel = "圖案 \(id)"
+            let iv = UIImageView(); iv.contentMode = .center; iv.translatesAutoresizingMaskIntoConstraints = false; iv.isUserInteractionEnabled = false
+            b.addSubview(iv)
+            NSLayoutConstraint.activate([iv.centerXAnchor.constraint(equalTo: b.centerXAnchor), iv.centerYAnchor.constraint(equalTo: b.centerYAnchor),
+                                         iv.widthAnchor.constraint(equalToConstant: 44), iv.heightAnchor.constraint(equalToConstant: 44), b.heightAnchor.constraint(equalToConstant: 44)])
+            b.addAction(UIAction { [weak self] _ in self?.onPick?(id) }, for: .touchUpInside)
+            patternButtons.append((id, b, iv)); row!.addArrangedSubview(b)
+        }
+        // 補滿最後一排（等寬）
+        while let r = row, r.arrangedSubviews.count < 5 { r.addArrangedSubview(UIView()) }
+        // 自訂文字（選了「文字」才出現；網頁 maxLength 15、置中、#111 底）
+        textField.backgroundColor = ABAIUI.fieldBG; textField.layer.cornerRadius = 8; textField.textAlignment = .center
+        textField.font = UIFont.systemFont(ofSize: 14, weight: .bold); textField.textColor = .white
+        textField.attributedPlaceholder = NSAttributedString(string: "輸入文字...", attributes: [.foregroundColor: ABAIUI.tabOff])
+        textField.delegate = self; textField.returnKeyType = .done
+        textField.addAction(UIAction { [weak self] _ in self?.onText?(self?.textField.text ?? "") }, for: .editingChanged)
+        [grid, textField].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; shapeView.addSubview($0) }
+        NSLayoutConstraint.activate([
+            grid.topAnchor.constraint(equalTo: shapeView.topAnchor), grid.leadingAnchor.constraint(equalTo: shapeView.leadingAnchor), grid.trailingAnchor.constraint(equalTo: shapeView.trailingAnchor),
+            textField.topAnchor.constraint(equalTo: grid.bottomAnchor, constant: 12), textField.leadingAnchor.constraint(equalTo: shapeView.leadingAnchor),
+            textField.trailingAnchor.constraint(equalTo: shapeView.trailingAnchor), textField.heightAnchor.constraint(equalToConstant: 40),
+            textField.bottomAnchor.constraint(equalTo: shapeView.bottomAnchor),
+        ])
+        // 參數：2×2 滑桿（左右 28、上下 24）＋發光＋連線
+        let sl = m["sliders"] as? [[String: Any]] ?? []
+        let rows = UIStackView(); rows.axis = .vertical; rows.spacing = 24
+        var r2: UIStackView?
+        for s in sl {
+            let k = s["key"] as? String ?? ""
+            let c = ABAICompactSlider(key: k, label: s["label"] as? String ?? "")
+            c.onBegin = { [weak self] in self?.onSliderBegin?() }; c.onChange = { [weak self] v in self?.onSlider?(k, v) }; c.onEnd = { [weak self] in self?.onSliderEnd?() }
+            sliders[k] = c
+            if r2 == nil || r2!.arrangedSubviews.count == 2 { let r = UIStackView(); r.axis = .horizontal; r.spacing = 28; r.distribution = .fillEqually; rows.addArrangedSubview(r); r2 = r }
+            r2!.addArrangedSubview(c)
+        }
+        let glow = ABAICompactSlider(key: "holeGlow", label: "發光")
+        glow.onBegin = { [weak self] in self?.onSliderBegin?() }; glow.onChange = { [weak self] v in self?.onSlider?("holeGlow", v) }; glow.onEnd = { [weak self] in self?.onSliderEnd?() }
+        sliders["holeGlow"] = glow
+        for (b, title) in [(glowColor, "發光顏色"), (linkColor, "連線顏色")] {
+            b.layer.cornerRadius = 4; b.layer.borderWidth = 1; b.layer.borderColor = UIColor.white.withAlphaComponent(0.1).cgColor; b.accessibilityLabel = title
+            b.widthAnchor.constraint(equalToConstant: 32).isActive = true; b.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        }
+        glowColor.addAction(UIAction { [weak self] _ in guard let self = self else { return }; self.onGlowColor?(self.glowHex) }, for: .touchUpInside)
+        linkColor.addAction(UIAction { [weak self] _ in guard let self = self else { return }; self.onLinkColor?(self.linkHex) }, for: .touchUpInside)
+        linkModes.onSelect = { [weak self] in self?.onLinkMode?($0) }
+        let glowRow = UIStackView(arrangedSubviews: [glow, glowColor]); glowRow.axis = .horizontal; glowRow.spacing = 16; glowRow.alignment = .bottom
+        let linkBox = UIView(); linkBox.backgroundColor = ABAIUI.fieldBG; linkBox.layer.borderColor = ABAIUI.fieldBorder.cgColor; linkBox.layer.borderWidth = 1; linkBox.layer.cornerRadius = 6
+        let linkTitle = UILabel(); linkTitle.text = "連線"; linkTitle.font = UIFont.systemFont(ofSize: 10, weight: .bold); linkTitle.textColor = ABAIUI.label
+        let linkRight = UIStackView(arrangedSubviews: [linkModes, linkColor]); linkRight.axis = .horizontal; linkRight.spacing = 8; linkRight.alignment = .center
+        [linkTitle, linkRight].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; linkBox.addSubview($0) }
+        [rows, glowRow, linkBox].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; styleView.addSubview($0) }
+        NSLayoutConstraint.activate([
+            rows.topAnchor.constraint(equalTo: styleView.topAnchor, constant: 4), rows.leadingAnchor.constraint(equalTo: styleView.leadingAnchor), rows.trailingAnchor.constraint(equalTo: styleView.trailingAnchor),
+            glowRow.topAnchor.constraint(equalTo: rows.bottomAnchor, constant: 24), glowRow.leadingAnchor.constraint(equalTo: styleView.leadingAnchor), glowRow.trailingAnchor.constraint(equalTo: styleView.trailingAnchor),
+            linkBox.topAnchor.constraint(equalTo: glowRow.bottomAnchor, constant: 24), linkBox.leadingAnchor.constraint(equalTo: styleView.leadingAnchor),
+            linkBox.trailingAnchor.constraint(equalTo: styleView.trailingAnchor), linkBox.heightAnchor.constraint(equalToConstant: 47), linkBox.bottomAnchor.constraint(equalTo: styleView.bottomAnchor),
+            linkTitle.leadingAnchor.constraint(equalTo: linkBox.leadingAnchor, constant: 12), linkTitle.centerYAnchor.constraint(equalTo: linkBox.centerYAnchor),
+            linkRight.trailingAnchor.constraint(equalTo: linkBox.trailingAnchor, constant: -12), linkRight.centerYAnchor.constraint(equalTo: linkBox.centerYAnchor),
+        ])
+        selectSub(sub)
+    }
+
+    /// m：共用核心 patternModel 的結果
+    func apply(_ m: [String: Any]) {
+        if !built { build(m) }
+        let type = m["type"] as? String ?? ""
+        // 圖案按鈕：選中底 #222、白框、圖示白；沒選中框 #1a1a1a、圖示 #555
+        for (id, b, iv) in patternButtons {
+            let on = id == type
+            b.backgroundColor = on ? ABAIUI.hex(0x222222) : .clear
+            b.layer.borderColor = (on ? UIColor.white : ABAIUI.hex(0x1A1A1A)).cgColor
+            b.layer.shadowColor = UIColor.white.cgColor; b.layer.shadowOpacity = on ? 0.1 : 0; b.layer.shadowRadius = 7.5; b.layer.shadowOffset = .zero
+            iv.image = Self.icon(id, on: on)
+        }
+        textField.isHidden = (m["showText"] as? Bool) != true
+        if !textField.isFirstResponder { textField.text = m["customText"] as? String }
+        for s in m["sliders"] as? [[String: Any]] ?? [] {
+            if let k = s["key"] as? String { sliders[k]?.set(value: (s["value"] as? NSNumber)?.doubleValue ?? 0, min: (s["min"] as? NSNumber)?.doubleValue ?? 0, max: (s["max"] as? NSNumber)?.doubleValue ?? 100) }
+        }
+        let glow = m["glow"] as? [String: Any] ?? [:], link = m["link"] as? [String: Any] ?? [:]
+        sliders["holeGlow"]?.set(value: (glow["value"] as? NSNumber)?.doubleValue ?? 0, min: 0, max: 100)
+        glowHex = glow["color"] as? String ?? "#FFFFFF"; glowColor.backgroundColor = UIColor(hexString: glowHex)
+        linkHex = link["color"] as? String ?? "#FFFFFF"; linkColor.backgroundColor = UIColor(hexString: linkHex)
+        let supported = (link["supported"] as? Bool) ?? true
+        linkModes.set((link["modes"] as? [[String: Any]] ?? []).map { (id: $0["id"] as? String ?? "", label: $0["label"] as? String ?? "") }, active: link["mode"] as? String ?? "none")
+        linkModes.isUserInteractionEnabled = supported; linkModes.alpha = supported ? 1 : 0.35
+    }
+    func textFieldShouldReturn(_ tf: UITextField) -> Bool { tf.resignFirstResponder(); return true }
 }
