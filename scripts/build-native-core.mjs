@@ -12,6 +12,7 @@ fs.writeFileSync(entry, `export { shapePathD, trackSquaresD, stitchLineD } from 
 import { fillShapePath } from '../utils/holeShapes';
 import { VECTOR_SHAPES } from '../utils/vectorShapes';
 export { fontSource } from '../utils/fonts';
+export { renderSceneJSON, hydrateScene, pickSceneJSON } from '../utils/collageSceneNative';
 /* 記錄用的假畫布：網頁「用畫布指令描路徑」的函式照常執行，每個指令記成陣列（JSON），原生（ABAICanvas2D.replay）原樣重播。
    不用逐行改寫那些函式，結果也一定跟網頁一樣 */
 export function recordPath(fn: (ctx: any) => void): string {

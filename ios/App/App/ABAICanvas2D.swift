@@ -7,7 +7,8 @@ import CoreText
 /// 只做 App 用得到的部分；用到新的再補。
 final class ABAICanvas2D {
     let width: Int, height: Int
-    let ctx: CGContext
+    /// 目前畫進去的 CGContext（算陰影時會暫時換成暫存點陣）
+    private(set) var ctx: CGContext
     private(set) var data: UnsafeMutableRawPointer
 
     // 狀態（save／restore 一起存）
@@ -140,15 +141,101 @@ final class ABAICanvas2D {
         }
     }
     private var hasShadow: Bool { state.shadowColor.alpha > 0 && (state.shadowBlur > 0 || state.shadowX != 0 || state.shadowY != 0) }
-    /// 畫一筆：透明度、合成模式、陰影。陰影跟網頁一樣不受變換影響（畫布像素）；我們的座標上下翻過，所以 y 位移反號
-    private func paint(_ body: () -> Void) {
+    /// 畫一筆：透明度、合成模式、陰影。deviceBounds＝這一筆在畫布像素上的範圍（給陰影用）。
+    /// 陰影照 HTML 畫布規格自己算（高斯 σ＝shadowBlur÷2，不受變換影響）：CoreGraphics 內建的陰影模糊比規格窄（實測 σ≈0.464×blur，
+    /// WebKit 是 0.5×blur），而且圖形畫在畫布外面時連影子都不畫 —— 網頁的發光字就是「字畫在外面、影子位移回來」，原生會整個不見
+    private func paint(_ deviceBounds: CGRect? = nil, _ body: () -> Void) {
+        let manual = hasShadow && deviceBounds != nil
+        if manual, let b = deviceBounds { drawShadow(b, body) }
         ctx.saveGState(); ctx.setAlpha(state.alpha); ctx.setBlendMode(blend())
-        if hasShadow { ctx.setShadow(offset: CGSize(width: state.shadowX, height: -state.shadowY), blur: state.shadowBlur, color: state.shadowColor) }
+        if hasShadow && !manual {
+            // 範圍不明的少數情況：用 CoreGraphics 的陰影，模糊量換算成規格（0.5÷0.464）
+            ctx.setShadow(offset: CGSize(width: state.shadowX, height: -state.shadowY), blur: state.shadowBlur * 1.078, color: state.shadowColor)
+        }
         // 網頁的 copy／source-in／destination-in 等會清掉畫的範圍以外的地方：CoreGraphics 只影響畫到的範圍，用透明圖層補
         if Self.unbounded.contains(state.op) {
             ctx.beginTransparencyLayer(auxiliaryInfo: nil); ctx.setBlendMode(.normal); body(); ctx.endTransparencyLayer()
         } else { body() }
         ctx.restoreGState()
+    }
+    /// 陰影：圖形先畫進暫存點陣（不管在不在畫布裡），透明度做高斯模糊（三次方框，σ＝blur÷2），用陰影顏色上色，位移後疊到畫布上
+    private func drawShadow(_ dev: CGRect, _ body: () -> Void) {
+        guard dev.width.isFinite, dev.height.isFinite, !dev.isNull, !dev.isEmpty else { return }
+        let sigma = max(0, state.shadowBlur / 2), pad = ceil(sigma * 3) + 2
+        let canvasRect = CGRect(x: 0, y: 0, width: width, height: height)
+        let dst = dev.offsetBy(dx: state.shadowX, dy: state.shadowY).insetBy(dx: -pad, dy: -pad).intersection(canvasRect).integral
+        guard !dst.isNull, dst.width >= 1, dst.height >= 1, dst.width * dst.height <= 40_000_000 else { return }
+        let src = dst.offsetBy(dx: -state.shadowX, dy: -state.shadowY)
+        let W = Int(dst.width), H = Int(dst.height)
+        guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let off = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: W * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let raw = off.data else { return }
+        off.interpolationQuality = .high; off.setShouldAntialias(true)
+        off.translateBy(x: 0, y: CGFloat(H)); off.scaleBy(x: 1, y: -1); off.translateBy(x: -src.minX, y: -src.minY)
+        let main = ctx
+        ctx = off
+        off.saveGState(); body(); off.restoreGState()
+        ctx = main
+        // 透明度做模糊
+        let px = raw.assumingMemoryBound(to: UInt8.self)
+        var a = [Float](repeating: 0, count: W * H)
+        for i in 0..<(W * H) { a[i] = Float(px[i * 4 + 3]) / 255 }
+        if sigma > 0.1 { Self.gaussianBlur(&a, W, H, sigma) }
+        // 用陰影顏色上色（預乘）
+        let c = state.shadowColor.converted(to: cs, intent: .defaultIntent, options: nil)?.components ?? [0, 0, 0, 1]
+        let cr = c.count > 0 ? c[0] : 0, cg = c.count > 1 ? c[1] : 0, cb = c.count > 2 ? c[2] : 0, ca = c.count > 3 ? c[3] : 1
+        for i in 0..<(W * H) {
+            let al = max(0, min(1, CGFloat(a[i]) * ca))
+            px[i * 4] = UInt8((cr * al * 255).rounded()); px[i * 4 + 1] = UInt8((cg * al * 255).rounded())
+            px[i * 4 + 2] = UInt8((cb * al * 255).rounded()); px[i * 4 + 3] = UInt8((al * 255).rounded())
+        }
+        guard let img = off.makeImage() else { return }
+        ctx.saveGState(); ctx.setAlpha(state.alpha); ctx.setBlendMode(blend())
+        drawFlipped(img, dst)
+        ctx.restoreGState()
+    }
+    /// 高斯模糊（三次方框模糊近似，W3C／常用做法；跟大小無關的速度）
+    static func gaussianBlur(_ a: inout [Float], _ w: Int, _ h: Int, _ sigma: CGFloat) {
+        // 三個方框的寬度（讓總變異數＝σ²）
+        let n = 3.0, s = Double(sigma)
+        let wIdeal = (12 * s * s / n + 1).squareRoot()
+        var wl = Int(wIdeal.rounded(.down)); if wl % 2 == 0 { wl -= 1 }
+        let wu = wl + 2
+        let mIdeal = (12 * s * s - n * Double(wl * wl) - 4 * n * Double(wl) - 3 * n) / (-4 * Double(wl) - 4)
+        let m = Int(mIdeal.rounded())
+        var tmp = [Float](repeating: 0, count: a.count)
+        for i in 0..<3 {
+            let r = ((i < m ? wl : wu) - 1) / 2
+            if r < 1 { continue }
+            boxH(&a, &tmp, w, h, r); boxV(&tmp, &a, w, h, r)
+        }
+    }
+    private static func boxH(_ src: inout [Float], _ dst: inout [Float], _ w: Int, _ h: Int, _ r: Int) {
+        let inv = 1 / Float(2 * r + 1)
+        for y in 0..<h {
+            let row = y * w
+            var acc: Float = 0
+            for x in -r...r { let xx = min(max(x, -1), w); acc += (xx >= 0 && xx < w) ? src[row + xx] : 0 }
+            for x in 0..<w {
+                dst[row + x] = acc * inv
+                let add = x + r + 1, sub = x - r
+                if add < w { acc += src[row + add] }
+                if sub >= 0 { acc -= src[row + sub] }
+            }
+        }
+    }
+    private static func boxV(_ src: inout [Float], _ dst: inout [Float], _ w: Int, _ h: Int, _ r: Int) {
+        let inv = 1 / Float(2 * r + 1)
+        for x in 0..<w {
+            var acc: Float = 0
+            for y in -r...r where y >= 0 && y < h { acc += src[y * w + x] }
+            for y in 0..<h {
+                dst[y * w + x] = acc * inv
+                let add = y + r + 1, sub = y - r
+                if add < h { acc += src[add * w + x] }
+                if sub >= 0 { acc -= src[sub * w + x] }
+            }
+        }
     }
     private static let unbounded: Set<String> = ["copy", "source-in", "destination-in", "source-out", "destination-atop"]
     /// 用目前的樣式把「已經放進 ctx 的路徑」填滿／描邊；漸層、圖樣先裁切再鋪
@@ -196,23 +283,28 @@ final class ABAICanvas2D {
     }
     func fill(_ rule: String = "nonzero") {
         let p = path
-        paint { paintStyle(state.fill, clipRule: rule == "evenodd" ? .evenOdd : .winding, setPath: { ctx.addPath(p) }, strokeMode: false) }
+        paint(p.boundingBoxOfPath) { paintStyle(state.fill, clipRule: rule == "evenodd" ? .evenOdd : .winding, setPath: { ctx.addPath(p) }, strokeMode: false) }
     }
     func stroke() {
         let p = path
         // 線寬要跟著目前的變換縮放（網頁是在變換後的座標裡描），路徑已經是畫布像素了：用變換的平均縮放
-        paint { applyLine(); paintStyle(state.stroke, clipRule: .winding, setPath: { ctx.addPath(p) }, strokeMode: true) }
+        paint(strokeBounds(p)) { applyLine(); paintStyle(state.stroke, clipRule: .winding, setPath: { ctx.addPath(p) }, strokeMode: true) }
+    }
+    private func strokeBounds(_ p: CGPath) -> CGRect {
+        let k = sqrt(abs(transform.a * transform.d - transform.b * transform.c))
+        let e = state.lineWidth * k * max(1, state.miterLimit) / 2 + 2
+        return p.boundingBoxOfPath.insetBy(dx: -e, dy: -e)
     }
     /// 網頁的 ctx.fill(new Path2D(d))：路徑是 canvas 座標，套上目前的變換
     func fill(_ p: CGPath, _ rule: String = "nonzero") {
         var t = transform
         guard let tp = p.copy(using: &t) else { return }
-        paint { paintStyle(state.fill, clipRule: rule == "evenodd" ? .evenOdd : .winding, setPath: { ctx.addPath(tp) }, strokeMode: false) }
+        paint(tp.boundingBoxOfPath) { paintStyle(state.fill, clipRule: rule == "evenodd" ? .evenOdd : .winding, setPath: { ctx.addPath(tp) }, strokeMode: false) }
     }
     func stroke(_ p: CGPath) {
         var t = transform
         guard let tp = p.copy(using: &t) else { return }
-        paint { applyLine(); paintStyle(state.stroke, clipRule: .winding, setPath: { ctx.addPath(tp) }, strokeMode: true) }
+        paint(strokeBounds(tp)) { applyLine(); paintStyle(state.stroke, clipRule: .winding, setPath: { ctx.addPath(tp) }, strokeMode: true) }
     }
     func clip(_ p: CGPath, _ rule: String = "nonzero") {
         var t = transform
@@ -245,8 +337,17 @@ final class ABAICanvas2D {
     }
 
     // MARK: 文字（CoreText：跟 iOS 上的網頁畫布同一套字型引擎）
+    /// CoreGraphics 畫字的選項（字型平滑、次像素定位／量化）：nil＝CoreGraphics 預設。比對測試用來找出跟 WebKit 一致的那一組
+    static var textSmoothing: Bool? = nil, textSubpixelPositioning: Bool? = nil, textSubpixelQuantize: Bool? = nil
+    private func applyTextOptions() {
+        if let v = Self.textSmoothing { ctx.setAllowsFontSmoothing(true); ctx.setShouldSmoothFonts(v) }
+        if let v = Self.textSubpixelPositioning { ctx.setAllowsFontSubpixelPositioning(true); ctx.setShouldSubpixelPositionFonts(v) }
+        if let v = Self.textSubpixelQuantize { ctx.setAllowsFontSubpixelQuantization(true); ctx.setShouldSubpixelQuantizeFonts(v) }
+    }
     /// 排好的一行字：CTLine、主字型、哪些段落要合成粗體（那段字型本身沒有粗體時，跟 WebKit 一樣往右 1 單位再畫一次）
-    private struct TextLine { let line: CTLine; let font: ABAIFont; let fakeBoldRuns: [CTRun] }
+    private struct TextLine { let line: CTLine; let font: ABAIFont; let fakeBoldRuns: [CTRun]
+        /// WebKit 合成粗體的位移：字級÷36（實測 44px 時每字多 1.22，跟網頁寬度完全吻合）
+        var boldOffset: CGFloat { font.size / 36 } }
     private func textLine(_ text: String) -> TextLine? {
         guard let f = ABAIFont.parse(state.font) else { return nil }
         let full = NSRange(location: 0, length: (text as NSString).length)
@@ -263,9 +364,9 @@ final class ABAICanvas2D {
                 loc += len
             }
             if state.letterSpacing != 0 { attr.addAttribute(NSAttributedString.Key(kCTKernAttributeName as String), value: state.letterSpacing, range: full) }
-            // WebKit 合成粗體時，那個字型的每個字前進寬度多 1
-            for r in fake { attr.addAttribute(NSAttributedString.Key(kCTKernAttributeName as String), value: state.letterSpacing + 1, range: r) }
-            return CTLineCreateWithAttributedString(attr)
+            // WebKit 合成粗體時，那個字型的每個字前進寬度多「字級÷36」
+            for r in fake { attr.addAttribute(NSAttributedString.Key(kCTKernAttributeName as String), value: state.letterSpacing + f.size / 36, range: r) }
+            return wordShaped(attr)
         }
         var line = make([])
         guard f.wantsBold else { return TextLine(line: line, font: f, fakeBoldRuns: []) }
@@ -278,6 +379,37 @@ final class ABAICanvas2D {
         line = make(fake)
         let runs = ((CTLineGetGlyphRuns(line) as? [CTRun]) ?? []).filter { f.needsFakeBold(runFont($0)) }
         return TextLine(line: line, font: f, fakeBoldRuns: runs)
+    }
+    /// WebKit 以空白切段各自排版（空白前後不做字距調整）：CoreText 整行排會跨空白調字距，
+    /// 這裡把每段起點校正到「各段分開排版、寬度相加」的位置（差多少就加在前一個字的字距上）
+    private func wordShaped(_ attr: NSMutableAttributedString) -> CTLine {
+        let line = CTLineCreateWithAttributedString(attr)
+        let ns = attr.string as NSString, n = ns.length
+        guard n > 1, ns.range(of: " ").location != NSNotFound else { return line }
+        // 段落：連續非空白一段，每個空白自己一段
+        var starts: [Int] = [0]
+        for i in 1..<n where ns.character(at: i) == 32 || ns.character(at: i - 1) == 32 { starts.append(i) }
+        guard starts.count > 1 else { return line }
+        let key = NSAttributedString.Key(kCTKernAttributeName as String)
+        var expected: CGFloat = 0, prevDelta: CGFloat = 0, changed = false
+        for (k, st) in starts.enumerated() {
+            let end = k + 1 < starts.count ? starts[k + 1] : n
+            if k > 0 {
+                let actual = CTLineGetOffsetForStringIndex(line, st, nil)
+                let delta = expected - actual
+                let d = delta - prevDelta
+                if abs(d) > 0.001 {
+                    let i = st - 1
+                    let cur = (attr.attribute(key, at: i, effectiveRange: nil) as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
+                    attr.addAttribute(key, value: cur + d, range: NSRange(location: i, length: 1))
+                    changed = true
+                }
+                prevDelta = delta
+            }
+            let seg = CTLineCreateWithAttributedString(attr.attributedSubstring(from: NSRange(location: st, length: end - st)) as CFAttributedString)
+            expected += CGFloat(CTLineGetTypographicBounds(seg, nil, nil, nil))
+        }
+        return changed ? CTLineCreateWithAttributedString(attr) : line
     }
     private func runFont(_ run: CTRun) -> CTFont? {
         let attrs = CTRunGetAttributes(run) as NSDictionary
@@ -293,12 +425,12 @@ final class ABAICanvas2D {
             var glyphs = [CGGlyph](repeating: 0, count: n), pos = [CGPoint](repeating: .zero, count: n)
             CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &glyphs); CTRunGetPositions(run, CFRange(location: 0, length: 0), &pos)
             for i in 0..<n {
-                var m = CGAffineTransform(translationX: pos[i].x + dx, y: pos[i].y)
+                var m = (t.font.fakeItalic ? ABAIFont.obliqueMatrix : .identity).concatenating(CGAffineTransform(translationX: pos[i].x + dx, y: pos[i].y))
                 if let g = CTFontCreatePathForGlyph(font, glyphs[i], &m) { path.addPath(g) }
             }
         }
         for run in (CTLineGetGlyphRuns(t.line) as? [CTRun]) ?? [] { add(run, dx: 0) }
-        for run in t.fakeBoldRuns { add(run, dx: 1) }
+        for run in t.fakeBoldRuns { add(run, dx: t.boldOffset) }
         return path
     }
     struct TextMetrics { var width: CGFloat; var left: CGFloat; var right: CGFloat; var ascent: CGFloat; var descent: CGFloat; var fontAscent: CGFloat; var fontDescent: CGFloat }
@@ -331,17 +463,21 @@ final class ABAICanvas2D {
         let sx: CGFloat = (maxWidth.map { $0 > 0 && w > $0 ? $0 / w : 1 }) ?? 1
         let ox = alignShift(w * sx), oy = baselineShift(f)
         let style = stroke ? state.stroke : state.fill
-        paint {
+        // 字在畫布像素上的範圍（給陰影用）：字形外框 → 文字座標 → 畫布
+        let glyphRect = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds).insetBy(dx: -(stroke ? state.lineWidth : 0) - 2, dy: -(stroke ? state.lineWidth : 0) - 2)
+        let toDevice = CGAffineTransform(scaleX: sx, y: -1).concatenating(CGAffineTransform(translationX: x + ox, y: y + oy)).concatenating(transform)
+        paint(glyphRect.applying(toDevice)) {
             ctx.saveGState()
             ctx.concatenate(transform)
             ctx.translateBy(x: x + ox, y: y + oy); ctx.scaleBy(x: sx, y: -1)
-            ctx.textMatrix = .identity; ctx.textPosition = .zero
+            ctx.textMatrix = f.fakeItalic ? ABAIFont.obliqueMatrix : .identity; ctx.textPosition = .zero
+            applyTextOptions()
             if stroke { ctx.setLineWidth(state.lineWidth); ctx.setLineJoin(state.lineJoin); ctx.setLineCap(state.lineCap); ctx.setMiterLimit(state.miterLimit) }
             switch style {
             case .color(let c):
                 if stroke { ctx.setStrokeColor(c); ctx.setTextDrawingMode(.stroke) } else { ctx.setFillColor(c); ctx.setTextDrawingMode(.fill) }
                 CTLineDraw(line, ctx)
-                for run in t.fakeBoldRuns { ctx.textPosition = CGPoint(x: 1, y: 0); CTRunDraw(run, ctx, CFRange(location: 0, length: 0)) }
+                for run in t.fakeBoldRuns { ctx.textPosition = CGPoint(x: t.boldOffset, y: 0); CTRunDraw(run, ctx, CFRange(location: 0, length: 0)) }
             default:
                 // 漸層／圖樣字：先用字形當裁切，再用一般的填色流程鋪（座標回到網頁的使用者座標）
                 if hasShadow { ctx.beginTransparencyLayer(auxiliaryInfo: nil) }
@@ -416,7 +552,7 @@ final class ABAICanvas2D {
     /// drawImage(image, sx, sy, sw, sh, dx, dy, dw, dh)
     func drawImage(_ img: CGImage, _ sx: CGFloat, _ sy: CGFloat, _ sw: CGFloat, _ sh: CGFloat, _ dx: CGFloat, _ dy: CGFloat, _ dw: CGFloat, _ dh: CGFloat) {
         guard sw > 0, sh > 0 else { return }
-        paint {
+        paint(CGRect(x: dx, y: dy, width: dw, height: dh).applying(transform)) {
             // 目標矩形在目前變換下畫；整張圖依來源矩形對到目標矩形，再用目標矩形裁切
             let kx = dw / sw, ky = dh / sh
             ctx.interpolationQuality = state.smoothing ? (state.smoothingQuality == "low" ? .low : state.smoothingQuality == "medium" ? .medium : .high) : .none

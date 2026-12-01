@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --import ./tests/support/collage-source.mjs --test tests/*.test.mjs"
   },
   "dependencies": {
     "@capacitor/app": "^7.1.2",

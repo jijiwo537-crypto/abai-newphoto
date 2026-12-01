@@ -38,6 +38,9 @@ on:
       - 'utils/fonts.ts'
       - 'utils/symbols.ts'
       - 'utils/collageObjectPaint.ts'
+      - 'utils/collageScene.ts'
+      - 'utils/collageSceneEnv.ts'
+      - 'utils/collageSceneNative.ts'
       - 'utils/collageAnim.ts'
       - 'utils/gridShapePaint.ts'
       - 'utils/selectedAnimations.ts'
@@ -73,6 +76,10 @@ on:
       - 'tests/native-parity/tiled-export/**'
       - 'ios/App/App/ABAIPipeline.swift'
   workflow_dispatch:
+# GitHub 的 Mac 測試機容量很少：同一時間只跑一輪（後來的排隊；排隊中只留最新的一輪），不然互相搶機器、排 15 分鐘就被放棄
+concurrency:
+  group: native-parity-mac
+  cancel-in-progress: false
 jobs:
   golden:
     runs-on: ubuntu-24.04
@@ -101,6 +108,7 @@ jobs:
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/optics node tests/native-parity/optics/gen-golden.cjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/warp node tests/native-parity/warp/gen-golden.cjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/masks node tests/native-parity/masks/gen-golden.cjs
+      - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/seamless node tests/native-parity/seamless/gen-golden.cjs
       - uses: actions/upload-artifact@v4
         with:
           name: color-golden
@@ -108,7 +116,7 @@ jobs:
           retention-days: 3
   swift:
     needs: golden
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -237,3 +245,21 @@ jobs:
           set +e; MTL_DEBUG_LAYER=1 ./tiledtest; code=$?; set -e
           if [ $code -eq 2 ]; then echo "::warning::此編譯機沒有 Metal，分塊 GPU 比對略過"; exit 0; fi
           exit $code
+      - name: Metal 無縫羽化與網頁 WebGL 比對
+        if: success() || failure()
+        run: |
+          swiftc -O ios/App/App/ABAIGLHost.swift ios/App/App/ABAICanvasHost.swift ios/App/App/ABAICanvas2D.swift ios/App/App/ABAIFont.swift ios/App/App/ABAISVGPath.swift tests/native-parity/seamless/main.swift -o seamtest
+          set +e; MTL_DEBUG_LAYER=1 ./seamtest golden/seamless/cases.json; code=$?; set -e
+          if [ $code -eq 2 ]; then echo "::warning::此編譯機沒有 Metal，羽化 GPU 比對略過"; exit 0; fi
+          exit $code
+
+      - name: 整張創意拼圖標準答案（WebKit：真正的 CollageTool 存檔路線）
+        if: success() || failure()
+        run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/scene node tests/native-parity/scene/gen-golden.cjs
+      - name: 整張創意拼圖（共用核心 renderSceneJSON＋原生畫布）vs WebKit ΔE2000
+        if: success() || failure()
+        run: |
+          mkdir -p /tmp/sc && cp tests/native-parity/scene/main.swift /tmp/sc/main.swift
+          swiftc -O ios/App/App/ABAICore.swift ios/App/App/ABAIGLHost.swift ios/App/App/ABAICanvasHost.swift ios/App/App/ABAICanvas2D.swift ios/App/App/ABAIFont.swift ios/App/App/ABAISVGPath.swift ios/App/App/ABAIFontLoader.swift tests/native-parity/common/deltaE.swift /tmp/sc/main.swift -o scenetest
+          perl -e 'alarm 900; exec @ARGV' ./scenetest golden/scene public/native/abai-core.js public/fonts
+

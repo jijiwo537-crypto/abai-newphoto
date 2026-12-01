@@ -41,6 +41,8 @@ final class ABAIFont {
     /// 這個字型（主字型或備用字型）要不要合成粗體：要粗體、而它本身不是粗體（跟 WebKit 一樣看字型自己的字重）
     func needsFakeBold(_ font: CTFont?) -> Bool {
         guard wantsBold, let font = font else { return false }
+        // 彩色字型（表情符號）WebKit 不合成粗體
+        if CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs) { return false }
         if (CTFontCopyFamilyName(font) as String) == primaryFamily { return syntheticBold }
         if CTFontGetSymbolicTraits(font).contains(.traitBold) { return false }
         let traits = CTFontCopyTraits(font) as NSDictionary
@@ -53,6 +55,9 @@ final class ABAIFont {
     var intAscent: Int { Int(ascent.rounded()) }
     var intDescent: Int { Int(descent.rounded()) }
 
+    /// 合成斜體：跟 WebKit 一樣只在畫的時候把字形斜 14°，字寬照正體（實測網頁斜體字寬跟正體完全一樣）
+    private(set) var fakeItalic = false
+    static let obliqueMatrix = CGAffineTransform(a: 1, b: 0, c: tan(14 * .pi / 180), d: 1, tx: 0, ty: 0)
     private init(_ f: CTFont, size: CGFloat, syntheticBold: Bool, weight: Int, chain: [CTFont]) { ctFont = f; self.size = size; self.syntheticBold = syntheticBold; self.weight = weight; primaryFamily = CTFontCopyFamilyName(f) as String; self.chain = chain }
 
     struct Spec: Hashable { var families: [String]; var size: CGFloat; var weight: Int; var italic: Bool }
@@ -106,7 +111,13 @@ final class ABAIFont {
             rest = rest[rest.index(after: sp)...]
         }
         guard let sz = size else { return nil }
-        let fams = rest.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) }.filter { !$0.isEmpty }
+        // CSS：有引號的是字型的名稱（"sans-serif" 就是找一個叫 sans-serif 的字型，找不到就跳過），沒引號的才是泛用字體。
+        // 泛用字體記成「?sans-serif」，跟真的名稱分開
+        let fams = rest.split(separator: ",").map { part -> String in
+            let t = part.trimmingCharacters(in: .whitespaces)
+            if t.hasPrefix("\"") || t.hasPrefix("'") { return t.trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) }
+            return generic(t) != nil ? "?" + t : t
+        }.filter { !$0.isEmpty && $0 != "?" }
         guard !fams.isEmpty else { return nil }
         return Spec(families: fams, size: sz, weight: weight, italic: italic)
     }
@@ -151,7 +162,7 @@ final class ABAIFont {
             }
             return (parts[0], Array(parts.dropFirst()), used >= 600, best.italic)
         }
-        let name = generic(fam) ?? fam
+        let name = fam.hasPrefix("?") ? (generic(String(fam.dropFirst())) ?? String(fam.dropFirst())) : fam
         var traits: [CFString: Any] = [:]
         var sym: CTFontSymbolicTraits = []
         if spec.weight >= 600 { sym.insert(.traitBold) }
@@ -176,9 +187,8 @@ final class ABAIFont {
     }
     /// 備用字型：照要求的字重、斜體找同一家族最接近的那一款
     private static func withWeight(_ d: CTFontDescriptor, _ spec: Spec) -> CTFontDescriptor {
-        if spec.weight == 400 && !spec.italic { return d }
+        if spec.weight == 400 { return d }
         var traits: [CFString: Any] = [kCTFontWeightTrait: ctWeight(spec.weight)]
-        if spec.italic { traits[kCTFontSymbolicTrait] = CTFontSymbolicTraits.traitItalic.rawValue }
         return CTFontDescriptorCreateCopyWithAttributes(d, [kCTFontTraitsAttribute: traits] as CFDictionary)
     }
     private static func cssWeightDistance(_ have: Int, _ want: Int) -> Int {
@@ -193,7 +203,7 @@ final class ABAIFont {
     private static func resolve(_ spec: Spec) -> ABAIFont {
         var found: [(CTFontDescriptor, [CTFontDescriptor], Bool, Bool)] = []
         for fam in spec.families { if let r = descriptors(fam, spec) { found.append((r.primary, r.extra, r.isBold, r.isItalic)) } }
-        if found.isEmpty, let r = descriptors("sans-serif", spec) { found.append((r.primary, r.extra, r.isBold, r.isItalic)) }
+        if found.isEmpty, let r = descriptors("?sans-serif", spec) { found.append((r.primary, r.extra, r.isBold, r.isItalic)) }
         let (primary, extra, isBold, isItalic) = found[0]
         // 備用清單：主字型其餘的分包 → 後面的家族（含它們的分包）→ 系統預設備用清單（CoreText 本身會接上）
         var cascade = extra
@@ -204,15 +214,15 @@ final class ABAIFont {
             let sys = (CTFontCopyDefaultCascadeListForLanguages(base, nil) as? [CTFontDescriptor] ?? []).map { withWeight($0, spec) }
             desc = CTFontDescriptorCreateCopyWithAttributes(desc, [kCTFontCascadeListAttribute: cascade + sys] as CFDictionary)
         }
-        var m = CGAffineTransform.identity
         let fakeItalic = spec.italic && !isItalic
-        if fakeItalic { m = CGAffineTransform(a: 1, b: 0, c: tan(14 * .pi / 180), d: 1, tx: 0, ty: 0) }
-        let font = withUnsafePointer(to: &m) { CTFontCreateWithFontDescriptor(desc, spec.size, fakeItalic ? $0 : nil) }
+        let font = CTFontCreateWithFontDescriptor(desc, spec.size, nil)
         // 清單依序的字型：主字型（含合成斜體）放第一個，其餘照 CSS 順序
         var chain: [CTFont] = [font]
         for d in (extra + found.dropFirst().flatMap { [$0.0] + $0.1 }) {
-            chain.append(withUnsafePointer(to: &m) { CTFontCreateWithFontDescriptor(d, spec.size, fakeItalic ? $0 : nil) })
+            chain.append(CTFontCreateWithFontDescriptor(d, spec.size, nil))
         }
-        return ABAIFont(font, size: spec.size, syntheticBold: spec.weight >= 600 && !isBold, weight: spec.weight, chain: chain)
+        let out = ABAIFont(font, size: spec.size, syntheticBold: spec.weight >= 600 && !isBold, weight: spec.weight, chain: chain)
+        out.fakeItalic = fakeItalic
+        return out
     }
 }

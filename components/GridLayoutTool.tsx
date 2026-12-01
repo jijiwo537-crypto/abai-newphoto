@@ -169,6 +169,8 @@ import { LiveRange } from './LiveRange';
 import { pushHistory as pushHistoryEntry } from '../utils/history';
 import { shapeMiterLimit, shapeInkCache, measureShapeInk, fillTrackSquares, strokeOutlineBody, shapeGlowBlurs, SPECIAL_LINE_KINDS, stitchKindD, GRID_SHAPE_KINDS, GRID_DOT_KINDS, DUAL_COLOR_SHAPE_KINDS, CUTOUT_SHAPE_KINDS, compositeOuterKind, compositeInnerDefault, DOUBLE_CONTOUR_SHAPE_KINDS, COMPOSITE_SHAPE_KINDS, lineEndsOf, SHAPE_DEFAULT_COLOR, shapeSupportsFeather, shapeFeatherBlur, drawFeatheredShapeBody, strokeTexCache, strokeWithTexture, stripeCountFor, isArrowShape, isOutlineShape, SHAPE_FIT, compositeInnerKind, insetShapePath, pathSamples, circleFits, circleFitOf, circleInsetMatrix, compositeInnerPath, compositeOutlineInk, drawCompositeShapeBody, strokeCompositeShape, cornerR, roundRectPath, isImgShaped, imgShapeBox, imgShapeXform, withImgOutline, imgShapeInk, imgShapePathIn } from '../utils/gridShapePaint';
 import type { TrackOutline } from '../utils/gridShapePaint';
+import { FX_ROOT_TOOLS, FX_ALL_AMOUNTS, FX_DETAIL, FX_SUB_TOOLS, FX_PARAM_DEFAULTS } from '../utils/fxParamDefaults';
+export { FX_PARAM_DEFAULTS } from '../utils/fxParamDefaults';
 export { shapeMiterLimit, measureShapeInk, fillTrackSquares, strokeOutlineBody, shapeGlowBlurs, SPECIAL_LINE_KINDS, stitchKindD, GRID_SHAPE_KINDS, GRID_DOT_KINDS, DUAL_COLOR_SHAPE_KINDS, CUTOUT_SHAPE_KINDS, compositeInnerDefault, DOUBLE_CONTOUR_SHAPE_KINDS, COMPOSITE_SHAPE_KINDS, lineEndsOf, SHAPE_DEFAULT_COLOR, shapeSupportsFeather, shapeFeatherBlur, drawFeatheredShapeBody, strokeWithTexture, stripeCountFor, isArrowShape, isOutlineShape, SHAPE_FIT, insetShapePath, compositeOutlineInk, drawCompositeShapeBody, strokeCompositeShape, cornerR, roundRectPath, isImgShaped, imgShapeBox, imgShapeXform, withImgOutline, imgShapeInk, imgShapePathIn } from '../utils/gridShapePaint';
 export type { TrackOutline } from '../utils/gridShapePaint';
 
@@ -613,18 +615,6 @@ const TUNE_TOOLS: [string, string, string, number, number, number][] = [
   ['opacity', '透明度', 'opacity', 0, 100, 100],
 ];
 
-/* 特效清單跟「編輯」完全一致（順序、名稱、圖標、預設強度都是同一份），
-   後面 16 顆直接從 FX_DEFS 長出來，不再自己維護第二份表。
-   銳化在編輯那邊是「調節」的最後一顆，拼圖這裡的調節沒有它，所以也不列。 */
-const FX_ROOT_TOOLS: [string, string, string][] = orderEffectCards<[string, string, string]>([
-  ['softLight', '柔光', 'blur_on'],
-  ['halation', '光暈', 'flare'],
-  ['lightLeak', '漏光', 'leak_add'],
-  ['colorNoise', '噪點', 'grain'],
-  ['blur', '朦朧', 'blur_linear'],
-  ...FX_DEFS.filter(d => d.id !== 'fxSharpen').map(d => [d.id, d.label, d.icon] as [string, string, string]),
-], item => item[0]);
-
 /** 卡片 → 外層那根「強度」滑桿實際調的參數（柔光／光暈／漏光的強度不是卡片 id 本身） */
 const FX_AMOUNT: Record<string, string> = {
   softLight: 'soft', halation: 'fringeIntensity', lightLeak: 'leakOpacity',
@@ -640,12 +630,6 @@ const FX_ON_AMOUNT: Record<string, number> = {
   ...Object.fromEntries(FX_DEFS.map(d => [d.id, d.onAmount ?? 100])),
 };
 
-/* 「每一顆卡片自己的參數鍵」改由下面的 FX_CARD_KEYS 提供 ——
-   它連細項（門檻／擴散／色相…）都算進去，原本這裡只列強度。 */
-/** 所有特效的強度鍵，歸零時用 */
-const FX_ALL_AMOUNTS = ['soft', 'fringeIntensity', 'leakOpacity', 'colorNoise', 'blur', 'vignette',
-  ...FX_DEFS.map(d => d.id)];
-
 /** 最外層那根滑桿要改調哪一個參數（沒設就是調「強度」）。
     來源是 FX_DEFS 裡的 rootParam —— 兩個工具讀同一份，不會各自走味。 */
 const FX_ROOT_PARAM_IDS = new Set(FX_DEFS.filter(d => d.rootParam).map(d => d.id));
@@ -657,35 +641,6 @@ const FX_ROOT_PARAM: Record<string, { id: string; label: string; min: number; ma
     }),
   );
 
-/** 這一顆卡片的細項滑桿（第一根是強度，hidden 的不出現），跟編輯同一套 */
-const FX_DETAIL: Record<string, [string, string, number, number, number][]> = {
-  ...Object.fromEntries(FX_DEFS.map(d => [d.id, [
-    [d.id, '強度', 0, 100, 0] as [string, string, number, number, number],
-    ...d.params.filter(p => !p.hidden).map(p =>
-      [p.id, p.label, p.min, p.max, p.def] as [string, string, number, number, number]),
-  ]])),
-};
-
-const FX_SUB_TOOLS: Record<string, [string, string, string, number, number, number][]> = {
-  softLight: [
-    ['soft', '強度', 'blur_on', 0, 100, 0],
-    ['softThreshold', '範圍', 'tonality', 0, 100, 80],
-    ['softRadius', '擴散', 'flare', 20, 100, 100],
-    ['softColor', '色相', 'palette', 0, 100, 0],
-  ],
-  halation: [
-    ['fringeIntensity', '強度', 'flare', 0, 100, 0],
-    ['fringeSize', '擴散', 'blur_on', 0, 100, 10],
-    ['fringeFeather', '範圍', 'tonality', 0, 100, 100],
-    ['fringeHue', '色相', 'palette', 0, 360, 8],
-  ],
-  lightLeak: [
-    ['leakOpacity', '強度', 'opacity', 0, 100, 0],
-    ['leakAngle', '角度', 'rotate_right', 0, 360, 45],
-    ['leakHue', '色相', 'palette', 0, 360, 15],
-  ],
-};
-
 /** 一張特效卡片「連細項在內」的所有參數鍵（第一個一定是強度） */
 const FX_CARD_KEYS: Record<string, string[]> = Object.fromEntries(
   FX_ROOT_TOOLS.map(([id]) => [
@@ -694,25 +649,6 @@ const FX_CARD_KEYS: Record<string, string[]> = Object.fromEntries(
       : (FX_SUB_TOOLS[id] ? FX_SUB_TOOLS[id].map(t => t[0]) : [fxAmountId(id)]),
   ]),
 );
-
-/**
- * 所有特效參數的預設值 —— 強度歸零，細項回到出廠值。
- *
- * 跟「編輯」那邊是同一份（見 ImageEditor 的 EFFECT_ALL_KEYS／resetAllEffectParams，
- * 數字也就是 DEFAULT_PARAMS 裡的那些：柔光門檻 70、擴散 100、光暈擴散 10、
- * 羽化 100、色相 8、漏光角度 45、色相 15…）。
- *
- * 點特效卡片不能只把「別顆的強度」歸零、細項一律留著 —— 不然先在柔光的細項
- * 面板把門檻拉到 20，再去點別顆、回頭再點柔光，門檻還是 20；同一顆特效打開
- * 兩次得到不一樣的結果，跟編輯頁也對不起來。
- */
-export const FX_PARAM_DEFAULTS: Record<string, number> = {
-  ...Object.fromEntries(FX_ALL_AMOUNTS.map(k => [k, 0])),
-  ...Object.fromEntries(FX_ROOT_TOOLS.flatMap(([id]) => (
-    FX_DETAIL[id] ? FX_DETAIL[id].map(t => [t[0], t[4]] as [string, number])
-      : (FX_SUB_TOOLS[id] || []).map(t => [t[0], t[5]] as [string, number])
-  ))),
-};
 
 /** 形狀分頁的工具（拼圖獨有，取代編輯裡的遮色片）。
     描邊與發光跟柔光一樣是兩段式：點進去才有粗細／顏色。 */

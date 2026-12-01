@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-// 創意拼圖的繪製搬到 utils/collagePatternPaint.ts、collageObjectPaint.ts（原生共用）：一起讀
-const source=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8')+'\n'+readFileSync(new URL('../utils/collagePatternPaint.ts',import.meta.url),'utf8')+'\n'+readFileSync(new URL('../utils/collageObjectPaint.ts',import.meta.url),'utf8');
+const source=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
 test('pattern drag coalesces pointer events without lowering preview resolution',()=>{
  const drag=source.slice(source.indexOf("} else if (intr.type === 'move_hole')"),source.indexOf("} else if (intr.type === 'pinch_hole')"));
  assert.match(drag,/queueMove\(\(\) => \{ liveHolesRef\.current = /);

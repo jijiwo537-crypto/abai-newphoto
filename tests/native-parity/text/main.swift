@@ -32,6 +32,13 @@ let sem = DispatchSemaphore(value: 0); var antonOK = false
 ABAIFontLoader.load(family: "Anton", source: (meta["anton"] as? [String: String]) ?? [:]) { ok in antonOK = ok; sem.signal() }
 _ = sem.wait(timeout: .now() + 60)
 print("Anton 字體：\(antonOK ? "下載、登記完成" : "✗ 失敗")")
+// 網頁頁面也載入了預設字體（Noto Sans TC）：一樣的來源下載、登記
+for (fam, src) in (meta["fonts"] as? [String: [String: String]]) ?? [:] {
+    let sm = DispatchSemaphore(value: 0); var ok = false
+    ABAIFontLoader.load(family: fam, source: src) { r in ok = r; sm.signal() }
+    _ = sm.wait(timeout: .now() + 90)
+    print("\(fam) 字體：\(ok ? "下載、登記完成" : "✗ 失敗")")
+}
 
 print("字體就緒，載入共用核心…")
 let core = ABAICore(path: CommandLine.arguments[2], navigator: nav)
@@ -45,11 +52,28 @@ if let wm = meta["metrics"] as? String, let nm = core.evaluate("ABAIScenes.metri
    let wa = try? JSONSerialization.jsonObject(with: Data(wm.utf8)) as? [[String: Any]], let na = try? JSONSerialization.jsonObject(with: Data(nm.utf8)) as? [[String: Any]] {
     for (w, n) in zip(wa, na) {
         print("字型數據 \(w["font"] ?? "")：寬 網頁 \(w["width"] ?? "") ／ 原生 \(n["width"] ?? "")")
+        if let wa = w["alphabetic"] as? [Any], let na = n["alphabetic"] as? [Any], w["top"] == nil {
+            print("   數值：網頁 \(wa.map { "\($0)" }.joined(separator: " ")) ／ 原生 \(na.map { "\($0)" }.joined(separator: " "))")
+        }
         for b in ["top", "middle", "alphabetic", "bottom", "hanging", "ideographic"] {
             guard let wb = w[b] as? [Any], let nb = n[b] as? [Any] else { continue }
             print("   \(b)：網頁 \(wb.map { "\($0)" }.joined(separator: " ")) ／ 原生 \(nb.map { "\($0)" }.joined(separator: " "))")
         }
     }
+}
+// 畫字選項：四種組合各量一次覆蓋量，跟網頁比（最接近的那組就是 WebKit 用的）
+if let wm = meta["metrics"] as? String, let wa = try? JSONSerialization.jsonObject(with: Data(wm.utf8)) as? [[String: Any]] {
+    let combos: [(String, Bool?, Bool?, Bool?)] = [("預設", nil, nil, nil), ("不平滑", false, nil, nil), ("平滑", true, nil, nil), ("不平滑＋次像素定位關", false, false, false), ("平滑＋次像素定位關", true, false, false), ("不平滑＋次像素開", false, true, true)]
+    for (name, sm, sp, sq) in combos {
+        ABAICanvas2D.textSmoothing = sm; ABAICanvas2D.textSubpixelPositioning = sp; ABAICanvas2D.textSubpixelQuantize = sq
+        guard let nm = core.evaluate("ABAIScenes.metrics()")?.toString(), let na = try? JSONSerialization.jsonObject(with: Data(nm.utf8)) as? [[String: Any]] else { continue }
+        var line = "畫字選項 \(name)："
+        for (w, n) in zip(wa, na) where (w["font"] as? String ?? "").hasPrefix("覆蓋") {
+            line += " \(w["font"]!) 網頁 \((w["alphabetic"] as? [Any])?.map { "\($0)" }.joined(separator: "/") ?? "") 原生 \((n["alphabetic"] as? [Any])?.map { "\($0)" }.joined(separator: "/") ?? "")；"
+        }
+        print(line)
+    }
+    ABAICanvas2D.textSmoothing = nil; ABAICanvas2D.textSubpixelPositioning = nil; ABAICanvas2D.textSubpixelQuantize = nil
 }
 var failed = 0, worst: [(Double, String)] = []
 for c in meta["cases"] as! [[String: Any]] {

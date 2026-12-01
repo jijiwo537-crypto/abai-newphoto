@@ -40,6 +40,12 @@
 **H. 相機效果（第 5 階段）**（分支 `codex/camera`）
 - `utils/cameraEffects.ts`、`utils/cameraLuts.ts`、`utils/cameraPreview.ts` 移植成原生（`ios/App/App/ABAICameraFx.swift` 已經存在，先讀懂它再擴充）。
 
+**I. 無縫拼接（照片之間羽化）Metal**（分支 `codex/metal-seamless`）
+- `utils/creativeSeamless.ts`（＋`utils/seamlessPreview.ts`、`utils/creativeFeatherSurface.ts`）的 WebGL 羽化接縫改成 Metal，擴充 `ABAIGLHost.swift`。
+- 介面：新增 `utils/nativeSeamless.ts`，匯出一個 class，方法跟 `CreativeSeamless` 一樣（`beginFrame`、`present`、`hide`、`paint`、`flush`），`paint(...)` 透過 `__ncSeam(...)` 交給原生，做不到時回傳 false（照片會改走一般畫法）。
+- 原生整張畫面（Claude 的 `utils/collageSceneEnv.ts`）會用 `hooks.gpu.CreativeSeamless` 接上這個 class；你不用改 collageSceneEnv。
+- 驗收：多張照片＋開無縫（`photoRegion.seamless`，各種羽化量），跟網頁 `CreativeSeamless.paint` 的結果比對。
+
 原則：只移植「運算／繪圖引擎」，各工具的畫面（React 元件）先不動——原生畫面由 Claude 統一做（手勢、選取、草稿、復原、存檔要全 App 一致）。
 
 ## 不要碰的檔案（Claude 正在改，同時改會衝突）
