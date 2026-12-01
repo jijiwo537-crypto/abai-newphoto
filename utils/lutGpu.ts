@@ -41,6 +41,8 @@ uniform sampler2D uImage;
 uniform sampler3D uLut;
 uniform sampler3D uPlainLut;
 uniform float uMix;
+uniform bool uMasked;
+uniform sampler2D uMask;
 /* 邊界修正：查色表的第一個與最後一個格點分別落在 0 與 1 的「格心」上，
    直接用 0～1 去取樣會在兩端各少半格，暗部與亮部就會偏掉。
    scale/offset 把座標壓進 [半格, 1-半格]，跟 CPU 版的格點對法完全一致。 */
@@ -209,7 +211,24 @@ void main() {
   vec3 c = base * uScale + uOffset;
   vec3 colour=texture(uLut,c).rgb;
   if(uMix>=0.)colour=mix(texture(uPlainLut,c).rgb,colour,uMix);
-  fragColor = vec4(dith(colour), src.a);
+  vec3 adjusted = dith(colour);
+  if(uMasked){
+    float coverage=texture(uMask,vUv).a;
+    // 與原本 RGBA8 著色結果相同：先量化查表結果，再依選取範圍疊回原圖。
+    adjusted=floor(adjusted*255.+.5);
+    if(src.a>=1.){
+      // Canvas2D 分開量化 destination-in 的前景及 source-over 留下的背景。
+      vec3 foreground=floor(adjusted*coverage+.5);
+      vec3 background=floor(base*255.*(1.-coverage)+.5);
+      fragColor=vec4((foreground+background)/255.,1.);return;
+    }
+    adjusted/=255.;
+    float blendAlpha=src.a*coverage;
+    float alpha=blendAlpha+src.a*(1.-blendAlpha);
+    vec3 rgb=alpha>0. ? (adjusted*blendAlpha+base*src.a*(1.-blendAlpha))/alpha : vec3(0.);
+    fragColor=vec4(rgb,alpha);return;
+  }
+  fragColor = vec4(adjusted, src.a);
 }`;
 
 const compile = (gl: WebGL2RenderingContext, type: number, src: string) => {
@@ -566,6 +585,37 @@ export class LutGpu {
     gl.useProgram(this.prog);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     return this.canvas;
+  }
+
+  private maskTex: WebGLTexture | null = null;
+  private maskKey = '';
+  /** 同一個 WebGL context 內做查表和遮色片合成。幾何沒變時不重傳貼圖。 */
+  drawMasked(mask: HTMLCanvasElement, key: string): HTMLCanvasElement | null {
+    if (this.shared || this.lost || this.frontOn || !this.lutSize || mask.width !== this.srcW || mask.height !== this.srcH) return null;
+    const gl = this.gl;
+    if (!this.maskTex) this.maskTex = gl.createTexture();
+    if (!this.maskTex) return null;
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, this.maskTex);
+    if (this.maskKey !== key) {
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, mask);
+      if (gl.getError() !== gl.NO_ERROR) return null;
+      this.maskKey = key;
+    }
+    gl.useProgram(this.prog);
+    gl.uniform1i(this.u('uMask'), 5);
+    gl.uniform1i(this.u('uMasked'), 1);
+    try {
+      return this.draw();
+    } finally {
+      gl.uniform1i(this.u('uMasked'), 0);
+      gl.uniform1i(this.u('uMask'), 0);
+      gl.activeTexture(gl.TEXTURE0);
+    }
   }
 
   private quad: WebGLBuffer | null = null;

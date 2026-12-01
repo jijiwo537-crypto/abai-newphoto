@@ -3836,6 +3836,19 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /** 這一格要挖的「調整後整張」：GPU 算的那張直接用（null＝用 maskLiveAdj） */
   const maskLiveSrcRef = useRef<HTMLCanvasElement | null>(null);
   const maskLiveAlphaRef = useRef<HTMLCanvasElement | null>(null);
+  const maskLiveLinearKeyRef = useRef('');
+  const linearMaskKey = (m: MaskSnap, w: number, h: number) =>
+    `${w}x${h}|${m.maskCx},${m.maskCy},${m.maskD},${m.maskAngle},${m.maskInvert}`;
+  const liveAlpha = (m: MaskSnap, w: number, h: number, pre: HTMLCanvasElement | null, fast: boolean) => {
+    const alpha = maskLiveAlphaRef.current ??= document.createElement('canvas');
+    const key = m.maskType === 'linear' ? linearMaskKey(m, w, h) : '';
+    // 調線性遮色片的曝光時，漸層座標完全沒變。沿用原尺寸的同一張選取圖。
+    if (!key || maskLiveLinearKeyRef.current !== key || alpha.width !== w || alpha.height !== h) {
+      maskAlpha(alpha, maskCacheId(m), m, w, h, pre, `live|${maskLivePreKeyRef.current}`, fast);
+      maskLiveLinearKeyRef.current = key;
+    }
+    return alpha;
+  };
   const maskAlphaCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const maskBaseCopyRef = useRef<HTMLCanvasElement | null>(null);
   const maskPrefixRef = useRef<HTMLCanvasElement | null>(null);
@@ -3851,7 +3864,6 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const adj: CanvasImageSource = maskLiveSrcRef.current || la;
     const w = la.width, h = la.height;
     if (el.width !== w || el.height !== h) { el.width = w; el.height = h; }
-    const al = maskLiveAlphaRef.current ??= document.createElement('canvas');
     const pre = maskLivePreRef.current, disp = displayCanvasRef.current;
     /* 拖遮色片的「調節」滑桿（原解析度）：結果直接畫進照片本身那張畫布，不另外疊一層。
        iPhone 上疊在上面的那一層會被另外對齊到整數像素，跟底下的照片差半個像素 ——
@@ -3864,7 +3876,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const inBase = !!pre && !!disp && pre.width === w && pre.height === h && disp.width === w && disp.height === h;
     /* 顏色／明度範圍在拖「範圍類」滑桿時每一格都要逐點重算選取，用快速版（同一份公式、略省精度）跟得上手指 */
     const fastSel = !inBase || (maskRangeDragRef.current && (m.maskType === 'color' || m.maskType === 'luma'));
-    maskAlpha(al, maskCacheId(m), m, w, h, pre, `live|${maskLivePreKeyRef.current}`, fastSel);
+    const al = liveAlpha(m, w, h, pre, fastSel);
     const g = el.getContext('2d')!;
     g.globalCompositeOperation = 'copy'; g.drawImage(adj, 0, 0, w, h);
     g.globalCompositeOperation = 'destination-in'; g.drawImage(al, 0, 0);
@@ -3929,13 +3941,16 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     if (snap.width !== w || snap.height !== h) return false;
     const key = maskPreKeyOf(p, w, h, list, active);
     if (key !== maskNoActiveKeyRef.current) return false;
-    const g = el.getContext('2d')!;
-    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'copy'; g.drawImage(snap, 0, 0); g.restore();
     // 平常畫面是透過 GPU 那層顯示的；拖的這段改看 2D 畫布（底）＋即時疊層，放手後的重畫再切回去
     if (fxSurfaceShownRef.current) showFxSurface(false);
     const gq = full ? maskGpu() : null;
     const k = full && ((gq && gq.fits(w, h)) || w * h <= MASK_LIVE_CPU_FULL) ? 1 : Math.min(1, MASK_LIVE_MAX / Math.max(w, h));
     const lw = Math.max(1, Math.round(w * k)), lh = Math.max(1, Math.round(h * k));
+    if (act.maskType !== 'linear' || lw !== w || lh !== h) {
+      // 疊層與底圖同尺寸時，paintMaskLive 同一幀會把底圖與調整一併畫上。
+      const g = el.getContext('2d')!;
+      g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'copy'; g.drawImage(snap, 0, 0); g.restore();
+    }
     const pre = maskLivePreRef.current ??= document.createElement('canvas');
     if (maskLivePreKeyRef.current !== key || pre.width !== lw || pre.height !== lh) {
       if (pre.width !== lw || pre.height !== lh) { pre.width = lw; pre.height = lh; }
@@ -4028,6 +4043,54 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     if (maskGpuRef.current === undefined || maskGpuRef.current?.lost) { maskGpuRef.current = LutGpu.create(); maskGpuSrcRef.current = ''; }
     return maskGpuRef.current;
   };
+  const linearOpaqueRef = useRef(new WeakMap<Uint8ClampedArray, { photo: string; opaque: boolean }>());
+  const linearSourceOpaque = () => {
+    const source = buffers.current.preview.original || buffers.current.preview.source;
+    if (!source) return false;
+    const photo = srcIdent(), known = linearOpaqueRef.current.get(source);
+    if (known?.photo === photo) return known.opaque;
+    let opaque = true;
+    for (let i = 3; i < source.length; i += 4) {
+      if (source[i] !== 255) { opaque = false; break; }
+    }
+    linearOpaqueRef.current.set(source, { photo, opaque });
+    return opaque;
+  };
+  const linearComposite = (m: MaskSnap, pre: HTMLCanvasElement, preKey: string) => {
+    if (!linearSourceOpaque()) return null;
+    const gpu = maskGpu();
+    const { width, height } = pre;
+    if (!gpu || gpu.lost || !gpu.fits(width, height)) return null;
+    const sourceKey = `${preKey}|${width}x${height}`;
+    if (maskGpuSrcRef.current !== sourceKey && gpu.setSourceImage(pre, width, height)) maskGpuSrcRef.current = sourceKey;
+    if (maskGpuSrcRef.current !== sourceKey || !gpu.setLut(maskLutFor(m).tex, 33)) return null;
+    return gpu.drawMasked(liveAlpha(m, width, height, pre, false), linearMaskKey(m, width, height));
+  };
+  useEffect(() => {
+    if (activeCategory !== 'mask' || activeToolId !== 'maskExposure' || params.maskType !== 'linear' || !params.maskCreated) return;
+    let raf = 0;
+    const idle = () => !isInteractingRef.current && !activeDragRef.current && !maskSliderLiveRef.current
+      && !isDirtyRef.current && activeToolIdRef.current === 'maskExposure';
+    const timer = setTimeout(() => {
+      if (!idle() || !maskGpu()) return;
+      // 將著色器初始化與貼圖上傳放在不同幀；預熱只畫離屏畫布，不更動預覽。
+      raf = requestAnimationFrame(() => {
+        const p = paramsRef.current;
+        const m = snapOf(p), base = maskNoActiveRef.current;
+        if (!idle() || !m.maskCreated || m.maskType !== 'linear' || !base || !base.width || !base.height) return;
+        const { list, active } = maskList(p);
+        const key = maskPreKeyOf(p, base.width, base.height, list, active);
+        if (key !== maskNoActiveKeyRef.current) return;
+        try {
+          linearComposite(m, base, key);
+          // 後續的 2D 路徑不可誤用離屏暖機結果。
+          maskLiveSrcRef.current = null;
+          maskLiveKeyRef.current = '';
+        } catch { /* 下次使用時仍可走既有合成 */ }
+      });
+    }, 130);
+    return () => { clearTimeout(timer); cancelAnimationFrame(raf); };
+  }, [activeCategory, activeToolId, params.maskId, params.maskType, params.maskCreated]);
   const liveAdjust = (m: MaskSnap, overlay: boolean) => {
     const pre = maskLivePreRef.current; if (!pre) return;
     const la = maskLiveAdjRef.current ??= document.createElement('canvas');
@@ -4057,9 +4120,27 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   };
   /** 拖滑桿的每一格：疊層已經掛著就只更新疊層（不跑管線）。回傳 false 代表還沒掛好，照舊整條重畫 */
   const maskLiveFrame = (p: EditorParams, overlay: boolean) => {
-    if (!maskLiveRef.current || !maskLivePreRef.current) return false;
+    const pre = maskLivePreRef.current;
+    if (!maskLiveRef.current || !pre) return false;
     const m = snapOf(p);
     if (!m.maskCreated) return false;
+    const disp = displayCanvasRef.current;
+    if (!overlay && m.maskType === 'linear' && activeToolIdRef.current === 'maskExposure' && hasMaskAdj(m)
+      && disp && maskLiveCanvasRef.current && pre.width === disp.width && pre.height === disp.height) {
+      // 只在測出卡頓的線性曝光滑桿試用。最後一張仍畫在原本的主畫布，避免疊層偏移。
+      try {
+        const result = linearComposite(m, pre, maskLivePreKeyRef.current);
+        const g = disp.getContext('2d');
+        if (result && g) {
+          g.save(); g.setTransform(1, 0, 0, 1, 0, 0);
+          g.globalCompositeOperation = 'copy'; g.drawImage(result, 0, 0); g.restore();
+          maskLiveKeyRef.current = ''; // GPU 共用畫布現為已合成結果，不能當成未合成的調整圖使用。
+          maskLiveSrcRef.current = null;
+          maskLivePaintAtRef.current = performance.now();
+          return true;
+        }
+      } catch { /* 原有合成路徑接手 */ }
+    }
     liveAdjust(m, overlay);
     paintMaskLive(m);
     return true;
