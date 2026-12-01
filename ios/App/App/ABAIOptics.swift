@@ -90,6 +90,30 @@ final class ABAIOptics {
       b *= 1. - radial * min(1., u.vignette * .8);
       dst.write(float4(b, 1.), gid);
     }
+    kernel void editorGrain(texture2d<float> base [[texture(0)]], texture2d<float> noise [[texture(1)]],
+                            sampler sm [[sampler(0)]], sampler rsm [[sampler(2)]], constant float& amount [[buffer(0)]], OUT) {
+      GUARD
+      float4 pixel = G(base, sm, uv);
+      float frequency = 1080. / (max(dst.get_width(), dst.get_height()) * 512.);
+      float n = noise.sample(rsm, (float2(gid) + .5) * frequency).r;
+      float3 overlay = select(2. * pixel.rgb * n, 1. - 2. * (1. - pixel.rgb) * (1. - n), pixel.rgb >= .5);
+      dst.write(float4(mix(pixel.rgb, overlay, amount * .42), pixel.a), gid);
+    }
+    kernel void editorNoiseMask(texture2d<float> base [[texture(0)]], texture2d<float> noise [[texture(1)]],
+                                sampler sm [[sampler(0)]], sampler rsm [[sampler(2)]], constant float& amount [[buffer(0)]], OUT) {
+      GUARD
+      float3 pixel = G(base, sm, uv).rgb;
+      float luma = dot(pixel, float3(.299, .587, .114));
+      float alpha = rint(255. * amount * .756 * (1. - luma * luma * luma)) / 255.;
+      float frequency = 1080. / (max(dst.get_width(), dst.get_height()) * 1024.);
+      float3 rgb = noise.sample(rsm, (float2(gid) + .5) * frequency).rgb;
+      dst.write(float4(rgb * alpha, alpha), gid);
+    }
+    kernel void editorNoiseOver(texture2d<float> base [[texture(0)]], texture2d<float> mask [[texture(1)]], sampler sm [[sampler(0)]], OUT) {
+      GUARD
+      float4 pixel = G(base, sm, uv), overlay = G(mask, sm, uv);
+      dst.write(overlay + pixel * (1. - overlay.a), gid);
+    }
     """
 
     private init() {
@@ -100,7 +124,7 @@ final class ABAIOptics {
             let opts = MTLCompileOptions()
             if #available(iOS 18.0, macOS 15.0, *) { opts.mathMode = .safe } else { opts.fastMathEnabled = false }
             let lib = try d.makeLibrary(source: ABAIOptics.source, options: opts)
-            for n in ["down", "softSeed", "haloSeed", "softBlur", "layer", "composite", "leak", "simple"] { pipes[n] = try d.makeComputePipelineState(function: lib.makeFunction(name: n)!) }
+            for n in ["down", "softSeed", "haloSeed", "softBlur", "layer", "composite", "leak", "simple", "editorGrain", "editorNoiseMask", "editorNoiseOver"] { pipes[n] = try d.makeComputePipelineState(function: lib.makeFunction(name: n)!) }
         } catch { setupError = "光學著色器：\(error)" }
         func samp(_ f: MTLSamplerMinMagFilter, _ a: MTLSamplerAddressMode) -> MTLSamplerState? {
             let sd = MTLSamplerDescriptor(); sd.minFilter = f; sd.magFilter = f; sd.sAddressMode = a; sd.tAddressMode = a
@@ -184,9 +208,20 @@ final class ABAIOptics {
         let scale1080 = Double(max(w, h)) / 1080
         // 1. 彩色雜訊＋暈影（網頁 renderSimple：一次做完；CPU 順序裡雜訊在最前、暈影在最後 —— 只有其中一個開著時兩者相同）
         let colorNoise = p["colorNoise"] ?? 0, vignette = p["vignette"] ?? 0
+        if let grain = p["grain"], grain > 0 {
+            guard let o = next(), let pattern = noiseOverride ?? noise else { return nil }
+            runV("editorGrain", [cur, pattern], o, Float(grain / 100))
+            cur = o
+        }
         if colorNoise > 0, let o = next(), let n = noiseOverride ?? noise {
             struct S { var size: SIMD2<Float>; var vignette: Float; var grain: Float }
             runV("simple", [cur, n], o, S(size: SIMD2(Float(w), Float(h)), vignette: 0, grain: Float(colorNoise / 100))); cur = o
+        }
+        if let amount = p["colorNoise2"], amount > 0 {
+            guard let layer = tex(mw, mh), let o = next(), let pattern = noiseOverride ?? noise else { return nil }
+            runV("editorNoiseMask", [cur, pattern], layer, Float(amount / 100))
+            run("editorNoiseOver", [cur, layer], o, nil)
+            cur = o
         }
         // 2. 模糊
         if let amount = p["blur"], amount > 0 {

@@ -101,10 +101,13 @@ final class ABAIPipeline {
         }
         // 2. 光學
         var optical: [String: Double] = [:]
-        for k in ["soft", "softThreshold", "softRadius", "softColor", "fringeIntensity", "fringeSize", "fringeFeather", "fringeHue", "leakOpacity", "leakAngle", "leakHue", "blur", "colorNoise", "vignette"] {
+        for k in ["soft", "softThreshold", "softRadius", "softColor", "fringeIntensity", "fringeSize", "fringeFeather", "fringeHue", "leakOpacity", "leakAngle", "leakHue", "blur", "colorNoise", "grain", "colorNoise2", "vignette"] {
             if let v = (fx[k] as? NSNumber)?.doubleValue { optical[k] = v }
         }
-        if ["soft", "fringeIntensity", "leakOpacity", "blur", "colorNoise", "vignette"].contains(where: { (optical[$0] ?? 0) > 0 }) {
+        guard ["grain", "colorNoise2"].allSatisfy({ (0...100).contains(optical[$0] ?? 0) }) else {
+            lastError = "顆粒或彩噪參數超出範圍"; return nil
+        }
+        if ["soft", "fringeIntensity", "leakOpacity", "blur", "colorNoise", "grain", "colorNoise2", "vignette"].contains(where: { (optical[$0] ?? 0) > 0 }) {
             if optical["softThreshold"] == nil { optical["softThreshold"] = ABAIPipeline.defaultSoftThreshold }
             guard let o = ABAIOptics.shared.apply(optical, src: cur) else { lastError = ABAIOptics.shared.setupError ?? "光學失敗"; return nil }
             cur = o
