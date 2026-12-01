@@ -383,7 +383,7 @@ final class ABAICanvas2D {
     }
     /// WebKit 以空白切段各自排版（空白前後不做字距調整）：CoreText 整行排會跨空白調字距，
     /// 這裡把每段的起點校正到「各段分開排版、寬度相加」的位置（差多少就加在前一個字的字距上）。
-    /// 每段的寬度用「段＋零寬字元」排版後零寬字元的位置量：段最後一個字後面的字距（letterSpacing、合成粗體）一定算進去
+    /// 每段的寬度用字形實際前進量加總（段最後一個字後面的字距也算進去）
     private func wordShaped(_ attr: NSMutableAttributedString) -> CTLine {
         let line = CTLineCreateWithAttributedString(attr)
         let ns = attr.string as NSString, n = ns.length
@@ -392,18 +392,37 @@ final class ABAICanvas2D {
         for i in 1..<n where ns.character(at: i) == 32 || ns.character(at: i - 1) == 32 { starts.append(i) }
         guard starts.count > 1 else { return line }
         let key = NSAttributedString.Key(kCTKernAttributeName as String)
+        /// 一段的寬度：這段單獨排版後每個字形實際的前進量加總（字距調整、letterSpacing、合成粗體的位移都已經算在裡面）
         func segWidth(_ r: NSRange) -> CGFloat {
-            let seg = NSMutableAttributedString(attributedString: attr.attributedSubstring(from: r))
-            var attrs = seg.attributes(at: seg.length - 1, effectiveRange: nil); attrs.removeValue(forKey: key)
-            seg.append(NSAttributedString(string: "\u{200B}", attributes: attrs))
-            return CTLineGetOffsetForStringIndex(CTLineCreateWithAttributedString(seg), r.length, nil)
+            let seg = CTLineCreateWithAttributedString(attr.attributedSubstring(from: r) as CFAttributedString)
+            var w: CGFloat = 0
+            for run in (CTLineGetGlyphRuns(seg) as? [CTRun]) ?? [] {
+                let n = CTRunGetGlyphCount(run); guard n > 0 else { continue }
+                var adv = [CGSize](repeating: .zero, count: n)
+                CTRunGetAdvances(run, CFRange(location: 0, length: 0), &adv)
+                for a in adv { w += a.width }
+            }
+            return w
         }
+        // 整行裡每個字的起點：實際排出來的字形位置（字串位置 → x）
+        var glyphX: [Int: CGFloat] = [:]
+        for run in (CTLineGetGlyphRuns(line) as? [CTRun]) ?? [] {
+            let n = CTRunGetGlyphCount(run); guard n > 0 else { continue }
+            var pos = [CGPoint](repeating: .zero, count: n), idx = [CFIndex](repeating: 0, count: n)
+            CTRunGetPositions(run, CFRange(location: 0, length: 0), &pos); CTRunGetStringIndices(run, CFRange(location: 0, length: 0), &idx)
+            for i in 0..<n where glyphX[idx[i]] == nil { glyphX[idx[i]] = pos[i].x }
+        }
+        var fontSize: CGFloat = 16
+        if let v = attr.attribute(NSAttributedString.Key(kCTFontAttributeName as String), at: 0, effectiveRange: nil), CFGetTypeID(v as CFTypeRef) == CTFontGetTypeID() { fontSize = CTFontGetSize(v as! CTFont) }
+        let maxFix = fontSize * 0.25
         var expected: CGFloat = 0, prevDelta: CGFloat = 0, changed = false
         for (k, st) in starts.enumerated() {
             let end = k + 1 < starts.count ? starts[k + 1] : n
-            if k > 0 {
-                let delta = expected - CTLineGetOffsetForStringIndex(line, st, nil)
+            if k > 0, let x = glyphX[st] {
+                let delta = expected - x
                 let d = delta - prevDelta
+                // 安全上限：跨空白的字距調整一定很小；算出來太大代表量錯了，整行照 CoreText 原本的排法（不會把字擠扁）
+                if abs(d) > maxFix { return line }
                 if abs(d) > 0.001 {
                     let cur = (attr.attribute(key, at: st - 1, effectiveRange: nil) as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
                     attr.addAttribute(key, value: cur + d, range: NSRange(location: st - 1, length: 1))
