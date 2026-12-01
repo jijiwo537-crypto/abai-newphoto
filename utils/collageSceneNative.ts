@@ -6,6 +6,28 @@ import { objectAtIn, holeHit } from './collageHit';
 import { holeSizeOf, holeFullyInsideMask } from './collageHoles';
 import { AROUND, layoutGeometry } from './collageGeometry';
 import { regionRects, photoRegionHit } from './creativePhotoLayout';
+import { NativeSeamless } from './nativeSeamless';
+
+/* 照片物件跨次重畫沿用同一個（同代號＝同一張照片）：無縫拼接等快取用照片物件當鍵，
+   每次換新物件會讓快取每格都失效（每格重新複製整張照片、重新上傳 GPU） */
+const stableImgs = new Map<number, any>();
+const stabilize = (imgs: Record<string, any>) => {
+  const out: Record<string, any> = {}, seen = new Set<number>();
+  for (const [k, v] of Object.entries(imgs)) {
+    const id = v?._img;
+    if (typeof id !== 'number') { out[k] = v; continue; }
+    const old = stableImgs.get(id);
+    const use = old && old.width === v.width && old.height === v.height ? old : v;
+    stableImgs.set(id, use); seen.add(id); out[k] = use;
+  }
+  for (const id of [...stableImgs.keys()]) if (!seen.has(id)) stableImgs.delete(id);
+  return out;
+};
+/* 無縫拼接（Codex 的 Metal 實作）：整個核心共用一個，照片的 GPU 材質跨格沿用；原生沒提供 __ncSeam 時維持不畫（安全退回） */
+let seam: NativeSeamless | null = null;
+const seamHooks = (): CollageSceneHooks['gpu'] => (globalThis as any).__ncSeam
+  ? { CreativeSeamless: class { constructor() { return (seam ||= new NativeSeamless()) as any; } } as any }
+  : {};
 
 /** 把 {__img: 代號} 換回照片物件（深層走訪；其他值原樣） */
 export const hydrateScene = (v: any, imgs: Record<string, any>): any => {
@@ -21,11 +43,12 @@ export const hydrateScene = (v: any, imgs: Record<string, any>): any => {
 
 /** 畫整張：回傳畫布（尺寸由 renderCollageScene 依作品與 scale 決定）。regionSrc：照片區每張照片的 src → 照片代號 */
 export function renderSceneJSON(stateJSON: string, scale: number, imgs: Record<string, any>, regionSrc: Record<string, string> = {}, hooks: CollageSceneHooks = {}) {
+  imgs = stabilize(imgs);
   const st = hydrateScene(JSON.parse(stateJSON), imgs);
   const decoded = new Map<string, any>();
   for (const [src, key] of Object.entries(regionSrc)) if (imgs[key]) decoded.set(src, imgs[key]);
   const cv = document.createElement('canvas');
-  renderCollageScene(collageSceneEnv(st, cv, scale, { decodedRegionPhotos: decoded, ...hooks }));
+  renderCollageScene(collageSceneEnv(st, cv, scale, { decodedRegionPhotos: decoded, ...hooks, gpu: { ...seamHooks(), ...(hooks.gpu || {}) } }));
   return cv;
 }
 
