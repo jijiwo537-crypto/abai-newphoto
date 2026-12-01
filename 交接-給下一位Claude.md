@@ -37,7 +37,7 @@
   - 網頁：`styles.css` 有 `dynamic-range-limit: standard`。
   - 影片：`VideoWriterPlugin` 標記 BT.709。
 - 做影片原生化時：HDR 影片（HLG／Dolby Vision）要**在原生轉成 SDR**（tone mapping）。輸出一律是 8 位元 BT.709 SDR，**不要保留 HDR**。第五節原本寫的「保留 10 位元／HDR」以這一條為準，已作廢。
-- 待決定：相機 RAW 模式存到相簿時，DNG 是主檔。「照片」App 顯示 ProRAW 時可能用 HDR 亮度。要不要改成「成品為主檔、DNG 為附屬」，要問使用者。
+- 相機 RAW 存相簿：使用者已決定改成**成品為主檔、DNG 為附屬**（`NativePhotosPlugin.createNew`），避免「照片」App 用 HDR 亮度顯示 ProRAW。系統不接受附屬檔時只存成品。
 
 ### 5. 不能有閃退風險
 - 任何改動都不能增加閃退風險。最低支援機型是 **iPhone 13 Pro**（記憶體以它為準）。
