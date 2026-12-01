@@ -202,8 +202,20 @@ if let path = CommandLine.arguments.dropFirst(2).first {
         exit(1)
     }
     let width = Int(photo.extent.width), height = Int(photo.extent.height)
+    guard let rgb = CGColorSpace(name: CGColorSpace.sRGB),
+          width > 8, height > 8 else { exit(1) }
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    selectionContext.render(photo, toBitmap: &pixels, rowBytes: width * 4, bounds: photo.extent,
+                            format: .RGBA8, colorSpace: rgb)
+    guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+          let bitmap = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                               bytesPerRow: width * 4, space: rgb,
+                               bitmapInfo: .init(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                               provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    else { exit(1) }
+    let rgbaPhoto = CIImage(cgImage: bitmap)
     for kind in [ABAIMaskSelection.Kind.subject, .person] {
-        let mask = try ABAIMaskSelection.select(photo, kind: kind, context: selectionContext)
+        let mask = try ABAIMaskSelection.select(rgbaPhoto, kind: kind, context: selectionContext)
         let gray = CGColorSpaceCreateDeviceGray()
         guard let direct = ABAIMaskSelection.coverage(mask, width: width, height: height, context: selectionContext),
               direct.contains(where: { $0 < 128 }), direct.contains(where: { $0 > 128 }),
@@ -222,5 +234,17 @@ if let path = CommandLine.arguments.dropFirst(2).first {
         }
         print("\(kind.rawValue) 灰階 PNG 比對：\(changed)/\(direct.count) 像素有差，最大差 \(maximum)/255")
         guard maximum <= 1, Double(changed) / Double(direct.count) < 0.01 else { exit(1) }
+        let params: [String: Any] = ["maskType": kind.rawValue, "maskExposure": 50]
+        var supplied = params
+        supplied["alpha"] = roundTrip
+        guard let actual = ABAIPipeline.shared.render(pixels, width, height, ["editorMasks": [params]], dither: false),
+              let expected = ABAIPipeline.shared.render(pixels, width, height, ["editorMasks": [supplied]], dither: false),
+              actual != pixels, actual.count == expected.count else {
+            print("❌ \(kind.rawValue) 原生選取未產生有效的調整結果")
+            exit(1)
+        }
+        let renderDifference = zip(actual, expected).reduce(0) { max($0, abs(Int($1.0) - Int($1.1))) }
+        print("\(kind.rawValue) 完整原生流水線對照傳入舊版 PNG 覆蓋率：最大差 \(renderDifference)/255")
+        guard renderDifference <= 1 else { exit(1) }
     }
 }
