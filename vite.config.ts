@@ -42,6 +42,8 @@ export default defineConfig(() => {
             order: path.resolve(__dirname, 'order.html'),
             // 第三個頁面 animation-tuner.html：調整每個動畫的預設參數（預覽就是真正的創意拼圖）
             animationTuner: path.resolve(__dirname, 'animation-tuner.html'),
+            // 原生拼圖畫面的畫圖引擎頁（只畫拼圖、沒有介面；原生用 WKWebView 開它，見 utils/collageRendererPage.ts）
+            collageRenderer: path.resolve(__dirname, 'collage-renderer.html'),
           },
         },
       },
