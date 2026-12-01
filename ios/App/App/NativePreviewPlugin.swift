@@ -99,12 +99,7 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
         /* 填滿畫面時，先裁成看得到的那一塊再處理：日期以「照片的範圍」為準，
            跟拍出來的那張（也是從中間裁成同一個比例）一樣大、一樣的位置；也少算看不到的部分 */
         if fill {
-            let e0 = img.extent
-            let want = ds.width / ds.height
-            var r = e0
-            if e0.width / e0.height > want { let w = e0.height * want; r = CGRect(x: e0.midX - w / 2, y: e0.minY, width: w, height: e0.height) }
-            else { let h = e0.width / want; r = CGRect(x: e0.minX, y: e0.midY - h / 2, width: e0.width, height: h) }
-            r = r.integral
+            guard let r = ABAICameraGeometry.crop(img.extent, to: ds) else { return }
             img = img.cropped(to: r).transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY))
         }
         if let k = kelvin { img = ABAIImageCore.kelvin(img, k) }

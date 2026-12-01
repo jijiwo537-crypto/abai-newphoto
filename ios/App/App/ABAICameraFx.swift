@@ -62,11 +62,11 @@ struct ABAICameraFx: Equatable {
         p3 += dot(p3, p3.yzx + 33.33);
         return fract((p3.x + p3.y) * p3.z);
     }
-    kernel vec4 abaiLowfi(__sample c0, __sample lutc, __sample base, float filt, float contrast, float expo, float grain, float cell, float amt) {
+    kernel vec4 abaiLowfi(__sample c0, __sample lutc, __sample base, float filt, float contrast, float expo, float grain, float cell, float amt, vec2 origin) {
         vec3 c = mix(c0.rgb, lutc.rgb, filt);
         c = ((c - 0.5) * (1.0 + contrast * 0.004) + 0.5) * exp2(expo * 0.008);
         float lum = dot(base.rgb, vec3(0.2126, 0.7152, 0.0722));
-        vec2 cl = floor(destCoord() / cell);
+        vec2 cl = floor((destCoord() - origin) / cell);
         float mono = abaiHash(cl + 731.0) - 0.5;
         vec3 n = vec3(abaiHash(cl + 1949.0), abaiHash(cl + 2896.0), abaiHash(cl + 3843.0)) - 0.5;
         c += grain * 1.6 * (0.55 + 0.45 * (1.0 - lum)) * (mono * 0.55 + n * 0.85) / 255.0;
@@ -146,7 +146,7 @@ struct ABAICameraFx: Equatable {
             } ?? c
             let cell = e.width / 1200 * Self.lowfiGrainDiv
             if let out = tone.apply(extent: e, arguments: [c, lut, base, Self.lowfiFilter, Self.lowfiContrast, Self.lowfiExposure,
-                                                           Self.lowfiGrain, cell, lowfi]) { c = out }
+                                                           Self.lowfiGrain, cell, lowfi, CIVector(x: e.minX, y: e.minY)]) { c = out }
         }
         return c.cropped(to: e).applyingFilter("CISRGBToneCurveToLinear")
     }
