@@ -95,6 +95,39 @@ final class ABAICore {
     }
     /// 在同一個環境再執行一段程式（測試場景之類）
     @discardableResult
+    private static var fontTried = Set<String>()
+    private static let fontTriedLock = NSLock()
+    /// 用到的字體還沒登記的，照網頁同一份 fontSource（共用核心）下載登記（跟網頁 ensureFont 一樣；檔案有快取）。
+    /// 全部完成（成功或失敗）後在主執行緒呼叫 completion；下載失敗只是那個字體用系統字型代替，不會閃退
+    func ensureFonts(_ families: [String], completion: @escaping () -> Void) {
+        // 試過下載不到的（系統字體、Google 沒有的）這次開 App 不再重試
+        Self.fontTriedLock.lock(); let tried = Self.fontTried; Self.fontTriedLock.unlock()
+        let need = Array(Set(families.filter { !$0.isEmpty && !ABAIFont.isRegistered($0) && !tried.contains($0) }))
+        guard !need.isEmpty else { DispatchQueue.main.async(execute: completion); return }
+        let group = DispatchGroup()
+        for fam in need {
+            let json: String?? = run { ctx, _ in
+                ctx.setObject(fam, forKeyedSubscript: "__fam" as NSString)
+                return ctx.evaluateScript("JSON.stringify(ABAICore.fontSource(__fam) || null)")?.toString()
+            }
+            guard let str = json ?? nil, let d = str.data(using: .utf8),
+                  let src = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { continue }
+            let source = src.compactMapValues { $0 as? String }
+            group.enter()
+            ABAIFontLoader.load(family: fam, source: source) { ok in
+                if !ok { Self.fontTriedLock.lock(); Self.fontTried.insert(fam); Self.fontTriedLock.unlock() }
+                group.leave()
+            }
+        }
+        group.notify(queue: .main, execute: completion)
+    }
+    /// 共用核心的預設字體、符號字體名稱
+    var defaultFonts: [String] {
+        let r: String?? = run { ctx, _ in ctx.evaluateScript("JSON.stringify([ABAICore.DEFAULT_FONT, ABAICore.SYMBOL_FONT])")?.toString() }
+        guard let s = r ?? nil, let d = s.data(using: .utf8), let a = (try? JSONSerialization.jsonObject(with: d)) as? [String] else { return [] }
+        return a
+    }
+
     func evaluate(_ code: String) -> JSValue? { queue.sync { lastError = nil; return context?.evaluateScript(code) } }
     /// 呼叫核心函式（任何回傳型別）
     func invoke(_ fn: String, _ args: [Any]) -> JSValue? {

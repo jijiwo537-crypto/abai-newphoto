@@ -42,6 +42,8 @@ final class ABAICollageView: UIView, UIGestureRecognizerDelegate {
         addGestureRecognizer(move)
         [pinch, drag].forEach { $0.delegate = self }
         [tap, pinch, drag].forEach(addGestureRecognizer)
+        // 用到的網頁字體下載好之後重畫一次（下載前先用系統字型畫，不會空白）
+        document.core.ensureFonts(document.fontFamilies) { [weak self] in self?.documentChanged() }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 

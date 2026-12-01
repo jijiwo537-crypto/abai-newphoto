@@ -931,6 +931,10 @@ async function scenarioPro(run: string) {
       const r = await runNativeParity(c, FX_DEFS.map(d => d.id), line => log(`native parity ${line}`));
       return { ok: r.ok, detail: `${real1 ? `真實照片 ${real1.name}` : '合成照片'} ${c.width}×${c.height}：${r.detail}` };
     } },
+    { id: 'nativeObjectParity', name: '原生化：文字／符號／創意拼圖物件 網頁 vs 原生（在手機上比對）', run: async () => {
+      const { runObjectParity } = await import('./nativeObjectParityQA');
+      return runObjectParity(line => log(`native object parity ${line}`));
+    } },
     { id: 'tuneCollage', name: '流暢度：創意拼圖，單張照片拖調節（對照）', run: photoTune(enterTool(TOOL_ENTRY.collage), false, true) },
     { id: 'fxAfterTuneCollage', name: '穩定性：創意拼圖，四張各套濾鏡＋調節後，單張連按前面 8 個特效', run: fxAfterTune },
     { id: 'deepEdit', name: '全面操作：修圖（每個分頁、每個工具、每個滑桿）', run: explore(enterTool(TOOL_ENTRY.edit), () => photos(1), 120, { flowName: '流暢度：修圖' }) },

@@ -1,0 +1,107 @@
+/* 實機比對：文字／符號／創意拼圖物件（tests/native-parity 的同一份場景與案例清單），
+   手機上網頁（App 的 WebKit）畫一次、原生（共用核心＋原生畫布）畫一次，在手機上直接比。
+   標準跟 Mac 比對一樣（tests/native-parity/common/deltaE.swift 的 visualCompare）：
+   排版要一樣（範圍每邊 ≤1px、加權重心 ≤0.5px、加權面積 ≤3%），顏色容許 1px 內的反鋸齒位移。
+   只在專業測試裡用。 */
+import { nativePlugin } from './nativeBridge';
+import { lab, de2000 } from './nativeParityQA';
+
+type QAParity = {
+  parityPrepare(o: { families: string[] }): Promise<{ ok: boolean }>;
+  parityPaint(o: { kind: 'text' | 'obj'; id: string; W: number; H: number; spec?: string }): Promise<{ px: string }>;
+};
+const BG = [0x20, 0x24, 0x2a];
+
+function inkStats(px: Uint8ClampedArray | Uint8Array, W: number, H: number) {
+  let x0 = W, y0 = H, x1 = -1, y1 = -1, n = 0, sx = 0, sy = 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4, d = Math.abs(px[i] - BG[0]) + Math.abs(px[i + 1] - BG[1]) + Math.abs(px[i + 2] - BG[2]);
+    if (d > 60) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const w = Math.min(d, 300) / 300; n += w; sx += w * x; sy += w * y;
+  }
+  return { x0, x1, y0, y1, cx: n ? sx / n : 0, cy: n ? sy / n : 0, n };
+}
+
+/** 跟 deltaE.swift 的 visualCompare 同一套 */
+export function visualCompare(a: Uint8Array, g: Uint8ClampedArray, W: number, H: number) {
+  const L = (px: ArrayLike<number>, p: number) => lab(px[p * 4], px[p * 4 + 1], px[p * 4 + 2]);
+  const e: number[] = []; let big = 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const p = y * W + x, la = L(a, p), lg = L(g, p);
+    let d = de2000(la, lg);
+    if (d > 1) {
+      let ba = d, bg = d;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+        const q = yy * W + xx; ba = Math.min(ba, de2000(la, L(g, q))); bg = Math.min(bg, de2000(lg, L(a, q)));
+      }
+      d = Math.max(ba, bg);
+    }
+    e.push(d); if (d > 10) big++;
+  }
+  e.sort((x, y) => x - y);
+  const mean = e.reduce((s, v) => s + v, 0) / Math.max(1, e.length), p99 = e[Math.floor(e.length * 0.99)] ?? 0;
+  const sa = inkStats(a, W, H), sg = inkStats(g, W, H);
+  let layout = '';
+  if (sa.n > 0 || sg.n > 0) {
+    const edge = Math.max(Math.abs(sa.x0 - sg.x0), Math.abs(sa.x1 - sg.x1), Math.abs(sa.y0 - sg.y0), Math.abs(sa.y1 - sg.y1));
+    const cd = Math.hypot(sa.cx - sg.cx, sa.cy - sg.cy), area = Math.abs(sa.n - sg.n) / Math.max(1, sg.n);
+    if (edge > 1 || cd > 0.5 || area > 0.03) layout = `排版不同（邊 ${edge}px、重心 ${cd.toFixed(2)}px、面積 ${(area * 100).toFixed(1)}%）`;
+  }
+  const bigFrac = big / (W * H);
+  return { ok: !layout && mean < 0.3 && p99 < 3 && bigFrac < 0.002, mean, p99, bigFrac, layout };
+}
+
+const b64ToBytes = (s: string) => { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+const webPixels = (cv: HTMLCanvasElement, W: number, H: number) =>
+  (cv.getContext('2d') as any).getImageData(0, 0, W, H, { colorSpace: 'srgb' }).data as Uint8ClampedArray;
+
+/** 跑全部：回傳 ok＋一行摘要（各組通過數＋最差的幾組），每組結果用 onLine 逐行記 */
+export async function runObjectParity(onLine: (line: string) => void): Promise<{ ok: boolean; detail: string }> {
+  const qa = await nativePlugin<QAParity>('ABAIQA');
+  if (!qa) return { ok: false, detail: '沒有 QA 外掛' };
+  const T = await import('../tests/native-parity/text/scenes');
+  const O = await import('../tests/native-parity/objects/scene');
+  const Cs = await import('../tests/native-parity/objects/cases');
+  const F = await import('./fonts'), SY = await import('./symbols');
+  const G = await import('../components/GridLayoutTool'), C = await import('../components/CollageTool');
+  // 字型：跟 Mac 參考圖一樣，用到的字（含每個符號）所在的分包先下載，網頁才不會先用系統字型畫
+  await F.ensureFont(F.DEFAULT_FONT);
+  const chars = ['拼圖 ABAI', '第一行', '第二行長一點', 'A', '右對齊', '直排文字', 'ABAI 拼圖 Ag', '你好，世界！', 'Hello world', '安安 ♡ 123', 'Ég ýá Ñ ß 😀',
+    'Ag 中', 'SPACING 字距', 'Stroke 描邊', 'Shadow 陰影', 'GRADIENT 漸層', 'Stable 文字', 'Glow 發光', 'Rotate 旋轉', '第一行 First line', '第二行比較長 second', '三', ...SY.SYMBOLS].join('');
+  for (const fam of [F.DEFAULT_FONT, 'Inter', F.SYMBOL_FONT, 'Anton', 'Playfair Display', 'Noto Sans TC']) for (const w of [400, 800]) for (const it of ['', 'italic '])
+    await document.fonts.load(`${it}${w} 44px "${fam}"`, chars).catch(() => {});
+  await document.fonts.ready;
+  await qa.parityPrepare({ families: [F.DEFAULT_FONT, F.SYMBOL_FONT, 'Anton', 'Noto Sans TC'] });
+
+  const groups: Record<string, { n: number; ok: number }> = {}, fails: { id: string; mean: number; why: string }[] = [];
+  const check = async (group: string, id: string, W: number, H: number, web: HTMLCanvasElement, nat: { kind: 'text' | 'obj'; spec?: string }) => {
+    const g = (groups[group] ||= { n: 0, ok: 0 }); g.n++;
+    let r: ReturnType<typeof visualCompare> | null = null, err = '';
+    try {
+      const px = b64ToBytes((await qa.parityPaint({ kind: nat.kind, id, W, H, spec: nat.spec })).px);
+      r = visualCompare(px, webPixels(web, W, H), W, H);
+    } catch (e: any) { err = String(e?.message ?? e); }
+    if (r?.ok) { g.ok++; return; }
+    const why = r ? `ΔE 平均 ${r.mean.toFixed(3)}、99% ${r.p99.toFixed(2)}、明顯不同 ${(r.bigFrac * 100).toFixed(2)}% ${r.layout}` : `原生失敗：${err}`;
+    fails.push({ id, mean: r?.mean ?? 99, why });
+    onLine(`✗ ${id}：${why}`);
+  };
+  // 文字／符號場景
+  for (const sc of T.scenes()) {
+    const cv = document.createElement('canvas');
+    try { T.paintScene(sc.id, sc.W, sc.H, cv); } catch { continue; }
+    await check(`文字:${sc.id.split('|')[0]}`, sc.id, sc.W, sc.H, cv, { kind: 'text' });
+  }
+  // 物件（文字屬性、每個符號、每個圖形、每種動畫的時間點）
+  for (const c of Cs.objectSpecs(F, SY, G, C)) {
+    let cv: HTMLCanvasElement;
+    try { cv = O.paintObjectScene(c.spec, document.createElement('canvas')); } catch { continue; }   // 網頁本身畫不出來的略過（跟 Mac 一樣）
+    await check(`物件:${c.id.split('|')[0]}`, c.id, c.spec.W, c.spec.H, cv, { kind: 'obj', spec: JSON.stringify(c.spec) });
+  }
+  const total = Object.values(groups).reduce((s, g) => s + g.n, 0), passed = Object.values(groups).reduce((s, g) => s + g.ok, 0);
+  const sum = Object.entries(groups).map(([k, g]) => `${k} ${g.ok}/${g.n}`).join('、');
+  const worst = fails.sort((a, b) => b.mean - a.mean).slice(0, 12).map(f => f.id).join('、');
+  return { ok: passed === total, detail: `${passed}/${total} 組通過（${sum}）${worst ? `；最差：${worst}` : ''}` };
+}

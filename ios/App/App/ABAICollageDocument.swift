@@ -30,6 +30,12 @@ final class ABAICollageDocument {
         nativeIDs[key] = core.run { _, _ in host.addImage(img) } ?? 0
     }
 
+    /// 作品用到的字體（物件的 fontFamily＋預設字體、符號字體）
+    var fontFamilies: [String] {
+        let objs = state["objects"] as? [[String: Any]] ?? []
+        return objs.compactMap { $0["fontFamily"] as? String } + core.defaultFonts
+    }
+
     var stateJSON: String {
         guard JSONSerialization.isValidJSONObject(state), let d = try? JSONSerialization.data(withJSONObject: state) else { return "{}" }
         return String(data: d, encoding: .utf8) ?? "{}"

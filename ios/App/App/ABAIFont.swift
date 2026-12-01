@@ -70,6 +70,9 @@ final class ABAIFont {
 
     /// 登記字體檔（woff2／ttf／otf）：對應網頁的一個 @font-face（字重範圍 lo～hi、斜體與否）。
     /// 同一個 @font-face 有很多份（中文字體的 unicode-range 分包）時，照網頁 CSS 的順序全部給
+    /// 這個家族登記過了沒（下載字體用）
+    static func isRegistered(_ family: String) -> Bool { lock.lock(); defer { lock.unlock() }; return !(registered[family.lowercased()] ?? []).isEmpty }
+
     @discardableResult
     static func register(family: String, weight: ClosedRange<Int>, italic: Bool, files: [URL]) -> Bool {
         var parts: [CTFontDescriptor] = []
