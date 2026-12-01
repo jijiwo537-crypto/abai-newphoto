@@ -43,6 +43,10 @@ export function parityCases(fxIds: string[]): { name: string; fx: PhotoFx }[] {
   return c;
 }
 
+/* 比對時開的畫布：做完一定全部放掉（不然 1600×1200 的畫布一張張留著，下一項測試網頁就被 iOS 關掉） */
+const made: HTMLCanvasElement[] = [];
+const mkCanvas = () => { const c = document.createElement('canvas'); made.push(c); return c; };
+const releaseCanvases = () => { for (const c of made.splice(0)) { c.width = c.height = 0; } };
 export async function runNativeParity(source: HTMLCanvasElement, fxIds: string[], onLine: (line: string) => void): Promise<{ ok: boolean; detail: string }> {
   const qa = await nativePlugin<{ nativeRender(o: { path: string; fx: PhotoFx }): Promise<{ path: string; ms: number; w: number; h: number }>; keepFile(o: { path: string; name: string }): Promise<unknown> }>('ABAIQA');
   if (!qa) return { ok: false, detail: '沒有 QA 外掛（不是 DEBUG 版）' };
@@ -50,7 +54,7 @@ export async function runNativeParity(source: HTMLCanvasElement, fxIds: string[]
   const png = await new Promise<Blob>((r, j) => source.toBlob(b => b ? r(b) : j(Error('toBlob')), 'image/png'));
   const path = await blobToNativeFile(png, 'png');
   for (const id of ['f1', 'f3', 'f5', 'f10', 'f17', 'f23']) await loadLut(id, `./luts/${id}.webp?v=2`, true);
-  const read = (cv: CanvasImageSource) => { const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(cv, 0, 0, W, H); return g.getImageData(0, 0, W, H).data; };
+  const read = (cv: CanvasImageSource) => { const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(cv, 0, 0, W, H); const d = g.getImageData(0, 0, W, H).data; c.width = c.height = 0; return d; };
   let failed = 0; const lines: string[] = [];
   for (const { name, fx } of parityCases(fxIds)) {
     try {
@@ -62,7 +66,7 @@ export async function runNativeParity(source: HTMLCanvasElement, fxIds: string[]
       if (opticalKeys.some(k => f0[k]) && colourKeys.some(k => f0[k])) {
         const colourOnly: any = {}, rest: any = {};
         for (const [k, v] of Object.entries(f0)) (colourKeys.includes(k) || k === 'lutAmount' ? colourOnly : rest)[k] = v;
-        const step1 = document.createElement('canvas'); step1.width = W; step1.height = H; step1.getContext('2d')!.drawImage(applyPhotoFx(source, W, H, colourOnly, { cacheSource: false }), 0, 0, W, H);
+        const step1 = mkCanvas(); step1.width = W; step1.height = H; step1.getContext('2d')!.drawImage(applyPhotoFx(source, W, H, colourOnly, { cacheSource: false }), 0, 0, W, H);
         web = read(applyPhotoFx(step1, W, H, rest, { cacheSource: false }));
       } else web = read(applyPhotoFx(source, W, H, fx, { cacheSource: true, gpuSurface: true }));
       const nat = await qa.nativeRender({ path, fx });
@@ -91,7 +95,7 @@ export async function runNativeParity(source: HTMLCanvasElement, fxIds: string[]
           if (optical.some(k => f2[k])) {
             const colourOnly: any = {}, opticalOnly: any = {};
             for (const [k, v] of Object.entries(f2)) (optical.includes(k) ? opticalOnly : colourOnly)[k] = v;
-            const step1 = document.createElement('canvas'); step1.width = W; step1.height = H; step1.getContext('2d')!.drawImage(applyPhotoFx(source, W, H, colourOnly, { cacheSource: false }), 0, 0, W, H);
+            const step1 = mkCanvas(); step1.width = W; step1.height = H; step1.getContext('2d')!.drawImage(applyPhotoFx(source, W, H, colourOnly, { cacheSource: false }), 0, 0, W, H);
             const two = read(applyPhotoFx(step1, W, H, opticalOnly, { cacheSource: false }));
             diag += `；網頁分兩步 vs 網頁一步 ${stat(two, web).toFixed(3)}、vs 原生 ${stat(two, mine).toFixed(3)}`;
           }
@@ -100,7 +104,7 @@ export async function runNativeParity(source: HTMLCanvasElement, fxIds: string[]
 
         /* 沒過的那組：網頁和原生的圖都留下來（Documents/qa-parity，CI 收進產出檔），看圖找原因 */
         try {
-          const wc = document.createElement('canvas'); wc.width = W; wc.height = H; wc.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(web), W, H), 0, 0);
+          const wc = mkCanvas(); wc.width = W; wc.height = H; wc.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(web), W, H), 0, 0);
           const blob = await new Promise<Blob>((r, j) => wc.toBlob(b => b ? r(b) : j(Error('toBlob')), 'image/png'));
           const safe = name.replace(/[^\w\u4e00-\u9fff-]+/g, '_');
           await qa.keepFile({ path: await blobToNativeFile(blob, 'png'), name: `${safe}-web.png` });
@@ -110,6 +114,7 @@ export async function runNativeParity(source: HTMLCanvasElement, fxIds: string[]
       const line = `${ok ? '✓' : '✗'} ${name}：ΔE 平均 ${mean.toFixed(3)}、99% ${p99.toFixed(3)}、最大 ${mx.toFixed(2)}、>2 的 ${big} 個；原生 ${nat.ms.toFixed(0)}ms`;
       lines.push(line); onLine(line);
     } catch (err: any) { failed++; const line = `✗ ${name}：${String(err?.message ?? err)}`; lines.push(line); onLine(line); }
+    finally { releaseCanvases(); }   // 每一組做完就放掉畫布
   }
   return { ok: failed === 0, detail: `${lines.length - failed}/${lines.length} 組在門檻內；${lines.filter(l => l.startsWith('✗')).slice(0, 6).join('；')}` };
 }

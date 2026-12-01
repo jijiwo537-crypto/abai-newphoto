@@ -87,6 +87,8 @@ export async function runObjectParity(onLine: (line: string) => void): Promise<{
       const px = b64ToBytes((await qa.parityPaint({ kind: nat.kind, id, W, H, spec: nat.spec })).px);
       r = visualCompare(px, webPixels(web, W, H), W, H);
     } catch (e: any) { err = String(e?.message ?? e); }
+    // 這一組的網頁畫布用完就放掉（一千多組都留著的話，網頁會被 iOS 關掉）
+    web.width = web.height = 0;
     if (r?.ok) { g.ok++; return; }
     const why = r ? `ΔE 平均 ${r.mean.toFixed(3)}、99% ${r.p99.toFixed(2)}、明顯不同 ${(r.bigFrac * 100).toFixed(2)}% ${r.layout}` : `原生失敗：${err}`;
     fails.push({ id, mean: r?.mean ?? 99, why: r ? `ΔE${r.mean.toFixed(2)}/${r.p99.toFixed(1)}${r.layout ? ' ' + r.layout.replace(/排版不同（|）/g, '') : ''}` : `原生失敗 ${err.slice(0, 60)}` });
