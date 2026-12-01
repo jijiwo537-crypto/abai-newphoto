@@ -38,6 +38,7 @@
 		AB0000000000000000000C15 /* ABAIFxShaders.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000C05 /* ABAIFxShaders.swift */; };
 		AB0000000000000000000C16 /* ABAIOptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000C06 /* ABAIOptics.swift */; };
 		AB0000000000000000000C17 /* ABAIPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000C07 /* ABAIPipeline.swift */; };
+		ABA470000000000000000002 /* ABAIArtSampling.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABA470000000000000000001 /* ABAIArtSampling.swift */; };
 		AB0000000000000000000C18 /* ABAILayoutTemplates.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000C08 /* ABAILayoutTemplates.swift */; };
 		AB0000000000000000000C19 /* ABAICollageLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000C09 /* ABAICollageLayout.swift */; };
 		AB0000000000000000000C1A /* ABAICollageRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000C0A /* ABAICollageRenderer.swift */; };
@@ -95,6 +96,7 @@
 		AB0000000000000000000C05 /* ABAIFxShaders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIFxShaders.swift; sourceTree = "<group>"; };
 		AB0000000000000000000C06 /* ABAIOptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIOptics.swift; sourceTree = "<group>"; };
 		AB0000000000000000000C07 /* ABAIPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIPipeline.swift; sourceTree = "<group>"; };
+		ABA470000000000000000001 /* ABAIArtSampling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIArtSampling.swift; sourceTree = "<group>"; };
 		AB0000000000000000000C08 /* ABAILayoutTemplates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAILayoutTemplates.swift; sourceTree = "<group>"; };
 		AB0000000000000000000C09 /* ABAICollageLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICollageLayout.swift; sourceTree = "<group>"; };
 		AB0000000000000000000C0A /* ABAICollageRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICollageRenderer.swift; sourceTree = "<group>"; };
@@ -208,6 +210,7 @@
 				AB0000000000000000000C05 /* ABAIFxShaders.swift */,
 				AB0000000000000000000C06 /* ABAIOptics.swift */,
 				AB0000000000000000000C07 /* ABAIPipeline.swift */,
+				ABA470000000000000000001 /* ABAIArtSampling.swift */,
 				AB0000000000000000000C08 /* ABAILayoutTemplates.swift */,
 				AB0000000000000000000C09 /* ABAICollageLayout.swift */,
 				AB0000000000000000000C0A /* ABAICollageRenderer.swift */,
@@ -404,6 +407,7 @@
 				AB0000000000000000000C15 /* ABAIFxShaders.swift in Sources */,
 				AB0000000000000000000C16 /* ABAIOptics.swift in Sources */,
 				AB0000000000000000000C17 /* ABAIPipeline.swift in Sources */,
+				ABA470000000000000000002 /* ABAIArtSampling.swift in Sources */,
 				AB0000000000000000000C18 /* ABAILayoutTemplates.swift in Sources */,
 				AB0000000000000000000C19 /* ABAICollageLayout.swift in Sources */,
 				AB0000000000000000000C1A /* ABAICollageRenderer.swift in Sources */,
