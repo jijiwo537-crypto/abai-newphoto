@@ -6765,6 +6765,38 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
     return canvas;
   };
 
+  /* 選中一張還沒調過的照片：趁手沒在動，先把「第一次調整」要用的 GPU 東西備好（同一張輸入畫布：原圖上傳、著色器編譯、色彩表）。
+     實測第一次拖亮度／對比那一格 55～69ms，主要就是這些當場做。只算進內部貼圖，結果不上畫面、不寫快取，畫面完全不變；
+     沒選中了、而且還是沒調過，就把這份 GPU 資源放掉（不多佔記憶體） */
+  const fxWarmedRef = useRef(false);
+  useEffect(() => {
+    if (isVid || image.text !== undefined || image.shape || !image.src) return;
+    if (!isSelected) {
+      if (fxWarmedRef.current && !hasPhotoFx(image.fx) && !fxCacheRef.current) {
+        const c = fxInputRef.current;
+        if (c) releasePhotoFxSurface(c);
+        fxWarmedRef.current = false;
+      }
+      return;
+    }
+    if (fxWarmedRef.current || hasPhotoFx(image.fx)) return;
+    let alive = true;
+    void awaitPhotoIdle().then(() => {
+      if (!alive || !selectedRef.current || hasPhotoFx(image.fx) || liveFxRef.current) return;
+      const img = getPreviewImg(pvSrc);
+      if (!img.naturalWidth) return;
+      try {
+        const MAX = fxFullMax(), aspect = (image.width || 1) / (image.height || 1);
+        const fw = aspect >= 1 ? MAX : Math.max(16, Math.round(MAX * aspect));
+        const fh = aspect >= 1 ? Math.max(16, Math.round(MAX / aspect)) : MAX;
+        const input = fxInputRef.current ?? (fxInputRef.current = classicFxInput(image.id));
+        applyPhotoFx(img, fw, fh, { brightness: 1 } as PhotoFx, { cacheSource: true, gpuSurface: true, out: input });
+        fxWarmedRef.current = true;
+      } catch { /* 預熱失敗就照原本第一次調整時再做 */ }
+    });
+    return () => { alive = false; };
+  }, [isSelected, pvSrc]);
+
   /* 一般圖片的波浪也不能靠根節點 translate 假裝。只有波浪播放期間才建立
      這張局部 Canvas；原圖、濾鏡來源與外框幾何都不改，結束後立刻回原本的
      <img> 路徑。 */

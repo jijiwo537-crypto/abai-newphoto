@@ -24,4 +24,6 @@ const state: any = {
     { id: 'p2', bgColor: '#f4e9d8', layouts: [{ id: 'l2', images: cells.slice(1, 4), templateIndex: 0, t: { x: 0, y: 40, scale: .85 }, gap: 6, radius: 0, z: 0, seamless: true, seamlessAmount: 60 }] },
   ],
 };
+// ?float：加一張浮動照片（測選中照片時的 GPU 預熱不改畫面）
+if (new URLSearchParams(location.search).has('float')) state.floatingImages.push({ id: 'f1', src: cells[0].url, x: 60, y: 120, width: 180, height: 240, scale: 1, rotation: 0, opacity: 100 });
 createRoot(document.getElementById('root')!).render(<GridLayoutTool onHome={() => {}} initialState={state} />);
