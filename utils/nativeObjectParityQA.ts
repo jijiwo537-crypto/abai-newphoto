@@ -24,24 +24,34 @@ function inkStats(px: Uint8ClampedArray | Uint8Array, W: number, H: number) {
 
 /** 跟 deltaE.swift 的 visualCompare 同一套 */
 export function visualCompare(a: Uint8Array, g: Uint8ClampedArray, W: number, H: number) {
-  const L = (px: ArrayLike<number>, p: number) => lab(px[p * 4], px[p * 4 + 1], px[p * 4 + 2]);
-  const e: number[] = []; let big = 0, raw = 0;
+  // 快的寫法（手機上一千多組要比）：顏色換算每個像素只做一次；兩邊 RGB 一樣的像素色差就是 0，不算
+  const N = W * H;
+  const same = (p: number, q: number) => a[p * 4] === g[q * 4] && a[p * 4 + 1] === g[q * 4 + 1] && a[p * 4 + 2] === g[q * 4 + 2];
+  // 用到才換算、算過的記起來（大部分像素兩邊一樣，根本不用換算）
+  const cache = (px: ArrayLike<number>) => { const L = new Map<number, number[]>(); return (p: number) => { let v = L.get(p); if (!v) { v = lab(px[p * 4], px[p * 4 + 1], px[p * 4 + 2]); L.set(p, v); } return v; }; };
+  const la = cache(a), lg = cache(g);
+  const e = new Float32Array(N); let big = 0, raw = 0;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const p = y * W + x, la = L(a, p), lg = L(g, p);
-    let d = de2000(la, lg); raw += d;
+    const p = y * W + x;
+    if (same(p, p)) continue;
+    const A = la(p), G = lg(p);
+    let d = de2000(A, G); raw += d;
     if (d > 1) {
       let ba = d, bg = d;
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
         if (!dx && !dy) continue;
         const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
-        const q = yy * W + xx; ba = Math.min(ba, de2000(la, L(g, q))); bg = Math.min(bg, de2000(lg, L(a, q)));
+        const q = yy * W + xx;
+        if (ba > 0) ba = same(p, q) ? 0 : Math.min(ba, de2000(A, lg(q)));
+        if (bg > 0) { const sameB = a[q * 4] === g[p * 4] && a[q * 4 + 1] === g[p * 4 + 1] && a[q * 4 + 2] === g[p * 4 + 2]; bg = sameB ? 0 : Math.min(bg, de2000(G, la(q))); }
       }
       d = Math.max(ba, bg);
     }
-    e.push(d); if (d > 10) big++;
+    e[p] = d; if (d > 10) big++;
   }
-  e.sort((x, y) => x - y);
-  const mean = e.reduce((s, v) => s + v, 0) / Math.max(1, e.length), p99 = e[Math.floor(e.length * 0.99)] ?? 0;
+  e.sort();
+  let sum = 0; for (let i = 0; i < N; i++) sum += e[i];
+  const mean = sum / Math.max(1, N), p99 = e[Math.floor(N * 0.99)] ?? 0;
   const sa = inkStats(a, W, H), sg = inkStats(g, W, H);
   let layout = '';
   if (sa.n > 0 || sg.n > 0) {
@@ -79,13 +89,18 @@ export async function runObjectParity(onLine: (line: string) => void): Promise<{
   const groups: Record<string, { n: number; ok: number }> = {}, fails: { id: string; mean: number; why: string }[] = [];
   // 每 50 組回報一次進度：通過的組不會留紀錄，太久沒新紀錄的話專業測試會以為 App 卡住而重開
   let done = 0;
+  // 各段花的時間（手機上原生核心沒有 JIT，看原生畫一張要多久）
+  const time = { web: 0, native: 0, compare: 0 };
   const check = async (group: string, id: string, W: number, H: number, web: HTMLCanvasElement, nat: { kind: 'text' | 'obj'; spec?: string }) => {
-    if (++done % 50 === 0) onLine(`進度：已比 ${done} 組`);
+    if (++done % 50 === 0) onLine(`進度：已比 ${done} 組（平均每組 網頁畫 ${(time.web / done).toFixed(0)}ms、原生畫＋傳回 ${(time.native / done).toFixed(0)}ms、比對 ${(time.compare / done).toFixed(0)}ms）`);
     const g = (groups[group] ||= { n: 0, ok: 0 }); g.n++;
     let r: ReturnType<typeof visualCompare> | null = null, err = '';
     try {
+      let t = performance.now();
       const px = b64ToBytes((await qa.parityPaint({ kind: nat.kind, id, W, H, spec: nat.spec })).px);
+      time.native += performance.now() - t; t = performance.now();
       r = visualCompare(px, webPixels(web, W, H), W, H);
+      time.compare += performance.now() - t;
     } catch (e: any) { err = String(e?.message ?? e); }
     // 這一組的網頁畫布用完就放掉（一千多組都留著的話，網頁會被 iOS 關掉）
     web.width = web.height = 0;
@@ -97,18 +112,18 @@ export async function runObjectParity(onLine: (line: string) => void): Promise<{
   // 文字／符號場景
   for (const sc of T.scenes()) {
     const cv = document.createElement('canvas');
-    try { T.paintScene(sc.id, sc.W, sc.H, cv); } catch { continue; }
+    { const t = performance.now(); try { T.paintScene(sc.id, sc.W, sc.H, cv); } catch { continue; } time.web += performance.now() - t; }
     await check(`文字:${sc.id.split('|')[0]}`, sc.id, sc.W, sc.H, cv, { kind: 'text' });
   }
   // 物件（文字屬性、每個符號、每個圖形、每種動畫的時間點）
   for (const c of Cs.objectSpecs(F, SY, G, C)) {
     let cv: HTMLCanvasElement;
-    try { cv = O.paintObjectScene(c.spec, document.createElement('canvas')); } catch { continue; }   // 網頁本身畫不出來的略過（跟 Mac 一樣）
+    { const t = performance.now(); try { cv = O.paintObjectScene(c.spec, document.createElement('canvas')); } catch { continue; } time.web += performance.now() - t; }   // 網頁本身畫不出來的略過（跟 Mac 一樣）
     await check(`物件:${c.id.split('|')[0]}`, c.id, c.spec.W, c.spec.H, cv, { kind: 'obj', spec: JSON.stringify(c.spec) });
   }
   const total = Object.values(groups).reduce((s, g) => s + g.n, 0), passed = Object.values(groups).reduce((s, g) => s + g.ok, 0);
   const sum = Object.entries(groups).map(([k, g]) => `${k} ${g.ok}/${g.n}`).join('、');
   // 報告會整份貼給 Claude：最差的 40 組連原因一起列（ΔE 平均／99%、邊、重心、面積）
   const worst = fails.sort((a, b) => b.mean - a.mean).slice(0, 40).map(f => `${f.id}［${f.why}］`).join('；');
-  return { ok: passed === total, detail: `${passed}/${total} 組通過（${sum}）${worst ? `；最差 ${Math.min(40, fails.length)} 組：${worst}` : ''}` };
+  return { ok: passed === total, detail: `${passed}/${total} 組通過（${sum}）；平均每組 網頁畫 ${(time.web / Math.max(1, done)).toFixed(0)}ms、原生畫＋傳回 ${(time.native / Math.max(1, done)).toFixed(0)}ms、比對 ${(time.compare / Math.max(1, done)).toFixed(0)}ms${worst ? `；最差 ${Math.min(40, fails.length)} 組：${worst}` : ''}` };
 }
