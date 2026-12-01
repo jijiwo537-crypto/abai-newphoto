@@ -658,6 +658,60 @@ async function scenarioPro(run: string) {
      iPhone 一秒 60 格＝每格 16.7ms。p90（最慢的那 10% 以外）在 20ms 內才算順；第一格（剛開始拖）在 50ms 內才不會「一開始卡一下」 */
   type Fluency = { first: number; median: number; p90: number; max: number };
   type StepOut = { ok: boolean; detail: string; skipped?: boolean; extra?: { name: string; ok: boolean; detail: string }[] };
+  /* 相機（路線圖第 6 項「先量再決定要不要改」）：直接叫原生相機，不經過介面。
+     量：開相機多久、觀景窗每秒幾格／鏡頭丟了幾格／換上畫面的延遲、一般照片快門到拿到檔案多久（連拍 5 張）、RAW 多久、關相機多久。
+     拍出來的檔案量完就刪，不進相簿 */
+  const cameraProfile = async (): Promise<StepOut> => {
+    const { nativeCamera } = await import('./nativeCamera');
+    const cam = await nativeCamera() as any;
+    if (!cam || typeof cam.stats !== 'function') return { ok: true, skipped: true, detail: '這個版本沒有相機量測（要新的 App）' };
+    const av = await cam.available().catch(() => null);
+    if (!av?.available) return { ok: true, skipped: true, detail: '沒有可用的相機（模擬器或沒有權限）' };
+    const { nativeImage } = await import('./nativeImage');
+    const img = await nativeImage();
+    const drop = (p?: string) => { if (p) img?.remove({ path: p }).catch(() => {}); };
+    const parts: string[] = [];
+    let ok = true;
+    try {
+      let t = performance.now();
+      const w = Math.round(innerWidth), h = Math.round(innerWidth * 4 / 3);
+      await cam.start({ position: 'back', x: 0, y: Math.round((innerHeight - h) / 2), w, h, lut: '', amount: 0 });
+      parts.push(`開相機 ${(performance.now() - t).toFixed(0)}ms`);
+      await sleep(1500); await cam.stats();
+      await sleep(5000);
+      const v = await cam.stats();
+      parts.push(`觀景窗 ${v.fps.toFixed(1)} 格／秒（鏡頭給 ${v.frames} 格、丟 ${v.dropped} 格），換上畫面延遲 平均 ${v.lagAvgMs.toFixed(1)}ms／最大 ${v.lagMaxMs.toFixed(0)}ms／超過 50ms ${v.lagSlow} 次`);
+      if (v.fps < 24 || v.dropped > 5) ok = false;
+      const shots: number[] = []; let dims = '';
+      for (let i = 0; i < 5; i++) {
+        t = performance.now();
+        const r = await cam.capture({ flash: 'off', turns: 0 });
+        shots.push(performance.now() - t); dims = `${r.width}×${r.height}`;
+        drop(r.path); drop(r.rawPath);
+      }
+      const v2 = await cam.stats();
+      parts.push(`一般照片連拍 5 張：每張 ${shots.map(x => x.toFixed(0)).join('／')}ms（${dims}）；連拍時觀景窗 ${v2.fps.toFixed(1)} 格／秒、丟 ${v2.dropped} 格、延遲最大 ${v2.lagMaxMs.toFixed(0)}ms`);
+      if (Math.max(...shots) > 2000) ok = false;
+      if ((av.proRAW || av.raw) && typeof cam.setRawMode === 'function') {
+        await cam.setRawMode({ on: true });
+        const raws: number[] = [];
+        for (let i = 0; i < 2; i++) {
+          t = performance.now();
+          const r = await cam.capture({ flash: 'off', raw: true, turns: 0 });
+          raws.push(performance.now() - t); drop(r.path); drop(r.rawPath);
+        }
+        await cam.setRawMode({ on: false });
+        parts.push(`RAW 2 張：每張 ${raws.map(x => x.toFixed(0)).join('／')}ms`);
+      } else parts.push('這台沒有 RAW');
+      t = performance.now();
+      await cam.stop();
+      parts.push(`關相機 ${(performance.now() - t).toFixed(0)}ms`);
+    } catch (e: any) {
+      ok = false; parts.push(`失敗：${String(e?.message ?? e).slice(0, 120)}`);
+      try { await cam.stop(); } catch { /* ignore */ }
+    }
+    return { ok, detail: parts.join('；') };
+  };
   const fmt = (f: Fluency) => `第一格 ${f.first.toFixed(0)}ms、中位 ${f.median.toFixed(1)}ms、p90 ${f.p90.toFixed(1)}ms、最慢 ${f.max.toFixed(0)}ms（約 ${Math.min(60, Math.round(1000 / Math.max(16.7, f.median)))} 格／秒）`;
   /* 60Hz 一格是 16.7ms：中位 17ms 就是剛好每格都有畫，不是卡。「卡」的定義改成：
      一般那一格超過 18.5ms（等於經常掉格）、或 p90 超過 25ms（每 10 格就有 1 格掉成 2 格以上）、或第一格超過 50ms */
@@ -920,6 +974,7 @@ async function scenarioPro(run: string) {
     }, { enter: pickInto('collage') }) },
     { id: 'layout20', name: '跨頁拼圖：20 張', run: tool(TOOL_ENTRY.layout, () => photos(20), /拼下一組/, 1) },
     { id: 'video', name: '影片匯出：創意拼圖 2 張', run: videoExport },
+    { id: 'camera', name: '相機：觀景窗流暢度、快門延遲、RAW', run: cameraProfile },
     { id: 'realRaw', name: '真實 RAW：單張修圖＋濾鏡＋特效', run: needAssets(RAW_RE, ' RAW', tool(TOOL_ENTRY.edit, () => real(RAW_RE, 1), /修下一張/, 1, filterAndFx)) },
     { id: 'realRawBatch', name: '真實 RAW：批量（最多 10 張）', run: needAssets(RAW_RE, ' RAW', async () => { const n = (await assets()).filter(a => RAW_RE.test(a.name)).slice(0, 10).length; return tool(TOOL_ENTRY.edit, () => real(RAW_RE, 10), /修下一張/, n, async () => { await tapText(/^F5$/); })(); }) },
     { id: 'realVideoCollage', name: '真實影片：創意拼圖（影片當底＋一張照片）存影片', run: needAssets(VIDEO_RE, '影片', realMedia(TOOL_ENTRY.collage, async () => [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 1)], true)) },
