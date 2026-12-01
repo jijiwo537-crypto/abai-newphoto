@@ -38,6 +38,29 @@ enum ABAIDotArt {
         return result
     }
 
+    /// 將取樣到相同尺寸的灰階線稿疊到不透明的對比圖上。
+    static func overlayLines(_ base: [UInt8], lineGray: [UInt8]?, width: Int, height: Int, lines: Int) -> [UInt8]? {
+        guard valid(base, width: width, height: height), (0...20).contains(lines) else { return nil }
+        guard lines > 0, let lineGray else { return base }
+        guard lineGray.count == width * height else { return nil }
+
+        // Canvas 的每次 multiply 都寫回 8 位元。保留逐次取整，用表將重複運算移出像素迴圈。
+        var table = [UInt8](repeating: 0, count: 256 * 256)
+        for gray in 0...255 {
+            for channel in 0...255 {
+                var value = channel
+                for _ in 0..<lines { value = (value * gray + 127) / 255 }
+                table[gray * 256 + channel] = UInt8(value)
+            }
+        }
+        var result = base
+        for (pixel, gray) in lineGray.enumerated() {
+            let offset = Int(gray) * 256, i = pixel * 4
+            for channel in i..<(i + 3) { result[channel] = table[offset + Int(base[channel])] }
+        }
+        return result
+    }
+
     /// 延伸黑線；同一個最小值核分成橫、直兩次，避免每個像素反覆掃整個方形。
     static func erodedLuma(_ rgba: [UInt8], width: Int, height: Int, radius: Int) -> [Float]? {
         guard valid(rgba, width: width, height: height), (0...32).contains(radius) else { return nil }
