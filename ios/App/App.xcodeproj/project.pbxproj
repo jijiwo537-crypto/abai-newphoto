@@ -50,6 +50,8 @@
 		AB0000000000000000000F12 /* ABAICollageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000F02 /* ABAICollageView.swift */; };
 		AB0000000000000000000F13 /* ABAICollagePanels.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000F03 /* ABAICollagePanels.swift */; };
 		AB0000000000000000000F14 /* ABAIColorPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000F04 /* ABAIColorPicker.swift */; };
+		AB0000000000000000000F16 /* ABAICollageWebRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000F06 /* ABAICollageWebRenderer.swift */; };
+		AB0000000000000000000F15 /* PatternIcons in Resources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000F05 /* PatternIcons */; };
 		AB0000000000000000000F11 /* ABAICollageDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000F01 /* ABAICollageDocument.swift */; };
 		AB0000000000000000000D13 /* ABAIFontLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000D03 /* ABAIFontLoader.swift */; };
 		AB0000000000000000000D12 /* ABAIFont.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000D02 /* ABAIFont.swift */; };
@@ -75,6 +77,7 @@
 		504EC3111FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
+		AB0000000000000000000F05 /* PatternIcons */ = {isa = PBXFileReference; lastKnownFileType = folder; path = PatternIcons; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		AB0000000000000000000001 /* MainViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
 		AB0000000000000000000002 /* HeicExportPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeicExportPlugin.swift; sourceTree = "<group>"; };
@@ -110,6 +113,7 @@
 		AB0000000000000000000F02 /* ABAICollageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICollageView.swift; sourceTree = "<group>"; };
 		AB0000000000000000000F03 /* ABAICollagePanels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICollagePanels.swift; sourceTree = "<group>"; };
 		AB0000000000000000000F04 /* ABAIColorPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIColorPicker.swift; sourceTree = "<group>"; };
+		AB0000000000000000000F06 /* ABAICollageWebRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICollageWebRenderer.swift; sourceTree = "<group>"; };
 		AB0000000000000000000F01 /* ABAICollageDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICollageDocument.swift; sourceTree = "<group>"; };
 		AB0000000000000000000D03 /* ABAIFontLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIFontLoader.swift; sourceTree = "<group>"; };
 		AB0000000000000000000D02 /* ABAIFont.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIFont.swift; sourceTree = "<group>"; };
@@ -226,6 +230,8 @@
 				AB0000000000000000000F02 /* ABAICollageView.swift */,
 				AB0000000000000000000F03 /* ABAICollagePanels.swift */,
 				AB0000000000000000000F04 /* ABAIColorPicker.swift */,
+				AB0000000000000000000F06 /* ABAICollageWebRenderer.swift */,
+				AB0000000000000000000F05 /* PatternIcons */,
 				AB0000000000000000000F01 /* ABAICollageDocument.swift */,
 				AB0000000000000000000D03 /* ABAIFontLoader.swift */,
 				AB0000000000000000000D02 /* ABAIFont.swift */,
@@ -345,6 +351,7 @@
 			files = (
 				504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */,
 				50B271D11FEDC1A000F3C39B /* public in Resources */,
+				AB0000000000000000000F15 /* PatternIcons in Resources */,
 				504EC30F1FED79650016851F /* Assets.xcassets in Resources */,
 				50379B232058CBB4000EE86E /* capacitor.config.json in Resources */,
 				504EC30D1FED79650016851F /* Main.storyboard in Resources */,
@@ -425,6 +432,7 @@
 				AB0000000000000000000F12 /* ABAICollageView.swift in Sources */,
 				AB0000000000000000000F13 /* ABAICollagePanels.swift in Sources */,
 				AB0000000000000000000F14 /* ABAIColorPicker.swift in Sources */,
+				AB0000000000000000000F16 /* ABAICollageWebRenderer.swift in Sources */,
 				AB0000000000000000000F11 /* ABAICollageDocument.swift in Sources */,
 				AB0000000000000000000D13 /* ABAIFontLoader.swift in Sources */,
 				AB0000000000000000000D12 /* ABAIFont.swift in Sources */,

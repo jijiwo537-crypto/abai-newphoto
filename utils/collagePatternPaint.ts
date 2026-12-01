@@ -922,8 +922,10 @@ export function makePatternPainter(env: makePatternPainterEnv) {
        改成「只長不縮」：畫布保持在看過的最大尺寸，每一格只用左上角
        maskW×maskH 那一塊，貼回去時也只貼那一塊。
        尺寸不再每格重配，畫出來的像素完全一樣。 */
-    const maskX = windowed ? Math.max(0, vp.x-offs.mx) : 0;
-    const maskY = windowed ? Math.max(0, vp.y-offs.my) : 0;
+    /* 只畫看得到的那一段時，起點取整數：遮罩這張畫布的像素格才會跟整張畫時完全對齊（同一個小數位移貼回去），
+       放大中、分塊存檔的每一塊畫出來都跟整張畫的一模一樣（以前小數起點會讓圖案邊緣的反鋸齒差一點點） */
+    const maskX = windowed ? Math.max(0, Math.floor(vp.x-offs.mx)) : 0;
+    const maskY = windowed ? Math.max(0, Math.floor(vp.y-offs.my)) : 0;
     const lmW = windowed ? Math.max(0,Math.ceil(Math.min(maskW,vp.x+vp.w-offs.mx)-maskX)) : Math.ceil(maskW);
     const lmH = windowed ? Math.max(0,Math.ceil(Math.min(maskH,vp.y+vp.h-offs.my)-maskY)) : Math.ceil(maskH);
     if(lmW<1 || lmH<1) return;

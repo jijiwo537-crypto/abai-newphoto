@@ -14,8 +14,10 @@ final class ABAICollageDocument {
     private var images: [String: CGImage] = [:]
     private var nativeIDs: [String: Int] = [:]
 
-    init(state: [String: Any], images: [String: CGImage], regionSrc: [String: String] = [:], core: ABAICore = .shared) {
-        self.core = core; self.state = state; self.regionSrc = regionSrc
+    /// 每張照片的檔案路徑（畫圖引擎網頁用路徑讀照片）
+    private(set) var paths: [String: String] = [:]
+    init(state: [String: Any], images: [String: CGImage], paths: [String: String] = [:], regionSrc: [String: String] = [:], core: ABAICore = .shared) {
+        self.core = core; self.state = state; self.regionSrc = regionSrc; self.paths = paths
         for (k, v) in images { setImage(k, v) }
     }
     deinit {
@@ -23,7 +25,8 @@ final class ABAICollageDocument {
         _ = core.run { _, _ in ids.forEach { host.removeImage($0) } }
     }
 
-    func setImage(_ key: String, _ img: CGImage) {
+    func setImage(_ key: String, _ img: CGImage, path: String? = nil) {
+        if let p = path { paths[key] = p }
         images[key] = img
         let host = core.host
         if let old = nativeIDs[key] { _ = core.run { _, _ in host.removeImage(old) } }
@@ -38,7 +41,7 @@ final class ABAICollageDocument {
 
     /// 放掉一張照片（原生畫布的圖片代號一起收）
     func removeImage(_ key: String) {
-        images[key] = nil
+        images[key] = nil; paths[key] = nil
         if let id = nativeIDs.removeValue(forKey: key) { let host = core.host; _ = core.run { _, _ in host.removeImage(id) } }
     }
 
@@ -61,6 +64,18 @@ final class ABAICollageDocument {
     /// 要畫的內容（在主執行緒拍下來，背景畫的時候不會跟正在進行的編輯同時讀寫同一份資料）
     struct Snapshot { let json: String; let imgs: String; let region: String }
     func snapshot() -> Snapshot { Snapshot(json: stateJSON, imgs: imagesJS, region: regionJS) }
+
+    /// 給畫圖引擎網頁的要求（JSON）：作品狀態、照片網址（abai://file/路徑）、照片區對照、倍率
+    func webRenderRequest(scale: Double) -> String {
+        var imgs: [String: String] = [:]
+        for (k, p) in paths {
+            let enc = p.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? p
+            imgs[k] = "abai://file" + (enc.hasPrefix("/") ? enc : "/" + enc)
+        }
+        let req: [String: Any] = ["state": stateJSON, "images": imgs, "regionSrc": regionSrc, "scale": scale.isFinite && scale > 0 ? scale : 1]
+        guard let d = try? JSONSerialization.data(withJSONObject: req), let s = String(data: d, encoding: .utf8) else { return "{}" }
+        return s
+    }
 
     /// 畫整張：scale＝相對於作品原始尺寸的倍率（預覽依螢幕像素、存檔依成品）。失敗回傳 nil，不會閃退。可以在背景呼叫（只讀快照）
     func render(_ snap: Snapshot, scale: Double) -> CGImage? {
@@ -196,7 +211,7 @@ final class ABAICollageDocument {
         let key = "mask:" + UUID().uuidString
         let t = coreCall("customMaskTransform", [layout, im["baseW"] ?? 0, im["baseH"] ?? 0, maskScale, canvasRatio, image.width, image.height])
         checkpoint()
-        setImage(key, image)
+        setImage(key, image, path: path)
         state["maskImageState"] = ["src": path, "img": ["__img": key]]
         if let t = t { state["maskTransform"] = t }
     }
@@ -208,7 +223,7 @@ final class ABAICollageDocument {
         guard let r = coreCall("placeBasePhoto", [inp, w0, h0]) as? [String: Any], var im = r["imageState"] as? [String: Any] else { return }
         let oldKey = ((state["imageState"] as? [String: Any])?["img"] as? [String: Any])?["__img"] as? String
         let key = "base:" + UUID().uuidString
-        setImage(key, image)
+        setImage(key, image, path: path)
         im["img"] = ["__img": key]; im["vid"] = false
         state["imageState"] = im
         state["imageTransform"] = r["imageTransform"] ?? NSNull()
@@ -225,6 +240,40 @@ final class ABAICollageDocument {
     /// 還原素色（網頁「還原素色」按鈕）
     func clearCustomMask() { guard state["maskImageState"] != nil, !(state["maskImageState"] is NSNull) else { return }; checkpoint(); state["maskImageState"] = NSNull() }
     var hasCustomMask: Bool { (state["maskImageState"] as? [String: Any]) != nil }
+
+    // MARK: 圖案分頁（規則在共用核心 patternModel／pickPattern／rotateAllHoles，跟網頁同一份）
+    private var patternFields: [String: Any] {
+        var t: [String: Any] = [:]
+        for k in ["layout", "holeType", "holeSize", "holeCount", "sizeJitter", "holeAngle", "holeGlow", "holeGlowColor", "linkMode", "linkColor", "maskColor", "customText"] {
+            if let v = state[k], !(v is NSNull) { t[k] = v }
+        }
+        return t
+    }
+    func patternModel() -> [String: Any] { coreCall("patternModel", [patternFields]) as? [String: Any] ?? [:] }
+    /// 選了圖案（每種圖案有自己的起始大小）
+    func pickPattern(_ id: String) { patch(coreCall("pickPattern", [layout, id]) as? [String: Any]) }
+    /// 拖圖案的滑桿：數量變了重新灑（跟網頁一樣拖的時候每一格都灑）；角度是整組一起轉
+    func setPatternSlider(_ key: String, _ v: Double) {
+        switch key {
+        case "holeCount":
+            let n = Int(v.rounded())
+            guard n != Int(num("holeCount", 15)) else { return }
+            state["holeCount"] = n
+            regenerateHoles(layout: layout, count: n, canvasRatio: canvasRatio)
+        case "holeAngle":
+            let nv = v.rounded()
+            if let holes = coreCall("rotateAllHoles", [state["holes"] ?? [], num("holeAngle", 0), nv]) as? [[String: Any]] { state["holes"] = holes }
+            state["holeAngle"] = nv
+        case "holeSize": state["holeSize"] = v
+        case "sizeJitter": state["sizeJitter"] = v
+        case "holeGlow": state["holeGlow"] = v.rounded()
+        default: break
+        }
+    }
+    func setLinkMode(_ m: String) { state["linkMode"] = m }
+    func setCustomText(_ t: String) { state["customText"] = String(t.prefix(15)) }   // 網頁 maxLength 15
+    /// 發光顏色、連線顏色
+    func setPatternColor(_ key: String, _ c: String) { state[key] = c }
 
     /// 目前的排版
     var layout: String { state["layout"] as? String ?? "mask-bottom" }

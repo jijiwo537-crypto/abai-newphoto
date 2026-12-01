@@ -2,17 +2,21 @@ import UIKit
 import PhotosUI
 import UniformTypeIdentifiers
 
-/// 原生創意拼圖的畫面：拼圖（CALayer）＋選取框（獨立圖層，不跟拼圖重畫搶時間）＋手勢。
-/// ‧ 拼圖由 ABAICollageDocument 在背景佇列畫好再換上（主執行緒不卡）
-/// ‧ 雙指縮放／拖動畫面：手勢中只改圖層變換（不重畫），放手後依新的倍率重畫一次（清楚）
+/// 原生創意拼圖的畫面：拼圖（畫圖引擎網頁 ABAICollageWebRenderer）＋選取框（獨立圖層）＋手勢。
+/// ‧ 拼圖由網頁引擎畫（有 JIT，一張幾毫秒；畫法跟網頁同一份），原生只送作品狀態過去
+/// ‧ 雙指縮放／拖動、拖物件：每一格都照新的倍率重畫（肉眼看不出先糊後清楚）；某一格來不及就先用上一張頂著，下一張馬上補上
 /// ‧ 點一下：放手的那一格就判定點到什麼（共用核心 pickSceneJSON），選取框立刻畫上
 final class ABAICollageView: UIView, UIGestureRecognizerDelegate {
     let document: ABAICollageDocument
     var onPick: (([String: Any]) -> Void)?
 
-    private let sceneLayer = CALayer()
+    private let renderer = ABAICollageWebRenderer()
+    /// 拼圖畫面（畫圖引擎的 WKWebView）：縮放、拖動畫面時改它的變換
+    private var sceneView: UIView { renderer.webView }
+    private var sceneLayer: CALayer { renderer.webView.layer }
     private let selection = CAShapeLayer()
-    private let renderQueue = DispatchQueue(label: "abai.collage.render", qos: .userInitiated)
+    /// 最近畫一張花幾毫秒（給測試看流暢度）
+    private(set) var lastDrawMs = 0
     /// 作品原始尺寸（scale 1 時畫出來的大小）
     private var sceneSize: CGSize = .zero
     private var rendering = false, renderAgain = false
@@ -26,9 +30,8 @@ final class ABAICollageView: UIView, UIGestureRecognizerDelegate {
         super.init(frame: .zero)
         backgroundColor = .black
         clipsToBounds = true
-        sceneLayer.contentsGravity = .resize
-        sceneLayer.magnificationFilter = .linear
-        layer.addSublayer(sceneLayer)
+        addSubview(sceneView)
+        renderer.onDrawn = { [weak self] size, ms in self?.drawn(size, ms) }
         selection.fillColor = nil
         selection.strokeColor = UIColor.white.cgColor
         selection.lineWidth = 1.5
@@ -54,7 +57,7 @@ final class ABAICollageView: UIView, UIGestureRecognizerDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         applyFrame()
-        if sceneLayer.contents == nil { requestRender() }
+        if !everDrawn { requestRender() }
     }
 
     /// 作品放進畫面（置中、等比），再套上使用者的縮放與拖動
@@ -78,31 +81,23 @@ final class ABAICollageView: UIView, UIGestureRecognizerDelegate {
         CATransaction.commit()
     }
 
-    /// 重畫：背景佇列畫，主執行緒換上。畫的期間又要求重畫的話，畫完再補一次（不排一長串）
+    /// 重畫：把作品狀態送給畫圖引擎。畫的期間又要求重畫的話，畫完再補一次（不排一長串，每一格最多一張）
+    private var everDrawn = false
     func requestRender() {
         if rendering { renderAgain = true; return }
         rendering = true
         let screen = window?.screen.scale ?? UIScreen.main.scale
-        let fitWidth = fitRect.width, z = zoom
-        let size = sceneSize
-        let snap = document.snapshot()   // 主執行緒拍快照：背景只讀這份，不跟編輯同時存取
-        renderQueue.async { [weak self] in
-            guard let self = self else { return }
-            // 第一次還不知道作品大小：先用 1 倍畫，知道大小後再照螢幕像素畫
-            let scale: Double = size.width > 0 ? Double(min(4, max(0.1, fitWidth * screen * z / size.width))) : 1
-            let img = self.document.render(snap, scale: scale)
-            DispatchQueue.main.async {
-                self.rendering = false
-                if let img = img {
-                    // 作品尺寸每次都重新量（切換排版、比例後會變）：變了就照新尺寸的螢幕倍率再畫一次
-                    let size = CGSize(width: Double(img.width) / scale, height: Double(img.height) / scale)
-                    if abs(size.width - self.sceneSize.width) > 0.5 || abs(size.height - self.sceneSize.height) > 0.5 { self.sceneSize = size; self.renderAgain = true }
-                    self.sceneLayer.contents = img
-                    self.applyFrame()
-                }
-                if self.renderAgain { self.renderAgain = false; self.requestRender() }
-            }
-        }
+        let z = zoom * gestureZoom
+        // 照螢幕實際像素畫（放大時照放大後的倍率畫，字和線都清楚）；第一次還不知道作品大小先用 1 倍
+        let scale: Double = sceneSize.width > 0 ? Double(min(4, max(0.1, fitRect.width * screen * z / sceneSize.width))) : 1
+        renderer.render(document.webRenderRequest(scale: scale))
+    }
+    private func drawn(_ size: CGSize, _ ms: Int) {
+        rendering = false; everDrawn = true; lastDrawMs = ms
+        // 作品尺寸每次都重新量（切換排版、比例後會變）：變了就照新尺寸的螢幕倍率再畫一次
+        if size.width > 0, abs(size.width - sceneSize.width) > 0.5 || abs(size.height - sceneSize.height) > 0.5 { sceneSize = size; renderAgain = true }
+        applyFrame()
+        if renderAgain { renderAgain = false; requestRender() }
     }
 
     /// 畫面座標 → 作品座標
@@ -145,7 +140,7 @@ final class ABAICollageView: UIView, UIGestureRecognizerDelegate {
     }
     @objc private func onPinch(_ g: UIPinchGestureRecognizer) {
         switch g.state {
-        case .changed: gestureZoom = g.scale; applyFrame()
+        case .changed: gestureZoom = g.scale; applyFrame(); requestRender()
         case .ended, .cancelled:
             zoom = max(1, min(6, zoom * gestureZoom)); gestureZoom = 1
             if zoom == 1 { pan = .zero }
@@ -195,6 +190,12 @@ final class ABAICollageViewController: UIViewController, PHPickerViewControllerD
     private let undoButton = UIButton(type: .system), redoButton = UIButton(type: .system)
     private var pickerEdited = false, pickerTarget = "mask"
     /// 一次性的修改：記一步復原、改、重畫、更新面板
+    /// 打開取色器（預設色票，跟網頁發光／連線一樣）
+    private func openPicker(target: String, hex: String) {
+        pickerEdited = false; pickerTarget = target
+        panel.picker.setSwatches(ABAIColorCoreJS.list("DEFAULT_COLORS"))
+        panel.showPicker(hex)
+    }
     private func edit(_ f: (ABAICollageDocument) -> Void) { collage.document.checkpoint(); f(collage.document); collage.documentChanged(); refresh() }
     init(document: ABAICollageDocument) { collage = ABAICollageView(document: document); super.init(nibName: nil, bundle: nil) }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -232,7 +233,11 @@ final class ABAICollageViewController: UIViewController, PHPickerViewControllerD
         panel.picker.onChange = { [weak self] c in
             guard let self = self else { return }
             if !self.pickerEdited { self.collage.document.checkpoint(); self.pickerEdited = true }
-            if self.pickerTarget == "mask" { self.collage.document.setMaskColor(c) } else { self.collage.document.setTextureColor(self.pickerTarget, c) }
+            switch self.pickerTarget {
+            case "mask": self.collage.document.setMaskColor(c)
+            case "holeGlowColor", "linkColor": self.collage.document.setPatternColor(self.pickerTarget, c)
+            default: self.collage.document.setTextureColor(self.pickerTarget, c)
+            }
             self.collage.documentChanged()
         }
         // 紋理：種類、顏色（預設色票，跟網頁一樣）、方向一按就記一步；滑桿開始拖時記一步
@@ -261,6 +266,16 @@ final class ABAICollageViewController: UIViewController, PHPickerViewControllerD
         panel.setting.onMaskUpload = { [weak self] in self?.pickPhoto(for: .mask) }
         panel.setting.onReplace = { [weak self] in self?.pickPhoto(for: .base) }
         panel.setting.onMaskReset = { [weak self] in self?.collage.document.clearCustomMask(); self?.collage.documentChanged(); self?.refresh() }
+        // 圖案分頁：選圖案、文字、滑桿（開始拖記一步）、發光／連線顏色（預設色票，跟網頁一樣）、連線種類
+        let pat = panel.pattern
+        pat.onPick = { [weak self] id in self?.edit { $0.pickPattern(id) } }
+        pat.onText = { [weak self] t in self?.collage.document.setCustomText(t); self?.collage.documentChanged() }
+        pat.onSliderBegin = { [weak self] in self?.collage.document.checkpoint() }
+        pat.onSlider = { [weak self] k, v in self?.collage.document.setPatternSlider(k, v); self?.collage.documentChanged() }
+        pat.onSliderEnd = { [weak self] in self?.refresh() }
+        pat.onLinkMode = { [weak self] m in self?.edit { $0.setLinkMode(m) } }
+        pat.onGlowColor = { [weak self] hex in self?.openPicker(target: "holeGlowColor", hex: hex) }
+        pat.onLinkColor = { [weak self] hex in self?.openPicker(target: "linkColor", hex: hex) }
         [collage, close, undoButton, redoButton, panel].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; view.addSubview($0) }
         let g = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
@@ -281,6 +296,7 @@ final class ABAICollageViewController: UIViewController, PHPickerViewControllerD
         panel.setting.refreshMask(color: collage.document.maskColor, layout: collage.document.layout, custom: collage.document.hasCustomMask)
         panel.setting.refreshTexture(collage.document.textureModel())
         panel.setting.refreshRatio(collage.document.ratioButtons())
+        panel.pattern.apply(collage.document.patternModel())
         let o = collage.document.occupancy()
         panel.setting.refreshOccupancy(value: o.value, max: o.max, label: o.label, disabled: o.disabled)
     }

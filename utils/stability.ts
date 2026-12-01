@@ -25,8 +25,33 @@ export function startStability(where: () => string) {
     const log = (msg: string) => { if (n++ < 20) p.log({ msg }).catch(() => {}); };
     window.addEventListener('error', e => log(`網頁錯誤：${e.message} @ ${(e.filename || '').replace(/^.*\//, '')}:${e.lineno}（${where()}）`));
     window.addEventListener('unhandledrejection', e => log(`網頁錯誤：${String((e.reason && (e.reason.message || e.reason)) || e.reason).slice(0, 300)}（${where()}）`));
+    /* 大畫布登記：設成 400 萬像素以上時記下是哪段程式開的（只記大的，成本很小）。
+       畫布記憶體用光時，連同「當時最大的幾張是誰」一起記，直接看得出是哪個功能沒放掉 */
+    const big = new Set<WeakRef<HTMLCanvasElement>>(), origin = new WeakMap<HTMLCanvasElement, string>();
+    try {
+      const cp = HTMLCanvasElement.prototype as any;
+      for (const k of ['width', 'height'] as const) {
+        const d = Object.getOwnPropertyDescriptor(cp, k); if (!d?.set || !d.get) continue;
+        Object.defineProperty(cp, k, { configurable: true, enumerable: d.enumerable, get: d.get, set(this: HTMLCanvasElement, v: number) {
+          d.set!.call(this, v);
+          if (this.width * this.height >= 4_000_000 && !origin.has(this)) {
+            // 呼叫的那一行（去掉這個檔案自己那幾層），只留檔名:行號
+            const at = (new Error().stack || '').split('\n').map(l => l.trim()).filter(l => l && !/stability/.test(l)).slice(1, 4)
+              .map(l => (l.match(/([\w.-]+\.(?:tsx?|js)):(\d+)/) || [])[0] || '').filter(Boolean).join('←');
+            origin.set(this, at || '?'); big.add(new WeakRef(this));
+          }
+        } });
+      }
+    } catch { /* 裝不上就不記 */ }
+    const topCanvases = () => {
+      const list: { c: HTMLCanvasElement; mb: number }[] = [];
+      for (const r of big) { const c = r.deref(); if (!c || !c.width) { big.delete(r); continue; } list.push({ c, mb: c.width * c.height * 4 / 1048576 }); }
+      list.sort((a, b) => b.mb - a.mb);
+      const total = Math.round(list.reduce((t, x) => t + x.mb, 0));
+      return `大畫布共 ${total}MB；最大：` + list.slice(0, 6).map(({ c, mb }) => `${c.width}×${c.height}（${mb.toFixed(0)}MB、${c.isConnected ? '畫面上' : '畫面外'}、${origin.get(c) || '?'}）`).join('；');
+    };
     /* 畫布記憶體用光時 iOS 的 getContext 會回傳 null（不是丟錯），之後的繪圖就會失敗。
-       這裡只記一筆「哪個尺寸的畫布拿不到」，行為完全不變；10 秒內只記一次 */
+       這裡記一筆「哪個尺寸的畫布拿不到」＋當時最大的幾張是誰，行為完全不變；10 秒內只記一次 */
     try {
       const proto = HTMLCanvasElement.prototype as any;
       const orig = proto.getContext;
@@ -35,7 +60,7 @@ export function startStability(where: () => string) {
         const ctx = orig.call(this, type, ...rest);
         if (!ctx && type === '2d' && this.width > 0 && this.height > 0) {
           const now = Date.now();
-          if (now - lastAt > 10_000) { lastAt = now; log(`⚠️ 畫布記憶體不足：${type} ${this.width}×${this.height} 拿不到繪圖環境（${where()}）`); }
+          if (now - lastAt > 10_000) { lastAt = now; log(`⚠️ 畫布記憶體不足：${type} ${this.width}×${this.height} 拿不到繪圖環境（${where()}）；${topCanvases()}`); }
         }
         return ctx;
       };

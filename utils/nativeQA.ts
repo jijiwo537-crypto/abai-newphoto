@@ -802,8 +802,19 @@ async function scenarioPro(run: string) {
         click(b); await sleep(700);
         const sl = visibleSliders()[0]; if (!sl) { lines.push(`✗ 「${name}」沒有滑桿`); allOk = false; continue; }
         const q = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] as number[] }); const f0 = q.frames, b0 = q.bakes.length;
+        const gs = ((globalThis as any).__globalCompStats ||= { render: [] as number[], fx: [] as number[] }); gs.liveRender ||= []; gs.liveFx ||= [];
+        const r0 = gs.render.length, x0 = gs.fx.length, lr0 = gs.liveRender.length, lf0 = gs.liveFx.length;
+        const rf = ((globalThis as any).__regionFxStats ||= [] as any[]); const rf0 = rf.length;
         const fl = await dragSlider(sl, 60);
         const shown = q.frames - f0, bakes = (q.bakes as number[]).slice(b0).sort((a, b) => a - b);
+        // 套了整體濾鏡時：每一格「重拼整張」跟「套整體濾鏡」各花多久（決定要優化哪一段）
+        const med = (a: number[]) => a.length ? a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)].toFixed(0) : '-';
+        const rr = (gs.render as number[]).slice(r0), xx = (gs.fx as number[]).slice(x0);
+        const lr = (gs.liveRender as number[]).slice(lr0), lf = (gs.liveFx as number[]).slice(lf0);
+        // 拼整張時每張照片的調節：花多久、走 GPU 還是 CPU、多大
+        const rfs = (rf as any[]).slice(rf0);
+        if (rfs.length) { const backs = [...new Set(rfs.map(x => x.backend))].join('/'); lines.push(`（${name}：照片調節 ${rfs.length} 次、中位 ${med(rfs.map(x => x.ms))}ms、走 ${backs}、寬 ${rfs[rfs.length - 1].w}px）`); }
+        if (rr.length || xx.length || lr.length || lf.length) lines.push(`（${name}：拖動中每格 重拼 ${lr.length} 次、中位 ${med(lr)}ms；套整體濾鏡 ${lf.length} 次、中位 ${med(lf)}ms｜放手後 重拼 ${rr.length} 次 ${med(rr)}ms、套濾鏡 ${xx.length} 次 ${med(xx)}ms）`);
         const bakeMed = bakes.length ? bakes[Math.floor(bakes.length / 2)].toFixed(0) : '-';
         const ok = smooth(fl) && shown >= 40; if (!ok) allOk = false;
         lines.push(`${ok ? '✓' : '✗'} ${name}：${fmt(fl)}；拖 60 格畫面實際換了 ${shown} 次；背景算色表中位 ${bakeMed}ms（${bakes.length} 次）`);
@@ -931,10 +942,8 @@ async function scenarioPro(run: string) {
       const r = await runNativeParity(c, FX_DEFS.map(d => d.id), line => log(`native parity ${line}`));
       return { ok: r.ok, detail: `${real1 ? `真實照片 ${real1.name}` : '合成照片'} ${c.width}×${c.height}：${r.detail}` };
     } },
-    { id: 'nativeObjectParity', name: '原生化：文字／符號／創意拼圖物件 網頁 vs 原生（在手機上比對）', run: async () => {
-      const { runObjectParity } = await import('./nativeObjectParityQA');
-      return runObjectParity(line => log(`native object parity ${line}`));
-    } },
+    /* 文字／符號／物件 網頁 vs 原生比對已移除：原生拼圖改用網頁引擎畫圖（原生 JavaScriptCore 沒有 JIT，慢約 100 倍），兩邊本來就是同一份畫法。
+       比對程式留在 utils/nativeObjectParityQA.ts，日後需要再接回來 */
     { id: 'tuneCollage', name: '流暢度：創意拼圖，單張照片拖調節（對照）', run: photoTune(enterTool(TOOL_ENTRY.collage), false, true) },
     { id: 'fxAfterTuneCollage', name: '穩定性：創意拼圖，四張各套濾鏡＋調節後，單張連按前面 8 個特效', run: fxAfterTune },
     { id: 'deepEdit', name: '全面操作：修圖（每個分頁、每個工具、每個滑桿）', run: explore(enterTool(TOOL_ENTRY.edit), () => photos(1), 120, { flowName: '流暢度：修圖' }) },
@@ -970,7 +979,9 @@ async function scenarioPro(run: string) {
     st.results.push(res);
     for (const x of r.extra || []) st.results.push({ round, id: step.id + ':flow', name: x.name, ok: x.ok, detail: x.detail });
     st.current = null; proSave(st);
-    note(`${r.skipped ? '⏭' : r.ok ? '✅' : '❌'} ${step.name}（第 ${round} 輪）　${res.sec} 秒；網頁畫布最高 ${res.canvasMB}MB、回主頁後還佔 ${res.canvasAfterMB}MB；App 程序可用記憶體最低 ${res.minMB ?? '?'}MB；${r.detail}`);
+    // 回主頁後還佔很多：列出最大的 3 張是誰（尺寸、在不在畫面上、標記），一次看出哪個功能沒放掉
+    const leak = (res.canvasAfterMB ?? 0) > 50 ? `；還佔著的最大 3 張：${((window as any).__qaCanvases?.() ?? []).slice(0, 3).join('｜')}` : '';
+    note(`${r.skipped ? '⏭' : r.ok ? '✅' : '❌'} ${step.name}（第 ${round} 輪）　${res.sec} 秒；網頁畫布最高 ${res.canvasMB}MB、回主頁後還佔 ${res.canvasAfterMB}MB${leak}；App 程序可用記憶體最低 ${res.minMB ?? '?'}MB；${r.detail}`);
     for (const x of r.extra || []) note(`${x.ok ? '✅' : '❌'} ${x.name}（第 ${round} 輪）　${x.detail}`);
   }
   const endMB = await memMB();

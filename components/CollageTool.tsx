@@ -9,6 +9,9 @@ import { snapHaptic } from '../utils/haptics';
 import { hsvToHex, hexToHsv } from '../utils/hsv';
 import { canvasToUrl, revokeUrl, revokeUrlsLater } from '../utils/blobUrl';
 import { nativeImage } from '../utils/nativeImage';
+import { isNative } from '../utils/isNative';
+import { stabilityLog } from '../utils/stability';
+import { exportTiled, lastTiledFailure } from '../utils/tiledExport';
 import { frameBudgetOk, runMeasured } from '../utils/frameBudget';
 import { isMobileDevice, MOBILE_MAX_PIXELS } from '../utils/exportLimits';
 import { reframeBasePhoto } from '../utils/reframeBasePhoto';
@@ -149,6 +152,7 @@ const warmedPatternIcons=new Set<string>();
 
 import { pushHistory as pushHistoryEntry } from '../utils/history';
 import { randomHoles } from '../utils/collageHoleGen';
+import { markSourceDirtyRect } from '../utils/lutGpu';
 import { switchLayout, occupancySlider, occupancyFromSlider, occupancyLabel, CANVAS_RATIO_BUTTONS, ratioButtonActive, nextCanvasRatio, customMaskTransform, placeBasePhoto, pickPattern, rotateAllHoles } from '../utils/collageActions';
 import { AROUND, FULL, type CanvasRatio, CANVAS_RATIO_VALUES, isCanvasRatio, canvasRatioValue, cropSizeToRatio, aroundK, aroundB, maskDims, layoutGeometry, collageSizeOf, creativePreviewFit, resolveMaskPhotoTransform } from '../utils/collageGeometry';
 export { creativePreviewFit, resolveMaskPhotoTransform };
@@ -2639,6 +2643,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
      不然按「繼續編輯」回去時再長一次，iPhone 可能直接把 App 重開（又播一次開場動畫） */
   useEffect(() => { if (saveState !== 'success') return; const t = setTimeout(() => trimMemory('background'), 400); return () => clearTimeout(t); }, [saveState]);
   const [finalImage, setFinalImage] = useState<string | null>(null);
+  /** 存好那一頁顯示用的小張（分塊存檔的成品太大時才有；存到相簿的永遠是 finalImage） */
+  const [finalPreview, setFinalPreview] = useState<string | null>(null);
+  const finalPreviewRef = useRef<string | null>(null);
   /** 成品是影片還是圖片 —— 完成頁要換成 <video>，副檔名也不一樣 */
   const [finalIsVideo, setFinalIsVideo] = useState(false);
   /* 成品是 blob 網址：換一張新的之前先回收，離開時也要回收 */
@@ -2646,7 +2653,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /* 離開時晚一點再回收：導出紀錄的縮圖與分享用的檔案都是非同步去讀這個
      網址的，按下儲存後馬上離開的話會來不及讀完。 */
   // 計時器在 utils/blobUrl 裡跑：寫在這裡的話會抓住整個元件（所有像素），離開後 15 秒都放不掉
-  useEffect(() => () => revokeUrlsLater([finalUrlRef.current], 15000), []);
+  useEffect(() => () => revokeUrlsLater([finalUrlRef.current, finalPreviewRef.current], 15000), []);
   const [, setForceRender] = useState(0);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -5622,7 +5629,21 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const globalOverlay = useRef<HTMLCanvasElement | null>(null), globalSettle = useRef(0), globalDrag = useRef<HTMLCanvasElement | null>(null);
   const hideGlobalOverlay = () => { const o = globalOverlay.current; if (o) { o.style.display = 'none'; o.remove(); globalOverlay.current = null; } };
   /** 調整「全部照片」時蓋在預覽上的那一層。做不到（還沒有拼好的那張、畫面放大中…）就回 false，照原本的方式畫 */
-  const showGlobalOverlay = (gfx: PhotoFx, recompose = false): boolean => {
+  /** 只調一張照片時：拼好的整張圖上那一張會變的範圍（那一格＋無縫羽化最多伸進鄰格的寬度＋邊緣 4px）。
+   *  GPU 上的來源只重傳這一塊（見 utils/lutGpu markSourceDirtyRect），結果跟整張重傳逐位元相同 */
+  const photoDirtyRect = (index: number, sC: number) => {
+    const region = photoRegionRef.current, t = imageTransform;
+    if (!region || !imageState || !t) return null;
+    const offsC = layoutGeometry(layout, imageState.baseW * sC, imageState.baseH * sC, maskScaleValue.current, canvasRatio);
+    const rw = t.w * sC, rh = t.h * sC, rects = regionRects(region, rw, rh), r = rects[index];
+    if (!r) return null;
+    // 無縫羽化最寬＝最小那一格短邊的 25%（seamGeometry：.012＋.238）；沒開無縫也留著，寧可多傳一點
+    const smallest = Math.min(...rects.map(q => Math.min(q.w * rw, q.h * rh)));
+    const pad = smallest * 0.25 + 4;
+    const x = offsC.ix + t.x * sC + r.x * rw - pad, y = offsC.iy + t.y * sC + r.y * rh - pad;
+    return { x, y, w: r.w * rw + pad * 2, h: r.h * rh + pad * 2 };
+  };
+  const showGlobalOverlay = (gfx: PhotoFx, recompose = false, dirtyIndex = -1): boolean => {
     const main = canvasRef.current, comp = globalComp.current;
     if (!main || !comp || !comp.sC || viewT.k !== 1 || !main.parentElement || !hasPhotoFx(gfx)) return false;
     let src = comp.canvas;
@@ -5635,15 +5656,21 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const drag = (globalDrag.current ??= document.createElement('canvas'));
       photoRegionRef.current = { ...region, globalFx: undefined };
       globalInner.current = true; forceFullPreviewRef.current = true;
+      const tR = performance.now();
       try { renderScene(drag, comp.sC, true); } catch { return false; }
       finally { globalInner.current = false; forceFullPreviewRef.current = keepForce; photoRegionRef.current = keep; }
+      ((globalThis as any).__globalCompStats ||= { render: [], fx: [], liveRender: [], liveFx: [] }).liveRender ||= [];
+      (globalThis as any).__globalCompStats.liveRender.push(performance.now() - tR);
       forgetPhotoFxSource(drag); markDirectSource(drag); src = drag;
+      // 只調了一張照片：GPU 只重傳那一張的範圍（其他地方跟上一格一模一樣）
+      if (dirtyIndex >= 0) { const d = photoDirtyRect(dirtyIndex, comp.sC); if (d) markSourceDirtyRect(drag, d); }
       comp.key = 'stale';                                            // 下一次正式重畫一定重拼
     }
     const t1 = performance.now();
     const out = (globalOut.current ??= document.createElement('canvas'));
     let G: HTMLCanvasElement;
     try { G = applyPhotoFx(src, src.width, src.height, gfx, { cacheSource: true, gpuSurface: true, out, liveStrength: true }); } catch { return false; }
+    { const gs = ((globalThis as any).__globalCompStats ||= { render: [], fx: [] }); (gs.liveFx ||= []).push(performance.now() - t1); }
     if (G.isConnected && G !== globalOverlay.current) return false;      // 別處正在顯示的畫布，不搶
     if (globalOverlay.current && globalOverlay.current !== G) hideGlobalOverlay();
     placeOverMain(G, main); G.style.display = '';
@@ -5779,7 +5806,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const canvas = (mainLike && globalComp.current?.canvas) || document.createElement('canvas');
       const keepForce = forceFullPreviewRef.current;
       globalInner.current = true; forceFullPreviewRef.current = true;
+      const tRender = performance.now();
       try { renderScene(canvas, sC, mainLike); } finally { globalInner.current = false; forceFullPreviewRef.current = keepForce; }
+      /* 專業測試量流暢度用：重拼整張花多久（整體濾鏡＋拖單張調節時，每一格都會走到這裡） */
+      ((globalThis as any).__globalCompStats ||= { render: [], fx: [] }).render.push(performance.now() - tRender);
       forgetPhotoFxSource(canvas);
       /* 拼好的這張直接從畫布傳上 GPU（GPU 對 GPU），不要整張 getImageData 讀回 CPU 再傳上去 ——
          讀回那一下（一張螢幕大小的圖，手機上幾百毫秒）就是「滑桿剛開始拖時畫面卡一下」。
@@ -5806,7 +5836,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       });
     }
     const reuse = stale || globalLast.current?.key === gKey;
+    const tFx = performance.now();
     const G = reuse ? globalLast.current!.G : applyPhotoFx(comp.canvas, comp.canvas.width, comp.canvas.height, gfx, { cacheSource: true, gpuSurface: true, out });
+    if (!reuse) ((globalThis as any).__globalCompStats ||= { render: [], fx: [] }).fx.push(performance.now() - tFx);
     /* 拼好的圖已經在 GPU 上了：CPU 那份讀回的像素（最大幾十 MB）不要留著 */
     if (!reuse) releasePhotoFxReadbacks(comp.canvas);
     if (!stale) globalLast.current = { key: gKey, G };
@@ -6350,10 +6382,19 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if(import.meta.env.DEV&&stageRef.current)stageRef.current.dataset.photoTransforms=JSON.stringify(photoRegionRef.current?.photos.map(p=>({src:p.src,zoom:p.zoom||1,x:p.offsetX||0,y:p.offsetY||0})));
   };
   renderToCanvasRef.current = renderToCanvas;
+  /** 分塊存檔畫一塊：成品座標的 win 那一塊畫進 c（c 會被設成 win 的大小）。跟整張存走同一條 renderToCanvas */
+  const renderTileRef = useRef((c: HTMLCanvasElement, scale: number, win: { x: number; y: number; w: number; h: number }) => {
+    const prior = hideChromeRef.current;
+    try { sceneTileWindow.current = win; hideChromeRef.current = true; renderToCanvasRef.current(c, scale); }
+    finally { sceneTileWindow.current = null; hideChromeRef.current = prior; lastPatternPaintRef.current = null; }
+  });
   /* 開發模式專用的探針（正式版沒有）：原生比對測試拿「CollageTool 自己存檔畫的那張」跟「作品狀態」，
      驗證 utils/collageSceneEnv＋renderCollageScene 畫出來逐像素相同（tests/native-parity/scene/） */
   if (import.meta.env.DEV) (window as any).__abaiCreativeProbe = {
     render: (scale: number) => { const cv = document.createElement('canvas'); renderToCanvas(cv, scale, false); return cv; },
+    renderTile: (scale: number, win: { x: number; y: number; w: number; h: number }) => { const cv = document.createElement('canvas'); renderTileRef.current(cv, scale, win); return cv; },
+    /* 測試用：改照片區的設定（例如打開無縫），比對各種作品 */
+    patchRegion: (patch: any) => setPhotoRegion((r: any) => r ? { ...r, ...patch } : r),
     state: () => ({ ...envSrcRef.current, holes, objects: objectsRef.current, imageState }),
     decodedRegionPhotos: decodedRegionPhotos.current,
     fxCanvasOf,
@@ -7117,6 +7158,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       /* 交給成品頁之前先確認真的播得出來：播不出來就明確報錯，不要顯示一個空白的成功畫面 */
       if(!(await isPlayableVideo(blob)))throw Error('影片輸出失敗，請換一個畫質或稍後再試');
       revokeUrl(finalUrlRef.current);
+      revokeUrl(finalPreviewRef.current); finalPreviewRef.current = null; setFinalPreview(null);
       const url = URL.createObjectURL(blob);
       finalUrlRef.current = url;
       setFinalIsVideo(true);
@@ -7139,16 +7181,45 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        ‧ 成品需要多少：跟存檔同一條算式算出成品倍率，照片在成品裡實際佔多大（含格子裡的放大）；
        ‧ 預覽需要多少：目前畫面的倍率（含雙指放大）換成螢幕的實際像素；
      兩者取大。存檔前一定會先等它補齊，所以存出來的成品照樣是完整的清晰度。 */
-  const exportScaleNow = () => {
+  /* 分塊存檔（見 utils/tiledExport）：在 App 裡，成品一塊一塊畫、交給原生拼起來，
+     不再受網頁單張畫布 4096／1600 萬像素的限制 —— 照片原本多清楚就存多清楚（長邊最多 8192、最多 4000 萬像素）。
+     只有「每一塊各畫各的、結果跟整張畫一模一樣」的作品才走：
+       ‧ 不含影片；‧ 整體那一層只有逐點的調色（光暈、暗角這類看整張的效果要整張算）；
+       ‧ 背景遮罩取樣周圍的距離在每塊多畫的邊（margin）以內。
+     其他情況、或分塊時任何一步不行，都照原本整張的方式存 */
+  const TILED_MAX_DIM = 8192, TILED_MAX_PIXELS = 40_000_000, TILE_MARGIN_MAX = 512;
+  const tiledPlan = (scale: number): { margin: number } | null => {
+    if (!isNative()) return null;
+    const st = imageStateRef.current, region = photoRegionRef.current;
+    if (!st || isVideoEl(st.img) || objectsRef.current.some(o => isVideoEl(o.img))) return null;
+    const gfx = simple && region?.globalFx && hasPhotoFx(region.globalFx as PhotoFx) ? region.globalFx as PhotoFx : null;
+    if (gfx) {
+      const colourKeys = new Set(['lut', 'lutAmount', ...ADJUST_KEYS.map(([k]) => k as string)]);
+      if (!Object.entries(gfx).every(([k, v]) => colourKeys.has(k) || !v)) return null;
+    }
+    const reach = objectsRef.current.reduce((r, o) => o.type === 'shape' && isBackdropMask(o.kind) ? Math.max(r, maskSampleReach(o.kind, o.w, o.h, o) * scale) : r, 0);
+    const margin = Math.ceil(Math.max(64, reach + 8));
+    return margin <= TILE_MARGIN_MAX ? { margin } : null;
+  };
+  /** 成品倍率：tiled 時不吃網頁單張畫布的上限，改成分塊存檔的上限 */
+  const exportFactor = (tiled: boolean) => {
     const st = imageStateRef.current;
     if (!st || !st.baseW) return 1;
     const rawSize = collageSizeOf(layout, st.originalW, st.originalH, maskScale, canvasRatio);
     const rawLong = Math.max(rawSize.w, rawSize.h);
+    const maxDim = tiled ? TILED_MAX_DIM : MAX_FINAL_DIM, maxPx = tiled ? TILED_MAX_PIXELS : MAX_EXPORT_PIXELS;
     let f = rawLong > 0 && rawLong < EXPORT_MIN_DIM ? EXPORT_MIN_DIM / rawLong : 1.0;
-    if (rawLong * f > MAX_FINAL_DIM) f = MAX_FINAL_DIM / rawLong;
+    if (rawLong * f > maxDim) f = maxDim / rawLong;
     const area = rawSize.w * f * rawSize.h * f;
-    if (area > MAX_EXPORT_PIXELS) f *= Math.sqrt(MAX_EXPORT_PIXELS / area);
-    return Math.floor(st.originalW * f) / st.baseW;
+    if (area > maxPx) f *= Math.sqrt(maxPx / area);
+    return f;
+  };
+  /* 編輯中背景補的照片解析度照「整張存」的成品算（不為了分塊存檔把照片都留成大張，編輯時記憶體不變）；
+     按儲存時才把照片補到分塊成品需要的程度（見 handleSave） */
+  const exportScaleNow = () => {
+    const st = imageStateRef.current;
+    if (!st || !st.baseW) return 1;
+    return Math.floor(st.originalW * exportFactor(false)) / st.baseW;
   };
   /** 每張照片（用原始檔的網址當代號）在倍率 scale 下需要的長邊 */
   const tierNeeds = (scale: number) => {
@@ -7245,8 +7316,50 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         /* 有換上新的那張的話等兩格：物件身上的照片是 React 的狀態，要等它真的換好，下面才畫得到新的 */
         /* 存檔多要 25%：照片要再縮一次才畫進成品，來源只比成品大一點點的話，兩次縮小會讓細節略軟
            （實測少約 6% 的銳利度）。多留這一截，成品就跟用大張原圖畫的一樣清楚 */
-        if (await ensureTiersRef.current(exportScaleNow() * 1.25, true)) await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
         const { originalW, originalH, baseW, baseH } = imageState;
+        /* 分塊存檔（見 tiledPlan）：成品可以比網頁單張畫布的上限大。記憶體不夠時面積往下收，收到不比整張存大就不用分塊 */
+        let tiled: { margin: number; scale: number; W: number; H: number } | null = null;
+        try {
+          const small = exportFactor(false);
+          let big = exportFactor(true);
+          if (big > small * 1.01) {
+            const api = await nativeImage();
+            const avail = api ? (await api.memory()).available : 0;
+            const raw = collageSizeOf(layout, originalW, originalH, maskScale, canvasRatio);
+            /* 照片補到成品解析度（解開後約 成品像素×4×2）＋每塊的畫布和暫存（約 1600 萬像素×4×4），留 2 倍餘裕 */
+            if (avail > 0) {
+              const fitPx = (avail / 2 - 16_000_000 * 4 * 4) / 8;
+              const area = raw.w * big * raw.h * big;
+              if (fitPx < area) big *= Math.sqrt(Math.max(0, fitPx) / area);
+            }
+            if (big > small * 1.01) {
+              const scale = Math.floor(originalW * big) / baseW;
+              const plan = tiledPlan(scale);
+              if (plan) {
+                const g = layoutGeometry(layout, baseW * scale, baseH * scale, maskScale, canvasRatio);
+                tiled = { margin: plan.margin, scale, W: Math.max(1, g.cw | 0), H: Math.max(1, g.ch | 0) };
+              }
+            }
+          }
+        } catch { tiled = null; }
+        if (await ensureTiersRef.current((tiled ? tiled.scale : exportScaleNow()) * 1.25, true)) await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        if (tiled) {
+          animRef.current = null;
+          const t = tiled;
+          const res = await exportTiled(t.W, t.H, t.margin, (c, win) => renderTileRef.current(c, t.scale, win), imageExportFormat === 'jpg' ? 'jpeg' : imageExportFormat, imageExportFormat === 'jpg' ? 1 : 0.97);
+          releaseExportFx();
+          if (res) {
+            stabilityLog(`ℹ️ 創意拼圖分塊存檔：${t.W}×${t.H}（${(t.W * t.H / 1e6).toFixed(1)}MP）`);
+            revokeUrl(finalUrlRef.current);
+            revokeUrl(finalPreviewRef.current); finalPreviewRef.current = res.preview; setFinalPreview(res.preview);
+            finalUrlRef.current = res.url;
+            setFinalImage(res.url);
+            setSaveState('success');
+            return;
+          }
+          stabilityLog(`創意拼圖分塊存檔沒成功，改用整張存（${t.W}×${t.H}）：${lastTiledFailure}`);
+          // 照片可能補得比整張存需要的大：不影響畫質，下面照原本的方式存
+        }
         
         // 1. 用原解析度算拼圖的總尺寸
         const rawSize = collageSizeOf(layout, originalW, originalH, maskScale, canvasRatio);
@@ -7295,6 +7408,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         // 兩條路都轉不出來（見 canvasToUrl）——當成失敗收掉，不要停在「正在存檔」
         if (!url) throw new Error('導出的圖轉不出來');
         revokeUrl(finalUrlRef.current);
+        revokeUrl(finalPreviewRef.current); finalPreviewRef.current = null; setFinalPreview(null);
         finalUrlRef.current = url;
         setFinalImage(url);
         setSaveState('success');
@@ -7748,7 +7862,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                 />
               ) : (
                 <img 
-                  src={finalImage} 
+                  src={finalPreview || finalImage} 
                   alt="Final Result" 
                   className="max-w-full max-h-[60vh] object-contain allow-callout relative z-10" 
                 />
@@ -9214,7 +9328,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                     const gfx = simple && 'fx' in d && nextRegion.globalFx && hasPhotoFx(nextRegion.globalFx as PhotoFx) ? nextRegion.globalFx as PhotoFx : null;
                     if (gfx) {
                       photoRegionRef.current = nextRegion;
-                      if (showGlobalOverlay(gfx, true)) {
+                      if (showGlobalOverlay(gfx, true, editRegionIndex)) {
                         if (globalSettle.current) clearTimeout(globalSettle.current);
                         globalSettle.current = window.setTimeout(() => { globalSettle.current = 0; hideGlobalOverlay(); globalLast.current = null; commitRegion(photoRegionRef.current!, true); }, 280);
                         return;

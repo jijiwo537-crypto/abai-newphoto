@@ -656,9 +656,11 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
       // 常駐的合成器就默默顯示沒變的圖
       const capturingPhoto=regionWarmStage.current?.index===i;
       if (!original || (!capturingPhoto&&(!p.fx || !hasPhotoFx(p.fx)) && !(isMain&&objEditImage&&regionBlendTool.current&&i===(selectedRegionPhotoRef.current??0)))) return p;
-      const fxStarted = import.meta.env.DEV ? performance.now() : 0;
+      const fxStarted = performance.now();
       const onPx=Math.max(Math.abs(imageTransform.w),Math.abs(imageTransform.h))*s;
       const processed = fxCanvasOf({...p,id:`region-fx-${i}@${p.src}`,img:original}, isMain,onPx);
+      /* 專業測試量流暢度用：每張照片的調節（拼整張時）花多久、走哪條路（GPU／CPU） */
+      { const q=((globalThis as any).__regionFxStats||=[] as any[]);q.push({ms:performance.now()-fxStarted,backend:(processed as HTMLCanvasElement|null)?.dataset?.colorBackend||'?',w:(processed as any)?.width||0});if(q.length>400)q.splice(0,200); }
       if (import.meta.env.DEV && isMain && processed) {
         targetCanvas.dataset.regionBlendReady=String(regionBlend.current?.isReady);
         targetCanvas.dataset.regionFxSize=JSON.stringify([(processed as HTMLCanvasElement).width,(processed as HTMLCanvasElement).height]);
@@ -676,14 +678,17 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
         const rev = processed.dataset.seamRevision || '';
         const id = `region-fx-${i}@${p.src}`;
         const cached = isMain ? seamFlats.current.get(id) : undefined;
+        /* 存檔：分塊存時每一塊都會走到這裡。同一張特效結果只複製一次，後面幾塊沿用（不然塊越多、照片的複本越多，記憶體一路疊上去） */
+        const exportHit = !isMain ? (exportFlats.current as HTMLCanvasElement[]).find(c => (c as any).__seamSrc === processed && c.width === processed.width && c.height === processed.height) : undefined;
         let flat: HTMLCanvasElement;
-        if (cached && cached.rev === rev && rev && cached.canvas.width === processed.width && cached.canvas.height === processed.height) flat = cached.canvas;
+        if (exportHit) flat = exportHit;
+        else if (cached && cached.rev === rev && rev && cached.canvas.width === processed.width && cached.canvas.height === processed.height) flat = cached.canvas;
         else {
           flat = cached?.canvas || document.createElement('canvas');
           if (flat.width !== processed.width) flat.width = processed.width; if (flat.height !== processed.height) flat.height = processed.height;
           const fg = flat.getContext('2d')!; fg.globalCompositeOperation = 'copy'; fg.drawImage(processed, 0, 0); fg.globalCompositeOperation = 'source-over';
           flat.dataset.seamRevision = rev || ('flat' + Math.random());
-          if (isMain) seamFlats.current.set(id, { rev, canvas: flat }); else exportFlats.current.push(flat);
+          if (isMain) seamFlats.current.set(id, { rev, canvas: flat }); else { (flat as any).__seamSrc = processed; exportFlats.current.push(flat); }
         }
         const src=`region-processed-${i}@${p.src}@${JSON.stringify(p.fx)}@flat${flat.width}x${flat.height}@${flat.dataset.seamRevision}`;
         regionDecoded.set(src, flat as unknown as HTMLImageElement);

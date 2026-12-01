@@ -25,6 +25,11 @@ import {CollageExportOptions,openCollageExportMenu} from './CollageExportOptions
 import { openGlassMenu } from '../utils/nativeGlass';
 import {collageVideoMime,type CollageVideoFormat,videoScaleFor,videoBitrateFor} from '../utils/collageVideoFormat';
 import {exportHeic} from '../utils/heicExport';
+import { isMobileDevice, MOBILE_MAX_PIXELS } from '../utils/exportLimits';
+import { exportTiled, lastTiledFailure, tiledEmulated } from '../utils/tiledExport';
+import { isNative } from '../utils/isNative';
+import { nativeImage } from '../utils/nativeImage';
+import { stabilityLog } from '../utils/stability';
 import { idleDefaults, idleSpeedToUi, idleSpeedFromUi, glintSpeedToUi, glintSpeedFromUi, glintZoomSpeedToUi, glintZoomSpeedFromUi, blinkSpeedToUi, blinkSpeedFromUi, delayToUi, delayFromUi, holdToUi, holdFromUi, hasSpeedRange, rangedSpeedToUi, rangedSpeedFromUi, entrySpeedDefaultUi, SHARED_MID, toShared, fromShared, actualOnScale, floorActual } from '../utils/animationDefaults';
 import { ArrowLeft, ChevronLeft, Download, Plus, Trash2, RotateCw, Sliders, SlidersHorizontal, LayoutGrid, Sparkles, Asterisk, MoveUp, MoveDown, Check, RefreshCw, Maximize2, Move, Smartphone, Image as ImageIcon, Crop, Palette, Magnet, Type, Bold, Italic, Underline, Copy, GalleryHorizontal, ChevronRight, Heart, Circle, Square, Star, Hexagon, Blocks, MessageCircle, Bookmark, Volume2, VolumeX, Shapes, Film, Play, Pause } from 'lucide-react';
 import { Icon } from './Icon';
@@ -10801,6 +10806,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   /** 每一頁匯出的是圖片還是影片（有影片圖層的那一頁會輸出影片） */
   const [finalKinds, setFinalKinds] = useState<('image' | 'video')[]>([]);
   const finalImagesRef = useRef<string[]>([]);
+  /** 分塊存的頁：成品網址 → 顯示用的小張（存到相簿的永遠是原尺寸） */
+  const [finalPreviews, setFinalPreviews] = useState<Record<string, string>>({});
+  const finalPreviewsRef = useRef<Record<string, string>>({});
   const resultStripRef = useRef<HTMLDivElement>(null);
 
   /** 匯出完成的預覽一定要從第一頁開始，不要停在剛才編輯的那一頁。 */
@@ -10846,10 +10854,12 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const clearFinalImages = useCallback(() => {
     finalImagesRef.current.forEach(u => URL.revokeObjectURL(u));
     finalImagesRef.current = [];
+    Object.keys(finalPreviewsRef.current).map(k => finalPreviewsRef.current[k]).forEach(u => URL.revokeObjectURL(u));
+    finalPreviewsRef.current = {}; setFinalPreviews({});
     setFinalImages([]);
     setFinalKinds([]);
   }, []);
-  useEffect(() => () => { finalImagesRef.current.forEach(u => URL.revokeObjectURL(u)); }, []);
+  useEffect(() => () => { finalImagesRef.current.forEach(u => URL.revokeObjectURL(u)); Object.keys(finalPreviewsRef.current).map(k => finalPreviewsRef.current[k]).forEach(u => URL.revokeObjectURL(u)); }, []);
   /** 頁面順序模式：操作欄往下滑、畫布往下移到中央、每一頁下面出現握把與刪除鍵 */
   const pagesMode = activeTab === 'pages';
   // 移位的頁面、照片和向量線條每一格用同一個姿態。各自用 CSS 過渡的話，會在不同的提交或合成畫格開始
@@ -15862,8 +15872,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
    * 去錄一段完整的影片（實測 8 秒），而 IgPreview 拿到影片網址是塞進 <img>，
    * 結果就是**有影片時 IG 預覽整片空白**、離開拼圖也要多等好幾秒。
    */
+  /* 開發模式探針：分塊存檔比對（tests/native-parity/scene/layout-tiled.cjs）直接叫匯出拿每一頁的網址 */
   const handleExport = async (
-    opts?: { silent?: boolean; previewWidth?: number; stillOnly?: boolean; live?: boolean },
+    opts?: { silent?: boolean; previewWidth?: number; stillOnly?: boolean; live?: boolean; noTile?: boolean },
   ): Promise<{ urls: string[]; kinds: ('image' | 'video')[]; live?: LivePage[] } | void> => {
     if (pages.length === 0) return;
     const silent = !!opts?.silent;
@@ -15926,9 +15937,32 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       }
       const wanted = sourceWidths.length ? Math.max(...sourceWidths) : 1800;
       // 每一頁各自輸出一張畫布，所以上限不再被頁數瓜分
-      const targetW = opts?.previewWidth
+      /* 分塊存檔（見 utils/tiledExport）：App 裡、正式存檔、整份沒有影片和動畫時，每一頁一塊一塊畫、交給原生拼成一張，
+         不受網頁單張畫布的上限（寬可以到照片需要的程度，長邊 ≤ 8192、≤ 4000 萬像素）。
+         分塊時任何一步不行（暫存畫布超過上限、記憶體不夠）就整個改回原本的大小重來一次 */
+      const singleMaxPx = isMobileDevice() ? MOBILE_MAX_PIXELS : 20_000_000;
+      const emulateTiles = import.meta.env.DEV && tiledEmulated();   // 開發模式的比對頁：分塊在網頁裡拼（見 utils/tiledExport）
+      let canTile = !opts?.noTile && !live && (emulateTiles || (!opts?.previewWidth && !silent && isNative()))
+        && !floatingImages.some(f => f.isVideo || hasConfiguredMotion(f)) && !pages.some(pg => pg.layouts.some(l => layoutHasMotion(l)));
+      if (canTile && !emulateTiles) {
+        try {
+          const api = await nativeImage();
+          const avail = api ? (await api.memory()).available : 0;
+          // 每塊的畫布和暫存（約 1600 萬像素×4×6），留 2 倍餘裕；量不到就不分塊
+          if (!api || !(avail > 16_000_000 * 4 * 6 * 2)) canTile = false;
+        } catch { canTile = false; }
+      }
+      let targetW = opts?.previewWidth
         ? Math.max(320, Math.round(opts.previewWidth))
-        : Math.max(1800, Math.min(4096, Math.round(wanted)));
+        : Math.max(1800, Math.min(canTile ? 8192 : 4096, Math.round(wanted)));
+      /* 面積上限：寬 4096 時直式 9:16 的高是 7281，整張近 3000 萬像素，超過 iPhone 單張畫布的上限（約 1677 萬）——
+         超過時不會報錯，只會畫不出東西、存檔失敗。高寬比照預覽算，寬往下收到面積在上限內（電腦 2000 萬、手機 1600 萬；分塊 4000 萬） */
+      {
+        const ratio = previewW > 0 ? previewH / previewW : 1;
+        const maxPx = canTile ? 40_000_000 : singleMaxPx;
+        if (targetW * targetW * ratio > maxPx) targetW = Math.max(320, Math.floor(Math.sqrt(maxPx / ratio)));
+        if (canTile && targetW * ratio > 8192) targetW = Math.max(320, Math.floor(8192 / ratio));
+      }
       let targetH = targetW;
 
       if (selectedRatio === '1:1') {
@@ -15954,9 +15988,13 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
          在 IG 預覽（顯示的就是這張匯出圖）下緣看到的那條白線就是它。
          往下取整之後畫布永遠不會比內容高，白線不可能出現。 */
       targetH = Math.floor(previewH * scaleFactor);
+      /** 這一輪每一頁都分塊畫（只有整張超過單張畫布上限時才需要） */
+      const tiled = canTile && (targetW * targetH > singleMaxPx || emulateTiles);
 
-      canvas.width = targetW;
-      canvas.height = targetH;
+      if (!tiled) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
 
       // 每個物件仍然用「整條頁面帶」的座標計算，畫的時候再把畫布平移到該頁，
       // 所以被拖到隔壁頁的東西一樣會正確接續過去。
@@ -16515,6 +16553,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       setVideoLabel('正在匯出成品');
       const urls: string[] = [];
       const kinds: ('image' | 'video')[] = [];
+      /** 分塊存的那幾頁：存好頁面顯示用的小張（成品太大，網頁整張解開很吃記憶體） */
+      const previewOf: Record<string, string> = {};
       /**
        * 這一頁上面真的有影片嗎。
        * 留 0.5px 的容差：滿版的影片剛好切齊頁面邊界，浮點誤差會讓隔壁那一頁
@@ -16557,6 +16597,35 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           kinds.push('video');
           continue;
         }
+        if (tiled) {
+          const pg = pages[pageIdx];
+          const onPageT = drawJobs.filter(job => !(job.maxX <= pageLeft || job.minX >= pageLeft + targetW));
+          const res = await exportTiled(targetW, targetH, 16, async (tc, win) => {
+            tc.width = win.w; tc.height = win.h;
+            const g = get2dWide(tc)!;
+            g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+            g.translate(-win.x, -win.y);
+            g.fillStyle = pg.bgColor || '#ffffff';
+            g.fillRect(0, 0, targetW, targetH);
+            paintPattern(g, targetW, targetH, pagePattern(pg));
+            g.save();
+            g.translate(-pageLeft, 0);
+            // 只畫碰得到這一塊的圖層；照片每塊各讀一次（不同時留著整頁的原圖，記憶體跟整張存一樣）
+            const jobs = onPageT.filter(job => !(job.maxX <= pageLeft + win.x || job.minX >= pageLeft + win.x + win.w));
+            for (const [n, job] of jobs.entries()) { prefetchExportImage(jobs[n + 1]?.firstUrl); await job.run(g); }
+            g.restore();
+          }, imageExportFormat === 'jpg' ? 'jpeg' : imageExportFormat, imageExportFormat === 'jpg' ? 1 : 0.97);
+          if (!res) {
+            stabilityLog(`版面分塊存檔沒成功，改用整張存（${targetW}×${targetH}）：${lastTiledFailure}`);
+            dropUrls(urls); Object.keys(previewOf).map(k => previewOf[k]).forEach(u => { try { URL.revokeObjectURL(u); } catch { /* ignore */ } });
+            return handleExport({ ...opts, noTile: true });
+          }
+          stabilityLog(`ℹ️ 版面分塊存檔：第 ${pageIdx + 1} 頁 ${targetW}×${targetH}（${(targetW * targetH / 1e6).toFixed(1)}MP）`);
+          urls.push(res.url);
+          if (res.preview) previewOf[res.url] = res.preview;
+          kinds.push('image');
+          continue;
+        }
         canvas.width = targetW;
         canvas.height = targetH;
         ctx.clearRect(0, 0, targetW, targetH);
@@ -16591,6 +16660,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
          成品直接丟掉（畫面早就退回 idle 了，這裡不要再去動它）。 */
       if (cancelled()) { dropUrls(urls); return; }
       finalImagesRef.current.forEach(u => URL.revokeObjectURL(u));
+      Object.keys(finalPreviewsRef.current).map(k => finalPreviewsRef.current[k]).forEach(u => URL.revokeObjectURL(u));
+      finalPreviewsRef.current = previewOf; setFinalPreviews(previewOf);
       finalImagesRef.current = urls;
       setFinalImages(urls);
       setFinalKinds(kinds);
@@ -16610,6 +16681,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       if (!live) exportImgCache.current.clear();
     }
   };
+  /* 開發模式探針：分塊存檔比對（tests/native-parity/scene/layout-tiled.cjs）直接叫匯出拿每一頁的網址 */
+  if (import.meta.env.DEV) (window as any).__abaiLayoutExportProbe = handleExport;
 
   return (
     <div ref={gridRootRef} className="safe-top flex flex-col w-full h-[100dvh] bg-black text-white relative font-sans overflow-hidden">
@@ -16785,7 +16858,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                         />
                       ) : (
                         <img
-                          src={src}
+                          src={finalPreviews[src] || src}
                           alt={`Final Result ${i + 1}`}
                           className="max-w-[80vw] max-h-[52vh] md:max-w-[38vh] object-contain allow-callout relative z-10"
                         />
