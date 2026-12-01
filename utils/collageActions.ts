@@ -73,3 +73,54 @@ export function occupancySlider(layout: string, maskScale: number): { value: num
 export function occupancyFromSlider(layout: string, v: number): number {
   return layout === AROUND ? aroundK((AROUND_STEPS - v) / AROUND_STEPS) : 1 / (1 + v * 0.04);
 }
+
+/* ── 遮罩紋理面板（跟 CollageTool 紋理那一格同一組規則）：顯示什麼、值多少、改了之後作品要改什麼 ── */
+import { TEX_OPTIONS, isStripeLikeTex, gingAngleUi, gingDirOf, STRIPE_DIRS, STRIPE_N_MAX, GINGHAM_N_MAX, GINGHAM_N_DEFAULT, STRIPE_N_DEFAULT } from './pattern';
+import { maskTextureSizeFromUi, maskTextureSizeToUi, maskTextureSquashFromUi, maskTextureSquashToUi } from './maskTexture';
+import { maskTextureGapFromUi, maskTextureGapToUi } from './textureSpacing';
+import { texDotColorFor } from './texColor';
+
+export type TextureState = { patternType?: string; maskColor?: string; dotColor?: string | null; dotSize?: number; dotGap?: number; dotSquash?: number;
+  stripeN?: number; stripeDir?: string; stripeA?: string | null; stripeB?: string | null; maskImageState?: any; layout?: string };
+type TexSlider = { key: 'stripeN' | 'gingAngle' | 'dotSize' | 'dotGap' | 'dotSquash'; label: string; value: number; min: number; max: number; full?: boolean };
+
+/** 紋理面板要畫什麼（預設值跟 CollageTool／collageSceneEnv 一樣） */
+export function textureModel(st: TextureState) {
+  const type = st.patternType ?? 'none', mc = st.maskColor ?? '#A8C3E6';
+  const stripeLike = isStripeLikeTex(type);
+  const sliders: TexSlider[] = stripeLike
+    ? [{ key: 'stripeN', label: '數量', value: st.stripeN ?? STRIPE_N_DEFAULT, min: 0, max: type === 'gingham' ? GINGHAM_N_MAX : STRIPE_N_MAX },
+       ...(type === 'gingham' ? [{ key: 'gingAngle' as const, label: '角度', value: gingAngleUi(st.stripeDir), min: 0, max: 100 }] : [])]
+    : type === 'none' ? []
+    : [{ key: 'dotSize', label: '大小', value: maskTextureSizeToUi(st.dotSize ?? maskTextureSizeFromUi(10)), min: 0, max: 100 },
+       { key: 'dotGap', label: '間距', value: maskTextureGapToUi(st.dotGap ?? maskTextureGapFromUi(20)), min: 0, max: 100 },
+       { key: 'dotSquash', label: '擠壓', value: maskTextureSquashToUi(st.dotSquash ?? 50), min: 0, max: 100, full: true }];
+  return {
+    // 自訂遮罩圖、滿版時整格藏起來
+    hidden: !!st.maskImageState || st.layout === 'image-full',
+    options: TEX_OPTIONS.map(([id, label]) => ({ id, label })), type, stripeLike,
+    // 顏色：條紋類兩塊（一：白色、二：跟遮罩色），其他一塊（沒手動挑過就照遮罩色自動算）
+    colors: stripeLike
+      ? [{ key: 'stripeA', title: '條紋顏色一', color: st.stripeA || '#FFFFFF' }, { key: 'stripeB', title: '條紋顏色二', color: st.stripeB || mc }]
+      : [{ key: 'dotColor', title: '紋理顏色', color: st.dotColor || texDotColorFor(mc) }],
+    sliders,
+    // 條紋有方向（直式／橫式）；格紋用角度取代方向
+    directions: type === 'stripe' ? STRIPE_DIRS.map(([id, label]) => ({ id, label, active: (st.stripeDir ?? 'v') === id })) : null,
+  };
+}
+/** 選了紋理種類：要改的欄位（切到格紋時條數回到格紋預設） */
+export function selectTexture(st: TextureState, t: string): Partial<TextureState> {
+  return { patternType: t, ...(t === 'gingham' && st.patternType !== 'gingham' ? { stripeN: GINGHAM_N_DEFAULT } : {}) };
+}
+/** 拖了紋理滑桿（面板上的值）：要改的欄位 */
+export function textureSlider(key: TexSlider['key'], raw: number): Partial<TextureState> {
+  // 網頁：擠壓連續；其他滑桿一格一格（step 1）
+  const v = key === 'dotSquash' ? raw : Math.round(raw);
+  switch (key) {
+    case 'stripeN': return { stripeN: v };
+    case 'gingAngle': return { stripeDir: gingDirOf(v) };
+    case 'dotSize': return { dotSize: maskTextureSizeFromUi(v) };
+    case 'dotGap': return { dotGap: maskTextureGapFromUi(v) };
+    case 'dotSquash': return { dotSquash: maskTextureSquashFromUi(v) };
+  }
+}

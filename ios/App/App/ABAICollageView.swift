@@ -191,7 +191,9 @@ final class ABAICollageViewController: UIViewController {
     let collage: ABAICollageView
     private let panel = ABAICollageEditorPanel()
     private let undoButton = UIButton(type: .system), redoButton = UIButton(type: .system)
-    private var pickerEdited = false
+    private var pickerEdited = false, pickerTarget = "mask"
+    /// 一次性的修改：記一步復原、改、重畫、更新面板
+    private func edit(_ f: (ABAICollageDocument) -> Void) { collage.document.checkpoint(); f(collage.document); collage.documentChanged(); refresh() }
     init(document: ABAICollageDocument) { collage = ABAICollageView(document: document); super.init(nibName: nil, bundle: nil) }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func viewDidLoad() {
@@ -221,14 +223,32 @@ final class ABAICollageViewController: UIViewController {
         // 遮罩顏色：打開取色器；第一次改顏色時記一步復原（整段取色算一步，跟網頁一樣），關掉時更新按鈕
         panel.setting.onMaskColor = { [weak self] in
             guard let self = self else { return }
-            self.pickerEdited = false
+            self.pickerEdited = false; self.pickerTarget = "mask"
+            self.panel.picker.setSwatches(ABAIColorCoreJS.list("CREATIVE_MASK_COLORS"))
             self.panel.showPicker(self.collage.document.maskColor)
         }
         panel.picker.onChange = { [weak self] c in
             guard let self = self else { return }
             if !self.pickerEdited { self.collage.document.checkpoint(); self.pickerEdited = true }
-            self.collage.document.setMaskColor(c); self.collage.documentChanged()
+            if self.pickerTarget == "mask" { self.collage.document.setMaskColor(c) } else { self.collage.document.setTextureColor(self.pickerTarget, c) }
+            self.collage.documentChanged()
         }
+        // 紋理：種類、顏色（預設色票，跟網頁一樣）、方向一按就記一步；滑桿開始拖時記一步
+        let tex = panel.setting.texture
+        tex.onType = { [weak self] t in self?.edit { $0.selectTexture(t) } }
+        tex.onDirection = { [weak self] d in self?.edit { $0.setStripeDir(d) } }
+        tex.onColor = { [weak self] key, hex in
+            guard let self = self else { return }
+            self.pickerEdited = false; self.pickerTarget = key
+            self.panel.picker.setSwatches(ABAIColorCoreJS.list("DEFAULT_COLORS"))
+            self.panel.showPicker(hex)
+        }
+        tex.onSliderBegin = { [weak self] in self?.collage.document.checkpoint() }
+        tex.onSlider = { [weak self] key, v in
+            guard let self = self else { return }
+            self.collage.document.textureSlider(key, v); self.collage.documentChanged()
+        }
+        tex.onSliderEnd = { [weak self] in self?.refresh() }
         panel.picker.onClose = { [weak self] in self?.panel.hidePicker(); self?.refresh() }
         [collage, close, undoButton, redoButton, panel].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; view.addSubview($0) }
         let g = view.safeAreaLayoutGuide
@@ -248,6 +268,7 @@ final class ABAICollageViewController: UIViewController {
         undoButton.tintColor = undoButton.isEnabled ? .white : ABAIUI.tabOff; redoButton.tintColor = redoButton.isEnabled ? .white : ABAIUI.tabOff
         panel.setting.refresh(layout: collage.document.layout)
         panel.setting.refreshMask(color: collage.document.maskColor, layout: collage.document.layout)
+        panel.setting.refreshTexture(collage.document.textureModel())
         let o = collage.document.occupancy()
         panel.setting.refreshOccupancy(value: o.value, max: o.max, label: o.label, disabled: o.disabled)
     }

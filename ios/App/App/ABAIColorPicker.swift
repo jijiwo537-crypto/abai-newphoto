@@ -144,12 +144,7 @@ final class ABAIColorPicker: UIView, UITextFieldDelegate, UIColorPickerViewContr
         custom.addAction(UIAction { [weak self] _ in self?.openSystemPicker() }, for: .touchUpInside)
         custom.widthAnchor.constraint(equalToConstant: 32).isActive = true; custom.heightAnchor.constraint(equalToConstant: 32).isActive = true
         swatchRow.addArrangedSubview(custom)
-        for c in swatches {
-            let b = UIButton(type: .custom); b.backgroundColor = UIColor(hexString: c); b.layer.cornerRadius = 7; b.accessibilityLabel = c
-            b.widthAnchor.constraint(equalToConstant: 32).isActive = true; b.heightAnchor.constraint(equalToConstant: 32).isActive = true
-            b.addAction(UIAction { [weak self] _ in self?.preset(c) }, for: .touchUpInside)
-            swatchButtons.append((c, b)); swatchRow.addArrangedSubview(b)
-        }
+        setSwatches(swatches)
         [back, hexField, hueBlock, sv, scroll].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         swatchRow.translatesAutoresizingMaskIntoConstraints = false; scroll.addSubview(swatchRow)
         NSLayoutConstraint.activate([
@@ -166,6 +161,17 @@ final class ABAIColorPicker: UIView, UITextFieldDelegate, UIColorPickerViewContr
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    /// 換一組色票（遮罩用遮罩色票、紋理／條紋用預設色票：跟網頁一樣）
+    func setSwatches(_ list: [String]) {
+        for (_, b) in swatchButtons { b.removeFromSuperview() }
+        swatchButtons.removeAll(); swatches = list
+        for c in list {
+            let b = UIButton(type: .custom); b.backgroundColor = UIColor(hexString: c); b.layer.cornerRadius = 7; b.accessibilityLabel = c
+            b.widthAnchor.constraint(equalToConstant: 32).isActive = true; b.heightAnchor.constraint(equalToConstant: 32).isActive = true
+            b.addAction(UIAction { [weak self] _ in self?.preset(c) }, for: .touchUpInside)
+            swatchButtons.append((c, b)); swatchRow.addArrangedSubview(b)
+        }
+    }
     /// 外面設定目前的顏色（打開面板時）
     func setColor(_ hex: String) {
         color = hex.uppercased(); hsv = ABAIColorCoreJS.hexToHsv(color); hexField.text = color

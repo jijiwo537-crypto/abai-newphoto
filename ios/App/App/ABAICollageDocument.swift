@@ -152,6 +152,20 @@ final class ABAICollageDocument {
     var maskColor: String { state["maskColor"] as? String ?? "#A8C3E6" }
     /// 換遮罩顏色：跟網頁一樣發光顏色一起換成同一色（紋理顏色沒手動挑過的，畫的時候自動跟著遮罩色算）
     func setMaskColor(_ c: String) { state["maskColor"] = c; state["holeGlowColor"] = c }
+    /// 紋理面板的內容（共用核心 textureModel）
+    private var textureFields: [String: Any] {
+        var t: [String: Any] = [:]
+        for k in ["patternType", "maskColor", "dotColor", "dotSize", "dotGap", "dotSquash", "stripeN", "stripeDir", "stripeA", "stripeB", "maskImageState", "layout"] { if let v = state[k], !(v is NSNull) { t[k] = v } }
+        return t
+    }
+    func textureModel() -> [String: Any] { coreCall("textureModel", [textureFields]) as? [String: Any] ?? [:] }
+    /// 把共用核心算出來要改的欄位蓋上去
+    private func patch(_ p: [String: Any]?) { for (k, v) in p ?? [:] { state[k] = v } }
+    func selectTexture(_ t: String) { patch(coreCall("selectTexture", [textureFields, t]) as? [String: Any]) }
+    func textureSlider(_ key: String, _ v: Double) { patch(coreCall("textureSlider", [key, v]) as? [String: Any]) }
+    func setStripeDir(_ d: String) { state["stripeDir"] = d }
+    /// 紋理顏色（dotColor／stripeA／stripeB：網頁存的是「手動挑的」，畫的時候沒挑就自動算）
+    func setTextureColor(_ key: String, _ c: String) { state[key] = c }
     /// 目前的排版
     var layout: String { state["layout"] as? String ?? "mask-bottom" }
     /// 點了排版按鈕：回傳有沒有改（有改就已經記了一步復原）

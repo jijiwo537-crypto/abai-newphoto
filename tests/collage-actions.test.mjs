@@ -49,3 +49,18 @@ test('佔比：四周包圍滑到最後是滿版', () => {
   const s = occ.occupancySlider('mask-around', occ.occupancyFromSlider('mask-around', occ.AROUND_STEPS));
   assert.equal(s.label, '滿版'); assert.equal(s.max, 125);
 });
+
+test('紋理面板：條紋兩個顏色＋數量＋方向、格紋換成角度、點點三根滑桿、自訂遮罩時藏起來', () => {
+  const st = occ.textureModel({ patternType: 'stripe', maskColor: '#112233' });
+  assert.deepEqual(st.colors.map(c => c.color), ['#FFFFFF', '#112233']);
+  assert.deepEqual(st.sliders.map(s => s.key), ['stripeN']); assert.equal(st.directions.length, 2);
+  const g = occ.textureModel({ patternType: 'gingham' });
+  assert.deepEqual(g.sliders.map(s => s.key), ['stripeN', 'gingAngle']); assert.equal(g.directions, null);
+  assert.deepEqual(occ.textureModel({ patternType: 'dot' }).sliders.map(s => s.key), ['dotSize', 'dotGap', 'dotSquash']);
+  assert.equal(occ.textureModel({ patternType: 'dot', maskImageState: { src: 'x' } }).hidden, true);
+  assert.deepEqual(occ.selectTexture({ patternType: 'dot' }, 'gingham'), { patternType: 'gingham', stripeN: 10 });
+  for (const k of ['dotSize', 'dotGap', 'dotSquash']) {
+    const m = occ.textureModel({ patternType: 'dot', ...occ.textureSlider(k, 37) });
+    assert.equal(m.sliders.find(s => s.key === k).value, 37);
+  }
+});

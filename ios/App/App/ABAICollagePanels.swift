@@ -71,6 +71,8 @@ final class ABAICollageSettingPanel: UIView {
     private var icons: [ABAILayoutIcon] = []
     private let occBox = UIView(), occValue = UILabel(), occSlider = ABAIPremiumSlider()
     var onMaskColor: (() -> Void)?
+    let texture = ABAITextureBox()
+    private var textureCollapse: NSLayoutConstraint!
     private let maskRow = UIView(), maskLabel = UILabel(), maskSwatch = UIButton(type: .custom), maskUpload = UIButton(type: .custom)
 
     init() {
@@ -107,7 +109,8 @@ final class ABAICollageSettingPanel: UIView {
         maskUpload.backgroundColor = .white; maskUpload.layer.cornerRadius = 4; maskUpload.isEnabled = false; maskUpload.alpha = 0.35
         maskUpload.contentEdgeInsets = UIEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
         [maskLabel, maskSwatch, maskUpload].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; maskRow.addSubview($0) }
-        [title, field, occBox, maskRow].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        [title, field, occBox, maskRow, texture].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        textureCollapse = texture.heightAnchor.constraint(equalToConstant: 0)
         [occTitle, occValue, occSlider].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; occBox.addSubview($0) }
         row.translatesAutoresizingMaskIntoConstraints = false; field.addSubview(row)
         NSLayoutConstraint.activate([
@@ -122,7 +125,9 @@ final class ABAICollageSettingPanel: UIView {
             // 網頁 !mt-3：12
             maskRow.topAnchor.constraint(equalTo: occBox.bottomAnchor, constant: 12), maskRow.leadingAnchor.constraint(equalTo: leadingAnchor),
             maskRow.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.5, constant: -6), maskRow.heightAnchor.constraint(equalToConstant: 47),
-            maskRow.bottomAnchor.constraint(equalTo: bottomAnchor),
+            // 紋理整格在遮罩顏色下面（網頁 col-span-2 order-3）；藏起來時高度 0
+            texture.topAnchor.constraint(equalTo: maskRow.bottomAnchor, constant: 12), texture.leadingAnchor.constraint(equalTo: leadingAnchor),
+            texture.trailingAnchor.constraint(equalTo: trailingAnchor), texture.bottomAnchor.constraint(equalTo: bottomAnchor),
             maskLabel.leadingAnchor.constraint(equalTo: maskRow.leadingAnchor, constant: 10), maskLabel.centerYAnchor.constraint(equalTo: maskRow.centerYAnchor),
             maskSwatch.trailingAnchor.constraint(equalTo: maskRow.trailingAnchor, constant: -10), maskSwatch.centerYAnchor.constraint(equalTo: maskRow.centerYAnchor),
             maskSwatch.widthAnchor.constraint(equalToConstant: 28), maskSwatch.heightAnchor.constraint(equalToConstant: 24),
@@ -137,6 +142,10 @@ final class ABAICollageSettingPanel: UIView {
     }
     required init?(coder: NSCoder) { fatalError() }
     /// 佔比：拖動中不從外面改（避免白點跳回去）；滿版時半透明、不能拖（網頁 opacity-35 pointer-events-none）
+    func refreshTexture(_ m: [String: Any]) {
+        texture.apply(m)
+        textureCollapse.isActive = texture.isHidden
+    }
     func refreshMask(color: String, layout: String) {
         maskSwatch.backgroundColor = UIColor(hexString: color)
         maskLabel.text = layout == "image-full" ? "遮罩顏色" : "自訂遮罩"
@@ -235,4 +244,176 @@ final class ABAIPremiumSlider: UIControl {
     }
     override func endTracking(_ touch: UITouch?, with event: UIEvent?) { dragging = false; sendActions(for: .editingDidEnd) }
     override func cancelTracking(with event: UIEvent?) { dragging = false; sendActions(for: .editingDidEnd) }
+}
+
+/// 網頁的分段選擇（底 #0a0a0a、框 #222、內距 2、圓角 4；按鈕高 24、10px 粗體；選中底 #333 白字，其他 #555）
+final class ABAISegmented: UIView {
+    var onSelect: ((String) -> Void)?
+    private let stack = UIStackView()
+    private var items: [(id: String, button: UIButton)] = []
+    init(fill: Bool) {
+        super.init(frame: .zero)
+        backgroundColor = ABAIUI.hex(0x0A0A0A); layer.borderColor = ABAIUI.fieldBorder.cgColor; layer.borderWidth = 1; layer.cornerRadius = 4
+        stack.axis = .horizontal; stack.distribution = fill ? .fillEqually : .fill
+        stack.translatesAutoresizingMaskIntoConstraints = false; addSubview(stack)
+        NSLayoutConstraint.activate([stack.topAnchor.constraint(equalTo: topAnchor, constant: 2), stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+                                     stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2), stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+                                     stack.heightAnchor.constraint(equalToConstant: 24)])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func set(_ options: [(id: String, label: String)], active: String) {
+        if items.map({ $0.id }) != options.map({ $0.id }) {
+            items.forEach { $0.button.removeFromSuperview() }; items.removeAll()
+            for o in options {
+                let b = UIButton(type: .custom); b.layer.cornerRadius = 2
+                b.contentEdgeInsets = UIEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
+                b.addAction(UIAction { [weak self] _ in self?.onSelect?(o.id) }, for: .touchUpInside)
+                items.append((o.id, b)); stack.addArrangedSubview(b)
+            }
+        }
+        for (i, o) in options.enumerated() {
+            let on = o.id == active, b = items[i].button
+            b.setAttributedTitle(NSAttributedString(string: o.label, attributes: [.font: UIFont.systemFont(ofSize: 10, weight: .bold), .foregroundColor: on ? UIColor.white : ABAIUI.tabOff]), for: .normal)
+            b.backgroundColor = on ? ABAIUI.iconOff : .clear
+        }
+    }
+}
+
+/// 網頁 CompactSlider：小標＋右邊白色數值，下面一條 premium 滑桿
+final class ABAICompactSlider: UIView {
+    let key: String
+    let slider = ABAIPremiumSlider()
+    private let valueLabel = UILabel()
+    var onBegin: (() -> Void)?, onChange: ((Double) -> Void)?, onEnd: (() -> Void)?
+    init(key: String, label: String) {
+        self.key = key
+        super.init(frame: .zero)
+        let t = ABAIUI.sectionLabel(label)
+        valueLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 10, weight: .bold); valueLabel.textColor = .white; valueLabel.textAlignment = .right
+        slider.addAction(UIAction { [weak self] _ in self?.onBegin?() }, for: .editingDidBegin)
+        slider.addAction(UIAction { [weak self] _ in guard let self = self else { return }; self.valueLabel.text = "\(Int(self.slider.value.rounded()))"; self.onChange?(self.slider.value) }, for: .valueChanged)
+        slider.addAction(UIAction { [weak self] _ in self?.onEnd?() }, for: .editingDidEnd)
+        [t, valueLabel, slider].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        NSLayoutConstraint.activate([
+            t.topAnchor.constraint(equalTo: topAnchor), t.leadingAnchor.constraint(equalTo: leadingAnchor),
+            valueLabel.firstBaselineAnchor.constraint(equalTo: t.firstBaselineAnchor), valueLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
+            slider.topAnchor.constraint(equalTo: t.bottomAnchor, constant: 8), slider.heightAnchor.constraint(equalToConstant: 16),
+            slider.leadingAnchor.constraint(equalTo: leadingAnchor), slider.trailingAnchor.constraint(equalTo: trailingAnchor),
+            slider.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func set(value: Double, min: Double, max: Double) {
+        guard !slider.dragging else { return }
+        slider.minimumValue = min; slider.maximumValue = max; slider.value = value; valueLabel.text = "\(Int(value.rounded()))"
+    }
+}
+
+/// 遮罩紋理那一格（網頁 data-creative-texture）：上排「紋理」＋種類＋顏色；下排滑桿／方向。內容照共用核心 textureModel
+final class ABAITextureBox: UIView {
+    var onType: ((String) -> Void)?, onColor: ((String, String) -> Void)?, onDirection: ((String) -> Void)?
+    var onSliderBegin: (() -> Void)?, onSlider: ((String, Double) -> Void)?, onSliderEnd: (() -> Void)?
+    private let kinds = ABAISegmented(fill: false), colorRow = UIStackView(), lower = UIView(), grid = UIStackView()
+    private var structure = ""
+    private var sliders: [ABAICompactSlider] = []
+    private let dirs = ABAISegmented(fill: true)
+    private var lowerHeight: NSLayoutConstraint!
+
+    init() {
+        super.init(frame: .zero)
+        backgroundColor = ABAIUI.fieldBG; layer.borderColor = ABAIUI.fieldBorder.cgColor; layer.borderWidth = 1; layer.cornerRadius = 6; clipsToBounds = true
+        let title = UILabel(); title.text = "紋理"; title.font = UIFont.systemFont(ofSize: 10, weight: .bold); title.textColor = ABAIUI.label
+        let scroll = UIScrollView(); scroll.showsHorizontalScrollIndicator = false
+        kinds.onSelect = { [weak self] in self?.onType?($0) }
+        dirs.onSelect = { [weak self] in self?.onDirection?($0) }
+        colorRow.axis = .horizontal; colorRow.spacing = 4
+        let top = UIView()
+        [title, scroll, colorRow].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; top.addSubview($0) }
+        kinds.translatesAutoresizingMaskIntoConstraints = false; scroll.addSubview(kinds)
+        let sep = UIView(); sep.backgroundColor = ABAIUI.hex(0x1C1C1C)
+        grid.axis = .vertical; grid.spacing = 16
+        [sep, grid].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; lower.addSubview($0) }
+        [top, lower].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        lowerHeight = lower.heightAnchor.constraint(equalToConstant: 0)
+        NSLayoutConstraint.activate([
+            top.topAnchor.constraint(equalTo: topAnchor), top.leadingAnchor.constraint(equalTo: leadingAnchor), top.trailingAnchor.constraint(equalTo: trailingAnchor),
+            top.heightAnchor.constraint(equalToConstant: 47),
+            title.leadingAnchor.constraint(equalTo: top.leadingAnchor, constant: 12), title.centerYAnchor.constraint(equalTo: top.centerYAnchor),
+            colorRow.trailingAnchor.constraint(equalTo: top.trailingAnchor, constant: -12), colorRow.centerYAnchor.constraint(equalTo: top.centerYAnchor),
+            scroll.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 8), scroll.trailingAnchor.constraint(equalTo: colorRow.leadingAnchor, constant: -8),
+            scroll.centerYAnchor.constraint(equalTo: top.centerYAnchor), scroll.heightAnchor.constraint(equalToConstant: 30),
+            kinds.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor), kinds.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            kinds.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor), kinds.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            kinds.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
+            lower.topAnchor.constraint(equalTo: top.bottomAnchor), lower.leadingAnchor.constraint(equalTo: leadingAnchor), lower.trailingAnchor.constraint(equalTo: trailingAnchor),
+            lower.bottomAnchor.constraint(equalTo: bottomAnchor),
+            sep.topAnchor.constraint(equalTo: lower.topAnchor), sep.leadingAnchor.constraint(equalTo: lower.leadingAnchor), sep.trailingAnchor.constraint(equalTo: lower.trailingAnchor),
+            sep.heightAnchor.constraint(equalToConstant: 1),
+            // 網頁 px-3 pt-2 pb-3
+            grid.topAnchor.constraint(equalTo: sep.bottomAnchor, constant: 8), grid.leadingAnchor.constraint(equalTo: lower.leadingAnchor, constant: 12),
+            grid.trailingAnchor.constraint(equalTo: lower.trailingAnchor, constant: -12), grid.bottomAnchor.constraint(equalTo: lower.bottomAnchor, constant: -12),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// model：共用核心 textureModel 的結果
+    func apply(_ m: [String: Any]) {
+        isHidden = (m["hidden"] as? Bool) ?? false
+        let type = m["type"] as? String ?? "none"
+        let opts = (m["options"] as? [[String: Any]] ?? []).map { (id: $0["id"] as? String ?? "", label: $0["label"] as? String ?? "") }
+        kinds.set(opts, active: type)
+        // 顏色格常駐（條紋類兩塊 24×24、其他一塊 32×24；圓角 4、框 白 10%）
+        let colors = m["colors"] as? [[String: Any]] ?? []
+        colorRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for c in colors {
+            let key = c["key"] as? String ?? "", hex = c["color"] as? String ?? "#FFFFFF"
+            let b = UIButton(type: .custom); b.backgroundColor = UIColor(hexString: hex); b.layer.cornerRadius = 4
+            b.layer.borderWidth = 1; b.layer.borderColor = UIColor.white.withAlphaComponent(0.1).cgColor
+            b.accessibilityLabel = c["title"] as? String
+            b.widthAnchor.constraint(equalToConstant: colors.count > 1 ? 24 : 32).isActive = true; b.heightAnchor.constraint(equalToConstant: 24).isActive = true
+            b.addAction(UIAction { [weak self] _ in self?.onColor?(key, hex) }, for: .touchUpInside)
+            colorRow.addArrangedSubview(b)
+        }
+        // 下排：結構變了才重排（拖動中不重建，白點不會跳）
+        let sl = m["sliders"] as? [[String: Any]] ?? []
+        let dirList = m["directions"] as? [[String: Any]]
+        let sig = sl.map { $0["key"] as? String ?? "" }.joined(separator: ",") + (dirList == nil ? "" : "|dir")
+        if sig != structure {
+            structure = sig
+            grid.arrangedSubviews.forEach { $0.removeFromSuperview() }; sliders.removeAll()
+            var row: UIStackView?
+            func addHalf(_ v: UIView) {
+                if row == nil || row!.arrangedSubviews.count == 2 {
+                    let r = UIStackView(); r.axis = .horizontal; r.spacing = 28; r.distribution = .fillEqually; r.alignment = .bottom
+                    grid.addArrangedSubview(r); row = r
+                }
+                row!.addArrangedSubview(v)
+            }
+            for s in sl {
+                let k = s["key"] as? String ?? ""
+                let c = ABAICompactSlider(key: k, label: s["label"] as? String ?? "")
+                c.onBegin = { [weak self] in self?.onSliderBegin?() }
+                c.onChange = { [weak self] v in self?.onSlider?(k, v) }
+                c.onEnd = { [weak self] in self?.onSliderEnd?() }
+                sliders.append(c)
+                if (s["full"] as? Bool) == true { row = nil; grid.addArrangedSubview(c) } else { addHalf(c) }
+            }
+            if dirList != nil {
+                let box = UIView(), t = ABAIUI.sectionLabel("方向")
+                [t, dirs].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; box.addSubview($0) }
+                NSLayoutConstraint.activate([t.topAnchor.constraint(equalTo: box.topAnchor), t.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+                                             dirs.topAnchor.constraint(equalTo: t.bottomAnchor, constant: 8), dirs.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+                                             dirs.trailingAnchor.constraint(equalTo: box.trailingAnchor), dirs.bottomAnchor.constraint(equalTo: box.bottomAnchor)])
+                addHalf(box)
+            }
+            lowerHeight.isActive = sl.isEmpty && dirList == nil
+            lower.isHidden = sl.isEmpty && dirList == nil
+        }
+        for (i, s) in sl.enumerated() where i < sliders.count {
+            sliders[i].set(value: (s["value"] as? NSNumber)?.doubleValue ?? 0, min: (s["min"] as? NSNumber)?.doubleValue ?? 0, max: (s["max"] as? NSNumber)?.doubleValue ?? 100)
+        }
+        if let d = dirList {
+            dirs.set(d.map { (id: $0["id"] as? String ?? "", label: $0["label"] as? String ?? "") }, active: d.first { ($0["active"] as? Bool) == true }?["id"] as? String ?? "")
+        }
+    }
 }
