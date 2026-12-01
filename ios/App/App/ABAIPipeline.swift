@@ -116,6 +116,9 @@ final class ABAIPipeline {
             guard let masks = rawMasks as? [[String: Any]], masks.count <= 16 else {
                 lastError = "遮色片參數無效"; return nil
             }
+            var autoSelections: [ABAIMaskSelection.Kind: CIImage] = [:]
+            var selectionContext: CIContext?
+            var selectionInput: CIImage?
             var rangePixels: [UInt8]?
             let needsRange = masks.contains { mask in
                 let kind = mask["maskType"] as? String
@@ -135,9 +138,28 @@ final class ABAIPipeline {
                 let geometric = mode == "linear" || mode == "radial"
                 var raster: MTLTexture?
                 if !geometric {
-                    // 色彩／明度範圍、筆刷與主體／人物使用呼叫端依原有演算法算出的未反轉覆蓋率。
+                    var coverage = Self.editorMaskRaster(mask, mode: mode, width: w, height: h, rgba: rangePixels)
+                    if coverage == nil, mask["alpha"] == nil, let kind = ABAIMaskSelection.Kind(rawValue: mode),
+                       w * h <= 25_000_000 {
+                        let context = selectionContext ?? CIContext(options: [.cacheIntermediates: false])
+                        selectionContext = context
+                        if selectionInput == nil, let space = CGColorSpace(name: CGColorSpace.sRGB),
+                           let provider = CGDataProvider(data: Data(rgba) as CFData),
+                           let image = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
+                                               bytesPerRow: w * 4, space: space,
+                                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                               provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) {
+                            selectionInput = CIImage(cgImage: image)
+                        }
+                        if autoSelections[kind] == nil, let selectionInput {
+                            autoSelections[kind] = try? ABAIMaskSelection.select(selectionInput, kind: kind, context: context)
+                        }
+                        if let image = autoSelections[kind] {
+                            coverage = ABAIMaskSelection.coverage(image, width: w, height: h, context: context)
+                        }
+                    }
                     guard ["brush", "color", "luma", "subject", "person"].contains(mode),
-                          let alpha = Self.editorMaskRaster(mask, mode: mode, width: w, height: h, rgba: rangePixels), alpha.count == w * h else {
+                          let alpha = coverage, alpha.count == w * h else {
                         lastError = "遮色片缺少選取範圍"; return nil
                     }
                     let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm,

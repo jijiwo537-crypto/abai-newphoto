@@ -63,7 +63,11 @@ public class StabilityPlugin: CAPPlugin, CAPBridgedPlugin, MXMetricManagerSubscr
     public override func load() {
         let d = UserDefaults.standard
         switch d.string(forKey: Self.stateKey) {
-        case "fg": Self.write("⚠️ 上次 App 在前景執行時被關掉（閃退、或記憶體不足被系統終止）")
+        case "fg":
+            // 專業測試的啟動程式每次都用「先關掉再開」的方式開 App：這次是被測試程式開的，上次被關掉多半是它關的，不是閃退
+            //（測試中途真的閃退，專業測試會另外記成 💥）
+            if ProcessInfo.processInfo.arguments.contains("-abaiQA") { Self.write("ℹ️ 測試程式重開 App（上次在前景被關掉，多半是測試程式自己關的；測試中真的閃退會另外記成 💥）") }
+            else { Self.write("⚠️ 上次 App 在前景執行時被關掉（閃退、或記憶體不足被系統終止）") }
         case "bg": Self.write("ℹ️ 上次 App 在背景時被系統回收（iOS 正常行為，不是閃退）")
         default: break
         }

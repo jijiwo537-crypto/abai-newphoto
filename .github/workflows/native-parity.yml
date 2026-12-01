@@ -10,6 +10,7 @@ on:
       - 'ios/App/App/ABAIFxEngine.swift'
       - 'ios/App/App/ABAIDevelop.swift'
       - 'ios/App/App/ABAIPipeline.swift'
+      - 'ios/App/App/ABAIMaskSelection.swift'
       - 'ios/App/App/ABAIFx.swift'
       - 'ios/App/App/ABAIGLHost.swift'
       - 'utils/backdropMasks.ts'
@@ -75,6 +76,7 @@ on:
       - 'tests/native-parity/masks/**'
       - 'tests/native-parity/tiled-export/**'
       - 'ios/App/App/ABAIPipeline.swift'
+      - 'ios/App/App/ABAIMaskSelection.swift'
   workflow_dispatch:
 # GitHub 的 Mac 測試機容量很少：同一時間只跑一輪（後來的排隊；排隊中只留最新的一輪），不然互相搶機器、排 15 分鐘就被放棄
 concurrency:
@@ -242,7 +244,7 @@ jobs:
       - name: 大圖分塊調色、模糊與 P3 匯出
         if: success() || failure()
         run: |
-          swiftc -O ios/App/App/ABAIPipeline.swift ios/App/App/ABAIDevelop.swift ios/App/App/ABAIColorCore.swift ios/App/App/ABAIFx.swift ios/App/App/ABAIFxShaders.swift ios/App/App/ABAIOptics.swift tests/native-parity/tiled-export/main.swift -o tiledtest
+          swiftc -O ios/App/App/ABAIMaskSelection.swift ios/App/App/ABAIPipeline.swift ios/App/App/ABAIDevelop.swift ios/App/App/ABAIColorCore.swift ios/App/App/ABAIFx.swift ios/App/App/ABAIFxShaders.swift ios/App/App/ABAIOptics.swift tests/native-parity/tiled-export/main.swift -o tiledtest
           set +e; MTL_DEBUG_LAYER=1 ./tiledtest; code=$?; set -e
           if [ $code -eq 2 ]; then echo "::warning::此編譯機沒有 Metal，分塊 GPU 比對略過"; exit 0; fi
           exit $code
@@ -259,11 +261,20 @@ jobs:
         run: |
           node_modules/.bin/esbuild tests/native-parity/editor-fx/gen-colour-golden.ts --bundle --platform=node --outfile=mask-colour-golden.cjs
           node mask-colour-golden.cjs mask-colour-golden.json
-          swiftc -O ios/App/App/ABAIPipeline.swift ios/App/App/ABAIDevelop.swift ios/App/App/ABAIColorCore.swift ios/App/App/ABAIFx.swift ios/App/App/ABAIFxShaders.swift ios/App/App/ABAIOptics.swift tests/native-parity/editor-fx/main.swift -o editorfxtest
+          swiftc -O ios/App/App/ABAIMaskSelection.swift ios/App/App/ABAIPipeline.swift ios/App/App/ABAIDevelop.swift ios/App/App/ABAIColorCore.swift ios/App/App/ABAIFx.swift ios/App/App/ABAIFxShaders.swift ios/App/App/ABAIOptics.swift tests/native-parity/editor-fx/main.swift -o editorfxtest
           set +e; MTL_DEBUG_LAYER=1 ./editorfxtest mask-colour-golden.json; code=$?; set -e
           if [ $code -eq 2 ]; then echo "::warning::此編譯機沒有 Metal，編輯器特效 GPU 比對略過"; exit 0; fi
           exit $code
 
+      - name: 原生面板圖示（WebKit 直接畫網頁的圖示元件 → PNG，原生拼圖面板用）
+        if: success() || failure()
+        run: BASE_URL=http://127.0.0.1:4321/ OUT=pattern-icons node tests/native-parity/icons/gen-icons.cjs
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: pattern-icons
+          path: pattern-icons
+          retention-days: 7
       - name: 整張創意拼圖標準答案（WebKit：真正的 CollageTool 存檔路線）
         if: success() || failure()
         run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/scene node tests/native-parity/scene/gen-golden.cjs

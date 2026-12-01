@@ -48,7 +48,10 @@ test('group rotation retains individually edited offsets and local size ratios',
   const start=source.indexOf('const handleAngleChange =');
   let holes=[{id:'a',localScale:2},{id:'b',angle:350,localScale:.5}];
   const scope={selectedPattern:null,holeAngle:20,setHoles(fn){holes=fn(holes);},setHoleAngle(v){scope.holeAngle=v;}};
-  vm.runInNewContext(compile(source.slice(start,source.indexOf('\n  };',start)+5)+'\nglobalThis.adjust=handleAngleChange;'),scope);
+  // 轉整組的角度搬到 utils/collageActions.rotateAllHoles（網頁與原生共用）：一起載進來
+  const shared=fs.readFileSync('utils/collageActions.ts','utf8'),rs=shared.indexOf('export function rotateAllHoles');
+  const rot=shared.slice(rs,shared.indexOf('\n}\n',rs)+2).replace('export ','');
+  vm.runInNewContext(compile(rot+'\n'+source.slice(start,source.indexOf('\n  };',start)+5)+'\nglobalThis.adjust=handleAngleChange;'),scope);
   scope.adjust(50);
   assert.equal(holes[0].angle,undefined);assert.equal(holes[1].angle,20);
   assert.equal(holes[0].localScale,2);assert.equal(holes[1].localScale,.5);

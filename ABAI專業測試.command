@@ -18,6 +18,20 @@
 set -uo pipefail
 
 REPO="${ABAI_REPO:-$(cd "$(dirname "$0")" && pwd -P)}"   # 桌面捷徑會用 ABAI_REPO 指到專案資料夾
+
+# ── 0. 一定用最新的測試程式：先抓 GitHub main，本機這份跟它不一樣就改用 main 的（用 git show 唯讀取出，不動本機的 main）──
+if [ "${ABAI_SELF_UPDATED:-0}" != 1 ] && git -C "$REPO" fetch --quiet origin main 2>/dev/null; then
+  TMPD="$(mktemp -d "${TMPDIR:-/tmp}/abai-qa.XXXXXX")"
+  if git -C "$REPO" show "origin/main:ABAI專業測試.command" > "$TMPD/ABAI專業測試.command" 2>/dev/null \
+     && git -C "$REPO" show "origin/main:更新到手機.command" > "$TMPD/更新到手機.command" 2>/dev/null; then
+    if ! cmp -s "$TMPD/ABAI專業測試.command" "$0" || ! cmp -s "$TMPD/更新到手機.command" "$(dirname "$0")/更新到手機.command"; then
+      echo "測試程式有新版：改用 GitHub main 的最新版（本機檔案不會被改）"
+      chmod +x "$TMPD/"*.command
+      ABAI_SELF_UPDATED=1 ABAI_REPO="$REPO" exec bash "$TMPD/ABAI專業測試.command" "$@"
+    fi
+  fi
+fi
+export QA_SCRIPT_VERSION="$(git -C "$REPO" log -1 --format='%h %cd' --date=format:'%m/%d %H:%M' origin/main -- ABAI專業測試.command 2>/dev/null || echo '?')"
 ROUNDS="${1:-1}"
 case "$ROUNDS" in ''|*[!0-9]*) ROUNDS=1 ;; esac
 [ "$ROUNDS" -lt 1 ] && ROUNDS=1
@@ -35,6 +49,7 @@ fail() { say "✗ $*"; echo "（過程紀錄：$OUT/過程.txt）"; [ -t 0 ] && 
 command -v python3 >/dev/null || fail "找不到 python3（安裝 Xcode 的命令列工具：xcode-select --install）"
 
 # ── 1. 找手機 ─────────────────────────────────────────────────────────────
+say "測試程式版本：$QA_SCRIPT_VERSION（GitHub main 上這支程式最後一次修改）"
 say "找接著的 iPhone…"
 xcrun devicectl list devices --json-output "$OUT/.devices.json" >/dev/null 2>&1 || true
 PHONE="${ABAI_PHONE:-}"
@@ -121,7 +136,7 @@ while :; do
   fi
   NEW=$(( $(lines "$OUT/abaiqa.log") - BASE )); [ "$NEW" -lt 0 ] && NEW=0
   if [ "$NEW" -gt "$SEEN" ]; then
-    tail -n +"$(( BASE + SEEN + 1 ))" "$OUT/abaiqa.log" | grep -E '開始：|✅|❌|💥|輪開始|專業測試結束|MEMORY WARNING|reloaded' | sed 's/^[0-9.]* //; s/^web: //' | while read -r l; do say "$l"; done
+    tail -n +"$(( BASE + SEEN + 1 ))" "$OUT/abaiqa.log" | grep -E '開始：|✅|❌|💥|⏭|進度：|輪開始|專業測試結束|MEMORY WARNING|reloaded' | sed 's/^[0-9.]* //; s/^web: //' | while read -r l; do say "$l"; done
     SEEN=$NEW; LAST_CHANGE=$(date +%s)
   fi
   tail -n +"$(( BASE + 1 ))" "$OUT/abaiqa.log" | grep -q "ABAIQA-SUMMARY .*\"run\":\"$RUN\"" && break
@@ -181,6 +196,7 @@ R.append('ABAI 專業測試報告')
 R.append(f'時間：{time.strftime("%Y-%m-%d %H:%M", time.localtime(int(start)))}，花了 {int((time.time() - int(start)) / 60)} 分鐘')
 R.append(f'手機：{device}')
 R.append(f'版本：{version}')
+R.append(f'測試程式：{os.environ.get("QA_SCRIPT_VERSION", "?")}')
 R.append(f'輪數：{rounds}')
 R.append('')
 bad = []

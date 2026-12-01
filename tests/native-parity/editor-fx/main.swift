@@ -1,4 +1,5 @@
 import Foundation
+import CoreImage
 import Metal
 
 guard MTLCreateSystemDefaultDevice() != nil else { exit(2) }
@@ -156,3 +157,21 @@ guard let painted = ABAIPipeline.editorMaskRaster(brush, mode: "brush", width: 4
     exit(1)
 }
 print("✅ 筆刷由草稿重建，通過座標、羽化、流量及橡皮擦檢查")
+
+let selectionContext = CIContext(options: [.cacheIntermediates: false])
+let selectionBounds = CGRect(x: 5, y: 13, width: 16, height: 16)
+let baseSelection = CIImage(color: CIColor(red: 0, green: 0, blue: 0)).cropped(to: selectionBounds)
+let upperSelection = CIImage(color: CIColor(red: 1, green: 1, blue: 1))
+    .cropped(to: CGRect(x: 5, y: 21, width: 16, height: 8)).composited(over: baseSelection)
+let sampleWidth = 777, sampleHeight = 500
+guard let fitted = ABAIMaskSelection.coverage(upperSelection, width: sampleWidth, height: sampleHeight, context: selectionContext),
+      fitted[sampleWidth * 10 + 20] == 255, fitted[sampleWidth * 490 + 20] == 0,
+      fitted[sampleWidth * 200 + 200] == 255, fitted[sampleWidth * 400 + 200] == 0 else {
+    print("❌ 自動遮色片列序或伸展錯誤"); exit(1)
+}
+do {
+    _ = try ABAIMaskSelection.select(baseSelection.cropped(to: CGRect(x: 5, y: 13, width: 8, height: 8)),
+                                    kind: .person, context: selectionContext)
+    exit(1)
+} catch ABAIMaskSelection.Failure.invalidImage { }
+print("✅ 自動遮色片座標、分帶讀回及小尺寸拒絕")
