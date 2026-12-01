@@ -93,8 +93,6 @@ final class ABAICore {
             JSGarbageCollect(c); ctx.evaluateScript("typeof __ncSweep === 'function' && __ncSweep()")
         }
     }
-    /// 在同一個環境再執行一段程式（測試場景之類）
-    @discardableResult
     private static var fontTried = Set<String>()
     private static let fontTriedLock = NSLock()
     /// 用到的字體還沒登記的，照網頁同一份 fontSource（共用核心）下載登記（跟網頁 ensureFont 一樣；檔案有快取）。
@@ -128,6 +126,8 @@ final class ABAICore {
         return a
     }
 
+    /// 在同一個環境再執行一段程式（測試場景之類）
+    @discardableResult
     func evaluate(_ code: String) -> JSValue? { queue.sync { lastError = nil; return context?.evaluateScript(code) } }
     /// 呼叫核心函式（任何回傳型別）
     func invoke(_ fn: String, _ args: [Any]) -> JSValue? {
