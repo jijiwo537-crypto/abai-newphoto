@@ -122,6 +122,25 @@ private func scene(_ width: Int, _ height: Int) -> CIImage {
     ])!.outputImage!.cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
 }
 
+private func verifyLowfiSharedHalo() throws {
+    let width = 242, height = 817
+    let source = Data((0..<width * height * 4).map { i in UInt8(i % 4 == 3 ? 255 : (i * 37 + i / 19) % 256) })
+    let engine = ABAIFx.shared
+    guard let atlas = ABAIPipeline.loadLowfiAtlas(URL(fileURLWithPath: "public/native/lowfi-lut.png")) else { throw Failure.badImage }
+    engine.lowfiAtlas = atlas
+    defer { engine.lowfiAtlas = nil }
+    let settings: [String: Double] = ["fxLowfi": 100, "fxLowfiAberration": 72, "fxLowfiFilter": 80, "fxLowfiHalo": 75]
+    guard let full = pipeline.render(Array(source), width, height, settings) else { throw Failure.badImage }
+    var strips = Data()
+    try engine.applyStrips(settings, width: width, height: height, format: .rgba8Unorm, stripPixels: width * 17,
+        read: { row, count, stride in source.subdata(in: (row * stride)..<((row + count) * stride)) },
+        write: { _, _, tile in strips.append(tile) })
+    guard strips.count == full.count else { throw Failure.mismatch }
+    let maxDiff = zip(strips, full).map { abs(Int($0) - Int($1)) }.max() ?? 0
+    print("低保真真實 LUT＋共用縮小光暈，最大誤差 \(maxDiff)/255")
+    guard maxDiff <= 2 else { throw Failure.mismatch }
+}
+
 private func verifyEncoders(large: Bool) throws {
     let w = large ? 8000 : 192, h = large ? 6000 : 128
     let image = scene(w, h)
@@ -172,6 +191,7 @@ do {
     try verifyStrips()
     try verifySpatialEffects()
     try verifySpecialEffects()
+    try verifyLowfiSharedHalo()
     try verifyEncoders(large: CommandLine.arguments.contains("--large"))
 } catch {
     print("❌", error)

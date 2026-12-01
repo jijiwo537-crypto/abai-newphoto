@@ -57,16 +57,19 @@ final class ABAIPipeline {
         guard let (t, size) = ABAIPipeline.loadFilmTable(id), let tex = ABAIDevelop.shared.makeFilm(t, size: size) else { return nil }
         films[id] = (tex, size); return (tex, size)
     }
-    lazy var lowfiAtlas: MTLTexture? = {
-        guard let url = Bundle.main.url(forResource: "public/native/lowfi-lut", withExtension: "png"),
-              let src = CGImageSourceCreateWithURL(url as CFURL, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+    lazy var lowfiAtlas: MTLTexture? = Bundle.main.url(forResource: "public/native/lowfi-lut", withExtension: "png")
+        .flatMap(Self.loadLowfiAtlas)
+
+    static func loadLowfiAtlas(_ url: URL) -> MTLTexture? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
         let w = img.width, h = img.height
         var px = [UInt8](repeating: 0, count: w * h * 4)
         guard let cs = img.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB),
               let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
         return ABAIFx.shared.makeAtlas(px, w, h)
-    }()
+    }
 
     /// RGBA8（上到下）→ RGBA8。dither：色彩那一步輸出 8 位元時加抖色（網頁 GPU 路線也有）
     func render(_ rgba: [UInt8], _ w: Int, _ h: Int, _ fx: [String: Any], dither: Bool = true) -> [UInt8]? {
