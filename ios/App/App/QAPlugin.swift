@@ -128,10 +128,10 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         let region = call.getObject("regionSrc") as? [String: String] ?? [:]
         let baseKey = call.getString("baseKey") ?? "base"
         DispatchQueue.global(qos: .userInitiated).async {
-            var images: [String: CGImage] = [:], dims: [String: (Int, Int)] = [:]
+            var images: [String: CGImage] = [:], dims: [String: (Int, Int)] = [:], paths: [String: String] = [:]
             for item in items {
                 guard let key = item["key"] as? String, let path = item["path"] as? String, let r = Self.loadCollagePhoto(path) else { continue }
-                images[key] = r.img; dims[key] = (r.w, r.h)
+                images[key] = r.img; dims[key] = (r.w, r.h); paths[key] = path.hasPrefix("file://") ? (URL(string: path)?.path ?? path) : path
             }
             var json = stateStr
             if json == nil, let draft = draftStr {
@@ -144,7 +144,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             guard let str = json, let d = str.data(using: .utf8), let state = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { call.reject("state"); return }
             DispatchQueue.main.async {
-                let doc = ABAICollageDocument(state: state, images: images, regionSrc: region)
+                let doc = ABAICollageDocument(state: state, images: images, paths: paths, regionSrc: region)
                 let vc = ABAICollageViewController(document: doc)
                 vc.modalPresentationStyle = .fullScreen
                 self.bridge?.viewController?.present(vc, animated: true) { call.resolve(["opened": true]) }
