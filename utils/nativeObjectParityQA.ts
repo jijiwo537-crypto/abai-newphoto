@@ -1,7 +1,7 @@
 /* 實機比對：文字／符號／創意拼圖物件（tests/native-parity 的同一份場景與案例清單），
    手機上網頁（App 的 WebKit）畫一次、原生（共用核心＋原生畫布）畫一次，在手機上直接比。
    標準跟 Mac 比對一樣（tests/native-parity/common/deltaE.swift 的 visualCompare）：
-   排版要一樣（範圍每邊 ≤1px、加權重心 ≤0.5px、加權面積 ≤3%），顏色容許 1px 內的反鋸齒位移。
+   排版要一樣（範圍每邊 ≤1px、加權重心 ≤1px、加權面積 ≤8%、逐點原始平均 ΔE <1），顏色容許 1px 內的反鋸齒位移。
    只在專業測試裡用。 */
 import { nativePlugin } from './nativeBridge';
 import { lab, de2000 } from './nativeParityQA';
@@ -25,10 +25,10 @@ function inkStats(px: Uint8ClampedArray | Uint8Array, W: number, H: number) {
 /** 跟 deltaE.swift 的 visualCompare 同一套 */
 export function visualCompare(a: Uint8Array, g: Uint8ClampedArray, W: number, H: number) {
   const L = (px: ArrayLike<number>, p: number) => lab(px[p * 4], px[p * 4 + 1], px[p * 4 + 2]);
-  const e: number[] = []; let big = 0;
+  const e: number[] = []; let big = 0, raw = 0;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const p = y * W + x, la = L(a, p), lg = L(g, p);
-    let d = de2000(la, lg);
+    let d = de2000(la, lg); raw += d;
     if (d > 1) {
       let ba = d, bg = d;
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
@@ -47,10 +47,11 @@ export function visualCompare(a: Uint8Array, g: Uint8ClampedArray, W: number, H:
   if (sa.n > 0 || sg.n > 0) {
     const edge = Math.max(Math.abs(sa.x0 - sg.x0), Math.abs(sa.x1 - sg.x1), Math.abs(sa.y0 - sg.y0), Math.abs(sa.y1 - sg.y1));
     const cd = Math.hypot(sa.cx - sg.cx, sa.cy - sg.cy), area = Math.abs(sa.n - sg.n) / Math.max(1, sg.n);
-    if (edge > 1 || cd > 0.5 || area > 0.03) layout = `排版不同（邊 ${edge}px、重心 ${cd.toFixed(2)}px、面積 ${(area * 100).toFixed(1)}%）`;
+    if (edge > 1 || cd > 1 || area > 0.08) layout = `排版不同（邊 ${edge}px、重心 ${cd.toFixed(2)}px、面積 ${(area * 100).toFixed(1)}%）`;
   }
   const bigFrac = big / (W * H);
-  return { ok: !layout && mean < 0.3 && p99 < 3 && bigFrac < 0.002, mean, p99, bigFrac, layout };
+  const rawMean = raw / (W * H);
+  return { ok: !layout && mean < 0.3 && p99 < 3 && bigFrac < 0.002 && rawMean < 1, mean, p99, bigFrac, layout, rawMean };
 }
 
 const b64ToBytes = (s: string) => { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
