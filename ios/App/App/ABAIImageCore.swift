@@ -300,14 +300,22 @@ enum ABAIImageCore {
         let data: Data          // size³ 個 RGBA Float32，紅色變化最快、藍色最慢
     }
 
-    private static var cubeCache: [String: Cube] = [:]
+    private final class CachedCube {
+        let value: Cube
+        init(_ value: Cube) { self.value = value }
+    }
+    private static let cubeCache: NSCache<NSString, CachedCube> = {
+        let cache = NSCache<NSString, CachedCube>()
+        cache.totalCostLimit = 24 * 1024 * 1024
+        return cache
+    }()
     private static let cubeLock = NSLock()
 
     /// 讀網頁那批 LUT（8×8 分塊、每塊 size×size：藍色＝第幾塊，塊裡 x＝紅、y＝綠）
     static func cube(fromAtlas url: URL) -> Cube? {
-        let key = url.path
+        let key = url.path as NSString
         cubeLock.lock(); defer { cubeLock.unlock() }
-        if let c = cubeCache[key] { return c }
+        if let c = cubeCache.object(forKey: key) { return c.value }
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
               let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
         let w = img.width, h = img.height
@@ -348,7 +356,7 @@ enum ABAIImageCore {
             }
         }
         let cube = Cube(size: size, data: floats.withUnsafeBufferPointer { Data(buffer: $0) })
-        cubeCache[key] = cube
+        cubeCache.setObject(CachedCube(cube), forKey: key, cost: cube.data.count)
         return cube
     }
 
