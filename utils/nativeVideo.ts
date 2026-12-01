@@ -6,7 +6,7 @@ import { writeNativeFileFast, nativeImage } from './nativeImage';
 interface VideoWriterApi {
   begin(o: { width: number; height: number; fps: number; bitrate: number; codec: 'hevc' | 'h264' }): Promise<{ id: number }>;
   append(o: { id: number; index: number; data?: string; path?: string }): Promise<void>;
-  finish(o: { id: number }): Promise<{ path: string }>;
+  finish(o: { id: number; audio?: string[] }): Promise<{ path: string; audio?: boolean }>;
   cancel(o: { id: number }): Promise<void>;
 }
 
@@ -22,6 +22,7 @@ export async function encodeCanvasFramesNative(o: {
   draw: (index: number, time: number) => Promise<void> | void;
   onProgress?: (fraction: number) => void;
   aborted?: () => boolean;
+  audioSources?: HTMLVideoElement[];
 }): Promise<Blob | null> {
   const p = await nativePlugin<VideoWriterApi>('VideoWriter');
   if (!p) return null;
@@ -77,7 +78,19 @@ export async function encodeCanvasFramesNative(o: {
     }
     await chain;
     if (failure) throw failure;
-    const { path } = await within(p.finish({ id }), 120000, '完成影片');
+    /* 聲音：原始影片在原生的檔案路徑（找不到路徑的那段就沒有聲音）。原生混聲音失敗也會交出無聲的那支，不會整個失敗 */
+    const audio: string[] = [];
+    if (o.audioSources?.length) {
+      const { nativePathOf } = await import('./nativeBridge');
+      const nativeFilePath = (src: string): string | undefined => {
+        const known = nativePathOf(src); if (known) return known;
+        const i = src.indexOf('/_capacitor_file_');
+        if (i >= 0) { try { return decodeURIComponent(src.slice(i + '/_capacitor_file_'.length)); } catch { return undefined; } }
+        return src.startsWith('file://') ? src : undefined;
+      };
+      for (const v of o.audioSources) { const path = nativeFilePath(v.currentSrc || v.src); if (path && !audio.includes(path)) audio.push(path); }
+    }
+    const { path } = await within(p.finish({ id, audio }), 180000, '完成影片');
     return await (await fetch(fileSrc(path))).blob().then(b => new Blob([b], { type: 'video/mp4' }));
   } catch (e) {
     p.cancel({ id }).catch(() => {});

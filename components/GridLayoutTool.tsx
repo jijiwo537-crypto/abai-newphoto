@@ -16465,6 +16465,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
               draw: async (_i, t) => { if (vids.length) await seekVideosTo(vids, t + .5 / fps); await composite(t); },
               onProgress: f => setVideoProg(Math.max(0, Math.min(1, (vidDone + f) / Math.max(1, vidTotal)))),
               aborted: () => videoAbortRef.current || cancelled(),
+              audioSources: vids.length ? vids : undefined,   // 原聲：App 裡原生編碼時混進成品（這一頁上的影片）
             });
             /* 播不出來的檔案不交出去：當作這條路失敗，改走下面的即時錄影 */
             if (blob && !videoAbortRef.current && !cancelled() && !(await isPlayableVideo(blob))) blob = null;

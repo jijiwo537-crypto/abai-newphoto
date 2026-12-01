@@ -7107,6 +7107,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
             },
             onProgress: f => setVideoProg(Math.min(0.99, f)),
             aborted: () => videoAbortRef.current,
+            audioSources: hasVid ? vids : undefined,   // 原聲：App 裡原生編碼時混進成品
           });
         } catch { blob = null; }
         if (hasVid) playVideos(vids);
