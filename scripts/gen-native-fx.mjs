@@ -90,7 +90,7 @@ ${lowfiMsl}
 #define TEXARGS texture2d<float> uTex, texture2d<float> uSrc, texture2d<float> uAux, texture2d<float> uHighlightSelection, texture2d<float> uLowfiLut, texture2d<float> uLowfiHalo, sampler smp
 #define KERNEL(NAME, FN) fragment float4 NAME(VOut in [[stage_in]], texture2d<float> uTex [[texture(0)]], texture2d<float> uSrc [[texture(1)]], texture2d<float> uAux [[texture(2)]], \\
   texture2d<float> uHighlightSelection [[texture(3)]], texture2d<float> uLowfiLut [[texture(5)]], texture2d<float> uLowfiHalo [[texture(6)]], \\
-  sampler smp [[sampler(0)]], constant FxU& U [[buffer(0)]]) { return FN(in.vUv, U, uTex, uSrc, uAux, uHighlightSelection, uLowfiLut, uLowfiHalo, smp); }
+  sampler smp [[sampler(0)]], constant FxU& U [[buffer(0)]]) { return FN(in.vUv, in.pos.xy, U, uTex, uSrc, uAux, uHighlightSelection, uLowfiLut, uLowfiHalo, smp); }
 fragment float4 fxCopy(VOut in [[stage_in]], texture2d<float> uTex [[texture(0)]], sampler smp [[sampler(0)]]) { return float4(uTex.sample(smp, in.vUv).rgb, 1.0); }
 fragment float4 fxBlend(VOut in [[stage_in]], texture2d<float> uTex [[texture(0)]], texture2d<float> uSrc [[texture(1)]], sampler smp [[sampler(0)]], constant float& amount [[buffer(0)]]) {
   return float4(mix(uSrc.sample(smp, in.vUv).rgb, uTex.sample(smp, in.vUv).rgb, amount), 1.0); }
@@ -105,8 +105,14 @@ for (const d of defs) {
   if (SKIP.has(d.id)) { meta.push(`    // ${d.id}：還沒移植（需要低保真 LUT 與光暈遮罩）`); continue; }
   const passes = d.passes.map((p, i) => {
     const fn = `fx_${d.id}_${i}`;
-    const body = p.body.replace(/texture2D\(\s*(uTex|uSrc|uAux)\s*,/g, 'WINDOW_SAMPLE($1,');
-    msl += `\nstatic float4 ${fn}(float2 uv, constant FxU& U, TEXARGS) {\n${body}\n}\nKERNEL(k_${d.id}_${i}, ${fn})\n`;
+    let body = p.body.replace(/texture2D\(\s*(uTex|uSrc|uAux)\s*,/g, 'WINDOW_SAMPLE($1,');
+    if (d.id === 'fxVhs') {
+      // 雜訊雜湊對插值的末位敏感，直接用全圖像素中心，避免條帶位置改變隨機圖樣。
+      const source = 'hash21(uv * uRefRes * 0.7 + t * 9.1)';
+      if (!body.includes(source)) throw new Error('VHS 雜訊取樣公式已改變');
+      body = body.replace(source, 'hash21((float2(pixel.x, pixel.y + uTileBottom) / uRes) * uRefRes * 0.7 + t * 9.1)');
+    }
+    msl += `\nstatic float4 ${fn}(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {\n${body}\n}\nKERNEL(k_${d.id}_${i}, ${fn})\n`;
     return `.init(kernel: "k_${d.id}_${i}", dir: ${p.dir ? `(${p.dir[0]}, ${p.dir[1]})` : 'nil'}, fromSource: ${!!p.fromSource}, preserveOutput: ${!!p.preserveOutput})`;
   });
   const ps = d.params.map(p => `.init(id: "${p.id}", def: ${p.def}, scale: ${p.scale ?? 1})`);

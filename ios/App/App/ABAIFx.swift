@@ -65,12 +65,20 @@ final class ABAIFx {
     /// 柔光ll 的亮部選取（utils/highlightSelection）：來源 RGBA8 → (cutoff, tie)
     static func highlightSelection(_ rgba: [UInt8], coverage: Double) -> (Float, Float) {
         var bins = [Double](repeating: 0, count: 256)
+        accumulateHighlights(rgba, into: &bins)
+        return selectHighlights(bins, coverage: coverage)
+    }
+
+    private static func accumulateHighlights(_ rgba: [UInt8], into bins: inout [Double]) {
         var i = 0
         while i < rgba.count {
             let v = 0.299 * Double(rgba[i]) + 0.587 * Double(rgba[i + 1]) + 0.114 * Double(rgba[i + 2])
             bins[max(0, min(255, Int((v + 0.5).rounded(.down))))] += Double(rgba[i + 3]) / 255
             i += 4
         }
+    }
+
+    private static func selectHighlights(_ bins: [Double], coverage: Double) -> (Float, Float) {
         let total = bins.reduce(0, +), fraction = max(0, min(1, coverage / 100))
         if total == 0 || fraction == 0 { return (255, 0) }
         var remaining = total * fraction
@@ -100,6 +108,7 @@ final class ABAIFx {
     struct Strip {
         let imageHeight: Int
         let top: Int
+        var highlights: (Float, Float)? = nil
     }
 
     /// 僅開放已驗證取樣上限的效果。各層最大位移相加，避免先前的效果把條帶外誤差傳進來。
@@ -116,9 +125,11 @@ final class ABAIFx {
             case "fxPearl", "fxMist", "fxVignette", "fxAnamorphic", "fxSlice", "fxCrt":
                 radius = 0
             case "fxVhs":
-                // 帶雜訊版本的雜湊會放大 GPU 插值末位差異。預設的零雜訊可精確分塊。
-                guard (params["fxVhsNoise"] ?? 0) == 0 else { return nil }
                 radius = 0
+            case "fxExposureSpill":
+                guard let diffusion = bounded("fxSpillDiffusion", 50, 100) else { return nil }
+                // 三道垂直取樣使用較寬的核，最後還有 36/1200 畫面高度的取樣。
+                radius = (3 * 18 * diffusion * 0.02 / 400 + 36.0 / 1200) * h + 6
             case "fxY2k":
                 radius = 36 * w / 1000
             case "fxMotion":
@@ -180,6 +191,30 @@ final class ABAIFx {
               let (rows, overlap) = Self.stripPlan(params, width: width, height: height,
                                                   stripPixels: stripPixels) else { throw TiledError.unsupported }
         let rowBytes = width * (format == .rgba16Float ? 8 : 4)
+        var highlights: (Float, Float)?
+        if (params["fxExposureSpill"] ?? 0) > 0 {
+            var bins = [Double](repeating: 0, count: 256)
+            for y in stride(from: 0, to: height, by: rows) {
+                try autoreleasepool {
+                    let count = min(rows, height - y)
+                    let data = try read(y, count, rowBytes)
+                    guard data.count == count * rowBytes else { throw TiledError.render }
+                    if format == .rgba8Unorm {
+                        Self.accumulateHighlights(Array(data), into: &bins)
+                    } else {
+                        let rgba = data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> [UInt8] in
+                            stride(from: 0, to: raw.count, by: 2).map { i in
+                                let bits = UInt16(raw[i]) | (UInt16(raw[i + 1]) << 8)
+                                let value = Float(Float16(bitPattern: bits))
+                                return value.isFinite ? UInt8((max(0, min(1, value)) * 255).rounded(.toNearestOrEven)) : 0
+                            }
+                        }
+                        Self.accumulateHighlights(rgba, into: &bins)
+                    }
+                }
+            }
+            highlights = Self.selectHighlights(bins, coverage: params["fxSpillRange"] ?? 20)
+        }
         for y in stride(from: 0, to: height, by: rows) {
             try autoreleasepool {
                 let core = min(rows, height - y)
@@ -193,7 +228,7 @@ final class ABAIFx {
                                        withBytes: bytes, bytesPerRow: rowBytes)
                     }
                 }
-                guard let result = apply(params, src: source, strip: Strip(imageHeight: height, top: top)) else {
+                guard let result = apply(params, src: source, strip: Strip(imageHeight: height, top: top, highlights: highlights)) else {
                     throw TiledError.render
                 }
                 var tile = Data(count: core * rowBytes)
@@ -235,8 +270,9 @@ final class ABAIFx {
             setU("uTileHeight", Float(h))
         }
         if act.contains(where: { $0.id == "fxExposureSpill" }) {
-            guard let px = sourceRGBA else { return nil }
-            let sel = ABAIFx.highlightSelection(px, coverage: params["fxSpillRange"] ?? 20)
+            guard let sel = strip?.highlights ?? sourceRGBA.map({
+                ABAIFx.highlightSelection($0, coverage: params["fxSpillRange"] ?? 20)
+            }) else { return nil }
             setU("uHighlightReady", 1); setU("uHighlightCut", sel.0); setU("uHighlightTie", sel.1)
         }
         func flip(_ from: MTLTexture, _ to: MTLTexture) -> Bool {
@@ -302,7 +338,8 @@ final class ABAIFx {
                 guard run(pass.kernel, pass.fromSource ? texs[layerIn] : texs[from], texs[layerIn], aux, into: texs[to]) else { return nil }
                 if pass.preserveOutput {
                     if aux == nil { aux = makeTexture(w, h, format) }
-                    if let a = aux { copyTex(texs[to], a) }
+                    guard let a = aux else { return nil }
+                    copyTex(texs[to], a)
                 }
                 from = to
             }

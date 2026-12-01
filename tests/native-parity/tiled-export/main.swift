@@ -64,6 +64,7 @@ private func verifySpecialEffects() throws {
     let w = 287, h = 213
     let source = Data((0..<w * h * 4).map { i in UInt8(i % 4 == 3 ? 255 : (i * 37 + i / 19) % 256) })
     let cases: [(String, [String: Double])] = [
+        ("柔光 ll", ["fxExposureSpill": 87, "fxSpillRange": 31, "fxSpillDiffusion": 25, "fxSpillHue": 42]),
         ("亮角", ["fxMist": 74, "fxMistWarm": 22]),
         ("暗角", ["fxVignette": 92, "fxVigShape": 76]),
         ("珍珠光澤", ["fxPearl": 100, "fxPearlFreq": 19]),
@@ -73,7 +74,7 @@ private func verifySpecialEffects() throws {
         ("色散", ["fxRgbShift": 100, "fxRgbAngle": 60, "fxRgbAmount": 40]),
         ("銳化", ["fxSharpen": 87, "fxSharpenSpread": 4]),
         ("掃描切片", ["fxSlice": 100, "fxSliceAmount": 23]),
-        ("VHS", ["fxVhs": 100, "fxVhsNoise": 0, "fxVhsChroma": 10, "fxVhsScan": 40]),
+        ("VHS（含雜訊）", ["fxVhs": 100, "fxVhsNoise": 100, "fxVhsChroma": 10, "fxVhsScan": 40]),
         ("螢幕", ["fxCrt": 100, "fxCrtMask": 45]),
         ("放射模糊", ["fxZoom": 100, "fxZoomStrength": 57, "fxZoomCy": 72]),
         ("旋轉模糊", ["fxSpin": 100, "fxSpinAngle": 37, "fxSpinCx": 30]),
@@ -101,7 +102,7 @@ private func verifySpecialEffects() throws {
         if maximum > 2 || differences * 1000 > output.count { failed = true }
     }
     if failed { throw Failure.mismatch }
-    for unsupported: [String: Double] in [["fxBlocks": 80], ["fxVhs": 100, "fxVhsNoise": 1]] {
+    for unsupported: [String: Double] in [["fxBlocks": 80]] {
         do {
             try ABAIFx.shared.applyStrips(unsupported, width: w, height: h, format: .rgba8Unorm, stripPixels: w * 17,
             read: { _, _, _ in throw Failure.unexpectedSupport }, write: { _, _, _ in })

@@ -240,7 +240,7 @@ fragment float4 lowfiBlur(VOut in [[stage_in]], texture2d<float> uTex [[texture(
 #define TEXARGS texture2d<float> uTex, texture2d<float> uSrc, texture2d<float> uAux, texture2d<float> uHighlightSelection, texture2d<float> uLowfiLut, texture2d<float> uLowfiHalo, sampler smp
 #define KERNEL(NAME, FN) fragment float4 NAME(VOut in [[stage_in]], texture2d<float> uTex [[texture(0)]], texture2d<float> uSrc [[texture(1)]], texture2d<float> uAux [[texture(2)]], \
   texture2d<float> uHighlightSelection [[texture(3)]], texture2d<float> uLowfiLut [[texture(5)]], texture2d<float> uLowfiHalo [[texture(6)]], \
-  sampler smp [[sampler(0)]], constant FxU& U [[buffer(0)]]) { return FN(in.vUv, U, uTex, uSrc, uAux, uHighlightSelection, uLowfiLut, uLowfiHalo, smp); }
+  sampler smp [[sampler(0)]], constant FxU& U [[buffer(0)]]) { return FN(in.vUv, in.pos.xy, U, uTex, uSrc, uAux, uHighlightSelection, uLowfiLut, uLowfiHalo, smp); }
 fragment float4 fxCopy(VOut in [[stage_in]], texture2d<float> uTex [[texture(0)]], sampler smp [[sampler(0)]]) { return float4(uTex.sample(smp, in.vUv).rgb, 1.0); }
 fragment float4 fxBlend(VOut in [[stage_in]], texture2d<float> uTex [[texture(0)]], texture2d<float> uSrc [[texture(1)]], sampler smp [[sampler(0)]], constant float& amount [[buffer(0)]]) {
   return float4(mix(uSrc.sample(smp, in.vUv).rgb, uTex.sample(smp, in.vUv).rgb, amount), 1.0); }
@@ -249,7 +249,7 @@ kernel void flipRows(texture2d<float, access::read> src [[texture(0)]], texture2
   if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
   dst.write(float4(src.read(uint2(gid.x, src.get_height() - 1 - gid.y)).rgb, 1.0), gid); }
 
-static float4 fx_fxLowfi_0(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxLowfi_0(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
       vec2 delta=uv-.5;float rad=dot(delta,delta);vec2 shift=delta*fxLowfiAberration*.00008*(.15+rad*3.);
       vec3 c=vec3(WINDOW_SAMPLE(uTex,uv+shift).r,WINDOW_SAMPLE(uTex,uv).g,WINDOW_SAMPLE(uTex,uv-shift).b);
@@ -270,77 +270,77 @@ static float4 fx_fxLowfi_0(float2 uv, constant FxU& U, TEXARGS) {
 }
 KERNEL(k_fxLowfi_0, fx_fxLowfi_0)
 
-static float4 fx_fxExposureSpill_0(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxExposureSpill_0(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 vec3 c=WINDOW_SAMPLE(uTex,uv).rgb;float m=clamp((dot(c,vec3(1./3.))-.55)/.45,0.,1.);if(uHighlightReady>.5){vec2 selection=uHighlightReady>1.5?texture2D(uHighlightSelection,vec2(.5)).rg:vec2(uHighlightCut,uHighlightTie);float bin=floor(dot(c,vec3(.299,.587,.114))*255.+.5);m=bin>selection.x?1.:bin==selection.x?selection.y:0.;}else{m*=m;}return vec4(c*m,1.);
 }
 KERNEL(k_fxExposureSpill_0, fx_fxExposureSpill_0)
 
-static float4 fx_fxExposureSpill_1(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxExposureSpill_1(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 vec3 sum=vec3(0.);for(int i=-18;i<=18;i++){sum+=WINDOW_SAMPLE(uTex,uv+uDir*float(i)*fxSpillDiffusion/400.).rgb;}return vec4(sum/37.,1.);
 }
 KERNEL(k_fxExposureSpill_1, fx_fxExposureSpill_1)
 
-static float4 fx_fxExposureSpill_2(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxExposureSpill_2(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 vec3 sum=vec3(0.);for(int i=-18;i<=18;i++){sum+=WINDOW_SAMPLE(uTex,uv+uDir*float(i)*fxSpillDiffusion/400.).rgb;}return vec4(sum/37.,1.);
 }
 KERNEL(k_fxExposureSpill_2, fx_fxExposureSpill_2)
 
-static float4 fx_fxExposureSpill_3(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxExposureSpill_3(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 vec3 sum=vec3(0.);for(int i=-18;i<=18;i++){sum+=WINDOW_SAMPLE(uTex,uv+uDir*float(i)*fxSpillDiffusion/400.).rgb;}return vec4(sum/37.,1.);
 }
 KERNEL(k_fxExposureSpill_3, fx_fxExposureSpill_3)
 
-static float4 fx_fxExposureSpill_4(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxExposureSpill_4(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 vec3 sum=vec3(0.);for(int i=-18;i<=18;i++){sum+=WINDOW_SAMPLE(uTex,uv+uDir*float(i)*fxSpillDiffusion/400.).rgb;}return vec4(sum/37.,1.);
 }
 KERNEL(k_fxExposureSpill_4, fx_fxExposureSpill_4)
 
-static float4 fx_fxExposureSpill_5(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxExposureSpill_5(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 vec3 sum=vec3(0.);for(int i=-18;i<=18;i++){sum+=WINDOW_SAMPLE(uTex,uv+uDir*float(i)*fxSpillDiffusion/400.).rgb;}return vec4(sum/37.,1.);
 }
 KERNEL(k_fxExposureSpill_5, fx_fxExposureSpill_5)
 
-static float4 fx_fxExposureSpill_6(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxExposureSpill_6(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 vec3 sum=vec3(0.);for(int i=-18;i<=18;i++){sum+=WINDOW_SAMPLE(uTex,uv+uDir*float(i)*fxSpillDiffusion/400.).rgb;}return vec4(sum/37.,1.);
 }
 KERNEL(k_fxExposureSpill_6, fx_fxExposureSpill_6)
 
-static float4 fx_fxExposureSpill_7(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxExposureSpill_7(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 vec3 c=WINDOW_SAMPLE(uTex,uv).rgb;float m=clamp((dot(c,vec3(1./3.))-.55)/.45,0.,1.);if(uHighlightReady>.5){vec2 selection=uHighlightReady>1.5?texture2D(uHighlightSelection,vec2(.5)).rg:vec2(uHighlightCut,uHighlightTie);float bin=floor(dot(c,vec3(.299,.587,.114))*255.+.5);m=bin>selection.x?1.:bin==selection.x?selection.y:0.;}else{m*=m;}return vec4(c*m,1.);
 }
 KERNEL(k_fxExposureSpill_7, fx_fxExposureSpill_7)
 
-static float4 fx_fxExposureSpill_8(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxExposureSpill_8(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 vec3 sum=vec3(0.);for(int i=-5;i<=5;i++){sum+=WINDOW_SAMPLE(uTex,uv+uDir*float(i)*fxSpillDiffusion/400.).rgb;}return vec4(sum/11.,1.);
 }
 KERNEL(k_fxExposureSpill_8, fx_fxExposureSpill_8)
 
-static float4 fx_fxExposureSpill_9(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxExposureSpill_9(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 vec3 sum=vec3(0.);for(int i=-5;i<=5;i++){sum+=WINDOW_SAMPLE(uTex,uv+uDir*float(i)*fxSpillDiffusion/400.).rgb;}return vec4(sum/11.,1.);
 }
 KERNEL(k_fxExposureSpill_9, fx_fxExposureSpill_9)
 
-static float4 fx_fxExposureSpill_10(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxExposureSpill_10(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 vec3 sum=vec3(0.);for(int i=-5;i<=5;i++){sum+=WINDOW_SAMPLE(uTex,uv+uDir*float(i)*fxSpillDiffusion/400.).rgb;}return vec4(sum/11.,1.);
 }
 KERNEL(k_fxExposureSpill_10, fx_fxExposureSpill_10)
 
-static float4 fx_fxExposureSpill_11(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxExposureSpill_11(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 vec3 sum=vec3(0.);for(int i=-5;i<=5;i++){sum+=WINDOW_SAMPLE(uTex,uv+uDir*float(i)*fxSpillDiffusion/400.).rgb;}return vec4(sum/11.,1.);
 }
 KERNEL(k_fxExposureSpill_11, fx_fxExposureSpill_11)
 
-static float4 fx_fxExposureSpill_12(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxExposureSpill_12(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 vec3 sum=vec3(0.);for(int i=-5;i<=5;i++){sum+=WINDOW_SAMPLE(uTex,uv+uDir*float(i)*fxSpillDiffusion/400.).rgb;}return vec4(sum/11.,1.);
 }
 KERNEL(k_fxExposureSpill_12, fx_fxExposureSpill_12)
 
-static float4 fx_fxExposureSpill_13(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxExposureSpill_13(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 vec3 sum=vec3(0.);for(int i=-5;i<=5;i++){sum+=WINDOW_SAMPLE(uTex,uv+uDir*float(i)*fxSpillDiffusion/400.).rgb;}return vec4(sum/11.,1.);
 }
 KERNEL(k_fxExposureSpill_13, fx_fxExposureSpill_13)
 
-static float4 fx_fxExposureSpill_14(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxExposureSpill_14(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
       // Zero is neutral, matching the original soft-light hue control.
       vec3 tint=fxSpillHue<.5?vec3(1.):.5+.5*cos(6.2831853*(fxSpillHue/100.+vec3(0.,.6666667,.3333333)));
@@ -350,7 +350,7 @@ static float4 fx_fxExposureSpill_14(float2 uv, constant FxU& U, TEXARGS) {
 }
 KERNEL(k_fxExposureSpill_14, fx_fxExposureSpill_14)
 
-static float4 fx_fxMotion_0(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxMotion_0(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
   const int K = 20;
   vec2 d = vec2(cos(radians(fxMotionAngle)), sin(radians(fxMotionAngle))) * uTexel * fxMotionLength;
@@ -360,7 +360,7 @@ static float4 fx_fxMotion_0(float2 uv, constant FxU& U, TEXARGS) {
 }
 KERNEL(k_fxMotion_0, fx_fxMotion_0)
 
-static float4 fx_fxZoom_0(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxZoom_0(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
   const int K = 28;
   vec2 c = vec2(fxZoomCx, fxZoomCy);
@@ -376,7 +376,7 @@ static float4 fx_fxZoom_0(float2 uv, constant FxU& U, TEXARGS) {
 }
 KERNEL(k_fxZoom_0, fx_fxZoom_0)
 
-static float4 fx_fxSpin_0(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxSpin_0(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
   const int K = 24;
   vec2 c  = vec2(fxSpinCx, fxSpinCy);
@@ -391,14 +391,14 @@ static float4 fx_fxSpin_0(float2 uv, constant FxU& U, TEXARGS) {
 }
 KERNEL(k_fxSpin_0, fx_fxSpin_0)
 
-static float4 fx_fxAnamorphic_0(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxAnamorphic_0(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
   vec3 c = WINDOW_SAMPLE(uTex, uv).rgb;
   return vec4(c * smoothstep(fxAnaThresh, fxAnaThresh + 0.18, luma(c)), 1.0);
 }
 KERNEL(k_fxAnamorphic_0, fx_fxAnamorphic_0)
 
-static float4 fx_fxAnamorphic_1(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxAnamorphic_1(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
   const int K = 40;
   vec3 s = vec3(0.0); float w = 0.0;
@@ -412,7 +412,7 @@ static float4 fx_fxAnamorphic_1(float2 uv, constant FxU& U, TEXARGS) {
 }
 KERNEL(k_fxAnamorphic_1, fx_fxAnamorphic_1)
 
-static float4 fx_fxAnamorphic_2(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxAnamorphic_2(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
   float h = fxAnaHue / 360.0;
   vec3 tint = clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
@@ -421,14 +421,14 @@ static float4 fx_fxAnamorphic_2(float2 uv, constant FxU& U, TEXARGS) {
 }
 KERNEL(k_fxAnamorphic_2, fx_fxAnamorphic_2)
 
-static float4 fx_fxY2k_0(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxY2k_0(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
   vec3 c = WINDOW_SAMPLE(uTex, uv).rgb;
   return vec4(c * smoothstep(fxY2kThresh, fxY2kThresh + 0.22, luma(c)), 1.0);
 }
 KERNEL(k_fxY2k_0, fx_fxY2k_0)
 
-static float4 fx_fxY2k_1(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxY2k_1(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
   const int K = 14;
   float sigma = 36.0 * 0.5;
@@ -443,7 +443,7 @@ static float4 fx_fxY2k_1(float2 uv, constant FxU& U, TEXARGS) {
 }
 KERNEL(k_fxY2k_1, fx_fxY2k_1)
 
-static float4 fx_fxY2k_2(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxY2k_2(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
   const int K = 14;
   float sigma = 36.0 * 0.5;
@@ -458,7 +458,7 @@ static float4 fx_fxY2k_2(float2 uv, constant FxU& U, TEXARGS) {
 }
 KERNEL(k_fxY2k_2, fx_fxY2k_2)
 
-static float4 fx_fxY2k_3(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxY2k_3(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
   vec3 base = WINDOW_SAMPLE(uSrc, uv).rgb;
   vec3 glow = WINDOW_SAMPLE(uTex, uv).rgb;
@@ -475,7 +475,7 @@ static float4 fx_fxY2k_3(float2 uv, constant FxU& U, TEXARGS) {
 }
 KERNEL(k_fxY2k_3, fx_fxY2k_3)
 
-static float4 fx_fxPearl_0(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxPearl_0(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
   vec3 c = WINDOW_SAMPLE(uTex, uv).rgb;
   float l = luma(c);
@@ -486,7 +486,7 @@ static float4 fx_fxPearl_0(float2 uv, constant FxU& U, TEXARGS) {
 }
 KERNEL(k_fxPearl_0, fx_fxPearl_0)
 
-static float4 fx_fxAberration_0(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxAberration_0(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
   const int N = 8;
   vec2 d = uv - 0.5;
@@ -504,7 +504,7 @@ static float4 fx_fxAberration_0(float2 uv, constant FxU& U, TEXARGS) {
 }
 KERNEL(k_fxAberration_0, fx_fxAberration_0)
 
-static float4 fx_fxRgbShift_0(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxRgbShift_0(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
   vec2 o = vec2(cos(radians(fxRgbAngle)), sin(radians(fxRgbAngle))) * fxRgbAmount * uTexel;
   return vec4(WINDOW_SAMPLE(uTex, uv + o).r,
@@ -513,7 +513,7 @@ static float4 fx_fxRgbShift_0(float2 uv, constant FxU& U, TEXARGS) {
 }
 KERNEL(k_fxRgbShift_0, fx_fxRgbShift_0)
 
-static float4 fx_fxMist_0(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxMist_0(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
   vec3 c = WINDOW_SAMPLE(uTex, uv).rgb;
   float r = length((uv - 0.5) * vec2(uRes.x / uRes.y, 1.0)) * 1.42;
@@ -525,7 +525,7 @@ static float4 fx_fxMist_0(float2 uv, constant FxU& U, TEXARGS) {
 }
 KERNEL(k_fxMist_0, fx_fxMist_0)
 
-static float4 fx_fxVignette_0(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxVignette_0(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
   vec3 c = WINDOW_SAMPLE(uTex, uv).rgb;
   vec2 d = (uv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
@@ -536,7 +536,7 @@ static float4 fx_fxVignette_0(float2 uv, constant FxU& U, TEXARGS) {
 }
 KERNEL(k_fxVignette_0, fx_fxVignette_0)
 
-static float4 fx_fxBlocks_0(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxBlocks_0(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
   float t = floor(fxBlocksSeed);
   vec2 grid = vec2(fxBlocksSize, fxBlocksSize * uRes.y / uRes.x);
@@ -552,7 +552,7 @@ static float4 fx_fxBlocks_0(float2 uv, constant FxU& U, TEXARGS) {
 }
 KERNEL(k_fxBlocks_0, fx_fxBlocks_0)
 
-static float4 fx_fxSlice_0(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxSlice_0(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
   float t = floor(fxSliceSeed);
   float row = floor(uv.y * fxSliceCount);
@@ -566,7 +566,7 @@ static float4 fx_fxSlice_0(float2 uv, constant FxU& U, TEXARGS) {
 }
 KERNEL(k_fxSlice_0, fx_fxSlice_0)
 
-static float4 fx_fxVhs_0(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxVhs_0(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
   float t = fxVhsSeed;
   float band  = floor(uv.y * 90.0);
@@ -580,7 +580,7 @@ static float4 fx_fxVhs_0(float2 uv, constant FxU& U, TEXARGS) {
   vec3 cb = rgb2yiq(WINDOW_SAMPLE(uTex, p).rgb);
   vec3 cc = rgb2yiq(WINDOW_SAMPLE(uTex, p + cs * 2.0 - vec2(uTexel.x * fxVhsShift, 0.0)).rgb);
   vec3 c = yiq2rgb(vec3(y.x, (ca.y + cb.y + cc.y) / 3.0, (ca.z + cb.z + cc.z) / 3.0));
-  float n = hash21(uv * uRefRes * 0.7 + t * 9.1);
+  float n = hash21((float2(pixel.x, pixel.y + uTileBottom) / uRes) * uRefRes * 0.7 + t * 9.1);
   float bandNoise = step(0.92, hash21(vec2(band * 0.3, floor(t * 0.3))));
   c += (n - 0.5) * fxVhsNoise * (0.35 + bandNoise * 1.4);
   c *= 1.0 - fxVhsScan * 0.35 * (0.5 + 0.5 * sin(uv.y * uRefRes.y * 3.14159));
@@ -588,7 +588,7 @@ static float4 fx_fxVhs_0(float2 uv, constant FxU& U, TEXARGS) {
 }
 KERNEL(k_fxVhs_0, fx_fxVhs_0)
 
-static float4 fx_fxCrt_0(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxCrt_0(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
   /* 不做曲面變形：不把 uv 往外拱成球面、再用 inside 把拱出畫面的部分切黑。
      曲率就算設 0，uv → cc → p 這一趟浮點來回也會讓最邊緣那一排落在 0/1 之外，
@@ -608,7 +608,7 @@ static float4 fx_fxCrt_0(float2 uv, constant FxU& U, TEXARGS) {
 }
 KERNEL(k_fxCrt_0, fx_fxCrt_0)
 
-static float4 fx_fxMosaic_0(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxMosaic_0(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
   float n = floor(fxMosaicBlocks + 0.5);
   vec2 grid = n * vec2(1.0, uRes.y / uRes.x);
@@ -621,7 +621,7 @@ static float4 fx_fxMosaic_0(float2 uv, constant FxU& U, TEXARGS) {
 }
 KERNEL(k_fxMosaic_0, fx_fxMosaic_0)
 
-static float4 fx_fxGlass_0(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxGlass_0(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
   vec2 grid = vec2(fxGlassBlocks, floor(fxGlassBlocks * uRes.y / uRes.x));
   vec2 f = fract(uv * grid) - 0.5;
@@ -633,7 +633,7 @@ static float4 fx_fxGlass_0(float2 uv, constant FxU& U, TEXARGS) {
 }
 KERNEL(k_fxGlass_0, fx_fxGlass_0)
 
-static float4 fx_fxSharpen_0(float2 uv, constant FxU& U, TEXARGS) {
+static float4 fx_fxSharpen_0(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
   vec2 t = uTexel * fxSharpenSpread;
   vec3 c = WINDOW_SAMPLE(uTex, uv).rgb;
