@@ -175,3 +175,20 @@ do {
     exit(1)
 } catch ABAIMaskSelection.Failure.invalidImage { }
 print("✅ 自動遮色片座標、分帶讀回及小尺寸拒絕")
+
+let first: [String: Any] = ["maskType": "linear", "maskD": 0.5, "maskCx": 1, "maskExposure": 80]
+let range: [String: Any] = ["maskType": "luma", "maskLumLo": 38, "maskLumHi": 48,
+                            "maskLumSmooth": 0, "maskExposure": -60]
+let pipeline = ABAIPipeline.shared
+guard let preMask = ABAIPipeline.editorMaskRaster(range, mode: "luma", width: maskWidth, height: maskHeight, rgba: input),
+      let prior = pipeline.render(input, maskWidth, maskHeight, ["editorMasks": [first]], dither: false),
+      let postMask = ABAIPipeline.editorMaskRaster(range, mode: "luma", width: maskWidth, height: maskHeight, rgba: prior),
+      preMask != postMask,
+      let actual = pipeline.render(input, maskWidth, maskHeight, ["editorMasks": [first, range]], dither: false),
+      actual == pipeline.render(input, maskWidth, maskHeight,
+                                ["editorMasks": [first, range.merging(["alpha": preMask]) { _, new in new }]], dither: false),
+      actual != pipeline.render(input, maskWidth, maskHeight,
+                                ["editorMasks": [first, range.merging(["alpha": postMask]) { _, new in new }]], dither: false) else {
+    print("❌ 疊加時明度遮色片未以套用任何遮色片前的畫面選取"); exit(1)
+}
+print("✅ 疊加遮色片使用套用前的明度作為選取基準")
