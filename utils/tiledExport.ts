@@ -21,7 +21,7 @@ export function tileGrid(W: number, H: number, margin: number, maxSide = TILE_MA
 
 /** 畫的過程中盯著每一張畫布：有任何一張超過手機的單張上限（iOS 超過會變成空白、不報錯），
     或拿不到繪圖環境（記憶體不夠），就記下來 —— 這一塊不算數，整個改用原本的存法，絕不存出缺東西的圖 */
-function guarded<T>(fn: () => T): { v: T | null; bad: string } {
+async function guarded<T>(fn: () => T | Promise<T>): Promise<{ v: T | null; bad: string }> {
   const cp = HTMLCanvasElement.prototype as any;
   const saved: [string, PropertyDescriptor][] = [];
   let bad = '';
@@ -41,7 +41,7 @@ function guarded<T>(fn: () => T): { v: T | null; bad: string } {
       check(this);
       return ctx;
     };
-    const v = fn();
+    const v = await fn();
     return { v: bad ? null : v, bad };
   } catch (e: any) {
     return { v: null, bad: bad || `畫的時候出錯：${String(e?.message ?? e).slice(0, 80)}` };
@@ -55,7 +55,7 @@ function guarded<T>(fn: () => T): { v: T | null; bad: string } {
 export let lastTiledFailure = '';
 
 /** 畫一塊、讀出像素、存成原生原始像素檔。render：把「畫面座標的這個範圍」畫進給的畫布（畫布大小由 render 決定成 win.w×win.h） */
-async function tileFile(t: { x: number; y: number; w: number; h: number }, margin: number, W: number, H: number, render: (c: HTMLCanvasElement, win: TileWindow) => void): Promise<{ path: string; p3: boolean } | null> {
+async function tileFile(t: { x: number; y: number; w: number; h: number }, margin: number, W: number, H: number, render: (c: HTMLCanvasElement, win: TileWindow) => void | Promise<void>): Promise<{ path: string; p3: boolean } | null> {
   const c = document.createElement('canvas');
   try {
     /* 多畫的邊只加在「跟別塊相鄰」的那幾邊：畫布外緣不能多畫 —— 會取樣周圍的效果（遮罩的馬賽克、玻璃磚）碰到外緣時，
@@ -63,7 +63,7 @@ async function tileFile(t: { x: number; y: number; w: number; h: number }, margi
     const x0 = Math.max(0, t.x - margin), y0 = Math.max(0, t.y - margin);
     const x1 = Math.min(W, t.x + t.w + margin), y1 = Math.min(H, t.y + t.h + margin);
     const win = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-    const g = guarded(() => render(c, win));
+    const g = await guarded(() => render(c, win));
     if (g.bad) { lastTiledFailure = g.bad; return null; }
     if (c.width !== win.w || c.height !== win.h) { lastTiledFailure = `這一塊畫成 ${c.width}×${c.height}`; return null; }
     const ctx = c.getContext('2d') as CanvasRenderingContext2D | null;
@@ -77,10 +77,31 @@ async function tileFile(t: { x: number; y: number; w: number; h: number }, margi
 }
 
 /** 分塊存檔。回傳成品的網址（blob:）；不行就 null */
-export async function exportTiled(W: number, H: number, margin: number, render: (c: HTMLCanvasElement, win: TileWindow) => void,
+/** 測試用（只在開發模式的比對頁設）：不叫原生，在網頁裡把每一塊拼起來回傳 PNG，用來跟整張畫逐像素比對 */
+const emulation = () => (globalThis as any).__abaiTiledEmulate as { core?: number } | undefined;
+export const tiledEmulated = () => !!emulation();
+
+async function exportTiledEmulated(W: number, H: number, margin: number, render: (c: HTMLCanvasElement, win: TileWindow) => void | Promise<void>, core: number): Promise<{ url: string; preview: string | null } | null> {
+  const out = document.createElement('canvas'); out.width = W; out.height = H;
+  const og = out.getContext('2d')!;
+  for (let y = 0; y < H; y += core) for (let x = 0; x < W; x += core) {
+    const t = { x, y, w: Math.min(core, W - x), h: Math.min(core, H - y) };
+    const x0 = Math.max(0, t.x - margin), y0 = Math.max(0, t.y - margin), x1 = Math.min(W, t.x + t.w + margin), y1 = Math.min(H, t.y + t.h + margin);
+    const c = document.createElement('canvas');
+    const g = await guarded(() => render(c, { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }));
+    if (g.bad) { lastTiledFailure = g.bad; return null; }
+    og.putImageData(c.getContext('2d')!.getImageData(t.x - x0, t.y - y0, t.w, t.h), t.x, t.y);
+  }
+  const blob = await new Promise<Blob | null>(r => out.toBlob(r, 'image/png'));
+  return blob ? { url: URL.createObjectURL(blob), preview: null } : null;
+}
+
+export async function exportTiled(W: number, H: number, margin: number, render: (c: HTMLCanvasElement, win: TileWindow) => void | Promise<void>,
   format: 'heic' | 'jpeg' | 'png', quality = 0.97): Promise<{ url: string; preview: string | null } | null> {
   const api = await nativeImage() as unknown as AssembleApi | null;
   lastTiledFailure = '';
+  const emu = emulation();
+  if (emu) return exportTiledEmulated(W, H, margin, render, emu.core || 300);
   if (!api || typeof (api as any).assembleTiles !== 'function' || W < 1 || H < 1) { lastTiledFailure = '沒有原生拼接'; return null; }
   const done: { path: string; x: number; y: number }[] = [];
   let p3: boolean | null = null;
