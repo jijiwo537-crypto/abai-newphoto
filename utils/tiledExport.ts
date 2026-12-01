@@ -55,17 +55,21 @@ function guarded<T>(fn: () => T): { v: T | null; bad: string } {
 export let lastTiledFailure = '';
 
 /** 畫一塊、讀出像素、存成原生原始像素檔。render：把「畫面座標的這個範圍」畫進給的畫布（畫布大小由 render 決定成 win.w×win.h） */
-async function tileFile(t: { x: number; y: number; w: number; h: number }, margin: number, render: (c: HTMLCanvasElement, win: TileWindow) => void): Promise<{ path: string; p3: boolean } | null> {
+async function tileFile(t: { x: number; y: number; w: number; h: number }, margin: number, W: number, H: number, render: (c: HTMLCanvasElement, win: TileWindow) => void): Promise<{ path: string; p3: boolean } | null> {
   const c = document.createElement('canvas');
   try {
-    const win = { x: t.x - margin, y: t.y - margin, w: t.w + margin * 2, h: t.h + margin * 2 };
+    /* 多畫的邊只加在「跟別塊相鄰」的那幾邊：畫布外緣不能多畫 —— 會取樣周圍的效果（遮罩的馬賽克、玻璃磚）碰到外緣時，
+       整張畫是貼著畫布邊取樣，多畫的話會取到畫布外面的空白，邊緣就不一樣了 */
+    const x0 = Math.max(0, t.x - margin), y0 = Math.max(0, t.y - margin);
+    const x1 = Math.min(W, t.x + t.w + margin), y1 = Math.min(H, t.y + t.h + margin);
+    const win = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
     const g = guarded(() => render(c, win));
     if (g.bad) { lastTiledFailure = g.bad; return null; }
     if (c.width !== win.w || c.height !== win.h) { lastTiledFailure = `這一塊畫成 ${c.width}×${c.height}`; return null; }
     const ctx = c.getContext('2d') as CanvasRenderingContext2D | null;
     if (!ctx) return null;
     const p3 = (ctx.getContextAttributes?.() as any)?.colorSpace === 'display-p3';
-    const px = ctx.getImageData(margin, margin, t.w, t.h).data;
+    const px = ctx.getImageData(t.x - x0, t.y - y0, t.w, t.h).data;
     const path = await pixelsToNativeFile(px, t.w, t.h, p3);   // 有透明的像素會回 null（呼叫端改走原本的路）
     if (!path) lastTiledFailure = '這一塊有透明像素或寫不出檔案';
     return path ? { path, p3 } : null;
@@ -82,7 +86,7 @@ export async function exportTiled(W: number, H: number, margin: number, render: 
   let p3: boolean | null = null;
   try {
     for (const t of tileGrid(W, H, margin)) {
-      const f = await tileFile(t, margin, render);
+      const f = await tileFile(t, margin, W, H, render);
       if (!f) return null;
       if (p3 === null) p3 = f.p3; else if (p3 !== f.p3) return null;   // 每一塊的色彩空間一定要一樣
       done.push({ path: f.path, x: t.x, y: t.y });

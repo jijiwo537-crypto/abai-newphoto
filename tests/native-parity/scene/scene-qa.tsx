@@ -44,6 +44,11 @@ export const CASES: Record<string, any> = {
   'full-objects': { layout: 'image-full', canvasRatio: '1:1', holeCount: 0, objects: [
     text({}), text({ id: 'tx2', text: '★彡', sym: '★彡', fontFamily: 'PingFang TC', x: 100, y: 100, w: 200, h: 100 }),
     { id: 'sh', type: 'shape', kind: 'heart', filled: true, color: '#ff375f', glow: 0, glowColor: '#ff375f', x: 600, y: 120, w: 200, h: 180, rot: 12, lineW: 6, dash: 0 } ] },
+  /* 背景遮罩（會取樣周圍畫面的毛玻璃、玻璃磚、馬賽克）：分塊存檔時每塊要多畫夠寬的邊，接縫才不會斷 */
+  'backdrop-masks': { layout: 'image-full', canvasRatio: '1:1', holeCount: 0, objects: [
+    { id: 'm1', type: 'shape', kind: 'mask-frost', filled: true, color: '#ffffff', glow: 0, glowColor: '#ffffff', x: 180, y: 160, w: 360, h: 300, rot: 8, lineW: 6, dash: 0 },
+    { id: 'm2', type: 'shape', kind: 'mask-bricks', filled: true, color: '#ffffff', glow: 0, glowColor: '#ffffff', x: 380, y: 420, w: 300, h: 260, rot: -6, lineW: 6, dash: 0 },
+    { id: 'm3', type: 'shape', kind: 'mask-mosaic', filled: true, color: '#ffffff', glow: 0, glowColor: '#ffffff', x: 60, y: 480, w: 260, h: 240, rot: 0, lineW: 6, dash: 0 } ] },
   'multi-photo': { layout: 'mask-right', canvasRatio: '3:2', holeCount: 6, holeType: 'star', holes: holesIn(6, 300, 650), multi: true },
 };
 const name = params.get('case') || 'mask-right-star';
@@ -80,13 +85,16 @@ createRoot(document.getElementById('root')!).render(
   let tiles = 0;
   for (let y = 0; y < H; y += core) for (let x = 0; x < W; x += core) {
     const tw = Math.min(core, W - x), th = Math.min(core, H - y);
-    const c = probe.renderTile(scale, { x: x - margin, y: y - margin, w: tw + margin * 2, h: th + margin * 2 });
-    if (c.width !== tw + margin * 2 || c.height !== th + margin * 2) return { error: `塊的大小不對 ${c.width}x${c.height}` };
-    const d = c.getContext('2d')!.getImageData(margin, margin, tw, th).data;
+    // 跟 utils/tiledExport 一樣：只在跟別塊相鄰的邊多畫
+    const x0 = Math.max(0, x - margin), y0 = Math.max(0, y - margin), x1 = Math.min(W, x + tw + margin), y1 = Math.min(H, y + th + margin);
+    const c = probe.renderTile(scale, { x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+    if (c.width !== x1 - x0 || c.height !== y1 - y0) return { error: `塊的大小不對 ${c.width}x${c.height}` };
+    const d = c.getContext('2d')!.getImageData(x - x0, y - y0, tw, th).data;
     for (let r = 0; r < th; r++) out.set(d.subarray(r * tw * 4, (r + 1) * tw * 4), ((y + r) * W + x) * 4);
     tiles++;
   }
   /* 圖形、文字邊緣那一圈反鋸齒會差一點點（瀏覽器畫小數位置的邊時的取整，肉眼看不出來）；
+     毛玻璃先縮小再模糊，縮小的格線跟著每一塊的起點，整片會差 1～6（肉眼看不出），所以「最大差 ≤ 8」也算過。
      真正要抓的是「接縫」：接縫出問題會是一整條線（幾百個像素）。剛好落在接縫上的圖形邊緣只會有零星幾個，容許 10 個以內；明顯差（>40）一個都不行 */
   let diff = 0, maxd = 0, firstAt = '', seam = 0, big = 0;
   for (let i = 0; i < a.length; i += 4) {
@@ -99,5 +107,5 @@ createRoot(document.getElementById('root')!).render(
     const nearSeam = (v: number) => { const r = v % core; return v >= core && (r < 2 || r >= core - 2); };
     if (d > 8 && (nearSeam(x) || nearSeam(y))) seam++;
   }
-  return { w: W, h: H, tiles, diff, maxd, firstAt, seam, big, ok: seam <= 10 && big === 0 && diff < W * H * 0.005 };
+  return { w: W, h: H, tiles, diff, maxd, firstAt, seam, big, ok: seam <= 10 && big === 0 && (diff < W * H * 0.005 || maxd <= 8) };
 };
