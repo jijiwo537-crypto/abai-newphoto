@@ -130,3 +130,17 @@ if let path = CommandLine.arguments.dropFirst().first {
         guard previewDifference <= 3 else { exit(1) }
     }
 }
+
+let dab: [String: Any] = ["x": 0.25, "y": 0.2, "r": 0.21]
+var eraser = dab
+eraser["e"] = 1
+let brush: [String: Any] = ["maskStrokes": [dab], "maskBrushFeather": 40, "maskBrushFlow": 50]
+guard let painted = ABAIPipeline.editorMaskRaster(brush, mode: "brush", width: 40, height: 30),
+      let erased = ABAIPipeline.editorMaskRaster(brush.merging(["maskStrokes": [dab, eraser]]) { _, new in new },
+                                               mode: "brush", width: 40, height: 30),
+      painted[6 * 40 + 10] == 128, abs(Int(erased[6 * 40 + 10]) - 64) <= 1,
+      painted[23 * 40 + 10] == 0, painted[6 * 40 + 16] > 0, painted[6 * 40 + 16] < 128 else {
+    print("❌ 筆刷位置、流量或橡皮擦不符")
+    exit(1)
+}
+print("✅ 筆刷由草稿重建，通過座標、羽化、流量及橡皮擦檢查")

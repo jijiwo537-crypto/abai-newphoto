@@ -125,7 +125,7 @@ final class ABAIPipeline {
                 if !geometric {
                     // 色彩／明度範圍、筆刷與主體／人物使用呼叫端依原有演算法算出的未反轉覆蓋率。
                     guard ["brush", "color", "luma", "subject", "person"].contains(mode),
-                          let alpha = mask["alpha"] as? Data, alpha.count == w * h else {
+                          let alpha = Self.editorMaskRaster(mask, mode: mode, width: w, height: h), alpha.count == w * h else {
                         lastError = "遮色片缺少選取範圍"; return nil
                     }
                     let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm,
@@ -198,6 +198,45 @@ final class ABAIPipeline {
         }
         return read(cur, w, h, device, queue)
     }
+    /// 已有選取範圍時直接沿用。筆刷也可由草稿筆跡繪製，不須先經過網頁畫布。
+    static func editorMaskRaster(_ mask: [String: Any], mode: String, width: Int, height: Int) -> Data? {
+        if let alpha = mask["alpha"] as? Data { return alpha }
+        guard mode == "brush", (1...16384).contains(width), (1...16384).contains(height),
+              width * height <= 25_000_000, let strokes = mask["maskStrokes"] as? [[String: Any]], strokes.count <= 20_000 else { return nil }
+        let feather = (mask["maskBrushFeather"] as? NSNumber)?.doubleValue ?? 50
+        let flow = (mask["maskBrushFlow"] as? NSNumber)?.doubleValue ?? 100
+        guard (0...100).contains(feather), (0...100).contains(flow) else { return nil }
+        let hard = max(0, min(0.98, 1 - feather / 100)), opacity = max(0.02, flow / 100)
+        let space = CGColorSpaceCreateDeviceGray()
+        let components: [CGFloat] = [1, opacity, 1, opacity, 1, 0]
+        let stops: [CGFloat] = [0, hard, 1]
+        guard let gradient = CGGradient(colorSpace: space, colorComponents: components, locations: stops, count: 3) else { return nil }
+        var pixels = Data(count: width * height * 2)
+        let succeeded = pixels.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) -> Bool in
+            guard let ctx = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 2, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.translateBy(x: 0, y: CGFloat(height))
+            ctx.scaleBy(x: 1, y: -1)
+            for stroke in strokes {
+                guard let x = (stroke["x"] as? NSNumber)?.doubleValue,
+                      let y = (stroke["y"] as? NSNumber)?.doubleValue,
+                      let r = (stroke["r"] as? NSNumber)?.doubleValue,
+                      (-10...10).contains(x), (-10...10).contains(y), (0...10).contains(r) else { return false }
+                let center = CGPoint(x: x * Double(width), y: y * Double(height))
+                let radius = max(0.5, r * Double(width))
+                ctx.setBlendMode((stroke["e"] as? NSNumber)?.boolValue == true ? .destinationOut : .normal)
+                ctx.drawRadialGradient(gradient, startCenter: center, startRadius: 0,
+                                       endCenter: center, endRadius: radius, options: [])
+            }
+            ctx.flush()
+            return true
+        }
+        guard succeeded else { return nil }
+        for i in 0..<(width * height) { pixels[i] = pixels[i * 2 + 1] }
+        pixels.count = width * height
+        return pixels
+    }
+
     /// 網頁 DEFAULT_PARAMS.softThreshold
     static let defaultSoftThreshold = 80.0
 
