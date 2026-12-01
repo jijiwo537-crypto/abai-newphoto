@@ -132,6 +132,8 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
                     do {
                         ABAICameraFx.prewarm()
                         try self.configure()
+                        // 設定送出（格式定下來）之後才鎖觀景窗格數：在設定中途改會被預設格式蓋掉
+                        if let d = self.device { self.lockViewfinderFrameRate(d) }
                         if !self.session.isRunning { self.session.startRunning() }
                         /* 後鏡頭：真的閃光燈；前鏡頭：螢幕補光（跟內建相機一樣把整個螢幕打亮） */
                         let ledFlash = self.photoOutput.supportedFlashModes.contains(.on)
@@ -230,6 +232,17 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
 
     /// 使用者開著 RAW 開關：見 applyRawMode
     private var rawMode = false
+    /* 觀景窗至少每秒 30 格：光線暗時系統預設會把每一格曝光拉長、觀景窗掉到每秒 15 格（實機量到 15fps），看起來一頓一頓。
+       專業相機 App 都把觀景窗鎖在 30 格：暗的時候靠提高感光度補亮（觀景窗雜訊多一點）。
+       只影響觀景窗的影格；拍照另外用照片輸出自己的曝光與多張合成，成品的亮度、雜訊不受影響 */
+    private func lockViewfinderFrameRate(_ dev: AVCaptureDevice) {
+        let target = CMTime(value: 1, timescale: 30)
+        let ok = dev.activeFormat.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= 30 && $0.minFrameRate <= 30 }
+        guard ok, (try? dev.lockForConfiguration()) != nil else { return }
+        dev.activeVideoMaxFrameDuration = target   // 每一格最長 1/30 秒＝至少 30 格
+        dev.unlockForConfiguration()
+    }
+
     /* RAW：跟原相機一樣每一張都完整多張合成。「回應式拍攝」「快速拍攝優先」會在連按、前一張還在處理時
        自動降低合成品質換速度 —— ProRAW 的寬容度就是從多張合成來的，開 RAW 時兩個都關掉；沒開 RAW 時照舊開著（拍得快） */
     private func applyRawMode() {

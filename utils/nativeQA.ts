@@ -675,8 +675,12 @@ async function scenarioPro(run: string) {
     try {
       let t = performance.now();
       const w = Math.round(innerWidth), h = Math.round(innerWidth * 4 / 3);
-      await cam.start({ position: 'back', x: 0, y: Math.round((innerHeight - h) / 2), w, h, lut: '', amount: 0 });
+      // RAW 支不支援要等相機開了才知道（還沒接上鏡頭前問一定是「不支援」）
+      const started = await cam.start({ position: 'back', x: 0, y: Math.round((innerHeight - h) / 2), w, h, lut: '', amount: 0, proRAW: true });
       parts.push(`開相機 ${(performance.now() - t).toFixed(0)}ms`);
+      const rawOK = !!(started?.proRAW || started?.raw);
+      // 一般照片先量「沒開 RAW」的速度（介面上次可能把 RAW 開著）
+      if (typeof cam.setRawMode === 'function') await cam.setRawMode({ on: false });
       await sleep(1500); await cam.stats();
       await sleep(5000);
       const v = await cam.stats();
@@ -692,12 +696,13 @@ async function scenarioPro(run: string) {
       const v2 = await cam.stats();
       parts.push(`一般照片連拍 5 張：每張 ${shots.map(x => x.toFixed(0)).join('／')}ms（${dims}）；連拍時觀景窗 ${v2.fps.toFixed(1)} 格／秒、丟 ${v2.dropped} 格、延遲最大 ${v2.lagMaxMs.toFixed(0)}ms`);
       if (Math.max(...shots) > 2000) ok = false;
-      if ((av.proRAW || av.raw) && typeof cam.setRawMode === 'function') {
+      if (rawOK && typeof cam.setRawMode === 'function') {
         await cam.setRawMode({ on: true });
         const raws: number[] = [];
         for (let i = 0; i < 2; i++) {
           t = performance.now();
           const r = await cam.capture({ flash: 'off', raw: true, turns: 0 });
+          if (!r.rawPath) parts.push('（RAW 這張沒拿到 DNG）');
           raws.push(performance.now() - t); drop(r.path); drop(r.rawPath);
         }
         await cam.setRawMode({ on: false });
