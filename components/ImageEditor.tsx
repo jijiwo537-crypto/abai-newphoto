@@ -4032,6 +4032,11 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const maskLivePreKeyRef = useRef('');
   const maskGpuRef = useRef<LutGpu | null | undefined>(undefined);
   const maskGpuSrcRef = useRef('');
+  useEffect(() => () => {
+    maskGpuRef.current?.dispose();
+    maskGpuRef.current = undefined;
+    maskGpuSrcRef.current = '';
+  }, []);
   /** 正在拖遮色片的滑桿（走即時疊層）；maskRangeDrag：拖的是遮色片自己的參數（範圍、羽化…）→ 紅色遮罩跟著即時變 */
   const maskSliderLiveRef = useRef(false);
   /** 拖遮色片滑桿：這一格要畫的疊層已經排好了（一格最多畫一次） */

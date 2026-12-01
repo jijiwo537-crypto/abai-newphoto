@@ -717,7 +717,7 @@ async function scenarioPro(run: string) {
       note(`編輯器定向量測「${name}」${fmt(timing)}`);
       const total = cadence.reduce((sum, gap) => sum + gap, 0);
       const sorted = [...cadence].sort((a, b) => a - b);
-      note(`編輯器動畫影格時間戳「${name}」${cadence.length} 格；平均 ${(total / cadence.length).toFixed(3)}ms；p90 ${sorted[Math.floor(sorted.length * 0.9)].toFixed(3)}ms；超過 25ms ${cadence.filter(gap => gap > 25).length} 格`);
+      note(`編輯器動畫影格時間戳「${name}」${cadence.length} 格；平均 ${(total / cadence.length).toFixed(3)}ms；p90 ${sorted[Math.floor(sorted.length * 0.9)].toFixed(3)}ms；至少 25ms ${cadence.filter(gap => gap >= 25).length} 格`);
     };
     try {
       enterTool(TOOL_ENTRY.edit)();
