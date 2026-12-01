@@ -50,7 +50,20 @@ if let e = core.lastError { print("✗ 場景載入失敗：\(e)"); exit(1) }
 // 字型數據對照：網頁（WebKit）vs 原生
 if let wm = meta["metrics"] as? String, let nm = core.evaluate("ABAIScenes.metrics()")?.toString(),
    let wa = try? JSONSerialization.jsonObject(with: Data(wm.utf8)) as? [[String: Any]], let na = try? JSONSerialization.jsonObject(with: Data(nm.utf8)) as? [[String: Any]] {
-    for (w, n) in zip(wa, na) {
+    // 符號逐字寬度：只列出寬度不同的字（附字碼），找出兩邊用了不同備用字型的字
+    var symBad = 0
+    for (w, n) in zip(wa, na) where (w["font"] as? String ?? "").hasPrefix("符號字寬") {
+        let ww = (w["alphabetic"] as? [NSNumber] ?? []).map { $0.doubleValue }, nw = (n["alphabetic"] as? [NSNumber] ?? []).map { $0.doubleValue }
+        let chars = w["chars"] as? [String] ?? []
+        var diffs: [String] = []
+        for (k, c) in chars.enumerated() where k < ww.count && k < nw.count && abs(ww[k] - nw[k]) > 0.05 {
+            let cps = c.unicodeScalars.map { String(format: "U+%04X", $0.value) }.joined(separator: " ")
+            diffs.append("「\(c)」\(cps) 網頁 \(ww[k]) 原生 \(nw[k])")
+        }
+        if !diffs.isEmpty { symBad += 1; print("符號逐字 \(w["font"]!)（整串 網頁 \(w["width"] ?? "") 原生 \(n["width"] ?? "")）：\(diffs.joined(separator: "；"))") }
+    }
+    print("符號逐字：\(symBad) 個符號有字寬不同的字")
+    for (w, n) in zip(wa, na) where !(w["font"] as? String ?? "").hasPrefix("符號字寬") {
         print("字型數據 \(w["font"] ?? "")：寬 網頁 \(w["width"] ?? "") ／ 原生 \(n["width"] ?? "")")
         if let wa = w["alphabetic"] as? [Any], let na = n["alphabetic"] as? [Any], w["top"] == nil {
             print("   數值：網頁 \(wa.map { "\($0)" }.joined(separator: " ")) ／ 原生 \(na.map { "\($0)" }.joined(separator: " "))")
