@@ -147,8 +147,7 @@ private func verifyEncoders(large: Bool) throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: folder) }
-    let formats: [(ABAIPipeline.TiledFormat, String)] = large ? [(.jpeg, "jpg")] :
-        [(.jpeg, "jpg"), (.heic, "heic"), (.heic10, "10bit.heic")]
+    let formats: [(ABAIPipeline.TiledFormat, String)] = [(.jpeg, "jpg"), (.heic, "heic"), (.heic10, "10bit.heic")]
     if !large {
         let sentinel = Data([1, 2, 3]), existing = folder.appendingPathComponent("existing.jpg")
         try sentinel.write(to: existing)
