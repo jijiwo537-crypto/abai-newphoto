@@ -25,6 +25,7 @@ import {CollageExportOptions,openCollageExportMenu} from './CollageExportOptions
 import { openGlassMenu } from '../utils/nativeGlass';
 import {collageVideoMime,type CollageVideoFormat,videoScaleFor,videoBitrateFor} from '../utils/collageVideoFormat';
 import {exportHeic} from '../utils/heicExport';
+import { isMobileDevice, MOBILE_MAX_PIXELS } from '../utils/exportLimits';
 import { idleDefaults, idleSpeedToUi, idleSpeedFromUi, glintSpeedToUi, glintSpeedFromUi, glintZoomSpeedToUi, glintZoomSpeedFromUi, blinkSpeedToUi, blinkSpeedFromUi, delayToUi, delayFromUi, holdToUi, holdFromUi, hasSpeedRange, rangedSpeedToUi, rangedSpeedFromUi, entrySpeedDefaultUi, SHARED_MID, toShared, fromShared, actualOnScale, floorActual } from '../utils/animationDefaults';
 import { ArrowLeft, ChevronLeft, Download, Plus, Trash2, RotateCw, Sliders, SlidersHorizontal, LayoutGrid, Sparkles, Asterisk, MoveUp, MoveDown, Check, RefreshCw, Maximize2, Move, Smartphone, Image as ImageIcon, Crop, Palette, Magnet, Type, Bold, Italic, Underline, Copy, GalleryHorizontal, ChevronRight, Heart, Circle, Square, Star, Hexagon, Blocks, MessageCircle, Bookmark, Volume2, VolumeX, Shapes, Film, Play, Pause } from 'lucide-react';
 import { Icon } from './Icon';
@@ -15926,9 +15927,16 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       }
       const wanted = sourceWidths.length ? Math.max(...sourceWidths) : 1800;
       // 每一頁各自輸出一張畫布，所以上限不再被頁數瓜分
-      const targetW = opts?.previewWidth
+      let targetW = opts?.previewWidth
         ? Math.max(320, Math.round(opts.previewWidth))
         : Math.max(1800, Math.min(4096, Math.round(wanted)));
+      /* 面積上限：寬 4096 時直式 9:16 的高是 7281，整張近 3000 萬像素，超過 iPhone 單張畫布的上限（約 1677 萬）——
+         超過時不會報錯，只會畫不出東西、存檔失敗。高寬比照預覽算，寬往下收到面積在上限內（電腦 2000 萬、手機 1600 萬） */
+      {
+        const ratio = previewW > 0 ? previewH / previewW : 1;
+        const maxPx = isMobileDevice() ? MOBILE_MAX_PIXELS : 20_000_000;
+        if (targetW * targetW * ratio > maxPx) targetW = Math.max(320, Math.floor(Math.sqrt(maxPx / ratio)));
+      }
       let targetH = targetW;
 
       if (selectedRatio === '1:1') {
