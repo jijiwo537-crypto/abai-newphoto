@@ -250,6 +250,11 @@ final class ABAICollageViewController: UIViewController {
         }
         tex.onSliderEnd = { [weak self] in self?.refresh() }
         panel.picker.onClose = { [weak self] in self?.panel.hidePicker(); self?.refresh() }
+        panel.setting.onRatio = { [weak self] p, l in
+            guard let self = self else { return }
+            if self.collage.document.tapRatio(portrait: p, landscape: l) { self.collage.documentChanged() }
+            self.refresh()
+        }
         [collage, close, undoButton, redoButton, panel].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; view.addSubview($0) }
         let g = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
@@ -269,6 +274,7 @@ final class ABAICollageViewController: UIViewController {
         panel.setting.refresh(layout: collage.document.layout)
         panel.setting.refreshMask(color: collage.document.maskColor, layout: collage.document.layout)
         panel.setting.refreshTexture(collage.document.textureModel())
+        panel.setting.refreshRatio(collage.document.ratioButtons())
         let o = collage.document.occupancy()
         panel.setting.refreshOccupancy(value: o.value, max: o.max, label: o.label, disabled: o.disabled)
     }

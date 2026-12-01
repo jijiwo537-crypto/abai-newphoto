@@ -71,6 +71,10 @@ final class ABAICollageSettingPanel: UIView {
     private var icons: [ABAILayoutIcon] = []
     private let occBox = UIView(), occValue = UILabel(), occSlider = ABAIPremiumSlider()
     var onMaskColor: (() -> Void)?
+    /// 比例（右上，網頁 data-photo-ratio-control）：按鈕依共用核心 ratioButtons
+    var onRatio: ((String, String) -> Void)?
+    private let ratioBox = UIView(), ratioGrid = UIStackView()
+    private var ratioButtons: [UIButton] = []
     let texture = ABAITextureBox()
     private var textureCollapse: NSLayoutConstraint!
     private let maskRow = UIView(), maskLabel = UILabel(), maskSwatch = UIButton(type: .custom), maskUpload = UIButton(type: .custom)
@@ -109,6 +113,20 @@ final class ABAICollageSettingPanel: UIView {
         maskUpload.backgroundColor = .white; maskUpload.layer.cornerRadius = 4; maskUpload.isEnabled = false; maskUpload.alpha = 0.35
         maskUpload.contentEdgeInsets = UIEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
         [maskLabel, maskSwatch, maskUpload].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; maskRow.addSubview($0) }
+        // 比例：小標「比例」（網頁沒有 uppercase）＋高 36 的五格（底 #111、框 #222、內距 4、圓角 6、格距 4）
+        let ratioTitle = UILabel()
+        ratioTitle.attributedText = NSAttributedString(string: "比例", attributes: [.font: UIFont.systemFont(ofSize: 10, weight: .bold), .foregroundColor: ABAIUI.label, .kern: 1.0])
+        ratioBox.backgroundColor = ABAIUI.fieldBG; ratioBox.layer.borderColor = ABAIUI.fieldBorder.cgColor; ratioBox.layer.borderWidth = 1; ratioBox.layer.cornerRadius = 6
+        ratioGrid.axis = .horizontal; ratioGrid.spacing = 4; ratioGrid.distribution = .fillEqually
+        ratioGrid.translatesAutoresizingMaskIntoConstraints = false; ratioBox.addSubview(ratioGrid)
+        [ratioTitle, ratioBox].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        NSLayoutConstraint.activate([
+            ratioTitle.topAnchor.constraint(equalTo: topAnchor), ratioTitle.leadingAnchor.constraint(equalTo: ratioBox.leadingAnchor),
+            ratioBox.topAnchor.constraint(equalTo: ratioTitle.bottomAnchor, constant: 8), ratioBox.trailingAnchor.constraint(equalTo: trailingAnchor),
+            ratioBox.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.5, constant: -6), ratioBox.heightAnchor.constraint(equalToConstant: 36),
+            ratioGrid.topAnchor.constraint(equalTo: ratioBox.topAnchor, constant: 4), ratioGrid.bottomAnchor.constraint(equalTo: ratioBox.bottomAnchor, constant: -4),
+            ratioGrid.leadingAnchor.constraint(equalTo: ratioBox.leadingAnchor, constant: 4), ratioGrid.trailingAnchor.constraint(equalTo: ratioBox.trailingAnchor, constant: -4),
+        ])
         [title, field, occBox, maskRow, texture].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         textureCollapse = texture.heightAnchor.constraint(equalToConstant: 0)
         [occTitle, occValue, occSlider].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; occBox.addSubview($0) }
@@ -142,6 +160,24 @@ final class ABAICollageSettingPanel: UIView {
     }
     required init?(coder: NSCoder) { fatalError() }
     /// 佔比：拖動中不從外面改（避免白點跳回去）；滿版時半透明、不能拖（網頁 opacity-35 pointer-events-none）
+    /// buttons：共用核心 ratioButtons 的結果（label、portrait、landscape、active）
+    func refreshRatio(_ buttons: [[String: Any]]) {
+        if ratioButtons.count != buttons.count {
+            ratioButtons.forEach { $0.removeFromSuperview() }; ratioButtons.removeAll()
+            for b in buttons {
+                let btn = UIButton(type: .custom); btn.layer.cornerRadius = 3
+                let p = b["portrait"] as? String ?? "", l = b["landscape"] as? String ?? ""
+                btn.addAction(UIAction { [weak self] _ in self?.onRatio?(p, l) }, for: .touchUpInside)
+                ratioButtons.append(btn); ratioGrid.addArrangedSubview(btn)
+            }
+        }
+        for (i, b) in buttons.enumerated() {
+            let on = (b["active"] as? Bool) == true
+            ratioButtons[i].backgroundColor = on ? .white : .clear
+            ratioButtons[i].setAttributedTitle(NSAttributedString(string: b["label"] as? String ?? "", attributes: [
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 9, weight: .bold), .foregroundColor: on ? UIColor.black : ABAIUI.hex(0x777777)]), for: .normal)
+        }
+    }
     func refreshTexture(_ m: [String: Any]) {
         texture.apply(m)
         textureCollapse.isActive = texture.isHidden

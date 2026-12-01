@@ -149,7 +149,7 @@ const warmedPatternIcons=new Set<string>();
 
 import { pushHistory as pushHistoryEntry } from '../utils/history';
 import { randomHoles } from '../utils/collageHoleGen';
-import { switchLayout, occupancySlider, occupancyFromSlider, occupancyLabel } from '../utils/collageActions';
+import { switchLayout, occupancySlider, occupancyFromSlider, occupancyLabel, CANVAS_RATIO_BUTTONS, ratioButtonActive, nextCanvasRatio } from '../utils/collageActions';
 import { AROUND, FULL, type CanvasRatio, CANVAS_RATIO_VALUES, isCanvasRatio, canvasRatioValue, cropSizeToRatio, aroundK, aroundB, maskDims, layoutGeometry, collageSizeOf, creativePreviewFit, resolveMaskPhotoTransform } from '../utils/collageGeometry';
 export { creativePreviewFit, resolveMaskPhotoTransform };
 import { preferredVideoFrameRate } from '../utils/videoFrameRate';
@@ -170,16 +170,7 @@ export type { MoCfg };
 
 /* 按鈕仍只顯示五種比例；每顆內部各有直式／橫式兩個實際方向。
    按鈕上寫的是直式（第一次點擊）的比例，跟其他幾顆一致：9:16 第一次是直式，第二次才是橫式 16:9。 */
-const CANVAS_RATIO_BUTTONS = [
-  ['1:1', '1:1', '1:1'],
-  ['3:4', '3:4', '4:3'],
-  ['2:3', '2:3', '3:2'],
-  ['4:5', '4:5', '5:4'],
-  ['9:16', '9:16', '16:9'],
-] as const;
-const ratioButtonActive = (ratio: CanvasRatio, portrait: CanvasRatio, landscape: CanvasRatio) =>
-  ratio === portrait || ratio === landscape;
-
+/* 比例按鈕與「按了變成哪個比例」在 utils/collageActions（原生拼圖畫面同一份） */
 /* ── 四周包圍的「比例」 ────────────────────────────────────────────────
    跟其他排版一致：滑桿上的 1/N 指的都是「遮罩那一塊相對於圖片」。
    四周包圍的遮罩就是圖片周圍那一圈，所以 1/N ＝ 單邊的邊框寬度是圖片的 1/N。
@@ -7428,10 +7419,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const ratioControls = <div className="flex flex-col min-w-0" data-photo-ratio-control>
     <span className="text-[10px] font-bold text-[#888] mb-2 tracking-widest">比例</span>
     <div className="h-9 grid grid-cols-5 gap-1 bg-[#111] border border-[#222] p-1 rounded-[6px]">
-      {CANVAS_RATIO_BUTTONS.map(([label,portrait,landscape])=><button key={label} onClick={()=>setCanvasRatio(current=>{
-        if(!ratioButtonActive(current,portrait,landscape))return photoRegion?.landscape ? landscape : portrait;
-        return portrait===landscape?portrait:current===portrait?landscape:portrait;
-      })} className={`min-w-0 rounded-[3px] text-[9px] font-bold tabular-nums ${ratioButtonActive(canvasRatio,portrait,landscape)?'bg-white text-black':'text-[#777]'}`}>{label}</button>)}
+      {CANVAS_RATIO_BUTTONS.map(([label,portrait,landscape])=><button key={label} onClick={()=>setCanvasRatio(current=>nextCanvasRatio(current,portrait,landscape,!!photoRegion?.landscape) as CanvasRatio)} className={`min-w-0 rounded-[3px] text-[9px] font-bold tabular-nums ${ratioButtonActive(canvasRatio,portrait,landscape)?'bg-white text-black':'text-[#777]'}`}>{label}</button>)}
     </div>
   </div>;
   const layoutThumbnail=(rects:any[],active=false,large=false) => large?<svg viewBox="0 0 100 100" className="w-full h-full text-white/60">

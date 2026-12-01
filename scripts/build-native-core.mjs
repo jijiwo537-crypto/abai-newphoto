@@ -14,7 +14,7 @@ import { VECTOR_SHAPES } from '../utils/vectorShapes';
 export { fontSource, DEFAULT_FONT, SYMBOL_FONT } from '../utils/fonts';
 export { renderSceneJSON, hydrateScene, pickSceneJSON } from '../utils/collageSceneNative';
 export { draftToSceneJSON, draftImageNeeds, baseImageState } from '../utils/collageDraftScene';
-export { switchLayout, occupancySlider, occupancyFromSlider, occupancyLabel, textureModel, selectTexture, textureSlider } from '../utils/collageActions';
+export { switchLayout, occupancySlider, occupancyFromSlider, occupancyLabel, textureModel, selectTexture, textureSlider, nextCanvasRatio, ratioButtons } from '../utils/collageActions';
 export { randomHoles } from '../utils/collageHoleGen';
 export { hsvToHex, hexToHsv } from '../utils/hsv';
 export { isDarkSwatch } from '../utils/swatch';

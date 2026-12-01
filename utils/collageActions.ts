@@ -124,3 +124,20 @@ export function textureSlider(key: TexSlider['key'], raw: number): Partial<Textu
     case 'dotSquash': return { dotSquash: maskTextureSquashFromUi(v) };
   }
 }
+
+/* ── 畫布比例（版面右上那排）：直式／橫式成對，按已選中的那一顆就直橫互換 ── */
+export const CANVAS_RATIO_BUTTONS = [
+  ['1:1', '1:1', '1:1'],
+  ['3:4', '3:4', '4:3'],
+  ['2:3', '2:3', '3:2'],
+  ['4:5', '4:5', '5:4'],
+  ['9:16', '9:16', '16:9'],
+] as const;
+export const ratioButtonActive = (ratio: string, portrait: string, landscape: string) => ratio === portrait || ratio === landscape;
+/** 按了比例按鈕：沒選中→照照片區直橫選一個；已選中→直橫互換（1:1 不變） */
+export function nextCanvasRatio(current: string, portrait: string, landscape: string, regionLandscape = false): string {
+  if (!ratioButtonActive(current, portrait, landscape)) return regionLandscape ? landscape : portrait;
+  return portrait === landscape ? portrait : current === portrait ? landscape : portrait;
+}
+/** 比例那排要畫什麼 */
+export const ratioButtons = (current: string) => CANVAS_RATIO_BUTTONS.map(([label, portrait, landscape]) => ({ label, portrait, landscape, active: ratioButtonActive(current, portrait, landscape) }));

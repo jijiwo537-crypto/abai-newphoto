@@ -64,3 +64,12 @@ test('紋理面板：條紋兩個顏色＋數量＋方向、格紋換成角度�
     assert.equal(m.sliders.find(s => s.key === k).value, 37);
   }
 });
+
+test('比例：沒選中→直式（照片區橫式時→橫式）；按選中的那顆→直橫互換；1:1 不變', () => {
+  assert.equal(occ.nextCanvasRatio('4:5', '3:4', '4:3'), '3:4');
+  assert.equal(occ.nextCanvasRatio('4:5', '3:4', '4:3', true), '4:3');
+  assert.equal(occ.nextCanvasRatio('3:4', '3:4', '4:3'), '4:3');
+  assert.equal(occ.nextCanvasRatio('4:3', '3:4', '4:3'), '3:4');
+  assert.equal(occ.nextCanvasRatio('1:1', '1:1', '1:1'), '1:1');
+  assert.deepEqual(occ.ratioButtons('16:9').filter(b => b.active).map(b => b.label), ['9:16']);
+});

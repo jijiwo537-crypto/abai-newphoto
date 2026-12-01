@@ -166,6 +166,16 @@ final class ABAICollageDocument {
     func setStripeDir(_ d: String) { state["stripeDir"] = d }
     /// 紋理顏色（dotColor／stripeA／stripeB：網頁存的是「手動挑的」，畫的時候沒挑就自動算）
     func setTextureColor(_ key: String, _ c: String) { state[key] = c }
+    var canvasRatio: String { state["canvasRatio"] as? String ?? "4:5" }
+    func ratioButtons() -> [[String: Any]] { coreCall("ratioButtons", [canvasRatio]) as? [[String: Any]] ?? [] }
+    /// 按了比例按鈕（共用核心 nextCanvasRatio）：有變才記一步。照片區是橫式時預設選橫式
+    @discardableResult
+    func tapRatio(portrait: String, landscape: String) -> Bool {
+        let regionLandscape = ((state["photoRegion"] as? [String: Any])?["landscape"] as? Bool) ?? false
+        guard let next = coreCall("nextCanvasRatio", [canvasRatio, portrait, landscape, regionLandscape]) as? String, next != canvasRatio else { return false }
+        checkpoint(); state["canvasRatio"] = next
+        return true
+    }
     /// 目前的排版
     var layout: String { state["layout"] as? String ?? "mask-bottom" }
     /// 點了排版按鈕：回傳有沒有改（有改就已經記了一步復原）
