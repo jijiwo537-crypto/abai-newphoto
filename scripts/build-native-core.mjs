@@ -44,6 +44,13 @@ execFileSync(path.join(root, 'node_modules/.bin/esbuild'), [entry, '--bundle', '
 const shim = fs.readFileSync(path.join(root, 'scripts/native-core/canvas-shim.js'), 'utf8');
 const out = '/* 自動產生（scripts/build-native-core.mjs），不要手改 */\n' + shim + '\n' + fs.readFileSync(tmp, 'utf8');
 const file = path.join(root, 'public/native/abai-core.js');
+/* 共用核心跑在 JavaScriptCore（沒有 process、沒有 React）：網頁介面的程式被連帶打包進來的話，
+   核心一載入就失敗、原生畫面整個畫不出來 —— 在這裡就擋下來，不等到手機上才發現 */
+const leak = ['node_modules/react/', 'node_modules/react-dom/', 'components/'].filter(m => out.includes(`"${m}`) || out.includes(`// ${m}`));
+if (/process\.env\.NODE_ENV/.test(out) || leak.length) {
+  console.error(`✗ 共用核心混進了網頁介面的程式（${leak.join('、') || 'process.env'}）：檢查最近新增的 import，純計算的部分搬到不連介面的檔案`);
+  process.exit(1);
+}
 if (process.argv.includes('--check')) {
   if ((fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '') !== out) { console.error('public/native/abai-core.js 過期了：請跑 node scripts/build-native-core.mjs'); process.exit(1); }
   console.log('abai-core.js 是最新的');

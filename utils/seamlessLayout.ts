@@ -1,7 +1,9 @@
 import { applyPhotoFx, hasPhotoFx, type PhotoFx } from './photoFx';
 import { get2dWide } from './colorSpace';
 
-export type SeamRect = { x: number; y: number; w: number; h: number };
+import { seamGeometry, seamImageTransform, type SeamRect } from './seamGeometry';
+/* 接縫的幾何計算搬到 seamGeometry（純計算、不連到照片特效）：原生共用核心只需要它，不會被打包進整個編輯器 */
+export { seamGeometry, seamImageTransform, type SeamRect };
 export type SeamPhoto = { url: string; zoom: number; offsetX: number; offsetY: number; rotation: number; fx?: PhotoFx; opacity?: number };
 const images = new Map<string, Promise<HTMLImageElement>>();
 const processed = new WeakMap<HTMLImageElement, { key: string; source: CanvasImageSource }>();
@@ -39,26 +41,6 @@ export function prepareSeamSource(cell: SeamPhoto, revision: number): Promise<Se
 }
 
 /** 同一套連續的版面本地座標，SVG 和存檔共用 */
-export function seamGeometry(rects: SeamRect[], index: number, w: number, h: number, amount: number) {
-  const r = rects[index];
-  const smallest = Math.min(...rects.map(r => Math.min(r.w * w, r.h * h)));
-  // 負數代表同一個原圖 GPU 合成器、不做融合。介面和存檔的無縫數值維持 0..100，羽化曲線也不變
-  const band = amount<0?0:smallest * (.012 + Math.max(0, Math.min(100, amount)) / 100 * .238);
-  const x = r.x*w, y = r.y*h, rw = r.w*w, rh = r.h*h;
-  const left = r.x > .00001 ? band : 0, top = r.y > .00001 ? band : 0;
-  const right = r.x+r.w < .99999 ? band : 0, bottom = r.y+r.h < .99999 ? band : 0;
-  return { rw, rh, left, top, right, bottom, ex:x-left, ey:y-top, ew:rw+left+right, eh:rh+top+bottom };
-}
-
-export function seamImageTransform(c: SeamPhoto, iw: number, ih: number, g: ReturnType<typeof seamGeometry>) {
-  const a=c.rotation*Math.PI/180, cos=Math.abs(Math.cos(a)), sin=Math.abs(Math.sin(a));
-  const scale=Math.max((g.ew*cos+g.eh*sin)/iw,(g.ew*sin+g.eh*cos)/ih)*Math.max(1,c.zoom);
-  const dx=c.offsetX*g.rw, dy=c.offsetY*g.rh;
-  const ux=dx*Math.cos(a)+dy*Math.sin(a), uy=-dx*Math.sin(a)+dy*Math.cos(a);
-  const mx=Math.max(0,(iw*scale-g.ew*cos-g.eh*sin)/2), my=Math.max(0,(ih*scale-g.ew*sin-g.eh*cos)/2);
-  return { scale, tx:Math.max(-mx,Math.min(mx,ux)), ty:Math.max(-my,Math.min(my,uy)), cx:g.ex+g.ew/2, cy:g.ey+g.eh/2, angle:a };
-}
-
 /**
  * 預覽和存檔共用的繪製。互補的可分離權重加起來剛好是 1，T 字交界也一樣：照片之間互相融合，絕不融進頁面
  */
