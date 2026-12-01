@@ -664,9 +664,10 @@ async function scenarioPro(run: string) {
   const smooth = (f: Fluency) => f.median <= 18.5 && f.p90 <= 25 && f.first <= 50;
   const stats = (frames: number[]): Fluency => { const first = frames[0]; const s = [...frames].sort((a, b) => a - b); return { first, median: s[Math.floor(s.length / 2)], p90: s[Math.floor(s.length * 0.9)], max: s[s.length - 1] }; };
   const nextFrame = () => new Promise<void>(r => requestAnimationFrame(() => r()));
-  const dragSlider = async (el: HTMLInputElement, n = 60, cadence?: number[]): Promise<Fluency> => {
+  const dragSlider = async (el: HTMLInputElement, n = 60, cadence?: { frames: number[]; first: number }): Promise<Fluency> => {
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     const min = +el.min || 0, max = +el.max || 100;
+    const pressedAt = performance.now();
     el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
     let previousRaf = await new Promise<number>(resolve => requestAnimationFrame(resolve));
     const frames: number[] = []; let last = performance.now();
@@ -674,8 +675,9 @@ async function scenarioPro(run: string) {
       set.call(el, String(min + (max - min) * (0.2 + 0.6 * Math.abs(Math.sin(i / 10)))));
       el.dispatchEvent(new Event('input', { bubbles: true }));
       const raf = await new Promise<number>(resolve => requestAnimationFrame(resolve));
-      cadence?.push(raf - previousRaf); previousRaf = raf;
+      cadence?.frames.push(raf - previousRaf); previousRaf = raf;
       const now = performance.now(); frames.push(now - last); last = now;
+      if (cadence && i === 0) cadence.first = now - pressedAt;
     }
     el.dispatchEvent(new Event('change', { bubbles: true })); el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
     await sleep(1200);
@@ -700,7 +702,7 @@ async function scenarioPro(run: string) {
   const editorHotspots = async (): Promise<StepOut> => {
     const files = await photos(1);
     (window as any).__abaiQAFiles = () => files;
-    const results: { name: string; timing: Fluency }[] = [];
+    const results: { name: string; timing: Fluency; cadence: string; ok: boolean }[] = [];
     const locate = <T extends Element>(selector: string, description: string) =>
       waitFor(() => document.querySelector<T>(selector), 8000, description);
     const tap = async (selector: string, description: string) => click(await locate<HTMLElement>(selector, description));
@@ -710,14 +712,21 @@ async function scenarioPro(run: string) {
       let backgrounded = document.hidden;
       const watchVisibility = () => { if (document.hidden) backgrounded = true; };
       document.addEventListener('visibilitychange', watchVisibility);
-      const cadence: number[] = [];
-      const timing = await dragSlider(slider, 60, cadence).finally(() => document.removeEventListener('visibilitychange', watchVisibility));
+      const sample = { frames: [] as number[], first: 0 };
+      const timing = await dragSlider(slider, 60, sample).finally(() => document.removeEventListener('visibilitychange', watchVisibility));
       if (backgrounded) throw new Error(`${name}測試期間離開前景，幀率無效`);
-      results.push({ name, timing });
       note(`編輯器定向量測「${name}」${fmt(timing)}`);
+      const cadence = sample.frames;
       const total = cadence.reduce((sum, gap) => sum + gap, 0);
       const sorted = [...cadence].sort((a, b) => a - b);
-      note(`編輯器動畫影格時間戳「${name}」${cadence.length} 格；平均 ${(total / cadence.length).toFixed(3)}ms；p90 ${sorted[Math.floor(sorted.length * 0.9)].toFixed(3)}ms；至少 25ms ${cadence.filter(gap => gap >= 25).length} 格`);
+      const average = total / cadence.length;
+      const drops = cadence.filter(gap => gap >= 25).length;
+      const consecutive = cadence.some((gap, i) => i > 0 && gap >= 25 && cadence[i - 1] >= 25);
+      const ok = cadence.length === 60 && average >= 16.2 && average <= 17.2
+        && drops / cadence.length <= 0.02 && !consecutive && sample.first <= 50;
+      const detail = `${cadence.length} 格；按下到首格 ${sample.first.toFixed(1)}ms；平均 ${average.toFixed(3)}ms；p90 ${sorted[Math.floor(sorted.length * 0.9)].toFixed(3)}ms；至少 25ms ${drops} 格；連續掉格 ${consecutive ? '有' : '無'}`;
+      note(`編輯器動畫影格時間戳「${name}」${detail}`);
+      results.push({ name, timing, cadence: detail, ok });
     };
     try {
       enterTool(TOOL_ENTRY.edit)();
@@ -751,8 +760,8 @@ async function scenarioPro(run: string) {
       await tap('[data-mask-tool="maskExposure"]', '遮色片曝光');
       await sleep(450);
       await measure('線性遮色片・曝光', '曝光');
-      const detail = results.map(({ name, timing }) => `${name} ${fmt(timing)}`).join('；');
-      return { ok: results.every(({ timing }) => timing.median <= 16.7 && timing.first <= 50), detail };
+      const detail = results.map(({ name, timing, cadence }) => `${name} ${fmt(timing)}；${cadence}`).join('；');
+      return { ok: results.every(result => result.ok), detail };
     } catch (error) {
       return { ok: false, detail: String(error) };
     } finally {

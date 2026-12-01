@@ -3179,10 +3179,17 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       isDirtyRef.current=true;
     });
   },[]);
+  const linearPreviewRef = useRef<HTMLCanvasElement | null>(null);
+  const hideLinearPreview = () => {
+    const canvas = linearPreviewRef.current;
+    if (canvas) canvas.style.display = 'none';
+  };
+  useEffect(() => () => { linearPreviewRef.current?.remove(); }, []);
   const fxSurfaceShownRef=useRef(false);
   const fxInputKeyRef=useRef('');
   const legacyPreviewRef=useRef<{kind:LegacyKind;key:string}|null>(null);
   const showFxSurface=(shown:boolean)=>{
+    hideLinearPreview();
     // 兩張畫布共用同一個 absolute 方塊和上層的 transform。直接顯示 GPU 的結果：複製到 2D 的話，
     // iOS 上每格滑桿都要同步讀回一次畫面
     fxSurfaceShownRef.current=shown;
@@ -3191,7 +3198,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     // 原本的畫布保持可以點擊，縮放和遮罩手勢要用
     if(display){display.style.visibility='visible';display.style.opacity=shown?'0':'1';}
   };
-  const visibleEditorCanvas=()=>fxSurfaceShownRef.current ? fxSurfaceRef.current : displayCanvasRef.current;
+  const visibleEditorCanvas=()=>linearPreviewRef.current?.style.display === 'block'
+    ? linearPreviewRef.current : fxSurfaceShownRef.current ? fxSurfaceRef.current : displayCanvasRef.current;
   /* 去背（有透明像素）的照片：濾鏡、調節、特效的著色器大多把透明度寫成 1，
      透明的地方算完就變成一整塊黑。在顯示這一層統一補回來：用緩衝區（已經套過構圖）
      的透明度做一張遮罩，蓋在所有顯示用的畫布上 —— 不管走哪一條路算出來，
@@ -3860,6 +3868,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /* 即時疊層用比較小的解析度（長邊最多 1100）：拖曳中每一格只要挖這張，手機上才跟得上手指；
      放手後整條管線用原解析度重畫一次 */
   const paintMaskLive = (m: MaskSnap) => {
+    hideLinearPreview();
+    if (displayCanvasRef.current && !fxSurfaceShownRef.current) displayCanvasRef.current.style.opacity = '1';
     const el = maskLiveCanvasRef.current, la = maskLiveAdjRef.current; if (!el || !la) return;
     const adj: CanvasImageSource = maskLiveSrcRef.current || la;
     const w = la.width, h = la.height;
@@ -3973,6 +3983,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     return true;
   };
   const hideMaskLive = () => {
+    hideLinearPreview();
+    if (displayCanvasRef.current && !fxSurfaceShownRef.current) displayCanvasRef.current.style.opacity = '1';
     const el = maskLiveCanvasRef.current;
     if (el) el.style.display = 'none';
     maskLiveRef.current = false;
@@ -4132,13 +4144,20 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const disp = displayCanvasRef.current;
     if (!overlay && m.maskType === 'linear' && activeToolIdRef.current === 'maskExposure' && hasMaskAdj(m)
       && disp && maskLiveCanvasRef.current && pre.width === disp.width && pre.height === disp.height) {
-      // 只在測出卡頓的線性曝光滑桿試用。最後一張仍畫在原本的主畫布，避免疊層偏移。
+      // 同尺寸、不透明的線性曝光直接呈現 GPU 合成，避免逐格複製至 2D 畫布。
       try {
         const result = linearComposite(m, pre, maskLivePreKeyRef.current);
         const g = disp.getContext('2d');
         if (result && g) {
-          g.save(); g.setTransform(1, 0, 0, 1, 0, 0);
-          g.globalCompositeOperation = 'copy'; g.drawImage(result, 0, 0); g.restore();
+          if (linearPreviewRef.current !== result) {
+            linearPreviewRef.current?.remove();
+            linearPreviewRef.current = result;
+          }
+          if (result.parentElement !== disp.parentElement) disp.parentElement?.insertBefore(result, disp.nextSibling);
+          result.className = 'absolute inset-0 w-full h-full pointer-events-none rounded-sm';
+          result.style.objectFit = 'fill';
+          result.style.display = 'block';
+          disp.style.opacity = '0';
           maskLiveKeyRef.current = ''; // GPU 共用畫布現為已合成結果，不能當成未合成的調整圖使用。
           maskLiveSrcRef.current = null;
           maskLivePaintAtRef.current = performance.now();
