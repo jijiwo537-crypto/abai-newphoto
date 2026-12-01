@@ -114,6 +114,12 @@ export const metrics = () => {
     for (let i = 3; i < d.length; i += 4) { sum += d[i]; if (d[i] > 0 && d[i] < 255) edge++; }
     out.push({ font: `覆蓋 ${f}`, width: 0, alphabetic: [sum, edge] });
   }
+  // 每組文字的字寬（含斜體）：找出整行字差在哪（字距調整、空白寬、連字）
+  for (const [fi, f] of FAM.entries()) for (const w of [400, 800]) for (const it of ['', 'italic ']) {
+    g.font = `${it}${w} 44px ${fontStack(f)}`; g.textBaseline = 'alphabetic';
+    const t = T[fi % T.length], words = t.split(' ');
+    out.push({ font: `字寬 ${f} ${w}${it ? ' 斜' : ''}`, width: Math.round(g.measureText(t).width * 100) / 100, alphabetic: [...words.map(x => g.measureText(x).width), g.measureText(' ').width].map(v => Math.round(v * 100) / 100) });
+  }
   // 泛用字體名稱跟候選字體：兩邊都量，找出 WebKit 的 sans-serif／serif 實際用哪個字型
   for (const f of ['sans-serif', 'serif', 'system-ui', '-apple-system', 'Helvetica', 'Helvetica Neue', 'Arial', 'Times', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'PingFang TC', 'PingFang SC', 'Apple SD Gothic Neo', 'Lucida Grande', 'Geneva', 'Verdana', 'Noto Sans TC']) {
     g.font = `400 44px ${/^[a-z-]+$/.test(f) ? f : `"${f}"`}`;
