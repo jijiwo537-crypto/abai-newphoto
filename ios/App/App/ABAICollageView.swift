@@ -191,6 +191,7 @@ final class ABAICollageViewController: UIViewController {
     let collage: ABAICollageView
     private let panel = ABAICollageEditorPanel()
     private let undoButton = UIButton(type: .system), redoButton = UIButton(type: .system)
+    private var pickerEdited = false
     init(document: ABAICollageDocument) { collage = ABAICollageView(document: document); super.init(nibName: nil, bundle: nil) }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func viewDidLoad() {
@@ -217,6 +218,18 @@ final class ABAICollageViewController: UIViewController {
             return label
         }
         panel.setting.onOccupancyEnd = { [weak self] in self?.refresh() }
+        // 遮罩顏色：打開取色器；第一次改顏色時記一步復原（整段取色算一步，跟網頁一樣），關掉時更新按鈕
+        panel.setting.onMaskColor = { [weak self] in
+            guard let self = self else { return }
+            self.pickerEdited = false
+            self.panel.showPicker(self.collage.document.maskColor)
+        }
+        panel.picker.onChange = { [weak self] c in
+            guard let self = self else { return }
+            if !self.pickerEdited { self.collage.document.checkpoint(); self.pickerEdited = true }
+            self.collage.document.setMaskColor(c); self.collage.documentChanged()
+        }
+        panel.picker.onClose = { [weak self] in self?.panel.hidePicker(); self?.refresh() }
         [collage, close, undoButton, redoButton, panel].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; view.addSubview($0) }
         let g = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
@@ -234,6 +247,7 @@ final class ABAICollageViewController: UIViewController {
         undoButton.isEnabled = collage.document.canUndo; redoButton.isEnabled = collage.document.canRedo
         undoButton.tintColor = undoButton.isEnabled ? .white : ABAIUI.tabOff; redoButton.tintColor = redoButton.isEnabled ? .white : ABAIUI.tabOff
         panel.setting.refresh(layout: collage.document.layout)
+        panel.setting.refreshMask(color: collage.document.maskColor, layout: collage.document.layout)
         let o = collage.document.occupancy()
         panel.setting.refreshOccupancy(value: o.value, max: o.max, label: o.label, disabled: o.disabled)
     }

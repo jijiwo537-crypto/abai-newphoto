@@ -149,6 +149,9 @@ final class ABAICollageDocument {
         state["maskScale"] = k
         return coreCall("occupancyLabel", [layout, k]) as? String ?? ""
     }
+    var maskColor: String { state["maskColor"] as? String ?? "#A8C3E6" }
+    /// 換遮罩顏色：跟網頁一樣發光顏色一起換成同一色（紋理顏色沒手動挑過的，畫的時候自動跟著遮罩色算）
+    func setMaskColor(_ c: String) { state["maskColor"] = c; state["holeGlowColor"] = c }
     /// 目前的排版
     var layout: String { state["layout"] as? String ?? "mask-bottom" }
     /// 點了排版按鈕：回傳有沒有改（有改就已經記了一步復原）

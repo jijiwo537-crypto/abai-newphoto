@@ -16,6 +16,9 @@ export { renderSceneJSON, hydrateScene, pickSceneJSON } from '../utils/collageSc
 export { draftToSceneJSON, draftImageNeeds, baseImageState } from '../utils/collageDraftScene';
 export { switchLayout, occupancySlider, occupancyFromSlider, occupancyLabel } from '../utils/collageActions';
 export { randomHoles } from '../utils/collageHoleGen';
+export { hsvToHex, hexToHsv } from '../utils/hsv';
+export { isDarkSwatch } from '../utils/swatch';
+export { DEFAULT_COLORS, CREATIVE_MASK_COLORS, STROKE_COLORS } from '../utils/colorPalettes';
 /* 記錄用的假畫布：網頁「用畫布指令描路徑」的函式照常執行，每個指令記成陣列（JSON），原生（ABAICanvas2D.replay）原樣重播。
    不用逐行改寫那些函式，結果也一定跟網頁一樣 */
 export function recordPath(fn: (ctx: any) => void): string {

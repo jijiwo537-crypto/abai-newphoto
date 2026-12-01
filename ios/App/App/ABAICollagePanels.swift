@@ -70,6 +70,8 @@ final class ABAICollageSettingPanel: UIView {
     var onOccupancyBegin: (() -> Void)?, onOccupancy: ((Double) -> String)?, onOccupancyEnd: (() -> Void)?
     private var icons: [ABAILayoutIcon] = []
     private let occBox = UIView(), occValue = UILabel(), occSlider = ABAIPremiumSlider()
+    var onMaskColor: (() -> Void)?
+    private let maskRow = UIView(), maskLabel = UILabel(), maskSwatch = UIButton(type: .custom), maskUpload = UIButton(type: .custom)
 
     init() {
         super.init(frame: .zero)
@@ -95,7 +97,17 @@ final class ABAICollageSettingPanel: UIView {
         occSlider.addAction(UIAction { [weak self] _ in self?.onOccupancyBegin?() }, for: .editingDidBegin)
         occSlider.addAction(UIAction { [weak self] _ in guard let self = self else { return }; self.occValue.text = self.onOccupancy?(self.occSlider.value.rounded()) ?? self.occValue.text }, for: .valueChanged)
         occSlider.addAction(UIAction { [weak self] _ in self?.onOccupancyEnd?() }, for: .editingDidEnd)
-        [title, field, occBox].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        // 遮罩顏色（滿版叫「遮罩顏色」，其他排版叫「自訂遮罩」，旁邊有「上傳」—— 上傳自訂遮罩圖之後做，先半透明不能按）
+        maskRow.backgroundColor = ABAIUI.fieldBG; maskRow.layer.borderColor = ABAIUI.fieldBorder.cgColor; maskRow.layer.borderWidth = 1; maskRow.layer.cornerRadius = 6
+        maskLabel.font = UIFont.systemFont(ofSize: 10, weight: .bold); maskLabel.textColor = ABAIUI.label
+        maskSwatch.layer.cornerRadius = 4; maskSwatch.layer.borderWidth = 1; maskSwatch.layer.borderColor = UIColor.white.withAlphaComponent(0.1).cgColor
+        maskSwatch.accessibilityLabel = "遮罩顏色"
+        maskSwatch.addAction(UIAction { [weak self] _ in self?.onMaskColor?() }, for: .touchUpInside)
+        maskUpload.setAttributedTitle(NSAttributedString(string: "上傳", attributes: [.font: UIFont.systemFont(ofSize: 9, weight: .bold), .foregroundColor: UIColor.black, .kern: 0.5]), for: .normal)
+        maskUpload.backgroundColor = .white; maskUpload.layer.cornerRadius = 4; maskUpload.isEnabled = false; maskUpload.alpha = 0.35
+        maskUpload.contentEdgeInsets = UIEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
+        [maskLabel, maskSwatch, maskUpload].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; maskRow.addSubview($0) }
+        [title, field, occBox, maskRow].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         [occTitle, occValue, occSlider].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; occBox.addSubview($0) }
         row.translatesAutoresizingMaskIntoConstraints = false; field.addSubview(row)
         NSLayoutConstraint.activate([
@@ -106,7 +118,16 @@ final class ABAICollageSettingPanel: UIView {
             row.centerYAnchor.constraint(equalTo: field.centerYAnchor),
             // 網頁 space-y-4：區塊之間 16
             occBox.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 16), occBox.leadingAnchor.constraint(equalTo: leadingAnchor),
-            occBox.trailingAnchor.constraint(equalTo: trailingAnchor), occBox.bottomAnchor.constraint(equalTo: bottomAnchor),
+            occBox.trailingAnchor.constraint(equalTo: trailingAnchor),
+            // 網頁 !mt-3：12
+            maskRow.topAnchor.constraint(equalTo: occBox.bottomAnchor, constant: 12), maskRow.leadingAnchor.constraint(equalTo: leadingAnchor),
+            maskRow.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.5, constant: -6), maskRow.heightAnchor.constraint(equalToConstant: 47),
+            maskRow.bottomAnchor.constraint(equalTo: bottomAnchor),
+            maskLabel.leadingAnchor.constraint(equalTo: maskRow.leadingAnchor, constant: 10), maskLabel.centerYAnchor.constraint(equalTo: maskRow.centerYAnchor),
+            maskSwatch.trailingAnchor.constraint(equalTo: maskRow.trailingAnchor, constant: -10), maskSwatch.centerYAnchor.constraint(equalTo: maskRow.centerYAnchor),
+            maskSwatch.widthAnchor.constraint(equalToConstant: 28), maskSwatch.heightAnchor.constraint(equalToConstant: 24),
+            maskUpload.trailingAnchor.constraint(equalTo: maskSwatch.leadingAnchor, constant: -6), maskUpload.centerYAnchor.constraint(equalTo: maskRow.centerYAnchor),
+            maskUpload.heightAnchor.constraint(equalToConstant: 24),
             occTitle.topAnchor.constraint(equalTo: occBox.topAnchor), occTitle.leadingAnchor.constraint(equalTo: occBox.leadingAnchor),
             occValue.firstBaselineAnchor.constraint(equalTo: occTitle.firstBaselineAnchor), occValue.trailingAnchor.constraint(equalTo: occBox.trailingAnchor),
             occSlider.topAnchor.constraint(equalTo: occTitle.bottomAnchor, constant: 8 + 10), occSlider.heightAnchor.constraint(equalToConstant: 16),
@@ -116,6 +137,11 @@ final class ABAICollageSettingPanel: UIView {
     }
     required init?(coder: NSCoder) { fatalError() }
     /// 佔比：拖動中不從外面改（避免白點跳回去）；滿版時半透明、不能拖（網頁 opacity-35 pointer-events-none）
+    func refreshMask(color: String, layout: String) {
+        maskSwatch.backgroundColor = UIColor(hexString: color)
+        maskLabel.text = layout == "image-full" ? "遮罩顏色" : "自訂遮罩"
+        maskUpload.isHidden = layout == "image-full"
+    }
     func refreshOccupancy(value: Double, max: Double, label: String, disabled: Bool) {
         guard !occSlider.dragging else { return }
         occSlider.maximumValue = max; occSlider.value = value; occValue.text = label
@@ -130,6 +156,7 @@ final class ABAICollageEditorPanel: UIView {
         ("setting", "版面", "crop", true), ("shape", "圖案", "star", false), ("add", "新增", "plus", false),
         ("objedit", "編輯", "slider.horizontal.3", false), ("motion", "動畫", "film", false)]
     let setting = ABAICollageSettingPanel()
+    let picker = ABAIColorPicker(swatches: ABAIColorCoreJS.list("CREATIVE_MASK_COLORS"))
     private var tabButtons: [UIButton] = []
     private(set) var active = "setting"
 
@@ -147,13 +174,17 @@ final class ABAICollageEditorPanel: UIView {
             b.addAction(UIAction { [weak self] _ in self?.select(t.id) }, for: .touchUpInside)
             tabButtons.append(b); bar.addArrangedSubview(b)
         }
-        [setting, bar].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        picker.isHidden = true
+        [setting, bar, picker].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         NSLayoutConstraint.activate([
             setting.topAnchor.constraint(equalTo: topAnchor, constant: 20), setting.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
             setting.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
             bar.topAnchor.constraint(equalTo: setting.bottomAnchor, constant: 20), bar.leadingAnchor.constraint(equalTo: leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: trailingAnchor), bar.heightAnchor.constraint(equalToConstant: 56),
             bar.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor),
+            picker.topAnchor.constraint(equalTo: topAnchor, constant: 20), picker.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
+            picker.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
+            picker.bottomAnchor.constraint(lessThanOrEqualTo: bar.topAnchor, constant: -8),
         ])
         select("setting")
     }
@@ -161,8 +192,11 @@ final class ABAICollageEditorPanel: UIView {
     func select(_ id: String) {
         active = id
         for (i, t) in Self.tabs.enumerated() { tabButtons[i].tintColor = t.id == id ? .white : ABAIUI.tabOff }
-        setting.isHidden = id != "setting"
+        setting.isHidden = id != "setting" || !picker.isHidden
     }
+    /// 取色：面板內容換成取色器（分頁列留著）；關掉回到原本的分頁
+    func showPicker(_ color: String) { picker.setColor(color); picker.isHidden = false; setting.isHidden = true }
+    func hidePicker() { picker.isHidden = true; select(active) }
 }
 
 /// 網頁 .premium-slider：軌道 2px #333、白點 14px；白點的行程兩端各縮 7px（拉到底白點邊緣貼齊軌道兩端）。
