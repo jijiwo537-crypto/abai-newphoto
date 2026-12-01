@@ -979,7 +979,9 @@ async function scenarioPro(run: string) {
     st.results.push(res);
     for (const x of r.extra || []) st.results.push({ round, id: step.id + ':flow', name: x.name, ok: x.ok, detail: x.detail });
     st.current = null; proSave(st);
-    note(`${r.skipped ? '⏭' : r.ok ? '✅' : '❌'} ${step.name}（第 ${round} 輪）　${res.sec} 秒；網頁畫布最高 ${res.canvasMB}MB、回主頁後還佔 ${res.canvasAfterMB}MB；App 程序可用記憶體最低 ${res.minMB ?? '?'}MB；${r.detail}`);
+    // 回主頁後還佔很多：列出最大的 3 張是誰（尺寸、在不在畫面上、標記），一次看出哪個功能沒放掉
+    const leak = (res.canvasAfterMB ?? 0) > 50 ? `；還佔著的最大 3 張：${((window as any).__qaCanvases?.() ?? []).slice(0, 3).join('｜')}` : '';
+    note(`${r.skipped ? '⏭' : r.ok ? '✅' : '❌'} ${step.name}（第 ${round} 輪）　${res.sec} 秒；網頁畫布最高 ${res.canvasMB}MB、回主頁後還佔 ${res.canvasAfterMB}MB${leak}；App 程序可用記憶體最低 ${res.minMB ?? '?'}MB；${r.detail}`);
     for (const x of r.extra || []) note(`${x.ok ? '✅' : '❌'} ${x.name}（第 ${round} 輪）　${x.detail}`);
   }
   const endMB = await memMB();
