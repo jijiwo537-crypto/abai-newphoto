@@ -55,12 +55,11 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func available(_ call: CAPPluginCall) { call.resolve(["available": true]) }
 
     @objc func capabilities(_ call: CAPPluginCall) {
-        var hdr = false, heic10 = true
-        if #available(iOS 18.0, *) { hdr = true }
+        // 不出 HDR（見 render）：回報不支援增益圖，網頁就不會走 HDR 的路
+        let hdr = false
+        var heic10 = true
         if #unavailable(iOS 15.0) { heic10 = false }
-        let screen = UIScreen.main
-        var headroom = 1.0
-        if #available(iOS 16.0, *) { headroom = Double(screen.potentialEDRHeadroom) }
+        let headroom = 1.0   // 不用 EDR（不出 HDR 亮度），永遠回報 1
         call.resolve(["hdrGainMap": hdr, "heic10": heic10, "edrHeadroom": headroom, "tiledExport": true])
     }
 
@@ -197,7 +196,9 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         let maxPixel = call.getInt("maxPixel") ?? 0
         let amount = call.getDouble("amount") ?? 1
         // HDR 只在原圖真的帶增益圖時才做：沒有的照片寫一張一樣的增益圖只是白白變大
-        let wantHDR = (call.getBool("hdr") ?? false) && ABAIImageCore.hasGainMap(url)
+        /* 使用者規定：預覽、存好頁面、成品都不能出現 HDR 那種超亮的亮部。
+           一律存成一般亮度（SDR）：帶增益圖的照片只讀它的 SDR 那一張（跟一般螢幕看到的一樣），不寫增益圖 */
+        let wantHDR = false
         // 修圖存檔：色彩表只套在 sRGB 範圍內，超出的廣色域與 HDR 亮部另外補回（見 ABAIImageCore.applyKeepingGamut）
         let keepGamut = call.getBool("keepGamut") ?? false
         let cubePath = call.getString("cubePath")
