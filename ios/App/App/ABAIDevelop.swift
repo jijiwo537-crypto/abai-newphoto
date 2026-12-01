@@ -194,7 +194,7 @@ final class ABAIDevelop {
     kernel void develop8(texture2d<float, access::read> src [[texture(0)]], texture3d<float> film [[texture(1)]],
                          texture2d<float, access::write> dst [[texture(2)]], sampler s [[sampler(0)]],
                          constant U& u [[buffer(0)]], constant float* tone [[buffer(1)]], constant float* curve [[buffer(2)]], constant float* gr [[buffer(3)]], texture2d<float> lbase [[texture(3)]], constant float* lgain [[buffer(4)]],
-                         constant float2& editor [[buffer(5)]], uint2 gid [[thread_position_in_grid]]) {
+                         constant float2& editor [[buffer(5)]], constant float* mask [[buffer(6)]], uint2 gid [[thread_position_in_grid]]) {
       if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
       float4 px = src.read(gid);
       float3 o = editor.y > 0. ? px.rgb : develop(clamp(px.rgb, 0., 1.), (float2(gid) + .5) / float2(dst.get_width(), dst.get_height()), u, tone, curve, gr, film, lbase, lgain, s);
@@ -206,6 +206,25 @@ final class ABAIDevelop {
         o += detail * editor.x;
       }
       if (u.dither != 0) { uint2 q = uint2(gid.x, u.flipY != 0 ? (u.height - 1 - gid.y) : gid.y); float d = hashq(q) + hashq(q + uint2(7919u, 104729u)) - 1.; o = clamp(o + d / 255., 0., 1.); }
+      if (mask[0] != 0.) {
+        float2 p = float2(gid) + .5 - float2(mask[1], mask[2]) * float2(dst.get_width(), dst.get_height());
+        float2 dir = float2(mask[3], mask[4]);
+        float2 local = float2(dot(p, dir), dot(p, float2(-dir.y, dir.x)));
+        float alpha;
+        if (mask[0] == 1.) {
+          alpha = clamp(.5 - local.x / (2. * mask[5]), 0., 1.);
+        } else {
+          float radius = length(local / float2(mask[5], mask[6]));
+          float t = clamp((radius - mask[7]) / (1. - mask[7]), 0., 1.);
+          // Canvas has six linear segments through the smoothstep curve.
+          float lower = floor(t * 6.) / 6., upper = min(1., lower + 1. / 6.);
+          float position = t * 6. - floor(t * 6.);
+          alpha = 1. - mix(smoothstep(0., 1., lower), smoothstep(0., 1., upper), position);
+        }
+        alpha = rint(alpha * 255.) / 255.;
+        if (mask[8] != 0.) alpha = 1. - alpha;
+        o = mix(px.rgb, rint(clamp(o, 0., 1.) * 255.) / 255., alpha);
+      }
       dst.write(float4(o, px.a), gid);
     }
     kernel void develop16(texture2d<float, access::read> src [[texture(0)]], texture3d<float> film [[texture(1)]],
@@ -299,8 +318,9 @@ final class ABAIDevelop {
 
     /// src → dst（dst 是 rgba8Unorm 就抖色；rgba16Float 不抖）
     /// localBase：makeLocalBase 的結果（prep 用了局部時必須給）
-    func run(_ prep: Prepared, src: MTLTexture, film: MTLTexture?, dst: MTLTexture, localBase: MTLTexture? = nil, dither: Bool = true, flipY: Bool = true, editorSharpen: Double = 0, identityColour: Bool = false) -> Bool {
+    func run(_ prep: Prepared, src: MTLTexture, film: MTLTexture?, dst: MTLTexture, localBase: MTLTexture? = nil, dither: Bool = true, flipY: Bool = true, editorSharpen: Double = 0, identityColour: Bool = false, editorMask: [Float] = []) -> Bool {
         let half = dst.pixelFormat == .rgba16Float
+        guard editorMask.isEmpty || (!half && editorMask.count == 9) else { return false }
         guard ready, let pipe = half ? pipe16 : pipe8, let q = queue, let cb = q.makeCommandBuffer(), let enc = cb.makeComputeCommandEncoder(),
               let f = film ?? emptyFilm else { return false }
         var u = prep.u; u.dither = dither && !half ? 1 : 0; u.flipY = flipY ? 1 : 0; u.height = UInt32(dst.height)
@@ -318,6 +338,8 @@ final class ABAIDevelop {
         if !half {
             var editor = SIMD2<Float>(Float(editorSharpen / 100 * 1.18 / 255), identityColour ? 1 : 0)
             enc.setBytes(&editor, length: MemoryLayout<SIMD2<Float>>.stride, index: 5)
+            let mask = editorMask.isEmpty ? [Float(0)] : editorMask
+            mask.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 6) }
         }
         let w = pipe.threadExecutionWidth, h = max(1, pipe.maxTotalThreadsPerThreadgroup / w)
         enc.dispatchThreadgroups(MTLSize(width: (dst.width + w - 1) / w, height: (dst.height + h - 1) / h, depth: 1), threadsPerThreadgroup: MTLSize(width: w, height: h, depth: 1))

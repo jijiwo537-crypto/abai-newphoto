@@ -55,3 +55,40 @@ for key in ["grain", "colorNoise2"] {
         guard maximum <= 1 else { exit(1) }
     }
 }
+
+let maskWidth = 21, maskHeight = 17
+let shade: UInt8 = 100
+let input = Array(repeating: [shade, shade, shade, UInt8.max], count: maskWidth * maskHeight).flatMap { $0 }
+guard let full = ABAIPipeline.shared.render(input, maskWidth, maskHeight, ["exposure": 50], dither: false) else { exit(1) }
+for mode in ["linear", "radial"] {
+    for invert in [false, true] {
+        let mask: [String: Any] = ["maskType": mode, "maskInvert": invert, "maskExposure": 50, "maskD": 0.25,
+                                  "maskRx": 0.25, "maskRy": 0.20, "maskFeather": 50]
+        guard let result = ABAIPipeline.shared.render(input, maskWidth, maskHeight, ["editorMasks": [mask]], dither: false) else {
+            print(ABAIPipeline.shared.lastError ?? "遮色片失敗"); exit(1)
+        }
+        let dx = Double(maskWidth) * 0.25, dy = Double(maskWidth) * 0.20
+        var maximum = 0
+        for y in 0..<maskHeight {
+            for x in 0..<maskWidth {
+                let px = Double(x) + 0.5 - Double(maskWidth) / 2
+                let py = Double(y) + 0.5 - Double(maskHeight) / 2
+                let radius = hypot(px / dx, py / dy)
+                let stops = (0...6).map { (i: Int) -> Double in let t = Double(i) / 6; return 1 - t * t * (3 - 2 * t) }
+                let u = min(6, max(0, 6 * (radius - 0.5) / 0.5))
+                let lo = min(5, Int(u))
+                let fade = u - Double(lo)
+                let unquantized = mode == "linear" ? min(1, max(0, 0.5 - px / (2 * dx))) :
+                    stops[lo] * (1 - fade) + stops[lo + 1] * fade
+                let alpha = (unquantized * 255).rounded(.toNearestOrEven) / 255
+                let a = invert ? 1 - alpha : alpha
+                let i = (y * maskWidth + x) * 4
+                let expected = (Double(shade) * (1 - a) + Double(full[i]) * a).rounded(.toNearestOrEven)
+                maximum = max(maximum, abs(Int(expected) - Int(result[i])))
+            }
+        }
+        print("遮色片 \(mode)，反向 \(invert)，幾何混色最大誤差 \(maximum)/255")
+        guard maximum <= 1 else { exit(1) }
+    }
+}
+guard ABAIPipeline.shared.render(input, maskWidth, maskHeight, ["editorMasks": [["maskType":"brush"]]]) == nil else { exit(1) }

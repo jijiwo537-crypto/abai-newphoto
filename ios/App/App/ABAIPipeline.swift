@@ -112,6 +112,45 @@ final class ABAIPipeline {
             guard let o = ABAIOptics.shared.apply(optical, src: cur) else { lastError = ABAIOptics.shared.setupError ?? "光學失敗"; return nil }
             cur = o
         }
+        if let rawMasks = fx["editorMasks"] {
+            guard let masks = rawMasks as? [[String: Any]], masks.count <= 16 else {
+                lastError = "遮色片參數無效"; return nil
+            }
+            // 和編輯器一樣依序套用；每個遮色片看見前一個已合成的顏色。
+            for mask in masks {
+                guard let mode = mask["maskType"] as? String, mode == "linear" || mode == "radial",
+                      mask["maskHsl"] == nil, mask["maskGrade"] == nil,
+                      let dst = tex(nil, shared: false) else { lastError = "遮色片需要原有流程"; return nil }
+                func value(_ key: String, _ fallback: Double = 0) -> Double {
+                    (mask[key] as? NSNumber)?.doubleValue ?? fallback
+                }
+                let cx = value("maskCx", 0.5), cy = value("maskCy", 0.5), angle = value("maskAngle")
+                let sx = value(mode == "linear" ? "maskD" : "maskRx", 0.25)
+                let sy = value("maskRy", 0.25), feather = value("maskFeather", 50)
+                guard [cx, cy, angle, sx, sy, feather].allSatisfy({ $0.isFinite }), sx > 0, sy > 0,
+                      (0...100).contains(feather), abs(cx) <= 10, abs(cy) <= 10, sx <= 10, sy <= 10 else {
+                    lastError = "遮色片形狀無效"; return nil
+                }
+                var adjustments = ABAIColorCore.Params()
+                adjustments.exposure = value("maskExposure"); adjustments.brightness = value("maskBrightness")
+                adjustments.contrast = value("maskContrast"); adjustments.shadows = value("maskShadows")
+                adjustments.highlights = value("maskHighlights"); adjustments.whites = value("maskWhites")
+                adjustments.blacks = value("maskBlacks"); adjustments.temp = value("maskTemp")
+                adjustments.tint = value("maskTint"); adjustments.sat = value("maskSat"); adjustments.vib = value("maskVib")
+                guard [adjustments.exposure, adjustments.brightness, adjustments.contrast, adjustments.shadows,
+                       adjustments.highlights, adjustments.whites, adjustments.blacks, adjustments.temp,
+                       adjustments.tint, adjustments.sat, adjustments.vib].allSatisfy({ (-100...100).contains($0) }) else {
+                    lastError = "遮色片調節超出範圍"; return nil
+                }
+                let xRadius = mode == "linear" ? sx * Double(w) : max(1, sx * Double(w))
+                let settings = [mode == "linear" ? 1.0 : 2.0, cx, cy, cos(angle), sin(angle), xRadius,
+                                max(1, sy * Double(w)), min(0.999, 1 - feather / 100),
+                                mask["maskInvert"] as? Bool == true ? 1.0 : 0.0].map(Float.init)
+                guard dev.run(dev.prepare(adjustments, filmSize: 0), src: cur, film: nil, dst: dst, dither: dither,
+                              editorMask: settings) else { lastError = "遮色片渲染失敗"; return nil }
+                cur = dst
+            }
+        }
         // 3. 特效
         var fxParams: [String: Double] = [:]
         for (k, v) in fx where k.hasPrefix("fx") { if let n = (v as? NSNumber)?.doubleValue { fxParams[k] = n } }
