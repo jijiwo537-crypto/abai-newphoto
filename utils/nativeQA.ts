@@ -1234,6 +1234,37 @@ async function scenarioPro(run: string) {
   ];
   /* 只跑某幾項（除錯用）：pro-1-編號:deep,flow ＝只跑 id 開頭是 deep 或 flow 的 */
   const only = (run.split(':')[1] || '').split(',').filter(Boolean);
+  if (only.includes('nativeComposeAudit')) steps.push({
+    id: 'nativeComposeAudit', name: '單段影片合成：同作品 A/B',
+    run: async () => {
+      const f = [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 1)];
+      if (f.length !== 2) return { ok: false, detail: '需要一段影片和一張照片' };
+      (window as any).__abaiQAFiles = () => f;
+      const win = window as typeof window & { __abaiNativeCompositionQA?: { mode: 'baseline' | 'native'; used: boolean } };
+      const details: string[] = [];
+      let ok = true;
+      try {
+        enterTool(TOOL_ENTRY.collage)();
+        await settle();
+        for (const mode of ['baseline', 'native'] as const) {
+          const audit = { mode, used: false };
+          win.__abaiNativeCompositionQA = audit;
+          const start = performance.now();
+          const result = await saveAndCheckMedia(true);
+          ok &&= result.ok && (mode === 'baseline' || audit.used);
+          details.push(`${mode}：${result.detail}；${(performance.now() - start).toFixed(0)}ms；走 Metal：${audit.used}`);
+          click(await waitFor(() => findButton(/繼續編輯/), 8000, '繼續編輯'));
+          await sleep(800);
+        }
+        return { ok, detail: details.join('｜') };
+      } finally {
+        delete win.__abaiNativeCompositionQA;
+        const cont = findButton(/繼續編輯/);
+        if (cont) { click(cont); await sleep(700); }
+        await backHome();
+      }
+    },
+  });
   if (only.includes('editorHotspots')) steps.push({ id: 'editorHotspots', name: '流暢度：修圖指定濾鏡與遮色片', run: editorHotspots });
   if (only.length) steps.splice(0, steps.length, ...steps.filter(x => only.some(o => x.id.startsWith(o))));
   const total = steps.length * rounds;

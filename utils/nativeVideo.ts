@@ -1,9 +1,12 @@
 /* 原生影片輸出（對應 ios/App/App/VideoWriterPlugin.swift）：硬體 HEVC、切到背景也能編完。
  * 網頁版回 null，呼叫端照舊用 WebCodecs。 */
-import { nativePlugin, fileSrc, blobToBase64 } from './nativeBridge';
+import { nativePlugin, fileSrc, blobToBase64, nativePathOf } from './nativeBridge';
 import { writeNativeFileFast, nativeImage, pixelsToNativeFile } from './nativeImage';
 
 interface VideoWriterApi {
+  available(): Promise<{ composition?: boolean }>;
+  prepareComposition(o: { id: number; source: string; sourceWidth: number; sourceHeight: number; references: string[] }): Promise<void>;
+  appendComposition(o: { id: number; index: number }): Promise<void>;
   begin(o: { width: number; height: number; fps: number; bitrate: number; codec: 'hevc' | 'h264' }): Promise<{ id: number }>;
   append(o: { id: number; index: number; data?: string; path?: string }): Promise<void>;
   finish(o: { id: number; audio?: string[] }): Promise<{ path: string; audio?: boolean }>;
@@ -15,6 +18,25 @@ const within = <T,>(p: Promise<T>, ms: number, what: string) => new Promise<T>((
   const t = setTimeout(() => rej(new Error(`${what} 逾時`)), ms);
   p.then(v => { clearTimeout(t); res(v); }, e => { clearTimeout(t); rej(e); });
 });
+
+function nativeVideoPath(src: string): string | undefined {
+  const known = nativePathOf(src);
+  if (known) return known;
+  const prefix = '/_capacitor_file_';
+  const start = src.indexOf(prefix);
+  if (start >= 0) {
+    try { return decodeURIComponent(src.slice(start + prefix.length)); }
+    catch { return undefined; }
+  }
+  return src.startsWith('file://') ? src : undefined;
+}
+
+async function keepCompositionAudit(path: string, mode: 'baseline' | 'native') {
+  const audit = (window as typeof window & { __abaiNativeCompositionQA?: { mode: string } }).__abaiNativeCompositionQA;
+  if (audit?.mode !== mode) return;
+  const qa = await nativePlugin<{ keepFile(o: { path: string; name: string }): Promise<unknown> }>('ABAIQA');
+  await qa?.keepFile({ path, name: `compositor-${mode}.mp4` });
+}
 
 /** 逐格把畫布編成影片。回傳 null＝不是 App 或原生端做不到（呼叫端改走網頁的編碼） */
 export async function encodeCanvasFramesNative(o: {
@@ -118,18 +140,15 @@ export async function encodeCanvasFramesNative(o: {
     /* 聲音：原始影片在原生的檔案路徑（找不到路徑的那段就沒有聲音）。原生混聲音失敗也會交出無聲的那支，不會整個失敗 */
     const audio: string[] = [];
     if (o.audioSources?.length) {
-      const { nativePathOf } = await import('./nativeBridge');
-      const nativeFilePath = (src: string): string | undefined => {
-        const known = nativePathOf(src); if (known) return known;
-        const i = src.indexOf('/_capacitor_file_');
-        if (i >= 0) { try { return decodeURIComponent(src.slice(i + '/_capacitor_file_'.length)); } catch { return undefined; } }
-        return src.startsWith('file://') ? src : undefined;
-      };
-      for (const v of o.audioSources) { const path = nativeFilePath(v.currentSrc || v.src); if (path && !audio.includes(path)) audio.push(path); }
+      for (const v of o.audioSources) {
+        const path = nativeVideoPath(v.currentSrc || v.src);
+        if (path && !audio.includes(path)) audio.push(path);
+      }
     }
     const tf = performance.now();
     const fin = await within(p.finish({ id, audio }), 180000, '完成影片');
     const { path } = fin;
+    await keepCompositionAudit(path, 'baseline').catch(() => {});
     try {
       const n = Math.max(1, o.frames), { stabilityLog } = await import('./stability');
       stabilityLog(`ℹ️ 影片匯出：${o.canvas.width}×${o.canvas.height}、${o.frames} 格、共 ${((performance.now() - t0) / 1000).toFixed(1)} 秒（每格 畫 ${(drawMs / n).toFixed(0)}ms、擷取 ${(shotMs / n).toFixed(0)}ms、傳原生 ${(sendMs / n).toFixed(0)}ms、JPEG 平均 ${(bytes / Math.max(1, n - rawFrames) / 1024).toFixed(0)}KB）；原始像素 ${rawFrames} 格${probe.choice ? `（${probe.choice}）` : ''}；收尾 ${((performance.now() - tf) / 1000).toFixed(1)} 秒；聲音 ${fin.audio ? '有' : audio.length ? '沒成功' : '原始影片沒有可用的'}`);
@@ -138,5 +157,83 @@ export async function encodeCanvasFramesNative(o: {
   } catch (e) {
     p.cancel({ id }).catch(() => {});
     throw e;
+  }
+}
+
+
+/** The renderer is called five times total, before AVFoundation decodes the movie.
+ * On unsupported projects, cancellation or failure, the caller retains the existing exporter. */
+export async function encodeNativeComposition(o: {
+  video: HTMLVideoElement;
+  canvas: HTMLCanvasElement;
+  renderReference: () => void;
+  fps: number;
+  frames: number;
+  bitrate: number;
+  aborted: () => boolean;
+  onProgress: (fraction: number) => void;
+}): Promise<Blob | null> {
+  const W = o.canvas.width, H = o.canvas.height;
+  const vw = o.video.videoWidth, vh = o.video.videoHeight;
+  const cap = 2_100_000;
+  const { stabilityLog } = await import('./stability');
+  const reject = (reason: string) => {
+    stabilityLog('影片原生合成回退：' + reason);
+    return null;
+  };
+  if (!W || !H || W % 2 || H % 2 || W * H > cap || !vw || !vh || vw * vh > cap) return reject(`輸入尺寸 ${W}×${H}、素材 ${vw}×${vh}`);
+  const source = nativeVideoPath(o.video.currentSrc || o.video.src);
+  if (!source) return reject('找不到原生素材');
+  const p = await nativePlugin<VideoWriterApi>('VideoWriter');
+  if (!p || !(await within(p.available(), 3000, '確認影片合成').catch(() => null))?.composition) return reject('裝置沒有原生合成功能');
+  const { setVideoFrameOverride, videoFrameSize } = await import('./videoSource');
+  const { videoReferenceKinds, videoReferenceFrame } = await import('./videoSplit');
+  const references: string[] = [];
+  let id: number | undefined;
+  const start = performance.now();
+  try {
+    for (const kind of videoReferenceKinds) {
+      if (o.aborted()) return null;
+      const frame = videoReferenceFrame(vw, vh, kind);
+      try {
+        setVideoFrameOverride(o.video, { tok: 3_000_000_000 + references.length, src: frame, w: vw, h: vh });
+        o.renderReference();
+        if (o.canvas.width !== W || o.canvas.height !== H) return reject('參考畫面尺寸變更');
+        const ctx = o.canvas.getContext('2d');
+        if (!ctx) return null;
+        const rgba = ctx.getImageData(0, 0, W, H, { colorSpace: 'srgb' }).data;
+        const path = await pixelsToNativeFile(rgba, W, H);
+        if (!path) return reject('參考畫面有透明像素或無法寫入');
+        references.push(path);
+      } finally {
+        setVideoFrameOverride(o.video, null);
+        frame.width = frame.height = 1;
+      }
+    }
+    const mid = videoFrameSize(o.video);
+    if (!mid) return reject('找不到影片取樣尺寸');
+    if (o.aborted()) return null;
+    id = (await within(p.begin({ width: W, height: H, fps: o.fps, bitrate: o.bitrate, codec: 'hevc' }), 8000, '開始影片合成')).id;
+    await within(p.prepareComposition({ id, source, sourceWidth: mid.w, sourceHeight: mid.h, references }), 30000, '準備影片合成');
+    for (let index = 0; index < o.frames; index++) {
+      if (o.aborted()) return null;
+      await within(p.appendComposition({ id, index }), 15000, '合成畫面');
+      o.onProgress((index + 1) / o.frames);
+    }
+    const result = await within(p.finish({ id, audio: [source] }), 180000, '完成影片');
+    id = undefined;
+    await keepCompositionAudit(result.path, 'native').catch(() => {});
+    const output = await (await fetch(fileSrc(result.path))).blob().finally(() => {
+      void nativeImage().then(n => n?.remove({ path: result.path })).catch(() => {});
+    });
+    stabilityLog(`ℹ️ 原生影片合成：${W}×${H}、${o.frames} 格、${((performance.now()-start)/1000).toFixed(2)} 秒；聲音 ${result.audio ? '有' : '無'}；每格沒有暫存檔`);
+    return output.size ? new Blob([output], { type: 'video/mp4' }) : null;
+  } catch (error) {
+    stabilityLog(`影片原生合成回退：${String(error).slice(0, 150)}`);
+    return null;
+  } finally {
+    if (id !== undefined) void p.cancel({ id }).catch(() => {});
+    const files = await nativeImage().catch(() => null);
+    for (const path of references) await files?.remove({ path }).catch(() => {});
   }
 }

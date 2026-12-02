@@ -7103,7 +7103,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       /* 有影片素材的話，長度要蓋得住整段素材 —— 只錄動畫那兩圈的話，
          一段 10 秒的影片會被剪成兩三秒。取兩者較長的那個，並留一個上限
          （MAX_VIDEO_SECONDS），素材再長也不會一按下去就回不來。 */
-      const span = hasVid
+      // The native compositor is exercised by a dedicated debug QA launch
+      // until all eligible scenes have passed on-device parity and performance.
+      const qa = (window as typeof window & {
+        __abaiNativeCompositionQA?: { mode: 'native' | 'baseline'; used: boolean };
+      }).__abaiNativeCompositionQA;
+      const span = qa ? Math.min(3, longestDuration(vids)) : hasVid
         ? Math.min(MAX_VIDEO_SECONDS, Math.max(motionTotal * 2, longestDuration(vids)))
         : motionTotal * 2;
       videoAbortRef.current = false;
@@ -7113,13 +7118,25 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
          沒有 WebCodecs 的裝置才走下面的即時錄影。 */
       if (canEncodeFrames()) {
         const fps = videoExportFps || preferredVideoFrameRate(vids);
+        const frames = Math.max(1, Math.round(span * fps));
+        const bitrate = videoBitrateFor(cv.width, cv.height, fps);
+        if (qa?.mode === 'native' && vids.length === 1) {
+          const { encodeNativeComposition } = await import('../utils/nativeVideo');
+          blob = await encodeNativeComposition({
+            video: vids[0], canvas: cv, fps, frames, bitrate,
+            renderReference: () => { animRef.current = null; renderToCanvas(cv, scale); },
+            onProgress: f => setVideoProg(Math.min(0.99, f)),
+            aborted: () => videoAbortRef.current,
+          });
+          qa.used = !!blob;
+        }
         try {
-          blob = await encodeCanvasFrames({
-            canvas: cv, fps, frames: Math.max(1, Math.round(span * fps)), bitrate: videoBitrateFor(cv.width, cv.height, fps),
+          if (!blob && !videoAbortRef.current) blob = await encodeCanvasFrames({
+            canvas: cv, fps, frames, bitrate,
             type: videoExportFormat === 'mov' ? 'video/quicktime' : 'video/mp4',
             draw: async (_i, t) => {
               if (hasVid) await seekVideosTo(vids, t + .5 / fps);
-              animRef.current = buildAnim(t % motionTotal);
+              animRef.current = qa ? null : buildAnim(t % motionTotal);
               renderToCanvas(cv, scale);
             },
             onProgress: f => setVideoProg(Math.min(0.99, f)),

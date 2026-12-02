@@ -11,6 +11,8 @@ on:
       - 'ios/App/App/ABAIDevelop.swift'
       - 'ios/App/App/ABAIPipeline.swift'
       - 'ios/App/App/ABAIMaskSelection.swift'
+      - 'ios/App/App/ABAIVideoCompositor.swift'
+      - 'utils/videoSplit.ts'
       - 'ios/App/App/ABAIFx.swift'
       - 'ios/App/App/ABAIGLHost.swift'
       - 'utils/backdropMasks.ts'
@@ -74,9 +76,12 @@ on:
       - 'utils/waveWarp.ts'
       - 'tests/native-parity/warp/**'
       - 'tests/native-parity/masks/**'
+      - 'tests/native-parity/video-compositor/**'
       - 'tests/native-parity/tiled-export/**'
       - 'ios/App/App/ABAIPipeline.swift'
       - 'ios/App/App/ABAIMaskSelection.swift'
+      - 'ios/App/App/ABAIVideoCompositor.swift'
+      - 'utils/videoSplit.ts'
   workflow_dispatch:
 # GitHub 的 Mac 測試機容量很少：同一時間只跑一輪（後來的排隊；排隊中只留最新的一輪），不然互相搶機器、排 15 分鐘就被放棄
 concurrency:
@@ -210,6 +215,16 @@ jobs:
           swiftc -O ios/App/App/ABAIGLHost.swift ios/App/App/ABAICanvasHost.swift ios/App/App/ABAICanvas2D.swift ios/App/App/ABAIFont.swift ios/App/App/ABAISVGPath.swift tests/native-parity/common/deltaE.swift tests/native-parity/warp/main.swift -o warptest
           set +e; ./warptest golden/warp; code=$?; set -e
           if [ $code -eq 2 ]; then echo "::warning::這台編譯機沒有 Metal；需另查本機的 Metal 比對結果"; exit 0; fi
+          exit $code
+
+      - name: 單段影片原生合成 vs 網頁 ΔE2000
+        if: success() || failure()
+        run: |
+          node_modules/.bin/esbuild tests/native-parity/video-compositor/gen.ts --bundle --platform=node --outfile=video-compositor-golden.cjs
+          node video-compositor-golden.cjs golden/video-compositor
+          swiftc -O ios/App/App/ABAIVideoCompositor.swift tests/native-parity/common/deltaE.swift tests/native-parity/video-compositor/main.swift -o video-compositor-test
+          set +e; ./video-compositor-test golden/video-compositor; code=$?; set -e
+          if [ $code -eq 2 ]; then echo "::warning::這台編譯機沒有 Metal，影片合成需在實機驗證"; exit 0; fi
           exit $code
 
       - name: Metal 遮罩材質 vs 網頁 WebGL ΔE2000

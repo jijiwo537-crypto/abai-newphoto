@@ -29,6 +29,7 @@
 		AB0000000000000000000A04 /* NativeGlassPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000A03 /* NativeGlassPlugin.swift */; };
 		AB0000000000000000000A06 /* ABAIRawDevelop.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000A05 /* ABAIRawDevelop.swift */; };
 		AB000000000000000000010B /* VideoWriterPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000000000000000000000B /* VideoWriterPlugin.swift */; };
+		AB00000000000000000001D8 /* ABAIVideoCompositor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB00000000000000000000D8 /* ABAIVideoCompositor.swift */; };
 		AB000000000000000000010C /* PhotoLibraryPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000000000000000000000C /* PhotoLibraryPlugin.swift */; };
 		AB000000000000000000010D /* QAPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000000000000000000000D /* QAPlugin.swift */; };
 		AB0000000000000000000C11 /* ABAIColorCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000C01 /* ABAIColorCore.swift */; };
@@ -92,6 +93,7 @@
 		AB0000000000000000000A03 /* NativeGlassPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeGlassPlugin.swift; sourceTree = "<group>"; };
 		AB0000000000000000000A05 /* ABAIRawDevelop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIRawDevelop.swift; sourceTree = "<group>"; };
 		AB000000000000000000000B /* VideoWriterPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoWriterPlugin.swift; sourceTree = "<group>"; };
+		AB00000000000000000000D8 /* ABAIVideoCompositor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIVideoCompositor.swift; sourceTree = "<group>"; };
 		AB000000000000000000000C /* PhotoLibraryPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoLibraryPlugin.swift; sourceTree = "<group>"; };
 		AB000000000000000000000D /* QAPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QAPlugin.swift; sourceTree = "<group>"; };
 		AB0000000000000000000C01 /* ABAIColorCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIColorCore.swift; sourceTree = "<group>"; };
@@ -209,6 +211,7 @@
 				AB0000000000000000000A03 /* NativeGlassPlugin.swift */,
 				AB0000000000000000000A05 /* ABAIRawDevelop.swift */,
 				AB000000000000000000000B /* VideoWriterPlugin.swift */,
+				AB00000000000000000000D8 /* ABAIVideoCompositor.swift */,
 				AB000000000000000000000C /* PhotoLibraryPlugin.swift */,
 				AB000000000000000000000D /* QAPlugin.swift */,
 				AB0000000000000000000C01 /* ABAIColorCore.swift */,
@@ -411,6 +414,7 @@
 				AB0000000000000000000A04 /* NativeGlassPlugin.swift in Sources */,
 				AB0000000000000000000A06 /* ABAIRawDevelop.swift in Sources */,
 				AB000000000000000000010B /* VideoWriterPlugin.swift in Sources */,
+				AB00000000000000000001D8 /* ABAIVideoCompositor.swift in Sources */,
 				AB000000000000000000010C /* PhotoLibraryPlugin.swift in Sources */,
 				AB000000000000000000010D /* QAPlugin.swift in Sources */,
 				AB0000000000000000000C11 /* ABAIColorCore.swift in Sources */,
