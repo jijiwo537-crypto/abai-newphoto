@@ -1301,7 +1301,6 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const keys=new Set(photoRegion?.photos.map((p,i)=>`region-fx-${i}@${p.src}`)||[]);
     for(const [key,cv] of regionFxSurfaces.current)if(!keys.has(key)){releasePhotoFxSurface(cv);cv.width=cv.height=1;regionFxSurfaces.current.delete(key);objFxCache.current.delete(key);regionPreviewCaps.current.delete(key);}
   },[photoRegion]);
-  useEffect(()=>()=>{for(const cv of regionFxSurfaces.current.values()){releasePhotoFxSurface(cv);cv.width=cv.height=1;}regionFxSurfaces.current.clear();},[]);
   const regionBlendTool=useRef('');
   const regionBlend=useRef<PhotoAdjustmentBlend|null>(null);
   const regionWarmStage=useRef<{index:number;canvas:HTMLCanvasElement}|null>(null);
@@ -1461,7 +1460,24 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const exportFlats = useRef<HTMLCanvasElement[]>([]);
   /** 預覽用的（同上）：每張照片一份，特效沒變就沿用 */
   const seamFlats = useRef(new Map<string, { rev: string; canvas: HTMLCanvasElement }>());
-  useEffect(() => () => { for (const e of seamFlats.current.values()) e.canvas.width = e.canvas.height = 0; seamFlats.current.clear(); }, []);
+  const releaseRegionPreviewFx = () => {
+    for (const [key, surface] of regionFxSurfaces.current) {
+      releasePhotoFxSurface(surface);
+      surface.width = surface.height = 1;
+      objFxCache.current.delete(key);
+    }
+    regionFxSurfaces.current.clear();
+    for (const [key, entry] of objFxCache.current) {
+      if (!key.startsWith('region-fx-')) continue;
+      entry.cv.width = entry.cv.height = 1;
+      objFxCache.current.delete(key);
+    }
+    if (regionStaticSnapshot.current) regionStaticSnapshot.current.cv.width = regionStaticSnapshot.current.cv.height = 1;
+    regionStaticSnapshot.current = null;
+    for (const entry of seamFlats.current.values()) entry.canvas.width = entry.canvas.height = 1;
+    seamFlats.current.clear();
+  };
+  useEffect(() => () => releaseRegionPreviewFx(), []);
   /** 存檔用的特效像素只用一次，存完就放掉 */
   const releaseExportFx = () => {
     for (const c of exportFlats.current) c.width = c.height = 0;
@@ -6475,7 +6491,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        而只想排版、加圖案的人根本用不到。進編輯頁時那份場景本來就會備好，預熱只多跑幾次小圖的特效。 */
     /* 這六種都是「特效」：打開特效那一頁才預熱。只調濾鏡、調節的時候不會有背景工作跟滑桿搶顯示卡 */
     if(activeTab!=='objedit'||adjustSub!=='effect')return;
-    if(!imageState||!photoRegion?.photos.length||regionShadersPrimed.current||isLargeNativePhotoRegion())return;
+    if(!imageState||!photoRegion?.photos.length||regionShadersPrimed.current)return;
+    if(isLargeNativePhotoRegion())return;
     let cancelled=false;
     void(async()=>{
       // 等實際的導入幾何和來源，不是固定的閒置時間。第一次 render 時畫布可能還是零大小的佔位
@@ -7374,21 +7391,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     regionSceneStamp.current = null;
     creativeSeam.current?.dispose();
     creativeSeam.current = null;
-    for (const [key, surface] of regionFxSurfaces.current) {
-      releasePhotoFxSurface(surface);
-      surface.width = surface.height = 1;
-      objFxCache.current.delete(key);
-    }
-    regionFxSurfaces.current.clear();
-    for (const [key, entry] of objFxCache.current) {
-      if (!key.startsWith('region-fx-')) continue;
-      entry.cv.width = entry.cv.height = 1;
-      objFxCache.current.delete(key);
-    }
-    if (regionStaticSnapshot.current) regionStaticSnapshot.current.cv.width = regionStaticSnapshot.current.cv.height = 1;
-    regionStaticSnapshot.current = null;
-    for (const entry of seamFlats.current.values()) entry.canvas.width = entry.canvas.height = 1;
-    seamFlats.current.clear();
+    releaseRegionPreviewFx();
   }, [saveState]); // eslint-disable-line react-hooks/exhaustive-deps
   const handleSave = () => {
     if (!imageState || imageExportInProgress.current) return;
