@@ -5,7 +5,8 @@ import { writeNativeFileFast, nativeImage, pixelsToNativeFile } from './nativeIm
 
 interface VideoWriterApi {
   available(): Promise<{ composition?: boolean }>;
-  prepareComposition(o: { id: number; source: string; sourceWidth: number; sourceHeight: number; references: string[] }): Promise<void>;
+  canComposeSDR(o: { source: string }): Promise<{ eligible: boolean }>;
+  prepareComposition(o: { id: number; source: string; sourceWidth: number; sourceHeight: number; references: string[]; legacyJPEG?: boolean }): Promise<void>;
   appendComposition(o: { id: number; index: number }): Promise<void>;
   begin(o: { width: number; height: number; fps: number; bitrate: number; codec: 'hevc' | 'h264' }): Promise<{ id: number }>;
   append(o: { id: number; index: number; data?: string; path?: string }): Promise<void>;
@@ -33,9 +34,10 @@ function nativeVideoPath(src: string): string | undefined {
 
 async function keepCompositionAudit(path: string, mode: 'baseline' | 'native') {
   const audit = (window as typeof window & { __abaiNativeCompositionQA?: { mode: string } }).__abaiNativeCompositionQA;
-  if (audit?.mode !== mode) return;
+  const expected = mode === 'baseline' ? ['baseline', 'product-baseline'] : ['native', 'product', 'product-jpeg'];
+  if (!audit || !expected.includes(audit.mode)) return;
   const qa = await nativePlugin<{ keepFile(o: { path: string; name: string }): Promise<unknown> }>('ABAIQA');
-  await qa?.keepFile({ path, name: `compositor-${mode}.mp4` });
+  await qa?.keepFile({ path, name: `compositor-${audit.mode === 'product-jpeg' ? 'jpeg' : mode}.mp4` });
 }
 
 /** 逐格把畫布編成影片。回傳 null＝不是 App 或原生端做不到（呼叫端改走網頁的編碼） */
@@ -167,6 +169,8 @@ export async function encodeNativeComposition(o: {
   video: HTMLVideoElement;
   canvas: HTMLCanvasElement;
   renderReference: () => void;
+  sdrOnly?: boolean;
+  legacyJPEG?: boolean;
   fps: number;
   frames: number;
   bitrate: number;
@@ -186,6 +190,9 @@ export async function encodeNativeComposition(o: {
   if (!source) return reject('找不到原生素材');
   const p = await nativePlugin<VideoWriterApi>('VideoWriter');
   if (!p || !(await within(p.available(), 3000, '確認影片合成').catch(() => null))?.composition) return reject('裝置沒有原生合成功能');
+  if (o.sdrOnly && !(await within(p.canComposeSDR({ source }), 3000, '確認影片色彩').catch(() => null))?.eligible) {
+    return reject('素材不是目前支援的標準 BT.709 影片');
+  }
   const { setVideoFrameOverride, videoFrameSize } = await import('./videoSource');
   const { videoReferenceKinds, videoReferenceFrame } = await import('./videoSplit');
   const references: string[] = [];
@@ -214,7 +221,7 @@ export async function encodeNativeComposition(o: {
     if (!mid) return reject('找不到影片取樣尺寸');
     if (o.aborted()) return null;
     id = (await within(p.begin({ width: W, height: H, fps: o.fps, bitrate: o.bitrate, codec: 'hevc' }), 8000, '開始影片合成')).id;
-    await within(p.prepareComposition({ id, source, sourceWidth: mid.w, sourceHeight: mid.h, references }), 30000, '準備影片合成');
+    await within(p.prepareComposition({ id, source, sourceWidth: mid.w, sourceHeight: mid.h, references, legacyJPEG: o.legacyJPEG }), 30000, '準備影片合成');
     for (let index = 0; index < o.frames; index++) {
       if (o.aborted()) return null;
       await within(p.appendComposition({ id, index }), 15000, '合成畫面');

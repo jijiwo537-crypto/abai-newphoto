@@ -28,6 +28,7 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "begin", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "append", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "canComposeSDR", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "prepareComposition", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "appendComposition", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "finish", returnType: CAPPluginReturnPromise),
@@ -192,9 +193,10 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         let reader: FrameReader
         let cache: CVMetalTextureCache
         let resized: CVPixelBuffer
+        let legacyJPEG: Bool
         let width: Int, height: Int
 
-        init?(renderer: ABAIVideoCompositor, reader: FrameReader, width: Int, height: Int) {
+        init?(renderer: ABAIVideoCompositor, reader: FrameReader, width: Int, height: Int, legacyJPEG: Bool) {
             var cache: CVMetalTextureCache?
             var resized: CVPixelBuffer?
             guard CVMetalTextureCacheCreate(nil, nil, renderer.device, nil, &cache) == kCVReturnSuccess,
@@ -205,7 +207,7 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                   ] as CFDictionary, &resized) == kCVReturnSuccess,
                   let resized else { return nil }
             self.cache = cache; self.resized = resized
-            self.renderer = renderer; self.reader = reader
+            self.renderer = renderer; self.reader = reader; self.legacyJPEG = legacyJPEG
             self.width = width; self.height = height
         }
 
@@ -219,12 +221,19 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         func render(at seconds: Double, into output: CVPixelBuffer) -> Bool {
             let duration = reader.duration.seconds
             let time = duration > 0.01 ? seconds.truncatingRemainder(dividingBy: duration) : seconds
-            guard let frame = reader.frame(at: CMTime(seconds: time, preferredTimescale: 60_000)) else { return false }
+            guard let frame = reader.frame(at: CMTime(seconds: time, preferredTimescale: legacyJPEG ? 600 : 60_000)) else { return false }
             let image = CIImage(cvPixelBuffer: frame).transformed(by: reader.track.preferredTransform)
             let extent = image.extent
             guard extent.width > 0, extent.height > 0 else { return false }
             let bounds = CGRect(x: 0, y: 0, width: width, height: height)
-            let oriented = image.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
+            var oriented = image.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
+            if legacyJPEG {
+                // Match the old frame bridge without writing a JPEG to disk.
+                guard let jpeg = ABAIImageCore.context.jpegRepresentation(of: oriented, colorSpace: ABAIImageCore.sRGB,
+                        options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.95]),
+                      let decoded = CIImage(data: jpeg) else { return false }
+                oriented = decoded
+            }
             let scaled = oriented.applyingFilter("CILanczosScaleTransform", parameters: [
                 kCIInputScaleKey: CGFloat(height) / extent.height,
                 kCIInputAspectRatioKey: (CGFloat(width) / extent.width) / (CGFloat(height) / extent.height),
@@ -236,10 +245,34 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    @objc func canComposeSDR(_ call: CAPPluginCall) {
+        guard let url = ABAIImageCore.fileURL(from: call.getString("source") ?? ""),
+              FileManager.default.fileExists(atPath: url.path) else {
+            call.resolve(["eligible": false]); return
+        }
+        queue.async {
+            let asset = AVURLAsset(url: url)
+            let tracks = asset.tracks(withMediaType: .video)
+            guard tracks.count == 1, let track = tracks.first, track.preferredTransform.isIdentity,
+                  let formats = track.formatDescriptions as? [CMFormatDescription], !formats.isEmpty else {
+                call.resolve(["eligible": false]); return
+            }
+            let eligible = formats.allSatisfy { format in
+                guard let extensions = CMFormatDescriptionGetExtensions(format) else { return false }
+                let color = extensions as NSDictionary
+                return color[kCMFormatDescriptionExtension_ColorPrimaries] as? String == kCMFormatDescriptionColorPrimaries_ITU_R_709_2 as String
+                    && color[kCMFormatDescriptionExtension_TransferFunction] as? String == kCMFormatDescriptionTransferFunction_ITU_R_709_2 as String
+                    && color[kCMFormatDescriptionExtension_YCbCrMatrix] as? String == kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2 as String
+            }
+            call.resolve(["eligible": eligible])
+        }
+    }
+
     @objc func prepareComposition(_ call: CAPPluginCall) {
         let id = call.getInt("id") ?? 0
         let w = call.getInt("sourceWidth") ?? 0, h = call.getInt("sourceHeight") ?? 0
         let paths = (call.getArray("references") as? [String]) ?? []
+        let legacyJPEG = call.getBool("legacyJPEG") ?? false
         guard w > 0, h > 0, w <= 4096, h <= 4096, w * h <= ABAIVideoCompositor.maxPixels,
               paths.count == 5, Set(paths).count == 5,
               let url = ABAIImageCore.fileURL(from: call.getString("source") ?? ""),
@@ -262,7 +295,7 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                 return data.prefix(bytes)
             }
             guard let renderer, reader.restart(at: .zero),
-                  let composition = Composition(renderer: renderer, reader: reader, width: w, height: h) else {
+                  let composition = Composition(renderer: renderer, reader: reader, width: w, height: h, legacyJPEG: legacyJPEG) else {
                 call.reject("無法啟用原生影片合成"); return
             }
             job.composition = composition

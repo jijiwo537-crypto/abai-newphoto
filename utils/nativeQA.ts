@@ -1266,6 +1266,50 @@ async function scenarioPro(run: string) {
       }
     },
   });
+  if (only.includes('nativeComposeProduct') || only.includes('nativeComposeJPEG')) steps.push({
+    id: only.includes('nativeComposeJPEG') ? 'nativeComposeJPEG' : 'nativeComposeProduct', name: '單段影片合成：正式入口和回退',
+    run: async () => {
+      const win = window as typeof window & {
+        __abaiNativeCompositionQA?: { mode: 'product' | 'product-baseline' | 'product-jpeg'; used: boolean };
+      };
+      const fixtures = only.includes('nativeComposeJPEG') ? [{ name: 'ABAI-QA-SDR-tone.mp4', modes: ['product-jpeg'] }] as const : [
+        { name: 'ABAI-QA-SDR-tone.mp4', modes: ['product-baseline', 'product'] },
+        { name: 'ABAI-QA-HLG-tone.mov', modes: ['product'] },
+      ] as const;
+      const details: string[] = [];
+      let ok = true;
+      for (const { name, modes } of fixtures) {
+        const asset = (await assets()).find(a => a.name === name);
+        if (!asset) return { ok: false, detail: `缺少 ${name}` };
+        const video = await asFile(asset);
+        (window as any).__abaiQAFiles = () => [video];
+        try {
+          enterTool(TOOL_ENTRY.collage)();
+          const setting = await waitFor(() => document.querySelector<HTMLButtonElement>('[data-creative-tab="setting"]'), 10000, '排版分頁');
+          click(setting);
+          click(await waitFor(() => findButton(/^滿版$/), 5000, '滿版'));
+          await settle();
+          for (const mode of modes) {
+            const audit = { mode, used: false };
+            win.__abaiNativeCompositionQA = audit;
+            const start = performance.now();
+            const result = await saveAndCheckMedia(true);
+            const expected = mode !== 'product-baseline' && name.endsWith('.mp4');
+            ok &&= result.ok && result.detail.startsWith('影片 ') && audit.used === expected;
+            details.push(`${name} ${mode}：${result.detail}；${(performance.now() - start).toFixed(0)}ms；走 Metal：${audit.used}`);
+            click(await waitFor(() => findButton(/繼續編輯/), 8000, '繼續編輯'));
+            await sleep(500);
+          }
+        } finally {
+          delete win.__abaiNativeCompositionQA;
+          const cont = findButton(/繼續編輯/);
+          if (cont) { click(cont); await sleep(500); }
+          await backHome();
+        }
+      }
+      return { ok, detail: details.join('｜') };
+    },
+  });
   if (only.some(id => id.startsWith('rawAndVideoStress'))) {
     const rawAuditWindow = window as Window & { __abaiRawExportAudit?: {
       format: 'png' | 'jpg' | 'heic';

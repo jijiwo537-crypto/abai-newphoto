@@ -7159,12 +7159,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       /* 有影片素材的話，長度要蓋得住整段素材 —— 只錄動畫那兩圈的話，
          一段 10 秒的影片會被剪成兩三秒。取兩者較長的那個，並留一個上限
          （MAX_VIDEO_SECONDS），素材再長也不會一按下去就回不來。 */
-      // The native compositor is exercised by a dedicated debug QA launch
-      // until all eligible scenes have passed on-device parity and performance.
       const qa = (window as typeof window & {
-        __abaiNativeCompositionQA?: { mode: 'native' | 'baseline'; used: boolean };
+        __abaiNativeCompositionQA?: { mode: 'native' | 'baseline' | 'product' | 'product-baseline' | 'product-jpeg'; used: boolean };
       }).__abaiNativeCompositionQA;
-      const span = qa ? Math.min(3, longestDuration(vids)) : hasVid
+      const shortAudit = qa?.mode === 'native' || qa?.mode === 'baseline';
+      const span = shortAudit ? Math.min(3, longestDuration(vids)) : hasVid
         ? Math.min(MAX_VIDEO_SECONDS, Math.max(motionTotal * 2, longestDuration(vids)))
         : motionTotal * 2;
       videoAbortRef.current = false;
@@ -7176,15 +7175,31 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         const fps = videoExportFps || preferredVideoFrameRate(vids);
         const frames = Math.max(1, Math.round(span * fps));
         const bitrate = videoBitrateFor(cv.width, cv.height, fps);
-        if (qa?.mode === 'native' && vids.length === 1) {
-          const { encodeNativeComposition } = await import('../utils/nativeVideo');
-          blob = await encodeNativeComposition({
-            video: vids[0], canvas: cv, fps, frames, bitrate,
-            renderReference: () => { animRef.current = null; renderToCanvas(cv, scale); },
-            onProgress: f => setVideoProg(Math.min(0.99, f)),
-            aborted: () => videoAbortRef.current,
-          });
-          qa.used = !!blob;
+        // Only a static full-bleed video is eligible for the production path.
+        const baseEdit = bvEditRef.current;
+        const canCompose = isNative() && layout === FULL && imageState.img === vids[0]
+          && !photoRegionRef.current && !objectsRef.current.length
+          && !(liveHolesRef.current ?? holesRef.current).length && !maskImageState
+          && patternType === 'none' && !hasPhotoFx(baseEdit?.fx)
+          && (!baseEdit?.geo || isGeoIdentity(baseEdit.geo))
+          && videoExportFormat !== 'mov';
+        // Keep the normal route on the existing exporter until colour parity passes.
+        const auditEligible = qa?.mode === 'product' || qa?.mode === 'product-jpeg';
+        if (vids.length === 1 && (qa?.mode === 'native' || (auditEligible && canCompose))) {
+          try {
+            const { encodeNativeComposition } = await import('../utils/nativeVideo');
+            const candidate = await encodeNativeComposition({
+              video: vids[0], canvas: cv, fps, frames, bitrate,
+              sdrOnly: !shortAudit,
+              legacyJPEG: qa?.mode === 'product-jpeg',
+              renderReference: () => { animRef.current = null; renderToCanvas(cv, scale); },
+              onProgress: f => setVideoProg(Math.min(0.99, f)),
+              aborted: () => videoAbortRef.current,
+            });
+            if (candidate && !videoAbortRef.current && await isPlayableVideo(candidate)) blob = candidate;
+          } catch { /* Continue with the frame-exact exporter. */ }
+          if (qa) qa.used = !!blob;
+          if (!blob && !videoAbortRef.current) setVideoProg(0);
         }
         try {
           if (!blob && !videoAbortRef.current) blob = await encodeCanvasFrames({
@@ -7192,7 +7207,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
             type: videoExportFormat === 'mov' ? 'video/quicktime' : 'video/mp4',
             draw: async (_i, t) => {
               if (hasVid) await seekVideosTo(vids, t + .5 / fps);
-              animRef.current = qa ? null : buildAnim(t % motionTotal);
+              animRef.current = shortAudit ? null : buildAnim(t % motionTotal);
               renderToCanvas(cv, scale);
             },
             onProgress: f => setVideoProg(Math.min(0.99, f)),
@@ -7265,7 +7280,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       animRef.current = null;
       setVideoProg(null);
     }
-  }, [getLayoutOffsets, imageState, videoProg, buildAnim, motionTotal, renderToCanvas, layout, maskScale, allVideos,videoExportFormat,videoExportFps,videoExportQuality]);
+  }, [getLayoutOffsets, imageState, videoProg, buildAnim, motionTotal, renderToCanvas, layout, maskScale, maskImageState, patternType, allVideos,videoExportFormat,videoExportFps,videoExportQuality]);
   /* ── 照片解析度分級（見 utils/photoTiers）─────────────────────────────
      每張照片只留「成品＋預覽目前需要」的解析度。這裡算出每張照片現在需要多少，
      不夠的就從原檔做一張更清楚的換上去：
