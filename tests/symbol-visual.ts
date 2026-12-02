@@ -201,7 +201,7 @@ const drawCanonical = (
       &&verificationRaster.layers.length===layout.beatCount
       &&verificationRaster.layers.every(layer=>Number.isFinite(layer.pivotX)&&Number.isFinite(layer.pivotY));
 
-    /* 縮放 II：第一幀必須完全不跳，之後每一顆 unit 必須有自己的倍率。 */
+    /* 縮放 II：第一幀保持原大小，奇數與偶數字素各用一條相反的時間線。 */
     const animatedLayerCount=verificationRaster?.layers.length||layout.beatCount;
     const animatedLayerIndices=Array.from({length:animatedLayerCount},(_value,i)=>i);
     const scaleStart=animatedLayerIndices.map(i=>symbolBreatheScale(i,0,60,1.2));
@@ -214,15 +214,15 @@ const drawCanonical = (
     const scale2StartsFlat=scaleStart.every(v=>Math.abs(v-1)<1e-9);
     const timelineCount=new Set(trajectories).size;
     const adjacentTimelinesDiffer=trajectories.every((value,index)=>index===0||value!==trajectories[index-1]);
-    const scale2Independent=animatedLayerCount<=1
-      ||timelineCount===Math.min(3,animatedLayerCount)&&timelineCount<=3&&adjacentTimelinesDiffer;
+    const scale2Independent=timelineCount===Math.min(2,animatedLayerCount)&&adjacentTimelinesDiffer
+      &&trajectories.every((value,index)=>value===trajectories[index%2]);
     /* 每條時間線從第一個有效影格就沿固定方向前進。第二條被分配為先縮小，
        不能像舊 120° 相位那樣先放大約半秒再折返。 */
     const scale2StartsDecisively=[0,1,2].every(unit=>{
       const direction=unit===1?-1:1;
       return [.05,.1,.2,.3,.4].every(t=>(symbolBreatheScale(unit,t,60,1.2)-1)*direction>=-1e-9);
     });
-    /* 縮放 II 連續影格不能有倍率尖峰。以 60fps 掃過三條時間線，限制單格
+    /* 縮放 II 連續影格不能有倍率尖峰。以 60fps 掃過兩條時間線，限制單格
        位移與速度突變；這會抓到不同頻率／相位在掉幀時產生的視覺抖動。 */
     const scale2MotionStable=[0,1,2].every(unit=>{
       const frames=Array.from({length:241},(_v,frame)=>symbolBreatheScale(unit,frame/60,60,1.2));
