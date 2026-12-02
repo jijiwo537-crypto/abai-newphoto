@@ -5789,6 +5789,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   };
   const hashKey = (t: string) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
   const renderToCanvas = useCallback((targetCanvas: HTMLCanvasElement, renderScale: number = 1, previewCapture = false) => {
+    // Layout, fonts and image decodes can request a preview outside the normal rAF.
+    // Leave that raster intact while the still export owns the rendering budget.
+    if (imageExportInProgress.current && (targetCanvas === canvasRef.current || previewCapture)) return;
     const region = photoRegionRef.current;
     const gfx = simple && !globalInner.current && imageState && region?.globalFx && hasPhotoFx(region.globalFx as PhotoFx) ? region.globalFx as PhotoFx : null;
     if (!gfx || !imageState || !region) return renderScene(targetCanvas, renderScale, previewCapture);
@@ -7260,7 +7263,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     return Math.floor(st.originalW * exportFactor(false)) / st.baseW;
   };
   /** 每張照片（用原始檔的網址當代號）在倍率 scale 下需要的長邊 */
-  const tierNeeds = (scale: number) => {
+  const tierNeeds = (scale: number, regionScale = scale) => {
     const need = new Map<string, number>();
     const add = (src: string | undefined, v: number) => { if (src && v > 0 && Number.isFinite(v)) need.set(src, Math.max(need.get(src) || 0, v)); };
     const st = imageStateRef.current, region = photoRegionRef.current, T = latestImageTransform.current;
@@ -7272,9 +7275,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const rects = multi ? regionRects(region, Math.abs(T.w), Math.abs(T.h)) : null;
       region.photos.forEach((p, i) => {
         if (!p.src) return;
-        if (!multi) { add(p.src, Math.max(tw, th) * scale); return; }
+        if (!multi) { add(p.src, Math.max(tw, th) * regionScale); return; }
         const cell = rects![i]; if (!cell) return;
-        const dw = tw * cell.w * scale, dh = th * cell.h * scale, crop = photoCrop(p, dw, dh), logical = Math.max(p.width || 0, p.height || 0);
+        const dw = tw * cell.w * regionScale, dh = th * cell.h * regionScale, crop = photoCrop(p, dw, dh), logical = Math.max(p.width || 0, p.height || 0);
         add(p.src, logical * Math.max(dw / Math.max(1e-6, crop.sw), dh / Math.max(1e-6, crop.sh)));
       });
     }
@@ -7300,9 +7303,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (changed) setFxTick(n => n + 1);
   };
   /** 把 scale 倍率需要的細節補齊（wait＝等全部做完，存檔前用） */
-  const ensureTiers = async (scale: number, wait: boolean, serial = false): Promise<boolean> => {
+  const ensureTiers = async (scale: number, wait: boolean, serial = false, regionScale = scale): Promise<boolean> => {
     const jobs: Promise<void>[] = [];let swapped = false;const waitList: [string, number][] = [];
-    for (const [src, required] of tierNeeds(scale)) {
+    for (const [src, required] of tierNeeds(scale, regionScale)) {
       const t = tierOf(src);
       if (!t) continue;
       // 復原到比較舊的那一步時物件身上可能是舊的那張：現有最清楚的那張已經夠的話直接換回來
@@ -7333,7 +7336,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         if (cancelled || leavingRef.current || imageExportInProgress.current) return;
         // 預覽畫布比螢幕多畫 SUPERSAMPLE 倍（給圖形邊緣用的），照片只要跟螢幕的實際像素一樣細
         const preview = previewScaleRef.current / SUPERSAMPLE;
-        void ensureTiersRef.current(Math.max(exportScaleNow(), preview), false);
+        const scale = Math.max(exportScaleNow(), preview);
+        const photos = photoRegionRef.current?.photos ?? [];
+        const largeGroup = isNative() && photos.length > 1 &&
+          photos.reduce((pixels, photo) => pixels + (photo.width || 0) * (photo.height || 0), 0) >= 24_000_000;
+        // Keep the same device-pixel density and the effect pipeline's zoom headroom.
+        // Decoding the rest of the original pixels can wait until an export needs them.
+        const previewPhotoScale = largeGroup ? Math.min(scale, preview * 1.5) : scale;
+        void ensureTiersRef.current(scale, false, false, previewPhotoScale);
       });
     }, 350);
     return () => { cancelled = true; clearTimeout(t); };
