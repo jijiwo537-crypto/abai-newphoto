@@ -70,6 +70,8 @@ async function tileFile(t: { x: number; y: number; w: number; h: number }, margi
     if (!ctx) return null;
     const p3 = (ctx.getContextAttributes?.() as any)?.colorSpace === 'display-p3';
     const px = ctx.getImageData(t.x - x0, t.y - y0, t.w, t.h).data;
+    // Pixel data is independent of the drawing surface. Free the surface before the native transfer.
+    c.width = c.height = 0;
     const path = await pixelsToNativeFile(px, t.w, t.h, p3);   // 有透明的像素會回 null（呼叫端改走原本的路）
     if (!path) lastTiledFailure = '這一塊有透明像素或寫不出檔案';
     return path ? { path, p3 } : null;
@@ -97,7 +99,7 @@ async function exportTiledEmulated(W: number, H: number, margin: number, render:
 }
 
 export async function exportTiled(W: number, H: number, margin: number, render: (c: HTMLCanvasElement, win: TileWindow) => void | Promise<void>,
-  format: 'heic' | 'jpeg' | 'png', quality = 0.97): Promise<{ url: string; preview: string | null } | null> {
+  format: 'heic' | 'jpeg' | 'png', quality = 0.97, maxTileSide = TILE_MAX_SIDE): Promise<{ url: string; preview: string | null } | null> {
   const api = await nativeImage() as unknown as AssembleApi | null;
   lastTiledFailure = '';
   const emu = emulation();
@@ -106,7 +108,7 @@ export async function exportTiled(W: number, H: number, margin: number, render: 
   const done: { path: string; x: number; y: number }[] = [];
   let p3: boolean | null = null;
   try {
-    for (const t of tileGrid(W, H, margin)) {
+    for (const t of tileGrid(W, H, margin, maxTileSide)) {
       const f = await tileFile(t, margin, W, H, render);
       if (!f) return null;
       if (p3 === null) p3 = f.p3; else if (p3 !== f.p3) return null;   // 每一塊的色彩空間一定要一樣

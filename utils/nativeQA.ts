@@ -1234,6 +1234,68 @@ async function scenarioPro(run: string) {
   ];
   /* 只跑某幾項（除錯用）：pro-1-編號:deep,flow ＝只跑 id 開頭是 deep 或 flow 的 */
   const only = (run.split(':')[1] || '').split(',').filter(Boolean);
+  if (only.includes('rawAndVideoStress')) {
+    (window as Window & { __abaiRawExportAudit?: boolean }).__abaiRawExportAudit = true;
+    steps.push({
+      id: 'rawAndVideoStress-collage', name: '創意拼圖：三張 RAW（套特效後匯出）',
+      run: async () => {
+        const sources = await real(RAW_RE, 3);
+        if (sources.length !== 3) return { ok: false, detail: '需要三張 RAW' };
+        return tool(TOOL_ENTRY.collage, async () => sources, /拼下一張/, 1, async () => {
+          note('RAW 壓測：照片已導入');
+          const edit = await waitFor(() => document.querySelector<HTMLButtonElement>('[data-creative-tab="objedit"]'), 10000, '照片編輯頁');
+          click(edit);
+          await sleep(600);
+          const stage = await waitFor(() => document.querySelector<HTMLElement>('[data-creative-stage]'), 8000, '拼圖畫面');
+          const r = stage.getBoundingClientRect();
+          await tapAt(r.left + r.width * .3, r.top + r.height * .3);
+          await sleep(700);
+          await tapAt(r.left + r.width * .3, r.top + r.height * .3);
+          await sleep(900);
+          click(await waitFor(() => findButton(/^特效$/), 5000, '照片特效'));
+          const glow = await waitFor(() => buttons().find(b => b.textContent?.trim() === '柔光'), 8000, '柔光卡片');
+          note('RAW 壓測：即將套用柔光');
+          click(glow);
+          await sleep(800);
+          note('RAW 壓測：柔光已套用，即將點儲存');
+        })();
+      },
+    }, {
+      id: 'rawAndVideoStress-draft', name: '跨頁拼圖：兩段影片與三張 RAW 草稿',
+      run: async () => {
+        const { hasDraft, loadDraft } = await import('./collageDraft');
+        if (hasDraft()) return { ok: true, skipped: true, detail: '手機已有跨頁拼圖草稿，保留原作品' };
+        const files = [...await real(VIDEO_RE, 2), ...await real(RAW_RE, 3)];
+        if (files.length !== 5) return { ok: false, detail: '需要兩段影片與三張 RAW' };
+        (window as any).__abaiQAFiles = () => files;
+        try {
+          enterTool(TOOL_ENTRY.layout)();
+          await settle();
+          await waitFor(() => hasDraft(), 25000, '草稿儲存');
+          const draft = await loadDraft();
+          const layers = (draft?.floatingImages || []).filter(x => x.src);
+          const vids = layers.filter(x => x.isVideo);
+          const photos = layers.filter(x => !x.isVideo);
+          if (vids.length !== 2 || photos.length !== 3) {
+            return { ok: false, detail: `從草稿讀回 ${vids.length} 段影片與 ${photos.length} 張照片` };
+          }
+          for (const photo of photos) {
+            const image = new Image(); image.src = photo.src;
+            await Promise.race([image.decode(), sleep(8000).then(() => { throw Error('照片草稿解碼逾時'); })]);
+            if (!image.naturalWidth) return { ok: false, detail: '草稿照片沒有像素' };
+          }
+          for (const video of vids) {
+            const el = document.createElement('video');
+            try {
+              el.preload = 'metadata'; el.src = video.src; el.load();
+              await waitFor(() => el.videoWidth > 0, 8000, '草稿影片的畫面尺寸');
+            } finally { el.removeAttribute('src'); el.load(); }
+          }
+          return { ok: true, detail: '正常寫入草稿，從儲存讀回兩段影片、三張 RAW 的預覽；全部解碼成功' };
+        } finally { await backHome(); }
+      },
+    });
+  }
   if (only.includes('editorHotspots')) steps.push({ id: 'editorHotspots', name: '流暢度：修圖指定濾鏡與遮色片', run: editorHotspots });
   if (only.length) steps.splice(0, steps.length, ...steps.filter(x => only.some(o => x.id.startsWith(o))));
   const total = steps.length * rounds;

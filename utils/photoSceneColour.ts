@@ -246,5 +246,5 @@ export class PhotoSceneColour {
   this.paired=!!plain;gl.uniform1i(uniformLocation(gl,this.program!,'paired'),plain?1:0);
   if(plain){gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_3D,this.plainLut);gl.texSubImage3D(gl.TEXTURE_3D,0,0,0,0,32,32,32,gl.RGBA,gl.FLOAT,plain);}
  }
- dispose(){this.worker?.terminate();this.worker=null;this.pending=null;this.canvas.remove();this.gl?.getExtension('WEBGL_lose_context')?.loseContext();this.gl=null;this.program=null;this.signature='';}
+ dispose(){this.worker?.terminate();this.worker=null;this.pending=null;this.canvas.remove();this.canvas.width=this.canvas.height=1;this.gl?.getExtension('WEBGL_lose_context')?.loseContext();this.gl=null;this.program=null;this.signature='';}
 }
