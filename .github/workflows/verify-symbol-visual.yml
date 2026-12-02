@@ -13,7 +13,8 @@ on:
 
 jobs:
   symbol-visual:
-    runs-on: ubuntu-latest
+    # Keep the runner within the pinned Playwright release’s supported OS versions.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
