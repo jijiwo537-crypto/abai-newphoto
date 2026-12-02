@@ -1291,11 +1291,6 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const regionPreviewCaps=useRef(new Map<string,number>());
   const regionStaticSnapshot=useRef<{cv:HTMLCanvasElement}|null>(null);
   const regionPhotoEditingRef=useRef(false);
-  const isLargeNativePhotoRegion = () => {
-    const photos = photoRegionRef.current?.photos ?? [];
-    return isNative() && photos.length > 1 &&
-      photos.reduce((pixels, photo) => pixels + (photo.width || 0) * (photo.height || 0), 0) >= 24_000_000;
-  };
   const imageExportInProgress = useRef(false);
   useEffect(()=>{
     const keys=new Set(photoRegion?.photos.map((p,i)=>`region-fx-${i}@${p.src}`)||[]);
@@ -5635,7 +5630,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const committedImageTransform=imageTransform,committedHoles=holes;
   const renderScene = useCallback((targetCanvas: HTMLCanvasElement, renderScale: number = 1, previewCapture=false) => {
     /* 整段在 utils/collageScene.ts（原生共用同一份） */
-    return renderCollageScene({ liveMaskScale, maskScaleValue, photoRegionRef, objectsRef, committedImageTransform, liveHolesRef, committedHoles, imageState, layout, canvasRatio, chromeSelectionRef, targetCanvas, canvasRef, motionTransitionUntilRef, regionSceneStamp, selectedRegionPhotoRef, creativeSeam, regionHold, swapPaintForced, regionColour, regionSpatial, activeTab, previewCapture, baseEditingWas, baseEditGate, imageStateRef, leavingRef, activePointers, regionPaintRef, regionSliderHeld, objComposite, regionPreflight, regionSelectionFeedbackPending, decodedRegionPhotos, objDragRef, objPinchRef, objStretchRef, baseDragRef, basePinchRef, viewPinchRef, wheelUntilRef, regionGpuSceneKey, renderScale, regionColourActive, regionSpatialActive, animRef, regionEffectCapacity, regionWarmStage, regionPlacements, aroundBdRef, renderToCanvasRef, regionSpatialInput, placeOverMain, sceneColourWarmKey, regionTouches, adjustSubRef, activeTabRef, swapHoverRef, editingTextId, objCompositeBaseRef, compactSceneValue, maskSliderLive, objCompositePrewarm, objWarmStage, objPlacement, vidScratchRef, objGpuIdsRef, objFxCache, allSliderHeld, allBlendToolRef, allBlendStamp, allBlendKeyRef, allBlendDummy, allBlend, simpleAllFxRef, regionSceneKey, regionBlend, regionBlendTool, motionFrameRef, forceFullPreviewRef, motionLockRef, stageRef, sceneTileWindow, isLargeNativePhotoRegion, baseCssWRef, pinchBackingCapacity, polaPhotoRef, tunePrewarmPass, shapeSel, regionPhotoEditingRef, motionTargetFlashRef, swapSource, interactionRef, backdropSceneFingerprint, lutRevision, stableScene, drawnScaleRef, lastMainDrawRef, pinchSnapRef, lastPatternPaintRef, hideChromeRef, linkMode, glowIdle, guides, patternSceneIdentity, getHoleSize, holeType, customText, patternBaseRef, bvEdit, fxCanvasOf, baseVidCoverRef, maskImageState, patternType, baseMaskCanvasRef, maskTransform, maskColor, dotColor, dotGap, dotSize, dotSquash, stripeN, stripeDir, stripeA, stripeB, maskCacheKeyRef, fullMaskCanvasRef, regionDrawables, objEditImage, seamFlats, exportFlats, seamLiveRef, holeBackdropCanvasRef, regionAllRef, globalInner, aabbOf, tunePrewarmId, backdropObjectTokens, backdropObjectSerial, backdropPrefix, objDragging, objPinching, objStretching, tuningEdge, holeAngle, isHoleFullyInsideMask, basePatRef, cutMaskCacheKeyRef, editCaretRef, editingFieldRef, editingTextRef, fxTick, glowBmpRef, glowLayerCacheRef, glowLayerRef, glowMode, holeBdKeyRef, holeGlow, holeGlowColor, holeTopCacheRef, linkColor, linkGlowScratchRef, linkGlowTilesRef, linkLightCacheRef, lowerMaskCanvasRef, maxZoomRef, moShapeAmpRef, moShapeCfgRef, staticObjectTilesRef, symbolSizeTuningRef, viewTRef, waveObjectCanvasRef, sliderHeld, CreativeSeamless, applyPhotoFx, supportsResidentPhotoEffects, hasPhotoFx, getLoadedLut, warmPhotoFxSurface, warmPhotoSceneColour, awaitPhotoIdle, warmLowfiLut, PhotoSceneColour, supportsSceneColour });
+    return renderCollageScene({ liveMaskScale, maskScaleValue, photoRegionRef, objectsRef, committedImageTransform, liveHolesRef, committedHoles, imageState, layout, canvasRatio, chromeSelectionRef, targetCanvas, canvasRef, motionTransitionUntilRef, regionSceneStamp, selectedRegionPhotoRef, creativeSeam, regionHold, swapPaintForced, regionColour, regionSpatial, activeTab, previewCapture, baseEditingWas, baseEditGate, imageStateRef, leavingRef, activePointers, regionPaintRef, regionSliderHeld, objComposite, regionPreflight, regionSelectionFeedbackPending, decodedRegionPhotos, objDragRef, objPinchRef, objStretchRef, baseDragRef, basePinchRef, viewPinchRef, wheelUntilRef, regionGpuSceneKey, renderScale, regionColourActive, regionSpatialActive, animRef, regionEffectCapacity, regionWarmStage, regionPlacements, aroundBdRef, renderToCanvasRef, regionSpatialInput, placeOverMain, sceneColourWarmKey, regionTouches, adjustSubRef, activeTabRef, swapHoverRef, editingTextId, objCompositeBaseRef, compactSceneValue, maskSliderLive, objCompositePrewarm, objWarmStage, objPlacement, vidScratchRef, objGpuIdsRef, objFxCache, allSliderHeld, allBlendToolRef, allBlendStamp, allBlendKeyRef, allBlendDummy, allBlend, simpleAllFxRef, regionSceneKey, regionBlend, regionBlendTool, motionFrameRef, forceFullPreviewRef, motionLockRef, stageRef, sceneTileWindow, baseCssWRef, pinchBackingCapacity, polaPhotoRef, tunePrewarmPass, shapeSel, regionPhotoEditingRef, motionTargetFlashRef, swapSource, interactionRef, backdropSceneFingerprint, lutRevision, stableScene, drawnScaleRef, lastMainDrawRef, pinchSnapRef, lastPatternPaintRef, hideChromeRef, linkMode, glowIdle, guides, patternSceneIdentity, getHoleSize, holeType, customText, patternBaseRef, bvEdit, fxCanvasOf, baseVidCoverRef, maskImageState, patternType, baseMaskCanvasRef, maskTransform, maskColor, dotColor, dotGap, dotSize, dotSquash, stripeN, stripeDir, stripeA, stripeB, maskCacheKeyRef, fullMaskCanvasRef, regionDrawables, objEditImage, seamFlats, exportFlats, seamLiveRef, holeBackdropCanvasRef, regionAllRef, globalInner, aabbOf, tunePrewarmId, backdropObjectTokens, backdropObjectSerial, backdropPrefix, objDragging, objPinching, objStretching, tuningEdge, holeAngle, isHoleFullyInsideMask, basePatRef, cutMaskCacheKeyRef, editCaretRef, editingFieldRef, editingTextRef, fxTick, glowBmpRef, glowLayerCacheRef, glowLayerRef, glowMode, holeBdKeyRef, holeGlow, holeGlowColor, holeTopCacheRef, linkColor, linkGlowScratchRef, linkGlowTilesRef, linkLightCacheRef, lowerMaskCanvasRef, maxZoomRef, moShapeAmpRef, moShapeCfgRef, staticObjectTilesRef, symbolSizeTuningRef, viewTRef, waveObjectCanvasRef, sliderHeld, CreativeSeamless, applyPhotoFx, supportsResidentPhotoEffects, hasPhotoFx, getLoadedLut, warmPhotoFxSurface, warmPhotoSceneColour, awaitPhotoIdle, warmLowfiLut, PhotoSceneColour, supportsSceneColour });
   }, [imageState, bvEdit, photoRegion, swapSource, selectedRegionPhoto, activeTab, layout, canvasRatio, imageTransform, maskColor, maskImageState, maskTransform, patternType, dotColor, dotGap, dotSize, dotSquash,
       stripeN, stripeDir, stripeA, stripeB, holes, holeType, getHoleSize, customText, holeAngle, maskScale, isHoleFullyInsideMask, objects, shapeSel, shapeSel ? selectedObj : null, editingTextId, guides, tuningEdge, objDragging, objPinching, objStretching, fxCanvasOf, fxTick, linkMode, linkColor, glowMode, holeGlow, holeGlowColor, glowIdle, patternSceneIdentity,backdropSceneFingerprint,lutRevision,stableSceneKey]);
 
@@ -7268,7 +7263,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     return Math.floor(st.originalW * exportFactor(false)) / st.baseW;
   };
   /** 每張照片（用原始檔的網址當代號）在倍率 scale 下需要的長邊 */
-  const tierNeeds = (scale: number, regionScale = scale) => {
+  const tierNeeds = (scale: number) => {
     const need = new Map<string, number>();
     const add = (src: string | undefined, v: number) => { if (src && v > 0 && Number.isFinite(v)) need.set(src, Math.max(need.get(src) || 0, v)); };
     const st = imageStateRef.current, region = photoRegionRef.current, T = latestImageTransform.current;
@@ -7280,9 +7275,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const rects = multi ? regionRects(region, Math.abs(T.w), Math.abs(T.h)) : null;
       region.photos.forEach((p, i) => {
         if (!p.src) return;
-        if (!multi) { add(p.src, Math.max(tw, th) * regionScale); return; }
+        if (!multi) { add(p.src, Math.max(tw, th) * scale); return; }
         const cell = rects![i]; if (!cell) return;
-        const dw = tw * cell.w * regionScale, dh = th * cell.h * regionScale, crop = photoCrop(p, dw, dh), logical = Math.max(p.width || 0, p.height || 0);
+        const dw = tw * cell.w * scale, dh = th * cell.h * scale, crop = photoCrop(p, dw, dh), logical = Math.max(p.width || 0, p.height || 0);
         add(p.src, logical * Math.max(dw / Math.max(1e-6, crop.sw), dh / Math.max(1e-6, crop.sh)));
       });
     }
@@ -7308,9 +7303,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (changed) setFxTick(n => n + 1);
   };
   /** 把 scale 倍率需要的細節補齊（wait＝等全部做完，存檔前用） */
-  const ensureTiers = async (scale: number, wait: boolean, serial = false, regionScale = scale): Promise<boolean> => {
+  const ensureTiers = async (scale: number, wait: boolean, serial = false): Promise<boolean> => {
     const jobs: Promise<void>[] = [];let swapped = false;const waitList: [string, number][] = [];
-    for (const [src, required] of tierNeeds(scale, regionScale)) {
+    for (const [src, required] of tierNeeds(scale)) {
       const t = tierOf(src);
       if (!t) continue;
       // 復原到比較舊的那一步時物件身上可能是舊的那張：現有最清楚的那張已經夠的話直接換回來
@@ -7341,16 +7336,43 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         if (cancelled || leavingRef.current || imageExportInProgress.current) return;
         // 預覽畫布比螢幕多畫 SUPERSAMPLE 倍（給圖形邊緣用的），照片只要跟螢幕的實際像素一樣細
         const preview = previewScaleRef.current / SUPERSAMPLE;
-        const scale = Math.max(exportScaleNow(), preview);
-        // Keep the same device-pixel density and the effect pipeline's zoom headroom.
-        // Decoding the rest of the original pixels can wait until an export needs them.
-        const previewPhotoScale = isLargeNativePhotoRegion() ? Math.min(scale, preview * 1.5) : scale;
-        void ensureTiersRef.current(scale, false, false, previewPhotoScale);
+        void ensureTiersRef.current(Math.max(exportScaleNow(), preview), false);
       });
     }, 350);
     return () => { cancelled = true; clearTimeout(t); };
   }, [imageState, photoRegion, objects, layout, maskScale, canvasRatio, imageTransform, previewScale, viewT]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => forgetTiered(), []);
+  const isLargeEditedPhotoExport = (area: number) =>
+    area > 8_000_000 && !!photoRegionRef.current?.photos.some(photo => hasPhotoFx(photo.fx as PhotoFx | undefined));
+  useLayoutEffect(() => {
+    if (saveState !== 'processing' || !imageExportInProgress.current || !imageState) return;
+    const raw = collageSizeOf(layout, imageState.originalW, imageState.originalH, maskScale, canvasRatio);
+    const factor = exportFactor(false);
+    if (!isLargeEditedPhotoExport(raw.w * raw.h * factor * factor) || !tiledPlan(exportScaleNow())) return;
+
+    // The opaque progress layer mounts in this commit. Drop derived preview
+    // surfaces before the next paint and before starting full-resolution work.
+    releaseRegionPresentation();
+    regionBlend.current?.clear();
+    regionSceneStamp.current = null;
+    creativeSeam.current?.dispose();
+    creativeSeam.current = null;
+    for (const [key, surface] of regionFxSurfaces.current) {
+      releasePhotoFxSurface(surface);
+      surface.width = surface.height = 1;
+      objFxCache.current.delete(key);
+    }
+    regionFxSurfaces.current.clear();
+    for (const [key, entry] of objFxCache.current) {
+      if (!key.startsWith('region-fx-')) continue;
+      entry.cv.width = entry.cv.height = 1;
+      objFxCache.current.delete(key);
+    }
+    if (regionStaticSnapshot.current) regionStaticSnapshot.current.cv.width = regionStaticSnapshot.current.cv.height = 1;
+    regionStaticSnapshot.current = null;
+    for (const entry of seamFlats.current.values()) entry.canvas.width = entry.canvas.height = 1;
+    seamFlats.current.clear();
+  }, [saveState]); // eslint-disable-line react-hooks/exhaustive-deps
   const handleSave = () => {
     if (!imageState || imageExportInProgress.current) return;
     imageExportInProgress.current = true;
@@ -7381,8 +7403,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           const raw = collageSizeOf(layout, originalW, originalH, maskScale, canvasRatio);
           // Each large effect can hold an extra full-resolution surface. Keep
           // the export resolution and bound the individual composition canvas.
-          const largePhotoEffect = raw.w * raw.h * small * small > 8_000_000 &&
-            !!photoRegionRef.current?.photos.some(photo => hasPhotoFx(photo.fx as PhotoFx | undefined));
+          const largePhotoEffect = isLargeEditedPhotoExport(raw.w * raw.h * small * small);
           if (largePhotoEffect || big > small * 1.01) {
             const api = await nativeImage();
             const avail = api ? (await api.memory()).available : 0;
@@ -7404,30 +7425,6 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           }
         } catch { tiled = null; }
         const memoryBound = tiled?.maxTileSide === EDITED_PHOTO_TILE_SIDE;
-        if (memoryBound) {
-          // The opaque progress layer has painted. Release derived preview surfaces
-          // before decoding export sources. The document and source photos stay intact.
-          releaseRegionPresentation();
-          regionBlend.current?.clear();
-          regionSceneStamp.current = null;
-          creativeSeam.current?.dispose();
-          creativeSeam.current = null;
-          for (const [key, surface] of regionFxSurfaces.current) {
-            releasePhotoFxSurface(surface);
-            surface.width = surface.height = 1;
-            objFxCache.current.delete(key);
-          }
-          regionFxSurfaces.current.clear();
-          for (const [key, entry] of objFxCache.current) {
-            if (!key.startsWith('region-fx-')) continue;
-            entry.cv.width = entry.cv.height = 1;
-            objFxCache.current.delete(key);
-          }
-          if (regionStaticSnapshot.current) regionStaticSnapshot.current.cv.width = regionStaticSnapshot.current.cv.height = 1;
-          regionStaticSnapshot.current = null;
-          for (const entry of seamFlats.current.values()) entry.canvas.width = entry.canvas.height = 1;
-          seamFlats.current.clear();
-        }
         mark('開始補齊照片');
         if (await ensureTiersRef.current((tiled ? tiled.scale : exportScaleNow()) * 1.25, true, memoryBound)) await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
         mark('照片已補齊');

@@ -1234,7 +1234,7 @@ async function scenarioPro(run: string) {
   ];
   /* 只跑某幾項（除錯用）：pro-1-編號:deep,flow ＝只跑 id 開頭是 deep 或 flow 的 */
   const only = (run.split(':')[1] || '').split(',').filter(Boolean);
-  if (only.includes('rawAndVideoStress')) {
+  if (only.some(id => id.startsWith('rawAndVideoStress'))) {
     (window as Window & { __abaiRawExportAudit?: boolean }).__abaiRawExportAudit = true;
     steps.push({
       id: 'rawAndVideoStress-collage', name: '創意拼圖：三張 RAW（套特效後匯出）',
