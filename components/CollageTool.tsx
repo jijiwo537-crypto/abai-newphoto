@@ -131,7 +131,7 @@ import {photoPreviewCapacity} from '../utils/photoPreviewResolution';
 import {warmPhotoFxSurface,warmPhotoSceneColour,forgetPhotoFxSource,sourceHasAlpha} from '../utils/photoFx';
 import { strokeAlphaContour } from '../utils/alphaStroke';
 import {videoPoster} from '../utils/videoPoster';
-import {canEncodeFrames,encodeCanvasFrames, isPlayableVideo, exportDiag,seekVideosTo} from '../utils/frameExactVideo';
+import {canEncodeFrames,encodeCanvasFrames, isPlayableVideo, exportDiag,seekVideosTo, readStaticNativeVideoFrame} from '../utils/frameExactVideo';
 import {awaitPhotoIdle, holdPhotoInteraction, isPhotoInteractionBusy} from '../utils/photoInteractionIdle';
 import {useSmoothSlider, snapToStep} from '../utils/smoothSlider';
 import {warmPhotoEffectsWhenIdle,warmMasksAfterPanelOpens} from '../utils/fxWarmup';
@@ -7160,7 +7160,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
          一段 10 秒的影片會被剪成兩三秒。取兩者較長的那個，並留一個上限
          （MAX_VIDEO_SECONDS），素材再長也不會一按下去就回不來。 */
       const qa = (window as typeof window & {
-        __abaiNativeCompositionQA?: { mode: 'native' | 'baseline' | 'product' | 'product-baseline' | 'product-jpeg'; used: boolean; capture?: boolean };
+        __abaiNativeCompositionQA?: { mode: 'native' | 'baseline' | 'product' | 'product-baseline' | 'product-jpeg' | 'product-repeat'; used: boolean; capture?: boolean };
       }).__abaiNativeCompositionQA;
       const shortAudit = qa?.mode === 'native' || qa?.mode === 'baseline';
       const span = shortAudit || qa?.capture ? Math.min(qa?.capture ? 2 : 3, longestDuration(vids)) : hasVid
@@ -7205,8 +7205,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           if (!blob && !videoAbortRef.current) blob = await encodeCanvasFrames({
             canvas: cv, fps, frames, bitrate,
             type: videoExportFormat === 'mov' ? 'video/quicktime' : 'video/mp4',
-            draw: async (_i, t) => {
-              if (hasVid) await seekVideosTo(vids, t + .5 / fps);
+            repeatStaticFrames: canCompose && qa?.mode === 'product-repeat',
+            draw: async (_i, t, allowRepeat) => {
+              const sampleTime = t + .5 / fps;
+              const same = allowRepeat ? await readStaticNativeVideoFrame(vids[0], sampleTime, true) : null;
+              if (same) return true;
+              if (same === null && hasVid) await seekVideosTo(vids, sampleTime);
               animRef.current = shortAudit ? null : buildAnim(t % motionTotal);
               renderToCanvas(cv, scale);
             },

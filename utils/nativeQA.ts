@@ -1266,15 +1266,16 @@ async function scenarioPro(run: string) {
       }
     },
   });
-  const productAuditId = ['nativeComposeProduct', 'nativeComposeJPEG', 'nativeComposePixels'].find(id => only.includes(id));
+  const productAuditId = ['nativeComposeProduct', 'nativeComposeJPEG', 'nativeComposePixels', 'nativeComposeRepeat'].find(id => only.includes(id));
   if (productAuditId) steps.push({
     id: productAuditId, name: '單段影片合成：正式入口和回退',
     run: async () => {
       const win = window as typeof window & {
-        __abaiNativeCompositionQA?: { mode: 'product' | 'product-baseline' | 'product-jpeg'; used: boolean; capture?: boolean };
+        __abaiNativeCompositionQA?: { mode: 'product' | 'product-baseline' | 'product-jpeg' | 'product-repeat'; used: boolean; capture?: boolean; compareRepeat?: boolean };
       };
-      const capture = productAuditId === 'nativeComposePixels';
-      const fixtures = capture ? [{ name: 'ABAI-QA-SDR-tone.mp4', modes: ['product-baseline', 'product-jpeg'] }] as const
+      const compareRepeat = productAuditId === 'nativeComposeRepeat';
+      const capture = productAuditId === 'nativeComposePixels' || compareRepeat;
+      const fixtures = capture ? [{ name: 'ABAI-QA-SDR-tone.mp4', modes: ['product-baseline', compareRepeat ? 'product-repeat' : 'product-jpeg'] }] as const
         : productAuditId === 'nativeComposeJPEG' ? [{ name: 'ABAI-QA-SDR-tone.mp4', modes: ['product-jpeg'] }] as const : [
         { name: 'ABAI-QA-SDR-tone.mp4', modes: ['product-baseline', 'product'] },
         { name: 'ABAI-QA-HLG-tone.mov', modes: ['product'] },
@@ -1295,11 +1296,11 @@ async function scenarioPro(run: string) {
           click(await waitFor(() => findButton(/^滿版$/), 5000, '滿版'));
           await waitFor(() => document.querySelector('[data-creative-texture][hidden]'), 5000, '套用滿版');
           for (const mode of modes) {
-            const audit = { mode, used: false, capture };
+            const audit = { mode, used: false, capture, compareRepeat };
             win.__abaiNativeCompositionQA = audit;
             const start = performance.now();
             const result = await saveAndCheckMedia(true);
-            const expected = mode !== 'product-baseline' && name.endsWith('.mp4');
+            const expected = mode !== 'product-baseline' && mode !== 'product-repeat' && name.endsWith('.mp4');
             ok &&= result.ok && result.detail.startsWith('影片 ') && audit.used === expected;
             details.push(`${name} ${mode}：${result.detail}；${(performance.now() - start).toFixed(0)}ms；走 Metal：${audit.used}`);
             click(await waitFor(() => findButton(/繼續編輯/), 8000, '繼續編輯'));

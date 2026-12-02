@@ -28,6 +28,7 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "begin", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "append", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "repeatFrame", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "canComposeSDR", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "prepareComposition", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "appendComposition", returnType: CAPPluginReturnPromise),
@@ -47,6 +48,8 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         let width: Int, height: Int
         var task: UIBackgroundTaskIdentifier = .invalid
         var lastIndex = -1
+        var repeatPrevious = false
+        var previousBuffer: CVPixelBuffer?
         #if DEBUG
         var rawAudit: String?
         #endif
@@ -107,10 +110,11 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                 writer.startSession(atSourceTime: .zero)
                 let job = Job(writer: writer, input: input, adaptor: adaptor, url: url, fps: fps, width: w, height: h)
                 #if DEBUG
-                if let audit = call.getString("rawAudit"), ["baseline", "jpeg"].contains(audit), w * h <= 2_100_000 {
+                if let audit = call.getString("rawAudit"), ["baseline", "jpeg", "repeat"].contains(audit), w * h <= 2_100_000 {
                     job.rawAudit = audit
                 }
                 #endif
+                job.repeatPrevious = call.getBool("repeatPrevious") ?? false
                 let id = self.nextId; self.nextId += 1
                 self.jobs[id] = job
                 DispatchQueue.main.async {
@@ -180,6 +184,15 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
             }
     }
 
+    @objc func repeatFrame(_ call: CAPPluginCall) {
+        let id = call.getInt("id") ?? 0, index = call.getInt("index") ?? -1
+        queue.async {
+            guard let job = self.jobs[id], job.repeatPrevious, index == job.lastIndex + 1,
+                  let buffer = job.previousBuffer else { call.reject("沒有可重用的影片影格"); return }
+            self.writeBuffer(buffer, job: job, index: index, call: call)
+        }
+    }
+
     private func writeBuffer(_ buffer: CVPixelBuffer, job: Job, index: Int, call: CAPPluginCall) {
         /* 編碼器忙的時候等一下，不丟格。
            等不到、或編碼器已經出錯，就回報失敗（網頁那邊會改用別的編碼方式）——
@@ -198,7 +211,11 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         #endif
         let ok = job.adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: job.fps))
-        if ok { job.lastIndex = index; call.resolve() } else { call.reject(job.writer.error?.localizedDescription ?? "寫入失敗") }
+        if ok {
+            job.lastIndex = index
+            if job.repeatPrevious { job.previousBuffer = buffer }
+            call.resolve()
+        } else { call.reject(job.writer.error?.localizedDescription ?? "寫入失敗") }
     }
 
     #if DEBUG
@@ -387,6 +404,7 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.reject(job.writer.error?.localizedDescription ?? "影片輸出失敗"); return
             }
             job.composition = nil
+            job.previousBuffer = nil
             job.input.markAsFinished()
             job.writer.finishWriting {
                 if job.writer.status == .completed {
@@ -423,10 +441,11 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         let asset: AVURLAsset, track: AVAssetTrack
         var reader: AVAssetReader?, output: AVAssetReaderTrackOutput?
         var last: CMSampleBuffer?, next: CMSampleBuffer?
+        var delivered: CMSampleBuffer?
         let duration: CMTime, maxSide: Int
         init(asset: AVURLAsset, track: AVAssetTrack, maxSide: Int) { self.asset = asset; self.track = track; self.duration = asset.duration; self.maxSide = maxSide }
         func restart(at t: CMTime) -> Bool {
-            reader?.cancelReading(); reader = nil; output = nil; last = nil; next = nil
+            reader?.cancelReading(); reader = nil; output = nil; last = nil; next = nil; delivered = nil
             guard let r = try? AVAssetReader(asset: asset) else { return false }
             let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
                 kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -480,12 +499,17 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func frameAt(_ call: CAPPluginCall) {
         let id = call.getInt("id") ?? 0, time = call.getDouble("time") ?? 0
+        let allowRepeat = call.getBool("allowRepeat") ?? false
         frameQueue.async {
             guard let fr = self.frameReaders[id] else { call.reject("找不到讀取器"); return }
             autoreleasepool {
                 var t = CMTime(seconds: max(0, time), preferredTimescale: 600)
                 if fr.duration.seconds > 0.01 { t = CMTime(seconds: time.truncatingRemainder(dividingBy: fr.duration.seconds), preferredTimescale: 600) }   // 比成品短：循環（跟網頁一樣）
                 guard let pb = fr.frame(at: t) else { call.reject("讀不到這一格"); return }
+                if allowRepeat, let delivered = fr.delivered, delivered === fr.last {
+                    call.resolve(["repeat": true]); return
+                }
+                fr.delivered = nil
                 var img = CIImage(cvPixelBuffer: pb)
                 // 轉正（手機直拍的影片畫面本身是橫的，靠 preferredTransform 轉）
                 let tf = fr.track.preferredTransform
@@ -501,7 +525,11 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                 guard let data = ABAIImageCore.context.jpegRepresentation(of: img, colorSpace: ABAIImageCore.sRGB,
                         options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.95]) else { call.reject("轉不出畫面"); return }
                 let out = ABAIImageCore.newFileURL(ext: "jpg")
-                do { try data.write(to: out); call.resolve(["path": out.path, "width": Int(img.extent.width), "height": Int(img.extent.height)]) }
+                do {
+                    try data.write(to: out)
+                    if allowRepeat { fr.delivered = fr.last }
+                    call.resolve(["path": out.path, "width": Int(img.extent.width), "height": Int(img.extent.height)])
+                }
                 catch { call.reject(error.localizedDescription) }
             }
         }

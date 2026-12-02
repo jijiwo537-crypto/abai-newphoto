@@ -8,7 +8,8 @@ interface VideoWriterApi {
   canComposeSDR(o: { source: string }): Promise<{ eligible: boolean }>;
   prepareComposition(o: { id: number; source: string; sourceWidth: number; sourceHeight: number; references: string[]; legacyJPEG?: boolean }): Promise<void>;
   appendComposition(o: { id: number; index: number }): Promise<void>;
-  begin(o: { width: number; height: number; fps: number; bitrate: number; codec: 'hevc' | 'h264'; rawAudit?: 'baseline' | 'jpeg' }): Promise<{ id: number }>;
+  begin(o: { width: number; height: number; fps: number; bitrate: number; codec: 'hevc' | 'h264'; rawAudit?: 'baseline' | 'jpeg' | 'repeat'; repeatPrevious?: boolean }): Promise<{ id: number }>;
+  repeatFrame(o: { id: number; index: number }): Promise<void>;
   append(o: { id: number; index: number; data?: string; path?: string }): Promise<void>;
   finish(o: { id: number; audio?: string[] }): Promise<{ path: string; audio?: boolean }>;
   cancel(o: { id: number }): Promise<void>;
@@ -32,24 +33,25 @@ function nativeVideoPath(src: string): string | undefined {
   return src.startsWith('file://') ? src : undefined;
 }
 
-function rawCompositionAudit(label: 'baseline' | 'jpeg') {
+function rawCompositionAudit(label: 'baseline' | 'jpeg' | 'repeat') {
   const audit = (window as typeof window & { __abaiNativeCompositionQA?: { mode: string; capture?: boolean } }).__abaiNativeCompositionQA;
-  if (audit?.capture && audit.mode === (label === 'baseline' ? 'product-baseline' : 'product-jpeg')) return label;
+  if (audit?.capture && audit.mode === (label === 'baseline' ? 'product-baseline' : label === 'repeat' ? 'product-repeat' : 'product-jpeg')) return label;
   return undefined;
 }
 
 async function keepCompositionAudit(path: string, mode: 'baseline' | 'native') {
   const audit = (window as typeof window & { __abaiNativeCompositionQA?: { mode: string; capture?: boolean } }).__abaiNativeCompositionQA;
-  const expected = mode === 'baseline' ? ['baseline', 'product-baseline'] : ['native', 'product', 'product-jpeg'];
+  const expected = mode === 'baseline' ? ['baseline', 'product-baseline', 'product-repeat'] : ['native', 'product', 'product-jpeg'];
   if (!audit || !expected.includes(audit.mode)) return;
   const qa = await nativePlugin<{ keepFile(o: { path: string; name: string }): Promise<unknown> }>('ABAIQA');
-  await qa?.keepFile({ path, name: `compositor-${audit.capture ? 'short-' : ''}${audit.mode === 'product-jpeg' ? 'jpeg' : mode}.mp4` });
+  await qa?.keepFile({ path, name: `compositor-${audit.capture ? 'short-' : ''}${audit.mode === 'product-repeat' ? 'repeat' : audit.mode === 'product-jpeg' ? 'jpeg' : mode}.mp4` });
 }
 
 /** 逐格把畫布編成影片。回傳 null＝不是 App 或原生端做不到（呼叫端改走網頁的編碼） */
 export async function encodeCanvasFramesNative(o: {
   canvas: HTMLCanvasElement; fps: number; frames: number; bitrate: number;
-  draw: (index: number, time: number) => Promise<void> | void;
+  draw: (index: number, time: number, allowRepeat?: boolean) => Promise<boolean | void> | boolean | void;
+  repeatStaticFrames?: boolean;
   onProgress?: (fraction: number) => void;
   aborted?: () => boolean;
   audioSources?: HTMLVideoElement[];
@@ -58,7 +60,7 @@ export async function encodeCanvasFramesNative(o: {
   if (!p) return null;
   const fps = Math.max(1, Math.min(120, o.fps));
   let id: number;
-  try { id = (await within(p.begin({ width: o.canvas.width, height: o.canvas.height, fps, bitrate: Math.max(1_000_000, o.bitrate || 10_000_000), codec: 'hevc', rawAudit: rawCompositionAudit('baseline') }), 8000, '開始編碼')).id; }
+  try { id = (await within(p.begin({ width: o.canvas.width, height: o.canvas.height, fps, bitrate: Math.max(1_000_000, o.bitrate || 10_000_000), codec: 'hevc', rawAudit: rawCompositionAudit('repeat') ?? rawCompositionAudit('baseline'), repeatPrevious: o.repeatStaticFrames }), 8000, '開始編碼')).id; }
   catch { return null; }
   /* 流水線：畫第 i+1 格的同時，第 i 格在做 JPEG、轉碼、過橋、硬體編碼。
      以前每一格都要等上一格全部走完才開始畫，手機大部分時間在等。
@@ -87,18 +89,38 @@ export async function encodeCanvasFramesNative(o: {
   };
   /* 量測（寫進穩定性紀錄）：每格畫、擷取（JPEG）、傳給原生各花多久、每格多大 —— 決定要不要改成直接傳原始像素 */
   const t0 = performance.now();
-  let drawMs = 0, shotMs = 0, sendMs = 0, bytes = 0, rawFrames = 0;
+  let drawMs = 0, shotMs = 0, sendMs = 0, bytes = 0, rawFrames = 0, repeated = 0;
   /* 太大的畫面（每格超過約 370 萬像素＝15MB，最多 3 格同時在路上）不試原始像素：記憶體會一下子多出上百 MB */
-  let rawMode = (o.frames >= 20 && o.canvas.width * o.canvas.height <= 2560 * 1440 ? 'probe' : 'off') as 'probe' | 'on' | 'off';
+  const forceAuditRaw = rawCompositionAudit('repeat') || rawCompositionAudit('baseline') &&
+    (window as any).__abaiNativeCompositionQA?.compareRepeat;
+  let rawMode = (forceAuditRaw ? 'on' : o.frames >= 20 && o.canvas.width * o.canvas.height <= 2560 * 1440 ? 'probe' : 'off') as 'probe' | 'on' | 'off';
   const probe = { raw: [] as number[], jpeg: [] as number[], choice: '' };
   let chain: Promise<void> = Promise.resolve();
   const pending: Promise<void>[] = [];
   let failure: unknown = null;
+  let previousRaw = false;
   try {
     for (let i = 0; i < o.frames; i++) {
       if (o.aborted?.()) { await chain.catch(() => {}); await p.cancel({ id }); return null; }
       if (failure) throw failure;
-      { const td = performance.now(); await o.draw(i, i / fps); drawMs += performance.now() - td; }
+      const mayRepeat = !!o.repeatStaticFrames && rawMode === 'on';
+      const td = performance.now();
+      const unchanged = await o.draw(i, i / fps, mayRepeat);
+      drawMs += performance.now() - td;
+      // Submission stays ordered. Only reuse when the previous frame used
+      // raw pixels, so a JPEG fallback can never alter a repeated raw frame.
+      if (mayRepeat && unchanged && previousRaw) {
+        const index = i;
+        chain = chain.then(async () => {
+          if (failure) return;
+          await within(p.repeatFrame({ id, index }), 15000, '重用畫面');
+          repeated++;
+          o.onProgress?.((index + 1) / o.frames);
+        }).catch(e => { failure = failure || e; });
+        pending.push(chain);
+        if (pending.length >= MAX_INFLIGHT) await pending.shift();
+        continue;
+      }
       /* iOS 的 toBlob 偶爾永遠不回來（見 utils/blobUrl）：15 秒沒回來就當這一格失敗（整段交給網頁編碼器重做），不會永遠卡住 */
       const ts = performance.now();
       const index = i;
@@ -125,6 +147,7 @@ export async function encodeCanvasFramesNative(o: {
           const tt = performance.now();
           await within(p.append({ id, path, index }), 15000, '寫入畫面');
           sendMs += performance.now() - tt; rawFrames++;
+          previousRaw = true;
           if (index >= 5 && index < 10) probe.raw.push(performance.now() - ts);
         } else {
           const blob = rawPath ? await within(new Promise<Blob | null>(r => o.canvas.toBlob(r, 'image/jpeg', 0.92)), 15000, '擷取畫面') : await shot;
@@ -159,7 +182,7 @@ export async function encodeCanvasFramesNative(o: {
     await keepCompositionAudit(path, 'baseline').catch(() => {});
     try {
       const n = Math.max(1, o.frames), { stabilityLog } = await import('./stability');
-      stabilityLog(`ℹ️ 影片匯出：${o.canvas.width}×${o.canvas.height}、${o.frames} 格、共 ${((performance.now() - t0) / 1000).toFixed(1)} 秒（每格 畫 ${(drawMs / n).toFixed(0)}ms、擷取 ${(shotMs / n).toFixed(0)}ms、傳原生 ${(sendMs / n).toFixed(0)}ms、JPEG 平均 ${(bytes / Math.max(1, n - rawFrames) / 1024).toFixed(0)}KB）；原始像素 ${rawFrames} 格${probe.choice ? `（${probe.choice}）` : ''}；收尾 ${((performance.now() - tf) / 1000).toFixed(1)} 秒；聲音 ${fin.audio ? '有' : audio.length ? '沒成功' : '原始影片沒有可用的'}`);
+      stabilityLog(`ℹ️ 影片匯出：${o.canvas.width}×${o.canvas.height}、${o.frames} 格、共 ${((performance.now() - t0) / 1000).toFixed(1)} 秒（每格 畫 ${(drawMs / n).toFixed(0)}ms、擷取 ${(shotMs / n).toFixed(0)}ms、傳原生 ${(sendMs / n).toFixed(0)}ms、JPEG 平均 ${(bytes / Math.max(1, n - rawFrames) / 1024).toFixed(0)}KB）；原始像素 ${rawFrames} 格、重用 ${repeated} 格${probe.choice ? `（${probe.choice}）` : ''}；收尾 ${((performance.now() - tf) / 1000).toFixed(1)} 秒；聲音 ${fin.audio ? '有' : audio.length ? '沒成功' : '原始影片沒有可用的'}`);
     } catch { /* 紀錄失敗不影響存檔 */ }
     return await (await fetch(fileSrc(path))).blob().then(b => new Blob([b], { type: 'video/mp4' }));
   } catch (e) {

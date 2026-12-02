@@ -39,7 +39,7 @@ async function encoderConfig(width: number, height: number, fps: number, bitrate
    哪一支讀不開、或中途讀不到，那一支就退回原本的跳時間點（畫面一定有） */
 type FrameReaderApi = {
   frameOpen(o: { path: string; maxSide: number }): Promise<{ id: number; duration: number; width: number; height: number }>;
-  frameAt(o: { id: number; time: number }): Promise<{ path: string; width: number; height: number }>;
+  frameAt(o: { id: number; time: number; allowRepeat?: boolean }): Promise<{ path?: string; width: number; height: number; repeat?: boolean }>;
   frameClose(o: { id: number }): Promise<void>;
 };
 const nativeSession = new Map<HTMLVideoElement, { id: number; bitmap: ImageBitmap | null }>();
@@ -76,17 +76,25 @@ async function closeNativeFrames(): Promise<void> {
 }
 
 /** 原生讀出時間 t 的那一格、設成這支影片現在的畫面。失敗回 false（呼叫端改用跳時間點） */
-async function nativeFrameTo(v: HTMLVideoElement, t: number): Promise<boolean> {
+/** True means the decoded frame is unchanged. False means a new frame was
+ * supplied; null means seeking in WebKit is still required. */
+export async function readStaticNativeVideoFrame(v: HTMLVideoElement, t: number, allowRepeat = false): Promise<boolean | null> {
   const s = nativeSession.get(v), api = nativeReaderApi;
-  if (!s || !api) return false;
+  if (!s || !api) return null;
   const t0 = performance.now();
   try {
     const { fileSrc } = await import('./nativeBridge');
     const { setVideoFrameOverride } = await import('./videoSource');
-    const r = await api.frameAt({ id: s.id, time: t });
+    const r = await api.frameAt({ id: s.id, time: t, allowRepeat });
+    if (r.repeat && s.bitmap) {
+      nativeFrameStats.used++; nativeFrameStats.ms += performance.now() - t0;
+      return true;
+    }
+    if (!r.path) throw new Error('影片影格無法讀取');
+    const path = r.path;
     let blob: Blob;
-    try { blob = await (await fetch(fileSrc(r.path))).blob(); }
-    finally { void import('./nativeImage').then(m => m.nativeImage()).then(n => n?.remove({ path: r.path })).catch(() => {}); }
+    try { blob = await (await fetch(fileSrc(path))).blob(); }
+    finally { void import('./nativeImage').then(m => m.nativeImage()).then(n => n?.remove({ path })).catch(() => {}); }
     const bmp = await createImageBitmap(blob);
     const prev = s.bitmap;
     s.bitmap = bmp;
@@ -94,7 +102,7 @@ async function nativeFrameTo(v: HTMLVideoElement, t: number): Promise<boolean> {
     setVideoFrameOverride(v, { tok: 1e9 + Math.round(t * 1000), src: bmp, w: v.videoWidth || r.width, h: v.videoHeight || r.height });
     prev?.close?.();
     nativeFrameStats.used++; nativeFrameStats.ms += performance.now() - t0;
-    return true;
+    return false;
   } catch {
     // 這一支之後都改用跳時間點
     const { setVideoFrameOverride } = await import('./videoSource');
@@ -102,7 +110,7 @@ async function nativeFrameTo(v: HTMLVideoElement, t: number): Promise<boolean> {
     nativeSession.delete(v);
     api.frameClose({ id: s.id }).catch(() => {});
     nativeFrameStats.fallback++;
-    return false;
+    return null;
   }
 }
 
@@ -126,7 +134,8 @@ async function encodeCanvasFramesSession(o: Parameters<typeof encodeCanvasFrames
 
 async function encodeCanvasFramesInner(o: {
   canvas: HTMLCanvasElement; fps: number; frames: number; bitrate: number;
-  draw: (index: number, time: number) => Promise<void> | void;
+  draw: (index: number, time: number, allowRepeat?: boolean) => Promise<boolean | void> | boolean | void;
+  repeatStaticFrames?: boolean;
   onProgress?: (fraction: number) => void;
   aborted?: () => boolean;
   type?: string;
@@ -143,7 +152,7 @@ async function encodeCanvasFramesInner(o: {
     const g = even.getContext('2d')!;
     const draw = o.draw;
     try {
-      return await encodeCanvasFramesInner({ ...o, canvas: even, draw: async (i, t) => {
+      return await encodeCanvasFramesInner({ ...o, canvas: even, repeatStaticFrames: false, draw: async (i, t) => {
         await draw(i, t);
         g.clearRect(0, 0, even.width, even.height); g.drawImage(src, 0, 0, even.width, even.height, 0, 0, even.width, even.height);
       } });
@@ -236,7 +245,7 @@ export async function seekVideosTo(videos: HTMLVideoElement[], t: number): Promi
   /* 存影片時（見 nativeFrameSession）：原生讀得到的那幾支直接用原生的那一格，其餘照舊跳時間點 */
   if (nativeSession.size) {
     const rest: HTMLVideoElement[] = [];
-    await Promise.all(videos.map(async v => { if (!nativeSession.has(v) || !(await nativeFrameTo(v, t))) rest.push(v); }));
+    await Promise.all(videos.map(async v => { if (!nativeSession.has(v) || (await readStaticNativeVideoFrame(v, t)) === null) rest.push(v); }));
     videos = rest;
     if (!videos.length) return;
   }
