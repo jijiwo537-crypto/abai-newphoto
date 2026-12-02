@@ -749,6 +749,17 @@ async function scenarioPro(run: string) {
   const smooth = (f: Fluency) => f.median <= 18.5 && f.p90 <= 25 && f.first <= 50;
   const stats = (frames: number[]): Fluency => { const first = frames[0]; const s = [...frames].sort((a, b) => a - b); return { first, median: s[Math.floor(s.length / 2)], p90: s[Math.floor(s.length * 0.9)], max: s[s.length - 1] }; };
   const nextFrame = () => new Promise<void>(r => requestAnimationFrame(() => r()));
+  const frameTimestamp = () => new Promise<number>(resolve => requestAnimationFrame(resolve));
+  const measureCadence = (frames: number[], first: number, expected: number) => {
+    const average = frames.reduce((sum, gap) => sum + gap, 0) / frames.length;
+    const drops = frames.filter(gap => gap >= 25).length;
+    const consecutive = frames.some((gap, i) => i > 0 && gap >= 25 && frames[i - 1] >= 25);
+    const { p90 } = stats(frames);
+    const ok = frames.length === expected && average >= 16.2 && average <= 17.2
+      && drops / frames.length <= 0.02 && !consecutive && first <= 50;
+    return { ok, detail: `${frames.length} 格；按下到首格 ${first.toFixed(1)}ms；平均 ${average.toFixed(3)}ms；p90 ${p90.toFixed(3)}ms；至少 25ms ${drops} 格；連續掉格 ${consecutive ? '有' : '無'}` };
+  };
+
   const dragSlider = async (el: HTMLInputElement, n = 60, cadence?: { frames: number[]; first: number }): Promise<Fluency> => {
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     const min = +el.min || 0, max = +el.max || 100;
@@ -769,7 +780,7 @@ async function scenarioPro(run: string) {
     return stats(frames);
   };
   /* 版面滑桿透過透明觸控區接手。用與正式手勢一樣的 PointerEvent 路徑，量按下、事件處理、其後到下一格及放手。 */
-  const profileLayoutSlider = async (el: HTMLInputElement, n = 20): Promise<{ f: Fluency; detail: string } | null> => {
+  const profileLayoutSlider = async (el: HTMLInputElement, n = 20): Promise<{ f: Fluency; detail: string; cadence: ReturnType<typeof measureCadence> } | null> => {
     const pad = el.closest<HTMLElement>('.slider-wrap');
     if (!pad) return null;
     const r = el.getBoundingClientRect();
@@ -785,7 +796,7 @@ async function scenarioPro(run: string) {
       isPrimary: true, button: 0, buttons: type === 'pointerup' || type === 'pointercancel' ? 0 : 1, clientX: cx, clientY: y,
     }));
     const work = startFrameProbe();
-    const frames: number[] = [], handlers: number[] = [], after: number[] = [];
+    const frames: number[] = [], handlers: number[] = [], after: number[] = [], rafGaps: number[] = [];
     const drawings: ReturnType<typeof work.end>[] = [];
     let down = true, inputs = 0, hidden = document.hidden;
     const watchVisibility = () => { if (document.hidden) hidden = true; };
@@ -796,16 +807,19 @@ async function scenarioPro(run: string) {
       const press = performance.now();
       pointer('pointerdown', startX);
       const pressMs = performance.now() - press;
-      await nextFrame();
-      let cx = startX;
+      let previousRaf = await frameTimestamp();
+      let cx = startX, first = 0;
       for (let i = 0; i < n; i++) {
         cx = x(0.2 + 0.6 * Math.abs(Math.sin(i / 10)));
         work.begin();
         const start = performance.now();
         pointer('pointermove', cx);
         const dispatched = performance.now();
-        await nextFrame();
+        const raf = await frameTimestamp();
         const end = performance.now();
+        rafGaps.push(raf - previousRaf);
+        previousRaf = raf;
+        if (i === 0) first = end - press;
         handlers.push(dispatched - start);
         after.push(end - dispatched);
         frames.push(end - start);
@@ -817,7 +831,7 @@ async function scenarioPro(run: string) {
       await nextFrame();
       if (hidden || inputs < 2 || !el.isConnected) return null;
       const f = stats(frames);
-      return { f, detail: `有效輸入 ${inputs}/${n}；按下 ${pressMs.toFixed(1)}ms，事件處理 p90 ${stats(handlers).p90.toFixed(1)}ms，其後至下一格 p90 ${stats(after).p90.toFixed(1)}ms，放手 ${releaseMs.toFixed(1)}ms；${summarizeFrameWork(drawings)}` };
+      return { f, cadence: measureCadence(rafGaps, first, n), detail: `有效輸入 ${inputs}/${n}；按下 ${pressMs.toFixed(1)}ms，事件處理 p90 ${stats(handlers).p90.toFixed(1)}ms，其後至下一格 p90 ${stats(after).p90.toFixed(1)}ms，放手 ${releaseMs.toFixed(1)}ms；${summarizeFrameWork(drawings)}` };
     } finally {
       if (down) pointer('pointercancel', startX);
       work.close();
@@ -858,15 +872,7 @@ async function scenarioPro(run: string) {
       const timing = await dragSlider(slider, 60, sample).finally(() => document.removeEventListener('visibilitychange', watchVisibility));
       if (backgrounded) throw new Error(`${name}測試期間離開前景，幀率無效`);
       note(`編輯器定向量測「${name}」${fmt(timing)}`);
-      const cadence = sample.frames;
-      const total = cadence.reduce((sum, gap) => sum + gap, 0);
-      const sorted = [...cadence].sort((a, b) => a - b);
-      const average = total / cadence.length;
-      const drops = cadence.filter(gap => gap >= 25).length;
-      const consecutive = cadence.some((gap, i) => i > 0 && gap >= 25 && cadence[i - 1] >= 25);
-      const ok = cadence.length === 60 && average >= 16.2 && average <= 17.2
-        && drops / cadence.length <= 0.02 && !consecutive && sample.first <= 50;
-      const detail = `${cadence.length} 格；按下到首格 ${sample.first.toFixed(1)}ms；平均 ${average.toFixed(3)}ms；p90 ${sorted[Math.floor(sorted.length * 0.9)].toFixed(3)}ms；至少 25ms ${drops} 格；連續掉格 ${consecutive ? '有' : '無'}`;
+      const { ok, detail } = measureCadence(sample.frames, sample.first, 60);
       note(`編輯器動畫影格時間戳「${name}」${detail}`);
       results.push({ name, timing, cadence: detail, ok });
     };
@@ -1041,8 +1047,8 @@ async function scenarioPro(run: string) {
         const slider = await waitFor(() => tool.querySelector('.scale-110')
           ? visibleSliders().find(sl => sl.closest('[data-adjust-slider]')) : null, 5000, `照片調節「${name}」滑桿`);
         const result = await profileLayoutSlider(slider, 60);
-        if (!result || !smooth(result.f)) ok = false;
-        const detail = result ? `${fmt(result.f)}；${result.detail}` : '無有效拖曳樣本';
+        if (!result?.cadence.ok) ok = false;
+        const detail = result ? `影格 ${result.cadence.detail}；事件 ${fmt(result.f)}；${result.detail}` : '無有效拖曳樣本';
         note(`跨頁拼圖照片調節「${name}」${detail}`);
         results.push(`${name}：${detail}`);
         await sleep(900);
@@ -1234,6 +1240,21 @@ async function scenarioPro(run: string) {
   ];
   /* 只跑某幾項（除錯用）：pro-1-編號:deep,flow ＝只跑 id 開頭是 deep 或 flow 的 */
   const only = (run.split(':')[1] || '').split(',').filter(Boolean);
+  if (only.includes('layout916')) steps.push({
+    id: 'layout916', name: '跨頁拼圖：9:16 高解析度匯出',
+    run: tool(TOOL_ENTRY.layout, () => photos(2, { w: 8064, h: 6048 }), /拼下一組/, 1, async () => {
+      const panel = await waitFor(() => document.querySelector('[data-page-ratio-panel]'), 5000, '比例面板');
+      const pick = (label: string) => {
+        const button = [...panel.querySelectorAll('button')].find(el => el.textContent?.trim() === label);
+        if (!button) throw new Error('找不到比例：' + label);
+        click(button);
+      };
+      pick('直式');
+      await sleep(300);
+      pick('9:16');
+      await sleep(700);
+    }),
+  });
   if (only.includes('editorHotspots')) steps.push({ id: 'editorHotspots', name: '流暢度：修圖指定濾鏡與遮色片', run: editorHotspots });
   if (only.length) steps.splice(0, steps.length, ...steps.filter(x => only.some(o => x.id.startsWith(o))));
   const total = steps.length * rounds;
