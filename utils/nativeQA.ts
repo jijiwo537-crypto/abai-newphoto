@@ -1266,7 +1266,7 @@ async function scenarioPro(run: string) {
       }
     },
   });
-  const productAuditId = ['nativeComposeProduct', 'nativeComposeJPEG', 'nativeComposePixels', 'nativeComposeRepeat', 'nativeComposeRepeatFull'].find(id => only.includes(id));
+  const productAuditId = ['nativeComposeProduct', 'nativeComposeJPEG', 'nativeComposePixels', 'nativeComposeRepeat', 'nativeComposeRepeatFull', 'nativeComposeRepeatRelease'].find(id => only.includes(id));
   if (productAuditId) steps.push({
     id: productAuditId, name: '單段影片合成：正式入口和回退',
     run: async () => {
@@ -1275,7 +1275,11 @@ async function scenarioPro(run: string) {
       };
       const compareRepeat = productAuditId === 'nativeComposeRepeat' || productAuditId === 'nativeComposeRepeatFull';
       const capture = productAuditId === 'nativeComposePixels' || productAuditId === 'nativeComposeRepeat';
-      const fixtures = compareRepeat || capture ? [{ name: 'ABAI-QA-SDR-tone.mp4', modes: ['product-baseline', compareRepeat ? 'product-repeat' : 'product-jpeg'] }] as const
+      const releaseRepeat = productAuditId === 'nativeComposeRepeatRelease';
+      const fixtures = releaseRepeat ? [
+        { name: 'ABAI-QA-SDR-tone.mp4', modes: ['product-repeat'] },
+        { name: 'ABAI-QA-HLG-tone.mov', modes: ['product-repeat'] },
+      ] as const : compareRepeat || capture ? [{ name: 'ABAI-QA-SDR-tone.mp4', modes: ['product-baseline', compareRepeat ? 'product-repeat' : 'product-jpeg'] }] as const
         : productAuditId === 'nativeComposeJPEG' ? [{ name: 'ABAI-QA-SDR-tone.mp4', modes: ['product-jpeg'] }] as const : [
         { name: 'ABAI-QA-SDR-tone.mp4', modes: ['product-baseline', 'product'] },
         { name: 'ABAI-QA-HLG-tone.mov', modes: ['product'] },

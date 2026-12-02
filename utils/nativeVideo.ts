@@ -4,7 +4,7 @@ import { nativePlugin, fileSrc, blobToBase64, nativePathOf } from './nativeBridg
 import { writeNativeFileFast, nativeImage, pixelsToNativeFile } from './nativeImage';
 
 interface VideoWriterApi {
-  available(): Promise<{ composition?: boolean }>;
+  available(): Promise<{ composition?: boolean; repeatFrames?: boolean }>;
   canComposeSDR(o: { source: string }): Promise<{ eligible: boolean }>;
   prepareComposition(o: { id: number; source: string; sourceWidth: number; sourceHeight: number; references: string[]; legacyJPEG?: boolean }): Promise<void>;
   appendComposition(o: { id: number; index: number }): Promise<void>;
@@ -59,8 +59,12 @@ export async function encodeCanvasFramesNative(o: {
   const p = await nativePlugin<VideoWriterApi>('VideoWriter');
   if (!p) return null;
   const fps = Math.max(1, Math.min(120, o.fps));
+  const video = o.repeatStaticFrames && o.audioSources?.length === 1 ? o.audioSources[0] : null;
+  const source = video && nativeVideoPath(video.currentSrc || video.src);
+  const canRepeat = !!(source && await within(p.available().then(async info => info.repeatFrames
+    && (await p.canComposeSDR({ source })).eligible), 3000, '確認可重用的影片影格').catch(() => false));
   let id: number;
-  try { id = (await within(p.begin({ width: o.canvas.width, height: o.canvas.height, fps, bitrate: Math.max(1_000_000, o.bitrate || 10_000_000), codec: 'hevc', rawAudit: rawCompositionAudit('repeat') ?? rawCompositionAudit('baseline'), repeatPrevious: o.repeatStaticFrames }), 8000, '開始編碼')).id; }
+  try { id = (await within(p.begin({ width: o.canvas.width, height: o.canvas.height, fps, bitrate: Math.max(1_000_000, o.bitrate || 10_000_000), codec: 'hevc', rawAudit: rawCompositionAudit('repeat') ?? rawCompositionAudit('baseline'), repeatPrevious: canRepeat }), 8000, '開始編碼')).id; }
   catch { return null; }
   /* 流水線：畫第 i+1 格的同時，第 i 格在做 JPEG、轉碼、過橋、硬體編碼。
      以前每一格都要等上一格全部走完才開始畫，手機大部分時間在等。
@@ -89,7 +93,7 @@ export async function encodeCanvasFramesNative(o: {
   };
   /* 量測（寫進穩定性紀錄）：每格畫、擷取（JPEG）、傳給原生各花多久、每格多大 —— 決定要不要改成直接傳原始像素 */
   const t0 = performance.now();
-  let drawMs = 0, shotMs = 0, sendMs = 0, bytes = 0, rawFrames = 0, repeated = 0;
+  let drawMs = 0, shotMs = 0, sendMs = 0, bytes = 0, rawFrames = 0, repeated = 0, jpegFrames = 0;
   /* 太大的畫面（每格超過約 370 萬像素＝15MB，最多 3 格同時在路上）不試原始像素：記憶體會一下子多出上百 MB */
   const repeatAudit = (window as typeof window & {
     __abaiNativeCompositionQA?: { capture?: boolean; compareRepeat?: boolean };
@@ -105,7 +109,7 @@ export async function encodeCanvasFramesNative(o: {
     for (let i = 0; i < o.frames; i++) {
       if (o.aborted?.()) { await chain.catch(() => {}); await p.cancel({ id }); return null; }
       if (failure) throw failure;
-      const mayRepeat = !!o.repeatStaticFrames && rawMode === 'on';
+      const mayRepeat = canRepeat && rawMode === 'on';
       const td = performance.now();
       const unchanged = await o.draw(i, i / fps, mayRepeat);
       drawMs += performance.now() - td;
@@ -158,7 +162,7 @@ export async function encodeCanvasFramesNative(o: {
         } else {
           const blob = rawPath ? await within(new Promise<Blob | null>(r => o.canvas.toBlob(r, 'image/jpeg', 0.92)), 15000, '擷取畫面') : await shot;
           if (!blob) throw new Error('frame encode failed');
-          shotMs += performance.now() - ts; bytes += blob.size;
+          shotMs += performance.now() - ts; bytes += blob.size; jpegFrames++;
           const tt = performance.now(); await sendFrame(blob, index); sendMs += performance.now() - tt;
           if (index < 5) probe.jpeg.push(performance.now() - ts);
         }
@@ -188,7 +192,7 @@ export async function encodeCanvasFramesNative(o: {
     await keepCompositionAudit(path, 'baseline').catch(() => {});
     try {
       const n = Math.max(1, o.frames), { stabilityLog } = await import('./stability');
-      stabilityLog(`ℹ️ 影片匯出：${o.canvas.width}×${o.canvas.height}、${o.frames} 格、共 ${((performance.now() - t0) / 1000).toFixed(1)} 秒（每格 畫 ${(drawMs / n).toFixed(0)}ms、擷取 ${(shotMs / n).toFixed(0)}ms、傳原生 ${(sendMs / n).toFixed(0)}ms、JPEG 平均 ${(bytes / Math.max(1, n - rawFrames) / 1024).toFixed(0)}KB）；原始像素 ${rawFrames} 格、重用 ${repeated} 格${probe.choice ? `（${probe.choice}）` : ''}；收尾 ${((performance.now() - tf) / 1000).toFixed(1)} 秒；聲音 ${fin.audio ? '有' : audio.length ? '沒成功' : '原始影片沒有可用的'}`);
+      stabilityLog(`ℹ️ 影片匯出：${o.canvas.width}×${o.canvas.height}、${o.frames} 格、共 ${((performance.now() - t0) / 1000).toFixed(1)} 秒（每格 畫 ${(drawMs / n).toFixed(0)}ms、擷取 ${(shotMs / n).toFixed(0)}ms、傳原生 ${(sendMs / n).toFixed(0)}ms、JPEG 平均 ${(bytes / Math.max(1, jpegFrames) / 1024).toFixed(0)}KB）；原始像素 ${rawFrames} 格、重用 ${repeated} 格${probe.choice ? `（${probe.choice}）` : ''}；收尾 ${((performance.now() - tf) / 1000).toFixed(1)} 秒；聲音 ${fin.audio ? '有' : audio.length ? '沒成功' : '原始影片沒有可用的'}`);
     } catch { /* 紀錄失敗不影響存檔 */ }
     return await (await fetch(fileSrc(path))).blob().then(b => new Blob([b], { type: 'video/mp4' }));
   } catch (e) {

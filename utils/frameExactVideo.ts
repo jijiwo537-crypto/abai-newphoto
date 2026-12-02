@@ -75,7 +75,6 @@ async function closeNativeFrames(): Promise<void> {
   nativeSession.clear();
 }
 
-/** 原生讀出時間 t 的那一格、設成這支影片現在的畫面。失敗回 false（呼叫端改用跳時間點） */
 /** True means the decoded frame is unchanged. False means a new frame was
  * supplied; null means seeking in WebKit is still required. */
 export async function readStaticNativeVideoFrame(v: HTMLVideoElement, t: number, allowRepeat = false): Promise<boolean | null> {

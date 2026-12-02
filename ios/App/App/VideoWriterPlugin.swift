@@ -65,7 +65,7 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func available(_ call: CAPPluginCall) {
         let hevc = AVAssetExportSession.allExportPresets().contains(AVAssetExportPresetHEVCHighestQuality)
-        call.resolve(["available": true, "hevc": hevc, "composition": MTLCreateSystemDefaultDevice() != nil])
+        call.resolve(["available": true, "hevc": hevc, "composition": MTLCreateSystemDefaultDevice() != nil, "repeatFrames": true])
     }
 
     @objc func begin(_ call: CAPPluginCall) {
