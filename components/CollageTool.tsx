@@ -11,7 +11,7 @@ import { canvasToUrl, revokeUrl, revokeUrlsLater } from '../utils/blobUrl';
 import { nativeImage } from '../utils/nativeImage';
 import { isNative } from '../utils/isNative';
 import { stabilityLog } from '../utils/stability';
-import { exportTiled, lastTiledFailure } from '../utils/tiledExport';
+import { exportTiled, lastTiledFailure, TILE_MAX_SIDE, type InspectTiledOriginal } from '../utils/tiledExport';
 import { frameBudgetOk, runMeasured } from '../utils/frameBudget';
 import { isMobileDevice, MOBILE_MAX_PIXELS } from '../utils/exportLimits';
 import { reframeBasePhoto } from '../utils/reframeBasePhoto';
@@ -91,8 +91,8 @@ const ReplayIcon: React.FC<{ size?: number }> = ({ size = 15 }) => (
 import { DEFAULT_FONT, SYMBOL_FONT, ensureFont, fontStack, primeCanvasFont, fontEpoch, ensureTextFonts } from '../utils/fonts';
 import { drawStableText, drawGlowText, hasEmoji, shadowOnly } from '../utils/stableText';
 import { trimMemory } from '../utils/memoryPressure';
-import { normalizeImageFiles } from '../utils/imageLoader';
-import { RAW_ACCEPT as RAW_ACCEPT_IMG, MEDIA_ACCEPT } from '../utils/fileTypes';
+import { normalizeImageFiles, processImageFile } from '../utils/imageLoader';
+import { RAW_ACCEPT as RAW_ACCEPT_IMG, MEDIA_ACCEPT, isRawFile } from '../utils/fileTypes';
 import { SHAPE_IMAGES } from '../utils/shapeImages';
 import { installCanvasShadowSpace } from '../utils/canvasShadowSpace';
 installCanvasShadowSpace();
@@ -1291,11 +1291,16 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const regionPreviewCaps=useRef(new Map<string,number>());
   const regionStaticSnapshot=useRef<{cv:HTMLCanvasElement}|null>(null);
   const regionPhotoEditingRef=useRef(false);
+  const isLargeNativePhotoRegion = () => {
+    const photos = photoRegionRef.current?.photos ?? [];
+    return isNative() && photos.length > 1 &&
+      photos.reduce((pixels, photo) => pixels + (photo.width || 0) * (photo.height || 0), 0) >= 24_000_000;
+  };
+  const imageExportInProgress = useRef(false);
   useEffect(()=>{
     const keys=new Set(photoRegion?.photos.map((p,i)=>`region-fx-${i}@${p.src}`)||[]);
     for(const [key,cv] of regionFxSurfaces.current)if(!keys.has(key)){releasePhotoFxSurface(cv);cv.width=cv.height=1;regionFxSurfaces.current.delete(key);objFxCache.current.delete(key);regionPreviewCaps.current.delete(key);}
   },[photoRegion]);
-  useEffect(()=>()=>{for(const cv of regionFxSurfaces.current.values()){releasePhotoFxSurface(cv);cv.width=cv.height=1;}regionFxSurfaces.current.clear();},[]);
   const regionBlendTool=useRef('');
   const regionBlend=useRef<PhotoAdjustmentBlend|null>(null);
   const regionWarmStage=useRef<{index:number;canvas:HTMLCanvasElement}|null>(null);
@@ -1314,7 +1319,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const baseEditingWas=useRef(false),baseEditGate=useRef(true);
   /* 調色用的背景執行緒一導入照片就先開、先預熱（在背景跑，不佔畫面）：等第一次調整才開的話，
      第一下拖滑桿就排在預熱後面、而且烤色表的程式還沒熱，頭幾秒預覽一格一格的 */
-  useEffect(()=>{if(!imageState||isVideoEl(imageState.img))return;const id=window.setTimeout(()=>{if(leavingRef.current)return;
+  useEffect(()=>{if(!imageState||isVideoEl(imageState.img))return;const id=window.setTimeout(()=>{if(leavingRef.current||imageExportInProgress.current)return;
     regionColour.current??=new PhotoSceneColour();regionColour.current.onReady=()=>regionPaintRef.current();},1200);return()=>clearTimeout(id);},[imageState]);
   const regionColourActive=useRef(false);
   const regionSpatialActive=useRef(false);
@@ -1339,8 +1344,25 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const regionPlacements=useRef<FxPlacement[]|null>(null);
   const regionSpatialInput=useRef<HTMLCanvasElement|null>(null);
   const regionSpatial=useRef<{key:string;scale:number;scene:FxScene;input:HTMLCanvasElement;shown?:HTMLCanvasElement}|null>(null);
-  useEffect(()=>()=>{const r=regionSpatial.current;if(r){r.shown?.remove();r.scene.black.width=r.scene.black.height=r.scene.white.width=r.scene.white.height=1;}if(regionSpatialInput.current)releasePhotoFxSurface(regionSpatialInput.current);},[]);
-  useEffect(()=>()=>regionColour.current?.dispose(),[]);
+  const releaseRegionPresentation = () => {
+    regionColour.current?.dispose();
+    regionColour.current = null;
+    const spatial = regionSpatial.current;
+    spatial?.shown?.remove();
+    for (const canvas of [spatial?.shown, spatial?.scene.black, spatial?.scene.white]) {
+      if (canvas) canvas.width = canvas.height = 1;
+    }
+    const input = regionSpatialInput.current;
+    if (input) {
+      releasePhotoFxSurface(input);
+      input.width = input.height = 1;
+    }
+    regionSpatialInput.current = null;
+    regionSpatial.current = null;
+    regionPrimedSource.current = '';
+    sceneColourWarmKey.current = '';
+  };
+  useEffect(() => () => releaseRegionPresentation(), []);
   const regionSceneStamp=useRef<{key:string;renderer:any;scale:number;source:CanvasImageSource;w:number;h:number;sceneW:number;sceneH:number}|null>(null);
   regionBlend.current??=new PhotoAdjustmentBlend(()=>{
     // 預熱快取不改變看到的結果。這裡重畫整張拼圖，只會在第一次拖動前多排一堆 GPU 工作
@@ -1438,7 +1460,24 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const exportFlats = useRef<HTMLCanvasElement[]>([]);
   /** 預覽用的（同上）：每張照片一份，特效沒變就沿用 */
   const seamFlats = useRef(new Map<string, { rev: string; canvas: HTMLCanvasElement }>());
-  useEffect(() => () => { for (const e of seamFlats.current.values()) e.canvas.width = e.canvas.height = 0; seamFlats.current.clear(); }, []);
+  const releaseRegionPreviewFx = () => {
+    for (const [key, surface] of regionFxSurfaces.current) {
+      releasePhotoFxSurface(surface);
+      surface.width = surface.height = 1;
+      objFxCache.current.delete(key);
+    }
+    regionFxSurfaces.current.clear();
+    for (const [key, entry] of objFxCache.current) {
+      if (!key.startsWith('region-fx-')) continue;
+      entry.cv.width = entry.cv.height = 1;
+      objFxCache.current.delete(key);
+    }
+    if (regionStaticSnapshot.current) regionStaticSnapshot.current.cv.width = regionStaticSnapshot.current.cv.height = 1;
+    regionStaticSnapshot.current = null;
+    for (const entry of seamFlats.current.values()) entry.canvas.width = entry.canvas.height = 1;
+    seamFlats.current.clear();
+  };
+  useEffect(() => () => releaseRegionPreviewFx(), []);
   /** 存檔用的特效像素只用一次，存完就放掉 */
   const releaseExportFx = () => {
     for (const c of exportFlats.current) c.width = c.height = 0;
@@ -2373,7 +2412,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const keep=currentSrc?`region-fx-${selectedKey}@${currentSrc}`:null;
     let cancelled=false;
     // 收掉 GPU 照片可能要整張讀回，絕不能放在只是要顯示選取框的那次點擊上
-    void awaitPhotoIdle().then(()=>{if(cancelled)return;for(const [key,surface] of regionFxSurfaces.current){
+    void awaitPhotoIdle().then(()=>{if(cancelled||imageExportInProgress.current)return;for(const [key,surface] of regionFxSurfaces.current){
       if(key===keep)continue;
       const cached=objFxCache.current.get(key);
       // 用原解析度拍一次快照。之後改幾何都用這份像素，不必替每張舊照片留一條 GPU 管線
@@ -2404,7 +2443,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       // WebKit 第一次上傳貼圖、配置暫存還是會落在第一次點特效時
       await awaitPhotoIdle();
       const source=currentSrc&&decodedRegionPhotos.current.get(currentSrc);
-      if(!cancelled&&source&&regionPrimedSource.current!==currentSrc&&!regionSpatial.current?.shown&&!hasPhotoFx(photoRegionRef.current?.photos[selectedKey]?.fx)&&!activePointers.current.size){
+      if(!cancelled&&!imageExportInProgress.current&&source&&regionPrimedSource.current!==currentSrc&&!regionSpatial.current?.shown&&!hasPhotoFx(photoRegionRef.current?.photos[selectedKey]?.fx)&&!activePointers.current.size){
         regionSpatialInput.current??=document.createElement('canvas');
         const w=source.naturalWidth||source.width,h=source.naturalHeight||source.height,k=Math.min(1,1600/Math.max(w,h));
         applyPhotoFx(source,Math.max(1,Math.round(w*k)),Math.max(1,Math.round(h*k)),{...FX_PARAM_DEFAULTS,fxMosaic:100},{cacheSource:true,gpuSurface:true,out:regionSpatialInput.current});
@@ -2413,7 +2452,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       }
       // 每個閒置時段只預熱一組著色器。真正的觸控操作優先；編譯著色器不會改變預覽畫質
       for(const id of ['fxMosaic','softLight','halation','lightLeak',...FX_DEFS.filter(d=>d.id!=='fxMosaic').map(d=>d.id)]){
-        await awaitPhotoIdle();if(cancelled)return;
+        await awaitPhotoIdle();if(cancelled||imageExportInProgress.current)return;
         regionSpatialInput.current??=document.createElement('canvas');
         warmPhotoFxSurface(regionSpatialInput.current,id,regionSpatial.current?.scene);
       }
@@ -3119,13 +3158,28 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     ++photoRegionEpoch.current;
     /* RAW／HEIC／TIFF 先解成一般 JPEG（影片與一般 JPEG 原樣放行）。
        不解的話 <img> 根本載不出來，畫面就是空白。 */
-    const picked: File[] = [];
+    const picked: { src: string; type: string }[] = [];
     for (const item of rawPicked) {
-      if (isVideoFile(item)) picked.push(item);
-      else picked.push(...await normalizeImageFiles([item]));
+      if (baseIsVideo) {
+        picked.push({ src: ownUrl(item), type: item.type });
+        continue;
+      }
+      if (isNative() && isRawFile(item)) {
+        try {
+          // The developed JPEG already lives on disk. Reuse that URL for the
+          // preview, source tiers and draft instead of making a second Blob.
+          const src = await processImageFile(item);
+          if (src.startsWith('blob:')) ownedUrls.current.add(src);
+          picked.push({ src, type: 'image/jpeg' });
+        } catch {
+          picked.push({ src: ownUrl(item), type: item.type });
+        }
+        continue;
+      }
+      const [file] = await normalizeImageFiles([item]);
+      picked.push({ src: ownUrl(file), type: file.type });
     }
-    const file = picked[0];
-    if (!file) return;
+    const url = picked[0].src;
     /* 這張照片就是草稿要存的那張（回來才接得回去）。
        saveDraft 內部是 `fetch(url)` 把位元組讀進 IndexedDB —— 那是非同步的，
        所以這個網址在讀完之前不能回收。不能 img.onload 一觸發就 revoke，
@@ -3136,7 +3190,6 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        每一張的原始位元組都會被那個沒回收的網址一直扣著（一張 5MB 就是 5MB）。
        折衷：只留「現在這一張」，換下一張的時候才把上一張收掉。
        那時候上一張的草稿早就讀完了，不會再有人用到它。 */
-    const url = ownUrl(file);
     if (photoUrlRef.current && photoUrlRef.current !== url && !photoRegionRef.current?.photos.some(p => p.src === photoUrlRef.current)) {
       try { URL.revokeObjectURL(photoUrlRef.current); } catch { /* 收過了就算了 */ }
     }
@@ -3173,7 +3226,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 底放好之後，剩下的影片（或底是影片時剩下的全部）加成浮動物件 */
     // 等底那一輪 render 完（版面尺寸換好）再加，物件才會放在新底的正中間
     const addExtras = () => { if (extraVideos.length) setTimeout(() => { if (epoch === photoImportEpoch.current) addMediaFilesRef.current(extraVideos); }, 150); };
-    if (isVideoFile(file)) {
+    if (baseIsVideo) {
       loadVideoEl(url)
         .then(v => {
           enablePreviewAudio(v, url);   // 編輯時聽得到這段影片的聲音（App 裡）
@@ -3186,12 +3239,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       return;
     }
     try {
-      const sources = [url, ...picked.slice(1, CREATIVE_PHOTO_LIMIT).map(f => ownUrl(f))];
       /* 每張只做成品用得到的解析度（見 utils/photoTiers）：width/height 一律是原圖尺寸，
          排版、裁切、存檔尺寸一律照原圖算；需要更清楚時（放大、存檔）會自動從原檔換上 */
-      const start = sources.length > 1 ? TIER_MULTI_START : TIER_SINGLE_START;
-      const types = [file.type, ...picked.slice(1, CREATIVE_PHOTO_LIMIT).map(f => f.type)];
-      const photos = await Promise.all(sources.map((src, i) => openTiered(src, types[i] || '', start).then(t => {
+      const start = picked.length > 1 ? TIER_MULTI_START : TIER_SINGLE_START;
+      const photos = await Promise.all(picked.map(({ src, type }) => openTiered(src, type, start).then(t => {
         decodedRegionPhotos.current.set(src, t.img);
         return { src, width: t.ow, height: t.oh };
       })));
@@ -5612,7 +5663,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const committedImageTransform=imageTransform,committedHoles=holes;
   const renderScene = useCallback((targetCanvas: HTMLCanvasElement, renderScale: number = 1, previewCapture=false) => {
     /* 整段在 utils/collageScene.ts（原生共用同一份） */
-    return renderCollageScene({ liveMaskScale, maskScaleValue, photoRegionRef, objectsRef, committedImageTransform, liveHolesRef, committedHoles, imageState, layout, canvasRatio, chromeSelectionRef, targetCanvas, canvasRef, motionTransitionUntilRef, regionSceneStamp, selectedRegionPhotoRef, creativeSeam, regionHold, swapPaintForced, regionColour, regionSpatial, activeTab, previewCapture, baseEditingWas, baseEditGate, imageStateRef, leavingRef, activePointers, regionPaintRef, regionSliderHeld, objComposite, regionPreflight, regionSelectionFeedbackPending, decodedRegionPhotos, objDragRef, objPinchRef, objStretchRef, baseDragRef, basePinchRef, viewPinchRef, wheelUntilRef, regionGpuSceneKey, renderScale, regionColourActive, regionSpatialActive, animRef, regionEffectCapacity, regionWarmStage, regionPlacements, aroundBdRef, renderToCanvasRef, regionSpatialInput, placeOverMain, sceneColourWarmKey, regionTouches, adjustSubRef, activeTabRef, swapHoverRef, editingTextId, objCompositeBaseRef, compactSceneValue, maskSliderLive, objCompositePrewarm, objWarmStage, objPlacement, vidScratchRef, objGpuIdsRef, objFxCache, allSliderHeld, allBlendToolRef, allBlendStamp, allBlendKeyRef, allBlendDummy, allBlend, simpleAllFxRef, regionSceneKey, regionBlend, regionBlendTool, motionFrameRef, forceFullPreviewRef, motionLockRef, stageRef, sceneTileWindow, baseCssWRef, pinchBackingCapacity, polaPhotoRef, tunePrewarmPass, shapeSel, regionPhotoEditingRef, motionTargetFlashRef, swapSource, interactionRef, backdropSceneFingerprint, lutRevision, stableScene, drawnScaleRef, lastMainDrawRef, pinchSnapRef, lastPatternPaintRef, hideChromeRef, linkMode, glowIdle, guides, patternSceneIdentity, getHoleSize, holeType, customText, patternBaseRef, bvEdit, fxCanvasOf, baseVidCoverRef, maskImageState, patternType, baseMaskCanvasRef, maskTransform, maskColor, dotColor, dotGap, dotSize, dotSquash, stripeN, stripeDir, stripeA, stripeB, maskCacheKeyRef, fullMaskCanvasRef, regionDrawables, objEditImage, seamFlats, exportFlats, seamLiveRef, holeBackdropCanvasRef, regionAllRef, globalInner, aabbOf, tunePrewarmId, backdropObjectTokens, backdropObjectSerial, backdropPrefix, objDragging, objPinching, objStretching, tuningEdge, holeAngle, isHoleFullyInsideMask, basePatRef, cutMaskCacheKeyRef, editCaretRef, editingFieldRef, editingTextRef, fxTick, glowBmpRef, glowLayerCacheRef, glowLayerRef, glowMode, holeBdKeyRef, holeGlow, holeGlowColor, holeTopCacheRef, linkColor, linkGlowScratchRef, linkGlowTilesRef, linkLightCacheRef, lowerMaskCanvasRef, maxZoomRef, moShapeAmpRef, moShapeCfgRef, staticObjectTilesRef, symbolSizeTuningRef, viewTRef, waveObjectCanvasRef, sliderHeld, CreativeSeamless, applyPhotoFx, supportsResidentPhotoEffects, hasPhotoFx, getLoadedLut, warmPhotoFxSurface, warmPhotoSceneColour, awaitPhotoIdle, warmLowfiLut, PhotoSceneColour, supportsSceneColour });
+    return renderCollageScene({ liveMaskScale, maskScaleValue, photoRegionRef, objectsRef, committedImageTransform, liveHolesRef, committedHoles, imageState, layout, canvasRatio, chromeSelectionRef, targetCanvas, canvasRef, motionTransitionUntilRef, regionSceneStamp, selectedRegionPhotoRef, creativeSeam, regionHold, swapPaintForced, regionColour, regionSpatial, activeTab, previewCapture, baseEditingWas, baseEditGate, imageStateRef, leavingRef, activePointers, regionPaintRef, regionSliderHeld, objComposite, regionPreflight, regionSelectionFeedbackPending, decodedRegionPhotos, objDragRef, objPinchRef, objStretchRef, baseDragRef, basePinchRef, viewPinchRef, wheelUntilRef, regionGpuSceneKey, renderScale, regionColourActive, regionSpatialActive, animRef, regionEffectCapacity, regionWarmStage, regionPlacements, aroundBdRef, renderToCanvasRef, regionSpatialInput, placeOverMain, sceneColourWarmKey, regionTouches, adjustSubRef, activeTabRef, swapHoverRef, editingTextId, objCompositeBaseRef, compactSceneValue, maskSliderLive, objCompositePrewarm, objWarmStage, objPlacement, vidScratchRef, objGpuIdsRef, objFxCache, allSliderHeld, allBlendToolRef, allBlendStamp, allBlendKeyRef, allBlendDummy, allBlend, simpleAllFxRef, regionSceneKey, regionBlend, regionBlendTool, motionFrameRef, forceFullPreviewRef, motionLockRef, stageRef, sceneTileWindow, isLargeNativePhotoRegion, baseCssWRef, pinchBackingCapacity, polaPhotoRef, tunePrewarmPass, shapeSel, regionPhotoEditingRef, motionTargetFlashRef, swapSource, interactionRef, backdropSceneFingerprint, lutRevision, stableScene, drawnScaleRef, lastMainDrawRef, pinchSnapRef, lastPatternPaintRef, hideChromeRef, linkMode, glowIdle, guides, patternSceneIdentity, getHoleSize, holeType, customText, patternBaseRef, bvEdit, fxCanvasOf, baseVidCoverRef, maskImageState, patternType, baseMaskCanvasRef, maskTransform, maskColor, dotColor, dotGap, dotSize, dotSquash, stripeN, stripeDir, stripeA, stripeB, maskCacheKeyRef, fullMaskCanvasRef, regionDrawables, objEditImage, seamFlats, exportFlats, seamLiveRef, holeBackdropCanvasRef, regionAllRef, globalInner, aabbOf, tunePrewarmId, backdropObjectTokens, backdropObjectSerial, backdropPrefix, objDragging, objPinching, objStretching, tuningEdge, holeAngle, isHoleFullyInsideMask, basePatRef, cutMaskCacheKeyRef, editCaretRef, editingFieldRef, editingTextRef, fxTick, glowBmpRef, glowLayerCacheRef, glowLayerRef, glowMode, holeBdKeyRef, holeGlow, holeGlowColor, holeTopCacheRef, linkColor, linkGlowScratchRef, linkGlowTilesRef, linkLightCacheRef, lowerMaskCanvasRef, maxZoomRef, moShapeAmpRef, moShapeCfgRef, staticObjectTilesRef, symbolSizeTuningRef, viewTRef, waveObjectCanvasRef, sliderHeld, CreativeSeamless, applyPhotoFx, supportsResidentPhotoEffects, hasPhotoFx, getLoadedLut, warmPhotoFxSurface, warmPhotoSceneColour, awaitPhotoIdle, warmLowfiLut, PhotoSceneColour, supportsSceneColour });
   }, [imageState, bvEdit, photoRegion, swapSource, selectedRegionPhoto, activeTab, layout, canvasRatio, imageTransform, maskColor, maskImageState, maskTransform, patternType, dotColor, dotGap, dotSize, dotSquash,
       stripeN, stripeDir, stripeA, stripeB, holes, holeType, getHoleSize, customText, holeAngle, maskScale, isHoleFullyInsideMask, objects, shapeSel, shapeSel ? selectedObj : null, editingTextId, guides, tuningEdge, objDragging, objPinching, objStretching, fxCanvasOf, fxTick, linkMode, linkColor, glowMode, holeGlow, holeGlowColor, glowIdle, patternSceneIdentity,backdropSceneFingerprint,lutRevision,stableSceneKey]);
 
@@ -5771,6 +5822,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   };
   const hashKey = (t: string) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
   const renderToCanvas = useCallback((targetCanvas: HTMLCanvasElement, renderScale: number = 1, previewCapture = false) => {
+    // Layout, fonts and image decodes can request a preview outside the normal rAF.
+    // Leave that raster intact while the still export owns the rendering budget.
+    if (imageExportInProgress.current && (targetCanvas === canvasRef.current || previewCapture)) return;
     const region = photoRegionRef.current;
     const gfx = simple && !globalInner.current && imageState && region?.globalFx && hasPhotoFx(region.globalFx as PhotoFx) ? region.globalFx as PhotoFx : null;
     if (!gfx || !imageState || !region) return renderScene(targetCanvas, renderScale, previewCapture);
@@ -5927,7 +5981,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const syncDrawnRef = useRef<{ fn: any; ps: number } | null>(null);
 
   const renderCanvas = useCallback(() => {
-    if (!canvasRef.current || !imageState) return;
+    if (!canvasRef.current || !imageState || imageExportInProgress.current) return;
     if (performance.now() < motionTransitionUntilRef.current) return;
     /* 換排版／拉比例時，底下那個 useLayoutEffect 為了不露出「果凍」的那一格，
        已經在同一次 commit 裡用完全一樣的參數同步畫過一次了。
@@ -6380,6 +6434,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     return () => window.removeEventListener('abai-font-ready', redraw);
   }, []);
   regionPaintRef.current=()=>{
+    if(imageExportInProgress.current)return;
     if(canvasRef.current){lastPatternPaintRef.current=null;renderToCanvasRef.current(canvasRef.current,previewScaleRef.current);}
     if(import.meta.env.DEV&&stageRef.current)stageRef.current.dataset.photoTransforms=JSON.stringify(photoRegionRef.current?.photos.map(p=>({src:p.src,zoom:p.zoom||1,x:p.offsetX||0,y:p.offsetY||0})));
   };
@@ -6437,6 +6492,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 這六種都是「特效」：打開特效那一頁才預熱。只調濾鏡、調節的時候不會有背景工作跟滑桿搶顯示卡 */
     if(activeTab!=='objedit'||adjustSub!=='effect')return;
     if(!imageState||!photoRegion?.photos.length||regionShadersPrimed.current)return;
+    if(isLargeNativePhotoRegion())return;
     let cancelled=false;
     void(async()=>{
       // 等實際的導入幾何和來源，不是固定的閒置時間。第一次 render 時畫布可能還是零大小的佔位
@@ -6450,7 +6506,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       void warmLowfiLut().catch(()=>{});
       await awaitPhotoIdle();
       const cv=canvasRef.current,p=photoRegionRef.current?.photos[0];
-      if(cancelled||!cv||cv.width<=32||!p||hasPhotoFx(p.fx)||activePointers.current.size)return;
+      if(cancelled||imageExportInProgress.current||!cv||cv.width<=32||!p||hasPhotoFx(p.fx)||activePointers.current.size)return;
       // 導入時就拍下沒變的場景覆蓋範圍，不要拖到第一次點特效。這時沒有套任何特效，看到的結果不變
       try{
         regionPreflight.current=true;renderToCanvasRef.current(canvasRef.current,previewScaleRef.current);
@@ -6467,7 +6523,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           for(const id of ['soft','fringeIntensity','leakOpacity','fxMosaic','fxLowfi','fxExposureSpill']){
             // 做過的就不再做（中途離開編輯頁再回來，從還沒做的那一個接著做）
             if(regionPrimedIds.current.has(id))continue;
-            await awaitPhotoIdle();if(cancelled)return;
+            await awaitPhotoIdle();if(cancelled||imageExportInProgress.current)return;
             const primed=applyPhotoFx(source,Math.max(1,Math.round(w*k)),Math.max(1,Math.round(h*k)),{...FX_PARAM_DEFAULTS,[id]:100},{cacheSource:true,gpuSurface:true,out:ready.input,scene:ready.scene});
             // WebKit 可能把真正的貼圖和著色器工作延到顯示時才做。只在導入時的預檢等它完成，互動的畫格絕不等
             if(primed instanceof HTMLCanvasElement&&primed!==ready.input)(primed.getContext('webgl2')||primed.getContext('webgl'))?.finish();
@@ -7223,6 +7279,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        ‧ 背景遮罩取樣周圍的距離在每塊多畫的邊（margin）以內。
      其他情況、或分塊時任何一步不行，都照原本整張的方式存 */
   const TILED_MAX_DIM = 8192, TILED_MAX_PIXELS = 40_000_000, TILE_MARGIN_MAX = 512;
+  const EDITED_PHOTO_TILE_SIDE = 1536;
   const tiledPlan = (scale: number): { margin: number } | null => {
     if (!isNative()) return null;
     const st = imageStateRef.current, region = photoRegionRef.current;
@@ -7297,7 +7354,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (changed) setFxTick(n => n + 1);
   };
   /** 把 scale 倍率需要的細節補齊（wait＝等全部做完，存檔前用） */
-  const ensureTiers = async (scale: number, wait: boolean): Promise<boolean> => {
+  const ensureTiers = async (scale: number, wait: boolean, serial = false): Promise<boolean> => {
     const jobs: Promise<void>[] = [];let swapped = false;const waitList: [string, number][] = [];
     for (const [src, required] of tierNeeds(scale)) {
       const t = tierOf(src);
@@ -7315,7 +7372,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       /* 換上去之前一定要解碼完：iPhone 上沒解碼完的圖畫進畫布是一片全透明，那張照片在成品裡就不見了
          （無縫拼圖會露出旁邊照片延伸過來的部分，看起來像被切開、兩張疊在一起） */
       const lane = async () => { while (next < waitList.length) { const [src, required] = waitList[next++]; const img = await ensureTier(src, required); if (img) { try { await img.decode?.(); } catch { /* 解碼失敗就照舊 */ } } if (img && !leavingRef.current) { swapTier(src, img); swapped = true; } } };
-      await Promise.all([lane(), lane()]);
+      if (serial) await lane();
+      else await Promise.all([lane(), lane()]);
     }
     return swapped;
   };
@@ -7326,7 +7384,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     let cancelled = false;
     const t = window.setTimeout(() => {
       void awaitPhotoIdle().then(() => {
-        if (cancelled || leavingRef.current) return;
+        if (cancelled || leavingRef.current || imageExportInProgress.current) return;
         // 預覽畫布比螢幕多畫 SUPERSAMPLE 倍（給圖形邊緣用的），照片只要跟螢幕的實際像素一樣細
         const preview = previewScaleRef.current / SUPERSAMPLE;
         void ensureTiersRef.current(Math.max(exportScaleNow(), preview), false);
@@ -7335,8 +7393,33 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     return () => { cancelled = true; clearTimeout(t); };
   }, [imageState, photoRegion, objects, layout, maskScale, canvasRatio, imageTransform, previewScale, viewT]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => forgetTiered(), []);
+  const isLargeEditedPhotoExport = (area: number) =>
+    area > 8_000_000 && !!photoRegionRef.current?.photos.some(photo => hasPhotoFx(photo.fx as PhotoFx | undefined));
+  useLayoutEffect(() => {
+    if (saveState !== 'processing' || !imageExportInProgress.current || !imageState) return;
+    const raw = collageSizeOf(layout, imageState.originalW, imageState.originalH, maskScale, canvasRatio);
+    const factor = exportFactor(false);
+    if (!isLargeEditedPhotoExport(raw.w * raw.h * factor * factor) || !tiledPlan(exportScaleNow())) return;
+
+    // The opaque progress layer mounts in this commit. Drop derived preview
+    // surfaces before the next paint and before starting full-resolution work.
+    releaseRegionPresentation();
+    regionBlend.current?.clear();
+    regionSceneStamp.current = null;
+    creativeSeam.current?.dispose();
+    creativeSeam.current = null;
+    releaseRegionPreviewFx();
+  }, [saveState]); // eslint-disable-line react-hooks/exhaustive-deps
   const handleSave = () => {
-    if (!imageState) return;
+    if (!imageState || imageExportInProgress.current) return;
+    imageExportInProgress.current = true;
+    const audit = (window as Window & { __abaiRawExportAudit?: {
+      format: 'png' | 'jpg' | 'heic';
+      inspectOriginal: InspectTiledOriginal;
+    } }).__abaiRawExportAudit;
+    const saveFormat = audit?.format ?? imageExportFormat;
+    const mark = (step: string) => { if (audit) stabilityLog(`RAW 壓測匯出：${step}`); };
+    mark('按下儲存');
     // 按儲存：文字編輯頁一起關掉（存完回來不會還開著）
     setTextSheetId(null); setEditingTextId(null); selectedObjRef.current = null; setSelectedObj(null);
     setSelectedTarget(null);
@@ -7347,41 +7430,55 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       try {
         /* 「儲存中」那一層確定畫到螢幕上才開始算 */
         await afterBusyPainted();
+        mark('顯示等待畫面');
         // 照片的細節先補到成品需要的程度（見 utils/photoTiers），存出來才跟原圖一樣清楚
         /* 有換上新的那張的話等兩格：物件身上的照片是 React 的狀態，要等它真的換好，下面才畫得到新的 */
         /* 存檔多要 25%：照片要再縮一次才畫進成品，來源只比成品大一點點的話，兩次縮小會讓細節略軟
            （實測少約 6% 的銳利度）。多留這一截，成品就跟用大張原圖畫的一樣清楚 */
         const { originalW, originalH, baseW, baseH } = imageState;
         /* 分塊存檔（見 tiledPlan）：成品可以比網頁單張畫布的上限大。記憶體不夠時面積往下收，收到不比整張存大就不用分塊 */
-        let tiled: { margin: number; scale: number; W: number; H: number } | null = null;
+        let tiled: { margin: number; scale: number; W: number; H: number; maxTileSide: number } | null = null;
         try {
           const small = exportFactor(false);
           let big = exportFactor(true);
-          if (big > small * 1.01) {
+          const raw = collageSizeOf(layout, originalW, originalH, maskScale, canvasRatio);
+          // Each large effect can hold an extra full-resolution surface. Keep
+          // the export resolution and bound the individual composition canvas.
+          const largePhotoEffect = isLargeEditedPhotoExport(raw.w * raw.h * small * small);
+          if (largePhotoEffect || big > small * 1.01) {
             const api = await nativeImage();
             const avail = api ? (await api.memory()).available : 0;
-            const raw = collageSizeOf(layout, originalW, originalH, maskScale, canvasRatio);
             /* 照片補到成品解析度（解開後約 成品像素×4×2）＋每塊的畫布和暫存（約 1600 萬像素×4×4），留 2 倍餘裕 */
             if (avail > 0) {
               const fitPx = (avail / 2 - 16_000_000 * 4 * 4) / 8;
               const area = raw.w * big * raw.h * big;
               if (fitPx < area) big *= Math.sqrt(Math.max(0, fitPx) / area);
             }
-            if (big > small * 1.01) {
+            if (largePhotoEffect || big > small * 1.01) {
+              if (largePhotoEffect) big = Math.max(small, big);
               const scale = Math.floor(originalW * big) / baseW;
               const plan = tiledPlan(scale);
               if (plan) {
                 const g = layoutGeometry(layout, baseW * scale, baseH * scale, maskScale, canvasRatio);
-                tiled = { margin: plan.margin, scale, W: Math.max(1, g.cw | 0), H: Math.max(1, g.ch | 0) };
+                tiled = { margin: plan.margin, scale, W: Math.max(1, g.cw | 0), H: Math.max(1, g.ch | 0), maxTileSide: largePhotoEffect ? EDITED_PHOTO_TILE_SIDE : TILE_MAX_SIDE };
               }
             }
           }
         } catch { tiled = null; }
-        if (await ensureTiersRef.current((tiled ? tiled.scale : exportScaleNow()) * 1.25, true)) await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const memoryBound = tiled?.maxTileSide === EDITED_PHOTO_TILE_SIDE;
+        mark('開始補齊照片');
+        if (await ensureTiersRef.current((tiled ? tiled.scale : exportScaleNow()) * 1.25, true, memoryBound)) await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        mark('照片已補齊');
         if (tiled) {
           animRef.current = null;
           const t = tiled;
-          const res = await exportTiled(t.W, t.H, t.margin, (c, win) => renderTileRef.current(c, t.scale, win), imageExportFormat === 'jpg' ? 'jpeg' : imageExportFormat, imageExportFormat === 'jpg' ? 1 : 0.97);
+          let firstTile = true;
+          const res = await exportTiled(t.W, t.H, t.margin, (c, win) => {
+            if (firstTile) mark('開始繪製第一塊');
+            renderTileRef.current(c, t.scale, win);
+            if (firstTile) mark('第一塊已繪製');
+            firstTile = false;
+          }, saveFormat === 'jpg' ? 'jpeg' : saveFormat, saveFormat === 'jpg' ? 1 : 0.97, t.maxTileSide, audit?.inspectOriginal);
           releaseExportFx();
           if (res) {
             stabilityLog(`ℹ️ 創意拼圖分塊存檔：${t.W}×${t.H}（${(t.W * t.H / 1e6).toFixed(1)}MP）`);
@@ -7439,7 +7536,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         renderToCanvasRef.current(exportCanvas, exportScale);
         releaseExportFx();
         // 用所選格式編碼，再持有 blob 網址，避免 dataURL 額外的字串記憶體。
-        const url = imageExportFormat==='heic'?await exportHeic(exportCanvas):await canvasToUrl(exportCanvas,imageExportFormat==='jpg'?'image/jpeg':'image/png',1);
+        const url = saveFormat==='heic'?await exportHeic(exportCanvas):await canvasToUrl(exportCanvas,saveFormat==='jpg'?'image/jpeg':'image/png',1);
         // 兩條路都轉不出來（見 canvasToUrl）——當成失敗收掉，不要停在「正在存檔」
         if (!url) throw new Error('導出的圖轉不出來');
         revokeUrl(finalUrlRef.current);
@@ -7453,6 +7550,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       } catch (e) {
         console.error("Failed to save collage", e);
         setSaveState('idle');
+      } finally {
+        releaseExportFx();
+        imageExportInProgress.current = false;
       }
     }, 150);
   };

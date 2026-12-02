@@ -6,6 +6,7 @@ import { nativeImage, pixelsToNativeFile, nativeDownsample } from './nativeImage
 import { fileSrc } from './nativeBridge';
 
 export type TileWindow = { x: number; y: number; w: number; h: number };
+export type InspectTiledOriginal = (path: string, blob: Blob, size: { width: number; height: number }) => Promise<void>;
 /** 網頁單張畫布的安全上限（跟 CollageTool 的 MAX_FINAL_DIM、MOBILE_MAX_PIXELS 一樣） */
 export const TILE_MAX_SIDE = 4096, TILE_MAX_PIXELS = 16_000_000;
 
@@ -70,6 +71,8 @@ async function tileFile(t: { x: number; y: number; w: number; h: number }, margi
     if (!ctx) return null;
     const p3 = (ctx.getContextAttributes?.() as any)?.colorSpace === 'display-p3';
     const px = ctx.getImageData(t.x - x0, t.y - y0, t.w, t.h).data;
+    // Pixel data is independent of the drawing surface. Free the surface before the native transfer.
+    c.width = c.height = 0;
     const path = await pixelsToNativeFile(px, t.w, t.h, p3);   // 有透明的像素會回 null（呼叫端改走原本的路）
     if (!path) lastTiledFailure = '這一塊有透明像素或寫不出檔案';
     return path ? { path, p3 } : null;
@@ -97,7 +100,8 @@ async function exportTiledEmulated(W: number, H: number, margin: number, render:
 }
 
 export async function exportTiled(W: number, H: number, margin: number, render: (c: HTMLCanvasElement, win: TileWindow) => void | Promise<void>,
-  format: 'heic' | 'jpeg' | 'png', quality = 0.97): Promise<{ url: string; preview: string | null } | null> {
+  format: 'heic' | 'jpeg' | 'png', quality = 0.97, maxTileSide = TILE_MAX_SIDE,
+  inspectOriginal?: InspectTiledOriginal): Promise<{ url: string; preview: string | null } | null> {
   const api = await nativeImage() as unknown as AssembleApi | null;
   lastTiledFailure = '';
   const emu = emulation();
@@ -106,7 +110,7 @@ export async function exportTiled(W: number, H: number, margin: number, render: 
   const done: { path: string; x: number; y: number }[] = [];
   let p3: boolean | null = null;
   try {
-    for (const t of tileGrid(W, H, margin)) {
+    for (const t of tileGrid(W, H, margin, maxTileSide)) {
       const f = await tileFile(t, margin, W, H, render);
       if (!f) return null;
       if (p3 === null) p3 = f.p3; else if (p3 !== f.p3) return null;   // 每一塊的色彩空間一定要一樣
@@ -118,6 +122,7 @@ export async function exportTiled(W: number, H: number, margin: number, render: 
     done.push({ path: r.path, x: 0, y: 0 });   // 成品檔讀進來之後也刪（跟其他存檔一樣交出 blob 網址）
     const blob = await (await fetch(fileSrc(r.path))).blob();
     if (!blob.size) return null;
+    await inspectOriginal?.(r.path, blob, { width: W, height: H });
     const type = format === 'heic' ? 'image/heic' : format === 'png' ? 'image/png' : 'image/jpeg';
     const url = URL.createObjectURL(blob.type === type ? blob : new Blob([blob], { type }));
     /* 存好的那一頁只是「看成品」：成品可能到 4000 萬像素，網頁整張解開要 160MB，跟還在記憶體裡的照片加起來可能被系統關掉。
