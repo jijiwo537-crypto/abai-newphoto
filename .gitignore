@@ -13,3 +13,4 @@ tests/native-parity/holes/out/
 tests/native-parity/objects/out/
 tests/native-parity/text/out/
 tests/native-parity/scene/out/
+.qa-tmp/
