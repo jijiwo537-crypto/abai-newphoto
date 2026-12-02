@@ -7205,7 +7205,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           if (!blob && !videoAbortRef.current) blob = await encodeCanvasFrames({
             canvas: cv, fps, frames, bitrate,
             type: videoExportFormat === 'mov' ? 'video/quicktime' : 'video/mp4',
-            repeatStaticFrames: canCompose && qa?.mode === 'product-repeat',
+            repeatStaticFrames: canCompose && cv.width * cv.height <= 2_100_000 && qa?.mode === 'product-repeat',
             draw: async (_i, t, allowRepeat) => {
               const sampleTime = t + .5 / fps;
               const same = allowRepeat ? await readStaticNativeVideoFrame(vids[0], sampleTime, true) : null;

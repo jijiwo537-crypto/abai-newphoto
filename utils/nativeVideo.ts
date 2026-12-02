@@ -91,8 +91,10 @@ export async function encodeCanvasFramesNative(o: {
   const t0 = performance.now();
   let drawMs = 0, shotMs = 0, sendMs = 0, bytes = 0, rawFrames = 0, repeated = 0;
   /* 太大的畫面（每格超過約 370 萬像素＝15MB，最多 3 格同時在路上）不試原始像素：記憶體會一下子多出上百 MB */
-  const forceAuditRaw = rawCompositionAudit('repeat') || rawCompositionAudit('baseline') &&
-    (window as any).__abaiNativeCompositionQA?.compareRepeat;
+  const repeatAudit = (window as typeof window & {
+    __abaiNativeCompositionQA?: { capture?: boolean; compareRepeat?: boolean };
+  }).__abaiNativeCompositionQA;
+  const forceAuditRaw = repeatAudit?.capture && repeatAudit.compareRepeat;
   let rawMode = (forceAuditRaw ? 'on' : o.frames >= 20 && o.canvas.width * o.canvas.height <= 2560 * 1440 ? 'probe' : 'off') as 'probe' | 'on' | 'off';
   const probe = { raw: [] as number[], jpeg: [] as number[], choice: '' };
   let chain: Promise<void> = Promise.resolve();
@@ -109,6 +111,10 @@ export async function encodeCanvasFramesNative(o: {
       drawMs += performance.now() - td;
       // Submission stays ordered. Only reuse when the previous frame used
       // raw pixels, so a JPEG fallback can never alter a repeated raw frame.
+      if (mayRepeat && unchanged) {
+        await chain;
+        if (failure) throw failure;
+      }
       if (mayRepeat && unchanged && previousRaw) {
         const index = i;
         chain = chain.then(async () => {
