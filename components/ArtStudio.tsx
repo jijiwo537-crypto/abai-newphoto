@@ -24,6 +24,19 @@ import './ArtStudio.css';
 type EffectId='ascii'|'tracking';
 const EFFECTS=[{id:'ascii' as const,name:'ASCII'},{id:'tracking' as const,name:'視覺追蹤'}];
 
+function useArtCanvas() {
+ const ref = useRef<HTMLCanvasElement | null>(null);
+ const attach = useCallback((canvas: HTMLCanvasElement | null) => {
+  ref.current = canvas;
+  if (!canvas) return;
+  return () => {
+   canvas.width = canvas.height = 0;
+   ref.current = null;
+  };
+ }, []);
+ return [ref, attach] as const;
+}
+
 export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:string}){
  // 離開工具：放掉取樣用的原解析度複本（見 utils/artVector 的 releaseArtSampling）
  useEffect(()=>()=>releaseArtSampling(),[]);
@@ -67,13 +80,14 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
  const [exportFormat,setExportFormat]=useState<'jpg'|'png'|'heic'>('png'),[formatOpen,setFormatOpen]=useState(false),[exportPreview,setExportPreview]=useState('');
  const formatMenu=useRef<HTMLDivElement>(null);
  useEffect(()=>{if(!formatOpen)return;const close=(e:PointerEvent)=>{if(!formatMenu.current?.contains(e.target as Node))setFormatOpen(false);};const escape=(e:KeyboardEvent)=>{if(e.key==='Escape')setFormatOpen(false);};document.addEventListener('pointerdown',close);document.addEventListener('keydown',escape);return()=>{document.removeEventListener('pointerdown',close);document.removeEventListener('keydown',escape);};},[formatOpen]);
- const asciiCanvas=useRef<HTMLCanvasElement>(null),trackingCanvas=useRef<HTMLCanvasElement>(null),vector=useRef<SVGSVGElement>(null);
- const trackingGpu=useRef<HTMLCanvasElement>(null);
+ const [asciiCanvas,attachAscii]=useArtCanvas(),[trackingCanvas,attachTracking]=useArtCanvas(),vector=useRef<SVGSVGElement>(null);
+ const [trackingGpu,attachTrackingGpu]=useArtCanvas();
  const image=useRef<HTMLImageElement|null>(null),input=useRef<HTMLInputElement>(null),frame=useRef(0),importRevision=useRef(0);
  const [dimensions,setDimensions]=useState({w:600,h:800});
  const surface=useRef<HTMLDivElement>(null),preview=useRef<HTMLElement>(null);
  const placementHint=useRef<HTMLSpanElement>(null);
- const asciiInk=useRef<HTMLCanvasElement>(null),colorInk=useRef<HTMLCanvasElement>(null),inkMask=useRef<HTMLCanvasElement|null>(null),inkState=useRef({effect,settings,compare,ready});inkState.current={effect,settings,compare,ready};
+ const [asciiInk,attachAsciiInk]=useArtCanvas(),[colorInk,attachColorInk]=useArtCanvas(),inkMask=useRef<HTMLCanvasElement|null>(null),inkState=useRef({effect,settings,compare,ready});inkState.current={effect,settings,compare,ready};
+ useEffect(()=>()=>{if(inkMask.current)inkMask.current.width=inkMask.current.height=0;inkMask.current=null;},[]);
  const syncVector=useCallback(()=>{if(!surface.current||!preview.current||!vector.current)return;const a=surface.current.getBoundingClientRect(),b=preview.current.getBoundingClientRect();Object.assign(vector.current.style,{left:`${a.left-b.left}px`,top:`${a.top-b.top}px`,width:`${a.width}px`,height:`${a.height}px`});if(placementHint.current)placementHint.current.style.top=`${Math.min(b.height-48,Math.max(18,a.top-b.top+16))}px`;const state=inkState.current;if(state.effect==='ascii'&&state.ready&&!state.compare&&asciiInk.current&&image.current){inkMask.current??=document.createElement('canvas');paintAsciiViewport(asciiInk.current,inkMask.current,image.current,state.settings,a,b,window.devicePixelRatio||1,colorInk.current);}},[]);
  useLayoutEffect(()=>{if(placing)syncVector();},[placing,syncVector]);
  useLayoutEffect(()=>{const observer=new ResizeObserver(syncVector);if(preview.current)observer.observe(preview.current);if(surface.current)observer.observe(surface.current);syncVector();return()=>observer.disconnect();},[dimensions,src,syncVector]);
@@ -155,12 +169,12 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
  useEffect(()=>{if(section==='細節'&&!tracking.materials.length)setSection('編輯');},[section,tracking.materials.length]);
  const selectTab=(name:string)=>{setTab(name);setPlacing(false);setSection(name==='節點'?'偵測':'編輯');};
  const save=async()=>{
-  if(!ready||busy)return;setBusy(true);setSaving(true);setFormatOpen(false);let url='',heicUrl='';
+  if(!ready||busy)return;setBusy(true);setSaving(true);setFormatOpen(false);let url='',heicUrl='';let exportCanvas:HTMLCanvasElement|null=null;
   try{
    /* 先讓「儲存中」轉圈畫上螢幕，再開始算（以前按下去要等整張算完才有反應，像延遲了一下） */
    await afterBusyPainted();
    draw(false);const raster=(effect==='ascii'?asciiCanvas.current:trackingGpu.current?.style.display==='block'?trackingGpu.current:trackingCanvas.current)!;
-   const c=document.createElement('canvas'),scale=Math.max(1,3200/Math.max(dimensions.w,dimensions.h));c.width=Math.round(dimensions.w*scale);c.height=Math.round(dimensions.h*scale);
+   const c=document.createElement('canvas'),scale=Math.max(1,3200/Math.max(dimensions.w,dimensions.h));exportCanvas=c;c.width=Math.round(dimensions.w*scale);c.height=Math.round(dimensions.h*scale);
    const ctx=c.getContext('2d')!;ctx.drawImage(raster,0,0,c.width,c.height);
    const ink=effect==='ascii'?asciiVector(image.current!,settings):vector.current!.innerHTML;
    const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${c.width}" height="${c.height}" viewBox="0 0 ${dimensions.w} ${dimensions.h}"><g opacity="${effect==='tracking'?tracking.opacity:1}">${ink}</g></svg>`;
@@ -169,7 +183,7 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
    if(exportFormat==='heic'){heicUrl=await exportHeic(c);blob=await (await fetch(heicUrl)).blob();setExportPreview(c.toDataURL('image/png'));}
    else{blob=await new Promise<Blob|null>(resolve=>c.toBlob(resolve,exportFormat==='jpg'?'image/jpeg':'image/png',1));setExportPreview('');}
    if(!blob)throw Error('無法儲存圖片');setExportFile(new File([blob],`${effect==='ascii'?'ABAI-ASCII':'ABAI-Vision'}.${exportFormat}`,{type:blob.type}));
-  }catch(e){setError(String(e));}finally{if(url)URL.revokeObjectURL(url);if(heicUrl)URL.revokeObjectURL(heicUrl);setBusy(false);setSaving(false);}
+  }catch(e){setError(String(e));}finally{if(exportCanvas)exportCanvas.width=exportCanvas.height=0;if(url)URL.revokeObjectURL(url);if(heicUrl)URL.revokeObjectURL(heicUrl);setBusy(false);setSaving(false);}
  };
  const placeStart=useRef<{id:number;x:number;y:number}|null>(null);
  const placeDown=(e:React.PointerEvent<HTMLCanvasElement>)=>{if(!placing)return;if(placeStart.current){placeStart.current=null;return;}placeStart.current={id:e.pointerId,x:e.clientX,y:e.clientY};};
@@ -183,14 +197,14 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
   <section ref={preview} className="art-preview">
    {src?<div className="art-zoom"><TransformWrapper key={src} minScale={1} maxScale={8} centerOnInit onTransformed={syncVector} wheel={{step:.15}} doubleClick={{mode:"reset"}}><TransformComponent wrapperStyle={{width:"100%",height:"100%"}} contentStyle={{width:"100%",height:"100%",display:"flex",alignItems:"center",justifyContent:"center"}}>
     <div ref={surface} className="art-surface" style={{aspectRatio:`${dimensions.w}/${dimensions.h}`,width:`min(calc(100cqw - 24px), calc((100cqh - 24px) * ${dimensions.w/dimensions.h}))`}}>
-    <canvas ref={asciiCanvas} aria-label="字符藝術預覽" style={{display:effect==='ascii'?'block':'none'}}/>
-    <canvas ref={trackingCanvas} aria-label="視覺追蹤預覽" style={{display:effect==='tracking'?'block':'none',cursor:placing?'crosshair':undefined}} onPointerDown={placeDown} onPointerUp={placeUp} onPointerCancel={()=>{placeStart.current=null;}}/>
-    <canvas ref={trackingGpu} className="art-material-surface" aria-label="即時遮罩預覽" style={{display:'none',cursor:placing?'crosshair':undefined}} onPointerDown={placeDown} onPointerUp={placeUp} onPointerCancel={()=>{placeStart.current=null;}}/>
+    <canvas ref={attachAscii} aria-label="字符藝術預覽" style={{display:effect==='ascii'?'block':'none'}}/>
+    <canvas ref={attachTracking} aria-label="視覺追蹤預覽" style={{display:effect==='tracking'?'block':'none',cursor:placing?'crosshair':undefined}} onPointerDown={placeDown} onPointerUp={placeUp} onPointerCancel={()=>{placeStart.current=null;}}/>
+    <canvas ref={attachTrackingGpu} className="art-material-surface" aria-label="即時遮罩預覽" style={{display:'none',cursor:placing?'crosshair':undefined}} onPointerDown={placeDown} onPointerUp={placeUp} onPointerCancel={()=>{placeStart.current=null;}}/>
     </div>
    </TransformComponent></TransformWrapper></div>:<button className="art-import" onClick={()=>input.current?.click()}><ImagePlus size={28}/>匯入照片</button>}
    <svg ref={vector} className="art-vectors" viewBox={`0 0 ${dimensions.w} ${dimensions.h}`} aria-label="向量藝術圖層"/>
-   <canvas ref={asciiInk} className="art-ink" aria-label="即時字符圖層" style={{display:effect==='ascii'&&!compare&&!settings.color?'block':'none'}}/>
-   <canvas ref={colorInk} className="art-ink art-color-ink" aria-label="高清字符圖層" style={{display:effect==='ascii'&&!compare&&ready?'block':'none'}}/>
+   <canvas ref={attachAsciiInk} className="art-ink" aria-label="即時字符圖層" style={{display:effect==='ascii'&&!compare&&!settings.color?'block':'none'}}/>
+   <canvas ref={attachColorInk} className="art-ink art-color-ink" aria-label="高清字符圖層" style={{display:effect==='ascii'&&!compare&&ready?'block':'none'}}/>
    {placing&&<span ref={placementHint} className="art-placement-hint">點擊圖片進行放置</span>}
    {src&&<button aria-label="前後對比" aria-pressed={compare} data-haptic="none" className="art-compare" onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);setCompare(true);}} onPointerUp={()=>setCompare(false)} onPointerCancel={()=>setCompare(false)} onLostPointerCapture={()=>setCompare(false)} onKeyDown={e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();setCompare(true);}}} onKeyUp={e=>{if(e.key===' '||e.key==='Enter')setCompare(false);}} onBlur={()=>setCompare(false)}><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M12 6H4.5A1.5 1.5 0 0 0 3 7.5v9A1.5 1.5 0 0 0 4.5 18H12" stroke="white" strokeWidth="1.5"/><path d="M12 3v18" stroke="white" strokeWidth="1.5" strokeLinecap="round"/><path d="M12 6h7.5A1.5 1.5 0 0 1 21 7.5v9a1.5 1.5 0 0 1-1.5 1.5H12" stroke="currentColor" strokeWidth="1.5"/></svg></button>}
   </section>

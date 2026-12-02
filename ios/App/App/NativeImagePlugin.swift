@@ -19,7 +19,6 @@ import Capacitor
 import CoreImage
 import UIKit
 import os
-import Vision
 
 @objc(NativeImagePlugin)
 public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
@@ -86,48 +85,20 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
     /// 輸出一張灰階 PNG（白＝選到），網頁再放大到照片的尺寸使用。
     @objc func subjectMask(_ call: CAPPluginCall) {
         guard let url = ABAIImageCore.fileURL(from: call.getString("path") ?? "") else { call.reject("沒有路徑"); return }
-        let kind = call.getString("kind") ?? "subject"
+        guard let kind = ABAIMaskSelection.Kind(rawValue: call.getString("kind") ?? "subject") else {
+            call.reject("無效的自動遮罩類型"); return
+        }
         queue.async {
             autoreleasepool {
                 do {
-                    guard let src = CIImage(contentsOf: url, options: [.applyOrientationProperty: true]) else { call.reject("讀不到這張照片"); return }
-                    let ext = src.extent
-                    let scale = min(1, 1536 / max(ext.width, ext.height))
-                    let small = src.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-                    let sw = Int(small.extent.width.rounded()), sh = Int(small.extent.height.rounded())
-                    guard sw > 8, sh > 8,
-                          let cg = ABAIImageCore.context.createCGImage(small, from: CGRect(x: small.extent.minX, y: small.extent.minY, width: CGFloat(sw), height: CGFloat(sh))) else { call.reject("縮小失敗"); return }
-                    let handler = VNImageRequestHandler(cgImage: cg, options: [:])
-                    var mask: CIImage? = nil
-                    if kind == "person" {
-                        let req = VNGeneratePersonSegmentationRequest()
-                        req.qualityLevel = .accurate
-                        req.outputPixelFormat = kCVPixelFormatType_OneComponent8
-                        try handler.perform([req])
-                        if let pb = req.results?.first?.pixelBuffer { mask = CIImage(cvPixelBuffer: pb) }
-                    } else {
-                        guard #available(iOS 17.0, *) else { call.reject("需要 iOS 17 以上"); return }
-                        let req = VNGenerateForegroundInstanceMaskRequest()
-                        try handler.perform([req])
-                        if let obs = req.results?.first {
-                            let pb = try obs.generateScaledMaskForImage(forInstances: obs.allInstances, from: handler)
-                            mask = CIImage(cvPixelBuffer: pb)
-                        }
+                    guard let src = CIImage(contentsOf: url, options: [.applyOrientationProperty: true]) else {
+                        call.reject("讀不到這張照片"); return
                     }
-                    guard let m = mask, m.extent.width > 0 else { call.reject("沒有找到"); return }
-                    /* 人物分割在沒有人的照片上也會回一張全黑的遮罩：最亮的地方都很暗＝沒有找到 */
-                    let maxF = CIFilter(name: "CIAreaMaximum", parameters: [kCIInputImageKey: m, kCIInputExtentKey: CIVector(cgRect: m.extent)])
-                    if let mx = maxF?.outputImage {
-                        var px = [UInt8](repeating: 0, count: 4)
-                        ABAIImageCore.context.render(mx, toBitmap: &px, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
-                        if px[0] < 40 { call.reject("沒有找到"); return }
-                    }
-                    /* 遮罩跟縮小後的照片對齊（人物分割輸出的尺寸可能不同）：拉到 sw×sh */
-                    let fitted = m.transformed(by: CGAffineTransform(scaleX: CGFloat(sw) / m.extent.width, y: CGFloat(sh) / m.extent.height))
+                    let fitted = try ABAIMaskSelection.select(src, kind: kind, context: ABAIImageCore.context)
                     let out = ABAIImageCore.newFileURL(ext: "png")
                     let gray = CGColorSpaceCreateDeviceGray()
                     try ABAIImageCore.context.writePNGRepresentation(of: fitted, to: out, format: .L8, colorSpace: gray, options: [:])
-                    call.resolve(["path": out.path, "width": sw, "height": sh])
+                    call.resolve(["path": out.path, "width": Int(fitted.extent.width.rounded()), "height": Int(fitted.extent.height.rounded())])
                 } catch { call.reject(error.localizedDescription) }
             }
         }

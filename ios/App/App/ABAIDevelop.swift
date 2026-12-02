@@ -195,11 +195,39 @@ final class ABAIDevelop {
     kernel void develop8(texture2d<float, access::read> src [[texture(0)]], texture3d<float> film [[texture(1)]],
                          texture2d<float, access::write> dst [[texture(2)]], sampler s [[sampler(0)]],
                          constant U& u [[buffer(0)]], constant float* tone [[buffer(1)]], constant float* curve [[buffer(2)]], constant float* gr [[buffer(3)]], texture2d<float> lbase [[texture(3)]], constant float* lgain [[buffer(4)]],
-                         uint2 gid [[thread_position_in_grid]]) {
+                         constant float2& editor [[buffer(5)]], constant float* mask [[buffer(6)]], texture2d<float, access::read> editorAlpha [[texture(4)]], uint2 gid [[thread_position_in_grid]]) {
       if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
       float4 px = src.read(gid);
-      float3 o = develop(clamp(px.rgb, 0., 1.), (float2(gid) + .5) / float2(dst.get_width(), dst.get_height()), u, tone, curve, gr, film, lbase, lgain, s);
+      float3 o = editor.y > 0. ? px.rgb : develop(clamp(px.rgb, 0., 1.), (float2(gid) + .5) / float2(dst.get_width(), dst.get_height()), u, tone, curve, gr, film, lbase, lgain, s);
+      // 與 photoPixelCore.sharpenDetailRows 相同：從原圖取四鄰，準確重現 JS 的差值截斷與右移。
+      if (editor.x > 0. && all(gid > 0u) && gid.x + 1 < src.get_width() && gid.y + 1 < src.get_height()) {
+        float3 neighbors = rint(255. * src.read(gid - uint2(1, 0)).rgb) + rint(255. * src.read(gid + uint2(1, 0)).rgb)
+                         + rint(255. * src.read(gid - uint2(0, 1)).rgb) + rint(255. * src.read(gid + uint2(0, 1)).rgb);
+        float3 detail = floor(trunc(rint(255. * px.rgb) - .25 * neighbors) * .5);
+        o += detail * editor.x;
+      }
       if (u.dither != 0) { uint row = gid.y + u.originY; uint2 q = uint2(gid.x, u.flipY != 0 ? (u.height - 1 - row) : row); float d = hashq(q) + hashq(q + uint2(7919u, 104729u)) - 1.; o = clamp(o + d / 255., 0., 1.); }
+      if (mask[0] != 0.) {
+        float2 p = float2(gid) + .5 - float2(mask[1], mask[2]) * float2(dst.get_width(), dst.get_height());
+        float2 dir = float2(mask[3], mask[4]);
+        float2 local = float2(dot(p, dir), dot(p, float2(-dir.y, dir.x)));
+        float alpha;
+        if (mask[0] == 3.) {
+          alpha = editorAlpha.read(gid).r;
+        } else if (mask[0] == 1.) {
+          alpha = clamp(.5 - local.x / (2. * mask[5]), 0., 1.);
+        } else {
+          float radius = length(local / float2(mask[5], mask[6]));
+          float t = clamp((radius - mask[7]) / (1. - mask[7]), 0., 1.);
+          // Canvas has six linear segments through the smoothstep curve.
+          float lower = floor(t * 6.) / 6., upper = min(1., lower + 1. / 6.);
+          float position = t * 6. - floor(t * 6.);
+          alpha = 1. - mix(smoothstep(0., 1., lower), smoothstep(0., 1., upper), position);
+        }
+        alpha = rint(alpha * 255.) / 255.;
+        if (mask[8] != 0.) alpha = 1. - alpha;
+        o = mix(px.rgb, rint(clamp(o, 0., 1.) * 255.) / 255., alpha);
+      }
       dst.write(float4(o, px.a), gid);
     }
     kernel void develop16(texture2d<float, access::read> src [[texture(0)]], texture3d<float> film [[texture(1)]],
@@ -296,8 +324,12 @@ final class ABAIDevelop {
     /// src → dst（dst 是 rgba8Unorm 就抖色；rgba16Float 不抖）
     /// localBase：makeLocalBase 的結果（prep 用了局部時必須給）
     func run(_ prep: Prepared, src: MTLTexture, film: MTLTexture?, dst: MTLTexture, localBase: MTLTexture? = nil, dither: Bool = true, flipY: Bool = true, imageY: Int = 0, imageHeight: Int? = nil,
-             premultiplied: Bool = false) -> Bool {
+             premultiplied: Bool = false, editorSharpen: Double = 0, identityColour: Bool = false, editorMask: [Float] = [], editorMaskAlpha: MTLTexture? = nil) -> Bool {
         let half = dst.pixelFormat == .rgba16Float
+        guard editorMask.isEmpty || (!half && editorMask.count == 9) else { return false }
+        if editorMask.first == 3 {
+            guard let editorMaskAlpha, editorMaskAlpha.width == dst.width, editorMaskAlpha.height == dst.height else { return false }
+        }
         guard imageY >= 0, imageY <= Int(UInt32.max), let fullHeight = UInt32(exactly: imageHeight ?? dst.height),
               Int(fullHeight) >= dst.height + imageY, localBase == nil || imageY == 0 && Int(fullHeight) == dst.height,
               ready, let pipe = half ? pipe16 : pipe8, let q = queue, let cb = q.makeCommandBuffer(), let enc = cb.makeComputeCommandEncoder(),
@@ -325,6 +357,13 @@ final class ABAIDevelop {
                 return true
             }
             if !bound { enc.endEncoding(); return false }
+        }
+        if !half {
+            enc.setTexture(editorMaskAlpha ?? lb, index: 4)
+            var editor = SIMD2<Float>(Float(editorSharpen / 100 * 1.18 / 255), identityColour ? 1 : 0)
+            enc.setBytes(&editor, length: MemoryLayout<SIMD2<Float>>.stride, index: 5)
+            let mask = editorMask.isEmpty ? [Float(0)] : editorMask
+            mask.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 6) }
         }
         let w = pipe.threadExecutionWidth, h = max(1, pipe.maxTotalThreadsPerThreadgroup / w)
         enc.dispatchThreadgroups(MTLSize(width: (dst.width + w - 1) / w, height: (dst.height + h - 1) / h, depth: 1), threadsPerThreadgroup: MTLSize(width: w, height: h, depth: 1))
