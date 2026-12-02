@@ -29,7 +29,8 @@ test('tab changes retain one bounded warm pipeline and snapshots keep geometry p
  assert.match(collage,/regionColour.current\?\.hide\(\)/);
  assert.match(collage,/if\(resident\?\.shown\)resident.shown.style.display='none'/);
  assert.match(collage,/regionStaticSnapshot.current=\{cv:snapshot\}/);
- assert.match(collage,/useEffect\(\(\)=>\(\)=>regionColour.current\?\.dispose\(\),\[\]\)/);
+ assert.match(collage,/const releaseRegionPresentation = \(\) => \{\s*regionColour.current\?\.dispose\(\)/);
+ assert.match(collage,/useEffect\(\(\) => \(\) => releaseRegionPresentation\(\), \[\]\)/);
  assert.match(collage,/ImageAdjustPanel, FX_PARAM_DEFAULTS/);
  assert.match(read('../components/GridLayoutTool.tsx'),/export const FX_PARAM_DEFAULTS/);
  assert.match(collage,/regionSpatialActive.current=activeTab!=='motion'/);
