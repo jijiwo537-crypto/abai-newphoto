@@ -47,6 +47,9 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         let width: Int, height: Int
         var task: UIBackgroundTaskIdentifier = .invalid
         var lastIndex = -1
+        #if DEBUG
+        var rawAudit: String?
+        #endif
         var composition: Composition?
         init(writer: AVAssetWriter, input: AVAssetWriterInput, adaptor: AVAssetWriterInputPixelBufferAdaptor, url: URL, fps: Int32, width: Int, height: Int) {
             self.writer = writer; self.input = input; self.adaptor = adaptor; self.url = url; self.fps = fps; self.width = width; self.height = height
@@ -103,6 +106,11 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                 guard writer.startWriting() else { throw writer.error ?? ABAIImageCore.CoreError.encode }
                 writer.startSession(atSourceTime: .zero)
                 let job = Job(writer: writer, input: input, adaptor: adaptor, url: url, fps: fps, width: w, height: h)
+                #if DEBUG
+                if let audit = call.getString("rawAudit"), ["baseline", "jpeg"].contains(audit), w * h <= 2_100_000 {
+                    job.rawAudit = audit
+                }
+                #endif
                 let id = self.nextId; self.nextId += 1
                 self.jobs[id] = job
                 DispatchQueue.main.async {
@@ -184,9 +192,31 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         guard job.input.isReadyForMoreMediaData else { call.reject("影片編碼器忙不過來"); return }
         /* 同一格送兩次（網頁重試）就當作成功，時間戳不能倒退也不能重複 */
         guard index > job.lastIndex else { call.resolve(); return }
+        #if DEBUG
+        if let label = job.rawAudit, [15, 65, 91].contains(index) {
+            Self.saveRawAudit(buffer, job: job, label: label, index: index)
+        }
+        #endif
         let ok = job.adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: job.fps))
         if ok { job.lastIndex = index; call.resolve() } else { call.reject(job.writer.error?.localizedDescription ?? "寫入失敗") }
     }
+
+    #if DEBUG
+    private static func saveRawAudit(_ buffer: CVPixelBuffer, job: Job, label: String, index: Int) {
+        guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let pixels = CVPixelBufferGetBaseAddress(buffer)?.assumingMemoryBound(to: UInt8.self) else { return }
+        let widthBytes = job.width * 4, stride = CVPixelBufferGetBytesPerRow(buffer)
+        guard stride >= widthBytes else { return }
+        var data = Data(capacity: job.height * widthBytes)
+        for row in 0..<job.height { data.append(pixels.advanced(by: row * stride), count: widthBytes) }
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-parity", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try data.write(to: dir.appendingPathComponent("source-\(label)-\(index).bgra"), options: .atomic)
+        } catch { /* Debug audit can verify each artifact exists. */ }
+    }
+    #endif
 
     private final class Composition {
         let renderer: ABAIVideoCompositor

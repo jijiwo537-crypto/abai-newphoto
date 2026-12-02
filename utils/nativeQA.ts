@@ -1266,13 +1266,16 @@ async function scenarioPro(run: string) {
       }
     },
   });
-  if (only.includes('nativeComposeProduct') || only.includes('nativeComposeJPEG')) steps.push({
-    id: only.includes('nativeComposeJPEG') ? 'nativeComposeJPEG' : 'nativeComposeProduct', name: '單段影片合成：正式入口和回退',
+  const productAuditId = ['nativeComposeProduct', 'nativeComposeJPEG', 'nativeComposePixels'].find(id => only.includes(id));
+  if (productAuditId) steps.push({
+    id: productAuditId, name: '單段影片合成：正式入口和回退',
     run: async () => {
       const win = window as typeof window & {
-        __abaiNativeCompositionQA?: { mode: 'product' | 'product-baseline' | 'product-jpeg'; used: boolean };
+        __abaiNativeCompositionQA?: { mode: 'product' | 'product-baseline' | 'product-jpeg'; used: boolean; capture?: boolean };
       };
-      const fixtures = only.includes('nativeComposeJPEG') ? [{ name: 'ABAI-QA-SDR-tone.mp4', modes: ['product-jpeg'] }] as const : [
+      const capture = productAuditId === 'nativeComposePixels';
+      const fixtures = capture ? [{ name: 'ABAI-QA-SDR-tone.mp4', modes: ['product-baseline', 'product-jpeg'] }] as const
+        : productAuditId === 'nativeComposeJPEG' ? [{ name: 'ABAI-QA-SDR-tone.mp4', modes: ['product-jpeg'] }] as const : [
         { name: 'ABAI-QA-SDR-tone.mp4', modes: ['product-baseline', 'product'] },
         { name: 'ABAI-QA-HLG-tone.mov', modes: ['product'] },
       ] as const;
@@ -1285,12 +1288,14 @@ async function scenarioPro(run: string) {
         (window as any).__abaiQAFiles = () => [video];
         try {
           enterTool(TOOL_ENTRY.collage)();
+          // Import selects the default layout once decoding finishes.
+          await settle();
           const setting = await waitFor(() => document.querySelector<HTMLButtonElement>('[data-creative-tab="setting"]'), 10000, '排版分頁');
           click(setting);
           click(await waitFor(() => findButton(/^滿版$/), 5000, '滿版'));
-          await settle();
+          await waitFor(() => document.querySelector('[data-creative-texture][hidden]'), 5000, '套用滿版');
           for (const mode of modes) {
-            const audit = { mode, used: false };
+            const audit = { mode, used: false, capture };
             win.__abaiNativeCompositionQA = audit;
             const start = performance.now();
             const result = await saveAndCheckMedia(true);

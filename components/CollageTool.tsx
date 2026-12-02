@@ -7160,10 +7160,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
          一段 10 秒的影片會被剪成兩三秒。取兩者較長的那個，並留一個上限
          （MAX_VIDEO_SECONDS），素材再長也不會一按下去就回不來。 */
       const qa = (window as typeof window & {
-        __abaiNativeCompositionQA?: { mode: 'native' | 'baseline' | 'product' | 'product-baseline' | 'product-jpeg'; used: boolean };
+        __abaiNativeCompositionQA?: { mode: 'native' | 'baseline' | 'product' | 'product-baseline' | 'product-jpeg'; used: boolean; capture?: boolean };
       }).__abaiNativeCompositionQA;
       const shortAudit = qa?.mode === 'native' || qa?.mode === 'baseline';
-      const span = shortAudit ? Math.min(3, longestDuration(vids)) : hasVid
+      const span = shortAudit || qa?.capture ? Math.min(qa?.capture ? 2 : 3, longestDuration(vids)) : hasVid
         ? Math.min(MAX_VIDEO_SECONDS, Math.max(motionTotal * 2, longestDuration(vids)))
         : motionTotal * 2;
       videoAbortRef.current = false;

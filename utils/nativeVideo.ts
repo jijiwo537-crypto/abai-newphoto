@@ -8,7 +8,7 @@ interface VideoWriterApi {
   canComposeSDR(o: { source: string }): Promise<{ eligible: boolean }>;
   prepareComposition(o: { id: number; source: string; sourceWidth: number; sourceHeight: number; references: string[]; legacyJPEG?: boolean }): Promise<void>;
   appendComposition(o: { id: number; index: number }): Promise<void>;
-  begin(o: { width: number; height: number; fps: number; bitrate: number; codec: 'hevc' | 'h264' }): Promise<{ id: number }>;
+  begin(o: { width: number; height: number; fps: number; bitrate: number; codec: 'hevc' | 'h264'; rawAudit?: 'baseline' | 'jpeg' }): Promise<{ id: number }>;
   append(o: { id: number; index: number; data?: string; path?: string }): Promise<void>;
   finish(o: { id: number; audio?: string[] }): Promise<{ path: string; audio?: boolean }>;
   cancel(o: { id: number }): Promise<void>;
@@ -32,12 +32,18 @@ function nativeVideoPath(src: string): string | undefined {
   return src.startsWith('file://') ? src : undefined;
 }
 
+function rawCompositionAudit(label: 'baseline' | 'jpeg') {
+  const audit = (window as typeof window & { __abaiNativeCompositionQA?: { mode: string; capture?: boolean } }).__abaiNativeCompositionQA;
+  if (audit?.capture && audit.mode === (label === 'baseline' ? 'product-baseline' : 'product-jpeg')) return label;
+  return undefined;
+}
+
 async function keepCompositionAudit(path: string, mode: 'baseline' | 'native') {
-  const audit = (window as typeof window & { __abaiNativeCompositionQA?: { mode: string } }).__abaiNativeCompositionQA;
+  const audit = (window as typeof window & { __abaiNativeCompositionQA?: { mode: string; capture?: boolean } }).__abaiNativeCompositionQA;
   const expected = mode === 'baseline' ? ['baseline', 'product-baseline'] : ['native', 'product', 'product-jpeg'];
   if (!audit || !expected.includes(audit.mode)) return;
   const qa = await nativePlugin<{ keepFile(o: { path: string; name: string }): Promise<unknown> }>('ABAIQA');
-  await qa?.keepFile({ path, name: `compositor-${audit.mode === 'product-jpeg' ? 'jpeg' : mode}.mp4` });
+  await qa?.keepFile({ path, name: `compositor-${audit.capture ? 'short-' : ''}${audit.mode === 'product-jpeg' ? 'jpeg' : mode}.mp4` });
 }
 
 /** 逐格把畫布編成影片。回傳 null＝不是 App 或原生端做不到（呼叫端改走網頁的編碼） */
@@ -52,7 +58,7 @@ export async function encodeCanvasFramesNative(o: {
   if (!p) return null;
   const fps = Math.max(1, Math.min(120, o.fps));
   let id: number;
-  try { id = (await within(p.begin({ width: o.canvas.width, height: o.canvas.height, fps, bitrate: Math.max(1_000_000, o.bitrate || 10_000_000), codec: 'hevc' }), 8000, '開始編碼')).id; }
+  try { id = (await within(p.begin({ width: o.canvas.width, height: o.canvas.height, fps, bitrate: Math.max(1_000_000, o.bitrate || 10_000_000), codec: 'hevc', rawAudit: rawCompositionAudit('baseline') }), 8000, '開始編碼')).id; }
   catch { return null; }
   /* 流水線：畫第 i+1 格的同時，第 i 格在做 JPEG、轉碼、過橋、硬體編碼。
      以前每一格都要等上一格全部走完才開始畫，手機大部分時間在等。
@@ -220,7 +226,7 @@ export async function encodeNativeComposition(o: {
     const mid = videoFrameSize(o.video);
     if (!mid) return reject('找不到影片取樣尺寸');
     if (o.aborted()) return null;
-    id = (await within(p.begin({ width: W, height: H, fps: o.fps, bitrate: o.bitrate, codec: 'hevc' }), 8000, '開始影片合成')).id;
+    id = (await within(p.begin({ width: W, height: H, fps: o.fps, bitrate: o.bitrate, codec: 'hevc', rawAudit: rawCompositionAudit('jpeg') }), 8000, '開始影片合成')).id;
     await within(p.prepareComposition({ id, source, sourceWidth: mid.w, sourceHeight: mid.h, references, legacyJPEG: o.legacyJPEG }), 30000, '準備影片合成');
     for (let index = 0; index < o.frames; index++) {
       if (o.aborted()) return null;
