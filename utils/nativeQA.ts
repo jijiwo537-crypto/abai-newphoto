@@ -652,8 +652,8 @@ async function scenarioPro(run: string) {
       try {
         if (opt.enter) opt.enter(f); else click(await waitFor(() => findButton(entry!), 20000, '工具入口'));
         await settle();
-        if (prep) await prep();
-        click(await waitFor(() => findButton(/^儲存$/), 20000, '儲存按鈕'));
+        crumb('導入完成，開始操作'); if (prep) await prep();
+        crumb('按儲存'); click(await waitFor(() => findButton(/^儲存$/), 20000, '儲存按鈕'));
         const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
         await waitFor(() => findButton(done), 300000, '存檔完成');
         await sleep(1200);
@@ -1214,13 +1214,13 @@ async function scenarioPro(run: string) {
         return b && b.width > 4 ? [b.left + b.width / 2, b.top + b.height / 2] as const : null; };
       const tapCell = async (i: number, fx: number, fy: number) => { const p = cellAt(i); await tapAt(p ? p[0] : r.left + r.width * fx, p ? p[1] : r.top + r.height * fy); };
       for (const [i, fx, fy] of [[0, 0.25, 0.25], [1, 0.75, 0.25], [2, 0.25, 0.75], [3, 0.75, 0.75]]) {
-        await tapCell(i, fx, fy); await sleep(900);
+        crumb(`連按特效：選第 ${i + 1} 張`); await tapCell(i, fx, fy); await sleep(900);
         await tapCell(i, fx, fy); await sleep(900);
         const fl = named('濾鏡'); if (fl) { click(fl); await sleep(700); }
-        const f1 = named('F1'); if (f1) { click(f1); await sleep(1500); }
+        crumb(`連按特效：第 ${i + 1} 張套 F1`); const f1 = named('F1'); if (f1) { click(f1); await sleep(1500); }
         const tune = named('調節'); if (tune) { click(tune); await sleep(700); }
         const br = buttons().find(x => (x.textContent || '').includes('亮度')); if (br) { click(br); await sleep(600); }
-        const sl = visibleSliders()[0]; if (sl) await dragSlider(sl, 30);
+        crumb(`連按特效：第 ${i + 1} 張拖亮度`); const sl = visibleSliders()[0]; if (sl) await dragSlider(sl, 30);
         await sleep(800); lines.push(`照片 ${i + 1}${cellAt(i) ? '' : '（找不到格子，用固定位置）'}：濾鏡${f1 ? '✓' : '✗'} 調節${sl ? '✓' : '✗'}，可用 ${await memMB()}MB`);
       }
       if (!named('特效')) { await tapCell(0, 0.25, 0.25); await sleep(900); }
@@ -1228,7 +1228,7 @@ async function scenarioPro(run: string) {
       const ef = named('特效'); if (!ef) return { ok: false, detail: `找不到「特效」；${lines.join('；')}` };
       click(ef); await sleep(1200);
       const cards = [...document.querySelectorAll('[data-fx-card]')].filter(c => (c as HTMLElement).getBoundingClientRect().height > 0).slice(0, 8) as HTMLElement[];
-      for (const c of cards) { click(c); await sleep(1800); lines.push(`${c.getAttribute('data-fx-card') || '原圖'}：可用 ${await memMB()}MB`); }
+      for (const c of cards) { crumb(`連按特效：按 ${c.getAttribute('data-fx-card') || '原圖'}`); click(c); await sleep(1800); lines.push(`${c.getAttribute('data-fx-card') || '原圖'}：可用 ${await memMB()}MB`); }
       return { ok: cards.length >= 6, detail: `沒有閃退；${lines.join('；')}` };
     } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
     finally { await backHome(); await sleep(800); }
@@ -1291,12 +1291,12 @@ async function scenarioPro(run: string) {
     { id: 'collage48', name: '創意拼圖：3 張 4800 萬像素', run: tool(TOOL_ENTRY.collage, () => photos(3, { w: 8064, h: 6048 }), /拼下一張/, 1) },
     { id: 'collagePng', name: '創意拼圖：底圖＋去背 PNG', run: tool(TOOL_ENTRY.collage, async () => [...await photos(1), ...await photos(1, { w: 2000, h: 2000, png: true })], /拼下一張/, 1) },
     { id: 'editCollage', name: '編輯裡的拼圖：5 張＋無縫＋整體特效', run: tool(null, () => photos(5), /拼下一張/, 1, async () => {
-      await seamless();
+      crumb('編輯拼圖壓測：開無縫'); await seamless(); crumb('編輯拼圖壓測：無縫開好');
       const objTab = document.querySelector('[data-creative-tab="objedit"]') as HTMLElement | null, stage = document.querySelector('[data-creative-stage]') as HTMLElement | null;
       if (!objTab || !stage) throw new Error('找不到物件分頁');
       click(objTab); await sleep(800); const rc = stage.getBoundingClientRect(); await tapAt(5, rc.top + 20); await sleep(1000);
       if (!(await tapText(/^特效$/))) throw new Error('找不到特效分頁');
-      const c = document.querySelector('[data-fx-card="fxExposureSpill"]') as HTMLElement | null; if (!c) throw new Error('找不到整體特效卡'); click(c); await sleep(4000);
+      const c = document.querySelector('[data-fx-card="fxExposureSpill"]') as HTMLElement | null; if (!c) throw new Error('找不到整體特效卡'); crumb('編輯拼圖壓測：套整體特效'); click(c); await sleep(4000); crumb('編輯拼圖壓測：特效套好，接著存檔');
       const setting = document.querySelector('[data-creative-tab="setting"]') as HTMLElement | null; if (setting) { click(setting); await sleep(1200); }
     }, { enter: pickInto('collage') }) },
     { id: 'layout20', name: '跨頁拼圖：20 張', run: tool(TOOL_ENTRY.layout, () => photos(20), /拼下一組/, 1) },
