@@ -9,7 +9,7 @@
  *                 從相簿選第一張照片，進到工具畫面後記錄版面位置
  *   layoutvideo   跨頁拼圖選一段影片、按儲存，盯著輸出進度 */
 import { nativePlugin, fileSrc, rememberNativeFile, nativeVideoFile } from './nativeBridge';
-import { startFrameProbe, summarizeFrameWork } from './nativeQAFrameProbe';
+import { startFrameProbe, summarizeFrameWork, watchPhotoCanvas } from './nativeQAFrameProbe';
 import type { InspectTiledOriginal } from './tiledExport';
 
 interface QAApi { scenario(): Promise<{ scenario: string }>; log(o: { msg: string }): Promise<void>; assets?(): Promise<{ items: { name: string; path: string; size: number }[] }> }
@@ -750,6 +750,17 @@ async function scenarioPro(run: string) {
   const smooth = (f: Fluency) => f.median <= 18.5 && f.p90 <= 25 && f.first <= 50;
   const stats = (frames: number[]): Fluency => { const first = frames[0]; const s = [...frames].sort((a, b) => a - b); return { first, median: s[Math.floor(s.length / 2)], p90: s[Math.floor(s.length * 0.9)], max: s[s.length - 1] }; };
   const nextFrame = () => new Promise<void>(r => requestAnimationFrame(() => r()));
+  const frameTimestamp = () => new Promise<number>(resolve => requestAnimationFrame(resolve));
+  const measureCadence = (frames: number[], first: number, expected: number) => {
+    const average = frames.reduce((sum, gap) => sum + gap, 0) / frames.length;
+    const drops = frames.filter(gap => gap >= 25).length;
+    const consecutive = frames.some((gap, i) => i > 0 && gap >= 25 && frames[i - 1] >= 25);
+    const { p90 } = stats(frames);
+    const ok = frames.length === expected && average >= 16.2 && average <= 17.2
+      && drops / frames.length <= 0.02 && !consecutive && first <= 50;
+    return { ok, detail: `${frames.length} 格；按下到首格 ${first.toFixed(1)}ms；平均 ${average.toFixed(3)}ms；p90 ${p90.toFixed(3)}ms；至少 25ms ${drops} 格；連續掉格 ${consecutive ? '有' : '無'}` };
+  };
+
   const dragSlider = async (el: HTMLInputElement, n = 60, cadence?: { frames: number[]; first: number }): Promise<Fluency> => {
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     const min = +el.min || 0, max = +el.max || 100;
@@ -770,7 +781,7 @@ async function scenarioPro(run: string) {
     return stats(frames);
   };
   /* 版面滑桿透過透明觸控區接手。用與正式手勢一樣的 PointerEvent 路徑，量按下、事件處理、其後到下一格及放手。 */
-  const profileLayoutSlider = async (el: HTMLInputElement, n = 20): Promise<{ f: Fluency; detail: string } | null> => {
+  const profileLayoutSlider = async (el: HTMLInputElement, n = 20, photo?: Element) => {
     const pad = el.closest<HTMLElement>('.slider-wrap');
     if (!pad) return null;
     const r = el.getBoundingClientRect();
@@ -785,28 +796,36 @@ async function scenarioPro(run: string) {
       bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 26,
       isPrimary: true, button: 0, buttons: type === 'pointerup' || type === 'pointercancel' ? 0 : 1, clientX: cx, clientY: y,
     }));
-    const work = startFrameProbe();
-    const frames: number[] = [], handlers: number[] = [], after: number[] = [];
+    const render = photo && watchPhotoCanvas(photo);
+    let inputs = 0;
+    let firstInputAt: number | null = null;
+    const work = startFrameProbe(render && (canvas => {
+      if (inputs > 0) render.draw(canvas);
+    }));
+    const frames: number[] = [], handlers: number[] = [], after: number[] = [], rafGaps: number[] = [];
     const drawings: ReturnType<typeof work.end>[] = [];
-    let down = true, inputs = 0, hidden = document.hidden;
+    let down = true, hidden = document.hidden;
     const watchVisibility = () => { if (document.hidden) hidden = true; };
-    const gotInput = () => { inputs++; };
+    const gotInput = () => { firstInputAt ??= performance.now(); inputs++; };
     el.addEventListener('input', gotInput);
     document.addEventListener('visibilitychange', watchVisibility);
     try {
       const press = performance.now();
       pointer('pointerdown', startX);
       const pressMs = performance.now() - press;
-      await nextFrame();
-      let cx = startX;
+      let previousRaf = await frameTimestamp();
+      let cx = startX, first = 0;
       for (let i = 0; i < n; i++) {
         cx = x(0.2 + 0.6 * Math.abs(Math.sin(i / 10)));
         work.begin();
         const start = performance.now();
         pointer('pointermove', cx);
         const dispatched = performance.now();
-        await nextFrame();
+        const raf = await frameTimestamp();
         const end = performance.now();
+        rafGaps.push(raf - previousRaf);
+        previousRaf = raf;
+        if (i === 0) first = end - press;
         handlers.push(dispatched - start);
         after.push(end - dispatched);
         frames.push(end - start);
@@ -818,10 +837,11 @@ async function scenarioPro(run: string) {
       await nextFrame();
       if (hidden || inputs < 2 || !el.isConnected) return null;
       const f = stats(frames);
-      return { f, detail: `有效輸入 ${inputs}/${n}；按下 ${pressMs.toFixed(1)}ms，事件處理 p90 ${stats(handlers).p90.toFixed(1)}ms，其後至下一格 p90 ${stats(after).p90.toFixed(1)}ms，放手 ${releaseMs.toFixed(1)}ms；${summarizeFrameWork(drawings)}` };
+      return { f, press, firstInputAt, photoFrame: render?.result(press), cadence: measureCadence(rafGaps, first, n), detail: `有效輸入 ${inputs}/${n}；按下 ${pressMs.toFixed(1)}ms，事件處理 p90 ${stats(handlers).p90.toFixed(1)}ms，其後至下一格 p90 ${stats(after).p90.toFixed(1)}ms，放手 ${releaseMs.toFixed(1)}ms；${summarizeFrameWork(drawings)}` };
     } finally {
       if (down) pointer('pointercancel', startX);
       work.close();
+      render?.close();
       el.removeEventListener('input', gotInput);
       document.removeEventListener('visibilitychange', watchVisibility);
     }
@@ -859,15 +879,7 @@ async function scenarioPro(run: string) {
       const timing = await dragSlider(slider, 60, sample).finally(() => document.removeEventListener('visibilitychange', watchVisibility));
       if (backgrounded) throw new Error(`${name}測試期間離開前景，幀率無效`);
       note(`編輯器定向量測「${name}」${fmt(timing)}`);
-      const cadence = sample.frames;
-      const total = cadence.reduce((sum, gap) => sum + gap, 0);
-      const sorted = [...cadence].sort((a, b) => a - b);
-      const average = total / cadence.length;
-      const drops = cadence.filter(gap => gap >= 25).length;
-      const consecutive = cadence.some((gap, i) => i > 0 && gap >= 25 && cadence[i - 1] >= 25);
-      const ok = cadence.length === 60 && average >= 16.2 && average <= 17.2
-        && drops / cadence.length <= 0.02 && !consecutive && sample.first <= 50;
-      const detail = `${cadence.length} 格；按下到首格 ${sample.first.toFixed(1)}ms；平均 ${average.toFixed(3)}ms；p90 ${sorted[Math.floor(sorted.length * 0.9)].toFixed(3)}ms；至少 25ms ${drops} 格；連續掉格 ${consecutive ? '有' : '無'}`;
+      const { ok, detail } = measureCadence(sample.frames, sample.first, 60);
       note(`編輯器動畫影格時間戳「${name}」${detail}`);
       results.push({ name, timing, cadence: detail, ok });
     };
@@ -1014,8 +1026,14 @@ async function scenarioPro(run: string) {
     }
   };
 
-  const layoutPhotoSliders = async (): Promise<StepOut> => {
-    const files = await photos(4, { mixed: true });
+  const layoutPhotoSliders = async (optimized?: boolean, useExistingWarmup = false, compareTransition = false,
+    acceptance?: { files: File[]; capture: (name: string, slider: HTMLInputElement, photo: Element) => Promise<string> },
+  ): Promise<StepOut> => {
+    const { setLayoutToneAudit } = await import('./photoFx');
+    const audit: NonNullable<Parameters<typeof setLayoutToneAudit>[0]> = {
+      forceLegacy: optimized === false, cache: new Map(), samples: [],
+    };
+    const files = acceptance?.files ?? await photos(4, { mixed: true });
     (window as any).__abaiQAFiles = () => files;
     const results: string[] = [];
     let ok = true;
@@ -1026,32 +1044,64 @@ async function scenarioPro(run: string) {
         for (const layer of document.querySelectorAll('[data-floating-id]')) {
           const r = layer.getBoundingClientRect();
           const x = r.left + r.width / 2, y = r.top + r.height / 2;
-          if (layer === document.elementFromPoint(x, y)?.closest('[data-floating-id]')) return { x, y };
+          if (layer === document.elementFromPoint(x, y)?.closest('[data-floating-id]')) return { x, y, layer };
         }
         return null;
       }, 10000, '畫布上可點選的照片');
+      if (useExistingWarmup && optimized !== undefined) setLayoutToneAudit(audit);
       await tapAt(target.x, target.y);
       const edit = await waitFor(() => buttons().find(b => b.getAttribute('aria-label') === '編輯'), 5000, '跨頁拼圖編輯分頁');
       click(edit);
       const tune = await waitFor(() => buttons().find(b => b.textContent?.trim() === '調節'), 5000, '選中照片後的調節分頁');
       click(tune);
-      for (const name of ['亮度', '曝光', '對比']) {
+      const checks = compareTransition
+        ? [{ name: '亮度', label: '首次從原圖調整' }, { name: '亮度', label: '已有效果後再次調整' }]
+        : ['亮度', '曝光', '對比'].map(name => ({ name, label: name }));
+      for (const { name, label } of checks) {
         const tool = await waitFor(() => buttons().find(b => b.textContent?.trim().endsWith(name)), 5000, `照片調節「${name}」`);
         click(tool);
         // 調節共用一根滑桿，名稱顯示在選中的工具按鈕上。
         const slider = await waitFor(() => tool.querySelector('.scale-110')
           ? visibleSliders().find(sl => sl.closest('[data-adjust-slider]')) : null, 5000, `照片調節「${name}」滑桿`);
-        const result = await profileLayoutSlider(slider, 60);
-        if (!result || !smooth(result.f)) ok = false;
-        const detail = result ? `${fmt(result.f)}；${result.detail}` : '無有效拖曳樣本';
-        note(`跨頁拼圖照片調節「${name}」${detail}`);
-        results.push(`${name}：${detail}`);
+        const warmedBeforeFirstDrag = useExistingWarmup && results.length === 0 ? audit.samples.length : null;
+        audit.samples.length = 0;
+        if (compareTransition) audit.cache.clear(); // The second gesture must also build its first LUT.
+        const canvasesBefore = target.layer.querySelectorAll('canvas');
+        if (optimized !== undefined) setLayoutToneAudit(audit);
+        const began = performance.now();
+        const result = await profileLayoutSlider(slider, 60, target.layer);
+        const rendered = result?.photoFrame;
+        if (!result?.cadence.ok || rendered?.nextFrame == null || rendered.nextFrame > 50) ok = false;
+        const timing = rendered?.submitted == null || rendered.nextFrame == null
+          ? '未觀察到所選照片的畫布提交'
+          : `所選照片提交 ${rendered.submitted.toFixed(0)}ms、提交後可呈現 ${rendered.nextFrame.toFixed(0)}ms`;
+        const first = audit.samples[0];
+        const basicFrames = audit.samples.filter(frame => frame.basic).length;
+        if (acceptance && (audit.samples.length < 55 || basicFrames !== (optimized ? audit.samples.length : 0))) ok = false;
+        const route = acceptance ? `；原生入口專用色表 ${basicFrames}/${audit.samples.length} 格` : '';
+        const warmupDetail = warmedBeforeFirstDrag !== null
+          ? `；已有暖機樣本 ${warmedBeforeFirstDrag} 格`
+          : '';
+        const phases = first ? `；首格等待繪製／來源／色表／提交 ${Math.round(first.started - began)}/${first.source.toFixed(0)}/${first.bake.toFixed(0)}/${first.submit.toFixed(0)}ms；新色表 ${audit.samples.filter(frame => frame.missing).length}/${audit.samples.length} 格，中位 ${stats(audit.samples.map(frame => frame.bake)).median.toFixed(1)}ms` : '';
+        const transition = compareTransition && result && first && result.firstInputAt !== null
+          ? `；按下到輸入 ${(result.firstInputAt - result.press).toFixed(0)}ms，輸入到進入色彩管線 ${(first.started - result.firstInputAt).toFixed(0)}ms；拖動前畫布 ${canvasesBefore.length} 張，仍在圖層 ${Array.from(canvasesBefore).filter(canvas => target.layer.contains(canvas)).length} 張`
+          : '';
+        const detail = result ? `影格 ${result.cadence.detail}；${timing}；事件 ${fmt(result.f)}；${result.detail}${phases}${warmupDetail}${transition}${route}` : '無有效拖曳樣本';
+        note(`跨頁拼圖照片調節「${label}」${detail}`);
+        results.push(`${label}：${detail}`);
         await sleep(900);
+        if (acceptance) {
+          const result = await acceptance.capture(name, slider, target.layer);
+          results.push(result);
+          if (result.startsWith('✗')) ok = false;
+        }
+        if (optimized !== undefined) setLayoutToneAudit();
       }
       return { ok, detail: results.join('｜') };
     } catch (e) {
       return { ok: false, detail: [...results, String(e)].join('｜') };
     } finally {
+      setLayoutToneAudit();
       await backHome();
     }
   };
@@ -1204,7 +1254,7 @@ async function scenarioPro(run: string) {
     { id: 'realVideoLayout', name: '真實影片：跨頁拼圖（影片＋照片）存檔', run: needAssets(VIDEO_RE, '影片', realMedia(TOOL_ENTRY.layout, async () => [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 2)], true)) },
     { id: 'tuneEditCollage', name: '流暢度：編輯裡的拼圖，單張照片拖調節', run: photoTune(pickInto('collage')) },
     { id: 'tuneEditCollageGlobal', name: '流暢度：編輯裡的拼圖，先套整體濾鏡再拖單張調節', run: photoTune(pickInto('collage'), true) },
-    { id: 'layoutPhotoSliders', name: '流暢度：跨頁拼圖選中照片後拖亮度、曝光、對比', run: layoutPhotoSliders },
+    { id: 'layoutPhotoSliders', name: '流暢度：跨頁拼圖選中照片後拖亮度、曝光、對比', run: () => layoutPhotoSliders() },
     { id: 'nativeParity', name: '原生化：照片處理 網頁 vs 原生（ΔE2000，每一項調節／濾鏡／光學／特效）', run: async () => {
       const { runNativeParity } = await import('./nativeParityQA');
       const { FX_DEFS } = await import('./glEffects');
@@ -1235,6 +1285,74 @@ async function scenarioPro(run: string) {
   ];
   /* 只跑某幾項（除錯用）：pro-1-編號:deep,flow ＝只跑 id 開頭是 deep 或 flow 的 */
   const only = (run.split(':')[1] || '').split(',').filter(Boolean);
+  for (const test of ['layoutToneAudit', 'layoutToneWarmup']) {
+    if (!only.includes(test)) continue;
+    for (const optimized of [false, true]) steps.push({
+      id: `${test}-${optimized ? 'candidate' : 'baseline'}`,
+      name: `跨頁拼圖分段量測（${optimized ? '候選' : '基準'}）`,
+      run: () => layoutPhotoSliders(optimized, test === 'layoutToneWarmup'),
+    });
+  }
+  if (only.includes('layoutToneTransition')) steps.push({
+    id: 'layoutToneTransition',
+    name: '跨頁拼圖從原圖首次調整、與保留同一預覽再調整',
+    run: () => layoutPhotoSliders(false, true, true),
+  });
+  if (only.includes('layoutToneExact')) {
+    const snapshots = new Map<string, string>();
+    let samples: File[] | undefined;
+    for (const second of [false, true]) steps.push({
+      id: `layoutToneExact-${second ? 'second' : 'first'}`,
+      name: `跨頁拼圖原尺寸畫質與流暢度 A/B（第 ${second ? '2' : '1'} 組）`,
+      run: async () => {
+        const round = st.current?.round ?? 1;
+        const optimized = round % 2 === 1 ? second : !second;
+        const optimizedLabel = optimized ? '專用色表' : '基準';
+        samples ??= await real(/^qa-f1-[1-5]\.jpg$/i, 4);
+        if (samples.length !== 4) return { ok: false, detail: `需要 4 張指定實拍 JPG，目前 ${samples.length} 張` };
+        const capture = async (name: string, slider: HTMLInputElement, photo: Element) => {
+          const canvas = Array.from(photo.querySelectorAll('canvas')).reverse().find(c =>
+            c.width > 1 && c.height > 1 && c.getBoundingClientRect().width > 0);
+          if (!canvas) return `✗ ${name} 找不到調節後的預覽畫布`;
+          const copy = document.createElement('canvas');
+          const rect = canvas.getBoundingClientRect();
+          try {
+            copy.width = canvas.width; copy.height = canvas.height;
+            const ctx = copy.getContext('2d', { colorSpace: 'display-p3' });
+            if (!ctx) return `✗ ${name} 無法讀取預覽畫布`;
+            ctx.drawImage(canvas, 0, 0);
+            const pixels = ctx.getImageData(0, 0, copy.width, copy.height).data;
+            if (!pixels[3] || !pixels[(pixels.length >>> 1) | 3]) return `✗ ${name} 預覽未讀到照片像素`;
+            const hash = await crypto.subtle.digest('SHA-256', new Uint8Array(pixels.buffer));
+            const hex = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+            const key = `${round}|${name}`;
+            const signature = `${slider.value}|${copy.width}×${copy.height}|${rect.x},${rect.y},${rect.width},${rect.height}|${hex}`;
+            if (!second) { snapshots.set(key, signature); return `${name} 預覽 ${signature}`; }
+            const same = snapshots.get(key) === signature;
+            snapshots.delete(key);
+            return `${same ? '✓' : '✗'} ${name} 預覽原尺寸像素、位置與滑桿值${same ? '一致' : '不同'}（${signature}）`;
+          } finally { copy.width = copy.height = 1; }
+        };
+        const result = await layoutPhotoSliders(optimized, true, false, { files: samples, capture });
+        return { ...result, detail: `${optimizedLabel}；${result.detail}` };
+      },
+    });
+  }
+  if (only.includes('layout916')) steps.push({
+    id: 'layout916', name: '跨頁拼圖：9:16 高解析度匯出',
+    run: tool(TOOL_ENTRY.layout, () => photos(2, { w: 8064, h: 6048 }), /拼下一組/, 1, async () => {
+      const panel = await waitFor(() => document.querySelector('[data-page-ratio-panel]'), 5000, '比例面板');
+      const pick = (label: string) => {
+        const button = [...panel.querySelectorAll('button')].find(el => el.textContent?.trim() === label);
+        if (!button) throw new Error('找不到比例：' + label);
+        click(button);
+      };
+      pick('直式');
+      await sleep(300);
+      pick('9:16');
+      await sleep(700);
+    }),
+  });
   if (only.some(id => id.startsWith('rawAndVideoStress'))) {
     const rawAuditWindow = window as Window & { __abaiRawExportAudit?: {
       format: 'png' | 'jpg' | 'heic';

@@ -3,7 +3,7 @@ type Phase = '2D' | '讀回' | '上傳' | 'GL 繪圖';
 type Sample = { count: number; ms: number };
 type FrameWork = Partial<Record<Phase, Sample>>;
 
-export function startFrameProbe() {
+export function startFrameProbe(onCanvasDraw?: (canvas: HTMLCanvasElement) => void) {
   let frame: FrameWork | null = null;
   const restore: (() => void)[] = [];
   const instruments = new Map<object, Set<string>>();
@@ -23,12 +23,17 @@ export function startFrameProbe() {
       if (patched.has(method)) continue;
       patched.add(method);
       const original = desc.value;
-      Object.defineProperty(proto, method, { ...desc, value(this: unknown, ...args: unknown[]) {
+      Object.defineProperty(proto, method, { ...desc, value(this: { canvas?: unknown }, ...args: unknown[]) {
         if (!frame) return original.apply(this, args);
         const sample = frame[phase] ??= { count: 0, ms: 0 };
         const start = performance.now();
-        try { return original.apply(this, args); }
-        finally { sample.ms += performance.now() - start; sample.count++; }
+        try {
+          const result = original.apply(this, args);
+          if (onCanvasDraw && (method === 'drawImage' || phase === 'GL 繪圖') && this.canvas instanceof HTMLCanvasElement) {
+            onCanvasDraw(this.canvas);
+          }
+          return result;
+        } finally { sample.ms += performance.now() - start; sample.count++; }
       } });
       const descriptor = desc;
       restore.push(() => Object.defineProperty(proto, method, descriptor));
@@ -65,4 +70,41 @@ export function summarizeFrameWork(frames: FrameWork[]): string {
     const calls = active.reduce((n, sample) => n + sample.count, 0);
     return [`${phase} ${calls} 次／${active.length} 格，呼叫 p90 ${sorted[Math.floor(sorted.length * .9)].toFixed(1)}ms`];
   }).join('；') || '未觀察到 Canvas／WebGL 呼叫';
+}
+
+// This observes selected photo canvas submission. The next rAF is a
+// compositor opportunity, not a physical screen presentation timestamp.
+export function watchPhotoCanvas(photo: Element) {
+  const draws = new WeakMap<HTMLCanvasElement, number>();
+  let submitted = 0;
+  let nextFrame = 0;
+  let callback = 0;
+  const record = (canvas: HTMLCanvasElement, time: number) => {
+    if (submitted || !photo.contains(canvas)) return;
+    submitted = time;
+    callback = requestAnimationFrame(() => { nextFrame = performance.now(); });
+  };
+  const observer = new MutationObserver(records => {
+    for (const mutation of records) for (const node of mutation.addedNodes) {
+      if (!(node instanceof HTMLCanvasElement)) continue;
+      const time = draws.get(node);
+      if (time !== undefined) record(node, time);
+    }
+  });
+  observer.observe(photo, { childList: true, subtree: true });
+  return {
+    draw(canvas: HTMLCanvasElement) {
+      if (submitted) return;
+      const now = performance.now();
+      draws.set(canvas, now);
+      record(canvas, now);
+    },
+    result(start: number) {
+      return { submitted: submitted ? submitted - start : null, nextFrame: nextFrame ? nextFrame - start : null };
+    },
+    close() {
+      observer.disconnect();
+      cancelAnimationFrame(callback);
+    },
+  };
 }

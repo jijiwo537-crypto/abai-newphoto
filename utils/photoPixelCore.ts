@@ -1,5 +1,5 @@
 import type { EditorParams } from '../components/ImageEditor';
-import { makeToneStage, applyToneStage, applySaturation, makeToneFast, vibranceGain } from './photoToneMath';
+import { makeToneStage, applyToneStage, applySaturation, makeToneFast, vibranceGain, type ToneParams } from './photoToneMath';
 import { makeGrade, applyGrade } from './colorGrade';
 import { makeLocalApplier, type LocalBase } from './localTone';
 const HSL_MAX_HUE_SHIFT=15,HSL_MAX_SAT=.5,HSL_MAX_LUM=.1;
@@ -32,6 +32,127 @@ export function bakePixelMaster(p:EditorParams,film:{data:Uint8ClampedArray;size
  const result=new Float32Array(32768*4);
  for(let i=0;i<32768;i++){result[i*4]=masterLUT_R[i]/255;result[i*4+1]=masterLUT_G[i]/255;result[i*4+2]=masterLUT_B[i]/255;result[i*4+3]=1;}
  return result;
+}
+
+// With no channel-specific stages, the same three input levels can be
+// evaluated once; each RGB permutation uses the corresponding output order.
+function bakeSymmetricToneGrid(grid: Float32Array, tone: ReturnType<typeof makeToneFast>) {
+  const rgb = new Float32Array(3);
+  const write = (r: number, g: number, b: number, rv: number, gv: number, bv: number) => {
+    const index = (b << 10) | (g << 5) | r;
+    masterLUT_R[index] = rv;
+    masterLUT_G[index] = gv;
+    masterLUT_B[index] = bv;
+  };
+  for (let hi = 0; hi < 32; hi++) {
+    for (let mid = 0; mid <= hi; mid++) {
+      for (let lo = 0; lo <= mid; lo++) {
+        tone.applyLinear(grid[hi], grid[mid], grid[lo], rgb);
+        const h = rgb[0], m = rgb[1], l = rgb[2];
+        write(hi, mid, lo, h, m, l);
+        write(hi, lo, mid, h, l, m);
+        write(mid, hi, lo, m, h, l);
+        write(mid, lo, hi, m, l, h);
+        write(lo, hi, mid, l, h, m);
+        write(lo, mid, hi, l, m, h);
+      }
+    }
+  }
+}
+
+const basicToneCubeEdge = 33;
+// The original pipeline receives makeIdentityGrid(33)'s rounded 8-bit
+// samples and uses this same rounded 31 / 255 multiplier.
+const cubeSample = Float64Array.from({ length: basicToneCubeEdge }, (_, i) =>
+  Math.round(i * (255 / (basicToneCubeEdge - 1))) * 0.12156862745);
+const cubePixel = (r: number, g: number, b: number) => (b * basicToneCubeEdge + g) * basicToneCubeEdge + r;
+
+function writeToneTexel(output: Uint8ClampedArray, index: number, r: number, g: number, b: number) {
+  const dither = ditherTable[index & 4095];
+  const dst = index * 4;
+  output[dst] = r + dither;
+  output[dst + 1] = g + dither;
+  output[dst + 2] = b + dither;
+  output[dst + 3] = 255;
+}
+
+/** Exact RGBA8 preview table for brightness, exposure and contrast alone.
+ * Uses the original tone functions, 32³ intermediate precision, tetrahedral
+ * interpolation order and per-texel dithering. All other effects use processPixels.
+ */
+export function bakeBasicToneCube(p: Pick<ToneParams, 'brightness' | 'exposure' | 'contrast'>): Uint8Array {
+  const stage = makeToneStage({
+    brightness: p.brightness, exposure: p.exposure, contrast: p.contrast,
+    temp: 0, tint: 0, sat: 0, shadows: 0, highlights: 0,
+  });
+  const tone = makeToneFast(stage);
+  const levels = Float32Array.from({ length: 32 }, (_, i) => tone.toLinear(i * 255 / 31));
+  const output = new Uint8ClampedArray(basicToneCubeEdge ** 3 * 4);
+  if (!stage.tone && stage.peak <= 1) {
+    // The existing independent-channel path uses all 33 rounded inputs,
+    // with one-dimensional linear interpolation of the 32 tone samples.
+    const ramp = new Float32Array(32);
+    const rgb = new Float32Array(3);
+    for (let i = 0; i < ramp.length; i++) {
+      tone.applyLinear(levels[i], levels[i], levels[i], rgb);
+      ramp[i] = rgb[0];
+    }
+    const samples = cubeSample.map(position => {
+      const low = position | 0;
+      const fraction = position - low;
+      return ramp[low] * (1 - fraction) + ramp[Math.min(low + 1, 31)] * fraction;
+    });
+    let index = 0;
+    for (const blue of samples) {
+      for (const green of samples) {
+        for (const red of samples) writeToneTexel(output, index++, red, green, blue);
+      }
+    }
+    return new Uint8Array(output.buffer);
+  }
+
+  bakeSymmetricToneGrid(levels, tone);
+  for (let r = 0; r < basicToneCubeEdge; r++) {
+    const rf = cubeSample[r], r0 = rf | 0, dr = rf - r0, rStep = r0 === 31 ? 0 : 1;
+    for (let g = 0; g <= r; g++) {
+      const gf = cubeSample[g], g0 = gf | 0, dg = gf - g0, gStep = g0 === 31 ? 0 : 32;
+      for (let b = 0; b <= g; b++) {
+        const bf = cubeSample[b], b0 = bf | 0, db = bf - b0, bStep = b0 === 31 ? 0 : 1024;
+        const low = (b0 << 10) | (g0 << 5) | r0;
+        const high = low + rStep + gStep + bStep;
+        // Crossing the axes in descending order of their fractional parts
+        // picks the same four vertices as the general tetrahedral sampler.
+        let firstStep: number, secondStep: number, highFraction: number, middle: number, lowFraction: number;
+        if (dr > dg) {
+          if (dg > db) {
+            firstStep = rStep; secondStep = gStep; highFraction = dr; middle = dg; lowFraction = db;
+          } else if (dr > db) {
+            firstStep = rStep; secondStep = bStep; highFraction = dr; middle = db; lowFraction = dg;
+          } else {
+            firstStep = bStep; secondStep = rStep; highFraction = db; middle = dr; lowFraction = dg;
+          }
+        } else if (db > dg) {
+          firstStep = bStep; secondStep = gStep; highFraction = db; middle = dg; lowFraction = dr;
+        } else if (db > dr) {
+          firstStep = gStep; secondStep = bStep; highFraction = dg; middle = db; lowFraction = dr;
+        } else {
+          firstStep = gStep; secondStep = rStep; highFraction = dg; middle = dr; lowFraction = db;
+        }
+        const first = low + firstStep, second = first + secondStep;
+        const w0 = 1 - highFraction, w1 = highFraction - middle, w2 = middle - lowFraction, w3 = lowFraction;
+        const red = masterLUT_R[low] * w0 + masterLUT_R[first] * w1 + masterLUT_R[second] * w2 + masterLUT_R[high] * w3;
+        const green = masterLUT_G[low] * w0 + masterLUT_G[first] * w1 + masterLUT_G[second] * w2 + masterLUT_G[high] * w3;
+        const blue = masterLUT_B[low] * w0 + masterLUT_B[first] * w1 + masterLUT_B[second] * w2 + masterLUT_B[high] * w3;
+        writeToneTexel(output, cubePixel(r, g, b), red, green, blue);
+        if (g !== b) writeToneTexel(output, cubePixel(r, b, g), red, blue, green);
+        if (r !== g) writeToneTexel(output, cubePixel(g, r, b), green, red, blue);
+        if (r !== b && r !== g) writeToneTexel(output, cubePixel(g, b, r), green, blue, red);
+        if (r !== b && g !== b) writeToneTexel(output, cubePixel(b, r, g), blue, red, green);
+        if (r !== b && g !== b) writeToneTexel(output, cubePixel(b, g, r), blue, green, red);
+      }
+    }
+  }
+  return new Uint8Array(output.buffer);
 }
 
 export const processPixels = (

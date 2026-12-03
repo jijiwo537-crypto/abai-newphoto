@@ -18,6 +18,7 @@ import {
 import { applyGlEffects, hasActiveFx, FX_DEFS, disposeFxSurface, compactFxSurface, warmFx, warmFxScene, composeFxScene, invalidateFxSurface, presentFxSource, type FxScene } from './glEffects';
 import type {FxColourInput} from './fxColourInput';
 import {highlightHistogram,selectHighlights,highlightWeight,luminanceBin} from './highlightSelection';
+import { bakeBasicToneCube } from './photoPixelCore';
 import { bakeColorLut, bakedToTexture } from './lutBake';
 import { copyPixelDither } from './photoPixelCore';
 import { LutGpu } from './lutGpu';
@@ -124,7 +125,31 @@ function sourcePixels(source:CanvasImageSource,w:number,h:number,key:string):Uin
   g.clearRect(0,0,w,h);g.drawImage(source,0,0,w,h);const px=new Uint8ClampedArray(g.getImageData(0,0,w,h).data);
   c.width=c.height=1;putSrcPx(key,{px,scratch:null,plain:null});return px;
 }
-function surfaceColourImage(canvas:HTMLCanvasElement,source:CanvasImageSource,w:number,h:number,fx:PhotoFx,residentStrength:boolean,keyed=false):GpuImage|null{
+let layoutPhotoTonePreview = false;
+
+// The App has one editor view. Release the optimisation with the layout view,
+// so other tools, exports and the site keep their current rendering path.
+export function enableLayoutPhotoTonePreview() {
+  layoutPhotoTonePreview = true;
+  return () => { layoutPhotoTonePreview = false; };
+}
+
+type LayoutToneSample = { started: number; source: number; bake: number; submit: number; missing: boolean; basic: boolean };
+type LayoutToneAudit = { forceLegacy: boolean; cache: Map<string, Uint8Array>; samples: LayoutToneSample[] };
+let layoutToneAudit: LayoutToneAudit | undefined;
+export function setLayoutToneAudit(audit?: LayoutToneAudit) { layoutToneAudit = audit; }
+
+function surfaceColourImage(canvas:HTMLCanvasElement,source:CanvasImageSource,w:number,h:number,fx:PhotoFx,residentStrength:boolean,keyed=false,photoPreview=false):GpuImage|null{
+  const basicPreview = photoPreview && (layoutPhotoTonePreview || layoutToneAudit) &&
+    source instanceof HTMLImageElement &&
+    Object.entries(fx).every(([key, value]) => {
+      if (!value) return true;
+      return (key === 'brightness' || key === 'exposure' || key === 'contrast')
+        && typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 100;
+    });
+  const audit = basicPreview ? layoutToneAudit : undefined;
+  const useBasicCube = basicPreview && layoutPhotoTonePreview && !audit?.forceLegacy;
+  const started = audit ? performance.now() : 0;
   let g=surfaceGpus.get(canvas);
   if(g===undefined||g?.lost){try{const gl=surfaceGl(canvas);g=isWebgl2(gl)?LutGpu.createOn(gl):null;}catch{g=null;}surfaceGpus.set(canvas,g);}
   if(!g||!g.fits(w,h)){realizeGlow(source);return null;}
@@ -158,7 +183,11 @@ function surfaceColourImage(canvas:HTMLCanvasElement,source:CanvasImageSource,w:
       const direct=(glowedCanvases.has(source as object)||directSources.has(source as object))&&g.setSourceImage(source as HTMLCanvasElement,w,h);
       if(!direct){const px=sourcePixels(source,w,h,key);if(!px||!g.setSource(px,w,h))return null;}
       gpuSourceKeys.set(g,key);}
-    const baseLut=new Uint8Array(256);generateBaseCorrectionLut(p.exposure,p.contrast,p.brightness,baseLut);
+    const beforeBake = audit ? performance.now() : 0;
+    let missing = false;
+    let afterBake = beforeBake;
+    const baseLut = new Uint8Array(useBasicCube ? 0 : 256);
+    if (!useBasicCube) generateBaseCorrectionLut(p.exposure,p.contrast,p.brightness,baseLut);
     g.setFront(null);
     if(residentStrength&&lut&&p.hsl.every(b=>!b.h&&!b.s&&!b.l)){
       // 跟 gpuColorChain 常駐路線一樣的端點和權重
@@ -174,18 +203,29 @@ function surfaceColourImage(canvas:HTMLCanvasElement,source:CanvasImageSource,w:
       const colorKey=colorKeyOf(fx);
       const bake=(film:Uint8ClampedArray|null,filmSize:number)=>{
         const bakeKey=colorKey+'|'+(film?srcToken(film):'none')+'|'+filmSize;
-        let texture=lruGet(colorBakeCache,bakeKey);
+        const cache = audit?.cache ?? colorBakeCache;
+        let texture=lruGet(cache,bakeKey);
         if(!texture){
-          texture=bakedToTexture(bakeColorLut((a,d,ww,hh)=>processPixels(a,d,ww,hh,p,film,filmSize,baseLut,null,false,IDENTITY_CURVE_LUTS),33));
-          colorBakeCache.set(bakeKey,texture);while(colorBakeCache.size>COLOR_BAKE_MAX)colorBakeCache.delete(colorBakeCache.keys().next().value!);
+          missing = true;
+          if (useBasicCube) {
+            texture = bakeBasicToneCube(p);
+          } else {
+            texture=bakedToTexture(bakeColorLut((a,d,ww,hh)=>processPixels(a,d,ww,hh,p,film,filmSize,baseLut,null,false,IDENTITY_CURVE_LUTS),33));
+          }
+          cache.set(bakeKey,texture);while(cache.size>COLOR_BAKE_MAX)cache.delete(cache.keys().next().value!);
         }
         return texture;
       };
       const full=bake(lut?lut.data:null,lut?lut.size:0);
+      if (audit) afterBake = performance.now();
       if(lut&&amount<1){if(!g.setLutMix(full,bake(null,0),33,amount))return null;}
       else if(!g.setLut(full,33,true))return null;
     }
-    return g.drawImage(glowTex);
+    const result = g.drawImage(glowTex);
+    if (audit && result && audit.samples.length < 180) {
+      audit.samples.push({ started, source: beforeBake - started, bake: afterBake - beforeBake, submit: performance.now() - afterBake, missing, basic: useBasicCube });
+    }
+    return result;
   }catch{realizeGlow(source);return null;}
 }
 /* ── 發光在 GPU 上算、直接交給顏色那一段 ─────────────────────────────
@@ -1038,7 +1078,8 @@ function applyPhotoFxRaw(
   if(opts?.gpuSurface&&opts.cacheSource&&!opts.scene&&!colourOnly&&!hasActiveFx(fx)&&!(fx as any).fxLowfi
     &&![fx.soft,fx.fringeIntensity,fx.leakOpacity,fx.blur,fx.colorNoise,fx.vignette].some(Boolean)){
     const record:EffectInput=retained||inputRecord(out);
-    const image=surfaceColourImage(record.surface,source,oW,oH,fx,!!opts?.liveStrength);
+    const photoPreview = !!opts.out && !opts.fast && !opts.liveStrength;
+    const image=surfaceColourImage(record.surface,source,oW,oH,fx,!!opts.liveStrength,false,photoPreview);
     if(image&&presentFxSource(record.source.getContext('2d')!,oW,oH,record.surface,image)){
       record.key='';record.viaImage=true;record.colourInput=undefined;record.rawKey=undefined;effectInputs.set(out,record);
       return record.surface;
