@@ -60,6 +60,7 @@ export async function nativeRawAvailable(): Promise<boolean> {
 
 /** File → base64（不含前綴）。大檔案要用分段，避免爆掉呼叫堆疊。 */
 async function toBase64(file: File): Promise<string> {
+  file = await (await import('./nativeBridge')).hydrateNativeFile(file);
   const buf = new Uint8Array(await file.arrayBuffer());
   let s = '';
   const CH = 0x8000;                 // 一次 32K，超過會踩到參數數量上限

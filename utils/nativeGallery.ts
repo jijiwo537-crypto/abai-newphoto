@@ -6,6 +6,7 @@
  *   回傳 null  ：用不了這個相簿（不是 App、這版 App 沒有、或使用者選擇改用系統選擇器）
  * 網頁版完全不會載入這支。 */
 import { nativePlugin, fileSrc, rememberNativeFile, isVideoItem, nativeVideoFile } from './nativeBridge';
+import { isRawFile } from './fileTypes';
 
 export type GalleryFilter = 'images' | 'videos' | 'any';
 export type LibraryStatus = 'authorized' | 'limited' | 'denied' | 'restricted' | 'notDetermined';
@@ -156,6 +157,13 @@ export async function exportAssets(ids: string[]): Promise<File[]> {
   for (const it of items) {
     try {
       if (isVideoItem(it)) { files.push(nativeVideoFile(it)); continue; }
+      /* RAW 不讀進網頁：一張幾十 MB，一次導入好幾張時網頁記憶體會直接爆（創意拼圖三張 RAW 導入就閃退）。
+         沖洗都由原生照路徑做；萬一要走網頁的後備路線，再用 hydrateNativeFile 讀 */
+      if (isRawFile(it.name || '')) {
+        const f = new File([], it.name || 'photo.dng', { type: it.type || 'image/x-adobe-dng', lastModified: Date.now() });
+        rememberNativeFile(f, it.path, it.assetId);
+        files.push(f); continue;
+      }
       const res = await fetch(fileSrc(it.path));
       if (!res.ok) throw new Error(`${it.name || '檔案'} 讀檔失敗（${res.status}）`);
       const blob = await res.blob();

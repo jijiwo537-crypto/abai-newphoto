@@ -3178,7 +3178,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           if (src.startsWith('blob:')) ownedUrls.current.add(src);
           picked.push({ src, type: 'image/jpeg' });
         } catch {
-          picked.push({ src: ownUrl(item), type: item.type });
+          picked.push({ src: ownUrl(await (await import('../utils/nativeBridge')).hydrateNativeFile(item)), type: item.type });
         }
         continue;
       }

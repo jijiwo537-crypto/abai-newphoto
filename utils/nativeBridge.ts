@@ -87,6 +87,21 @@ export const nativeAssetIdOf = (src: string | Blob | null | undefined): string |
    記下它在原生端的路徑；播放、縮圖都直接讀那個檔（見 loadVideoEl、videoPoster）。 */
 export const isVideoItem = (it: { name?: string; type?: string }) =>
   (it.type || '').startsWith('video/') || /\.(mov|mp4|m4v|3gp|avi|mkv|hevc|webm)$/i.test(it.name || '');
+/** 相簿選的 RAW 先只給「空殼」File（見 nativeGallery.exportAssets），平常都由原生照路徑沖。
+ *  少數真的要讀位元組的後備路線（網頁解 RAW、讀 EXIF）才在這裡把內容讀進來；不是空殼就原樣回傳 */
+export async function hydrateNativeFile(f: File): Promise<File> {
+  if (f.size > 0) return f;
+  const info = fileInfo.get(f);
+  if (!info) return f;
+  try {
+    const res = await fetch(fileSrc(info.path));
+    if (!res.ok) return f;
+    const blob = await res.blob();
+    const full = new File([blob], f.name, { type: f.type || blob.type, lastModified: f.lastModified });
+    rememberNativeFile(full, info.path, info.assetId);
+    return full;
+  } catch { return f; }
+}
 export const nativeVideoFile = (it: { path: string; name?: string; type?: string; assetId?: string }) => {
   const f = new File([], it.name || 'video.mov', { type: it.type || 'video/quicktime', lastModified: Date.now() });
   rememberNativeFile(f, it.path, it.assetId);

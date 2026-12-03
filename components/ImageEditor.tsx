@@ -1821,7 +1821,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       try {
         let tags: any = null;
         if (originalFile) {
-          tags = await ExifReader.load(originalFile);
+          tags = await ExifReader.load(await (await import('../utils/nativeBridge')).hydrateNativeFile(originalFile));
         } else if (imageSrc && !imageSrc.startsWith('data:')) {
           tags = await ExifReader.load(imageSrc);
         }

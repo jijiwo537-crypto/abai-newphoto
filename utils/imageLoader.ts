@@ -70,6 +70,7 @@ function getJpegSizeFromRaw(bytes: Uint8Array, start: number): number {
 }
 
 async function extractLargestJpegFromRaw(file: File, onPreview?: (url: string) => void): Promise<string | null> {
+  file = await (await import('./nativeBridge')).hydrateNativeFile(file);
   const buffer = await file.arrayBuffer();
   const bytes = new Uint8Array(buffer);
   
@@ -150,6 +151,8 @@ export async function processImageFile(file: File, onPreview?: (url: string) => 
     if (dev === TIMEOUT) throw new Error('RAW 解析逾時');
     if (dev) return dev;
   }
+  /* 原生沖不出來：後面的網頁路線要真的位元組（相簿來的 RAW 是空殼） */
+  file = await (await import('./nativeBridge')).hydrateNativeFile(file);
   // 1. 先看瀏覽器能不能直接顯示這個檔
   try {
     const nativeUrl = URL.createObjectURL(file);
@@ -310,7 +313,7 @@ export async function normalizeImageFiles(
   const out: File[] = [];
   for (const f of files) {
     try { out.push(await normalizeImageFile(f, onPreview)); }
-    catch { out.push(f); }
+    catch { out.push(await (await import('./nativeBridge')).hydrateNativeFile(f)); }
   }
   return out;
 }

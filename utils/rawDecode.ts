@@ -136,6 +136,7 @@ export async function decodeRaw(
   let lib: any = null;
   try {
     const LibRaw = await getLibRaw();
+    file = await (await import('./nativeBridge')).hydrateNativeFile(file);
     const bytes = new Uint8Array(await file.arrayBuffer());
     lib = new LibRaw();
 
