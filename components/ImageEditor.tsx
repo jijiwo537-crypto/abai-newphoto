@@ -9244,6 +9244,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                stamp：日期沒有在原生那一次印到、要另外印（網頁自己編碼的那幾張） */
             type Entry = { show: string; save: string; stamp: boolean; route?: string };
             const saveT0 = performance.now();
+            /* 實機量測（寫進穩定性紀錄）：每張的網頁計算、原生收尾各花多少毫秒，找存檔慢在哪一段 */
+            const saveTiming: Record<number, { web?: number; native?: number; px?: string }> = {};
             dropNativeOuts();
             const srcs = srcListRef.current;
             const nfmt = exportFormat === 'heic' ? 'heic10' : exportFormat === 'jpg' ? 'jpeg' : 'png';
@@ -9301,6 +9303,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 let rawFullPath: string | undefined;
                 try {
                   /* ② 網頁算成品。RAW：用這一張自己的參數從 RAW 原尺寸沖一張給網頁畫 */
+                  const tWeb0 = performance.now();
                   const { img, made, rawFull } = await webPhase(async () => {
                     const rawFull = ri ? await rawFullFor(ri, p) : null;
                     rawFullPath = rawFull ? nativePathOf(rawFull) : undefined;
@@ -9315,6 +9318,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                   });
                   /* 像素已經交給原生了：這張解好的原圖（一張 1200 萬像素就 48MB）馬上放掉，
                      不要在原生編碼的這段時間還佔著（批量時下一張已經要開始解了）。原生萬一失敗，下面再解一次 */
+                  const tWeb1 = performance.now();
+                  saveTiming[i] = { web: Math.round(tWeb1 - tWeb0), px: `${img.naturalWidth || img.width}×${img.naturalHeight || img.height}` };
                   let im: HTMLImageElement | null = img;
                   if (made?.path && img !== originalImgRef.current) { try { img.src = ''; } catch { /* 放不掉就算了 */ } im = null; }
                   const imgAgain = async () => im || (im = rawFull ? await loadImg(rawFull) : await loadFullImg(srcs[i], null));
@@ -9329,6 +9334,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                     } finally {
                       if (made.path) void nativeImage().then(n => n?.remove({ path: made.path! })).catch(() => {});
                     }
+                    saveTiming[i].native = Math.round(performance.now() - tWeb1);
                     if (res) { if (made.url) revokeUrls([made.url]); return { ...fromNative(res), route: made.path ? 'pixels' : 'png' }; }
                     /* 原生全部失敗（理論上不會）：PNG 直接用網頁的成品，其他格式往下由網頁編碼 */
                     if (made.url && exportFormat === 'png') return { show: made.url, save: made.url, stamp: true };
@@ -9378,6 +9384,10 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
             const out = entries.map(e => e.show);
             const encoded = entries.map(e => e.save);
             /* 實機量測：每一張走哪條路、整批花多久（Safari 網頁檢閱器看得到） */
+            try {
+              const detail = entries.map((e, k) => { const t = saveTiming[k]; return `${e.route || 'web'}${t ? `（${t.px}，網頁 ${t.web}ms${t.native != null ? `、原生 ${t.native}ms` : ''}）` : ''}`; }).join('；');
+              void import('../utils/stability').then(m => m.stabilityLog(`修圖存檔：${entries.length} 張共 ${Math.round(performance.now() - saveT0)}ms；${detail}`)).catch(() => {});
+            } catch { /* 只是記錄 */ }
             try { console.info(`[abai-save] ${entries.length} 張 ${Math.round(performance.now() - saveT0)}ms lanes=${lanes}`, entries.map(e => e.route || 'web').join(',')); } catch { /* 只是記錄 */ }
             /* 網頁自己編碼的那幾張：日期另外印（App 裡原生那一次已經印好的不重複印） */
             if (stampDate) {
