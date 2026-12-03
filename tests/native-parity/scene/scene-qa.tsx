@@ -71,8 +71,21 @@ async function testVideo(): Promise<File> {
   return new File([new Blob(chunks, { type: 'video/webm' })], 'test.webm', { type: 'video/webm' });
 }
 const baseFile = params.has('video') ? await testVideo() : files[0];
-createRoot(document.getElementById('root')!).render(
-  <CollageTool onHome={() => {}} onImportNew={() => {}} initialFile={baseFile} initialExtras={st.multi ? files.slice(1, 3) : []} initialState={st} />
+/* 簡易拼圖用：細節多的大照片（細線、小字），模糊或位移一看就知道 */
+const detailFiles: File[] = [];
+if (params.has('simple')) for (const [i, color] of colors.entries()) {
+  const c = document.createElement('canvas'); c.width = 4000; c.height = 3000; const g = c.getContext('2d')!;
+  g.fillStyle = color; g.fillRect(0, 0, 4000, 3000); g.strokeStyle = '#fff'; g.lineWidth = 3;
+  for (let x = 0; x < 4000; x += 24) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 600, 3000); g.stroke(); }
+  g.fillStyle = '#000'; g.font = 'bold 60px sans-serif';
+  for (let y = 80; y < 3000; y += 160) for (let x = 40; x < 4000; x += 500) g.fillText(`ABAI ${i}`, x, y);
+  const blob = await new Promise<Blob>(r => c.toBlob(b => r(b!), 'image/jpeg', 0.92));
+  detailFiles.push(new File([blob], `d${i}.jpg`, { type: 'image/jpeg' }));
+}
+/* ?simple：編輯裡的拼圖（簡易拼圖），跟 App 一樣只給照片、不給作品設定 */
+createRoot(document.getElementById('root')!).render(params.has('simple')
+  ? <CollageTool simple onHome={() => {}} onImportNew={() => {}} initialFile={detailFiles[0]} initialExtras={detailFiles.slice(1, 4)} />
+  : <CollageTool onHome={() => {}} onImportNew={() => {}} initialFile={baseFile} initialExtras={st.multi ? files.slice(1, 3) : []} initialState={st} />
 );
 
 (window as any).__abaiSceneCompare = async (scale = 1) => {

@@ -122,7 +122,7 @@ function sourcePixels(source:CanvasImageSource,w:number,h:number,key:string):Uin
   const hit=srcPxCache.get(key);if(hit)return hit.px;
   const c=(surfacePixels ||=document.createElement('canvas'));c.width=w;c.height=h;
   const g=c.getContext('2d',{willReadFrequently:true});if(!g)return null;
-  g.clearRect(0,0,w,h);g.drawImage(source,0,0,w,h);const px=new Uint8ClampedArray(g.getImageData(0,0,w,h).data);
+  g.clearRect(0,0,w,h);g.imageSmoothingQuality='high';g.drawImage(source,0,0,w,h);const px=new Uint8ClampedArray(g.getImageData(0,0,w,h).data);
   c.width=c.height=1;putSrcPx(key,{px,scratch:null,plain:null});return px;
 }
 let residentBakeGrid: Uint8ClampedArray | undefined;
@@ -958,7 +958,7 @@ export function sourceHasAlpha(source: CanvasImageSource): boolean {
     const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(sw * k)); c.height = Math.max(1, Math.round(sh * k));
     const g = c.getContext('2d', { willReadFrequently: true });
     if (g) {
-      g.drawImage(source, 0, 0, c.width, c.height);
+      g.imageSmoothingQuality = 'high'; g.drawImage(source, 0, 0, c.width, c.height);
       const d = g.getImageData(0, 0, c.width, c.height).data;
       /* 去背圖一定同時有「不透明」和「透明」的像素。整張畫出來一個不透明像素都沒有＝
          圖還沒解碼完（iPhone 第一次畫超大圖，例如 RAW 沖出來的 2400 萬像素以上，會先畫成一片透明），
@@ -991,7 +991,7 @@ function restoreSourceAlpha(r: HTMLCanvasElement, source: CanvasImageSource): HT
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.globalCompositeOperation = 'destination-in';
   g.imageSmoothingEnabled = true;
-  g.drawImage(source, 0, 0, out.width, out.height);
+  g.imageSmoothingQuality = 'high'; g.drawImage(source, 0, 0, out.width, out.height);
   g.restore();
   return out;
 }
@@ -1120,7 +1120,7 @@ function applyPhotoFxRaw(
     const pairKey=JSON.stringify(params)+'|'+srcToken(residentFilm.data);
     let pair=lruGet(strengthPairCache,pairKey);
     if(!pair){const bake=(film:Uint8ClampedArray|null)=>bakedToTexture(bakeColorLut((a,d,ww,hh)=>processPixels(a,d,ww,hh,params,film,film?residentFilm.size:0,base,null,false,IDENTITY_CURVE_LUTS),33));pair={full:bake(residentFilm.data),plain:bake(null)};strengthPairCache.set(pairKey,pair);while(strengthPairCache.size>STRENGTH_PAIR_MAX)strengthPairCache.delete(strengthPairCache.keys().next().value!);}
-    if(record.rawKey!==rawKey){realizeGlow(source);record.source.width=oW;record.source.height=oH;record.source.getContext('2d')!.drawImage(source,0,0,oW,oH);record.rawKey=rawKey;}
+    if(record.rawKey!==rawKey){realizeGlow(source);record.source.width=oW;record.source.height=oH;{const rg=record.source.getContext('2d')!;rg.imageSmoothingQuality='high';rg.drawImage(source,0,0,oW,oH);}record.rawKey=rawKey;}
     record.colourInput={...pair,amount:((fx.lutAmount??100)/100)**2,sourceKey:rawKey};record.key=inputKey;record.viaImage=false;effectInputs.set(out,record);
     const result=applyGlEffects(record.source.getContext('2d')!,oW,oH,fx,inputKey,record.surface,false,opts!.scene,record.colourInput);
     if(result){if(import.meta.env.DEV)result.dataset.colourFxTiming=JSON.stringify({total:performance.now()-started,phases:result.dataset.fxPhases});return result;}
@@ -1198,6 +1198,7 @@ function applyPhotoFxRaw(
   /* 「原圖＋光」那張會直接上傳給 GPU 顏色鏈，成品整張蓋掉這張畫布：先畫進來是白做的一次
      整張複製。真的要讀像素（退回 CPU）時才補畫。 */
   let deferredSource = !!px && !hit && !!opts?.afterGlow && glowedCanvases.has(source as object);
+  ctx.imageSmoothingQuality = 'high';
   if ((!hit || !px) && !deferredSource) ctx.drawImage(source, 0, 0, out.width, out.height);
   const drawDeferred = () => { if (deferredSource) { deferredSource = false; ctx.drawImage(source, 0, 0, out.width, out.height); } };
   if (!px) return out;
