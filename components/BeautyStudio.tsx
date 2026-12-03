@@ -1031,6 +1031,8 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
   const patchWorkerRef = useRef<Worker | null | undefined>(undefined);
   const patchJobRef = useRef(0);
   useEffect(() => () => { patchWorkerRef.current?.terminate(); patchWorkerRef.current = null; }, []);
+  /* 離開人像：畫面上那張畫布（1800×1350 約 9MB）縮成 0，不要等系統回收 —— 專業測試看到回主頁後它一直還在 */
+  useEffect(() => { const v = viewRef.current, h = healPrevRef.current; return () => { for (const c of [v, h]) if (c) { c.width = 0; c.height = 0; } }; }, []);
   const runPatch = useCallback((pts: number[], R: number, union: Rect, src: Uint8ClampedArray, strokeAlpha: Float32Array) => {
     const s = sessionRef.current;
     if (!s) return;

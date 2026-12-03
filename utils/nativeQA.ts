@@ -1241,6 +1241,8 @@ async function scenarioPro(run: string) {
   const RAW_RE = /\.(dng|cr2|cr3|nef|arw|orf|rw2|raf|srw)$/i, VIDEO_RE = /\.(mov|mp4|m4v)$/i, PHOTO_RE = /\.(jpe?g|heic|heif|png)$/i;
   const asFile = async (a: { name: string; path: string }) => {
     if (VIDEO_RE.test(a.name)) return nativeVideoFile({ path: a.path, name: a.name, type: /\.mov$/i.test(a.name) ? 'video/quicktime' : 'video/mp4' });
+    /* RAW 跟 App 相簿導入一樣給空殼（nativeGallery.exportAssets）：不整檔讀進網頁，沖洗照原生路徑 */
+    if (RAW_RE.test(a.name)) { const f = new File([], a.name, { type: 'image/x-adobe-dng', lastModified: Date.now() }); rememberNativeFile(f, a.path); return f; }
     const blob = await (await fetch(fileSrc(a.path))).blob();
     const f = new File([blob], a.name, { type: blob.type || (RAW_RE.test(a.name) ? 'image/x-adobe-dng' : 'image/jpeg'), lastModified: Date.now() });
     rememberNativeFile(f, a.path); return f;
@@ -1609,7 +1611,7 @@ async function scenarioPro(run: string) {
       run: async () => {
         const sources = await real(RAW_RE, 3);
         if (sources.length !== 3) return { ok: true, skipped: true, detail: '手機相簿裡不到三張 RAW，略過' };
-        stabilityLog(`壓力測試：RAW 壓測：讀好三張 RAW（${sources.map(f => (f.size / 1048576).toFixed(1) + 'MB').join('、')}），開始導入`);
+        stabilityLog(`壓力測試：RAW 壓測：讀好三張 RAW（${(await assets()).filter(a => RAW_RE.test(a.name)).slice(0, 3).map(a => ((a.size || 0) / 1048576).toFixed(1) + 'MB').join('、')}），開始導入`);
         const formats = ['png', 'jpg', 'heic'] as const;
         const format = formats[((st.current?.round ?? 1) - 1) % formats.length];
         let original = '';
