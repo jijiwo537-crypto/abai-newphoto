@@ -368,5 +368,6 @@
 11. 創意拼圖：在每個分頁全選底圖都要有虛線框（1b31b2a／1e6f98f）。
 12. 最後把穩定性紀錄整份貼回來。
 
-> RAW 導入閃退：exportAssets 把整個 RAW 讀成 Blob 是嫌疑，但 decodeRawNative／imageLoader 等多處還會讀位元組，
-> 改成空殼 File（像影片那樣）前要先把這些後備路徑改成必要時才 fetch(fileSrc(path))。等穩定性紀錄確認再動。
+13. RAW：創意拼圖一次導入三張 RAW、編輯導入單張 RAW（看 EXIF 資訊還在）、批量導入 RAW，都要正常。
+
+> RAW 導入（已改）：相簿的 RAW 改成空殼 File（同影片），沖洗照原生路徑；網頁後備路線（rawNative／rawDecode／imageLoader／EXIF）先 `hydrateNativeFile` 讀檔。
