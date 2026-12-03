@@ -7523,10 +7523,23 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         const bitrate = videoBitrateFor(cv.width, cv.height, fps);
         // Only a static full-bleed video is eligible for the production path.
         const baseEdit = bvEditRef.current;
-        const canCompose = isNative() && layout === FULL && imageState.img === vids[0]
-          && !photoRegionRef.current && !objectsRef.current.length
-          && !(liveHolesRef.current ?? holesRef.current).length && !maskImageState
-          && patternType === 'none' && !hasPhotoFx(baseEdit?.fx)
+        /* 原生合成用「五張參考圖＋公式」：畫面上影片以外的東西（圖案挖洞、光暈、連線、格紋／條紋、文字、圖形）
+           只要「每一格都一樣」就能一起算（比對測試 tests/native-parity/scene/video-split.cjs 涵蓋這幾種，全部一致）。
+           有動畫就不行：把每一格的動畫狀態在幾個時間點取樣，全部一樣才算靜態 */
+        const animStatic = (() => {
+          try {
+            const hs = liveHolesRef.current ?? holesRef.current, os = objectsRef.current;
+            const sig = (t: number) => { const a: any = buildAnim(t); return JSON.stringify({
+              h: hs.map((h: any, i: number) => a.hole(h, i)), g: hs.map((h: any) => [a.glow(h), a.glowLink(h)]),
+              l: hs.slice(1).map((_: any, i: number) => a.link(i, i + 1)), o: os.map((o: any, i: number) => a.obj(o, i)) }); };
+            const s0 = sig(0);
+            return [0.17, 0.5, 1, motionTotal / 3, motionTotal / 2, motionTotal, span].every(t => sig(t) === s0);
+          } catch { return false; }
+        })();
+        const canCompose = isNative() && imageState.img === vids[0]
+          && !photoRegionRef.current && !maskImageState && animStatic
+          && !objectsRef.current.some(o => isVideoEl(o.img) || (o.type === 'shape' && isBackdropMask(o.kind)))
+          && !hasPhotoFx(baseEdit?.fx)
           && (!baseEdit?.geo || isGeoIdentity(baseEdit.geo))
           && videoExportFormat !== 'mov';
         /* 正式存檔也走原生合成（以前只有測試模式才走）。實機 A/B：967 格 27.6→19.2 秒、SSIM 0.9996、保留聲音；
@@ -7540,7 +7553,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
               video: vids[0], canvas: cv, fps, frames, bitrate,
               sdrOnly: false,
               legacyJPEG: qa?.mode === 'product-jpeg',
-              renderReference: () => { animRef.current = null; renderToCanvas(cv, scale); },
+              /* 靜態作品：參考圖用跟逐格匯出同一個動畫狀態（第 0 秒）畫，每一格都一樣 */
+              renderReference: () => { animRef.current = qa?.mode === 'native' ? null : buildAnim(0); renderToCanvas(cv, scale); },
               onProgress: f => setVideoProg(Math.min(0.99, f)),
               aborted: () => videoAbortRef.current,
             });
