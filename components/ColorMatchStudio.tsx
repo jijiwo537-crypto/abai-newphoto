@@ -872,7 +872,7 @@ skinRef.current=null;weightRef.current=null;setSrcImg(image);/* 還沒選參考�
       const { w, h } = safeSize(srcImg.naturalWidth || srcImg.width, srcImg.naturalHeight || srcImg.height);
       const c = document.createElement('canvas'); c.width = w; c.height = h;
       const g = c.getContext('2d')!; g.imageSmoothingQuality = 'high'; g.drawImage(srcImg, 0, 0, w, h);
-      saveCanvas(c).catch(() => setSaveError('儲存失敗，請再試一次')).finally(finishSaving);
+      saveCanvas(c).catch(() => setSaveError('儲存失敗，請再試一次')).finally(() => { c.width = c.height = 0; finishSaving(); });
       return;
     }
     // 手機上成品面積有上限（見 utils/exportLimits），48MP 照片才不會閃退
@@ -886,7 +886,8 @@ skinRef.current=null;weightRef.current=null;setSrcImg(image);/* 還沒選參考�
     if (gpu) {
       saveCanvas(gpu)
         .catch(() => setSaveError('儲存失敗，請再試一次'))
-        .finally(finishSaving);
+        /* 存完就把全解析度那張放掉（3265×2449 約 30MB，回主頁後還被佔著） */
+        .finally(() => { gpu.width = gpu.height = 0; finishSaving(); });
       return;
     }   // 一樣無損，只是用 blob 網址
     // 沒有 WebGL2（或圖太大塞不進貼圖）才退回 CPU
@@ -903,6 +904,7 @@ skinRef.current=null;weightRef.current=null;setSrcImg(image);/* 還沒選參考�
         });
         x.putImageData(d, 0, 0);
         await saveCanvas(c);
+        c.width = c.height = 0;
       } catch { setSaveError('儲存失敗，請再試一次'); }
       finally { finishSaving(); }
     }, 30);
