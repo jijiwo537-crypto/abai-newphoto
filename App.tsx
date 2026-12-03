@@ -1,6 +1,6 @@
 
 import { slideBack, slideUp } from './utils/pageTransition';
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { CameraInterface } from './components/CameraInterface';
 import { HomePage } from './components/HomePage';
 import { ImageEditor } from './components/ImageEditor';
@@ -14,7 +14,7 @@ import { resetPageScroll, warmFilterThumbLuts } from './components/ImageEditor';
 import { warmCameraLuts } from './utils/cameraLuts';
 import { warmFontSamples } from './utils/fonts';
 import {warmLowfiLut} from './utils/lowfiLut';
-import {warmEditorLuts} from './utils/photoFx';
+import { enableLayoutPhotoTonePreview, warmEditorLuts } from './utils/photoFx';
 
 type AppView = 'home' | 'camera' | 'editor' | 'collage' | 'layout' | 'beauty' | 'match' | 'art' | 'dotart';
 
@@ -149,6 +149,9 @@ const App: React.FC = () => {
 
   const [toolDraftState, setToolDraftState] = useState<any>(null);
   const [currentView, setCurrentView] = useState<AppView>('home');
+  useLayoutEffect(() => {
+    if (currentView === 'layout' && isNative()) return enableLayoutPhotoTonePreview();
+  }, [currentView]);
   /* 主畫面 App 不會自己換新版：回到前景時檢查，只在首頁才重新載入。 */
   const currentViewRef = useRef(currentView);
   /* 穩定性紀錄（App 才有）：網頁程序被關掉、程式錯誤時記下「當時在哪個工具」（見 utils/stability） */

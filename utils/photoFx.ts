@@ -125,15 +125,30 @@ function sourcePixels(source:CanvasImageSource,w:number,h:number,key:string):Uin
   g.clearRect(0,0,w,h);g.drawImage(source,0,0,w,h);const px=new Uint8ClampedArray(g.getImageData(0,0,w,h).data);
   c.width=c.height=1;putSrcPx(key,{px,scratch:null,plain:null});return px;
 }
-type LayoutToneSample = { started: number; source: number; bake: number; submit: number; missing: boolean };
-type LayoutToneAudit = { optimized: boolean; cache: Map<string, Uint8Array>; samples: LayoutToneSample[] };
+let layoutPhotoTonePreview = false;
+
+// The App has one editor view. Release the optimisation with the layout view,
+// so other tools, exports and the site keep their current rendering path.
+export function enableLayoutPhotoTonePreview() {
+  layoutPhotoTonePreview = true;
+  return () => { layoutPhotoTonePreview = false; };
+}
+
+type LayoutToneSample = { started: number; source: number; bake: number; submit: number; missing: boolean; basic: boolean };
+type LayoutToneAudit = { forceLegacy: boolean; cache: Map<string, Uint8Array>; samples: LayoutToneSample[] };
 let layoutToneAudit: LayoutToneAudit | undefined;
 export function setLayoutToneAudit(audit?: LayoutToneAudit) { layoutToneAudit = audit; }
 
-function surfaceColourImage(canvas:HTMLCanvasElement,source:CanvasImageSource,w:number,h:number,fx:PhotoFx,residentStrength:boolean,keyed=false):GpuImage|null{
-  const audit = layoutToneAudit && source instanceof HTMLImageElement &&
-    Object.entries(fx).every(([key, value]) => !value || key === 'brightness' || key === 'exposure' || key === 'contrast')
-    ? layoutToneAudit : undefined;
+function surfaceColourImage(canvas:HTMLCanvasElement,source:CanvasImageSource,w:number,h:number,fx:PhotoFx,residentStrength:boolean,keyed=false,photoPreview=false):GpuImage|null{
+  const basicPreview = photoPreview && (layoutPhotoTonePreview || layoutToneAudit) &&
+    source instanceof HTMLImageElement &&
+    Object.entries(fx).every(([key, value]) => {
+      if (!value) return true;
+      return (key === 'brightness' || key === 'exposure' || key === 'contrast')
+        && typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 100;
+    });
+  const audit = basicPreview ? layoutToneAudit : undefined;
+  const useBasicCube = basicPreview && layoutPhotoTonePreview && !audit?.forceLegacy;
   const started = audit ? performance.now() : 0;
   let g=surfaceGpus.get(canvas);
   if(g===undefined||g?.lost){try{const gl=surfaceGl(canvas);g=isWebgl2(gl)?LutGpu.createOn(gl):null;}catch{g=null;}surfaceGpus.set(canvas,g);}
@@ -171,8 +186,8 @@ function surfaceColourImage(canvas:HTMLCanvasElement,source:CanvasImageSource,w:
     const beforeBake = audit ? performance.now() : 0;
     let missing = false;
     let afterBake = beforeBake;
-    const baseLut = new Uint8Array(audit?.optimized ? 0 : 256);
-    if (!audit?.optimized) generateBaseCorrectionLut(p.exposure,p.contrast,p.brightness,baseLut);
+    const baseLut = new Uint8Array(useBasicCube ? 0 : 256);
+    if (!useBasicCube) generateBaseCorrectionLut(p.exposure,p.contrast,p.brightness,baseLut);
     g.setFront(null);
     if(residentStrength&&lut&&p.hsl.every(b=>!b.h&&!b.s&&!b.l)){
       // 跟 gpuColorChain 常駐路線一樣的端點和權重
@@ -192,7 +207,7 @@ function surfaceColourImage(canvas:HTMLCanvasElement,source:CanvasImageSource,w:
         let texture=lruGet(cache,bakeKey);
         if(!texture){
           missing = true;
-          if (audit?.optimized) {
+          if (useBasicCube) {
             texture = bakeBasicToneCube(p);
           } else {
             texture=bakedToTexture(bakeColorLut((a,d,ww,hh)=>processPixels(a,d,ww,hh,p,film,filmSize,baseLut,null,false,IDENTITY_CURVE_LUTS),33));
@@ -208,7 +223,7 @@ function surfaceColourImage(canvas:HTMLCanvasElement,source:CanvasImageSource,w:
     }
     const result = g.drawImage(glowTex);
     if (audit && result && audit.samples.length < 180) {
-      audit.samples.push({ started, source: beforeBake - started, bake: afterBake - beforeBake, submit: performance.now() - afterBake, missing });
+      audit.samples.push({ started, source: beforeBake - started, bake: afterBake - beforeBake, submit: performance.now() - afterBake, missing, basic: useBasicCube });
     }
     return result;
   }catch{realizeGlow(source);return null;}
@@ -1063,7 +1078,8 @@ function applyPhotoFxRaw(
   if(opts?.gpuSurface&&opts.cacheSource&&!opts.scene&&!colourOnly&&!hasActiveFx(fx)&&!(fx as any).fxLowfi
     &&![fx.soft,fx.fringeIntensity,fx.leakOpacity,fx.blur,fx.colorNoise,fx.vignette].some(Boolean)){
     const record:EffectInput=retained||inputRecord(out);
-    const image=surfaceColourImage(record.surface,source,oW,oH,fx,!!opts?.liveStrength);
+    const photoPreview = !!opts.out && !opts.fast && !opts.liveStrength;
+    const image=surfaceColourImage(record.surface,source,oW,oH,fx,!!opts.liveStrength,false,photoPreview);
     if(image&&presentFxSource(record.source.getContext('2d')!,oW,oH,record.surface,image)){
       record.key='';record.viaImage=true;record.colourInput=undefined;record.rawKey=undefined;effectInputs.set(out,record);
       return record.surface;

@@ -1031,7 +1031,7 @@ async function scenarioPro(run: string) {
   ): Promise<StepOut> => {
     const { setLayoutToneAudit } = await import('./photoFx');
     const audit: NonNullable<Parameters<typeof setLayoutToneAudit>[0]> = {
-      optimized: optimized ?? false, cache: new Map(), samples: [],
+      forceLegacy: optimized === false, cache: new Map(), samples: [],
     };
     const files = acceptance?.files ?? await photos(4, { mixed: true });
     (window as any).__abaiQAFiles = () => files;
@@ -1069,13 +1069,16 @@ async function scenarioPro(run: string) {
         const canvasesBefore = target.layer.querySelectorAll('canvas');
         if (optimized !== undefined) setLayoutToneAudit(audit);
         const began = performance.now();
-        const result = await profileLayoutSlider(slider, 60, target.layer).finally(() => setLayoutToneAudit());
+        const result = await profileLayoutSlider(slider, 60, target.layer);
         const rendered = result?.photoFrame;
         if (!result?.cadence.ok || rendered?.nextFrame == null || rendered.nextFrame > 50) ok = false;
         const timing = rendered?.submitted == null || rendered.nextFrame == null
           ? '未觀察到所選照片的畫布提交'
           : `所選照片提交 ${rendered.submitted.toFixed(0)}ms、提交後可呈現 ${rendered.nextFrame.toFixed(0)}ms`;
         const first = audit.samples[0];
+        const basicFrames = audit.samples.filter(frame => frame.basic).length;
+        if (acceptance && (audit.samples.length < 55 || basicFrames !== (optimized ? audit.samples.length : 0))) ok = false;
+        const route = acceptance ? `；原生入口專用色表 ${basicFrames}/${audit.samples.length} 格` : '';
         const warmupDetail = warmedBeforeFirstDrag !== null
           ? `；已有暖機樣本 ${warmedBeforeFirstDrag} 格`
           : '';
@@ -1083,7 +1086,7 @@ async function scenarioPro(run: string) {
         const transition = compareTransition && result && first && result.firstInputAt !== null
           ? `；按下到輸入 ${(result.firstInputAt - result.press).toFixed(0)}ms，輸入到進入色彩管線 ${(first.started - result.firstInputAt).toFixed(0)}ms；拖動前畫布 ${canvasesBefore.length} 張，仍在圖層 ${Array.from(canvasesBefore).filter(canvas => target.layer.contains(canvas)).length} 張`
           : '';
-        const detail = result ? `影格 ${result.cadence.detail}；${timing}；事件 ${fmt(result.f)}；${result.detail}${phases}${warmupDetail}${transition}` : '無有效拖曳樣本';
+        const detail = result ? `影格 ${result.cadence.detail}；${timing}；事件 ${fmt(result.f)}；${result.detail}${phases}${warmupDetail}${transition}${route}` : '無有效拖曳樣本';
         note(`跨頁拼圖照片調節「${label}」${detail}`);
         results.push(`${label}：${detail}`);
         await sleep(900);
@@ -1092,6 +1095,7 @@ async function scenarioPro(run: string) {
           results.push(result);
           if (result.startsWith('✗')) ok = false;
         }
+        if (optimized !== undefined) setLayoutToneAudit();
       }
       return { ok, detail: results.join('｜') };
     } catch (e) {
