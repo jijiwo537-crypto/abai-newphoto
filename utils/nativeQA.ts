@@ -1207,16 +1207,22 @@ async function scenarioPro(run: string) {
       const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
       const r = st.getBoundingClientRect();
       const named = (n: string) => buttons().find(b => (b.textContent || '').trim() === n);
-      for (const [fx, fy] of [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]) {
-        await tapAt(r.left + r.width * fx, r.top + r.height * fy); await sleep(900);
-        await tapAt(r.left + r.width * fx, r.top + r.height * fy); await sleep(900);
+      /* 照片只排在版面的一部分（其餘是遮罩）：直接點每一格照片的中心，不要用固定比例的位置 */
+      const cellAt = (i: number) => { const c = document.querySelector<HTMLElement>(`[data-photo-cell="${i}"]`); const b = c && visible(c) ? c.getBoundingClientRect() : null;
+        return b && b.width > 4 ? [b.left + b.width / 2, b.top + b.height / 2] as const : null; };
+      const tapCell = async (i: number, fx: number, fy: number) => { const p = cellAt(i); await tapAt(p ? p[0] : r.left + r.width * fx, p ? p[1] : r.top + r.height * fy); };
+      for (const [i, fx, fy] of [[0, 0.25, 0.25], [1, 0.75, 0.25], [2, 0.25, 0.75], [3, 0.75, 0.75]]) {
+        await tapCell(i, fx, fy); await sleep(900);
+        await tapCell(i, fx, fy); await sleep(900);
         const fl = named('濾鏡'); if (fl) { click(fl); await sleep(700); }
         const f1 = named('F1'); if (f1) { click(f1); await sleep(1500); }
         const tune = named('調節'); if (tune) { click(tune); await sleep(700); }
         const br = buttons().find(x => (x.textContent || '').includes('亮度')); if (br) { click(br); await sleep(600); }
         const sl = visibleSliders()[0]; if (sl) await dragSlider(sl, 30);
-        await sleep(800); lines.push(`照片 ${fx},${fy}：濾鏡${f1 ? '✓' : '✗'} 調節${sl ? '✓' : '✗'}，可用 ${await memMB()}MB`);
+        await sleep(800); lines.push(`照片 ${i + 1}${cellAt(i) ? '' : '（找不到格子，用固定位置）'}：濾鏡${f1 ? '✓' : '✗'} 調節${sl ? '✓' : '✗'}，可用 ${await memMB()}MB`);
       }
+      if (!named('特效')) { await tapCell(0, 0.25, 0.25); await sleep(900); }
+      if (!named('特效')) { await tapCell(0, 0.25, 0.25); await sleep(900); }
       const ef = named('特效'); if (!ef) return { ok: false, detail: `找不到「特效」；${lines.join('；')}` };
       click(ef); await sleep(1200);
       const cards = [...document.querySelectorAll('[data-fx-card]')].filter(c => (c as HTMLElement).getBoundingClientRect().height > 0).slice(0, 8) as HTMLElement[];
