@@ -19,7 +19,7 @@ import { applyGlEffects, hasActiveFx, FX_DEFS, disposeFxSurface, compactFxSurfac
 import type {FxColourInput} from './fxColourInput';
 import {highlightHistogram,selectHighlights,highlightWeight,luminanceBin} from './highlightSelection';
 import { bakeBasicToneCube } from './photoPixelCore';
-import { bakeColorLut, bakedToTexture } from './lutBake';
+import { makeIdentityGrid, bakeColorLut, bakedToTexture } from './lutBake';
 import { copyPixelDither } from './photoPixelCore';
 import { LutGpu } from './lutGpu';
 import { preferWebgl2, surfaceGl, isWebgl2, type GpuImage } from './fxSurfaceGl';
@@ -94,7 +94,7 @@ const COLOR_BAKE_MAX = 24, STRENGTH_PAIR_MAX = 24;
 const lruGet = <V,>(m: Map<string, V>, k: string): V | undefined => { const v = m.get(k); if (v !== undefined) { m.delete(k); m.set(k, v); } return v; };
 // 空間特效的滑桿不會改變照片的色彩結果。保留那份精確的原解析度輸入，特效的繪製目標分開：
 // 絕不把上一次的特效結果當成下一格的來源
-type EffectInput={key:string;source:HTMLCanvasElement;surface:HTMLCanvasElement;colourInput?:FxColourInput;rawKey?:string;viaImage?:boolean};
+type EffectInput={key:string;source:HTMLCanvasElement;surface:HTMLCanvasElement;colourInput?:FxColourInput;rawKey?:string;viaImage?:boolean;partialColourKey?:string};
 const effectInputs = new WeakMap<HTMLCanvasElement, EffectInput>();
 const gpuSourceKeys=new WeakMap<LutGpu,string>();
 const opticalInputs=new WeakMap<HTMLCanvasElement,{key:string;source:HTMLCanvasElement;layer:HalationLayer;canvas?:HTMLCanvasElement}>();
@@ -125,6 +125,7 @@ function sourcePixels(source:CanvasImageSource,w:number,h:number,key:string):Uin
   g.clearRect(0,0,w,h);g.drawImage(source,0,0,w,h);const px=new Uint8ClampedArray(g.getImageData(0,0,w,h).data);
   c.width=c.height=1;putSrcPx(key,{px,scratch:null,plain:null});return px;
 }
+let residentBakeGrid: Uint8ClampedArray | undefined;
 let layoutPhotoTonePreview = false;
 
 // The App has one editor view. Release the optimisation with the layout view,
@@ -139,7 +140,7 @@ type LayoutToneAudit = { forceLegacy: boolean; cache: Map<string, Uint8Array>; s
 let layoutToneAudit: LayoutToneAudit | undefined;
 export function setLayoutToneAudit(audit?: LayoutToneAudit) { layoutToneAudit = audit; }
 
-function surfaceColourImage(canvas:HTMLCanvasElement,source:CanvasImageSource,w:number,h:number,fx:PhotoFx,residentStrength:boolean,keyed=false,photoPreview=false):GpuImage|null{
+function surfaceColourImage(canvas:HTMLCanvasElement,source:CanvasImageSource,w:number,h:number,fx:PhotoFx,residentStrength:boolean,keyed=false,scissor=false,timings?: number[],renderer?: LutGpu,photoPreview=false):GpuImage|null{
   const basicPreview = photoPreview && (layoutPhotoTonePreview || layoutToneAudit) &&
     source instanceof HTMLImageElement &&
     Object.entries(fx).every(([key, value]) => {
@@ -150,9 +151,11 @@ function surfaceColourImage(canvas:HTMLCanvasElement,source:CanvasImageSource,w:
   const audit = basicPreview ? layoutToneAudit : undefined;
   const useBasicCube = basicPreview && layoutPhotoTonePreview && !audit?.forceLegacy;
   const started = audit ? performance.now() : 0;
-  let g=surfaceGpus.get(canvas);
+  let stamp = timings ? performance.now() : 0;
+  let g=renderer ?? surfaceGpus.get(canvas);
   if(g===undefined||g?.lost){try{const gl=surfaceGl(canvas);g=isWebgl2(gl)?LutGpu.createOn(gl):null;}catch{g=null;}surfaceGpus.set(canvas,g);}
   if(!g||!g.fits(w,h)){realizeGlow(source);return null;}
+  if (timings) { const now = performance.now(); timings.push(now - stamp); stamp = now; }
   try{
     const p=toParams(fx),lut=getLoadedLut(fx.lut),amount=(fx.lutAmount??100)/100;
     /* 「原圖＋光」還沒畫出來（見 glowedSource）：光在這個 context 裡從原圖算成一張貼圖，
@@ -175,7 +178,7 @@ function surfaceColourImage(canvas:HTMLCanvasElement,source:CanvasImageSource,w:
     }
     const key=`${srcToken(source)}|${w}x${h}`;
     if(keyed&&gpuSourceKeys.get(g)!==key){
-      if(!g.useKeyedSource(key)){const px=sourcePixels(source,w,h,key);if(!px||!g.setKeyedSource(px,w,h,key,10))return null;}
+      if(!g.useKeyedSource(key)){const px=sourcePixels(source,w,h,key);if(!px||!g.setKeyedSource(px,w,h,key,renderer ? 1 : 10))return null;}
       gpuSourceKeys.set(g,key);
     }
     if(!keyed&&!glowTex&&gpuSourceKeys.get(g)!==key){
@@ -183,6 +186,7 @@ function surfaceColourImage(canvas:HTMLCanvasElement,source:CanvasImageSource,w:
       const direct=(glowedCanvases.has(source as object)||directSources.has(source as object))&&g.setSourceImage(source as HTMLCanvasElement,w,h);
       if(!direct){const px=sourcePixels(source,w,h,key);if(!px||!g.setSource(px,w,h))return null;}
       gpuSourceKeys.set(g,key);}
+    if (timings) { const now = performance.now(); timings.push(now - stamp); stamp = now; }
     const beforeBake = audit ? performance.now() : 0;
     let missing = false;
     let afterBake = beforeBake;
@@ -209,6 +213,11 @@ function surfaceColourImage(canvas:HTMLCanvasElement,source:CanvasImageSource,w:
           missing = true;
           if (useBasicCube) {
             texture = bakeBasicToneCube(p);
+          } else if (renderer && !film) {
+            const input = (residentBakeGrid ??= makeIdentityGrid(33));
+            const rgba = new Uint8ClampedArray(input.length);
+            processPixels(input, rgba, input.length / 4, 1, p, null, 0, baseLut, null, false, IDENTITY_CURVE_LUTS, null, null, true);
+            texture = new Uint8Array(rgba.buffer);
           } else {
             texture=bakedToTexture(bakeColorLut((a,d,ww,hh)=>processPixels(a,d,ww,hh,p,film,filmSize,baseLut,null,false,IDENTITY_CURVE_LUTS),33));
           }
@@ -221,13 +230,85 @@ function surfaceColourImage(canvas:HTMLCanvasElement,source:CanvasImageSource,w:
       if(lut&&amount<1){if(!g.setLutMix(full,bake(null,0),33,amount))return null;}
       else if(!g.setLut(full,33,true))return null;
     }
-    const result = g.drawImage(glowTex);
+    if (timings) { const now = performance.now(); timings.push(now - stamp); stamp = now; }
+    const result = g.drawImage(glowTex, scissor);
+    if (timings) timings.push(performance.now() - stamp);
     if (audit && result && audit.samples.length < 180) {
       audit.samples.push({ started, source: beforeBake - started, bake: afterBake - beforeBake, submit: performance.now() - afterBake, missing, basic: useBasicCube });
     }
     return result;
   }catch{realizeGlow(source);return null;}
 }
+const collagePhotoGpus = new WeakMap<HTMLCanvasElement, LutGpu>();
+function collagePhotoGpu(surface: HTMLCanvasElement): LutGpu | null {
+  const cached = collagePhotoGpus.get(surface);
+  if (cached && !cached.lost) return cached;
+  const gl = surfaceGl(surface);
+  if (!isWebgl2(gl)) return null;
+  const photo = LutGpu.createOn(gl);
+  if (photo) collagePhotoGpus.set(surface, photo);
+  return photo;
+}
+
+const residentOpaqueSource = new WeakMap<object, { w: number; h: number; opaque: boolean }>();
+function isOpaqueResidentSource(source: CanvasImageSource, w: number, h: number): boolean {
+  const cached = residentOpaqueSource.get(source);
+  if (cached?.w === w && cached.h === h) return cached.opaque;
+  const pixels = sourcePixels(source, w, h, `${srcToken(source)}|${w}x${h}`);
+  if (!pixels) return false;
+  let opaque = true;
+  for (let i = 3; i < pixels.length; i += 4) {
+    if (pixels[i] !== 255) { opaque = false; break; }
+  }
+  residentOpaqueSource.set(source, { w, h, opaque });
+  return opaque;
+}
+
+export function warmResidentCollagePhoto(out: HTMLCanvasElement, source: CanvasImageSource, w: number, h: number, wide: boolean): boolean {
+  const record = effectInputs.get(out);
+  const global = record && surfaceGpus.get(record.surface);
+  if (!record || !record.partialColourKey || !global || global.lost || !isOpaqueResidentSource(source, w, h)) return false;
+  const photo = collagePhotoGpu(record.surface);
+  if (!photo) return false;
+  const image = surfaceColourImage(record.surface, source, w, h, {}, false, true, false, undefined, photo);
+  return !!image && global.patchResidentPhoto(image.texture, [0, 0, 1, 1], [0, 0, 1, 1],
+    { x: 0, y: 0, w: 1, h: 1 }, wide, 6, true);
+}
+
+export function renderResidentCollagePhoto(
+  out: HTMLCanvasElement, key: string, source: CanvasImageSource, w: number, h: number, fx: PhotoFx,
+  rect: number[], uv: number[], bounds: { x: number; y: number; w: number; h: number }, wide: boolean, sampleMode: number, timings?: number[],
+): HTMLCanvasElement | null {
+  const start = timings ? performance.now() : 0;
+  const record = effectInputs.get(out);
+  if (!record || record.partialColourKey !== key || !supportsSceneColourOnly(fx) || !isOpaqueResidentSource(source, w, h)) return null;
+  const global = surfaceGpus.get(record.surface), photo = collagePhotoGpu(record.surface);
+  if (!global || global.lost || !photo) return null;
+  const init = timings ? performance.now() : 0;
+  const changed = surfaceColourImage(record.surface, source, w, h, fx, false, true, false, timings, photo);
+  const adjusted = timings ? performance.now() : 0;
+  if (!changed || !global.patchResidentPhoto(changed.texture, rect, uv, bounds, wide, sampleMode)) return null;
+  const patched = timings ? performance.now() : 0;
+  const result = global.drawImage(null, true);
+  const shown = result && presentFxSource(record.source.getContext('2d')!, result.w, result.h, record.surface, result);
+  if (timings) timings.push(init-start, patched-adjusted, performance.now()-patched);
+  return shown ? record.surface : null;
+}
+
+export function auditResidentCollageStage(out: HTMLCanvasElement, stage: 'photo' | 'global',
+  rect: { x: number; y: number; w: number; h: number },
+): Uint8Array | null {
+  const record = effectInputs.get(out);
+  if (!record) return null;
+  const renderer = stage === 'photo' ? collagePhotoGpus.get(record.surface) : surfaceGpus.get(record.surface);
+  return renderer?.auditPixels(stage === 'photo' ? 'output' : 'source', rect) ?? null;
+}
+
+function supportsSceneColourOnly(fx: PhotoFx): boolean {
+  return !hasActiveFx(fx) && !(fx as any).fxLowfi &&
+    ![fx.soft, fx.fringeIntensity, fx.leakOpacity, fx.blur, fx.colorNoise, fx.vignette].some(Boolean);
+}
+
 /* ── 發光在 GPU 上算、直接交給顏色那一段 ─────────────────────────────
    跟編輯頁（ImageEditor 的 glowGpu）同一套：原圖上傳一次，光畫進同一個 context 的貼圖，
    翻成與原圖同一種列序，顏色那一段取這張。不要每動一格就：光算好 → 複製回 2D 畫布
@@ -681,7 +762,7 @@ export function warmColourBakers(): void {
       const id = -(++bakeId);
       const fx: any = { [keys[(i + wi) % keys.length]]: i % 2 ? 40 : -40, exposure: (i * 7) % 50 };
       bakeWaiting.set(id, () => {});
-      w.postMessage({ id, params: toParams(fx), film: null, filmSize: 0, curves: IDENTITY_CURVE_LUTS });
+      w.postMessage({ id, params: toParams(fx), film: null, filmSize: 0, curves: IDENTITY_CURVE_LUTS, reuseTonePermutations: i < 3 });
     }
   });
 }
@@ -695,7 +776,7 @@ export function coloursBaked(fx: PhotoFx): boolean {
 }
 /** 這些 fx 要用到、快取裡還沒有的色彩表，交給背景執行緒同時烤好放進快取。
  *  回傳 false＝背景執行緒用不了（呼叫端照舊在主執行緒烤）。烤失敗的那幾張畫的時候會在主執行緒補烤，不會壞 */
-export function prebakeColours(list: PhotoFx[]): Promise<boolean> {
+export function prebakeColours(list: PhotoFx[], reuseTonePermutations = false): Promise<boolean> {
   const jobs = new Map<string, { p: EditorParams; film: Uint8ClampedArray | null; filmSize: number }>();
   for (const fx of list) {
     if (!fx || (!getLoadedLut(fx.lut) && ADJUST_KEYS.every(([k]) => !fx[k]))) continue;
@@ -723,7 +804,7 @@ export function prebakeColours(list: PhotoFx[]): Promise<boolean> {
           if (tex) { colorBakeCache.set(key, tex); while (colorBakeCache.size > COLOR_BAKE_MAX) colorBakeCache.delete(colorBakeCache.keys().next().value!); }
           resolve();
         });
-        worker.postMessage({ id, params: job.p, film: job.film, filmSize: job.filmSize, curves: IDENTITY_CURVE_LUTS });
+        worker.postMessage({ id, params: job.p, film: job.film, filmSize: job.filmSize, curves: IDENTITY_CURVE_LUTS, reuseTonePermutations });
       }).finally(() => { bakeInFlight.delete(key); });
       bakeInFlight.set(key, wait);
     }
@@ -949,7 +1030,10 @@ function applyPhotoFxRaw(
     sceneColour?: boolean;
     /** 手指還在滑桿上的即時預覽：濾鏡強度改用「兩端色表在著色器裡混合」（跟編輯器、拼圖照片格的即時路線同一套），
      *  不必每一格在 CPU 上重烤兩張色表、畫兩次再用 2D 疊一次。放手後呼叫端會用一般路線正式重畫一次 */
-    liveStrength?: boolean },
+    liveStrength?: boolean;
+    partialColourKey?: string;
+    onColourTiming?: (phases: number[]) => void;
+    onPartialColour?: () => void },
 ): HTMLCanvasElement {
   // 還沒畫出來的「原圖＋光」被當成一般來源（不是發光那一趟）：先照原本的方式畫出來
   if (!opts?.afterGlow) realizeGlow(source);
@@ -1079,11 +1163,19 @@ function applyPhotoFxRaw(
     &&![fx.soft,fx.fringeIntensity,fx.leakOpacity,fx.blur,fx.colorNoise,fx.vignette].some(Boolean)){
     const record:EffectInput=retained||inputRecord(out);
     const photoPreview = !!opts.out && !opts.fast && !opts.liveStrength;
-    const image=surfaceColourImage(record.surface,source,oW,oH,fx,!!opts.liveStrength,false,photoPreview);
+    const scissor = !!opts.partialColourKey && record.partialColourKey === opts.partialColourKey
+      && record.surface.width === oW && record.surface.height === oH;
+    const phases = opts.onColourTiming ? [] as number[] : undefined;
+    const image=surfaceColourImage(record.surface,source,oW,oH,fx,!!opts?.liveStrength,false,scissor,phases,undefined,photoPreview);
+    const presentStart = phases ? performance.now() : 0;
     if(image&&presentFxSource(record.source.getContext('2d')!,oW,oH,record.surface,image)){
+      if (phases) opts.onColourTiming?.(phases.concat(performance.now() - presentStart));
+      record.partialColourKey = opts.partialColourKey;
+      if (image.dirty) opts.onPartialColour?.();
       record.key='';record.viaImage=true;record.colourInput=undefined;record.rawKey=undefined;effectInputs.set(out,record);
       return record.surface;
     }
+    record.partialColourKey = undefined;
   }
   // 輸出用 CPU 畫布的話，每格滑桿都要把 GPU 結果搬回主記憶體。快取的照片來源只讀一次，
   // 即時輸出要留在 GPU 上；其他呼叫端維持原本的 CPU 行為

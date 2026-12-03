@@ -245,8 +245,9 @@ const compile = (gl: WebGL2RenderingContext, type: number, src: string) => {
 /* 來源畫布這一格只有一小塊變了（例如拼圖裡只調了一張照片）：呼叫端標記那一塊，
    setSourceImage 就只重傳那一塊（texSubImage2D），不必整張重傳 —— 結果跟整張重傳逐位元相同。
    只在 GPU 上那張貼圖確定就是「同一張畫布的上一次」時才這樣做，其他情況一律整張傳 */
-const dirtyRects = new WeakMap<HTMLCanvasElement, { x: number; y: number; w: number; h: number }>();
-export function markSourceDirtyRect(canvas: HTMLCanvasElement, rect: { x: number; y: number; w: number; h: number }) { dirtyRects.set(canvas, rect); }
+type DirtySourceRect = { x: number; y: number; w: number; h: number; tile?: HTMLCanvasElement };
+const dirtyRects = new WeakMap<HTMLCanvasElement, DirtySourceRect>();
+export function markSourceDirtyRect(canvas: HTMLCanvasElement, rect: DirtySourceRect) { dirtyRects.set(canvas, rect); }
 let dirtyScratch: { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D; colorSpace: PredefinedColorSpace } | null = null;
 
 export class LutGpu {
@@ -254,6 +255,7 @@ export class LutGpu {
   private prog: WebGLProgram;
   private imgTex: WebGLTexture;
   /** 上一次整張傳上來的畫布、那時的貼圖與世代（判斷能不能只補一小塊） */
+  private uploadedRect?: { x: number; y: number; w: number; h: number };
   private lastImage: HTMLCanvasElement | null = null; private lastImageTex: WebGLTexture | null = null; private lastImageGen = -1;
   private lutTex: WebGLTexture;
   private plainTex: WebGLTexture|null=null;
@@ -445,6 +447,7 @@ export class LutGpu {
   /** 上傳來源影像（直接從一張不透明的 sRGB 2D 畫布，GPU 對 GPU，不必先 getImageData）。
    *  不做色彩轉換、不預乘：alpha 全是 255 時跟 setSource(那張畫布的像素) 位元相同。 */
   setSourceImage(image: HTMLCanvasElement, w: number, h: number): boolean {
+    this.uploadedRect = undefined;
     if (this.lost || !this.fits(w, h) || image.width !== w || image.height !== h) return false;
     const gl = this.gl;
     if (this.shared) this.unpackDefaults();
@@ -463,7 +466,15 @@ export class LutGpu {
         // Match the source canvas so copying the dirty rectangle does not
         // convert Display P3 to sRGB before the unchanged LUT sees it.
         const colorSpace = image.getContext('2d')?.getContextAttributes?.().colorSpace;
-        if (rw > 0 && rh > 0 && colorSpace) {
+        const tile = dirty!.tile;
+        if (tile && colorSpace && x === dirty!.x && y === dirty!.y &&
+          rw === tile.width && rh === tile.height &&
+          tile.getContext('2d')?.getContextAttributes?.().colorSpace === colorSpace) {
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, tile);
+          this.uploadedRect = { x, y, w: rw, h: rh };
+          patched = true;
+        }
+        if (!patched && rw > 0 && rh > 0 && colorSpace) {
           if (dirtyScratch?.colorSpace !== colorSpace) {
             const canvas = document.createElement('canvas');
             const context = canvas.getContext('2d', { colorSpace });
@@ -478,6 +489,7 @@ export class LutGpu {
             context.imageSmoothingEnabled = false;
             context.drawImage(image, x, y, rw, rh, 0, 0, rw, rh);
             gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+            this.uploadedRect = { x, y, w: rw, h: rh };
             patched = true;
           }
         }
@@ -490,6 +502,137 @@ export class LutGpu {
     if (this.shared) return true;
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
     return true;
+  }
+
+  private photoPatch?: { program: WebGLProgram; framebuffer: WebGLFramebuffer };
+  patchResidentPhoto(
+    source: WebGLTexture, rect: number[], uv: number[], bounds: { x: number; y: number; w: number; h: number }, wide: boolean, sampleMode = 0, warm = false,
+  ): boolean {
+    const gl = this.gl;
+    if (this.lost || !this.lastImage || source === this.imgTex) return false;
+    if (!this.photoPatch) {
+      const vertex = compile(gl, gl.VERTEX_SHADER, VERT);
+      const fragment = compile(gl, gl.FRAGMENT_SHADER, `#version 300 es
+precision highp float;
+uniform highp sampler2D photo;
+uniform vec4 rect, uv;
+uniform bool wide;
+uniform int sampleMode;
+out vec4 result;
+vec3 decode(vec3 c) { return mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),step(vec3(.04045),c)); }
+vec3 encode(vec3 c) { return mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(vec3(.0031308),c)); }
+vec4 toP3(vec4 rgba) {
+  vec3 rgb = decode(rgba.rgb);
+  rgba.rgb = encode(max(vec3(.822593*rgb.r+.177534*rgb.g, .033200*rgb.r+.966784*rgb.g, .017085*rgb.r+.072396*rgb.g+.910301*rgb.b),0.));
+  return rgba;
+}
+vec4 samplingTexel(ivec2 at) {
+  vec4 pixel = texelFetch(photo, at, 0);
+  if (sampleMode == 6) return pixel;
+  vec4 value = toP3(pixel);
+  if (sampleMode == 3 || sampleMode == 5) value.rgb = floor(value.rgb*255.+.5)/255.;
+  return value;
+}
+const float lowWeights[9] = float[9](0., .0625, .125, .25, .5, .75, .875, .9375, 1.);
+vec4 sampleP3(vec2 st) {
+  ivec2 extent = textureSize(photo, 0);
+  vec2 at = st * vec2(extent) - .5;
+  ivec2 cell = ivec2(floor(at));
+  vec2 fraction = fract(at);
+  if (sampleMode == 4 || sampleMode == 5) {
+    ivec2 phase = ivec2(floor(fraction*8.+.5));
+    fraction = vec2(lowWeights[phase.x],lowWeights[phase.y]);
+  }
+  ivec2 lo = clamp(cell, ivec2(0), extent-1), hi = clamp(cell+1, ivec2(0), extent-1);
+  vec4 a = samplingTexel(lo);
+  vec4 b = samplingTexel(ivec2(hi.x, lo.y));
+  vec4 c = samplingTexel(ivec2(lo.x, hi.y));
+  vec4 d = samplingTexel(hi);
+  return mix(mix(a,b,fraction.x), mix(c,d,fraction.x), fraction.y);
+}
+void main() {
+  vec2 st = uv.xy + (gl_FragCoord.xy - rect.xy) / rect.zw * uv.zw;
+  st.y = 1.-st.y;
+  if (wide && sampleMode == 6) result = toP3(sampleP3(st));
+  else if (wide && sampleMode == 2) {
+    vec2 footprint = uv.zw / rect.zw;
+    vec2 offset = footprint * .25;
+    result = .25 * (sampleP3(st - offset) + sampleP3(st + offset) +
+      sampleP3(st + vec2(offset.x,-offset.y)) + sampleP3(st + vec2(-offset.x,offset.y)));
+  } else if (wide && sampleMode != 0) result = sampleP3(st);
+  else {
+    vec4 rgba = texture(photo, st);
+    result = wide ? toP3(rgba) : rgba;
+  }
+}`);
+      const program = gl.createProgram(), framebuffer = gl.createFramebuffer();
+      if (!vertex || !fragment || !program || !framebuffer) return false;
+      gl.attachShader(program, vertex);
+      gl.attachShader(program, fragment);
+      gl.bindAttribLocation(program, 0, 'aPos');
+      gl.linkProgram(program);
+      gl.deleteShader(vertex);
+      gl.deleteShader(fragment);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false;
+      this.photoPatch = { program, framebuffer };
+    }
+    const { program, framebuffer } = this.photoPatch;
+    const scratch = warm ? gl.createTexture() : null;
+    if (warm && !scratch) return false;
+    if (scratch) {
+      gl.bindTexture(gl.TEXTURE_2D, scratch);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, scratch ?? this.imgTex, 0);
+    gl.useProgram(program);
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, source);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.uniform1i(gl.getUniformLocation(program, 'photo'), 0);
+    gl.uniform4fv(gl.getUniformLocation(program, 'rect'), rect);
+    gl.uniform4fv(gl.getUniformLocation(program, 'uv'), uv);
+    gl.uniform1i(gl.getUniformLocation(program, 'wide'), Number(wide));
+    gl.uniform1i(gl.getUniformLocation(program, 'sampleMode'), sampleMode);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.DITHER);
+    gl.viewport(0, 0, warm ? 1 : this.srcW, warm ? 1 : this.srcH);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(bounds.x, bounds.y, bounds.w, bounds.h);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.disable(gl.SCISSOR_TEST);
+    if (scratch) {
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+      gl.deleteTexture(scratch);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (!warm) this.uploadedRect = bounds;
+    return !gl.isContextLost();
+  }
+
+  /** 在專業測試中讀回未經瀏覽器貼圖顏色轉換的原始取樣。 */
+  auditPixels(stage: 'source' | 'output', rect: { x: number; y: number; w: number; h: number }): Uint8Array | null {
+    const gl = this.gl, texture = stage === 'source' ? this.imgTex : this.outTex;
+    if (this.lost || !texture) return null;
+    const framebuffer = gl.createFramebuffer();
+    if (!framebuffer) return null;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    try {
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return null;
+      const bytes = new Uint8Array(rect.w * rect.h * 4);
+      gl.readPixels(rect.x, rect.y, rect.w, rect.h, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+      return bytes;
+    } finally {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.deleteFramebuffer(framebuffer);
+    }
   }
 
   /** 換一顆查色表（換濾鏡／動滑桿都走這裡，幾百 KB，很便宜） */
@@ -651,9 +794,11 @@ export class LutGpu {
    * 因為 context 是共用的，用到的所有狀態都在這裡綁定。`source` 取代上傳的照片：這個 context 的貼圖，
    * 大小和列順序要跟 setSource() 一樣（由上往下），例如 flipInto() 做出來的；取樣方式跟上傳的照片完全相同
    */
-  drawImage(source?: WebGLTexture | null): { texture: WebGLTexture; w: number; h: number } | null {
+  drawImage(source?: WebGLTexture | null, scissor = false): { texture: WebGLTexture; w: number; h: number; dirty?: { x: number; y: number; w: number; h: number } } | null {
     if (!this.shared || this.lost || !this.srcW || (!this.lutSize && !(this.frontOn && !this.backOn))) return null;
     const gl = this.gl, w = this.srcW, h = this.srcH;
+    const dirty = scissor && !source && this.outTex && this.outSize === `${w}x${h}` ? this.uploadedRect : undefined;
+    this.uploadedRect = undefined;
     if (!this.outTex) { this.outTex = gl.createTexture(); this.outFbo = gl.createFramebuffer(); }
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.outTex);
     if (this.outSize !== `${w}x${h}`) {
@@ -673,11 +818,16 @@ export class LutGpu {
     if (this.gainTex) { gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, this.gainTex); }
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
+    if (dirty) {
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(dirty.x, h - dirty.y - dirty.h, dirty.w, dirty.h);
+    } else gl.disable(gl.SCISSOR_TEST);
     gl.viewport(0, 0, w, h); gl.useProgram(this.prog);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.disable(gl.SCISSOR_TEST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    return { texture: this.outTex!, w, h };
+    return { texture: this.outTex!, w, h, dirty };
   }
 
   /**

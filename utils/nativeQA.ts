@@ -761,7 +761,7 @@ async function scenarioPro(run: string) {
     return { ok, detail: `${frames.length} 格；按下到首格 ${first.toFixed(1)}ms；平均 ${average.toFixed(3)}ms；p90 ${p90.toFixed(3)}ms；至少 25ms ${drops} 格；連續掉格 ${consecutive ? '有' : '無'}` };
   };
 
-  const dragSlider = async (el: HTMLInputElement, n = 60, cadence?: { frames: number[]; first: number }): Promise<Fluency> => {
+  const dragSlider = async (el: HTMLInputElement, n = 60, cadence?: { frames: number[]; first: number }, releaseAudit?: (phase: 'held' | 'release' | 'settled') => void): Promise<Fluency> => {
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     const min = +el.min || 0, max = +el.max || 100;
     const pressedAt = performance.now();
@@ -776,8 +776,11 @@ async function scenarioPro(run: string) {
       const now = performance.now(); frames.push(now - last); last = now;
       if (cadence && i === 0) cadence.first = now - pressedAt;
     }
+    if (releaseAudit) { await sleep(95); releaseAudit('held'); }
     el.dispatchEvent(new Event('change', { bubbles: true })); el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
+    if (releaseAudit) { await nextFrame(); releaseAudit('release'); }
     await sleep(1200);
+    releaseAudit?.('settled');
     return stats(frames);
   };
   /* 版面滑桿透過透明觸控區接手。用與正式手勢一樣的 PointerEvent 路徑，量按下、事件處理、其後到下一格及放手。 */
@@ -1109,8 +1112,12 @@ async function scenarioPro(run: string) {
   /* 單張照片拖調節：點畫面上一張照片 → 調節 → 亮度／曝光／對比各拖 60 格。
      同時記：滑桿每一格的時間、拖的過程中畫面「實際換了幾次」（畫面一格一格就是這個數字遠小於 60）、
      背景算色表一次要多久 */
-  const photoTune = (enter: (f: File[]) => void, withGlobal = false, creative = false) => async (): Promise<StepOut> => {
-    const f = await photos(5); (window as any).__abaiQAFiles = () => f;
+  const photoTune = (enter: (f: File[]) => void, withGlobal = false, creative = false, strictCadence = false, replay?: {
+    files: File[];
+    capture?: (phase: 'held' | 'release' | 'settled', tool: string) => void;
+    export?: () => Promise<{ ok: boolean; detail: string }>;
+  }) => async (): Promise<StepOut> => {
+    const f = replay?.files ?? await photos(5); (window as any).__abaiQAFiles = () => f;
     const lines: string[] = []; let allOk = true;
     try {
       enter(f); await settle(); await sleep(800);
@@ -1132,7 +1139,20 @@ async function scenarioPro(run: string) {
         const gs = ((globalThis as any).__globalCompStats ||= { render: [] as number[], fx: [] as number[] }); gs.liveRender ||= []; gs.liveFx ||= [];
         const r0 = gs.render.length, x0 = gs.fx.length, lr0 = gs.liveRender.length, lf0 = gs.liveFx.length;
         const rf = ((globalThis as any).__regionFxStats ||= [] as any[]); const rf0 = rf.length;
-        const fl = await dragSlider(sl, 60);
+        const cadence = { frames: [] as number[], first: 0 };
+        const audit = (window as typeof window & { __abaiGlobalTileQA?: { workerTune: boolean; firstDraw: number; firstSubmitted: number; trial: number; phases?: number[][]; residentFirst?: number[]; workerFirst?: number[] } }).__abaiGlobalTileQA;
+        if (audit?.workerTune) {
+          audit.trial++;
+          audit.firstDraw = 0;
+          audit.firstSubmitted = 0;
+          if (audit.phases) audit.phases.length = 0;
+          if (audit.residentFirst) audit.residentFirst.length = 0;
+          if (audit.workerFirst) audit.workerFirst.length = 0;
+        }
+        const pressed = performance.now();
+        const fl = await dragSlider(sl, 60, strictCadence ? cadence : undefined,
+          replay?.capture ? phase => replay.capture?.(phase, name) : undefined);
+        if (strictCadence && audit?.workerTune) cadence.first = audit.firstDraw ? audit.firstDraw - pressed : Infinity;
         const shown = q.frames - f0, bakes = (q.bakes as number[]).slice(b0).sort((a, b) => a - b);
         // 套了整體濾鏡時：每一格「重拼整張」跟「套整體濾鏡」各花多久（決定要優化哪一段）
         const med = (a: number[]) => a.length ? a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)].toFixed(0) : '-';
@@ -1141,14 +1161,38 @@ async function scenarioPro(run: string) {
         // 拼整張時每張照片的調節：花多久、走 GPU 還是 CPU、多大
         const rfs = (rf as any[]).slice(rf0);
         if (rfs.length) { const backs = [...new Set(rfs.map(x => x.backend))].join('/'); lines.push(`（${name}：照片調節 ${rfs.length} 次、中位 ${med(rfs.map(x => x.ms))}ms、走 ${backs}、寬 ${rfs[rfs.length - 1].w}px）`); }
-        if (rr.length || xx.length || lr.length || lf.length) lines.push(`（${name}：拖動中每格 重拼 ${lr.length} 次、中位 ${med(lr)}ms；套整體濾鏡 ${lf.length} 次、中位 ${med(lf)}ms｜放手後 重拼 ${rr.length} 次 ${med(rr)}ms、套濾鏡 ${xx.length} 次 ${med(xx)}ms）`);
+        if (rr.length || xx.length || lr.length || lf.length) lines.push(`（${name}：拖動中每格 重拼 ${lr.length} 次、首格 ${lr[0]?.toFixed(0) ?? '-'}ms、中位 ${med(lr)}ms；套整體濾鏡 ${lf.length} 次、首格 ${lf[0]?.toFixed(0) ?? '-'}ms、中位 ${med(lf)}ms｜放手後 重拼 ${rr.length} 次 ${med(rr)}ms、套濾鏡 ${xx.length} 次 ${med(xx)}ms）`);
+        if (audit?.phases?.length) {
+          const first = audit.phases[0].map(ms => ms.toFixed(0)).join('/');
+          const middle = audit.phases[0].map((_, index) => med(audit.phases!.map(sample => sample[index]))).join('/');
+          lines.push(`（${name}：整體濾鏡階段 GPU 初始化／上傳／色表／著色／呈現，首格 ${first}ms、中位 ${middle}ms）`);
+        }
+        if (strictCadence && audit?.workerFirst?.length) {
+          const report = (values?: number[]) => values?.map(ms => ms.toFixed(0)).join('/') || '-';
+          lines.push(`（${name}：首格等待色表／提交 ${report(audit.workerFirst)}ms；首個常駐格的 GPU 初始化／來源／色表／著色／照片管線建立／接上圖層／呈現 ${report(audit.residentFirst)}ms）`);
+        }
         const bakeMed = bakes.length ? bakes[Math.floor(bakes.length / 2)].toFixed(0) : '-';
-        const ok = smooth(fl) && shown >= 40; if (!ok) allOk = false;
+        const missed = cadence.frames.filter(ms => ms >= 25).length;
+        const mean = cadence.frames.reduce((sum, ms) => sum + ms, 0) / cadence.frames.length;
+        const consecutive = cadence.frames.some((ms, index) => ms >= 25 && cadence.frames[index - 1] >= 25);
+        const meetsCadence = cadence.first <= 50 && missed / cadence.frames.length <= .02 &&
+          !consecutive && Math.abs(mean - 16.7) <= .5;
+        const ok = (strictCadence ? meetsCadence : smooth(fl)) && shown >= 40; if (!ok) allOk = false;
+        if (strictCadence) lines.push(`（${name}：觸碰到首格 ${cadence.first.toFixed(0)}ms、平均 ${mean.toFixed(2)}ms、掉格 ${missed}/${cadence.frames.length}${consecutive ? '，有連續掉格' : ''}）`);
         lines.push(`${ok ? '✓' : '✗'} ${name}：${fmt(fl)}；拖 60 格畫面實際換了 ${shown} 次；背景算色表中位 ${bakeMed}ms（${bakes.length} 次）`);
+      }
+      if (replay?.export) {
+        const report = await replay.export();
+        lines.push(report.detail);
+        allOk &&= report.ok;
       }
       return { ok: allOk, detail: lines.join('；') };
     } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
-    finally { await backHome(); await sleep(800); }
+    finally {
+      const editAgain = findButton(/繼續編輯/);
+      if (editAgain) { click(editAgain); await sleep(700); }
+      await backHome(); await sleep(800);
+    }
   };
 
   /* 使用者回報：創意拼圖對幾張照片調過濾鏡、調節後，單張按特效（前面幾個）時閃退重啟。
@@ -1438,6 +1482,113 @@ async function scenarioPro(run: string) {
       return { ok, detail: details.join('｜') };
     },
   });
+  if (only.some(id => id.startsWith('globalTileAudit'))) for (const mode of ['pixels', 'speed'] as const) {
+    steps.push({ id: 'globalTileAudit-' + mode, name: '整體濾鏡局部更新：' + mode,
+      run: async () => {
+        const audit = { enabled: true, checked: 0, mismatch: mode === 'pixels' ? 0 : -1, outputMismatch: 0, outputChecked: false, tiles: 0, scissor: true, clipped: 0, workerTune: true, workerFrames: 0, firstDraw: 0, firstSubmitted: 0, trial: 0, phases: mode === 'speed' ? [] as number[][] : undefined, resident: true, residentFrames: 0, rasterWeights: undefined as unknown, warmMs: mode === 'speed' ? [] as number[] : undefined, residentFirst: mode === 'speed' ? [] as number[] : undefined, workerFirst: mode === 'speed' ? [] as number[] : undefined, residentDiffs: [] as { changed: number; large: number; max: number; pixels: number; meanDE: number; withinOne: number; borderMax: number; sampleMode: number; stageError?: number[] }[] };
+        const images: { path: string; data: string }[] = [];
+        const saveVisualPair = mode === 'pixels' ? (legacy: HTMLCanvasElement, resident: HTMLCanvasElement, x: number, y: number) => {
+          if (images.length >= 8) return;
+          const pair = images.length / 4 + 1;
+          const tile = document.createElement('canvas');
+          const context = tile.getContext('2d')!;
+          try {
+            for (const [name, source] of [['legacy', legacy], ['resident', resident]] as const) {
+              const size = Math.min(1, 640 / Math.max(source.width, source.height));
+              tile.width = Math.round(source.width * size); tile.height = Math.round(source.height * size);
+              context.drawImage(source, 0, 0, tile.width, tile.height);
+              images.push({ path: `f1-visual-${pair}-${name}-view.png`, data: tile.toDataURL('image/png').split(',')[1] });
+              tile.width = Math.min(416, source.width); tile.height = Math.min(280, source.height);
+              const sx = Math.max(0, Math.min(source.width-tile.width, x-Math.floor(tile.width/2)));
+              const sy = Math.max(0, Math.min(source.height-tile.height, y-Math.floor(tile.height/2)));
+              context.drawImage(source, sx, sy, tile.width, tile.height, 0, 0, tile.width, tile.height);
+              images.push({ path: `f1-visual-${pair}-${name}-seam.png`, data: tile.toDataURL('image/png').split(',')[1] });
+            }
+          } finally { tile.width = tile.height = 1; }
+        } : undefined;
+        const win = window as typeof window & { __abaiGlobalTileQA?: typeof audit & { saveVisualPair?: typeof saveVisualPair } };
+        win.__abaiGlobalTileQA = Object.assign(audit, { saveVisualPair });
+        try {
+          const result = await photoTune(pickInto('collage'), true, false, mode === 'speed')();
+          if (images.length) {
+            const { Filesystem, Directory } = await import('@capacitor/filesystem');
+            for (const image of images) await Filesystem.writeFile({ ...image, directory: Directory.Documents });
+          }
+          return { ...result, ok: (mode === 'pixels' ? images.length === 8 : result.ok && audit.residentFrames > 120),
+            detail: `${result.detail}；視覺比對產物 ${images.length} 張，等待人工比對` + `；實際取樣模型 ${JSON.stringify(audit.rasterWeights ?? null)}；局部繪製 ${audit.tiles} 格，同色域剪裁 ${audit.clipped} 格，背景查表 ${audit.workerFrames} 格，像素比較 ${audit.checked} 次，差異 ${audit.mismatch}，濾鏡後 ${audit.outputChecked ? audit.outputMismatch : '未讀取'}；冷啟準備 ${audit.warmMs?.map(ms => ms.toFixed(0)).join('/') || '未執行'}ms；常駐 GPU ${audit.residentFrames} 格，成品比對 ${JSON.stringify(audit.residentDiffs)}` };
+        } finally { delete win.__abaiGlobalTileQA; }
+      },
+    });
+  }
+  if (only.includes('realF1Acceptance')) {
+    const hashes = new Map<string, string>();
+    for (const candidate of [false, true]) steps.push({
+      id: `realF1Acceptance-${candidate ? 'candidate' : 'legacy'}`,
+      name: `真實照片 F1／放手前後與 PNG 匯出（${candidate ? '候選' : '基準'}）`,
+      run: async () => {
+        const chosen = (await assets()).filter(a => /^qa-f1-[1-5]\.jpg$/i.test(a.name));
+        if (chosen.length !== 5) return { ok: false, detail: `需要 5 張實拍 JPG，目前 ${chosen.length} 張` };
+        const f: File[] = [];
+        for (const a of chosen) f.push(await asFile(a));
+        const round = st.current?.round ?? 1;
+        let stage: (() => { canvas: HTMLCanvasElement; overlay: boolean }) | undefined;
+        let hash = '', size = 0;
+        const frames: { path: string; data: string }[] = [];
+        const captured: string[] = [];
+        const audit = {
+          forceLegacy: !candidate, enabled: false, scissor: false, workerTune: candidate, resident: false,
+          checked: 0, mismatch: -1, outputMismatch: 0, outputChecked: false, tiles: 0, clipped: 0,
+          workerFrames: 0, firstDraw: 0, firstSubmitted: 0, trial: 0, residentFrames: 0,
+          residentDiffs: [], warmMs: [] as number[], workerFirst: [] as number[], residentFirst: [] as number[],
+          recordStage(next: typeof stage) { stage = next; },
+          async inspectExport(url: string) {
+            const blob = await (await fetch(url)).blob();
+            size = blob.size;
+            const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+            hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+          },
+        };
+        const win = window as Window & { __abaiGlobalTileQA?: typeof audit };
+        win.__abaiGlobalTileQA = audit;
+        const capture = (phase: 'held' | 'release' | 'settled', tool: string) => {
+          if (!stage) return;
+          const frame = stage();
+          if (phase === 'held' && !frame.overlay || phase === 'settled' && frame.overlay) return;
+          const bitmap = document.createElement('canvas');
+          try {
+            const source = frame.canvas;
+            const ratio = Math.min(1, 720 / Math.max(source.width, source.height));
+            bitmap.width = Math.round(source.width * ratio);
+            bitmap.height = Math.round(source.height * ratio);
+            bitmap.getContext('2d')!.drawImage(source, 0, 0, bitmap.width, bitmap.height);
+            frames.push({ path: `f1-release-${round}-${candidate ? 'candidate' : 'legacy'}-${tool}-${phase}.png`, data: bitmap.toDataURL('image/png').split(',')[1] });
+            captured.push(`${tool}/${phase} ${source.width}×${source.height}`);
+          } finally { bitmap.width = bitmap.height = 1; }
+        };
+        try {
+          const result = await photoTune(pickInto('collage'), true, false, candidate, {
+            files: f,
+            capture,
+            export: async () => {
+              const result = await saveAndCheckMedia(false);
+              if (!candidate && hash) hashes.set(String(round), hash);
+              const baseline = hashes.get(String(round));
+              const exact = !!hash && (!candidate || baseline === hash);
+              return { ok: result.ok && exact,
+                detail: `${result.detail}，原始檔 ${size} bytes，SHA-256 ${hash || '無'}${candidate ? `，與基準${exact ? '完全相同' : '不同'}` : ''}` };
+            },
+          })();
+          if (frames.length) {
+            const { Filesystem, Directory } = await import('@capacitor/filesystem');
+            for (const frame of frames) await Filesystem.writeFile({ ...frame, directory: Directory.Documents });
+          }
+          return { ...result, ok: frames.length === 9 && (candidate ? result.ok : !!hash),
+            detail: `${result.detail}；實際釋放前後 ${captured.join('、') || '未擷取'}；常駐 GPU ${audit.residentFrames} 格` };
+        } finally { delete win.__abaiGlobalTileQA; }
+      },
+    });
+  }
+
   if (only.some(id => id.startsWith('rawAndVideoStress'))) {
     const rawAuditWindow = window as Window & { __abaiRawExportAudit?: {
       format: 'png' | 'jpg' | 'heic';

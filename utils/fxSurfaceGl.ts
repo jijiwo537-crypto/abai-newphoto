@@ -23,4 +23,4 @@ export const isWebgl2 = (gl: WebGLRenderingContext | null | undefined): gl is We
 /**
  * 已經是這張畫布自己 context 裡的貼圖的照片。列是由下往上的，跟用 UNPACK_FLIP_Y_WEBGL 上傳的畫布一樣
  */
-export type GpuImage = { texture: WebGLTexture; w: number; h: number };
+export type GpuImage = { texture: WebGLTexture; w: number; h: number; dirty?: { x: number; y: number; w: number; h: number } };

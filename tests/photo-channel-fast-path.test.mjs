@@ -27,6 +27,7 @@ test('the dedicated tone cube preserves every RGBA byte of the 33³ colour table
   const { makeIdentityGrid } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
   const input = makeIdentityGrid(33);
   const original = new Uint8ClampedArray(input.length);
+  const reused = new Uint8ClampedArray(input.length);
   const unusedBase = new Uint8Array(0);
   const curve = Uint8Array.from({ length: 256 }, (_, i) => i);
   const curves = { rgb: curve, r: curve, g: curve, b: curve };
@@ -36,6 +37,8 @@ test('the dedicated tone cube preserves every RGBA byte of the 33³ colour table
   };
   const compare = settings => {
     fast(input, original, input.length / 4, 1, settings, null, 0, unusedBase, null, false, curves);
+    fast(input, reused, input.length / 4, 1, settings, null, 0, unusedBase, null, false, curves, null, null, true);
+    assert.deepEqual(reused, original);
     const specialized = bakeBasicToneCube(settings);
     const { brightness, exposure, contrast } = settings;
     assert.equal(Buffer.compare(Buffer.from(original.buffer), specialized), 0, JSON.stringify({ brightness, exposure, contrast }));

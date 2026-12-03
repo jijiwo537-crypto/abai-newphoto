@@ -1,3 +1,5 @@
+import { measureCollageRasterWeights } from '../utils/collageRasterAudit';
+import { lab, de2000 } from '../utils/nativeParityQA';
 import { slideBack } from '../utils/pageTransition';
 import { selectedKinds, selectedFrame, paintSelectedAnimation, selectedPatternOffset, selectedPatternPose, applySelectedPatternAppearance, paintSelectedPattern, selectedPatternGlow, blurKey, blurKeyOf, type SelectedFrame } from '../utils/selectedAnimations';
 
@@ -126,7 +128,7 @@ import { DEFAULT_GEO, GeoParams, composeCanvas, isGeoIdentity, geoFrameCanvas } 
 /* 圖片調整走跟「編輯」「經典拼圖」完全同一條像素管線 —— 同一份程式碼，
    所以濾鏡與調節的效果不可能有差。 */
 import { setBlurRebuildListener } from '../utils/blurShapes';
-import { PhotoFx, ADJUST_KEYS, applyPhotoFx, markDirectSource, prebakeColours, coloursBaked, warmColourBakers, releaseColourBakers, releasePhotoFxSurface, releasePhotoFxReadbacks, compactPhotoFxSurface, supportsResidentPhotoEffects, hasPhotoFx, loadLut, getLoadedLut, deferHeavyWork, warmEditorLuts } from '../utils/photoFx';
+import { PhotoFx, ADJUST_KEYS, applyPhotoFx, auditResidentCollageStage, renderResidentCollagePhoto, warmResidentCollagePhoto, markDirectSource, prebakeColours, coloursBaked, warmColourBakers, releaseColourBakers, releasePhotoFxSurface, releasePhotoFxReadbacks, compactPhotoFxSurface, supportsResidentPhotoEffects, hasPhotoFx, loadLut, getLoadedLut, deferHeavyWork, warmEditorLuts } from '../utils/photoFx';
 import {photoPreviewCapacity} from '../utils/photoPreviewResolution';
 import {warmPhotoFxSurface,warmPhotoSceneColour,forgetPhotoFxSource,sourceHasAlpha} from '../utils/photoFx';
 import { strokeAlphaContour } from '../utils/alphaStroke';
@@ -5674,17 +5676,19 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        ③ 結果切回每一格，當成那一格的照片畫 —— 排版、放大、選取框、快取全部照原本的路走。
      存檔也走同一條（解析度換成成品的），所以預覽跟成品一樣；點選單張、回到全部，畫面完全不變。 */
   const globalInner = useRef(false);
-  const globalComp = useRef<{ key: string; canvas: HTMLCanvasElement; base?: string; sC?: number } | null>(null);
+  const globalComp = useRef<{ key: string; canvas: HTMLCanvasElement; base?: string; sC?: number; sourceRegion?: PhotoRegion; viewKey?: string } | null>(null);
   const globalOut = useRef<HTMLCanvasElement | null>(null);
   const globalCrops = useRef<HTMLCanvasElement[]>([]);
   const globalLast = useRef<{ key: string; G: HTMLCanvasElement } | null>(null);
   const globalBakeSeq = useRef(0), globalBakeOk = useRef(false);
   const globalOverlay = useRef<HTMLCanvasElement | null>(null), globalSettle = useRef(0), globalDrag = useRef<HTMLCanvasElement | null>(null);
+  const globalDragTile = useRef<HTMLCanvasElement | null>(null);
+  const globalDragState = useRef<{ comp: typeof globalComp.current; canvas: HTMLCanvasElement; region: PhotoRegion; index: number } | null>(null);
   const hideGlobalOverlay = () => { const o = globalOverlay.current; if (o) { o.style.display = 'none'; o.remove(); globalOverlay.current = null; } };
   /** 調整「全部照片」時蓋在預覽上的那一層。做不到（還沒有拼好的那張、畫面放大中…）就回 false，照原本的方式畫 */
   /** 只調一張照片時：拼好的整張圖上那一張會變的範圍（那一格＋無縫羽化最多伸進鄰格的寬度＋邊緣 4px）。
    *  GPU 上的來源只重傳這一塊（見 utils/lutGpu markSourceDirtyRect），結果跟整張重傳逐位元相同 */
-  const photoDirtyRect = (index: number, sC: number) => {
+  const photoDirtyRect = (index: number, sC: number, exact = false) => {
     const region = photoRegionRef.current, t = imageTransform;
     if (!region || !imageState || !t) return null;
     const offsC = layoutGeometry(layout, imageState.baseW * sC, imageState.baseH * sC, maskScaleValue.current, canvasRatio);
@@ -5692,54 +5696,392 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (!r) return null;
     // 無縫羽化最寬＝最小那一格短邊的 25%（seamGeometry：.012＋.238）；沒開無縫也留著，寧可多傳一點
     const smallest = Math.min(...rects.map(q => Math.min(q.w * rw, q.h * rh)));
-    const pad = smallest * 0.25 + 4;
+    const pad = (exact && !region.seamless ? 0 : smallest * 0.25) + 4;
     const x = offsC.ix + t.x * sC + r.x * rw - pad, y = offsC.iy + t.y * sC + r.y * rh - pad;
     return { x, y, w: r.w * rw + pad * 2, h: r.h * rh + pad * 2 };
   };
-  const showGlobalOverlay = (gfx: PhotoFx, recompose = false, dirtyIndex = -1): boolean => {
+  const globalSceneKey = (region: PhotoRegion, transform: typeof imageTransform) =>
+    JSON.stringify([{ ...region, globalFx: undefined }, transform, layout, canvasRatio, maskScaleValue.current, lutRevision], compactSceneValue);
+  const globalSceneViewKey = (transform: typeof imageTransform) =>
+    JSON.stringify([transform, layout, canvasRatio, maskScaleValue.current, lutRevision], compactSceneValue);
+  const globalSceneWithoutPhotoColour = (region: PhotoRegion, index: number) =>
+    globalSceneKey({ ...region, photos: region.photos.map((photo, i) => i === index ? { ...photo, fx: undefined } : photo) }, imageTransform);
+  const supportsResidentGlobalTune = (region: PhotoRegion | null, gfx: PhotoFx | undefined, index: number | null) => {
+    const qa = (window as Window & { __abaiGlobalTileQA?: { forceLegacy?: boolean } }).__abaiGlobalTileQA;
+    if (qa?.forceLegacy || !isNative() || !simple || activeTabRef.current !== 'objedit' ||
+      viewTRef.current.k !== 1 || adjustSubRef.current !== 'tune' || !region || region.seamless || index === null || index < 0 ||
+      region.photos.length < 2 || region.photos.some(photo => !photo.src) ||
+      layout === AROUND || maskImageState || patternType !== 'none' || holes.length || objectsRef.current.length ||
+      !gfx || gfx.lut !== 'f1' || (gfx.lutAmount ?? 100) !== 100 || !getLoadedLut(gfx.lut) ||
+      Object.entries(gfx).some(([key, value]) => key !== 'lut' && key !== 'lutAmount' && !!value)) return false;
+    const cells = regionRects(region, Math.abs(imageTransform.w), Math.abs(imageTransform.h));
+    const cell = cells[index];
+    return !!cell && !cells.some((r, i) => i !== index &&
+      Math.min(cell.x + cell.w, r.x + r.w) - Math.max(cell.x, r.x) > 1e-8 &&
+      Math.min(cell.y + cell.h, r.y + r.h) - Math.max(cell.y, r.y) > 1e-8);
+  };
+  const showGlobalOverlay = (gfx: PhotoFx, recompose = false, dirtyIndex = -1, beforeEdit?: PhotoRegion): boolean => {
     const main = canvasRef.current, comp = globalComp.current;
     if (!main || !comp || !comp.sC || viewT.k !== 1 || !main.parentElement || !hasPhotoFx(gfx)) return false;
     let src = comp.canvas;
-    const t0 = performance.now();
+    const audit = (window as typeof window & { __abaiGlobalTileQA?: {
+      enabled: boolean; checked: number; mismatch: number; outputMismatch: number; outputChecked: boolean; tiles: number; scissor: boolean; clipped: number; phases?: number[][];
+      resident: boolean; residentFrames: number;
+      saveVisualPair?: (legacy: HTMLCanvasElement, resident: HTMLCanvasElement, x: number, y: number) => void;
+      recordStage?: (stage: () => { canvas: HTMLCanvasElement; overlay: boolean }) => void; rasterWeights?: ReturnType<typeof measureCollageRasterWeights>; residentFirst?: number[]; residentDiffs: { changed: number; large: number; max: number; pixels: number; meanDE: number; withinOne: number; borderMax: number; sampleMode: number; stageError?: number[] }[];
+    } }).__abaiGlobalTileQA;
+    let outputReference: HTMLCanvasElement | null = null;
+    const out = (globalOut.current ??= document.createElement('canvas'));
+    const resident = supportsResidentGlobalTune(photoRegionRef.current, gfx, dirtyIndex);
+    const partialColourKey = (resident || audit?.scissor) && recompose && dirtyIndex >= 0 && !!getLoadedLut(gfx.lut)
+      && Object.entries(gfx).every(([key, value]) => key === 'lut' || key === 'lutAmount' || !value) ? JSON.stringify([gfx, lutRevision]) : undefined;
+    const present = (image: HTMLCanvasElement) => {
+      if (image.isConnected && image !== globalOverlay.current) return false;
+      if (globalOverlay.current && globalOverlay.current !== image) hideGlobalOverlay();
+      placeOverMain(image, main);
+      image.style.display = '';
+      const stats = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] });
+      stats.frames++;
+      if (!image.isConnected) main.parentElement?.append(image);
+      globalOverlay.current = image;
+      audit?.recordStage?.(() => {
+        const current = globalOverlay.current;
+        return current?.isConnected ? { canvas: current, overlay: true } : { canvas: main, overlay: false };
+      });
+      globalLast.current = null;
+      return true;
+    };
     if (recompose) {
       /* 拼法變了（拖無縫）：在另一張畫布上重拼（跟拼好的那張同一個解析度：換解析度的話合成器的快取整個重建，第一格反而卡兩秒），
          整體效果照樣每一格即時套上 */
       const region = photoRegionRef.current; if (!region) return false;
       const keep = region, keepForce = forceFullPreviewRef.current;
-      const drag = (globalDrag.current ??= document.createElement('canvas'));
+      const previous = globalDragState.current;
+      const canPatch = (resident || audit?.enabled) && simple && dirtyIndex >= 0 && !region.seamless && layout !== AROUND &&
+        !maskImageState && patternType === 'none' && !objectsRef.current.length;
+      const canReuseDrag = canPatch && (!resident || comp.viewKey === globalSceneViewKey(imageTransform)) && previous?.comp === comp && previous.index === dirtyIndex &&
+        previous.region.photos.length === keep.photos.length &&
+        previous.region.photos.every((p, index) => index === dirtyIndex || p === keep.photos[index]);
+      const canReuseScene = canPatch && comp.key !== 'stale' && (
+        (beforeEdit && comp.base === globalSceneKey(beforeEdit, imageTransform)) ||
+        (resident && comp.viewKey === globalSceneViewKey(imageTransform) && comp.sourceRegion && comp.sourceRegion.photos[dirtyIndex]?.src === keep.photos[dirtyIndex]?.src &&
+          globalSceneWithoutPhotoColour(comp.sourceRegion, dirtyIndex) === globalSceneWithoutPhotoColour(keep, dirtyIndex))
+      );
+      // The current full scene is already retained and uploaded by the normal
+      // preview. When it matches, patch it directly without copying it first.
+      const drag = canReuseDrag ? previous.canvas : canReuseScene ? comp.canvas
+        : (globalDrag.current ??= document.createElement('canvas'));
       photoRegionRef.current = { ...region, globalFx: undefined };
       globalInner.current = true; forceFullPreviewRef.current = true;
       const tR = performance.now();
-      try { renderScene(drag, comp.sC, true); } catch { return false; }
-      finally { globalInner.current = false; forceFullPreviewRef.current = keepForce; photoRegionRef.current = keep; }
+      let tiled = false;
+      let windowRect: SceneWindow | null = null;
+      try {
+        const photo = keep.photos[dirtyIndex];
+        const original = photo && decodedRegionPhotos.current.get(photo.src);
+        const residentEligible = resident && partialColourKey && (canReuseDrag || canReuseScene) && original &&
+          photo?.fx && hasPhotoFx(photo.fx) && imageTransform && imageState && !holes.length && keep.photos.length > 1;
+        if (residentEligible) {
+          const cell = regionRects(keep, Math.abs(imageTransform.w), Math.abs(imageTransform.h))[dirtyIndex];
+          if (cell) {
+            const w = original.naturalWidth || original.width, h = original.naturalHeight || original.height;
+            const cap = regionEffectCapacity(photo, dirtyIndex, w, h, Math.max(Math.abs(imageTransform.w), Math.abs(imageTransform.h)) * comp.sC);
+            const scale = Math.min(1, cap / Math.max(w, h));
+            const photoW = Math.max(1, Math.round(w * scale)), photoH = Math.max(1, Math.round(h * scale));
+            const offs = layoutGeometry(layout, imageState.baseW * comp.sC, imageState.baseH * comp.sC, maskScaleValue.current, canvasRatio);
+            const sx = drag.width / offs.cw, sy = drag.height / offs.ch;
+            const x0 = (offs.ix + (imageTransform.x + cell.x * imageTransform.w) * comp.sC) * sx;
+            const y0 = (offs.iy + (imageTransform.y + cell.y * imageTransform.h) * comp.sC) * sy;
+            const dw = cell.w * imageTransform.w * comp.sC, dh = cell.h * imageTransform.h * comp.sC;
+            const rect = [x0, y0, dw * sx, dh * sy];
+            const x1 = Math.max(x0, offs.ix * sx), y1 = Math.max(y0, offs.iy * sy);
+            const clip = [x1, y1, Math.min(x0 + rect[2], (offs.ix + offs.iw) * sx) - x1,
+              Math.min(y0 + rect[3], (offs.iy + offs.ih) * sy) - y1];
+            const crop = photoCrop({ ...photo, width: photoW, height: photoH }, dw, dh);
+            const uv = [crop.sx / photoW, crop.sy / photoH, crop.sw / photoW, crop.sh / photoH];
+            const [x, y] = clip;
+            const left = Math.max(0, scenePixelEdge(x)), top = Math.max(0, scenePixelEdge(y));
+            const right = Math.min(drag.width, scenePixelEdge(x + clip[2]));
+            const bottom = Math.min(drag.height, scenePixelEdge(y + clip[3]));
+            const colorSpace = get2dWide(drag)?.getContextAttributes?.().colorSpace;
+            if (left < right && top < bottom && colorSpace) {
+              const sample = audit && audit.mismatch >= 0 && audit.residentFrames % 20 === 1 && audit.residentDiffs.length < 9;
+              const sampleMode = 6;
+              const phases = audit?.residentFirst?.length === 0 ? [] as number[] : undefined;
+              const candidate = renderResidentCollagePhoto(
+                out, partialColourKey, original, photoW, photoH, photo.fx,
+                rect, uv, { x: left, y: top, w: right-left, h: bottom-top }, colorSpace === 'display-p3', sampleMode, phases,
+              );
+              if (candidate) {
+                if (audit) {
+                  audit.residentFrames++;
+                  if (phases) audit.residentFirst?.push(...phases);
+                }
+                if (sample && audit) {
+                  const reference = document.createElement('canvas'), referenceOut = document.createElement('canvas');
+                  const snapshot = document.createElement('canvas'), photoReference = document.createElement('canvas');
+                  const bounds = { x: left, y: top, w: right - left, h: bottom - top };
+                  try {
+                    renderScene(reference, comp.sC, true);
+                    const referenceSamples = get2dWide(reference)?.getImageData(left, top, bounds.w, bounds.h, { colorSpace }).data;
+                    markDirectSource(reference);
+                    const expected = applyPhotoFx(reference, drag.width, drag.height, gfx, { cacheSource: true, gpuSurface: true, out: referenceOut, liveStrength: true });
+                    snapshot.width = bounds.w; snapshot.height = bounds.h;
+                    const context = snapshot.getContext('2d', { willReadFrequently: true })!;
+                    context.drawImage(expected, left, top, bounds.w, bounds.h, 0, 0, bounds.w, bounds.h);
+                    const pixels = context.getImageData(0, 0, bounds.w, bounds.h).data;
+                    let rawPhotoMean = -1, rawPhotoMax = -1;
+                    if (!audit.residentDiffs.length) {
+                      audit.rasterWeights = measureCollageRasterWeights(photoW, photoH, rect, uv, bounds);
+                      const adjusted = applyPhotoFx(original, photoW, photoH, photo.fx,
+                        { cacheSource: true, gpuSurface: true, sharedColour: true, out: photoReference });
+                      const legacy = adjusted.getContext('2d')?.getImageData(0, 0, photoW, photoH).data;
+                      const resident = auditResidentCollageStage(out, 'photo', { x: 0, y: 0, w: photoW, h: photoH });
+                      if (legacy && resident) {
+                        let sum = 0, channels = 0;
+                        rawPhotoMax = 0;
+                        for (let y = 0; y < photoH; y += 3) for (let x = 0; x < photoW; x += 3) {
+                          const a = (y * photoW + x) * 4, b = ((photoH - 1 - y) * photoW + x) * 4;
+                          for (let k = 0; k < 3; k++) {
+                            const diff = Math.abs(legacy[a+k]-resident[b+k]);
+                            sum += diff; channels++;
+                            rawPhotoMax = Math.max(rawPhotoMax, diff);
+                          }
+                        }
+                        rawPhotoMean = sum / channels;
+                      }
+                    }
+                    for (const mode of [0, 1, 6]) {
+                      const frame = renderResidentCollagePhoto(out, partialColourKey, original, photoW, photoH, photo.fx,
+                        rect, uv, bounds, colorSpace === 'display-p3', mode);
+                      if (!frame) continue;
+                      if (mode === sampleMode) audit.saveVisualPair?.(expected, frame, right, Math.round((top+bottom)/2));
+                      const raw = auditResidentCollageStage(out, 'global', bounds);
+                      context.clearRect(0, 0, bounds.w, bounds.h);
+                      context.drawImage(frame, left, top, bounds.w, bounds.h, 0, 0, bounds.w, bounds.h);
+                      const actual = context.getImageData(0, 0, bounds.w, bounds.h).data;
+                      let changed = 0, large = 0, max = 0, totalDE = 0, below = 0, sampled = 0, borderMax = 0;
+                      let rawSum = 0, rawMax = 0;
+                      for (let py = 0; py < bounds.h; py++) for (let px = 0; px < bounds.w; px++) {
+                        const offset = (py * bounds.w + px) * 4;
+                        const r1 = pixels[offset], g1 = pixels[offset+1], b1 = pixels[offset+2];
+                        const r2 = actual[offset], g2 = actual[offset+1], b2 = actual[offset+2];
+                        const diff = Math.max(Math.abs(r1-r2), Math.abs(g1-g2), Math.abs(b1-b2));
+                        if (diff) changed++;
+                        if (diff > 2) large++;
+                        max = Math.max(max, diff);
+                        if (px < 2 || bounds.w-px <= 2 || py < 2 || bounds.h-py <= 2) borderMax = Math.max(borderMax, diff);
+                        if (((px + 3 * py) & 15) !== 0) continue;
+                        if (raw && referenceSamples) for (let c = 0; c < 3; c++) {
+                          const error = Math.abs(raw[offset+c] - referenceSamples[offset+c]);
+                          rawSum += error;
+                          rawMax = Math.max(rawMax, error);
+                        }
+                        const de = diff ? de2000(lab(r1, g1, b1), lab(r2, g2, b2)) : 0;
+                        sampled++;
+                        totalDE += de;
+                        if (de < 1) below++;
+                      }
+                      audit.residentDiffs.push({ changed, large, max, pixels: bounds.w * bounds.h,
+                        meanDE: Number((totalDE/sampled).toFixed(4)), withinOne: Number((below/sampled).toFixed(5)), borderMax, sampleMode: mode,
+                        stageError: [rawPhotoMean, rawPhotoMax, raw && referenceSamples ? rawSum/(3*sampled) : -1, rawMax] });
+                    }
+                    renderResidentCollagePhoto(out, partialColourKey, original, photoW, photoH, photo.fx,
+                      rect, uv, bounds, colorSpace === 'display-p3', sampleMode);
+                  } finally {
+                    releasePhotoFxSurface(referenceOut); releasePhotoFxReadbacks(referenceOut); forgetPhotoFxSource(reference);
+                    releasePhotoFxSurface(photoReference); releasePhotoFxReadbacks(photoReference);
+                    reference.width = reference.height = snapshot.width = snapshot.height = referenceOut.width = referenceOut.height = photoReference.width = photoReference.height = 1;
+                  }
+                }
+                globalDragState.current = { comp, canvas: drag, region: keep, index: dirtyIndex };
+                comp.key = 'stale';
+                return present(candidate);
+              }
+            }
+          }
+        }
+        if (audit && (canReuseDrag || canReuseScene)) {
+          const rect = photoDirtyRect(dirtyIndex, comp.sC, true);
+          if (rect) {
+            const x = Math.max(0, Math.floor(rect.x)), y = Math.max(0, Math.floor(rect.y));
+            const w = Math.min(drag.width, Math.ceil(rect.x + rect.w)) - x;
+            const h = Math.min(drag.height, Math.ceil(rect.y + rect.h)) - y;
+            if (w > 0 && h > 0 && w * h < drag.width * drag.height * .8) {
+              const tile = (globalDragTile.current ??= document.createElement('canvas'));
+              windowRect = { x, y, w, h };
+              sceneTileWindow.current = windowRect;
+              try { renderScene(tile, comp.sC, true); }
+              finally { sceneTileWindow.current = null; }
+              const ctx = get2dWide(drag);
+              if (tile.width === w && tile.height === h && ctx) {
+                ctx.save();
+                try {
+                  ctx.setTransform(1, 0, 0, 1, 0, 0);
+                  ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+                  ctx.imageSmoothingEnabled = false;
+                  ctx.globalCompositeOperation = 'copy';
+                  ctx.drawImage(tile, x, y);
+                } finally { ctx.restore(); }
+                tiled = true;
+                audit.tiles++;
+                // Compare the whole scene once, separately from the measured
+                // slider run, including pixels outside the edited photo.
+                if (audit.checked === 0 && audit.mismatch >= 0 && (!audit.scissor || audit.clipped > 0)) {
+                  const reference = document.createElement('canvas');
+                  try {
+                    renderScene(reference, comp.sC, true);
+                    const A = get2dWide(reference)!.getImageData(0, 0, drag.width, drag.height).data;
+                    const B = ctx.getImageData(0, 0, drag.width, drag.height).data;
+                    for (let i = 0; i < A.length; i++) if (A[i] !== B[i]) audit.mismatch++;
+                    audit.checked++;
+                    outputReference = reference;
+                  } finally { if (outputReference !== reference) reference.width = reference.height = 1; }
+                }
+              }
+            }
+          }
+        }
+        if (!tiled) renderScene(drag, comp.sC, true);
+        globalDragState.current = { comp, canvas: drag, region: keep, index: dirtyIndex };
+      } catch {
+        globalDragState.current = null;
+        return false;
+      } finally {
+        globalInner.current = false; forceFullPreviewRef.current = keepForce; photoRegionRef.current = keep;
+      }
       ((globalThis as any).__globalCompStats ||= { render: [], fx: [], liveRender: [], liveFx: [] }).liveRender ||= [];
       (globalThis as any).__globalCompStats.liveRender.push(performance.now() - tR);
       forgetPhotoFxSource(drag); markDirectSource(drag); src = drag;
       // 只調了一張照片：GPU 只重傳那一張的範圍（其他地方跟上一格一模一樣）
-      if (dirtyIndex >= 0) { const d = photoDirtyRect(dirtyIndex, comp.sC); if (d) markSourceDirtyRect(drag, d); }
+      if (tiled && windowRect) markSourceDirtyRect(drag, { ...windowRect, tile: globalDragTile.current ?? undefined });
+      else if (dirtyIndex >= 0) { const d = photoDirtyRect(dirtyIndex, comp.sC); if (d) markSourceDirtyRect(drag, d); }
       comp.key = 'stale';                                            // 下一次正式重畫一定重拼
     }
     const t1 = performance.now();
-    const out = (globalOut.current ??= document.createElement('canvas'));
     let G: HTMLCanvasElement;
-    try { G = applyPhotoFx(src, src.width, src.height, gfx, { cacheSource: true, gpuSurface: true, out, liveStrength: true }); } catch { return false; }
+    try { G = applyPhotoFx(src, src.width, src.height, gfx, {
+      cacheSource: true, gpuSurface: true, out, liveStrength: true, partialColourKey,
+      onPartialColour: audit ? () => { audit.clipped++; } : undefined,
+      onColourTiming: audit?.phases ? phases => { if (audit.phases!.length < 256) audit.phases!.push(phases); } : undefined,
+    }); }
+    catch {
+      if (outputReference) outputReference.width = outputReference.height = 1;
+      return false;
+    }
+    if (audit && outputReference) {
+      // Read the displayed GPU output before running the full reference pass.
+      const snapshot = document.createElement('canvas');
+      const referenceOut = document.createElement('canvas');
+      try {
+        snapshot.width = src.width; snapshot.height = src.height;
+        const context = snapshot.getContext('2d', { willReadFrequently: true })!;
+        context.drawImage(G, 0, 0);
+        const actual = context.getImageData(0, 0, src.width, src.height).data;
+        markDirectSource(outputReference);
+        const expected = applyPhotoFx(outputReference, src.width, src.height, gfx, {
+          cacheSource: true, gpuSurface: true, out: referenceOut, liveStrength: true,
+        });
+        context.clearRect(0, 0, src.width, src.height);
+        context.drawImage(expected, 0, 0);
+        const pixels = context.getImageData(0, 0, src.width, src.height).data;
+        for (let i = 0; i < pixels.length; i++) if (pixels[i] !== actual[i]) audit.outputMismatch++;
+        audit.outputChecked = true;
+      } catch { audit.outputChecked = false; }
+      finally {
+        releasePhotoFxSurface(referenceOut);
+        releasePhotoFxReadbacks(referenceOut);
+        forgetPhotoFxSource(outputReference);
+        snapshot.width = snapshot.height = referenceOut.width = referenceOut.height = outputReference.width = outputReference.height = 1;
+      }
+    }
     { const gs = ((globalThis as any).__globalCompStats ||= { render: [], fx: [] }); (gs.liveFx ||= []).push(performance.now() - t1); }
-    if (G.isConnected && G !== globalOverlay.current) return false;      // 別處正在顯示的畫布，不搶
-    if (globalOverlay.current && globalOverlay.current !== G) hideGlobalOverlay();
-    placeOverMain(G, main); G.style.display = '';
-    { const q = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }); q.frames++; }
-    if (!G.isConnected) main.parentElement.append(G);
-    globalOverlay.current = G; globalLast.current = null;
-    return true;
+    return present(G);
+  };
+  useEffect(() => {
+    const audit = (window as Window & { __abaiGlobalTileQA?: { resident?: boolean; warmMs?: number[] } }).__abaiGlobalTileQA;
+    const index = selectedRegionPhoto;
+    if (adjustSub !== 'tune' || index === null ||
+      !supportsResidentGlobalTune(photoRegionRef.current, photoRegionRef.current?.globalFx as PhotoFx | undefined, index)) return;
+    let alive = true;
+    void awaitPhotoIdle(250).then(() => {
+      if (!alive || leavingRef.current || activeTabRef.current !== 'objedit' || selectedRegionPhotoRef.current !== index || sliderHeld()) return;
+      const comp = globalComp.current, out = globalOut.current, region = photoRegionRef.current;
+      const photo = region?.photos[index], original = photo && decodedRegionPhotos.current.get(photo.src);
+      const transform = latestImageTransform.current;
+      if (!comp?.sC || !out || !original?.naturalWidth || !photo || !transform ||
+        !supportsResidentGlobalTune(region, region?.globalFx as PhotoFx | undefined, index)) return;
+      const w = original.naturalWidth, h = original.naturalHeight;
+      const cap = regionEffectCapacity(photo, index, w, h, Math.max(Math.abs(transform.w), Math.abs(transform.h)) * comp.sC);
+      const scale = Math.min(1, cap / Math.max(w, h));
+      const wide = get2dWide(comp.canvas)?.getContextAttributes?.().colorSpace === 'display-p3';
+      const start = performance.now();
+      if (warmResidentCollagePhoto(out, original, Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)), wide)) {
+        audit?.warmMs?.push(performance.now() - start);
+      }
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [simple, activeTab, adjustSub, selectedRegionPhoto]);
+  type GlobalTuneFrame = { before: PhotoRegion; next: PhotoRegion; index: number; gfx: PhotoFx };
+  const globalTunePending = useRef<(GlobalTuneFrame & { sequence: number }) | null>(null);
+  const globalTuneInFlight = useRef(0);
+  const globalTuneSequence = useRef(0);
+  const globalTunePresented = useRef(0);
+  const globalTuneEpoch = useRef(0);
+  const dispatchGlobalTune = () => {
+    const frame = globalTunePending.current;
+    if (!frame || globalTuneInFlight.current >= 2) return;
+    globalTunePending.current = null;
+    globalTuneInFlight.current++;
+    const epoch = globalTuneEpoch.current;
+    const fx = frame.next.photos[frame.index]?.fx as PhotoFx | undefined;
+    const started = performance.now();
+    void (async () => {
+      if (fx && !coloursBaked(fx)) await prebakeColours([fx], true).catch(() => false);
+      const ready = performance.now();
+      const current = photoRegionRef.current;
+      if (!current || epoch !== globalTuneEpoch.current || frame.sequence <= globalTunePresented.current ||
+        leavingRef.current || imageExportInProgress.current || activeTabRef.current !== 'objedit' ||
+        selectedRegionPhotoRef.current !== frame.index || current.globalFx !== frame.next.globalFx ||
+        current.photos[frame.index]?.src !== frame.next.photos[frame.index]?.src ||
+        current.photos.length !== frame.next.photos.length ||
+        current.photos.some((photo, index) => index !== frame.index && photo !== frame.next.photos[index])) return;
+      photoRegionRef.current = frame.next;
+      try {
+        if (!showGlobalOverlay(frame.gfx, true, frame.index, frame.before)) return;
+        globalTunePresented.current = frame.sequence;
+        const audit = (window as typeof window & {
+          __abaiGlobalTileQA?: { firstDraw?: number; firstSubmitted?: number; trial?: number; workerFrames?: number; workerFirst?: number[] };
+        }).__abaiGlobalTileQA;
+        if (audit) {
+          if (!audit.firstSubmitted) {
+            const trial = audit.trial;
+            audit.firstSubmitted = performance.now();
+            if (audit.workerFirst) audit.workerFirst.push(ready-started, audit.firstSubmitted-ready);
+            requestAnimationFrame(() => { if (audit.trial === trial) audit.firstDraw = performance.now(); });
+          }
+          audit.workerFrames = (audit.workerFrames ?? 0) + 1;
+        }
+      } finally { photoRegionRef.current = current; }
+    })().catch(() => {}).finally(() => {
+      globalTuneInFlight.current--;
+      dispatchGlobalTune();
+    });
+  };
+  const queueGlobalTuneFrame = (item: GlobalTuneFrame) => {
+    globalTunePending.current = { ...item, sequence: ++globalTuneSequence.current };
+    dispatchGlobalTune();
   };
   /* 離開工具：整體特效那幾張畫布（拼好的整張、即時重拼、效果輸出、裁切）當場清空並放掉 GPU 那份，
      不等垃圾回收 —— 以前離開後它們還留著，羽化快取那張就扣著近 200MB */
   useEffect(() => () => {
     hideGlobalOverlay(); if (globalSettle.current) clearTimeout(globalSettle.current);
+    globalTuneEpoch.current++; globalTunePending.current = null;
     const drop = (c: HTMLCanvasElement | null | undefined) => { if (!c) return; try { releasePhotoFxSurface(c); releasePhotoFxReadbacks(c); forgetPhotoFxSource(c); } catch { /* 已經放過 */ } c.width = c.height = 0; };
     drop(globalComp.current?.canvas); globalComp.current = null;
     drop(globalOut.current); globalOut.current = null;
     drop(globalDrag.current); globalDrag.current = null;
+    drop(globalDragTile.current); globalDragTile.current = null; globalDragState.current = null;
     for (const c of globalCrops.current) drop(c); globalCrops.current = [];
     drop(regionSpatialInput.current); regionSpatialInput.current = null;
     globalLast.current = null;
@@ -5850,13 +6192,13 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        （iPhone 上套發光類特效一格 55～87ms，拖無縫只剩 18fps） */
     const level = Math.pow(Math.SQRT2, Math.ceil(Math.log2(Math.max(1e-3, need)) * 2 - 1e-6));
     let sC = Math.min(level, 4096 / Math.max(1, g1.cw, g1.ch));
-    const base = { ...region, globalFx: undefined };
-    const baseKey = JSON.stringify([base, t, layout, canvasRatio, maskScaleValue.current, lutRevision], compactSceneValue);
+    const baseKey = globalSceneKey(region, t);
     /* 放大縮小的手勢中：解析度跨級也不重拼整張（重拼＝整張再畫一次＋重套整體設定，就是「縮放超級卡」）。
        沿用現在這一張，手放開、閒下來之後才換成更清楚的那一級 */
     const zooming = !!viewPinchRef.current || performance.now() < wheelUntilRef.current;
     if (mainLike && zooming && globalComp.current?.base === baseKey && globalComp.current.sC) sC = globalComp.current.sC;
     const key = baseKey + '|' + sC;
+    const resident = mainLike && supportsResidentGlobalTune(region, gfx, selectedRegionPhotoRef.current);
     let comp = mainLike ? globalComp.current : null;
     if (!comp || comp.key !== key) {
       const canvas = (mainLike && globalComp.current?.canvas) || document.createElement('canvas');
@@ -5871,13 +6213,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
          讀回那一下（一張螢幕大小的圖，手機上幾百毫秒）就是「滑桿剛開始拖時畫面卡一下」。
          上傳時不轉色域、不預乘，拿到的位元組跟讀回的一模一樣，顏色不會變 */
       markDirectSource(canvas);
-      comp = { key, canvas, base: baseKey, sC };
+      comp = { key, canvas, base: baseKey, sC, sourceRegion: mainLike ? region : undefined,
+        viewKey: mainLike ? globalSceneViewKey(t) : undefined };
       if (mainLike) globalComp.current = comp;
       globalLast.current = null;
     }
     const out = (globalOut.current ??= document.createElement('canvas'));
     /* 拼好的圖、整體設定都沒變（例如只是放大縮小）：上一次的結果和切片直接用，什麼都不重算 */
-    const gKey = comp.key + '|' + JSON.stringify(gfx) + '|' + lutRevision;
+    const gKey = comp.key + '|' + JSON.stringify(gfx) + '|' + lutRevision + '|' + Number(resident);
     /* 拖滑桿：這一格的色彩表還沒烤好 → 先顯示上一格（同一張拼好的圖），交給背景執行緒烤，烤好再補畫這一格。
        主執行緒永遠不同步烤（一張要幾十毫秒，手機上滑桿就只剩 30 幀）。烤好之後的那一次重畫放行同步（萬一快取被擠掉也一定畫得出來） */
     const lastSame = !!globalLast.current && globalLast.current.key.startsWith(comp.key + '|');
@@ -5893,7 +6236,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     }
     const reuse = stale || globalLast.current?.key === gKey;
     const tFx = performance.now();
-    const G = reuse ? globalLast.current!.G : applyPhotoFx(comp.canvas, comp.canvas.width, comp.canvas.height, gfx, { cacheSource: true, gpuSurface: true, out });
+    const partialColourKey = resident && !!getLoadedLut(gfx.lut) &&
+      Object.entries(gfx).every(([k, v]) => k === 'lut' || k === 'lutAmount' || !v) ? JSON.stringify([gfx, lutRevision]) : undefined;
+    const G = reuse ? globalLast.current!.G : applyPhotoFx(comp.canvas, comp.canvas.width, comp.canvas.height, gfx,
+      { cacheSource: true, gpuSurface: true, out, liveStrength: !!partialColourKey, partialColourKey });
     if (!reuse) ((globalThis as any).__globalCompStats ||= { render: [], fx: [] }).fx.push(performance.now() - tFx);
     /* 拼好的圖已經在 GPU 上了：CPU 那份讀回的像素（最大幾十 MB）不要留著 */
     if (!reuse) releasePhotoFxReadbacks(comp.canvas);
@@ -7437,6 +7783,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       format: 'png' | 'jpg' | 'heic';
       inspectOriginal: InspectTiledOriginal;
     } }).__abaiRawExportAudit;
+    const finalAudit = (window as Window & { __abaiGlobalTileQA?: {
+      inspectExport?: (url: string) => Promise<void>;
+    } }).__abaiGlobalTileQA;
     const saveFormat = audit?.format ?? imageExportFormat;
     const mark = (step: string) => { if (audit) stabilityLog(`RAW 壓測匯出：${step}`); };
     mark('按下儲存');
@@ -7505,6 +7854,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
             revokeUrl(finalUrlRef.current);
             revokeUrl(finalPreviewRef.current); finalPreviewRef.current = res.preview; setFinalPreview(res.preview);
             finalUrlRef.current = res.url;
+            if (finalAudit?.inspectExport) await finalAudit.inspectExport(res.url).catch(() => {});
             setFinalImage(res.url);
             setSaveState('success');
             return;
@@ -7562,6 +7912,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         revokeUrl(finalUrlRef.current);
         revokeUrl(finalPreviewRef.current); finalPreviewRef.current = null; setFinalPreview(null);
         finalUrlRef.current = url;
+        if (finalAudit?.inspectExport) await finalAudit.inspectExport(url).catch(() => {});
         setFinalImage(url);
         setSaveState('success');
         
@@ -9475,7 +9826,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                     globalSettle.current = window.setTimeout(() => { globalSettle.current = 0; hideGlobalOverlay(); globalLast.current = null; commitRegion(photoRegionRef.current!, true); }, 280);
                   } else if (regionEditing && photoRegionRef.current) {
                     clearPhotoDimmer();
-                    const nextRegion = {...photoRegionRef.current,photos:photoRegionRef.current.photos.map((p,i)=>i===editRegionIndex ? {...p,...d} : p)};
+                    const beforeEdit = photoRegionRef.current;
+                    const nextRegion = {...beforeEdit,photos:beforeEdit.photos.map((p,i)=>i===editRegionIndex ? {...p,...d} : p)};
                     /* 編輯裡的拼圖、「全部照片」已經套了整體那一層：調單張時正式路線每一格要
                        整張重拼 → 重套整體 → 切回每一塊 → 整個畫面重畫，而且會被節流，拖 60 格畫面只換 10 次（一頓一頓）。
                        改成跟拖「無縫」同一條即時路：重拼、GPU 套整體那一層、直接蓋在預覽上（少了切塊和整個畫面重畫）。
@@ -9483,7 +9835,18 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                     const gfx = simple && 'fx' in d && nextRegion.globalFx && hasPhotoFx(nextRegion.globalFx as PhotoFx) ? nextRegion.globalFx as PhotoFx : null;
                     if (gfx) {
                       photoRegionRef.current = nextRegion;
-                      if (showGlobalOverlay(gfx, true, editRegionIndex)) {
+                      if (['brightness', 'exposure', 'contrast'].includes(tuneTool) &&
+                        supportsResidentGlobalTune(nextRegion, gfx, editRegionIndex) &&
+                        supportsSceneColour(nextRegion.photos[editRegionIndex]?.fx as PhotoFx)) {
+                        queueGlobalTuneFrame({ before: beforeEdit, next: nextRegion, index: editRegionIndex, gfx });
+                        if (globalSettle.current) clearTimeout(globalSettle.current);
+                        globalSettle.current = window.setTimeout(() => {
+                          globalSettle.current = 0; globalTuneEpoch.current++; globalTunePending.current = null;
+                          hideGlobalOverlay(); globalLast.current = null; commitRegion(photoRegionRef.current!, true);
+                        }, 280);
+                        return;
+                      }
+                      if (showGlobalOverlay(gfx, true, editRegionIndex, beforeEdit)) {
                         if (globalSettle.current) clearTimeout(globalSettle.current);
                         globalSettle.current = window.setTimeout(() => { globalSettle.current = 0; hideGlobalOverlay(); globalLast.current = null; commitRegion(photoRegionRef.current!, true); }, 280);
                         return;

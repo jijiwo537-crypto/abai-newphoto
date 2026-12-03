@@ -172,7 +172,8 @@ export const processPixels = (
   local: { base: LocalBase; gain: Float32Array } | null = null,
   /** 只算整張圖的一條（多執行緒存檔用，見 utils/pixelParallel）：這一條從第 y0 列開始、整張圖有 fullH 列。
       抖色表的位置、局部陰影／亮部的位置都照整張圖算，每一條拼回去跟一次算整張的每個像素一模一樣 */
-  strip: { y0: number; fullH: number } | null = null
+  strip: { y0: number; fullH: number } | null = null,
+  reuseTonePermutations = false
 ) => {
   if (!sourceData || !destData || sourceData.length !== destData.length) return;
 
@@ -231,7 +232,11 @@ export const processPixels = (
   const MASTER_MAX = 31;
   let masterIdx = 0;
 
-  for (let l_b = 0; l_b < MASTER_DIM; l_b++) {
+  const symmetricTone = reuseTonePermutations && !hasTempTint && !hasCurves && !hasLut &&
+    !hasHsl && !grade && !hasVib && satMult === 1 && !local;
+  if (symmetricTone) {
+      bakeSymmetricToneGrid(gridLin, toneFast);
+  } else for (let l_b = 0; l_b < MASTER_DIM; l_b++) {
       for (let l_g = 0; l_g < MASTER_DIM; l_g++) {
           for (let l_r = 0; l_r < MASTER_DIM; l_r++) {
               let r = (l_r * 255.0) / 31.0;

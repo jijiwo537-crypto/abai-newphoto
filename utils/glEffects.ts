@@ -973,7 +973,10 @@ export function presentFxSource(ctx:CanvasRenderingContext2D,w:number,h:number,s
   c.photoResult=undefined;
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,w,h);gl.disable(gl.BLEND);gl.disable(gl.DEPTH_TEST);gl.disable(gl.DITHER);
   gl.bindBuffer(gl.ARRAY_BUFFER,c.quad);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
-  gl.useProgram(program);gl.uniform1i(uniformLocation(gl,program,'uTex'),0);gl.drawArrays(gl.TRIANGLES,0,3);gl.flush();return true;
+  const dirty = sourceCanvas && 'texture' in sourceCanvas ? sourceCanvas.dirty : undefined;
+  if (dirty) { gl.enable(gl.SCISSOR_TEST); gl.scissor(dirty.x, h - dirty.y - dirty.h, dirty.w, dirty.h); }
+  try { gl.useProgram(program);gl.uniform1i(uniformLocation(gl,program,'uTex'),0);gl.drawArrays(gl.TRIANGLES,0,3);gl.flush();return true; }
+  finally { if (dirty) gl.disable(gl.SCISSOR_TEST); }
  }catch{return false;}
 }
 
