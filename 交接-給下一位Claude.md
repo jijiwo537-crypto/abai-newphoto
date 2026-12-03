@@ -319,3 +319,8 @@
   - HLG 也走原生：原生合成和舊的逐格匯出用同一支 `FrameReader`，讀的時候就由系統轉成 SDR；Codex 的 A/B 實機來源本來就是 HLG（SSIM 0.9967）。
   - 失敗會自動照舊。
   - 適用範圍還很窄，只有純影片作品。之後要擴大到「影片＋文字／圖形／照片」，靠五張參考圖的公式本來就支援靜態疊圖，但要先補比對。
+- **#360 已合併（`ee19176`，Claude 審查）**：Codex 在額度用完前已經 rebase 到 main（`47f4b05`），沒有衝突。
+  - 審查確認 #357 的跨頁拼圖亮度預覽沒被弄丟：`photoPreview`／`useBasicCube` 和 #360 的 `scissor`／`renderer`（`collagePhotoGpu`）同時存在；`surfaceColourImage` 的每個呼叫點參數都對得上。
+  - 建置通過、共用核心是最新的、型別錯誤和 main 相同。`npm test` 358 通過、29 失敗，跟 main 一樣。`photo-channel-fast-path`、`lut-dirty-upload` 三個逐位元測試都通過。
+  - 實機數據沿用 Codex 的（首格 19～46ms，最多掉 1/60 格，0 次重啟，輸出 PNG 逐位元相同）。
+- **影片 10 秒上限擴到所有來源（`4e67686`，`utils/videoLengthGuard.ts`）**：任何檔案輸入框收到影片，都先讀長度；超過 10.5 秒的拿掉，並提示「只能導入 10 秒以內的影片」。讀不到長度的照常放行。Chromium 實測：2 秒的有收到，12 秒的被拿掉，照片不受影響。
