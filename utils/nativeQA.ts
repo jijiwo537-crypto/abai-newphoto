@@ -1056,7 +1056,7 @@ async function scenarioPro(run: string) {
         // 調節共用一根滑桿，名稱顯示在選中的工具按鈕上。
         const slider = await waitFor(() => tool.querySelector('.scale-110')
           ? visibleSliders().find(sl => sl.closest('[data-adjust-slider]')) : null, 5000, `照片調節「${name}」滑桿`);
-        const warmup = useExistingWarmup ? audit.samples.slice() : [];
+        const warmedBeforeFirstDrag = useExistingWarmup && results.length === 0 ? audit.samples.length : null;
         audit.samples.length = 0;
         if (optimized !== undefined) setLayoutToneAudit(audit);
         const began = performance.now();
@@ -1067,8 +1067,8 @@ async function scenarioPro(run: string) {
           ? '未觀察到所選照片的畫布提交'
           : `所選照片提交 ${rendered.submitted.toFixed(0)}ms、提交後可呈現 ${rendered.nextFrame.toFixed(0)}ms`;
         const first = audit.samples[0];
-        const warmupDetail = useExistingWarmup
-          ? `；已有暖機樣本 ${warmup.length} 格`
+        const warmupDetail = warmedBeforeFirstDrag !== null
+          ? `；已有暖機樣本 ${warmedBeforeFirstDrag} 格`
           : '';
         const phases = first ? `；首格等待繪製／來源／色表／提交 ${Math.round(first.started - began)}/${first.source.toFixed(0)}/${first.bake.toFixed(0)}/${first.submit.toFixed(0)}ms；新色表 ${audit.samples.filter(frame => frame.missing).length}/${audit.samples.length} 格，中位 ${stats(audit.samples.map(frame => frame.bake)).median.toFixed(1)}ms` : '';
         const detail = result ? `影格 ${result.cadence.detail}；${timing}；事件 ${fmt(result.f)}；${result.detail}${phases}${warmupDetail}` : '無有效拖曳樣本';
