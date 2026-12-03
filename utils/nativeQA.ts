@@ -797,6 +797,7 @@ async function scenarioPro(run: string) {
     }));
     const render = photo && watchPhotoCanvas(photo);
     let inputs = 0;
+    let firstInputAt: number | null = null;
     const work = startFrameProbe(render && (canvas => {
       if (inputs > 0) render.draw(canvas);
     }));
@@ -804,7 +805,7 @@ async function scenarioPro(run: string) {
     const drawings: ReturnType<typeof work.end>[] = [];
     let down = true, hidden = document.hidden;
     const watchVisibility = () => { if (document.hidden) hidden = true; };
-    const gotInput = () => { inputs++; };
+    const gotInput = () => { firstInputAt ??= performance.now(); inputs++; };
     el.addEventListener('input', gotInput);
     document.addEventListener('visibilitychange', watchVisibility);
     try {
@@ -835,7 +836,7 @@ async function scenarioPro(run: string) {
       await nextFrame();
       if (hidden || inputs < 2 || !el.isConnected) return null;
       const f = stats(frames);
-      return { f, photoFrame: render?.result(press), cadence: measureCadence(rafGaps, first, n), detail: `有效輸入 ${inputs}/${n}；按下 ${pressMs.toFixed(1)}ms，事件處理 p90 ${stats(handlers).p90.toFixed(1)}ms，其後至下一格 p90 ${stats(after).p90.toFixed(1)}ms，放手 ${releaseMs.toFixed(1)}ms；${summarizeFrameWork(drawings)}` };
+      return { f, press, firstInputAt, photoFrame: render?.result(press), cadence: measureCadence(rafGaps, first, n), detail: `有效輸入 ${inputs}/${n}；按下 ${pressMs.toFixed(1)}ms，事件處理 p90 ${stats(handlers).p90.toFixed(1)}ms，其後至下一格 p90 ${stats(after).p90.toFixed(1)}ms，放手 ${releaseMs.toFixed(1)}ms；${summarizeFrameWork(drawings)}` };
     } finally {
       if (down) pointer('pointercancel', startX);
       work.close();
@@ -1024,7 +1025,7 @@ async function scenarioPro(run: string) {
     }
   };
 
-  const layoutPhotoSliders = async (optimized?: boolean, useExistingWarmup = false): Promise<StepOut> => {
+  const layoutPhotoSliders = async (optimized?: boolean, useExistingWarmup = false, compareTransition = false): Promise<StepOut> => {
     const { setLayoutToneAudit } = await import('./photoFx');
     const audit: NonNullable<Parameters<typeof setLayoutToneAudit>[0]> = {
       optimized: optimized ?? false, cache: new Map(), samples: [],
@@ -1050,7 +1051,10 @@ async function scenarioPro(run: string) {
       click(edit);
       const tune = await waitFor(() => buttons().find(b => b.textContent?.trim() === '調節'), 5000, '選中照片後的調節分頁');
       click(tune);
-      for (const name of ['亮度', '曝光', '對比']) {
+      const checks = compareTransition
+        ? [{ name: '亮度', label: '首次從原圖調整' }, { name: '亮度', label: '已有效果後再次調整' }]
+        : ['亮度', '曝光', '對比'].map(name => ({ name, label: name }));
+      for (const { name, label } of checks) {
         const tool = await waitFor(() => buttons().find(b => b.textContent?.trim().endsWith(name)), 5000, `照片調節「${name}」`);
         click(tool);
         // 調節共用一根滑桿，名稱顯示在選中的工具按鈕上。
@@ -1058,6 +1062,8 @@ async function scenarioPro(run: string) {
           ? visibleSliders().find(sl => sl.closest('[data-adjust-slider]')) : null, 5000, `照片調節「${name}」滑桿`);
         const warmedBeforeFirstDrag = useExistingWarmup && results.length === 0 ? audit.samples.length : null;
         audit.samples.length = 0;
+        if (compareTransition) audit.cache.clear(); // The second gesture must also build its first LUT.
+        const canvasesBefore = target.layer.querySelectorAll('canvas');
         if (optimized !== undefined) setLayoutToneAudit(audit);
         const began = performance.now();
         const result = await profileLayoutSlider(slider, 60, target.layer).finally(() => setLayoutToneAudit());
@@ -1071,9 +1077,12 @@ async function scenarioPro(run: string) {
           ? `；已有暖機樣本 ${warmedBeforeFirstDrag} 格`
           : '';
         const phases = first ? `；首格等待繪製／來源／色表／提交 ${Math.round(first.started - began)}/${first.source.toFixed(0)}/${first.bake.toFixed(0)}/${first.submit.toFixed(0)}ms；新色表 ${audit.samples.filter(frame => frame.missing).length}/${audit.samples.length} 格，中位 ${stats(audit.samples.map(frame => frame.bake)).median.toFixed(1)}ms` : '';
-        const detail = result ? `影格 ${result.cadence.detail}；${timing}；事件 ${fmt(result.f)}；${result.detail}${phases}${warmupDetail}` : '無有效拖曳樣本';
-        note(`跨頁拼圖照片調節「${name}」${detail}`);
-        results.push(`${name}：${detail}`);
+        const transition = compareTransition && result && first && result.firstInputAt !== null
+          ? `；按下到輸入 ${(result.firstInputAt - result.press).toFixed(0)}ms，輸入到進入色彩管線 ${(first.started - result.firstInputAt).toFixed(0)}ms；拖動前畫布 ${canvasesBefore.length} 張，仍在圖層 ${Array.from(canvasesBefore).filter(canvas => target.layer.contains(canvas)).length} 張`
+          : '';
+        const detail = result ? `影格 ${result.cadence.detail}；${timing}；事件 ${fmt(result.f)}；${result.detail}${phases}${warmupDetail}${transition}` : '無有效拖曳樣本';
+        note(`跨頁拼圖照片調節「${label}」${detail}`);
+        results.push(`${label}：${detail}`);
         await sleep(900);
       }
       return { ok, detail: results.join('｜') };
@@ -1272,6 +1281,11 @@ async function scenarioPro(run: string) {
       run: () => layoutPhotoSliders(optimized, test === 'layoutToneWarmup'),
     });
   }
+  if (only.includes('layoutToneTransition')) steps.push({
+    id: 'layoutToneTransition',
+    name: '跨頁拼圖從原圖首次調整、與保留同一預覽再調整',
+    run: () => layoutPhotoSliders(false, true, true),
+  });
   if (only.includes('layout916')) steps.push({
     id: 'layout916', name: '跨頁拼圖：9:16 高解析度匯出',
     run: tool(TOOL_ENTRY.layout, () => photos(2, { w: 8064, h: 6048 }), /拼下一組/, 1, async () => {
