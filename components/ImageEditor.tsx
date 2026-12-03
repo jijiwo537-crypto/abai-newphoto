@@ -9245,7 +9245,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
             type Entry = { show: string; save: string; stamp: boolean; route?: string };
             const saveT0 = performance.now();
             /* 實機量測（寫進穩定性紀錄）：每張的網頁計算、原生收尾各花多少毫秒，找存檔慢在哪一段 */
-            const saveTiming: Record<number, { web?: number; native?: number; px?: string }> = {};
+            const saveTiming: Record<number, { web?: number; native?: number; px?: string; split?: string }> = {};
             dropNativeOuts();
             const srcs = srcListRef.current;
             const nfmt = exportFormat === 'heic' ? 'heic10' : exportFormat === 'jpg' ? 'jpeg' : 'png';
@@ -9304,14 +9304,18 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 try {
                   /* ② 網頁算成品。RAW：用這一張自己的參數從 RAW 原尺寸沖一張給網頁畫 */
                   const tWeb0 = performance.now();
+                  let tLoad = 0, tMask = 0;
                   const { img, made, rawFull } = await webPhase(async () => {
+                    const tl0 = performance.now();
                     const rawFull = ri ? await rawFullFor(ri, p) : null;
                     rawFullPath = rawFull ? nativePathOf(rawFull) : undefined;
                     const img = rawFull ? await loadImg(rawFull) : await loadFullImg(srcs[i], i === safeIdx ? fullOrNull(originalImgRef.current) : null);
                     /* 這張有自動選取（主體、人物）但遮罩不在記憶體裡（例如批量裡沒打開過的照片）：用這張原圖分析補上 */
+                    tLoad = performance.now() - tl0; const tm0 = performance.now();
                     for (const m of maskList(p).list) if (isAutoMask(m.maskType) && m.maskCreated && !autoMasks.has(m.maskId)) await buildAutoMask(m.maskId, m.maskType, img as HTMLImageElement);
                     // 只有 lowfi 存檔需要這張 LUT；查表圖網路讀取失敗時，其他格式和特效不能被擋住
                     if (Number(p.fxLowfi) > 0) await warmLowfiLut();
+                    tMask = performance.now() - tm0;
                     /* App：成品像素直接交給原生（不壓 PNG） */
                     const made = isNative() && metaPath ? await renderFullForNative(img, snap) : null;
                     return { img, made, rawFull };
@@ -9319,7 +9323,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                   /* 像素已經交給原生了：這張解好的原圖（一張 1200 萬像素就 48MB）馬上放掉，
                      不要在原生編碼的這段時間還佔著（批量時下一張已經要開始解了）。原生萬一失敗，下面再解一次 */
                   const tWeb1 = performance.now();
-                  saveTiming[i] = { web: Math.round(tWeb1 - tWeb0), px: `${img.naturalWidth || img.width}×${img.naturalHeight || img.height}` };
+                  saveTiming[i] = { web: Math.round(tWeb1 - tWeb0), split: `讀圖 ${Math.round(tLoad)}、遮罩 ${Math.round(tMask)}、算圖 ${Math.round(tWeb1 - tWeb0 - tLoad - tMask)}`, px: `${img.naturalWidth || img.width}×${img.naturalHeight || img.height}` };
                   let im: HTMLImageElement | null = img;
                   if (made?.path && img !== originalImgRef.current) { try { img.src = ''; } catch { /* 放不掉就算了 */ } im = null; }
                   const imgAgain = async () => im || (im = rawFull ? await loadImg(rawFull) : await loadFullImg(srcs[i], null));
@@ -9385,7 +9389,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
             const encoded = entries.map(e => e.save);
             /* 實機量測：每一張走哪條路、整批花多久（Safari 網頁檢閱器看得到） */
             try {
-              const detail = entries.map((e, k) => { const t = saveTiming[k]; return `${e.route || 'web'}${t ? `（${t.px}，網頁 ${t.web}ms${t.native != null ? `、原生 ${t.native}ms` : ''}）` : ''}`; }).join('；');
+              const detail = entries.map((e, k) => { const t = saveTiming[k]; return `${e.route || 'web'}${t ? `（${t.px}，網頁 ${t.web}ms（${t.split}）${t.native != null ? `、原生 ${t.native}ms` : ''}）` : ''}`; }).join('；');
               void import('../utils/stability').then(m => m.stabilityLog(`修圖存檔：${entries.length} 張共 ${Math.round(performance.now() - saveT0)}ms；${detail}`)).catch(() => {});
             } catch { /* 只是記錄 */ }
             try { console.info(`[abai-save] ${entries.length} 張 ${Math.round(performance.now() - saveT0)}ms lanes=${lanes}`, entries.map(e => e.route || 'web').join(',')); } catch { /* 只是記錄 */ }
