@@ -3170,7 +3170,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         try {
           // The developed JPEG already lives on disk. Reuse that URL for the
           // preview, source tiers and draft instead of making a second Blob.
+          const t0 = performance.now();
+          stabilityLog(`創意拼圖導入 RAW：${item.name}（${(item.size / 1048576).toFixed(1)}MB）開始沖洗`);
           const src = await processImageFile(item);
+          stabilityLog(`創意拼圖導入 RAW：${item.name} 沖好，${Math.round(performance.now() - t0)}ms`);
           if (src.startsWith('blob:')) ownedUrls.current.add(src);
           picked.push({ src, type: 'image/jpeg' });
         } catch {
@@ -7546,6 +7549,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
            HLG（iPhone 預設的 HDR 影片）在 A/B 也驗過（SSIM 0.9967）：原生跟原本的逐格匯出用同一支原生讀取器，
            讀的時候就由系統把 HDR 轉成一般亮度，所以兩條路拿到的畫面一樣。任何一步失敗就照原本的逐格匯出 */
         const auditEligible = !qa || qa?.mode === 'product' || qa?.mode === 'product-jpeg';
+        /* 實機驗收用：影片作品沒走原生合成時，把是哪一個條件擋下來寫進穩定性紀錄 */
+        if (isNative() && hasVid && !canCompose) {
+          const why = [vids.length !== 1 && `${vids.length} 段影片`, imageState.img !== vids[0] && '底不是影片',
+            !!photoRegionRef.current && '有照片區', !!maskImageState && '自訂遮罩圖', !animStatic && '有動畫',
+            objectsRef.current.some(o => isVideoEl(o.img)) && '影片物件', objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind)) && '毛玻璃類遮罩',
+            hasPhotoFx(baseEdit?.fx) && '底圖特效', !!baseEdit?.geo && !isGeoIdentity(baseEdit.geo) && '構圖', videoExportFormat === 'mov' && 'MOV 格式'].filter(Boolean).join('、');
+          stabilityLog(`ℹ️ 影片沒走原生合成：${why || '其他'}`);
+        }
         if (vids.length === 1 && (qa?.mode === 'native' || (auditEligible && canCompose))) {
           try {
             const { encodeNativeComposition } = await import('../utils/nativeVideo');

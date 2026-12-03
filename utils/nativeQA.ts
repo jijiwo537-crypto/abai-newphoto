@@ -30,6 +30,8 @@ async function waitFor<T>(fn: () => T | null | undefined | false, ms: number, wh
   }
 }
 
+/** 測試程式現在的動作：寫進穩定性心跳，網頁程序被關掉時紀錄看得出停在哪一步 */
+const crumb = (s: string) => { void import('./stability').then(m => m.stabilityCrumb(s)).catch(() => {}); return s; };
 const visible = (el: Element) => { const r = (el as HTMLElement).getBoundingClientRect(); return r.width > 0 && r.height > 0; };
 const buttons = () => Array.from(document.querySelectorAll('button')).filter(visible) as HTMLButtonElement[];
 const findButton = (re: RegExp) => buttons().find(b => re.test(`${b.getAttribute('aria-label') || b.getAttribute('title') || ''} ${(b.textContent || '').trim()}`.trim()));
@@ -959,7 +961,7 @@ async function scenarioPro(run: string) {
         for (const b of todo) {
           if (actions >= maxActions) break;
           const name = label(b); if (clicked.has(name) || !b.isConnected || !visible(b)) continue;
-          clicked.add(name); lastAction = `點「${name}」`; actions++;
+          clicked.add(name); lastAction = crumb(`點「${name}」`); actions++;
           click(b); await sleep(450);
           if (document.querySelector('[data-export-screen]')) { const c = findButton(/繼續編輯/); if (c) { click(c); await sleep(700); } }
           /* 拖滑桿同時就是量流暢度（不另外再進一次工具量）：每個滑桿拖 20 格，記第一格與每格耗時 */
@@ -967,7 +969,7 @@ async function scenarioPro(run: string) {
             const target = visibleSliders().find(input => !input.disabled && input.closest('.slider-wrap'));
             if (target) {
               const label = target.getAttribute('aria-label') || sliderName(target) || '未命名';
-              lastAction = `拖「${name}」的${label}滑桿`;
+              lastAction = crumb(`拖「${name}」的${label}滑桿`);
               const result = await profileLayoutSlider(target);
               if (result) {
                 note(`跨頁拼圖分段量測「${name} → ${label}」${fmt(result.f)}；${result.detail}`);
@@ -980,14 +982,14 @@ async function scenarioPro(run: string) {
             continue;
           }
           const sl = visibleSliders()[0];
-          if (sl) { lastAction = `拖「${name}」的滑桿`; flows.push({ name, f: await dragSlider(sl, 20) }); sliders++; }
+          if (sl) { lastAction = crumb(`拖「${name}」的滑桿`); flows.push({ name, f: await dragSlider(sl, 20) }); sliders++; }
         }
       }
       /* 復原到底、再重做到底 */
       /* 先從子畫面（構圖、遮色片、曲線…）回到主畫面：按「完成」或打勾，最多三次 */
       for (let i = 0; i < 3 && !findButton(/^儲存$/); i++) {
         const done = buttons().find(b => /^(完成|確定|check|done)$/i.test(label(b)) || /^(check|done)\b/i.test((b.textContent || '').trim()));
-        if (!done) break; lastAction = `按「${label(done)}」回主畫面`; click(done); await sleep(900);
+        if (!done) break; lastAction = crumb(`按「${label(done)}」回主畫面`); click(done); await sleep(900);
       }
       const undoBtn = () => buttons().find(b => /^(undo|復原|撤銷|上一步)$/i.test(label(b)) || /^undo/i.test((b.textContent || '').trim())) as HTMLButtonElement | undefined;
       const redoBtn = () => buttons().find(b => /^(redo|重做|下一步)$/i.test(label(b)) || /^redo/i.test((b.textContent || '').trim())) as HTMLButtonElement | undefined;
@@ -1607,6 +1609,7 @@ async function scenarioPro(run: string) {
       run: async () => {
         const sources = await real(RAW_RE, 3);
         if (sources.length !== 3) return { ok: true, skipped: true, detail: '手機相簿裡不到三張 RAW，略過' };
+        stabilityLog(`壓力測試：RAW 壓測：讀好三張 RAW（${sources.map(f => (f.size / 1048576).toFixed(1) + 'MB').join('、')}），開始導入`);
         const formats = ['png', 'jpg', 'heic'] as const;
         const format = formats[((st.current?.round ?? 1) - 1) % formats.length];
         let original = '';
