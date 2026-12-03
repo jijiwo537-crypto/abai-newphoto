@@ -49,6 +49,11 @@ export const CASES: Record<string, any> = {
     { id: 'm1', type: 'shape', kind: 'mask-frost', filled: true, color: '#ffffff', glow: 0, glowColor: '#ffffff', x: 180, y: 160, w: 360, h: 300, rot: 8, lineW: 6, dash: 0 },
     { id: 'm2', type: 'shape', kind: 'mask-bricks', filled: true, color: '#ffffff', glow: 0, glowColor: '#ffffff', x: 380, y: 420, w: 300, h: 260, rot: -6, lineW: 6, dash: 0 },
     { id: 'm3', type: 'shape', kind: 'mask-mosaic', filled: true, color: '#ffffff', glow: 0, glowColor: '#ffffff', x: 60, y: 480, w: 260, h: 240, rot: 0, lineW: 6, dash: 0 } ] },
+  /* 影片當底＋照片（影片當底時，其餘照片一律變成浮動物件）：一張原樣、一張旋轉＋調色＋暗角 */
+  'video-photo': { layout: 'image-full', canvasRatio: '4:5', holeCount: 0, objects: [
+    { id: 'ph1', type: 'image', src: URL.createObjectURL(files[1]), x: 60, y: 80, w: 360, h: 270, rot: 0 },
+    { id: 'ph2', type: 'image', src: URL.createObjectURL(files[2]), x: 380, y: 480, w: 400, h: 300, rot: -9, fx: { contrast: 30, sat: 25, vignette: 60 } },
+    text({ y: 820 }) ] },
   'multi-photo': { layout: 'mask-right', canvasRatio: '3:2', holeCount: 6, holeType: 'star', holes: holesIn(6, 300, 650), multi: true },
 };
 const name = params.get('case') || 'mask-right-star';

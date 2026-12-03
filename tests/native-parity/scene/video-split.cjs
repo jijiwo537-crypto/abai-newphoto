@@ -3,7 +3,7 @@
    用法：BASE_URL=http://127.0.0.1:4321/ node tests/native-parity/scene/video-split.cjs */
 const pw = require('playwright');
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:4321/';
-const CASES = (process.env.CASES || 'mask-right-star,mask-bottom-dots,around-glow-link,gingham,stripes,full-objects').split(',');
+const CASES = (process.env.CASES || 'mask-right-star,mask-bottom-dots,around-glow-link,gingham,stripes,full-objects,video-photo').split(',');
 (async () => {
   const b = await pw.chromium.launch({ args: ['--disable-accelerated-2d-canvas', '--disable-gpu'] }); let failed = 0;
   for (const c of CASES) {
