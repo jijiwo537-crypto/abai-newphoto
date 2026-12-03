@@ -1382,7 +1382,8 @@ async function scenarioPro(run: string) {
       },
     });
   }
-  if (only.includes('layout916')) steps.push({
+  /* 平常的完整專業測試也跑（不用另外指定）：版面 9:16 大圖分塊存檔 */
+  if (!only.length || only.includes('layout916')) steps.push({
     id: 'layout916', name: '跨頁拼圖：9:16 高解析度匯出',
     run: tool(TOOL_ENTRY.layout, () => photos(2, { w: 8064, h: 6048 }), /拼下一組/, 1, async () => {
       const panel = await waitFor(() => document.querySelector('[data-page-ratio-panel]'), 5000, '比例面板');
@@ -1589,7 +1590,8 @@ async function scenarioPro(run: string) {
     });
   }
 
-  if (only.some(id => id.startsWith('rawAndVideoStress'))) {
+  /* 平常的完整專業測試也跑：創意拼圖三張 RAW 套柔光後存檔、跨頁拼圖影片＋RAW 草稿（相簿裡素材不夠就略過） */
+  if (!only.length || only.some(id => id.startsWith('rawAndVideoStress'))) {
     const rawAuditWindow = window as Window & { __abaiRawExportAudit?: {
       format: 'png' | 'jpg' | 'heic';
       inspectOriginal: InspectTiledOriginal;
@@ -1598,7 +1600,7 @@ async function scenarioPro(run: string) {
       id: 'rawAndVideoStress-collage', name: '創意拼圖：三張 RAW（套特效後匯出）',
       run: async () => {
         const sources = await real(RAW_RE, 3);
-        if (sources.length !== 3) return { ok: false, detail: '需要三張 RAW' };
+        if (sources.length !== 3) return { ok: true, skipped: true, detail: '手機相簿裡不到三張 RAW，略過' };
         const formats = ['png', 'jpg', 'heic'] as const;
         const format = formats[((st.current?.round ?? 1) - 1) % formats.length];
         let original = '';
@@ -1661,7 +1663,7 @@ async function scenarioPro(run: string) {
         const { hasDraft, loadDraft } = await import('./collageDraft');
         if (hasDraft()) return { ok: true, skipped: true, detail: '手機已有跨頁拼圖草稿，保留原作品' };
         const files = [...await real(VIDEO_RE, 2), ...await real(RAW_RE, 3)];
-        if (files.length !== 5) return { ok: false, detail: '需要兩段影片與三張 RAW' };
+        if (files.length !== 5) return { ok: true, skipped: true, detail: '手機相簿裡沒有兩段影片和三張 RAW，略過' };
         (window as any).__abaiQAFiles = () => files;
         try {
           enterTool(TOOL_ENTRY.layout)();
