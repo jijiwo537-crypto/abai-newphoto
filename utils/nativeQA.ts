@@ -9,7 +9,7 @@
  *                 從相簿選第一張照片，進到工具畫面後記錄版面位置
  *   layoutvideo   跨頁拼圖選一段影片、按儲存，盯著輸出進度 */
 import { nativePlugin, fileSrc, rememberNativeFile, nativeVideoFile } from './nativeBridge';
-import { startFrameProbe, summarizeFrameWork } from './nativeQAFrameProbe';
+import { startFrameProbe, summarizeFrameWork, watchPhotoCanvas } from './nativeQAFrameProbe';
 
 interface QAApi { scenario(): Promise<{ scenario: string }>; log(o: { msg: string }): Promise<void>; assets?(): Promise<{ items: { name: string; path: string; size: number }[] }> }
 
@@ -780,7 +780,7 @@ async function scenarioPro(run: string) {
     return stats(frames);
   };
   /* 版面滑桿透過透明觸控區接手。用與正式手勢一樣的 PointerEvent 路徑，量按下、事件處理、其後到下一格及放手。 */
-  const profileLayoutSlider = async (el: HTMLInputElement, n = 20): Promise<{ f: Fluency; detail: string; cadence: ReturnType<typeof measureCadence> } | null> => {
+  const profileLayoutSlider = async (el: HTMLInputElement, n = 20, photo?: Element) => {
     const pad = el.closest<HTMLElement>('.slider-wrap');
     if (!pad) return null;
     const r = el.getBoundingClientRect();
@@ -795,10 +795,14 @@ async function scenarioPro(run: string) {
       bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 26,
       isPrimary: true, button: 0, buttons: type === 'pointerup' || type === 'pointercancel' ? 0 : 1, clientX: cx, clientY: y,
     }));
-    const work = startFrameProbe();
+    const render = photo && watchPhotoCanvas(photo);
+    let inputs = 0;
+    const work = startFrameProbe(render && (canvas => {
+      if (inputs > 0) render.draw(canvas);
+    }));
     const frames: number[] = [], handlers: number[] = [], after: number[] = [], rafGaps: number[] = [];
     const drawings: ReturnType<typeof work.end>[] = [];
-    let down = true, inputs = 0, hidden = document.hidden;
+    let down = true, hidden = document.hidden;
     const watchVisibility = () => { if (document.hidden) hidden = true; };
     const gotInput = () => { inputs++; };
     el.addEventListener('input', gotInput);
@@ -831,10 +835,11 @@ async function scenarioPro(run: string) {
       await nextFrame();
       if (hidden || inputs < 2 || !el.isConnected) return null;
       const f = stats(frames);
-      return { f, cadence: measureCadence(rafGaps, first, n), detail: `有效輸入 ${inputs}/${n}；按下 ${pressMs.toFixed(1)}ms，事件處理 p90 ${stats(handlers).p90.toFixed(1)}ms，其後至下一格 p90 ${stats(after).p90.toFixed(1)}ms，放手 ${releaseMs.toFixed(1)}ms；${summarizeFrameWork(drawings)}` };
+      return { f, photoFrame: render?.result(press), cadence: measureCadence(rafGaps, first, n), detail: `有效輸入 ${inputs}/${n}；按下 ${pressMs.toFixed(1)}ms，事件處理 p90 ${stats(handlers).p90.toFixed(1)}ms，其後至下一格 p90 ${stats(after).p90.toFixed(1)}ms，放手 ${releaseMs.toFixed(1)}ms；${summarizeFrameWork(drawings)}` };
     } finally {
       if (down) pointer('pointercancel', startX);
       work.close();
+      render?.close();
       el.removeEventListener('input', gotInput);
       document.removeEventListener('visibilitychange', watchVisibility);
     }
@@ -1031,7 +1036,7 @@ async function scenarioPro(run: string) {
         for (const layer of document.querySelectorAll('[data-floating-id]')) {
           const r = layer.getBoundingClientRect();
           const x = r.left + r.width / 2, y = r.top + r.height / 2;
-          if (layer === document.elementFromPoint(x, y)?.closest('[data-floating-id]')) return { x, y };
+          if (layer === document.elementFromPoint(x, y)?.closest('[data-floating-id]')) return { x, y, layer };
         }
         return null;
       }, 10000, '畫布上可點選的照片');
@@ -1046,9 +1051,13 @@ async function scenarioPro(run: string) {
         // 調節共用一根滑桿，名稱顯示在選中的工具按鈕上。
         const slider = await waitFor(() => tool.querySelector('.scale-110')
           ? visibleSliders().find(sl => sl.closest('[data-adjust-slider]')) : null, 5000, `照片調節「${name}」滑桿`);
-        const result = await profileLayoutSlider(slider, 60);
-        if (!result?.cadence.ok) ok = false;
-        const detail = result ? `影格 ${result.cadence.detail}；事件 ${fmt(result.f)}；${result.detail}` : '無有效拖曳樣本';
+        const result = await profileLayoutSlider(slider, 60, target.layer);
+        const rendered = result?.photoFrame;
+        if (!result?.cadence.ok || rendered?.nextFrame == null || rendered.nextFrame > 50) ok = false;
+        const timing = rendered?.submitted == null || rendered.nextFrame == null
+          ? '未觀察到所選照片的畫布提交'
+          : `所選照片提交 ${rendered.submitted.toFixed(0)}ms、提交後可呈現 ${rendered.nextFrame.toFixed(0)}ms`;
+        const detail = result ? `影格 ${result.cadence.detail}；${timing}；事件 ${fmt(result.f)}；${result.detail}` : '無有效拖曳樣本';
         note(`跨頁拼圖照片調節「${name}」${detail}`);
         results.push(`${name}：${detail}`);
         await sleep(900);
