@@ -6200,7 +6200,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 放大縮小的手勢中：解析度跨級也不重拼整張（重拼＝整張再畫一次＋重套整體設定，就是「縮放超級卡」）。
        沿用現在這一張，手放開、閒下來之後才換成更清楚的那一級 */
     const zooming = !!viewPinchRef.current || performance.now() < wheelUntilRef.current;
-    if (mainLike && zooming && globalComp.current?.base === baseKey && globalComp.current.sC) sC = globalComp.current.sC;
+    if (mainLike && zooming && globalComp.current?.base === baseKey && globalComp.current.sC) {
+      /* 手勢中先沿用，但記下「放開要補畫成清楚的那一級」—— 沒記的話放開後一直停在縮放前的解析度（放大後看起來糊） */
+      if (globalComp.current.sC !== sC) capGrowPending.current = true;
+      sC = globalComp.current.sC;
+    }
     const key = baseKey + '|' + sC;
     const resident = mainLike && supportsResidentGlobalTune(region, gfx, selectedRegionPhotoRef.current);
     let comp = mainLike ? globalComp.current : null;
