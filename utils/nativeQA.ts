@@ -1026,12 +1026,14 @@ async function scenarioPro(run: string) {
     }
   };
 
-  const layoutPhotoSliders = async (optimized?: boolean, useExistingWarmup = false, compareTransition = false): Promise<StepOut> => {
+  const layoutPhotoSliders = async (optimized?: boolean, useExistingWarmup = false, compareTransition = false,
+    acceptance?: { files: File[]; capture: (name: string, slider: HTMLInputElement, photo: Element) => Promise<string> },
+  ): Promise<StepOut> => {
     const { setLayoutToneAudit } = await import('./photoFx');
     const audit: NonNullable<Parameters<typeof setLayoutToneAudit>[0]> = {
       optimized: optimized ?? false, cache: new Map(), samples: [],
     };
-    const files = await photos(4, { mixed: true });
+    const files = acceptance?.files ?? await photos(4, { mixed: true });
     (window as any).__abaiQAFiles = () => files;
     const results: string[] = [];
     let ok = true;
@@ -1085,6 +1087,11 @@ async function scenarioPro(run: string) {
         note(`跨頁拼圖照片調節「${label}」${detail}`);
         results.push(`${label}：${detail}`);
         await sleep(900);
+        if (acceptance) {
+          const result = await acceptance.capture(name, slider, target.layer);
+          results.push(result);
+          if (result.startsWith('✗')) ok = false;
+        }
       }
       return { ok, detail: results.join('｜') };
     } catch (e) {
@@ -1287,6 +1294,46 @@ async function scenarioPro(run: string) {
     name: '跨頁拼圖從原圖首次調整、與保留同一預覽再調整',
     run: () => layoutPhotoSliders(false, true, true),
   });
+  if (only.includes('layoutToneExact')) {
+    const snapshots = new Map<string, string>();
+    let samples: File[] | undefined;
+    for (const second of [false, true]) steps.push({
+      id: `layoutToneExact-${second ? 'second' : 'first'}`,
+      name: `跨頁拼圖原尺寸畫質與流暢度 A/B（第 ${second ? '2' : '1'} 組）`,
+      run: async () => {
+        const round = st.current?.round ?? 1;
+        const optimized = round % 2 === 1 ? second : !second;
+        const optimizedLabel = optimized ? '專用色表' : '基準';
+        samples ??= await real(/^qa-f1-[1-5]\.jpg$/i, 4);
+        if (samples.length !== 4) return { ok: false, detail: `需要 4 張指定實拍 JPG，目前 ${samples.length} 張` };
+        const capture = async (name: string, slider: HTMLInputElement, photo: Element) => {
+          const canvas = Array.from(photo.querySelectorAll('canvas')).reverse().find(c =>
+            c.width > 1 && c.height > 1 && c.getBoundingClientRect().width > 0);
+          if (!canvas) return `✗ ${name} 找不到調節後的預覽畫布`;
+          const copy = document.createElement('canvas');
+          const rect = canvas.getBoundingClientRect();
+          try {
+            copy.width = canvas.width; copy.height = canvas.height;
+            const ctx = copy.getContext('2d', { colorSpace: 'display-p3' });
+            if (!ctx) return `✗ ${name} 無法讀取預覽畫布`;
+            ctx.drawImage(canvas, 0, 0);
+            const pixels = ctx.getImageData(0, 0, copy.width, copy.height).data;
+            if (!pixels[3] || !pixels[(pixels.length >>> 1) | 3]) return `✗ ${name} 預覽未讀到照片像素`;
+            const hash = await crypto.subtle.digest('SHA-256', new Uint8Array(pixels.buffer));
+            const hex = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+            const key = `${round}|${name}`;
+            const signature = `${slider.value}|${copy.width}×${copy.height}|${rect.x},${rect.y},${rect.width},${rect.height}|${hex}`;
+            if (!second) { snapshots.set(key, signature); return `${name} 預覽 ${signature}`; }
+            const same = snapshots.get(key) === signature;
+            snapshots.delete(key);
+            return `${same ? '✓' : '✗'} ${name} 預覽原尺寸像素、位置與滑桿值${same ? '一致' : '不同'}（${signature}）`;
+          } finally { copy.width = copy.height = 1; }
+        };
+        const result = await layoutPhotoSliders(optimized, true, false, { files: samples, capture });
+        return { ...result, detail: `${optimizedLabel}；${result.detail}` };
+      },
+    });
+  }
   if (only.includes('layout916')) steps.push({
     id: 'layout916', name: '跨頁拼圖：9:16 高解析度匯出',
     run: tool(TOOL_ENTRY.layout, () => photos(2, { w: 8064, h: 6048 }), /拼下一組/, 1, async () => {

@@ -18,7 +18,8 @@ import {
 import { applyGlEffects, hasActiveFx, FX_DEFS, disposeFxSurface, compactFxSurface, warmFx, warmFxScene, composeFxScene, invalidateFxSurface, presentFxSource, type FxScene } from './glEffects';
 import type {FxColourInput} from './fxColourInput';
 import {highlightHistogram,selectHighlights,highlightWeight,luminanceBin} from './highlightSelection';
-import { makeIdentityGrid, bakeColorLut, bakedToTexture } from './lutBake';
+import { bakeBasicToneCube } from './photoPixelCore';
+import { bakeColorLut, bakedToTexture } from './lutBake';
 import { copyPixelDither } from './photoPixelCore';
 import { LutGpu } from './lutGpu';
 import { preferWebgl2, surfaceGl, isWebgl2, type GpuImage } from './fxSurfaceGl';
@@ -127,7 +128,6 @@ function sourcePixels(source:CanvasImageSource,w:number,h:number,key:string):Uin
 type LayoutToneSample = { started: number; source: number; bake: number; submit: number; missing: boolean };
 type LayoutToneAudit = { optimized: boolean; cache: Map<string, Uint8Array>; samples: LayoutToneSample[] };
 let layoutToneAudit: LayoutToneAudit | undefined;
-let auditToneGrid: Uint8ClampedArray | undefined;
 export function setLayoutToneAudit(audit?: LayoutToneAudit) { layoutToneAudit = audit; }
 
 function surfaceColourImage(canvas:HTMLCanvasElement,source:CanvasImageSource,w:number,h:number,fx:PhotoFx,residentStrength:boolean,keyed=false):GpuImage|null{
@@ -193,10 +193,7 @@ function surfaceColourImage(canvas:HTMLCanvasElement,source:CanvasImageSource,w:
         if(!texture){
           missing = true;
           if (audit?.optimized) {
-            const grid = (auditToneGrid ??= makeIdentityGrid(33));
-            const rgba = new Uint8ClampedArray(grid.length);
-            processPixels(grid, rgba, grid.length / 4, 1, p, film, filmSize, baseLut, null, false, IDENTITY_CURVE_LUTS, null, null, true);
-            texture = new Uint8Array(rgba.buffer);
+            texture = bakeBasicToneCube(p);
           } else {
             texture=bakedToTexture(bakeColorLut((a,d,ww,hh)=>processPixels(a,d,ww,hh,p,film,filmSize,baseLut,null,false,IDENTITY_CURVE_LUTS),33));
           }
