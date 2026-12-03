@@ -6,7 +6,7 @@ private struct Fixture: Decodable {
     let name: String
     let w: Int, h: Int
     let expected: Data
-    let clip: [[Double]]?
+    let clip: [[[Double]]]?
 }
 
 private func nearClipBoundary(_ x: Double, _ y: Double, _ polygon: [[Double]]) -> Bool {
@@ -17,6 +17,25 @@ private func nearClipBoundary(_ x: Double, _ y: Double, _ polygon: [[Double]]) -
         if hypot(x - a[0] - t * dx, y - a[1] - t * dy) <= 1 { return true }
     }
     return false
+}
+
+private func insideClip(_ x: Double, _ y: Double, _ polygon: [[Double]]) -> Bool {
+    var inside = false
+    for i in polygon.indices {
+        let a = polygon[i], b = polygon[(i + 1) % polygon.count]
+        if (a[1] > y) != (b[1] > y),
+           x < a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) { inside.toggle() }
+    }
+    return inside
+}
+
+private func nearUnionBoundary(_ x: Double, _ y: Double, _ polygons: [[[Double]]]) -> Bool {
+    var onEdge = false
+    for polygon in polygons {
+        if nearClipBoundary(x, y, polygon) { onEdge = true }
+        else if insideClip(x, y, polygon) { return false }
+    }
+    return onEdge
 }
 
 private func run() throws -> Bool {
@@ -50,7 +69,7 @@ private func run() throws -> Bool {
             let difference = differences.max() ?? 0
             diffs.append(difference)
             let point = i / 4
-            if let clip = f.clip, nearClipBoundary(Double(point % f.w) + 0.5, Double(point / f.w) + 0.5, clip) { continue }
+            if let clip = f.clip, nearUnionBoundary(Double(point % f.w) + 0.5, Double(point / f.w) + 0.5, clip) { continue }
             interior.append(difference)
         }
         diffs.sort()
@@ -61,7 +80,7 @@ private func run() throws -> Bool {
         let ok = mean < 0.3 && coreP99 < 1
         print(String(format: "%@ %@ ΔE2000 平均 %.4f、p99 %.4f、最大 %.4f", ok ? "✅" : "❌", f.name, mean, p99, diffs.last ?? 0))
         if f.clip != nil {
-            print(String(format: "   CoreGraphics 與 Chromium 星形裁切的 1px 邊緣帶 %d 像素；其餘 p99 %.4f、最大 %.4f",
+            print(String(format: "   CoreGraphics 與 Chromium 裁切的 1px 邊緣帶 %d 像素；其餘 p99 %.4f、最大 %.4f",
                          diffs.count - interior.count, coreP99, interior.last ?? 0))
         }
         passed = passed && ok

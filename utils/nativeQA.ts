@@ -10,6 +10,7 @@
  *   layoutvideo   跨頁拼圖選一段影片、按儲存，盯著輸出進度 */
 import { nativePlugin, fileSrc, rememberNativeFile, nativeVideoFile } from './nativeBridge';
 import { startFrameProbe, summarizeFrameWork, watchPhotoCanvas } from './nativeQAFrameProbe';
+import type { InspectTiledOriginal } from './tiledExport';
 
 interface QAApi { scenario(): Promise<{ scenario: string }>; log(o: { msg: string }): Promise<void>; assets?(): Promise<{ items: { name: string; path: string; size: number }[] }> }
 
@@ -1301,6 +1302,108 @@ async function scenarioPro(run: string) {
       await sleep(700);
     }),
   });
+  if (only.some(id => id.startsWith('rawAndVideoStress'))) {
+    const rawAuditWindow = window as Window & { __abaiRawExportAudit?: {
+      format: 'png' | 'jpg' | 'heic';
+      inspectOriginal: InspectTiledOriginal;
+    } };
+    steps.push({
+      id: 'rawAndVideoStress-collage', name: '創意拼圖：三張 RAW（套特效後匯出）',
+      run: async () => {
+        const sources = await real(RAW_RE, 3);
+        if (sources.length !== 3) return { ok: false, detail: '需要三張 RAW' };
+        const formats = ['png', 'jpg', 'heic'] as const;
+        const format = formats[((st.current?.round ?? 1) - 1) % formats.length];
+        let original = '';
+        let originalPassed = false;
+        rawAuditWindow.__abaiRawExportAudit = {
+          format,
+          async inspectOriginal(path, blob, expected) {
+            const { nativeImageSize } = await import('./nativeImage');
+            const size = await nativeImageSize(path);
+            const head = new Uint8Array(await blob.slice(0, 64).arrayBuffer());
+            const box = String.fromCharCode(...head.subarray(4, 8));
+            const brands: string[] = [];
+            if (box === 'ftyp' && head.length >= 12) {
+              const end = Math.min(head.length, new DataView(head.buffer).getUint32(0));
+              brands.push(String.fromCharCode(...head.subarray(8, 12)));
+              for (let offset = 16; offset + 4 <= end; offset += 4) {
+                brands.push(String.fromCharCode(...head.subarray(offset, offset + 4)));
+              }
+            }
+            const encodedFormat = head[0] === 0x89 && head[1] === 0x50 ? 'png' :
+              head[0] === 0xff && head[1] === 0xd8 ? 'jpg' :
+              box === 'ftyp' && brands.some(brand => /^hei[cfmxs]$/.test(brand)) ? 'heic' : 'unknown';
+            originalPassed = encodedFormat === format && size?.width === expected.width && size.height === expected.height;
+            original = `${encodedFormat.toUpperCase()} ${size ? `${size.width}×${size.height}` : '讀不到原檔尺寸'}`;
+          },
+        };
+        try {
+          const result = await tool(TOOL_ENTRY.collage, async () => sources, /拼下一張/, 1, async () => {
+            note('RAW 壓測：照片已導入');
+            const edit = await waitFor(() => document.querySelector<HTMLButtonElement>('[data-creative-tab="objedit"]'), 10000, '照片編輯頁');
+            click(edit);
+            await sleep(600);
+            const photo = await waitFor(() => {
+              const cell = document.querySelector<HTMLElement>('[data-photo-count="3"] [data-photo-cell="0"]');
+              return cell && visible(cell) ? cell : null;
+            }, 8000, '三張底圖的第一格');
+            const selectPhoto = () => {
+              const rect = photo.getBoundingClientRect();
+              return tapAt(rect.left + rect.width / 2, rect.top + rect.height / 2);
+            };
+            await selectPhoto();
+            await sleep(700);
+            if (!findButton(/^特效$/)) await selectPhoto();
+            click(await waitFor(() => findButton(/^特效$/), 5000, '照片特效'));
+            const glow = await waitFor(() => buttons().find(b => b.textContent?.trim() === '柔光'), 8000, '柔光卡片');
+            note('RAW 壓測：即將套用柔光');
+            click(glow);
+            await waitFor(() => glow.getAttribute('aria-pressed') === 'true', 5000, '柔光卡片選中');
+            await sleep(800);
+            note(`RAW 壓測：柔光已套用，即將儲存 ${format.toUpperCase()}`);
+          })();
+          return { ok: result.ok && originalPassed, detail: `${result.detail}；原檔：${original || '未取得分塊成品'}` };
+        } finally {
+          delete rawAuditWindow.__abaiRawExportAudit;
+        }
+      },
+    }, {
+      id: 'rawAndVideoStress-draft', name: '跨頁拼圖：兩段影片與三張 RAW 草稿',
+      run: async () => {
+        const { hasDraft, loadDraft } = await import('./collageDraft');
+        if (hasDraft()) return { ok: true, skipped: true, detail: '手機已有跨頁拼圖草稿，保留原作品' };
+        const files = [...await real(VIDEO_RE, 2), ...await real(RAW_RE, 3)];
+        if (files.length !== 5) return { ok: false, detail: '需要兩段影片與三張 RAW' };
+        (window as any).__abaiQAFiles = () => files;
+        try {
+          enterTool(TOOL_ENTRY.layout)();
+          await settle();
+          await waitFor(() => hasDraft(), 25000, '草稿儲存');
+          const draft = await loadDraft();
+          const layers = (draft?.floatingImages || []).filter(x => x.src);
+          const vids = layers.filter(x => x.isVideo);
+          const photos = layers.filter(x => !x.isVideo);
+          if (vids.length !== 2 || photos.length !== 3) {
+            return { ok: false, detail: `從草稿讀回 ${vids.length} 段影片與 ${photos.length} 張照片` };
+          }
+          for (const photo of photos) {
+            const image = new Image(); image.src = photo.src;
+            await Promise.race([image.decode(), sleep(8000).then(() => { throw Error('照片草稿解碼逾時'); })]);
+            if (!image.naturalWidth) return { ok: false, detail: '草稿照片沒有像素' };
+          }
+          for (const video of vids) {
+            const el = document.createElement('video');
+            try {
+              el.preload = 'metadata'; el.src = video.src; el.load();
+              await waitFor(() => el.videoWidth > 0, 8000, '草稿影片的畫面尺寸');
+            } finally { el.removeAttribute('src'); el.load(); }
+          }
+          return { ok: true, detail: '正常寫入草稿，從儲存讀回兩段影片、三張 RAW 的預覽；全部解碼成功' };
+        } finally { await backHome(); }
+      },
+    });
+  }
   if (only.includes('editorHotspots')) steps.push({ id: 'editorHotspots', name: '流暢度：修圖指定濾鏡與遮色片', run: editorHotspots });
   if (only.length) steps.splice(0, steps.length, ...steps.filter(x => only.some(o => x.id.startsWith(o))));
   const total = steps.length * rounds;

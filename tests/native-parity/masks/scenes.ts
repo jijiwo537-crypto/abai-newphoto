@@ -1,4 +1,4 @@
-import { backdropMaskDiagnostics, drawBackdropMask, drawBackdropMaskBatch, type BackdropMaskLayer } from '../../../utils/backdropMasks';
+import { backdropMaskDiagnostics, drawBackdropMask, drawBackdropMaskBatch, maskGeometry, type BackdropMaskLayer } from '../../../utils/backdropMasks';
 
 export const names = ['馬賽克格子平均', '玻璃磚折射', '半透明羽化毛玻璃', '星形負片', '黑白遮罩', '熱感遮罩',
   '四層遮罩依序合成', '照片裁切與兩層遮罩', '限制有效畫布', '黑白負片'];
@@ -19,9 +19,7 @@ function canvas(w: number, h: number, opaque = true) {
   return c;
 }
 
-export function render(index: number) {
-  const c = canvas(128, 96, index !== 2 && index !== 6 && index !== 7);
-  const ctx = c.getContext('2d')!;
+function testLayers() {
   const layer = (kind: string, x = 64, y = 48, w = 75, h = 57, opacity = 1): BackdropMaskLayer => ({
     kind, w, h, opacity, matrix: new DOMMatrix([.99, .12, -.12, .99, x, y]), settings: {},
   });
@@ -33,6 +31,35 @@ export function render(index: number) {
   const mono = layer('mask-monochrome'); mono.settings = { maskAmount: 55 };
   const thermal = layer('mask-thermal'); thermal.settings = { maskAmount: 73 };
   const negMono = layer('mask-negative-mono');
+  const layered = [
+    { ...mosaic, opacity: .82 }, { ...frost, opacity: .78 }, { ...star, opacity: .64 },
+    { ...bricks, matrix: new DOMMatrix([-.96,.23,.23,.96,85,55]), opacity: .9 },
+  ];
+  return { mosaic, bricks, frost, star, mono, thermal, negMono, layered };
+}
+
+export function clipPolygons(index: number): number[][][] | undefined {
+  if (index !== 3 && index !== 6 && index !== 7 && index !== 8) return undefined;
+  const { star, mosaic, mono, frost, layered } = testLayers();
+  const layers = index === 3 ? [star] : index === 6 ? layered : index === 7 ? [mosaic, mono] : [frost, mosaic];
+  return layers.map(layer => {
+    const { kind, settings, matrix: m, w, h } = layer;
+    const shape = maskGeometry(kind, settings);
+    const perimeter = (count: number, radius: (n: number) => number) => Array.from({ length: count }, (_, n) => {
+      const angle = -Math.PI / 2 + n * 2 * Math.PI / count;
+      return [Math.cos(angle) * w / 2 * radius(n), Math.sin(angle) * h / 2 * radius(n)];
+    });
+    const points = shape === 'circle' ? perimeter(128, () => 1) :
+      shape === 'star' ? perimeter(10, n => n % 2 ? .45 : 1) :
+      [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]];
+    return points.map(([x, y]) => [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f]);
+  });
+}
+
+export function render(index: number) {
+  const c = canvas(128, 96, index !== 2 && index !== 6 && index !== 7);
+  const ctx = c.getContext('2d')!;
+  const { mosaic, bricks, frost, star, mono, thermal, negMono, layered } = testLayers();
   const before = backdropMaskDiagnostics.gpuFrames;
   if (index < 6 || index === 9) {
     const l = index === 9 ? negMono : [mosaic, bricks, frost, star, mono, thermal][index];
@@ -40,10 +67,7 @@ export function render(index: number) {
     ctx.setTransform(m.a,m.b,m.c,m.d,m.e,m.f);
     drawBackdropMask(ctx,l.kind,l.w,l.h,l.settings);
   } else if (index === 6) {
-    drawBackdropMaskBatch(ctx, [
-      { ...mosaic, opacity: .82 }, { ...frost, opacity: .78 }, { ...star, opacity: .64 },
-      { ...bricks, matrix: new DOMMatrix([-.96,.23,.23,.96,85,55]), opacity: .9 },
-    ]);
+    drawBackdropMaskBatch(ctx, layered);
   } else if (index === 7) {
     const photo = canvas(128, 96, false);
     // 初始化 2D 目的畫布，對應網頁批次呼叫前已經畫好的底圖。
