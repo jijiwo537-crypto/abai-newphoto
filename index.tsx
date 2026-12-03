@@ -8,6 +8,7 @@ import { installSliderTouch } from './utils/sliderTouch';
 import { installTapOnly } from './utils/tapOnly';
 import { setupNativeShell } from './utils/native';
 import { installAlphaGuard } from './utils/alphaGuard';
+import { installVideoLengthGuard } from './utils/videoLengthGuard';
 import { installCanvasShadowSpace } from './utils/canvasShadowSpace';
 
 
@@ -33,6 +34,8 @@ installCanvasShadowSpace();
 void setupNativeShell();
 
 installAlphaGuard();
+/* 影片只能導入 10 秒以內：任何來源（相簿、系統選擇器、檔案 App、分享）都在這裡擋 */
+installVideoLengthGuard();
 const root = ReactDOM.createRoot(rootElement);
 root.render(
   <React.StrictMode>

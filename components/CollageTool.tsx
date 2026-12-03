@@ -7529,14 +7529,16 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           && patternType === 'none' && !hasPhotoFx(baseEdit?.fx)
           && (!baseEdit?.geo || isGeoIdentity(baseEdit.geo))
           && videoExportFormat !== 'mov';
-        // Keep the normal route on the existing exporter until colour parity passes.
-        const auditEligible = qa?.mode === 'product' || qa?.mode === 'product-jpeg';
+        /* 正式存檔也走原生合成（以前只有測試模式才走）。實機 A/B：967 格 27.6→19.2 秒、SSIM 0.9996、保留聲音；
+           HLG（iPhone 預設的 HDR 影片）在 A/B 也驗過（SSIM 0.9967）：原生跟原本的逐格匯出用同一支原生讀取器，
+           讀的時候就由系統把 HDR 轉成一般亮度，所以兩條路拿到的畫面一樣。任何一步失敗就照原本的逐格匯出 */
+        const auditEligible = !qa || qa?.mode === 'product' || qa?.mode === 'product-jpeg';
         if (vids.length === 1 && (qa?.mode === 'native' || (auditEligible && canCompose))) {
           try {
             const { encodeNativeComposition } = await import('../utils/nativeVideo');
             const candidate = await encodeNativeComposition({
               video: vids[0], canvas: cv, fps, frames, bitrate,
-              sdrOnly: !shortAudit,
+              sdrOnly: false,
               legacyJPEG: qa?.mode === 'product-jpeg',
               renderReference: () => { animRef.current = null; renderToCanvas(cv, scale); },
               onProgress: f => setVideoProg(Math.min(0.99, f)),

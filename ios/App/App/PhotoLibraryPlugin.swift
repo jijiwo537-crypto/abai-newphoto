@@ -94,13 +94,18 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
 
     // MARK: 相簿與照片
 
+    /// 可以導入的影片最長幾秒（不到 10.5 秒，也就是「照片」App 顯示 0:10 以內）
+    static let maxVideoSeconds: Double = 10.5
+
     private func options(_ filter: String) -> PHFetchOptions {
         let o = PHFetchOptions()
         o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        /* 影片只列 10 秒以內的（使用者規定）。上限放到 10.5 秒：「照片」App 顯示成 0:10 的影片實際長度常常是 10.0x 秒 */
+        let shortVideo = String(format: "(mediaType == %d && duration < %f)", PHAssetMediaType.video.rawValue, Self.maxVideoSeconds)
         switch filter {
         case "images": o.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
-        case "videos": o.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.video.rawValue)
-        default: o.predicate = NSPredicate(format: "mediaType == %d || mediaType == %d", PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
+        case "videos": o.predicate = NSPredicate(format: shortVideo)
+        default: o.predicate = NSPredicate(format: "mediaType == %d || \(shortVideo)", PHAssetMediaType.image.rawValue)
         }
         return o
     }
