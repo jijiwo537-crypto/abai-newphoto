@@ -34,6 +34,32 @@ export function bakePixelMaster(p:EditorParams,film:{data:Uint8ClampedArray;size
  return result;
 }
 
+// With no channel-specific stages, the same three input levels can be
+// evaluated once; each RGB permutation uses the corresponding output order.
+function bakeSymmetricToneGrid(grid: Float32Array, tone: ReturnType<typeof makeToneFast>) {
+  const rgb = new Float32Array(3);
+  const write = (r: number, g: number, b: number, rv: number, gv: number, bv: number) => {
+    const index = (b << 10) | (g << 5) | r;
+    masterLUT_R[index] = rv;
+    masterLUT_G[index] = gv;
+    masterLUT_B[index] = bv;
+  };
+  for (let hi = 0; hi < 32; hi++) {
+    for (let mid = 0; mid <= hi; mid++) {
+      for (let lo = 0; lo <= mid; lo++) {
+        tone.applyLinear(grid[hi], grid[mid], grid[lo], rgb);
+        const h = rgb[0], m = rgb[1], l = rgb[2];
+        write(hi, mid, lo, h, m, l);
+        write(hi, lo, mid, h, l, m);
+        write(mid, hi, lo, m, h, l);
+        write(mid, lo, hi, m, l, h);
+        write(lo, hi, mid, l, h, m);
+        write(lo, mid, hi, l, m, h);
+      }
+    }
+  }
+}
+
 export const processPixels = (
   sourceData: Uint8ClampedArray,
   destData: Uint8ClampedArray,
@@ -51,7 +77,8 @@ export const processPixels = (
   local: { base: LocalBase; gain: Float32Array } | null = null,
   /** 只算整張圖的一條（多執行緒存檔用，見 utils/pixelParallel）：這一條從第 y0 列開始、整張圖有 fullH 列。
       抖色表的位置、局部陰影／亮部的位置都照整張圖算，每一條拼回去跟一次算整張的每個像素一模一樣 */
-  strip: { y0: number; fullH: number } | null = null
+  strip: { y0: number; fullH: number } | null = null,
+  reuseTonePermutations = false
 ) => {
   if (!sourceData || !destData || sourceData.length !== destData.length) return;
 
@@ -110,7 +137,11 @@ export const processPixels = (
   const MASTER_MAX = 31;
   let masterIdx = 0;
 
-  for (let l_b = 0; l_b < MASTER_DIM; l_b++) {
+  const symmetricTone = reuseTonePermutations && !hasTempTint && !hasCurves && !hasLut &&
+    !hasHsl && !grade && !hasVib && satMult === 1 && !local;
+  if (symmetricTone) {
+      bakeSymmetricToneGrid(gridLin, toneFast);
+  } else for (let l_b = 0; l_b < MASTER_DIM; l_b++) {
       for (let l_g = 0; l_g < MASTER_DIM; l_g++) {
           for (let l_r = 0; l_r < MASTER_DIM; l_r++) {
               let r = (l_r * 255.0) / 31.0;

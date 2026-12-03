@@ -20,3 +20,28 @@ test('full-resolution channel fast path is byte-identical to existing tetrahedra
   fast(src,a,64,64,p,null,0,base,null,false,curves);reference(src,b,64,64,p,null,0,base,null,false,curves);assert.deepEqual(a,b);
  }
 });
+
+test('resident tone permutation reuse preserves every RGBA byte of the 33³ colour table', async () => {
+  const bundle = await esbuild.build({ entryPoints: ['utils/lutBake.ts'], bundle: true, format: 'esm', write: false });
+  const { makeIdentityGrid } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+  const input = makeIdentityGrid(33);
+  const original = new Uint8ClampedArray(input.length);
+  const reused = new Uint8ClampedArray(input.length);
+  const unusedBase = new Uint8Array(0);
+  const curve = Uint8Array.from({ length: 256 }, (_, i) => i);
+  const curves = { rgb: curve, r: curve, g: curve, b: curve };
+  const params = {
+    temp: 0, tint: 0, sat: 0, vib: 0, sharpen: 0, shadows: 0, highlights: 0, lutAmount: 100,
+    curves: Object.fromEntries(Object.keys(curves).map(key => [key, [{ x: 0, y: 0 }, { x: 255, y: 255 }]])),
+  };
+  for (const exposure of [-100, -37, 0, 31, 100]) {
+    for (const brightness of [-100, -31, 0, 42, 100]) {
+      for (const contrast of [-100, 0, 100]) {
+        const settings = { ...params, brightness, exposure, contrast };
+        fast(input, original, input.length / 4, 1, settings, null, 0, unusedBase, null, false, curves);
+        fast(input, reused, input.length / 4, 1, settings, null, 0, unusedBase, null, false, curves, null, null, true);
+        assert.equal(Buffer.compare(Buffer.from(original.buffer), Buffer.from(reused.buffer)), 0, JSON.stringify({ brightness, exposure, contrast }));
+      }
+    }
+  }
+});

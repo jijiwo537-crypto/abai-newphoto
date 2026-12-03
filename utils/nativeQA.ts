@@ -1024,7 +1024,11 @@ async function scenarioPro(run: string) {
     }
   };
 
-  const layoutPhotoSliders = async (): Promise<StepOut> => {
+  const layoutPhotoSliders = async (optimized?: boolean): Promise<StepOut> => {
+    const { setLayoutToneAudit } = await import('./photoFx');
+    const audit: NonNullable<Parameters<typeof setLayoutToneAudit>[0]> = {
+      optimized: optimized ?? false, cache: new Map(), samples: [],
+    };
     const files = await photos(4, { mixed: true });
     (window as any).__abaiQAFiles = () => files;
     const results: string[] = [];
@@ -1051,13 +1055,18 @@ async function scenarioPro(run: string) {
         // 調節共用一根滑桿，名稱顯示在選中的工具按鈕上。
         const slider = await waitFor(() => tool.querySelector('.scale-110')
           ? visibleSliders().find(sl => sl.closest('[data-adjust-slider]')) : null, 5000, `照片調節「${name}」滑桿`);
-        const result = await profileLayoutSlider(slider, 60, target.layer);
+        audit.samples.length = 0;
+        if (optimized !== undefined) setLayoutToneAudit(audit);
+        const began = performance.now();
+        const result = await profileLayoutSlider(slider, 60, target.layer).finally(() => setLayoutToneAudit());
         const rendered = result?.photoFrame;
         if (!result?.cadence.ok || rendered?.nextFrame == null || rendered.nextFrame > 50) ok = false;
         const timing = rendered?.submitted == null || rendered.nextFrame == null
           ? '未觀察到所選照片的畫布提交'
           : `所選照片提交 ${rendered.submitted.toFixed(0)}ms、提交後可呈現 ${rendered.nextFrame.toFixed(0)}ms`;
-        const detail = result ? `影格 ${result.cadence.detail}；${timing}；事件 ${fmt(result.f)}；${result.detail}` : '無有效拖曳樣本';
+        const first = audit.samples[0];
+        const phases = first ? `；首格等待繪製／來源／色表／提交 ${Math.round(first.started - began)}/${first.source.toFixed(0)}/${first.bake.toFixed(0)}/${first.submit.toFixed(0)}ms；新色表 ${audit.samples.filter(frame => frame.missing).length}/${audit.samples.length} 格，中位 ${stats(audit.samples.map(frame => frame.bake)).median.toFixed(1)}ms` : '';
+        const detail = result ? `影格 ${result.cadence.detail}；${timing}；事件 ${fmt(result.f)}；${result.detail}${phases}` : '無有效拖曳樣本';
         note(`跨頁拼圖照片調節「${name}」${detail}`);
         results.push(`${name}：${detail}`);
         await sleep(900);
@@ -1218,7 +1227,7 @@ async function scenarioPro(run: string) {
     { id: 'realVideoLayout', name: '真實影片：跨頁拼圖（影片＋照片）存檔', run: needAssets(VIDEO_RE, '影片', realMedia(TOOL_ENTRY.layout, async () => [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 2)], true)) },
     { id: 'tuneEditCollage', name: '流暢度：編輯裡的拼圖，單張照片拖調節', run: photoTune(pickInto('collage')) },
     { id: 'tuneEditCollageGlobal', name: '流暢度：編輯裡的拼圖，先套整體濾鏡再拖單張調節', run: photoTune(pickInto('collage'), true) },
-    { id: 'layoutPhotoSliders', name: '流暢度：跨頁拼圖選中照片後拖亮度、曝光、對比', run: layoutPhotoSliders },
+    { id: 'layoutPhotoSliders', name: '流暢度：跨頁拼圖選中照片後拖亮度、曝光、對比', run: () => layoutPhotoSliders() },
     { id: 'nativeParity', name: '原生化：照片處理 網頁 vs 原生（ΔE2000，每一項調節／濾鏡／光學／特效）', run: async () => {
       const { runNativeParity } = await import('./nativeParityQA');
       const { FX_DEFS } = await import('./glEffects');
@@ -1249,6 +1258,13 @@ async function scenarioPro(run: string) {
   ];
   /* 只跑某幾項（除錯用）：pro-1-編號:deep,flow ＝只跑 id 開頭是 deep 或 flow 的 */
   const only = (run.split(':')[1] || '').split(',').filter(Boolean);
+  if (only.includes('layoutToneAudit')) {
+    for (const optimized of [false, true]) steps.push({
+      id: `layoutToneAudit-${optimized ? 'candidate' : 'baseline'}`,
+      name: `跨頁拼圖分段量測（${optimized ? '候選' : '基準'}）`,
+      run: () => layoutPhotoSliders(optimized),
+    });
+  }
   if (only.includes('layout916')) steps.push({
     id: 'layout916', name: '跨頁拼圖：9:16 高解析度匯出',
     run: tool(TOOL_ENTRY.layout, () => photos(2, { w: 8064, h: 6048 }), /拼下一組/, 1, async () => {
