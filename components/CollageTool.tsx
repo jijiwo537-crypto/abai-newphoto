@@ -5558,7 +5558,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     photoRegion&&{...photoRegion,photos:photoRegion.photos.map((p,i)=>i===(selectedRegionPhotoRef.current??0)?{...p,fx:{...p.fx,[regionBlendTool.current]:0}}:p)},
     swapSource,selectedRegionPhoto,layout,canvasRatio,imageTransform,maskColor,maskImageState,maskTransform,
     patternType,dotColor,dotGap,dotSize,dotSquash,stripeN,stripeDir,stripeA,stripeB,holes,holeType,customText,holeSize,sizeJitter,holeAngle,maskScale,
-    objects,shapeSel,selectedObj,selectedTarget,selectedPatternSide,baseSelected,editingTextId,guides,tuningEdge,objDragging,objPinching,objStretching,
+    objects,shapeSel,selectedObj,selectedTarget,selectedPatternSide,baseSelected,regionAll,editingTextId,guides,tuningEdge,objDragging,objPinching,objStretching,
     fxTick,linkMode,linkColor,glowMode,holeGlow,holeGlowColor,glowIdle];
   regionSceneKey.current=JSON.stringify(regionSceneValue,compactSceneValue);
   // 選取、標籤、手勢和分頁是介面，不是場景像素。算進去的話，每次切換都會讓三分之二的整張場景端點快照失效
