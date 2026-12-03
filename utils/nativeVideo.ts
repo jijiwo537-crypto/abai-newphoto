@@ -245,7 +245,7 @@ export async function encodeNativeComposition(o: {
     stabilityLog('影片原生合成回退：' + reason);
     return null;
   };
-  if (!W || !H || W % 2 || H % 2 || W * H > cap || !vw || !vh || vw * vh > cap) return reject(`輸入尺寸 ${W}×${H}、素材 ${vw}×${vh}`);
+  if (!W || !H || W % 2 || H % 2 || W * H > cap || !vw || !vh || Math.max(vw, vh) > 4096) return reject(`輸入尺寸 ${W}×${H}、素材 ${vw}×${vh}`);
   const source = nativeVideoPath(o.video.currentSrc || o.video.src);
   if (!source) return reject('找不到原生素材');
   const p = await nativePlugin<VideoWriterApi>('VideoWriter');
