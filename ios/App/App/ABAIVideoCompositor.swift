@@ -1,0 +1,203 @@
+import Foundation
+import Metal
+
+/// The five straight-alpha RGBA8 references have the same dimensions as the output.
+/// UV recovery runs once. The two endpoint textures and UV map are the only
+/// reference data retained while decoding and encoding each frame.
+final class ABAIVideoCompositor {
+    static let maxPixels = 2_100_000
+
+    let device: MTLDevice
+    let width: Int
+    let height: Int
+    private let queue: MTLCommandQueue
+    private let pipeline: MTLComputePipelineState
+    private let downsample: MTLComputePipelineState
+    private let black: MTLTexture
+    private let white: MTLTexture
+    private let coordinates: MTLTexture
+    private var mipTexture: MTLTexture?
+
+    init?(width: Int, height: Int, references: (Int) throws -> Data) {
+        guard width > 0, height > 0, width <= 4096, height <= 4096,
+              width * height <= Self.maxPixels,
+              let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
+              let library = try? device.makeLibrary(source: Self.shader, options: nil),
+              let recover = library.makeFunction(name: "recoverCoordinates"),
+              let compose = library.makeFunction(name: "composite"),
+              let halfSize = library.makeFunction(name: "halfSize"),
+              let downsample = try? device.makeComputePipelineState(function: halfSize),
+              let recovery = try? device.makeComputePipelineState(function: recover),
+              let pipeline = try? device.makeComputePipelineState(function: compose) else { return nil }
+
+        func makeReference(_ index: Int) -> MTLTexture? {
+            guard let bytes = try? references(index), bytes.count == width * height * 4 else { return nil }
+            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: width, height: height, mipmapped: false)
+            desc.usage = .shaderRead
+            desc.storageMode = .shared
+            guard let t = device.makeTexture(descriptor: desc) else { return nil }
+            bytes.withUnsafeBytes { raw in
+                if let p = raw.baseAddress { t.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: p, bytesPerRow: width * 4) }
+            }
+            return t
+        }
+
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg32Float, width: width, height: height, mipmapped: false)
+        desc.usage = [.shaderRead, .shaderWrite]
+        desc.storageMode = .private
+        guard let a = makeReference(0), let b = makeReference(1),
+              let c = makeReference(2), let d = makeReference(3), let e = makeReference(4),
+              let map = device.makeTexture(descriptor: desc),
+              let cmd = queue.makeCommandBuffer(), let encoder = cmd.makeComputeCommandEncoder() else { return nil }
+        encoder.setComputePipelineState(recovery)
+        for (index, texture) in [a, b, c, d, e, map].enumerated() { encoder.setTexture(texture, index: index) }
+        Self.dispatch(encoder, recovery, width, height)
+        encoder.endEncoding()
+        cmd.commit()
+        cmd.waitUntilCompleted()
+        guard cmd.status == .completed else { return nil }
+        self.device = device
+        self.queue = queue
+        self.pipeline = pipeline
+        self.downsample = downsample
+        self.black = a
+        self.white = b
+        self.coordinates = map
+        self.width = width
+        self.height = height
+    }
+
+    /// Both textures are top-left origin, with non-sRGB pixel formats so Metal
+    /// interpolates the same encoded component values as Canvas2D.
+    func render(source: MTLTexture, into output: MTLTexture) -> Bool {
+        guard output.width == width, output.height == height,
+              output.pixelFormat == .bgra8Unorm || output.pixelFormat == .rgba8Unorm,
+              source.pixelFormat == .bgra8Unorm || source.pixelFormat == .rgba8Unorm,
+              source.width * source.height <= Self.maxPixels,
+              let cmd = queue.makeCommandBuffer() else { return false }
+
+        if mipTexture?.width != source.width || mipTexture?.height != source.height || mipTexture?.pixelFormat != source.pixelFormat {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: source.pixelFormat, width: source.width, height: source.height, mipmapped: false)
+            var w = source.width, h = source.height
+            while d.mipmapLevelCount < 6 && w >= 4 && h >= 4 {
+                d.mipmapLevelCount += 1
+                w /= 2
+                h /= 2
+            }
+            d.storageMode = .private
+            d.usage = [.shaderRead, .shaderWrite, .pixelFormatView]
+            mipTexture = device.makeTexture(descriptor: d)
+        }
+        guard let mipTexture, let blit = cmd.makeBlitCommandEncoder() else { return false }
+        blit.copy(from: source, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                  sourceSize: MTLSize(width: source.width, height: source.height, depth: 1),
+                  to: mipTexture, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
+        blit.endEncoding()
+        for level in 1..<mipTexture.mipmapLevelCount {
+            guard let small = mipTexture.makeTextureView(pixelFormat: mipTexture.pixelFormat,
+                    textureType: .type2D, levels: level..<(level + 1), slices: 0..<1),
+                  let down = cmd.makeComputeCommandEncoder() else { return false }
+            var previous = UInt32(level - 1)
+            down.setComputePipelineState(downsample)
+            down.setTexture(mipTexture, index: 0); down.setTexture(small, index: 1)
+            down.setBytes(&previous, length: MemoryLayout<UInt32>.stride, index: 0)
+            Self.dispatch(down, downsample, small.width, small.height)
+            down.endEncoding()
+        }
+
+        guard let encoder = cmd.makeComputeCommandEncoder() else { return false }
+        encoder.setComputePipelineState(pipeline)
+        for (index, texture) in [black, white, coordinates, mipTexture, output].enumerated() { encoder.setTexture(texture, index: index) }
+        Self.dispatch(encoder, pipeline, width, height)
+        encoder.endEncoding()
+        cmd.commit()
+        cmd.waitUntilCompleted()
+        return cmd.status == .completed
+    }
+
+    private static func dispatch(_ encoder: MTLComputeCommandEncoder, _ pipeline: MTLComputePipelineState, _ w: Int, _ h: Int) {
+        let x = pipeline.threadExecutionWidth
+        let y = max(1, min(8, pipeline.maxTotalThreadsPerThreadgroup / x))
+        encoder.dispatchThreads(MTLSize(width: w, height: h, depth: 1), threadsPerThreadgroup: MTLSize(width: x, height: y, depth: 1))
+    }
+
+    private static let shader = """
+    #include <metal_stdlib>
+    using namespace metal;
+
+    float triangle(float p) { return 1 - abs(2 * fract(p) - 1); }
+    float unfold(float c, float t1, float t2) {
+        bool first = abs(t1 - .5f) <= abs(t2 - .5f);
+        float t = first ? t1 : t2, shift = first ? 0 : .25f;
+        float other = first ? t2 : t1, otherShift = first ? .25f : 0;
+        float k = floor(c * 16), best = c, bestScore = INFINITY;
+        for (int i = -2; i <= 2; ++i) {
+            for (int branch = 0; branch < 2; ++branch) {
+                float f = branch == 0 ? t / 2 : 1 - t / 2;
+                float u = (k + i + f - shift) / 16;
+                float score = abs(triangle(u * 16 + otherShift) - other) * 4 + abs(u - c) * 16;
+                if (score < bestScore) { bestScore = score; best = u; }
+            }
+        }
+        return clamp(best, 0.0f, 1.0f);
+    }
+
+    kernel void recoverCoordinates(texture2d<float, access::read> a [[texture(0)]],
+        texture2d<float, access::read> b [[texture(1)]],
+        texture2d<float, access::read> c [[texture(2)]],
+        texture2d<float, access::read> d [[texture(3)]],
+        texture2d<float, access::read> e [[texture(4)]],
+        texture2d<float, access::write> coordinates [[texture(5)]], uint2 p [[thread_position_in_grid]]) {
+        if (p.x >= a.get_width() || p.y >= a.get_height()) return;
+        // Quantize input components to the bytes used in the JS score and tie-break.
+        float3 low = round(a.read(p).rgb * 255), high = round(b.read(p).rgb * 255), k = high - low;
+        if (all(k <= 0)) { coordinates.write(float4(-1), p); return; }
+        uint channel = k.r >= k.b ? 0 : 2;
+        float3 coarse = round(c.read(p).rgb * 255), fine = round(d.read(p).rgb * 255), second = round(e.read(p).rgb * 255);
+        float2 gain = float2(k[channel], k.g), base = float2(low[channel], low.g);
+        float2 safe = max(gain, 1.0f);
+        float2 pivot = select(float2(.5), clamp((float2(coarse[channel], coarse.g) - base) / safe, 0.0f, 1.0f), gain > 0);
+        float2 t1 = select(float2(0), clamp((float2(fine[channel], fine.g) - base) / safe, 0.0f, 1.0f), gain > 0);
+        float2 t2 = select(float2(0), clamp((float2(second[channel], second.g) - base) / safe, 0.0f, 1.0f), gain > 0);
+        coordinates.write(float4(unfold(pivot.x, t1.x, t2.x), unfold(pivot.y, t1.y, t2.y), 0, 1), p);
+    }
+
+    kernel void halfSize(texture2d<float, access::read> upper [[texture(0)]],
+        texture2d<float, access::write> lower [[texture(1)]],
+        constant uint &lod [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {
+        if (p.x >= lower.get_width() || p.y >= lower.get_height()) return;
+        uint2 q = p * 2;
+        float4 total = upper.read(q, lod) + upper.read(q + uint2(1, 0), lod)
+                     + upper.read(q + uint2(0, 1), lod) + upper.read(q + uint2(1, 1), lod);
+        lower.write(floor(total * (255 * .25f) + .50001f) / 255, p);
+    }
+
+    float stepAt(texture2d<float, access::read> map, int2 p, float2 uv, float2 size) {
+        if (any(p < 0) || p.x >= int(map.get_width()) || p.y >= int(map.get_height())) return INFINITY;
+        float2 q = map.read(uint2(p)).xy;
+        if (q.x < 0) return INFINITY;
+        float distance = length((q - uv) * size);
+        return distance > 16 ? INFINITY : distance;
+    }
+
+    kernel void composite(texture2d<float, access::read> a [[texture(0)]],
+        texture2d<float, access::read> b [[texture(1)]],
+        texture2d<float, access::read> map [[texture(2)]],
+        texture2d<float, access::sample> film [[texture(3)]],
+        texture2d<float, access::write> result [[texture(4)]], uint2 p [[thread_position_in_grid]]) {
+        if (p.x >= a.get_width() || p.y >= a.get_height()) return;
+        float3 low = a.read(p).rgb;
+        float2 uv = map.read(p).xy;
+        if (uv.x < 0) { result.write(float4(low, 1), p); return; }
+        constexpr sampler filtered(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
+        float2 size = float2(film.get_width(), film.get_height());
+        int2 q = int2(p);
+        float dx = min(stepAt(map, q + int2(1, 0), uv, size), stepAt(map, q - int2(1, 0), uv, size));
+        float dy = min(stepAt(map, q + int2(0, 1), uv, size), stepAt(map, q - int2(0, 1), uv, size));
+        float fp = max(isfinite(dx) ? dx : 0, isfinite(dy) ? dy : 0);
+        float lod = clamp(log2(max(1.0f, fp)), 0.0f, float(film.get_num_mip_levels() - 1));
+        float3 high = b.read(p).rgb, sample = film.sample(filtered, uv, level(lod)).rgb;
+        result.write(float4(low + max(float3(0), high - low) * sample, 1), p);
+    }
+    """
+}

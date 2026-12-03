@@ -10,22 +10,32 @@ export const UV_FOLD = 16;
 const triP = (p: number) => { const f = p - Math.floor(p); return 1 - Math.abs(2 * f - 1); };   // p 是「第幾個週期」
 const tri = (x: number) => triP(x * UV_FOLD), tri2 = (x: number) => triP(x * UV_FOLD + .25);
 
-/** 四種特殊畫面（跟影片同尺寸） */
-export function splitFrames(w: number, h: number): { black: HTMLCanvasElement; white: HTMLCanvasElement; coarse: HTMLCanvasElement; fine: HTMLCanvasElement; fine2: HTMLCanvasElement } {
-  const mk = (fill: (x: number, y: number, d: Uint8ClampedArray, i: number) => void) => {
-    const c = document.createElement('canvas'); c.width = w; c.height = h;
-    const g = c.getContext('2d')!;
-    const img = g.createImageData(w, h);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4; fill(x, y, img.data, i); img.data[i + 3] = 255; }
-    g.putImageData(img, 0, 0);
-    return c;
-  };
+export const videoReferenceKinds = ['black', 'white', 'coarse', 'fine', 'fine2'] as const;
+
+export function videoReferenceFrame(w: number, h: number, kind: typeof videoReferenceKinds[number]): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d')!;
+  const img = g.createImageData(w, h);
+  const encode = kind === 'fine' ? tri : kind === 'fine2' ? tri2 :
+    kind === 'black' ? () => 0 : kind === 'white' ? () => 1 : (unit: number) => unit;
+  const rows = Array.from({ length: h }, (_, y) => Math.round(255 * encode((y + .5) / h)));
+  const columns = Array.from({ length: w }, (_, x) => Math.round(255 * encode((x + .5) / w)));
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4;
+    img.data[i] = img.data[i + 2] = columns[x];
+    img.data[i + 1] = rows[y];
+    img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+
+export function splitFrames(w: number, h: number) {
   return {
-    black: mk((_x, _y, d, i) => { d[i] = d[i + 1] = d[i + 2] = 0; }),
-    white: mk((_x, _y, d, i) => { d[i] = d[i + 1] = d[i + 2] = 255; }),
-    coarse: mk((x, y, d, i) => { const u = (x + .5) / w, v = (y + .5) / h; d[i] = Math.round(u * 255); d[i + 1] = Math.round(v * 255); d[i + 2] = Math.round(u * 255); }),
-    fine: mk((x, y, d, i) => { const u = (x + .5) / w, v = (y + .5) / h; d[i] = Math.round(tri(u) * 255); d[i + 1] = Math.round(tri(v) * 255); d[i + 2] = Math.round(tri(u) * 255); }),
-    fine2: mk((x, y, d, i) => { const u = (x + .5) / w, v = (y + .5) / h; d[i] = Math.round(tri2(u) * 255); d[i + 1] = Math.round(tri2(v) * 255); d[i + 2] = Math.round(tri2(u) * 255); }),
+    black: videoReferenceFrame(w, h, 'black'), white: videoReferenceFrame(w, h, 'white'),
+    coarse: videoReferenceFrame(w, h, 'coarse'), fine: videoReferenceFrame(w, h, 'fine'),
+    fine2: videoReferenceFrame(w, h, 'fine2'),
   };
 }
 

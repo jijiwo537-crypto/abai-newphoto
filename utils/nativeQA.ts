@@ -1353,6 +1353,91 @@ async function scenarioPro(run: string) {
       await sleep(700);
     }),
   });
+  if (only.includes('nativeComposeAudit')) steps.push({
+    id: 'nativeComposeAudit', name: '單段影片合成：同作品 A/B',
+    run: async () => {
+      const f = [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 1)];
+      if (f.length !== 2) return { ok: false, detail: '需要一段影片和一張照片' };
+      (window as any).__abaiQAFiles = () => f;
+      const win = window as typeof window & { __abaiNativeCompositionQA?: { mode: 'baseline' | 'native'; used: boolean } };
+      const details: string[] = [];
+      let ok = true;
+      try {
+        enterTool(TOOL_ENTRY.collage)();
+        await settle();
+        for (const mode of ['baseline', 'native'] as const) {
+          const audit = { mode, used: false };
+          win.__abaiNativeCompositionQA = audit;
+          const start = performance.now();
+          const result = await saveAndCheckMedia(true);
+          ok &&= result.ok && (mode === 'baseline' || audit.used);
+          details.push(`${mode}：${result.detail}；${(performance.now() - start).toFixed(0)}ms；走 Metal：${audit.used}`);
+          click(await waitFor(() => findButton(/繼續編輯/), 8000, '繼續編輯'));
+          await sleep(800);
+        }
+        return { ok, detail: details.join('｜') };
+      } finally {
+        delete win.__abaiNativeCompositionQA;
+        const cont = findButton(/繼續編輯/);
+        if (cont) { click(cont); await sleep(700); }
+        await backHome();
+      }
+    },
+  });
+  const productAuditId = ['nativeComposeProduct', 'nativeComposeJPEG', 'nativeComposePixels', 'nativeComposeRepeat', 'nativeComposeRepeatFull', 'nativeComposeRepeatRelease'].find(id => only.includes(id));
+  if (productAuditId) steps.push({
+    id: productAuditId, name: '單段影片合成：正式入口和回退',
+    run: async () => {
+      const win = window as typeof window & {
+        __abaiNativeCompositionQA?: { mode: 'product' | 'product-baseline' | 'product-jpeg' | 'product-repeat'; used: boolean; capture?: boolean; compareRepeat?: boolean };
+      };
+      const compareRepeat = productAuditId === 'nativeComposeRepeat' || productAuditId === 'nativeComposeRepeatFull';
+      const capture = productAuditId === 'nativeComposePixels' || productAuditId === 'nativeComposeRepeat';
+      const releaseRepeat = productAuditId === 'nativeComposeRepeatRelease';
+      const fixtures = releaseRepeat ? [
+        { name: 'ABAI-QA-SDR-tone.mp4', modes: ['product-repeat'] },
+        { name: 'ABAI-QA-HLG-tone.mov', modes: ['product-repeat'] },
+      ] as const : compareRepeat || capture ? [{ name: 'ABAI-QA-SDR-tone.mp4', modes: ['product-baseline', compareRepeat ? 'product-repeat' : 'product-jpeg'] }] as const
+        : productAuditId === 'nativeComposeJPEG' ? [{ name: 'ABAI-QA-SDR-tone.mp4', modes: ['product-jpeg'] }] as const : [
+        { name: 'ABAI-QA-SDR-tone.mp4', modes: ['product-baseline', 'product'] },
+        { name: 'ABAI-QA-HLG-tone.mov', modes: ['product'] },
+      ] as const;
+      const details: string[] = [];
+      let ok = true;
+      for (const { name, modes } of fixtures) {
+        const asset = (await assets()).find(a => a.name === name);
+        if (!asset) return { ok: false, detail: `缺少 ${name}` };
+        const video = await asFile(asset);
+        (window as any).__abaiQAFiles = () => [video];
+        try {
+          enterTool(TOOL_ENTRY.collage)();
+          // Import selects the default layout once decoding finishes.
+          await settle();
+          const setting = await waitFor(() => document.querySelector<HTMLButtonElement>('[data-creative-tab="setting"]'), 10000, '排版分頁');
+          click(setting);
+          click(await waitFor(() => findButton(/^滿版$/), 5000, '滿版'));
+          await waitFor(() => document.querySelector('[data-creative-texture][hidden]'), 5000, '套用滿版');
+          for (const mode of modes) {
+            const audit = { mode, used: false, capture, compareRepeat };
+            win.__abaiNativeCompositionQA = audit;
+            const start = performance.now();
+            const result = await saveAndCheckMedia(true);
+            const expected = mode !== 'product-baseline' && mode !== 'product-repeat' && name.endsWith('.mp4');
+            ok &&= result.ok && result.detail.startsWith('影片 ') && audit.used === expected;
+            details.push(`${name} ${mode}：${result.detail}；${(performance.now() - start).toFixed(0)}ms；走 Metal：${audit.used}`);
+            click(await waitFor(() => findButton(/繼續編輯/), 8000, '繼續編輯'));
+            await sleep(500);
+          }
+        } finally {
+          delete win.__abaiNativeCompositionQA;
+          const cont = findButton(/繼續編輯/);
+          if (cont) { click(cont); await sleep(500); }
+          await backHome();
+        }
+      }
+      return { ok, detail: details.join('｜') };
+    },
+  });
   if (only.some(id => id.startsWith('rawAndVideoStress'))) {
     const rawAuditWindow = window as Window & { __abaiRawExportAudit?: {
       format: 'png' | 'jpg' | 'heic';

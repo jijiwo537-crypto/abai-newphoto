@@ -17,6 +17,7 @@ import Capacitor
 import AVFoundation
 import CoreImage
 import ImageIO
+import Metal
 import UIKit
 
 @objc(VideoWriterPlugin)
@@ -27,6 +28,10 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "begin", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "append", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "repeatFrame", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "canComposeSDR", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "prepareComposition", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "appendComposition", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "finish", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "frameOpen", returnType: CAPPluginReturnPromise),
@@ -43,6 +48,12 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         let width: Int, height: Int
         var task: UIBackgroundTaskIdentifier = .invalid
         var lastIndex = -1
+        var repeatPrevious = false
+        var previousBuffer: CVPixelBuffer?
+        #if DEBUG
+        var rawAudit: String?
+        #endif
+        var composition: Composition?
         init(writer: AVAssetWriter, input: AVAssetWriterInput, adaptor: AVAssetWriterInputPixelBufferAdaptor, url: URL, fps: Int32, width: Int, height: Int) {
             self.writer = writer; self.input = input; self.adaptor = adaptor; self.url = url; self.fps = fps; self.width = width; self.height = height
         }
@@ -54,7 +65,7 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func available(_ call: CAPPluginCall) {
         let hevc = AVAssetExportSession.allExportPresets().contains(AVAssetExportPresetHEVCHighestQuality)
-        call.resolve(["available": true, "hevc": hevc])
+        call.resolve(["available": true, "hevc": hevc, "composition": MTLCreateSystemDefaultDevice() != nil, "repeatFrames": true])
     }
 
     @objc func begin(_ call: CAPPluginCall) {
@@ -90,12 +101,20 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                     kCVPixelBufferHeightKey as String: h,
                     kCVPixelBufferCGImageCompatibilityKey as String: true,
                     kCVPixelBufferCGBitmapContextCompatibilityKey as String: true,
+                    kCVPixelBufferMetalCompatibilityKey as String: true,
+                    kCVPixelBufferIOSurfacePropertiesKey as String: [:],
                 ])
                 guard writer.canAdd(input) else { throw ABAIImageCore.CoreError.unsupported("影片編碼") }
                 writer.add(input)
                 guard writer.startWriting() else { throw writer.error ?? ABAIImageCore.CoreError.encode }
                 writer.startSession(atSourceTime: .zero)
                 let job = Job(writer: writer, input: input, adaptor: adaptor, url: url, fps: fps, width: w, height: h)
+                #if DEBUG
+                if let audit = call.getString("rawAudit"), ["baseline", "jpeg", "repeat"].contains(audit), w * h <= 2_100_000 {
+                    job.rawAudit = audit
+                }
+                #endif
+                job.repeatPrevious = call.getBool("repeatPrevious") ?? false
                 let id = self.nextId; self.nextId += 1
                 self.jobs[id] = job
                 DispatchQueue.main.async {
@@ -161,20 +180,193 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                     ctx.draw(img, in: CGRect(x: 0, y: 0, width: job.width, height: job.height))
                 }
                 CVPixelBufferUnlockBaseAddress(buffer, [])
-                /* 編碼器忙的時候等一下，不丟格。
-                   等不到、或編碼器已經出錯，就回報失敗（網頁那邊會改用別的編碼方式）——
-                   絕對不能硬塞：AVAssetWriter 在「還沒準備好」或「已經失敗」時被 append 會直接丟例外，整個 App 閃退。 */
-                var waited = 0
-                while !job.input.isReadyForMoreMediaData && job.writer.status == .writing && waited < 10_000 { usleep(1000); waited += 1 }
-                guard job.writer.status == .writing else {
-                    call.reject(job.writer.error?.localizedDescription ?? "影片編碼器停止了"); return
-                }
-                guard job.input.isReadyForMoreMediaData else { call.reject("影片編碼器忙不過來"); return }
-                /* 同一格送兩次（網頁重試）就當作成功，時間戳不能倒退也不能重複 */
-                guard index > job.lastIndex else { call.resolve(); return }
-                let ok = job.adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: job.fps))
-                if ok { job.lastIndex = index; call.resolve() } else { call.reject(job.writer.error?.localizedDescription ?? "寫入失敗") }
+                self.writeBuffer(buffer, job: job, index: index, call: call)
             }
+    }
+
+    @objc func repeatFrame(_ call: CAPPluginCall) {
+        let id = call.getInt("id") ?? 0, index = call.getInt("index") ?? -1
+        queue.async {
+            guard let job = self.jobs[id], job.repeatPrevious, index == job.lastIndex + 1,
+                  let buffer = job.previousBuffer else { call.reject("沒有可重用的影片影格"); return }
+            self.writeBuffer(buffer, job: job, index: index, call: call)
+        }
+    }
+
+    private func writeBuffer(_ buffer: CVPixelBuffer, job: Job, index: Int, call: CAPPluginCall) {
+        /* 編碼器忙的時候等一下，不丟格。
+           等不到、或編碼器已經出錯，就回報失敗（網頁那邊會改用別的編碼方式）——
+           絕對不能硬塞：AVAssetWriter 在「還沒準備好」或「已經失敗」時被 append 會直接丟例外，整個 App 閃退。 */
+        var waited = 0
+        while !job.input.isReadyForMoreMediaData && job.writer.status == .writing && waited < 10_000 { usleep(1000); waited += 1 }
+        guard job.writer.status == .writing else {
+            call.reject(job.writer.error?.localizedDescription ?? "影片編碼器停止了"); return
+        }
+        guard job.input.isReadyForMoreMediaData else { call.reject("影片編碼器忙不過來"); return }
+        /* 同一格送兩次（網頁重試）就當作成功，時間戳不能倒退也不能重複 */
+        guard index > job.lastIndex else { call.resolve(); return }
+        #if DEBUG
+        if let label = job.rawAudit, [15, 65, 91].contains(index) {
+            Self.saveRawAudit(buffer, job: job, label: label, index: index)
+        }
+        #endif
+        let ok = job.adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: job.fps))
+        if ok {
+            job.lastIndex = index
+            if job.repeatPrevious { job.previousBuffer = buffer }
+            call.resolve()
+        } else { call.reject(job.writer.error?.localizedDescription ?? "寫入失敗") }
+    }
+
+    #if DEBUG
+    private static func saveRawAudit(_ buffer: CVPixelBuffer, job: Job, label: String, index: Int) {
+        guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let pixels = CVPixelBufferGetBaseAddress(buffer)?.assumingMemoryBound(to: UInt8.self) else { return }
+        let widthBytes = job.width * 4, stride = CVPixelBufferGetBytesPerRow(buffer)
+        guard stride >= widthBytes else { return }
+        var data = Data(capacity: job.height * widthBytes)
+        for row in 0..<job.height { data.append(pixels.advanced(by: row * stride), count: widthBytes) }
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-parity", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try data.write(to: dir.appendingPathComponent("source-\(label)-\(index).bgra"), options: .atomic)
+        } catch { /* Debug audit can verify each artifact exists. */ }
+    }
+    #endif
+
+    private final class Composition {
+        let renderer: ABAIVideoCompositor
+        let reader: FrameReader
+        let cache: CVMetalTextureCache
+        let resized: CVPixelBuffer
+        let legacyJPEG: Bool
+        let width: Int, height: Int
+
+        init?(renderer: ABAIVideoCompositor, reader: FrameReader, width: Int, height: Int, legacyJPEG: Bool) {
+            var cache: CVMetalTextureCache?
+            var resized: CVPixelBuffer?
+            guard CVMetalTextureCacheCreate(nil, nil, renderer.device, nil, &cache) == kCVReturnSuccess,
+                  let cache,
+                  CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, [
+                    kCVPixelBufferMetalCompatibilityKey as String: true,
+                    kCVPixelBufferIOSurfacePropertiesKey as String: [:],
+                  ] as CFDictionary, &resized) == kCVReturnSuccess,
+                  let resized else { return nil }
+            self.cache = cache; self.resized = resized
+            self.renderer = renderer; self.reader = reader; self.legacyJPEG = legacyJPEG
+            self.width = width; self.height = height
+        }
+
+        private func texture(_ buffer: CVPixelBuffer, usage: MTLTextureUsage) -> CVMetalTexture? {
+            var texture: CVMetalTexture?
+            guard CVMetalTextureCacheCreateTextureFromImage(nil, cache, buffer, [kCVMetalTextureUsage as String: usage.rawValue] as CFDictionary, .bgra8Unorm,
+                CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer), 0, &texture) == kCVReturnSuccess else { return nil }
+            return texture
+        }
+
+        func render(at seconds: Double, into output: CVPixelBuffer) -> Bool {
+            let duration = reader.duration.seconds
+            let time = duration > 0.01 ? seconds.truncatingRemainder(dividingBy: duration) : seconds
+            guard let frame = reader.frame(at: CMTime(seconds: time, preferredTimescale: legacyJPEG ? 600 : 60_000)) else { return false }
+            let image = CIImage(cvPixelBuffer: frame).transformed(by: reader.track.preferredTransform)
+            let extent = image.extent
+            guard extent.width > 0, extent.height > 0 else { return false }
+            let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+            var oriented = image.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
+            if legacyJPEG {
+                // Match the old frame bridge without writing a JPEG to disk.
+                guard let jpeg = ABAIImageCore.context.jpegRepresentation(of: oriented, colorSpace: ABAIImageCore.sRGB,
+                        options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.95]),
+                      let decoded = CIImage(data: jpeg) else { return false }
+                oriented = decoded
+            }
+            let scaled = oriented.applyingFilter("CILanczosScaleTransform", parameters: [
+                kCIInputScaleKey: CGFloat(height) / extent.height,
+                kCIInputAspectRatioKey: (CGFloat(width) / extent.width) / (CGFloat(height) / extent.height),
+            ]).cropped(to: bounds)
+            ABAIImageCore.context.render(scaled, to: resized, bounds: bounds, colorSpace: ABAIImageCore.sRGB)
+            guard let a = texture(resized, usage: .shaderRead), let b = texture(output, usage: .shaderWrite),
+                  let from = CVMetalTextureGetTexture(a), let to = CVMetalTextureGetTexture(b) else { return false }
+            return withExtendedLifetime((a, b)) { renderer.render(source: from, into: to) }
+        }
+    }
+
+    @objc func canComposeSDR(_ call: CAPPluginCall) {
+        guard let url = ABAIImageCore.fileURL(from: call.getString("source") ?? ""),
+              FileManager.default.fileExists(atPath: url.path) else {
+            call.resolve(["eligible": false]); return
+        }
+        queue.async {
+            let asset = AVURLAsset(url: url)
+            let tracks = asset.tracks(withMediaType: .video)
+            guard tracks.count == 1, let track = tracks.first, track.preferredTransform.isIdentity,
+                  let formats = track.formatDescriptions as? [CMFormatDescription], !formats.isEmpty else {
+                call.resolve(["eligible": false]); return
+            }
+            let eligible = formats.allSatisfy { format in
+                guard let extensions = CMFormatDescriptionGetExtensions(format) else { return false }
+                let color = extensions as NSDictionary
+                return color[kCMFormatDescriptionExtension_ColorPrimaries] as? String == kCMFormatDescriptionColorPrimaries_ITU_R_709_2 as String
+                    && color[kCMFormatDescriptionExtension_TransferFunction] as? String == kCMFormatDescriptionTransferFunction_ITU_R_709_2 as String
+                    && color[kCMFormatDescriptionExtension_YCbCrMatrix] as? String == kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2 as String
+            }
+            call.resolve(["eligible": eligible])
+        }
+    }
+
+    @objc func prepareComposition(_ call: CAPPluginCall) {
+        let id = call.getInt("id") ?? 0
+        let w = call.getInt("sourceWidth") ?? 0, h = call.getInt("sourceHeight") ?? 0
+        let paths = (call.getArray("references") as? [String]) ?? []
+        let legacyJPEG = call.getBool("legacyJPEG") ?? false
+        guard w > 0, h > 0, w <= 4096, h <= 4096, w * h <= ABAIVideoCompositor.maxPixels,
+              paths.count == 5, Set(paths).count == 5,
+              let url = ABAIImageCore.fileURL(from: call.getString("source") ?? ""),
+              FileManager.default.fileExists(atPath: url.path) else { call.reject("合成輸入無效"); return }
+        queue.async {
+            guard let job = self.jobs[id], job.lastIndex < 0, job.composition == nil else { call.reject("無法準備影片合成"); return }
+            let files = paths.compactMap(Self.safeFrameURL)
+            guard files.count == 5, files.allSatisfy({ $0.pathExtension == "abpx" }) else { call.reject("參考畫面無效"); return }
+            let asset = AVURLAsset(url: url)
+            guard let track = asset.tracks(withMediaType: .video).first else { call.reject("沒有畫面軌"); return }
+            let reader = FrameReader(asset: asset, track: track, maxSide: 4096)
+            let renderer = ABAIVideoCompositor(width: job.width, height: job.height) { index in
+                let data = try Data(contentsOf: files[index], options: .mappedIfSafe)
+                let w = job.width, h = job.height, bytes = w * h * 4
+                let expected = [UInt8(0x41), 0x42, 0x50, 0x58, UInt8(truncatingIfNeeded: w), UInt8(w >> 8), 0, 0,
+                                UInt8(truncatingIfNeeded: h), UInt8(h >> 8), 0, 0, 0, 0, 0, 0]
+                guard data.count == bytes + 16, Array(data.suffix(16)) == expected else {
+                    throw ABAIImageCore.CoreError.unsupported("參考畫面尺寸")
+                }
+                return data.prefix(bytes)
+            }
+            guard let renderer, reader.restart(at: .zero),
+                  let composition = Composition(renderer: renderer, reader: reader, width: w, height: h, legacyJPEG: legacyJPEG) else {
+                call.reject("無法啟用原生影片合成"); return
+            }
+            job.composition = composition
+            call.resolve()
+        }
+    }
+
+    @objc func appendComposition(_ call: CAPPluginCall) {
+        let id = call.getInt("id") ?? 0
+        let index = call.getInt("index") ?? -1
+        queue.async {
+            guard let job = self.jobs[id], let composition = job.composition,
+                  index >= 0, index == job.lastIndex + 1, let pool = job.adaptor.pixelBufferPool else {
+                call.reject("影片合成順序無效"); return
+            }
+            autoreleasepool {
+                var buffer: CVPixelBuffer?
+                guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess,
+                      let buffer, composition.render(at: (Double(index) + 0.5) / Double(job.fps), into: buffer) else {
+                    call.reject("原生影片合成失敗"); return
+                }
+                self.writeBuffer(buffer, job: job, index: index, call: call)
+            }
+        }
     }
 
     /// 一格畫面 → CGImage。兩種：JPEG（舊的送法），或原始像素 .abpx（RGBA8、不透明、由上往下，最後 16 位元組是檔尾
@@ -211,6 +403,8 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                 try? FileManager.default.removeItem(at: job.url)
                 call.reject(job.writer.error?.localizedDescription ?? "影片輸出失敗"); return
             }
+            job.composition = nil
+            job.previousBuffer = nil
             job.input.markAsFinished()
             job.writer.finishWriting {
                 if job.writer.status == .completed {
@@ -247,10 +441,11 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         let asset: AVURLAsset, track: AVAssetTrack
         var reader: AVAssetReader?, output: AVAssetReaderTrackOutput?
         var last: CMSampleBuffer?, next: CMSampleBuffer?
+        var delivered: CMSampleBuffer?
         let duration: CMTime, maxSide: Int
         init(asset: AVURLAsset, track: AVAssetTrack, maxSide: Int) { self.asset = asset; self.track = track; self.duration = asset.duration; self.maxSide = maxSide }
         func restart(at t: CMTime) -> Bool {
-            reader?.cancelReading(); reader = nil; output = nil; last = nil; next = nil
+            reader?.cancelReading(); reader = nil; output = nil; last = nil; next = nil; delivered = nil
             guard let r = try? AVAssetReader(asset: asset) else { return false }
             let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
                 kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -304,12 +499,17 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func frameAt(_ call: CAPPluginCall) {
         let id = call.getInt("id") ?? 0, time = call.getDouble("time") ?? 0
+        let allowRepeat = call.getBool("allowRepeat") ?? false
         frameQueue.async {
             guard let fr = self.frameReaders[id] else { call.reject("找不到讀取器"); return }
             autoreleasepool {
                 var t = CMTime(seconds: max(0, time), preferredTimescale: 600)
                 if fr.duration.seconds > 0.01 { t = CMTime(seconds: time.truncatingRemainder(dividingBy: fr.duration.seconds), preferredTimescale: 600) }   // 比成品短：循環（跟網頁一樣）
                 guard let pb = fr.frame(at: t) else { call.reject("讀不到這一格"); return }
+                if allowRepeat, let delivered = fr.delivered, delivered === fr.last {
+                    call.resolve(["repeat": true]); return
+                }
+                fr.delivered = nil
                 var img = CIImage(cvPixelBuffer: pb)
                 // 轉正（手機直拍的影片畫面本身是橫的，靠 preferredTransform 轉）
                 let tf = fr.track.preferredTransform
@@ -325,7 +525,11 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                 guard let data = ABAIImageCore.context.jpegRepresentation(of: img, colorSpace: ABAIImageCore.sRGB,
                         options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.95]) else { call.reject("轉不出畫面"); return }
                 let out = ABAIImageCore.newFileURL(ext: "jpg")
-                do { try data.write(to: out); call.resolve(["path": out.path, "width": Int(img.extent.width), "height": Int(img.extent.height)]) }
+                do {
+                    try data.write(to: out)
+                    if allowRepeat { fr.delivered = fr.last }
+                    call.resolve(["path": out.path, "width": Int(img.extent.width), "height": Int(img.extent.height)])
+                }
                 catch { call.reject(error.localizedDescription) }
             }
         }
