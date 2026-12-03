@@ -368,6 +368,7 @@
 11. 創意拼圖：在每個分頁全選底圖都要有虛線框（1b31b2a／1e6f98f）。
 12. 最後把穩定性紀錄整份貼回來。
 
+14. 回主頁記憶體：專業測試的「回主頁後畫布」不該再一路累積（回主頁 0.8 秒後 trimMemory('background')，含新登記的共用特效畫布 shared-fx-surface）。從主頁再進修圖要正常、沒有黑畫面。
 13. RAW：創意拼圖一次導入三張 RAW、編輯導入單張 RAW（看 EXIF 資訊還在）、批量導入 RAW，都要正常。
 
 > RAW 導入（已改）：相簿的 RAW 改成空殼 File（同影片），沖洗照原生路徑；網頁後備路線（rawNative／rawDecode／imageLoader／EXIF）先 `hydrateNativeFile` 讀檔。

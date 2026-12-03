@@ -1,3 +1,4 @@
+import { registerTrim } from './memoryPressure';
 /**
  * 特效的 GLSL 後製階段。
  *
@@ -857,6 +858,20 @@ export function releaseLargeFxBuffers(surface?:HTMLCanvasElement){
  if(c.canvas.width*c.canvas.height>LAYER_CACHE_MAX_PX){c.canvas.width=c.canvas.height=1;}
  c.renderedKey=undefined;c.renderedScene=undefined;c.renderedColour=undefined;
 }
+
+/** 回主頁／記憶體吃緊：共用的特效畫布（沒有指定 surface 的那一個）整份暫存還回去。
+    下一次用到時照常重建（跟 releaseLargeFxBuffers 一樣，只是不看大小） */
+function releaseSharedFx(){
+ const c=ctxCache;if(!c||c.gl.isContextLost())return;const {gl,pool}=c;
+ if(pool){if(pool.src!==c.plainTex)gl.deleteTexture(pool.src);pool.texs.forEach(t=>gl.deleteTexture(t));
+  for(const t of [pool.aux,pool.narrow,pool.spillSeed])if(t)gl.deleteTexture(t);
+  if(pool.layerCache)for(const e of pool.layerCache.values())gl.deleteTexture(e.tex);
+  gl.deleteFramebuffer(pool.fb);c.pool=null;c.uploadKey=undefined;}
+ if(c.colour){for(const t of [c.colour.full,c.colour.plain,c.colour.target])gl.deleteTexture(t);c.colour=undefined;}
+ c.canvas.width=c.canvas.height=1;
+ c.renderedKey=undefined;c.renderedScene=undefined;c.renderedColour=undefined;
+}
+registerTrim('shared-fx-surface',releaseSharedFx);
 
 export function disposeFxSurface(canvas:HTMLCanvasElement){
  const c=surfaces.get(canvas);if(!c)return;const {gl,pool}=c;

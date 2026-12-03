@@ -699,6 +699,13 @@ const App: React.FC = () => {
   /* 回到主頁：導入過場的替身（掛在整個頁面上的那張照片）一定收掉。它只用在「從主頁飛進工具」，
      回到主頁代表這趟已經結束了 —— 不然還沒落地就返回時，它會蓋在主頁上最久 12 秒 */
   useEffect(() => { if (currentView === 'home') cancelImportHero(); }, [currentView]);
+  /* 回到主頁：各工具登記的暫存（特效畫布、預覽副本、色彩表…）一起還回去。以前只有存檔成功或記憶體警告才清，
+     專業測試看到在工具間來回後網頁畫布一路累積（21MB → 146MB）。清掉的東西下次用到時會照常重建 */
+  useEffect(() => {
+    if (currentView !== 'home') return;
+    const t = window.setTimeout(() => trimMemory('background'), 800);
+    return () => window.clearTimeout(t);
+  }, [currentView]);
   /* 開機預熱編輯器（見下面 data-prewarm）：只做一次 */
   const [editorPrewarm, setEditorPrewarm] = useState<string | null>(null);
   const prewarmDone = useRef(false);
