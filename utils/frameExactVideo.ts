@@ -163,10 +163,22 @@ async function encodeCanvasFramesInner(o: {
   if (isNative() && !o.webOnly) {
     const { encodeCanvasFramesNative } = await import('./nativeVideo');
     const t0 = performance.now();
-    const native = await encodeCanvasFramesNative(o).catch(e => { exportDiag(`native failed: ${String(e?.message ?? e)}`); return null; });
+    let reuseStatus = '未使用（原生編碼未完成）';
+    const native = await encodeCanvasFramesNative({
+      ...o, onReuseResult: (status) => { reuseStatus = status; },
+    }).catch(e => { exportDiag(`native failed: ${String(e?.message ?? e)}`); return null; });
     exportDiag(`native ${o.canvas.width}x${o.canvas.height} → ${native ? `${native.type} ${native.size}B` : 'null'} in ${Math.round(performance.now() - t0)}ms`);
-    if (native) { const ok = await isPlayableVideo(native); exportDiag(`native playable=${ok}`); if (ok) return native; }
+    const logReuse = (status: string) => {
+      void import('./stability').then(({ stabilityLog }) => stabilityLog(`ℹ️ 影片原生影格重用 ${status}`)).catch(() => {});
+    };
+    if (native) {
+      const playable = await isPlayableVideo(native);
+      exportDiag(`native playable=${playable}`);
+      if (playable) { logReuse(reuseStatus); return native; }
+      reuseStatus = '未使用（原生影片無法播放，改走一般匯出）';
+    }
     if (o.aborted?.()) return null;
+    logReuse(reuseStatus);
   }
   if (!canEncodeFrames()) return null;
   const { canvas, frames } = o;

@@ -52,20 +52,34 @@ export async function encodeCanvasFramesNative(o: {
   canvas: HTMLCanvasElement; fps: number; frames: number; bitrate: number;
   draw: (index: number, time: number, allowRepeat?: boolean) => Promise<boolean | void> | boolean | void;
   repeatStaticFrames?: boolean;
+  onReuseResult?: (status: string) => void;
   onProgress?: (fraction: number) => void;
   aborted?: () => boolean;
   audioSources?: HTMLVideoElement[];
 }): Promise<Blob | null> {
   const p = await nativePlugin<VideoWriterApi>('VideoWriter');
-  if (!p) return null;
+  if (!p) {
+    o.onReuseResult?.('未使用（原生編碼外掛無法使用）');
+    return null;
+  }
   const fps = Math.max(1, Math.min(120, o.fps));
   const video = o.repeatStaticFrames && o.audioSources?.length === 1 ? o.audioSources[0] : null;
   const source = video && nativeVideoPath(video.currentSrc || video.src);
-  const canRepeat = !!(source && await within(p.available().then(async info => info.repeatFrames
-    && (await p.canComposeSDR({ source })).eligible), 3000, '確認可重用的影片影格').catch(() => false));
+  const reuseDisabledReason = source
+    ? await within(p.available().then(async info => {
+      if (!info.repeatFrames) return '原生外掛不支援重用';
+      if (!(await p.canComposeSDR({ source })).eligible) return '來源色彩或素材規格不支援（需標準 BT.709）';
+      return null;
+    }), 3000, '確認可重用的影片影格').catch(() => '無法確認原生影格重用資格')
+    : !o.repeatStaticFrames ? '作品或輸出規格不符合重用條件'
+      : !video ? '沒有單一影片來源' : '找不到原生影片來源';
+  const canRepeat = reuseDisabledReason === null;
   let id: number;
   try { id = (await within(p.begin({ width: o.canvas.width, height: o.canvas.height, fps, bitrate: Math.max(1_000_000, o.bitrate || 10_000_000), codec: 'hevc', rawAudit: rawCompositionAudit('repeat') ?? rawCompositionAudit('baseline'), repeatPrevious: canRepeat }), 8000, '開始編碼')).id; }
-  catch { return null; }
+  catch {
+    o.onReuseResult?.('未使用（原生編碼啟動失敗，改走一般匯出）');
+    return null;
+  }
   /* 流水線：畫第 i+1 格的同時，第 i 格在做 JPEG、轉碼、過橋、硬體編碼。
      以前每一格都要等上一格全部走完才開始畫，手機大部分時間在等。
      toBlob 在呼叫的當下就把畫面拍下來（之後畫布再改也不影響），所以可以馬上畫下一格。
@@ -105,6 +119,7 @@ export async function encodeCanvasFramesNative(o: {
   const pending: Promise<void>[] = [];
   let failure: unknown = null;
   let previousRaw = false;
+  let foundRepeatedSource = false;
   try {
     for (let i = 0; i < o.frames; i++) {
       if (o.aborted?.()) { await chain.catch(() => {}); await p.cancel({ id }); return null; }
@@ -116,6 +131,7 @@ export async function encodeCanvasFramesNative(o: {
       // Submission stays ordered. Only reuse when the previous frame used
       // raw pixels, so a JPEG fallback can never alter a repeated raw frame.
       if (mayRepeat && unchanged) {
+        foundRepeatedSource = true;
         await chain;
         if (failure) throw failure;
       }
@@ -194,8 +210,13 @@ export async function encodeCanvasFramesNative(o: {
       const n = Math.max(1, o.frames), { stabilityLog } = await import('./stability');
       stabilityLog(`ℹ️ 影片匯出：${o.canvas.width}×${o.canvas.height}、${o.frames} 格、共 ${((performance.now() - t0) / 1000).toFixed(1)} 秒（每格 畫 ${(drawMs / n).toFixed(0)}ms、擷取 ${(shotMs / n).toFixed(0)}ms、傳原生 ${(sendMs / n).toFixed(0)}ms、JPEG 平均 ${(bytes / Math.max(1, jpegFrames) / 1024).toFixed(0)}KB）；原始像素 ${rawFrames} 格、重用 ${repeated} 格${probe.choice ? `（${probe.choice}）` : ''}；收尾 ${((performance.now() - tf) / 1000).toFixed(1)} 秒；聲音 ${fin.audio ? '有' : audio.length ? '沒成功' : '原始影片沒有可用的'}`);
     } catch { /* 紀錄失敗不影響存檔 */ }
-    return await (await fetch(fileSrc(path))).blob().then(b => new Blob([b], { type: 'video/mp4' }));
+    const movie = await (await fetch(fileSrc(path))).blob();
+    const noRepeat = reuseDisabledReason ?? (rawMode !== 'on' ? '此次未採用原始像素編碼'
+      : foundRepeatedSource ? '相同來源影格缺少上一格的原始像素' : '沒有可重用的相同來源影格');
+    o.onReuseResult?.(repeated ? `已使用（${repeated}/${o.frames} 格）` : `未使用（${noRepeat}）`);
+    return new Blob([movie], { type: 'video/mp4' });
   } catch (e) {
+    o.onReuseResult?.('未使用（原生編碼失敗，改走一般匯出）');
     p.cancel({ id }).catch(() => {});
     throw e;
   }
