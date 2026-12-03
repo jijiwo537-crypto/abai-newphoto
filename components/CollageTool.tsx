@@ -1448,7 +1448,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        放得比這更大時照樣會長上去（容量只增不減，存檔另外用成品需要的解析度算）。
        不設 2048 的下限 —— 6 格排版裡一格在畫面上才 500 多像素，每張編輯過的照片
        光暫存就多佔十幾 MB，反覆編輯幾張照片之後 iPhone 會因為記憶體不夠把網頁關掉 */
-    required*=1.5;
+    /* 不再多留 1.5 倍：畫布本身已是螢幕的 SUPERSAMPLE 倍，再乘 1.5 面積就是 2.25 倍，
+       連按特效、三張 RAW 時網頁畫布衝到 300MB 以上被 iOS 關掉。放大時照樣會長上去 */
     const prevCap=regionPreviewCaps.current.get(id)||0;
     /* 雙指／滾輪縮放中：已經有一份就先沿用，不在手勢中途長解析度。長一級＝每張編輯過的照片都要在更大的尺寸上
        整張重算特效，縮放就一頓一頓（「編輯過才會卡」）。手放開後補畫一次（見 capGrowPending），再換成更清楚的那一級 */
