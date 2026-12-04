@@ -33,7 +33,10 @@ public class StabilityPlugin: CAPPlugin, CAPBridgedPlugin, MXMetricManagerSubscr
 
     private static let queue = DispatchQueue(label: "abai.stability")
     private static var url: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("stability.log") }
-    private static let maxBytes = 200_000
+    /* 上限 5MB（一輪專業測試約 35KB）。專業測試跑的時候不輪替：桌面的啟動檔是用「跑之前有幾行、之後從那行往後取」
+       切出這次的紀錄，跑到一半檔案被砍掉前半，行數變少，這次的紀錄就取成空白（12/4 拿到空白檔的真正原因） */
+    private static let maxBytes = 5_000_000
+    private static let qaLaunch = ProcessInfo.processInfo.arguments.contains("-abaiQA")
     /// 三種狀態：fg＝在前景執行中、bg＝在背景（可能被系統回收）、clean＝正常結束
     private static let stateKey = "abai.stability.state"
 
@@ -41,13 +44,32 @@ public class StabilityPlugin: CAPPlugin, CAPBridgedPlugin, MXMetricManagerSubscr
         let f = DateFormatter(); f.dateFormat = "MM/dd HH:mm:ss"; return f.string(from: Date())
     }
     private static var memMB: Int { Int(os_proc_available_memory() / 1_048_576) }
+    /// 留檔尾一半，切在換行後；中文字一定完整
+    private static func trimmedTail(_ d: Data) -> Data {
+        let tail = d.suffix(maxBytes / 2)
+        if let nl = tail.firstIndex(of: 0x0A) { return Data(tail[tail.index(after: nl)...]) }
+        return Data(String(decoding: tail, as: UTF8.self).utf8)
+    }
+    /// 讀紀錄：遇到壞掉的字元就換成替代符號，不會整份讀不出來
+    private static func readText() -> String? {
+        guard let d = try? Data(contentsOf: url) else { return nil }
+        return String(decoding: d, as: UTF8.self)
+    }
+    /// 啟動時修好以前輪替切壞的檔案（開頭半個字）：重寫成合法的 UTF-8，桌面腳本和其他工具才讀得到
+    private static func repairIfNeeded() {
+        guard let d = try? Data(contentsOf: url), String(data: d, encoding: .utf8) == nil else { return }
+        var fixed = d
+        if let nl = d.firstIndex(of: 0x0A), String(data: d[d.index(after: nl)...], encoding: .utf8) != nil { fixed = Data(d[d.index(after: nl)...]) }
+        else { fixed = Data(String(decoding: d, as: UTF8.self).utf8) }
+        try? fixed.write(to: url, options: .atomic)
+    }
     static func write(_ line: String) {
         let text = "\(stamp()) \(line)\n"
         queue.async {
             let fm = FileManager.default
-            if let size = (try? fm.attributesOfItem(atPath: url.path)[.size]) as? Int, size > maxBytes {
-                // 輪替：只留後半段
-                if let d = try? Data(contentsOf: url) { try? d.suffix(maxBytes / 2).write(to: url) }
+            if !qaLaunch, let size = (try? fm.attributesOfItem(atPath: url.path)[.size]) as? Int, size > maxBytes {
+                // 輪替：只留後半段，從換行之後開始切（照位元組切會把中文字切成半個，整份檔案就讀不出來 —— 12/4 使用者拿到空白紀錄就是這個）
+                if let d = try? Data(contentsOf: url) { try? trimmedTail(d).write(to: url) }
             }
             let data = Data(text.utf8)
             if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(data); try? h.close() }
@@ -61,6 +83,7 @@ public class StabilityPlugin: CAPPlugin, CAPBridgedPlugin, MXMetricManagerSubscr
     private var lastBeat = ""
 
     public override func load() {
+        Self.queue.async { Self.repairIfNeeded() }
         let d = UserDefaults.standard
         switch d.string(forKey: Self.stateKey) {
         case "fg":
@@ -108,7 +131,7 @@ public class StabilityPlugin: CAPPlugin, CAPBridgedPlugin, MXMetricManagerSubscr
 
     @objc func report(_ call: CAPPluginCall) {
         Self.queue.async {
-            let text = (try? String(contentsOf: Self.url, encoding: .utf8)) ?? "（還沒有紀錄）"
+            let text = Self.readText() ?? "（還沒有紀錄）"
             call.resolve(["text": text + "\n目前可用記憶體 \(Self.memMB)MB；最後回報：\(self.lastBeat)"])
         }
     }
@@ -116,7 +139,7 @@ public class StabilityPlugin: CAPPlugin, CAPBridgedPlugin, MXMetricManagerSubscr
     /// 直接寫進 iPhone 的剪貼簿（不靠網頁的剪貼簿權限）
     @objc func copyReport(_ call: CAPPluginCall) {
         Self.queue.async {
-            let text = ((try? String(contentsOf: Self.url, encoding: .utf8)) ?? "（還沒有紀錄）") + "\n目前可用記憶體 \(Self.memMB)MB；最後回報：\(self.lastBeat)"
+            let text = (Self.readText() ?? "（還沒有紀錄）") + "\n目前可用記憶體 \(Self.memMB)MB；最後回報：\(self.lastBeat)"
             DispatchQueue.main.async { UIPasteboard.general.string = "ABAI 穩定性紀錄\n" + text; call.resolve(["ok": true]) }
         }
     }
