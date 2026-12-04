@@ -382,3 +382,5 @@
 > RAW 導入（已改）：相簿的 RAW 改成空殼 File（同影片），沖洗照原生路徑；網頁後備路線（rawNative／rawDecode／imageLoader／EXIF）先 `hydrateNativeFile` 讀檔。
 
 23. 專業測試聰明略過：建置時 `vite.config.ts` 的 `qaFingerprints` 產生 `qa-fingerprints.json`（每個工具＋它一路 import 到的全部程式各一個指紋，加上共用部分：App 外殼、測試程式、package-lock、全部原生 Swift）。`utils/nativeQA.ts` 只在「指紋一字不差＋上次乾淨通過（含流暢度、畫布高峰 ≤400MB）＋14 天內＋只跑一輪」時略過，閃退就忘掉通過紀錄；沒對應工具的項目（相機、影片、原生比對）一律照跑。強制全跑：執行編號加 `:all`。注意：編輯器（ImageEditor）有改的話，拼圖類項目也會重跑（拼圖會動態載入編輯器）。
+24. 編輯裡的拼圖滑桿「頭幾格卡」（dd6cc8b、828b94e、1d12dd8）：不是模糊太重——拖「全部照片」強度時每格 GPU 只做混合＋顯示兩步（blendCache）。真正原因是點特效卡後排的重畫（finishRegionEdit 的 400ms 計時器、commitRegion 的 rAF、React 重新整理觸發的 renderCanvas）落在拖動頭幾格，整張 5 張重拼＋切塊。現在「整體效果覆蓋層在＋globalSettle 已排好」或滑桿按住時跳過，放手的正式重畫照舊。查法：playwright 掛 drawArrays／2D drawImage(WebGL 畫布) 記錄每個 rAF 做了什麼、附呼叫堆疊（scratchpad 的 blurprobe*.cjs 做法）。
+25. 專業測試閃退定位（1d12dd8）：`utils/qaGpuTrace.ts` 只在專業測試時掛 WebGL 貼圖記帳，`stability.setStabilityExtra` 讓每 0.25 秒的心跳帶「畫布 MB＋GPU 貼圖 MB＋最大三張（尺寸、開它的程式行）」。閃退後紀錄的「被關掉前最後回報」直接看是誰。柔光兩次閃退（連按特效、RAW 三張）都在按柔光後 1 秒內，本機貼圖只 186MB 重現不出，等這份回報再修。
