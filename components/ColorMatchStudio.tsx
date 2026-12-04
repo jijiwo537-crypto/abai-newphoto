@@ -734,9 +734,9 @@ skinRef.current=null;weightRef.current=null;setSrcImg(image);/* 還沒選參考�
     if (full.k < 1) {
       const P = readPixels(c), D = originalAt(srcImg, full.w, full.h);
       const u = P && await fullResFromProcessed(srcImg, P, D, full.w, full.h, 'image/png');
-      if (u) return u;
+      if (u) { c.width = c.height = 0; return u; }
     }
-    return canvasToUrl(c);
+    try { return await canvasToUrl(c); } finally { c.width = c.height = 0; }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [srcImg, luts, picked, strength]);
 
@@ -770,9 +770,9 @@ skinRef.current=null;weightRef.current=null;setSrcImg(image);/* 還沒選參考�
           if (z.k < 1) {
             const P = readPixels(c), D = originalAt(im, z.w, z.h);
             const u = P && await fullResFromProcessed(im, P, D, z.w, z.h, 'image/png').catch(() => null);
-            if (u) { res(u); return; }
+            if (u) { c.width = c.height = 0; res(u); return; }
           }
-          canvasToUrl(c).then(res, () => res(null));
+          canvasToUrl(c).then(res, () => res(null)).finally(() => { c.width = c.height = 0; });
         };
         im.onerror = () => res(null);
         im.src = src;

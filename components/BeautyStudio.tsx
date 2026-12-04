@@ -1622,7 +1622,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
       const u = await fullResFromProcessed(img, P, orig, FW, FH, type);
       if (u) return u;
     }
-    return canvasToUrl(c, type, q);
+    try { return await canvasToUrl(c, type, q); } finally { c.width = c.height = 0; }
   }, [imageSrc]);
 
   /* 嵌在編輯器裡：切分頁或按「完成」時，馬上交出工作解析度的成品（同步，不用等），

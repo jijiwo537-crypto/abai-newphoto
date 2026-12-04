@@ -15966,9 +15966,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
        （IG 預覽用）。那幾頁照樣也會出一張靜態圖當底，畫布還沒接上時先頂著。 */
     const live = !!opts?.live;
     const livePages: LivePage[] = [];
+    let mainCanvas: HTMLCanvasElement | null = null;
 
     try {
       const canvas = document.createElement('canvas');
+      mainCanvas = canvas;
       /* 導出鏈上的畫布用 Display P3：照片本身的廣色域不會在這裡被裁掉。
          已經套過特效的那些是 sRGB 的畫布，畫進來時瀏覽器會做色彩管理轉換，
          看起來完全一樣 —— 所以現有成品的樣子不會變。 */
@@ -16751,6 +16753,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       /* 這次匯出讀進來的原圖全部放掉（一直開著的即時預覽畫布還要用，那種才留著）。
          這個快取一定要清：不清的話匯出過一次之後，每一張原圖都永遠留在記憶體裡 */
       if (!live) exportImgCache.current.clear();
+      /* 成品那張原尺寸畫布（9:16 高解析度約 30～60MB）編碼完就沒用了：立刻還回去，不等回收 */
+      if (mainCanvas) mainCanvas.width = mainCanvas.height = 0;
     }
   };
   /* 開發模式探針：分塊存檔比對（tests/native-parity/scene/layout-tiled.cjs）直接叫匯出拿每一頁的網址 */

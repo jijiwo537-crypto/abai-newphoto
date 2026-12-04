@@ -8554,20 +8554,25 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
      見 utils/fullResExport：效果在手機能處理的最大尺寸上算，再用導向上採樣套到真正的原尺寸原圖，
      一條一條送進背景執行緒編碼，不會閃退、也不降畫質。
      旋轉、透視這類構圖要先組出原尺寸整張，那種情況維持原本的做法（縮到上限內）。 */
+  /* 原尺寸成品（12MP 一張約 48MB）編碼完就立刻還回去：只靠回收機制收的話，連續存好幾張時
+     舊的那幾張會一起留著（本機實測同時 11 張、網頁畫布衝到 578MB），iOS 會因此把頁面收掉 */
+  const encodeAndFree = async (cvs: HTMLCanvasElement, type?: string, quality?: number): Promise<string> => {
+    try { return await canvasToUrl(cvs, type, quality); } finally { cvs.width = cvs.height = 0; }
+  };
   const renderFullUrl = async (img: HTMLImageElement, snap: BatchSnap, type: 'image/jpeg' | 'image/png', quality = 1): Promise<string> => {
     const ow = img.naturalWidth || img.width, oh = img.naturalHeight || img.height, g = snap.geo;
     const aff = affineOf(g, ow, oh);
     const out = isGeoIdentity(g) ? { w: ow, h: oh } : aff;
     const big = !!out && (forceFullResRef() || safeScale(out.w, out.h) < 1);
     /* 只有梯形透視不是仿射、不能逐條畫原圖：用畫布上限 1600 萬算，1200 萬像素以下不縮小 */
-    if (!out) return canvasToUrl(await renderOneCanvas(img, snap, MOBILE_MAX_PIXELS), type, quality);
-    if (!big) return canvasToUrl(await renderOneCanvas(img, snap), type, quality);
+    if (!out) return encodeAndFree(await renderOneCanvas(img, snap, MOBILE_MAX_PIXELS), type, quality);
+    if (!big) return encodeAndFree(await renderOneCanvas(img, snap), type, quality);
     const keep: { data: Uint8ClampedArray | null } = { data: null };
     const proc = await renderOneCanvas(img, snap, undefined, keep);
     const D = keep.data; keep.data = null;
     const pw = proc.width, ph = proc.height;
     const P = proc.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, pw, ph).data;
-    if (!D || D.length !== P.length) return canvasToUrl(proc, type, quality);
+    if (!D || D.length !== P.length) return encodeAndFree(proc, type, quality);
     proc.width = proc.height = 0;
     const T = buildTransfer(P, D, pw, ph);
     const url = await exportFullRes({
@@ -8754,7 +8759,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /** 導出用：跟合併走同一支全解析度管線，只是最後轉成 PNG。
       成品用 blob 網址 —— 批次十張的話 dataURL 會是好幾百 MB 的字串。 */
   const renderOne = async (img: HTMLImageElement, snap: BatchSnap): Promise<string> =>
-    canvasToUrl(await renderOneCanvas(img, snap));
+    encodeAndFree(await renderOneCanvas(img, snap));
 
   const loadImg = (src: string) => new Promise<HTMLImageElement>((res, rej) => {
     const im = new Image();
@@ -9356,7 +9361,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                   if (png) return { show: png, save: await exportHeicFromUrl(png), stamp: true };
                   // 萬一分段失敗：退回一整張畫布（畫布上限內）
                   const canvas = await renderOneCanvas(await imgAgain(), snap, MOBILE_MAX_PIXELS);
-                  return { show: await canvasToUrl(canvas, 'image/png', 1), save: await exportHeic(canvas), stamp: true };
+                  try { return { show: await canvasToUrl(canvas, 'image/png', 1), save: await exportHeic(canvas), stamp: true }; }
+                  finally { canvas.width = canvas.height = 0; }
                 } finally {
                   /* RAW 沖給網頁畫的那張原尺寸中間檔很大：用完就刪 */
                   if (rawFullPath) void nativeImage().then(n => n?.remove({ path: rawFullPath })).catch(() => {});
