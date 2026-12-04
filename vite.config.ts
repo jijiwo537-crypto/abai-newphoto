@@ -2,6 +2,7 @@ import path from 'path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
+import crypto from 'crypto';
 import { localizeUI } from './scripts/localize-ui';
 
 /* 仿色保護膚色（找臉）用的 MediaPipe 執行檔（wasm）：放在自己網站的 mediapipe/ 底下，不連外部 CDN。
@@ -22,6 +23,47 @@ const mediapipeWasm = () => {
       const out = path.join(opts.dir || path.resolve(__dirname, 'dist'), 'mediapipe');
       fs.mkdirSync(out, { recursive: true });
       for (const f of fs.readdirSync(dir)) fs.copyFileSync(path.join(dir, f), path.join(out, f));
+    },
+  };
+};
+
+
+/* 專業測試的「聰明略過」：建置時替每個工具算一個指紋 ——
+   那個工具的元件，加上它一路 import 到的每一支自己寫的程式（遞迴），再加上全體共用的部分
+   （App 外殼、測試程式本身、套件版本鎖定檔、全部原生 Swift 程式碼）。
+   任何一個字有改，指紋就不同；指紋沒變而且上次乾淨通過的項目，專業測試才會略過（見 utils/nativeQA.ts）。 */
+const qaFingerprints = () => {
+  const root = __dirname;
+  const ENTRIES = ['components/ImageEditor.tsx', 'components/CollageTool.tsx', 'components/GridLayoutTool.tsx', 'components/BeautyStudio.tsx', 'components/ColorMatchStudio.tsx'];
+  const GLOBAL = ['App.tsx', 'index.tsx', 'components/HomePage.tsx', 'utils/nativeQA.ts', 'utils/nativeQAFrameProbe.ts', 'utils/nativeBridge.ts', 'package-lock.json', 'index.html', 'styles.css'];
+  const fileHash = (f: string) => { try { return crypto.createHash('sha1').update(fs.readFileSync(f)).digest('hex'); } catch { return 'missing'; } };
+  const walk = (d: string, out: string[]) => { if (!fs.existsSync(d)) return out; for (const n of fs.readdirSync(d)) { const f = path.join(d, n); const st = fs.statSync(f); if (st.isDirectory()) walk(f, out); else if (/\.(swift|m|h|metal|plist)$/.test(n)) out.push(f); } return out; };
+  return {
+    name: 'qa-fingerprints',
+    apply: 'build' as const,
+    generateBundle(this: any) {
+      const local = (id: string) => { const f = id.split('?')[0]; return f.startsWith(root) && !f.includes('node_modules') && fs.existsSync(f) ? f : null; };
+      const closure = (start: string) => {
+        const seen = new Set<string>(), stack = [start];
+        while (stack.length) {
+          const id = stack.pop()!; if (seen.has(id)) continue; seen.add(id);
+          const info = this.getModuleInfo(id); if (!info) continue;
+          for (const x of [...info.importedIds, ...info.dynamicallyImportedIds]) if (local(x) && !seen.has(x)) stack.push(x);
+        }
+        return [...seen].map(local).filter(Boolean).sort() as string[];
+      };
+      const h = crypto.createHash('sha1');
+      for (const g of GLOBAL) h.update(g + fileHash(path.join(root, g)));
+      for (const f of walk(path.join(root, 'ios'), []).sort()) h.update(path.relative(root, f) + fileHash(f));
+      const tools: Record<string, string> = {};
+      for (const e of ENTRIES) {
+        const abs = path.join(root, e);
+        if (!this.getModuleInfo(abs)) continue;   // 這一頁沒用到這個工具
+        const t = crypto.createHash('sha1');
+        for (const f of closure(abs)) t.update(path.relative(root, f) + fileHash(f));
+        tools[e] = t.digest('hex').slice(0, 16);
+      }
+      this.emitFile({ type: 'asset', fileName: 'qa-fingerprints.json', source: JSON.stringify({ global: h.digest('hex').slice(0, 16), tools }) });
     },
   };
 };
@@ -47,7 +89,7 @@ export default defineConfig(() => {
           },
         },
       },
-      plugins: [localizeUI(), react(), mediapipeWasm()],
+      plugins: [localizeUI(), react(), mediapipeWasm(), qaFingerprints()],
       /* libraw-wasm 自己會開一個 module worker（new Worker(new URL('./worker.js', import.meta.url))）。
          Vite 的依賴預先打包會把那支 worker 的路徑弄丟，開發伺服器會一直
          「找不到 worker.js」然後整頁重載。排除掉就照原樣載入，

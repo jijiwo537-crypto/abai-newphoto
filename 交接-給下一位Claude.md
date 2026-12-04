@@ -380,3 +380,5 @@
 22. 存檔畫布與顆粒快取（e9aae21、b1fe4fa）：修圖／人像／仿色／跨頁拼圖存檔後，原尺寸成品畫布編碼完立刻歸零（修圖連續存檔本機曾同時留 11 張、578MB → 159MB）；離開拼圖時 `releaseIdlePhotoFxWork` 一併清掉 `noiseLayers`（回收後殘留少 28MB）。本機逐項跑 13 個重點項目，回主頁殘留都在 5～15MB。查殘留的方法：測試結束後等 12 秒、`--js-flags=--expose-gc` 強制回收三次再列 `__qaCanvases()`，才分得出「真的沒收」和「只是還沒回收」。
 
 > RAW 導入（已改）：相簿的 RAW 改成空殼 File（同影片），沖洗照原生路徑；網頁後備路線（rawNative／rawDecode／imageLoader／EXIF）先 `hydrateNativeFile` 讀檔。
+
+23. 專業測試聰明略過：建置時 `vite.config.ts` 的 `qaFingerprints` 產生 `qa-fingerprints.json`（每個工具＋它一路 import 到的全部程式各一個指紋，加上共用部分：App 外殼、測試程式、package-lock、全部原生 Swift）。`utils/nativeQA.ts` 只在「指紋一字不差＋上次乾淨通過（含流暢度、畫布高峰 ≤400MB）＋14 天內＋只跑一輪」時略過，閃退就忘掉通過紀錄；沒對應工具的項目（相機、影片、原生比對）一律照跑。強制全跑：執行編號加 `:all`。注意：編輯器（ImageEditor）有改的話，拼圖類項目也會重跑（拼圖會動態載入編輯器）。

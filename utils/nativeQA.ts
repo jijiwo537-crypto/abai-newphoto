@@ -603,6 +603,39 @@ function canvasRetention(before: ReturnType<typeof canvasSnapshot>) {
   };
 }
 
+/* ── 聰明略過：只略過「確定沒問題」的項目 ─────────────────────────────
+ * 建置時（vite.config.ts 的 qaFingerprints）替每個工具算指紋：工具本身＋它一路 import 到的每一支程式，
+ * 再加上共用部分（App 外殼、測試程式、套件鎖定檔、全部原生 Swift）。這裡再加上 iOS 版本與機型。
+ * 一個項目要略過，必須同時成立：
+ *   1. 指紋跟上次通過時一字不差（相關程式、原生程式、測試本身、系統版本都沒變）；
+ *   2. 上次是乾淨通過：沒閃退、流暢度也全過、網頁畫布高峰離危險還很遠（≤ 400MB）；
+ *   3. 上次通過不超過 14 天；
+ *   4. 只跑一輪（多輪是壓力測試，一律全跑），也沒有指定只跑某幾項。
+ * 沒對應到工具的項目（相機、影片、原生比對…）一律照跑。要強制全跑：執行編號後面加 :all。 */
+const PASSED_KEY = 'abaiqa:passed';
+const PASS_TTL = 14 * 24 * 3600 * 1000;
+const QA_TOOL_OF: [RegExp, string[]][] = [
+  [/^(deepEditCollage|editCollage|tuneEditCollage)/, ['components/ImageEditor.tsx', 'components/CollageTool.tsx']],
+  [/^(deepEdit|deepBatch)$/, ['components/ImageEditor.tsx']],
+  [/^deepBeauty$/, ['components/BeautyStudio.tsx']],
+  [/^deepMatch$/, ['components/ColorMatchStudio.tsx']],
+  [/^(collage|tuneCollage|fxAfterTuneCollage|deepCollage|rawAndVideoStress-collage)/, ['components/CollageTool.tsx']],
+  [/^(layout|deepLayout|rawAndVideoStress-draft)/, ['components/GridLayoutTool.tsx']],
+];
+let qaPrints: { global: string; tools: Record<string, string> } | null | undefined;
+async function qaFingerprintOf(id: string): Promise<string | null> {
+  if (qaPrints === undefined) {
+    try { const r = await fetch('./qa-fingerprints.json', { cache: 'no-store' }); qaPrints = r.ok ? await r.json() : null; } catch { qaPrints = null; }
+  }
+  const tools = QA_TOOL_OF.find(([re]) => re.test(id))?.[1];
+  if (!qaPrints || !tools) return null;
+  const parts = tools.map(t => qaPrints!.tools[t]);
+  if (parts.some(x => !x)) return null;
+  return [qaPrints.global, ...parts, navigator.userAgent].join('|');
+}
+const passedLoad = (): Record<string, { fp: string; at: number }> => { try { return JSON.parse(localStorage.getItem(PASSED_KEY) || '{}') || {}; } catch { return {}; } };
+const passedSave = (m: Record<string, { fp: string; at: number }>) => { try { localStorage.setItem(PASSED_KEY, JSON.stringify(m)); } catch { /* 存不了就下次全跑 */ } };
+
 async function scenarioPro(run: string) {
   trackCanvases();
   const { stabilityLog } = await import('./stability');
@@ -619,6 +652,7 @@ async function scenarioPro(run: string) {
     st.results.push({ round: c.round, id: c.id, name: c.name, ok: false, crash: true, sec: Math.round((Date.now() - c.at) / 1000), minMB: c.minMB,
       detail: `💥 閃退：做這一項時網頁程序被 iOS 關掉（記憶體不足最常見），第 ${Math.round((Date.now() - c.at) / 1000)} 秒發生；當時網頁畫布佔 ${(c as any).canvasMB ?? '?'}MB（這個才是被收掉的那個程序的記憶體線索；App 程序可用記憶體 ${c.minMB ?? '?'}MB 是另一個程序）` });
     note(`💥 ${c.name}（第 ${c.round} 輪）：做到一半 App 被 iOS 關掉，最低可用記憶體 ${c.minMB ?? '?'}MB；接著做下一項`);
+    { const m = passedLoad(); delete m[c.id]; passedSave(m); }
     st.current = null; st.idx++; proSave(st);
     await sleep(3000);
   }
@@ -1348,7 +1382,10 @@ async function scenarioPro(run: string) {
     { id: 'deepLayout', name: '全面操作：跨頁拼圖（頁面、新增、背景、動畫）', run: explore(enterTool(TOOL_ENTRY.layout), () => photos(4), 140, { flowName: '流暢度：跨頁拼圖', stage: 'canvas[data-layout-photo-surface], [data-layout-page] img, [data-floating-image], canvas[data-layout-base]', layoutProfile: true }) },
   ];
   /* 只跑某幾項（除錯用）：pro-1-編號:deep,flow ＝只跑 id 開頭是 deep 或 flow 的 */
-  const only = (run.split(':')[1] || '').split(',').filter(Boolean);
+  const onlyRaw = (run.split(':')[1] || '').split(',').filter(Boolean);
+  const forceAll = onlyRaw.includes('all');
+  const only = onlyRaw.filter(x => x !== 'all');
+  const smartSkip = rounds === 1 && !only.length && !forceAll;
   for (const test of ['layoutToneAudit', 'layoutToneWarmup']) {
     if (!only.includes(test)) continue;
     for (const optimized of [false, true]) steps.push({
@@ -1720,6 +1757,17 @@ async function scenarioPro(run: string) {
   for (; st.idx < total; st.idx++) {
     const round = Math.floor(st.idx / steps.length) + 1, step = steps[st.idx % steps.length];
     if (st.idx % steps.length === 0 && st.roundMem[round] == null) { st.roundMem[round] = await memMB(); note(`── 第 ${round} 輪開始，可用記憶體 ${st.roundMem[round]}MB`); }
+    const fp = smartSkip ? await qaFingerprintOf(step.id) : null;
+    if (fp) {
+      const prev = passedLoad()[step.id];
+      if (prev && prev.fp === fp && Date.now() - prev.at < PASS_TTL) {
+        const days = Math.max(0, Math.round((Date.now() - prev.at) / 86400000));
+        st.results.push({ round, id: step.id, name: step.name, ok: true, skipped: true, sec: 0, detail: `略過：相關程式、原生程式、測試本身都跟上次乾淨通過時一樣（${days} 天前）` });
+        proSave(st);
+        note(`⏭ ${step.name}（第 ${round} 輪）　略過：相關程式沒改，上次乾淨通過（${days} 天前）`);
+        continue;
+      }
+    }
     st.current = { id: step.id, name: step.name, round, at: Date.now() }; proSave(st);
     note(`開始：${step.name}（第 ${round} 輪）`);
     const retained = step.id === 'art' || step.id === 'batch20' ? canvasRetention(canvasSnapshot()) : null;
@@ -1745,6 +1793,14 @@ async function scenarioPro(run: string) {
     }
     st.results.push(res);
     for (const x of r.extra || []) st.results.push({ round, id: step.id + ':flow', name: x.name, ok: x.ok, detail: x.detail });
+    {
+      const flowsOk = (r.extra || []).every(x => x.ok);
+      const m = passedLoad();
+      const fpNow = await qaFingerprintOf(step.id);
+      if (fpNow && r.ok && !r.skipped && flowsOk && canvasPeak <= 400) m[step.id] = { fp: fpNow, at: Date.now() };
+      else delete m[step.id];
+      passedSave(m);
+    }
     st.current = null; proSave(st);
     note(`${r.skipped ? '⏭' : r.ok ? '✅' : '❌'} ${step.name}（第 ${round} 輪）　${res.sec} 秒；網頁畫布最高 ${res.canvasMB}MB、回主頁後還佔 ${res.canvasAfterMB}MB${leak}；App 程序可用記憶體最低 ${res.minMB ?? '?'}MB；${res.detail}`);
     for (const x of r.extra || []) note(`${x.ok ? '✅' : '❌'} ${x.name}（第 ${round} 輪）　${x.detail}`);
