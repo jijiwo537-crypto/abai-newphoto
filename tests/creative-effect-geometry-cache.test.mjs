@@ -87,7 +87,10 @@ test('swapping photo zero does not rerun the editor shader preflight',()=>{
 test('compacting optical editing also releases its nested effect surface',()=>{
  const fx=readFileSync(new URL('../utils/photoFx.ts',import.meta.url),'utf8');
  const compact=fx.slice(fx.indexOf('export function compactPhotoFxSurface'),fx.indexOf('const spatialKeys'));
- assert.match(compact,/releasePhotoFxSurface\(optical.source\)/);
+ // 光學那一段搬進共用的 dropGlowAndOptical（一般釋放和壓縮都走它）
+ assert.match(compact,/dropGlowAndOptical\(input\)/);
+ const drop=fx.slice(fx.indexOf('function dropGlowAndOptical'),fx.indexOf('export function releasePhotoFxSurfaceOnExit'));
+ assert.match(drop,/releasePhotoFxSurface\(optical.source\)/);
 });
 test('non-feathered pixels have exactly one photo owner at fractional boundaries',()=>{
  const seam=readFileSync(new URL('../utils/seamlessPreview.ts',import.meta.url),'utf8');
