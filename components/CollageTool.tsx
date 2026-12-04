@@ -6362,7 +6362,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       && syncDrawnRef.current.fn === renderToCanvas
       && Math.abs(syncDrawnRef.current.ps - previewScaleRef.current) < 0.01;
     syncDrawnRef.current = null;
-    if (!alreadyDrawn && !animationOwnsPaintRef.current) renderToCanvas(canvasRef.current, previewScaleRef.current);
+    /* 拖「全部照片」的滑桿時，整體效果那層蓋在主畫布上，而且手停下來的正式重畫已經排好（globalSettle）：
+       這時 React 剛好重新整理而整張重拼一次，畫在看不到的底下、又會被那次正式重畫蓋掉 —— 只是讓拖動中某一格卡一下。跳過 */
+    const coveredByGlobal = !!globalOverlay.current && !!globalSettle.current;
+    if (!alreadyDrawn && !animationOwnsPaintRef.current && !coveredByGlobal) renderToCanvas(canvasRef.current, previewScaleRef.current);
     if (afterPaintRef.current.length) afterPaintRef.current = afterPaintRef.current.filter(fn => { try { return !fn(); } catch { return false; } });
     if (chromeHoldRef.current) {
       chromeHoldRef.current = false;
