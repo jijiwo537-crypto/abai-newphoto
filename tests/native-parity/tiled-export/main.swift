@@ -197,6 +197,26 @@ private func verifySRGBEffects() throws {
     } catch ABAIPipeline.TiledExportError.requiresFullScene {
         guard !FileManager.default.fileExists(atPath: rejected.path) else { throw Failure.mismatch }
     }
+    /* 修圖存檔的單一光學效果（朦朧／漏光／噪點）：分塊跟整張一樣，兩種同時開就交還網頁 */
+    for (name, settings) in [("朦朧", ["blur": 40.0]), ("漏光", ["leakOpacity": 60.0, "leakAngle": 45, "leakHue": 15]), ("噪點", ["colorNoise": 50.0])] {
+        let full = dir.appendingPathComponent("o-full.jpg"), strips = dir.appendingPathComponent("o-strips.jpg")
+        try pipeline.exportTiledColour(image, to: full, fx: settings, format: .jpeg, quality: 1, stripPixels: w * h, useSRGBEffects: true)
+        try pipeline.exportTiledColour(image, to: strips, fx: settings, format: .jpeg, quality: 1, stripPixels: w * 13, useSRGBEffects: true)
+        guard let ciWhole = CIImage(contentsOf: full), let ciStrip = CIImage(contentsOf: strips) else { throw Failure.badImage }
+        let context = CIContext(options: [.workingColorSpace: p3])
+        var whole = [UInt8](repeating: 0, count: w*h*4), tiled = whole
+        context.render(ciWhole, toBitmap: &whole, rowBytes: w*4, bounds: ciWhole.extent, format: .RGBA8, colorSpace: p3)
+        context.render(ciStrip, toBitmap: &tiled, rowBytes: w*4, bounds: ciStrip.extent, format: .RGBA8, colorSpace: p3)
+        let maxDiff = zip(whole, tiled).map { abs(Int($0) - Int($1)) }.max() ?? 0
+        print("sRGB \(name) → P3 JPEG，13 列對整張最大誤差 \(maxDiff)/255")
+        guard maxDiff <= 3 else { throw Failure.mismatch }
+    }
+    do {
+        try pipeline.exportTiledColour(image, to: rejected, fx: ["blur": 40, "leakOpacity": 30], format: .jpeg, useSRGBEffects: true)
+        throw Failure.unexpectedSupport
+    } catch ABAIPipeline.TiledExportError.requiresFullScene {
+        print("✅ 兩種光學同時開：交還網頁")
+    }
 }
 
 private func verifyEncoders(large: Bool) throws {

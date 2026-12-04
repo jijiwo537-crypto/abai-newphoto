@@ -1343,8 +1343,59 @@ async function scenarioPro(run: string) {
     } finally { const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); } await backHome(); await sleep(800); }
   };
 
+  /* 修圖單一光學特效（朦朧／漏光／噪點）改走原生分塊存檔：同一張照片先照平常存（原生），
+     再強制走網頁存一次，兩張成品縮到同一大小逐點比。噪點是隨機圖樣、逐點不會一樣：
+     改比「縮小後的平均顏色」和「顆粒強度」（每點減去周圍 3×3 平均的大小） */
+  const opticNative = async (): Promise<StepOut> => {
+    const parts: string[] = []; let ok = true;
+    const grab = async () => {
+      const im = [...document.querySelectorAll('[data-export-screen] img')].sort((a, b) => (b as HTMLImageElement).naturalWidth - (a as HTMLImageElement).naturalWidth)[0] as HTMLImageElement | undefined;
+      if (!im) return null; await im.decode().catch(() => {});
+      const W = 640, H = Math.round(640 * im.naturalHeight / Math.max(1, im.naturalWidth));
+      const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d')!; g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, W, H);
+      const d = g.getImageData(0, 0, W, H).data; c.width = c.height = 1; return { d, W, H };
+    };
+    const save = async (web: boolean) => {
+      (window as any).__abaiForceWebSave = web;
+      const L = ((window as any).__abaiQALog ||= []) as string[], n0 = L.length, t0 = performance.now();
+      click(await waitFor(() => findButton(/^儲存$/), 20000, '儲存按鈕'));
+      const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
+      await waitFor(() => findButton(/修下一張/), 300000, '存檔完成'); await sleep(1500);
+      const sec = (performance.now() - t0) / 1000, native = L.slice(n0).some(l => /^wide save: /.test(l));
+      const r = await grab(); const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(1200); }
+      return { r, sec, native };
+    };
+    const box = (d: Uint8ClampedArray, W: number, H: number, k: number) => { const w = Math.floor(W / k), h = Math.floor(H / k), o = new Float64Array(w * h * 3);
+      for (let y = 0; y < h * k; y++) for (let x = 0; x < w * k; x++) { const i = (y * W + x) * 4, j = (Math.floor(y / k) * w + Math.floor(x / k)) * 3; o[j] += d[i]; o[j + 1] += d[i + 1]; o[j + 2] += d[i + 2]; }
+      for (let i = 0; i < o.length; i++) o[i] /= k * k; return o; };
+    const grain = (d: Uint8ClampedArray, W: number, H: number) => { let s = 0, n = 0;
+      for (let y = 1; y < H - 1; y += 2) for (let x = 1; x < W - 1; x += 2) for (let c = 0; c < 3; c++) { let m = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) m += d[((y + dy) * W + x + dx) * 4 + c]; s += Math.abs(d[(y * W + x) * 4 + c] - m / 9); n++; }
+      return s / Math.max(1, n); };
+    try {
+      for (const [name, noise] of [['朦朧', false], ['漏光', false], ['噪點', true]] as const) {
+        const f = await photos(1); (window as any).__abaiQAFiles = () => f;
+        click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '工具入口')); await settle(); await sleep(800);
+        const et = document.querySelector('button[data-edit-tab="effects"]') as HTMLElement | null; if (!et) throw new Error('找不到特效分頁'); click(et); await sleep(1200);
+        const b = buttons().find(x => new RegExp(name).test(x.textContent || '') && visible(x)); if (!b) throw new Error(`找不到特效「${name}」`); click(b); await sleep(3500);
+        const a = await save(false), w = await save(true);
+        (window as any).__abaiForceWebSave = false;
+        if (!a.r || !w.r || a.r.W !== w.r.W || a.r.H !== w.r.H) { ok = false; parts.push(`${name}：讀不到成品或尺寸不同`); await backHome(); await sleep(800); continue; }
+        const k = noise ? 8 : 1, A = box(a.r.d, a.r.W, a.r.H, k), B = box(w.r.d, w.r.W, w.r.H, k);
+        let s = 0, m = 0; for (let i = 0; i < A.length; i++) { const dd = Math.abs(A[i] - B[i]); s += dd; if (dd > m) m = dd; }
+        const mean = s / A.length, ga = grain(a.r.d, a.r.W, a.r.H), gw = grain(w.r.d, w.r.W, w.r.H), ratio = ga / Math.max(.01, gw);
+        const good = a.native && mean <= 2.5 && (!noise || (ratio > .8 && ratio < 1.25));
+        if (!good) ok = false;
+        parts.push(`${good ? '✓' : '✗'} ${name}：${a.native ? '原生' : '沒走原生'} ${a.sec.toFixed(1)} 秒、網頁 ${w.sec.toFixed(1)} 秒；${noise ? '縮小 8 倍後' : ''}平均差 ${mean.toFixed(2)}、最大 ${m.toFixed(0)}${noise ? `；顆粒強度 原生 ${ga.toFixed(1)}／網頁 ${gw.toFixed(1)}` : ''}`);
+        await backHome(); await sleep(800);
+      }
+      return { ok, detail: parts.join('；') };
+    } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${parts.join('；')}` }; }
+    finally { (window as any).__abaiForceWebSave = false; const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); } await backHome(); }
+  };
+
   /* ── 測試清單：每個功能、每種情況 ── */
   const steps: { id: string; name: string; run: () => Promise<StepOut> }[] = [
+    { id: 'editOpticNative', name: '修圖：朦朧／漏光／噪點原生存檔，和網頁成品比對', run: opticNative },
     { id: 'edit48', name: '修圖：4800 萬像素＋濾鏡＋特效', run: tool(TOOL_ENTRY.edit, () => photos(1, { w: 8064, h: 6048 }), /修下一張/, 1, filterAndFx) },
     { id: 'batch20', name: '批量修圖：20 張（上限）', run: tool(TOOL_ENTRY.edit, () => photos(20), /修下一張/, 20, async () => { await tapText(/^F5$/); }) },
     { id: 'art', name: '藝術效果：1200 萬像素', run: tool(TOOL_ENTRY.art, () => photos(1), /修下一張/, 1) },

@@ -8597,7 +8597,19 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const nativeColorCompatible = (p: EditorParams) =>
     !uses2dEffects(p) && !hasGlow(p) && !p.sharpen && !p.shadows && !p.highlights;
   const nativeColorOnly = (p: EditorParams) => nativeColorCompatible(p) && !hasActiveFx(p);
+  /* 單一個朦朧／漏光／噪點（沒有別的特效、遮色片、顆粒…）：原生分塊的光學效果跟編輯頁預覽同一套數學
+     （tests/native-parity/optics 逐點比對過 halationLayer），預覽和網頁成品本機量過平均差 <2／255。
+     要原生有 tiledOptics（新版 App）才走，舊版照網頁存 */
+  const OPTIC_KEYS: Record<string, string[]> = { blur: [], leakOpacity: ['leakAngle', 'leakHue'], colorNoise: [] };
+  const nativeTiledOptic = (p: EditorParams): Record<string, number> | undefined => {
+    if (hasActiveFx(p) || hasGlow(p) || p.sharpen || p.shadows || p.highlights || anyMask(p)) return;
+    if (p.grain || p.colorNoise2 || p.soft || p.fringeIntensity || p.vignette) return;
+    const on = Object.keys(OPTIC_KEYS).filter(k => Number(p[k as keyof EditorParams]) > 0);
+    if (on.length !== 1) return;
+    return Object.fromEntries([on[0], ...OPTIC_KEYS[on[0]]].map(k => [k, Number(p[k as keyof EditorParams])]));
+  };
   const nativeTiledEffects = (p: EditorParams): Record<string, number> | undefined => {
+    const optic = nativeTiledOptic(p); if (optic) return optic;
     if (!nativeColorCompatible(p)) return;
     const active = FX_DEFS.filter(d => Number(p[d.id as keyof EditorParams]) > 0);
     if (active.length !== 1 || !['fxLowfi', 'fxExposureSpill', 'fxBlocks', 'fxVhs'].includes(active[0].id)) return;
@@ -8657,7 +8669,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const nativeWideSave = async (src: string, snap: BatchSnap, fmt: 'heic10' | 'jpeg' | 'png',
     opt: { base?: { path?: string; url?: string }; date?: string; tiledEffects?: Record<string, number> } = {}): Promise<NativeOut | null> => {
     const p = snap.params, base = opt.base;
-    if (!(base ? nativeHybridOk(p) : opt.tiledEffects ? nativeColorCompatible(p) : nativeColorOnly(p))) return null;
+    const optic = !base && !!opt.tiledEffects && !!nativeTiledOptic(p);
+    if (!(base ? nativeHybridOk(p) : optic || (opt.tiledEffects ? nativeColorCompatible(p) : nativeColorOnly(p)))) return null;
     /* 換過人像／仿色（或合併過）的照片：畫面一定要用網頁的成品（base），原生只負責從「最原始的那張原圖」補回廣色域與 HDR 亮部。
        沒有成品就不能只套色彩表（那會把人像／仿色的效果丟掉）。最原始那張是 RAW 的照舊走網頁那條 */
     const root = fullJobsRef.current[src] ? rootSrcOf(src) : src;
@@ -8683,7 +8696,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         const basePath = base.path || (tmp = await blobToNativeFile(await (await fetch(base.url!)).blob(), 'png'));
         r = await api.render({ ...common, basePath });
       } else {
-        if (tiledOnly && !(await api.capabilities()).tiledExport) return null;
+        if (tiledOnly) { const caps = await api.capabilities(); if (!caps.tiledExport || (optic && !caps.tiledOptics)) return null; }
         const cube = await bakeNativeCube(snap);
         if (!cube) return null;
         cubePath = cube.cubePath;
@@ -9300,7 +9313,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                   const r = ri ? await rawNativeSave(ri, snap, nfmt, { date }) : await nativeWideSave(srcs[i], snap, nfmt, { date });
                   if (r) return { ...fromNative(r), route: ri ? 'raw-native' : 'native-color' };
                 }
-                if (!ri && isNative() && !date) {
+                /* __abaiForceWebSave：專業測試拿網頁成品跟原生成品比對用，平常不會有 */
+                if (!ri && isNative() && !date && !(window as any).__abaiForceWebSave) {
                   const tiledEffects = nativeTiledEffects(p);
                   if (tiledEffects) {
                     const r = await nativeWideSave(srcs[i], snap, nfmt, { tiledEffects });

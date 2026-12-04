@@ -472,7 +472,9 @@ final class ABAIPipeline {
             }
         }
         let activeSpecial = ABAIFx.active(special)
-        if useSRGBEffects {
+        /* 修圖存檔（sRGB 特效）：只收已和網頁比對過的單項 —— 四種特殊特效之一，或（沒有特殊特效時）單一個朦朧／漏光／噪點。
+           光學那一項在下面算出 effects 後再檢查 */
+        if useSRGBEffects && !activeSpecial.isEmpty {
             guard activeSpecial.count == 1,
                   ["fxLowfi", "fxExposureSpill", "fxBlocks", "fxVhs"].contains(activeSpecial[0].id) else {
                 throw TiledExportError.requiresFullScene
@@ -512,6 +514,13 @@ final class ABAIPipeline {
                                  feather: amount("fringeFeather", 100), hue: amount("fringeHue", 8)))
         }
         if vignette > 0 { effects.append(.vignette(amount: vignette)) }
+        if useSRGBEffects {
+            if activeSpecial.isEmpty {
+                guard effects.count == 1, soft == 0, halo == 0, vignette == 0 else { throw TiledExportError.requiresFullScene }
+            } else if !effects.isEmpty {
+                throw TiledExportError.requiresFullScene
+            }
+        }
         try renderColourStrips(width: w, height: h, fx: colourFx, inputFormat: .rgba16Float, stripPixels: stripPixels, read: { y, rows, stride in
             var strip = Data(count: stride * rows)
             strip.withUnsafeMutableBytes { bytes in
