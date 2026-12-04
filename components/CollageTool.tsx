@@ -3862,7 +3862,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     // 現在就把互動用的合成換成共用的精確管線，不要等縮圖的延遲時間到
     regionLiveUntil.current=performance.now()+350;
     if(regionThumbTimer.current!==null)clearTimeout(regionThumbTimer.current);
-    regionThumbTimer.current=setTimeout(()=>{regionThumbTimer.current=null;if(!regionSliderHeld.current)regionPaintRef.current();},400);
+    /* 這次重畫只是「換回精確畫法」。這 400ms 內如果又開始拖（拖滑桿、整體特效蓋在上面那層、手放開後的重畫已經排好），
+       就不要在拖動中途整張重拼一次（那一下就是「剛開始拖第 2、3 格卡一下」）—— 拖完那次正式重畫一樣是精確畫法，結果相同 */
+    regionThumbTimer.current=setTimeout(()=>{regionThumbTimer.current=null;
+      if(regionSliderHeld.current||sliderHeld()||globalSettle.current||globalOverlay.current||performance.now()<regionLiveUntil.current)return;
+      regionPaintRef.current();},400);
     if(regionPaintRaf.current){cancelAnimationFrame(regionPaintRaf.current);regionPaintRaf.current=0;}
     regionPaintRef.current();
     setPhotoRegion(photoRegionRef.current);
