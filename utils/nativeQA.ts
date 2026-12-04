@@ -35,6 +35,8 @@ import { gpuTraceMB, gpuTraceTop } from './qaGpuTrace';
 /** 測試規則版本：改到「某項測試怎麼做、怎麼判定」時加一（聰明略過的指紋會跟著變，所有項目重跑一次）。
     只是加量測、改回報文字就不要動它（見 vite.config.ts 的 qaFingerprints） */
 export const QA_RULES_VERSION = 1;
+/** 這一版只跑這幾項（找閃退原因用）；過了 until 自動恢復整套 */
+const QA_FOCUS: { only: string[]; until: string } = { only: ['tuneCollage', 'fxAfterTuneCollage', 'rawAndVideoStress-collage'], until: '2026-12-06T00:00:00+08:00' };
 const crumb = (s: string) => { void import('./stability').then(m => m.stabilityCrumb(s)).catch(() => {}); return s; };
 const visible = (el: Element) => { const r = (el as HTMLElement).getBoundingClientRect(); return r.width > 0 && r.height > 0; };
 const buttons = () => Array.from(document.querySelectorAll('button')).filter(visible) as HTMLButtonElement[];
@@ -656,6 +658,14 @@ async function scenarioPro(run: string) {
     st.results.push({ round: c.round, id: c.id, name: c.name, ok: false, crash: true, sec: Math.round((Date.now() - c.at) / 1000), minMB: c.minMB,
       detail: `💥 閃退：做這一項時網頁程序被 iOS 關掉（記憶體不足最常見），第 ${Math.round((Date.now() - c.at) / 1000)} 秒發生；當時網頁畫布佔 ${(c as any).canvasMB ?? '?'}MB、GPU 貼圖最高 ${(c as any).gpuMB ?? '?'}MB（這個才是被收掉的那個程序的記憶體線索；App 程序可用記憶體 ${c.minMB ?? '?'}MB 是另一個程序）` });
     note(`💥 ${c.name}（第 ${c.round} 輪）：做到一半 App 被 iOS 關掉，最低可用記憶體 ${c.minMB ?? '?'}MB；接著做下一項`);
+    /* 原生穩定性紀錄裡「被關掉前最後回報」（最後動作、畫布、GPU 貼圖吃最多的是誰）直接抄進測試紀錄：
+       不用另外去 App 裡複製穩定性紀錄（測試程式重裝 App 時那份會被清掉） */
+    try {
+      const sp = await nativePlugin<{ report(): Promise<{ text: string }> }>('Stability');
+      const text = sp ? (await sp.report()).text : '';
+      const last = text.split('\n').filter(l => l.includes('被關掉前最後回報')).slice(-1)[0];
+      if (last) note(`💥 閃退前最後回報：${last.slice(0, 900)}`);
+    } catch { /* 拿不到就算了 */ }
     { const m = passedLoad(); delete m[c.id]; passedSave(m); }
     st.current = null; st.idx++; proSave(st);
     await sleep(3000);
@@ -1386,7 +1396,11 @@ async function scenarioPro(run: string) {
     { id: 'deepLayout', name: '全面操作：跨頁拼圖（頁面、新增、背景、動畫）', run: explore(enterTool(TOOL_ENTRY.layout), () => photos(4), 140, { flowName: '流暢度：跨頁拼圖', stage: 'canvas[data-layout-photo-surface], [data-layout-page] img, [data-floating-image], canvas[data-layout-base]', layoutProfile: true }) },
   ];
   /* 只跑某幾項（除錯用）：pro-1-編號:deep,flow ＝只跑 id 開頭是 deep 或 flow 的 */
-  const onlyRaw = (run.split(':')[1] || '').split(',').filter(Boolean);
+  /* 指定這一版只跑哪幾項（桌面啟動檔每次都整套跑、又不能改它）：QA_FOCUS 有寫、而且還沒過期，就只跑這幾項。
+     驗證完記得清空，過期也會自動失效 */
+  const focus = !run.includes(':') && QA_FOCUS.only.length && Date.now() < Date.parse(QA_FOCUS.until) ? QA_FOCUS.only.join(',') : '';
+  if (focus) note(`這一版指定只跑：${focus}（其他項目略過）`);
+  const onlyRaw = ((run.split(':')[1] || focus) || '').split(',').filter(Boolean);
   const forceAll = onlyRaw.includes('all');
   const only = onlyRaw.filter(x => x !== 'all');
   const smartSkip = rounds === 1 && !only.length && !forceAll;
