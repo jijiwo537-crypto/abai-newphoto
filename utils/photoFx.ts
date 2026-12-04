@@ -1045,6 +1045,14 @@ function applyPhotoFxRaw(
   if (resized) { out.width = oW; out.height = oH; }
   /* 發光類在原圖上算（見 utils/glowFx.ts）：先做一張「原圖＋光」，濾鏡、調節與
      其他特效再套在那張上。只有發光、沒有別的時，兩種順序本來就一樣，照舊一趟。 */
+  /* 這張照片之前套過發光類（柔光／光暈／曝光溢出…），現在換成別的：那張原尺寸的「原圖＋光」用不到了，先縮掉
+     （換回來會依鍵值重畫）。不縮的話連按特效時每張照片都多留一張原尺寸，四張照片就多 50MB 以上 */
+  if (!opts?.afterGlow && opts?.out && !hasGlow(fx)) {
+    const idleGlow = glowedSources.get(opts.out);
+    if (idleGlow && idleGlow.canvas.width > 1 && !idleGlow.canvas.isConnected) {
+      pendingGlows.delete(idleGlow.canvas); idleGlow.canvas.width = idleGlow.canvas.height = 1; idleGlow.key = '';
+    }
+  }
   if (hasGlow(fx) && hasPhotoFx(stripGlow(fx))) {
     const glowed = glowedSource(source, oW, oH, fx, opts);
     if (glowed) return applyPhotoFxRaw(glowed, oW, oH, stripGlow(fx), { ...opts, afterGlow: true });
@@ -1114,6 +1122,8 @@ function applyPhotoFxRaw(
   /* 反過來：換成一般特效時，光學特效那張原尺寸的來源畫布用不到了，先縮掉（下次用到會依鍵值重畫） */
   const idleOptical = residentEffects && out ? opticalInputs.get(out) : undefined;
   if (idleOptical && idleOptical.source.width > 1 && !idleOptical.source.isConnected) { idleOptical.source.width = idleOptical.source.height = 1; idleOptical.key = ''; }
+  /* 光學圖層自己那張原尺寸畫布也縮掉（保留 context 和編譯好的著色器，換回光學特效時會長回原尺寸、不用重新編譯） */
+  if (idleOptical?.canvas && idleOptical.canvas.width > 1 && !idleOptical.canvas.isConnected) { invalidateFxSurface(idleOptical.canvas); idleOptical.canvas.width = idleOptical.canvas.height = 1; }
   if (retained?.key === inputKey && !retained.viaImage) {
     const result = applyGlEffects(retained.source.getContext('2d')!, oW, oH, fx, inputKey, retained.surface, false, opts?.scene,retained.colourInput);
     if (result) return result;

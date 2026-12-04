@@ -554,8 +554,11 @@ let canvasTracked = false;
 function qaSite(): string {
   const lines = (new Error().stack || '').split('\n').map(l => l.trim()).filter(l => l && !/^Error/.test(l));
   /* 第 0 格是 qaSite、第 1 格是 width/height 的攔截，第 2 格才是設大小的那段程式（打包後是 檔名:行:欄，對照 sourcemap） */
-  const m = (lines[2] || '').match(/([\w.-]+\.js)(?:\?[^:]*)?:(\d+):(\d+)/);
-  return m ? `@${m[1]}:${m[2]}:${m[3]}` : '';
+  /* 開發伺服器（本機重現）是原始碼檔名 .ts／.tsx：多記上一層呼叫，直接看得出是誰 */
+  const at = (l: string) => { const m = l.match(/([\w.-]+\.(?:js|tsx?))(?:\?[^:]*)?:(\d+):(\d+)/); return m ? `${m[1]}:${m[2]}:${m[3]}` : ''; };
+  const first = at(lines[2] || '');
+  if (!first) return '';
+  return '@' + (/\.tsx?:/.test(first) ? [first, at(lines[3] || ''), at(lines[4] || '')].filter(Boolean).join('←') : first);
 }
 const liveCanvases = new Set<WeakRef<HTMLCanvasElement>>();
 function trackCanvases() {
