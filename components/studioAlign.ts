@@ -1,3 +1,4 @@
+import { registerTrim } from '../utils/memoryPressure';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 /* 人像、仿色嵌在編輯器裡時，照片要擺在跟編輯器預覽「同一組像素」上：
@@ -60,6 +61,14 @@ export function paintedWhenDecoded(el: HTMLImageElement | null, done: () => void
    人像／仿色拿到的照片可能已經是改過的（另一個工具交回來、合併過）。編輯器給一個網址（最一開始那張），
    這裡先載好、解碼好，按下前後對比那一下就能直接畫，跟其他分頁一模一樣。 */
 const originalCache = new Map<string, HTMLImageElement>();
+/* 原圖是原尺寸解碼好的（一張 1200 萬像素約 48MB），而且不算在畫布統計裡：以前最多留 6 張、從來不放，
+   專業測試整套跑下來一路累積，單獨跑都過、整套跑到拼圖就被系統關掉。現在最多留 2 張；
+   回到主頁／存檔成功時（background）連解碼好的像素一起放（拿掉 src），人像／仿色那時已經關了；
+   系統記憶體警告（critical）時畫面可能正在用，只放掉清單 */
+registerTrim('studio-original-images', level => {
+  if (level === 'background') for (const im of originalCache.values()) im.removeAttribute('src');
+  originalCache.clear();
+});
 export function useOriginalImage(src: string | null | undefined) {
   const ref = useRef<HTMLImageElement | null>(null);
   useEffect(() => {
@@ -72,7 +81,7 @@ export function useOriginalImage(src: string | null | undefined) {
       if (!src.startsWith('blob:') && !src.startsWith('data:')) im.crossOrigin = 'anonymous';
       im.src = src;
       originalCache.set(src, im);
-      while (originalCache.size > 6) originalCache.delete(originalCache.keys().next().value!);
+      while (originalCache.size > 2) originalCache.delete(originalCache.keys().next().value!);
     }
     (im.decode ? im.decode() : Promise.resolve()).then(() => { if (live) ref.current = im; }, () => {});
     return () => { live = false; };

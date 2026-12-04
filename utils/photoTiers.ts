@@ -119,7 +119,13 @@ export function ensureTier(src: string, required: number): Promise<HTMLImageElem
 /** 已經不用的照片（或離開工具時）：把自己做的檔案網址收掉 */
 export function forgetTiered(src?: string) {
   const list = src ? [src] : [...reg.keys()];
-  for (const s of list) { const e = reg.get(s); if (!e) continue; e.made.forEach(u => URL.revokeObjectURL(u)); reg.delete(s); }
+  for (const s of list) {
+    const e = reg.get(s); if (!e) continue;
+    /* 整個工具離開（不帶 src）：我們自己做的那張（網址在 made 裡）連解碼好的像素一起放 —— 拿掉 src 當場還給系統，
+       不等回收（iOS 回收很慢，一張 1200 萬像素約 48MB，拼圖五張就兩百多 MB 一路帶到下一個工具） */
+    if (!src && e.made.includes(e.img.src)) e.img.removeAttribute('src');
+    e.made.forEach(u => URL.revokeObjectURL(u)); reg.delete(s);
+  }
 }
 
 /* 計入共用記憶體預算：這些是畫面和存檔正在用的那一張，不能放，但會讓其他快取讓出空間 */
