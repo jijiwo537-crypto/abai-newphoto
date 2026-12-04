@@ -932,6 +932,10 @@ precision highp float;uniform sampler2D uImage;in vec2 vUv;out vec4 fragColor;vo
       this.lost = true; return;
     }
     const ext = this.gl.getExtension('WEBGL_lose_context');
-    ext?.loseContext();
+    try { ext?.loseContext(); } catch { /* 收不掉算了 */ }
+    /* 跟 LutRenderer.dispose 一樣：畫布本身也縮成 1×1。只交還 GPU 環境時，畫布還留著原尺寸
+       （實機紀錄：修圖關掉後還佔著 3265×2449、30MB，回主頁也不放） */
+    this.lost = true;
+    this.canvas.width = this.canvas.height = 1;
   }
 }

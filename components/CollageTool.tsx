@@ -5655,6 +5655,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     zap(glowLayerRef.current);glowLayerRef.current=null;
     zap(linkGlowScratchRef.current);linkGlowScratchRef.current=null;
     zap(maskScratchRef.current);maskScratchRef.current=null;
+    /* 每張照片的特效暫存也一起放：刪照片時本來就會放（見下面 objFxSnapRef 那段），整個離開時卻沒有，
+       實機紀錄回主頁後還佔著拼圖照片的光學特效畫布。縮成 1×1（不是 0）：萬一還有排好的計時器拿來畫，也不會丟錯 */
+    const one=(c:HTMLCanvasElement|null|undefined)=>{if(c){c.width=1;c.height=1;}};
+    for(const sc of vidScratchRef.current.values()){try{releasePhotoFxSurface(sc.base);}catch{}one(sc.geo);one(sc.base);one(sc.cv);one(sc.off);}
+    vidScratchRef.current.clear();
+    for(const cv of regionFxSurfaces.current.values()){try{releasePhotoFxSurface(cv);}catch{}one(cv);}regionFxSurfaces.current.clear();
+    for(const snap of objFxSnapRef.current.values())one(snap);objFxSnapRef.current.clear();
+    for(const e of objFxCache.current.values())if(e.cv instanceof HTMLCanvasElement&&e.cv.dataset.regionImmutable==='1')one(e.cv);
+    objFxCache.current.clear();
     releaseLowResGlow();
   },[]);
   const sceneTileWindow=useRef<SceneWindow|null>(null);

@@ -374,5 +374,6 @@
 16. 仿色存檔後回主頁：不再留著 3265×2449 那張大畫布。
 17. 同一張照片在一般特效和光學特效（柔光／光暈／漏光／朦朧）之間來回切換：畫面要正確、不閃；連按特效不再閃退（換到另一類時，用不到的那一套原尺寸暫存先縮掉）。
 18. 修圖存 4800 萬像素 PNG（App 預設格式）：只有濾鏡／調色、或低保真／曝光溢出／區塊錯位／VHS 單一特效時，改走原生分塊（穩定性紀錄出現「wide save: png」），速度要比原本 8 秒快、成品顏色和預覽一樣。
+19. 回主頁後「還佔著的最大 3 張」不該再出現 `lutGpu`（修圖 GPU 調色，原本 3265×2449／30MB 一直留著）、仿色預覽畫布、拼圖照片的光學特效畫布（halationLayer）。畫布位置是用帶來源對照的建置把 `@collageHoles-xxx.js:行:欄` 對回原始碼查到的（scratchpad 的 map.cjs 做法：`vite build --sourcemap` 後用 source-map-js 查）。
 
 > RAW 導入（已改）：相簿的 RAW 改成空殼 File（同影片），沖洗照原生路徑；網頁後備路線（rawNative／rawDecode／imageLoader／EXIF）先 `hydrateNativeFile` 讀檔。

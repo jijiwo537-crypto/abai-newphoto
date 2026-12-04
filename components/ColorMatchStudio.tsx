@@ -300,6 +300,9 @@ export const ColorMatchStudio: React.FC<Props> = ({
   useEffect(() => () => revokeUrlsLater([finalUrlRef.current, finalPreviewRef.current], 15000), []);
   const [saving, setSaving] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  /* 離開仿色時把畫面那張畫布縮成 0：元素已經拿掉了，像素卻要等不確定的回收才放
+     （實機紀錄：回主頁後還佔著 1400×1050）。用 layout effect 先記住元素，卸載時 ref 已經是 null */
+  useLayoutEffect(() => { const c = canvasRef.current; return () => { if (c) c.width = c.height = 0; }; }, []);
   const stageRef = useRef<HTMLDivElement>(null);
   /* GPU 版：圖片與三顆 LUT 各上傳一次，之後換做法＝換綁貼圖、動滑桿＝改 uniform，
      每次更新就只有一個 draw call。沒有 WebGL2 就退回 CPU 版。 */
