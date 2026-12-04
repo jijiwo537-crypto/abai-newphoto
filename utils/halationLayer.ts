@@ -487,6 +487,18 @@ export class HalationLayer {
     gl.viewport(0,0,w,h);gl.drawArrays(gl.TRIANGLES,0,3);if(this.scene)composeFxScene(gl,this.sceneResult!,this.scene);return this.canvas;
   }
 
+  /** 換到別種特效時：把原尺寸的貼圖縮成 1×1，但保留 context 和編譯好的著色器。
+      換回光學特效時，各貼圖會依尺寸鍵值自己長回原尺寸（畫面一樣，不用重新編譯）。
+      不縮的話，連按特效時每張照片同時佔著光學和一般特效兩套原尺寸貼圖（本機實測貼圖一路疊到 578MB）。 */
+  shrinkTextures(){
+    const gl=this.gl;if(!gl||gl.isContextLost())return;
+    gl.activeTexture(gl.TEXTURE0);
+    for(const t of [this.baseTex,this.layerTex,this.sceneResult]){if(!t)continue;gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,null);}
+    gl.bindTexture(gl.TEXTURE_2D,null);
+    if(this.haloPhoto){gl.deleteTexture(this.haloPhoto);this.haloPhoto=undefined;}
+    if(this.noiseLayerTex){gl.deleteTexture(this.noiseLayerTex);this.noiseLayerTex=undefined;}
+    this.noiseLayerSource=undefined;this.presentKey='';this.layerSize='';this.sceneResultSize='';this.haloPhotoSize='';this.haloPhotoKey='';this.key='';
+  }
   dispose(){const gl=this.gl;if(gl){if(this.sourceTex)gl.deleteTexture(this.sourceTex);if(this.maskTex)gl.deleteTexture(this.maskTex);if(this.baseTex)gl.deleteTexture(this.baseTex);if(this.layerTex)gl.deleteTexture(this.layerTex);this.softTextures.forEach(t=>gl.deleteTexture(t));if(this.softSeed)gl.deleteProgram(this.softSeed);if(this.softBlur)gl.deleteProgram(this.softBlur);if(this.framebuffer)gl.deleteFramebuffer(this.framebuffer);if(this.composite)gl.deleteProgram(this.composite);if(this.quad)gl.deleteBuffer(this.quad);if(this.program)gl.deleteProgram(this.program);}
     if(gl){disposeFxScene(gl);if(this.haloPhoto)gl.deleteTexture(this.haloPhoto);if(this.haloMask)gl.deleteTexture(this.haloMask);if(this.haloSeed)gl.deleteProgram(this.haloSeed);if(this.sceneResult)gl.deleteTexture(this.sceneResult);if(this.noiseTex)gl.deleteTexture(this.noiseTex);if(this.noiseLayerTex)gl.deleteTexture(this.noiseLayerTex);this.noiseLayerTex=undefined;this.noiseLayerSource=undefined;if(this.simple)gl.deleteProgram(this.simple);}if(gl&&this.leak)gl.deleteProgram(this.leak);if(gl){if(this.downProgram)gl.deleteProgram(this.downProgram);if(this.softSeedGpu)gl.deleteProgram(this.softSeedGpu);this.hist?.dispose();this.histProgs.forEach(pr=>{if(pr)gl.deleteProgram(pr);});}this.hist=undefined;this.downProgram=undefined;this.histProgs.clear();this.dims='';this.sampleSize='';/* 畫在共用的畫面表面上（presentation）時，context 與畫布都不是自己的：收掉會把整個預覽變黑 */if(!this.presentation){gl?.getExtension('WEBGL_lose_context')?.loseContext();this.canvas.width=this.canvas.height=1;}this.sample.width=this.sample.height=1;this.alpha=this.blurred=this.scratch=new Uint8ClampedArray(0);this.softSource=undefined;this.key='';this.haloMaskKey='';this.haloPhotoKey='';}
 }

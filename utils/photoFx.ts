@@ -1165,7 +1165,7 @@ function applyPhotoFxRaw(
   const idleOptical = residentEffects && out ? opticalInputs.get(out) : undefined;
   if (idleOptical && idleOptical.source.width > 1 && !idleOptical.source.isConnected) { idleOptical.source.width = idleOptical.source.height = 1; idleOptical.key = ''; }
   /* 光學圖層自己那張原尺寸畫布也縮掉（保留 context 和編譯好的著色器，換回光學特效時會長回原尺寸、不用重新編譯） */
-  if (idleOptical?.canvas && idleOptical.canvas.width > 1 && !idleOptical.canvas.isConnected) { invalidateFxSurface(idleOptical.canvas); idleOptical.canvas.width = idleOptical.canvas.height = 1; }
+  if (idleOptical?.canvas && idleOptical.canvas.width > 1 && !idleOptical.canvas.isConnected) { invalidateFxSurface(idleOptical.canvas); idleOptical.canvas.width = idleOptical.canvas.height = 1; idleOptical.layer.shrinkTextures(); }
   if (retained?.key === inputKey && !retained.viaImage) {
     const result = applyGlEffects(retained.source.getContext('2d')!, oW, oH, fx, inputKey, retained.surface, false, opts?.scene,retained.colourInput);
     if (result) return result;
