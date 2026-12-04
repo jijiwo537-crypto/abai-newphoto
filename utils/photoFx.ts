@@ -927,6 +927,10 @@ function scheduleGlowWorkIdle() {
 export function releaseIdlePhotoFxWork() {
   if (typeof window !== 'undefined') window.clearTimeout(glowIdleTimer);
   if (glowWork) compactKeepingContexts(glowWork);
+  /* 顆粒圖層（每張最多原尺寸，最多三張）離開工具後就沒人用了：之前會一直留著（本機實測回主頁後還佔 28MB），
+     要用時 noiseLayerFor 會再做一張，成品一樣 */
+  for (const c of noiseLayers.values()) c.width = c.height = 1;
+  noiseLayers.clear();
 }
 /** 把某張輸出畫布底下的原尺寸暫存縮成 1×1，但保留 GPU 環境與著色器（換回來不必重新編譯） */
 function compactKeepingContexts(out: HTMLCanvasElement) {
