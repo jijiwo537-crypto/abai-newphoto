@@ -32,6 +32,9 @@ async function waitFor<T>(fn: () => T | null | undefined | false, ms: number, wh
 
 /** 測試程式現在的動作：寫進穩定性心跳，網頁程序被關掉時紀錄看得出停在哪一步 */
 import { gpuTraceMB } from './qaGpuTrace';
+/** 測試規則版本：改到「某項測試怎麼做、怎麼判定」時加一（聰明略過的指紋會跟著變，所有項目重跑一次）。
+    只是加量測、改回報文字就不要動它（見 vite.config.ts 的 qaFingerprints） */
+export const QA_RULES_VERSION = 1;
 const crumb = (s: string) => { void import('./stability').then(m => m.stabilityCrumb(s)).catch(() => {}); return s; };
 const visible = (el: Element) => { const r = (el as HTMLElement).getBoundingClientRect(); return r.width > 0 && r.height > 0; };
 const buttons = () => Array.from(document.querySelectorAll('button')).filter(visible) as HTMLButtonElement[];
@@ -1786,6 +1789,7 @@ async function scenarioPro(run: string) {
     try { r = await step.run(); } catch (e: any) { r = { ok: false, detail: `失敗：${String(e?.message ?? e)}` }; }
     alive = false;
     const res: ProResult = { round, id: step.id, name: step.name, ok: r.ok, ...(r.skipped ? { skipped: true } : {}), sec: Math.round((Date.now() - t0) / 1000), minMB: Number.isFinite(min) ? min : undefined, canvasMB: canvasPeak, canvasAfterMB: canvasMB(), detail: r.detail };
+    const gpuAfter = gpuTraceMB();
     // 先記下同一時刻最大的畫布，再等待後續釋放。
     const leak = (res.canvasAfterMB ?? 0) > 50 ? `；還佔著的最大 3 張：${((window as any).__qaCanvases?.() ?? []).slice(0, 3).join('｜')}` : '';
     if (retained && !r.skipped) {
@@ -1804,7 +1808,7 @@ async function scenarioPro(run: string) {
       passedSave(m);
     }
     st.current = null; proSave(st);
-    note(`${r.skipped ? '⏭' : r.ok ? '✅' : '❌'} ${step.name}（第 ${round} 輪）　${res.sec} 秒；網頁畫布最高 ${res.canvasMB}MB、回主頁後還佔 ${res.canvasAfterMB}MB${leak}；GPU 貼圖最高 ${gpuPeak}MB；App 程序可用記憶體最低 ${res.minMB ?? '?'}MB；${res.detail}`);
+    note(`${r.skipped ? '⏭' : r.ok ? '✅' : '❌'} ${step.name}（第 ${round} 輪）　${res.sec} 秒；網頁畫布最高 ${res.canvasMB}MB、回主頁後還佔 ${res.canvasAfterMB}MB${leak}；GPU 貼圖最高 ${gpuPeak}MB、回主頁後還佔 ${gpuAfter}MB；App 程序可用記憶體最低 ${res.minMB ?? '?'}MB；${res.detail}`);
     for (const x of r.extra || []) note(`${x.ok ? '✅' : '❌'} ${x.name}（第 ${round} 輪）　${x.detail}`);
   }
   const endMB = await memMB();

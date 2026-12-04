@@ -35,7 +35,7 @@ const mediapipeWasm = () => {
 const qaFingerprints = () => {
   const root = __dirname;
   const ENTRIES = ['components/ImageEditor.tsx', 'components/CollageTool.tsx', 'components/GridLayoutTool.tsx', 'components/BeautyStudio.tsx', 'components/ColorMatchStudio.tsx'];
-  const GLOBAL = ['App.tsx', 'index.tsx', 'components/HomePage.tsx', 'utils/nativeQA.ts', 'utils/nativeQAFrameProbe.ts', 'utils/nativeBridge.ts', 'package-lock.json', 'index.html', 'styles.css'];
+  const GLOBAL = ['App.tsx', 'index.tsx', 'components/HomePage.tsx', 'utils/nativeBridge.ts', 'package-lock.json', 'index.html', 'styles.css'];
   const fileHash = (f: string) => { try { return crypto.createHash('sha1').update(fs.readFileSync(f)).digest('hex'); } catch { return 'missing'; } };
   const walk = (d: string, out: string[]) => { if (!fs.existsSync(d)) return out; for (const n of fs.readdirSync(d)) { const f = path.join(d, n); const st = fs.statSync(f); if (st.isDirectory()) walk(f, out); else if (/\.(swift|m|h|metal|plist)$/.test(n)) out.push(f); } return out; };
   return {
@@ -54,6 +54,10 @@ const qaFingerprints = () => {
       };
       const h = crypto.createHash('sha1');
       for (const g of GLOBAL) h.update(g + fileHash(path.join(root, g)));
+      /* 測試程式本身（nativeQA.ts）不整份算進來：只是加量測、改回報文字，不該讓 35 項全部重跑。
+         改到「測試怎麼做、怎麼判定」時，把 nativeQA.ts 裡的 QA_RULES_VERSION 加一，全部項目就會重跑 */
+      const rules = (fs.readFileSync(path.join(root, 'utils/nativeQA.ts'), 'utf8').match(/QA_RULES_VERSION\s*=\s*(\d+)/) || [])[1] || 'none';
+      h.update('qa-rules' + rules);
       for (const f of walk(path.join(root, 'ios'), []).sort()) h.update(path.relative(root, f) + fileHash(f));
       const tools: Record<string, string> = {};
       for (const e of ENTRIES) {

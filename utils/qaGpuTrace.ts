@@ -8,14 +8,20 @@ type Entry = { w: number; h: number; bytes: number; at: string };
 const live = new Map<WebGLTexture, Entry>();
 let total = 0, peak = 0, installed = false;
 
+/* 呼叫位置：去掉記帳程式自己那幾層。正式版會打包成 nativeQA-xxxx.js 之類，檔名猜不到，
+   所以裝上時先記下「自己在哪個檔」，堆疊裡凡是那個檔的都跳過。正式版一行很長，要帶上欄位才分得出是哪段 */
+let selfFile = '';
+const fileOf = (l: string) => (l.match(/([\w.-]+\.(?:tsx?|m?js))(?:\?[^:]*)?:\d+/) || [])[1] || '';
 const callSite = () => {
-  const lines = (new Error().stack || '').split('\n').map(l => l.trim()).filter(l => l && !/qaGpuTrace/.test(l));
-  return lines.slice(1, 3).map(l => (l.match(/([\w.-]+\.(?:tsx?|js)):(\d+)/) || [])[0] || '').filter(Boolean).join('←') || '?';
+  const lines = (new Error().stack || '').split('\n').map(l => l.trim()).filter(l => { const f = fileOf(l); return f && f !== selfFile; });
+  return lines.slice(0, 2).map(l => { const m = l.match(/([\w.-]+\.(?:tsx?|m?js))(?:\?[^:]*)?:(\d+):(\d+)/); return m ? `${m[1]}:${m[2]}:${m[3]}` : ''; })
+    .filter(Boolean).join('←') || '?';
 };
 
 export function installGpuTrace() {
   if (installed || typeof window === 'undefined') return;
   installed = true;
+  selfFile = fileOf((new Error().stack || '').split('\n').find(l => fileOf(l)) || '');
   const bound = new WeakMap<object, WebGLTexture | null>();
   const record = (gl: object, w: number, h: number, bpp: number) => {
     const tex = bound.get(gl); if (!tex || !(w > 0) || !(h > 0)) return;
