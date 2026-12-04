@@ -4325,7 +4325,11 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /* 離開編輯器：放掉 GPU，並且標成「不准再建」。
      之前只放掉：還排在後面的重畫一跑，看到 GPU 已失效就自動重建一個新的，而那一個再也沒人收 ——
      每進出編輯器一次就多留一個，反覆進出幾次就碰到 iOS 的 GPU 環境數量上限（約 16 個），越用越卡 */
-  useEffect(() => () => { editorGoneRef.current = true; gpuRef.current?.dispose(); gpuRef.current = null; }, []);
+  useEffect(() => () => {
+    editorGoneRef.current = true; gpuRef.current?.dispose(); gpuRef.current = null;
+    /* 預覽尺寸的 0%／100% 濾鏡畫布、噪點層：離開後強制回收也還被拉住（本機量到兩張 1800×1350 共 19MB 留在主頁），直接縮掉 */
+    for (const r of [lut0CanvasRef, lut100CanvasRef, noiseLayerRef]) { const c = r.current; if (c) { c.width = c.height = 0; r.current = null; } }
+  }, []);
 
   /**
    * 烤表 → GPU 畫 → 複製進 target 畫布。need 有給就順便把像素讀回來。
