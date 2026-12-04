@@ -31,7 +31,7 @@ async function waitFor<T>(fn: () => T | null | undefined | false, ms: number, wh
 }
 
 /** 測試程式現在的動作：寫進穩定性心跳，網頁程序被關掉時紀錄看得出停在哪一步 */
-import { gpuTraceMB } from './qaGpuTrace';
+import { gpuTraceMB, gpuTraceTop } from './qaGpuTrace';
 /** 測試規則版本：改到「某項測試怎麼做、怎麼判定」時加一（聰明略過的指紋會跟著變，所有項目重跑一次）。
     只是加量測、改回報文字就不要動它（見 vite.config.ts 的 qaFingerprints） */
 export const QA_RULES_VERSION = 1;
@@ -1775,12 +1775,12 @@ async function scenarioPro(run: string) {
     st.current = { id: step.id, name: step.name, round, at: Date.now() }; proSave(st);
     note(`開始：${step.name}（第 ${round} 輪）`);
     const retained = step.id === 'art' || step.id === 'batch20' ? canvasRetention(canvasSnapshot()) : null;
-    let min = Infinity, alive = true, canvasPeak = 0, gpuPeak = 0;
+    let min = Infinity, alive = true, canvasPeak = 0, gpuPeak = 0, gpuPeakTop = '';
     const s = st;
     void (async () => { while (alive) {
       const m = await memMB(); const cm = canvasMB(); const gm = gpuTraceMB();
       if (cm > canvasPeak) { canvasPeak = cm; if (s.current) { (s.current as any).canvasMB = cm; proSave(s); } }
-      if (gm > gpuPeak) { gpuPeak = gm; if (s.current) { (s.current as any).gpuMB = gm; proSave(s); } }
+      if (gm > gpuPeak) { gpuPeak = gm; if (gm >= 300) gpuPeakTop = gpuTraceTop(); if (s.current) { (s.current as any).gpuMB = gm; proSave(s); } }
       if (typeof m === 'number' && m > 0 && m < min) { min = m; if (s.current) { s.current.minMB = m; proSave(s); } }
       await sleep(500);
     } })();
@@ -1808,7 +1808,7 @@ async function scenarioPro(run: string) {
       passedSave(m);
     }
     st.current = null; proSave(st);
-    note(`${r.skipped ? '⏭' : r.ok ? '✅' : '❌'} ${step.name}（第 ${round} 輪）　${res.sec} 秒；網頁畫布最高 ${res.canvasMB}MB、回主頁後還佔 ${res.canvasAfterMB}MB${leak}；GPU 貼圖最高 ${gpuPeak}MB、回主頁後還佔 ${gpuAfter}MB；App 程序可用記憶體最低 ${res.minMB ?? '?'}MB；${res.detail}`);
+    note(`${r.skipped ? '⏭' : r.ok ? '✅' : '❌'} ${step.name}（第 ${round} 輪）　${res.sec} 秒；網頁畫布最高 ${res.canvasMB}MB、回主頁後還佔 ${res.canvasAfterMB}MB${leak}；GPU 貼圖最高 ${gpuPeak}MB、回主頁後還佔 ${gpuAfter}MB${gpuPeakTop ? `（最高時吃最多的：${gpuPeakTop}）` : ''}；App 程序可用記憶體最低 ${res.minMB ?? '?'}MB；${res.detail}`);
     for (const x of r.extra || []) note(`${x.ok ? '✅' : '❌'} ${x.name}（第 ${round} 輪）　${x.detail}`);
   }
   const endMB = await memMB();
