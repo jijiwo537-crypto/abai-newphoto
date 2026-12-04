@@ -1091,6 +1091,11 @@ function applyPhotoFxRaw(
       applyPhotoFxRaw(source,oW,oH,baseFx,{cacheSource:true,out:optical.source,gpuSurface:true});
       optical.key=sourceKey;
     }
+    /* 這張照片之前用過一般特效（另一套 GPU 管線、原尺寸貼圖）：現在換成光學特效，那一套用不到了，
+       先把它的大貼圖和暫存畫布縮掉（保留 context 和編譯好的著色器，換回來不用重新編譯）。
+       不縮的話連按幾個特效後每張照片同時佔著兩套原尺寸管線 —— 專業測試「連按特效」到柔光就被 iOS 關掉 */
+    const idle=effectInputs.get(out);
+    if(idle&&!idle.surface.isConnected&&idle.surface.width>1){compactFxSurface(idle.surface);idle.source.width=idle.source.height=1;idle.colourInput=undefined;idle.rawKey=undefined;idle.key='';}
     const layer=optical.layer;
     layer.setScene(opts.scene);const p={...toParams(fx),...fx},ctx=optical.source.getContext('2d')!;
     layer.sourceImage=image;
@@ -1106,6 +1111,9 @@ function applyPhotoFxRaw(
   const residentEffects = !!opts?.gpuSurface && !!opts.cacheSource && hasActiveFx(fx);
   const inputKey = residentEffects ? effectInputKey(source, oW, oH, fx) : '';
   const retained = residentEffects ? effectInputs.get(out) : undefined;
+  /* 反過來：換成一般特效時，光學特效那張原尺寸的來源畫布用不到了，先縮掉（下次用到會依鍵值重畫） */
+  const idleOptical = residentEffects && out ? opticalInputs.get(out) : undefined;
+  if (idleOptical && idleOptical.source.width > 1 && !idleOptical.source.isConnected) { idleOptical.source.width = idleOptical.source.height = 1; idleOptical.key = ''; }
   if (retained?.key === inputKey && !retained.viaImage) {
     const result = applyGlEffects(retained.source.getContext('2d')!, oW, oH, fx, inputKey, retained.surface, false, opts?.scene,retained.colourInput);
     if (result) return result;
