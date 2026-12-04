@@ -34,7 +34,7 @@ async function waitFor<T>(fn: () => T | null | undefined | false, ms: number, wh
 import { gpuTraceMB, gpuTraceTop } from './qaGpuTrace';
 /** 測試規則版本：改到「某項測試怎麼做、怎麼判定」時加一（聰明略過的指紋會跟著變，所有項目重跑一次）。
     只是加量測、改回報文字就不要動它（見 vite.config.ts 的 qaFingerprints） */
-export const QA_RULES_VERSION = 1;
+export const QA_RULES_VERSION = 2;
 /** 這一版只跑這幾項（找閃退原因用）；過了 until 自動恢復整套 */
 const QA_FOCUS: { only: string[]; until: string } = { only: [], until: '2026-12-06T00:00:00+08:00' };
 const crumb = (s: string) => { void import('./stability').then(m => m.stabilityCrumb(s)).catch(() => {}); return s; };
@@ -1272,10 +1272,14 @@ async function scenarioPro(run: string) {
         return b && b.width > 4 ? [b.left + b.width / 2, b.top + b.height / 2] as const : null; };
       const tapCell = async (i: number, fx: number, fy: number) => { const p = cellAt(i); await tapAt(p ? p[0] : r.left + r.width * fx, p ? p[1] : r.top + r.height * fy); };
       for (const [i, fx, fy] of [[0, 0.25, 0.25], [1, 0.75, 0.25], [2, 0.25, 0.75], [3, 0.75, 0.75]]) {
-        crumb(`連按特效：選第 ${i + 1} 張`); await tapCell(i, fx, fy); await sleep(900);
-        await tapCell(i, fx, fy); await sleep(900);
-        const fl = named('濾鏡'); if (fl) { click(fl); await sleep(700); }
-        crumb(`連按特效：第 ${i + 1} 張套 F1`); const f1 = named('F1'); if (f1) { click(f1); await sleep(1500); }
+        /* 點照片是「選／取消」切換，上一張的選取狀態會影響這一下：點到出現 F1 為止（最多 4 下） */
+        let f1: HTMLElement | undefined;
+        for (let k = 0; k < 4 && !f1; k++) {
+          crumb(`連按特效：選第 ${i + 1} 張`); await tapCell(i, fx, fy); await sleep(900);
+          const fl = named('濾鏡'); if (fl) { click(fl); await sleep(700); }
+          f1 = named('F1');
+        }
+        crumb(`連按特效：第 ${i + 1} 張套 F1`); if (f1) { click(f1); await sleep(1500); }
         const tune = named('調節'); if (tune) { click(tune); await sleep(700); }
         const br = buttons().find(x => (x.textContent || '').includes('亮度')); if (br) { click(br); await sleep(600); }
         crumb(`連按特效：第 ${i + 1} 張拖亮度`); const sl = visibleSliders()[0]; if (sl) await dragSlider(sl, 30);
