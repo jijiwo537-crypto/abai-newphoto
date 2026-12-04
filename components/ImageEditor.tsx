@@ -5114,7 +5114,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     for (const [k, im] of [...viewedImgRef.current]) if (k !== cur) { viewedImgRef.current.delete(k); if (im !== originalImgRef.current) im.src = ''; }
     warmImgRef.current.clear();
     warmPixelsRef.current.clear(); warmSigRef.current.clear();
-    for (const [k, shot] of [...maskShotRef.current]) { shot.canvas.width = 0; if (shot.ov) shot.ov.width = 0; maskShotRef.current.delete(k); }
+    for (const [k, shot] of [...maskShotRef.current]) { if (shot.canvas.isConnected || shot.ov?.isConnected) continue; shot.canvas.width = 0; if (shot.ov) shot.ov.width = 0; maskShotRef.current.delete(k); }
   };
   const trimBatchCachesRef = useRef(trimBatchCaches); trimBatchCachesRef.current = trimBatchCaches;
   const noteThumbSrc = (src: string) => {

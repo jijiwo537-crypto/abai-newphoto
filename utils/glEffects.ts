@@ -861,8 +861,9 @@ export function releaseLargeFxBuffers(surface?:HTMLCanvasElement){
 
 /** 回主頁／記憶體吃緊：共用的特效畫布（沒有指定 surface 的那一個）整份暫存還回去。
     下一次用到時照常重建（跟 releaseLargeFxBuffers 一樣，只是不看大小） */
-function releaseSharedFx(){
- const c=ctxCache;if(!c||c.gl.isContextLost())return;const {gl,pool}=c;
+function releaseSharedFx(level?:string){
+ /* 工具還開著（網頁自己的畫布上限觸發）時不動：這張可能正在畫面上 */
+ const c=ctxCache;if(!c||c.gl.isContextLost()||level==='pressure'||c.canvas.isConnected)return;const {gl,pool}=c;
  if(pool){if(pool.src!==c.plainTex)gl.deleteTexture(pool.src);pool.texs.forEach(t=>gl.deleteTexture(t));
   for(const t of [pool.aux,pool.narrow,pool.spillSeed])if(t)gl.deleteTexture(t);
   if(pool.layerCache)for(const e of pool.layerCache.values())gl.deleteTexture(e.tex);

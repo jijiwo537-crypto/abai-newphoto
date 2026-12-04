@@ -167,7 +167,8 @@ let glowBrokenUntil = 0;   // iPhone 畫布記憶體用完時，暫時改用直�
 let glowPx = 0;
 
 /* 記憶體吃緊（系統警告）或存完圖時：文字點陣、光暈圖都是可以重做的快取，全部放掉 */
-registerTrim('stable-text', () => {
+registerTrim('stable-text', (level) => {
+  if (level === 'pressure') return;   // 工具開著：文字點陣可能正被畫在畫面上，不動
   for (const e of cache.values()) e.canvas.width = e.canvas.height = 1;
   cache.clear(); totalPx = 0;
   for (const g of glowCache.values()) for (const c of g.layers) c.width = c.height = 1;
