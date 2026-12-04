@@ -6,8 +6,9 @@ import {uniformLocation} from './uniformLocation';
 export class GpuHighlightHistogram {
  diagnostic?:number[];
  private program:WebGLProgram;private vertices:WebGLBuffer;private texture:WebGLTexture;private framebuffer:WebGLFramebuffer;
+ perTexel:number;
  private count=0;private rows=0;private key?:string;private sums:WebGLTexture[]=[];private selection:WebGLTexture|null=null;
- private constructor(private gl:WebGLRenderingContext,p:WebGLProgram,b:WebGLBuffer,t:WebGLTexture,f:WebGLFramebuffer,private textureType:number,private internal:number,private sumInternal:number){this.program=p;this.vertices=b;this.texture=t;this.framebuffer=f;}
+ private constructor(private gl:WebGLRenderingContext,p:WebGLProgram,b:WebGLBuffer,t:WebGLTexture,f:WebGLFramebuffer,private textureType:number,private internal:number,private sumInternal:number){this.perTexel=textureType===gl.FLOAT?8192:512;this.program=p;this.vertices=b;this.texture=t;this.framebuffer=f;}
  static create(gl:WebGLRenderingContext){
   if(!gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS))return null;
   // WebGL2 內建浮點貼圖；要畫進去需要 EXT_color_buffer_float，
@@ -43,7 +44,12 @@ export class GpuHighlightHistogram {
   if(n>16777216)return null;
   // alpha 用四位 4 進位數字編碼。每個分片最多 512 個樣本，每個半精度浮點計數都精確（512×3 < 2048），
   // PNG 也一樣
-  const rows=Math.max(128,2**Math.ceil(Math.log2(Math.ceil(n/512))));
+  /* 每一格累加多少個樣本：半精度浮點只能精確數到 2048（512×3），全精度（有 EXT_float_blend）到 2^24。
+     全精度時每格收 8192 個（8192×3 遠小於 2^24，計數一樣精確），收計數那張貼圖小 16 倍（400 萬像素：32MB → 2MB），
+     縮減的趟數也少一趟；算出來的直方圖、選到的門檻逐位元相同 */
+  /* 舊版（每格 512 個）會超過貼圖上限的大圖，照舊交還呼叫端（走原本的備用算法），畫面跟以前一模一樣 */
+  if(Math.max(128,2**Math.ceil(Math.log2(Math.ceil(n/512))))>gl.getParameter(gl.MAX_TEXTURE_SIZE))return null;
+  const rows=Math.max(128,2**Math.ceil(Math.log2(Math.ceil(n/this.perTexel))));
   if(rows!==this.rows&&rows>gl.getParameter(gl.MAX_TEXTURE_SIZE))return null;
   if(rows!==this.rows){this.rows=rows;this.key=undefined;gl.activeTexture(gl.TEXTURE7);gl.bindTexture(gl.TEXTURE_2D,this.texture);gl.texImage2D(gl.TEXTURE_2D,0,this.internal,256,rows,0,gl.RGBA,this.textureType,null);this.sums.forEach(t=>gl.deleteTexture(t));this.sums=[];}
   const header='precision highp float;precision highp sampler2D;varying vec2 vUv;uniform sampler2D uTex;';
