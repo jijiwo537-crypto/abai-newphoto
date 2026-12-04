@@ -17,10 +17,11 @@ let started = false;
 let crumb = '', beatNow: (() => void) | null = null, crumbAt = 0;
 /** 現在正在做什麼（例如測試程式點了哪個按鈕）：網頁程序被 iOS 關掉時，紀錄裡「被關掉前最後回報」會帶上這一句。
     最多每 300ms 立刻回報一次，其餘跟著每 5 秒的心跳 */
-export function stabilityCrumb(s: string) {
+export function stabilityCrumb(s: string, urgent = false) {
   crumb = s.slice(0, 80);
   const now = performance.now();
-  if (beatNow && now - crumbAt > 300) { crumbAt = now; beatNow(); }
+  /* urgent：閃退可能就在下一刻（例如開始配置大塊 GPU 記憶體），不等節流，立刻送給原生 */
+  if (beatNow && (urgent || now - crumbAt > 300)) { crumbAt = now; beatNow(); }
 }
 
 export function startStability(where: () => string) {

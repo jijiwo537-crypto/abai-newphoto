@@ -321,6 +321,7 @@ const singleGlowKind=(fx:PhotoFx)=>{const f=fx as any;return Number((fx.soft||0)
 function realizeGlow(source:CanvasImageSource){
   const c=source as HTMLCanvasElement,pend=pendingGlows.get(c);if(!pend)return;
   pendingGlows.delete(c);
+  stabilityCrumb(`補畫加光 ${pend.w}×${pend.h}`,true);
   glowWork ||= document.createElement('canvas');
   const r=applyPhotoFxRaw(pend.source,pend.w,pend.h,pickGlow(pend.fx) as PhotoFx,{cacheSource:pend.opts?.cacheSource,gpuSurface:pend.opts?.gpuSurface,out:glowWork});
   if(c.width!==pend.w||c.height!==pend.h){c.width=pend.w;c.height=pend.h;}
@@ -336,6 +337,7 @@ function surfaceGlowTexture(canvas:HTMLCanvasElement,g:LutGpu,source:CanvasImage
   let t=glowTargets.get(canvas);
   if(t&&(t.gl!==gl||t.w!==w||t.h!==h)){try{t.gl.deleteTexture(t.tex);t.gl.deleteTexture(t.td);}catch{/* 舊 context */}t.layer?.dispose();glowTargets.delete(canvas);t=undefined;}
   if(t&&t.key===key)return t.td;
+  stabilityCrumb(`加光貼圖 ${w}×${h}${t?'':'（新建）'}`,true);
   const up=g.sourceUpTex();if(!up)return null;
   if(!t){
     const mk=(filter:number)=>{const tex=gl.createTexture()!;gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex);
@@ -957,6 +959,7 @@ function glowedSource(source: CanvasImageSource, w: number, h: number, fx: Photo
   const defer = !!key && !!opts?.gpuSurface && singleGlowKind(fx);
   if (key && rec.key === key) { if (!defer) realizeGlow(rec.canvas); return rec.canvas; }
   if (defer) {
+    stabilityCrumb(`加光（GPU 延後）${w}×${h}`,true);
     rec.key = key;
     if (rec.canvas.width !== w || rec.canvas.height !== h) { rec.canvas.width = w; rec.canvas.height = h; }
     pendingGlows.set(rec.canvas, { source, w, h, fx, opts });
@@ -965,7 +968,7 @@ function glowedSource(source: CanvasImageSource, w: number, h: number, fx: Photo
   }
   pendingGlows.delete(rec.canvas);
   rec.key = '';
-  stabilityCrumb(`先在原圖加光 ${w}×${h}`);
+  stabilityCrumb(`先在原圖加光 ${w}×${h}`,true);
   const c = rec.canvas;
   glowWork ||= document.createElement('canvas');
   const r = applyPhotoFxRaw(source, w, h, pickGlow(fx) as PhotoFx, { cacheSource: opts?.cacheSource, gpuSurface: opts?.gpuSurface, out: glowWork });
@@ -1150,7 +1153,7 @@ function applyPhotoFxRaw(
     const idle=effectInputs.get(out);
     if(idle&&!idle.surface.isConnected&&idle.surface.width>1){compactFxSurface(idle.surface);idle.source.width=idle.source.height=1;idle.colourInput=undefined;idle.rawKey=undefined;idle.key='';}
     const layer=optical.layer;
-    if(key!==lastFxCrumb){lastFxCrumb=key;stabilityCrumb(`光學特效 ${kind} ${oW}×${oH}`);}
+    if(key!==lastFxCrumb){lastFxCrumb=key;stabilityCrumb(`光學特效 ${kind} ${oW}×${oH}`,true);}
     layer.releaseUnusedFor(kind);
     layer.setScene(opts.scene);const p={...toParams(fx),...fx},ctx=optical.source.getContext('2d')!;
     layer.sourceImage=image;
