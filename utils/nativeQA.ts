@@ -550,6 +550,13 @@ const proSave = (s: ProState) => { try { localStorage.setItem(PRO_KEY, JSON.stri
  * 這裡在測試時記下每一張畫布的寬高（含不在畫面上的），算出目前所有活著的畫布共佔多少 MB：
  * 照片編輯 App 在網頁裡最大的記憶體就是畫布像素，這個數字才是「離被收掉還有多遠」的線索。 */
 let canvasTracked = false;
+/* 這張畫布是哪段程式第一次設大小的（回主頁還佔著時，才知道要去哪裡放掉） */
+function qaSite(): string {
+  const lines = (new Error().stack || '').split('\n').map(l => l.trim()).filter(l => l && !/^Error/.test(l));
+  /* 第 0 格是 qaSite、第 1 格是 width/height 的攔截，第 2 格才是設大小的那段程式（打包後是 檔名:行:欄，對照 sourcemap） */
+  const m = (lines[2] || '').match(/([\w.-]+\.js)(?:\?[^:]*)?:(\d+):(\d+)/);
+  return m ? `@${m[1]}:${m[2]}:${m[3]}` : '';
+}
 const liveCanvases = new Set<WeakRef<HTMLCanvasElement>>();
 function trackCanvases() {
   if (canvasTracked || typeof WeakRef === 'undefined') return;
@@ -557,11 +564,11 @@ function trackCanvases() {
   const proto = HTMLCanvasElement.prototype as any;
   for (const k of ['width', 'height']) {
     const d = Object.getOwnPropertyDescriptor(proto, k); if (!d?.set || !d.get) continue;
-    Object.defineProperty(proto, k, { configurable: true, enumerable: d.enumerable, get: d.get, set(this: HTMLCanvasElement, v: number) { d.set!.call(this, v); if (!(this as any).__qaTracked) { (this as any).__qaTracked = true; liveCanvases.add(new WeakRef(this)); } } });
+    Object.defineProperty(proto, k, { configurable: true, enumerable: d.enumerable, get: d.get, set(this: HTMLCanvasElement, v: number) { d.set!.call(this, v); if (!(this as any).__qaTracked) { (this as any).__qaTracked = true; (this as any).__qaFrom = qaSite(); liveCanvases.add(new WeakRef(this)); } } });
   }
 }
 /** 除錯用：目前活著、有像素的畫布（大到小） */
-(window as any).__qaCanvases = () => { const out: string[] = []; for (const r of liveCanvases) { const c = r.deref(); if (c && c.width * c.height > 4096) out.push(`${c.width}x${c.height} ${(c.width * c.height * 4 / 1048576).toFixed(1)}MB ${c.isConnected ? 'DOM' : 'off'} ${c.className.slice(0, 30)} ${Object.keys(c.dataset).join(',')}`); } return out.sort((a, b) => parseFloat(b.split(' ')[1]) - parseFloat(a.split(' ')[1])); };
+(window as any).__qaCanvases = () => { const out: string[] = []; for (const r of liveCanvases) { const c = r.deref(); if (c && c.width * c.height > 4096) out.push(`${c.width}x${c.height} ${(c.width * c.height * 4 / 1048576).toFixed(1)}MB ${c.isConnected ? 'DOM' : 'off'} ${c.className.slice(0, 30)} ${Object.keys(c.dataset).join(',')} ${(c as any).__qaFrom || ''}`); } return out.sort((a, b) => parseFloat(b.split(' ')[1]) - parseFloat(a.split(' ')[1])); };
 function canvasMB(): number {
   let px = 0;
   for (const r of liveCanvases) { const c = r.deref(); if (!c) { liveCanvases.delete(r); continue; } px += c.width * c.height; }
