@@ -31,6 +31,7 @@ async function waitFor<T>(fn: () => T | null | undefined | false, ms: number, wh
 }
 
 /** 測試程式現在的動作：寫進穩定性心跳，網頁程序被關掉時紀錄看得出停在哪一步 */
+import { gpuTraceMB } from './qaGpuTrace';
 const crumb = (s: string) => { void import('./stability').then(m => m.stabilityCrumb(s)).catch(() => {}); return s; };
 const visible = (el: Element) => { const r = (el as HTMLElement).getBoundingClientRect(); return r.width > 0 && r.height > 0; };
 const buttons = () => Array.from(document.querySelectorAll('button')).filter(visible) as HTMLButtonElement[];
@@ -650,7 +651,7 @@ async function scenarioPro(run: string) {
     /* 上一次做到這一項時網頁程序被收掉（或整個 App 被關掉）：記成閃退，跳到下一項 */
     const c = st.current;
     st.results.push({ round: c.round, id: c.id, name: c.name, ok: false, crash: true, sec: Math.round((Date.now() - c.at) / 1000), minMB: c.minMB,
-      detail: `💥 閃退：做這一項時網頁程序被 iOS 關掉（記憶體不足最常見），第 ${Math.round((Date.now() - c.at) / 1000)} 秒發生；當時網頁畫布佔 ${(c as any).canvasMB ?? '?'}MB（這個才是被收掉的那個程序的記憶體線索；App 程序可用記憶體 ${c.minMB ?? '?'}MB 是另一個程序）` });
+      detail: `💥 閃退：做這一項時網頁程序被 iOS 關掉（記憶體不足最常見），第 ${Math.round((Date.now() - c.at) / 1000)} 秒發生；當時網頁畫布佔 ${(c as any).canvasMB ?? '?'}MB、GPU 貼圖最高 ${(c as any).gpuMB ?? '?'}MB（這個才是被收掉的那個程序的記憶體線索；App 程序可用記憶體 ${c.minMB ?? '?'}MB 是另一個程序）` });
     note(`💥 ${c.name}（第 ${c.round} 輪）：做到一半 App 被 iOS 關掉，最低可用記憶體 ${c.minMB ?? '?'}MB；接著做下一項`);
     { const m = passedLoad(); delete m[c.id]; passedSave(m); }
     st.current = null; st.idx++; proSave(st);
@@ -1771,11 +1772,12 @@ async function scenarioPro(run: string) {
     st.current = { id: step.id, name: step.name, round, at: Date.now() }; proSave(st);
     note(`開始：${step.name}（第 ${round} 輪）`);
     const retained = step.id === 'art' || step.id === 'batch20' ? canvasRetention(canvasSnapshot()) : null;
-    let min = Infinity, alive = true, canvasPeak = 0;
+    let min = Infinity, alive = true, canvasPeak = 0, gpuPeak = 0;
     const s = st;
     void (async () => { while (alive) {
-      const m = await memMB(); const cm = canvasMB();
+      const m = await memMB(); const cm = canvasMB(); const gm = gpuTraceMB();
       if (cm > canvasPeak) { canvasPeak = cm; if (s.current) { (s.current as any).canvasMB = cm; proSave(s); } }
+      if (gm > gpuPeak) { gpuPeak = gm; if (s.current) { (s.current as any).gpuMB = gm; proSave(s); } }
       if (typeof m === 'number' && m > 0 && m < min) { min = m; if (s.current) { s.current.minMB = m; proSave(s); } }
       await sleep(500);
     } })();
@@ -1802,7 +1804,7 @@ async function scenarioPro(run: string) {
       passedSave(m);
     }
     st.current = null; proSave(st);
-    note(`${r.skipped ? '⏭' : r.ok ? '✅' : '❌'} ${step.name}（第 ${round} 輪）　${res.sec} 秒；網頁畫布最高 ${res.canvasMB}MB、回主頁後還佔 ${res.canvasAfterMB}MB${leak}；App 程序可用記憶體最低 ${res.minMB ?? '?'}MB；${res.detail}`);
+    note(`${r.skipped ? '⏭' : r.ok ? '✅' : '❌'} ${step.name}（第 ${round} 輪）　${res.sec} 秒；網頁畫布最高 ${res.canvasMB}MB、回主頁後還佔 ${res.canvasAfterMB}MB${leak}；GPU 貼圖最高 ${gpuPeak}MB；App 程序可用記憶體最低 ${res.minMB ?? '?'}MB；${res.detail}`);
     for (const x of r.extra || []) note(`${x.ok ? '✅' : '❌'} ${x.name}（第 ${round} 輪）　${x.detail}`);
   }
   const endMB = await memMB();
@@ -2365,6 +2367,14 @@ export async function runNativeQA(forced?: string) {
   window.addEventListener('error', e => log(`js error: ${e.message}`));
   window.addEventListener('unhandledrejection', e => log(`js rejection: ${String((e as PromiseRejectionEvent).reason?.message ?? (e as PromiseRejectionEvent).reason)}`));
   log(`start ${scenario}`);
+  /* 閃退時要知道「當時誰佔了記憶體」：GPU 貼圖記帳＋畫布用量，每 0.25 秒送給原生（見 utils/qaGpuTrace）。
+     紀錄裡「被關掉前最後回報」就會帶著這一段，一次測試就能定位，不必為了找位置再跑一次 */
+  try {
+    const [{ installGpuTrace, gpuTraceSummary }, { setStabilityExtra, stabilityBeatNow }] = await Promise.all([import('./qaGpuTrace'), import('./stability')]);
+    installGpuTrace();
+    setStabilityExtra(() => `｜畫布 ${canvasMB()}MB；${gpuTraceSummary()}`);
+    window.setInterval(stabilityBeatNow, 250);
+  } catch { /* 裝不上就照舊 */ }
   await sleep(4000);
   try {
     if (scenario.startsWith('full')) await scenarioFull(Number(scenario.split('-')[1]) || 1);

@@ -3853,7 +3853,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if(!live){setPhotoRegion(next);return;}
     if(regionSliderHeld.current&&regionBlend.current?.isReady&&regionSceneStamp.current?.key===regionSceneKey.current){regionPaintRef.current();return;}
     /* 幀預算（utils/frameBudget）：上一次畫太久就多等一幀，主執行緒留時間給手指和滑桿白點 */
-    if(!regionPaintRaf.current){const tick=()=>{if(!frameBudgetOk()){regionPaintRaf.current=requestAnimationFrame(tick);return;}regionPaintRaf.current=0;runMeasured(()=>regionPaintRef.current());};regionPaintRaf.current=requestAnimationFrame(tick);}
+    if(!regionPaintRaf.current){const tick=()=>{if(!frameBudgetOk()){regionPaintRaf.current=requestAnimationFrame(tick);return;}regionPaintRaf.current=0;if(globalOverlay.current&&globalSettle.current)return;/* 整體效果那層蓋著、放手後的正式重畫已排好：這次畫在看不到的底下，跳過 */runMeasured(()=>regionPaintRef.current());};regionPaintRaf.current=requestAnimationFrame(tick);}
   };
   const finishRegionEdit=()=>{
     regionSliderHeld.current=false;

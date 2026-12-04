@@ -15,6 +15,11 @@ const api = () => nativePlugin<StabilityApi>('Stability');
 let started = false;
 
 let crumb = '', beatNow: (() => void) | null = null, crumbAt = 0;
+let extraFn: (() => string) | null = null;
+/** 專業測試用：每次回報多帶一段（例如當時的 GPU 貼圖、畫布用量）。閃退時「被關掉前最後回報」會連這段一起記下 */
+export function setStabilityExtra(fn: (() => string) | null) { extraFn = fn; }
+/** 立刻回報一次（專業測試每 0.25 秒呼叫，讓最後回報盡量貼近被關掉的那一刻） */
+export function stabilityBeatNow() { beatNow?.(); }
 /** 現在正在做什麼（例如測試程式點了哪個按鈕）：網頁程序被 iOS 關掉時，紀錄裡「被關掉前最後回報」會帶上這一句。
     最多每 300ms 立刻回報一次，其餘跟著每 5 秒的心跳 */
 export function stabilityCrumb(s: string, urgent = false) {
@@ -30,7 +35,7 @@ export function startStability(where: () => string) {
   void api().then(p => {
     if (!p) return;
     p.hello().catch(() => {});
-    const beat = () => { p.beat({ where: where() + (crumb ? `｜最後動作：${crumb}` : '') }).catch(() => {}); };
+    const beat = () => { let extra: string | undefined; try { extra = extraFn?.() || undefined; } catch { extra = undefined; } p.beat({ where: where() + (crumb ? `｜最後動作：${crumb}` : ''), ...(extra ? { extra } : {}) }).catch(() => {}); };
     beatNow = beat;
     window.setInterval(beat, 5000);
     let n = 0;
