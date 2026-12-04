@@ -2,7 +2,7 @@
    網頁（utils/photoFx.applyPhotoFx，拼圖預覽用的 GPU 路線）跟原生（QAPlugin.nativeRender → ABAIPipeline）各算一次，
    在手機上直接比 ΔE2000。iPhone 上網頁的 WebGL 底層就是 Metal，跟原生同一顆 GPU：這一項才是最後的關卡。
    只在 DEBUG 版、專業測試裡用。 */
-import { applyPhotoFx, loadLut, type PhotoFx } from './photoFx';
+import { applyPhotoFx, loadLut, releaseAnonymousPhotoFxOutputs, releasePhotoFxReadbacks, type PhotoFx } from './photoFx';
 import { nativePlugin, fileSrc } from './nativeBridge';
 import { blobToNativeFile } from './nativeImage';
 
@@ -114,7 +114,8 @@ export async function runNativeParity(source: HTMLCanvasElement, fxIds: string[]
       const line = `${ok ? '✓' : '✗'} ${name}：ΔE 平均 ${mean.toFixed(3)}、99% ${p99.toFixed(3)}、最大 ${mx.toFixed(2)}、>2 的 ${big} 個；原生 ${nat.ms.toFixed(0)}ms`;
       lines.push(line); onLine(line);
     } catch (err: any) { failed++; const line = `✗ ${name}：${String(err?.message ?? err)}`; lines.push(line); onLine(line); }
-    finally { releaseCanvases(); }   // 每一組做完就放掉畫布
+    finally { releaseCanvases(); try { releaseAnonymousPhotoFxOutputs(); } catch { /* 收不掉算了 */ } }   // 每一組做完就放掉畫布，連特效模組替這組開的輸出畫布與 GPU 環境（實機以前回主頁後還佔 75MB／GPU 71MB）
   }
+  try { releasePhotoFxReadbacks(source); } catch { /* 只是釋放 */ }
   return { ok: failed === 0, detail: `${lines.length - failed}/${lines.length} 組在門檻內；${lines.filter(l => l.startsWith('✗')).slice(0, 6).join('；')}` };
 }

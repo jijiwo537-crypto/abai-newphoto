@@ -429,6 +429,18 @@ export function releasePhotoFxSurfaceOnExit(input:HTMLCanvasElement){
   dropGlowAndOptical(input,true);
   releasePhotoFxSurface(input);
 }
+/* 呼叫端沒給輸出畫布時，這裡替它開一張；那張底下的 GPU 環境要等系統回收才放。
+   專業測試（原生比對）一次做幾十組，做完用 releaseAnonymousPhotoFxOutputs 一起收（只給測試用：
+   一般畫面上可能還在顯示這些結果，不能收） */
+const anonOuts:WeakRef<HTMLCanvasElement>[]=[];
+function trackAnonOut(c:HTMLCanvasElement){if(typeof WeakRef!=='undefined'){anonOuts.push(new WeakRef(c));if(anonOuts.length>256)anonOuts.splice(0,anonOuts.length-256);}return c;}
+export function releaseAnonymousPhotoFxOutputs(){
+  for(const r of anonOuts.splice(0)){const c=r.deref();if(!c)continue;
+    const retained=effectInputs.get(c);
+    releasePhotoFxSurface(c);releasePhotoFxReadbacks(c);
+    if(retained){retained.surface.width=retained.surface.height=1;}
+    if(!c.isConnected)c.width=c.height=1;}
+}
 export function releasePhotoFxSurface(input:HTMLCanvasElement){
   dropGlowAndOptical(input);
   const retained=effectInputs.get(input);if(!retained)return;
@@ -1102,7 +1114,7 @@ function applyPhotoFxRaw(
 ): HTMLCanvasElement {
   // 還沒畫出來的「原圖＋光」被當成一般來源（不是發光那一趟）：先照原本的方式畫出來
   if (!opts?.afterGlow) realizeGlow(source);
-  const out = opts?.out || document.createElement('canvas');
+  const out = opts?.out || trackAnonOut(document.createElement('canvas'));
   const oW = Math.max(1, Math.round(w)), oH = Math.max(1, Math.round(h));
   /* 尺寸沒變就一個字都不要寫 —— 寫 width 等於重新配置一張畫布，
      那正是「來源是影片」時每一格都會發生、又完全不必要的那一次配置。 */

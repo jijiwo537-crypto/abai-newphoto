@@ -7813,9 +7813,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     area > 8_000_000 && !!photoRegionRef.current?.photos.some(photo => hasPhotoFx(photo.fx as PhotoFx | undefined));
   useLayoutEffect(() => {
     if (saveState !== 'processing' || !imageExportInProgress.current || !imageState) return;
-    const raw = collageSizeOf(layout, imageState.originalW, imageState.originalH, maskScale, canvasRatio);
-    const factor = exportFactor(false);
-    if (!isLargeEditedPhotoExport(raw.w * raw.h * factor * factor) || !tiledPlan(exportScaleNow())) return;
+    /* 以前只有「大張、要分塊」的成品才先放掉預覽用的畫布。實機看到編輯裡的拼圖（5 張＋無縫＋整體特效，
+       成品 770 萬像素、不分塊）每次都在按儲存那一刻被系統關掉：預覽的無縫羽化、拼好的整張、整體特效暫存
+       （約 120MB）跟成品同時在記憶體裡。有照片格就一律先放掉，存完回來第一格重建（被成品頁蓋住，看不到） */
+    if (!photoRegionRef.current?.photos.length) {
+      const raw = collageSizeOf(layout, imageState.originalW, imageState.originalH, maskScale, canvasRatio);
+      const factor = exportFactor(false);
+      if (!isLargeEditedPhotoExport(raw.w * raw.h * factor * factor) || !tiledPlan(exportScaleNow())) return;
+    }
 
     // The opaque progress layer mounts in this commit. Drop derived preview
     // surfaces before the next paint and before starting full-resolution work.

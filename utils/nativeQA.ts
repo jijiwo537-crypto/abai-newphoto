@@ -34,7 +34,7 @@ async function waitFor<T>(fn: () => T | null | undefined | false, ms: number, wh
 import { gpuTraceMB, gpuTraceTop } from './qaGpuTrace';
 /** 測試規則版本：改到「某項測試怎麼做、怎麼判定」時加一（聰明略過的指紋會跟著變，所有項目重跑一次）。
     只是加量測、改回報文字就不要動它（見 vite.config.ts 的 qaFingerprints） */
-export const QA_RULES_VERSION = 3;
+export const QA_RULES_VERSION = 4;
 /** 這一版只跑這幾項（找閃退原因用）；過了 until 自動恢復整套 */
 const QA_FOCUS: { only: string[]; until: string } = { only: [], until: '2026-12-06T00:00:00+08:00' };
 const crumb = (s: string) => { void import('./stability').then(m => m.stabilityCrumb(s)).catch(() => {}); return s; };
@@ -1358,19 +1358,31 @@ async function scenarioPro(run: string) {
      改比「縮小後的平均顏色」和「顆粒強度」（每點減去周圍 3×3 平均的大小） */
   const opticNative = async (): Promise<StepOut> => {
     const parts: string[] = []; let ok = true;
+    /* 讀成品頁的大圖。直接畫 <img> 在 iPhone 上對原生寫出的檔案可能畫出空白（解碼還沒好），
+       所以先用網址重新讀檔、解碼成點陣圖再畫；不行才退回畫 <img>。讀不到時把原因寫進 why */
+    let why = '';
     const grab = async () => {
-      /* 成品圖可能還在載入（原生存檔的顯示圖是另外寫出的檔案）：等到有一張真的載入完成才挑最大的那張 */
-      const pick = () => ([...document.querySelectorAll('[data-export-screen] img')] as HTMLImageElement[])
-        .filter(x => x.complete && x.naturalWidth > 1).sort((a, b) => b.naturalWidth - a.naturalWidth)[0];
+      const all = () => [...document.querySelectorAll('[data-export-screen] img')] as HTMLImageElement[];
+      const pick = () => all().filter(x => x.complete && x.naturalWidth > 1).sort((a, b) => b.naturalWidth - a.naturalWidth)[0];
       let im = pick();
       for (let k = 0; k < 40 && !im; k++) { await sleep(150); im = pick(); }
-      if (!im) return null;
-      await im.decode().catch(() => {});
+      if (!im) { why = `成品頁沒有載入完成的圖（${all().length} 張 img：${all().map(x => `${x.naturalWidth}×${x.naturalHeight}${x.complete ? '' : ' 載入中'} ${(x.currentSrc || x.src).slice(0, 40)}`).join('、')}）`; return null; }
       const W = 640, H = Math.round(640 * im.naturalHeight / Math.max(1, im.naturalWidth));
-      const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d')!; g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, W, H);
-      const d = g.getImageData(0, 0, W, H).data; c.width = c.height = 1;
-      let lit = 0; for (let i = 0; i < d.length; i += 4 * 97) if (d[i + 3] > 0 && d[i] + d[i + 1] + d[i + 2] > 6) lit++;
-      return lit > 4 ? { d, W, H } : null;
+      const read = (src: CanvasImageSource) => {
+        const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d', { willReadFrequently: true })!;
+        g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, W, H);
+        const d = g.getImageData(0, 0, W, H).data; c.width = c.height = 1;
+        let lit = 0; for (let i = 0; i < d.length; i += 4 * 97) if (d[i + 3] > 0 && d[i] + d[i + 1] + d[i + 2] > 6) lit++;
+        return lit > 4 ? d : null;
+      };
+      let d: Uint8ClampedArray | null = null, how = '';
+      try {
+        const blob = await (await fetch(im.currentSrc || im.src)).blob();
+        const bmp = await createImageBitmap(blob); try { d = read(bmp); } finally { bmp.close(); }
+        if (!d) how = `重新讀檔畫出來是空白（${blob.type || '不明格式'} ${Math.round(blob.size / 1024)}KB）`;
+      } catch (e: any) { how = `重新讀檔失敗：${String(e?.message ?? e).slice(0, 60)}`; }
+      if (!d) { await im.decode().catch(() => {}); d = read(im); if (!d) why = `${how}；直接畫 img 也空白（${im.naturalWidth}×${im.naturalHeight} ${(im.currentSrc || im.src).slice(0, 40)}）`; }
+      return d ? { d, W, H } : null;
     };
     const save = async (web: boolean) => {
       (window as any).__abaiForceWebSave = web;
@@ -1394,9 +1406,9 @@ async function scenarioPro(run: string) {
         click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '工具入口')); await settle(); await sleep(800);
         const et = document.querySelector('button[data-edit-tab="effects"]') as HTMLElement | null; if (!et) throw new Error('找不到特效分頁'); click(et); await sleep(1200);
         const b = buttons().find(x => new RegExp(name).test(x.textContent || '') && visible(x)); if (!b) throw new Error(`找不到特效「${name}」`); click(b); await sleep(3500);
-        const a = await save(false), w = await save(true);
+        why = ''; const a = await save(false); const whyA = why; const w = await save(true);
         (window as any).__abaiForceWebSave = false;
-        if (!a.r || !w.r || a.r.W !== w.r.W || a.r.H !== w.r.H) { ok = false; parts.push(`${name}：讀不到成品或尺寸不同（原生 ${a.r ? `${a.r.W}×${a.r.H}` : '空白'}／網頁 ${w.r ? `${w.r.W}×${w.r.H}` : '空白'}；路線 ${a.route}）`); await backHome(); await sleep(800); continue; }
+        if (!a.r || !w.r || a.r.W !== w.r.W || a.r.H !== w.r.H) { ok = false; parts.push(`${name}：讀不到成品或尺寸不同（原生 ${a.r ? `${a.r.W}×${a.r.H}` : '空白'}／網頁 ${w.r ? `${w.r.W}×${w.r.H}` : '空白'}；路線 ${a.route}${whyA ? `；${whyA}` : ''}）`); await backHome(); await sleep(800); continue; }
         const k = noise ? 8 : 1, A = box(a.r.d, a.r.W, a.r.H, k), B = box(w.r.d, w.r.W, w.r.H, k);
         let s = 0, m = 0; for (let i = 0; i < A.length; i++) { const dd = Math.abs(A[i] - B[i]); s += dd; if (dd > m) m = dd; }
         const mean = s / A.length, ga = grain(a.r.d, a.r.W, a.r.H), gw = grain(w.r.d, w.r.W, w.r.H), ratio = ga / Math.max(.01, gw);
