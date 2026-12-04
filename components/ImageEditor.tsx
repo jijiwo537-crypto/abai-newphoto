@@ -8663,7 +8663,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     if (!api) return null;
     const size = await nativeImageSize(path);
     if (!size) return null;
-    const tiledOnly = size.width * size.height > NATIVE_MAX_PIXELS;
+    /* 已驗證的單項特效（低保真、曝光溢出、區塊錯位、VHS）：小照片也走同一條原生分塊（同一套比對過的程式），不用整張回網頁算 */
+    const tiledOnly = size.width * size.height > NATIVE_MAX_PIXELS || !!opt.tiledEffects;
     /* PNG 也能分塊（原生 ABAIPipeline 的 .png）：舊版 App 沒有這一格會回絕，這裡收到 null 就照原本的網頁路線存 */
     if (tiledOnly && (base || !isGeoIdentity(snap.geo))) return null;
     if (opt.tiledEffects && (!tiledOnly || opt.date || !/\.(?:jpe?g|heic|heif)$/i.test(path))) return null;
