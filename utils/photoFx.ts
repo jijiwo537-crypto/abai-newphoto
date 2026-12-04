@@ -15,6 +15,7 @@ import {
   DEFAULT_PARAMS,
   type EditorParams,
 } from '../components/ImageEditor';
+import { stabilityCrumb } from './stability';
 import { applyGlEffects, hasActiveFx, FX_DEFS, disposeFxSurface, compactFxSurface, warmFx, warmFxScene, composeFxScene, invalidateFxSurface, presentFxSource, type FxScene } from './glEffects';
 import type {FxColourInput} from './fxColourInput';
 import {highlightHistogram,selectHighlights,highlightWeight,luminanceBin} from './highlightSelection';
@@ -943,6 +944,7 @@ function compactKeepingContexts(out: HTMLCanvasElement) {
   if (retained && !retained.surface.isConnected) { compactFxSurface(retained.surface); retained.source.width = retained.source.height = 1; retained.colourInput = undefined; retained.rawKey = undefined; retained.key = ''; }
   if (!out.isConnected) out.width = out.height = 1;
 }
+let lastFxCrumb='';
 function glowedSource(source: CanvasImageSource, w: number, h: number, fx: PhotoFx,
   opts?: { cacheSource?: boolean; gpuSurface?: boolean; out?: HTMLCanvasElement }): HTMLCanvasElement | null {
   const owner = (opts?.out || source) as object;
@@ -963,6 +965,7 @@ function glowedSource(source: CanvasImageSource, w: number, h: number, fx: Photo
   }
   pendingGlows.delete(rec.canvas);
   rec.key = '';
+  stabilityCrumb(`先在原圖加光 ${w}×${h}`);
   const c = rec.canvas;
   glowWork ||= document.createElement('canvas');
   const r = applyPhotoFxRaw(source, w, h, pickGlow(fx) as PhotoFx, { cacheSource: opts?.cacheSource, gpuSurface: opts?.gpuSurface, out: glowWork });
@@ -1147,6 +1150,7 @@ function applyPhotoFxRaw(
     const idle=effectInputs.get(out);
     if(idle&&!idle.surface.isConnected&&idle.surface.width>1){compactFxSurface(idle.surface);idle.source.width=idle.source.height=1;idle.colourInput=undefined;idle.rawKey=undefined;idle.key='';}
     const layer=optical.layer;
+    if(key!==lastFxCrumb){lastFxCrumb=key;stabilityCrumb(`光學特效 ${kind} ${oW}×${oH}`);}
     layer.releaseUnusedFor(kind);
     layer.setScene(opts.scene);const p={...toParams(fx),...fx},ctx=optical.source.getContext('2d')!;
     layer.sourceImage=image;
