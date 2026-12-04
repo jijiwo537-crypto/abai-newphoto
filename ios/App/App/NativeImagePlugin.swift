@@ -244,6 +244,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                     case .jpeg: tiledFormat = .jpeg
                     case .heic: tiledFormat = .heic
                     case .heic10: tiledFormat = .heic10
+                    case .png: tiledFormat = .png
                     default: call.reject("分塊格式不支援"); return
                     }
                     guard !wantHDR, !baseOnly, basePath == nil, !fx.isOn, gps == nil else {
@@ -257,7 +258,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                             call.reject("特效分塊匯出需要原本的處理流程"); return
                         }
                     }
-                    let target = ABAIImageCore.newFileURL(ext: format == .jpeg ? "jpg" : "heic")
+                    let target = ABAIImageCore.newFileURL(ext: format == .png ? "png" : (format == .jpeg ? "jpg" : "heic"))
                     do {
                         try ABAIPipeline.shared.exportTiledColour(sdr, to: target, fx: tiledEffects,
                                                                   format: tiledFormat, quality: quality,
@@ -308,6 +309,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         case "jpeg": (format, ext) = (.jpeg, "jpg")
         case "heic": (format, ext) = (.heic, "heic")
         case "heic10": (format, ext) = (.heic10, "heic")
+        case "png": (format, ext) = (.png, "png")
         default:
             call.resolve(["fallback": true, "reason": "format"])
             return

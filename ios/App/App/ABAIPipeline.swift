@@ -366,7 +366,7 @@ final class ABAIPipeline {
         return (ABAIDevelop.shared.prepare(p, filmSize: filmSize), filmTex)
     }
 
-    enum TiledFormat { case jpeg, heic, heic10 }
+    enum TiledFormat { case jpeg, heic, heic10, png }
 
     enum TiledExportError: Error {
         case invalidImage
@@ -607,6 +607,8 @@ final class ABAIPipeline {
         case .jpeg: try context.writeJPEGRepresentation(of: image, to: staging, colorSpace: space, options: opts)
         case .heic: try context.writeHEIFRepresentation(of: image, to: staging, format: .RGBA8, colorSpace: space, options: opts)
         case .heic10: try context.writeHEIF10Representation(of: image, to: staging, colorSpace: space, options: opts)
+        // 無損 PNG（App 預設格式）：8 位元、P3，跟整張存的 PNG 一樣
+        case .png: try context.writePNGRepresentation(of: image, to: staging, format: .RGBA8, colorSpace: space, options: [:])
         }
         if rename(staging.path, url.path) != 0 { throw TiledExportError.backingFile }
     }

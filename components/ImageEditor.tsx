@@ -8664,7 +8664,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const size = await nativeImageSize(path);
     if (!size) return null;
     const tiledOnly = size.width * size.height > NATIVE_MAX_PIXELS;
-    if (tiledOnly && (base || fmt === 'png' || !isGeoIdentity(snap.geo))) return null;
+    /* PNG 也能分塊（原生 ABAIPipeline 的 .png）：舊版 App 沒有這一格會回絕，這裡收到 null 就照原本的網頁路線存 */
+    if (tiledOnly && (base || !isGeoIdentity(snap.geo))) return null;
     if (opt.tiledEffects && (!tiledOnly || opt.date || !/\.(?:jpe?g|heic|heif)$/i.test(path))) return null;
     const geoArgs = nativeGeoArgs(size.width, size.height, snap.geo);
     if (!geoArgs) return null;
@@ -9293,7 +9294,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                   const r = ri ? await rawNativeSave(ri, snap, nfmt, { date }) : await nativeWideSave(srcs[i], snap, nfmt, { date });
                   if (r) return { ...fromNative(r), route: ri ? 'raw-native' : 'native-color' };
                 }
-                if (!ri && isNative() && exportFormat !== 'png' && !date) {
+                if (!ri && isNative() && !date) {
                   const tiledEffects = nativeTiledEffects(p);
                   if (tiledEffects) {
                     const r = await nativeWideSave(srcs[i], snap, nfmt, { tiledEffects });
