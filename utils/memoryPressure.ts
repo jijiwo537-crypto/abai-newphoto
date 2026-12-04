@@ -7,8 +7,7 @@
  * 登記的清理一定要是「清了之後畫面照樣正確、只是之後要重算／重讀」的東西。 */
 import { isNative } from './isNative';
 
-/** background：回主頁／切背景；critical：系統記憶體警告；pressure：網頁自己算出畫布太多（工具還開著，只放不影響畫面的） */
-export type TrimLevel = 'background' | 'critical' | 'pressure';
+export type TrimLevel = 'background' | 'critical';
 type Trim = (level: TrimLevel) => void;
 const trims = new Map<string, Trim>();
 

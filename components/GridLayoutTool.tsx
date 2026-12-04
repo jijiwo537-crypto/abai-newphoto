@@ -97,7 +97,7 @@ import {ensurePreviewCopy,previewSrc,usePreviewCopies,setPreviewZoom,previewZoom
 import { previewSurfaceDpr, previewEffectLongEdge } from '../utils/previewSurfaceBudget';
 import {registerTrim, trimMemory} from '../utils/memoryPressure';
 import {releaseSelectedMotionSurfaces} from '../utils/selectedMotionWarp';
-registerTrim('selected-animation-surfaces', level => { if (level !== 'pressure') releaseSelectedMotionSurfaces(); });
+registerTrim('selected-animation-surfaces', releaseSelectedMotionSurfaces);
 import {subscribeCellPhoto,updateCellPhoto,primeCellPhoto,setEditingCell} from '../utils/liveCellPhoto';
 import { FONT_PREVIEW_INDEX, FONT_PREVIEW_CELL } from '../utils/fontPreviewIndex';
 import { isFontDownloaded, isFontDownloading, onFontStoreChange } from '../utils/fontStore';
@@ -4682,7 +4682,7 @@ const releaseGridPreviewCaches = (dropImages = false) => {
   for (const c of cardSourceThumbCache.values()) c.width = c.height = 1;
   cardSourceThumbCache.clear();
 };
-registerTrim('grid-preview-caches', level => { if (level !== 'pressure') releaseGridPreviewCaches(false); });
+registerTrim('grid-preview-caches', () => releaseGridPreviewCaches(false));
 /**
  * 佈局格子的照片。沒有套濾鏡就是原本那張 <img>（完全不變）；
  * 套了就換成 canvas，用跟浮動圖片同一支 applyPhotoFx 算，
