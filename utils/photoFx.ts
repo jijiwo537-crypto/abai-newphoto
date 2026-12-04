@@ -1147,6 +1147,7 @@ function applyPhotoFxRaw(
     const idle=effectInputs.get(out);
     if(idle&&!idle.surface.isConnected&&idle.surface.width>1){compactFxSurface(idle.surface);idle.source.width=idle.source.height=1;idle.colourInput=undefined;idle.rawKey=undefined;idle.key='';}
     const layer=optical.layer;
+    layer.releaseUnusedFor(kind);
     layer.setScene(opts.scene);const p={...toParams(fx),...fx},ctx=optical.source.getContext('2d')!;
     layer.sourceImage=image;
     let result:HTMLCanvasElement|null=null;

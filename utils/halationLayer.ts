@@ -490,6 +490,13 @@ export class HalationLayer {
   /** 換到別種特效時：把原尺寸的貼圖縮成 1×1，但保留 context 和編譯好的著色器。
       換回光學特效時，各貼圖會依尺寸鍵值自己長回原尺寸（畫面一樣，不用重新編譯）。
       不縮的話，連按特效時每張照片同時佔著光學和一般特效兩套原尺寸貼圖（本機實測貼圖一路疊到 578MB）。 */
+  /** 光學特效之間切換：只有光暈用得到的原尺寸結果快取、只有顆粒用得到的原尺寸顆粒圖層，換到別種就還回去
+      （要用時會依鍵值重做，畫面一樣） */
+  releaseUnusedFor(kind:string){
+    const gl=this.gl;if(!gl||gl.isContextLost())return;
+    if(kind!=='halo'&&this.haloPhoto){gl.deleteTexture(this.haloPhoto);this.haloPhoto=undefined;this.haloPhotoKey='';this.haloPhotoSize='';}
+    if(kind!=='simple'&&this.noiseLayerTex){gl.deleteTexture(this.noiseLayerTex);this.noiseLayerTex=undefined;this.noiseLayerSource=undefined;}
+  }
   shrinkTextures(){
     const gl=this.gl;if(!gl||gl.isContextLost())return;
     gl.activeTexture(gl.TEXTURE0);
