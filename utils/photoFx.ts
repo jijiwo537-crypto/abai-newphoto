@@ -325,6 +325,7 @@ function realizeGlow(source:CanvasImageSource){
   if(c.width!==pend.w||c.height!==pend.h){c.width=pend.w;c.height=pend.h;}
   const x=c.getContext('2d');if(!x)return;
   x.globalCompositeOperation='copy';x.drawImage(r,0,0,pend.w,pend.h);x.globalCompositeOperation='source-over';
+  scheduleGlowWorkIdle();
 }
 const glowTargets=new WeakMap<HTMLCanvasElement,{tex:WebGLTexture;td:WebGLTexture;w:number;h:number;key:string;gl:WebGLRenderingContext;layer?:HalationLayer;scratch:HTMLCanvasElement}>();
 function surfaceGlowTexture(canvas:HTMLCanvasElement,g:LutGpu,source:CanvasImageSource,w:number,h:number,fx:PhotoFx):WebGLTexture|null{
@@ -397,8 +398,19 @@ export function warmPhotoSceneColour(input:HTMLCanvasElement,source:CanvasImageS
   surfaceColourImage(retained.surface,source,Math.max(1,Math.round(w)),Math.max(1,Math.round(h)),colour,true);
   warmFxScene(retained.surface,scene);
 }
+/** 這張輸出畫布的「原圖＋光」暫存與光學圖層畫布：管線收掉時一起縮（只交還 GPU 環境的話，畫布還留原尺寸） */
+function dropGlowAndOptical(input:HTMLCanvasElement,shrinkLayer=false){
+  const glow=glowedSources.get(input);if(glow){pendingGlows.delete(glow.canvas);glow.canvas.width=glow.canvas.height=1;glowedSources.delete(input);}
+  const optical=opticalInputs.get(input);if(optical){optical.layer.dispose();releasePhotoFxSurface(optical.source);optical.source.width=optical.source.height=1;if(shrinkLayer&&optical.canvas&&!optical.canvas.isConnected)optical.canvas.width=optical.canvas.height=1;opticalInputs.delete(input);}
+}
+/** 光學圖層的結果畫布可能還被呼叫端拿去顯示（例如無縫拼圖先放掉管線、畫面還在用結果），所以一般釋放不縮它；
+    整個工具都離開時才用這支連它一起縮 */
+export function releasePhotoFxSurfaceOnExit(input:HTMLCanvasElement){
+  dropGlowAndOptical(input,true);
+  releasePhotoFxSurface(input);
+}
 export function releasePhotoFxSurface(input:HTMLCanvasElement){
-  const optical=opticalInputs.get(input);if(optical){optical.layer.dispose();releasePhotoFxSurface(optical.source);optical.source.width=optical.source.height=1;opticalInputs.delete(input);}
+  dropGlowAndOptical(input);
   const retained=effectInputs.get(input);if(!retained)return;
   retained.surface.remove();disposeFxSurface(retained.surface);retained.source.width=retained.source.height=1;effectInputs.delete(input);
 }
@@ -429,7 +441,7 @@ export function releasePhotoFxReadbacks(source:CanvasImageSource){
   if(gpuC1)gpuC1.width=gpuC1.height=1;
 }
 export function compactPhotoFxSurface(input:HTMLCanvasElement){
- const optical=opticalInputs.get(input);if(optical){optical.layer.dispose();releasePhotoFxSurface(optical.source);optical.source.width=optical.source.height=1;opticalInputs.delete(input);}
+ dropGlowAndOptical(input);
  const retained=effectInputs.get(input);
  if(retained){compactFxSurface(retained.surface);retained.source.width=retained.source.height=1;retained.colourInput=undefined;retained.rawKey=undefined;retained.key='';}
  input.width=input.height=1;
@@ -902,6 +914,31 @@ const glowedCanvases = new WeakSet<object>();
 /* 算光的那一趟大家共用一張工作畫布（也就共用一組 GPU context），
    算好就複製到各自那張 —— 不會因為照片多就多開 context。 */
 let glowWork: HTMLCanvasElement | null = null;
+/* 這張共用工作畫布連同它的特效管線（光學圖層、特效表面）都是原尺寸，以前一直留著、離開工具也不放（本機重現約 60MB）。
+   閒置 8 秒就縮掉：只縮畫布和大暫存，GPU 環境和編譯好的著色器都留著，下次用會長回原尺寸、不用重新編譯。
+   每次用完結果都已經複製到各自的畫布上，縮掉它不影響任何畫面 */
+let glowIdleTimer = 0;
+function scheduleGlowWorkIdle() {
+  if (typeof window === 'undefined') return;
+  window.clearTimeout(glowIdleTimer);
+  glowIdleTimer = window.setTimeout(() => { if (glowWork) compactKeepingContexts(glowWork); }, 8000);
+}
+/** 離開工具時呼叫：共用工作畫布不等 8 秒，立刻縮掉 */
+export function releaseIdlePhotoFxWork() {
+  if (typeof window !== 'undefined') window.clearTimeout(glowIdleTimer);
+  if (glowWork) compactKeepingContexts(glowWork);
+}
+/** 把某張輸出畫布底下的原尺寸暫存縮成 1×1，但保留 GPU 環境與著色器（換回來不必重新編譯） */
+function compactKeepingContexts(out: HTMLCanvasElement) {
+  const optical = opticalInputs.get(out);
+  if (optical) {
+    optical.source.width = optical.source.height = 1; optical.key = '';
+    if (optical.canvas && !optical.canvas.isConnected) { invalidateFxSurface(optical.canvas); optical.canvas.width = optical.canvas.height = 1; }
+  }
+  const retained = effectInputs.get(out);
+  if (retained && !retained.surface.isConnected) { compactFxSurface(retained.surface); retained.source.width = retained.source.height = 1; retained.colourInput = undefined; retained.rawKey = undefined; retained.key = ''; }
+  if (!out.isConnected) out.width = out.height = 1;
+}
 function glowedSource(source: CanvasImageSource, w: number, h: number, fx: PhotoFx,
   opts?: { cacheSource?: boolean; gpuSurface?: boolean; out?: HTMLCanvasElement }): HTMLCanvasElement | null {
   const owner = (opts?.out || source) as object;
@@ -929,6 +966,7 @@ function glowedSource(source: CanvasImageSource, w: number, h: number, fx: Photo
   const x = c.getContext('2d');
   if (!x) return null;
   x.globalCompositeOperation = 'copy'; x.drawImage(r, 0, 0, w, h); x.globalCompositeOperation = 'source-over';
+  scheduleGlowWorkIdle();
   srcIds.delete(c);
   rec.key = key;
   return c;
