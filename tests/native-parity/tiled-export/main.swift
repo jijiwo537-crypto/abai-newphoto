@@ -153,9 +153,19 @@ private func verifyLowfiSharedHalo() throws {
     guard maxDiff <= 2 else { throw Failure.mismatch }
 }
 
+/* 成品平均亮度：分塊對整張一樣還不夠，兩張都全黑也會「一樣」（12/4 實機原生光學存檔成品全黑，就是這樣漏掉的） */
+private func meanLuma(_ px: [UInt8]) -> Double {
+    var s = 0.0; var n = 0
+    for i in stride(from: 0, to: px.count, by: 4) { s += 0.2126 * Double(px[i]) + 0.7152 * Double(px[i+1]) + 0.0722 * Double(px[i+2]); n += 1 }
+    return s / Double(max(1, n))
+}
 private func verifySRGBEffects() throws {
     let w = 191, h = 127
     let image = scene(w, h)
+    var srcPx = [UInt8](repeating: 0, count: w*h*4)
+    CIContext(options: [.workingColorSpace: p3]).render(image, toBitmap: &srcPx, rowBytes: w*4, bounds: image.extent, format: .RGBA8, colorSpace: p3)
+    let srcMean = meanLuma(srcPx)
+    print("來源平均亮度 \(String(format: "%.1f", srcMean))")
     let fixtures: [[String: Double]] = [
         ["fxVhs": 65, "fxVhsNoise": 100],
         ["fxBlocks": 75, "fxBlocksAmount": 26],
@@ -186,8 +196,10 @@ private func verifySRGBEffects() throws {
         context.render(ciStrip, toBitmap: &tiled, rowBytes: w*4, bounds: ciStrip.extent, format: .RGBA8, colorSpace: p3)
         let maxDiff = zip(whole, tiled).map { abs(Int($0) - Int($1)) }.max() ?? 0
         guard let id = ABAIFx.active(settings).first?.id else { throw Failure.badImage }
-        print("sRGB \(id) → P3 JPEG，13 列對整張最大誤差 \(maxDiff)/255")
+        let m = meanLuma(whole)
+        print("sRGB \(id) → P3 JPEG，13 列對整張最大誤差 \(maxDiff)/255，平均亮度 \(String(format: "%.1f", m))（來源 \(String(format: "%.1f", srcMean))）")
         guard maxDiff <= 3 else { throw Failure.mismatch }
+        guard abs(m - srcMean) < 60 else { print("❌ \(id) 成品亮度跟來源差太多"); throw Failure.mismatch }
     }
     let rejected = dir.appendingPathComponent("rejected.jpg")
     do {
@@ -208,8 +220,10 @@ private func verifySRGBEffects() throws {
         context.render(ciWhole, toBitmap: &whole, rowBytes: w*4, bounds: ciWhole.extent, format: .RGBA8, colorSpace: p3)
         context.render(ciStrip, toBitmap: &tiled, rowBytes: w*4, bounds: ciStrip.extent, format: .RGBA8, colorSpace: p3)
         let maxDiff = zip(whole, tiled).map { abs(Int($0) - Int($1)) }.max() ?? 0
-        print("sRGB \(name) → P3 JPEG，13 列對整張最大誤差 \(maxDiff)/255")
+        let m = meanLuma(whole)
+        print("sRGB \(name) → P3 JPEG，13 列對整張最大誤差 \(maxDiff)/255，平均亮度 \(String(format: "%.1f", m))（來源 \(String(format: "%.1f", srcMean))）")
         guard maxDiff <= 3 else { throw Failure.mismatch }
+        guard abs(m - srcMean) < 60 else { print("❌ \(name) 成品亮度跟來源差太多"); throw Failure.mismatch }
     }
     do {
         try pipeline.exportTiledColour(image, to: rejected, fx: ["blur": 40, "leakOpacity": 30], format: .jpeg, useSRGBEffects: true)
