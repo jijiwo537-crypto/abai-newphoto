@@ -9418,6 +9418,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
               const detail = entries.map((e, k) => { const t = saveTiming[k]; return `${e.route || 'web'}${t ? `（${t.px}，網頁 ${t.web}ms（${t.split}）${t.native != null ? `、原生 ${t.native}ms` : ''}）` : ''}`; }).join('；');
               void import('../utils/stability').then(m => m.stabilityLog(`修圖存檔：${entries.length} 張共 ${Math.round(performance.now() - saveT0)}ms；${detail}`)).catch(() => {});
             } catch { /* 只是記錄 */ }
+            try { (window as any).__abaiLastSaveRoutes = entries.map(e => e.route || 'web'); } catch { /* 只是給專業測試看 */ }
             try { console.info(`[abai-save] ${entries.length} 張 ${Math.round(performance.now() - saveT0)}ms lanes=${lanes}`, entries.map(e => e.route || 'web').join(',')); } catch { /* 只是記錄 */ }
             /* 網頁自己編碼的那幾張：日期另外印（App 裡原生那一次已經印好的不重複印） */
             if (stampDate) {

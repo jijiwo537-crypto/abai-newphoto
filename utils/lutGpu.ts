@@ -418,6 +418,16 @@ export class LutGpu {
     if (this.imgTex !== e.tex) { this.imgTex = e.tex; this.srcW = e.w; this.srcH = e.h; this.srcGen++; }
     return true;
   }
+  /** 記憶體修剪：只留目前綁著的那一張，其他照片的常駐貼圖全部放掉（之後用到會重傳，畫面不變） */
+  dropIdleKeyed(): number {
+    if (this.lost) return 0;
+    let n = 0;
+    for (const [k, e] of this.keyed) {
+      if (e.tex === this.imgTex) continue;
+      this.keyed.delete(k); this.gl.deleteTexture(e.tex); n++;
+    }
+    return n;
+  }
   /** 上傳一張照片的貼圖並留著（最多 limit 張，超過丟最久沒用的） */
   setKeyedSource(data: Uint8ClampedArray, w: number, h: number, key: string, limit = 10): boolean {
     if (this.lost || !this.fits(w, h)) return false;
@@ -436,6 +446,13 @@ export class LutGpu {
       new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
     this.keyed.delete(key); this.keyed.set(key, { tex, w, h });
     this.imgTex = tex; this.srcW = w; this.srcH = h; this.srcGen++;
+    /* 同一張照片換了尺寸（放大縮小、版面改變）：舊尺寸那張以後用不到，馬上丟。
+       以前要等擠滿 10 張才丟，實機看到創意拼圖只有 4 張照片、GPU 上卻留了 10 張（89MB）就被系統關掉 */
+    const bar = key.lastIndexOf('|');
+    if (bar > 0) {
+      const id = key.slice(0, bar + 1);
+      for (const [k, e] of this.keyed) if (k !== key && k.startsWith(id) && e.tex !== this.imgTex) { this.keyed.delete(k); gl.deleteTexture(e.tex); }
+    }
     for (const [k, e] of this.keyed) {
       if (this.keyed.size <= limit) break;
       if (e.tex === this.imgTex) continue;

@@ -16,6 +16,7 @@ import {
   type EditorParams,
 } from '../components/ImageEditor';
 import { stabilityCrumb } from './stability';
+import { registerTrim } from './memoryPressure';
 import { applyGlEffects, hasActiveFx, FX_DEFS, disposeFxSurface, compactFxSurface, warmFx, warmFxScene, composeFxScene, invalidateFxSurface, presentFxSource, type FxScene } from './glEffects';
 import type {FxColourInput} from './fxColourInput';
 import {highlightHistogram,selectHighlights,highlightWeight,luminanceBin} from './highlightSelection';
@@ -106,6 +107,22 @@ const opticalKeys = new Set(['soft','softThreshold','softRadius','softColor','fr
 const newSurface=()=>{const c=document.createElement('canvas');preferWebgl2(c);return c;};
 /** 拼圖照片格共用的那一個 GPU 畫布（見 applyPhotoFxRaw 的 sharedColour） */
 let sharedColourSurface:HTMLCanvasElement|null=null;
+/* 記憶體修剪（回到主頁、存檔成功、系統記憶體警告）：
+   ‧ 讀回 CPU 的原圖像素（srcPxCache，一張 12MP 約 48MB，最多 3 張）放掉；
+   ‧ 拼圖共用 GPU 畫布上「每張照片一張常駐貼圖」（最多 10 張、一張 12MP 約 48MB）只留目前綁著的那張；
+     系統喊記憶體不夠時連整個共用 context 一起還回去。
+   以前這些在離開拼圖後一直留著，專業測試跑完整輪時累積到被系統關掉。之後用到會照常重讀、重傳，畫面不變 */
+registerTrim('photofx-source-caches',level=>{
+  srcPxCache.clear();
+  releaseIdlePhotoFxWork();
+  const surf=sharedColourSurface;if(!surf)return;
+  const g=surfaceGpus.get(surf);
+  if(level==='critical'){
+    try{g?.dispose();}catch{}
+    try{surfaceGl(surf)?.getExtension('WEBGL_lose_context')?.loseContext();}catch{}
+    surfaceGpus.delete(surf);surf.width=surf.height=1;sharedColourSurface=null;
+  }else if(g&&!g.lost)g.dropIdleKeyed();
+});
 /** 呼叫端保證是「不透明的 sRGB 2D 畫布」的來源：上傳 GPU 時直接從畫布傳（GPU 對 GPU），不用 getImageData 讀回 CPU */
 const directSources=new WeakSet<object>();
 export function markDirectSource(canvas:HTMLCanvasElement){directSources.add(canvas);}
