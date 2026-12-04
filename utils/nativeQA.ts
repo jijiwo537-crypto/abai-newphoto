@@ -1075,7 +1075,8 @@ async function scenarioPro(run: string) {
       const ok = !errs.length && (imgs.length > 0 || vid.startsWith('影片 ')) && !bad.length;
       /* 流暢度另外算一項：每個滑桿／拖動都量過，列出最慢的幾個 */
       const slow = flows.filter(x => !smooth(x.f)).sort((a, b) => b.f.p90 - a.f.p90);
-      const worst = [...flows].sort((a, b) => b.f.p90 - a.f.p90).slice(0, 3);
+      /* 不夠順的排前面（第一格慢或中位慢的，p90 不一定高，不能只照 p90 排） */
+      const worst = [...slow, ...flows.filter(x => smooth(x.f)).sort((a, b) => b.f.p90 - a.f.p90)].slice(0, 3);
       const extra = opt.flowName && flows.length ? [{ name: opt.flowName, ok: !slow.length,
         detail: `量了 ${flows.length} 個滑桿／拖動，${slow.length ? `${slow.length} 個不夠順（一般一格超過 18.5ms、p90 超過 25ms，或第一格超過 50ms）` : '全部順暢（60Hz）'}；最慢：${worst.map(x => `「${x.name}」${fmt(x.f)}`).join('；')}${slow.length > 3 ? `；其他不夠順的：${slow.slice(3, 12).map(x => `「${x.name}」p90 ${x.f.p90.toFixed(0)}ms`).join('、')}` : ''}` }] : [];
       if (opt.layoutProfile && !layoutProfiles) extra.push({ name: '跨頁拼圖分段量測', ok: false, detail: '這輪沒有收到有效的背景或圖片滑桿樣本' });

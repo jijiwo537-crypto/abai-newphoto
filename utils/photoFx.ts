@@ -1164,6 +1164,9 @@ function applyPhotoFxRaw(
         kind==='leak'?layer.renderLeak(ctx,oW,oH,key,p,hslToRgb((fx.leakHue??15)/360,1,.5)):
         kind==='blur'?layer.renderBlur(ctx,oW,oH,key,fx.blur!):layer.renderSimple(ctx,oW,oH,key,p,getNoisePattern(),fx.colorNoise?noiseLayerFor(oW,oH):null);
     }finally{layer.sourceImage=null;}
+    /* 色彩結果直接當貼圖用（image）時，optical.source 這張原尺寸畫布用不到（顯示模式只讀貼圖）。
+       之前這張照片沒調色、用過它的話會一直佔著原尺寸 —— 縮掉；key 已清空，之後又需要時會照鍵值重畫 */
+    if(result&&image&&optical.source.width>1&&!optical.source.isConnected){optical.source.width=optical.source.height=1;optical.key='';}
     if(result)return result;
   }
   const residentEffects = !!opts?.gpuSurface && !!opts.cacheSource && hasActiveFx(fx);
