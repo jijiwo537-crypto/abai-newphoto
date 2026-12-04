@@ -36,7 +36,7 @@ import { gpuTraceMB, gpuTraceTop } from './qaGpuTrace';
     只是加量測、改回報文字就不要動它（見 vite.config.ts 的 qaFingerprints） */
 export const QA_RULES_VERSION = 1;
 /** 這一版只跑這幾項（找閃退原因用）；過了 until 自動恢復整套 */
-const QA_FOCUS: { only: string[]; until: string } = { only: ['tuneCollage', 'fxAfterTuneCollage', 'rawAndVideoStress-collage'], until: '2026-12-06T00:00:00+08:00' };
+const QA_FOCUS: { only: string[]; until: string } = { only: [], until: '2026-12-06T00:00:00+08:00' };
 const crumb = (s: string) => { void import('./stability').then(m => m.stabilityCrumb(s)).catch(() => {}); return s; };
 const visible = (el: Element) => { const r = (el as HTMLElement).getBoundingClientRect(); return r.width > 0 && r.height > 0; };
 const buttons = () => Array.from(document.querySelectorAll('button')).filter(visible) as HTMLButtonElement[];
