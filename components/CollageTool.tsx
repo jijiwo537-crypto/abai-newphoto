@@ -5776,7 +5776,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (zoomed) {
       const region = photoRegionRef.current;
       if (!region) return false;
-      const fresh = recompose ? comp.viewKey === globalSceneViewKey(imageTransform) && comp.key !== 'stale'
+      /* 重拼（拖單張、拖無縫）：每一格都會重畫拼好的那張（或接著上一格的改），只要畫面（排版、放大倍率）一樣就行。
+         注意：重拼第一格之後 comp.key 會被設成 'stale'（意思是「正式重畫要整張重拼」），不能拿來擋這裡 —— 擋了畫面就停在第一格 */
+      const fresh = recompose ? comp.viewKey === globalSceneViewKey(imageTransform)
         : comp.base === globalSceneKey(region, imageTransform);
       if (!fresh) return false;
     }
@@ -5796,6 +5798,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       if (image.isConnected && image !== globalOverlay.current) return false;
       if (globalOverlay.current && globalOverlay.current !== image) hideGlobalOverlay();
       /* 放大中：拼好的那張是整個拼圖，蓋滿整個拼圖的範圍（畫布那層只是看得到的那一塊） */
+      /* 拼好的那張內容本來就被拉滿整數寬高（rasterX），所以蓋滿整個拼圖的範圍就對齊 */
       if (zoomed) image.style.cssText = 'position:absolute;left:0px;top:0px;width:100%;height:100%;z-index:2;pointer-events:none';
       else placeOverMain(image, main);
       image.style.display = '';
