@@ -22,6 +22,8 @@ export function setStabilityExtra(fn: (() => string) | null) { extraFn = fn; }
 export function stabilityBeatNow() { beatNow?.(); }
 /** 現在正在做什麼（例如測試程式點了哪個按鈕）：網頁程序被 iOS 關掉時，紀錄裡「被關掉前最後回報」會帶上這一句。
     最多每 300ms 立刻回報一次，其餘跟著每 5 秒的心跳 */
+/** 現在記著的最後動作（專業測試量記憶體時一起回報，不然那一下會把最後動作蓋掉） */
+export const lastStabilityCrumb = () => crumb;
 export function stabilityCrumb(s: string, urgent = false) {
   crumb = s.slice(0, 80);
   const now = performance.now();

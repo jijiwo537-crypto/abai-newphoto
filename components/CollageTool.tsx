@@ -3869,7 +3869,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 這次重畫只是「換回精確畫法」。這 400ms 內如果又開始拖（拖滑桿、整體特效蓋在上面那層、手放開後的重畫已經排好），
        就不要在拖動中途整張重拼一次（那一下就是「剛開始拖第 2、3 格卡一下」）—— 拖完那次正式重畫一樣是精確畫法，結果相同 */
     regionThumbTimer.current=setTimeout(()=>{regionThumbTimer.current=null;
-      if(regionSliderHeld.current||sliderHeld()||globalSettle.current||globalOverlay.current||performance.now()<regionLiveUntil.current)return;
+      if(regionSliderHeld.current||sliderHeld()||globalSettle.current||(globalOverlay.current&&!winOverlay.current)||performance.now()<regionLiveUntil.current)return;
       regionPaintRef.current();},400);
     if(regionPaintRaf.current){cancelAnimationFrame(regionPaintRaf.current);regionPaintRaf.current=0;}
     regionPaintRef.current();
@@ -5707,12 +5707,13 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const globalOverlay = useRef<HTMLCanvasElement | null>(null), globalSettle = useRef(0), globalDrag = useRef<HTMLCanvasElement | null>(null);
   const globalDragTile = useRef<HTMLCanvasElement | null>(null);
   const globalDragState = useRef<{ comp: typeof globalComp.current; canvas: HTMLCanvasElement; region: PhotoRegion; index: number } | null>(null);
-  const hideGlobalOverlay = () => {
+  const hideGlobalOverlay = (bake = true) => {
+    /* 放大中直接蓋在畫面上的那層（見 presentWindowOverlay）：底下的畫面是「還沒套整體」的樣子，
+       先把蓋著的結果畫進畫面再拿掉 —— 不然拿掉到下一次重畫之間可能露出一格沒套整體的畫面（閃一下） */
+    if (bake && winOverlay.current) bakeWindowOverlay();
+    if (winBakeTimer.current) { clearTimeout(winBakeTimer.current); winBakeTimer.current = 0; }
+    winOverlay.current = null; mainUnderKey.current = '';
     const o = globalOverlay.current; if (o) { o.style.display = 'none'; o.remove(); globalOverlay.current = null; }
-    /* 放大時拖滑桿用的「畫面那一塊」：拖完就放掉（畫布＋GPU 那份），下次再拖重畫一次就好 */
-    const w = globalWin.current;
-    if (w && w.width > 1) { try { releasePhotoFxSurface(w); releasePhotoFxReadbacks(w); forgetPhotoFxSource(w); } catch { /* 已經放過 */ } w.width = w.height = 1; globalWinKey.current = ''; }
-    const b = globalBlit.current; if (b && b.width > 1) b.width = b.height = 1;
   };
   /** 調整「全部照片」時蓋在預覽上的那一層。做不到（還沒有拼好的那張、畫面放大中…）就回 false，照原本的方式畫 */
   /** 只調一張照片時：拼好的整張圖上那一張會變的範圍（那一格＋無縫羽化最多伸進鄰格的寬度＋邊緣 4px）。
@@ -5752,31 +5753,19 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const showGlobalOverlay = (gfx: PhotoFx, recompose = false, dirtyIndex = -1, beforeEdit?: PhotoRegion): boolean => {
     const main = canvasRef.current, comp = globalComp.current;
     if (main?.parentElement && viewTRef.current.k > 1 && hasPhotoFx(gfx) && colourOnlyFx(gfx)) {
-      /* 放大中：只算畫面看得到的那一塊（見 globalWinScene），跟手停下來後的正式畫面同一個解析度，放手時不會再變 */
-      /* 跟正式畫面同一個解析度（畫布本身的解析度）：用螢幕像素那麼細的話細線會比放手後糊一點、還差零點幾個像素（拖著時「變模糊、小幅位移」）。
-         整張只在一開始畫一次，之後每一格只跑 GPU 濾鏡，像素多一點成本很小 */
-      const win = globalWinScene(previewScaleRef.current, recompose);
-      if (!win) return false;
+      /* 放大中：畫面那一塊（不含整體）就在畫面本身（跟正式畫面同一張、同一個解析度），GPU 在上面套濾鏡，
+         結果跟畫面一樣大、直接蓋在畫面同一個位置。每一格只跑一次 GPU，不再把 GPU 的結果抄回 2D 畫布
+         （iPhone 上每一格抄一次 GPU 畫布，記憶體一直堆、網頁被系統收掉 —— 實機放大後四項閃退） */
+      if (!ensureMainUnder(previewScaleRef.current, recompose)) return false;
+      if (winBakeTimer.current) { clearTimeout(winBakeTimer.current); winBakeTimer.current = 0; }
       const out = (globalOut.current ??= document.createElement('canvas'));
       let G: HTMLCanvasElement;
       const tF0 = performance.now();
-      try { G = applyPhotoFx(win, win.width, win.height, gfx, { cacheSource: true, gpuSurface: true, out, liveStrength: true }); }
+      try { G = applyPhotoFx(main, main.width, main.height, gfx, { cacheSource: true, gpuSurface: true, out, liveStrength: true }); }
       catch { return false; }
       { const gs = ((globalThis as any).__globalCompStats ||= { render: [], fx: [] }); (gs.liveFx ||= []).push(performance.now() - tF0); }
-      /* 畫進一張跟畫布一樣大（含畫布為了縮放保留的空白）的畫布、放在畫布同一個位置：那一塊跟畫布從同一個左上角、同一個比例畫，
-         所以 1:1 貼上就對齊。直接把那一塊（大小跟畫布不同）蓋上去的話，瀏覽器縮到螢幕上的取整不同，整張會差約 1 個裝置像素 */
-      const ov = (globalBlit.current ??= document.createElement('canvas'));
-      if (ov.width !== main.width || ov.height !== main.height) { ov.width = main.width; ov.height = main.height; }
-      const og = get2dWide(ov);
-      if (!og) return false;
-      og.setTransform(1, 0, 0, 1, 0, 0); og.globalAlpha = 1; og.globalCompositeOperation = 'copy';
-      og.drawImage(G, 0, 0);
-      og.globalCompositeOperation = 'source-over';
-      { const o = globalOverlay.current; if (o && o !== ov) { o.style.display = 'none'; o.remove(); globalOverlay.current = null; } }
-      const m = main.style;
-      ov.style.cssText = `position:absolute;left:${m.left || '0px'};top:${m.top || '0px'};width:${m.width || '100%'};height:${m.height || '100%'};z-index:2;pointer-events:none`;
-      if (!ov.isConnected) main.parentElement.append(ov);
-      globalOverlay.current = ov; globalLast.current = null;
+      if (!presentWindowOverlay(G, 'colour')) return false;
+      globalLast.current = null;
       ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).frames++;
       return true;
     }
@@ -5807,20 +5796,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       && Object.entries(gfx).every(([key, value]) => key === 'lut' || key === 'lutAmount' || !value) ? JSON.stringify([gfx, lutRevision]) : undefined;
     const present = (image: HTMLCanvasElement) => {
       if (image.isConnected && image !== globalOverlay.current) return false;
-      if (!zoomed && globalOverlay.current && globalOverlay.current !== image) hideGlobalOverlay();
       if (zoomed) {
-        /* 跟手停下來後的正式畫面用同一個畫法（drawGlobalOverWindow）：畫進一張跟畫面那一塊一樣大的畫布、蓋在同一個位置。
-           直接把整張 G 拉大蓋上去的話，瀏覽器合成放大的 GPU 畫布會偏半個像素（放手時圖「小小動一下」） */
-        const ov = (globalBlit.current ??= document.createElement('canvas'));
-        if (ov.width !== main.width || ov.height !== main.height) { ov.width = main.width; ov.height = main.height; }
-        else { const og = get2dWide(ov); og?.setTransform(1, 0, 0, 1, 0, 0); og?.clearRect(0, 0, ov.width, ov.height); }
-        if (!blitGlobalWindow(ov, main, image, comp.sC)) return false;
-        if (globalOverlay.current && globalOverlay.current !== ov) { const o = globalOverlay.current; o.style.display = 'none'; o.remove(); globalOverlay.current = null; }
-        const m = main.style;
-        ov.style.cssText = `position:absolute;left:${m.left || '0px'};top:${m.top || '0px'};width:${m.width || '100%'};height:${m.height || '100%'};z-index:2;pointer-events:none`;
-        image = ov;
+        /* 放大中：拼好、套好整體的那整張直接蓋在整個拼圖的範圍上（只露出照片那一塊），跟手停下來後在補清楚之前的畫面同一張、同一個位置。
+           不再每一格把它抄進另一張 2D 畫布（GPU 畫布每抄一次 iPhone 都要整張讀回，實機放大後四項全部閃退） */
+        if (winBakeTimer.current) { clearTimeout(winBakeTimer.current); winBakeTimer.current = 0; }
+        return presentWindowOverlay(image, 'spatial', comp.sC) && (globalLast.current = null, true);
       }
-      else placeOverMain(image, main);
+      if (globalOverlay.current && globalOverlay.current !== image) hideGlobalOverlay();
+      placeOverMain(image, main);
       image.style.display = '';
       const stats = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] });
       stats.frames++;
@@ -6160,13 +6143,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /* 離開工具：整體特效那幾張畫布（拼好的整張、即時重拼、效果輸出、裁切）當場清空並放掉 GPU 那份，
      不等垃圾回收 —— 以前離開後它們還留著，羽化快取那張就扣著近 200MB */
   useEffect(() => () => {
-    hideGlobalOverlay(); if (globalSettle.current) clearTimeout(globalSettle.current);
+    hideGlobalOverlay(false); if (globalSettle.current) clearTimeout(globalSettle.current);
     globalTuneEpoch.current++; globalTunePending.current = null;
     const drop = (c: HTMLCanvasElement | null | undefined) => { if (!c) return; try { releasePhotoFxSurface(c); releasePhotoFxReadbacks(c); forgetPhotoFxSource(c); } catch { /* 已經放過 */ } c.width = c.height = 0; };
     drop(globalComp.current?.canvas); globalComp.current = null;
     drop(globalOut.current); globalOut.current = null;
-    drop(globalWin.current); globalWin.current = null;
-    drop(globalBlit.current); globalBlit.current = null;
     drop(globalDrag.current); globalDrag.current = null;
     drop(globalDragTile.current); globalDragTile.current = null; globalDragState.current = null;
     for (const c of globalCrops.current) drop(c); globalCrops.current = [];
@@ -6254,9 +6235,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const colourKeys = new Set(['lut', 'lutAmount', ...ADJUST_KEYS.map(([k]) => k as string)]);
     return Object.entries(gfx).every(([k, v]) => colourKeys.has(k) || !v);
   };
-  /* 放大中、「全部照片」只有濾鏡／調節：畫面看得到的那一塊（不含整體那一層）另外畫一張，
-     拖滑桿時只上傳 GPU 一次，之後每一格只跑一次濾鏡（跟沒放大時蓋在上面那層同一招），手停下來再正式畫回畫面 */
-  const globalWin = useRef<HTMLCanvasElement | null>(null), globalWinKey = useRef(''), globalBlit = useRef<HTMLCanvasElement | null>(null);
+  /* 放大中、「全部照片」有整體設定：畫面（只畫看得到的那一塊）照常畫「不含整體」的樣子，整體的結果用另一張 GPU 畫布直接蓋在上面
+     （濾鏡／調節：跟畫面一樣大、同一個位置；光暈、柔光這類要看整張的：拼好整張套好的那張蓋在整個拼圖上、只露出照片那一塊）。
+     縮放、平移、拖滑桿的每一格都不把 GPU 的結果抄回 2D 畫布（iPhone 上每抄一次都要整張讀回，實機放大後四項閃退就是這樣堆出來的）。
+     手停下來一下（WIN_BAKE_MS）才把結果正式畫進畫面、拿掉那層：濾鏡逐像素一樣；要看整張的特效改用導向上採樣補成畫面的解析度（跟存大圖同一招），
+     放大後不會停在拼好那張的解析度（糊）。 */
+  const winOverlay = useRef<null | { kind: 'colour' | 'spatial'; G: HTMLCanvasElement; sC?: number }>(null);
+  const mainUnderKey = useRef(''), winBakeTimer = useRef(0);
+  const WIN_BAKE_MS = 220;
   /** 畫「不含整體那一層」的畫面：單張照片那幾條 GPU 快路徑（另外疊一層畫布）畫的是沒有整體那一層的樣子，這裡不用（跟拼整張時一樣） */
   const renderSceneUnderGlobal = (target: HTMLCanvasElement, scale: number, previewCapture: boolean) => {
     const keep = { colour: regionColourActive.current, spatial: regionSpatialActive.current, blend: regionBlendTool.current };
@@ -6269,21 +6255,22 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       regionColourActive.current = keep.colour; regionSpatialActive.current = keep.spatial; regionBlendTool.current = keep.blend;
     }
   };
-  const globalWinScene = (scale: number, recompose: boolean) => {
-    const main = canvasRef.current, region = photoRegionRef.current;
-    if (!main || !region) return null;
-    const win = (globalWin.current ??= document.createElement('canvas'));
-    const v = viewTRef.current;
-    const key = JSON.stringify([globalSceneKey(region, imageTransform), v.k, v.tx, v.ty, scale, main.width, main.height], compactSceneValue);
-    if (recompose || globalWinKey.current !== key || win.width < 2) {
-      stabilityCrumb(`放大拖滑桿：畫那一塊 ${main.width}×${main.height}`, globalWinKey.current !== key);
-      const tW0 = performance.now();
-      renderSceneUnderGlobal(win, scale, true);
-      { const gs = ((globalThis as any).__globalCompStats ||= { render: [], fx: [] }); (gs.liveRender ||= []).push(performance.now() - tW0); }
-      forgetPhotoFxSource(win); markDirectSource(win);
-      globalWinKey.current = recompose ? '' : key;
+  const mainViewKey = (main: HTMLCanvasElement, scale: number) => {
+    const region = photoRegionRef.current, v = viewTRef.current;
+    return region ? JSON.stringify([globalSceneKey(region, imageTransform), v.k, v.tx, v.ty, scale, main.width, main.height], compactSceneValue) : '';
+  };
+  /** 畫面（主畫布）現在是不是「不含整體」的樣子；不是就照常畫一次（拖滑桿只有第一格要畫，之後每格只跑 GPU） */
+  const ensureMainUnder = (scale: number, force = false) => {
+    const main = canvasRef.current;
+    if (!main || !photoRegionRef.current) return false;
+    const key = mainViewKey(main, scale);
+    if (force || !key || mainUnderKey.current !== key) {
+      stabilityCrumb(`放大整體：畫底下那層 ${main.width}×${main.height}`, mainUnderKey.current !== key);
+      renderSceneUnderGlobal(main, scale, false);
+      forgetPhotoFxSource(main); markDirectSource(main);
+      mainUnderKey.current = force ? '' : mainViewKey(main, scale);
     }
-    return win;
+    return true;
   };
   /** 照片那一塊（所有格子合起來的範圍）佔整個拼圖的比例（0～1）。放大中、整體有空間特效時，蓋上去的那層和正式畫面都只到這裡 */
   const globalPhotoClip = (sC: number) => {
@@ -6294,42 +6281,110 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const clamp = (v: number) => Math.max(0, Math.min(1, v));
     return { l: clamp(Math.min(x0, x1) / cw), t: clamp(Math.min(y0, y1) / ch), r: clamp(Math.max(x0, x1) / cw), b: clamp(Math.max(y0, y1) / ch) };
   };
-  /** 放大中、整體有空間特效（柔光、暗角、模糊…要看整張圖）：畫面那一塊照常畫好（不含整體那一層），
-      再把「拼好整張、套好特效」的那張對應的那一塊直接貼上去。跟拖滑桿時蓋在上面那層是同一張圖、同一個對應，
-      放手時不會偏、不會變糊（以前是切成一格一格、取整數大小再貼回去，跟拖著時差零點幾到一兩個像素） */
-  const drawGlobalOverWindow = (main: HTMLCanvasElement, scale: number, G: HTMLCanvasElement, sC: number) => {
-    stabilityCrumb(`放大整體特效 ${G.width}×${G.height}→${main.width}×${main.height}`);
-    renderSceneUnderGlobal(main, scale, false);
-    blitGlobalWindow(main, main, G, sC);
-  };
-  /** 把套好特效的整張 G 對應「畫面那一塊」（main 的位置）的部分畫進 target（跟 main 一樣大），只畫照片範圍 */
-  const blitGlobalWindow = (target: HTMLCanvasElement, main: HTMLCanvasElement, G: HTMLCanvasElement, sC: number) => {
-    const g = get2dWide(target), c = globalPhotoClip(sC);
-    if (!g || !c) return false;
+  /** 畫面那一塊在整個拼圖裡的位置：畫布 1 像素 = 整個拼圖的 wf/main.width（主畫布的 left/top/width/height 是拼圖的百分比） */
+  const mainWindowMap = (main: HTMLCanvasElement) => {
     const st = main.style, pl = (v: string) => (parseFloat(v) || 0) / 100;
     const wf = pl(st.width) || 1, hf = pl(st.height) || 1, lf = st.left.endsWith('%') ? pl(st.left) : 0, tf = st.top.endsWith('%') ? pl(st.top) : 0;
-    /* 畫布 1 像素 = 整個拼圖的 wf/main.width；G 蓋滿整個拼圖 */
-    const fx = (f: number) => (f - lf) / wf * main.width, fy = (f: number) => (f - tf) / hf * main.height;
-    g.save();
-    g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
-    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
-    g.beginPath(); g.rect(fx(c.l), fy(c.t), fx(c.r) - fx(c.l), fy(c.b) - fy(c.t)); g.clip();
-    g.drawImage(G, 0, 0, G.width, G.height, fx(0), fy(0), fx(1) - fx(0), fy(1) - fy(0));
-    g.restore();
+    return { wf, hf, lf, tf, fx: (f: number) => (f - lf) / wf * main.width, fy: (f: number) => (f - tf) / hf * main.height };
+  };
+  /** 把整體的結果直接蓋在畫面上（不抄）。濾鏡：跟畫面一樣大、同一個位置；空間特效：蓋滿整個拼圖、只露出照片那一塊 */
+  const presentWindowOverlay = (G: HTMLCanvasElement, kind: 'colour' | 'spatial', sC?: number) => {
+    const main = canvasRef.current;
+    if (!main?.parentElement) return false;
+    if (G.isConnected && G !== globalOverlay.current) return false;
+    const prev = globalOverlay.current;
+    if (prev && prev !== G) { prev.style.display = 'none'; prev.remove(); }
+    if (kind === 'colour') placeOverMain(G, main);
+    else {
+      const c = sC ? globalPhotoClip(sC) : null;
+      if (!c) return false;
+      const pc = (v: number) => `${(v * 100).toFixed(4)}%`;
+      G.style.cssText = `position:absolute;left:0px;top:0px;width:100%;height:100%;z-index:2;pointer-events:none;clip-path:inset(${pc(c.t)} ${pc(1 - c.r)} ${pc(1 - c.b)} ${pc(c.l)})`;
+    }
+    G.style.display = '';
+    if (!G.isConnected) main.parentElement.append(G);
+    globalOverlay.current = G;
+    winOverlay.current = { kind, G, sC };
+    ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).frames++;
     return true;
   };
-  /** 正式畫：先把畫面那一塊照常畫好（不含整體那一層），再原地套整體的濾鏡／調節（存檔也是這樣原地套，所以預覽跟成品一致） */
-  const renderWindowFx = (main: HTMLCanvasElement, scale: number, gfx: PhotoFx) => {
-    renderSceneUnderGlobal(main, scale, false);
-    const out = (globalOut.current ??= document.createElement('canvas'));
-    forgetPhotoFxSource(main); markDirectSource(main);
+  /** 把蓋著的那層畫進畫面（拿掉之前用）：濾鏡 1:1 抄一次；空間特效把對應的那一塊畫上去（手停下來後會再補清楚） */
+  const bakeWindowOverlay = () => {
+    const w = winOverlay.current, main = canvasRef.current;
+    if (!w || !main || !mainUnderKey.current) return;
+    const g = get2dWide(main);
+    if (!g) return;
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1;
     try {
-      /* liveStrength：跟拖滑桿時蓋在上面那層同一種算法，放手換回正式畫面時逐像素一樣 */
-      const G = applyPhotoFx(main, main.width, main.height, gfx, { gpuSurface: true, out, liveStrength: true });
-      const g = get2dWide(main);
-      if (g) { g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'copy'; g.drawImage(G, 0, 0); g.restore(); }
-    } finally { releasePhotoFxReadbacks(main); forgetPhotoFxSource(main); }
-    globalLast.current = null;
+      if (w.kind === 'colour') { if (w.G.width === main.width && w.G.height === main.height) { g.globalCompositeOperation = 'copy'; g.drawImage(w.G, 0, 0); } }
+      else if (w.sC) {
+        const c = globalPhotoClip(w.sC), m = mainWindowMap(main);
+        if (c) {
+          g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+          g.beginPath(); g.rect(m.fx(c.l), m.fy(c.t), m.fx(c.r) - m.fx(c.l), m.fy(c.b) - m.fy(c.t)); g.clip();
+          g.drawImage(w.G, 0, 0, w.G.width, w.G.height, m.fx(0), m.fy(0), m.fx(1) - m.fx(0), m.fy(1) - m.fy(0));
+        }
+      }
+    } finally { g.restore(); }
+    mainUnderKey.current = '';
+    releasePhotoFxReadbacks(main); forgetPhotoFxSource(main);
+  };
+  /** 空間特效、放大中：用「拼好的那張 → 套好特效」學到的局部關係（導向上採樣，跟存大圖同一套），套在畫面本身的解析度上。
+      只算畫面看得到的照片那一塊；拼好的那張只取對應的那一塊來學，所以放大越多反而越快 */
+  const sharpenSpatialWindow = (main: HTMLCanvasElement, comp: HTMLCanvasElement, G: HTMLCanvasElement, sC: number) => {
+    const c = globalPhotoClip(sC), g = get2dWide(main);
+    if (!c || !g) return false;
+    const m = mainWindowMap(main);
+    const X0 = Math.max(0, Math.round(m.fx(c.l))), X1 = Math.min(main.width, Math.round(m.fx(c.r)));
+    const Y0 = Math.max(0, Math.round(m.fy(c.t))), Y1 = Math.min(main.height, Math.round(m.fy(c.b)));
+    const W = X1 - X0, H = Y1 - Y0;
+    if (W < 4 || H < 4 || W * H > 16_000_000) return false;
+    const sx = (m.lf + X0 / main.width * m.wf) * comp.width, sy = (m.tf + Y0 / main.height * m.hf) * comp.height;
+    const sw = W / main.width * m.wf * comp.width, sh = H / main.height * m.hf * comp.height;
+    const pw = Math.max(2, Math.round(sw)), ph = Math.max(2, Math.round(sh));
+    stabilityCrumb(`放大整體特效補清楚 ${W}×${H}←${pw}×${ph}`);
+    const crop = (src: HTMLCanvasElement) => {
+      const cv = document.createElement('canvas'); cv.width = pw; cv.height = ph;
+      const cg = get2dWide(cv, { willReadFrequently: true })!;
+      cg.imageSmoothingEnabled = true; cg.imageSmoothingQuality = 'high';
+      cg.drawImage(src, sx, sy, sw, sh, 0, 0, pw, ph);
+      const d = cg.getImageData(0, 0, pw, ph).data;
+      cv.width = cv.height = 0;
+      return d;
+    };
+    const D = crop(comp), P = crop(G);
+    const T = buildTransfer(P, D, pw, ph);
+    const STRIP = Math.max(8, Math.min(256, Math.floor(1_000_000 / W)));
+    for (let y0 = 0; y0 < H; y0 += STRIP) {
+      const rows = Math.min(STRIP, H - y0);
+      const img = g.getImageData(X0, Y0 + y0, W, rows);
+      const d = img.data, alpha = new Uint8ClampedArray(W * rows);
+      for (let i = 0; i < alpha.length; i++) alpha[i] = d[i * 4 + 3];
+      applyStrip(T, d, W, H, y0, rows);
+      for (let i = 0; i < alpha.length; i++) d[i * 4 + 3] = alpha[i];
+      g.putImageData(img, X0, Y0 + y0);
+    }
+    return true;
+  };
+  /** 手停下來一下：把蓋著的那層正式畫進畫面、拿掉那層。手指還在畫面／滑桿上就再等 */
+  const scheduleWindowBake = () => {
+    if (winBakeTimer.current) clearTimeout(winBakeTimer.current);
+    const want = winOverlay.current, key = mainUnderKey.current;
+    const comp = globalComp.current, last = globalLast.current;
+    winBakeTimer.current = window.setTimeout(function run() {
+      winBakeTimer.current = 0;
+      const main = canvasRef.current;
+      if (!main || winOverlay.current !== want || !want || mainUnderKey.current !== key || !key || globalOverlay.current !== want.G) return;
+      if (viewPinchRef.current || performance.now() < wheelUntilRef.current || regionSliderHeld.current || sliderHeld() || globalSettle.current || imageExportInProgress.current) {
+        winBakeTimer.current = window.setTimeout(run, WIN_BAKE_MS); return;
+      }
+      if (want.kind === 'spatial' && want.sC && comp && globalComp.current === comp && last && globalLast.current === last && last.G === want.G) {
+        let ok = false;
+        try { ok = sharpenSpatialWindow(main, comp.canvas, want.G, want.sC); } catch { ok = false; }
+        if (ok) { mainUnderKey.current = ''; releasePhotoFxReadbacks(main); forgetPhotoFxSource(main); hideGlobalOverlay(false); return; }
+      }
+      hideGlobalOverlay(true);
+    }, WIN_BAKE_MS);
   };
   const hashKey = (t: string) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
   const renderToCanvas = useCallback((targetCanvas: HTMLCanvasElement, renderScale: number = 1, previewCapture = false) => {
@@ -6338,6 +6393,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (imageExportInProgress.current && (targetCanvas === canvasRef.current || previewCapture)) return;
     const region = photoRegionRef.current;
     const gfx = simple && !globalInner.current && imageState && region?.globalFx && hasPhotoFx(region.globalFx as PhotoFx) ? region.globalFx as PhotoFx : null;
+    /* 放大時蓋在畫面上的那層：這次不是放大＋整體的畫法（縮回原大小、整體拿掉…），畫面要整張重畫，那層直接拿掉 */
+    if (winOverlay.current && targetCanvas === canvasRef.current && !previewCapture && !globalInner.current && (!gfx || viewTRef.current.k <= 1)) hideGlobalOverlay(false);
     if (!gfx || !imageState || !region) return renderScene(targetCanvas, renderScale, previewCapture);
     const mainLike = targetCanvas === canvasRef.current || previewCapture;
     /* 存檔：直接把整張拼圖畫進成品畫布（不另外拼一張、不切格子），再在原地套整體那一層。
@@ -6380,9 +6437,18 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        這條每一格只是「照常畫看得到的那一塊＋GPU 套一次濾鏡」，跟沒套濾鏡時縮放的成本差一次 GPU */
     /* 縮放手勢中不走這條：每一格畫面那一塊的大小都在變，GPU 那邊每格都要重新配置一次畫面大小的貼圖，
        iPhone 上記憶體一下子堆上去、網頁程序被系統收掉（實機：放大後的四項全部在捏合時被關）。手勢中沿用拼好的那張，放開再畫清楚 */
-    if (targetCanvas === canvasRef.current && !previewCapture && viewTRef.current.k > 1 && !zooming && colourOnlyFx(gfx)) {
+    const zoomMain = targetCanvas === canvasRef.current && !previewCapture && viewTRef.current.k > 1;
+    /* 縮放手勢中也走這條：畫面那一塊的畫布大小是一級一級（256 的倍數）長的，手勢中幾乎不重新配置；而且結果直接蓋上去、不抄回畫布 */
+    if (zoomMain && colourOnlyFx(gfx)) {
       stabilityCrumb(`放大整體濾鏡 ${targetCanvas.width}×${targetCanvas.height}`);
-      renderWindowFx(targetCanvas, renderScale, gfx);
+      if (winBakeTimer.current) { clearTimeout(winBakeTimer.current); winBakeTimer.current = 0; }
+      ensureMainUnder(renderScale, true);
+      mainUnderKey.current = mainViewKey(targetCanvas, renderScale);
+      const out = (globalOut.current ??= document.createElement('canvas'));
+      const G = applyPhotoFx(targetCanvas, targetCanvas.width, targetCanvas.height, gfx, { cacheSource: true, gpuSurface: true, out, liveStrength: true });
+      if (presentWindowOverlay(G, 'colour')) scheduleWindowBake();
+      else { winOverlay.current = null; mainUnderKey.current = ''; }
+      globalLast.current = null;
       return;
     }
     const key = baseKey + '|' + sC;
@@ -6433,8 +6499,13 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (!reuse) releasePhotoFxReadbacks(comp.canvas);
     if (!stale) globalLast.current = { key: gKey, G };
     if (!reuse) { const q = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }); q.frames++; }
-    if (targetCanvas === canvasRef.current && !previewCapture && viewTRef.current.k > 1) {
-      drawGlobalOverWindow(targetCanvas, renderScale, G, sC);
+    if (zoomMain) {
+      stabilityCrumb(`放大整體特效 ${G.width}×${G.height}→${targetCanvas.width}×${targetCanvas.height}`);
+      if (winBakeTimer.current) { clearTimeout(winBakeTimer.current); winBakeTimer.current = 0; }
+      ensureMainUnder(renderScale, true);
+      mainUnderKey.current = mainViewKey(targetCanvas, renderScale);
+      if (presentWindowOverlay(G, 'spatial', sC)) scheduleWindowBake();
+      else { winOverlay.current = null; mainUnderKey.current = ''; }
       return;
     }
     const offsC = layoutGeometry(layout, imageState.baseW * sC, imageState.baseH * sC, maskScaleValue.current, canvasRatio);

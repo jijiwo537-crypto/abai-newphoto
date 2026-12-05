@@ -11,6 +11,7 @@ import { drawCoveredPhoto } from './coveredPhoto';
 import { scenePixelEdge } from './scenePixelGrid';
 import { emptyCellSeparators, SOLID_PLUS_PATH } from './photoCellChrome';
 import { FX_PARAM_DEFAULTS } from './fxParamDefaults';
+import { stabilityCrumb } from './stability';
 import { isImgShaped } from './gridShapePaint';
 import { fontEpoch } from './fonts';
 import { isTextHole, holeGlyph, glyphInk, patternPathBounds } from './holeShapes';
@@ -196,6 +197,10 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
                第一下拖濾鏡／調節滑桿（柔光ll 第一次要編十幾段顯示卡程式），預覽就卡住一下 */
             void (async()=>{while(adjustSubRef.current!=='effect'||activeTabRef.current!=='objedit'){await new Promise(r=>setTimeout(r,300));if(regionSpatial.current!==prepared||leavingRef.current)return;}})().then(()=>awaitPhotoIdle()).then(async()=>{
               if(regionSpatial.current!==prepared||leavingRef.current||!regionColourActive.current)return;
+              /* 大照片（App 裡幾張加起來 2400 萬像素以上，例如三張 RAW）：預熱只是讓第一次點特效快一點，
+                 但它在畫面外配置的 GPU 貼圖要好幾百 MB，正好撞上使用者點的第一個特效（實機：三張 RAW 一點柔光網頁就被系統收掉）。不預熱 */
+              if(isLargeNativePhotoRegion?.())return;
+              stabilityCrumb(`照片特效預熱 ${iw}×${ih}`,true);
               warmPhotoFxSurface(prepared.input,'fxMosaic',prepared.scene);
               // 只編譯的預檢抓不到第一次真正上傳貼圖、配置池的成本，所以在畫面外預熱實際的來源和合成器；
               // 這裡不會對使用者的照片套任何特效。只有在這張空間畫布「從沒」顯示過時才在畫面外配置、上傳；

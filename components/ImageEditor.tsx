@@ -40,6 +40,7 @@ import { buildTransfer, exportFullRes, workingResUrl } from '../utils/fullResExp
 import { LUT_DEFAULT_AMOUNT, lutDefaultAmount, lutMaxAmount } from '../utils/photoFx';
 import { setLutCap } from '../utils/effectControlValues';
 import { GLOW_FX_IDS, hasGlow, glowSig, stripGlow, pickGlow } from '../utils/glowFx';
+import { stabilityCrumb } from '../utils/stability';
 import { isIdentityCurve, boundedCurvePath } from '../utils/editorCurveGeometry';
 import { loadCachedLut, saveCachedLut } from '../utils/lutStore';
 import {repairLutAtlas,needsLutAtlasRepair,LUT_ATLAS_REPAIR_REVISION} from '../utils/lutAtlasRepair';
@@ -8640,13 +8641,21 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     if (!out) return encodeAndFree(await renderOneCanvas(img, snap, MOBILE_MAX_PIXELS), type, quality);
     if (!big) return encodeAndFree(await renderOneCanvas(img, snap), type, quality);
     const keep: { data: Uint8ClampedArray | null } = { data: null };
-    const proc = await renderOneCanvas(img, snap, undefined, keep);
+    /* 柔光、光暈、漏光、模糊、發光這類「整片暈開」的效果：在 400 萬像素上算就夠（導向上採樣套回原尺寸時，
+       細節從原圖來、暈開的光從工作圖來），記憶體比 800 萬像素少一半。實機：真實 RAW 套 F3＋柔光存檔，
+       800 萬像素工作圖加上柔光那幾張 GPU 圖層，網頁被系統收掉。顆粒、低保真、色散這類細紋理的仍然用 800 萬 */
+    const sp = snap.params;
+    const softOnly = (!!sp.soft || !!sp.fringeIntensity || !!sp.leakOpacity || !!sp.blur || hasGlow(sp)) && !hasActiveFx(sp) && !sp.grain && !sp.colorNoise2 && !sp.sharpen;
+    const workPx = softOnly ? 4_000_000 : undefined;
+    stabilityCrumb(`存檔：算成品 ${out!.w}×${out!.h}${workPx ? '（工作圖 400 萬）' : ''}`, true);
+    const proc = await renderOneCanvas(img, snap, workPx, keep);
     const D = keep.data; keep.data = null;
     const pw = proc.width, ph = proc.height;
     const P = proc.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, pw, ph).data;
     if (!D || D.length !== P.length) return encodeAndFree(proc, type, quality);
     proc.width = proc.height = 0;
     const T = buildTransfer(P, D, pw, ph);
+    stabilityCrumb(`存檔：套回原尺寸 ${pw}×${ph}→${out!.w}×${out!.h}`, true);
     const url = await exportFullRes({
       W: out!.w, H: out!.h,
       drawStrip: (ctx, y0) => {
@@ -9404,6 +9413,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                   let tLoad = 0, tMask = 0;
                   const { img, made, rawFull } = await webPhase(async () => {
                     const tl0 = performance.now();
+                    if (ri) stabilityCrumb('存檔：RAW 沖原尺寸', true);
                     const rawFull = ri ? await rawFullFor(ri, p) : null;
                     rawFullPath = rawFull ? nativePathOf(rawFull) : undefined;
                     const img = rawFull ? await loadImg(rawFull) : await loadFullImg(srcs[i], i === safeIdx ? fullOrNull(originalImgRef.current) : null);

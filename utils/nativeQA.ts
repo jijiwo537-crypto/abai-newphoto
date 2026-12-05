@@ -231,11 +231,17 @@ async function backHome() {
 }
 /** 手機現在還能用多少記憶體（MB）；拿不到回 '?' */
 async function memMB() {
-  try { const p = await nativePlugin<{ beat(o: { where: string }): Promise<{ availableMB: number }> }>('Stability'); return p ? (await p.beat({ where: '壓力測試' })).availableMB : '?'; } catch { return '?'; }
+  try {
+    const p = await nativePlugin<{ beat(o: { where: string }): Promise<{ availableMB: number }> }>('Stability');
+    /* 量記憶體也是一次回報：帶上最後動作，不然閃退前最後一次回報常常只剩「壓力測試」，看不出死在哪一步 */
+    const { lastStabilityCrumb } = await import('./stability');
+    const c = lastStabilityCrumb();
+    return p ? (await p.beat({ where: '壓力測試' + (c ? `｜最後動作：${c}` : '') })).availableMB : '?';
+  } catch { return '?'; }
 }
 async function scenarioStress(rounds = 8) {
-  const { stabilityLog } = await import('./stability');
-  const note = (m: string) => { log(m); stabilityLog('壓力測試：' + m); };
+  const { stabilityLog, stabilityCrumb } = await import('./stability');
+  const note = (m: string) => { log(m); stabilityLog('壓力測試：' + m); stabilityCrumb('測試：' + m, true); };
   note(`開始，共 ${rounds} 輪`);
   (window as any).__abaiQAExitAnswer = 'discard';
   const photos: File[] = []; for (let i = 0; i < 5; i++) photos.push(await makeBigPhoto(i));
@@ -644,8 +650,8 @@ const passedSave = (m: Record<string, { fp: string; at: number }>) => { try { lo
 
 async function scenarioPro(run: string) {
   trackCanvases();
-  const { stabilityLog } = await import('./stability');
-  const note = (m: string) => { log(m); stabilityLog('專業測試：' + m); };
+  const { stabilityLog, stabilityCrumb } = await import('./stability');
+  const note = (m: string) => { log(m); stabilityLog('專業測試：' + m); stabilityCrumb('測試：' + m, true); };
   const rounds = Math.max(1, Math.min(10, Number(run.split('-')[1]) || 1));
   (window as any).__abaiQAExitAnswer = 'discard';
   let st = proLoad();
