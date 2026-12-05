@@ -31,6 +31,7 @@
 
 import Foundation
 import CoreImage
+import ImageIO
 import UIKit
 import simd
 
@@ -71,7 +72,9 @@ struct ABAIRawParams: Equatable {
 struct ABAIRawDefaults {
     var sharp: Float = 0, luma: Float = 0, color: Float = 0
     init(_ f: CIRAWFilter) {
-        if f.isSharpnessSupported { sharp = f.sharpnessAmount }
+        /* iPhone 自己拍的 RAW（含 ProRAW）：銳化的起點是 0（使用者要的「拍出來不銳化」，跟相機成品一致）；
+           滑桿往右照樣可以加銳化。其他相機的 RAW 照系統預設 */
+        if f.isSharpnessSupported { sharp = f.isAppleCameraRaw ? 0 : f.sharpnessAmount }
         if f.isLuminanceNoiseReductionSupported { luma = f.luminanceNoiseReductionAmount }
         if f.isColorNoiseReductionSupported { color = f.colorNoiseReductionAmount }
     }
@@ -731,5 +734,14 @@ final class ABAIRawSession {
         let out = ABAIImageCore.newFileURL(ext: "jpg")
         try data.write(to: out)
         return out
+    }
+}
+
+extension CIRAWFilter {
+    /// 這張 RAW 是不是 iPhone／Apple 相機拍的（看拍攝資訊裡的廠牌）
+    var isAppleCameraRaw: Bool {
+        let tiff = properties[kCGImagePropertyTIFFDictionary as String] as? [AnyHashable: Any]
+        let make = tiff?[kCGImagePropertyTIFFMake as String] as? String
+        return make?.trimmingCharacters(in: .whitespaces).lowercased() == "apple"
     }
 }

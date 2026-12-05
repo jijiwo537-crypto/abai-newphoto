@@ -77,6 +77,8 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
     private var proRAW = false
     private var pendingCapture: CAPPluginCall?
     private var captured: [String: Any] = [:]
+    /// 這一張使用者有沒有要 RAW（沒要的話，沖完不銳化的成品就把 RAW 刪掉）
+    private var rawWanted = false
     private var interaction: UIInteraction?
     private var lastFrame = CFAbsoluteTimeGetCurrent()
 
@@ -567,7 +569,11 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
             let hevc = self.photoOutput.availablePhotoCodecTypes.contains(.hevc)
             let processed: [String: Any] = [AVVideoCodecKey: hevc ? AVVideoCodecType.hevc : AVVideoCodecType.jpeg]
             let settings: AVCapturePhotoSettings
-            if wantRaw, let raw = self.rawFormat() {
+            /* 不銳化的成品：系統處理好的照片（HEIC／JPEG）一定經過相機晶片的銳化，而且沒有 API 可以關。
+               所以只要這顆鏡頭能拍 ProRAW，就一律同時拍一張 RAW，成品改由 RAW 沖出來、銳化設成 0
+               （降噪、Smart HDR 的多張合成、色調都照蘋果的預設）。使用者沒開 RAW 時，沖完就把 RAW 刪掉 */
+            self.rawWanted = wantRaw
+            if let raw = self.rawFormat() {
                 settings = AVCapturePhotoSettings(rawPixelFormatType: raw, processedFormat: processed)
             } else {
                 settings = AVCapturePhotoSettings(format: processed)
@@ -577,7 +583,7 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
                原相機、專業相機 App 都這樣）：「照片」App 打開立刻清楚，不會灰一下、也不會一直顯示小縮圖。
                以前只指定格式、尺寸交給系統，給的是很小的一張，「照片」App 就一直拿它顯示（看起來很糊、像不同張）。
                尺寸用這一次拍照實際的照片尺寸（相機自己回報支援的），拿不到就不內嵌（照片 App 自己沖，最多先灰一下） */
-            if settings.rawPhotoPixelFormatType != 0, let codec = settings.availableRawEmbeddedThumbnailPhotoCodecTypes.first {
+            if wantRaw, settings.rawPhotoPixelFormatType != 0, let codec = settings.availableRawEmbeddedThumbnailPhotoCodecTypes.first {
                 var w = 0, h = 0
                 if #available(iOS 16.0, *) { w = Int(settings.maxPhotoDimensions.width); h = Int(settings.maxPhotoDimensions.height) }
                 if w <= 0 || h <= 0, let d = self.device {
@@ -701,18 +707,83 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
 
     public func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
         let call = pendingCapture
-        pendingCapture = nil
         endScreenFlash()
         restoreZoomAfterCapture()
-        if let e = error { call?.reject(e.localizedDescription); return }
-        if captured["path"] == nil, let raw = captured["rawPath"] { captured["path"] = raw }
+        if let e = error {
+            for k in ["path", "rawPath"] { if let p = captured[k] as? String { try? FileManager.default.removeItem(atPath: p) } }
+            captured = [:]; pendingCapture = nil
+            call?.reject(e.localizedDescription); return
+        }
         if let r = captureDiag["raw"], let p = captureDiag["processed"] {
             var zsl = "?"
             if #available(iOS 17.0, *) { zsl = output.isZeroShutterLagEnabled ? "開" : "關" }
             StabilityPlugin.write("拍照：成品 \(p.1)、RAW \(r.1)，兩張畫面相差 \(Int(((r.0 - p.0) * 1000).rounded())) 毫秒（正數＝RAW 比較晚），零延遲快門\(zsl)，鏡頭倍率 \(String(format: "%.2f", Double(self.device?.videoZoomFactor ?? 0)))")
         }
         captureDiag = [:]
-        call?.resolve(captured)
+        var result = captured
+        let keepRaw = rawWanted
+        captured = [:]
+        /* 沖不銳化成品（約 0.5～1 秒）：放到背景做；做完才放行下一張（同時只有一張在沖，記憶體尖峰不疊加） */
+        DispatchQueue.global(qos: .userInitiated).async {
+            autoreleasepool {
+                if let rawPath = result["rawPath"] as? String, let procPath = result["path"] as? String {
+                    let t0 = CACurrentMediaTime()
+                    if let out = Self.developUnsharpened(raw: URL(fileURLWithPath: rawPath), processed: URL(fileURLWithPath: procPath)) {
+                        try? FileManager.default.removeItem(atPath: procPath)
+                        result["path"] = out.path
+                        if let s = ABAIImageCore.pixelSize(of: out) { result["width"] = Int(s.width); result["height"] = Int(s.height) }
+                        StabilityPlugin.write("拍照：成品由 RAW 沖出（不銳化），\(Int((CACurrentMediaTime() - t0) * 1000))ms")
+                    } else {
+                        StabilityPlugin.write("拍照：RAW 沖不出不銳化成品，改用系統處理好的那張")
+                    }
+                    if !keepRaw { try? FileManager.default.removeItem(atPath: rawPath); result["rawPath"] = nil }
+                }
+                if result["path"] == nil, let raw = result["rawPath"] { result["path"] = raw }
+            }
+            self.sessionQueue.async {
+                self.pendingCapture = nil
+                call?.resolve(result)
+            }
+        }
+    }
+
+    /// 從 ProRAW 沖出「不銳化」的成品：銳化 0，其他（降噪、色調、多張合成、鏡頭校正）照蘋果預設；
+    /// 一般亮度（SDR，不留 HDR 亮部、不寫增益圖）；尺寸、方向、拍攝資訊跟系統那張一樣。
+    /// 任何一項對不上就回 nil，呼叫端改用系統處理好的那張
+    static func developUnsharpened(raw: URL, processed: URL) -> URL? {
+        guard let f = CIRAWFilter(imageURL: raw), let target = ABAIImageCore.pixelSize(of: processed),
+              target.width > 0, target.height > 0 else { return nil }
+        if f.isSharpnessSupported { f.sharpnessAmount = 0 }
+        f.extendedDynamicRangeAmount = 0
+        let native = f.nativeSize
+        let longNative = max(native.width, native.height), longTarget = max(target.width, target.height)
+        /* RAW 比成品小（例如成品是超解析變焦放大的）：不要把照片變小，用系統那張 */
+        guard longNative >= longTarget * 0.99 else { return nil }
+        f.scaleFactor = Float(min(1, longTarget / longNative))
+        guard var image = f.outputImage, image.extent.width > 1, image.extent.height > 1 else { return nil }
+        /* 方向要跟系統那張一致（RAW 引擎已經照拍攝方向轉正）；比例差太多代表裁切不同，不用 */
+        let a = image.extent.width / image.extent.height, b = target.width / target.height
+        guard abs(a - b) / b < 0.02 else { return nil }
+        image = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
+        if abs(image.extent.width - target.width) >= 1 || abs(image.extent.height - target.height) >= 1 {
+            image = image.transformed(by: CGAffineTransform(scaleX: target.width / image.extent.width, y: target.height / image.extent.height))
+                .cropped(to: CGRect(x: 0, y: 0, width: target.width, height: target.height))
+        }
+        /* 拍攝資訊（時間、鏡頭、位置…）照抄系統那張；像素已經轉正，方向標成 1 */
+        if let src = CGImageSourceCreateWithURL(processed as CFURL, nil),
+           var props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any] {
+            props[kCGImagePropertyOrientation as String] = 1
+            if var tiff = props[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
+                tiff[kCGImagePropertyTIFFOrientation as String] = 1; props[kCGImagePropertyTIFFDictionary as String] = tiff
+            }
+            for k in [kCGImagePropertyPixelWidth, kCGImagePropertyPixelHeight, kCGImagePropertyDepth] { props[k as String] = nil }
+            image = image.settingProperties(props)
+        }
+        let heic = processed.pathExtension.lowercased() == "heic"
+        guard let data = try? ABAIImageCore.encode(image, format: heic ? .heic : .jpeg, quality: 0.92) else { return nil }
+        let out = ABAIImageCore.newFileURL(ext: heic ? "heic" : "jpg")
+        do { try data.write(to: out) } catch { return nil }
+        return out
     }
 
     // MARK: 變焦、對焦、曝光、濾鏡

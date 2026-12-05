@@ -404,6 +404,8 @@ public class RawDecodePlugin: CAPPlugin, CAPBridgedPlugin {
                 if let t = temperature { filter.neutralTemperature = Float(t) }
                 if let t = tint { filter.neutralTint = Float(t) }
                 filter.isGamutMappingEnabled = true
+                /* iPhone 拍的 RAW 不銳化（跟相機成品、RAW 存檔同一個起點） */
+                if filter.isAppleCameraRaw && filter.isSharpnessSupported { filter.sharpnessAmount = 0 }
                 /* 預覽：在解碼時就縮小（比解完整張再縮快很多） */
                 let native = filter.nativeSize
                 if maxPixel > 0, native.width > 0, native.height > 0 {
@@ -445,6 +447,7 @@ public class RawDecodePlugin: CAPPlugin, CAPBridgedPlugin {
         filter.isDraftModeEnabled = false          // 要完整畫質，不要草稿模式
         filter.boostAmount = 1.0                   // 1.0 ＝ 照相機的階調，0 ＝ 完全線性
         filter.isGamutMappingEnabled = true        // 超出色域的顏色壓回來，不要斷階
+        if filter.isAppleCameraRaw && filter.isSharpnessSupported { filter.sharpnessAmount = 0 }   // iPhone 拍的 RAW 不銳化
 
         guard let output = filter.outputImage else { throw RawError.renderFailed }
         let extent = output.extent
