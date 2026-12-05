@@ -12,7 +12,7 @@ import { hsvToHex, hexToHsv } from '../utils/hsv';
 import { canvasToUrl, revokeUrl, revokeUrlsLater } from '../utils/blobUrl';
 import { nativeImage } from '../utils/nativeImage';
 import { isNative } from '../utils/isNative';
-import { stabilityLog } from '../utils/stability';
+import { stabilityLog, stabilityCrumb } from '../utils/stability';
 import { exportTiled, lastTiledFailure, TILE_MAX_SIDE, type InspectTiledOriginal } from '../utils/tiledExport';
 import { frameBudgetOk, runMeasured } from '../utils/frameBudget';
 import { isMobileDevice, MOBILE_MAX_PIXELS } from '../utils/exportLimits';
@@ -244,6 +244,8 @@ const MAX_PREVIEW_PIXELS = 56_000_000;
    這是「畫質」唯一的旋鈕，而且從頭到尾只有這一個數字 ——
    下面所有跟倍率有關的計算都引用它，所以任何縮放倍率下的銳利度都一致。 */
 const SUPERSAMPLE = 1.8;
+/** 放大中、整體有空間特效時，拼整張的那張最多幾個像素（見 renderToCanvas） */
+const ZOOM_COMP_PIXELS = 5_000_000;
 /** 拖整體那一層時，手停下來多久才正式重畫。測試可以拉長（__abaiGlobalSettleMs），手還按著時截圖比對「拖動中」跟「放手後」 */
 const globalSettleMs = () => Number((globalThis as any).__abaiGlobalSettleMs) || 280;
 /* 照片一開始做多大（長邊，見 utils/photoTiers）。之後依實際需要（成品＋預覽放大）自動換更清楚的：
@@ -6274,6 +6276,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const v = viewTRef.current;
     const key = JSON.stringify([globalSceneKey(region, imageTransform), v.k, v.tx, v.ty, scale, main.width, main.height], compactSceneValue);
     if (recompose || globalWinKey.current !== key || win.width < 2) {
+      stabilityCrumb(`放大拖滑桿：畫那一塊 ${main.width}×${main.height}`, globalWinKey.current !== key);
       const tW0 = performance.now();
       renderSceneUnderGlobal(win, scale, true);
       { const gs = ((globalThis as any).__globalCompStats ||= { render: [], fx: [] }); (gs.liveRender ||= []).push(performance.now() - tW0); }
@@ -6295,6 +6298,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       再把「拼好整張、套好特效」的那張對應的那一塊直接貼上去。跟拖滑桿時蓋在上面那層是同一張圖、同一個對應，
       放手時不會偏、不會變糊（以前是切成一格一格、取整數大小再貼回去，跟拖著時差零點幾到一兩個像素） */
   const drawGlobalOverWindow = (main: HTMLCanvasElement, scale: number, G: HTMLCanvasElement, sC: number) => {
+    stabilityCrumb(`放大整體特效 ${G.width}×${G.height}→${main.width}×${main.height}`);
     renderSceneUnderGlobal(main, scale, false);
     blitGlobalWindow(main, main, G, sC);
   };
@@ -6357,6 +6361,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        （iPhone 上套發光類特效一格 55～87ms，拖無縫只剩 18fps） */
     const level = Math.pow(Math.SQRT2, Math.ceil(Math.log2(Math.max(1e-3, need)) * 2 - 1e-6));
     let sC = Math.min(level, 4096 / Math.max(1, g1.cw, g1.ch));
+    /* 放大中拼整張（空間特效要看整張圖）：最多約 500 萬像素。以前跟著放大倍率長到 4096 見方（1260 萬像素），
+       柔光一套要好幾張這麼大的圖層，實機網頁程序直接被系統收掉 */
+    if (mainLike && viewTRef.current.k > 1) sC = Math.min(sC, Math.sqrt(ZOOM_COMP_PIXELS / Math.max(1, g1.cw * g1.ch)));
     const baseKey = globalSceneKey(region, t);
     /* 放大縮小的手勢中：解析度跨級也不重拼整張（重拼＝整張再畫一次＋重套整體設定，就是「縮放超級卡」）。
        沿用現在這一張，手放開、閒下來之後才換成更清楚的那一級 */
@@ -6371,7 +6378,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        又被 4096 夾住，放大多了反而糊。畫面那一塊永遠只有螢幕大小，而且就是畫面本身的解析度 —— 不糊、不跳。
        縮放手勢中也走這條：沿用縮放前拼好的那張的話，放大到 3 倍就是把小圖拉大 3 倍（手勢中糊、放手才清楚、還會小跳一下）。
        這條每一格只是「照常畫看得到的那一塊＋GPU 套一次濾鏡」，跟沒套濾鏡時縮放的成本差一次 GPU */
-    if (targetCanvas === canvasRef.current && !previewCapture && viewTRef.current.k > 1 && colourOnlyFx(gfx)) {
+    /* 縮放手勢中不走這條：每一格畫面那一塊的大小都在變，GPU 那邊每格都要重新配置一次畫面大小的貼圖，
+       iPhone 上記憶體一下子堆上去、網頁程序被系統收掉（實機：放大後的四項全部在捏合時被關）。手勢中沿用拼好的那張，放開再畫清楚 */
+    if (targetCanvas === canvasRef.current && !previewCapture && viewTRef.current.k > 1 && !zooming && colourOnlyFx(gfx)) {
+      stabilityCrumb(`放大整體濾鏡 ${targetCanvas.width}×${targetCanvas.height}`);
       renderWindowFx(targetCanvas, renderScale, gfx);
       return;
     }
