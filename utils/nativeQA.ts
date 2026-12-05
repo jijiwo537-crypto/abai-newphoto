@@ -1221,7 +1221,7 @@ async function scenarioPro(run: string) {
         const b = buttons().find(x => (x.textContent || '').includes(name)); if (!b) { lines.push(`✗ 找不到「${name}」`); allOk = false; continue; }
         click(b); await sleep(700);
         const sl = visibleSliders()[0]; if (!sl) { lines.push(`✗ 「${name}」沒有滑桿`); allOk = false; continue; }
-        const q = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] as number[] }); const f0 = q.frames, b0 = q.bakes.length;
+        const q = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] as number[] }); const f0 = q.frames, b0 = q.bakes.length, m0 = (q.main || []).length, w0 = (q.work || []).length;
         const gs = ((globalThis as any).__globalCompStats ||= { render: [] as number[], fx: [] as number[] }); gs.liveRender ||= []; gs.liveFx ||= [];
         const r0 = gs.render.length, x0 = gs.fx.length, lr0 = gs.liveRender.length, lf0 = gs.liveFx.length;
         const rf = ((globalThis as any).__regionFxStats ||= [] as any[]); const rf0 = rf.length;
@@ -1265,7 +1265,9 @@ async function scenarioPro(run: string) {
           !consecutive && Math.abs(mean - 16.7) <= .5;
         const ok = (strictCadence ? meetsCadence : smooth(fl)) && shown >= 40; if (!ok) allOk = false;
         if (strictCadence) lines.push(`（${name}：觸碰到首格 ${cadence.first.toFixed(0)}ms、平均 ${mean.toFixed(2)}ms、掉格 ${missed}/${cadence.frames.length}${consecutive ? '，有連續掉格' : ''}）`);
-        lines.push(`${ok ? '✓' : '✗'} ${name}：${fmt(fl)}；拖 60 格畫面實際換了 ${shown} 次；背景算色表中位 ${bakeMed}ms（${bakes.length} 次）`);
+        const qm = ((q.main || []) as number[]).slice(m0), qw = ((q.work || []) as number[]).slice(w0);
+        const mx = (a: number[]) => a.length ? Math.max(...a).toFixed(0) : '-';
+        lines.push(`${ok ? '✓' : '✗'} ${name}：${fmt(fl)}；拖 60 格畫面實際換了 ${shown} 次；背景算色表中位 ${bakeMed}ms（${bakes.length} 次${qw.length ? `；其中 worker 計算 中位 ${med(qw)}／最慢 ${mx(qw)}ms，主執行緒裝表＋畫 中位 ${med(qm)}／最慢 ${mx(qm)}ms` : ''}）`);
       }
       if (replay?.export) {
         const report = await replay.export();

@@ -208,6 +208,7 @@ export class PhotoSceneColour {
      if(e.data.warmReady)return;
      this.workerBusy=false;
      if(e.data.error){this.failWorker();return;}
+     const mainT0=performance.now();
      if(!e.data.error&&e.data.generation===this.generation&&e.data.key===this.bakeKey(this.latestFx)&&this.ready){
       const gl=this.gl!;gl.useProgram(this.program!);gl.uniform1i(uniformLocation(gl,this.program!,'identity'),0);
       this.installLut(e.data.tex,!!e.data.master,e.data.plain);this.setFilmWeight();this.drawnWeight=Math.pow((this.latestFx.lutAmount??100)/100,2);
@@ -217,7 +218,9 @@ export class PhotoSceneColour {
       gl.drawArrays(gl.TRIANGLES,0,3);this.recordFrame();
       // 還沒顯示（見 draw）：讓擁有者現在用它重畫
       if(this.canvas.style.display==='none')this.onReady?.();
-      {const q=(globalThis as any).__sceneColourStats||((globalThis as any).__sceneColourStats={frames:0,bakes:[] as number[]});q.bakes.push(performance.now()-this.workerStarted);if(q.bakes.length>200)q.bakes.shift();}
+      {const q=(globalThis as any).__sceneColourStats||((globalThis as any).__sceneColourStats={frames:0,bakes:[] as number[]});q.bakes.push(performance.now()-this.workerStarted);if(q.bakes.length>200)q.bakes.shift();
+       /* 主執行緒這邊（裝色表＋畫一次）花多久、worker 裡烤多久：拖滑桿偶爾一格 40ms 時分辨是誰 */
+       (q.main||=[]).push(performance.now()-mainT0);if(q.main.length>200)q.main.shift();(q.work||=[]).push(e.data.bakeMs??0);if(q.work.length>200)q.work.shift();}
       if(import.meta.env.DEV){const jobs=JSON.parse(this.canvas.dataset.colourJobs||'[]');jobs.push({at:performance.now(),bake:e.data.bakeMs,total:performance.now()-this.workerStarted});this.canvas.dataset.colourJobs=JSON.stringify(jobs.slice(-100));}
      }
      this.runWorker();

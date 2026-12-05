@@ -47,6 +47,8 @@ async function shrink(file: Blob): Promise<Blob> {
   const url = URL.createObjectURL(file);
   try {
     const im = await new Promise<HTMLImageElement>((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    /* 先在背景解碼完（decode 不佔主執行緒），下面 drawImage 只剩縮小：不然整張原圖在畫的那一格同步解碼，實機選完參考圖卡 74ms */
+    try { await im.decode(); } catch { /* 解不了就照原本畫的時候解 */ }
     const W = im.naturalWidth, H = im.naturalHeight, k = Math.min(1, LONG / Math.max(W, H));
     const c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.round(H * k));
