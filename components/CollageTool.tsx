@@ -5767,7 +5767,17 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).frames++;
       return true;
     }
-    if (!main || !comp || !comp.sC || viewT.k !== 1 || !main.parentElement || !hasPhotoFx(gfx)) return false;
+    if (!main || !comp || !comp.sC || !main.parentElement || !hasPhotoFx(gfx)) return false;
+    /* 放大中、整體有特效（光暈、暗角、模糊…要看整張圖）：一樣用拼好的那一整張（正式畫面也是用它切的，放手不會變），
+       蓋在整個拼圖的範圍上。拼好的那張要是現在這個畫面的（照片、排版、放大倍率都一樣）才用 */
+    const zoomed = viewTRef.current.k !== 1;
+    if (zoomed) {
+      const region = photoRegionRef.current;
+      if (!region) return false;
+      const fresh = recompose ? comp.viewKey === globalSceneViewKey(imageTransform) && comp.key !== 'stale'
+        : comp.base === globalSceneKey(region, imageTransform);
+      if (!fresh) return false;
+    }
     let src = comp.canvas;
     const audit = (window as typeof window & { __abaiGlobalTileQA?: {
       enabled: boolean; checked: number; mismatch: number; outputMismatch: number; outputChecked: boolean; tiles: number; scissor: boolean; clipped: number; phases?: number[][];
@@ -5783,7 +5793,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const present = (image: HTMLCanvasElement) => {
       if (image.isConnected && image !== globalOverlay.current) return false;
       if (globalOverlay.current && globalOverlay.current !== image) hideGlobalOverlay();
-      placeOverMain(image, main);
+      /* 放大中：拼好的那張是整個拼圖，蓋滿整個拼圖的範圍（畫布那層只是看得到的那一塊） */
+      if (zoomed) image.style.cssText = 'position:absolute;left:0px;top:0px;width:100%;height:100%;z-index:2;pointer-events:none';
+      else placeOverMain(image, main);
       image.style.display = '';
       const stats = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] });
       stats.frames++;
@@ -5802,7 +5814,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const region = photoRegionRef.current; if (!region) return false;
       const keep = region, keepForce = forceFullPreviewRef.current;
       const previous = globalDragState.current;
-      const canPatch = (resident || audit?.enabled) && simple && dirtyIndex >= 0 && !region.seamless && layout !== AROUND &&
+      /* 放大中：拼好的那張很大，每一格整張重畫太慢 —— 只重畫調的那一張照片的範圍（專業測試逐像素驗過跟整張重畫相同） */
+      const canPatch = (resident || audit?.enabled || zoomed) && simple && dirtyIndex >= 0 && !region.seamless && layout !== AROUND &&
         !maskImageState && patternType === 'none' && !objectsRef.current.length;
       const canReuseDrag = canPatch && (!resident || comp.viewKey === globalSceneViewKey(imageTransform)) && previous?.comp === comp && previous.index === dirtyIndex &&
         previous.region.photos.length === keep.photos.length &&
@@ -5946,7 +5959,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
             }
           }
         }
-        if (audit && (canReuseDrag || canReuseScene)) {
+        if ((audit || zoomed) && (canReuseDrag || canReuseScene)) {
           const rect = photoDirtyRect(dirtyIndex, comp.sC, true);
           if (rect) {
             const x = Math.max(0, Math.floor(rect.x)), y = Math.max(0, Math.floor(rect.y));
@@ -5969,10 +5982,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                   ctx.drawImage(tile, x, y);
                 } finally { ctx.restore(); }
                 tiled = true;
-                audit.tiles++;
+                if (audit) audit.tiles++;
                 // Compare the whole scene once, separately from the measured
                 // slider run, including pixels outside the edited photo.
-                if (audit.checked === 0 && audit.mismatch >= 0 && (!audit.scissor || audit.clipped > 0)) {
+                if (audit && audit.checked === 0 && audit.mismatch >= 0 && (!audit.scissor || audit.clipped > 0)) {
                   const reference = document.createElement('canvas');
                   try {
                     renderScene(reference, comp.sC, true);
@@ -6298,9 +6311,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 放大中（畫面只畫看得到的那一塊）、整體設定只有濾鏡／調節（逐像素）：不拼整張，直接在畫面那一塊上套。
        以前放大後拼的那張跟著放大倍率變大（最大 4096 見方、1600 萬像素），拖一格滑桿要把整張重算一次（本機 0.7～1 秒），
        又被 4096 夾住，放大多了反而糊。畫面那一塊永遠只有螢幕大小，而且就是畫面本身的解析度 —— 不糊、不跳。
-       縮放手勢中照舊沿用拼好的那張（不在每一格重算）；手放開才換成這條 */
-    if (targetCanvas === canvasRef.current && !previewCapture && viewTRef.current.k > 1 && colourOnlyFx(gfx)
-      && !(zooming && globalComp.current?.base === baseKey && globalComp.current.sC)) {
+       縮放手勢中也走這條：沿用縮放前拼好的那張的話，放大到 3 倍就是把小圖拉大 3 倍（手勢中糊、放手才清楚、還會小跳一下）。
+       這條每一格只是「照常畫看得到的那一塊＋GPU 套一次濾鏡」，跟沒套濾鏡時縮放的成本差一次 GPU */
+    if (targetCanvas === canvasRef.current && !previewCapture && viewTRef.current.k > 1 && colourOnlyFx(gfx)) {
       renderWindowFx(targetCanvas, renderScale, gfx);
       return;
     }
