@@ -5815,7 +5815,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const keep = region, keepForce = forceFullPreviewRef.current;
       const previous = globalDragState.current;
       /* 放大中：拼好的那張很大，每一格整張重畫太慢 —— 只重畫調的那一張照片的範圍（專業測試逐像素驗過跟整張重畫相同） */
-      const canPatch = (resident || audit?.enabled || zoomed) && simple && dirtyIndex >= 0 && !region.seamless && layout !== AROUND &&
+      const canPatch = (resident || audit?.enabled || (zoomed && !(window as any).__noPatchDBG)) && simple && dirtyIndex >= 0 && !region.seamless && layout !== AROUND &&
         !maskImageState && patternType === 'none' && !objectsRef.current.length;
       const canReuseDrag = canPatch && (!resident || comp.viewKey === globalSceneViewKey(imageTransform)) && previous?.comp === comp && previous.index === dirtyIndex &&
         previous.region.photos.length === keep.photos.length &&
