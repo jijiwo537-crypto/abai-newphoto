@@ -111,6 +111,10 @@ const opticalKeys = new Set(['soft','softThreshold','softRadius','softColor','fr
    照片的色彩結果畫在那裡當貼圖，特效直接讀：每格色彩滑桿不必把原解析度複製 GPU → 2D 畫布 → 2D 畫布 → GPU。
    烤好的表和著色器跟 gpuColorChain 一樣；底片強度的混合在著色器裡做，不用 2D 合成 */
 const newSurface=()=>{const c=document.createElement('canvas');preferWebgl2(c);return c;};
+/* 光學（柔光／光暈／漏光）圖層畫成的那張畫布：記下來（WeakRef，不拉住）。一般釋放只收管線、不縮它
+   （呼叫端可能還在顯示），回主頁時才把不在畫面上的整張縮掉 —— 12/5 實機三張 RAW 柔光後主頁還留 7 張 1344×1792（38MB） */
+const opticalCanvases:WeakRef<HTMLCanvasElement>[]=[];
+const opticalSurface=()=>{const c=newSurface();if(typeof WeakRef!=='undefined'){opticalCanvases.push(new WeakRef(c));if(opticalCanvases.length>256)opticalCanvases.splice(0,opticalCanvases.length-256);}return c;};
 /** 拼圖照片格共用的那一個 GPU 畫布（見 applyPhotoFxRaw 的 sharedColour） */
 let sharedColourSurface:HTMLCanvasElement|null=null;
 /* 記憶體修剪（回到主頁、存檔成功、系統記憶體警告）：
@@ -141,6 +145,9 @@ export function releaseDetachedPhotoFx(){
   if(gpuInst){try{gpuInst.dispose();}catch{}gpuInst=undefined;}
   /* 拼圖照片格共用的那張 GPU 畫布：回主頁時整個還回去（12/5 實機：原生比對、拼圖之後主頁一直留著 1536×1152 那張）。
      只在回主頁呼叫，工具都已卸載；下次用到 sharedColourSurface 會重新建 */
+  for(const r of opticalCanvases.splice(0)){const c=r.deref();if(!c||c.width<=1)continue;
+    if(c.isConnected){opticalCanvases.push(r);continue;}
+    try{disposeFxSurface(c);}catch{}try{surfaceGl(c)?.getExtension('WEBGL_lose_context')?.loseContext();}catch{}c.width=c.height=1;}
   const surf=sharedColourSurface;
   if(surf&&!surf.isConnected){const g=surfaceGpus.get(surf);try{g?.dispose();}catch{}try{surfaceGl(surf)?.getExtension('WEBGL_lose_context')?.loseContext();}catch{}
     surfaceGpus.delete(surf);surf.width=surf.height=1;sharedColourSurface=null;}
@@ -420,7 +427,7 @@ export function warmPhotoFxSurface(input:HTMLCanvasElement,id:string,scene?:FxSc
     let optical=opticalInputs.get(input);
     if(!optical||optical.layer.lost){
       if(optical){optical.layer.dispose();releasePhotoFxSurface(optical.source);optical.source.width=optical.source.height=1;}
-      {const lc=newSurface();optical={key:'',source:document.createElement('canvas'),layer:new HalationLayer(lc),canvas:lc};}
+      {const lc=opticalSurface();optical={key:'',source:document.createElement('canvas'),layer:new HalationLayer(lc),canvas:lc};}
       opticalInputs.set(input,optical);
     }
     optical.layer.warm();
@@ -1187,7 +1194,7 @@ function applyPhotoFxRaw(
     let optical=opticalInputs.get(out);
     if(!optical||optical.layer.lost){
       if(optical){optical.layer.dispose();releasePhotoFxSurface(optical.source);optical.source.width=optical.source.height=1;}
-      {const lc=newSurface();optical={key:'',source:document.createElement('canvas'),layer:new HalationLayer(lc),canvas:lc};}opticalInputs.set(out,optical);
+      {const lc=opticalSurface();optical={key:'',source:document.createElement('canvas'),layer:new HalationLayer(lc),canvas:lc};}opticalInputs.set(out,optical);
     }
     /* 色彩階段放在圖層自己的 GPU context：圖層把色彩結果當貼圖讀（見 surfaceColourImage）。
        不然每種色彩狀態把結果畫進 optical.source 一次 */
