@@ -34,7 +34,7 @@ async function waitFor<T>(fn: () => T | null | undefined | false, ms: number, wh
 import { gpuTraceMB, gpuTraceTop } from './qaGpuTrace';
 /** 測試規則版本：改到「某項測試怎麼做、怎麼判定」時加一（聰明略過的指紋會跟著變，所有項目重跑一次）。
     只是加量測、改回報文字就不要動它（見 vite.config.ts 的 qaFingerprints） */
-export const QA_RULES_VERSION = 10;
+export const QA_RULES_VERSION = 11;
 /** 這一版只跑這幾項（找閃退原因用）；過了 until 自動恢復整套 */
 const QA_FOCUS: { only: string[]; until: string } = { only: [], until: '2026-12-06T00:00:00+08:00' };
 const crumb = (s: string) => { void import('./stability').then(m => m.stabilityCrumb(s)).catch(() => {}); return s; };
@@ -754,7 +754,8 @@ async function scenarioPro(run: string) {
   };
   /* ── 流暢度：模擬手指拖 60 格，量每一格真的畫出來要多久 ──
      iPhone 一秒 60 格＝每格 16.7ms。p90（最慢的那 10% 以外）在 20ms 內才算順；第一格（剛開始拖）在 50ms 內才不會「一開始卡一下」 */
-  type Fluency = { first: number; median: number; p90: number; max: number };
+  /* slow：慢格（超過 25ms）那幾格裡，App 自己處理輸入花了多少（最慢那格）。很小＝卡在圖形處理器／合成那端，不是程式算太久 */
+  type Fluency = { first: number; median: number; p90: number; max: number; slow?: string };
   type StepOut = { ok: boolean; detail: string; skipped?: boolean; extra?: { name: string; ok: boolean; detail: string }[] };
   /* 相機（路線圖第 6 項「先量再決定要不要改」）：直接叫原生相機，不經過介面。
      量：開相機多久、觀景窗每秒幾格／鏡頭丟了幾格／換上畫面的延遲、一般照片快門到拿到檔案多久（連拍 5 張）、RAW 多久、關相機多久。
@@ -844,10 +845,12 @@ async function scenarioPro(run: string) {
     const releaseHold: (() => void) | undefined = el.closest('.slider-wrap') ? (window as any).__abaiSliderHoldForQA?.() : undefined;
     el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
     let previousRaf = await new Promise<number>(resolve => requestAnimationFrame(resolve));
-    const frames: number[] = []; let last = performance.now();
+    const frames: number[] = [], handler: number[] = []; let last = performance.now();
     for (let i = 0; i < n; i++) {
       set.call(el, String(min + (max - min) * (0.2 + 0.6 * Math.abs(Math.sin(i / 10)))));
+      const h0 = performance.now();
       el.dispatchEvent(new Event('input', { bubbles: true }));
+      handler.push(performance.now() - h0);
       const raf = await new Promise<number>(resolve => requestAnimationFrame(resolve));
       cadence?.frames.push(raf - previousRaf); previousRaf = raf;
       const now = performance.now(); frames.push(now - last); last = now;
@@ -859,7 +862,10 @@ async function scenarioPro(run: string) {
     if (releaseAudit) { await nextFrame(); releaseAudit('release'); }
     await sleep(1200);
     releaseAudit?.('settled');
-    return stats(frames);
+    const out = stats(frames);
+    const slowIdx = frames.map((f, i) => f > 25 ? i : -1).filter(i => i >= 0);
+    if (slowIdx.length) out.slow = `慢格 ${slowIdx.length} 格（第 ${slowIdx.slice(0, 6).map(i => i + 1).join('、')} 格），這幾格 App 處理輸入最多 ${Math.round(Math.max(...slowIdx.map(i => handler[i] || 0)))}ms、整段最多 ${Math.round(Math.max(0, ...handler))}ms`;
+    return out;
   };
   /* 版面滑桿透過透明觸控區接手。用與正式手勢一樣的 PointerEvent 路徑，量按下、事件處理、其後到下一格及放手。 */
   const profileLayoutSlider = async (el: HTMLInputElement, n = 20, photo?: Element) => {
@@ -1066,7 +1072,7 @@ async function scenarioPro(run: string) {
             const f = await dragSlider(sl, 20); flows.push({ name, f }); sliders++;
             if (!smooth(f)) {
               const seg = Object.entries(gs).map(([k, v]) => { const a = v.slice(n0[k] ?? 0); return a.length ? `${k} ${a.length} 次、第一次 ${Math.round(a[0])}ms、最慢 ${Math.round(Math.max(...a))}ms` : ''; }).filter(Boolean).join('；');
-              note(`「${name}」不夠順的細節：${seg || '沒有分段資料'}`);
+              note(`「${name}」不夠順的細節：${seg || '沒有分段資料'}${f.slow ? `；${f.slow}` : ''}`);
             }
           }
         }
