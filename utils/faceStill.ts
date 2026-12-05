@@ -8,6 +8,7 @@
  *   3. 同一張臉被找到好幾次的，只留一次
  * 回傳每張臉 478 點的比例座標（x0, y0, x1, y1, …），跟 faceSkinDraw 用的格式一樣。 */
 import type { FaceLandmarker } from '@mediapipe/tasks-vision';
+import { registerTrim } from './memoryPressure';
 
 let engine: Promise<FaceLandmarker | null> | null = null;
 
@@ -33,6 +34,15 @@ export function loadStillFaces(): Promise<FaceLandmarker | null> {
   })();
   return engine;
 }
+
+/** 把模型關掉、記憶體還回去（MediaPipe 的 WebAssembly 記憶體只會長大，不關的話整個 App 開著的期間都一直佔著）。
+ *  離開仿色、開始跑 AI（那段要好幾百 MB）之前呼叫；下次要找臉時會自動重新載入。
+ *  找臉在 await 之後是同步做完的，所以已經拿到模型的那一次一定會先做完才被關掉。 */
+export function releaseStillFaces() {
+  const e = engine; engine = null;
+  if (e) void e.then(lm => { try { lm?.close(); } catch { /* 已經關了 */ } });
+}
+registerTrim('face-still', () => releaseStillFaces());
 
 type Box = { x0: number; y0: number; x1: number; y1: number };
 const boxOf = (f: number[]): Box => {

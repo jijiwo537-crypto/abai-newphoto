@@ -43,7 +43,7 @@ import { GLOW_FX_IDS, hasGlow, glowSig, stripGlow, pickGlow } from '../utils/glo
 import { isIdentityCurve, boundedCurvePath } from '../utils/editorCurveGeometry';
 import { loadCachedLut, saveCachedLut } from '../utils/lutStore';
 import {repairLutAtlas,needsLutAtlasRepair,LUT_ATLAS_REPAIR_REVISION} from '../utils/lutAtlasRepair';
-import { bakeColorLut, bakedToTexture, type BakedLut } from '../utils/lutBake';
+import { bakeColorLut, bakedToTexture, makeIdentityGrid, type BakedLut } from '../utils/lutBake';
 import { LutGpu } from '../utils/lutGpu';
 import { preferWebgl2, surfaceGl, isWebgl2, type GpuImage } from '../utils/fxSurfaceGl';
 import { FX_DEFS, FX_DEFAULTS, applyGlEffects, releaseLargeFxBuffers, presentFxSource, disposeFxSurface, hasActiveFx, warmFx, type FxDef } from '../utils/glEffects';
@@ -671,6 +671,11 @@ let srcSeq = 0;
 const srcIdOf = (src: string) => { let id = SRC_IDS.get(src); if (id === undefined) { id = ++srcSeq; SRC_IDS.set(src, id); } return id; };
 const IDENTITY_BASE_LUT = Uint8Array.from({ length: 256 }, (_, i) => i);
 const IDENTITY_CURVE_LUTS = { rgb: IDENTITY_BASE_LUT, r: IDENTITY_BASE_LUT, g: IDENTITY_BASE_LUT, b: IDENTITY_BASE_LUT };
+/** 濾鏡（強度 100）烤色表用的那條管線：點濾鏡時整顆一次烤（filmTex）、空檔時分段預先烤，兩邊一定是同一條 */
+const filmBakeRun = (film: Uint8ClampedArray, filmSize: number) => {
+  const pFilm = { ...DEFAULT_PARAMS, lutAmount: 100, curves: DEFAULT_CURVES, hsl: DEFAULT_PARAMS.hsl } as EditorParams;
+  return (bs: Uint8ClampedArray, bd: Uint8ClampedArray, bw: number, bh: number) => processPixels(bs, bd, bw, bh, pFilm, film, filmSize, IDENTITY_BASE_LUT, null, false, IDENTITY_CURVE_LUTS);
+};
 
 function boxBlurH(s: Uint8ClampedArray, d: Uint8ClampedArray, w: number, h: number, r: number) {
   const iarr = 1 / (r + r + 1);
@@ -4610,8 +4615,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const key = `film|65|100|${filmKey}`;
     let tex = bakeCacheRef.current.get(key);
     if (!tex) {
-      const pFilm = { ...DEFAULT_PARAMS, lutAmount: 100, curves: DEFAULT_CURVES, hsl: DEFAULT_PARAMS.hsl } as EditorParams;
-      tex = bakedToTexture(bakeColorLut((bs, bd, bw, bh) => processPixels(bs, bd, bw, bh, pFilm, film, filmSize, IDENTITY_BASE_LUT, null, false, IDENTITY_CURVE_LUTS), 65));
+      tex = bakedToTexture(bakeColorLut(filmBakeRun(film, filmSize), 65));
       bakeCacheRef.current.set(key, tex);
     }
     return tex;
@@ -5652,25 +5656,49 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /* 濾鏡的色彩表也是「第一次點才烤」（65³ 個格點跑一次 processPixels），量到第一次點濾鏡要多等約 300ms
      （CPU 降速 4 倍時），之後同一顆就是 30ms。查色表下載好之後，趁空檔一顆一顆先烤起來；
      正在拖滑桿、操作時不烤，不跟畫面搶。 */
+  /* 一顆 65³ 整顆烤在手機上一次 20～100ms：空檔裡一口氣烤完，剛好碰上手指開始拖就是掉好幾格。
+     所以拆成一段一段（每段 32768 格、約 10ms），每個空檔做一兩段；手指按在任何滑桿上、剛點過東西都先讓開。
+     每格顏色是各自獨立算的，分段烤跟整顆一次烤出來的每一格完全一樣（實測差 0）。 */
   useEffect(() => {
     let stop = false, handle = 0;
     const ric = (window as any).requestIdleCallback as ((f: (d: { timeRemaining(): number }) => void, o?: any) => number) | undefined;
-    const schedule = () => { handle = ric ? ric(step, { timeout: 4000 }) : window.setTimeout(() => step({ timeRemaining: () => 50 }), 300); };
+    const schedule = (later = false) => { handle = ric ? ric(step, { timeout: 4000 }) : window.setTimeout(() => step({ timeRemaining: () => 12 }), later ? 300 : 60); };
+    const N = 65 * 65 * 65, CHUNK = 32768;
+    let job: { key: string; run: ReturnType<typeof filmBakeRun>; src: Uint8ClampedArray; dst: Uint8ClampedArray; o: number } | null = null;
     const step = (d: { timeRemaining(): number }) => {
       if (stop) return;
-      if (isInteractingRef.current || d.timeRemaining() < 10) { schedule(); return; }
-      for (const lut of lutList) {
-        const data = lut.url ? lutDataRef.current[lut.id] : null;
-        if (!data) continue;
-        const k = `${lut.id}#${data.size}`;
-        if (bakeCacheRef.current.has(`film|65|100|${k}`)) continue;
-        try { filmTexRef.current(data.data, data.size, k); } catch { return; }
-        schedule();
-        return;
+      if (isInteractingRef.current || isPhotoInteractionBusy() || performance.now() - lastUiInputRef.current < 800 || d.timeRemaining() < 10) { schedule(true); return; }
+      if (job && bakeCacheRef.current.has(job.key)) job = null;   // 使用者先點了這顆：已經整顆烤好
+      if (!job) {
+        for (const lut of lutList) {
+          const data = lut.url ? lutDataRef.current[lut.id] : null;
+          if (!data) continue;
+          const key = `film|65|100|${lut.id}#${data.size}`;
+          if (bakeCacheRef.current.has(key)) continue;
+          job = { key, run: filmBakeRun(data.data, data.size), src: makeIdentityGrid(65), dst: new Uint8ClampedArray(N * 4), o: 0 };
+          break;
+        }
+        if (!job) return;   // 全部烤好了
       }
+      const t0 = performance.now();
+      try {
+        do {
+          const k = Math.min(CHUNK, N - job.o);
+          job.run(job.src.subarray(job.o * 4, (job.o + k) * 4), job.dst.subarray(job.o * 4, (job.o + k) * 4), k, 1);
+          job.o += k;
+        } while (job.o < N && performance.now() - t0 < 5 && d.timeRemaining() > 10);
+      } catch { job = null; return; }
+      if (job.o >= N) {
+        if (!bakeCacheRef.current.has(job.key)) {
+          const tex = job.dst; for (let i = 3; i < tex.length; i += 4) tex[i] = 255;   // 跟 bakedToTexture 一樣：RGB 照抄、透明度 255
+          bakeCacheRef.current.set(job.key, new Uint8Array(tex.buffer));
+        }
+        job = null;
+      }
+      schedule();
     };
-    const t = window.setTimeout(schedule, 1500);
-    return () => { stop = true; window.clearTimeout(t); if (ric) (window as any).cancelIdleCallback?.(handle); else window.clearTimeout(handle); };
+    const t = window.setTimeout(() => schedule(), 1500);
+    return () => { stop = true; job = null; window.clearTimeout(t); if (ric) (window as any).cancelIdleCallback?.(handle); else window.clearTimeout(handle); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lutList, lutReadyTick]);
 

@@ -184,6 +184,12 @@ let held = 0;
 export const sliderHeld = () => held > 0;
 /* 給 utils/photoInteractionIdle 用（那支不 import 這支）：手指按在滑桿上時，背景工作要等 */
 (globalThis as any).__abaiSliderHeld = sliderHeld;
+/* 專業測試用：模擬「手指按在滑桿上」。真的手指由下面 .slider-wrap 的 pointerdown 代理登記（held++），
+   測試直接對 input 改值、不經過代理，沒有這個的話背景工作會在拖動中照跑，量到的卡頓跟真實使用不一樣。回傳放開的函式 */
+(globalThis as any).__abaiSliderHoldForQA = () => {
+  held++; let on = true;
+  return () => { if (!on) return; on = false; held = Math.max(0, held - 1); if (!held) window.dispatchEvent?.(new Event(SLIDER_RELEASE_EVENT)); };
+};
 export const SLIDER_RELEASE_EVENT = 'abai-slider-release';
 /** 在白點上連點兩下：送到那根 input 上。沒有 data-default 的滑桿（例如編輯頁）自己接這個事件去重置 */
 export const SLIDER_DOUBLE_TAP_EVENT = 'abai-slider-doubletap';

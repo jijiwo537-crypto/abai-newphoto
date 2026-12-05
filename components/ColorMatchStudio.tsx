@@ -37,6 +37,7 @@ import type { GeoParams } from '../utils/compose';
 import type { StudioResult } from './BeautyStudio';
 import { packWeight, buildHueProtectFrom } from '../utils/protectMask';
 import { buildSkinMap, skinWeight, withoutSkin, type SkinMap } from '../utils/skinProtect';
+import { releaseStillFaces } from '../utils/faceStill';
 import { aiColorMatchLut, warmAiColorMatch, cancelAiColorMatch, type AiEngine } from '../utils/aiColorMatch';
 import { sampleMaskAt } from '../utils/colorTransfer';
 import { useMatchRefs, addMatchRefs, removeMatchRef } from '../utils/matchRefs';
@@ -298,6 +299,8 @@ export const ColorMatchStudio: React.FC<Props> = ({
      網址的，按下儲存後馬上離開的話會來不及讀完。 */
   // 計時器在 utils/blobUrl 裡跑：寫在這裡的話會抓住整個元件（所有像素），離開後 15 秒都放不掉
   useEffect(() => () => revokeUrlsLater([finalUrlRef.current, finalPreviewRef.current], 15000), []);
+  /* 離開仿色：找臉的模型關掉（不然整個 App 開著的期間都佔著它的 WebAssembly 記憶體） */
+  useEffect(() => () => releaseStillFaces(), []);
   const [saving, setSaving] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   /* 離開仿色時把畫面那張畫布縮成 0：元素已經拿掉了，像素卻要等不確定的回收才放
@@ -559,6 +562,8 @@ skinRef.current=null;weightRef.current=null;setSrcImg(image);/* 還沒選參考�
     const skin = map && map.faces ? (u: number, v: number) => sampleMaskAt(map.skin, map.w, map.h, u, v) : undefined;
     /* 停一下才開始：連續點好幾張參考圖時，中間經過的那幾張不會各開一次 AI（每開一次就佔幾百 MB） */
     new Promise<void>((res, rej) => { const t = window.setTimeout(res, 350); stopWait = () => { clearTimeout(t); rej(new Error('cancelled')); }; })
+      /* AI 那段要好幾百 MB：找臉的模型（膚色已經算好了）先關掉，兩份不要同時佔著；之後換參考圖會自動重新載入 */
+      .then(() => { releaseStillFaces(); })
       .then(() => aiColorMatchLut(srcImg, srcImg.naturalWidth || srcImg.width, srcImg.naturalHeight || srcImg.height,
         refImg, refImg.naturalWidth || refImg.width, refImg.naturalHeight || refImg.height, skin, engine))
       .then(lut => {

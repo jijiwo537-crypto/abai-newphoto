@@ -34,7 +34,7 @@ async function waitFor<T>(fn: () => T | null | undefined | false, ms: number, wh
 import { gpuTraceMB, gpuTraceTop } from './qaGpuTrace';
 /** 測試規則版本：改到「某項測試怎麼做、怎麼判定」時加一（聰明略過的指紋會跟著變，所有項目重跑一次）。
     只是加量測、改回報文字就不要動它（見 vite.config.ts 的 qaFingerprints） */
-export const QA_RULES_VERSION = 9;
+export const QA_RULES_VERSION = 10;
 /** 這一版只跑這幾項（找閃退原因用）；過了 until 自動恢復整套 */
 const QA_FOCUS: { only: string[]; until: string } = { only: [], until: '2026-12-06T00:00:00+08:00' };
 const crumb = (s: string) => { void import('./stability').then(m => m.stabilityCrumb(s)).catch(() => {}); return s; };
@@ -840,6 +840,8 @@ async function scenarioPro(run: string) {
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     const min = +el.min || 0, max = +el.max || 100;
     const pressedAt = performance.now();
+    /* 真的手指按在 .slider-wrap 上時，sliderTouch 會登記「正按著滑桿」，背景工作因此讓路；這裡比照（沒有 .slider-wrap 的滑桿真實使用也不會登記，就不登記） */
+    const releaseHold: (() => void) | undefined = el.closest('.slider-wrap') ? (window as any).__abaiSliderHoldForQA?.() : undefined;
     el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
     let previousRaf = await new Promise<number>(resolve => requestAnimationFrame(resolve));
     const frames: number[] = []; let last = performance.now();
@@ -853,6 +855,7 @@ async function scenarioPro(run: string) {
     }
     if (releaseAudit) { await sleep(95); releaseAudit('held'); }
     el.dispatchEvent(new Event('change', { bubbles: true })); el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
+    releaseHold?.();
     if (releaseAudit) { await nextFrame(); releaseAudit('release'); }
     await sleep(1200);
     releaseAudit?.('settled');
