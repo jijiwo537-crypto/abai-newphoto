@@ -755,6 +755,9 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
         guard let f = CIRAWFilter(imageURL: raw), let target = ABAIImageCore.pixelSize(of: processed),
               target.width > 0, target.height > 0 else { return nil }
         if f.isSharpnessSupported { f.sharpnessAmount = 0 }
+        /* 12/5 使用者：不銳化之後「好糊」。糊的主因是系統預設的亮度降噪把細紋理抹平（以前靠銳化補回來）。
+           亮度降噪減到預設的 35%，保留細微顆粒（接近 iPhone 7 那種有質感的細節）；色彩降噪照預設，避免暗處彩色雜點 */
+        if f.isLuminanceNoiseReductionSupported { f.luminanceNoiseReductionAmount = f.luminanceNoiseReductionAmount * 0.35 }
         f.extendedDynamicRangeAmount = 0
         let native = f.nativeSize
         let longNative = max(native.width, native.height), longTarget = max(target.width, target.height)
