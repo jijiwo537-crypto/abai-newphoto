@@ -108,7 +108,7 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
         regionColour.current.dispose();
         regionColour.current = null;
       }
-      if(!photoOnlySoft&&(regionSpatialActive.current||regionPreflight.current)&&original&&(supportsResidentPhotoEffects(photo?.fx)||regionPreflight.current||colourOnSpatial)&&!sceneGeometryGesture&&!photoRegion?.seamless&&!animRef.current&&targetCanvas.width*targetCanvas.height<=4_000_000&&!objectsRef.current.some(v=>isVideoEl(v.img))){
+      if(!photoOnlySoft&&!isLargeNativePhotoRegion?.()&&(regionSpatialActive.current||regionPreflight.current)&&original&&(supportsResidentPhotoEffects(photo?.fx)||regionPreflight.current||colourOnSpatial)&&!sceneGeometryGesture&&!photoRegion?.seamless&&!animRef.current&&targetCanvas.width*targetCanvas.height<=4_000_000&&!objectsRef.current.some(v=>isVideoEl(v.img))){
         const key=regionGpuSceneKey.current;
         let resident=regionSpatial.current;
         if(!resident||resident.key!==key||resident.scale!==renderScale||resident.scene.black.width!==targetCanvas.width||resident.scene.black.height!==targetCanvas.height){
@@ -157,7 +157,7 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
         }
       }
       if(regionSpatial.current?.shown)regionSpatial.current.shown.style.display='none';
-      if(regionColourActive.current&&original&&supportsSceneColour(photo?.fx)&&!sceneGeometryGesture&&!regionTouches.current.size&&!animRef.current&&targetCanvas.width*targetCanvas.height<=((viewTRef.current?.k||1)>1?8_400_000:4_000_000)&&!objectsRef.current.some(v=>isVideoEl(v.img))){
+      if(regionColourActive.current&&original&&supportsSceneColour(photo?.fx)&&!isLargeNativePhotoRegion?.()&&!sceneGeometryGesture&&!regionTouches.current.size&&!animRef.current&&targetCanvas.width*targetCanvas.height<=((viewTRef.current?.k||1)>1?8_400_000:4_000_000)&&!objectsRef.current.some(v=>isVideoEl(v.img))){
         regionColour.current??=new PhotoSceneColour();const colour=regionColour.current;colour.onReady=()=>regionPaintRef.current();
         // 顏色端點裡是實際裁切後的照片，不只是覆蓋範圍。跟空間合成不同，照片拖動或縮放後就不能沿用之前拍的像素
         const signature=regionGpuSceneKey.current+'|crop:'+JSON.stringify([photo?.zoom,photo?.offsetX,photo?.offsetY]);

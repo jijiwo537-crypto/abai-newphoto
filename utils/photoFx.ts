@@ -351,7 +351,7 @@ export function auditResidentCollageStage(out: HTMLCanvasElement, stage: 'photo'
   return renderer?.auditPixels(stage === 'photo' ? 'output' : 'source', rect) ?? null;
 }
 
-function supportsSceneColourOnly(fx: PhotoFx): boolean {
+export function supportsSceneColourOnly(fx: PhotoFx): boolean {
   return !hasActiveFx(fx) && !(fx as any).fxLowfi &&
     ![fx.soft, fx.fringeIntensity, fx.leakOpacity, fx.blur, fx.colorNoise, fx.vignette].some(Boolean);
 }

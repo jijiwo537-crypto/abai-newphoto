@@ -420,3 +420,10 @@
    - 放大＋整體設定的畫法整個換掉（`CollageTool.tsx` 的 `presentWindowOverlay`／`ensureMainUnder`／`bakeWindowOverlay`／`sharpenSpatialWindow`／`scheduleWindowBake`）。舊的 `globalWin`、`globalBlit`、`blitGlobalWindow` 每一格都把 GPU 畫布 drawImage 進 2D 畫布（WebKit 每次等於整張讀回），懷疑才是放大後四項閃退的主因。新做法：主畫布畫「不含整體」的樣子，整體結果是另一張 GPU 畫布直接蓋上去（濾鏡：跟主畫布一樣大、`placeOverMain`；空間特效：拼好整張套好的 G 蓋滿整個拼圖、`clip-path` 只露照片範圍），拖動、捏合、平移每格都不抄。手停 220ms（`WIN_BAKE_MS`）才正式畫進主畫布並拿掉那層：濾鏡 1:1 抄一次（逐像素一樣）；空間特效用導向上採樣（`buildTransfer`／`applyStrip`，只學畫面看得到那一塊）補成主畫布解析度 → 放大後不再停在 500 萬像素那張的糊。`hideGlobalOverlay(bake=true)` 會先把蓋著的畫進主畫布再拿掉（主畫布底下是沒套整體的，直接拿掉會閃一格）。捏合時濾鏡也走這條（不再沿用拼好那張，捏合中也清楚）。
    - 取捨：空間特效（柔光…）在拖滑桿／捏合當下是 500 萬像素那張（放大 3 倍時略軟），手停 0.2 秒變清楚；濾鏡完全沒有取捨。
    - RAW 閃退：①修圖存檔，柔光／光暈／漏光／模糊／發光（沒有 GLSL 特效、顆粒、銳化）的大照片工作圖 800 萬→400 萬（`renderFullUrl`），成品照樣導向上採樣回原尺寸；②三張 RAW（`isLargeNativePhotoRegion`）不做特效頁的 GPU 預熱（`collageScene.ts`）；③專業測試量記憶體的 `memMB()` 以前每次 beat 都把「最後動作」蓋成「壓力測試」，所以閃退前最後回報看不到在哪一步 → 現在帶上 `lastStabilityCrumb()`；測試步驟 `note` 也寫成 crumb；修圖存檔各段加 crumb。
+49. 12/6 第三輪（實機 6eb6fe1：放大＋全部照片＋濾鏡捏合閃退、放大拖單張＋濾鏡一格 73～117ms、三張 RAW 導入後閃退）：
+   - 捏合縮放中，濾鏡也改走「拼好的那張」（`renderToCanvas` 的放大濾鏡分支加 `!zooming`），跟柔光同一條（實機 17ms、不閃退）；手放開 `capGrowPending` → 用畫面解析度重畫。閃退原因：捏合中每格在畫面那一塊上跑 GPU，畫面大小每格在變、每格整張重新上傳。
+   - 放大中拖單張、整體只有色表濾鏡：新的 `zoomResidentPhoto`（`CollageTool.tsx`）。畫面（不含整體）第一格上傳 GPU 一次（`applyPhotoFx(..., partialColourKey)`），之後每格 `renderResidentCollagePhoto` 只重畫那一張（照片調節＋整體濾鏡，跟沒放大時的常駐路徑同一套）。照片有透明、特效不是純調色時自動退回舊路徑（`winResidentRejected` 記住不再試）。只在 App 裡（`isNative()`）走，本機瀏覽器測不到。
+   - 放大＋柔光第一次拖「全部照片」第一格 177～257ms：整體預熱改成每種「特效組合＋拼好那張大小」都預熱一次（`liveWarmed` 改成字串 key），放大時蓋著的那層還在就每 0.3 秒重試（最多 6 次）。
+   - 大照片（`isLargeNativePhotoRegion`）時，單張的兩條 GPU 快路徑（`collageScene.ts` 的 regionSpatial／regionColour）不走。
+   - 三張 RAW 導入後閃退：這次閃退前沒有任何動作紀錄，所以加了：切頁／選照片、選照片預熱、照片分級換更清楚（`photoTiers.ts`）的「最後動作」。下一次實機看最後動作再對症下藥。這項歷史上就時好時壞（12/4～12/5 約一半過一半閃退）。
+   - 創意拼圖動畫卡片 110ms、編輯裡的拼圖 F16／低保真 p90 26ms：紀錄顯示這幾格 JS 只花 4～50ms（畫面卻 110ms），而且上一輪全部順暢、這兩版沒碰到那幾條路，判斷是手機跑了很久發熱降頻，請下一輪再看；如果還在，要查合成器（GPU）那邊。

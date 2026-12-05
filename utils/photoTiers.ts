@@ -15,6 +15,7 @@ import { loadImage as loadImg, resampleImage, fitLong } from './imageResample';
 import { registerBudget, scheduleBudgetCheck } from './memoryBudget';
 import { nativePathOf } from './nativeBridge';
 import { nativeDownsample, nativeImageSize } from './nativeImage';
+import { stabilityCrumb } from './stability';
 
 /** 長邊的分級。分級是為了不要每放大一點點就重做一張 */
 export const TIER_STEPS = [1280, 1600, 2048, 2560, 3072, 3584, 4096, 4608, 5120, 6144, 7168, 8192];
@@ -69,6 +70,7 @@ export async function openTiered(src: string, type: string, initialLong: number)
   const tier = Math.min(long, initialLong >= long ? long : pickTier(initialLong / 1.12, long));
   let img: HTMLImageElement | null = null, made: string[] = [];
   if (tier < long) {
+    stabilityCrumb(`照片導入：長邊 ${tier}（原圖 ${ow}×${oh}）`, true);
     try { const m = await make(src, { ow, oh, alpha }, tier); if (m) { img = m.img; made = m.url.startsWith('blob:') ? [m.url] : []; } }
     catch { /* 做不出來就用原圖，不影響功能 */ }
   }
@@ -103,6 +105,7 @@ export function ensureTier(src: string, required: number): Promise<HTMLImageElem
     if (e.tier >= tier) return null;
     try {
       let img: HTMLImageElement, url = '';
+      stabilityCrumb(`照片換更清楚：長邊 ${tier >= long ? long : tier}（原圖 ${e.ow}×${e.oh}）`, true);
       if (tier >= long) img = await loadImg(src);
       else { const m = await make(src, e, tier); if (!m) return null; img = m.img; url = m.url; }
       if (reg.get(src) !== e) { if (url) URL.revokeObjectURL(url); return null; }
