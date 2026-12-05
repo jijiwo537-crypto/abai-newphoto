@@ -244,6 +244,8 @@ const MAX_PREVIEW_PIXELS = 56_000_000;
    這是「畫質」唯一的旋鈕，而且從頭到尾只有這一個數字 ——
    下面所有跟倍率有關的計算都引用它，所以任何縮放倍率下的銳利度都一致。 */
 const SUPERSAMPLE = 1.8;
+/** 拖整體那一層時，手停下來多久才正式重畫。測試可以拉長（__abaiGlobalSettleMs），手還按著時截圖比對「拖動中」跟「放手後」 */
+const globalSettleMs = () => Number((globalThis as any).__abaiGlobalSettleMs) || 280;
 /* 照片一開始做多大（長邊，見 utils/photoTiers）。之後依實際需要（成品＋預覽放大）自動換更清楚的：
    單張當底＝成品長邊上限（12MP 的 4032 原圖不動）；多張排版的每一格與浮動物件用不到那麼大。 */
 const TIER_SINGLE_START = 4096, TIER_MULTI_START = 2048, TIER_OBJECT_START = 2048;
@@ -9997,7 +9999,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                        （跟編輯單張照片同一種成本）。手停下來才正式重畫一次（切回每一格），畫面就跟存檔完全一樣 */
                     if (!showGlobalOverlay(next)) commitRegion(photoRegionRef.current!, true);
                     if (globalSettle.current) clearTimeout(globalSettle.current);
-                    globalSettle.current = window.setTimeout(() => { globalSettle.current = 0; hideGlobalOverlay(); globalLast.current = null; commitRegion(photoRegionRef.current!, true); }, 280);
+                    globalSettle.current = window.setTimeout(() => { globalSettle.current = 0; hideGlobalOverlay(); globalLast.current = null; commitRegion(photoRegionRef.current!, true); }, globalSettleMs());
                   } else if (regionEditing && photoRegionRef.current) {
                     clearPhotoDimmer();
                     const beforeEdit = photoRegionRef.current;
@@ -10017,12 +10019,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                         globalSettle.current = window.setTimeout(() => {
                           globalSettle.current = 0; globalTuneEpoch.current++; globalTunePending.current = null;
                           hideGlobalOverlay(); globalLast.current = null; commitRegion(photoRegionRef.current!, true);
-                        }, 280);
+                        }, globalSettleMs());
                         return;
                       }
                       if (showGlobalOverlay(gfx, true, editRegionIndex, beforeEdit)) {
                         if (globalSettle.current) clearTimeout(globalSettle.current);
-                        globalSettle.current = window.setTimeout(() => { globalSettle.current = 0; hideGlobalOverlay(); globalLast.current = null; commitRegion(photoRegionRef.current!, true); }, 280);
+                        globalSettle.current = window.setTimeout(() => { globalSettle.current = 0; hideGlobalOverlay(); globalLast.current = null; commitRegion(photoRegionRef.current!, true); }, globalSettleMs());
                         return;
                       }
                     }
