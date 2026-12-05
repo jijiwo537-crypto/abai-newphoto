@@ -8644,9 +8644,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
      （tests/native-parity/optics 逐點比對過 halationLayer），預覽和網頁成品本機量過平均差 <2／255。
      要原生有 tiledOptics（新版 App）才走，舊版照網頁存 */
   const OPTIC_KEYS: Record<string, string[]> = { blur: [], leakOpacity: ['leakAngle', 'leakHue'], colorNoise: [] };
-  /* 平常關著（見下面「暫停」）。只有專業測試的「朦朧／漏光／噪點原生存檔」那一項會暫時打開
-     （window.__abaiForceNativeOptic），讓每次實機測試都真的跑原生那條路、留下診斷，查清楚前使用者存檔一律走網頁 */
-  const nativeOpticSave = () => !!(window as any).__abaiForceNativeOptic;
+  /* 12/5：原生改 8 位元＋ImageIO 編碼，並在原生端自檢全黑（全黑就丟例外 → 這裡拿到 null → 照網頁存），所以開給使用者。
+     專業測試比對網頁成品時用 __abaiForceWebSave 關掉 */
+  const nativeOpticSave = () => !!(window as any).__abaiForceNativeOptic || !(window as any).__abaiForceWebSave;
   const nativeTiledOptic = (p: EditorParams): Record<string, number> | undefined => {
     if (hasActiveFx(p) || hasGlow(p) || p.sharpen || p.shadows || p.highlights || anyMask(p)) return;
     if (p.grain || p.colorNoise2 || p.soft || p.fringeIntensity || p.vignette) return;

@@ -603,6 +603,7 @@ final class ABAIPipeline {
                       let converter = vImageConverter_CreateWithCGImageFormat(&inFmt, &outFmt, nil, vImage_Flags(kvImageNoFlags), nil)?.takeRetainedValue()
                 else { throw TiledExportError.render }
                 encodeSpace = outSpace
+                var peak: UInt8 = 0   // 成品自檢：整張全黑（iPhone 曾出現）就丟例外，網頁那邊改用網頁存
                 let rowsPer = max(1, stripPixels / w)
                 for y in stride(from: 0, to: h, by: rowsPer) {
                     try autoreleasepool {
@@ -616,9 +617,11 @@ final class ABAIPipeline {
                             return vImageConvert_AnyToAny(converter, &s, &d, nil, vImage_Flags(kvImageNoFlags)) == kvImageNoError
                         } }
                         guard ok else { throw TiledExportError.render }
+                        if peak < 255 { peak = max(peak, bytes.max() ?? 0) }
                         try output.write(contentsOf: bytes)
                     }
                 }
+                guard peak > 8 else { throw TiledExportError.render }
             }
             guard let provider8 = CGDataProvider(url: file8 as CFURL),
                   let cg8 = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: encodeSpace,
