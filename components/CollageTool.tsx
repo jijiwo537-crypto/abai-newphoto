@@ -5756,6 +5756,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       /* 放大中：畫面那一塊（不含整體）就在畫面本身（跟正式畫面同一張、同一個解析度），GPU 在上面套濾鏡，
          結果跟畫面一樣大、直接蓋在畫面同一個位置。每一格只跑一次 GPU，不再把 GPU 的結果抄回 2D 畫布
          （iPhone 上每一格抄一次 GPU 畫布，記憶體一直堆、網頁被系統收掉 —— 實機放大後四項閃退） */
+      globalLiveAt.current = performance.now();
       if (!ensureMainUnder(previewScaleRef.current, recompose)) return false;
       if (winBakeTimer.current) { clearTimeout(winBakeTimer.current); winBakeTimer.current = 0; }
       const out = (globalOut.current ??= document.createElement('canvas'));
@@ -6241,7 +6242,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
      手停下來一下（WIN_BAKE_MS）才把結果正式畫進畫面、拿掉那層：濾鏡逐像素一樣；要看整張的特效改用導向上採樣補成畫面的解析度（跟存大圖同一招），
      放大後不會停在拼好那張的解析度（糊）。 */
   const winOverlay = useRef<null | { kind: 'colour' | 'spatial'; G: HTMLCanvasElement; sC?: number }>(null);
-  const mainUnderKey = useRef(''), winBakeTimer = useRef(0);
+  const mainUnderKey = useRef(''), winBakeTimer = useRef(0), globalLiveAt = useRef(0), liveWarmed = useRef(false);
   const WIN_BAKE_MS = 220;
   /** 畫「不含整體那一層」的畫面：單張照片那幾條 GPU 快路徑（另外疊一層畫布）畫的是沒有整體那一層的樣子，這裡不用（跟拼整張時一樣） */
   const renderSceneUnderGlobal = (target: HTMLCanvasElement, scale: number, previewCapture: boolean) => {
@@ -6442,7 +6443,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (zoomMain && colourOnlyFx(gfx)) {
       stabilityCrumb(`放大整體濾鏡 ${targetCanvas.width}×${targetCanvas.height}`);
       if (winBakeTimer.current) { clearTimeout(winBakeTimer.current); winBakeTimer.current = 0; }
-      ensureMainUnder(renderScale, true);
+      /* 正在拖「全部照片」的滑桿（底層的畫面沒變、只有整體設定變）：底下那層不用整張重畫 */
+      ensureMainUnder(renderScale, performance.now() - globalLiveAt.current > 400);
       mainUnderKey.current = mainViewKey(targetCanvas, renderScale);
       const out = (globalOut.current ??= document.createElement('canvas'));
       const G = applyPhotoFx(targetCanvas, targetCanvas.width, targetCanvas.height, gfx, { cacheSource: true, gpuSurface: true, out, liveStrength: true });
@@ -6498,6 +6500,19 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 拼好的圖已經在 GPU 上了：CPU 那份讀回的像素（最大幾十 MB）不要留著 */
     if (!reuse) releasePhotoFxReadbacks(comp.canvas);
     if (!stale) globalLast.current = { key: gKey, G };
+    /* 第一次拖「全部照片」的濾鏡強度：即時那條（兩端色表在著色器裡混）第一次要編譯、上傳色表，實機第一格 50ms。
+       點了濾鏡、閒下來時先在同一張拼好的圖上跑一次（結果不用，下一次重畫照常重算） */
+    if (!reuse && !liveWarmed.current && targetCanvas === canvasRef.current && !previewCapture && viewTRef.current.k <= 1 && gfx.lut) {
+      liveWarmed.current = true;
+      const warmComp = comp, warmFx = gfx;
+      void awaitPhotoIdle().then(() => {
+        if (leavingRef.current || globalComp.current !== warmComp || globalOverlay.current || sliderHeld() || regionSliderHeld.current) { liveWarmed.current = false; return; }
+        try {
+          applyPhotoFx(warmComp.canvas, warmComp.canvas.width, warmComp.canvas.height, warmFx, { cacheSource: true, gpuSurface: true, out: (globalOut.current ??= document.createElement('canvas')), liveStrength: true });
+          globalLast.current = null;
+        } catch { /* 預熱失敗不影響功能 */ }
+      }).catch(() => { liveWarmed.current = false; });
+    }
     if (!reuse) { const q = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }); q.frames++; }
     if (zoomMain) {
       stabilityCrumb(`放大整體特效 ${G.width}×${G.height}→${targetCanvas.width}×${targetCanvas.height}`);
