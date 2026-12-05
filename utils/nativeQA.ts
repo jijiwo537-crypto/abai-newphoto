@@ -34,7 +34,7 @@ async function waitFor<T>(fn: () => T | null | undefined | false, ms: number, wh
 import { gpuTraceMB, gpuTraceTop } from './qaGpuTrace';
 /** 測試規則版本：改到「某項測試怎麼做、怎麼判定」時加一（聰明略過的指紋會跟著變，所有項目重跑一次）。
     只是加量測、改回報文字就不要動它（見 vite.config.ts 的 qaFingerprints） */
-export const QA_RULES_VERSION = 6;
+export const QA_RULES_VERSION = 7;
 /** 這一版只跑這幾項（找閃退原因用）；過了 until 自動恢復整套 */
 const QA_FOCUS: { only: string[]; until: string } = { only: [], until: '2026-12-06T00:00:00+08:00' };
 const crumb = (s: string) => { void import('./stability').then(m => m.stabilityCrumb(s)).catch(() => {}); return s; };
@@ -736,8 +736,15 @@ async function scenarioPro(run: string) {
       click(await waitFor(() => findButton(/儲存影片/), 5000, '儲存影片'));
       const v = await waitFor(() => document.querySelector('[data-export-media] video') as HTMLVideoElement | null, 300000, '影片成品');
       await waitFor(() => v.readyState >= 2, 20000, '影片可以播');
-      const c = document.createElement('canvas'); c.width = 16; c.height = 16; const g = c.getContext('2d')!; g.drawImage(v, 0, 0, 16, 16);
-      const d = g.getImageData(0, 0, 16, 16).data; let l = 0; for (let i = 0; i < d.length; i += 4) l += d[i] + d[i + 1] + d[i + 2]; l = Math.round(l / 256 / 3);
+      const c = document.createElement('canvas'); c.width = 16; c.height = 16; const g = c.getContext('2d')!;
+      const lum = () => { g.drawImage(v, 0, 0, 16, 16); const d = g.getImageData(0, 0, 16, 16).data; let t = 0; for (let i = 0; i < d.length; i += 4) t += d[i] + d[i + 1] + d[i + 2]; return Math.round(t / 256 / 3); };
+      let l = lum();
+      /* 剛可播時 iOS 有時還沒把第一格畫上去（讀到全 0）：跳到中間、等畫面真的出來再讀一次 */
+      if (l <= 3 && v.duration > 0.5) {
+        await new Promise<void>(res => { const done = () => res(); v.addEventListener('seeked', done, { once: true }); setTimeout(done, 3000); v.currentTime = v.duration / 2; });
+        await new Promise<void>(res => { const rv = (v as any).requestVideoFrameCallback; if (rv) { rv.call(v, () => res()); setTimeout(res, 1500); } else setTimeout(res, 500); });
+        l = lum();
+      }
       return { ok: v.duration > 0.5 && l > 8 && l < 250, detail: `${v.videoWidth}×${v.videoHeight}、${v.duration.toFixed(1)} 秒、亮度 ${l}` };
     } finally { const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(1000); } await backHome(); await sleep(1500); }
   };
@@ -1204,7 +1211,11 @@ async function scenarioPro(run: string) {
       /* 創意拼圖：第一次點是「整張選中」，再點一次才是單張 */
       if (creative) { await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3); await sleep(1200); }
       if (withGlobal) lines.push('（已先套整體濾鏡 F1）');
-      const tune = buttons().find(b => (b.textContent || '').trim() === '調節'); if (!tune) return { ok: false, detail: '點了照片之後找不到「調節」' };
+      let tune = buttons().find(b => (b.textContent || '').trim() === '調節');
+      /* 12/5 實機一次找不到：選取還沒生效（前一項剛收完記憶體、畫面還在重建）。再等一下、再點一次 */
+      if (!tune) { await sleep(1500); await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3); await sleep(1200); tune = buttons().find(b => (b.textContent || '').trim() === '調節'); }
+      if (!tune && creative) { await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3); await sleep(1200); tune = buttons().find(b => (b.textContent || '').trim() === '調節'); }
+      if (!tune) return { ok: false, detail: '點了照片之後找不到「調節」（重試兩次）' };
       click(tune); await sleep(900);
       for (const name of ['亮度', '曝光', '對比']) {
         const b = buttons().find(x => (x.textContent || '').includes(name)); if (!b) { lines.push(`✗ 找不到「${name}」`); allOk = false; continue; }
@@ -1473,7 +1484,8 @@ async function scenarioPro(run: string) {
         c.width = 1600; c.height = 1200; c.getContext('2d')!.drawImage(im, 0, 0);
       }
       const r = await runNativeParity(c, FX_DEFS.map(d => d.id), line => log(`native parity ${line}`));
-      return { ok: r.ok, detail: `${real1 ? `真實照片 ${real1.name}` : '合成照片'} ${c.width}×${c.height}：${r.detail}` };
+      const size = `${c.width}×${c.height}`; c.width = c.height = 0;
+      return { ok: r.ok, detail: `${real1 ? `真實照片 ${real1.name}` : '合成照片'} ${size}：${r.detail}` };
     } },
     /* 文字／符號／物件 網頁 vs 原生比對已移除：原生拼圖改用網頁引擎畫圖（原生 JavaScriptCore 沒有 JIT，慢約 100 倍），兩邊本來就是同一份畫法。
        比對程式留在 utils/nativeObjectParityQA.ts，日後需要再接回來 */
