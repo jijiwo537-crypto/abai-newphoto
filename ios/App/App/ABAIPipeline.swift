@@ -590,9 +590,19 @@ final class ABAIPipeline {
             let file8 = fixture.appendingPathExtension("8bit")
             defer { try? FileManager.default.removeItem(at: file8) }
             guard FileManager.default.createFile(atPath: file8.path, contents: nil) else { throw TiledExportError.backingFile }
+            var encodeSpace: CGColorSpace = pixelSpace
             do {
                 let input = try FileHandle(forReadingFrom: renderedFixture), output = try FileHandle(forWritingTo: file8)
                 defer { try? input.close(); try? output.close() }
+                /* 16F sRGB → 8 位元 P3：用 vImage 一次做完換色域和量化，成品維持 P3 標記 */
+                guard let outSpace = CGColorSpace(name: CGColorSpace.displayP3),
+                      var inFmt = vImage_CGImageFormat(bitsPerComponent: 16, bitsPerPixel: 64, colorSpace: pixelSpace,
+                                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.floatComponents.rawValue | CGBitmapInfo.byteOrder16Little.rawValue)),
+                      var outFmt = vImage_CGImageFormat(bitsPerComponent: 8, bitsPerPixel: 32, colorSpace: outSpace,
+                                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue)),
+                      let converter = vImageConverter_CreateWithCGImageFormat(&inFmt, &outFmt, nil, vImage_Flags(kvImageNoFlags), nil)?.takeRetainedValue()
+                else { throw TiledExportError.render }
+                encodeSpace = outSpace
                 let rowsPer = max(1, stripPixels / w)
                 for y in stride(from: 0, to: h, by: rowsPer) {
                     try autoreleasepool {
@@ -601,9 +611,9 @@ final class ABAIPipeline {
                         guard let half = try input.read(upToCount: count * 2), half.count == count * 2 else { throw TiledExportError.backingFile }
                         var bytes = Data(count: count)
                         let ok: Bool = half.withUnsafeBytes { src in bytes.withUnsafeMutableBytes { dst in
-                            var s = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: src.baseAddress!), height: 1, width: vImagePixelCount(count), rowBytes: count * 2)
-                            var d = vImage_Buffer(data: dst.baseAddress!, height: 1, width: vImagePixelCount(count), rowBytes: count)
-                            return vImageConvert_Planar16FtoPlanar8(&s, &d, vImage_Flags(kvImageNoFlags)) == kvImageNoError
+                            var s = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: src.baseAddress!), height: vImagePixelCount(rows), width: vImagePixelCount(w), rowBytes: w * 8)
+                            var d = vImage_Buffer(data: dst.baseAddress!, height: vImagePixelCount(rows), width: vImagePixelCount(w), rowBytes: w * 4)
+                            return vImageConvert_AnyToAny(converter, &s, &d, nil, vImage_Flags(kvImageNoFlags)) == kvImageNoError
                         } }
                         guard ok else { throw TiledExportError.render }
                         try output.write(contentsOf: bytes)
@@ -611,7 +621,7 @@ final class ABAIPipeline {
                 }
             }
             guard let provider8 = CGDataProvider(url: file8 as CFURL),
-                  let cg8 = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: pixelSpace,
+                  let cg8 = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: encodeSpace,
                                     bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: provider8,
                                     decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { throw TiledExportError.render }
             let type: UTType = format == .jpeg ? .jpeg : (format == .png ? .png : .heic)
