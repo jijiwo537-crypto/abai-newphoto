@@ -5153,6 +5153,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const thumbBaseCanvas = (b: BufferSet): HTMLCanvasElement => {
     const keep = pristineOf(thumbSrcOf(buffersSrcRef.current));
     if (keep && keep.width && keep.height) return keep;
+    if (!b.w || !b.h) { const e = document.createElement('canvas'); e.width = e.height = 1; return e; }
     const c = document.createElement('canvas');
     c.width = b.w; c.height = b.h;
     c.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(b.original || b.source!), b.w, b.h), 0, 0);
@@ -6059,6 +6060,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     for (const c of maskRangeOvCacheRef.current.values()) shrink(c);
     maskRangeOvCacheRef.current.clear();
     const empty = (): BufferSet => ({ source: null, dest: null, shared: null, lutted: null, lut0: null, lut100: null, temp: null, sharpenDetail: null, w: 0, h: 0 });
+    thumbJobRef.current++;   // 背景還在排的縮圖工作一律作廢（不然會讀到下面清空的緩衝區）
     buffers.current = { preview: empty(), fast: empty() };
     extremeBuffersRef.current = { activeToolId: '', base: null, min: null, max: null };
     warmPixelsRef.current.clear(); warmSigRef.current.clear(); bakeCacheRef.current.clear(); localBaseCacheRef.current.clear();
