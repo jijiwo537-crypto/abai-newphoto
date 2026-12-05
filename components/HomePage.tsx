@@ -903,6 +903,12 @@ export const HomePage: React.FC<HomePageProps> = ({
     setNav(next);
   }, [kickPump, applyParallax, syncRange]);
 
+  /* 問題反饋的信箱：點下去直接開寄信畫面（系統郵件 App，收件人和主旨已填好），不再是複製。
+     App 裡 Capacitor 會把 mailto: 交給系統開；網頁版由瀏覽器開預設郵件程式 */
+  const openMail = () => {
+    const url = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('ABAI 問題反饋')}`;
+    try { window.location.href = url; } catch { void copyEmail(); }
+  };
   const copyEmail = async () => {
     try {
       await navigator.clipboard.writeText(CONTACT_EMAIL);
@@ -1058,7 +1064,7 @@ export const HomePage: React.FC<HomePageProps> = ({
     </span>
   );
 
-  const copyEmailRef = useRef(copyEmail); copyEmailRef.current = copyEmail;
+  const openMailRef = useRef(openMail); openMailRef.current = openMail;
   /* ── 設定（App 裡改成原生的深色玻璃面板，跟儲存旁 ⋯ 選單同一種材質）──
      設定、語言、條款、隱私權每一頁都由原生面板顯示（原地換頁）；外掛不在才用網頁的面板 */
   const [webSettings, setWebSettings] = useState(false);
@@ -1068,7 +1074,7 @@ export const HomePage: React.FC<HomePageProps> = ({
     else if (id === '__back') setSettingsPage('menu');
     else if (id === 'language' || id === 'terms' || id === 'privacy') setSettingsPage(id);
     else if (id === 'contact') setSettingsPage('contact');
-    else if (id === 'mail') void copyEmailRef.current();
+    else if (id === 'mail') openMailRef.current();
     /* 穩定性紀錄（閃退、網頁程序被關掉…，見 utils/stability）：複製起來貼給開發者 */
     else if (id === 'stability') void copyStabilityReport().then(ok => { if (ok) { setCopied(true); setTimeout(() => setCopied(false), 1600); } });
     else if (id === 'ig') { try { window.open(CONTACT_IG_URL, '_blank', 'noopener'); } catch { /* 開不了 */ } }
@@ -1934,9 +1940,9 @@ export const HomePage: React.FC<HomePageProps> = ({
             <button className="premium-glass-button min-h-12 px-4 py-3 rounded-xl border border-white/10 text-left text-[13px] font-normal tracking-wide" onClick={() => setSettingsPage('privacy')}>隱私權政策</button>
           </div> : settingsPage === 'contact' ? <div className="relative">
               <div className="flex flex-col gap-2">
-                {/* 電子郵件 —— 點下去複製。複製成功的回饋在整張卡下面，卡裡不放東西 */}
+                {/* 電子郵件 —— 點下去直接開寄信畫面 */}
                 <button
-                  onClick={copyEmail}
+                  onClick={openMail}
                   className="w-full flex items-center gap-3 p-3 rounded-2xl premium-glass-button border border-white/10 text-left hover:bg-[#303032] active:scale-[0.98] transition-[background-color,transform] duration-300"
                 >
                   <span className="w-9 h-9 shrink-0 rounded-full bg-white/[0.08] flex items-center justify-center text-white/90">
