@@ -1935,9 +1935,10 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /** 批量編輯時，一次存出來的所有成品 */
   const [finalImages, setFinalImages] = useState<string[]>([]);
   /* 批量存好、成品頁顯示時：各處登記的暫存（批量縮圖、特效暫存、讀回的原圖像素…）先還回去。
-     12/5 實機：RAW 批量 10 張存完 2 秒網頁程序就被系統收掉。拼圖、跨頁存檔成功也是這樣做；畫面一樣，之後用到再重建 */
+     12/5 實機：RAW 批量 10 張存完 2 秒網頁程序就被系統收掉。拼圖、跨頁存檔成功也是這樣做；畫面一樣，之後用到再重建。
+     單張也一樣（12/5 第七次全套：修圖單張 4032×3024 存好 2 秒後網頁程序被收掉，當時剛用過仿色的找臉模型） */
   useEffect(() => {
-    if (saveState !== 'success' || finalImages.length < 2) return;
+    if (saveState !== 'success') return;
     const t = window.setTimeout(() => trimMemory('background'), 300);
     return () => window.clearTimeout(t);
   }, [saveState, finalImages.length]);
