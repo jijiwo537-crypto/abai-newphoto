@@ -98,9 +98,13 @@ const SEL_CSS = `
 @keyframes cg-pop { from { transform: scale(.86); opacity: 0 } to { transform: scale(1); opacity: 1 } }
 .cg-cell, .cg-cell img { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-user-drag: none; -webkit-tap-highlight-color: transparent; }
 .cg-cell img { transition: transform .32s cubic-bezier(0.32,0.72,0,1); }
-.cg-cell.sel img { transform: scale(.9); }
-.cg-cell .ring { position: absolute; inset: 0; border: 2px solid #fff; opacity: 0; transition: opacity .2s ease; pointer-events: none; }
-.cg-cell.sel .ring { opacity: 1 }
+.cg-cell .dim { position: absolute; inset: 0; background: rgba(0,0,0,.38); opacity: 0; transition: opacity .2s ease; pointer-events: none; }
+.cg-cell.sel .dim { opacity: 1 }
+@keyframes cg-check { from { transform: translate(-50%,-50%) scale(.6); opacity: 0 } to { transform: translate(-50%,-50%) scale(1); opacity: 1 } }
+.cg-cell .chk { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; color: #fff;
+  display: flex; align-items: center; justify-content: center; transform: translate(-50%,-50%);
+  filter: drop-shadow(0 1px 2px rgba(0,0,0,.45)) drop-shadow(0 0 6px rgba(0,0,0,.25));
+  animation: cg-check .2s cubic-bezier(0.32,0.72,0,1); pointer-events: none; }
 `;
 
 export const GalleryOverlay: React.FC<GalleryOverlayProps> = ({
@@ -267,7 +271,6 @@ export const GalleryOverlay: React.FC<GalleryOverlayProps> = ({
                 <button key={src} data-cg-idx={idx} onClick={() => tapPhoto(idx)} aria-label={`照片 ${idx + 1}`}
                   className={`cg-cell${on ? ' sel' : ''} relative aspect-square overflow-hidden bg-white/10`}>
                   {thumbs[src] && <img src={thumbs[src]} decoding="async" alt="" draggable={false} className="w-full h-full object-cover pointer-events-none" />}
-                  <span className="ring" />
                   {/* 有 RAW 的照片：左下角標 RAW（跟照片 App 一樣） */}
                   {rawShots?.has(src) && (
                     <span className="absolute left-1.5 bottom-1.5 px-1 h-[15px] rounded-[4px] bg-black/55 text-white text-[9px] font-bold leading-[15px] tracking-[0.04em] pointer-events-none"
@@ -277,12 +280,11 @@ export const GalleryOverlay: React.FC<GalleryOverlayProps> = ({
                   {favorites?.has(src) && (
                     <span className="absolute left-2 top-2 pointer-events-none drop-shadow-[0_1px_3px_rgba(0,0,0,.6)]"><svg width="16" height="16" viewBox="0 0 24 24" fill="#fff"><path d="M12 21.1 10.6 20C5.1 15.5 2 12.8 2 9.3 2 6.4 4.3 4 7.2 4c1.8 0 3.6.9 4.8 2.3C13.2 4.9 15 4 16.8 4 19.7 4 22 6.4 22 9.3c0 3.5-3.1 6.2-8.6 10.7L12 21.1Z" /></svg></span>
                   )}
-                  {selecting && (
-                    <span className="absolute top-1.5 right-1.5 w-[22px] h-[22px] rounded-full flex items-center justify-center pointer-events-none"
-                      style={on
-                        ? { background: '#fff', color: '#000', animation: 'cg-pop .18s ease-out', boxShadow: '0 1px 4px rgba(0,0,0,.35)' }
-                        : { border: '1.5px solid rgba(255,255,255,.9)', background: 'rgba(0,0,0,.18)', boxShadow: '0 0 2px rgba(0,0,0,.4)' }}>
-                      {on && <span className="text-[12px] font-black leading-none">{order}</span>}
+                  {/* 選中：跟導入相簿同一個樣子 —— 照片稍微變暗、正中間一個白色的勾（沒有外框、不縮小、沒有角落圓圈） */}
+                  <span className="dim" />
+                  {on && (
+                    <span className="chk" aria-hidden>
+                      <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="M4.6 12.9l4.6 4.5L19.6 6.8" /></svg>
                     </span>
                   )}
                 </button>
@@ -528,6 +530,49 @@ const PhotoViewer: React.FC<{
     }
     img.animate([from, { transform: `translate3d(${d.dx}px,${window.innerHeight}px,0) scale(${d.s * 0.8})`, opacity: 0 }], { duration: dur, easing: EASE, fill: 'forwards' }).finished.catch(() => {}).finally(done);
   };
+  /* 兩指放大看細節（跟照片 App 一樣）：放大、跟著手指移動，手放開就彈回原本大小。
+     動的是這一張整格（底下的螢幕版和上面的原圖一起），用 transform（GPU 合成，不重畫） */
+  const touches = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<{ el: HTMLElement; d0: number; mx: number; my: number; cx: number; cy: number; s: number; tx: number; ty: number } | null>(null);
+  /* 放大過之後，剩下的手指在全部離開之前不再拿來翻頁、下滑 */
+  const pinchTail = useRef(false);
+  const startPinch = () => {
+    const pts = [...touches.current.values()];
+    const el = pager.current?.children[index] as HTMLElement | undefined;
+    if (pts.length < 2 || !el) return;
+    const [a, b] = pts;
+    const r = el.getBoundingClientRect();
+    el.getAnimations().forEach(x => x.cancel());
+    el.style.transform = ''; el.style.willChange = 'transform';
+    pinch.current = { el, d0: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2,
+      cx: r.left + r.width / 2, cy: r.top + r.height / 2, s: 1, tx: 0, ty: 0 };
+    pinchTail.current = true;
+    lockPager(true);
+    setDragging(true);
+  };
+  const movePinch = () => {
+    const p = pinch.current, pts = [...touches.current.values()];
+    if (!p || pts.length < 2) return;
+    const [a, b] = pts;
+    const raw = Math.hypot(a.x - b.x, a.y - b.y) / p.d0;
+    /* 最大 6 倍；縮小到比原本小時有阻力（最多到 0.7 倍） */
+    const s = raw >= 1 ? Math.min(6, raw) : Math.max(0.7, 1 - (1 - raw) * 0.45);
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    /* 兩指一開始捏的那一點，一直跟在兩指中間 */
+    p.s = s; p.tx = mx - p.cx - s * (p.mx - p.cx); p.ty = my - p.cy - s * (p.my - p.cy);
+    p.el.style.transform = `translate3d(${p.tx}px,${p.ty}px,0) scale(${p.s})`;
+  };
+  const endPinch = () => {
+    const p = pinch.current; if (!p) return;
+    pinch.current = null;
+    const el = p.el;
+    el.animate([{ transform: el.style.transform || 'none' }, { transform: 'translate3d(0,0,0) scale(1)' }],
+      { duration: motionMs('camGalleryBounce'), easing: EASE }).finished.catch(() => {}).finally(() => {
+      if (pinch.current?.el === el) return;
+      el.style.transform = ''; el.style.willChange = '';
+      if (!touches.current.size) { lockPager(false); setDragging(false); }
+    });
+  };
   const shareRef = useRef<HTMLButtonElement>(null);
   const midRef = useRef<HTMLDivElement>(null);
   const delRef = useRef<HTMLButtonElement>(null);
@@ -588,10 +633,21 @@ const PhotoViewer: React.FC<{
       <div ref={pager} onScroll={onScroll} className="absolute inset-0 flex overflow-x-auto snap-x snap-mandatory no-scrollbar"
         style={{ touchAction: 'pan-x', opacity: opening ? 0 : 1 }}
         onPointerDown={e => {
-          if (e.pointerType !== 'touch' || drag.current || flying) return;
+          if (e.pointerType !== 'touch' || flying) return;
+          touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (touches.current.size >= 2) {
+            /* 第二根手指放下：不是下滑關閉，是放大。下滑拖到一半的先彈回去 */
+            const d = drag.current; drag.current = null;
+            if (d?.active) endDrag(d, true);
+            if (!pinch.current && !opening) startPinch();
+            return;
+          }
+          if (drag.current || pinchTail.current) return;
           drag.current = { x: e.clientX, y: e.clientY, active: false, id: e.pointerId, dx: 0, dy: 0, s: 1, t0: performance.now(), vy: 0 };
         }}
         onPointerMove={e => {
+          if (touches.current.has(e.pointerId)) touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (pinch.current) { movePinch(); return; }
           const d = drag.current;
           if (!d || d.id !== e.pointerId) return;
           const dx = e.clientX - d.x, dy = e.clientY - d.y;
@@ -602,12 +658,18 @@ const PhotoViewer: React.FC<{
           moveDrag(d, e.clientX - d.x, e.clientY - d.y);
         }}
         onPointerUp={e => {
+          touches.current.delete(e.pointerId);
+          if (pinch.current) { if (touches.current.size < 2) endPinch(); return; }
+          if (pinchTail.current) { if (!touches.current.size) { pinchTail.current = false; lockPager(false); setDragging(false); } return; }
           const d = drag.current;
           if (!d || d.id !== e.pointerId) return;
           drag.current = null;
           if (d.active) endDrag(d, false);
         }}
         onPointerCancel={e => {
+          touches.current.delete(e.pointerId);
+          if (pinch.current) { if (touches.current.size < 2) endPinch(); return; }
+          if (pinchTail.current) { if (!touches.current.size) { pinchTail.current = false; lockPager(false); setDragging(false); } return; }
           const d = drag.current;
           if (!d || d.id !== e.pointerId) return;
           drag.current = null;
