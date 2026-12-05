@@ -26,9 +26,12 @@ export class CreativeSeamless {
   /** 拖無縫滑桿時：只重畫直接顯示的那層（換融合量），不動 React、不重畫整張主畫布。跟跨頁拼圖同一種做法 */
   private liveRepaint:((amount:number)=>boolean)|null=null;
   /** 回傳 false＝目前沒有直接顯示的那層可以更新，呼叫的一方照原本的方式整張重畫 */
-  updateLiveAmount(amount:number){return this.liveRepaint?this.liveRepaint(amount):false;}
+  /** 收掉之後（工具已離開）還排在後面的重畫不准再開新畫布：以前離開後最後一格重畫又把顯示層建回原尺寸，回主頁一直留著 */
+  private dead=false;
+  updateLiveAmount(amount:number){if(this.dead)return false;return this.liveRepaint?this.liveRepaint(amount):false;}
   private snapKey='';
   warm(region:PhotoRegion,decoded:Map<string,HTMLImageElement>){
+    if(this.dead)return;
     const base=seamlessPhotoBase(region);if(!base||this.presentation?.style.display==='block')return;
     const surface=this.presentation||(this.presentation=document.createElement('canvas'));
     surface.width=surface.height=1;
@@ -44,6 +47,7 @@ export class CreativeSeamless {
    *  主畫布把照片那一塊挖空 —— 省掉每一格把 GPU 畫面複製進 2D 畫布（iOS 上那是一次
    *  同步讀回）。尺寸、像素格與主畫布完全相同；放開後回到下面那條單一畫布的路。 */
   present(ctx:CanvasRenderingContext2D,region:PhotoRegion,decoded:Map<string,HTMLImageElement>,x:number,y:number,w:number,h:number,page:number[],viewport=[ctx.canvas.width,ctx.canvas.height],live=false){
+    if(this.dead)return false;
     const base=seamlessPhotoBase(region);if(!base||base.photos.some(p=>!p.src||!decoded.has(p.src)))return false;
     const m=ctx.getTransform();if(m.b||m.c||m.a<=0||m.d<=0)return false;
     /* 直接顯示的 GPU 層只有一張，每畫一次整張都會重來。同一格畫面裡如果還有第二塊要畫（例如遮罩排版下方那一條），
@@ -161,7 +165,7 @@ export class CreativeSeamless {
   hide(){this.liveRepaint=null;if(this.presentation){this.presentation.style.display='none';this.presentation.remove();}if(this.liveLayer){this.liveLayer.style.display='none';this.liveLayer.remove();}}
   get shown(){return false;}
   paint(ctx:CanvasRenderingContext2D,region:PhotoRegion,decoded:Map<string,HTMLImageElement>,x:number,y:number,w:number,h:number,dim=-1,preview=false){
-    if(!region.seamless||region.photos.length<2)return false;
+    if(this.dead||!region.seamless||region.photos.length<2)return false;
     const base=seamlessPhotoBase(region);if(!base)return false;
     const rects=regionRects(base,w,h);
     const overlays=base===region?[]:region.photos.slice(2).map((_,i)=>i+2);
@@ -220,5 +224,5 @@ export class CreativeSeamless {
       return true;
     }finally{ctx.restore();}
   }
-  dispose(){this.hide();if(this.snap){this.snap.width=this.snap.height=1;this.snap=null;}this.snapKey='';if(this.liveLayer){disposeSeamPreview(this.liveLayer);this.liveLayer.width=this.liveLayer.height=1;this.liveLayer=null;}this.interactive.dispose();if(this.presentation){disposeSeamPreview(this.presentation);this.presentation.remove();this.presentation.width=this.presentation.height=1;this.presentation=null;}if(this.surface){disposeSeamPreview(this.surface);this.surface.width=this.surface.height=1;this.surface=null;}if(this.colorTile){this.colorTile.width=this.colorTile.height=1;this.colorTile=null;}}
+  dispose(){this.dead=true;this.hide();if(this.snap){this.snap.width=this.snap.height=1;this.snap=null;}this.snapKey='';if(this.liveLayer){disposeSeamPreview(this.liveLayer);this.liveLayer.width=this.liveLayer.height=1;this.liveLayer=null;}this.interactive.dispose();if(this.presentation){disposeSeamPreview(this.presentation);this.presentation.remove();this.presentation.width=this.presentation.height=1;this.presentation=null;}if(this.surface){disposeSeamPreview(this.surface);this.surface.width=this.surface.height=1;this.surface=null;}if(this.colorTile){this.colorTile.width=this.colorTile.height=1;this.colorTile=null;}}
 }

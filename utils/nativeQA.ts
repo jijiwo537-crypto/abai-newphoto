@@ -34,7 +34,7 @@ async function waitFor<T>(fn: () => T | null | undefined | false, ms: number, wh
 import { gpuTraceMB, gpuTraceTop } from './qaGpuTrace';
 /** 測試規則版本：改到「某項測試怎麼做、怎麼判定」時加一（聰明略過的指紋會跟著變，所有項目重跑一次）。
     只是加量測、改回報文字就不要動它（見 vite.config.ts 的 qaFingerprints） */
-export const QA_RULES_VERSION = 4;
+export const QA_RULES_VERSION = 5;
 /** 這一版只跑這幾項（找閃退原因用）；過了 until 自動恢復整套 */
 const QA_FOCUS: { only: string[]; until: string } = { only: [], until: '2026-12-06T00:00:00+08:00' };
 const crumb = (s: string) => { void import('./stability').then(m => m.stabilityCrumb(s)).catch(() => {}); return s; };
@@ -1400,6 +1400,9 @@ async function scenarioPro(run: string) {
     const grain = (d: Uint8ClampedArray, W: number, H: number) => { let s = 0, n = 0;
       for (let y = 1; y < H - 1; y += 2) for (let x = 1; x < W - 1; x += 2) for (let c = 0; c < 3; c++) { let m = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) m += d[((y + dy) * W + x + dx) * 4 + c]; s += Math.abs(d[(y * W + x) * 4 + c] - m / 9); n++; }
       return s / Math.max(1, n); };
+    /* 原生光學存檔平常是關的（實機成品全黑，查清楚前使用者一律走網頁）；這一項強制打開，
+       讓每次實機測試都真的跑一次原生、穩定性紀錄留下「原生光學診斷」那幾行 */
+    (window as any).__abaiForceNativeOptic = true;
     try {
       for (const [name, noise] of [['朦朧', false], ['漏光', false], ['噪點', true]] as const) {
         const f = await photos(1); (window as any).__abaiQAFiles = () => f;
@@ -1419,7 +1422,7 @@ async function scenarioPro(run: string) {
       }
       return { ok, detail: parts.join('；') };
     } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${parts.join('；')}` }; }
-    finally { (window as any).__abaiForceWebSave = false; const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); } await backHome(); }
+    finally { (window as any).__abaiForceWebSave = false; (window as any).__abaiForceNativeOptic = false; const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); } await backHome(); }
   };
 
   /* ── 測試清單：每個功能、每種情況 ── */

@@ -97,7 +97,13 @@ const lruGet = <V,>(m: Map<string, V>, k: string): V | undefined => { const v = 
 // 空間特效的滑桿不會改變照片的色彩結果。保留那份精確的原解析度輸入，特效的繪製目標分開：
 // 絕不把上一次的特效結果當成下一格的來源
 type EffectInput={key:string;source:HTMLCanvasElement;surface:HTMLCanvasElement;colourInput?:FxColourInput;rawKey?:string;viaImage?:boolean;partialColourKey?:string};
-const effectInputs = new WeakMap<HTMLCanvasElement, EffectInput>();
+/* 記下有哪些輸出畫布開過特效管線（WeakRef，不拉住畫布）：回主頁時把「已經不在畫面上」的那些管線收掉。
+   以前要等呼叫端自己收，工具離開後最後一格重畫又開了新的，就一直留到系統把 App 關掉 */
+const effectInputKeys:WeakRef<HTMLCanvasElement>[]=[];const effectInputSeen=new WeakSet<HTMLCanvasElement>();
+class TrackedInputs extends WeakMap<HTMLCanvasElement,EffectInput>{
+  set(k:HTMLCanvasElement,v:EffectInput){if(typeof WeakRef!=='undefined'&&!effectInputSeen.has(k)){effectInputSeen.add(k);effectInputKeys.push(new WeakRef(k));if(effectInputKeys.length>512)effectInputKeys.splice(0,effectInputKeys.length-512);}return super.set(k,v);}
+}
+const effectInputs = new TrackedInputs();
 const gpuSourceKeys=new WeakMap<LutGpu,string>();
 const opticalInputs=new WeakMap<HTMLCanvasElement,{key:string;source:HTMLCanvasElement;layer:HalationLayer;canvas?:HTMLCanvasElement}>();
 const opticalKeys = new Set(['soft','softThreshold','softRadius','softColor','fringeIntensity','fringeSize','fringeFeather','fringeHue','leakOpacity','leakAngle','leakHue','blur','colorNoise','vignette']);
@@ -123,6 +129,17 @@ registerTrim('photofx-source-caches',level=>{
     surfaceGpus.delete(surf);surf.width=surf.height=1;sharedColourSurface=null;
   }else if(g&&!g.lost)g.dropIdleKeyed();
 });
+/** 回到主頁時呼叫（App.tsx）：工具都已離開，把還開著的特效管線全部收掉。
+    ‧ 每張輸出畫布各自的 WebGL 畫布＋原尺寸貼圖（工具離開後最後一格重畫又開了新的，就一直留著）；
+    ‧ 單張調色用的那一個 GPU（自己有一張和照片一樣大的畫布）。
+    只在主頁做：工具還開著時，呼叫端可能還拿著那張 GPU 畫布當畫面，不能縮。下次用到會照常重建 */
+export function releaseDetachedPhotoFx(){
+  for(const r of effectInputKeys.splice(0)){const c=r.deref();if(!c)continue;const rec=effectInputs.get(c);if(!rec)continue;
+    if(c.isConnected||rec.surface.isConnected){effectInputKeys.push(r);continue;}
+    try{releasePhotoFxSurface(c);rec.surface.width=rec.surface.height=1;}catch{}
+    effectInputSeen.delete(c);}
+  if(gpuInst){try{gpuInst.dispose();}catch{}gpuInst=undefined;}
+}
 /** 呼叫端保證是「不透明的 sRGB 2D 畫布」的來源：上傳 GPU 時直接從畫布傳（GPU 對 GPU），不用 getImageData 讀回 CPU */
 const directSources=new WeakSet<object>();
 export function markDirectSource(canvas:HTMLCanvasElement){directSources.add(canvas);}

@@ -24,6 +24,10 @@ import os
 public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "NativeImagePlugin"
     public let jsName = "NativeImage"
+    override public func load() {
+        // 原生光學存檔的診斷（第一塊的輸入／輸出亮度）寫進穩定性紀錄
+        ABAIOptics.shared.diagnostic = { StabilityPlugin.write($0) }
+    }
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "memory", returnType: CAPPluginReturnPromise),

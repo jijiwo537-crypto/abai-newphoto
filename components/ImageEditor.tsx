@@ -6029,6 +6029,28 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /* 噪點層用 2D 畫布照原本 applyComplexEffects 的方式鋪一次（同一張圖樣、同一個縮放），
      GPU 只負責 overlay —— 噪點跟 2D 疊出來的一模一樣，尺寸不變就一直沿用。 */
   const noiseLayerRef=useRef<HTMLCanvasElement|null>(null);
+  /* 離開編輯器：把離屏的大暫存（預覽尺寸的畫布、整張像素陣列）主動清空。
+     本機記憶體快照量到：React 內部偶爾還留著一筆指向舊編輯器的更新，連帶整個編輯器的暫存
+     （三張 1350×1800 快速預覽畫布＋十幾份整張像素陣列）回主頁後一直留著，批量修圖後主頁還佔 59MB。
+     這裡清掉之後，就算外殼被留住也只剩空殼。只動離屏的東西；畫面上的畫布交給 React 收 */
+  useEffect(() => () => {
+    const shrink = (c: HTMLCanvasElement | null | undefined) => { if (c && !c.isConnected) c.width = c.height = 0; };
+    const fp = fastPreviewCacheRef.current;
+    shrink(fp.baseCanvas); shrink(fp.minCanvas); shrink(fp.maxCanvas);
+    fastPreviewCacheRef.current = { active: false, toolId: '', baseCanvas: null, minCanvas: null, maxCanvas: null };
+    for (const r of [grainPatternRef, noisePatternRef, helperCanvasRef, linearPreviewRef, selOverlayScratchRef, cachedBlurCanvasRef, cachedSoftCanvasRef,
+      cachedNoise2CanvasRef, cachedHalationCanvasRef, cachedVignetteCanvasRef, maskTempCanvasRef, maskOutCanvasRef, maskLiveCanvasRef, maskLiveAdjRef,
+      maskLiveSrcRef, maskLiveAlphaRef, maskAlphaCanvasRef, maskBaseCopyRef, maskPrefixRef, maskOverlayCanvasRef, maskNoActiveRef, maskLivePreRef,
+      compareSnapRef, exportC0Ref, exportC100Ref, pixelBufferCanvasRef]) { shrink(r.current); r.current = null; }
+    for (const e of maskShotRef.current.values()) { shrink(e.canvas); shrink(e.ov); }
+    maskShotRef.current.clear();
+    for (const c of maskRangeOvCacheRef.current.values()) shrink(c);
+    maskRangeOvCacheRef.current.clear();
+    const empty = (): BufferSet => ({ source: null, dest: null, shared: null, lutted: null, lut0: null, lut100: null, temp: null, sharpenDetail: null, w: 0, h: 0 });
+    buffers.current = { preview: empty(), fast: empty() };
+    extremeBuffersRef.current = { activeToolId: '', base: null, min: null, max: null };
+    warmPixelsRef.current.clear(); warmSigRef.current.clear(); bakeCacheRef.current.clear(); localBaseCacheRef.current.clear();
+  }, []);
   const noiseLayerFor=(w:number,h:number)=>{
     let c=noiseLayerRef.current;const pattern=noisePatternRef.current;
     if(c&&c.width===w&&c.height===h&&c.dataset.pattern===String(patternIdOf(pattern)))return c;
@@ -8605,7 +8627,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
      （tests/native-parity/optics 逐點比對過 halationLayer），預覽和網頁成品本機量過平均差 <2／255。
      要原生有 tiledOptics（新版 App）才走，舊版照網頁存 */
   const OPTIC_KEYS: Record<string, string[]> = { blur: [], leakOpacity: ['leakAngle', 'leakHue'], colorNoise: [] };
-  const NATIVE_OPTIC_SAVE = false;
+  /* 平常關著（見下面「暫停」）。只有專業測試的「朦朧／漏光／噪點原生存檔」那一項會暫時打開
+     （window.__abaiForceNativeOptic），讓每次實機測試都真的跑原生那條路、留下診斷，查清楚前使用者存檔一律走網頁 */
+  const nativeOpticSave = () => !!(window as any).__abaiForceNativeOptic;
   const nativeTiledOptic = (p: EditorParams): Record<string, number> | undefined => {
     if (hasActiveFx(p) || hasGlow(p) || p.sharpen || p.shadows || p.highlights || anyMask(p)) return;
     if (p.grain || p.colorNoise2 || p.soft || p.fringeIntensity || p.vignette) return;
@@ -8615,7 +8639,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   };
   const nativeTiledEffects = (p: EditorParams): Record<string, number> | undefined => {
     /* 暫停（12/4）：實機原生光學存檔的成品是全黑（預覽 2560×1920 只有 77KB、畫出來全黑），查清楚前一律走網頁存 */
-    const optic = NATIVE_OPTIC_SAVE ? nativeTiledOptic(p) : undefined; if (optic) return optic;
+    const optic = nativeOpticSave() ? nativeTiledOptic(p) : undefined; if (optic) return optic;
     if (!nativeColorCompatible(p)) return;
     const active = FX_DEFS.filter(d => Number(p[d.id as keyof EditorParams]) > 0);
     if (active.length !== 1 || !['fxLowfi', 'fxExposureSpill', 'fxBlocks', 'fxVhs'].includes(active[0].id)) return;
@@ -8675,7 +8699,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const nativeWideSave = async (src: string, snap: BatchSnap, fmt: 'heic10' | 'jpeg' | 'png',
     opt: { base?: { path?: string; url?: string }; date?: string; tiledEffects?: Record<string, number> } = {}): Promise<NativeOut | null> => {
     const p = snap.params, base = opt.base;
-    const optic = NATIVE_OPTIC_SAVE && !base && !!opt.tiledEffects && !!nativeTiledOptic(p);
+    const optic = nativeOpticSave() && !base && !!opt.tiledEffects && !!nativeTiledOptic(p);
     if (!(base ? nativeHybridOk(p) : optic || (opt.tiledEffects ? nativeColorCompatible(p) : nativeColorOnly(p)))) return null;
     /* 換過人像／仿色（或合併過）的照片：畫面一定要用網頁的成品（base），原生只負責從「最原始的那張原圖」補回廣色域與 HDR 亮部。
        沒有成品就不能只套色彩表（那會把人像／仿色的效果丟掉）。最原始那張是 RAW 的照舊走網頁那條 */

@@ -14,7 +14,7 @@ import { resetPageScroll, warmFilterThumbLuts } from './components/ImageEditor';
 import { warmCameraLuts } from './utils/cameraLuts';
 import { warmFontSamples } from './utils/fonts';
 import {warmLowfiLut} from './utils/lowfiLut';
-import { enableLayoutPhotoTonePreview, warmEditorLuts } from './utils/photoFx';
+import { enableLayoutPhotoTonePreview, releaseDetachedPhotoFx, warmEditorLuts } from './utils/photoFx';
 
 type AppView = 'home' | 'camera' | 'editor' | 'collage' | 'layout' | 'beauty' | 'match' | 'art' | 'dotart';
 
@@ -703,7 +703,10 @@ const App: React.FC = () => {
      專業測試看到在工具間來回後網頁畫布一路累積（21MB → 146MB）。清掉的東西下次用到時會照常重建 */
   useEffect(() => {
     if (currentView !== 'home') return;
-    const t = window.setTimeout(() => trimMemory('background'), 800);
+    const t = window.setTimeout(() => {
+      trimMemory('background');
+      try { releaseDetachedPhotoFx(); } catch { /* 收不掉就算了 */ }
+    }, 800);
     return () => window.clearTimeout(t);
   }, [currentView]);
   /* 開機預熱編輯器（見下面 data-prewarm）：只做一次 */

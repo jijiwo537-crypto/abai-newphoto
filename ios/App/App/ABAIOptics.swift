@@ -557,6 +557,18 @@ final class ABAIOptics {
                         dest.getBytes(p, bytesPerRow: bytesPerRow, from: MTLRegionMake2D(0, 0, width, count), mipmapLevel: 0)
                     }
                 }
+                if row == 0, let diagnostic {
+                    let input = try read(0, count, bytesPerRow)
+                    let i = Self.stripStats(input, half: half), o = Self.stripStats(data, half: half)
+                    var line = "原生光學診斷：\(effect) \(width)×\(height) \(half ? "16F" : "8bit") 第一塊 輸入亮度 \(Int(i.luma)) 透明度 \(Int(i.alpha)) → 輸出亮度 \(Int(o.luma)) 透明度 \(Int(o.alpha))"
+                    if let (overlay, strength, screen) = spatial {
+                        var px = Data(count: overlay.width * overlay.height * (half ? 8 : 4))
+                        px.withUnsafeMutableBytes { if let p = $0.baseAddress { overlay.getBytes(p, bytesPerRow: overlay.width * (half ? 8 : 4), from: MTLRegionMake2D(0, 0, overlay.width, overlay.height), mipmapLevel: 0) } }
+                        let ov = Self.stripStats(px, half: half)
+                        line += "；疊層 \(overlay.width)×\(overlay.height) 亮度 \(Int(ov.luma)) 透明度 \(Int(ov.alpha))、強度 \(strength)、\(screen ? "濾色" : "混合")"
+                    }
+                    diagnostic(line)
+                }
                 try write(row, count, data)
             }
         }
@@ -564,4 +576,33 @@ final class ABAIOptics {
 
     /// 測試用：換成網頁那次用的雜訊圖樣
     var noiseOverride: MTLTexture?
+    /// App 裡接到穩定性紀錄（NativeImagePlugin 設定）；Mac 上的比對測試不接。
+    /// 用來查「iPhone 上原生光學存檔整張變黑、Mac 上卻正常」：第一塊的輸入／輸出亮度與透明度各記一筆
+    var diagnostic: ((String) -> Void)?
+    /// 半精度／8 位元像素的平均 RGB 亮度與平均透明度（0–255），每隔幾個像素取一個
+    static func stripStats(_ data: Data, half: Bool) -> (luma: Double, alpha: Double) {
+        func h2f(_ h: UInt16) -> Float {
+            let sign: UInt32 = UInt32(h & 0x8000) << 16, exp = Int((h >> 10) & 0x1F), frac = UInt32(h & 0x3FF)
+            if exp == 0 { return (sign != 0 ? -1 : 1) * Float(frac) / 1024 / 16384 }
+            if exp == 31 { return Float(bitPattern: sign | 0x7F80_0000 | (frac << 13)) }
+            return Float(bitPattern: sign | (UInt32(exp - 15 + 127) << 23) | (frac << 13))
+        }
+        var l = 0.0, a = 0.0, n = 0.0
+        data.withUnsafeBytes { raw in
+            if half {
+                let px = raw.bindMemory(to: UInt16.self), count = px.count / 4
+                for i in stride(from: 0, to: count, by: max(1, count / 4096)) {
+                    let r = Double(h2f(px[i * 4])), g = Double(h2f(px[i * 4 + 1])), b = Double(h2f(px[i * 4 + 2]))
+                    l += (r * 0.299 + g * 0.587 + b * 0.114) * 255; a += Double(h2f(px[i * 4 + 3])) * 255; n += 1
+                }
+            } else {
+                let px = raw.bindMemory(to: UInt8.self), count = px.count / 4
+                for i in stride(from: 0, to: count, by: max(1, count / 4096)) {
+                    l += Double(px[i * 4]) * 0.299 + Double(px[i * 4 + 1]) * 0.587 + Double(px[i * 4 + 2]) * 0.114
+                    a += Double(px[i * 4 + 3]); n += 1
+                }
+            }
+        }
+        return n > 0 ? (l / n, a / n) : (0, 0)
+    }
 }
