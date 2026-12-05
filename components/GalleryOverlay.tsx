@@ -555,8 +555,8 @@ const PhotoViewer: React.FC<{
     if (!p || pts.length < 2) return;
     const [a, b] = pts;
     const raw = Math.hypot(a.x - b.x, a.y - b.y) / p.d0;
-    /* 最大 6 倍；縮小到比原本小時有阻力（最多到 0.7 倍） */
-    const s = raw >= 1 ? Math.min(6, raw) : Math.max(0.7, 1 - (1 - raw) * 0.45);
+    /* 只能放大（最大 6 倍），不能縮到比原本小 */
+    const s = Math.min(6, Math.max(1, raw));
     const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
     /* 兩指一開始捏的那一點，一直跟在兩指中間 */
     p.s = s; p.tx = mx - p.cx - s * (p.mx - p.cx); p.ty = my - p.cy - s * (p.my - p.cy);
