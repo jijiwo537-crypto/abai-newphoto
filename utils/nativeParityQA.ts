@@ -2,6 +2,7 @@
    網頁（utils/photoFx.applyPhotoFx，拼圖預覽用的 GPU 路線）跟原生（QAPlugin.nativeRender → ABAIPipeline）各算一次，
    在手機上直接比 ΔE2000。iPhone 上網頁的 WebGL 底層就是 Metal，跟原生同一顆 GPU：這一項才是最後的關卡。
    只在 DEBUG 版、專業測試裡用。 */
+import { startFxSurfaceLog, disposeLoggedFxSurfaces } from './glEffects';
 import { applyPhotoFx, loadLut, releaseAnonymousPhotoFxOutputs, releaseDetachedPhotoFx, releasePhotoFxReadbacks, type PhotoFx } from './photoFx';
 import { nativePlugin, fileSrc } from './nativeBridge';
 import { blobToNativeFile } from './nativeImage';
@@ -51,6 +52,7 @@ export async function runNativeParity(source: HTMLCanvasElement, fxIds: string[]
   const qa = await nativePlugin<{ nativeRender(o: { path: string; fx: PhotoFx }): Promise<{ path: string; ms: number; w: number; h: number }>; keepFile(o: { path: string; name: string }): Promise<unknown> }>('ABAIQA');
   if (!qa) return { ok: false, detail: '沒有 QA 外掛（不是 DEBUG 版）' };
   const W = source.width, H = source.height;
+  startFxSurfaceLog();
   const png = await new Promise<Blob>((r, j) => source.toBlob(b => b ? r(b) : j(Error('toBlob')), 'image/png'));
   const path = await blobToNativeFile(png, 'png');
   for (const id of ['f1', 'f3', 'f5', 'f10', 'f17', 'f23']) await loadLut(id, `./luts/${id}.webp?v=2`, true);
@@ -121,5 +123,6 @@ export async function runNativeParity(source: HTMLCanvasElement, fxIds: string[]
   try { releasePhotoFxReadbacks(source); } catch { /* 只是釋放 */ }
   /* 12/5 實機：比對完主頁還留 47MB 畫布／39MB GPU（一步做完那條的共用 GPU 畫布與特效管線），接著的創意拼圖閃退。這項不進工具、不會觸發回主頁的回收，自己收 */
   try { releaseDetachedPhotoFx(); } catch { /* 只是釋放 */ }
+  try { disposeLoggedFxSurfaces(); } catch { /* 只是釋放 */ }
   return { ok: failed === 0, detail: `${lines.length - failed}/${lines.length} 組在門檻內；${lines.filter(l => l.startsWith('✗')).slice(0, 6).join('；')}` };
 }

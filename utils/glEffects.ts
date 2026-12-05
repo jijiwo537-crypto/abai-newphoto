@@ -805,7 +805,7 @@ function getCtx(surface?:HTMLCanvasElement): Ctx | null {
     gl.bindBuffer(gl.ARRAY_BUFFER, quad);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     const context = { gl, canvas, quad, progs: new Map(), maxTex: gl.getParameter(gl.MAX_TEXTURE_SIZE), pool: null };
-    if(surface)surfaces.set(surface,context);else ctxCache=context;
+    if(surface){surfaces.set(surface,context);if(fxSurfaceLog)fxSurfaceLog.push(new WeakRef(surface));}else ctxCache=context;
     return context;
   } catch {
     if(!surface)ctxFailed = true;
@@ -873,6 +873,11 @@ function releaseSharedFx(){
 }
 registerTrim('shared-fx-surface',releaseSharedFx);
 
+/* 專業測試（原生比對）用：記下這段期間開過的特效畫布，做完一起收（一次比 54 組，每組各開一張 WebGL 畫布，
+   12/5 實機回主頁後還留 28 張／40MB／GPU 33MB 一路帶到後面的拼圖項目）。一般使用不會打開 */
+let fxSurfaceLog:WeakRef<HTMLCanvasElement>[]|null=null;
+export function startFxSurfaceLog(){fxSurfaceLog=typeof WeakRef!=='undefined'?[]:null;}
+export function disposeLoggedFxSurfaces(){const l=fxSurfaceLog;fxSurfaceLog=null;if(!l)return 0;let n=0;for(const r of l){const c=r.deref();if(c&&surfaces.has(c)&&!c.isConnected){disposeFxSurface(c);n++;}}return n;}
 export function disposeFxSurface(canvas:HTMLCanvasElement){
  const c=surfaces.get(canvas);if(!c)return;const {gl,pool}=c;
  c.lowfiHalo?.dispose(gl);

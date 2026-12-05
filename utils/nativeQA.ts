@@ -34,7 +34,7 @@ async function waitFor<T>(fn: () => T | null | undefined | false, ms: number, wh
 import { gpuTraceMB, gpuTraceTop } from './qaGpuTrace';
 /** 測試規則版本：改到「某項測試怎麼做、怎麼判定」時加一（聰明略過的指紋會跟著變，所有項目重跑一次）。
     只是加量測、改回報文字就不要動它（見 vite.config.ts 的 qaFingerprints） */
-export const QA_RULES_VERSION = 8;
+export const QA_RULES_VERSION = 9;
 /** 這一版只跑這幾項（找閃退原因用）；過了 until 自動恢復整套 */
 const QA_FOCUS: { only: string[]; until: string } = { only: [], until: '2026-12-06T00:00:00+08:00' };
 const crumb = (s: string) => { void import('./stability').then(m => m.stabilityCrumb(s)).catch(() => {}); return s; };
@@ -744,6 +744,10 @@ async function scenarioPro(run: string) {
         await new Promise<void>(res => { const done = () => res(); v.addEventListener('seeked', done, { once: true }); setTimeout(done, 3000); v.currentTime = v.duration / 2; });
         await new Promise<void>(res => { const rv = (v as any).requestVideoFrameCallback; if (rv) { rv.call(v, () => res()); setTimeout(res, 1500); } else setTimeout(res, 500); });
         l = lum();
+      }
+      /* 還是 0：iOS 的 <video> 暫停時有時不把畫面交給畫布。真的播一小段再讀（最多 3 次） */
+      for (let k = 0; k < 3 && l <= 3 && v.duration > 0.5; k++) {
+        v.muted = true; await v.play().catch(() => {}); await sleep(400); v.pause(); await sleep(150); l = lum();
       }
       return { ok: v.duration > 0.5 && l > 8 && l < 250, detail: `${v.videoWidth}×${v.videoHeight}、${v.duration.toFixed(1)} 秒、亮度 ${l}` };
     } finally { const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(1000); } await backHome(); await sleep(1500); }
