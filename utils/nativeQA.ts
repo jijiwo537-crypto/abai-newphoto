@@ -34,7 +34,7 @@ async function waitFor<T>(fn: () => T | null | undefined | false, ms: number, wh
 import { gpuTraceMB, gpuTraceTop } from './qaGpuTrace';
 /** 測試規則版本：改到「某項測試怎麼做、怎麼判定」時加一（聰明略過的指紋會跟著變，所有項目重跑一次）。
     只是加量測、改回報文字就不要動它（見 vite.config.ts 的 qaFingerprints） */
-export const QA_RULES_VERSION = 7;
+export const QA_RULES_VERSION = 8;
 /** 這一版只跑這幾項（找閃退原因用）；過了 until 自動恢復整套 */
 const QA_FOCUS: { only: string[]; until: string } = { only: [], until: '2026-12-06T00:00:00+08:00' };
 const crumb = (s: string) => { void import('./stability').then(m => m.stabilityCrumb(s)).catch(() => {}); return s; };
@@ -1478,13 +1478,15 @@ async function scenarioPro(run: string) {
       if (real1) {
         const im = new Image(); im.src = fileSrc(real1.path); await im.decode();
         const k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight)); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
-        c.getContext('2d')!.drawImage(im, 0, 0, c.width, c.height);
+        c.getContext('2d')!.drawImage(im, 0, 0, c.width, c.height); im.removeAttribute('src');
       } else {
         const p = (await photos(1, { w: 1600, h: 1200 }))[0]; const im = new Image(); im.src = URL.createObjectURL(p); await im.decode();
         c.width = 1600; c.height = 1200; c.getContext('2d')!.drawImage(im, 0, 0);
       }
       const r = await runNativeParity(c, FX_DEFS.map(d => d.id), line => log(`native parity ${line}`));
       const size = `${c.width}×${c.height}`; c.width = c.height = 0;
+      /* 跟回主頁一樣把可重建的快取全部放掉（這項不進工具，App 回主頁的回收不會跑） */
+      try { (await import('./memoryPressure')).trimMemory('background'); } catch { /* 只是釋放 */ }
       return { ok: r.ok, detail: `${real1 ? `真實照片 ${real1.name}` : '合成照片'} ${size}：${r.detail}` };
     } },
     /* 文字／符號／物件 網頁 vs 原生比對已移除：原生拼圖改用網頁引擎畫圖（原生 JavaScriptCore 沒有 JIT，慢約 100 倍），兩邊本來就是同一份畫法。
@@ -1909,7 +1911,12 @@ async function scenarioPro(run: string) {
     const res: ProResult = { round, id: step.id, name: step.name, ok: r.ok, ...(r.skipped ? { skipped: true } : {}), sec: Math.round((Date.now() - t0) / 1000), minMB: Number.isFinite(min) ? min : undefined, canvasMB: canvasPeak, canvasAfterMB: canvasMB(), detail: r.detail };
     const gpuAfter = gpuTraceMB();
     // 先記下同一時刻最大的畫布，再等待後續釋放。
-    const leak = (res.canvasAfterMB ?? 0) > 50 ? `；還佔著的最大 3 張：${((window as any).__qaCanvases?.() ?? []).slice(0, 3).join('｜')}` : '';
+    /* 殘留 >20MB 就列出來，依「開它的程式位置」合計前 5 名（12/5：原生比對後一直留 40MB，50MB 門檻看不到是誰） */
+    const leak = (res.canvasAfterMB ?? 0) > 20 ? (() => {
+      const list: string[] = (window as any).__qaCanvases?.() ?? []; const by = new Map<string, { mb: number; n: number; size: string }>();
+      for (const x of list) { const k = x.split('@')[1] || x.split(' ').slice(2, 4).join(' '); const e = by.get(k) || { mb: 0, n: 0, size: x.split(' ')[0] }; e.mb += parseFloat(x.split(' ')[1]); e.n++; by.set(k, e); }
+      return `；還佔著的（依來源合計）：${[...by].sort((a, b) => b[1].mb - a[1].mb).slice(0, 5).map(([k, e]) => `${e.mb.toFixed(1)}MB ${e.n} 張（${e.size}）${k}`).join('｜')}`;
+    })() : '';
     if (retained && !r.skipped) {
       const immediate = retained();
       await sleep(3000);
