@@ -64,6 +64,8 @@ final class ABAIOptics {
       float2 pos = (float2(gid) + float2(.5, .5 + params.x)) / float2(dst.get_width(), params.y);
       float4 b = base.read(gid), l = lay.sample(sm, pos);
       bool screen = params.w >= 2.0, keepAlpha = fract(params.w * .5) > .25;
+      // 照片沒有透明：透明度讀成 0（iPhone 上懷疑是這個讓整張變黑）一律當成不透明
+      if (keepAlpha && b.a <= 0.0) { b.a = 1.0; l.a = 1.0; }
       float4 result = screen ? float4(b.rgb + (1.0 - b.rgb) * l.rgb * params.z, b.a) : mix(b, l, params.z);
       dst.write(float4(keepAlpha ? min(result.rgb, float3(result.a)) : result.rgb, keepAlpha ? result.a : 1.), gid);
     }
@@ -73,6 +75,7 @@ final class ABAIOptics {
       float2 size = float2(u[0], u[1]);
       float2 pixel = float2(gid) + float2(.5, .5 + u[2]);
       float4 c = base.read(gid);
+      if (u[5] > .5f && c.a <= 0.0f) c.a = 1.0f;   // 同上：透明度 0 當成不透明
       float a = u[5] > .5f ? c.a : 1.0f;
       float3 b = u[5] > .5f ? c.rgb / max(c.a, .00001f) : c.rgb;
       float amount = u[4], longest = max(size.x, size.y);

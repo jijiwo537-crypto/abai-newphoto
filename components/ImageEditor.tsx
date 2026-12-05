@@ -660,7 +660,7 @@ export { generateBaseCorrectionLut, processPixels } from '../utils/photoPixelCor
 import { generateBaseCorrectionLut, processPixels, copyPixelDither, sharpenDetailRows } from '../utils/photoPixelCore';
 import { processPixelsParallel, releasePixelPool } from '../utils/pixelParallel';
 import { BATCH_MAX, BATCH_RAW_MAX } from '../utils/batchLimit';
-import { registerTrim } from '../utils/memoryPressure';
+import { registerTrim, trimMemory } from '../utils/memoryPressure';
 import { makeToneStage, applyToneStage, applySaturation, makeToneFast, vibranceGain } from '../utils/photoToneMath';
 import { buildLocalBase, makeLocalGain, type LocalBase } from '../utils/localTone';
 /* 快取鍵用短 id 代表照片，不用來源字串：data: 網址有好幾 MB，每格滑桿都把它串進鍵裡，一格就要多花約 15ms */
@@ -1300,6 +1300,11 @@ function releaseThumbWorker() {
 }
 /* 系統說記憶體不夠、而且沒有開著的編輯器時：主執行緒那份也只留縮圖列最前面 8 顆（導入時預先算縮圖要用），其他的之後用到再讀
    （讀回來走本機快取，不用重新下載）。編輯器開著時一顆都不動：畫面上正在用 */
+/* 專業測試「滑桿不夠順」時要知道慢在哪一段：每一格整條繪製、GLSL 特效各花多少（只留最近 2000 筆） */
+const qaStat = (k: string, ms: number) => {
+  const g = ((globalThis as any).__globalCompStats ||= { render: [], fx: [] }) as Record<string, number[]>;
+  const a = (g[k] ||= []); a.push(ms); if (a.length > 2000) a.splice(0, a.length - 2000);
+};
 registerTrim('filter-lut-cache', () => {
   if (editorsMounted > 0 || preThumbs) return;   // 編輯器開著、或正在導入（預先算縮圖中）：不動
   releaseThumbWorker();
@@ -1924,6 +1929,13 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const [finalImage, setFinalImage] = useState<string | null>(null);
   /** 批量編輯時，一次存出來的所有成品 */
   const [finalImages, setFinalImages] = useState<string[]>([]);
+  /* 批量存好、成品頁顯示時：各處登記的暫存（批量縮圖、特效暫存、讀回的原圖像素…）先還回去。
+     12/5 實機：RAW 批量 10 張存完 2 秒網頁程序就被系統收掉。拼圖、跨頁存檔成功也是這樣做；畫面一樣，之後用到再重建 */
+  useEffect(() => {
+    if (saveState !== 'success' || finalImages.length < 2) return;
+    const t = window.setTimeout(() => trimMemory('background'), 300);
+    return () => window.clearTimeout(t);
+  }, [saveState, finalImages.length]);
   /* 成品是 blob 網址，換掉舊的之前要回收，不然按第二次儲存
      上一輪那幾張會一直留在記憶體裡。 */
   const finalImagesRef = useRef<string[]>([]);
@@ -6764,7 +6776,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       // 只改 GLSL 的滑桿不會改變這條管線的輸入像素，上傳和亮部卷積維持原解析度
       const sourceKey=!baking && !needsRefinement ? fxInputKey(p) : undefined;
       const surface=!baking && ctx.canvas===displayCanvasRef.current ? fxSurfaceRef.current : null;
+      const tFx=performance.now();
       const painted=applyGlEffects(ctx,w,h,p,sourceKey,surface||undefined);
+      qaStat('editorFx', performance.now()-tFx);
       if(surface){showFxSurface(!!painted);fxInputKeyRef.current=painted&&sourceKey ? `${w}x${h}|${sourceKey}` : '';if(!painted)applyGlEffects(ctx,w,h,p);}
     }
 
@@ -8351,6 +8365,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                         }
                         const duration = performance.now() - start;
                         lastRenderDurationRef.current = duration;
+                        qaStat('editorRender', duration);
                         clearPendingLutPaint();
                     }
                 }

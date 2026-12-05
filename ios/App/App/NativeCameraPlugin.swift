@@ -731,6 +731,7 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
                     if let out = Self.developUnsharpened(raw: URL(fileURLWithPath: rawPath), processed: URL(fileURLWithPath: procPath)) {
                         try? FileManager.default.removeItem(atPath: procPath)
                         result["path"] = out.path
+                        result["unsharpened"] = true
                         if let s = ABAIImageCore.pixelSize(of: out) { result["width"] = Int(s.width); result["height"] = Int(s.height) }
                         StabilityPlugin.write("拍照：成品由 RAW 沖出（不銳化），\(Int((CACurrentMediaTime() - t0) * 1000))ms")
                     } else {

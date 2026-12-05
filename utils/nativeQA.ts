@@ -34,7 +34,7 @@ async function waitFor<T>(fn: () => T | null | undefined | false, ms: number, wh
 import { gpuTraceMB, gpuTraceTop } from './qaGpuTrace';
 /** 測試規則版本：改到「某項測試怎麼做、怎麼判定」時加一（聰明略過的指紋會跟著變，所有項目重跑一次）。
     只是加量測、改回報文字就不要動它（見 vite.config.ts 的 qaFingerprints） */
-export const QA_RULES_VERSION = 5;
+export const QA_RULES_VERSION = 6;
 /** 這一版只跑這幾項（找閃退原因用）；過了 until 自動恢復整套 */
 const QA_FOCUS: { only: string[]; until: string } = { only: [], until: '2026-12-06T00:00:00+08:00' };
 const crumb = (s: string) => { void import('./stability').then(m => m.stabilityCrumb(s)).catch(() => {}); return s; };
@@ -773,16 +773,20 @@ async function scenarioPro(run: string) {
       const v = await cam.stats();
       parts.push(`觀景窗 ${v.fps.toFixed(1)} 格／秒（鏡頭給 ${v.frames} 格、丟 ${v.dropped} 格），換上畫面延遲 平均 ${v.lagAvgMs.toFixed(1)}ms／最大 ${v.lagMaxMs.toFixed(0)}ms／超過 50ms ${v.lagSlow} 次`);
       if (v.fps < 24 || v.dropped > 5) ok = false;
-      const shots: number[] = []; let dims = '';
+      const shots: number[] = []; let dims = '', soft = 0;
       for (let i = 0; i < 5; i++) {
         t = performance.now();
-        const r = await cam.capture({ flash: 'off', turns: 0 });
+        const r = await cam.capture({ flash: 'off', turns: 0 }) as any;
         shots.push(performance.now() - t); dims = `${r.width}×${r.height}`;
+        if (r.unsharpened) soft++;
+        if (r.rawPath) parts.push('（沒開 RAW 卻留下 RAW 檔）');
         drop(r.path); drop(r.rawPath);
       }
       const v2 = await cam.stats();
-      parts.push(`一般照片連拍 5 張：每張 ${shots.map(x => x.toFixed(0)).join('／')}ms（${dims}）；連拍時觀景窗 ${v2.fps.toFixed(1)} 格／秒、丟 ${v2.dropped} 格、延遲最大 ${v2.lagMaxMs.toFixed(0)}ms`);
-      if (Math.max(...shots) > 2000) ok = false;
+      /* 成品不銳化（12/5）：鏡頭支援 ProRAW 時，成品要全部由 RAW 沖出；多了沖洗，每張上限放寬到 3 秒 */
+      parts.push(`一般照片連拍 5 張：每張 ${shots.map(x => x.toFixed(0)).join('／')}ms（${dims}）；不銳化成品 ${soft}／5 張；連拍時觀景窗 ${v2.fps.toFixed(1)} 格／秒、丟 ${v2.dropped} 格、延遲最大 ${v2.lagMaxMs.toFixed(0)}ms`);
+      if (Math.max(...shots) > (rawOK ? 3000 : 2000)) ok = false;
+      if (rawOK && soft < 5) ok = false;
       if (rawOK && typeof cam.setRawMode === 'function') {
         await cam.setRawMode({ on: true });
         const raws: number[] = [];
@@ -1048,7 +1052,7 @@ async function scenarioPro(run: string) {
             const f = await dragSlider(sl, 20); flows.push({ name, f }); sliders++;
             if (!smooth(f)) {
               const seg = Object.entries(gs).map(([k, v]) => { const a = v.slice(n0[k] ?? 0); return a.length ? `${k} ${a.length} 次、第一次 ${Math.round(a[0])}ms、最慢 ${Math.round(Math.max(...a))}ms` : ''; }).filter(Boolean).join('；');
-              note(`「${name}」不夠順的細節：${seg || '沒有經過拼圖整體效果'}`);
+              note(`「${name}」不夠順的細節：${seg || '沒有分段資料'}`);
             }
           }
         }
