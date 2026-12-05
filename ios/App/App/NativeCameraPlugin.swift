@@ -783,6 +783,8 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
         let heic = processed.pathExtension.lowercased() == "heic"
         guard let data = try? ABAIImageCore.encode(image, format: heic ? .heic : .jpeg, quality: 0.92) else { return nil }
         let out = ABAIImageCore.newFileURL(ext: heic ? "heic" : "jpg")
+        /* 沖完把 Core Image 留著的 GPU 暫存還回去：12/5 實機在相機測試之後下一項網頁程序就被系統收掉（App 程序佔的記憶體也算在整台手機上） */
+        ABAIImageCore.context.clearCaches()
         do { try data.write(to: out) } catch { return nil }
         return out
     }

@@ -28,6 +28,7 @@ public class MemoryPressurePlugin: CAPPlugin, CAPBridgedPlugin {
             object: nil,
             queue: .main
         ) { [weak self] _ in
+            ABAIImageCore.context.clearCaches()   // 原生這邊的 Core Image GPU 暫存也先還
             self?.notifyListeners("memoryWarning", data: [:])
         }
     }

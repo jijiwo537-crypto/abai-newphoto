@@ -4,6 +4,8 @@ import ImageIO
 import CoreGraphics
 import CoreImage
 import Darwin
+import Accelerate
+import UniformTypeIdentifiers
 
 /// 原生的整條照片處理（拼圖／跨頁拼圖每張照片用的那條，網頁 utils/photoFx.applyPhotoFxRaw）：
 ///   色彩（ABAIDevelop：基本調節＋濾鏡）→ 光學（ABAIOptics：雜訊 → 模糊 → 柔焦 → 漏光 → 光暈 → 暈影）→ 特效（ABAIFx：FX_DEFS）
@@ -581,6 +583,47 @@ final class ABAIPipeline {
             renderedFixture = destination
         }
 
+        /* 特效那條（sRGB）：16 位元浮點的暫存檔先逐條轉成 8 位元，再用 ImageIO 直接編碼，不經過 Core Image。
+           12/5 實機診斷：光學每一塊算出來都正確（第一塊輸入亮度 102 → 輸出 102），成品卻整張全黑 —— Mac 上正常。
+           壞在最後「從檔案讀 16 位元浮點 → Core Image 編碼」那一步（iPhone 上讀出全 0），所以這條改成不靠它 */
+        if useSRGBEffects && format != .heic10 {
+            let file8 = fixture.appendingPathExtension("8bit")
+            defer { try? FileManager.default.removeItem(at: file8) }
+            guard FileManager.default.createFile(atPath: file8.path, contents: nil) else { throw TiledExportError.backingFile }
+            do {
+                let input = try FileHandle(forReadingFrom: renderedFixture), output = try FileHandle(forWritingTo: file8)
+                defer { try? input.close(); try? output.close() }
+                let rowsPer = max(1, stripPixels / w)
+                for y in stride(from: 0, to: h, by: rowsPer) {
+                    try autoreleasepool {
+                        let rows = min(rowsPer, h - y), count = w * rows * 4
+                        try input.seek(toOffset: UInt64(y * w * 8))
+                        guard let half = try input.read(upToCount: count * 2), half.count == count * 2 else { throw TiledExportError.backingFile }
+                        var bytes = Data(count: count)
+                        let ok: Bool = half.withUnsafeBytes { src in bytes.withUnsafeMutableBytes { dst in
+                            var s = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: src.baseAddress!), height: 1, width: vImagePixelCount(count), rowBytes: count * 2)
+                            var d = vImage_Buffer(data: dst.baseAddress!, height: 1, width: vImagePixelCount(count), rowBytes: count)
+                            return vImageConvert_Planar16FtoPlanar8(&s, &d, vImage_Flags(kvImageNoFlags)) == kvImageNoError
+                        } }
+                        guard ok else { throw TiledExportError.render }
+                        try output.write(contentsOf: bytes)
+                    }
+                }
+            }
+            guard let provider8 = CGDataProvider(url: file8 as CFURL),
+                  let cg8 = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: pixelSpace,
+                                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: provider8,
+                                    decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { throw TiledExportError.render }
+            let type: UTType = format == .jpeg ? .jpeg : (format == .png ? .png : .heic)
+            let staging = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: staging) }
+            guard let dest = CGImageDestinationCreateWithURL(staging as CFURL, type.identifier as CFString, 1, nil) else { throw TiledExportError.backingFile }
+            let props: [CFString: Any] = format == .png ? [:] : [kCGImageDestinationLossyCompressionQuality: max(0, min(1, quality))]
+            CGImageDestinationAddImage(dest, cg8, props as CFDictionary)
+            guard CGImageDestinationFinalize(dest) else { throw TiledExportError.render }
+            if rename(staging.path, url.path) != 0 { throw TiledExportError.backingFile }
+            return
+        }
         let reader = try FileHandle(forReadingFrom: renderedFixture)
         _ = fcntl(reader.fileDescriptor, F_NOCACHE, 1)
         let info = Unmanaged.passRetained(reader).toOpaque()
