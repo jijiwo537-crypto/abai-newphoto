@@ -35,6 +35,9 @@ export function nativeCollageLayerWanted(): boolean {
 /** punch＝原生已經接手（挖空、不畫照片）；false＝原生還沒畫出第一格，照片網頁照畫，只記下格子先交給原生畫 */
 type Sink = { canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean };
 let sink: Sink | null = null;
+/** 給專業測試看的狀態：收到幾格、幾格沒有原生路徑、挖空幾格、送幾次、原生畫好第幾版 */
+const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false };
+(globalThis as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
 /** paintPhotoRegion 透過 globalThis.__abaiPhotoCellSink 呼叫：回傳 true＝已挖空，呼叫端不要畫照片 */
 export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto, crop: { sx: number; sy: number; sw: number; sh: number },
@@ -42,13 +45,16 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   if (!sink || sink.canvas !== ctx.canvas) return false;
   const path = nativePathOf(photo.origSrc || photo.src);
   const m = ctx.getTransform();
+  if (!path) diag.noPath++;
   if (!path || m.b || m.c || m.a <= 0 || m.d <= 0 || crop.sw <= 0 || crop.sh <= 0) return false;
   const x = m.a * dx + m.e, y = m.d * dy + m.f, w = m.a * dw, h = m.d * dh;
   const l = scenePixelEdge(x), t = scenePixelEdge(y), r = scenePixelEdge(x + w), b = scenePixelEdge(y + h);
   if (r <= l || b <= t) return sink.punch;
   const kx = w / crop.sw, ky = h / crop.sh;
   sink.cells.push({ path, l, t, r, b, ix: x - crop.sx * kx, iy: y - crop.sy * ky, iw: photo.width * kx, ih: photo.height * ky });
+  diag.cells++;
   if (!sink.punch) return false;
+  diag.punched++;
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'destination-out';
   ctx.fillStyle = '#000'; ctx.fillRect(l, t, r - l, b - t); ctx.restore();
   return true;
@@ -74,9 +80,9 @@ export class NativeCollageLayer {
       if (!api || this.disposed) return false;
       this.api = api;
       this.listener = await api.addListener('drawn', d => {
-        this.drawnGen = Math.max(this.drawnGen, d.generation);
+        this.drawnGen = Math.max(this.drawnGen, d.generation); diag.drawn = this.drawnGen;
         /* 原生第一次真的畫出來了：網頁才開始挖空（重畫一次） */
-        if (!this.ready && this.shown) { this.ready = true; this.onReady(); }
+        if (!this.ready && this.shown) { this.ready = true; diag.ready = true; this.onReady(); }
       }).catch(() => null);
       return true;
     })();
@@ -118,7 +124,7 @@ export class NativeCollageLayer {
       path: c.path, l: rect.left + c.l * kx, t: rect.top + c.t * ky, r: rect.left + c.r * kx, b: rect.top + c.b * ky,
       ix: rect.left + c.ix * kx, iy: rect.top + c.iy * ky, iw: c.iw * kx, ih: c.ih * ky,
     }));
-    const api = this.api, generation = ++this.gen;
+    const api = this.api, generation = ++this.gen; diag.sent++; diag.gen = generation;
     if (!this.shown) {
       this.shown = true;
       const el = this.stage();
