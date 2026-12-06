@@ -1615,8 +1615,11 @@ async function scenarioPro(run: string) {
           await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true); await sleep(2500);
           await compare('放大 3 倍＋濾鏡調節');
           /* 第三段：再加整體那層（只有顏色）：照片色表接整體色表，交給原生 */
+          /* 第三段（整體濾鏡交給原生）暫停中：有整體設定時原生層不接手，這一組比的是「網頁 vs 網頁」（確認關閉後切換不會跳），
+             重新打開第三段時這一組就會真的比原生 */
           await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true, { exposure: 12, tint: 10 }); await sleep(2500);
           await compare('放大 3 倍＋單張＋整體濾鏡');
+          await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true, null); await sleep(800);
         } else lines.push('（這版沒有套調整的測試入口）');
         /* P4：創意拼圖（一張底圖＋預設圖案），一般大小和放大 3 倍各比一次網頁 vs 原生 */
         setFlag(false); await backHome(); await sleep(1200);

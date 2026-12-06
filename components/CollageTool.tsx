@@ -6624,7 +6624,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const layerMain = targetCanvas === canvasRef.current && !previewCapture && !globalInner.current;
     if (layerMain) {
       /* 第三段：整體設定只有逐點顏色（濾鏡＋調節）也可以（照片色表接整體色表，見 nativeCollageLayer 的 cubeFor） */
-      const gColourOnly = !gfx || (colourOnlyFx(gfx) && (!gfx.lut || !!getLoadedLut(gfx.lut)));   // 整體濾鏡還沒下載好：先走網頁
+      /* 第三段（整體濾鏡交給原生）暫停：模擬器 12/6 網頁 vs 原生平均差 40（原生拿到了合成色表，但結果不對，原因待查，見交接）。
+         有整體設定時照舊整張網頁畫。要重新打開：把 NATIVE_LAYER_GLOBAL 改成 true */
+      const NATIVE_LAYER_GLOBAL = false;
+      const gColourOnly = !gfx || (NATIVE_LAYER_GLOBAL && colourOnlyFx(gfx) && (!gfx.lut || !!getLoadedLut(gfx.lut)));
       /* P4：創意拼圖也可以（不是簡易拼圖時）：圖案、遮罩圖、文字／圖形都是疊在上面（或畫在別張畫布再貼回），照樣網頁畫；
          會「取樣底下畫面」的背景遮罩（毛玻璃、馬賽克…）、底是影片、四周包圍、無縫照舊整張網頁畫 */
       const creativeOk = !simple && !isVideoEl(imageState?.img) && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));
