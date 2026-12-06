@@ -1363,6 +1363,17 @@ async function scenarioPro(run: string) {
         const mx = (a: number[]) => a.length ? Math.max(...a).toFixed(0) : '-';
         lines.push(`${ok ? '✓' : '✗'} ${name}：${fmt(fl)}；拖 60 格畫面實際換了 ${shown} 次；背景算色表中位 ${bakeMed}ms（${bakes.length} 次${qw.length ? `；其中 worker 計算 中位 ${med(qw)}／最慢 ${mx(qw)}ms，主執行緒裝表＋畫 中位 ${med(qm)}／最慢 ${mx(qm)}ms` : ''}）`);
       }
+      /* 12/6：放大＋整體濾鏡時，蓋在畫面上的整體那層被背景的分塊預備覆寫（畫面整片變成第一張照片）。
+         停下來 2 秒（分塊預備會在這時候跑）再比「蓋著那層 vs 底下畫面」：只差整體顏色時約 7，被覆寫時 60 以上 */
+      if (view && withGlobal && !view.effect) {
+        await sleep(2000);
+        const v = (window as any).__abaiOverlayVsMain?.() as number | undefined;
+        if (typeof v === 'number' && v >= 0) {
+          const good = v < 25;
+          if (!good) allOk = heldOk = false;
+          lines.push(`${good ? '✓' : '✗'} 放大後蓋著的整體那層跟底下畫面對得上（平均差 ${v}，門檻 25）`);
+        } else lines.push('（停下來後沒有蓋著整體那層：不用比）');
+      }
       if (replay?.export) {
         const report = await replay.export();
         lines.push(report.detail);
@@ -1591,6 +1602,9 @@ async function scenarioPro(run: string) {
           const key = `layer-${label}-${Date.now() % 100000}`;
           if (!await heldGrab(`${key}-held`, st, true)) { lines.push(`（${label}：截不到圖）`); return; }
           const webState = (window as any).__abaiWinOverlayKind?.() ?? '?';
+          /* 網頁那張自己先驗：放大＋整體濾鏡時蓋著的那層要跟底下畫面構圖一樣（12/6：被背景分塊預備覆寫成第一張照片，比對的參考圖本身就錯） */
+          const ov = (window as any).__abaiOverlayVsMain?.() as number | undefined;
+          if (typeof ov === 'number' && ov >= 25) { ok = false; lines.push(`✗ ${label}：網頁蓋著的整體那層跟底下畫面對不上（平均差 ${ov}）`); }
           setFlag(true); repaint(); await sleep(2500); repaint(); await sleep(600);
           /* 等原生真的畫完網頁送的最新那一版才截圖（模擬器上原生慢的時候會截到上一版：12/6 CI「送了第 2 版、原生才畫到第 0 版」） */
           for (let w = 0; w < 50; w++) { const ls = (window as any).__abaiLayerState; if (ls && ls.ready && ls.drawn >= ls.gen) break; await sleep(100); }

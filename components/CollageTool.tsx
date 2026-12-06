@@ -6282,6 +6282,19 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   useEffect(() => { (window as any).__abaiCollageRepaint = () => regionPaintRef.current?.(); return () => { delete (window as any).__abaiCollageRepaint; }; }, []);
   /* 專業測試用：網頁那套整體畫法現在蓋著哪一種層（none／colour／spatial／guided），比對沒過時判斷是哪一邊少了整體顏色 */
   useEffect(() => { (window as any).__abaiWinOverlayKind = () => `${winOverlay.current?.kind ?? 'none'}${globalOverlay.current?.isConnected ? '+掛著' : ''}｜k=${viewTRef.current.k.toFixed(2)}`; return () => { delete (window as any).__abaiWinOverlayKind; }; }, []);
+  /* 專業測試用：放大中蓋在畫面上的整體那層 vs 底下的畫面，8×8 平均色的平均差（只有濾鏡／調節時兩者構圖一樣、只差顏色；
+     蓋著的那層被別的東西覆寫（12/6：背景分塊預備把它畫成第一張照片）時差很多）。沒蓋著回 -1 */
+  useEffect(() => {
+    (window as any).__abaiOverlayVsMain = () => {
+      const G = globalOverlay.current, main = canvasRef.current;
+      if (!G?.isConnected || !main || winOverlay.current?.kind !== 'colour') return -1;
+      const grid = (c: HTMLCanvasElement) => { const t = document.createElement('canvas'); t.width = t.height = 8; const g = t.getContext('2d')!; g.drawImage(c, 0, 0, 8, 8); const d = g.getImageData(0, 0, 8, 8).data; t.width = t.height = 0; return d; };
+      const a = grid(G), b = grid(main); let sum = 0, n = 0;
+      for (let i = 0; i < a.length; i += 4) { if (b[i + 3] < 200) continue; sum += (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2])) / 3; n++; }
+      return n ? Math.round(sum / n * 10) / 10 : -1;
+    };
+    return () => { delete (window as any).__abaiOverlayVsMain; };
+  }, []);
   /* 專業測試用：每張照片套同一組濾鏡＋調節（原生照片層第二段的比對）。withLut＝也套清單裡第一個濾鏡（先下載好） */
   useEffect(() => {
     (window as any).__abaiCollageSetPhotoFx = async (fx: PhotoFx | null, withLut = false, global: PhotoFx | null | undefined = undefined) => {
@@ -6745,7 +6758,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       if (mainLike) globalComp.current = comp;
       globalLast.current = null;
     }
-    const out = (globalOut.current ??= document.createElement('canvas'));
+    /* 放大中、整體那層正蓋在畫面上（那層就是 globalOut 的 GPU 畫布本身）時，背景的分塊預備（StableSceneTiles，畫的不是主畫布）
+       不能再用同一張輸出畫布：GPU 一畫，畫面上那層就被換成分塊那一小塊（12/6 模擬器：放大＋整體濾鏡，畫面整片變成第一張照片的顏色）。
+       這種時候用一張暫用的輸出畫布，切完就放掉 */
+    const sideOut = !zoomMain && !!globalOverlay.current?.isConnected ? document.createElement('canvas') : null;
+    const out = sideOut ?? (globalOut.current ??= document.createElement('canvas'));
     /* 拼好的圖、整體設定都沒變（例如只是放大縮小）：上一次的結果和切片直接用，什麼都不重算 */
     const gKey = comp.key + '|' + JSON.stringify(gfx) + '|' + lutRevision + '|' + Number(resident);
     /* 拖滑桿：這一格的色彩表還沒烤好 → 先顯示上一格（同一張拼好的圖），交給背景執行緒烤，烤好再補畫這一格。
@@ -6761,7 +6778,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         try { regionPaintRef.current?.(); } finally { globalBakeOk.current = false; }
       });
     }
-    const reuse = stale || globalLast.current?.key === gKey;
+    const reuse = !sideOut && (stale || globalLast.current?.key === gKey);
     const tFx = performance.now();
     const partialColourKey = resident && !!getLoadedLut(gfx.lut) &&
       Object.entries(gfx).every(([k, v]) => k === 'lut' || k === 'lutAmount' || !v) ? JSON.stringify([gfx, lutRevision]) : undefined;
@@ -6772,7 +6789,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (!reuse) ((globalThis as any).__globalCompStats ||= { render: [], fx: [] }).fx.push(performance.now() - tFx);
     /* 拼好的圖已經在 GPU 上了：CPU 那份讀回的像素（最大幾十 MB）不要留著 */
     if (!reuse) releasePhotoFxReadbacks(comp.canvas);
-    if (!stale) globalLast.current = { key: gKey, G };
+    if (!stale) globalLast.current = sideOut ? null : { key: gKey, G };
     /* 第一次拖「全部照片」的濾鏡強度：即時那條（兩端色表在著色器裡混）第一次要編譯、上傳色表，實機第一格 50ms。
        點了濾鏡、閒下來時先在同一張拼好的圖上跑一次（結果不用，下一次重畫照常重算） */
     /* 放大中、整體有柔光等空間特效：一樣先預熱（實機放大後第一次拖「全部照片」第一格 177～257ms）。
@@ -6835,6 +6852,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       decodedRegionPhotos.current.set(src, crop as unknown as HTMLImageElement); added.push(src);
       return { src, width: cw, height: ch };
     });
+    if (sideOut) { releasePhotoFxSurface(sideOut); releasePhotoFxReadbacks(sideOut); sideOut.width = sideOut.height = 0; }
     const keep = { region: photoRegionRef.current, colour: regionColourActive.current, spatial: regionSpatialActive.current, blend: regionBlendTool.current };
     /* 單張照片那幾條 GPU 快路徑畫的是「沒有整體那一層」的樣子：有整體設定時不用 */
     regionColour.current?.hide(); if (regionSpatial.current?.shown) regionSpatial.current.shown.style.display = 'none';

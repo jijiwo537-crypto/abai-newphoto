@@ -201,6 +201,13 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 
 ## 五、還沒結案的問題（等實機紀錄或還沒做）
 
+0d. **原生照片層第三段（整體濾鏡交給原生）差 40～54 的真正原因找到了：錯的是「網頁那張參考圖」，不是原生。**
+   - 模擬器九宮格：網頁那張九格幾乎同一個橘色，原生那張看得到好幾張照片。本機 Chromium 重現（先套單張調節→放大 3 倍→加整體調節）：
+     放大＋整體濾鏡時蓋在畫面上的那層就是 `globalOut` 的 GPU 畫布本身，背景的分塊預備（`StableSceneTiles.prepare` → `renderToCanvas(tile, …, previewCapture=true)`
+     → 拼整張路徑）也用同一張 `globalOut` 輸出，GPU 一畫，畫面上那層就被換成分塊那一小塊（第一張照片）。這是使用者看得到的真 bug。
+   - 修法：拼整張路徑在「不是放大主畫面、而整體那層正蓋著」時改用暫用輸出畫布（`sideOut`），切完立刻放掉，不寫 `globalLast`。
+   - 測試：`__abaiOverlayVsMain()`（蓋著那層 vs 底下畫面 8×8 平均差，正常約 7、壞掉 60+，門檻 25）；加在 nativeCollageLayer 的 compare 和 `tuneEditCollageZoomAll`。
+   - iOS CI 推送清單暫時改成 `nativeCollageLayer,tuneEditCollageZoomAll`。下一步：看三組網頁 vs 原生是否都過；過了就評估把 `NATIVE_LAYER_GLOBAL` 預設打開（要實機驗收）。
 0c. **12/7 凌晨實機（`f07276b1`，42 項：34 過、8 沒過、3 閃退）——這一輪手機明顯發熱降頻**（拍照每張 1.4→2.1 秒、RAW 單張存檔 2.8→5.4 秒、影片逐格 18→31ms），流暢度數字只能參考。
    - 閃退位置已精確：
      ① 放大後拖「全部照片」（整體濾鏡）：停在「放大整體濾鏡：蓋上 2048×2816」＝**捏合中**每格整張套整體、結果畫布跟著主畫布尺寸（256 一級）重新配置時被關；
