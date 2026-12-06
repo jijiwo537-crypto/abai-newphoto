@@ -11,7 +11,8 @@
 //    update({ cells: [{ path, l, t, r, b, ix, iy, iw, ih }] })
 //        每一格：l/t/r/b ＝格子在畫面上的範圍；ix/iy/iw/ih ＝整張照片（原圖整張）在畫面上的位置。單位都是 WebView 的 CSS 點。
 //    hide()
-//  第一段只畫「沒有任何調整」的照片；有濾鏡、調節、特效、無縫的作品網頁照舊自己畫（見 nativeCollageLayer.ts 的條件）。
+//  第一段：沒有任何調整的照片。第二段：單張照片的濾鏡＋調節（cells[].cube ＝色表的鍵；update 的 cubes 送色表本身，
+//  33³ Float32 RGBA、紅色變化最快，跟網頁照片同一份 bakePhotoFxLut）。特效、構圖、無縫的格子網頁照舊自己畫。
 //  色彩：線性 P3、16 位元浮點，不開 EDR（使用者規定一律一般亮度）。
 //
 
@@ -24,7 +25,9 @@ import UIKit
 import WebKit
 
 final class ABAICollageLayerView: MTKView, MTKViewDelegate {
-    struct Cell { let path: String; let rect: CGRect; let place: CGRect }
+    struct Cell { let path: String; let rect: CGRect; let place: CGRect; var cube: String? = nil }
+    /// 單張照片的濾鏡＋調節（網頁烤好的 33³ 色表，鍵 → 色表）。P3 第二段
+    var cubes: [String: ABAIImageCore.Cube] = [:]
     private let commandQueue: MTLCommandQueue
     private let ciContext: CIContext
     var cells: [Cell] = [] { didSet { setNeedsDisplay() } }
@@ -115,7 +118,13 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             /* 照片整張縮放到它在畫面上的位置（點 → 像素，y 軸翻成 Core Image 的由下往上） */
             let sx = c.place.width * k / e.width, sy = c.place.height * k / e.height
             let px = c.place.minX * k, py = ds.height - c.place.maxY * k
-            let img = d.image
+            /* 有濾鏡／調節：在照片本身（縮放前）套色表，跟網頁一樣在 sRGB 上查表 */
+            var src = d.image
+            if let key = c.cube {
+                guard let cube = cubes[key] else { ready = false; continue }   // 色表還沒到：這格先不算畫好（網頁不會挖空）
+                src = ABAIImageCore.apply(cube: cube, to: src)
+            }
+            let img = src
                 .transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
                 .samplingLinear()
                 .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
@@ -178,7 +187,12 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             func d(_ k: String) -> CGFloat? { (o[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
             guard let p = o["path"] as? String, let l = d("l"), let t = d("t"), let r = d("r"), let b = d("b"),
                   let ix = d("ix"), let iy = d("iy"), let iw = d("iw"), let ih = d("ih") else { return nil }
-            return .init(path: p, rect: CGRect(x: l, y: t, width: r - l, height: b - t), place: CGRect(x: ix, y: iy, width: iw, height: ih))
+            return .init(path: p, rect: CGRect(x: l, y: t, width: r - l, height: b - t), place: CGRect(x: ix, y: iy, width: iw, height: ih), cube: o["cube"] as? String)
+        }
+        let newCubes: [(String, ABAIImageCore.Cube)] = (call.getArray("cubes") as? [[String: Any]] ?? []).compactMap { o in
+            guard let k = o["key"] as? String, let n = (o["size"] as? NSNumber)?.intValue, let b = o["data"] as? String,
+                  let cube = ABAIImageCore.cube(base64: b, size: n) else { return nil }
+            return (k, cube)
         }
         let backs: [(CGRect, CIColor)]? = (call.getArray("backs") as? [[String: Any]])?.compactMap { o in
             func d(_ k: String) -> CGFloat? { (o[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
@@ -191,6 +205,11 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             guard let v = self.view else { call.resolve(); return }
             if let web = self.bridge?.webView, v.frame != web.frame { v.frame = web.frame }
             if let b = backs { v.backs = b.map { (rect: $0.0, color: $0.1) } }
+            for (k, c) in newCubes { v.cubes[k] = c }
+            if v.cubes.count > 32 {   // 用不到的舊色表清掉（只留這次格子用到的）
+                let used = Set(cells.compactMap { $0.cube })
+                v.cubes = v.cubes.filter { used.contains($0.key) }
+            }
             v.generation = gen
             v.cells = cells
             call.resolve()

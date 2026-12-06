@@ -34,7 +34,7 @@ async function waitFor<T>(fn: () => T | null | undefined | false, ms: number, wh
 import { gpuTraceMB, gpuTraceTop } from './qaGpuTrace';
 /** 測試規則版本：改到「某項測試怎麼做、怎麼判定」時加一（聰明略過的指紋會跟著變，所有項目重跑一次）。
     只是加量測、改回報文字就不要動它（見 vite.config.ts 的 qaFingerprints） */
-export const QA_RULES_VERSION = 13;
+export const QA_RULES_VERSION = 14;
 /** 這一版只跑這幾項（找閃退原因用）；過了 until 自動恢復整套 */
 const QA_FOCUS: { only: string[]; until: string } = { only: [], until: '2026-12-06T00:00:00+08:00' };
 const crumb = (s: string) => { void import('./stability').then(m => m.stabilityCrumb(s)).catch(() => {}); return s; };
@@ -1561,7 +1561,7 @@ async function scenarioPro(run: string) {
     { id: 'tuneEditCollageZoomPlain', name: '流暢度：編輯裡的拼圖，放大後拖單張調節（沒有整體設定）', run: photoTune(pickInto('collage'), false, false, false, undefined, { zoom: 3 }) },
     /* 12/6 總計畫 P3 第一段：拼圖的原生照片層（預設關閉）。同一個畫面「網頁畫」vs「原生畫」截圖比對（一般大小、放大 3 倍各一次），
        再在原生層開著時做一次捏合的按著 vs 放手。門檻同按著 vs 放手（區塊最大 ≤8、平均 ≤1.5） */
-    { id: 'nativeCollageLayer', name: '原生照片層：編輯裡的拼圖，網頁畫 vs 原生畫（一般／放大 3 倍）', run: async () => {
+    { id: 'nativeCollageLayer', name: '原生照片層：編輯裡的拼圖，網頁畫 vs 原生畫（一般／放大 3 倍／套濾鏡調節）', run: async () => {
       const lines: string[] = []; let ok = true;
       const f = await photos(5); (window as any).__abaiQAFiles = () => f;
       const setFlag = (on: boolean) => { try { if (on) localStorage.setItem('abaiNativeCollage', '1'); else localStorage.removeItem('abaiNativeCollage'); } catch { /* 無痕 */ } };
@@ -1592,6 +1592,12 @@ async function scenarioPro(run: string) {
         pe('pointerup', 22, x + d0 * 3); pe('pointerup', 21, x - d0 * 3); await sleep(2500);
         if (g1 && await heldGrab(`${pinchKey}-settled`, st, true) && !await heldDiff('原生層捏合', pinchKey, lines)) ok = false;
         await compare('放大 3 倍');
+        /* 第二段：每張照片套濾鏡＋調節（色表交給原生）。網頁 vs 原生的顏色要一樣（同一份色表，門檻同上） */
+        const setFx = (window as any).__abaiCollageSetPhotoFx;
+        if (typeof setFx === 'function') {
+          await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true); await sleep(2500);
+          await compare('放大 3 倍＋濾鏡調節');
+        } else lines.push('（這版沒有套調整的測試入口）');
         return { ok, detail: lines.join('；') || '（沒有截圖工具，略過）' };
       } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
       finally { setFlag(false); await backHome(); await sleep(800); }

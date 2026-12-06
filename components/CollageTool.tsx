@@ -6276,6 +6276,18 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   useEffect(() => () => { nativeLayerRef.current?.dispose(); nativeLayerRef.current = null; }, []);
   /* 專業測試用：切換原生照片層後要求重畫一次主畫面 */
   useEffect(() => { (window as any).__abaiCollageRepaint = () => regionPaintRef.current?.(); return () => { delete (window as any).__abaiCollageRepaint; }; }, []);
+  /* 專業測試用：每張照片套同一組濾鏡＋調節（原生照片層第二段的比對）。withLut＝也套清單裡第一個濾鏡（先下載好） */
+  useEffect(() => {
+    (window as any).__abaiCollageSetPhotoFx = async (fx: PhotoFx | null, withLut = false) => {
+      let use = fx;
+      if (fx && withLut) {
+        const l = lutList.find(x => x.url && x.id !== 'none');
+        if (l) { await loadLut(l.id, l.url, true); use = { ...fx, lut: l.id, lutAmount: 80 }; setLutRevision(v => v + 1); }
+      }
+      setPhotoRegion((r: any) => r ? { ...r, photos: r.photos.map((p: any) => ({ ...p, fx: use || undefined })) } : r);
+    };
+    return () => { delete (window as any).__abaiCollageSetPhotoFx; };
+  }, [lutList]);
   const guidedBufs = useRef({ raw: new Uint8Array(0) });
   const guidedState = useRef<{ oGen: number; dKey: string; pAll: boolean; pRect: { x0: number; y0: number; pw: number; ph: number } | null }>({ oGen: -1, dKey: '', pAll: false, pRect: null });
   const guidedRect = useRef<{ X0: number; Y0: number; W: number; H: number } | null>(null);
@@ -6604,11 +6616,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const gfx = simple && !globalInner.current && imageState && region?.globalFx && hasPhotoFx(region.globalFx as PhotoFx) ? region.globalFx as PhotoFx : null;
     /* 放大時蓋在畫面上的那層：這次不是放大＋整體的畫法（縮回原大小、整體拿掉…），畫面要整張重畫，那層直接拿掉 */
     if (winOverlay.current && targetCanvas === canvasRef.current && !previewCapture && !globalInner.current && (!gfx || viewTRef.current.k <= 1)) hideGlobalOverlay(false);
-    /* 原生照片層（12/6 總計畫 P3 第一段，預設關閉）：簡易拼圖、完全沒調整的作品，照片交給原生從原圖畫到螢幕解析度 */
+    /* 原生照片層（12/6 總計畫 P3，預設關閉）：簡易拼圖、照片沒調整或只有濾鏡＋調節（第二段：色表交給原生），照片交給原生從原圖畫到螢幕解析度 */
     const layerMain = targetCanvas === canvasRef.current && !previewCapture && !globalInner.current;
     if (layerMain) {
       const layerOk = !gfx && simple && !!region && nativeCollageLayerWanted() && !region.seamless && layout !== AROUND && !maskImageState &&
-        patternType === 'none' && !objectsRef.current.length && region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx));
+        patternType === 'none' && !objectsRef.current.length && region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx));
       const layer = layerOk ? (nativeLayerRef.current ??= new NativeCollageLayer(() => canvasRef.current?.parentElement ?? null, () => regionPaintRef.current?.())) : nativeLayerRef.current;
       layer?.begin(targetCanvas, layerOk);
       if (layerOk && layer) { try { return renderScene(targetCanvas, renderScale, previewCapture); } finally { layer.end(targetCanvas); } }

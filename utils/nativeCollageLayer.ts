@@ -12,19 +12,42 @@ import { nativePlugin, nativePathOf } from './nativeBridge';
 import { punchThrough } from './nativePreview';
 import { scenePixelEdge } from './scenePixelGrid';
 import type { RegionPhoto } from './creativePhotoLayout';
+import { bakePhotoFxLut, getLoadedLut, hasPhotoFx, type PhotoFx } from './photoFx';
+import { supportsSceneColour } from './photoSceneColour';
 
 interface LayerApi {
   show(): Promise<void>;
-  update(o: { cells: LayerCell[]; generation: number; backs?: Back[] }): Promise<void>;
+  update(o: { cells: LayerCell[]; generation: number; backs?: Back[]; cubes?: { key: string; size: number; data: string }[] }): Promise<void>;
   hide(): Promise<void>;
   addListener(ev: 'drawn', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
 }
 /** 都是 WebView 的 CSS 點 */
-export type LayerCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number };
+export type LayerCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string };
 /** 挖透明那幾層原本的底色（CSS 點、sRGB 0～255），外層在前 */
 type Back = { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number; ca: number };
 /** 主畫布像素座標（還沒換成畫面座標） */
-type CanvasCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number };
+type CanvasCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string };
+
+/* 單張照片的濾鏡＋調節（P3 第二段）：烤成 33³ 色表（跟網頁照片同一份 bakePhotoFxLut）交給原生，原生從原圖畫時套上。
+   只接「逐點的顏色」：特效（柔光、模糊、暗角…）、構圖、還沒下載好的濾鏡照舊由網頁畫那一格 */
+const CUBE_N = 33;
+const cubes = new Map<string, string>();   // 鍵 → base64（Float32 RGBA，紅色變化最快）
+function cubeFor(fx: PhotoFx): string | null | undefined {
+  if (!fx || !hasPhotoFx(fx)) return undefined;                 // 沒有顏色調整：不用色表
+  if (!supportsSceneColour(fx)) return null;                    // 有特效：網頁畫
+  if (fx.lut && !getLoadedLut(fx.lut)) return null;             // 濾鏡還沒好：網頁畫（好了會重畫）
+  const key = JSON.stringify(fx) + '|' + (fx.lut ? 'L' : '');
+  if (cubes.has(key)) return key;
+  const baked = bakePhotoFxLut(fx, CUBE_N);
+  if (!baked) return undefined;
+  const n = baked.size ** 3, f = new Float32Array(n * 4);
+  for (let i = 0; i < n * 4; i++) f[i] = (i & 3) === 3 ? 1 : baked.tex[i] / 255;
+  const bytes = new Uint8Array(f.buffer); let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  if (cubes.size > 24) cubes.delete(cubes.keys().next().value as string);
+  cubes.set(key, btoa(bin));
+  return key;
+}
 
 export function nativeCollageLayerWanted(): boolean {
   if (!isNative()) return false;
@@ -47,11 +70,15 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   const m = ctx.getTransform();
   if (!path) diag.noPath++;
   if (!path || m.b || m.c || m.a <= 0 || m.d <= 0 || crop.sw <= 0 || crop.sh <= 0) return false;
+  const geo = (photo as { geo?: { [k: string]: unknown } }).geo;
+  if (geo && Object.values(geo).some(v => typeof v === 'number' && v !== 0 && v !== 1)) return false;   // 構圖過：網頁畫
+  const cube = cubeFor(photo.fx as PhotoFx);
+  if (cube === null) return false;
   const x = m.a * dx + m.e, y = m.d * dy + m.f, w = m.a * dw, h = m.d * dh;
   const l = scenePixelEdge(x), t = scenePixelEdge(y), r = scenePixelEdge(x + w), b = scenePixelEdge(y + h);
   if (r <= l || b <= t) return sink.punch;
   const kx = w / crop.sw, ky = h / crop.sh;
-  sink.cells.push({ path, l, t, r, b, ix: x - crop.sx * kx, iy: y - crop.sy * ky, iw: photo.width * kx, ih: photo.height * ky });
+  sink.cells.push({ path, l, t, r, b, ix: x - crop.sx * kx, iy: y - crop.sy * ky, iw: photo.width * kx, ih: photo.height * ky, cube: cube || undefined });
   diag.cells++;
   if (!sink.punch) return false;
   diag.punched++;
@@ -97,6 +124,8 @@ export class NativeCollageLayer {
   }
 
   private last: { canvas: HTMLCanvasElement; cells: CanvasCell[]; key: string } | null = null;
+  /** 已經送給原生的色表（原生收起來重開時清空） */
+  private sentCubes = new Set<string>();
   private raf = 0;
   /** 主畫布在螢幕上的位置（只用 CSS 移動、沒重畫時：捏合、平移）一變就重送，原生照片跟著走 */
   private follow = () => {
@@ -122,8 +151,12 @@ export class NativeCollageLayer {
     const kx = rect.width / Math.max(1, canvas.width), ky = rect.height / Math.max(1, canvas.height);
     const cells: LayerCell[] = canvasCells.map(c => ({
       path: c.path, l: rect.left + c.l * kx, t: rect.top + c.t * ky, r: rect.left + c.r * kx, b: rect.top + c.b * ky,
-      ix: rect.left + c.ix * kx, iy: rect.top + c.iy * ky, iw: c.iw * kx, ih: c.ih * ky,
+      ix: rect.left + c.ix * kx, iy: rect.top + c.iy * ky, iw: c.iw * kx, ih: c.ih * ky, cube: c.cube,
     }));
+    /* 原生還沒拿到的色表一起送（同一個色表只送一次） */
+    const newCubes = [...new Set(cells.map(c => c.cube).filter((k): k is string => !!k && !this.sentCubes.has(k)))]
+      .map(key => ({ key, size: CUBE_N, data: cubes.get(key) || '' })).filter(c => c.data);
+    for (const c of newCubes) this.sentCubes.add(c.key);
     const api = this.api, generation = ++this.gen; diag.sent++; diag.gen = generation;
     if (!this.shown) {
       this.shown = true;
@@ -144,15 +177,15 @@ export class NativeCollageLayer {
       /* 給專業測試看：讓出透明的每一層原本是什麼底色、送了哪些（外圍顏色對不上時用） */
       (window as { __abaiLayerBacks?: string }).__abaiLayerBacks = `${seen.join(' > ')}；送出 ${backs.length} 層`;
       if (el) this.restore = punchThrough(el, []);
-      void api.show().then(() => api.update({ cells, generation, backs })).catch(() => this.hide());
+      void api.show().then(() => api.update({ cells, generation, backs, cubes: newCubes })).catch(() => this.hide());
       if (!this.raf) this.raf = requestAnimationFrame(this.follow);
-    } else void api.update({ cells, generation }).catch(() => {});
+    } else void api.update({ cells, generation, cubes: newCubes }).catch(() => {});
   }
 
   async hide() {
     sink = null;
     const was = this.shown || this.ready;
-    this.shown = false; this.ready = false; this.drawnGen = -1; this.last = null;
+    this.shown = false; this.ready = false; this.drawnGen = -1; this.last = null; this.sentCubes.clear();
     if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
     this.restore?.(); this.restore = null;
     if (was) { await this.api?.hide().catch(() => {}); this.onReady(); }

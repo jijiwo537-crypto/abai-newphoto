@@ -710,7 +710,8 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
       const src=`region-processed-${i}@${p.src}@${JSON.stringify(p.fx)}@${(processed as HTMLCanvasElement).width}x${(processed as HTMLCanvasElement).height}`;
       regionDecoded.set(src, processed as HTMLImageElement);
       // 裁切座標要用處理後畫布的尺寸，不是原圖解碼的尺寸（共用的特效繪製可能限制大小）
-      return {...p,src,width:(processed as any).naturalWidth || (processed as any).width,
+      // origSrc：原生照片層從原圖畫（套色表），要知道原圖是哪一張
+      return {...p,src,origSrc:p.origSrc||p.src,width:(processed as any).naturalWidth || (processed as any).width,
         height:(processed as any).naturalHeight || (processed as any).height};
     })} : null;
     // 原圖貼圖不受預覽縮放影響，這個只有照片的背景在 GPU 上重建，不要每格上傳放大後的 2D 畫面。
