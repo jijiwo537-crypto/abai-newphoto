@@ -6623,8 +6623,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (layerMain) {
       /* 第三段：整體設定只有逐點顏色（濾鏡＋調節）也可以（照片色表接整體色表，見 nativeCollageLayer 的 cubeFor） */
       const gColourOnly = !gfx || (colourOnlyFx(gfx) && (!gfx.lut || !!getLoadedLut(gfx.lut)));   // 整體濾鏡還沒下載好：先走網頁
-      const layerOk = gColourOnly && simple && !!region && nativeCollageLayerWanted() && !region.seamless && layout !== AROUND && !maskImageState &&
-        patternType === 'none' && !objectsRef.current.length && region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx));
+      /* P4：創意拼圖也可以（不是簡易拼圖時）：圖案、遮罩圖、文字／圖形都是疊在上面（或畫在別張畫布再貼回），照樣網頁畫；
+         會「取樣底下畫面」的背景遮罩（毛玻璃、馬賽克…）、底是影片、四周包圍、無縫照舊整張網頁畫 */
+      const creativeOk = !simple && !isVideoEl(imageState?.img) && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));
+      const simpleOk = simple && !maskImageState && patternType === 'none' && !objectsRef.current.length;
+      const layerOk = gColourOnly && (simpleOk || creativeOk) && !!region && nativeCollageLayerWanted() && !region.seamless && layout !== AROUND &&
+        region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx));
       const layer = layerOk ? (nativeLayerRef.current ??= new NativeCollageLayer(() => canvasRef.current?.parentElement ?? null, () => regionPaintRef.current?.())) : nativeLayerRef.current;
       layer?.begin(targetCanvas, layerOk, layerOk ? gfx : null);
       if (layerOk && layer) {

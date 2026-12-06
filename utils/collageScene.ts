@@ -392,7 +392,9 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
       &&!isVideoEl(imageState.img)&&!objects.some(o=>isVideoEl(o.img));
     // 不點陣化來源、不上傳著色器、不逐物件取整、換縮放也不重建。每個像素都用同一份固定的上層座標對應
     const liveSceneKey=JSON.stringify([backdropSceneFingerprint,objects,photoRegion,lutRevision,fontEpoch],compactSceneValue);
-    if(targetCanvas===canvasRef.current&&!previewCapture&&sceneIsStatic&&stableScene.current.paint(ctx,liveSceneKey,offs.cw,offs.ch)){
+    /* 原生照片層接手照片時不貼預存圖塊（圖塊裡有照片，會蓋掉原生畫的） */
+    const photoLayerOn=!!(globalThis as any).__abaiPhotoLayerOn?.(targetCanvas);
+    if(targetCanvas===canvasRef.current&&!previewCapture&&sceneIsStatic&&!photoLayerOn&&stableScene.current.paint(ctx,liveSceneKey,offs.cw,offs.ch)){
       regionColour.current?.hide();if(regionSpatial.current?.shown)regionSpatial.current.shown.style.display='none';
       drawnScaleRef.current=s;lastMainDrawRef.current=performance.now();
       if(import.meta.env.DEV){targetCanvas.dataset.sceneSnapshot='tiles';targetCanvas.dataset.paintCount=String(Number(targetCanvas.dataset.paintCount||0)+1);targetCanvas.dataset.paintMs=String(performance.now()-debugPaintStart);targetCanvas.dataset.viewport=JSON.stringify(vp);targetCanvas.dataset.fullSize=JSON.stringify([tW,tH]);}
@@ -417,7 +419,7 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
     let tilePrefix:any[]|null=null;
     // 磚塊解析度不夠這個倍率（放很大）時不用它：會糊，改畫即時的
     const tilesSharp=(()=>{ctx.save();ctx.setTransform(rasterX,0,0,rasterY,0,0);const ok=stableScene.current.sharpFor(ctx,offs.cw,offs.ch);ctx.restore();return ok;})();
-    if(targetCanvas===canvasRef.current&&!previewCapture&&sceneIsStatic&&stableScene.current.key&&objects.length&&tilesSharp){
+    if(targetCanvas===canvasRef.current&&!previewCapture&&sceneIsStatic&&!photoLayerOn&&stableScene.current.key&&objects.length&&tilesSharp){
       for(let k=1;k<=Math.min(3,objects.length);k++){
         const tail=objects.slice(objects.length-k);
         if(tail.some(o=>o.below||isVideoEl(o.img)))break;
@@ -762,7 +764,12 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
         const single = img === baseImg && regionForPaint?.photos.length === 1
           ? regionDecoded.get(regionForPaint.photos[0].src) || img : img;
         if(isMain&&allowDim&&swapHoverRef.current?.kind==='region'&&swapHoverRef.current.index===0)drawDimmedPhoto(g,single,0,0,single.naturalWidth||single.width,single.naturalHeight||single.height,x,y,w,h);
-        else drawCoveredPhoto(g,single,0,0,single.naturalWidth||single.width,single.naturalHeight||single.height,x,y,w,h,clip);
+        else {
+          /* 原生照片層接手單張底圖（P4）：整張照片的位置＋裁切範圍交給原生，這一塊挖空 */
+          const onlyPhoto=img===baseImg&&regionForPaint?.photos.length===1?regionForPaint.photos[0]:null;
+          if(onlyPhoto&&(globalThis as any).__abaiPhotoCellSink?.(g,onlyPhoto,{sx:0,sy:0,sw:onlyPhoto.width,sh:onlyPhoto.height},x,y,w,h,clip))return;
+          drawCoveredPhoto(g,single,0,0,single.naturalWidth||single.width,single.naturalHeight||single.height,x,y,w,h,clip);
+        }
       }
     };
     const drawImg = (img: any, t: any, ox: number, oy: number, w: number, h: number, kk = 1, allowDim = false) => {

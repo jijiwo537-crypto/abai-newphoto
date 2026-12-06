@@ -1572,7 +1572,7 @@ async function scenarioPro(run: string) {
     { id: 'tuneEditCollageZoomPlain', name: '流暢度：編輯裡的拼圖，放大後拖單張調節（沒有整體設定）', run: photoTune(pickInto('collage'), false, false, false, undefined, { zoom: 3 }) },
     /* 12/6 總計畫 P3 第一段：拼圖的原生照片層（預設關閉）。同一個畫面「網頁畫」vs「原生畫」截圖比對（一般大小、放大 3 倍各一次），
        再在原生層開著時做一次捏合的按著 vs 放手。門檻同按著 vs 放手（區塊最大 ≤8、平均 ≤1.5） */
-    { id: 'nativeCollageLayer', name: '原生照片層：編輯裡的拼圖，網頁畫 vs 原生畫（一般／放大 3 倍／單張濾鏡調節／整體濾鏡）', run: async () => {
+    { id: 'nativeCollageLayer', name: '原生照片層：編輯裡的拼圖＋創意拼圖，網頁畫 vs 原生畫（一般／放大 3 倍／單張濾鏡調節／整體濾鏡）', run: async () => {
       const lines: string[] = []; let ok = true;
       const f = await photos(5); (window as any).__abaiQAFiles = () => f;
       const setFlag = (on: boolean) => { try { if (on) localStorage.setItem('abaiNativeCollage', '1'); else localStorage.removeItem('abaiNativeCollage'); } catch { /* 無痕 */ } };
@@ -1582,7 +1582,9 @@ async function scenarioPro(run: string) {
         pickInto('collage')(f); await settle(); await sleep(1500);
         const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
         if (heldApi === undefined) heldApi = await nativePlugin<HeldApi>('ABAIQA').catch(() => null);
+        let stage: HTMLElement = st;
         const compare = async (label: string) => {
+          const st = stage;
           setFlag(false); repaint(); await sleep(900);
           const key = `layer-${label}-${Date.now() % 100000}`;
           if (!await heldGrab(`${key}-held`, st, true)) { lines.push(`（${label}：截不到圖）`); return; }
@@ -1615,6 +1617,25 @@ async function scenarioPro(run: string) {
           await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true, { exposure: 12, tint: 10 }); await sleep(2500);
           await compare('放大 3 倍＋單張＋整體濾鏡');
         } else lines.push('（這版沒有套調整的測試入口）');
+        /* P4：創意拼圖（一張底圖＋預設圖案），一般大小和放大 3 倍各比一次網頁 vs 原生 */
+        setFlag(false); await backHome(); await sleep(1200);
+        const f1 = await photos(1); (window as any).__abaiQAFiles = () => f1;
+        enterTool(TOOL_ENTRY.collage)(); await settle(); await sleep(2500);
+        const st2 = document.querySelector('[data-creative-stage]') as HTMLElement | null;
+        if (!st2) lines.push('（創意拼圖：找不到畫面）');
+        else {
+          stage = st2;
+          await compare('創意拼圖：一般大小');
+          const cv2 = st2.querySelector('canvas') as HTMLCanvasElement | null;
+          if (cv2) {
+            const r2 = st2.getBoundingClientRect(), x2 = r2.left + r2.width / 2, y2 = r2.top + r2.height / 2;
+            const pe2 = (type: string, id: number, px: number) => cv2.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: y2, pointerType: 'touch', pointerId: id, isPrimary: id === 21 }));
+            pe2('pointerdown', 21, x2 - d0); await raf(); pe2('pointerdown', 22, x2 + d0); await raf();
+            for (let i = 1; i <= 16; i++) { const d = d0 * (1 + 2 * i / 16); pe2('pointermove', 21, x2 - d); pe2('pointermove', 22, x2 + d); await raf(); }
+            pe2('pointerup', 22, x2 + d0 * 3); pe2('pointerup', 21, x2 - d0 * 3); await sleep(2500);
+            await compare('創意拼圖：放大 3 倍');
+          }
+        }
         return { ok, detail: lines.join('；') || '（沒有截圖工具，略過）' };
       } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
       finally { setFlag(false); await backHome(); await sleep(800); }

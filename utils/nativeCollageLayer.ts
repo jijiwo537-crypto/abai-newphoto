@@ -95,7 +95,7 @@ const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, read
 
 /** paintPhotoRegion 透過 globalThis.__abaiPhotoCellSink 呼叫：回傳 true＝已挖空，呼叫端不要畫照片 */
 export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto, crop: { sx: number; sy: number; sw: number; sh: number },
-  dx: number, dy: number, dw: number, dh: number): boolean {
+  dx: number, dy: number, dw: number, dh: number, clip?: number[]): boolean {
   if (!sink || sink.canvas !== ctx.canvas) return false;
   const path = nativePathOf(photo.origSrc || photo.src);
   const m = ctx.getTransform();
@@ -106,7 +106,12 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   const cube = cubeFor(photo.fx as PhotoFx);
   if (cube === null) return false;
   const x = m.a * dx + m.e, y = m.d * dy + m.f, w = m.a * dw, h = m.d * dh;
-  const l = scenePixelEdge(x), t = scenePixelEdge(y), r = scenePixelEdge(x + w), b = scenePixelEdge(y + h);
+  let l = scenePixelEdge(x), t = scenePixelEdge(y), r = scenePixelEdge(x + w), b = scenePixelEdge(y + h);
+  /* 呼叫端另外有裁切（單張底圖：整張照片的位置可能超出圖片那一塊，網頁只畫在裁切範圍內）：原生也只畫這一塊 */
+  if (clip && clip.length === 4) {
+    l = Math.max(l, scenePixelEdge(m.a * clip[0] + m.e)); t = Math.max(t, scenePixelEdge(m.d * clip[1] + m.f));
+    r = Math.min(r, scenePixelEdge(m.a * (clip[0] + clip[2]) + m.e)); b = Math.min(b, scenePixelEdge(m.d * (clip[1] + clip[3]) + m.f));
+  }
   if (r <= l || b <= t) return sink.punch;
   const kx = w / crop.sw, ky = h / crop.sh;
   sink.cells.push({ path, l, t, r, b, ix: x - crop.sx * kx, iy: y - crop.sy * ky, iw: photo.width * kx, ih: photo.height * ky, cube: cube || undefined });
@@ -234,3 +239,5 @@ export class NativeCollageLayer {
 }
 
 (globalThis as { __abaiPhotoCellSink?: typeof takePhotoCell }).__abaiPhotoCellSink = takePhotoCell;
+/** 這張畫布現在由原生照片層接手照片（場景就不能貼「含照片的預存圖塊」，不然會蓋掉原生畫的照片） */
+(globalThis as { __abaiPhotoLayerOn?: (c: HTMLCanvasElement) => boolean }).__abaiPhotoLayerOn = (c: HTMLCanvasElement) => !!sink && sink.canvas === c;
