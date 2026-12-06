@@ -1610,11 +1610,12 @@ async function scenarioPro(run: string) {
           const b = await once(label, enter, false);
           if (a.how !== 'ok') { ok = false; lines.push(`✗ ${label}：原生合成沒有用上（${a.how ?? '沒有走到分塊存檔'}）`); continue; }
           if (!a.px || !b.px) { ok = false; lines.push(`✗ ${label}：讀不到成品像素`); continue; }
-          let sum = 0, mx = 0;
-          for (let i = 0; i < a.px.length; i += 4) { const d = (Math.abs(a.px[i] - b.px[i]) + Math.abs(a.px[i + 1] - b.px[i + 1]) + Math.abs(a.px[i + 2] - b.px[i + 2])) / 3; sum += d; mx = Math.max(mx, d); }
+          let sum = 0, mx = 0, at = 0, big = 0;
+          for (let i = 0; i < a.px.length; i += 4) { const d = (Math.abs(a.px[i] - b.px[i]) + Math.abs(a.px[i + 1] - b.px[i + 1]) + Math.abs(a.px[i + 2] - b.px[i + 2])) / 3; sum += d; if (d > mx) { mx = d; at = i / 4; } if (d > 24) big++; }
           const mean = sum / (a.px.length / 4), good = mean < 3 && mx < 24;
           /* 沒過時附上 3×3 平均色（原生／網頁），看得出是缺照片、位置錯還是顏色錯 */
           const grid = (px: Uint8ClampedArray) => { const o: string[] = []; for (let gy = 0; gy < 3; gy++) for (let gx = 0; gx < 3; gx++) { let r = 0, g = 0, b = 0, n = 0; for (let y = gy * 8; y < gy * 8 + 8; y++) for (let x = gx * 8; x < gx * 8 + 8; x++) { const i = (y * 24 + x) * 4; r += px[i]; g += px[i + 1]; b += px[i + 2]; n++; } o.push(`${Math.round(r / n)},${Math.round(g / n)},${Math.round(b / n)}`); } return o.join(' '); };
+          if (!good) lines.push(`（${label} 差很多的點 ${big} 個／576，最大在 (${at % 24},${Math.floor(at / 24)})：原生 ${a.px[at * 4]},${a.px[at * 4 + 1]},${a.px[at * 4 + 2]} 網頁 ${b.px[at * 4]},${b.px[at * 4 + 1]},${b.px[at * 4 + 2]}）`);
           if (!good) lines.push(`（${label} 九宮格 原生［${grid(a.px)}］網頁［${grid(b.px)}］）`);
           if (!good) ok = false;
           lines.push(`${good ? '✓' : '✗'} ${label}：原生合成 vs 網頁存法 平均差 ${mean.toFixed(2)}、最大 ${mx.toFixed(1)}（門檻 3／24）；存檔 ${a.sec.toFixed(1)} 秒 vs ${b.sec.toFixed(1)} 秒`);
@@ -1664,6 +1665,8 @@ async function scenarioPro(run: string) {
         const compare = async (label: string) => {
           const st = stage;
           setFlag(false); repaint(); await sleep(900);
+          /* 12/7 CI：整體柔光／光暈時模擬器的網頁要好幾秒才畫完，0.9 秒截到半成品（九宮格卡在 126 左右），參考圖本身就錯。特效類多等，並等畫面連續兩次一樣 */
+          if (/柔光|光暈/.test(label)) { await sleep(4000); repaint(); await sleep(3000); }
           const key = `layer-${label}-${Date.now() % 100000}`;
           if (!await heldGrab(`${key}-held`, st, true)) { lines.push(`（${label}：截不到圖）`); return; }
           const webState = (window as any).__abaiWinOverlayKind?.() ?? '?';
