@@ -28,6 +28,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     private let commandQueue: MTLCommandQueue
     private let ciContext: CIContext
     var cells: [Cell] = [] { didSet { setNeedsDisplay() } }
+    /// 網頁挖透明的那幾層原本的底色（外層先畫）：照片底下先補回來，畫面其他地方的顏色不會變
+    var backs: [(rect: CGRect, color: CIColor)] = [] { didSet { setNeedsDisplay() } }
     /// 每張照片解好的版本（照片路徑 → 解到多大、影像）。只在需要更清楚時才重解
     private var decoded: [String: (side: Int, image: CIImage)] = [:]
     private var pending: Set<String> = []
@@ -100,6 +102,10 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         guard ds.width > 0, ds.height > 0, let drawable = currentDrawable, let buffer = commandQueue.makeCommandBuffer() else { return }
         let k = contentScaleFactor
         var out = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: CGRect(origin: .zero, size: ds))
+        for bk in backs {
+            let r = CGRect(x: bk.rect.minX * k, y: ds.height - bk.rect.maxY * k, width: bk.rect.width * k, height: bk.rect.height * k)
+            out = CIImage(color: bk.color).cropped(to: r).composited(over: out)
+        }
         var ready = true
         for c in cells {
             ensureDecoded(c)
@@ -174,9 +180,16 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                   let ix = d("ix"), let iy = d("iy"), let iw = d("iw"), let ih = d("ih") else { return nil }
             return .init(path: p, rect: CGRect(x: l, y: t, width: r - l, height: b - t), place: CGRect(x: ix, y: iy, width: iw, height: ih))
         }
+        let backs: [(CGRect, CIColor)]? = (call.getArray("backs") as? [[String: Any]])?.compactMap { o in
+            func d(_ k: String) -> CGFloat? { (o[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
+            guard let l = d("l"), let t = d("t"), let r = d("r"), let b = d("b"), let cr = d("cr"), let cg = d("cg"), let cb = d("cb") else { return nil }
+            /* 網頁的 CSS 顏色是 sRGB（0～255） */
+            return (CGRect(x: l, y: t, width: r - l, height: b - t), CIColor(red: cr / 255, green: cg / 255, blue: cb / 255, alpha: 1, colorSpace: ABAIImageCore.sRGB) ?? CIColor(red: cr / 255, green: cg / 255, blue: cb / 255))
+        }
         DispatchQueue.main.async {
             guard let v = self.view else { call.resolve(); return }
             if let web = self.bridge?.webView, v.frame != web.frame { v.frame = web.frame }
+            if let b = backs { v.backs = b.map { (rect: $0.0, color: $0.1) } }
             v.generation = gen
             v.cells = cells
             call.resolve()

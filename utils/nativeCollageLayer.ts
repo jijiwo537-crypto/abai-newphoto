@@ -15,12 +15,14 @@ import type { RegionPhoto } from './creativePhotoLayout';
 
 interface LayerApi {
   show(): Promise<void>;
-  update(o: { cells: LayerCell[]; generation: number }): Promise<void>;
+  update(o: { cells: LayerCell[]; generation: number; backs?: Back[] }): Promise<void>;
   hide(): Promise<void>;
   addListener(ev: 'drawn', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
 }
 /** 都是 WebView 的 CSS 點 */
 export type LayerCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number };
+/** 挖透明那幾層原本的底色（CSS 點、sRGB 0～255），外層在前 */
+type Back = { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number };
 /** 主畫布像素座標（還沒換成畫面座標） */
 type CanvasCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number };
 
@@ -120,8 +122,16 @@ export class NativeCollageLayer {
     if (!this.shown) {
       this.shown = true;
       const el = this.stage();
+      /* 挖透明之前先記下每一層原本的底色和範圍（外層先），交給原生畫在照片底下：拼圖外圍的深灰底不會變黑 */
+      const backs: Back[] = [];
+      for (let n: HTMLElement | null = el; n; n = n.parentElement) {
+        const m = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?/.exec(getComputedStyle(n).backgroundColor);
+        if (!m || (m[4] !== undefined && +m[4] === 0)) continue;
+        const r = n.getBoundingClientRect();
+        backs.unshift({ l: r.left, t: r.top, r: r.right, b: r.bottom, cr: +m[1], cg: +m[2], cb: +m[3] });
+      }
       if (el) this.restore = punchThrough(el, []);
-      void api.show().then(() => api.update({ cells, generation })).catch(() => this.hide());
+      void api.show().then(() => api.update({ cells, generation, backs })).catch(() => this.hide());
       if (!this.raf) this.raf = requestAnimationFrame(this.follow);
     } else void api.update({ cells, generation }).catch(() => {});
   }
