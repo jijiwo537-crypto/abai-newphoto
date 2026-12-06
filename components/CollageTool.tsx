@@ -5716,7 +5716,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        先把蓋著的結果畫進畫面再拿掉 —— 不然拿掉到下一次重畫之間可能露出一格沒套整體的畫面（閃一下） */
     if (bake && winOverlay.current) bakeWindowOverlay();
     if (winBakeTimer.current) { clearTimeout(winBakeTimer.current); winBakeTimer.current = 0; }
-    winOverlay.current = null; mainUnderKey.current = ''; winResident.current = '';
+    winOverlay.current = null; mainUnderKey.current = ''; winResident.current = { key: '', G: null }; colourShownKey.current = '';
     const o = globalOverlay.current; if (o) { o.style.display = 'none'; o.remove(); globalOverlay.current = null; }
   };
   /** 調整「全部照片」時蓋在預覽上的那一層。做不到（還沒有拼好的那張、畫面放大中…）就回 false，照原本的方式畫 */
@@ -5763,7 +5763,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       globalLiveAt.current = performance.now();
       if (winBakeTimer.current) { clearTimeout(winBakeTimer.current); winBakeTimer.current = 0; }
       if (recompose && dirtyIndex >= 0 && zoomResidentPhoto(gfx, dirtyIndex)) return true;
-      winResident.current = '';
+      winResident.current = { key: '', G: null };
       if (!ensureMainUnder(previewScaleRef.current, recompose)) return false;
       if (winBakeTimer.current) { clearTimeout(winBakeTimer.current); winBakeTimer.current = 0; }
       const out = (globalOut.current ??= document.createElement('canvas'));
@@ -5773,6 +5773,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       catch { return false; }
       { const gs = ((globalThis as any).__globalCompStats ||= { render: [], fx: [] }); (gs.liveFx ||= []).push(performance.now() - tF0); }
       if (!presentWindowOverlay(G, 'colour')) return false;
+      colourShownKey.current = JSON.stringify([gfx, lutRevision, mainViewKey(main, previewScaleRef.current)]);
       globalLast.current = null;
       ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).frames++;
       return true;
@@ -6250,8 +6251,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
      放大後不會停在拼好那張的解析度（糊）。 */
   const winOverlay = useRef<null | { kind: 'colour' | 'spatial'; G: HTMLCanvasElement; sC?: number }>(null);
   /** 放大中拖單張、整體只有濾鏡：畫面（不含整體）已經在 GPU 上，這次拖動的「畫面狀態」 */
-  const winResident = useRef<string>('');
+  const winResident = useRef<{ key: string; G: HTMLCanvasElement | null }>({ key: '', G: null });
   const winResidentRejected = useRef(new WeakSet<object>());
+  /** 放大中、只有濾鏡：現在蓋著的那層是哪個畫面＋哪組整體設定算的（一樣就不重算） */
+  const colourShownKey = useRef('');
   const mainUnderKey = useRef(''), winBakeTimer = useRef(0), globalLiveAt = useRef(0), liveWarmed = useRef('');
   const WIN_BAKE_MS = 220;
   /** 畫「不含整體那一層」的畫面：單張照片那幾條 GPU 快路徑（另外疊一層畫布）畫的是沒有整體那一層的樣子，這裡不用（跟拼整張時一樣） */
@@ -6341,9 +6344,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const key = JSON.stringify([gfx, lutRevision]);
     const scale = previewScaleRef.current, v = viewTRef.current, st = main.style;
     const viewKey = JSON.stringify([key, index, photo.src, v.k, v.tx, v.ty, scale, main.width, main.height, st.left, st.top, st.width, st.height]);
-    const fresh = winResident.current === viewKey && winOverlay.current?.kind === 'colour' && winOverlay.current.G === out && globalOverlay.current === out;
+    const shownG = winResident.current.G;
+    /* 蓋上去的是 GPU 那張畫布（不是 out 本身）：比對上一格真的蓋上去的那張 */
+    const fresh = winResident.current.key === viewKey && !!shownG && winOverlay.current?.kind === 'colour' && winOverlay.current.G === shownG && globalOverlay.current === shownG;
     if (!fresh) {
-      winResident.current = '';
+      winResident.current = { key: '', G: null };
       stabilityCrumb(`放大拖單張：畫面上傳 ${main.width}×${main.height}`);
       if (!ensureMainUnder(scale, false)) return false;
       try { applyPhotoFx(main, main.width, main.height, gfx, { cacheSource: true, gpuSurface: true, out, partialColourKey: key }); }
@@ -6373,14 +6378,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     } catch { candidate = null; }
     /* GPU 那邊的畫面被別的重畫換掉了（例如放手後照常重畫過）：重新上傳一次再試 */
     if (!candidate) {
-      winResident.current = '';
+      winResident.current = { key: '', G: null };
       if (fresh && retry) return zoomResidentPhoto(gfx, index, false);
       /* 剛上傳完還是不行（例如照片有透明的地方）：這張照片之後不再試，免得每格白傳一次 */
       if (!fresh) winResidentRejected.current.add(original);
       return false;
     }
-    if (!presentWindowOverlay(candidate, 'colour')) { winResident.current = ''; return false; }
-    winResident.current = viewKey;
+    if (!presentWindowOverlay(candidate, 'colour')) { winResident.current = { key: '', G: null }; return false; }
+    winResident.current = { key: viewKey, G: candidate };
     globalLast.current = null;
     return true;
   };
@@ -6454,6 +6459,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       if (viewPinchRef.current || performance.now() < wheelUntilRef.current || regionSliderHeld.current || sliderHeld() || globalSettle.current || imageExportInProgress.current) {
         winBakeTimer.current = window.setTimeout(run, WIN_BAKE_MS); return;
       }
+      /* 只有濾鏡：蓋著的那層跟畫進畫面逐像素一樣，就留著不畫進去 —— 畫面維持「不含整體」，下一次拖滑桿第一格不用整張重畫、重新上傳
+         （實機放大後第一次拖「全部照片」第一格 164ms） */
+      if (want.kind === 'colour') return;
       if (want.kind === 'spatial' && want.sC && comp && globalComp.current === comp && last && globalLast.current === last && last.G === want.G) {
         let ok = false;
         try { ok = sharpenSpatialWindow(main, comp.canvas, want.G, want.sC); } catch { ok = false; }
@@ -6519,6 +6527,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        實機「放大＋全部照片＋濾鏡」捏合時閃退（最後動作停在「畫底下那層」）。手勢中改用拼好的那張（GPU 結果沿用、只移動位置，
        實機柔光同一條路 17ms、不閃退），手放開後馬上用這條重畫成清楚的 */
     if (zoomMain && colourOnlyFx(gfx) && !zooming) {
+      /* 正在拖滑桿、同一個畫面、同一組整體設定、蓋著的那層還在：不用再算一次（拖滑桿時每格會被叫兩次，實機一格畫面換 2 次）。
+         沒在拖的時候照舊整張重畫（照片換成更清楚的版本等，畫面鍵看不出來的變化） */
+      const shownKey = JSON.stringify([gfx, lutRevision, mainViewKey(targetCanvas, renderScale)]);
+      if (performance.now() - globalLiveAt.current < 400 && colourShownKey.current === shownKey && winOverlay.current?.kind === 'colour' && globalOverlay.current === winOverlay.current.G &&
+        mainUnderKey.current === mainViewKey(targetCanvas, renderScale)) return;
       stabilityCrumb(`放大整體濾鏡 ${targetCanvas.width}×${targetCanvas.height}`);
       if (winBakeTimer.current) { clearTimeout(winBakeTimer.current); winBakeTimer.current = 0; }
       /* 正在拖「全部照片」的滑桿（底層的畫面沒變、只有整體設定變）：底下那層不用整張重畫 */
@@ -6526,7 +6539,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       mainUnderKey.current = mainViewKey(targetCanvas, renderScale);
       const out = (globalOut.current ??= document.createElement('canvas'));
       const G = applyPhotoFx(targetCanvas, targetCanvas.width, targetCanvas.height, gfx, { cacheSource: true, gpuSurface: true, out, liveStrength: true });
-      if (presentWindowOverlay(G, 'colour')) scheduleWindowBake();
+      if (presentWindowOverlay(G, 'colour')) { scheduleWindowBake(); colourShownKey.current = shownKey; }
       else { winOverlay.current = null; mainUnderKey.current = ''; }
       globalLast.current = null;
       return;
@@ -6583,7 +6596,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 放大中、整體有柔光等空間特效：一樣先預熱（實機放大後第一次拖「全部照片」第一格 177～257ms）。
        每種「特效組合＋拼好那張的大小」預熱一次 */
     const warmKey = `${comp.canvas.width}x${comp.canvas.height}|${Object.keys(gfx).filter(k => !!(gfx as any)[k] && k !== 'lutAmount').sort().join(',')}`;
-    if (!reuse && liveWarmed.current !== warmKey && targetCanvas === canvasRef.current && !previewCapture && (gfx.lut || !colourOnlyFx(gfx))) {
+    if (!reuse && liveWarmed.current !== warmKey && targetCanvas === canvasRef.current && !previewCapture && viewTRef.current.k <= 1 && gfx.lut) {
       liveWarmed.current = warmKey;
       const warmComp = comp, warmFx = gfx;
       let tries = 0;
@@ -6603,7 +6616,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (zoomMain) {
       stabilityCrumb(`放大整體特效 ${G.width}×${G.height}→${targetCanvas.width}×${targetCanvas.height}`);
       if (winBakeTimer.current) { clearTimeout(winBakeTimer.current); winBakeTimer.current = 0; }
-      ensureMainUnder(renderScale, true);
+      /* 捏合中：畫面那一塊沒換（大小、位置一樣）就不整張重畫（照片範圍被蓋著的那層蓋住，外面不受整體設定影響） */
+      ensureMainUnder(renderScale, !zooming);
       mainUnderKey.current = mainViewKey(targetCanvas, renderScale);
       /* 只有濾鏡、手勢中暫用拼好的那張：手一放開就用畫面本身的解析度重畫（跟沒捏合時一模一樣清楚） */
       if (zooming && colourOnlyFx(gfx)) capGrowPending.current = true;

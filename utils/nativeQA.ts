@@ -1875,10 +1875,16 @@ async function scenarioPro(run: string) {
               const rect = photo.getBoundingClientRect();
               return tapAt(rect.left + rect.width / 2, rect.top + rect.height / 2);
             };
-            await selectPhoto();
-            await sleep(700);
-            if (!findButton(/^特效$/)) await selectPhoto();
-            click(await waitFor(() => findButton(/^特效$/), 5000, '照片特效'));
+            /* 點第一張照片選起來；沒出現「特效」就再點（最多 4 次），每次都記下當時看得到的按鈕，等不到時知道卡在哪 */
+            let fxButton: HTMLButtonElement | null = null;
+            for (let attempt = 1; attempt <= 4 && !fxButton; attempt++) {
+              await selectPhoto();
+              const until = performance.now() + 2500;
+              while (performance.now() < until && !(fxButton = findButton(/^特效$/))) await sleep(100);
+              if (!fxButton) note(`RAW 壓測：第 ${attempt} 次點照片後沒有「特效」；看得到的按鈕：${buttons().filter(visible).map(b => (b.textContent || b.getAttribute('aria-label') || '').trim()).filter(Boolean).slice(0, 24).join('、')}`);
+            }
+            if (!fxButton) throw new Error('等不到：照片特效（點了 4 次照片）');
+            click(fxButton);
             const glow = await waitFor(() => buttons().find(b => b.textContent?.trim() === '柔光'), 8000, '柔光卡片');
             note('RAW 壓測：即將套用柔光');
             click(glow);
