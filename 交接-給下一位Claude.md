@@ -201,6 +201,14 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 
 ## 五、還沒結案的問題（等實機紀錄或還沒做）
 
+0e. **12/7：第三段過了＋P5（存檔照片交給原生合成）第一版。**
+   - CI `b6b82338`：網頁 vs 原生三組整體設定平均差 0.44～0.48 全過 → `NATIVE_LAYER_GLOBAL` 改成預設開（跟著原生照片層 `abaiNativeCollage` 一起；`abaiNativeCollageGlobal='0'` 可單獨關）。
+   - P5：分塊存檔時 `exportTiled(..., nativePhotos)`：每塊網頁照畫、照片格子挖透明（`beginExportCells/endExportCells`，`takeExportCell`），
+     .abpx 檔尾第 13 位元組＝1 表示有透明；原生 `assembleTiles` 收 `cells/cubes` → `composePhotos`（從原圖縮到需要的大小、套色表、裁格子）→ 黑底 → 疊每一塊。
+     條件 `nativePhotoExportSrcs()`（跟原生照片層同一套，另外不接整體設定），符合時 `ensureTiers` 跳過照片（不補 6144 級）。
+     任何一格網頁沒交出去（中間畫布、沒路徑、構圖、特效…）→ 整次失敗 → 補齊照片後走原本的存法。紀錄：`存檔照片交給原生合成／沒成功`。
+   - 還沒做：整體設定（濾鏡／調節）也交給原生（要先確認簡易拼圖存檔時整體是不是套在整張含邊框，跟預覽只套照片不同）；有特效的照片 export 還會白算一次網頁特效。
+   - 測試 `nativePhotoExport`（創意拼圖＋編輯裡的拼圖，3 張 48MP，原生 vs 網頁成品 24×24 平均差 < 3、最大 < 24，且要真的走原生）。iOS CI 推送清單暫改成 `nativePhotoExport,nativeCollageLayer`。
 0d. **原生照片層第三段（整體濾鏡交給原生）差 40～54 的真正原因找到了：錯的是「網頁那張參考圖」，不是原生。**
    - 模擬器九宮格：網頁那張九格幾乎同一個橘色，原生那張看得到好幾張照片。本機 Chromium 重現（先套單張調節→放大 3 倍→加整體調節）：
      放大＋整體濾鏡時蓋在畫面上的那層就是 `globalOut` 的 GPU 畫布本身，背景的分塊預備（`StableSceneTiles.prepare` → `renderToCanvas(tile, …, previewCapture=true)`

@@ -4,13 +4,17 @@
    任何一步不行就回 null（呼叫端照原本整張的方式存），絕不存出缺一塊的圖 */
 import { nativeImage, pixelsToNativeFile, nativeDownsample } from './nativeImage';
 import { fileSrc } from './nativeBridge';
+import { beginExportCells, endExportCells, exportCube, type ExportCell } from './nativeCollageLayer';
 
 export type TileWindow = { x: number; y: number; w: number; h: number };
 export type InspectTiledOriginal = (path: string, blob: Blob, size: { width: number; height: number }) => Promise<void>;
 /** 網頁單張畫布的安全上限（跟 CollageTool 的 MAX_FINAL_DIM、MOBILE_MAX_PIXELS 一樣） */
 export const TILE_MAX_SIDE = 4096, TILE_MAX_PIXELS = 16_000_000;
 
-type AssembleApi = { assembleTiles(o: { width: number; height: number; p3: boolean; format: string; quality: number; tiles: { path: string; x: number; y: number }[] }): Promise<{ path: string }>; remove(o: { path: string }): Promise<unknown> };
+type AssembleApi = { assembleTiles(o: { width: number; height: number; p3: boolean; format: string; quality: number; tiles: { path: string; x: number; y: number }[];
+  cells?: ExportCell[]; cubes?: { key: string; size: number; data: string }[] }): Promise<{ path: string }>; remove(o: { path: string }): Promise<unknown> };
+/** 照片交給原生合成（P5）時，每一塊收到的照片格子（成品像素座標）。null＝這次不交給原生 */
+type PhotoCells = { cells: ExportCell[]; seen: Set<string> } | null;
 
 /** 整張 W×H 切成哪幾塊（每塊含四邊 margin 都在上限內） */
 export function tileGrid(W: number, H: number, margin: number, maxSide = TILE_MAX_SIDE) {
@@ -56,7 +60,8 @@ async function guarded<T>(fn: () => T | Promise<T>): Promise<{ v: T | null; bad:
 export let lastTiledFailure = '';
 
 /** 畫一塊、讀出像素、存成原生原始像素檔。render：把「畫面座標的這個範圍」畫進給的畫布（畫布大小由 render 決定成 win.w×win.h） */
-async function tileFile(t: { x: number; y: number; w: number; h: number }, margin: number, W: number, H: number, render: (c: HTMLCanvasElement, win: TileWindow) => void | Promise<void>): Promise<{ path: string; p3: boolean } | null> {
+async function tileFile(t: { x: number; y: number; w: number; h: number }, margin: number, W: number, H: number, render: (c: HTMLCanvasElement, win: TileWindow) => void | Promise<void>,
+  photos: PhotoCells = null): Promise<{ path: string; p3: boolean } | null> {
   const c = document.createElement('canvas');
   try {
     /* 多畫的邊只加在「跟別塊相鄰」的那幾邊：畫布外緣不能多畫 —— 會取樣周圍的效果（遮罩的馬賽克、玻璃磚）碰到外緣時，
@@ -64,8 +69,20 @@ async function tileFile(t: { x: number; y: number; w: number; h: number }, margi
     const x0 = Math.max(0, t.x - margin), y0 = Math.max(0, t.y - margin);
     const x1 = Math.min(W, t.x + t.w + margin), y1 = Math.min(H, t.y + t.h + margin);
     const win = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-    const g = await guarded(() => render(c, win));
+    if (photos) beginExportCells(c);
+    let got: ReturnType<typeof endExportCells> | null = null;
+    const g = await guarded(async () => { try { await render(c, win); } finally { if (photos) got = endExportCells(); } });
     if (g.bad) { lastTiledFailure = g.bad; return null; }
+    if (photos) {
+      const r = got as ReturnType<typeof endExportCells> | null;
+      if (!r || r.refused.length) { lastTiledFailure = `原生合成照片：網頁自己畫了（${r?.refused.join('、') || '沒收到'}）`; return null; }
+      /* 這一塊畫布的像素座標 → 成品座標。同一格照片跨好幾塊時只留一份（原生每格都照格子範圍裁） */
+      for (const cell of r.cells) {
+        const g2 = { ...cell, l: cell.l + win.x, r: cell.r + win.x, t: cell.t + win.y, b: cell.b + win.y, ix: cell.ix + win.x, iy: cell.iy + win.y };
+        const k = [g2.path, g2.l, g2.t, g2.r, g2.b, g2.ix, g2.iy, g2.iw, g2.ih, g2.cube].map(v => typeof v === 'number' ? v.toFixed(3) : v).join('|');
+        if (!photos.seen.has(k)) { photos.seen.add(k); photos.cells.push(g2); }
+      }
+    }
     if (c.width !== win.w || c.height !== win.h) { lastTiledFailure = `這一塊畫成 ${c.width}×${c.height}`; return null; }
     const ctx = c.getContext('2d') as CanvasRenderingContext2D | null;
     if (!ctx) return null;
@@ -73,7 +90,8 @@ async function tileFile(t: { x: number; y: number; w: number; h: number }, margi
     const px = ctx.getImageData(t.x - x0, t.y - y0, t.w, t.h).data;
     // Pixel data is independent of the drawing surface. Free the surface before the native transfer.
     c.width = c.height = 0;
-    const path = await pixelsToNativeFile(px, t.w, t.h, p3);   // 有透明的像素會回 null（呼叫端改走原本的路）
+    /* 照片交給原生時，照片格子是挖空的（透明）：原生先畫照片、再把這一塊疊上去 */
+    const path = await pixelsToNativeFile(px, t.w, t.h, p3, !!photos);   // 有透明的像素會回 null（呼叫端改走原本的路）
     if (!path) lastTiledFailure = '這一塊有透明像素或寫不出檔案';
     return path ? { path, p3 } : null;
   } finally { c.width = c.height = 0; }
@@ -101,23 +119,29 @@ async function exportTiledEmulated(W: number, H: number, margin: number, render:
 
 export async function exportTiled(W: number, H: number, margin: number, render: (c: HTMLCanvasElement, win: TileWindow) => void | Promise<void>,
   format: 'heic' | 'jpeg' | 'png', quality = 0.97, maxTileSide = TILE_MAX_SIDE,
-  inspectOriginal?: InspectTiledOriginal): Promise<{ url: string; preview: string | null } | null> {
+  inspectOriginal?: InspectTiledOriginal, nativePhotos = false): Promise<{ url: string; preview: string | null } | null> {
   const api = await nativeImage() as unknown as AssembleApi | null;
   lastTiledFailure = '';
   const emu = emulation();
   if (emu) return exportTiledEmulated(W, H, margin, render, emu.core || 300);
   if (!api || typeof (api as any).assembleTiles !== 'function' || W < 1 || H < 1) { lastTiledFailure = '沒有原生拼接'; return null; }
+  const photos: PhotoCells = nativePhotos ? { cells: [], seen: new Set() } : null;
   const done: { path: string; x: number; y: number }[] = [];
   let p3: boolean | null = null;
   try {
     for (const t of tileGrid(W, H, margin, maxTileSide)) {
-      const f = await tileFile(t, margin, W, H, render);
+      const f = await tileFile(t, margin, W, H, render, photos);
       if (!f) return null;
       if (p3 === null) p3 = f.p3; else if (p3 !== f.p3) return null;   // 每一塊的色彩空間一定要一樣
       done.push({ path: f.path, x: t.x, y: t.y });
       await new Promise(r => setTimeout(r, 0));   // 每塊之間讓畫面喘口氣（「儲存中」的轉圈不會卡住）
     }
-    const r = await api.assembleTiles({ width: W, height: H, p3: !!p3, format, quality, tiles: done });
+    const extra = photos ? {
+      cells: photos.cells,
+      cubes: [...new Set(photos.cells.map(c => c.cube).filter((k): k is string => !!k))].map(exportCube).filter((c): c is NonNullable<typeof c> => !!c),
+    } : {};
+    if (photos && extra.cubes!.length !== new Set(photos.cells.map(c => c.cube).filter(Boolean)).size) { lastTiledFailure = '原生合成照片：色表不見了'; return null; }
+    const r = await api.assembleTiles({ width: W, height: H, p3: !!p3, format, quality, tiles: done, ...extra });
     done.length = 0;   // 原生拼好後自己刪掉每一塊
     done.push({ path: r.path, x: 0, y: 0 });   // 成品檔讀進來之後也刪（跟其他存檔一樣交出 blob 網址）
     const blob = await (await fetch(fileSrc(r.path))).blob();

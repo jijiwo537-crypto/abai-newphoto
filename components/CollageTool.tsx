@@ -46,6 +46,7 @@ import {drawCoveredPhoto} from '../utils/coveredPhoto';
 import { scenePixelEdge } from '../utils/scenePixelGrid';
 import { GuidedWindowGpu, readGpuWindow } from '../utils/guidedWindowGpu';
 import { NativeCollageLayer, nativeCollageLayerWanted } from '../utils/nativeCollageLayer';
+import { nativePathOf } from '../utils/nativeBridge';
 import { surfaceGl } from '../utils/fxSurfaceGl';
 import {emptyCellSeparators,SOLID_PLUS_PATH} from '../utils/photoCellChrome';
 import {creativeSeamlessSliderValue,withCreativeSeamlessAmount,creativePatternCountForLayout} from '../utils/creativePhotoLayout';
@@ -6642,11 +6643,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const layerMain = targetCanvas === canvasRef.current && !previewCapture && !globalInner.current;
     if (layerMain) {
       /* 第三段：整體設定只有逐點顏色（濾鏡＋調節）也可以（照片色表接整體色表，見 nativeCollageLayer 的 cubeFor） */
-      /* 第三段（整體濾鏡交給原生）暫停：模擬器 12/6 網頁 vs 原生平均差 40（原生拿到了合成色表，但結果不對，原因待查，見交接）。
-         有整體設定時照舊整張網頁畫。要重新打開：把 NATIVE_LAYER_GLOBAL 改成 true */
-      let NATIVE_LAYER_GLOBAL = false;
-      /* 測試開關（模擬器比對用）：localStorage abaiNativeCollageGlobal = '1' 時打開，預設照舊關 */
-      try { NATIVE_LAYER_GLOBAL = localStorage.getItem('abaiNativeCollageGlobal') === '1'; } catch { /* 無痕 */ }
+      /* 第三段（整體濾鏡交給原生）：12/7 模擬器網頁 vs 原生三組都過（平均差 0.44～0.48；之前的差 40 是網頁參考圖被背景分塊預備覆寫，已修）。
+         跟著原生照片層一起開；測試開關 abaiNativeCollageGlobal = '0' 可以單獨關掉這一段 */
+      let NATIVE_LAYER_GLOBAL = true;
+      try { NATIVE_LAYER_GLOBAL = localStorage.getItem('abaiNativeCollageGlobal') !== '0'; } catch { /* 無痕 */ }
       const gColourOnly = !gfx || (NATIVE_LAYER_GLOBAL && colourOnlyFx(gfx) && (!gfx.lut || !!getLoadedLut(gfx.lut)));
       /* P4：創意拼圖也可以（不是簡易拼圖時）：圖案、遮罩圖、文字／圖形都是疊在上面（或畫在別張畫布再貼回），照樣網頁畫；
          會「取樣底下畫面」的背景遮罩（毛玻璃、馬賽克…）、底是影片、四周包圍、無縫照舊整張網頁畫 */
@@ -8334,9 +8334,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (changed) setFxTick(n => n + 1);
   };
   /** 把 scale 倍率需要的細節補齊（wait＝等全部做完，存檔前用） */
-  const ensureTiers = async (scale: number, wait: boolean, serial = false): Promise<boolean> => {
+  const ensureTiers = async (scale: number, wait: boolean, serial = false, skip?: Set<string>): Promise<boolean> => {
     const jobs: Promise<void>[] = [];let swapped = false;const waitList: [string, number][] = [];
     for (const [src, required] of tierNeeds(scale)) {
+      if (skip?.has(src)) continue;   // 存檔時照片交給原生從原圖畫（P5）：網頁不用補到成品解析度
       const t = tierOf(src);
       if (!t) continue;
       // 復原到比較舊的那一步時物件身上可能是舊的那張：現有最清楚的那張已經夠的話直接換回來
@@ -8395,6 +8396,19 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     creativeSeam.current = null;
     releaseRegionPreviewFx();
   }, [saveState]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** P5：存檔時照片能不能整批交給原生從原圖畫（跟原生照片層同一套條件，另外不接整體設定）。可以就回傳照片的 src（補解析度時跳過） */
+  const nativePhotoExportSrcs = (): Set<string> | null => {
+    const region = photoRegionRef.current;
+    if (!isNative() || !nativeCollageLayerWanted() || !region?.photos.length || region.seamless || layout === AROUND || !imageState) return null;
+    if (region.globalFx && hasPhotoFx(region.globalFx as PhotoFx)) return null;
+    const simpleOk = simple && !maskImageState && patternType === 'none' && !objectsRef.current.length;
+    const creativeOk = !simple && !isVideoEl(imageState.img) && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));
+    if (!simpleOk && !creativeOk) return null;
+    const ok = region.photos.every(p => !!p.src && !!nativePathOf(p.origSrc || p.src) &&
+      !((p as any).geo && Object.values((p as any).geo).some(v => typeof v === 'number' && v !== 0 && v !== 1)) &&
+      (!p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx)));
+    return ok ? new Set(region.photos.map(p => p.src)) : null;
+  };
   const handleSave = () => {
     if (!imageState || imageExportInProgress.current) return;
     imageExportInProgress.current = true;
@@ -8454,19 +8468,35 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           }
         } catch { tiled = null; }
         const memoryBound = tiled?.maxTileSide === EDITED_PHOTO_TILE_SIDE;
+        /* P5：分塊存檔、照片格子都能交給原生（跟原生照片層同一套條件；沒有整體設定）→ 照片由原生從原圖畫進成品，
+           網頁不補照片解析度（3 張 4800 萬像素存檔時網頁要補到長邊 6144、讀回 143MB，閃退的就是這一段）。
+           畫的時候只要有一格網頁沒辦法交出去，整次改走原本的存法（先補齊照片再存），不會存出糊的照片 */
+        const nativePhotoSrcs = tiled ? nativePhotoExportSrcs() : null;
         mark('開始補齊照片');
-        if (await ensureTiersRef.current((tiled ? tiled.scale : exportScaleNow()) * 1.25, true, memoryBound)) await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        if (await ensureTiersRef.current((tiled ? tiled.scale : exportScaleNow()) * 1.25, true, memoryBound, nativePhotoSrcs ?? undefined)) await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
         mark('照片已補齊');
         if (tiled) {
           animRef.current = null;
           const t = tiled;
           let firstTile = true;
-          const res = await exportTiled(t.W, t.H, t.margin, (c, win) => {
+          const run = (nativePhotos: boolean) => exportTiled(t.W, t.H, t.margin, (c, win) => {
             if (firstTile) mark('開始繪製第一塊');
             renderTileRef.current(c, t.scale, win);
             if (firstTile) mark('第一塊已繪製');
             firstTile = false;
-          }, saveFormat === 'jpg' ? 'jpeg' : saveFormat, saveFormat === 'jpg' ? 1 : 0.97, t.maxTileSide, audit?.inspectOriginal);
+          }, saveFormat === 'jpg' ? 'jpeg' : saveFormat, saveFormat === 'jpg' ? 1 : 0.97, t.maxTileSide, audit?.inspectOriginal, nativePhotos);
+          let res = await run(!!nativePhotoSrcs);
+          if (nativePhotoSrcs) {
+            (window as any).__abaiNativePhotoExport = res ? 'ok' : lastTiledFailure;
+            if (res) stabilityLog(`ℹ️ 存檔照片交給原生合成（${nativePhotoSrcs.size} 張）`);
+            else {
+              stabilityLog(`⚠️ 存檔照片交給原生沒成功，改走原本的存法：${lastTiledFailure}`);
+              releaseExportFx();
+              if (await ensureTiersRef.current(t.scale * 1.25, true, memoryBound)) await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+              firstTile = true;
+              res = await run(false);
+            }
+          }
           releaseExportFx();
           if (res) {
             stabilityLog(`ℹ️ 創意拼圖分塊存檔：${t.W}×${t.H}（${(t.W * t.H / 1e6).toFixed(1)}MP）`);

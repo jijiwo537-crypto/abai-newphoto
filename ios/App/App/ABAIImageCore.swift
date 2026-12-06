@@ -171,7 +171,8 @@ enum ABAIImageCore {
               /* 檔尾第 12 個位元組＝1：像素是 Display P3（網頁的廣色域畫布直接讀出來的），否則 sRGB */
               let space = CGColorSpace(name: t[12] == 1 ? CGColorSpace.displayP3 : CGColorSpace.sRGB),
               let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: space,
-                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                               /* 檔尾第 13 個位元組＝1：有透明（非預乘；分塊存檔交給原生合成照片時，照片格子是挖空的） */
+                               bitmapInfo: CGBitmapInfo(rawValue: (t[13] == 1 ? CGImageAlphaInfo.last : CGImageAlphaInfo.noneSkipLast).rawValue),
                                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
         return CIImage(cgImage: cg)
     }

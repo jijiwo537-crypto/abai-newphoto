@@ -368,6 +368,15 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         let quality = call.getDouble("quality") ?? 0.97
         let tiles = (call.getArray("tiles") as? [[String: Any]]) ?? []
         guard W > 0, H > 0, W <= 20000, H <= 20000, W * H <= 80_000_000, !tiles.isEmpty else { call.reject("尺寸不對"); return }
+        /* P5：照片交給原生合成。cells＝每一格照片（成品像素、左上原點）：path、格子 l/t/r/b、整張照片位置 ix/iy/iw/ih、色表鍵 cube；
+           cubes＝色表本身（跟原生照片層同一份）。有 cells 時每一塊的照片格子是挖空的（透明），這裡先畫照片、再疊上每一塊 */
+        let cellList = (call.getArray("cells") as? [[String: Any]]) ?? []
+        var cubeMap: [String: ABAIImageCore.Cube] = [:]
+        for o in (call.getArray("cubes") as? [[String: Any]]) ?? [] {
+            if let k = o["key"] as? String, let n = (o["size"] as? NSNumber)?.intValue, let b = o["data"] as? String,
+               let c = ABAIImageCore.cube(base64: b, size: n) { cubeMap[k] = c }
+        }
+        let cubeTable = cubeMap
         queue.async {
             autoreleasepool {
                 let big = ABAIImageCore.newFileURL(ext: "abpx")
@@ -407,7 +416,11 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                     try out.seek(toOffset: UInt64(W * H * 4)); out.write(Data(tail))
                     try out.close()
                     // 拼好的這張就是一般的 .abpx：照原本的 encode 編碼（保留色彩空間）
-                    guard let img = ABAIImageCore.ciImage(big) else { throw NSError(domain: "tiles", code: 6) }
+                    guard var img = ABAIImageCore.ciImage(big) else { throw NSError(domain: "tiles", code: 6) }
+                    if !cellList.isEmpty {
+                        guard let composed = NativeImagePlugin.composePhotos(cells: cellList, cubes: cubeTable, over: img, width: W, height: H) else { throw NSError(domain: "tiles", code: 7) }
+                        img = composed
+                    }
                     let data = try ABAIImageCore.encode(img, format: format, quality: quality, space: CGColorSpace(name: p3 ? CGColorSpace.displayP3 : CGColorSpace.sRGB))
                     let file = ABAIImageCore.newFileURL(ext: format == .png ? "png" : (format == .jpeg ? "jpg" : "heic"))
                     try data.write(to: file)
@@ -419,6 +432,52 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                 }
             }
         }
+    }
+
+    /// P5：照片從原圖畫在底下（套色表），網頁畫的那一張（照片格子挖空）疊在上面，最後鋪在不透明黑底上（成品一律不透明）。
+    /// 畫法跟原生照片層（NativeCollageLayerPlugin 的 draw）一樣：照片整張縮放到它的位置、只露出格子範圍（對齊像素）、色表在縮放前套。
+    /// 每張照片只解到成品需要的大小（ImageIO 解碼時就縮），同一張照片多格共用一份。任何一格讀不到就整個失敗（呼叫端改走原本的存法）
+    static func composePhotos(cells: [[String: Any]], cubes: [String: ABAIImageCore.Cube], over tiles: CIImage, width W: Int, height H: Int) -> CIImage? {
+        let Hf = CGFloat(H)
+        var decoded: [String: CIImage] = [:]
+        var need: [String: Int] = [:]
+        struct C { let path: String; let rect: CGRect; let place: CGRect; let cube: String? }
+        var list: [C] = []
+        for o in cells {
+            func d(_ k: String) -> CGFloat? { (o[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
+            guard let p = o["path"] as? String, let l = d("l"), let t = d("t"), let r = d("r"), let b = d("b"),
+                  let ix = d("ix"), let iy = d("iy"), let iw = d("iw"), let ih = d("ih"), iw > 0, ih > 0, r > l, b > t else { return nil }
+            let c = C(path: p, rect: CGRect(x: l, y: t, width: r - l, height: b - t), place: CGRect(x: ix, y: iy, width: iw, height: ih), cube: o["cube"] as? String)
+            if let k = c.cube, cubes[k] == nil { return nil }
+            list.append(c)
+            need[p] = max(need[p] ?? 0, Int(max(iw, ih).rounded(.up)))
+        }
+        for (p, side) in need {
+            guard let url = ABAIImageCore.fileURL(from: p) else { return nil }
+            /* 原圖本身比需要的小：照原圖大小（不放大解碼） */
+            let full = ABAIImageCore.pixelSize(of: url).map { Int(max($0.width, $0.height)) } ?? side
+            guard let cg = ABAIImageCore.downsample(url, maxPixel: min(side, max(1, full))) else { return nil }
+            decoded[p] = CIImage(cgImage: cg)
+        }
+        var out = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 1)).cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
+        for c in list {
+            guard let im = decoded[c.path] else { return nil }
+            let e = im.extent
+            guard e.width > 0, e.height > 0 else { return nil }
+            var src = im
+            if let k = c.cube, let cube = cubes[k] { src = ABAIImageCore.apply(cube: cube, to: src) }
+            let sx = c.place.width / e.width, sy = c.place.height / e.height
+            let img = src
+                .transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+                .samplingLinear()
+                .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+                .transformed(by: CGAffineTransform(translationX: c.place.minX, y: Hf - c.place.maxY))
+            let l = c.rect.minX.rounded(), r = c.rect.maxX.rounded(), t = c.rect.minY.rounded(), b = c.rect.maxY.rounded()
+            let clip = CGRect(x: l, y: Hf - b, width: r - l, height: b - t)
+            guard clip.width > 0, clip.height > 0 else { continue }
+            out = img.clampedToExtent().cropped(to: clip).composited(over: out)
+        }
+        return tiles.composited(over: out).cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
     }
 
     /// 只刪 App 自己的檔案（暫存資料夾、相機相簿資料夾）

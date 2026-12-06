@@ -631,7 +631,7 @@ const PASS_TTL_STABLE = 30 * 24 * 3600 * 1000;
    12/6：相機、影片、真實 RAW、原生比對也都有對應（以前沒對應的一律照跑）；原生改動只讓用到那一組的項目重跑 */
 const C = 'components/', CORE = ['core'];
 const QA_TOOL_OF: [RegExp, string[], string[]][] = [
-  [/^(deepEditCollage|editCollage|tuneEditCollage|nativeCollageLayer)/, [C + 'ImageEditor.tsx', C + 'CollageTool.tsx'], ['core', 'layer']],
+  [/^(deepEditCollage|editCollage|tuneEditCollage|nativeCollageLayer|nativePhotoExport)/, [C + 'ImageEditor.tsx', C + 'CollageTool.tsx'], ['core', 'layer']],
   [/^(deepEdit|deepBatch|edit48|editOpticNative|batch20|editorHotspots|realRaw|nativeParity)/, [C + 'ImageEditor.tsx'], CORE],
   [/^deepBeauty$/, [C + 'BeautyStudio.tsx'], CORE],
   [/^deepMatch$/, [C + 'ColorMatchStudio.tsx'], CORE],
@@ -1558,6 +1558,55 @@ async function scenarioPro(run: string) {
       await waitFor(() => { const b = findButton(/^儲存$/) as HTMLButtonElement | undefined; return b && !b.disabled && getComputedStyle(b).opacity !== '0.4' ? b : null; }, 120000, '點陣文字算好');
     }, { anyLum: true }) },
     { id: 'collage48', name: '創意拼圖：3 張 4800 萬像素', run: tool(TOOL_ENTRY.collage, () => photos(3, { w: 8064, h: 6048 }), /拼下一張/, 1) },
+    /* P5（12/7）：存檔時照片交給原生從原圖合成。同一份作品各存一次（原生合成／網頁原本的存法），成品縮成 24×24 比顏色：
+       平均差要小（同一套畫法，只差縮放取樣），而且原生那次真的走原生（不是默默退回網頁）、網頁不用補照片解析度 */
+    { id: 'nativePhotoExport', name: '存檔照片交給原生合成：成品跟網頁存的一樣（創意拼圖＋編輯裡的拼圖，3 張 4800 萬像素）', run: async () => {
+      const lines: string[] = []; let ok = true;
+      const setFlag = (on: boolean) => { try { if (on) localStorage.setItem('abaiNativeCollage', '1'); else localStorage.removeItem('abaiNativeCollage'); } catch { /* 無痕 */ } };
+      const shot = async (): Promise<Uint8ClampedArray | null> => {
+        const screen = await waitFor(() => document.querySelector('[data-export-screen]'), 300000, '成品頁');
+        const im = await waitFor(() => Array.from(screen.querySelectorAll('img')).find(i => (i as HTMLImageElement).naturalWidth >= 400) as HTMLImageElement | undefined, 30000, '成品圖');
+        try { await im.decode(); } catch { /* 已經解好 */ }
+        const c = document.createElement('canvas'); c.width = c.height = 24; const g = c.getContext('2d', { willReadFrequently: true })!;
+        g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, 24, 24);
+        try { return g.getImageData(0, 0, 24, 24).data; } catch { return null; }
+      };
+      const once = async (label: string, enter: () => void | Promise<void>, nativeOn: boolean) => {
+        setFlag(nativeOn); delete (window as any).__abaiNativePhotoExport;
+        try {
+          await enter(); await settle(); await sleep(2500);
+          const t0 = performance.now();
+          click(await waitFor(() => findButton(/^儲存$/), 20000, '儲存按鈕'));
+          const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
+          await waitFor(() => findButton(/拼下一張|拼下一組/), 300000, '存檔完成'); await sleep(1200);
+          const px = await shot();
+          return { px, sec: (performance.now() - t0) / 1000, how: (window as any).__abaiNativePhotoExport as string | undefined };
+        } finally {
+          const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); }
+          await backHome(); await sleep(1000);
+        }
+      };
+      try {
+        const f = await photos(3, { w: 8064, h: 6048 }); (window as any).__abaiQAFiles = () => f;
+        const cases: [string, () => void][] = [
+          ['創意拼圖', () => click(findButton(TOOL_ENTRY.collage)!)],
+          ['編輯裡的拼圖', () => pickInto('collage')(f)],
+        ];
+        for (const [label, enter] of cases) {
+          const a = await once(label, enter, true);
+          const b = await once(label, enter, false);
+          if (a.how !== 'ok') { ok = false; lines.push(`✗ ${label}：原生合成沒有用上（${a.how ?? '沒有走到分塊存檔'}）`); continue; }
+          if (!a.px || !b.px) { ok = false; lines.push(`✗ ${label}：讀不到成品像素`); continue; }
+          let sum = 0, mx = 0;
+          for (let i = 0; i < a.px.length; i += 4) { const d = (Math.abs(a.px[i] - b.px[i]) + Math.abs(a.px[i + 1] - b.px[i + 1]) + Math.abs(a.px[i + 2] - b.px[i + 2])) / 3; sum += d; mx = Math.max(mx, d); }
+          const mean = sum / (a.px.length / 4), good = mean < 3 && mx < 24;
+          if (!good) ok = false;
+          lines.push(`${good ? '✓' : '✗'} ${label}：原生合成 vs 網頁存法 平均差 ${mean.toFixed(2)}、最大 ${mx.toFixed(1)}（門檻 3／24）；存檔 ${a.sec.toFixed(1)} 秒 vs ${b.sec.toFixed(1)} 秒`);
+        }
+        return { ok, detail: lines.join('；') };
+      } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+      finally { setFlag(false); }
+    } },
     { id: 'collagePng', name: '創意拼圖：底圖＋去背 PNG', run: tool(TOOL_ENTRY.collage, async () => [...await photos(1), ...await photos(1, { w: 2000, h: 2000, png: true })], /拼下一張/, 1) },
     { id: 'editCollage', name: '編輯裡的拼圖：5 張＋無縫＋整體特效', run: tool(null, () => photos(5), /拼下一張/, 1, async () => {
       crumb('編輯拼圖壓測：開無縫'); await seamless(); crumb('編輯拼圖壓測：無縫開好');

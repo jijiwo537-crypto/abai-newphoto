@@ -96,6 +96,7 @@ const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, read
 /** paintPhotoRegion 透過 globalThis.__abaiPhotoCellSink 呼叫：回傳 true＝已挖空，呼叫端不要畫照片 */
 export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto, crop: { sx: number; sy: number; sw: number; sh: number },
   dx: number, dy: number, dw: number, dh: number, clip?: number[]): boolean {
+  if (exportSink) return takeExportCell(ctx, photo, crop, dx, dy, dw, dh, clip);
   if (!sink || sink.canvas !== ctx.canvas) return false;
   const path = nativePathOf(photo.origSrc || photo.src);
   const m = ctx.getTransform();
@@ -120,6 +121,53 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   diag.cells++;
   if (!sink.punch) return false;
   diag.punched++;
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'destination-out';
+  ctx.fillStyle = '#000'; ctx.fillRect(l, t, r - l, b - t); ctx.restore();
+  return true;
+}
+
+/* ── 存檔交給原生合成（12/7 總計畫 P5）────────────────────────────────────────
+   分塊存檔時，每一塊照樣網頁畫（背景、邊框、貼圖、文字），照片格子挖成透明、記下「格子範圍＋整張照片的位置」（成品像素）；
+   原生拼塊時從原圖直接畫照片（套同一份色表）、再把每一塊疊上去。網頁不用把照片補到成品解析度
+   （3 張 4800 萬像素存 6048 見方：網頁要補到長邊 6144，近 2 秒讀回 143MB —— 閃退的那一段就不見了）。
+   只要有一格網頁沒辦法交出去（沒有原生路徑、構圖過、有特效、畫在別張中間畫布上…），整次就不算，呼叫端改走原本的存法 */
+export type ExportCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string };
+let exportSink: { canvas: HTMLCanvasElement; cells: ExportCell[]; refused: string[] } | null = null;
+/** 開始收這一塊（canvas＝這一塊的畫布）。存檔不接整體設定（呼叫端只在沒有整體設定時用） */
+export function beginExportCells(canvas: HTMLCanvasElement) { exportSink = { canvas, cells: [], refused: [] }; globalFx = null; }
+/** 收完這一塊：格子（這一塊畫布的像素座標）＋網頁自己畫了的原因 */
+export function endExportCells(): { cells: ExportCell[]; refused: string[] } {
+  const s = exportSink; exportSink = null;
+  return s ? { cells: s.cells, refused: s.refused } : { cells: [], refused: ['沒有開始收'] };
+}
+/** 色表本身（base64，Float32 RGBA 33³）：原生拼塊時要 */
+export function exportCube(key: string): { key: string; size: number; data: string } | null {
+  const data = cubes.get(key); return data ? { key, size: CUBE_N, data } : null;
+}
+function takeExportCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto, crop: { sx: number; sy: number; sw: number; sh: number },
+  dx: number, dy: number, dw: number, dh: number, clip?: number[]): boolean {
+  const s = exportSink!;
+  const refuse = (why: string) => { if (s.refused.length < 8) s.refused.push(why); return false; };
+  if (ctx.canvas !== s.canvas) return refuse('畫在中間畫布');
+  const path = nativePathOf(photo.origSrc || photo.src);
+  if (!path) return refuse('沒有原生路徑');
+  const m = ctx.getTransform();
+  if (m.b || m.c || m.a <= 0 || m.d <= 0 || crop.sw <= 0 || crop.sh <= 0) return refuse('有旋轉或翻轉');
+  if (ctx.globalAlpha !== 1 || ctx.globalCompositeOperation !== 'source-over' || (ctx.filter && ctx.filter !== 'none')) return refuse('有透明度或混合');
+  const geo = (photo as { geo?: { [k: string]: unknown } }).geo;
+  if (geo && Object.values(geo).some(v => typeof v === 'number' && v !== 0 && v !== 1)) return refuse('構圖過');
+  const cube = cubeFor(photo.fx as PhotoFx);
+  if (cube === null) return refuse('有特效或濾鏡還沒好');
+  const x = m.a * dx + m.e, y = m.d * dy + m.f, w = m.a * dw, h = m.d * dh;
+  let l = scenePixelEdge(x), t = scenePixelEdge(y), r = scenePixelEdge(x + w), b = scenePixelEdge(y + h);
+  if (clip && clip.length === 4) {
+    l = Math.max(l, scenePixelEdge(m.a * clip[0] + m.e)); t = Math.max(t, scenePixelEdge(m.d * clip[1] + m.f));
+    r = Math.min(r, scenePixelEdge(m.a * (clip[0] + clip[2]) + m.e)); b = Math.min(b, scenePixelEdge(m.d * (clip[1] + clip[3]) + m.f));
+  }
+  if (r <= l || b <= t) return true;
+  const kx = w / crop.sw, ky = h / crop.sh;
+  s.cells.push({ path, l, t, r, b, ix: x - crop.sx * kx, iy: y - crop.sy * ky, iw: photo.width * kx, ih: photo.height * ky, cube: cube || undefined });
+  /* 挖空：照目前的裁切（圓角等）挖，邊緣的半透明留給原生疊的時候混 */
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'destination-out';
   ctx.fillStyle = '#000'; ctx.fillRect(l, t, r - l, b - t); ctx.restore();
   return true;
@@ -242,4 +290,4 @@ export class NativeCollageLayer {
 
 (globalThis as { __abaiPhotoCellSink?: typeof takePhotoCell }).__abaiPhotoCellSink = takePhotoCell;
 /** 這張畫布現在由原生照片層接手照片（場景就不能貼「含照片的預存圖塊」，不然會蓋掉原生畫的照片） */
-(globalThis as { __abaiPhotoLayerOn?: (c: HTMLCanvasElement) => boolean }).__abaiPhotoLayerOn = (c: HTMLCanvasElement) => !!sink && sink.canvas === c;
+(globalThis as { __abaiPhotoLayerOn?: (c: HTMLCanvasElement) => boolean }).__abaiPhotoLayerOn = (c: HTMLCanvasElement) => (!!sink && sink.canvas === c) || (!!exportSink && exportSink.canvas === c);
