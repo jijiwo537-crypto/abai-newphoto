@@ -127,7 +127,9 @@ export class NativeCollageLayer {
       for (let n: HTMLElement | null = el; n; n = n.parentElement) {
         const m = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?/.exec(getComputedStyle(n).backgroundColor);
         if (!m || (m[4] !== undefined && +m[4] === 0)) continue;
-        const r = n.getBoundingClientRect();
+        /* html／body 的底色鋪滿整個畫面（它們量出來的範圍可能只有 0 高） */
+        const page = n === document.body || n === document.documentElement;
+        const r = page ? { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight } : n.getBoundingClientRect();
         backs.unshift({ l: r.left, t: r.top, r: r.right, b: r.bottom, cr: +m[1], cg: +m[2], cb: +m[3] });
       }
       if (el) this.restore = punchThrough(el, []);
