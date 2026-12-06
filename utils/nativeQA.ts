@@ -1572,7 +1572,7 @@ async function scenarioPro(run: string) {
     { id: 'tuneEditCollageZoomPlain', name: '流暢度：編輯裡的拼圖，放大後拖單張調節（沒有整體設定）', run: photoTune(pickInto('collage'), false, false, false, undefined, { zoom: 3 }) },
     /* 12/6 總計畫 P3 第一段：拼圖的原生照片層（預設關閉）。同一個畫面「網頁畫」vs「原生畫」截圖比對（一般大小、放大 3 倍各一次），
        再在原生層開著時做一次捏合的按著 vs 放手。門檻同按著 vs 放手（區塊最大 ≤8、平均 ≤1.5） */
-    { id: 'nativeCollageLayer', name: '原生照片層：編輯裡的拼圖，網頁畫 vs 原生畫（一般／放大 3 倍／套濾鏡調節）', run: async () => {
+    { id: 'nativeCollageLayer', name: '原生照片層：編輯裡的拼圖，網頁畫 vs 原生畫（一般／放大 3 倍／單張濾鏡調節／整體濾鏡）', run: async () => {
       const lines: string[] = []; let ok = true;
       const f = await photos(5); (window as any).__abaiQAFiles = () => f;
       const setFlag = (on: boolean) => { try { if (on) localStorage.setItem('abaiNativeCollage', '1'); else localStorage.removeItem('abaiNativeCollage'); } catch { /* 無痕 */ } };
@@ -1611,6 +1611,9 @@ async function scenarioPro(run: string) {
         if (typeof setFx === 'function') {
           await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true); await sleep(2500);
           await compare('放大 3 倍＋濾鏡調節');
+          /* 第三段：再加整體那層（只有顏色）：照片色表接整體色表，交給原生 */
+          await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true, { exposure: 12, tint: 10 }); await sleep(2500);
+          await compare('放大 3 倍＋單張＋整體濾鏡');
         } else lines.push('（這版沒有套調整的測試入口）');
         return { ok, detail: lines.join('；') || '（沒有截圖工具，略過）' };
       } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }

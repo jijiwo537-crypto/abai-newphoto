@@ -5767,6 +5767,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       Math.min(cell.y + cell.h, r.y + r.h) - Math.max(cell.y, r.y) > 1e-8);
   };
   const showGlobalOverlay = (gfx: PhotoFx, recompose = false, dirtyIndex = -1, beforeEdit?: PhotoRegion): boolean => {
+    /* 原生照片層開著：整體顏色由原生的色表負責，不蓋網頁那層（回 false＝呼叫端照常重畫，原生拿到新的色表） */
+    if (nativeLayerRef.current?.active) return false;
     const main = canvasRef.current, comp = globalComp.current;
     if (main?.parentElement && viewTRef.current.k > 1 && hasPhotoFx(gfx) && colourOnlyFx(gfx)) {
       /* 放大中：畫面那一塊（不含整體）就在畫面本身（跟正式畫面同一張、同一個解析度），GPU 在上面套濾鏡，
@@ -6278,13 +6280,13 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   useEffect(() => { (window as any).__abaiCollageRepaint = () => regionPaintRef.current?.(); return () => { delete (window as any).__abaiCollageRepaint; }; }, []);
   /* 專業測試用：每張照片套同一組濾鏡＋調節（原生照片層第二段的比對）。withLut＝也套清單裡第一個濾鏡（先下載好） */
   useEffect(() => {
-    (window as any).__abaiCollageSetPhotoFx = async (fx: PhotoFx | null, withLut = false) => {
-      let use = fx;
-      if (fx && withLut) {
-        const l = lutList.find(x => x.url && x.id !== 'none');
-        if (l) { await loadLut(l.id, l.url, true); use = { ...fx, lut: l.id, lutAmount: 80 }; setLutRevision(v => v + 1); }
-      }
-      setPhotoRegion((r: any) => r ? { ...r, photos: r.photos.map((p: any) => ({ ...p, fx: use || undefined })) } : r);
+    (window as any).__abaiCollageSetPhotoFx = async (fx: PhotoFx | null, withLut = false, global: PhotoFx | null | undefined = undefined) => {
+      let use = fx, g = global;
+      const l = lutList.find(x => x.url && x.id !== 'none');
+      if (l && (withLut || g)) { await loadLut(l.id, l.url, true); setLutRevision(v => v + 1); }
+      if (fx && withLut && l) use = { ...fx, lut: l.id, lutAmount: 80 };
+      if (g && l) g = { ...g, lut: l.id, lutAmount: 60 };   // 整體那層也套同一個濾鏡（強度不同）
+      setPhotoRegion((r: any) => r ? { ...r, photos: r.photos.map((p: any) => ({ ...p, fx: use || undefined })), ...(global !== undefined ? { globalFx: g || undefined } : {}) } : r);
     };
     return () => { delete (window as any).__abaiCollageSetPhotoFx; };
   }, [lutList]);
@@ -6619,11 +6621,18 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 原生照片層（12/6 總計畫 P3，預設關閉）：簡易拼圖、照片沒調整或只有濾鏡＋調節（第二段：色表交給原生），照片交給原生從原圖畫到螢幕解析度 */
     const layerMain = targetCanvas === canvasRef.current && !previewCapture && !globalInner.current;
     if (layerMain) {
-      const layerOk = !gfx && simple && !!region && nativeCollageLayerWanted() && !region.seamless && layout !== AROUND && !maskImageState &&
+      /* 第三段：整體設定只有逐點顏色（濾鏡＋調節）也可以（照片色表接整體色表，見 nativeCollageLayer 的 cubeFor） */
+      const gColourOnly = !gfx || (colourOnlyFx(gfx) && (!gfx.lut || !!getLoadedLut(gfx.lut)));   // 整體濾鏡還沒下載好：先走網頁
+      const layerOk = gColourOnly && simple && !!region && nativeCollageLayerWanted() && !region.seamless && layout !== AROUND && !maskImageState &&
         patternType === 'none' && !objectsRef.current.length && region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx));
       const layer = layerOk ? (nativeLayerRef.current ??= new NativeCollageLayer(() => canvasRef.current?.parentElement ?? null, () => regionPaintRef.current?.())) : nativeLayerRef.current;
-      layer?.begin(targetCanvas, layerOk);
-      if (layerOk && layer) { try { return renderScene(targetCanvas, renderScale, previewCapture); } finally { layer.end(targetCanvas); } }
+      layer?.begin(targetCanvas, layerOk, layerOk ? gfx : null);
+      if (layerOk && layer) {
+        // 放大時蓋在畫面上的整體那層（網頁畫法）用不到了：原生照片已經帶整體顏色
+        if (winOverlay.current) hideGlobalOverlay(false);
+        try { return gfx ? renderSceneUnderGlobal(targetCanvas, renderScale, previewCapture) : renderScene(targetCanvas, renderScale, previewCapture); }
+        finally { layer.end(targetCanvas); }
+      }
     }
     if (!gfx || !imageState || !region) return renderScene(targetCanvas, renderScale, previewCapture);
     const mainLike = targetCanvas === canvasRef.current || previewCapture;

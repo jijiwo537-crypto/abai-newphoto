@@ -32,14 +32,45 @@ type CanvasCell = { path: string; l: number; t: number; r: number; b: number; ix
    只接「逐點的顏色」：特效（柔光、模糊、暗角…）、構圖、還沒下載好的濾鏡照舊由網頁畫那一格 */
 const CUBE_N = 33;
 const cubes = new Map<string, string>();   // 鍵 → base64（Float32 RGBA，紅色變化最快）
+/** 整體那一層（第三段：只有逐點顏色時）。簡易拼圖的整體設定只套在照片上（邊框、底色不變），
+ *  所以照片的色表＝「自己的色表」之後再接「整體色表」，合成一張交給原生 */
+let globalFx: PhotoFx | null = null;
+/** 三線性查表（RGBA8、紅色變化最快）：輸入 0～255 → 輸出 0～255 */
+function lookup(tex: Uint8Array, n: number, r: number, g: number, b: number, out: number[]) {
+  const f = (v: number) => Math.min(n - 1, Math.max(0, v / 255 * (n - 1)));
+  const x = f(r), y = f(g), z = f(b), x0 = Math.floor(x), y0 = Math.floor(y), z0 = Math.floor(z);
+  const x1 = Math.min(n - 1, x0 + 1), y1 = Math.min(n - 1, y0 + 1), z1 = Math.min(n - 1, z0 + 1), ax = x - x0, ay = y - y0, az = z - z0;
+  for (let c = 0; c < 3; c++) {
+    const at = (xx: number, yy: number, zz: number) => tex[((zz * n + yy) * n + xx) * 4 + c];
+    const c00 = at(x0, y0, z0) * (1 - ax) + at(x1, y0, z0) * ax, c10 = at(x0, y1, z0) * (1 - ax) + at(x1, y1, z0) * ax;
+    const c01 = at(x0, y0, z1) * (1 - ax) + at(x1, y0, z1) * ax, c11 = at(x0, y1, z1) * (1 - ax) + at(x1, y1, z1) * ax;
+    out[c] = (c00 * (1 - ay) + c10 * ay) * (1 - az) + (c01 * (1 - ay) + c11 * ay) * az;
+  }
+}
+const identityTex = (n: number) => {
+  const t = new Uint8Array(n * n * n * 4);
+  for (let z = 0; z < n; z++) for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const i = ((z * n + y) * n + x) * 4; t[i] = Math.round(x / (n - 1) * 255); t[i + 1] = Math.round(y / (n - 1) * 255); t[i + 2] = Math.round(z / (n - 1) * 255); t[i + 3] = 255;
+  }
+  return t;
+};
 function cubeFor(fx: PhotoFx): string | null | undefined {
-  if (!fx || !hasPhotoFx(fx)) return undefined;                 // 沒有顏色調整：不用色表
-  if (!supportsSceneColour(fx)) return null;                    // 有特效：網頁畫
-  if (fx.lut && !getLoadedLut(fx.lut)) return null;             // 濾鏡還沒好：網頁畫（好了會重畫）
-  const key = JSON.stringify(fx) + '|' + (fx.lut ? 'L' : '');
+  const photoOn = !!fx && hasPhotoFx(fx), globalOn = !!globalFx && hasPhotoFx(globalFx);
+  if (!photoOn && !globalOn) return undefined;                  // 沒有顏色調整：不用色表
+  if (photoOn && !supportsSceneColour(fx)) return null;         // 有特效：網頁畫
+  if (photoOn && fx.lut && !getLoadedLut(fx.lut)) return null;  // 濾鏡還沒好：網頁畫（好了會重畫）
+  if (globalOn && globalFx!.lut && !getLoadedLut(globalFx!.lut)) return null;
+  const key = JSON.stringify(photoOn ? fx : null) + '|' + JSON.stringify(globalOn ? globalFx : null);
   if (cubes.has(key)) return key;
-  const baked = bakePhotoFxLut(fx, CUBE_N);
-  if (!baked) return undefined;
+  const own = photoOn ? bakePhotoFxLut(fx, CUBE_N) : null;
+  const glob = globalOn ? bakePhotoFxLut(globalFx!, CUBE_N) : null;
+  let tex: Uint8Array;
+  if (own && glob) {
+    // 先自己的、再整體的：在每個格點上把自己的結果再查一次整體色表
+    tex = new Uint8Array(own.tex.length); const o = [0, 0, 0];
+    for (let i = 0; i < own.tex.length; i += 4) { lookup(glob.tex, glob.size, own.tex[i], own.tex[i + 1], own.tex[i + 2], o); tex[i] = Math.round(o[0]); tex[i + 1] = Math.round(o[1]); tex[i + 2] = Math.round(o[2]); tex[i + 3] = 255; }
+  } else tex = (own || glob)?.tex ?? identityTex(CUBE_N);
+  const baked = { tex, size: CUBE_N };
   const n = baked.size ** 3, f = new Float32Array(n * 4);
   for (let i = 0; i < n * 4; i++) f[i] = (i & 3) === 3 ? 1 : baked.tex[i] / 255;
   const bytes = new Uint8Array(f.buffer); let bin = '';
@@ -115,9 +146,13 @@ export class NativeCollageLayer {
     })();
   }
 
+  /** 原生照片層現在正在畫面上（網頁的整體濾鏡快速路線要讓開：照片顏色由原生的色表負責） */
+  get active() { return this.shown; }
+
   /** 畫主畫面之前：開著且條件符合就收下照片格子 */
-  begin(canvas: HTMLCanvasElement, eligible: boolean) {
+  begin(canvas: HTMLCanvasElement, eligible: boolean, global: PhotoFx | null = null) {
     sink = null;
+    globalFx = global;
     if (!eligible) { if (this.shown) void this.hide(); return; }
     if (!this.api) { void this.start(); return; }
     sink = { canvas, cells: [], punch: this.ready };
