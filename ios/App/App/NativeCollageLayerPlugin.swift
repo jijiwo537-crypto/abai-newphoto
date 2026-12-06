@@ -31,6 +31,15 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     private let commandQueue: MTLCommandQueue
     private let ciContext: CIContext
     var cells: [Cell] = [] { didSet { setNeedsDisplay() } }
+    /// 整體特效（P3 第四段）：光暈層（整張拼圖座標、第 0 列在上的 Metal 貼圖做成的 CIImage）＋強度＋混合方式，
+    /// scene＝整張拼圖在畫面上的範圍（CSS 點）。光暈層只跟拼圖內容有關，捏合、平移只改 scene
+    struct Spatial { var key: String; var layers: [(image: CIImage, strength: Float, mix: Bool)]; var scene: CGRect }
+    var spatial: Spatial? { didSet { setNeedsDisplay() } }
+    /// 網頁要的光暈層還沒算好（特效剛換）：先不回報畫好
+    var spatialPending = false
+    /* 跟 ABAIOptics 的 composite 同一條式子（mix：依強度混合；否則濾色 b + (1-b)·l·s），在 sRGB 數值上做（網頁畫布上的數值） */
+    private static let opticKernel = CIColorKernel(source:
+        "kernel vec4 abaiOptic(__sample b, __sample l, float s, float m) { vec3 r = m > 0.5 ? mix(b.rgb, l.rgb, s) : b.rgb + (vec3(1.0) - b.rgb) * l.rgb * s; return vec4(r, b.a); }")
     /// 網頁挖透明的那幾層原本的底色（外層先畫）：照片底下先補回來，畫面其他地方的顏色不會變
     var backs: [(rect: CGRect, color: CIColor)] = [] { didSet { setNeedsDisplay() } }
     /// 每張照片解好的版本（照片路徑 → 解到多大、影像）。只在需要更清楚時才重解
@@ -100,6 +109,27 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         }
     }
 
+    /// 照片（工作空間）→ sRGB 數值 → 依序疊上每一層光暈層（放大到整張拼圖在畫面上的位置、線性取樣）→ 換回工作空間
+    static func applyOptics(_ photos: CIImage, _ sp: Spatial, k: CGFloat, height: CGFloat) -> CIImage? {
+        guard let kernel = opticKernel, sp.scene.width > 0, sp.scene.height > 0,
+              var base = photos.matchedFromWorkingSpace(to: ABAIImageCore.sRGB) else { return nil }
+        let r = CGRect(x: sp.scene.minX * k, y: height - sp.scene.maxY * k, width: sp.scene.width * k, height: sp.scene.height * k)
+        for l in sp.layers {
+            let e = l.image.extent
+            guard e.width > 0, e.height > 0 else { continue }
+            /* Metal 貼圖第 0 列在上：先上下翻，再放到整張拼圖的位置 */
+            let placed = l.image
+                .transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -e.height))
+                .samplingLinear()
+                .transformed(by: CGAffineTransform(scaleX: r.width / e.width, y: r.height / e.height))
+                .transformed(by: CGAffineTransform(translationX: r.minX, y: r.minY))
+                .clampedToExtent()
+            guard let next = kernel.apply(extent: base.extent, arguments: [base, placed, l.strength, l.mix ? 1 : 0] as [Any]) else { return nil }
+            base = next
+        }
+        return base.matchedToWorkingSpace(from: ABAIImageCore.sRGB)
+    }
+
     func draw(in view: MTKView) {
         let ds = drawableSize
         guard ds.width > 0, ds.height > 0, let drawable = currentDrawable, let buffer = commandQueue.makeCommandBuffer() else { return }
@@ -109,7 +139,11 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             let r = CGRect(x: bk.rect.minX * k, y: ds.height - bk.rect.maxY * k, width: bk.rect.width * k, height: bk.rect.height * k)
             out = CIImage(color: bk.color).cropped(to: r).composited(over: out)
         }
-        var ready = true
+        var ready = !spatialPending
+        /* 有整體特效：照片先合成一張（格子以外透明），套完光暈層再照格子裁回來 */
+        let sp = spatial
+        var photos = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: CGRect(origin: .zero, size: ds))
+        var clips: [CGRect] = []
         for c in cells {
             ensureDecoded(c)
             guard let d = decoded[c.path] else { ready = false; continue }
@@ -134,7 +168,12 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             let t = (c.rect.minY * k).rounded(), b = (c.rect.maxY * k).rounded()
             let clip = CGRect(x: l, y: ds.height - b, width: r - l, height: b - t)
             guard clip.width > 0, clip.height > 0 else { continue }
-            out = img.clampedToExtent().cropped(to: clip).composited(over: out)
+            if sp != nil { photos = img.clampedToExtent().cropped(to: clip).composited(over: photos); clips.append(clip) }
+            else { out = img.clampedToExtent().cropped(to: clip).composited(over: out) }
+        }
+        if let sp = sp, !clips.isEmpty {
+            let shown = Self.applyOptics(photos, sp, k: k, height: ds.height) ?? photos
+            for clip in clips { out = shown.cropped(to: clip).composited(over: out) }
         }
         let dest = CIRenderDestination(width: Int(ds.width), height: Int(ds.height), pixelFormat: colorPixelFormat,
                                        commandBuffer: buffer, mtlTextureProvider: { drawable.texture })
@@ -201,9 +240,13 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             /* 網頁的 CSS 顏色是 sRGB（0～255）；半透明的照樣半透明疊（例如黑底上的白色 4%） */
             return (CGRect(x: l, y: t, width: r - l, height: b - t), CIColor(red: cr / 255, green: cg / 255, blue: cb / 255, alpha: ca, colorSpace: ABAIImageCore.sRGB) ?? CIColor(red: cr / 255, green: cg / 255, blue: cb / 255, alpha: ca))
         }
+        let spatialRaw = call.getObject("spatial")
+        let spatialOff = call.getBool("spatialOff") ?? false
         DispatchQueue.main.async {
             guard let v = self.view else { call.resolve(); return }
             if let web = self.bridge?.webView, v.frame != web.frame { v.frame = web.frame }
+            if spatialOff { v.spatial = nil; v.spatialPending = false; self.spatialKey = "" }
+            else if let o = spatialRaw { self.takeSpatial(o, into: v) }
             if let b = backs { v.backs = b.map { (rect: $0.0, color: $0.1) } }
             for (k, c) in newCubes { v.cubes[k] = c }
             if v.cubes.count > 32 {   // 用不到的舊色表清掉（只留這次格子用到的）
@@ -216,9 +259,49 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// 整體特效（P3 第四段）。spatial＝{ work, fxKey, fx, l, t, r, b, w?, h?, data? }：
+    ///   work＝工作複本的鍵（整張拼圖內容＋整體顏色；data 只在這個鍵第一次出現時送，RGBA8 base64、長邊 ≤800），
+    ///   fxKey／fx＝特效參數（拖滑桿時只有這個在變，光暈層從同一份工作複本重算，800 像素很快），l/t/r/b＝整張拼圖在畫面上的範圍（CSS 點）
+    private var work: (key: String, px: [UInt8], w: Int, h: Int)?
+    private var spatialKey = ""
+    private let opticsQueue = DispatchQueue(label: "abai.collagelayer.optics", qos: .userInitiated)
+    private func takeSpatial(_ o: JSObject, into v: ABAICollageLayerView) {
+        func d(_ k: String) -> CGFloat? { (o[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
+        guard let wk = o["work"] as? String, let fk = o["fxKey"] as? String, let l = d("l"), let t = d("t"), let r = d("r"), let b = d("b") else { return }
+        let scene = CGRect(x: l, y: t, width: r - l, height: b - t)
+        if let data = o["data"] as? String, let w = (o["w"] as? NSNumber)?.intValue, let h = (o["h"] as? NSNumber)?.intValue,
+           let bytes = Data(base64Encoded: data), bytes.count == w * h * 4 {
+            work = (wk, [UInt8](bytes), w, h)
+        }
+        let key = wk + "|" + fk
+        if key == spatialKey { v.spatial?.scene = scene; return }
+        guard let wv = work, wv.key == wk else { v.spatialPending = true; return }   // 工作複本還沒到：先不算畫好
+        var fx: [String: Double] = [:]
+        for (k, val) in (o["fx"] as? JSObject) ?? [:] { if let n = val as? NSNumber { fx[k] = n.doubleValue } }
+        spatialKey = key
+        v.spatialPending = true
+        if v.spatial != nil { v.spatial?.scene = scene }
+        opticsQueue.async { [weak self, weak v] in
+            let layers = ABAIOptics.shared.sceneLayers(fx, working: wv.px, wv.w, wv.h)
+            let images: [(image: CIImage, strength: Float, mix: Bool)]? = layers?.compactMap { t in
+                CIImage(mtlTexture: t.0, options: [.colorSpace: NSNull()]).map { (image: $0, strength: t.1, mix: t.2) }
+            }
+            DispatchQueue.main.async {
+                guard let self = self, let v = v, self.spatialKey == key else { return }
+                if let im = images, im.count == layers?.count, !im.isEmpty {
+                    let sc = v.spatial?.scene ?? scene
+                    v.spatial = .init(key: key, layers: im, scene: sc)
+                }
+                v.spatialPending = false
+                v.setNeedsDisplay()
+            }
+        }
+    }
+
     @objc func hide(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             self.view?.purge()
+            self.spatialKey = ""; self.work = nil
             self.view?.removeFromSuperview()
             self.view = nil
             if let o = self.memoryObserver { NotificationCenter.default.removeObserver(o); self.memoryObserver = nil }

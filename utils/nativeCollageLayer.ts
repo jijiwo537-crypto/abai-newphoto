@@ -17,7 +17,8 @@ import { supportsSceneColour } from './photoSceneColour';
 
 interface LayerApi {
   show(): Promise<void>;
-  update(o: { cells: LayerCell[]; generation: number; backs?: Back[]; cubes?: { key: string; size: number; data: string }[] }): Promise<void>;
+  update(o: { cells: LayerCell[]; generation: number; backs?: Back[]; cubes?: { key: string; size: number; data: string }[];
+    spatial?: SpatialMsg; spatialOff?: boolean }): Promise<void>;
   hide(): Promise<void>;
   addListener(ev: 'drawn', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
 }
@@ -25,6 +26,11 @@ interface LayerApi {
 export type LayerCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string };
 /** 挖透明那幾層原本的底色（CSS 點、sRGB 0～255），外層在前 */
 type Back = { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number; ca: number };
+/** 整體特效（P3 第四段）送給原生的：work＝工作複本的鍵；data 只在這個鍵第一次送；l/t/r/b＝整張拼圖在畫面上的範圍（CSS 點） */
+type SpatialMsg = { work: string; fxKey: string; fx: Record<string, number>; l: number; t: number; r: number; b: number; w?: number; h?: number; data?: string };
+/** 呼叫端交來的整體特效：rect＝整張拼圖在主畫布上的範圍（主畫布像素，放大時會超出畫布）；working＝要的時候才做工作複本（長邊 ≤800、已套整體顏色、sRGB） */
+export type LayerSpatial = { work: string; fx: Record<string, number>; rect: { l: number; t: number; r: number; b: number };
+  working: () => { w: number; h: number; data: Uint8ClampedArray } | null };
 /** 主畫布像素座標（還沒換成畫面座標） */
 type CanvasCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string };
 
@@ -90,7 +96,7 @@ export function nativeCollageLayerWanted(): boolean {
 type Sink = { canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean };
 let sink: Sink | null = null;
 /** 給專業測試看的狀態：收到幾格、幾格沒有原生路徑、挖空幾格、送幾次、原生畫好第幾版 */
-const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, global: '' };
+const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, global: '', spatial: '' };
 (globalThis as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
 /** paintPhotoRegion 透過 globalThis.__abaiPhotoCellSink 呼叫：回傳 true＝已挖空，呼叫端不要畫照片 */
@@ -205,9 +211,13 @@ export class NativeCollageLayer {
   get active() { return this.shown; }
 
   /** 畫主畫面之前：開著且條件符合就收下照片格子 */
-  begin(canvas: HTMLCanvasElement, eligible: boolean, global: PhotoFx | null = null) {
+  private spatial: LayerSpatial | null = null;
+  private sentWork = '';
+  private spatialSent = false;
+  begin(canvas: HTMLCanvasElement, eligible: boolean, global: PhotoFx | null = null, spatial: LayerSpatial | null = null) {
     sink = null;
     globalFx = global;
+    this.spatial = eligible ? spatial : null;
     if (!eligible) { if (this.shown) void this.hide(); return; }
     if (!this.api) { void this.start(); return; }
     sink = { canvas, cells: [], punch: this.ready };
@@ -247,6 +257,22 @@ export class NativeCollageLayer {
     const newCubes = [...new Set(cells.map(c => c.cube).filter((k): k is string => !!k && !this.sentCubes.has(k)))]
       .map(key => ({ key, size: CUBE_N, data: cubes.get(key) || '' })).filter(c => c.data);
     for (const c of newCubes) this.sentCubes.add(c.key);
+    /* 整體特效：整張拼圖的範圍換成畫面座標；工作複本只在內容（或整體顏色）變了才做、才送 */
+    let spatial: SpatialMsg | undefined, spatialOff: boolean | undefined;
+    const sp = this.spatial;
+    if (sp) {
+      spatial = { work: sp.work, fxKey: JSON.stringify(sp.fx), fx: sp.fx, l: rect.left + sp.rect.l * kx, t: rect.top + sp.rect.t * ky, r: rect.left + sp.rect.r * kx, b: rect.top + sp.rect.b * ky };
+      if (sp.work !== this.sentWork) {
+        const w = sp.working();
+        if (w) {
+          const bytes = new Uint8Array(w.data.buffer, w.data.byteOffset, w.data.byteLength); let bin = '';
+          for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+          Object.assign(spatial, { w: w.w, h: w.h, data: btoa(bin) });
+          this.sentWork = sp.work;
+        }
+      }
+      this.spatialSent = true; diag.spatial = sp.work.length + ':' + spatial.fxKey.slice(0, 60);
+    } else if (this.spatialSent) { spatialOff = true; this.spatialSent = false; diag.spatial = ''; }
     const api = this.api, generation = ++this.gen; diag.sent++; diag.gen = generation;
     if (!this.shown) {
       this.shown = true;
@@ -267,15 +293,15 @@ export class NativeCollageLayer {
       /* 給專業測試看：讓出透明的每一層原本是什麼底色、送了哪些（外圍顏色對不上時用） */
       (window as { __abaiLayerBacks?: string }).__abaiLayerBacks = `${seen.join(' > ')}；送出 ${backs.length} 層`;
       if (el) this.restore = punchThrough(el, []);
-      void api.show().then(() => api.update({ cells, generation, backs, cubes: newCubes })).catch(() => this.hide());
+      void api.show().then(() => api.update({ cells, generation, backs, cubes: newCubes, spatial, spatialOff })).catch(() => this.hide());
       if (!this.raf) this.raf = requestAnimationFrame(this.follow);
-    } else void api.update({ cells, generation, cubes: newCubes }).catch(() => {});
+    } else void api.update({ cells, generation, cubes: newCubes, spatial, spatialOff }).catch(() => {});
   }
 
   async hide() {
     sink = null;
     const was = this.shown || this.ready;
-    this.shown = false; this.ready = false; this.drawnGen = -1; this.last = null; this.sentCubes.clear();
+    this.shown = false; this.ready = false; this.drawnGen = -1; this.last = null; this.sentCubes.clear(); this.sentWork = ''; this.spatialSent = false;
     if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
     this.restore?.(); this.restore = null;
     if (was) { await this.api?.hide().catch(() => {}); this.onReady(); }

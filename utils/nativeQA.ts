@@ -1694,8 +1694,14 @@ async function scenarioPro(run: string) {
               await compare('放大 3 倍＋只有整體濾鏡');
               await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true, { exposure: 12, tint: 10 }); await sleep(2500);
               await compare('放大 3 倍＋單張＋整體濾鏡');
+              /* 第四段（12/7）：整體特效（柔光／光暈）交給原生：網頁給長邊 800 的整張，原生算光暈層疊在原圖畫的照片上 */
+              try { localStorage.setItem('abaiNativeCollageSpatial', '1'); } catch { /* 無痕 */ }
+              await setFx(null, false, { soft: 60, softThreshold: 80, softRadius: 100 }); await sleep(3000);
+              await compare('放大 3 倍＋整體柔光');
+              await setFx(null, true, { fringeIntensity: 60, fringeSize: 10, fringeFeather: 100, exposure: 12 }); await sleep(3000);
+              await compare('放大 3 倍＋整體光暈＋濾鏡');
               await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true, null); await sleep(800);
-            } finally { try { localStorage.removeItem('abaiNativeCollageGlobal'); } catch { /* 無痕 */ } }
+            } finally { try { localStorage.removeItem('abaiNativeCollageGlobal'); localStorage.removeItem('abaiNativeCollageSpatial'); } catch { /* 無痕 */ } }
           }
         } else lines.push('（這版沒有套調整的測試入口）');
         /* P4：創意拼圖（一張底圖＋預設圖案），一般大小和放大 3 倍各比一次網頁 vs 原生 */

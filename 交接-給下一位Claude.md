@@ -201,6 +201,11 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 
 ## 五、還沒結案的問題（等實機紀錄或還沒做）
 
+0f. **P3 第四段（整體特效交給原生照片層）第一版，測試開關 `abaiNativeCollageSpatial='1'`（預設關）。**
+   - 只接柔光／光暈／朦朧剛好一種（可再加濾鏡＋調節）：`splitGlobalFx`。網頁在拼圖內容或整體顏色變了時才做工作複本（`nativeSpatialWorking`：整張畫成長邊 800＋套整體顏色、sRGB 讀回），
+     送 `spatial {work, fxKey, fx, l/t/r/b(整張拼圖在畫面上的 CSS 點), w/h/data(只在 work 變時)}`；捏合平移只改 l/t/r/b。
+   - 原生 `ABAIOptics.sceneLayers`（跟 apply 同一套 800 像素做法，只回光暈層不合成）→ `ABAICollageLayerView.applyOptics`：照片在 sRGB 數值上跟光暈層合成（CIKL `abaiOptic`，跟 composite 同式），再照格子裁。
+   - 已知近似：網頁是在 P3／sRGB 畫布數值上合成、工作複本由網頁直接畫小圖（不是從大圖面積平均），差多少看模擬器 `放大 3 倍＋整體柔光`、`放大 3 倍＋整體光暈＋濾鏡` 兩組。
 0e. **12/7：第三段過了＋P5（存檔照片交給原生合成）第一版。**
    - CI `b6b82338`：網頁 vs 原生三組整體設定平均差 0.44～0.48 全過 → `NATIVE_LAYER_GLOBAL` 改成預設開（跟著原生照片層 `abaiNativeCollage` 一起；`abaiNativeCollageGlobal='0'` 可單獨關）。
    - P5：分塊存檔時 `exportTiled(..., nativePhotos)`：每塊網頁照畫、照片格子挖透明（`beginExportCells/endExportCells`，`takeExportCell`），

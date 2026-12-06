@@ -45,7 +45,7 @@ import { StableSceneTiles, SCENE_TILE_MAX_PIXELS, type SceneWindow } from '../ut
 import {drawCoveredPhoto} from '../utils/coveredPhoto';
 import { scenePixelEdge } from '../utils/scenePixelGrid';
 import { GuidedWindowGpu, readGpuWindow } from '../utils/guidedWindowGpu';
-import { NativeCollageLayer, nativeCollageLayerWanted } from '../utils/nativeCollageLayer';
+import { NativeCollageLayer, nativeCollageLayerWanted, type LayerSpatial } from '../utils/nativeCollageLayer';
 import { nativePathOf } from '../utils/nativeBridge';
 import { surfaceGl } from '../utils/fxSurfaceGl';
 import {emptyCellSeparators,SOLID_PLUS_PATH} from '../utils/photoCellChrome';
@@ -6265,6 +6265,40 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     } finally { pc.width = pc.height = 0; small.width = small.height = 0; }
   };
   /** 整體設定是不是只有濾鏡／調節（逐像素，切成哪一塊算結果都一樣） */
+  /** 整體設定拆成「逐點顏色」和「原生照片層接得了的空間特效」（柔光／光暈／朦朧剛好一種）。還有別的特效 → spatial 為 null */
+  const splitGlobalFx = (gfx: PhotoFx): { colour: PhotoFx | null; spatial: Record<string, number> | null } => {
+    const colourKeys = new Set(['lut', 'lutAmount', ...ADJUST_KEYS.map(([k]) => k as string)]);
+    const spatialKeys = new Set(['soft', 'softThreshold', 'softRadius', 'softColor', 'fringeIntensity', 'fringeSize', 'fringeFeather', 'fringeHue', 'blur']);
+    const colour: Record<string, unknown> = {}, spatial: Record<string, number> = {};
+    let other = false;
+    for (const [k, v] of Object.entries(gfx)) {
+      if (colourKeys.has(k)) colour[k] = v;
+      else if (spatialKeys.has(k)) { if (typeof v === 'number') spatial[k] = v; }
+      else if (v) other = true;
+    }
+    const active = ['soft', 'fringeIntensity', 'blur'].filter(k => (spatial[k] ?? 0) > 0);
+    const c = hasPhotoFx(colour as PhotoFx) ? colour as PhotoFx : null;
+    return { colour: c, spatial: !other && active.length === 1 ? spatial : null };
+  };
+  /** 原生照片層的整體特效要的工作複本：整張拼圖（不含整體那一層的照片）畫成長邊 800，套上整體顏色，讀回 sRGB 像素 */
+  const nativeSpatialWorking = (colour: PhotoFx | null): { w: number; h: number; data: Uint8ClampedArray } | null => {
+    if (!imageState) return null;
+    const g1 = layoutGeometry(layout, imageState.baseW, imageState.baseH, maskScaleValue.current, canvasRatio);
+    const s = 800 / Math.max(1, g1.cw, g1.ch);
+    const c = document.createElement('canvas'), flat = document.createElement('canvas');
+    const keepForce = forceFullPreviewRef.current;
+    try {
+      forceFullPreviewRef.current = true;
+      try { renderSceneUnderGlobal(c, s, true); } finally { forceFullPreviewRef.current = keepForce; }
+      if (!c.width || !c.height) return null;
+      const R = colour ? applyPhotoFx(c, c.width, c.height, colour, {}) : c;
+      flat.width = c.width; flat.height = c.height;
+      const g = flat.getContext('2d', { willReadFrequently: true })!;
+      g.drawImage(R, 0, 0);
+      return { w: flat.width, h: flat.height, data: g.getImageData(0, 0, flat.width, flat.height).data };
+    } catch { return null; }
+    finally { try { releasePhotoFxSurface(c); releasePhotoFxReadbacks(c); forgetPhotoFxSource(c); } catch { /* 已經放過 */ } c.width = c.height = flat.width = flat.height = 0; }
+  };
   const colourOnlyFx = (gfx: PhotoFx) => {
     const colourKeys = new Set(['lut', 'lutAmount', ...ADJUST_KEYS.map(([k]) => k as string)]);
     return Object.entries(gfx).every(([k, v]) => colourKeys.has(k) || !v);
@@ -6647,7 +6681,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
          跟著原生照片層一起開；測試開關 abaiNativeCollageGlobal = '0' 可以單獨關掉這一段 */
       let NATIVE_LAYER_GLOBAL = true;
       try { NATIVE_LAYER_GLOBAL = localStorage.getItem('abaiNativeCollageGlobal') !== '0'; } catch { /* 無痕 */ }
-      const gColourOnly = !gfx || (NATIVE_LAYER_GLOBAL && colourOnlyFx(gfx) && (!gfx.lut || !!getLoadedLut(gfx.lut)));
+      /* 第四段（整體特效交給原生，12/7）：柔光／光暈／朦朧其中一種（可以再加濾鏡＋調節）。網頁只在拼圖內容或整體顏色變了時
+         畫一張長邊 800 的整張（已套整體顏色）交給原生，原生從它算光暈層、疊在從原圖畫的照片上 —— 捏合、平移、拖特效滑桿都不用網頁整張重畫。
+         先用測試開關 abaiNativeCollageSpatial = '1' 打開（模擬器比對過再預設打開） */
+      let NATIVE_LAYER_SPATIAL = false;
+      try { NATIVE_LAYER_SPATIAL = localStorage.getItem('abaiNativeCollageSpatial') === '1'; } catch { /* 無痕 */ }
+      const split = gfx ? splitGlobalFx(gfx) : null;
+      const lutOk = !gfx?.lut || !!getLoadedLut(gfx.lut);
+      const gColourOnly = !gfx || (NATIVE_LAYER_GLOBAL && lutOk && (colourOnlyFx(gfx) || (NATIVE_LAYER_SPATIAL && !!split?.spatial)));
       /* P4：創意拼圖也可以（不是簡易拼圖時）：圖案、遮罩圖、文字／圖形都是疊在上面（或畫在別張畫布再貼回），照樣網頁畫；
          會「取樣底下畫面」的背景遮罩（毛玻璃、馬賽克…）、底是影片、四周包圍、無縫照舊整張網頁畫 */
       const creativeOk = !simple && !isVideoEl(imageState?.img) && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));
@@ -6655,7 +6696,17 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const layerOk = gColourOnly && (simpleOk || creativeOk) && !!region && nativeCollageLayerWanted() && !region.seamless && layout !== AROUND &&
         region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx));
       const layer = layerOk ? (nativeLayerRef.current ??= new NativeCollageLayer(() => canvasRef.current?.parentElement ?? null, () => regionPaintRef.current?.())) : nativeLayerRef.current;
-      layer?.begin(targetCanvas, layerOk, layerOk ? gfx : null);
+      let layerSpatial: LayerSpatial | null = null;
+      if (layerOk && split?.spatial && imageState && region) {
+        const m = mainWindowMap(targetCanvas), colourPart = split.colour, sceneKey = globalSceneKey(region, imageTransform);
+        layerSpatial = {
+          work: hashKey(sceneKey + '|' + JSON.stringify(colourPart) + '|' + lutRevision),
+          fx: split.spatial,
+          rect: { l: m.fx(0), t: m.fy(0), r: m.fx(1), b: m.fy(1) },
+          working: () => nativeSpatialWorking(colourPart),
+        };
+      }
+      layer?.begin(targetCanvas, layerOk, layerOk ? (split ? split.colour : gfx) : null, layerSpatial);
       if (layerOk && layer) {
         // 放大時蓋在畫面上的整體那層（網頁畫法）用不到了：原生照片已經帶整體顏色
         if (winOverlay.current) hideGlobalOverlay(false);

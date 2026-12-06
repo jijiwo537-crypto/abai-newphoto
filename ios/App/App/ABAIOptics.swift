@@ -226,6 +226,69 @@ final class ABAIOptics {
         return ((hue(p, q, h + 1.0 / 3) * 255).rounded(), (hue(p, q, h) * 255).rounded(), (hue(p, q, h - 1.0 / 3) * 255).rounded())
     }
 
+    /// 拼圖原生照片層的整體特效（12/7 總計畫 P3 第四段）：網頁交來整張拼圖（已套整體顏色）的工作複本（長邊 ≤800，RGBA8、第 0 列在上），
+    /// 這裡照 apply 同一套做出「光暈層」，不在這裡合成 —— 照片層每一格畫面把它放大到整張拼圖的位置、跟從原圖畫的照片合成（見 compositeOptics）。
+    /// 光暈層只跟整張拼圖的內容有關，捏合、平移都不用重算。只接單一特效：soft（柔光）、fringeIntensity（光暈）、blur（朦朧）。
+    /// 回傳 (光暈層, 強度, true＝依強度混合／false＝濾色)
+    func sceneLayers(_ p: [String: Double], working px: [UInt8], _ mw: Int, _ mh: Int) -> [(MTLTexture, Float, Bool)]? {
+        guard ready, mw > 0, mh > 0, px.count == mw * mh * 4, let q = queue, let cb = q.makeCommandBuffer(), let ws = makeShared(px, mw, mh) else { return nil }
+        func run<T>(_ name: String, _ ins: [MTLTexture?], _ out: MTLTexture, _ v: T) {
+            guard let pipe = pipes[name], let enc = cb.makeComputeCommandEncoder() else { return }
+            enc.setComputePipelineState(pipe)
+            for (i, t) in ins.enumerated() { enc.setTexture(t, index: i) }
+            enc.setTexture(out, index: 7)
+            enc.setSamplerState(linear, index: 0); enc.setSamplerState(nearest, index: 1); enc.setSamplerState(repeatLinear, index: 2)
+            var padded = [UInt8](repeating: 0, count: MemoryLayout<T>.stride)
+            withUnsafeBytes(of: v) { b in for (i, x) in b.enumerated() where i < padded.count { padded[i] = x } }
+            padded.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 0) }
+            let tw = pipe.threadExecutionWidth, th = max(1, pipe.maxTotalThreadsPerThreadgroup / tw)
+            enc.dispatchThreadgroups(MTLSize(width: (out.width + tw - 1) / tw, height: (out.height + th - 1) / th, depth: 1), threadsPerThreadgroup: MTLSize(width: tw, height: th, depth: 1))
+            enc.endEncoding()
+        }
+        func blur4(_ start: MTLTexture, radius: Double, into last: MTLTexture? = nil) -> MTLTexture? {
+            guard let a = tex(mw, mh), let b = tex(mw, mh) else { return nil }
+            var s = start
+            for i in 0..<4 {
+                let target = i == 3 ? (last ?? (i % 2 == 0 ? a : b)) : (i % 2 == 0 ? a : b)
+                run("softBlur", [s], target, SIMD4<Float>(i % 2 == 0 ? 1 / Float(mw) : 0, i % 2 == 0 ? 0 : 1 / Float(mh), Float(radius), 0))
+                s = target
+            }
+            return s
+        }
+        /* apply 裡的 scale1080 × ratio：整張長邊 ≥800 時 ratio＝800／長邊，兩者相乘＝工作複本長邊／1080；不到 800 時 ratio＝1，一樣＝工作複本長邊／1080 */
+        let k = Double(max(mw, mh)) / 1080
+        struct L { var color: SIMD3<Float>; var amount: Float; var falloff: Float; var soft: Float; var premultiply: Float }
+        var out: [(MTLTexture, Float, Bool)] = []
+        let active = ["soft", "fringeIntensity", "blur"].filter { (p[$0] ?? 0) > 0 }
+        guard active.count == 1 else { return nil }
+        if let amount = p["blur"], amount > 0 {
+            let radius = floor(amount / 6 * k * 1.5)
+            guard let blurred = blur4(ws, radius: radius) else { return nil }
+            out.append((blurred, Float(min(1, amount / 240 * 1.5)), true))
+        }
+        if let soft = p["soft"], soft > 0 {
+            guard let seed = tex(mw, mh), let lay = tex(mw, mh) else { return nil }
+            let sel = ABAIFx.highlightSelection(px, coverage: 100 - (p["softThreshold"] ?? 0))
+            run("softSeed", [ws], seed, SIMD2<Float>(sel.0, sel.1))
+            let radius = floor((p["softRadius"] ?? 100) / 100 * 80 * k)
+            guard let b = radius >= 1 ? blur4(seed, radius: radius) : seed else { return nil }
+            let sc = p["softColor"] ?? 0, col = ABAIOptics.hslToRgb(sc / 100, 1, 0.5)
+            run("layer", [b, b], lay, L(color: SIMD3(sc > 0 ? Float(col.0) : -1, Float(col.1), Float(col.2)), amount: 0, falloff: 1, soft: 1, premultiply: 1))
+            out.append((lay, Float(min(1, soft / 100 * (sc > 0 ? 3 : 1.5))), false))
+        }
+        if let fi = p["fringeIntensity"], fi > 0 {
+            guard let seed = tex(mw, mh), let mask = tex(mw, mh), let lay = tex(mw, mh) else { return nil }
+            run("haloSeed", [ws], seed, 0 as Float)
+            let radius = floor(max(1, Double(mw) * 0.08 * 0.8553125 * (p["fringeSize"] ?? 10) / 100))
+            guard blur4(seed, radius: radius, into: mask) != nil else { return nil }
+            let col = ABAIOptics.hslToRgb((p["fringeHue"] ?? 8) / 360, 0.8, 0.35)
+            run("layer", [ws, mask], lay, L(color: SIMD3(Float(col.0), Float(col.1), Float(col.2)), amount: Float(fi / 50 * 3), falloff: Float(1 + (100 - (p["fringeFeather"] ?? 100)) / 100 * 4), soft: 0, premultiply: 1))
+            out.append((lay, 1, false))
+        }
+        cb.commit(); cb.waitUntilCompleted()
+        return cb.status == .completed ? out : nil
+    }
+
     /// p：網頁 PhotoFx 同名的參數（soft、softThreshold、softRadius、softColor、fringeIntensity、fringeSize、fringeFeather、fringeHue、
     /// leakOpacity、leakAngle、leakHue、blur、colorNoise、vignette）
     func apply(_ p: [String: Double], src: MTLTexture) -> MTLTexture? {
