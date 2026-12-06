@@ -51,8 +51,20 @@ async function make(src: string, e: Pick<Entry, 'ow' | 'oh' | 'alpha'>, long: nu
   }
   const original = await loadImg(src);
   const { w, h } = fitLong(e.ow, e.oh, long);
-  return resampleImage(original, w, h, e.alpha, 0.97);
+  try { return await resampleImage(original, w, h, e.alpha, 0.97); }
+  // 原圖整張解開的像素（1200 萬像素約 48MB）縮完就放，不等系統回收（這個 <img> 只有這裡用）
+  finally { original.removeAttribute('src'); }
 }
+
+/* 做更清楚版本的工作，所有照片排成一列、一次只做一張：
+   放大時五張照片會同時要求換清楚，每張都要把原圖整張解開再縮（約 48MB＋縮好的那張），五張一起做記憶體瞬間多出好幾百 MB，
+   iPhone 會直接把網頁程序關掉（實機 12/6：「照片換更清楚」之後閃退）。排隊之後同一時間最多一張，畫面上那張換得慢一點點而已 */
+let makeQueue: Promise<unknown> = Promise.resolve();
+const queuedMake = <T,>(job: () => Promise<T>): Promise<T> => {
+  const run = makeQueue.then(job, job);
+  makeQueue = run.catch(() => null);
+  return run;
+};
 
 const mayHaveAlpha = (type: string) => /png|webp|gif|avif|svg/i.test(type || '');
 
@@ -71,7 +83,7 @@ export async function openTiered(src: string, type: string, initialLong: number)
   let img: HTMLImageElement | null = null, made: string[] = [];
   if (tier < long) {
     stabilityCrumb(`照片導入：長邊 ${tier}（原圖 ${ow}×${oh}）`, true);
-    try { const m = await make(src, { ow, oh, alpha }, tier); if (m) { img = m.img; made = m.url.startsWith('blob:') ? [m.url] : []; } }
+    try { const m = await queuedMake(() => make(src, { ow, oh, alpha }, tier)); if (m) { img = m.img; made = m.url.startsWith('blob:') ? [m.url] : []; } }
     catch { /* 做不出來就用原圖，不影響功能 */ }
   }
   const full = !img;
@@ -106,8 +118,8 @@ export function ensureTier(src: string, required: number): Promise<HTMLImageElem
     try {
       let img: HTMLImageElement, url = '';
       stabilityCrumb(`照片換更清楚：長邊 ${tier >= long ? long : tier}（原圖 ${e.ow}×${e.oh}）`, true);
-      if (tier >= long) img = await loadImg(src);
-      else { const m = await make(src, e, tier); if (!m) return null; img = m.img; url = m.url; }
+      if (tier >= long) img = await queuedMake(() => loadImg(src));
+      else { const m = await queuedMake(() => make(src, e, tier)); if (!m) return null; img = m.img; url = m.url; }
       if (reg.get(src) !== e) { if (url) URL.revokeObjectURL(url); return null; }
       if (url && url.startsWith('blob:')) e.made.push(url);
       e.img = img; e.tier = tier >= long ? long : tier;
