@@ -106,8 +106,9 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 原生層捏合，按著 vs 放手：0.04 ✅
 - **一般大小，網頁 vs 原生：平均差 2.5～2.7 ❌（目前卡在這裡）**
   - 照片本身的像素已經一致，差異在拼圖外圍。
-  - 加了 backs、也讓 `html`/`body` 的底色鋪滿整個畫面（`7decf32`），還是沒過。
-  - **第一件事**：從 iOS CI 產物的 shots 拿 `nativeCollageLayer` 的 held／settled 兩張 PNG（`Documents/qa-held` 會被複製進去），看差在哪個位置，再修 backs 或挖洞範圍。
+  - 已查（12/6 晚）：外圍網頁是 (10,10,10)（`div.safe-top` 的底色），原生截圖是 (0,0,0)。底色有正確收集、送出（測試結果印出「底色：…；送出 3 層」），原生卻沒畫出來。
+  - 懷疑：原生層根本沒畫出來（照片其實是網頁自己畫的），或是 `drawHierarchy` 截不到 MTKView。`22992dc` 起測試沒過時會印「狀態：{cells, noPath, punched, sent, drawn, ready}」：punched＝0 代表網頁沒挖空；ready＝false 代表原生沒回報畫好；noPath＞0 代表照片沒有原生路徑（測試照片是網頁產生的 Blob）。
+  - 截圖 PNG 在 iOS CI 產物的 `qa-held/` 資料夾。
   - 查 CI 結果的方法見第四節。
 
 **接下來的順序**（每一步都要用 P1／P2 驗收，預設關閉，實機驗收過才打開）
