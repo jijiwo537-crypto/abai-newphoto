@@ -5816,6 +5816,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         globalLiveAt.current = performance.now();
         /* 拖「全部照片」（底下的畫面沒變）：畫面解析度即時補清楚，跟放手後同一張 */
         if (!recompose && !viewPinchRef.current && performance.now() >= wheelUntilRef.current && comp.sC && presentGuidedWindow(image, comp, comp.sC, previewScaleRef.current, true)) return (globalLast.current = null, true);
+        /* 拖單張（重拼）：一樣畫面解析度補清楚，跟放手後同一條（12/6 模擬器「按著 vs 放手」比對抓到：拖著時糊、放手才清楚）。
+           以前試過一次變暗，原因是拿「拖之前那張拼好的」當 D，但特效結果是這一格新拼的那張算的 —— 要用這一格的 src */
+        if (recompose && dirtyIndex >= 0 && src !== comp.canvas && !viewPinchRef.current && performance.now() >= wheelUntilRef.current && comp.sC &&
+          presentGuidedWindow(image, { canvas: src, key: `drag:${comp.sC}` }, comp.sC, previewScaleRef.current, true, false, true)) return (globalLast.current = null, true);
         return presentWindowOverlay(image, 'spatial', comp.sC) && (globalLast.current = null, true);
       }
       if (globalOverlay.current && globalOverlay.current !== image) hideGlobalOverlay();
