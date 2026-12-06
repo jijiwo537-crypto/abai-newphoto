@@ -843,7 +843,7 @@ async function scenarioPro(run: string) {
     return { ok, detail: `${frames.length} 格；按下到首格 ${first.toFixed(1)}ms；平均 ${average.toFixed(3)}ms；p90 ${p90.toFixed(3)}ms；至少 25ms ${drops} 格；連續掉格 ${consecutive ? '有' : '無'}` };
   };
 
-  const dragSlider = async (el: HTMLInputElement, n = 60, cadence?: { frames: number[]; first: number }, releaseAudit?: (phase: 'held' | 'release' | 'settled') => void): Promise<Fluency> => {
+  const dragSlider = async (el: HTMLInputElement, n = 60, cadence?: { frames: number[]; first: number }, releaseAudit?: (phase: 'held' | 'release' | 'settled') => void | Promise<void>): Promise<Fluency> => {
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     const min = +el.min || 0, max = +el.max || 100;
     const pressedAt = performance.now();
@@ -862,12 +862,12 @@ async function scenarioPro(run: string) {
       const now = performance.now(); frames.push(now - last); last = now;
       if (cadence && i === 0) cadence.first = now - pressedAt;
     }
-    if (releaseAudit) { await sleep(95); releaseAudit('held'); }
+    if (releaseAudit) { await sleep(95); await releaseAudit('held'); }
     el.dispatchEvent(new Event('change', { bubbles: true })); el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
     releaseHold?.();
-    if (releaseAudit) { await nextFrame(); releaseAudit('release'); }
+    if (releaseAudit) { await nextFrame(); await releaseAudit('release'); }
     await sleep(1200);
-    releaseAudit?.('settled');
+    await releaseAudit?.('settled');
     const out = stats(frames);
     const slowIdx = frames.map((f, i) => f > 25 ? i : -1).filter(i => i >= 0);
     if (slowIdx.length) out.slow = `慢格 ${slowIdx.length} 格（第 ${slowIdx.slice(0, 6).map(i => i + 1).join('、')} 格），這幾格 App 處理輸入最多 ${Math.round(Math.max(...slowIdx.map(i => handler[i] || 0)))}ms、整段最多 ${Math.round(Math.max(0, ...handler))}ms`;
@@ -1213,6 +1213,26 @@ async function scenarioPro(run: string) {
   /* 單張照片拖調節：點畫面上一張照片 → 調節 → 亮度／曝光／對比各拖 60 格。
      同時記：滑桿每一格的時間、拖的過程中畫面「實際換了幾次」（畫面一格一格就是這個數字遠小於 60）、
      背景算色表一次要多久 */
+  /* 12/6 總計畫 P1：手勢「按著時」vs「放手後」自動比對（原生截整個視窗＝眼睛看到的，含底下的原生預覽層）。
+     門檻：8×8 區塊平均差最大 ≤ 8、全畫面平均差 ≤ 1.5（0～255）。兩張截圖存在 Documents/qa-held 給人看。 */
+  type HeldApi = { screenGrab(o: { key: string; x: number; y: number; w: number; h: number }): Promise<{ w: number; h: number }>;
+    screenDiff(o: { a: string; b: string; name: string }): Promise<{ mean: number; p99: number; blockMax: number; pxMax: number }> };
+  let heldApi: HeldApi | null | undefined;
+  const heldGrab = async (key: string, el: Element) => {
+    if (heldApi === undefined) heldApi = await nativePlugin<HeldApi>('ABAIQA').catch(() => null);
+    if (!heldApi?.screenGrab) return false;
+    const r = el.getBoundingClientRect();
+    try { await heldApi.screenGrab({ key, x: r.left, y: r.top, w: r.width, h: r.height }); return true; } catch { return false; }
+  };
+  const heldDiff = async (label: string, name: string, lines: string[]) => {
+    if (!heldApi?.screenDiff) return true;
+    try {
+      const d = await heldApi.screenDiff({ a: `${name}-held`, b: `${name}-settled`, name });
+      const ok = d.blockMax <= 8 && d.mean <= 1.5;
+      lines.push(`${ok ? '✓' : '✗'} 按著 vs 放手（${label}）：平均差 ${d.mean.toFixed(2)}、區塊最大 ${d.blockMax.toFixed(1)}、p99 ${d.p99.toFixed(1)}`);
+      return ok;
+    } catch (e: any) { lines.push(`（按著 vs 放手 ${label}：比對失敗 ${String(e?.message ?? e)}）`); return true; }
+  };
   const photoTune = (enter: (f: File[]) => void, withGlobal = false, creative = false, strictCadence = false, replay?: {
     files: File[];
     capture?: (phase: 'held' | 'release' | 'settled', tool: string) => void;
@@ -1245,7 +1265,10 @@ async function scenarioPro(run: string) {
         { const sorted = pf.slice().sort((a, b) => a - b); const p90 = sorted[Math.floor(sorted.length * .9)] ?? 0;
           const okPinch = p90 <= 25 && Math.max(...pf.slice(1)) <= 50; if (!okPinch) allOk = false;
           lines.push(`${okPinch ? '✓' : '✗'} 兩指放大：每格 中位 ${sorted[sorted.length >> 1].toFixed(0)}ms、p90 ${p90.toFixed(0)}ms、最慢 ${Math.max(...pf).toFixed(0)}ms（第一格 ${pf[0].toFixed(0)}ms）`); }
+        const heldKey = `pinch-${Date.now() % 100000}`;
+        await sleep(95); const grabbed = await heldGrab(`${heldKey}-held`, st);
         const d = d0 * view.zoom; pe('pointerup', 22, x + d, y); pe('pointerup', 21, x - d, y); await sleep(2500);
+        if (grabbed && await heldGrab(`${heldKey}-settled`, st) && !await heldDiff('兩指放大', heldKey, lines)) allOk = false;
         const w1 = cv.parentElement!.getBoundingClientRect().width;
         lines.push(`（畫面放大 ${(w1 / Math.max(1, w0)).toFixed(1)} 倍）`);
         if (w1 < w0 * 1.5) { allOk = false; lines.push('✗ 沒有放大成功'); }
@@ -1280,8 +1303,14 @@ async function scenarioPro(run: string) {
           if (audit.workerFirst) audit.workerFirst.length = 0;
         }
         const pressed = performance.now();
+        const sliderKey = `slider-${name}-${Date.now() % 100000}`; let sliderGrab = false;
         const fl = await dragSlider(sl, 60, strictCadence ? cadence : undefined,
-          replay?.capture ? phase => replay.capture?.(phase, name) : undefined);
+          replay?.capture || view ? async phase => {
+            replay?.capture?.(phase, name);
+            if (view && phase === 'held') sliderGrab = await heldGrab(`${sliderKey}-held`, st);
+            if (view && phase === 'settled' && sliderGrab) sliderGrab = await heldGrab(`${sliderKey}-settled`, st);
+          } : undefined);
+        if (view && sliderGrab && !await heldDiff(`拖${name}`, sliderKey, lines)) allOk = false;
         if (strictCadence && audit?.workerTune) cadence.first = audit.firstDraw ? audit.firstDraw - pressed : Infinity;
         const shown = q.frames - f0, bakes = (q.bakes as number[]).slice(b0).sort((a, b) => a - b);
         // 套了整體濾鏡時：每一格「重拼整張」跟「套整體濾鏡」各花多久（決定要優化哪一段）

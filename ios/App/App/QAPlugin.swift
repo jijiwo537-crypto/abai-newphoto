@@ -25,6 +25,8 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "assets", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "nativeRender", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "keepFile", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "screenGrab", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "screenDiff", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openNativeCollage", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "parityPrepare", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "parityPaint", returnType: CAPPluginReturnPromise),
@@ -185,6 +187,78 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             core.collectGarbage()
             guard let p = px ?? nil, p.count == W * H * 4 else { call.reject("原生沒有畫出來：\(core.lastError ?? "")"); return }
             call.resolve(["px": Data(p).base64EncodedString()])
+        }
+    }
+
+    /* 手勢「按著時」vs「放手後」自動比對（12/6 總計畫 P1）：
+       screenGrab({key, x, y, w, h}) 把整個視窗（網頁＋底下的原生 Metal 預覽層，跟眼睛看到的一樣）截下指定範圍，
+       縮到長邊 ≤360 存成 RGBA；screenDiff({a, b, name}) 比兩張：平均差、8×8 區塊平均差的最大值與 p99，並存兩張 PNG 到 Documents/qa-held。 */
+    private static var grabs: [String: (w: Int, h: Int, px: [UInt8])] = [:]
+
+    @objc func screenGrab(_ call: CAPPluginCall) {
+        guard let key = call.getString("key") else { call.reject("缺 key"); return }
+        DispatchQueue.main.async {
+            guard let win = self.bridge?.webView?.window else { call.reject("沒有視窗"); return }
+            let full = win.bounds
+            var r = CGRect(x: call.getDouble("x") ?? 0, y: call.getDouble("y") ?? 0, width: call.getDouble("w") ?? Double(full.width), height: call.getDouble("h") ?? Double(full.height))
+            // 網頁座標（CSS px）以 webView 為原點
+            if let wv = self.bridge?.webView { r = wv.convert(r, to: win) }
+            r = r.intersection(full)
+            guard r.width >= 4, r.height >= 4 else { call.reject("範圍太小"); return }
+            let scale = min(1, 360 / max(r.width, r.height)) * 1.0
+            let w = max(4, Int((r.width * scale).rounded())), h = max(4, Int((r.height * scale).rounded()))
+            let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = true; fmt.preferredRange = .standard
+            let img = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: fmt).image { _ in
+                let s = CGFloat(w) / r.width
+                win.drawHierarchy(in: CGRect(x: -r.minX * s, y: -r.minY * s, width: full.width * s, height: full.height * s), afterScreenUpdates: false)
+            }
+            guard let cg = img.cgImage else { call.reject("截圖失敗"); return }
+            var px = [UInt8](repeating: 0, count: w * h * 4)
+            let ok: Bool = px.withUnsafeMutableBytes { buf in
+                guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+                ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h)); return true
+            }
+            guard ok else { call.reject("轉換失敗"); return }
+            Self.grabs[key] = (w, h, px)
+            call.resolve(["w": w, "h": h])
+        }
+    }
+
+    @objc func screenDiff(_ call: CAPPluginCall) {
+        guard let a = call.getString("a"), let b = call.getString("b") else { call.reject("缺 a／b"); return }
+        let name = call.getString("name") ?? "diff"
+        DispatchQueue.main.async {
+        guard let A = Self.grabs[a], let B = Self.grabs[b] else { call.reject("找不到截圖"); return }
+        Self.grabs[a] = nil; Self.grabs[b] = nil
+        guard A.w == B.w, A.h == B.h else { call.reject("尺寸不同"); return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let w = A.w, h = A.h
+            var total = 0.0, maxPx = 0
+            let bw = (w + 7) / 8, bh = (h + 7) / 8
+            var blocks = [Double](repeating: 0, count: bw * bh), counts = [Int](repeating: 0, count: bw * bh)
+            for y in 0..<h { for x in 0..<w {
+                let i = (y * w + x) * 4
+                let d = (abs(Int(A.px[i]) - Int(B.px[i])) + abs(Int(A.px[i+1]) - Int(B.px[i+1])) + abs(Int(A.px[i+2]) - Int(B.px[i+2])))
+                total += Double(d) / 3; maxPx = max(maxPx, d / 3)
+                let k = (y / 8) * bw + x / 8; blocks[k] += Double(d) / 3; counts[k] += 1
+            } }
+            var bm = zip(blocks, counts).map { $0 / Double(max(1, $1)) }; bm.sort()
+            let mean = total / Double(w * h)
+            let p99 = bm[min(bm.count - 1, Int(Double(bm.count) * 0.99))], bmax = bm.last ?? 0
+            let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-held", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            for (tag, g) in [("held", A), ("settled", B)] {
+                let data = Data(g.px) as CFData
+                if let prov = CGDataProvider(data: data),
+                   let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: prov, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
+                   let png = UIImage(cgImage: cg).pngData() {
+                    try? png.write(to: dir.appendingPathComponent("\(name)-\(tag).png"))
+                }
+            }
+            call.resolve(["mean": mean, "p99": p99, "blockMax": bmax, "pxMax": maxPx, "w": w, "h": h])
+        }
         }
     }
 
