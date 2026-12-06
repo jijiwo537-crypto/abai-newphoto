@@ -264,6 +264,18 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 total += Double(d) / 3; maxPx = max(maxPx, d / 3)
                 let k = (y / 8) * bw + x / 8; blocks[k] += Double(d) / 3; counts[k] += 1
             } }
+            /* 九宮格各自的平均顏色（R,G,B），比對沒過時看得出是整片偏色、偏暗，還是某幾塊變黑 */
+            func grid(_ g: (w: Int, h: Int, px: [UInt8])) -> String {
+                var cells: [String] = []
+                for gy in 0..<3 { for gx in 0..<3 {
+                    var r = 0, gg = 0, b = 0, n = 0
+                    for y in (gy * h / 3)..<((gy + 1) * h / 3) { for x in stride(from: gx * w / 3, to: (gx + 1) * w / 3, by: 2) {
+                        let i = (y * w + x) * 4; r += Int(g.px[i]); gg += Int(g.px[i+1]); b += Int(g.px[i+2]); n += 1 } }
+                    n = max(1, n); cells.append("\(r / n),\(gg / n),\(b / n)")
+                } }
+                return cells.joined(separator: " ")
+            }
+            let gridA = grid((A.w, A.h, A.px)), gridB = grid((B.w, B.h, B.px))
             var bm = zip(blocks, counts).map { $0 / Double(max(1, $1)) }; bm.sort()
             let mean = total / Double(w * h)
             let p99 = bm[min(bm.count - 1, Int(Double(bm.count) * 0.99))], bmax = bm.last ?? 0
@@ -278,7 +290,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                     try? png.write(to: dir.appendingPathComponent("\(name)-\(tag).png"))
                 }
             }
-            call.resolve(["mean": mean, "p99": p99, "blockMax": bmax, "pxMax": maxPx, "w": w, "h": h])
+            call.resolve(["mean": mean, "p99": p99, "blockMax": bmax, "pxMax": maxPx, "w": w, "h": h, "gridA": gridA, "gridB": gridB])
         }
         }
     }

@@ -1235,7 +1235,7 @@ async function scenarioPro(run: string) {
   /* 12/6 總計畫 P1：手勢「按著時」vs「放手後」自動比對（原生截整個視窗＝眼睛看到的，含底下的原生預覽層）。
      門檻：8×8 區塊平均差最大 ≤ 8、全畫面平均差 ≤ 1.5（0～255）。兩張截圖存在 Documents/qa-held 給人看。 */
   type HeldApi = { screenGrab(o: { key: string; x: number; y: number; w: number; h: number; stable?: boolean }): Promise<{ w: number; h: number; waited: number }>;
-    screenDiff(o: { a: string; b: string; name: string }): Promise<{ mean: number; p99: number; blockMax: number; pxMax: number }> };
+    screenDiff(o: { a: string; b: string; name: string }): Promise<{ mean: number; p99: number; blockMax: number; pxMax: number; gridA?: string; gridB?: string }> };
   let heldApi: HeldApi | null | undefined;
   const heldGrab = async (key: string, el: Element, stable = false) => {
     if (heldApi === undefined) heldApi = await nativePlugin<HeldApi>('ABAIQA').catch(() => null);
@@ -1248,7 +1248,8 @@ async function scenarioPro(run: string) {
     try {
       const d = await heldApi.screenDiff({ a: `${name}-held`, b: `${name}-settled`, name });
       const ok = d.blockMax <= 8 && d.mean <= 1.5;
-      lines.push(`${ok ? '✓' : '✗'} 按著 vs 放手（${label}）：平均差 ${d.mean.toFixed(2)}、區塊最大 ${d.blockMax.toFixed(1)}、p99 ${d.p99.toFixed(1)}`);
+      lines.push(`${ok ? '✓' : '✗'} 按著 vs 放手（${label}）：平均差 ${d.mean.toFixed(2)}、區塊最大 ${d.blockMax.toFixed(1)}、p99 ${d.p99.toFixed(1)}`
+        + (!ok && d.gridA ? `；九宮格平均色 前［${d.gridA}］後［${d.gridB}］` : ''));
       return ok;
     } catch (e: any) { lines.push(`（按著 vs 放手 ${label}：比對失敗 ${String(e?.message ?? e)}）`); return true; }
   };
@@ -1618,9 +1619,21 @@ async function scenarioPro(run: string) {
         if (typeof setFx === 'function') {
           await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true); await sleep(2500);
           await compare('放大 3 倍＋濾鏡調節');
-          /* 第三段（整體濾鏡交給原生）暫停中：有整體設定時原生層不接手，這一組只會是「網頁 vs 網頁」，
-             而且放大＋整體濾鏡的網頁畫法在實機上會讓網頁程序被關（12/6 QA 14，另外幾項在追）—— 暫停期間不跑這組，
-             重新打開第三段（CollageTool 的 NATIVE_LAYER_GLOBAL）時把這組加回來 */
+          /* 第三段（整體濾鏡交給原生）：預設還沒開，這一組用測試開關 abaiNativeCollageGlobal 打開來比。
+             只在模擬器（CI）跑：實機上網頁那邊（放大＋整體濾鏡的網頁畫法）會讓網頁程序被關，這正是要用原生取代的那條路 */
+          if (run.includes('heldci')) {
+            try { localStorage.setItem('abaiNativeCollageGlobal', '1'); } catch { /* 無痕 */ }
+            try {
+              /* 先只有整體（照片沒調整）、再單張＋整體：分得出錯在整體色表本身還是合成 */
+              await setFx(null, false, { exposure: 12, tint: 10 }); await sleep(2500);
+              await compare('放大 3 倍＋只有整體調節');
+              await setFx(null, true, { exposure: 12, tint: 10 }); await sleep(2500);
+              await compare('放大 3 倍＋只有整體濾鏡');
+              await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true, { exposure: 12, tint: 10 }); await sleep(2500);
+              await compare('放大 3 倍＋單張＋整體濾鏡');
+              await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true, null); await sleep(800);
+            } finally { try { localStorage.removeItem('abaiNativeCollageGlobal'); } catch { /* 無痕 */ } }
+          }
         } else lines.push('（這版沒有套調整的測試入口）');
         /* P4：創意拼圖（一張底圖＋預設圖案），一般大小和放大 3 倍各比一次網頁 vs 原生 */
         setFlag(false); await backHome(); await sleep(1200);
