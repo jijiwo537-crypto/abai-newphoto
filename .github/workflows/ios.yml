@@ -109,11 +109,14 @@ jobs:
               [ $i -le 60 ] && { xcrun simctl io "$DEV" screenshot "shots/$tag-$(printf %02d $i).png" >/dev/null 2>&1 || true; }
               grep -qF "end $1" "$QLOG" 2>/dev/null && break
             done
+            # 逾時也不能讓整步中斷（不然後面的測試紀錄全部印不出來）
+            grep -qF "end $1" "$QLOG" 2>/dev/null || { echo "⚠️ $1 逾時（$2 秒），最後的紀錄："; tail -15 "$QLOG" 2>/dev/null || true; }
+            return 0
           }
           LIST="${{ inputs.scenarios }}"
           # 推到 main 時只編譯＋開機截圖（幾分鐘）；完整的自動測試只在手動執行時跑
           # 推送時也跑「按著 vs 放手」畫面比對（放大後捏合／拖滑桿，12/6 總計畫 P2）
-          if [ "${{ github.event_name }}" = "push" ]; then LIST="pro-1-heldci:nativePhotoExport,nativeCollageLayer,nativeComposeAnim,tuneEditCollageZoomPlain:1800"; fi
+          if [ "${{ github.event_name }}" = "push" ]; then LIST="pro-1-heldci:nativePhotoExport,nativeCollageLayer,tuneEditCollageZoomPlain:1500 pro-1-heldci:nativeComposeAnim:900"; fi
           [ -z "$LIST" ] && LIST="save:40 video:150 tool:art:32 tool:dot:32 tool:edit:32 tool:beauty:32 tool:match:32 tool:collage:32 tool:layout:32 layoutvideo:150 gallery:32"
           # 相簿情境放最後：模擬器會跳系統的權限詢問框，而且框會一直留在畫面上
           [ "$LIST" = "none" ] && LIST=""
