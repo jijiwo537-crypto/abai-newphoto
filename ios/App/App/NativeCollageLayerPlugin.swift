@@ -77,18 +77,18 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     /* 跟 ABAIOptics 的 composite 同一條式子（mix：依強度混合；否則濾色 b + (1-b)·l·s），在 sRGB 數值上做（網頁畫布上的數值） */
     /* 無縫：跟網頁（seamlessPreview 的 fused 模式、原生核心 seamFragment）同一個公式：權重＝四邊融合帶內 smoothstep 相乘，
        顏色在編碼後的值上加權平均（網頁是在畫布的編碼值上混），最後再轉回線性 */
-    private static let seamWeight = CIColorKernel(source:
+    static let seamWeight = CIColorKernel(source:
         "kernel vec4 abaiSeamW(vec4 box, vec4 band) { vec2 p = destCoord(); vec2 lo = box.xy; vec2 hi = box.xy + box.zw;" +
         " if (p.x < lo.x || p.y < lo.y || p.x > hi.x || p.y > hi.y) return vec4(0.0, 0.0, 0.0, 1.0); float w = 1.0;" +
         " if (band.x > 0.0) w *= smoothstep(lo.x, lo.x + 2.0 * band.x, p.x); if (band.y > 0.0) w *= smoothstep(lo.y, lo.y + 2.0 * band.y, p.y);" +
         " if (band.z > 0.0) w *= 1.0 - smoothstep(hi.x - 2.0 * band.z, hi.x, p.x); if (band.w > 0.0) w *= 1.0 - smoothstep(hi.y - 2.0 * band.w, hi.y, p.y);" +
         " return vec4(w, w, w, 1.0); }")
-    private static let seamAdd = CIColorKernel(source:
+    static let seamAdd = CIColorKernel(source:
         "kernel vec4 abaiSeamAdd(__sample acc, __sample img, __sample w) { vec3 c = max(img.rgb, vec3(0.0));" +
         " vec3 e = mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); return vec4(acc.rgb + e * w.r, 1.0); }")
-    private static let seamCov = CIColorKernel(source:
+    static let seamCov = CIColorKernel(source:
         "kernel vec4 abaiSeamCov(__sample c, __sample w) { return vec4(c.r + w.r, 0.0, 0.0, 1.0); }")
-    private static let seamDiv = CIColorKernel(source:
+    static let seamDiv = CIColorKernel(source:
         "kernel vec4 abaiSeamDiv(__sample s, __sample c) { vec3 e = s.rgb / max(c.r, 0.000001);" +
         " vec3 l = mix(e / 12.92, pow((e + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), e)); return vec4(l, 1.0); }")
 

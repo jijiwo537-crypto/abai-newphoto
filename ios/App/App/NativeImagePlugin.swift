@@ -443,13 +443,19 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         let Hf = CGFloat(H)
         var decoded: [String: CIImage] = [:]
         var need: [String: Int] = [:]
-        struct C { let path: String; let rect: CGRect; let place: CGRect; let cube: String? }
+        struct C { let path: String; let rect: CGRect; let place: CGRect; let cube: String?; var seam: ABAICollageLayerView.Seam? = nil }
         var list: [C] = []
         for o in cells {
             func d(_ k: String) -> CGFloat? { (o[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
             guard let p = o["path"] as? String, let l = d("l"), let t = d("t"), let r = d("r"), let b = d("b"),
                   let ix = d("ix"), let iy = d("iy"), let iw = d("iw"), let ih = d("ih"), iw > 0, ih > 0, r > l, b > t else { return nil }
-            let c = C(path: p, rect: CGRect(x: l, y: t, width: r - l, height: b - t), place: CGRect(x: ix, y: iy, width: iw, height: ih), cube: o["cube"] as? String)
+            var c = C(path: p, rect: CGRect(x: l, y: t, width: r - l, height: b - t), place: CGRect(x: ix, y: iy, width: iw, height: ih), cube: o["cube"] as? String)
+            if let sm = o["seam"] as? [String: Any] {
+                func e(_ k: String) -> CGFloat? { (sm[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
+                guard let g = (sm["g"] as? NSNumber)?.intValue, let ex = e("ex"), let ey = e("ey"), let ew = e("ew"), let eh = e("eh"),
+                      let el = e("el"), let et = e("et"), let er = e("er"), let eb = e("eb"), ew > 0, eh > 0 else { return nil }
+                c.seam = .init(g: g, box: CGRect(x: ex, y: ey, width: ew, height: eh), left: el, top: et, right: er, bottom: eb)
+            }
             if let k = c.cube, cubes[k] == nil { return nil }
             list.append(c)
             need[p] = max(need[p] ?? 0, Int(max(iw, ih).rounded(.up)))
@@ -462,7 +468,18 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
             decoded[p] = CIImage(cgImage: cg)
         }
         var out = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 1)).cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
+        /* 無縫（P4）：同一組照片加權平均（公式同預覽，見 ABAICollageLayerView 的 seam 核心），整組畫完才放上去 */
+        let zero = out
+        var acc: (g: Int, sum: CIImage, cov: CIImage, clip: CGRect)? = nil
+        func flush() -> Bool {
+            guard let a = acc else { return true }
+            acc = nil
+            guard let k = ABAICollageLayerView.seamDiv, let res = k.apply(extent: a.clip, arguments: [a.sum, a.cov]) else { return false }
+            out = res.cropped(to: a.clip).composited(over: out)
+            return true
+        }
         for c in list {
+            if let a = acc, c.seam?.g != a.g, !flush() { return nil }
             guard let im = decoded[c.path] else { return nil }
             let e = im.extent
             guard e.width > 0, e.height > 0 else { return nil }
@@ -477,8 +494,21 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
             let l = c.rect.minX.rounded(), r = c.rect.maxX.rounded(), t = c.rect.minY.rounded(), b = c.rect.maxY.rounded()
             let clip = CGRect(x: l, y: Hf - b, width: r - l, height: b - t)
             guard clip.width > 0, clip.height > 0 else { continue }
+            if let sm = c.seam {
+                if acc == nil { acc = (sm.g, zero, zero, clip) }
+                guard var a = acc else { return nil }
+                let box = CGRect(x: sm.box.minX, y: Hf - sm.box.maxY, width: sm.box.width, height: sm.box.height)
+                let band = CIVector(x: sm.left, y: sm.bottom, z: sm.right, w: sm.top)
+                guard let wk = ABAICollageLayerView.seamWeight, let ak = ABAICollageLayerView.seamAdd, let ck = ABAICollageLayerView.seamCov,
+                      let w = wk.apply(extent: a.clip, arguments: [CIVector(cgRect: box), band]),
+                      let sum = ak.apply(extent: a.clip, arguments: [a.sum, img.clampedToExtent(), w]),
+                      let cov = ck.apply(extent: a.clip, arguments: [a.cov, w]) else { return nil }
+                a.sum = sum; a.cov = cov; acc = a
+                continue
+            }
             out = img.clampedToExtent().cropped(to: clip).composited(over: out)
         }
+        if !flush() { return nil }
         return tiles.composited(over: out).cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
     }
 

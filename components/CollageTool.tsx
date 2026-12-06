@@ -45,7 +45,7 @@ import { StableSceneTiles, SCENE_TILE_MAX_PIXELS, type SceneWindow } from '../ut
 import {drawCoveredPhoto} from '../utils/coveredPhoto';
 import { scenePixelEdge } from '../utils/scenePixelGrid';
 import { GuidedWindowGpu, readGpuWindow } from '../utils/guidedWindowGpu';
-import { NativeCollageLayer, nativeCollageLayerWanted, splitPhotoOptics, type LayerSpatial } from '../utils/nativeCollageLayer';
+import { NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, type LayerSpatial } from '../utils/nativeCollageLayer';
 import { nativePathOf, rememberNativePath } from '../utils/nativeBridge';
 import { surfaceGl } from '../utils/fxSurfaceGl';
 import {emptyCellSeparators,SOLID_PLUS_PATH} from '../utils/photoCellChrome';
@@ -8482,15 +8482,17 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /** P5：存檔時照片能不能整批交給原生從原圖畫（跟原生照片層同一套條件，另外不接整體設定）。可以就回傳照片的 src（補解析度時跳過） */
   const nativePhotoExportSrcs = (): Set<string> | null => {
     const region = photoRegionRef.current;
-    if (!isNative() || !nativeCollageLayerWanted() || !region?.photos.length || region.seamless || layout === AROUND || !imageState) return null;
+    /* 無縫（P4，12/7）：跟預覽同一個測試開關 abaiNativeCollageSeam */
+    let seamOk = false; try { seamOk = localStorage.getItem('abaiNativeCollageSeam') === '1'; } catch { /* 無痕 */ }
+    if (!isNative() || !nativeCollageLayerWanted() || !region?.photos.length || (region.seamless && !seamOk) || layout === AROUND || !imageState) return null;
     const gfx = region.globalFx && hasPhotoFx(region.globalFx as PhotoFx) ? region.globalFx as PhotoFx : null;
     /* 整體設定只有逐點顏色（濾鏡＋調節、濾鏡已下載）才接；照片自己有柔光等特效時不接（整體顏色要在照片特效之後） */
     if (gfx && (!simple || !colourOnlyFx(gfx) || (gfx.lut && !getLoadedLut(gfx.lut)))) return null;
     const simpleOk = simple && !maskImageState && patternType === 'none' && !objectsRef.current.length;
     const creativeOk = !simple && !isVideoEl(imageState.img) && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));
     if (!simpleOk && !creativeOk) return null;
-    const ok = region.photos.every(p => !!p.src && !!nativePathOf(p.origSrc || p.src) &&
-      !((p as any).geo && Object.values((p as any).geo).some(v => typeof v === 'number' && v !== 0 && v !== 1)) &&
+    /* 構圖過的照片：原生畫網頁烤好的那張（寫成原生檔了才接） */
+    const ok = region.photos.every(p => !!p.src && !!nativeCellPath(p) &&
       (!p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx)));
     return ok ? new Set(region.photos.map(p => p.src)) : null;
   };

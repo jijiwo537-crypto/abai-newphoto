@@ -123,6 +123,7 @@ const geoed = (photo: RegionPhoto) => {
   return !!geo && !isGeoIdentity(geo);
 };
 /** 原生要畫的檔案：構圖過（旋轉、翻轉、梯形、裁切）就用網頁烤好的那張（CollageTool 烤完會寫成原生檔），不然用原圖 */
+export function nativeCellPath(photo: RegionPhoto): string | undefined { return cellPath(photo); }
 function cellPath(photo: RegionPhoto): string | undefined {
   if (geoed(photo)) return photo.src !== photo.origSrc ? nativePathOf(photo.src) : undefined;
   return nativePathOf(photo.origSrc || photo.src);
@@ -166,8 +167,10 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
     （每張照片在自己的範圍外擴一條融合帶、帶內權重 smoothstep 漸變，所有照片加權平均）從原圖畫。
     照片自己有特效（柔光等）或沒有原生路徑就不收，照舊網頁畫 */
 let seamGroup = 0;
+export type SeamInfo = { g: number; ex: number; ey: number; ew: number; eh: number; el: number; et: number; er: number; eb: number };
 export function takeSeamRegion(ctx: CanvasRenderingContext2D, region: PhotoRegion, x: number, y: number, w: number, h: number, clip?: number[] | null): boolean {
-  if (!sink || sink.canvas !== ctx.canvas) return false;
+  const ex = exportSink && exportSink.canvas === ctx.canvas ? exportSink : null;
+  if (!ex && (!sink || sink.canvas !== ctx.canvas)) return false;
   const base = region.seamless ? seamlessPhotoBase(region) : null;
   if (!base || base.photos.length < 2 || base.photos.length > 9 || !(w > 0 && h > 0)) return false;
   const m = ctx.getTransform();
@@ -180,16 +183,26 @@ export function takeSeamRegion(ctx: CanvasRenderingContext2D, region: PhotoRegio
   }
   for (let i = 0; i < base.photos.length; i++) {
     const photo = base.photos[i], path = cellPath(photo);
-    if (!path || !photo.width || !photo.height) { diag.noPath++; return false; }
-    if (!globalFx && splitPhotoOptics(photo.fx as PhotoFx)) return false;   // 單張特效＋無縫：網頁畫
+    const no = (why: string) => { if (ex && ex.refused.length < 8) ex.refused.push(why); return false; };
+    if (!path || !photo.width || !photo.height) { diag.noPath++; return no('無縫：沒有原生路徑'); }
+    if (!globalFx && splitPhotoOptics(photo.fx as PhotoFx)) return no('無縫：照片有特效');   // 單張特效＋無縫：網頁畫
     const cube = cubeFor(photo.fx as PhotoFx);
-    if (cube === null) { diag.cubeNull++; return false; }
+    if (cube === null) { diag.cubeNull++; return no('無縫：濾鏡還沒好'); }
     const g = seamGeometry(rects, i, w, h, base.seamlessAmount || 0);
     const c = seamImageTransform({ zoom: photo.zoom || 1, offsetX: photo.offsetX || 0, offsetY: photo.offsetY || 0, rotation: 0 }, photo.width, photo.height, g);
     const sw = c.scale * photo.width, sh = c.scale * photo.height, cx = x + c.cx + c.tx, cy = y + c.cy + c.ty;
     out.push({ path, l, t, r, b, ix: m.a * (cx - sw / 2) + m.e, iy: m.d * (cy - sh / 2) + m.f, iw: m.a * sw, ih: m.d * sh, cube: cube || undefined,
       seam: { g: group, ex: m.a * (x + g.ex) + m.e, ey: m.d * (y + g.ey) + m.f, ew: m.a * g.ew, eh: m.d * g.eh, el: m.a * g.left, et: m.d * g.top, er: m.a * g.right, eb: m.d * g.bottom } });
   }
+  if (ex) {
+    if (r > l && b > t) {
+      ex.cells.push(...out);
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = '#000'; ctx.fillRect(l, t, r - l, b - t); ctx.restore();
+    }
+    return true;
+  }
+  if (!sink) return false;
   if (r <= l || b <= t) return sink.punch;
   sink.cells.push(...out); diag.cells += out.length;
   if (!sink.punch) return false;
@@ -205,7 +218,7 @@ export function takeSeamRegion(ctx: CanvasRenderingContext2D, region: PhotoRegio
    原生拼塊時從原圖直接畫照片（套同一份色表）、再把每一塊疊上去。網頁不用把照片補到成品解析度
    （3 張 4800 萬像素存 6048 見方：網頁要補到長邊 6144，近 2 秒讀回 143MB —— 閃退的那一段就不見了）。
    只要有一格網頁沒辦法交出去（沒有原生路徑、構圖過、有特效、畫在別張中間畫布上…），整次就不算，呼叫端改走原本的存法 */
-export type ExportCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string };
+export type ExportCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string; seam?: SeamInfo };
 let exportSink: { canvas: HTMLCanvasElement; cells: ExportCell[]; refused: string[] } | null = null;
 /** 開始收這一塊（canvas＝這一塊的畫布）。global＝整體設定（只有逐點顏色；照片色表接整體色表，跟預覽一樣只套照片） */
 export function beginExportCells(canvas: HTMLCanvasElement, global: PhotoFx | null = null) { exportSink = { canvas, cells: [], refused: [] }; globalFx = global; }

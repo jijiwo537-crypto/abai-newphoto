@@ -15,7 +15,7 @@ export const TILE_MAX_SIDE = 4096, TILE_MAX_PIXELS = 16_000_000;
 type AssembleApi = { assembleTiles(o: { width: number; height: number; p3: boolean; format: string; quality: number; tiles: { path: string; x: number; y: number }[];
   cells?: ExportCell[]; cubes?: { key: string; size: number; data: string }[] }): Promise<{ path: string }>; remove(o: { path: string }): Promise<unknown> };
 /** 照片交給原生合成（P5）時，每一塊收到的照片格子（成品像素座標）。null＝這次不交給原生 */
-type PhotoCells = { cells: ExportCell[]; seen: Set<string>; global: PhotoFx | null } | null;
+type PhotoCells = { cells: ExportCell[]; seen: Set<string>; seamIds: Map<string, number>; global: PhotoFx | null } | null;
 
 /** 整張 W×H 切成哪幾塊（每塊含四邊 margin 都在上限內） */
 export function tileGrid(W: number, H: number, margin: number, maxSide = TILE_MAX_SIDE) {
@@ -80,7 +80,13 @@ async function tileFile(t: { x: number; y: number; w: number; h: number }, margi
       /* 這一塊畫布的像素座標 → 成品座標。同一格照片跨好幾塊時只留一份（原生每格都照格子範圍裁） */
       for (const cell of r.cells) {
         const g2 = { ...cell, l: cell.l + win.x, r: cell.r + win.x, t: cell.t + win.y, b: cell.b + win.y, ix: cell.ix + win.x, iy: cell.iy + win.y };
-        const k = [g2.path, g2.l, g2.t, g2.r, g2.b, g2.ix, g2.iy, g2.iw, g2.ih, g2.cube].map(v => typeof v === 'number' ? v.toFixed(3) : v).join('|');
+        /* 無縫（P4）：同一組在每一塊編號不同，換成成品座標後用「整塊照片區的範圍」當組別；融合範圍也換到成品座標 */
+        if (cell.seam) {
+          const gk = [g2.l, g2.t, g2.r, g2.b].map(v => v.toFixed(3)).join(',');
+          let gid = photos.seamIds.get(gk); if (gid === undefined) { gid = photos.seamIds.size + 1; photos.seamIds.set(gk, gid); }
+          g2.seam = { ...cell.seam, g: gid, ex: cell.seam.ex + win.x, ey: cell.seam.ey + win.y };
+        }
+        const k = [g2.path, g2.l, g2.t, g2.r, g2.b, g2.ix, g2.iy, g2.iw, g2.ih, g2.cube, g2.seam ? `${g2.seam.g}:${g2.seam.ex.toFixed(3)},${g2.seam.ey.toFixed(3)}` : ''].map(v => typeof v === 'number' ? v.toFixed(3) : v).join('|');
         if (!photos.seen.has(k)) { photos.seen.add(k); photos.cells.push(g2); }
       }
     }
@@ -126,7 +132,7 @@ export async function exportTiled(W: number, H: number, margin: number, render: 
   const emu = emulation();
   if (emu) return exportTiledEmulated(W, H, margin, render, emu.core || 300);
   if (!api || typeof (api as any).assembleTiles !== 'function' || W < 1 || H < 1) { lastTiledFailure = '沒有原生拼接'; return null; }
-  const photos: PhotoCells = nativePhotos ? { cells: [], seen: new Set(), global: nativeGlobal } : null;
+  const photos: PhotoCells = nativePhotos ? { cells: [], seen: new Set(), seamIds: new Map(), global: nativeGlobal } : null;
   const done: { path: string; x: number; y: number }[] = [];
   let p3: boolean | null = null;
   try {

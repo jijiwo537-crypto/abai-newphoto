@@ -638,7 +638,7 @@ const QA_TOOL_OF: [RegExp, string[], string[]][] = [
   [/^art$/, [C + 'ArtStudio.tsx'], CORE],
   [/^dot$/, [C + 'DotArtStudio.tsx'], CORE],
   [/^camera$/, [C + 'CameraInterface.tsx'], ['core', 'camera']],
-  [/^(collage|tuneCollage|fxAfterTuneCollage|deepCollage|rawAndVideoStress-collage|video$|realVideoCollage|nativeComposeAudit|globalTileAudit)/, [C + 'CollageTool.tsx'], ['core', 'video']],
+  [/^(collage|tuneCollage|fxAfterTuneCollage|deepCollage|rawAndVideoStress-collage|video$|realVideoCollage|nativeComposeAudit|nativeComposeAnim|globalTileAudit)/, [C + 'CollageTool.tsx'], ['core', 'video']],
   [/^(layout|deepLayout|rawAndVideoStress-draft|realVideoLayout)/, [C + 'GridLayoutTool.tsx'], ['core', 'video']],
 ];
 let qaPrints: { global: string; tools: Record<string, string>; native?: Record<string, string> } | null | undefined;
@@ -1609,6 +1609,10 @@ async function scenarioPro(run: string) {
         const withGeo = async () => { pickInto('collage')(f); await settle(); await sleep(2500);
           await (window as any).__abaiCollageComposePhoto?.(1, { angle: -5, flipV: true, crop: { x: 0.05, y: 0.1, w: 0.9, h: 0.8 } }); await sleep(2000); };
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋構圖', withGeo]);
+        /* 無縫（P4，12/7）：原生照網頁無縫公式從原圖合成（測試開關 abaiNativeCollageSeam，這一組比完就關） */
+        const withSeam = async () => { try { localStorage.setItem('abaiNativeCollageSeam', '1'); } catch { /* 無痕 */ }
+          pickInto('collage')(f); await settle(); await sleep(2500); await seamless(); await sleep(1500); };
+        (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋無縫', withSeam]);
         for (const [label, enter] of cases) {
           const a = await once(label, enter, true);
           const b = await once(label, enter, false);
@@ -1626,7 +1630,7 @@ async function scenarioPro(run: string) {
         }
         return { ok, detail: lines.join('；') };
       } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
-      finally { setFlag(false); }
+      finally { setFlag(false); try { localStorage.removeItem('abaiNativeCollageSeam'); } catch { /* 無痕 */ } }
     } },
     { id: 'collagePng', name: '創意拼圖：底圖＋去背 PNG', run: tool(TOOL_ENTRY.collage, async () => [...await photos(1), ...await photos(1, { w: 2000, h: 2000, png: true })], /拼下一張/, 1) },
     { id: 'editCollage', name: '編輯裡的拼圖：5 張＋無縫＋整體特效', run: tool(null, () => photos(5), /拼下一張/, 1, async () => {
@@ -1731,6 +1735,25 @@ async function scenarioPro(run: string) {
               await compare('放大 3 倍＋單張柔光＋調節');
               await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true, null); await sleep(800);
             } finally { try { localStorage.removeItem('abaiNativeCollageGlobal'); localStorage.removeItem('abaiNativeCollageSpatial'); } catch { /* 無痕 */ } }
+          } else {
+            /* 實機：網頁那條（放大＋整體特效的網頁畫法）會讓網頁程序被關，不能拿來當參考圖；只驗原生自己：
+               畫得出來（等到原生畫完最新一版）、畫面不是空的、沒有閃退。網頁 vs 原生的逐點比對在模擬器做 */
+            try { localStorage.setItem('abaiNativeCollageSpatial', '1'); } catch { /* 無痕 */ }
+            try {
+              setFlag(true);
+              for (const [label, own, lut, g] of [['整體柔光', null, false, { soft: 60, softThreshold: 80, softRadius: 100 }],
+                ['整體光暈＋濾鏡', null, true, { fringeIntensity: 60, fringeSize: 10, fringeFeather: 100, exposure: 12 }],
+                ['單張柔光＋調節', { soft: 60, softThreshold: 80, softRadius: 100, brightness: 10 }, false, null]] as const) {
+                await setFx(own, lut, g); repaint(); await sleep(3000);
+                let waited = 0; for (; waited < 150; waited++) { const ls = (window as any).__abaiLayerState; if (ls && ls.ready && ls.drawn >= ls.gen) break; await sleep(100); }
+                const ls = (window as any).__abaiLayerState;
+                const good = waited < 150 && (ls?.punched ?? 0) > 0;
+                if (!good) ok = false;
+                lines.push(`${good ? '✓' : '✗'} 實機原生（放大 3 倍＋${label}）：${waited < 150 ? `${(waited / 10).toFixed(1)} 秒畫好` : '15 秒內沒畫好'}、原生接手 ${ls?.punched ?? 0} 格、光暈層 ${ls?.spatial || ls?.optics || '無'}`);
+                note(`原生照片層 ${lines[lines.length - 1]}`);
+              }
+              await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true, null); await sleep(800);
+            } finally { try { localStorage.removeItem('abaiNativeCollageSpatial'); } catch { /* 無痕 */ } setFlag(false); }
           }
         } else lines.push('（這版沒有套調整的測試入口）');
         /* P4（12/7）：構圖過（旋轉＋翻轉＋裁切）的照片：原生直接畫網頁烤好的那張（寫成原生檔），網頁 vs 原生要一樣 */
@@ -1978,7 +2001,8 @@ async function scenarioPro(run: string) {
   /* 12/7 G：有「呼吸」等動畫的影片作品也走原生合成（一個動畫循環每格畫全黑／全白兩張，之後每格影片由原生合成）。
      模擬器沒有影片素材：先用原生編碼器做一段 4 秒的測試影片（會動的漸層＋方塊）。同一個作品先照網頁逐格存、再走原生存，
      兩支成品在同幾個時間點縮成 32×32 逐點比（都是有損壓縮，門檻平均 4、最大 40），原生那次一定要真的走到原生合成 */
-  if (only.includes('nativeComposeAnim')) steps.push({ id: 'nativeComposeAnim', name: '影片原生合成：有動畫（呼吸）的作品',
+  /* 12/7 使用者：這一系列改動專業測試時全部都要測到 —— 不指定項目的完整測試也跑 */
+  if (!only.length || only.includes('nativeComposeAnim')) steps.push({ id: 'nativeComposeAnim', name: '影片原生合成：有動畫（呼吸）的作品',
     run: async () => {
       const win = window as typeof window & { __abaiNativeCompositionQA?: { mode: 'product' | 'product-baseline'; used: boolean } };
       type VW = { begin(o: object): Promise<{ id: number }>; append(o: { id: number; index: number; data: string }): Promise<void>; finish(o: { id: number }): Promise<{ path: string }> };
