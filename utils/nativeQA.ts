@@ -1215,14 +1215,14 @@ async function scenarioPro(run: string) {
      背景算色表一次要多久 */
   /* 12/6 總計畫 P1：手勢「按著時」vs「放手後」自動比對（原生截整個視窗＝眼睛看到的，含底下的原生預覽層）。
      門檻：8×8 區塊平均差最大 ≤ 8、全畫面平均差 ≤ 1.5（0～255）。兩張截圖存在 Documents/qa-held 給人看。 */
-  type HeldApi = { screenGrab(o: { key: string; x: number; y: number; w: number; h: number }): Promise<{ w: number; h: number }>;
+  type HeldApi = { screenGrab(o: { key: string; x: number; y: number; w: number; h: number; stable?: boolean }): Promise<{ w: number; h: number; waited: number }>;
     screenDiff(o: { a: string; b: string; name: string }): Promise<{ mean: number; p99: number; blockMax: number; pxMax: number }> };
   let heldApi: HeldApi | null | undefined;
-  const heldGrab = async (key: string, el: Element) => {
+  const heldGrab = async (key: string, el: Element, stable = false) => {
     if (heldApi === undefined) heldApi = await nativePlugin<HeldApi>('ABAIQA').catch(() => null);
     if (!heldApi?.screenGrab) return false;
     const r = el.getBoundingClientRect();
-    try { await heldApi.screenGrab({ key, x: r.left, y: r.top, w: r.width, h: r.height }); return true; } catch { return false; }
+    try { await heldApi.screenGrab({ key, x: r.left, y: r.top, w: r.width, h: r.height, stable }); return true; } catch { return false; }
   };
   const heldDiff = async (label: string, name: string, lines: string[]) => {
     if (!heldApi?.screenDiff) return true;
@@ -1266,9 +1266,9 @@ async function scenarioPro(run: string) {
           const okPinch = p90 <= 25 && Math.max(...pf.slice(1)) <= 50; if (!okPinch) allOk = false;
           lines.push(`${okPinch ? '✓' : '✗'} 兩指放大：每格 中位 ${sorted[sorted.length >> 1].toFixed(0)}ms、p90 ${p90.toFixed(0)}ms、最慢 ${Math.max(...pf).toFixed(0)}ms（第一格 ${pf[0].toFixed(0)}ms）`); }
         const heldKey = `pinch-${Date.now() % 100000}`;
-        await sleep(95); const grabbed = await heldGrab(`${heldKey}-held`, st);
+        await sleep(95); const grabbed = await heldGrab(`${heldKey}-held`, st, true);
         const d = d0 * view.zoom; pe('pointerup', 22, x + d, y); pe('pointerup', 21, x - d, y); await sleep(2500);
-        if (grabbed && await heldGrab(`${heldKey}-settled`, st)) { heldRuns++; if (!await heldDiff('兩指放大', heldKey, lines)) allOk = heldOk = false; }
+        if (grabbed && await heldGrab(`${heldKey}-settled`, st, true)) { heldRuns++; if (!await heldDiff('兩指放大', heldKey, lines)) allOk = heldOk = false; }
         const w1 = cv.parentElement!.getBoundingClientRect().width;
         lines.push(`（畫面放大 ${(w1 / Math.max(1, w0)).toFixed(1)} 倍）`);
         if (w1 < w0 * 1.5) { allOk = false; lines.push('✗ 沒有放大成功'); }
@@ -1307,8 +1307,8 @@ async function scenarioPro(run: string) {
         const fl = await dragSlider(sl, 60, strictCadence ? cadence : undefined,
           replay?.capture || view ? async phase => {
             replay?.capture?.(phase, name);
-            if (view && phase === 'held') sliderGrab = await heldGrab(`${sliderKey}-held`, st);
-            if (view && phase === 'settled' && sliderGrab) sliderGrab = await heldGrab(`${sliderKey}-settled`, st);
+            if (view && phase === 'held') sliderGrab = await heldGrab(`${sliderKey}-held`, st, true);
+            if (view && phase === 'settled' && sliderGrab) sliderGrab = await heldGrab(`${sliderKey}-settled`, st, true);
           } : undefined);
         if (view && sliderGrab) { heldRuns++; if (!await heldDiff(`拖${name}`, sliderKey, lines)) allOk = heldOk = false; }
         if (strictCadence && audit?.workerTune) cadence.first = audit.firstDraw ? audit.firstDraw - pressed : Infinity;

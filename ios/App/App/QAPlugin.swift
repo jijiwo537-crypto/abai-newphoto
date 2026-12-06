@@ -197,14 +197,35 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func screenGrab(_ call: CAPPluginCall) {
         guard let key = call.getString("key") else { call.reject("缺 key"); return }
+        /* stable：每 150ms 截一次，直到連續兩張幾乎一樣（畫面追上手指了）或 4 秒到。模擬器一格可能要 1 秒，不等的話「按著」那張還是舊畫面 */
+        let stable = call.getBool("stable") ?? false
+        let started = Date()
+        func attempt(_ prev: [UInt8]?) {
+            grabOnce(call, key) { px in
+                guard let px = px else { return }   // 已經 reject
+                guard stable else { call.resolve(["w": Self.grabs[key]?.w ?? 0, "h": Self.grabs[key]?.h ?? 0, "waited": 0]); return }
+                var same = false
+                if let p = prev, p.count == px.count {
+                    var d = 0; for i in stride(from: 0, to: px.count, by: 4) { d += abs(Int(px[i]) - Int(p[i])) + abs(Int(px[i+1]) - Int(p[i+1])) + abs(Int(px[i+2]) - Int(p[i+2])) }
+                    same = Double(d) / Double(px.count / 4 * 3) < 0.05
+                }
+                let waited = Date().timeIntervalSince(started)
+                if same || waited > 4 { call.resolve(["w": Self.grabs[key]?.w ?? 0, "h": Self.grabs[key]?.h ?? 0, "waited": Int(waited * 1000)]); return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { attempt(px) }
+            }
+        }
+        attempt(nil)
+    }
+
+    private func grabOnce(_ call: CAPPluginCall, _ key: String, _ done: @escaping ([UInt8]?) -> Void) {
         DispatchQueue.main.async {
-            guard let win = self.bridge?.webView?.window else { call.reject("沒有視窗"); return }
+            guard let win = self.bridge?.webView?.window else { call.reject("沒有視窗"); done(nil); return }
             let full = win.bounds
             var r = CGRect(x: call.getDouble("x") ?? 0, y: call.getDouble("y") ?? 0, width: call.getDouble("w") ?? Double(full.width), height: call.getDouble("h") ?? Double(full.height))
             // 網頁座標（CSS px）以 webView 為原點
             if let wv = self.bridge?.webView { r = wv.convert(r, to: win) }
             r = r.intersection(full)
-            guard r.width >= 4, r.height >= 4 else { call.reject("範圍太小"); return }
+            guard r.width >= 4, r.height >= 4 else { call.reject("範圍太小"); done(nil); return }
             let scale = min(1, 360 / max(r.width, r.height)) * 1.0
             let w = max(4, Int((r.width * scale).rounded())), h = max(4, Int((r.height * scale).rounded()))
             let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = true; fmt.preferredRange = .standard
@@ -212,16 +233,16 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 let s = CGFloat(w) / r.width
                 win.drawHierarchy(in: CGRect(x: -r.minX * s, y: -r.minY * s, width: full.width * s, height: full.height * s), afterScreenUpdates: false)
             }
-            guard let cg = img.cgImage else { call.reject("截圖失敗"); return }
+            guard let cg = img.cgImage else { call.reject("截圖失敗"); done(nil); return }
             var px = [UInt8](repeating: 0, count: w * h * 4)
             let ok: Bool = px.withUnsafeMutableBytes { buf in
                 guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
                                           space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
                 ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h)); return true
             }
-            guard ok else { call.reject("轉換失敗"); return }
+            guard ok else { call.reject("轉換失敗"); done(nil); return }
             Self.grabs[key] = (w, h, px)
-            call.resolve(["w": w, "h": h])
+            done(px)
         }
     }
 
