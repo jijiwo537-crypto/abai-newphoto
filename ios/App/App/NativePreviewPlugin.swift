@@ -205,13 +205,11 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         if let path = call.getString("path"), path != loadedPath, let url = ABAIImageCore.fileURL(from: path) {
             loadedPath = path
-            let hdr = false   // 一律用照片的一般亮度那一張（不展開 HDR 增益圖），見上面 EDR 的說明
-            /* 只解到畫面需要的大小（再多留一點縮放空間），HDR 照片則交給 Core Image 延遲解碼 */
+            /* 一律用照片的一般亮度那一張（不展開 HDR 增益圖，使用者規定），只解到畫面需要的大小（再多留一點縮放空間） */
             let need = Int(max(v.bounds.width, v.bounds.height) * UIScreen.main.scale * 1.5)
             loadQueue.async {
                 var img: CIImage?
-                if hdr { img = ABAIImageCore.ciImage(url, expandHDR: true) }
-                if img == nil, let cg = ABAIImageCore.downsample(url, maxPixel: max(1024, need)) { img = CIImage(cgImage: cg) }
+                if let cg = ABAIImageCore.downsample(url, maxPixel: max(1024, need)) { img = CIImage(cgImage: cg) }
                 DispatchQueue.main.async { if self.loadedPath == path { self.view?.source = img } }
             }
         } else {

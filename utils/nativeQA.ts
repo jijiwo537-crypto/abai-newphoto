@@ -34,7 +34,7 @@ async function waitFor<T>(fn: () => T | null | undefined | false, ms: number, wh
 import { gpuTraceMB, gpuTraceTop } from './qaGpuTrace';
 /** 測試規則版本：改到「某項測試怎麼做、怎麼判定」時加一（聰明略過的指紋會跟著變，所有項目重跑一次）。
     只是加量測、改回報文字就不要動它（見 vite.config.ts 的 qaFingerprints） */
-export const QA_RULES_VERSION = 12;
+export const QA_RULES_VERSION = 13;
 /** 這一版只跑這幾項（找閃退原因用）；過了 until 自動恢復整套 */
 const QA_FOCUS: { only: string[]; until: string } = { only: [], until: '2026-12-06T00:00:00+08:00' };
 const crumb = (s: string) => { void import('./stability').then(m => m.stabilityCrumb(s)).catch(() => {}); return s; };
@@ -626,27 +626,34 @@ function canvasRetention(before: ReturnType<typeof canvasSnapshot>) {
  * 沒對應到工具的項目（相機、影片、原生比對…）一律照跑。要強制全跑：執行編號後面加 :all。 */
 const PASSED_KEY = 'abaiqa:passed';
 const PASS_TTL = 14 * 24 * 3600 * 1000;
-const QA_TOOL_OF: [RegExp, string[]][] = [
-  [/^(deepEditCollage|editCollage|tuneEditCollage)/, ['components/ImageEditor.tsx', 'components/CollageTool.tsx']],
-  [/^(deepEdit|deepBatch)$/, ['components/ImageEditor.tsx']],
-  [/^deepBeauty$/, ['components/BeautyStudio.tsx']],
-  [/^deepMatch$/, ['components/ColorMatchStudio.tsx']],
-  [/^(collage|tuneCollage|fxAfterTuneCollage|deepCollage|rawAndVideoStress-collage)/, ['components/CollageTool.tsx']],
-  [/^(layout|deepLayout|rawAndVideoStress-draft)/, ['components/GridLayoutTool.tsx']],
+const PASS_TTL_STABLE = 30 * 24 * 3600 * 1000;
+/* 每個項目看哪些程式（網頁工具一路 import 到的全部＋原生分組，見 vite.config.ts 的 NATIVE_GROUPS）。
+   12/6：相機、影片、真實 RAW、原生比對也都有對應（以前沒對應的一律照跑）；原生改動只讓用到那一組的項目重跑 */
+const C = 'components/', CORE = ['core'];
+const QA_TOOL_OF: [RegExp, string[], string[]][] = [
+  [/^(deepEditCollage|editCollage|tuneEditCollage|nativeCollageLayer)/, [C + 'ImageEditor.tsx', C + 'CollageTool.tsx'], ['core', 'layer']],
+  [/^(deepEdit|deepBatch|edit48|editOpticNative|batch20|editorHotspots|realRaw|nativeParity)/, [C + 'ImageEditor.tsx'], CORE],
+  [/^deepBeauty$/, [C + 'BeautyStudio.tsx'], CORE],
+  [/^deepMatch$/, [C + 'ColorMatchStudio.tsx'], CORE],
+  [/^art$/, [C + 'ArtStudio.tsx'], CORE],
+  [/^dot$/, [C + 'DotArtStudio.tsx'], CORE],
+  [/^camera$/, [C + 'CameraInterface.tsx'], ['core', 'camera']],
+  [/^(collage|tuneCollage|fxAfterTuneCollage|deepCollage|rawAndVideoStress-collage|video$|realVideoCollage|nativeComposeAudit|globalTileAudit)/, [C + 'CollageTool.tsx'], ['core', 'video']],
+  [/^(layout|deepLayout|rawAndVideoStress-draft|realVideoLayout)/, [C + 'GridLayoutTool.tsx'], ['core', 'video']],
 ];
-let qaPrints: { global: string; tools: Record<string, string> } | null | undefined;
+let qaPrints: { global: string; tools: Record<string, string>; native?: Record<string, string> } | null | undefined;
 async function qaFingerprintOf(id: string): Promise<string | null> {
   if (qaPrints === undefined) {
     try { const r = await fetch('./qa-fingerprints.json', { cache: 'no-store' }); qaPrints = r.ok ? await r.json() : null; } catch { qaPrints = null; }
   }
-  const tools = QA_TOOL_OF.find(([re]) => re.test(id))?.[1];
-  if (!qaPrints || !tools) return null;
-  const parts = tools.map(t => qaPrints!.tools[t]);
+  const map = QA_TOOL_OF.find(([re]) => re.test(id));
+  if (!qaPrints || !map || !qaPrints.native) return null;
+  const parts = map[1].map(t => qaPrints!.tools[t]);
   if (parts.some(x => !x)) return null;
-  return [qaPrints.global, ...parts, navigator.userAgent].join('|');
+  return [qaPrints.global, ...parts, ...map[2].map(g => `${g}:${qaPrints!.native![g] ?? '-'}`), navigator.userAgent].join('|');
 }
-const passedLoad = (): Record<string, { fp: string; at: number }> => { try { return JSON.parse(localStorage.getItem(PASSED_KEY) || '{}') || {}; } catch { return {}; } };
-const passedSave = (m: Record<string, { fp: string; at: number }>) => { try { localStorage.setItem(PASSED_KEY, JSON.stringify(m)); } catch { /* 存不了就下次全跑 */ } };
+const passedLoad = (): Record<string, { fp: string; at: number; streak?: number }> => { try { return JSON.parse(localStorage.getItem(PASSED_KEY) || '{}') || {}; } catch { return {}; } };
+const passedSave = (m: Record<string, { fp: string; at: number; streak?: number }>) => { try { localStorage.setItem(PASSED_KEY, JSON.stringify(m)); } catch { /* 存不了就下次全跑 */ } };
 
 async function scenarioPro(run: string) {
   trackCanvases();
@@ -1305,12 +1312,13 @@ async function scenarioPro(run: string) {
         const pressed = performance.now();
         const sliderKey = `slider-${name}-${Date.now() % 100000}`; let sliderGrab = false;
         const fl = await dragSlider(sl, 60, strictCadence ? cadence : undefined,
-          replay?.capture || view ? async phase => {
+          /* 12/6：不只放大的項目，每個拖滑桿的流暢度項目都順便比「按著 vs 放手」（正確性，不只順不順） */
+          async phase => {
             replay?.capture?.(phase, name);
-            if (view && phase === 'held') sliderGrab = await heldGrab(`${sliderKey}-held`, st, true);
-            if (view && phase === 'settled' && sliderGrab) sliderGrab = await heldGrab(`${sliderKey}-settled`, st, true);
-          } : undefined);
-        if (view && sliderGrab) { heldRuns++; if (!await heldDiff(`拖${name}`, sliderKey, lines)) allOk = heldOk = false; }
+            if (phase === 'held') sliderGrab = await heldGrab(`${sliderKey}-held`, st, true);
+            if (phase === 'settled' && sliderGrab) sliderGrab = await heldGrab(`${sliderKey}-settled`, st, true);
+          });
+        if (sliderGrab) { heldRuns++; if (!await heldDiff(`拖${name}`, sliderKey, lines)) allOk = heldOk = false; }
         if (strictCadence && audit?.workerTune) cadence.first = audit.firstDraw ? audit.firstDraw - pressed : Infinity;
         const shown = q.frames - f0, bakes = (q.bakes as number[]).slice(b0).sort((a, b) => a - b);
         // 套了整體濾鏡時：每一格「重拼整張」跟「套整體濾鏡」各花多久（決定要優化哪一段）
@@ -2011,7 +2019,8 @@ async function scenarioPro(run: string) {
     const fp = smartSkip ? await qaFingerprintOf(step.id) : null;
     if (fp) {
       const prev = passedLoad()[step.id];
-      if (prev && prev.fp === fp && Date.now() - prev.at < PASS_TTL) {
+      /* 連續乾淨通過 3 次以上的項目：有效期 30 天（一直沒問題的不用常跑）；其他 14 天 */
+      if (prev && prev.fp === fp && Date.now() - prev.at < ((prev.streak ?? 1) >= 3 ? PASS_TTL_STABLE : PASS_TTL)) {
         const days = Math.max(0, Math.round((Date.now() - prev.at) / 86400000));
         st.results.push({ round, id: step.id, name: step.name, ok: true, skipped: true, sec: 0, detail: `略過：相關程式、原生程式、測試本身都跟上次乾淨通過時一樣（${days} 天前）` });
         proSave(st);
@@ -2055,7 +2064,8 @@ async function scenarioPro(run: string) {
       const flowsOk = (r.extra || []).every(x => x.ok);
       const m = passedLoad();
       const fpNow = await qaFingerprintOf(step.id);
-      if (fpNow && r.ok && !r.skipped && flowsOk && canvasPeak <= 400) m[step.id] = { fp: fpNow, at: Date.now() };
+      /* streak：連續乾淨通過幾次（換了版本也累計；沒過就歸零＝刪掉） */
+      if (fpNow && r.ok && !r.skipped && flowsOk && canvasPeak <= 400) m[step.id] = { fp: fpNow, at: Date.now(), streak: (m[step.id]?.streak ?? 0) + 1 };
       else delete m[step.id];
       passedSave(m);
     }

@@ -13,6 +13,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # SDR 守門（不准 HDR 超亮，使用者規定）：純程式碼檢查，幾秒
+      - run: node tests/regression/sdr-guard.mjs
       - run: npm ci --no-audit --no-fund
       - run: npm i --no-save playwright@1.56.1 && npx playwright install --with-deps chromium
       - run: (npx vite --port 4321 --host 127.0.0.1 > vite.log 2>&1 &) ; until curl -s -o /dev/null http://127.0.0.1:4321/; do sleep 1; done

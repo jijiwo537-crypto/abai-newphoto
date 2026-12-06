@@ -22,6 +22,13 @@
 | P4 | 創意拼圖：原生照片層 | 同 P3；網頁只畫貼圖／文字／框 |
 | P5 | 每個功能只留一條正式路線 | 網頁版變成只在原生失敗時的後備；消滅「網頁↔原生切換」造成的畫面變化 |
 | P6 | 16-bit 預覽 | 預覽與存檔同精度（目前預覽 8-bit、存檔 16-bit，漸層可能不同） |
+### 專業測試規則（12/6 使用者：「要能驗證一切，但聰明地減少步驟，一直沒問題的就不用跑」）
+- 指紋分組（`vite.config.ts` 的 `NATIVE_GROUPS`、`utils/nativeQA.ts` 的 `QA_TOOL_OF`）：每個項目只看「它的網頁工具一路 import 到的程式＋它用到的原生分組（core／camera／video／layer）」。
+  QAPlugin.swift（測試本身）不算；改了測試方法要把 `QA_RULES_VERSION` 加一（現在 13）。相機、影片、真實 RAW、原生比對也都有對應，可以被略過。
+- 連續乾淨通過 ≥3 次的項目，略過有效期 30 天（其他 14 天）；沒過／閃退就歸零。
+- 正確性：每個拖滑桿的流暢度項目都順便比「按著 vs 放手」（`heldGrab/heldDiff`），不只放大的。
+- 不用手機跑的規則改成 CI 守門：`tests/regression/sdr-guard.mjs`（不開 EDR、不寫增益圖、styles.css 的 dynamic-range-limit、影片 BT.709），每次推送幾秒跑完。新增規則類的檢查優先放這裡。
+
 ### P3／P4 設計（12/6 調查結果，照這個做）
 - 現況：拼圖（簡易拼圖＝`CollageTool` 的 simple 模式，跟創意拼圖同一套引擎）的**預覽和存檔都由網頁畫**；存檔只是一塊一塊畫完交給原生拼接編碼（`exportTiled`）。
   所以 P3 不是「接個開關」，而是把「照片那一層」的合成搬到 Swift。版面計算（格子位置、裁切）不用搬：網頁算好傳過去（幾個數字，很便宜）。
@@ -43,7 +50,7 @@
 |---|---|---|
 | A. 放大／手勢中畫面一致（不能突然變） | 放大拖滑桿 ✅、捏合（特效）✅、捏合（只有濾鏡）✅、放大拖單張＋空間特效 ✅（12/6：guided 的 D 改用這一格新拼的 `src`，以前用舊的 comp.canvas 所以變暗；本機按著 vs 放手平均差 9.73→0.02；實機每格速度待量）、全部待實機驗收 | 85% |
 | B. 原生照片層（P3～P6） | P3 第一段 ✅ 寫好（預設關閉）：`NativeCollageLayerPlugin.swift`（Metal 在 WebView 底下，Core Image 從原圖畫到螢幕解析度）＋`utils/nativeCollageLayer.ts`（`paintPhotoRegion` 經 `globalThis.__abaiPhotoCellSink` 把格子挖空、記下位置；原生第一次畫好才開始挖空；每格檢查主畫布位置跟著移動）。只接簡易拼圖＋完全沒調整的作品；開關 localStorage `abaiNativeCollage=1`。測試項目 `nativeCollageLayer`（網頁 vs 原生截圖比對＋原生層捏合按著 vs 放手）。下一段：單張色表、整體色表、整體特效、創意拼圖 | 15% |
-| C. 測試基礎（P1～P2） | golden 檢查修好 ✅；P2 第一版 ✅（推送時模擬器跑 `pro-1-heldci:tuneEditCollageZoom`，只判按著 vs 放手）；P1 第一版 ✅（`QAPlugin.screenGrab/screenDiff` 用 `drawHierarchy` 截整個視窗＝含原生層；`nativeQA.ts` 的 `heldGrab/heldDiff` 接在 5 個「放大後」流暢度項目的捏合與每個滑桿；門檻區塊最大 ≤8、平均 ≤1.5；PNG 存 Documents/qa-held）。待：實機第一次跑看數字、加到創意拼圖與平移手勢 | 55% |
+| C. 測試基礎（P1～P2，含 12/6 專業測試聰明略過改版、SDR 守門） | golden 檢查修好 ✅；P2 第一版 ✅（推送時模擬器跑 `pro-1-heldci:tuneEditCollageZoom`，只判按著 vs 放手）；P1 第一版 ✅（`QAPlugin.screenGrab/screenDiff` 用 `drawHierarchy` 截整個視窗＝含原生層；`nativeQA.ts` 的 `heldGrab/heldDiff` 接在 5 個「放大後」流暢度項目的捏合與每個滑桿；門檻區塊最大 ≤8、平均 ≤1.5；PNG 存 Documents/qa-held）。待：實機第一次跑看數字、加平移手勢 | 75% |
 | D. 穩定性（閃退） | 捏合閃退已修（不每格重配 GPU）、三張 RAW 點特效失敗待紀錄 | 80% |
 | E. 流暢度 | 拼圖滑桿、修圖 F7／F8 達標；放大拖單張一格 87ms 待 P3 根治 | 75% |
 | F. 貼圖／介面 | 外框→空心、六個空心對話框（輪廓合併）✅，待實機看 | 95% |

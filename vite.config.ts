@@ -34,7 +34,17 @@ const mediapipeWasm = () => {
    任何一個字有改，指紋就不同；指紋沒變而且上次乾淨通過的項目，專業測試才會略過（見 utils/nativeQA.ts）。 */
 const qaFingerprints = () => {
   const root = __dirname;
-  const ENTRIES = ['components/ImageEditor.tsx', 'components/CollageTool.tsx', 'components/GridLayoutTool.tsx', 'components/BeautyStudio.tsx', 'components/ColorMatchStudio.tsx'];
+  const ENTRIES = ['components/ImageEditor.tsx', 'components/CollageTool.tsx', 'components/GridLayoutTool.tsx', 'components/BeautyStudio.tsx', 'components/ColorMatchStudio.tsx',
+    'components/ArtStudio.tsx', 'components/DotArtStudio.tsx', 'components/CameraInterface.tsx'];
+  /* 原生程式分組（12/6）：每個測試項目只看跟它有關的那幾組，改相機不會讓拼圖重跑。QAPlugin（測試本身）不算：改測試方法時加 QA_RULES_VERSION。
+     沒列到的 Swift 檔都算 core（照片引擎、外掛註冊、穩定性…），幾乎所有項目都看 core */
+  const NATIVE_GROUPS: Record<string, RegExp> = {
+    qa: /^QAPlugin\.swift$/,
+    camera: /^(NativeCameraPlugin|ABAICameraFx|ABAIDateStamp)\.swift$/,
+    video: /^(VideoWriterPlugin|ABAIVideoCompositor)\.swift$/,
+    layer: /^NativeCollageLayerPlugin\.swift$/,
+    jsc: /^(ABAICollage\w*|ABAICanvas\w*|ABAIGLHost|ABAICore|ABAIFont\w*|ABAIPattern|ABAISVGPath|ABAILayoutTemplates|ABAIMaskSelection|ABAIColorPicker)\.swift$/,
+  };
   const GLOBAL = ['App.tsx', 'index.tsx', 'components/HomePage.tsx', 'utils/nativeBridge.ts', 'package-lock.json', 'index.html', 'styles.css'];
   const fileHash = (f: string) => { try { return crypto.createHash('sha1').update(fs.readFileSync(f)).digest('hex'); } catch { return 'missing'; } };
   const walk = (d: string, out: string[]) => { if (!fs.existsSync(d)) return out; for (const n of fs.readdirSync(d)) { const f = path.join(d, n); const st = fs.statSync(f); if (st.isDirectory()) walk(f, out); else if (/\.(swift|m|h|metal|plist)$/.test(n)) out.push(f); } return out; };
@@ -58,7 +68,16 @@ const qaFingerprints = () => {
          改到「測試怎麼做、怎麼判定」時，把 nativeQA.ts 裡的 QA_RULES_VERSION 加一，全部項目就會重跑 */
       const rules = (fs.readFileSync(path.join(root, 'utils/nativeQA.ts'), 'utf8').match(/QA_RULES_VERSION\s*=\s*(\d+)/) || [])[1] || 'none';
       h.update('qa-rules' + rules);
-      for (const f of walk(path.join(root, 'ios'), []).sort()) h.update(path.relative(root, f) + fileHash(f));
+      /* 原生程式不再整包算進共用指紋：分組另外算（見 NATIVE_GROUPS），每個項目只看它用到的組 */
+      const groups: Record<string, ReturnType<typeof crypto.createHash>> = {};
+      for (const f of walk(path.join(root, 'ios'), []).sort()) {
+        const name = path.basename(f);
+        const g = Object.keys(NATIVE_GROUPS).find(k => NATIVE_GROUPS[k].test(name)) ?? 'core';
+        if (g === 'qa') continue;
+        (groups[g] ??= crypto.createHash('sha1')).update(path.relative(root, f) + fileHash(f));
+      }
+      const native: Record<string, string> = {};
+      for (const [k, v] of Object.entries(groups)) native[k] = v.digest('hex').slice(0, 16);
       const tools: Record<string, string> = {};
       for (const e of ENTRIES) {
         const abs = path.join(root, e);
@@ -67,7 +86,7 @@ const qaFingerprints = () => {
         for (const f of closure(abs)) t.update(path.relative(root, f) + fileHash(f));
         tools[e] = t.digest('hex').slice(0, 16);
       }
-      this.emitFile({ type: 'asset', fileName: 'qa-fingerprints.json', source: JSON.stringify({ global: h.digest('hex').slice(0, 16), tools }) });
+      this.emitFile({ type: 'asset', fileName: 'qa-fingerprints.json', source: JSON.stringify({ global: h.digest('hex').slice(0, 16), tools, native }) });
     },
   };
 };
