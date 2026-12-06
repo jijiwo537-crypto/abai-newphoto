@@ -1576,6 +1576,9 @@ async function scenarioPro(run: string) {
           const key = `layer-${label}-${Date.now() % 100000}`;
           if (!await heldGrab(`${key}-held`, st, true)) { lines.push(`（${label}：截不到圖）`); return; }
           setFlag(true); repaint(); await sleep(2500); repaint(); await sleep(600);
+          /* 等原生真的畫完網頁送的最新那一版才截圖（模擬器上原生慢的時候會截到上一版：12/6 CI「送了第 2 版、原生才畫到第 0 版」） */
+          for (let w = 0; w < 50; w++) { const ls = (window as any).__abaiLayerState; if (ls && ls.ready && ls.drawn >= ls.gen) break; await sleep(100); }
+          await sleep(200);
           if (!await heldGrab(`${key}-settled`, st, true)) { lines.push(`（${label}：截不到圖）`); return; }
           if (!await heldDiff(`${label}：網頁 vs 原生`, key, lines)) { ok = false; lines.push(`底色：${(window as any).__abaiLayerBacks ?? '（沒記到）'}；狀態：${JSON.stringify((window as any).__abaiLayerState ?? null)}`); }
         };

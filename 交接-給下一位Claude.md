@@ -61,7 +61,7 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 |---|---|---|---|
 | P1 | 實機專業測試：每個手勢自動比「按著時」和「放手後」的截圖 | ✅ 第一版。`QAPlugin.screenGrab/screenDiff` 截整個視窗（含原生層），`nativeQA.ts` 的 `heldGrab/heldDiff` 接在每個拖滑桿和捏合。門檻：區塊最大 ≤8、平均 ≤1.5。差異圖 PNG 存在手機 `Documents/qa-held`。**待做：實機第一次跑看數字；加「平移」手勢** | 80% |
 | P2 | iOS 模擬器 CI 跑同一套比對 | ✅ 推送時 `ios.yml` 跑 `pro-1-heldci:tuneEditCollageZoom,nativeCollageLayer`。`heldci` 模式只判按著 vs 放手，不判流暢度（模擬器太慢）。5 個放大項目共 20 次比對全過 | 90% |
-| P3 | 簡易拼圖（編輯裡的拼圖）原生照片層 | 第一段完成、模擬器比對全過，預設關閉。**第二段（單張濾鏡＋調節）程式完成**：`nativeCollageLayer.ts` 的 `cubeFor` 烤 33³ 色表，經 `update({cubes})` 送給原生，原生 `ABAIImageCore.apply(cube:)` 套在原圖上；有特效、構圖、濾鏡還沒下載好的格子仍由網頁畫。測試 `nativeCollageLayer` 加了「放大 3 倍＋濾鏡調節」（`__abaiCollageSetPhotoFx`），等模擬器 CI 結果 | 40% |
+| P3 | 簡易拼圖（編輯裡的拼圖）原生照片層 | 第一段完成、模擬器比對全過，預設關閉。**第二段（單張濾鏡＋調節）程式完成**：`nativeCollageLayer.ts` 的 `cubeFor` 烤 33³ 色表，經 `update({cubes})` 送給原生，原生 `ABAIImageCore.apply(cube:)` 套在原圖上；有特效、構圖、濾鏡還沒下載好的格子仍由網頁畫。測試 `nativeCollageLayer` 加了「放大 3 倍＋濾鏡調節」（`__abaiCollageSetPhotoFx`）：**模擬器通過（平均 0.61、區塊最大 4.3）**。另外「一般大小」時好時壞的原因找到了：截圖時原生還沒畫完網頁送的最新版（drawn 0 < gen 2），測試已改成等 `drawn ≥ gen` 再截 | 45% |
 | P4 | 創意拼圖原生照片層 | 未開始（跟 P3 同一套引擎，P3 做完大部分直接適用） | 0% |
 | P5 | 每個功能只留一條正式路線（網頁版只當原生失敗時的後備；存檔也用同一個原生合成，預覽＝成品） | 未開始 | 0% |
 | P6 | 16 位元預覽（預覽和存檔同精度） | 未開始；原生層已用 16 位元浮點，P3／P4 完成就自然達成 | 0% |
