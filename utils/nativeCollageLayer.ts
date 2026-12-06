@@ -23,6 +23,7 @@ interface LayerApi {
     spatial?: SpatialMsg; spatialOff?: boolean }): Promise<void>;
   hide(): Promise<void>;
   addListener(ev: 'drawn', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
+  addListener(ev: 'drawError', cb: (d: { generation: number; error: string }) => void): Promise<{ remove(): void }>;
 }
 /** 都是 WebView 的 CSS 點 */
 export type LayerCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string; optics?: Record<string, number>; seam?: { g: number; ex: number; ey: number; ew: number; eh: number; el: number; et: number; er: number; eb: number } };
@@ -115,7 +116,7 @@ export function nativeCollageLayerWanted(): boolean {
 type Sink = { canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean };
 let sink: Sink | null = null;
 /** 給專業測試看的狀態：收到幾格、幾格沒有原生路徑、挖空幾格、送幾次、原生畫好第幾版 */
-const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '' };
+const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '' };
 (globalThis as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
 const geoed = (photo: RegionPhoto) => {
@@ -282,6 +283,8 @@ export class NativeCollageLayer {
         /* 原生第一次真的畫出來了：網頁才開始挖空（重畫一次） */
         if (!this.ready && this.shown) { this.ready = true; diag.ready = true; this.onReady(); }
       }).catch(() => null);
+      /* 原生畫失敗（合成或 GPU 錯誤）：記下來給專業測試看（不算畫好） */
+      void api.addListener('drawError', d => { diag.errors++; diag.lastError = `第 ${d.generation} 版：${d.error}`; }).catch(() => null);
       return true;
     })();
   }

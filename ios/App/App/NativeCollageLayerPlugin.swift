@@ -102,6 +102,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     private let loadQueue = DispatchQueue(label: "abai.collagelayer.load", qos: .userInitiated)
     /// 畫好一格就回報（網頁等到原生真的畫出來才把格子挖空，不會閃一下黑）
     var onDrawn: ((Int) -> Void)?
+    var onError: ((Int, String) -> Void)?
     var generation = 0
 
     static func make() -> ABAICollageLayerView? {
@@ -268,9 +269,19 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         let dest = CIRenderDestination(width: Int(ds.width), height: Int(ds.height), pixelFormat: colorPixelFormat,
                                        commandBuffer: buffer, mtlTextureProvider: { drawable.texture })
         dest.colorSpace = ABAIImageCore.linearP3
-        _ = try? ciContext.startTask(toRender: out, to: dest)
+        /* 12/7 CI：原生回報「畫好了」但畫面全空（合成那一步失敗、畫面留透明）。失敗就回報原因、不算畫好（網頁就不會挖空） */
+        var err = ""
+        do { _ = try ciContext.startTask(toRender: out, to: dest) } catch { err = "合成：\(error)" }
         let gen = generation
-        if ready { buffer.addScheduledHandler { [weak self] _ in DispatchQueue.main.async { self?.onDrawn?(gen) } } }
+        if !err.isEmpty { let e = err; DispatchQueue.main.async { [weak self] in self?.onError?(gen, e) } }
+        else {
+            buffer.addCompletedHandler { [weak self] b in
+                let failed = b.status == .error ? "GPU：\(b.error.map { String(describing: $0) } ?? "不明")" : ""
+                DispatchQueue.main.async {
+                    if !failed.isEmpty { self?.onError?(gen, failed) } else if ready { self?.onDrawn?(gen) }
+                }
+            }
+        }
         buffer.present(drawable)
         buffer.commit()
     }
@@ -299,6 +310,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 v.frame = web.frame
                 parent.insertSubview(v, belowSubview: web)
                 v.onDrawn = { [weak self] gen in self?.notifyListeners("drawn", data: ["generation": gen]) }
+                v.onError = { [weak self] gen, e in self?.notifyListeners("drawError", data: ["generation": gen, "error": String(e.prefix(300))]) }
                 self.view = v
                 self.memoryObserver = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
                     self?.view?.purge(); self?.view?.setNeedsDisplay()
