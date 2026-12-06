@@ -71,9 +71,11 @@ test('dirty LUT uploads preserve the canvas colour space and fall back to a full
     markSourceDirtyRect(photo, { x: 2, y: 1, w: 4, h: 3 });
     assert.equal(gpu.setSourceImage(photo, 8, 6), true);
     assert.deepEqual(requestedSpaces, ['display-p3', 'srgb']);
-    assert.equal(partialUploads.length, 1);
-    assert.equal(fullUploads.length, 2);
-    assert.equal(fullUploads.at(-1).at(-1), photo);
+    // Same-size full re-upload updates the existing texture in place (no GPU reallocation).
+    assert.equal(fullUploads.length, 1);
+    assert.equal(partialUploads.length, 2);
+    assert.deepEqual(partialUploads.at(-1).slice(2, 4), [0, 0]);
+    assert.equal(partialUploads.at(-1).at(-1), photo);
     assert.deepEqual(pixelStore.at(-1), [gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.BROWSER_DEFAULT_WEBGL]);
   } finally {
     if (originalDocument === undefined) delete globalThis.document;
