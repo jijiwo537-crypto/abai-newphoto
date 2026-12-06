@@ -21,7 +21,7 @@ export const PATTERN_ORDER: string[] = [
 
 export const SHAPE_SECTIONS = [
   ['solid', '實心'],
-  ['outline', '外框'],
+  ['outline', '空心'],
   ['burst', '星芒'],
   ['grid', '網格'],
   ['line', '線條'],
@@ -56,7 +56,8 @@ export const SHAPE_ORDER: Record<ShapeSection, string[]> = {
     'fancy-grid-f', 'fancy-polka-f', 'fancy-boxrandom-f', 'fancy-wand-f', 'fancy-mobile-f', 'fancy-constellation-f',
   ],
   score: ['score-glow-f', 'score-wave-f', 'score-line-f', 'score-arch-f', 'score-float-f', 'score-ribbon-f'],
-  bubble: ['bubble-v-f', 'bubble-f', 'bubble-pill-f', 'bubble-rect-f', 'bubble-think-f', 'bubble-cloud-f'],
+  bubble: ['bubble-v-f', 'bubble-f', 'bubble-pill-f', 'bubble-rect-f', 'bubble-think-f', 'bubble-cloud-f',
+    'bubble-v-o', 'bubble-o', 'bubble-pill-o', 'bubble-rect-o', 'bubble-think-o', 'bubble-cloud-o'],
   puzzle: ['puzzle-2adj-f', 'puzzle-1out-f', 'puzzle-3out-f', 'puzzle-standard-f', 'puzzle-edge-f', 'puzzle-corner-f'],
   frame: ['frame-polaroid', 'mist-frame', 'mist-frame-tb', 'frame-scatter', 'frame-scatter-tb', 'frame-speed'],
   burst: [

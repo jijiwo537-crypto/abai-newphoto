@@ -158,9 +158,97 @@ export const fillTrackSquares = (ctx: CanvasRenderingContext2D, kind: string | u
   ctx.restore();
 };
 /** 外框類圖形的本體：描線（選中框再把小方塊疊上去） */
+/* 把只有 M／L／A／Z 的路徑（對話框）攤平成折線，每段不超過 step */
+const flattenSubpath = (d: string, step: number) => {
+  const t = d.match(/[MLAZ]|-?[\d.]+(?:e-?\d+)?/gi) || [];
+  const pts: [number, number][] = []; let i = 0, cx = 0, cy = 0, closed = false;
+  const num = () => parseFloat(t[i++]);
+  const lineTo = (x: number, y: number) => {
+    const n = Math.max(1, Math.ceil(Math.hypot(x - cx, y - cy) / step));
+    for (let k = 1; k <= n; k++) pts.push([cx + (x - cx) * k / n, cy + (y - cy) * k / n]);
+    cx = x; cy = y;
+  };
+  while (i < t.length) {
+    const c = t[i++].toUpperCase();
+    if (c === 'M') { cx = num(); cy = num(); pts.push([cx, cy]); }
+    else if (c === 'L') lineTo(num(), num());
+    else if (c === 'Z') closed = true;
+    else if (c === 'A') {
+      let rx = Math.abs(num()), ry = Math.abs(num()); const rot = num() * Math.PI / 180, large = num(), sweep = num(), x = num(), y = num();
+      const co = Math.cos(rot), si = Math.sin(rot);
+      const dx = (cx - x) / 2, dy = (cy - y) / 2, x1 = co * dx + si * dy, y1 = -si * dx + co * dy;
+      const lam = x1 * x1 / (rx * rx) + y1 * y1 / (ry * ry); if (lam > 1) { rx *= Math.sqrt(lam); ry *= Math.sqrt(lam); }
+      const sgn = large === sweep ? -1 : 1;
+      const num2 = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1;
+      const f = sgn * Math.sqrt(Math.max(0, num2 / (rx * rx * y1 * y1 + ry * ry * x1 * x1)));
+      const cxp = f * rx * y1 / ry, cyp = -f * ry * x1 / rx;
+      const ecx = co * cxp - si * cyp + (cx + x) / 2, ecy = si * cxp + co * cyp + (cy + y) / 2;
+      const ang = (ux: number, uy: number, vx: number, vy: number) => Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+      const th1 = ang(1, 0, (x1 - cxp) / rx, (y1 - cyp) / ry);
+      let dth = ang((x1 - cxp) / rx, (y1 - cyp) / ry, (-x1 - cxp) / rx, (-y1 - cyp) / ry);
+      if (!sweep && dth > 0) dth -= Math.PI * 2; else if (sweep && dth < 0) dth += Math.PI * 2;
+      const n = Math.max(2, Math.ceil(Math.abs(dth) * Math.max(rx, ry) / step));
+      for (let k = 1; k <= n; k++) {
+        const a = th1 + dth * k / n, ex = rx * Math.cos(a), ey = ry * Math.sin(a);
+        pts.push([ecx + co * ex - si * ey, ecy + si * ex + co * ey]);
+      }
+      cx = x; cy = y;
+    }
+  }
+  if (closed && pts.length > 1) { const [x0, y0] = pts[0]; if (Math.hypot(cx - x0, cy - y0) > 1e-6) lineTo(x0, y0); }
+  return pts;
+};
+let hitCtx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null = null;
+const bubbleOutlineCache = new Map<string, Path2D>();
+/** 空心對話框：本體、尾巴、小圓是互相重疊的幾塊，直接描線會在重疊的地方畫出裡面的線（發光也會）。
+    這裡算出整個對話框真正的外輪廓（每一塊只留「不在其他塊裡面」的那段邊，交界點用二分法找準），只描這條 */
+export const bubbleOutlinePath = (d: string, w: number, h: number): Path2D | null => {
+  const hit = bubbleOutlineCache.get(d); if (hit) return hit;
+  if (!hitCtx) {
+    try { hitCtx = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(1, 1).getContext('2d') : document.createElement('canvas').getContext('2d'); }
+    catch { hitCtx = null; }
+    if (!hitCtx) return null;
+  }
+  const g = hitCtx;
+  const subs = d.split(/(?=M)/).map(v => v.trim()).filter(Boolean);
+  const paths = subs.map(v => new Path2D(v));
+  const step = Math.max(w, h) / 400;
+  const out = new Path2D();
+  subs.forEach((sd, i) => {
+    const pts = flattenSubpath(sd, step);
+    const inside = (x: number, y: number) => paths.some((p, j) => j !== i && g.isPointInPath(p, x, y, 'nonzero'));
+    const ins = pts.map(([x, y]) => inside(x, y));
+    if (!ins.some(Boolean)) { out.addPath(new Path2D(sd)); return; }
+    const cross = (a: [number, number], b: [number, number], aIn: boolean): [number, number] => {
+      let lo = 0, hi = 1;
+      for (let k = 0; k < 20; k++) { const m = (lo + hi) / 2; const v = inside(a[0] + (b[0] - a[0]) * m, a[1] + (b[1] - a[1]) * m); if (v === aIn) lo = m; else hi = m; }
+      const m = (lo + hi) / 2; return [a[0] + (b[0] - a[0]) * m, a[1] + (b[1] - a[1]) * m];
+    };
+    // 從一個在裡面的點開始繞一圈，外面的連續幾段各成一條線
+    const n = pts.length - 1;  // 最後一點＝第一點（封閉）
+    const s0 = ins.findIndex(Boolean);
+    let open = false;
+    for (let k = 1; k <= n; k++) {
+      const a = pts[(s0 + k - 1) % n], b = pts[(s0 + k) % n], aIn = ins[(s0 + k - 1) % n], bIn = ins[(s0 + k) % n];
+      if (aIn && !bIn) { const c = cross(a, b, true); out.moveTo(c[0], c[1]); out.lineTo(b[0], b[1]); open = true; }
+      else if (!aIn && !bIn && open) out.lineTo(b[0], b[1]);
+      else if (!aIn && bIn && open) { const c = cross(a, b, false); out.lineTo(c[0], c[1]); open = false; }
+    }
+  });
+  if (bubbleOutlineCache.size > 200) bubbleOutlineCache.clear();
+  bubbleOutlineCache.set(d, out);
+  return out;
+};
+export const strokeShapePath = (ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, path: Path2D, kind: string | undefined,
+  w: number, h: number, gbw = w, gbh = h) => {
+  if (!kind || !BUBBLE_KINDS.includes(kind)) { ctx.stroke(path); return; }
+  const d = shapePathD(kind, w, h, gbw, gbh);
+  if (d.split(/(?=M)/).filter(v => v.trim()).length < 2) { ctx.stroke(path); return; }
+  ctx.stroke(bubbleOutlinePath(d, w, h) ?? path);
+};
 export const strokeOutlineBody = (ctx: CanvasRenderingContext2D, path: Path2D, kind: string | undefined, w: number, h: number, gbw = w, gbh = h,
   outline?: TrackOutline) => {
-  ctx.stroke(path);
+  strokeShapePath(ctx, path, kind, w, h, gbw, gbh);
   fillTrackSquares(ctx, kind, w, h, gbw, gbh, ctx.lineWidth, outline);
 };
 export const shapeGlowBlurs = (w: number, h: number) =>

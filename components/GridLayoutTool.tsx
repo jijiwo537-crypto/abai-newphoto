@@ -1230,8 +1230,11 @@ export const shapePickerSections = () => {
 };
 /** 「拼圖」分類（只有實心、可換顏色），形狀在 utils/puzzleShapes.ts */
 export const PUZZLE_ITEMS: ShapeItem[] = Object.keys(PUZZLE_PIECES).map(k => ({ id: `${k}-f`, kind: k, filled: true, ratio: puzzleRatio(k) }));
-/** 「對話框」分類（只有實心、可換顏色），形狀在 utils/bubbleShapes.ts */
-export const BUBBLE_ITEMS: ShapeItem[] = BUBBLE_KINDS.map(k => ({ id: `${k}-f`, kind: k, filled: true, ratio: bubbleRatio(k) }));
+/** 「對話框」分類：六個實心、六個空心（同樣的形狀，空心只畫外輪廓；都只能調顏色、發光），形狀在 utils/bubbleShapes.ts */
+export const BUBBLE_ITEMS: ShapeItem[] = [
+  ...BUBBLE_KINDS.map(k => ({ id: `${k}-f`, kind: k, filled: true, ratio: bubbleRatio(k) })),
+  ...BUBBLE_KINDS.map(k => ({ id: `${k}-o`, kind: k, filled: false, ratio: bubbleRatio(k) })),
+];
 /** 「樂譜」分類（只有實心、可換顏色），形狀在 utils/scoreShapes.ts */
 export const SCORE_ITEMS: ShapeItem[] = SCORE_KINDS.map(k => ({ id: `${k}-f`, kind: k, filled: true, ratio: scoreRatio(k) }));
 /** 「花式排列」分類（很多個小星星排成一個整體，只有實心、可換顏色），排法在 utils/fancyShapes.ts */
@@ -1347,7 +1350,7 @@ const GLYPH_ZOOM: Record<string, number> = { star: 1.1, star8: 1.22, 'cloud-oval
  * 縮放並平移到 24×24 的正中央 —— 所以每一顆按鈕的圖案都在正中心。
  */
 /** 散落圖形邊框：多選要散在四周的圖形（至少留一種） */
-const SCATTER_SECTION_LABELS: string[] = ['實心', '外框', '星芒'];
+const SCATTER_SECTION_LABELS: string[] = ['實心', '空心', '星芒'];
 /** 跟「新增圖形」選單同一顆按鈕的樣子（同大小、同圖示），選中的是白底 */
 const ScatterKindBtn = React.memo(({ it, on, toggle }: { it: ShapeItem; on: boolean; toggle: (id: string) => void }) => (
   <button aria-label={it.id} aria-pressed={on} onClick={() => toggle(it.id)}
@@ -2612,9 +2615,11 @@ export const ShapeEditorPanel: React.FC<{
   const isLine = SPECIAL_LINE_KINDS.has(layer.shape || '');
   const isGridShape = GRID_SHAPE_KINDS.has(layer.shape || '');
   const isDoubleContour = DOUBLE_CONTOUR_SHAPE_KINDS.has(layer.shape || '');
-  const hasOutline = (!layer.shapeFilled || isLine) && !isGridShape;
+  /* 空心對話框：只給顏色、發光 */
+  const bubbleO = !layer.shapeFilled && BUBBLE_KINDS.includes(layer.shape || '');
+  const hasOutline = (!layer.shapeFilled || isLine) && !isGridShape && !bubbleO;
   const hasWidth = hasOutline || isGridShape;
-  const hasDash = !layer.shapeFilled && (!isLine || layer.shape === 'line') && layer.shape !== 'grid-plus' && !shapeHasNoDash(layer.shape);
+  const hasDash = !bubbleO && !layer.shapeFilled && (!isLine || layer.shape === 'line') && layer.shape !== 'grid-plus' && !shapeHasNoDash(layer.shape);
   const outlineShape = isOutlineShape(layer.shape === 'hole' ? 'hole' : layer.shape, !!layer.shapeFilled);
   const texChoices = shapeTexOptions(layer.shape, !!layer.shapeFilled);
   /* 星芒是一束光，描邊、紋理都不合理，不給調 */
@@ -2782,7 +2787,7 @@ export const ShapeEditorPanel: React.FC<{
             </button>
           </div>}
           {/* 樂譜不給描邊 */}
-          {!isDoubleContour && !isGridShape && !noDecor && !isBlurShape(layer.shape) && !isScoreKind(layer.shape) && <div className="flex items-center gap-3 px-2 order-2 w-full">
+          {!isDoubleContour && !isGridShape && !noDecor && !bubbleO && !isBlurShape(layer.shape) && !isScoreKind(layer.shape) && <div className="flex items-center gap-3 px-2 order-2 w-full">
             <div className="flex-1 min-w-0">
               {slider('描邊', Math.round(Math.min(strokeCapOf(layer.shape), layer.shapeStrokeW ?? 0) / strokeCapOf(layer.shape) * 100), 0, 100,
                 v => onChange({ shapeStrokeW: v / 100 * strokeCapOf(layer.shape) }))}
@@ -2804,7 +2809,7 @@ export const ShapeEditorPanel: React.FC<{
           {/* 紋理整組收在同一格：種類、顏色、滑桿全部在同一個框裡
               （跟「背景紋理」那一格同一種排法）。顏色常駐，關著也能先挑好。
               點點是一個顏色＋大小／間距；條紋是兩個顏色＋粗細／方向。 */}
-          {!isLine && !isGlint && !isGridShape && !isBlurShape(layer.shape) && texChoices.length > 0 && !shapeTexDisabled(layer.shape, !!layer.shapeFilled, layer.holeType) && (() => {
+          {!isLine && !isGlint && !isGridShape && !bubbleO && !isBlurShape(layer.shape) && texChoices.length > 0 && !shapeTexDisabled(layer.shape, !!layer.shapeFilled, layer.holeType) && (() => {
             const tex0 = texOf({ tex: layer.shapeTex, dots: layer.shapeDots });
             const tex = texChoices.some(([id]) => id === tex0) ? tex0 : 'none';
             return (
@@ -20035,7 +20040,7 @@ setFrameShapeItem(id => { const it = ADD_SHAPE_ITEMS.find(i => i.id === id); ret
 const spriteCache = new Map<string, FrameSprite>();
 export const scatterShapeItems = (): ShapeItem[] => {
   const secs = shapePickerSections();
-  return secs.filter(([label]) => ['實心', '外框', '星芒'].includes(label)).flatMap(([, items]) => items as ShapeItem[]);
+  return secs.filter(([label]) => ['實心', '空心', '星芒'].includes(label)).flatMap(([, items]) => items as ShapeItem[]);
 };
 let scatterItemMap: Map<string, any> | null = null;
 const scatterItemOf = (id: string) => {

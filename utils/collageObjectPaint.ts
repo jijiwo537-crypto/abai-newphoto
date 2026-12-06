@@ -11,7 +11,7 @@ import { drawDimmedPhoto } from './creativePhotoLayout';
 import { type PatternDirection } from './patternEntrance';
 import { isScoreKind, scoreKindOf } from './scoreShapes';
 import { fancyAlphaMask, applyFancyMask } from './fancyShapes';
-import { cornerR, isImgShaped, withImgOutline, imgShapeInk, imgShapePathIn, fillTrackSquares, isOutlineShape, isArrowShape, strokeWithTexture, stripeCountFor, compositeOutlineInk, shapeMiterLimit, shapeGlowBlurs, shapeFeatherBlur, drawFeatheredShapeBody, strokeCompositeShape, shapeSupportsFeather, SHAPE_DEFAULT_COLOR, SHAPE_FIT, measureShapeInk, SPECIAL_LINE_KINDS, stitchKindD, lineEndsOf, GRID_SHAPE_KINDS, GRID_DOT_KINDS, COMPOSITE_SHAPE_KINDS } from './gridShapePaint';
+import { strokeShapePath, cornerR, isImgShaped, withImgOutline, imgShapeInk, imgShapePathIn, fillTrackSquares, isOutlineShape, isArrowShape, strokeWithTexture, stripeCountFor, compositeOutlineInk, shapeMiterLimit, shapeGlowBlurs, shapeFeatherBlur, drawFeatheredShapeBody, strokeCompositeShape, shapeSupportsFeather, SHAPE_DEFAULT_COLOR, SHAPE_FIT, measureShapeInk, SPECIAL_LINE_KINDS, stitchKindD, lineEndsOf, GRID_SHAPE_KINDS, GRID_DOT_KINDS, COMPOSITE_SHAPE_KINDS } from './gridShapePaint';
 import { TRACK_SQUARE_KINDS, shapePathD } from './shapePaths';
 import { DEFAULT_FONT, SYMBOL_FONT, fontStack, primeCanvasFont, fontEpoch } from './fonts';
 import { drawStableText, drawGlowText, shadowOnly } from './stableText';
@@ -227,7 +227,7 @@ export const lowResShapeGlow = (ctx: CanvasRenderingContext2D, path: Path2D, sol
   g.setLineDash(dash); g.lineDashOffset = ctx.lineDashOffset;
   for (const r of rs) {
     g.shadowBlur = r * q * kk / k;
-    solid ? g.fill(path) : g.stroke(path);
+    solid ? g.fill(path) : strokeShapePath(g, path, kind, bw, bh, tbw, tbh);
     if (squares) squares()(g, kind, bw, bh, tbw, tbh);
   }
   g.shadowColor = 'transparent'; g.shadowBlur = 0; g.shadowOffsetX = 0;
