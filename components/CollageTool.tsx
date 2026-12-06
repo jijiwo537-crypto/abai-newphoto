@@ -45,7 +45,7 @@ import { StableSceneTiles, SCENE_TILE_MAX_PIXELS, type SceneWindow } from '../ut
 import {drawCoveredPhoto} from '../utils/coveredPhoto';
 import { scenePixelEdge } from '../utils/scenePixelGrid';
 import { GuidedWindowGpu, readGpuWindow } from '../utils/guidedWindowGpu';
-import { NativeCollageLayer, nativeCollageLayerWanted, type LayerSpatial } from '../utils/nativeCollageLayer';
+import { NativeCollageLayer, nativeCollageLayerWanted, splitPhotoOptics, type LayerSpatial } from '../utils/nativeCollageLayer';
 import { nativePathOf } from '../utils/nativeBridge';
 import { surfaceGl } from '../utils/fxSurfaceGl';
 import {emptyCellSeparators,SOLID_PLUS_PATH} from '../utils/photoCellChrome';
@@ -6694,7 +6694,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const creativeOk = !simple && !isVideoEl(imageState?.img) && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));
       const simpleOk = simple && !maskImageState && patternType === 'none' && !objectsRef.current.length;
       const layerOk = gColourOnly && (simpleOk || creativeOk) && !!region && nativeCollageLayerWanted() && !region.seamless && layout !== AROUND &&
-        region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx));
+        region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || (!gfx && !!splitPhotoOptics(p.fx as PhotoFx)));
       const layer = layerOk ? (nativeLayerRef.current ??= new NativeCollageLayer(() => canvasRef.current?.parentElement ?? null, () => regionPaintRef.current?.())) : nativeLayerRef.current;
       let layerSpatial: LayerSpatial | null = null;
       if (layerOk && split?.spatial && imageState && region) {

@@ -25,7 +25,42 @@ import UIKit
 import WebKit
 
 final class ABAICollageLayerView: MTKView, MTKViewDelegate {
-    struct Cell { let path: String; let rect: CGRect; let place: CGRect; var cube: String? = nil }
+    struct Cell { let path: String; let rect: CGRect; let place: CGRect; var cube: String? = nil; var optics: [String: Double]? = nil
+        /// 這張照片自己的特效（柔光／光暈／朦朧）光暈層的鍵：同一張照片、同一組色表＋特效共用
+        var opticsKey: String? { optics.map { o in path + "|" + (cube ?? "") + "|" + o.keys.sorted().map { "\($0)=\(o[$0]!)" }.joined(separator: ",") } }
+    }
+    /// 單張照片特效的光暈層（P3 第四段之二）：鍵 → 光暈層；算中的鍵
+    private var photoOptics: [String: [(image: CIImage, strength: Float, mix: Bool)]] = [:]
+    private var opticsPending: Set<String> = []
+    private let opticsQueue = DispatchQueue(label: "abai.collagelayer.photooptics", qos: .userInitiated)
+    /// 從解好的照片（已套色表）做長邊 ≤800 的 sRGB 工作複本，交給 ABAIOptics 算光暈層（跟網頁照片特效同一套 800 像素做法）
+    private func ensurePhotoOptics(_ c: Cell, source: CIImage) {
+        guard let key = c.opticsKey, let fx = c.optics, photoOptics[key] == nil, !opticsPending.contains(key) else { return }
+        opticsPending.insert(key)
+        let ctx = ciContext
+        opticsQueue.async { [weak self] in
+            let e = source.extent
+            let k = min(1, 800 / max(e.width, e.height))
+            let w = max(1, Int((e.width * k).rounded())), h = max(1, Int((e.height * k).rounded()))
+            let small = source.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+                .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
+            var px = [UInt8](repeating: 0, count: w * h * 4)
+            px.withUnsafeMutableBytes { ctx.render(small, toBitmap: $0.baseAddress!, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: ABAIImageCore.sRGB) }
+            let layers = ABAIOptics.shared.sceneLayers(fx, working: px, w, h)
+            let images: [(image: CIImage, strength: Float, mix: Bool)]? = layers?.compactMap { t in
+                CIImage(mtlTexture: t.0, options: [.colorSpace: NSNull()]).map { (image: $0, strength: t.1, mix: t.2) }
+            }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.opticsPending.remove(key)
+                if let im = images, im.count == layers?.count, !im.isEmpty {
+                    if self.photoOptics.count > 12 { self.photoOptics.removeAll() }
+                    self.photoOptics[key] = im
+                    self.setNeedsDisplay()
+                }
+            }
+        }
+    }
     /// 單張照片的濾鏡＋調節（網頁烤好的 33³ 色表，鍵 → 色表）。P3 第二段
     var cubes: [String: ABAIImageCore.Cube] = [:]
     private let commandQueue: MTLCommandQueue
@@ -84,7 +119,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { setNeedsDisplay() }
 
     /// 放掉所有解好的照片（記憶體警告、關掉時）
-    func purge() { decoded.removeAll() }
+    func purge() { decoded.removeAll(); photoOptics.removeAll() }
 
     /// 這張照片要解到多大（長邊像素）：畫面上整張照片的長邊 × 螢幕倍率，往上取到 512 的倍數（捏合時不用每格重解）
     private func wantedSide(_ c: Cell) -> Int {
@@ -158,11 +193,18 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 guard let cube = cubes[key] else { ready = false; continue }   // 色表還沒到：這格先不算畫好（網頁不會挖空）
                 src = ABAIImageCore.apply(cube: cube, to: src)
             }
-            let img = src
+            var img = src
                 .transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
                 .samplingLinear()
                 .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
                 .transformed(by: CGAffineTransform(translationX: px, y: py))
+            /* 照片自己的特效：光暈層放到整張照片在畫面上的位置，跟照片合成（算好之前這格先不算畫好） */
+            if c.optics != nil, let key = c.opticsKey {
+                guard let layers = photoOptics[key] else { ensurePhotoOptics(c, source: src); ready = false; continue }
+                let place = Spatial(key: key, layers: layers, scene: c.place)
+                guard let fxImg = Self.applyOptics(img.clampedToExtent().cropped(to: CGRect(x: px, y: py, width: c.place.width * k, height: c.place.height * k)), place, k: k, height: ds.height) else { ready = false; continue }
+                img = fxImg
+            }
             /* 格子範圍對齊到像素格（跟網頁 scenePixelEdge 一樣，共用的邊只歸一格） */
             let l = (c.rect.minX * k).rounded(), r = (c.rect.maxX * k).rounded()
             let t = (c.rect.minY * k).rounded(), b = (c.rect.maxY * k).rounded()
@@ -226,7 +268,9 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             func d(_ k: String) -> CGFloat? { (o[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
             guard let p = o["path"] as? String, let l = d("l"), let t = d("t"), let r = d("r"), let b = d("b"),
                   let ix = d("ix"), let iy = d("iy"), let iw = d("iw"), let ih = d("ih") else { return nil }
-            return .init(path: p, rect: CGRect(x: l, y: t, width: r - l, height: b - t), place: CGRect(x: ix, y: iy, width: iw, height: ih), cube: o["cube"] as? String)
+            var optics: [String: Double]? = nil
+            if let op = o["optics"] as? [String: Any] { optics = op.compactMapValues { ($0 as? NSNumber)?.doubleValue } }
+            return .init(path: p, rect: CGRect(x: l, y: t, width: r - l, height: b - t), place: CGRect(x: ix, y: iy, width: iw, height: ih), cube: o["cube"] as? String, optics: optics)
         }
         let newCubes: [(String, ABAIImageCore.Cube)] = (call.getArray("cubes") as? [[String: Any]] ?? []).compactMap { o in
             guard let k = o["key"] as? String, let n = (o["size"] as? NSNumber)?.intValue, let b = o["data"] as? String,

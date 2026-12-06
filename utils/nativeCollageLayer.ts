@@ -12,7 +12,7 @@ import { nativePlugin, nativePathOf } from './nativeBridge';
 import { punchThrough } from './nativePreview';
 import { scenePixelEdge } from './scenePixelGrid';
 import type { RegionPhoto } from './creativePhotoLayout';
-import { bakePhotoFxLut, getLoadedLut, hasPhotoFx, type PhotoFx } from './photoFx';
+import { ADJUST_KEYS, bakePhotoFxLut, getLoadedLut, hasPhotoFx, type PhotoFx } from './photoFx';
 import { supportsSceneColour } from './photoSceneColour';
 
 interface LayerApi {
@@ -23,7 +23,7 @@ interface LayerApi {
   addListener(ev: 'drawn', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
 }
 /** 都是 WebView 的 CSS 點 */
-export type LayerCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string };
+export type LayerCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string; optics?: Record<string, number> };
 /** 挖透明那幾層原本的底色（CSS 點、sRGB 0～255），外層在前 */
 type Back = { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number; ca: number };
 /** 整體特效（P3 第四段）送給原生的：work＝工作複本的鍵；data 只在這個鍵第一次送；l/t/r/b＝整張拼圖在畫面上的範圍（CSS 點） */
@@ -32,7 +32,7 @@ type SpatialMsg = { work: string; fxKey: string; fx: Record<string, number>; l: 
 export type LayerSpatial = { work: string; fx: Record<string, number>; rect: { l: number; t: number; r: number; b: number };
   working: () => { w: number; h: number; data: Uint8ClampedArray } | null };
 /** 主畫布像素座標（還沒換成畫面座標） */
-type CanvasCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string };
+type CanvasCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string; optics?: Record<string, number> };
 
 /* 單張照片的濾鏡＋調節（P3 第二段）：烤成 33³ 色表（跟網頁照片同一份 bakePhotoFxLut）交給原生，原生從原圖畫時套上。
    只接「逐點的顏色」：特效（柔光、模糊、暗角…）、構圖、還沒下載好的濾鏡照舊由網頁畫那一格 */
@@ -60,6 +60,23 @@ const identityTex = (n: number) => {
   }
   return t;
 };
+const COLOUR_KEYS = new Set(['lut', 'lutAmount', ...ADJUST_KEYS.map(([k]) => k as string)]);
+const OPTIC_KEYS = new Set(['soft', 'softThreshold', 'softRadius', 'softColor', 'fringeIntensity', 'fringeSize', 'fringeFeather', 'fringeHue', 'blur']);
+/** 單張照片的特效交給原生（P3 第四段之二，開關同整體特效 abaiNativeCollageSpatial）：柔光／光暈／朦朧剛好一種＋逐點顏色。
+ *  回傳 { colour（給色表）, optics（給原生算光暈層） }；接不了回 null */
+export function splitPhotoOptics(fx: PhotoFx | undefined): { colour: PhotoFx; optics: Record<string, number> } | null {
+  if (!fx) return null;
+  try { if (localStorage.getItem('abaiNativeCollageSpatial') !== '1') return null; } catch { return null; }
+  const colour: Record<string, unknown> = {}, optics: Record<string, number> = {};
+  for (const [k, v] of Object.entries(fx)) {
+    if (OPTIC_KEYS.has(k)) { if (typeof v === 'number') optics[k] = v; }
+    else if (COLOUR_KEYS.has(k) || !v) colour[k] = v;
+    else return null;
+  }
+  if (['soft', 'fringeIntensity', 'blur'].filter(k => (optics[k] ?? 0) > 0).length !== 1) return null;
+  if (hasPhotoFx(colour as PhotoFx) && !supportsSceneColour(colour as PhotoFx)) return null;
+  return { colour: colour as PhotoFx, optics };
+}
 function cubeFor(fx: PhotoFx): string | null | undefined {
   const photoOn = !!fx && hasPhotoFx(fx), globalOn = !!globalFx && hasPhotoFx(globalFx);
   if (!photoOn && !globalOn) return undefined;                  // 沒有顏色調整：不用色表
@@ -96,7 +113,7 @@ export function nativeCollageLayerWanted(): boolean {
 type Sink = { canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean };
 let sink: Sink | null = null;
 /** 給專業測試看的狀態：收到幾格、幾格沒有原生路徑、挖空幾格、送幾次、原生畫好第幾版 */
-const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, global: '', spatial: '' };
+const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '' };
 (globalThis as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
 /** paintPhotoRegion 透過 globalThis.__abaiPhotoCellSink 呼叫：回傳 true＝已挖空，呼叫端不要畫照片 */
@@ -110,8 +127,11 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   if (!path || m.b || m.c || m.a <= 0 || m.d <= 0 || crop.sw <= 0 || crop.sh <= 0) return false;
   const geo = (photo as { geo?: { [k: string]: unknown } }).geo;
   if (geo && Object.values(geo).some(v => typeof v === 'number' && v !== 0 && v !== 1)) return false;   // 構圖過：網頁畫
-  const cube = cubeFor(photo.fx as PhotoFx);
+  /* 照片自己有特效（柔光等一種）：沒有整體設定時交給原生（整體顏色要在照片特效之後，色表接不起來） */
+  const op = !globalFx ? splitPhotoOptics(photo.fx as PhotoFx) : null;
+  const cube = cubeFor(op ? op.colour : photo.fx as PhotoFx);
   if (cube === null) { diag.cubeNull++; return false; }
+  if (op) diag.optics++;
   if (cube) { if (globalFx && hasPhotoFx(globalFx)) diag.cubeGlobal++; else diag.cubeOwn++; }
   diag.global = globalFx ? JSON.stringify(globalFx).slice(0, 80) : '';
   const x = m.a * dx + m.e, y = m.d * dy + m.f, w = m.a * dw, h = m.d * dh;
@@ -123,7 +143,7 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   }
   if (r <= l || b <= t) return sink.punch;
   const kx = w / crop.sw, ky = h / crop.sh;
-  sink.cells.push({ path, l, t, r, b, ix: x - crop.sx * kx, iy: y - crop.sy * ky, iw: photo.width * kx, ih: photo.height * ky, cube: cube || undefined });
+  sink.cells.push({ path, l, t, r, b, ix: x - crop.sx * kx, iy: y - crop.sy * ky, iw: photo.width * kx, ih: photo.height * ky, cube: cube || undefined, optics: op?.optics });
   diag.cells++;
   if (!sink.punch) return false;
   diag.punched++;
@@ -251,7 +271,7 @@ export class NativeCollageLayer {
     const kx = rect.width / Math.max(1, canvas.width), ky = rect.height / Math.max(1, canvas.height);
     const cells: LayerCell[] = canvasCells.map(c => ({
       path: c.path, l: rect.left + c.l * kx, t: rect.top + c.t * ky, r: rect.left + c.r * kx, b: rect.top + c.b * ky,
-      ix: rect.left + c.ix * kx, iy: rect.top + c.iy * ky, iw: c.iw * kx, ih: c.ih * ky, cube: c.cube,
+      ix: rect.left + c.ix * kx, iy: rect.top + c.iy * ky, iw: c.iw * kx, ih: c.ih * ky, cube: c.cube, optics: c.optics,
     }));
     /* 原生還沒拿到的色表一起送（同一個色表只送一次） */
     const newCubes = [...new Set(cells.map(c => c.cube).filter((k): k is string => !!k && !this.sentCubes.has(k)))]

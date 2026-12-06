@@ -1706,6 +1706,9 @@ async function scenarioPro(run: string) {
               await compare('放大 3 倍＋整體柔光');
               await setFx(null, true, { fringeIntensity: 60, fringeSize: 10, fringeFeather: 100, exposure: 12 }); await sleep(3000);
               await compare('放大 3 倍＋整體光暈＋濾鏡');
+              /* 單張照片自己的特效（沒有整體設定）：原生從原圖做小縮圖算光暈層，疊回照片 */
+              await setFx({ soft: 60, softThreshold: 80, softRadius: 100, brightness: 10 }, false, null); await sleep(3000);
+              await compare('放大 3 倍＋單張柔光＋調節');
               await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true, null); await sleep(800);
             } finally { try { localStorage.removeItem('abaiNativeCollageGlobal'); localStorage.removeItem('abaiNativeCollageSpatial'); } catch { /* 無痕 */ } }
           }
