@@ -631,7 +631,7 @@ const PASS_TTL_STABLE = 30 * 24 * 3600 * 1000;
    12/6：相機、影片、真實 RAW、原生比對也都有對應（以前沒對應的一律照跑）；原生改動只讓用到那一組的項目重跑 */
 const C = 'components/', CORE = ['core'];
 const QA_TOOL_OF: [RegExp, string[], string[]][] = [
-  [/^(deepEditCollage|editCollage|tuneEditCollage|nativeCollageLayer|nativePhotoExport)/, [C + 'ImageEditor.tsx', C + 'CollageTool.tsx'], ['core', 'layer']],
+  [/^(deepEditCollage|editCollage|tuneEditCollage|nativeCollageLayer|nativePhotoExport|rawSoft3)/, [C + 'ImageEditor.tsx', C + 'CollageTool.tsx'], ['core', 'layer']],
   [/^(deepEdit|deepBatch|edit48|editOpticNative|batch20|editorHotspots|realRaw|nativeParity)/, [C + 'ImageEditor.tsx'], CORE],
   [/^deepBeauty$/, [C + 'BeautyStudio.tsx'], CORE],
   [/^deepMatch$/, [C + 'ColorMatchStudio.tsx'], CORE],
@@ -1401,7 +1401,7 @@ async function scenarioPro(run: string) {
   /* 使用者回報：創意拼圖對幾張照片調過濾鏡、調節後，單張按特效（前面幾個）時閃退重啟。
      照同樣的順序做一遍：每張都先點兩下（整張 → 單張）、套 F1、拖亮度；最後在一張上連按前 8 個特效。
      每一步記下可用記憶體；App 中途被系統收掉的話，這一項不會回報、Mac 腳本會記成網頁被重開。 */
-  const fxAfterTune = async (): Promise<StepOut> => {
+  const fxAfterTune = async (rapid = false): Promise<StepOut> => {
     const f = await photos(4); (window as any).__abaiQAFiles = () => f;
     const lines: string[] = [];
     try {
@@ -1433,6 +1433,16 @@ async function scenarioPro(run: string) {
       const ef = named('特效'); if (!ef) return { ok: false, detail: `找不到「特效」；${lines.join('；')}` };
       click(ef); await sleep(1200);
       const cards = [...document.querySelectorAll('[data-fx-card]')].filter(c => (c as HTMLElement).getBoundingClientRect().height > 0).slice(0, 8) as HTMLElement[];
+      if (rapid) {
+        /* 12/7 實機清單「創意拼圖連按柔光閃退」：使用者是快速連按，不是一個一個等。柔光 ↔ 原始 每 0.15 秒切一次（20 下），
+           再前 8 個特效每 0.3 秒換一個（兩輪）；每一段後記可用記憶體，閃退時最後的足跡會停在哪一下 */
+        const soft = cards.find(c => c.getAttribute('data-fx-card') === 'softLight'), none = document.querySelector('[data-fx-card=""]') as HTMLElement | null;
+        if (soft && none) for (let i = 0; i < 20; i++) { crumb(`快速連按：柔光 ↔ 原始 第 ${i + 1} 下`); click(i % 2 ? none : soft); await sleep(150); }
+        await sleep(2500); lines.push(`柔光 ↔ 原始 20 下（每 0.15 秒）${soft && none ? '' : '（找不到柔光或原始，略過）'}：可用 ${await memMB()}MB`);
+        for (let round = 0; round < 2; round++) for (const c of cards) { crumb(`快速連按：第 ${round + 1} 輪 ${c.getAttribute('data-fx-card') || '原圖'}`); click(c); await sleep(300); }
+        await sleep(3000); lines.push(`前 8 個特效每 0.3 秒換一個（兩輪）：可用 ${await memMB()}MB`);
+        return { ok: !!soft && !!none && cards.length >= 6, detail: `沒有閃退；${lines.join('；')}` };
+      }
       for (const c of cards) { crumb(`連按特效：按 ${c.getAttribute('data-fx-card') || '原圖'}`); click(c); await sleep(1800); lines.push(`${c.getAttribute('data-fx-card') || '原圖'}：可用 ${await memMB()}MB`); }
       return { ok: cards.length >= 6, detail: `沒有閃退；${lines.join('；')}` };
     } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
@@ -1824,7 +1834,22 @@ async function scenarioPro(run: string) {
     /* 文字／符號／物件 網頁 vs 原生比對已移除：原生拼圖改用網頁引擎畫圖（原生 JavaScriptCore 沒有 JIT，慢約 100 倍），兩邊本來就是同一份畫法。
        比對程式留在 utils/nativeObjectParityQA.ts，日後需要再接回來 */
     { id: 'tuneCollage', name: '流暢度：創意拼圖，單張照片拖調節（對照）', run: photoTune(enterTool(TOOL_ENTRY.collage), false, true) },
-    { id: 'fxAfterTuneCollage', name: '穩定性：創意拼圖，四張各套濾鏡＋調節後，單張連按前面 8 個特效', run: fxAfterTune },
+    { id: 'fxAfterTuneCollage', name: '穩定性：創意拼圖，四張各套濾鏡＋調節後，單張連按前面 8 個特效', run: () => fxAfterTune() },
+    /* 12/7 實機清單「三張 RAW 導入或套柔光時網頁程序被關」：真實 RAW 三張導入編輯裡的拼圖，套整體柔光、再每張自己套柔光，每一步記可用記憶體 */
+    { id: 'rawSoft3', name: '穩定性：三張真實 RAW 導入拼圖＋柔光（實機清單）', run: needAssets(RAW_RE, ' RAW', async () => {
+      const lines: string[] = [];
+      try {
+        const f = await real(RAW_RE, 3); if (f.length < 3) return { ok: false, detail: `RAW 素材不到 3 張（${f.length}）` };
+        crumb('三張 RAW：導入'); pickInto('collage')(f); await settle(); await sleep(4000); lines.push(`導入：可用 ${await memMB()}MB`);
+        const setFx = (window as any).__abaiCollageSetPhotoFx; if (typeof setFx !== 'function') return { ok: false, detail: '這版沒有套特效的測試入口' };
+        crumb('三張 RAW：整體柔光'); await setFx(null, false, { soft: 60, softThreshold: 80, softRadius: 100 }); await sleep(5000); lines.push(`整體柔光：可用 ${await memMB()}MB`);
+        crumb('三張 RAW：每張柔光'); await setFx({ soft: 60, softThreshold: 80, softRadius: 100 }, false, null); await sleep(5000); lines.push(`每張柔光：可用 ${await memMB()}MB`);
+        crumb('三張 RAW：存檔'); const r = await saveAndCheckMedia(false); lines.push(`存檔：${r.detail}`);
+        return { ok: r.ok, detail: `沒有閃退；${lines.join('；')}` };
+      } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+      finally { const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); } await backHome(); await sleep(800); }
+    }) },
+    { id: 'fxAfterTuneCollageRapid', name: '穩定性：創意拼圖，四張各套濾鏡＋調節後，快速連按柔光（實機清單：連按柔光閃退）', run: () => fxAfterTune(true) },
     { id: 'deepEdit', name: '全面操作：修圖（每個分頁、每個工具、每個滑桿）', run: explore(enterTool(TOOL_ENTRY.edit), () => photos(1), 120, { flowName: '流暢度：修圖' }) },
     { id: 'deepBatch', name: '全面操作：批量修圖 3 張', run: explore(enterTool(TOOL_ENTRY.edit), () => photos(3, { mixed: true }), 80) },
     { id: 'deepBeauty', name: '全面操作：人像', run: explore(enterTool(TOOL_ENTRY.beauty), () => photos(1), 60, { flowName: '流暢度：人像' }) },

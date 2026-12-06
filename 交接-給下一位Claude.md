@@ -346,5 +346,5 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - `nativePhotoExport`：原生存檔 vs 網頁存檔（創意拼圖、編輯拼圖、＋整體濾鏡、＋構圖、＋無縫）。
 - `nativeComposeAnim`：有呼吸動畫的影片，網頁存 vs 原生存（完整測試不指定項目也會跑）。
 - `tuneEditCollageZoomPlain`：放大後兩指平移按著 vs 放手。
-- 實機清單另外兩項：三張 RAW＋柔光、創意拼圖連按柔光（看會不會閃退）。
+- 實機清單另外兩項已做成自動測試：`rawSoft3`（三張真實 RAW 導入拼圖＋整體柔光＋每張柔光＋存檔）、`fxAfterTuneCollageRapid`（柔光 ↔ 原始每 0.15 秒切 20 下、前 8 個特效每 0.3 秒換）。
 - 無縫目前用測試開關 `abaiNativeCollageSeam`，模擬器比對過再預設打開。原生畫失敗會回報 `__abaiLayerState.lastError`。
