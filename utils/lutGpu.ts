@@ -250,6 +250,9 @@ const dirtyRects = new WeakMap<HTMLCanvasElement, DirtySourceRect>();
 export function markSourceDirtyRect(canvas: HTMLCanvasElement, rect: DirtySourceRect) { dirtyRects.set(canvas, rect); }
 let dirtyScratch: { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D; colorSpace: PredefinedColorSpace } | null = null;
 
+/** 每張來源貼圖目前配置的大小（用畫布整張上傳時記下） */
+const specSize = new WeakMap<WebGLTexture, string>();
+
 export class LutGpu {
   private gl: WebGL2RenderingContext;
   private prog: WebGLProgram;
@@ -398,6 +401,7 @@ export class LutGpu {
     gl.bindTexture(gl.TEXTURE_2D, this.imgTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE,
       new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+    specSize.set(this.imgTex, `${w}x${h}`);
     this.srcW = w; this.srcH = h; this.srcGen++;
     if (this.shared) return true;
     if (this.canvas.width !== w || this.canvas.height !== h) {
@@ -444,6 +448,7 @@ export class LutGpu {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE,
       new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+    specSize.set(tex, `${w}x${h}`);
     this.keyed.delete(key); this.keyed.set(key, { tex, w, h });
     this.imgTex = tex; this.srcW = w; this.srcH = h; this.srcGen++;
     /* 同一張照片換了尺寸（放大縮小、版面改變）：舊尺寸那張以後用不到，馬上丟。
@@ -511,7 +516,12 @@ export class LutGpu {
           }
         }
       }
-      if (!patched) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+      /* 同一張貼圖、同樣大小：只換內容（texSubImage2D），不重新配置。放大捏合中每格都上傳畫面，
+         每格重新配置一張畫面大小的貼圖，iPhone 記憶體會一直堆（以前捏合閃退的原因之一） */
+      if (!patched) {
+        if (specSize.get(this.imgTex) === `${w}x${h}`) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, image);
+        else { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image); specSize.set(this.imgTex, `${w}x${h}`); }
+      }
     }
     finally { gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.BROWSER_DEFAULT_WEBGL); }
     this.srcW = w; this.srcH = h; this.srcGen++;

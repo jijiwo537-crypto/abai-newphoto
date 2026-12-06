@@ -6434,7 +6434,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /** 放大中、整體有特效：拖著時、放手後、兩指捏合中都用同一套 GPU 導向上採樣（畫面本身的解析度，跟存大圖同一套公式），
       畫面不會「先軟、放手才變清楚」。fresh ＝ 特效結果 G 是這一格新算的；pinch ＝ 捏合手勢中。
       做不到（手機不支援、畫面太大、捏合中但畫布不能直接上傳）回 false，照舊蓋拼好的那張 */
-  const presentGuidedWindow = (G: HTMLCanvasElement, comp: { canvas: HTMLCanvasElement; key: string }, sC: number, scale: number, fresh: boolean, pinch = false) => {
+  const presentGuidedWindow = (G: HTMLCanvasElement, comp: { canvas: HTMLCanvasElement; key: string }, sC: number, scale: number, fresh: boolean, pinch = false, compChanged = false) => {
     const main = canvasRef.current;
     if (!main?.parentElement || guidedGpu.current === false) return false;
     const c = globalPhotoClip(sC), g = get2dWide(main);
@@ -6478,7 +6478,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         st.oGen = mainUnderGen.current;
       }
       const dKey = `${comp.key}|${cw}x${ch}`;
-      if (st.dKey !== dKey) {
+      if (st.dKey !== dKey || compChanged) {
         stabilityCrumb(`放大整體特效（GPU 補清楚）準備 ${main.width}×${main.height}←${cw}×${ch}${fxGl ? '' : '（2D）'}${direct ? '' : '（讀回）'}`, true);
         const cg = get2dWide(comp.canvas);
         if (!cg) return false;
@@ -6635,7 +6635,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 但捏合縮放的手勢中不走：每一格都在畫面那一塊上跑一次 GPU（畫面大小每格在變、每格重新上傳），
        實機「放大＋全部照片＋濾鏡」捏合時閃退（最後動作停在「畫底下那層」）。手勢中改用拼好的那張（GPU 結果沿用、只移動位置，
        實機柔光同一條路 17ms、不閃退），手放開後馬上用這條重畫成清楚的 */
-    if (zoomMain && colourOnlyFx(gfx) && !zooming) {
+    /* 捏合中也走（跟放手後同一條、逐像素一樣）：色表 GPU 的來源貼圖同尺寸只換內容、畫面畫布捏合中照 256 一級保留容量，
+       每格不再重新配置畫面大小的貼圖（以前捏合閃退就是每格重配） */
+    if (zoomMain && colourOnlyFx(gfx)) {
       /* 正在拖滑桿、同一個畫面、同一組整體設定、蓋著的那層還在：不用再算一次（拖滑桿時每格會被叫兩次，實機一格畫面換 2 次）。
          沒在拖的時候照舊整張重畫（照片換成更清楚的版本等，畫面鍵看不出來的變化） */
       const shownKey = JSON.stringify([gfx, lutRevision, mainViewKey(targetCanvas, renderScale)]);
