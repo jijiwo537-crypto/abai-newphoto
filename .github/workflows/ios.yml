@@ -25,6 +25,13 @@ on:
       - 'capacitor.config.ts'
       - 'utils/native.ts'
       - '.github/workflows/ios.yml'
+      # 「按著 vs 放手」畫面比對（12/6 總計畫 P2）：拼圖、特效、GPU 那幾支一改就跑
+      - 'components/CollageTool.tsx'
+      - 'utils/guidedWindowGpu.ts'
+      - 'utils/lutGpu.ts'
+      - 'utils/glEffects.ts'
+      - 'utils/photoFx*.ts'
+      - 'utils/nativeQA.ts'
 concurrency:
   # 手動跑的自動測試（workflow_dispatch）跟推送觸發的編譯分開排隊：推送不能把正在跑的測試取消掉
   group: ios-${{ github.ref }}-${{ github.event_name }}
