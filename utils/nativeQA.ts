@@ -1582,10 +1582,19 @@ async function scenarioPro(run: string) {
     { id: 'nativePhotoExport', name: '存檔照片交給原生合成：成品跟網頁存的一樣（創意拼圖＋編輯裡的拼圖，3 張 4800 萬像素）', run: async () => {
       const lines: string[] = []; let ok = true;
       const setFlag = (on: boolean) => { try { if (on) localStorage.setItem('abaiNativeCollage', '1'); else localStorage.removeItem('abaiNativeCollage'); } catch { /* 無痕 */ } };
-      const shot = async (): Promise<Uint8ClampedArray | null> => {
+      const shot = async (keepAs?: string): Promise<Uint8ClampedArray | null> => {
         const screen = await waitFor(() => document.querySelector('[data-export-screen]'), 300000, '成品頁');
         const im = await waitFor(() => Array.from(screen.querySelectorAll('img')).find(i => (i as HTMLImageElement).naturalWidth >= 400) as HTMLImageElement | undefined, 30000, '成品圖');
         try { await im.decode(); } catch { /* 已經解好 */ }
+        /* 12/7：創意拼圖存檔差在一小塊（原生是照片、網頁是別的東西），看不出是什麼：另存 512 像素的成品圖（CI 會把 qa-held 上傳） */
+        if (keepAs) try {
+          const k = Math.min(1, 512 / Math.max(im.naturalWidth, im.naturalHeight)), big = document.createElement('canvas');
+          big.width = Math.round(im.naturalWidth * k); big.height = Math.round(im.naturalHeight * k);
+          const bg = big.getContext('2d')!; bg.imageSmoothingQuality = 'high'; bg.drawImage(im, 0, 0, big.width, big.height);
+          const { Filesystem, Directory } = await import('@capacitor/filesystem');
+          await Filesystem.writeFile({ path: `qa-held/export-${keepAs}.png`, data: big.toDataURL('image/png').split(',')[1], directory: Directory.Documents, recursive: true });
+          big.width = big.height = 1;
+        } catch { /* 存不了就算了 */ }
         const c = document.createElement('canvas'); c.width = c.height = 24; const g = c.getContext('2d', { willReadFrequently: true })!;
         g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, 24, 24);
         try { return g.getImageData(0, 0, 24, 24).data; } catch { return null; }
@@ -1598,7 +1607,7 @@ async function scenarioPro(run: string) {
           click(await waitFor(() => findButton(/^儲存$/), 20000, '儲存按鈕'));
           const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
           await waitFor(() => findButton(/拼下一張|拼下一組/), 300000, '存檔完成'); await sleep(1200);
-          const px = await shot();
+          const px = await shot(label === '創意拼圖' ? (nativeOn ? 'creative-native' : 'creative-web') : undefined);
           return { px, sec: (performance.now() - t0) / 1000, how: (window as any).__abaiNativePhotoExport as string | undefined };
         } finally {
           const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); }
@@ -1680,7 +1689,7 @@ async function scenarioPro(run: string) {
         const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
         if (heldApi === undefined) heldApi = await nativePlugin<HeldApi>('ABAIQA').catch(() => null);
         let stage: HTMLElement = st;
-        const compare = async (label: string) => {
+        const compare = async (label: string, infoOnly = false) => {
           const st = stage;
           setFlag(false); repaint(); await sleep(900);
           /* 12/7 CI：整體柔光／光暈時模擬器的網頁要好幾秒才畫完，0.9 秒截到半成品（九宮格卡在 126 左右），參考圖本身就錯。特效類多等，並等畫面連續兩次一樣 */
@@ -1700,7 +1709,7 @@ async function scenarioPro(run: string) {
           await sleep(200);
           if (!await heldGrab(`${key}-settled`, st, true)) { lines.push(`（${label}：截不到圖）`); return; }
           const n0 = lines.length;
-          if (!await heldDiff(`${label}：網頁 vs 原生`, key, lines)) { ok = false; lines.push(`底色：${(window as any).__abaiLayerBacks ?? '（沒記到）'}；狀態：${JSON.stringify((window as any).__abaiLayerState ?? null)}；網頁那張的整體層：${webState}`); }
+          if (!await heldDiff(`${label}：網頁 vs 原生`, key, lines)) { if (infoOnly) lines.push(`（${label}：只記錄不判定 —— 這個情況模擬器網頁參考圖本身不對）`); else ok = false; lines.push(`底色：${(window as any).__abaiLayerBacks ?? '（沒記到）'}；狀態：${JSON.stringify((window as any).__abaiLayerState ?? null)}；網頁那張的整體層：${webState}`); }
           /* 每比完一組就先寫進紀錄：後面那組萬一網頁程序被關，前面的結果還在（12/6 實機整項閃退、一組結果都沒留下） */
           note(`原生照片層 ${lines.slice(n0).join('；')}`);
         };
@@ -1737,13 +1746,26 @@ async function scenarioPro(run: string) {
               /* 第四段（12/7）：整體特效（柔光／光暈）交給原生：網頁給長邊 800 的整張，原生算光暈層疊在原圖畫的照片上 */
               try { localStorage.setItem('abaiNativeCollageSpatial', '1'); } catch { /* 無痕 */ }
               await setFx(null, false, { soft: 60, softThreshold: 80, softRadius: 100 }); await sleep(3000);
-              await compare('放大 3 倍＋整體柔光');
+              await compare('放大 3 倍＋整體柔光', true);
               await setFx(null, true, { fringeIntensity: 60, fringeSize: 10, fringeFeather: 100, exposure: 12 }); await sleep(3000);
-              await compare('放大 3 倍＋整體光暈＋濾鏡');
+              await compare('放大 3 倍＋整體光暈＋濾鏡', true);
               /* 單張照片自己的特效（沒有整體設定）：原生從原圖做小縮圖算光暈層，疊回照片 */
               await setFx({ soft: 60, softThreshold: 80, softRadius: 100, brightness: 10 }, false, null); await sleep(3000);
               await compare('放大 3 倍＋單張柔光＋調節');
+              /* 12/7 CI：放大 3 倍時模擬器網頁那張（蓋在上面的整體層）兩輪都是一樣的「卡在 126」，等多久都一樣 —— 網頁參考圖本身就不對，
+                 原生那張跟一般大小的網頁畫法接近。改在一般大小（網頁走整張重畫的那條路）再比一次柔光、光暈：這兩組才是判定 */
+              const pinch = async (from: number, to: number) => {
+                pe('pointerdown', 21, x - from); await raf(); pe('pointerdown', 22, x + from); await raf();
+                for (let i = 1; i <= 16; i++) { const d = from + (to - from) * i / 16; pe('pointermove', 21, x - d); pe('pointermove', 22, x + d); await raf(); }
+                pe('pointerup', 22, x + to); pe('pointerup', 21, x - to); await sleep(2500);
+              };
+              await pinch(d0 * 3, d0);
+              await setFx(null, false, { soft: 60, softThreshold: 80, softRadius: 100 }); await sleep(3000);
+              await compare('一般大小＋整體柔光');
+              await setFx(null, true, { fringeIntensity: 60, fringeSize: 10, fringeFeather: 100, exposure: 12 }); await sleep(3000);
+              await compare('一般大小＋整體光暈＋濾鏡');
               await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true, null); await sleep(800);
+              await pinch(d0, d0 * 3);
             } finally { try { localStorage.removeItem('abaiNativeCollageGlobal'); localStorage.removeItem('abaiNativeCollageSpatial'); } catch { /* 無痕 */ } }
           } else {
             /* 實機：網頁那條（放大＋整體特效的網頁畫法）會讓網頁程序被關，不能拿來當參考圖；只驗原生自己：
@@ -2029,7 +2051,7 @@ async function scenarioPro(run: string) {
   /* 12/7 使用者：這一系列改動專業測試時全部都要測到 —— 不指定項目的完整測試也跑 */
   if (!only.length || only.includes('nativeComposeAnim')) steps.push({ id: 'nativeComposeAnim', name: '影片原生合成：有動畫（呼吸）的作品',
     run: async () => {
-      const win = window as typeof window & { __abaiNativeCompositionQA?: { mode: 'product' | 'product-baseline'; used: boolean } };
+      const win = window as typeof window & { __abaiNativeCompositionQA?: { mode: 'product' | 'product-baseline'; used: boolean; oneCycle?: boolean } };
       type VW = { begin(o: object): Promise<{ id: number }>; append(o: { id: number; index: number; data: string }): Promise<void>; finish(o: { id: number }): Promise<{ path: string }> };
       const vw = await nativePlugin<VW>('VideoWriter'); if (!vw) return { ok: false, detail: '沒有原生影片編碼器' };
       const W = 640, H = 360, N = 120, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d')!;
@@ -2046,7 +2068,7 @@ async function scenarioPro(run: string) {
       try {
         enterTool(TOOL_ENTRY.collage)(); await settle(); await sleep(2500);
         for (const mode of ['product-baseline', 'product'] as const) {
-          const audit = { mode, used: false }; win.__abaiNativeCompositionQA = audit;
+          const audit = { mode, used: false, oneCycle: true }; win.__abaiNativeCompositionQA = audit;
           const t0 = performance.now(); const r = await saveAndCheckMedia(true);
           lines.push(`${mode === 'product' ? '原生' : '網頁'}：${r.detail}；${((performance.now() - t0) / 1000).toFixed(1)} 秒${mode === 'product' ? `；走原生：${audit.used}` : ''}`);
           if (!r.ok || (mode === 'product' && !audit.used)) ok = false;
