@@ -1292,6 +1292,15 @@ async function scenarioPro(run: string) {
         const w1 = cv.parentElement!.getBoundingClientRect().width;
         lines.push(`（畫面放大 ${(w1 / Math.max(1, w0)).toFixed(1)} 倍）`);
         if (w1 < w0 * 1.5) { allOk = false; lines.push('✗ 沒有放大成功'); }
+        /* P1 平移（12/7）：放大後兩指一起往左上移 60 點（不縮放），按著時截一張、放手後截一張比 */
+        {
+          const panKey = `pan-${Date.now() % 100000}`, pd = 40;
+          pe('pointerdown', 21, x - pd, y); await raf(); pe('pointerdown', 22, x + pd, y); await raf();
+          for (let i = 1; i <= 12; i++) { const m = 60 * i / 12; pe('pointermove', 21, x - pd - m, y - m); pe('pointermove', 22, x + pd - m, y - m); await raf(); }
+          await sleep(95); const g2 = await heldGrab(`${panKey}-held`, st, true);
+          pe('pointerup', 22, x + pd - 60, y - 60); pe('pointerup', 21, x - pd - 60, y - 60); await sleep(2500);
+          if (g2 && await heldGrab(`${panKey}-settled`, st, true)) { heldRuns++; if (!await heldDiff('兩指平移', panKey, lines)) allOk = heldOk = false; }
+        }
         r = st.getBoundingClientRect();
       }
       if (!view?.all) { await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3); await sleep(1200); }
