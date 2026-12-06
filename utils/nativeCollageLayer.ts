@@ -7,6 +7,7 @@
  * 第一段只接「完全沒有調整」的作品（見 CollageTool 的 nativeLayerEligible）；預設關閉，
  * 打開方式：localStorage 'abaiNativeCollage' = '1'（實機驗收過才改成預設打開）。
  * 網頁先等原生真的畫出第一格才開始挖空（不會閃一下黑）。 */
+import { isGeoIdentity, type GeoParams } from './compose';
 import { isNative } from './isNative';
 import { nativePlugin, nativePathOf } from './nativeBridge';
 import { punchThrough } from './nativePreview';
@@ -116,17 +117,25 @@ let sink: Sink | null = null;
 const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '' };
 (globalThis as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
+const geoed = (photo: RegionPhoto) => {
+  const geo = (photo as { geo?: GeoParams }).geo;
+  return !!geo && !isGeoIdentity(geo);
+};
+/** 原生要畫的檔案：構圖過（旋轉、翻轉、梯形、裁切）就用網頁烤好的那張（CollageTool 烤完會寫成原生檔），不然用原圖 */
+function cellPath(photo: RegionPhoto): string | undefined {
+  if (geoed(photo)) return photo.src !== photo.origSrc ? nativePathOf(photo.src) : undefined;
+  return nativePathOf(photo.origSrc || photo.src);
+}
+
 /** paintPhotoRegion 透過 globalThis.__abaiPhotoCellSink 呼叫：回傳 true＝已挖空，呼叫端不要畫照片 */
 export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto, crop: { sx: number; sy: number; sw: number; sh: number },
   dx: number, dy: number, dw: number, dh: number, clip?: number[]): boolean {
   if (exportSink) return takeExportCell(ctx, photo, crop, dx, dy, dw, dh, clip);
   if (!sink || sink.canvas !== ctx.canvas) return false;
-  const path = nativePathOf(photo.origSrc || photo.src);
+  const path = cellPath(photo);
   const m = ctx.getTransform();
   if (!path) diag.noPath++;
   if (!path || m.b || m.c || m.a <= 0 || m.d <= 0 || crop.sw <= 0 || crop.sh <= 0) return false;
-  const geo = (photo as { geo?: { [k: string]: unknown } }).geo;
-  if (geo && Object.values(geo).some(v => typeof v === 'number' && v !== 0 && v !== 1)) return false;   // 構圖過：網頁畫
   /* 照片自己有特效（柔光等一種）：沒有整體設定時交給原生（整體顏色要在照片特效之後，色表接不起來） */
   const op = !globalFx ? splitPhotoOptics(photo.fx as PhotoFx) : null;
   const cube = cubeFor(op ? op.colour : photo.fx as PhotoFx);
@@ -175,13 +184,11 @@ function takeExportCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto, crop:
   const s = exportSink!;
   const refuse = (why: string) => { if (s.refused.length < 8) s.refused.push(why); return false; };
   if (ctx.canvas !== s.canvas) return refuse('畫在中間畫布');
-  const path = nativePathOf(photo.origSrc || photo.src);
-  if (!path) return refuse('沒有原生路徑');
+  const path = cellPath(photo);
+  if (!path) return refuse(geoed(photo) ? '構圖過（烤好的圖還沒寫成原生檔）' : '沒有原生路徑');
   const m = ctx.getTransform();
   if (m.b || m.c || m.a <= 0 || m.d <= 0 || crop.sw <= 0 || crop.sh <= 0) return refuse('有旋轉或翻轉');
   if (ctx.globalAlpha !== 1 || ctx.globalCompositeOperation !== 'source-over' || (ctx.filter && ctx.filter !== 'none')) return refuse('有透明度或混合');
-  const geo = (photo as { geo?: { [k: string]: unknown } }).geo;
-  if (geo && Object.values(geo).some(v => typeof v === 'number' && v !== 0 && v !== 1)) return refuse('構圖過');
   const cube = cubeFor(photo.fx as PhotoFx);
   if (cube === null) return refuse('有特效或濾鏡還沒好');
   const x = m.a * dx + m.e, y = m.d * dy + m.f, w = m.a * dw, h = m.d * dh;

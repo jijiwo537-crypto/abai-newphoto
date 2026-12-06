@@ -10,7 +10,7 @@ import { waveWarp, revealPathD, drawWaveBatch, type WaveJob } from '../utils/wav
 import { snapHaptic } from '../utils/haptics';
 import { hsvToHex, hexToHsv } from '../utils/hsv';
 import { canvasToUrl, revokeUrl, revokeUrlsLater } from '../utils/blobUrl';
-import { nativeImage } from '../utils/nativeImage';
+import { nativeImage, blobToNativeFile } from '../utils/nativeImage';
 import { isNative } from '../utils/isNative';
 import { stabilityLog, stabilityCrumb } from '../utils/stability';
 import { exportTiled, lastTiledFailure, TILE_MAX_SIDE, type InspectTiledOriginal } from '../utils/tiledExport';
@@ -46,7 +46,7 @@ import {drawCoveredPhoto} from '../utils/coveredPhoto';
 import { scenePixelEdge } from '../utils/scenePixelGrid';
 import { GuidedWindowGpu, readGpuWindow } from '../utils/guidedWindowGpu';
 import { NativeCollageLayer, nativeCollageLayerWanted, splitPhotoOptics, type LayerSpatial } from '../utils/nativeCollageLayer';
-import { nativePathOf } from '../utils/nativeBridge';
+import { nativePathOf, rememberNativePath } from '../utils/nativeBridge';
 import { surfaceGl } from '../utils/fxSurfaceGl';
 import {emptyCellSeparators,SOLID_PLUS_PATH} from '../utils/photoCellChrome';
 import {creativeSeamlessSliderValue,withCreativeSeamlessAmount,creativePatternCountForLayout} from '../utils/creativePhotoLayout';
@@ -2205,7 +2205,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const keepAlpha = st.img instanceof HTMLImageElement && sourceHasAlpha(st.img);
       baked.toBlob(blob => {
         if (!blob) { setComposeState(null); return; }
-        finish(URL.createObjectURL(blob), baked.width / baked.height);
+        const url = URL.createObjectURL(blob);
+        finish(url, baked.width / baked.height);
+        /* 原生照片層／原生存檔（P4）：構圖過的照片，網頁畫的是這張烤好的圖；同一張也寫成原生檔，原生直接畫它
+           （旋轉、翻轉、梯形、裁切都已經在裡面，跟網頁一模一樣）。寫好之前那一格照舊網頁畫 */
+        if (isNative()) void blobToNativeFile(blob, keepAlpha ? 'png' : 'jpg')
+          .then(path => { rememberNativePath(url, path); regionPaintRef.current?.(); }).catch(() => { /* 照網頁畫 */ });
       }, keepAlpha ? 'image/png' : 'image/jpeg', keepAlpha ? undefined : 0.95);
       return st;
     });
@@ -6334,6 +6339,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   }, []);
   /* 專業測試用：每張照片套同一組濾鏡＋調節（原生照片層第二段的比對）。withLut＝也套清單裡第一個濾鏡（先下載好） */
   useEffect(() => {
+    /* 專業測試（P4）：第 i 格照片套構圖（旋轉、翻轉…），走跟按「完成」一樣的流程（烤圖＋寫原生檔）；回傳寫好原生檔了沒 */
+    (window as any).__abaiCollageComposePhoto = async (i: number, geo: Partial<GeoParams>) => {
+      const p = photoRegionRef.current?.photos[i]; if (!p) return false;
+      const el = new Image(); el.src = p.origSrc || p.src; await el.decode();
+      setComposeState({ id: `region-photo-${i}`, img: el, geo: { ...DEFAULT_GEO, ...geo } });
+      await new Promise(r => setTimeout(r, 50)); applyComposeToObj();
+      for (let k = 0; k < 80; k++) { const q = photoRegionRef.current?.photos[i]; if (q && q.src !== p.src && nativePathOf(q.src)) return true; await new Promise(r => setTimeout(r, 100)); }
+      return false;
+    };
     (window as any).__abaiCollageSetPhotoFx = async (fx: PhotoFx | null, withLut = false, global: PhotoFx | null | undefined = undefined) => {
       let use = fx, g = global;
       const l = lutList.find(x => x.url && x.id !== 'none');

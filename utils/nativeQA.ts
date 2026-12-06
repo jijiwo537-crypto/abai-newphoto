@@ -1605,6 +1605,10 @@ async function scenarioPro(run: string) {
         const withGlobal = async () => { pickInto('collage')(f); await settle(); await sleep(2500);
           await (window as any).__abaiCollageSetPhotoFx?.(null, true, { exposure: 12, tint: 10 }); await sleep(2500); };
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋整體濾鏡', withGlobal]);
+        /* 構圖過的照片（P4）：原生畫網頁烤好的那張 */
+        const withGeo = async () => { pickInto('collage')(f); await settle(); await sleep(2500);
+          await (window as any).__abaiCollageComposePhoto?.(1, { angle: -5, flipV: true, crop: { x: 0.05, y: 0.1, w: 0.9, h: 0.8 } }); await sleep(2000); };
+        (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋構圖', withGeo]);
         for (const [label, enter] of cases) {
           const a = await once(label, enter, true);
           const b = await once(label, enter, false);
@@ -1729,6 +1733,13 @@ async function scenarioPro(run: string) {
             } finally { try { localStorage.removeItem('abaiNativeCollageGlobal'); localStorage.removeItem('abaiNativeCollageSpatial'); } catch { /* 無痕 */ } }
           }
         } else lines.push('（這版沒有套調整的測試入口）');
+        /* P4（12/7）：構圖過（旋轉＋翻轉＋裁切）的照片：原生直接畫網頁烤好的那張（寫成原生檔），網頁 vs 原生要一樣 */
+        const compose = (window as any).__abaiCollageComposePhoto;
+        if (typeof compose === 'function') {
+          const done = await compose(0, { angle: 7, flipH: true, crop: { x: 0.1, y: 0.05, w: 0.8, h: 0.85 } }); await sleep(2500);
+          if (!done) { ok = false; lines.push('✗ 構圖過的照片：烤好的圖沒有寫成原生檔'); }
+          else await compare('放大 3 倍＋第一張構圖（旋轉＋翻轉＋裁切）');
+        }
         /* P4：創意拼圖（一張底圖＋預設圖案），一般大小和放大 3 倍各比一次網頁 vs 原生 */
         setFlag(false); await backHome(); await sleep(1200);
         const f1 = await photos(1); (window as any).__abaiQAFiles = () => f1;
