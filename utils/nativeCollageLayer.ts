@@ -1,0 +1,145 @@
+/* 拼圖的原生照片層（對應 ios/App/App/NativeCollageLayerPlugin.swift，12/6 總計畫 P3 第一段）。
+ *
+ * 開著時：主畫面畫拼圖，畫到照片格子那一步不畫照片，改成把那一格挖成透明，並記下「格子在畫面上的範圍」和
+ * 「整張照片在畫面上的位置」交給原生；原生用 Core Image 從原圖直接畫到螢幕解析度（放大、捏合每格都最清楚）。
+ * 背景、邊框、貼圖、文字照舊是網頁畫、疊在上面。
+ *
+ * 第一段只接「完全沒有調整」的作品（見 CollageTool 的 nativeLayerEligible）；預設關閉，
+ * 打開方式：localStorage 'abaiNativeCollage' = '1'（實機驗收過才改成預設打開）。
+ * 網頁先等原生真的畫出第一格才開始挖空（不會閃一下黑）。 */
+import { isNative } from './isNative';
+import { nativePlugin, nativePathOf } from './nativeBridge';
+import { punchThrough } from './nativePreview';
+import { scenePixelEdge } from './scenePixelGrid';
+import type { RegionPhoto } from './creativePhotoLayout';
+
+interface LayerApi {
+  show(): Promise<void>;
+  update(o: { cells: LayerCell[]; generation: number }): Promise<void>;
+  hide(): Promise<void>;
+  addListener(ev: 'drawn', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
+}
+/** 都是 WebView 的 CSS 點 */
+export type LayerCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number };
+/** 主畫布像素座標（還沒換成畫面座標） */
+type CanvasCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number };
+
+export function nativeCollageLayerWanted(): boolean {
+  if (!isNative()) return false;
+  try { return localStorage.getItem('abaiNativeCollage') === '1'; } catch { return false; }
+}
+
+/** 畫照片格子時的接收者：paintPhotoRegion 對這張畫布畫照片前先問它，收下就只挖空 */
+/** punch＝原生已經接手（挖空、不畫照片）；false＝原生還沒畫出第一格，照片網頁照畫，只記下格子先交給原生畫 */
+type Sink = { canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean };
+let sink: Sink | null = null;
+
+/** paintPhotoRegion 透過 globalThis.__abaiPhotoCellSink 呼叫：回傳 true＝已挖空，呼叫端不要畫照片 */
+export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto, crop: { sx: number; sy: number; sw: number; sh: number },
+  dx: number, dy: number, dw: number, dh: number): boolean {
+  if (!sink || sink.canvas !== ctx.canvas) return false;
+  const path = nativePathOf(photo.origSrc || photo.src);
+  const m = ctx.getTransform();
+  if (!path || m.b || m.c || m.a <= 0 || m.d <= 0 || crop.sw <= 0 || crop.sh <= 0) return false;
+  const x = m.a * dx + m.e, y = m.d * dy + m.f, w = m.a * dw, h = m.d * dh;
+  const l = scenePixelEdge(x), t = scenePixelEdge(y), r = scenePixelEdge(x + w), b = scenePixelEdge(y + h);
+  if (r <= l || b <= t) return sink.punch;
+  const kx = w / crop.sw, ky = h / crop.sh;
+  sink.cells.push({ path, l, t, r, b, ix: x - crop.sx * kx, iy: y - crop.sy * ky, iw: photo.width * kx, ih: photo.height * ky });
+  if (!sink.punch) return false;
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'destination-out';
+  ctx.fillStyle = '#000'; ctx.fillRect(l, t, r - l, b - t); ctx.restore();
+  return true;
+}
+
+/** 一個拼圖畫面一份 */
+export class NativeCollageLayer {
+  private api: LayerApi | null = null;
+  private shown = false;
+  private drawnGen = -1;
+  private gen = 0;
+  private restore: (() => void) | null = null;
+  private listener: { remove(): void } | null = null;
+  private starting: Promise<boolean> | null = null;
+  private ready = false;
+  disposed = false;
+
+  constructor(private stage: () => HTMLElement | null, private onReady: () => void) {}
+
+  private start(): Promise<boolean> {
+    return this.starting ??= (async () => {
+      const api = await nativePlugin<LayerApi>('NativeCollageLayer').catch(() => null);
+      if (!api || this.disposed) return false;
+      this.api = api;
+      this.listener = await api.addListener('drawn', d => {
+        this.drawnGen = Math.max(this.drawnGen, d.generation);
+        /* 原生第一次真的畫出來了：網頁才開始挖空（重畫一次） */
+        if (!this.ready && this.shown) { this.ready = true; this.onReady(); }
+      }).catch(() => null);
+      return true;
+    })();
+  }
+
+  /** 畫主畫面之前：開著且條件符合就收下照片格子 */
+  begin(canvas: HTMLCanvasElement, eligible: boolean) {
+    sink = null;
+    if (!eligible) { if (this.shown) void this.hide(); return; }
+    if (!this.api) { void this.start(); return; }
+    sink = { canvas, cells: [], punch: this.ready };
+  }
+
+  private last: { canvas: HTMLCanvasElement; cells: CanvasCell[]; key: string } | null = null;
+  private raf = 0;
+  /** 主畫布在螢幕上的位置（只用 CSS 移動、沒重畫時：捏合、平移）一變就重送，原生照片跟著走 */
+  private follow = () => {
+    this.raf = 0;
+    if (!this.shown || !this.last) return;
+    const r = this.last.canvas.getBoundingClientRect();
+    const key = `${r.left},${r.top},${r.width},${r.height}`;
+    if (key !== this.last.key) this.send(this.last.canvas, this.last.cells);
+    this.raf = requestAnimationFrame(this.follow);
+  };
+
+  /** 畫完主畫面：把收下的格子換成畫面座標送給原生 */
+  end(canvas: HTMLCanvasElement) {
+    const s = sink; sink = null;
+    if (!s || s.canvas !== canvas || !this.api) return;
+    this.send(canvas, s.cells);
+  }
+
+  private send(canvas: HTMLCanvasElement, canvasCells: CanvasCell[]) {
+    if (!this.api) return;
+    const rect = canvas.getBoundingClientRect();
+    this.last = { canvas, cells: canvasCells, key: `${rect.left},${rect.top},${rect.width},${rect.height}` };
+    const kx = rect.width / Math.max(1, canvas.width), ky = rect.height / Math.max(1, canvas.height);
+    const cells: LayerCell[] = canvasCells.map(c => ({
+      path: c.path, l: rect.left + c.l * kx, t: rect.top + c.t * ky, r: rect.left + c.r * kx, b: rect.top + c.b * ky,
+      ix: rect.left + c.ix * kx, iy: rect.top + c.iy * ky, iw: c.iw * kx, ih: c.ih * ky,
+    }));
+    const api = this.api, generation = ++this.gen;
+    if (!this.shown) {
+      this.shown = true;
+      const el = this.stage();
+      if (el) this.restore = punchThrough(el, []);
+      void api.show().then(() => api.update({ cells, generation })).catch(() => this.hide());
+      if (!this.raf) this.raf = requestAnimationFrame(this.follow);
+    } else void api.update({ cells, generation }).catch(() => {});
+  }
+
+  async hide() {
+    sink = null;
+    const was = this.shown || this.ready;
+    this.shown = false; this.ready = false; this.drawnGen = -1; this.last = null;
+    if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
+    this.restore?.(); this.restore = null;
+    if (was) { await this.api?.hide().catch(() => {}); this.onReady(); }
+  }
+
+  dispose() {
+    this.disposed = true;
+    void this.hide();
+    this.listener?.remove(); this.listener = null;
+  }
+}
+
+(globalThis as { __abaiPhotoCellSink?: typeof takePhotoCell }).__abaiPhotoCellSink = takePhotoCell;

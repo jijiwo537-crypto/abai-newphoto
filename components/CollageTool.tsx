@@ -45,6 +45,7 @@ import { StableSceneTiles, SCENE_TILE_MAX_PIXELS, type SceneWindow } from '../ut
 import {drawCoveredPhoto} from '../utils/coveredPhoto';
 import { scenePixelEdge } from '../utils/scenePixelGrid';
 import { GuidedWindowGpu, readGpuWindow } from '../utils/guidedWindowGpu';
+import { NativeCollageLayer, nativeCollageLayerWanted } from '../utils/nativeCollageLayer';
 import { surfaceGl } from '../utils/fxSurfaceGl';
 import {emptyCellSeparators,SOLID_PLUS_PATH} from '../utils/photoCellChrome';
 import {creativeSeamlessSliderValue,withCreativeSeamlessAmount,creativePatternCountForLayout} from '../utils/creativePhotoLayout';
@@ -6264,6 +6265,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const winOverlay = useRef<null | { kind: 'colour' | 'spatial' | 'guided'; G: HTMLCanvasElement; sC?: number }>(null);
   /** 放大中、整體有空間特效：畫面解析度的導向上採樣在 GPU 上即時算（utils/guidedWindowGpu）。false＝這支手機開不起來，用舊的 */
   const guidedGpu = useRef<GuidedWindowGpu | null | false>(null);
+  const nativeLayerRef = useRef<NativeCollageLayer | null>(null);
+  useEffect(() => () => { nativeLayerRef.current?.dispose(); nativeLayerRef.current = null; }, []);
+  /* 專業測試用：切換原生照片層後要求重畫一次主畫面 */
+  useEffect(() => { (window as any).__abaiCollageRepaint = () => regionPaintRef.current?.(); return () => { delete (window as any).__abaiCollageRepaint; }; }, []);
   const guidedBufs = useRef({ raw: new Uint8Array(0) });
   const guidedState = useRef<{ oGen: number; dKey: string; pAll: boolean; pRect: { x0: number; y0: number; pw: number; ph: number } | null }>({ oGen: -1, dKey: '', pAll: false, pRect: null });
   const guidedRect = useRef<{ X0: number; Y0: number; W: number; H: number } | null>(null);
@@ -6592,6 +6597,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const gfx = simple && !globalInner.current && imageState && region?.globalFx && hasPhotoFx(region.globalFx as PhotoFx) ? region.globalFx as PhotoFx : null;
     /* 放大時蓋在畫面上的那層：這次不是放大＋整體的畫法（縮回原大小、整體拿掉…），畫面要整張重畫，那層直接拿掉 */
     if (winOverlay.current && targetCanvas === canvasRef.current && !previewCapture && !globalInner.current && (!gfx || viewTRef.current.k <= 1)) hideGlobalOverlay(false);
+    /* 原生照片層（12/6 總計畫 P3 第一段，預設關閉）：簡易拼圖、完全沒調整的作品，照片交給原生從原圖畫到螢幕解析度 */
+    const layerMain = targetCanvas === canvasRef.current && !previewCapture && !globalInner.current;
+    if (layerMain) {
+      const layerOk = !gfx && simple && !!region && nativeCollageLayerWanted() && !region.seamless && layout !== AROUND && !maskImageState &&
+        patternType === 'none' && !objectsRef.current.length && region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx));
+      const layer = layerOk ? (nativeLayerRef.current ??= new NativeCollageLayer(() => canvasRef.current?.parentElement ?? null, () => regionPaintRef.current?.())) : nativeLayerRef.current;
+      layer?.begin(targetCanvas, layerOk);
+      if (layerOk && layer) { try { return renderScene(targetCanvas, renderScale, previewCapture); } finally { layer.end(targetCanvas); } }
+    }
     if (!gfx || !imageState || !region) return renderScene(targetCanvas, renderScale, previewCapture);
     const mainLike = targetCanvas === canvasRef.current || previewCapture;
     /* 存檔：直接把整張拼圖畫進成品畫布（不另外拼一張、不切格子），再在原地套整體那一層。
@@ -6782,7 +6796,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       if (mainLike) for (const k of [...decodedRegionPhotos.current.keys()]) if (k.startsWith('global:') && !k.endsWith(':' + tag)) decodedRegionPhotos.current.delete(k);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [renderScene, simple, imageState, layout, canvasRatio, imageTransform, lutRevision]);
+  }, [renderScene, simple, imageState, layout, canvasRatio, imageTransform, lutRevision, maskImageState, patternType]);
 
   /**
    * 按返回鍵要做的事：**這條路上不准有任何跟資料量有關的工作**，

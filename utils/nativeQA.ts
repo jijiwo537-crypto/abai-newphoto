@@ -1551,6 +1551,43 @@ async function scenarioPro(run: string) {
     { id: 'tuneEditCollageZoom', name: '流暢度：編輯裡的拼圖，放大後拖單張調節（整體濾鏡）', run: photoTune(pickInto('collage'), true, false, false, undefined, { zoom: 3 }) },
     { id: 'tuneEditCollageZoomFx', name: '流暢度：編輯裡的拼圖，放大後拖單張調節（整體特效柔光）', run: photoTune(pickInto('collage'), false, false, false, undefined, { zoom: 3, effect: '柔光' }) },
     { id: 'tuneEditCollageZoomPlain', name: '流暢度：編輯裡的拼圖，放大後拖單張調節（沒有整體設定）', run: photoTune(pickInto('collage'), false, false, false, undefined, { zoom: 3 }) },
+    /* 12/6 總計畫 P3 第一段：拼圖的原生照片層（預設關閉）。同一個畫面「網頁畫」vs「原生畫」截圖比對（一般大小、放大 3 倍各一次），
+       再在原生層開著時做一次捏合的按著 vs 放手。門檻同按著 vs 放手（區塊最大 ≤8、平均 ≤1.5） */
+    { id: 'nativeCollageLayer', name: '原生照片層：編輯裡的拼圖，網頁畫 vs 原生畫（一般／放大 3 倍）', run: async () => {
+      const lines: string[] = []; let ok = true;
+      const f = await photos(5); (window as any).__abaiQAFiles = () => f;
+      const setFlag = (on: boolean) => { try { if (on) localStorage.setItem('abaiNativeCollage', '1'); else localStorage.removeItem('abaiNativeCollage'); } catch { /* 無痕 */ } };
+      const repaint = () => (window as any).__abaiCollageRepaint?.();
+      try {
+        setFlag(false);
+        pickInto('collage')(f); await settle(); await sleep(1500);
+        const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
+        if (heldApi === undefined) heldApi = await nativePlugin<HeldApi>('ABAIQA').catch(() => null);
+        const compare = async (label: string) => {
+          setFlag(false); repaint(); await sleep(900);
+          const key = `layer-${label}-${Date.now() % 100000}`;
+          if (!await heldGrab(`${key}-held`, st, true)) { lines.push(`（${label}：截不到圖）`); return; }
+          setFlag(true); repaint(); await sleep(2500); repaint(); await sleep(600);
+          if (!await heldGrab(`${key}-settled`, st, true)) { lines.push(`（${label}：截不到圖）`); return; }
+          if (!await heldDiff(`${label}：網頁 vs 原生`, key, lines)) ok = false;
+        };
+        await compare('一般大小');
+        /* 放大 3 倍（原生層開著時捏合：順便比按著 vs 放手） */
+        const cv = st.querySelector('canvas') as HTMLCanvasElement | null; if (!cv) return { ok: false, detail: '找不到畫布' };
+        const r = st.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, d0 = 30;
+        const pe = (type: string, id: number, px: number) => cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: y, pointerType: 'touch', pointerId: id, isPrimary: id === 21 }));
+        const raf = () => new Promise<number>(res => requestAnimationFrame(res));
+        pe('pointerdown', 21, x - d0); await raf(); pe('pointerdown', 22, x + d0); await raf();
+        for (let i = 1; i <= 16; i++) { const d = d0 * (1 + 2 * i / 16); pe('pointermove', 21, x - d); pe('pointermove', 22, x + d); await raf(); }
+        const pinchKey = `layer-pinch-${Date.now() % 100000}`;
+        await sleep(95); const g1 = await heldGrab(`${pinchKey}-held`, st, true);
+        pe('pointerup', 22, x + d0 * 3); pe('pointerup', 21, x - d0 * 3); await sleep(2500);
+        if (g1 && await heldGrab(`${pinchKey}-settled`, st, true) && !await heldDiff('原生層捏合', pinchKey, lines)) ok = false;
+        await compare('放大 3 倍');
+        return { ok, detail: lines.join('；') || '（沒有截圖工具，略過）' };
+      } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+      finally { setFlag(false); await backHome(); await sleep(800); }
+    } },
     { id: 'layoutPhotoSliders', name: '流暢度：跨頁拼圖選中照片後拖亮度、曝光、對比', run: () => layoutPhotoSliders() },
     { id: 'nativeParity', name: '原生化：照片處理 網頁 vs 原生（ΔE2000，每一項調節／濾鏡／光學／特效）', run: async () => {
       const { runNativeParity } = await import('./nativeParityQA');

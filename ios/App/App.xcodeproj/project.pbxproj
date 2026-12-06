@@ -24,6 +24,7 @@
 		AB0000000000000000000106 /* NativeImagePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000006 /* NativeImagePlugin.swift */; };
 		AB0000000000000000000107 /* NativePhotosPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000007 /* NativePhotosPlugin.swift */; };
 		AB0000000000000000000108 /* NativePreviewPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000008 /* NativePreviewPlugin.swift */; };
+		AB0000000000000000000115 /* NativeCollageLayerPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000015 /* NativeCollageLayerPlugin.swift */; };
 		AB0000000000000000000109 /* NativeCameraPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000009 /* NativeCameraPlugin.swift */; };
 		AB000000000000000000010A /* HapticsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000000000000000000000A /* HapticsPlugin.swift */; };
 		AB0000000000000000000A04 /* NativeGlassPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000A03 /* NativeGlassPlugin.swift */; };
@@ -88,6 +89,7 @@
 		AB0000000000000000000006 /* NativeImagePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeImagePlugin.swift; sourceTree = "<group>"; };
 		AB0000000000000000000007 /* NativePhotosPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePhotosPlugin.swift; sourceTree = "<group>"; };
 		AB0000000000000000000008 /* NativePreviewPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePreviewPlugin.swift; sourceTree = "<group>"; };
+		AB0000000000000000000015 /* NativeCollageLayerPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCollageLayerPlugin.swift; sourceTree = "<group>"; };
 		AB0000000000000000000009 /* NativeCameraPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCameraPlugin.swift; sourceTree = "<group>"; };
 		AB000000000000000000000A /* HapticsPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HapticsPlugin.swift; sourceTree = "<group>"; };
 		AB0000000000000000000A03 /* NativeGlassPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeGlassPlugin.swift; sourceTree = "<group>"; };
@@ -206,6 +208,7 @@
 				AB0000000000000000000006 /* NativeImagePlugin.swift */,
 				AB0000000000000000000007 /* NativePhotosPlugin.swift */,
 				AB0000000000000000000008 /* NativePreviewPlugin.swift */,
+				AB0000000000000000000015 /* NativeCollageLayerPlugin.swift */,
 				AB0000000000000000000009 /* NativeCameraPlugin.swift */,
 				AB000000000000000000000A /* HapticsPlugin.swift */,
 				AB0000000000000000000A03 /* NativeGlassPlugin.swift */,
@@ -409,6 +412,7 @@
 				AB0000000000000000000106 /* NativeImagePlugin.swift in Sources */,
 				AB0000000000000000000107 /* NativePhotosPlugin.swift in Sources */,
 				AB0000000000000000000108 /* NativePreviewPlugin.swift in Sources */,
+				AB0000000000000000000115 /* NativeCollageLayerPlugin.swift in Sources */,
 				AB0000000000000000000109 /* NativeCameraPlugin.swift in Sources */,
 				AB000000000000000000010A /* HapticsPlugin.swift in Sources */,
 				AB0000000000000000000A04 /* NativeGlassPlugin.swift in Sources */,

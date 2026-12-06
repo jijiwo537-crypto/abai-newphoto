@@ -168,6 +168,8 @@ export function paintPhotoRegion(ctx: CanvasRenderingContext2D, region: PhotoReg
     const c=photoCrop(photo,dw,dh),iw=(img as any).naturalWidth||(img as any).width||photo.width,kx=iw/Math.max(1,photo.width),ky=((img as any).naturalHeight||(img as any).height||photo.height)/Math.max(1,photo.height);
     const sx=c.sx*kx,sy=c.sy*ky,sw=c.sw*kx,sh=c.sh*ky;
     // 只把看得到的取樣範圍變暗，絕不複製一份 4800 萬像素的來源
+    /* 原生照片層接手時：這一格挖空、交給原生畫（見 utils/nativeCollageLayer.ts；用全域接口，這支會被打包進原生核心，不能引用 Capacitor） */
+    if(i!==dimIndex&&(globalThis as any).__abaiPhotoCellSink?.(ctx,photo,c,dx,dy,dw,dh))return;
     if(i!==dimIndex)drawCoveredPhoto(ctx,img,sx,sy,sw,sh,dx,dy,dw,dh);
     else{
       drawDimmedPhoto(ctx,img,sx,sy,sw,sh,dx,dy,dw,dh);

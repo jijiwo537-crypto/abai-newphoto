@@ -42,7 +42,7 @@
 | 類別 | 包含 | 進度 |
 |---|---|---|
 | A. 放大／手勢中畫面一致（不能突然變） | 放大拖滑桿 ✅、捏合（特效）✅、捏合（只有濾鏡）✅、放大拖單張＋空間特效 ✅（12/6：guided 的 D 改用這一格新拼的 `src`，以前用舊的 comp.canvas 所以變暗；本機按著 vs 放手平均差 9.73→0.02；實機每格速度待量）、全部待實機驗收 | 85% |
-| B. 原生照片層（P3～P6） | 調查與設計完成（見上面「P3／P4 設計」），還沒寫程式 | 5% |
+| B. 原生照片層（P3～P6） | P3 第一段 ✅ 寫好（預設關閉）：`NativeCollageLayerPlugin.swift`（Metal 在 WebView 底下，Core Image 從原圖畫到螢幕解析度）＋`utils/nativeCollageLayer.ts`（`paintPhotoRegion` 經 `globalThis.__abaiPhotoCellSink` 把格子挖空、記下位置；原生第一次畫好才開始挖空；每格檢查主畫布位置跟著移動）。只接簡易拼圖＋完全沒調整的作品；開關 localStorage `abaiNativeCollage=1`。測試項目 `nativeCollageLayer`（網頁 vs 原生截圖比對＋原生層捏合按著 vs 放手）。下一段：單張色表、整體色表、整體特效、創意拼圖 | 15% |
 | C. 測試基礎（P1～P2） | golden 檢查修好 ✅；P2 第一版 ✅（推送時模擬器跑 `pro-1-heldci:tuneEditCollageZoom`，只判按著 vs 放手）；P1 第一版 ✅（`QAPlugin.screenGrab/screenDiff` 用 `drawHierarchy` 截整個視窗＝含原生層；`nativeQA.ts` 的 `heldGrab/heldDiff` 接在 5 個「放大後」流暢度項目的捏合與每個滑桿；門檻區塊最大 ≤8、平均 ≤1.5；PNG 存 Documents/qa-held）。待：實機第一次跑看數字、加到創意拼圖與平移手勢 | 55% |
 | D. 穩定性（閃退） | 捏合閃退已修（不每格重配 GPU）、三張 RAW 點特效失敗待紀錄 | 80% |
 | E. 流暢度 | 拼圖滑桿、修圖 F7／F8 達標；放大拖單張一格 87ms 待 P3 根治 | 75% |

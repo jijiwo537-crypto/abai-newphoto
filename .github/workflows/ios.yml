@@ -32,6 +32,8 @@ on:
       - 'utils/glEffects.ts'
       - 'utils/photoFx*.ts'
       - 'utils/nativeQA.ts'
+      - 'utils/nativeCollageLayer.ts'
+      - 'utils/creativePhotoLayout.ts'
 concurrency:
   # 手動跑的自動測試（workflow_dispatch）跟推送觸發的編譯分開排隊：推送不能把正在跑的測試取消掉
   group: ios-${{ github.ref }}-${{ github.event_name }}
@@ -105,7 +107,7 @@ jobs:
           LIST="${{ inputs.scenarios }}"
           # 推到 main 時只編譯＋開機截圖（幾分鐘）；完整的自動測試只在手動執行時跑
           # 推送時也跑「按著 vs 放手」畫面比對（放大後捏合／拖滑桿，12/6 總計畫 P2）
-          if [ "${{ github.event_name }}" = "push" ]; then LIST="pro-1-heldci:tuneEditCollageZoom:480"; fi
+          if [ "${{ github.event_name }}" = "push" ]; then LIST="pro-1-heldci:tuneEditCollageZoom,nativeCollageLayer:600"; fi
           [ -z "$LIST" ] && LIST="save:40 video:150 tool:art:32 tool:dot:32 tool:edit:32 tool:beauty:32 tool:match:32 tool:collage:32 tool:layout:32 layoutvideo:150 gallery:32"
           # 相簿情境放最後：模擬器會跳系統的權限詢問框，而且框會一直留在畫面上
           [ "$LIST" = "none" ] && LIST=""
