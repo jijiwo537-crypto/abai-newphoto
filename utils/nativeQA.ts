@@ -1239,7 +1239,7 @@ async function scenarioPro(run: string) {
     export?: () => Promise<{ ok: boolean; detail: string }>;
   }, view?: { zoom: number; all?: boolean; effect?: string }) => async (): Promise<StepOut> => {
     const f = replay?.files ?? await photos(5); (window as any).__abaiQAFiles = () => f;
-    const lines: string[] = []; let allOk = true;
+    const lines: string[] = []; let allOk = true, heldOk = true, heldRuns = 0;
     try {
       enter(f); await settle(); await sleep(800);
       const tab = document.querySelector('[data-creative-tab="objedit"]') as HTMLElement | null; if (tab) { click(tab); await sleep(1000); }
@@ -1268,7 +1268,7 @@ async function scenarioPro(run: string) {
         const heldKey = `pinch-${Date.now() % 100000}`;
         await sleep(95); const grabbed = await heldGrab(`${heldKey}-held`, st);
         const d = d0 * view.zoom; pe('pointerup', 22, x + d, y); pe('pointerup', 21, x - d, y); await sleep(2500);
-        if (grabbed && await heldGrab(`${heldKey}-settled`, st) && !await heldDiff('兩指放大', heldKey, lines)) allOk = false;
+        if (grabbed && await heldGrab(`${heldKey}-settled`, st)) { heldRuns++; if (!await heldDiff('兩指放大', heldKey, lines)) allOk = heldOk = false; }
         const w1 = cv.parentElement!.getBoundingClientRect().width;
         lines.push(`（畫面放大 ${(w1 / Math.max(1, w0)).toFixed(1)} 倍）`);
         if (w1 < w0 * 1.5) { allOk = false; lines.push('✗ 沒有放大成功'); }
@@ -1310,7 +1310,7 @@ async function scenarioPro(run: string) {
             if (view && phase === 'held') sliderGrab = await heldGrab(`${sliderKey}-held`, st);
             if (view && phase === 'settled' && sliderGrab) sliderGrab = await heldGrab(`${sliderKey}-settled`, st);
           } : undefined);
-        if (view && sliderGrab && !await heldDiff(`拖${name}`, sliderKey, lines)) allOk = false;
+        if (view && sliderGrab) { heldRuns++; if (!await heldDiff(`拖${name}`, sliderKey, lines)) allOk = heldOk = false; }
         if (strictCadence && audit?.workerTune) cadence.first = audit.firstDraw ? audit.firstDraw - pressed : Infinity;
         const shown = q.frames - f0, bakes = (q.bakes as number[]).slice(b0).sort((a, b) => a - b);
         // 套了整體濾鏡時：每一格「重拼整張」跟「套整體濾鏡」各花多久（決定要優化哪一段）
@@ -1347,6 +1347,7 @@ async function scenarioPro(run: string) {
         lines.push(report.detail);
         allOk &&= report.ok;
       }
+      if (heldOnly && view) return { ok: heldOk && heldRuns > 0, detail: `（只判按著 vs 放手，比了 ${heldRuns} 次；流暢度僅供參考）${lines.join('；').replace(/✗/g, '·')}` };
       return { ok: allOk, detail: lines.join('；') };
     } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
     finally {
@@ -1591,6 +1592,8 @@ async function scenarioPro(run: string) {
   const forceAll = onlyRaw.includes('all');
   const only = onlyRaw.filter(x => x !== 'all');
   const smartSkip = rounds === 1 && !only.length && !forceAll;
+  /* CI 模擬器（12/6 總計畫 P2）：run 帶 heldci 時只判「按著 vs 放手」比對，流暢度只記錄不判（模擬器的速度沒有參考價值） */
+  const heldOnly = run.includes('heldci');
   for (const test of ['layoutToneAudit', 'layoutToneWarmup']) {
     if (!only.includes(test)) continue;
     for (const optimized of [false, true]) steps.push({
