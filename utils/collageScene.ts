@@ -742,6 +742,13 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
         const hover=swapHoverRef.current;
         const dim=isMain && allowDim && hover?.kind==='region' ? hover.index : -1;
         creativeSeam.current ||= new CreativeSeamless();
+        /* 原生照片層接手無縫（P4，12/7）：這一塊挖空、無縫交給原生從原圖畫；疊在上面的內嵌照片照樣一格一格交出去 */
+        if(regionForPaint!.seamless&&dim<0&&(globalThis as any).__abaiPhotoSeamSink?.(g,regionForPaint,x,y,w,h,clip)){
+          if(g===ctx&&targetCanvas===canvasRef.current)creativeSeam.current.hide();
+          const base=seamlessPhotoBase(regionForPaint!);
+          if(base&&base!==regionForPaint)paintPhotoRegion(g,regionForPaint!,regionDecoded,x,y,w,h,dim,regionForPaint!.photos.slice(2).map((_,i)=>i+2));
+          return;
+        }
         /* 有遮罩時也走 GPU：照片先畫進主畫布、遮罩再取主畫布當底，看到的就是正確的照片。
              只有「拖曳中疊在畫布底下的那一層」不能用（遮罩取不到照片），所以有遮罩時不開那層。
              有遮罩時不退回逐格在原圖尺寸重新羽化的 2D 路，那樣每動一下就重算每一格，非常卡。 */

@@ -12,7 +12,8 @@ import { isNative } from './isNative';
 import { nativePlugin, nativePathOf } from './nativeBridge';
 import { punchThrough } from './nativePreview';
 import { scenePixelEdge } from './scenePixelGrid';
-import type { RegionPhoto } from './creativePhotoLayout';
+import { regionRects, seamlessPhotoBase, type RegionPhoto, type PhotoRegion } from './creativePhotoLayout';
+import { seamGeometry, seamImageTransform } from './seamGeometry';
 import { ADJUST_KEYS, bakePhotoFxLut, getLoadedLut, hasPhotoFx, type PhotoFx } from './photoFx';
 import { supportsSceneColour } from './photoSceneColour';
 
@@ -24,7 +25,7 @@ interface LayerApi {
   addListener(ev: 'drawn', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
 }
 /** 都是 WebView 的 CSS 點 */
-export type LayerCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string; optics?: Record<string, number> };
+export type LayerCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string; optics?: Record<string, number>; seam?: { g: number; ex: number; ey: number; ew: number; eh: number; el: number; et: number; er: number; eb: number } };
 /** 挖透明那幾層原本的底色（CSS 點、sRGB 0～255），外層在前 */
 type Back = { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number; ca: number };
 /** 整體特效（P3 第四段）送給原生的：work＝工作複本的鍵；data 只在這個鍵第一次送；l/t/r/b＝整張拼圖在畫面上的範圍（CSS 點） */
@@ -33,7 +34,7 @@ type SpatialMsg = { work: string; fxKey: string; fx: Record<string, number>; l: 
 export type LayerSpatial = { work: string; fx: Record<string, number>; rect: { l: number; t: number; r: number; b: number };
   working: () => { w: number; h: number; data: Uint8ClampedArray } | null };
 /** 主畫布像素座標（還沒換成畫面座標） */
-type CanvasCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string; optics?: Record<string, number> };
+type CanvasCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string; optics?: Record<string, number>; seam?: { g: number; ex: number; ey: number; ew: number; eh: number; el: number; et: number; er: number; eb: number } };
 
 /* 單張照片的濾鏡＋調節（P3 第二段）：烤成 33³ 色表（跟網頁照片同一份 bakePhotoFxLut）交給原生，原生從原圖畫時套上。
    只接「逐點的顏色」：特效（柔光、模糊、暗角…）、構圖、還沒下載好的濾鏡照舊由網頁畫那一格 */
@@ -161,6 +162,44 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   return true;
 }
 
+/** 無縫（P4，12/7）：照片區開無縫時，collageScene 畫照片前先問這裡。收下＝整塊挖空，原生照網頁的無縫公式
+    （每張照片在自己的範圍外擴一條融合帶、帶內權重 smoothstep 漸變，所有照片加權平均）從原圖畫。
+    照片自己有特效（柔光等）或沒有原生路徑就不收，照舊網頁畫 */
+let seamGroup = 0;
+export function takeSeamRegion(ctx: CanvasRenderingContext2D, region: PhotoRegion, x: number, y: number, w: number, h: number, clip?: number[] | null): boolean {
+  if (!sink || sink.canvas !== ctx.canvas) return false;
+  const base = region.seamless ? seamlessPhotoBase(region) : null;
+  if (!base || base.photos.length < 2 || base.photos.length > 9 || !(w > 0 && h > 0)) return false;
+  const m = ctx.getTransform();
+  if (m.b || m.c || m.a <= 0 || m.d <= 0) return false;
+  const rects = regionRects(base, w, h), group = ++seamGroup, out: CanvasCell[] = [];
+  let l = scenePixelEdge(m.a * x + m.e), t = scenePixelEdge(m.d * y + m.f), r = scenePixelEdge(m.a * (x + w) + m.e), b = scenePixelEdge(m.d * (y + h) + m.f);
+  if (clip && clip.length === 4) {
+    l = Math.max(l, scenePixelEdge(m.a * clip[0] + m.e)); t = Math.max(t, scenePixelEdge(m.d * clip[1] + m.f));
+    r = Math.min(r, scenePixelEdge(m.a * (clip[0] + clip[2]) + m.e)); b = Math.min(b, scenePixelEdge(m.d * (clip[1] + clip[3]) + m.f));
+  }
+  for (let i = 0; i < base.photos.length; i++) {
+    const photo = base.photos[i], path = cellPath(photo);
+    if (!path || !photo.width || !photo.height) { diag.noPath++; return false; }
+    if (!globalFx && splitPhotoOptics(photo.fx as PhotoFx)) return false;   // 單張特效＋無縫：網頁畫
+    const cube = cubeFor(photo.fx as PhotoFx);
+    if (cube === null) { diag.cubeNull++; return false; }
+    const g = seamGeometry(rects, i, w, h, base.seamlessAmount || 0);
+    const c = seamImageTransform({ zoom: photo.zoom || 1, offsetX: photo.offsetX || 0, offsetY: photo.offsetY || 0, rotation: 0 }, photo.width, photo.height, g);
+    const sw = c.scale * photo.width, sh = c.scale * photo.height, cx = x + c.cx + c.tx, cy = y + c.cy + c.ty;
+    out.push({ path, l, t, r, b, ix: m.a * (cx - sw / 2) + m.e, iy: m.d * (cy - sh / 2) + m.f, iw: m.a * sw, ih: m.d * sh, cube: cube || undefined,
+      seam: { g: group, ex: m.a * (x + g.ex) + m.e, ey: m.d * (y + g.ey) + m.f, ew: m.a * g.ew, eh: m.d * g.eh, el: m.a * g.left, et: m.d * g.top, er: m.a * g.right, eb: m.d * g.bottom } });
+  }
+  if (r <= l || b <= t) return sink.punch;
+  sink.cells.push(...out); diag.cells += out.length;
+  if (!sink.punch) return false;
+  diag.punched += out.length;
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'destination-out';
+  ctx.fillStyle = '#000'; ctx.fillRect(l, t, r - l, b - t); ctx.restore();
+  return true;
+}
+(globalThis as { __abaiPhotoSeamSink?: typeof takeSeamRegion }).__abaiPhotoSeamSink = takeSeamRegion;
+
 /* ── 存檔交給原生合成（12/7 總計畫 P5）────────────────────────────────────────
    分塊存檔時，每一塊照樣網頁畫（背景、邊框、貼圖、文字），照片格子挖成透明、記下「格子範圍＋整張照片的位置」（成品像素）；
    原生拼塊時從原圖直接畫照片（套同一份色表）、再把每一塊疊上去。網頁不用把照片補到成品解析度
@@ -279,6 +318,7 @@ export class NativeCollageLayer {
     const cells: LayerCell[] = canvasCells.map(c => ({
       path: c.path, l: rect.left + c.l * kx, t: rect.top + c.t * ky, r: rect.left + c.r * kx, b: rect.top + c.b * ky,
       ix: rect.left + c.ix * kx, iy: rect.top + c.iy * ky, iw: c.iw * kx, ih: c.ih * ky, cube: c.cube, optics: c.optics,
+      seam: c.seam && { g: c.seam.g, ex: rect.left + c.seam.ex * kx, ey: rect.top + c.seam.ey * ky, ew: c.seam.ew * kx, eh: c.seam.eh * ky, el: c.seam.el * kx, et: c.seam.et * ky, er: c.seam.er * kx, eb: c.seam.eb * ky },
     }));
     /* 原生還沒拿到的色表一起送（同一個色表只送一次） */
     const newCubes = [...new Set(cells.map(c => c.cube).filter((k): k is string => !!k && !this.sentCubes.has(k)))]

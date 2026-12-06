@@ -6702,6 +6702,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
          先用測試開關 abaiNativeCollageSpatial = '1' 打開（模擬器比對過再預設打開） */
       let NATIVE_LAYER_SPATIAL = false;
       try { NATIVE_LAYER_SPATIAL = localStorage.getItem('abaiNativeCollageSpatial') === '1'; } catch { /* 無痕 */ }
+      /* P4（12/7）：無縫交給原生（原生照網頁無縫公式從原圖畫）。先用測試開關 abaiNativeCollageSeam = '1'，模擬器比對過再預設打開 */
+      let NATIVE_LAYER_SEAM = false;
+      try { NATIVE_LAYER_SEAM = localStorage.getItem('abaiNativeCollageSeam') === '1'; } catch { /* 無痕 */ }
       const split = gfx ? splitGlobalFx(gfx) : null;
       const lutOk = !gfx?.lut || !!getLoadedLut(gfx.lut);
       const gColourOnly = !gfx || (NATIVE_LAYER_GLOBAL && lutOk && (colourOnlyFx(gfx) || (NATIVE_LAYER_SPATIAL && !!split?.spatial)));
@@ -6709,7 +6712,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
          會「取樣底下畫面」的背景遮罩（毛玻璃、馬賽克…）、底是影片、四周包圍、無縫照舊整張網頁畫 */
       const creativeOk = !simple && !isVideoEl(imageState?.img) && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));
       const simpleOk = simple && !maskImageState && patternType === 'none' && !objectsRef.current.length;
-      const layerOk = gColourOnly && (simpleOk || creativeOk) && !!region && nativeCollageLayerWanted() && !region.seamless && layout !== AROUND &&
+      const layerOk = gColourOnly && (simpleOk || creativeOk) && !!region && nativeCollageLayerWanted() && (!region.seamless || NATIVE_LAYER_SEAM) && layout !== AROUND &&
         region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || (!gfx && !!splitPhotoOptics(p.fx as PhotoFx)));
       const layer = layerOk ? (nativeLayerRef.current ??= new NativeCollageLayer(() => canvasRef.current?.parentElement ?? null, () => regionPaintRef.current?.())) : nativeLayerRef.current;
       let layerSpatial: LayerSpatial | null = null;

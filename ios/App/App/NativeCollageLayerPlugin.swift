@@ -25,7 +25,9 @@ import UIKit
 import WebKit
 
 final class ABAICollageLayerView: MTKView, MTKViewDelegate {
-    struct Cell { let path: String; let rect: CGRect; let place: CGRect; var cube: String? = nil; var optics: [String: Double]? = nil
+    /// 無縫（P4，12/7）：同一組（g）的照片加權平均。box＝這張照片外擴融合帶後的範圍（點、y 往下），band＝左上右下各外擴多少
+    struct Seam { let g: Int; let box: CGRect; let left: CGFloat; let top: CGFloat; let right: CGFloat; let bottom: CGFloat }
+    struct Cell { let path: String; let rect: CGRect; let place: CGRect; var cube: String? = nil; var optics: [String: Double]? = nil; var seam: Seam? = nil
         /// 這張照片自己的特效（柔光／光暈／朦朧）光暈層的鍵：同一張照片、同一組色表＋特效共用
         var opticsKey: String? { optics.map { o in path + "|" + (cube ?? "") + "|" + o.keys.sorted().map { "\($0)=\(o[$0]!)" }.joined(separator: ",") } }
     }
@@ -73,6 +75,23 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     /// 網頁要的光暈層還沒算好（特效剛換）：先不回報畫好
     var spatialPending = false
     /* 跟 ABAIOptics 的 composite 同一條式子（mix：依強度混合；否則濾色 b + (1-b)·l·s），在 sRGB 數值上做（網頁畫布上的數值） */
+    /* 無縫：跟網頁（seamlessPreview 的 fused 模式、原生核心 seamFragment）同一個公式：權重＝四邊融合帶內 smoothstep 相乘，
+       顏色在編碼後的值上加權平均（網頁是在畫布的編碼值上混），最後再轉回線性 */
+    private static let seamWeight = CIColorKernel(source:
+        "kernel vec4 abaiSeamW(vec4 box, vec4 band) { vec2 p = destCoord(); vec2 lo = box.xy; vec2 hi = box.xy + box.zw;" +
+        " if (p.x < lo.x || p.y < lo.y || p.x > hi.x || p.y > hi.y) return vec4(0.0, 0.0, 0.0, 1.0); float w = 1.0;" +
+        " if (band.x > 0.0) w *= smoothstep(lo.x, lo.x + 2.0 * band.x, p.x); if (band.y > 0.0) w *= smoothstep(lo.y, lo.y + 2.0 * band.y, p.y);" +
+        " if (band.z > 0.0) w *= 1.0 - smoothstep(hi.x - 2.0 * band.z, hi.x, p.x); if (band.w > 0.0) w *= 1.0 - smoothstep(hi.y - 2.0 * band.w, hi.y, p.y);" +
+        " return vec4(w, w, w, 1.0); }")
+    private static let seamAdd = CIColorKernel(source:
+        "kernel vec4 abaiSeamAdd(__sample acc, __sample img, __sample w) { vec3 c = max(img.rgb, vec3(0.0));" +
+        " vec3 e = mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); return vec4(acc.rgb + e * w.r, 1.0); }")
+    private static let seamCov = CIColorKernel(source:
+        "kernel vec4 abaiSeamCov(__sample c, __sample w) { return vec4(c.r + w.r, 0.0, 0.0, 1.0); }")
+    private static let seamDiv = CIColorKernel(source:
+        "kernel vec4 abaiSeamDiv(__sample s, __sample c) { vec3 e = s.rgb / max(c.r, 0.000001);" +
+        " vec3 l = mix(e / 12.92, pow((e + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), e)); return vec4(l, 1.0); }")
+
     private static let opticKernel = CIColorKernel(source:
         "kernel vec4 abaiOptic(__sample b, __sample l, float s, float m) { vec3 r = m > 0.5 ? mix(b.rgb, l.rgb, s) : b.rgb + (vec3(1.0) - b.rgb) * l.rgb * s; return vec4(r, b.a); }")
     /// 網頁挖透明的那幾層原本的底色（外層先畫）：照片底下先補回來，畫面其他地方的顏色不會變
@@ -179,7 +198,25 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         let sp = spatial
         var photos = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: CGRect(origin: .zero, size: ds))
         var clips: [CGRect] = []
+        func place(_ img: CIImage, _ clip: CGRect) {
+            if sp != nil { photos = img.clampedToExtent().cropped(to: clip).composited(over: photos); clips.append(clip) }
+            else { out = img.clampedToExtent().cropped(to: clip).composited(over: out) }
+        }
+        /* 無縫的一組：每張照片畫好就加進加權和；整組都畫好了才放上去（少一張就整組不放、這次不算畫好） */
+        var seamAcc: (g: Int, sum: CIImage, cov: CIImage, clip: CGRect, total: Int, ok: Int)? = nil
+        let zero = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 1)).cropped(to: CGRect(origin: .zero, size: ds))
+        func flushSeam() {
+            guard let a = seamAcc else { return }
+            seamAcc = nil
+            if a.ok == a.total, let k = Self.seamDiv, let res = k.apply(extent: a.clip, arguments: [a.sum, a.cov]) { place(res, a.clip) } else { ready = false }
+        }
         for c in cells {
+            if let a = seamAcc, c.seam?.g != a.g { flushSeam() }
+            if let sm = c.seam {
+                let l = (c.rect.minX * k).rounded(), r = (c.rect.maxX * k).rounded(), t = (c.rect.minY * k).rounded(), b = (c.rect.maxY * k).rounded()
+                if seamAcc == nil { seamAcc = (sm.g, zero, zero, CGRect(x: l, y: ds.height - b, width: r - l, height: b - t), 0, 0) }
+                seamAcc!.total += 1
+            }
             ensureDecoded(c)
             guard let d = decoded[c.path] else { ready = false; continue }
             let e = d.image.extent
@@ -205,14 +242,25 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 guard let fxImg = Self.applyOptics(img.clampedToExtent().cropped(to: CGRect(x: px, y: py, width: c.place.width * k, height: c.place.height * k)), place, k: k, height: ds.height) else { ready = false; continue }
                 img = fxImg
             }
+            if let sm = c.seam, var a = seamAcc {
+                let box = CGRect(x: sm.box.minX * k, y: ds.height - sm.box.maxY * k, width: sm.box.width * k, height: sm.box.height * k)
+                /* Core Image 由下往上：網頁的「下」邊融合帶在 y 小的那邊 */
+                let band = CIVector(x: sm.left * k, y: sm.bottom * k, z: sm.right * k, w: sm.top * k)
+                guard let wk = Self.seamWeight, let ak = Self.seamAdd, let ck = Self.seamCov,
+                      let w = wk.apply(extent: a.clip, arguments: [CIVector(cgRect: box), band]),
+                      let sum = ak.apply(extent: a.clip, arguments: [a.sum, img.clampedToExtent(), w]),
+                      let cov = ck.apply(extent: a.clip, arguments: [a.cov, w]) else { continue }
+                a.sum = sum; a.cov = cov; a.ok += 1; seamAcc = a
+                continue
+            }
             /* 格子範圍對齊到像素格（跟網頁 scenePixelEdge 一樣，共用的邊只歸一格） */
             let l = (c.rect.minX * k).rounded(), r = (c.rect.maxX * k).rounded()
             let t = (c.rect.minY * k).rounded(), b = (c.rect.maxY * k).rounded()
             let clip = CGRect(x: l, y: ds.height - b, width: r - l, height: b - t)
             guard clip.width > 0, clip.height > 0 else { continue }
-            if sp != nil { photos = img.clampedToExtent().cropped(to: clip).composited(over: photos); clips.append(clip) }
-            else { out = img.clampedToExtent().cropped(to: clip).composited(over: out) }
+            place(img, clip)
         }
+        flushSeam()
         if let sp = sp, !clips.isEmpty {
             let shown = Self.applyOptics(photos, sp, k: k, height: ds.height) ?? photos
             for clip in clips { out = shown.cropped(to: clip).composited(over: out) }
@@ -270,7 +318,14 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                   let ix = d("ix"), let iy = d("iy"), let iw = d("iw"), let ih = d("ih") else { return nil }
             var optics: [String: Double]? = nil
             if let op = o["optics"] as? [String: Any] { optics = op.compactMapValues { ($0 as? NSNumber)?.doubleValue } }
-            return .init(path: p, rect: CGRect(x: l, y: t, width: r - l, height: b - t), place: CGRect(x: ix, y: iy, width: iw, height: ih), cube: o["cube"] as? String, optics: optics)
+            var seam: ABAICollageLayerView.Seam? = nil
+            if let sm = o["seam"] as? [String: Any] {
+                func e(_ k: String) -> CGFloat? { (sm[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
+                guard let g = (sm["g"] as? NSNumber)?.intValue, let ex = e("ex"), let ey = e("ey"), let ew = e("ew"), let eh = e("eh"),
+                      let el = e("el"), let et = e("et"), let er = e("er"), let eb = e("eb"), ew > 0, eh > 0 else { return nil }
+                seam = .init(g: g, box: CGRect(x: ex, y: ey, width: ew, height: eh), left: el, top: et, right: er, bottom: eb)
+            }
+            return .init(path: p, rect: CGRect(x: l, y: t, width: r - l, height: b - t), place: CGRect(x: ix, y: iy, width: iw, height: ih), cube: o["cube"] as? String, optics: optics, seam: seam)
         }
         let newCubes: [(String, ABAIImageCore.Cube)] = (call.getArray("cubes") as? [[String: Any]] ?? []).compactMap { o in
             guard let k = o["key"] as? String, let n = (o["size"] as? NSNumber)?.intValue, let b = o["data"] as? String,

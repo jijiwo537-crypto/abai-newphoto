@@ -1740,6 +1740,13 @@ async function scenarioPro(run: string) {
           if (!done) { ok = false; lines.push('✗ 構圖過的照片：烤好的圖沒有寫成原生檔'); }
           else await compare('放大 3 倍＋第一張構圖（旋轉＋翻轉＋裁切）');
         }
+        /* P4（12/7）：無縫交給原生（測試開關 abaiNativeCollageSeam）。原生照網頁無縫公式從原圖畫，網頁 vs 原生要一樣 */
+        try {
+          localStorage.setItem('abaiNativeCollageSeam', '1');
+          await seamless(); await sleep(1500);
+          await compare('放大 3 倍＋無縫');
+          const ls = (window as any).__abaiLayerState; lines.push(`（無縫：原生收下 ${ls?.punched ?? '?'} 格）`);
+        } finally { try { localStorage.removeItem('abaiNativeCollageSeam'); } catch { /* 無痕 */ } }
         /* P4：創意拼圖（一張底圖＋預設圖案），一般大小和放大 3 倍各比一次網頁 vs 原生 */
         setFlag(false); await backHome(); await sleep(1200);
         const f1 = await photos(1); (window as any).__abaiQAFiles = () => f1;
