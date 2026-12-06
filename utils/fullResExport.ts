@@ -247,3 +247,32 @@ export function originalAt(img: CanvasImageSource, w: number, h: number): Uint8C
   const d = g.getImageData(0, 0, w, h).data; c.width = c.height = 0;
   return d;
 }
+
+/* App 裡要交給原生的大圖：跟 exportFullRes 同一套逐條算法，但每條直接把原始像素接在原生檔後面（.abpx），
+   不壓 PNG（4800 萬像素壓 PNG 實機要 4.8 秒，是修圖套特效存檔約 8 秒的主因）。網頁記憶體裡同時只有一條。
+   有透明、通道不能用、任何一條寫失敗 → 回 null，呼叫端照舊做 PNG */
+export async function exportFullResToNative(src: StripSource, T: Transfer): Promise<string | null> {
+  const { NativeRawWriter, nativeIoReady } = await import('./nativeImage');
+  if (!(await nativeIoReady())) return null;
+  const { W, H } = src;
+  const writer = new NativeRawWriter();
+  const c = document.createElement('canvas');
+  try {
+    const STRIP = Math.max(8, Math.min(256, Math.floor(2_000_000 / W) & ~7));
+    c.width = W; c.height = STRIP;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    if (!g) return null;
+    g.imageSmoothingQuality = 'high';
+    for (let y0 = 0; y0 < H; y0 += STRIP) {
+      const rows = Math.min(STRIP, H - y0);
+      g.clearRect(0, 0, W, STRIP);
+      src.drawStrip(g, y0, rows);
+      const d = g.getImageData(0, 0, W, rows).data;
+      applyStrip(T, d, W, H, y0, rows);
+      for (let i = 3; i < d.length; i += 4) if (d[i] !== 255) { writer.abort(); return null; }   // 有透明：照舊 PNG
+      if (!(await writer.append(new Uint8Array(d.buffer, d.byteOffset, d.byteLength)))) return null;
+    }
+    return await writer.finish(W, H);
+  } catch { writer.abort(); return null; }
+  finally { c.width = c.height = 0; }
+}

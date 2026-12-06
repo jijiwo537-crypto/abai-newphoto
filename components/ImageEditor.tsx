@@ -8632,6 +8632,37 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const encodeAndFree = async (cvs: HTMLCanvasElement, type?: string, quality?: number): Promise<string> => {
     try { return await canvasToUrl(cvs, type, quality); } finally { cvs.width = cvs.height = 0; }
   };
+  /** 同 renderFullUrl 的大圖那一段（導向上採樣逐條套回原尺寸），但成品是原生的 .abpx 檔路徑（不壓 PNG）。做不到回 null */
+  const renderFullRawForNative = async (img: HTMLImageElement, snap: BatchSnap): Promise<string | null> => {
+    const ow = img.naturalWidth || img.width, oh = img.naturalHeight || img.height, g = snap.geo;
+    const aff = affineOf(g, ow, oh);
+    const out = isGeoIdentity(g) ? { w: ow, h: oh } : aff;
+    if (!out) return null;
+    const keep: { data: Uint8ClampedArray | null } = { data: null };
+    const sp = snap.params;
+    const softOnly = (!!sp.soft || !!sp.fringeIntensity || !!sp.leakOpacity || !!sp.blur || hasGlow(sp)) && !hasActiveFx(sp) && !sp.grain && !sp.colorNoise2 && !sp.sharpen;
+    const workPx = softOnly ? 4_000_000 : undefined;
+    stabilityCrumb(`存檔：算成品 ${out.w}×${out.h}${workPx ? '（工作圖 400 萬）' : ''}（原始像素交原生）`, true);
+    const proc = await renderOneCanvas(img, snap, workPx, keep);
+    const D = keep.data; keep.data = null;
+    const pw = proc.width, ph = proc.height;
+    try {
+      const P = proc.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, pw, ph).data;
+      if (!D || D.length !== P.length) return null;
+      proc.width = proc.height = 0;
+      const T = buildTransfer(P, D, pw, ph);
+      stabilityCrumb(`存檔：套回原尺寸 ${pw}×${ph}→${out.w}×${out.h}（原始像素）`, true);
+      const { exportFullResToNative } = await import('../utils/fullResExport');
+      return await exportFullResToNative({
+        W: out.w, H: out.h,
+        drawStrip: (ctx, y0) => {
+          if (!aff) { ctx.drawImage(img, 0, -y0); return; }
+          ctx.setTransform(1, 0, 0, 1, 0, -y0); ctx.transform(...aff.m); ctx.drawImage(img, 0, 0, ow, oh);
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+        },
+      }, T);
+    } finally { proc.width = proc.height = 0; }
+  };
   const renderFullUrl = async (img: HTMLImageElement, snap: BatchSnap, type: 'image/jpeg' | 'image/png', quality = 1): Promise<string> => {
     const ow = img.naturalWidth || img.width, oh = img.naturalHeight || img.height, g = snap.geo;
     const aff = affineOf(g, ow, oh);
@@ -8838,6 +8869,12 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const aff = affineOf(g, ow, oh);
     const out = isGeoIdentity(g) ? { w: ow, h: oh } : aff;
     const big = !!out && (forceFullResRef() || safeScale(out.w, out.h) < 1);
+    /* 超過畫布上限的大圖（4800 萬像素）：逐條算、原始像素直接接在原生檔後面，不壓 PNG（實機壓 PNG 要 4.8 秒）。
+       做不到（有透明、通道不能用）才照舊做 PNG */
+    if (isNative() && out && big && aff !== undefined && (await nativeIoReady())) {
+      const path = await renderFullRawForNative(img, snap).catch(() => null);
+      if (path) return { path };
+    }
     if (!isNative() || !out || big || !(await nativeIoReady())) return { url: await renderFullUrl(img, snap, 'image/png', 1) };
     const canvas = await renderOneCanvas(img, snap);
     try {

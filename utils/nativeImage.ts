@@ -150,6 +150,41 @@ export async function writeNativeFileFast(parts: (Uint8Array | Blob)[], ext: str
   return path ?? null;
 }
 
+/** 一段一段接著寫同一個原生檔（大圖的原始像素邊算邊送，網頁記憶體裡同時只有一段）。
+ *  append 失敗回 false（呼叫端放棄、改走原本的路）；finish 寫 .abpx 檔尾、回傳路徑 */
+export class NativeRawWriter {
+  private path: string | undefined;
+  private total = 0;
+  private dead = false;
+  async append(bytes: Uint8Array): Promise<boolean> {
+    if (this.dead) return false;
+    for (let off = 0; off < bytes.byteLength; off += IO_CHUNK) {
+      const end = Math.min(bytes.byteLength, off + IO_CHUNK);
+      const r = await ioPost(bytes.subarray(off, end), 'abpx', this.path);
+      this.total += end - off;
+      if (!r || r.size !== this.total) { this.abort(); return false; }
+      this.path = r.path;
+    }
+    return true;
+  }
+  async finish(w: number, h: number, p3 = false): Promise<string | null> {
+    if (this.dead || this.total !== w * h * 4) { this.abort(); return null; }
+    const t = new Uint8Array(16);
+    t[0] = 0x41; t[1] = 0x42; t[2] = 0x50; t[3] = 0x58;
+    const dv = new DataView(t.buffer);
+    dv.setUint32(4, w, true); dv.setUint32(8, h, true);
+    if (p3) t[12] = 1;
+    const r = await ioPost(t, 'abpx', this.path);
+    if (!r || r.size !== this.total + 16) { this.abort(); return null; }
+    return r.path;
+  }
+  abort() {
+    this.dead = true;
+    const path = this.path; this.path = undefined;
+    if (path) void nativeImage().then(p => p?.remove({ path })).catch(() => {});
+  }
+}
+
 /** 原尺寸成品的像素直接交給原生（.abpx：RGBA、sRGB、不透明，見 ABAIImageCore.rawPixels）：
  *  不壓 PNG、不轉 base64。有透明（不是每個像素都不透明）、或通道不能用就回 null，呼叫端照舊做 PNG */
 export async function pixelsToNativeFile(px: Uint8ClampedArray, w: number, h: number, p3 = false): Promise<string | null> {

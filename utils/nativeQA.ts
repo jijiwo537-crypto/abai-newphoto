@@ -1058,6 +1058,17 @@ async function scenarioPro(run: string) {
           const name = label(b); if (clicked.has(name) || !b.isConnected || !visible(b)) continue;
           clicked.add(name); lastAction = crumb(`點「${name}」`); actions++;
           click(b); await sleep(450);
+          /* 「合併」：按下去先播 0.68 秒動畫，之後才真正烤圖（主執行緒會停一下）。等它做完才量滑桿
+             （以前 450ms 就開始拖，剛好撞上烤圖，量到的 113ms 是撞期不是滑桿慢）；合併本身停多久另外記一筆 */
+          if (/合併/.test(name)) {
+            const t0 = performance.now(); let last = t0, worst = 0, quietSince = 0;
+            while (performance.now() - t0 < 5000) {
+              const now = await new Promise<number>(r => requestAnimationFrame(r));
+              const gap = now - last; last = now; if (gap > worst) worst = gap;
+              if (now - t0 > 900) { if (gap < 40) { if (!quietSince) quietSince = now; else if (now - quietSince > 400) break; } else quietSince = 0; }
+            }
+            note(`「${name}」合併：主執行緒最長停 ${worst.toFixed(0)}ms，做完共 ${(performance.now() - t0).toFixed(0)}ms`);
+          }
           if (document.querySelector('[data-export-screen]')) { const c = findButton(/繼續編輯/); if (c) { click(c); await sleep(700); } }
           /* 拖滑桿同時就是量流暢度（不另外再進一次工具量）：每個滑桿拖 20 格，記第一格與每格耗時 */
           if (opt.layoutProfile && /^(背景|圖片\d*)$/.test(name)) {
