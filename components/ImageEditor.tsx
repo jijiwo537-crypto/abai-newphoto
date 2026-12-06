@@ -11760,7 +11760,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                   onClick={() => onAddPhotos()}
                   title="新增照片"
                   data-batch-add
-                  className="shrink-0 w-9 h-9 rounded-[4px] bg-[#2e2e2e] flex items-center justify-center text-[#b9b9b9] active:scale-95 transition-all touch-manipulation"
+                  className="shrink-0 w-9 h-9 rounded-[4px] bg-[#222222] flex items-center justify-center text-[#9a9a9a] active:scale-95 transition-all touch-manipulation"
                 >
                   <Icon name="add" className="text-[16px] leading-none" />
                 </button>
