@@ -90,7 +90,7 @@ export function nativeCollageLayerWanted(): boolean {
 type Sink = { canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean };
 let sink: Sink | null = null;
 /** 給專業測試看的狀態：收到幾格、幾格沒有原生路徑、挖空幾格、送幾次、原生畫好第幾版 */
-const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false };
+const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, global: '' };
 (globalThis as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
 /** paintPhotoRegion 透過 globalThis.__abaiPhotoCellSink 呼叫：回傳 true＝已挖空，呼叫端不要畫照片 */
@@ -104,7 +104,9 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   const geo = (photo as { geo?: { [k: string]: unknown } }).geo;
   if (geo && Object.values(geo).some(v => typeof v === 'number' && v !== 0 && v !== 1)) return false;   // 構圖過：網頁畫
   const cube = cubeFor(photo.fx as PhotoFx);
-  if (cube === null) return false;
+  if (cube === null) { diag.cubeNull++; return false; }
+  if (cube) { if (globalFx && hasPhotoFx(globalFx)) diag.cubeGlobal++; else diag.cubeOwn++; }
+  diag.global = globalFx ? JSON.stringify(globalFx).slice(0, 80) : '';
   const x = m.a * dx + m.e, y = m.d * dy + m.f, w = m.a * dw, h = m.d * dh;
   let l = scenePixelEdge(x), t = scenePixelEdge(y), r = scenePixelEdge(x + w), b = scenePixelEdge(y + h);
   /* 呼叫端另外有裁切（單張底圖：整張照片的位置可能超出圖片那一塊，網頁只畫在裁切範圍內）：原生也只畫這一塊 */

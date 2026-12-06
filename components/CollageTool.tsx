@@ -6278,6 +6278,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   useEffect(() => () => { nativeLayerRef.current?.dispose(); nativeLayerRef.current = null; }, []);
   /* 專業測試用：切換原生照片層後要求重畫一次主畫面 */
   useEffect(() => { (window as any).__abaiCollageRepaint = () => regionPaintRef.current?.(); return () => { delete (window as any).__abaiCollageRepaint; }; }, []);
+  /* 專業測試用：網頁那套整體畫法現在蓋著哪一種層（none／colour／spatial／guided），比對沒過時判斷是哪一邊少了整體顏色 */
+  useEffect(() => { (window as any).__abaiWinOverlayKind = () => `${winOverlay.current?.kind ?? 'none'}${globalOverlay.current?.isConnected ? '+掛著' : ''}｜k=${viewTRef.current.k.toFixed(2)}`; return () => { delete (window as any).__abaiWinOverlayKind; }; }, []);
   /* 專業測試用：每張照片套同一組濾鏡＋調節（原生照片層第二段的比對）。withLut＝也套清單裡第一個濾鏡（先下載好） */
   useEffect(() => {
     (window as any).__abaiCollageSetPhotoFx = async (fx: PhotoFx | null, withLut = false, global: PhotoFx | null | undefined = undefined) => {
