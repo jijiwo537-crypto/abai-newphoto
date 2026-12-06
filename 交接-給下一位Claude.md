@@ -348,3 +348,9 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - `tuneEditCollageZoomPlain`：放大後兩指平移按著 vs 放手。
 - 實機清單另外兩項已做成自動測試：`rawSoft3`（三張真實 RAW 導入拼圖＋整體柔光＋每張柔光＋存檔）、`fxAfterTuneCollageRapid`（柔光 ↔ 原始每 0.15 秒切 20 下、前 8 個特效每 0.3 秒換）。
 - 無縫目前用測試開關 `abaiNativeCollageSeam`，模擬器比對過再預設打開。原生畫失敗會回報 `__abaiLayerState.lastError`。
+
+### 12/7 專業測試精簡（QA_RULES_VERSION 14→15）
+- 全面操作（explore）：同一層 6 顆以上外觀一樣的按鈕＝同一種，只點第一顆；名稱符合 `HEAVY`（銳化、雜訊、特效、曲線…不同運算）照樣全點。紀錄會寫「同種類略過 N 個」。
+- 拼圖／跨頁拼圖調節：亮度、曝光、對比同一條運算，只拖曝光。
+- 刪掉 `tuneEditCollageGlobal`、`tuneEditCollageZoomAll`（跟 `tuneEditCollageZoom` 走同一條路）。
+- CI：逾時不再中斷整步；`nativeComposeAnim` 單獨一輪計時 900 秒。

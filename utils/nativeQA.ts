@@ -34,7 +34,7 @@ async function waitFor<T>(fn: () => T | null | undefined | false, ms: number, wh
 import { gpuTraceMB, gpuTraceTop } from './qaGpuTrace';
 /** 測試規則版本：改到「某項測試怎麼做、怎麼判定」時加一（聰明略過的指紋會跟著變，所有項目重跑一次）。
     只是加量測、改回報文字就不要動它（見 vite.config.ts 的 qaFingerprints） */
-export const QA_RULES_VERSION = 14;
+export const QA_RULES_VERSION = 15;
 /** 這一版只跑這幾項（找閃退原因用）；過了 until 自動恢復整套 */
 const QA_FOCUS: { only: string[]; until: string } = { only: [], until: '2026-12-06T00:00:00+08:00' };
 const crumb = (s: string) => { void import('./stability').then(m => m.stabilityCrumb(s)).catch(() => {}); return s; };
@@ -1043,6 +1043,18 @@ async function scenarioPro(run: string) {
     const panelButtons = () => buttons().filter(b => { const r = b.getBoundingClientRect(); return r.top > innerHeight * 0.5 && !b.disabled && !SKIP.test(label(b)); });
     let actions = 0, sliders = 0, undos = 0, redos = 0, layoutProfiles = 0;
     const clicked = new Set<string>();
+    /* 同一種按鈕只點一個（12/7 使用者：同種類的按鈕、滑桿不用反覆測）：
+       同一層有 6 顆以上外觀一樣的按鈕（濾鏡卡、色票、字型、貼圖、調節項目…）＝同一種，只點第一顆；
+       走不同運算的（銳化、雜訊、特效、曲線…）不算同一種，照樣每顆都點、每根都拖 */
+    const HEAVY = /銳化|清晰|雜訊|降噪|顆粒|噪點|柔光|光暈|朦朧|漏光|模糊|曲線|局部|HSL|色調分離|暈影|動畫|合併|遮色|構圖|無縫/;
+    const kindTaken = new Map<string, number>(); let kindSkipped = 0;
+    const kindOf = (b: HTMLElement) => {
+      const par = b.parentElement; if (!par) return '';
+      const same = Array.from(par.children).filter(c => c.tagName === b.tagName && (c as HTMLElement).className === b.className);
+      if (same.length < 6) return '';
+      let id = (par as any).__qaKind; if (!id) id = (par as any).__qaKind = 'k' + kindTaken.size + '-' + Math.random().toString(36).slice(2, 6);
+      return id;
+    };
     try {
       enter(f); await settle(); await sleep(600);
       /* 流暢度：先在畫面上拖一次照片（剛進來的第一下最容易卡，這裡就是量那一下） */
@@ -1057,7 +1069,10 @@ async function scenarioPro(run: string) {
         for (const b of todo) {
           if (actions >= maxActions) break;
           const name = label(b); if (clicked.has(name) || !b.isConnected || !visible(b)) continue;
-          clicked.add(name); lastAction = crumb(`點「${name}」`); actions++;
+          clicked.add(name);
+          const kind = HEAVY.test(name) ? '' : kindOf(b);
+          if (kind) { if (kindTaken.has(kind)) { kindSkipped++; continue; } kindTaken.set(kind, 1); }
+          lastAction = crumb(`點「${name}」`); actions++;
           click(b); await sleep(450);
           /* 「合併」：按下去先播 0.68 秒動畫，之後才真正烤圖（主執行緒會停一下）。等它做完才量滑桿
              （以前 450ms 就開始拖，剛好撞上烤圖，量到的 113ms 是撞期不是滑桿慢）；合併本身停多久另外記一筆 */
@@ -1139,7 +1154,7 @@ async function scenarioPro(run: string) {
       const extra = opt.flowName && flows.length ? [{ name: opt.flowName, ok: !slow.length,
         detail: `量了 ${flows.length} 個滑桿／拖動，${slow.length ? `${slow.length} 個不夠順（一般一格超過 18.5ms、p90 超過 25ms，或第一格超過 50ms）` : '全部順暢（60Hz）'}；最慢：${worst.map(x => `「${x.name}」${fmt(x.f)}`).join('；')}${slow.length > 3 ? `；其他不夠順的：${slow.slice(3, 12).map(x => `「${x.name}」p90 ${x.f.p90.toFixed(0)}ms`).join('、')}` : ''}` }] : [];
       if (opt.layoutProfile && !layoutProfiles) extra.push({ name: '跨頁拼圖分段量測', ok: false, detail: '這輪沒有收到有效的背景或圖片滑桿樣本' });
-      return { extra, ok, detail: `點了 ${actions} 個東西、拖了 ${sliders} 個滑桿、復原 ${undos} 次、重做 ${redos} 次；成品 ${imgs.map(x => `${x.w}×${x.h}${x.lum < 0 ? '（讀不到像素）' : `（亮度 ${x.lum}）`}`).join('、') || vid || '沒有'}${errs.length ? `；❗程式錯誤 ${errs.length} 個：${errs.slice(0, 3).join('｜')}` : '；沒有程式錯誤'}` };
+      return { extra, ok, detail: `點了 ${actions} 個東西（同種類略過 ${kindSkipped} 個）、拖了 ${sliders} 個滑桿、復原 ${undos} 次、重做 ${redos} 次；成品 ${imgs.map(x => `${x.w}×${x.h}${x.lum < 0 ? '（讀不到像素）' : `（亮度 ${x.lum}）`}`).join('、') || vid || '沒有'}${errs.length ? `；❗程式錯誤 ${errs.length} 個：${errs.slice(0, 3).join('｜')}` : '；沒有程式錯誤'}` };
     } catch (e: any) {
       return { ok: false, detail: `在「${lastAction}」時失敗：${String(e?.message ?? e)}；已點 ${actions} 個${errs.length ? `；程式錯誤：${errs.slice(0, 3).join('｜')}` : ''}` };
     } finally {
@@ -1179,7 +1194,7 @@ async function scenarioPro(run: string) {
       click(tune);
       const checks = compareTransition
         ? [{ name: '亮度', label: '首次從原圖調整' }, { name: '亮度', label: '已有效果後再次調整' }]
-        : ['亮度', '曝光', '對比'].map(name => ({ name, label: name }));
+        : ['曝光'].map(name => ({ name, label: name }));
       for (const { name, label } of checks) {
         const tool = await waitFor(() => buttons().find(b => b.textContent?.trim().endsWith(name)), 5000, `照片調節「${name}」`);
         click(tool);
@@ -1313,7 +1328,8 @@ async function scenarioPro(run: string) {
       if (!tune && creative) { await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3); await sleep(1200); tune = buttons().find(b => (b.textContent || '').trim() === '調節'); }
       if (!tune) return { ok: false, detail: '點了照片之後找不到「調節」（重試兩次）' };
       click(tune); await sleep(900);
-      for (const name of ['亮度', '曝光', '對比']) {
+      /* 亮度／曝光／對比走同一條運算（12/7 同種類只測一個）：只拖曝光 */
+      for (const name of ['曝光']) {
         const b = buttons().find(x => (x.textContent || '').includes(name)); if (!b) { lines.push(`✗ 找不到「${name}」`); allOk = false; continue; }
         click(b); await sleep(700);
         const sl = visibleSliders()[0]; if (!sl) { lines.push(`✗ 「${name}」沒有滑桿`); allOk = false; continue; }
@@ -1669,9 +1685,8 @@ async function scenarioPro(run: string) {
     { id: 'realVideoCollage', name: '真實影片：創意拼圖（影片當底＋一張照片）存影片', run: needAssets(VIDEO_RE, '影片', realMedia(TOOL_ENTRY.collage, async () => [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 1)], true)) },
     { id: 'realVideoLayout', name: '真實影片：跨頁拼圖（影片＋照片）存檔', run: needAssets(VIDEO_RE, '影片', realMedia(TOOL_ENTRY.layout, async () => [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 2)], true)) },
     { id: 'tuneEditCollage', name: '流暢度：編輯裡的拼圖，單張照片拖調節', run: photoTune(pickInto('collage')) },
-    { id: 'tuneEditCollageGlobal', name: '流暢度：編輯裡的拼圖，先套整體濾鏡再拖單張調節', run: photoTune(pickInto('collage'), true) },
+    /* 12/7 精簡：「1 倍＋整體濾鏡」「放大＋全部照片＋整體濾鏡」跟下面「放大＋單張＋整體濾鏡」走同一條路，刪掉 */
     /* 12/5 使用者回報：放大後拖滑桿很卡、變糊、小幅位移。放大 3 倍後四種情況各拖一次 */
-    { id: 'tuneEditCollageZoomAll', name: '流暢度：編輯裡的拼圖，放大後拖「全部照片」調節（整體濾鏡）', run: photoTune(pickInto('collage'), true, false, false, undefined, { zoom: 3, all: true }) },
     { id: 'tuneEditCollageZoomAllFx', name: '流暢度：編輯裡的拼圖，放大後拖「全部照片」調節（整體特效柔光）', run: photoTune(pickInto('collage'), false, false, false, undefined, { zoom: 3, all: true, effect: '柔光' }) },
     { id: 'tuneEditCollageZoom', name: '流暢度：編輯裡的拼圖，放大後拖單張調節（整體濾鏡）', run: photoTune(pickInto('collage'), true, false, false, undefined, { zoom: 3 }) },
     { id: 'tuneEditCollageZoomFx', name: '流暢度：編輯裡的拼圖，放大後拖單張調節（整體特效柔光）', run: photoTune(pickInto('collage'), false, false, false, undefined, { zoom: 3, effect: '柔光' }) },
@@ -1833,7 +1848,7 @@ async function scenarioPro(run: string) {
       } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
       finally { setFlag(false); await backHome(); await sleep(800); }
     } },
-    { id: 'layoutPhotoSliders', name: '流暢度：跨頁拼圖選中照片後拖亮度、曝光、對比', run: () => layoutPhotoSliders() },
+    { id: 'layoutPhotoSliders', name: '流暢度：跨頁拼圖選中照片後拖曝光（亮度、對比同一條運算）', run: () => layoutPhotoSliders() },
     { id: 'nativeParity', name: '原生化：照片處理 網頁 vs 原生（ΔE2000，每一項調節／濾鏡／光學／特效）', run: async () => {
       const { runNativeParity } = await import('./nativeParityQA');
       const { FX_DEFS } = await import('./glEffects');
