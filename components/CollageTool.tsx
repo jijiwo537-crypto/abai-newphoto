@@ -8226,6 +8226,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
             objectsRef.current.some(o => isVideoEl(o.img)) && '影片物件', objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind)) && '毛玻璃類遮罩',
             hasPhotoFx(baseEdit?.fx) && '底圖特效', !!baseEdit?.geo && !isGeoIdentity(baseEdit.geo) && '構圖', videoExportFormat === 'mov' && 'MOV 格式'].filter(Boolean).join('、');
           stabilityLog(`ℹ️ 影片沒走原生合成：${why || '其他'}`);
+          (globalThis as any).__abaiVideoFallback = `條件：${why || '其他'}`;
         }
         if (vids.length === 1 && (qa?.mode === 'native' || (auditEligible && canCompose))) {
           try {

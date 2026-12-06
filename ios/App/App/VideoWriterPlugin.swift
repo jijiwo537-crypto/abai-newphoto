@@ -243,10 +243,25 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         let resized: CVPixelBuffer
         let legacyJPEG: Bool
         let width: Int, height: Int
-        /// 動畫作品：一個動畫循環裡每一格的（全黑、全白）兩張，LZFSE 壓縮存在記憶體（大部分是平塗，壓得很小）
-        var cycle: [(Data, Data)] = []
+        /// 動畫作品：一個動畫循環裡每一格的（全黑、全白）兩張。12/7 第二版：不放記憶體，LZFSE 壓縮後寫暫存檔；
+        /// 全白那張存成「跟全黑那張的差（XOR）」—— 影片以外的地方兩張一樣，差全是 0，壓到幾乎沒有。
+        /// （第一版放記憶體上限 160MB，1080×1080、9.7 秒的呼吸動畫就超過，整次退回網頁）
+        var cycle: [(URL, URL)] = []
         var cycleBytes = 0
-        static let cycleLimit = 160 * 1024 * 1024
+        static let cycleLimit = 1536 * 1024 * 1024
+        lazy var cycleDir: URL = {
+            let d = FileManager.default.temporaryDirectory.appendingPathComponent("abai-cycle-\(UUID().uuidString)", isDirectory: true)
+            try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true); return d
+        }()
+        deinit { if !cycle.isEmpty { try? FileManager.default.removeItem(at: cycleDir) } }
+        static func xor(_ a: inout Data, _ b: Data) {
+            a.withUnsafeMutableBytes { (x: UnsafeMutableRawBufferPointer) in b.withUnsafeBytes { (y: UnsafeRawBufferPointer) in
+                let n = min(x.count, y.count), w = n / 8
+                let xp = x.baseAddress!, yp = y.baseAddress!
+                for i in 0..<w { xp.storeBytes(of: xp.loadUnaligned(fromByteOffset: i * 8, as: UInt64.self) ^ yp.loadUnaligned(fromByteOffset: i * 8, as: UInt64.self), toByteOffset: i * 8, as: UInt64.self) }
+                for i in (w * 8)..<n { xp.storeBytes(of: xp.load(fromByteOffset: i, as: UInt8.self) ^ yp.load(fromByteOffset: i, as: UInt8.self), toByteOffset: i, as: UInt8.self) }
+            } }
+        }
 
         init?(renderer: ABAIVideoCompositor, reader: FrameReader, width: Int, height: Int, legacyJPEG: Bool) {
             var cache: CVMetalTextureCache?
@@ -273,9 +288,14 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         func render(at seconds: Double, index: Int = 0, into output: CVPixelBuffer) -> Bool {
             if !cycle.isEmpty {
                 let pair = cycle[index % cycle.count]
-                guard let low = try? (pair.0 as NSData).decompressed(using: .lzfse) as Data,
-                      let high = try? (pair.1 as NSData).decompressed(using: .lzfse) as Data,
-                      renderer.setEndpoints(low: low, high: high) else { return false }
+                let ok: Bool = autoreleasepool {
+                    guard let lz = try? Data(contentsOf: pair.0), let dz = try? Data(contentsOf: pair.1),
+                          let low = try? (lz as NSData).decompressed(using: .lzfse) as Data,
+                          var high = try? (dz as NSData).decompressed(using: .lzfse) as Data, high.count == low.count else { return false }
+                    Self.xor(&high, low)
+                    return renderer.setEndpoints(low: low, high: high)
+                }
+                if !ok { return false }
             }
             let duration = reader.duration.seconds
             let time = duration > 0.01 ? seconds.truncatingRemainder(dividingBy: duration) : seconds
@@ -376,17 +396,20 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
             let expected = [UInt8(0x41), 0x42, 0x50, 0x58, UInt8(truncatingIfNeeded: w), UInt8(w >> 8), 0, 0,
                             UInt8(truncatingIfNeeded: h), UInt8(h >> 8), 0, 0, 0, 0, 0, 0]
             var packed: [Data] = []
-            for url in [lowURL, highURL] {
-                let ok: Bool = autoreleasepool {
-                    guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count == bytes + 16, Array(data.suffix(16)) == expected,
-                          let z = try? (data.prefix(bytes) as NSData).compressed(using: .lzfse) as Data else { return false }
-                    packed.append(z); return true
-                }
-                if !ok { call.reject("動畫畫面尺寸"); return }
+            let ok: Bool = autoreleasepool {
+                guard let lo = try? Data(contentsOf: lowURL, options: .mappedIfSafe), var hi = try? Data(contentsOf: highURL),
+                      lo.count == bytes + 16, hi.count == bytes + 16, Array(lo.suffix(16)) == expected, Array(hi.suffix(16)) == expected else { return false }
+                let low = Data(lo.prefix(bytes)); hi = Data(hi.prefix(bytes)); Composition.xor(&hi, low)
+                guard let a = try? (low as NSData).compressed(using: .lzfse) as Data, let b = try? (hi as NSData).compressed(using: .lzfse) as Data else { return false }
+                packed = [a, b]; return true
             }
+            if !ok { call.reject("動畫畫面尺寸"); return }
             composition.cycleBytes += packed[0].count + packed[1].count
-            guard composition.cycleBytes <= Composition.cycleLimit else { call.reject("動畫畫面太大"); return }
-            composition.cycle.append((packed[0], packed[1]))
+            guard composition.cycleBytes <= Composition.cycleLimit else { call.reject("動畫畫面太大（\(composition.cycleBytes >> 20)MB）"); return }
+            let n = composition.cycle.count, dir = composition.cycleDir
+            let lu = dir.appendingPathComponent("\(n)-l.lz"), hu = dir.appendingPathComponent("\(n)-d.lz")
+            do { try packed[0].write(to: lu); try packed[1].write(to: hu) } catch { call.reject("動畫畫面寫入失敗：\(error.localizedDescription)"); return }
+            composition.cycle.append((lu, hu))
             call.resolve(["count": composition.cycle.count, "bytes": composition.cycleBytes])
         }
     }

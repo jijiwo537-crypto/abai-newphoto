@@ -1721,9 +1721,18 @@ async function scenarioPro(run: string) {
           let waited = 0;
           for (; waited < 150; waited++) { const ls = (window as any).__abaiLayerState; if (ls && ls.ready && ls.drawn >= ls.gen) break; await sleep(100); }
           if (waited >= 150) lines.push(`（${label}：等了 15 秒原生還沒畫好）`);
-          await sleep(200);
+          await sleep(600);
           if (!await heldGrab(`${key}-settled`, st, true)) { lines.push(`（${label}：截不到圖）`); return; }
           const n0 = lines.length;
+          /* 12/7 CI：剛進工具的第一組（一般大小）原生已回報畫好、截圖卻還是全空（模擬器剛存完大檔很忙，畫面晚好幾格才上屏）。
+             沒過就等 3 秒、再等原生畫好、重截一次；兩次都沒過才算。紀錄會寫「重截過」 */
+          let retried = false;
+          if (!await heldDiff(`${label}：網頁 vs 原生`, key, [])) {
+            retried = true; await sleep(3000); repaint();
+            for (let w = 0; w < 100; w++) { const ls = (window as any).__abaiLayerState; if (ls && ls.ready && ls.drawn >= ls.gen) break; await sleep(100); }
+            await sleep(1000); await heldGrab(`${key}-settled`, st, true);
+          }
+          if (retried) lines.push(`（${label}：第一次截圖沒過，重截過）`);
           if (!await heldDiff(`${label}：網頁 vs 原生`, key, lines)) { if (infoOnly) lines.push(`（${label}：只記錄不判定 —— 這個情況模擬器網頁參考圖本身不對）`); else ok = false; lines.push(`底色：${(window as any).__abaiLayerBacks ?? '（沒記到）'}；狀態：${JSON.stringify((window as any).__abaiLayerState ?? null)}；網頁那張的整體層：${webState}`); }
           /* 每比完一組就先寫進紀錄：後面那組萬一網頁程序被關，前面的結果還在（12/6 實機整項閃退、一組結果都沒留下） */
           note(`原生照片層 ${lines.slice(n0).join('；')}`);
@@ -2084,8 +2093,9 @@ async function scenarioPro(run: string) {
         enterTool(TOOL_ENTRY.collage)(); await settle(); await sleep(2500);
         for (const mode of ['product-baseline', 'product'] as const) {
           const audit = { mode, used: false, oneCycle: true }; win.__abaiNativeCompositionQA = audit;
+          (globalThis as any).__abaiVideoFallback = '';
           const t0 = performance.now(); const r = await saveAndCheckMedia(true);
-          lines.push(`${mode === 'product' ? '原生' : '網頁'}：${r.detail}；${((performance.now() - t0) / 1000).toFixed(1)} 秒${mode === 'product' ? `；走原生：${audit.used}` : ''}`);
+          lines.push(`${mode === 'product' ? '原生' : '網頁'}：${r.detail}；${((performance.now() - t0) / 1000).toFixed(1)} 秒${mode === 'product' ? `；走原生：${audit.used}${audit.used ? '' : `（原因：${(globalThis as any).__abaiVideoFallback || '沒記到'}）`}` : ''}`);
           if (!r.ok || (mode === 'product' && !audit.used)) ok = false;
           const v = document.querySelector('[data-export-screen] video') as HTMLVideoElement | null; const shots: Uint8ClampedArray[] = [];
           if (v) { v.pause(); for (const t of [0.4, 1.3, 2.6, 3.5]) { v.currentTime = Math.min(t, Math.max(0, v.duration - 0.1)); await new Promise(res => { v.onseeked = res; setTimeout(res, 3000); }); await sleep(150);

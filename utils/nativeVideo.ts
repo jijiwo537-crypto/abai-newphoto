@@ -246,7 +246,7 @@ export async function encodeNativeComposition(o: {
   const cap = 2_100_000;
   const { stabilityLog } = await import('./stability');
   const reject = (reason: string) => {
-    stabilityLog('影片原生合成回退：' + reason);
+    stabilityLog('影片原生合成回退：' + reason); (globalThis as any).__abaiVideoFallback = reason;
     return null;
   };
   if (!W || !H || W % 2 || H % 2 || W * H > cap || !vw || !vh || Math.max(vw, vh) > 4096) return reject(`輸入尺寸 ${W}×${H}、素材 ${vw}×${vh}`);
@@ -327,7 +327,7 @@ export async function encodeNativeComposition(o: {
     stabilityLog(`ℹ️ 原生影片合成：${W}×${H}、${o.frames} 格、${((performance.now()-start)/1000).toFixed(2)} 秒；聲音 ${result.audio ? '有' : '無'}；每格沒有暫存檔${cycleInfo}`);
     return output.size ? new Blob([output], { type: 'video/mp4' }) : null;
   } catch (error) {
-    stabilityLog(`影片原生合成回退：${String(error).slice(0, 150)}`);
+    stabilityLog(`影片原生合成回退：${String(error).slice(0, 150)}`); (globalThis as any).__abaiVideoFallback = String(error).slice(0, 150);
     return null;
   } finally {
     if (id !== undefined) void p.cancel({ id }).catch(() => {});
