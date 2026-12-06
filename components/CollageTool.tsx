@@ -194,6 +194,10 @@ const AROUND_SCALE = aroundK(1 / 3);
 /** 四邊那四種排版的預設比例：遮罩佔一半（1/2） */
 const DEFAULT_MASK_SCALE = 0.5;
 /** 單邊上限（Safari Mobile 安全值） */
+/** 色表物件的編號（同一個 id 的色表重新載入會是新物件 → 新編號）：拿來當快取鍵 */
+const lutIds = new WeakMap<object, number>();
+let lutIdNext = 1;
+const lutObjectId = (lut: unknown) => { if (!lut || typeof lut !== 'object') return 0; let n = lutIds.get(lut as object); if (!n) { n = lutIdNext++; lutIds.set(lut as object, n); } return n; };
 const MAX_FINAL_DIM = 4096;
 /** 導出畫布的總像素上限。真正把分頁殺掉的是「面積」不是「邊長」 */
 /* 手機（iPhone 單張畫布上限約 1677 萬像素）壓在 1600 萬，超過畫布是空的、記憶體也會爆而閃退；電腦維持 2000 萬 */
@@ -5739,10 +5743,13 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const x = offsC.ix + t.x * sC + r.x * rw - pad, y = offsC.iy + t.y * sC + r.y * rh - pad;
     return { x, y, w: r.w * rw + pad * 2, h: r.h * rh + pad * 2 };
   };
+  /* 「不含整體那一層」的拼圖只跟每張照片自己用的濾鏡色表有關：鍵裡只放那幾張色表（第幾版），不放全域的 lutRevision。
+     以前放 lutRevision：點了整體濾鏡 F9、拖的時候 F9 的色表剛載好，整張拼圖被判成要重拼一次（實機拖動中插進一格 35ms） */
+  const photoLutTokens = (region: PhotoRegion) => region.photos.map(p => { const id = (p.fx as PhotoFx | undefined)?.lut; return id ? `${id}:${lutObjectId(getLoadedLut(id))}` : ''; }).join(',');
   const globalSceneKey = (region: PhotoRegion, transform: typeof imageTransform) =>
-    JSON.stringify([{ ...region, globalFx: undefined }, transform, layout, canvasRatio, maskScaleValue.current, lutRevision], compactSceneValue);
+    JSON.stringify([{ ...region, globalFx: undefined }, transform, layout, canvasRatio, maskScaleValue.current, photoLutTokens(region)], compactSceneValue);
   const globalSceneViewKey = (transform: typeof imageTransform) =>
-    JSON.stringify([transform, layout, canvasRatio, maskScaleValue.current, lutRevision], compactSceneValue);
+    JSON.stringify([transform, layout, canvasRatio, maskScaleValue.current, photoRegionRef.current ? photoLutTokens(photoRegionRef.current) : ''], compactSceneValue);
   const globalSceneWithoutPhotoColour = (region: PhotoRegion, index: number) =>
     globalSceneKey({ ...region, photos: region.photos.map((photo, i) => i === index ? { ...photo, fx: undefined } : photo) }, imageTransform);
   const supportsResidentGlobalTune = (region: PhotoRegion | null, gfx: PhotoFx | undefined, index: number | null) => {
