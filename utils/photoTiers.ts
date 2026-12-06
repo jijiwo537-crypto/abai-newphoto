@@ -14,7 +14,8 @@
 import { loadImage as loadImg, resampleImage, fitLong } from './imageResample';
 import { registerBudget, scheduleBudgetCheck } from './memoryBudget';
 import { nativePathOf } from './nativeBridge';
-import { nativeDownsample, nativeImageSize } from './nativeImage';
+import { nativeDownsample, nativeImageSize, blobToNativeFile, removeNativeFilesLater } from './nativeImage';
+import { isNative } from './isNative';
 import { stabilityCrumb } from './stability';
 
 /** 長邊的分級。分級是為了不要每放大一點點就重做一張 */
@@ -36,6 +37,8 @@ interface Entry {
   made: string[];
 }
 const reg = new Map<string, Entry>();
+/** 已經交給原生的原檔（網頁的 blob 網址 → 原生暫存檔），同一張只寫一次；離開時刪掉 */
+const handedOff = new Map<string, string>();
 
 /** 從原圖做一張長邊 long 的 */
 async function make(src: string, e: Pick<Entry, 'ow' | 'oh' | 'alpha'>, long: number): Promise<{ img: HTMLImageElement; url: string } | null> {
@@ -48,6 +51,25 @@ async function make(src: string, e: Pick<Entry, 'ow' | 'oh' | 'alpha'>, long: nu
       try { await img.decode?.(); } catch { /* 解碼延後也沒關係 */ }
       return { img, url: r.url };
     }
+  }
+  /* App 裡、照片不是從系統選擇器來的（分享、拖進來、測試產生的檔案）：大照片先把檔案交給原生，
+     原生解碼時就縮小 —— 網頁不必整張解開 4800 萬像素（約 190MB）再縮（12/6 實機：3 張 4800 萬像素的創意拼圖，
+     換成長邊 6144 那一下網頁程序被關）。原生寫檔失敗就照舊網頁縮 */
+  if (!nativePath && isNative() && src.startsWith('blob:') && e.ow * e.oh >= 16_000_000) {
+    try {
+      let path = handedOff.get(src);
+      if (!path) {
+        const blob = await (await fetch(src)).blob();
+        path = await blobToNativeFile(blob, e.alpha ? 'png' : 'jpg');
+        handedOff.set(src, path);
+      }
+      const r = await nativeDownsample(path, long);
+      if (r) {
+        const img = await loadImg(r.url);
+        try { await img.decode?.(); } catch { /* 解碼延後也沒關係 */ }
+        return { img, url: r.url };
+      }
+    } catch { /* 照舊網頁縮 */ }
   }
   const original = await loadImg(src);
   const { w, h } = fitLong(e.ow, e.oh, long);
@@ -140,6 +162,7 @@ export function forgetTiered(src?: string) {
        不等回收（iOS 回收很慢，一張 1200 萬像素約 48MB，拼圖五張就兩百多 MB 一路帶到下一個工具） */
     if (!src && e.made.includes(e.img.src)) e.img.removeAttribute('src');
     e.made.forEach(u => URL.revokeObjectURL(u)); reg.delete(s);
+    const h = handedOff.get(s); if (h) { handedOff.delete(s); removeNativeFilesLater([h], 30_000); }
   }
 }
 

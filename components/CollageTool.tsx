@@ -6402,8 +6402,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       winResident.current = { key: '', G: null };
       stabilityCrumb(`放大拖單張：畫面上傳 ${main.width}×${main.height}`);
       if (!ensureMainUnder(scale, false)) return false;
+      stabilityCrumb(`放大拖單張：整張套整體 ${main.width}×${main.height}`, true);
       try { applyPhotoFx(main, main.width, main.height, gfx, { cacheSource: true, gpuSurface: true, out, partialColourKey: key }); }
       catch { return false; }
+      stabilityCrumb('放大拖單張：整張套好', true);
     }
     /* 調的那一張在畫面上的位置（畫面像素）：照片範圍以「拼圖寬高」為 1 的比例，再換成畫面那一塊的像素 */
     const o = layoutGeometry(layout, imageState.baseW, imageState.baseH, maskScaleValue.current, canvasRatio);

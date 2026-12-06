@@ -14,7 +14,7 @@ interface StabilityApi {
 const api = () => nativePlugin<StabilityApi>('Stability');
 let started = false;
 
-let crumb = '', beatNow: (() => void) | null = null, crumbAt = 0;
+let crumb = '', beatNow: (() => void) | null = null, crumbBeat: (() => void) | null = null, crumbAt = 0;
 let extraFn: (() => string) | null = null;
 /** 專業測試用：每次回報多帶一段（例如當時的 GPU 貼圖、畫布用量）。閃退時「被關掉前最後回報」會連這段一起記下 */
 export function setStabilityExtra(fn: (() => string) | null) { extraFn = fn; }
@@ -30,7 +30,7 @@ export function stabilityCrumb(s: string, urgent = false) {
   const now = performance.now();
   /* urgent：閃退可能就在下一刻（例如開始配置大塊 GPU 記憶體），不等節流，立刻送給原生。
      同一句在拖動中每格重複時最多每 60ms 送一次（不拖慢每一格） */
-  if (beatNow && ((urgent && (changed || now - crumbAt > 60)) || now - crumbAt > 300)) { crumbAt = now; beatNow(); }
+  if (crumbBeat && ((urgent && (changed || now - crumbAt > 60)) || now - crumbAt > 300)) { crumbAt = now; crumbBeat(); }
 }
 
 export function startStability(where: () => string) {
@@ -39,8 +39,16 @@ export function startStability(where: () => string) {
   void api().then(p => {
     if (!p) return;
     p.hello().catch(() => {});
-    const beat = () => { let extra: string | undefined; try { extra = extraFn?.() || undefined; } catch { extra = undefined; } p.beat({ where: where() + (crumb ? `｜最後動作：${crumb}` : ''), ...(extra ? { extra } : {}) }).catch(() => {}); };
-    beatNow = beat;
+    /* fresh＝重算額外資訊（畫布／GPU 用量，要掃過全部畫布和貼圖，一次好幾毫秒）。
+       「最後動作」立刻回報那種（拖動中一格好幾次）只換最後動作、沿用上一次算好的用量：
+       12/6 實機每一步都重算，放大拖滑桿從一格 87ms 變 306ms */
+    let lastExtra: string | undefined;
+    const beat = (fresh = true) => {
+      if (fresh) { try { lastExtra = extraFn?.() || undefined; } catch { lastExtra = undefined; } }
+      p.beat({ where: where() + (crumb ? `｜最後動作：${crumb}` : ''), ...(lastExtra ? { extra: lastExtra } : {}) }).catch(() => {});
+    };
+    beatNow = () => beat(true);
+    crumbBeat = () => beat(false);
     window.setInterval(beat, 5000);
     let n = 0;
     const log = (msg: string) => { if (n++ < 20) p.log({ msg }).catch(() => {}); };
