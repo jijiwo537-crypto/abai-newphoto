@@ -5783,8 +5783,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const out = (globalOut.current ??= document.createElement('canvas'));
       let G: HTMLCanvasElement;
       const tF0 = performance.now();
+      stabilityCrumb(`拖全部照片（放大）：GPU 套 ${main.width}×${main.height}`, true);
       try { G = applyPhotoFx(main, main.width, main.height, gfx, { cacheSource: true, gpuSurface: true, out, liveStrength: true }); }
       catch { return false; }
+      stabilityCrumb(`拖全部照片（放大）：蓋上 ${G.width}×${G.height}`, true);
       { const gs = ((globalThis as any).__globalCompStats ||= { render: [], fx: [] }); (gs.liveFx ||= []).push(performance.now() - tF0); }
       if (!presentWindowOverlay(G, 'colour')) return false;
       colourShownKey.current = JSON.stringify([gfx, lutRevision, mainViewKey(main, previewScaleRef.current)]);
@@ -6328,6 +6330,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (force || !key || mainUnderKey.current !== key) {
       stabilityCrumb(`放大整體：畫底下那層 ${main.width}×${main.height}`, mainUnderKey.current !== key);
       renderSceneUnderGlobal(main, scale, false);
+      stabilityCrumb(`放大整體：底下那層畫好 ${main.width}×${main.height}`, true);
       mainUnderGen.current++;
       forgetPhotoFxSource(main); markDirectSource(main);
       mainUnderKey.current = force ? '' : mainViewKey(main, scale);
@@ -6707,7 +6710,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       ensureMainUnder(renderScale, performance.now() - globalLiveAt.current > 400);
       mainUnderKey.current = mainViewKey(targetCanvas, renderScale);
       const out = (globalOut.current ??= document.createElement('canvas'));
+      stabilityCrumb(`放大整體濾鏡：GPU 套 ${targetCanvas.width}×${targetCanvas.height}`, true);
       const G = applyPhotoFx(targetCanvas, targetCanvas.width, targetCanvas.height, gfx, { cacheSource: true, gpuSurface: true, out, liveStrength: true });
+      stabilityCrumb(`放大整體濾鏡：蓋上 ${G.width}×${G.height}`, true);
       if (presentWindowOverlay(G, 'colour')) { scheduleWindowBake(); colourShownKey.current = shownKey; }
       else { winOverlay.current = null; mainUnderKey.current = ''; }
       globalLast.current = null;
@@ -6721,7 +6726,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const keepForce = forceFullPreviewRef.current;
       globalInner.current = true; forceFullPreviewRef.current = true;
       const tRender = performance.now();
+      stabilityCrumb(`整體：拼整張 sC=${sC.toFixed(2)}`, true);
       try { renderScene(canvas, sC, mainLike); } finally { globalInner.current = false; forceFullPreviewRef.current = keepForce; }
+      stabilityCrumb(`整體：拼好 ${canvas.width}×${canvas.height}`, true);
       /* 專業測試量流暢度用：重拼整張花多久（整體濾鏡＋拖單張調節時，每一格都會走到這裡） */
       ((globalThis as any).__globalCompStats ||= { render: [], fx: [] }).render.push(performance.now() - tRender);
       forgetPhotoFxSource(canvas);
@@ -6754,8 +6761,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const tFx = performance.now();
     const partialColourKey = resident && !!getLoadedLut(gfx.lut) &&
       Object.entries(gfx).every(([k, v]) => k === 'lut' || k === 'lutAmount' || !v) ? JSON.stringify([gfx, lutRevision]) : undefined;
+    if (!reuse) stabilityCrumb(`整體：GPU 套 ${comp.canvas.width}×${comp.canvas.height}`, true);
     const G = reuse ? globalLast.current!.G : applyPhotoFx(comp.canvas, comp.canvas.width, comp.canvas.height, gfx,
       { cacheSource: true, gpuSurface: true, out, liveStrength: !!partialColourKey, partialColourKey });
+    if (!reuse) stabilityCrumb(`整體：GPU 套好 ${G.width}×${G.height}`, true);
     if (!reuse) ((globalThis as any).__globalCompStats ||= { render: [], fx: [] }).fx.push(performance.now() - tFx);
     /* 拼好的圖已經在 GPU 上了：CPU 那份讀回的像素（最大幾十 MB）不要留著 */
     if (!reuse) releasePhotoFxReadbacks(comp.canvas);
@@ -6783,7 +6792,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     }
     if (!reuse) { const q = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }); q.frames++; }
     if (zoomMain) {
-      stabilityCrumb(`放大整體特效 ${G.width}×${G.height}→${targetCanvas.width}×${targetCanvas.height}`);
+      stabilityCrumb(`放大整體特效 ${G.width}×${G.height}→${targetCanvas.width}×${targetCanvas.height}`, true);
       if (winBakeTimer.current) { clearTimeout(winBakeTimer.current); winBakeTimer.current = 0; }
       /* 捏合中：畫面那一塊沒換（大小、位置一樣）就不整張重畫（照片範圍被蓋著的那層蓋住，外面不受整體設定影響） */
       /* 不在手勢中：畫面解析度的 GPU 導向上採樣（拖著時、放手後同一套），畫面不會「變清楚一下」。

@@ -25,10 +25,12 @@ export function stabilityBeatNow() { beatNow?.(); }
 /** 現在記著的最後動作（專業測試量記憶體時一起回報，不然那一下會把最後動作蓋掉） */
 export const lastStabilityCrumb = () => crumb;
 export function stabilityCrumb(s: string, urgent = false) {
-  crumb = s.slice(0, 80);
+  const text = s.slice(0, 80), changed = text !== crumb;
+  crumb = text;
   const now = performance.now();
-  /* urgent：閃退可能就在下一刻（例如開始配置大塊 GPU 記憶體），不等節流，立刻送給原生 */
-  if (beatNow && (urgent || now - crumbAt > 300)) { crumbAt = now; beatNow(); }
+  /* urgent：閃退可能就在下一刻（例如開始配置大塊 GPU 記憶體），不等節流，立刻送給原生。
+     同一句在拖動中每格重複時最多每 60ms 送一次（不拖慢每一格） */
+  if (beatNow && ((urgent && (changed || now - crumbAt > 60)) || now - crumbAt > 300)) { crumbAt = now; beatNow(); }
 }
 
 export function startStability(where: () => string) {
@@ -42,7 +44,8 @@ export function startStability(where: () => string) {
     window.setInterval(beat, 5000);
     let n = 0;
     const log = (msg: string) => { if (n++ < 20) p.log({ msg }).catch(() => {}); };
-    window.addEventListener('error', e => log(`網頁錯誤：${e.message} @ ${(e.filename || '').replace(/^.*\//, '')}:${e.lineno}（${where()}）`));
+    /* 「ResizeObserver loop completed with undelivered notifications」是瀏覽器的提醒（規格明定不是錯誤、不影響功能），不記 */
+    window.addEventListener('error', e => /ResizeObserver loop/.test(e.message || '') || log(`網頁錯誤：${e.message} @ ${(e.filename || '').replace(/^.*\//, '')}:${e.lineno}（${where()}）`));
     window.addEventListener('unhandledrejection', e => log(`網頁錯誤：${String((e.reason && (e.reason.message || e.reason)) || e.reason).slice(0, 300)}（${where()}）`));
     /* 大畫布登記：設成 400 萬像素以上時記下是哪段程式開的（只記大的，成本很小）。
        畫布記憶體用光時，連同「當時最大的幾張是誰」一起記，直接看得出是哪個功能沒放掉 */

@@ -63,6 +63,20 @@ export function installGpuTrace() {
           return st.apply(this, a);
         };
       }
+      /* 渲染緩衝（renderbuffer）也是 GPU 記憶體，以前沒算進去 */
+      if (P.renderbufferStorage) {
+        const rs = P.renderbufferStorage;
+        P.renderbufferStorage = function (this: WebGLRenderingContext, ...a: any[]) {
+          try { rbBytes.set(this, (rbBytes.get(this) || 0) + (a[2] | 0) * (a[3] | 0) * 4); } catch { /* 只是記帳 */ }
+          return rs.apply(this, a);
+        };
+      }
+      /* 從畫布／圖片整張上傳成貼圖：記「最近 2 秒傳了幾次、多少 MB」（每格整張重傳＝記憶體一直翻新） */
+      const up = P.texImage2D;
+      P.texImage2D = function (this: WebGLRenderingContext, ...a: any[]) {
+        try { const s = a.length === 6 ? a[5] : null; if (s && typeof s === 'object' && 'width' in s) { const w = s.naturalWidth || s.videoWidth || s.width, h = s.naturalHeight || s.videoHeight || s.height; if (w * h >= 1_000_000) recent.push({ t: performance.now(), b: w * h * 4, k: 'up' }); } } catch { /* 只是記帳 */ }
+        return up.apply(this, a);
+      };
       const del = P.deleteTexture;
       P.deleteTexture = function (this: object, tex: WebGLTexture | null) {
         const id = tex && idOf.get(tex); if (id) live.delete(id);
@@ -70,6 +84,40 @@ export function installGpuTrace() {
       };
     } catch { /* 裝不上就不記 */ }
   }
+  /* 2D 畫布整張讀回 CPU（getImageData）：讀回的像素放在網頁程序的 JS 記憶體裡，畫布／GPU 記帳都看不到 */
+  try {
+    const C = CanvasRenderingContext2D.prototype as any, gi = C.getImageData;
+    C.getImageData = function (this: CanvasRenderingContext2D, ...a: any[]) {
+      try { const b = Math.abs((a[2] | 0) * (a[3] | 0)) * 4; if (b >= 4_000_000) recent.push({ t: performance.now(), b, k: 'read' }); } catch { /* 只是記帳 */ }
+      return gi.apply(this, a);
+    };
+  } catch { /* 裝不上就不記 */ }
+  try {
+    const H = HTMLCanvasElement.prototype as any, gc = H.getContext;
+    H.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+      const ctx = gc.call(this, type, ...rest);
+      try { if (ctx && /webgl/.test(type) && !glSeen.has(ctx)) { glSeen.add(ctx); glList.push(new WeakRef(ctx)); } } catch { /* 只是記帳 */ }
+      return ctx;
+    };
+  } catch { /* 裝不上就不記 */ }
+}
+const rbBytes = new WeakMap<object, number>();
+const recent: { t: number; b: number; k: 'up' | 'read' }[] = [];
+const glSeen = new WeakSet<object>(); const glList: WeakRef<WebGLRenderingContext>[] = [];
+/** 最近 2 秒整張上傳／讀回幾次幾 MB、現在活著的 WebGL 環境幾個（含它們的畫面緩衝 MB） */
+function churnSummary(): string {
+  const now = performance.now();
+  while (recent.length && now - recent[0].t > 2000) recent.shift();
+  const sum = (k: 'up' | 'read') => { const l = recent.filter(r => r.k === k); return `${l.length} 次 ${mb(l.reduce((t, r) => t + r.b, 0))}MB`; };
+  let n = 0, fb = 0;
+  for (let i = glList.length - 1; i >= 0; i--) {
+    const gl = glList[i].deref(); let dead = !gl;
+    try { if (gl && gl.isContextLost()) dead = true; } catch { /* 照算 */ }
+    const c = gl?.canvas as HTMLCanvasElement | undefined;
+    if (dead || !c || c.width * c.height <= 1) { glList.splice(i, 1); continue; }
+    n++; fb += c.width * c.height * 4 + (rbBytes.get(gl!) || 0);
+  }
+  return `；近 2 秒 上傳 ${sum('up')}、讀回 ${sum('read')}；WebGL 環境 ${n} 個（畫面緩衝約 ${mb(fb)}MB）`;
 }
 
 const mb = (b: number) => Math.round(b / 1048576);
@@ -77,7 +125,8 @@ const mb = (b: number) => Math.round(b / 1048576);
 export function gpuTraceSummary(): string {
   if (!installed) return '';
   const total = sweep(), top = gpuTraceTop(3);
-  return `GPU 貼圖 ${mb(total)}MB（${live.size} 張；本次測試最高 ${mb(peak)}MB）${top ? '；吃最多的：' + top : ''}`;
+  let churn = ''; try { churn = churnSummary(); } catch { churn = ''; }
+  return `GPU 貼圖 ${mb(total)}MB（${live.size} 張；本次測試最高 ${mb(peak)}MB）${churn}${top ? '；吃最多的：' + top : ''}`;
 }
 export const gpuTraceMB = () => installed ? mb(sweep()) : 0;
 /** 最大的幾張（依「開它的那一行」合計，看得出是哪個功能吃最多）：「行 共 N 張 M MB」 */

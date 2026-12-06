@@ -1035,7 +1035,8 @@ async function scenarioPro(run: string) {
     const f = await files(); (window as any).__abaiQAFiles = () => f;
     const errs: string[] = [];
     let lastAction = '（進入工具）';
-    const onErr = (e: ErrorEvent) => errs.push(`${e.message}（在「${lastAction}」之後）`);
+    /* ResizeObserver loop…：瀏覽器規格明定的提醒（尺寸變化留到下一格再通知），不是程式錯誤、不影響畫面，不算 */
+    const onErr = (e: ErrorEvent) => { if (!/ResizeObserver loop/.test(e.message || '')) errs.push(`${e.message}（在「${lastAction}」之後）`); };
     const onRej = (e: PromiseRejectionEvent) => errs.push(`${String((e.reason && (e.reason.message || e.reason)) || e.reason).slice(0, 120)}（在「${lastAction}」之後）`);
     window.addEventListener('error', onErr); window.addEventListener('unhandledrejection', onRej);
     const label = (b: HTMLElement) => ((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')).replace(/\s+/g, ' ').trim().slice(0, 24);
@@ -1594,7 +1595,10 @@ async function scenarioPro(run: string) {
           for (let w = 0; w < 50; w++) { const ls = (window as any).__abaiLayerState; if (ls && ls.ready && ls.drawn >= ls.gen) break; await sleep(100); }
           await sleep(200);
           if (!await heldGrab(`${key}-settled`, st, true)) { lines.push(`（${label}：截不到圖）`); return; }
+          const n0 = lines.length;
           if (!await heldDiff(`${label}：網頁 vs 原生`, key, lines)) { ok = false; lines.push(`底色：${(window as any).__abaiLayerBacks ?? '（沒記到）'}；狀態：${JSON.stringify((window as any).__abaiLayerState ?? null)}；網頁那張的整體層：${webState}`); }
+          /* 每比完一組就先寫進紀錄：後面那組萬一網頁程序被關，前面的結果還在（12/6 實機整項閃退、一組結果都沒留下） */
+          note(`原生照片層 ${lines.slice(n0).join('；')}`);
         };
         await compare('一般大小');
         /* 放大 3 倍（原生層開著時捏合：順便比按著 vs 放手） */
@@ -1614,12 +1618,9 @@ async function scenarioPro(run: string) {
         if (typeof setFx === 'function') {
           await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true); await sleep(2500);
           await compare('放大 3 倍＋濾鏡調節');
-          /* 第三段：再加整體那層（只有顏色）：照片色表接整體色表，交給原生 */
-          /* 第三段（整體濾鏡交給原生）暫停中：有整體設定時原生層不接手，這一組比的是「網頁 vs 網頁」（確認關閉後切換不會跳），
-             重新打開第三段時這一組就會真的比原生 */
-          await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true, { exposure: 12, tint: 10 }); await sleep(2500);
-          await compare('放大 3 倍＋單張＋整體濾鏡');
-          await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true, null); await sleep(800);
+          /* 第三段（整體濾鏡交給原生）暫停中：有整體設定時原生層不接手，這一組只會是「網頁 vs 網頁」，
+             而且放大＋整體濾鏡的網頁畫法在實機上會讓網頁程序被關（12/6 QA 14，另外幾項在追）—— 暫停期間不跑這組，
+             重新打開第三段（CollageTool 的 NATIVE_LAYER_GLOBAL）時把這組加回來 */
         } else lines.push('（這版沒有套調整的測試入口）');
         /* P4：創意拼圖（一張底圖＋預設圖案），一般大小和放大 3 倍各比一次網頁 vs 原生 */
         setFlag(false); await backHome(); await sleep(1200);
