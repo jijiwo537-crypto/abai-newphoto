@@ -1968,6 +1968,48 @@ async function scenarioPro(run: string) {
       return { ok, detail: details.join('｜') };
     },
   });
+  /* 12/7 G：有「呼吸」等動畫的影片作品也走原生合成（一個動畫循環每格畫全黑／全白兩張，之後每格影片由原生合成）。
+     模擬器沒有影片素材：先用原生編碼器做一段 4 秒的測試影片（會動的漸層＋方塊）。同一個作品先照網頁逐格存、再走原生存，
+     兩支成品在同幾個時間點縮成 32×32 逐點比（都是有損壓縮，門檻平均 4、最大 40），原生那次一定要真的走到原生合成 */
+  if (only.includes('nativeComposeAnim')) steps.push({ id: 'nativeComposeAnim', name: '影片原生合成：有動畫（呼吸）的作品',
+    run: async () => {
+      const win = window as typeof window & { __abaiNativeCompositionQA?: { mode: 'product' | 'product-baseline'; used: boolean } };
+      type VW = { begin(o: object): Promise<{ id: number }>; append(o: { id: number; index: number; data: string }): Promise<void>; finish(o: { id: number }): Promise<{ path: string }> };
+      const vw = await nativePlugin<VW>('VideoWriter'); if (!vw) return { ok: false, detail: '沒有原生影片編碼器' };
+      const W = 640, H = 360, N = 120, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d')!;
+      const { id } = await vw.begin({ width: W, height: H, fps: 30, bitrate: 6_000_000, codec: 'h264' });
+      for (let i = 0; i < N; i++) {
+        const gr = g.createLinearGradient(0, 0, W, H); gr.addColorStop(0, `hsl(${i * 3} 70% 40%)`); gr.addColorStop(1, `hsl(${i * 3 + 120} 70% 60%)`);
+        g.fillStyle = gr; g.fillRect(0, 0, W, H); g.fillStyle = '#fff'; g.fillRect(40 + i * 4, 120, 80, 80);
+        await vw.append({ id, index: i, data: c.toDataURL('image/jpeg', 0.92).split(',')[1] });
+      }
+      const { path } = await vw.finish({ id });
+      const video = await nativeVideoFile({ path, name: 'ABAI-QA-anim.mp4', type: 'video/mp4' });
+      (window as any).__abaiQAFiles = () => [video];
+      const grabs: Uint8ClampedArray[][] = [], lines: string[] = []; let ok = true;
+      try {
+        enterTool(TOOL_ENTRY.collage)(); await settle(); await sleep(2500);
+        for (const mode of ['product-baseline', 'product'] as const) {
+          const audit = { mode, used: false }; win.__abaiNativeCompositionQA = audit;
+          const t0 = performance.now(); const r = await saveAndCheckMedia(true);
+          lines.push(`${mode === 'product' ? '原生' : '網頁'}：${r.detail}；${((performance.now() - t0) / 1000).toFixed(1)} 秒${mode === 'product' ? `；走原生：${audit.used}` : ''}`);
+          if (!r.ok || (mode === 'product' && !audit.used)) ok = false;
+          const v = document.querySelector('[data-export-screen] video') as HTMLVideoElement | null; const shots: Uint8ClampedArray[] = [];
+          if (v) { v.pause(); for (const t of [0.4, 1.3, 2.6, 3.5]) { v.currentTime = Math.min(t, Math.max(0, v.duration - 0.1)); await new Promise(res => { v.onseeked = res; setTimeout(res, 3000); }); await sleep(150);
+            const k = document.createElement('canvas'); k.width = k.height = 32; const kg = k.getContext('2d')!; kg.drawImage(v, 0, 0, 32, 32); shots.push(kg.getImageData(0, 0, 32, 32).data); } }
+          grabs.push(shots);
+          click(await waitFor(() => findButton(/繼續編輯/), 8000, '繼續編輯')); await sleep(800);
+        }
+        const [a, b] = grabs;
+        if (a.length !== 4 || b.length !== 4) { ok = false; lines.push('讀不到成品畫面'); }
+        else for (let k = 0; k < 4; k++) {
+          let sum = 0, mx = 0; for (let i = 0; i < a[k].length; i += 4) { const d = (Math.abs(a[k][i] - b[k][i]) + Math.abs(a[k][i + 1] - b[k][i + 1]) + Math.abs(a[k][i + 2] - b[k][i + 2])) / 3; sum += d; mx = Math.max(mx, d); }
+          const mean = sum / 1024, good = mean < 4 && mx < 40; if (!good) ok = false;
+          lines.push(`${good ? '✓' : '✗'} 第 ${[0.4, 1.3, 2.6, 3.5][k]} 秒 網頁 vs 原生 平均差 ${mean.toFixed(2)}、最大 ${mx.toFixed(0)}`);
+        }
+      } finally { delete win.__abaiNativeCompositionQA; const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(500); } await backHome(); }
+      return { ok, detail: lines.join('；') };
+    } });
   if (only.some(id => id.startsWith('globalTileAudit'))) for (const mode of ['pixels', 'speed'] as const) {
     steps.push({ id: 'globalTileAudit-' + mode, name: '整體濾鏡局部更新：' + mode,
       run: async () => {

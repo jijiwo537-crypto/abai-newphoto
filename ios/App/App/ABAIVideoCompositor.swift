@@ -17,6 +17,10 @@ final class ABAIVideoCompositor {
     private let white: MTLTexture
     private let coordinates: MTLTexture
     private var mipTexture: MTLTexture?
+    /// 動畫作品（12/7）：每一格換上那個動畫時間點的「影片全黑／全白」兩張。uv 只在第 0 秒算一次；
+    /// 某一格露出影片的地方第 0 秒沒露出（uv 不知道）就記一筆，呼叫端整個改走網頁逐格
+    private let missBuffer: MTLBuffer
+    private(set) var misses: UInt32 = 0
 
     init?(width: Int, height: Int, references: (Int) throws -> Data) {
         guard width > 0, height > 0, width <= 4096, height <= 4096,
@@ -56,6 +60,9 @@ final class ABAIVideoCompositor {
         cmd.commit()
         cmd.waitUntilCompleted()
         guard cmd.status == .completed else { return nil }
+        guard let miss = device.makeBuffer(length: 4, options: .storageModeShared) else { return nil }
+        miss.contents().storeBytes(of: UInt32(0), as: UInt32.self)
+        self.missBuffer = miss
         self.device = device
         self.queue = queue
         self.pipeline = pipeline
@@ -65,6 +72,18 @@ final class ABAIVideoCompositor {
         self.coordinates = map
         self.width = width
         self.height = height
+    }
+
+    /// 換上這一格的兩張端點（RGBA8、由上往下、跟輸出一樣大）。GPU 用完上一格才會呼叫（render 會等完成）
+    func setEndpoints(low: Data, high: Data) -> Bool {
+        let bytes = width * height * 4
+        guard low.count >= bytes, high.count >= bytes else { return false }
+        for (d, t) in [(low, black), (high, white)] {
+            d.withUnsafeBytes { raw in
+                if let p = raw.baseAddress { t.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: p, bytesPerRow: width * 4) }
+            }
+        }
+        return true
     }
 
     /// Both textures are top-left origin, with non-sRGB pixel formats so Metal
@@ -108,10 +127,12 @@ final class ABAIVideoCompositor {
         guard let encoder = cmd.makeComputeCommandEncoder() else { return false }
         encoder.setComputePipelineState(pipeline)
         for (index, texture) in [black, white, coordinates, mipTexture, output].enumerated() { encoder.setTexture(texture, index: index) }
+        encoder.setBuffer(missBuffer, offset: 0, index: 0)
         Self.dispatch(encoder, pipeline, width, height)
         encoder.endEncoding()
         cmd.commit()
         cmd.waitUntilCompleted()
+        misses = missBuffer.contents().load(as: UInt32.self)
         return cmd.status == .completed
     }
 
@@ -184,11 +205,14 @@ final class ABAIVideoCompositor {
         texture2d<float, access::read> b [[texture(1)]],
         texture2d<float, access::read> map [[texture(2)]],
         texture2d<float, access::sample> film [[texture(3)]],
-        texture2d<float, access::write> result [[texture(4)]], uint2 p [[thread_position_in_grid]]) {
+        texture2d<float, access::write> result [[texture(4)]], device atomic_uint* miss [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {
         if (p.x >= a.get_width() || p.y >= a.get_height()) return;
         float3 low = a.read(p).rgb;
         float2 uv = map.read(p).xy;
-        if (uv.x < 0) { result.write(float4(low, 1), p); return; }
+        if (uv.x < 0) {
+          if (any(b.read(p).rgb - low > 2.5f / 255)) atomic_fetch_add_explicit(miss, 1u, memory_order_relaxed);
+          result.write(float4(low, 1), p); return;
+        }
         constexpr sampler filtered(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
         float2 size = float2(film.get_width(), film.get_height());
         int2 q = int2(p);

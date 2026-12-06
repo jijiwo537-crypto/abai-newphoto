@@ -8199,8 +8199,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
             return [0.17, 0.5, 1, motionTotal / 3, motionTotal / 2, motionTotal, span].every(t => sig(t) === s0);
           } catch { return false; }
         })();
+        /* 動畫作品（12/7，使用者決定原生也要支援「呼吸」等動畫）：逐格輸出時第 n 格用 buildAnim((n/fps) % 動畫長度)，
+           動畫長度正好是整數格時，一個循環的每一格各畫「影片全黑／全白」兩張交給原生，之後每一格影片都由原生合成。
+           影片長度至少是動畫的兩倍（span），所以網頁畫的次數不會比逐格輸出多；不是整數格就照舊逐格 */
+        const cycleFrames = motionTotal * fps;
+        const animCycle = !animStatic && !shortAudit && Math.abs(cycleFrames - Math.round(cycleFrames)) < 1e-3 && Math.round(cycleFrames) >= 1
+          && Math.round(cycleFrames) <= frames ? Math.round(cycleFrames) : 0;
         const canCompose = isNative() && imageState.img === vids[0]
-          && !photoRegionRef.current && !maskImageState && animStatic
+          && !photoRegionRef.current && !maskImageState && (animStatic || animCycle > 0)
           && !objectsRef.current.some(o => isVideoEl(o.img) || (o.type === 'shape' && isBackdropMask(o.kind)))
           && !hasPhotoFx(baseEdit?.fx)
           && (!baseEdit?.geo || isGeoIdentity(baseEdit.geo))
@@ -8212,7 +8218,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         /* 實機驗收用：影片作品沒走原生合成時，把是哪一個條件擋下來寫進穩定性紀錄 */
         if (isNative() && hasVid && !canCompose) {
           const why = [vids.length !== 1 && `${vids.length} 段影片`, imageState.img !== vids[0] && '底不是影片',
-            !!photoRegionRef.current && '有照片區', !!maskImageState && '自訂遮罩圖', !animStatic && '有動畫',
+            !!photoRegionRef.current && '有照片區', !!maskImageState && '自訂遮罩圖', !animStatic && !animCycle && '有動畫（循環不是整數格）',
             objectsRef.current.some(o => isVideoEl(o.img)) && '影片物件', objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind)) && '毛玻璃類遮罩',
             hasPhotoFx(baseEdit?.fx) && '底圖特效', !!baseEdit?.geo && !isGeoIdentity(baseEdit.geo) && '構圖', videoExportFormat === 'mov' && 'MOV 格式'].filter(Boolean).join('、');
           stabilityLog(`ℹ️ 影片沒走原生合成：${why || '其他'}`);
@@ -8226,6 +8232,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
               legacyJPEG: qa?.mode === 'product-jpeg',
               /* 靜態作品：參考圖用跟逐格匯出同一個動畫狀態（第 0 秒）畫，每一格都一樣 */
               renderReference: () => { animRef.current = qa?.mode === 'native' ? null : buildAnim(0); renderToCanvas(cv, scale); },
+              cycle: animStatic ? undefined : { frames: animCycle, render: i => { animRef.current = buildAnim(i / fps); renderToCanvas(cv, scale); } },
               onProgress: f => setVideoProg(Math.min(0.99, f)),
               aborted: () => videoAbortRef.current,
             });
@@ -8238,7 +8245,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           if (!blob && !videoAbortRef.current) blob = await encodeCanvasFrames({
             canvas: cv, fps, frames, bitrate,
             type: videoExportFormat === 'mov' ? 'video/quicktime' : 'video/mp4',
-            repeatStaticFrames: canCompose && (!qa || qa.mode === 'product-repeat') && cv.width * cv.height <= 2_100_000
+            repeatStaticFrames: canCompose && animStatic && (!qa || qa.mode === 'product-repeat') && cv.width * cv.height <= 2_100_000
               && vids[0].videoWidth * vids[0].videoHeight <= 2_100_000,
             draw: async (_i, t, allowRepeat) => {
               const sampleTime = t + .5 / fps;

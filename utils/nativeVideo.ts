@@ -4,8 +4,9 @@ import { nativePlugin, fileSrc, blobToBase64, nativePathOf } from './nativeBridg
 import { writeNativeFileFast, nativeImage, pixelsToNativeFile } from './nativeImage';
 
 interface VideoWriterApi {
-  available(): Promise<{ composition?: boolean; repeatFrames?: boolean }>;
+  available(): Promise<{ composition?: boolean; repeatFrames?: boolean; compositionCycle?: boolean }>;
   canComposeSDR(o: { source: string }): Promise<{ eligible: boolean }>;
+  appendCycle(o: { id: number; low: string; high: string }): Promise<{ count: number; bytes: number }>;
   prepareComposition(o: { id: number; source: string; sourceWidth: number; sourceHeight: number; references: string[]; legacyJPEG?: boolean }): Promise<void>;
   appendComposition(o: { id: number; index: number }): Promise<void>;
   begin(o: { width: number; height: number; fps: number; bitrate: number; codec: 'hevc' | 'h264'; rawAudit?: 'baseline' | 'jpeg' | 'repeat'; repeatPrevious?: boolean }): Promise<{ id: number }>;
@@ -229,6 +230,9 @@ export async function encodeNativeComposition(o: {
   video: HTMLVideoElement;
   canvas: HTMLCanvasElement;
   renderReference: () => void;
+  /** 動畫作品（12/7）：一個動畫循環 frames 格，render(i) 把第 i 格的動畫狀態畫上畫布（影片那一格由這裡換成全黑／全白）。
+      第 n 格影片用第 n % frames 格的動畫 —— 呼叫端要保證動畫正好以 frames 格循環 */
+  cycle?: { frames: number; render: (i: number) => void };
   sdrOnly?: boolean;
   legacyJPEG?: boolean;
   fps: number;
@@ -249,7 +253,9 @@ export async function encodeNativeComposition(o: {
   const source = nativeVideoPath(o.video.currentSrc || o.video.src);
   if (!source) return reject('找不到原生素材');
   const p = await nativePlugin<VideoWriterApi>('VideoWriter');
-  if (!p || !(await within(p.available(), 3000, '確認影片合成').catch(() => null))?.composition) return reject('裝置沒有原生合成功能');
+  const avail = p ? await within(p.available(), 3000, '確認影片合成').catch(() => null) : null;
+  if (!p || !avail?.composition) return reject('裝置沒有原生合成功能');
+  if (o.cycle && !avail.compositionCycle) return reject('這版 App 的原生合成還不支援動畫');
   if (o.sdrOnly && !(await within(p.canComposeSDR({ source }), 3000, '確認影片色彩').catch(() => null))?.eligible) {
     return reject('素材不是目前支援的標準 BT.709 影片');
   }
@@ -282,10 +288,35 @@ export async function encodeNativeComposition(o: {
     if (o.aborted()) return null;
     id = (await within(p.begin({ width: W, height: H, fps: o.fps, bitrate: o.bitrate, codec: 'hevc', rawAudit: rawCompositionAudit('jpeg') }), 8000, '開始影片合成')).id;
     await within(p.prepareComposition({ id, source, sourceWidth: mid.w, sourceHeight: mid.h, references, legacyJPEG: o.legacyJPEG }), 30000, '準備影片合成');
+    /* 動畫：每一格動畫畫兩次（影片全黑、全白），交給原生壓縮存著；進度條前段算這一段 */
+    let cycleInfo = '';
+    if (o.cycle) {
+      const ends = [videoReferenceFrame(vw, vh, 'black'), videoReferenceFrame(vw, vh, 'white')];
+      let bytes = 0;
+      try {
+        for (let i = 0; i < o.cycle.frames; i++) {
+          if (o.aborted()) return null;
+          const pair: string[] = [];
+          for (let k = 0; k < 2; k++) {
+            setVideoFrameOverride(o.video, { tok: 3_100_000_000 + i * 2 + k, src: ends[k], w: vw, h: vh });
+            try { o.cycle.render(i); } finally { setVideoFrameOverride(o.video, null); }
+            if (o.canvas.width !== W || o.canvas.height !== H) return reject('動畫畫面尺寸變更');
+            const rgba = o.canvas.getContext('2d')!.getImageData(0, 0, W, H, { colorSpace: 'srgb' }).data;
+            const path = await pixelsToNativeFile(rgba, W, H);
+            if (!path) return reject('動畫畫面有透明像素或無法寫入');
+            pair.push(path);
+          }
+          bytes = (await within(p.appendCycle({ id, low: pair[0], high: pair[1] }), 15000, '動畫畫面')).bytes;
+          o.onProgress(0.5 * (i + 1) / o.cycle.frames);
+        }
+      } finally { for (const c of ends) c.width = c.height = 1; }
+      cycleInfo = `；動畫 ${o.cycle.frames} 格（壓縮後 ${(bytes / 1048576).toFixed(0)}MB）`;
+    }
+    const base = o.cycle ? 0.5 : 0;
     for (let index = 0; index < o.frames; index++) {
       if (o.aborted()) return null;
       await within(p.appendComposition({ id, index }), 15000, '合成畫面');
-      o.onProgress((index + 1) / o.frames);
+      o.onProgress(base + (1 - base) * (index + 1) / o.frames);
     }
     const result = await within(p.finish({ id, audio: [source] }), 180000, '完成影片');
     id = undefined;
@@ -293,7 +324,7 @@ export async function encodeNativeComposition(o: {
     const output = await (await fetch(fileSrc(result.path))).blob().finally(() => {
       void nativeImage().then(n => n?.remove({ path: result.path })).catch(() => {});
     });
-    stabilityLog(`ℹ️ 原生影片合成：${W}×${H}、${o.frames} 格、${((performance.now()-start)/1000).toFixed(2)} 秒；聲音 ${result.audio ? '有' : '無'}；每格沒有暫存檔`);
+    stabilityLog(`ℹ️ 原生影片合成：${W}×${H}、${o.frames} 格、${((performance.now()-start)/1000).toFixed(2)} 秒；聲音 ${result.audio ? '有' : '無'}；每格沒有暫存檔${cycleInfo}`);
     return output.size ? new Blob([output], { type: 'video/mp4' }) : null;
   } catch (error) {
     stabilityLog(`影片原生合成回退：${String(error).slice(0, 150)}`);

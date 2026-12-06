@@ -32,6 +32,7 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "canComposeSDR", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "prepareComposition", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "appendComposition", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "appendCycle", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "finish", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "frameOpen", returnType: CAPPluginReturnPromise),
@@ -65,7 +66,7 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func available(_ call: CAPPluginCall) {
         let hevc = AVAssetExportSession.allExportPresets().contains(AVAssetExportPresetHEVCHighestQuality)
-        call.resolve(["available": true, "hevc": hevc, "composition": MTLCreateSystemDefaultDevice() != nil, "repeatFrames": true])
+        call.resolve(["available": true, "hevc": hevc, "composition": MTLCreateSystemDefaultDevice() != nil, "repeatFrames": true, "compositionCycle": true])
     }
 
     @objc func begin(_ call: CAPPluginCall) {
@@ -242,6 +243,10 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         let resized: CVPixelBuffer
         let legacyJPEG: Bool
         let width: Int, height: Int
+        /// 動畫作品：一個動畫循環裡每一格的（全黑、全白）兩張，LZFSE 壓縮存在記憶體（大部分是平塗，壓得很小）
+        var cycle: [(Data, Data)] = []
+        var cycleBytes = 0
+        static let cycleLimit = 160 * 1024 * 1024
 
         init?(renderer: ABAIVideoCompositor, reader: FrameReader, width: Int, height: Int, legacyJPEG: Bool) {
             var cache: CVMetalTextureCache?
@@ -265,7 +270,13 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
             return texture
         }
 
-        func render(at seconds: Double, into output: CVPixelBuffer) -> Bool {
+        func render(at seconds: Double, index: Int = 0, into output: CVPixelBuffer) -> Bool {
+            if !cycle.isEmpty {
+                let pair = cycle[index % cycle.count]
+                guard let low = try? (pair.0 as NSData).decompressed(using: .lzfse) as Data,
+                      let high = try? (pair.1 as NSData).decompressed(using: .lzfse) as Data,
+                      renderer.setEndpoints(low: low, high: high) else { return false }
+            }
             let duration = reader.duration.seconds
             let time = duration > 0.01 ? seconds.truncatingRemainder(dividingBy: duration) : seconds
             guard let frame = reader.frame(at: CMTime(seconds: time, preferredTimescale: legacyJPEG ? 600 : 60_000)) else { return false }
@@ -288,7 +299,9 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
             ABAIImageCore.context.render(scaled, to: resized, bounds: bounds, colorSpace: ABAIImageCore.sRGB)
             guard let a = texture(resized, usage: .shaderRead), let b = texture(output, usage: .shaderWrite),
                   let from = CVMetalTextureGetTexture(a), let to = CVMetalTextureGetTexture(b) else { return false }
-            return withExtendedLifetime((a, b)) { renderer.render(source: from, into: to) }
+            guard withExtendedLifetime((a, b), { renderer.render(source: from, into: to) }) else { return false }
+            /* 動畫作品：某一格露出了第 0 秒沒露出的影片（不知道那裡該取影片哪一點）：整段不算，網頁逐格重做 */
+            return renderer.misses == 0
         }
     }
 
@@ -350,6 +363,34 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// 動畫作品（12/7）：依序加入一個動畫循環的每一格（low＝影片全黑、high＝影片全白，.abpx 不透明）。
+    /// 收到就壓縮進記憶體、刪掉檔案；第 i 格影片用第 i % 格數 組。要在 prepareComposition 之後、第一格合成之前
+    @objc func appendCycle(_ call: CAPPluginCall) {
+        let id = call.getInt("id") ?? 0
+        guard let lowURL = Self.safeFrameURL(call.getString("low") ?? ""), let highURL = Self.safeFrameURL(call.getString("high") ?? ""),
+              lowURL.pathExtension == "abpx", highURL.pathExtension == "abpx" else { call.reject("動畫畫面無效"); return }
+        queue.async {
+            defer { try? FileManager.default.removeItem(at: lowURL); try? FileManager.default.removeItem(at: highURL) }
+            guard let job = self.jobs[id], let composition = job.composition, job.lastIndex < 0 else { call.reject("動畫畫面順序無效"); return }
+            let w = composition.width, h = composition.height, bytes = w * h * 4
+            let expected = [UInt8(0x41), 0x42, 0x50, 0x58, UInt8(truncatingIfNeeded: w), UInt8(w >> 8), 0, 0,
+                            UInt8(truncatingIfNeeded: h), UInt8(h >> 8), 0, 0, 0, 0, 0, 0]
+            var packed: [Data] = []
+            for url in [lowURL, highURL] {
+                let ok: Bool = autoreleasepool {
+                    guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count == bytes + 16, Array(data.suffix(16)) == expected,
+                          let z = try? (data.prefix(bytes) as NSData).compressed(using: .lzfse) as Data else { return false }
+                    packed.append(z); return true
+                }
+                if !ok { call.reject("動畫畫面尺寸"); return }
+            }
+            composition.cycleBytes += packed[0].count + packed[1].count
+            guard composition.cycleBytes <= Composition.cycleLimit else { call.reject("動畫畫面太大"); return }
+            composition.cycle.append((packed[0], packed[1]))
+            call.resolve(["count": composition.cycle.count, "bytes": composition.cycleBytes])
+        }
+    }
+
     @objc func appendComposition(_ call: CAPPluginCall) {
         let id = call.getInt("id") ?? 0
         let index = call.getInt("index") ?? -1
@@ -361,7 +402,7 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
             autoreleasepool {
                 var buffer: CVPixelBuffer?
                 guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess,
-                      let buffer, composition.render(at: (Double(index) + 0.5) / Double(job.fps), into: buffer) else {
+                      let buffer, composition.render(at: (Double(index) + 0.5) / Double(job.fps), index: index, into: buffer) else {
                     call.reject("原生影片合成失敗"); return
                 }
                 self.writeBuffer(buffer, job: job, index: index, call: call)
