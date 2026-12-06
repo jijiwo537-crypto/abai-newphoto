@@ -1744,6 +1744,14 @@ async function scenarioPro(run: string) {
             pe2('pointerup', 22, x2 + d0 * 3); pe2('pointerup', 21, x2 - d0 * 3); await sleep(2500);
             await compare('創意拼圖：放大 3 倍');
           }
+          /* P4（12/7）：遮罩排版（照片一側＋另一側是遮罩圖案）。照片照遮罩的裁切挖空、原生畫在底下；兩種方向各比一次 */
+          for (const t of ['mask-right', 'mask-top']) {
+            const tab = document.querySelector('[data-creative-tab="setting"]') as HTMLElement | null; if (tab) { click(tab); await sleep(800); }
+            const btn = document.querySelector(`button[aria-label="遮罩排版 ${t}"]`) as HTMLElement | null;
+            if (!btn) { lines.push(`（創意拼圖：找不到遮罩排版 ${t}）`); continue; }
+            click(btn); await sleep(3500);
+            await compare(`創意拼圖：遮罩排版 ${t}`);
+          }
         }
         return { ok, detail: lines.join('；') || '（沒有截圖工具，略過）' };
       } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
