@@ -21,6 +21,7 @@ import { HS_PAIRS, WB_PAIRS } from './utils/toneIconSets';
 import { SymbolOrderLab } from './components/SymbolOrderLab';
 import { FontOrderLab } from './components/FontOrderLab';
 import { LoaderLab } from './components/LoaderLab';
+import { LogoLab } from './components/LogoLab';
 
 /** 新做好、還沒排過位置的項目 —— 格子右上角會有一個小點 */
 const NEW_IDS = new Set<string>(['star-rounded', 'p-star-double', 'p-blur-star-rounded', 'p-blur-cross-star', 'p-blur-sparkle4', 'p-blur-heart', 'music-eighth', 'music-beamed', 'music-sixteenth', 'music-clef', 'question', 'burst-dash', 'spinner', 'hole-question', 'burst-dash-f', 'spinner-f', 'hole-music-eighth', 'hole-music-beamed', 'hole-music-sixteenth', 'hole-music-clef', 'hole-q-mark', 'hole-anger-mark', 'hole-excl-mark', 'q-mark', 'excl-mark', 'anger-mark', 'p-star-o', 'p-sparkle4-o', 'track-select-o', 'track-select8-o', 'track-cross-o']);
@@ -134,7 +135,7 @@ function OrderTool() {
   useEffect(() => { try { localStorage.setItem('abai-order-tool-sections-v1', JSON.stringify({ base: SEC_DEFAULT.join(','), order: secOrder })); } catch {} }, [secOrder]);
   const secChanged = secOrder.join(',') !== SEC_DEFAULT.join(',');
   const moveSec = (key: string, d: number) => setSecOrder(o => { const i = o.indexOf(key), j = i + d; if (i < 0 || j < 0 || j >= o.length) return o; const n = [...o]; [n[i], n[j]] = [n[j], n[i]]; return n; });
-  const [tab, setTab] = useState<'pattern' | 'shape' | 'size' | 'burst' | 'frame' | 'icon' | 'symbol' | 'home' | 'font' | 'fmotion' | 'loader'>(() => (new URLSearchParams(location.search).get('tab') === 'loader' ? 'loader' : new URLSearchParams(location.search).get('tab') === 'home' ? 'home' : new URLSearchParams(location.search).get('tab') === 'font' ? 'font' : 'pattern'));
+  const [tab, setTab] = useState<'pattern' | 'shape' | 'size' | 'burst' | 'frame' | 'icon' | 'symbol' | 'home' | 'font' | 'fmotion' | 'loader' | 'logo'>(() => (new URLSearchParams(location.search).get('tab') === 'logo' ? 'logo' : new URLSearchParams(location.search).get('tab') === 'loader' ? 'loader' : new URLSearchParams(location.search).get('tab') === 'home' ? 'home' : new URLSearchParams(location.search).get('tab') === 'font' ? 'font' : 'pattern'));
   /** 「圖標」頁挑中的高光／陰影／白色／黑色圖標方案 */
   const [toneIcon, setToneIcon] = useState(loadToneIconPick);
   useEffect(() => { try { toneIcon.hs || toneIcon.wb ? localStorage.setItem(STORE_TONE_ICON, JSON.stringify(toneIcon)) : localStorage.removeItem(STORE_TONE_ICON); } catch {} }, [toneIcon]);
@@ -346,7 +347,7 @@ function OrderTool() {
   };
   const reset = () => { if (confirm('回到 App 目前的順序？（加到圖案、變形、刪除的勾選、調過的圖案大小、星芒的勾選、刪除和自訂也會清掉）')) { setGroups(base.map(g => ({ ...g, items: [...g.items] }))); setSecOrder(SEC_DEFAULT); fancyMotionReset(); window.dispatchEvent(new Event('abai-fancy-motion-reset')); setStretchIds([]); setDeleteIds([]); setTexIds([]); setSizes({}); setBursts([]); setToneIcon({ hs: '', wb: '' }); try { localStorage.removeItem('abai-order-tool-starburst-deleted-v1'); localStorage.removeItem('abai-order-tool-starburst-custom-v1'); } catch {} window.dispatchEvent(new Event('abai-burst-reset')); } };
 
-  const shown = tab === 'size' || tab === 'burst' || tab === 'frame' || tab === 'icon' || tab === 'symbol' || tab === 'home' || tab === 'font' || tab === 'fmotion' || tab === 'loader' ? [] : groups.filter(g => tab === 'pattern' ? g.key === 'pattern' : g.key !== 'pattern').sort((a, b) => secOrder.indexOf(a.key) - secOrder.indexOf(b.key));
+  const shown = tab === 'size' || tab === 'burst' || tab === 'frame' || tab === 'icon' || tab === 'symbol' || tab === 'home' || tab === 'font' || tab === 'fmotion' || tab === 'loader' || tab === 'logo' ? [] : groups.filter(g => tab === 'pattern' ? g.key === 'pattern' : g.key !== 'pattern').sort((a, b) => secOrder.indexOf(a.key) - secOrder.indexOf(b.key));
   const dragged = drag && groups.find(g => g.key === drag.group)?.items.find(i => i.id === drag.id);
   const anyChanged = fancyMotionChanged() || secChanged || groups.some(changed) || framePicks.length > 0 || texIds.length > 0 || stretchIds.length > 0 || deleteIds.length > 0 || Object.keys(sizes).length > 0 || bursts.length > 0 || !!toneIcon.hs || !!toneIcon.wb;
   const sizeList = (groups.find(g => g.key === 'pattern')?.items || []).filter(i => !i.fromShape);
@@ -373,9 +374,9 @@ function OrderTool() {
             </div>
           </div>
           <div className="mt-3 grid grid-cols-6 gap-1 p-1 rounded-full bg-white/[0.06]">
-            {(['font', 'pattern', 'shape', 'fmotion', 'symbol', 'size', 'burst', 'frame', 'icon', 'home', 'loader'] as const).map(k => (
+            {(['font', 'pattern', 'shape', 'fmotion', 'symbol', 'size', 'burst', 'frame', 'icon', 'home', 'loader', 'logo'] as const).map(k => (
               <button key={k} onClick={() => setTab(k)} className={`h-8 rounded-full text-[12px] font-bold transition-colors ${tab === k ? 'bg-white text-black' : 'text-white/55'}`}>
-                {k === 'fmotion' ? '動畫' : k === 'pattern' ? '圖案' : k === 'shape' ? '圖形' : k === 'symbol' ? '符號' : k === 'size' ? '大小' : k === 'burst' ? '星芒' : k === 'frame' ? '邊框' : k === 'icon' ? '圖標' : k === 'font' ? '字體' : k === 'loader' ? '加載' : '主頁'}
+                {k === 'fmotion' ? '動畫' : k === 'pattern' ? '圖案' : k === 'shape' ? '圖形' : k === 'symbol' ? '符號' : k === 'size' ? '大小' : k === 'burst' ? '星芒' : k === 'frame' ? '邊框' : k === 'icon' ? '圖標' : k === 'font' ? '字體' : k === 'loader' ? '加載' : k === 'logo' ? 'Logo' : '主頁'}
               </button>
             ))}
           </div>
@@ -435,6 +436,7 @@ function OrderTool() {
         {tab === 'shape' && <div className="mt-3 text-[10px] text-white/35">圖形是創意拼圖與跨頁拼圖共用的</div>}
         {tab === 'font' && <FontOrderLab onToast={flash} />}
         {tab === 'loader' && <LoaderLab onToast={flash} />}
+        {tab === 'logo' && <LogoLab onToast={flash} />}
         {tab === 'symbol' && <SymbolOrderLab onToast={flash} />}
         {tab === 'home' && <HomeButtonLab onToast={flash} />}
         {tab === 'icon' && <ToneIconLab picked={toneIcon} onPick={p => { const sel = (p.hs && p.hs !== toneIcon.hs) || (p.wb && p.wb !== toneIcon.wb); setToneIcon(p); flash(sel ? '已選這對圖標' : '已取消'); }} />}
