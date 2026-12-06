@@ -6634,6 +6634,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       if (layerOk && layer) {
         // 放大時蓋在畫面上的整體那層（網頁畫法）用不到了：原生照片已經帶整體顏色
         if (winOverlay.current) hideGlobalOverlay(false);
+        /* 網頁那套整體畫法的「已經畫好」記號一起清掉：之後切回網頁畫（原生層關掉、條件不符）時要整套重來，
+           不然它以為蓋著的那層還在、畫面其實沒有整體顏色（模擬器 12/6：切回網頁後平均差 40） */
+        colourShownKey.current = ''; mainUnderKey.current = ''; globalLast.current = null;
         try { return gfx ? renderSceneUnderGlobal(targetCanvas, renderScale, previewCapture) : renderScene(targetCanvas, renderScale, previewCapture); }
         finally { layer.end(targetCanvas); }
       }
