@@ -1597,10 +1597,14 @@ async function scenarioPro(run: string) {
       };
       try {
         const f = await photos(3, { w: 8064, h: 6048 }); (window as any).__abaiQAFiles = () => f;
-        const cases: [string, () => void][] = [
+        const cases: [string, () => void | Promise<void>][] = [
           ['創意拼圖', () => click(findButton(TOOL_ENTRY.collage)!)],
           ['編輯裡的拼圖', () => pickInto('collage')(f)],
         ];
+        /* 有整體設定（濾鏡＋調節）：原生把整體色表接在照片色表後面（只套照片，跟預覽一樣） */
+        const withGlobal = async () => { pickInto('collage')(f); await settle(); await sleep(2500);
+          await (window as any).__abaiCollageSetPhotoFx?.(null, true, { exposure: 12, tint: 10 }); await sleep(2500); };
+        (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋整體濾鏡', withGlobal]);
         for (const [label, enter] of cases) {
           const a = await once(label, enter, true);
           const b = await once(label, enter, false);

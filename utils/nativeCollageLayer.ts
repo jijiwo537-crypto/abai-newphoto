@@ -159,8 +159,8 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
    只要有一格網頁沒辦法交出去（沒有原生路徑、構圖過、有特效、畫在別張中間畫布上…），整次就不算，呼叫端改走原本的存法 */
 export type ExportCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string };
 let exportSink: { canvas: HTMLCanvasElement; cells: ExportCell[]; refused: string[] } | null = null;
-/** 開始收這一塊（canvas＝這一塊的畫布）。存檔不接整體設定（呼叫端只在沒有整體設定時用） */
-export function beginExportCells(canvas: HTMLCanvasElement) { exportSink = { canvas, cells: [], refused: [] }; globalFx = null; }
+/** 開始收這一塊（canvas＝這一塊的畫布）。global＝整體設定（只有逐點顏色；照片色表接整體色表，跟預覽一樣只套照片） */
+export function beginExportCells(canvas: HTMLCanvasElement, global: PhotoFx | null = null) { exportSink = { canvas, cells: [], refused: [] }; globalFx = global; }
 /** 收完這一塊：格子（這一塊畫布的像素座標）＋網頁自己畫了的原因 */
 export function endExportCells(): { cells: ExportCell[]; refused: string[] } {
   const s = exportSink; exportSink = null;

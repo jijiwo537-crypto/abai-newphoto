@@ -5,6 +5,7 @@
 import { nativeImage, pixelsToNativeFile, nativeDownsample } from './nativeImage';
 import { fileSrc } from './nativeBridge';
 import { beginExportCells, endExportCells, exportCube, type ExportCell } from './nativeCollageLayer';
+import type { PhotoFx } from './photoFx';
 
 export type TileWindow = { x: number; y: number; w: number; h: number };
 export type InspectTiledOriginal = (path: string, blob: Blob, size: { width: number; height: number }) => Promise<void>;
@@ -14,7 +15,7 @@ export const TILE_MAX_SIDE = 4096, TILE_MAX_PIXELS = 16_000_000;
 type AssembleApi = { assembleTiles(o: { width: number; height: number; p3: boolean; format: string; quality: number; tiles: { path: string; x: number; y: number }[];
   cells?: ExportCell[]; cubes?: { key: string; size: number; data: string }[] }): Promise<{ path: string }>; remove(o: { path: string }): Promise<unknown> };
 /** 照片交給原生合成（P5）時，每一塊收到的照片格子（成品像素座標）。null＝這次不交給原生 */
-type PhotoCells = { cells: ExportCell[]; seen: Set<string> } | null;
+type PhotoCells = { cells: ExportCell[]; seen: Set<string>; global: PhotoFx | null } | null;
 
 /** 整張 W×H 切成哪幾塊（每塊含四邊 margin 都在上限內） */
 export function tileGrid(W: number, H: number, margin: number, maxSide = TILE_MAX_SIDE) {
@@ -69,7 +70,7 @@ async function tileFile(t: { x: number; y: number; w: number; h: number }, margi
     const x0 = Math.max(0, t.x - margin), y0 = Math.max(0, t.y - margin);
     const x1 = Math.min(W, t.x + t.w + margin), y1 = Math.min(H, t.y + t.h + margin);
     const win = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-    if (photos) beginExportCells(c);
+    if (photos) beginExportCells(c, photos.global);
     let got: ReturnType<typeof endExportCells> | null = null;
     const g = await guarded(async () => { try { await render(c, win); } finally { if (photos) got = endExportCells(); } });
     if (g.bad) { lastTiledFailure = g.bad; return null; }
@@ -119,13 +120,13 @@ async function exportTiledEmulated(W: number, H: number, margin: number, render:
 
 export async function exportTiled(W: number, H: number, margin: number, render: (c: HTMLCanvasElement, win: TileWindow) => void | Promise<void>,
   format: 'heic' | 'jpeg' | 'png', quality = 0.97, maxTileSide = TILE_MAX_SIDE,
-  inspectOriginal?: InspectTiledOriginal, nativePhotos = false): Promise<{ url: string; preview: string | null } | null> {
+  inspectOriginal?: InspectTiledOriginal, nativePhotos = false, nativeGlobal: PhotoFx | null = null): Promise<{ url: string; preview: string | null } | null> {
   const api = await nativeImage() as unknown as AssembleApi | null;
   lastTiledFailure = '';
   const emu = emulation();
   if (emu) return exportTiledEmulated(W, H, margin, render, emu.core || 300);
   if (!api || typeof (api as any).assembleTiles !== 'function' || W < 1 || H < 1) { lastTiledFailure = '沒有原生拼接'; return null; }
-  const photos: PhotoCells = nativePhotos ? { cells: [], seen: new Set() } : null;
+  const photos: PhotoCells = nativePhotos ? { cells: [], seen: new Set(), global: nativeGlobal } : null;
   const done: { path: string; x: number; y: number }[] = [];
   let p3: boolean | null = null;
   try {

@@ -5713,6 +5713,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const globalInner = useRef(false);
   const globalComp = useRef<{ key: string; canvas: HTMLCanvasElement; base?: string; sC?: number; sourceRegion?: PhotoRegion; viewKey?: string } | null>(null);
   const globalOut = useRef<HTMLCanvasElement | null>(null);
+  /** 存檔照片交給原生合成時的整體設定（只有逐點顏色；P5）。有值時存檔的每一塊不在網頁套整體 */
+  const nativeExportGlobal = useRef<PhotoFx | null>(null);
   const globalCrops = useRef<HTMLCanvasElement[]>([]);
   const globalLast = useRef<{ key: string; G: HTMLCanvasElement } | null>(null);
   const globalBakeSeq = useRef(0), globalBakeOk = useRef(false);
@@ -6722,6 +6724,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 存檔：直接把整張拼圖畫進成品畫布（不另外拼一張、不切格子），再在原地套整體那一層。
        以前存檔時同時有好幾份成品大小的副本（拼好的那張、CPU 讀回的像素和它的快取、GPU 的來源／輸出、切片、成品），
        成品一千多萬像素時加起來將近 0.5GB —— iOS 直接把網頁收掉，就是「導出時閃退」 */
+    /* 存檔照片交給原生合成、有整體設定（只有逐點顏色）：整體顏色由原生的色表套在照片上（跟預覽一樣只套照片、邊框底色不變），
+       網頁這一塊照「不含整體」畫、不在整張上套（那會把挖空的照片格子變成黑的） */
+    if (!mainLike && nativeExportGlobal.current) {
+      globalInner.current = true;
+      try { return renderScene(targetCanvas, renderScale, false); } finally { globalInner.current = false; }
+    }
     if (!mainLike) {
       globalInner.current = true;
       try { renderScene(targetCanvas, renderScale, false); } finally { globalInner.current = false; }
@@ -8451,7 +8459,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const nativePhotoExportSrcs = (): Set<string> | null => {
     const region = photoRegionRef.current;
     if (!isNative() || !nativeCollageLayerWanted() || !region?.photos.length || region.seamless || layout === AROUND || !imageState) return null;
-    if (region.globalFx && hasPhotoFx(region.globalFx as PhotoFx)) return null;
+    const gfx = region.globalFx && hasPhotoFx(region.globalFx as PhotoFx) ? region.globalFx as PhotoFx : null;
+    /* 整體設定只有逐點顏色（濾鏡＋調節、濾鏡已下載）才接；照片自己有柔光等特效時不接（整體顏色要在照片特效之後） */
+    if (gfx && (!simple || !colourOnlyFx(gfx) || (gfx.lut && !getLoadedLut(gfx.lut)))) return null;
     const simpleOk = simple && !maskImageState && patternType === 'none' && !objectsRef.current.length;
     const creativeOk = !simple && !isVideoEl(imageState.img) && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));
     if (!simpleOk && !creativeOk) return null;
@@ -8535,8 +8545,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
             renderTileRef.current(c, t.scale, win);
             if (firstTile) mark('第一塊已繪製');
             firstTile = false;
-          }, saveFormat === 'jpg' ? 'jpeg' : saveFormat, saveFormat === 'jpg' ? 1 : 0.97, t.maxTileSide, audit?.inspectOriginal, nativePhotos);
-          let res = await run(!!nativePhotoSrcs);
+          }, saveFormat === 'jpg' ? 'jpeg' : saveFormat, saveFormat === 'jpg' ? 1 : 0.97, t.maxTileSide, audit?.inspectOriginal, nativePhotos, nativePhotos ? nativeExportGlobal.current : null);
+          const rg = photoRegionRef.current?.globalFx;
+          nativeExportGlobal.current = nativePhotoSrcs && simple && rg && hasPhotoFx(rg as PhotoFx) ? rg as PhotoFx : null;
+          let res: Awaited<ReturnType<typeof run>>;
+          try { res = await run(!!nativePhotoSrcs); } finally { nativeExportGlobal.current = null; }
           if (nativePhotoSrcs) {
             (window as any).__abaiNativePhotoExport = res ? 'ok' : lastTiledFailure;
             if (res) stabilityLog(`ℹ️ 存檔照片交給原生合成（${nativePhotoSrcs.size} 張）`);
