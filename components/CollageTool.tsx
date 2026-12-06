@@ -5718,10 +5718,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        先把蓋著的結果畫進畫面再拿掉 —— 不然拿掉到下一次重畫之間可能露出一格沒套整體的畫面（閃一下） */
     if (bake && winOverlay.current) bakeWindowOverlay();
     if (winBakeTimer.current) { clearTimeout(winBakeTimer.current); winBakeTimer.current = 0; }
-    winOverlay.current = null; mainUnderKey.current = ''; winResident.current = { key: '', G: null }; colourShownKey.current = ''; guidedKey.current = '';
+    winOverlay.current = null; mainUnderKey.current = ''; winResident.current = { key: '', G: null }; colourShownKey.current = ''; guidedState.current.pAll = false; guidedState.current.pRect = null;
     const o = globalOverlay.current; if (o) { o.style.display = 'none'; o.remove(); globalOverlay.current = null; }
     /* 沒放大就用不到 GPU 補清楚那套（貼圖加起來約一百多 MB）：當場放掉，下次放大再建 */
-    if (viewTRef.current.k <= 1 && guidedGpu.current) { guidedGpu.current.dispose(); guidedGpu.current.canvas.remove(); guidedGpu.current = null; guidedBufs.current = { raw: new Uint8Array(0), out: new Uint8Array(0) }; }
+    if (viewTRef.current.k <= 1 && guidedGpu.current) { guidedGpu.current.dispose(); guidedGpu.current.canvas.remove(); guidedGpu.current = null; guidedBufs.current = { raw: new Uint8Array(0) }; guidedState.current = { oGen: -1, dKey: '', pAll: false, pRect: null }; }
   };
   /** 調整「全部照片」時蓋在預覽上的那一層。做不到（還沒有拼好的那張、畫面放大中…）就回 false，照原本的方式畫 */
   /** 只調一張照片時：拼好的整張圖上那一張會變的範圍（那一格＋無縫羽化最多伸進鄰格的寬度＋邊緣 4px）。
@@ -5815,7 +5815,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         if (winBakeTimer.current) { clearTimeout(winBakeTimer.current); winBakeTimer.current = 0; }
         globalLiveAt.current = performance.now();
         /* 拖「全部照片」（底下的畫面沒變）：畫面解析度即時補清楚，跟放手後同一張 */
-        if (!recompose && !viewPinchRef.current && performance.now() >= wheelUntilRef.current && comp.sC && presentGuidedWindow(image, comp, comp.sC, previewScaleRef.current)) return (globalLast.current = null, true);
+        if (!recompose && !viewPinchRef.current && performance.now() >= wheelUntilRef.current && comp.sC && presentGuidedWindow(image, comp, comp.sC, previewScaleRef.current, true)) return (globalLast.current = null, true);
         return presentWindowOverlay(image, 'spatial', comp.sC) && (globalLast.current = null, true);
       }
       if (globalOverlay.current && globalOverlay.current !== image) hideGlobalOverlay();
@@ -6260,8 +6260,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const winOverlay = useRef<null | { kind: 'colour' | 'spatial' | 'guided'; G: HTMLCanvasElement; sC?: number }>(null);
   /** 放大中、整體有空間特效：畫面解析度的導向上採樣在 GPU 上即時算（utils/guidedWindowGpu）。false＝這支手機開不起來，用舊的 */
   const guidedGpu = useRef<GuidedWindowGpu | null | false>(null);
-  const guidedBufs = useRef({ raw: new Uint8Array(0), out: new Uint8Array(0) });
-  const guidedKey = useRef(''), guidedRect = useRef<{ X0: number; Y0: number; W: number; H: number } | null>(null);
+  const guidedBufs = useRef({ raw: new Uint8Array(0) });
+  const guidedState = useRef<{ oGen: number; dKey: string; pAll: boolean; pRect: { x0: number; y0: number; pw: number; ph: number } | null }>({ oGen: -1, dKey: '', pAll: false, pRect: null });
+  const guidedRect = useRef<{ X0: number; Y0: number; W: number; H: number } | null>(null);
   /** 底下那層每重畫一次加一（畫面鍵看不出來的變化，例如照片換成更清楚的版本，也要重新上傳） */
   const mainUnderGen = useRef(0);
   /** 放大中拖單張、整體只有濾鏡：畫面（不含整體）已經在 GPU 上，這次拖動的「畫面狀態」 */
@@ -6416,7 +6417,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       else if (w.kind === 'guided') {
         /* GPU 畫布沒有留著上一格（省一份畫面大小的記憶體）：同一組輸入再畫一次，同一個工作階段馬上抄進畫面 —— 跟蓋著的那張逐像素一樣 */
         const gpu = guidedGpu.current, r = guidedRect.current;
-        if (gpu && r && gpu.render(null)) { g.globalCompositeOperation = 'copy'; g.drawImage(gpu.canvas, r.X0, r.Y0); }
+        if (gpu && r && gpu.render()) { g.globalCompositeOperation = 'copy'; g.drawImage(gpu.canvas, r.X0, r.Y0, r.W, r.H, r.X0, r.Y0, r.W, r.H); }
       }
       else if (w.sC) {
         const c = globalPhotoClip(w.sC), m = mainWindowMap(main);
@@ -6430,11 +6431,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     mainUnderKey.current = '';
     releasePhotoFxReadbacks(main); forgetPhotoFxSource(main);
   };
-  /** 空間特效、放大中：用「拼好的那張 → 套好特效」學到的局部關係（導向上採樣，跟存大圖同一套），套在畫面本身的解析度上。
-      只算畫面看得到的照片那一塊；拼好的那張只取對應的那一塊來學，所以放大越多反而越快 */
-  /** 放大中、整體有空間特效：拖著時和放手後都用同一套 GPU 導向上採樣（畫面本身的解析度），放手時畫面完全不變。
-      做不到（手機不支援、畫面太大）回 false，照舊蓋拼好的那張 */
-  const presentGuidedWindow = (G: HTMLCanvasElement, comp: { canvas: HTMLCanvasElement; key: string }, sC: number, scale: number) => {
+  /** 放大中、整體有特效：拖著時、放手後、兩指捏合中都用同一套 GPU 導向上採樣（畫面本身的解析度，跟存大圖同一套公式），
+      畫面不會「先軟、放手才變清楚」。fresh ＝ 特效結果 G 是這一格新算的；pinch ＝ 捏合手勢中。
+      做不到（手機不支援、畫面太大、捏合中但畫布不能直接上傳）回 false，照舊蓋拼好的那張 */
+  const presentGuidedWindow = (G: HTMLCanvasElement, comp: { canvas: HTMLCanvasElement; key: string }, sC: number, scale: number, fresh: boolean, pinch = false) => {
     const main = canvasRef.current;
     if (!main?.parentElement || guidedGpu.current === false) return false;
     const c = globalPhotoClip(sC), g = get2dWide(main);
@@ -6443,17 +6443,18 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const X0 = Math.max(0, Math.round(m.fx(c.l))), X1 = Math.min(main.width, Math.round(m.fx(c.r)));
     const Y0 = Math.max(0, Math.round(m.fy(c.t))), Y1 = Math.min(main.height, Math.round(m.fy(c.b)));
     const W = X1 - X0, H = Y1 - Y0;
-    if (W < 4 || H < 4 || W * H > 16_000_000) return false;
+    if (W < 4 || H < 4 || main.width * main.height > 16_000_000) return false;
     const cw = comp.canvas.width, ch = comp.canvas.height;
     if (G.width !== cw || G.height !== ch) return false;
     const sx = (m.lf + X0 / main.width * m.wf) * cw, sy = (m.tf + Y0 / main.height * m.hf) * ch;
     const sw = W / main.width * m.wf * cw, sh = H / main.height * m.hf * ch;
-    /* 拼好的那張上對應的那一塊：用整數格切（特效畫布直接從 GPU 讀這一塊），小數那段交給 GPU 對位 */
+    /* 拼好的那張上對應的那一塊：用整數格切，小數那段交給 GPU 對位 */
     const pw = Math.min(cw, Math.max(2, Math.ceil(sx + sw) - Math.floor(sx))), ph = Math.min(ch, Math.max(2, Math.ceil(sy + sh) - Math.floor(sy)));
     const x0 = Math.max(0, Math.min(cw - pw, Math.floor(sx))), y0 = Math.max(0, Math.min(ch - ph, Math.floor(sy)));
-    /* 特效結果所在的地方：特效畫布（WebGL）就在它自己的 GPU 上讀那一塊；色域要跟畫面一樣才直接用位元組 */
-    const fxGl = surfaceGl(G);
-    const mainWide = g.getContextAttributes?.().colorSpace === 'display-p3';
+    /* 特效結果：特效畫布（WebGL）就在它自己的 GPU 上讀需要的那一塊（不把整張特效畫布畫進 2D 畫布 —— iPhone 每格整張讀回，以前因此閃退） */
+    /* 色表 GPU 的畫布是 WebGL2（沒標記過，surfaceGl 拿不到）；特效畫布是 WebGL1／2 */
+    const fxGl = (G.getContext('webgl2') as WebGL2RenderingContext | null) || surfaceGl(G);
+    const mainCs = (g.getContextAttributes?.().colorSpace ?? 'srgb') as 'srgb' | 'display-p3', mainWide = mainCs === 'display-p3';
     const fxWide = (fxGl as { drawingBufferColorSpace?: string } | null)?.drawingBufferColorSpace === 'display-p3';
     /* 特效畫布比畫面窄（sRGB 對 P3）：GPU 上換色域；反過來（不會發生）就不用這條 */
     if (fxGl && fxWide && !mainWide) return false;
@@ -6464,35 +6465,55 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       gpu = GuidedWindowGpu.create(mainWide);
       guidedGpu.current = gpu ?? false;
       if (!gpu) return false;
-      guidedKey.current = '';
+      guidedState.current = { oGen: -1, dKey: '', pAll: false, pRect: null };
     }
+    const st = guidedState.current;
+    const direct = gpu.directUploadOk(mainCs);
+    /* 捏合中每格畫面都重畫：畫布不能直接上傳（要整張讀回）就不走這條 */
+    if (pinch && !direct) return false;
     if (!ensureMainUnder(scale, false)) return false;
-    const n = pw * ph * 4;
-    const bufs = guidedBufs.current;
-    if (bufs.raw.length !== n) { bufs.raw = new Uint8Array(n); bufs.out = new Uint8Array(n); }
-    const readP = () => {
-      if (fxGl) return readGpuWindow(fxGl, ch, x0, y0, pw, ph, bufs.raw, bufs.out) ? bufs.out : null;
-      return g2!.getImageData(x0, y0, pw, ph).data;
-    };
-    const key = JSON.stringify([mainUnderKey.current, mainUnderGen.current, comp.key, cw, ch, X0, Y0, W, H, pw, ph, x0, y0, sx, sy]);
     try {
-      if (guidedKey.current !== key || !mainUnderKey.current) {
-        stabilityCrumb(`放大整體特效（GPU 補清楚）準備 ${W}×${H}←${pw}×${ph}${fxGl ? '' : '（2D）'}`, true);
-        const O = g.getImageData(X0, Y0, W, H).data;
-        const cg = get2dWide(comp.canvas);
-        const D = cg ? cg.getImageData(x0, y0, pw, ph).data : null;
-        if (!D || !gpu.setGuide(O, W, H, D, pw, ph, { kx: sw / W, ky: sh / H, ox: sx - x0, oy: sy - y0, conv: !!fxGl && mainWide && !fxWide })) { guidedKey.current = ''; return false; }
-        guidedKey.current = key;
+      if (st.oGen !== mainUnderGen.current || !mainUnderKey.current) {
+        if (!(direct ? gpu.setO(main, main.width, main.height) : gpu.setO(g.getImageData(0, 0, main.width, main.height).data, main.width, main.height))) return false;
+        st.oGen = mainUnderGen.current;
       }
-      const P = readP();
-      if (!P || !gpu.render(P)) { guidedKey.current = ''; return false; }
-    } catch { guidedKey.current = ''; return false; }
+      const dKey = `${comp.key}|${cw}x${ch}`;
+      if (st.dKey !== dKey) {
+        stabilityCrumb(`放大整體特效（GPU 補清楚）準備 ${main.width}×${main.height}←${cw}×${ch}${fxGl ? '' : '（2D）'}${direct ? '' : '（讀回）'}`, true);
+        const cg = get2dWide(comp.canvas);
+        if (!cg) return false;
+        const same = (cg.getContextAttributes?.().colorSpace ?? 'srgb') === mainCs;
+        if (!(direct && same ? gpu.setD(comp.canvas, cw, ch) : gpu.setD(cg.getImageData(0, 0, cw, ch, { colorSpace: mainCs } as ImageDataSettings).data, cw, ch))) return false;
+        st.dKey = dKey; st.pAll = false; st.pRect = null;
+      }
+      if (fresh) { st.pAll = false; st.pRect = null; gpu.invalidateStats(); }
+      const r = st.pRect;
+      const covered = st.pAll || (!!r && r.x0 <= x0 && r.y0 <= y0 && r.x0 + r.pw >= x0 + pw && r.y0 + r.ph >= y0 + ph);
+      if (!covered) {
+        /* 捏合中（特效沒變、區域每格在變）：整張讀一次，之後每格不用讀；拖滑桿：只讀看得到的那一塊 */
+        const [rx, ry, rw, rh] = pinch ? [0, 0, cw, ch] : [x0, y0, pw, ph];
+        const n = rw * rh * 4, bufs = guidedBufs.current;
+        if (bufs.raw.length < n) bufs.raw = new Uint8Array(n);
+        const raw = bufs.raw.subarray(0, n);
+        if (fxGl) { if (!readGpuWindow(fxGl, ch, rx, ry, rw, rh, raw)) return false; }
+        else {
+          const d = g2!.getImageData(rx, ry, rw, rh, { colorSpace: mainCs } as ImageDataSettings).data, row = rw * 4;
+          for (let k = 0; k < rh; k++) raw.set(d.subarray((rh - 1 - k) * row, (rh - k) * row), k * row);
+        }
+        if (!gpu.setP(raw, cw, ch, rx, ch - ry - rh, rw, rh)) return false;
+        gpu.invalidateStats();
+        if (pinch) st.pAll = true; else st.pRect = { x0, y0, pw, ph };
+      }
+      if (!gpu.render({ X0, Y0, W, H, x0, y0, pw, ph, kx: sw / W, ky: sh / H, ox: sx - x0, oy: sy - y0, conv: !!fxGl && mainWide && !fxWide })) return false;
+    } catch { st.oGen = -1; st.dKey = ''; return false; }
     const out = gpu.canvas;
     if (out.isConnected && out !== globalOverlay.current) return false;
     const prev = globalOverlay.current;
     if (prev && prev !== out) { prev.style.display = 'none'; prev.remove(); }
-    const pc = (v: number) => `${(v * 100).toFixed(5)}%`;
-    out.style.cssText = `position:absolute;left:${pc(m.lf + X0 / main.width * m.wf)};top:${pc(m.tf + Y0 / main.height * m.hf)};width:${pc(W / main.width * m.wf)};height:${pc(H / main.height * m.hf)};z-index:2;pointer-events:none`;
+    /* 跟畫面同一個位置、同樣大小，只露出照片那一塊 */
+    const ms = main.style, mw = main.width, mh = main.height, q = (v: number) => `${(v * 100).toFixed(5)}%`;
+    out.style.cssText = `position:absolute;left:${ms.left};top:${ms.top};width:${ms.width};height:${ms.height};transform:${ms.transform || 'none'};transform-origin:${ms.transformOrigin || 'center'};` +
+      `clip-path:inset(${q(Y0 / mh)} ${q((mw - X1) / mw)} ${q((mh - Y1) / mh)} ${q(X0 / mw)});z-index:2;pointer-events:none`;
     if (!out.isConnected) main.parentElement.append(out);
     globalOverlay.current = out;
     winOverlay.current = { kind: 'guided', G: out, sC };
@@ -6708,11 +6729,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       /* 不在手勢中：畫面解析度的 GPU 導向上採樣（拖著時、放手後同一套），畫面不會「變清楚一下」。
          拖滑桿中（0.4 秒內）同一個畫面不整張重畫底下那層 */
       const live = performance.now() - globalLiveAt.current < 400;
-      if (!zooming) {
-        ensureMainUnder(renderScale, !live);
-        if (!mainUnderKey.current) mainUnderKey.current = mainViewKey(targetCanvas, renderScale);
-        if (presentGuidedWindow(G, comp, sC, renderScale)) return;
-      }
+      /* 捏合中也走：每格畫面重畫（跟沒套特效時一樣清楚），GPU 那邊不重新配置、特效結果不重算 */
+      ensureMainUnder(renderScale, !zooming && !live);
+      if (!mainUnderKey.current) mainUnderKey.current = mainViewKey(targetCanvas, renderScale);
+      if (presentGuidedWindow(G, comp, sC, renderScale, !reuse, zooming)) return;
       ensureMainUnder(renderScale, !zooming);
       mainUnderKey.current = mainViewKey(targetCanvas, renderScale);
       /* 只有濾鏡、手勢中暫用拼好的那張：手一放開就用畫面本身的解析度重畫（跟沒捏合時一模一樣清楚） */
