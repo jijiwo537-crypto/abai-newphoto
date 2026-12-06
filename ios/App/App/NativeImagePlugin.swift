@@ -413,6 +413,8 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                     tail[0] = 0x41; tail[1] = 0x42; tail[2] = 0x50; tail[3] = 0x58
                     for (o, v) in [(4, W), (8, H)] { for k in 0..<4 { tail[o + k] = UInt8((v >> (8 * k)) & 255) } }
                     if p3 { tail[12] = 1 }
+                    /* 照片交給原生合成時每一塊的照片格子是挖空的：拼好的這張也要標「有透明」，不然透明的地方會被當成黑色蓋在照片上（12/7 CI 平均差 72） */
+                    if !cellList.isEmpty { tail[13] = 1 }
                     try out.seek(toOffset: UInt64(W * H * 4)); out.write(Data(tail))
                     try out.close()
                     // 拼好的這張就是一般的 .abpx：照原本的 encode 編碼（保留色彩空間）

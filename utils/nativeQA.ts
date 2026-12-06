@@ -1600,6 +1600,9 @@ async function scenarioPro(run: string) {
           let sum = 0, mx = 0;
           for (let i = 0; i < a.px.length; i += 4) { const d = (Math.abs(a.px[i] - b.px[i]) + Math.abs(a.px[i + 1] - b.px[i + 1]) + Math.abs(a.px[i + 2] - b.px[i + 2])) / 3; sum += d; mx = Math.max(mx, d); }
           const mean = sum / (a.px.length / 4), good = mean < 3 && mx < 24;
+          /* 沒過時附上 3×3 平均色（原生／網頁），看得出是缺照片、位置錯還是顏色錯 */
+          const grid = (px: Uint8ClampedArray) => { const o: string[] = []; for (let gy = 0; gy < 3; gy++) for (let gx = 0; gx < 3; gx++) { let r = 0, g = 0, b = 0, n = 0; for (let y = gy * 8; y < gy * 8 + 8; y++) for (let x = gx * 8; x < gx * 8 + 8; x++) { const i = (y * 24 + x) * 4; r += px[i]; g += px[i + 1]; b += px[i + 2]; n++; } o.push(`${Math.round(r / n)},${Math.round(g / n)},${Math.round(b / n)}`); } return o.join(' '); };
+          if (!good) lines.push(`（${label} 九宮格 原生［${grid(a.px)}］網頁［${grid(b.px)}］）`);
           if (!good) ok = false;
           lines.push(`${good ? '✓' : '✗'} ${label}：原生合成 vs 網頁存法 平均差 ${mean.toFixed(2)}、最大 ${mx.toFixed(1)}（門檻 3／24）；存檔 ${a.sec.toFixed(1)} 秒 vs ${b.sec.toFixed(1)} 秒`);
         }
@@ -1656,7 +1659,10 @@ async function scenarioPro(run: string) {
           if (typeof ov === 'number' && ov >= 25) { ok = false; lines.push(`✗ ${label}：網頁蓋著的整體那層跟底下畫面對不上（平均差 ${ov}）`); }
           setFlag(true); repaint(); await sleep(2500); repaint(); await sleep(600);
           /* 等原生真的畫完網頁送的最新那一版才截圖（模擬器上原生慢的時候會截到上一版：12/6 CI「送了第 2 版、原生才畫到第 0 版」） */
-          for (let w = 0; w < 50; w++) { const ls = (window as any).__abaiLayerState; if (ls && ls.ready && ls.drawn >= ls.gen) break; await sleep(100); }
+          /* 最多等 15 秒（12/7 CI：前一項剛存完 4800 萬像素的檔，模擬器忙，5 秒內原生還沒畫出照片，截到只有底色） */
+          let waited = 0;
+          for (; waited < 150; waited++) { const ls = (window as any).__abaiLayerState; if (ls && ls.ready && ls.drawn >= ls.gen) break; await sleep(100); }
+          if (waited >= 150) lines.push(`（${label}：等了 15 秒原生還沒畫好）`);
           await sleep(200);
           if (!await heldGrab(`${key}-settled`, st, true)) { lines.push(`（${label}：截不到圖）`); return; }
           const n0 = lines.length;
