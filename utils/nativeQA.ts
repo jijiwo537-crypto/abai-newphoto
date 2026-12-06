@@ -1577,7 +1577,7 @@ async function scenarioPro(run: string) {
           if (!await heldGrab(`${key}-held`, st, true)) { lines.push(`（${label}：截不到圖）`); return; }
           setFlag(true); repaint(); await sleep(2500); repaint(); await sleep(600);
           if (!await heldGrab(`${key}-settled`, st, true)) { lines.push(`（${label}：截不到圖）`); return; }
-          if (!await heldDiff(`${label}：網頁 vs 原生`, key, lines)) ok = false;
+          if (!await heldDiff(`${label}：網頁 vs 原生`, key, lines)) { ok = false; lines.push(`底色：${(window as any).__abaiLayerBacks ?? '（沒記到）'}`); }
         };
         await compare('一般大小');
         /* 放大 3 倍（原生層開著時捏合：順便比按著 vs 放手） */

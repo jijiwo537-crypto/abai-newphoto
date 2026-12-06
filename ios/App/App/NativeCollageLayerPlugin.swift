@@ -183,8 +183,9 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let backs: [(CGRect, CIColor)]? = (call.getArray("backs") as? [[String: Any]])?.compactMap { o in
             func d(_ k: String) -> CGFloat? { (o[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
             guard let l = d("l"), let t = d("t"), let r = d("r"), let b = d("b"), let cr = d("cr"), let cg = d("cg"), let cb = d("cb") else { return nil }
-            /* 網頁的 CSS 顏色是 sRGB（0～255） */
-            return (CGRect(x: l, y: t, width: r - l, height: b - t), CIColor(red: cr / 255, green: cg / 255, blue: cb / 255, alpha: 1, colorSpace: ABAIImageCore.sRGB) ?? CIColor(red: cr / 255, green: cg / 255, blue: cb / 255))
+            let ca = min(1, max(0, d("ca") ?? 1))
+            /* 網頁的 CSS 顏色是 sRGB（0～255）；半透明的照樣半透明疊（例如黑底上的白色 4%） */
+            return (CGRect(x: l, y: t, width: r - l, height: b - t), CIColor(red: cr / 255, green: cg / 255, blue: cb / 255, alpha: ca, colorSpace: ABAIImageCore.sRGB) ?? CIColor(red: cr / 255, green: cg / 255, blue: cb / 255, alpha: ca))
         }
         DispatchQueue.main.async {
             guard let v = self.view else { call.resolve(); return }

@@ -22,7 +22,7 @@ interface LayerApi {
 /** 都是 WebView 的 CSS 點 */
 export type LayerCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number };
 /** 挖透明那幾層原本的底色（CSS 點、sRGB 0～255），外層在前 */
-type Back = { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number };
+type Back = { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number; ca: number };
 /** 主畫布像素座標（還沒換成畫面座標） */
 type CanvasCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number };
 
@@ -123,15 +123,20 @@ export class NativeCollageLayer {
       this.shown = true;
       const el = this.stage();
       /* 挖透明之前先記下每一層原本的底色和範圍（外層先），交給原生畫在照片底下：拼圖外圍的深灰底不會變黑 */
-      const backs: Back[] = [];
+      const backs: Back[] = [], seen: string[] = [];
       for (let n: HTMLElement | null = el; n; n = n.parentElement) {
-        const m = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?/.exec(getComputedStyle(n).backgroundColor);
-        if (!m || (m[4] !== undefined && +m[4] === 0)) continue;
+        const bg = getComputedStyle(n).backgroundColor;
+        const m = /rgba?\(([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+)(%?))?/.exec(bg);
+        seen.push(`${n.tagName.toLowerCase()}${n.className && typeof n.className === 'string' ? '.' + n.className.trim().split(/\s+/).slice(0, 2).join('.') : ''}=${bg}`);
+        const ca = m?.[4] === undefined ? 1 : +m[4] / (m[5] ? 100 : 1);
+        if (!m || !(ca > 0)) continue;
         /* html／body 的底色鋪滿整個畫面（它們量出來的範圍可能只有 0 高） */
         const page = n === document.body || n === document.documentElement;
         const r = page ? { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight } : n.getBoundingClientRect();
-        backs.unshift({ l: r.left, t: r.top, r: r.right, b: r.bottom, cr: +m[1], cg: +m[2], cb: +m[3] });
+        backs.unshift({ l: r.left, t: r.top, r: r.right, b: r.bottom, cr: +m[1], cg: +m[2], cb: +m[3], ca });
       }
+      /* 給專業測試看：讓出透明的每一層原本是什麼底色、送了哪些（外圍顏色對不上時用） */
+      (window as { __abaiLayerBacks?: string }).__abaiLayerBacks = `${seen.join(' > ')}；送出 ${backs.length} 層`;
       if (el) this.restore = punchThrough(el, []);
       void api.show().then(() => api.update({ cells, generation, backs })).catch(() => this.hide());
       if (!this.raf) this.raf = requestAnimationFrame(this.follow);
