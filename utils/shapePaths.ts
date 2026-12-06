@@ -3,6 +3,7 @@
 import { fancyPathD, isFancyKind } from './fancyShapes';
 import { scorePathD, isScoreKind } from './scoreShapes';
 import { bubblePathD, isNewBubbleKind } from './bubbleShapes';
+import { unionOutlineD } from './pathUnion';
 import { puzzlePathD, isPuzzleKind } from './puzzleShapes';
 import { HEART_MAIN, HEART_ICON, unitShapeD, hexStarPoints, radialD } from './heartShapes';
 import { blurShapeBaseD } from './blurShapes';
@@ -33,7 +34,8 @@ export const shapePathD = (
   if (isFrameShape(kind)) kind = 'square';
   if (kind.startsWith('blur-')) return blurShapeBaseD(kind, w, h, shapePathD);
   if (isPuzzleKind(kind)) return puzzlePathD(kind, w, h);
-  if (isNewBubbleKind(kind)) return bubblePathD(kind, w, h, gridBaseW, gridBaseH);
+  /* 對話框：重疊的幾塊合成一條外輪廓（填滿一樣；空心描線才不會出現裡面的線） */
+  if (isNewBubbleKind(kind)) return unionOutlineD(bubblePathD(kind, w, h, gridBaseW, gridBaseH), w, h);
   if (isScoreKind(kind)) return scorePathD(kind, w, h);
   if (isFancyKind(kind)) return fancyPathD(kind, w, h, gridBaseW, gridBaseH);
   const a = w / 2, b = h / 2, cx = a, cy = b;
