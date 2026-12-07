@@ -1462,7 +1462,10 @@ async function scenarioPro(run: string) {
         await sleep(2500); lines.push(`柔光 ↔ 原始 20 下（每 0.15 秒）${soft && none ? '' : '（找不到柔光或原始，略過）'}：可用 ${await memMB()}MB`);
         for (let round = 0; round < 2; round++) for (const c of cards) { crumb(`快速連按：第 ${round + 1} 輪 ${c.getAttribute('data-fx-card') || '原圖'}`); click(c); await sleep(300); }
         await sleep(3000); lines.push(`前 8 個特效每 0.3 秒換一個（兩輪）：可用 ${await memMB()}MB`);
-        return { ok: !!soft && !!none && cards.length >= 6, detail: `沒有閃退；${lines.join('；')}` };
+        /* 12/7 連按排隊（GridLayoutTool fxCoolUntil）：中間按的可以略過，但最後停下的那一顆一定要套上 */
+        const last = cards[cards.length - 1], lastOn = last?.getAttribute('aria-pressed') === 'true';
+        lines.push(`最後一顆（${last?.getAttribute('data-fx-card') || '原圖'}）${lastOn ? '有套上' : '沒套上 ✗'}`);
+        return { ok: !!soft && !!none && cards.length >= 6 && lastOn, detail: `沒有閃退；${lines.join('；')}` };
       }
       for (const c of cards) { crumb(`連按特效：按 ${c.getAttribute('data-fx-card') || '原圖'}`); click(c); await sleep(1800); lines.push(`${c.getAttribute('data-fx-card') || '原圖'}：可用 ${await memMB()}MB`); }
       return { ok: cards.length >= 6, detail: `沒有閃退；${lines.join('；')}` };

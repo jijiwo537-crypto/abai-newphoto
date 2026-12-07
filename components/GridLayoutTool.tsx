@@ -3124,11 +3124,17 @@ const fx = isolateFxUpdates ? liveFx.current : (img.fx || {});
    照片的效果下一格才套。不在同一個點擊裡先把效果整個算完、面板才跟著重畫 ——
    手指一按卡片的按壓動畫就出來了，滑桿卻要等效果算完才換，看起來就是「慢一拍」。 */
 // 排程時記下當時那一張的 set：換選別張照片時也只會寫回原本那一張
-const deferredFx = useRef<{ raf: number; next: PhotoFx; set: (d: any) => void } | null>(null);
+const deferredFx = useRef<{ raf: number; wait?: any; next: PhotoFx; set: (d: any) => void } | null>(null);
+/* 連按特效排隊（12/7 實機：App 剛開第一輪快速換特效，網頁程序當機，WebKit 回報原因是當機不是記憶體）：
+   第一次用某個特效要編譯、配置大貼圖，GPU 還在做上一顆就又丟下一顆。這裡量「交出去之後那一格花多久」，
+   很久（第一次準備）就等同樣長的時間再交下一顆；中間按的只留最後一顆。平常（已準備好）一格 16ms，不會等 */
+const fxCoolUntil = useRef(0);
 const deliverDeferredFx = () => {
   const d = deferredFx.current; if (!d) return;
-  cancelAnimationFrame(d.raf); deferredFx.current = null;
+  cancelAnimationFrame(d.raf); clearTimeout(d.wait); deferredFx.current = null;
+  const at = performance.now();
   d.set({fx:d.next});
+  requestAnimationFrame(() => requestAnimationFrame(() => { const dt = performance.now() - at; if (dt > 80) fxCoolUntil.current = performance.now() + Math.min(dt, 1200); }));
 };
 useEffect(() => () => deliverDeferredFx(), []);
 const setFx = (patch: Partial<PhotoFx>, deferApply = false) => {
@@ -3142,8 +3148,9 @@ const setFx = (patch: Partial<PhotoFx>, deferApply = false) => {
     if(deferApply){
       // 兩格之後：第一格讓 React 把面板畫出來，第二格再算效果
       if(deferredFx.current)cancelAnimationFrame(deferredFx.current.raf);
-      const job={raf:0,next,set};
-      job.raf=requestAnimationFrame(()=>{job.raf=requestAnimationFrame(()=>{if(deferredFx.current===job)deliverDeferredFx();});});
+      const job={raf:0,wait:0 as any,next,set};
+      const go=()=>{if(deferredFx.current!==job)return;const left=fxCoolUntil.current-performance.now();if(left>0){job.wait=setTimeout(go,left);return;}deliverDeferredFx();};
+      job.raf=requestAnimationFrame(()=>{job.raf=requestAnimationFrame(go);});
       deferredFx.current=job;
       return;
     }
