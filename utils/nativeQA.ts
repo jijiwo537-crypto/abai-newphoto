@@ -1641,6 +1641,13 @@ async function scenarioPro(run: string) {
         const withGlobal = async () => { pickInto('collage')(f); await settle(); await sleep(2500);
           await (window as any).__abaiCollageSetPhotoFx?.(null, true, { exposure: 12, tint: 10 }); await sleep(2500); };
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋整體濾鏡', withGlobal]);
+        /* 12/7 B 階段：整體柔光、整體光暈＋濾鏡也交給原生存（開關 abaiNativeCollageSpatial；這兩組結束後關掉） */
+        const withSpatial = (fx: Record<string, unknown>, lut = false) => async () => {
+          try { localStorage.setItem('abaiNativeCollageSpatial', '1'); } catch { /* 無痕 */ }
+          pickInto('collage')(f); await settle(); await sleep(2500);
+          await (window as any).__abaiCollageSetPhotoFx?.(null, lut, fx); await sleep(4000); };
+        (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋整體柔光', withSpatial({ soft: 60, softThreshold: 80, softRadius: 100 })]);
+        (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋整體光暈＋濾鏡', withSpatial({ fringeIntensity: 60, fringeSize: 10, fringeFeather: 100, exposure: 12 }, true)]);
         /* 構圖過的照片（P4）：原生畫網頁烤好的那張 */
         const withGeo = async () => { pickInto('collage')(f); await settle(); await sleep(2500);
           await (window as any).__abaiCollageComposePhoto?.(1, { angle: -5, flipV: true, crop: { x: 0.05, y: 0.1, w: 0.9, h: 0.8 } }); await sleep(2000); };
@@ -1666,7 +1673,7 @@ async function scenarioPro(run: string) {
         }
         return { ok, detail: lines.join('；') };
       } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
-      finally { setFlag(false); try { localStorage.removeItem('abaiNativeCollageSeam'); } catch { /* 無痕 */ } }
+      finally { setFlag(false); try { localStorage.removeItem('abaiNativeCollageSeam'); localStorage.removeItem('abaiNativeCollageSpatial'); } catch { /* 無痕 */ } }
     } },
     { id: 'collagePng', name: '創意拼圖：底圖＋去背 PNG', run: tool(TOOL_ENTRY.collage, async () => [...await photos(1), ...await photos(1, { w: 2000, h: 2000, png: true })], /拼下一張/, 1) },
     { id: 'editCollage', name: '編輯裡的拼圖：5 張＋無縫＋整體特效', run: tool(null, () => photos(5), /拼下一張/, 1, async () => {

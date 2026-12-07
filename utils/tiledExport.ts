@@ -13,7 +13,9 @@ export type InspectTiledOriginal = (path: string, blob: Blob, size: { width: num
 export const TILE_MAX_SIDE = 4096, TILE_MAX_PIXELS = 16_000_000;
 
 type AssembleApi = { assembleTiles(o: { width: number; height: number; p3: boolean; format: string; quality: number; tiles: { path: string; x: number; y: number }[];
-  cells?: ExportCell[]; cubes?: { key: string; size: number; data: string }[] }): Promise<{ path: string }>; remove(o: { path: string }): Promise<unknown> };
+  cells?: ExportCell[]; cubes?: { key: string; size: number; data: string }[]; spatial?: NativeExportSpatial }): Promise<{ path: string }>; remove(o: { path: string }): Promise<unknown> };
+/** 整體柔光／光暈（12/7 B 階段）：整張拼圖（長邊 800、已套整體顏色）的 RGBA8 base64＋特效參數；原生算光暈層疊在照片上（跟原生照片層預覽同一套） */
+export type NativeExportSpatial = { fx: Record<string, number>; w: number; h: number; data: string };
 /** 照片交給原生合成（P5）時，每一塊收到的照片格子（成品像素座標）。null＝這次不交給原生 */
 type PhotoCells = { cells: ExportCell[]; seen: Set<string>; seamIds: Map<string, number>; global: PhotoFx | null } | null;
 
@@ -126,7 +128,7 @@ async function exportTiledEmulated(W: number, H: number, margin: number, render:
 
 export async function exportTiled(W: number, H: number, margin: number, render: (c: HTMLCanvasElement, win: TileWindow) => void | Promise<void>,
   format: 'heic' | 'jpeg' | 'png', quality = 0.97, maxTileSide = TILE_MAX_SIDE,
-  inspectOriginal?: InspectTiledOriginal, nativePhotos = false, nativeGlobal: PhotoFx | null = null): Promise<{ url: string; preview: string | null } | null> {
+  inspectOriginal?: InspectTiledOriginal, nativePhotos = false, nativeGlobal: PhotoFx | null = null, nativeSpatial: NativeExportSpatial | null = null): Promise<{ url: string; preview: string | null } | null> {
   const api = await nativeImage() as unknown as AssembleApi | null;
   lastTiledFailure = '';
   const emu = emulation();
@@ -143,9 +145,10 @@ export async function exportTiled(W: number, H: number, margin: number, render: 
       done.push({ path: f.path, x: t.x, y: t.y });
       await new Promise(r => setTimeout(r, 0));   // 每塊之間讓畫面喘口氣（「儲存中」的轉圈不會卡住）
     }
-    const extra = photos ? {
+    const extra: { cells?: ExportCell[]; cubes?: { key: string; size: number; data: string }[]; spatial?: NativeExportSpatial } = photos ? {
       cells: photos.cells,
       cubes: [...new Set(photos.cells.map(c => c.cube).filter((k): k is string => !!k))].map(exportCube).filter((c): c is NonNullable<typeof c> => !!c),
+      ...(nativeSpatial ? { spatial: nativeSpatial } : {}),
     } : {};
     if (photos && extra.cubes!.length !== new Set(photos.cells.map(c => c.cube).filter(Boolean)).size) { lastTiledFailure = '原生合成照片：色表不見了'; return null; }
     const r = await api.assembleTiles({ width: W, height: H, p3: !!p3, format, quality, tiles: done, ...extra });

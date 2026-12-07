@@ -377,6 +377,17 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                let c = ABAIImageCore.cube(base64: b, size: n) { cubeMap[k] = c }
         }
         let cubeTable = cubeMap
+        /* 12/7 B 階段：整體柔光／光暈。spatial＝{ fx, w, h, data（整張拼圖長邊 800、已套整體顏色，RGBA8 base64） }：
+           跟原生照片層預覽同一套（ABAIOptics.sceneLayers 算光暈層 → applyOptics 疊在照片上），整張拼圖＝整張成品 */
+        var spatialIn: (fx: [String: Double], px: [UInt8], w: Int, h: Int)? = nil
+        if let o = call.getObject("spatial") {
+            guard let w = (o["w"] as? NSNumber)?.intValue, let h = (o["h"] as? NSNumber)?.intValue, let b = o["data"] as? String,
+                  let bytes = Data(base64Encoded: b), bytes.count == w * h * 4 else { call.reject("整體特效資料不對"); return }
+            var fx: [String: Double] = [:]
+            for (k, v) in (o["fx"] as? JSObject) ?? [:] { if let n = v as? NSNumber { fx[k] = n.doubleValue } }
+            spatialIn = (fx, [UInt8](bytes), w, h)
+        }
+        let spatialWork = spatialIn
         queue.async {
             autoreleasepool {
                 let big = ABAIImageCore.newFileURL(ext: "abpx")
@@ -420,7 +431,14 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                     // 拼好的這張就是一般的 .abpx：照原本的 encode 編碼（保留色彩空間）
                     guard var img = ABAIImageCore.ciImage(big) else { throw NSError(domain: "tiles", code: 6) }
                     if !cellList.isEmpty {
-                        guard let composed = NativeImagePlugin.composePhotos(cells: cellList, cubes: cubeTable, over: img, width: W, height: H) else { throw NSError(domain: "tiles", code: 7) }
+                        var sp: ABAICollageLayerView.Spatial? = nil
+                        if let s = spatialWork {
+                            guard let layers = ABAIOptics.shared.sceneLayers(s.fx, working: s.px, s.w, s.h), !layers.isEmpty else { throw NSError(domain: "tiles", code: 8) }
+                            let ims = layers.compactMap { t in CIImage(mtlTexture: t.0, options: [.colorSpace: NSNull()]).map { (image: $0, strength: t.1, mix: t.2) } }
+                            guard ims.count == layers.count else { throw NSError(domain: "tiles", code: 9) }
+                            sp = .init(key: "export", layers: ims, scene: CGRect(x: 0, y: 0, width: W, height: H))
+                        }
+                        guard let composed = NativeImagePlugin.composePhotos(cells: cellList, cubes: cubeTable, over: img, width: W, height: H, spatial: sp) else { throw NSError(domain: "tiles", code: 7) }
                         img = composed
                     }
                     let data = try ABAIImageCore.encode(img, format: format, quality: quality, space: CGColorSpace(name: p3 ? CGColorSpace.displayP3 : CGColorSpace.sRGB))
@@ -439,7 +457,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
     /// P5：照片從原圖畫在底下（套色表），網頁畫的那一張（照片格子挖空）疊在上面，最後鋪在不透明黑底上（成品一律不透明）。
     /// 畫法跟原生照片層（NativeCollageLayerPlugin 的 draw）一樣：照片整張縮放到它的位置、只露出格子範圍（對齊像素）、色表在縮放前套。
     /// 每張照片只解到成品需要的大小（ImageIO 解碼時就縮），同一張照片多格共用一份。任何一格讀不到就整個失敗（呼叫端改走原本的存法）
-    static func composePhotos(cells: [[String: Any]], cubes: [String: ABAIImageCore.Cube], over tiles: CIImage, width W: Int, height H: Int) -> CIImage? {
+    static func composePhotos(cells: [[String: Any]], cubes: [String: ABAIImageCore.Cube], over tiles: CIImage, width W: Int, height H: Int, spatial: ABAICollageLayerView.Spatial? = nil) -> CIImage? {
         let Hf = CGFloat(H)
         var decoded: [String: CIImage] = [:]
         var need: [String: Int] = [:]
@@ -509,6 +527,11 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
             out = img.clampedToExtent().cropped(to: clip).composited(over: out)
         }
         if !flush() { return nil }
+        /* 整體柔光／光暈：疊在照片上（跟預覽一樣只照片那幾格看得到：其他地方被網頁畫的那幾塊蓋住） */
+        if let sp = spatial {
+            guard let shown = ABAICollageLayerView.applyOptics(out, sp, k: 1, height: Hf) else { return nil }
+            out = shown.cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
+        }
         return tiles.composited(over: out).cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
     }
 
