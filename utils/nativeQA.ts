@@ -1615,10 +1615,11 @@ async function scenarioPro(run: string) {
         g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, 24, 24);
         try { return g.getImageData(0, 0, 24, 24).data; } catch { return null; }
       };
-      const once = async (label: string, enter: () => void | Promise<void>, nativeOn: boolean) => {
+      /* 12/7：同一次進工具、兩種存法各存一次（創意拼圖每次進去預設圖案的洞會隨機重排，以前分兩次進去，兩張版面本來就不同 → 平均差 6） */
+      const once = async (label: string, enter: (() => void | Promise<void>) | null, nativeOn: boolean, leave: boolean) => {
         setFlag(nativeOn); delete (window as any).__abaiNativePhotoExport;
         try {
-          await enter(); await settle(); await sleep(2500);
+          if (enter) { await enter(); await settle(); await sleep(2500); } else await sleep(1200);
           const t0 = performance.now();
           click(await waitFor(() => findButton(/^儲存$/), 20000, '儲存按鈕'));
           const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
@@ -1627,7 +1628,7 @@ async function scenarioPro(run: string) {
           return { px, sec: (performance.now() - t0) / 1000, how: (window as any).__abaiNativePhotoExport as string | undefined };
         } finally {
           const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); }
-          await backHome(); await sleep(1000);
+          if (leave) { await backHome(); await sleep(1000); }
         }
       };
       try {
@@ -1649,8 +1650,8 @@ async function scenarioPro(run: string) {
           pickInto('collage')(f); await settle(); await sleep(2500); await seamless(); await sleep(1500); };
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋無縫', withSeam]);
         for (const [label, enter] of cases) {
-          const a = await once(label, enter, true);
-          const b = await once(label, enter, false);
+          const a = await once(label, enter, true, false);
+          const b = await once(label, null, false, true);
           if (a.how !== 'ok') { ok = false; lines.push(`✗ ${label}：原生合成沒有用上（${a.how ?? '沒有走到分塊存檔'}）`); continue; }
           if (!a.px || !b.px) { ok = false; lines.push(`✗ ${label}：讀不到成品像素`); continue; }
           let sum = 0, mx = 0, at = 0, big = 0;
