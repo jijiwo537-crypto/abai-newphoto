@@ -21,6 +21,10 @@ final class ABAIVideoCompositor {
     /// 某一格露出影片的地方第 0 秒沒露出（uv 不知道）就記一筆，呼叫端整個改走網頁逐格
     private let missBuffer: MTLBuffer
     private(set) var misses: UInt32 = 0
+    /// 影片在畫面上只有平移／縮放／旋轉／翻轉（構圖、變形的作品不走原生），所以「畫面哪一點 → 影片哪一點」是一條一次式。
+    /// 從第 0 秒參考圖還原出來的點擬合這條式子（誤差不到半個像素才用）：動畫之後才露出的影片地方用它補，不用整支退回網頁
+    private var affine: [Float] = [0, 0, 0, 0, 0, 0, 0, 0]   // u = a0 + a1·x + a2·y；v = a4 + a5·x + a6·y；a3 = 1 表示可用
+    private(set) var affineNote = "沒擬合"
 
     init?(width: Int, height: Int, references: (Int) throws -> Data) {
         guard width > 0, height > 0, width <= 4096, height <= 4096,
@@ -60,6 +64,7 @@ final class ABAIVideoCompositor {
         cmd.commit()
         cmd.waitUntilCompleted()
         guard cmd.status == .completed else { return nil }
+        let fit = Self.fitAffine(device: device, queue: queue, map: map, width: width, height: height)
         guard let miss = device.makeBuffer(length: 4, options: .storageModeShared) else { return nil }
         miss.contents().storeBytes(of: UInt32(0), as: UInt32.self)
         self.missBuffer = miss
@@ -72,6 +77,52 @@ final class ABAIVideoCompositor {
         self.coordinates = map
         self.width = width
         self.height = height
+        if let f = fit { self.affine = f.coef; self.affineNote = f.note } else { self.affineNote = "點太少或讀不回" }
+    }
+
+    /// 把還原出來的對應圖讀回來（每 3 點取 1 點），最小平方擬合 u、v 對 (x, y) 的一次式，再檢查最大誤差
+    private static func fitAffine(device: MTLDevice, queue: MTLCommandQueue, map: MTLTexture, width: Int, height: Int) -> (coef: [Float], note: String)? {
+        let row = width * 8
+        guard let buf = device.makeBuffer(length: row * height, options: .storageModeShared),
+              let cmd = queue.makeCommandBuffer(), let blit = cmd.makeBlitCommandEncoder() else { return nil }
+        blit.copy(from: map, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0), sourceSize: MTLSize(width: width, height: height, depth: 1),
+                  to: buf, destinationOffset: 0, destinationBytesPerRow: row, destinationBytesPerImage: row * height)
+        blit.endEncoding(); cmd.commit(); cmd.waitUntilCompleted()
+        guard cmd.status == .completed else { return nil }
+        let f = buf.contents().assumingMemoryBound(to: Float.self)
+        // 正規方程：[1 x y] 的 3×3 和右邊兩個向量（座標先除以邊長，數值穩定）
+        var m = [Double](repeating: 0, count: 9), ru = [Double](repeating: 0, count: 3), rv = [Double](repeating: 0, count: 3)
+        var n = 0
+        let sx = 1 / Double(width), sy = 1 / Double(height)
+        var pts: [(Double, Double, Double, Double)] = []
+        for y in stride(from: 0, to: height, by: 3) {
+            for x in stride(from: 0, to: width, by: 3) {
+                let i = (y * width + x) * 2
+                let u = Double(f[i]), v = Double(f[i + 1])
+                if u < 0 { continue }
+                let X = Double(x) * sx, Y = Double(y) * sy, r = [1, X, Y]
+                for a in 0..<3 { for b in 0..<3 { m[a * 3 + b] += r[a] * r[b] }; ru[a] += r[a] * u; rv[a] += r[a] * v }
+                n += 1
+                if n % 7 == 0 { pts.append((X, Y, u, v)) }
+            }
+        }
+        guard n >= 500 else { return nil }
+        func solve(_ rhs: [Double]) -> [Double]? {
+            let a = m, d = a[0] * (a[4] * a[8] - a[5] * a[7]) - a[1] * (a[3] * a[8] - a[5] * a[6]) + a[2] * (a[3] * a[7] - a[4] * a[6])
+            guard abs(d) > 1e-12 else { return nil }
+            func det(_ c: Int) -> Double {
+                var b = a; for r in 0..<3 { b[r * 3 + c] = rhs[r] }
+                return b[0] * (b[4] * b[8] - b[5] * b[7]) - b[1] * (b[3] * b[8] - b[5] * b[6]) + b[2] * (b[3] * b[7] - b[4] * b[6])
+            }
+            return [det(0) / d, det(1) / d, det(2) / d]
+        }
+        guard let cu = solve(ru), let cv = solve(rv) else { return nil }
+        var worst = 0.0
+        for (X, Y, u, v) in pts { worst = max(worst, abs(cu[0] + cu[1] * X + cu[2] * Y - u), abs(cv[0] + cv[1] * X + cv[2] * Y - v)) }
+        // 還原的座標本身精度約 1/4096；最大誤差 0.002（1080 寬的影片約 2 像素以內、通常遠小於）才當可用
+        let usable = worst < 0.002
+        let coef: [Float] = [Float(cu[0]), Float(cu[1] * sx), Float(cu[2] * sy), usable ? 1 : 0, Float(cv[0]), Float(cv[1] * sx), Float(cv[2] * sy), 0]
+        return (coef, String(format: "%@（%d 點，最大誤差 %.5f）", usable ? "可用" : "不可用", n, worst))
     }
 
     /// 換上這一格的兩張端點（RGBA8、由上往下、跟輸出一樣大）。GPU 用完上一格才會呼叫（render 會等完成）
@@ -128,6 +179,7 @@ final class ABAIVideoCompositor {
         encoder.setComputePipelineState(pipeline)
         for (index, texture) in [black, white, coordinates, mipTexture, output].enumerated() { encoder.setTexture(texture, index: index) }
         encoder.setBuffer(missBuffer, offset: 0, index: 0)
+        encoder.setBytes(affine, length: affine.count * 4, index: 1)
         Self.dispatch(encoder, pipeline, width, height)
         encoder.endEncoding()
         cmd.commit()
@@ -205,20 +257,31 @@ final class ABAIVideoCompositor {
         texture2d<float, access::read> b [[texture(1)]],
         texture2d<float, access::read> map [[texture(2)]],
         texture2d<float, access::sample> film [[texture(3)]],
-        texture2d<float, access::write> result [[texture(4)]], device atomic_uint* miss [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {
+        texture2d<float, access::write> result [[texture(4)]], device atomic_uint* miss [[buffer(0)]],
+        constant float4 *aff [[buffer(1)]], uint2 p [[thread_position_in_grid]]) {
         if (p.x >= a.get_width() || p.y >= a.get_height()) return;
         float3 low = a.read(p).rgb;
         float2 uv = map.read(p).xy;
-        if (uv.x < 0) {
-          if (any(b.read(p).rgb - low > 2.5f / 255)) atomic_fetch_add_explicit(miss, 1u, memory_order_relaxed);
-          result.write(float4(low, 1), p); return;
-        }
         constexpr sampler filtered(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
         float2 size = float2(film.get_width(), film.get_height());
-        int2 q = int2(p);
-        float dx = min(stepAt(map, q + int2(1, 0), uv, size), stepAt(map, q - int2(1, 0), uv, size));
-        float dy = min(stepAt(map, q + int2(0, 1), uv, size), stepAt(map, q - int2(0, 1), uv, size));
-        float fp = max(isfinite(dx) ? dx : 0, isfinite(dy) ? dy : 0);
+        float fp;
+        if (uv.x < 0) {
+          if (!any(b.read(p).rgb - low > 2.5f / 255)) { result.write(float4(low, 1), p); return; }
+          /* 第 0 秒沒露出、動畫後才露出的影片：用擬合的一次式補（不可用、或算出來在影片外面才算漏掉） */
+          float4 cu = aff[0], cv = aff[1];
+          float2 e = float2(cu.x + cu.y * p.x + cu.z * p.y, cv.x + cv.y * p.x + cv.z * p.y);
+          if (cu.w < .5f || any(e < -0.002f) || any(e > 1.002f)) {
+            atomic_fetch_add_explicit(miss, 1u, memory_order_relaxed);
+            result.write(float4(low, 1), p); return;
+          }
+          uv = clamp(e, 0.0f, 1.0f);
+          fp = max(length(float2(cu.y, cv.y) * size), length(float2(cu.z, cv.z) * size));
+        } else {
+          int2 q = int2(p);
+          float dx = min(stepAt(map, q + int2(1, 0), uv, size), stepAt(map, q - int2(1, 0), uv, size));
+          float dy = min(stepAt(map, q + int2(0, 1), uv, size), stepAt(map, q - int2(0, 1), uv, size));
+          fp = max(isfinite(dx) ? dx : 0, isfinite(dy) ? dy : 0);
+        }
         float lod = clamp(log2(max(1.0f, fp)), 0.0f, float(film.get_num_mip_levels() - 1));
         float3 high = b.read(p).rgb, sample = film.sample(filtered, uv, level(lod)).rgb;
         result.write(float4(low + max(float3(0), high - low) * sample, 1), p);

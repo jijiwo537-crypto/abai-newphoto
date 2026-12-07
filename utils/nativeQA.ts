@@ -1617,7 +1617,7 @@ async function scenarioPro(run: string) {
       };
       /* 12/7：同一次進工具、兩種存法各存一次（創意拼圖每次進去預設圖案的洞會隨機重排，以前分兩次進去，兩張版面本來就不同 → 平均差 6） */
       const once = async (label: string, enter: (() => void | Promise<void>) | null, nativeOn: boolean, leave: boolean) => {
-        setFlag(nativeOn); delete (window as any).__abaiNativePhotoExport;
+        setFlag(nativeOn); delete (window as any).__abaiNativePhotoExport; delete (window as any).__abaiNativePhotoExportWhy;
         try {
           if (enter) { await enter(); await settle(); await sleep(2500); } else await sleep(1200);
           const t0 = performance.now();
@@ -1625,7 +1625,7 @@ async function scenarioPro(run: string) {
           const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
           await waitFor(() => findButton(/拼下一張|拼下一組/), 300000, '存檔完成'); await sleep(1200);
           const px = await shot(label === '創意拼圖' ? (nativeOn ? 'creative-native' : 'creative-web') : undefined);
-          return { px, sec: (performance.now() - t0) / 1000, how: (window as any).__abaiNativePhotoExport as string | undefined };
+          return { px, sec: (performance.now() - t0) / 1000, how: ((window as any).__abaiNativePhotoExportWhy as string | undefined) ?? (window as any).__abaiNativePhotoExport as string | undefined };
         } finally {
           const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); }
           if (leave) { await backHome(); await sleep(1000); }
@@ -1847,7 +1847,9 @@ async function scenarioPro(run: string) {
               await compare('放大 3 倍＋整體光暈＋濾鏡', true);
               /* 單張照片自己的特效（沒有整體設定）：原生從原圖做小縮圖算光暈層，疊回照片 */
               await setFx({ soft: 60, softThreshold: 80, softRadius: 100, brightness: 10 }, false, null); await sleep(3000);
-              await compare('放大 3 倍＋單張柔光＋調節');
+              /* 12/7 CI：沒有特效的放大 3 倍本身就差 7.2（一般大小 3.8）—— 網頁放大時用的是較小的照片（較糊），原生從原圖畫；
+                 柔光把這個差再放大到 10.4。判定改用下面「一般大小＋單張柔光」（網頁在一般大小畫得準），這裡只記錄 */
+              await compare('放大 3 倍＋單張柔光＋調節', true);
               /* 12/7 CI：放大 3 倍時模擬器網頁那張（蓋在上面的整體層）兩輪都是一樣的「卡在 126」，等多久都一樣 —— 網頁參考圖本身就不對，
                  原生那張跟一般大小的網頁畫法接近。改在一般大小（網頁走整張重畫的那條路）再比一次柔光、光暈：這兩組才是判定 */
               const pinch = async (from: number, to: number) => {
@@ -1860,6 +1862,8 @@ async function scenarioPro(run: string) {
               await compare('一般大小＋整體柔光');
               await setFx(null, true, { fringeIntensity: 60, fringeSize: 10, fringeFeather: 100, exposure: 12 }); await sleep(3000);
               await compare('一般大小＋整體光暈＋濾鏡');
+              await setFx({ soft: 60, softThreshold: 80, softRadius: 100, brightness: 10 }, false, null); await sleep(3000);
+              await compare('一般大小＋單張柔光＋調節');
               await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true, null); await sleep(800);
               await pinch(d0, d0 * 3);
             } finally { try { localStorage.removeItem('abaiNativeCollageGlobal'); localStorage.removeItem('abaiNativeCollageSpatial'); } catch { /* 無痕 */ } }

@@ -323,7 +323,7 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                   let from = CVMetalTextureGetTexture(a), let to = CVMetalTextureGetTexture(b) else { fail = "貼圖"; return false }
             guard withExtendedLifetime((a, b), { renderer.render(source: from, into: to) }) else { fail = "GPU 合成"; return false }
             /* 動畫作品：某一格露出了第 0 秒沒露出的影片（不知道那裡該取影片哪一點）：整段不算，網頁逐格重做 */
-            if renderer.misses > 0 { fail = "第 \(index) 格露出參考圖沒有的影片 \(renderer.misses) 點" }
+            if renderer.misses > 0 { fail = "第 \(index) 格露出參考圖沒有的影片 \(renderer.misses) 點（一次式：\(renderer.affineNote)）" }
             return renderer.misses == 0
         }
     }

@@ -6290,8 +6290,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     return { colour: c, spatial: !other && active.length === 1 ? spatial : null };
   };
   /** 原生照片層的整體特效要的工作複本：整張拼圖（不含整體那一層的照片）畫成長邊 800，套上整體顏色，讀回 sRGB 像素 */
+  let spatialWorkFail = '';
   const nativeSpatialWorking = (colour: PhotoFx | null): { w: number; h: number; data: Uint8ClampedArray } | null => {
-    if (!imageState) return null;
+    if (!imageState) { spatialWorkFail = '沒有底圖'; return null; }
     const g1 = layoutGeometry(layout, imageState.baseW, imageState.baseH, maskScaleValue.current, canvasRatio);
     const s = 800 / Math.max(1, g1.cw, g1.ch);
     const c = document.createElement('canvas'), flat = document.createElement('canvas');
@@ -6299,13 +6300,13 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     try {
       forceFullPreviewRef.current = true;
       try { renderSceneUnderGlobal(c, s, true); } finally { forceFullPreviewRef.current = keepForce; }
-      if (!c.width || !c.height) return null;
+      if (!c.width || !c.height) { spatialWorkFail = `畫出來 ${c.width}×${c.height}`; return null; }
       const R = colour ? applyPhotoFx(c, c.width, c.height, colour, {}) : c;
       flat.width = c.width; flat.height = c.height;
       const g = flat.getContext('2d', { willReadFrequently: true })!;
       g.drawImage(R, 0, 0);
       return { w: flat.width, h: flat.height, data: g.getImageData(0, 0, flat.width, flat.height).data };
-    } catch { return null; }
+    } catch (e) { spatialWorkFail = String((e as Error)?.message ?? e).slice(0, 120); return null; }
     finally { try { releasePhotoFxSurface(c); releasePhotoFxReadbacks(c); forgetPhotoFxSource(c); } catch { /* 已經放過 */ } c.width = c.height = flat.width = flat.height = 0; }
   };
   const colourOnlyFx = (gfx: PhotoFx) => {
@@ -8505,14 +8506,16 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 整體設定只有逐點顏色（濾鏡＋調節、濾鏡已下載）才接；照片自己有柔光等特效時不接（整體顏色要在照片特效之後） */
     /* 12/7 B 階段：整體柔光／光暈／朦朧（剛好一種，可再加濾鏡＋調節）也接 —— 跟預覽同一個開關 abaiNativeCollageSpatial */
     let spatialOk = false; try { spatialOk = localStorage.getItem('abaiNativeCollageSpatial') === '1'; } catch { /* 無痕 */ }
-    if (gfx && (!simple || (gfx.lut && !getLoadedLut(gfx.lut)) || !(colourOnlyFx(gfx) || (spatialOk && !!splitGlobalFx(gfx).spatial)))) return null;
+    const why = (w: string) => { (window as any).__abaiNativePhotoExportWhy = w; return null; };
+    if (gfx && (!simple || (gfx.lut && !getLoadedLut(gfx.lut)) || !(colourOnlyFx(gfx) || (spatialOk && !!splitGlobalFx(gfx).spatial))))
+      return why(`整體設定接不了（簡易=${simple}、濾鏡載好=${!gfx.lut || !!getLoadedLut(gfx.lut)}、開關=${spatialOk}、拆分=${JSON.stringify(splitGlobalFx(gfx).spatial)}、鍵=${Object.keys(gfx).filter(k => (gfx as any)[k]).join(',')}）`);
     const simpleOk = simple && !maskImageState && patternType === 'none' && !objectsRef.current.length;
     const creativeOk = !simple && !isVideoEl(imageState.img) && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));
-    if (!simpleOk && !creativeOk) return null;
+    if (!simpleOk && !creativeOk) return why('版面有遮色片／圖案／物件');
     /* 構圖過的照片：原生畫網頁烤好的那張（寫成原生檔了才接） */
     const ok = region.photos.every(p => !!p.src && !!nativeCellPath(p) &&
       (!p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx)));
-    return ok ? new Set(region.photos.map(p => p.src)) : null;
+    return ok ? new Set(region.photos.map(p => p.src)) : why('有照片沒有原生檔或特效接不了');
   };
   const handleSave = () => {
     if (!imageState || imageExportInProgress.current) return;
@@ -8576,6 +8579,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         /* P5：分塊存檔、照片格子都能交給原生（跟原生照片層同一套條件；沒有整體設定）→ 照片由原生從原圖畫進成品，
            網頁不補照片解析度（3 張 4800 萬像素存檔時網頁要補到長邊 6144、讀回 143MB，閃退的就是這一段）。
            畫的時候只要有一格網頁沒辦法交出去，整次改走原本的存法（先補齊照片再存），不會存出糊的照片 */
+        if (!tiled) (window as any).__abaiNativePhotoExportWhy = '這次存檔沒用分塊（成品不大）';
         const nativePhotoSrcs = tiled ? nativePhotoExportSrcs() : null;
         mark('開始補齊照片');
         if (await ensureTiersRef.current((tiled ? tiled.scale : exportScaleNow()) * 1.25, true, memoryBound, nativePhotoSrcs ?? undefined)) await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -8607,7 +8611,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           nativeExportTakesGlobal.current = !!rgFx;
           /* 光暈那一段的工作複本做不出來：不能只交顏色（成品會少了光暈），整次改走原本的存法 */
           const spatialMissing = !!rgSplit?.spatial && !nativeExportSpatial;
-          if (spatialMissing) stabilityLog('⚠️ 整體特效的工作複本做不出來，存檔改走原本的存法');
+          if (spatialMissing) { stabilityLog('⚠️ 整體特效的工作複本做不出來，存檔改走原本的存法'); (window as any).__abaiNativePhotoExportWhy = `整體特效的工作複本做不出來（${spatialWorkFail}）`; }
           let res: Awaited<ReturnType<typeof run>>;
           try { res = spatialMissing ? null : await run(!!nativePhotoSrcs); } finally { nativeExportGlobal.current = null; nativeExportTakesGlobal.current = false; }
           if (nativePhotoSrcs) {
