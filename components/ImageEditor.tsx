@@ -1736,8 +1736,15 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const encodedExportsRef = useRef<string[]>([]);
   useEffect(() => () => revokeUrls(encodedExportsRef.current), []);
   const [isInteracting, setIsInteracting] = useState(false);
-  /** 預覽有沒有被放大或移動（原生修圖預覽只接沒放大的） */
-  const [editZoomed, setEditZoomed] = useState(false);
+  /** 捏合／平移進行中（原生修圖預覽這時讓給網頁，停手 0.2 秒後照新位置換回原生） */
+  const [editGesture, setEditGesture] = useState(false);
+  const [editView, setEditView] = useState('1,0,0');
+  const editGestureTimer = useRef(0);
+  /* 測試用：把預覽放大到 k 倍、置中再往右下移一點（模擬捏合後停下來） */
+  useEffect(() => {
+    (window as any).__abaiEditZoomTo = (k: number) => { const z = zoomRef.current; if (!z) return false; if (k <= 1) z.resetTransform(0); else { z.centerView(k, 0); const st = z.instance.transformState; z.setTransform(st.positionX - 40, st.positionY - 30, k, 0); } return true; };
+    return () => { delete (window as any).__abaiEditZoomTo; };
+  }, []);
   const [isInitialCreatingMask, setIsInitialCreatingMask] = useState(false);
   const [dismissedMaskHint, setDismissedMaskHint] = useState(false);
 
@@ -7903,7 +7910,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /* 修圖預覽改原生（12/7 第三步第一批，測試開關 abaiNativeEdit）：純顏色、沒放大、不在比原圖時，
      停手後由原生從原圖畫（見 utils/nativeEditPreview.ts）。空間類效果、RAW、遮色片照舊網頁畫 */
   const nativeEditPath = nativePathOf(activeSrc ?? undefined) ?? null;
-  const nativeEditOk = !isEditorLoading && !showOriginal && !editZoomed && !isInteracting
+  const nativeEditOk = !isEditorLoading && !showOriginal && !editGesture && !isInteracting
     && (activeCategory === 'filter' || activeCategory === 'adjust')
     && isGeoIdentity(geo) && !rawOf(activeSrc) && !uses2dEffects(params) && !params.sharpen && !params.shadows && !params.highlights
     && !hasGlow(params) && !hasActiveFx(params);
@@ -7911,6 +7918,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     eligible: nativeEditOk,
     path: nativeEditPath,
     sig: `${selectedLutIdx}|${JSON.stringify(params)}`,
+    view: editView,
+    clip: () => zoomRef.current?.instance.wrapperComponent?.getBoundingClientRect() ?? null,
     canvas: () => displayCanvasRef.current,
     hide: () => [displayCanvasRef.current, fxSurfaceRef.current],
     bake: () => {
@@ -11171,9 +11180,15 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
           alignmentAnimation={{ sizeX: 0, sizeY: 0 }}
           /* 遮色片：沒有選中任何一個、也不是在新增的時候，預覽照常可以縮放 */
           disabled={activeCategory === 'mask' && !maskZoomable}
-          onZoomStart={() => setEditZoomed(true)}
-          onPanningStart={() => setEditZoomed(true)}
-          onTransformed={(_r, st) => { const z = Math.abs(st.scale - 1) > 0.005 || Math.abs(st.positionX) > 0.5 || Math.abs(st.positionY) > 0.5; setEditZoomed(prev => prev === z ? prev : z); }}
+          onZoomStart={() => setEditGesture(true)}
+          onPanningStart={() => setEditGesture(true)}
+          onPinchingStart={() => setEditGesture(true)}
+          onTransformed={(_r, st) => {
+            setEditGesture(prev => prev || true);
+            window.clearTimeout(editGestureTimer.current);
+            const v = `${st.scale.toFixed(3)},${Math.round(st.positionX)},${Math.round(st.positionY)}`;
+            editGestureTimer.current = window.setTimeout(() => { setEditGesture(false); setEditView(v); }, 220);
+          }}
         >
           <TransformComponent wrapperClass="!w-full !h-full absolute inset-0" contentClass="!w-full !h-full flex items-center justify-center p-4">
             <div className="relative shadow-2xl w-full h-full flex items-center justify-center">

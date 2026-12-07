@@ -43,12 +43,16 @@ export function useNativeEditPreview(o: {
   path: string | null;
   /** 顏色參數簽章：一變就先換回網頁畫布 */
   sig: string;
+  /** 放大／移動停下來後的畫面位置簽章（變了就照新位置重送，色表不用重烤） */
+  view?: string;
+  /** 畫面上看得到照片的範圍（放大時畫布會超出去）；沒給就用整個視窗 */
+  clip?: () => DOMRect | null;
   canvas: () => HTMLCanvasElement | null;
   hide: () => (HTMLElement | null | undefined)[];
   /** 烤色表（RGBA8，NATIVE_EDIT_CUBE³）；濾鏡資料還沒好就回 null */
   bake: () => Uint8Array | null;
 }) {
-  const st = useRef<{ restore: (() => void) | null; api: Api | null; listener: { remove(): void } | null; want: number; timer: number }>({ restore: null, api: null, listener: null, want: -1, timer: 0 });
+  const st = useRef<{ restore: (() => void) | null; api: Api | null; listener: { remove(): void } | null; want: number; timer: number; cubeSig: string; cube64: string }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '' });
   const bakeRef = useRef(o.bake); bakeRef.current = o.bake;
   /* 測試切換開關時要重新判斷（開關存在 localStorage，改了不會自己重畫） */
   const [, setTick] = useState(0);
@@ -74,19 +78,28 @@ export function useNativeEditPreview(o: {
           s.restore = punchThrough(cv.parentElement ?? cv, o.hide().filter((x): x is HTMLElement => !!x));
           diag.shown = true;
         });
-        const t0 = performance.now();
-        const tex = bakeRef.current();
-        if (!tex) return;
-        diag.bakes++; diag.bakeMs = Math.round(performance.now() - t0);
+        if (s.cubeSig !== o.sig) {
+          const t0 = performance.now();
+          const tex = bakeRef.current();
+          if (!tex) return;
+          diag.bakes++; diag.bakeMs = Math.round(performance.now() - t0);
+          s.cube64 = cubeBase64(tex, NATIVE_EDIT_CUBE); s.cubeSig = o.sig;
+        }
         const cv = o.canvas(); if (!cv) return;
         const r = cv.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return;
+        /* 放大時畫布比畫面大：原生只畫看得到的那一塊（sub＝那一塊在照片裡的位置，0～1），不用開一個比螢幕大好幾倍的畫面 */
+        const c = o.clip?.() ?? new DOMRect(0, 0, innerWidth, innerHeight);
+        const l = Math.max(r.left, c.left), t = Math.max(r.top, c.top), rr = Math.min(r.right, c.right), b = Math.min(r.bottom, c.bottom);
+        if (!(rr - l > 1 && b - t > 1)) return;
+        const whole = l <= r.left + 0.5 && t <= r.top + 0.5 && rr >= r.right - 0.5 && b >= r.bottom - 0.5;
+        const sub = whole ? null : [(l - r.left) / r.width, (t - r.top) / r.height, (rr - l) / r.width, (b - t) / r.height];
         const seq = ++diag.seq; s.want = seq;
-        await api.show({ path: o.path, x: r.left, y: r.top, w: r.width, h: r.height, cube: cubeBase64(tex, NATIVE_EDIT_CUBE), cubeSize: NATIVE_EDIT_CUBE, amount: 1, hdr: false, seq });
+        await api.show({ path: o.path, x: l, y: t, w: rr - l, h: b - t, cube: s.cube64, cubeSize: NATIVE_EDIT_CUBE, amount: 1, hdr: false, seq, ...(sub ? { sub } : { noSub: true }) });
       } catch (e: any) { diag.errors++; diag.lastError = String(e?.message ?? e).slice(0, 120); }
     }, 250);
     return () => window.clearTimeout(s.timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [on, o.path, o.sig]);
+  }, [on, o.path, o.sig, o.view]);
 
   /* 離開編輯器：收掉原生那層 */
   useEffect(() => () => {

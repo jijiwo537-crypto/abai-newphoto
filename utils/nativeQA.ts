@@ -1696,7 +1696,7 @@ async function scenarioPro(run: string) {
        再在原生層開著時做一次捏合的按著 vs 放手。門檻同按著 vs 放手（區塊最大 ≤8、平均 ≤1.5） */
     /* 12/7 第三步第一批：修圖預覽改原生（開關 abaiNativeEdit）。同一個畫面網頁畫 vs 原生畫：原圖、濾鏡、濾鏡＋曝光／對比／色溫、曲線類（對比＋飽和）。
        另外驗：開始拖滑桿時立刻換回網頁（按著 vs 放手）、原生上屏前網頁不會先藏起來（不會露出空白） */
-    { id: 'nativeEditPreview', name: '修圖預覽原生：網頁畫 vs 原生畫（原圖／濾鏡／濾鏡＋調節）', run: async () => {
+    { id: 'nativeEditPreview', name: '修圖預覽原生：網頁畫 vs 原生畫（原圖／濾鏡／濾鏡＋調節／放大 3 倍）', run: async () => {
       const lines: string[] = []; let ok = true;
       const setFlag = (on: boolean) => { try { if (on) localStorage.setItem('abaiNativeEdit', '1'); else localStorage.removeItem('abaiNativeEdit'); } catch { /* 無痕 */ } window.dispatchEvent(new Event('abai-native-edit-flag')); };
       const state = () => (window as any).__abaiEditNativeState as { seq: number; drawn: number; shown: boolean; bakes: number; bakeMs: number; errors: number; lastError: string } | undefined;
@@ -1730,6 +1730,9 @@ async function scenarioPro(run: string) {
           click(b); await sleep(700); await qaSetRange(v); await sleep(500);
         }
         await compare('濾鏡＋曝光、對比、色溫、飽和');
+        /* 放大 3 倍、移開中心：原生只畫看得到的那一塊、用更清楚的那一張 */
+        if ((window as any).__abaiEditZoomTo?.(3)) { await sleep(1500); await compare('放大 3 倍＋濾鏡＋調節'); (window as any).__abaiEditZoomTo(1); await sleep(1200); }
+        else lines.push('（找不到放大的測試接口）');
         /* 拖滑桿：一開始拖網頁就要接手（按著）、放手停一下原生接手（放手）：兩張要一樣 */
         const st0 = state();
         const sl = qaRange(); if (sl) {

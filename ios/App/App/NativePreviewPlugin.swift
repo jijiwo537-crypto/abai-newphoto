@@ -35,6 +35,10 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
     var fill = false
     /// 修圖原生預覽（12/7）：網頁每次送新設定帶一個編號；這一版真的上屏才回報（網頁收到才把畫布藏起來，不會露出空白）
     var seq = 0
+    /// 放大時只畫照片的這一塊（0～1，左上為原點；nil＝整張）。網頁算好「畫面上看得到的那一塊」送來
+    /// 正在解更清楚的那一張：這段時間畫出來的不算「這一版上屏」（不然網頁會先藏起來、露出一下糊的）
+    var loading = false
+    var sub: CGRect? = nil { didSet { if sub != oldValue { setNeedsDisplay() } } }
     var onDrawn: ((Int) -> Void)?
     /// 日期戳記（nil＝不印）。印在看得到的那一塊的右下角，跟拍出來的照片同一個位置
     var dateText: String? = nil { didSet { if dateText != oldValue { setNeedsDisplay() } } }
@@ -119,6 +123,11 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
             img = ABAIDateStamp.stampDate(d, on: img, region: e.insetBy(dx: e.width * (1 - 1 / z) / 2, dy: e.height * (1 - 1 / z) / 2), uprightTurns: dateTurns)
         }
         lastFrame = img
+        if let s = sub, !fill {
+            let e0 = img.extent
+            let r = CGRect(x: e0.minX + s.minX * e0.width, y: e0.minY + (1 - s.maxY) * e0.height, width: s.width * e0.width, height: s.height * e0.height)
+            img = img.cropped(to: r)
+        }
         /* 照原比例縮進畫面、置中 */
         let e = img.extent
         guard e.width > 0, e.height > 0 else { return }
@@ -133,10 +142,10 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
         dest.colorSpace = ABAIImageCore.linearP3
         _ = try? ciContext.startTask(toRender: img, to: dest)
         let s = seq
-        drawable.addPresentedHandler { [weak self] d in
+        if !loading { drawable.addPresentedHandler { [weak self] d in
             guard d.presentedTime > 0 else { return }
             DispatchQueue.main.async { self?.onDrawn?(s) }
-        }
+        } }
         buffer.present(drawable)
         buffer.commit()
     }
@@ -155,6 +164,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private var view: ABAIMetalView?
     private var loadedPath: String?
+    private var loadedSide = 0
     private let loadQueue = DispatchQueue(label: "abai.preview.load", qos: .userInitiated)
 
     @objc func available(_ call: CAPPluginCall) {
@@ -188,7 +198,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             self.view?.removeFromSuperview()
             self.view = nil
-            self.loadedPath = nil
+            self.loadedPath = nil; self.loadedSide = 0
             if let web = self.bridge?.webView { NativePreviewPlugin.setWebTransparent(web, false) }
             call.resolve()
         }
@@ -208,19 +218,28 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         if let a = call.getDouble("amount") { v.amount = a }
         if let s = call.getInt("seq") { v.seq = s }
+        if let a = call.getArray("sub") as? [Double], a.count == 4, a[2] > 0, a[3] > 0 { v.sub = CGRect(x: a[0], y: a[1], width: a[2], height: a[3]) }
+        else if call.getArray("sub") != nil || call.getBool("noSub") == true { v.sub = nil }
         if let b = call.getString("cube"), let n = call.getInt("cubeSize") {
             v.cube = ABAIImageCore.cube(base64: b, size: n)
         } else if let name = call.getString("lut") {
             v.cube = name.isEmpty ? nil : ABAIImageCore.bundledLut(name).flatMap { ABAIImageCore.cube(fromAtlas: $0) }
         }
-        if let path = call.getString("path"), path != loadedPath, let url = ABAIImageCore.fileURL(from: path) {
-            loadedPath = path
+        /* 放大時要更清楚的那一張：需要的解析度＝畫面大小÷看得到的比例（上限 6144，4800 萬像素不整張解開） */
+        let zoom = max(1, 1 / max(0.05, min(v.sub?.width ?? 1, v.sub?.height ?? 1)))
+        let need = min(6144, Int(max(v.bounds.width, v.bounds.height) * UIScreen.main.scale * 1.5 * zoom))
+        if let path = call.getString("path"), path != loadedPath || need > loadedSide + 256, let url = ABAIImageCore.fileURL(from: path) {
+            loadedPath = path; loadedSide = max(1024, need)
             /* 一律用照片的一般亮度那一張（不展開 HDR 增益圖，使用者規定），只解到畫面需要的大小（再多留一點縮放空間） */
-            let need = Int(max(v.bounds.width, v.bounds.height) * UIScreen.main.scale * 1.5)
+            let side = loadedSide
+            v.loading = true
             loadQueue.async {
                 var img: CIImage?
-                if let cg = ABAIImageCore.downsample(url, maxPixel: max(1024, need)) { img = CIImage(cgImage: cg) }
-                DispatchQueue.main.async { if self.loadedPath == path { self.view?.source = img } }
+                if let cg = ABAIImageCore.downsample(url, maxPixel: side) { img = CIImage(cgImage: cg) }
+                DispatchQueue.main.async {
+                    guard self.loadedPath == path, self.loadedSide == side else { return }
+                    self.view?.loading = false; self.view?.source = img
+                }
             }
         } else {
             v.setNeedsDisplay()
