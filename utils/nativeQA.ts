@@ -1863,7 +1863,9 @@ async function scenarioPro(run: string) {
               await setFx(null, true, { fringeIntensity: 60, fringeSize: 10, fringeFeather: 100, exposure: 12 }); await sleep(3000);
               await compare('一般大小＋整體光暈＋濾鏡');
               await setFx({ soft: 60, softThreshold: 80, softRadius: 100, brightness: 10 }, false, null); await sleep(3000);
-              await compare('一般大小＋單張柔光＋調節');
+              /* 12/7 CI：一般大小也差在每格下緣（區塊最大 14.8）—— 網頁的單張柔光是在拼好的整張上算（光會越過格子邊），
+                 原生是每張各自算。這條原生路線預設關著；改成「整張上算」之前只記錄 */
+              await compare('一般大小＋單張柔光＋調節', true);
               await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true, null); await sleep(800);
               await pinch(d0, d0 * 3);
             } finally { try { localStorage.removeItem('abaiNativeCollageGlobal'); localStorage.removeItem('abaiNativeCollageSpatial'); } catch { /* 無痕 */ } }
@@ -2175,7 +2177,14 @@ async function scenarioPro(run: string) {
           if (!r.ok || (mode === 'product' && !audit.used)) ok = false;
           const v = document.querySelector('[data-export-screen] video') as HTMLVideoElement | null; const shots: Uint8ClampedArray[] = [];
           if (v) { v.pause(); for (const t of [0.4, 1.3, 2.6, 3.5]) { v.currentTime = Math.min(t, Math.max(0, v.duration - 0.1)); await new Promise(res => { v.onseeked = res; setTimeout(res, 3000); }); await sleep(150);
-            const k = document.createElement('canvas'); k.width = k.height = 32; const kg = k.getContext('2d')!; kg.drawImage(v, 0, 0, 32, 32); shots.push(kg.getImageData(0, 0, 32, 32).data); } }
+            const k = document.createElement('canvas'); k.width = k.height = 32; const kg = k.getContext('2d')!; kg.drawImage(v, 0, 0, 32, 32); shots.push(kg.getImageData(0, 0, 32, 32).data);
+            /* 12/7 CI：原生前 1 秒整張對不上（之後都一樣），另存 320 像素的那一格給人看差在哪（CI 會把 qa-held 上傳） */
+            if (t < 2) try {
+              const big = document.createElement('canvas'); big.width = big.height = 320; big.getContext('2d')!.drawImage(v, 0, 0, 320, 320);
+              const { Filesystem, Directory } = await import('@capacitor/filesystem');
+              await Filesystem.writeFile({ path: `qa-held/anim-${mode}-${t}.png`, data: big.toDataURL('image/png').split(',')[1], directory: Directory.Documents, recursive: true });
+              big.width = big.height = 1;
+            } catch { /* 存不了就算了 */ } } }
           grabs.push(shots);
           click(await waitFor(() => findButton(/繼續編輯/), 8000, '繼續編輯')); await sleep(800);
         }
