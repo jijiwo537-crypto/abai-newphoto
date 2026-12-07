@@ -399,3 +399,9 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 單張柔光（照片自己的特效）網頁 vs 原生差在每格下緣：網頁在拼好的整張上算（scene 模式，光會越過格子邊），原生每張各自算。這條原生路線預設關（abaiNativeCollageSpatial），改成整張上算前測試只記錄。
 - 放大 3 倍時網頁參考圖本身較糊（沒特效也差 7.2，一般大小 3.8），放大的比對只記錄，判定看一般大小。
 - 整體柔光存檔沒走原生：一直是「沒用分塊」，已加確切原因（倍率、尺寸或錯誤訊息），等 CI 看。
+- 動畫原生合成最後的修法：參考圖畫兩份（全部擋住的、洞放大 1.6 倍的），著色器兩張對照表合併（不用 read_write 貼圖，舊機不一定支援）。
+- 實機（Mac 接 iPhone 13 Pro，`ABAI_NAT=1 ABAI_ONLY=… ABAI_SKIP_INSTALL=1` 透過桌面啟動檔跑）：
+  - 原生全開時「編輯裡的拼圖」不閃退（網頁路線會在拖動態模糊時被關）。
+  - 「連按柔光」原生全開也在第 2 下被關；手機上**沒有任何記憶體（Jetsam）或當機報告**，可用記憶體近 3GB → 不像記憶體爆。
+    已在足跡加「GL 開著數/總共開過」與柔光、光學圖層建立時間點（utils/stability.ts glContextStats），等實機結果。
+  - 手機系統報告用 `xcrun devicectl device info files --device <UDID> --domain-type systemCrashLogs` 列（不用 sudo）。

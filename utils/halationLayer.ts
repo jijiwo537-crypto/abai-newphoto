@@ -368,9 +368,11 @@ export class HalationLayer {
    * bins：調色後照片的亮度直方圖，由呼叫端用它已經有的資料提供（這裡不從畫布讀回）
    */
   renderSoft(ctx:CanvasRenderingContext2D,w:number,h:number,key:string,p:any,color:number[],bins?:Float64Array|null):HTMLCanvasElement|null {
-    stabilityCrumb(`柔光開始 ${w}×${h}${this.dims?'':'（首次）'}`,true);
+    const first=!this.dims,step=(t:string)=>{if(first)stabilityCrumb(`柔光首次：${t}`,true);};
+    stabilityCrumb(`柔光開始 ${w}×${h}${first?'（首次）':''}`,true);
     this.mixLayer=false;
     if(!this.init())return null;
+    step('著色器好了');
     const gl=this.gl!,ratio=Math.min(1,800/Math.max(w,h)),mw=Math.max(1,Math.floor(w*ratio)),mh=Math.max(1,Math.floor(h*ratio)),count=mw*mh;
     if(this.presentation&&(w>this.maxTextureSize||h>this.maxTextureSize))return null;
     const dims=`${mw}x${mh}`,gpuSample=!!this.presentation;
@@ -378,8 +380,11 @@ export class HalationLayer {
       if(gpuSample){
         // 在 GPU 上從整張照片做的工作複本（見 sampleFromBase）
         if(!this.sampleFromBase(ctx,key,w,h,mw,mh))return null;
+        step('取樣好了');
         this.softSel=undefined;
-        if(!this.softSelect(key,mw,mh,100-p.softThreshold)){
+        const selOk=this.softSelect(key,mw,mh,100-p.softThreshold);
+        step(`門檻${selOk?'（GPU）':'（改用 CPU）'}`);
+        if(!selOk){
           // 沒有浮點繪製目標：用 CPU 從畫布算百分位數
           if(bins)this.softBins=bins;
           else if(this.sourceImage)return null;
@@ -400,7 +405,9 @@ export class HalationLayer {
       if(this.dims!==dims)for(const t of this.softTextures){gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,mw,mh,0,gl.RGBA,gl.UNSIGNED_BYTE,null);}
       this.key=key;this.dims=dims;this.softRadius=-1;this.softRange=NaN;
     }
+    step('配置好了');
     this.begin(ctx,w,h,mw,mh,key);
+    step('開始畫');
     const radius=Math.floor(p.softRadius/100*80*Math.max(w,h)/1080*ratio),changedRadius=this.softRadius!==radius;
     gl.bindBuffer(gl.ARRAY_BUFFER,this.quad!);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);gl.viewport(0,0,mw,mh);
     if(changedRadius||this.softRange!==p.softThreshold){
@@ -429,13 +436,14 @@ export class HalationLayer {
       }
       this.softRange=p.softThreshold;this.softRadius=radius;
     }
+    step('模糊好了');
     // 四次精確的方框模糊之後，還原最後的圖層目標
     this.begin(ctx,w,h,mw,mh,key);
     gl.useProgram(this.program!);gl.bindBuffer(gl.ARRAY_BUFFER,this.quad!);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
     gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,this.softTextures[radius>=1?2:0]);gl.uniform1i(this.uniforms.source,0);
     gl.uniform1f(this.uniforms.soft,1);gl.uniform3f(this.uniforms.color,p.softColor>0?color[0]:-1,color[1],color[2]);
     gl.uniform1f(this.uniforms.premultiply,this.presentation?1:0);
-    gl.viewport(0,0,mw,mh);gl.drawArrays(gl.TRIANGLES,0,3);return this.finish(w,h,p.soft/100*(p.softColor>0?3:1.5));
+    gl.viewport(0,0,mw,mh);gl.drawArrays(gl.TRIANGLES,0,3);step('合成');const done=this.finish(w,h,p.soft/100*(p.softColor>0?3:1.5));step(done?'完成':'合成失敗');return done;
   }
 
   renderLeak(ctx:CanvasRenderingContext2D,w:number,h:number,key:string,p:any,color:number[]):HTMLCanvasElement|null {
