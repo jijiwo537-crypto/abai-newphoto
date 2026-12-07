@@ -357,17 +357,17 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         let paths = (call.getArray("references") as? [String]) ?? []
         let legacyJPEG = call.getBool("legacyJPEG") ?? false
         guard w > 0, h > 0, w <= 4096, h <= 4096, w * h <= ABAIVideoCompositor.maxPixels,
-              paths.count == 5, Set(paths).count == 5,
+              paths.count == 5 || paths.count == 10, Set(paths).count == paths.count,
               let url = ABAIImageCore.fileURL(from: call.getString("source") ?? ""),
               FileManager.default.fileExists(atPath: url.path) else { call.reject("合成輸入無效"); return }
         queue.async {
             guard let job = self.jobs[id], job.lastIndex < 0, job.composition == nil else { call.reject("無法準備影片合成"); return }
             let files = paths.compactMap(Self.safeFrameURL)
-            guard files.count == 5, files.allSatisfy({ $0.pathExtension == "abpx" }) else { call.reject("參考畫面無效"); return }
+            guard files.count == paths.count, files.allSatisfy({ $0.pathExtension == "abpx" }) else { call.reject("參考畫面無效"); return }
             let asset = AVURLAsset(url: url)
             guard let track = asset.tracks(withMediaType: .video).first else { call.reject("沒有畫面軌"); return }
             let reader = FrameReader(asset: asset, track: track, maxSide: 4096)
-            let renderer = ABAIVideoCompositor(width: job.width, height: job.height) { index in
+            let renderer = ABAIVideoCompositor(width: job.width, height: job.height, variants: files.count / 5) { index in
                 let data = try Data(contentsOf: files[index], options: .mappedIfSafe)
                 let w = job.width, h = job.height, bytes = w * h * 4
                 let expected = [UInt8(0x41), 0x42, 0x50, 0x58, UInt8(truncatingIfNeeded: w), UInt8(w >> 8), 0, 0,

@@ -16,6 +16,8 @@ final class ABAIVideoCompositor {
     private let black: MTLTexture
     private let white: MTLTexture
     private let coordinates: MTLTexture
+    /// 第 2 組參考圖量到的對應（只有 1 組時跟 coordinates 是同一張）：第 1 組量不到的點用它
+    private let coordinates2: MTLTexture
     private var mipTexture: MTLTexture?
     /// 動畫作品（12/7）：每一格換上那個動畫時間點的「影片全黑／全白」兩張。uv 只在第 0 秒算一次；
     /// 某一格露出影片的地方第 0 秒沒露出（uv 不知道）就記一筆，呼叫端整個改走網頁逐格
@@ -26,7 +28,9 @@ final class ABAIVideoCompositor {
     private var affine: [Float] = [0, 0, 0, 0, 0, 0, 0, 0]   // u = a0 + a1·x + a2·y；v = a4 + a5·x + a6·y；a3 = 1 表示可用
     private(set) var affineNote = "沒擬合"
 
-    init?(width: Int, height: Int, references: (Int) throws -> Data) {
+    /// variants＝參考圖組數（每組 5 張）。動畫作品給 2 組：第 1 組蓋在影片上的東西全拿掉、第 2 組當「窗戶」的洞放大，
+    /// 第 1 組量不到的點用第 2 組量到的補（12/7：創意拼圖同時有兩種，只用一組一定漏一種）
+    init?(width: Int, height: Int, variants: Int = 1, references: (Int) throws -> Data) {
         guard width > 0, height > 0, width <= 4096, height <= 4096,
               width * height <= Self.maxPixels,
               let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
@@ -53,17 +57,23 @@ final class ABAIVideoCompositor {
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg32Float, width: width, height: height, mipmapped: false)
         desc.usage = [.shaderRead, .shaderWrite]
         desc.storageMode = .private
-        guard let a = makeReference(0), let b = makeReference(1),
-              let c = makeReference(2), let d = makeReference(3), let e = makeReference(4),
+        guard variants >= 1, variants <= 2, let a = makeReference(0), let b = makeReference(1),
               let map = device.makeTexture(descriptor: desc),
-              let cmd = queue.makeCommandBuffer(), let encoder = cmd.makeComputeCommandEncoder() else { return nil }
-        encoder.setComputePipelineState(recovery)
-        for (index, texture) in [a, b, c, d, e, map].enumerated() { encoder.setTexture(texture, index: index) }
-        Self.dispatch(encoder, recovery, width, height)
-        encoder.endEncoding()
-        cmd.commit()
-        cmd.waitUntilCompleted()
-        guard cmd.status == .completed else { return nil }
+              let map2 = variants == 2 ? device.makeTexture(descriptor: desc) : map else { return nil }
+        for v in 0..<variants {
+            let o = v * 5
+            guard let va = v == 0 ? a : makeReference(o), let vb = v == 0 ? b : makeReference(o + 1),
+                  let c = makeReference(o + 2), let d = makeReference(o + 3), let e = makeReference(o + 4),
+                  let cmd = queue.makeCommandBuffer(), let encoder = cmd.makeComputeCommandEncoder() else { return nil }
+            encoder.setComputePipelineState(recovery)
+            for (index, texture) in [va, vb, c, d, e, v == 0 ? map : map2].enumerated() { encoder.setTexture(texture, index: index) }
+            Self.dispatch(encoder, recovery, width, height)
+            encoder.endEncoding()
+            cmd.commit()
+            cmd.waitUntilCompleted()
+            guard cmd.status == .completed else { return nil }
+        }
+        self.coordinates2 = map2
         let fit = Self.fitAffine(device: device, queue: queue, map: map, width: width, height: height)
         guard let miss = device.makeBuffer(length: 4, options: .storageModeShared) else { return nil }
         miss.contents().storeBytes(of: UInt32(0), as: UInt32.self)
@@ -179,7 +189,7 @@ final class ABAIVideoCompositor {
 
         guard let encoder = cmd.makeComputeCommandEncoder() else { return false }
         encoder.setComputePipelineState(pipeline)
-        for (index, texture) in [black, white, coordinates, mipTexture, output].enumerated() { encoder.setTexture(texture, index: index) }
+        for (index, texture) in [black, white, coordinates, mipTexture, output, coordinates2].enumerated() { encoder.setTexture(texture, index: index) }
         encoder.setBuffer(missBuffer, offset: 0, index: 0)
         encoder.setBytes(affine, length: affine.count * 4, index: 1)
         Self.dispatch(encoder, pipeline, width, height)
@@ -260,10 +270,12 @@ final class ABAIVideoCompositor {
         texture2d<float, access::read> map [[texture(2)]],
         texture2d<float, access::sample> film [[texture(3)]],
         texture2d<float, access::write> result [[texture(4)]], device atomic_uint* miss [[buffer(0)]],
-        constant float4 *aff [[buffer(1)]], uint2 p [[thread_position_in_grid]]) {
+        constant float4 *aff [[buffer(1)]], texture2d<float, access::read> map2 [[texture(5)]], uint2 p [[thread_position_in_grid]]) {
         if (p.x >= a.get_width() || p.y >= a.get_height()) return;
         float3 low = a.read(p).rgb;
         float2 uv = map.read(p).xy;
+        bool second = false;
+        if (uv.x < 0) { uv = map2.read(p).xy; second = uv.x >= 0; }
         constexpr sampler filtered(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
         float2 size = float2(film.get_width(), film.get_height());
         float fp;
@@ -280,8 +292,14 @@ final class ABAIVideoCompositor {
           fp = max(length(float2(cu.y, cv.y) * size), length(float2(cu.z, cv.z) * size));
         } else {
           int2 q = int2(p);
-          float dx = min(stepAt(map, q + int2(1, 0), uv, size), stepAt(map, q - int2(1, 0), uv, size));
-          float dy = min(stepAt(map, q + int2(0, 1), uv, size), stepAt(map, q - int2(0, 1), uv, size));
+          float dx, dy;
+          if (second) {
+            dx = min(stepAt(map2, q + int2(1, 0), uv, size), stepAt(map2, q - int2(1, 0), uv, size));
+            dy = min(stepAt(map2, q + int2(0, 1), uv, size), stepAt(map2, q - int2(0, 1), uv, size));
+          } else {
+            dx = min(stepAt(map, q + int2(1, 0), uv, size), stepAt(map, q - int2(1, 0), uv, size));
+            dy = min(stepAt(map, q + int2(0, 1), uv, size), stepAt(map, q - int2(0, 1), uv, size));
+          }
           fp = max(isfinite(dx) ? dx : 0, isfinite(dy) ? dy : 0);
         }
         float lod = clamp(log2(max(1.0f, fp)), 0.0f, float(film.get_num_mip_levels() - 1));

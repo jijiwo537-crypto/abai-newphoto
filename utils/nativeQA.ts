@@ -661,6 +661,11 @@ async function scenarioPro(run: string) {
   const note = (m: string) => { log(m); stabilityLog('專業測試：' + m); stabilityCrumb('測試：' + m, true); };
   const rounds = Math.max(1, Math.min(10, Number(run.split('-')[1]) || 1));
   (window as any).__abaiQAExitAnswer = 'discard';
+  /* 12/7：測試名稱帶「-nat」＝這一輪把原生路線全部打開跑（拼圖照片層、整體濾鏡／特效、無縫、修圖預覽），
+     驗「網頁程序被 iOS 關掉」在原生打開後是不是就沒了。跑完（寫出 ABAIQA-SUMMARY）就關回去 */
+  const NAT_FLAGS = ['abaiNativeCollage', 'abaiNativeCollageGlobal', 'abaiNativeCollageSpatial', 'abaiNativeCollageSeam', 'abaiNativeEdit'];
+  const natRun = /-nat\b/.test(run.split(':')[0]);
+  if (natRun) try { for (const k of NAT_FLAGS) localStorage.setItem(k, '1'); log('（這一輪原生路線全部打開）'); } catch { /* 無痕 */ }
   let st = proLoad();
   if (!st || st.run !== run) {
     st = { run, rounds, idx: 0, current: null, results: [], roundMem: {}, startMB: await memMB() };
@@ -2434,6 +2439,8 @@ async function scenarioPro(run: string) {
       }
     }
     st.current = { id: step.id, name: step.name, round, at: Date.now() }; proSave(st);
+    /* 原生全開模式：有些項目結束時會把自己用的開關關掉，每一項開始前重新打開 */
+    if (natRun) try { for (const k of NAT_FLAGS) localStorage.setItem(k, '1'); } catch { /* 無痕 */ }
     note(`開始：${step.name}（第 ${round} 輪）`);
     const retained = step.id === 'art' || step.id === 'batch20' ? canvasRetention(canvasSnapshot()) : null;
     let min = Infinity, alive = true, canvasPeak = 0, gpuPeak = 0, gpuPeakTop = '';
@@ -2485,6 +2492,7 @@ async function scenarioPro(run: string) {
   for (const r of st.results.filter(x => !x.ok)) stabilityLog(`專業測試總表 ❌ ${r.name}（第 ${r.round} 輪）：${r.detail}`.slice(0, 480));
   note(`專業測試結束：${st.results.length} 項，❌ ${bad.length} 項沒過（其中 💥 閃退 ${crashes.length} 次）；開始 ${st.startMB}MB → 結束 ${endMB}MB`);
   try { localStorage.removeItem(PRO_KEY); } catch { /* ignore */ }
+  if (natRun) try { for (const k of NAT_FLAGS) localStorage.removeItem(k); } catch { /* 無痕 */ }
 }
 
 async function scenarioLayoutVideo() {

@@ -8247,11 +8247,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
               /* 有動畫時（12/7 CI「原生影片合成失敗」）：第 0 秒蓋住、之後動畫才露出的影片地方，原生不知道該取影片哪一點。
                  參考圖改成動畫元素全部藏起來（GONE）畫 —— 底下整張影片都露出來，每一點對應影片哪裡都知道；
                  每一格真正蓋在上面的東西由「全黑／全白」那兩張負責 */
-              renderReference: () => {
+              /* 12/7 實機：創意拼圖同時有「蓋在影片上的圖案」（第 0 組：全部拿掉，影片整張露出）
+                 和「色塊上當窗戶的洞」（第 1 組：洞放大 1.6 倍、不動，比呼吸最大還大）。只用一組一定漏一種，兩組合併 */
+              referenceVariants: animStatic ? 1 : 2,
+              renderReference: (variant = 0) => {
                 const a0: any = qa?.mode === 'native' ? null : buildAnim(0);
-                /* 12/7 CI：洞會呼吸變大，露出第 0 秒沒露出的影片（而且畫面上可能不只一份影片，不能用一次式推）。
-                   參考圖的洞改成「比呼吸最大還大」（1.6 倍、不動），每一個之後可能露出影片的點都實際量到對應 */
-                animRef.current = !a0 || animStatic ? a0 : { ...a0, hole: () => ({ k: 1.6, dx: 0, dy: 0, rot: 0, a: 1 }), obj: () => GONE, glow: () => GONE, glowLink: () => GONE, link: () => 0 };
+                animRef.current = !a0 || animStatic ? a0 : { ...a0, hole: () => variant === 1 ? { k: 1.6, dx: 0, dy: 0, rot: 0, a: 1 } : GONE, obj: () => GONE, glow: () => GONE, glowLink: () => GONE, link: () => 0 };
                 renderToCanvas(cv, scale);
               },
               cycle: animStatic ? undefined : { frames: animCycle, render: i => { animRef.current = buildAnim((i / fps) % motionTotal); renderToCanvas(cv, scale); } },

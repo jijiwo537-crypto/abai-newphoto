@@ -229,7 +229,10 @@ export async function encodeCanvasFramesNative(o: {
 export async function encodeNativeComposition(o: {
   video: HTMLVideoElement;
   canvas: HTMLCanvasElement;
-  renderReference: () => void;
+  /** 畫參考圖；variant＝第幾組（動畫作品有 2 組，見 referenceVariants） */
+  renderReference: (variant?: number) => void;
+  /** 參考圖組數（預設 1；動畫作品 2：蓋在影片上的全拿掉＋當窗戶的洞放大，兩組合併才量得到每一點） */
+  referenceVariants?: number;
   /** 動畫作品（12/7）：一個動畫循環 frames 格，render(i) 把第 i 格的動畫狀態畫上畫布（影片那一格由這裡換成全黑／全白）。
       第 n 格影片用第 n % frames 格的動畫 —— 呼叫端要保證動畫正好以 frames 格循環 */
   cycle?: { frames: number; render: (i: number) => void };
@@ -265,12 +268,12 @@ export async function encodeNativeComposition(o: {
   let id: number | undefined;
   const start = performance.now();
   try {
-    for (const kind of videoReferenceKinds) {
+    for (let variant = 0; variant < (o.referenceVariants ?? 1); variant++) for (const kind of videoReferenceKinds) {
       if (o.aborted()) return null;
       const frame = videoReferenceFrame(vw, vh, kind);
       try {
         setVideoFrameOverride(o.video, { tok: 3_000_000_000 + references.length, src: frame, w: vw, h: vh });
-        o.renderReference();
+        o.renderReference(variant);
         if (o.canvas.width !== W || o.canvas.height !== H) return reject('參考畫面尺寸變更');
         const ctx = o.canvas.getContext('2d');
         if (!ctx) return null;
