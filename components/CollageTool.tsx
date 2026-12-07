@@ -8216,8 +8216,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
            只在整段不超過三個循環時這樣做（影片很長時畫太多張，照舊逐格） */
         const exactCycle = Math.abs(cycleFrames - Math.round(cycleFrames)) < 1e-3;
         const animCycle = animStatic || shortAudit || Math.round(cycleFrames) < 1 ? 0
-          : exactCycle && Math.round(cycleFrames) <= frames ? Math.round(cycleFrames)
-          : frames <= Math.ceil(cycleFrames * 3) ? frames : 0;
+          /* 12/7 晚實機：動畫每一格要網頁畫兩次（影片全黑／全白）再交原生，比網頁直接逐格存還貴。
+             沒有重複循環（整段每格各畫一組）時，967 格要 366 秒，網頁逐格只要 37～68 秒 → 不走原生。
+             只有動畫正好整數格循環、而且至少重複兩次（畫一份用兩次以上）才走原生 */
+          : exactCycle && Math.round(cycleFrames) * 2 <= frames ? Math.round(cycleFrames) : 0;
         const canCompose = isNative() && imageState.img === vids[0]
           && !photoRegionRef.current && !maskImageState && (animStatic || animCycle > 0)
           && !objectsRef.current.some(o => isVideoEl(o.img) || (o.type === 'shape' && isBackdropMask(o.kind)))
@@ -8231,7 +8233,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         /* 實機驗收用：影片作品沒走原生合成時，把是哪一個條件擋下來寫進穩定性紀錄 */
         if (isNative() && hasVid && !canCompose) {
           const why = [vids.length !== 1 && `${vids.length} 段影片`, imageState.img !== vids[0] && '底不是影片',
-            !!photoRegionRef.current && '有照片區', !!maskImageState && '自訂遮罩圖', !animStatic && !animCycle && '有動畫（影片超過三個動畫循環）',
+            !!photoRegionRef.current && '有照片區', !!maskImageState && '自訂遮罩圖', !animStatic && !animCycle && '有動畫（沒有整數格循環或重複不到兩次，網頁逐格比較快）',
             objectsRef.current.some(o => isVideoEl(o.img)) && '影片物件', objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind)) && '毛玻璃類遮罩',
             hasPhotoFx(baseEdit?.fx) && '底圖特效', !!baseEdit?.geo && !isGeoIdentity(baseEdit.geo) && '構圖', videoExportFormat === 'mov' && 'MOV 格式'].filter(Boolean).join('、');
           stabilityLog(`ℹ️ 影片沒走原生合成：${why || '其他'}`);
@@ -8258,7 +8260,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                 animRef.current = !a0 || animStatic ? a0 : { ...a0, hole: () => variant === 1 ? { k: 12, dx: 0, dy: 0, rot: 0, a: 1 } : GONE, obj: () => GONE, glow: () => GONE, glowLink: () => GONE, link: () => 0 };
                 renderToCanvas(cv, scale);
               },
-              cycle: animStatic ? undefined : { frames: animCycle, render: i => { animRef.current = buildAnim((i / fps) % motionTotal); renderToCanvas(cv, scale); } },
+              /* 測試強制走原生（比對用）時，沒循環就整段每格一組（正式存檔不會走到這裡，見 animCycle） */
+              cycle: animStatic ? undefined : { frames: animCycle || frames, render: i => { animRef.current = buildAnim((i / fps) % motionTotal); renderToCanvas(cv, scale); } },
               onProgress: f => setVideoProg(Math.min(0.99, f)),
               aborted: () => videoAbortRef.current,
             });
