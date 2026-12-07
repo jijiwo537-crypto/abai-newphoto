@@ -9,6 +9,7 @@
  * 只接「純顏色」的情況：沒有空間類效果（顆粒、模糊、柔光、光暈、漏光、暈影、遮色片、陰影／亮部的局部運算）、
  * 不是 RAW（RAW 的曝光、白平衡在沖洗那一步）、沒放大。其他情況照舊網頁畫。
  * 變好的地方：預覽從原圖直接解到螢幕解析度（網頁是 1800 長邊的工作圖），運算 16 位元浮點，不佔網頁記憶體。 */
+import { nativeFlag } from './isNative';
 import { useEffect, useRef, useState } from 'react';
 import { isNative } from './native';
 import { nativePlugin } from './nativeBridge';
@@ -22,7 +23,7 @@ interface Api {
 
 export const NATIVE_EDIT_CUBE = 33;
 export function nativeEditEnabled(): boolean {
-  try { return localStorage.getItem('abaiNativeEdit') === '1'; } catch { return false; }
+  return nativeFlag('abaiNativeEdit');
 }
 
 const diag = { seq: 0, drawn: -1, shown: false, bakes: 0, bakeMs: 0, errors: 0, lastError: '' };

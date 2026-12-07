@@ -144,15 +144,18 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     /// 放掉所有解好的照片（記憶體警告、關掉時）
     func purge() { decoded.removeAll(); photoOptics.removeAll() }
 
-    /// 這張照片要解到多大（長邊像素）：畫面上整張照片的長邊 × 螢幕倍率，往上取到 512 的倍數（捏合時不用每格重解）
+    /// 這張照片至少要多大（長邊像素）：畫面上整張照片的長邊 × 螢幕倍率，往上取到 512 的倍數。
+    /// 12/8：不夠時一次解到兩倍（上限 4096）：捏合放大 2 倍內一直清楚，不會先糊再變清楚
     private func wantedSide(_ c: Cell) -> Int {
+        /* 12/8：先多解一倍（上限長邊 4096）：捏合放大到 2 倍內都已經夠清楚，不會「先糊、停下來才變清楚」；
+           再放更大才重解，舊的那張留著畫到新的好 */
         let s = max(c.place.width, c.place.height) * contentScaleFactor
         return max(512, Int((s / 512).rounded(.up)) * 512)
     }
 
     private func ensureDecoded(_ c: Cell) {
-        let want = wantedSide(c)
-        if let d = decoded[c.path], d.side >= want || d.side >= Int(max(d.image.extent.width, d.image.extent.height)) + 1 { return }
+        let need = wantedSide(c), want = max(need, min(4096, need * 2))
+        if let d = decoded[c.path], d.side >= need || d.side >= Int(max(d.image.extent.width, d.image.extent.height)) + 1 { return }
         if pending.contains(c.path) { return }
         guard let url = ABAIImageCore.fileURL(from: c.path) else { return }
         pending.insert(c.path)
@@ -237,10 +240,11 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 guard let cube = cubes[key] else { ready = false; continue }   // 色表還沒到：這格先不算畫好（網頁不會挖空）
                 src = ABAIImageCore.apply(cube: cube, to: src)
             }
-            var img = src
-                .transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
-                .samplingLinear()
-                .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+            /* 12/8：照片多解了一倍，平常是縮小著畫：縮到 0.75 以下改用 Lanczos 高品質縮小（直接線性縮細紋會閃） */
+            let base = src.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+            var img = (min(sx, sy) < 0.75
+                ? base.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: sy, kCIInputAspectRatioKey: sx / sy])
+                : base.samplingLinear().transformed(by: CGAffineTransform(scaleX: sx, y: sy)))
                 .transformed(by: CGAffineTransform(translationX: px, y: py))
             /* 照片自己的特效：光暈層放到整張照片在畫面上的位置，跟照片合成（算好之前這格先不算畫好） */
             if c.optics != nil, let key = c.opticsKey {

@@ -8,7 +8,7 @@
  * 打開方式：localStorage 'abaiNativeCollage' = '1'（實機驗收過才改成預設打開）。
  * 網頁先等原生真的畫出第一格才開始挖空（不會閃一下黑）。 */
 import { isGeoIdentity, type GeoParams } from './compose';
-import { isNative } from './isNative';
+import { isNative, nativeFlag } from './isNative';
 import { nativePlugin, nativePathOf } from './nativeBridge';
 import { punchThrough } from './nativePreview';
 import { scenePixelEdge } from './scenePixelGrid';
@@ -72,7 +72,7 @@ const OPTIC_KEYS = new Set(['soft', 'softThreshold', 'softRadius', 'softColor', 
  *  回傳 { colour（給色表）, optics（給原生算光暈層） }；接不了回 null */
 export function splitPhotoOptics(fx: PhotoFx | undefined): { colour: PhotoFx; optics: Record<string, number> } | null {
   if (!fx) return null;
-  try { if (localStorage.getItem('abaiNativeCollageSpatial') !== '1') return null; } catch { return null; }
+  if (!nativeFlag('abaiNativeCollageSpatial')) return null;
   const colour: Record<string, unknown> = {}, optics: Record<string, number> = {};
   for (const [k, v] of Object.entries(fx)) {
     if (OPTIC_KEYS.has(k)) { if (typeof v === 'number') optics[k] = v; }
@@ -113,7 +113,7 @@ function cubeFor(fx: PhotoFx): string | null | undefined {
 
 export function nativeCollageLayerWanted(): boolean {
   if (!isNative()) return false;
-  try { return localStorage.getItem('abaiNativeCollage') === '1'; } catch { return false; }
+  return nativeFlag('abaiNativeCollage');
 }
 
 /** 畫照片格子時的接收者：paintPhotoRegion 對這張畫布畫照片前先問它，收下就只挖空 */

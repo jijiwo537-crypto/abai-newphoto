@@ -34,7 +34,12 @@ async function waitFor<T>(fn: () => T | null | undefined | false, ms: number, wh
 import { gpuTraceMB, gpuTraceTop } from './qaGpuTrace';
 /** 測試規則版本：改到「某項測試怎麼做、怎麼判定」時加一（聰明略過的指紋會跟著變，所有項目重跑一次）。
     只是加量測、改回報文字就不要動它（見 vite.config.ts 的 qaFingerprints） */
-export const QA_RULES_VERSION = 15;
+/** 原生開關（12/8 起 App 裡預設打開）：這一輪是原生（'1'）還是網頁畫法對照（'0'）；各項比對完用 natRestore 回到這一輪的設定 */
+const NAT_FLAGS = ['abaiNativeCollage', 'abaiNativeCollageGlobal', 'abaiNativeCollageSpatial', 'abaiNativeCollageSeam', 'abaiNativeEdit'];
+let NAT_MODE: '0' | '1' = '1';
+const natRestore = () => { try { for (const k of NAT_FLAGS) localStorage.setItem(k, NAT_MODE); localStorage.setItem('abaiqa:natSet', String(Date.now())); } catch { /* 無痕 */ } };
+
+export const QA_RULES_VERSION = 16;
 /** 這一版只跑這幾項（找閃退原因用）；過了 until 自動恢復整套 */
 const QA_FOCUS: { only: string[]; until: string } = { only: [], until: '2026-12-06T00:00:00+08:00' };
 const crumb = (s: string) => { void import('./stability').then(m => m.stabilityCrumb(s)).catch(() => {}); return s; };
@@ -663,9 +668,9 @@ async function scenarioPro(run: string) {
   (window as any).__abaiQAExitAnswer = 'discard';
   /* 12/7：測試名稱帶「-nat」＝這一輪把原生路線全部打開跑（拼圖照片層、整體濾鏡／特效、無縫、修圖預覽），
      驗「網頁程序被 iOS 關掉」在原生打開後是不是就沒了。跑完（寫出 ABAIQA-SUMMARY）就關回去 */
-  const NAT_FLAGS = ['abaiNativeCollage', 'abaiNativeCollageGlobal', 'abaiNativeCollageSpatial', 'abaiNativeCollageSeam', 'abaiNativeEdit'];
   const natRun = /-nat\b/.test(run.split(':')[0]);
-  if (natRun) try { for (const k of NAT_FLAGS) localStorage.setItem(k, '1'); localStorage.setItem('abaiqa:natSet', String(Date.now())); log('（這一輪原生路線全部打開）'); } catch { /* 無痕 */ }
+  /* 12/8 起原生在 App 裡預設打開：沒帶 -nat 的一輪明確設成 '0'（網頁畫法當對照），帶 -nat 設 '1'；跑完都拿掉（回到預設） */
+  NAT_MODE = natRun ? '1' : '0'; natRestore(); log(natRun ? '（這一輪原生路線全部打開）' : '（這一輪用網頁畫法）');
   let st = proLoad();
   if (!st || st.run !== run) {
     st = { run, rounds, idx: 0, current: null, results: [], roundMem: {}, startMB: await memMB() };
@@ -1315,7 +1320,7 @@ async function scenarioPro(run: string) {
         if (topGrab && await heldGrab(`${topKey}-settled`, topBand, true) && !await heldDiff('放大後預覽框上方不能露出照片', topKey, lines)) allOk = false;
         const w1 = cv.parentElement!.getBoundingClientRect().width;
         lines.push(`（畫面放大 ${(w1 / Math.max(1, w0)).toFixed(1)} 倍）`);
-        { const why = (window as any).__abaiLayerWhy; if (why) lines.push(localStorage.getItem('abaiNativeCollageSpatial') === '1' ? `✗ 原生模式下原生照片層應該接手，卻被擋下：${why}` : `（原生照片層沒接手：${why}）`); }
+        { const why = (window as any).__abaiLayerWhy; if (why) lines.push(NAT_MODE === '1' ? `✗ 原生模式下原生照片層應該接手，卻被擋下：${why}` : `（原生照片層沒接手：${why}）`); }
         if (w1 < w0 * 1.5) { allOk = false; lines.push('✗ 沒有放大成功'); }
         /* P1 平移（12/7）：放大後兩指一起往左上移 60 點（不縮放），按著時截一張、放手後截一張比 */
         {
@@ -1635,7 +1640,7 @@ async function scenarioPro(run: string) {
        平均差要小（同一套畫法，只差縮放取樣），而且原生那次真的走原生（不是默默退回網頁）、網頁不用補照片解析度 */
     { id: 'nativePhotoExport', name: '存檔照片交給原生合成：成品跟網頁存的一樣（創意拼圖＋編輯裡的拼圖，3 張 4800 萬像素）', run: async () => {
       const lines: string[] = []; let ok = true;
-      const setFlag = (on: boolean) => { try { if (on) localStorage.setItem('abaiNativeCollage', '1'); else localStorage.removeItem('abaiNativeCollage'); } catch { /* 無痕 */ } };
+      const setFlag = (on: boolean) => { try { if (on) localStorage.setItem('abaiNativeCollage', '1'); else localStorage.setItem('abaiNativeCollage', '0'); } catch { /* 無痕 */ } };
       const shot = async (keepAs?: string): Promise<Uint8ClampedArray | null> => {
         const screen = await waitFor(() => document.querySelector('[data-export-screen]'), 300000, '成品頁');
         const im = await waitFor(() => Array.from(screen.querySelectorAll('img')).find(i => (i as HTMLImageElement).naturalWidth >= 400) as HTMLImageElement | undefined, 30000, '成品圖');
@@ -1712,7 +1717,7 @@ async function scenarioPro(run: string) {
         { const h = (window as any).__abaiTierHeld?.(); if (h) { const good = h.most <= 2; if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} 連續存檔後每張照片留著的版本最多 ${h.most} 份（${h.photos} 張；門檻 2，換下來的舊版本要放掉）`); } }
         return { ok, detail: lines.join('；') };
       } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
-      finally { setFlag(false); try { localStorage.removeItem('abaiNativeCollageSeam'); localStorage.removeItem('abaiNativeCollageSpatial'); } catch { /* 無痕 */ } }
+      finally { natRestore(); }
     } },
     { id: 'collagePng', name: '創意拼圖：底圖＋去背 PNG', run: tool(TOOL_ENTRY.collage, async () => [...await photos(1), ...await photos(1, { w: 2000, h: 2000, png: true })], /拼下一張/, 1) },
     { id: 'editCollage', name: '編輯裡的拼圖：5 張＋無縫＋整體特效', run: tool(null, () => photos(5), /拼下一張/, 1, async () => {
@@ -1744,7 +1749,7 @@ async function scenarioPro(run: string) {
        另外驗：開始拖滑桿時立刻換回網頁（按著 vs 放手）、原生上屏前網頁不會先藏起來（不會露出空白） */
     { id: 'nativeEditPreview', name: '修圖預覽原生：網頁畫 vs 原生畫（原圖／濾鏡／濾鏡＋調節／放大 3 倍）', run: async () => {
       const lines: string[] = []; let ok = true;
-      const setFlag = (on: boolean) => { try { if (on) localStorage.setItem('abaiNativeEdit', '1'); else localStorage.removeItem('abaiNativeEdit'); } catch { /* 無痕 */ } window.dispatchEvent(new Event('abai-native-edit-flag')); };
+      const setFlag = (on: boolean) => { try { if (on) localStorage.setItem('abaiNativeEdit', '1'); else localStorage.setItem('abaiNativeEdit', '0'); } catch { /* 無痕 */ } window.dispatchEvent(new Event('abai-native-edit-flag')); };
       const state = () => (window as any).__abaiEditNativeState as { seq: number; drawn: number; shown: boolean; bakes: number; bakeMs: number; errors: number; lastError: string } | undefined;
       try {
         const f = await photos(1); (window as any).__abaiQAFiles = () => f;
@@ -1797,12 +1802,12 @@ async function scenarioPro(run: string) {
         const st = state(); if (st?.errors) { ok = false; lines.push(`✗ 原生錯誤 ${st.errors} 次：${st.lastError}`); }
         return { ok, detail: lines.join('；') };
       } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
-      finally { setFlag(false); await backHome(); }
+      finally { natRestore(); await backHome(); }
     } },
     { id: 'nativeCollageLayer', name: '原生照片層：編輯裡的拼圖＋創意拼圖，網頁畫 vs 原生畫（一般／放大 3 倍／單張濾鏡調節／整體濾鏡）', run: async () => {
       const lines: string[] = []; let ok = true;
       const f = await photos(5); (window as any).__abaiQAFiles = () => f;
-      const setFlag = (on: boolean) => { try { if (on) localStorage.setItem('abaiNativeCollage', '1'); else localStorage.removeItem('abaiNativeCollage'); } catch { /* 無痕 */ } };
+      const setFlag = (on: boolean) => { try { if (on) localStorage.setItem('abaiNativeCollage', '1'); else localStorage.setItem('abaiNativeCollage', '0'); } catch { /* 無痕 */ } };
       const repaint = () => (window as any).__abaiCollageRepaint?.();
       try {
         setFlag(false);
@@ -1907,7 +1912,7 @@ async function scenarioPro(run: string) {
               await compare('一般大小＋單張柔光＋調節', true);
               await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true, null); await sleep(800);
               await pinch(d0, d0 * 3);
-            } finally { try { localStorage.removeItem('abaiNativeCollageGlobal'); localStorage.removeItem('abaiNativeCollageSpatial'); } catch { /* 無痕 */ } }
+            } finally { natRestore(); setFlag(true); }
           } else {
             /* 實機：網頁那條（放大＋整體特效的網頁畫法）會讓網頁程序被關，不能拿來當參考圖；只驗原生自己：
                畫得出來（等到原生畫完最新一版）、畫面不是空的、沒有閃退。網頁 vs 原生的逐點比對在模擬器做 */
@@ -1926,7 +1931,7 @@ async function scenarioPro(run: string) {
                 note(`原生照片層 ${lines[lines.length - 1]}`);
               }
               await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true, null); await sleep(800);
-            } finally { try { localStorage.removeItem('abaiNativeCollageSpatial'); } catch { /* 無痕 */ } setFlag(false); }
+            } finally { natRestore(); }
           }
         } else lines.push('（這版沒有套調整的測試入口）');
         /* P4（12/7）：構圖過（旋轉＋翻轉＋裁切）的照片：原生直接畫網頁烤好的那張（寫成原生檔），網頁 vs 原生要一樣 */
@@ -1942,9 +1947,9 @@ async function scenarioPro(run: string) {
           await seamless(); await sleep(1500);
           await compare('放大 3 倍＋無縫');
           const ls = (window as any).__abaiLayerState; lines.push(`（無縫：原生收下 ${ls?.punched ?? '?'} 格）`);
-        } finally { try { localStorage.removeItem('abaiNativeCollageSeam'); } catch { /* 無痕 */ } }
+        } finally { natRestore(); setFlag(true); }
         /* P4：創意拼圖（一張底圖＋預設圖案），一般大小和放大 3 倍各比一次網頁 vs 原生 */
-        setFlag(false); await backHome(); await sleep(1200);
+        natRestore(); await backHome(); await sleep(1200);
         const f1 = await photos(1); (window as any).__abaiQAFiles = () => f1;
         enterTool(TOOL_ENTRY.collage)(); await settle(); await sleep(2500);
         const st2 = document.querySelector('[data-creative-stage]') as HTMLElement | null;
@@ -1972,7 +1977,7 @@ async function scenarioPro(run: string) {
         }
         return { ok, detail: lines.join('；') || '（沒有截圖工具，略過）' };
       } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
-      finally { setFlag(false); await backHome(); await sleep(800); }
+      finally { natRestore(); await backHome(); await sleep(800); }
     } },
     { id: 'layoutPhotoSliders', name: '流暢度：跨頁拼圖選中照片後拖曝光（亮度、對比同一條運算）', run: () => layoutPhotoSliders() },
     { id: 'nativeParity', name: '原生化：照片處理 網頁 vs 原生（ΔE2000，每一項調節／濾鏡／光學／特效）', run: async () => {
@@ -2475,7 +2480,7 @@ async function scenarioPro(run: string) {
     }
     st.current = { id: step.id, name: step.name, round, at: Date.now() }; proSave(st);
     /* 原生全開模式：有些項目結束時會把自己用的開關關掉，每一項開始前重新打開 */
-    if (natRun) try { for (const k of NAT_FLAGS) localStorage.setItem(k, '1'); localStorage.setItem('abaiqa:natSet', String(Date.now())); } catch { /* 無痕 */ }
+    natRestore();
     note(`開始：${step.name}（第 ${round} 輪）`);
     const retained = step.id === 'art' || step.id === 'batch20' ? canvasRetention(canvasSnapshot()) : null;
     let min = Infinity, alive = true, canvasPeak = 0, gpuPeak = 0, gpuPeakTop = '';
@@ -2527,7 +2532,7 @@ async function scenarioPro(run: string) {
   for (const r of st.results.filter(x => !x.ok)) stabilityLog(`專業測試總表 ❌ ${r.name}（第 ${r.round} 輪）：${r.detail}`.slice(0, 480));
   note(`專業測試結束：${st.results.length} 項，❌ ${bad.length} 項沒過（其中 💥 閃退 ${crashes.length} 次）；開始 ${st.startMB}MB → 結束 ${endMB}MB`);
   try { localStorage.removeItem(PRO_KEY); } catch { /* ignore */ }
-  if (natRun) try { for (const k of NAT_FLAGS) localStorage.removeItem(k); localStorage.removeItem('abaiqa:natSet'); } catch { /* 無痕 */ }
+  try { for (const k of NAT_FLAGS) localStorage.removeItem(k); localStorage.removeItem('abaiqa:natSet'); } catch { /* 無痕 */ }
 }
 
 async function scenarioLayoutVideo() {

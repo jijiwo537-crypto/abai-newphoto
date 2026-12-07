@@ -1,4 +1,5 @@
 import { measureCollageRasterWeights } from '../utils/collageRasterAudit';
+import { nativeFlag } from '../utils/isNative';
 import { lab, de2000 } from '../utils/nativeParityQA';
 import { slideBack } from '../utils/pageTransition';
 import { selectedKinds, selectedFrame, paintSelectedAnimation, selectedPatternOffset, selectedPatternPose, applySelectedPatternAppearance, paintSelectedPattern, selectedPatternGlow, blurKey, blurKeyOf, type SelectedFrame } from '../utils/selectedAnimations';
@@ -6711,10 +6712,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
          畫一張長邊 800 的整張（已套整體顏色）交給原生，原生從它算光暈層、疊在從原圖畫的照片上 —— 捏合、平移、拖特效滑桿都不用網頁整張重畫。
          先用測試開關 abaiNativeCollageSpatial = '1' 打開（模擬器比對過再預設打開） */
       let NATIVE_LAYER_SPATIAL = false;
-      try { NATIVE_LAYER_SPATIAL = localStorage.getItem('abaiNativeCollageSpatial') === '1'; } catch { /* 無痕 */ }
+      NATIVE_LAYER_SPATIAL = nativeFlag('abaiNativeCollageSpatial');
       /* P4（12/7）：無縫交給原生（原生照網頁無縫公式從原圖畫）。先用測試開關 abaiNativeCollageSeam = '1'，模擬器比對過再預設打開 */
       let NATIVE_LAYER_SEAM = false;
-      try { NATIVE_LAYER_SEAM = localStorage.getItem('abaiNativeCollageSeam') === '1'; } catch { /* 無痕 */ }
+      NATIVE_LAYER_SEAM = nativeFlag('abaiNativeCollageSeam');
       const split = gfx ? splitGlobalFx(gfx) : null;
       const lutOk = !gfx?.lut || !!getLoadedLut(gfx.lut);
       const gColourOnly = !gfx || (NATIVE_LAYER_GLOBAL && lutOk && (colourOnlyFx(gfx) || (NATIVE_LAYER_SPATIAL && !!split?.spatial)));
@@ -8397,7 +8398,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const colourKeys = new Set(['lut', 'lutAmount', ...ADJUST_KEYS.map(([k]) => k as string)]);
       /* 整體柔光類（12/7）：原生整體特效開關打開、而且照片都能交給原生時，存檔由原生從整張工作複本算光暈（同預覽），可以分塊。
          原生失敗時不走網頁分塊（光暈跨塊會斷），改走整張存（見存檔流程） */
-      let spatialNative = false; try { spatialNative = localStorage.getItem('abaiNativeCollageSpatial') === '1'; } catch { /* 無痕 */ }
+      const spatialNative = nativeFlag('abaiNativeCollageSpatial');
       const colourOnly = Object.entries(gfx).every(([k, v]) => colourKeys.has(k) || !v);
       if (!colourOnly && !(spatialNative && !!splitGlobalFx(gfx).spatial && !!nativePhotoExportSrcs())) return null;
     }
@@ -8535,12 +8536,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const nativePhotoExportSrcs = (): Set<string> | null => {
     const region = photoRegionRef.current;
     /* 無縫（P4，12/7）：跟預覽同一個測試開關 abaiNativeCollageSeam */
-    let seamOk = false; try { seamOk = localStorage.getItem('abaiNativeCollageSeam') === '1'; } catch { /* 無痕 */ }
+    const seamOk = nativeFlag('abaiNativeCollageSeam');
     if (!isNative() || !nativeCollageLayerWanted() || !region?.photos.length || (region.seamless && !seamOk) || layout === AROUND || !imageState) return null;
     const gfx = region.globalFx && hasPhotoFx(region.globalFx as PhotoFx) ? region.globalFx as PhotoFx : null;
     /* 整體設定只有逐點顏色（濾鏡＋調節、濾鏡已下載）才接；照片自己有柔光等特效時不接（整體顏色要在照片特效之後） */
     /* 12/7 B 階段：整體柔光／光暈／朦朧（剛好一種，可再加濾鏡＋調節）也接 —— 跟預覽同一個開關 abaiNativeCollageSpatial */
-    let spatialOk = false; try { spatialOk = localStorage.getItem('abaiNativeCollageSpatial') === '1'; } catch { /* 無痕 */ }
+    const spatialOk = nativeFlag('abaiNativeCollageSpatial');
     const why = (w: string) => { (window as any).__abaiNativePhotoExportWhy = w; return null; };
     if (gfx && (!simple || (gfx.lut && !getLoadedLut(gfx.lut)) || !(colourOnlyFx(gfx) || (spatialOk && !!splitGlobalFx(gfx).spatial))))
       return why(`整體設定接不了（簡易=${simple}、濾鏡載好=${!gfx.lut || !!getLoadedLut(gfx.lut)}、開關=${spatialOk}、拆分=${JSON.stringify(splitGlobalFx(gfx).spatial)}、鍵=${Object.keys(gfx).filter(k => (gfx as any)[k]).join(',')}）`);
