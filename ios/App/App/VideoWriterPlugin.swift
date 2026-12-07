@@ -285,6 +285,8 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
             return texture
         }
 
+        /// 最近一次合成失敗的原因（回給網頁寫進紀錄）
+        var fail = ""
         func render(at seconds: Double, index: Int = 0, into output: CVPixelBuffer) -> Bool {
             if !cycle.isEmpty {
                 let pair = cycle[index % cycle.count]
@@ -295,21 +297,21 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                     Self.xor(&high, low)
                     return renderer.setEndpoints(low: low, high: high)
                 }
-                if !ok { return false }
+                if !ok { fail = "動畫畫面讀取"; return false }
             }
             let duration = reader.duration.seconds
             let time = duration > 0.01 ? seconds.truncatingRemainder(dividingBy: duration) : seconds
-            guard let frame = reader.frame(at: CMTime(seconds: time, preferredTimescale: legacyJPEG ? 600 : 60_000)) else { return false }
+            guard let frame = reader.frame(at: CMTime(seconds: time, preferredTimescale: legacyJPEG ? 600 : 60_000)) else { fail = "讀不到影片第 \(index) 格"; return false }
             let image = CIImage(cvPixelBuffer: frame).transformed(by: reader.track.preferredTransform)
             let extent = image.extent
-            guard extent.width > 0, extent.height > 0 else { return false }
+            guard extent.width > 0, extent.height > 0 else { fail = "影片畫面大小 0"; return false }
             let bounds = CGRect(x: 0, y: 0, width: width, height: height)
             var oriented = image.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
             if legacyJPEG {
                 // Match the old frame bridge without writing a JPEG to disk.
                 guard let jpeg = ABAIImageCore.context.jpegRepresentation(of: oriented, colorSpace: ABAIImageCore.sRGB,
                         options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.95]),
-                      let decoded = CIImage(data: jpeg) else { return false }
+                      let decoded = CIImage(data: jpeg) else { fail = "JPEG 轉換"; return false }
                 oriented = decoded
             }
             let scaled = oriented.applyingFilter("CILanczosScaleTransform", parameters: [
@@ -318,9 +320,10 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
             ]).cropped(to: bounds)
             ABAIImageCore.context.render(scaled, to: resized, bounds: bounds, colorSpace: ABAIImageCore.sRGB)
             guard let a = texture(resized, usage: .shaderRead), let b = texture(output, usage: .shaderWrite),
-                  let from = CVMetalTextureGetTexture(a), let to = CVMetalTextureGetTexture(b) else { return false }
-            guard withExtendedLifetime((a, b), { renderer.render(source: from, into: to) }) else { return false }
+                  let from = CVMetalTextureGetTexture(a), let to = CVMetalTextureGetTexture(b) else { fail = "貼圖"; return false }
+            guard withExtendedLifetime((a, b), { renderer.render(source: from, into: to) }) else { fail = "GPU 合成"; return false }
             /* 動畫作品：某一格露出了第 0 秒沒露出的影片（不知道那裡該取影片哪一點）：整段不算，網頁逐格重做 */
+            if renderer.misses > 0 { fail = "第 \(index) 格露出參考圖沒有的影片 \(renderer.misses) 點" }
             return renderer.misses == 0
         }
     }
@@ -428,7 +431,7 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                 var buffer: CVPixelBuffer?
                 guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess,
                       let buffer, composition.render(at: (Double(index) + 0.5) / Double(job.fps), index: index, into: buffer) else {
-                    call.reject("原生影片合成失敗"); return
+                    call.reject("原生影片合成失敗：\(composition.fail)"); return
                 }
                 self.writeBuffer(buffer, job: job, index: index, call: call)
             }
