@@ -6279,13 +6279,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const splitGlobalFx = (gfx: PhotoFx): { colour: PhotoFx | null; spatial: Record<string, number> | null } => {
     const colourKeys = new Set(['lut', 'lutAmount', ...ADJUST_KEYS.map(([k]) => k as string)]);
     const spatialKeys = new Set(['soft', 'softThreshold', 'softRadius', 'softColor', 'fringeIntensity', 'fringeSize', 'fringeFeather', 'fringeHue', 'blur']);
-    const colour: Record<string, unknown> = {}, spatial: Record<string, number> = {};
-    let other = false;
+    const colour: Record<string, unknown> = {}, spatial: Record<string, number> = {}, rest: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(gfx)) {
       if (colourKeys.has(k)) colour[k] = v;
       else if (spatialKeys.has(k)) { if (typeof v === 'number') spatial[k] = v; }
-      else if (v) other = true;
+      else rest[k] = v;
     }
+    /* 其他特效的參數（漏光角度、動態長度…）有預設值不代表有開；只有真的會改變畫面才算「還有別的特效」（12/7 實機：柔光因此沒交給原生層） */
+    const other = hasPhotoFx(rest as PhotoFx);
     const active = ['soft', 'fringeIntensity', 'blur'].filter(k => (spatial[k] ?? 0) > 0);
     const c = hasPhotoFx(colour as PhotoFx) ? colour as PhotoFx : null;
     return { colour: c, spatial: !other && active.length === 1 ? spatial : null };
