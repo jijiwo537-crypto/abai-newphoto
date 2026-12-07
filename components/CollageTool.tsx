@@ -6292,6 +6292,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     return { colour: c, spatial: !other && active.length === 1 ? spatial : null };
   };
   /** 原生照片層的整體特效要的工作複本：整張拼圖（不含整體那一層的照片）畫成長邊 800，套上整體顏色，讀回 sRGB 像素 */
+  const spatialWorkKey = useRef('');
   let spatialWorkFail = '';
   const nativeSpatialWorking = (colour: PhotoFx | null): { w: number; h: number; data: Uint8ClampedArray } | null => {
     if (!imageState) { spatialWorkFail = '沒有底圖'; return null; }
@@ -6729,8 +6730,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       let layerSpatial: LayerSpatial | null = null;
       if (layerOk && split?.spatial && imageState && region) {
         const m = mainWindowMap(targetCanvas), colourPart = split.colour, sceneKey = globalSceneKey(region, imageTransform);
+        /* 拖滑桿中：沿用上一份工作複本（長邊 800、只給柔光取光用），不每格重拼一次再讀回（12/7 實機 p90 123ms）；放手那一格就換新的 */
+        const freshWork = hashKey(sceneKey + '|' + JSON.stringify(colourPart) + '|' + lutRevision);
+        const holdWork = (sliderHeld() || regionSliderHeld.current) && spatialWorkKey.current ? spatialWorkKey.current : '';
+        spatialWorkKey.current = holdWork || freshWork;
         layerSpatial = {
-          work: hashKey(sceneKey + '|' + JSON.stringify(colourPart) + '|' + lutRevision),
+          work: spatialWorkKey.current,
           fx: split.spatial,
           rect: { l: m.fx(0), t: m.fy(0), r: m.fx(1), b: m.fy(1) },
           working: () => nativeSpatialWorking(colourPart),
@@ -6743,6 +6748,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         /* 網頁那套整體畫法的「已經畫好」記號一起清掉：之後切回網頁畫（原生層關掉、條件不符）時要整套重來，
            不然它以為蓋著的那層還在、畫面其實沒有整體顏色（模擬器 12/6：切回網頁後平均差 40） */
         colourShownKey.current = ''; mainUnderKey.current = ''; globalLast.current = null;
+        if (targetCanvas === canvasRef.current) ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).frames++;
         try { return gfx ? renderSceneUnderGlobal(targetCanvas, renderScale, previewCapture) : renderScene(targetCanvas, renderScale, previewCapture); }
         finally { layer.end(targetCanvas); }
       }
