@@ -1063,7 +1063,7 @@ async function scenarioPro(run: string) {
         const k2 = `${key}-t${at}`;
         if (await heldGrab(`${k2}-settled`, whole, false) && heldApi?.screenDiff) {
           try {
-            const d = await heldApi.screenDiff({ a: `${key}-held`, b: `${k2}-settled`, name: k2 });
+            const d = await heldApi.screenDiff({ a: `${key}-held`, b: `${k2}-settled`, name: k2, keepA: true } as any);
             const good = d.blockMax <= 8 && d.mean <= 1.5; if (!good) ok = false;
             lines.push(`${good ? '✓' : '✗'} 回來 ${at}ms：平均差 ${d.mean.toFixed(2)}、區塊最大 ${d.blockMax.toFixed(1)}${!good && d.gridA ? `；九宮格 前［${d.gridA}］後［${d.gridB}］` : ''}`);
           } catch { /* 比對失敗就看最後那張 */ }
