@@ -285,10 +285,12 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 let failed = "GPU：\(b.error.map { String(describing: $0) } ?? "不明")"
                 DispatchQueue.main.async { self?.onError?(gen, failed) }
             }
+            /* 上屏：GPU 做完後再等兩個畫面更新（約 33ms）才回報 —— 這時那一格一定已經顯示出來
+               （drawable 的 presented handler 在這版 SDK 的 Swift 介面不能用，12/7 CI 編譯失敗） */
             if ready {
-                drawable.addPresentedHandler { [weak self] d in
-                    guard d.presentedTime > 0, !gpuFailed.isSet else { return }
-                    DispatchQueue.main.async { self?.onDrawn?(gen) }
+                buffer.addCompletedHandler { [weak self] _ in
+                    guard !gpuFailed.isSet else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0 / 60) { self?.onDrawn?(gen) }
                 }
             }
         }

@@ -142,9 +142,10 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
         dest.colorSpace = ABAIImageCore.linearP3
         _ = try? ciContext.startTask(toRender: img, to: dest)
         let s = seq
-        if !loading { drawable.addPresentedHandler { [weak self] d in
-            guard d.presentedTime > 0 else { return }
-            DispatchQueue.main.async { self?.onDrawn?(s) }
+        /* 上屏：GPU 做完後再等兩個畫面更新才回報（同 NativeCollageLayerPlugin） */
+        if !loading { buffer.addCompletedHandler { [weak self] b in
+            guard b.status != .error else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0 / 60) { self?.onDrawn?(s) }
         } }
         buffer.present(drawable)
         buffer.commit()
