@@ -240,7 +240,7 @@ async function memMB() {
   } catch { return '?'; }
 }
 async function scenarioStress(rounds = 8) {
-  const { stabilityLog, stabilityCrumb } = await import('./stability');
+  const { stabilityLog, stabilityCrumb, glContextStats, glContextSites } = await import("./stability");
   const note = (m: string) => { log(m); stabilityLog('壓力測試：' + m); stabilityCrumb('測試：' + m, true); };
   note(`開始，共 ${rounds} 輪`);
   (window as any).__abaiQAExitAnswer = 'discard';
@@ -657,7 +657,7 @@ const passedSave = (m: Record<string, { fp: string; at: number; streak?: number 
 
 async function scenarioPro(run: string) {
   trackCanvases();
-  const { stabilityLog, stabilityCrumb } = await import('./stability');
+  const { stabilityLog, stabilityCrumb, glContextStats, glContextSites } = await import("./stability");
   const note = (m: string) => { log(m); stabilityLog('專業測試：' + m); stabilityCrumb('測試：' + m, true); };
   const rounds = Math.max(1, Math.min(10, Number(run.split('-')[1]) || 1));
   (window as any).__abaiQAExitAnswer = 'discard';
@@ -1465,9 +1465,11 @@ async function scenarioPro(run: string) {
         /* 12/7 連按排隊（GridLayoutTool fxCoolUntil）：中間按的可以略過，但最後停下的那一顆一定要套上 */
         const last = cards[cards.length - 1], lastOn = last?.getAttribute('aria-pressed') === 'true';
         lines.push(`最後一顆（${last?.getAttribute('data-fx-card') || '原圖'}）${lastOn ? '有套上' : '沒套上 ✗'}`);
+        lines.push(`${glContextStats()}；開最多環境的：${glContextSites()}`);
         return { ok: !!soft && !!none && cards.length >= 6 && lastOn, detail: `沒有閃退；${lines.join('；')}` };
       }
       for (const c of cards) { crumb(`連按特效：按 ${c.getAttribute('data-fx-card') || '原圖'}`); click(c); await sleep(1800); lines.push(`${c.getAttribute('data-fx-card') || '原圖'}：可用 ${await memMB()}MB`); }
+      lines.push(`${glContextStats()}；開最多環境的：${glContextSites()}`);
       return { ok: cards.length >= 6, detail: `沒有閃退；${lines.join('；')}` };
     } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
     finally { await backHome(); await sleep(800); }

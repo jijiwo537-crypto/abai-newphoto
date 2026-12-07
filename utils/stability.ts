@@ -28,7 +28,10 @@ export const lastStabilityCrumb = () => crumb;
    足跡帶上「目前開著幾個／這次開啟後總共開過幾個」，閃退時看得出是不是環境暴增 */
 let glMade = 0, glLost = 0;
 const glSeen = new WeakSet<HTMLCanvasElement>();
+const glSites = new Map<string, number>();
 export const glContextStats = () => `GL ${glMade - glLost}/${glMade}`;
+/** 開過 WebGL 環境最多的程式位置（專業測試結果裡帶上，找反覆開關環境的地方） */
+export const glContextSites = (n = 4) => [...glSites].sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => `${k}×${v}`).join('、');
 function watchGlContexts() {
   if (typeof HTMLCanvasElement === 'undefined') return;
   const orig = HTMLCanvasElement.prototype.getContext as any;
@@ -36,6 +39,7 @@ function watchGlContexts() {
     const ctx = orig.call(this, type, ...rest);
     if (ctx && /webgl/.test(type) && !glSeen.has(this)) {
       glSeen.add(this); glMade++;
+      try { const st = (new Error().stack || '').split('\n').map(l => l.replace(/^.*\//, '').replace(/\)$/, '')).filter(l => l && !/stability/.test(l)).slice(1, 3).join('←'); glSites.set(st, (glSites.get(st) || 0) + 1); } catch { /* 量不到 */ }
       this.addEventListener('webglcontextlost', () => { glLost++; glSeen.delete(this); }, { once: true });
     }
     return ctx;
