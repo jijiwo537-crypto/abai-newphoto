@@ -144,6 +144,13 @@ export function ensureTier(src: string, required: number): Promise<HTMLImageElem
       else { const m = await queuedMake(() => make(src, e, tier)); if (!m) return null; img = m.img; url = m.url; }
       if (reg.get(src) !== e) { if (url) URL.revokeObjectURL(url); return null; }
       if (url && url.startsWith('blob:')) e.made.push(url);
+      /* 12/8 實機：連續存 5 次 4800 萬像素拼圖，網頁程序長到 1540MB 被 iOS 收掉 —— 換下來的舊版本解開的像素要等系統回收（很慢）。
+         我們自己做的舊版本：等呼叫端換上新的（1.5 秒）之後主動放掉像素、收回網址 */
+      const old = e.img, oldUrl = old.src;
+      if (old !== img && e.made.includes(oldUrl)) {
+        e.made = e.made.filter(u => u !== oldUrl);
+        window.setTimeout(() => { if (e.img !== old) { old.removeAttribute('src'); URL.revokeObjectURL(oldUrl); } }, 1500);
+      }
       e.img = img; e.tier = tier >= long ? long : tier;
       scheduleBudgetCheck();
       return img;
@@ -152,6 +159,9 @@ export function ensureTier(src: string, required: number): Promise<HTMLImageElem
   e.job = { tier, p };
   return p;
 }
+
+/** 給專業測試：每張照片手上還留著的自己做的版本數（12/8：換下來的舊版本要放掉，不能越存越多） */
+(globalThis as any).__abaiTierHeld = () => { let most = 0; for (const e of reg.values()) most = Math.max(most, e.made.length); return { photos: reg.size, most }; };
 
 /** 已經不用的照片（或離開工具時）：把自己做的檔案網址收掉 */
 export function forgetTiered(src?: string) {

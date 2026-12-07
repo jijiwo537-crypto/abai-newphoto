@@ -1709,6 +1709,7 @@ async function scenarioPro(run: string) {
           if (!good) ok = false;
           lines.push(`${good ? '✓' : '✗'} ${label}：原生合成 vs 網頁存法 平均差 ${mean.toFixed(2)}、最大 ${mx.toFixed(1)}（門檻 3／24）；存檔 ${a.sec.toFixed(1)} 秒 vs ${b.sec.toFixed(1)} 秒`);
         }
+        { const h = (window as any).__abaiTierHeld?.(); if (h) { const good = h.most <= 2; if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} 連續存檔後每張照片留著的版本最多 ${h.most} 份（${h.photos} 張；門檻 2，換下來的舊版本要放掉）`); } }
         return { ok, detail: lines.join('；') };
       } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
       finally { setFlag(false); try { localStorage.removeItem('abaiNativeCollageSeam'); localStorage.removeItem('abaiNativeCollageSpatial'); } catch { /* 無痕 */ } }

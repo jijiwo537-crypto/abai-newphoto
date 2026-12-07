@@ -2932,7 +2932,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     restoringRef.current = true;
     if (sn.env) applyEnvRef.current(sn.env);
     setHoles(sn.holes.map(h => ({ ...h })));
-    setObjects(sn.objects.map(o => ({ ...o, fx: o.fx ? { ...o.fx } : o.fx })));
+    /* 撤銷紀錄裡可能是換下來的舊版本照片（12/8 起換下後會放掉像素）：一律換成現在最清楚的那張，不會出現空白格 */
+    setObjects(sn.objects.map(o => {
+      const cur = o.src && o.img && !isVideoEl(o.img) ? tierOf(o.src)?.img : undefined;
+      return { ...o, ...(cur && cur !== o.img ? { img: cur } : null), fx: o.fx ? { ...o.fx } : o.fx };
+    }));
     // 保留選取，除非還原後的狀態裡已經沒有它
     if (selectedObjRef.current && !sn.objects.some(o => o.id === selectedObjRef.current)) setSelectedObj(null);
     if (selectedTarget && !sn.holes.some(h => h.id === selectedTarget || h.id + '_paired' === selectedTarget)) setSelectedTarget(null);
