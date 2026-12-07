@@ -1424,7 +1424,7 @@ async function scenarioPro(run: string) {
      每一步記下可用記憶體；App 中途被系統收掉的話，這一項不會回報、Mac 腳本會記成網頁被重開。 */
   const fxAfterTune = async (rapid = false): Promise<StepOut> => {
     const f = await photos(4); (window as any).__abaiQAFiles = () => f;
-    const lines: string[] = [];
+    const lines: string[] = [`開始時 ${glContextStats()}`];
     try {
       enterTool(TOOL_ENTRY.collage)(); await settle(); await sleep(800);
       const tab = document.querySelector('[data-creative-tab="objedit"]') as HTMLElement | null; if (tab) { click(tab); await sleep(1000); }
@@ -1472,7 +1472,7 @@ async function scenarioPro(run: string) {
       lines.push(`${glContextStats()}；開最多環境的：${glContextSites()}`);
       return { ok: cards.length >= 6, detail: `沒有閃退；${lines.join('；')}` };
     } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
-    finally { await backHome(); await sleep(800); }
+    finally { await backHome(); await sleep(800); crumb(`離開拼圖後 ${glContextStats()}`); }
   };
 
   /* ── 真實素材（Mac 測試腳本從「桌面／ABAI測試素材」複製到 App 的 Documents/qa-assets）──
