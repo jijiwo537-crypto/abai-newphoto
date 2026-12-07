@@ -10,8 +10,6 @@ export class GpuHighlightHistogram {
  private count=0;private rows=0;private key?:string;private sums:WebGLTexture[]=[];private selection:WebGLTexture|null=null;
  private constructor(private gl:WebGLRenderingContext,p:WebGLProgram,b:WebGLBuffer,t:WebGLTexture,f:WebGLFramebuffer,private textureType:number,private internal:number,private sumInternal:number){this.perTexel=textureType===gl.FLOAT?8192:512;this.program=p;this.vertices=b;this.texture=t;this.framebuffer=f;}
  static create(gl:WebGLRenderingContext){
-  // 實驗（12/7）：iPhone 上快速第一次用柔光時網頁程序當機，懷疑浮點繪製目標。iPhone 先不用，改走一般算法（結果相同）
-  if(typeof navigator!=='undefined'&&/iPhone|iPad/.test(navigator.userAgent))return null;
   if(!gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS))return null;
   // WebGL2 內建浮點貼圖；要畫進去需要 EXT_color_buffer_float，
   // 混合 32 位元浮點需要 EXT_float_blend（16 位元浮點目標不需要）。儲存大小要在這裡決定
