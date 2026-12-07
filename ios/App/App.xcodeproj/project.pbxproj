@@ -60,6 +60,7 @@
 		AB0000000000000000000E11 /* ABAIGLHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000E01 /* ABAIGLHost.swift */; };
 		AB0000000000000000000D11 /* ABAICanvasHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000D01 /* ABAICanvasHost.swift */; };
 		AB0000000000000000000B02 /* StabilityPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000B01 /* StabilityPlugin.swift */; };
+		AB00000000000000000F7A02 /* WebTerminationReason.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB00000000000000000F7A01 /* WebTerminationReason.swift */; };
 		AB000000000000000000010E /* ABAICameraFx.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000000000000000000000E /* ABAICameraFx.swift */; };
 		AB0000000000000000000A02 /* ABAIDateStamp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000A01 /* ABAIDateStamp.swift */; };
 		AB00000000000000000001F0 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AB00000000000000000000F0 /* PrivacyInfo.xcprivacy */; };
@@ -124,6 +125,7 @@
 		AB0000000000000000000E01 /* ABAIGLHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIGLHost.swift; sourceTree = "<group>"; };
 		AB0000000000000000000D01 /* ABAICanvasHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICanvasHost.swift; sourceTree = "<group>"; };
 		AB0000000000000000000B01 /* StabilityPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StabilityPlugin.swift; sourceTree = "<group>"; };
+		AB00000000000000000F7A01 /* WebTerminationReason.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebTerminationReason.swift; sourceTree = "<group>"; };
 		AB000000000000000000000E /* ABAICameraFx.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICameraFx.swift; sourceTree = "<group>"; };
 		AB0000000000000000000A01 /* ABAIDateStamp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIDateStamp.swift; sourceTree = "<group>"; };
 		AB00000000000000000000F0 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -244,6 +246,7 @@
 				AB0000000000000000000E01 /* ABAIGLHost.swift */,
 				AB0000000000000000000D01 /* ABAICanvasHost.swift */,
 				AB0000000000000000000B01 /* StabilityPlugin.swift */,
+				AB00000000000000000F7A01 /* WebTerminationReason.swift */,
 				AB000000000000000000000E /* ABAICameraFx.swift */,
 				AB0000000000000000000A01 /* ABAIDateStamp.swift */,
 				AB00000000000000000000F0 /* PrivacyInfo.xcprivacy */,
@@ -447,6 +450,7 @@
 				AB0000000000000000000E11 /* ABAIGLHost.swift in Sources */,
 				AB0000000000000000000D11 /* ABAICanvasHost.swift in Sources */,
 				AB0000000000000000000B02 /* StabilityPlugin.swift in Sources */,
+				AB00000000000000000F7A02 /* WebTerminationReason.swift in Sources */,
 				AB000000000000000000010E /* ABAICameraFx.swift in Sources */,
 				AB0000000000000000000A02 /* ABAIDateStamp.swift in Sources */,
 			);
