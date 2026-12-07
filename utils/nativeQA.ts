@@ -631,7 +631,7 @@ const PASS_TTL_STABLE = 30 * 24 * 3600 * 1000;
    12/6：相機、影片、真實 RAW、原生比對也都有對應（以前沒對應的一律照跑）；原生改動只讓用到那一組的項目重跑 */
 const C = 'components/', CORE = ['core'];
 const QA_TOOL_OF: [RegExp, string[], string[]][] = [
-  [/^(deepEditCollage|editCollage|tuneEditCollage|nativeCollageLayer|nativePhotoExport|rawSoft3)/, [C + 'ImageEditor.tsx', C + 'CollageTool.tsx'], ['core', 'layer']],
+  [/^(deepEditCollage|editCollage|tuneEditCollage|nativeCollageLayer|nativePhotoExport|rawSoft3|nativeEditPreview)/, [C + 'ImageEditor.tsx', C + 'CollageTool.tsx'], ['core', 'layer']],
   [/^(deepEdit|deepBatch|edit48|editOpticNative|batch20|editorHotspots|realRaw|nativeParity)/, [C + 'ImageEditor.tsx'], CORE],
   [/^deepBeauty$/, [C + 'BeautyStudio.tsx'], CORE],
   [/^deepMatch$/, [C + 'ColorMatchStudio.tsx'], CORE],
@@ -1694,6 +1694,62 @@ async function scenarioPro(run: string) {
     { id: 'tuneEditCollageZoomPlain', name: '流暢度：編輯裡的拼圖，放大後拖單張調節（沒有整體設定）', run: photoTune(pickInto('collage'), false, false, false, undefined, { zoom: 3 }) },
     /* 12/6 總計畫 P3 第一段：拼圖的原生照片層（預設關閉）。同一個畫面「網頁畫」vs「原生畫」截圖比對（一般大小、放大 3 倍各一次），
        再在原生層開著時做一次捏合的按著 vs 放手。門檻同按著 vs 放手（區塊最大 ≤8、平均 ≤1.5） */
+    /* 12/7 第三步第一批：修圖預覽改原生（開關 abaiNativeEdit）。同一個畫面網頁畫 vs 原生畫：原圖、濾鏡、濾鏡＋曝光／對比／色溫、曲線類（對比＋飽和）。
+       另外驗：開始拖滑桿時立刻換回網頁（按著 vs 放手）、原生上屏前網頁不會先藏起來（不會露出空白） */
+    { id: 'nativeEditPreview', name: '修圖預覽原生：網頁畫 vs 原生畫（原圖／濾鏡／濾鏡＋調節）', run: async () => {
+      const lines: string[] = []; let ok = true;
+      const setFlag = (on: boolean) => { try { if (on) localStorage.setItem('abaiNativeEdit', '1'); else localStorage.removeItem('abaiNativeEdit'); } catch { /* 無痕 */ } window.dispatchEvent(new Event('abai-native-edit-flag')); };
+      const state = () => (window as any).__abaiEditNativeState as { seq: number; drawn: number; shown: boolean; bakes: number; bakeMs: number; errors: number; lastError: string } | undefined;
+      try {
+        const f = await photos(1); (window as any).__abaiQAFiles = () => f;
+        enterTool(TOOL_ENTRY.edit)(); await settle(); await sleep(2500);
+        const view = () => (document.querySelector('[data-edit-tab]') ? (document.querySelector('canvas') as HTMLCanvasElement | null)?.parentElement : null) ?? document.body;
+        const compare = async (label: string) => {
+          setFlag(false); await sleep(1500);
+          const key = `edit-${label}-${Date.now() % 100000}`, el = view();
+          if (!await heldGrab(`${key}-held`, el, true)) { lines.push(`（${label}：截不到圖）`); return; }
+          const s0 = state()?.seq ?? 0;
+          setFlag(true);
+          let w = 0; for (; w < 100; w++) { const st = state(); if (st && st.shown && st.seq > s0 && st.drawn >= st.seq) break; await sleep(100); }
+          const st = state();
+          if (w >= 100) { ok = false; lines.push(`✗ ${label}：等了 10 秒原生沒接手（${JSON.stringify(st)}）`); return; }
+          await sleep(400);
+          if (!await heldGrab(`${key}-settled`, el, true)) { lines.push(`（${label}：截不到圖）`); return; }
+          if (!await heldDiff(`${label}：網頁 vs 原生`, key, lines)) ok = false;
+          lines.push(`（烤色表 ${st?.bakeMs}ms）`);
+          note(`修圖原生預覽 ${lines.slice(-2).join('；')}`);
+        };
+        await compare('原圖');
+        click(await waitFor(() => document.querySelector('[data-edit-tab="filter"]') as HTMLElement | null, 8000, '濾鏡分頁')); await sleep(900);
+        const card = await waitFor(() => Array.from(document.querySelectorAll<HTMLButtonElement>('[data-filter-card]')).find(b => /^F3$/.test(b.textContent?.trim() || '')), 8000, '濾鏡 F3');
+        card.scrollIntoView({ block: 'nearest', inline: 'center' }); await sleep(400); click(card); await sleep(2500);
+        await compare('濾鏡 F3');
+        await qaOpenExposure(); await qaSetRange(35); await sleep(800);
+        for (const [name, v] of [['對比', 30], ['色溫', -25], ['飽和', 20]] as const) {
+          const b = findButton(new RegExp(name)); if (!b) { lines.push(`（找不到「${name}」）`); continue; }
+          click(b); await sleep(700); await qaSetRange(v); await sleep(500);
+        }
+        await compare('濾鏡＋曝光、對比、色溫、飽和');
+        /* 拖滑桿：一開始拖網頁就要接手（按著）、放手停一下原生接手（放手）：兩張要一樣 */
+        const st0 = state();
+        const sl = qaRange(); if (sl) {
+          const key = `edit-drag-${Date.now() % 100000}`, el = view();
+          const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+          sl.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+          set.call(sl, String(Number(sl.value) + 10)); sl.dispatchEvent(new Event('input', { bubbles: true })); await sleep(300);
+          const webBack = !state()?.shown;
+          await heldGrab(`${key}-held`, el, true);
+          sl.dispatchEvent(new Event('change', { bubbles: true })); sl.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+          let w = 0; for (; w < 80; w++) { const st = state(); if (st && st.shown && st.seq > (st0?.seq ?? 0) && st.drawn >= st.seq) break; await sleep(100); }
+          await sleep(400); await heldGrab(`${key}-settled`, el, true);
+          if (!webBack) { ok = false; lines.push('✗ 開始拖滑桿時原生沒有立刻讓回網頁'); }
+          if (!await heldDiff('拖滑桿：網頁（按著）vs 原生（放手）', key, lines)) ok = false;
+        }
+        const st = state(); if (st?.errors) { ok = false; lines.push(`✗ 原生錯誤 ${st.errors} 次：${st.lastError}`); }
+        return { ok, detail: lines.join('；') };
+      } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+      finally { setFlag(false); await backHome(); }
+    } },
     { id: 'nativeCollageLayer', name: '原生照片層：編輯裡的拼圖＋創意拼圖，網頁畫 vs 原生畫（一般／放大 3 倍／單張濾鏡調節／整體濾鏡）', run: async () => {
       const lines: string[] = []; let ok = true;
       const f = await photos(5); (window as any).__abaiQAFiles = () => f;

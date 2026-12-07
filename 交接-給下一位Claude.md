@@ -361,3 +361,6 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 3. 修圖／人像／仿色／跨頁拼圖的即時預覽改原生照片層（照拼圖做法），之後存檔全原生高精度。
 - 12/7 已修：原生層改成 drawable 真的上屏（addPresentedHandler）才回報畫好；影片動畫循環不是整數格也走原生（整段每格一組，≤3 循環）；
   原生動畫畫面尺寸改用輸出尺寸；動畫作品的參考圖把動畫元素藏起來畫（GONE），避免動畫露出新區域而 miss；存檔比對改成同一次進工具存兩次（創意拼圖預設圖案隨機）。
+- 12/7 第三步第一批（開關 `abaiNativeEdit='1'`，預設關）：`utils/nativeEditPreview.ts`＋ImageEditor 的 `useNativeEditPreview`。
+  純顏色（filter/adjust 分頁、沒放大、不在拖、非 RAW、沒構圖、沒空間類效果）停手 250ms → processPixels 烤 33³ 色表 → NativePreview.show(path, rect, cube, seq)；
+  原生 drawable 上屏回報 `drawn{seq}` 才挖洞。測試 `nativeEditPreview`（原圖／F3／F3＋調節／拖滑桿按著 vs 放手）。

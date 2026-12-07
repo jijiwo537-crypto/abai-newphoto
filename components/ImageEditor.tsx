@@ -28,6 +28,7 @@ const RAW_TOOL: Record<string, keyof EditorParams> = { exposure: 'rawExposure', 
 const rawKeyOf = (p: EditorParams) => [p.rawExposure || 0, p.rawTemp || 0, p.rawTint || 0, p.rawHighlights || 0, p.rawShadows || 0].join(',');
 import { nativeImage, blobToNativeFile, nativeImageSize, nativeDownsample, nativeIoReady, pixelsToNativeFile, removeNativeFilesLater } from '../utils/nativeImage';
 import { useNativeHdrPreview } from '../utils/nativePreview';
+import { useNativeEditPreview, NATIVE_EDIT_CUBE } from '../utils/nativeEditPreview';
 import { PrimariesPanel, COLOUR_PANEL_H } from './PrimariesPanel';
 import { EditBar, EditBarTab, EDIT_BAR_H } from './EditBar';
 import { BeautyStudio, type StudioResult } from './BeautyStudio';
@@ -1735,6 +1736,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const encodedExportsRef = useRef<string[]>([]);
   useEffect(() => () => revokeUrls(encodedExportsRef.current), []);
   const [isInteracting, setIsInteracting] = useState(false);
+  /** 預覽有沒有被放大或移動（原生修圖預覽只接沒放大的） */
+  const [editZoomed, setEditZoomed] = useState(false);
   const [isInitialCreatingMask, setIsInitialCreatingMask] = useState(false);
   const [dismissedMaskHint, setDismissedMaskHint] = useState(false);
 
@@ -7897,6 +7900,27 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     return () => setSaveContext(null);
   }, [activeSrc]);
   /* App 裡的 HDR 照片：還沒編輯、或按住對比看原圖時，用原生 Metal＋EDR 顯示真正的 HDR（網頁只能顯示 SDR） */
+  /* 修圖預覽改原生（12/7 第三步第一批，測試開關 abaiNativeEdit）：純顏色、沒放大、不在比原圖時，
+     停手後由原生從原圖畫（見 utils/nativeEditPreview.ts）。空間類效果、RAW、遮色片照舊網頁畫 */
+  const nativeEditPath = nativePathOf(activeSrc ?? undefined) ?? null;
+  const nativeEditOk = !isEditorLoading && !showOriginal && !editZoomed && !isInteracting
+    && (activeCategory === 'filter' || activeCategory === 'adjust')
+    && isGeoIdentity(geo) && !rawOf(activeSrc) && !uses2dEffects(params) && !params.sharpen && !params.shadows && !params.highlights
+    && !hasGlow(params) && !hasActiveFx(params);
+  useNativeEditPreview({
+    eligible: nativeEditOk,
+    path: nativeEditPath,
+    sig: `${selectedLutIdx}|${JSON.stringify(params)}`,
+    canvas: () => displayCanvasRef.current,
+    hide: () => [displayCanvasRef.current, fxSurfaceRef.current],
+    bake: () => {
+      const p = params, lut = lutList[selectedLutIdx], data = lut?.url ? lutDataRef.current[lut.id] : null;
+      if (lut?.url && !data) return null;
+      const base = new Uint8Array(256); generateBaseCorrectionLut(p.exposure, p.contrast, p.brightness, base);
+      return bakedToTexture(bakeColorLut((bs, bd, bw, bh) => processPixels(bs, bd, bw, bh, p, data?.data ?? null, data?.size ?? 0, base, null, false, curveLutsFnRef.current(p.curves)), NATIVE_EDIT_CUBE));
+    },
+  });
+
   useNativeHdrPreview({
     container: () => displayCanvasRef.current?.parentElement ?? null,
     hideWhileShown: () => [displayCanvasRef.current, fxSurfaceRef.current],
@@ -11147,6 +11171,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
           alignmentAnimation={{ sizeX: 0, sizeY: 0 }}
           /* 遮色片：沒有選中任何一個、也不是在新增的時候，預覽照常可以縮放 */
           disabled={activeCategory === 'mask' && !maskZoomable}
+          onZoomStart={() => setEditZoomed(true)}
+          onPanningStart={() => setEditZoomed(true)}
+          onTransformed={(_r, st) => { const z = Math.abs(st.scale - 1) > 0.005 || Math.abs(st.positionX) > 0.5 || Math.abs(st.positionY) > 0.5; setEditZoomed(prev => prev === z ? prev : z); }}
         >
           <TransformComponent wrapperClass="!w-full !h-full absolute inset-0" contentClass="!w-full !h-full flex items-center justify-center p-4">
             <div className="relative shadow-2xl w-full h-full flex items-center justify-center">

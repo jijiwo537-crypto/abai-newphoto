@@ -33,6 +33,9 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
     var fx = ABAICameraFx() { didSet { if fx != oldValue { setNeedsDisplay() } } }
     /// true＝填滿畫面（相機觀景窗），false＝照原比例完整放進來（編輯預覽）
     var fill = false
+    /// 修圖原生預覽（12/7）：網頁每次送新設定帶一個編號；這一版真的上屏才回報（網頁收到才把畫布藏起來，不會露出空白）
+    var seq = 0
+    var onDrawn: ((Int) -> Void)?
     /// 日期戳記（nil＝不印）。印在看得到的那一塊的右下角，跟拍出來的照片同一個位置
     var dateText: String? = nil { didSet { if dateText != oldValue { setNeedsDisplay() } } }
     /// 小框構圖的倍率（1＝沒有框）：照片只會是中間 1/zoom 那一塊，日期印在那一塊的右下角
@@ -129,6 +132,11 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
                                        commandBuffer: buffer, mtlTextureProvider: { drawable.texture })
         dest.colorSpace = ABAIImageCore.linearP3
         _ = try? ciContext.startTask(toRender: img, to: dest)
+        let s = seq
+        drawable.addPresentedHandler { [weak self] d in
+            guard d.presentedTime > 0 else { return }
+            DispatchQueue.main.async { self?.onDrawn?(s) }
+        }
         buffer.present(drawable)
         buffer.commit()
     }
@@ -159,6 +167,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
             if self.view == nil {
                 guard let v = ABAIMetalView.make(frame: .zero) else { call.reject("這台裝置沒有 Metal"); return }
                 parent.insertSubview(v, belowSubview: web)
+                v.onDrawn = { [weak self] s in self?.notifyListeners("drawn", data: ["seq": s]) }
                 self.view = v
             }
             NativePreviewPlugin.setWebTransparent(web, true)
@@ -198,6 +207,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
             v.frame = CGRect(x: web.frame.minX + x, y: web.frame.minY + y, width: w, height: h)
         }
         if let a = call.getDouble("amount") { v.amount = a }
+        if let s = call.getInt("seq") { v.seq = s }
         if let b = call.getString("cube"), let n = call.getInt("cubeSize") {
             v.cube = ABAIImageCore.cube(base64: b, size: n)
         } else if let name = call.getString("lut") {

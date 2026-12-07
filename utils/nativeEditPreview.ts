@@ -1,0 +1,98 @@
+/* 修圖預覽改原生（12/7 總計畫第三步第一批，測試開關 localStorage 'abaiNativeEdit' = '1'，預設關）。
+ *
+ * 做法跟拼圖原生照片層一樣：網頁照常畫，停手 250ms 後把「整條顏色鏈」烤成一顆 33³ 色表
+ * （直接呼叫編輯器的 processPixels，顏色公式的真理來源還是同一份程式），連同原圖路徑交給
+ * NativePreview：原生從原圖解到螢幕需要的大小、16 位元浮點套色表、畫在網頁底下。
+ * 原生回報「這一版真的上屏了」（drawn＋編號）網頁才把畫布藏起來 —— 不會露出空白。
+ * 參數一變（開始拖滑桿）立刻把網頁畫布放回來，停手再換原生。
+ *
+ * 只接「純顏色」的情況：沒有空間類效果（顆粒、模糊、柔光、光暈、漏光、暈影、遮色片、陰影／亮部的局部運算）、
+ * 不是 RAW（RAW 的曝光、白平衡在沖洗那一步）、沒放大。其他情況照舊網頁畫。
+ * 變好的地方：預覽從原圖直接解到螢幕解析度（網頁是 1800 長邊的工作圖），運算 16 位元浮點，不佔網頁記憶體。 */
+import { useEffect, useRef, useState } from 'react';
+import { isNative } from './native';
+import { nativePlugin } from './nativeBridge';
+import { punchThrough } from './nativePreview';
+
+interface Api {
+  show(o: Record<string, unknown>): Promise<void>;
+  hide(): Promise<void>;
+  addListener(ev: 'drawn', cb: (d: { seq: number }) => void): Promise<{ remove(): void }>;
+}
+
+export const NATIVE_EDIT_CUBE = 33;
+export function nativeEditEnabled(): boolean {
+  try { return localStorage.getItem('abaiNativeEdit') === '1'; } catch { return false; }
+}
+
+const diag = { seq: 0, drawn: -1, shown: false, bakes: 0, bakeMs: 0, errors: 0, lastError: '' };
+(globalThis as any).__abaiEditNativeState = diag;
+
+function cubeBase64(tex: Uint8Array, n: number): string {
+  const f = new Float32Array(n * n * n * 4);
+  for (let i = 0; i < f.length; i++) f[i] = (i & 3) === 3 ? 1 : tex[i] / 255;
+  const bytes = new Uint8Array(f.buffer); let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+export function useNativeEditPreview(o: {
+  /** 這一刻可以交給原生（純顏色、沒放大、沒在拖、編輯器載好…） */
+  eligible: boolean;
+  /** 原圖的原生檔路徑（沒有就不走原生） */
+  path: string | null;
+  /** 顏色參數簽章：一變就先換回網頁畫布 */
+  sig: string;
+  canvas: () => HTMLCanvasElement | null;
+  hide: () => (HTMLElement | null | undefined)[];
+  /** 烤色表（RGBA8，NATIVE_EDIT_CUBE³）；濾鏡資料還沒好就回 null */
+  bake: () => Uint8Array | null;
+}) {
+  const st = useRef<{ restore: (() => void) | null; api: Api | null; listener: { remove(): void } | null; want: number; timer: number }>({ restore: null, api: null, listener: null, want: -1, timer: 0 });
+  const bakeRef = useRef(o.bake); bakeRef.current = o.bake;
+  /* 測試切換開關時要重新判斷（開關存在 localStorage，改了不會自己重畫） */
+  const [, setTick] = useState(0);
+  useEffect(() => { const f = () => setTick(t => t + 1); window.addEventListener('abai-native-edit-flag', f); return () => window.removeEventListener('abai-native-edit-flag', f); }, []);
+  const on = isNative() && nativeEditEnabled() && o.eligible && !!o.path;
+
+  /* 參數一變、或不再符合：同步把網頁畫布放回來（使用者馬上看到網頁畫的新樣子），原生那張留著不用管 */
+  const unpunch = () => { const s = st.current; s.want = -1; if (s.restore) { s.restore(); s.restore = null; diag.shown = false; } };
+
+  useEffect(() => {
+    const s = st.current;
+    unpunch();
+    window.clearTimeout(s.timer);
+    if (!on) return;
+    s.timer = window.setTimeout(async () => {
+      try {
+        const api = s.api ??= await nativePlugin<Api>('NativePreview');
+        if (!api) return;
+        if (!s.listener) s.listener = await api.addListener('drawn', d => {
+          diag.drawn = Math.max(diag.drawn, d.seq);
+          if (d.seq !== s.want || s.restore) return;
+          const cv = o.canvas(); if (!cv) return;
+          s.restore = punchThrough(cv.parentElement ?? cv, o.hide().filter((x): x is HTMLElement => !!x));
+          diag.shown = true;
+        });
+        const t0 = performance.now();
+        const tex = bakeRef.current();
+        if (!tex) return;
+        diag.bakes++; diag.bakeMs = Math.round(performance.now() - t0);
+        const cv = o.canvas(); if (!cv) return;
+        const r = cv.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return;
+        const seq = ++diag.seq; s.want = seq;
+        await api.show({ path: o.path, x: r.left, y: r.top, w: r.width, h: r.height, cube: cubeBase64(tex, NATIVE_EDIT_CUBE), cubeSize: NATIVE_EDIT_CUBE, amount: 1, hdr: false, seq });
+      } catch (e: any) { diag.errors++; diag.lastError = String(e?.message ?? e).slice(0, 120); }
+    }, 250);
+    return () => window.clearTimeout(s.timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [on, o.path, o.sig]);
+
+  /* 離開編輯器：收掉原生那層 */
+  useEffect(() => () => {
+    const s = st.current; unpunch(); window.clearTimeout(s.timer);
+    s.listener?.remove(); s.listener = null;
+    if (s.api) void s.api.hide().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+}
