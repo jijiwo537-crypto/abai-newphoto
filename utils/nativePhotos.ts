@@ -207,20 +207,32 @@ export async function saveToPhotos(files: File[], buzz = true): Promise<SaveOutc
 }
 
 /* ── 請使用者評分 ──────────────────────────────────────────────
-   「儲存成功」算一次（一次存好幾張也只算一次）。第 1 次儲存成功時請 iOS 跳評分視窗，
-   之後每多 5 次再請一次（第 6、11、16… 次）。
-   要不要真的顯示由 iOS 決定：已經評過分的人不會再看到、一年最多三次 —— App 讀不到「評過了沒」，
-   所以這裡只管「什麼時候開口」，不重複打擾是系統保證的。只有 App 有，網頁版什麼都不做。 */
+   12/7 改成專業 App 的做法（以前是第 1 次存好就問、之後每 5 次再問）：
+   · 第一次開口：至少存好 5 次、而且是在 3 個不同的日子用過（確定是真的在用、有喜歡，不是剛裝好就問）
+   · 之後再開口：距離上次問至少 120 天、而且這段期間又存好 10 次以上
+   · 只在「儲存成功」之後、成品頁出來 0.9 秒才問（開心的時刻、不打斷操作）；專業測試跑的時候不問
+   iOS 本身也會擋：已經評過分不再出現、一年最多三次。開發版（Xcode 裝的）每次叫都會出現，是 Apple 的測試行為，正式版不會。 */
 const REVIEW_KEY = 'abai.review.saves';
-/** 第 n 次儲存成功（從 1 算起）要不要開口 */
-export const shouldAskReview = (n: number) => n >= 1 && (n - 1) % 5 === 0;
+const REVIEW_STATE = 'abai.review.state';
+import { shouldAskReview, type ReviewState } from './reviewPolicy';
+export { shouldAskReview };
 /** 記一次「儲存成功」，輪到的話就請系統跳評分視窗。回傳這是第幾次 */
 export function noteExportForReview(): number {
   let n = 0;
-  try { n = (Number(localStorage.getItem(REVIEW_KEY)) || 0) + 1; localStorage.setItem(REVIEW_KEY, String(n)); } catch { return 0; }
-  if (isNative() && shouldAskReview(n)) {
-    /* 等成品頁完全出現、震動結束再跳，不跟「存好了」搶同一瞬間 */
-    setTimeout(() => { void nativePhotos().then(p => p?.requestReview?.()).catch(() => {}); }, 900);
-  }
+  let st: ReviewState = { days: [], lastAsk: 0, savesAtAsk: 0 };
+  const now = Date.now();
+  try {
+    n = (Number(localStorage.getItem(REVIEW_KEY)) || 0) + 1; localStorage.setItem(REVIEW_KEY, String(n));
+    st = { ...st, ...JSON.parse(localStorage.getItem(REVIEW_STATE) || '{}') };
+    const today = new Date(now).toISOString().slice(0, 10);
+    if (!st.days.includes(today)) st.days = [...st.days, today].slice(-10);
+    if (localStorage.getItem('abaiqa:pro')) { localStorage.setItem(REVIEW_STATE, JSON.stringify(st)); return n; }   // 專業測試中
+    if (isNative() && shouldAskReview(n, st, now)) {
+      st.lastAsk = now; st.savesAtAsk = n;
+      /* 等成品頁完全出現、震動結束再跳，不跟「存好了」搶同一瞬間 */
+      setTimeout(() => { void nativePhotos().then(p => p?.requestReview?.()).catch(() => {}); }, 900);
+    }
+    localStorage.setItem(REVIEW_STATE, JSON.stringify(st));
+  } catch { return n; }
   return n;
 }
