@@ -8249,7 +8249,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                  每一格真正蓋在上面的東西由「全黑／全白」那兩張負責 */
               renderReference: () => {
                 const a0: any = qa?.mode === 'native' ? null : buildAnim(0);
-                animRef.current = !a0 || animStatic ? a0 : { ...a0, hole: () => GONE, obj: () => GONE, glow: () => GONE, glowLink: () => GONE, link: () => 0 };
+                /* 12/7 CI：洞會呼吸變大，露出第 0 秒沒露出的影片（而且畫面上可能不只一份影片，不能用一次式推）。
+                   參考圖的洞改成「比呼吸最大還大」（1.6 倍、不動），每一個之後可能露出影片的點都實際量到對應 */
+                animRef.current = !a0 || animStatic ? a0 : { ...a0, hole: () => ({ k: 1.6, dx: 0, dy: 0, rot: 0, a: 1 }), obj: () => GONE, glow: () => GONE, glowLink: () => GONE, link: () => 0 };
                 renderToCanvas(cv, scale);
               },
               cycle: animStatic ? undefined : { frames: animCycle, render: i => { animRef.current = buildAnim((i / fps) % motionTotal); renderToCanvas(cv, scale); } },
@@ -8556,6 +8558,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           // Each large effect can hold an extra full-resolution surface. Keep
           // the export resolution and bound the individual composition canvas.
           const largePhotoEffect = isLargeEditedPhotoExport(raw.w * raw.h * small * small);
+          if (!(largePhotoEffect || big > small * 1.01)) tiledWhy = `成品不大（整張倍率 ${small.toFixed(3)}、分塊倍率 ${big.toFixed(3)}、${Math.round(raw.w * small)}×${Math.round(raw.h * small)}）`;
           if (largePhotoEffect || big > small * 1.01) {
             const api = await nativeImage();
             const avail = api ? (await api.memory()).available : 0;
@@ -8576,7 +8579,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
               }
             }
           }
-        } catch { tiled = null; }
+        } catch (e) { tiled = null; tiledWhy = `判斷分塊時出錯：${String((e as Error)?.message ?? e).slice(0, 100)}`; }
         const memoryBound = tiled?.maxTileSide === EDITED_PHOTO_TILE_SIDE;
         /* P5：分塊存檔、照片格子都能交給原生（跟原生照片層同一套條件；沒有整體設定）→ 照片由原生從原圖畫進成品，
            網頁不補照片解析度（3 張 4800 萬像素存檔時網頁要補到長邊 6144、讀回 143MB，閃退的就是這一段）。

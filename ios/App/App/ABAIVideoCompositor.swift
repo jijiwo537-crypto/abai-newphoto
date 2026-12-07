@@ -120,7 +120,9 @@ final class ABAIVideoCompositor {
         var worst = 0.0
         for (X, Y, u, v) in pts { worst = max(worst, abs(cu[0] + cu[1] * X + cu[2] * Y - u), abs(cv[0] + cv[1] * X + cv[2] * Y - v)) }
         // 還原的座標本身精度約 1/4096；最大誤差 0.002（1080 寬的影片約 2 像素以內、通常遠小於）才當可用
-        let usable = worst < 0.002
+        /* 12/7 CI：畫面上可能有第二份影片（例如旁邊色塊的洞裡），用一次式推會補錯地方 —— 只記錄、不用；
+           改由網頁把參考圖的洞放大到涵蓋所有動畫格，對應都是實際量到的 */
+        let usable = false && worst < 0.002
         let coef: [Float] = [Float(cu[0]), Float(cu[1] * sx), Float(cu[2] * sy), usable ? 1 : 0, Float(cv[0]), Float(cv[1] * sx), Float(cv[2] * sy), 0]
         return (coef, String(format: "%@（%d 點，最大誤差 %.5f）", usable ? "可用" : "不可用", n, worst))
     }
