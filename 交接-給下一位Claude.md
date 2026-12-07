@@ -441,3 +441,12 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
     另外 GridLayoutTool 連按特效排隊（fxCoolUntil）：第一次準備很久時等它做完才交下一顆。
     診斷工具：stability.ts glContextStats/glContextSites（誰開了環境），Debug 版 WebTerminationReason.swift（被關的原因）。
   - 停用 iPhone 浮點直方圖的實驗反而更常當，已還原。
+
+## 12/8 方向改變（使用者同意）：編輯畫面全面改成原生 GPU 畫，不再修網頁畫法
+- 使用者實測：編輯中的拼圖，單張編輯、預覽放大縮小都很卡，縮放過程會先糊。根因是架構：網頁每格重拼整張＋原生層補在底下兩邊同步。
+- 頂尖拼圖 App 的做法：整個編輯畫面由 Metal 畫；手勢在原生只改鏡頭不重畫；照片多層清晰度；單張調整在 GPU 即時算；只有存檔才用原圖。
+- 順序：①縮放／平移原生＋多層清晰度 ②單張調整 GPU 即時 ③邊框／圓角／遮罩／無縫／旋轉原生 ④整體特效全原生，網頁畫法留作備用。
+- 已做（8df4ba07）：原生開關改成 App 內預設打開（utils/isNative.ts 的 nativeFlag：'1' 開、'0' 關、沒設定＝App 裡開）；
+  原生照片不夠清楚時一次解兩倍（上限 4096）＋縮小用 Lanczos；測試 nativeQA 用 NAT_MODE／natRestore 明確分原生（-nat）與網頁對照。
+- 也做了：拖曝光時色表改送位元組、拖動中 17 格粗色表；柔光特效參數預設值誤判修正；換清楚版本後放掉舊像素（連續存 48MP 被收 1540MB 的原因，JetsamEvent 證實）。
+- 其他工具同樣問題（網頁畫、沒原生）：宮格拼圖 GridLayoutTool、美顏 BeautyStudio、配色 ColorMatchStudio。之後照同一套改原生。
