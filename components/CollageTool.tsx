@@ -6718,6 +6718,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const simpleOk = simple && !maskImageState && patternType === 'none' && !objectsRef.current.length;
       const layerOk = gColourOnly && (simpleOk || creativeOk) && !!region && nativeCollageLayerWanted() && (!region.seamless || NATIVE_LAYER_SEAM) && layout !== AROUND &&
         region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || (!gfx && !!splitPhotoOptics(p.fx as PhotoFx)));
+      /* 給專業測試：原生層沒接手時是哪個條件擋下（12/7 實機：原生模式放大＋整體柔光拖單張仍一格 191ms） */
+      if (!layerOk) (globalThis as any).__abaiLayerWhy = [!gColourOnly && `整體設定不是純顏色${gfx ? `（${Object.keys(gfx).filter(k => !!(gfx as any)[k]).join(',')}；空間=${!!split?.spatial}、開關=${NATIVE_LAYER_SPATIAL}、色表=${lutOk}）` : ''}`,
+        !(simpleOk || creativeOk) && (simple ? '簡易拼圖但有圖案／遮罩／物件' : '創意拼圖有底片影片或背景遮罩'), !region && '沒有照片區', !nativeCollageLayerWanted() && '開關沒開',
+        !!region?.seamless && !NATIVE_LAYER_SEAM && '無縫', layout === AROUND && '四周包圍',
+        region && !region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || (!gfx && !!splitPhotoOptics(p.fx as PhotoFx))) && '有照片特效原生不支援'].filter(Boolean).join('、');
+      else (globalThis as any).__abaiLayerWhy = '';
       const layer = layerOk ? (nativeLayerRef.current ??= new NativeCollageLayer(() => canvasRef.current?.parentElement ?? null, () => regionPaintRef.current?.())) : nativeLayerRef.current;
       let layerSpatial: LayerSpatial | null = null;
       if (layerOk && split?.spatial && imageState && region) {
