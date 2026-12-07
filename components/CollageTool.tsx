@@ -8241,7 +8241,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
               sdrOnly: false,
               legacyJPEG: qa?.mode === 'product-jpeg',
               /* 靜態作品：參考圖用跟逐格匯出同一個動畫狀態（第 0 秒）畫，每一格都一樣 */
-              renderReference: () => { animRef.current = qa?.mode === 'native' ? null : buildAnim(0); renderToCanvas(cv, scale); },
+              /* 有動畫時（12/7 CI「原生影片合成失敗」）：第 0 秒蓋住、之後動畫才露出的影片地方，原生不知道該取影片哪一點。
+                 參考圖改成動畫元素全部藏起來（GONE）畫 —— 底下整張影片都露出來，每一點對應影片哪裡都知道；
+                 每一格真正蓋在上面的東西由「全黑／全白」那兩張負責 */
+              renderReference: () => {
+                const a0: any = qa?.mode === 'native' ? null : buildAnim(0);
+                animRef.current = !a0 || animStatic ? a0 : { ...a0, hole: () => GONE, obj: () => GONE, glow: () => GONE, glowLink: () => GONE, link: () => 0 };
+                renderToCanvas(cv, scale);
+              },
               cycle: animStatic ? undefined : { frames: animCycle, render: i => { animRef.current = buildAnim((i / fps) % motionTotal); renderToCanvas(cv, scale); } },
               onProgress: f => setVideoProg(Math.min(0.99, f)),
               aborted: () => videoAbortRef.current,
