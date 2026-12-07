@@ -8373,7 +8373,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const gfx = simple && region?.globalFx && hasPhotoFx(region.globalFx as PhotoFx) ? region.globalFx as PhotoFx : null;
     if (gfx) {
       const colourKeys = new Set(['lut', 'lutAmount', ...ADJUST_KEYS.map(([k]) => k as string)]);
-      if (!Object.entries(gfx).every(([k, v]) => colourKeys.has(k) || !v)) return null;
+      /* 整體柔光類（12/7）：原生整體特效開關打開、而且照片都能交給原生時，存檔由原生從整張工作複本算光暈（同預覽），可以分塊。
+         原生失敗時不走網頁分塊（光暈跨塊會斷），改走整張存（見存檔流程） */
+      let spatialNative = false; try { spatialNative = localStorage.getItem('abaiNativeCollageSpatial') === '1'; } catch { /* 無痕 */ }
+      const colourOnly = Object.entries(gfx).every(([k, v]) => colourKeys.has(k) || !v);
+      if (!colourOnly && !(spatialNative && !!splitGlobalFx(gfx).spatial && !!nativePhotoExportSrcs())) return null;
     }
     const reach = objectsRef.current.reduce((r, o) => o.type === 'shape' && isBackdropMask(o.kind) ? Math.max(r, maskSampleReach(o.kind, o.w, o.h, o) * scale) : r, 0);
     const margin = Math.ceil(Math.max(64, reach + 8));
@@ -8586,6 +8590,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
               }
             }
           }
+          /* 12/7：照片交給原生合成（P5）只寫在分塊這條路，成品不大時從來沒走到（實機一直是「沒用分塊（成品不大）」）。
+             照片能交給原生時，成品不大也走同一條路（整張當一塊），存檔才會跟預覽同一套原生算法 */
+          if (!tiled && nativePhotoExportSrcs()) {
+            const scale = Math.floor(originalW * small) / baseW, plan = tiledPlan(scale);
+            if (plan) {
+              const g = layoutGeometry(layout, baseW * scale, baseH * scale, maskScale, canvasRatio);
+              tiled = { margin: plan.margin, scale, W: Math.max(1, g.cw | 0), H: Math.max(1, g.ch | 0), maxTileSide: TILE_MAX_SIDE };
+            } else tiledWhy += '；照片可交給原生但分塊規劃不成立';
+          }
         } catch (e) { tiled = null; tiledWhy = `判斷分塊時出錯：${String((e as Error)?.message ?? e).slice(0, 100)}`; }
         const memoryBound = tiled?.maxTileSide === EDITED_PHOTO_TILE_SIDE;
         /* P5：分塊存檔、照片格子都能交給原生（跟原生照片層同一套條件；沒有整體設定）→ 照片由原生從原圖畫進成品，
@@ -8634,7 +8647,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
               releaseExportFx();
               if (await ensureTiersRef.current(t.scale * 1.25, true, memoryBound)) await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
               firstTile = true;
-              res = await run(false);
+              /* 整體柔光類：網頁分塊算不對（光暈跨塊會斷），直接改走下面的整張存 */
+              res = rgSplit?.spatial ? null : await run(false);
             }
           }
           releaseExportFx();
