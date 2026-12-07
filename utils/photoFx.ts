@@ -1194,7 +1194,7 @@ function applyPhotoFxRaw(
     let optical=opticalInputs.get(out);
     if(!optical||optical.layer.lost){
       if(optical){optical.layer.dispose();releasePhotoFxSurface(optical.source);optical.source.width=optical.source.height=1;}
-      {const lc=opticalSurface();optical={key:'',source:document.createElement('canvas'),layer:new HalationLayer(lc),canvas:lc};}opticalInputs.set(out,optical);
+      {stabilityCrumb(`新建光學圖層 ${w}×${h}`,true);const lc=opticalSurface();optical={key:'',source:document.createElement('canvas'),layer:new HalationLayer(lc),canvas:lc};}opticalInputs.set(out,optical);
     }
     /* 色彩階段放在圖層自己的 GPU context：圖層把色彩結果當貼圖讀（見 surfaceColourImage）。
        不然每種色彩狀態把結果畫進 optical.source 一次 */

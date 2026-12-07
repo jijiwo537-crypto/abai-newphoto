@@ -24,8 +24,26 @@ export function stabilityBeatNow() { beatNow?.(); }
     最多每 300ms 立刻回報一次，其餘跟著每 5 秒的心跳 */
 /** 現在記著的最後動作（專業測試量記憶體時一起回報，不然那一下會把最後動作蓋掉） */
 export const lastStabilityCrumb = () => crumb;
+/* WebGL 環境計數（12/7：連按柔光時網頁程序被關掉、卻沒有任何記憶體報告。懷疑是短時間開關太多 WebGL 環境）：
+   足跡帶上「目前開著幾個／這次開啟後總共開過幾個」，閃退時看得出是不是環境暴增 */
+let glMade = 0, glLost = 0;
+const glSeen = new WeakSet<HTMLCanvasElement>();
+export const glContextStats = () => `GL ${glMade - glLost}/${glMade}`;
+function watchGlContexts() {
+  if (typeof HTMLCanvasElement === 'undefined') return;
+  const orig = HTMLCanvasElement.prototype.getContext as any;
+  (HTMLCanvasElement.prototype as any).getContext = function (this: HTMLCanvasElement, type: string, ...rest: any[]) {
+    const ctx = orig.call(this, type, ...rest);
+    if (ctx && /webgl/.test(type) && !glSeen.has(this)) {
+      glSeen.add(this); glMade++;
+      this.addEventListener('webglcontextlost', () => { glLost++; glSeen.delete(this); }, { once: true });
+    }
+    return ctx;
+  };
+}
 export function stabilityCrumb(s: string, urgent = false) {
-  const text = s.slice(0, 80), changed = text !== crumb;
+  if (urgent) s = `${s}（${glContextStats()}）`;
+  const text = s.slice(0, 96), changed = text !== crumb;
   crumb = text;
   const now = performance.now();
   /* urgent：閃退可能就在下一刻（例如開始配置大塊 GPU 記憶體），不等節流，立刻送給原生。
@@ -36,6 +54,7 @@ export function stabilityCrumb(s: string, urgent = false) {
 export function startStability(where: () => string) {
   if (started || !isNative()) return;
   started = true;
+  try { watchGlContexts(); } catch { /* 量不到就不量 */ }
   void api().then(p => {
     if (!p) return;
     p.hello().catch(() => {});

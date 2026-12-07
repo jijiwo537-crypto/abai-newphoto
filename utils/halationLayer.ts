@@ -1,3 +1,4 @@
+import {stabilityCrumb} from './stability';
 import {blurAlpha} from './alphaBoxBlur';
 import {highlightHistogram,selectHighlights} from './highlightSelection';
 import {composeFxScene,disposeFxScene,invalidateFxSurface,type FxScene} from './glEffects';
@@ -367,6 +368,7 @@ export class HalationLayer {
    * bins：調色後照片的亮度直方圖，由呼叫端用它已經有的資料提供（這裡不從畫布讀回）
    */
   renderSoft(ctx:CanvasRenderingContext2D,w:number,h:number,key:string,p:any,color:number[],bins?:Float64Array|null):HTMLCanvasElement|null {
+    stabilityCrumb(`柔光開始 ${w}×${h}${this.dims?'':'（首次）'}`,true);
     this.mixLayer=false;
     if(!this.init())return null;
     const gl=this.gl!,ratio=Math.min(1,800/Math.max(w,h)),mw=Math.max(1,Math.floor(w*ratio)),mh=Math.max(1,Math.floor(h*ratio)),count=mw*mh;
