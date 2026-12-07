@@ -275,10 +275,20 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         let gen = generation
         if !err.isEmpty { let e = err; DispatchQueue.main.async { [weak self] in self?.onError?(gen, e) } }
         else {
+            /* 12/7：「畫好了」改成畫面真的上屏才回報（drawable 的 presented handler），不是 GPU 算完就回報。
+               模擬器 CI 抓到：剛進工具時原生回報畫好、網頁就挖洞，但那一格還沒上屏 → 截圖（也就是使用者）看到一瞬間的空洞。
+               GPU 失敗照舊回報錯誤、不算畫好 */
+            let gpuFailed = Atomic()
             buffer.addCompletedHandler { [weak self] b in
-                let failed = b.status == .error ? "GPU：\(b.error.map { String(describing: $0) } ?? "不明")" : ""
-                DispatchQueue.main.async {
-                    if !failed.isEmpty { self?.onError?(gen, failed) } else if ready { self?.onDrawn?(gen) }
+                guard b.status == .error else { return }
+                gpuFailed.set()
+                let failed = "GPU：\(b.error.map { String(describing: $0) } ?? "不明")"
+                DispatchQueue.main.async { self?.onError?(gen, failed) }
+            }
+            if ready {
+                drawable.addPresentedHandler { [weak self] d in
+                    guard d.presentedTime > 0, !gpuFailed.isSet else { return }
+                    DispatchQueue.main.async { self?.onDrawn?(gen) }
                 }
             }
         }
@@ -420,4 +430,11 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             call.resolve()
         }
     }
+}
+
+/// 跨執行緒的一次性旗標（GPU 完成與上屏回呼在不同執行緒）
+private final class Atomic {
+    private let lock = NSLock(); private var on = false
+    func set() { lock.lock(); on = true; lock.unlock() }
+    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return on }
 }
