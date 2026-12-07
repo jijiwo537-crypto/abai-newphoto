@@ -405,3 +405,9 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
   - 「連按柔光」原生全開也在第 2 下被關；手機上**沒有任何記憶體（Jetsam）或當機報告**，可用記憶體近 3GB → 不像記憶體爆。
     已在足跡加「GL 開著數/總共開過」與柔光、光學圖層建立時間點（utils/stability.ts glContextStats），等實機結果。
   - 手機系統報告用 `xcrun devicectl device info files --device <UDID> --domain-type systemCrashLogs` 列（不用 sudo）。
+  - **12/7 傍晚確定：連按柔光被關掉的原因是「網頁程序當機」（WebKit 回報的原因代碼 3），不是記憶體**。
+    方法：Debug 版在 Capacitor 的 WebViewDelegationHandler 補 `_webView:webContentProcessDidTerminateWithReason:`（ios/App/App/WebTerminationReason.swift），
+    原因寫進穩定性紀錄「重新載入（原因：…）」。手機上找不到 WebContent 的當機報告（可能沒開分析分享）。
+  - 規律：幾乎只在 App 剛開的第 1 輪（著色器還沒編譯過）快速換特效時當；第 2、3 輪都過。網頁路線、原生路線都會。
+    原生全開＋柔光首次各步驟足跡（ef4ca00）那版 8 次全過，GPU 最高 270MB（當機時 450MB），原因未證實，懷疑是短時間大量首次編譯／配置。
+  - 下一步：在快速切換特效時把「第一次編譯新著色器／配置大貼圖」排隊、一格只做一件；或在進入特效面板時就預先編譯常用特效。
