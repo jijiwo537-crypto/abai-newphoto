@@ -448,8 +448,14 @@ enum ABAIImageCore {
 
     /// 網頁直接傳一張色彩表進來（size³ 個 RGBA Float32，base64）
     static func cube(base64: String, size: Int) -> Cube? {
-        guard let d = Data(base64Encoded: base64), d.count == size * size * size * 4 * MemoryLayout<Float>.size else { return nil }
-        return Cube(size: size, data: d)
+        guard size > 1, let d = Data(base64Encoded: base64) else { return nil }
+        let n = size * size * size * 4
+        if d.count == n * MemoryLayout<Float>.size { return Cube(size: size, data: d) }
+        /* 12/7：網頁也可能送 RGBA 位元組（小四倍），這裡換成 Float32；alpha 一律 1 */
+        guard d.count == n else { return nil }
+        var f = [Float](repeating: 1, count: n)
+        d.withUnsafeBytes { (p: UnsafeRawBufferPointer) in for i in 0..<n where i & 3 != 3 { f[i] = Float(p[i]) / 255 } }
+        return Cube(size: size, data: f.withUnsafeBufferPointer { Data(buffer: $0) })
     }
 
     /// 同上，但色彩表放在檔案裡（64³ 的表 base64 有 5MB 多，不適合整包塞進橋接）

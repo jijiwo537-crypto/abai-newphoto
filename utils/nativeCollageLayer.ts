@@ -19,7 +19,7 @@ import { supportsSceneColour } from './photoSceneColour';
 
 interface LayerApi {
   show(): Promise<void>;
-  update(o: { cells: LayerCell[]; generation: number; backs?: Back[]; cubes?: { key: string; size: number; fmt?: string; data: string }[];
+  update(o: { cells: LayerCell[]; generation: number; backs?: Back[]; cubes?: { key: string; size: number; data: string }[];
     spatial?: SpatialMsg; spatialOff?: boolean; view?: { l: number; t: number; r: number; b: number } }): Promise<void>;
   hide(): Promise<void>;
   addListener(ev: 'drawn', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
@@ -40,7 +40,10 @@ type CanvasCell = { path: string; l: number; t: number; r: number; b: number; ix
 /* 單張照片的濾鏡＋調節（P3 第二段）：烤成 33³ 色表（跟網頁照片同一份 bakePhotoFxLut）交給原生，原生從原圖畫時套上。
    只接「逐點的顏色」：特效（柔光、模糊、暗角…）、構圖、還沒下載好的濾鏡照舊由網頁畫那一格 */
 const CUBE_N = 33;
-const cubes = new Map<string, string>();   // 鍵 → base64（Float32 RGBA，紅色變化最快）
+const cubes = new Map<string, { n: number; data: string }>();   // 鍵 → 大小＋base64（RGBA 位元組，紅色變化最快；原生依長度認格式）
+/** 拖滑桿中先用 17 格的粗色表（算得快約 7 倍），放手那一格換回 33 格（12/7 實機：拖曝光每格做色表 10ms） */
+let coarseCube = false;
+export function setCoarseCube(on: boolean) { coarseCube = on; }
 /** 整體那一層（第三段：只有逐點顏色時）。簡易拼圖的整體設定只套在照片上（邊框、底色不變），
  *  所以照片的色表＝「自己的色表」之後再接「整體色表」，合成一張交給原生 */
 let globalFx: PhotoFx | null = null;
@@ -86,23 +89,24 @@ function cubeFor(fx: PhotoFx): string | null | undefined {
   if (photoOn && !supportsSceneColour(fx)) return null;         // 有特效：網頁畫
   if (photoOn && fx.lut && !getLoadedLut(fx.lut)) return null;  // 濾鏡還沒好：網頁畫（好了會重畫）
   if (globalOn && globalFx!.lut && !getLoadedLut(globalFx!.lut)) return null;
-  const key = JSON.stringify(photoOn ? fx : null) + '|' + JSON.stringify(globalOn ? globalFx : null);
+  const N = coarseCube ? 17 : CUBE_N;
+  const key = JSON.stringify(photoOn ? fx : null) + '|' + JSON.stringify(globalOn ? globalFx : null) + (N === CUBE_N ? '' : '|' + N);
   if (cubes.has(key)) return key;
   const t0 = performance.now();
-  const own = photoOn ? bakePhotoFxLut(fx, CUBE_N) : null;
-  const glob = globalOn ? bakePhotoFxLut(globalFx!, CUBE_N) : null;
+  const own = photoOn ? bakePhotoFxLut(fx, N) : null;
+  const glob = globalOn ? bakePhotoFxLut(globalFx!, N) : null;
   let tex: Uint8Array;
   if (own && glob) {
     // 先自己的、再整體的：在每個格點上把自己的結果再查一次整體色表
     tex = new Uint8Array(own.tex.length); const o = [0, 0, 0];
     for (let i = 0; i < own.tex.length; i += 4) { lookup(glob.tex, glob.size, own.tex[i], own.tex[i + 1], own.tex[i + 2], o); tex[i] = Math.round(o[0]); tex[i + 1] = Math.round(o[1]); tex[i + 2] = Math.round(o[2]); tex[i + 3] = 255; }
-  } else tex = (own || glob)?.tex ?? identityTex(CUBE_N);
-  const baked = { tex, size: CUBE_N };
+  } else tex = (own || glob)?.tex ?? identityTex(N);
+  const baked = { tex, size: N };
   /* 12/7：色表本來就是 0～255 整數，直接送 RGBA 位元組（原生換成浮點），比送 Float32 小四倍、結果完全一樣 */
   const bytes = baked.tex; let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   if (cubes.size > 24) cubes.delete(cubes.keys().next().value as string);
-  cubes.set(key, btoa(bin));
+  cubes.set(key, { n: N, data: btoa(bin) });
   (((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).layerBake ||= []).push(performance.now() - t0);
   return key;
 }
@@ -223,7 +227,7 @@ export function takeSeamRegion(ctx: CanvasRenderingContext2D, region: PhotoRegio
 export type ExportCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string; seam?: SeamInfo };
 let exportSink: { canvas: HTMLCanvasElement; cells: ExportCell[]; refused: string[] } | null = null;
 /** 開始收這一塊（canvas＝這一塊的畫布）。global＝整體設定（只有逐點顏色；照片色表接整體色表，跟預覽一樣只套照片） */
-export function beginExportCells(canvas: HTMLCanvasElement, global: PhotoFx | null = null) { exportSink = { canvas, cells: [], refused: [] }; globalFx = global; }
+export function beginExportCells(canvas: HTMLCanvasElement, global: PhotoFx | null = null) { exportSink = { canvas, cells: [], refused: [] }; globalFx = global; coarseCube = false; }
 /** 收完這一塊：格子（這一塊畫布的像素座標）＋網頁自己畫了的原因 */
 export function endExportCells(): { cells: ExportCell[]; refused: string[] } {
   const s = exportSink; exportSink = null;
@@ -231,7 +235,7 @@ export function endExportCells(): { cells: ExportCell[]; refused: string[] } {
 }
 /** 色表本身（base64，Float32 RGBA 33³）：原生拼塊時要 */
 export function exportCube(key: string): { key: string; size: number; data: string } | null {
-  const data = cubes.get(key); return data ? { key, size: CUBE_N, data } : null;
+  const c = cubes.get(key); return c ? { key, size: c.n, data: c.data } : null;
 }
 function takeExportCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto, crop: { sx: number; sy: number; sw: number; sh: number },
   dx: number, dy: number, dw: number, dh: number, clip?: number[]): boolean {
@@ -341,7 +345,7 @@ export class NativeCollageLayer {
     }));
     /* 原生還沒拿到的色表一起送（同一個色表只送一次） */
     const newCubes = [...new Set(cells.map(c => c.cube).filter((k): k is string => !!k && !this.sentCubes.has(k)))]
-      .map(key => ({ key, size: CUBE_N, fmt: 'u8', data: cubes.get(key) || '' })).filter(c => c.data);
+      .map(key => ({ key, size: cubes.get(key)?.n ?? CUBE_N, data: cubes.get(key)?.data || '' })).filter(c => c.data);
     for (const c of newCubes) this.sentCubes.add(c.key);
     /* 整體特效：整張拼圖的範圍換成畫面座標；工作複本只在內容（或整體顏色）變了才做、才送 */
     let spatial: SpatialMsg | undefined, spatialOff: boolean | undefined;
