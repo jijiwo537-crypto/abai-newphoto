@@ -66,7 +66,7 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func available(_ call: CAPPluginCall) {
         let hevc = AVAssetExportSession.allExportPresets().contains(AVAssetExportPresetHEVCHighestQuality)
-        call.resolve(["available": true, "hevc": hevc, "composition": MTLCreateSystemDefaultDevice() != nil, "repeatFrames": true, "compositionCycle": true])
+        call.resolve(["available": true, "hevc": hevc, "composition": MTLCreateSystemDefaultDevice() != nil, "repeatFrames": true, "compositionCycle": true, "compositionCycleStream": true])
     }
 
     @objc func begin(_ call: CAPPluginCall) {
@@ -248,6 +248,8 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         /// （第一版放記憶體上限 160MB，1080×1080、9.7 秒的呼吸動畫就超過，整次退回網頁）
         var cycle: [(URL, URL)] = []
         var cycleBytes = 0
+        /// 動畫總格數（12/7：邊交動畫格邊合成，先知道總數才能算第幾格影片用第幾格動畫；0＝舊做法，等全部交完）
+        var cycleTotal = 0
         static let cycleLimit = 1536 * 1024 * 1024
         lazy var cycleDir: URL = {
             let d = FileManager.default.temporaryDirectory.appendingPathComponent("abai-cycle-\(UUID().uuidString)", isDirectory: true)
@@ -289,7 +291,9 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         var fail = ""
         func render(at seconds: Double, index: Int = 0, into output: CVPixelBuffer) -> Bool {
             if !cycle.isEmpty {
-                let pair = cycle[index % cycle.count]
+                let total = cycleTotal > 0 ? cycleTotal : cycle.count, ci = index % total
+                guard ci < cycle.count else { fail = "第 \(index) 格的動畫畫面還沒到"; return false }
+                let pair = cycle[ci]
                 let ok: Bool = autoreleasepool {
                     guard let lz = try? Data(contentsOf: pair.0), let dz = try? Data(contentsOf: pair.1),
                           let low = try? (lz as NSData).decompressed(using: .lzfse) as Data,
@@ -394,7 +398,10 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
               lowURL.pathExtension == "abpx", highURL.pathExtension == "abpx" else { call.reject("動畫畫面無效"); return }
         queue.async {
             defer { try? FileManager.default.removeItem(at: lowURL); try? FileManager.default.removeItem(at: highURL) }
-            guard let job = self.jobs[id], let composition = job.composition, job.lastIndex < 0 else { call.reject("動畫畫面順序無效"); return }
+            guard let job = self.jobs[id], let composition = job.composition, job.lastIndex < composition.cycle.count else { call.reject("動畫畫面順序無效"); return }
+            /* 邊交邊合成（12/7）：第一次帶上總格數；已經開始合成的話一定要有總格數（不然取格會錯） */
+            if composition.cycle.isEmpty, let total = call.getInt("total"), total > 0 { composition.cycleTotal = total }
+            guard job.lastIndex < 0 || composition.cycleTotal > 0 else { call.reject("動畫畫面順序無效"); return }
             let w = job.width, h = job.height, bytes = w * h * 4   // 輸出尺寸（composition.width 是影片來源尺寸，12/7 CI「動畫畫面尺寸」）
             let expected = [UInt8(0x41), 0x42, 0x50, 0x58, UInt8(truncatingIfNeeded: w), UInt8(w >> 8), 0, 0,
                             UInt8(truncatingIfNeeded: h), UInt8(h >> 8), 0, 0, 0, 0, 0, 0]

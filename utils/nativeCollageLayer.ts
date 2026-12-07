@@ -20,7 +20,7 @@ import { supportsSceneColour } from './photoSceneColour';
 interface LayerApi {
   show(): Promise<void>;
   update(o: { cells: LayerCell[]; generation: number; backs?: Back[]; cubes?: { key: string; size: number; data: string }[];
-    spatial?: SpatialMsg; spatialOff?: boolean }): Promise<void>;
+    spatial?: SpatialMsg; spatialOff?: boolean; view?: { l: number; t: number; r: number; b: number } }): Promise<void>;
   hide(): Promise<void>;
   addListener(ev: 'drawn', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
   addListener(ev: 'drawError', cb: (d: { generation: number; error: string }) => void): Promise<{ remove(): void }>;
@@ -356,6 +356,16 @@ export class NativeCollageLayer {
       }
       this.spatialSent = true; diag.spatial = sp.work.length + ':' + spatial.fxKey.slice(0, 60);
     } else if (this.spatialSent) { spatialOff = true; this.spatialSent = false; diag.spatial = ''; }
+    /* 預覽框（12/7 放大時頂端露出預覽）：拼圖畫面本身與外層會裁切的容器交集，原生照片只畫在這裡面 */
+    let vl = rect.left, vt = rect.top, vr = rect.right, vb = rect.bottom;
+    for (let n: HTMLElement | null = this.stage() ?? canvas.parentElement; n && n !== document.body; n = n.parentElement) {
+      const cs = getComputedStyle(n);
+      if (n === this.stage() || cs.overflow !== 'visible' || cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {
+        const q = n.getBoundingClientRect(); vl = Math.max(vl, q.left); vt = Math.max(vt, q.top); vr = Math.min(vr, q.right); vb = Math.min(vb, q.bottom);
+      }
+    }
+    vl = Math.max(vl, 0); vt = Math.max(vt, 0); vr = Math.min(vr, window.innerWidth); vb = Math.min(vb, window.innerHeight);
+    const view = vr > vl && vb > vt ? { l: vl, t: vt, r: vr, b: vb } : { l: 0, t: 0, r: 0, b: 0 };
     const api = this.api, generation = ++this.gen; diag.sent++; diag.gen = generation;
     if (!this.shown) {
       this.shown = true;
@@ -376,9 +386,9 @@ export class NativeCollageLayer {
       /* 給專業測試看：讓出透明的每一層原本是什麼底色、送了哪些（外圍顏色對不上時用） */
       (window as { __abaiLayerBacks?: string }).__abaiLayerBacks = `${seen.join(' > ')}；送出 ${backs.length} 層`;
       if (el) this.restore = punchThrough(el, []);
-      void api.show().then(() => api.update({ cells, generation, backs, cubes: newCubes, spatial, spatialOff })).catch(() => this.hide());
+      void api.show().then(() => api.update({ cells, generation, backs, cubes: newCubes, spatial, spatialOff, view })).catch(() => this.hide());
       if (!this.raf) this.raf = requestAnimationFrame(this.follow);
-    } else void api.update({ cells, generation, cubes: newCubes, spatial, spatialOff }).catch(() => {});
+    } else void api.update({ cells, generation, cubes: newCubes, spatial, spatialOff, view }).catch(() => {});
   }
 
   async hide() {

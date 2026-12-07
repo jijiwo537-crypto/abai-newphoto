@@ -173,15 +173,29 @@ function pipeShown(out:HTMLCanvasElement){
   const r=effectInputs.get(out),o=opticalInputs.get(out);
   return out.isConnected||!!r?.surface.isConnected||!!o?.canvas?.isConnected;
 }
+/* 12/7 實機修正：以前整張照片的管線都收（releasePhotoFxSurface），存檔時預覽被成品頁蓋住、超過 3 秒 → 被收掉，
+   按「繼續編輯」回來時畫面還拿著那張已收掉的結果 → 局部白屏。現在只收「這張照片目前沒在用的那一套」：
+   最後一次結果是柔光類圖層畫的，就收一般特效那套；反過來收柔光類那套。正在提供畫面的那一套永遠不動 */
+const pipeKind=new WeakMap<HTMLCanvasElement,'optical'|'effect'>();
 function trimIdlePipes(keep:HTMLCanvasElement){
   if(glLiveContexts()<PIPE_LIVE_CAP)return;
   const now=performance.now();
-  const idle=pipeOuts.map(r=>r.deref()).filter((o):o is HTMLCanvasElement=>!!o&&o!==keep&&(effectInputs.has(o)||opticalInputs.has(o))&&now-(pipeUse.get(o)??0)>PIPE_IDLE_MS&&!pipeShown(o))
+  const idle=pipeOuts.map(r=>r.deref()).filter((o):o is HTMLCanvasElement=>!!o&&o!==keep&&pipeKind.has(o)&&now-(pipeUse.get(o)??0)>PIPE_IDLE_MS)
     .sort((a,b)=>(pipeUse.get(a)??0)-(pipeUse.get(b)??0));
   for(const o of idle){
     if(glLiveContexts()<PIPE_LIVE_CAP)break;
-    stabilityCrumb(`收掉閒置特效環境（${glLiveContexts()} 個開著）`,true);
-    releasePhotoFxSurface(o);
+    const kind=pipeKind.get(o);
+    if(kind==='optical'){
+      const r=effectInputs.get(o);
+      if(!r||r.surface.isConnected)continue;
+      stabilityCrumb(`收掉沒在用的一般特效環境（${glLiveContexts()} 個開著）`,true);
+      r.surface.remove();disposeFxSurface(r.surface);r.source.width=r.source.height=1;effectInputs.delete(o);
+    }else{
+      const op=opticalInputs.get(o);
+      if(!op||op.canvas?.isConnected)continue;
+      stabilityCrumb(`收掉沒在用的柔光類環境（${glLiveContexts()} 個開著）`,true);
+      op.layer.dispose();releasePhotoFxSurface(op.source);op.source.width=op.source.height=1;opticalInputs.delete(o);
+    }
   }
 }
 function inputRecord(out:HTMLCanvasElement):EffectInput{
@@ -1133,6 +1147,7 @@ export function applyPhotoFx(
 ): HTMLCanvasElement {
   if (opts?.out) touchPipe(opts.out);
   const r = applyPhotoFxRaw(source, w, h, fx, opts);
+  if (opts?.out) { const op = opticalInputs.get(opts.out); pipeKind.set(opts.out, op && op.canvas === r ? 'optical' : 'effect'); }
   if (!sourceHasAlpha(source)) return r;
   /* 結果在 GPU 上、而且沒有特效（只有濾鏡／調節）：顏色著色器本來就保留原圖的透明度
      （utils/lutGpu 寫的是 src.a），不必再抄一份 —— 抄 GPU 那張在 iPhone 上等於整張讀回，

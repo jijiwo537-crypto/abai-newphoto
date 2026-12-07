@@ -96,6 +96,9 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         "kernel vec4 abaiOptic(__sample b, __sample l, float s, float m) { vec3 r = m > 0.5 ? mix(b.rgb, l.rgb, s) : b.rgb + (vec3(1.0) - b.rgb) * l.rgb * s; return vec4(r, b.a); }")
     /// 網頁挖透明的那幾層原本的底色（外層先畫）：照片底下先補回來，畫面其他地方的顏色不會變
     var backs: [(rect: CGRect, color: CIColor)] = [] { didSet { setNeedsDisplay() } }
+    /// 預覽框在畫面上的範圍（CSS 點）。12/7 使用者回報：放大時 App 最頂端看得到預覽 —— 原生層鋪滿整個畫面、照片只照格子裁，
+    /// 放大後格子超出預覽框，從網頁透明的地方（頂端）露出來。照片一律再裁到預覽框裡；底色（backs）不受影響
+    var viewClip: CGRect? { didSet { if viewClip != oldValue { setNeedsDisplay() } } }
     /// 每張照片解好的版本（照片路徑 → 解到多大、影像）。只在需要更清楚時才重解
     private var decoded: [String: (side: Int, image: CIImage)] = [:]
     private var pending: Set<String> = []
@@ -199,7 +202,10 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         let sp = spatial
         var photos = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: CGRect(origin: .zero, size: ds))
         var clips: [CGRect] = []
-        func place(_ img: CIImage, _ clip: CGRect) {
+        let viewPx = viewClip.map { CGRect(x: $0.minX * k, y: ds.height - $0.maxY * k, width: $0.width * k, height: $0.height * k) }
+        func place(_ img: CIImage, _ whole: CGRect) {
+            let clip = viewPx.map { whole.intersection($0) } ?? whole
+            guard !clip.isNull, clip.width > 0, clip.height > 0 else { return }
             if sp != nil { photos = img.clampedToExtent().cropped(to: clip).composited(over: photos); clips.append(clip) }
             else { out = img.clampedToExtent().cropped(to: clip).composited(over: out) }
         }
@@ -363,11 +369,17 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             /* 網頁的 CSS 顏色是 sRGB（0～255）；半透明的照樣半透明疊（例如黑底上的白色 4%） */
             return (CGRect(x: l, y: t, width: r - l, height: b - t), CIColor(red: cr / 255, green: cg / 255, blue: cb / 255, alpha: ca, colorSpace: ABAIImageCore.sRGB) ?? CIColor(red: cr / 255, green: cg / 255, blue: cb / 255, alpha: ca))
         }
+        var viewClip: CGRect? = nil
+        if let vo = call.getObject("view") {
+            func d(_ k: String) -> CGFloat? { (vo[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
+            if let l = d("l"), let t = d("t"), let r = d("r"), let b = d("b"), r > l, b > t { viewClip = CGRect(x: l, y: t, width: r - l, height: b - t) }
+        }
         let spatialRaw = call.getObject("spatial")
         let spatialOff = call.getBool("spatialOff") ?? false
         DispatchQueue.main.async {
             guard let v = self.view else { call.resolve(); return }
             if let web = self.bridge?.webView, v.frame != web.frame { v.frame = web.frame }
+            v.viewClip = viewClip
             if spatialOff { v.spatial = nil; v.spatialPending = false; self.spatialKey = "" }
             else if let o = spatialRaw { self.takeSpatial(o, into: v) }
             if let b = backs { v.backs = b.map { (rect: $0.0, color: $0.1) } }

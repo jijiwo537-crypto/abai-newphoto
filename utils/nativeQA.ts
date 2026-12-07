@@ -665,7 +665,7 @@ async function scenarioPro(run: string) {
      驗「網頁程序被 iOS 關掉」在原生打開後是不是就沒了。跑完（寫出 ABAIQA-SUMMARY）就關回去 */
   const NAT_FLAGS = ['abaiNativeCollage', 'abaiNativeCollageGlobal', 'abaiNativeCollageSpatial', 'abaiNativeCollageSeam', 'abaiNativeEdit'];
   const natRun = /-nat\b/.test(run.split(':')[0]);
-  if (natRun) try { for (const k of NAT_FLAGS) localStorage.setItem(k, '1'); log('（這一輪原生路線全部打開）'); } catch { /* 無痕 */ }
+  if (natRun) try { for (const k of NAT_FLAGS) localStorage.setItem(k, '1'); localStorage.setItem('abaiqa:natSet', String(Date.now())); log('（這一輪原生路線全部打開）'); } catch { /* 無痕 */ }
   let st = proLoad();
   if (!st || st.run !== run) {
     st = { run, rounds, idx: 0, current: null, results: [], roundMem: {}, startMB: await memMB() };
@@ -1299,6 +1299,9 @@ async function scenarioPro(run: string) {
         const x = r.left + r.width * 0.5, y = r.top + r.height * 0.5, d0 = 30;
         const pe = (type: string, id: number, px: number, py: number) => cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: id, isPrimary: id === 21 }));
         const raf = () => new Promise<number>(res => requestAnimationFrame(res));
+        /* 12/7 使用者回報：放大時 App 最頂端看得到預覽（原生照片層沒裁到預覽框）。放大前後各截一次預覽框上方那一條，要一樣 */
+        const topBand = { getBoundingClientRect: () => ({ left: 0, top: 0, width: window.innerWidth, height: Math.max(8, Math.floor(r.top)) }) } as unknown as Element;
+        const topKey = `top-${Date.now() % 100000}`, topGrab = await heldGrab(`${topKey}-held`, topBand, true);
         pe('pointerdown', 21, x - d0, y); await raf(); pe('pointerdown', 22, x + d0, y); await raf();
         const pf: number[] = []; let pl = await raf();
         for (let i = 1; i <= 16; i++) { const d = d0 * (1 + (view.zoom - 1) * i / 16); pe('pointermove', 21, x - d, y); pe('pointermove', 22, x + d, y); const t = await raf(); pf.push(t - pl); pl = t; }
@@ -1309,6 +1312,7 @@ async function scenarioPro(run: string) {
         await sleep(95); const grabbed = await heldGrab(`${heldKey}-held`, st, true);
         const d = d0 * view.zoom; pe('pointerup', 22, x + d, y); pe('pointerup', 21, x - d, y); await sleep(2500);
         if (grabbed && await heldGrab(`${heldKey}-settled`, st, true)) { heldRuns++; if (!await heldDiff('兩指放大', heldKey, lines)) allOk = heldOk = false; }
+        if (topGrab && await heldGrab(`${topKey}-settled`, topBand, true) && !await heldDiff('放大後預覽框上方不能露出照片', topKey, lines)) allOk = false;
         const w1 = cv.parentElement!.getBoundingClientRect().width;
         lines.push(`（畫面放大 ${(w1 / Math.max(1, w0)).toFixed(1)} 倍）`);
         if (w1 < w0 * 1.5) { allOk = false; lines.push('✗ 沒有放大成功'); }
@@ -1422,7 +1426,7 @@ async function scenarioPro(run: string) {
   /* 使用者回報：創意拼圖對幾張照片調過濾鏡、調節後，單張按特效（前面幾個）時閃退重啟。
      照同樣的順序做一遍：每張都先點兩下（整張 → 單張）、套 F1、拖亮度；最後在一張上連按前 8 個特效。
      每一步記下可用記憶體；App 中途被系統收掉的話，這一項不會回報、Mac 腳本會記成網頁被重開。 */
-  const fxAfterTune = async (rapid = false): Promise<StepOut> => {
+  const fxAfterTune = async (rapid = false, saveCont = false): Promise<StepOut> => {
     const f = await photos(4); (window as any).__abaiQAFiles = () => f;
     const lines: string[] = [`開始時 ${glContextStats()}`];
     try {
@@ -1468,6 +1472,25 @@ async function scenarioPro(run: string) {
         lines.push(`${glContextStats()}；開最多環境的：${glContextSites()}`);
         const glOk = !/GL 1[6-9]|GL [2-9]\d/.test(glContextStats()); if (!glOk) lines.push('WebGL 環境頂到上限 ✗');
         return { ok: !!soft && !!none && cards.length >= 6 && lastOn && glOk, detail: `沒有閃退；${lines.join('；')}` };
+      }
+      if (saveCont) {
+        /* 12/7 使用者回報：存檔成功後按「繼續編輯」畫面局部白屏。存檔前、回來後各截一次拼圖畫面比對（要一樣）。
+           第 1 張套柔光、其他套濾鏡＋調節，存檔中特效環境可能被回收（photoFx trimIdlePipes），回來不能變白 */
+        const soft = cards.find(c => c.getAttribute('data-fx-card') === 'softLight'); if (soft) { click(soft); await sleep(2500); }
+        const tab = document.querySelector('[data-creative-tab="setting"]') as HTMLElement | null; if (tab) { click(tab); await sleep(2000); }
+        const stage = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!stage) return { ok: false, detail: '找不到畫面' };
+        const name = 'saveContinue';
+        const g1 = await heldGrab(`${name}-held`, stage, true);
+        const save = findButton(/^儲存$/); if (save) click(save);
+        const item = await waitFor(() => findButton(/儲存圖片/), 5000, '儲存圖片').catch(() => null); if (item) click(item);
+        const saved = await waitFor(() => findButton(/拼下一張/), 180000, '拼圖存檔完成').then(() => true, () => false);
+        lines.push(`存檔${saved ? '完成' : '沒完成 ✗'}，${glContextStats()}`);
+        await sleep(4000);
+        const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(3500); }
+        const stage2 = document.querySelector('[data-creative-stage]') as HTMLElement | null;
+        const g2 = !!stage2 && await heldGrab(`${name}-settled`, stage2, true);
+        const same = g1 && g2 ? await heldDiff('存檔前 vs 繼續編輯後', name, lines) : (lines.push('截圖失敗 ✗'), false);
+        return { ok: saved && !!cont && same, detail: `${lines.join('；')}` };
       }
       for (const c of cards) { crumb(`連按特效：按 ${c.getAttribute('data-fx-card') || '原圖'}`); click(c); await sleep(1800); lines.push(`${c.getAttribute('data-fx-card') || '原圖'}：可用 ${await memMB()}MB`); }
       lines.push(`${glContextStats()}；開最多環境的：${glContextSites()}`);
@@ -1984,6 +2007,7 @@ async function scenarioPro(run: string) {
       } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
       finally { const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); } await backHome(); await sleep(800); }
     }) },
+    { id: 'saveContinueCollage', name: '畫面：創意拼圖套特效、存檔後按「繼續編輯」，畫面跟存檔前一樣（使用者回報局部白屏）', run: () => fxAfterTune(false, true) },
     { id: 'fxAfterTuneCollageRapid', name: '穩定性：創意拼圖，四張各套濾鏡＋調節後，快速連按柔光（實機清單：連按柔光閃退）', run: () => fxAfterTune(true) },
     { id: 'deepEdit', name: '全面操作：修圖（每個分頁、每個工具、每個滑桿）', run: explore(enterTool(TOOL_ENTRY.edit), () => photos(1), 120, { flowName: '流暢度：修圖' }) },
     { id: 'deepBatch', name: '全面操作：批量修圖 3 張', run: explore(enterTool(TOOL_ENTRY.edit), () => photos(3, { mixed: true }), 80) },
@@ -2446,7 +2470,7 @@ async function scenarioPro(run: string) {
     }
     st.current = { id: step.id, name: step.name, round, at: Date.now() }; proSave(st);
     /* 原生全開模式：有些項目結束時會把自己用的開關關掉，每一項開始前重新打開 */
-    if (natRun) try { for (const k of NAT_FLAGS) localStorage.setItem(k, '1'); } catch { /* 無痕 */ }
+    if (natRun) try { for (const k of NAT_FLAGS) localStorage.setItem(k, '1'); localStorage.setItem('abaiqa:natSet', String(Date.now())); } catch { /* 無痕 */ }
     note(`開始：${step.name}（第 ${round} 輪）`);
     const retained = step.id === 'art' || step.id === 'batch20' ? canvasRetention(canvasSnapshot()) : null;
     let min = Infinity, alive = true, canvasPeak = 0, gpuPeak = 0, gpuPeakTop = '';
@@ -2498,7 +2522,7 @@ async function scenarioPro(run: string) {
   for (const r of st.results.filter(x => !x.ok)) stabilityLog(`專業測試總表 ❌ ${r.name}（第 ${r.round} 輪）：${r.detail}`.slice(0, 480));
   note(`專業測試結束：${st.results.length} 項，❌ ${bad.length} 項沒過（其中 💥 閃退 ${crashes.length} 次）；開始 ${st.startMB}MB → 結束 ${endMB}MB`);
   try { localStorage.removeItem(PRO_KEY); } catch { /* ignore */ }
-  if (natRun) try { for (const k of NAT_FLAGS) localStorage.removeItem(k); } catch { /* 無痕 */ }
+  if (natRun) try { for (const k of NAT_FLAGS) localStorage.removeItem(k); localStorage.removeItem('abaiqa:natSet'); } catch { /* 無痕 */ }
 }
 
 async function scenarioLayoutVideo() {

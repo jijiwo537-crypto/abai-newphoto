@@ -10,6 +10,9 @@ import { setupNativeShell } from './utils/native';
 import { installAlphaGuard } from './utils/alphaGuard';
 import { installVideoLengthGuard } from './utils/videoLengthGuard';
 import { installCanvasShadowSpace } from './utils/canvasShadowSpace';
+/* 專業測試（原生模式）中途被取消時，測試打開的原生開關會一直留著，使用者平常用就走到還在試驗的原生路線。
+   測試每做一項都會重設這個時間；超過 2 小時沒更新＝測試已經不在跑，開關收回 */
+try { const t = Number(localStorage.getItem('abaiqa:natSet') || 0); if (t && Date.now() - t > 2 * 3600_000) { for (const k of ['abaiNativeCollage', 'abaiNativeCollageGlobal', 'abaiNativeCollageSpatial', 'abaiNativeCollageSeam', 'abaiNativeEdit', 'abaiqa:natSet']) localStorage.removeItem(k); } } catch { /* 無痕 */ }
 
 
 const rootElement = document.getElementById('root');

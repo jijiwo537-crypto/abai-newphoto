@@ -4,9 +4,9 @@ import { nativePlugin, fileSrc, blobToBase64, nativePathOf } from './nativeBridg
 import { writeNativeFileFast, nativeImage, pixelsToNativeFile } from './nativeImage';
 
 interface VideoWriterApi {
-  available(): Promise<{ composition?: boolean; repeatFrames?: boolean; compositionCycle?: boolean }>;
+  available(): Promise<{ composition?: boolean; repeatFrames?: boolean; compositionCycle?: boolean; compositionCycleStream?: boolean }>;
   canComposeSDR(o: { source: string }): Promise<{ eligible: boolean }>;
-  appendCycle(o: { id: number; low: string; high: string }): Promise<{ count: number; bytes: number }>;
+  appendCycle(o: { id: number; low: string; high: string; total?: number }): Promise<{ count: number; bytes: number }>;
   prepareComposition(o: { id: number; source: string; sourceWidth: number; sourceHeight: number; references: string[]; legacyJPEG?: boolean }): Promise<void>;
   appendComposition(o: { id: number; index: number }): Promise<void>;
   begin(o: { width: number; height: number; fps: number; bitrate: number; codec: 'hevc' | 'h264'; rawAudit?: 'baseline' | 'jpeg' | 'repeat'; repeatPrevious?: boolean }): Promise<{ id: number }>;
@@ -291,36 +291,44 @@ export async function encodeNativeComposition(o: {
     if (o.aborted()) return null;
     id = (await within(p.begin({ width: W, height: H, fps: o.fps, bitrate: o.bitrate, codec: 'hevc', rawAudit: rawCompositionAudit('jpeg') }), 8000, '開始影片合成')).id;
     await within(p.prepareComposition({ id, source, sourceWidth: mid.w, sourceHeight: mid.h, references, legacyJPEG: o.legacyJPEG }), 30000, '準備影片合成');
-    /* 動畫：每一格動畫畫兩次（影片全黑、全白），交給原生壓縮存著；進度條前段算這一段 */
+    /* 動畫：每一格動畫畫兩次（影片全黑、全白），交給原生壓縮存著。
+       12/7：以前先把整段動畫（19 秒影片約 580 格 × 2 張）全部畫完才開始合成，第 0 格才發現對不上又退回網頁 → 白做好幾分鐘
+       （實機 377～607 秒）。原生支援的話改成「交一格動畫、合成一格」：第 0 格有問題一秒內就退回，總時間也不會多 */
     let cycleInfo = '';
-    if (o.cycle) {
-      const ends = [videoReferenceFrame(vw, vh, 'black'), videoReferenceFrame(vw, vh, 'white')];
-      let bytes = 0;
-      try {
+    const stream = !!o.cycle && !!avail.compositionCycleStream;
+    const ends = o.cycle ? [videoReferenceFrame(vw, vh, 'black'), videoReferenceFrame(vw, vh, 'white')] : [];
+    let bytes = 0;
+    const cycleFrame = async (i: number) => {
+      const pair: string[] = [];
+      for (let k = 0; k < 2; k++) {
+        setVideoFrameOverride(o.video, { tok: 3_100_000_000 + i * 2 + k, src: ends[k], w: vw, h: vh });
+        try { o.cycle!.render(i); } finally { setVideoFrameOverride(o.video, null); }
+        if (o.canvas.width !== W || o.canvas.height !== H) throw new Error('動畫畫面尺寸變更');
+        const rgba = o.canvas.getContext('2d')!.getImageData(0, 0, W, H, { colorSpace: 'srgb' }).data;
+        const path = await pixelsToNativeFile(rgba, W, H);
+        if (!path) throw new Error('動畫畫面有透明像素或無法寫入');
+        pair.push(path);
+      }
+      bytes = (await within(p.appendCycle({ id: id!, low: pair[0], high: pair[1], ...(stream && i === 0 ? { total: o.cycle!.frames } : {}) }), 15000, '動畫畫面')).bytes;
+    };
+    try {
+      if (o.cycle && !stream) {
         for (let i = 0; i < o.cycle.frames; i++) {
           if (o.aborted()) return null;
-          const pair: string[] = [];
-          for (let k = 0; k < 2; k++) {
-            setVideoFrameOverride(o.video, { tok: 3_100_000_000 + i * 2 + k, src: ends[k], w: vw, h: vh });
-            try { o.cycle.render(i); } finally { setVideoFrameOverride(o.video, null); }
-            if (o.canvas.width !== W || o.canvas.height !== H) return reject('動畫畫面尺寸變更');
-            const rgba = o.canvas.getContext('2d')!.getImageData(0, 0, W, H, { colorSpace: 'srgb' }).data;
-            const path = await pixelsToNativeFile(rgba, W, H);
-            if (!path) return reject('動畫畫面有透明像素或無法寫入');
-            pair.push(path);
-          }
-          bytes = (await within(p.appendCycle({ id, low: pair[0], high: pair[1] }), 15000, '動畫畫面')).bytes;
+          await cycleFrame(i);
           o.onProgress(0.5 * (i + 1) / o.cycle.frames);
         }
-      } finally { for (const c of ends) c.width = c.height = 1; }
-      cycleInfo = `；動畫 ${o.cycle.frames} 格（壓縮後 ${(bytes / 1048576).toFixed(0)}MB）`;
-    }
-    const base = o.cycle ? 0.5 : 0;
-    for (let index = 0; index < o.frames; index++) {
-      if (o.aborted()) return null;
-      await within(p.appendComposition({ id, index }), 15000, '合成畫面');
-      o.onProgress(base + (1 - base) * (index + 1) / o.frames);
-    }
+      }
+      if (o.cycle) cycleInfo = `；動畫 ${o.cycle.frames} 格${stream ? '（邊畫邊合成）' : ''}`;
+      const base = o.cycle && !stream ? 0.5 : 0;
+      for (let index = 0; index < o.frames; index++) {
+        if (o.aborted()) return null;
+        if (stream && index < o.cycle!.frames) await cycleFrame(index);
+        await within(p.appendComposition({ id, index }), 15000, '合成畫面');
+        o.onProgress(base + (1 - base) * (index + 1) / o.frames);
+      }
+    } finally { for (const c of ends) c.width = c.height = 1; }
+    if (o.cycle) cycleInfo += `（壓縮後 ${(bytes / 1048576).toFixed(0)}MB）`;
     const result = await within(p.finish({ id, audio: [source] }), 180000, '完成影片');
     id = undefined;
     await keepCompositionAudit(result.path, 'native').catch(() => {});
