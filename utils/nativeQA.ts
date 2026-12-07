@@ -1726,8 +1726,9 @@ async function scenarioPro(run: string) {
           const n0 = lines.length;
           /* 12/7 CI：剛進工具的第一組（一般大小）原生已回報畫好、截圖卻還是全空（模擬器剛存完大檔很忙，畫面晚好幾格才上屏）。
              沒過就等 3 秒、再等原生畫好、重截一次；兩次都沒過才算。紀錄會寫「重截過」 */
-          let retried = false;
-          if (!await heldDiff(`${label}：網頁 vs 原生`, key, [])) {
+          let retried = false; const first: string[] = [];
+          const firstOk = await heldDiff(`${label}：網頁 vs 原生`, key, first);
+          if (!firstOk) {
             /* 比對完截圖就被收掉了：網頁那張、原生那張都要重截 */
             retried = true; setFlag(false); repaint(); await sleep(/柔光|光暈/.test(label) ? 7000 : 2000);
             await heldGrab(`${key}-held`, st, true);
@@ -1736,7 +1737,8 @@ async function scenarioPro(run: string) {
             await sleep(1000); await heldGrab(`${key}-settled`, st, true);
           }
           if (retried) lines.push(`（${label}：第一次截圖沒過，重截過）`);
-          if (!await heldDiff(`${label}：網頁 vs 原生`, key, lines)) { if (infoOnly) lines.push(`（${label}：只記錄不判定 —— 這個情況模擬器網頁參考圖本身不對）`); else ok = false; lines.push(`底色：${(window as any).__abaiLayerBacks ?? '（沒記到）'}；狀態：${JSON.stringify((window as any).__abaiLayerState ?? null)}；網頁那張的整體層：${webState}`); }
+          if (!retried) lines.push(...first);
+          if (retried ? !await heldDiff(`${label}：網頁 vs 原生`, key, lines) : !firstOk) { if (infoOnly) lines.push(`（${label}：只記錄不判定 —— 這個情況模擬器網頁參考圖本身不對）`); else ok = false; lines.push(`底色：${(window as any).__abaiLayerBacks ?? '（沒記到）'}；狀態：${JSON.stringify((window as any).__abaiLayerState ?? null)}；網頁那張的整體層：${webState}`); }
           /* 每比完一組就先寫進紀錄：後面那組萬一網頁程序被關，前面的結果還在（12/6 實機整項閃退、一組結果都沒留下） */
           note(`原生照片層 ${lines.slice(n0).join('；')}`);
         };

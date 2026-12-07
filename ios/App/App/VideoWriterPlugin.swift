@@ -392,13 +392,15 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         queue.async {
             defer { try? FileManager.default.removeItem(at: lowURL); try? FileManager.default.removeItem(at: highURL) }
             guard let job = self.jobs[id], let composition = job.composition, job.lastIndex < 0 else { call.reject("動畫畫面順序無效"); return }
-            let w = composition.width, h = composition.height, bytes = w * h * 4
+            let w = job.width, h = job.height, bytes = w * h * 4   // 輸出尺寸（composition.width 是影片來源尺寸，12/7 CI「動畫畫面尺寸」）
             let expected = [UInt8(0x41), 0x42, 0x50, 0x58, UInt8(truncatingIfNeeded: w), UInt8(w >> 8), 0, 0,
                             UInt8(truncatingIfNeeded: h), UInt8(h >> 8), 0, 0, 0, 0, 0, 0]
             var packed: [Data] = []
             let ok: Bool = autoreleasepool {
                 guard let lo = try? Data(contentsOf: lowURL, options: .mappedIfSafe), var hi = try? Data(contentsOf: highURL),
-                      lo.count == bytes + 16, hi.count == bytes + 16, Array(lo.suffix(16)) == expected, Array(hi.suffix(16)) == expected else { return false }
+                      lo.count == bytes + 16, hi.count == bytes + 16,
+                      /* 只比前 12 位元組（標記＋寬＋高）：第 13 位元組是「有沒有透明」，網頁畫的格子可能標成有（12/7 CI「動畫畫面尺寸」） */
+                      Array(lo.suffix(16).prefix(12)) == Array(expected.prefix(12)), Array(hi.suffix(16).prefix(12)) == Array(expected.prefix(12)) else { return false }
                 let low = Data(lo.prefix(bytes)); hi = Data(hi.prefix(bytes)); Composition.xor(&hi, low)
                 guard let a = try? (low as NSData).compressed(using: .lzfse) as Data, let b = try? (hi as NSData).compressed(using: .lzfse) as Data else { return false }
                 packed = [a, b]; return true
