@@ -39,7 +39,8 @@ case "$ROUNDS" in ''|*[!0-9]*) ROUNDS=1 ;; esac
 BUNDLE=com.abai.photo
 STAMP="$(date +%Y%m%d-%H%M)"
 OUT="$HOME/Desktop/ABAI測試報告-$STAMP"
-RUN="pro-$ROUNDS-$(date +%s)"
+# 只跑某幾項（ABAI_ONLY＝項目代號，逗號分隔）、原生路線全開（ABAI_NAT=1）：Claude 在實機上找問題、驗修正用
+RUN="pro-$ROUNDS-$(date +%s)${ABAI_NAT:+-nat}${ABAI_ONLY:+:$ABAI_ONLY}"
 mkdir -p "$OUT"
 exec > >(tee "$OUT/過程.txt") 2>&1
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.abai-node/bin:$PATH"
@@ -152,6 +153,7 @@ while :; do
 done
 
 # ── 4. 草稿實測：編輯到一半把 App 砍掉，再開回來 ──────────────────────────────
+if [ -n "${ABAI_ONLY:-}" ]; then say "（只跑指定項目：略過草稿實測）"; else
 say "草稿實測：批量編輯 3 張、調到一半直接把 App 砍掉…"
 DBASE=$(lines "$OUT/abaiqa.log")
 launch draftprep || true
@@ -162,6 +164,7 @@ if tail -n +"$(( DBASE + 1 ))" "$OUT/abaiqa.log" | grep -q 'draftprep ready'; th
   for _ in $(seq 1 18); do sleep 10; pull abaiqa.log "$OUT/abaiqa.log"; tail -n +"$(( DBASE + 1 ))" "$OUT/abaiqa.log" | grep -qE '"scenario":"draft"|FAILED draftcheck' && break; done
 else
   say "❌ 草稿實測的準備步驟沒有完成"
+fi
 fi
 
 # ── 5. 收集：穩定性紀錄、閃退報告 ────────────────────────────────────────────

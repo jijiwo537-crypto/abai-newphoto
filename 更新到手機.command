@@ -67,6 +67,11 @@ fi
 STAGE='下載 GitHub 最新版本'
 git -C "$REPO" fetch --quiet origin "$BRANCH"
 SHA="$(git -C "$REPO" rev-parse "origin/$BRANCH")"
+# 找是哪一版開始壞的（Claude 在實機上逐版比對用）：ABAI_SHA＝main 上的某一個舊版本
+if [ -n "${ABAI_SHA:-}" ]; then
+  git -C "$REPO" merge-base --is-ancestor "$ABAI_SHA" "origin/$BRANCH" || { echo "ABAI_SHA 不是 main 上的版本"; false; }
+  SHA="$(git -C "$REPO" rev-parse "$ABAI_SHA")"
+fi
 TEMP="$(mktemp -d /tmp/abai-phone.XXXXXX)"
 WORK="$TEMP/source"
 git -C "$REPO" worktree add --detach "$WORK" "$SHA"
