@@ -1343,7 +1343,7 @@ async function scenarioPro(run: string) {
         const b = buttons().find(x => (x.textContent || '').includes(name)); if (!b) { lines.push(`✗ 找不到「${name}」`); allOk = false; continue; }
         click(b); await sleep(700);
         const sl = visibleSliders()[0]; if (!sl) { lines.push(`✗ 「${name}」沒有滑桿`); allOk = false; continue; }
-        const q = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] as number[] }); const f0 = q.frames, b0 = q.bakes.length, m0 = (q.main || []).length, w0 = (q.work || []).length;
+        const q = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] as number[] }); const lb0 = (q.layerBake || []).length, ls0 = (q.layerSend || []).length, ld0 = (q.layerDraw || []).length; const f0 = q.frames, b0 = q.bakes.length, m0 = (q.main || []).length, w0 = (q.work || []).length;
         const gs = ((globalThis as any).__globalCompStats ||= { render: [] as number[], fx: [] as number[] }); gs.liveRender ||= []; gs.liveFx ||= [];
         const r0 = gs.render.length, x0 = gs.fx.length, lr0 = gs.liveRender.length, lf0 = gs.liveFx.length;
         const rf = ((globalThis as any).__regionFxStats ||= [] as any[]); const rf0 = rf.length;
@@ -1386,6 +1386,9 @@ async function scenarioPro(run: string) {
           const report = (values?: number[]) => values?.map(ms => ms.toFixed(0)).join('/') || '-';
           lines.push(`（${name}：首格等待色表／提交 ${report(audit.workerFirst)}ms；首個常駐格的 GPU 初始化／來源／色表／著色／照片管線建立／接上圖層／呈現 ${report(audit.residentFirst)}ms）`);
         }
+        { const pick = (a: number[] | undefined, n: number) => (a || []).slice(n); const lb = pick(q.layerBake, lb0), ls = pick(q.layerSend, ls0), ld = pick(q.layerDraw, ld0);
+          const mxx = (a: number[]) => a.length ? Math.max(...a).toFixed(0) : '-';
+          if (ld.length) lines.push(`（${name}：原生層每格 網頁畫 ${ld.length} 次 中位 ${med(ld)}／最慢 ${mxx(ld)}ms（含做色表 ${lb.length} 次 中位 ${med(lb)}／最慢 ${mxx(lb)}ms、送原生 中位 ${med(ls)}／最慢 ${mxx(ls)}ms））`); }
         const bakeMed = bakes.length ? bakes[Math.floor(bakes.length / 2)].toFixed(0) : '-';
         const missed = cadence.frames.filter(ms => ms >= 25).length;
         const mean = cadence.frames.reduce((sum, ms) => sum + ms, 0) / cadence.frames.length;

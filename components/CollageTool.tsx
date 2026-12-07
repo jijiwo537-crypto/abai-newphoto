@@ -6749,8 +6749,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
            不然它以為蓋著的那層還在、畫面其實沒有整體顏色（模擬器 12/6：切回網頁後平均差 40） */
         colourShownKey.current = ''; mainUnderKey.current = ''; globalLast.current = null;
         if (targetCanvas === canvasRef.current) ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).frames++;
+        const tr = performance.now();
         try { return gfx ? renderSceneUnderGlobal(targetCanvas, renderScale, previewCapture) : renderScene(targetCanvas, renderScale, previewCapture); }
-        finally { layer.end(targetCanvas); }
+        finally { layer.end(targetCanvas); (((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).layerDraw ||= []).push(performance.now() - tr); }
       }
     }
     if (!gfx || !imageState || !region) return renderScene(targetCanvas, renderScale, previewCapture);

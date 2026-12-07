@@ -88,6 +88,7 @@ function cubeFor(fx: PhotoFx): string | null | undefined {
   if (globalOn && globalFx!.lut && !getLoadedLut(globalFx!.lut)) return null;
   const key = JSON.stringify(photoOn ? fx : null) + '|' + JSON.stringify(globalOn ? globalFx : null);
   if (cubes.has(key)) return key;
+  const t0 = performance.now();
   const own = photoOn ? bakePhotoFxLut(fx, CUBE_N) : null;
   const glob = globalOn ? bakePhotoFxLut(globalFx!, CUBE_N) : null;
   let tex: Uint8Array;
@@ -102,6 +103,7 @@ function cubeFor(fx: PhotoFx): string | null | undefined {
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   if (cubes.size > 24) cubes.delete(cubes.keys().next().value as string);
   cubes.set(key, btoa(bin));
+  (((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).layerBake ||= []).push(performance.now() - t0);
   return key;
 }
 
@@ -322,7 +324,9 @@ export class NativeCollageLayer {
   end(canvas: HTMLCanvasElement) {
     const s = sink; sink = null;
     if (!s || s.canvas !== canvas || !this.api) return;
+    const t0 = performance.now();
     this.send(canvas, s.cells);
+    (((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).layerSend ||= []).push(performance.now() - t0);
   }
 
   private send(canvas: HTMLCanvasElement, canvasCells: CanvasCell[]) {
