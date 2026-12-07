@@ -386,3 +386,16 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 12/7 第三步第一批（開關 `abaiNativeEdit='1'`，預設關）：`utils/nativeEditPreview.ts`＋ImageEditor 的 `useNativeEditPreview`。
   純顏色（filter/adjust 分頁、沒放大、不在拖、非 RAW、沒構圖、沒空間類效果）停手 250ms → processPixels 烤 33³ 色表 → NativePreview.show(path, rect, cube, seq)；
   原生 drawable 上屏回報 `drawn{seq}` 才挖洞。測試 `nativeEditPreview`（原圖／F3／F3＋調節／拖滑桿按著 vs 放手）。
+
+### 12/7 下午：使用者的 Mac＋實機已接上（重要）
+- 這個雲端對話已連上使用者 MacBookAir 的 `~/Developer/abai-newphoto`（Bash／Read 加 `_host: macbookair`）。Mac 上那份是使用者自己的複本，不會自動同步：要搬新版用 git（fetch → 給使用者看編號與改動 → `git merge --ff-only <sha>`）。使用者已授權「評估過沒問題就照做」。
+- 實機測試：從**桌面捷徑** `~/Desktop/ABAI專業測試.command` 啟動（它帶入開發團隊 ID；直接跑專案裡那支會因找不到團隊 ID 失敗）。只執行、不修改桌面捷徑。報告在 `~/Desktop/ABAI測試報告-日期/`。
+- Mac 背景任務不會通知這個對話，要自己用 Read 看輸出檔。
+- 使用者要求：雲端 CI 在跑時，自己找能同時做的事（例如同時跑實機），不要讓使用者提醒。
+- CI 測試截圖（qa-held）在雲端下載不到（Azure blob 被擋），在 Mac 上用 `gh api .../artifacts/<id>/zip` 下載；Mac 沒有 PIL，用 swift 腳本比對（範例 /tmp/abai-ci5/diff.swift）。
+
+### 12/7 下午查到的結論
+- 動畫影片原生合成：洞會呼吸變大，第 0 秒參考圖沒露出的地方沒有對應。**不能用一次式推**（畫面可能有第二份影片，例如旁邊色塊的洞裡）。改成參考圖的洞放大 1.6 倍、不動（CollageTool renderReference），一次式已停用（ABAIVideoCompositor fitAffine usable=false，只留診斷）。
+- 單張柔光（照片自己的特效）網頁 vs 原生差在每格下緣：網頁在拼好的整張上算（scene 模式，光會越過格子邊），原生每張各自算。這條原生路線預設關（abaiNativeCollageSpatial），改成整張上算前測試只記錄。
+- 放大 3 倍時網頁參考圖本身較糊（沒特效也差 7.2，一般大小 3.8），放大的比對只記錄，判定看一般大小。
+- 整體柔光存檔沒走原生：一直是「沒用分塊」，已加確切原因（倍率、尺寸或錯誤訊息），等 CI 看。
