@@ -2494,7 +2494,14 @@ async function scenarioPro(run: string) {
     } })();
     const t0 = Date.now();
     let r: StepOut;
+    /* 12/8 使用者回報：連點濾鏡時 App 頂部變白、一直閃。每一項都監看畫面頂部那一條（狀態列＋頂欄），變白就不算過 */
+    const ww = await nativePlugin<{ whiteWatch(o: { on: boolean; h?: number }): Promise<{ samples: number; white: number; firstAt: number; maxLuma: number; transparentWhite: number }> }>('ABAIQA').catch(() => null);
+    try { await ww?.whiteWatch({ on: true, h: 60 }); } catch { /* 舊版沒有這個功能 */ }
     try { r = await step.run(); } catch (e: any) { r = { ok: false, detail: `失敗：${String(e?.message ?? e)}` }; }
+    try {
+      const w = await ww?.whiteWatch({ on: false });
+      if (w && w.white > 0) r = { ...r, ok: false, detail: `${r.detail}；✗ 畫面頂部變白 ${w.white}/${w.samples} 次（第一次在 ${(w.firstAt / 1000).toFixed(1)} 秒，其中網頁透明時 ${w.transparentWhite} 次）` };
+    } catch { /* 舊版沒有這個功能 */ }
     alive = false;
     const res: ProResult = { round, id: step.id, name: step.name, ok: r.ok, ...(r.skipped ? { skipped: true } : {}), sec: Math.round((Date.now() - t0) / 1000), minMB: Number.isFinite(min) ? min : undefined, canvasMB: canvasPeak, canvasAfterMB: canvasMB(), detail: r.detail };
     const gpuAfter = gpuTraceMB();

@@ -19,6 +19,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "ABAIQA"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "whiteWatch", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "scenario", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "log", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "makePhoto", returnType: CAPPluginReturnPromise),
@@ -194,6 +195,47 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
        screenGrab({key, x, y, w, h}) 把整個視窗（網頁＋底下的原生 Metal 預覽層，跟眼睛看到的一樣）截下指定範圍，
        縮到長邊 ≤360 存成 RGBA；screenDiff({a, b, name}) 比兩張：平均差、8×8 區塊平均差的最大值與 p99，並存兩張 PNG 到 Documents/qa-held。 */
     private static var grabs: [String: (w: Int, h: Int, px: [UInt8])] = [:]
+
+    /* 12/8：白屏監看。on=true 開始：每 50ms 截一次畫面頂部那一條（狀態列＋頂欄，h 點高），平均亮度 > 200 算「變白」；
+       on=false 結束並回報 {samples, white, firstAt(ms), maxLuma, transparent(當下網頁是否透明)} */
+    private static var watchTimer: Timer?
+    private static var watch = (samples: 0, white: 0, firstAt: -1, maxLuma: 0, transparentWhite: 0, started: Date())
+    @objc func whiteWatch(_ call: CAPPluginCall) {
+        let on = call.getBool("on") ?? false, h = CGFloat(call.getDouble("h") ?? 60)
+        DispatchQueue.main.async {
+            Self.watchTimer?.invalidate(); Self.watchTimer = nil
+            if !on {
+                let w = Self.watch
+                call.resolve(["samples": w.samples, "white": w.white, "firstAt": w.firstAt, "maxLuma": w.maxLuma, "transparentWhite": w.transparentWhite]); return
+            }
+            Self.watch = (0, 0, -1, 0, 0, Date())
+            Self.watchTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+                guard let web = self?.bridge?.webView, let win = web.window else { return }
+                let r = CGRect(x: 0, y: 0, width: win.bounds.width, height: h)
+                let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 0.25
+                let img = UIGraphicsImageRenderer(bounds: r, format: fmt).image { _ in win.drawHierarchy(in: win.bounds, afterScreenUpdates: false) }
+                guard let cg = img.cgImage, let data = cg.dataProvider?.data, let p = CFDataGetBytePtr(data) else { return }
+                let n = CFDataGetLength(data) / 4; var sum = 0
+                for i in 0..<n { sum += (Int(p[i*4]) + Int(p[i*4+1]) + Int(p[i*4+2])) / 3 }
+                let luma = n > 0 ? sum / n : 0
+                Self.watch.samples += 1; Self.watch.maxLuma = max(Self.watch.maxLuma, luma)
+                if luma > 200 {
+                    Self.watch.white += 1
+                    if !web.isOpaque { Self.watch.transparentWhite += 1 }
+                    if Self.watch.firstAt < 0 {
+                        Self.watch.firstAt = Int(Date().timeIntervalSince(Self.watch.started) * 1000)
+                        /* 第一次變白：整個畫面存一張（Documents/qa-held/white-時間.png），之後從手機抓回來看是哪裡白 */
+                        let full = UIGraphicsImageRenderer(bounds: win.bounds).image { _ in win.drawHierarchy(in: win.bounds, afterScreenUpdates: false) }
+                        if let png = full.pngData(), let doc = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                            let dir = doc.appendingPathComponent("qa-held"); try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                            try? png.write(to: dir.appendingPathComponent("white-\(Int(Date().timeIntervalSince1970)).png"))
+                        }
+                    }
+                }
+            }
+            call.resolve()
+        }
+    }
 
     @objc func screenGrab(_ call: CAPPluginCall) {
         guard let key = call.getString("key") else { call.reject("缺 key"); return }

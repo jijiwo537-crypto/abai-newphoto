@@ -210,6 +210,10 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         web.isOpaque = !on
         web.backgroundColor = on ? .clear : .black
         web.scrollView.backgroundColor = on ? .clear : .black
+        /* 12/8：網頁透明時，沒被原生畫面蓋到的地方（狀態列那一條、邊緣）會露出後面那層的底色；
+           iOS 預設是白色 → 連點濾鏡時原生層一開一關，App 頂部白色閃爍。後面那層和整個視窗一律黑色 */
+        web.superview?.backgroundColor = .black
+        web.window?.backgroundColor = .black
     }
 
     private func apply(_ call: CAPPluginCall, web: WKWebView) {
