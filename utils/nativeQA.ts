@@ -1040,6 +1040,27 @@ async function scenarioPro(run: string) {
      全程監聽程式錯誤（js error、未處理的 promise）：出現任何一個就算失敗，並寫出是點了哪一個之後出現的。
      不點的：儲存、返回、刪除、分享、取消這類會離開或破壞流程的按鈕 */
   const SKIP = /儲存|返回|主頁|home|刪除|delete|完成|取消|分享|share|匯出選項|more_horiz|chevron_left|arrow_back|undo|redo|登入|設定|close|關閉|放棄|相簿|匯入|替換|拍照|相機/i;
+  /* 12/8 使用者回報：很多工具存檔後按「繼續編輯」，回到編輯頁畫面變得很奇怪。
+     每個工具：進去等畫好 → 整個畫面截一張 → 儲存 → 按「繼續編輯」→ 等畫面穩定再截一張，兩張要一樣 */
+  const saveContinue = (tool: string, n: number) => async (): Promise<StepOut> => {
+    const f = await photos(n); (window as any).__abaiQAFiles = () => f;
+    const lines: string[] = [];
+    try {
+      enterTool(TOOL_ENTRY[tool])(); await settle(); await sleep(3500);
+      const whole = document.body, key = `cont-${tool}-${Date.now() % 100000}`;
+      if (!await heldGrab(`${key}-held`, whole, true)) return { ok: false, detail: '截不到畫面' };
+      const save = await waitFor(() => findButton(/^\s*儲存\s*$|^儲存$/), 15000, '儲存按鈕').catch(() => null);
+      if (!save) return { ok: false, detail: '找不到儲存按鈕' };
+      click(save);
+      const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
+      const cont = await waitFor(() => findButton(/繼續編輯/), 180000, '存檔完成').catch(() => null);
+      if (!cont) return { ok: false, detail: '存檔沒完成（等不到「繼續編輯」）' };
+      await sleep(1500); click(cont); await sleep(3500);
+      await heldGrab(`${key}-settled`, whole, true);
+      const ok = await heldDiff('存檔前 vs 繼續編輯回來（整個畫面）', key, lines);
+      return { ok, detail: lines.join('；') };
+    } finally { await backHome(); }
+  };
   const explore = (enter: (f: File[]) => void, files: () => Promise<File[]>, maxActions = 90, opt: { flowName?: string; stage?: string; layoutProfile?: boolean } = {}) => async (): Promise<StepOut> => {
     const flows: { name: string; f: Fluency }[] = [];
     const f = await files(); (window as any).__abaiQAFiles = () => f;
@@ -2017,6 +2038,13 @@ async function scenarioPro(run: string) {
       } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
       finally { const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); } await backHome(); await sleep(800); }
     }) },
+    { id: 'saveContinueEdit', name: '畫面：修圖存檔後按「繼續編輯」，整個畫面跟存檔前一樣', run: saveContinue('edit', 1) },
+    { id: 'saveContinueLayout', name: '畫面：跨頁拼圖存檔後按「繼續編輯」，整個畫面跟存檔前一樣', run: saveContinue('layout', 3) },
+    { id: 'saveContinueCreative', name: '畫面：創意拼圖存檔後按「繼續編輯」，整個畫面跟存檔前一樣', run: saveContinue('collage', 3) },
+    { id: 'saveContinueBeauty', name: '畫面：美顏存檔後按「繼續編輯」，整個畫面跟存檔前一樣', run: saveContinue('beauty', 1) },
+    { id: 'saveContinueMatch', name: '畫面：仿色存檔後按「繼續編輯」，整個畫面跟存檔前一樣', run: saveContinue('match', 2) },
+    { id: 'saveContinueArt', name: '畫面：藝術效果存檔後按「繼續編輯」，整個畫面跟存檔前一樣', run: saveContinue('art', 1) },
+    { id: 'saveContinueDot', name: '畫面：點陣文字存檔後按「繼續編輯」，整個畫面跟存檔前一樣', run: saveContinue('dot', 1) },
     { id: 'saveContinueCollage', name: '畫面：創意拼圖套特效、存檔後按「繼續編輯」，畫面跟存檔前一樣（使用者回報局部白屏）', run: () => fxAfterTune(false, true) },
     { id: 'fxAfterTuneCollageRapid', name: '穩定性：創意拼圖，四張各套濾鏡＋調節後，快速連按柔光（實機清單：連按柔光閃退）', run: () => fxAfterTune(true) },
     { id: 'deepEdit', name: '全面操作：修圖（每個分頁、每個工具、每個滑桿）', run: explore(enterTool(TOOL_ENTRY.edit), () => photos(1), 120, { flowName: '流暢度：修圖' }) },
