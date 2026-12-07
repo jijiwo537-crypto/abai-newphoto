@@ -14,10 +14,9 @@ test('第一次：存檔成功 3 次就問（不限天數）', () => {
   assert.equal(shouldAskReview(3, st, 0), true);
 });
 
-test('之後：距離上次至少 120 天、而且又存好 10 次', () => {
-  const st = { days: ['a', 'b', 'c'], lastAsk: 1000 * DAY, savesAtAsk: 5 };
-  assert.equal(shouldAskReview(6, st, 1001 * DAY), false);
-  assert.equal(shouldAskReview(30, st, 1100 * DAY), false);
-  assert.equal(shouldAskReview(14, st, 1200 * DAY), false);
-  assert.equal(shouldAskReview(15, st, 1120 * DAY), true);
+test('之後：距離上次至少 5 天、而且又存好 10 次', () => {
+  const st = { days: ['a'], lastAsk: 1000 * DAY, savesAtAsk: 3 };
+  assert.equal(shouldAskReview(20, st, 1004 * DAY), false);
+  assert.equal(shouldAskReview(12, st, 1010 * DAY), false);
+  assert.equal(shouldAskReview(13, st, 1005 * DAY), true);
 });
