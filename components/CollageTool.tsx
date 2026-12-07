@@ -172,6 +172,7 @@ import { makeMaskTopPainter } from '../utils/collageMaskTop';
 import { renderCollageScene } from '../utils/collageScene';
 import { holeSizeOf, holeFullyInsideMask } from '../utils/collageHoles';
 import { holeHit, objectAtIn } from '../utils/collageHit';
+const PREVIEW_TIER_CAP = 4096;
 export { LINK_EASES, linkEase } from '../utils/collageAnim';
 export type { MoFrame } from '../utils/collageAnim';
 // 原本在這個檔、別的地方也在用的：照舊從這裡匯出
@@ -8248,11 +8249,13 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                  參考圖改成動畫元素全部藏起來（GONE）畫 —— 底下整張影片都露出來，每一點對應影片哪裡都知道；
                  每一格真正蓋在上面的東西由「全黑／全白」那兩張負責 */
               /* 12/7 實機：創意拼圖同時有「蓋在影片上的圖案」（第 0 組：全部拿掉，影片整張露出）
-                 和「色塊上當窗戶的洞」（第 1 組：洞放大 1.6 倍、不動，比呼吸最大還大）。只用一組一定漏一種，兩組合併 */
+                 和「色塊上當窗戶的洞」（第 1 組：洞放大到 12 倍、不動）。只用一組一定漏一種，兩組合併。
+                 12/7 晚：1.6 倍在實機第 0 格還是漏 13 萬點 —— 洞的進場動畫第 0 秒還在半路（位置偏移），1.6 倍蓋不到。
+                 窗戶裡露出的影片跟洞在哪無關，所以放到蓋滿整張：洞在任何時間、任何位置露出的那一點都量得到 */
               referenceVariants: animStatic ? 1 : 2,
               renderReference: (variant = 0) => {
                 const a0: any = qa?.mode === 'native' ? null : buildAnim(0);
-                animRef.current = !a0 || animStatic ? a0 : { ...a0, hole: () => variant === 1 ? { k: 1.6, dx: 0, dy: 0, rot: 0, a: 1 } : GONE, obj: () => GONE, glow: () => GONE, glowLink: () => GONE, link: () => 0 };
+                animRef.current = !a0 || animStatic ? a0 : { ...a0, hole: () => variant === 1 ? { k: 12, dx: 0, dy: 0, rot: 0, a: 1 } : GONE, obj: () => GONE, glow: () => GONE, glowLink: () => GONE, link: () => 0 };
                 renderToCanvas(cv, scale);
               },
               cycle: animStatic ? undefined : { frames: animCycle, render: i => { animRef.current = buildAnim((i / fps) % motionTotal); renderToCanvas(cv, scale); } },
@@ -8448,7 +8451,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       /* 存檔前（wait）：不要全部同時做。每一張都要先解開一張大圖、再開一張同樣大的畫布縮小，
          六張一起就是好幾百 MB 同時在記憶體裡 —— 儲存時閃退就是這個（見下面最多兩張同時做） */
       if (wait) { waitList.push([src, required]); continue; }
-      jobs.push(ensureTier(src, required).then(img => { if (img && !leavingRef.current) { swapTier(src, img); swapped = true; } }));
+      /* 預覽最清楚只到長邊 4096（使用者 12/7 同意）：4800 萬像素放大時換成 6144 那一下網頁程序會當。存檔（wait）不受限 */
+      const previewNeed = Math.min(required, PREVIEW_TIER_CAP / 1.12);
+      if (t.tier >= previewNeed * 0.98) continue;
+      jobs.push(ensureTier(src, previewNeed).then(img => { if (img && !leavingRef.current) { swapTier(src, img); swapped = true; } }));
     }
     /* 存檔前：最多同時做兩張（六張一起會爆記憶體，一張一張又太慢；兩張是尖峰只多一點、速度快將近一倍的平衡） */
     if (wait && waitList.length) {
