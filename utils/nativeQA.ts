@@ -1047,7 +1047,7 @@ async function scenarioPro(run: string) {
     const lines: string[] = [];
     try {
       enterTool(TOOL_ENTRY[tool])(); await settle(); await sleep(3500);
-      const whole = document.body, key = `cont-${tool}-${Date.now() % 100000}`;
+      const whole = { getBoundingClientRect: () => ({ left: 0, top: 0, width: innerWidth, height: innerHeight }) } as unknown as Element, key = `cont-${tool}-${Date.now() % 100000}`;
       if (!await heldGrab(`${key}-held`, whole, true)) return { ok: false, detail: '截不到畫面' };
       const save = await waitFor(() => findButton(/^\s*儲存\s*$|^儲存$/), 15000, '儲存按鈕').catch(() => null);
       if (!save) return { ok: false, detail: '找不到儲存按鈕' };
@@ -1055,9 +1055,23 @@ async function scenarioPro(run: string) {
       const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
       const cont = await waitFor(() => findButton(/繼續編輯/), 180000, '存檔完成').catch(() => null);
       if (!cont) return { ok: false, detail: '存檔沒完成（等不到「繼續編輯」）' };
-      await sleep(1500); click(cont); await sleep(3500);
+      await sleep(1500); click(cont);
+      /* 剛按下去那一瞬間最容易怪（跳位置、先出舊畫面、閃一下）：前 1.5 秒連拍，每張都跟存檔前比（等滑回動畫 450ms 之後才算） */
+      let ok = true; await sleep(450);
+      for (const [i, at] of [450, 700, 1000, 1500].entries()) {
+        if (i) await sleep(at - [450, 700, 1000, 1500][i - 1]);
+        const k2 = `${key}-t${at}`;
+        if (await heldGrab(`${k2}-settled`, whole, false) && heldApi?.screenDiff) {
+          try {
+            const d = await heldApi.screenDiff({ a: `${key}-held`, b: `${k2}-settled`, name: k2 });
+            const good = d.blockMax <= 8 && d.mean <= 1.5; if (!good) ok = false;
+            lines.push(`${good ? '✓' : '✗'} 回來 ${at}ms：平均差 ${d.mean.toFixed(2)}、區塊最大 ${d.blockMax.toFixed(1)}${!good && d.gridA ? `；九宮格 前［${d.gridA}］後［${d.gridB}］` : ''}`);
+          } catch { /* 比對失敗就看最後那張 */ }
+        }
+      }
+      await sleep(2000);
       await heldGrab(`${key}-settled`, whole, true);
-      const ok = await heldDiff('存檔前 vs 繼續編輯回來（整個畫面）', key, lines);
+      if (!await heldDiff('存檔前 vs 繼續編輯回來 3.5 秒（整個畫面）', key, lines)) ok = false;
       return { ok, detail: lines.join('；') };
     } finally { await backHome(); }
   };
