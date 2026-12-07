@@ -15,7 +15,7 @@ import {
   DEFAULT_PARAMS,
   type EditorParams,
 } from '../components/ImageEditor';
-import { stabilityCrumb } from './stability';
+import { stabilityCrumb, glLiveContexts } from './stability';
 import { registerTrim } from './memoryPressure';
 import { applyGlEffects, hasActiveFx, FX_DEFS, disposeFxSurface, compactFxSurface, warmFx, warmFxScene, composeFxScene, invalidateFxSurface, presentFxSource, type FxScene } from './glEffects';
 import type {FxColourInput} from './fxColourInput';
@@ -159,9 +159,34 @@ const surfaceGpus=new WeakMap<HTMLCanvasElement,LutGpu|null>();
 /* 每張輸出畫布只配一組 GPU 表面（一個 WebGL context），建了就記下來重複用。
    顯示卡那條路這一次走不通時也照樣留著：不然下一格又建一個新的，拖滑桿時每一格都多一個
    context，iOS 的上限（約 16 個）一到，整個分頁就會被系統關掉 */
+/* WebGL 環境上限（12/7 實機）：iOS 的 WebKit 同時最多 16 個 WebGL 環境。拼圖每張照片的特效各自一個、柔光類再一個，
+   加上無縫、整體效果，四張照片連按特效就頂到 16，WebKit 強制收掉最舊的那個 → 網頁程序當機（原因代碼「當機」，不是記憶體）。
+   要開新的特效環境、而且已經開著 10 個以上時，先收掉「超過 3 秒沒用、也不在畫面上」的照片特效管線（最久沒用的先收）。
+   收掉的下次用到會照原本的方式重開（多一次著色器編譯），畫面結果不變 */
+const PIPE_LIVE_CAP=10,PIPE_IDLE_MS=3000;
+const pipeUse=new WeakMap<HTMLCanvasElement,number>();const pipeOuts:WeakRef<HTMLCanvasElement>[]=[];
+function touchPipe(out:HTMLCanvasElement){
+  if(!pipeUse.has(out)&&typeof WeakRef!=='undefined'){pipeOuts.push(new WeakRef(out));if(pipeOuts.length>256)pipeOuts.splice(0,pipeOuts.length-256);}
+  pipeUse.set(out,performance.now());
+}
+function pipeShown(out:HTMLCanvasElement){
+  const r=effectInputs.get(out),o=opticalInputs.get(out);
+  return out.isConnected||!!r?.surface.isConnected||!!o?.canvas?.isConnected;
+}
+function trimIdlePipes(keep:HTMLCanvasElement){
+  if(glLiveContexts()<PIPE_LIVE_CAP)return;
+  const now=performance.now();
+  const idle=pipeOuts.map(r=>r.deref()).filter((o):o is HTMLCanvasElement=>!!o&&o!==keep&&(effectInputs.has(o)||opticalInputs.has(o))&&now-(pipeUse.get(o)??0)>PIPE_IDLE_MS&&!pipeShown(o))
+    .sort((a,b)=>(pipeUse.get(a)??0)-(pipeUse.get(b)??0));
+  for(const o of idle){
+    if(glLiveContexts()<PIPE_LIVE_CAP)break;
+    stabilityCrumb(`收掉閒置特效環境（${glLiveContexts()} 個開著）`,true);
+    releasePhotoFxSurface(o);
+  }
+}
 function inputRecord(out:HTMLCanvasElement):EffectInput{
   let r=effectInputs.get(out);
-  if(!r){r={key:'',source:document.createElement('canvas'),surface:newSurface()};effectInputs.set(out,r);}
+  if(!r){trimIdlePipes(out);r={key:'',source:document.createElement('canvas'),surface:newSurface()};effectInputs.set(out,r);}
   return r;
 }
 let surfacePixels:HTMLCanvasElement|null=null;
@@ -1106,6 +1131,7 @@ export function applyPhotoFx(
   source: CanvasImageSource, w: number, h: number, fx: PhotoFx,
   opts?: Parameters<typeof applyPhotoFxRaw>[4],
 ): HTMLCanvasElement {
+  if (opts?.out) touchPipe(opts.out);
   const r = applyPhotoFxRaw(source, w, h, fx, opts);
   if (!sourceHasAlpha(source)) return r;
   /* 結果在 GPU 上、而且沒有特效（只有濾鏡／調節）：顏色著色器本來就保留原圖的透明度
@@ -1194,7 +1220,7 @@ function applyPhotoFxRaw(
     let optical=opticalInputs.get(out);
     if(!optical||optical.layer.lost){
       if(optical){optical.layer.dispose();releasePhotoFxSurface(optical.source);optical.source.width=optical.source.height=1;}
-      {stabilityCrumb(`新建光學圖層 ${w}×${h}`,true);const lc=opticalSurface();optical={key:'',source:document.createElement('canvas'),layer:new HalationLayer(lc),canvas:lc};}opticalInputs.set(out,optical);
+      {stabilityCrumb(`新建光學圖層 ${w}×${h}`,true);trimIdlePipes(out);const lc=opticalSurface();optical={key:'',source:document.createElement('canvas'),layer:new HalationLayer(lc),canvas:lc};}opticalInputs.set(out,optical);
     }
     /* 色彩階段放在圖層自己的 GPU context：圖層把色彩結果當貼圖讀（見 surfaceColourImage）。
        不然每種色彩狀態把結果畫進 optical.source 一次 */

@@ -1466,7 +1466,8 @@ async function scenarioPro(run: string) {
         const last = cards[cards.length - 1], lastOn = last?.getAttribute('aria-pressed') === 'true';
         lines.push(`最後一顆（${last?.getAttribute('data-fx-card') || '原圖'}）${lastOn ? '有套上' : '沒套上 ✗'}`);
         lines.push(`${glContextStats()}；開最多環境的：${glContextSites()}`);
-        return { ok: !!soft && !!none && cards.length >= 6 && lastOn, detail: `沒有閃退；${lines.join('；')}` };
+        const glOk = !/GL 1[6-9]|GL [2-9]\d/.test(glContextStats()); if (!glOk) lines.push('WebGL 環境頂到上限 ✗');
+        return { ok: !!soft && !!none && cards.length >= 6 && lastOn && glOk, detail: `沒有閃退；${lines.join('；')}` };
       }
       for (const c of cards) { crumb(`連按特效：按 ${c.getAttribute('data-fx-card') || '原圖'}`); click(c); await sleep(1800); lines.push(`${c.getAttribute('data-fx-card') || '原圖'}：可用 ${await memMB()}MB`); }
       lines.push(`${glContextStats()}；開最多環境的：${glContextSites()}`);
