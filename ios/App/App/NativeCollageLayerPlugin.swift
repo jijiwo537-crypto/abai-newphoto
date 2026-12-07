@@ -339,6 +339,16 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// 網頁送來的 RGBA 位元組色表（size³×4）換成原生要的 Float32（12/7：比直接送浮點小四倍）
+    static func cubeU8(base64: String, size: Int) -> ABAIImageCore.Cube? {
+        guard size > 1, let raw = Data(base64Encoded: base64), raw.count == size * size * size * 4 else { return nil }
+        var f = [Float](repeating: 1, count: raw.count)
+        raw.withUnsafeBytes { (p: UnsafeRawBufferPointer) in
+            for i in 0..<raw.count where i & 3 != 3 { f[i] = Float(p[i]) / 255 }
+        }
+        return ABAIImageCore.Cube(size: size, data: f.withUnsafeBufferPointer { Data(buffer: $0) })
+    }
+
     @objc func update(_ call: CAPPluginCall) {
         let raw = call.getArray("cells") as? [[String: Any]] ?? []
         let gen = call.getInt("generation") ?? 0
@@ -356,10 +366,11 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 seam = .init(g: g, box: CGRect(x: ex, y: ey, width: ew, height: eh), left: el, top: et, right: er, bottom: eb)
             }
             return .init(path: p, rect: CGRect(x: l, y: t, width: r - l, height: b - t), place: CGRect(x: ix, y: iy, width: iw, height: ih), cube: o["cube"] as? String, optics: optics, seam: seam)
+
         }
         let newCubes: [(String, ABAIImageCore.Cube)] = (call.getArray("cubes") as? [[String: Any]] ?? []).compactMap { o in
             guard let k = o["key"] as? String, let n = (o["size"] as? NSNumber)?.intValue, let b = o["data"] as? String,
-                  let cube = ABAIImageCore.cube(base64: b, size: n) else { return nil }
+                  let cube = (o["fmt"] as? String) == "u8" ? Self.cubeU8(base64: b, size: n) : ABAIImageCore.cube(base64: b, size: n) else { return nil }
             return (k, cube)
         }
         let backs: [(CGRect, CIColor)]? = (call.getArray("backs") as? [[String: Any]])?.compactMap { o in

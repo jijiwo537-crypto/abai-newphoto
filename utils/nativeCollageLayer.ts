@@ -19,7 +19,7 @@ import { supportsSceneColour } from './photoSceneColour';
 
 interface LayerApi {
   show(): Promise<void>;
-  update(o: { cells: LayerCell[]; generation: number; backs?: Back[]; cubes?: { key: string; size: number; data: string }[];
+  update(o: { cells: LayerCell[]; generation: number; backs?: Back[]; cubes?: { key: string; size: number; fmt?: string; data: string }[];
     spatial?: SpatialMsg; spatialOff?: boolean; view?: { l: number; t: number; r: number; b: number } }): Promise<void>;
   hide(): Promise<void>;
   addListener(ev: 'drawn', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
@@ -97,9 +97,8 @@ function cubeFor(fx: PhotoFx): string | null | undefined {
     for (let i = 0; i < own.tex.length; i += 4) { lookup(glob.tex, glob.size, own.tex[i], own.tex[i + 1], own.tex[i + 2], o); tex[i] = Math.round(o[0]); tex[i + 1] = Math.round(o[1]); tex[i + 2] = Math.round(o[2]); tex[i + 3] = 255; }
   } else tex = (own || glob)?.tex ?? identityTex(CUBE_N);
   const baked = { tex, size: CUBE_N };
-  const n = baked.size ** 3, f = new Float32Array(n * 4);
-  for (let i = 0; i < n * 4; i++) f[i] = (i & 3) === 3 ? 1 : baked.tex[i] / 255;
-  const bytes = new Uint8Array(f.buffer); let bin = '';
+  /* 12/7：色表本來就是 0～255 整數，直接送 RGBA 位元組（原生換成浮點），比送 Float32 小四倍、結果完全一樣 */
+  const bytes = baked.tex; let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   if (cubes.size > 24) cubes.delete(cubes.keys().next().value as string);
   cubes.set(key, btoa(bin));
@@ -338,7 +337,7 @@ export class NativeCollageLayer {
     }));
     /* 原生還沒拿到的色表一起送（同一個色表只送一次） */
     const newCubes = [...new Set(cells.map(c => c.cube).filter((k): k is string => !!k && !this.sentCubes.has(k)))]
-      .map(key => ({ key, size: CUBE_N, data: cubes.get(key) || '' })).filter(c => c.data);
+      .map(key => ({ key, size: CUBE_N, fmt: 'u8', data: cubes.get(key) || '' })).filter(c => c.data);
     for (const c of newCubes) this.sentCubes.add(c.key);
     /* 整體特效：整張拼圖的範圍換成畫面座標；工作複本只在內容（或整體顏色）變了才做、才送 */
     let spatial: SpatialMsg | undefined, spatialOff: boolean | undefined;
