@@ -1266,7 +1266,7 @@ async function scenarioPro(run: string) {
       lines.push(`${ok ? '✓' : '✗'} 按著 vs 放手（${label}）：平均差 ${d.mean.toFixed(2)}、區塊最大 ${d.blockMax.toFixed(1)}、p99 ${d.p99.toFixed(1)}`
         + (!ok && d.gridA ? `；九宮格平均色 前［${d.gridA}］後［${d.gridB}］` : ''));
       return ok;
-    } catch (e: any) { lines.push(`（按著 vs 放手 ${label}：比對失敗 ${String(e?.message ?? e)}）`); return true; }
+    } catch (e: any) { lines.push(`（按著 vs 放手 ${label}：比對失敗 ${String(e?.message ?? e)}）`); return false; }  /* 12/7：比對失敗不能算過 */
   };
   const photoTune = (enter: (f: File[]) => void, withGlobal = false, creative = false, strictCadence = false, replay?: {
     files: File[];
@@ -1728,7 +1728,10 @@ async function scenarioPro(run: string) {
              沒過就等 3 秒、再等原生畫好、重截一次；兩次都沒過才算。紀錄會寫「重截過」 */
           let retried = false;
           if (!await heldDiff(`${label}：網頁 vs 原生`, key, [])) {
-            retried = true; await sleep(3000); repaint();
+            /* 比對完截圖就被收掉了：網頁那張、原生那張都要重截 */
+            retried = true; setFlag(false); repaint(); await sleep(/柔光|光暈/.test(label) ? 7000 : 2000);
+            await heldGrab(`${key}-held`, st, true);
+            setFlag(true); repaint(); await sleep(3000);
             for (let w = 0; w < 100; w++) { const ls = (window as any).__abaiLayerState; if (ls && ls.ready && ls.drawn >= ls.gen) break; await sleep(100); }
             await sleep(1000); await heldGrab(`${key}-settled`, st, true);
           }
