@@ -7,12 +7,11 @@ const bundle = await build({ entryPoints: ['utils/reviewPolicy.ts'], bundle: tru
 const { shouldAskReview } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 const DAY = 86_400_000;
 
-test('第一次：存好 5 次以上、而且用過 3 天以上才問', () => {
-  const st = (days) => ({ days: Array.from({ length: days }, (_, i) => `2026-01-0${i + 1}`), lastAsk: 0, savesAtAsk: 0 });
-  assert.equal(shouldAskReview(1, st(1), 0), false);
-  assert.equal(shouldAskReview(4, st(3), 0), false);
-  assert.equal(shouldAskReview(20, st(2), 0), false);
-  assert.equal(shouldAskReview(5, st(3), 0), true);
+test('第一次：存檔成功 3 次就問（不限天數）', () => {
+  const st = { days: ['2026-01-01'], lastAsk: 0, savesAtAsk: 0 };
+  assert.equal(shouldAskReview(1, st, 0), false);
+  assert.equal(shouldAskReview(2, st, 0), false);
+  assert.equal(shouldAskReview(3, st, 0), true);
 });
 
 test('之後：距離上次至少 120 天、而且又存好 10 次', () => {
