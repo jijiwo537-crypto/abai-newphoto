@@ -867,6 +867,7 @@ async function scenarioPro(run: string) {
     try { return await dragSliderInner(el, n, cadence, releaseAudit); } finally { await quiet(false); }
   };
   const dragSliderInner = async (el: HTMLInputElement, n = 60, cadence?: { frames: number[]; first: number }, releaseAudit?: (phase: 'held' | 'release' | 'settled') => void | Promise<void>): Promise<Fluency> => {
+    stabilityCrumb(`測試階段：拖滑桿 ${el.getAttribute('aria-label') || el.name || ''}`, true);
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     const min = +el.min || 0, max = +el.max || 100;
     const pressedAt = performance.now();
@@ -1334,6 +1335,8 @@ async function scenarioPro(run: string) {
     screenDiff(o: { a: string; b: string; name: string }): Promise<{ mean: number; p99: number; blockMax: number; pxMax: number; gridA?: string; gridB?: string }> };
   let heldApi: HeldApi | null | undefined;
   const heldGrab = async (key: string, el: Element, stable = false) => {
+    /* 12/8 晚：網頁程序當機時穩定性紀錄只看得到「選第 1 張」，不知道是測試的哪一步。每個截圖階段先記一筆（立刻送給原生） */
+    stabilityCrumb(`測試階段：截圖 ${key.replace(/-\d+(?=-)/, '')}`, true);
     if (heldApi === undefined) heldApi = await nativePlugin<HeldApi>('ABAIQA').catch(() => null);
     if (!heldApi?.screenGrab) return false;
     const r = el.getBoundingClientRect();
