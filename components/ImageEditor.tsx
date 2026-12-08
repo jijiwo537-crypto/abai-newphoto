@@ -10443,13 +10443,16 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const [studiosWarm, setStudiosWarm] = useState(false);
   useEffect(() => {
     if (!fullTabs || studiosWarm || isEditorLoading) return;
+    /* 12/8 深夜：超過 2400 萬像素的照片不預先掛（人像、仿色一掛上就各自整張解碼：4800 萬像素各 190MB，
+       實機 4800 萬那項記憶體最高 1188MB、接著下一項網頁程序被收掉）。點進那兩個分頁時照舊立刻掛，只是第一次要等它解碼 */
+    { const m = /^(\d+)×(\d+)$/.exec(imageDimensions || ''); if (m && Number(m[1]) * Number(m[2]) > 24e6) return; }
     /* 等介面進場結束、主執行緒真的有空（awaitPhotoIdle：避開打開後的 1.8 秒）才掛：
        它們一掛上就要整張解碼、讀像素、建 GPU（實測幾百毫秒），以前就壓在進場動畫上。
        仍然在你點進人像／仿色之前就準備好 —— 點進去時如果還沒掛，會立刻掛（見 beautySrc／matchSrc 的使用處） */
     let alive = true;
     void awaitPhotoIdle(3000).then(() => { if (alive) setStudiosWarm(true); });
     return () => { alive = false; };
-  }, [fullTabs, studiosWarm, isEditorLoading]);
+  }, [fullTabs, studiosWarm, isEditorLoading, imageDimensions]);
   /* 人像／仿色拿到的對齊框：構圖改過比例的話它們顯示的是原圖，比例對不上就自己置中（studioAlign 會判斷） */
   const studioAlign = useMemo(() => previewAlign,
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -212,6 +212,24 @@ export const ColorMatchStudio: React.FC<Props> = ({
   const wrapRef = useRef<HTMLDivElement>(null);
   const [refImg, setRefImg] = useState<HTMLImageElement | null>(null);
   const refImgRef = useRef(refImg); refImgRef.current = refImg;
+  /* 12/8 深夜：左下角「替換原始圖片」只有 44 點，以前直接放原圖（1200 萬像素整張解碼 47MB 一直留著）→ 做一張 132px 的小圖 */
+  const [replaceThumb, setReplaceThumb] = useState('');
+  useEffect(() => {
+    if (embedded || !imageSrc) return;
+    let alive = true;
+    void (async () => {
+      try {
+        const blob = await (await fetch(imageSrc)).blob();
+        const bmp = await createImageBitmap(blob);
+        const k = 132 / Math.min(bmp.width, bmp.height), c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+        const g = c.getContext('2d')!; g.imageSmoothingQuality = 'high'; g.drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
+        const url = c.toDataURL('image/jpeg', 0.85); c.width = c.height = 0;
+        if (alive) setReplaceThumb(url);
+      } catch { if (alive) setReplaceThumb(imageSrc); }
+    })();
+    return () => { alive = false; };
+  }, [imageSrc, embedded]);
   const [preview, setPreview] = useState<ImageData | null>(null);
   const previewRef = useRef(preview); previewRef.current = preview;
   const [luts, setLuts] = useState<Record<string, Lut3D> | null>(null);
@@ -1115,7 +1133,7 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
         {!embedded && (
           <button onClick={onImportNew} data-cm-replace-src data-cm-float aria-label="替換原始圖片"
             className="absolute left-3 bottom-3 w-11 h-11 rounded-lg overflow-hidden z-[5] active:scale-95 transition-transform">
-            <img src={imageSrc} alt="" className="w-full h-full object-cover" />
+            {replaceThumb && <img ref={dropImgOnUnmount} src={replaceThumb} alt="" className="w-full h-full object-cover" />}
           </button>
         )}
         {ready && (

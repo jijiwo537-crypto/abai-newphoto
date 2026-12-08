@@ -599,6 +599,8 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
           orig = cx.getImageData(0, 0, W, H);
         } catch { /* 讀不到就用原本那張 */ }
       }
+      /* 12/8 深夜：像素已經複製到工作畫布，原圖用不到了，馬上放掉（實機：留在記憶體 47MB，4800 萬像素 190MB） */
+      img.onload = img.onerror = null; img.removeAttribute('src');
       if (cancelled) return;
 
       sessionRef.current = {
@@ -629,7 +631,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     };
     img.onerror = () => { if (!cancelled) setIsLoading(false); };
     img.src = imageSrc;
-    return () => { cancelled = true; releaseBuffers(); };
+    return () => { cancelled = true; releaseBuffers(); img.onload = img.onerror = null; img.removeAttribute('src'); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [imageSrc]);
 
