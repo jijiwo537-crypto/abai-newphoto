@@ -325,6 +325,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     /// 12/8 金字塔：每格用了現成那一階幾次、退回每格 Lanczos 幾次、背景做了幾階
     static var levelHits = 0, levelMiss = 0, levelMade = 0
     static var drawableWait: [Double] = []
+    /// 每次畫的 CPU 拆解：[金字塔選階／做階, Core Image 排程]（其餘是組合畫面的程式）
+    static var cpuParts: [[Double]] = []
     static let timingLock = NSLock()
     func draw(in view: MTKView) {
         ABAIStage.value = "原生照片層 draw：開始"
@@ -338,6 +340,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         let waited = (CACurrentMediaTime() - waitStart) * 1000
         Self.timingLock.lock(); if Self.drawableWait.count < 600 { Self.drawableWait.append(waited) }; Self.timingLock.unlock()
         let k = contentScaleFactor
+        var levelMs = 0.0
         var out = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: CGRect(origin: .zero, size: ds))
         for bk in backs {
             let r = CGRect(x: bk.rect.minX * k, y: ds.height - bk.rect.maxY * k, width: bk.rect.width * k, height: bk.rect.height * k)
@@ -389,7 +392,10 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             let smax = max(sx, sy)
             let level = smax < 0.75 ? 1 : 0
             var lv: CIImage? = nil
-            if level > 0, var li = pickLevel(c.path, d, smax, buffer) {
+            let lt0 = CACurrentMediaTime()
+            let picked = level > 0 ? pickLevel(c.path, d, smax, buffer) : nil
+            levelMs += (CACurrentMediaTime() - lt0) * 1000
+            if level > 0, var li = picked {
                 if let key = c.cube, !qaNoCube, let cube = cubes[key] { li = ABAIImageCore.apply(cube: cube, to: li) }
                 lv = li
             }
@@ -443,7 +449,10 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         dest.colorSpace = ABAIImageCore.linearP3
         /* 12/7 CI：原生回報「畫好了」但畫面全空（合成那一步失敗、畫面留透明）。失敗就回報原因、不算畫好（網頁就不會挖空） */
         var err = ""
+        let tt0 = CACurrentMediaTime()
         do { _ = try ciContext.startTask(toRender: out, to: dest) } catch { err = "合成：\(error)" }
+        let taskMs = (CACurrentMediaTime() - tt0) * 1000
+        Self.timingLock.lock(); if Self.cpuParts.count < 600 { Self.cpuParts.append([levelMs, taskMs]) }; Self.timingLock.unlock()
         let gen = generation
         if !err.isEmpty { let e = err; DispatchQueue.main.async { [weak self] in self?.onError?(gen, e) } }
         else {
@@ -500,11 +509,12 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let lh = ABAICollageLayerView.levelHits, lm = ABAICollageLayerView.levelMiss, lmade = ABAICollageLayerView.levelMade
         ABAICollageLayerView.levelHits = 0; ABAICollageLayerView.levelMiss = 0; ABAICollageLayerView.levelMade = 0
         let dw = ABAICollageLayerView.drawableWait; ABAICollageLayerView.drawableWait = []
+        let parts = ABAICollageLayerView.cpuParts; ABAICollageLayerView.cpuParts = []
         ABAICollageLayerView.timingLock.unlock()
         /* App 主執行緒每格間隔（專業測試第一次問時才開始量）：看掉格是不是原生主執行緒被卡住 */
         let gaps = MainGapProbe.shared.take()
         let flip: String = ABAICollageLayerView.flipProbe.map { $0.map { $0 ? "顛倒（已翻回）" : "沒顛倒" } ?? "看不出來（不用金字塔）" } ?? "還沒測"
-        call.resolve(["drawableWait": dw, "mainGaps": gaps, "cpu": t.cpu, "gpu": t.gpu, "composes": cs, "skips": sk, "levelHits": lh, "levelMiss": lm, "levelMade": lmade, "levelFlip": flip])
+        call.resolve(["cpuLevel": parts.map { $0[0] }, "cpuTask": parts.map { $0[1] }, "drawableWait": dw, "mainGaps": gaps, "cpu": t.cpu, "gpu": t.gpu, "composes": cs, "skips": sk, "levelHits": lh, "levelMiss": lm, "levelMade": lmade, "levelFlip": flip])
     }
     @objc func available(_ call: CAPPluginCall) { call.resolve(["available": MTLCreateSystemDefaultDevice() != nil]) }
 

@@ -1396,6 +1396,7 @@ async function scenarioPro(run: string) {
           let natLine = '';
           try { const t = await pinchNat?.timing() as any; const mg = (t?.mainGaps || []) as number[], dw = (t?.drawableWait || []) as number[];
             if (mg.length) natLine += `；App 主執行緒每格間隔 中位 ${md(mg)}／最慢 ${mx(mg)}ms、超過 25ms ${mg.filter(v => v > 25).length}/${mg.length}；拿畫面緩衝等 最慢 ${mx(dw)}ms`;
+            if (t?.cpuTask?.length) natLine += `；原生 CPU 拆解 金字塔 中位 ${md(t.cpuLevel)}／最慢 ${mx(t.cpuLevel)}ms、Core Image 排程 中位 ${md(t.cpuTask)}／最慢 ${mx(t.cpuTask)}ms`;
             if (t?.cpu.length) natLine += `；原生畫 ${t.cpu.length} 次 CPU 中位 ${md(t.cpu)}／最慢 ${mx(t.cpu)}ms、GPU 中位 ${md(t.gpu)}／最慢 ${mx(t.gpu)}ms${t.levelHits != null ? `；金字塔 用現成 ${t.levelHits}、退回 Lanczos ${t.levelMiss}、新做 ${t.levelMade} 階（方向 ${t.levelFlip ?? '-'}）` : ''}`; } catch { /* 舊版沒有 */ }
           /* 12/8 重新設計：原生照片層開著時捏合只動鏡頭（網頁 CSS 縮放、不重畫），16 格裡網頁正式重畫應該只剩幾次（換倍率基準時） */
           { const cam = (window as any).__abaiPinchCam || 0, natOn = !!(window as any).__abaiLayerState?.ready;
