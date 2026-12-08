@@ -6423,7 +6423,16 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       if (g && l && withLut) g = { ...g, lut: l.id, lutAmount: 60 };   // 整體那層也套同一個濾鏡（強度不同）
       setPhotoRegion((r: any) => r ? { ...r, photos: r.photos.map((p: any) => ({ ...p, fx: use || undefined })), ...(global !== undefined ? { globalFx: g || undefined } : {}) } : r);
     };
-    return () => { delete (window as any).__abaiCollageSetPhotoFx; };
+    /* 給專業測試（12/8 ③）：加一個文字物件（疊在照片上），驗證有物件時原生照片層照樣接手、畫面跟網頁一樣 */
+    (window as any).__abaiCollageAddText = () => {
+      const offs = getLayoutOffsets(); if (!offs) return false;
+      const size = Math.round(Math.min(offs.cw, offs.ch) * 0.09), w = size * 4, h = size * 1.3;
+      setObjects(prev => [...prev, { id: 'qa-' + Math.random().toString(36).slice(2, 7), type: 'text', text: 'ABAI', color: '#ffffff', size,
+        fontFamily: DEFAULT_FONT, bold: true, italic: false, letterSpacing: 0, strokeWidth: 0, strokeColor: '#000000', glow: 0, glowColor: '#ffffff',
+        x: offs.cw / 2 - w / 2, y: offs.ch / 2 - h / 2, w, h, rot: 0 } as any]);
+      return true;
+    };
+    return () => { delete (window as any).__abaiCollageSetPhotoFx; delete (window as any).__abaiCollageAddText; };
   }, [lutList]);
   const guidedBufs = useRef({ raw: new Uint8Array(0) });
   const guidedState = useRef<{ oGen: number; dKey: string; pAll: boolean; pRect: { x0: number; y0: number; pw: number; ph: number } | null }>({ oGen: -1, dKey: '', pAll: false, pRect: null });
@@ -6778,7 +6787,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       /* P4：創意拼圖也可以（不是簡易拼圖時）：圖案、遮罩圖、文字／圖形都是疊在上面（或畫在別張畫布再貼回），照樣網頁畫；
          會「取樣底下畫面」的背景遮罩（毛玻璃、馬賽克…）、底是影片、四周包圍、無縫照舊整張網頁畫 */
       const creativeOk = !simple && !isVideoEl(imageState?.img) && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));
-      const simpleOk = simple && !maskImageState && patternType === 'none' && !objectsRef.current.length;
+      const simpleOk = simple && !maskImageState && patternType === 'none' && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));   // 12/8 ③：貼圖／文字／圖形疊在上面照樣網頁畫（跟創意拼圖一樣），只有會取樣底下的背景遮罩不行
       const layerOk = gColourOnly && (simpleOk || creativeOk) && !!region && nativeCollageLayerWanted() && (!region.seamless || NATIVE_LAYER_SEAM) && layout !== AROUND &&
         region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || (!gfx && !!splitPhotoOptics(p.fx as PhotoFx)));
       /* 給專業測試：原生層沒接手時是哪個條件擋下（12/7 實機：原生模式放大＋整體柔光拖單張仍一格 191ms） */
@@ -8669,7 +8678,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const why = (w: string) => { (window as any).__abaiNativePhotoExportWhy = w; return null; };
     if (gfx && (!simple || (gfx.lut && !getLoadedLut(gfx.lut)) || !(colourOnlyFx(gfx) || (spatialOk && !!splitGlobalFx(gfx).spatial))))
       return why(`整體設定接不了（簡易=${simple}、濾鏡載好=${!gfx.lut || !!getLoadedLut(gfx.lut)}、開關=${spatialOk}、拆分=${JSON.stringify(splitGlobalFx(gfx).spatial)}、鍵=${Object.keys(gfx).filter(k => (gfx as any)[k]).join(',')}）`);
-    const simpleOk = simple && !maskImageState && patternType === 'none' && !objectsRef.current.length;
+    const simpleOk = simple && !maskImageState && patternType === 'none' && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));   // 12/8 ③：貼圖／文字／圖形疊在上面照樣網頁畫（跟創意拼圖一樣），只有會取樣底下的背景遮罩不行
     const creativeOk = !simple && !isVideoEl(imageState.img) && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));
     if (!simpleOk && !creativeOk) return why('版面有遮色片／圖案／物件');
     /* 構圖過的照片：原生畫網頁烤好的那張（寫成原生檔了才接） */

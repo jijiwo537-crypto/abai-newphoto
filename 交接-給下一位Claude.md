@@ -591,3 +591,4 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 12/8 ③：無縫＋照片自己的特效（預覽）交給原生：takeSeamRegion 帶 optics（存檔那條仍拒），原生一般特效分支遇到無縫改成加權進 seamAcc。
   測試：nativeCollageLayer「放大 3 倍＋無縫＋單張柔光／VHS」網頁 vs 原生。待 CI 編譯＋實機。
   存檔：無縫＋單張特效原生合成本來就支援（先套特效再加權），拿掉網頁端拒收；nativePhotoExport 加「編輯裡的拼圖＋單張 VHS＋無縫」。
+- 12/8 ③：簡易拼圖有貼圖／文字／圖形（非背景遮罩）也走原生照片層與原生存檔（simpleOk 放寬，同創意拼圖）。測試 nativeCollageLayer「放大 3 倍＋疊了文字」（__abaiCollageAddText）。

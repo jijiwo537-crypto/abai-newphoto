@@ -2145,6 +2145,12 @@ async function scenarioPro(run: string) {
           if (!done) { ok = false; lines.push('✗ 構圖過的照片：烤好的圖沒有寫成原生檔'); }
           else await compare('放大 3 倍＋第一張構圖（旋轉＋翻轉＋裁切）');
         }
+        /* 12/8 ③：簡易拼圖加了文字（疊在照片上）原生照樣接手：網頁 vs 原生要一樣，而且原生真的有收格子 */
+        if ((window as any).__abaiCollageAddText?.()) {
+          await sleep(2500);
+          await compare('放大 3 倍＋疊了文字');
+          const why = (globalThis as any).__abaiLayerWhy; if (why) { ok = false; lines.push(`✗ 疊了文字原生沒接手：${why}`); }
+        }
         /* P4（12/7）：無縫交給原生（測試開關 abaiNativeCollageSeam）。原生照網頁無縫公式從原圖畫，網頁 vs 原生要一樣 */
         try {
           localStorage.setItem('abaiNativeCollageSeam', '1');
