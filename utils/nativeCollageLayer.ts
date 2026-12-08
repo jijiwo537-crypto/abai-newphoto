@@ -258,13 +258,15 @@ export function takeSeamRegion(ctx: CanvasRenderingContext2D, region: PhotoRegio
     const photo = base.photos[i], path = cellPath(photo);
     const no = (why: string) => { if (ex && ex.refused.length < 8) ex.refused.push(why); return false; };
     if (!path || !photo.width || !photo.height) { diag.noPath++; return no('無縫：沒有原生路徑'); }
-    if (!globalFx && splitPhotoOptics(photo.fx as PhotoFx)) return no('無縫：照片有特效');   // 單張特效＋無縫：網頁畫
-    const cube = cubeFor(photo.fx as PhotoFx);
+    /* 12/8：預覽時單張特效＋無縫也交給原生（原生把特效後的照片加權進無縫）；存檔那條還沒接，照舊網頁存 */
+    const op = !globalFx ? splitPhotoOptics(photo.fx as PhotoFx) : null;
+    if (op && ex) return no('無縫：照片有特效');
+    const cube = cubeFor(op ? op.colour : photo.fx as PhotoFx);
     if (cube === null) { diag.cubeNull++; return no('無縫：濾鏡還沒好'); }
     const g = seamGeometry(rects, i, w, h, base.seamlessAmount || 0);
     const c = seamImageTransform({ zoom: photo.zoom || 1, offsetX: photo.offsetX || 0, offsetY: photo.offsetY || 0, rotation: 0 }, photo.width, photo.height, g);
     const sw = c.scale * photo.width, sh = c.scale * photo.height, cx = x + c.cx + c.tx, cy = y + c.cy + c.ty;
-    out.push({ src: photo.origSrc || photo.src, path, l, t, r, b, ix: m.a * (cx - sw / 2) + m.e, iy: m.d * (cy - sh / 2) + m.f, iw: m.a * sw, ih: m.d * sh, cube: cube || undefined,
+    out.push({ src: photo.origSrc || photo.src, path, l, t, r, b, ix: m.a * (cx - sw / 2) + m.e, iy: m.d * (cy - sh / 2) + m.f, iw: m.a * sw, ih: m.d * sh, cube: cube || undefined, ...(op ? { optics: op.optics } : {}),
       seam: { g: group, ex: m.a * (x + g.ex) + m.e, ey: m.d * (y + g.ey) + m.f, ew: m.a * g.ew, eh: m.d * g.eh, el: m.a * g.left, et: m.d * g.top, er: m.a * g.right, eb: m.d * g.bottom } });
   }
   if (ex) {

@@ -2146,6 +2146,13 @@ async function scenarioPro(run: string) {
           await seamless(); await sleep(1500);
           await compare('放大 3 倍＋無縫');
           const ls = (window as any).__abaiLayerState; lines.push(`（無縫：原生收下 ${ls?.punched ?? '?'} 格）`);
+          /* 12/8 ③：無縫＋照片自己的特效也交給原生（特效後的照片加權進無縫）。柔光（光暈層）、VHS（一般特效）各比一次 */
+          localStorage.setItem('abaiNativeCollageSpatial', '1');
+          for (const [label, fx] of [['柔光', { soft: 60, softThreshold: 80, softRadius: 100 }], ['VHS', { fxVhs: 60 }]] as const) {
+            await (window as any).__abaiCollageSetPhotoFx?.(fx, false, null); await sleep(3500);
+            await compare(`放大 3 倍＋無縫＋單張${label}`);
+          }
+          await (window as any).__abaiCollageSetPhotoFx?.({}, false, null); await sleep(1500);
         } finally { natRestore(); setFlag(true); }
         /* P4：創意拼圖（一張底圖＋預設圖案），一般大小和放大 3 倍各比一次網頁 vs 原生 */
         natRestore(); await backHome(); await sleep(1200);

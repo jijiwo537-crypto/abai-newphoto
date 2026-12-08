@@ -521,6 +521,17 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 let placed = fxImg.transformed(by: CGAffineTransform(translationX: -fe.minX, y: -fe.minY)).samplingLinear()
                     .transformed(by: CGAffineTransform(scaleX: c.place.width * k / fe.width, y: c.place.height * k / fe.height))
                     .transformed(by: CGAffineTransform(translationX: px, y: py))
+                /* 12/8：無縫＋照片自己的一般特效：特效後的照片照樣加權進無縫（跟下面一般照片同一段） */
+                if let sm = c.seam, var a = seamAcc {
+                    let box = CGRect(x: sm.box.minX * k, y: ds.height - sm.box.maxY * k, width: sm.box.width * k, height: sm.box.height * k)
+                    let band = CIVector(x: sm.left * k, y: sm.bottom * k, z: sm.right * k, w: sm.top * k)
+                    guard let wk = Self.seamWeight, let ak = Self.seamAdd, let ck = Self.seamCov,
+                          let w = wk.apply(extent: a.clip, arguments: [CIVector(cgRect: box), band]),
+                          let sum = ak.apply(extent: a.clip, arguments: [a.sum, placed.clampedToExtent(), w]),
+                          let cov = ck.apply(extent: a.clip, arguments: [a.cov, w]) else { continue }
+                    a.sum = sum; a.cov = cov; a.ok += 1; seamAcc = a
+                    continue
+                }
                 let l = (c.rect.minX * k).rounded(), r = (c.rect.maxX * k).rounded()
                 let t = (c.rect.minY * k).rounded(), b = (c.rect.maxY * k).rounded()
                 let clip = CGRect(x: l, y: ds.height - b, width: r - l, height: b - t)

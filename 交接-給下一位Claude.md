@@ -588,3 +588,5 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
   releaseGridPreviewCaches(true) 一律 removeAttribute('src')。測試沿用 nativePhotoExport 的「回主頁後解碼照片 ≤30MB」。待實機。
 - 12/8 ②單張調整 GPU 即時：照片有自己的特效（柔光／漏光／VHS／低保真…，原生接的）時拖調節也走 recolour 快路（色表＋optics 一起送，原生重算期間畫舊的）。
   CollageTool recolourNative 放行 splitPhotoOptics；有整體顏色時照舊整張重畫。新測試 tuneEditCollageOwnFx（VHS 後拖曝光，必須走快路）。待實機。
+- 12/8 ③：無縫＋照片自己的特效（預覽）交給原生：takeSeamRegion 帶 optics（存檔那條仍拒），原生一般特效分支遇到無縫改成加權進 seamAcc。
+  測試：nativeCollageLayer「放大 3 倍＋無縫＋單張柔光／VHS」網頁 vs 原生。待 CI 編譯＋實機。
