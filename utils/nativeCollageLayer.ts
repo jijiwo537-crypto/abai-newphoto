@@ -177,7 +177,7 @@ export function nativeCollageLayerWanted(): boolean {
 type Sink = { canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean; web?: Map<string, string>; known?: Set<string> };
 let sink: Sink | null = null;
 /** 給專業測試看的狀態：收到幾格、幾格沒有原生路徑、挖空幾格、送幾次、原生畫好第幾版 */
-const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, workSent: 0, workWhy: '', stale: 0, recolour: 0, recolourWeb: 0, spatialRect: '' };
+const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, recolour: 0, recolourWeb: 0, spatialRect: '' };
 (globalThis as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
 const geoed = (photo: RegionPhoto) => {
@@ -388,8 +388,9 @@ export class NativeCollageLayer {
     bakeRepaintFn = this.onReady; this.lastRecolour = null;
     globalFx = global;
     this.spatial = eligible ? spatial : null;
-    if (!eligible) { if (this.shown) void this.hide(); return; }
+    if (!eligible) { if (this.shown) { diag.hides++; diag.hideWhy = String((globalThis as any).__abaiLayerWhy || '').slice(0, 80); void this.hide(); } return; }
     if (!this.api) { void this.start(); return; }
+    if (!this.ready) diag.notReady++;
     sink = { canvas, cells: [], punch: this.ready, known: this.known };
   }
 
