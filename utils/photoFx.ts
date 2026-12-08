@@ -925,6 +925,28 @@ export function prebakeColours(list: PhotoFx[], reuseTonePermutations = false): 
   return Promise.all(waits).then(() => true);
 }
 
+/** 12/8：bakePhotoFxLut（33³）交給背景執行緒烤 —— 同一支 processPixels、同一組參數與抖色表、同樣的濾鏡強度混法，結果逐位元一樣。
+ *  拖滑桿時原生照片層用它：主執行緒不烤（實機一格 10～21ms），烤好再重畫。背景執行緒用不了回 null（呼叫端改在主執行緒烤） */
+export function bakePhotoFxLutAsync(fx?: PhotoFx): Promise<{ tex: Uint8Array; size: number } | null> {
+  if (!fx || !hasPhotoFx(fx)) return Promise.resolve(null);
+  const pool = colourBakePool();
+  if (!pool) return Promise.resolve(null);
+  const p = toParams(fx), film = getLoadedLut(fx.lut), amt = (fx.lutAmount ?? 100) / 100;
+  const one = (f: LutData | null) => new Promise<Uint8Array | null>(resolve => {
+    const id = ++bakeId, worker = pool[bakeRR++ % pool.length];
+    const timer = setTimeout(() => { bakeWaiting.delete(id); resolve(null); }, 3000);
+    bakeWaiting.set(id, tex => { clearTimeout(timer); resolve(tex && tex.length === 33 * 33 * 33 * 4 ? tex : null); });
+    worker.postMessage({ id, params: p, film: f ? f.data : null, filmSize: f ? f.size : 0, curves: IDENTITY_CURVE_LUTS });
+  });
+  if (!film || amt >= 1) return one(film).then(t => t ? { tex: t, size: 33 } : null);
+  return Promise.all([one(film), one(null)]).then(([a, b]) => {
+    if (!a || !b) return null;
+    const mixed = new Uint8ClampedArray(a.length);
+    for (let i = 0; i < a.length; i++) mixed[i] = b[i] + (a[i] - b[i]) * amt;
+    return { tex: new Uint8Array(mixed.buffer), size: 33 };
+  });
+}
+
 const toParams = (fx: PhotoFx): EditorParams => ({
   ...DEFAULT_PARAMS,
   brightness: fx.brightness || 0,

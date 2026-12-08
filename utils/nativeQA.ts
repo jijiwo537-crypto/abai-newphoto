@@ -1439,6 +1439,7 @@ async function scenarioPro(run: string) {
         try { await natT?.timing(); } catch { /* 舊版沒有 */ }
         const lst0 = { ...((window as any).__abaiLayerState || {}) }; (window as any).__abaiHybridWhy = {};
         const rd0 = ((window as any).__abaiCollageRender ||= []).length;
+        const la0 = (q.layerBakeAsync || []).length, st0 = (window as any).__abaiLayerState?.stale ?? 0;
         const pressed = performance.now();
         const sliderKey = `slider-${name}-${Date.now() % 100000}`; let sliderGrab = false;
         const fl = await dragSlider(sl, 60, strictCadence ? cadence : undefined,
@@ -1468,6 +1469,8 @@ async function scenarioPro(run: string) {
           const report = (values?: number[]) => values?.map(ms => ms.toFixed(0)).join('/') || '-';
           lines.push(`（${name}：首格等待色表／提交 ${report(audit.workerFirst)}ms；首個常駐格的 GPU 初始化／來源／色表／著色／照片管線建立／接上圖層／呈現 ${report(audit.residentFirst)}ms）`);
         }
+        { const la = ((q.layerBakeAsync || []) as number[]).slice(la0), stale = ((window as any).__abaiLayerState?.stale ?? 0) - st0;
+          if (la.length || stale) lines.push(`（${name}：色表背景烤 ${la.length} 次 中位 ${med(la)}ms；等色表時沿用上一格 ${stale} 次）`); }
         { const pick = (a: number[] | undefined, n: number) => (a || []).slice(n); const lb = pick(q.layerBake, lb0), ls = pick(q.layerSend, ls0), ld = pick(q.layerDraw, ld0);
           const mxx = (a: number[]) => a.length ? Math.max(...a).toFixed(0) : '-';
           if (ld.length) lines.push(`（${name}：原生層每格 網頁畫 ${ld.length} 次 中位 ${med(ld)}／最慢 ${mxx(ld)}ms（含做色表 ${lb.length} 次 中位 ${med(lb)}／最慢 ${mxx(lb)}ms、送原生 中位 ${med(ls)}／最慢 ${mxx(ls)}ms））`); }

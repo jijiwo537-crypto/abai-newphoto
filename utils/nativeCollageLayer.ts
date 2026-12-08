@@ -14,7 +14,7 @@ import { punchThrough } from './nativePreview';
 import { scenePixelEdge } from './scenePixelGrid';
 import { regionRects, seamlessPhotoBase, type RegionPhoto, type PhotoRegion } from './creativePhotoLayout';
 import { seamGeometry, seamImageTransform } from './seamGeometry';
-import { ADJUST_KEYS, bakePhotoFxLut, getLoadedLut, hasPhotoFx, type PhotoFx } from './photoFx';
+import { ADJUST_KEYS, bakePhotoFxLut, bakePhotoFxLutAsync, getLoadedLut, hasPhotoFx, type PhotoFx } from './photoFx';
 import { supportsSceneColour } from './photoSceneColour';
 
 interface LayerApi {
@@ -43,7 +43,32 @@ const CUBE_N = 33;
 const cubes = new Map<string, { n: number; data: string }>();   // 鍵 → 大小＋base64（RGBA 位元組，紅色變化最快；原生依長度認格式）
 /** 拖滑桿中先用 17 格的粗色表（算得快約 7 倍），放手那一格換回 33 格（12/7 實機：拖曝光每格做色表 10ms） */
 let coarseCube = false;
-const globBakes = new Map<string, ReturnType<typeof bakePhotoFxLut>>();
+const lutBakes = new Map<string, ReturnType<typeof bakePhotoFxLut>>();
+/* 12/8：拖滑桿時色表交給背景執行緒烤（主執行緒一格省 10～21ms）。還沒烤好的那幾格先沿用這張照片上一格的色表，烤好再重畫 */
+const PENDING = '\u0000pending';
+const lutAsync = new Set<string>();
+let asyncBroken = false;
+let bakeRepaint: (() => void) | null = null;
+const lastCube = new Map<string, string | undefined>();
+function putLut(k: string, v: ReturnType<typeof bakePhotoFxLut>) { lutBakes.delete(k); lutBakes.set(k, v); while (lutBakes.size > 16) lutBakes.delete(lutBakes.keys().next().value as string); }
+function lutFor(fx: PhotoFx, N: number, allowAsync: boolean): ReturnType<typeof bakePhotoFxLut> | typeof PENDING {
+  const k = JSON.stringify(fx) + '|' + N;
+  if (lutBakes.has(k)) { const v = lutBakes.get(k)!; putLut(k, v); return v; }
+  if (allowAsync && !asyncBroken && N === 33) {
+    if (!lutAsync.has(k)) {
+      lutAsync.add(k); const t0 = performance.now();
+      void bakePhotoFxLutAsync(fx).then(r => {
+        lutAsync.delete(k);
+        if (!r) { asyncBroken = true; bakeRepaint?.(); return; }   // 背景執行緒用不了：之後都在主執行緒烤
+        putLut(k, r);
+        (((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).layerBakeAsync ||= []).push(performance.now() - t0);
+        bakeRepaint?.();
+      });
+    }
+    return PENDING;
+  }
+  const r = bakePhotoFxLut(fx, N); putLut(k, r); return r;
+}
 export function setCoarseCube(on: boolean) { coarseCube = on; }
 /** 整體那一層（第三段：只有逐點顏色時）。簡易拼圖的整體設定只套在照片上（邊框、底色不變），
  *  所以照片的色表＝「自己的色表」之後再接「整體色表」，合成一張交給原生 */
@@ -84,7 +109,7 @@ export function splitPhotoOptics(fx: PhotoFx | undefined): { colour: PhotoFx; op
   if (hasPhotoFx(colour as PhotoFx) && !supportsSceneColour(colour as PhotoFx)) return null;
   return { colour: colour as PhotoFx, optics };
 }
-function cubeFor(fx: PhotoFx): string | null | undefined {
+function cubeFor(fx: PhotoFx, allowAsync = false): string | null | undefined {
   const photoOn = !!fx && hasPhotoFx(fx), globalOn = !!globalFx && hasPhotoFx(globalFx);
   if (!photoOn && !globalOn) return undefined;                  // 沒有顏色調整：不用色表
   if (photoOn && !supportsSceneColour(fx)) return null;         // 有特效：網頁畫
@@ -94,11 +119,11 @@ function cubeFor(fx: PhotoFx): string | null | undefined {
   const key = JSON.stringify(photoOn ? fx : null) + '|' + JSON.stringify(globalOn ? globalFx : null) + (N === CUBE_N ? '' : '|' + N);
   if (cubes.has(key)) return key;
   const t0 = performance.now();
-  const own = photoOn ? bakePhotoFxLut(fx, N) : null;
-  /* 整體色表算一次存起來（12/8：拖單張調節時整體沒變，每格重算 10ms 白做） */
-  const gk = globalOn ? JSON.stringify(globalFx) + '|' + N : '';
-  let glob = globalOn ? globBakes.get(gk) ?? null : null;
-  if (globalOn && !glob) { glob = bakePhotoFxLut(globalFx!, N); if (glob) { if (globBakes.size > 8) globBakes.delete(globBakes.keys().next().value as string); globBakes.set(gk, glob); } }
+  /* 自己的、整體的色表各自算一次存起來（12/8：拖單張調節時整體沒變，每格重算 10ms 白做）；可以的話交給背景執行緒 */
+  const ownL = photoOn ? lutFor(fx, N, allowAsync) : null;
+  const globL = globalOn ? lutFor(globalFx!, N, allowAsync) : null;
+  if (ownL === PENDING || globL === PENDING) return PENDING;
+  const own = ownL, glob = globL;
   let tex: Uint8Array;
   if (own && glob) {
     // 先自己的、再整體的：在每個格點上把自己的結果再查一次整體色表
@@ -125,7 +150,7 @@ export function nativeCollageLayerWanted(): boolean {
 type Sink = { canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean };
 let sink: Sink | null = null;
 /** 給專業測試看的狀態：收到幾格、幾格沒有原生路徑、挖空幾格、送幾次、原生畫好第幾版 */
-const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, workSent: 0, workWhy: '' };
+const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, workSent: 0, workWhy: '', stale: 0 };
 (globalThis as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
 const geoed = (photo: RegionPhoto) => {
@@ -157,8 +182,12 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   if (!path || m.b || m.c || m.a <= 0 || m.d <= 0 || crop.sw <= 0 || crop.sh <= 0) return false;
   /* 照片自己有特效（柔光等一種）：沒有整體設定時交給原生（整體顏色要在照片特效之後，色表接不起來） */
   const op = !globalFx ? splitPhotoOptics(photo.fx as PhotoFx) : null;
-  const cube = cubeFor(op ? op.colour : photo.fx as PhotoFx);
+  /* 這張照片上一格有畫過（色表還在）：這一格的色表可以交給背景執行緒烤，還沒好先沿用上一格的 */
+  const prev = lastCube.get(path), canWait = lastCube.has(path) && (prev === undefined || cubes.has(prev));
+  let cube = cubeFor(op ? op.colour : photo.fx as PhotoFx, canWait);
+  if (cube === PENDING) { cube = prev; diag.stale++; }
   if (cube === null) { diag.cubeNull++; return false; }
+  lastCube.set(path, cube);
   if (op) diag.optics++;
   if (cube) { if (globalFx && hasPhotoFx(globalFx)) diag.cubeGlobal++; else diag.cubeOwn++; }
   diag.global = globalFx ? JSON.stringify(globalFx).slice(0, 80) : '';
@@ -314,6 +343,7 @@ export class NativeCollageLayer {
   private spatialSent = false;
   begin(canvas: HTMLCanvasElement, eligible: boolean, global: PhotoFx | null = null, spatial: LayerSpatial | null = null) {
     sink = null;
+    bakeRepaint = this.onReady;
     globalFx = global;
     this.spatial = eligible ? spatial : null;
     if (!eligible) { if (this.shown) void this.hide(); return; }
@@ -434,9 +464,10 @@ export class NativeCollageLayer {
 /** 12/8：照片調節要不要先算 —— 這一格會被原生收下（挖空、原生從原圖套色表畫）就不用。
     只是預告：真的收不收還是 takePhotoCell 決定，沒收時呼叫端當場補算（見 collageScene 的 lazyImg） */
 export function photoCellWillTake(canvas: HTMLCanvasElement, photo: RegionPhoto): boolean {
-  if (exportSink || !sink || sink.canvas !== canvas || !sink.punch || !cellPath(photo)) return false;
+  const path = cellPath(photo);
+  if (exportSink || !sink || sink.canvas !== canvas || !sink.punch || !path) return false;
   const op = !globalFx ? splitPhotoOptics(photo.fx as PhotoFx) : null;
-  return cubeFor(op ? op.colour : photo.fx as PhotoFx) !== null;
+  return cubeFor(op ? op.colour : photo.fx as PhotoFx, lastCube.has(path)) !== null;
 }
 (globalThis as { __abaiPhotoCellWillTake?: typeof photoCellWillTake }).__abaiPhotoCellWillTake = photoCellWillTake;
 /** 這張畫布現在由原生照片層接手照片（場景就不能貼「含照片的預存圖塊」，不然會蓋掉原生畫的照片） */
