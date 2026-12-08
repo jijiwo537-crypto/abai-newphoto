@@ -77,6 +77,12 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     private(set) var lastDrawReady = false
     /// 專業測試用：暫時不套色表（量色表那一步在 GPU 上花多少）
     var qaNoCube = false
+    /* 12/8 晚：Core Image 交給 GPU 那一步（startTask：遇到新組合要編譯著色器，實機最慢 145ms）改在背景佇列做，
+       App 主執行緒只組「要畫什麼」（很輕），不會再被卡住。同一條序列佇列：做金字塔那一階一定比用到它的那一格先送出。
+       最多兩格在背景排隊；再多就先不畫、等前面的做完再補畫一次（主執行緒不會卡在等畫面緩衝） */
+    private let renderQueue = DispatchQueue(label: "abai.collagelayer.render", qos: .userInteractive)
+    private(set) var inFlight = 0
+    private var redrawAfterFlight = false
     override func setNeedsDisplay() { drawQueued = true; super.setNeedsDisplay() }
     /// 整體特效（P3 第四段）：光暈層（整張拼圖座標、第 0 列在上的 Metal 貼圖做成的 CIImage）＋強度＋混合方式，
     /// scene＝整張拼圖在畫面上的範圍（CSS 點）。光暈層只跟拼圖內容有關，捏合、平移只改 scene
@@ -181,8 +187,9 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         guard let lcb = commandQueue.makeCommandBuffer() else { return nil }
         let dest = CIRenderDestination(mtlTexture: tex, commandBuffer: lcb)
         dest.colorSpace = ABAIImageCore.displayP3
-        do { _ = try ciContext.startTask(toRender: img, to: dest) } catch { return nil }
-        lcb.commit()
+        /* 12/8 晚：送出也改到背景序列佇列（排在用到它的那一格前面，GPU 照送出順序執行） */
+        let ctx = ciContext
+        renderQueue.async { _ = try? ctx.startTask(toRender: img, to: dest); lcb.commit() }
         /* 畫進貼圖再包回 CIImage 會不會上下顛倒：第一次實際畫一張 1×2 的小圖確認（不靠猜，見 levelFlipped） */
         guard let wrapped = CIImage(mtlTexture: tex, options: [.colorSpace: ABAIImageCore.displayP3]) else { return nil }
         let out = flip ? wrapped.transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(h))) : wrapped
@@ -331,6 +338,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     func draw(in view: MTKView) {
         ABAIStage.value = "原生照片層 draw：開始"
         defer { ABAIStage.value = "原生照片層 draw：結束" }
+        if inFlight >= 2 { redrawAfterFlight = true; return }   // 背景還有兩格沒送出：先不畫（drawQueued 保持），做完再補
         drawQueued = false
         let drawStart = CACurrentMediaTime()
         let ds = drawableSize
@@ -447,42 +455,47 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         let dest = CIRenderDestination(width: Int(ds.width), height: Int(ds.height), pixelFormat: colorPixelFormat,
                                        commandBuffer: buffer, mtlTextureProvider: { drawable.texture })
         dest.colorSpace = ABAIImageCore.linearP3
-        /* 12/7 CI：原生回報「畫好了」但畫面全空（合成那一步失敗、畫面留透明）。失敗就回報原因、不算畫好（網頁就不會挖空） */
-        var err = ""
-        let tt0 = CACurrentMediaTime()
-        do { _ = try ciContext.startTask(toRender: out, to: dest) } catch { err = "合成：\(error)" }
-        let taskMs = (CACurrentMediaTime() - tt0) * 1000
-        Self.timingLock.lock(); if Self.cpuParts.count < 600 { Self.cpuParts.append([levelMs, taskMs]) }; Self.timingLock.unlock()
-        let gen = generation
-        if !err.isEmpty { let e = err; DispatchQueue.main.async { [weak self] in self?.onError?(gen, e) } }
-        else {
-            /* 12/7：「畫好了」改成畫面真的上屏才回報（drawable 的 presented handler），不是 GPU 算完就回報。
-               模擬器 CI 抓到：剛進工具時原生回報畫好、網頁就挖洞，但那一格還沒上屏 → 截圖（也就是使用者）看到一瞬間的空洞。
-               GPU 失敗照舊回報錯誤、不算畫好 */
-            let gpuFailed = Atomic()
-            buffer.addCompletedHandler { [weak self] b in
-                guard b.status == .error else { return }
-                gpuFailed.set()
-                let failed = "GPU：\(b.error.map { String(describing: $0) } ?? "不明")"
-                DispatchQueue.main.async { self?.onError?(gen, failed) }
-            }
-            /* 上屏：GPU 做完後再等兩個畫面更新（約 33ms）才回報 —— 這時那一格一定已經顯示出來
-               （drawable 的 presented handler 在這版 SDK 的 Swift 介面不能用，12/7 CI 編譯失敗） */
-            lastDrawReady = ready
-            if ready {
-                buffer.addCompletedHandler { [weak self] _ in
-                    guard !gpuFailed.isSet else { return }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0 / 60) { self?.onDrawn?(gen) }
+        let gen = generation, isReady = ready, ctx = ciContext, frame = out, lm = levelMs
+        inFlight += 1
+        ABAIStage.value = "原生照片層 draw：送到背景"
+        renderQueue.async { [weak self] in
+            /* 12/7 CI：原生回報「畫好了」但畫面全空（合成那一步失敗、畫面留透明）。失敗就回報原因、不算畫好（網頁就不會挖空） */
+            var err = ""
+            let tt0 = CACurrentMediaTime()
+            do { _ = try ctx.startTask(toRender: frame, to: dest) } catch { err = "合成：\(error)" }
+            let taskMs = (CACurrentMediaTime() - tt0) * 1000
+            Self.timingLock.lock(); if Self.cpuParts.count < 600 { Self.cpuParts.append([lm, taskMs]) }; Self.timingLock.unlock()
+            if err.isEmpty {
+                /* 12/7：「畫好了」改成畫面真的上屏才回報：GPU 做完後再等兩個畫面更新（約 33ms）。
+                   模擬器 CI 抓到：剛進工具時原生回報畫好、網頁就挖洞，但那一格還沒上屏 → 使用者看到一瞬間的空洞。
+                   GPU 失敗照舊回報錯誤、不算畫好 */
+                let gpuFailed = Atomic()
+                buffer.addCompletedHandler { [weak self] b in
+                    guard b.status == .error else { return }
+                    gpuFailed.set()
+                    let failed = "GPU：\(b.error.map { String(describing: $0) } ?? "不明")"
+                    DispatchQueue.main.async { self?.onError?(gen, failed) }
+                }
+                if isReady {
+                    buffer.addCompletedHandler { [weak self] _ in
+                        guard !gpuFailed.isSet else { return }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0 / 60) { self?.onDrawn?(gen) }
+                    }
                 }
             }
+            buffer.present(drawable)
+            buffer.addCompletedHandler { b in
+                let g = (b.gpuEndTime - b.gpuStartTime) * 1000
+                Self.timingLock.lock(); if Self.timing.gpu.count < 600 { Self.timing.gpu.append(g) }; Self.timingLock.unlock()
+            }
+            buffer.commit()
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.inFlight -= 1
+                if err.isEmpty { self.lastDrawReady = isReady } else { self.lastDrawReady = false; self.onError?(gen, err) }
+                if self.redrawAfterFlight { self.redrawAfterFlight = false; self.setNeedsDisplay() }
+            }
         }
-        ABAIStage.value = "原生照片層 draw：送出"
-        buffer.present(drawable)
-        buffer.addCompletedHandler { b in
-            let g = (b.gpuEndTime - b.gpuStartTime) * 1000
-            Self.timingLock.lock(); if Self.timing.gpu.count < 600 { Self.timing.gpu.append(g) }; Self.timingLock.unlock()
-        }
-        buffer.commit()
         let c = (CACurrentMediaTime() - drawStart) * 1000
         Self.timingLock.lock(); if Self.timing.cpu.count < 600 { Self.timing.cpu.append(c) }; Self.timingLock.unlock()
     }
@@ -591,9 +604,10 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             /* 12/8：內容完全沒變（拖滑桿時色表還在背景烤、沿用上一格）就不重畫 —— 原生每畫一次 GPU 5～8ms，
                畫面合成跟著變重，實機 App 主執行緒每格被拖到 50ms。這一版的「畫好了」照樣回報（畫面上已經是這個內容） */
             if v.cells != cells { v.cells = cells }
-            else if !v.drawQueued && v.lastDrawReady && spatialRaw == nil {
+            else if !v.drawQueued && v.lastDrawReady && v.inFlight == 0 && spatialRaw == nil {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.0 / 60) { [weak v] in v?.onDrawn?(gen) }
             }
+            else if v.inFlight > 0 && spatialRaw == nil { v.setNeedsDisplay() }   // 背景那一格還沒上屏：再畫一次，用它回報
             /* 整體特效放在格子、色表都換好之後：合成模式要用這一版的照片格子（12/8） */
             if spatialOff { v.spatial = nil; v.spatialPending = false; self.spatialKey = "" }
             else if let o = spatialRaw { self.takeSpatial(o, into: v) }
@@ -633,6 +647,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         if key == spatialKey {
             if v.spatial?.scene != scene { v.spatial?.scene = scene }
             /* 內容、位置都沒變：上面格子沒變就不用重畫，照樣回報畫好 */
+            else if v.inFlight > 0 && !v.spatialPending { v.setNeedsDisplay() }
             else if !v.drawQueued && v.lastDrawReady && !v.spatialPending {
                 let gen = v.generation
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.0 / 60) { [weak v] in v?.onDrawn?(gen) }
