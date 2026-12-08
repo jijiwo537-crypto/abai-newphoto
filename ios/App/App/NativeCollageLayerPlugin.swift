@@ -168,12 +168,37 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         let dest = CIRenderDestination(mtlTexture: tex, commandBuffer: buffer)
         dest.colorSpace = ABAIImageCore.displayP3
         do { _ = try ciContext.startTask(toRender: img, to: dest) } catch { return nil }
-        /* Metal 貼圖第 0 列在上：包成 CIImage 後上下翻回來（同光暈層的處理） */
-        guard let wrapped = CIImage(mtlTexture: tex, options: [.colorSpace: ABAIImageCore.displayP3]) else { return nil }
-        let out = wrapped.transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(h)))
+        /* 畫進貼圖再包回 CIImage 會不會上下顛倒：第一次實際畫一張 1×2 的小圖確認（不靠猜，見 levelFlipped） */
+        guard let flip = levelFlipped(), let wrapped = CIImage(mtlTexture: tex, options: [.colorSpace: ABAIImageCore.displayP3]) else { return nil }
+        let out = flip ? wrapped.transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(h))) : wrapped
         levels[path] = (d.side, level, bytes, out)
         Self.timingLock.lock(); Self.levelMade += 1; Self.timingLock.unlock()
         return out
+    }
+    /// 「Core Image 畫進 GPU 貼圖、再用 CIImage(mtlTexture:) 包回來」會不會上下顛倒：畫一張下紅上藍的 1×2 小圖、
+    /// 包回來後只取上面那一格算平均色（1×1，讀回沒有方向問題）。藍＝沒顛倒、紅＝顛倒。只做一次；做不出來回 nil（不用金字塔）
+    static var flipProbe: Bool??
+    private func levelFlipped() -> Bool? {
+        if let p = Self.flipProbe { return p }
+        var result: Bool? = nil
+        defer { Self.flipProbe = .some(result) }
+        guard let dev = device, let cb = commandQueue.makeCommandBuffer() else { return nil }
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 2, mipmapped: false)
+        desc.usage = [.shaderRead, .shaderWrite, .renderTarget]; desc.storageMode = .private
+        guard let tex = dev.makeTexture(descriptor: desc) else { return nil }
+        let red = CIImage(color: CIColor(red: 1, green: 0, blue: 0)).cropped(to: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let blue = CIImage(color: CIColor(red: 0, green: 0, blue: 1)).cropped(to: CGRect(x: 0, y: 1, width: 1, height: 1))
+        let dest = CIRenderDestination(mtlTexture: tex, commandBuffer: cb)
+        dest.colorSpace = ABAIImageCore.displayP3
+        do { _ = try ciContext.startTask(toRender: blue.composited(over: red), to: dest) } catch { return nil }
+        cb.commit(); cb.waitUntilCompleted()
+        guard let back = CIImage(mtlTexture: tex, options: [.colorSpace: ABAIImageCore.displayP3]) else { return nil }
+        var px = [UInt8](repeating: 0, count: 4)
+        ciContext.render(back.cropped(to: CGRect(x: 0, y: 1, width: 1, height: 1)).transformed(by: CGAffineTransform(translationX: 0, y: -1)),
+                         toBitmap: &px, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: ABAIImageCore.sRGB)
+        if px[2] > 128 && px[0] < 128 { result = false } else if px[0] > 128 && px[2] < 128 { result = true }
+        NSLog("ABAI 金字塔方向測試：上面那格 RGB=\(px[0]),\(px[1]),\(px[2]) → \(result.map { $0 ? "顛倒" : "沒顛倒" } ?? "看不出來")")
+        return result
     }
     /// 這一格要用金字塔哪一階。捏合中（倍率在變）：手上那一階只要不比畫面小、縮小不超過 2 倍就繼續用；
     /// 放大中要新做時多做大一階（接下來繼續放大還能用）。停下來（倍率沒變）才換成剛好那一階
@@ -466,7 +491,8 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let lh = ABAICollageLayerView.levelHits, lm = ABAICollageLayerView.levelMiss, lmade = ABAICollageLayerView.levelMade
         ABAICollageLayerView.levelHits = 0; ABAICollageLayerView.levelMiss = 0; ABAICollageLayerView.levelMade = 0
         ABAICollageLayerView.timingLock.unlock()
-        call.resolve(["cpu": t.cpu, "gpu": t.gpu, "composes": cs, "skips": sk, "levelHits": lh, "levelMiss": lm, "levelMade": lmade])
+        let flip: String = ABAICollageLayerView.flipProbe.map { $0.map { $0 ? "顛倒（已翻回）" : "沒顛倒" } ?? "看不出來（不用金字塔）" } ?? "還沒測"
+        call.resolve(["cpu": t.cpu, "gpu": t.gpu, "composes": cs, "skips": sk, "levelHits": lh, "levelMiss": lm, "levelMade": lmade, "levelFlip": flip])
     }
     @objc func available(_ call: CAPPluginCall) { call.resolve(["available": MTLCreateSystemDefaultDevice() != nil]) }
 

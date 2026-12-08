@@ -1383,7 +1383,7 @@ async function scenarioPro(run: string) {
           const ld = ((pq.layerDraw || []) as number[]).slice(pld0), rd = ((window as any).__abaiCollageRender as number[]).slice(prd0);
           const pp = ((window as any).__abaiPinchPaint || []) as number[]; (window as any).__abaiPinchQA = false;
           let natLine = '';
-          try { const t = await pinchNat?.timing() as any; if (t?.cpu.length) natLine = `；原生畫 ${t.cpu.length} 次 CPU 中位 ${md(t.cpu)}／最慢 ${mx(t.cpu)}ms、GPU 中位 ${md(t.gpu)}／最慢 ${mx(t.gpu)}ms${t.levelHits != null ? `；金字塔 用現成 ${t.levelHits}、退回 Lanczos ${t.levelMiss}、背景做 ${t.levelMade} 階` : ''}`; } catch { /* 舊版沒有 */ }
+          try { const t = await pinchNat?.timing() as any; if (t?.cpu.length) natLine = `；原生畫 ${t.cpu.length} 次 CPU 中位 ${md(t.cpu)}／最慢 ${mx(t.cpu)}ms、GPU 中位 ${md(t.gpu)}／最慢 ${mx(t.gpu)}ms${t.levelHits != null ? `；金字塔 用現成 ${t.levelHits}、退回 Lanczos ${t.levelMiss}、新做 ${t.levelMade} 階（方向 ${t.levelFlip ?? '-'}）` : ''}`; } catch { /* 舊版沒有 */ }
           lines.push(`（兩指放大 16 格拆解：網頁畫 ${ld.length} 次 中位 ${md(ld)}／最慢 ${mx(ld)}ms；含改尺寸＋排版 ${pp.length} 次 中位 ${md(pp)}／最慢 ${mx(pp)}ms；整個畫面重新整理 ${rd.length} 次 中位 ${md(rd)}／最慢 ${mx(rd)}ms${natLine}）`); }
         const heldKey = `pinch-${Date.now() % 100000}`;
         await sleep(95); const grabbed = await heldGrab(`${heldKey}-held`, st, true);
@@ -1937,6 +1937,8 @@ async function scenarioPro(run: string) {
           if (!retried) lines.push(...first);
           if (retried ? !await heldDiff(`${label}：網頁 vs 原生`, key, lines) : !firstOk) { if (infoOnly) lines.push(`（${label}：只記錄不判定 —— 這個情況模擬器網頁參考圖本身不對）`); else ok = false; lines.push(`底色：${(window as any).__abaiLayerBacks ?? '（沒記到）'}；狀態：${JSON.stringify((window as any).__abaiLayerState ?? null)}；網頁那張的整體層：${webState}`); }
           /* 每比完一組就先寫進紀錄：後面那組萬一網頁程序被關，前面的結果還在（12/6 實機整項閃退、一組結果都沒留下） */
+          /* 12/8 金字塔：畫進 GPU 貼圖再包回來的方向是實測的，記下結果（方向錯會整片對不上） */
+          if (n0 === 0) { try { const t = await nativePlugin<{ timing(): Promise<any> }>('NativeCollageLayer').then(a => a.timing()); if (t?.levelFlip) lines.push(`（原生金字塔方向：${t.levelFlip}；用現成 ${t.levelHits ?? '-'}、退回 Lanczos ${t.levelMiss ?? '-'}）`); } catch { /* 舊版沒有 */ } }
           note(`原生照片層 ${lines.slice(n0).join('；')}`);
         };
         await compare('一般大小');
