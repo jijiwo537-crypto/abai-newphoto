@@ -4,7 +4,9 @@
    所有用到的地方共用同一份清單（見 useMatchRefs）。 */
 import { useEffect, useState } from 'react';
 
-export type MatchRef = { id: string; url: string };
+/** thumb：底下那排格子用的小圖（64×76 點，3 倍螢幕）。12/8 深夜：以前格子直接掛 1600 的那張，40 張全解開約 300MB，
+    每進一次仿色又多一份（實機回主頁後 223 張、帳面 2.3GB，4800 萬像素修圖一開就被系統收掉） */
+export type MatchRef = { id: string; url: string; thumb?: string };
 
 const DB = 'abai-match-refs', STORE = 'refs', LONG = 1600, MAX_REFS = 40;
 let list: MatchRef[] = [];
@@ -30,17 +32,51 @@ async function tx<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequ
   });
 }
 
+/** 格子用的小圖：短邊 228px（76 點×3），JPEG */
+const THUMB_SHORT = 228;
+async function makeThumb(src: Blob | HTMLImageElement): Promise<Blob | null> {
+  let url = '';
+  try {
+    const im = src instanceof HTMLImageElement ? src
+      : await new Promise<HTMLImageElement>((res, rej) => { url = URL.createObjectURL(src); const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    try { await im.decode(); } catch { /* 照畫 */ }
+    const W = im.naturalWidth, H = im.naturalHeight, k = Math.min(1, THUMB_SHORT / Math.max(1, Math.min(W, H)));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.round(H * k));
+    const g = c.getContext('2d')!; g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, c.width, c.height);
+    const b = await new Promise<Blob | null>(r => c.toBlob(r, 'image/jpeg', 0.85));
+    c.width = c.height = 0;
+    if (src !== im) im.removeAttribute('src');   // 自己開的那張用完就放掉解碼像素
+    return b;
+  } catch { return null; }
+  finally { if (url) URL.revokeObjectURL(url); }
+}
+/** 舊的參考圖（沒有小圖）：背景一張一張補做、寫回資料庫，做好一張就更新畫面 */
+async function backfillThumbs(rows: any[]) {
+  for (const r of rows) {
+    if (r.thumb || !r.blob) continue;
+    await new Promise(res => setTimeout(res, 50));
+    const thumb = await makeThumb(r.blob);
+    if (!thumb) continue;
+    try { await tx('readwrite', s => { s.put({ ...r, thumb }); }); } catch { /* 存不進去：這次還是能用 */ }
+    const item = list.find(x => x.id === r.id);
+    if (item && !item.thumb) { item.thumb = URL.createObjectURL(thumb); emit(); }
+  }
+}
 function ensureLoaded() {
   if (!loaded) loaded = (async () => {
+    let rows: any[] = [];
     try {
-      const rows = (await tx<any[]>('readonly', s => s.getAll())) || [];
+      rows = (await tx<any[]>('readonly', s => s.getAll())) || [];
       rows.sort((a, b) => b.t - a.t);   // 新的在前面
-      list = rows.map(r => ({ id: r.id, url: URL.createObjectURL(r.blob) }));
+      list = rows.map(r => ({ id: r.id, url: URL.createObjectURL(r.blob), thumb: r.thumb ? URL.createObjectURL(r.thumb) : undefined }));
     } catch { list = []; }
     emit();
+    void backfillThumbs(rows);
   })();
   return loaded;
 }
+const revokeRef = (r: MatchRef) => { URL.revokeObjectURL(r.url); if (r.thumb) URL.revokeObjectURL(r.thumb); };
 
 /** 縮到長邊 LONG、存成 JPEG（品質 0.92：顏色統計看不出差別） */
 async function shrink(file: Blob): Promise<Blob> {
@@ -67,13 +103,14 @@ export async function addMatchRefs(files: Blob[]): Promise<MatchRef[]> {
   for (const [i, f] of files.entries()) {
     let blob: Blob;
     try { blob = await shrink(f); } catch { continue; }   // 讀不出來的檔案（不是圖）略過
+    const thumb = await makeThumb(blob);
     const id = `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
-    try { await tx('readwrite', s => { s.put({ id, blob, t: t0 - i /* 照選的順序排（第一張在最前面） */ }); }); } catch { /* 存不進去（私密瀏覽）：這次還是能用 */ }
-    added.push({ id, url: URL.createObjectURL(blob) });
+    try { await tx('readwrite', s => { s.put({ id, blob, thumb: thumb || undefined, t: t0 - i /* 照選的順序排（第一張在最前面） */ }); }); } catch { /* 存不進去（私密瀏覽）：這次還是能用 */ }
+    added.push({ id, url: URL.createObjectURL(blob), thumb: thumb ? URL.createObjectURL(thumb) : undefined });
   }
   list = [...added, ...list];
   // 太多張就把最舊的拿掉
-  while (list.length > MAX_REFS) { const old = list.pop()!; URL.revokeObjectURL(old.url); tx('readwrite', s => { s.delete(old.id); }).catch(() => {}); }
+  while (list.length > MAX_REFS) { const old = list.pop()!; revokeRef(old); tx('readwrite', s => { s.delete(old.id); }).catch(() => {}); }
   emit();
   return added;
 }
@@ -83,7 +120,7 @@ export async function removeMatchRef(id: string) {
   const r = list.find(x => x.id === id);
   list = list.filter(x => x.id !== id);
   emit();
-  if (r) setTimeout(() => URL.revokeObjectURL(r.url), 3000);   // 畫面上可能還在用，晚一點再放掉
+  if (r) setTimeout(() => revokeRef(r), 3000);   // 畫面上可能還在用，晚一點再放掉
   try { await tx('readwrite', s => { s.delete(id); }); } catch { /* noop */ }
 }
 

@@ -2631,7 +2631,7 @@ async function scenarioPro(run: string) {
     glHeavyTake();   // 清掉上一項留下的紀錄
     note(`開始：${step.name}（第 ${round} 輪）`);
     const retained = step.id === 'art' || step.id === 'batch20' ? canvasRetention(canvasSnapshot()) : null;
-    let min = Infinity, alive = true, canvasPeak = 0, gpuPeak = 0, gpuPeakTop = '', heapPeak = 0, heapPeakTop = '';
+    let bigRefThumb = 0, min = Infinity, alive = true, canvasPeak = 0, gpuPeak = 0, gpuPeakTop = '', heapPeak = 0, heapPeakTop = '';
     const s = st;
     void (async () => { while (alive) {
       const m = await memMB(); const cm = canvasMB(); const gm = gpuTraceMB();
@@ -2640,6 +2640,8 @@ async function scenarioPro(run: string) {
       if (cm > canvasPeak) { canvasPeak = cm; if (s.current) { (s.current as any).canvasMB = cm; proSave(s); } }
       if (gm > gpuPeak) { gpuPeak = gm; if (gm >= 300) gpuPeakTop = gpuTraceTop(); if (s.current) { (s.current as any).gpuMB = gm; proSave(s); } }
       if (typeof m === 'number' && m > 0 && m < min) { min = m; if (s.current) { s.current.minMB = m; proSave(s); } }
+      /* 12/8 深夜：仿色參考圖格子要用小縮圖（以前直接放 1600px 原圖，加多張參考圖時 223 張共 2.3GB，網頁程序被收掉） */
+      for (const im of document.querySelectorAll<HTMLImageElement>('[data-cm-ref] img')) if (im.naturalWidth > 400 && im.naturalHeight > 400) { bigRefThumb = Math.max(bigRefThumb, im.naturalWidth); break; }
       await sleep(500);
     } })();
     const t0 = Date.now();
@@ -2656,6 +2658,7 @@ async function scenarioPro(run: string) {
     const res: ProResult = { round, id: step.id, name: step.name, ok: r.ok, ...(r.skipped ? { skipped: true } : {}), sec: Math.round((Date.now() - t0) / 1000), minMB: Number.isFinite(min) ? min : undefined, canvasMB: canvasPeak, canvasAfterMB: canvasMB(), detail: heapPeak >= 50 ? `${r.detail}；（記憶體最高時：${heapPeakTop}）` : r.detail };
     /* 12/8 晚：解碼的照片回主頁後要放掉（以前原生縮好的那幾張離開拼圖不放，每項累積 60MB，跑到第四項網頁程序 1.6GB 被收掉） */
     /* 12/8 深夜：大的 GPU 畫布不准開反鋸齒／深度緩衝（特效都是蓋滿整張的三角形，用不到；每個白吃好幾倍記憶體、記在網頁程序帳上） */
+    if (bigRefThumb && !r.skipped) { res.ok = false; res.detail += `；✗ 仿色參考圖格子放了大圖（寬 ${bigRefThumb}px，要用 ≤400 的縮圖）`; }
     { const hv = glHeavyTake(); if (hv && !r.skipped) { res.ok = false; res.detail += `；✗ 大的 GPU 畫布開了反鋸齒／深度緩衝（白吃網頁程序記憶體）：${hv}`; } }
     /* 12/8 深夜：主頁主視覺離開時會放掉像素（HomePage dropHeroOnUnmount），回主頁那張一定要畫得出來 */
     { const hero = document.querySelector<HTMLImageElement>('.home-hero-art img');

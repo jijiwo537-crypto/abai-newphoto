@@ -8749,7 +8749,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     soft: ['softThreshold', 'softRadius', 'softColor'], fringeIntensity: ['fringeSize', 'fringeFeather', 'fringeHue'] };
   /* 12/8 深夜：柔光／光暈原生分塊存檔（4800 萬像素＋柔光在網頁「套回原尺寸」那一步網頁程序被收掉）。
      實機和網頁成品比對通過前先只在專業測試打開（__abaiForceNativeOptic）或開關 abaiNativeSoftSave='1' */
-  const nativeSoftSave = () => { if ((window as any).__abaiForceNativeOptic) return true; try { return localStorage.getItem('abaiNativeSoftSave') === '1'; } catch { return false; } };
+  /* 12/8：柔光／光暈原生存檔實機比對通過（平均差 0.74／0.67、最大 7），預設打開；localStorage abaiNativeSoftSave='0' 可關掉 */
+  const nativeSoftSave = () => { if ((window as any).__abaiForceNativeOptic) return true; try { return localStorage.getItem('abaiNativeSoftSave') !== '0'; } catch { return true; } };
   /* 12/5：原生改 8 位元＋ImageIO 編碼，並在原生端自檢全黑（全黑就丟例外 → 這裡拿到 null → 照網頁存），所以開給使用者。
      專業測試比對網頁成品時用 __abaiForceWebSave 關掉 */
   const nativeOpticSave = () => !!(window as any).__abaiForceNativeOptic || !(window as any).__abaiForceWebSave;

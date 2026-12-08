@@ -1171,7 +1171,8 @@ skinRef.current=null;weightRef.current=null;setSrcImg(image);/* 還沒選參考�
                   onContextMenu={e => e.preventDefault()}
                   data-cm-ref={r.id} aria-pressed={on} aria-label="參考圖片（長按可刪除）"
                   className="block w-full h-full rounded-lg overflow-hidden bg-[#1a1a1a] active:scale-95 transition-transform select-none" style={{ WebkitTouchCallout: 'none' }}>
-                  <img src={r.url} alt="" draggable={false} className="w-full h-full object-cover pointer-events-none" />
+                  {/* 格子只用小圖（見 utils/matchRefs 的 thumb）；舊參考圖的小圖還在背景補做時先留底色，不掛 1600 的原圖 */}
+                  {r.thumb && <img src={r.thumb} alt="" draggable={false} className="w-full h-full object-cover pointer-events-none" />}
                   {on && <div className="absolute inset-0 rounded-lg border border-white pointer-events-none" />}
                 </button>
               </div>
