@@ -319,8 +319,8 @@ function takeExportCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto, crop:
   const cube = cubeFor(op ? op.colour : photo.fx as PhotoFx);
   if (cube === null) return refuse('有特效或濾鏡還沒好');
   const x = m.a * dx + m.e, y = m.d * dy + m.f, w = m.a * dw, h = m.d * dh;
-  /* 一般特效原生最多在長邊 4096 上算（再大記憶體吃不消）：成品裡這張照片比這更大就照舊網頁畫，清晰度不變 */
-  if (op && Object.keys(op.optics).some(k => k.startsWith('fx')) && Math.max(photo.width * w / crop.sw, photo.height * h / crop.sh) > 4096) return refuse('特效照片在成品裡超過 4096');
+  /* 一般特效原生超過長邊 4096 分條算（12/8），上限 8192：成品裡這張照片比這更大就照舊網頁畫，清晰度不變 */
+  if (op && Object.keys(op.optics).some(k => k.startsWith('fx')) && Math.max(photo.width * w / crop.sw, photo.height * h / crop.sh) > 8192) return refuse('特效照片在成品裡超過 8196');
   let l = scenePixelEdge(x), t = scenePixelEdge(y), r = scenePixelEdge(x + w), b = scenePixelEdge(y + h);
   if (clip && clip.length === 4) {
     l = Math.max(l, scenePixelEdge(m.a * clip[0] + m.e)); t = Math.max(t, scenePixelEdge(m.d * clip[1] + m.f));

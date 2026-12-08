@@ -570,3 +570,6 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 已推送；實機測試 nativePhotoExport,nativeCollageLayer,fxAfterTuneCollageRapid 跑到一半被使用者喊停（手機不方便），**尚未驗證**，下次手機可用時先跑這三項。
 - 12/8：低保真（fxLowfi）單張特效也交給原生（拼圖預覽＋存檔共用 fxImage；色階圖用 static let 從 public/native/lowfi-lut.png 載一次）。
   測試：nativeCollageLayer 模擬器判定「一般大小＋單張低保真」、實機「單張低保真」；nativePhotoExport「編輯裡的拼圖＋單張低保真」。待實機驗證。
+- 12/8 實機 bcdcb039：nativeCollageLayer 全過（含單張低保真）；nativePhotoExport 閃退（最後動作「照片換更清楚：長邊 6144」＝存檔被擋回網頁那條：一般特效照片在成品裡 >4096 被拒）；
+  fxAfterTuneCollageRapid 連按柔光閃退（網頁 GPU 峰值 356MB，原因未定，待重跑確認是否偶發）。
+  修：原生 fxImage 長邊 >4096 改 ABAIFx.applyStrips 分條算（不能分條時 4096 算再放大），存檔上限放到 8192，網頁只在 >8192 才拒。

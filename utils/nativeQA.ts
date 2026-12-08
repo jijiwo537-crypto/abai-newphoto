@@ -1842,8 +1842,8 @@ async function scenarioPro(run: string) {
         for (const [label, enter] of cases) {
           const a = await once(label, enter, true, false);
           const b = await once(label, null, false, true);
-          /* 一般特效在成品裡超過 4096 照舊網頁畫（原生記憶體上限），不算錯 */
-          if (a.how !== 'ok' && /超過 4096/.test(a.how ?? '')) { lines.push(`（${label}：照片在成品裡超過 4096，照舊網頁存）`); continue; }
+          /* 一般特效在成品裡超過 8192 照舊網頁畫（原生記憶體上限），不算錯 */
+          if (a.how !== 'ok' && /超過 8192/.test(a.how ?? '')) { lines.push(`（${label}：照片在成品裡超過 8192，照舊網頁存）`); continue; }
           if (a.how !== 'ok') { ok = false; lines.push(`✗ ${label}：原生合成沒有用上（${a.how ?? '沒有走到分塊存檔'}）`); continue; }
           if (!a.px || !b.px) { ok = false; lines.push(`✗ ${label}：讀不到成品像素`); continue; }
           let sum = 0, mx = 0, at = 0, big = 0;

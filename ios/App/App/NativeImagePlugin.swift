@@ -504,10 +504,10 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
             guard e.width > 0, e.height > 0 else { return nil }
             var src = im
             if let k = c.cube, let cube = cubes[k] { src = ABAIImageCore.apply(cube: cube, to: src) }
-            /* 12/8 深夜：照片自己的特效（跟原生照片層預覽同一套）。一般特效：在成品需要的大小（≤4096，網頁那邊已擋掉更大的）算好再當作照片放上去 */
+            /* 12/8 深夜：照片自己的特效（跟原生照片層預覽同一套）。一般特效：在成品需要的大小（超過 4096 分條算，≤8192）算好再當作照片放上去 */
             let placeCI = CGRect(x: c.place.minX, y: Hf - c.place.maxY, width: c.place.width, height: c.place.height)
             if let o = c.optics, ABAICollageLayerView.isGeneralFx(o) {
-                guard let fxSrc = ABAICollageLayerView.fxImage(src, o, cap: min(4096, Int(max(c.place.width, c.place.height).rounded(.up))), ctx: ABAIImageCore.context) else { return nil }
+                guard let fxSrc = ABAICollageLayerView.fxImage(src, o, cap: min(8192, Int(max(c.place.width, c.place.height).rounded(.up))), ctx: ABAIImageCore.context) else { return nil }
                 src = fxSrc
             }
             let e2 = src.extent

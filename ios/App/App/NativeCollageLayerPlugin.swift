@@ -90,6 +90,24 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             guard let atlas = Self.lowfiAtlas else { return nil }
             if fxe.lowfiAtlas == nil { fxe.lowfiAtlas = atlas }
         }
+        /* 12/8：長邊超過 4096（存檔時成品裡很大的照片）改成分條算：一次只上傳一條（約 50 萬像素＋重疊列），
+           GPU 不會同時放好幾張整張大小的貼圖；分條結果跟整張算一樣（同 ABAIPipeline 修圖存檔用的 applyStrips）。
+           這個特效組合不能分條時退回長邊 4096 算再放大（略軟，但不會閃退、不會退回網頁那條會被關的路） */
+        if max(w, h) > 4096 {
+            let rowBytes = w * 4
+            var out = Data(count: h * rowBytes)
+            do {
+                try fxe.applyStrips(fx, width: w, height: h, format: .rgba8Unorm, stripPixels: max(w, 524_288),
+                    read: { y, rows, _ in px.withUnsafeBytes { Data($0[(y * rowBytes)..<((y + rows) * rowBytes)]) } },
+                    write: { y, rows, data in out.replaceSubrange((y * rowBytes)..<((y + rows) * rowBytes), with: data) })
+                /* CIImage(bitmapData:) 第 0 列在上（跟 CGImage 一樣），不用翻 */
+                return CIImage(bitmapData: out, bytesPerRow: rowBytes, size: CGSize(width: w, height: h), format: .RGBA8, colorSpace: ABAIImageCore.sRGB)
+            } catch {
+                return fxImage(source, fx, cap: 4096, ctx: ctx).map {
+                    $0.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: CGFloat(w) / $0.extent.width, kCIInputAspectRatioKey: 1])
+                }
+            }
+        }
         guard let src = fxe.makeTexture(w, h, .rgba8Unorm, shared: true) else { return nil }
         px.withUnsafeBytes { src.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: w * 4) }
         /* 結果第 0 列在上：包成 CIImage 後上下翻回 Core Image 的由下往上 */
