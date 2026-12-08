@@ -7666,7 +7666,16 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     let camOk=!precise&&!!L?.active&&!motionOn;
     try{if(localStorage.getItem('abaiPinchCamera')==='0')camOk=false;}catch{/* 無痕 */}
     const base=pinchCamRef.current, ratio=base?next.k/base.k:0;
-    if(camOk&&base&&ratio<1.4&&ratio>1/1.4){
+    /* 12/8 晚：不再固定「差 1.4 倍就重畫」。網頁那層本來就照 SUPERSAMPLE（1.8 倍）超取樣畫，
+       只有「CSS 放大後每個螢幕裝置像素分不到一個畫布像素」而且「重畫真的會更細」（還沒到 maxPreviewScale 上限）才重畫；
+       縮小永遠更細，不用重畫。這樣 1→3 倍的捏合從 3 次網頁重畫降到 0～1 次（每次重畫＋改尺寸約 20ms，就是 p90 掉格的來源）。
+       手停 90ms 照舊正式重畫回 1.8 倍超取樣。 */
+    let density=0;
+    if(base){const cs0=collageSizeOf(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio),dpr0=Math.min(3,window.devicePixelRatio||1);
+      density=previewScaleRef.current*cs0.w/Math.max(1,baseCss.w*next.k*dpr0);
+      if(previewScaleRef.current>=maxPreviewScale()-1e-3)density=Math.max(density,1);}
+    if(camOk&&base&&(ratio<=1?ratio>1/3:density>=1)){
+      {const g=globalThis as any;if(g.__abaiPinchQA)g.__abaiPinchMinDensity=Math.min(g.__abaiPinchMinDensity??9,density);}
       frame.style.transformOrigin='50% 50%';frame.style.transform=Math.abs(ratio-1)<1e-4?'':`scale(${ratio})`;
       L!.track();
       if(pinchIdleRef.current)clearTimeout(pinchIdleRef.current);
