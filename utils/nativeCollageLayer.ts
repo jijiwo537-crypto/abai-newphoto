@@ -95,7 +95,7 @@ const identityTex = (n: number) => {
   return t;
 };
 const COLOUR_KEYS = new Set(['lut', 'lutAmount', ...ADJUST_KEYS.map(([k]) => k as string)]);
-const OPTIC_KEYS = new Set(['soft', 'softThreshold', 'softRadius', 'softColor', 'fringeIntensity', 'fringeSize', 'fringeFeather', 'fringeHue', 'blur']);
+const OPTIC_KEYS = new Set(['soft', 'softThreshold', 'softRadius', 'softColor', 'fringeIntensity', 'fringeSize', 'fringeFeather', 'fringeHue', 'blur', 'leakOpacity', 'leakAngle', 'leakHue', 'colorNoise', 'vignette']);
 /** 單張照片的特效交給原生（P3 第四段之二，開關同整體特效 abaiNativeCollageSpatial）：柔光／光暈／朦朧剛好一種＋逐點顏色。
  *  回傳 { colour（給色表）, optics（給原生算光暈層） }；接不了回 null */
 export function splitPhotoOptics(fx: PhotoFx | undefined): { colour: PhotoFx; optics: Record<string, number> } | null {
@@ -107,7 +107,11 @@ export function splitPhotoOptics(fx: PhotoFx | undefined): { colour: PhotoFx; op
     else if (COLOUR_KEYS.has(k) || !v) colour[k] = v;
     else return null;
   }
-  if (['soft', 'fringeIntensity', 'blur'].filter(k => (optics[k] ?? 0) > 0).length !== 1) return null;
+  /* 跟網頁拼圖的 GPU 特效路徑同一個規則（photoFx gpuSurface）：柔光／光暈／漏光／朦朧剛好一種，或只有噪點＋暗角。
+     12/8 深夜：漏光、噪點、暗角也交給原生（三個公式都只看「照片裡的相對位置」，原生直接在螢幕解析度算，跟網頁一樣、更清楚） */
+  const one = ['soft', 'fringeIntensity', 'leakOpacity', 'blur'].filter(k => (optics[k] ?? 0) > 0).length, simple = (optics.colorNoise ?? 0) > 0 || (optics.vignette ?? 0) > 0;
+  if (!(one === 1 && !simple || one === 0 && simple)) return null;
+  if (optics.leakOpacity) { optics.leakAngle ??= 45; optics.leakHue ??= 15; }
   if (hasPhotoFx(colour as PhotoFx) && !supportsSceneColour(colour as PhotoFx)) return null;
   return { colour: colour as PhotoFx, optics };
 }

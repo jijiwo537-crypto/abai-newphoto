@@ -326,6 +326,47 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         return base.matchedToWorkingSpace(from: ABAIImageCore.sRGB)
     }
 
+    /* 12/8 深夜：照片自己的漏光／噪點／暗角（網頁 halationLayer 的 leak、simple 著色器同一條式子，在 sRGB 數值上算）。
+       網頁的 pixel＝(uv.x, 1−uv.y)×照片大小（由上往下）；Core Image 由下往上，所以 v 要翻過來 */
+    static func isPointFx(_ o: [String: Double]) -> Bool {
+        let leak = (o["leakOpacity"] ?? 0) > 0, simple = (o["colorNoise"] ?? 0) > 0 || (o["vignette"] ?? 0) > 0
+        let others = ["soft", "fringeIntensity", "blur"].contains { (o[$0] ?? 0) > 0 }
+        return !others && (leak != simple)
+    }
+    private static let leakKernel = CIColorKernel(source:
+        "kernel vec4 abaiLeak(__sample b, vec4 rect, vec2 dir, vec3 col, float amount) { vec2 q = destCoord();" +
+        " vec2 uv = vec2((q.x - rect.x) / rect.z, 1.0 - (q.y - rect.y) / rect.w); vec2 pixel = (uv - 0.5) * rect.zw;" +
+        " float a = clamp(dot(pixel, dir) / (max(rect.z, rect.w) * 1.5), 0.0, 1.0) * amount; return vec4(b.rgb + (vec3(1.0) - b.rgb) * col * a, b.a); }")
+    private static let simpleKernel = CIColorKernel(source:
+        "kernel vec4 abaiSimple(__sample b, __sample n, vec4 rect, float vignette, float grain) { vec2 q = destCoord();" +
+        " vec2 pixel = vec2(q.x - rect.x, rect.w - (q.y - rect.y)); vec3 c = b.rgb;" +
+        " vec3 ov = mix(2.0 * c * n.rgb, vec3(1.0) - 2.0 * (vec3(1.0) - c) * (vec3(1.0) - n.rgb), step(vec3(0.5), c)); c = mix(c, ov, grain * 0.63);" +
+        " float radial = clamp((length(pixel - rect.zw * 0.5) - rect.z / 3.0) / (max(rect.z, rect.w) - rect.z / 3.0), 0.0, 1.0);" +
+        " c *= 1.0 - radial * min(1.0, vignette * 0.8); return vec4(c, b.a); }")
+    /// 噪點圖樣（ABAIOptics 同一張 512²，跟網頁一樣是均勻亂數；網頁每次開 App 重新亂數，所以本來就不會逐點相同）
+    private static let noiseTile: CIImage? = ABAIOptics.shared.noise.flatMap { t in
+        CIImage(mtlTexture: t, options: [.colorSpace: NSNull()]).map { $0.transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(t.height))) }
+    }
+    static func applyPointFx(_ img: CIImage, _ o: [String: Double], photo r: CGRect) -> CIImage? {
+        guard r.width > 0, r.height > 0, var base = img.matchedFromWorkingSpace(to: ABAIImageCore.sRGB) else { return nil }
+        let rect = CIVector(cgRect: r)
+        if let op = o["leakOpacity"], op > 0 {
+            let angle = ((o["leakAngle"] ?? 45) - 180) * .pi / 180, col = ABAIOptics.hslToRgb((o["leakHue"] ?? 15) / 360, 1, 0.5)
+            guard let k = leakKernel, let next = k.apply(extent: base.extent, arguments: [base, rect, CIVector(x: CGFloat(cos(angle)), y: CGFloat(sin(angle))),
+                  CIVector(x: CGFloat(col.0 / 255), y: CGFloat(col.1 / 255), z: CGFloat(col.2 / 255)), CGFloat(op / 100)] as [Any]) else { return nil }
+            base = next
+        } else {
+            let grain = (o["colorNoise"] ?? 0) / 100, vignette = (o["vignette"] ?? 0) / 100
+            /* 噪點一格＝照片長邊 ÷1080×512（網頁 noiseLayerFor／simple 著色器），從照片左上角開始鋪 */
+            let s = max(r.width, r.height) / 1080
+            guard let tile = noiseTile, let k = simpleKernel else { return nil }
+            let noise = tile.samplingLinear().applyingFilter("CIAffineTile", parameters: [kCIInputTransformKey: NSValue(cgAffineTransform: CGAffineTransform(a: s, b: 0, c: 0, d: s, tx: r.minX, ty: r.maxY))])
+            guard let next = k.apply(extent: base.extent, arguments: [base, noise, rect, CGFloat(vignette), CGFloat(grain)] as [Any]) else { return nil }
+            base = next
+        }
+        return base.matchedToWorkingSpace(from: ABAIImageCore.sRGB)
+    }
+
     /// 12/8 量測：每格 CPU 準備（draw 開始到 commit）與 GPU 執行時間（ms），給專業測試看原生慢在哪
     static var timing: (cpu: [Double], gpu: [Double]) = ([], [])
     static var composes = 0, composeSkips = 0
@@ -421,7 +462,12 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                     .transformed(by: CGAffineTransform(translationX: px, y: py))
             }
             /* 照片自己的特效：光暈層放到整張照片在畫面上的位置，跟照片合成（算好之前這格先不算畫好） */
-            if c.optics != nil, let key = c.opticsKey {
+            if let o = c.optics, Self.isPointFx(o) {
+                /* 12/8 深夜：漏光、噪點＋暗角不用光暈層，直接在螢幕解析度逐點算（公式只看照片裡的相對位置，跟網頁一樣） */
+                guard let fxImg = Self.applyPointFx(img.clampedToExtent().cropped(to: CGRect(x: px, y: py, width: c.place.width * k, height: c.place.height * k)), o,
+                                                    photo: CGRect(x: px, y: py, width: c.place.width * k, height: c.place.height * k)) else { ready = false; continue }
+                img = fxImg
+            } else if c.optics != nil, let key = c.opticsKey {
                 guard let layers = photoOptics[key] else { ensurePhotoOptics(c, source: src); ready = false; continue }
                 let place = Spatial(key: key, layers: layers, scene: c.place)
                 guard let fxImg = Self.applyOptics(img.clampedToExtent().cropped(to: CGRect(x: px, y: py, width: c.place.width * k, height: c.place.height * k)), place, k: k, height: ds.height) else { ready = false; continue }

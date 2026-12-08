@@ -2049,6 +2049,14 @@ async function scenarioPro(run: string) {
               /* 12/7 CI：一般大小也差在每格下緣（區塊最大 14.8）—— 網頁的單張柔光是在拼好的整張上算（光會越過格子邊），
                  原生是每張各自算。這條原生路線預設關著；改成「整張上算」之前只記錄 */
               await compare('一般大小＋單張柔光＋調節', true);
+              /* 12/8 深夜：單張漏光、暗角、噪點也交給原生（逐點公式，在螢幕解析度算）。漏光、暗角兩邊算法一樣 → 判定；
+                 噪點圖樣網頁每次開 App 重新亂數、原生固定種子，逐點本來就不同 → 只記錄 */
+              await setFx({ leakOpacity: 60, leakAngle: 45, leakHue: 15, brightness: 10 }, false, null); await sleep(3000);
+              await compare('一般大小＋單張漏光＋調節');
+              await setFx({ vignette: 50 }, false, null); await sleep(3000);
+              await compare('一般大小＋單張暗角');
+              await setFx({ colorNoise: 40, vignette: 50 }, false, null); await sleep(3000);
+              await compare('一般大小＋單張噪點＋暗角', true);
               await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true, null); await sleep(800);
               await pinch(d0, d0 * 3);
             } finally { natRestore(); setFlag(true); }
@@ -2060,7 +2068,9 @@ async function scenarioPro(run: string) {
               setFlag(true);
               for (const [label, own, lut, g] of [['整體柔光', null, false, { soft: 60, softThreshold: 80, softRadius: 100 }],
                 ['整體光暈＋濾鏡', null, true, { fringeIntensity: 60, fringeSize: 10, fringeFeather: 100, exposure: 12 }],
-                ['單張柔光＋調節', { soft: 60, softThreshold: 80, softRadius: 100, brightness: 10 }, false, null]] as const) {
+                ['單張柔光＋調節', { soft: 60, softThreshold: 80, softRadius: 100, brightness: 10 }, false, null],
+                ['單張漏光＋調節', { leakOpacity: 60, leakAngle: 45, leakHue: 15, brightness: 10 }, false, null],
+                ['單張噪點＋暗角', { colorNoise: 40, vignette: 50 }, false, null]] as const) {
                 await setFx(own, lut, g); repaint(); await sleep(3000);
                 let waited = 0; for (; waited < 150; waited++) { const ls = (window as any).__abaiLayerState; if (ls && ls.ready && ls.drawn >= ls.gen) break; await sleep(100); }
                 const ls = (window as any).__abaiLayerState;

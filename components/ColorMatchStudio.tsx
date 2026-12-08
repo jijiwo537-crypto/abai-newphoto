@@ -1,4 +1,5 @@
 import { slideBack, revealBack } from '../utils/pageTransition';
+import { dropImgOnUnmount } from '../utils/imgRelease';
 import { canvasToUrl, revokeUrl, revokeUrlsLater } from '../utils/blobUrl';
 import { BusyLayer, HeldBusy, afterBusyPainted } from './BusyLayer';
 import { safeSize } from '../utils/exportLimits';
@@ -210,6 +211,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
   const sg = useStudioGeo(embedded ? geo : null, srcImg ? srcImg.naturalWidth || srcImg.width : 0, srcImg ? srcImg.naturalHeight || srcImg.height : 0);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [refImg, setRefImg] = useState<HTMLImageElement | null>(null);
+  const refImgRef = useRef(refImg); refImgRef.current = refImg;
   const [preview, setPreview] = useState<ImageData | null>(null);
   const previewRef = useRef(preview); previewRef.current = preview;
   const [luts, setLuts] = useState<Record<string, Lut3D> | null>(null);
@@ -460,7 +462,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
         try { const d = toImageData(image, PREVIEW_MAX, bmp); if (!blankData(d)) { previewSrcRef.current = image; setPreview(d); } } catch { /* 照舊 */ }
         if (!lutsPickedRef.current && canvasRef.current) drawPlain(canvasRef.current);
       }).catch(() => {}) };
-skinRef.current=null;weightRef.current=null;setSrcImg(image);/* 還沒選參考圖也要先畫出原圖，不然切進仿色頁畫面是空的 */try{const d=toImageData(image, PREVIEW_MAX);/* 全透明＝照片還沒解碼好，先不要用（不然會一直貼一張空白） */if(!blankData(d)){previewSrcRef.current=image;setPreview(d);}else previewSrcRef.current=null;}catch(e){previewSrcRef.current=null;console.error('preview',e);}}}).catch(() => {});return()=>{active=false;}; }, [imageSrc]);
+skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(prev&&prev!==image)setTimeout(()=>{if(srcImgRef.current!==prev)prev.removeAttribute('src');},0);}setSrcImg(image);/* 還沒選參考圖也要先畫出原圖，不然切進仿色頁畫面是空的 */try{const d=toImageData(image, PREVIEW_MAX);/* 全透明＝照片還沒解碼好，先不要用（不然會一直貼一張空白） */if(!blankData(d)){previewSrcRef.current=image;setPreview(d);}else previewSrcRef.current=null;}catch(e){previewSrcRef.current=null;console.error('preview',e);}}}).catch(() => {});return()=>{active=false;}; }, [imageSrc]);
   useEffect(() => {
     if (!referenceSrc) { setRefImg(null); return; }
     /* 算過的參考圖：不等圖片解碼，這一下就換上它的顏色（解碼完的那一次會直接命中快取，不會再算） */
@@ -547,6 +549,14 @@ skinRef.current=null;weightRef.current=null;setSrcImg(image);/* 還沒選參考�
     return () => { cancelled = true; window.clearTimeout(t); };
   }, [srcImg, refImg]);   // eslint-disable-line react-hooks/exhaustive-deps
   const previewSrcRef = useRef<HTMLImageElement | null>(null);
+  /* 12/8 深夜：離開仿色時把解好的照片、參考圖放掉（實機：回主頁後仿色那張原圖還佔 233MB，下一項 4800 萬像素就閃退）。
+     晚一拍再放：開發模式 StrictMode 會卸載又馬上掛回來 */
+  const cmAliveRef = useRef(false);
+  useEffect(() => { cmAliveRef.current = true; return () => { cmAliveRef.current = false; setTimeout(() => {
+    if (cmAliveRef.current) return;
+    for (const im of [srcImgRef.current, refImgRef.current, previewSrcRef.current]) im?.removeAttribute('src');
+    plainBmpRef.current?.bmp.close(); plainBmpRef.current = null; plainBmpWaitRef.current = null; previewSrcRef.current = null;
+  }, 0); }; }, []);
 
   /* AI 模式（AI 寫實＝CAP-VSTNet）：第一次選到才算（要下載模型、算十幾秒）。
      算好的 LUT 跟其他做法放在一起；AI 跑完背景執行緒就關掉，記憶體立刻還回去（見 aiColorMatch） */
@@ -1199,7 +1209,7 @@ skinRef.current=null;weightRef.current=null;setSrcImg(image);/* 還沒選參考�
         </header>
         <div className="flex-1 flex items-center justify-center p-6">
           <div data-export-media className="relative shadow-2xl rounded overflow-hidden max-h-[62vh]">
-            <img src={finalPreview || finalUrl} alt="仿色結果" className="max-w-full max-h-[62vh] object-contain allow-callout" />
+            <img ref={dropImgOnUnmount} src={finalPreview || finalUrl} alt="仿色結果" className="max-w-full max-h-[62vh] object-contain allow-callout" />
             <div className="absolute inset-0 pointer-events-none ring-1 ring-white/10 rounded" />
           </div>
         </div>

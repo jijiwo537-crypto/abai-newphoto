@@ -1,4 +1,5 @@
 import { slideBack, revealBack } from '../utils/pageTransition';
+import { dropImgOnUnmount } from '../utils/imgRelease';
 import { haptic } from '../utils/haptics';
 import { SLIDER_DOUBLE_TAP_EVENT } from '../utils/sliderTouch';
 import { BusyLayer, HeldBusy } from './BusyLayer';
@@ -3553,6 +3554,16 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const proxyFilesRef = useRef<string[]>([]);
   /** 從工作預覽解出來的圖（不是原圖）：存檔、IG 預覽不能拿它當原圖 */
   const proxyImgsRef = useRef<WeakSet<HTMLImageElement>>(new WeakSet());
+  /* 12/8 深夜：關掉編輯器時把解好的大圖放掉（實機：離開後還留 233MB，下一項 4800 萬像素就把網頁程序撐爆）。
+     晚一拍再放：開發模式 StrictMode 會卸載又馬上掛回來，那時候不能放 */
+  const editorAliveRef = useRef(false);
+  useEffect(() => { editorAliveRef.current = true; return () => { editorAliveRef.current = false; setTimeout(() => {
+    if (editorAliveRef.current) return;
+    const all = new Set<HTMLImageElement>([...viewedImgRef.current.values(), ...warmImgRef.current.values()]);
+    if (originalImgRef.current) all.add(originalImgRef.current);
+    viewedImgRef.current.clear(); warmImgRef.current.clear(); originalImgRef.current = null;
+    for (const im of all) { im.onload = im.onerror = null; im.removeAttribute('src'); }
+  }, 0); }; }, []);
   /** 原圖的真實尺寸（畫面上的「尺寸」顯示用；工作預覽比較小） */
   const fullDimsRef = useRef<Map<string, { w: number; h: number }>>(new Map());
   const proxyOf = (src: string) => proxyRef.current.get(src) ?? null;
@@ -11013,7 +11024,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                         style={{ scrollSnapStop: 'always' }}
                       >
                         <div data-export-media className="relative shadow-2xl rounded overflow-hidden max-h-[60vh]">
-                          {(finalImages.length <= 1 || Math.abs(i - finalViewIdx) <= 2) && <img
+                          {(finalImages.length <= 1 || Math.abs(i - finalViewIdx) <= 2) && <img ref={dropImgOnUnmount}
                               src={src}
                               alt={`Final Result ${i + 1}`}
                               decoding="async"

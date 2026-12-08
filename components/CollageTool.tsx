@@ -1,4 +1,5 @@
 import { measureCollageRasterWeights } from '../utils/collageRasterAudit';
+import { dropImgOnUnmount } from '../utils/imgRelease';
 import { nativeFlag } from '../utils/isNative';
 import { lab, de2000 } from '../utils/nativeParityQA';
 import { revealBack } from '../utils/pageTransition';
@@ -9316,6 +9317,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                 />
               ) : (
                 <img 
+                  ref={dropImgOnUnmount}
                   src={finalPreview || finalImage} 
                   alt="Final Result" 
                   className="max-w-full max-h-[60vh] object-contain allow-callout relative z-10" 
