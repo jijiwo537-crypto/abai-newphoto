@@ -31,7 +31,7 @@ async function waitFor<T>(fn: () => T | null | undefined | false, ms: number, wh
 }
 
 /** 測試程式現在的動作：寫進穩定性心跳，網頁程序被關掉時紀錄看得出停在哪一步 */
-import { gpuTraceMB, gpuTraceTop } from './qaGpuTrace';
+import { gpuTraceMB, gpuTraceTop, heapTraceMB, heapTraceSummary } from './qaGpuTrace';
 /** 測試規則版本：改到「某項測試怎麼做、怎麼判定」時加一（聰明略過的指紋會跟著變，所有項目重跑一次）。
     只是加量測、改回報文字就不要動它（見 vite.config.ts 的 qaFingerprints） */
 /** 原生開關（12/8 起 App 裡預設打開）：這一輪是原生（'1'）還是網頁畫法對照（'0'）；各項比對完用 natRestore 回到這一輪的設定 */
@@ -679,7 +679,7 @@ async function scenarioPro(run: string) {
     /* 上一次做到這一項時網頁程序被收掉（或整個 App 被關掉）：記成閃退，跳到下一項 */
     const c = st.current;
     st.results.push({ round: c.round, id: c.id, name: c.name, ok: false, crash: true, sec: Math.round((Date.now() - c.at) / 1000), minMB: c.minMB,
-      detail: `💥 閃退：做這一項時網頁程序被 iOS 關掉（記憶體不足最常見），第 ${Math.round((Date.now() - c.at) / 1000)} 秒發生；當時網頁畫布佔 ${(c as any).canvasMB ?? '?'}MB、GPU 貼圖最高 ${(c as any).gpuMB ?? '?'}MB（這個才是被收掉的那個程序的記憶體線索；App 程序可用記憶體 ${c.minMB ?? '?'}MB 是另一個程序）` });
+      detail: `💥 閃退：做這一項時網頁程序被 iOS 關掉（記憶體不足最常見），第 ${Math.round((Date.now() - c.at) / 1000)} 秒發生；當時網頁畫布佔 ${(c as any).canvasMB ?? '?'}MB、JS 大塊最高 ${(c as any).heapMB ?? '?'}MB（${(c as any).heapTop ?? ''}）、GPU 貼圖最高 ${(c as any).gpuMB ?? '?'}MB（這個才是被收掉的那個程序的記憶體線索；App 程序可用記憶體 ${c.minMB ?? '?'}MB 是另一個程序）` });
     note(`💥 ${c.name}（第 ${c.round} 輪）：做到一半 App 被 iOS 關掉，最低可用記憶體 ${c.minMB ?? '?'}MB；接著做下一項`);
     /* 原生穩定性紀錄裡「被關掉前最後回報」（最後動作、畫布、GPU 貼圖吃最多的是誰）直接抄進測試紀錄：
        不用另外去 App 裡複製穩定性紀錄（測試程式重裝 App 時那份會被清掉） */
@@ -2617,10 +2617,12 @@ async function scenarioPro(run: string) {
     natRestore();
     note(`開始：${step.name}（第 ${round} 輪）`);
     const retained = step.id === 'art' || step.id === 'batch20' ? canvasRetention(canvasSnapshot()) : null;
-    let min = Infinity, alive = true, canvasPeak = 0, gpuPeak = 0, gpuPeakTop = '';
+    let min = Infinity, alive = true, canvasPeak = 0, gpuPeak = 0, gpuPeakTop = '', heapPeak = 0, heapPeakTop = '';
     const s = st;
     void (async () => { while (alive) {
       const m = await memMB(); const cm = canvasMB(); const gm = gpuTraceMB();
+      /* 12/8 晚：JS 看得到的大塊（陣列、讀回像素、照片、ImageBitmap）；網頁程序被收掉時 1.6GB，畫布＋貼圖只佔 360MB */
+      { const hm = heapTraceMB(); if (hm > heapPeak) { heapPeak = hm; heapPeakTop = heapTraceSummary(); if (s.current) { (s.current as any).heapMB = hm; (s.current as any).heapTop = heapPeakTop; proSave(s); } } }
       if (cm > canvasPeak) { canvasPeak = cm; if (s.current) { (s.current as any).canvasMB = cm; proSave(s); } }
       if (gm > gpuPeak) { gpuPeak = gm; if (gm >= 300) gpuPeakTop = gpuTraceTop(); if (s.current) { (s.current as any).gpuMB = gm; proSave(s); } }
       if (typeof m === 'number' && m > 0 && m < min) { min = m; if (s.current) { s.current.minMB = m; proSave(s); } }
@@ -2637,7 +2639,7 @@ async function scenarioPro(run: string) {
       if (w && w.white > 0) r = { ...r, ok: false, detail: `${r.detail}；✗ 畫面頂部變白 ${w.white}/${w.samples} 次（第一次在 ${(w.firstAt / 1000).toFixed(1)} 秒，其中網頁透明時 ${w.transparentWhite} 次）` };
     } catch { /* 舊版沒有這個功能 */ }
     alive = false;
-    const res: ProResult = { round, id: step.id, name: step.name, ok: r.ok, ...(r.skipped ? { skipped: true } : {}), sec: Math.round((Date.now() - t0) / 1000), minMB: Number.isFinite(min) ? min : undefined, canvasMB: canvasPeak, canvasAfterMB: canvasMB(), detail: r.detail };
+    const res: ProResult = { round, id: step.id, name: step.name, ok: r.ok, ...(r.skipped ? { skipped: true } : {}), sec: Math.round((Date.now() - t0) / 1000), minMB: Number.isFinite(min) ? min : undefined, canvasMB: canvasPeak, canvasAfterMB: canvasMB(), detail: heapPeak >= 50 ? `${r.detail}；（記憶體最高時：${heapPeakTop}）` : r.detail };
     const gpuAfter = gpuTraceMB();
     // 先記下同一時刻最大的畫布，再等待後續釋放。
     /* 殘留 >20MB 就列出來，依「開它的程式位置」合計前 5 名（12/5：原生比對後一直留 40MB，50MB 門檻看不到是誰） */
@@ -3230,9 +3232,9 @@ export async function runNativeQA(forced?: string) {
   /* 閃退時要知道「當時誰佔了記憶體」：GPU 貼圖記帳＋畫布用量，每 0.25 秒送給原生（見 utils/qaGpuTrace）。
      紀錄裡「被關掉前最後回報」就會帶著這一段，一次測試就能定位，不必為了找位置再跑一次 */
   try {
-    const [{ installGpuTrace, gpuTraceSummary }, { setStabilityExtra, stabilityBeatNow }] = await Promise.all([import('./qaGpuTrace'), import('./stability')]);
+    const [{ installGpuTrace, gpuTraceSummary, heapTraceSummary }, { setStabilityExtra, stabilityBeatNow }] = await Promise.all([import('./qaGpuTrace'), import('./stability')]);
     installGpuTrace();
-    setStabilityExtra(() => `｜畫布 ${canvasMB()}MB；${gpuTraceSummary()}`);
+    setStabilityExtra(() => `｜畫布 ${canvasMB()}MB；${gpuTraceSummary()}；${heapTraceSummary()}`);
     window.setInterval(stabilityBeatNow, 250);
   } catch { /* 裝不上就照舊 */ }
   await sleep(4000);

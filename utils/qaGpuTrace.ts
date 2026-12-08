@@ -92,6 +92,7 @@ export function installGpuTrace() {
       return gi.apply(this, a);
     };
   } catch { /* 裝不上就不記 */ }
+  try { installHeapTrace(); } catch { /* 裝不上就不記 */ }
   try {
     const H = HTMLCanvasElement.prototype as any, gc = H.getContext;
     H.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
@@ -137,4 +138,76 @@ export function gpuTraceTop(n = 4): string {
   for (const e of live.values()) { const g = by.get(e.at) || { n: 0, b: 0, w: e.w, h: e.h }; g.n++; g.b += e.bytes; if (e.w * e.h > g.w * g.h) { g.w = e.w; g.h = e.h; } by.set(e.at, g); }
   return [...by.entries()].sort((a, b) => b[1].b - a[1].b).slice(0, n)
     .map(([at, g]) => `${at} 共 ${g.n} 張 ${mb(g.b)}MB（最大 ${g.w}×${g.h}）`).join('、');
+}
+
+/* 12/8 晚：實機 JetsamEvent 顯示網頁程序被收掉時 1.6GB，畫布＋GPU 貼圖記帳只看得到約 360MB。
+   補記看不到的那些：JS 大陣列（2MB 以上，typed array／ArrayBuffer）、讀回的像素（ImageData）、
+   解碼的照片（<img> 還被參照、已解碼的）、ImageBitmap、背景執行緒（Worker 各自有一份 JS 記憶體，這裡只數個數）。
+   全部用弱參照；只在專業測試時裝上 */
+type HeapKind = 'buf' | 'pix' | 'img' | 'bmp';
+const heap = new Map<number, { ref: WeakRef<any>; bytes: number; at: string; k: HeapKind }>();
+let heapId = 1, heapPeak = 0;
+const imgs: WeakRef<HTMLImageElement>[] = [];
+const workers = new Map<number, { ref: WeakRef<Worker>; at: string }>();
+const BIG = 2_000_000;
+const heapTrack = (o: any, bytes: number, k: HeapKind) => { if (o && bytes >= BIG) heap.set(heapId++, { ref: new WeakRef(o), bytes, at: callSite(), k }); };
+function installHeapTrace() {
+  const g = window as any;
+  const OrigAB = g.ArrayBuffer, OrigSAB = g.SharedArrayBuffer;
+  for (const name of ['ArrayBuffer', 'Uint8Array', 'Uint8ClampedArray', 'Int8Array', 'Uint16Array', 'Int16Array', 'Uint32Array', 'Int32Array', 'Float32Array', 'Float64Array']) {
+    const C = g[name]; if (typeof C !== 'function') continue;
+    g[name] = new Proxy(C, { construct(t, args, nt) {
+      const o = Reflect.construct(t, args, nt);
+      /* 只記「自己配新記憶體」的：給長度或陣列；包在現成 buffer 上的 view 不重複算 */
+      try { const a0 = args[0]; const onBuffer = a0 instanceof OrigAB || (!!OrigSAB && a0 instanceof OrigSAB);
+        if (name === 'ArrayBuffer' || !onBuffer) heapTrack(o, o.byteLength, 'buf'); } catch { /* 只是記帳 */ }
+      return o;
+    } });
+  }
+  try {
+    const C = CanvasRenderingContext2D.prototype as any;
+    for (const m of ['getImageData', 'createImageData']) { const f = C[m]; C[m] = function (this: any, ...a: any[]) { const r = f.apply(this, a); try { heapTrack(r, r.data.byteLength, 'pix'); } catch { /* 只是記帳 */ } return r; }; }
+  } catch { /* 裝不上就不記 */ }
+  try {
+    const d = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+    if (d?.set) Object.defineProperty(HTMLImageElement.prototype, 'src', { ...d, set(this: HTMLImageElement, v: string) { try { if (!(this as any).__qaImg) { (this as any).__qaImg = callSite(); imgs.push(new WeakRef(this)); } } catch { /* 只是記帳 */ } d.set!.call(this, v); } });
+  } catch { /* 裝不上就不記 */ }
+  try {
+    const cib = g.createImageBitmap;
+    if (cib) g.createImageBitmap = function (...a: any[]) { const at = callSite(); return cib.apply(this, a).then((b: ImageBitmap) => { try { if (b.width * b.height * 4 >= BIG) heap.set(heapId++, { ref: new WeakRef(b), bytes: 0, at, k: 'bmp' }); } catch { /* 只是記帳 */ } return b; }); };
+  } catch { /* 裝不上就不記 */ }
+  try {
+    const W = g.Worker, term = W.prototype.terminate;
+    g.Worker = new Proxy(W, { construct(t, args, nt) { const w = Reflect.construct(t, args, nt); try { workers.set(heapId++, { ref: new WeakRef(w), at: String(args[0]).split('/').pop()!.split('?')[0] }); } catch { /* 只是記帳 */ } return w; } });
+    W.prototype.terminate = function (this: Worker) { for (const [id, e] of workers) if (e.ref.deref() === this) workers.delete(id); return term.call(this); };
+  } catch { /* 裝不上就不記 */ }
+}
+/** 各類現在活著的 bytes（順便清掉死掉的） */
+function heapSweep() {
+  const t: Record<HeapKind, number> = { buf: 0, pix: 0, img: 0, bmp: 0 }, n: Record<HeapKind, number> = { buf: 0, pix: 0, img: 0, bmp: 0 };
+  const by = new Map<string, number>();
+  for (const [id, e] of heap) {
+    const o = e.ref.deref(); if (!o) { heap.delete(id); continue; }
+    const b = e.k === 'bmp' ? o.width * o.height * 4 : (e.k === 'buf' && (o.byteLength ?? 0) === 0) ? 0 : e.bytes;   // 關掉的 bitmap／轉移走的 buffer 是 0
+    if (!b) { heap.delete(id); continue; }
+    t[e.k] += b; n[e.k]++; by.set(`${e.k}@${e.at}`, (by.get(`${e.k}@${e.at}`) || 0) + b);
+  }
+  for (let i = imgs.length - 1; i >= 0; i--) {
+    const im = imgs[i].deref(); if (!im) { imgs.splice(i, 1); continue; }
+    if (!im.complete || !im.naturalWidth) continue;
+    const b = im.naturalWidth * im.naturalHeight * 4; if (b < BIG) continue;
+    t.img += b; n.img++; const k = `img@${(im as any).__qaImg}`; by.set(k, (by.get(k) || 0) + b);
+  }
+  let wk = 0; const wn = new Map<string, number>();
+  for (const [id, e] of workers) { if (!e.ref.deref()) { workers.delete(id); continue; } wk++; wn.set(e.at, (wn.get(e.at) || 0) + 1); }
+  const total = t.buf + t.pix + t.img + t.bmp; if (total > heapPeak) heapPeak = total;
+  return { t, n, total, by, wk, wn };
+}
+export const heapTraceMB = () => installed ? mb(heapSweep().total) : 0;
+/** 一行摘要：JS 大陣列／讀回像素／照片／ImageBitmap 各多少、背景執行緒幾個、吃最多的三處 */
+export function heapTraceSummary(): string {
+  if (!installed) return '';
+  const { t, n, total, by, wk, wn } = heapSweep();
+  const top = [...by].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, b]) => `${k} ${mb(b)}MB`).join('、');
+  return `JS 看得到的大塊 ${mb(total)}MB（本次測試最高 ${mb(heapPeak)}MB：陣列 ${mb(t.buf)}MB／${n.buf} 個、讀回像素 ${mb(t.pix)}MB、照片 ${mb(t.img)}MB／${n.img} 張、ImageBitmap ${mb(t.bmp)}MB／${n.bmp} 張）；背景執行緒 ${wk} 個（${[...wn].map(([k, v]) => `${k}×${v}`).join('、')}）${top ? '；最大的：' + top : ''}`;
 }
