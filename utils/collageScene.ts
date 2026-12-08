@@ -108,7 +108,11 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
         regionColour.current.dispose();
         regionColour.current = null;
       }
-      if(!photoOnlySoft&&(regionSpatialActive.current||regionPreflight.current)&&original&&(supportsResidentPhotoEffects(photo?.fx)||regionPreflight.current||colourOnSpatial)&&!sceneGeometryGesture&&!photoRegion?.seamless&&!animRef.current&&targetCanvas.width*targetCanvas.height<=4_000_000&&!objectsRef.current.some(v=>isVideoEl(v.img))){
+      /* 12/8 ②＋記憶體：原生照片層會接手這張（連照片特效一起原生畫）就不建網頁的單張特效層 ——
+         以前兩邊各算一份：網頁那層蓋在上面擋住拖調整的快路，而且每換一種特效多佔一組 GPU 畫面（實機測試一路累積到網頁被系統關掉） */
+      const nativeTakes=!!photo&&!regionPreflight.current&&!!(globalThis as any).__abaiPhotoCellWillTake?.(targetCanvas,photo);
+      if(nativeTakes&&regionSpatial.current?.shown)regionSpatial.current.shown.style.display='none';
+      if(!nativeTakes&&!photoOnlySoft&&(regionSpatialActive.current||regionPreflight.current)&&original&&(supportsResidentPhotoEffects(photo?.fx)||regionPreflight.current||colourOnSpatial)&&!sceneGeometryGesture&&!photoRegion?.seamless&&!animRef.current&&targetCanvas.width*targetCanvas.height<=4_000_000&&!objectsRef.current.some(v=>isVideoEl(v.img))){
         const key=regionGpuSceneKey.current;
         let resident=regionSpatial.current;
         if(!resident||resident.key!==key||resident.scale!==renderScale||resident.scene.black.width!==targetCanvas.width||resident.scene.black.height!==targetCanvas.height){

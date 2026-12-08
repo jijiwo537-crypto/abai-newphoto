@@ -585,6 +585,7 @@ export function photoCellWillTake(canvas: HTMLCanvasElement, photo: RegionPhoto)
   /* 存檔：原生合成會收的格子也先不算（以前每張有特效的照片都先在成品解析度用網頁算一次，那正是存檔的記憶體高峰） */
   if (exportSink) { if (exportSink.canvas !== canvas) return false; const op = !globalFx ? splitPhotoOptics(photo.fx as PhotoFx) : null; return cubeFor(op ? op.colour : photo.fx as PhotoFx) !== null; }
   if (!sink || sink.canvas !== canvas || !sink.punch) return false;
+  if (sink.known && !sink.known.has(path)) return false;   // 原生還沒畫過這張：網頁照畫
   const op = !globalFx ? splitPhotoOptics(photo.fx as PhotoFx) : null;
   return cubeFor(op ? op.colour : photo.fx as PhotoFx, lastCube.has(path)) !== null;
 }

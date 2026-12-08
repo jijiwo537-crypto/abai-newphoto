@@ -604,3 +604,4 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 縫隙：原生 Lanczos 直接縮，照片最外一圈半透明，照片貼齊格子邊時透出細縫。三處（金字塔、整體特效工作複本、每格縮圖）改成先 clampedToExtent 再縮、再裁回原大小。
 - 陸續出現：原生層 ready 之後網頁對每格都立刻挖洞，但新導入的照片原生還在解碼 → 空一格。現在 NativeCollageLayer 記 known（原生畫好過的路徑，依 drawn 版號收），沒畫過的照片網頁先自己畫、不挖；原生畫好再 onReady 重畫才挖（diag.waitNew 計數）。創意拼圖、編輯裡的拼圖都走這裡。
 - 跨頁拼圖（GridLayoutTool，網頁畫）：導入時 predecodePreviews 先把預覽圖全部 decode（最多等 2 秒）再一起放上畫面。
+- ②＋記憶體（12/9）：collageScene 在 __abaiPhotoCellWillTake 為真（原生會接手這張、連特效）時不建 regionSpatial 常駐層。之前兩邊各算一份：網頁層擋住快路，而且每換一種特效多佔 GPU 畫面，實機 nativeCollageLayer 一路累積到 jetsam。photoCellWillTake 也看 known（原生沒畫過的照片網頁照畫）。
