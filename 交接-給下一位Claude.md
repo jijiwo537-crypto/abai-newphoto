@@ -599,3 +599,8 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
   閃白：延後 1.5 秒仍切 12 次 → 改成原生層關掉後永遠不切回不透明；nativePhotoExport／nativeCollageLayer 閃退都在網頁對照（48MP 網頁存 6144、網頁算 leak）→ 存檔測試只留兩組 48MP、其他組 12MP 先跑。
 - 12/9 3b9ab98b：存檔 ✅、連按柔光 ✅（切換 4 次）；OwnFx 快路被「網頁單張特效疊層開著」擋 → recolourNative 在原生接手照片特效時把那層收起來；opaqueFlips 只算真的切換。nativeCollageLayer 實機又在 GL 15/16 時閃退（網頁那條），待查。
 - 12/9 df35b854：閃白根治（連按切換 0 次）✅。收起網頁單張特效疊層走快路 → 按著 vs 放手差 70，已撤回；正解：原生接手照片特效時選中照片不開 regionSpatial 疊層（待做）。nativeCollageLayer 實機仍在網頁那條閃退（GL 13/34，噪點＋暗角後）。
+
+## 12/8 拼圖縫隙＋導入照片陸續出現
+- 縫隙：原生 Lanczos 直接縮，照片最外一圈半透明，照片貼齊格子邊時透出細縫。三處（金字塔、整體特效工作複本、每格縮圖）改成先 clampedToExtent 再縮、再裁回原大小。
+- 陸續出現：原生層 ready 之後網頁對每格都立刻挖洞，但新導入的照片原生還在解碼 → 空一格。現在 NativeCollageLayer 記 known（原生畫好過的路徑，依 drawn 版號收），沒畫過的照片網頁先自己畫、不挖；原生畫好再 onReady 重畫才挖（diag.waitNew 計數）。創意拼圖、編輯裡的拼圖都走這裡。
+- 跨頁拼圖（GridLayoutTool，網頁畫）：導入時 predecodePreviews 先把預覽圖全部 decode（最多等 2 秒）再一起放上畫面。

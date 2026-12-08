@@ -4748,6 +4748,12 @@ const getPreviewImg = (src: string) => {
   return el;
 };
 
+/** 12/8 導入照片陸續出現：放上畫面之前，先把這批照片的預覽圖全部解碼好，一起出現（最多等 2 秒，不會卡住導入） */
+const predecodePreviews = (urls: string[]) => Promise.race([
+  Promise.all(urls.map(u => { const im = getPreviewImg(previewSrc(u, 0)); return im.decode ? im.decode().catch(() => {}) : Promise.resolve(); })),
+  new Promise<void>(res => setTimeout(res, 2000)),
+]);
+
 export interface FloatingImage {
   maskAmount?:number;
   maskShape?:'square'|'circle'|'star';
@@ -13345,6 +13351,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       });
     }
 
+    await predecodePreviews(newFloatingImages.filter(f => !f.isVideo).map(f => f.src));
     setFloatingImages(prev => [...prev, ...newFloatingImages]);
     if (fileInputRef.current) fileInputRef.current.value = '';
     // 影片那個選擇器也要清掉，不然同一支影片選第二次不會觸發
@@ -13374,6 +13381,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     const loadedFiles = (await Promise.allSettled(loadPromises))
       .flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
 
+    await predecodePreviews(loadedFiles.map(f => f.url));
     const destinations = files.length > 1
       ? targetLayout.images.map((_, index) => index)
       : [targetIdx ?? targetLayout.images.findIndex(cell => !cell.url)].filter(index => index >= 0);

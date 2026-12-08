@@ -1995,7 +1995,7 @@ async function scenarioPro(run: string) {
             let waited = 0; for (; waited < 150; waited++) { const ls = (window as any).__abaiLayerState; if (ls && ls.ready && ls.drawn >= ls.gen) break; await sleep(100); }
             const ls = (window as any).__abaiLayerState, good = waited < 150 && (ls?.punched ?? 0) > 0;
             if (!good && !infoOnly) ok = false;
-            lines.push(`${good ? '✓' : '✗'} 實機原生（${label}）：${waited < 150 ? `${(waited / 10).toFixed(1)} 秒畫好` : '15 秒內沒畫好'}、原生接手 ${ls?.punched ?? 0} 格（網頁對照在模擬器比）`);
+            lines.push(`${good ? '✓' : '✗'} 實機原生（${label}）：${waited < 150 ? `${(waited / 10).toFixed(1)} 秒畫好` : '15 秒內沒畫好'}、原生接手 ${ls?.punched ?? 0} 格、新照片先由網頁頂著 ${ls?.waitNew ?? '-'} 次（12/8：原生畫好才挖空，挖空 0 格＝等不到放行，判失敗）（網頁對照在模擬器比）`);
             note(`原生照片層 ${lines[lines.length - 1]}`);
             return;
           }

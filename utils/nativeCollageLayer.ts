@@ -174,10 +174,10 @@ export function nativeCollageLayerWanted(): boolean {
 
 /** 畫照片格子時的接收者：paintPhotoRegion 對這張畫布畫照片前先問它，收下就只挖空 */
 /** punch＝原生已經接手（挖空、不畫照片）；false＝原生還沒畫出第一格，照片網頁照畫，只記下格子先交給原生畫 */
-type Sink = { canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean; web?: Map<string, string> };
+type Sink = { canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean; web?: Map<string, string>; known?: Set<string> };
 let sink: Sink | null = null;
 /** 給專業測試看的狀態：收到幾格、幾格沒有原生路徑、挖空幾格、送幾次、原生畫好第幾版 */
-const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, workSent: 0, workWhy: '', stale: 0, recolour: 0, recolourWeb: 0, spatialRect: '' };
+const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, workSent: 0, workWhy: '', stale: 0, recolour: 0, recolourWeb: 0, spatialRect: '' };
 (globalThis as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
 const geoed = (photo: RegionPhoto) => {
@@ -230,6 +230,8 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   sink.cells.push({ src: photo.origSrc || photo.src, path, l, t, r, b, ix: x - crop.sx * kx, iy: y - crop.sy * ky, iw: photo.width * kx, ih: photo.height * ky, cube: cube || undefined, optics: op?.optics });
   diag.cells++;
   if (!sink.punch) return false;
+  /* 12/8 導入照片陸續出現：原生還沒真的畫出這張（剛導入、還在解碼）就先不挖，網頁照畫；原生畫好會再叫網頁重畫一次才挖 */
+  if (sink.known && !sink.known.has(path)) { diag.waitNew++; return false; }
   diag.punched++;
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'destination-out';
   ctx.fillStyle = '#000'; ctx.fillRect(l, t, r - l, b - t); ctx.restore();
@@ -280,6 +282,7 @@ export function takeSeamRegion(ctx: CanvasRenderingContext2D, region: PhotoRegio
   if (r <= l || b <= t) return sink.punch;
   sink.cells.push(...out); diag.cells += out.length;
   if (!sink.punch) return false;
+  if (sink.known && out.some(c => !sink!.known!.has(c.path))) { diag.waitNew++; return false; }
   diag.punched += out.length;
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'destination-out';
   ctx.fillStyle = '#000'; ctx.fillRect(l, t, r - l, b - t); ctx.restore();
@@ -346,6 +349,9 @@ export class NativeCollageLayer {
   private listener: { remove(): void } | null = null;
   private starting: Promise<boolean> | null = null;
   private ready = false;
+  /** 12/8：原生已經真的畫出來過的照片；每一版送出去的照片（版號 → 路徑），原生回報畫好時收進來 */
+  private known = new Set<string>();
+  private genPaths = new Map<number, string[]>();
   disposed = false;
 
   constructor(private stage: () => HTMLElement | null, private onReady: () => void) {}
@@ -357,6 +363,10 @@ export class NativeCollageLayer {
       this.api = api;
       this.listener = await api.addListener('drawn', d => {
         this.drawnGen = Math.max(this.drawnGen, d.generation); diag.drawn = this.drawnGen;
+        let added = false;
+        for (const [g, paths] of this.genPaths) if (g <= d.generation) { for (const p of paths) if (!this.known.has(p)) { this.known.add(p); added = true; } this.genPaths.delete(g); }
+        /* 新照片原生畫好了：重畫一次，網頁才挖空交給原生（之前網頁自己畫著，不會空一格） */
+        if (added && this.ready && this.shown) this.onReady();
         /* 原生第一次真的畫出來了：網頁才開始挖空（重畫一次） */
         if (!this.ready && this.shown) { this.ready = true; diag.ready = true; this.onReady(); }
       }).catch(() => null);
@@ -380,7 +390,7 @@ export class NativeCollageLayer {
     this.spatial = eligible ? spatial : null;
     if (!eligible) { if (this.shown) void this.hide(); return; }
     if (!this.api) { void this.start(); return; }
-    sink = { canvas, cells: [], punch: this.ready };
+    sink = { canvas, cells: [], punch: this.ready, known: this.known };
   }
 
   private last: { canvas: HTMLCanvasElement; cells: CanvasCell[]; key: string } | null = null;
@@ -462,6 +472,8 @@ export class NativeCollageLayer {
     vl = Math.max(vl, 0); vt = Math.max(vt, 0); vr = Math.min(vr, window.innerWidth); vb = Math.min(vb, window.innerHeight);
     const view = vr > vl && vb > vt ? { l: vl, t: vt, r: vr, b: vb } : { l: 0, t: 0, r: 0, b: 0 };
     const api = this.api, generation = ++this.gen; diag.sent++; diag.gen = generation;
+    this.genPaths.set(generation, [...new Set(canvasCells.map(c => c.path))]);
+    if (this.genPaths.size > 64) this.genPaths.delete(this.genPaths.keys().next().value!);
     if (!this.shown) {
       this.shown = true;
       const el = this.stage();
@@ -544,7 +556,7 @@ export class NativeCollageLayer {
   async hide() {
     sink = null;
     const was = this.shown || this.ready;
-    this.shown = false; this.ready = false; this.drawnGen = -1; this.last = null; this.sentCubes.clear(); this.sentWork = ''; this.spatialSent = false;
+    this.shown = false; this.ready = false; this.drawnGen = -1; this.last = null; this.known.clear(); this.genPaths.clear(); this.sentCubes.clear(); this.sentWork = ''; this.spatialSent = false;
     if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
     this.restore?.(); this.restore = null;
     if (was) { await this.api?.hide().catch(() => {}); this.onReady(); }

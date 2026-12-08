@@ -253,7 +253,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false)
         desc.usage = [.shaderRead, .shaderWrite, .renderTarget]; desc.storageMode = .private
         guard let tex = dev.makeTexture(descriptor: desc) else { return nil }
-        let img = d.image.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+        /* 12/8 縫隙：先把邊緣延伸再縮（Lanczos 直接縮，最外一圈會變半透明，照片貼齊格子邊時透出細縫） */
+        let img = d.image.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY)).clampedToExtent()
             .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: scale, kCIInputAspectRatioKey: 1.0])
             .cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
         /* 12/8 實機偶發卡死：那一階本來畫在這一格「還沒送出」的指令單上，之後讀那張貼圖時 Core Image 可能等這張單 → 主執行緒互等。
@@ -341,8 +342,9 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             /* 畫面座標（點，左上原點）→ 工作複本像素（Core Image 左下原點） */
             let px = (c.place.minX - scene.minX) * sx, py = CGFloat(h) - (c.place.maxY - scene.minY) * sy
             let ky = c.place.height * sy / e.height, kx = c.place.width * sx / e.width
-            let raw = d.image.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+            let raw = d.image.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY)).clampedToExtent()
                 .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: ky, kCIInputAspectRatioKey: kx / ky])
+                .cropped(to: CGRect(x: 0, y: 0, width: e.width * kx, height: e.height * ky))
             let key = "\(c.path)|\(d.side)|\(Int((e.width * kx).rounded()))x\(Int((e.height * ky).rounded()))"
             let clip = CGRect(x: (c.rect.minX - scene.minX) * sx, y: CGFloat(h) - (c.rect.maxY - scene.minY) * sy, width: c.rect.width * sx, height: c.rect.height * sy)
             parts.append(Part(key: key, raw: raw, cube: cube, px: px, py: py, clip: clip))
@@ -558,7 +560,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                     .transformed(by: CGAffineTransform(translationX: px, y: py))
             } else {
                 img = (min(sx, sy) < 0.75
-                    ? base.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: sy, kCIInputAspectRatioKey: sx / sy])
+                    ? base.clampedToExtent().applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: sy, kCIInputAspectRatioKey: sx / sy])
+                        .cropped(to: CGRect(x: 0, y: 0, width: e.width * sx, height: e.height * sy))   // 12/8 縫隙：邊緣不再半透明
                     : base.samplingLinear().transformed(by: CGAffineTransform(scaleX: sx, y: sy)))
                     .transformed(by: CGAffineTransform(translationX: px, y: py))
             }
