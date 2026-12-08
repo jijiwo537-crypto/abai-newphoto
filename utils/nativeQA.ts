@@ -1941,6 +1941,18 @@ async function scenarioPro(run: string) {
         let stage: HTMLElement = st;
         const compare = async (label: string, infoOnly = false) => {
           const st = stage;
+          /* 12/8 深夜：實機放大 3 倍時，網頁那條畫法（當對照用）本身就會讓網頁程序記憶體超過上限被關（實機兩次都死在「構圖」那組的網頁對照），
+             這條是原生出事時的備用路線，正解是原生涵蓋全部情況、不是讓網頁放大更省。
+             實機放大的組改成只驗原生自己：等到原生畫完最新一版、有接手格子；網頁 vs 原生逐點比對在模擬器（CI）做 */
+          if (!run.includes('heldci') && /放大/.test(label)) {
+            setFlag(true); repaint(); await sleep(2500);
+            let waited = 0; for (; waited < 150; waited++) { const ls = (window as any).__abaiLayerState; if (ls && ls.ready && ls.drawn >= ls.gen) break; await sleep(100); }
+            const ls = (window as any).__abaiLayerState, good = waited < 150 && (ls?.punched ?? 0) > 0;
+            if (!good && !infoOnly) ok = false;
+            lines.push(`${good ? '✓' : '✗'} 實機原生（${label}）：${waited < 150 ? `${(waited / 10).toFixed(1)} 秒畫好` : '15 秒內沒畫好'}、原生接手 ${ls?.punched ?? 0} 格（網頁對照在模擬器比）`);
+            note(`原生照片層 ${lines[lines.length - 1]}`);
+            return;
+          }
           setFlag(false); repaint(); await sleep(900);
           /* 12/7 CI：整體柔光／光暈時模擬器的網頁要好幾秒才畫完，0.9 秒截到半成品（九宮格卡在 126 左右），參考圖本身就錯。特效類多等，並等畫面連續兩次一樣 */
           if (/柔光|光暈/.test(label)) { await sleep(4000); repaint(); await sleep(3000); }

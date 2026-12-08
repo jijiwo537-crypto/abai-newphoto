@@ -220,7 +220,9 @@ function heapSweep() {
     const b = im.naturalWidth * im.naturalHeight * 4; if (b < BIG) continue;
     /* 堆疊只看得到 React 自己（JSX 的 <img src>）時看不出是哪個元件：補上元素自己的線索（alt、樣式第一個、父層、在不在畫面上、尺寸） */
     const site = String((im as any).__qaImg || '');
-    const desc = /^(client|react|index)-/.test(site) || !site.includes('←') ? `［${im.alt || ''}.${(im.className || '').split(' ')[0]}＜${(im.parentElement?.className || im.parentElement?.tagName || '').toString().split(' ')[0]}＞${im.isConnected ? '畫面上' : '不在畫面'} ${im.naturalWidth}×${im.naturalHeight} ${(im.currentSrc || im.src).slice(0, 24)}］` : '';
+    /* 12/8 深夜：只記父層一層對不出是哪個元件（實機 40 張 1600×1200 的父層是 block，程式裡那格用的卻是小圖）→ 記三層祖先（標籤.第一個樣式＋data 屬性名） */
+    const anc = (() => { const out: string[] = []; let e: Element | null = im.parentElement; for (let d = 0; e && d < 3; d++, e = e.parentElement) { const ds = Object.keys((e as HTMLElement).dataset || {}).slice(0, 2).join(','); out.push(`${e.tagName.toLowerCase()}.${(e.getAttribute('class') || '').split(' ')[0]}${ds ? `[${ds}]` : ''}`); } return out.join('＜'); })();
+    const desc = /^(client|react|index)-/.test(site) || !site.includes('←') ? `［${im.alt || ''}.${(im.className || '').split(' ')[0]}＜${anc}＞${im.isConnected ? '畫面上' : '不在畫面'} ${im.naturalWidth}×${im.naturalHeight} ${(im.currentSrc || im.src).slice(0, 24)}］` : '';
     t.img += b; n.img++; const k = `img@${site}${desc}`; by.set(k, (by.get(k) || 0) + b);
   }
   let wk = 0; const wn = new Map<string, number>();

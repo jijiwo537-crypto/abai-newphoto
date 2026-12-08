@@ -4689,7 +4689,7 @@ export const releaseGridPreviewCaches = (dropImages = false) => {
   /* 離開工具時：解開的原圖（一張 1200 萬像素約 48MB）不能留到下一次 —— 下次進來是新的照片、新的網址，
      舊的那幾張永遠用不到，卻一直佔著記憶體，進出幾次 App 就會被系統砍掉重開。
      拿掉 src 讓瀏覽器當場放掉解碼好的像素，不必等回收 */
-  if (dropImages) for (const im of previewImgCache.values()) im.removeAttribute('src');
+  if (dropImages) { for (const im of previewImgCache.values()) im.removeAttribute('src'); for (const im of droppedPreviewImgs) im.removeAttribute('src'); droppedPreviewImgs.clear(); }
   previewImgCache.clear();
   for (const c of cardThumbCache.values()) if (!c.isConnected) c.width = c.height = 1;
   cardThumbCache.clear();
@@ -4727,8 +4727,10 @@ const CellFxImage: React.FC<{id:string;url:string;fx:PhotoFx;style:React.CSSProp
 /** 卡片縮圖做好了：大張的來源（原圖）就不必留在快取裡了。卡片才幾十個點寬，每張照片的原圖
     為了做卡片一直解開著（一張 1200 萬像素約 48MB），編輯幾張照片之後就把記憶體吃光。
     還有人在用的那個元素不受影響（只是這裡不再替它留著） */
+/* 12/8 深夜：拿出快取的大圖還解開著（要等回收，網頁程序不一定會回收；實機回主頁後還留 47MB）→ 記下來，離開工具時一定放掉 */
+const droppedPreviewImgs = new Set<HTMLImageElement>();
 const dropBigPreviewImg = (img: HTMLImageElement) => {
-  if (img.naturalWidth * img.naturalHeight > 4_000_000 && previewImgCache.get(img.src) === img) previewImgCache.delete(img.src);
+  if (img.naturalWidth * img.naturalHeight > 4_000_000 && previewImgCache.get(img.src) === img) { previewImgCache.delete(img.src); droppedPreviewImgs.add(img); }
 };
 const getPreviewImg = (src: string) => {
   let el = previewImgCache.get(src);
