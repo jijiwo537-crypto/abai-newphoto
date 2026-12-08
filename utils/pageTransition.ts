@@ -56,3 +56,35 @@ export function slideUp(update: () => void): Promise<void> {
 }
 /** 現在的換頁過場播完（沒有過場就立刻） */
 export const transitionDone = (): Promise<void> => running ?? Promise.resolve();
+
+/* ── 從成品頁「繼續編輯」回去（12/8）：不拍快照 ──────────────────────
+ * 快照只拍得到網頁、拍不到底下的原生照片層，而且拍的那一刻編輯畫面還沒重畫 → 滑回來時照片是空的（實機：拼圖 0.45 秒時照片全消失）。
+ * 頂尖 App 的做法：編輯畫面一直在底下。先讓它恢復並畫好（prepare），等兩格＋一點時間給原生層畫，
+ * 成品頁本身往右滑走，露出的就是真的編輯畫面；滑完再把成品頁拿掉（done）。 */
+export async function revealUnder(overlay: HTMLElement | null, prepare: () => void, done: () => void, settleMs = 300): Promise<void> {
+  flushSync(prepare);
+  await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+  await new Promise<void>(r => setTimeout(r, settleMs));
+  if (overlay && !reduceMotion() && overlay.animate) {
+    try {
+      await overlay.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(100%)' }],
+        { duration: 340, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' }).finished;
+    } catch { /* 動畫被打斷就直接換 */ }
+  }
+  done();
+}
+
+/** 通用版（各工具的「繼續編輯」直接換掉 slideBack）：把成品頁（[data-export-screen]）複製一份蓋在原位，
+ *  update 照原本的方式關掉成品頁、編輯畫面在底下恢復；畫好後讓複製的那份往右滑走再拿掉。 */
+export function revealBack(update: () => void, settleMs = 300): Promise<void> {
+  const real = document.querySelector('[data-export-screen]') as HTMLElement | null;
+  if (!real || !real.parentElement) return slideBack(update);
+  const r = real.getBoundingClientRect(), host = real.parentElement, hr = host.getBoundingClientRect();
+  const ghost = real.cloneNode(true) as HTMLElement;
+  ghost.removeAttribute('data-export-screen'); ghost.setAttribute('aria-hidden', 'true'); ghost.style.pointerEvents = 'none';
+  /* 跟原本同一個位置、同一層（原本若是 absolute inset-0 就照樣；保險起見直接釘住量到的範圍） */
+  Object.assign(ghost.style, { position: 'absolute', left: `${r.left - hr.left}px`, top: `${r.top - hr.top}px`, width: `${r.width}px`, height: `${r.height}px`, margin: '0' });
+  ghost.querySelectorAll('video').forEach(v => { try { (v as HTMLVideoElement).muted = true; } catch { /* 無 */ } });
+  host.appendChild(ghost);
+  return revealUnder(ghost, update, () => ghost.remove(), settleMs).catch(() => { ghost.remove(); });
+}

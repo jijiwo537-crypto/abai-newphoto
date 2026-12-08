@@ -1,4 +1,4 @@
-import { slideBack } from '../utils/pageTransition';
+import { slideBack, revealBack } from '../utils/pageTransition';
 import { haptic } from '../utils/haptics';
 import { SLIDER_DOUBLE_TAP_EVENT } from '../utils/sliderTouch';
 import { BusyLayer, HeldBusy } from './BusyLayer';
@@ -11022,7 +11022,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                    <SaveButton review urls={encodedExports.length ? encodedExports : finalImages.length ? finalImages : (finalImage ? [finalImage] : [])} />
                    <div className="flex items-center justify-center gap-4">
                    <button 
-                       onClick={() => { void slideBack(() => setSaveState('idle')); }}
+                       onClick={() => { void revealBack(() => setSaveState('idle')); }}
                        className="flex-1 h-14 rounded-full border border-white/20 bg-white/5 text-white font-bold tracking-widest uppercase hover:bg-white/10 active:scale-95 transition-all text-sm"
                    >
                        繼續編輯

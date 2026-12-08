@@ -1,4 +1,4 @@
-import { slideBack } from '../utils/pageTransition';
+import { slideBack, revealBack } from '../utils/pageTransition';
 import { canvasToUrl, revokeUrl, revokeUrlsLater } from '../utils/blobUrl';
 import { BusyLayer, HeldBusy, afterBusyPainted } from './BusyLayer';
 import { safeSize } from '../utils/exportLimits';
@@ -1207,7 +1207,7 @@ skinRef.current=null;weightRef.current=null;setSrcImg(image);/* 還沒選參考�
           {/* 「繼續調整」與「接著調色」併成最下面同一排 */}
           <div className="flex gap-3">
             <button
-              onClick={() => void slideBack(() => setFinalUrl(null))}
+              onClick={() => void revealBack(() => setFinalUrl(null))}
               className="flex-1 h-12 rounded-full border border-white/20 bg-white/5 text-white font-bold tracking-widest uppercase active:scale-95 transition-all text-xs"
             >
               繼續調整

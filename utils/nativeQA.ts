@@ -1049,6 +1049,9 @@ async function scenarioPro(run: string) {
       enterTool(TOOL_ENTRY[tool])(); await settle(); await sleep(3500);
       const whole = { getBoundingClientRect: () => ({ left: 0, top: 0, width: innerWidth, height: innerHeight }) } as unknown as Element, key = `cont-${tool}-${Date.now() % 100000}`;
       if (!await heldGrab(`${key}-held`, whole, true)) return { ok: false, detail: '截不到畫面' };
+      /* 回來時成品頁往右滑走（12/8）：滑到一半時左邊露出來的那一條必須已經是完整的編輯畫面 */
+      const leftStrip = { getBoundingClientRect: () => ({ left: 0, top: 0, width: Math.round(innerWidth * 0.4), height: innerHeight }) } as unknown as Element;
+      await heldGrab(`${key}-L-held`, leftStrip, false);
       const save = await waitFor(() => findButton(/^\s*儲存\s*$|^儲存$/), 15000, '儲存按鈕').catch(() => null);
       if (!save) return { ok: false, detail: '找不到儲存按鈕' };
       click(save);
@@ -1057,9 +1060,11 @@ async function scenarioPro(run: string) {
       if (!cont) return { ok: false, detail: '存檔沒完成（等不到「繼續編輯」）' };
       await sleep(1500); click(cont);
       /* 剛按下去那一瞬間最容易怪（跳位置、先出舊畫面、閃一下）：前 1.5 秒連拍，每張都跟存檔前比（等滑回動畫 450ms 之後才算） */
-      let ok = true; await sleep(450);
-      for (const [i, at] of [450, 700, 1000, 1500].entries()) {
-        if (i) await sleep(at - [450, 700, 1000, 1500][i - 1]);
+      let ok = true; await sleep(520);
+      if (await heldGrab(`${key}-L-settled`, leftStrip, false) && !await heldDiff('滑回途中左邊露出的編輯畫面', `${key}-L`, lines)) ok = false;
+      const T = [1000, 1300, 1800];
+      for (const [i, at] of T.entries()) {
+        await sleep(at - (i ? T[i - 1] : 520));
         const k2 = `${key}-t${at}`;
         if (await heldGrab(`${k2}-settled`, whole, false) && heldApi?.screenDiff) {
           try {
@@ -1069,7 +1074,7 @@ async function scenarioPro(run: string) {
           } catch { /* 比對失敗就看最後那張 */ }
         }
       }
-      await sleep(2000);
+      await sleep(1700);
       await heldGrab(`${key}-settled`, whole, true);
       if (!await heldDiff('存檔前 vs 繼續編輯回來 3.5 秒（整個畫面）', key, lines)) ok = false;
       return { ok, detail: lines.join('；') };
