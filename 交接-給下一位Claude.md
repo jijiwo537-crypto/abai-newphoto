@@ -573,3 +573,5 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 12/8 實機 bcdcb039：nativeCollageLayer 全過（含單張低保真）；nativePhotoExport 閃退（最後動作「照片換更清楚：長邊 6144」＝存檔被擋回網頁那條：一般特效照片在成品裡 >4096 被拒）；
   fxAfterTuneCollageRapid 連按柔光閃退（網頁 GPU 峰值 356MB，原因未定，待重跑確認是否偶發）。
   修：原生 fxImage 長邊 >4096 改 ABAIFx.applyStrips 分條算（不能分條時 4096 算再放大），存檔上限放到 8192，網頁只在 >8192 才拒。
+- 12/8 實機 babfc61b：連按柔光 ✅（上次是偶發）。nativePhotoExport 仍閃退，但閃的是「網頁對照存檔」（每組都原生存一次＋網頁存一次，網頁那次 48MP 要補 6144）。
+  測試改：單張特效那幾組對照用 12MP 照片（f12）。

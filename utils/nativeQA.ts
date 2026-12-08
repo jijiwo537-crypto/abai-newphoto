@@ -1831,9 +1831,13 @@ async function scenarioPro(run: string) {
           pickInto('collage')(f); await settle(); await sleep(2500); await seamless(); await sleep(1500); };
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋無縫', withSeam]);
         /* 12/8 深夜：照片自己的特效也交給原生合成（柔光＝光暈層、漏光＝逐點、VHS＝原生特效引擎） */
+        let f12: File[] | null = null;
         const withOwn = (fx: Record<string, unknown>) => async () => {
           try { localStorage.setItem('abaiNativeCollageSpatial', '1'); } catch { /* 無痕 */ }
-          pickInto('collage')(f); await settle(); await sleep(2500);
+          /* 12/8 實機：這幾組的「網頁對照存檔」用 4800 萬像素會把照片補到 6144、網頁程序被關（網頁那條本來就重，不是原生的問題）
+             → 對照組改 1200 萬像素（成品裡照片仍可超過 4096，原生分條那段照樣驗得到） */
+          f12 ||= await photos(3, { w: 4032, h: 3024 });
+          pickInto('collage')(f12); await settle(); await sleep(2500);
           await (window as any).__abaiCollageSetPhotoFx?.(fx, false, null); await sleep(4000); };
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋單張柔光', withOwn({ soft: 60, softThreshold: 80, softRadius: 100 })]);
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋單張漏光', withOwn({ leakOpacity: 60, leakAngle: 45, leakHue: 15 })]);
