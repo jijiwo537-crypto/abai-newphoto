@@ -170,6 +170,45 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         }
     }
 
+    /// 合成模式的工作複本（12/8）：網頁那層（照片挖空、已套整體顏色、sRGB RGBA8 未預乘）底下墊上原生自己的照片
+    /// （已套色表，跟畫面上同一套），縮到工作複本大小。照片還沒解好回傳 nil
+    func composeWorking(web: [UInt8], w: Int, h: Int, scene: CGRect) -> [UInt8]? {
+        guard w > 0, h > 0, scene.width > 0, scene.height > 0, web.count == w * h * 4 else { return nil }
+        let sx = CGFloat(w) / scene.width, sy = CGFloat(h) / scene.height
+        var acc = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
+        for c in cells {
+            guard let d = decoded[c.path] else { ensureDecoded(c); return nil }
+            var src = d.image
+            if let key = c.cube { guard let cube = cubes[key] else { return nil }; src = ABAIImageCore.apply(cube: cube, to: src) }
+            let e = src.extent
+            guard e.width > 0, e.height > 0, c.place.width > 0, c.place.height > 0 else { continue }
+            /* 畫面座標（點，左上原點）→ 工作複本像素（Core Image 左下原點） */
+            let px = (c.place.minX - scene.minX) * sx, py = CGFloat(h) - (c.place.maxY - scene.minY) * sy
+            let img = src.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+                .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: c.place.height * sy / e.height, kCIInputAspectRatioKey: (c.place.width * sx / e.width) / (c.place.height * sy / e.height)])
+                .transformed(by: CGAffineTransform(translationX: px, y: py))
+            let clip = CGRect(x: (c.rect.minX - scene.minX) * sx, y: CGFloat(h) - (c.rect.maxY - scene.minY) * sy, width: c.rect.width * sx, height: c.rect.height * sy)
+            acc = img.clampedToExtent().cropped(to: clip).composited(over: acc)
+        }
+        var photo = [UInt8](repeating: 0, count: w * h * 4)
+        /* 讀回 sRGB 位元組（Core Image 第 0 列在下 → 要跟網頁一樣第 0 列在上：先上下翻） */
+        let flipped = acc.transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(h)))
+        ciContext.render(flipped, toBitmap: &photo, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: ABAIImageCore.sRGB)
+        /* 網頁那層（未預乘）疊在照片（預乘）上，輸出未預乘 RGBA */
+        var out = [UInt8](repeating: 0, count: w * h * 4)
+        for i in stride(from: 0, to: out.count, by: 4) {
+            let wa = Int(web[i + 3]), pa = Int(photo[i + 3]), inv = 255 - wa
+            let oa = wa + pa * inv / 255
+            if oa == 0 { continue }
+            for k in 0..<3 {
+                let prem = Int(web[i + k]) * wa / 255 + Int(photo[i + k]) * inv / 255   // 照片已預乘
+                out[i + k] = UInt8(min(255, prem * 255 / oa))
+            }
+            out[i + 3] = UInt8(oa)
+        }
+        return out
+    }
+
     /// 照片（工作空間）→ sRGB 數值 → 依序疊上每一層光暈層（放大到整張拼圖在畫面上的位置、線性取樣）→ 換回工作空間
     static func applyOptics(_ photos: CIImage, _ sp: Spatial, k: CGFloat, height: CGFloat) -> CIImage? {
         guard let kernel = opticKernel, sp.scene.width > 0, sp.scene.height > 0,
@@ -401,8 +440,6 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             guard let v = self.view else { call.resolve(); return }
             if let web = self.bridge?.webView, v.frame != web.frame { v.frame = web.frame }
             v.viewClip = viewClip
-            if spatialOff { v.spatial = nil; v.spatialPending = false; self.spatialKey = "" }
-            else if let o = spatialRaw { self.takeSpatial(o, into: v) }
             if let b = backs { v.backs = b.map { (rect: $0.0, color: $0.1) } }
             for (k, c) in newCubes { v.cubes[k] = c }
             if v.cubes.count > 32 {   // 用不到的舊色表清掉（只留這次格子用到的）
@@ -411,6 +448,9 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             v.generation = gen
             v.cells = cells
+            /* 整體特效放在格子、色表都換好之後：合成模式要用這一版的照片格子（12/8） */
+            if spatialOff { v.spatial = nil; v.spatialPending = false; self.spatialKey = "" }
+            else if let o = spatialRaw { self.takeSpatial(o, into: v) }
             call.resolve()
         }
     }
@@ -429,9 +469,17 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
            let bytes = Data(base64Encoded: data), bytes.count == w * h * 4 {
             work = (wk, [UInt8](bytes), w, h)
         }
-        let key = wk + "|" + fk
+        let hybrid = (o["hybrid"] as? Bool) ?? false
+        /* 合成模式（12/8）：網頁只送照片以外那一層（照片挖空），照片由這裡自己合成進去。
+           鍵加上每格照片的位置＋色表：拖照片調節時只有這個在變，網頁不用每格重做工作複本 */
+        let cellsSig = hybrid ? v.cells.map { c in "\(c.path)|\(c.cube ?? "")|\(Int(c.place.minX)),\(Int(c.place.minY)),\(Int(c.place.width)),\(Int(c.place.height))|\(Int(c.rect.minX)),\(Int(c.rect.minY)),\(Int(c.rect.width)),\(Int(c.rect.height))" }.joined(separator: ";") : ""
+        let key = wk + "|" + fk + (hybrid ? "|" + cellsSig : "")
         if key == spatialKey { v.spatial?.scene = scene; return }
-        guard let wv = work, wv.key == wk else { v.spatialPending = true; return }   // 工作複本還沒到：先不算畫好
+        guard var wv = work, wv.key == wk else { v.spatialPending = true; return }   // 工作複本還沒到：先不算畫好
+        if hybrid {
+            guard let px = v.composeWorking(web: wv.px, w: wv.w, h: wv.h, scene: scene) else { v.spatialPending = true; return }   // 照片還沒解好：下次再算
+            wv.px = px
+        }
         var fx: [String: Double] = [:]
         for (k, val) in (o["fx"] as? JSObject) ?? [:] { if let n = val as? NSNumber { fx[k] = n.doubleValue } }
         spatialKey = key

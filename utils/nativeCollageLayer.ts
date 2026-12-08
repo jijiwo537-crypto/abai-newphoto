@@ -30,10 +30,10 @@ export type LayerCell = { path: string; l: number; t: number; r: number; b: numb
 /** 挖透明那幾層原本的底色（CSS 點、sRGB 0～255），外層在前 */
 type Back = { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number; ca: number };
 /** 整體特效（P3 第四段）送給原生的：work＝工作複本的鍵；data 只在這個鍵第一次送；l/t/r/b＝整張拼圖在畫面上的範圍（CSS 點） */
-type SpatialMsg = { work: string; fxKey: string; fx: Record<string, number>; l: number; t: number; r: number; b: number; w?: number; h?: number; data?: string };
+type SpatialMsg = { work: string; fxKey: string; fx: Record<string, number>; l: number; t: number; r: number; b: number; w?: number; h?: number; data?: string; hybrid?: boolean };
 /** 呼叫端交來的整體特效：rect＝整張拼圖在主畫布上的範圍（主畫布像素，放大時會超出畫布）；working＝要的時候才做工作複本（長邊 ≤800、已套整體顏色、sRGB） */
-export type LayerSpatial = { work: string; fx: Record<string, number>; rect: { l: number; t: number; r: number; b: number };
-  working: () => { w: number; h: number; data: Uint8ClampedArray } | null };
+export type LayerSpatial = { work: string; fx: Record<string, number>; rect: { l: number; t: number; r: number; b: number }; hybrid?: boolean; hybridWork?: string;
+  working: (hybrid: boolean) => { w: number; h: number; data: Uint8ClampedArray } | null };
 /** 主畫布像素座標（還沒換成畫面座標） */
 type CanvasCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string; optics?: Record<string, number>; seam?: { g: number; ex: number; ey: number; ew: number; eh: number; el: number; et: number; er: number; eb: number } };
 
@@ -133,6 +133,13 @@ export function nativeCellPath(photo: RegionPhoto): string | undefined { return 
 function cellPath(photo: RegionPhoto): string | undefined {
   if (geoed(photo)) return photo.src !== photo.origSrc ? nativePathOf(photo.src) : undefined;
   return nativePathOf(photo.origSrc || photo.src);
+}
+
+/** 12/8：做整體特效的工作複本時，照片格子挖空不畫（原生自己把照片合成進工作複本），網頁只出「照片以外」那一層 */
+export function punchWorking(canvas: HTMLCanvasElement, fn: () => void): number {
+  const keep = sink, mine: Sink = { canvas, cells: [], punch: true }; sink = mine;
+  try { fn(); } finally { sink = keep; }
+  return mine.cells.length;   // 挖了幾格（0＝照片不是畫在這張畫布上，合成模式不能用）
 }
 
 /** paintPhotoRegion 透過 globalThis.__abaiPhotoCellSink 呼叫：回傳 true＝已挖空，呼叫端不要畫照片 */
@@ -351,14 +358,17 @@ export class NativeCollageLayer {
     let spatial: SpatialMsg | undefined, spatialOff: boolean | undefined;
     const sp = this.spatial;
     if (sp) {
-      spatial = { work: sp.work, fxKey: JSON.stringify(sp.fx), fx: sp.fx, l: rect.left + sp.rect.l * kx, t: rect.top + sp.rect.t * ky, r: rect.left + sp.rect.r * kx, b: rect.top + sp.rect.b * ky };
-      if (sp.work !== this.sentWork) {
-        const w = sp.working();
+      /* 12/8 合成模式：網頁的工作複本只有照片以外那一層（照片挖空），照片由原生自己合成進去 ——
+         拖照片調節時網頁這層不變、不用每格重做再傳（實機每格「送原生」70～100ms）。無縫、照片自己有特效的格子不用這個模式 */
+      const hybrid = !!sp.hybrid && !!sp.hybridWork && canvasCells.length > 0 && canvasCells.every(c => !c.seam && !c.optics);
+      spatial = { work: hybrid ? sp.hybridWork + '|h' : sp.work, fxKey: JSON.stringify(sp.fx), fx: sp.fx, l: rect.left + sp.rect.l * kx, t: rect.top + sp.rect.t * ky, r: rect.left + sp.rect.r * kx, b: rect.top + sp.rect.b * ky, ...(hybrid ? { hybrid: true } : {}) };
+      if (spatial.work !== this.sentWork) {
+        const w = sp.working(hybrid);
         if (w) {
           const bytes = new Uint8Array(w.data.buffer, w.data.byteOffset, w.data.byteLength); let bin = '';
           for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
           Object.assign(spatial, { w: w.w, h: w.h, data: btoa(bin) });
-          this.sentWork = sp.work;
+          this.sentWork = spatial.work;
         }
       }
       this.spatialSent = true; diag.spatial = sp.work.length + ':' + spatial.fxKey.slice(0, 60);

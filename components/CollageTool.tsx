@@ -46,7 +46,7 @@ import { StableSceneTiles, SCENE_TILE_MAX_PIXELS, type SceneWindow } from '../ut
 import {drawCoveredPhoto} from '../utils/coveredPhoto';
 import { scenePixelEdge } from '../utils/scenePixelGrid';
 import { GuidedWindowGpu, readGpuWindow } from '../utils/guidedWindowGpu';
-import { setCoarseCube, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, type LayerSpatial } from '../utils/nativeCollageLayer';
+import { setCoarseCube, punchWorking, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, type LayerSpatial } from '../utils/nativeCollageLayer';
 import { nativePathOf, rememberNativePath } from '../utils/nativeBridge';
 import { surfaceGl } from '../utils/fxSurfaceGl';
 import {emptyCellSeparators,SOLID_PLUS_PATH} from '../utils/photoCellChrome';
@@ -6307,8 +6307,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   };
   /** 原生照片層的整體特效要的工作複本：整張拼圖（不含整體那一層的照片）畫成長邊 800，套上整體顏色，讀回 sRGB 像素 */
   const spatialWorkKey = useRef('');
+  /** 合成模式（原生自己合成照片進工作複本）不能用時永久改回整張 */
+  const hybridBroken = useRef(false);
   let spatialWorkFail = '';
-  const nativeSpatialWorking = (colour: PhotoFx | null): { w: number; h: number; data: Uint8ClampedArray } | null => {
+  const nativeSpatialWorking = (colour: PhotoFx | null, hybrid = false): { w: number; h: number; data: Uint8ClampedArray } | null => {
     if (!imageState) { spatialWorkFail = '沒有底圖'; return null; }
     const g1 = layoutGeometry(layout, imageState.baseW, imageState.baseH, maskScaleValue.current, canvasRatio);
     const s = 800 / Math.max(1, g1.cw, g1.ch);
@@ -6316,7 +6318,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const keepForce = forceFullPreviewRef.current;
     try {
       forceFullPreviewRef.current = true;
-      try { renderSceneUnderGlobal(c, s, true); } finally { forceFullPreviewRef.current = keepForce; }
+      /* hybrid：照片格子挖空（原生自己把照片合成進來） */
+      try {
+        if (hybrid) {
+          if (!punchWorking(c, () => renderSceneUnderGlobal(c, s, true))) { hybridBroken.current = true; spatialWorkFail = '合成模式沒挖到照片格子，改回整張'; return null; }
+        } else renderSceneUnderGlobal(c, s, true);
+      } finally { forceFullPreviewRef.current = keepForce; }
       if (!c.width || !c.height) { spatialWorkFail = `畫出來 ${c.width}×${c.height}`; return null; }
       const R = colour ? applyPhotoFx(c, c.width, c.height, colour, {}) : c;
       flat.width = c.width; flat.height = c.height;
@@ -6749,11 +6756,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         /* 12/8：拖動中沿用舊工作複本，光暈用舊亮度算，實機按著 vs 放手差到 20（看得出來）→ 停用，每格都用最新的 */
         const holdWork = '';
         spatialWorkKey.current = holdWork || freshWork;
+        /* 合成模式的鍵：不含照片自己的調節（照片由原生合成，網頁這層只有照片以外的部分） */
+        const hybridWork = hashKey(globalSceneKey({ ...region, photos: region.photos.map(p => ({ ...p, fx: undefined })) } as typeof region, imageTransform) + '|' + JSON.stringify(colourPart) + '|' + lutRevision);
         layerSpatial = {
+          hybrid: !hybridBroken.current, hybridWork,
           work: spatialWorkKey.current,
           fx: split.spatial,
           rect: { l: m.fx(0), t: m.fy(0), r: m.fx(1), b: m.fy(1) },
-          working: () => nativeSpatialWorking(colourPart),
+          working: (hybrid: boolean) => nativeSpatialWorking(colourPart, hybrid),
         };
       }
       /* 12/8：拖動中用 17 格粗色表，實機按著 vs 放手區塊差到 20（看得出來）→ 停用，一律 33 格 */
