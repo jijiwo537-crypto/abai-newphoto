@@ -8673,7 +8673,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (!simpleOk && !creativeOk) return why('版面有遮色片／圖案／物件');
     /* 構圖過的照片：原生畫網頁烤好的那張（寫成原生檔了才接） */
     const ok = region.photos.every(p => !!p.src && !!nativeCellPath(p) &&
-      (!p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx)));
+      (!p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || (!gfx && !!splitPhotoOptics(p.fx as PhotoFx))));
+    /* 12/8：照片自己的特效（光學／漏光等逐點／一般特效）跟預覽同一條件交給原生合成（takeExportCell 帶 optics） */
     return ok ? new Set(region.photos.map(p => p.src)) : why('有照片沒有原生檔或特效接不了');
   };
   const handleSave = () => {
