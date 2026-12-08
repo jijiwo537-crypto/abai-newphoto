@@ -552,3 +552,8 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
   三個公式只看照片裡的相對位置（噪點一格＝長邊/1080×512），原生 `applyPointFx` 用 CIColorKernel 在螢幕解析度直接算、不用光暈層。
   噪點圖樣網頁每次開 App 亂數、原生固定種子 → 逐點不同但統計一樣（比對只記錄）。測試：nativeCollageLayer 模擬器加「一般大小＋單張漏光／暗角」判定，實機加兩組只驗原生畫得出來。
 - 拼圖單張還沒原生的：一般特效（fx 系列，hasActiveFx）→ 下一步接 ABAIFx。
+- 第二輪實機（c86b797a）：回主頁殘留 663MB → 54MB，4800 萬那項不再閃退。剩下：
+  ① 編輯器預先掛人像／仿色（studiosWarm）會各自整張解碼原圖（4800 萬各 190MB，那項最高 1188MB，接著下一項被收）→ 超過 2400 萬像素不預先掛（點分頁時才掛）。測試：edit48 期間出現 `[data-studio-host]` 就不過。
+     **正解（還沒做）**：兩個工具預覽改用工作預覽／原生縮圖，原圖只在存檔時解。
+  ② 人像 BeautyStudio 載入的原圖複製到工作畫布後就放；仿色獨立頁左下角替換按鈕（44 點）以前放原圖 → 132px 小圖。
+  ③ CI golden 會檢查 `public/native/abai-core.js` 是否最新：改到共用的網頁程式後要跑 `node scripts/build-native-core.mjs` 一起提交。
