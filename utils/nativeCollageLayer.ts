@@ -121,7 +121,7 @@ export function nativeCollageLayerWanted(): boolean {
 type Sink = { canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean };
 let sink: Sink | null = null;
 /** 給專業測試看的狀態：收到幾格、幾格沒有原生路徑、挖空幾格、送幾次、原生畫好第幾版 */
-const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '' };
+const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, workSent: 0, workWhy: '' };
 (globalThis as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
 const geoed = (photo: RegionPhoto) => {
@@ -362,7 +362,9 @@ export class NativeCollageLayer {
          拖照片調節時網頁這層不變、不用每格重做再傳（實機每格「送原生」70～100ms）。無縫、照片自己有特效的格子不用這個模式 */
       const hybrid = !!sp.hybrid && !!sp.hybridWork && canvasCells.length > 0 && canvasCells.every(c => !c.seam && !c.optics);
       spatial = { work: hybrid ? sp.hybridWork + '|h' : sp.work, fxKey: JSON.stringify(sp.fx), fx: sp.fx, l: rect.left + sp.rect.l * kx, t: rect.top + sp.rect.t * ky, r: rect.left + sp.rect.r * kx, b: rect.top + sp.rect.b * ky, ...(hybrid ? { hybrid: true } : {}) };
+      if (hybrid) diag.hybrid++; else { diag.plain++; diag.workWhy = !sp.hybrid ? '關閉' : !sp.hybridWork ? '沒有鍵' : !canvasCells.length ? '沒有格子' : '有無縫或照片特效'; }
       if (spatial.work !== this.sentWork) {
+        diag.workSent++;
         const w = sp.working(hybrid);
         if (w) {
           const bytes = new Uint8Array(w.data.buffer, w.data.byteOffset, w.data.byteLength); let bin = '';

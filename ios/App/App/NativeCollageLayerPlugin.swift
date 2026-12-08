@@ -230,6 +230,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
 
     /// 12/8 量測：每格 CPU 準備（draw 開始到 commit）與 GPU 執行時間（ms），給專業測試看原生慢在哪
     static var timing: (cpu: [Double], gpu: [Double]) = ([], [])
+    static var composes = 0, composeSkips = 0
     static let timingLock = NSLock()
     func draw(in view: MTKView) {
         let drawStart = CACurrentMediaTime()
@@ -372,8 +373,10 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// 量測（專業測試用）：拿走到目前為止每格的 CPU／GPU 時間並清空
     @objc func timing(_ call: CAPPluginCall) {
-        ABAICollageLayerView.timingLock.lock(); let t = ABAICollageLayerView.timing; ABAICollageLayerView.timing = ([], []); ABAICollageLayerView.timingLock.unlock()
-        call.resolve(["cpu": t.cpu, "gpu": t.gpu])
+        ABAICollageLayerView.timingLock.lock(); let t = ABAICollageLayerView.timing; ABAICollageLayerView.timing = ([], [])
+        let cs = ABAICollageLayerView.composes, sk = ABAICollageLayerView.composeSkips; ABAICollageLayerView.composes = 0; ABAICollageLayerView.composeSkips = 0
+        ABAICollageLayerView.timingLock.unlock()
+        call.resolve(["cpu": t.cpu, "gpu": t.gpu, "composes": cs, "skips": sk])
     }
     @objc func available(_ call: CAPPluginCall) { call.resolve(["available": MTLCreateSystemDefaultDevice() != nil]) }
 
@@ -498,9 +501,10 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         opticsQueue.async { [weak self, weak v] in
             /* 合成模式：在這個背景執行緒做 GPU 合成並讀回（不卡主執行緒） */
             /* 拖動中排了好幾格：只算最新的那一格，舊的直接跳過 */
-            guard let self = self, self.latestSpatial(nil) == key else { return }
+            guard let self = self, self.latestSpatial(nil) == key else { ABAICollageLayerView.timingLock.lock(); ABAICollageLayerView.composeSkips += 1; ABAICollageLayerView.timingLock.unlock(); return }
             var px = wv.px
             if let c = compose {
+                ABAICollageLayerView.timingLock.lock(); ABAICollageLayerView.composes += 1; ABAICollageLayerView.timingLock.unlock()
                 guard let r = c() else { DispatchQueue.main.async { if self.spatialKey == key { self.spatialKey = "" } }; return }   // 合成失敗：下次重來
                 px = r
             }

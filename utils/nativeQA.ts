@@ -1425,6 +1425,7 @@ async function scenarioPro(run: string) {
         }
         const natT = await nativePlugin<{ timing(): Promise<{ cpu: number[]; gpu: number[] }> }>('NativeCollageLayer').catch(() => null);
         try { await natT?.timing(); } catch { /* 舊版沒有 */ }
+        const ls0 = { ...((window as any).__abaiLayerState || {}) };
         const pressed = performance.now();
         const sliderKey = `slider-${name}-${Date.now() % 100000}`; let sliderGrab = false;
         const fl = await dragSlider(sl, 60, strictCadence ? cadence : undefined,
@@ -1458,7 +1459,8 @@ async function scenarioPro(run: string) {
           const mxx = (a: number[]) => a.length ? Math.max(...a).toFixed(0) : '-';
           if (ld.length) lines.push(`（${name}：原生層每格 網頁畫 ${ld.length} 次 中位 ${med(ld)}／最慢 ${mxx(ld)}ms（含做色表 ${lb.length} 次 中位 ${med(lb)}／最慢 ${mxx(lb)}ms、送原生 中位 ${med(ls)}／最慢 ${mxx(ls)}ms））`); }
         try { const t = await natT?.timing(); if (t && t.cpu.length) { const md = (a: number[]) => a.length ? a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)].toFixed(1) : '-'; const mxn = (a: number[]) => a.length ? Math.max(...a).toFixed(0) : '-';
-          lines.push(`（${name}：原生每格 ${t.cpu.length} 次 CPU 中位 ${md(t.cpu)}／最慢 ${mxn(t.cpu)}ms、GPU 中位 ${md(t.gpu)}／最慢 ${mxn(t.gpu)}ms）`); } } catch { /* 舊版沒有 */ }
+          lines.push(`（${name}：原生每格 ${t.cpu.length} 次 CPU 中位 ${md(t.cpu)}／最慢 ${mxn(t.cpu)}ms、GPU 中位 ${md(t.gpu)}／最慢 ${mxn(t.gpu)}ms；原生合成 ${(t as any).composes ?? '-'} 次、跳過 ${(t as any).skips ?? '-'} 次）`); }
+          { const dg = (window as any).__abaiLayerState; if (dg) lines.push(`（${name}：合成模式 ${(dg.hybrid ?? 0) - (ls0.hybrid ?? 0)} 次、整張 ${(dg.plain ?? 0) - (ls0.plain ?? 0)} 次${dg.workWhy ? `（${dg.workWhy}）` : ''}、工作複本送 ${(dg.workSent ?? 0) - (ls0.workSent ?? 0)} 次）`); } } catch { /* 舊版沒有 */ }
         const bakeMed = bakes.length ? bakes[Math.floor(bakes.length / 2)].toFixed(0) : '-';
         const missed = cadence.frames.filter(ms => ms >= 25).length;
         const mean = cadence.frames.reduce((sum, ms) => sum + ms, 0) / cadence.frames.length;
