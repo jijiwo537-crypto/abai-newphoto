@@ -471,3 +471,17 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 原生模式下 nativeCollageLayer 整項已通過（12 組網頁 vs 原生平均差 0～0.9），之前「網頁程序被關」這次沒發生。
 - 測試新增：每格拆解（輸入處理、整個畫面重新整理、捏合時網頁含排版、原生 CPU／GPU、金字塔命中、背景烤色表、沿用上一格次數）。
 - 還沒解：放大＋柔光時 GPU 每次畫 17ms（柔光光暈層全螢幕疊），拖動仍約 27ms／格；捏合 p90 > 25ms。下一步看 applyOptics 能不能只算看得到的格子、或降到工作解析度再放大。
+
+## 12/8 傍晚：重新設計（使用者要求「先審視計畫是不是最頂尖的做法」）
+- 結論：瓶頸是「網頁跟原生每格都重畫、同步」。頂尖 App 把「場景」跟「鏡頭／參數」分開，手勢中只傳參數。已做兩件：
+  ① 拖顏色（濾鏡＋調節）只換原生色表：CollageTool `recolourNative` → `NativeCollageLayer.recolour(region, global)`，網頁一筆都不畫，
+     放手照舊正式重畫一次。接不了（光學特效、整體特效本身在變、無縫、同一張照片用兩次）回 false 照舊整張重畫。測試開關 `abaiNativeRecolour='0'`。
+  ② 捏合只動鏡頭：`liveViewPaintRef` 在原生照片層開著時只對畫框做 CSS 縮放（以畫面中心、因為外層 flex 置中），原生用 `track()` 同一格跟上；
+     手停 90ms 或跟上次正式倍率差超過 1.4 倍才正式重畫。測試開關 `abaiPinchCamera='0'`。React 中途重新整理會把畫框尺寸／位移蓋回舊倍率
+     → 加了每次 render 後補回鏡頭的 useLayoutEffect（liveCamRef）。
+  ③ 原生：格子、色表、整體特效都沒變就不重畫，照樣回報「畫好了」（drawQueued / lastDrawReady）。
+- **重要教訓（測試工具自己拖慢 App）**：12/8 加的白屏監看每 50ms 在 App 主執行緒 drawHierarchy 截整個視窗（約 40ms／次），
+  用 Xcode 時間分析器（`xcrun xctrace record --template 'Time Profiler' --device <UDID> --all-processes`，再 export time-profile 表、
+  用 python 依函式庫彙整）抓到主執行緒 80% 在 UIKit→CoreGraphics→ImageIO→vImage。12/8 白屏監看加上之後的流暢度數字（尤其「中位 50ms」）都被它拖累。
+  已改 0.1 秒一次、量流暢度時暫停（QAPlugin.whitePause；nativeQA 的 dragSlider／捏合／版面滑桿會呼叫）。QA_RULES_VERSION 16→17。
+- 新量測：原生 timing() 多回 `mainGaps`（App 主執行緒 CADisplayLink 間隔）、`drawableWait`；測試行會印「App 主執行緒每格間隔」。
