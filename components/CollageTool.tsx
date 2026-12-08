@@ -2413,6 +2413,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     // 編輯停下來之後才準備可重用的精確照片像素，不是在第一次佔位時。最後的畫面保持顯示、不動它
     void awaitPhotoIdle().then(()=>{
       if(cancelled||regionPhotoEditingRef.current||!canvasRef.current)return;
+      /* 12/9 實機記憶體：原生照片層正在畫這張（連特效）就不做原圖大小的網頁快照（2560 的漏光、柔光一張張累積到網頁被系統關掉） */
+      if(nativeLayerRef.current?.active&&splitPhotoOptics(photo.fx as any)){stabilityCrumb('原生接手：略過照片特效快照');return;}
       const original=decodedRegionPhotos.current.get(photo.src);if(!original)return;
       const id=`region-fx-${index}@${photo.src}`;
       const cv=fxCanvasOf({...photo,id,img:original},true,Math.max(Math.abs(imageTransform.w),Math.abs(imageTransform.h))*previewScaleRef.current,true);
