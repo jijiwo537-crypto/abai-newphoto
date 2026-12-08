@@ -72,6 +72,9 @@ extension WebViewDelegationHandler {
 enum WebFootprint {
     private(set) static var lastMB: Int?
     private(set) static var maxMB = 0
+    /// 量不到時的原因（給測試報告看）
+    private(set) static var why = ""
+
     private static var timer: Timer?
     private typealias Rusage = @convention(c) (Int32, Int32, UnsafeMutableRawPointer) -> Int32
     private static let rusage: Rusage? = {
@@ -87,19 +90,20 @@ enum WebFootprint {
         guard let f = rusage else { return nil }
         let buf = UnsafeMutableRawPointer.allocate(byteCount: 1024, alignment: 8); defer { buf.deallocate() }
         memset(buf, 0, 1024)
-        guard f(pid, 4 /* RUSAGE_INFO_V4 */, buf) == 0 else { return nil }
+        guard f(pid, 4 /* RUSAGE_INFO_V4 */, buf) == 0 else { why = "讀取被拒（errno \(errno)）"; return nil }
         return Int(buf.load(fromByteOffset: 72, as: UInt64.self) / 1_048_576)   // ri_phys_footprint
     }
     static func start(_ web: @escaping () -> WKWebView?) {
         #if DEBUG
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
-            guard let p = pid(web()), let mb = readMB(p) else { return }
+            guard let p = pid(web()) else { why = rusage == nil ? "找不到 proc_pid_rusage" : "拿不到網頁程序代號"; return }
+            guard let mb = readMB(p) else { return }
             lastMB = mb; maxMB = max(maxMB, mb)
         }
         #endif
     }
     /// 拿出到現在為止的最高值並歸零（每段測試各自看）
     static func takeMax() -> Int { let m = maxMB; maxMB = lastMB ?? 0; return m }
-    static var text: String { lastMB.map { "網頁程序實際 \($0)MB（最高 \(maxMB)MB）" } ?? "" }
+    static var text: String { lastMB.map { "網頁程序實際 \($0)MB（最高 \(maxMB)MB）" } ?? (why.isEmpty ? "" : "網頁程序用量量不到：\(why)") }
 }
