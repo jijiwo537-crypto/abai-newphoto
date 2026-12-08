@@ -42,6 +42,8 @@ const natRestore = () => { try { for (const k of NAT_FLAGS) localStorage.setItem
 export const QA_RULES_VERSION = 17;
 /** 這一版只跑這幾項（找閃退原因用）；過了 until 自動恢復整套 */
 const QA_FOCUS: { only: string[]; until: string } = { only: [], until: '2026-12-06T00:00:00+08:00' };
+let crumbsBetween: (t0: number, t1: number) => string[] = () => [];
+void import('./stability').then(m => { crumbsBetween = m.crumbsBetween; }).catch(() => {});
 const crumb = (s: string) => { void import('./stability').then(m => m.stabilityCrumb(s)).catch(() => {}); return s; };
 const visible = (el: Element) => { const r = (el as HTMLElement).getBoundingClientRect(); return r.width > 0 && r.height > 0; };
 const buttons = () => Array.from(document.querySelectorAll('button')).filter(visible) as HTMLButtonElement[];
@@ -973,8 +975,12 @@ async function scenarioPro(run: string) {
     const el = document.elementFromPoint(x, y) as HTMLElement | null; if (!el) throw new Error('那個位置沒有東西可以拖');
     const ev = (t: string, cx: number, cy: number) => el.dispatchEvent(new PointerEvent(t, { bubbles: true, cancelable: true, clientX: cx, clientY: cy, pointerType: 'touch', isPrimary: true, pointerId: 9 }));
     ev('pointerdown', x, y); await nextFrame();
-    const frames: number[] = []; let last = performance.now();
-    for (let i = 1; i <= n; i++) { ev('pointermove', x + 40 * Math.sin(i / 8), y + 30 * Math.cos(i / 8) - 30); await nextFrame(); const now = performance.now(); frames.push(now - last); last = now; }
+    const frames: number[] = []; let last = performance.now(); const slow: string[] = [];
+    for (let i = 1; i <= n; i++) { ev('pointermove', x + 40 * Math.sin(i / 8), y + 30 * Math.cos(i / 8) - 30); await nextFrame(); const now = performance.now(); frames.push(now - last);
+      /* 12/8 深夜：慢的那一格（>25ms）當時 App 在做什麼（紀錄點）：創意拼圖剛進來第一下拖照片 p90 52ms，要知道是誰 */
+      if (now - last > 25 && slow.length < 6) slow.push(`第 ${i} 格 ${Math.round(now - last)}ms：${crumbsBetween(last - 5, now).slice(-3).join('／') || '沒有紀錄點'}`);
+      last = now; }
+    if (slow.length) note(`拖曳慢格：${slow.join('；')}`);
     ev('pointerup', x, y); await sleep(1200);
     return stats(frames);
   };

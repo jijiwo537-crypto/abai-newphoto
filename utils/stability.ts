@@ -46,11 +46,15 @@ function watchGlContexts() {
     return ctx;
   };
 }
+/** 12/8 深夜：最近的紀錄點（時間、內容），專業測試找「拖曳中慢的那一格當時在做什麼」用 */
+const crumbRing: [number, string][] = [];
+export function crumbsBetween(t0: number, t1: number): string[] { return crumbRing.filter(([t]) => t >= t0 && t <= t1).map(([, s]) => s); }
 export function stabilityCrumb(s: string, urgent = false) {
   if (urgent) s = `${s}（${glContextStats()}）`;
   const text = s.slice(0, 96), changed = text !== crumb;
   crumb = text;
   const now = performance.now();
+  if (changed) { crumbRing.push([now, text]); if (crumbRing.length > 200) crumbRing.shift(); }
   /* urgent：閃退可能就在下一刻（例如開始配置大塊 GPU 記憶體），不等節流，立刻送給原生。
      同一句在拖動中每格重複時最多每 60ms 送一次（不拖慢每一格） */
   if (crumbBeat && ((urgent && (changed || now - crumbAt > 60)) || now - crumbAt > 300)) { crumbAt = now; crumbBeat(); }
