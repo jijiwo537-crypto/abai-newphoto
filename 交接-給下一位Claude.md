@@ -586,3 +586,5 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
   使用者手機暫停；下次可用時先重開手機再跑：nativeCollageLayer,fxAfterTuneCollageRapid,nativePhotoExport。
 - 12/8：回主頁殘留 43MB 的來源（sourcemap）＝GridLayoutTool getPreviewImg ← primeCardThumbs ← CollageTool 卡片縮圖預備。改成每張自己開的原圖記在 madePreviewImgs（WeakRef），
   releaseGridPreviewCaches(true) 一律 removeAttribute('src')。測試沿用 nativePhotoExport 的「回主頁後解碼照片 ≤30MB」。待實機。
+- 12/8 ②單張調整 GPU 即時：照片有自己的特效（柔光／漏光／VHS／低保真…，原生接的）時拖調節也走 recolour 快路（色表＋optics 一起送，原生重算期間畫舊的）。
+  CollageTool recolourNative 放行 splitPhotoOptics；有整體顏色時照舊整張重畫。新測試 tuneEditCollageOwnFx（VHS 後拖曝光，必須走快路）。待實機。

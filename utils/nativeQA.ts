@@ -1362,7 +1362,7 @@ async function scenarioPro(run: string) {
     files: File[];
     capture?: (phase: 'held' | 'release' | 'settled', tool: string) => void;
     export?: () => Promise<{ ok: boolean; detail: string }>;
-  }, view?: { zoom: number; all?: boolean; effect?: string }) => async (): Promise<StepOut> => {
+  }, view?: { zoom: number; all?: boolean; effect?: string; ownFx?: Record<string, unknown> }) => async (): Promise<StepOut> => {
     const f = replay?.files ?? await photos(5); (window as any).__abaiQAFiles = () => f;
     const lines: string[] = []; let allOk = true, heldOk = true, heldRuns = 0;
     try {
@@ -1373,7 +1373,13 @@ async function scenarioPro(run: string) {
       const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
       let r = st.getBoundingClientRect();
       /* 放大後再調（使用者回報：放大後拖滑桿很卡、變糊、小幅位移）：先在「全部照片」套整體特效，再兩指放大整個畫面 */
-      if (view) {
+      /* 12/8 ②：照片先套自己的特效（VHS 等，交給原生），再拖調節 —— 要走「只換色表＋特效參數」快路，網頁不重畫 */
+      if (view?.ownFx) {
+        try { localStorage.setItem('abaiNativeCollageSpatial', '1'); } catch { /* 無痕 */ }
+        await (window as any).__abaiCollageSetPhotoFx?.(view.ownFx, false, null); await sleep(3000);
+        lines.push(`（已先套單張特效 ${JSON.stringify(view.ownFx)}）`);
+      }
+      if (view && view.zoom > 1) {
         if (view.effect) {
           const fxTab = buttons().find(b => (b.textContent || '').trim() === '特效'); if (fxTab) { click(fxTab); await sleep(900); }
           const card = buttons().find(b => (b.textContent || '').trim() === view.effect); if (!card) return { ok: false, detail: `找不到整體特效「${view.effect}」` };
@@ -1520,6 +1526,7 @@ async function scenarioPro(run: string) {
         { const dg = (window as any).__abaiLayerState, rc = (dg?.recolour ?? 0) - (lst0.recolour ?? 0), ldn = ((q.layerDraw || []) as number[]).length - ld0;
           if (rc > 0) { const okRc = ldn <= 6; if (!okRc) allOk = false; const rcT = (((q as any).recolour || []) as number[]).slice(-rc);
             lines.push(`${okRc ? '✓' : '✗'} ${name}：只換色表 ${rc} 格（網頁不重畫；每格 中位 ${med(rcT)}／最慢 ${rcT.length ? Math.max(...rcT).toFixed(0) : '-'}ms）、網頁還是畫了 ${ldn} 次`); }
+          else if (view?.ownFx && dg?.ready) { allOk = false; lines.push(`✗ ${name}：照片有單張特效時沒走「只換色表」快路（網頁畫 ${ldn} 次）`); }
           else if (dg?.ready) lines.push(`（${name}：沒走「只換色表」快路，網頁畫 ${ldn} 次${(dg.recolourWeb ?? 0) - (lst0.recolourWeb ?? 0) ? `；改到網頁自己畫的照片 ${(dg.recolourWeb ?? 0) - (lst0.recolourWeb ?? 0)} 次` : ''}）`); }
         /* 12/8：每格時間拆解 —— 輸入事件當下處理多久、整個拼圖畫面重新整理幾次／每次多久（剩下的才是畫和瀏覽器自己） */
         { const rd = ((window as any).__abaiCollageRender as number[]).slice(rd0);
@@ -1898,6 +1905,7 @@ async function scenarioPro(run: string) {
     { id: 'tuneEditCollageZoomAllFx', name: '流暢度：編輯裡的拼圖，放大後拖「全部照片」調節（整體特效柔光）', run: photoTune(pickInto('collage'), false, false, false, undefined, { zoom: 3, all: true, effect: '柔光' }) },
     { id: 'tuneEditCollageZoom', name: '流暢度：編輯裡的拼圖，放大後拖單張調節（整體濾鏡）', run: photoTune(pickInto('collage'), true, false, false, undefined, { zoom: 3 }) },
     { id: 'tuneEditCollageZoomFx', name: '流暢度：編輯裡的拼圖，放大後拖單張調節（整體特效柔光）', run: photoTune(pickInto('collage'), false, false, false, undefined, { zoom: 3, effect: '柔光' }) },
+    { id: 'tuneEditCollageOwnFx', name: '流暢度：編輯裡的拼圖，照片套 VHS 後拖單張調節（只換色表、網頁不重畫）', run: photoTune(pickInto('collage'), false, false, false, undefined, { zoom: 1, ownFx: { fxVhs: 60 } }) },
     { id: 'tuneEditCollageZoomPlain', name: '流暢度：編輯裡的拼圖，放大後拖單張調節（沒有整體設定）', run: photoTune(pickInto('collage'), false, false, false, undefined, { zoom: 3 }) },
     /* 12/6 總計畫 P3 第一段：拼圖的原生照片層（預設關閉）。同一個畫面「網頁畫」vs「原生畫」截圖比對（一般大小、放大 3 倍各一次），
        再在原生層開著時做一次捏合的按著 vs 放手。門檻同按著 vs 放手（區塊最大 ≤8、平均 ≤1.5） */

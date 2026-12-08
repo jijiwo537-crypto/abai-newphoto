@@ -6365,7 +6365,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        只換原生色表的話它們不會跟著變（12/8 實機：沒放大時拖單張，按著時顏色沒變）→ 照舊走網頁那條 */
     const shown = (c?: HTMLCanvasElement | null) => !!c && c.isConnected && c.style.display !== 'none';
     if (shown(regionColour.current?.canvas) || shown(regionSpatial.current?.shown) || shown(globalOverlay.current)) return false;
-    if (!next.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx))) return false;
+    /* 12/8：照片自己的特效原生也接（拆成色表＋特效參數，見 NativeCollageLayer.recolour）；有整體顏色時那邊會回 false */
+    if (!next.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || !!splitPhotoOptics(p.fx as PhotoFx))) return false;
     const gfx = simple && !globalInner.current && imageState && next.globalFx && hasPhotoFx(next.globalFx as PhotoFx) ? next.globalFx as PhotoFx : null;
     let global: { colour: PhotoFx | null; spatial: Record<string, number> | null } = { colour: null, spatial: null };
     if (gfx) {

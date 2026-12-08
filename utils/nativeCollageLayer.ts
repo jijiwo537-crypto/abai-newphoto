@@ -515,14 +515,17 @@ export class NativeCollageLayer {
     const next: CanvasCell[] = [];
     const no = () => { globalFx = prevGlobal; return false; };
     for (const c of this.last.cells) {
-      if (c.optics || !c.src) return no();
+      if (!c.src) return no();
       const photo = bySrc.get(c.src); if (!photo) return no();
-      if (splitPhotoOptics(photo.fx as PhotoFx)) return no();
+      /* 12/8（②單張調整 GPU 即時）：照片自己有特效（柔光／漏光／VHS…）時也不重畫網頁 —— 跟正式畫（takeCell）同一套拆法：
+         顏色部分換色表、特效參數直接交給原生（原生算新的那張時照樣畫上一張，不會閃）。有整體顏色時照舊整張重畫 */
+      const op = !global.colour ? splitPhotoOptics(photo.fx as PhotoFx) : null;
       const prev = lastCube.get(c.path), canWait = lastCube.has(c.path) && (prev === undefined || cubes.has(prev));
-      let cube = cubeFor(photo.fx as PhotoFx, canWait);
+      let cube = cubeFor(op ? op.colour : photo.fx as PhotoFx, canWait);
       if (cube === PENDING) { cube = prev; diag.stale++; }
       if (cube === null) return no();
-      next.push({ ...c, cube: cube || undefined });
+      const { optics: _old, ...rest } = c;
+      next.push({ ...rest, cube: cube || undefined, ...(op ? { optics: op.optics } : {}) });
     }
     for (const c of next) lastCube.set(c.path, c.cube);
     /* 色表在背景烤好時：再換一次色表就好，不整張重畫（下一次正式重畫 begin 會換回原本的） */
