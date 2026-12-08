@@ -1080,6 +1080,26 @@ async function scenarioPro(run: string) {
       return { ok, detail: lines.join('；') };
     } finally { await backHome(); }
   };
+  /* 12/8 使用者：拼圖導入時照片要一次全部出現（不是先進畫面、照片再一張一張載入／變清楚）。
+     讀取中畫面一收掉就截一張，2.5 秒後再截一張，要一樣 */
+  const importAllAtOnce = (tool: string, n: number, stageSel: string) => async (): Promise<StepOut> => {
+    const f = await photos(n, { w: 8064, h: 6048 }); (window as any).__abaiQAFiles = () => f;
+    const lines: string[] = [];
+    try {
+      const t0 = performance.now();
+      enterTool(TOOL_ENTRY[tool])();
+      await waitFor(() => document.querySelector('[data-creative-import-loading]'), 8000, '讀取中畫面').catch(() => null);
+      await waitFor(() => !document.querySelector('[data-creative-import-loading]') && document.querySelector(stageSel), 60000, '讀取完成');
+      const shown = performance.now() - t0;
+      const st = document.querySelector(stageSel)!, key = `imp-${tool}-${Date.now() % 100000}`;
+      await heldGrab(`${key}-held`, st, false);
+      await sleep(2500);
+      await heldGrab(`${key}-settled`, st, false);
+      const ok = await heldDiff('讀取中收掉那一刻 vs 2.5 秒後（照片要一次全部好）', key, lines);
+      lines.push(`（從點進去到畫面出現 ${(shown / 1000).toFixed(1)} 秒）`);
+      return { ok, detail: lines.join('；') };
+    } finally { await backHome(); }
+  };
   const explore = (enter: (f: File[]) => void, files: () => Promise<File[]>, maxActions = 90, opt: { flowName?: string; stage?: string; layoutProfile?: boolean } = {}) => async (): Promise<StepOut> => {
     const flows: { name: string; f: Fluency }[] = [];
     const f = await files(); (window as any).__abaiQAFiles = () => f;
@@ -2057,6 +2077,7 @@ async function scenarioPro(run: string) {
       } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
       finally { const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); } await backHome(); await sleep(800); }
     }) },
+    { id: 'importAllAtOnceCreative', name: '畫面：創意拼圖導入 4 張 4800 萬像素，進來時照片一次全部好（不能一張一張出現）', run: importAllAtOnce('collage', 4, '[data-creative-stage]') },
     { id: 'saveContinueEdit', name: '畫面：修圖存檔後按「繼續編輯」，整個畫面跟存檔前一樣', run: saveContinue('edit', 1) },
     { id: 'saveContinueLayout', name: '畫面：跨頁拼圖存檔後按「繼續編輯」，整個畫面跟存檔前一樣', run: saveContinue('layout', 3) },
     { id: 'saveContinueCreative', name: '畫面：創意拼圖存檔後按「繼續編輯」，整個畫面跟存檔前一樣', run: saveContinue('collage', 3) },

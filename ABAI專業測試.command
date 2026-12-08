@@ -41,6 +41,8 @@ STAMP="$(date +%Y%m%d-%H%M)"
 OUT="$HOME/Desktop/ABAI測試報告-$STAMP"
 # 只跑某幾項（ABAI_ONLY＝項目代號，逗號分隔）、原生路線全開（ABAI_NAT=1）：Claude 在實機上找問題、驗修正用
 RUN="pro-$ROUNDS-$(date +%s)${ABAI_NAT:+-nat}${ABAI_ONLY:+:$ABAI_ONLY}"
+# 使用者 12/8：每次新增新的報告資料夾時，把桌面上舊的報告資料夾都刪掉（只留這一次的）
+find "$HOME/Desktop" -maxdepth 1 -type d -name 'ABAI測試報告-*' ! -path "$OUT" -exec rm -rf {} + 2>/dev/null
 mkdir -p "$OUT"
 exec > >(tee "$OUT/過程.txt") 2>&1
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.abai-node/bin:$PATH"

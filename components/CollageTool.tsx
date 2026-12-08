@@ -3138,7 +3138,16 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       /* 照片還在準備（解碼、做合適的解析度）時，接著主頁的導入畫面一樣顯示純黑底＋圓環，
          照片畫上去之後才收掉 —— 不會先露出一片黑的空舞台 */
       setImportBusy(true);
-      void Promise.resolve(handleImageUpload(e)).catch(() => {}).finally(() => {
+      void Promise.resolve(handleImageUpload(e)).catch(() => {}).then(async () => {
+        /* 12/8 使用者：進來時照片要已經全部好，不要一張一張出現。等版面量好（兩格），每張換成預覽要的清楚版本（最多 6 秒）
+           並解碼好，畫完整張，才收讀取中畫面 */
+        await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+        const preview = previewScaleRef.current / SUPERSAMPLE;
+        const swapped = await Promise.race([ensureTiersRef.current(preview, false, false, undefined, true), new Promise<boolean>(r => setTimeout(() => r(true), 6000))]).catch(() => true);
+        await Promise.all([...decodedRegionPhotos.current.values()].map(im => (im as HTMLImageElement)?.decode?.().catch(() => {}) ?? Promise.resolve()));
+        if (swapped) regionPaintRef.current?.();
+        stabilityCrumb('導入：照片都準備好了，收掉讀取中', true);
+      }).finally(() => {
         requestAnimationFrame(() => requestAnimationFrame(() => setImportBusy(false)));
       });
     }
@@ -8467,7 +8476,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (changed) setFxTick(n => n + 1);
   };
   /** 把 scale 倍率需要的細節補齊（wait＝等全部做完，存檔前用） */
-  const ensureTiers = async (scale: number, wait: boolean, serial = false, skip?: Set<string>): Promise<boolean> => {
+  const ensureTiers = async (scale: number, wait: boolean, serial = false, skip?: Set<string>, awaitPreview = false): Promise<boolean> => {
     const jobs: Promise<void>[] = [];let swapped = false;const waitList: [string, number][] = [];
     for (const [src, required] of tierNeeds(scale)) {
       if (skip?.has(src)) continue;   // 存檔時照片交給原生從原圖畫（P5）：網頁不用補到成品解析度
@@ -8492,6 +8501,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       if (serial) await lane();
       else await Promise.all([lane(), lane()]);
     }
+    /* 導入時（12/8）：讀取中畫面要等每張都換成預覽要的清楚版本才收，照片一次全部出現，不是先糊再一張一張變清楚 */
+    if (awaitPreview && jobs.length) await Promise.all(jobs);
     return swapped;
   };
   const ensureTiersRef = useRef(ensureTiers); ensureTiersRef.current = ensureTiers;
