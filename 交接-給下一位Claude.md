@@ -511,3 +511,7 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
     想直接量網頁程序 phys_footprint（proc_pid_rusage）被沙盒拒絕（errno 1），已撤回。`log collect --device-udid` 要 root，也不行。
     測試腳本現在直接用 `devicectl device info files --domain-type systemCrashLogs` 從手機抓 App／WebKit／Jetsam 報告並摘要（使用者 12/8 同意）。
     下一步方向：降低網頁程序記憶體高峰（柔光首次、選照片後、連按柔光），最根本是把照片特效整條交給原生（原生已能算單張光暈層與整體特效）。
+  - **實測數字（12/8 13:28 JetsamEvent）**：網頁程序被收掉時 1,604MB／1,540MB（reason highwater），App 程序 450MB。
+    網頁端自己量到的畫布＋WebGL 貼圖只有約 360MB → 有約 1.2GB 沒被量到（嫌疑：解碼的照片／ImageBitmap、JS typed array（讀回、色表、光學圖層 CPU 陣列）、
+    2D 畫布在 GPU 程序的備份）。下一步：做網頁程序記憶體清單（依來源合計），找出那 1.2GB，再決定交給原生或收掉。
+    測試報告的「閃退報告」區現在會列出 JetsamEvent；要看各程序用量用 python 讀 processes[].rpages × pageSize。
