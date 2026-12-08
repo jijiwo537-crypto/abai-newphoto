@@ -178,29 +178,9 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     /// 「Core Image 畫進 GPU 貼圖、再用 CIImage(mtlTexture:) 包回來」會不會上下顛倒：畫一張下紅上藍的 1×2 小圖、
     /// 包回來後只取上面那一格算平均色（1×1，讀回沒有方向問題）。藍＝沒顛倒、紅＝顛倒。只做一次；做不出來回 nil（不用金字塔）
     static var flipProbe: Bool??
-    private func levelFlipped() -> Bool? {
-        if let p = Self.flipProbe { return p }
-        var result: Bool? = nil
-        defer { Self.flipProbe = .some(result) }
-        /* 12/8 實機卡死：在畫面那條指令佇列上等，前面排著這一格還沒送出的指令 → 互等。改用自己一條佇列，而且在這一格畫任何東西之前就測 */
-        guard let dev = device, let q = dev.makeCommandQueue(), let cb = q.makeCommandBuffer() else { return nil }
-        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 2, mipmapped: false)
-        desc.usage = [.shaderRead, .shaderWrite, .renderTarget]; desc.storageMode = .private
-        guard let tex = dev.makeTexture(descriptor: desc) else { return nil }
-        let red = CIImage(color: CIColor(red: 1, green: 0, blue: 0)).cropped(to: CGRect(x: 0, y: 0, width: 1, height: 1))
-        let blue = CIImage(color: CIColor(red: 0, green: 0, blue: 1)).cropped(to: CGRect(x: 0, y: 1, width: 1, height: 1))
-        let dest = CIRenderDestination(mtlTexture: tex, commandBuffer: cb)
-        dest.colorSpace = ABAIImageCore.displayP3
-        do { _ = try ciContext.startTask(toRender: blue.composited(over: red), to: dest) } catch { return nil }
-        cb.commit(); cb.waitUntilCompleted()
-        guard let back = CIImage(mtlTexture: tex, options: [.colorSpace: ABAIImageCore.displayP3]) else { return nil }
-        var px = [UInt8](repeating: 0, count: 4)
-        ciContext.render(back.cropped(to: CGRect(x: 0, y: 1, width: 1, height: 1)).transformed(by: CGAffineTransform(translationX: 0, y: -1)),
-                         toBitmap: &px, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: ABAIImageCore.sRGB)
-        if px[2] > 128 && px[0] < 128 { result = false } else if px[0] > 128 && px[2] < 128 { result = true }
-        NSLog("ABAI 金字塔方向測試：上面那格 RGB=\(px[0]),\(px[1]),\(px[2]) → \(result.map { $0 ? "顛倒" : "沒顛倒" } ?? "看不出來")")
-        return result
-    }
+    /// 12/8：本來第一次用時在 GPU 上實測（畫一張小圖再讀回），實機上會讓 App 主執行緒卡死（測試整項 5 分鐘沒反應）。
+    /// 實測結果是「沒顛倒」，固定不翻；方向對不對由專業測試「原生照片層：網頁畫 vs 原生畫」每次驗證（方向錯會整片對不上）
+    private func levelFlipped() -> Bool? { Self.flipProbe = .some(false); return false }
     /// 這一格要用金字塔哪一階。捏合中（倍率在變）：手上那一階只要不比畫面小、縮小不超過 2 倍就繼續用；
     /// 放大中要新做時多做大一階（接下來繼續放大還能用）。停下來（倍率沒變）才換成剛好那一階
     private func pickLevel(_ path: String, _ d: (side: Int, image: CIImage), _ smax: CGFloat, _ buffer: MTLCommandBuffer) -> CIImage? {
