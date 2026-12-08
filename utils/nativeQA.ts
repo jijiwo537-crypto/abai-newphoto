@@ -1843,6 +1843,9 @@ async function scenarioPro(run: string) {
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋單張漏光', withOwn({ leakOpacity: 60, leakAngle: 45, leakHue: 15 })]);
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋單張 VHS', withOwn({ fxVhs: 60, brightness: 10 })]);
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋單張低保真', withOwn({ fxLowfi: 50 })]);
+        /* 12/8 實機：4800 萬像素那幾組的網頁對照存檔會留下約 400MB 解碼照片，接著跑 1200 萬像素的單張特效組時網頁程序被關
+           → 單張特效那幾組（1200 萬像素）排最前面先跑 */
+        cases.sort((x, y) => Number(y[0].includes('單張')) - Number(x[0].includes('單張')));
         for (const [label, enter] of cases) {
           const a = await once(label, enter, true, false);
           const b = await once(label, null, false, true);
