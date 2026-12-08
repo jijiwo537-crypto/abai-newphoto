@@ -565,3 +565,6 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 實機 eb0daaf9：6 項 5 過、0 閃退；單張 VHS／故障方塊原生畫得出來。**沒過的是創意拼圖「剛進來第一下拖照片」**（p90 52ms／27ms，第 2 輪就過），
   照片沒套任何特效、跟這次改動無關。換清楚照片（ensureTiers）已經等閒下來才做，下一步要在這一下加分段記錄（原生金字塔、色表、網頁重畫）找出是誰。
 - 模擬器逐點比對（ios.yml）推送那次被後一次推送取消，已手動觸發（workflow_dispatch），結果待看。
+
+## 12/8 拼圖存檔照片特效交給原生（1d3c8748）
+- 已推送；實機測試 nativePhotoExport,nativeCollageLayer,fxAfterTuneCollageRapid 跑到一半被使用者喊停（手機不方便），**尚未驗證**，下次手機可用時先跑這三項。
