@@ -39,7 +39,7 @@ const NAT_FLAGS = ['abaiNativeCollage', 'abaiNativeCollageGlobal', 'abaiNativeCo
 let NAT_MODE: '0' | '1' = '1';
 const natRestore = () => { try { for (const k of NAT_FLAGS) localStorage.setItem(k, NAT_MODE); localStorage.setItem('abaiqa:natSet', String(Date.now())); } catch { /* 無痕 */ } };
 
-export const QA_RULES_VERSION = 16;
+export const QA_RULES_VERSION = 17;
 /** 這一版只跑這幾項（找閃退原因用）；過了 until 自動恢復整套 */
 const QA_FOCUS: { only: string[]; until: string } = { only: [], until: '2026-12-06T00:00:00+08:00' };
 const crumb = (s: string) => { void import('./stability').then(m => m.stabilityCrumb(s)).catch(() => {}); return s; };
@@ -860,7 +860,13 @@ async function scenarioPro(run: string) {
     return { ok, detail: `${frames.length} 格；按下到首格 ${first.toFixed(1)}ms；平均 ${average.toFixed(3)}ms；p90 ${p90.toFixed(3)}ms；至少 25ms ${drops} 格；連續掉格 ${consecutive ? '有' : '無'}` };
   };
 
+  /* 12/8：量流暢度的那幾秒暫停白屏監看（它在 App 主執行緒截圖，實測把每格拖到 50ms） */
+  const quiet = async (on: boolean) => { try { await (await nativePlugin<{ whitePause(o: { on: boolean }): Promise<void> }>('ABAIQA'))?.whitePause({ on }); } catch { /* 舊版沒有 */ } };
   const dragSlider = async (el: HTMLInputElement, n = 60, cadence?: { frames: number[]; first: number }, releaseAudit?: (phase: 'held' | 'release' | 'settled') => void | Promise<void>): Promise<Fluency> => {
+    await quiet(true);
+    try { return await dragSliderInner(el, n, cadence, releaseAudit); } finally { await quiet(false); }
+  };
+  const dragSliderInner = async (el: HTMLInputElement, n = 60, cadence?: { frames: number[]; first: number }, releaseAudit?: (phase: 'held' | 'release' | 'settled') => void | Promise<void>): Promise<Fluency> => {
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     const min = +el.min || 0, max = +el.max || 100;
     const pressedAt = performance.now();
@@ -893,6 +899,10 @@ async function scenarioPro(run: string) {
   };
   /* 版面滑桿透過透明觸控區接手。用與正式手勢一樣的 PointerEvent 路徑，量按下、事件處理、其後到下一格及放手。 */
   const profileLayoutSlider = async (el: HTMLInputElement, n = 20, photo?: Element) => {
+    await quiet(true);
+    try { return await profileLayoutSliderInner(el, n, photo); } finally { await quiet(false); }
+  };
+  const profileLayoutSliderInner = async (el: HTMLInputElement, n = 20, photo?: Element) => {
     const pad = el.closest<HTMLElement>('.slider-wrap');
     if (!pad) return null;
     const r = el.getBoundingClientRect();
@@ -1372,6 +1382,7 @@ async function scenarioPro(run: string) {
         const pinchNat = await nativePlugin<{ timing(): Promise<{ cpu: number[]; gpu: number[] }> }>('NativeCollageLayer').catch(() => null);
         try { await pinchNat?.timing(); } catch { /* 舊版沒有 */ }
         (window as any).__abaiPinchQA = true; (window as any).__abaiPinchPaint = []; (window as any).__abaiPinchCam = 0; (window as any).__abaiPinchIdle = 0;
+        await quiet(true);
         pe('pointerdown', 21, x - d0, y); await raf(); pe('pointerdown', 22, x + d0, y); await raf();
         const pf: number[] = []; let pl = await raf();
         for (let i = 1; i <= 16; i++) { const d = d0 * (1 + (view.zoom - 1) * i / 16); pe('pointermove', 21, x - d, y); pe('pointermove', 22, x + d, y); const t = await raf(); pf.push(t - pl); pl = t; }
@@ -1393,7 +1404,7 @@ async function scenarioPro(run: string) {
           lines.push(`（兩指放大 16 格拆解：網頁畫 ${ld.length} 次 中位 ${md(ld)}／最慢 ${mx(ld)}ms；含改尺寸＋排版 ${pp.length} 次 中位 ${md(pp)}／最慢 ${mx(pp)}ms；整個畫面重新整理 ${rd.length} 次 中位 ${md(rd)}／最慢 ${mx(rd)}ms${natLine}）`); }
         const heldKey = `pinch-${Date.now() % 100000}`;
         await sleep(95); const spHeld = (window as any).__abaiLayerState?.spatialRect || ''; const grabbed = await heldGrab(`${heldKey}-held`, st, true);
-        const d = d0 * view.zoom; pe('pointerup', 22, x + d, y); pe('pointerup', 21, x - d, y); await sleep(2500);
+        const d = d0 * view.zoom; pe('pointerup', 22, x + d, y); pe('pointerup', 21, x - d, y); await quiet(false); await sleep(2500);
         if (grabbed && await heldGrab(`${heldKey}-settled`, st, true)) { heldRuns++; if (!await heldDiff('兩指放大', heldKey, lines)) { allOk = heldOk = false;
           const spSet = (window as any).__abaiLayerState?.spatialRect || ''; if (spHeld || spSet) lines.push(`（整體特效範圍 按著 ${spHeld}／放手 ${spSet}；手停補畫 ${(window as any).__abaiPinchIdle || 0} 次）`); } }
         if (topGrab && await heldGrab(`${topKey}-settled`, topBand, true) && !await heldDiff('放大後預覽框上方不能露出照片', topKey, lines)) allOk = false;
@@ -1505,15 +1516,6 @@ async function scenarioPro(run: string) {
         if (strictCadence) lines.push(`（${name}：觸碰到首格 ${cadence.first.toFixed(0)}ms、平均 ${mean.toFixed(2)}ms、掉格 ${missed}/${cadence.frames.length}${consecutive ? '，有連續掉格' : ''}）`);
         const qm = ((q.main || []) as number[]).slice(m0), qw = ((q.work || []) as number[]).slice(w0);
         const mx = (a: number[]) => a.length ? Math.max(...a).toFixed(0) : '-';
-        /* 12/8 實驗（只量、不算過不過）：原生暫時不套色表再拖 30 格，看色表那一步在原生 GPU／App 主執行緒上花多少 */
-        if (((window as any).__abaiLayerState?.recolour ?? 0) > (lst0.recolour ?? 0)) {
-          try {
-            (window as any).__abaiQANoCube = true; await sleep(300); await natT?.timing();
-            const fx2 = await dragSlider(sl, 30);
-            const t2 = await natT?.timing() as any; const mg2 = (t2?.mainGaps || []) as number[];
-            lines.push(`（實驗：原生不套色表再拖 30 格：${fmt(fx2)}；原生 GPU 中位 ${med(t2?.gpu || [])}ms、App 主執行緒每格間隔 中位 ${med(mg2)}ms、超過 25ms ${mg2.filter(v => v > 25).length}/${mg2.length}）`);
-          } catch { /* 舊版沒有 */ } finally { (window as any).__abaiQANoCube = false; (window as any).__abaiLayerResend?.(); await sleep(600); }
-        }
         lines.push(`${ok ? '✓' : '✗'} ${name}：${fmt(fl)}；拖 60 格畫面實際換了 ${shown} 次；背景算色表中位 ${bakeMed}ms（${bakes.length} 次${qw.length ? `；其中 worker 計算 中位 ${med(qw)}／最慢 ${mx(qw)}ms，主執行緒裝表＋畫 中位 ${med(qm)}／最慢 ${mx(qm)}ms` : ''}）`);
       }
       /* 12/6：放大＋整體濾鏡時，蓋在畫面上的整體那層被背景的分塊預備覆寫（畫面整片變成第一張照片）。

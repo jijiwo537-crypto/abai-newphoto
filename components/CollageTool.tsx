@@ -4905,6 +4905,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /** 捏合只動鏡頭（見 liveViewPaintRef）：上一次正式畫的倍率、手停下來補正式重畫的計時器 */
   const pinchCamRef = useRef<{k:number}|null>(null);
   const pinchIdleRef = useRef(0);
+  /** 手勢中最新的鏡頭（倍率、位移）：React 中途重新整理後用它補回畫框（見下面的 useLayoutEffect） */
+  const liveCamRef = useRef<{k:number;tx:number;ty:number}|null>(null);
   const flushView = useCallback((commit = false) => {
     if (viewFrameRef.current) cancelAnimationFrame(viewFrameRef.current);
     viewFrameRef.current = 0;
@@ -7659,7 +7661,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     let camOk=!precise&&!!L?.active&&!motionOn;
     try{if(localStorage.getItem('abaiPinchCamera')==='0')camOk=false;}catch{/* 無痕 */}
     const base=pinchCamRef.current, ratio=base?next.k/base.k:0;
+    liveCamRef.current=next;
     if(camOk&&base&&ratio<1.4&&ratio>1/1.4){
+      /* 尺寸也每次寫回上次正式畫的那個（React 中途重新整理會把它蓋回舊倍率，見下面的 useLayoutEffect） */
+      frame.style.width=`${baseCss.w*base.k}px`;frame.style.height=`${baseCss.h*base.k}px`;
       frame.style.transformOrigin='50% 50%';frame.style.transform=Math.abs(ratio-1)<1e-4?'':`scale(${ratio})`;
       L!.track();
       if(pinchIdleRef.current)clearTimeout(pinchIdleRef.current);
@@ -7679,10 +7684,23 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 12/8 專業測試：捏合每格的網頁時間（含改版面尺寸、強迫排版一次量出來） */
     }finally{const g=globalThis as any;if(g.__abaiPinchQA){void frame.offsetWidth;(g.__abaiPinchPaint||=[]).push(performance.now()-pt0);}}
   } : null;
+  /* 12/8 實機抓到（柔光時捏合「按著 vs 放手」差 2～3.7）：捏合中途 React 剛好重新整理，會把畫框寬高、外層位移蓋回
+     「還沒捏之前」的倍率（React 只知道正式的 viewT），畫面縮回去直到下一格手指移動。手勢中每次重新整理完都把鏡頭補回來 */
+  useLayoutEffect(()=>{
+    const n=liveCamRef.current, frame=motionFrameRef.current;
+    if(!n||!frame||!baseCss||!(viewPinchRef.current||performance.now()<wheelUntilRef.current))return;
+    const parent=frame.parentElement;
+    if(parent){parent.style.transition='none';parent.style.transform=`translate(${n.tx}px, ${n.ty}px)`;}
+    frame.style.transition='none';
+    const base=pinchCamRef.current;
+    if(base&&frame.style.transform){frame.style.width=`${baseCss.w*base.k}px`;frame.style.height=`${baseCss.h*base.k}px`;}
+    else{frame.style.width=`${baseCss.w*n.k}px`;frame.style.height=`${baseCss.h*n.k}px`;}
+    nativeLayerRef.current?.track();
+  });
   useLayoutEffect(()=>{
     /* 捏合結束（或倍率正式改了）：拿掉鏡頭那層 CSS 縮放，照新尺寸正式重畫 */
     if(pinchIdleRef.current){clearTimeout(pinchIdleRef.current);pinchIdleRef.current=0;}
-    pinchCamRef.current=null;
+    pinchCamRef.current=null; liveCamRef.current=null;
     if(motionFrameRef.current?.style.transform){motionFrameRef.current.style.transform='';motionFrameRef.current.style.transformOrigin='top left';}
     if(!imageState || !baseCss || motionLockRef.current || !canvasRef.current) return;
     const cs=collageSizeOf(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio);

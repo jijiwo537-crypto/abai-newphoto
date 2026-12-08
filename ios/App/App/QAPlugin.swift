@@ -20,6 +20,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "whiteWatch", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "whitePause", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "scenario", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "log", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "makePhoto", returnType: CAPPluginReturnPromise),
@@ -225,8 +226,10 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.resolve(["samples": w.samples, "white": w.white, "firstAt": w.firstAt, "maxLuma": w.maxLuma, "transparentWhite": w.transparentWhite]); return
             }
             Self.watch = (0, 0, -1, 0, 0, Date())
-            Self.watchTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
-                guard let web = self?.bridge?.webView, let win = web.window else { return }
+            /* 12/8 時間分析器實測：每 50ms 在主執行緒截整個視窗（每次約 40ms），App 主執行緒 80% 都在截圖，
+               量出來的每格時間被拖到 50ms（不是 App 慢，是測試工具自己）。改成 0.1 秒一次、量流暢度的那幾秒暫停（whitePause） */
+            Self.watchTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+                guard !Self.watchPaused, let web = self?.bridge?.webView, let win = web.window else { return }
                 let r = CGRect(x: 0, y: 0, width: win.bounds.width, height: h)
                 let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 0.25
                 let img = UIGraphicsImageRenderer(bounds: r, format: fmt).image { _ in win.drawHierarchy(in: win.bounds, afterScreenUpdates: false) }
@@ -251,6 +254,13 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             call.resolve()
         }
+    }
+
+    private static var watchPaused = false
+    /// 量流暢度時暫停白屏監看（截圖會佔住主執行緒，讓量到的每格時間失真）
+    @objc func whitePause(_ call: CAPPluginCall) {
+        let on = call.getBool("on") ?? false
+        DispatchQueue.main.async { Self.watchPaused = on; call.resolve() }
     }
 
     @objc func screenGrab(_ call: CAPPluginCall) {
