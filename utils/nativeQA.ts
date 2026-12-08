@@ -1526,7 +1526,7 @@ async function scenarioPro(run: string) {
         { const dg = (window as any).__abaiLayerState, rc = (dg?.recolour ?? 0) - (lst0.recolour ?? 0), ldn = ((q.layerDraw || []) as number[]).length - ld0;
           if (rc > 0) { const okRc = ldn <= 6; if (!okRc) allOk = false; const rcT = (((q as any).recolour || []) as number[]).slice(-rc);
             lines.push(`${okRc ? '✓' : '✗'} ${name}：只換色表 ${rc} 格（網頁不重畫；每格 中位 ${med(rcT)}／最慢 ${rcT.length ? Math.max(...rcT).toFixed(0) : '-'}ms）、網頁還是畫了 ${ldn} 次`); }
-          else if (view?.ownFx && dg?.ready) { allOk = false; lines.push(`✗ ${name}：照片有單張特效時沒走「只換色表」快路（網頁畫 ${ldn} 次）`); }
+          else if (view?.ownFx && dg?.ready) { allOk = false; lines.push(`✗ ${name}：照片有單張特效時沒走「只換色表」快路（網頁畫 ${ldn} 次；原因：${(globalThis as any).__abaiRecolourWhy || '沒記到'}）`); }
           else if (dg?.ready) lines.push(`（${name}：沒走「只換色表」快路，網頁畫 ${ldn} 次${(dg.recolourWeb ?? 0) - (lst0.recolourWeb ?? 0) ? `；改到網頁自己畫的照片 ${(dg.recolourWeb ?? 0) - (lst0.recolourWeb ?? 0)} 次` : ''}）`); }
         /* 12/8：每格時間拆解 —— 輸入事件當下處理多久、整個拼圖畫面重新整理幾次／每次多久（剩下的才是畫和瀏覽器自己） */
         { const rd = ((window as any).__abaiCollageRender as number[]).slice(rd0);
@@ -1821,31 +1821,32 @@ async function scenarioPro(run: string) {
       };
       try {
         const f = await photos(3, { w: 8064, h: 6048 }); (window as any).__abaiQAFiles = () => f;
+        /* 12/9 實機：4800 萬像素每組都要網頁對照存一次，網頁那條很重、會被系統關 → 4800 萬像素只留「創意拼圖」「編輯裡的拼圖」兩組，其他組用 1200 萬像素 */
+        let f12: File[] | null = null;
         const cases: [string, () => void | Promise<void>][] = [
           ['創意拼圖', () => click(findButton(TOOL_ENTRY.collage)!)],
           ['編輯裡的拼圖', () => pickInto('collage')(f)],
         ];
         /* 有整體設定（濾鏡＋調節）：原生把整體色表接在照片色表後面（只套照片，跟預覽一樣） */
-        const withGlobal = async () => { pickInto('collage')(f); await settle(); await sleep(2500);
+        const withGlobal = async () => { pickInto('collage')(f12 ||= await photos(3, { w: 4032, h: 3024 })); await settle(); await sleep(2500);
           await (window as any).__abaiCollageSetPhotoFx?.(null, true, { exposure: 12, tint: 10 }); await sleep(2500); };
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋整體濾鏡', withGlobal]);
         /* 12/7 B 階段：整體柔光、整體光暈＋濾鏡也交給原生存（開關 abaiNativeCollageSpatial；這兩組結束後關掉） */
         const withSpatial = (fx: Record<string, unknown>, lut = false) => async () => {
           try { localStorage.setItem('abaiNativeCollageSpatial', '1'); } catch { /* 無痕 */ }
-          pickInto('collage')(f); await settle(); await sleep(2500);
+          pickInto('collage')(f12 ||= await photos(3, { w: 4032, h: 3024 })); await settle(); await sleep(2500);
           await (window as any).__abaiCollageSetPhotoFx?.(null, lut, fx); await sleep(4000); };
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋整體柔光', withSpatial({ soft: 60, softThreshold: 80, softRadius: 100 })]);
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋整體光暈＋濾鏡', withSpatial({ fringeIntensity: 60, fringeSize: 10, fringeFeather: 100, exposure: 12 }, true)]);
         /* 構圖過的照片（P4）：原生畫網頁烤好的那張 */
-        const withGeo = async () => { pickInto('collage')(f); await settle(); await sleep(2500);
+        const withGeo = async () => { pickInto('collage')(f12 ||= await photos(3, { w: 4032, h: 3024 })); await settle(); await sleep(2500);
           await (window as any).__abaiCollageComposePhoto?.(1, { angle: -5, flipV: true, crop: { x: 0.05, y: 0.1, w: 0.9, h: 0.8 } }); await sleep(2000); };
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋構圖', withGeo]);
         /* 無縫（P4，12/7）：原生照網頁無縫公式從原圖合成（測試開關 abaiNativeCollageSeam，這一組比完就關） */
         const withSeam = async () => { try { localStorage.setItem('abaiNativeCollageSeam', '1'); } catch { /* 無痕 */ }
-          pickInto('collage')(f); await settle(); await sleep(2500); await seamless(); await sleep(1500); };
+          pickInto('collage')(f12 ||= await photos(3, { w: 4032, h: 3024 })); await settle(); await sleep(2500); await seamless(); await sleep(1500); };
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋無縫', withSeam]);
         /* 12/8 深夜：照片自己的特效也交給原生合成（柔光＝光暈層、漏光＝逐點、VHS＝原生特效引擎） */
-        let f12: File[] | null = null;
         const withOwn = (fx: Record<string, unknown>) => async () => {
           try { localStorage.setItem('abaiNativeCollageSpatial', '1'); } catch { /* 無痕 */ }
           /* 12/8 實機：這幾組的「網頁對照存檔」用 4800 萬像素會把照片補到 6144、網頁程序被關（網頁那條本來就重，不是原生的問題）
@@ -1864,7 +1865,7 @@ async function scenarioPro(run: string) {
           await seamless(); await sleep(2000); }]);
         /* 12/8 實機：4800 萬像素那幾組的網頁對照存檔會留下約 400MB 解碼照片，接著跑 1200 萬像素的單張特效組時網頁程序被關
            → 單張特效那幾組（1200 萬像素）排最前面先跑 */
-        cases.sort((x, y) => Number(y[0].includes('單張')) - Number(x[0].includes('單張')));
+        { const big = (l: string) => Number(l === '創意拼圖' || l === '編輯裡的拼圖'); cases.sort((x, y) => big(x[0]) - big(y[0])); }   // 4800 萬像素兩組最後跑
         for (const [label, enter] of cases) {
           const a = await once(label, enter, true, false);
           const b = await once(label, null, false, true);

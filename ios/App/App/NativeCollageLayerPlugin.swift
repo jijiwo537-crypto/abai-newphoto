@@ -692,7 +692,6 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                     self?.view?.purge(); self?.view?.setNeedsDisplay()
                 }
             }
-            self.restoreWork?.cancel(); self.restoreWork = nil
             NativePreviewPlugin.setWebTransparent(web, true)
             call.resolve()
         }
@@ -847,20 +846,12 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             self.view?.removeFromSuperview()
             self.view = nil
             if let o = self.memoryObserver { NotificationCenter.default.removeObserver(o); self.memoryObserver = nil }
-            /* 12/8 使用者回報：連按柔光時照片四周的黑邊一直閃白。原生層每次關掉都把 WebView 切回不透明，
-               WKWebView 切換的那一格會先露出它預設的白底。改成關掉後 1.5 秒都沒再打開才切回（連按時一直維持透明，
-               底下那層本來就是黑色，畫面不變） */
-            self.restoreWork?.cancel()
-            let work = DispatchWorkItem { [weak self] in
-                guard let self = self, self.view == nil, let web = self.bridge?.webView else { return }
-                NativePreviewPlugin.setWebTransparent(web, false)
-            }
-            self.restoreWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+            /* 12/8 使用者回報：連按特效時照片四周的黑邊一直閃白 —— WKWebView 每切一次不透明，那一格會先露出預設白底。
+               延後 1.5 秒切回還是會切（12/9 實機：連按期間 12 次）→ 原生層關掉後 WebView 一直維持透明：
+               底下那層和視窗都是黑色、網頁本身也是黑底，看起來完全一樣，只是不再切換 */
             call.resolve()
         }
     }
-    private var restoreWork: DispatchWorkItem?
 }
 
 /// 跨執行緒的一次性旗標（GPU 完成與上屏回呼在不同執行緒）

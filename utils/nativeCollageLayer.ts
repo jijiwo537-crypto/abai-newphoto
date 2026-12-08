@@ -498,33 +498,34 @@ export class NativeCollageLayer {
   private paintGlobal = 'null';
   private lastRecolour: { region: { photos: RegionPhoto[] }; global: { colour: PhotoFx | null; spatial: Record<string, number> | null } } | null = null;
   recolour(region: { photos: RegionPhoto[] }, global: { colour: PhotoFx | null; spatial: Record<string, number> | null }): boolean {
-    if (!this.shown || !this.ready || !this.last || !this.api) return false;
+    const why = (w: string) => { (globalThis as any).__abaiRecolourWhy = w; return false; };
+    if (!this.shown || !this.ready || !this.last || !this.api) return why(`層沒好（shown=${this.shown} ready=${this.ready} last=${!!this.last}）`);
     /* 整體特效（柔光…）：只有合成模式（網頁那層不含照片、不含整體顏色）而且特效本身沒變才能不重畫網頁 */
     const sp = this.spatial;
-    if (JSON.stringify(sp?.fx ?? null) !== JSON.stringify(global.spatial ?? null)) return false;
-    if (sp && !(sp.hybrid && sp.hybridWork && this.sentWork === sp.hybridWork + '|h')) return false;
-    if (this.last.cells.some(c => c.seam)) return false;
+    if (JSON.stringify(sp?.fx ?? null) !== JSON.stringify(global.spatial ?? null)) return why('整體特效變了');
+    if (sp && !(sp.hybrid && sp.hybridWork && this.sentWork === sp.hybridWork + '|h')) return why('整體特效不是合成模式');
+    if (this.last.cells.some(c => c.seam)) return why('無縫');
     /* 網頁自己畫的照片：它的調整（或整體顏色）變了就得重畫網頁 */
     if (this.lastWeb?.size) {
-      if (JSON.stringify(global.colour ?? null) !== this.paintGlobal) { diag.recolourWeb++; return false; }
-      for (const p of region.photos) { const k = p.origSrc || p.src; if (k && this.lastWeb.has(k) && this.lastWeb.get(k) !== JSON.stringify(p.fx ?? null)) { diag.recolourWeb++; return false; } }
+      if (JSON.stringify(global.colour ?? null) !== this.paintGlobal) { diag.recolourWeb++; return why('改到網頁自己畫的照片'); }
+      for (const p of region.photos) { const k = p.origSrc || p.src; if (k && this.lastWeb.has(k) && this.lastWeb.get(k) !== JSON.stringify(p.fx ?? null)) { diag.recolourWeb++; return why('改到網頁自己畫的照片'); } }
     }
     const bySrc = new Map<string, RegionPhoto>();
-    for (const p of region.photos) { const k = p.origSrc || p.src; if (!k) continue; if (bySrc.has(k)) return false; bySrc.set(k, p); }
+    for (const p of region.photos) { const k = p.origSrc || p.src; if (!k) continue; if (bySrc.has(k)) return why('同一張照片用兩次'); bySrc.set(k, p); }
     const prevGlobal = globalFx;
     globalFx = global.colour;
     const next: CanvasCell[] = [];
-    const no = () => { globalFx = prevGlobal; return false; };
+    const no = (w = '格子接不了') => { globalFx = prevGlobal; return why(w); };
     for (const c of this.last.cells) {
-      if (!c.src) return no();
-      const photo = bySrc.get(c.src); if (!photo) return no();
+      if (!c.src) return no('格子沒有來源');
+      const photo = bySrc.get(c.src); if (!photo) return no('格子找不到照片');
       /* 12/8（②單張調整 GPU 即時）：照片自己有特效（柔光／漏光／VHS…）時也不重畫網頁 —— 跟正式畫（takeCell）同一套拆法：
          顏色部分換色表、特效參數直接交給原生（原生算新的那張時照樣畫上一張，不會閃）。有整體顏色時照舊整張重畫 */
       const op = !global.colour ? splitPhotoOptics(photo.fx as PhotoFx) : null;
       const prev = lastCube.get(c.path), canWait = lastCube.has(c.path) && (prev === undefined || cubes.has(prev));
       let cube = cubeFor(op ? op.colour : photo.fx as PhotoFx, canWait);
       if (cube === PENDING) { cube = prev; diag.stale++; }
-      if (cube === null) return no();
+      if (cube === null) return no('色表接不了');
       const { optics: _old, ...rest } = c;
       next.push({ ...rest, cube: cube || undefined, ...(op ? { optics: op.optics } : {}) });
     }
@@ -532,6 +533,7 @@ export class NativeCollageLayer {
     /* 色表在背景烤好時：再換一次色表就好，不整張重畫（下一次正式重畫 begin 會換回原本的） */
     this.lastRecolour = { region, global };
     bakeRepaintFn = () => { const q = this.lastRecolour; if (!q || !this.recolour(q.region, q.global)) this.onReady(); };
+    (globalThis as any).__abaiRecolourWhy = '';
     const t0 = performance.now();
     this.send(this.last.canvas, next);
     const st = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] });
