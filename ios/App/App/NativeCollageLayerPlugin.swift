@@ -191,7 +191,11 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         return base.matchedToWorkingSpace(from: ABAIImageCore.sRGB)
     }
 
+    /// 12/8 量測：每格 CPU 準備（draw 開始到 commit）與 GPU 執行時間（ms），給專業測試看原生慢在哪
+    static var timing: (cpu: [Double], gpu: [Double]) = ([], [])
+    static let timingLock = NSLock()
     func draw(in view: MTKView) {
+        let drawStart = CACurrentMediaTime()
         let ds = drawableSize
         guard ds.width > 0, ds.height > 0, let drawable = currentDrawable, let buffer = commandQueue.makeCommandBuffer() else { return }
         let k = contentScaleFactor
@@ -305,7 +309,13 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             }
         }
         buffer.present(drawable)
+        buffer.addCompletedHandler { b in
+            let g = (b.gpuEndTime - b.gpuStartTime) * 1000
+            Self.timingLock.lock(); if Self.timing.gpu.count < 600 { Self.timing.gpu.append(g) }; Self.timingLock.unlock()
+        }
         buffer.commit()
+        let c = (CACurrentMediaTime() - drawStart) * 1000
+        Self.timingLock.lock(); if Self.timing.cpu.count < 600 { Self.timing.cpu.append(c) }; Self.timingLock.unlock()
     }
 }
 
@@ -315,6 +325,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "NativeCollageLayer"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "timing", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "show", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "update", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "hide", returnType: CAPPluginReturnPromise),
@@ -322,6 +333,11 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private var view: ABAICollageLayerView?
     private var memoryObserver: NSObjectProtocol?
 
+    /// 量測（專業測試用）：拿走到目前為止每格的 CPU／GPU 時間並清空
+    @objc func timing(_ call: CAPPluginCall) {
+        ABAICollageLayerView.timingLock.lock(); let t = ABAICollageLayerView.timing; ABAICollageLayerView.timing = ([], []); ABAICollageLayerView.timingLock.unlock()
+        call.resolve(["cpu": t.cpu, "gpu": t.gpu])
+    }
     @objc func available(_ call: CAPPluginCall) { call.resolve(["available": MTLCreateSystemDefaultDevice() != nil]) }
 
     @objc func show(_ call: CAPPluginCall) {

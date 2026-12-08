@@ -6746,7 +6746,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         const m = mainWindowMap(targetCanvas), colourPart = split.colour, sceneKey = globalSceneKey(region, imageTransform);
         /* 拖滑桿中：沿用上一份工作複本（長邊 800、只給柔光取光用），不每格重拼一次再讀回（12/7 實機 p90 123ms）；放手那一格就換新的 */
         const freshWork = hashKey(sceneKey + '|' + JSON.stringify(colourPart) + '|' + lutRevision);
-        const holdWork = (sliderHeld() || regionSliderHeld.current) && spatialWorkKey.current ? spatialWorkKey.current : '';
+        /* 12/8：拖動中沿用舊工作複本，光暈用舊亮度算，實機按著 vs 放手差到 20（看得出來）→ 停用，每格都用最新的 */
+        const holdWork = '';
         spatialWorkKey.current = holdWork || freshWork;
         layerSpatial = {
           work: spatialWorkKey.current,
@@ -6755,7 +6756,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           working: () => nativeSpatialWorking(colourPart),
         };
       }
-      setCoarseCube(targetCanvas === canvasRef.current && !previewCapture && (sliderHeld() || regionSliderHeld.current));
+      /* 12/8：拖動中用 17 格粗色表，實機按著 vs 放手區塊差到 20（看得出來）→ 停用，一律 33 格 */
+      setCoarseCube(false);
       const wasLayer = !!nativeLayerRef.current?.active;
       layer?.begin(targetCanvas, layerOk, layerOk ? (split ? split.colour : gfx) : null, layerSpatial);
       /* 原生層剛收掉、改回網頁畫：網頁那邊的照片可能還是小張，補清楚（見 ensureTiers 原生層那條） */
