@@ -116,6 +116,7 @@ public class StabilityPlugin: CAPPlugin, CAPBridgedPlugin, MXMetricManagerSubscr
         if hellos > 1 {
             let why = WebTermination.take().map { "（原因：\($0)）" } ?? ""
             Self.write("⚠️ 網頁程序被 iOS 關掉後重新載入（第 \(hellos - 1) 次）\(why)；被關掉前最後回報：\(lastBeat.isEmpty ? "無" : lastBeat)；現在可用記憶體 \(Self.memMB)MB")
+            if let l = WebTermination.takeLog() { Self.write("🧾 網頁程序被終止前的 WebKit 日誌：\(l)") }
         }
         call.resolve(["reloads": hellos - 1])
     }

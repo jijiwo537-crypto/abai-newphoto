@@ -174,6 +174,17 @@ pull stability.log "$OUT/stability.log"
 tail -n +"$(( SBASE + 1 ))" "$OUT/stability.log" > "$OUT/穩定性紀錄（這次）.txt" 2>/dev/null || true
 mkdir -p "$OUT/閃退報告"
 find "$HOME/Library/Logs/CrashReporter/MobileDevice" -type f \( -name 'App*.ips' -o -name 'App*.crash' -o -name 'JetsamEvent*.ips' \) -newer "$OUT/.start" -exec cp {} "$OUT/閃退報告/" \; 2>/dev/null || true
+# 12/8 晚（使用者同意）：Mac 上那個資料夾只有 Xcode／Finder 同步過才會有，平常是空的。直接從手機的系統當機紀錄抓：
+# App、WebKit 各程序（網頁、GPU、網路）、記憶體紀錄（JetsamEvent），只抓這次測試開始之後的（看檔名裡的時間）
+SINCE=$(date -r "$START_EPOCH" +%Y-%m-%d-%H%M%S)
+xcrun devicectl device info files --device "$PHONE" --domain-type systemCrashLogs 2>/dev/null \
+  | awk '{print $1}' | grep -E '^(Retired/)?(App|com\.apple\.WebKit|JetsamEvent)[^ ]*-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}[^ ]*\.ips$' \
+  | while read -r f; do
+      ts=$(echo "$f" | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}' | head -1)
+      [[ "$ts" > "$SINCE" ]] || continue
+      xcrun devicectl device copy from --device "$PHONE" --domain-type systemCrashLogs --source "$f" \
+        --destination "$OUT/閃退報告/$(basename "$f")" >/dev/null 2>&1 || true
+    done
 tail -n +"$(( BASE + 1 ))" "$OUT/abaiqa.log" > "$OUT/測試紀錄（這次）.txt"
 
 # ── 6. 報告 ─────────────────────────────────────────────────────────────────
@@ -234,11 +245,27 @@ else:
     bad.append({'name': '草稿實測'})
 R.append('')
 R.append('── 閃退報告（iOS 系統產生的）──')
-R += [f'  {c}' for c in crashes] or ['  沒有']
+def crash_line(name):
+    # 系統當機報告：第一行是標頭 JSON、後面是內文 JSON。摘出程序、例外、終止原因、附加訊息（WebKit 的斷言訊息常在這裡）
+    try:
+        raw = open(os.path.join(out, '閃退報告', name), encoding='utf-8', errors='replace').read()
+        head, _, body = raw.partition('\n')
+        b = json.loads(body) if body.strip().startswith('{') else {}
+        if not b: return f'{name}（記憶體紀錄或格式看不懂，完整檔在資料夾裡）'
+        ex = b.get('exception', {}); te = b.get('termination', {})
+        asi = '；'.join(' '.join(v) if isinstance(v, list) else str(v) for v in (b.get('asi') or {}).values())[:400]
+        th = b.get('threads', []); ft = b.get('faultingThread', 0)
+        frames = th[ft].get('frames', [])[:8] if ft < len(th) else []
+        imgs = b.get('usedImages', [])
+        fr = ' ← '.join(f"{(imgs[f['imageIndex']].get('name') if f.get('imageIndex', -1) < len(imgs) else '?')}:{f.get('symbol', hex(f.get('imageOffset', 0)))}" for f in frames)
+        return f"{name}｜程序 {b.get('procName')}｜例外 {ex.get('type')} {ex.get('signal', '')}｜終止 {te.get('indicator', '')} {te.get('namespace', '')}｜{asi}｜當掉的地方：{fr}"
+    except Exception as e:
+        return f'{name}（讀不懂：{e}）'
+R += [f'  {crash_line(c)}' for c in crashes] or ['  沒有']
 warn = [l for l in stab if '⚠️' in l or '🧾' in l or '網頁錯誤' in l]
 R.append('')
 R.append('── 穩定性紀錄裡的警告（這次測試期間）──')
-R += [f'  {l[:220]}' for l in warn[-40:]] or ['  沒有']
+R += [f'  {l[:3000] if "🧾" in l else l[:220]}' for l in warn[-40:]] or ['  沒有']
 R.append('')
 R.append('結論：' + ('全部通過，沒有閃退。' if not bad and not crashes else f'有 {len(bad)} 項需要處理' + ('，而且有系統閃退報告' if crashes else '') + '。請把這整份報告貼給 Claude。'))
 text = '\n'.join(R)
