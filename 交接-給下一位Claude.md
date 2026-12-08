@@ -584,3 +584,5 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 12/8 晚：6b3dc3f6（閃白修正）跑 nativeCollageLayer＋連按柔光兩項都閃退；改用修正前的 2a396e91 跑同樣兩項也一樣兩項閃退 → 不是閃白修正造成。
   稍早同兩項在 bcdcb039／babfc61b 都過過，推測是手機當下狀態（連續測了好幾小時）。閃退都是網頁對照那條（網頁算 leak 2560、連按柔光網頁 GPU 360MB）。
   使用者手機暫停；下次可用時先重開手機再跑：nativeCollageLayer,fxAfterTuneCollageRapid,nativePhotoExport。
+- 12/8：回主頁殘留 43MB 的來源（sourcemap）＝GridLayoutTool getPreviewImg ← primeCardThumbs ← CollageTool 卡片縮圖預備。改成每張自己開的原圖記在 madePreviewImgs（WeakRef），
+  releaseGridPreviewCaches(true) 一律 removeAttribute('src')。測試沿用 nativePhotoExport 的「回主頁後解碼照片 ≤30MB」。待實機。

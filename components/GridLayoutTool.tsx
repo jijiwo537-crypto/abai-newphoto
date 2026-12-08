@@ -4689,6 +4689,9 @@ export const releaseGridPreviewCaches = (dropImages = false) => {
   /* 離開工具時：解開的原圖（一張 1200 萬像素約 48MB）不能留到下一次 —— 下次進來是新的照片、新的網址，
      舊的那幾張永遠用不到，卻一直佔著記憶體，進出幾次 App 就會被系統砍掉重開。
      拿掉 src 讓瀏覽器當場放掉解碼好的像素，不必等回收 */
+  /* 12/8 實機：回主頁後還留一張卡片用的原圖（36MB）—— 被快取清掉之後、預備縮圖的工作手上還拿著的那張。
+     自己開過的每一張都記著（弱參照），離開時一律放掉 */
+  if (dropImages) { for (const r of madePreviewImgs) r.deref()?.removeAttribute('src'); madePreviewImgs.clear(); }
   if (dropImages) { for (const im of previewImgCache.values()) im.removeAttribute('src'); for (const im of droppedPreviewImgs) im.removeAttribute('src'); droppedPreviewImgs.clear(); }
   previewImgCache.clear();
   for (const c of cardThumbCache.values()) if (!c.isConnected) c.width = c.height = 1;
@@ -4729,6 +4732,7 @@ const CellFxImage: React.FC<{id:string;url:string;fx:PhotoFx;style:React.CSSProp
     還有人在用的那個元素不受影響（只是這裡不再替它留著） */
 /* 12/8 深夜：拿出快取的大圖還解開著（要等回收，網頁程序不一定會回收；實機回主頁後還留 47MB）→ 記下來，離開工具時一定放掉 */
 const droppedPreviewImgs = new Set<HTMLImageElement>();
+const madePreviewImgs = new Set<WeakRef<HTMLImageElement>>();
 const dropBigPreviewImg = (img: HTMLImageElement) => {
   if (img.naturalWidth * img.naturalHeight > 4_000_000 && previewImgCache.get(img.src) === img) { previewImgCache.delete(img.src); droppedPreviewImgs.add(img); }
 };
@@ -4737,6 +4741,7 @@ const getPreviewImg = (src: string) => {
   if (!el) {
     el = new Image();
     el.src = src;
+    madePreviewImgs.add(new WeakRef(el));
     if (previewImgCache.size > 60) previewImgCache.clear();
     previewImgCache.set(src, el);
   }
