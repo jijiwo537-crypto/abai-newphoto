@@ -227,6 +227,8 @@ if draft:
     for r in draft.get('results', []):
         R.append(f'{"✅" if r.get("ok") else "❌"} {r.get("name")}｜{r.get("detail", "")}')
         if not r.get('ok'): bad.append(r)
+elif os.environ.get('ABAI_ONLY'):
+    R.append('⏭ 只跑指定項目：這次略過（不算沒過）')
 else:
     R.append('❌ 沒有完成（看「測試紀錄（這次）.txt」最後幾行）')
     bad.append({'name': '草稿實測'})
