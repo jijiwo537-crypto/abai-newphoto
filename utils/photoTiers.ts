@@ -161,7 +161,7 @@ export function ensureTier(src: string, required: number): Promise<HTMLImageElem
 }
 
 /** 給專業測試：每張照片手上還留著的自己做的版本數（12/8：換下來的舊版本要放掉，不能越存越多） */
-(globalThis as any).__abaiTierHeld = () => { let most = 0; for (const e of reg.values()) most = Math.max(most, e.made.length); return { photos: reg.size, most }; };
+(globalThis as any).__abaiTierHeld = () => { let most = 0, mb = 0; for (const e of reg.values()) { most = Math.max(most, e.made.length); const k = e.tier / Math.max(e.ow, e.oh); mb += Math.round(e.ow * k) * Math.round(e.oh * k) * 4 / 1048576; } return { photos: reg.size, most, mb: Math.round(mb) }; };
 
 /** 已經不用的照片（或離開工具時）：把自己做的檔案網址收掉 */
 export function forgetTiered(src?: string) {

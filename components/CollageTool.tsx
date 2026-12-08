@@ -6756,7 +6756,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         };
       }
       setCoarseCube(targetCanvas === canvasRef.current && !previewCapture && (sliderHeld() || regionSliderHeld.current));
+      const wasLayer = !!nativeLayerRef.current?.active;
       layer?.begin(targetCanvas, layerOk, layerOk ? (split ? split.colour : gfx) : null, layerSpatial);
+      /* 原生層剛收掉、改回網頁畫：網頁那邊的照片可能還是小張，補清楚（見 ensureTiers 原生層那條） */
+      if (wasLayer && !layerOk && targetCanvas === canvasRef.current) window.setTimeout(() => { if (!leavingRef.current) void ensureTiersRef.current(previewScaleRef.current / SUPERSAMPLE, false); }, 0);
       if (layerOk && layer) {
         // 放大時蓋在畫面上的整體那層（網頁畫法）用不到了：原生照片已經帶整體顏色
         if (winOverlay.current) hideGlobalOverlay(false);
@@ -8487,6 +8490,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       /* 存檔前（wait）：不要全部同時做。每一張都要先解開一張大圖、再開一張同樣大的畫布縮小，
          六張一起就是好幾百 MB 同時在記憶體裡 —— 儲存時閃退就是這個（見下面最多兩張同時做） */
       if (wait) { waitList.push([src, required]); continue; }
+      /* 12/8：原生照片層正在畫這張（照片格子裡的），網頁不用持有大張（同一張照片不佔兩份記憶體；原生模式網頁程序被關的主因）。
+         原生層關掉（改回網頁畫）時下面會再補 */
+      if (nativeLayerRef.current?.active && photoRegionRef.current?.photos.some(p => p.src === src)) continue;
       /* 預覽最清楚只到長邊 4096（使用者 12/7 同意）：4800 萬像素放大時換成 6144 那一下網頁程序會當。存檔（wait）不受限 */
       const previewNeed = Math.min(required, PREVIEW_TIER_CAP / 1.12);
       if (t.tier >= previewNeed * 0.98) continue;

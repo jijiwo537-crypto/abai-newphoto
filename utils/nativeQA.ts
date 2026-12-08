@@ -1380,6 +1380,7 @@ async function scenarioPro(run: string) {
         if (topGrab && await heldGrab(`${topKey}-settled`, topBand, true) && !await heldDiff('放大後預覽框上方不能露出照片', topKey, lines)) allOk = false;
         const w1 = cv.parentElement!.getBoundingClientRect().width;
         lines.push(`（畫面放大 ${(w1 / Math.max(1, w0)).toFixed(1)} 倍）`);
+        { const h = (window as any).__abaiTierHeld?.(); if (h) lines.push(`（網頁手上的照片 ${h.photos} 張共 ${h.mb}MB）`); if (h && NAT_MODE === '1' && h.mb > 400) { lines.push('✗ 原生模式下網頁還持有太多照片像素（>400MB）'); allOk = false; } }
         { const why = (window as any).__abaiLayerWhy; if (why) lines.push(NAT_MODE === '1' ? `✗ 原生模式下原生照片層應該接手，卻被擋下：${why}` : `（原生照片層沒接手：${why}）`); }
         if (w1 < w0 * 1.5) { allOk = false; lines.push('✗ 沒有放大成功'); }
         /* P1 平移（12/7）：放大後兩指一起往左上移 60 點（不縮放），按著時截一張、放手後截一張比 */
