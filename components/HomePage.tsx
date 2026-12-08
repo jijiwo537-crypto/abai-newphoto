@@ -1,4 +1,5 @@
 import { copyStabilityReport } from '../utils/stability';
+import { dropImgOnUnmount } from '../utils/imgRelease';
 import { AbaiLogo } from './AbaiLogo';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -1032,7 +1033,6 @@ export const HomePage: React.FC<HomePageProps> = ({
   }, [heroSrc]);
   /* 12/8 深夜：離開主頁時畫面上那張主視覺放掉解碼像素（卸載後要等回收，實機每項留 17～20MB）。
      keepDecoded 另外留著一份，回主頁照樣立刻顯示。React 19 的 ref 收尾：只在卸載時跑（回呼要固定，不然每次重畫都會跑） */
-  const dropHeroOnUnmount = useCallback((el: HTMLImageElement | null) => el ? () => { el.removeAttribute('src'); } : undefined, []);
 
   useLayoutEffect(() => {
     const html = document.documentElement;
@@ -1305,7 +1305,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                    整體只走 30%，同時輕輕推近 —— 兩層速度差就是深度的來源。
                    上下各多留 10% 的餘裕，位移與推近時邊緣才不會露出空白。 */}
               <div ref={artRef} className="home-hero-art absolute -inset-y-[10%] inset-x-0 will-change-transform">
-                <img ref={dropHeroOnUnmount} src={heroSrc} alt="" className="w-full h-full object-cover" draggable={false} />
+                <img ref={dropImgOnUnmount} src={heroSrc} alt="" className="w-full h-full object-cover" draggable={false} />
               </div>
               {/* 下緣多長 1px、左右也各多 1px：這道漸層的邊本來剛好壓在
                    overflow-hidden 的裁切線上，父層捲動時是連續（帶小數）的位移，
