@@ -526,3 +526,18 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
   主力回到全原生：先把「編輯中的拼圖」整體特效／柔光／光學特效改原生（網頁 WebGL 特效是記憶體高峰的主要來源），
   再做單張調整 GPU 即時、邊框遮罩旋轉原生、疊加層與手勢原生、120Hz（驗收標準每格 8.3ms，不是 17ms）、16 位元、記憶體預算總管。
   回報進度一律用完整總表（含全原生 A～G 與 12/8 ①～④），不能只列當天的事。
+- **12/8 深夜 網頁程序記憶體：找到大戶、閃退歸零（實機 ac7d2bd9：6 項 0 閃退）**
+  ① **WebGL 畫布預設開反鋸齒＋深度緩衝**：WebKit 預設 antialias/depth 都是 true，每個特效畫布多一份 4 倍取樣緩衝＋深度緩衝，
+     記在網頁程序帳上、JS 量不到（網頁程序 1.5GB 被收時量得到只有 630MB）。特效全是蓋滿整張的三角形，關掉每點結果一樣。
+     `fxSurfaceGl.SURFACE_ATTRS`、halationLayer、lutGl、rawGpu、backdropMasks、seamlessPreview、Viewfinder 都加 `antialias:false, depth:false, stencil:false`。
+     測試：qaGpuTrace 每秒掃活著的 WebGL 環境，算真正緩衝（顯示＋繪製兩份＋反鋸齒 4 份＋深度 1 份）；大畫布（≥100 萬像素）開了反鋸齒／深度 → 該項不過（`glHeavyTake`）。
+     **新開 WebGL 的地方一律帶這三個參數。**
+  ② photoFx `sourcePixels` 讀回後多複製一份（16MP 多 66MB）→ 直接用 getImageData 的 data。
+  ③ 回主頁後還留的照片：卡片縮圖做完拿出快取的大圖（`droppedPreviewImgs`，離開工具時放）、拼圖自己開的照片（卸載時 decodedRegionPhotos／物件 img 全部 removeAttribute('src')）、
+     主頁主視覺（取色那張用完放、畫面上那張用 React 19 ref 收尾在卸載時放；測試「回主頁後主視覺有畫出來」）、測試構圖入口的原圖。
+  ④ nativeCollageLayer 實機放大組只驗原生（網頁放大當對照會把網頁程序撐爆；這是備用路線，正解是原生全涵蓋），逐點比對在模擬器做。
+  ⑤ 記帳描述多記三層祖先：40 張 1600×1200 的 `<img>` 父層是 `button.block`（ImageEditor 照片列），但程式給的是 144px 資料網址 → 還沒對上，下次看三層祖先。
+  - 「主執行緒卡住 3 秒；最後在原生照片層 draw：結束」是網頁程序被系統收掉時 WebKit 卡住 App 主執行緒，跟原生 draw 無關。
+- **下一個原生大項（建議）**：拼圖原生照片層接上 `ABAIFx`（原生已有十幾種特效、做過網頁 vs 原生比對，存檔管線 ABAIPipeline 在用）。
+  現在照片一套 fx 系列特效就整張退回網頁畫（放大時就是記憶體高峰那條路）。難點：網頁單張特效在 collageScene 用黑／白兩張場景圖＋放置資訊合成、
+  解析度由 regionEffectCapacity 決定；原生要用同一解析度算才會一樣。做法參考 ensurePhotoOptics（背景佇列算好、快取、setNeedsDisplay）。
