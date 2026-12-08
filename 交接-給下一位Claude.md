@@ -605,3 +605,6 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 陸續出現：原生層 ready 之後網頁對每格都立刻挖洞，但新導入的照片原生還在解碼 → 空一格。現在 NativeCollageLayer 記 known（原生畫好過的路徑，依 drawn 版號收），沒畫過的照片網頁先自己畫、不挖；原生畫好再 onReady 重畫才挖（diag.waitNew 計數）。創意拼圖、編輯裡的拼圖都走這裡。
 - 跨頁拼圖（GridLayoutTool，網頁畫）：導入時 predecodePreviews 先把預覽圖全部 decode（最多等 2 秒）再一起放上畫面。
 - ②＋記憶體（12/9）：collageScene 在 __abaiPhotoCellWillTake 為真（原生會接手這張、連特效）時不建 regionSpatial 常駐層。之前兩邊各算一份：網頁層擋住快路，而且每換一種特效多佔 GPU 畫面，實機 nativeCollageLayer 一路累積到 jetsam。photoCellWillTake 也看 known（原生沒畫過的照片網頁照畫）。
+- 12/9 實機記憶體閃退根治（nativeCollageLayer 原生預覽測試全過）：元兇是「預存圖塊」（stableScene.prepare，previewCapture 繪製，沒有原生 sink → 每換一種特效網頁把每張照片特效算一份大尺寸）。原生層 active 時不預備圖塊（原生層開著時本來就不貼含照片的圖塊）。另外原生接手時也略過：閒置預算每張照片特效（regionFxWarmKey effect）、原圖大小特效快照（objEditImage 關閉時那個 effect）。
+- 診斷工具：GPU 追蹤記 6 層呼叫；__abaiEagerWhy（網頁當場算特效原因）、diag.hides/hideWhy/notReady；光學特效 crumb 帶呼叫來源。
+- ② 單張特效拖調整：collageScene 在 __abaiPhotoCellWillTake 為真時不建 regionSpatial → 實機 tuneEditCollageOwnFx 過（按著 vs 放手 0.00，只換色表）。
