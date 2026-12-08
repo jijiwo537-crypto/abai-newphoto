@@ -597,3 +597,4 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
   要注意 p3 成品（特效在 sRGB 值上算）、網頁分塊目前會套整體特效（要改）。預覽的 ④ 要原生拿到整張畫面（含網頁那層）才能做，屬 E 階段架構。
 - 12/9 實機 1af002af（5 項＋相關共 9 小項：5 過 4 沒過）：tuneEditCollage 系列都過；OwnFx 快路沒走（網頁畫 62 次，原因未知 → 加 __abaiRecolourWhy 記原因）；
   閃白：延後 1.5 秒仍切 12 次 → 改成原生層關掉後永遠不切回不透明；nativePhotoExport／nativeCollageLayer 閃退都在網頁對照（48MP 網頁存 6144、網頁算 leak）→ 存檔測試只留兩組 48MP、其他組 12MP 先跑。
+- 12/9 3b9ab98b：存檔 ✅、連按柔光 ✅（切換 4 次）；OwnFx 快路被「網頁單張特效疊層開著」擋 → recolourNative 在原生接手照片特效時把那層收起來；opaqueFlips 只算真的切換。nativeCollageLayer 實機又在 GL 15/16 時閃退（網頁那條），待查。

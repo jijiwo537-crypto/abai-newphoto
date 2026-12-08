@@ -211,7 +211,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
     static func setWebTransparent(_ web: WKWebView, _ on: Bool) {
         /* 已經是這個狀態就不動（每切一次 isOpaque，WKWebView 那一格可能先畫出預設白底） */
         if web.isOpaque == !on, web.superview?.backgroundColor == .black { return }
-        opaqueFlips += 1
+        if web.isOpaque != !on { opaqueFlips += 1 }   // 只算真的切換透明度（只補底色不算）
         web.isOpaque = !on
         web.backgroundColor = on ? .clear : .black
         web.scrollView.backgroundColor = on ? .clear : .black

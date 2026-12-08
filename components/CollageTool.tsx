@@ -6365,6 +6365,13 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 網頁另外疊在上面的那幾層（單張照片的 GPU 顏色層、單張特效層、整體那一層）開著時，照片其實是那一層畫的：
        只換原生色表的話它們不會跟著變（12/8 實機：沒放大時拖單張，按著時顏色沒變）→ 照舊走網頁那條 */
     const shown = (c?: HTMLCanvasElement | null) => !!c && c.isConnected && c.style.display !== 'none';
+    /* 12/9 實機：照片有單張特效（原生畫）時，選中照片會開網頁的單張特效疊層（拖動預覽用）蓋在原生照片上 → 快路被擋、網頁每格重畫。
+       原生已經在底下畫同一張特效照片：把網頁那層收起來（看起來一樣），照樣走快路 */
+    if (shown(regionSpatial.current?.shown) && !shown(regionColour.current?.canvas) && !shown(globalOverlay.current) &&
+      !next.globalFx && next.photos.some(p => p.fx && hasPhotoFx(p.fx as PhotoFx) && !supportsSceneColour(p.fx as PhotoFx)) &&
+      next.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || !!splitPhotoOptics(p.fx as PhotoFx))) {
+      regionSpatial.current!.shown!.style.display = 'none';
+    }
     if (shown(regionColour.current?.canvas) || shown(regionSpatial.current?.shown) || shown(globalOverlay.current)) return why(`網頁疊層開著（顏色=${shown(regionColour.current?.canvas)} 特效=${shown(regionSpatial.current?.shown)} 整體=${shown(globalOverlay.current)}）`);
     /* 12/8：照片自己的特效原生也接（拆成色表＋特效參數，見 NativeCollageLayer.recolour）；有整體顏色時那邊會回 false */
     if (!next.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || !!splitPhotoOptics(p.fx as PhotoFx))) return why('照片特效接不了');
