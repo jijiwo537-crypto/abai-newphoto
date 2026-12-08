@@ -171,8 +171,9 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     }
 
     /// 合成模式的工作複本（12/8）：網頁那層（照片挖空、已套整體顏色、sRGB RGBA8 未預乘）底下墊上原生自己的照片
-    /// （已套色表，跟畫面上同一套），縮到工作複本大小。照片還沒解好回傳 nil
-    func composeWorking(web: [UInt8], w: Int, h: Int, scene: CGRect) -> [UInt8]? {
+    /// （已套色表，跟畫面上同一套），縮到工作複本大小。這裡只在主執行緒收集照片；回傳的閉包在背景執行緒做 GPU 合成並讀回。
+    /// 照片還沒解好回傳 nil
+    func workingComposer(web: [UInt8], w: Int, h: Int, scene: CGRect) -> (() -> [UInt8]?)? {
         guard w > 0, h > 0, scene.width > 0, scene.height > 0, web.count == w * h * 4 else { return nil }
         let sx = CGFloat(w) / scene.width, sy = CGFloat(h) / scene.height
         var acc = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
@@ -184,29 +185,26 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             guard e.width > 0, e.height > 0, c.place.width > 0, c.place.height > 0 else { continue }
             /* 畫面座標（點，左上原點）→ 工作複本像素（Core Image 左下原點） */
             let px = (c.place.minX - scene.minX) * sx, py = CGFloat(h) - (c.place.maxY - scene.minY) * sy
+            let ky = c.place.height * sy / e.height, kx = c.place.width * sx / e.width
             let img = src.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
-                .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: c.place.height * sy / e.height, kCIInputAspectRatioKey: (c.place.width * sx / e.width) / (c.place.height * sy / e.height)])
+                .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: ky, kCIInputAspectRatioKey: kx / ky])
                 .transformed(by: CGAffineTransform(translationX: px, y: py))
             let clip = CGRect(x: (c.rect.minX - scene.minX) * sx, y: CGFloat(h) - (c.rect.maxY - scene.minY) * sy, width: c.rect.width * sx, height: c.rect.height * sy)
             acc = img.clampedToExtent().cropped(to: clip).composited(over: acc)
         }
-        var photo = [UInt8](repeating: 0, count: w * h * 4)
-        /* 讀回 sRGB 位元組（Core Image 第 0 列在下 → 要跟網頁一樣第 0 列在上：先上下翻） */
-        let flipped = acc.transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(h)))
-        ciContext.render(flipped, toBitmap: &photo, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: ABAIImageCore.sRGB)
-        /* 網頁那層（未預乘）疊在照片（預乘）上，輸出未預乘 RGBA */
-        var out = [UInt8](repeating: 0, count: w * h * 4)
-        for i in stride(from: 0, to: out.count, by: 4) {
-            let wa = Int(web[i + 3]), pa = Int(photo[i + 3]), inv = 255 - wa
-            let oa = wa + pa * inv / 255
-            if oa == 0 { continue }
-            for k in 0..<3 {
-                let prem = Int(web[i + k]) * wa / 255 + Int(photo[i + k]) * inv / 255   // 照片已預乘
-                out[i + k] = UInt8(min(255, prem * 255 / oa))
-            }
-            out[i + 3] = UInt8(oa)
+        let ctx = ciContext, photos = acc
+        return {
+            /* 網頁那層：未預乘 RGBA8（第 0 列在上）→ 預乘、翻成 Core Image 方向，疊在照片上；整張在 GPU 上合成，讀回未預乘 sRGB */
+            let webImg = CIImage(bitmapData: Data(web), bytesPerRow: w * 4, size: CGSize(width: w, height: h), format: .RGBA8, colorSpace: ABAIImageCore.sRGB)
+                .premultiplyingAlpha()
+                .transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(h)))
+            let out = webImg.composited(over: photos)
+                .unpremultiplyingAlpha()
+                .transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(h)))
+            var px = [UInt8](repeating: 0, count: w * h * 4)
+            ctx.render(out, toBitmap: &px, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: ABAIImageCore.sRGB)
+            return px
         }
-        return out
     }
 
     /// 照片（工作空間）→ sRGB 數值 → 依序疊上每一層光暈層（放大到整張拼圖在畫面上的位置、線性取樣）→ 換回工作空間
@@ -460,6 +458,10 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     ///   fxKey／fx＝特效參數（拖滑桿時只有這個在變，光暈層從同一份工作複本重算，800 像素很快），l/t/r/b＝整張拼圖在畫面上的範圍（CSS 點）
     private var work: (key: String, px: [UInt8], w: Int, h: Int)?
     private var spatialKey = ""
+    /// 最新要算的整體特效鍵（主執行緒寫、背景讀；傳 nil 只讀）
+    private var latestKey = ""
+    private let latestLock = NSLock()
+    private func latestSpatial(_ set: String?) -> String { latestLock.lock(); defer { latestLock.unlock() }; if let k = set { latestKey = k }; return latestKey }
     private let opticsQueue = DispatchQueue(label: "abai.collagelayer.optics", qos: .userInitiated)
     private func takeSpatial(_ o: JSObject, into v: ABAICollageLayerView) {
         func d(_ k: String) -> CGFloat? { (o[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
@@ -472,26 +474,42 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let hybrid = (o["hybrid"] as? Bool) ?? false
         /* 合成模式（12/8）：網頁只送照片以外那一層（照片挖空），照片由這裡自己合成進去。
            鍵加上每格照片的位置＋色表：拖照片調節時只有這個在變，網頁不用每格重做工作複本 */
-        let cellsSig = hybrid ? v.cells.map { c in "\(c.path)|\(c.cube ?? "")|\(Int(c.place.minX)),\(Int(c.place.minY)),\(Int(c.place.width)),\(Int(c.place.height))|\(Int(c.rect.minX)),\(Int(c.rect.minY)),\(Int(c.rect.width)),\(Int(c.rect.height))" }.joined(separator: ";") : ""
+        /* 位置用「相對整張拼圖」的比例（千分之一）：捏合、平移時整張一起動，比例不變，不用重合成 */
+        func rel(_ r: CGRect) -> String {
+            guard scene.width > 0, scene.height > 0 else { return "" }
+            let q = { (x: CGFloat) in Int((x * 1000).rounded()) }
+            return "\(q((r.minX - scene.minX) / scene.width)),\(q((r.minY - scene.minY) / scene.height)),\(q(r.width / scene.width)),\(q(r.height / scene.height))"
+        }
+        let cellsSig = hybrid ? v.cells.map { c in "\(c.path)|\(c.cube ?? "")|\(rel(c.place))|\(rel(c.rect))" }.joined(separator: ";") : ""
         let key = wk + "|" + fk + (hybrid ? "|" + cellsSig : "")
         if key == spatialKey { v.spatial?.scene = scene; return }
-        guard var wv = work, wv.key == wk else { v.spatialPending = true; return }   // 工作複本還沒到：先不算畫好
+        guard let wv = work, wv.key == wk else { v.spatialPending = true; return }   // 工作複本還沒到：先不算畫好
+        var compose: (() -> [UInt8]?)? = nil
         if hybrid {
-            guard let px = v.composeWorking(web: wv.px, w: wv.w, h: wv.h, scene: scene) else { v.spatialPending = true; return }   // 照片還沒解好：下次再算
-            wv.px = px
+            guard let c = v.workingComposer(web: wv.px, w: wv.w, h: wv.h, scene: scene) else { v.spatialPending = true; return }   // 照片還沒解好：下次再算
+            compose = c
         }
         var fx: [String: Double] = [:]
         for (k, val) in (o["fx"] as? JSObject) ?? [:] { if let n = val as? NSNumber { fx[k] = n.doubleValue } }
         spatialKey = key
         v.spatialPending = true
         if v.spatial != nil { v.spatial?.scene = scene }
+        _ = latestSpatial(key)
         opticsQueue.async { [weak self, weak v] in
-            let layers = ABAIOptics.shared.sceneLayers(fx, working: wv.px, wv.w, wv.h)
+            /* 合成模式：在這個背景執行緒做 GPU 合成並讀回（不卡主執行緒） */
+            /* 拖動中排了好幾格：只算最新的那一格，舊的直接跳過 */
+            guard let self = self, self.latestSpatial(nil) == key else { return }
+            var px = wv.px
+            if let c = compose {
+                guard let r = c() else { DispatchQueue.main.async { if self.spatialKey == key { self.spatialKey = "" } }; return }   // 合成失敗：下次重來
+                px = r
+            }
+            let layers = ABAIOptics.shared.sceneLayers(fx, working: px, wv.w, wv.h)
             let images: [(image: CIImage, strength: Float, mix: Bool)]? = layers?.compactMap { t in
                 CIImage(mtlTexture: t.0, options: [.colorSpace: NSNull()]).map { (image: $0, strength: t.1, mix: t.2) }
             }
             DispatchQueue.main.async {
-                guard let self = self, let v = v, self.spatialKey == key else { return }
+                guard let v = v, self.spatialKey == key else { return }
                 if let im = images, im.count == layers?.count, !im.isEmpty {
                     let sc = v.spatial?.scene ?? scene
                     v.spatial = .init(key: key, layers: im, scene: sc)
