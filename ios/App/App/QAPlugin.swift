@@ -42,6 +42,9 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         else { try? data.write(to: url) }
     }
 
+    private static var mainPing: CFTimeInterval = 0
+    private static var stuckReported = false
+    private static var watchdog: DispatchSourceTimer?
     private static var scenarioName: String {
         if let v = UserDefaults.standard.string(forKey: "abaiQA"), !v.isEmpty { return v }
         let args = ProcessInfo.processInfo.arguments
@@ -66,6 +69,19 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
             Self.write("native: alive, available memory \(os_proc_available_memory() / 1_048_576)MB")
         }
+        /* 12/8 主執行緒卡住偵測：主執行緒每 0.5 秒報到一次；背景每秒看，超過 3 秒沒報到就記下卡在哪（原生照片層最後一步） */
+        Self.mainPing = CACurrentMediaTime()
+        Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+            if Self.stuckReported { Self.write("native: 主執行緒恢復"); Self.stuckReported = false }
+            Self.mainPing = CACurrentMediaTime()
+        }
+        let watch = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        watch.schedule(deadline: .now() + 1, repeating: 1)
+        watch.setEventHandler {
+            let gap = CACurrentMediaTime() - Self.mainPing
+            if gap > 3 && !Self.stuckReported { Self.stuckReported = true; Self.write("native: 💥 主執行緒卡住 \(Int(gap)) 秒；最後在：\(ABAIStage.value)") }
+        }
+        watch.resume(); Self.watchdog = watch
         /* 不完全靠網頁來問：過幾秒原生自己看網頁的狀態，必要時直接叫網頁開始，
            之後每秒把網頁攢下來的紀錄（window.__abaiQALog）收過來 */
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in

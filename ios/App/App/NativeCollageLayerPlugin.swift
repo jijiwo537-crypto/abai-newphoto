@@ -24,6 +24,9 @@ import MetalKit
 import UIKit
 import WebKit
 
+/// 12/8 專業測試：原生照片層主執行緒最後做到哪一步（卡住偵測會印出來，見 QAPlugin）
+enum ABAIStage { static var value = "" }
+
 final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     /// 無縫（P4，12/7）：同一組（g）的照片加權平均。box＝這張照片外擴融合帶後的範圍（點、y 往下），band＝左上右下各外擴多少
     struct Seam { let g: Int; let box: CGRect; let left: CGFloat; let top: CGFloat; let right: CGFloat; let bottom: CGFloat }
@@ -165,9 +168,13 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         let img = d.image.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
             .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: scale, kCIInputAspectRatioKey: 1.0])
             .cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
-        let dest = CIRenderDestination(mtlTexture: tex, commandBuffer: buffer)
+        /* 12/8 實機偶發卡死：那一階本來畫在這一格「還沒送出」的指令單上，之後讀那張貼圖時 Core Image 可能等這張單 → 主執行緒互等。
+           改成自己一張指令單、畫完立刻送出（同一條佇列照送出順序執行：一定先畫好，這一格才讀到） */
+        guard let lcb = commandQueue.makeCommandBuffer() else { return nil }
+        let dest = CIRenderDestination(mtlTexture: tex, commandBuffer: lcb)
         dest.colorSpace = ABAIImageCore.displayP3
         do { _ = try ciContext.startTask(toRender: img, to: dest) } catch { return nil }
+        lcb.commit()
         /* 畫進貼圖再包回 CIImage 會不會上下顛倒：第一次實際畫一張 1×2 的小圖確認（不靠猜，見 levelFlipped） */
         guard let wrapped = CIImage(mtlTexture: tex, options: [.colorSpace: ABAIImageCore.displayP3]) else { return nil }
         let out = flip ? wrapped.transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(h))) : wrapped
@@ -188,6 +195,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         let prev = lastScale[path]; lastScale[path] = smax
         let changing = prev.map { abs($0 - smax) > smax * 0.001 } ?? false
         let zoomIn = prev.map { smax > $0 } ?? false
+        ABAIStage.value = "原生照片層 draw：金字塔 \(path.suffix(24))"
         if let l = levels[path], l.side == d.side {
             if l.level == exact { return l.image }
             let r = Double(smax) / pow(0.5.squareRoot(), Double(l.level))
@@ -310,6 +318,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     static var levelHits = 0, levelMiss = 0, levelMade = 0
     static let timingLock = NSLock()
     func draw(in view: MTKView) {
+        ABAIStage.value = "原生照片層 draw：開始"
+        defer { ABAIStage.value = "原生照片層 draw：結束" }
         let drawStart = CACurrentMediaTime()
         let ds = drawableSize
         guard ds.width > 0, ds.height > 0, let drawable = currentDrawable, let buffer = commandQueue.makeCommandBuffer() else { return }
@@ -408,6 +418,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             place(img, clip)
         }
         flushSeam()
+        ABAIStage.value = "原生照片層 draw：光暈層"
         if let sp = sp, !clips.isEmpty {
             let shown = Self.applyOptics(photos, sp, k: k, height: ds.height) ?? photos
             for clip in clips { out = shown.cropped(to: clip).composited(over: out) }
@@ -440,6 +451,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 }
             }
         }
+        ABAIStage.value = "原生照片層 draw：送出"
         buffer.present(drawable)
         buffer.addCompletedHandler { b in
             let g = (b.gpuEndTime - b.gpuStartTime) * 1000
