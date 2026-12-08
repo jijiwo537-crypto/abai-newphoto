@@ -47,7 +47,8 @@ const lutBakes = new Map<string, ReturnType<typeof bakePhotoFxLut>>();
 /* 12/8：拖滑桿時色表交給背景執行緒烤（主執行緒一格省 10～21ms）。還沒烤好的那幾格先沿用這張照片上一格的色表，烤好再重畫 */
 const PENDING = '\u0000pending';
 const lutAsync = new Set<string>();
-let asyncBroken = false;
+/* 12/8 實驗：實機第一項卡死，先關掉背景烤色表確認是不是它（localStorage abaiAsyncLut = '1' 才開） */
+let asyncBroken = (() => { try { return localStorage.getItem('abaiAsyncLut') !== '1'; } catch { return true; } })();
 let bakeRepaintFn: (() => void) | null = null, bakeRaf = 0;
 /* 烤好的色表併到下一格畫面才重畫（同一格好幾張照片烤好只畫一次，不會一格畫兩次，原生 GPU 不加倍） */
 const bakeRepaint = () => { if (bakeRaf) return; bakeRaf = requestAnimationFrame(() => { bakeRaf = 0; bakeRepaintFn?.(); }); };
