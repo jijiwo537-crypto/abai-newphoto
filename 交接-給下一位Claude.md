@@ -579,3 +579,5 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
   只剩「回主頁後解碼照片 43MB（門檻 30）」沒過，待查（多了 1200 萬像素那組後才出現）。
   修正：CollageTool nativePhotoExportSrcs 原本擋掉有單張特效的照片，改成同預覽條件（splitPhotoOptics）。
 - 使用者回報：連按柔光時「預覽以外的地方一直閃白」，原因未找到（原生層、WebView、html 底色都是黑／透明），等使用者錄影或描述位置。
+- 12/8 閃白修正：使用者確認是「照片四周黑邊」閃白。原因推斷：原生拼圖層每次 hide 都把 WKWebView 切回不透明，切的那一格露出預設白底；連按時層一開一關。
+  修：hide 後延 1.5 秒才切回（期間再 show 就取消）；setWebTransparent 狀態沒變不動作。測試：fxAfterTuneCollageRapid 記 opaqueFlips（timing() 回傳），連按期間 ≤4 次。

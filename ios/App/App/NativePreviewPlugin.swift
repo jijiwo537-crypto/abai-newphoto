@@ -206,7 +206,12 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     /// WebView 變透明，底下的原生畫面才看得到。關掉時恢復成黑底（跟 capacitor.config 的 backgroundColor 一致）
+    /// 給專業測試：WebView 切換透明／不透明的次數（每切一次可能閃一格白）
+    static var opaqueFlips = 0
     static func setWebTransparent(_ web: WKWebView, _ on: Bool) {
+        /* 已經是這個狀態就不動（每切一次 isOpaque，WKWebView 那一格可能先畫出預設白底） */
+        if web.isOpaque == !on, web.superview?.backgroundColor == .black { return }
+        opaqueFlips += 1
         web.isOpaque = !on
         web.backgroundColor = on ? .clear : .black
         web.scrollView.backgroundColor = on ? .clear : .black

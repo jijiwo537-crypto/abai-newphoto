@@ -663,7 +663,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         /* App 主執行緒每格間隔（專業測試第一次問時才開始量）：看掉格是不是原生主執行緒被卡住 */
         let gaps = MainGapProbe.shared.take()
         let flip: String = ABAICollageLayerView.flipProbe.map { $0.map { $0 ? "顛倒（已翻回）" : "沒顛倒" } ?? "看不出來（不用金字塔）" } ?? "還沒測"
-        call.resolve(["cpuLevel": parts.map { $0[0] }, "cpuTask": parts.map { $0[1] }, "drawableWait": dw, "mainGaps": gaps, "cpu": t.cpu, "gpu": t.gpu, "composes": cs, "skips": sk, "levelHits": lh, "levelMiss": lm, "levelMade": lmade, "levelFlip": flip])
+        call.resolve(["cpuLevel": parts.map { $0[0] }, "cpuTask": parts.map { $0[1] }, "drawableWait": dw, "mainGaps": gaps, "cpu": t.cpu, "gpu": t.gpu, "composes": cs, "skips": sk, "levelHits": lh, "levelMiss": lm, "levelMade": lmade, "levelFlip": flip, "opaqueFlips": NativePreviewPlugin.opaqueFlips])
     }
     @objc func available(_ call: CAPPluginCall) { call.resolve(["available": MTLCreateSystemDefaultDevice() != nil]) }
 
@@ -681,6 +681,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                     self?.view?.purge(); self?.view?.setNeedsDisplay()
                 }
             }
+            self.restoreWork?.cancel(); self.restoreWork = nil
             NativePreviewPlugin.setWebTransparent(web, true)
             call.resolve()
         }
@@ -835,10 +836,20 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             self.view?.removeFromSuperview()
             self.view = nil
             if let o = self.memoryObserver { NotificationCenter.default.removeObserver(o); self.memoryObserver = nil }
-            if let web = self.bridge?.webView { NativePreviewPlugin.setWebTransparent(web, false) }
+            /* 12/8 使用者回報：連按柔光時照片四周的黑邊一直閃白。原生層每次關掉都把 WebView 切回不透明，
+               WKWebView 切換的那一格會先露出它預設的白底。改成關掉後 1.5 秒都沒再打開才切回（連按時一直維持透明，
+               底下那層本來就是黑色，畫面不變） */
+            self.restoreWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self = self, self.view == nil, let web = self.bridge?.webView else { return }
+                NativePreviewPlugin.setWebTransparent(web, false)
+            }
+            self.restoreWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
             call.resolve()
         }
     }
+    private var restoreWork: DispatchWorkItem?
 }
 
 /// 跨執行緒的一次性旗標（GPU 完成與上屏回呼在不同執行緒）

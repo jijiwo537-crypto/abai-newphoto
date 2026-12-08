@@ -1601,16 +1601,23 @@ async function scenarioPro(run: string) {
         /* 12/7 實機清單「創意拼圖連按柔光閃退」：使用者是快速連按，不是一個一個等。柔光 ↔ 原始 每 0.15 秒切一次（20 下），
            再前 8 個特效每 0.3 秒換一個（兩輪）；每一段後記可用記憶體，閃退時最後的足跡會停在哪一下 */
         const soft = cards.find(c => c.getAttribute('data-fx-card') === 'softLight'), none = document.querySelector('[data-fx-card=""]') as HTMLElement | null;
+        /* 12/8 使用者回報：連按柔光時照片四周黑邊閃白（WebView 每切一次不透明會先畫一格白底）。量連按期間切了幾次（舊版沒有這個數字就略過） */
+        const flips = async () => { try { const t = await nativePlugin<{ timing(): Promise<any> }>('NativeCollageLayer').then(a => a.timing()); return typeof t?.opaqueFlips === 'number' ? t.opaqueFlips as number : null; } catch { return null; } };
+        const flip0 = await flips();
         if (soft && none) for (let i = 0; i < 20; i++) { crumb(`快速連按：柔光 ↔ 原始 第 ${i + 1} 下`); click(i % 2 ? none : soft); await sleep(150); }
         await sleep(2500); lines.push(`柔光 ↔ 原始 20 下（每 0.15 秒）${soft && none ? '' : '（找不到柔光或原始，略過）'}：可用 ${await memMB()}MB`);
         for (let round = 0; round < 2; round++) for (const c of cards) { crumb(`快速連按：第 ${round + 1} 輪 ${c.getAttribute('data-fx-card') || '原圖'}`); click(c); await sleep(300); }
         await sleep(3000); lines.push(`前 8 個特效每 0.3 秒換一個（兩輪）：可用 ${await memMB()}MB`);
+        const flip1 = await flips(), flipN = flip0 != null && flip1 != null ? flip1 - flip0 : null;
+        /* 連按期間原生層可能開關很多次，但 WebView 透明度只在停手 1.5 秒後才切回 */
+        const flipOk = flipN == null || flipN <= 4;   // 兩段之間各停 2.5～3 秒，停手時切回再打開算正常（舊版每按一下就切兩次，40 下以上）
+        lines.push(flipN == null ? '（WebView 透明切換次數：舊版沒有）' : `${flipOk ? '✓' : '✗'} 連按期間 WebView 透明切換 ${flipN} 次（門檻 4，多了黑邊會閃白）`);
         /* 12/7 連按排隊（GridLayoutTool fxCoolUntil）：中間按的可以略過，但最後停下的那一顆一定要套上 */
         const last = cards[cards.length - 1], lastOn = last?.getAttribute('aria-pressed') === 'true';
         lines.push(`最後一顆（${last?.getAttribute('data-fx-card') || '原圖'}）${lastOn ? '有套上' : '沒套上 ✗'}`);
         lines.push(`${glContextStats()}；開最多環境的：${glContextSites()}`);
         const glOk = !/GL 1[6-9]|GL [2-9]\d/.test(glContextStats()); if (!glOk) lines.push('WebGL 環境頂到上限 ✗');
-        return { ok: !!soft && !!none && cards.length >= 6 && lastOn && glOk, detail: `沒有閃退；${lines.join('；')}` };
+        return { ok: !!soft && !!none && cards.length >= 6 && lastOn && glOk && flipOk, detail: `沒有閃退；${lines.join('；')}` };
       }
       if (saveCont) {
         /* 12/7 使用者回報：存檔成功後按「繼續編輯」畫面局部白屏。存檔前、回來後各截一次拼圖畫面比對（要一樣）。
