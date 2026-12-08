@@ -208,7 +208,9 @@ function sourcePixels(source:CanvasImageSource,w:number,h:number,key:string):Uin
   const hit=srcPxCache.get(key);if(hit)return hit.px;
   const c=(surfacePixels ||=document.createElement('canvas'));c.width=w;c.height=h;
   const g=c.getContext('2d',{willReadFrequently:true});if(!g)return null;
-  g.clearRect(0,0,w,h);g.imageSmoothingQuality='high';g.drawImage(source,0,0,w,h);const px=new Uint8ClampedArray(g.getImageData(0,0,w,h).data);
+  g.clearRect(0,0,w,h);g.imageSmoothingQuality='high';g.drawImage(source,0,0,w,h);
+  /* 12/8 深夜：讀回來的就是一份獨立的像素，不必再複製一份（實機 1600 萬像素一次多 66MB，剛好疊在網頁程序記憶體高峰上） */
+  const px=g.getImageData(0,0,w,h).data;
   c.width=c.height=1;putSrcPx(key,{px,scratch:null,plain:null});return px;
 }
 let residentBakeGrid: Uint8ClampedArray | undefined;
