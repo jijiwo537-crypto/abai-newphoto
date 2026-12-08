@@ -592,3 +592,6 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
   測試：nativeCollageLayer「放大 3 倍＋無縫＋單張柔光／VHS」網頁 vs 原生。待 CI 編譯＋實機。
   存檔：無縫＋單張特效原生合成本來就支援（先套特效再加權），拿掉網頁端拒收；nativePhotoExport 加「編輯裡的拼圖＋單張 VHS＋無縫」。
 - 12/8 ③：簡易拼圖有貼圖／文字／圖形（非背景遮罩）也走原生照片層與原生存檔（simpleOk 放寬，同創意拼圖）。測試 nativeCollageLayer「放大 3 倍＋疊了文字」（__abaiCollageAddText）。
+- 12/8 晚：GitHub iOS CI（macOS 機器）一直排不到機器被取消 → 改在 Mac 用 `ABAI_CI=1 ABAI_REPO=... bash 更新到手機.command` 只編譯不裝手機：bd475025 BUILD SUCCEEDED。
+- ④ 存檔設計（還沒做）：assembleTiles 加 globalFx 參數，composePhotos 之後整張轉 sRGB RGBA8 → ABAIFx.applyStrips → 編碼；網頁分塊時不套整體特效。
+  要注意 p3 成品（特效在 sRGB 值上算）、網頁分塊目前會套整體特效（要改）。預覽的 ④ 要原生拿到整張畫面（含網頁那層）才能做，屬 E 階段架構。
