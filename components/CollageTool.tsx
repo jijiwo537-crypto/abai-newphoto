@@ -7620,6 +7620,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   liveViewPaintRef.current = baseCss && imageState ? next => {
     const frame=motionFrameRef.current, canvas=canvasRef.current;
     if(!frame || !canvas)return;
+    const pt0=performance.now();
+    try{
     const parent=frame.parentElement;
     if(parent){parent.style.transition='none';parent.style.transform=`translate(${next.tx}px, ${next.ty}px)`;}
     frame.style.transition='none';
@@ -7629,6 +7631,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     previewScaleRef.current=scale;
     lastPatternPaintRef.current=null;
     renderToCanvasRef.current(canvas,scale);
+    /* 12/8 專業測試：捏合每格的網頁時間（含改版面尺寸、強迫排版一次量出來） */
+    }finally{const g=globalThis as any;if(g.__abaiPinchQA){void frame.offsetWidth;(g.__abaiPinchPaint||=[]).push(performance.now()-pt0);}}
   } : null;
   useLayoutEffect(()=>{
     if(!imageState || !baseCss || motionLockRef.current || !canvasRef.current) return;

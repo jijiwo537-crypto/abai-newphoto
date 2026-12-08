@@ -1369,6 +1369,9 @@ async function scenarioPro(run: string) {
         const topBand = { getBoundingClientRect: () => ({ left: 0, top: 0, width: window.innerWidth, height: Math.max(8, Math.floor(r.top)) }) } as unknown as Element;
         const topKey = `top-${Date.now() % 100000}`, topGrab = await heldGrab(`${topKey}-held`, topBand, true);
         const pq = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }); const pld0 = (pq.layerDraw || []).length, prd0 = ((window as any).__abaiCollageRender ||= []).length;
+        const pinchNat = await nativePlugin<{ timing(): Promise<{ cpu: number[]; gpu: number[] }> }>('NativeCollageLayer').catch(() => null);
+        try { await pinchNat?.timing(); } catch { /* 舊版沒有 */ }
+        (window as any).__abaiPinchQA = true; (window as any).__abaiPinchPaint = [];
         pe('pointerdown', 21, x - d0, y); await raf(); pe('pointerdown', 22, x + d0, y); await raf();
         const pf: number[] = []; let pl = await raf();
         for (let i = 1; i <= 16; i++) { const d = d0 * (1 + (view.zoom - 1) * i / 16); pe('pointermove', 21, x - d, y); pe('pointermove', 22, x + d, y); const t = await raf(); pf.push(t - pl); pl = t; }
@@ -1378,7 +1381,10 @@ async function scenarioPro(run: string) {
           /* 12/8：捏合每格拆解（網頁畫幾次、每次多久；整個畫面重新整理幾次） */
           const md = (a: number[]) => a.length ? a.slice().sort((p, q) => p - q)[a.length >> 1].toFixed(0) : '-', mx = (a: number[]) => a.length ? Math.max(...a).toFixed(0) : '-';
           const ld = ((pq.layerDraw || []) as number[]).slice(pld0), rd = ((window as any).__abaiCollageRender as number[]).slice(prd0);
-          lines.push(`（兩指放大 16 格拆解：網頁畫 ${ld.length} 次 中位 ${md(ld)}／最慢 ${mx(ld)}ms；整個畫面重新整理 ${rd.length} 次 中位 ${md(rd)}／最慢 ${mx(rd)}ms）`); }
+          const pp = ((window as any).__abaiPinchPaint || []) as number[]; (window as any).__abaiPinchQA = false;
+          let natLine = '';
+          try { const t = await pinchNat?.timing(); if (t?.cpu.length) natLine = `；原生畫 ${t.cpu.length} 次 CPU 中位 ${md(t.cpu)}／最慢 ${mx(t.cpu)}ms、GPU 中位 ${md(t.gpu)}／最慢 ${mx(t.gpu)}ms`; } catch { /* 舊版沒有 */ }
+          lines.push(`（兩指放大 16 格拆解：網頁畫 ${ld.length} 次 中位 ${md(ld)}／最慢 ${mx(ld)}ms；含改尺寸＋排版 ${pp.length} 次 中位 ${md(pp)}／最慢 ${mx(pp)}ms；整個畫面重新整理 ${rd.length} 次 中位 ${md(rd)}／最慢 ${mx(rd)}ms${natLine}）`); }
         const heldKey = `pinch-${Date.now() % 100000}`;
         await sleep(95); const grabbed = await heldGrab(`${heldKey}-held`, st, true);
         const d = d0 * view.zoom; pe('pointerup', 22, x + d, y); pe('pointerup', 21, x - d, y); await sleep(2500);
