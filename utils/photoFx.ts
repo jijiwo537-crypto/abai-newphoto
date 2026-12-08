@@ -1276,7 +1276,7 @@ function applyPhotoFxRaw(
     const idle=effectInputs.get(out);
     if(idle&&!idle.surface.isConnected&&idle.surface.width>1){compactFxSurface(idle.surface);idle.source.width=idle.source.height=1;idle.colourInput=undefined;idle.rawKey=undefined;idle.key='';}
     const layer=optical.layer;
-    if(key!==lastFxCrumb){lastFxCrumb=key;stabilityCrumb(`光學特效 ${kind} ${oW}×${oH}`,true);}
+    if(key!==lastFxCrumb){lastFxCrumb=key;stabilityCrumb(`光學特效 ${kind} ${oW}×${oH}｜由 ${(new Error().stack||'').split('\n').slice(2,6).map(l=>l.replace(/^.*\/assets\//,'').replace(/\)$/,'')).join('←')}`,true);}
     layer.releaseUnusedFor(kind);
     layer.setScene(opts.scene);const p={...toParams(fx),...fx},ctx=optical.source.getContext('2d')!;
     layer.sourceImage=image;
