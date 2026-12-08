@@ -35,8 +35,15 @@ interface Entry {
   job: { tier: number; p: Promise<HTMLImageElement | null> } | null;
   /** 自己做出來的檔案網址（離開時一起收掉）。被取代的舊版本不立刻收：復原紀錄裡可能還拿著它 */
   made: string[];
+  /** 換下來、但復原紀錄可能還拿著的自己開的 <img>（原生檔案網址那種）：離開工具時一起放掉像素 */
+  retired: HTMLImageElement[];
 }
 const reg = new Map<string, Entry>();
+/* 12/8 晚：這個模組自己開的 <img>（不管網址是 blob: 還是原生檔案網址）。以前只靠「網址在 made 裡」判斷是不是自己的，
+   但 App 裡縮圖都是原生做好、用檔案網址交回來（不是 blob:，不會進 made）→ 離開工具、換更清楚版本時都沒放掉解碼的像素。
+   實機記帳：同一行開的照片每進一次拼圖多 60MB（5 張），一路累積到網頁程序 1.6GB 被系統收掉 */
+const owned = new WeakSet<HTMLImageElement>();
+const own = (im: HTMLImageElement) => { owned.add(im); return im; };
 /** 已經交給原生的原檔（網頁的 blob 網址 → 原生暫存檔），同一張只寫一次；離開時刪掉 */
 const handedOff = new Map<string, string>();
 
@@ -47,7 +54,7 @@ async function make(src: string, e: Pick<Entry, 'ow' | 'oh' | 'alpha'>, long: nu
   if (nativePath) {
     const r = await nativeDownsample(nativePath, long);
     if (r) {
-      const img = await loadImg(r.url);
+      const img = own(await loadImg(r.url));
       try { await img.decode?.(); } catch { /* 解碼延後也沒關係 */ }
       return { img, url: r.url };
     }
@@ -65,7 +72,7 @@ async function make(src: string, e: Pick<Entry, 'ow' | 'oh' | 'alpha'>, long: nu
       }
       const r = await nativeDownsample(path, long);
       if (r) {
-        const img = await loadImg(r.url);
+        const img = own(await loadImg(r.url));
         try { await img.decode?.(); } catch { /* 解碼延後也沒關係 */ }
         return { img, url: r.url };
       }
@@ -73,7 +80,7 @@ async function make(src: string, e: Pick<Entry, 'ow' | 'oh' | 'alpha'>, long: nu
   }
   const original = await loadImg(src);
   const { w, h } = fitLong(e.ow, e.oh, long);
-  try { return await resampleImage(original, w, h, e.alpha, 0.97); }
+  try { const m = await resampleImage(original, w, h, e.alpha, 0.97); if (m) own(m.img); return m; }
   // 原圖整張解開的像素（1200 萬像素約 48MB）縮完就放，不等系統回收（這個 <img> 只有這裡用）
   finally { original.removeAttribute('src'); }
 }
@@ -109,10 +116,11 @@ export async function openTiered(src: string, type: string, initialLong: number)
     catch { /* 做不出來就用原圖，不影響功能 */ }
   }
   const full = !img;
-  if (!img) img = head ?? await loadImg(src);
+  if (!img) img = own(head ?? await loadImg(src));
+  else if (head) head.removeAttribute('src');   // 只拿來讀尺寸的原圖：縮好的那張已經有了，原圖解開的像素當場放
   const prev = reg.get(src);
   if (prev) prev.made.forEach(u => URL.revokeObjectURL(u));
-  reg.set(src, { ow, oh, alpha, img, tier: full ? long : tier, job: null, made });
+  reg.set(src, { ow, oh, alpha, img, tier: full ? long : tier, job: null, made, retired: prev ? [...prev.retired, ...(owned.has(prev.img) && prev.img !== img ? [prev.img] : [])] : [] });
   scheduleBudgetCheck();
   return { img, ow, oh };
 }
@@ -140,17 +148,19 @@ export function ensureTier(src: string, required: number): Promise<HTMLImageElem
     try {
       let img: HTMLImageElement, url = '';
       stabilityCrumb(`照片換更清楚：長邊 ${tier >= long ? long : tier}（原圖 ${e.ow}×${e.oh}）`, true);
-      if (tier >= long) img = await queuedMake(() => loadImg(src));
+      if (tier >= long) img = own(await queuedMake(() => loadImg(src)));
       else { const m = await queuedMake(() => make(src, e, tier)); if (!m) return null; img = m.img; url = m.url; }
       if (reg.get(src) !== e) { if (url) URL.revokeObjectURL(url); return null; }
       if (url && url.startsWith('blob:')) e.made.push(url);
       /* 12/8 實機：連續存 5 次 4800 萬像素拼圖，網頁程序長到 1540MB 被 iOS 收掉 —— 換下來的舊版本解開的像素要等系統回收（很慢）。
          我們自己做的舊版本：等呼叫端換上新的（1.5 秒）之後主動放掉像素、收回網址 */
       const old = e.img, oldUrl = old.src;
+      /* 只放 blob 那種（照舊）。原生檔案網址做的舊版本不在這裡放：復原紀錄裡的物件還拿著這個 <img>，
+         放掉的話復原到舊步驟會先畫出空白（要等下一次 ensureTiers 才換回來）；離開工具時 forgetTiered 會一起放 */
       if (old !== img && e.made.includes(oldUrl)) {
         e.made = e.made.filter(u => u !== oldUrl);
         window.setTimeout(() => { if (e.img !== old) { old.removeAttribute('src'); URL.revokeObjectURL(oldUrl); } }, 1500);
-      }
+      } else if (old !== img && owned.has(old)) e.retired.push(old);
       e.img = img; e.tier = tier >= long ? long : tier;
       scheduleBudgetCheck();
       return img;
@@ -170,7 +180,8 @@ export function forgetTiered(src?: string) {
     const e = reg.get(s); if (!e) continue;
     /* 整個工具離開（不帶 src）：我們自己做的那張（網址在 made 裡）連解碼好的像素一起放 —— 拿掉 src 當場還給系統，
        不等回收（iOS 回收很慢，一張 1200 萬像素約 48MB，拼圖五張就兩百多 MB 一路帶到下一個工具） */
-    if (!src && e.made.includes(e.img.src)) e.img.removeAttribute('src');
+    if (!src && (owned.has(e.img) || e.made.includes(e.img.src))) e.img.removeAttribute('src');
+    if (!src) { for (const im of e.retired) im.removeAttribute('src'); e.retired = []; }
     e.made.forEach(u => URL.revokeObjectURL(u)); reg.delete(s);
     const h = handedOff.get(s); if (h) { handedOff.delete(s); removeNativeFilesLater([h], 30_000); }
   }

@@ -204,6 +204,8 @@ function heapSweep() {
   return { t, n, total, by, wk, wn };
 }
 export const heapTraceMB = () => installed ? mb(heapSweep().total) : 0;
+/** 現在還留著的解碼照片 MB（回主頁後應該接近 0） */
+export const heapImgMB = () => installed ? mb(heapSweep().t.img) : 0;
 /** 一行摘要：JS 大陣列／讀回像素／照片／ImageBitmap 各多少、背景執行緒幾個、吃最多的三處 */
 export function heapTraceSummary(): string {
   if (!installed) return '';
