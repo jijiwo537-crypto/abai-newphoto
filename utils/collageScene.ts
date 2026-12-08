@@ -682,6 +682,7 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
         let made:HTMLCanvasElement|HTMLImageElement|null|undefined;
         return {...p,lazyImg:()=>made===undefined?(made=fxCanvasOf({...p,id:`region-fx-${i}@${p.src}`,img:original}, isMain,onPx) as any):made};
       }
+      if(isMain){const w=[capturingPhoto&&'擷取',photoRegion.seamless&&'無縫',hasBackdrop&&'背景',!!regionPlacements.current&&'排版',layout===AROUND&&'包圍',photoRegion.photos.length<=1&&'單張',(globalThis as any).__abaiPhotoCellWillTakeWhy?.(targetCanvas,p)].filter(Boolean).join('+')||'?';const q=((globalThis as any).__abaiEagerWhy||={});q[w]=(q[w]||0)+1;}
       const fxStarted = performance.now();
       const processed = fxCanvasOf({...p,id:`region-fx-${i}@${p.src}`,img:original}, isMain,onPx);
       /* 專業測試量流暢度用：每張照片的調節（拼整張時）花多久、走哪條路（GPU／CPU） */

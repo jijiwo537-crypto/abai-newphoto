@@ -2132,7 +2132,7 @@ async function scenarioPro(run: string) {
                 const ls = (window as any).__abaiLayerState;
                 const good = waited < 150 && (ls?.punched ?? 0) > 0;
                 if (!good) ok = false;
-                lines.push(`${good ? '✓' : '✗'} 實機原生（放大 3 倍＋${label}）：${waited < 150 ? `${(waited / 10).toFixed(1)} 秒畫好` : '15 秒內沒畫好'}、原生接手 ${ls?.punched ?? 0} 格、收起 ${ls?.hides ?? '-'} 次（${ls?.hideWhy || ''}）、未就緒重畫 ${ls?.notReady ?? '-'} 次、光暈層 ${ls?.spatial || ls?.optics || '無'}`);
+                lines.push(`${good ? '✓' : '✗'} 實機原生（放大 3 倍＋${label}）：${waited < 150 ? `${(waited / 10).toFixed(1)} 秒畫好` : '15 秒內沒畫好'}、原生接手 ${ls?.punched ?? 0} 格、收起 ${ls?.hides ?? '-'} 次（${ls?.hideWhy || ''}）、未就緒重畫 ${ls?.notReady ?? '-'} 次、網頁當場算 ${JSON.stringify((window as any).__abaiEagerWhy ?? {})}、光暈層 ${ls?.spatial || ls?.optics || '無'}`);
                 note(`原生照片層 ${lines[lines.length - 1]}`);
               }
               await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true, null); await sleep(800);

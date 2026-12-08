@@ -591,5 +591,16 @@ export function photoCellWillTake(canvas: HTMLCanvasElement, photo: RegionPhoto)
   return cubeFor(op ? op.colour : photo.fx as PhotoFx, lastCube.has(path)) !== null;
 }
 (globalThis as { __abaiPhotoCellWillTake?: typeof photoCellWillTake }).__abaiPhotoCellWillTake = photoCellWillTake;
+/** 專業測試：原生為什麼不收這一格（網頁當場算特效的原因） */
+(globalThis as any).__abaiPhotoCellWillTakeWhy = (canvas: HTMLCanvasElement, photo: RegionPhoto): string => {
+  const path = cellPath(photo);
+  if (!path) return '沒路徑';
+  if (exportSink) return '存檔中';
+  if (!sink) return '沒sink'; if (sink.canvas !== canvas) return '別張畫布'; if (!sink.punch) return '未就緒';
+  if (sink.known && !sink.known.has(path)) return '原生沒畫過';
+  const op = !globalFx ? splitPhotoOptics(photo.fx as PhotoFx) : null;
+  const c = cubeFor(op ? op.colour : photo.fx as PhotoFx, lastCube.has(path));
+  return c === null ? `色表null(op=${!!op})` : '會收';
+};
 /** 這張畫布現在由原生照片層接手照片（場景就不能貼「含照片的預存圖塊」，不然會蓋掉原生畫的照片） */
 (globalThis as { __abaiPhotoLayerOn?: (c: HTMLCanvasElement) => boolean }).__abaiPhotoLayerOn = (c: HTMLCanvasElement) => (!!sink && sink.canvas === c) || (!!exportSink && exportSink.canvas === c);
