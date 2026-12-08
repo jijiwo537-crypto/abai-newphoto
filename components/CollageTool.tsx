@@ -6309,6 +6309,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const spatialWorkKey = useRef('');
   /** 合成模式（原生自己合成照片進工作複本）不能用時永久改回整張 */
   const hybridBroken = useRef(false);
+  const hybridPartsRef = useRef<Record<string, unknown> | null>(null);
   let spatialWorkFail = '';
   const nativeSpatialWorking = (colour: PhotoFx | null, hybrid = false): { w: number; h: number; data: Uint8ClampedArray } | null => {
     if (!imageState) { spatialWorkFail = '沒有底圖'; return null; }
@@ -6757,7 +6758,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         const holdWork = '';
         spatialWorkKey.current = holdWork || freshWork;
         /* 合成模式的鍵：不含照片自己的調節（照片由原生合成，網頁這層只有照片以外的部分） */
-        const hybridWork = hashKey(globalSceneKey({ ...region, photos: region.photos.map(p => ({ ...p, fx: undefined })) } as typeof region, imageTransform) + '|' + JSON.stringify(colourPart) + '|' + lutRevision);
+        const hybridRegion = { ...region, photos: region.photos.map(p => ({ ...p, fx: undefined })) } as typeof region;
+        const hybridWork = hashKey(globalSceneKey(hybridRegion, imageTransform) + '|' + JSON.stringify(colourPart) + '|' + lutRevision);
+        /* 給專業測試：合成模式的鍵變了是哪一欄在變（12/8：拖「全部照片」時 18 格換了 14 次） */
+        { const parts: Record<string, unknown> = { ...hybridRegion, photos: undefined, transform: imageTransform, colour: colourPart, lut: lutRevision, mask: maskScaleValue.current };
+          hybridRegion.photos.forEach((p, i) => { for (const [k, v] of Object.entries(p)) parts[`photo${i}.${k}`] = v; });
+          const prev = hybridPartsRef.current, changed: string[] = [];
+          if (prev) for (const k of new Set([...Object.keys(parts), ...Object.keys(prev)])) if (JSON.stringify(parts[k], compactSceneValue) !== JSON.stringify(prev[k], compactSceneValue)) changed.push(k);
+          if (changed.length) { const g = globalThis as any; g.__abaiHybridWhy = g.__abaiHybridWhy || {}; for (const k of changed.slice(0, 3)) g.__abaiHybridWhy[k] = (g.__abaiHybridWhy[k] || 0) + 1; }
+          hybridPartsRef.current = parts; }
         layerSpatial = {
           hybrid: !hybridBroken.current, hybridWork,
           work: spatialWorkKey.current,
