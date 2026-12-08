@@ -149,10 +149,10 @@ export function nativeCollageLayerWanted(): boolean {
 
 /** 畫照片格子時的接收者：paintPhotoRegion 對這張畫布畫照片前先問它，收下就只挖空 */
 /** punch＝原生已經接手（挖空、不畫照片）；false＝原生還沒畫出第一格，照片網頁照畫，只記下格子先交給原生畫 */
-type Sink = { canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean };
+type Sink = { canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean; web?: Map<string, string> };
 let sink: Sink | null = null;
 /** 給專業測試看的狀態：收到幾格、幾格沒有原生路徑、挖空幾格、送幾次、原生畫好第幾版 */
-const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, workSent: 0, workWhy: '', stale: 0, recolour: 0, spatialRect: '' };
+const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, workSent: 0, workWhy: '', stale: 0, recolour: 0, recolourWeb: 0, spatialRect: '' };
 (globalThis as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
 const geoed = (photo: RegionPhoto) => {
@@ -378,6 +378,7 @@ export class NativeCollageLayer {
   end(canvas: HTMLCanvasElement) {
     const s = sink; sink = null;
     if (!s || s.canvas !== canvas || !this.api) return;
+    this.lastWeb = s.web ?? null; this.paintGlobal = JSON.stringify(globalFx ?? null);
     const t0 = performance.now();
     this.send(canvas, s.cells);
     (((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).layerSend ||= []).push(performance.now() - t0);
@@ -462,6 +463,9 @@ export class NativeCollageLayer {
   /** 12/8 重新設計（場景／參數分開）：拖照片調節時只有照片顏色在變，網頁那層（照片挖空）完全沒變 ——
       不重畫網頁，只把上一格送過的格子換上新色表再送一次（頂尖 App 的做法：手勢中只傳參數）。
       有任何一格接不了（照片自己有特效、同一張照片用兩次、色表還沒好又沒有上一格）就回 false，呼叫端照舊整張重畫 */
+  /** 上一次正式畫時網頁自己畫的照片（鍵 → 當時的調整）、當時的整體顏色 */
+  private lastWeb: Map<string, string> | null = null;
+  private paintGlobal = 'null';
   private lastRecolour: { region: { photos: RegionPhoto[] }; global: { colour: PhotoFx | null; spatial: Record<string, number> | null } } | null = null;
   recolour(region: { photos: RegionPhoto[] }, global: { colour: PhotoFx | null; spatial: Record<string, number> | null }): boolean {
     if (!this.shown || !this.ready || !this.last || !this.api) return false;
@@ -470,6 +474,11 @@ export class NativeCollageLayer {
     if (JSON.stringify(sp?.fx ?? null) !== JSON.stringify(global.spatial ?? null)) return false;
     if (sp && !(sp.hybrid && sp.hybridWork && this.sentWork === sp.hybridWork + '|h')) return false;
     if (this.last.cells.some(c => c.seam)) return false;
+    /* 網頁自己畫的照片：它的調整（或整體顏色）變了就得重畫網頁 */
+    if (this.lastWeb?.size) {
+      if (JSON.stringify(global.colour ?? null) !== this.paintGlobal) { diag.recolourWeb++; return false; }
+      for (const p of region.photos) { const k = p.origSrc || p.src; if (k && this.lastWeb.has(k) && this.lastWeb.get(k) !== JSON.stringify(p.fx ?? null)) { diag.recolourWeb++; return false; } }
+    }
     const bySrc = new Map<string, RegionPhoto>();
     for (const p of region.photos) { const k = p.origSrc || p.src; if (!k) continue; if (bySrc.has(k)) return false; bySrc.set(k, p); }
     const prevGlobal = globalFx;
@@ -513,7 +522,14 @@ export class NativeCollageLayer {
   }
 }
 
-(globalThis as { __abaiPhotoCellSink?: typeof takePhotoCell }).__abaiPhotoCellSink = takePhotoCell;
+/* 12/8：原生沒收、網頁自己畫的照片記下來（連同當時的調整）。拖滑桿只換原生色表時，改到的若是網頁自己畫的那張就不能走快路
+   （實機抓到：沒放大時那張照片由網頁畫，快路沒重畫網頁 → 按著時顏色沒變） */
+const takePhotoCellNoted: typeof takePhotoCell = (ctx, photo, crop, dx, dy, dw, dh, clip) => {
+  const ok = takePhotoCell(ctx, photo, crop, dx, dy, dw, dh, clip);
+  if (!ok && !exportSink && sink && sink.canvas === ctx.canvas) (sink.web ||= new Map()).set(photo.origSrc || photo.src, JSON.stringify(photo.fx ?? null));
+  return ok;
+};
+(globalThis as { __abaiPhotoCellSink?: typeof takePhotoCell }).__abaiPhotoCellSink = takePhotoCellNoted;
 /** 12/8：照片調節要不要先算 —— 這一格會被原生收下（挖空、原生從原圖套色表畫）就不用。
     只是預告：真的收不收還是 takePhotoCell 決定，沒收時呼叫端當場補算（見 collageScene 的 lazyImg） */
 export function photoCellWillTake(canvas: HTMLCanvasElement, photo: RegionPhoto): boolean {

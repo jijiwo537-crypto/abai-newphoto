@@ -1382,6 +1382,8 @@ async function scenarioPro(run: string) {
         const pinchNat = await nativePlugin<{ timing(): Promise<{ cpu: number[]; gpu: number[] }> }>('NativeCollageLayer').catch(() => null);
         try { await pinchNat?.timing(); } catch { /* 舊版沒有 */ }
         (window as any).__abaiPinchQA = true; (window as any).__abaiPinchPaint = []; (window as any).__abaiPinchCam = 0; (window as any).__abaiPinchIdle = 0;
+        /* 12/8 暫時對照（下一版拿掉）：「全部照片＋柔光」這項關掉捏合只動鏡頭，看柔光捏合的按著 vs 放手差異是不是原本就有 */
+        const camOff = !!view.all && !!view.effect; if (camOff) { try { localStorage.setItem('abaiPinchCamera', '0'); } catch { /* 無痕 */ } lines.push('（對照：這項關掉捏合只動鏡頭）'); }
         await quiet(true);
         pe('pointerdown', 21, x - d0, y); await raf(); pe('pointerdown', 22, x + d0, y); await raf();
         const pf: number[] = []; let pl = await raf();
@@ -1422,6 +1424,7 @@ async function scenarioPro(run: string) {
           pe('pointerup', 22, x + pd - 60, y - 60); pe('pointerup', 21, x - pd - 60, y - 60); await sleep(2500);
           if (g2 && await heldGrab(`${panKey}-settled`, st, true)) { heldRuns++; if (!await heldDiff('兩指平移', panKey, lines)) allOk = heldOk = false; }
         }
+        if (camOff) { try { localStorage.removeItem('abaiPinchCamera'); } catch { /* 無痕 */ } }
         r = st.getBoundingClientRect();
       }
       if (!view?.all) { await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3); await sleep(1200); }
@@ -1502,7 +1505,7 @@ async function scenarioPro(run: string) {
         { const dg = (window as any).__abaiLayerState, rc = (dg?.recolour ?? 0) - (lst0.recolour ?? 0), ldn = ((q.layerDraw || []) as number[]).length - ld0;
           if (rc > 0) { const okRc = ldn <= 6; if (!okRc) allOk = false; const rcT = (((q as any).recolour || []) as number[]).slice(-rc);
             lines.push(`${okRc ? '✓' : '✗'} ${name}：只換色表 ${rc} 格（網頁不重畫；每格 中位 ${med(rcT)}／最慢 ${rcT.length ? Math.max(...rcT).toFixed(0) : '-'}ms）、網頁還是畫了 ${ldn} 次`); }
-          else if (dg?.ready) lines.push(`（${name}：沒走「只換色表」快路，網頁畫 ${ldn} 次）`); }
+          else if (dg?.ready) lines.push(`（${name}：沒走「只換色表」快路，網頁畫 ${ldn} 次${(dg.recolourWeb ?? 0) - (lst0.recolourWeb ?? 0) ? `；改到網頁自己畫的照片 ${(dg.recolourWeb ?? 0) - (lst0.recolourWeb ?? 0)} 次` : ''}）`); }
         /* 12/8：每格時間拆解 —— 輸入事件當下處理多久、整個拼圖畫面重新整理幾次／每次多久（剩下的才是畫和瀏覽器自己） */
         { const rd = ((window as any).__abaiCollageRender as number[]).slice(rd0);
           lines.push(`（${name}：每格拆解 輸入處理 中位 ${(fl.handlerMed ?? 0).toFixed(1)}／最慢 ${(fl.handlerMax ?? 0).toFixed(0)}ms；整個畫面重新整理 ${rd.length} 次 中位 ${med(rd)}／最慢 ${rd.length ? Math.max(...rd).toFixed(0) : '-'}ms）`); }
