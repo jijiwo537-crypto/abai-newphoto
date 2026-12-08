@@ -155,7 +155,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     private func buildLevel(_ path: String, _ d: (side: Int, image: CIImage), _ level: Int, _ buffer: MTLCommandBuffer) -> CIImage? {
         let e = d.image.extent, scale = pow(0.5.squareRoot(), Double(level))
         let w = Int((e.width * scale).rounded(.down)), h = Int((e.height * scale).rounded(.down))
-        guard w >= 1, h >= 1, let dev = device else { return nil }
+        guard w >= 1, h >= 1, let dev = device, let flip = levelFlipped() else { return nil }
         let bytes = w * h * 4
         let others = levels.filter { $0.key != path }.reduce(0) { $0 + $1.value.bytes }
         guard others + bytes <= 200 << 20 else { return nil }   // 上限 200MB：超過就照舊每格 Lanczos
@@ -169,7 +169,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         dest.colorSpace = ABAIImageCore.displayP3
         do { _ = try ciContext.startTask(toRender: img, to: dest) } catch { return nil }
         /* 畫進貼圖再包回 CIImage 會不會上下顛倒：第一次實際畫一張 1×2 的小圖確認（不靠猜，見 levelFlipped） */
-        guard let flip = levelFlipped(), let wrapped = CIImage(mtlTexture: tex, options: [.colorSpace: ABAIImageCore.displayP3]) else { return nil }
+        guard let wrapped = CIImage(mtlTexture: tex, options: [.colorSpace: ABAIImageCore.displayP3]) else { return nil }
         let out = flip ? wrapped.transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(h))) : wrapped
         levels[path] = (d.side, level, bytes, out)
         Self.timingLock.lock(); Self.levelMade += 1; Self.timingLock.unlock()
@@ -182,7 +182,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         if let p = Self.flipProbe { return p }
         var result: Bool? = nil
         defer { Self.flipProbe = .some(result) }
-        guard let dev = device, let cb = commandQueue.makeCommandBuffer() else { return nil }
+        /* 12/8 實機卡死：在畫面那條指令佇列上等，前面排著這一格還沒送出的指令 → 互等。改用自己一條佇列，而且在這一格畫任何東西之前就測 */
+        guard let dev = device, let q = dev.makeCommandQueue(), let cb = q.makeCommandBuffer() else { return nil }
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 2, mipmapped: false)
         desc.usage = [.shaderRead, .shaderWrite, .renderTarget]; desc.storageMode = .private
         guard let tex = dev.makeTexture(descriptor: desc) else { return nil }
