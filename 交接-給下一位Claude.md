@@ -485,3 +485,12 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
   用 python 依函式庫彙整）抓到主執行緒 80% 在 UIKit→CoreGraphics→ImageIO→vImage。12/8 白屏監看加上之後的流暢度數字（尤其「中位 50ms」）都被它拖累。
   已改 0.1 秒一次、量流暢度時暫停（QAPlugin.whitePause；nativeQA 的 dragSlider／捏合／版面滑桿會呼叫）。QA_RULES_VERSION 16→17。
 - 新量測：原生 timing() 多回 `mainGaps`（App 主執行緒 CADisplayLink 間隔）、`drawableWait`；測試行會印「App 主執行緒每格間隔」。
+- **12/8 晚 更正與新發現**：
+  - 上面②說的「每次 render 後補回鏡頭的 useLayoutEffect（liveCamRef）」**已拿掉**：二分法實機證實它會讓網頁程序當機（WebKit 終止原因 3）。
+    現在中途重新整理就讓畫框回到正式狀態（`[viewT, baseCss]` 效果會清掉捏合計時器與 transform）。
+  - 柔光捏合「按著 vs 放手」差 2.0/3.67：原因是視窗位置在 `begin()` 之後才設。改成 `layerSpatial.rect` 用 getter、送出時才 `mainWindowMap(targetCanvas)`，已驗證 ✅。
+  - 單張不放大拖調節按著 vs 放手差 1.83：網頁疊層（regionColour／regionSpatial／globalOverlay）蓋在原生照片上。`recolourNative` 改成疊層顯示時不走只換色表。
+  - 原生 `timing()` 再多回 `cpuLevel`（金字塔選階）、`cpuTask`（Core Image startTask），捏合測試行會印「原生 CPU 拆解」，用來找捏合 p90 26–31ms 的原因。
+  - **三種網頁程序閃退不是今天造成的**：今天改動前的 c389bc3c 跑同一組（放大後拖單張沒有整體設定、nativeCollageLayer、連按柔光），
+    一樣三次都在網頁 WebGL 特效（選照片預熱、柔光首次、光學特效 leak）時被關，GPU 貼圖 62–241MB。這是原本就有的網頁端問題，要另外處理
+    （方向：特效改原生 Metal，或限制同時存在的 WebGL 環境與貼圖）。
