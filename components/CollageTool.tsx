@@ -7663,7 +7663,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       frame.style.transformOrigin='50% 50%';frame.style.transform=Math.abs(ratio-1)<1e-4?'':`scale(${ratio})`;
       L!.track();
       if(pinchIdleRef.current)clearTimeout(pinchIdleRef.current);
-      pinchIdleRef.current=window.setTimeout(()=>{pinchIdleRef.current=0;if(viewPinchRef.current||performance.now()<wheelUntilRef.current)liveViewPaintRef.current?.(viewTRef.current,true);},90);
+      pinchIdleRef.current=window.setTimeout(()=>{pinchIdleRef.current=0;if(viewPinchRef.current||performance.now()<wheelUntilRef.current){const g=globalThis as any;if(g.__abaiPinchQA!==undefined)g.__abaiPinchIdle=(g.__abaiPinchIdle||0)+1;liveViewPaintRef.current?.(viewTRef.current,true);}},90);
       const g=globalThis as any;if(g.__abaiPinchQA)g.__abaiPinchCam=(g.__abaiPinchCam||0)+1;
       return;
     }

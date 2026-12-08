@@ -152,7 +152,7 @@ export function nativeCollageLayerWanted(): boolean {
 type Sink = { canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean };
 let sink: Sink | null = null;
 /** 給專業測試看的狀態：收到幾格、幾格沒有原生路徑、挖空幾格、送幾次、原生畫好第幾版 */
-const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, workSent: 0, workWhy: '', stale: 0, recolour: 0 };
+const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, workSent: 0, workWhy: '', stale: 0, recolour: 0, spatialRect: '' };
 (globalThis as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
 const geoed = (photo: RegionPhoto) => {
@@ -417,6 +417,7 @@ export class NativeCollageLayer {
         }
       }
       this.spatialSent = true; diag.spatial = sp.work.length + ':' + spatial.fxKey.slice(0, 60);
+      diag.spatialRect = [spatial.l, spatial.t, spatial.r, spatial.b].map(v => v.toFixed(1)).join(',') + (hybrid ? ' h' : '');
     } else if (this.spatialSent) { spatialOff = true; this.spatialSent = false; diag.spatial = ''; }
     /* 預覽框（12/7 放大時頂端露出預覽）：拼圖畫面本身與外層會裁切的容器交集，原生照片只畫在這裡面 */
     let vl = rect.left, vt = rect.top, vr = rect.right, vb = rect.bottom;

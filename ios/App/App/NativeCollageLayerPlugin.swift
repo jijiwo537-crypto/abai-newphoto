@@ -317,13 +317,18 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     static var composes = 0, composeSkips = 0
     /// 12/8 金字塔：每格用了現成那一階幾次、退回每格 Lanczos 幾次、背景做了幾階
     static var levelHits = 0, levelMiss = 0, levelMade = 0
+    static var drawableWait: [Double] = []
     static let timingLock = NSLock()
     func draw(in view: MTKView) {
         ABAIStage.value = "原生照片層 draw：開始"
         defer { ABAIStage.value = "原生照片層 draw：結束" }
         let drawStart = CACurrentMediaTime()
         let ds = drawableSize
+        /* 12/8 專業測試：拿畫面緩衝要等多久（拿不到會卡住主執行緒，App 整個畫面跟著掉格） */
+        let waitStart = CACurrentMediaTime()
         guard ds.width > 0, ds.height > 0, let drawable = currentDrawable, let buffer = commandQueue.makeCommandBuffer() else { return }
+        let waited = (CACurrentMediaTime() - waitStart) * 1000
+        Self.timingLock.lock(); if Self.drawableWait.count < 600 { Self.drawableWait.append(waited) }; Self.timingLock.unlock()
         let k = contentScaleFactor
         var out = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: CGRect(origin: .zero, size: ds))
         for bk in backs {
@@ -485,9 +490,12 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let cs = ABAICollageLayerView.composes, sk = ABAICollageLayerView.composeSkips; ABAICollageLayerView.composes = 0; ABAICollageLayerView.composeSkips = 0
         let lh = ABAICollageLayerView.levelHits, lm = ABAICollageLayerView.levelMiss, lmade = ABAICollageLayerView.levelMade
         ABAICollageLayerView.levelHits = 0; ABAICollageLayerView.levelMiss = 0; ABAICollageLayerView.levelMade = 0
+        let dw = ABAICollageLayerView.drawableWait; ABAICollageLayerView.drawableWait = []
         ABAICollageLayerView.timingLock.unlock()
+        /* App 主執行緒每格間隔（專業測試第一次問時才開始量）：看掉格是不是原生主執行緒被卡住 */
+        let gaps = MainGapProbe.shared.take()
         let flip: String = ABAICollageLayerView.flipProbe.map { $0.map { $0 ? "顛倒（已翻回）" : "沒顛倒" } ?? "看不出來（不用金字塔）" } ?? "還沒測"
-        call.resolve(["cpu": t.cpu, "gpu": t.gpu, "composes": cs, "skips": sk, "levelHits": lh, "levelMiss": lm, "levelMade": lmade, "levelFlip": flip])
+        call.resolve(["drawableWait": dw, "mainGaps": gaps, "cpu": t.cpu, "gpu": t.gpu, "composes": cs, "skips": sk, "levelHits": lh, "levelMiss": lm, "levelMade": lmade, "levelFlip": flip])
     }
     @objc func available(_ call: CAPPluginCall) { call.resolve(["available": MTLCreateSystemDefaultDevice() != nil]) }
 
@@ -653,4 +661,25 @@ private final class Atomic {
     private let lock = NSLock(); private var on = false
     func set() { lock.lock(); on = true; lock.unlock() }
     var isSet: Bool { lock.lock(); defer { lock.unlock() }; return on }
+}
+
+/// 12/8 專業測試用：App 主執行緒的畫面更新間隔（CADisplayLink）。只有專業測試呼叫 timing() 才會開始量
+final class MainGapProbe: NSObject {
+    static let shared = MainGapProbe()
+    private var link: CADisplayLink?
+    private var last: CFTimeInterval = 0
+    private var gaps: [Double] = []
+    func take() -> [Double] {
+        if !Thread.isMainThread { return DispatchQueue.main.sync { take() } }
+        if link == nil {
+            let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
+            l.add(to: .main, forMode: .common); link = l
+        }
+        let g = gaps; gaps = []; last = 0
+        return g
+    }
+    @objc private func tick(_ l: CADisplayLink) {
+        if last > 0, gaps.count < 1200 { gaps.append((l.timestamp - last) * 1000) }
+        last = l.timestamp
+    }
 }
