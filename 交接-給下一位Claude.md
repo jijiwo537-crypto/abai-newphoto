@@ -464,6 +464,9 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 單張拖動每格 63ms → 約 27ms：①網頁不再白算會被原生挖空的照片調節（collageScene 的 lazyImg＋nativeCollageLayer.photoCellWillTake；沒被收才當場算）
   ②原生合成工作複本時，縮小後的照片留著重用（workScaled）③拖動中色表交給背景執行緒烤（photoFx.bakePhotoFxLutAsync，Chromium 比過逐位元一樣），還沒好先沿用這張照片上一格的色表，烤好併到下一格重畫。
 - 捏合：原生每格 Lanczos 從大張縮（CPU 18＋GPU 20ms）→ 縮圖金字塔（√2 一階，GPU 上做一次留在 GPU；捏合中沿用、放大時多做大一階；上限 200MB）。中位 24→16～17ms，p90 還有 30～50ms。
+- 實機卡死（12/8 下午，原生主執行緒整整 5 分鐘沒反應）：金字塔那一階畫在「這一格還沒送出的指令單」上 → Core Image 讀那張貼圖時等它 → 互等。
+  改成那一階用自己的指令單、畫完立刻 commit（同一條佇列照順序執行）後就沒再卡。QAPlugin 加了主執行緒卡住偵測（>3 秒記「最後在：」ABAIStage）。
+- 9c48615a 實測：放大＋整體柔光拖「全部照片」✓ 中位 17ms；拖單張 ✗ 中位 29ms（原生 GPU 每次 10ms＋背景重算光暈）；捏合 ✗ 中位 17～19ms、p90 約 40ms（原生 GPU 17～20ms，沒有柔光時只要 4ms → 光暈層那段是瓶頸）。
 - 金字塔方向：CIRenderDestination 畫進貼圖再 CIImage(mtlTexture:) 包回來「沒顛倒」（實測）。第一次用時在 GPU 上實測的程式會讓主執行緒卡死（測試整項 5 分鐘沒反應），已拿掉、固定不翻；方向由 nativeCollageLayer 每次驗證。
 - 原生模式下 nativeCollageLayer 整項已通過（12 組網頁 vs 原生平均差 0～0.9），之前「網頁程序被關」這次沒發生。
 - 測試新增：每格拆解（輸入處理、整個畫面重新整理、捏合時網頁含排版、原生 CPU／GPU、金字塔命中、背景烤色表、沿用上一格次數）。
