@@ -3,7 +3,7 @@ import {blurAlpha} from './alphaBoxBlur';
 import {highlightHistogram,selectHighlights} from './highlightSelection';
 import {composeFxScene,disposeFxScene,invalidateFxSurface,type FxScene} from './glEffects';
 import {uniformLocation} from './uniformLocation';
-import {surfaceGl,type GpuImage} from './fxSurfaceGl';
+import {surfaceGl,releaseSharedGl,type GpuImage} from './fxSurfaceGl';
 import {GpuHighlightHistogram} from './gpuHighlightHistogram';
 
 /**
@@ -521,7 +521,6 @@ export class HalationLayer {
       /* 12/8 晚：這張畫布同時是「結果畫布」，拼圖可能還拿它來畫（objFxCache、下一格合成）。在 iOS WebKit 上畫一張
          被 loseContext() 丟掉環境的 WebGL 畫布會讓網頁程序當機（實機：柔光→濾鏡、連按柔光、柔光首次後都在這裡掛）。
          貼圖、程式上面都刪了，畫布縮成 1×1 已經放掉大塊記憶體；環境本身交給回收。測試開關 abaiLoseCtx='1' 恢復舊做法 */
-      let lose=false;try{lose=localStorage.getItem('abaiLoseCtx')==='1';}catch{/* 無痕 */}
-      if(lose)gl?.getExtension('WEBGL_lose_context')?.loseContext();
+      releaseSharedGl(gl);
       this.canvas.width=this.canvas.height=1;}this.sample.width=this.sample.height=1;this.alpha=this.blurred=this.scratch=new Uint8ClampedArray(0);this.softSource=undefined;this.key='';this.haloMaskKey='';this.haloPhotoKey='';}
 }
