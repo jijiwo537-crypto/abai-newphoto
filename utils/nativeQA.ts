@@ -1857,6 +1857,11 @@ async function scenarioPro(run: string) {
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋單張漏光', withOwn({ leakOpacity: 60, leakAngle: 45, leakHue: 15 })]);
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋單張 VHS', withOwn({ fxVhs: 60, brightness: 10 })]);
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋單張低保真', withOwn({ fxLowfi: 50 })]);
+        /* 12/8 ③：無縫＋單張特效也交給原生存（先套照片特效再加權進無縫） */
+        (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋單張 VHS＋無縫', async () => {
+          await withOwn({ fxVhs: 60 })();
+          try { localStorage.setItem('abaiNativeCollageSeam', '1'); } catch { /* 無痕 */ }
+          await seamless(); await sleep(2000); }]);
         /* 12/8 實機：4800 萬像素那幾組的網頁對照存檔會留下約 400MB 解碼照片，接著跑 1200 萬像素的單張特效組時網頁程序被關
            → 單張特效那幾組（1200 萬像素）排最前面先跑 */
         cases.sort((x, y) => Number(y[0].includes('單張')) - Number(x[0].includes('單張')));

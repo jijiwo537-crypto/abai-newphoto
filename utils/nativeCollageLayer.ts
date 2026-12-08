@@ -258,9 +258,8 @@ export function takeSeamRegion(ctx: CanvasRenderingContext2D, region: PhotoRegio
     const photo = base.photos[i], path = cellPath(photo);
     const no = (why: string) => { if (ex && ex.refused.length < 8) ex.refused.push(why); return false; };
     if (!path || !photo.width || !photo.height) { diag.noPath++; return no('無縫：沒有原生路徑'); }
-    /* 12/8：預覽時單張特效＋無縫也交給原生（原生把特效後的照片加權進無縫）；存檔那條還沒接，照舊網頁存 */
+    /* 12/8：單張特效＋無縫也交給原生（預覽與存檔都先套照片特效、再加權進無縫，跟網頁一樣） */
     const op = !globalFx ? splitPhotoOptics(photo.fx as PhotoFx) : null;
-    if (op && ex) return no('無縫：照片有特效');
     const cube = cubeFor(op ? op.colour : photo.fx as PhotoFx);
     if (cube === null) { diag.cubeNull++; return no('無縫：濾鏡還沒好'); }
     const g = seamGeometry(rects, i, w, h, base.seamlessAmount || 0);
