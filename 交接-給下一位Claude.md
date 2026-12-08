@@ -521,3 +521,8 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
        離開時全部 removeAttribute('src')；換更清楚版本時原生做的舊圖不立刻放（復原紀錄還拿著），記在 `retired`、離開時放。
     ② GridLayoutTool 的 previewImgCache（卡片縮圖底圖，previewSrc 沒副本時給原圖）也被拼圖用，但只在跨頁拼圖卸載時清 → 匯出 releaseGridPreviewCaches，拼圖卸載也呼叫（兩個工具在 App.tsx 互斥）。
     對照壓縮後位置：`npx vite build --sourcemap` 後用 node_modules/source-map-js 的 SourceMapConsumer 查（同一個 commit 的 chunk 雜湊跟手機上一樣）。
+- **12/8 深夜 優先順序修正（使用者質問「是不是執著在不合理的地方」後）**：
+  網頁記憶體追查只做到「找出 nativeCollageLayer 卡住原因＋3 項不閃退」就停，不再逐一追網頁漏洞。
+  主力回到全原生：先把「編輯中的拼圖」整體特效／柔光／光學特效改原生（網頁 WebGL 特效是記憶體高峰的主要來源），
+  再做單張調整 GPU 即時、邊框遮罩旋轉原生、疊加層與手勢原生、120Hz（驗收標準每格 8.3ms，不是 17ms）、16 位元、記憶體預算總管。
+  回報進度一律用完整總表（含全原生 A～G 與 12/8 ①～④），不能只列當天的事。
