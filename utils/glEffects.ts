@@ -888,7 +888,7 @@ export function disposeFxSurface(canvas:HTMLCanvasElement){
  if(c.plainTex)gl.deleteTexture(c.plainTex);
  if(pool){gl.deleteTexture(pool.src);pool.texs.forEach(t=>gl.deleteTexture(t));if(pool.aux)gl.deleteTexture(pool.aux);if(pool.narrow)gl.deleteTexture(pool.narrow);if(pool.spillSeed)gl.deleteTexture(pool.spillSeed);gl.deleteFramebuffer(pool.fb);}
   c.progs.forEach(p=>gl.deleteProgram(p));gl.deleteBuffer(c.quad);surfaces.delete(canvas);c.canvas.remove();c.canvas.width=c.canvas.height=canvas.width=canvas.height=1;
- // 明確釋放過的畫布絕不重用。12/8 晚：context 不再主動 loseContext（見 releaseSharedGl：結果畫布可能還被拿去畫，iOS 會當機）
+ // 明確釋放過的畫布絕不重用。原生的 context 也一起放掉，不等手機 Safari 不確定什麼時候才跑的回收（實驗開關見 releaseSharedGl）
  releaseSharedGl(gl);
 }
 

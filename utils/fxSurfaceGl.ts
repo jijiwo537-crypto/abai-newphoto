@@ -25,12 +25,11 @@ export const isWebgl2 = (gl: WebGLRenderingContext | null | undefined): gl is We
  */
 export type GpuImage = { texture: WebGLTexture; w: number; h: number; dirty?: { x: number; y: number; w: number; h: number } };
 
-/** 12/8 晚：放掉一張「可能還被別人拿去畫」的特效畫布的 WebGL 環境。
- *  iOS WebKit 上畫（drawImage／上傳貼圖）一張被 loseContext() 丟掉環境的 WebGL 畫布會讓網頁程序當機
- *  （實機：連按柔光、柔光→濾鏡）。呼叫端已經刪掉貼圖、程式，畫布也縮成 1×1（大塊記憶體已放掉）；
- *  環境本身交給回收，不主動丟。測試開關 abaiLoseCtx='1' 恢復舊做法（立刻丟） */
+/** 放掉特效畫布的 WebGL 環境（立刻 loseContext，跟以前一樣）。
+ *  12/8 晚實驗：懷疑「畫一張被丟掉環境的畫布」讓 iOS 網頁程序當機，改成不丟 —— 實機兩次一過一當，沒有證據有幫助，
+ *  而且環境會變多，所以預設維持立刻丟。測試開關 abaiLoseCtx='0' 改成不丟（之後要再驗可以用） */
 export function releaseSharedGl(gl: WebGLRenderingContext | null | undefined) {
-  let lose = false;
-  try { lose = localStorage.getItem('abaiLoseCtx') === '1'; } catch { /* 無痕 */ }
-  if (lose) gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  let keep = false;
+  try { keep = localStorage.getItem('abaiLoseCtx') === '0'; } catch { /* 無痕 */ }
+  if (!keep) gl?.getExtension('WEBGL_lose_context')?.loseContext();
 }
