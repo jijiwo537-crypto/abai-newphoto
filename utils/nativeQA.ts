@@ -1383,7 +1383,7 @@ async function scenarioPro(run: string) {
         try { await pinchNat?.timing(); } catch { /* 舊版沒有 */ }
         (window as any).__abaiPinchQA = true; (window as any).__abaiPinchPaint = []; (window as any).__abaiPinchCam = 0; (window as any).__abaiPinchIdle = 0;
         /* 12/8 暫時對照（下一版拿掉）：「全部照片＋柔光」這項關掉捏合只動鏡頭，看柔光捏合的按著 vs 放手差異是不是原本就有 */
-        const camOff = !view.all && !view.effect && !withGlobal; if (camOff) { try { localStorage.setItem('abaiPinchCamera', '0'); } catch { /* 無痕 */ } lines.push('（對照：這項關掉捏合只動鏡頭，查網頁程序當機）'); }
+        const camOff = !view.all && !view.effect && !withGlobal; if (camOff) { try { localStorage.setItem('abaiPinchCamRestore', '0'); } catch { /* 無痕 */ } lines.push('（對照：這項鏡頭模式開著、只關掉「React 重新整理後補回鏡頭」，查網頁程序當機）'); }
         await quiet(true);
         pe('pointerdown', 21, x - d0, y); await raf(); pe('pointerdown', 22, x + d0, y); await raf();
         const pf: number[] = []; let pl = await raf();
@@ -1424,7 +1424,7 @@ async function scenarioPro(run: string) {
           pe('pointerup', 22, x + pd - 60, y - 60); pe('pointerup', 21, x - pd - 60, y - 60); await sleep(2500);
           if (g2 && await heldGrab(`${panKey}-settled`, st, true)) { heldRuns++; if (!await heldDiff('兩指平移', panKey, lines)) allOk = heldOk = false; }
         }
-        if (camOff) { try { localStorage.removeItem('abaiPinchCamera'); } catch { /* 無痕 */ } }
+        if (camOff) { try { localStorage.removeItem('abaiPinchCamRestore'); } catch { /* 無痕 */ } }
         r = st.getBoundingClientRect();
       }
       if (!view?.all) { await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3); await sleep(1200); }

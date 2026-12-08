@@ -7692,6 +7692,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   useLayoutEffect(()=>{
     const n=liveCamRef.current, frame=motionFrameRef.current;
     if(!n||!frame||!baseCss||!(viewPinchRef.current||performance.now()<wheelUntilRef.current))return;
+    try{if(localStorage.getItem('abaiPinchCamRestore')==='0')return;}catch{/* 無痕 */}
     const parent=frame.parentElement;
     if(parent){parent.style.transition='none';parent.style.transform=`translate(${n.tx}px, ${n.ty}px)`;}
     frame.style.transition='none';
