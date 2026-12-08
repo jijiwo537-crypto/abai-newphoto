@@ -196,7 +196,10 @@ function heapSweep() {
     const im = imgs[i].deref(); if (!im) { imgs.splice(i, 1); continue; }
     if (!im.complete || !im.naturalWidth) continue;
     const b = im.naturalWidth * im.naturalHeight * 4; if (b < BIG) continue;
-    t.img += b; n.img++; const k = `img@${(im as any).__qaImg}`; by.set(k, (by.get(k) || 0) + b);
+    /* 堆疊只看得到 React 自己（JSX 的 <img src>）時看不出是哪個元件：補上元素自己的線索（alt、樣式第一個、父層、在不在畫面上、尺寸） */
+    const site = String((im as any).__qaImg || '');
+    const desc = /^(client|react|index)-/.test(site) || !site.includes('←') ? `［${im.alt || ''}.${(im.className || '').split(' ')[0]}＜${(im.parentElement?.className || im.parentElement?.tagName || '').toString().split(' ')[0]}＞${im.isConnected ? '畫面上' : '不在畫面'} ${im.naturalWidth}×${im.naturalHeight} ${(im.currentSrc || im.src).slice(0, 24)}］` : '';
+    t.img += b; n.img++; const k = `img@${site}${desc}`; by.set(k, (by.get(k) || 0) + b);
   }
   let wk = 0; const wn = new Map<string, number>();
   for (const [id, e] of workers) { if (!e.ref.deref()) { workers.delete(id); continue; } wk++; wn.set(e.at, (wn.get(e.at) || 0) + 1); }
