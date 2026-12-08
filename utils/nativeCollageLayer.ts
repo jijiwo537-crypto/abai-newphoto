@@ -48,7 +48,9 @@ const lutBakes = new Map<string, ReturnType<typeof bakePhotoFxLut>>();
 const PENDING = '\u0000pending';
 const lutAsync = new Set<string>();
 let asyncBroken = false;
-let bakeRepaint: (() => void) | null = null;
+let bakeRepaintFn: (() => void) | null = null, bakeRaf = 0;
+/* 烤好的色表併到下一格畫面才重畫（同一格好幾張照片烤好只畫一次，不會一格畫兩次，原生 GPU 不加倍） */
+const bakeRepaint = () => { if (bakeRaf) return; bakeRaf = requestAnimationFrame(() => { bakeRaf = 0; bakeRepaintFn?.(); }); };
 const lastCube = new Map<string, string | undefined>();
 function putLut(k: string, v: ReturnType<typeof bakePhotoFxLut>) { lutBakes.delete(k); lutBakes.set(k, v); while (lutBakes.size > 16) lutBakes.delete(lutBakes.keys().next().value as string); }
 function lutFor(fx: PhotoFx, N: number, allowAsync: boolean): ReturnType<typeof bakePhotoFxLut> | typeof PENDING {
@@ -59,10 +61,10 @@ function lutFor(fx: PhotoFx, N: number, allowAsync: boolean): ReturnType<typeof 
       lutAsync.add(k); const t0 = performance.now();
       void bakePhotoFxLutAsync(fx).then(r => {
         lutAsync.delete(k);
-        if (!r) { asyncBroken = true; bakeRepaint?.(); return; }   // 背景執行緒用不了：之後都在主執行緒烤
+        if (!r) { asyncBroken = true; bakeRepaint(); return; }   // 背景執行緒用不了：之後都在主執行緒烤
         putLut(k, r);
         (((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).layerBakeAsync ||= []).push(performance.now() - t0);
-        bakeRepaint?.();
+        bakeRepaint();
       });
     }
     return PENDING;
@@ -343,7 +345,7 @@ export class NativeCollageLayer {
   private spatialSent = false;
   begin(canvas: HTMLCanvasElement, eligible: boolean, global: PhotoFx | null = null, spatial: LayerSpatial | null = null) {
     sink = null;
-    bakeRepaint = this.onReady;
+    bakeRepaintFn = this.onReady;
     globalFx = global;
     this.spatial = eligible ? spatial : null;
     if (!eligible) { if (this.shown) void this.hide(); return; }
