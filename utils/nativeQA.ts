@@ -1371,7 +1371,7 @@ async function scenarioPro(run: string) {
         const pq = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }); const pld0 = (pq.layerDraw || []).length, prd0 = ((window as any).__abaiCollageRender ||= []).length;
         const pinchNat = await nativePlugin<{ timing(): Promise<{ cpu: number[]; gpu: number[] }> }>('NativeCollageLayer').catch(() => null);
         try { await pinchNat?.timing(); } catch { /* 舊版沒有 */ }
-        (window as any).__abaiPinchQA = true; (window as any).__abaiPinchPaint = [];
+        (window as any).__abaiPinchQA = true; (window as any).__abaiPinchPaint = []; (window as any).__abaiPinchCam = 0;
         pe('pointerdown', 21, x - d0, y); await raf(); pe('pointerdown', 22, x + d0, y); await raf();
         const pf: number[] = []; let pl = await raf();
         for (let i = 1; i <= 16; i++) { const d = d0 * (1 + (view.zoom - 1) * i / 16); pe('pointermove', 21, x - d, y); pe('pointermove', 22, x + d, y); const t = await raf(); pf.push(t - pl); pl = t; }
@@ -1384,6 +1384,10 @@ async function scenarioPro(run: string) {
           const pp = ((window as any).__abaiPinchPaint || []) as number[]; (window as any).__abaiPinchQA = false;
           let natLine = '';
           try { const t = await pinchNat?.timing() as any; if (t?.cpu.length) natLine = `；原生畫 ${t.cpu.length} 次 CPU 中位 ${md(t.cpu)}／最慢 ${mx(t.cpu)}ms、GPU 中位 ${md(t.gpu)}／最慢 ${mx(t.gpu)}ms${t.levelHits != null ? `；金字塔 用現成 ${t.levelHits}、退回 Lanczos ${t.levelMiss}、新做 ${t.levelMade} 階（方向 ${t.levelFlip ?? '-'}）` : ''}`; } catch { /* 舊版沒有 */ }
+          /* 12/8 重新設計：原生照片層開著時捏合只動鏡頭（網頁 CSS 縮放、不重畫），16 格裡網頁正式重畫應該只剩幾次（換倍率基準時） */
+          { const cam = (window as any).__abaiPinchCam || 0, natOn = !!(window as any).__abaiLayerState?.ready;
+            if (natOn) { const okCam = cam >= 8 && ld.length <= 8; if (!okCam && NAT_MODE === '1') allOk = false;
+              lines.push(`${okCam ? '✓' : NAT_MODE === '1' ? '✗' : '（'} 捏合只動鏡頭：16 格裡 ${cam} 格只動 CSS、網頁正式重畫 ${ld.length} 次${okCam || NAT_MODE === '1' ? '' : '）'}`); } }
           lines.push(`（兩指放大 16 格拆解：網頁畫 ${ld.length} 次 中位 ${md(ld)}／最慢 ${mx(ld)}ms；含改尺寸＋排版 ${pp.length} 次 中位 ${md(pp)}／最慢 ${mx(pp)}ms；整個畫面重新整理 ${rd.length} 次 中位 ${md(rd)}／最慢 ${mx(rd)}ms${natLine}）`); }
         const heldKey = `pinch-${Date.now() % 100000}`;
         await sleep(95); const grabbed = await heldGrab(`${heldKey}-held`, st, true);
@@ -1477,6 +1481,10 @@ async function scenarioPro(run: string) {
         try { const t = await natT?.timing(); if (t && t.cpu.length) { const md = (a: number[]) => a.length ? a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)].toFixed(1) : '-'; const mxn = (a: number[]) => a.length ? Math.max(...a).toFixed(0) : '-';
           lines.push(`（${name}：原生每格 ${t.cpu.length} 次 CPU 中位 ${md(t.cpu)}／最慢 ${mxn(t.cpu)}ms、GPU 中位 ${md(t.gpu)}／最慢 ${mxn(t.gpu)}ms；原生合成 ${(t as any).composes ?? '-'} 次、跳過 ${(t as any).skips ?? '-'} 次）`); }
           { const dg = (window as any).__abaiLayerState; if (dg) lines.push(`（${name}：合成模式 ${(dg.hybrid ?? 0) - (lst0.hybrid ?? 0)} 次、整張 ${(dg.plain ?? 0) - (lst0.plain ?? 0)} 次${dg.workWhy ? `（${dg.workWhy}）` : ''}、工作複本送 ${(dg.workSent ?? 0) - (lst0.workSent ?? 0)} 次；鍵變動欄位 ${JSON.stringify((window as any).__abaiHybridWhy || {}).slice(0, 160)}）`); } } catch { /* 舊版沒有 */ }
+        /* 12/8 重新設計：原生照片層開著、只改顏色時拖滑桿只換原生色表，網頁不重畫（60 格裡網頁畫應該只剩放手那一兩次） */
+        { const dg = (window as any).__abaiLayerState, rc = (dg?.recolour ?? 0) - (lst0.recolour ?? 0), ldn = ((q.layerDraw || []) as number[]).length - ld0;
+          if (rc > 0) { const okRc = ldn <= 6; if (!okRc) allOk = false; lines.push(`${okRc ? '✓' : '✗'} ${name}：只換色表 ${rc} 格（網頁不重畫）、網頁還是畫了 ${ldn} 次`); }
+          else if (dg?.ready) lines.push(`（${name}：沒走「只換色表」快路，網頁畫 ${ldn} 次）`); }
         /* 12/8：每格時間拆解 —— 輸入事件當下處理多久、整個拼圖畫面重新整理幾次／每次多久（剩下的才是畫和瀏覽器自己） */
         { const rd = ((window as any).__abaiCollageRender as number[]).slice(rd0);
           lines.push(`（${name}：每格拆解 輸入處理 中位 ${(fl.handlerMed ?? 0).toFixed(1)}／最慢 ${(fl.handlerMax ?? 0).toFixed(0)}ms；整個畫面重新整理 ${rd.length} 次 中位 ${med(rd)}／最慢 ${rd.length ? Math.max(...rd).toFixed(0) : '-'}ms）`); }

@@ -35,7 +35,7 @@ type SpatialMsg = { work: string; fxKey: string; fx: Record<string, number>; l: 
 export type LayerSpatial = { work: string; fx: Record<string, number>; rect: { l: number; t: number; r: number; b: number }; hybrid?: boolean; hybridWork?: string;
   working: (hybrid: boolean) => { w: number; h: number; data: Uint8ClampedArray } | null };
 /** 主畫布像素座標（還沒換成畫面座標） */
-type CanvasCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string; optics?: Record<string, number>; seam?: { g: number; ex: number; ey: number; ew: number; eh: number; el: number; et: number; er: number; eb: number } };
+type CanvasCell = { src?: string; path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string; optics?: Record<string, number>; seam?: { g: number; ex: number; ey: number; ew: number; eh: number; el: number; et: number; er: number; eb: number } };
 
 /* 單張照片的濾鏡＋調節（P3 第二段）：烤成 33³ 色表（跟網頁照片同一份 bakePhotoFxLut）交給原生，原生從原圖畫時套上。
    只接「逐點的顏色」：特效（柔光、模糊、暗角…）、構圖、還沒下載好的濾鏡照舊由網頁畫那一格 */
@@ -152,7 +152,7 @@ export function nativeCollageLayerWanted(): boolean {
 type Sink = { canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean };
 let sink: Sink | null = null;
 /** 給專業測試看的狀態：收到幾格、幾格沒有原生路徑、挖空幾格、送幾次、原生畫好第幾版 */
-const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, workSent: 0, workWhy: '', stale: 0 };
+const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, workSent: 0, workWhy: '', stale: 0, recolour: 0 };
 (globalThis as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
 const geoed = (photo: RegionPhoto) => {
@@ -202,7 +202,7 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   }
   if (r <= l || b <= t) return sink.punch;
   const kx = w / crop.sw, ky = h / crop.sh;
-  sink.cells.push({ path, l, t, r, b, ix: x - crop.sx * kx, iy: y - crop.sy * ky, iw: photo.width * kx, ih: photo.height * ky, cube: cube || undefined, optics: op?.optics });
+  sink.cells.push({ src: photo.origSrc || photo.src, path, l, t, r, b, ix: x - crop.sx * kx, iy: y - crop.sy * ky, iw: photo.width * kx, ih: photo.height * ky, cube: cube || undefined, optics: op?.optics });
   diag.cells++;
   if (!sink.punch) return false;
   diag.punched++;
@@ -239,7 +239,7 @@ export function takeSeamRegion(ctx: CanvasRenderingContext2D, region: PhotoRegio
     const g = seamGeometry(rects, i, w, h, base.seamlessAmount || 0);
     const c = seamImageTransform({ zoom: photo.zoom || 1, offsetX: photo.offsetX || 0, offsetY: photo.offsetY || 0, rotation: 0 }, photo.width, photo.height, g);
     const sw = c.scale * photo.width, sh = c.scale * photo.height, cx = x + c.cx + c.tx, cy = y + c.cy + c.ty;
-    out.push({ path, l, t, r, b, ix: m.a * (cx - sw / 2) + m.e, iy: m.d * (cy - sh / 2) + m.f, iw: m.a * sw, ih: m.d * sh, cube: cube || undefined,
+    out.push({ src: photo.origSrc || photo.src, path, l, t, r, b, ix: m.a * (cx - sw / 2) + m.e, iy: m.d * (cy - sh / 2) + m.f, iw: m.a * sw, ih: m.d * sh, cube: cube || undefined,
       seam: { g: group, ex: m.a * (x + g.ex) + m.e, ey: m.d * (y + g.ey) + m.f, ew: m.a * g.ew, eh: m.d * g.eh, el: m.a * g.left, et: m.d * g.top, er: m.a * g.right, eb: m.d * g.bottom } });
   }
   if (ex) {
@@ -345,7 +345,7 @@ export class NativeCollageLayer {
   private spatialSent = false;
   begin(canvas: HTMLCanvasElement, eligible: boolean, global: PhotoFx | null = null, spatial: LayerSpatial | null = null) {
     sink = null;
-    bakeRepaintFn = this.onReady;
+    bakeRepaintFn = this.onReady; this.lastRecolour = null;
     globalFx = global;
     this.spatial = eligible ? spatial : null;
     if (!eligible) { if (this.shown) void this.hide(); return; }
@@ -366,6 +366,13 @@ export class NativeCollageLayer {
     if (key !== this.last.key) this.send(this.last.canvas, this.last.cells);
     this.raf = requestAnimationFrame(this.follow);
   };
+
+  /** 12/8 捏合只動鏡頭：網頁那層用 CSS 縮放後馬上呼叫，原生照片同一格就跟上（不用等下一個 rAF 才發現位置變了） */
+  track() {
+    if (!this.shown || !this.last) return;
+    const r = this.last.canvas.getBoundingClientRect();
+    if (`${r.left},${r.top},${r.width},${r.height}` !== this.last.key) this.send(this.last.canvas, this.last.cells);
+  }
 
   /** 畫完主畫面：把收下的格子換成畫面座標送給原生 */
   end(canvas: HTMLCanvasElement) {
@@ -444,6 +451,44 @@ export class NativeCollageLayer {
       void api.show().then(() => api.update({ cells, generation, backs, cubes: newCubes, spatial, spatialOff, view })).catch(() => this.hide());
       if (!this.raf) this.raf = requestAnimationFrame(this.follow);
     } else void api.update({ cells, generation, cubes: newCubes, spatial, spatialOff, view }).catch(() => {});
+  }
+
+  /** 12/8 重新設計（場景／參數分開）：拖照片調節時只有照片顏色在變，網頁那層（照片挖空）完全沒變 ——
+      不重畫網頁，只把上一格送過的格子換上新色表再送一次（頂尖 App 的做法：手勢中只傳參數）。
+      有任何一格接不了（照片自己有特效、同一張照片用兩次、色表還沒好又沒有上一格）就回 false，呼叫端照舊整張重畫 */
+  private lastRecolour: { region: { photos: RegionPhoto[] }; global: { colour: PhotoFx | null; spatial: Record<string, number> | null } } | null = null;
+  recolour(region: { photos: RegionPhoto[] }, global: { colour: PhotoFx | null; spatial: Record<string, number> | null }): boolean {
+    if (!this.shown || !this.ready || !this.last || !this.api) return false;
+    /* 整體特效（柔光…）：只有合成模式（網頁那層不含照片、不含整體顏色）而且特效本身沒變才能不重畫網頁 */
+    const sp = this.spatial;
+    if (JSON.stringify(sp?.fx ?? null) !== JSON.stringify(global.spatial ?? null)) return false;
+    if (sp && !(sp.hybrid && sp.hybridWork && this.sentWork === sp.hybridWork + '|h')) return false;
+    if (this.last.cells.some(c => c.seam)) return false;
+    const bySrc = new Map<string, RegionPhoto>();
+    for (const p of region.photos) { const k = p.origSrc || p.src; if (!k) continue; if (bySrc.has(k)) return false; bySrc.set(k, p); }
+    const prevGlobal = globalFx;
+    globalFx = global.colour;
+    const next: CanvasCell[] = [];
+    const no = () => { globalFx = prevGlobal; return false; };
+    for (const c of this.last.cells) {
+      if (c.optics || !c.src) return no();
+      const photo = bySrc.get(c.src); if (!photo) return no();
+      if (splitPhotoOptics(photo.fx as PhotoFx)) return no();
+      const prev = lastCube.get(c.path), canWait = lastCube.has(c.path) && (prev === undefined || cubes.has(prev));
+      let cube = cubeFor(photo.fx as PhotoFx, canWait);
+      if (cube === PENDING) { cube = prev; diag.stale++; }
+      if (cube === null) return no();
+      next.push({ ...c, cube: cube || undefined });
+    }
+    for (const c of next) lastCube.set(c.path, c.cube);
+    /* 色表在背景烤好時：再換一次色表就好，不整張重畫（下一次正式重畫 begin 會換回原本的） */
+    this.lastRecolour = { region, global };
+    bakeRepaintFn = () => { const q = this.lastRecolour; if (!q || !this.recolour(q.region, q.global)) this.onReady(); };
+    const t0 = performance.now();
+    this.send(this.last.canvas, next);
+    const st = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] });
+    st.frames++; (st.recolour ||= []).push(performance.now() - t0); diag.recolour++;
+    return true;
   }
 
   async hide() {

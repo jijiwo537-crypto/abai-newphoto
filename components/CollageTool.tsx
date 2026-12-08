@@ -4901,7 +4901,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const wheelUntilRef=useRef(0);
   zoomCheckRef.current=()=>!!viewPinchRef.current||performance.now()<wheelUntilRef.current;
   const wheelPhotoReleaseRef=useRef<(()=>void)|null>(null);
-  const liveViewPaintRef = useRef<((next:{k:number;tx:number;ty:number})=>void)|null>(null);
+  const liveViewPaintRef = useRef<((next:{k:number;tx:number;ty:number},precise?:boolean)=>void)|null>(null);
+  /** 捏合只動鏡頭（見 liveViewPaintRef）：上一次正式畫的倍率、手停下來補正式重畫的計時器 */
+  const pinchCamRef = useRef<{k:number}|null>(null);
+  const pinchIdleRef = useRef(0);
   const flushView = useCallback((commit = false) => {
     if (viewFrameRef.current) cancelAnimationFrame(viewFrameRef.current);
     viewFrameRef.current = 0;
@@ -4911,7 +4914,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     else if (next || commit) setViewT(next || viewTRef.current);
   }, []);
   useEffect(() => () => { if (viewFrameRef.current) cancelAnimationFrame(viewFrameRef.current); }, []);
-  useEffect(()=>()=>{if(wheelCommitRef.current!==null)clearTimeout(wheelCommitRef.current);wheelPhotoReleaseRef.current?.();},[]);
+  useEffect(()=>()=>{if(wheelCommitRef.current!==null)clearTimeout(wheelCommitRef.current);if(pinchIdleRef.current)clearTimeout(pinchIdleRef.current);wheelPhotoReleaseRef.current?.();},[]);
   const applyView = useCallback((k: number, tx: number, ty: number) => {
     if (motionLockRef.current) return;
     const c = stageBox();
@@ -6350,6 +6353,30 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /** 放大中、整體有空間特效：畫面解析度的導向上採樣在 GPU 上即時算（utils/guidedWindowGpu）。false＝這支手機開不起來，用舊的 */
   const guidedGpu = useRef<GuidedWindowGpu | null | false>(null);
   const nativeLayerRef = useRef<NativeCollageLayer | null>(null);
+  /** 12/8 重新設計（場景／參數分開）：原生照片層開著、這次只有照片顏色在變（濾鏡＋調節）→ 網頁完全不重畫，
+      只把新色表交給原生（拖滑桿一格只剩「烤色表＋送參數」）。接不了（有光學特效、整體特效本身在變、無縫…）回 false，照舊整張重畫。
+      放手時照舊正式重畫一次（finishRegionEdit／整體的 settle），畫面跟存檔一樣。測試開關 abaiNativeRecolour = '0' 可以關掉 */
+  const recolourNative = (next: PhotoRegion): boolean => {
+    const L = nativeLayerRef.current;
+    if (!L?.active) return false;
+    try { if (localStorage.getItem('abaiNativeRecolour') === '0') return false; } catch { /* 無痕 */ }
+    if (!next.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx))) return false;
+    const gfx = simple && !globalInner.current && imageState && next.globalFx && hasPhotoFx(next.globalFx as PhotoFx) ? next.globalFx as PhotoFx : null;
+    let global: { colour: PhotoFx | null; spatial: Record<string, number> | null } = { colour: null, spatial: null };
+    if (gfx) {
+      try { if (localStorage.getItem('abaiNativeCollageGlobal') === '0') return false; } catch { /* 無痕 */ }
+      if (gfx.lut && !getLoadedLut(gfx.lut)) return false;
+      const split = splitGlobalFx(gfx);
+      if (!colourOnlyFx(gfx) && !split.spatial) return false;
+      global = { colour: split.colour, spatial: split.spatial };
+    }
+    if (!L.recolour(next, global)) return false;
+    photoRegionRef.current = next;
+    regionSelectionFeedbackPending.current = false; regionLiveUntil.current = performance.now() + 350; deferHeavyWork(600);
+    /* 之前排好的整張重畫（上一格走一般路線時排的）不用了：畫面已經是最新的 */
+    if (regionPaintRaf.current) { cancelAnimationFrame(regionPaintRaf.current); regionPaintRaf.current = 0; }
+    return true;
+  };
   useEffect(() => () => { nativeLayerRef.current?.dispose(); nativeLayerRef.current = null; }, []);
   /* 專業測試用：切換原生照片層後要求重畫一次主畫面 */
   useEffect(() => { (window as any).__abaiCollageRepaint = () => regionPaintRef.current?.(); return () => { delete (window as any).__abaiCollageRepaint; }; }, []);
@@ -7617,7 +7644,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   },[]);
   // 縮放的每一格只更新場景幾何和完整密度的畫布，放開手指才把最後的視角交給 React；畫布手勢進行時，
   // 工具面板不需要每秒重建 60 次
-  liveViewPaintRef.current = baseCss && imageState ? next => {
+  liveViewPaintRef.current = baseCss && imageState ? (next, precise = false) => {
     const frame=motionFrameRef.current, canvas=canvasRef.current;
     if(!frame || !canvas)return;
     const pt0=performance.now();
@@ -7625,6 +7652,24 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const parent=frame.parentElement;
     if(parent){parent.style.transition='none';parent.style.transform=`translate(${next.tx}px, ${next.ty}px)`;}
     frame.style.transition='none';
+    /* 12/8 重新設計（場景／鏡頭分開）：原生照片層開著時，捏合中只動「鏡頭」—— 網頁那層（邊框、文字、挖好的洞）用 CSS 等比縮放，
+       不重排版、不重畫；照片由原生從原圖（金字塔）畫，一樣清楚。手停 90ms 或放手才照新倍率正式重畫一次。
+       跟上次正式畫的倍率差超過 1.4 倍就先正式重畫一次（網頁那層的線條不會放到看得出糊）。測試開關 abaiPinchCamera = '0' 關掉 */
+    const L=nativeLayerRef.current;
+    let camOk=!precise&&!!L?.active&&!motionOn;
+    try{if(localStorage.getItem('abaiPinchCamera')==='0')camOk=false;}catch{/* 無痕 */}
+    const base=pinchCamRef.current, ratio=base?next.k/base.k:0;
+    if(camOk&&base&&ratio<1.4&&ratio>1/1.4){
+      frame.style.transformOrigin='50% 50%';frame.style.transform=Math.abs(ratio-1)<1e-4?'':`scale(${ratio})`;
+      L!.track();
+      if(pinchIdleRef.current)clearTimeout(pinchIdleRef.current);
+      pinchIdleRef.current=window.setTimeout(()=>{pinchIdleRef.current=0;if(viewPinchRef.current||performance.now()<wheelUntilRef.current)liveViewPaintRef.current?.(viewTRef.current,true);},90);
+      const g=globalThis as any;if(g.__abaiPinchQA)g.__abaiPinchCam=(g.__abaiPinchCam||0)+1;
+      return;
+    }
+    if(pinchIdleRef.current){clearTimeout(pinchIdleRef.current);pinchIdleRef.current=0;}
+    frame.style.transform='';frame.style.transformOrigin='top left';
+    pinchCamRef.current=L?.active?{k:next.k}:null;
     frame.style.width=`${baseCss.w*next.k}px`;frame.style.height=`${baseCss.h*next.k}px`;
     const cs=collageSizeOf(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio);
     const scale=fitScale(baseCss.w,cs.w,next.k);
@@ -7635,6 +7680,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     }finally{const g=globalThis as any;if(g.__abaiPinchQA){void frame.offsetWidth;(g.__abaiPinchPaint||=[]).push(performance.now()-pt0);}}
   } : null;
   useLayoutEffect(()=>{
+    /* 捏合結束（或倍率正式改了）：拿掉鏡頭那層 CSS 縮放，照新尺寸正式重畫 */
+    if(pinchIdleRef.current){clearTimeout(pinchIdleRef.current);pinchIdleRef.current=0;}
+    pinchCamRef.current=null;
+    if(motionFrameRef.current?.style.transform){motionFrameRef.current.style.transform='';motionFrameRef.current.style.transformOrigin='top left';}
     if(!imageState || !baseCss || motionLockRef.current || !canvasRef.current) return;
     const cs=collageSizeOf(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio);
     const scale=fitScale(baseCss.w,cs.w,viewT.k);
@@ -10702,12 +10751,13 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                       if (!changed.length) return;
                       clearPhotoDimmer();
                       const cur = photoRegionRef.current;
-                      commitRegion({ ...cur, photos: cur.photos.map(p => {
+                      const allNext = { ...cur, photos: cur.photos.map(p => {
                         if (!p.src) return p;
                         const fx: any = { ...(p.fx || {}) };
                         for (const k of changed) { if (next[k] === undefined) delete fx[k]; else fx[k] = next[k]; }
                         return { ...p, fx };
-                      }) }, true);
+                      }) };
+                      if (!recolourNative(allNext)) commitRegion(allNext, true);
                       return;
                     }
                     simpleAllFxRef.current = next;
@@ -10715,13 +10765,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                     photoRegionRef.current = { ...photoRegionRef.current, globalFx: next };
                     /* 把整張拼圖當成「一張照片」來調：拼好的那張不動，每一格只在 GPU 上套一次效果，直接蓋在預覽上
                        （跟編輯單張照片同一種成本）。手停下來才正式重畫一次（切回每一格），畫面就跟存檔完全一樣 */
-                    if (!showGlobalOverlay(next)) commitRegion(photoRegionRef.current!, true);
+                    if (!recolourNative(photoRegionRef.current!) && !showGlobalOverlay(next)) commitRegion(photoRegionRef.current!, true);
                     if (globalSettle.current) clearTimeout(globalSettle.current);
                     globalSettle.current = window.setTimeout(() => { globalSettle.current = 0; hideGlobalOverlay(); globalLast.current = null; commitRegion(photoRegionRef.current!, true); }, globalSettleMs());
                   } else if (regionEditing && photoRegionRef.current) {
                     clearPhotoDimmer();
                     const beforeEdit = photoRegionRef.current;
                     const nextRegion = {...beforeEdit,photos:beforeEdit.photos.map((p,i)=>i===editRegionIndex ? {...p,...d} : p)};
+                    /* 原生照片層開著、只改顏色：網頁不重畫，只換原生色表（見 recolourNative） */
+                    if ('fx' in d && Object.keys(d).length === 1 && recolourNative(nextRegion)) return;
                     /* 編輯裡的拼圖、「全部照片」已經套了整體那一層：調單張時正式路線每一格要
                        整張重拼 → 重套整體 → 切回每一塊 → 整個畫面重畫，而且會被節流，拖 60 格畫面只換 10 次（一頓一頓）。
                        改成跟拖「無縫」同一條即時路：重拼、GPU 套整體那一層、直接蓋在預覽上（少了切塊和整個畫面重畫）。
