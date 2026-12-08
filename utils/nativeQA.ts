@@ -1505,6 +1505,15 @@ async function scenarioPro(run: string) {
         if (strictCadence) lines.push(`（${name}：觸碰到首格 ${cadence.first.toFixed(0)}ms、平均 ${mean.toFixed(2)}ms、掉格 ${missed}/${cadence.frames.length}${consecutive ? '，有連續掉格' : ''}）`);
         const qm = ((q.main || []) as number[]).slice(m0), qw = ((q.work || []) as number[]).slice(w0);
         const mx = (a: number[]) => a.length ? Math.max(...a).toFixed(0) : '-';
+        /* 12/8 實驗（只量、不算過不過）：原生暫時不套色表再拖 30 格，看色表那一步在原生 GPU／App 主執行緒上花多少 */
+        if (((window as any).__abaiLayerState?.recolour ?? 0) > (lst0.recolour ?? 0)) {
+          try {
+            (window as any).__abaiQANoCube = true; await sleep(300); await natT?.timing();
+            const fx2 = await dragSlider(sl, 30);
+            const t2 = await natT?.timing() as any; const mg2 = (t2?.mainGaps || []) as number[];
+            lines.push(`（實驗：原生不套色表再拖 30 格：${fmt(fx2)}；原生 GPU 中位 ${med(t2?.gpu || [])}ms、App 主執行緒每格間隔 中位 ${med(mg2)}ms、超過 25ms ${mg2.filter(v => v > 25).length}/${mg2.length}）`);
+          } catch { /* 舊版沒有 */ } finally { (window as any).__abaiQANoCube = false; (window as any).__abaiLayerResend?.(); await sleep(600); }
+        }
         lines.push(`${ok ? '✓' : '✗'} ${name}：${fmt(fl)}；拖 60 格畫面實際換了 ${shown} 次；背景算色表中位 ${bakeMed}ms（${bakes.length} 次${qw.length ? `；其中 worker 計算 中位 ${med(qw)}／最慢 ${mx(qw)}ms，主執行緒裝表＋畫 中位 ${med(qm)}／最慢 ${mx(qm)}ms` : ''}）`);
       }
       /* 12/6：放大＋整體濾鏡時，蓋在畫面上的整體那層被背景的分塊預備覆寫（畫面整片變成第一張照片）。

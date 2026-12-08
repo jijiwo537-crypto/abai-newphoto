@@ -20,7 +20,7 @@ import { supportsSceneColour } from './photoSceneColour';
 interface LayerApi {
   show(): Promise<void>;
   update(o: { cells: LayerCell[]; generation: number; backs?: Back[]; cubes?: { key: string; size: number; data: string }[];
-    spatial?: SpatialMsg; spatialOff?: boolean; view?: { l: number; t: number; r: number; b: number } }): Promise<void>;
+    spatial?: SpatialMsg; spatialOff?: boolean; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean }): Promise<void>;
   hide(): Promise<void>;
   addListener(ev: 'drawn', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
   addListener(ev: 'drawError', cb: (d: { generation: number; error: string }) => void): Promise<{ remove(): void }>;
@@ -385,6 +385,7 @@ export class NativeCollageLayer {
 
   private send(canvas: HTMLCanvasElement, canvasCells: CanvasCell[]) {
     if (!this.api) return;
+    (globalThis as any).__abaiLayerResend = () => { if (this.last) this.send(this.last.canvas, this.last.cells); };
     const rect = canvas.getBoundingClientRect();
     this.last = { canvas, cells: canvasCells, key: `${rect.left},${rect.top},${rect.width},${rect.height}` };
     const kx = rect.width / Math.max(1, canvas.width), ky = rect.height / Math.max(1, canvas.height);
@@ -451,7 +452,11 @@ export class NativeCollageLayer {
       if (el) this.restore = punchThrough(el, []);
       void api.show().then(() => api.update({ cells, generation, backs, cubes: newCubes, spatial, spatialOff, view })).catch(() => this.hide());
       if (!this.raf) this.raf = requestAnimationFrame(this.follow);
-    } else void api.update({ cells, generation, cubes: newCubes, spatial, spatialOff, view }).catch(() => {});
+    } else {
+      /* 專業測試：暫時不套色表，量色表在原生 GPU 上的成本 */
+      const qa = (globalThis as any).__abaiQANoCube;
+      void api.update({ cells, generation, cubes: newCubes, spatial, spatialOff, view, ...(qa !== undefined ? { qaNoCube: !!qa } : {}) }).catch(() => {});
+    }
   }
 
   /** 12/8 重新設計（場景／參數分開）：拖照片調節時只有照片顏色在變，網頁那層（照片挖空）完全沒變 ——

@@ -29,8 +29,8 @@ enum ABAIStage { static var value = "" }
 
 final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     /// 無縫（P4，12/7）：同一組（g）的照片加權平均。box＝這張照片外擴融合帶後的範圍（點、y 往下），band＝左上右下各外擴多少
-    struct Seam { let g: Int; let box: CGRect; let left: CGFloat; let top: CGFloat; let right: CGFloat; let bottom: CGFloat }
-    struct Cell { let path: String; let rect: CGRect; let place: CGRect; var cube: String? = nil; var optics: [String: Double]? = nil; var seam: Seam? = nil
+    struct Seam: Equatable { let g: Int; let box: CGRect; let left: CGFloat; let top: CGFloat; let right: CGFloat; let bottom: CGFloat }
+    struct Cell: Equatable { let path: String; let rect: CGRect; let place: CGRect; var cube: String? = nil; var optics: [String: Double]? = nil; var seam: Seam? = nil
         /// 這張照片自己的特效（柔光／光暈／朦朧）光暈層的鍵：同一張照片、同一組色表＋特效共用
         var opticsKey: String? { optics.map { o in path + "|" + (cube ?? "") + "|" + o.keys.sorted().map { "\($0)=\(o[$0]!)" }.joined(separator: ",") } }
     }
@@ -71,6 +71,13 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     private let commandQueue: MTLCommandQueue
     private let ciContext: CIContext
     var cells: [Cell] = [] { didSet { setNeedsDisplay() } }
+    /// 12/8：已經排了重畫、還沒畫（排了的那一格會用最新的 generation 回報畫好）
+    private(set) var drawQueued = false
+    /// 上一格畫的時候所有照片都畫好了（之後內容完全沒變就可以直接回報畫好，不用再畫一次）
+    private(set) var lastDrawReady = false
+    /// 專業測試用：暫時不套色表（量色表那一步在 GPU 上花多少）
+    var qaNoCube = false
+    override func setNeedsDisplay() { drawQueued = true; super.setNeedsDisplay() }
     /// 整體特效（P3 第四段）：光暈層（整張拼圖座標、第 0 列在上的 Metal 貼圖做成的 CIImage）＋強度＋混合方式，
     /// scene＝整張拼圖在畫面上的範圍（CSS 點）。光暈層只跟拼圖內容有關，捏合、平移只改 scene
     struct Spatial { var key: String; var layers: [(image: CIImage, strength: Float, mix: Bool)]; var scene: CGRect }
@@ -322,6 +329,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     func draw(in view: MTKView) {
         ABAIStage.value = "原生照片層 draw：開始"
         defer { ABAIStage.value = "原生照片層 draw：結束" }
+        drawQueued = false
         let drawStart = CACurrentMediaTime()
         let ds = drawableSize
         /* 12/8 專業測試：拿畫面緩衝要等多久（拿不到會卡住主執行緒，App 整個畫面跟著掉格） */
@@ -371,7 +379,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             let px = c.place.minX * k, py = ds.height - c.place.maxY * k
             /* 有濾鏡／調節：在照片本身（縮放前）套色表，跟網頁一樣在 sRGB 上查表 */
             var src = d.image
-            if let key = c.cube {
+            if let key = c.cube, !qaNoCube {
                 guard let cube = cubes[key] else { ready = false; continue }   // 色表還沒到：這格先不算畫好（網頁不會挖空）
                 src = ABAIImageCore.apply(cube: cube, to: src)
             }
@@ -382,7 +390,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             let level = smax < 0.75 ? 1 : 0
             var lv: CIImage? = nil
             if level > 0, var li = pickLevel(c.path, d, smax, buffer) {
-                if let key = c.cube, let cube = cubes[key] { li = ABAIImageCore.apply(cube: cube, to: li) }
+                if let key = c.cube, !qaNoCube, let cube = cubes[key] { li = ABAIImageCore.apply(cube: cube, to: li) }
                 lv = li
             }
             var img: CIImage
@@ -451,6 +459,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             }
             /* 上屏：GPU 做完後再等兩個畫面更新（約 33ms）才回報 —— 這時那一格一定已經顯示出來
                （drawable 的 presented handler 在這版 SDK 的 Swift 介面不能用，12/7 CI 編譯失敗） */
+            lastDrawReady = ready
             if ready {
                 buffer.addCompletedHandler { [weak self] _ in
                     guard !gpuFailed.isSet else { return }
@@ -556,6 +565,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         let spatialRaw = call.getObject("spatial")
         let spatialOff = call.getBool("spatialOff") ?? false
+        let qaNoCube = call.getBool("qaNoCube")
         DispatchQueue.main.async {
             guard let v = self.view else { call.resolve(); return }
             if let web = self.bridge?.webView, v.frame != web.frame { v.frame = web.frame }
@@ -567,7 +577,13 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 v.cubes = v.cubes.filter { used.contains($0.key) }
             }
             v.generation = gen
-            v.cells = cells
+            if let q = qaNoCube, q != v.qaNoCube { v.qaNoCube = q; v.setNeedsDisplay() }
+            /* 12/8：內容完全沒變（拖滑桿時色表還在背景烤、沿用上一格）就不重畫 —— 原生每畫一次 GPU 5～8ms，
+               畫面合成跟著變重，實機 App 主執行緒每格被拖到 50ms。這一版的「畫好了」照樣回報（畫面上已經是這個內容） */
+            if v.cells != cells { v.cells = cells }
+            else if !v.drawQueued && v.lastDrawReady && spatialRaw == nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0 / 60) { [weak v] in v?.onDrawn?(gen) }
+            }
             /* 整體特效放在格子、色表都換好之後：合成模式要用這一版的照片格子（12/8） */
             if spatialOff { v.spatial = nil; v.spatialPending = false; self.spatialKey = "" }
             else if let o = spatialRaw { self.takeSpatial(o, into: v) }
@@ -604,7 +620,15 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         let cellsSig = hybrid ? v.cells.map { c in "\(c.path)|\(c.cube ?? "")|\(rel(c.place))|\(rel(c.rect))" }.joined(separator: ";") : ""
         let key = wk + "|" + fk + (hybrid ? "|" + cellsSig : "")
-        if key == spatialKey { v.spatial?.scene = scene; return }
+        if key == spatialKey {
+            if v.spatial?.scene != scene { v.spatial?.scene = scene }
+            /* 內容、位置都沒變：上面格子沒變就不用重畫，照樣回報畫好 */
+            else if !v.drawQueued && v.lastDrawReady && !v.spatialPending {
+                let gen = v.generation
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0 / 60) { [weak v] in v?.onDrawn?(gen) }
+            }
+            return
+        }
         guard let wv = work, wv.key == wk else { v.spatialPending = true; return }   // 工作複本還沒到：先不算畫好
         var compose: (() -> [UInt8]?)? = nil
         if hybrid {
