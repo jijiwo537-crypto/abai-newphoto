@@ -459,3 +459,12 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 桌面測試報告：專案腳本建新資料夾時刪掉舊的。
 - 還沒解：原生模式下 nativePhotoExport、nativeCollageLayer 網頁程序被關，沒有 JetsamEvent 也沒有 WebContent .ips。最後足跡：「照片換更清楚：長邊 6144（原圖 8064×6048）」與「柔光首次：完成（GL 12/21）畫布 175MB」。原生預設暫時關（utils/isNative.ts nativeFlag 回 false）。
 - 手機裝的是 7930d1a1。App 識別名稱 com.abai.photo（devicectl copy 用）。
+
+## 12/8 下午進度（放大後拖調節／捏合的流暢度，原生模式）
+- 單張拖動每格 63ms → 約 27ms：①網頁不再白算會被原生挖空的照片調節（collageScene 的 lazyImg＋nativeCollageLayer.photoCellWillTake；沒被收才當場算）
+  ②原生合成工作複本時，縮小後的照片留著重用（workScaled）③拖動中色表交給背景執行緒烤（photoFx.bakePhotoFxLutAsync，Chromium 比過逐位元一樣），還沒好先沿用這張照片上一格的色表，烤好併到下一格重畫。
+- 捏合：原生每格 Lanczos 從大張縮（CPU 18＋GPU 20ms）→ 縮圖金字塔（√2 一階，GPU 上做一次留在 GPU；捏合中沿用、放大時多做大一階；上限 200MB）。中位 24→16～17ms，p90 還有 30～50ms。
+- 金字塔方向：CIRenderDestination 畫進貼圖再 CIImage(mtlTexture:) 包回來「沒顛倒」（實測）。第一次用時在 GPU 上實測的程式會讓主執行緒卡死（測試整項 5 分鐘沒反應），已拿掉、固定不翻；方向由 nativeCollageLayer 每次驗證。
+- 原生模式下 nativeCollageLayer 整項已通過（12 組網頁 vs 原生平均差 0～0.9），之前「網頁程序被關」這次沒發生。
+- 測試新增：每格拆解（輸入處理、整個畫面重新整理、捏合時網頁含排版、原生 CPU／GPU、金字塔命中、背景烤色表、沿用上一格次數）。
+- 還沒解：放大＋柔光時 GPU 每次畫 17ms（柔光光暈層全螢幕疊），拖動仍約 27ms／格；捏合 p90 > 25ms。下一步看 applyOptics 能不能只算看得到的格子、或降到工作解析度再放大。
