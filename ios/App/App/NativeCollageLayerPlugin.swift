@@ -142,38 +142,54 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { setNeedsDisplay() }
 
     /// 放掉所有解好的照片（記憶體警告、關掉時）
-    func purge() { decoded.removeAll(); photoOptics.removeAll(); levels.removeAll(); levelPending.removeAll() }
+    func purge() { decoded.removeAll(); photoOptics.removeAll(); levels.removeAll(); lastScale.removeAll() }
 
     /* 12/8 縮圖金字塔（頂尖修圖 App 的做法）：照片在畫面上是縮小著畫的（多解了一倍給捏合用），
        以前每一格都用 Lanczos 從大張重新縮（捏合時原生每格 CPU 18ms＋GPU 20ms）。
-       改成：每張照片按 √2 一階做好「剛好比畫面大一點」的那一階（背景 Lanczos 一次、存起來），
-       每格只從那一階線性縮小最多 1.41 倍。那一階還沒做好時照舊 Lanczos（畫面一樣）。
+       改成：每張照片按 √2 一階做好「剛好比畫面大一點」的那一階（GPU 上 Lanczos 一次、留在 GPU），
+       每格只從那一階線性縮小（停下來時最多 1.41 倍）。
        每張照片只留一階（跟畫面大小差不多，記憶體很小）；照片換新版本時一起換 */
-    private var levels: [String: (side: Int, level: Int, image: CIImage)] = [:]
-    private var levelPending: Set<String> = []
-    private let levelQueue = DispatchQueue(label: "abai.collagelayer.levels", qos: .userInitiated)
-    private func levelImage(_ path: String, _ d: (side: Int, image: CIImage), _ level: Int) -> CIImage? {
-        if let l = levels[path], l.side == d.side, l.level == level { return l.image }
-        let key = "\(path)|\(d.side)|\(level)"
-        if levelPending.contains(key) { return nil }
-        levelPending.insert(key)
-        let src = d.image, ctx = ciContext, scale = pow(0.5.squareRoot(), Double(level))
-        levelQueue.async { [weak self] in
-            let e = src.extent
-            let img = src.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
-                .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: scale, kCIInputAspectRatioKey: 1.0])
-            let r = CGRect(x: 0, y: 0, width: (e.width * scale).rounded(.down), height: (e.height * scale).rounded(.down))
-            let cg = r.width >= 1 && r.height >= 1 ? ctx.createCGImage(img, from: r, format: .RGBA8, colorSpace: ABAIImageCore.displayP3) : nil
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.levelPending.remove(key)
-                guard let cg = cg, let cur = self.decoded[path], cur.side == d.side else { return }
-                self.levels[path] = (d.side, level, CIImage(cgImage: cg))
-                Self.timingLock.lock(); Self.levelMade += 1; Self.timingLock.unlock()
-                self.setNeedsDisplay()
-            }
+    private var levels: [String: (side: Int, level: Int, bytes: Int, image: CIImage)] = [:]
+    private var lastScale: [String: CGFloat] = [:]
+    /// 那一階直接在這一格的 GPU 指令裡用 Lanczos 畫進一張 GPU 貼圖（不讀回 CPU、不再上傳），之後每格直接取用
+    private func buildLevel(_ path: String, _ d: (side: Int, image: CIImage), _ level: Int, _ buffer: MTLCommandBuffer) -> CIImage? {
+        let e = d.image.extent, scale = pow(0.5.squareRoot(), Double(level))
+        let w = Int((e.width * scale).rounded(.down)), h = Int((e.height * scale).rounded(.down))
+        guard w >= 1, h >= 1, let dev = device else { return nil }
+        let bytes = w * h * 4
+        let others = levels.filter { $0.key != path }.reduce(0) { $0 + $1.value.bytes }
+        guard others + bytes <= 200 << 20 else { return nil }   // 上限 200MB：超過就照舊每格 Lanczos
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false)
+        desc.usage = [.shaderRead, .shaderWrite, .renderTarget]; desc.storageMode = .private
+        guard let tex = dev.makeTexture(descriptor: desc) else { return nil }
+        let img = d.image.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+            .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: scale, kCIInputAspectRatioKey: 1.0])
+            .cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
+        let dest = CIRenderDestination(mtlTexture: tex, commandBuffer: buffer)
+        dest.colorSpace = ABAIImageCore.displayP3
+        do { _ = try ciContext.startTask(toRender: img, to: dest) } catch { return nil }
+        /* Metal 貼圖第 0 列在上：包成 CIImage 後上下翻回來（同光暈層的處理） */
+        guard let wrapped = CIImage(mtlTexture: tex, options: [.colorSpace: ABAIImageCore.displayP3]) else { return nil }
+        let out = wrapped.transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(h)))
+        levels[path] = (d.side, level, bytes, out)
+        Self.timingLock.lock(); Self.levelMade += 1; Self.timingLock.unlock()
+        return out
+    }
+    /// 這一格要用金字塔哪一階。捏合中（倍率在變）：手上那一階只要不比畫面小、縮小不超過 2 倍就繼續用；
+    /// 放大中要新做時多做大一階（接下來繼續放大還能用）。停下來（倍率沒變）才換成剛好那一階
+    private func pickLevel(_ path: String, _ d: (side: Int, image: CIImage), _ smax: CGFloat, _ buffer: MTLCommandBuffer) -> CIImage? {
+        let exact = max(0, Int((log(Double(smax)) / log(0.5.squareRoot())).rounded(.down)))
+        let prev = lastScale[path]; lastScale[path] = smax
+        let changing = prev.map { abs($0 - smax) > smax * 0.001 } ?? false
+        let zoomIn = prev.map { smax > $0 } ?? false
+        if let l = levels[path], l.side == d.side {
+            if l.level == exact { return l.image }
+            let r = Double(smax) / pow(0.5.squareRoot(), Double(l.level))
+            if changing && r >= 0.5 && r <= 1.0 { return l.image }
         }
-        return nil
+        let want = changing && zoomIn ? exact - 1 : exact
+        if want <= 0 { return nil }
+        return buildLevel(path, d, want, buffer)
     }
 
     /// 這張照片至少要多大（長邊像素）：畫面上整張照片的長邊 × 螢幕倍率，往上取到 512 的倍數。
@@ -338,12 +354,12 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 src = ABAIImageCore.apply(cube: cube, to: src)
             }
             /* 12/8：照片多解了一倍，平常是縮小著畫：縮到 0.75 以下要高品質縮小（直接線性縮細紋會閃）。
-               先找金字塔裡「剛好比畫面大一點」的那一階（見 levelImage），從它線性縮最多 1.41 倍；還沒做好才每格 Lanczos */
+               先找金字塔裡「剛好比畫面大一點」的那一階（見 pickLevel），從它線性縮；做不了（超過記憶體上限）才每格 Lanczos */
             let base = src.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
             let smax = max(sx, sy)
-            let level = smax < 0.75 ? max(0, Int((log(Double(smax)) / log(0.5.squareRoot())).rounded(.down))) : 0
+            let level = smax < 0.75 ? 1 : 0
             var lv: CIImage? = nil
-            if level > 0, var li = levelImage(c.path, d, level) {
+            if level > 0, var li = pickLevel(c.path, d, smax, buffer) {
                 if let key = c.cube, let cube = cubes[key] { li = ABAIImageCore.apply(cube: cube, to: li) }
                 lv = li
             }
