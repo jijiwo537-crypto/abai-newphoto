@@ -7596,7 +7596,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       &&(document as any).fonts?.status!=='loading'
       &&!regionPhotoEditingRef.current&&selectedRegionPhotoRef.current===null
       &&!chromeSelectionRef.current.baseSelected&&!shapeSelRef.current&&!chromeSelectionRef.current.selectedTarget
-      &&!editingTextId&&!swapSource&&!isVideoEl(imageState.img)&&!objects.some(o=>isVideoEl(o.img));
+      &&!editingTextId&&!swapSource&&!isVideoEl(imageState.img)&&!objects.some(o=>isVideoEl(o.img))
+      /* 12/9 實機記憶體：原生照片層開著時預存圖塊用不到（見 __abaiPhotoLayerOn），不預備 ——
+         以前每換一種特效就在網頁把每張照片的特效算一份圖塊大小的，GPU 畫面一路累積到網頁被系統關掉 */
+      &&!nativeLayerRef.current?.active;
     void awaitPhotoIdle().then(()=>{
       if(!valid())return;
       /* 磚塊最多 SCENE_TILE_MAX_PIXELS（約 48MB）。不直接用預覽的最高倍率 —— 那樣靜止時就佔一百多 MB，
