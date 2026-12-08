@@ -1830,9 +1830,19 @@ async function scenarioPro(run: string) {
         const withSeam = async () => { try { localStorage.setItem('abaiNativeCollageSeam', '1'); } catch { /* 無痕 */ }
           pickInto('collage')(f); await settle(); await sleep(2500); await seamless(); await sleep(1500); };
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋無縫', withSeam]);
+        /* 12/8 深夜：照片自己的特效也交給原生合成（柔光＝光暈層、漏光＝逐點、VHS＝原生特效引擎） */
+        const withOwn = (fx: Record<string, unknown>) => async () => {
+          try { localStorage.setItem('abaiNativeCollageSpatial', '1'); } catch { /* 無痕 */ }
+          pickInto('collage')(f); await settle(); await sleep(2500);
+          await (window as any).__abaiCollageSetPhotoFx?.(fx, false, null); await sleep(4000); };
+        (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋單張柔光', withOwn({ soft: 60, softThreshold: 80, softRadius: 100 })]);
+        (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋單張漏光', withOwn({ leakOpacity: 60, leakAngle: 45, leakHue: 15 })]);
+        (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋單張 VHS', withOwn({ fxVhs: 60, brightness: 10 })]);
         for (const [label, enter] of cases) {
           const a = await once(label, enter, true, false);
           const b = await once(label, null, false, true);
+          /* 一般特效在成品裡超過 4096 照舊網頁畫（原生記憶體上限），不算錯 */
+          if (a.how !== 'ok' && /超過 4096/.test(a.how ?? '')) { lines.push(`（${label}：照片在成品裡超過 4096，照舊網頁存）`); continue; }
           if (a.how !== 'ok') { ok = false; lines.push(`✗ ${label}：原生合成沒有用上（${a.how ?? '沒有走到分塊存檔'}）`); continue; }
           if (!a.px || !b.px) { ok = false; lines.push(`✗ ${label}：讀不到成品像素`); continue; }
           let sum = 0, mx = 0, at = 0, big = 0;

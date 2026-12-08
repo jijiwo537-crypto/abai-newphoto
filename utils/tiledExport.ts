@@ -88,7 +88,7 @@ async function tileFile(t: { x: number; y: number; w: number; h: number }, margi
           let gid = photos.seamIds.get(gk); if (gid === undefined) { gid = photos.seamIds.size + 1; photos.seamIds.set(gk, gid); }
           g2.seam = { ...cell.seam, g: gid, ex: cell.seam.ex + win.x, ey: cell.seam.ey + win.y };
         }
-        const k = [g2.path, g2.l, g2.t, g2.r, g2.b, g2.ix, g2.iy, g2.iw, g2.ih, g2.cube, g2.seam ? `${g2.seam.g}:${g2.seam.ex.toFixed(3)},${g2.seam.ey.toFixed(3)}` : ''].map(v => typeof v === 'number' ? v.toFixed(3) : v).join('|');
+        const k = [g2.path, g2.l, g2.t, g2.r, g2.b, g2.ix, g2.iy, g2.iw, g2.ih, g2.cube, g2.optics ? JSON.stringify(g2.optics) : '', g2.seam ? `${g2.seam.g}:${g2.seam.ex.toFixed(3)},${g2.seam.ey.toFixed(3)}` : ''].map(v => typeof v === 'number' ? v.toFixed(3) : v).join('|');
         if (!photos.seen.has(k)) { photos.seen.add(k); photos.cells.push(g2); }
       }
     }

@@ -461,7 +461,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         let Hf = CGFloat(H)
         var decoded: [String: CIImage] = [:]
         var need: [String: Int] = [:]
-        struct C { let path: String; let rect: CGRect; let place: CGRect; let cube: String?; var seam: ABAICollageLayerView.Seam? = nil }
+        struct C { let path: String; let rect: CGRect; let place: CGRect; let cube: String?; var seam: ABAICollageLayerView.Seam? = nil; var optics: [String: Double]? = nil }
         var list: [C] = []
         for o in cells {
             func d(_ k: String) -> CGFloat? { (o[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
@@ -474,6 +474,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                       let el = e("el"), let et = e("et"), let er = e("er"), let eb = e("eb"), ew > 0, eh > 0 else { return nil }
                 c.seam = .init(g: g, box: CGRect(x: ex, y: ey, width: ew, height: eh), left: el, top: et, right: er, bottom: eb)
             }
+            if let op = o["optics"] as? [String: Any] { c.optics = op.compactMapValues { ($0 as? NSNumber)?.doubleValue } }
             if let k = c.cube, cubes[k] == nil { return nil }
             list.append(c)
             need[p] = max(need[p] ?? 0, Int(max(iw, ih).rounded(.up)))
@@ -503,12 +504,29 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
             guard e.width > 0, e.height > 0 else { return nil }
             var src = im
             if let k = c.cube, let cube = cubes[k] { src = ABAIImageCore.apply(cube: cube, to: src) }
-            let sx = c.place.width / e.width, sy = c.place.height / e.height
-            let img = src
-                .transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+            /* 12/8 深夜：照片自己的特效（跟原生照片層預覽同一套）。一般特效：在成品需要的大小（≤4096，網頁那邊已擋掉更大的）算好再當作照片放上去 */
+            let placeCI = CGRect(x: c.place.minX, y: Hf - c.place.maxY, width: c.place.width, height: c.place.height)
+            if let o = c.optics, ABAICollageLayerView.isGeneralFx(o) {
+                guard let fxSrc = ABAICollageLayerView.fxImage(src, o, cap: min(4096, Int(max(c.place.width, c.place.height).rounded(.up))), ctx: ABAIImageCore.context) else { return nil }
+                src = fxSrc
+            }
+            let e2 = src.extent
+            let sx = c.place.width / e2.width, sy = c.place.height / e2.height
+            var img = src
+                .transformed(by: CGAffineTransform(translationX: -e2.minX, y: -e2.minY))
                 .samplingLinear()
                 .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
                 .transformed(by: CGAffineTransform(translationX: c.place.minX, y: Hf - c.place.maxY))
+            if let o = c.optics, !ABAICollageLayerView.isGeneralFx(o) {
+                if ABAICollageLayerView.isPointFx(o) {
+                    guard let r = ABAICollageLayerView.applyPointFx(img.clampedToExtent().cropped(to: placeCI), o, photo: placeCI) else { return nil }
+                    img = r
+                } else {
+                    guard let layers = ABAICollageLayerView.opticLayers(src, o, ctx: ABAIImageCore.context),
+                          let r = ABAICollageLayerView.applyOptics(img.clampedToExtent().cropped(to: placeCI), .init(key: "", layers: layers, scene: c.place), k: 1, height: Hf) else { return nil }
+                    img = r
+                }
+            }
             let l = c.rect.minX.rounded(), r = c.rect.maxX.rounded(), t = c.rect.minY.rounded(), b = c.rect.maxY.rounded()
             let clip = CGRect(x: l, y: Hf - b, width: r - l, height: b - t)
             guard clip.width > 0, clip.height > 0 else { continue }

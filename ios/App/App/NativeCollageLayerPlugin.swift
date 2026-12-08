@@ -44,27 +44,51 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         opticsPending.insert(key)
         let ctx = ciContext
         opticsQueue.async { [weak self] in
-            let e = source.extent
-            let k = min(1, 800 / max(e.width, e.height))
-            let w = max(1, Int((e.width * k).rounded())), h = max(1, Int((e.height * k).rounded()))
-            let small = source.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
-                .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
-            var px = [UInt8](repeating: 0, count: w * h * 4)
-            px.withUnsafeMutableBytes { ctx.render(small, toBitmap: $0.baseAddress!, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: ABAIImageCore.sRGB) }
-            let layers = ABAIOptics.shared.sceneLayers(fx, working: px, w, h)
-            let images: [(image: CIImage, strength: Float, mix: Bool)]? = layers?.compactMap { t in
-                CIImage(mtlTexture: t.0, options: [.colorSpace: NSNull()]).map { (image: $0, strength: t.1, mix: t.2) }
-            }
+            let images = Self.opticLayers(source, fx, ctx: ctx)
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.opticsPending.remove(key)
-                if let im = images, im.count == layers?.count, !im.isEmpty {
+                if let im = images, !im.isEmpty {
                     if self.photoOptics.count > 12 { self.photoOptics.removeAll() }
                     self.photoOptics[key] = im
                     self.setNeedsDisplay()
                 }
             }
         }
+    }
+    /// 照片（已套色表）→ 長邊 ≤800 的 sRGB 工作複本 → ABAIOptics 光暈層（預覽與存檔共用；跟網頁照片特效同一套 800 像素做法）
+    static func opticLayers(_ source: CIImage, _ fx: [String: Double], ctx: CIContext) -> [(image: CIImage, strength: Float, mix: Bool)]? {
+        let e = source.extent
+        guard e.width > 0, e.height > 0 else { return nil }
+        let k = min(1, 800 / max(e.width, e.height))
+        let w = max(1, Int((e.width * k).rounded())), h = max(1, Int((e.height * k).rounded()))
+        let small = source.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+            .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        px.withUnsafeMutableBytes { ctx.render(small, toBitmap: $0.baseAddress!, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: ABAIImageCore.sRGB) }
+        guard let layers = ABAIOptics.shared.sceneLayers(fx, working: px, w, h) else { return nil }
+        let images: [(image: CIImage, strength: Float, mix: Bool)] = layers.compactMap { t in
+            CIImage(mtlTexture: t.0, options: [.colorSpace: NSNull()]).map { (image: $0, strength: t.1, mix: t.2) }
+        }
+        return images.count == layers.count && !images.isEmpty ? images : nil
+    }
+    /// 照片（已套色表）縮到長邊 cap → ABAIFx 一般特效 → 結果（原點 0、由下往上，sRGB）。預覽與存檔共用
+    static func fxImage(_ source: CIImage, _ fx: [String: Double], cap: Int, ctx: CIContext) -> CIImage? {
+        let e = source.extent
+        guard e.width > 0, e.height > 0, cap > 0 else { return nil }
+        let k = min(1, CGFloat(cap) / max(e.width, e.height))
+        let w = max(1, Int((e.width * k).rounded())), h = max(1, Int((e.height * k).rounded()))
+        let small = source.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+            .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        px.withUnsafeMutableBytes { ctx.render(small, toBitmap: $0.baseAddress!, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: ABAIImageCore.sRGB) }
+        let fxe = ABAIFx.shared
+        guard let src = fxe.makeTexture(w, h, .rgba8Unorm, shared: true) else { return nil }
+        px.withUnsafeBytes { src.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: w * 4) }
+        /* 結果第 0 列在上：包成 CIImage 後上下翻回 Core Image 的由下往上 */
+        guard let out = fxe.apply(fx, src: src, sourceRGBA: px) else { return nil }
+        return CIImage(mtlTexture: out, options: [.colorSpace: ABAIImageCore.sRGB])?
+            .transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(h)))
     }
     /* 12/8 深夜：單張照片的一般特效（fx 系列）交給 ABAIFx（跟網頁 glEffects 同一套著色器）。
        照片（已套色表）縮到需要的解析度（長邊＝畫面上需要的像素，至少 1024、最多解好的那張）→ ABAIFx 算一張結果 → 畫的時候當作照片本身放到格子裡。
@@ -79,23 +103,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         fxPending.insert(key)
         let ctx = ciContext
         opticsQueue.async { [weak self] in
-            let e = source.extent
-            let k = min(1, CGFloat(cap) / max(e.width, e.height))
-            let w = max(1, Int((e.width * k).rounded())), h = max(1, Int((e.height * k).rounded()))
-            let small = source.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
-                .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
-            var px = [UInt8](repeating: 0, count: w * h * 4)
-            px.withUnsafeMutableBytes { ctx.render(small, toBitmap: $0.baseAddress!, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: ABAIImageCore.sRGB) }
-            var image: CIImage? = nil
-            let fxe = ABAIFx.shared
-            if let src = fxe.makeTexture(w, h, .rgba8Unorm, shared: true) {
-                px.withUnsafeBytes { src.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: w * 4) }
-                /* 結果第 0 列在上：包成 CIImage 後上下翻回 Core Image 的由下往上 */
-                if let out = fxe.apply(fx, src: src, sourceRGBA: px) {
-                    image = CIImage(mtlTexture: out, options: [.colorSpace: ABAIImageCore.sRGB])?
-                        .transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(h)))
-                }
-            }
+            let image = Self.fxImage(source, fx, cap: cap, ctx: ctx)
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.fxPending.remove(key)
