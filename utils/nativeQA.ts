@@ -1573,9 +1573,9 @@ async function scenarioPro(run: string) {
         return b && b.width > 4 ? [b.left + b.width / 2, b.top + b.height / 2] as const : null; };
       const tapCell = async (i: number, fx: number, fy: number) => { const p = cellAt(i); await tapAt(p ? p[0] : r.left + r.width * fx, p ? p[1] : r.top + r.height * fy); };
       for (const [i, fx, fy] of [[0, 0.25, 0.25], [1, 0.75, 0.25], [2, 0.25, 0.75], [3, 0.75, 0.75]]) {
-        /* 點照片是「選／取消」切換，上一張的選取狀態會影響這一下：點到出現 F1 為止（最多 4 下） */
+        /* 點照片是「選／取消」切換，上一張的選取狀態會影響這一下：點到出現 F1 為止（最多 6 下；12/8 深夜實機第 4 張 4 下沒點到） */
         let f1: HTMLElement | undefined;
-        for (let k = 0; k < 4 && !f1; k++) {
+        for (let k = 0; k < 6 && !f1; k++) {
           crumb(`連按特效：選第 ${i + 1} 張`); await tapCell(i, fx, fy); await sleep(900);
           const fl = named('濾鏡'); if (fl) { click(fl); await sleep(700); }
           f1 = named('F1');
@@ -2656,6 +2656,10 @@ async function scenarioPro(run: string) {
     /* 12/8 晚：解碼的照片回主頁後要放掉（以前原生縮好的那幾張離開拼圖不放，每項累積 60MB，跑到第四項網頁程序 1.6GB 被收掉） */
     /* 12/8 深夜：大的 GPU 畫布不准開反鋸齒／深度緩衝（特效都是蓋滿整張的三角形，用不到；每個白吃好幾倍記憶體、記在網頁程序帳上） */
     { const hv = glHeavyTake(); if (hv && !r.skipped) { res.ok = false; res.detail += `；✗ 大的 GPU 畫布開了反鋸齒／深度緩衝（白吃網頁程序記憶體）：${hv}`; } }
+    /* 12/8 深夜：主頁主視覺離開時會放掉像素（HomePage dropHeroOnUnmount），回主頁那張一定要畫得出來 */
+    { const hero = document.querySelector<HTMLImageElement>('.home-hero-art img');
+      if (hero && !r.skipped && !res.crash) { for (let w = 0; w < 20 && !(hero.complete && hero.naturalWidth); w++) await sleep(100);
+        if (!hero.naturalWidth) { res.ok = false; res.detail += '；✗ 回主頁後主視覺沒畫出來（放掉像素誤傷畫面上那張）'; } } }
     { const im = heapImgMB(); if (im > 30 && !r.skipped && !res.crash) { res.ok = false; res.detail += `；✗ 回主頁後解碼的照片還佔 ${im}MB（要 ≤30；開它的：${heapImgTop()}）`; } else if (im > 0) res.detail += `；（回主頁後解碼的照片 ${im}MB）`; }
     const gpuAfter = gpuTraceMB();
     // 先記下同一時刻最大的畫布，再等待後續釋放。

@@ -1020,14 +1020,19 @@ export const HomePage: React.FC<HomePageProps> = ({
         const hex = (value: number) => Math.round(value / Math.max(1, count)).toString(16).padStart(2, '0');
         setHomeBarColor(`#${hex(red)}${hex(green)}${hex(blue)}`);
       } catch { setHomeBarColor('#000000'); }
+      /* 12/8 深夜：只取頂端顏色，取完就放掉解碼的像素（每回一次主頁多一張 810×1080，要等回收） */
+      image.onerror = null; image.removeAttribute('src');
     };
     image.onerror = () => {
       if (!active) return;
       setHomeBarColor('#000000');
     };
     image.src = heroSrc;
-    return () => { active = false; };
+    return () => { active = false; image.onload = image.onerror = null; image.removeAttribute('src'); };
   }, [heroSrc]);
+  /* 12/8 深夜：離開主頁時畫面上那張主視覺放掉解碼像素（卸載後要等回收，實機每項留 17～20MB）。
+     keepDecoded 另外留著一份，回主頁照樣立刻顯示。React 19 的 ref 收尾：只在卸載時跑（回呼要固定，不然每次重畫都會跑） */
+  const dropHeroOnUnmount = useCallback((el: HTMLImageElement | null) => el ? () => { el.removeAttribute('src'); } : undefined, []);
 
   useLayoutEffect(() => {
     const html = document.documentElement;
@@ -1300,7 +1305,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                    整體只走 30%，同時輕輕推近 —— 兩層速度差就是深度的來源。
                    上下各多留 10% 的餘裕，位移與推近時邊緣才不會露出空白。 */}
               <div ref={artRef} className="home-hero-art absolute -inset-y-[10%] inset-x-0 will-change-transform">
-                <img src={heroSrc} alt="" className="w-full h-full object-cover" draggable={false} />
+                <img ref={dropHeroOnUnmount} src={heroSrc} alt="" className="w-full h-full object-cover" draggable={false} />
               </div>
               {/* 下緣多長 1px、左右也各多 1px：這道漸層的邊本來剛好壓在
                    overflow-hidden 的裁切線上，父層捲動時是連續（帶小數）的位移，
