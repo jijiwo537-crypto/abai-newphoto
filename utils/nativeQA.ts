@@ -1383,7 +1383,7 @@ async function scenarioPro(run: string) {
         try { await pinchNat?.timing(); } catch { /* 舊版沒有 */ }
         (window as any).__abaiPinchQA = true; (window as any).__abaiPinchPaint = []; (window as any).__abaiPinchCam = 0; (window as any).__abaiPinchIdle = 0;
         /* 12/8 暫時對照（下一版拿掉）：「全部照片＋柔光」這項關掉捏合只動鏡頭，看柔光捏合的按著 vs 放手差異是不是原本就有 */
-        const camOff = !!view.all && !!view.effect; if (camOff) { try { localStorage.setItem('abaiPinchCamera', '0'); } catch { /* 無痕 */ } lines.push('（對照：這項關掉捏合只動鏡頭）'); }
+        const camOff = !view.all && !view.effect && !withGlobal; if (camOff) { try { localStorage.setItem('abaiPinchCamera', '0'); } catch { /* 無痕 */ } lines.push('（對照：這項關掉捏合只動鏡頭，查網頁程序當機）'); }
         await quiet(true);
         pe('pointerdown', 21, x - d0, y); await raf(); pe('pointerdown', 22, x + d0, y); await raf();
         const pf: number[] = []; let pl = await raf();

@@ -6804,7 +6804,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           hybrid: !hybridBroken.current, hybridWork,
           work: spatialWorkKey.current,
           fx: split.spatial,
-          rect: { l: m.fx(0), t: m.fy(0), r: m.fx(1), b: m.fy(1) },
+          /* 12/8：送原生那一刻才算（畫布在預覽框裡的位置是這次重畫後段才更新的；捏合只動鏡頭時不會再有下一次重畫幫忙補上，
+             實機柔光的光暈因此對不準 → 按著 vs 放手差 2～3.7） */
+          rect: { get l() { return mainWindowMap(targetCanvas).fx(0); }, get t() { return mainWindowMap(targetCanvas).fy(0); },
+                  get r() { return mainWindowMap(targetCanvas).fx(1); }, get b() { return mainWindowMap(targetCanvas).fy(1); } },
           working: (hybrid: boolean) => nativeSpatialWorking(colourPart, hybrid),
         };
       }
