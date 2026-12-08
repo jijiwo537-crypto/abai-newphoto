@@ -1838,6 +1838,7 @@ async function scenarioPro(run: string) {
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋單張柔光', withOwn({ soft: 60, softThreshold: 80, softRadius: 100 })]);
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋單張漏光', withOwn({ leakOpacity: 60, leakAngle: 45, leakHue: 15 })]);
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋單張 VHS', withOwn({ fxVhs: 60, brightness: 10 })]);
+        (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋單張低保真', withOwn({ fxLowfi: 50 })]);
         for (const [label, enter] of cases) {
           const a = await once(label, enter, true, false);
           const b = await once(label, null, false, true);
@@ -2078,6 +2079,9 @@ async function scenarioPro(run: string) {
               await compare('一般大小＋單張 VHS＋調節');
               await setFx({ fxBlocks: 60 }, false, null); await sleep(3500);
               await compare('一般大小＋單張故障方塊');
+              /* 12/8：低保真也交給原生（色階圖從 App 內 lowfi-lut.png 載入；顆粒是固定雜湊，兩邊一樣）→ 判定 */
+              await setFx({ fxLowfi: 50 }, false, null); await sleep(3500);
+              await compare('一般大小＋單張低保真');
               await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true, null); await sleep(800);
               await pinch(d0, d0 * 3);
             } finally { natRestore(); setFlag(true); }
@@ -2093,7 +2097,8 @@ async function scenarioPro(run: string) {
                 ['單張漏光＋調節', { leakOpacity: 60, leakAngle: 45, leakHue: 15, brightness: 10 }, false, null],
                 ['單張噪點＋暗角', { colorNoise: 40, vignette: 50 }, false, null],
                 ['單張 VHS＋調節', { fxVhs: 60, brightness: 10 }, false, null],
-                ['單張故障方塊', { fxBlocks: 60 }, false, null]] as const) {
+                ['單張故障方塊', { fxBlocks: 60 }, false, null],
+                ['單張低保真', { fxLowfi: 50 }, false, null]] as const) {
                 await setFx(own, lut, g); repaint(); await sleep(3000);
                 let waited = 0; for (; waited < 150; waited++) { const ls = (window as any).__abaiLayerState; if (ls && ls.ready && ls.drawn >= ls.gen) break; await sleep(100); }
                 const ls = (window as any).__abaiLayerState;

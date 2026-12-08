@@ -568,3 +568,5 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 
 ## 12/8 拼圖存檔照片特效交給原生（1d3c8748）
 - 已推送；實機測試 nativePhotoExport,nativeCollageLayer,fxAfterTuneCollageRapid 跑到一半被使用者喊停（手機不方便），**尚未驗證**，下次手機可用時先跑這三項。
+- 12/8：低保真（fxLowfi）單張特效也交給原生（拼圖預覽＋存檔共用 fxImage；色階圖用 static let 從 public/native/lowfi-lut.png 載一次）。
+  測試：nativeCollageLayer 模擬器判定「一般大小＋單張低保真」、實機「單張低保真」；nativePhotoExport「編輯裡的拼圖＋單張低保真」。待實機驗證。

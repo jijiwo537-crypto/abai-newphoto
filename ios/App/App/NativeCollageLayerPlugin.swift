@@ -73,6 +73,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         return images.count == layers.count && !images.isEmpty ? images : nil
     }
     /// 照片（已套色表）縮到長邊 cap → ABAIFx 一般特效 → 結果（原點 0、由下往上，sRGB）。預覽與存檔共用
+    static let lowfiAtlas: MTLTexture? = Bundle.main.url(forResource: "public/native/lowfi-lut", withExtension: "png")
+        .flatMap(ABAIPipeline.loadLowfiAtlas)
     static func fxImage(_ source: CIImage, _ fx: [String: Double], cap: Int, ctx: CIContext) -> CIImage? {
         let e = source.extent
         guard e.width > 0, e.height > 0, cap > 0 else { return nil }
@@ -83,6 +85,11 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         var px = [UInt8](repeating: 0, count: w * h * 4)
         px.withUnsafeMutableBytes { ctx.render(small, toBitmap: $0.baseAddress!, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: ABAIImageCore.sRGB) }
         let fxe = ABAIFx.shared
+        /* 低保真要色階圖：跟修圖管線同一張 public/native/lowfi-lut.png（static let 只載一次、執行緒安全） */
+        if (fx["fxLowfi"] ?? 0) > 0 {
+            guard let atlas = Self.lowfiAtlas else { return nil }
+            if fxe.lowfiAtlas == nil { fxe.lowfiAtlas = atlas }
+        }
         guard let src = fxe.makeTexture(w, h, .rgba8Unorm, shared: true) else { return nil }
         px.withUnsafeBytes { src.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: w * 4) }
         /* 結果第 0 列在上：包成 CIImage 後上下翻回 Core Image 的由下往上 */

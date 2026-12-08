@@ -104,9 +104,8 @@ export function splitPhotoOptics(fx: PhotoFx | undefined): { colour: PhotoFx; op
   if (!nativeFlag('abaiNativeCollageSpatial')) return null;
   /* 12/8 深夜：一般特效（fx 系列）也交給原生特效引擎 ABAIFx（跟網頁 glEffects 同一套著色器、實機逐 pass 比對過；
      著色器用「基準像素」，跟解析度無關，原生在螢幕需要的解析度算）。參數一起放在 optics 裡（鍵以 fx 開頭），
-     所以「有單張特效就存檔走網頁、不進無縫、不走合成模式」那些規則照舊適用。低保真（fxLowfi）要另一張色階圖，先不接 */
+     所以「有單張特效就存檔走網頁、不進無縫、不走合成模式」那些規則照舊適用。低保真（fxLowfi）的色階圖原生從 App 裡的 public/native/lowfi-lut.png 載入（12/8 接上） */
   if (hasActiveFx(fx)) {
-    if ((fx as any).fxLowfi) return null;
     const colour: Record<string, unknown> = {}, params: Record<string, number> = {};
     const fxKeys = new Set(FX_DEFS.flatMap(d => [d.id, ...d.params.map(q => q.id)]));
     for (const [k, v] of Object.entries(fx)) {
