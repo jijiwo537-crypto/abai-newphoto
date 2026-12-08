@@ -541,3 +541,14 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - **下一個原生大項（建議）**：拼圖原生照片層接上 `ABAIFx`（原生已有十幾種特效、做過網頁 vs 原生比對，存檔管線 ABAIPipeline 在用）。
   現在照片一套 fx 系列特效就整張退回網頁畫（放大時就是記憶體高峰那條路）。難點：網頁單張特效在 collageScene 用黑／白兩張場景圖＋放置資訊合成、
   解析度由 regionEffectCapacity 決定；原生要用同一解析度算才會一樣。做法參考 ensurePhotoOptics（背景佇列算好、快取、setNeedsDisplay）。
+
+## 12/8 深夜（續）：記憶體殘留第二批＋拼圖單張特效原生
+- 仿色參考圖格子以前直接放 1600px 原圖（加多張參考圖時 223 張共 2.3GB → 4800 萬像素那項閃退）：`matchRefs` 存短邊 228 的縮圖（`thumb`），舊資料背景補做。測試：每項取樣時 `[data-cm-ref] img` 寬高都 >400 就不過。
+- 柔光／光暈原生存檔改預設打開（實機比對 0.74／0.67）；`localStorage abaiNativeSoftSave='0'` 可關。
+- 回主頁後還佔 663MB 的三個來源（source map 對出來）：仿色那張原圖（ColorMatchStudio loadImage，沒放）、編輯器解碼快取 viewedImg／warmImg／originalImg（卸載沒放）、成品頁 `<img>`。
+  修法：兩個元件卸載時晚一拍（避開 StrictMode）removeAttribute('src')；成品頁圖片用 `utils/imgRelease.ts` 的 `dropImgOnUnmount`（模組層、函式固定 → React 19 只在卸載時收尾）。
+  **新的大圖 `<img>` 一律加 `ref={dropImgOnUnmount}`。** 測試沿用每項結束的「回主頁後解碼的照片 ≤30MB」。
+- 拼圖原生照片層接手單張漏光、噪點＋暗角（`splitPhotoOptics` 規則跟網頁 gpuSurface 一樣：柔光／光暈／漏光／朦朧剛好一種，或只有噪點＋暗角）。
+  三個公式只看照片裡的相對位置（噪點一格＝長邊/1080×512），原生 `applyPointFx` 用 CIColorKernel 在螢幕解析度直接算、不用光暈層。
+  噪點圖樣網頁每次開 App 亂數、原生固定種子 → 逐點不同但統計一樣（比對只記錄）。測試：nativeCollageLayer 模擬器加「一般大小＋單張漏光／暗角」判定，實機加兩組只驗原生畫得出來。
+- 拼圖單張還沒原生的：一般特效（fx 系列，hasActiveFx）→ 下一步接 ABAIFx。
