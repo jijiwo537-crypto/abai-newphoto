@@ -557,3 +557,8 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
      **正解（還沒做）**：兩個工具預覽改用工作預覽／原生縮圖，原圖只在存檔時解。
   ② 人像 BeautyStudio 載入的原圖複製到工作畫布後就放；仿色獨立頁左下角替換按鈕（44 點）以前放原圖 → 132px 小圖。
   ③ CI golden 會檢查 `public/native/abai-core.js` 是否最新：改到共用的網頁程式後要跑 `node scripts/build-native-core.mjs` 一起提交。
+- **拼圖單張一般特效（fx 系列）改原生**（eb0daaf9）：`splitPhotoOptics` 遇到 hasActiveFx 時把 fx 參數（含預設值）放進 optics（鍵以 fx 開頭），
+  沿用「有單張特效 → 存檔走網頁、不進無縫、不走合成模式」規則。原生 `isGeneralFx` → `ensurePhotoFx`：背景佇列把照片（已套色表）縮到
+  長邊＝畫面需要的像素（≥1024、≤解好的那張）、ABAIFx.apply、包成 CIImage 快取；放大超過 1.25 倍才重算；參數剛換時先畫同一張照片上一次的結果（lastFxByPath）。
+  低保真 fxLowfi 不接（要色階圖）。測試：nativeCollageLayer 模擬器判定「單張 VHS＋調節」「單張故障方塊」，實機兩組驗畫得出來。
+  **還沒做**：拼圖存檔時這些格子仍走網頁畫（P5 存檔原生合成要接 ABAIFx）。
