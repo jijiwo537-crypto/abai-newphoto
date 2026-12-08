@@ -236,11 +236,11 @@ async function backHome() {
 }
 /** 手機現在還能用多少記憶體（MB）；拿不到回 '?' */
 /** 上次被拿走之後，網頁程序實際用量的最高值（MB；0＝量不到） */
-let webPeakSince = 0;
+let webPeakSince = 0, webWhy = '';
 const takeWebPeak = () => { const v = webPeakSince; webPeakSince = 0; return v; };
 async function memMB() {
   try {
-    const p = await nativePlugin<{ beat(o: { where: string; peak?: boolean }): Promise<{ availableMB: number; webMB?: number }> }>('Stability');
+    const p = await nativePlugin<{ beat(o: { where: string; peak?: boolean }): Promise<{ availableMB: number; webMB?: number; webWhy?: string }> }>('Stability');
     /* 量記憶體也是一次回報：帶上最後動作，不然閃退前最後一次回報常常只剩「壓力測試」，看不出死在哪一步 */
     const { lastStabilityCrumb } = await import('./stability');
     const c = lastStabilityCrumb();
@@ -248,6 +248,7 @@ async function memMB() {
     const r = await p.beat({ where: '壓力測試' + (c ? `｜最後動作：${c}` : ''), peak: true });
     /* 12/8 晚：網頁程序實際用量（系統判斷要不要收掉它的那個數字），只有 Debug 版原生量得到 */
     if (typeof r.webMB === 'number' && r.webMB > 0) webPeakSince = Math.max(webPeakSince, r.webMB);
+    webWhy = r.webWhy || '';
     return r.availableMB;
   } catch { return '?'; }
 }
@@ -2646,7 +2647,7 @@ async function scenarioPro(run: string) {
       if (w && w.white > 0) r = { ...r, ok: false, detail: `${r.detail}；✗ 畫面頂部變白 ${w.white}/${w.samples} 次（第一次在 ${(w.firstAt / 1000).toFixed(1)} 秒，其中網頁透明時 ${w.transparentWhite} 次）` };
     } catch { /* 舊版沒有這個功能 */ }
     alive = false;
-    const res: ProResult = { round, id: step.id, name: step.name, ok: r.ok, ...(r.skipped ? { skipped: true } : {}), sec: Math.round((Date.now() - t0) / 1000), minMB: Number.isFinite(min) ? min : undefined, canvasMB: canvasPeak, canvasAfterMB: canvasMB(), detail: webPeak ? `${r.detail}；（網頁程序實際最高 ${webPeak}MB）` : r.detail };
+    const res: ProResult = { round, id: step.id, name: step.name, ok: r.ok, ...(r.skipped ? { skipped: true } : {}), sec: Math.round((Date.now() - t0) / 1000), minMB: Number.isFinite(min) ? min : undefined, canvasMB: canvasPeak, canvasAfterMB: canvasMB(), detail: webPeak ? `${r.detail}；（網頁程序實際最高 ${webPeak}MB）` : webWhy ? `${r.detail}；（網頁程序用量量不到：${webWhy}）` : r.detail };
     const gpuAfter = gpuTraceMB();
     // 先記下同一時刻最大的畫布，再等待後續釋放。
     /* 殘留 >20MB 就列出來，依「開它的程式位置」合計前 5 名（12/5：原生比對後一直留 40MB，50MB 門檻看不到是誰） */

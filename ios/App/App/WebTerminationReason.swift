@@ -95,10 +95,13 @@ enum WebFootprint {
     }
     static func start(_ web: @escaping () -> WKWebView?) {
         #if DEBUG
+        guard Thread.isMainThread else { DispatchQueue.main.async { start(web) }; return }   // 計時器要在有 run loop 的主執行緒
         guard timer == nil else { return }
+        why = "還沒量"
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
             guard let p = pid(web()) else { why = rusage == nil ? "找不到 proc_pid_rusage" : "拿不到網頁程序代號"; return }
             guard let mb = readMB(p) else { return }
+            why = ""
             lastMB = mb; maxMB = max(maxMB, mb)
         }
         #endif

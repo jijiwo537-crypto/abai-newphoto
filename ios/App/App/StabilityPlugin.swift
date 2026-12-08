@@ -126,7 +126,7 @@ public class StabilityPlugin: CAPPlugin, CAPBridgedPlugin, MXMetricManagerSubscr
     @objc func beat(_ call: CAPPluginCall) {
         lastBeat = "\(Self.stamp()) \(call.getString("where") ?? "?")，可用記憶體 \(Self.memMB)MB \(WebFootprint.text) \(call.getString("extra") ?? "")"
         /* 12/8 晚：專業測試取樣時（peak）一併拿網頁程序實際用量的最高值（拿完歸零，下一次取樣重新算） */
-        if call.getBool("peak") == true { call.resolve(["availableMB": Self.memMB, "webMB": WebFootprint.takeMax()]); return }
+        if call.getBool("peak") == true { call.resolve(["availableMB": Self.memMB, "webMB": WebFootprint.takeMax(), "webWhy": WebFootprint.why]); return }
         call.resolve(["availableMB": Self.memMB])
     }
 
