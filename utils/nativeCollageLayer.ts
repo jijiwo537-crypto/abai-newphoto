@@ -43,6 +43,7 @@ const CUBE_N = 33;
 const cubes = new Map<string, { n: number; data: string }>();   // 鍵 → 大小＋base64（RGBA 位元組，紅色變化最快；原生依長度認格式）
 /** 拖滑桿中先用 17 格的粗色表（算得快約 7 倍），放手那一格換回 33 格（12/7 實機：拖曝光每格做色表 10ms） */
 let coarseCube = false;
+const globBakes = new Map<string, ReturnType<typeof bakePhotoFxLut>>();
 export function setCoarseCube(on: boolean) { coarseCube = on; }
 /** 整體那一層（第三段：只有逐點顏色時）。簡易拼圖的整體設定只套在照片上（邊框、底色不變），
  *  所以照片的色表＝「自己的色表」之後再接「整體色表」，合成一張交給原生 */
@@ -94,7 +95,10 @@ function cubeFor(fx: PhotoFx): string | null | undefined {
   if (cubes.has(key)) return key;
   const t0 = performance.now();
   const own = photoOn ? bakePhotoFxLut(fx, N) : null;
-  const glob = globalOn ? bakePhotoFxLut(globalFx!, N) : null;
+  /* 整體色表算一次存起來（12/8：拖單張調節時整體沒變，每格重算 10ms 白做） */
+  const gk = globalOn ? JSON.stringify(globalFx) + '|' + N : '';
+  let glob = globalOn ? globBakes.get(gk) ?? null : null;
+  if (globalOn && !glob) { glob = bakePhotoFxLut(globalFx!, N); if (glob) { if (globBakes.size > 8) globBakes.delete(globBakes.keys().next().value as string); globBakes.set(gk, glob); } }
   let tex: Uint8Array;
   if (own && glob) {
     // 先自己的、再整體的：在每個格點上把自己的結果再查一次整體色表
