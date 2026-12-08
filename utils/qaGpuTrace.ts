@@ -23,7 +23,7 @@ const sweep = () => { let t = 0; for (const [id, e] of live) { if (alive(e)) t +
    所以裝上時先記下「自己在哪個檔」，堆疊裡凡是那個檔的都跳過。正式版一行很長，要帶上欄位才分得出是哪段 */
 let selfFile = '';
 const fileOf = (l: string) => (l.match(/([\w.-]+\.(?:tsx?|m?js))(?:\?[^:]*)?:\d+/) || [])[1] || '';
-const callSite = (depth = 2) => {
+const callSite = (depth = 6) => {
   const lines = (new Error().stack || '').split('\n').map(l => l.trim()).filter(l => { const f = fileOf(l); return f && f !== selfFile; });
   return lines.slice(0, depth).map(l => { const m = l.match(/([\w.-]+\.(?:tsx?|m?js))(?:\?[^:]*)?:(\d+):(\d+)/); return m ? `${m[1]}:${m[2]}:${m[3]}` : ''; })
     .filter(Boolean).join('←') || '?';
@@ -99,7 +99,7 @@ export function installGpuTrace() {
     const H = HTMLCanvasElement.prototype as any, gc = H.getContext;
     H.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
       const ctx = gc.call(this, type, ...rest);
-      try { if (ctx && /webgl/.test(type) && !glSeen.has(ctx)) { glSeen.add(ctx); glList.push(new WeakRef(ctx)); glAt.set(ctx, { at: callSite(3), max: 0 }); } } catch { /* 只是記帳 */ }
+      try { if (ctx && /webgl/.test(type) && !glSeen.has(ctx)) { glSeen.add(ctx); glList.push(new WeakRef(ctx)); glAt.set(ctx, { at: callSite(6), max: 0 }); } } catch { /* 只是記帳 */ }
       return ctx;
     };
   } catch { /* 裝不上就不記 */ }
