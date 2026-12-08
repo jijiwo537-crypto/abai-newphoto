@@ -23,9 +23,9 @@ const sweep = () => { let t = 0; for (const [id, e] of live) { if (alive(e)) t +
    所以裝上時先記下「自己在哪個檔」，堆疊裡凡是那個檔的都跳過。正式版一行很長，要帶上欄位才分得出是哪段 */
 let selfFile = '';
 const fileOf = (l: string) => (l.match(/([\w.-]+\.(?:tsx?|m?js))(?:\?[^:]*)?:\d+/) || [])[1] || '';
-const callSite = () => {
+const callSite = (depth = 2) => {
   const lines = (new Error().stack || '').split('\n').map(l => l.trim()).filter(l => { const f = fileOf(l); return f && f !== selfFile; });
-  return lines.slice(0, 2).map(l => { const m = l.match(/([\w.-]+\.(?:tsx?|m?js))(?:\?[^:]*)?:(\d+):(\d+)/); return m ? `${m[1]}:${m[2]}:${m[3]}` : ''; })
+  return lines.slice(0, depth).map(l => { const m = l.match(/([\w.-]+\.(?:tsx?|m?js))(?:\?[^:]*)?:(\d+):(\d+)/); return m ? `${m[1]}:${m[2]}:${m[3]}` : ''; })
     .filter(Boolean).join('←') || '?';
 };
 
@@ -170,7 +170,7 @@ function installHeapTrace() {
   } catch { /* 裝不上就不記 */ }
   try {
     const d = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
-    if (d?.set) Object.defineProperty(HTMLImageElement.prototype, 'src', { ...d, set(this: HTMLImageElement, v: string) { try { if (!(this as any).__qaImg) { (this as any).__qaImg = callSite(); imgs.push(new WeakRef(this)); } } catch { /* 只是記帳 */ } d.set!.call(this, v); } });
+    if (d?.set) Object.defineProperty(HTMLImageElement.prototype, 'src', { ...d, set(this: HTMLImageElement, v: string) { try { if (!(this as any).__qaImg) { (this as any).__qaImg = callSite(4); imgs.push(new WeakRef(this)); } } catch { /* 只是記帳 */ } d.set!.call(this, v); } });
   } catch { /* 裝不上就不記 */ }
   try {
     const cib = g.createImageBitmap;
@@ -206,6 +206,8 @@ function heapSweep() {
 export const heapTraceMB = () => installed ? mb(heapSweep().total) : 0;
 /** 現在還留著的解碼照片 MB（回主頁後應該接近 0） */
 export const heapImgMB = () => installed ? mb(heapSweep().t.img) : 0;
+/** 還留著的解碼照片依「開它的程式位置」合計的前幾名 */
+export const heapImgTop = (n = 4) => { if (!installed) return ''; const { by } = heapSweep(); return [...by].filter(([k]) => k.startsWith('img@')).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, b]) => `${k.slice(4)} ${mb(b)}MB`).join('、'); };
 /** 一行摘要：JS 大陣列／讀回像素／照片／ImageBitmap 各多少、背景執行緒幾個、吃最多的三處 */
 export function heapTraceSummary(): string {
   if (!installed) return '';
