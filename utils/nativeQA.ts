@@ -235,21 +235,13 @@ async function backHome() {
   return !!findButton(TOOL_ENTRY.collage);
 }
 /** 手機現在還能用多少記憶體（MB）；拿不到回 '?' */
-/** 上次被拿走之後，網頁程序實際用量的最高值（MB；0＝量不到） */
-let webPeakSince = 0, webWhy = '';
-const takeWebPeak = () => { const v = webPeakSince; webPeakSince = 0; return v; };
 async function memMB() {
   try {
-    const p = await nativePlugin<{ beat(o: { where: string; peak?: boolean }): Promise<{ availableMB: number; webMB?: number; webWhy?: string }> }>('Stability');
+    const p = await nativePlugin<{ beat(o: { where: string }): Promise<{ availableMB: number }> }>('Stability');
     /* 量記憶體也是一次回報：帶上最後動作，不然閃退前最後一次回報常常只剩「壓力測試」，看不出死在哪一步 */
     const { lastStabilityCrumb } = await import('./stability');
     const c = lastStabilityCrumb();
-    if (!p) return '?';
-    const r = await p.beat({ where: '壓力測試' + (c ? `｜最後動作：${c}` : ''), peak: true });
-    /* 12/8 晚：網頁程序實際用量（系統判斷要不要收掉它的那個數字），只有 Debug 版原生量得到 */
-    if (typeof r.webMB === 'number' && r.webMB > 0) webPeakSince = Math.max(webPeakSince, r.webMB);
-    webWhy = r.webWhy || '';
-    return r.availableMB;
+    return p ? (await p.beat({ where: '壓力測試' + (c ? `｜最後動作：${c}` : '') })).availableMB : '?';
   } catch { return '?'; }
 }
 async function scenarioStress(rounds = 8) {
@@ -687,7 +679,7 @@ async function scenarioPro(run: string) {
     /* 上一次做到這一項時網頁程序被收掉（或整個 App 被關掉）：記成閃退，跳到下一項 */
     const c = st.current;
     st.results.push({ round: c.round, id: c.id, name: c.name, ok: false, crash: true, sec: Math.round((Date.now() - c.at) / 1000), minMB: c.minMB,
-      detail: `💥 閃退：做這一項時網頁程序被 iOS 關掉（記憶體不足最常見），第 ${Math.round((Date.now() - c.at) / 1000)} 秒發生；網頁程序實際最高 ${(c as any).webMB ?? '?'}MB；當時網頁畫布佔 ${(c as any).canvasMB ?? '?'}MB、GPU 貼圖最高 ${(c as any).gpuMB ?? '?'}MB（這個才是被收掉的那個程序的記憶體線索；App 程序可用記憶體 ${c.minMB ?? '?'}MB 是另一個程序）` });
+      detail: `💥 閃退：做這一項時網頁程序被 iOS 關掉（記憶體不足最常見），第 ${Math.round((Date.now() - c.at) / 1000)} 秒發生；當時網頁畫布佔 ${(c as any).canvasMB ?? '?'}MB、GPU 貼圖最高 ${(c as any).gpuMB ?? '?'}MB（這個才是被收掉的那個程序的記憶體線索；App 程序可用記憶體 ${c.minMB ?? '?'}MB 是另一個程序）` });
     note(`💥 ${c.name}（第 ${c.round} 輪）：做到一半 App 被 iOS 關掉，最低可用記憶體 ${c.minMB ?? '?'}MB；接著做下一項`);
     /* 原生穩定性紀錄裡「被關掉前最後回報」（最後動作、畫布、GPU 貼圖吃最多的是誰）直接抄進測試紀錄：
        不用另外去 App 裡複製穩定性紀錄（測試程式重裝 App 時那份會被清掉） */
@@ -2625,12 +2617,10 @@ async function scenarioPro(run: string) {
     natRestore();
     note(`開始：${step.name}（第 ${round} 輪）`);
     const retained = step.id === 'art' || step.id === 'batch20' ? canvasRetention(canvasSnapshot()) : null;
-    let min = Infinity, alive = true, canvasPeak = 0, gpuPeak = 0, gpuPeakTop = '', webPeak = 0;
+    let min = Infinity, alive = true, canvasPeak = 0, gpuPeak = 0, gpuPeakTop = '';
     const s = st;
-    takeWebPeak();
     void (async () => { while (alive) {
       const m = await memMB(); const cm = canvasMB(); const gm = gpuTraceMB();
-      { const w = takeWebPeak(); if (w > webPeak) { webPeak = w; if (s.current) { (s.current as any).webMB = w; proSave(s); } } }
       if (cm > canvasPeak) { canvasPeak = cm; if (s.current) { (s.current as any).canvasMB = cm; proSave(s); } }
       if (gm > gpuPeak) { gpuPeak = gm; if (gm >= 300) gpuPeakTop = gpuTraceTop(); if (s.current) { (s.current as any).gpuMB = gm; proSave(s); } }
       if (typeof m === 'number' && m > 0 && m < min) { min = m; if (s.current) { s.current.minMB = m; proSave(s); } }
@@ -2647,7 +2637,7 @@ async function scenarioPro(run: string) {
       if (w && w.white > 0) r = { ...r, ok: false, detail: `${r.detail}；✗ 畫面頂部變白 ${w.white}/${w.samples} 次（第一次在 ${(w.firstAt / 1000).toFixed(1)} 秒，其中網頁透明時 ${w.transparentWhite} 次）` };
     } catch { /* 舊版沒有這個功能 */ }
     alive = false;
-    const res: ProResult = { round, id: step.id, name: step.name, ok: r.ok, ...(r.skipped ? { skipped: true } : {}), sec: Math.round((Date.now() - t0) / 1000), minMB: Number.isFinite(min) ? min : undefined, canvasMB: canvasPeak, canvasAfterMB: canvasMB(), detail: webPeak ? `${r.detail}；（網頁程序實際最高 ${webPeak}MB）` : webWhy ? `${r.detail}；（網頁程序用量量不到：${webWhy}）` : r.detail };
+    const res: ProResult = { round, id: step.id, name: step.name, ok: r.ok, ...(r.skipped ? { skipped: true } : {}), sec: Math.round((Date.now() - t0) / 1000), minMB: Number.isFinite(min) ? min : undefined, canvasMB: canvasPeak, canvasAfterMB: canvasMB(), detail: r.detail };
     const gpuAfter = gpuTraceMB();
     // 先記下同一時刻最大的畫布，再等待後續釋放。
     /* 殘留 >20MB 就列出來，依「開它的程式位置」合計前 5 名（12/5：原生比對後一直留 40MB，50MB 門檻看不到是誰） */

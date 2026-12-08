@@ -505,3 +505,9 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
   - **網頁程序當機的新線索（12/8 晚）**：三個當機點共同點是「第一次用到柔光／特效著色器」那一刻（柔光首次、選照片預熱特效、連按柔光第 1 下），
     GPU 貼圖才 60～190MB，不像記憶體不足。試過「釋放時不 loseContext」：一過一當，沒有證據，預設已改回（開關 abaiLoseCtx='0' 可再試）。
     「沒有整體設定」那項單獨跑會過，排在前三項後面才當 → 跟累積的著色器／環境有關。下一步需要 WebContent 的系統當機報告（要使用者同意讀 Mac 上同步的手機當機報告）。
+  - **【重要】網頁程序「當機」其實是記憶體超過上限**：原生在網頁程序被終止時用 OSLogStore 讀 App 程序最近 20 秒的 WebKit 日誌（WebTerminationReason.swift captureLog），
+    實機寫著 `RBSProcessExitStatus domain:jetsam(1) code:memory-highwater(2)`，WebKit 卻對 App 回報 reason=Crash（3）。手機上不會留任何 ips。
+    → 三個當機點都是網頁程序記憶體衝過上限（畫布＋WebGL 貼圖都記在網頁程序帳上，加上 JS 陣列、解碼的照片）。
+    想直接量網頁程序 phys_footprint（proc_pid_rusage）被沙盒拒絕（errno 1），已撤回。`log collect --device-udid` 要 root，也不行。
+    測試腳本現在直接用 `devicectl device info files --domain-type systemCrashLogs` 從手機抓 App／WebKit／Jetsam 報告並摘要（使用者 12/8 同意）。
+    下一步方向：降低網頁程序記憶體高峰（柔光首次、選照片後、連按柔光），最根本是把照片特效整條交給原生（原生已能算單張光暈層與整體特效）。

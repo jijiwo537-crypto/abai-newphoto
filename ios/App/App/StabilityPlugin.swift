@@ -84,7 +84,6 @@ public class StabilityPlugin: CAPPlugin, CAPBridgedPlugin, MXMetricManagerSubscr
 
     public override func load() {
         Self.queue.async { Self.repairIfNeeded() }
-        WebFootprint.start { [weak self] in self?.bridge?.webView }   // 只在 Debug 版真的量
         let d = UserDefaults.standard
         switch d.string(forKey: Self.stateKey) {
         case "fg":
@@ -117,16 +116,13 @@ public class StabilityPlugin: CAPPlugin, CAPBridgedPlugin, MXMetricManagerSubscr
         if hellos > 1 {
             let why = WebTermination.take().map { "（原因：\($0)）" } ?? ""
             Self.write("⚠️ 網頁程序被 iOS 關掉後重新載入（第 \(hellos - 1) 次）\(why)；被關掉前最後回報：\(lastBeat.isEmpty ? "無" : lastBeat)；現在可用記憶體 \(Self.memMB)MB")
-            if WebFootprint.lastMB != nil { Self.write("🧾 網頁程序被收掉前：\(WebFootprint.text)") }
             if let l = WebTermination.takeLog() { Self.write("🧾 網頁程序被終止前的 WebKit 日誌：\(l)") }
         }
         call.resolve(["reloads": hellos - 1])
     }
 
     @objc func beat(_ call: CAPPluginCall) {
-        lastBeat = "\(Self.stamp()) \(call.getString("where") ?? "?")，可用記憶體 \(Self.memMB)MB \(WebFootprint.text) \(call.getString("extra") ?? "")"
-        /* 12/8 晚：專業測試取樣時（peak）一併拿網頁程序實際用量的最高值（拿完歸零，下一次取樣重新算） */
-        if call.getBool("peak") == true { call.resolve(["availableMB": Self.memMB, "webMB": WebFootprint.takeMax(), "webWhy": WebFootprint.why]); return }
+        lastBeat = "\(Self.stamp()) \(call.getString("where") ?? "?")，可用記憶體 \(Self.memMB)MB \(call.getString("extra") ?? "")"
         call.resolve(["availableMB": Self.memMB])
     }
 
