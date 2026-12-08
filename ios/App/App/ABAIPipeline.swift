@@ -518,7 +518,8 @@ final class ABAIPipeline {
         if vignette > 0 { effects.append(.vignette(amount: vignette)) }
         if useSRGBEffects {
             if activeSpecial.isEmpty {
-                guard effects.count == 1, soft == 0, halo == 0, vignette == 0 else { throw TiledExportError.requiresFullScene }
+                /* 12/8 深夜：柔光／光暈也收（網頁端只在比對通過的開關打開時才送來；4800 萬像素＋柔光在網頁套回原尺寸會被系統收掉） */
+                guard effects.count == 1, vignette == 0 else { throw TiledExportError.requiresFullScene }
             } else if !effects.isEmpty {
                 throw TiledExportError.requiresFullScene
             }

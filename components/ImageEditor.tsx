@@ -8745,13 +8745,18 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /* 單一個朦朧／漏光／噪點（沒有別的特效、遮色片、顆粒…）：原生分塊的光學效果跟編輯頁預覽同一套數學
      （tests/native-parity/optics 逐點比對過 halationLayer），預覽和網頁成品本機量過平均差 <2／255。
      要原生有 tiledOptics（新版 App）才走，舊版照網頁存 */
-  const OPTIC_KEYS: Record<string, string[]> = { blur: [], leakOpacity: ['leakAngle', 'leakHue'], colorNoise: [] };
+  const OPTIC_KEYS: Record<string, string[]> = { blur: [], leakOpacity: ['leakAngle', 'leakHue'], colorNoise: [],
+    soft: ['softThreshold', 'softRadius', 'softColor'], fringeIntensity: ['fringeSize', 'fringeFeather', 'fringeHue'] };
+  /* 12/8 深夜：柔光／光暈原生分塊存檔（4800 萬像素＋柔光在網頁「套回原尺寸」那一步網頁程序被收掉）。
+     實機和網頁成品比對通過前先只在專業測試打開（__abaiForceNativeOptic）或開關 abaiNativeSoftSave='1' */
+  const nativeSoftSave = () => { if ((window as any).__abaiForceNativeOptic) return true; try { return localStorage.getItem('abaiNativeSoftSave') === '1'; } catch { return false; } };
   /* 12/5：原生改 8 位元＋ImageIO 編碼，並在原生端自檢全黑（全黑就丟例外 → 這裡拿到 null → 照網頁存），所以開給使用者。
      專業測試比對網頁成品時用 __abaiForceWebSave 關掉 */
   const nativeOpticSave = () => !!(window as any).__abaiForceNativeOptic || !(window as any).__abaiForceWebSave;
   const nativeTiledOptic = (p: EditorParams): Record<string, number> | undefined => {
     if (hasActiveFx(p) || hasGlow(p) || p.sharpen || p.shadows || p.highlights || anyMask(p)) return;
-    if (p.grain || p.colorNoise2 || p.soft || p.fringeIntensity || p.vignette) return;
+    if (p.grain || p.colorNoise2 || p.vignette) return;
+    if ((p.soft || p.fringeIntensity) && !nativeSoftSave()) return;
     const on = Object.keys(OPTIC_KEYS).filter(k => Number(p[k as keyof EditorParams]) > 0);
     if (on.length !== 1) return;
     return Object.fromEntries([on[0], ...OPTIC_KEYS[on[0]]].map(k => [k, Number(p[k as keyof EditorParams])]));
