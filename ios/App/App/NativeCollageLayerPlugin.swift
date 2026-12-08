@@ -173,32 +173,53 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     /// 合成模式的工作複本（12/8）：網頁那層（照片挖空、已套整體顏色、sRGB RGBA8 未預乘）底下墊上原生自己的照片
     /// （已套色表，跟畫面上同一套），縮到工作複本大小。這裡只在主執行緒收集照片；回傳的閉包在背景執行緒做 GPU 合成並讀回。
     /// 照片還沒解好回傳 nil
+    /// 12/8：照片縮到工作複本大小的那一份（還沒套色表）留著。拖單張調節時每格只有色表在變，
+    /// 不用每格從大張原圖重新 Lanczos 縮小（只在背景佇列 opticsQueue 讀寫）
+    private var workScaled: [String: CIImage] = [:]
     func workingComposer(web: [UInt8], w: Int, h: Int, scene: CGRect) -> (() -> [UInt8]?)? {
         guard w > 0, h > 0, scene.width > 0, scene.height > 0, web.count == w * h * 4 else { return nil }
         let sx = CGFloat(w) / scene.width, sy = CGFloat(h) / scene.height
-        var acc = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
+        struct Part { let key: String; let raw: CIImage; let cube: ABAIImageCore.Cube?; let px: CGFloat; let py: CGFloat; let clip: CGRect }
+        var parts: [Part] = []
         for c in cells {
             guard let d = decoded[c.path] else { ensureDecoded(c); return nil }
-            var src = d.image
-            if let key = c.cube { guard let cube = cubes[key] else { return nil }; src = ABAIImageCore.apply(cube: cube, to: src) }
-            let e = src.extent
+            var cube: ABAIImageCore.Cube? = nil
+            if let key = c.cube { guard let cb = cubes[key] else { return nil }; cube = cb }
+            let e = d.image.extent
             guard e.width > 0, e.height > 0, c.place.width > 0, c.place.height > 0 else { continue }
             /* 畫面座標（點，左上原點）→ 工作複本像素（Core Image 左下原點） */
             let px = (c.place.minX - scene.minX) * sx, py = CGFloat(h) - (c.place.maxY - scene.minY) * sy
             let ky = c.place.height * sy / e.height, kx = c.place.width * sx / e.width
-            let img = src.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+            let raw = d.image.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
                 .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: ky, kCIInputAspectRatioKey: kx / ky])
-                .transformed(by: CGAffineTransform(translationX: px, y: py))
+            let key = "\(c.path)|\(d.side)|\(Int((e.width * kx).rounded()))x\(Int((e.height * ky).rounded()))"
             let clip = CGRect(x: (c.rect.minX - scene.minX) * sx, y: CGFloat(h) - (c.rect.maxY - scene.minY) * sy, width: c.rect.width * sx, height: c.rect.height * sy)
-            acc = img.clampedToExtent().cropped(to: clip).composited(over: acc)
+            parts.append(Part(key: key, raw: raw, cube: cube, px: px, py: py, clip: clip))
         }
-        let ctx = ciContext, photos = acc
-        return {
+        let ctx = ciContext
+        return { [weak self] in
+            var acc = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
+            var keep: [String: CIImage] = [:]
+            for p in parts {
+                var small: CIImage
+                if let hit = self?.workScaled[p.key] ?? keep[p.key] { small = hit }
+                else {
+                    let r = p.raw.extent.integral
+                    guard r.width > 0, r.height > 0, r.width * r.height < 16_000_000,
+                          let cg = ctx.createCGImage(p.raw, from: r, format: .RGBAh, colorSpace: ABAIImageCore.linearP3) else { continue }
+                    small = CIImage(cgImage: cg).transformed(by: CGAffineTransform(translationX: r.minX, y: r.minY))
+                }
+                keep[p.key] = small
+                if let cube = p.cube { small = ABAIImageCore.apply(cube: cube, to: small) }
+                acc = small.transformed(by: CGAffineTransform(translationX: p.px, y: p.py))
+                    .clampedToExtent().cropped(to: p.clip).composited(over: acc)
+            }
+            self?.workScaled = keep
             /* 網頁那層：未預乘 RGBA8（第 0 列在上）→ 預乘、翻成 Core Image 方向，疊在照片上；整張在 GPU 上合成，讀回未預乘 sRGB */
             let webImg = CIImage(bitmapData: Data(web), bytesPerRow: w * 4, size: CGSize(width: w, height: h), format: .RGBA8, colorSpace: ABAIImageCore.sRGB)
                 .premultiplyingAlpha()
                 .transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(h)))
-            let out = webImg.composited(over: photos)
+            let out = webImg.composited(over: acc)
                 .unpremultiplyingAlpha()
                 .transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(h)))
             var px = [UInt8](repeating: 0, count: w * h * 4)

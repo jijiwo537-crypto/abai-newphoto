@@ -670,8 +670,15 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
       // 常駐的合成器就默默顯示沒變的圖
       const capturingPhoto=regionWarmStage.current?.index===i;
       if (!original || (!capturingPhoto&&(!p.fx || !hasPhotoFx(p.fx)) && !(isMain&&objEditImage&&regionBlendTool.current&&i===(selectedRegionPhotoRef.current??0)))) return p;
-      const fxStarted = performance.now();
       const onPx=Math.max(Math.abs(imageTransform.w),Math.abs(imageTransform.h))*s;
+      /* 12/8：原生照片層會把這一格挖空、從原圖自己套色表畫 —— 網頁先不算這張照片的調節（實機每格白做 6ms）。
+         真的要畫時（原生沒收下這一格）才當場算：paintPhotoRegion 先問原生，沒收才叫 lazyImg */
+      if(!capturingPhoto&&!photoRegion.seamless&&!hasBackdrop&&!regionPlacements.current&&layout!==AROUND&&photoRegion.photos.length>1&&
+        (globalThis as any).__abaiPhotoCellWillTake?.(targetCanvas,p)){
+        let made:HTMLCanvasElement|HTMLImageElement|null|undefined;
+        return {...p,lazyImg:()=>made===undefined?(made=fxCanvasOf({...p,id:`region-fx-${i}@${p.src}`,img:original}, isMain,onPx) as any):made};
+      }
+      const fxStarted = performance.now();
       const processed = fxCanvasOf({...p,id:`region-fx-${i}@${p.src}`,img:original}, isMain,onPx);
       /* 專業測試量流暢度用：每張照片的調節（拼整張時）花多久、走哪條路（GPU／CPU） */
       { const q=((globalThis as any).__regionFxStats||=[] as any[]);q.push({ms:performance.now()-fxStarted,backend:(processed as HTMLCanvasElement|null)?.dataset?.colorBackend||'?',w:(processed as any)?.width||0});if(q.length>400)q.splice(0,200); }

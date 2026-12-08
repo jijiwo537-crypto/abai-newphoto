@@ -778,7 +778,7 @@ async function scenarioPro(run: string) {
   /* ── 流暢度：模擬手指拖 60 格，量每一格真的畫出來要多久 ──
      iPhone 一秒 60 格＝每格 16.7ms。p90（最慢的那 10% 以外）在 20ms 內才算順；第一格（剛開始拖）在 50ms 內才不會「一開始卡一下」 */
   /* slow：慢格（超過 25ms）那幾格裡，App 自己處理輸入花了多少（最慢那格）。很小＝卡在圖形處理器／合成那端，不是程式算太久 */
-  type Fluency = { first: number; median: number; p90: number; max: number; slow?: string };
+  type Fluency = { first: number; median: number; p90: number; max: number; slow?: string; handlerMed?: number; handlerMax?: number };
   type StepOut = { ok: boolean; detail: string; skipped?: boolean; extra?: { name: string; ok: boolean; detail: string }[] };
   /* 相機（路線圖第 6 項「先量再決定要不要改」）：直接叫原生相機，不經過介面。
      量：開相機多久、觀景窗每秒幾格／鏡頭丟了幾格／換上畫面的延遲、一般照片快門到拿到檔案多久（連拍 5 張）、RAW 多久、關相機多久。
@@ -885,7 +885,8 @@ async function scenarioPro(run: string) {
     if (releaseAudit) { await nextFrame(); await releaseAudit('release'); }
     await sleep(1200);
     await releaseAudit?.('settled');
-    const out = stats(frames);
+    const out: Fluency = stats(frames);
+    { const hs = handler.slice().sort((a, b) => a - b); out.handlerMed = hs[hs.length >> 1] ?? 0; out.handlerMax = hs[hs.length - 1] ?? 0; }
     const slowIdx = frames.map((f, i) => f > 25 ? i : -1).filter(i => i >= 0);
     if (slowIdx.length) out.slow = `慢格 ${slowIdx.length} 格（第 ${slowIdx.slice(0, 6).map(i => i + 1).join('、')} 格），這幾格 App 處理輸入最多 ${Math.round(Math.max(...slowIdx.map(i => handler[i] || 0)))}ms、整段最多 ${Math.round(Math.max(0, ...handler))}ms`;
     return out;
@@ -1367,12 +1368,17 @@ async function scenarioPro(run: string) {
         /* 12/7 使用者回報：放大時 App 最頂端看得到預覽（原生照片層沒裁到預覽框）。放大前後各截一次預覽框上方那一條，要一樣 */
         const topBand = { getBoundingClientRect: () => ({ left: 0, top: 0, width: window.innerWidth, height: Math.max(8, Math.floor(r.top)) }) } as unknown as Element;
         const topKey = `top-${Date.now() % 100000}`, topGrab = await heldGrab(`${topKey}-held`, topBand, true);
+        const pq = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }); const pld0 = (pq.layerDraw || []).length, prd0 = ((window as any).__abaiCollageRender ||= []).length;
         pe('pointerdown', 21, x - d0, y); await raf(); pe('pointerdown', 22, x + d0, y); await raf();
         const pf: number[] = []; let pl = await raf();
         for (let i = 1; i <= 16; i++) { const d = d0 * (1 + (view.zoom - 1) * i / 16); pe('pointermove', 21, x - d, y); pe('pointermove', 22, x + d, y); const t = await raf(); pf.push(t - pl); pl = t; }
         { const sorted = pf.slice().sort((a, b) => a - b); const p90 = sorted[Math.floor(sorted.length * .9)] ?? 0;
           const okPinch = p90 <= 25 && Math.max(...pf.slice(1)) <= 50; if (!okPinch) allOk = false;
-          lines.push(`${okPinch ? '✓' : '✗'} 兩指放大：每格 中位 ${sorted[sorted.length >> 1].toFixed(0)}ms、p90 ${p90.toFixed(0)}ms、最慢 ${Math.max(...pf).toFixed(0)}ms（第一格 ${pf[0].toFixed(0)}ms）`); }
+          lines.push(`${okPinch ? '✓' : '✗'} 兩指放大：每格 中位 ${sorted[sorted.length >> 1].toFixed(0)}ms、p90 ${p90.toFixed(0)}ms、最慢 ${Math.max(...pf).toFixed(0)}ms（第一格 ${pf[0].toFixed(0)}ms）`);
+          /* 12/8：捏合每格拆解（網頁畫幾次、每次多久；整個畫面重新整理幾次） */
+          const md = (a: number[]) => a.length ? a.slice().sort((p, q) => p - q)[a.length >> 1].toFixed(0) : '-', mx = (a: number[]) => a.length ? Math.max(...a).toFixed(0) : '-';
+          const ld = ((pq.layerDraw || []) as number[]).slice(pld0), rd = ((window as any).__abaiCollageRender as number[]).slice(prd0);
+          lines.push(`（兩指放大 16 格拆解：網頁畫 ${ld.length} 次 中位 ${md(ld)}／最慢 ${mx(ld)}ms；整個畫面重新整理 ${rd.length} 次 中位 ${md(rd)}／最慢 ${mx(rd)}ms）`); }
         const heldKey = `pinch-${Date.now() % 100000}`;
         await sleep(95); const grabbed = await heldGrab(`${heldKey}-held`, st, true);
         const d = d0 * view.zoom; pe('pointerup', 22, x + d, y); pe('pointerup', 21, x - d, y); await sleep(2500);
@@ -1426,6 +1432,7 @@ async function scenarioPro(run: string) {
         const natT = await nativePlugin<{ timing(): Promise<{ cpu: number[]; gpu: number[] }> }>('NativeCollageLayer').catch(() => null);
         try { await natT?.timing(); } catch { /* 舊版沒有 */ }
         const lst0 = { ...((window as any).__abaiLayerState || {}) }; (window as any).__abaiHybridWhy = {};
+        const rd0 = ((window as any).__abaiCollageRender ||= []).length;
         const pressed = performance.now();
         const sliderKey = `slider-${name}-${Date.now() % 100000}`; let sliderGrab = false;
         const fl = await dragSlider(sl, 60, strictCadence ? cadence : undefined,
@@ -1461,6 +1468,9 @@ async function scenarioPro(run: string) {
         try { const t = await natT?.timing(); if (t && t.cpu.length) { const md = (a: number[]) => a.length ? a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)].toFixed(1) : '-'; const mxn = (a: number[]) => a.length ? Math.max(...a).toFixed(0) : '-';
           lines.push(`（${name}：原生每格 ${t.cpu.length} 次 CPU 中位 ${md(t.cpu)}／最慢 ${mxn(t.cpu)}ms、GPU 中位 ${md(t.gpu)}／最慢 ${mxn(t.gpu)}ms；原生合成 ${(t as any).composes ?? '-'} 次、跳過 ${(t as any).skips ?? '-'} 次）`); }
           { const dg = (window as any).__abaiLayerState; if (dg) lines.push(`（${name}：合成模式 ${(dg.hybrid ?? 0) - (lst0.hybrid ?? 0)} 次、整張 ${(dg.plain ?? 0) - (lst0.plain ?? 0)} 次${dg.workWhy ? `（${dg.workWhy}）` : ''}、工作複本送 ${(dg.workSent ?? 0) - (lst0.workSent ?? 0)} 次；鍵變動欄位 ${JSON.stringify((window as any).__abaiHybridWhy || {}).slice(0, 160)}）`); } } catch { /* 舊版沒有 */ }
+        /* 12/8：每格時間拆解 —— 輸入事件當下處理多久、整個拼圖畫面重新整理幾次／每次多久（剩下的才是畫和瀏覽器自己） */
+        { const rd = ((window as any).__abaiCollageRender as number[]).slice(rd0);
+          lines.push(`（${name}：每格拆解 輸入處理 中位 ${(fl.handlerMed ?? 0).toFixed(1)}／最慢 ${(fl.handlerMax ?? 0).toFixed(0)}ms；整個畫面重新整理 ${rd.length} 次 中位 ${med(rd)}／最慢 ${rd.length ? Math.max(...rd).toFixed(0) : '-'}ms）`); }
         const bakeMed = bakes.length ? bakes[Math.floor(bakes.length / 2)].toFixed(0) : '-';
         const missed = cadence.frames.filter(ms => ms >= 25).length;
         const mean = cadence.frames.reduce((sum, ms) => sum + ms, 0) / cadence.frames.length;

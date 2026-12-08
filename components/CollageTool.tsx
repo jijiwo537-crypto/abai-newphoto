@@ -1081,6 +1081,9 @@ function revokeOwnedLater(alive: { current: boolean }, owned: Set<string>) {
 export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit, initialFile, initialExtras, onImportNew, initialState, histKey, lutList = [], sandbox = false, patternSizes = null, initialPattern = 'star', onPatternSizeTuned, onMotionChange, tunerMotion = null, simple = false }) => {
   const saveToolDraft: typeof saveToolDraftImpl = (...args) => sandbox ? Promise.resolve() as any : saveToolDraftImpl(...args);
   useKeyboardRecovery();
+  /* 12/8 專業測試：整個拼圖畫面重新整理（React 重算＋套用）一次多久。拖單張調節時每格 63ms、畫只占 16ms，看剩下的是不是這個 */
+  const renderT0 = performance.now();
+  useLayoutEffect(() => { const g = globalThis as any; const a = (g.__abaiCollageRender ||= [] as number[]); a.push(performance.now() - renderT0); if (a.length > 400) a.splice(0, 200); });
   const [imageState, setImageState] = useState<any>(null);
   const imageStateRef = useRef<any>(null);
   imageStateRef.current = imageState;

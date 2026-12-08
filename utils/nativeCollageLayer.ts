@@ -431,5 +431,13 @@ export class NativeCollageLayer {
 }
 
 (globalThis as { __abaiPhotoCellSink?: typeof takePhotoCell }).__abaiPhotoCellSink = takePhotoCell;
+/** 12/8：照片調節要不要先算 —— 這一格會被原生收下（挖空、原生從原圖套色表畫）就不用。
+    只是預告：真的收不收還是 takePhotoCell 決定，沒收時呼叫端當場補算（見 collageScene 的 lazyImg） */
+export function photoCellWillTake(canvas: HTMLCanvasElement, photo: RegionPhoto): boolean {
+  if (exportSink || !sink || sink.canvas !== canvas || !sink.punch || !cellPath(photo)) return false;
+  const op = !globalFx ? splitPhotoOptics(photo.fx as PhotoFx) : null;
+  return cubeFor(op ? op.colour : photo.fx as PhotoFx) !== null;
+}
+(globalThis as { __abaiPhotoCellWillTake?: typeof photoCellWillTake }).__abaiPhotoCellWillTake = photoCellWillTake;
 /** 這張畫布現在由原生照片層接手照片（場景就不能貼「含照片的預存圖塊」，不然會蓋掉原生畫的照片） */
 (globalThis as { __abaiPhotoLayerOn?: (c: HTMLCanvasElement) => boolean }).__abaiPhotoLayerOn = (c: HTMLCanvasElement) => (!!sink && sink.canvas === c) || (!!exportSink && exportSink.canvas === c);

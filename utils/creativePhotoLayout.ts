@@ -161,15 +161,20 @@ export function paintPhotoRegion(ctx: CanvasRenderingContext2D, region: PhotoReg
   }
   rects.forEach((r, i) => {
     if(indices&&!indices.includes(i))return;
-    const photo = region.photos[i], img = decoded.get(photo.src);
+    const photo = region.photos[i];
+    let img = decoded.get(photo.src);
     const dx = x + r.x * w, dy = y + r.y * h, dw = r.w * w, dh = r.h * h;
     if (!img) {ctx.save();ctx.fillStyle='#0c0c0c';ctx.fillRect(dx,dy,dw,dh);ctx.restore();return;}
-    /* 裁切座標是照片的邏輯尺寸（原圖尺寸）；手上這張可能是縮小過的（見 utils/photoTiers），換算到它的像素 */
-    const c=photoCrop(photo,dw,dh),iw=(img as any).naturalWidth||(img as any).width||photo.width,kx=iw/Math.max(1,photo.width),ky=((img as any).naturalHeight||(img as any).height||photo.height)/Math.max(1,photo.height);
-    const sx=c.sx*kx,sy=c.sy*ky,sw=c.sw*kx,sh=c.sh*ky;
-    // 只把看得到的取樣範圍變暗，絕不複製一份 4800 萬像素的來源
+    const c=photoCrop(photo,dw,dh);
     /* 原生照片層接手時：這一格挖空、交給原生畫（見 utils/nativeCollageLayer.ts；用全域接口，這支會被打包進原生核心，不能引用 Capacitor） */
     if(i!==dimIndex&&(globalThis as any).__abaiPhotoCellSink?.(ctx,photo,c,dx,dy,dw,dh))return;
+    /* 調節延後算的照片（原生原本要收、結果沒收）：現在才算（見 collageScene 的 lazyImg） */
+    const lazy=(photo as any).lazyImg as (()=>HTMLImageElement|null|undefined)|undefined;
+    if(lazy){const li=lazy();if(li)img=li;}
+    /* 裁切座標是照片的邏輯尺寸（原圖尺寸）；手上這張可能是縮小過的（見 utils/photoTiers），換算到它的像素 */
+    const iw=(img as any).naturalWidth||(img as any).width||photo.width,kx=iw/Math.max(1,photo.width),ky=((img as any).naturalHeight||(img as any).height||photo.height)/Math.max(1,photo.height);
+    const sx=c.sx*kx,sy=c.sy*ky,sw=c.sw*kx,sh=c.sh*ky;
+    // 只把看得到的取樣範圍變暗，絕不複製一份 4800 萬像素的來源
     if(i!==dimIndex)drawCoveredPhoto(ctx,img,sx,sy,sw,sh,dx,dy,dw,dh);
     else{
       drawDimmedPhoto(ctx,img,sx,sy,sw,sh,dx,dy,dw,dh);
