@@ -4683,7 +4683,9 @@ const CardThumbFast = React.memo(CardThumb, (a, b) => a.src === b.src && a.cache
 const previewImgCache = new Map<string, HTMLImageElement>();
 /* 記憶體吃緊時（見 utils/memoryPressure）：預覽用的圖片快取、卡片縮圖都可以重建。
    畫面上正在用的元素各自還拿著自己的那一份，不受影響 */
-const releaseGridPreviewCaches = (dropImages = false) => {
+/* 12/8 晚：拼圖（CollageTool）也用這裡的卡片縮圖（特效卡片的底圖），但從編輯進拼圖不會經過跨頁拼圖的卸載，
+   快取裡解開的原圖（5 張約 60MB＋47MB）一路留著，實機累積到網頁程序 1.6GB 被收掉 —— 匯出給拼圖離開時也清 */
+export const releaseGridPreviewCaches = (dropImages = false) => {
   /* 離開工具時：解開的原圖（一張 1200 萬像素約 48MB）不能留到下一次 —— 下次進來是新的照片、新的網址，
      舊的那幾張永遠用不到，卻一直佔著記憶體，進出幾次 App 就會被系統砍掉重開。
      拿掉 src 讓瀏覽器當場放掉解碼好的像素，不必等回收 */

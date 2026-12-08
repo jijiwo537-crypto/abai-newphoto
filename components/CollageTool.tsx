@@ -81,7 +81,7 @@ import {
      兩邊的圖形不可能長得不一樣。 */
   ADD_SHAPE_ITEMS, fillTrackSquares, TRACK_SQUARE_KINDS, isOutlineShape, shapeGlowToUi, shapeGlowFromUi, shapeTexOptions, shapeTexDisabled, strokeCapOf, shapeHasNoDash, shapePickerSections, warmGlyphIconsWhenIdle, arrowShaftUi, arrowResize, isArrowShape, strokeWithTexture, stripeCountFor, ShapeGlyph, HoleGlyph, CrossStarIcon, VortexIcon, swatchStrip, ColorPick, SmoothRange, ScatterKindsPicker, GLOW_COLORS as GLOW_SWATCH_COLORS, SOFT_COLORS,
   /* 「新增符號」也是共用的：同一份符號清單、同一頁按鈕 */
-  SymbolPicker, symbolFontReady, compositeOutlineInk,
+  SymbolPicker, symbolFontReady, compositeOutlineInk, releaseGridPreviewCaches,
   shapePathD, shapeMiterLimit, shapeGlowBlurs, shapeFeatherBlur, drawFeatheredShapeBody, strokeCompositeShape, shapeSupportsFeather, SHAPE_DEFAULT_LINEW, SHAPE_DEFAULT_RATIO, SHAPE_DEFAULT_COLOR, shapeDefaultColorFor, SHAPE_FIT, measureShapeInk, shapeSupportsStretch, SPECIAL_LINE_KINDS, WAVE_LIKE_KINDS, STITCH_LINE_KINDS, stitchKindD, stitchGapDefault, stitchWidthForGap, GapSlider, PolaroidFormatPicker, PolaroidPhotoControls, LINE_GLOW_CAP, GRID_GLOW_CAP, lineWFromUi, lineWToUi, lineEndsOf, GRID_SHAPE_KINDS, GRID_DOT_KINDS, DUAL_COLOR_SHAPE_KINDS, DOUBLE_CONTOUR_SHAPE_KINDS, COMPOSITE_SHAPE_KINDS, compositeInnerDefault,
 } from './GridLayoutTool';
 /* 真機 iOS 的 Canvas 字形取整與桌面 WebKit 不同；只在動畫 raster 與靜止
@@ -8620,7 +8620,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     }, 350);
     return () => { cancelled = true; clearTimeout(t); };
   }, [imageState, photoRegion, objects, layout, maskScale, canvasRatio, imageTransform, previewScale, viewT]);   // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => forgetTiered(), []);
+  /* 離開拼圖：照片分級自己開的圖、共用卡片縮圖快取裡解開的原圖，一起當場放掉（12/8 晚實機：不放會一路累積） */
+  useEffect(() => () => { forgetTiered(); releaseGridPreviewCaches(true); }, []);
   const isLargeEditedPhotoExport = (area: number) =>
     area > 8_000_000 && !!photoRegionRef.current?.photos.some(photo => hasPhotoFx(photo.fx as PhotoFx | undefined));
   useLayoutEffect(() => {
