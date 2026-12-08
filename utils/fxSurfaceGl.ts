@@ -7,7 +7,10 @@ const webgl2 = new WeakSet<HTMLCanvasElement>();
 
 export function preferWebgl2(canvas: HTMLCanvasElement) { webgl2.add(canvas); }
 
-export const SURFACE_ATTRS: WebGLContextAttributes = { premultipliedAlpha: false, preserveDrawingBuffer: true };
+/* 12/8 深夜：特效都是畫一個蓋滿整張的三角形，反鋸齒（多重取樣）每一點結果都一樣、深度／模板也從來不用。
+   但 WebKit 預設兩個都開：每個特效畫布多一份 4 倍取樣緩衝＋深度緩衝（4096 長邊一張就多一兩百 MB），
+   而且記在網頁程序帳上、JS 量不到 —— 網頁程序被系統以記憶體超過上限收掉時，量得到的只有約 630MB，其餘就在這種地方 */
+export const SURFACE_ATTRS: WebGLContextAttributes = { premultipliedAlpha: false, preserveDrawingBuffer: true, antialias: false, depth: false, stencil: false };
 
 export function surfaceGl(canvas: HTMLCanvasElement, attrs: WebGLContextAttributes = SURFACE_ATTRS): WebGLRenderingContext | null {
   if (webgl2.has(canvas)) {

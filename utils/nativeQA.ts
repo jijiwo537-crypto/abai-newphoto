@@ -31,7 +31,7 @@ async function waitFor<T>(fn: () => T | null | undefined | false, ms: number, wh
 }
 
 /** 測試程式現在的動作：寫進穩定性心跳，網頁程序被關掉時紀錄看得出停在哪一步 */
-import { gpuTraceMB, gpuTraceTop, heapTraceMB, heapTraceSummary, heapImgMB, heapImgTop } from './qaGpuTrace';
+import { gpuTraceMB, gpuTraceTop, heapTraceMB, heapTraceSummary, heapImgMB, heapImgTop, glHeavyTake } from './qaGpuTrace';
 /** 測試規則版本：改到「某項測試怎麼做、怎麼判定」時加一（聰明略過的指紋會跟著變，所有項目重跑一次）。
     只是加量測、改回報文字就不要動它（見 vite.config.ts 的 qaFingerprints） */
 /** 原生開關（12/8 起 App 裡預設打開）：這一輪是原生（'1'）還是網頁畫法對照（'0'）；各項比對完用 natRestore 回到這一輪的設定 */
@@ -2615,6 +2615,7 @@ async function scenarioPro(run: string) {
     st.current = { id: step.id, name: step.name, round, at: Date.now() }; proSave(st);
     /* 原生全開模式：有些項目結束時會把自己用的開關關掉，每一項開始前重新打開 */
     natRestore();
+    glHeavyTake();   // 清掉上一項留下的紀錄
     note(`開始：${step.name}（第 ${round} 輪）`);
     const retained = step.id === 'art' || step.id === 'batch20' ? canvasRetention(canvasSnapshot()) : null;
     let min = Infinity, alive = true, canvasPeak = 0, gpuPeak = 0, gpuPeakTop = '', heapPeak = 0, heapPeakTop = '';
@@ -2641,6 +2642,8 @@ async function scenarioPro(run: string) {
     alive = false;
     const res: ProResult = { round, id: step.id, name: step.name, ok: r.ok, ...(r.skipped ? { skipped: true } : {}), sec: Math.round((Date.now() - t0) / 1000), minMB: Number.isFinite(min) ? min : undefined, canvasMB: canvasPeak, canvasAfterMB: canvasMB(), detail: heapPeak >= 50 ? `${r.detail}；（記憶體最高時：${heapPeakTop}）` : r.detail };
     /* 12/8 晚：解碼的照片回主頁後要放掉（以前原生縮好的那幾張離開拼圖不放，每項累積 60MB，跑到第四項網頁程序 1.6GB 被收掉） */
+    /* 12/8 深夜：大的 GPU 畫布不准開反鋸齒／深度緩衝（特效都是蓋滿整張的三角形，用不到；每個白吃好幾倍記憶體、記在網頁程序帳上） */
+    { const hv = glHeavyTake(); if (hv && !r.skipped) { res.ok = false; res.detail += `；✗ 大的 GPU 畫布開了反鋸齒／深度緩衝（白吃網頁程序記憶體）：${hv}`; } }
     { const im = heapImgMB(); if (im > 30 && !r.skipped && !res.crash) { res.ok = false; res.detail += `；✗ 回主頁後解碼的照片還佔 ${im}MB（要 ≤30；開它的：${heapImgTop()}）`; } else if (im > 0) res.detail += `；（回主頁後解碼的照片 ${im}MB）`; }
     const gpuAfter = gpuTraceMB();
     // 先記下同一時刻最大的畫布，再等待後續釋放。

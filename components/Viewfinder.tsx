@@ -420,7 +420,7 @@ export const Viewfinder = forwardRef(({ video, lutUrl, lutAmount = 1, exposure, 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true, alpha: false });
+    const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true, alpha: false, antialias: false, depth: false, stencil: false });
     if (!gl) return;
     glRef.current = gl;
 

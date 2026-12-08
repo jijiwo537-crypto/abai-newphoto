@@ -126,7 +126,7 @@ class MaskGpu {
  maxTextureSize=0;positions=new Map<WebGLProgram,number>();locations=new Map<WebGLProgram,Map<string,WebGLUniformLocation|null>>();
  location=(program:WebGLProgram,name:string)=>this.locations.get(program)!.get(name)??null;
  constructor(){
-  const options={alpha:true,premultipliedAlpha:true,antialias:false,preserveDrawingBuffer:true};
+  const options={alpha:true,premultipliedAlpha:true,antialias:false,depth:false,stencil:false,preserveDrawingBuffer:true};
   const gl=(this.canvas.getContext('webgl2',options)||this.canvas.getContext('webgl',options)) as WebGLRenderingContext|null;
   if(!gl)throw Error('遮罩需要 WebGL');this.gl=gl;
   const compile=(fragment:string)=>{const p=gl.createProgram()!;for(const [type,code]of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]] as const){const s=gl.createShader(type)!;gl.shaderSource(s,code);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s)||'mask shader');gl.attachShader(p,s);gl.deleteShader(s);}gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p)||'mask link');return p;};

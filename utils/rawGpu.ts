@@ -287,7 +287,7 @@ export class RawGpu {
     match?: { data: Float32Array; size: number } | null) {
     if (lin.length !== w * h * 4 || base.length !== bw * bh * 4) throw new Error('raw-gpu: size');
     const cv = document.createElement('canvas'); cv.width = 1; cv.height = 1;
-    const gl = cv.getContext('webgl2', { premultipliedAlpha: false, preserveDrawingBuffer: false, antialias: false });
+    const gl = cv.getContext('webgl2', { premultipliedAlpha: false, preserveDrawingBuffer: false, antialias: false, depth: false, stencil: false });
     if (!gl) throw new Error('raw-gpu: no webgl2');
     cv.addEventListener('webglcontextlost', () => { this.lost = true; });
     this.gl = gl; this.w = w; this.h = h; this.asShot = asShot;

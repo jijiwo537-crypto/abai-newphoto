@@ -287,7 +287,7 @@ export class LutRenderer {
   static create(): LutRenderer | null {
     try {
       const canvas = document.createElement('canvas');
-      const gl = canvas.getContext('webgl2', { premultipliedAlpha: false, preserveDrawingBuffer: true });
+      const gl = canvas.getContext('webgl2', { premultipliedAlpha: false, preserveDrawingBuffer: true, antialias: false, depth: false, stencil: false });
       if (!gl) return null;
       const sh = (type: number, src: string) => {
         const s = gl.createShader(type)!;

@@ -80,7 +80,7 @@ class SeamGpu {
     const webkit=/AppleWebKit/.test(navigator.userAgent)&&(!/Chrome\//.test(navigator.userAgent)||/iPhone|iPad|iPod/.test(navigator.userAgent));
     this.transferred=!direct&&!shared&&!noTransfer&&!webkit&&typeof OffscreenCanvas!=='undefined'&&!!canvas.getContext('bitmaprenderer');
     this.canvas=this.transferred?new OffscreenCanvas(canvas.width,canvas.height):canvas;
-    const gl=this.canvas.getContext('webgl2',{alpha:true,antialias:false,premultipliedAlpha:false,preserveDrawingBuffer:!presentationOnly}) as WebGL2RenderingContext|null;
+    const gl=this.canvas.getContext('webgl2',{alpha:true,antialias:false,depth:false,stencil:false,premultipliedAlpha:false,preserveDrawingBuffer:!presentationOnly}) as WebGL2RenderingContext|null;
     if(!gl)throw new Error('無縫拼圖 GPU 無法啟動');this.gl=gl;
     // srgbOutput：這張畫布會被 drawImage 畫進 2D 畫布。WebKit 在那裡把 WebGL 畫布當成 sRGB，
     // 所以要輸出 sRGB（上傳時做色彩管理），不能輸出 Display-P3 的值，不然會被讀成褪色

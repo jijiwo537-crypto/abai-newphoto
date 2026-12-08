@@ -93,11 +93,13 @@ export function installGpuTrace() {
     };
   } catch { /* 裝不上就不記 */ }
   try { installHeapTrace(); } catch { /* 裝不上就不記 */ }
+  /* 每秒掃一次活著的 WebGL 環境（畫布常常先開 1×1 再放大、用完很快就丟，只在回報時掃會漏掉） */
+  try { setInterval(() => { try { churnSummary(); } catch { /* 只是記帳 */ } }, 1000); } catch { /* 裝不上就不記 */ }
   try {
     const H = HTMLCanvasElement.prototype as any, gc = H.getContext;
     H.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
       const ctx = gc.call(this, type, ...rest);
-      try { if (ctx && /webgl/.test(type) && !glSeen.has(ctx)) { glSeen.add(ctx); glList.push(new WeakRef(ctx)); } } catch { /* 只是記帳 */ }
+      try { if (ctx && /webgl/.test(type) && !glSeen.has(ctx)) { glSeen.add(ctx); glList.push(new WeakRef(ctx)); glAt.set(ctx, { at: callSite(3), max: 0 }); } } catch { /* 只是記帳 */ }
       return ctx;
     };
   } catch { /* 裝不上就不記 */ }
@@ -105,6 +107,26 @@ export function installGpuTrace() {
 const rbBytes = new WeakMap<object, number>();
 const recent: { t: number; b: number; k: 'up' | 'read' }[] = [];
 const glSeen = new WeakSet<object>(); const glList: WeakRef<WebGLRenderingContext>[] = [];
+/* 12/8 深夜：每個 WebGL 環境的畫面緩衝真正大小 —— 顯示＋繪製兩份，開反鋸齒再加 4 倍取樣那份，開深度／模板再加一份。
+   這些記在網頁程序帳上，貼圖記帳看不到（實機網頁程序 1.5GB 被收掉時量得到的只有約 630MB） */
+const glAt = new WeakMap<object, { at: string; max: number }>();
+const heavyGl = new Map<string, number>();
+const glBufBytes = (gl: WebGLRenderingContext, px: number) => {
+  let a: WebGLContextAttributes | null = null; try { a = gl.getContextAttributes(); } catch { a = null; }
+  const aa = !!a?.antialias, ds = !!(a?.depth || a?.stencil);
+  const info = glAt.get(gl);
+  if (info) {
+    if (px > info.max) info.max = px;
+    if ((aa || ds) && px >= 1_000_000) { const k = `${info.at}（${aa ? '反鋸齒' : ''}${aa && ds ? '＋' : ''}${ds ? '深度' : ''}）`; heavyGl.set(k, Math.max(heavyGl.get(k) || 0, px)); }
+  }
+  return px * 4 * (2 + (aa ? 4 : 0) + (ds ? 1 : 0));
+};
+/** 專業測試：這段期間開過「大畫布（≥100 萬像素）又開了反鋸齒或深度緩衝」的 WebGL 環境（開它的位置 → 最大像素），拿完清空 */
+export function glHeavyTake(): string {
+  if (!installed) return '';
+  try { churnSummary(); } catch { /* 只是記帳 */ }
+  const s = [...heavyGl].map(([k, px]) => `${k} ${Math.round(px / 1e5) / 10}MP`).join('、'); heavyGl.clear(); return s;
+}
 /** 最近 2 秒整張上傳／讀回幾次幾 MB、現在活著的 WebGL 環境幾個（含它們的畫面緩衝 MB） */
 function churnSummary(): string {
   const now = performance.now();
@@ -116,7 +138,7 @@ function churnSummary(): string {
     try { if (gl && gl.isContextLost()) dead = true; } catch { /* 照算 */ }
     const c = gl?.canvas as HTMLCanvasElement | undefined;
     if (dead || !c || c.width * c.height <= 1) { glList.splice(i, 1); continue; }
-    n++; fb += c.width * c.height * 4 + (rbBytes.get(gl!) || 0);
+    n++; fb += glBufBytes(gl!, c.width * c.height) + (rbBytes.get(gl!) || 0);
   }
   return `；近 2 秒 上傳 ${sum('up')}、讀回 ${sum('read')}；WebGL 環境 ${n} 個（畫面緩衝約 ${mb(fb)}MB）`;
 }

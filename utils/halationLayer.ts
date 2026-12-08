@@ -3,7 +3,7 @@ import {blurAlpha} from './alphaBoxBlur';
 import {highlightHistogram,selectHighlights} from './highlightSelection';
 import {composeFxScene,disposeFxScene,invalidateFxSurface,type FxScene} from './glEffects';
 import {uniformLocation} from './uniformLocation';
-import {surfaceGl,releaseSharedGl,type GpuImage} from './fxSurfaceGl';
+import {surfaceGl,releaseSharedGl,SURFACE_ATTRS,type GpuImage} from './fxSurfaceGl';
 import {GpuHighlightHistogram} from './gpuHighlightHistogram';
 
 /**
@@ -72,7 +72,7 @@ export class HalationLayer {
   private init() {
     if (this.failed) return false;
     if (this.gl && this.program) return !this.gl.isContextLost();
-    const gl = surfaceGl(this.canvas, {premultipliedAlpha:false, preserveDrawingBuffer:true});
+    const gl = surfaceGl(this.canvas, SURFACE_ATTRS);
     if (!gl) {this.failed = true; return false;}
     if(!this.listening){this.listening=true;const mark=()=>{this.stale=true;};this.canvas.addEventListener('webglcontextlost',mark);this.canvas.addEventListener('webglcontextrestored',mark);}
     const shader = (type:number, text:string) => {
