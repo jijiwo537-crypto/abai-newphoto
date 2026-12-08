@@ -2057,6 +2057,11 @@ async function scenarioPro(run: string) {
               await compare('一般大小＋單張暗角');
               await setFx({ colorNoise: 40, vignette: 50 }, false, null); await sleep(3000);
               await compare('一般大小＋單張噪點＋暗角', true);
+              /* 12/8 深夜：單張一般特效（fx 系列）交給原生 ABAIFx（同一套著色器、基準像素與解析度無關）→ 判定 */
+              await setFx({ fxVhs: 60, brightness: 10 }, false, null); await sleep(3500);
+              await compare('一般大小＋單張 VHS＋調節');
+              await setFx({ fxBlocks: 60 }, false, null); await sleep(3500);
+              await compare('一般大小＋單張故障方塊');
               await setFx({ brightness: 18, contrast: 22, sat: -25, temp: 15 }, true, null); await sleep(800);
               await pinch(d0, d0 * 3);
             } finally { natRestore(); setFlag(true); }
@@ -2070,7 +2075,9 @@ async function scenarioPro(run: string) {
                 ['整體光暈＋濾鏡', null, true, { fringeIntensity: 60, fringeSize: 10, fringeFeather: 100, exposure: 12 }],
                 ['單張柔光＋調節', { soft: 60, softThreshold: 80, softRadius: 100, brightness: 10 }, false, null],
                 ['單張漏光＋調節', { leakOpacity: 60, leakAngle: 45, leakHue: 15, brightness: 10 }, false, null],
-                ['單張噪點＋暗角', { colorNoise: 40, vignette: 50 }, false, null]] as const) {
+                ['單張噪點＋暗角', { colorNoise: 40, vignette: 50 }, false, null],
+                ['單張 VHS＋調節', { fxVhs: 60, brightness: 10 }, false, null],
+                ['單張故障方塊', { fxBlocks: 60 }, false, null]] as const) {
                 await setFx(own, lut, g); repaint(); await sleep(3000);
                 let waited = 0; for (; waited < 150; waited++) { const ls = (window as any).__abaiLayerState; if (ls && ls.ready && ls.drawn >= ls.gen) break; await sleep(100); }
                 const ls = (window as any).__abaiLayerState;

@@ -66,6 +66,47 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             }
         }
     }
+    /* 12/8 深夜：單張照片的一般特效（fx 系列）交給 ABAIFx（跟網頁 glEffects 同一套著色器）。
+       照片（已套色表）縮到需要的解析度（長邊＝畫面上需要的像素，至少 1024、最多解好的那張）→ ABAIFx 算一張結果 → 畫的時候當作照片本身放到格子裡。
+       著色器用基準像素，跟解析度無關；放大到比上次大 1.25 倍以上才重算更清楚的（算的時候照樣畫舊的那張，不會閃） */
+    static func isGeneralFx(_ o: [String: Double]) -> Bool { o.keys.contains { $0.hasPrefix("fx") } }
+    private var photoFx: [String: (image: CIImage, cap: Int)] = [:]
+    private var fxPending: Set<String> = []
+    /// 每張照片最近一次算好的特效結果：參數剛換、新的還在算時先畫這張（不留空白；這一格不算畫好）
+    private var lastFxByPath: [String: CIImage] = [:]
+    private func ensurePhotoFx(_ key: String, _ fx: [String: Double], source: CIImage, cap: Int) {
+        guard !fxPending.contains(key) else { return }
+        fxPending.insert(key)
+        let ctx = ciContext
+        opticsQueue.async { [weak self] in
+            let e = source.extent
+            let k = min(1, CGFloat(cap) / max(e.width, e.height))
+            let w = max(1, Int((e.width * k).rounded())), h = max(1, Int((e.height * k).rounded()))
+            let small = source.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+                .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
+            var px = [UInt8](repeating: 0, count: w * h * 4)
+            px.withUnsafeMutableBytes { ctx.render(small, toBitmap: $0.baseAddress!, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: ABAIImageCore.sRGB) }
+            var image: CIImage? = nil
+            let fxe = ABAIFx.shared
+            if let src = fxe.makeTexture(w, h, .rgba8Unorm, shared: true) {
+                px.withUnsafeBytes { src.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: w * 4) }
+                /* 結果第 0 列在上：包成 CIImage 後上下翻回 Core Image 的由下往上 */
+                if let out = fxe.apply(fx, src: src, sourceRGBA: px) {
+                    image = CIImage(mtlTexture: out, options: [.colorSpace: ABAIImageCore.sRGB])?
+                        .transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(h)))
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.fxPending.remove(key)
+                guard let im = image else { return }
+                if self.photoFx.count > 12 { self.photoFx.removeAll() }
+                if (self.photoFx[key]?.cap ?? 0) < cap { self.photoFx[key] = (im, cap) }
+                self.lastFxByPath[String(key.split(separator: "|").first ?? "")] = im
+                self.setNeedsDisplay()
+            }
+        }
+    }
     /// 單張照片的濾鏡＋調節（網頁烤好的 33³ 色表，鍵 → 色表）。P3 第二段
     var cubes: [String: ABAIImageCore.Cube] = [:]
     private let commandQueue: MTLCommandQueue
@@ -159,7 +200,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { setNeedsDisplay() }
 
     /// 放掉所有解好的照片（記憶體警告、關掉時）
-    func purge() { decoded.removeAll(); photoOptics.removeAll(); levels.removeAll(); lastScale.removeAll() }
+    func purge() { decoded.removeAll(); photoOptics.removeAll(); photoFx.removeAll(); lastFxByPath.removeAll(); levels.removeAll(); lastScale.removeAll() }
 
     /* 12/8 縮圖金字塔（頂尖修圖 App 的做法）：照片在畫面上是縮小著畫的（多解了一倍給捏合用），
        以前每一格都用 Lanczos 從大張重新縮（捏合時原生每格 CPU 18ms＋GPU 20ms）。
@@ -331,7 +372,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     static func isPointFx(_ o: [String: Double]) -> Bool {
         let leak = (o["leakOpacity"] ?? 0) > 0, simple = (o["colorNoise"] ?? 0) > 0 || (o["vignette"] ?? 0) > 0
         let others = ["soft", "fringeIntensity", "blur"].contains { (o[$0] ?? 0) > 0 }
-        return !others && (leak != simple)
+        return !others && !isGeneralFx(o) && (leak != simple)
     }
     private static let leakKernel = CIColorKernel(source:
         "kernel vec4 abaiLeak(__sample b, vec4 rect, vec2 dir, vec3 col, float amount) { vec2 q = destCoord();" +
@@ -437,6 +478,22 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             }
             /* 12/8：照片多解了一倍，平常是縮小著畫：縮到 0.75 以下要高品質縮小（直接線性縮細紋會閃）。
                先找金字塔裡「剛好比畫面大一點」的那一階（見 pickLevel），從它線性縮；做不了（超過記憶體上限）才每格 Lanczos */
+            if let o = c.optics, Self.isGeneralFx(o), let key = c.opticsKey {
+                let want = min(d.side, max(1024, Int((max(c.place.width, c.place.height) * k).rounded(.up))))
+                let hit = photoFx[key]
+                if hit == nil || want > Int(Double(hit!.cap) * 1.25) { ensurePhotoFx(key, o, source: src, cap: want) }
+                if hit == nil { ready = false }
+                guard let fxImg = hit?.image ?? lastFxByPath[c.path], fxImg.extent.width > 0, fxImg.extent.height > 0 else { ready = false; continue }
+                let fe = fxImg.extent
+                let placed = fxImg.transformed(by: CGAffineTransform(translationX: -fe.minX, y: -fe.minY)).samplingLinear()
+                    .transformed(by: CGAffineTransform(scaleX: c.place.width * k / fe.width, y: c.place.height * k / fe.height))
+                    .transformed(by: CGAffineTransform(translationX: px, y: py))
+                let l = (c.rect.minX * k).rounded(), r = (c.rect.maxX * k).rounded()
+                let t = (c.rect.minY * k).rounded(), b = (c.rect.maxY * k).rounded()
+                let clip = CGRect(x: l, y: ds.height - b, width: r - l, height: b - t)
+                if clip.width > 0, clip.height > 0 { place(placed, clip) }
+                continue
+            }
             let base = src.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
             let smax = max(sx, sy)
             let level = smax < 0.75 ? 1 : 0
