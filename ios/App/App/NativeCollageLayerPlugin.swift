@@ -96,7 +96,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         " vec3 l = mix(e / 12.92, pow((e + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), e)); return vec4(l, 1.0); }")
 
     private static let opticKernel = CIColorKernel(source:
-        "kernel vec4 abaiOptic(__sample b, __sample l, float s, float m) { vec3 r = m > 0.5 ? mix(b.rgb, l.rgb, s) : b.rgb + (vec3(1.0) - b.rgb) * l.rgb * s; return vec4(r, b.a); }")
+        "kernel vec4 abaiOptic(__sample b, __sample l, float s, float m) { vec3 r = m > 0.5 ? mix(b.rgb, l.rgb, s) : b.rgb + (vec3(1.0) - b.rgb) * l.rgb * s; return vec4(r * b.a, b.a); }")
+    /* 12/8：結果乘上照片的不透明度（格子內是 1，數值不變；格子外是 0）→ 格子外保持透明，光暈整張只要算一次、直接疊上去 */
     /// 網頁挖透明的那幾層原本的底色（外層先畫）：照片底下先補回來，畫面其他地方的顏色不會變
     var backs: [(rect: CGRect, color: CIColor)] = [] { didSet { setNeedsDisplay() } }
     /// 預覽框在畫面上的範圍（CSS 點）。12/7 使用者回報：放大時 App 最頂端看得到預覽 —— 原生層鋪滿整個畫面、照片只照格子裁，
@@ -421,7 +422,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         ABAIStage.value = "原生照片層 draw：光暈層"
         if let sp = sp, !clips.isEmpty {
             let shown = Self.applyOptics(photos, sp, k: k, height: ds.height) ?? photos
-            for clip in clips { out = shown.cropped(to: clip).composited(over: out) }
+            /* 以前每個格子各裁一次（光暈鏈跑 N 次）；格子外已經是透明，整張疊一次就好 */
+            out = shown.composited(over: out)
         }
         let dest = CIRenderDestination(width: Int(ds.width), height: Int(ds.height), pixelFormat: colorPixelFormat,
                                        commandBuffer: buffer, mtlTextureProvider: { drawable.texture })
