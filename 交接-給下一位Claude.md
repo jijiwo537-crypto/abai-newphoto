@@ -450,3 +450,12 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
   原生照片不夠清楚時一次解兩倍（上限 4096）＋縮小用 Lanczos；測試 nativeQA 用 NAT_MODE／natRestore 明確分原生（-nat）與網頁對照。
 - 也做了：拖曝光時色表改送位元組、拖動中 17 格粗色表；柔光特效參數預設值誤判修正；換清楚版本後放掉舊像素（連續存 48MP 被收 1540MB 的原因，JetsamEvent 證實）。
 - 其他工具同樣問題（網頁畫、沒原生）：宮格拼圖 GridLayoutTool、美顏 BeautyStudio、配色 ColorMatchStudio。之後照同一套改原生。
+
+## 12/8 上午進度
+- 頂部白閃：網頁透明時後面底色一律黑（NativePreviewPlugin.setWebTransparent）；每項專業測試都監看頂部 60pt 變白（QAPlugin.whiteWatch），第一次變白存 Documents/qa-held/white-*.png。之後原生模式也沒再白。
+- 「繼續編輯」畫面怪：原因是 slideBack 用 View Transitions 拍快照（拍不到原生照片層、編輯畫面還沒重畫）→ 拼圖 0.45 秒照片全消失。
+  七個工具改用 utils/pageTransition.ts 的 revealBack（複製成品頁蓋著、編輯畫面在底下恢復畫好、複製品滑走）。測試 saveContinue*（滑動中比左 40%、之後連拍）全過。
+- 拼圖導入：讀取中畫面等每張換成預覽清楚版本＋解碼完才收（ensureTiers 第 5 參數 awaitPreview）。測試 importAllAtOnceCreative 過（0.8 秒出現）。
+- 桌面測試報告：專案腳本建新資料夾時刪掉舊的。
+- 還沒解：原生模式下 nativePhotoExport、nativeCollageLayer 網頁程序被關，沒有 JetsamEvent 也沒有 WebContent .ips。最後足跡：「照片換更清楚：長邊 6144（原圖 8064×6048）」與「柔光首次：完成（GL 12/21）畫布 175MB」。原生預設暫時關（utils/isNative.ts nativeFlag 回 false）。
+- 手機裝的是 7930d1a1。App 識別名稱 com.abai.photo（devicectl copy 用）。
