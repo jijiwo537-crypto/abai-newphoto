@@ -515,3 +515,9 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
     網頁端自己量到的畫布＋WebGL 貼圖只有約 360MB → 有約 1.2GB 沒被量到（嫌疑：解碼的照片／ImageBitmap、JS typed array（讀回、色表、光學圖層 CPU 陣列）、
     2D 畫布在 GPU 程序的備份）。下一步：做網頁程序記憶體清單（依來源合計），找出那 1.2GB，再決定交給原生或收掉。
     測試報告的「閃退報告」區現在會列出 JetsamEvent；要看各程序用量用 python 讀 processes[].rpages × pageSize。
+  - **找到並修了兩個記憶體累積（12/8 晚）**：專業測試記帳（qaGpuTrace.ts 的 installHeapTrace）補上 JS 大陣列、讀回像素、解碼照片（<img> 依 src 設定位置）、
+    ImageBitmap、背景執行緒；每項結果會寫「記憶體最高時」與「回主頁後解碼的照片 MB」（>30MB 不過，並列出開它的程式位置）。
+    ① photoTiers：App 裡縮圖是原生檔案網址（不是 blob:、不進 made），離開拼圖時 forgetTiered 從來不放 → 改用 WeakSet `owned` 記自己開的 <img>，
+       離開時全部 removeAttribute('src')；換更清楚版本時原生做的舊圖不立刻放（復原紀錄還拿著），記在 `retired`、離開時放。
+    ② GridLayoutTool 的 previewImgCache（卡片縮圖底圖，previewSrc 沒副本時給原圖）也被拼圖用，但只在跨頁拼圖卸載時清 → 匯出 releaseGridPreviewCaches，拼圖卸載也呼叫（兩個工具在 App.tsx 互斥）。
+    對照壓縮後位置：`npx vite build --sourcemap` 後用 node_modules/source-map-js 的 SourceMapConsumer 查（同一個 commit 的 chunk 雜湊跟手機上一樣）。
