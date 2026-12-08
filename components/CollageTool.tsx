@@ -2674,6 +2674,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const onPx = Math.max(Math.abs(t.w), Math.abs(t.h)) * s0;
       pr.photos.forEach((p, i) => {
         if (cancelled || !p.fx || !hasPhotoFx(p.fx)) return;
+        /* 12/9 實機記憶體：原生照片層在畫這張（連特效）就不預先算網頁版（每換一種特效多幾張原圖大小的 GPU 畫面） */
+        if (nativeLayerRef.current?.active && splitPhotoOptics(p.fx as PhotoFx)) return;
         const original = decodedRegionPhotos.current.get(p.src);
         if (original) { try { fxCanvasOf({ ...p, id: `region-fx-${i}@${p.src}`, img: original }, true, onPx); } catch { /* 重畫時再做 */ } }
       });
