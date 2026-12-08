@@ -1383,7 +1383,7 @@ async function scenarioPro(run: string) {
           const ld = ((pq.layerDraw || []) as number[]).slice(pld0), rd = ((window as any).__abaiCollageRender as number[]).slice(prd0);
           const pp = ((window as any).__abaiPinchPaint || []) as number[]; (window as any).__abaiPinchQA = false;
           let natLine = '';
-          try { const t = await pinchNat?.timing(); if (t?.cpu.length) natLine = `；原生畫 ${t.cpu.length} 次 CPU 中位 ${md(t.cpu)}／最慢 ${mx(t.cpu)}ms、GPU 中位 ${md(t.gpu)}／最慢 ${mx(t.gpu)}ms`; } catch { /* 舊版沒有 */ }
+          try { const t = await pinchNat?.timing() as any; if (t?.cpu.length) natLine = `；原生畫 ${t.cpu.length} 次 CPU 中位 ${md(t.cpu)}／最慢 ${mx(t.cpu)}ms、GPU 中位 ${md(t.gpu)}／最慢 ${mx(t.gpu)}ms${t.levelHits != null ? `；金字塔 用現成 ${t.levelHits}、退回 Lanczos ${t.levelMiss}、背景做 ${t.levelMade} 階` : ''}`; } catch { /* 舊版沒有 */ }
           lines.push(`（兩指放大 16 格拆解：網頁畫 ${ld.length} 次 中位 ${md(ld)}／最慢 ${mx(ld)}ms；含改尺寸＋排版 ${pp.length} 次 中位 ${md(pp)}／最慢 ${mx(pp)}ms；整個畫面重新整理 ${rd.length} 次 中位 ${md(rd)}／最慢 ${mx(rd)}ms${natLine}）`); }
         const heldKey = `pinch-${Date.now() % 100000}`;
         await sleep(95); const grabbed = await heldGrab(`${heldKey}-held`, st, true);

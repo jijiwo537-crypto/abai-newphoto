@@ -142,7 +142,39 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { setNeedsDisplay() }
 
     /// 放掉所有解好的照片（記憶體警告、關掉時）
-    func purge() { decoded.removeAll(); photoOptics.removeAll() }
+    func purge() { decoded.removeAll(); photoOptics.removeAll(); levels.removeAll(); levelPending.removeAll() }
+
+    /* 12/8 縮圖金字塔（頂尖修圖 App 的做法）：照片在畫面上是縮小著畫的（多解了一倍給捏合用），
+       以前每一格都用 Lanczos 從大張重新縮（捏合時原生每格 CPU 18ms＋GPU 20ms）。
+       改成：每張照片按 √2 一階做好「剛好比畫面大一點」的那一階（背景 Lanczos 一次、存起來），
+       每格只從那一階線性縮小最多 1.41 倍。那一階還沒做好時照舊 Lanczos（畫面一樣）。
+       每張照片只留一階（跟畫面大小差不多，記憶體很小）；照片換新版本時一起換 */
+    private var levels: [String: (side: Int, level: Int, image: CIImage)] = [:]
+    private var levelPending: Set<String> = []
+    private let levelQueue = DispatchQueue(label: "abai.collagelayer.levels", qos: .userInitiated)
+    private func levelImage(_ path: String, _ d: (side: Int, image: CIImage), _ level: Int) -> CIImage? {
+        if let l = levels[path], l.side == d.side, l.level == level { return l.image }
+        let key = "\(path)|\(d.side)|\(level)"
+        if levelPending.contains(key) { return nil }
+        levelPending.insert(key)
+        let src = d.image, ctx = ciContext, scale = pow(0.5.squareRoot(), Double(level))
+        levelQueue.async { [weak self] in
+            let e = src.extent
+            let img = src.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+                .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: scale, kCIInputAspectRatioKey: 1.0])
+            let r = CGRect(x: 0, y: 0, width: (e.width * scale).rounded(.down), height: (e.height * scale).rounded(.down))
+            let cg = r.width >= 1 && r.height >= 1 ? ctx.createCGImage(img, from: r, format: .RGBA8, colorSpace: ABAIImageCore.displayP3) : nil
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.levelPending.remove(key)
+                guard let cg = cg, let cur = self.decoded[path], cur.side == d.side else { return }
+                self.levels[path] = (d.side, level, CIImage(cgImage: cg))
+                Self.timingLock.lock(); Self.levelMade += 1; Self.timingLock.unlock()
+                self.setNeedsDisplay()
+            }
+        }
+        return nil
+    }
 
     /// 這張照片至少要多大（長邊像素）：畫面上整張照片的長邊 × 螢幕倍率，往上取到 512 的倍數。
     /// 12/8：不夠時一次解到兩倍（上限 4096）：捏合放大 2 倍內一直清楚，不會先糊再變清楚
@@ -252,6 +284,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     /// 12/8 量測：每格 CPU 準備（draw 開始到 commit）與 GPU 執行時間（ms），給專業測試看原生慢在哪
     static var timing: (cpu: [Double], gpu: [Double]) = ([], [])
     static var composes = 0, composeSkips = 0
+    /// 12/8 金字塔：每格用了現成那一階幾次、退回每格 Lanczos 幾次、背景做了幾階
+    static var levelHits = 0, levelMiss = 0, levelMade = 0
     static let timingLock = NSLock()
     func draw(in view: MTKView) {
         let drawStart = CACurrentMediaTime()
@@ -303,12 +337,29 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 guard let cube = cubes[key] else { ready = false; continue }   // 色表還沒到：這格先不算畫好（網頁不會挖空）
                 src = ABAIImageCore.apply(cube: cube, to: src)
             }
-            /* 12/8：照片多解了一倍，平常是縮小著畫：縮到 0.75 以下改用 Lanczos 高品質縮小（直接線性縮細紋會閃） */
+            /* 12/8：照片多解了一倍，平常是縮小著畫：縮到 0.75 以下要高品質縮小（直接線性縮細紋會閃）。
+               先找金字塔裡「剛好比畫面大一點」的那一階（見 levelImage），從它線性縮最多 1.41 倍；還沒做好才每格 Lanczos */
             let base = src.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
-            var img = (min(sx, sy) < 0.75
-                ? base.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: sy, kCIInputAspectRatioKey: sx / sy])
-                : base.samplingLinear().transformed(by: CGAffineTransform(scaleX: sx, y: sy)))
-                .transformed(by: CGAffineTransform(translationX: px, y: py))
+            let smax = max(sx, sy)
+            let level = smax < 0.75 ? max(0, Int((log(Double(smax)) / log(0.5.squareRoot())).rounded(.down))) : 0
+            var lv: CIImage? = nil
+            if level > 0, var li = levelImage(c.path, d, level) {
+                if let key = c.cube, let cube = cubes[key] { li = ABAIImageCore.apply(cube: cube, to: li) }
+                lv = li
+            }
+            var img: CIImage
+            if level > 0 { Self.timingLock.lock(); if lv != nil { Self.levelHits += 1 } else { Self.levelMiss += 1 }; Self.timingLock.unlock() }
+            if let li = lv, li.extent.width > 0, li.extent.height > 0 {
+                let le = li.extent
+                img = li.transformed(by: CGAffineTransform(translationX: -le.minX, y: -le.minY)).samplingLinear()
+                    .transformed(by: CGAffineTransform(scaleX: c.place.width * k / le.width, y: c.place.height * k / le.height))
+                    .transformed(by: CGAffineTransform(translationX: px, y: py))
+            } else {
+                img = (min(sx, sy) < 0.75
+                    ? base.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: sy, kCIInputAspectRatioKey: sx / sy])
+                    : base.samplingLinear().transformed(by: CGAffineTransform(scaleX: sx, y: sy)))
+                    .transformed(by: CGAffineTransform(translationX: px, y: py))
+            }
             /* 照片自己的特效：光暈層放到整張照片在畫面上的位置，跟照片合成（算好之前這格先不算畫好） */
             if c.optics != nil, let key = c.opticsKey {
                 guard let layers = photoOptics[key] else { ensurePhotoOptics(c, source: src); ready = false; continue }
@@ -396,8 +447,10 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func timing(_ call: CAPPluginCall) {
         ABAICollageLayerView.timingLock.lock(); let t = ABAICollageLayerView.timing; ABAICollageLayerView.timing = ([], [])
         let cs = ABAICollageLayerView.composes, sk = ABAICollageLayerView.composeSkips; ABAICollageLayerView.composes = 0; ABAICollageLayerView.composeSkips = 0
+        let lh = ABAICollageLayerView.levelHits, lm = ABAICollageLayerView.levelMiss, lmade = ABAICollageLayerView.levelMade
+        ABAICollageLayerView.levelHits = 0; ABAICollageLayerView.levelMiss = 0; ABAICollageLayerView.levelMade = 0
         ABAICollageLayerView.timingLock.unlock()
-        call.resolve(["cpu": t.cpu, "gpu": t.gpu, "composes": cs, "skips": sk])
+        call.resolve(["cpu": t.cpu, "gpu": t.gpu, "composes": cs, "skips": sk, "levelHits": lh, "levelMiss": lm, "levelMade": lmade])
     }
     @objc func available(_ call: CAPPluginCall) { call.resolve(["available": MTLCreateSystemDefaultDevice() != nil]) }
 
