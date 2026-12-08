@@ -6326,7 +6326,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         } else renderSceneUnderGlobal(c, s, true);
       } finally { forceFullPreviewRef.current = keepForce; }
       if (!c.width || !c.height) { spatialWorkFail = `畫出來 ${c.width}×${c.height}`; return null; }
-      const R = colour ? applyPhotoFx(c, c.width, c.height, colour, {}) : c;
+      const R = colour && !hybrid ? applyPhotoFx(c, c.width, c.height, colour, {}) : c;
       flat.width = c.width; flat.height = c.height;
       const g = flat.getContext('2d', { willReadFrequently: true })!;
       g.drawImage(R, 0, 0);
@@ -6759,9 +6759,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         spatialWorkKey.current = holdWork || freshWork;
         /* 合成模式的鍵：不含照片自己的調節（照片由原生合成，網頁這層只有照片以外的部分） */
         const hybridRegion = { ...region, photos: region.photos.map(p => ({ ...p, fx: undefined })) } as typeof region;
-        const hybridWork = hashKey(globalSceneKey(hybridRegion, imageTransform) + '|' + JSON.stringify(colourPart) + '|' + lutRevision);
+        /* 整體顏色畫面上只套在照片（邊框、底色不變）：合成模式網頁那層不套整體顏色、鍵也不含它 → 拖「全部照片」調節時這層完全不變 */
+        const hybridWork = hashKey(globalSceneKey(hybridRegion, imageTransform) + '|' + lutRevision);
         /* 給專業測試：合成模式的鍵變了是哪一欄在變（12/8：拖「全部照片」時 18 格換了 14 次） */
-        { const parts: Record<string, unknown> = { ...hybridRegion, photos: undefined, transform: imageTransform, colour: colourPart, lut: lutRevision, mask: maskScaleValue.current };
+        { const parts: Record<string, unknown> = { ...hybridRegion, photos: undefined, globalFx: undefined, transform: imageTransform, lut: lutRevision, mask: maskScaleValue.current };
           hybridRegion.photos.forEach((p, i) => { for (const [k, v] of Object.entries(p)) parts[`photo${i}.${k}`] = v; });
           const prev = hybridPartsRef.current, changed: string[] = [];
           if (prev) for (const k of new Set([...Object.keys(parts), ...Object.keys(prev)])) if (JSON.stringify(parts[k], compactSceneValue) !== JSON.stringify(prev[k], compactSceneValue)) changed.push(k);
