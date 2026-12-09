@@ -169,6 +169,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     static var filmFrame: (image: CGImage, size: CGSize, viewFrame: CGRect, k: CGFloat)? = nil
     /// 錄影用：這一格畫完當下縮成小張（事後再畫，照片貼圖可能已經放掉 → 全黑）
     final class FilmBox { var cg: CGImage? }
+    /// 每張照片上一次真的用到的色表（新色表還沒到時先沿用）
+    var lastCubeByPath: [String: String] = [:]
     private let renderQueue = DispatchQueue(label: "abai.collagelayer.render", qos: .userInteractive)
     private(set) var inFlight = 0
     private var redrawAfterFlight = false
@@ -539,8 +541,14 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             /* 有濾鏡／調節：在照片本身（縮放前）套色表，跟網頁一樣在 sRGB 上查表 */
             var src = d.image
             if let key = c.cube, !qaNoCube {
-                guard let cube = cubes[key] else { ready = false; missCube += 1; continue }   // 色表還沒到：這格先不算畫好（網頁不會挖空）
-                src = ABAIImageCore.apply(cube: cube, to: src)
+                /* 12/10：新色表還沒到 → 先沿用這張照片上一次的色表（單一畫面模式網頁不畫照片，跳過會整張消失）；
+                   這格照樣不算畫好、算缺色表，新的一到就換 */
+                if let cube = cubes[key] { lastCubeByPath[c.path] = key; src = ABAIImageCore.apply(cube: cube, to: src) }
+                else {
+                    ready = false; missCube += 1
+                    guard let ok = lastCubeByPath[c.path], let old = cubes[ok] else { continue }
+                    src = ABAIImageCore.apply(cube: old, to: src)
+                }
             }
             /* 12/8：照片多解了一倍，平常是縮小著畫：縮到 0.75 以下要高品質縮小（直接線性縮細紋會閃）。
                先找金字塔裡「剛好比畫面大一點」的那一階（見 pickLevel），從它線性縮；做不了（超過記憶體上限）才每格 Lanczos */
@@ -832,7 +840,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             if let b = backs { v.backs = b.map { (rect: $0.0, color: $0.1) } }
             for (k, c) in newCubes { v.cubes[k] = c }
             if v.cubes.count > 32 {   // 用不到的舊色表清掉（只留這次格子用到的）
-                let used = Set(cells.compactMap { $0.cube })
+                let used = Set(cells.compactMap { $0.cube }).union(v.lastCubeByPath.values)   // 沿用中的舊色表也留著
                 v.cubes = v.cubes.filter { used.contains($0.key) }
             }
             v.generation = gen
