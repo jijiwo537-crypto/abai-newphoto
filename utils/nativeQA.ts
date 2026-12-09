@@ -1357,6 +1357,7 @@ async function scenarioPro(run: string) {
   const filmApi = async () => (await nativePlugin<{ filmStart(o: { x: number; y: number; w: number; h: number }): Promise<void>; filmStop(): Promise<FilmOut> }>('ABAIQA').catch(() => null));
   const filmStart = async (el: Element) => { const a = await filmApi(); if (!a?.filmStart) return false; const r = el.getBoundingClientRect(); try { await a.filmStart({ x: r.left, y: r.top, w: r.width, h: r.height }); return true; } catch { return false; } };
   const filmStop = async () => { const a = await filmApi(); try { return a?.filmStop ? await a.filmStop() : null; } catch { return null; } };
+  const moving0 = (f: FilmOut) => f.diff.filter(v => v >= 0.3).length;
   const filmJudge = (label: string, kind: 'zoomIn' | 'zoomOut' | 'pan' | 'slider', f: FilmOut | null, lines: string[]) => {
     if (!f || f.n < 4) { lines.push(`（逐格 ${label}：沒錄到）`); return true; }
     const bad: string[] = [];
@@ -1369,6 +1370,10 @@ async function scenarioPro(run: string) {
     if (kind === 'pan' && dmax - d0 > 0.02) bad.push(`平移中黑的部分變多 ${(d0 * 100).toFixed(1)}%→${(dmax * 100).toFixed(1)}%`);
     let stall = 0;
     if (kind === 'slider') { let run0 = -1; for (let i = 1; i < f.n; i++) { if (f.t[i] < 120) continue; if (f.diff[i] < 0.3) { if (run0 < 0) run0 = i - 1; stall = Math.max(stall, f.t[i] - f.t[run0]); } else run0 = -1; }
+      /* 12/9 實測：錄影（drawHierarchy）抓不到 Metal 層的每一格（原生上屏紀錄每 50～67ms 換一次色表，錄影卻看到 0.5 秒沒變）。
+         原生真的有在畫這張照片（上屏紀錄有換色表）時，以原生上屏紀錄為準；沒有原生參與才看錄影 */
+      if ((f.natChanges ?? 0) > 2) stall = f.natGap ?? stall;
+      else if (moving0(f) === 0) { bad.push('畫面完全沒變（選中的照片可能不在畫面裡：測試要修，不算功能通過）'); }
       if (stall > 100) bad.push(`照片連續 ${Math.round(stall)}ms 沒跟著滑桿變`); }
     const moving = f.diff.filter(v => v >= 0.3).length;
     if (f.costMax !== undefined) lines.push(`（錄影 ${label}：每格擷取 中位 ${(f.costMed ?? 0).toFixed(1)}／最慢 ${f.costMax.toFixed(0)}ms，錄影本身拖慢的話會算在「沒變」裡）`);
