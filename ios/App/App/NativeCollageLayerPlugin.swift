@@ -620,7 +620,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             let clip = CGRect(x: l, y: ds.height - b, width: r - l, height: b - t)
             guard clip.width > 0, clip.height > 0 else { continue }
             /* 單一畫面模式：選中別張時這張變暗（跟網頁一樣蓋 65% 黑） */
-            let shown = c.dim ? img.applyingFilter("CIColorMatrix", ["inputRVector": CIVector(x: 0.35, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: 0.35, z: 0, w: 0), "inputBVector": CIVector(x: 0, y: 0, z: 0.35, w: 0)]) : img
+            let shown = c.dim ? img.applyingFilter("CIColorMatrix", parameters: ["inputRVector": CIVector(x: 0.35, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: 0.35, z: 0, w: 0), "inputBVector": CIVector(x: 0, y: 0, z: 0.35, w: 0)]) : img
             placedCells.append((shown, clip))
         }
         flushSeam()
