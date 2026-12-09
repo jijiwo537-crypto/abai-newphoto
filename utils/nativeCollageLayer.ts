@@ -23,7 +23,7 @@ interface LayerApi {
   update(o: { cells: LayerCell[]; generation: number; backs?: Back[]; cubes?: { key: string; size: number; data: string }[];
     spatial?: SpatialMsg; spatialOff?: boolean; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; canvas?: { l: number; t: number; r: number; b: number } }): Promise<void>;
   hide(): Promise<void>;
-  addListener(ev: 'drawn', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
+  addListener(ev: 'drawn' | 'placed', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
   addListener(ev: 'drawError', cb: (d: { generation: number; error: string }) => void): Promise<{ remove(): void }>;
 }
 /** 都是 WebView 的 CSS 點 */
@@ -404,6 +404,7 @@ export class NativeCollageLayer {
   private gen = 0;
   private restore: (() => void) | null = null;
   private listener: { remove(): void } | null = null;
+  private placedListener: { remove(): void } | null = null;
   private starting: Promise<boolean> | null = null;
   private ready = false;
   /** 12/8：原生已經真的畫出來過的照片；每一版送出去的照片（版號 → 路徑），原生回報畫好時收進來 */
@@ -413,16 +414,30 @@ export class NativeCollageLayer {
 
   constructor(private stage: () => HTMLElement | null, private onReady: () => void) {}
 
+  /** 網頁在等的位置裡，有沒有已經被原生畫到（容許誤差／格子被裁小）的 → 有就清掉並回 true（叫網頁重畫挖洞） */
+  private wakeWaiting(): boolean {
+    let hit = false;
+    for (const w of waitingGeom) if (this.known.has(w) || knownNear(this.known, w)) { waitingGeom.delete(w); hit = true; }
+    return hit;
+  }
+
   private start(): Promise<boolean> {
     return this.starting ??= (async () => {
       const api = await nativePlugin<LayerApi>('NativeCollageLayer').catch(() => null);
       if (!api || this.disposed) return false;
       this.api = api;
+      /* 12/9 晚：原生照片已經畫在新位置（只是高解析度還在解）→ 先回報「位置到了」：只記位置記號，網頁在等的位置就能挖洞。
+         以前要等高解析度也好了才回報「畫好」，放手那次重畫一定等不到，網頁自己多畫一次照片＋再重畫一次（捏合重畫 3 次的來源） */
+      this.placedListener = await api.addListener('placed', d => {
+        for (const [g, paths] of this.genPaths) if (g <= d.generation) for (const p of paths) if (p.startsWith('#')) this.known.add(p);
+        if (this.wakeWaiting() && this.ready && this.shown) this.onReady();
+      }).catch(() => null);
       this.listener = await api.addListener('drawn', d => {
         this.drawnGen = Math.max(this.drawnGen, d.generation); diag.drawn = this.drawnGen;
         let added = false;
         /* 新照片（路徑）原生畫好 → 要叫網頁重畫挖洞；新位置（# 開頭）只有網頁真的在等它時才叫（捏合只動鏡頭時原生每格都是新位置，不能每格都叫網頁重畫） */
         for (const [g, paths] of this.genPaths) if (g <= d.generation) { for (const p of paths) if (!this.known.has(p)) { this.known.add(p); if (!p.startsWith('#') || waitingGeom.delete(p)) added = true; } this.genPaths.delete(g); }
+        if (!added && this.wakeWaiting()) added = true;
         if (waitingGeom.size > 200) waitingGeom.clear();
         /* 位置記號（# 開頭）會一直累積：太多就丟掉最舊的位置記號（照片路徑本身留著） */
         if (this.known.size > 600) { let n = this.known.size - 400; for (const k of this.known) { if (n <= 0) break; if (k.startsWith('#')) { this.known.delete(k); n--; } } }
@@ -651,7 +666,7 @@ export class NativeCollageLayer {
   dispose() {
     this.disposed = true;
     void this.hide();
-    this.listener?.remove(); this.listener = null;
+    this.listener?.remove(); this.listener = null; this.placedListener?.remove(); this.placedListener = null;
   }
 }
 

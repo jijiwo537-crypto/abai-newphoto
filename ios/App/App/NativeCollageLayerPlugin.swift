@@ -210,6 +210,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     private let loadQueue = DispatchQueue(label: "abai.collagelayer.load", qos: .userInitiated)
     /// 畫好一格就回報（網頁等到原生真的畫出來才把格子挖空，不會閃一下黑）
     var onDrawn: ((Int) -> Void)?
+    var onPlaced: ((Int) -> Void)?   // 12/9 晚：每張照片都畫在這一版的位置了（解析度可能還沒到最高）
     var onError: ((Int, String) -> Void)?
     var generation = 0
 
@@ -628,6 +629,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                                        commandBuffer: buffer, mtlTextureProvider: { drawable.texture })
         dest.colorSpace = ABAIImageCore.linearP3
         let gen = generation, isReady = ready, ctx = ciContext, frame = out, lm = levelMs
+        let isPlaced = !isReady && missDec == 0 && missCube == 0 && placedCells.count == cells.count
         let cubeSig = Self.presentLogOn ? "畫\(placedCells.count)/\(cells.count) 缺圖\(missDec) 缺色表\(missCube)" + (moving ? " 移動" : "") + "|" + cells.map { $0.cube ?? "-" }.joined(separator: ",") : ""
         inFlight += 1
         ABAIStage.value = "原生照片層 draw：送到背景"
@@ -653,6 +655,11 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                     buffer.addCompletedHandler { [weak self] _ in
                         guard !gpuFailed.isSet else { return }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0 / 60) { self?.onDrawn?(gen) }
+                    }
+                } else if isPlaced {
+                    buffer.addCompletedHandler { [weak self] _ in
+                        guard !gpuFailed.isSet else { return }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0 / 60) { self?.onPlaced?(gen) }
                     }
                 }
             }
@@ -719,6 +726,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 v.frame = web.frame
                 parent.insertSubview(v, belowSubview: web)
                 v.onDrawn = { [weak self] gen in self?.notifyListeners("drawn", data: ["generation": gen]) }
+                v.onPlaced = { [weak self] gen in self?.notifyListeners("placed", data: ["generation": gen]) }
                 v.onError = { [weak self] gen, e in self?.notifyListeners("drawError", data: ["generation": gen, "error": String(e.prefix(300))]) }
                 self.view = v
                 self.memoryObserver = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
