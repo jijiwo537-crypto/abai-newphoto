@@ -233,7 +233,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             self.filmRect = wv.convert(r, to: win).intersection(win.bounds)
             self.film.removeAll(keepingCapacity: true)
             self.filmLink?.invalidate()
-            ABAICollageLayerView.timingLock.lock(); ABAICollageLayerView.presentLog = []; ABAICollageLayerView.presentLogOn = true; ABAICollageLayerView.timingLock.unlock()
+            ABAICollageLayerView.timingLock.lock(); ABAICollageLayerView.presentLog = []; ABAICollageLayerView.presentDropped = 0; ABAICollageLayerView.presentLogOn = true; ABAICollageLayerView.timingLock.unlock()
             let link = CADisplayLink(target: self, selector: #selector(self.filmTick))
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
             link.add(to: .main, forMode: .common); self.filmLink = link
@@ -284,7 +284,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             self.filmLink?.invalidate(); self.filmLink = nil
             let frames = self.film; self.film = []
             let cost = self.filmCost.sorted(); self.filmCost = []
-            ABAICollageLayerView.timingLock.lock(); let plog = ABAICollageLayerView.presentLog; ABAICollageLayerView.presentLog = []; ABAICollageLayerView.presentLogOn = false; ABAICollageLayerView.filmFrame = nil; ABAICollageLayerView.timingLock.unlock()
+            ABAICollageLayerView.timingLock.lock(); let plog = ABAICollageLayerView.presentLog; ABAICollageLayerView.presentLog = []; let pDrop = ABAICollageLayerView.presentDropped; ABAICollageLayerView.presentDropped = 0; ABAICollageLayerView.presentLogOn = false; ABAICollageLayerView.filmFrame = nil; ABAICollageLayerView.timingLock.unlock()
             var pChg = 0, pGap = 0.0, pPrev = "", pLast = plog.first?.0 ?? 0
             /* 色表比較只看「|」後面；前面是這一格畫了幾張、缺什麼 */
             for (t, sg0) in plog { let sg = sg0.split(separator: "|", maxSplits: 1).last.map(String.init) ?? sg0; if sg != pPrev { pChg += 1; pGap = max(pGap, t - pLast); pLast = t; pPrev = sg } }
@@ -335,7 +335,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                     }
                 }
             }
-            call.resolve(["n": t.count, "t": t, "dark": dark, "diff": diff, "spike": spike, "costMed": cost.isEmpty ? 0 : cost[cost.count / 2], "costMax": cost.last ?? 0, "natPresents": plog.count, "natChanges": pChg, "natGap": pGap, "natOdd": oddText, "natEmpty": plog.filter { $0.1.hasPrefix("畫0/") && !$0.1.hasPrefix("畫0/0") }.count, "natFirst": plog.prefix(3).map { "\(Int($0.0 - t0p))ms \($0.1.split(separator: "|").first ?? "")" }.joined(separator: "；")])
+            call.resolve(["n": t.count, "t": t, "dark": dark, "diff": diff, "spike": spike, "costMed": cost.isEmpty ? 0 : cost[cost.count / 2], "costMax": cost.last ?? 0, "natPresents": plog.count, "natChanges": pChg, "natGap": pGap, "natOdd": oddText, "natDropped": pDrop, "natEmpty": plog.filter { $0.1.hasPrefix("畫0/") && !$0.1.hasPrefix("畫0/0") }.count, "natFirst": plog.prefix(3).map { "\(Int($0.0 - t0p))ms \($0.1.split(separator: "|").first ?? "")" }.joined(separator: "；")])
         }
     }
 

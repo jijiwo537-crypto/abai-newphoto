@@ -169,6 +169,12 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     static var filmFrame: (image: CGImage, size: CGSize, viewFrame: CGRect, k: CGFloat)? = nil
     /// 錄影用：這一格畫完當下縮成小張（事後再畫，照片貼圖可能已經放掉 → 全黑）
     final class FilmBox { var cg: CGImage? }
+    /// 錄影期間原生畫好卻沒真的上屏的格數（view 被藏起來／被系統丟掉）
+    static var presentDropped = 0
+    /// 選中別張時其他照片變暗（跟網頁一樣蓋 65% 黑）
+    static func dimmed(_ img: CIImage) -> CIImage {
+        img.applyingFilter("CIColorMatrix", parameters: ["inputRVector": CIVector(x: 0.35, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: 0.35, z: 0, w: 0), "inputBVector": CIVector(x: 0, y: 0, z: 0.35, w: 0)])
+    }
     /// 每張照片上一次真的用到的色表（新色表還沒到時先沿用）
     var lastCubeByPath: [String: String] = [:]
     private let renderQueue = DispatchQueue(label: "abai.collagelayer.render", qos: .userInteractive)
@@ -523,6 +529,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             if a.ok == a.total, let k = Self.seamDiv, let res = k.apply(extent: a.clip, arguments: [a.sum, a.cov]) { place(res, a.clip) } else { ready = false }
         }
         var placedCells: [(CIImage, CGRect)] = []
+        var directCells = 0   // 特效照片直接畫上去的張數（錄影紀錄用）
         var missDec = 0, missCube = 0, missFx = 0
         for c in cells {
             if let a = seamAcc, c.seam?.g != a.g { flushSeam() }
@@ -576,7 +583,10 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 let l = (c.rect.minX * k).rounded(), r = (c.rect.maxX * k).rounded()
                 let t = (c.rect.minY * k).rounded(), b = (c.rect.maxY * k).rounded()
                 let clip = CGRect(x: l, y: ds.height - b, width: r - l, height: b - t)
-                if clip.width > 0, clip.height > 0 { place(placed, clip) }
+                if clip.width > 0, clip.height > 0 {
+                    /* 12/10：特效照片也要跟一般照片一樣，選中別張時變暗 */
+                    place(c.dim ? Self.dimmed(placed) : placed, clip); directCells += 1
+                }
                 continue
             }
             let base = src.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
@@ -633,7 +643,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             let clip = CGRect(x: l, y: ds.height - b, width: r - l, height: b - t)
             guard clip.width > 0, clip.height > 0 else { continue }
             /* 單一畫面模式：選中別張時這張變暗（跟網頁一樣蓋 65% 黑） */
-            let shown = c.dim ? img.applyingFilter("CIColorMatrix", parameters: ["inputRVector": CIVector(x: 0.35, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: 0.35, z: 0, w: 0), "inputBVector": CIVector(x: 0, y: 0, z: 0.35, w: 0)]) : img
+            let shown = c.dim ? Self.dimmed(img) : img
             placedCells.append((shown, clip))
         }
         flushSeam()
@@ -656,7 +666,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         let filmMeta = (size: ds, viewFrame: self.frame, k: k)
         let filmBox: FilmBox? = Self.presentLogOn ? FilmBox() : nil
         let isPlaced = !isReady && missDec == 0 && missCube == 0 && missFx == 0 && !cells.contains { $0.seam != nil }   // 畫面外的格子本來就跳過，不算缺
-        let cubeSig = Self.presentLogOn ? "畫\(placedCells.count + cells.filter { $0.seam != nil }.count)/\(cells.count) 缺圖\(missDec) 缺色表\(missCube)" + (moving ? " 移動" : "") + "|" + cells.map { $0.cube ?? "-" }.joined(separator: ",") : ""
+        let cubeSig = Self.presentLogOn ? "畫\(placedCells.count + directCells + cells.filter { $0.seam != nil }.count)/\(cells.count) 缺圖\(missDec) 缺色表\(missCube)" + (moving ? " 移動" : "") + "|" + cells.map { $0.cube ?? "-" }.joined(separator: ",") : ""
         inFlight += 1
         ABAIStage.value = "原生照片層 draw：送到背景"
         renderQueue.async { [weak self] in
@@ -704,7 +714,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             if Self.presentLogOn {
                 let sig = cubeSig
                 drawable.addPresentedHandler { d in
-                    guard d.presentedTime > 0 else { return }
+                    guard d.presentedTime > 0 else { Self.timingLock.lock(); Self.presentDropped += 1; Self.timingLock.unlock(); return }
                     Self.timingLock.lock(); if Self.presentLog.count < 2000 { Self.presentLog.append((d.presentedTime * 1000, sig)) }
                     if let cg = filmBox?.cg { Self.filmFrame = (cg, filmMeta.size, filmMeta.viewFrame, filmMeta.k) }; Self.timingLock.unlock()
                 }
