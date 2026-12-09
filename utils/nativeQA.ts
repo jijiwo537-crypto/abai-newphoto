@@ -2320,6 +2320,51 @@ async function scenarioPro(run: string) {
       finally { natRestore(); await backHome(); await sleep(800); }
     } },
     { id: 'layoutPhotoSliders', name: '流暢度：跨頁拼圖選中照片後拖曝光（亮度、對比同一條運算）', run: () => layoutPhotoSliders() },
+    /* 12/10 使用者回報：跨頁拼圖兩指縮放整個預覽時，右邊加號、預覽上方的物件會抖。
+       兩指放大 1→2.2 倍再縮回，逐格記錄頁面、加號、每個物件的位置：
+       頁面本身的軌跡要平順；加號相對頁面右緣、物件相對頁面（÷頁寬）應該固定 —— 逐格「來回跳」就是抖 */
+    { id: 'layoutZoomJitter', name: '畫面：跨頁拼圖兩指縮放時加號與物件不能抖', run: async () => {
+      const files = await photos(4, { mixed: true }); (window as any).__abaiQAFiles = () => files;
+      enterTool(TOOL_ENTRY.layout)(); await settle(); await sleep(1500);
+      const page = await waitFor(() => document.querySelector('[data-page-id]') as HTMLElement | null, 10000, '跨頁拼圖頁面');
+      const raf = () => new Promise<number>(res => requestAnimationFrame(res));
+      const pr0 = page.getBoundingClientRect(), cx = pr0.left + pr0.width / 2, cy = pr0.top + pr0.height / 2;
+      const target = (document.elementFromPoint(cx, cy) as HTMLElement | null) ?? page;
+      const touch = (id: number, x: number, y: number) => new Touch({ identifier: id, target, clientX: x, clientY: y, pageX: x, pageY: y, radiusX: 2, radiusY: 2, force: 1 } as TouchInit);
+      const fire = (type: string, pts: [number, number][], changed: [number, number][] = pts) => {
+        const all = pts.map((p, i) => touch(i + 1, p[0], p[1])), ch = changed.map((p) => touch(pts.indexOf(p) + 1 || 1, p[0], p[1]));
+        target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: all, targetTouches: all, changedTouches: ch }));
+      };
+      const plus = () => document.querySelector('[data-classic-add-page="1"]') as HTMLElement | null;
+      const objs = () => [...document.querySelectorAll('[data-floating-id]')].slice(0, 6) as HTMLElement[];
+      type F = { pl: number; pw: number; pt: number; plus?: number; plusY?: number; o: number[] };
+      const frames: F[] = [];
+      const grab = () => { const p = page.getBoundingClientRect(), q = plus()?.getBoundingClientRect();
+        frames.push({ pl: p.left, pw: p.width, pt: p.top, plus: q && q.width ? q.left - p.right : undefined, plusY: q && q.width ? q.top - p.bottom : undefined,
+          o: objs().map(e => { const r = e.getBoundingClientRect(); return (r.left + r.width / 2 - p.left) / Math.max(1, p.width); }) }); };
+      const d0 = 40, steps = 30;
+      fire('touchstart', [[cx - d0, cy]], [[cx - d0, cy]]); fire('touchstart', [[cx - d0, cy], [cx + d0, cy]], [[cx + d0, cy]]); await raf();
+      for (let i = 1; i <= steps * 2; i++) {
+        const k = i <= steps ? 1 + 1.2 * i / steps : 2.2 - 1.2 * (i - steps) / steps, d = d0 * k;
+        fire('touchmove', [[cx - d, cy], [cx + d, cy]]); await raf(); grab();
+      }
+      fire('touchend', [[cx - d0, cy]], [[cx + d0, cy]]); fire('touchend', [], [[cx - d0, cy]]); await sleep(800);
+      /* 逐格「來回跳」：二階差分（加速度）的正負號一直翻、幅度超過 0.5 點就是抖；頁面本身當基準一起報 */
+      const jerk = (a: (number | undefined)[]) => { const v = a.filter((x): x is number => x != null); let mx = 0, flips = 0, prev = 0;
+        for (let i = 2; i < v.length; i++) { const dd = v[i] - 2 * v[i - 1] + v[i - 2]; mx = Math.max(mx, Math.abs(dd)); if (Math.abs(dd) > .5 && prev && Math.sign(dd) !== Math.sign(prev)) flips++; if (Math.abs(dd) > .5) prev = dd; }
+        return { mx, flips }; };
+      const lines: string[] = []; let ok = true;
+      const pj = jerk(frames.map(f => f.pl)), plj = jerk(frames.map(f => f.plus)), ply = jerk(frames.map(f => f.plusY));
+      lines.push(`頁面左緣 最大加速度 ${pj.mx.toFixed(1)} 點、來回 ${pj.flips} 次（基準）`);
+      const okPlus = plj.flips <= 2 && ply.flips <= 2 && plj.mx <= 2 && ply.mx <= 2; if (!okPlus) ok = false;
+      lines.push(`${okPlus ? '✓' : '✗'} 加號相對頁面：左右 最大跳 ${plj.mx.toFixed(1)} 點、來回 ${plj.flips} 次；上下 最大跳 ${ply.mx.toFixed(1)} 點、來回 ${ply.flips} 次（要 ≤2 點、≤2 次）`);
+      const n = Math.max(0, ...frames.map(f => f.o.length));
+      for (let j = 0; j < n; j++) { const s = frames.map(f => f.o[j]).filter((x): x is number => x != null), w = frames.map(f => f.pw);
+        const dev = s.length ? Math.max(...s.map((x, i) => Math.abs(x - s[0]) * w[i])) : 0; const okO = dev <= 1.5; if (!okO) ok = false;
+        lines.push(`${okO ? '✓' : '✗'} 物件 ${j + 1} 相對頁面的位置偏離 最大 ${dev.toFixed(1)} 點（要 ≤1.5）`); }
+      if (!n) lines.push('（畫面上沒有物件）');
+      return { ok, detail: lines.join('；') };
+    } },
     { id: 'nativeParity', name: '原生化：照片處理 網頁 vs 原生（ΔE2000，每一項調節／濾鏡／光學／特效）', run: async () => {
       const { runNativeParity } = await import('./nativeParityQA');
       const { FX_DEFS } = await import('./glEffects');

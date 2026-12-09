@@ -7706,7 +7706,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const L=nativeLayerRef.current;
     (globalThis as any).__abaiViewMoving=()=>!!viewPinchRef.current||performance.now()<wheelUntilRef.current;
     /* 12/9 使用者回報：網頁畫法捏合會卡（原生模式早就只動鏡頭）。網頁畫法也一樣只動 CSS 鏡頭，停手／放手才正式重畫 */
-    let camOk=!precise&&!motionOn;
+    let camOk=!precise&&!!L?.active&&!motionOn;   // 網頁畫法不用 CSS 鏡頭（放大後畫布只畫看得到的一塊，縮小會露出沒畫的地方）
     try{if(localStorage.getItem('abaiPinchCamera')==='0')camOk=false;}catch{/* 無痕 */}
     /* 12/9 逐格錄影：手勢第一格以前沒有「鏡頭基準」→ 網頁整張重畫、洞立刻移動，原生晚一格 → 閃黑一格。
        第一格就以「現在畫布正式畫的倍率」當基準，一開始就只動鏡頭 */
@@ -7732,7 +7732,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if(pinchIdleRef.current){clearTimeout(pinchIdleRef.current);pinchIdleRef.current=0;}
     frame.style.transform='';frame.style.transformOrigin='top left';
     {const fl=(globalThis as any).__abaiFilmLog;if(fl)fl.push({t:performance.now(),sig:'',ev:'full'});}
-    pinchCamRef.current={k:next.k};
+    pinchCamRef.current=L?.active?{k:next.k}:null;
     frame.style.width=`${baseCss.w*next.k}px`;frame.style.height=`${baseCss.h*next.k}px`;
     const cs=collageSizeOf(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio);
     const scale=fitScale(baseCss.w,cs.w,next.k);
