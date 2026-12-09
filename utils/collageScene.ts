@@ -410,7 +410,8 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
        的整張成品」直接縮放貼上，手勢期間零計算；手放開後才照新倍率畫清楚一次。 */
     const viewMovingNow=!!viewPinchRef.current||performance.now()<wheelUntilRef.current;
     const pinchSnap=pinchSnapRef.current;
-    if(targetCanvas===canvasRef.current&&!previewCapture&&sceneIsStatic&&viewMovingNow&&pinchSnap&&pinchSnap.key===liveSceneKey){
+    if(targetCanvas===canvasRef.current&&!previewCapture&&sceneIsStatic&&viewMovingNow&&!photoLayerOn&&pinchSnap&&pinchSnap.key===liveSceneKey){
+      /* 12/9：原生照片層開著時不貼舊畫面（舊畫面的洞在舊位置、原生照片還沒跟上 → 手勢開頭閃一格） */
       ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='low';
       ctx.drawImage(pinchSnap.canvas,0,0,pinchSnap.canvas.width,pinchSnap.canvas.height,0,0,offs.cw,offs.ch);
       regionColour.current?.hide();if(regionSpatial.current?.shown)regionSpatial.current.shown.style.display='none';
