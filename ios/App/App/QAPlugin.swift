@@ -226,12 +226,14 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     private var filmCost: [Double] = []
     private static var filmSeq = 0
     private var film: [(t: Double, w: Int, h: Int, px: [UInt8])] = []
+    /// 每一格用到的原生小圖（閃一下的格子要一起存出來，判斷是原生真的沒畫還是錄影誤判）
+    private var filmNat: [CGImage?] = []
     @objc func filmStart(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard let win = self.bridge?.webView?.window, let wv = self.bridge?.webView else { call.reject("沒有視窗"); return }
             let r = CGRect(x: call.getDouble("x") ?? 0, y: call.getDouble("y") ?? 0, width: call.getDouble("w") ?? 100, height: call.getDouble("h") ?? 100)
             self.filmRect = wv.convert(r, to: win).intersection(win.bounds)
-            self.film.removeAll(keepingCapacity: true)
+            self.film.removeAll(keepingCapacity: true); self.filmNat.removeAll()
             self.filmLink?.invalidate()
             ABAICollageLayerView.timingLock.lock(); ABAICollageLayerView.presentLog = []; ABAICollageLayerView.presentDropped = 0; ABAICollageLayerView.presentLogOn = true; ABAICollageLayerView.timingLock.unlock()
             let link = CADisplayLink(target: self, selector: #selector(self.filmTick))
@@ -277,12 +279,12 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                                       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
             ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h)); return true
         }
-        if ok { film.append((CACurrentMediaTime() * 1000, w, h, px)) }
+        if ok { film.append((CACurrentMediaTime() * 1000, w, h, px)); filmNat.append(natCG) }
     }
     @objc func filmStop(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             self.filmLink?.invalidate(); self.filmLink = nil
-            let frames = self.film; self.film = []
+            let frames = self.film; self.film = []; let nats = self.filmNat; self.filmNat = []
             let cost = self.filmCost.sorted(); self.filmCost = []
             ABAICollageLayerView.timingLock.lock(); let plog = ABAICollageLayerView.presentLog; ABAICollageLayerView.presentLog = []; let pDrop = ABAICollageLayerView.presentDropped; ABAICollageLayerView.presentDropped = 0; ABAICollageLayerView.presentLogOn = false; ABAICollageLayerView.filmFrame = nil; ABAICollageLayerView.timingLock.unlock()
             var pChg = 0, pGap = 0.0, pPrev = "", pLast = plog.first?.0 ?? 0
@@ -328,6 +330,9 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 for (i, sp) in spike.enumerated() where sp > 0 && saved.count < 15 {
                     for j in max(0, i - 2)...min(frames.count - 1, i + 2) where !saved.contains(j) {
                         saved.insert(j); let f = frames[j]
+                        if j < nats.count, let nc = nats[j], let np = UIImage(cgImage: nc).pngData() {
+                            try? np.write(to: dir.appendingPathComponent(String(format: "%02d-%03d-nat.png", Self.filmSeq, j)))
+                        }
                         var px = f.px
                         guard let ctx = CGContext(data: &px, width: f.w, height: f.h, bitsPerComponent: 8, bytesPerRow: f.w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue), let cg = ctx.makeImage(),
                               let png = UIImage(cgImage: cg).pngData() else { continue }
