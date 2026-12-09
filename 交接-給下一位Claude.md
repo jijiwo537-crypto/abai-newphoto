@@ -608,3 +608,5 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 12/9 實機記憶體閃退根治（nativeCollageLayer 原生預覽測試全過）：元兇是「預存圖塊」（stableScene.prepare，previewCapture 繪製，沒有原生 sink → 每換一種特效網頁把每張照片特效算一份大尺寸）。原生層 active 時不預備圖塊（原生層開著時本來就不貼含照片的圖塊）。另外原生接手時也略過：閒置預算每張照片特效（regionFxWarmKey effect）、原圖大小特效快照（objEditImage 關閉時那個 effect）。
 - 診斷工具：GPU 追蹤記 6 層呼叫；__abaiEagerWhy（網頁當場算特效原因）、diag.hides/hideWhy/notReady；光學特效 crumb 帶呼叫來源。
 - ② 單張特效拖調整：collageScene 在 __abaiPhotoCellWillTake 為真時不建 regionSpatial → 實機 tuneEditCollageOwnFx 過（按著 vs 放手 0.00，只換色表）。
+- 12/9 ④（存檔）：整體設定＝逐點顏色＋一般特效（fx 系列）時，splitGlobalFxSeries 拆開：顏色接照片色表（同原本），一般特效參數經 exportTiled → assembleTiles 的 globalFx，原生拼好＋照片合成後整張鋪黑底、ABAIFx（fxImage，>4096 分條）套一次。測試 nativePhotoExport 加「整體 VHS」「整體故障方塊＋調節」。預覽的 ④ 仍是網頁（要原生拿到含網頁層的整張畫面，屬 E 架構）。
+- 12/9 G：PrivacyInfo 補 FileTimestamp（C617.1，attributesOfItem 讀自家暫存檔大小）。120Hz（CADisableMinimumFrameDurationOnPhone）、相機／相簿／位置說明本來就有；沒用麥克風。
