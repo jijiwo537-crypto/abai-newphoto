@@ -1414,6 +1414,8 @@ async function scenarioPro(run: string) {
       }
       if (view && view.zoom > 1) {
         if (view.effect) {
+          /* 創意拼圖：整體特效要先點一下畫面（整張選中）才出現「特效」 */
+          if (creative) { await tapAt(r.left + r.width * 0.5, r.top + r.height * 0.5); await sleep(1200); }
           const fxTab = buttons().find(b => (b.textContent || '').trim() === '特效'); if (fxTab) { click(fxTab); await sleep(900); }
           const card = buttons().find(b => (b.textContent || '').trim() === view.effect); if (!card) return { ok: false, detail: `找不到整體特效「${view.effect}」` };
           click(card); await sleep(2500); lines.push(`（已先套整體特效「${view.effect}」）`);
@@ -1524,6 +1526,7 @@ async function scenarioPro(run: string) {
             if (phase === 'held') sliderGrab = await heldGrab(`${sliderKey}-held`, st, true);
             if (phase === 'settled' && sliderGrab) sliderGrab = await heldGrab(`${sliderKey}-settled`, st, true);
           });
+        const ldAfter1 = ((((globalThis as any).__sceneColourStats || {}).layerDraw || []) as number[]).length;   // 只算第一次拖（後面逐格錄影那次另外拖，不混進來）
         if (sliderGrab) { heldRuns++; if (!await heldDiff(`拖${name}`, sliderKey, lines)) allOk = heldOk = false; }
         /* 12/9 逐格錄影：另外再拖一次（不跟上面量流暢度的那次混在一起，錄影本身會吃一點主執行緒），每一格都看 */
         { let film: FilmOut | null = null; const g = window as any; g.__abaiFilmLog = []; const ft0 = performance.now(); const on = await filmStart(st);
@@ -1583,7 +1586,7 @@ async function scenarioPro(run: string) {
             if (dw.length || mg.length) lines.push(`（${name}：原生拿畫面緩衝等 中位 ${md(dw)}／最慢 ${mxn(dw)}ms；App 主執行緒每格間隔 中位 ${md(mg)}／最慢 ${mxn(mg)}ms、超過 25ms ${mg.filter(x => x > 25).length}/${mg.length} 格）`); } }
           { const dg = (window as any).__abaiLayerState; if (dg) lines.push(`（${name}：合成模式 ${(dg.hybrid ?? 0) - (lst0.hybrid ?? 0)} 次、整張 ${(dg.plain ?? 0) - (lst0.plain ?? 0)} 次${dg.workWhy ? `（${dg.workWhy}）` : ''}、工作複本送 ${(dg.workSent ?? 0) - (lst0.workSent ?? 0)} 次；鍵變動欄位 ${JSON.stringify((window as any).__abaiHybridWhy || {}).slice(0, 160)}）`); } } catch { /* 舊版沒有 */ }
         /* 12/8 重新設計：原生照片層開著、只改顏色時拖滑桿只換原生色表，網頁不重畫（60 格裡網頁畫應該只剩放手那一兩次） */
-        { const dg = (window as any).__abaiLayerState, rc = (dg?.recolour ?? 0) - (lst0.recolour ?? 0), ldn = ((q.layerDraw || []) as number[]).length - ld0;
+        { const dg = (window as any).__abaiLayerState, rc = (dg?.recolour ?? 0) - (lst0.recolour ?? 0), ldn = ldAfter1 - ld0;
           if (rc > 0) { const okRc = ldn <= 6; if (!okRc) allOk = false; const rcT = (((q as any).recolour || []) as number[]).slice(-rc);
             lines.push(`${okRc ? '✓' : '✗'} ${name}：只換色表 ${rc} 格（網頁不重畫；每格 中位 ${med(rcT)}／最慢 ${rcT.length ? Math.max(...rcT).toFixed(0) : '-'}ms）、網頁還是畫了 ${ldn} 次`); }
           else if (view?.ownFx && dg?.ready) { allOk = false; lines.push(`✗ ${name}：照片有單張特效時沒走「只換色表」快路（網頁畫 ${ldn} 次；原因：${(globalThis as any).__abaiRecolourWhy || '沒記到'}）`); }
