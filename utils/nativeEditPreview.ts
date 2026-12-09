@@ -23,6 +23,9 @@ interface Api {
 
 export const NATIVE_EDIT_CUBE = 33;
 export function nativeEditEnabled(): boolean {
+  /* 12/9 實機：原生從原圖解到螢幕大小，比網頁 1800 長邊工作圖清楚 → 按著（網頁）vs 放手（原生）區塊最大 11～17（門檻 8），
+     看得出換畫面。App 裡先維持預設關（只有測試明確設 '1' 才開），等兩邊解析度一致再打開 */
+  try { if (localStorage.getItem('abaiNativeEdit') !== '1') return false; } catch { return false; }
   return nativeFlag('abaiNativeEdit');
 }
 

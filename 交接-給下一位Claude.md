@@ -618,3 +618,7 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
   下一步：讓 stripPlan 對 fxBlocks 改成整張一次算（或額外帶底部列），再跑 nativePhotoExport。測試維持嚴格不放寬。
 - 12/9 fb295df 第二輪：故障方塊照樣差（左上角一格 34），診斷顯示原生走「整張 2399x3199」，不是分條 → 分條假設排除。
   剩下的可能：網頁存法那邊的整體特效是分塊算（環繞取樣讀不到整張）、或成品邊框／底色區在原生先壓黑再套特效。已滿兩輪實機，先記下、改做下一項。
+- 12/9 下午：nativeFlag 改成 App 裡預設開（拼圖原生照片層、整體特效、無縫、原生存檔）。實機 4383243：editCollage、saveContinueCollage/Edit、fxAfterTuneCollageRapid、importAllAtOnceCreative、tuneEditCollageZoomAllFx 全過。
+  修圖原生預覽（abaiNativeEdit）沒過：原生解到螢幕大小比網頁 1800 工作圖清楚，按著 vs 放手區塊最大 11～17 → 維持預設關（nativeEditEnabled 只認 '1'）。下一步：讓網頁工作圖跟原生同解析度，或原生先降到工作圖大小。
+- 12/9 多語言：補 174 條（locales/copy.tsv → scripts/build-translations.mjs；舊 json 有 4 條不在 tsv，重產時要補回）。實機 i18nScreens：四語都沒被切字。模組層級常數（如 BeautyStudio 的 label）在 App 啟動時就翻好，測試中途換語言看不到，屬測試限制。
+- 已知：快速連續進出 28 次工具後，回主頁解碼照片殘留 54MB（門檻 30），待查。
