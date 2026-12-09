@@ -953,12 +953,6 @@
     "ko": "도형 추가",
     "en": "Add shape"
   },
-  "新增貼圖": {
-    "zh-Hans": "新增贴图",
-    "ja": "ステッカー追加",
-    "ko": "스티커 추가",
-    "en": "Add sticker"
-  },
   "圖形": {
     "zh-Hans": "图形",
     "ja": "図形",
@@ -5129,24 +5123,6 @@
     "ko": "프리셋 저장",
     "en": "Save preset"
   },
-  "保存當前預設": {
-    "zh-Hans": "保存当前预设",
-    "ja": "現在の設定を保存",
-    "ko": "현재 설정 저장",
-    "en": "Save current preset"
-  },
-  "新增濾鏡": {
-    "zh-Hans": "添加滤镜",
-    "ja": "フィルターを追加",
-    "ko": "필터 추가",
-    "en": "Add filter"
-  },
-  "自訂{0}": {
-    "zh-Hans": "自定义{0}",
-    "ja": "カスタム{0}",
-    "ko": "사용자 지정 {0}",
-    "en": "Custom {0}"
-  },
   "預設 {0}": {
     "zh-Hans": "预设 {0}",
     "ja": "プリセット {0}",
@@ -5176,5 +5152,1073 @@
     "ja": "プリセットを保存できません。しばらくしてからお試しください。",
     "ko": "프리셋을 저장할 수 없어요. 잠시 후 다시 시도해 주세요.",
     "en": "Couldn't save the preset. Please try again later."
+  },
+  "向量圖層無法匯出": {
+    "zh-Hans": "向量图层无法汇出",
+    "ja": "ベクターレイヤーは書き出せません",
+    "ko": "벡터 레이어는 내보낼 수 없습니다",
+    "en": "Vector layers can't be exported"
+  },
+  "無法儲存圖片": {
+    "zh-Hans": "无法保存图片",
+    "ja": "画像を保存できませんでした",
+    "ko": "이미지를 저장할 수 없습니다",
+    "en": "Couldn't save image"
+  },
+  "正在解析RAW": {
+    "zh-Hans": "正在解析RAW",
+    "ja": "RAWを処理中",
+    "ko": "RAW 처리 중",
+    "en": "Processing RAW"
+  },
+  "水平線": {
+    "zh-Hans": "水平线",
+    "ja": "水平",
+    "ko": "수평",
+    "en": "Level"
+  },
+  "位置": {
+    "zh-Hans": "位置",
+    "ja": "位置情報",
+    "ko": "위치",
+    "en": "Location"
+  },
+  "保留原始圖片": {
+    "zh-Hans": "保留原始图片",
+    "ja": "オリジナルを保持",
+    "ko": "원본 유지",
+    "en": "Keep original"
+  },
+  "3 秒": {
+    "zh-Hans": "3 秒",
+    "ja": "3秒",
+    "ko": "3초",
+    "en": "3 sec"
+  },
+  "10 秒": {
+    "zh-Hans": "10 秒",
+    "ja": "10秒",
+    "ko": "10초",
+    "en": "10 sec"
+  },
+  "縮放模式": {
+    "zh-Hans": "缩放模式",
+    "ja": "ズームモード",
+    "ko": "줌 모드",
+    "en": "Zoom mode"
+  },
+  "全螢幕": {
+    "zh-Hans": "全萤幕",
+    "ja": "フルスクリーン",
+    "ko": "전체 화면",
+    "en": "Full screen"
+  },
+  "線框": {
+    "zh-Hans": "线框",
+    "ja": "ワイヤーフレーム",
+    "ko": "와이어프레임",
+    "en": "Wireframe"
+  },
+  "請到「設定」開啟 Abai 的定位權限": {
+    "zh-Hans": "请到「设置」开启 Abai 的定位权限",
+    "ja": "「設定」でAbaiの位置情報を許可してください",
+    "ko": "설정에서 Abai의 위치 접근을 허용하세요",
+    "en": "Allow Abai to access your location in Settings"
+  },
+  "日期戳記": {
+    "zh-Hans": "日期戳记",
+    "ja": "日付スタンプ",
+    "ko": "날짜 스탬프",
+    "en": "Date stamp"
+  },
+  "此裝置不支援所選的影片格式": {
+    "zh-Hans": "此装置不支援所选的视频格式",
+    "ja": "このデバイスは選択したビデオ形式に対応していません",
+    "ko": "이 기기는 선택한 동영상 형식을 지원하지 않습니다",
+    "en": "This device doesn't support the selected video format"
+  },
+  "影片編碼沒有產生資料": {
+    "zh-Hans": "视频编码没有产生资料",
+    "ja": "ビデオのエンコードでデータが生成されませんでした",
+    "ko": "동영상 인코딩 결과가 없습니다",
+    "en": "Video encoding produced no data"
+  },
+  "影片輸出失敗，請換一個畫質或稍後再試": {
+    "zh-Hans": "视频输出失败，请换一个画质或稍后再试",
+    "ja": "ビデオを書き出せませんでした。画質を変えるか、時間をおいて再試行してください",
+    "ko": "동영상을 내보내지 못했습니다. 화질을 바꾸거나 잠시 후 다시 시도하세요",
+    "en": "Video export failed. Try a different quality or try again later"
+  },
+  "圖片無法讀取": {
+    "zh-Hans": "图片无法读取",
+    "ja": "画像を読み込めません",
+    "ko": "이미지를 불러올 수 없습니다",
+    "en": "Couldn't load image"
+  },
+  "選 1～{0} 張照片": {
+    "zh-Hans": "选 1～{0} 张照片",
+    "ja": "写真を1〜{0}枚選択",
+    "ko": "사진 1~{0}장 선택",
+    "en": "Select 1–{0} photos"
+  },
+  "版面": {
+    "zh-Hans": "版面",
+    "ja": "レイアウト",
+    "ko": "레이아웃",
+    "en": "Layout"
+  },
+  "新增": {
+    "zh-Hans": "新增",
+    "ja": "追加",
+    "ko": "추가",
+    "en": "Add"
+  },
+  "擠壓": {
+    "zh-Hans": "挤压",
+    "ja": "圧縮",
+    "ko": "압축",
+    "en": "Squeeze"
+  },
+  "隨機排列": {
+    "zh-Hans": "随机排列",
+    "ja": "ランダム配置",
+    "ko": "무작위 배치",
+    "en": "Shuffle"
+  },
+  "隨機大小": {
+    "zh-Hans": "随机大小",
+    "ja": "ランダムサイズ",
+    "ko": "무작위 크기",
+    "en": "Random size"
+  },
+  "隨機音符": {
+    "zh-Hans": "随机音符",
+    "ja": "ランダム音符",
+    "ko": "무작위 음표",
+    "en": "Random notes"
+  },
+  "貼圖{0}": {
+    "zh-Hans": "贴图{0}",
+    "ja": "ステッカー{0}",
+    "ko": "스티커 {0}",
+    "en": "Sticker {0}"
+  },
+  "貼圖": {
+    "zh-Hans": "贴图",
+    "ja": "ステッカー",
+    "ko": "스티커",
+    "en": "Stickers"
+  },
+  "刪除這張參考圖？": {
+    "zh-Hans": "删除这张参考图？",
+    "ja": "この参照画像を削除しますか？",
+    "ko": "이 참조 이미지를 삭제할까요?",
+    "en": "Delete this reference image?"
+  },
+  "參考圖片（長按可刪除）": {
+    "zh-Hans": "参考图片（长按可删除）",
+    "ja": "参照画像（長押しで削除）",
+    "ko": "참조 이미지(길게 눌러 삭제)",
+    "en": "Reference images (long-press to delete)"
+  },
+  "畫面出了點問題": {
+    "zh-Hans": "画面出了点问题",
+    "ja": "問題が発生しました",
+    "ko": "문제가 발생했습니다",
+    "en": "Something went wrong"
+  },
+  "編輯中的內容已經自動保存": {
+    "zh-Hans": "编辑中的内容已经自动保存",
+    "ja": "編集中の内容は自動保存されました",
+    "ko": "편집 중인 내용이 자동 저장되었습니다",
+    "en": "Your work has been saved automatically"
+  },
+  "重新開啟後可以繼續編輯": {
+    "zh-Hans": "重新开启后可以继续编辑",
+    "ja": "再度開くと編集を続けられます",
+    "ko": "다시 열면 계속 편집할 수 있습니다",
+    "en": "Reopen to continue editing"
+  },
+  "重新開啟": {
+    "zh-Hans": "重新开启",
+    "ja": "再度開く",
+    "ko": "다시 열기",
+    "en": "Reopen"
+  },
+  "刪除這 {0} 張照片？": {
+    "zh-Hans": "删除这 {0} 张照片？",
+    "ja": "{0}枚の写真を削除しますか？",
+    "ko": "사진 {0}장을 삭제할까요?",
+    "en": "Delete these {0} photos?"
+  },
+  "刪除這張照片？": {
+    "zh-Hans": "删除这张照片？",
+    "ja": "この写真を削除しますか？",
+    "ko": "이 사진을 삭제할까요?",
+    "en": "Delete this photo?"
+  },
+  "取消選取": {
+    "zh-Hans": "取消选取",
+    "ja": "選択解除",
+    "ko": "선택 해제",
+    "en": "Deselect"
+  },
+  "選取照片": {
+    "zh-Hans": "选取照片",
+    "ja": "写真を選択",
+    "ko": "사진 선택",
+    "en": "Select photos"
+  },
+  "照片 {0}": {
+    "zh-Hans": "照片 {0}",
+    "ja": "写真{0}",
+    "ko": "사진 {0}",
+    "en": "Photo {0}"
+  },
+  "回相機": {
+    "zh-Hans": "回相机",
+    "ja": "カメラに戻る",
+    "ko": "카메라로 돌아가기",
+    "en": "Back to camera"
+  },
+  "分享": {
+    "zh-Hans": "分享",
+    "ja": "共有",
+    "ko": "공유",
+    "en": "Share"
+  },
+  "更換照片": {
+    "zh-Hans": "更换照片",
+    "ja": "写真を置き換え",
+    "ko": "사진 교체",
+    "en": "Replace photo"
+  },
+  "導入照片": {
+    "zh-Hans": "导入照片",
+    "ja": "写真を追加",
+    "ko": "사진 가져오기",
+    "en": "Import photos"
+  },
+  "移除": {
+    "zh-Hans": "移除",
+    "ja": "削除",
+    "ko": "제거",
+    "en": "Remove"
+  },
+  "第 {0} 格": {
+    "zh-Hans": "第 {0} 格",
+    "ja": "{0}番目の枠",
+    "ko": "{0}번째 칸",
+    "en": "Cell {0}"
+  },
+  "空心": {
+    "zh-Hans": "空心",
+    "ja": "袋文字",
+    "ko": "윤곽선",
+    "en": "Outline"
+  },
+  "下載": {
+    "zh-Hans": "下载",
+    "ja": "ダウンロード",
+    "ko": "다운로드",
+    "en": "Download"
+  },
+  "靠左": {
+    "zh-Hans": "靠左",
+    "ja": "左揃え",
+    "ko": "왼쪽 정렬",
+    "en": "Left"
+  },
+  "置中": {
+    "zh-Hans": "置中",
+    "ja": "中央揃え",
+    "ko": "가운데 정렬",
+    "en": "Center"
+  },
+  "靠右": {
+    "zh-Hans": "靠右",
+    "ja": "右揃え",
+    "ko": "오른쪽 정렬",
+    "en": "Right"
+  },
+  "直排靠上": {
+    "zh-Hans": "直排靠上",
+    "ja": "縦書き・上揃え",
+    "ko": "세로쓰기 위쪽",
+    "en": "Vertical top"
+  },
+  "直排置中": {
+    "zh-Hans": "直排置中",
+    "ja": "縦書き・中央揃え",
+    "ko": "세로쓰기 가운데",
+    "en": "Vertical center"
+  },
+  "直排靠下": {
+    "zh-Hans": "直排靠下",
+    "ja": "縦書き・下揃え",
+    "ko": "세로쓰기 아래쪽",
+    "en": "Vertical bottom"
+  },
+  "粗斜體": {
+    "zh-Hans": "粗斜体",
+    "ja": "太字斜体",
+    "ko": "굵은 기울임",
+    "en": "Bold italic"
+  },
+  "排列": {
+    "zh-Hans": "排列",
+    "ja": "配置",
+    "ko": "배치",
+    "en": "Arrange"
+  },
+  "字體僅供個人非商業用途使用": {
+    "zh-Hans": "字体仅供个人非商业用途使用",
+    "ja": "このフォントは個人的な非商用利用に限られます",
+    "ko": "이 글꼴은 개인 비상업적 용도로만 사용할 수 있습니다",
+    "en": "This font is for personal, non-commercial use only"
+  },
+  "底線": {
+    "zh-Hans": "底线",
+    "ja": "下線",
+    "ko": "밑줄",
+    "en": "Underline"
+  },
+  "無背景": {
+    "zh-Hans": "无背景",
+    "ja": "背景なし",
+    "ko": "배경 없음",
+    "en": "No background"
+  },
+  "行距": {
+    "zh-Hans": "行距",
+    "ja": "行間",
+    "ko": "줄 간격",
+    "en": "Line spacing"
+  },
+  "{0}顏色": {
+    "zh-Hans": "{0}颜色",
+    "ja": "{0}の色",
+    "ko": "{0} 색상",
+    "en": "{0} color"
+  },
+  "頁面": {
+    "zh-Hans": "页面",
+    "ja": "ページ",
+    "ko": "페이지",
+    "en": "Pages"
+  },
+  "背景": {
+    "zh-Hans": "背景",
+    "ja": "背景",
+    "ko": "배경",
+    "en": "Background"
+  },
+  "使用條款": {
+    "zh-Hans": "使用条款",
+    "ja": "利用規約",
+    "ko": "이용약관",
+    "en": "Terms of Use"
+  },
+  "隱私權政策": {
+    "zh-Hans": "隐私权政策",
+    "ja": "プライバシーポリシー",
+    "ko": "개인정보 처리방침",
+    "en": "Privacy Policy"
+  },
+  "問題反饋": {
+    "zh-Hans": "问题反馈",
+    "ja": "フィードバック",
+    "ko": "피드백",
+    "en": "Feedback"
+  },
+  "2026 年 11 月": {
+    "zh-Hans": "2026 年 11 月",
+    "ja": "2026年11月",
+    "ko": "2026년 11월",
+    "en": "November 2026"
+  },
+  "一、服務說明": {
+    "zh-Hans": "一、服务说明",
+    "ja": "1. サービスについて",
+    "ko": "1. 서비스 안내",
+    "en": "1. The Service"
+  },
+  "Abai 是獨立開發的影像編輯 App，提供照片與影片的編輯、拼圖、相機及特效等功能。使用 Abai 即表示您同意本條款。功能將隨版本持續更新與調整。": {
+    "zh-Hans": "Abai 是独立开发的影像编辑 App，提供照片与视频的编辑、拼图、相机及特效等功能。使用 Abai 即表示您同意本条款。功能将随版本持续更新与调整。",
+    "ja": "Abaiは個人で開発された写真・動画編集アプリで、編集、コラージュ、カメラ、エフェクトなどの機能を提供します。Abaiを利用することで、本規約に同意したものとみなされます。機能はバージョンごとに更新・調整されます。",
+    "ko": "Abai는 독립적으로 개발된 사진·동영상 편집 앱으로 편집, 콜라주, 카메라, 효과 등의 기능을 제공합니다. Abai를 사용하면 본 약관에 동의한 것으로 간주됩니다. 기능은 버전에 따라 계속 업데이트·조정될 수 있습니다.",
+    "en": "Abai is an independently developed photo and video editing app offering editing, collage, camera, effects, and more. By using Abai, you agree to these Terms. Features may be updated and adjusted with each version."
+  },
+  "二、您的內容": {
+    "zh-Hans": "二、您的内容",
+    "ja": "2. お客様のコンテンツ",
+    "ko": "2. 사용자 콘텐츠",
+    "en": "2. Your Content"
+  },
+  "您匯入、拍攝及製作的照片、影片與作品，權利均歸屬於您或原權利人，Abai 不主張任何權利。": {
+    "zh-Hans": "您导入、拍摄及制作的照片、视频与作品，权利均归属于您或原权利人，Abai 不主张任何权利。",
+    "ja": "お客様が読み込み、撮影、制作した写真・動画・作品の権利は、すべてお客様または元の権利者に帰属し、Abaiは一切の権利を主張しません。",
+    "ko": "사용자가 가져오거나 촬영·제작한 사진, 동영상, 작품의 권리는 모두 사용자 또는 원저작권자에게 있으며, Abai는 어떠한 권리도 주장하지 않습니다.",
+    "en": "All rights to the photos, videos, and works you import, capture, or create belong to you or the original rights holders. Abai claims no rights to them."
+  },
+  "三、展示素材": {
+    "zh-Hans": "三、展示素材",
+    "ja": "3. サンプル素材",
+    "ko": "3. 예시 이미지",
+    "en": "3. Sample Images"
+  },
+  "App 內用於展示模板效果的人物照片，均已取得權利人授權，僅供展示，恕不提供下載或另作他用。": {
+    "zh-Hans": "App 内用于展示模板效果的人物照片，均已取得权利人授权，仅供展示，恕不提供下载或另作他用。",
+    "ja": "テンプレートの見本として使用している人物写真は、権利者の許諾を得たもので、表示目的に限ります。ダウンロードやその他の目的での利用はできません。",
+    "ko": "템플릿 예시에 사용된 인물 사진은 권리자의 허락을 받은 것으로 예시용으로만 제공되며, 다운로드하거나 다른 용도로 사용할 수 없습니다.",
+    "en": "Portrait photos used in the app to demonstrate templates are used with the rights holders' permission. They are for demonstration only and may not be downloaded or used for other purposes."
+  },
+  "四、帳號": {
+    "zh-Hans": "四、帐号",
+    "ja": "4. アカウント",
+    "ko": "4. 계정",
+    "en": "4. Account"
+  },
+  "登入為選用功能，未登入亦可使用全部編輯功能。請妥善保管帳號資訊；可隨時於 App 內刪除帳號。": {
+    "zh-Hans": "登录为选用功能，未登录亦可使用全部编辑功能。请妥善保管帐号资讯；可随时于 App 内删除帐号。",
+    "ja": "ログインは任意で、ログインしなくてもすべての編集機能を利用できます。アカウント情報は適切に管理してください。アカウントはアプリ内でいつでも削除できます。",
+    "ko": "로그인은 선택 사항이며, 로그인하지 않아도 모든 편집 기능을 사용할 수 있습니다. 계정 정보를 안전하게 관리하세요. 계정은 앱에서 언제든지 삭제할 수 있습니다.",
+    "en": "Signing in is optional; all editing features are available without an account. Please keep your account information secure. You can delete your account in the app at any time."
+  },
+  "五、使用規範": {
+    "zh-Hans": "五、使用规范",
+    "ja": "5. 利用上のルール",
+    "ko": "5. 이용 규칙",
+    "en": "5. Acceptable Use"
+  },
+  "1.請以合法、正當的方式使用 Abai。透過本 App 製作或分享的內容，不得侵害他人著作權、肖像權、隱私權或其他權益。\n\n2.不得將本 App 用於任何違法用途，亦不得利用本 App 製作或散布違法、不實、騷擾、歧視或其他違反公序良俗的內容。\n\n3.嚴禁對本 App 進行破解、反向工程、竄改或以任何方式干擾其正常運作；如有違反，Abai 保留依法追究其責任之權利。": {
+    "zh-Hans": "1.请以合法、正当的方式使用 Abai。透过本 App 制作或分享的内容，不得侵害他人著作权、肖像权、隐私权或其他权益。\n\n2.不得将本 App 用于任何违法用途，亦不得利用本 App 制作或散布违法、不实、骚扰、歧视或其他违反公序良俗的内容。\n\n3.严禁对本 App 进行破解、反向工程、窜改或以任何方式干扰其正常运作；如有违反，Abai 保留依法追究其责任之权利。",
+    "ja": "1. Abaiは合法かつ適切な方法でご利用ください。本アプリで制作・共有するコンテンツは、他者の著作権、肖像権、プライバシー権その他の権利を侵害してはなりません。\n\n2. 本アプリを違法な目的に使用すること、また違法、虚偽、嫌がらせ、差別その他公序良俗に反するコンテンツの制作・配布に使用することを禁じます。\n\n3. 本アプリのクラック、リバースエンジニアリング、改ざん、その他正常な動作を妨げる行為を固く禁じます。違反があった場合、Abaiは法的措置をとる権利を留保します。",
+    "ko": "1. Abai를 합법적이고 올바른 방법으로 사용하세요. 이 앱으로 제작하거나 공유하는 콘텐츠는 타인의 저작권, 초상권, 개인정보 또는 기타 권리를 침해해서는 안 됩니다.\n\n2. 이 앱을 불법적인 목적으로 사용하거나, 불법·허위·괴롭힘·차별 또는 기타 공서양속에 어긋나는 콘텐츠를 제작·배포하는 데 사용해서는 안 됩니다.\n\n3. 이 앱을 크랙, 리버스 엔지니어링, 변조하거나 정상적인 작동을 방해하는 행위를 엄격히 금지합니다. 위반 시 Abai는 법적 책임을 물을 권리를 보유합니다.",
+    "en": "1. Please use Abai lawfully and appropriately. Content created or shared with this app must not infringe the copyright, portrait rights, privacy, or other rights of others.\n\n2. Do not use this app for any unlawful purpose, or to create or distribute content that is illegal, false, harassing, discriminatory, or otherwise contrary to public order and morals.\n\n3. Cracking, reverse engineering, tampering with, or otherwise interfering with the normal operation of this app is strictly prohibited. Abai reserves the right to pursue legal action for any violation."
+  },
+  "六、問題回報": {
+    "zh-Hans": "六、问题回报",
+    "ja": "6. 問題の報告",
+    "ko": "6. 문제 신고",
+    "en": "6. Reporting Issues"
+  },
+  "Abai 會持續更新與改善功能。使用上如遇任何問題，歡迎透過「問題反饋」與我們聯繫，將儘速處理。": {
+    "zh-Hans": "Abai 会持续更新与改善功能。使用上如遇任何问题，欢迎透过「问题反馈」与我们联系，将尽速处理。",
+    "ja": "Abaiは継続的に機能を更新・改善しています。ご利用中に問題があれば、「フィードバック」からご連絡ください。できるだけ早く対応します。",
+    "ko": "Abai는 기능을 지속적으로 업데이트하고 개선합니다. 사용 중 문제가 있으면 '피드백'으로 연락해 주세요. 최대한 빨리 처리하겠습니다.",
+    "en": "Abai is continually updated and improved. If you run into any problems, please contact us via \"Feedback\" and we'll address it as soon as possible."
+  },
+  "七、條款修訂": {
+    "zh-Hans": "七、条款修订",
+    "ja": "7. 規約の変更",
+    "ko": "7. 약관 변경",
+    "en": "7. Changes to These Terms"
+  },
+  "本條款如有修訂，將於 App 內公告，修訂後繼續使用即視為同意。本條款以中華民國法律為準據法。": {
+    "zh-Hans": "本条款如有修订，将于 App 内公告，修订后继续使用即视为同意。本条款以中华民国法律为准据法。",
+    "ja": "本規約を変更する場合はアプリ内でお知らせし、変更後も利用を続けた場合は同意したものとみなします。本規約は中華民国（台湾）法を準拠法とします。",
+    "ko": "약관이 변경되면 앱 내에 공지하며, 변경 후 계속 사용하면 동의한 것으로 간주합니다. 본 약관은 중화민국(대만) 법률을 준거법으로 합니다.",
+    "en": "Any changes to these Terms will be announced in the app. Continued use after changes constitutes acceptance. These Terms are governed by the laws of the Republic of China (Taiwan)."
+  },
+  "八、聯絡我們": {
+    "zh-Hans": "八、联系我们",
+    "ja": "8. お問い合わせ",
+    "ko": "8. 문의하기",
+    "en": "8. Contact Us"
+  },
+  "如有任何疑問或建議，請透過「問題反饋」聯繫：\n{0}": {
+    "zh-Hans": "如有任何疑问或建议，请透过「问题反馈」联系：\n{0}",
+    "ja": "ご質問やご提案は「フィードバック」からご連絡ください：\n{0}",
+    "ko": "문의나 제안은 '피드백'으로 연락해 주세요:\n{0}",
+    "en": "For any questions or suggestions, please contact us via \"Feedback\":\n{0}"
+  },
+  "一、照片與影片": {
+    "zh-Hans": "一、照片与视频",
+    "ja": "1. 写真と動画",
+    "ko": "1. 사진 및 동영상",
+    "en": "1. Photos and Videos"
+  },
+  "Abai 的所有編輯皆於您的裝置上完成，草稿亦僅儲存於本機。Abai 未設置自有伺服器，不會上傳您的照片或影片。": {
+    "zh-Hans": "Abai 的所有编辑皆于您的装置上完成，草稿亦仅保存于本机。Abai 未设置自有伺服器，不会上传您的照片或视频。",
+    "ja": "Abaiの編集はすべてお使いのデバイス上で行われ、下書きも端末内にのみ保存されます。Abaiは独自のサーバーを持たず、写真や動画をアップロードすることはありません。",
+    "ko": "Abai의 모든 편집은 기기에서 이루어지며 임시 저장본도 기기에만 저장됩니다. Abai는 자체 서버가 없으며 사진이나 동영상을 업로드하지 않습니다.",
+    "en": "All editing in Abai happens on your device, and drafts are stored only locally. Abai has no servers of its own and never uploads your photos or videos."
+  },
+  "二、裝置權限": {
+    "zh-Hans": "二、装置权限",
+    "ja": "2. デバイスの権限",
+    "ko": "2. 기기 권한",
+    "en": "2. Device Permissions"
+  },
+  "相機權限僅於拍攝時使用；照片權限僅於匯入照片或儲存作品時使用。您可隨時於系統設定中調整權限。": {
+    "zh-Hans": "相机权限仅于拍摄时使用；照片权限仅于导入照片或保存作品时使用。您可随时于系统设置中调整权限。",
+    "ja": "カメラへのアクセスは撮影時のみ、写真へのアクセスは写真の読み込みや作品の保存時のみ使用します。権限はいつでも「設定」で変更できます。",
+    "ko": "카메라 권한은 촬영할 때만, 사진 권한은 사진을 가져오거나 작품을 저장할 때만 사용합니다. 권한은 언제든지 설정에서 변경할 수 있습니다.",
+    "en": "Camera access is used only when taking photos; photo library access is used only when importing photos or saving your work. You can change permissions at any time in Settings."
+  },
+  "三、帳號資料": {
+    "zh-Hans": "三、帐号资料",
+    "ja": "3. アカウント情報",
+    "ko": "3. 계정 정보",
+    "en": "3. Account Data"
+  },
+  "登入為選用功能。登入後，帳號資料由 Supabase 保存，僅用於辨識帳號，不包含任何照片或影片。使用 Google 或 Apple 登入時，另適用其隱私權政策。": {
+    "zh-Hans": "登录为选用功能。登录后，帐号资料由 Supabase 保存，仅用于辨识帐号，不包含任何照片或视频。使用 Google 或 Apple 登录时，另适用其隐私权政策。",
+    "ja": "ログインは任意です。ログイン後、アカウント情報はSupabaseに保存され、アカウントの識別にのみ使用されます。写真や動画は含まれません。GoogleまたはAppleでログインする場合は、各社のプライバシーポリシーも適用されます。",
+    "ko": "로그인은 선택 사항입니다. 로그인하면 계정 정보는 Supabase에 저장되며 계정 식별에만 사용되고 사진이나 동영상은 포함되지 않습니다. Google 또는 Apple로 로그인하는 경우 해당 회사의 개인정보 처리방침도 적용됩니다.",
+    "en": "Signing in is optional. Once signed in, your account data is stored by Supabase and used only to identify your account; it contains no photos or videos. Signing in with Google or Apple is also subject to their privacy policies."
+  },
+  "四、資料刪除": {
+    "zh-Hans": "四、资料删除",
+    "ja": "4. データの削除",
+    "ko": "4. 데이터 삭제",
+    "en": "4. Data Deletion"
+  },
+  "您可於 App 內刪除帳號，帳號資料將一併刪除。裝置上的草稿可由您隨時自行刪除。": {
+    "zh-Hans": "您可于 App 内删除帐号，帐号资料将一并删除。装置上的草稿可由您随时自行删除。",
+    "ja": "アカウントはアプリ内で削除でき、アカウント情報も同時に削除されます。端末内の下書きはいつでもご自身で削除できます。",
+    "ko": "앱에서 계정을 삭제할 수 있으며 계정 정보도 함께 삭제됩니다. 기기의 임시 저장본은 언제든지 직접 삭제할 수 있습니다.",
+    "en": "You can delete your account in the app, and your account data will be deleted with it. You can delete drafts on your device at any time."
+  },
+  "五、政策修訂": {
+    "zh-Hans": "五、政策修订",
+    "ja": "5. ポリシーの変更",
+    "ko": "5. 방침 변경",
+    "en": "5. Policy Changes"
+  },
+  "本政策如有修訂，將於 App 內公告。": {
+    "zh-Hans": "本政策如有修订，将于 App 内公告。",
+    "ja": "本ポリシーを変更する場合は、アプリ内でお知らせします。",
+    "ko": "본 방침이 변경되면 앱 내에 공지합니다.",
+    "en": "Any changes to this policy will be announced in the app."
+  },
+  "六、聯絡我們": {
+    "zh-Hans": "六、联系我们",
+    "ja": "6. お問い合わせ",
+    "ko": "6. 문의하기",
+    "en": "6. Contact Us"
+  },
+  "如對隱私權有任何疑問，請透過「問題反饋」聯繫：\n{0}": {
+    "zh-Hans": "如对隐私权有任何疑问，请透过「问题反馈」联系：\n{0}",
+    "ja": "プライバシーに関するご質問は「フィードバック」からご連絡ください：\n{0}",
+    "ko": "개인정보 관련 문의는 '피드백'으로 연락해 주세요:\n{0}",
+    "en": "For any privacy questions, please contact us via \"Feedback\":\n{0}"
+  },
+  "最後更新：": {
+    "zh-Hans": "最后更新：",
+    "ja": "最終更新：",
+    "ko": "최종 업데이트: ",
+    "en": "Last updated: "
+  },
+  "ABAI 問題反饋": {
+    "zh-Hans": "ABAI 问题反馈",
+    "ja": "ABAI フィードバック",
+    "ko": "ABAI 피드백",
+    "en": "ABAI Feedback"
+  },
+  "複製穩定性紀錄": {
+    "zh-Hans": "复制稳定性纪录",
+    "ja": "安定性ログをコピー",
+    "ko": "안정성 로그 복사",
+    "en": "Copy stability log"
+  },
+  "最後更新：{0}": {
+    "zh-Hans": "最后更新：{0}",
+    "ja": "最終更新：{0}",
+    "ko": "최종 업데이트: {0}",
+    "en": "Last updated: {0}"
+  },
+  "主體": {
+    "zh-Hans": "主体",
+    "ja": "被写体",
+    "ko": "피사체",
+    "en": "Subject"
+  },
+  "人物": {
+    "zh-Hans": "人物",
+    "ja": "人物",
+    "ko": "인물",
+    "en": "People"
+  },
+  "照片還沒準備好": {
+    "zh-Hans": "照片还没准备好",
+    "ja": "写真の準備ができていません",
+    "ko": "사진이 아직 준비되지 않았습니다",
+    "en": "Photo isn't ready yet"
+  },
+  "這張照片裡沒有找到人物": {
+    "zh-Hans": "这张照片里没有找到人物",
+    "ja": "この写真に人物が見つかりません",
+    "ko": "이 사진에서 인물을 찾지 못했습니다",
+    "en": "No people found in this photo"
+  },
+  "自動選取主體需要 iOS 17 以上": {
+    "zh-Hans": "自动选取主体需要 iOS 17 以上",
+    "ja": "被写体の自動選択にはiOS 17以降が必要です",
+    "ko": "피사체 자동 선택은 iOS 17 이상이 필요합니다",
+    "en": "Automatic subject selection requires iOS 17 or later"
+  },
+  "這張照片裡沒有找到明顯的主體": {
+    "zh-Hans": "这张照片里没有找到明显的主体",
+    "ja": "この写真にはっきりした被写体が見つかりません",
+    "ko": "이 사진에서 뚜렷한 피사체를 찾지 못했습니다",
+    "en": "No clear subject found in this photo"
+  },
+  "一次最多可以匯入 9 個濾鏡檔": {
+    "zh-Hans": "一次最多可以导入 9 个滤镜档",
+    "ja": "一度に読み込めるフィルターファイルは9個までです",
+    "ko": "필터 파일은 한 번에 최대 9개까지 가져올 수 있습니다",
+    "en": "You can import up to 9 filter files at a time"
+  },
+  "無法匯入濾鏡": {
+    "zh-Hans": "无法导入滤镜",
+    "ja": "フィルターを読み込めません",
+    "ko": "필터를 가져올 수 없습니다",
+    "en": "Couldn't import filter"
+  },
+  "有 {0} 個濾鏡檔無法匯入：\n{1}": {
+    "zh-Hans": "有 {0} 个滤镜档无法导入：\n{1}",
+    "ja": "{0}個のフィルターファイルを読み込めませんでした：\n{1}",
+    "ko": "필터 파일 {0}개를 가져오지 못했습니다:\n{1}",
+    "en": "{0} filter files couldn't be imported:\n{1}"
+  },
+  "要刪除這個自訂濾鏡嗎？": {
+    "zh-Hans": "要删除这个自订滤镜吗？",
+    "ja": "このカスタムフィルターを削除しますか？",
+    "ko": "이 사용자 필터를 삭제할까요?",
+    "en": "Delete this custom filter?"
+  },
+  "刪除濾鏡失敗，請再試一次": {
+    "zh-Hans": "删除滤镜失败，请再试一次",
+    "ja": "フィルターを削除できませんでした。もう一度お試しください",
+    "ko": "필터를 삭제하지 못했습니다. 다시 시도하세요",
+    "en": "Couldn't delete filter. Please try again"
+  },
+  "無法開啟檔案": {
+    "zh-Hans": "无法开启档案",
+    "ja": "ファイルを開けません",
+    "ko": "파일을 열 수 없습니다",
+    "en": "Couldn't open file"
+  },
+  "原圖還沒準備好": {
+    "zh-Hans": "原图还没准备好",
+    "ja": "元画像の準備ができていません",
+    "ko": "원본이 아직 준비되지 않았습니다",
+    "en": "Original isn't ready yet"
+  },
+  "應用全部": {
+    "zh-Hans": "应用全部",
+    "ja": "すべてに適用",
+    "ko": "모두 적용",
+    "en": "Apply to all"
+  },
+  "草稿還原中": {
+    "zh-Hans": "草稿还原中",
+    "ja": "下書きを復元中",
+    "ko": "임시 저장본 복원 중",
+    "en": "Restoring draft"
+  },
+  "批量編輯": {
+    "zh-Hans": "批量编辑",
+    "ja": "一括編集",
+    "ko": "일괄 편집",
+    "en": "Batch edit"
+  },
+  "導入方式": {
+    "zh-Hans": "导入方式",
+    "ja": "読み込み方法",
+    "ko": "가져오기 방식",
+    "en": "Import method"
+  },
+  "選 {0}～{1} 張照片": {
+    "zh-Hans": "选 {0}～{1} 张照片",
+    "ja": "写真を{0}〜{1}枚選択",
+    "ko": "사진 {0}~{1}장 선택",
+    "en": "Select {0}–{1} photos"
+  },
+  "選 {0}～{1} 張照片{2}": {
+    "zh-Hans": "选 {0}～{1} 张照片{2}",
+    "ja": "写真を{0}〜{1}枚選択{2}",
+    "ko": "사진 {0}~{1}장 선택{2}",
+    "en": "Select {0}–{1} photos{2}"
+  },
+  "（RAW 最多 {0} 張）": {
+    "zh-Hans": "（RAW 最多 {0} 张）",
+    "ja": "（RAWは{0}枚まで）",
+    "ko": "(RAW 최대 {0}장)",
+    "en": " (up to {0} RAW)"
+  },
+  "下一步": {
+    "zh-Hans": "下一步",
+    "ja": "次へ",
+    "ko": "다음",
+    "en": "Next"
+  },
+  "拿掉這張": {
+    "zh-Hans": "拿掉这张",
+    "ja": "これを外す",
+    "ko": "이 사진 빼기",
+    "en": "Remove this one"
+  },
+  "要刪除這張模板照片嗎？": {
+    "zh-Hans": "要删除这张模板照片吗？",
+    "ja": "このテンプレート写真を削除しますか？",
+    "ko": "이 템플릿 사진을 삭제할까요?",
+    "en": "Delete this template photo?"
+  },
+  "去背圖片只能在創意拼圖的「匯入圖片」和跨頁拼圖使用": {
+    "zh-Hans": "去背图片只能在创意拼图的「导入图片」和跨页拼图使用",
+    "ja": "切り抜き画像は、フリーの「画像を追加」と連続コラージュでのみ使用できます",
+    "ko": "배경 제거 이미지는 콜라주의 '이미지 가져오기'와 스프레드에서만 사용할 수 있습니다",
+    "en": "Cutout images can only be used with \"Import image\" in Collage and in Spread"
+  },
+  "此裝置暫時無法啟用藝術預覽，請重新開啟。": {
+    "zh-Hans": "此装置暂时无法启用艺术预览，请重新开启。",
+    "ja": "このデバイスでは現在アートプレビューを有効にできません。アプリを再度開いてください。",
+    "ko": "이 기기에서 지금은 아트 미리보기를 사용할 수 없습니다. 앱을 다시 열어 주세요.",
+    "en": "Art preview can't be enabled on this device right now. Please reopen the app."
+  },
+  "藝術預覽初始化失敗": {
+    "zh-Hans": "艺术预览初始化失败",
+    "ja": "アートプレビューを開始できませんでした",
+    "ko": "아트 미리보기를 시작하지 못했습니다",
+    "en": "Art preview failed to start"
+  },
+  "照片超過此裝置的 GPU 尺寸上限，請使用較小的照片。": {
+    "zh-Hans": "照片超过此装置的 GPU 尺寸上限，请使用较小的照片。",
+    "ja": "写真がこのデバイスのGPUサイズ上限を超えています。小さい写真をお使いください。",
+    "ko": "사진이 이 기기의 GPU 크기 한도를 초과합니다. 더 작은 사진을 사용하세요.",
+    "en": "This photo exceeds the device's GPU size limit. Please use a smaller photo."
+  },
+  "遮罩需要 WebGL": {
+    "zh-Hans": "遮罩需要 WebGL",
+    "ja": "マスクにはWebGLが必要です",
+    "ko": "마스크에는 WebGL이 필요합니다",
+    "en": "Masks require WebGL"
+  },
+  "含 RAW 照片時，一次最多 {0} 張": {
+    "zh-Hans": "含 RAW 照片时，一次最多 {0} 张",
+    "ja": "RAW写真を含む場合、一度に{0}枚までです",
+    "ko": "RAW 사진이 포함되면 한 번에 최대 {0}장입니다",
+    "en": "With RAW photos, up to {0} at a time"
+  },
+  "無法讀取 {0}": {
+    "zh-Hans": "无法读取 {0}",
+    "ja": "{0}を読み込めません",
+    "ko": "{0}을(를) 읽을 수 없습니다",
+    "en": "Couldn't read {0}"
+  },
+  "目前只支援 3D .cube 濾鏡": {
+    "zh-Hans": "目前只支援 3D .cube 滤镜",
+    "ja": "3D .cubeフィルターのみ対応しています",
+    "ko": "3D .cube 필터만 지원합니다",
+    "en": "Only 3D .cube filters are supported"
+  },
+  "濾鏡資料格式不完整": {
+    "zh-Hans": "滤镜资料格式不完整",
+    "ja": "フィルターのデータが不完全です",
+    "ko": "필터 데이터가 불완전합니다",
+    "en": "Filter data is incomplete"
+  },
+  "濾鏡包含無效色彩數值": {
+    "zh-Hans": "滤镜包含无效色彩数值",
+    "ja": "フィルターに無効な色の値が含まれています",
+    "ko": "필터에 잘못된 색상 값이 있습니다",
+    "en": "Filter contains invalid color values"
+  },
+  "請選擇 2～64 階的完整 3D .cube 濾鏡": {
+    "zh-Hans": "请选择 2～64 阶的完整 3D .cube 滤镜",
+    "ja": "2〜64段階の完全な3D .cubeフィルターを選択してください",
+    "ko": "2~64단계의 완전한 3D .cube 필터를 선택하세요",
+    "en": "Please choose a complete 3D .cube filter with 2–64 levels"
+  },
+  "濾鏡的輸入範圍無效": {
+    "zh-Hans": "滤镜的输入范围无效",
+    "ja": "フィルターの入力範囲が無効です",
+    "ko": "필터 입력 범위가 올바르지 않습니다",
+    "en": "Filter input range is invalid"
+  },
+  "無法讀取濾鏡圖片": {
+    "zh-Hans": "无法读取滤镜图片",
+    "ja": "フィルター画像を読み込めません",
+    "ko": "필터 이미지를 읽을 수 없습니다",
+    "en": "Couldn't read filter image"
+  },
+  "濾鏡圖片需要是 8×8 方塊排列的正方形 LUT": {
+    "zh-Hans": "滤镜图片需要是 8×8 方块排列的正方形 LUT",
+    "ja": "フィルター画像は8×8に並んだ正方形のLUTである必要があります",
+    "ko": "필터 이미지는 8×8 격자로 배열된 정사각형 LUT여야 합니다",
+    "en": "Filter image must be a square LUT arranged in an 8×8 grid"
+  },
+  "濾鏡檔超過 32 MB": {
+    "zh-Hans": "滤镜档超过 32 MB",
+    "ja": "フィルターファイルが32MBを超えています",
+    "ko": "필터 파일이 32MB를 초과합니다",
+    "en": "Filter file is larger than 32 MB"
+  },
+  "請選擇 .cube、PNG 或 WebP LUT 檔案": {
+    "zh-Hans": "请选择 .cube、PNG 或 WebP LUT 档案",
+    "ja": ".cube、PNG、WebPのLUTファイルを選択してください",
+    "ko": ".cube, PNG 또는 WebP LUT 파일을 선택하세요",
+    "en": "Please choose a .cube, PNG, or WebP LUT file"
+  },
+  "無法儲存濾鏡，請檢查手機可用空間": {
+    "zh-Hans": "无法保存滤镜，请检查手机可用空间",
+    "ja": "フィルターを保存できません。iPhoneの空き容量を確認してください",
+    "ko": "필터를 저장할 수 없습니다. 사용 가능한 저장 공간을 확인하세요",
+    "en": "Couldn't save filter. Please check your available storage"
+  },
+  "點亮": {
+    "zh-Hans": "点亮",
+    "ja": "点灯",
+    "ko": "점등",
+    "en": "Light up"
+  },
+  "綻放": {
+    "zh-Hans": "绽放",
+    "ja": "開花",
+    "ko": "개화",
+    "en": "Bloom"
+  },
+  "聚合": {
+    "zh-Hans": "聚合",
+    "ja": "集合",
+    "ko": "모이기",
+    "en": "Gather"
+  },
+  "掃描": {
+    "zh-Hans": "扫描",
+    "ja": "スキャン",
+    "ko": "스캔",
+    "en": "Sweep"
+  },
+  "下墜": {
+    "zh-Hans": "下坠",
+    "ja": "落下",
+    "ko": "낙하",
+    "en": "Drop"
+  },
+  "螺旋": {
+    "zh-Hans": "螺旋",
+    "ja": "らせん",
+    "ko": "나선",
+    "en": "Spiral"
+  },
+  "漣漪": {
+    "zh-Hans": "涟漪",
+    "ja": "波紋",
+    "ko": "물결",
+    "en": "Ripple"
+  },
+  "浮游": {
+    "zh-Hans": "浮游",
+    "ja": "浮遊",
+    "ko": "떠다니기",
+    "en": "Drift"
+  },
+  "接力": {
+    "zh-Hans": "接力",
+    "ja": "リレー",
+    "ko": "릴레이",
+    "en": "Relay"
+  },
+  "擺盪": {
+    "zh-Hans": "摆荡",
+    "ja": "ゆらゆら",
+    "ko": "흔들림",
+    "en": "Swing"
+  },
+  "律動": {
+    "zh-Hans": "律动",
+    "ja": "リズム",
+    "ko": "리듬",
+    "en": "Pulse"
+  },
+  "螢火": {
+    "zh-Hans": "萤火",
+    "ja": "ホタル",
+    "ko": "반딧불",
+    "en": "Firefly"
+  },
+  "影片影格無法讀取": {
+    "zh-Hans": "视频影格无法读取",
+    "ja": "ビデオのフレームを読み込めません",
+    "ko": "동영상 프레임을 읽을 수 없습니다",
+    "en": "Couldn't read video frame"
+  },
+  "霧白邊框（上下）": {
+    "zh-Hans": "雾白边框（上下）",
+    "ja": "霧のフレーム（上下）",
+    "ko": "안개 테두리(위아래)",
+    "en": "Misty border (top & bottom)"
+  },
+  "散落圖形（上下）": {
+    "zh-Hans": "散落图形（上下）",
+    "ja": "散らばる図形（上下）",
+    "ko": "흩어진 도형(위아래)",
+    "en": "Scattered shapes (top & bottom)"
+  },
+  "Polaroid 經典": {
+    "zh-Hans": "Polaroid 经典",
+    "ja": "ポラロイド・クラシック",
+    "ko": "폴라로이드 클래식",
+    "en": "Polaroid classic"
+  },
+  "迷你方形": {
+    "zh-Hans": "迷你方形",
+    "ja": "ミニスクエア",
+    "ko": "미니 정사각형",
+    "en": "Mini square"
+  },
+  "名片尺寸": {
+    "zh-Hans": "名片尺寸",
+    "ja": "名刺サイズ",
+    "ko": "명함 크기",
+    "en": "Business card"
+  },
+  "寬幅": {
+    "zh-Hans": "宽幅",
+    "ja": "ワイド",
+    "ko": "와이드",
+    "en": "Wide"
+  },
+  "拍貼機": {
+    "zh-Hans": "拍贴机",
+    "ja": "プリクラ",
+    "ko": "포토부스",
+    "en": "Photo booth"
+  },
+  "2×6 吋四格": {
+    "zh-Hans": "2×6 吋四格",
+    "ja": "2×6インチ4コマ",
+    "ko": "2×6인치 네 컷",
+    "en": "2×6 in four-frame"
+  },
+  "HEIC 編碼逾時": {
+    "zh-Hans": "HEIC 编码逾时",
+    "ja": "HEICのエンコードがタイムアウトしました",
+    "ko": "HEIC 인코딩 시간이 초과되었습니다",
+    "en": "HEIC encoding timed out"
+  },
+  "HEIC 編碼失敗（檔案太大）": {
+    "zh-Hans": "HEIC 编码失败（档案太大）",
+    "ja": "HEICのエンコードに失敗しました（ファイルが大きすぎます）",
+    "ko": "HEIC 인코딩 실패(파일이 너무 큼)",
+    "en": "HEIC encoding failed (file too large)"
+  },
+  "RAW 解析逾時": {
+    "zh-Hans": "RAW 解析逾时",
+    "ja": "RAWの処理がタイムアウトしました",
+    "ko": "RAW 처리 시간이 초과되었습니다",
+    "en": "RAW processing timed out"
+  },
+  "無法解析此圖片格式，抱歉！核心模組不支援該特殊編碼或檔案已損毀。\n": {
+    "zh-Hans": "无法解析此图片格式，抱歉！核心模组不支援该特殊编码或档案已损毁。\n",
+    "ja": "この画像形式は読み込めません。対応していないエンコードか、ファイルが破損しています。\n",
+    "ko": "이 이미지 형식은 읽을 수 없습니다. 지원하지 않는 인코딩이거나 파일이 손상되었습니다.\n",
+    "en": "Sorry, this image format can't be read. It uses an unsupported encoding or the file is damaged.\n"
+  },
+  "低保真色階圖載入失敗": {
+    "zh-Hans": "低保真色阶图载入失败",
+    "ja": "ローファイのトーンマップを読み込めません",
+    "ko": "로파이 톤 맵을 불러오지 못했습니다",
+    "en": "Couldn't load lo-fi tone map"
+  },
+  "檔案": {
+    "zh-Hans": "档案",
+    "ja": "ファイル",
+    "ko": "파일",
+    "en": "File"
+  },
+  "照片讀不進來": {
+    "zh-Hans": "照片读不进来",
+    "ja": "写真を読み込めません",
+    "ko": "사진을 불러올 수 없습니다",
+    "en": "Couldn't load photo"
+  },
+  "花式排列": {
+    "zh-Hans": "花式排列",
+    "ja": "デコ配置",
+    "ko": "꾸밈 배치",
+    "en": "Fancy layout"
+  },
+  "樂譜": {
+    "zh-Hans": "乐谱",
+    "ja": "楽譜",
+    "ko": "악보",
+    "en": "Sheet music"
+  },
+  "對話框": {
+    "zh-Hans": "对话框",
+    "ja": "吹き出し",
+    "ko": "말풍선",
+    "en": "Speech bubble"
+  },
+  "無法載入無縫拼圖相片": {
+    "zh-Hans": "无法载入无缝拼图相片",
+    "ja": "シームレスコラージュの写真を読み込めません",
+    "ko": "심리스 콜라주 사진을 불러올 수 없습니다",
+    "en": "Couldn't load seamless collage photos"
+  },
+  "無縫拼圖 GPU 無法啟動": {
+    "zh-Hans": "无缝拼图 GPU 无法启动",
+    "ja": "シームレスコラージュでGPUを起動できません",
+    "ko": "심리스 콜라주에서 GPU를 시작할 수 없습니다",
+    "en": "Seamless collage couldn't start the GPU"
+  },
+  "佈局相片數超過 GPU 上限": {
+    "zh-Hans": "布局相片数超过 GPU 上限",
+    "ja": "レイアウトの写真数がGPUの上限を超えています",
+    "ko": "레이아웃의 사진 수가 GPU 한도를 초과합니다",
+    "en": "Too many photos in this layout for the GPU"
+  },
+  "搖晃": {
+    "zh-Hans": "摇晃",
+    "ja": "揺れ",
+    "ko": "흔들기",
+    "en": "Shake"
+  },
+  "只能導入 10 秒以內的影片，超過 10 秒的影片已略過。": {
+    "zh-Hans": "只能导入 10 秒以内的视频，超过 10 秒的视频已略过。",
+    "ja": "読み込めるのは10秒以内の動画のみです。10秒を超える動画はスキップしました。",
+    "ko": "10초 이내의 동영상만 가져올 수 있습니다. 10초가 넘는 동영상은 건너뛰었습니다.",
+    "en": "Only videos up to 10 seconds can be imported. Videos longer than 10 seconds were skipped."
+  },
+  "有 {0} 張照片沒能接回，其他的都已經回來了": {
+    "zh-Hans": "有 {0} 张照片没能接回，其他的都已经回来了",
+    "ja": "{0}枚の写真を復元できませんでした。その他はすべて戻りました",
+    "ko": "사진 {0}장을 복원하지 못했습니다. 나머지는 모두 복원되었습니다",
+    "en": "{0} photos couldn't be restored; everything else is back"
+  },
+  "選 1～9 張照片": {
+    "zh-Hans": "选 1～9 张照片",
+    "ja": "写真を1〜9枚選択",
+    "ko": "사진 1~9장 선택",
+    "en": "Select 1–9 photos"
+  },
+  "新增貼圖": {
+    "zh-Hans": "新增贴图",
+    "ja": "ステッカー追加",
+    "ko": "스티커 추가",
+    "en": "Add sticker"
+  },
+  "保存當前預設": {
+    "zh-Hans": "保存当前预设",
+    "ja": "現在の設定を保存",
+    "ko": "현재 설정 저장",
+    "en": "Save current preset"
+  },
+  "新增濾鏡": {
+    "zh-Hans": "添加滤镜",
+    "ja": "フィルターを追加",
+    "ko": "필터 추가",
+    "en": "Add filter"
+  },
+  "自訂{0}": {
+    "zh-Hans": "自定义{0}",
+    "ja": "カスタム{0}",
+    "ko": "사용자 지정 {0}",
+    "en": "Custom {0}"
   }
 }

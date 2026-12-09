@@ -863,3 +863,177 @@
 | 要刪除這個預設嗎？ | Delete this preset? |
 | 最多可以存 {0} 個預設，請先刪除不用的 | You can save up to {0} presets. Delete one you no longer need first. |
 | 預設存不進去，請稍後再試 | Couldn't save the preset. Please try again later. |
+| 向量圖層無法匯出 | Vector layers can't be exported |
+| 無法儲存圖片 | Couldn't save image |
+| 正在解析RAW | Processing RAW |
+| 水平線 | Level |
+| 位置 | Location |
+| 保留原始圖片 | Keep original |
+| 3 秒 | 3 sec |
+| 10 秒 | 10 sec |
+| 縮放模式 | Zoom mode |
+| 全螢幕 | Full screen |
+| 線框 | Wireframe |
+| 請到「設定」開啟 Abai 的定位權限 | Allow Abai to access your location in Settings |
+| 日期戳記 | Date stamp |
+| 此裝置不支援所選的影片格式 | This device doesn't support the selected video format |
+| 影片編碼沒有產生資料 | Video encoding produced no data |
+| 影片輸出失敗，請換一個畫質或稍後再試 | Video export failed. Try a different quality or try again later |
+| 圖片無法讀取 | Couldn't load image |
+| 選 1～{0} 張照片 | Select 1–{0} photos |
+| 版面 | Layout |
+| 新增 | Add |
+| 擠壓 | Squeeze |
+| 隨機排列 | Shuffle |
+| 隨機大小 | Random size |
+| 隨機音符 | Random notes |
+| 貼圖{0} | Sticker {0} |
+| 貼圖 | Stickers |
+| 刪除這張參考圖？ | Delete this reference image? |
+| 參考圖片（長按可刪除） | Reference images (long-press to delete) |
+| 畫面出了點問題 | Something went wrong |
+| 編輯中的內容已經自動保存 | Your work has been saved automatically |
+| 重新開啟後可以繼續編輯 | Reopen to continue editing |
+| 重新開啟 | Reopen |
+| 刪除這 {0} 張照片？ | Delete these {0} photos? |
+| 刪除這張照片？ | Delete this photo? |
+| 取消選取 | Deselect |
+| 選取照片 | Select photos |
+| 照片 {0} | Photo {0} |
+| 回相機 | Back to camera |
+| 分享 | Share |
+| 更換照片 | Replace photo |
+| 導入照片 | Import photos |
+| 移除 | Remove |
+| 第 {0} 格 | Cell {0} |
+| 空心 | Outline |
+| 下載 | Download |
+| 靠左 | Left |
+| 置中 | Center |
+| 靠右 | Right |
+| 直排靠上 | Vertical top |
+| 直排置中 | Vertical center |
+| 直排靠下 | Vertical bottom |
+| 粗斜體 | Bold italic |
+| 排列 | Arrange |
+| 字體僅供個人非商業用途使用 | This font is for personal, non-commercial use only |
+| 底線 | Underline |
+| 無背景 | No background |
+| 行距 | Line spacing |
+| {0}顏色 | {0} color |
+| 頁面 | Pages |
+| 背景 | Background |
+| 使用條款 | Terms of Use |
+| 隱私權政策 | Privacy Policy |
+| 問題反饋 | Feedback |
+| 2026 年 11 月 | November 2026 |
+| 一、服務說明 | 1. The Service |
+| Abai 是獨立開發的影像編輯 App，提供照片與影片的編輯、拼圖、相機及特效等功能。使用 Abai 即表示您同意本條款。功能將隨版本持續更新與調整。 | Abai is an independently developed photo and video editing app offering editing, collage, camera, effects, and more. By using Abai, you agree to these Terms. Features may be updated and adjusted with each version. |
+| 二、您的內容 | 2. Your Content |
+| 您匯入、拍攝及製作的照片、影片與作品，權利均歸屬於您或原權利人，Abai 不主張任何權利。 | All rights to the photos, videos, and works you import, capture, or create belong to you or the original rights holders. Abai claims no rights to them. |
+| 三、展示素材 | 3. Sample Images |
+| App 內用於展示模板效果的人物照片，均已取得權利人授權，僅供展示，恕不提供下載或另作他用。 | Portrait photos used in the app to demonstrate templates are used with the rights holders' permission. They are for demonstration only and may not be downloaded or used for other purposes. |
+| 四、帳號 | 4. Account |
+| 登入為選用功能，未登入亦可使用全部編輯功能。請妥善保管帳號資訊；可隨時於 App 內刪除帳號。 | Signing in is optional; all editing features are available without an account. Please keep your account information secure. You can delete your account in the app at any time. |
+| 五、使用規範 | 5. Acceptable Use |
+| 1.請以合法、正當的方式使用 Abai。透過本 App 製作或分享的內容，不得侵害他人著作權、肖像權、隱私權或其他權益。<br><br>2.不得將本 App 用於任何違法用途，亦不得利用本 App 製作或散布違法、不實、騷擾、歧視或其他違反公序良俗的內容。<br><br>3.嚴禁對本 App 進行破解、反向工程、竄改或以任何方式干擾其正常運作；如有違反，Abai 保留依法追究其責任之權利。 | 1. Please use Abai lawfully and appropriately. Content created or shared with this app must not infringe the copyright, portrait rights, privacy, or other rights of others.<br><br>2. Do not use this app for any unlawful purpose, or to create or distribute content that is illegal, false, harassing, discriminatory, or otherwise contrary to public order and morals.<br><br>3. Cracking, reverse engineering, tampering with, or otherwise interfering with the normal operation of this app is strictly prohibited. Abai reserves the right to pursue legal action for any violation. |
+| 六、問題回報 | 6. Reporting Issues |
+| Abai 會持續更新與改善功能。使用上如遇任何問題，歡迎透過「問題反饋」與我們聯繫，將儘速處理。 | Abai is continually updated and improved. If you run into any problems, please contact us via "Feedback" and we'll address it as soon as possible. |
+| 七、條款修訂 | 7. Changes to These Terms |
+| 本條款如有修訂，將於 App 內公告，修訂後繼續使用即視為同意。本條款以中華民國法律為準據法。 | Any changes to these Terms will be announced in the app. Continued use after changes constitutes acceptance. These Terms are governed by the laws of the Republic of China (Taiwan). |
+| 八、聯絡我們 | 8. Contact Us |
+| 如有任何疑問或建議，請透過「問題反饋」聯繫：<br>{0} | For any questions or suggestions, please contact us via "Feedback":<br>{0} |
+| 一、照片與影片 | 1. Photos and Videos |
+| Abai 的所有編輯皆於您的裝置上完成，草稿亦僅儲存於本機。Abai 未設置自有伺服器，不會上傳您的照片或影片。 | All editing in Abai happens on your device, and drafts are stored only locally. Abai has no servers of its own and never uploads your photos or videos. |
+| 二、裝置權限 | 2. Device Permissions |
+| 相機權限僅於拍攝時使用；照片權限僅於匯入照片或儲存作品時使用。您可隨時於系統設定中調整權限。 | Camera access is used only when taking photos; photo library access is used only when importing photos or saving your work. You can change permissions at any time in Settings. |
+| 三、帳號資料 | 3. Account Data |
+| 登入為選用功能。登入後，帳號資料由 Supabase 保存，僅用於辨識帳號，不包含任何照片或影片。使用 Google 或 Apple 登入時，另適用其隱私權政策。 | Signing in is optional. Once signed in, your account data is stored by Supabase and used only to identify your account; it contains no photos or videos. Signing in with Google or Apple is also subject to their privacy policies. |
+| 四、資料刪除 | 4. Data Deletion |
+| 您可於 App 內刪除帳號，帳號資料將一併刪除。裝置上的草稿可由您隨時自行刪除。 | You can delete your account in the app, and your account data will be deleted with it. You can delete drafts on your device at any time. |
+| 五、政策修訂 | 5. Policy Changes |
+| 本政策如有修訂，將於 App 內公告。 | Any changes to this policy will be announced in the app. |
+| 六、聯絡我們 | 6. Contact Us |
+| 如對隱私權有任何疑問，請透過「問題反饋」聯繫：<br>{0} | For any privacy questions, please contact us via "Feedback":<br>{0} |
+| 最後更新： | Last updated:  |
+| ABAI 問題反饋 | ABAI Feedback |
+| 複製穩定性紀錄 | Copy stability log |
+| 最後更新：{0} | Last updated: {0} |
+| 主體 | Subject |
+| 人物 | People |
+| 照片還沒準備好 | Photo isn't ready yet |
+| 這張照片裡沒有找到人物 | No people found in this photo |
+| 自動選取主體需要 iOS 17 以上 | Automatic subject selection requires iOS 17 or later |
+| 這張照片裡沒有找到明顯的主體 | No clear subject found in this photo |
+| 一次最多可以匯入 9 個濾鏡檔 | You can import up to 9 filter files at a time |
+| 無法匯入濾鏡 | Couldn't import filter |
+| 有 {0} 個濾鏡檔無法匯入：<br>{1} | {0} filter files couldn't be imported:<br>{1} |
+| 要刪除這個自訂濾鏡嗎？ | Delete this custom filter? |
+| 刪除濾鏡失敗，請再試一次 | Couldn't delete filter. Please try again |
+| 無法開啟檔案 | Couldn't open file |
+| 原圖還沒準備好 | Original isn't ready yet |
+| 應用全部 | Apply to all |
+| 草稿還原中 | Restoring draft |
+| 批量編輯 | Batch edit |
+| 導入方式 | Import method |
+| 選 {0}～{1} 張照片 | Select {0}–{1} photos |
+| 選 {0}～{1} 張照片{2} | Select {0}–{1} photos{2} |
+| （RAW 最多 {0} 張） |  (up to {0} RAW) |
+| 下一步 | Next |
+| 拿掉這張 | Remove this one |
+| 要刪除這張模板照片嗎？ | Delete this template photo? |
+| 去背圖片只能在創意拼圖的「匯入圖片」和跨頁拼圖使用 | Cutout images can only be used with "Import image" in Collage and in Spread |
+| 此裝置暫時無法啟用藝術預覽，請重新開啟。 | Art preview can't be enabled on this device right now. Please reopen the app. |
+| 藝術預覽初始化失敗 | Art preview failed to start |
+| 照片超過此裝置的 GPU 尺寸上限，請使用較小的照片。 | This photo exceeds the device's GPU size limit. Please use a smaller photo. |
+| 遮罩需要 WebGL | Masks require WebGL |
+| 含 RAW 照片時，一次最多 {0} 張 | With RAW photos, up to {0} at a time |
+| 無法讀取 {0} | Couldn't read {0} |
+| 目前只支援 3D .cube 濾鏡 | Only 3D .cube filters are supported |
+| 濾鏡資料格式不完整 | Filter data is incomplete |
+| 濾鏡包含無效色彩數值 | Filter contains invalid color values |
+| 請選擇 2～64 階的完整 3D .cube 濾鏡 | Please choose a complete 3D .cube filter with 2–64 levels |
+| 濾鏡的輸入範圍無效 | Filter input range is invalid |
+| 無法讀取濾鏡圖片 | Couldn't read filter image |
+| 濾鏡圖片需要是 8×8 方塊排列的正方形 LUT | Filter image must be a square LUT arranged in an 8×8 grid |
+| 濾鏡檔超過 32 MB | Filter file is larger than 32 MB |
+| 請選擇 .cube、PNG 或 WebP LUT 檔案 | Please choose a .cube, PNG, or WebP LUT file |
+| 無法儲存濾鏡，請檢查手機可用空間 | Couldn't save filter. Please check your available storage |
+| 點亮 | Light up |
+| 綻放 | Bloom |
+| 聚合 | Gather |
+| 掃描 | Sweep |
+| 下墜 | Drop |
+| 螺旋 | Spiral |
+| 漣漪 | Ripple |
+| 浮游 | Drift |
+| 接力 | Relay |
+| 擺盪 | Swing |
+| 律動 | Pulse |
+| 螢火 | Firefly |
+| 影片影格無法讀取 | Couldn't read video frame |
+| 霧白邊框（上下） | Misty border (top & bottom) |
+| 散落圖形（上下） | Scattered shapes (top & bottom) |
+| Polaroid 經典 | Polaroid classic |
+| 迷你方形 | Mini square |
+| 名片尺寸 | Business card |
+| 寬幅 | Wide |
+| 拍貼機 | Photo booth |
+| 2×6 吋四格 | 2×6 in four-frame |
+| HEIC 編碼逾時 | HEIC encoding timed out |
+| HEIC 編碼失敗（檔案太大） | HEIC encoding failed (file too large) |
+| RAW 解析逾時 | RAW processing timed out |
+| 無法解析此圖片格式，抱歉！核心模組不支援該特殊編碼或檔案已損毀。<br> | Sorry, this image format can't be read. It uses an unsupported encoding or the file is damaged.<br> |
+| 低保真色階圖載入失敗 | Couldn't load lo-fi tone map |
+| 檔案 | File |
+| 照片讀不進來 | Couldn't load photo |
+| 花式排列 | Fancy layout |
+| 樂譜 | Sheet music |
+| 對話框 | Speech bubble |
+| 無法載入無縫拼圖相片 | Couldn't load seamless collage photos |
+| 無縫拼圖 GPU 無法啟動 | Seamless collage couldn't start the GPU |
+| 佈局相片數超過 GPU 上限 | Too many photos in this layout for the GPU |
+| 搖晃 | Shake |
+| 只能導入 10 秒以內的影片，超過 10 秒的影片已略過。 | Only videos up to 10 seconds can be imported. Videos longer than 10 seconds were skipped. |
+| 有 {0} 張照片沒能接回，其他的都已經回來了 | {0} photos couldn't be restored; everything else is back |
+| 選 1～9 張照片 | Select 1–9 photos |

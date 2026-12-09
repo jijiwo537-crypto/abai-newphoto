@@ -858,3 +858,177 @@ ABAI 還不能看到你的相簿	ABAI can't access your photos yet	ABAIはまだ
 要刪除這個預設嗎？	Delete this preset?	このプリセットを削除しますか？	이 프리셋을 삭제할까요?	要刪除這個預設嗎？
 最多可以存 {0} 個預設，請先刪除不用的	You can save up to {0} presets. Delete one you no longer need first.	プリセットは最大{0}個まで保存できます。不要なものを削除してください。	프리셋은 최대 {0}개까지 저장할 수 있어요. 필요 없는 것을 먼저 삭제해 주세요.	最多可以存 {0} 個預設，請先刪除不用的
 預設存不進去，請稍後再試	Couldn't save the preset. Please try again later.	プリセットを保存できません。しばらくしてからお試しください。	프리셋을 저장할 수 없어요. 잠시 후 다시 시도해 주세요.	預設存不進去，請稍後再試
+向量圖層無法匯出	Vector layers can't be exported	ベクターレイヤーは書き出せません	벡터 레이어는 내보낼 수 없습니다	向量圖層無法匯出
+無法儲存圖片	Couldn't save image	画像を保存できませんでした	이미지를 저장할 수 없습니다	無法儲存圖片
+正在解析RAW	Processing RAW	RAWを処理中	RAW 처리 중	正在處理 RAW
+水平線	Level	水平	수평	水平
+位置	Location	位置情報	위치	位置資訊
+保留原始圖片	Keep original	オリジナルを保持	원본 유지	保留原始圖片
+3 秒	3 sec	3秒	3초	3 秒
+10 秒	10 sec	10秒	10초	10 秒
+縮放模式	Zoom mode	ズームモード	줌 모드	縮放模式
+全螢幕	Full screen	フルスクリーン	전체 화면	全螢幕
+線框	Wireframe	ワイヤーフレーム	와이어프레임	線框
+請到「設定」開啟 Abai 的定位權限	Allow Abai to access your location in Settings	「設定」でAbaiの位置情報を許可してください	설정에서 Abai의 위치 접근을 허용하세요	請到設定允許 Abai 使用位置
+日期戳記	Date stamp	日付スタンプ	날짜 스탬프	日期戳記
+此裝置不支援所選的影片格式	This device doesn't support the selected video format	このデバイスは選択したビデオ形式に対応していません	이 기기는 선택한 동영상 형식을 지원하지 않습니다	此裝置不支援所選的影片格式
+影片編碼沒有產生資料	Video encoding produced no data	ビデオのエンコードでデータが生成されませんでした	동영상 인코딩 결과가 없습니다	影片編碼沒有產生資料
+影片輸出失敗，請換一個畫質或稍後再試	Video export failed. Try a different quality or try again later	ビデオを書き出せませんでした。画質を変えるか、時間をおいて再試行してください	동영상을 내보내지 못했습니다. 화질을 바꾸거나 잠시 후 다시 시도하세요	影片輸出失敗，請換畫質或稍後再試
+圖片無法讀取	Couldn't load image	画像を読み込めません	이미지를 불러올 수 없습니다	圖片無法讀取
+選 1～{0} 張照片	Select 1–{0} photos	写真を1〜{0}枚選択	사진 1~{0}장 선택	選 1～{0} 張照片
+版面	Layout	レイアウト	레이아웃	版面
+新增	Add	追加	추가	新增
+擠壓	Squeeze	圧縮	압축	擠壓
+隨機排列	Shuffle	ランダム配置	무작위 배치	隨機排列
+隨機大小	Random size	ランダムサイズ	무작위 크기	隨機大小
+隨機音符	Random notes	ランダム音符	무작위 음표	隨機音符
+貼圖{0}	Sticker {0}	ステッカー{0}	스티커 {0}	貼圖{0}
+貼圖	Stickers	ステッカー	스티커	貼圖
+刪除這張參考圖？	Delete this reference image?	この参照画像を削除しますか？	이 참조 이미지를 삭제할까요?	刪除這張參考圖？
+參考圖片（長按可刪除）	Reference images (long-press to delete)	参照画像（長押しで削除）	참조 이미지(길게 눌러 삭제)	參考圖片（長按可刪除）
+畫面出了點問題	Something went wrong	問題が発生しました	문제가 발생했습니다	畫面出了點問題
+編輯中的內容已經自動保存	Your work has been saved automatically	編集中の内容は自動保存されました	편집 중인 내용이 자동 저장되었습니다	編輯中的內容已自動保存
+重新開啟後可以繼續編輯	Reopen to continue editing	再度開くと編集を続けられます	다시 열면 계속 편집할 수 있습니다	重新開啟後可繼續編輯
+重新開啟	Reopen	再度開く	다시 열기	重新開啟
+刪除這 {0} 張照片？	Delete these {0} photos?	{0}枚の写真を削除しますか？	사진 {0}장을 삭제할까요?	刪除這 {0} 張照片？
+刪除這張照片？	Delete this photo?	この写真を削除しますか？	이 사진을 삭제할까요?	刪除這張照片？
+取消選取	Deselect	選択解除	선택 해제	取消選取
+選取照片	Select photos	写真を選択	사진 선택	選取照片
+照片 {0}	Photo {0}	写真{0}	사진 {0}	照片 {0}
+回相機	Back to camera	カメラに戻る	카메라로 돌아가기	回相機
+分享	Share	共有	공유	分享
+更換照片	Replace photo	写真を置き換え	사진 교체	更換照片
+導入照片	Import photos	写真を追加	사진 가져오기	匯入照片
+移除	Remove	削除	제거	移除
+第 {0} 格	Cell {0}	{0}番目の枠	{0}번째 칸	第 {0} 格
+空心	Outline	袋文字	윤곽선	空心字
+下載	Download	ダウンロード	다운로드	下載
+靠左	Left	左揃え	왼쪽 정렬	靠左
+置中	Center	中央揃え	가운데 정렬	置中
+靠右	Right	右揃え	오른쪽 정렬	靠右
+直排靠上	Vertical top	縦書き・上揃え	세로쓰기 위쪽	直排靠上
+直排置中	Vertical center	縦書き・中央揃え	세로쓰기 가운데	直排置中
+直排靠下	Vertical bottom	縦書き・下揃え	세로쓰기 아래쪽	直排靠下
+粗斜體	Bold italic	太字斜体	굵은 기울임	粗斜體
+排列	Arrange	配置	배치	排列
+字體僅供個人非商業用途使用	This font is for personal, non-commercial use only	このフォントは個人的な非商用利用に限られます	이 글꼴은 개인 비상업적 용도로만 사용할 수 있습니다	字體僅供個人非商業使用
+底線	Underline	下線	밑줄	底線
+無背景	No background	背景なし	배경 없음	無背景
+行距	Line spacing	行間	줄 간격	行距
+{0}顏色	{0} color	{0}の色	{0} 색상	{0}顏色
+頁面	Pages	ページ	페이지	頁面
+背景	Background	背景	배경	背景
+使用條款	Terms of Use	利用規約	이용약관	使用條款
+隱私權政策	Privacy Policy	プライバシーポリシー	개인정보 처리방침	隱私權政策
+問題反饋	Feedback	フィードバック	피드백	問題反饋
+2026 年 11 月	November 2026	2026年11月	2026년 11월	2026 年 11 月
+一、服務說明	1. The Service	1. サービスについて	1. 서비스 안내	一、服務說明
+Abai 是獨立開發的影像編輯 App，提供照片與影片的編輯、拼圖、相機及特效等功能。使用 Abai 即表示您同意本條款。功能將隨版本持續更新與調整。	Abai is an independently developed photo and video editing app offering editing, collage, camera, effects, and more. By using Abai, you agree to these Terms. Features may be updated and adjusted with each version.	Abaiは個人で開発された写真・動画編集アプリで、編集、コラージュ、カメラ、エフェクトなどの機能を提供します。Abaiを利用することで、本規約に同意したものとみなされます。機能はバージョンごとに更新・調整されます。	Abai는 독립적으로 개발된 사진·동영상 편집 앱으로 편집, 콜라주, 카메라, 효과 등의 기능을 제공합니다. Abai를 사용하면 본 약관에 동의한 것으로 간주됩니다. 기능은 버전에 따라 계속 업데이트·조정될 수 있습니다.	Abai 是獨立開發的照片影片編輯 App，使用即表示同意本條款，功能會隨版本更新。
+二、您的內容	2. Your Content	2. お客様のコンテンツ	2. 사용자 콘텐츠	二、您的內容
+您匯入、拍攝及製作的照片、影片與作品，權利均歸屬於您或原權利人，Abai 不主張任何權利。	All rights to the photos, videos, and works you import, capture, or create belong to you or the original rights holders. Abai claims no rights to them.	お客様が読み込み、撮影、制作した写真・動画・作品の権利は、すべてお客様または元の権利者に帰属し、Abaiは一切の権利を主張しません。	사용자가 가져오거나 촬영·제작한 사진, 동영상, 작품의 권리는 모두 사용자 또는 원저작권자에게 있으며, Abai는 어떠한 권리도 주장하지 않습니다.	您匯入、拍攝、製作的內容權利都屬於您或原權利人，Abai 不主張任何權利。
+三、展示素材	3. Sample Images	3. サンプル素材	3. 예시 이미지	三、展示素材
+App 內用於展示模板效果的人物照片，均已取得權利人授權，僅供展示，恕不提供下載或另作他用。	Portrait photos used in the app to demonstrate templates are used with the rights holders' permission. They are for demonstration only and may not be downloaded or used for other purposes.	テンプレートの見本として使用している人物写真は、権利者の許諾を得たもので、表示目的に限ります。ダウンロードやその他の目的での利用はできません。	템플릿 예시에 사용된 인물 사진은 권리자의 허락을 받은 것으로 예시용으로만 제공되며, 다운로드하거나 다른 용도로 사용할 수 없습니다.	展示模板用的人物照片已取得授權，僅供展示，不能下載或另作他用。
+四、帳號	4. Account	4. アカウント	4. 계정	四、帳號
+登入為選用功能，未登入亦可使用全部編輯功能。請妥善保管帳號資訊；可隨時於 App 內刪除帳號。	Signing in is optional; all editing features are available without an account. Please keep your account information secure. You can delete your account in the app at any time.	ログインは任意で、ログインしなくてもすべての編集機能を利用できます。アカウント情報は適切に管理してください。アカウントはアプリ内でいつでも削除できます。	로그인은 선택 사항이며, 로그인하지 않아도 모든 편집 기능을 사용할 수 있습니다. 계정 정보를 안전하게 관리하세요. 계정은 앱에서 언제든지 삭제할 수 있습니다.	登入是選用功能，不登入也能用全部編輯功能；帳號可隨時在 App 內刪除。
+五、使用規範	5. Acceptable Use	5. 利用上のルール	5. 이용 규칙	五、使用規範
+1.請以合法、正當的方式使用 Abai。透過本 App 製作或分享的內容，不得侵害他人著作權、肖像權、隱私權或其他權益。\n\n2.不得將本 App 用於任何違法用途，亦不得利用本 App 製作或散布違法、不實、騷擾、歧視或其他違反公序良俗的內容。\n\n3.嚴禁對本 App 進行破解、反向工程、竄改或以任何方式干擾其正常運作；如有違反，Abai 保留依法追究其責任之權利。	1. Please use Abai lawfully and appropriately. Content created or shared with this app must not infringe the copyright, portrait rights, privacy, or other rights of others.\n\n2. Do not use this app for any unlawful purpose, or to create or distribute content that is illegal, false, harassing, discriminatory, or otherwise contrary to public order and morals.\n\n3. Cracking, reverse engineering, tampering with, or otherwise interfering with the normal operation of this app is strictly prohibited. Abai reserves the right to pursue legal action for any violation.	1. Abaiは合法かつ適切な方法でご利用ください。本アプリで制作・共有するコンテンツは、他者の著作権、肖像権、プライバシー権その他の権利を侵害してはなりません。\n\n2. 本アプリを違法な目的に使用すること、また違法、虚偽、嫌がらせ、差別その他公序良俗に反するコンテンツの制作・配布に使用することを禁じます。\n\n3. 本アプリのクラック、リバースエンジニアリング、改ざん、その他正常な動作を妨げる行為を固く禁じます。違反があった場合、Abaiは法的措置をとる権利を留保します。	1. Abai를 합법적이고 올바른 방법으로 사용하세요. 이 앱으로 제작하거나 공유하는 콘텐츠는 타인의 저작권, 초상권, 개인정보 또는 기타 권리를 침해해서는 안 됩니다.\n\n2. 이 앱을 불법적인 목적으로 사용하거나, 불법·허위·괴롭힘·차별 또는 기타 공서양속에 어긋나는 콘텐츠를 제작·배포하는 데 사용해서는 안 됩니다.\n\n3. 이 앱을 크랙, 리버스 엔지니어링, 변조하거나 정상적인 작동을 방해하는 행위를 엄격히 금지합니다. 위반 시 Abai는 법적 책임을 물을 권리를 보유합니다.	1. 合法使用、不侵害他人權利。2. 不得用於違法或製作違法、不實、騷擾、歧視等內容。3. 禁止破解、反向工程、竄改，違者 Abai 可依法追究。
+六、問題回報	6. Reporting Issues	6. 問題の報告	6. 문제 신고	六、問題回報
+Abai 會持續更新與改善功能。使用上如遇任何問題，歡迎透過「問題反饋」與我們聯繫，將儘速處理。	Abai is continually updated and improved. If you run into any problems, please contact us via "Feedback" and we'll address it as soon as possible.	Abaiは継続的に機能を更新・改善しています。ご利用中に問題があれば、「フィードバック」からご連絡ください。できるだけ早く対応します。	Abai는 기능을 지속적으로 업데이트하고 개선합니다. 사용 중 문제가 있으면 '피드백'으로 연락해 주세요. 최대한 빨리 처리하겠습니다.	遇到問題請透過「問題反饋」聯繫，會儘速處理。
+七、條款修訂	7. Changes to These Terms	7. 規約の変更	7. 약관 변경	七、條款修訂
+本條款如有修訂，將於 App 內公告，修訂後繼續使用即視為同意。本條款以中華民國法律為準據法。	Any changes to these Terms will be announced in the app. Continued use after changes constitutes acceptance. These Terms are governed by the laws of the Republic of China (Taiwan).	本規約を変更する場合はアプリ内でお知らせし、変更後も利用を続けた場合は同意したものとみなします。本規約は中華民国（台湾）法を準拠法とします。	약관이 변경되면 앱 내에 공지하며, 변경 후 계속 사용하면 동의한 것으로 간주합니다. 본 약관은 중화민국(대만) 법률을 준거법으로 합니다.	條款修訂會在 App 內公告，繼續使用視為同意；以中華民國法律為準。
+八、聯絡我們	8. Contact Us	8. お問い合わせ	8. 문의하기	八、聯絡我們
+如有任何疑問或建議，請透過「問題反饋」聯繫：\n{0}	For any questions or suggestions, please contact us via "Feedback":\n{0}	ご質問やご提案は「フィードバック」からご連絡ください：\n{0}	문의나 제안은 '피드백'으로 연락해 주세요:\n{0}	有疑問或建議請透過「問題反饋」聯繫
+一、照片與影片	1. Photos and Videos	1. 写真と動画	1. 사진 및 동영상	一、照片與影片
+Abai 的所有編輯皆於您的裝置上完成，草稿亦僅儲存於本機。Abai 未設置自有伺服器，不會上傳您的照片或影片。	All editing in Abai happens on your device, and drafts are stored only locally. Abai has no servers of its own and never uploads your photos or videos.	Abaiの編集はすべてお使いのデバイス上で行われ、下書きも端末内にのみ保存されます。Abaiは独自のサーバーを持たず、写真や動画をアップロードすることはありません。	Abai의 모든 편집은 기기에서 이루어지며 임시 저장본도 기기에만 저장됩니다. Abai는 자체 서버가 없으며 사진이나 동영상을 업로드하지 않습니다.	所有編輯都在您的裝置上完成，不會上傳照片或影片。
+二、裝置權限	2. Device Permissions	2. デバイスの権限	2. 기기 권한	二、裝置權限
+相機權限僅於拍攝時使用；照片權限僅於匯入照片或儲存作品時使用。您可隨時於系統設定中調整權限。	Camera access is used only when taking photos; photo library access is used only when importing photos or saving your work. You can change permissions at any time in Settings.	カメラへのアクセスは撮影時のみ、写真へのアクセスは写真の読み込みや作品の保存時のみ使用します。権限はいつでも「設定」で変更できます。	카메라 권한은 촬영할 때만, 사진 권한은 사진을 가져오거나 작품을 저장할 때만 사용합니다. 권한은 언제든지 설정에서 변경할 수 있습니다.	相機只在拍攝時用，照片權限只在匯入或儲存時用，可隨時在設定調整。
+三、帳號資料	3. Account Data	3. アカウント情報	3. 계정 정보	三、帳號資料
+登入為選用功能。登入後，帳號資料由 Supabase 保存，僅用於辨識帳號，不包含任何照片或影片。使用 Google 或 Apple 登入時，另適用其隱私權政策。	Signing in is optional. Once signed in, your account data is stored by Supabase and used only to identify your account; it contains no photos or videos. Signing in with Google or Apple is also subject to their privacy policies.	ログインは任意です。ログイン後、アカウント情報はSupabaseに保存され、アカウントの識別にのみ使用されます。写真や動画は含まれません。GoogleまたはAppleでログインする場合は、各社のプライバシーポリシーも適用されます。	로그인은 선택 사항입니다. 로그인하면 계정 정보는 Supabase에 저장되며 계정 식별에만 사용되고 사진이나 동영상은 포함되지 않습니다. Google 또는 Apple로 로그인하는 경우 해당 회사의 개인정보 처리방침도 적용됩니다.	帳號資料由 Supabase 保存，只用來辨識帳號，不含照片影片。
+四、資料刪除	4. Data Deletion	4. データの削除	4. 데이터 삭제	四、資料刪除
+您可於 App 內刪除帳號，帳號資料將一併刪除。裝置上的草稿可由您隨時自行刪除。	You can delete your account in the app, and your account data will be deleted with it. You can delete drafts on your device at any time.	アカウントはアプリ内で削除でき、アカウント情報も同時に削除されます。端末内の下書きはいつでもご自身で削除できます。	앱에서 계정을 삭제할 수 있으며 계정 정보도 함께 삭제됩니다. 기기의 임시 저장본은 언제든지 직접 삭제할 수 있습니다.	可在 App 內刪除帳號，資料一併刪除；草稿可隨時自行刪除。
+五、政策修訂	5. Policy Changes	5. ポリシーの変更	5. 방침 변경	五、政策修訂
+本政策如有修訂，將於 App 內公告。	Any changes to this policy will be announced in the app.	本ポリシーを変更する場合は、アプリ内でお知らせします。	본 방침이 변경되면 앱 내에 공지합니다.	政策修訂會在 App 內公告。
+六、聯絡我們	6. Contact Us	6. お問い合わせ	6. 문의하기	六、聯絡我們
+如對隱私權有任何疑問，請透過「問題反饋」聯繫：\n{0}	For any privacy questions, please contact us via "Feedback":\n{0}	プライバシーに関するご質問は「フィードバック」からご連絡ください：\n{0}	개인정보 관련 문의는 '피드백'으로 연락해 주세요:\n{0}	隱私問題請透過「問題反饋」聯繫
+最後更新：	Last updated: 	最終更新：	최종 업데이트: 	最後更新：
+ABAI 問題反饋	ABAI Feedback	ABAI フィードバック	ABAI 피드백	ABAI 問題反饋
+複製穩定性紀錄	Copy stability log	安定性ログをコピー	안정성 로그 복사	複製穩定性紀錄
+最後更新：{0}	Last updated: {0}	最終更新：{0}	최종 업데이트: {0}	最後更新：{0}
+主體	Subject	被写体	피사체	主體
+人物	People	人物	인물	人物
+照片還沒準備好	Photo isn't ready yet	写真の準備ができていません	사진이 아직 준비되지 않았습니다	照片還沒準備好
+這張照片裡沒有找到人物	No people found in this photo	この写真に人物が見つかりません	이 사진에서 인물을 찾지 못했습니다	照片裡沒有找到人物
+自動選取主體需要 iOS 17 以上	Automatic subject selection requires iOS 17 or later	被写体の自動選択にはiOS 17以降が必要です	피사체 자동 선택은 iOS 17 이상이 필요합니다	自動選取主體需要 iOS 17 以上
+這張照片裡沒有找到明顯的主體	No clear subject found in this photo	この写真にはっきりした被写体が見つかりません	이 사진에서 뚜렷한 피사체를 찾지 못했습니다	照片裡沒有明顯的主體
+一次最多可以匯入 9 個濾鏡檔	You can import up to 9 filter files at a time	一度に読み込めるフィルターファイルは9個までです	필터 파일은 한 번에 최대 9개까지 가져올 수 있습니다	一次最多匯入 9 個濾鏡檔
+無法匯入濾鏡	Couldn't import filter	フィルターを読み込めません	필터를 가져올 수 없습니다	無法匯入濾鏡
+有 {0} 個濾鏡檔無法匯入：\n{1}	{0} filter files couldn't be imported:\n{1}	{0}個のフィルターファイルを読み込めませんでした：\n{1}	필터 파일 {0}개를 가져오지 못했습니다:\n{1}	有 {0} 個濾鏡檔無法匯入
+要刪除這個自訂濾鏡嗎？	Delete this custom filter?	このカスタムフィルターを削除しますか？	이 사용자 필터를 삭제할까요?	要刪除這個自訂濾鏡嗎？
+刪除濾鏡失敗，請再試一次	Couldn't delete filter. Please try again	フィルターを削除できませんでした。もう一度お試しください	필터를 삭제하지 못했습니다. 다시 시도하세요	刪除濾鏡失敗，請再試一次
+無法開啟檔案	Couldn't open file	ファイルを開けません	파일을 열 수 없습니다	無法開啟檔案
+原圖還沒準備好	Original isn't ready yet	元画像の準備ができていません	원본이 아직 준비되지 않았습니다	原圖還沒準備好
+應用全部	Apply to all	すべてに適用	모두 적용	應用全部
+草稿還原中	Restoring draft	下書きを復元中	임시 저장본 복원 중	草稿還原中
+批量編輯	Batch edit	一括編集	일괄 편집	批量編輯
+導入方式	Import method	読み込み方法	가져오기 방식	導入方式
+選 {0}～{1} 張照片	Select {0}–{1} photos	写真を{0}〜{1}枚選択	사진 {0}~{1}장 선택	選 {0}～{1} 張照片
+選 {0}～{1} 張照片{2}	Select {0}–{1} photos{2}	写真を{0}〜{1}枚選択{2}	사진 {0}~{1}장 선택{2}	選 {0}～{1} 張照片
+（RAW 最多 {0} 張）	 (up to {0} RAW)	（RAWは{0}枚まで）	(RAW 최대 {0}장)	（RAW 最多 {0} 張）
+下一步	Next	次へ	다음	下一步
+拿掉這張	Remove this one	これを外す	이 사진 빼기	拿掉這張
+要刪除這張模板照片嗎？	Delete this template photo?	このテンプレート写真を削除しますか？	이 템플릿 사진을 삭제할까요?	要刪除這張模板照片嗎？
+去背圖片只能在創意拼圖的「匯入圖片」和跨頁拼圖使用	Cutout images can only be used with "Import image" in Collage and in Spread	切り抜き画像は、フリーの「画像を追加」と連続コラージュでのみ使用できます	배경 제거 이미지는 콜라주의 '이미지 가져오기'와 스프레드에서만 사용할 수 있습니다	去背圖片只能用在自由編排的「加入圖片」和跨頁拼貼
+此裝置暫時無法啟用藝術預覽，請重新開啟。	Art preview can't be enabled on this device right now. Please reopen the app.	このデバイスでは現在アートプレビューを有効にできません。アプリを再度開いてください。	이 기기에서 지금은 아트 미리보기를 사용할 수 없습니다. 앱을 다시 열어 주세요.	此裝置暫時無法開啟藝術預覽，請重新開啟
+藝術預覽初始化失敗	Art preview failed to start	アートプレビューを開始できませんでした	아트 미리보기를 시작하지 못했습니다	藝術預覽初始化失敗
+照片超過此裝置的 GPU 尺寸上限，請使用較小的照片。	This photo exceeds the device's GPU size limit. Please use a smaller photo.	写真がこのデバイスのGPUサイズ上限を超えています。小さい写真をお使いください。	사진이 이 기기의 GPU 크기 한도를 초과합니다. 더 작은 사진을 사용하세요.	照片超過裝置 GPU 尺寸上限，請用較小的照片
+遮罩需要 WebGL	Masks require WebGL	マスクにはWebGLが必要です	마스크에는 WebGL이 필요합니다	遮罩需要 WebGL
+含 RAW 照片時，一次最多 {0} 張	With RAW photos, up to {0} at a time	RAW写真を含む場合、一度に{0}枚までです	RAW 사진이 포함되면 한 번에 최대 {0}장입니다	含 RAW 時一次最多 {0} 張
+無法讀取 {0}	Couldn't read {0}	{0}を読み込めません	{0}을(를) 읽을 수 없습니다	無法讀取 {0}
+目前只支援 3D .cube 濾鏡	Only 3D .cube filters are supported	3D .cubeフィルターのみ対応しています	3D .cube 필터만 지원합니다	目前只支援 3D .cube 濾鏡
+濾鏡資料格式不完整	Filter data is incomplete	フィルターのデータが不完全です	필터 데이터가 불완전합니다	濾鏡資料格式不完整
+濾鏡包含無效色彩數值	Filter contains invalid color values	フィルターに無効な色の値が含まれています	필터에 잘못된 색상 값이 있습니다	濾鏡包含無效色彩數值
+請選擇 2～64 階的完整 3D .cube 濾鏡	Please choose a complete 3D .cube filter with 2–64 levels	2〜64段階の完全な3D .cubeフィルターを選択してください	2~64단계의 완전한 3D .cube 필터를 선택하세요	請選 2～64 階的完整 3D .cube 濾鏡
+濾鏡的輸入範圍無效	Filter input range is invalid	フィルターの入力範囲が無効です	필터 입력 범위가 올바르지 않습니다	濾鏡的輸入範圍無效
+無法讀取濾鏡圖片	Couldn't read filter image	フィルター画像を読み込めません	필터 이미지를 읽을 수 없습니다	無法讀取濾鏡圖片
+濾鏡圖片需要是 8×8 方塊排列的正方形 LUT	Filter image must be a square LUT arranged in an 8×8 grid	フィルター画像は8×8に並んだ正方形のLUTである必要があります	필터 이미지는 8×8 격자로 배열된 정사각형 LUT여야 합니다	濾鏡圖片需是 8×8 排列的正方形 LUT
+濾鏡檔超過 32 MB	Filter file is larger than 32 MB	フィルターファイルが32MBを超えています	필터 파일이 32MB를 초과합니다	濾鏡檔超過 32 MB
+請選擇 .cube、PNG 或 WebP LUT 檔案	Please choose a .cube, PNG, or WebP LUT file	.cube、PNG、WebPのLUTファイルを選択してください	.cube, PNG 또는 WebP LUT 파일을 선택하세요	請選 .cube、PNG 或 WebP LUT 檔
+無法儲存濾鏡，請檢查手機可用空間	Couldn't save filter. Please check your available storage	フィルターを保存できません。iPhoneの空き容量を確認してください	필터를 저장할 수 없습니다. 사용 가능한 저장 공간을 확인하세요	無法儲存濾鏡，請檢查可用空間
+點亮	Light up	点灯	점등	點亮
+綻放	Bloom	開花	개화	綻放
+聚合	Gather	集合	모이기	聚合
+掃描	Sweep	スキャン	스캔	掃描
+下墜	Drop	落下	낙하	下墜
+螺旋	Spiral	らせん	나선	螺旋
+漣漪	Ripple	波紋	물결	漣漪
+浮游	Drift	浮遊	떠다니기	浮游
+接力	Relay	リレー	릴레이	接力
+擺盪	Swing	ゆらゆら	흔들림	擺盪
+律動	Pulse	リズム	리듬	律動
+螢火	Firefly	ホタル	반딧불	螢火
+影片影格無法讀取	Couldn't read video frame	ビデオのフレームを読み込めません	동영상 프레임을 읽을 수 없습니다	影片影格無法讀取
+霧白邊框（上下）	Misty border (top & bottom)	霧のフレーム（上下）	안개 테두리(위아래)	霧白邊框（上下）
+散落圖形（上下）	Scattered shapes (top & bottom)	散らばる図形（上下）	흩어진 도형(위아래)	散落圖形（上下）
+Polaroid 經典	Polaroid classic	ポラロイド・クラシック	폴라로이드 클래식	Polaroid 經典
+迷你方形	Mini square	ミニスクエア	미니 정사각형	迷你方形
+名片尺寸	Business card	名刺サイズ	명함 크기	名片尺寸
+寬幅	Wide	ワイド	와이드	寬幅
+拍貼機	Photo booth	プリクラ	포토부스	拍貼機
+2×6 吋四格	2×6 in four-frame	2×6インチ4コマ	2×6인치 네 컷	2×6 吋四格
+HEIC 編碼逾時	HEIC encoding timed out	HEICのエンコードがタイムアウトしました	HEIC 인코딩 시간이 초과되었습니다	HEIC 編碼逾時
+HEIC 編碼失敗（檔案太大）	HEIC encoding failed (file too large)	HEICのエンコードに失敗しました（ファイルが大きすぎます）	HEIC 인코딩 실패(파일이 너무 큼)	HEIC 編碼失敗（檔案太大）
+RAW 解析逾時	RAW processing timed out	RAWの処理がタイムアウトしました	RAW 처리 시간이 초과되었습니다	RAW 解析逾時
+無法解析此圖片格式，抱歉！核心模組不支援該特殊編碼或檔案已損毀。\n	Sorry, this image format can't be read. It uses an unsupported encoding or the file is damaged.\n	この画像形式は読み込めません。対応していないエンコードか、ファイルが破損しています。\n	이 이미지 형식은 읽을 수 없습니다. 지원하지 않는 인코딩이거나 파일이 손상되었습니다.\n	無法解析此圖片格式，可能是不支援的編碼或檔案損毀
+低保真色階圖載入失敗	Couldn't load lo-fi tone map	ローファイのトーンマップを読み込めません	로파이 톤 맵을 불러오지 못했습니다	低保真色階圖載入失敗
+檔案	File	ファイル	파일	檔案
+照片讀不進來	Couldn't load photo	写真を読み込めません	사진을 불러올 수 없습니다	照片讀不進來
+花式排列	Fancy layout	デコ配置	꾸밈 배치	花式排列
+樂譜	Sheet music	楽譜	악보	樂譜
+對話框	Speech bubble	吹き出し	말풍선	對話框
+無法載入無縫拼圖相片	Couldn't load seamless collage photos	シームレスコラージュの写真を読み込めません	심리스 콜라주 사진을 불러올 수 없습니다	無法載入無縫拼圖相片
+無縫拼圖 GPU 無法啟動	Seamless collage couldn't start the GPU	シームレスコラージュでGPUを起動できません	심리스 콜라주에서 GPU를 시작할 수 없습니다	無縫拼圖 GPU 無法啟動
+佈局相片數超過 GPU 上限	Too many photos in this layout for the GPU	レイアウトの写真数がGPUの上限を超えています	레이아웃의 사진 수가 GPU 한도를 초과합니다	佈局相片數超過 GPU 上限
+搖晃	Shake	揺れ	흔들기	搖晃
+只能導入 10 秒以內的影片，超過 10 秒的影片已略過。	Only videos up to 10 seconds can be imported. Videos longer than 10 seconds were skipped.	読み込めるのは10秒以内の動画のみです。10秒を超える動画はスキップしました。	10초 이내의 동영상만 가져올 수 있습니다. 10초가 넘는 동영상은 건너뛰었습니다.	只能匯入 10 秒內影片，超過的已略過
+有 {0} 張照片沒能接回，其他的都已經回來了	{0} photos couldn't be restored; everything else is back	{0}枚の写真を復元できませんでした。その他はすべて戻りました	사진 {0}장을 복원하지 못했습니다. 나머지는 모두 복원되었습니다	有 {0} 張照片沒能接回，其他都回來了
+選 1～9 張照片	Select 1–9 photos	写真を1〜9枚選択	사진 1~9장 선택	選 1～9 張照片
