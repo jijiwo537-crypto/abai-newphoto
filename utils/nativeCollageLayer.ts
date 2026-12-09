@@ -231,7 +231,7 @@ export function punchWorking(canvas: HTMLCanvasElement, fn: () => void): number 
 /** 照片在這張畫布上的位置記號（畫布寬＋格子＋照片擺放，四捨五入到像素）：原生畫過這個位置，網頁才挖洞 */
 /** 網頁這一格因為「原生還沒畫過這個位置」自己畫了照片、在等原生的位置記號（原生畫好才需要叫網頁重畫） */
 const waitingGeom = new Set<string>();
-const geomKey = (path: string, cw: number, v: number[]) => '#' + path + '|' + cw + '|' + v.map(x => Math.round(x * 500)).join(',');
+const geomKey = (path: string, cw: number, v: number[]) => '#' + path + '|' + cw + '|' + v.map(x => Math.round(x * 2)).join(',');   // 螢幕座標，半點為單位
 /** 原生畫過「幾乎一樣」的位置也算（不同解析度重畫時，格子邊緣取整到像素會差一點點；容許 2/500 畫布） */
 function knownNear(known: Set<string>, gk: string): boolean {
   const cut = gk.lastIndexOf('|'), head = gk.slice(0, cut + 1), v = gk.slice(cut + 1).split(',').map(Number);
@@ -275,7 +275,10 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   const cellIx = x - crop.sx * kx, cellIy = y - crop.sy * ky, cellIw = photo.width * kx, cellIh = photo.height * ky;
   /* 位置記號用「螢幕上的位置」（捏合放手後照新倍率重畫：畫布像素全變，但螢幕上照片沒動，不能當成位置變了） */
   /* 12/9 第二版：用「在畫布裡的相對位置」（÷畫布寬高）：畫布在螢幕上的位置要重畫後段才更新，拿來比會一直對不上 */
-  const gk = geomKey(path, 0, relGeom([l, t, r, b, cellIx, cellIy, cellIw, cellIh], ctx.canvas.width, ctx.canvas.height));
+  /* 第三版：還是用螢幕位置（放大時畫布只畫看得到的那一塊，換倍率時相對位置本來就會變），
+     但畫布在螢幕上的位置要在「開始畫照片這一刻」才量（這時畫布尺寸、位置都已經換好），容許 1 點誤差（knownNear） */
+  const R = (sink.rect ??= ctx.canvas.getBoundingClientRect()), sxk = R.width / Math.max(1, ctx.canvas.width), syk = R.height / Math.max(1, ctx.canvas.height);
+  const gk = geomKey(path, 1, [R.left + l * sxk, R.top + t * syk, R.left + r * sxk, R.top + b * syk, R.left + cellIx * sxk, R.top + cellIy * syk, cellIw * sxk, cellIh * syk]);
   sink.cells.push({ gk, src: photo.origSrc || photo.src, path, l, t, r, b, ix: cellIx, iy: cellIy, iw: cellIw, ih: cellIh, cube: cube || undefined, optics: op?.optics });
   diag.cells++;
   if (!sink.punch) return false;
@@ -447,7 +450,7 @@ export class NativeCollageLayer {
     if (!eligible) { if (this.shown) { diag.hides++; diag.hideWhy = String((globalThis as any).__abaiLayerWhy || '').slice(0, 80); void this.hide(); } return; }
     if (!this.api) { void this.start(); return; }
     if (!this.ready) diag.notReady++;
-    sink = { canvas, cells: [], punch: this.ready, known: this.known, rect: canvas.getBoundingClientRect() };
+    sink = { canvas, cells: [], punch: this.ready, known: this.known };
   }
 
   private last: { canvas: HTMLCanvasElement; cells: CanvasCell[]; key: string } | null = null;
@@ -551,7 +554,7 @@ export class NativeCollageLayer {
     const view = vr > vl && vb > vt ? { l: vl, t: vt, r: vr, b: vb } : { l: 0, t: 0, r: 0, b: 0 };
     const api = this.api, generation = ++this.gen; diag.sent++; diag.gen = generation;
     /* 原生這一版畫的位置（螢幕座標，跟 takePhotoCell 同一個算法）：捏合只動鏡頭時也會更新，放手正式重畫就不會被當成新位置 */
-    this.genPaths.set(generation, [...new Set([...canvasCells.map(c => c.path), ...canvasCells.map(c => geomKey(c.path, 0, relGeom([c.l, c.t, c.r, c.b, c.ix, c.iy, c.iw, c.ih], canvas.width, canvas.height)))])]);
+    this.genPaths.set(generation, [...new Set([...canvasCells.map(c => c.path), ...cells.map(c => geomKey(c.path, 1, [c.l, c.t, c.r, c.b, c.ix, c.iy, c.iw, c.ih]))])]);
     if (this.genPaths.size > 64) this.genPaths.delete(this.genPaths.keys().next().value!);
     if (!this.shown) {
       this.shown = true;
