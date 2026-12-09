@@ -6319,7 +6319,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /** 12/9 ④：整體設定＝逐點顏色＋一般特效（fx 系列，VHS／故障方塊…）→ 存檔時一般特效交給原生 ABAIFx 套在原生拼好的整張成品上 */
   const splitGlobalFxSeries = (gfx: PhotoFx): { colour: PhotoFx | null; fx: Record<string, number> } | null => {
     const op = splitPhotoOptics(gfx);
-    if (!op || !Object.keys(op.optics).length || !Object.keys(op.optics).every(k => k.startsWith('fx'))) return null;
+    /* splitPhotoOptics 在有一般特效時只回一般特效（含它們的子參數，名稱不一定 fx 開頭）；混了柔光等其他特效會回 null */
+    if (!hasActiveFx(gfx) || !op || !Object.keys(op.optics).length) return null;
     return { colour: hasPhotoFx(op.colour) ? op.colour : null, fx: op.optics };
   };
   /** 原生照片層的整體特效要的工作複本：整張拼圖（不含整體那一層的照片）畫成長邊 800，套上整體顏色，讀回 sRGB 像素 */
@@ -8735,6 +8736,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         /* 分塊存檔（見 tiledPlan）：成品可以比網頁單張畫布的上限大。記憶體不夠時面積往下收，收到不比整張存大就不用分塊 */
         let tiled: { margin: number; scale: number; W: number; H: number; maxTileSide: number } | null = null;
         let tiledWhy = '';
+        (window as any).__abaiNativePhotoExportWhy = '';
         try {
           const small = exportFactor(false);
           let big = exportFactor(true);
@@ -8777,7 +8779,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         /* P5：分塊存檔、照片格子都能交給原生（跟原生照片層同一套條件；沒有整體設定）→ 照片由原生從原圖畫進成品，
            網頁不補照片解析度（3 張 4800 萬像素存檔時網頁要補到長邊 6144、讀回 143MB，閃退的就是這一段）。
            畫的時候只要有一格網頁沒辦法交出去，整次改走原本的存法（先補齊照片再存），不會存出糊的照片 */
-        if (!tiled) (window as any).__abaiNativePhotoExportWhy = `這次存檔沒用分塊（${tiledWhy || '成品不大'}）`;
+        if (!tiled) (window as any).__abaiNativePhotoExportWhy = `這次存檔沒用分塊（${tiledWhy || '成品不大'}）${(window as any).__abaiNativePhotoExportWhy ? '；' + (window as any).__abaiNativePhotoExportWhy : ''}`;
         const nativePhotoSrcs = tiled ? nativePhotoExportSrcs() : null;
         mark('開始補齊照片');
         if (await ensureTiersRef.current((tiled ? tiled.scale : exportScaleNow()) * 1.25, true, memoryBound, nativePhotoSrcs ?? undefined)) await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
