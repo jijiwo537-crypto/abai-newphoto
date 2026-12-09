@@ -238,7 +238,9 @@ function knownNear(known: Set<string>, gk: string): boolean {
   for (const k of known) {
     if (!k.startsWith(head) || k.length - head.length > v.length * 6) continue;
     const w = k.slice(head.length).split(',').map(Number);
-    if (w.length === v.length && w.every((x, i) => Math.abs(x - v[i]) <= 2)) return true;
+    if (w.length !== v.length) continue;
+    /* 照片擺放（後 4 個）一樣，格子（前 4 個：左上右下）落在原生已經畫過的格子裡面（放大後網頁只畫看得到的一塊，格子會被裁小）→ 洞底下原生已經有正確的照片 */
+    if (w.every((x, i) => i < 4 ? (i < 2 ? v[i] >= x - 2 : v[i] <= x + 2) : Math.abs(x - v[i]) <= 2)) return true;
   }
   return false;
 }
