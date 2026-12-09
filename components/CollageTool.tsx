@@ -2471,6 +2471,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       // 照片導入後趁閒置先預熱實際的來源和池，在打開編輯器之前。只預熱著色器的話，
       // WebKit 第一次上傳貼圖、配置暫存還是會落在第一次點特效時
       await awaitPhotoIdle();
+      /* 12/9 實機：原生照片層接手時（照片、特效由原生畫），網頁這份 1600px 特效池用不到，
+         放大後點照片時它跟畫布、照片加起來超過網頁程序上限被 iOS 關掉（連續三次）。原生接手就不預熱 */
+      if(nativeLayerRef.current?.active){stabilityCrumb('選照片預熱：原生照片層接手，略過');return;}
       const source=currentSrc&&decodedRegionPhotos.current.get(currentSrc);
       if(!cancelled&&!imageExportInProgress.current&&source&&regionPrimedSource.current!==currentSrc&&!regionSpatial.current?.shown&&!hasPhotoFx(photoRegionRef.current?.photos[selectedKey]?.fx)&&!activePointers.current.size){
         regionSpatialInput.current??=document.createElement('canvas');
