@@ -153,6 +153,7 @@ export async function exportTiled(W: number, H: number, margin: number, render: 
     } : {};
     if (photos && extra.cubes!.length !== new Set(photos.cells.map(c => c.cube).filter(Boolean)).size) { lastTiledFailure = '原生合成照片：色表不見了'; return null; }
     const r = await api.assembleTiles({ width: W, height: H, p3: !!p3, format, quality, tiles: done, ...extra });
+    (window as any).__abaiFxPath = (r as any)?.fxPath || '';   // 12/9 診斷：整體特效走整張／分條／退回 4096
     done.length = 0;   // 原生拼好後自己刪掉每一塊
     done.push({ path: r.path, x: 0, y: 0 });   // 成品檔讀進來之後也刪（跟其他存檔一樣交出 blob 網址）
     const blob = await (await fetch(fileSrc(r.path))).blob();

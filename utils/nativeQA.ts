@@ -1871,6 +1871,7 @@ async function scenarioPro(run: string) {
         { const big = (l: string) => Number(l === '創意拼圖' || l === '編輯裡的拼圖'); cases.sort((x, y) => big(x[0]) - big(y[0])); }   // 4800 萬像素兩組最後跑
         for (const [label, enter] of cases) {
           const a = await once(label, enter, true, false);
+          const fxPath = String((window as any).__abaiFxPath || '');
           const b = await once(label, null, false, true);
           /* 一般特效在成品裡超過 8192 照舊網頁畫（原生記憶體上限），不算錯 */
           if (a.how !== 'ok' && /超過 8192/.test(a.how ?? '')) { lines.push(`（${label}：照片在成品裡超過 8192，照舊網頁存）`); continue; }
@@ -1882,6 +1883,7 @@ async function scenarioPro(run: string) {
           /* 沒過時附上 3×3 平均色（原生／網頁），看得出是缺照片、位置錯還是顏色錯 */
           const grid = (px: Uint8ClampedArray) => { const o: string[] = []; for (let gy = 0; gy < 3; gy++) for (let gx = 0; gx < 3; gx++) { let r = 0, g = 0, b = 0, n = 0; for (let y = gy * 8; y < gy * 8 + 8; y++) for (let x = gx * 8; x < gx * 8 + 8; x++) { const i = (y * 24 + x) * 4; r += px[i]; g += px[i + 1]; b += px[i + 2]; n++; } o.push(`${Math.round(r / n)},${Math.round(g / n)},${Math.round(b / n)}`); } return o.join(' '); };
           if (!good) lines.push(`（${label} 差很多的點 ${big} 個／576，最大在 (${at % 24},${Math.floor(at / 24)})：原生 ${a.px[at * 4]},${a.px[at * 4 + 1]},${a.px[at * 4 + 2]} 網頁 ${b.px[at * 4]},${b.px[at * 4 + 1]},${b.px[at * 4 + 2]}）`);
+          if (!good && fxPath) lines.push(`（${label} 整體特效：${fxPath}）`);
           if (!good) lines.push(`（${label} 九宮格 原生［${grid(a.px)}］網頁［${grid(b.px)}］）`);
           if (!good) ok = false;
           lines.push(`${good ? '✓' : '✗'} ${label}：原生合成 vs 網頁存法 平均差 ${mean.toFixed(2)}、最大 ${mx.toFixed(1)}（門檻 3／24）；存檔 ${a.sec.toFixed(1)} 秒 vs ${b.sec.toFixed(1)} 秒`);

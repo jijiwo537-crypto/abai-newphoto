@@ -75,6 +75,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     /// 照片（已套色表）縮到長邊 cap → ABAIFx 一般特效 → 結果（原點 0、由下往上，sRGB）。預覽與存檔共用
     static let lowfiAtlas: MTLTexture? = Bundle.main.url(forResource: "public/native/lowfi-lut", withExtension: "png")
         .flatMap(ABAIPipeline.loadLowfiAtlas)
+    /// 12/9 診斷：最近一次整體特效走哪條路（整張／分條／退回 4096 再放大），給實機測試對照
+    static var lastFxPath = ""
     static func fxImage(_ source: CIImage, _ fx: [String: Double], cap: Int, ctx: CIContext) -> CIImage? {
         let e = source.extent
         guard e.width > 0, e.height > 0, cap > 0 else { return nil }
@@ -101,8 +103,10 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                     read: { y, rows, _ in px.withUnsafeBytes { Data($0[(y * rowBytes)..<((y + rows) * rowBytes)]) } },
                     write: { y, rows, data in out.replaceSubrange((y * rowBytes)..<((y + rows) * rowBytes), with: data) })
                 /* CIImage(bitmapData:) 第 0 列在上（跟 CGImage 一樣），不用翻 */
+                lastFxPath = "分條 \(w)x\(h)"
                 return CIImage(bitmapData: out, bytesPerRow: rowBytes, size: CGSize(width: w, height: h), format: .RGBA8, colorSpace: ABAIImageCore.sRGB)
             } catch {
+                defer { lastFxPath = "退回4096 \(w)x\(h)" }
                 return fxImage(source, fx, cap: 4096, ctx: ctx).map {
                     $0.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: CGFloat(w) / $0.extent.width, kCIInputAspectRatioKey: 1])
                 }
@@ -112,6 +116,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         px.withUnsafeBytes { src.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: w * 4) }
         /* 結果第 0 列在上：包成 CIImage 後上下翻回 Core Image 的由下往上 */
         guard let out = fxe.apply(fx, src: src, sourceRGBA: px) else { return nil }
+        lastFxPath = "整張 \(w)x\(h)"
         return CIImage(mtlTexture: out, options: [.colorSpace: ABAIImageCore.sRGB])?
             .transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(h)))
     }

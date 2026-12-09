@@ -455,7 +455,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                     let file = ABAIImageCore.newFileURL(ext: format == .png ? "png" : (format == .jpeg ? "jpg" : "heic"))
                     try data.write(to: file)
                     try? FileManager.default.removeItem(at: big)
-                    call.resolve(["path": file.path, "width": W, "height": H])
+                    call.resolve(["path": file.path, "width": W, "height": H, "fxPath": series.isEmpty ? "" : ABAICollageLayerView.lastFxPath])
                 } catch {
                     try? FileManager.default.removeItem(at: big)
                     call.reject("分塊存檔失敗：\(error.localizedDescription)")
