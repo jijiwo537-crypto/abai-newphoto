@@ -1912,7 +1912,9 @@ async function scenarioPro(run: string) {
           for (const [tool, n] of tools) {
             const f = await photos(n); (window as any).__abaiQAFiles = () => f;
             qaSetLocale(lang);
-            try { enterTool(TOOL_ENTRY[tool])(); await settle(); await sleep(4000);
+            log(`多語言 ${lang}：${tool}`);
+            /* settle() 認的是中文「儲存」鍵，換語言後會白等 45 秒 → 這裡固定等 5 秒 */
+            try { enterTool(TOOL_ENTRY[tool])(); await sleep(5000);
               for (const c of clipped()) found.push(`${tool}:${c}`);
               /* 每個分頁都點一次再看（分頁文字是最常被擠爆的地方） */
               for (const tab of [...document.querySelectorAll<HTMLElement>('[role=tab],[data-creative-tab]')].slice(0, 8)) { click(tab); await sleep(500); for (const c of clipped()) found.push(`${tool}:${c}`); }
