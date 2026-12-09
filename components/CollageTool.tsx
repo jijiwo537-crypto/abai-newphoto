@@ -6848,7 +6848,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       /* 12/8：拖動中用 17 格粗色表，實機按著 vs 放手區塊差到 20（看得出來）→ 停用，一律 33 格 */
       setCoarseCube(false);
       const wasLayer = !!nativeLayerRef.current?.active;
-      layer?.begin(targetCanvas, layerOk, layerOk ? (split ? split.colour : gfx) : null, layerSpatial);
+      /* 12/9 單一畫面模式：只有照片＋底色的拼圖（編輯裡的拼圖、沒有文字／貼圖／圖形／遮罩／圖案、沒有整體特效）
+         整張由原生畫，網頁那層只剩介面。其他情況照舊（之後逐步搬） */
+      const soloOk = layerOk && simpleOk && !objectsRef.current.length && !layerSpatial && targetCanvas === canvasRef.current && (() => { try { return localStorage.getItem('abaiCollageSolo') !== '0'; } catch { return true; } })();
+      layer?.begin(targetCanvas, layerOk, layerOk ? (split ? split.colour : gfx) : null, layerSpatial, soloOk);
       /* 原生層剛收掉、改回網頁畫：網頁那邊的照片可能還是小張，補清楚（見 ensureTiers 原生層那條） */
       if (wasLayer && !layerOk && targetCanvas === canvasRef.current) window.setTimeout(() => { if (!leavingRef.current) void ensureTiersRef.current(previewScaleRef.current / SUPERSAMPLE, false); }, 0);
       if (layerOk && layer) {

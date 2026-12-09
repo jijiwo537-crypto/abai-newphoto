@@ -1472,6 +1472,10 @@ async function scenarioPro(run: string) {
         const w1 = cv.parentElement!.getBoundingClientRect().width;
         lines.push(`（畫面放大 ${(w1 / Math.max(1, w0)).toFixed(1)} 倍）`);
         { const h = (window as any).__abaiTierHeld?.(); if (h) lines.push(`（網頁手上的照片 ${h.photos} 張共 ${h.mb}MB）`); if (h && NAT_MODE === '1' && h.mb > 400) { lines.push('✗ 原生模式下網頁還持有太多照片像素（>400MB）'); allOk = false; } }
+        /* 12/9 單一畫面模式：編輯裡的拼圖（只有照片＋底色、沒有整體特效）原生模式下應該整張由原生畫 */
+        { const so = (window as any).__abaiLayerState?.solo ?? 0;
+          if (NAT_MODE === '1' && !creative && !view?.effect) { const okS = so > 0; if (!okS) allOk = false; lines.push(`${okS ? '✓' : '✗'} 單一畫面模式（整張原生畫、網頁只剩介面）：畫了 ${so} 次`); }
+          else lines.push(`（單一畫面模式畫了 ${so} 次）`); }
         { const why = (window as any).__abaiLayerWhy; if (why) lines.push(NAT_MODE === '1' ? `✗ 原生模式下原生照片層應該接手，卻被擋下：${why}` : `（原生照片層沒接手：${why}）`); }
         if (w1 < w0 * 1.5) { allOk = false; lines.push('✗ 沒有放大成功'); }
         /* P1 平移（12/7）：放大後兩指一起往左上移 60 點（不縮放），按著時截一張、放手後截一張比 */

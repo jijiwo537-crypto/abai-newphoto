@@ -171,7 +171,7 @@ export function paintPhotoRegion(ctx: CanvasRenderingContext2D, region: PhotoReg
     if (!img) {ctx.save();ctx.fillStyle='#0c0c0c';ctx.fillRect(dx,dy,dw,dh);ctx.restore();return;}
     const c=photoCrop(photo,dw,dh);
     /* 原生照片層接手時：這一格挖空、交給原生畫（見 utils/nativeCollageLayer.ts；用全域接口，這支會被打包進原生核心，不能引用 Capacitor） */
-    if(i!==dimIndex&&(globalThis as any).__abaiPhotoCellSink?.(ctx,photo,c,dx,dy,dw,dh))return;
+    if((globalThis as any).__abaiPhotoCellSink?.(ctx,photo,c,dx,dy,dw,dh,undefined,i===dimIndex))return;
     /* 調節延後算的照片（原生原本要收、結果沒收）：現在才算（見 collageScene 的 lazyImg） */
     const lazy=(photo as any).lazyImg as (()=>HTMLImageElement|null|undefined)|undefined;
     if(lazy){const li=lazy();if(li)img=li;}

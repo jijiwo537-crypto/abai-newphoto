@@ -31,6 +31,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     /// 無縫（P4，12/7）：同一組（g）的照片加權平均。box＝這張照片外擴融合帶後的範圍（點、y 往下），band＝左上右下各外擴多少
     struct Seam: Equatable { let g: Int; let box: CGRect; let left: CGFloat; let top: CGFloat; let right: CGFloat; let bottom: CGFloat }
     struct Cell: Equatable { let path: String; let rect: CGRect; let place: CGRect; var cube: String? = nil; var optics: [String: Double]? = nil; var seam: Seam? = nil
+        /// 12/9 單一畫面模式：選中一張時其他照片變暗（網頁以前自己畫暗的那張）
+        var dim = false
         /// 這張照片自己的特效（柔光／光暈／朦朧）光暈層的鍵：同一張照片、同一組色表＋特效共用
         var opticsKey: String? { optics.map { o in path + "|" + (cube ?? "") + "|" + o.keys.sorted().map { "\($0)=\(o[$0]!)" }.joined(separator: ",") } }
     }
@@ -195,6 +197,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     /* 12/8：結果乘上照片的不透明度（格子內是 1，數值不變；格子外是 0）→ 格子外保持透明，光暈整張只要算一次、直接疊上去 */
     /// 網頁挖透明的那幾層原本的底色（外層先畫）：照片底下先補回來，畫面其他地方的顏色不會變
     var backs: [(rect: CGRect, color: CIColor)] = [] { didSet { setNeedsDisplay() } }
+    /// 12/9 單一畫面模式：拼圖畫布本身的底色（網頁那層變透明、只剩選取框等介面），畫在照片底下、裁到預覽框
+    var solid: (rect: CGRect, color: CIColor)? = nil
     /// 預覽框在畫面上的範圍（CSS 點）。12/7 使用者回報：放大時 App 最頂端看得到預覽 —— 原生層鋪滿整個畫面、照片只照格子裁，
     /// 放大後格子超出預覽框，從網頁透明的地方（頂端）露出來。照片一律再裁到預覽框裡；底色（backs）不受影響
     var viewClip: CGRect? { didSet { if viewClip != oldValue { setNeedsDisplay() } } }
@@ -486,6 +490,11 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             let r = CGRect(x: bk.rect.minX * k, y: ds.height - bk.rect.maxY * k, width: bk.rect.width * k, height: bk.rect.height * k)
             out = CIImage(color: bk.color).cropped(to: r).composited(over: out)
         }
+        if let so = solid {
+            var r = CGRect(x: so.rect.minX * k, y: ds.height - so.rect.maxY * k, width: so.rect.width * k, height: so.rect.height * k)
+            if let vc = viewClip { r = r.intersection(CGRect(x: vc.minX * k, y: ds.height - vc.maxY * k, width: vc.width * k, height: vc.height * k)) }
+            if !r.isNull, r.width > 0, r.height > 0 { out = CIImage(color: so.color).cropped(to: r).composited(over: out) }
+        }
         var ready = !spatialPending
         /* 有整體特效：照片先合成一張（格子以外透明），套完光暈層再照格子裁回來 */
         let sp = spatial
@@ -610,7 +619,9 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             let t = (c.rect.minY * k).rounded(), b = (c.rect.maxY * k).rounded()
             let clip = CGRect(x: l, y: ds.height - b, width: r - l, height: b - t)
             guard clip.width > 0, clip.height > 0 else { continue }
-            placedCells.append((img, clip))
+            /* 單一畫面模式：選中別張時這張變暗（跟網頁一樣蓋 65% 黑） */
+            let shown = c.dim ? img.applyingFilter("CIColorMatrix", ["inputRVector": CIVector(x: 0.35, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: 0.35, z: 0, w: 0), "inputBVector": CIVector(x: 0, y: 0, z: 0.35, w: 0)]) : img
+            placedCells.append((shown, clip))
         }
         flushSeam()
         if moving, sp == nil, let cr = canvasRect {
@@ -754,7 +765,9 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                       let el = e("el"), let et = e("et"), let er = e("er"), let eb = e("eb"), ew > 0, eh > 0 else { return nil }
                 seam = .init(g: g, box: CGRect(x: ex, y: ey, width: ew, height: eh), left: el, top: et, right: er, bottom: eb)
             }
-            return .init(path: p, rect: CGRect(x: l, y: t, width: r - l, height: b - t), place: CGRect(x: ix, y: iy, width: iw, height: ih), cube: o["cube"] as? String, optics: optics, seam: seam)
+            var cell = ABAICollageLayerView.Cell(path: p, rect: CGRect(x: l, y: t, width: r - l, height: b - t), place: CGRect(x: ix, y: iy, width: iw, height: ih), cube: o["cube"] as? String, optics: optics, seam: seam)
+            cell.dim = (o["dim"] as? Bool) ?? false
+            return cell
 
         }
         let newCubes: [(String, ABAIImageCore.Cube)] = (call.getArray("cubes") as? [[String: Any]] ?? []).compactMap { o in
@@ -775,6 +788,13 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             if let l = d("l"), let t = d("t"), let r = d("r"), let b = d("b"), r > l, b > t { viewClip = CGRect(x: l, y: t, width: r - l, height: b - t) }
         }
         let moving = call.getBool("moving") ?? false
+        var solid: (rect: CGRect, color: CIColor)? = nil
+        if let so = call.getObject("solid") {
+            func d(_ k: String) -> CGFloat? { (so[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
+            if let l = d("l"), let t = d("t"), let r = d("r"), let b = d("b"), let cr = d("cr"), let cg = d("cg"), let cb = d("cb"), r > l, b > t {
+                solid = (CGRect(x: l, y: t, width: r - l, height: b - t), CIColor(red: cr / 255, green: cg / 255, blue: cb / 255, alpha: 1, colorSpace: ABAIImageCore.sRGB) ?? CIColor(red: cr / 255, green: cg / 255, blue: cb / 255))
+            }
+        }
         var canvasRect: CGRect? = nil
         if let co = call.getObject("canvas") {
             func d(_ k: String) -> CGFloat? { (co[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
@@ -788,6 +808,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             if let web = self.bridge?.webView, v.frame != web.frame { v.frame = web.frame }
             v.viewClip = viewClip
             v.canvasRect = canvasRect; v.moving = moving
+            if v.solid?.rect != solid?.rect || v.solid?.color != solid?.color { v.solid = solid; v.setNeedsDisplay() }
             if let b = backs { v.backs = b.map { (rect: $0.0, color: $0.1) } }
             for (k, c) in newCubes { v.cubes[k] = c }
             if v.cubes.count > 32 {   // 用不到的舊色表清掉（只留這次格子用到的）

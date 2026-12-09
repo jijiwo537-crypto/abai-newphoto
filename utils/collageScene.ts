@@ -488,8 +488,12 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
       ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
       ctx.drawImage(patternBaseHit.canvas, 0, 0); ctx.restore();
     } else {
+    /* 12/9 單一畫面模式：底色由原生鋪（網頁這層透明，只畫選取框等介面） */
+    if ((globalThis as any).__abaiLayerSolo?.(targetCanvas)) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height); ctx.restore(); }
+    else {
     ctx.fillStyle = '#0A0A0A'; ctx.fillRect(0, 0, offs.cw, offs.ch);
     ctx.fillStyle = '#1A1A1A'; ctx.fillRect(offs.ix, offs.iy, iw, ih); ctx.fillRect(offs.mx, offs.my, maskW, maskH);
+    }
     }
     /** 照片＋遮罩底下那張畫完之後（還沒畫遮罩與圖案），拍下來給同一個手勢之後的每一格用 */
     const snapPatternBase = () => {

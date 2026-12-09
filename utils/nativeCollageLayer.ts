@@ -20,14 +20,14 @@ import { FX_DEFS, hasActiveFx } from './glEffects';
 
 interface LayerApi {
   show(): Promise<void>;
-  update(o: { cells: LayerCell[]; generation: number; backs?: Back[]; cubes?: { key: string; size: number; data: string }[];
+  update(o: { cells: LayerCell[]; generation: number; backs?: Back[]; solid?: { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number }; cubes?: { key: string; size: number; data: string }[];
     spatial?: SpatialMsg; spatialOff?: boolean; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; canvas?: { l: number; t: number; r: number; b: number } }): Promise<void>;
   hide(): Promise<void>;
   addListener(ev: 'drawn' | 'placed', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
   addListener(ev: 'drawError', cb: (d: { generation: number; error: string }) => void): Promise<{ remove(): void }>;
 }
 /** 都是 WebView 的 CSS 點 */
-export type LayerCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string; optics?: Record<string, number>; seam?: { g: number; ex: number; ey: number; ew: number; eh: number; el: number; et: number; er: number; eb: number } };
+export type LayerCell = { dim?: boolean; path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string; optics?: Record<string, number>; seam?: { g: number; ex: number; ey: number; ew: number; eh: number; el: number; et: number; er: number; eb: number } };
 /** 挖透明那幾層原本的底色（CSS 點、sRGB 0～255），外層在前 */
 type Back = { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number; ca: number };
 /** 整體特效（P3 第四段）送給原生的：work＝工作複本的鍵；data 只在這個鍵第一次送；l/t/r/b＝整張拼圖在畫面上的範圍（CSS 點） */
@@ -36,7 +36,7 @@ type SpatialMsg = { work: string; fxKey: string; fx: Record<string, number>; l: 
 export type LayerSpatial = { work: string; fx: Record<string, number>; rect: { l: number; t: number; r: number; b: number }; hybrid?: boolean; hybridWork?: string;
   working: (hybrid: boolean) => { w: number; h: number; data: Uint8ClampedArray } | null };
 /** 主畫布像素座標（還沒換成畫面座標） */
-type CanvasCell = { gk?: string; src?: string; path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string; optics?: Record<string, number>; seam?: { g: number; ex: number; ey: number; ew: number; eh: number; el: number; et: number; er: number; eb: number } };
+type CanvasCell = { dim?: boolean; gk?: string; src?: string; path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string; optics?: Record<string, number>; seam?: { g: number; ex: number; ey: number; ew: number; eh: number; el: number; et: number; er: number; eb: number } };
 
 /* 單張照片的濾鏡＋調節（P3 第二段）：烤成 33³ 色表（跟網頁照片同一份 bakePhotoFxLut）交給原生，原生從原圖畫時套上。
    只接「逐點的顏色」：特效（柔光、模糊、暗角…）、構圖、還沒下載好的濾鏡照舊由網頁畫那一格 */
@@ -203,10 +203,10 @@ export function nativeCollageLayerWanted(): boolean {
 
 /** 畫照片格子時的接收者：paintPhotoRegion 對這張畫布畫照片前先問它，收下就只挖空 */
 /** punch＝原生已經接手（挖空、不畫照片）；false＝原生還沒畫出第一格，照片網頁照畫，只記下格子先交給原生畫 */
-type Sink = { canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean; web?: Map<string, string>; known?: Set<string>; rect?: DOMRect };
+type Sink = { solo?: boolean; canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean; web?: Map<string, string>; known?: Set<string>; rect?: DOMRect };
 let sink: Sink | null = null;
 /** 給專業測試看的狀態：收到幾格、幾格沒有原生路徑、挖空幾格、送幾次、原生畫好第幾版 */
-const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, waitMove: 0, waitWhy: '', hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, recolour: 0, recolourWeb: 0, spatialRect: '' };
+const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, waitMove: 0, waitWhy: '', solo: 0, hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, recolour: 0, recolourWeb: 0, spatialRect: '' };
 (globalThis as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
 const geoed = (photo: RegionPhoto) => {
@@ -250,9 +250,10 @@ function knownNear(known: Set<string>, gk: string): boolean {
 /** 畫布像素 → 相對位置（x 類 ÷ 寬、y 類 ÷ 高；順序 l,t,r,b,ix,iy,iw,ih） */
 const relGeom = (v: number[], cw: number, ch: number) => v.map((x, i) => x / Math.max(1, i % 2 ? ch : cw));
 export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto, crop: { sx: number; sy: number; sw: number; sh: number },
-  dx: number, dy: number, dw: number, dh: number, clip?: number[]): boolean {
-  if (exportSink) return takeExportCell(ctx, photo, crop, dx, dy, dw, dh, clip);
+  dx: number, dy: number, dw: number, dh: number, clip?: number[], dim = false): boolean {
+  if (exportSink) return dim ? false : takeExportCell(ctx, photo, crop, dx, dy, dw, dh, clip);
   if (!sink || sink.canvas !== ctx.canvas) return false;
+  if (dim && !sink.solo) return false;   // 變暗的那張：只有單一畫面模式交給原生，其他照舊網頁畫
   const path = cellPath(photo);
   const m = ctx.getTransform();
   if (!path) diag.noPath++;
@@ -284,9 +285,11 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
      但畫布在螢幕上的位置要在「開始畫照片這一刻」才量（這時畫布尺寸、位置都已經換好），容許 1 點誤差（knownNear） */
   const R = (sink.rect ??= ctx.canvas.getBoundingClientRect()), sxk = R.width / Math.max(1, ctx.canvas.width), syk = R.height / Math.max(1, ctx.canvas.height);
   const gk = geomKey(path, 1, [R.left + l * sxk, R.top + t * syk, R.left + r * sxk, R.top + b * syk, R.left + cellIx * sxk, R.top + cellIy * syk, cellIw * sxk, cellIh * syk]);
-  sink.cells.push({ gk, src: photo.origSrc || photo.src, path, l, t, r, b, ix: cellIx, iy: cellIy, iw: cellIw, ih: cellIh, cube: cube || undefined, optics: op?.optics });
+  sink.cells.push({ gk, src: photo.origSrc || photo.src, path, l, t, r, b, ix: cellIx, iy: cellIy, iw: cellIw, ih: cellIh, cube: cube || undefined, optics: op?.optics, ...(dim ? { dim: true } : {}) });
   diag.cells++;
   if (!sink.punch) return false;
+  /* 單一畫面模式：網頁那層是透明的（底色也沒畫），照片不用挖洞、不用等位置；只有原生還沒解好的新照片網頁先自己畫 */
+  if (sink.solo) { if (sink.known && !sink.known.has(path)) { diag.waitNew++; return false; } diag.punched++; return true; }
   /* 12/8 導入照片陸續出現：原生還沒真的畫出這張（剛導入、還在解碼）就先不挖，網頁照畫；原生畫好會再叫網頁重畫一次才挖 */
   if (sink.known && !sink.known.has(path)) { diag.waitNew++; return false; }
   /* 12/9 逐格存圖：網頁重畫時照片位置變了（手勢、版面改變），洞馬上移走、原生晚一格才畫到新位置 → 露出黑一格。
@@ -462,7 +465,13 @@ export class NativeCollageLayer {
   private spatial: LayerSpatial | null = null;
   private sentWork = '';
   private spatialSent = false;
-  begin(canvas: HTMLCanvasElement, eligible: boolean, global: PhotoFx | null = null, spatial: LayerSpatial | null = null) {
+  /** 12/9 單一畫面模式（頂尖 App 的做法：整張拼圖只有一個原生畫面）：畫布底色＋照片全由原生畫，網頁那層透明、只畫選取框等介面。
+      不再挖洞、不用等原生跟上位置（沒有兩層要對齊 → 不會閃黑、不會有縫）。solo＝呼叫端確認這張拼圖只有照片＋底色（沒有文字、貼圖、遮罩、圖案） */
+  private solo = false;
+  /** 上一次正式畫是不是單一畫面模式（網頁沒鋪底色 → 原生要鋪） */
+  private lastSolo = false;
+  begin(canvas: HTMLCanvasElement, eligible: boolean, global: PhotoFx | null = null, spatial: LayerSpatial | null = null, solo = false) {
+    this.solo = eligible && solo;
     sink = null;
     bakeRepaintFn = this.onReady; this.lastRecolour = null;
     globalFx = global;
@@ -470,7 +479,8 @@ export class NativeCollageLayer {
     if (!eligible) { if (this.shown) { diag.hides++; diag.hideWhy = String((globalThis as any).__abaiLayerWhy || '').slice(0, 80); void this.hide(); } return; }
     if (!this.api) { void this.start(); return; }
     if (!this.ready) diag.notReady++;
-    sink = { canvas, cells: [], punch: this.ready, known: this.known };
+    sink = { canvas, cells: [], punch: this.ready, known: this.known, solo: this.ready && this.solo };
+    if (sink.solo) diag.solo++;
   }
 
   private last: { canvas: HTMLCanvasElement; cells: CanvasCell[]; key: string } | null = null;
@@ -511,6 +521,7 @@ export class NativeCollageLayer {
     if (this.emptyTimer) { clearTimeout(this.emptyTimer); this.emptyTimer = 0; }
     this.pendingEmpty = null;
     const t0 = performance.now();
+    this.lastSolo = !!s.solo;
     this.send(canvas, s.cells);
     (((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).layerSend ||= []).push(performance.now() - t0);
   }
@@ -532,7 +543,7 @@ export class NativeCollageLayer {
     const kx = rect.width / Math.max(1, canvas.width), ky = rect.height / Math.max(1, canvas.height);
     const cells: LayerCell[] = canvasCells.map(c => ({
       path: c.path, l: rect.left + c.l * kx, t: rect.top + c.t * ky, r: rect.left + c.r * kx, b: rect.top + c.b * ky,
-      ix: rect.left + c.ix * kx, iy: rect.top + c.iy * ky, iw: c.iw * kx, ih: c.ih * ky, cube: c.cube, optics: c.optics,
+      ix: rect.left + c.ix * kx, iy: rect.top + c.iy * ky, iw: c.iw * kx, ih: c.ih * ky, cube: c.cube, optics: c.optics, ...(c.dim ? { dim: true } : {}),
       seam: c.seam && { g: c.seam.g, ex: rect.left + c.seam.ex * kx, ey: rect.top + c.seam.ey * ky, ew: c.seam.ew * kx, eh: c.seam.eh * ky, el: c.seam.el * kx, et: c.seam.et * ky, er: c.seam.er * kx, eb: c.seam.eb * ky },
     }));
     /* 原生還沒拿到的色表一起送（同一個色表只送一次） */
@@ -596,12 +607,12 @@ export class NativeCollageLayer {
       (window as { __abaiLayerBacks?: string }).__abaiLayerBacks = `${seen.join(' > ')}；送出 ${backs.length} 層`;
       if (el) this.restore = punchThrough(el, []);
       { const fl = (globalThis as any).__abaiFilmLog; if (fl) fl.push({ t: performance.now(), sig: '', ev: 'show' }); }
-      void api.show().then(() => api.update({ cells, generation, backs, cubes: newCubes, spatial, spatialOff, view, moving, canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom } })).catch(() => this.hide());
+      void api.show().then(() => api.update({ cells, generation, backs, cubes: newCubes, spatial, spatialOff, view, moving, canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}) })).catch(() => this.hide());
       if (!this.raf) this.raf = requestAnimationFrame(this.follow);
     } else {
       /* 專業測試：暫時不套色表，量色表在原生 GPU 上的成本 */
       const qa = (globalThis as any).__abaiQANoCube;
-      void api.update({ cells, generation, cubes: newCubes, spatial, spatialOff, view, moving, canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, ...(qa !== undefined ? { qaNoCube: !!qa } : {}) }).catch(() => {});
+      void api.update({ cells, generation, cubes: newCubes, spatial, spatialOff, view, moving, canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}), ...(qa !== undefined ? { qaNoCube: !!qa } : {}) }).catch(() => {});
     }
   }
 
@@ -675,12 +686,14 @@ export class NativeCollageLayer {
 
 /* 12/8：原生沒收、網頁自己畫的照片記下來（連同當時的調整）。拖滑桿只換原生色表時，改到的若是網頁自己畫的那張就不能走快路
    （實機抓到：沒放大時那張照片由網頁畫，快路沒重畫網頁 → 按著時顏色沒變） */
-const takePhotoCellNoted: typeof takePhotoCell = (ctx, photo, crop, dx, dy, dw, dh, clip) => {
-  const ok = takePhotoCell(ctx, photo, crop, dx, dy, dw, dh, clip);
+const takePhotoCellNoted: typeof takePhotoCell = (ctx, photo, crop, dx, dy, dw, dh, clip, dim) => {
+  const ok = takePhotoCell(ctx, photo, crop, dx, dy, dw, dh, clip, dim);
   if (!ok && !exportSink && sink && sink.canvas === ctx.canvas) (sink.web ||= new Map()).set(photo.origSrc || photo.src, JSON.stringify(photo.fx ?? null));
   return ok;
 };
 (globalThis as { __abaiPhotoCellSink?: typeof takePhotoCell }).__abaiPhotoCellSink = takePhotoCellNoted;
+/** 單一畫面模式：這張畫布現在由原生畫底色＋照片 → collageScene 不鋪底色（留透明） */
+(globalThis as { __abaiLayerSolo?: (c: HTMLCanvasElement) => boolean }).__abaiLayerSolo = (c: HTMLCanvasElement) => !!sink && sink.canvas === c && !!sink.solo;
 /** 12/8：照片調節要不要先算 —— 這一格會被原生收下（挖空、原生從原圖套色表畫）就不用。
     只是預告：真的收不收還是 takePhotoCell 決定，沒收時呼叫端當場補算（見 collageScene 的 lazyImg） */
 export function photoCellWillTake(canvas: HTMLCanvasElement, photo: RegionPhoto): boolean {
