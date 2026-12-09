@@ -7698,6 +7698,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        不重排版、不重畫；照片由原生從原圖（金字塔）畫，一樣清楚。手停 90ms 或放手才照新倍率正式重畫一次。
        跟上次正式畫的倍率差超過 1.4 倍就先正式重畫一次（網頁那層的線條不會放到看得出糊）。測試開關 abaiPinchCamera = '0' 關掉 */
     const L=nativeLayerRef.current;
+    (globalThis as any).__abaiViewMoving=()=>!!viewPinchRef.current||performance.now()<wheelUntilRef.current;
     let camOk=!precise&&!!L?.active&&!motionOn;
     try{if(localStorage.getItem('abaiPinchCamera')==='0')camOk=false;}catch{/* 無痕 */}
     /* 12/9 逐格錄影：手勢第一格以前沒有「鏡頭基準」→ 網頁整張重畫、洞立刻移動，原生晚一格 → 閃黑一格。

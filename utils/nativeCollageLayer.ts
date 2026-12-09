@@ -231,6 +231,9 @@ export function punchWorking(canvas: HTMLCanvasElement, fn: () => void): number 
 /** 照片在這張畫布上的位置記號（畫布寬＋格子＋照片擺放，四捨五入到像素）：原生畫過這個位置，網頁才挖洞 */
 /** 網頁這一格因為「原生還沒畫過這個位置」自己畫了照片、在等原生的位置記號（原生畫好才需要叫網頁重畫） */
 const waitingGeom = new Set<string>();
+/* 12/9 晚：捏合／平移中，原生跟上新位置後不另外叫網頁重畫（那次重畫就是「捏合重畫 3 次」多出來的一次、會掉格）；
+   網頁這段時間自己畫著照片（不會黑），手勢自然的下一次重畫（停 90ms／放手）就會挖洞交給原生 */
+const gestureNow = () => { try { return !!(globalThis as any).__abaiViewMoving?.(); } catch { return false; } };
 const geomKey = (path: string, cw: number, v: number[]) => '#' + path + '|' + cw + '|' + v.map(x => Math.round(x * 2)).join(',');   // 螢幕座標，半點為單位
 /** 原生畫過「幾乎一樣」的位置也算（不同解析度重畫時，格子邊緣取整到像素會差一點點；容許 2/500 畫布） */
 function knownNear(known: Set<string>, gk: string): boolean {
@@ -430,14 +433,14 @@ export class NativeCollageLayer {
          以前要等高解析度也好了才回報「畫好」，放手那次重畫一定等不到，網頁自己多畫一次照片＋再重畫一次（捏合重畫 3 次的來源） */
       this.placedListener = await api.addListener('placed', d => {
         for (const [g, paths] of this.genPaths) if (g <= d.generation) for (const p of paths) if (p.startsWith('#')) this.known.add(p);
-        if (this.wakeWaiting() && this.ready && this.shown) this.onReady();
+        if (this.wakeWaiting() && this.ready && this.shown && !gestureNow()) this.onReady();
       }).catch(() => null);
       this.listener = await api.addListener('drawn', d => {
         this.drawnGen = Math.max(this.drawnGen, d.generation); diag.drawn = this.drawnGen;
         let added = false;
         /* 新照片（路徑）原生畫好 → 要叫網頁重畫挖洞；新位置（# 開頭）只有網頁真的在等它時才叫（捏合只動鏡頭時原生每格都是新位置，不能每格都叫網頁重畫） */
         for (const [g, paths] of this.genPaths) if (g <= d.generation) { for (const p of paths) if (!this.known.has(p)) { this.known.add(p); if (!p.startsWith('#') || waitingGeom.delete(p)) added = true; } this.genPaths.delete(g); }
-        if (!added && this.wakeWaiting()) added = true;
+        if (!added && this.wakeWaiting() && !gestureNow()) added = true;
         if (waitingGeom.size > 200) waitingGeom.clear();
         /* 位置記號（# 開頭）會一直累積：太多就丟掉最舊的位置記號（照片路徑本身留著） */
         if (this.known.size > 600) { let n = this.known.size - 400; for (const k of this.known) { if (n <= 0) break; if (k.startsWith('#')) { this.known.delete(k); n--; } } }
