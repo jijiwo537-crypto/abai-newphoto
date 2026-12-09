@@ -1429,7 +1429,7 @@ async function scenarioPro(run: string) {
         /* 12/7 使用者回報：放大時 App 最頂端看得到預覽（原生照片層沒裁到預覽框）。放大前後各截一次預覽框上方那一條，要一樣 */
         const topBand = { getBoundingClientRect: () => ({ left: 0, top: 0, width: window.innerWidth, height: Math.max(8, Math.floor(r.top)) }) } as unknown as Element;
         const topKey = `top-${Date.now() % 100000}`, topGrab = await heldGrab(`${topKey}-held`, topBand, true);
-        const pq = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }); const pwm0 = (window as any).__abaiLayerState?.waitMove ?? 0, pld0 = (pq.layerDraw || []).length, prd0 = ((window as any).__abaiCollageRender ||= []).length;
+        const pq = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }); const pwm0 = (window as any).__abaiLayerState?.waitMove ?? 0, _pw = ((window as any).__abaiLayerState && ((window as any).__abaiLayerState.waitWhy = '')), pld0 = (pq.layerDraw || []).length, prd0 = ((window as any).__abaiCollageRender ||= []).length;
         const pinchNat = await nativePlugin<{ timing(): Promise<{ cpu: number[]; gpu: number[] }> }>('NativeCollageLayer').catch(() => null);
         try { await pinchNat?.timing(); } catch { /* 舊版沒有 */ }
         (window as any).__abaiPinchQA = true; (window as any).__abaiPinchPaint = []; (window as any).__abaiPinchCam = 0; (window as any).__abaiPinchIdle = 0; (window as any).__abaiPinchMinDensity = undefined;
@@ -1460,7 +1460,7 @@ async function scenarioPro(run: string) {
                  要驗兩件事：重畫次數真的降了（≤2）；捏合中網頁那層從沒低於 1 個畫布像素／螢幕像素（不會看得出糊） */
               const dens = (window as any).__abaiPinchMinDensity as number | undefined;
               if (NAT_MODE === '1') { const okD = ld.length <= 2 && (dens == null || dens >= 1); if (!okD) allOk = false;
-                lines.push(`${okD ? '✓' : '✗'} 捏合少重畫且不糊：網頁正式重畫 ${ld.length} 次（要 ≤2；其中等原生換位置 ${((window as any).__abaiLayerState?.waitMove ?? 0) - pwm0} 張）、網頁那層最低清晰度 ${dens == null ? '-' : dens.toFixed(2)}（要 ≥1）`); } } }
+                lines.push(`${okD ? '✓' : '✗'} 捏合少重畫且不糊：網頁正式重畫 ${ld.length} 次（要 ≤2；其中等原生換位置 ${((window as any).__abaiLayerState?.waitMove ?? 0) - pwm0} 張${(window as any).__abaiLayerState?.waitWhy ? '：' + (window as any).__abaiLayerState.waitWhy : ''}）、網頁那層最低清晰度 ${dens == null ? '-' : dens.toFixed(2)}（要 ≥1）`); } } }
           lines.push(`（兩指放大 16 格拆解：網頁畫 ${ld.length} 次 中位 ${md(ld)}／最慢 ${mx(ld)}ms；含改尺寸＋排版 ${pp.length} 次 中位 ${md(pp)}／最慢 ${mx(pp)}ms；整個畫面重新整理 ${rd.length} 次 中位 ${md(rd)}／最慢 ${mx(rd)}ms${natLine}）`); }
         const heldKey = `pinch-${Date.now() % 100000}`;
         await sleep(95); const spHeld = (window as any).__abaiLayerState?.spatialRect || ''; const grabbed = await heldGrab(`${heldKey}-held`, st, true);

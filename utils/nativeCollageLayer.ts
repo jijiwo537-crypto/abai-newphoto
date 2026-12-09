@@ -206,7 +206,7 @@ export function nativeCollageLayerWanted(): boolean {
 type Sink = { canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean; web?: Map<string, string>; known?: Set<string>; rect?: DOMRect };
 let sink: Sink | null = null;
 /** 給專業測試看的狀態：收到幾格、幾格沒有原生路徑、挖空幾格、送幾次、原生畫好第幾版 */
-const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, waitMove: 0, hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, recolour: 0, recolourWeb: 0, spatialRect: '' };
+const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, waitMove: 0, waitWhy: '', hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, recolour: 0, recolourWeb: 0, spatialRect: '' };
 (globalThis as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
 const geoed = (photo: RegionPhoto) => {
@@ -288,7 +288,7 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   if (sink.known && !sink.known.has(path)) { diag.waitNew++; return false; }
   /* 12/9 逐格存圖：網頁重畫時照片位置變了（手勢、版面改變），洞馬上移走、原生晚一格才畫到新位置 → 露出黑一格。
      這個位置原生還沒真的畫過：這一格網頁自己畫，原生畫好（回報 drawn）會叫網頁再重畫一次才挖 */
-  if (sink.known && !sink.known.has(gk) && !knownNear(sink.known, gk)) { diag.waitMove++; waitingGeom.add(gk); return false; }
+  if (sink.known && !sink.known.has(gk) && !knownNear(sink.known, gk)) { diag.waitMove++; waitingGeom.add(gk); if (!diag.waitWhy) { const head = gk.slice(0, gk.lastIndexOf('|') + 1); diag.waitWhy = gk.slice(head.length) + ' vs ' + ([...sink.known].filter(k => k.startsWith(head)).slice(-2).map(k => k.slice(head.length)).join(' / ') || '（原生沒畫過這張）') + ' rect ' + [R.left, R.top, R.width, R.height].map(v => v.toFixed(1)).join(','); } return false; }
   diag.punched++;
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'destination-out';
   ctx.fillStyle = '#000'; ctx.fillRect(l, t, r - l, b - t); ctx.restore();
