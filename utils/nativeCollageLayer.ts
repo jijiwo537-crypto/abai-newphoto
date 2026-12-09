@@ -21,7 +21,7 @@ import { FX_DEFS, hasActiveFx } from './glEffects';
 interface LayerApi {
   show(): Promise<void>;
   update(o: { cells: LayerCell[]; generation: number; backs?: Back[]; cubes?: { key: string; size: number; data: string }[];
-    spatial?: SpatialMsg; spatialOff?: boolean; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean }): Promise<void>;
+    spatial?: SpatialMsg; spatialOff?: boolean; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; canvas?: { l: number; t: number; r: number; b: number } }): Promise<void>;
   hide(): Promise<void>;
   addListener(ev: 'drawn', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
   addListener(ev: 'drawError', cb: (d: { generation: number; error: string }) => void): Promise<{ remove(): void }>;
@@ -136,6 +136,21 @@ export function splitPhotoOptics(fx: PhotoFx | undefined): { colour: PhotoFx; op
   if (hasPhotoFx(colour as PhotoFx) && !supportsSceneColour(colour as PhotoFx)) return null;
   return { colour: colour as PhotoFx, optics };
 }
+/* 12/9 使用者實測「滑桿順但照片不跟」（逐格錄影：放大後拖曝光，照片連續 660～1016ms 沒變）：
+   拖動中每一格都是新的值 → 新的色表交給背景烤 → 還沒好就沿用「上一格送出的」色表。
+   但背景烤好時滑桿已經到下一個值，又是還沒好 → 一直沿用最早那一張，整段拖完才更新。
+   改成：還沒好時，用這張照片最近要過、而且已經烤好的那一個值（最接近手指的），不是一直卡在最早那張 */
+const recentAsk = new Map<string, PhotoFx[]>();
+function cubeForPath(path: string, fx: PhotoFx, allowAsync: boolean): string | null | undefined | typeof PENDING {
+  const c = cubeFor(fx, allowAsync);
+  if (c !== PENDING) { recentAsk.delete(path); return c; }
+  const list = recentAsk.get(path) ?? []; list.push(fx); while (list.length > 8) list.shift(); recentAsk.set(path, list);
+  for (let i = list.length - 2; i >= 0; i--) {
+    const k = cubeFor(list[i], true);
+    if (k !== PENDING && k !== null) { list.splice(0, i); return k; }
+  }
+  return PENDING;
+}
 function cubeFor(fx: PhotoFx, allowAsync = false): string | null | undefined {
   const photoOn = !!fx && hasPhotoFx(fx), globalOn = !!globalFx && hasPhotoFx(globalFx);
   if (!photoOn && !globalOn) return undefined;                  // 沒有顏色調整：不用色表
@@ -211,7 +226,7 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   const op = !globalFx ? splitPhotoOptics(photo.fx as PhotoFx) : null;
   /* 這張照片上一格有畫過（色表還在）：這一格的色表可以交給背景執行緒烤，還沒好先沿用上一格的 */
   const prev = lastCube.get(path), canWait = lastCube.has(path) && (prev === undefined || cubes.has(prev));
-  let cube = cubeFor(op ? op.colour : photo.fx as PhotoFx, canWait);
+  let cube = canWait ? cubeForPath(path, op ? op.colour : photo.fx as PhotoFx, true) : cubeFor(op ? op.colour : photo.fx as PhotoFx, false);
   if (cube === PENDING) { cube = prev; diag.stale++; }
   if (cube === null) { diag.cubeNull++; return false; }
   lastCube.set(path, cube);
@@ -404,7 +419,7 @@ export class NativeCollageLayer {
     if (!this.shown || !this.last) return;
     const r = this.last.canvas.getBoundingClientRect();
     const key = `${r.left},${r.top},${r.width},${r.height}`;
-    if (key !== this.last.key) this.send(this.last.canvas, this.last.cells);
+    if (key !== this.last.key) this.send(this.last.canvas, this.last.cells, true);
     this.raf = requestAnimationFrame(this.follow);
   };
 
@@ -412,7 +427,7 @@ export class NativeCollageLayer {
   track() {
     if (!this.shown || !this.last) return;
     const r = this.last.canvas.getBoundingClientRect();
-    if (`${r.left},${r.top},${r.width},${r.height}` !== this.last.key) this.send(this.last.canvas, this.last.cells);
+    if (`${r.left},${r.top},${r.width},${r.height}` !== this.last.key) this.send(this.last.canvas, this.last.cells, true);
   }
 
   /** 畫完主畫面：把收下的格子換成畫面座標送給原生 */
@@ -425,7 +440,8 @@ export class NativeCollageLayer {
     (((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).layerSend ||= []).push(performance.now() - t0);
   }
 
-  private send(canvas: HTMLCanvasElement, canvasCells: CanvasCell[]) {
+  /** moving：畫面正在移動（捏合、平移、跟著版面位置變）→ 原生每張照片往外多畫一圈，蓋住「網頁的洞先動、原生晚一格」露出的黑 */
+  private send(canvas: HTMLCanvasElement, canvasCells: CanvasCell[], moving = false) {
     if (!this.api) return;
     (globalThis as any).__abaiLayerResend = () => { if (this.last) this.send(this.last.canvas, this.last.cells); };
     const rect = canvas.getBoundingClientRect();
@@ -494,12 +510,12 @@ export class NativeCollageLayer {
       /* 給專業測試看：讓出透明的每一層原本是什麼底色、送了哪些（外圍顏色對不上時用） */
       (window as { __abaiLayerBacks?: string }).__abaiLayerBacks = `${seen.join(' > ')}；送出 ${backs.length} 層`;
       if (el) this.restore = punchThrough(el, []);
-      void api.show().then(() => api.update({ cells, generation, backs, cubes: newCubes, spatial, spatialOff, view })).catch(() => this.hide());
+      void api.show().then(() => api.update({ cells, generation, backs, cubes: newCubes, spatial, spatialOff, view, moving, canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom } })).catch(() => this.hide());
       if (!this.raf) this.raf = requestAnimationFrame(this.follow);
     } else {
       /* 專業測試：暫時不套色表，量色表在原生 GPU 上的成本 */
       const qa = (globalThis as any).__abaiQANoCube;
-      void api.update({ cells, generation, cubes: newCubes, spatial, spatialOff, view, ...(qa !== undefined ? { qaNoCube: !!qa } : {}) }).catch(() => {});
+      void api.update({ cells, generation, cubes: newCubes, spatial, spatialOff, view, moving, canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, ...(qa !== undefined ? { qaNoCube: !!qa } : {}) }).catch(() => {});
     }
   }
 
@@ -536,7 +552,7 @@ export class NativeCollageLayer {
          顏色部分換色表、特效參數直接交給原生（原生算新的那張時照樣畫上一張，不會閃）。有整體顏色時照舊整張重畫 */
       const op = !global.colour ? splitPhotoOptics(photo.fx as PhotoFx) : null;
       const prev = lastCube.get(c.path), canWait = lastCube.has(c.path) && (prev === undefined || cubes.has(prev));
-      let cube = cubeFor(op ? op.colour : photo.fx as PhotoFx, canWait);
+      let cube = canWait ? cubeForPath(c.path, op ? op.colour : photo.fx as PhotoFx, true) : cubeFor(op ? op.colour : photo.fx as PhotoFx, false);
       if (cube === PENDING) { cube = prev; diag.stale++; }
       if (cube === null) return no('色表接不了');
       const { optics: _old, ...rest } = c;

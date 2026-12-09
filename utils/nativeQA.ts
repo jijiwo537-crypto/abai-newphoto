@@ -1362,7 +1362,7 @@ async function scenarioPro(run: string) {
     const bad: string[] = [];
     const spikes = f.spike.map((v, i) => v > 0 ? i : -1).filter(i => i >= 0);
     if (spikes.length) bad.push(`閃一下 ${spikes.length} 格（第 ${spikes.slice(0, 6).map(i => Math.round(f.t[i])).join('、')}ms，最多 ${Math.max(...f.spike)} 塊）`);
-    let flash = 0; for (let i = 1; i < f.n - 1; i++) if (f.dark[i] - Math.min(f.dark[i - 1], f.dark[i + 1]) > 0.01) flash++;
+    let flash = 0; for (let i = 1; i < f.n - 1; i++) if (f.dark[i] - Math.max(f.dark[i - 1], f.dark[i + 1]) > 0.01) flash++;   // 比前後兩格都黑才算（縮小時邊框慢慢露出來是正常的）
     if (flash) bad.push(`突然黑一塊 ${flash} 格`);
     const d0 = f.dark[0], dmax = Math.max(...f.dark);
     if (kind === 'zoomIn' && dmax - d0 > 0.015) bad.push(`放大中黑的部分變多 ${(d0 * 100).toFixed(1)}%→${(dmax * 100).toFixed(1)}%（照片被裁掉／沒畫到）`);

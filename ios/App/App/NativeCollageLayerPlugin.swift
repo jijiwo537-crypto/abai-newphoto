@@ -195,6 +195,12 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     /// 預覽框在畫面上的範圍（CSS 點）。12/7 使用者回報：放大時 App 最頂端看得到預覽 —— 原生層鋪滿整個畫面、照片只照格子裁，
     /// 放大後格子超出預覽框，從網頁透明的地方（頂端）露出來。照片一律再裁到預覽框裡；底色（backs）不受影響
     var viewClip: CGRect? { didSet { if viewClip != oldValue { setNeedsDisplay() } } }
+    /* 12/9 使用者實測：放大縮小、平移時照片被裁掉／閃黑。網頁（挖洞的位置）和原生（照片）兩條路更新，原生常慢一格：
+       洞先移到新位置、照片還在舊位置 → 露出底下的黑。移動中（網頁說 moving）每張照片往外多畫 bleed 點，
+       只畫在拼圖畫布範圍裡（畫布上照片以外是網頁不透明的邊框／底色，蓋得住），先畫多出來的那圈、再畫每格本身 ——
+       洞先動的那一格露出的是照片本身（晚一格的位置），不是黑 */
+    var moving = false { didSet { if moving != oldValue { setNeedsDisplay() } } }
+    var canvasRect: CGRect? = nil
     /// 每張照片解好的版本（照片路徑 → 解到多大、影像）。只在需要更清楚時才重解
     private var decoded: [String: (side: Int, image: CIImage)] = [:]
     private var pending: Set<String> = []
@@ -496,6 +502,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             seamAcc = nil
             if a.ok == a.total, let k = Self.seamDiv, let res = k.apply(extent: a.clip, arguments: [a.sum, a.cov]) { place(res, a.clip) } else { ready = false }
         }
+        var placedCells: [(CIImage, CGRect)] = []
         for c in cells {
             if let a = seamAcc, c.seam?.g != a.g { flushSeam() }
             if let sm = c.seam {
@@ -598,9 +605,15 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             let t = (c.rect.minY * k).rounded(), b = (c.rect.maxY * k).rounded()
             let clip = CGRect(x: l, y: ds.height - b, width: r - l, height: b - t)
             guard clip.width > 0, clip.height > 0 else { continue }
-            place(img, clip)
+            placedCells.append((img, clip))
         }
         flushSeam()
+        if moving, sp == nil, let cr = canvasRect {
+            let m = 28 * k
+            let canvasPx = CGRect(x: cr.minX * k, y: ds.height - cr.maxY * k, width: cr.width * k, height: cr.height * k).insetBy(dx: -m, dy: -m)
+            for (img, clip) in placedCells { let bl = clip.insetBy(dx: -m, dy: -m).intersection(canvasPx); if !bl.isNull { place(img, bl) } }
+        }
+        for (img, clip) in placedCells { place(img, clip) }
         ABAIStage.value = "原生照片層 draw：光暈層"
         if let sp = sp, !clips.isEmpty {
             let shown = Self.applyOptics(photos, sp, k: k, height: ds.height) ?? photos
@@ -741,6 +754,12 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             func d(_ k: String) -> CGFloat? { (vo[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
             if let l = d("l"), let t = d("t"), let r = d("r"), let b = d("b"), r > l, b > t { viewClip = CGRect(x: l, y: t, width: r - l, height: b - t) }
         }
+        let moving = call.getBool("moving") ?? false
+        var canvasRect: CGRect? = nil
+        if let co = call.getObject("canvas") {
+            func d(_ k: String) -> CGFloat? { (co[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
+            if let l = d("l"), let t = d("t"), let r = d("r"), let b = d("b"), r > l, b > t { canvasRect = CGRect(x: l, y: t, width: r - l, height: b - t) }
+        }
         let spatialRaw = call.getObject("spatial")
         let spatialOff = call.getBool("spatialOff") ?? false
         let qaNoCube = call.getBool("qaNoCube")
@@ -748,6 +767,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             guard let v = self.view else { call.resolve(); return }
             if let web = self.bridge?.webView, v.frame != web.frame { v.frame = web.frame }
             v.viewClip = viewClip
+            v.canvasRect = canvasRect; v.moving = moving
             if let b = backs { v.backs = b.map { (rect: $0.0, color: $0.1) } }
             for (k, c) in newCubes { v.cubes[k] = c }
             if v.cubes.count > 32 {   // 用不到的舊色表清掉（只留這次格子用到的）
