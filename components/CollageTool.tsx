@@ -6439,7 +6439,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     };
     /* 給專業測試（12/8 ③）：加一個文字物件（疊在照片上），驗證有物件時原生照片層照樣接手、畫面跟網頁一樣 */
     (window as any).__abaiCollageAddText = () => {
-      const offs = getLayoutOffsets(); if (!offs) return false;
+      /* 12/9：用最新的那份（這個 effect 只在濾鏡清單變時重建，直接叫會拿到剛進工具、還沒有照片時的版本 → 永遠 null、這項一直沒跑到） */
+      const offs = (getLayoutOffsetsRef.current ?? getLayoutOffsets)(); if (!offs) return false;
       const size = Math.round(Math.min(offs.cw, offs.ch) * 0.09), w = size * 4, h = size * 1.3;
       setObjects(prev => [...prev, { id: 'qa-' + Math.random().toString(36).slice(2, 7), type: 'text', text: 'ABAI', color: '#ffffff', size,
         fontFamily: DEFAULT_FONT, bold: true, italic: false, letterSpacing: 0, strokeWidth: 0, strokeColor: '#000000', glow: 0, glowColor: '#ffffff',
