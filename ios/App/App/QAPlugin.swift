@@ -222,7 +222,6 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
        dark＝接近全黑的比例（挖了洞原生卻沒畫 → 透出底下的黑），diff＝跟上一格平均差（畫面有沒有在動），
        spike＝閃一下的格子數（某幾小塊這一格突然變、下一格又變回來），t＝時間（ms）。 */
     private var filmLink: CADisplayLink?
-    private static let filmCI = CIContext(options: [.workingColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!, .cacheIntermediates: false])
     private var filmRect = CGRect.zero
     private var filmCost: [Double] = []
     private static var filmSeq = 0
@@ -253,11 +252,10 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         ABAICollageLayerView.timingLock.lock(); let nat = ABAICollageLayerView.presentLogOn ? ABAICollageLayerView.filmFrame : nil; ABAICollageLayerView.timingLock.unlock()
         var natCG: CGImage? = nil
         if let nf = nat, let wv = bridge?.webView, wv.superview != nil {
+            /* 小圖是整個原生畫面縮到寬 300（CGImage 由上往下）：切出錄影那一塊 */
             let vr = r.offsetBy(dx: -nf.viewFrame.minX, dy: -nf.viewFrame.minY)
-            let crop = CGRect(x: vr.minX * nf.k, y: nf.size.height - vr.maxY * nf.k, width: vr.width * nf.k, height: vr.height * nf.k)
-            let sx = CGFloat(w) / crop.width, sy = CGFloat(h) / crop.height
-            let small = nf.image.cropped(to: crop).transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY).scaledBy(x: 1, y: 1)).transformed(by: CGAffineTransform(scaleX: sx, y: sy))
-            natCG = Self.filmCI.createCGImage(small, from: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+            let sc = CGFloat(nf.image.width) / max(1, nf.size.width) * nf.k
+            natCG = nf.image.cropping(to: CGRect(x: vr.minX * sc, y: vr.minY * sc, width: vr.width * sc, height: vr.height * sc).integral)
         }
         let img = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: fmt).image { rc in
             if let nc = natCG, let wv = bridge?.webView {
