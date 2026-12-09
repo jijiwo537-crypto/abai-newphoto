@@ -223,6 +223,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     private var filmLink: CADisplayLink?
     private var filmRect = CGRect.zero
     private var filmCost: [Double] = []
+    private static var filmSeq = 0
     private var film: [(t: Double, w: Int, h: Int, px: [UInt8])] = []
     @objc func filmStart(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
@@ -289,6 +290,21 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 if abs(b - a) > 30 && abs(b - n1) > 30 && abs(n1 - a) < 12 { spike[i] += 1 }
                 else if abs(b - a) > 30 && abs(n1 - a) > 30 && abs(n2 - a) < 12 && abs(b - n1) < 20 { spike[i] += 1 }
             } } }
+            /* 12/9：閃的那幾格前後各兩格存成圖（Documents/qa-film/第幾次-格.png），測試完拉回 Mac 親眼看是真閃還是錄影誤判 */
+            Self.filmSeq += 1
+            if let doc = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                let dir = doc.appendingPathComponent("qa-film"); try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                var saved = Set<Int>()
+                for (i, sp) in spike.enumerated() where sp > 0 && saved.count < 15 {
+                    for j in max(0, i - 2)...min(frames.count - 1, i + 2) where !saved.contains(j) {
+                        saved.insert(j); let f = frames[j]
+                        var px = f.px
+                        guard let ctx = CGContext(data: &px, width: f.w, height: f.h, bitsPerComponent: 8, bytesPerRow: f.w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue), let cg = ctx.makeImage(),
+                              let png = UIImage(cgImage: cg).pngData() else { continue }
+                        try? png.write(to: dir.appendingPathComponent(String(format: "%02d-%03d-%04dms.png", Self.filmSeq, j, Int(f.t - f0.t))))
+                    }
+                }
+            }
             call.resolve(["n": t.count, "t": t, "dark": dark, "diff": diff, "spike": spike, "costMed": cost.isEmpty ? 0 : cost[cost.count / 2], "costMax": cost.last ?? 0, "natPresents": plog.count, "natChanges": pChg, "natGap": pGap])
         }
     }
