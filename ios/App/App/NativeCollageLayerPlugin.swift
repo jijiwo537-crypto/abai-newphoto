@@ -506,6 +506,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             if a.ok == a.total, let k = Self.seamDiv, let res = k.apply(extent: a.clip, arguments: [a.sum, a.cov]) { place(res, a.clip) } else { ready = false }
         }
         var placedCells: [(CIImage, CGRect)] = []
+        var missDec = 0, missCube = 0
         for c in cells {
             if let a = seamAcc, c.seam?.g != a.g { flushSeam() }
             if let sm = c.seam {
@@ -514,7 +515,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 seamAcc!.total += 1
             }
             ensureDecoded(c)
-            guard let d = decoded[c.path] else { ready = false; continue }
+            guard let d = decoded[c.path] else { ready = false; missDec += 1; continue }
             let e = d.image.extent
             guard e.width > 0, e.height > 0, c.place.width > 0, c.place.height > 0 else { continue }
             /* 照片整張縮放到它在畫面上的位置（點 → 像素，y 軸翻成 Core Image 的由下往上） */
@@ -523,7 +524,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             /* 有濾鏡／調節：在照片本身（縮放前）套色表，跟網頁一樣在 sRGB 上查表 */
             var src = d.image
             if let key = c.cube, !qaNoCube {
-                guard let cube = cubes[key] else { ready = false; continue }   // 色表還沒到：這格先不算畫好（網頁不會挖空）
+                guard let cube = cubes[key] else { ready = false; missCube += 1; continue }   // 色表還沒到：這格先不算畫好（網頁不會挖空）
                 src = ABAIImageCore.apply(cube: cube, to: src)
             }
             /* 12/8：照片多解了一倍，平常是縮小著畫：縮到 0.75 以下要高品質縮小（直接線性縮細紋會閃）。
@@ -627,7 +628,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                                        commandBuffer: buffer, mtlTextureProvider: { drawable.texture })
         dest.colorSpace = ABAIImageCore.linearP3
         let gen = generation, isReady = ready, ctx = ciContext, frame = out, lm = levelMs
-        let cubeSig = Self.presentLogOn ? cells.map { $0.cube ?? "-" }.joined(separator: ",") : ""
+        let cubeSig = Self.presentLogOn ? "畫\(placedCells.count)/\(cells.count) 缺圖\(missDec) 缺色表\(missCube)" + (moving ? " 移動" : "") + "|" + cells.map { $0.cube ?? "-" }.joined(separator: ",") : ""
         inFlight += 1
         ABAIStage.value = "原生照片層 draw：送到背景"
         renderQueue.async { [weak self] in
