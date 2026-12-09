@@ -1838,6 +1838,9 @@ async function scenarioPro(run: string) {
           await (window as any).__abaiCollageSetPhotoFx?.(null, lut, fx); await sleep(4000); };
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋整體柔光', withSpatial({ soft: 60, softThreshold: 80, softRadius: 100 })]);
         (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋整體光暈＋濾鏡', withSpatial({ fringeIntensity: 60, fringeSize: 10, fringeFeather: 100, exposure: 12 }, true)]);
+        /* 12/9 ④：整體一般特效（VHS、故障方塊＋調節）存檔交給原生 ABAIFx，套在原生拼好的整張上 → 成品要跟網頁存的一樣 */
+        (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋整體 VHS', withSpatial({ fxVhs: 60 })]);
+        (cases as [string, () => void | Promise<void>][]).push(['編輯裡的拼圖＋整體故障方塊＋調節', withSpatial({ fxBlocks: 60, exposure: 12 })]);
         /* 構圖過的照片（P4）：原生畫網頁烤好的那張 */
         const withGeo = async () => { pickInto('collage')(f12 ||= await photos(3, { w: 4032, h: 3024 })); await settle(); await sleep(2500);
           await (window as any).__abaiCollageComposePhoto?.(1, { angle: -5, flipV: true, crop: { x: 0.05, y: 0.1, w: 0.9, h: 0.8 } }); await sleep(2000); };

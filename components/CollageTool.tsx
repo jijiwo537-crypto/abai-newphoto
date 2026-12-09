@@ -6316,6 +6316,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const c = hasPhotoFx(colour as PhotoFx) ? colour as PhotoFx : null;
     return { colour: c, spatial: !other && active.length === 1 ? spatial : null };
   };
+  /** 12/9 ④：整體設定＝逐點顏色＋一般特效（fx 系列，VHS／故障方塊…）→ 存檔時一般特效交給原生 ABAIFx 套在原生拼好的整張成品上 */
+  const splitGlobalFxSeries = (gfx: PhotoFx): { colour: PhotoFx | null; fx: Record<string, number> } | null => {
+    const op = splitPhotoOptics(gfx);
+    if (!op || !Object.keys(op.optics).length || !Object.keys(op.optics).every(k => k.startsWith('fx'))) return null;
+    return { colour: hasPhotoFx(op.colour) ? op.colour : null, fx: op.optics };
+  };
   /** 原生照片層的整體特效要的工作複本：整張拼圖（不含整體那一層的照片）畫成長邊 800，套上整體顏色，讀回 sRGB 像素 */
   const spatialWorkKey = useRef('');
   /** 合成模式（原生自己合成照片進工作複本）不能用時永久改回整張 */
@@ -8686,7 +8692,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 12/7 B 階段：整體柔光／光暈／朦朧（剛好一種，可再加濾鏡＋調節）也接 —— 跟預覽同一個開關 abaiNativeCollageSpatial */
     const spatialOk = nativeFlag('abaiNativeCollageSpatial');
     const why = (w: string) => { (window as any).__abaiNativePhotoExportWhy = w; return null; };
-    if (gfx && (!simple || (gfx.lut && !getLoadedLut(gfx.lut)) || !(colourOnlyFx(gfx) || (spatialOk && !!splitGlobalFx(gfx).spatial))))
+    if (gfx && (!simple || (gfx.lut && !getLoadedLut(gfx.lut)) || !(colourOnlyFx(gfx) || (spatialOk && !!splitGlobalFx(gfx).spatial) || !!splitGlobalFxSeries(gfx))))
       return why(`整體設定接不了（簡易=${simple}、濾鏡載好=${!gfx.lut || !!getLoadedLut(gfx.lut)}、開關=${spatialOk}、拆分=${JSON.stringify(splitGlobalFx(gfx).spatial)}、鍵=${Object.keys(gfx).filter(k => (gfx as any)[k]).join(',')}）`);
     const simpleOk = simple && !maskImageState && patternType === 'none' && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));   // 12/8 ③：貼圖／文字／圖形疊在上面照樣網頁畫（跟創意拼圖一樣），只有會取樣底下的背景遮罩不行
     const creativeOk = !simple && !isVideoEl(imageState.img) && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));
@@ -8785,12 +8791,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
             renderTileRef.current(c, t.scale, win);
             if (firstTile) mark('第一塊已繪製');
             firstTile = false;
-          }, saveFormat === 'jpg' ? 'jpeg' : saveFormat, saveFormat === 'jpg' ? 1 : 0.97, t.maxTileSide, audit?.inspectOriginal, nativePhotos, nativePhotos ? nativeExportGlobal.current : null, nativePhotos ? nativeExportSpatial : null);
+          }, saveFormat === 'jpg' ? 'jpeg' : saveFormat, saveFormat === 'jpg' ? 1 : 0.97, t.maxTileSide, audit?.inspectOriginal, nativePhotos, nativePhotos ? nativeExportGlobal.current : null, nativePhotos ? nativeExportSpatial : null, nativePhotos ? nativeExportSeries : null);
           const rg = photoRegionRef.current?.globalFx;
           const rgFx = nativePhotoSrcs && simple && rg && hasPhotoFx(rg as PhotoFx) ? rg as PhotoFx : null;
           /* 整體有柔光／光暈：顏色那一段照舊接在照片色表後面，光暈那一段交給原生從整張的小工作複本算（同預覽） */
-          const rgSplit = rgFx && !colourOnlyFx(rgFx) ? splitGlobalFx(rgFx) : null;
+          const rgSeries = rgFx && !colourOnlyFx(rgFx) ? splitGlobalFxSeries(rgFx) : null;
+          const rgSplit = rgFx && !colourOnlyFx(rgFx) && !rgSeries ? splitGlobalFx(rgFx) : null;
           let nativeExportSpatial: NativeExportSpatial | null = null;
+          let nativeExportSeries: Record<string, number> | null = null;
           if (rgSplit?.spatial) {
             const wk = nativeSpatialWorking(rgSplit.colour);
             if (wk) {
@@ -8799,7 +8807,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
               nativeExportSpatial = { fx: rgSplit.spatial, w: wk.w, h: wk.h, data: btoa(bin) };
             }
           }
-          nativeExportGlobal.current = rgSplit ? rgSplit.colour : rgFx;
+          nativeExportGlobal.current = rgSeries ? rgSeries.colour : rgSplit ? rgSplit.colour : rgFx;
+          nativeExportSeries = rgSeries ? rgSeries.fx : null;
           nativeExportTakesGlobal.current = !!rgFx;
           /* 光暈那一段的工作複本做不出來：不能只交顏色（成品會少了光暈），整次改走原本的存法 */
           const spatialMissing = !!rgSplit?.spatial && !nativeExportSpatial;

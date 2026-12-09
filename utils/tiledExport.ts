@@ -128,7 +128,7 @@ async function exportTiledEmulated(W: number, H: number, margin: number, render:
 
 export async function exportTiled(W: number, H: number, margin: number, render: (c: HTMLCanvasElement, win: TileWindow) => void | Promise<void>,
   format: 'heic' | 'jpeg' | 'png', quality = 0.97, maxTileSide = TILE_MAX_SIDE,
-  inspectOriginal?: InspectTiledOriginal, nativePhotos = false, nativeGlobal: PhotoFx | null = null, nativeSpatial: NativeExportSpatial | null = null): Promise<{ url: string; preview: string | null } | null> {
+  inspectOriginal?: InspectTiledOriginal, nativePhotos = false, nativeGlobal: PhotoFx | null = null, nativeSpatial: NativeExportSpatial | null = null, nativeSeries: Record<string, number> | null = null): Promise<{ url: string; preview: string | null } | null> {
   const api = await nativeImage() as unknown as AssembleApi | null;
   lastTiledFailure = '';
   const emu = emulation();
@@ -145,10 +145,11 @@ export async function exportTiled(W: number, H: number, margin: number, render: 
       done.push({ path: f.path, x: t.x, y: t.y });
       await new Promise(r => setTimeout(r, 0));   // 每塊之間讓畫面喘口氣（「儲存中」的轉圈不會卡住）
     }
-    const extra: { cells?: ExportCell[]; cubes?: { key: string; size: number; data: string }[]; spatial?: NativeExportSpatial } = photos ? {
+    const extra: { cells?: ExportCell[]; cubes?: { key: string; size: number; data: string }[]; spatial?: NativeExportSpatial; globalFx?: Record<string, number> } = photos ? {
       cells: photos.cells,
       cubes: [...new Set(photos.cells.map(c => c.cube).filter((k): k is string => !!k))].map(exportCube).filter((c): c is NonNullable<typeof c> => !!c),
       ...(nativeSpatial ? { spatial: nativeSpatial } : {}),
+      ...(nativeSeries ? { globalFx: nativeSeries } : {}),   // 12/9 ④：整體一般特效，原生套在拼好的整張上
     } : {};
     if (photos && extra.cubes!.length !== new Set(photos.cells.map(c => c.cube).filter(Boolean)).size) { lastTiledFailure = '原生合成照片：色表不見了'; return null; }
     const r = await api.assembleTiles({ width: W, height: H, p3: !!p3, format, quality, tiles: done, ...extra });

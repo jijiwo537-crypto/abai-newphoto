@@ -388,6 +388,10 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
             spatialIn = (fx, [UInt8](bytes), w, h)
         }
         let spatialWork = spatialIn
+        /* 12/9 ④：整體一般特效（VHS／故障方塊…，ABAIFx 跟網頁同一套著色器）：拼好、照片合成好之後整張套一次 */
+        var seriesIn: [String: Double] = [:]
+        for (k, v) in (call.getObject("globalFx") ?? [:]) { if let n = v as? NSNumber { seriesIn[k] = n.doubleValue } }
+        let series = seriesIn
         queue.async {
             autoreleasepool {
                 let big = ABAIImageCore.newFileURL(ext: "abpx")
@@ -440,6 +444,12 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                         }
                         guard let composed = NativeImagePlugin.composePhotos(cells: cellList, cubes: cubeTable, over: img, width: W, height: H, spatial: sp) else { throw NSError(domain: "tiles", code: 7) }
                         img = composed
+                    }
+                    if !series.isEmpty {
+                        let fctx = CIContext(options: [.workingColorSpace: ABAIImageCore.linearP3, .cacheIntermediates: false])
+                        let flat = img.composited(over: CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: W, height: H)))
+                        guard let fxd = ABAICollageLayerView.fxImage(flat, series, cap: max(W, H), ctx: fctx) else { throw NSError(domain: "tiles", code: 10) }
+                        img = fxd
                     }
                     let data = try ABAIImageCore.encode(img, format: format, quality: quality, space: CGColorSpace(name: p3 ? CGColorSpace.displayP3 : CGColorSpace.sRGB))
                     let file = ABAIImageCore.newFileURL(ext: format == .png ? "png" : (format == .jpeg ? "jpg" : "heic"))
