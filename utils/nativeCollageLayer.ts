@@ -36,7 +36,7 @@ type SpatialMsg = { work: string; fxKey: string; fx: Record<string, number>; l: 
 export type LayerSpatial = { work: string; fx: Record<string, number>; rect: { l: number; t: number; r: number; b: number }; hybrid?: boolean; hybridWork?: string;
   working: (hybrid: boolean) => { w: number; h: number; data: Uint8ClampedArray } | null };
 /** 主畫布像素座標（還沒換成畫面座標） */
-type CanvasCell = { src?: string; path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string; optics?: Record<string, number>; seam?: { g: number; ex: number; ey: number; ew: number; eh: number; el: number; et: number; er: number; eb: number } };
+type CanvasCell = { gk?: string; src?: string; path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string; optics?: Record<string, number>; seam?: { g: number; ex: number; ey: number; ew: number; eh: number; el: number; et: number; er: number; eb: number } };
 
 /* 單張照片的濾鏡＋調節（P3 第二段）：烤成 33³ 色表（跟網頁照片同一份 bakePhotoFxLut）交給原生，原生從原圖畫時套上。
    只接「逐點的顏色」：特效（柔光、模糊、暗角…）、構圖、還沒下載好的濾鏡照舊由網頁畫那一格 */
@@ -206,7 +206,7 @@ export function nativeCollageLayerWanted(): boolean {
 type Sink = { canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean; web?: Map<string, string>; known?: Set<string> };
 let sink: Sink | null = null;
 /** 給專業測試看的狀態：收到幾格、幾格沒有原生路徑、挖空幾格、送幾次、原生畫好第幾版 */
-const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, recolour: 0, recolourWeb: 0, spatialRect: '' };
+const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, waitMove: 0, hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, recolour: 0, recolourWeb: 0, spatialRect: '' };
 (globalThis as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
 const geoed = (photo: RegionPhoto) => {
@@ -228,6 +228,8 @@ export function punchWorking(canvas: HTMLCanvasElement, fn: () => void): number 
 }
 
 /** paintPhotoRegion 透過 globalThis.__abaiPhotoCellSink 呼叫：回傳 true＝已挖空，呼叫端不要畫照片 */
+/** 照片在這張畫布上的位置記號（畫布寬＋格子＋照片擺放，四捨五入到像素）：原生畫過這個位置，網頁才挖洞 */
+const geomKey = (path: string, cw: number, v: number[]) => '#' + path + '|' + cw + '|' + v.map(Math.round).join(',');
 export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto, crop: { sx: number; sy: number; sw: number; sh: number },
   dx: number, dy: number, dw: number, dh: number, clip?: number[]): boolean {
   if (exportSink) return takeExportCell(ctx, photo, crop, dx, dy, dw, dh, clip);
@@ -256,11 +258,16 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   }
   if (r <= l || b <= t) return sink.punch;
   const kx = w / crop.sw, ky = h / crop.sh;
-  sink.cells.push({ src: photo.origSrc || photo.src, path, l, t, r, b, ix: x - crop.sx * kx, iy: y - crop.sy * ky, iw: photo.width * kx, ih: photo.height * ky, cube: cube || undefined, optics: op?.optics });
+  const cellIx = x - crop.sx * kx, cellIy = y - crop.sy * ky, cellIw = photo.width * kx, cellIh = photo.height * ky;
+  const gk = geomKey(path, ctx.canvas.width, [l, t, r, b, cellIx, cellIy, cellIw, cellIh]);
+  sink.cells.push({ gk, src: photo.origSrc || photo.src, path, l, t, r, b, ix: cellIx, iy: cellIy, iw: cellIw, ih: cellIh, cube: cube || undefined, optics: op?.optics });
   diag.cells++;
   if (!sink.punch) return false;
   /* 12/8 導入照片陸續出現：原生還沒真的畫出這張（剛導入、還在解碼）就先不挖，網頁照畫；原生畫好會再叫網頁重畫一次才挖 */
   if (sink.known && !sink.known.has(path)) { diag.waitNew++; return false; }
+  /* 12/9 逐格存圖：網頁重畫時照片位置變了（手勢、版面改變），洞馬上移走、原生晚一格才畫到新位置 → 露出黑一格。
+     這個位置原生還沒真的畫過：這一格網頁自己畫，原生畫好（回報 drawn）會叫網頁再重畫一次才挖 */
+  if (sink.known && !sink.known.has(gk)) { diag.waitMove++; return false; }
   diag.punched++;
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'destination-out';
   ctx.fillStyle = '#000'; ctx.fillRect(l, t, r - l, b - t); ctx.restore();
@@ -394,6 +401,8 @@ export class NativeCollageLayer {
         this.drawnGen = Math.max(this.drawnGen, d.generation); diag.drawn = this.drawnGen;
         let added = false;
         for (const [g, paths] of this.genPaths) if (g <= d.generation) { for (const p of paths) if (!this.known.has(p)) { this.known.add(p); added = true; } this.genPaths.delete(g); }
+        /* 位置記號（# 開頭）會一直累積：太多就丟掉最舊的位置記號（照片路徑本身留著） */
+        if (this.known.size > 600) { let n = this.known.size - 400; for (const k of this.known) { if (n <= 0) break; if (k.startsWith('#')) { this.known.delete(k); n--; } } }
         /* 新照片原生畫好了：重畫一次，網頁才挖空交給原生（之前網頁自己畫著，不會空一格） */
         if (added && this.ready && this.shown) this.onReady();
         /* 原生第一次真的畫出來了：網頁才開始挖空（重畫一次） */
@@ -523,7 +532,7 @@ export class NativeCollageLayer {
     vl = Math.max(vl, 0); vt = Math.max(vt, 0); vr = Math.min(vr, window.innerWidth); vb = Math.min(vb, window.innerHeight);
     const view = vr > vl && vb > vt ? { l: vl, t: vt, r: vr, b: vb } : { l: 0, t: 0, r: 0, b: 0 };
     const api = this.api, generation = ++this.gen; diag.sent++; diag.gen = generation;
-    this.genPaths.set(generation, [...new Set(canvasCells.map(c => c.path))]);
+    this.genPaths.set(generation, [...new Set([...canvasCells.map(c => c.path), ...canvasCells.map(c => c.gk).filter((k): k is string => !!k)])]);
     if (this.genPaths.size > 64) this.genPaths.delete(this.genPaths.keys().next().value!);
     if (!this.shown) {
       this.shown = true;
