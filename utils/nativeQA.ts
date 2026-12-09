@@ -1348,6 +1348,32 @@ async function scenarioPro(run: string) {
     const r = el.getBoundingClientRect();
     try { await heldApi.screenGrab({ key, x: r.left, y: r.top, w: r.width, h: r.height, stable }); return true; } catch { return false; }
   };
+  /* 12/9 逐格錄影檢查（使用者實測：放大縮小照片被裁掉、拖滑桿照片閃一下消失、滑桿順但畫面不跟）：
+     原生每個螢幕更新截一張小圖（含原生層），手勢結束後判三件事：
+     ① 閃一下：某幾塊這一格突然變、下一格又變回來（spike）
+     ② 黑掉／被裁：接近全黑的比例突然變高（挖了洞原生沒畫，透出底下的黑）；放大中黑的只能變少不能變多
+     ③ 不跟手（只看拖滑桿）：滑桿一直在動，照片卻連續好幾格完全沒變 */
+  type FilmOut = { n: number; t: number[]; dark: number[]; diff: number[]; spike: number[] };
+  const filmApi = async () => (await nativePlugin<{ filmStart(o: { x: number; y: number; w: number; h: number }): Promise<void>; filmStop(): Promise<FilmOut> }>('ABAIQA').catch(() => null));
+  const filmStart = async (el: Element) => { const a = await filmApi(); if (!a?.filmStart) return false; const r = el.getBoundingClientRect(); try { await a.filmStart({ x: r.left, y: r.top, w: r.width, h: r.height }); return true; } catch { return false; } };
+  const filmStop = async () => { const a = await filmApi(); try { return a?.filmStop ? await a.filmStop() : null; } catch { return null; } };
+  const filmJudge = (label: string, kind: 'zoomIn' | 'zoomOut' | 'pan' | 'slider', f: FilmOut | null, lines: string[]) => {
+    if (!f || f.n < 4) { lines.push(`（逐格 ${label}：沒錄到）`); return true; }
+    const bad: string[] = [];
+    const spikes = f.spike.map((v, i) => v > 0 ? i : -1).filter(i => i >= 0);
+    if (spikes.length) bad.push(`閃一下 ${spikes.length} 格（第 ${spikes.slice(0, 6).map(i => Math.round(f.t[i])).join('、')}ms，最多 ${Math.max(...f.spike)} 塊）`);
+    let flash = 0; for (let i = 1; i < f.n - 1; i++) if (f.dark[i] - Math.min(f.dark[i - 1], f.dark[i + 1]) > 0.01) flash++;
+    if (flash) bad.push(`突然黑一塊 ${flash} 格`);
+    const d0 = f.dark[0], dmax = Math.max(...f.dark);
+    if (kind === 'zoomIn' && dmax - d0 > 0.015) bad.push(`放大中黑的部分變多 ${(d0 * 100).toFixed(1)}%→${(dmax * 100).toFixed(1)}%（照片被裁掉／沒畫到）`);
+    if (kind === 'pan' && dmax - d0 > 0.02) bad.push(`平移中黑的部分變多 ${(d0 * 100).toFixed(1)}%→${(dmax * 100).toFixed(1)}%`);
+    let stall = 0;
+    if (kind === 'slider') { let run0 = -1; for (let i = 1; i < f.n; i++) { if (f.t[i] < 120) continue; if (f.diff[i] < 0.3) { if (run0 < 0) run0 = i - 1; stall = Math.max(stall, f.t[i] - f.t[run0]); } else run0 = -1; }
+      if (stall > 100) bad.push(`照片連續 ${Math.round(stall)}ms 沒跟著滑桿變`); }
+    const moving = f.diff.filter(v => v >= 0.3).length;
+    lines.push(`${bad.length ? '✗' : '✓'} 逐格（${label}）：${f.n} 格／${Math.round(f.t[f.n - 1])}ms、畫面有變 ${moving} 格${kind === 'slider' ? `、最長沒變 ${Math.round(stall)}ms` : ''}、全黑比例 ${(d0 * 100).toFixed(1)}%～${(dmax * 100).toFixed(1)}%${bad.length ? '：' + bad.join('；') : ''}`);
+    return !bad.length;
+  };
   const heldDiff = async (label: string, name: string, lines: string[]) => {
     if (!heldApi?.screenDiff) return true;
     try {
@@ -1492,6 +1518,30 @@ async function scenarioPro(run: string) {
             if (phase === 'settled' && sliderGrab) sliderGrab = await heldGrab(`${sliderKey}-settled`, st, true);
           });
         if (sliderGrab) { heldRuns++; if (!await heldDiff(`拖${name}`, sliderKey, lines)) allOk = heldOk = false; }
+        /* 12/9 逐格錄影：另外再拖一次（不跟上面量流暢度的那次混在一起，錄影本身會吃一點主執行緒），每一格都看 */
+        { let film: FilmOut | null = null; const on = await filmStart(st);
+          await dragSlider(sl, 60, undefined, async phase => { if (phase === 'held' && on) film = await filmStop(); });
+          if (on && !filmJudge(`拖${name}`, 'slider', film, lines)) allOk = false; await sleep(800); }
+        if (view && view.zoom > 1) {
+          const cv2 = st.querySelector('canvas') as HTMLCanvasElement | null, r2 = st.getBoundingClientRect();
+          if (cv2) {
+            const cx = r2.left + r2.width / 2, cy = r2.top + r2.height / 2, dd = 30;
+            const pe2 = (type: string, id: number, px: number, py: number) => cv2.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: id, isPrimary: id === 21 }));
+            const raf2 = () => new Promise<number>(res => requestAnimationFrame(res));
+            const gesture = async (label: string, kind: 'zoomIn' | 'zoomOut' | 'pan', from: number, to: number, pan = 0) => {
+              const on = await filmStart(st);
+              pe2('pointerdown', 21, cx - from, cy); await raf2(); pe2('pointerdown', 22, cx + from, cy); await raf2();
+              for (let i = 1; i <= 24; i++) { const d = from + (to - from) * i / 24, m = pan * i / 24; pe2('pointermove', 21, cx - d - m, cy - m); pe2('pointermove', 22, cx + d - m, cy - m); await raf2(); }
+              await sleep(150); pe2('pointerup', 22, cx + to - pan, cy - pan); pe2('pointerup', 21, cx - to - pan, cy - pan);
+              await sleep(900); const f = on ? await filmStop() : null;
+              if (on && !filmJudge(label, kind, f, lines)) allOk = false;
+              await sleep(1200);
+            };
+            await gesture('兩指縮小 3→1 倍', 'zoomOut', dd * 3, dd);
+            await gesture('兩指放大 1→3 倍', 'zoomIn', dd, dd * 3);
+            await gesture('放大後兩指平移', 'pan', dd, dd, 50);
+          }
+        }
         if (strictCadence && audit?.workerTune) cadence.first = audit.firstDraw ? audit.firstDraw - pressed : Infinity;
         const shown = q.frames - f0, bakes = (q.bakes as number[]).slice(b0).sort((a, b) => a - b);
         // 套了整體濾鏡時：每一格「重拼整張」跟「套整體濾鏡」各花多久（決定要優化哪一段）
@@ -2266,6 +2316,8 @@ async function scenarioPro(run: string) {
     /* 文字／符號／物件 網頁 vs 原生比對已移除：原生拼圖改用網頁引擎畫圖（原生 JavaScriptCore 沒有 JIT，慢約 100 倍），兩邊本來就是同一份畫法。
        比對程式留在 utils/nativeObjectParityQA.ts，日後需要再接回來 */
     { id: 'tuneCollage', name: '流暢度：創意拼圖，單張照片拖調節（對照）', run: photoTune(enterTool(TOOL_ENTRY.collage), false, true) },
+    { id: 'tuneCollageZoom', name: '流暢度：創意拼圖，放大後拖單張調節＋逐格錄影（縮放／平移／滑桿）', run: photoTune(enterTool(TOOL_ENTRY.collage), false, true, false, undefined, { zoom: 3 }) },
+    { id: 'tuneCollageZoomFx', name: '流暢度：創意拼圖，套整體柔光、放大後拖單張調節＋逐格錄影', run: photoTune(enterTool(TOOL_ENTRY.collage), false, true, false, undefined, { zoom: 3, effect: '柔光' }) },
     { id: 'fxAfterTuneCollage', name: '穩定性：創意拼圖，四張各套濾鏡＋調節後，單張連按前面 8 個特效', run: () => fxAfterTune() },
     /* 12/7 實機清單「三張 RAW 導入或套柔光時網頁程序被關」：真實 RAW 三張導入編輯裡的拼圖，套整體柔光、再每張自己套柔光，每一步記可用記憶體 */
     { id: 'rawSoft3', name: '穩定性：三張真實 RAW 導入拼圖＋柔光（實機清單）', run: needAssets(RAW_RE, ' RAW', async () => {

@@ -29,6 +29,8 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "keepFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "screenGrab", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "screenDiff", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "filmStart", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "filmStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openNativeCollage", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "parityPrepare", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "parityPaint", returnType: CAPPluginReturnPromise),
@@ -212,6 +214,77 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
        screenGrab({key, x, y, w, h}) 把整個視窗（網頁＋底下的原生 Metal 預覽層，跟眼睛看到的一樣）截下指定範圍，
        縮到長邊 ≤360 存成 RGBA；screenDiff({a, b, name}) 比兩張：平均差、8×8 區塊平均差的最大值與 p99，並存兩張 PNG 到 Documents/qa-held。 */
     private static var grabs: [String: (w: Int, h: Int, px: [UInt8])] = [:]
+
+    /* 12/9 逐格錄影（使用者實測：放大縮小時照片被裁掉、拖滑桿時照片閃一下消失、滑桿順但畫面不跟）。
+       之前只比「按著的最後一張」和「放手後」，過程中的每一格沒人看 → 測試全過、使用者一用就看到。
+       這裡每一個螢幕更新（60 次／秒）把指定範圍（含原生層）縮成約 72 點寬存下來，停止時回傳每格的統計：
+       dark＝接近全黑的比例（挖了洞原生卻沒畫 → 透出底下的黑），diff＝跟上一格平均差（畫面有沒有在動），
+       spike＝閃一下的格子數（某幾小塊這一格突然變、下一格又變回來），t＝時間（ms）。 */
+    private var filmLink: CADisplayLink?
+    private var filmRect = CGRect.zero
+    private var film: [(t: Double, w: Int, h: Int, px: [UInt8])] = []
+    @objc func filmStart(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let win = self.bridge?.webView?.window, let wv = self.bridge?.webView else { call.reject("沒有視窗"); return }
+            let r = CGRect(x: call.getDouble("x") ?? 0, y: call.getDouble("y") ?? 0, width: call.getDouble("w") ?? 100, height: call.getDouble("h") ?? 100)
+            self.filmRect = wv.convert(r, to: win).intersection(win.bounds)
+            self.film.removeAll(keepingCapacity: true)
+            self.filmLink?.invalidate()
+            let link = CADisplayLink(target: self, selector: #selector(self.filmTick))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
+            link.add(to: .main, forMode: .common); self.filmLink = link
+            call.resolve()
+        }
+    }
+    @objc private func filmTick() {
+        guard film.count < 900, let win = bridge?.webView?.window, filmRect.width >= 4, filmRect.height >= 4 else { return }
+        let r = filmRect, full = win.bounds
+        let scale = 72 / r.width
+        let w = 72, h = max(4, Int((r.height * scale).rounded()))
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = true; fmt.preferredRange = .standard
+        let img = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: fmt).image { _ in
+            win.drawHierarchy(in: CGRect(x: -r.minX * scale, y: -r.minY * scale, width: full.width * scale, height: full.height * scale), afterScreenUpdates: false)
+        }
+        guard let cg = img.cgImage else { return }
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        let ok: Bool = px.withUnsafeMutableBytes { buf in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h)); return true
+        }
+        if ok { film.append((CACurrentMediaTime() * 1000, w, h, px)) }
+    }
+    @objc func filmStop(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.filmLink?.invalidate(); self.filmLink = nil
+            let frames = self.film; self.film = []
+            guard let f0 = frames.first else { call.resolve(["n": 0]); return }
+            let w = f0.w, h = f0.h, gx = 6, gy = max(2, h * 6 / w)
+            var lum: [[Double]] = [], dark: [Double] = [], diff: [Double] = [], t: [Double] = []
+            var prev: [UInt8]? = nil
+            for f in frames {
+                guard f.w == w, f.h == h else { continue }
+                var cells = [Double](repeating: 0, count: gx * gy), cnt = [Double](repeating: 0, count: gx * gy)
+                var dk = 0, d = 0
+                for y in 0..<h { for x in 0..<w {
+                    let i = (y * w + x) * 4; let l = (Int(f.px[i]) * 3 + Int(f.px[i + 1]) * 6 + Int(f.px[i + 2])) / 10
+                    if l < 10 { dk += 1 }
+                    let c = min(gy - 1, y * gy / h) * gx + min(gx - 1, x * gx / w); cells[c] += Double(l); cnt[c] += 1
+                    if let p = prev { d += abs(Int(f.px[i]) - Int(p[i])) + abs(Int(f.px[i + 1]) - Int(p[i + 1])) + abs(Int(f.px[i + 2]) - Int(p[i + 2])) }
+                } }
+                lum.append(zip(cells, cnt).map { $0 / max(1, $1) }); dark.append(Double(dk) / Double(w * h))
+                diff.append(prev == nil ? 0 : Double(d) / Double(w * h * 3)); t.append(f.t - f0.t); prev = f.px
+            }
+            /* 閃一下：這一格（或連續兩格）跟前後差很多，但前後兩格彼此很像 */
+            var spike = [Int](repeating: 0, count: lum.count)
+            if lum.count >= 4 { for i in 1..<(lum.count - 2) { for c in 0..<(gx * gy) {
+                let a = lum[i - 1][c], b = lum[i][c], n1 = lum[i + 1][c], n2 = lum[i + 2][c]
+                if abs(b - a) > 30 && abs(b - n1) > 30 && abs(n1 - a) < 12 { spike[i] += 1 }
+                else if abs(b - a) > 30 && abs(n1 - a) > 30 && abs(n2 - a) < 12 && abs(b - n1) < 20 { spike[i] += 1 }
+            } } }
+            call.resolve(["n": t.count, "t": t, "dark": dark, "diff": diff, "spike": spike])
+        }
+    }
 
     /* 12/8：白屏監看。on=true 開始：每 50ms 截一次畫面頂部那一條（狀態列＋頂欄，h 點高），平均亮度 > 200 算「變白」；
        on=false 結束並回報 {samples, white, firstAt(ms), maxLuma, transparent(當下網頁是否透明)} */
