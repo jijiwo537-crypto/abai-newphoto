@@ -610,3 +610,9 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - ② 單張特效拖調整：collageScene 在 __abaiPhotoCellWillTake 為真時不建 regionSpatial → 實機 tuneEditCollageOwnFx 過（按著 vs 放手 0.00，只換色表）。
 - 12/9 ④（存檔）：整體設定＝逐點顏色＋一般特效（fx 系列）時，splitGlobalFxSeries 拆開：顏色接照片色表（同原本），一般特效參數經 exportTiled → assembleTiles 的 globalFx，原生拼好＋照片合成後整張鋪黑底、ABAIFx（fxImage，>4096 分條）套一次。測試 nativePhotoExport 加「整體 VHS」「整體故障方塊＋調節」。預覽的 ④ 仍是網頁（要原生拿到含網頁層的整張畫面，屬 E 架構）。
 - 12/9 G：PrivacyInfo 補 FileTimestamp（C617.1，attributesOfItem 讀自家暫存檔大小）。120Hz（CADisableMinimumFrameDurationOnPhone）、相機／相簿／位置說明本來就有；沒用麥克風。
+
+## 12/9 實機 0261f010 結果
+- 原生照片層全過（含疊了文字、無縫、創意拼圖遮罩）。
+- 存檔交原生：14/15 過。唯一沒過：「編輯裡的拼圖＋整體故障方塊＋調節」只有左上角 (0,0) 一個取樣點差 34（原生偏紅、網頁偏灰），九宮格平均一致。
+  推測：fxBlocks 的 `fract(uv+off)` 在 y 方向環繞，分條（ABAIFx.applyStrips、>4096）時最上面那條往上錯位要讀整張圖底部；stripOverlap 對 fxBlocks 只加了錯位半徑的重疊列，可能沒涵蓋環繞到底部的情況。
+  下一步：讓 stripPlan 對 fxBlocks 改成整張一次算（或額外帶底部列），再跑 nativePhotoExport。測試維持嚴格不放寬。
