@@ -231,7 +231,9 @@ export function punchWorking(canvas: HTMLCanvasElement, fn: () => void): number 
 /** 照片在這張畫布上的位置記號（畫布寬＋格子＋照片擺放，四捨五入到像素）：原生畫過這個位置，網頁才挖洞 */
 /** 網頁這一格因為「原生還沒畫過這個位置」自己畫了照片、在等原生的位置記號（原生畫好才需要叫網頁重畫） */
 const waitingGeom = new Set<string>();
-const geomKey = (path: string, cw: number, v: number[]) => '#' + path + '|' + cw + '|' + v.map(Math.round).join(',');
+const geomKey = (path: string, cw: number, v: number[]) => '#' + path + '|' + cw + '|' + v.map(x => Math.round(x * 500)).join(',');
+/** 畫布像素 → 相對位置（x 類 ÷ 寬、y 類 ÷ 高；順序 l,t,r,b,ix,iy,iw,ih） */
+const relGeom = (v: number[], cw: number, ch: number) => v.map((x, i) => x / Math.max(1, i % 2 ? ch : cw));
 export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto, crop: { sx: number; sy: number; sw: number; sh: number },
   dx: number, dy: number, dw: number, dh: number, clip?: number[]): boolean {
   if (exportSink) return takeExportCell(ctx, photo, crop, dx, dy, dw, dh, clip);
@@ -262,8 +264,8 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   const kx = w / crop.sw, ky = h / crop.sh;
   const cellIx = x - crop.sx * kx, cellIy = y - crop.sy * ky, cellIw = photo.width * kx, cellIh = photo.height * ky;
   /* 位置記號用「螢幕上的位置」（捏合放手後照新倍率重畫：畫布像素全變，但螢幕上照片沒動，不能當成位置變了） */
-  const R = sink.rect, sxk = R ? R.width / Math.max(1, ctx.canvas.width) : 1, syk = R ? R.height / Math.max(1, ctx.canvas.height) : 1, ox = R?.left ?? 0, oy = R?.top ?? 0;
-  const gk = geomKey(path, 0, [ox + l * sxk, oy + t * syk, ox + r * sxk, oy + b * syk, ox + cellIx * sxk, oy + cellIy * syk, cellIw * sxk, cellIh * syk]);
+  /* 12/9 第二版：用「在畫布裡的相對位置」（÷畫布寬高）：畫布在螢幕上的位置要重畫後段才更新，拿來比會一直對不上 */
+  const gk = geomKey(path, 0, relGeom([l, t, r, b, cellIx, cellIy, cellIw, cellIh], ctx.canvas.width, ctx.canvas.height));
   sink.cells.push({ gk, src: photo.origSrc || photo.src, path, l, t, r, b, ix: cellIx, iy: cellIy, iw: cellIw, ih: cellIh, cube: cube || undefined, optics: op?.optics });
   diag.cells++;
   if (!sink.punch) return false;
@@ -539,7 +541,7 @@ export class NativeCollageLayer {
     const view = vr > vl && vb > vt ? { l: vl, t: vt, r: vr, b: vb } : { l: 0, t: 0, r: 0, b: 0 };
     const api = this.api, generation = ++this.gen; diag.sent++; diag.gen = generation;
     /* 原生這一版畫的位置（螢幕座標，跟 takePhotoCell 同一個算法）：捏合只動鏡頭時也會更新，放手正式重畫就不會被當成新位置 */
-    this.genPaths.set(generation, [...new Set([...canvasCells.map(c => c.path), ...cells.map(c => geomKey(c.path, 0, [c.l, c.t, c.r, c.b, c.ix, c.iy, c.iw, c.ih]))])]);
+    this.genPaths.set(generation, [...new Set([...canvasCells.map(c => c.path), ...canvasCells.map(c => geomKey(c.path, 0, relGeom([c.l, c.t, c.r, c.b, c.ix, c.iy, c.iw, c.ih], canvas.width, canvas.height)))])]);
     if (this.genPaths.size > 64) this.genPaths.delete(this.genPaths.keys().next().value!);
     if (!this.shown) {
       this.shown = true;
