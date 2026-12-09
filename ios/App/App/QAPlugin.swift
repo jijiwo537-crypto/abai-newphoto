@@ -253,7 +253,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
            底下畫「原生最後真正上屏的那一張」，上面疊網頁那層（網頁透明的地方就看到原生） */
         ABAICollageLayerView.timingLock.lock(); let nat = ABAICollageLayerView.presentLogOn ? ABAICollageLayerView.filmFrame : nil; ABAICollageLayerView.timingLock.unlock()
         var natCG: CGImage? = nil
-        if let nf = nat, let wv = bridge?.webView, wv.superview != nil {
+        if let nf = nat, bridge?.webView?.superview != nil {
             /* 小圖是整個原生畫面縮到寬 300（CGImage 由上往下）：切出錄影那一塊 */
             let vr = r.offsetBy(dx: -nf.viewFrame.minX, dy: -nf.viewFrame.minY)
             let sc = CGFloat(nf.image.width) / max(1, nf.size.width) * nf.k
@@ -262,14 +262,12 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             filmNatDebug = (nf.image, "img\(nf.image.width)x\(nf.image.height) ds\(Int(nf.size.width))x\(Int(nf.size.height)) k\(nf.k) vf\(Int(nf.viewFrame.minX)),\(Int(nf.viewFrame.minY)),\(Int(nf.viewFrame.width))x\(Int(nf.viewFrame.height)) r\(Int(r.minX)),\(Int(r.minY)),\(Int(r.width))x\(Int(r.height)) crop\(Int(cropR.minX)),\(Int(cropR.minY)),\(Int(cropR.width))x\(Int(cropR.height))")
         }
         let img = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: fmt).image { rc in
-            if let nc = natCG, let wv = bridge?.webView {
-                UIColor.black.setFill(); rc.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            /* 12/10：先截整個視窗（含網頁介面），再把原生真正上屏的那張（透明處保留）疊上去。
+               不能反過來疊網頁：WKWebView 截圖會把透明處畫成不透明底色，整片蓋掉原生 → 假全黑 */
+            win.drawHierarchy(in: CGRect(x: -r.minX * scale, y: -r.minY * scale, width: full.width * scale, height: full.height * scale), afterScreenUpdates: false)
+            if let nc = natCG {
                 rc.cgContext.saveGState(); rc.cgContext.translateBy(x: 0, y: CGFloat(h)); rc.cgContext.scaleBy(x: 1, y: -1)
                 rc.cgContext.draw(nc, in: CGRect(x: 0, y: 0, width: w, height: h)); rc.cgContext.restoreGState()
-                let wf = wv.convert(wv.bounds, to: win)
-                wv.drawHierarchy(in: CGRect(x: (wf.minX - r.minX) * scale, y: (wf.minY - r.minY) * scale, width: wf.width * scale, height: wf.height * scale), afterScreenUpdates: false)
-            } else {
-                win.drawHierarchy(in: CGRect(x: -r.minX * scale, y: -r.minY * scale, width: full.width * scale, height: full.height * scale), afterScreenUpdates: false)
             }
         }
         guard let cg = img.cgImage else { return }
