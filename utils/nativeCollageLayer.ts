@@ -57,6 +57,7 @@ function putLut(k: string, v: ReturnType<typeof bakePhotoFxLut>) { lutBakes.dele
 function lutFor(fx: PhotoFx, N: number, allowAsync: boolean): ReturnType<typeof bakePhotoFxLut> | typeof PENDING {
   const k = JSON.stringify(fx) + '|' + N;
   if (lutBakes.has(k)) { const v = lutBakes.get(k)!; putLut(k, v); return v; }
+  if (peekOnly) return PENDING;   // 退回找舊值時只看已經烤好的，不為過時的值再排烤
   if (allowAsync && !asyncBroken && N === 33) {
     /* 12/9 逐格錄影：拖滑桿每格都丟一個新值給背景，排隊越來越長，烤好時早就過時（放大後照片 0.4～1 秒不動）。
        改成「最新優先」：同時最多 2 個在烤，其餘只記住最新要的那幾個，舊的直接丟掉 */
@@ -150,30 +151,33 @@ export function splitPhotoOptics(fx: PhotoFx | undefined): { colour: PhotoFx; op
    拖動中每一格都是新的值 → 新的色表交給背景烤 → 還沒好就沿用「上一格送出的」色表。
    但背景烤好時滑桿已經到下一個值，又是還沒好 → 一直沿用最早那一張，整段拖完才更新。
    改成：還沒好時，用這張照片最近要過、而且已經烤好的那一個值（最接近手指的），不是一直卡在最早那張 */
-const recentAsk = new Map<string, PhotoFx[]>();
+/* 12/9 第二輪：拖「全部照片」時變的是整體設定，所以記下的要是「自己＋整體」一組，不然退回時用的永遠是現在的整體值、永遠還沒好 */
+let peekOnly = false;
+const recentAsk = new Map<string, { fx: PhotoFx; g: PhotoFx | null }[]>();
 function cubeForPath(path: string, fx: PhotoFx, allowAsync: boolean): string | null | undefined | typeof PENDING {
   const c = cubeFor(fx, allowAsync);
   if (c !== PENDING) { recentAsk.delete(path); return c; }
-  const list = recentAsk.get(path) ?? []; list.push(fx); while (list.length > 8) list.shift(); recentAsk.set(path, list);
+  const list = recentAsk.get(path) ?? []; list.push({ fx, g: globalFx }); while (list.length > 8) list.shift(); recentAsk.set(path, list);
   for (let i = list.length - 2; i >= 0; i--) {
-    const k = cubeFor(list[i], true);
+    peekOnly = true; let k: ReturnType<typeof cubeFor> | typeof PENDING;
+    try { k = cubeFor(list[i].fx, true, list[i].g); } finally { peekOnly = false; }
     if (k !== PENDING && k !== null) { list.splice(0, i); return k; }
   }
   return PENDING;
 }
-function cubeFor(fx: PhotoFx, allowAsync = false): string | null | undefined {
-  const photoOn = !!fx && hasPhotoFx(fx), globalOn = !!globalFx && hasPhotoFx(globalFx);
+function cubeFor(fx: PhotoFx, allowAsync = false, gFx: PhotoFx | null = globalFx): string | null | undefined {
+  const photoOn = !!fx && hasPhotoFx(fx), globalOn = !!gFx && hasPhotoFx(gFx);
   if (!photoOn && !globalOn) return undefined;                  // 沒有顏色調整：不用色表
   if (photoOn && !supportsSceneColour(fx)) return null;         // 有特效：網頁畫
   if (photoOn && fx.lut && !getLoadedLut(fx.lut)) return null;  // 濾鏡還沒好：網頁畫（好了會重畫）
-  if (globalOn && globalFx!.lut && !getLoadedLut(globalFx!.lut)) return null;
+  if (globalOn && gFx!.lut && !getLoadedLut(gFx!.lut)) return null;
   const N = coarseCube ? 17 : CUBE_N;
-  const key = JSON.stringify(photoOn ? fx : null) + '|' + JSON.stringify(globalOn ? globalFx : null) + (N === CUBE_N ? '' : '|' + N);
+  const key = JSON.stringify(photoOn ? fx : null) + '|' + JSON.stringify(globalOn ? gFx : null) + (N === CUBE_N ? '' : '|' + N);
   if (cubes.has(key)) return key;
   const t0 = performance.now();
   /* 自己的、整體的色表各自算一次存起來（12/8：拖單張調節時整體沒變，每格重算 10ms 白做）；可以的話交給背景執行緒 */
   const ownL = photoOn ? lutFor(fx, N, allowAsync) : null;
-  const globL = globalOn ? lutFor(globalFx!, N, allowAsync) : null;
+  const globL = globalOn ? lutFor(gFx!, N, allowAsync) : null;
   if (ownL === PENDING || globL === PENDING) return PENDING;
   const own = ownL, glob = globL;
   let tex: Uint8Array;
