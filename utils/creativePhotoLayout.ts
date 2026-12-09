@@ -159,11 +159,15 @@ export function paintPhotoRegion(ctx: CanvasRenderingContext2D, region: PhotoReg
     ctx.restore();
     ctx.globalCompositeOperation = 'source-over';
   }
+  /* 12/9 使用者回報：預覽照片之間有細縫、跟成品不一樣。每一格的邊落在半個像素上，兩格各自柔化邊緣 → 透出底色。
+     把每一格的邊對齊到畫布的實際像素（相鄰兩格的共同邊算出來一樣，剛好接上）；只有單純縮放＋位移時才對齊（有旋轉就照舊） */
+  const m = ctx.getTransform(), snap = !m.b && !m.c && m.a > 0 && m.d > 0;
+  const sxp = (v: number) => snap ? (Math.round(v * m.a + m.e) - m.e) / m.a : v, syp = (v: number) => snap ? (Math.round(v * m.d + m.f) - m.f) / m.d : v;
   rects.forEach((r, i) => {
     if(indices&&!indices.includes(i))return;
     const photo = region.photos[i];
     let img = decoded.get(photo.src);
-    const dx = x + r.x * w, dy = y + r.y * h, dw = r.w * w, dh = r.h * h;
+    const dx = sxp(x + r.x * w), dy = syp(y + r.y * h), dw = sxp(x + (r.x + r.w) * w) - dx, dh = syp(y + (r.y + r.h) * h) - dy;
     if (!img) {ctx.save();ctx.fillStyle='#0c0c0c';ctx.fillRect(dx,dy,dw,dh);ctx.restore();return;}
     const c=photoCrop(photo,dw,dh);
     /* 原生照片層接手時：這一格挖空、交給原生畫（見 utils/nativeCollageLayer.ts；用全域接口，這支會被打包進原生核心，不能引用 Capacitor） */

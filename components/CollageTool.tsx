@@ -7617,7 +7617,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       /* 磚塊最多 SCENE_TILE_MAX_PIXELS（約 48MB）。不直接用預覽的最高倍率 —— 那樣靜止時就佔一百多 MB，
          iPhone 上是分頁被系統砍掉重開的主因之一。放得比磚塊還大時改畫即時的（見 sharpFor），畫質不變。 */
       const g1=layoutGeometry(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio);
-      const scale=Math.min(maxPreviewScale(),Math.sqrt(SCENE_TILE_MAX_PIXELS/Math.max(1,g1.cw*g1.ch)));
+      /* 12/9 使用者回報：一般大小時按按鈕／拖滑桿，照片會「抖一下」。圖塊以前用最高倍率畫、貼上時再縮小，
+         跟手一動就換回的即時畫（目前倍率）取樣不同 → 換手那一格看起來在抖。改成跟畫面同一個倍率畫，貼上是 1:1 */
+      const scale=Math.min(previewScaleRef.current||maxPreviewScale(),maxPreviewScale(),Math.sqrt(SCENE_TILE_MAX_PIXELS/Math.max(1,g1.cw*g1.ch)));
       const g=layoutGeometry(layout,imageState.baseW*scale,imageState.baseH*scale,maskScale,canvasRatio);
       void stableScene.current.prepare(stableSceneKey,Math.floor(g.cw),Math.floor(g.ch),scale,(tile,v)=>{
         const prior=hideChromeRef.current;
@@ -7700,7 +7702,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        跟上次正式畫的倍率差超過 1.4 倍就先正式重畫一次（網頁那層的線條不會放到看得出糊）。測試開關 abaiPinchCamera = '0' 關掉 */
     const L=nativeLayerRef.current;
     (globalThis as any).__abaiViewMoving=()=>!!viewPinchRef.current||performance.now()<wheelUntilRef.current;
-    let camOk=!precise&&!!L?.active&&!motionOn;
+    /* 12/9 使用者回報：網頁畫法捏合會卡（原生模式早就只動鏡頭）。網頁畫法也一樣只動 CSS 鏡頭，停手／放手才正式重畫 */
+    let camOk=!precise&&!motionOn;
     try{if(localStorage.getItem('abaiPinchCamera')==='0')camOk=false;}catch{/* 無痕 */}
     /* 12/9 逐格錄影：手勢第一格以前沒有「鏡頭基準」→ 網頁整張重畫、洞立刻移動，原生晚一格 → 閃黑一格。
        第一格就以「現在畫布正式畫的倍率」當基準，一開始就只動鏡頭 */
@@ -7717,7 +7720,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if(camOk&&base&&(ratio<=1?ratio>1/3:density>=1)){
       {const g=globalThis as any;if(g.__abaiPinchQA)g.__abaiPinchMinDensity=Math.min(g.__abaiPinchMinDensity??9,density);}
       frame.style.transformOrigin='50% 50%';frame.style.transform=Math.abs(ratio-1)<1e-4?'':`scale(${ratio})`;
-      L!.track();
+      L?.track();
       if(pinchIdleRef.current)clearTimeout(pinchIdleRef.current);
       pinchIdleRef.current=window.setTimeout(()=>{pinchIdleRef.current=0;if(viewPinchRef.current||performance.now()<wheelUntilRef.current){const g=globalThis as any;if(g.__abaiPinchQA!==undefined)g.__abaiPinchIdle=(g.__abaiPinchIdle||0)+1;liveViewPaintRef.current?.(viewTRef.current,true);}},90);
       const g=globalThis as any;if(g.__abaiPinchQA)g.__abaiPinchCam=(g.__abaiPinchCam||0)+1;
@@ -7726,7 +7729,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if(pinchIdleRef.current){clearTimeout(pinchIdleRef.current);pinchIdleRef.current=0;}
     frame.style.transform='';frame.style.transformOrigin='top left';
     {const fl=(globalThis as any).__abaiFilmLog;if(fl)fl.push({t:performance.now(),sig:'',ev:'full'});}
-    pinchCamRef.current=L?.active?{k:next.k}:null;
+    pinchCamRef.current={k:next.k};
     frame.style.width=`${baseCss.w*next.k}px`;frame.style.height=`${baseCss.h*next.k}px`;
     const cs=collageSizeOf(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio);
     const scale=fitScale(baseCss.w,cs.w,next.k);
