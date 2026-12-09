@@ -11452,6 +11452,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const stripShellRef = useRef<HTMLDivElement>(null);
   const stripPadRef = useRef<HTMLDivElement>(null);
   const addPageBtnRef = useRef<HTMLButtonElement>(null);
+  /** 靜止時最後一頁右緣到加號的自然間距（縮放中加號照頁面真正右緣擺，不跟著整數排版跳） */
+  const plusGapRef = useRef<number | null>(null);
   /**
    * 縮放與「補回縮放造成的位移」必須是同一帧算出來的同一個值。
    * 之前縮放交給 CSS transition、位移自己每一帧補，兩邊差一帧 ——
@@ -11700,7 +11702,15 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       if (parentRect) {
         const baseCy = parentRect.top + plus.offsetTop + plus.offsetHeight / 2;
         const wantCy = colRect.top + k * previewHRef.current / 2;
-        plus.style.transform = `translate3d(0, ${wantCy - baseCy}px, 0) scale(${plusScale})`;
+        /* 12/10 實測（layoutZoomJitter）：兩指縮放時加號相對頁面左右來回跳 1 點（30 格裡 14 次）。
+           頁面用小數位移補到精準位置，加號的 X 卻是版面排版（捨入到整數點）→ 兩者差來回跳。
+           改成：靜止時量下「最後一頁右緣到加號」的自然間距；縮放中照頁面真正的右緣＋這個間距擺，跟頁面同一個小數位置 */
+        const pageRight = colRect.left + k * stride * pagesRef.current.length;
+        const baseX = parentRect.left + plus.offsetLeft;
+        let dx = 0;
+        if (!canvasZoomRef.current && !kAnimRef.current) plusGapRef.current = baseX - pageRight;
+        else if (plusGapRef.current != null) dx = pageRight + plusGapRef.current - baseX;
+        plus.style.transform = `translate3d(${dx}px, ${wantCy - baseCy}px, 0) scale(${plusScale})`;
       }
       plus.style.opacity = `${alpha}`;
       plus.style.pointerEvents = alpha > .98 ? 'auto' : 'none';
