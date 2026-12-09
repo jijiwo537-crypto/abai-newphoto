@@ -1353,7 +1353,7 @@ async function scenarioPro(run: string) {
      ① 閃一下：某幾塊這一格突然變、下一格又變回來（spike）
      ② 黑掉／被裁：接近全黑的比例突然變高（挖了洞原生沒畫，透出底下的黑）；放大中黑的只能變少不能變多
      ③ 不跟手（只看拖滑桿）：滑桿一直在動，照片卻連續好幾格完全沒變 */
-  type FilmOut = { n: number; t: number[]; dark: number[]; diff: number[]; spike: number[] };
+  type FilmOut = { n: number; t: number[]; dark: number[]; diff: number[]; spike: number[]; costMed?: number; costMax?: number };
   const filmApi = async () => (await nativePlugin<{ filmStart(o: { x: number; y: number; w: number; h: number }): Promise<void>; filmStop(): Promise<FilmOut> }>('ABAIQA').catch(() => null));
   const filmStart = async (el: Element) => { const a = await filmApi(); if (!a?.filmStart) return false; const r = el.getBoundingClientRect(); try { await a.filmStart({ x: r.left, y: r.top, w: r.width, h: r.height }); return true; } catch { return false; } };
   const filmStop = async () => { const a = await filmApi(); try { return a?.filmStop ? await a.filmStop() : null; } catch { return null; } };
@@ -1371,6 +1371,7 @@ async function scenarioPro(run: string) {
     if (kind === 'slider') { let run0 = -1; for (let i = 1; i < f.n; i++) { if (f.t[i] < 120) continue; if (f.diff[i] < 0.3) { if (run0 < 0) run0 = i - 1; stall = Math.max(stall, f.t[i] - f.t[run0]); } else run0 = -1; }
       if (stall > 100) bad.push(`照片連續 ${Math.round(stall)}ms 沒跟著滑桿變`); }
     const moving = f.diff.filter(v => v >= 0.3).length;
+    if (f.costMax !== undefined) lines.push(`（錄影 ${label}：每格擷取 中位 ${(f.costMed ?? 0).toFixed(1)}／最慢 ${f.costMax.toFixed(0)}ms，錄影本身拖慢的話會算在「沒變」裡）`);
     lines.push(`${bad.length ? '✗' : '✓'} 逐格（${label}）：${f.n} 格／${Math.round(f.t[f.n - 1])}ms、畫面有變 ${moving} 格${kind === 'slider' ? `、最長沒變 ${Math.round(stall)}ms` : ''}、全黑比例 ${(d0 * 100).toFixed(1)}%～${(dmax * 100).toFixed(1)}%${bad.length ? '：' + bad.join('；') : ''}`);
     return !bad.length;
   };

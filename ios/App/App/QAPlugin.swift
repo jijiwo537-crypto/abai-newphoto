@@ -222,6 +222,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
        spike＝閃一下的格子數（某幾小塊這一格突然變、下一格又變回來），t＝時間（ms）。 */
     private var filmLink: CADisplayLink?
     private var filmRect = CGRect.zero
+    private var filmCost: [Double] = []
     private var film: [(t: Double, w: Int, h: Int, px: [UInt8])] = []
     @objc func filmStart(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
@@ -238,6 +239,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     @objc private func filmTick() {
         guard film.count < 900, let win = bridge?.webView?.window, filmRect.width >= 4, filmRect.height >= 4 else { return }
+        let c0 = CACurrentMediaTime(); defer { filmCost.append((CACurrentMediaTime() - c0) * 1000) }
         let r = filmRect, full = win.bounds
         let scale = 72 / r.width
         let w = 72, h = max(4, Int((r.height * scale).rounded()))
@@ -258,6 +260,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             self.filmLink?.invalidate(); self.filmLink = nil
             let frames = self.film; self.film = []
+            let cost = self.filmCost.sorted(); self.filmCost = []
             guard let f0 = frames.first else { call.resolve(["n": 0]); return }
             let w = f0.w, h = f0.h, gx = 6, gy = max(2, h * 6 / w)
             var lum: [[Double]] = [], dark: [Double] = [], diff: [Double] = [], t: [Double] = []
@@ -282,7 +285,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 if abs(b - a) > 30 && abs(b - n1) > 30 && abs(n1 - a) < 12 { spike[i] += 1 }
                 else if abs(b - a) > 30 && abs(n1 - a) > 30 && abs(n2 - a) < 12 && abs(b - n1) < 20 { spike[i] += 1 }
             } } }
-            call.resolve(["n": t.count, "t": t, "dark": dark, "diff": diff, "spike": spike])
+            call.resolve(["n": t.count, "t": t, "dark": dark, "diff": diff, "spike": spike, "costMed": cost.isEmpty ? 0 : cost[cost.count / 2], "costMax": cost.last ?? 0])
         }
     }
 

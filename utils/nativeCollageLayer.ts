@@ -427,6 +427,7 @@ export class NativeCollageLayer {
   /** 已經送給原生的色表（原生收起來重開時清空） */
   private sentCubes = new Set<string>();
   private raf = 0;
+  private stillTimer = 0;
   /** 主畫布在螢幕上的位置（只用 CSS 移動、沒重畫時：捏合、平移）一變就重送，原生照片跟著走 */
   private follow = () => {
     this.raf = 0;
@@ -459,7 +460,15 @@ export class NativeCollageLayer {
     if (!this.api) return;
     (globalThis as any).__abaiLayerResend = () => { if (this.last) this.send(this.last.canvas, this.last.cells); };
     const rect = canvas.getBoundingClientRect();
-    this.last = { canvas, cells: canvasCells, key: `${rect.left},${rect.top},${rect.width},${rect.height}` };
+    const nkey = `${rect.left},${rect.top},${rect.width},${rect.height}`;
+    /* 12/9：捏合第一格是網頁整張重畫（不是 CSS 移動），位置也變了，一樣要補邊（逐格錄影：第一格閃黑 22 塊）。
+       位置一變就當「移動中」，停 200ms 沒再動才收掉補邊 */
+    if (this.last && this.last.key !== nkey) moving = true;
+    if (moving) {
+      if (this.stillTimer) clearTimeout(this.stillTimer);
+      this.stillTimer = window.setTimeout(() => { this.stillTimer = 0; if (this.last && this.shown) this.send(this.last.canvas, this.last.cells); }, 200);
+    }
+    this.last = { canvas, cells: canvasCells, key: nkey };
     const kx = rect.width / Math.max(1, canvas.width), ky = rect.height / Math.max(1, canvas.height);
     const cells: LayerCell[] = canvasCells.map(c => ({
       path: c.path, l: rect.left + c.l * kx, t: rect.top + c.t * ky, r: rect.left + c.r * kx, b: rect.top + c.b * ky,
