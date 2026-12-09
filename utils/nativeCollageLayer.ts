@@ -428,6 +428,8 @@ export class NativeCollageLayer {
   private sentCubes = new Set<string>();
   private raf = 0;
   private stillTimer = 0;
+  private emptyTimer = 0;
+  private pendingEmpty: HTMLCanvasElement | null = null;
   /** 主畫布在螢幕上的位置（只用 CSS 移動、沒重畫時：捏合、平移）一變就重送，原生照片跟著走 */
   private follow = () => {
     this.raf = 0;
@@ -450,6 +452,14 @@ export class NativeCollageLayer {
     const s = sink; sink = null;
     if (!s || s.canvas !== canvas || !this.api) return;
     this.lastWeb = s.web ?? null; this.paintGlobal = JSON.stringify(globalFx ?? null);
+    /* 12/9 逐格存圖：手勢開始／結束那一次重畫沒經過照片格子（網頁也沒畫照片），卻送「0 張」→ 原生清空 → 整片黑一格。
+       忽然變 0 張、網頁也沒自己畫任何照片時，原生先留著上一格；持續 300ms 都是 0 張才真的清空（刪光照片等） */
+    if (!s.cells.length && !s.web?.size && this.last?.cells.length && this.shown) {
+      if (!this.emptyTimer) this.emptyTimer = window.setTimeout(() => { this.emptyTimer = 0; if (this.pendingEmpty && this.shown) this.send(this.pendingEmpty, []); }, 300);
+      this.pendingEmpty = canvas; return;
+    }
+    if (this.emptyTimer) { clearTimeout(this.emptyTimer); this.emptyTimer = 0; }
+    this.pendingEmpty = null;
     const t0 = performance.now();
     this.send(canvas, s.cells);
     (((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).layerSend ||= []).push(performance.now() - t0);
