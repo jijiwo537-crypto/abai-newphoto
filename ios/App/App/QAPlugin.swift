@@ -240,6 +240,8 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             call.resolve()
         }
     }
+    /// 錄影除錯：最後一次用的原生整張小圖＋裁切數字（存到 qa-film 對照）
+    private var filmNatDebug: (CGImage, String)? = nil
     @objc private func filmTick() {
         guard film.count < 900, let win = bridge?.webView?.window, filmRect.width >= 4, filmRect.height >= 4 else { return }
         let c0 = CACurrentMediaTime(); defer { filmCost.append((CACurrentMediaTime() - c0) * 1000) }
@@ -255,7 +257,9 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             /* 小圖是整個原生畫面縮到寬 300（CGImage 由上往下）：切出錄影那一塊 */
             let vr = r.offsetBy(dx: -nf.viewFrame.minX, dy: -nf.viewFrame.minY)
             let sc = CGFloat(nf.image.width) / max(1, nf.size.width) * nf.k
-            natCG = nf.image.cropping(to: CGRect(x: vr.minX * sc, y: vr.minY * sc, width: vr.width * sc, height: vr.height * sc).integral)
+            let cropR = CGRect(x: vr.minX * sc, y: vr.minY * sc, width: vr.width * sc, height: vr.height * sc).integral
+            natCG = nf.image.cropping(to: cropR)
+            filmNatDebug = (nf.image, "img\(nf.image.width)x\(nf.image.height) ds\(Int(nf.size.width))x\(Int(nf.size.height)) k\(nf.k) vf\(Int(nf.viewFrame.minX)),\(Int(nf.viewFrame.minY)),\(Int(nf.viewFrame.width))x\(Int(nf.viewFrame.height)) r\(Int(r.minX)),\(Int(r.minY)),\(Int(r.width))x\(Int(r.height)) crop\(Int(cropR.minX)),\(Int(cropR.minY)),\(Int(cropR.width))x\(Int(cropR.height))")
         }
         let img = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: fmt).image { rc in
             if let nc = natCG, let wv = bridge?.webView {
@@ -318,6 +322,11 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             if let doc = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
                 let dir = doc.appendingPathComponent("qa-film"); try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 var saved = Set<Int>()
+                if let (dimg, dtxt) = self.filmNatDebug, let png = UIImage(cgImage: dimg).pngData() {
+                    try? png.write(to: dir.appendingPathComponent(String(format: "%02d-native.png", Self.filmSeq)))
+                    try? dtxt.write(to: dir.appendingPathComponent(String(format: "%02d-native.txt", Self.filmSeq)), atomically: true, encoding: .utf8)
+                }
+                self.filmNatDebug = nil
                 for (i, sp) in spike.enumerated() where sp > 0 && saved.count < 15 {
                     for j in max(0, i - 2)...min(frames.count - 1, i + 2) where !saved.contains(j) {
                         saved.insert(j); let f = frames[j]
