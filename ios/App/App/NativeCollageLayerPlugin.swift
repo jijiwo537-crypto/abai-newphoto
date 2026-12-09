@@ -656,10 +656,17 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             var err = ""
             let tt0 = CACurrentMediaTime()
             do { _ = try ctx.startTask(toRender: frame, to: dest) } catch { err = "合成：\(error)" }
-            /* 逐格錄影開著：同一張合成畫面縮成寬 300 的小圖（只在錄影時，背景佇列上） */
-            if filmBox != nil, err.isEmpty, filmMeta.size.width > 0 {
-                let sc = 300 / filmMeta.size.width
-                filmBox?.cg = ctx.createCGImage(frame.transformed(by: CGAffineTransform(scaleX: sc, y: sc)), from: CGRect(x: 0, y: 0, width: 300, height: (filmMeta.size.height * sc).rounded()), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+            /* 逐格錄影開著：GPU 畫完後，直接讀「真正要上屏的那張畫布」縮成寬 300 小圖
+               （12/10：改讀合成前的畫面描述會漏掉照片貼圖，錄到整片底色 → 假全黑） */
+            if let fb = filmBox, err.isEmpty, filmMeta.size.width > 0 {
+                let tex = drawable.texture
+                buffer.addCompletedHandler { b in
+                    guard b.status != .error, let src = CIImage(mtlTexture: tex, options: [.colorSpace: ABAIImageCore.linearP3]) else { return }
+                    let sc = 300 / filmMeta.size.width, h = filmMeta.size.height
+                    /* Metal 貼圖由上往下、CoreImage 由下往上：翻正再縮 */
+                    let up = src.transformed(by: CGAffineTransform(scaleX: sc, y: -sc).translatedBy(x: 0, y: -h))
+                    fb.cg = ctx.createCGImage(up, from: CGRect(x: 0, y: 0, width: 300, height: (h * sc).rounded()), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+                }
             }
             let taskMs = (CACurrentMediaTime() - tt0) * 1000
             Self.timingLock.lock(); if Self.cpuParts.count < 600 { Self.cpuParts.append([lm, taskMs]) }; Self.timingLock.unlock()
