@@ -2343,7 +2343,7 @@ async function scenarioPro(run: string) {
         const lr = [...document.querySelectorAll('[data-page-id]')].map(e => e.getBoundingClientRect()).filter(r => r.height > 40).reduce((m, r) => Math.max(m, r.right), -1e9);
         frames.push({ pl: p.left, pw: p.width, pt: p.top, plus: q && q.width ? q.left - lr : undefined, plusY: q && q.width ? q.top - p.bottom : undefined,
           o: objs().map(e => { const r = e.getBoundingClientRect(); return (r.left + r.width / 2 - p.left) / Math.max(1, p.width); }) }); };
-      const d0 = 40, steps = 30;
+      const d0 = 40, steps = 30; const pp0 = (window as any).__abaiPlusPos || 0;
       fire('touchstart', [[cx - d0, cy]], [[cx - d0, cy]]); fire('touchstart', [[cx - d0, cy], [cx + d0, cy]], [[cx + d0, cy]]); await raf();
       for (let i = 1; i <= steps * 2; i++) {
         const k = i <= steps ? 1 + 1.2 * i / steps : 2.2 - 1.2 * (i - steps) / steps, d = d0 * k;
@@ -2357,7 +2357,7 @@ async function scenarioPro(run: string) {
       const lines: string[] = []; let ok = true;
       const pj = jerk(frames.map(f => f.pl)), plj = jerk(frames.map(f => f.plus)), ply = jerk(frames.map(f => f.plusY));
       lines.push(`頁面左緣 最大加速度 ${pj.mx.toFixed(1)} 點、來回 ${pj.flips} 次（基準）`);
-      lines.push(`（加號到最右頁右緣 逐格：${frames.slice(0, 40).map(f => f.plus == null ? '-' : f.plus.toFixed(1)).join(' ')}；頁數 ${document.querySelectorAll('[data-page-id]').length}；縮放中旗標 ${(window as any).__abaiLayoutZoomFlag ?? '?'}）`);
+      lines.push(`（加號到最右頁右緣 逐格：${frames.slice(0, 40).map(f => f.plus == null ? '-' : f.plus.toFixed(1)).join(' ')}；頁數 ${document.querySelectorAll('[data-page-id]').length}；縮放中重擺加號 ${((window as any).__abaiPlusPos || 0) - pp0} 次／${steps * 2} 格）`);
       const okPlus = plj.flips <= 2 && ply.flips <= 2 && plj.mx <= 2 && ply.mx <= 2; if (!okPlus) ok = false;
       lines.push(`${okPlus ? '✓' : '✗'} 加號相對頁面：左右 最大跳 ${plj.mx.toFixed(1)} 點、來回 ${plj.flips} 次；上下 最大跳 ${ply.mx.toFixed(1)} 點、來回 ${ply.flips} 次（要 ≤2 點、≤2 次）`);
       const n = Math.max(0, ...frames.map(f => f.o.length));
