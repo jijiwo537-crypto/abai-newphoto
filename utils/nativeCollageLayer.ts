@@ -232,6 +232,16 @@ export function punchWorking(canvas: HTMLCanvasElement, fn: () => void): number 
 /** 網頁這一格因為「原生還沒畫過這個位置」自己畫了照片、在等原生的位置記號（原生畫好才需要叫網頁重畫） */
 const waitingGeom = new Set<string>();
 const geomKey = (path: string, cw: number, v: number[]) => '#' + path + '|' + cw + '|' + v.map(x => Math.round(x * 500)).join(',');
+/** 原生畫過「幾乎一樣」的位置也算（不同解析度重畫時，格子邊緣取整到像素會差一點點；容許 2/500 畫布） */
+function knownNear(known: Set<string>, gk: string): boolean {
+  const cut = gk.lastIndexOf('|'), head = gk.slice(0, cut + 1), v = gk.slice(cut + 1).split(',').map(Number);
+  for (const k of known) {
+    if (!k.startsWith(head) || k.length - head.length > v.length * 6) continue;
+    const w = k.slice(head.length).split(',').map(Number);
+    if (w.length === v.length && w.every((x, i) => Math.abs(x - v[i]) <= 2)) return true;
+  }
+  return false;
+}
 /** 畫布像素 → 相對位置（x 類 ÷ 寬、y 類 ÷ 高；順序 l,t,r,b,ix,iy,iw,ih） */
 const relGeom = (v: number[], cw: number, ch: number) => v.map((x, i) => x / Math.max(1, i % 2 ? ch : cw));
 export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto, crop: { sx: number; sy: number; sw: number; sh: number },
@@ -273,7 +283,7 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   if (sink.known && !sink.known.has(path)) { diag.waitNew++; return false; }
   /* 12/9 逐格存圖：網頁重畫時照片位置變了（手勢、版面改變），洞馬上移走、原生晚一格才畫到新位置 → 露出黑一格。
      這個位置原生還沒真的畫過：這一格網頁自己畫，原生畫好（回報 drawn）會叫網頁再重畫一次才挖 */
-  if (sink.known && !sink.known.has(gk)) { diag.waitMove++; waitingGeom.add(gk); return false; }
+  if (sink.known && !sink.known.has(gk) && !knownNear(sink.known, gk)) { diag.waitMove++; waitingGeom.add(gk); return false; }
   diag.punched++;
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'destination-out';
   ctx.fillStyle = '#000'; ctx.fillRect(l, t, r - l, b - t); ctx.restore();
