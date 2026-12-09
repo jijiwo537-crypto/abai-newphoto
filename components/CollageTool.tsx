@@ -6860,7 +6860,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         if (targetCanvas === canvasRef.current) ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).frames++;
         const tr = performance.now();
         try { return gfx ? renderSceneUnderGlobal(targetCanvas, renderScale, previewCapture) : renderScene(targetCanvas, renderScale, previewCapture); }
-        finally { layer.end(targetCanvas); (((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).layerDraw ||= []).push(performance.now() - tr); }
+        finally { layer.end(targetCanvas); (((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).layerDraw ||= []).push(performance.now() - tr);
+          { const fl = (globalThis as any).__abaiFilmLog; if (fl) fl.push({ t: performance.now(), sig: '', ev: 'draw' + (viewPinchRef.current ? 'P' : '') }); } }
       }
     }
     if (!gfx || !imageState || !region) return renderScene(targetCanvas, renderScale, previewCapture);
