@@ -159,6 +159,9 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     /* 12/8 晚：Core Image 交給 GPU 那一步（startTask：遇到新組合要編譯著色器，實機最慢 145ms）改在背景佇列做，
        App 主執行緒只組「要畫什麼」（很輕），不會再被卡住。同一條序列佇列：做金字塔那一階一定比用到它的那一格先送出。
        最多兩格在背景排隊；再多就先不畫、等前面的做完再補畫一次（主執行緒不會卡在等畫面緩衝） */
+    /// 逐格錄影測試用（12/9）：原生每一格真正上屏的時間＋當時各格的色表鍵
+    static var presentLogOn = false
+    static var presentLog: [(Double, String)] = []
     private let renderQueue = DispatchQueue(label: "abai.collagelayer.render", qos: .userInteractive)
     private(set) var inFlight = 0
     private var redrawAfterFlight = false
@@ -624,6 +627,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                                        commandBuffer: buffer, mtlTextureProvider: { drawable.texture })
         dest.colorSpace = ABAIImageCore.linearP3
         let gen = generation, isReady = ready, ctx = ciContext, frame = out, lm = levelMs
+        let cubeSig = Self.presentLogOn ? cells.map { $0.cube ?? "-" }.joined(separator: ",") : ""
         inFlight += 1
         ABAIStage.value = "原生照片層 draw：送到背景"
         renderQueue.async { [weak self] in
@@ -649,6 +653,13 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                         guard !gpuFailed.isSet else { return }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0 / 60) { self?.onDrawn?(gen) }
                     }
+                }
+            }
+            if Self.presentLogOn {
+                let sig = cubeSig
+                drawable.addPresentedHandler { d in
+                    guard d.presentedTime > 0 else { return }
+                    Self.timingLock.lock(); if Self.presentLog.count < 2000 { Self.presentLog.append((d.presentedTime * 1000, sig)) }; Self.timingLock.unlock()
                 }
             }
             buffer.present(drawable)

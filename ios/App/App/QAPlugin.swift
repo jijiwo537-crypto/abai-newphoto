@@ -231,6 +231,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             self.filmRect = wv.convert(r, to: win).intersection(win.bounds)
             self.film.removeAll(keepingCapacity: true)
             self.filmLink?.invalidate()
+            ABAICollageLayerView.timingLock.lock(); ABAICollageLayerView.presentLog = []; ABAICollageLayerView.presentLogOn = true; ABAICollageLayerView.timingLock.unlock()
             let link = CADisplayLink(target: self, selector: #selector(self.filmTick))
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
             link.add(to: .main, forMode: .common); self.filmLink = link
@@ -261,6 +262,9 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             self.filmLink?.invalidate(); self.filmLink = nil
             let frames = self.film; self.film = []
             let cost = self.filmCost.sorted(); self.filmCost = []
+            ABAICollageLayerView.timingLock.lock(); let plog = ABAICollageLayerView.presentLog; ABAICollageLayerView.presentLog = []; ABAICollageLayerView.presentLogOn = false; ABAICollageLayerView.timingLock.unlock()
+            var pChg = 0, pGap = 0.0, pPrev = "", pLast = plog.first?.0 ?? 0
+            for (t, sg) in plog where sg != pPrev { pChg += 1; pGap = max(pGap, t - pLast); pLast = t; pPrev = sg }
             guard let f0 = frames.first else { call.resolve(["n": 0]); return }
             let w = f0.w, h = f0.h, gx = 6, gy = max(2, h * 6 / w)
             var lum: [[Double]] = [], dark: [Double] = [], diff: [Double] = [], t: [Double] = []
@@ -285,7 +289,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 if abs(b - a) > 30 && abs(b - n1) > 30 && abs(n1 - a) < 12 { spike[i] += 1 }
                 else if abs(b - a) > 30 && abs(n1 - a) > 30 && abs(n2 - a) < 12 && abs(b - n1) < 20 { spike[i] += 1 }
             } } }
-            call.resolve(["n": t.count, "t": t, "dark": dark, "diff": diff, "spike": spike, "costMed": cost.isEmpty ? 0 : cost[cost.count / 2], "costMax": cost.last ?? 0])
+            call.resolve(["n": t.count, "t": t, "dark": dark, "diff": diff, "spike": spike, "costMed": cost.isEmpty ? 0 : cost[cost.count / 2], "costMax": cost.last ?? 0, "natPresents": plog.count, "natChanges": pChg, "natGap": pGap])
         }
     }
 
