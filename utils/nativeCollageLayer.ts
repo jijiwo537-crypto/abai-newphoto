@@ -203,7 +203,7 @@ export function nativeCollageLayerWanted(): boolean {
 
 /** 畫照片格子時的接收者：paintPhotoRegion 對這張畫布畫照片前先問它，收下就只挖空 */
 /** punch＝原生已經接手（挖空、不畫照片）；false＝原生還沒畫出第一格，照片網頁照畫，只記下格子先交給原生畫 */
-type Sink = { canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean; web?: Map<string, string>; known?: Set<string> };
+type Sink = { canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean; web?: Map<string, string>; known?: Set<string>; rect?: DOMRect };
 let sink: Sink | null = null;
 /** 給專業測試看的狀態：收到幾格、幾格沒有原生路徑、挖空幾格、送幾次、原生畫好第幾版 */
 const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, waitMove: 0, hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, recolour: 0, recolourWeb: 0, spatialRect: '' };
@@ -259,7 +259,9 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   if (r <= l || b <= t) return sink.punch;
   const kx = w / crop.sw, ky = h / crop.sh;
   const cellIx = x - crop.sx * kx, cellIy = y - crop.sy * ky, cellIw = photo.width * kx, cellIh = photo.height * ky;
-  const gk = geomKey(path, ctx.canvas.width, [l, t, r, b, cellIx, cellIy, cellIw, cellIh]);
+  /* 位置記號用「螢幕上的位置」（捏合放手後照新倍率重畫：畫布像素全變，但螢幕上照片沒動，不能當成位置變了） */
+  const R = sink.rect, sxk = R ? R.width / Math.max(1, ctx.canvas.width) : 1, syk = R ? R.height / Math.max(1, ctx.canvas.height) : 1, ox = R?.left ?? 0, oy = R?.top ?? 0;
+  const gk = geomKey(path, 0, [ox + l * sxk, oy + t * syk, ox + r * sxk, oy + b * syk, ox + cellIx * sxk, oy + cellIy * syk, cellIw * sxk, cellIh * syk]);
   sink.cells.push({ gk, src: photo.origSrc || photo.src, path, l, t, r, b, ix: cellIx, iy: cellIy, iw: cellIw, ih: cellIh, cube: cube || undefined, optics: op?.optics });
   diag.cells++;
   if (!sink.punch) return false;
@@ -429,7 +431,7 @@ export class NativeCollageLayer {
     if (!eligible) { if (this.shown) { diag.hides++; diag.hideWhy = String((globalThis as any).__abaiLayerWhy || '').slice(0, 80); void this.hide(); } return; }
     if (!this.api) { void this.start(); return; }
     if (!this.ready) diag.notReady++;
-    sink = { canvas, cells: [], punch: this.ready, known: this.known };
+    sink = { canvas, cells: [], punch: this.ready, known: this.known, rect: canvas.getBoundingClientRect() };
   }
 
   private last: { canvas: HTMLCanvasElement; cells: CanvasCell[]; key: string } | null = null;
@@ -532,7 +534,8 @@ export class NativeCollageLayer {
     vl = Math.max(vl, 0); vt = Math.max(vt, 0); vr = Math.min(vr, window.innerWidth); vb = Math.min(vb, window.innerHeight);
     const view = vr > vl && vb > vt ? { l: vl, t: vt, r: vr, b: vb } : { l: 0, t: 0, r: 0, b: 0 };
     const api = this.api, generation = ++this.gen; diag.sent++; diag.gen = generation;
-    this.genPaths.set(generation, [...new Set([...canvasCells.map(c => c.path), ...canvasCells.map(c => c.gk).filter((k): k is string => !!k)])]);
+    /* 原生這一版畫的位置（螢幕座標，跟 takePhotoCell 同一個算法）：捏合只動鏡頭時也會更新，放手正式重畫就不會被當成新位置 */
+    this.genPaths.set(generation, [...new Set([...canvasCells.map(c => c.path), ...cells.map(c => geomKey(c.path, 0, [c.l, c.t, c.r, c.b, c.ix, c.iy, c.iw, c.ih]))])]);
     if (this.genPaths.size > 64) this.genPaths.delete(this.genPaths.keys().next().value!);
     if (!this.shown) {
       this.shown = true;
