@@ -1893,6 +1893,38 @@ async function scenarioPro(run: string) {
       } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
       finally { natRestore(); }
     } },
+    /* 12/9 多語言：英／日／韓／簡中各進一次每個工具，找出被切掉的字（內容比框寬、框又不讓它露出來）。
+       換語言只換「之後新畫的畫面」，主頁還是中文，所以入口照舊用中文找；每個工具看完先換回繁中再回主頁 */
+    { id: 'i18nScreens', name: '多語言：英日韓簡中進每個工具，找被切掉的字', run: async (): Promise<StepOut> => {
+      const { qaSetLocale } = await import('./locale');
+      (window as any).__abaiQAExitAnswer = 'discard';
+      const lines: string[] = []; let bad = 0;
+      const tools: [string, number][] = [['edit', 1], ['collage', 2], ['layout', 2], ['beauty', 1], ['match', 2], ['art', 1], ['dot', 1]];
+      const clipped = () => [...document.querySelectorAll<HTMLElement>('button,span,div,p,label,h1,h2,h3')].filter(e => {
+        if (!e.textContent?.trim() || [...e.children].some(c => c.textContent?.trim())) return false;
+        const r = e.getBoundingClientRect(); if (r.width < 4 || r.bottom < 0 || r.top > innerHeight) return false;
+        const cs = getComputedStyle(e); if (cs.overflow === 'visible' && cs.textOverflow !== 'ellipsis') return false;
+        return e.scrollWidth > e.clientWidth + 2 || e.scrollHeight > e.clientHeight + 4;
+      }).map(e => e.textContent!.trim().slice(0, 24));
+      try {
+        for (const lang of ['en', 'ja', 'ko', 'zh-Hans'] as const) {
+          const found: string[] = [];
+          for (const [tool, n] of tools) {
+            const f = await photos(n); (window as any).__abaiQAFiles = () => f;
+            qaSetLocale(lang);
+            try { enterTool(TOOL_ENTRY[tool])(); await settle(); await sleep(4000);
+              for (const c of clipped()) found.push(`${tool}:${c}`);
+              /* 每個分頁都點一次再看（分頁文字是最常被擠爆的地方） */
+              for (const tab of [...document.querySelectorAll<HTMLElement>('[role=tab],[data-creative-tab]')].slice(0, 8)) { click(tab); await sleep(500); for (const c of clipped()) found.push(`${tool}:${c}`); }
+            } catch (e) { found.push(`${tool}:進不去（${(e as Error).message}）`); }
+            qaSetLocale('zh-Hant'); await backHome(); await sleep(800);
+          }
+          const uniq = [...new Set(found)]; bad += uniq.length;
+          lines.push(`${uniq.length ? '✗' : '✓'} ${lang}：被切掉 ${uniq.length} 處${uniq.length ? '：' + uniq.slice(0, 20).join('、') : ''}`);
+        }
+      } finally { qaSetLocale(undefined); }
+      return { ok: bad === 0, detail: lines.join('；') };
+    } },
     { id: 'collagePng', name: '創意拼圖：底圖＋去背 PNG', run: tool(TOOL_ENTRY.collage, async () => [...await photos(1), ...await photos(1, { w: 2000, h: 2000, png: true })], /拼下一張/, 1) },
     { id: 'editCollage', name: '編輯裡的拼圖：5 張＋無縫＋整體特效', run: tool(null, () => photos(5), /拼下一張/, 1, async () => {
       crumb('編輯拼圖壓測：開無縫'); await seamless(); crumb('編輯拼圖壓測：無縫開好');

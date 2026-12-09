@@ -11,6 +11,8 @@ export function getLocale(): Locale {
   try { const s = localStorage.getItem('abai.language'); if (LOCALES.some(l => l.id === s)) return cachedLocale = s as Locale; } catch {}
   return cachedLocale = 'zh-Hant';
 }
+/** 只給實機測試用：不重新載入、直接換語言（之後新畫出來的畫面才會換） */
+export function qaSetLocale(l: Locale | undefined) { cachedLocale = l; }
 export function changeLocale(locale: Locale) {
   try { localStorage.setItem('abai.language', locale); } catch { return; }
   // 立刻顯示重新啟動，就算換頁還在等回應
