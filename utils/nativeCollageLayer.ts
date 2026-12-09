@@ -479,7 +479,7 @@ export class NativeCollageLayer {
     const newCubes = [...new Set(cells.map(c => c.cube).filter((k): k is string => !!k && !this.sentCubes.has(k)))]
       .map(key => ({ key, size: cubes.get(key)?.n ?? CUBE_N, data: cubes.get(key)?.data || '' })).filter(c => c.data);
     for (const c of newCubes) this.sentCubes.add(c.key);
-    { const fl = (globalThis as any).__abaiFilmLog; if (fl) fl.push({ t: performance.now(), sig: cells.map(c => c.cube ?? (c.optics ? 'o' : '-')).join(',') }); }   // 逐格錄影測試用：每次送原生的時間與各格色表
+    { const fl = (globalThis as any).__abaiFilmLog; if (fl) fl.push({ t: performance.now(), sig: cells.map(c => c.cube ?? (c.optics ? 'o' : '-')).join(','), ev: moving ? 'mv' : 'st' }); }   // 逐格錄影測試用：每次送原生的時間與各格色表
     /* 整體特效：整張拼圖的範圍換成畫面座標；工作複本只在內容（或整體顏色）變了才做、才送 */
     let spatial: SpatialMsg | undefined, spatialOff: boolean | undefined;
     const sp = this.spatial;
@@ -534,6 +534,7 @@ export class NativeCollageLayer {
       /* 給專業測試看：讓出透明的每一層原本是什麼底色、送了哪些（外圍顏色對不上時用） */
       (window as { __abaiLayerBacks?: string }).__abaiLayerBacks = `${seen.join(' > ')}；送出 ${backs.length} 層`;
       if (el) this.restore = punchThrough(el, []);
+      { const fl = (globalThis as any).__abaiFilmLog; if (fl) fl.push({ t: performance.now(), sig: '', ev: 'show' }); }
       void api.show().then(() => api.update({ cells, generation, backs, cubes: newCubes, spatial, spatialOff, view, moving, canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom } })).catch(() => this.hide());
       if (!this.raf) this.raf = requestAnimationFrame(this.follow);
     } else {
@@ -595,6 +596,7 @@ export class NativeCollageLayer {
   }
 
   async hide() {
+    { const fl = (globalThis as any).__abaiFilmLog; if (fl) fl.push({ t: performance.now(), sig: '', ev: 'hide' }); }
     sink = null;
     const was = this.shown || this.ready;
     this.shown = false; this.ready = false; this.drawnGen = -1; this.last = null; this.known.clear(); this.genPaths.clear(); this.sentCubes.clear(); this.sentWork = ''; this.spatialSent = false;

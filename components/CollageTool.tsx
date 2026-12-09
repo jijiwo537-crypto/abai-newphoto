@@ -7723,6 +7723,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     }
     if(pinchIdleRef.current){clearTimeout(pinchIdleRef.current);pinchIdleRef.current=0;}
     frame.style.transform='';frame.style.transformOrigin='top left';
+    {const fl=(globalThis as any).__abaiFilmLog;if(fl)fl.push({t:performance.now(),sig:'',ev:'full'});}
     pinchCamRef.current=L?.active?{k:next.k}:null;
     frame.style.width=`${baseCss.w*next.k}px`;frame.style.height=`${baseCss.h*next.k}px`;
     const cs=collageSizeOf(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio);
@@ -7743,6 +7744,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const scale=fitScale(baseCss.w,cs.w,viewT.k);
     previewScaleRef.current=scale;
     setPreviewScale(prev=>Math.abs(prev-scale)<.001?prev:scale);
+    {const fl=(globalThis as any).__abaiFilmLog;if(fl)fl.push({t:performance.now(),sig:'',ev:'commit'});}
     renderToCanvasRef.current(canvasRef.current,scale);
     syncDrawnRef.current={fn:renderToCanvasRef.current,ps:scale};
   },[viewT,baseCss]);

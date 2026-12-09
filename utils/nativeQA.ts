@@ -1417,7 +1417,8 @@ async function scenarioPro(run: string) {
           /* 創意拼圖：整體特效要先點一下畫面（整張選中）才出現「特效」 */
           if (creative) { await tapAt(r.left + r.width * 0.5, r.top + r.height * 0.5); await sleep(1200); }
           const fxTab = buttons().find(b => (b.textContent || '').trim() === '特效'); if (fxTab) { click(fxTab); await sleep(900); }
-          const card = buttons().find(b => (b.textContent || '').trim() === view.effect); if (!card) return { ok: false, detail: `找不到整體特效「${view.effect}」` };
+          const card = buttons().find(b => (b.textContent || '').trim() === view.effect)
+            ?? (view.effect === '柔光' ? [...document.querySelectorAll('[data-fx-card="softLight"]')].find(c => (c as HTMLElement).getBoundingClientRect().height > 0) as HTMLElement | undefined : undefined); if (!card) return { ok: false, detail: `找不到整體特效「${view.effect}」` };
           click(card); await sleep(2500); lines.push(`（已先套整體特效「${view.effect}」）`);
         }
         const cv = st.querySelector('canvas') as HTMLCanvasElement | null; if (!cv) return { ok: false, detail: '找不到畫布' };
@@ -1542,12 +1543,19 @@ async function scenarioPro(run: string) {
             const pe2 = (type: string, id: number, px: number, py: number) => cv2.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: id, isPrimary: id === 21 }));
             const raf2 = () => new Promise<number>(res => requestAnimationFrame(res));
             const gesture = async (label: string, kind: 'zoomIn' | 'zoomOut' | 'pan', from: number, to: number, pan = 0) => {
+              const gw = window as any; gw.__abaiFilmLog = []; const gt0 = performance.now();
               const on = await filmStart(st);
               pe2('pointerdown', 21, cx - from, cy); await raf2(); pe2('pointerdown', 22, cx + from, cy); await raf2();
               for (let i = 1; i <= 24; i++) { const d = from + (to - from) * i / 24, m = pan * i / 24; pe2('pointermove', 21, cx - d - m, cy - m); pe2('pointermove', 22, cx + d - m, cy - m); await raf2(); }
               await sleep(150); pe2('pointerup', 22, cx + to - pan, cy - pan); pe2('pointerup', 21, cx - to - pan, cy - pan);
               await sleep(900); const f = on ? await filmStop() : null;
               if (on && !filmJudge(label, kind, f, lines)) allOk = false;
+              { const log = (gw.__abaiFilmLog || []) as { t: number; ev?: string }[]; gw.__abaiFilmLog = null;
+                /* 同一種事件連續的合成一段：mv×24(100～500ms) */
+                const segs: string[] = []; let cur = '', n = 0, a = 0, b = 0;
+                const flush = () => { if (n) segs.push(`${cur}${n > 1 ? '×' + n : ''}(${a}${n > 1 ? '～' + b : ''}ms)`); };
+                for (const e of log) { const ev = e.ev || '?', t = Math.round(e.t - gt0); if (ev !== cur) { flush(); cur = ev; n = 0; a = t; } n++; b = t; }
+                flush(); lines.push(`（${label} 時間軸：${segs.join(' ').slice(0, 300) || '沒有事件'}）`); }
               await sleep(1200);
             };
             await gesture('兩指縮小 3→1 倍', 'zoomOut', dd * 3, dd);
