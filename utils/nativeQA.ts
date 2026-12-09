@@ -2357,6 +2357,7 @@ async function scenarioPro(run: string) {
       const lines: string[] = []; let ok = true;
       const pj = jerk(frames.map(f => f.pl)), plj = jerk(frames.map(f => f.plus)), ply = jerk(frames.map(f => f.plusY));
       lines.push(`頁面左緣 最大加速度 ${pj.mx.toFixed(1)} 點、來回 ${pj.flips} 次（基準）`);
+      lines.push(`（加號到最右頁右緣 逐格：${frames.slice(0, 40).map(f => f.plus == null ? '-' : f.plus.toFixed(1)).join(' ')}；頁數 ${document.querySelectorAll('[data-page-id]').length}；縮放中旗標 ${(window as any).__abaiLayoutZoomFlag ?? '?'}）`);
       const okPlus = plj.flips <= 2 && ply.flips <= 2 && plj.mx <= 2 && ply.mx <= 2; if (!okPlus) ok = false;
       lines.push(`${okPlus ? '✓' : '✗'} 加號相對頁面：左右 最大跳 ${plj.mx.toFixed(1)} 點、來回 ${plj.flips} 次；上下 最大跳 ${ply.mx.toFixed(1)} 點、來回 ${ply.flips} 次（要 ≤2 點、≤2 次）`);
       const n = Math.max(0, ...frames.map(f => f.o.length));

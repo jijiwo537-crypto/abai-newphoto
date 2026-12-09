@@ -11709,6 +11709,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         const pageRight = lastFrame ? lastFrame.getBoundingClientRect().right : colRect.left + k * stride * pagesRef.current.length;
         const baseX = parentRect.left + plus.offsetLeft;
         let dx = 0;
+        (window as any).__abaiLayoutZoomFlag = (canvasZoomRef.current ? "Z" : "-") + (kAnimRef.current ? "A" : "-");
         if (!canvasZoomRef.current && !kAnimRef.current) plusGapRef.current = baseX - pageRight;
         else if (plusGapRef.current != null) dx = pageRight + plusGapRef.current - baseX;
         plus.style.transform = `translate3d(${dx}px, ${wantCy - baseCy}px, 0) scale(${plusScale})`;
