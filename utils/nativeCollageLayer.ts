@@ -479,6 +479,7 @@ export class NativeCollageLayer {
     const newCubes = [...new Set(cells.map(c => c.cube).filter((k): k is string => !!k && !this.sentCubes.has(k)))]
       .map(key => ({ key, size: cubes.get(key)?.n ?? CUBE_N, data: cubes.get(key)?.data || '' })).filter(c => c.data);
     for (const c of newCubes) this.sentCubes.add(c.key);
+    { const fl = (globalThis as any).__abaiFilmLog; if (fl) fl.push({ t: performance.now(), sig: cells.map(c => c.cube ?? (c.optics ? 'o' : '-')).join(',') }); }   // 逐格錄影測試用：每次送原生的時間與各格色表
     /* 整體特效：整張拼圖的範圍換成畫面座標；工作複本只在內容（或整體顏色）變了才做、才送 */
     let spatial: SpatialMsg | undefined, spatialOff: boolean | undefined;
     const sp = this.spatial;

@@ -1520,8 +1520,11 @@ async function scenarioPro(run: string) {
           });
         if (sliderGrab) { heldRuns++; if (!await heldDiff(`拖${name}`, sliderKey, lines)) allOk = heldOk = false; }
         /* 12/9 逐格錄影：另外再拖一次（不跟上面量流暢度的那次混在一起，錄影本身會吃一點主執行緒），每一格都看 */
-        { let film: FilmOut | null = null; const on = await filmStart(st);
+        { let film: FilmOut | null = null; const g = window as any; g.__abaiFilmLog = []; const ft0 = performance.now(); const on = await filmStart(st);
           await dragSlider(sl, 60, undefined, async phase => { if (phase === 'held' && on) film = await filmStop(); });
+          { const log = (g.__abaiFilmLog || []) as { t: number; sig: string }[]; g.__abaiFilmLog = null;
+            let chg = 0, gap = 0, lastT = ft0, prev = ''; for (const e of log) { if (e.sig !== prev) { chg++; gap = Math.max(gap, e.t - lastT); lastT = e.t; prev = e.sig; } }
+            lines.push(`（錄影 拖${name}：網頁送原生 ${log.length} 次、色表有換 ${chg} 次、兩次換色表最久隔 ${Math.round(gap)}ms；最後一次 ${log.length ? log[log.length - 1].sig.slice(0, 80) : '-'}）`); }
           if (on && !filmJudge(`拖${name}`, 'slider', film, lines)) allOk = false; await sleep(800); }
         if (view && view.zoom > 1) {
           const cv2 = st.querySelector('canvas') as HTMLCanvasElement | null, r2 = st.getBoundingClientRect();
