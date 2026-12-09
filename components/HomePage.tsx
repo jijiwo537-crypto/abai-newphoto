@@ -1062,6 +1062,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   /** 「立即使用」「查看全部」右邊那顆小箭頭，兩處共用 */
   const pillArrow = (
     <span
+      aria-hidden
       className="material-symbols-outlined text-[15px]"
       style={{ fontVariationSettings: "'FILL' 0, 'wght' 500, 'opsz' 20" }}
     >
@@ -1353,7 +1354,7 @@ export const HomePage: React.FC<HomePageProps> = ({
             style={tileIn(0).style}
             className={"flex-1 h-[75px] rounded-[13px] bg-white text-black border-none flex items-center justify-center gap-[9px] p-3.5 active:scale-[0.98] transition-transform duration-300" + tileIn(0).className}
           >
-            <span data-ht="icon" className="material-symbols-outlined text-[24px]" style={{ fontVariationSettings: "'FILL' 0, 'wght' 400, 'opsz' 24" }}>
+            <span data-ht="icon" aria-hidden className="material-symbols-outlined text-[24px]" style={{ fontVariationSettings: "'FILL' 0, 'wght' 400, 'opsz' 24" }}>
               add_photo_alternate
             </span>
             <span data-ht="text" className="text-sm font-black tracking-[0.06em]">編輯</span>

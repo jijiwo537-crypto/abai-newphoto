@@ -17,6 +17,7 @@ import {
 
 const Icon: React.FC<{ name: string; className?: string; fill?: boolean }> = ({ name, className = '', fill }) => (
   <span
+    aria-hidden
     className={`material-symbols-outlined ${className}`}
     style={{ fontVariationSettings: `'FILL' ${fill ? 1 : 0}, 'wght' 300, 'GRAD' 0, 'opsz' 24` }}
   >

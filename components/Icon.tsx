@@ -88,6 +88,7 @@ export const Icon: React.FC<IconProps> = ({ name, className = "", onClick, fill 
   }
   return (
     <span
+      aria-hidden={onClick ? undefined : true}   /* 12/9 G 無障礙：字型圖示的名稱（英文）不讓 VoiceOver 念出來 */
       className={`material-symbols-outlined select-none inline-block align-middle ${className}`}
       style={{ fontVariationSettings: `'FILL' ${fill ? 1 : 0}, 'wght' 300, 'opsz' 24` }}
       onClick={onClick}
