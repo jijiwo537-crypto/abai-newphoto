@@ -164,6 +164,9 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     /// 逐格錄影測試用（12/9）：原生每一格真正上屏的時間＋當時各格的色表鍵
     static var presentLogOn = false
     static var presentLog: [(Double, String)] = []
+    /// 12/10 逐格錄影：最後真正上屏的那一張（合成好的畫面、畫面像素大小、view 在視窗的位置、點→像素倍率）。
+    /// 系統截圖（drawHierarchy）抓不準 Metal 剛換新的那一格（實測抓到整片黑，但原生紀錄那一格 5/5 都畫了），錄影改用這張
+    static var filmFrame: (image: CIImage, size: CGSize, viewFrame: CGRect, k: CGFloat)? = nil
     private let renderQueue = DispatchQueue(label: "abai.collagelayer.render", qos: .userInteractive)
     private(set) var inFlight = 0
     private var redrawAfterFlight = false
@@ -640,6 +643,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                                        commandBuffer: buffer, mtlTextureProvider: { drawable.texture })
         dest.colorSpace = ABAIImageCore.linearP3
         let gen = generation, isReady = ready, ctx = ciContext, frame = out, lm = levelMs
+        let filmMeta = (size: ds, viewFrame: self.frame, k: k)
         let isPlaced = !isReady && missDec == 0 && missCube == 0 && missFx == 0 && !cells.contains { $0.seam != nil }   // 畫面外的格子本來就跳過，不算缺
         let cubeSig = Self.presentLogOn ? "畫\(placedCells.count)/\(cells.count) 缺圖\(missDec) 缺色表\(missCube)" + (moving ? " 移動" : "") + "|" + cells.map { $0.cube ?? "-" }.joined(separator: ",") : ""
         inFlight += 1
@@ -678,7 +682,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 let sig = cubeSig
                 drawable.addPresentedHandler { d in
                     guard d.presentedTime > 0 else { return }
-                    Self.timingLock.lock(); if Self.presentLog.count < 2000 { Self.presentLog.append((d.presentedTime * 1000, sig)) }; Self.timingLock.unlock()
+                    Self.timingLock.lock(); if Self.presentLog.count < 2000 { Self.presentLog.append((d.presentedTime * 1000, sig)) }
+                    Self.filmFrame = (frame, filmMeta.size, filmMeta.viewFrame, filmMeta.k); Self.timingLock.unlock()
                 }
             }
             buffer.present(drawable)

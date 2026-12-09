@@ -10,6 +10,7 @@
 import Foundation
 import Capacitor
 import UIKit
+import CoreImage
 import ImageIO
 import os
 
@@ -221,6 +222,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
        dark＝接近全黑的比例（挖了洞原生卻沒畫 → 透出底下的黑），diff＝跟上一格平均差（畫面有沒有在動），
        spike＝閃一下的格子數（某幾小塊這一格突然變、下一格又變回來），t＝時間（ms）。 */
     private var filmLink: CADisplayLink?
+    private static let filmCI = CIContext(options: [.workingColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!, .cacheIntermediates: false])
     private var filmRect = CGRect.zero
     private var filmCost: [Double] = []
     private static var filmSeq = 0
@@ -246,8 +248,27 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         let scale = 72 / r.width
         let w = 72, h = max(4, Int((r.height * scale).rounded()))
         let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = true; fmt.preferredRange = .standard
-        let img = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: fmt).image { _ in
-            win.drawHierarchy(in: CGRect(x: -r.minX * scale, y: -r.minY * scale, width: full.width * scale, height: full.height * scale), afterScreenUpdates: false)
+        /* 12/10：原生拼圖層開著時不靠系統截圖抓 Metal（會抓到整片黑的假閃格）：
+           底下畫「原生最後真正上屏的那一張」，上面疊網頁那層（網頁透明的地方就看到原生） */
+        ABAICollageLayerView.timingLock.lock(); let nat = ABAICollageLayerView.presentLogOn ? ABAICollageLayerView.filmFrame : nil; ABAICollageLayerView.timingLock.unlock()
+        var natCG: CGImage? = nil
+        if let nf = nat, let wv = bridge?.webView, wv.superview != nil {
+            let vr = r.offsetBy(dx: -nf.viewFrame.minX, dy: -nf.viewFrame.minY)
+            let crop = CGRect(x: vr.minX * nf.k, y: nf.size.height - vr.maxY * nf.k, width: vr.width * nf.k, height: vr.height * nf.k)
+            let sx = CGFloat(w) / crop.width, sy = CGFloat(h) / crop.height
+            let small = nf.image.cropped(to: crop).transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY).scaledBy(x: 1, y: 1)).transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+            natCG = Self.filmCI.createCGImage(small, from: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        }
+        let img = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: fmt).image { rc in
+            if let nc = natCG, let wv = bridge?.webView {
+                UIColor.black.setFill(); rc.fill(CGRect(x: 0, y: 0, width: w, height: h))
+                rc.cgContext.saveGState(); rc.cgContext.translateBy(x: 0, y: CGFloat(h)); rc.cgContext.scaleBy(x: 1, y: -1)
+                rc.cgContext.draw(nc, in: CGRect(x: 0, y: 0, width: w, height: h)); rc.cgContext.restoreGState()
+                let wf = wv.convert(wv.bounds, to: win)
+                wv.drawHierarchy(in: CGRect(x: (wf.minX - r.minX) * scale, y: (wf.minY - r.minY) * scale, width: wf.width * scale, height: wf.height * scale), afterScreenUpdates: false)
+            } else {
+                win.drawHierarchy(in: CGRect(x: -r.minX * scale, y: -r.minY * scale, width: full.width * scale, height: full.height * scale), afterScreenUpdates: false)
+            }
         }
         guard let cg = img.cgImage else { return }
         var px = [UInt8](repeating: 0, count: w * h * 4)
@@ -263,7 +284,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             self.filmLink?.invalidate(); self.filmLink = nil
             let frames = self.film; self.film = []
             let cost = self.filmCost.sorted(); self.filmCost = []
-            ABAICollageLayerView.timingLock.lock(); let plog = ABAICollageLayerView.presentLog; ABAICollageLayerView.presentLog = []; ABAICollageLayerView.presentLogOn = false; ABAICollageLayerView.timingLock.unlock()
+            ABAICollageLayerView.timingLock.lock(); let plog = ABAICollageLayerView.presentLog; ABAICollageLayerView.presentLog = []; ABAICollageLayerView.presentLogOn = false; ABAICollageLayerView.filmFrame = nil; ABAICollageLayerView.timingLock.unlock()
             var pChg = 0, pGap = 0.0, pPrev = "", pLast = plog.first?.0 ?? 0
             /* 色表比較只看「|」後面；前面是這一格畫了幾張、缺什麼 */
             for (t, sg0) in plog { let sg = sg0.split(separator: "|", maxSplits: 1).last.map(String.init) ?? sg0; if sg != pPrev { pChg += 1; pGap = max(pGap, t - pLast); pLast = t; pPrev = sg } }
