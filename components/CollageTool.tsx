@@ -7700,6 +7700,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const L=nativeLayerRef.current;
     let camOk=!precise&&!!L?.active&&!motionOn;
     try{if(localStorage.getItem('abaiPinchCamera')==='0')camOk=false;}catch{/* 無痕 */}
+    /* 12/9 逐格錄影：手勢第一格以前沒有「鏡頭基準」→ 網頁整張重畫、洞立刻移動，原生晚一格 → 閃黑一格。
+       第一格就以「現在畫布正式畫的倍率」當基準，一開始就只動鏡頭 */
+    if(camOk&&!pinchCamRef.current){const fw=parseFloat(frame.style.width);const k0=fw>0?fw/baseCss.w:viewTRef.current.k;if(k0>0)pinchCamRef.current={k:k0};}
     const base=pinchCamRef.current, ratio=base?next.k/base.k:0;
     /* 12/8 晚：不再固定「差 1.4 倍就重畫」。網頁那層本來就照 SUPERSAMPLE（1.8 倍）超取樣畫，
        只有「CSS 放大後每個螢幕裝置像素分不到一個畫布像素」而且「重畫真的會更細」（還沒到 maxPreviewScale 上限）才重畫；
