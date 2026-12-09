@@ -2340,7 +2340,8 @@ async function scenarioPro(run: string) {
       type F = { pl: number; pw: number; pt: number; plus?: number; plusY?: number; o: number[] };
       const frames: F[] = [];
       const grab = () => { const p = page.getBoundingClientRect(), q = plus()?.getBoundingClientRect();
-        frames.push({ pl: p.left, pw: p.width, pt: p.top, plus: q && q.width ? q.left - p.right : undefined, plusY: q && q.width ? q.top - p.bottom : undefined,
+        const lr = [...document.querySelectorAll('[data-page-id]')].map(e => e.getBoundingClientRect()).filter(r => r.height > 40).reduce((m, r) => Math.max(m, r.right), -1e9);
+        frames.push({ pl: p.left, pw: p.width, pt: p.top, plus: q && q.width ? q.left - lr : undefined, plusY: q && q.width ? q.top - p.bottom : undefined,
           o: objs().map(e => { const r = e.getBoundingClientRect(); return (r.left + r.width / 2 - p.left) / Math.max(1, p.width); }) }); };
       const d0 = 40, steps = 30;
       fire('touchstart', [[cx - d0, cy]], [[cx - d0, cy]]); fire('touchstart', [[cx - d0, cy], [cx + d0, cy]], [[cx + d0, cy]]); await raf();

@@ -11705,7 +11705,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         /* 12/10 實測（layoutZoomJitter）：兩指縮放時加號相對頁面左右來回跳 1 點（30 格裡 14 次）。
            頁面用小數位移補到精準位置，加號的 X 卻是版面排版（捨入到整數點）→ 兩者差來回跳。
            改成：靜止時量下「最後一頁右緣到加號」的自然間距；縮放中照頁面真正的右緣＋這個間距擺，跟頁面同一個小數位置 */
-        const pageRight = colRect.left + k * stride * pagesRef.current.length;
+        const frames = col.querySelectorAll('[data-page-id]'), lastFrame = frames[frames.length - 1] as HTMLElement | undefined;
+        const pageRight = lastFrame ? lastFrame.getBoundingClientRect().right : colRect.left + k * stride * pagesRef.current.length;
         const baseX = parentRect.left + plus.offsetLeft;
         let dx = 0;
         if (!canvasZoomRef.current && !kAnimRef.current) plusGapRef.current = baseX - pageRight;
