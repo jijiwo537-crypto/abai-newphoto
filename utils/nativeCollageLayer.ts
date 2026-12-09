@@ -229,6 +229,8 @@ export function punchWorking(canvas: HTMLCanvasElement, fn: () => void): number 
 
 /** paintPhotoRegion 透過 globalThis.__abaiPhotoCellSink 呼叫：回傳 true＝已挖空，呼叫端不要畫照片 */
 /** 照片在這張畫布上的位置記號（畫布寬＋格子＋照片擺放，四捨五入到像素）：原生畫過這個位置，網頁才挖洞 */
+/** 網頁這一格因為「原生還沒畫過這個位置」自己畫了照片、在等原生的位置記號（原生畫好才需要叫網頁重畫） */
+const waitingGeom = new Set<string>();
 const geomKey = (path: string, cw: number, v: number[]) => '#' + path + '|' + cw + '|' + v.map(Math.round).join(',');
 export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto, crop: { sx: number; sy: number; sw: number; sh: number },
   dx: number, dy: number, dw: number, dh: number, clip?: number[]): boolean {
@@ -269,7 +271,7 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   if (sink.known && !sink.known.has(path)) { diag.waitNew++; return false; }
   /* 12/9 逐格存圖：網頁重畫時照片位置變了（手勢、版面改變），洞馬上移走、原生晚一格才畫到新位置 → 露出黑一格。
      這個位置原生還沒真的畫過：這一格網頁自己畫，原生畫好（回報 drawn）會叫網頁再重畫一次才挖 */
-  if (sink.known && !sink.known.has(gk)) { diag.waitMove++; return false; }
+  if (sink.known && !sink.known.has(gk)) { diag.waitMove++; waitingGeom.add(gk); return false; }
   diag.punched++;
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'destination-out';
   ctx.fillStyle = '#000'; ctx.fillRect(l, t, r - l, b - t); ctx.restore();
@@ -402,7 +404,9 @@ export class NativeCollageLayer {
       this.listener = await api.addListener('drawn', d => {
         this.drawnGen = Math.max(this.drawnGen, d.generation); diag.drawn = this.drawnGen;
         let added = false;
-        for (const [g, paths] of this.genPaths) if (g <= d.generation) { for (const p of paths) if (!this.known.has(p)) { this.known.add(p); added = true; } this.genPaths.delete(g); }
+        /* 新照片（路徑）原生畫好 → 要叫網頁重畫挖洞；新位置（# 開頭）只有網頁真的在等它時才叫（捏合只動鏡頭時原生每格都是新位置，不能每格都叫網頁重畫） */
+        for (const [g, paths] of this.genPaths) if (g <= d.generation) { for (const p of paths) if (!this.known.has(p)) { this.known.add(p); if (!p.startsWith('#') || waitingGeom.delete(p)) added = true; } this.genPaths.delete(g); }
+        if (waitingGeom.size > 200) waitingGeom.clear();
         /* 位置記號（# 開頭）會一直累積：太多就丟掉最舊的位置記號（照片路徑本身留著） */
         if (this.known.size > 600) { let n = this.known.size - 400; for (const k of this.known) { if (n <= 0) break; if (k.startsWith('#')) { this.known.delete(k); n--; } } }
         /* 新照片原生畫好了：重畫一次，網頁才挖空交給原生（之前網頁自己畫著，不會空一格） */
