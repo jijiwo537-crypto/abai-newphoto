@@ -8538,7 +8538,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
          原生失敗時不走網頁分塊（光暈跨塊會斷），改走整張存（見存檔流程） */
       const spatialNative = nativeFlag('abaiNativeCollageSpatial');
       const colourOnly = Object.entries(gfx).every(([k, v]) => colourKeys.has(k) || !v);
-      if (!colourOnly && !(spatialNative && !!splitGlobalFx(gfx).spatial && !!nativePhotoExportSrcs())) return null;
+      /* 12/9 ④：整體一般特效（VHS…）由原生在拼好的整張上套，網頁分塊不畫它 → 照片都能交給原生時也可以分塊 */
+      if (!colourOnly && !(spatialNative && !!splitGlobalFx(gfx).spatial && !!nativePhotoExportSrcs()) && !(!!splitGlobalFxSeries(gfx) && !!nativePhotoExportSrcs())) return null;
     }
     const reach = objectsRef.current.reduce((r, o) => o.type === 'shape' && isBackdropMask(o.kind) ? Math.max(r, maskSampleReach(o.kind, o.w, o.h, o) * scale) : r, 0);
     const margin = Math.ceil(Math.max(64, reach + 8));
@@ -8737,7 +8738,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         /* 分塊存檔（見 tiledPlan）：成品可以比網頁單張畫布的上限大。記憶體不夠時面積往下收，收到不比整張存大就不用分塊 */
         let tiled: { margin: number; scale: number; W: number; H: number; maxTileSide: number } | null = null;
         let tiledWhy = '';
-        (window as any).__abaiNativePhotoExportWhy = '';
+        delete (window as any).__abaiNativePhotoExportWhy;   // 沒有原因＝沒擋（測試用 ?? 判斷，不能設成空字串）
         try {
           const small = exportFactor(false);
           let big = exportFactor(true);
@@ -8827,7 +8828,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
               if (await ensureTiersRef.current(t.scale * 1.25, true, memoryBound)) await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
               firstTile = true;
               /* 整體柔光類：網頁分塊算不對（光暈跨塊會斷），直接改走下面的整張存 */
-              res = rgSplit?.spatial ? null : await run(false);
+              res = rgSplit?.spatial || rgSeries ? null : await run(false);   // 12/9 ④：整體一般特效同理（VHS 跨塊會斷），改走整張存
             }
           }
           releaseExportFx();
