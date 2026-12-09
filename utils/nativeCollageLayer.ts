@@ -58,19 +58,29 @@ function lutFor(fx: PhotoFx, N: number, allowAsync: boolean): ReturnType<typeof 
   const k = JSON.stringify(fx) + '|' + N;
   if (lutBakes.has(k)) { const v = lutBakes.get(k)!; putLut(k, v); return v; }
   if (allowAsync && !asyncBroken && N === 33) {
+    /* 12/9 逐格錄影：拖滑桿每格都丟一個新值給背景，排隊越來越長，烤好時早就過時（放大後照片 0.4～1 秒不動）。
+       改成「最新優先」：同時最多 2 個在烤，其餘只記住最新要的那幾個，舊的直接丟掉 */
+    if (!lutAsync.has(k) && lutAsync.size >= 2) { lutWant.delete(k); lutWant.set(k, fx); while (lutWant.size > 4) lutWant.delete(lutWant.keys().next().value as string); return PENDING; }
     if (!lutAsync.has(k)) {
-      lutAsync.add(k); const t0 = performance.now();
+      lutWant.delete(k); lutAsync.add(k); const t0 = performance.now();
       void bakePhotoFxLutAsync(fx).then(r => {
         lutAsync.delete(k);
         if (!r) { asyncBroken = true; bakeRepaint(); return; }   // 背景執行緒用不了：之後都在主執行緒烤
         putLut(k, r);
         (((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).layerBakeAsync ||= []).push(performance.now() - t0);
-        bakeRepaint();
+        bakeRepaint(); startWanted();
       });
     }
     return PENDING;
   }
   const r = bakePhotoFxLut(fx, N); putLut(k, r); return r;
+}
+/* 還沒輪到的：只留最新的幾個，空出位子就先烤最新的那個 */
+const lutWant = new Map<string, PhotoFx>();
+function startWanted() {
+  if (!lutWant.size || lutAsync.size >= 2) return;
+  const ks = [...lutWant.keys()], k = ks[ks.length - 1], fx = lutWant.get(k)!; lutWant.clear();
+  lutFor(fx, 33, true); void k;
 }
 export function setCoarseCube(on: boolean) { coarseCube = on; }
 /** 整體那一層（第三段：只有逐點顏色時）。簡易拼圖的整體設定只套在照片上（邊框、底色不變），
