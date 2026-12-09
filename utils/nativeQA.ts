@@ -1908,7 +1908,7 @@ async function scenarioPro(run: string) {
       }).map(e => e.textContent!.trim().slice(0, 24));
       try {
         for (const lang of ['en', 'ja', 'ko', 'zh-Hans'] as const) {
-          const found: string[] = [];
+          const found: string[] = [], untranslated = new Set<string>();
           for (const [tool, n] of tools) {
             const f = await photos(n); (window as any).__abaiQAFiles = () => f;
             qaSetLocale(lang);
@@ -1916,15 +1916,22 @@ async function scenarioPro(run: string) {
             /* settle() 認的是中文「儲存」鍵，換語言後會白等 45 秒 → 這裡固定等 5 秒 */
             try { enterTool(TOOL_ENTRY[tool])(); await sleep(5000);
               for (const c of clipped()) found.push(`${tool}:${c}`);
+              /* 英日韓畫面上還是繁中的字（沒翻到的），列出來給下一輪補翻；只看按鈕、標籤這類短字 */
+              if (lang !== 'zh-Hans') for (const e of document.querySelectorAll<HTMLElement>('button,label,[role=tab],span')) {
+                const t = (e.children.length ? '' : e.textContent || '').trim(); const r = e.getBoundingClientRect();
+                if (t && t.length <= 12 && /[\u4e00-\u9fff]/.test(t) && !(lang === 'ja' && /[\u3040-\u30ff]/.test(t)) && r.width > 0 && r.top < innerHeight && r.bottom > 0) untranslated.add(t);
+              }
               /* 每個分頁都點一次再看（分頁文字是最常被擠爆的地方） */
               for (const tab of [...document.querySelectorAll<HTMLElement>('[role=tab],[data-creative-tab]')].slice(0, 8)) { click(tab); await sleep(500); for (const c of clipped()) found.push(`${tool}:${c}`); }
             } catch (e) { found.push(`${tool}:進不去（${(e as Error).message}）`); }
             qaSetLocale('zh-Hant'); await backHome(); await sleep(800);
           }
           const uniq = [...new Set(found)]; bad += uniq.length;
+          if (untranslated.size) lines.push(`（${lang} 畫面上沒翻到的 ${untranslated.size} 個：${[...untranslated].slice(0, 60).join('、')}）`); untranslated.clear();
           lines.push(`${uniq.length ? '✗' : '✓'} ${lang}：被切掉 ${uniq.length} 處${uniq.length ? '：' + uniq.slice(0, 20).join('、') : ''}`);
         }
       } finally { qaSetLocale(undefined); }
+      await sleep(4000);   // 最後一個工具的照片放掉需要一點時間，再讓外層量「回主頁後」的記憶體
       return { ok: bad === 0, detail: lines.join('；') };
     } },
     { id: 'collagePng', name: '創意拼圖：底圖＋去背 PNG', run: tool(TOOL_ENTRY.collage, async () => [...await photos(1), ...await photos(1, { w: 2000, h: 2000, png: true })], /拼下一張/, 1) },
