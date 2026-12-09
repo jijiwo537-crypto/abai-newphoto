@@ -507,7 +507,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             if a.ok == a.total, let k = Self.seamDiv, let res = k.apply(extent: a.clip, arguments: [a.sum, a.cov]) { place(res, a.clip) } else { ready = false }
         }
         var placedCells: [(CIImage, CGRect)] = []
-        var missDec = 0, missCube = 0
+        var missDec = 0, missCube = 0, missFx = 0
         for c in cells {
             if let a = seamAcc, c.seam?.g != a.g { flushSeam() }
             if let sm = c.seam {
@@ -535,7 +535,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 let hit = photoFx[key]
                 if hit == nil || want > Int(Double(hit!.cap) * 1.25) { ensurePhotoFx(key, o, source: src, cap: want) }
                 if hit == nil { ready = false }
-                guard let fxImg = hit?.image ?? lastFxByPath[c.path], fxImg.extent.width > 0, fxImg.extent.height > 0 else { ready = false; continue }
+                guard let fxImg = hit?.image ?? lastFxByPath[c.path], fxImg.extent.width > 0, fxImg.extent.height > 0 else { ready = false; missFx += 1; continue }
                 let fe = fxImg.extent
                 let placed = fxImg.transformed(by: CGAffineTransform(translationX: -fe.minX, y: -fe.minY)).samplingLinear()
                     .transformed(by: CGAffineTransform(scaleX: c.place.width * k / fe.width, y: c.place.height * k / fe.height))
@@ -629,7 +629,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                                        commandBuffer: buffer, mtlTextureProvider: { drawable.texture })
         dest.colorSpace = ABAIImageCore.linearP3
         let gen = generation, isReady = ready, ctx = ciContext, frame = out, lm = levelMs
-        let isPlaced = !isReady && missDec == 0 && missCube == 0 && placedCells.count == cells.count
+        let isPlaced = !isReady && missDec == 0 && missCube == 0 && missFx == 0 && !cells.contains { $0.seam != nil }   // 畫面外的格子本來就跳過，不算缺
         let cubeSig = Self.presentLogOn ? "畫\(placedCells.count)/\(cells.count) 缺圖\(missDec) 缺色表\(missCube)" + (moving ? " 移動" : "") + "|" + cells.map { $0.cube ?? "-" }.joined(separator: ",") : ""
         inFlight += 1
         ABAIStage.value = "原生照片層 draw：送到背景"
