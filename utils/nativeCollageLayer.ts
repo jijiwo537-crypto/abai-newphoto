@@ -161,7 +161,13 @@ function cubeForPath(path: string, fx: PhotoFx, allowAsync: boolean): string | n
   for (let i = list.length - 2; i >= 0; i--) {
     peekOnly = true; let k: ReturnType<typeof cubeFor> | typeof PENDING;
     try { k = cubeFor(list[i].fx, true, list[i].g); } finally { peekOnly = false; }
-    if (k !== PENDING && k !== null) { list.splice(0, i); return k; }
+    if (k !== PENDING && k !== null) {
+      /* 12/10 實機抓到：退回找舊值時找到比「這張現在顯示的」還舊的（41→18、甚至沒色表＝原圖），畫面就在新舊之間來回跳。
+         只准往前：比現在顯示的舊就不用，維持現在這張（回 PENDING＝沿用上一格） */
+      const cur = lastOrd.get(path), ord = k === undefined ? -1 : keyOrder.get(k);
+      if (cur !== undefined && (ord === undefined ? false : ord < cur)) return PENDING;
+      list.splice(0, i); return k;
+    }
   }
   return PENDING;
 }
