@@ -300,6 +300,8 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   try { cube = canWait ? cubeForPath(ck, op ? op.colour : photo.fx as PhotoFx, true) : cubeFor(op ? op.colour : photo.fx as PhotoFx, false); } finally { noGlobal = false; }
   const stale = cube === PENDING;
   if (cube === PENDING) { cube = prev; diag.stale++; frameStale++; } else frameFresh++;
+  /* 12/10：單一畫面模式網頁不畫照片 —— 濾鏡檔還在載入（色表 null）時先沿用上一次的，不交回網頁 */
+  if (cube === null && sink.solo && lastCube.has(ck)) { cube = prev; diag.stale++; frameStale++; }
   /* 12/10 使用者回報「拖滑桿時畫面在原圖和修改後之間來回跳」：明明有調整（新的還沒算好），送出去的卻是原圖 */
   if (cube === undefined && stale && lastOrd.get(path) !== undefined && lastOrd.get(path)! >= 0) { diag.cubeBack++; if (diag.cubeBackWhy.length < 120) diag.cubeBackWhy += '原圖 '; }
   if (cube !== null) { lastOrd.set(path, cube === undefined ? -1 : (keyOrder.get(cube) ?? (keyOrder.set(cube, keyOrder.size), keyOrder.size - 1))); if (!stale) framePaths.add(path); }
@@ -781,7 +783,11 @@ export function photoCellWillTake(canvas: HTMLCanvasElement, photo: RegionPhoto)
   if (!sink || sink.canvas !== canvas || !sink.punch) return false;
   if (sink.known && !sink.known.has(path)) return false;   // 原生還沒畫過這張：網頁照畫
   const op = !globalFx ? splitPhotoOptics(photo.fx as PhotoFx) : null;
-  return cubeFor(op ? op.colour : photo.fx as PhotoFx, lastCube.has(path)) !== null;
+  const c = cubeFor(op ? op.colour : photo.fx as PhotoFx, lastCube.has(path));
+  /* 12/10 使用者實測：換新濾鏡那一刻濾鏡檔還在載入（色表 null）→ 判成原生不收 → 網頁舊的單張顏色層蓋上來、之後不再更新，畫面卡在第一個濾鏡。
+     單一畫面模式：照片一律原生畫，色表還沒好就先沿用這張上一次的（takePhotoCell 同樣處理），載好會重畫 */
+  if (c === null && sink.solo && lastCube.has(path)) return true;
+  return c !== null;
 }
 (globalThis as { __abaiPhotoCellWillTake?: typeof photoCellWillTake }).__abaiPhotoCellWillTake = photoCellWillTake;
 /** 專業測試：原生為什麼不收這一格（網頁當場算特效的原因） */
