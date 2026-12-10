@@ -2190,6 +2190,17 @@ async function scenarioPro(run: string) {
         await pinchCase('放到上限', 20, 170);
         await pinchCase('縮小一點', 120, 80);
         await pinchCase('縮到 1 倍以下', 150, 10);
+        /* 12/11 使用者：沒選圖、雙指一起放開（多半縮小）時大小突然變。模擬放手事件被別層攔下（畫布收不到），
+           另一根手指抬起前還動了一下：倍率不能跟著跳 */
+        { await pinchCase('先放大', 30, 90);
+          pe('pointerdown', 31, cx - 90, cy); await raf(); pe('pointerdown', 32, cx + 90, cy); await raf();
+          for (let i = 1; i <= 8; i++) { const d = 90 - i * 5; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf(); }
+          const k0 = vk();
+          window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: cx + 50, clientY: cy, pointerType: 'touch', pointerId: 32 }));
+          pe('pointermove', 31, cx - 50 + 60, cy); await raf(); pe('pointerup', 31, cx + 10, cy);
+          await sleep(900); const k1 = vk(); const bad = Math.abs(k1 - k0) / k0 > 0.02;
+          lines.push(`${bad ? '✗' : '✓'} 一根先抬起（事件被攔）另一根再動：倍率 ${k0.toFixed(2)}→${k1.toFixed(2)}`); if (bad) ok = false;
+          await pinchCase('回 1 倍', 150, 10); }
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
       return { ok, detail: lines.join('；') };
     } },

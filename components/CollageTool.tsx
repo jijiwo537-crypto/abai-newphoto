@@ -2264,10 +2264,17 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const enableSnappingRef = useRef(true);
   enableSnappingRef.current = enableSnapping;
   const guidesRef = useRef<any[]>([]);
+  const liftedPointers = useRef(new Set<number>());
   /* pointer capture 在 iOS 被系統手勢中斷時，元件偶爾收不到最後一個 cancel，
      互動旗標便會卡住，選中框看起來像永久消失。全域收尾只在已沒有手指時執行。 */
   useEffect(() => {
+    /* 12/11 使用者回報「沒選圖、雙指一起放開（多半是縮小）時照片突然變成另一個大小」：放手的事件有時被照片層攔下，
+       這邊 setTimeout 才把那根手指移掉 —— 中間另一根手指的最後一下移動，拿已經抬起的那根的舊位置算距離 → 倍率一下跳很多。
+       抬起的那一刻就記下來，捏合不再用它 */
+    const lift = (event: Event) => { if ('pointerId' in event) liftedPointers.current.add((event as PointerEvent).pointerId); };
+    window.addEventListener('pointerup', lift, true); window.addEventListener('pointercancel', lift, true);
     const finish = (event: Event) => setTimeout(() => {
+      if ('pointerId' in event) liftedPointers.current.delete((event as PointerEvent).pointerId);
       if (event.type === 'blur' || event.type === 'pointercancel'
           || (event.type === 'touchend' && !(event as TouchEvent).touches.length)) {
         activePointers.current.clear();
@@ -2297,6 +2304,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     window.addEventListener('blur', finish);
     return () => {
       window.removeEventListener('pointerup', finish, true);
+      window.removeEventListener('pointerup', lift, true); window.removeEventListener('pointercancel', lift, true);
       window.removeEventListener('pointercancel', finish, true);
       window.removeEventListener('touchend', finish, true);
       window.removeEventListener('blur', finish);
@@ -5358,7 +5366,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     }
     if (viewPinchRef.current && activePointers.current.size >= 2) {
       e.stopPropagation();
-      const pts: any[] = Array.from(activePointers.current.values());
+      const pts: any[] = Array.from(activePointers.current.entries()).filter(([id]) => !liftedPointers.current.has(id)).map(([, p]) => p);
+      if (pts.length < 2) return;
       const pin = viewPinchRef.current;
       const c = stageBox();
       const dist = Math.max(1, Math.hypot(pts[0].clientX - pts[1].clientX, pts[0].clientY - pts[1].clientY));
