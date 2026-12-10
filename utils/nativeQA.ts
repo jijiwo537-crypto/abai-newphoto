@@ -2036,6 +2036,46 @@ async function scenarioPro(run: string) {
     { id: 'realVideoCollage', name: '真實影片：創意拼圖（影片當底＋一張照片）存影片', run: needAssets(VIDEO_RE, '影片', realMedia(TOOL_ENTRY.collage, async () => [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 1)], true)) },
     { id: 'realVideoLayout', name: '真實影片：跨頁拼圖（影片＋照片）存檔', run: needAssets(VIDEO_RE, '影片', realMedia(TOOL_ENTRY.layout, async () => [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 2)], true)) },
     { id: 'tuneEditCollage', name: '流暢度：編輯裡的拼圖，單張照片拖調節', run: photoTune(pickInto('collage')) },
+    /* 12/10 使用者回報（原生單一畫面開著）：點濾鏡／特效時照片突然消失閃黑、縮小時照片被異常裁切、縮不到想要的大小。
+       照使用者的操作連著做，每一步都逐格錄影（照片消失、閃黑、只剩底色、原生整格沒照片都算錯），縮放後量畫面倍率 */
+    { id: 'collageTour', name: '拼圖實際操作：點濾鏡、點特效、放大、平移、縮小（逐格錄影）', run: async (): Promise<StepOut> => {
+      const f = await photos(5); (window as any).__abaiQAFiles = () => f;
+      const lines: string[] = []; let ok = true;
+      try {
+        pickInto('collage')(f); await settle(); await sleep(1500);
+        const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
+        const act = async (label: string, kind: 'zoomIn' | 'zoomOut' | 'pan', run: () => Promise<void>) => {
+          (window as any).__abaiFilmLog = []; const on = await filmStart(st);
+          await run(); await sleep(1200);
+          const film = on ? await filmStop() : null;
+          if (on && !filmJudge(label, kind, film, lines)) ok = false;
+          if (!on) lines.push(`（${label}：沒有錄影）`);
+          await sleep(500);
+        };
+        const tapText = async (t: string) => { const b = buttons().find(x => (x.textContent || '').trim() === t); if (b) click(b); else lines.push(`（找不到「${t}」）`); };
+        await act('點濾鏡 F1', 'pan', async () => { await tapText('F1'); });
+        await act('點特效分頁＋柔光', 'pan', async () => { await tapText('特效'); await sleep(600);
+          const card = buttons().find(b => (b.textContent || '').trim() === '柔光') ?? [...document.querySelectorAll('[data-fx-card="softLight"]')].find(c => (c as HTMLElement).getBoundingClientRect().height > 0) as HTMLElement | undefined;
+          if (card) click(card); else lines.push('（找不到柔光）'); });
+        const cv = st.querySelector('canvas') as HTMLCanvasElement | null; if (!cv) return { ok: false, detail: '找不到畫布' };
+        const r = st.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+        const pe = (type: string, id: number, px: number, py: number) => cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: id, isPrimary: id === 21 }));
+        const raf = () => new Promise<number>(res => requestAnimationFrame(res));
+        const pinch = async (from: number, to: number, pan = 0) => {
+          pe('pointerdown', 21, cx - from, cy); await raf(); pe('pointerdown', 22, cx + from, cy); await raf();
+          for (let i = 1; i <= 20; i++) { const d = from + (to - from) * i / 20, m = pan * i / 20; pe('pointermove', 21, cx - d - m, cy - m); pe('pointermove', 22, cx + d - m, cy - m); await raf(); }
+          await sleep(100); pe('pointerup', 22, cx + to - pan, cy - pan); pe('pointerup', 21, cx - to - pan, cy - pan);
+        };
+        const k = () => { const e = st.querySelector('canvas') as HTMLElement | null; const m = e ? new DOMMatrixReadOnly(getComputedStyle(e).transform === 'none' ? undefined : getComputedStyle(e).transform) : null; return m ? m.a : 1; };
+        await act('快速放大 1→2.5 倍', 'zoomIn', async () => { await pinch(40, 100); });
+        await act('放大後平移', 'pan', async () => { await pinch(60, 60, 60); });
+        await act('縮小回原尺寸以下', 'zoomOut', async () => { await pinch(120, 30); });
+        const vk = (window as any).__abaiViewK ?? null;
+        lines.push(`（縮放後畫面倍率：CSS ${k().toFixed(2)}${vk !== null ? `、拼圖 ${(+vk).toFixed(2)}` : ''}）`);
+        const dg = (window as any).__abaiLayerState; if (dg) lines.push(`（原生：單一畫面 ${dg.solo} 次、網頁自己畫 ${dg.cubeNull} 格、新照片等原生 ${dg.waitNew} 次）`);
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
+      return { ok, detail: lines.join('；') };
+    } },
     /* 12/7 精簡：「1 倍＋整體濾鏡」「放大＋全部照片＋整體濾鏡」跟下面「放大＋單張＋整體濾鏡」走同一條路，刪掉 */
     /* 12/5 使用者回報：放大後拖滑桿很卡、變糊、小幅位移。放大 3 倍後四種情況各拖一次 */
     { id: 'tuneEditCollageZoomAllFx', name: '流暢度：編輯裡的拼圖，放大後拖「全部照片」調節（整體特效柔光）', run: photoTune(pickInto('collage'), false, false, false, undefined, { zoom: 3, all: true, effect: '柔光' }) },
