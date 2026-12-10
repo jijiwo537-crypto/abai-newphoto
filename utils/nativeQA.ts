@@ -2103,8 +2103,9 @@ async function scenarioPro(run: string) {
           lines.push(`${jump > 0.02 ? '✗' : '✓'} 放手不彈：放手前 ${before.toFixed(3)} → 放手後 ${after.toFixed(3)}（期間 ${lo.toFixed(3)}～${hi.toFixed(3)}）`);
           if (jump > 0.02) ok = false; }
         /* 12/10 使用者回報「無法縮放到想要的大小」：原生模式要能放大到 4 倍以上 */
-        { await pinch(20, 150); await sleep(800); const kk = +((window as any).__abaiViewT?.()?.k ?? 0);
-          lines.push(`${kk >= 4 ? '✓' : '✗'} 能放大到想要的大小：用力放大後 ${kk.toFixed(2)} 倍（要 ≥4）`); if (kk < 4) ok = false;
+        { const v0 = (window as any).__abaiViewT?.() || {};
+          await pinch(20, 150); await sleep(800); const v1 = (window as any).__abaiViewT?.() || {}, kk = +(v1.k ?? 0);
+          lines.push(`${kk >= 4 ? '✓' : '✗'} 能放大到想要的大小：用力放大後 ${kk.toFixed(2)} 倍（要 ≥4；開始 ${(+(v0.k ?? 0)).toFixed(2)}、單一畫面 ${v0.solo}→${v1.solo}、網頁上限 ${v0.cap}→${v1.cap}）`); if (kk < 4) ok = false;
           await pinch(150, 10); await sleep(800); }
         const vk = (window as any).__abaiViewK ?? null;
         lines.push(`（縮放後畫面倍率：CSS ${k().toFixed(2)}${vk !== null ? `、拼圖 ${(+vk).toFixed(2)}` : ''}）`);
