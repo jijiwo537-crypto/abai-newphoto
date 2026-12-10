@@ -294,7 +294,7 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   let gcube: string | undefined;
   if (splitG) { const g = globalCube(); if (g === null) { diag.cubeNull++; return false; } gcube = g; }
   const ck = splitG ? path + '\u0002own' : path;
-  const prev = lastCube.get(ck), canWait = lastCube.has(ck) && (prev === undefined || cubes.has(prev));
+  const prev = lastCube.get(ck), canWait = lastCube.has(ck) && prev !== undefined && cubes.has(prev);   // 12/10：從原圖開始拖的第一格直接算（約 10ms），不等背景（實機 0.2 秒沒動）
   noGlobal = splitG;
   let cube: ReturnType<typeof cubeForPath>;
   try { cube = canWait ? cubeForPath(ck, op ? op.colour : photo.fx as PhotoFx, true) : cubeFor(op ? op.colour : photo.fx as PhotoFx, false); } finally { noGlobal = false; }
@@ -714,7 +714,7 @@ export class NativeCollageLayer {
       let gcube: string | undefined;
       if (splitG) { const g = globalCube(); if (g === null) return no('整體色表接不了'); gcube = g; }
       const ck = splitG ? c.path + '\u0002own' : c.path;
-      const prev = lastCube.get(ck), canWait = lastCube.has(ck) && (prev === undefined || cubes.has(prev));
+      const prev = lastCube.get(ck), canWait = lastCube.has(ck) && prev !== undefined && cubes.has(prev);   // 12/10：從原圖開始拖的第一格直接算（約 10ms），不等背景（實機 0.2 秒沒動）
       noGlobal = splitG;
       let cube: ReturnType<typeof cubeForPath>;
       try { cube = canWait ? cubeForPath(ck, op ? op.colour : photo.fx as PhotoFx, true) : cubeFor(op ? op.colour : photo.fx as PhotoFx, false); } finally { noGlobal = false; }
