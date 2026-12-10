@@ -363,12 +363,15 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     func workingComposer(web: [UInt8], w: Int, h: Int, scene: CGRect) -> (() -> [UInt8]?)? {
         guard w > 0, h > 0, scene.width > 0, scene.height > 0, web.count == w * h * 4 else { return nil }
         let sx = CGFloat(w) / scene.width, sy = CGFloat(h) / scene.height
-        struct Part { let key: String; let raw: CIImage; let cube: ABAIImageCore.Cube?; let px: CGFloat; let py: CGFloat; let clip: CGRect }
+        struct Part { let key: String; let raw: CIImage; let cube: ABAIImageCore.Cube?; var gcube: ABAIImageCore.Cube? = nil; let px: CGFloat; let py: CGFloat; let clip: CGRect }
         var parts: [Part] = []
         for c in cells {
             guard let d = decoded[c.path] else { ensureDecoded(c); return nil }
             var cube: ABAIImageCore.Cube? = nil
             if let key = c.cube { guard let cb = cubes[key] else { return nil }; cube = cb }
+            /* 12/10：整體色表（gcube）也要套，光暈才是從「調好顏色的照片」算出來 */
+            var gc: ABAIImageCore.Cube? = nil
+            if let key = c.gcube { guard let cb = cubes[key] else { return nil }; gc = cb }
             let e = d.image.extent
             guard e.width > 0, e.height > 0, c.place.width > 0, c.place.height > 0 else { continue }
             /* 畫面座標（點，左上原點）→ 工作複本像素（Core Image 左下原點） */
@@ -379,7 +382,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 .cropped(to: CGRect(x: 0, y: 0, width: e.width * kx, height: e.height * ky))
             let key = "\(c.path)|\(d.side)|\(Int((e.width * kx).rounded()))x\(Int((e.height * ky).rounded()))"
             let clip = CGRect(x: (c.rect.minX - scene.minX) * sx, y: CGFloat(h) - (c.rect.maxY - scene.minY) * sy, width: c.rect.width * sx, height: c.rect.height * sy)
-            parts.append(Part(key: key, raw: raw, cube: cube, px: px, py: py, clip: clip))
+            parts.append(Part(key: key, raw: raw, cube: cube, gcube: gc, px: px, py: py, clip: clip))
         }
         let ctx = ciContext
         return { [weak self] in
@@ -396,6 +399,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 }
                 keep[p.key] = small
                 if let cube = p.cube { small = ABAIImageCore.apply(cube: cube, to: small) }
+                if let g = p.gcube { small = ABAIImageCore.apply(cube: g, to: small) }
                 acc = small.transformed(by: CGAffineTransform(translationX: p.px, y: p.py))
                     .clampedToExtent().cropped(to: p.clip).composited(over: acc)
             }
@@ -887,7 +891,9 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             /* 整體特效放在格子、色表都換好之後：合成模式要用這一版的照片格子（12/8） */
             if spatialOff { v.spatial = nil; v.spatialPending = false; self.spatialKey = "" }
             else if let o = spatialRaw { self.takeSpatial(o, into: v) }
-            call.resolve()
+            /* 12/10：這一版用到、原生手上卻沒有的色表告訴網頁（網頁以為送過了就不會再送） */
+            let missing = Array(Set(cells.compactMap { $0.cube } + cells.compactMap { $0.gcube }).filter { v.cubes[$0] == nil })
+            call.resolve(missing.isEmpty ? [:] : ["missing": missing])
         }
     }
 

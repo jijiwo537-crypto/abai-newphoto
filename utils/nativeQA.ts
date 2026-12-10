@@ -1609,6 +1609,7 @@ async function scenarioPro(run: string) {
           /* 12/10：拖滑桿時原生到底收下幾格、色表從哪來（查「原生畫了但照片沒跟著變」） */
           if (dg) { const dd = (k: string) => ((dg as any)[k] ?? 0) - ((lst0 as any)[k] ?? 0); lines.push(`（${name}：原生收下 ${dd('punched')} 格、色表 自己 ${dd('cubeOwn')}／整體 ${dd('cubeGlobal')}／沿用舊的 ${dd('stale')}／網頁畫 ${dd('cubeNull')}、單一畫面 ${dd('solo')} 次、新照片等原生 ${dd('waitNew')}、送出不同色表 ${dd('cubeDistinct')} 種）`);
             const back = dd('cubeBack'), uns = dd('unsync');
+            { const rs = dd('resend'); if (rs > 0) lines.push(`（${name}：原生缺色表、網頁補送 ${rs} 次）`); }
             if (back > 0) { allOk = false; lines.push(`✗ ${name}：照片顏色倒退回舊的（含原圖）${back} 次〔${String((dg as any).cubeBackWhy || '').slice(0, 80)}〕`); }
             if (uns > 0) { allOk = false; lines.push(`✗ ${name}：同一格裡照片新舊不同步 ${uns} 格`); } }
           if (rc > 0) { const okRc = ldn <= 6; if (!okRc) allOk = false; const rcT = (((q as any).recolour || []) as number[]).slice(-rc);

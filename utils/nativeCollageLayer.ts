@@ -21,7 +21,7 @@ import { FX_DEFS, hasActiveFx } from './glEffects';
 interface LayerApi {
   show(): Promise<void>;
   update(o: { cells: LayerCell[]; generation: number; backs?: Back[]; solid?: { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number }; cubes?: { key: string; size: number; data: string }[];
-    spatial?: SpatialMsg; spatialOff?: boolean; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; canvas?: { l: number; t: number; r: number; b: number } }): Promise<void>;
+    spatial?: SpatialMsg; spatialOff?: boolean; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; canvas?: { l: number; t: number; r: number; b: number } }): Promise<{ missing?: string[] } | void>;
   hide(): Promise<void>;
   addListener(ev: 'drawn' | 'placed', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
   addListener(ev: 'drawError', cb: (d: { generation: number; error: string }) => void): Promise<{ remove(): void }>;
@@ -655,13 +655,23 @@ export class NativeCollageLayer {
       (window as { __abaiLayerBacks?: string }).__abaiLayerBacks = `${seen.join(' > ')}；送出 ${backs.length} 層`;
       if (el) this.restore = punchThrough(el, []);
       { const fl = (globalThis as any).__abaiFilmLog; if (fl) fl.push({ t: performance.now(), sig: '', ev: 'show' }); }
-      void api.show().then(() => api.update({ cells, generation, backs, cubes: newCubes, spatial, spatialOff, view, moving: moving && !this.lastSolo, canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}) })).catch(() => this.hide());
+      void api.show().then(() => api.update({ cells, generation, backs, cubes: newCubes, spatial, spatialOff, view, moving: moving && !this.lastSolo, canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}) }).then(r => this.gotMissing(r))).catch(() => this.hide());
       if (!this.raf) this.raf = requestAnimationFrame(this.follow);
     } else {
       /* 專業測試：暫時不套色表，量色表在原生 GPU 上的成本 */
       const qa = (globalThis as any).__abaiQANoCube;
-      void api.update({ cells, generation, cubes: newCubes, spatial, spatialOff, view, moving: moving && !this.lastSolo, canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}), ...(qa !== undefined ? { qaNoCube: !!qa } : {}) }).catch(() => {});
+      void api.update({ cells, generation, cubes: newCubes, spatial, spatialOff, view, moving: moving && !this.lastSolo, canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}), ...(qa !== undefined ? { qaNoCube: !!qa } : {}) }).then(r => this.gotMissing(r)).catch(() => {});
     }
+  }
+
+  /** 12/10：原生為了省記憶體會丟掉舊色表，網頁卻以為還在 → 不再送 → 原生一直缺色表、照片停在舊顏色（柔光＋拖全部照片時照片 1 秒多不跟）。
+      原生回報這一版缺哪些色表：從「送過」裡拿掉，下一格補送 */
+  private gotMissing(r: { missing?: string[] } | void) {
+    const miss = (r && r.missing) || [];
+    if (!miss.length) return;
+    for (const k of miss) this.sentCubes.delete(k);
+    (diag as any).resend = ((diag as any).resend || 0) + miss.length;
+    requestAnimationFrame(() => { if (this.last && this.shown) this.send(this.last.canvas, this.last.cells); });
   }
 
   /** 12/8 重新設計（場景／參數分開）：拖照片調節時只有照片顏色在變，網頁那層（照片挖空）完全沒變 ——
