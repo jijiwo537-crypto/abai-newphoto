@@ -2094,10 +2094,13 @@ async function scenarioPro(run: string) {
         { let before = 0;
           pe('pointerdown', 21, cx - 40, cy); await raf(); pe('pointerdown', 22, cx + 40, cy); await raf();
           for (let i = 1; i <= 20; i++) { const d = 40 + i * 3; pe('pointermove', 21, cx - d, cy); pe('pointermove', 22, cx + d, cy); await raf(); }
-          await raf(); before = k(); pe('pointerup', 22, cx + 100, cy); pe('pointerup', 21, cx - 100, cy);
-          await sleep(1000); const after = k();
-          const jump = Math.abs(after - before) / Math.max(before, 0.01);
-          lines.push(`${jump > 0.02 ? '✗' : '✓'} 放手不彈：放手前 ${before.toFixed(3)} → 放手後 ${after.toFixed(3)}`);
+          const vk = () => +((window as any).__abaiViewT?.()?.k ?? k());
+          await raf(); before = vk(); pe('pointerup', 22, cx + 100, cy); pe('pointerup', 21, cx - 100, cy);
+          let lo = before, hi = before; const t0 = performance.now();
+          while (performance.now() - t0 < 1000) { await raf(); const v = vk(); lo = Math.min(lo, v); hi = Math.max(hi, v); }
+          const after = vk();
+          const jump = Math.max(hi - before, before - lo) / Math.max(before, 0.01);
+          lines.push(`${jump > 0.02 ? '✗' : '✓'} 放手不彈：放手前 ${before.toFixed(3)} → 放手後 ${after.toFixed(3)}（期間 ${lo.toFixed(3)}～${hi.toFixed(3)}）`);
           if (jump > 0.02) ok = false; }
         const vk = (window as any).__abaiViewK ?? null;
         lines.push(`（縮放後畫面倍率：CSS ${k().toFixed(2)}${vk !== null ? `、拼圖 ${(+vk).toFixed(2)}` : ''}）`);
