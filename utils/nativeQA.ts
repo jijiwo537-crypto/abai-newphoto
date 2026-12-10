@@ -2103,6 +2103,39 @@ async function scenarioPro(run: string) {
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
       return { ok, detail: lines.join('；') };
     } },
+    /* 12/10 使用者回報：第一次調無縫畫面閃一下、無縫調到 0 所有照片變原圖。
+       先套整體 F1，再拖無縫 0→40→0（逐格錄影），要：全程原生畫、不閃黑、回到 0 後照片仍有色表（不是原圖） */
+    { id: 'collageSeam', name: '拼圖無縫：拖無縫不閃、調回 0 不變原圖', run: async (): Promise<StepOut> => {
+      const f = await photos(5); (window as any).__abaiQAFiles = () => f;
+      const lines: string[] = []; let ok = true; const g = window as any;
+      try {
+        pickInto('collage')(f); await settle(); await sleep(1500);
+        const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
+        { const b = buttons().find(x => (x.textContent || '').trim() === 'F1'); if (b) { click(b); await sleep(2000); } else lines.push('（找不到 F1）'); }
+        let sl: HTMLInputElement | null = null;
+        for (const t of [...document.querySelectorAll('[data-creative-tab]')] as HTMLElement[]) {
+          click(t); await sleep(700);
+          sl = document.querySelector('[data-creative-seamless] input[type="range"]') as HTMLInputElement | null;
+          if (sl && sl.getBoundingClientRect().height > 0) break; sl = null; }
+        if (!sl) return { ok: false, detail: '找不到無縫滑桿' + lines.join('；') };
+        const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+        const drag = async (label: string, v: number) => {
+          g.__abaiFilmLog = []; const on = await filmStart(st); const from = +sl!.value;
+          sl!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+          for (let i = 1; i <= 20; i++) { set.call(sl, String(from + (v - from) * i / 20)); sl!.dispatchEvent(new Event('input', { bubbles: true })); await new Promise(res => requestAnimationFrame(res)); }
+          sl!.dispatchEvent(new Event('change', { bubbles: true })); sl!.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+          await sleep(1500);
+          if (on && !filmJudge(label, 'pan', await filmStop(), lines)) ok = false;
+          const log = ((g.__abaiFilmLog || []) as { sig: string; ev: string }[]).filter(e => /^(mv|st)/.test(e.ev)); g.__abaiFilmLog = null;
+          const so = !!g.__abaiViewT?.()?.solo; lines.push(`${so ? '✓' : '✗'} ${label}：原生畫整張`); if (!so) ok = false;
+          return log.length ? log[log.length - 1].sig : '(沒送原生)'; };
+        await drag('無縫 0→40', 40);
+        const last = await drag('無縫 40→0', 0);
+        const plain = last.split(/,(?=[-o{])/).filter(x => x === '-' || x === '').length;
+        lines.push(`${plain === 0 ? '✓' : '✗'} 無縫回 0 後還是原圖的照片 ${plain} 張（色表 ${last.slice(0, 120)}）`); if (plain) ok = false;
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
+      return { ok, detail: lines.join('；') };
+    } },
     /* 12/10 使用者回報（原生單一畫面開著）：點濾鏡／特效時照片突然消失閃黑、縮小時照片被異常裁切、縮不到想要的大小。
        照使用者的操作連著做，每一步都逐格錄影（照片消失、閃黑、只剩底色、原生整格沒照片都算錯），縮放後量畫面倍率 */
     { id: 'collageTour', name: '拼圖實際操作：點濾鏡、點特效、放大、平移、縮小（逐格錄影）', run: async (): Promise<StepOut> => {

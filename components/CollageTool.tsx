@@ -6812,7 +6812,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       NATIVE_LAYER_SPATIAL = nativeFlag('abaiNativeCollageSpatial');
       /* P4（12/7）：無縫交給原生（原生照網頁無縫公式從原圖畫）。先用測試開關 abaiNativeCollageSeam = '1'，模擬器比對過再預設打開 */
       let NATIVE_LAYER_SEAM = false;
-      NATIVE_LAYER_SEAM = nativeFlag('abaiNativeCollageSeam');
+      try { NATIVE_LAYER_SEAM = localStorage.getItem('abaiNativeCollageSeam') !== '0'; } catch { NATIVE_LAYER_SEAM = true; }   // 12/10：預設跟著原生照片層（調無縫時原生↔網頁交接會閃、調回 0 變原圖）
       const split = gfx ? splitGlobalFx(gfx) : null;
       const lutOk = !gfx?.lut || !!getLoadedLut(gfx.lut);
       const gColourOnly = !gfx || (NATIVE_LAYER_GLOBAL && lutOk && (colourOnlyFx(gfx) || (NATIVE_LAYER_SPATIAL && !!split?.spatial)));
@@ -8727,7 +8727,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const nativePhotoExportSrcs = (): Set<string> | null => {
     const region = photoRegionRef.current;
     /* 無縫（P4，12/7）：跟預覽同一個測試開關 abaiNativeCollageSeam */
-    const seamOk = nativeFlag('abaiNativeCollageSeam');
+    let seamOk = true; try { seamOk = localStorage.getItem('abaiNativeCollageSeam') !== '0'; } catch { /* 無痕 */ }
     if (!isNative() || !nativeCollageLayerWanted() || !region?.photos.length || (region.seamless && !seamOk) || layout === AROUND || !imageState) return null;
     const gfx = region.globalFx && hasPhotoFx(region.globalFx as PhotoFx) ? region.globalFx as PhotoFx : null;
     /* 整體設定只有逐點顏色（濾鏡＋調節、濾鏡已下載）才接；照片自己有柔光等特效時不接（整體顏色要在照片特效之後） */
@@ -9081,6 +9081,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                         /* 拖動中只換融合量：已經直接顯示的那層 GPU 畫面自己重畫就好（跟跨頁拼圖一樣），
                            不重畫整張主畫布的所有物件、遮罩。剛從「關」拉到「開」的那一下、或那層還沒出現時才整張重畫 */
                         onChange={v=>{const cur=photoRegionRef.current!,next=withCreativeSeamlessAmount(cur,v);
+                          /* 12/10 使用者回報「第一次調無縫閃一下、調到 0 全部變原圖」：原生單一畫面開著時無縫也由原生畫，
+                             不走網頁 GPU 那層（蓋在原生上、交接時閃），每格直接交給原生 */
+                          if((globalThis as any).__abaiLayerSolo?.(canvasRef.current)){commitRegion(next,true);return;}
                           /* 有整體效果（編輯的拼圖「全部照片」）：每一格重拼＋GPU 套一次效果，直接蓋在預覽上（效果全程即時，不切格子、不整張重畫兩次）。
                              手停下來才正式重畫一次，結果一模一樣 */
                           const gfx=simple&&cur.globalFx&&hasPhotoFx(cur.globalFx as PhotoFx)?cur.globalFx as PhotoFx:null;
