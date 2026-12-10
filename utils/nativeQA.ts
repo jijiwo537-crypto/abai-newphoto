@@ -1371,6 +1371,8 @@ async function scenarioPro(run: string) {
     /* 12/10：原生上屏的格子一張照片都沒畫 = 使用者看到照片消失（錄影可能抓不到，以原生紀錄為準） */
     /* 12/10：照片整片不見、只剩深灰底色（#0A0A0A 亮度剛好不算「黑」，全黑比例抓不到）：整格亮度幾乎一樣 */
     if (f.flat && !f.flat[0]) { const nFlat = f.flat.filter(Boolean).length; if (nFlat) bad.push(`照片整片不見（只剩底色）${nFlat} 格（第 ${f.flat.map((v, i) => v ? Math.round(f.t[i]) : -1).filter(v => v >= 0).slice(0, 6).join('、')}ms）`); }
+    /* 12/10：原生相鄰照片之間隔了 1～2 像素（使用者看到的細縫） */
+    { const m = /縫(\d+)/.exec(f.natOdd || '') || /縫(\d+)/.exec(f.natFirst || ''); if (m) bad.push(`照片之間有細縫（原生相鄰兩張隔 1～2 像素，${m[1]} 處）`); }
     if ((f.natEmpty ?? 0) > 0) bad.push(`原生有 ${f.natEmpty} 格一張照片都沒畫（照片會消失）`);
     let stall = 0;
     if (kind === 'slider') { let run0 = -1; for (let i = 1; i < f.n; i++) { if (f.t[i] < 120) continue; if (f.diff[i] < 0.3) { if (run0 < 0) run0 = i - 1; stall = Math.max(stall, f.t[i] - f.t[run0]); } else run0 = -1; }

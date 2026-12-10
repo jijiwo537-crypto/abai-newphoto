@@ -667,7 +667,18 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         let filmBox: FilmBox? = Self.presentLogOn ? FilmBox() : nil
         let filmCells = solid == nil ? 0 : cells.count   // 只有單一畫面模式（原生畫整張）錄影才疊原生；混合模式網頁在上面、原生只從洞露出
         let isPlaced = !isReady && missDec == 0 && missCube == 0 && missFx == 0 && !cells.contains { $0.seam != nil }   // 畫面外的格子本來就跳過，不算缺
-        let cubeSig = Self.presentLogOn ? "畫\(placedCells.count + directCells + cells.filter { $0.seam != nil }.count)/\(cells.count) 缺圖\(missDec) 缺色表\(missCube)" + (moving ? " 移動" : "") + "|" + cells.map { $0.cube ?? "-" }.joined(separator: ",") : ""
+        /* 12/10 使用者回報「照片之間很細的縫」：錄影時檢查相鄰照片的像素範圍有沒有隔 1～2 像素（應該剛好接上） */
+        var seamGaps = 0
+        if Self.presentLogOn {
+            let cl = placedCells.map { $0.1 }
+            for i in 0..<cl.count { for j in 0..<cl.count where i != j {
+                let a = cl[i], b = cl[j]
+                let dx = b.minX - a.maxX, dy = b.minY - a.maxY
+                if dx > 0.5, dx < 2.5, min(a.maxY, b.maxY) - max(a.minY, b.minY) > 4 { seamGaps += 1 }
+                if dy > 0.5, dy < 2.5, min(a.maxX, b.maxX) - max(a.minX, b.minX) > 4 { seamGaps += 1 }
+            } }
+        }
+        let cubeSig = Self.presentLogOn ? "畫\(placedCells.count + directCells + cells.filter { $0.seam != nil }.count)/\(cells.count) 缺圖\(missDec) 缺色表\(missCube)" + (seamGaps > 0 ? " 縫\(seamGaps / 2)" : "") + (moving ? " 移動" : "") + "|" + cells.map { $0.cube ?? "-" }.joined(separator: ",") : ""
         inFlight += 1
         ABAIStage.value = "原生照片層 draw：送到背景"
         renderQueue.async { [weak self] in

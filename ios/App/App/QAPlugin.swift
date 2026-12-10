@@ -295,7 +295,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             /* 色表比較只看「|」後面；前面是這一格畫了幾張、缺什麼 */
             for (t, sg0) in plog { let sg = sg0.split(separator: "|", maxSplits: 1).last.map(String.init) ?? sg0; if sg != pPrev { pChg += 1; pGap = max(pGap, t - pLast); pLast = t; pPrev = sg } }
             let t0p = plog.first?.0 ?? 0
-            let odd = plog.filter { p in let h = p.1.split(separator: "|").first.map(String.init) ?? ""; return h.contains("缺") && !h.contains("缺圖0 缺色表0") || h.hasPrefix("畫0/") }
+            let odd = plog.filter { p in let h = p.1.split(separator: "|").first.map(String.init) ?? ""; return h.contains("缺") && !h.contains("缺圖0 缺色表0") || h.hasPrefix("畫0/") || h.contains("縫") }
             let oddText = odd.prefix(6).map { "\(Int($0.0 - t0p))ms \($0.1.split(separator: "|").first ?? "")" }.joined(separator: "；")
             guard let f0 = frames.first else { call.resolve(["n": 0]); return }
             let w = f0.w, h = f0.h, gx = 6, gy = max(2, h * 6 / w)
