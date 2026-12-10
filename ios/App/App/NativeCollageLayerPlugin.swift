@@ -611,16 +611,19 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             if level > 0 { Self.timingLock.lock(); if lv != nil { Self.levelHits += 1 } else { Self.levelMiss += 1 }; Self.timingLock.unlock() }
             if let li = lv, li.extent.width > 0, li.extent.height > 0 {
                 let le = li.extent
-                img = li.transformed(by: CGAffineTransform(translationX: -le.minX, y: -le.minY)).samplingLinear()
+                /* 12/10 縫隙根本原因：縮放時邊緣像素會取樣到照片外面的「透明」，邊變半透明 → 透出底色。
+                   先把照片邊緣延伸成無限大再縮放（跟匯出的做法一模一樣），最後再裁回照片真正的範圍 */
+                img = li.transformed(by: CGAffineTransform(translationX: -le.minX, y: -le.minY)).clampedToExtent().samplingLinear()
                     .transformed(by: CGAffineTransform(scaleX: c.place.width * k / le.width, y: c.place.height * k / le.height))
                     .transformed(by: CGAffineTransform(translationX: px, y: py))
             } else {
                 img = (min(sx, sy) < 0.75
                     ? base.clampedToExtent().applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: sy, kCIInputAspectRatioKey: sx / sy])
                         .cropped(to: CGRect(x: 0, y: 0, width: e.width * sx, height: e.height * sy))   // 12/8 縫隙：邊緣不再半透明
-                    : base.samplingLinear().transformed(by: CGAffineTransform(scaleX: sx, y: sy)))
+                    : base.clampedToExtent().samplingLinear().transformed(by: CGAffineTransform(scaleX: sx, y: sy)))
                     .transformed(by: CGAffineTransform(translationX: px, y: py))
             }
+            img = img.cropped(to: CGRect(x: px, y: py, width: c.place.width * k, height: c.place.height * k))
             /* 照片自己的特效：光暈層放到整張照片在畫面上的位置，跟照片合成（算好之前這格先不算畫好） */
             if let o = c.optics, Self.isPointFx(o) {
                 /* 12/8 深夜：漏光、噪點＋暗角不用光暈層，直接在螢幕解析度逐點算（公式只看照片裡的相對位置，跟網頁一樣） */
@@ -651,11 +654,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             guard clip.width > 0, clip.height > 0 else { continue }
             /* 單一畫面模式：選中別張時這張變暗（跟網頁一樣蓋 65% 黑） */
             let shown = c.dim ? Self.dimmed(img) : img
-            /* 12/10 使用者回報照片之間有很細的縫：照片縮放後的邊落在小數像素上，跟格子邊差一點點 → 透出底色。
-               照片邊緣往外延伸最多 1.5 像素補滿格子（不會影響照片本身；真的比格子小很多時不延伸） */
-            let ext = shown.extent
-            let filled = ext.isInfinite ? shown : shown.clampedToExtent().cropped(to: ext.insetBy(dx: -1.5, dy: -1.5))
-            placedCells.append((filled, clip))
+            placedCells.append((shown, clip))
         }
         flushSeam()
         if moving, sp == nil, let cr = canvasRect {
