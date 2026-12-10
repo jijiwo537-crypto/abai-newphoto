@@ -2091,7 +2091,7 @@ async function scenarioPro(run: string) {
         const a4 = await sig('強度 50', () => setSl(50));
         const a5 = await sig('強度 0', () => setSl(0));
         for (const x of [a0, a1, a2, a3, a4, a5]) lines.push(`（${x.label}：送 ${x.n} 次、各格色表 ${x.last.slice(0, 160)}）`);
-        const cubesOf = (x: { last: string }) => (x.last.split('|')[0] || '').split(',');
+        const cubesOf = (x: { last: string }) => x.last.split(/,(?=[-o{])/);   // 色表鍵本身是 JSON（含逗號、直線），只在下一格開頭前切
         const chk = (name: string, p: typeof a0, q: typeof a0) => { const A = cubesOf(p), B = cubesOf(q); const d = A.filter((v, i) => v !== B[i]).length;
           const good = d === 1; lines.push(`${good ? '✓' : '✗'} ${name}：變了的照片 ${d} 張（要剛好 1 張）`); if (!good) ok = false; };
         chk('點 F1', a0, a1); chk('換 F2', a1, a2); chk('換 F3', a2, a3); chk('強度 50', a3, a4); chk('強度 0', a4, a5);
