@@ -564,9 +564,11 @@ export class NativeCollageLayer {
     /* 12/10 使用者回報「拖滑桿時每張照片變化不同步」：同一格裡有的照片新色表好了、有的還沒好 → 這一格先全部維持上一次送出的，
        全部好了再一起換。最多等 100ms（一直有照片還沒好時照常換，不讓畫面停住） */
     const now = performance.now();
-    if (frameStale && frameFresh && now - lastSyncAt < 100) { for (const c of s.cells) if (framePaths.has(c.path) && sentCube.has(c.path)) c.cube = sentCube.get(c.path); }
+    /* 「新的」只算這一格真的換了顏色的照片（拖單張時其他沒動的照片不算） */
+    const moved = s.cells.filter(c => framePaths.has(c.path) && sentCube.has(c.path) && sentCube.get(c.path) !== c.cube);
+    if (frameStale && moved.length && now - lastSyncAt < 100) { for (const c of moved) c.cube = sentCube.get(c.path); }
     else if (!frameStale) lastSyncAt = now;
-    else if (frameFresh) diag.unsync++;   // 等太久照常換：同一格新舊不同步
+    else if (moved.length) diag.unsync++;   // 等太久照常換：同一格新舊不同步
     for (const c of s.cells) sentCube.set(c.path, c.cube);
     this.send(canvas, s.cells);
     (((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).layerSend ||= []).push(performance.now() - t0);
@@ -715,9 +717,10 @@ export class NativeCollageLayer {
     for (const c of next) { const k = (c as CanvasCell & { ck?: string }).ck ?? c.path; lastCube.set(k, c.cube); delete (c as { ck?: string }).ck; }
     /* 同一格照片一起換新（跟正式畫 end() 同一套；最多等 100ms） */
     { const now = performance.now();
-      if (frameStale && frameFresh && now - lastSyncAt < 100) { for (const c of next) if (framePaths.has(c.path) && sentCube.has(c.path)) c.cube = sentCube.get(c.path); }
+      const moved = next.filter(c => framePaths.has(c.path) && sentCube.has(c.path) && sentCube.get(c.path) !== c.cube);
+      if (frameStale && moved.length && now - lastSyncAt < 100) { for (const c of moved) c.cube = sentCube.get(c.path); }
       else if (!frameStale) lastSyncAt = now;
-      else if (frameFresh) diag.unsync++;
+      else if (moved.length) diag.unsync++;
       for (const c of next) sentCube.set(c.path, c.cube); }
     /* 色表在背景烤好時：再換一次色表就好，不整張重畫（下一次正式重畫 begin 會換回原本的） */
     this.lastRecolour = { region, global };
