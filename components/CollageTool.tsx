@@ -9699,7 +9699,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                  也救不回來，那就是圖案與遮罩邊緣一直有鋸齒的根本原因。 */
               style={{
                 transform: `translate(${motionUiOn ? 0 : viewT.tx}px, ${displayY}px)`,
-                transition: (motionUiOn || previousMotionTabRef.current || motionTransitioning || viewPinchRef.current) ? 'none' : 'transform 90ms linear',
+                transition: (motionUiOn || previousMotionTabRef.current || motionTransitioning || viewPinchRef.current || soloViewRef.current) ? 'none' : 'transform 90ms linear',
               }}
             >
               {/* 畫布外面包一層「位置基準」，影片才有東西可以對齊。
@@ -9714,7 +9714,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                 // 不是圖片或光暈內容
                 boxShadow: 'none',
                 transition: (motionUiOn || previousMotionTabRef.current || motionTransitioning) ? 'none'
-                  : (viewPinchRef.current || viewT.k === 1 || sizeSnapRef.current) ? 'none' : 'width 90ms linear, height 90ms linear',
+                  : (viewPinchRef.current || viewT.k === 1 || sizeSnapRef.current || soloViewRef.current) ? 'none' : 'width 90ms linear, height 90ms linear',   /* 12/10：原生畫整張時不做尺寸動畫（放手時原生照片跟著動畫先縮一下再變回來） */
                 ...(baseCss
                   ? { width: baseCss.w * displayScale, height: baseCss.h * displayScale }
                   : { maxWidth: '100%', maxHeight: '100%' }),
