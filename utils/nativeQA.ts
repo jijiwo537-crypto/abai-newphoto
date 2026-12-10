@@ -2133,8 +2133,10 @@ async function scenarioPro(run: string) {
           return log.length ? log[log.length - 1].sig : '(沒送原生)'; };
         await drag('無縫 0→40', 40);
         const last = await drag('無縫 40→0', 0);
-        const plain = last.split(/,(?=[-o{])/).filter(x => x === '-' || x === '').length;
-        lines.push(`${plain === 0 ? '✓' : '✗'} 無縫回 0 後還是原圖的照片 ${plain} 張（色表 ${last.slice(0, 120)}）`); if (plain) ok = false;
+        /* 整體 F1 在原生單一畫面是另一張共用色表（gcube），不在各格的 cube 裡：看「整體」那一筆還在不在 */
+        const dbg = g.__abaiCubeDbg?.(); const gl = ((dbg?.last ?? []) as string[]).find(x => x.includes('\u0001global'));
+        const lost = !gl || /=-$/.test(gl);
+        lines.push(`${lost ? '✗' : '✓'} 無縫回 0 後整體濾鏡還在（${(gl ?? '沒有整體色表').slice(-50)}｜各格 ${last.slice(0, 60)}）`); if (lost) ok = false;
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
       return { ok, detail: lines.join('；') };
     } },
