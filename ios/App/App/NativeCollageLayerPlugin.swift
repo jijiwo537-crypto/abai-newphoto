@@ -628,7 +628,11 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                     : base.clampedToExtent().samplingLinear().transformed(by: CGAffineTransform(scaleX: sx, y: sy)))
                     .transformed(by: CGAffineTransform(translationX: px, y: py))
             }
-            img = img.cropped(to: CGRect(x: px, y: py, width: c.place.width * k, height: c.place.height * k))
+            /* 12/10 使用者回報「沒放大時常有縫隙」：格子的邊對齊到螢幕像素（四捨五入），照片卻只裁到精確的小數位置 →
+               中間差不到半個像素沒有照片、透出底色。照片邊緣延伸後裁到「往外取整」的像素範圍，多出的那一點由格子的邊界裁掉 */
+            let pr = CGRect(x: px, y: py, width: c.place.width * k, height: c.place.height * k)
+            img = img.clampedToExtent().cropped(to: CGRect(x: pr.minX.rounded(.down), y: pr.minY.rounded(.down),
+                                                           width: pr.maxX.rounded(.up) - pr.minX.rounded(.down), height: pr.maxY.rounded(.up) - pr.minY.rounded(.down)))
             /* 照片自己的特效：光暈層放到整張照片在畫面上的位置，跟照片合成（算好之前這格先不算畫好） */
             if let o = c.optics, Self.isPointFx(o) {
                 /* 12/8 深夜：漏光、噪點＋暗角不用光暈層，直接在螢幕解析度逐點算（公式只看照片裡的相對位置，跟網頁一樣） */

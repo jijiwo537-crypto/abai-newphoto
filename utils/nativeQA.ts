@@ -2211,6 +2211,15 @@ async function scenarioPro(run: string) {
         { const v0 = (window as any).__abaiViewT?.() || {};
           await pinch(20, 150); await sleep(800); const v1 = (window as any).__abaiViewT?.() || {}, kk = +(v1.k ?? 0);
           lines.push(`${kk >= 4 ? '✓' : '✗'} 能放大到想要的大小：用力放大後 ${kk.toFixed(2)} 倍（要 ≥4；開始 ${(+(v0.k ?? 0)).toFixed(2)}、單一畫面 ${v0.solo}→${v1.solo}、網頁上限 ${v0.cap}→${v1.cap}）`); if (kk < 4) ok = false;
+          /* 12/10 使用者回報「從放很大縮小時畫面被裁切」：縮小途中（還沒放手）原生可畫範圍要蓋滿拼圖畫面框 */
+          { pe('pointerdown', 21, cx - 150, cy); await raf(); pe('pointerdown', 22, cx + 150, cy); await raf();
+            let worst = 0;
+            for (let i = 1; i <= 20; i++) { const d = 150 - i * 4.5; pe('pointermove', 21, cx - d, cy); pe('pointermove', 22, cx + d, cy); await raf(); await raf();
+              const v = (window as any).__abaiLayerView, sr = st.getBoundingClientRect();
+              if (v) { const L = Math.max(sr.left, 0), T = Math.max(sr.top, 0), R = Math.min(sr.right, innerWidth), B = Math.min(sr.bottom, innerHeight);
+                worst = Math.max(worst, v.l - L, v.t - T, R - v.r, B - v.b); } }
+            pe('pointerup', 22, cx + 60, cy); pe('pointerup', 21, cx - 60, cy); await sleep(600);
+            lines.push(`${worst > 2 ? '✗' : '✓'} 從很大縮小途中原生沒被裁：可畫範圍最多少了 ${worst.toFixed(1)} 點（要 ≤2）`); if (worst > 2) ok = false; }
           await pinch(150, 10); await sleep(800); }
         const vk = (window as any).__abaiViewK ?? null;
         lines.push(`（縮放後畫面倍率：CSS ${k().toFixed(2)}${vk !== null ? `、拼圖 ${(+vk).toFixed(2)}` : ''}）`);

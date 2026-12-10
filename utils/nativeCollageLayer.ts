@@ -625,7 +625,9 @@ export class NativeCollageLayer {
       diag.spatialRect = [spatial.l, spatial.t, spatial.r, spatial.b].map(v => v.toFixed(1)).join(',') + (hybrid ? ' h' : '');
     } else if (this.spatialSent) { spatialOff = true; this.spatialSent = false; diag.spatial = ''; }
     /* 預覽框（12/7 放大時頂端露出預覽）：拼圖畫面本身與外層會裁切的容器交集，原生照片只畫在這裡面 */
-    let vl = rect.left, vt = rect.top, vr = rect.right, vb = rect.bottom;
+    /* 12/10 使用者回報「從放很大縮小時畫面被裁切」：放大時網頁畫布只畫看得到的那一塊，縮小（CSS 鏡頭）時那塊跟著變小，
+       原生的可畫範圍從它開始算 → 照片被裁掉。單一畫面模式由拼圖畫面框（stage）決定範圍，不受網頁畫布大小限制 */
+    let vl = this.lastSolo ? -Infinity : rect.left, vt = this.lastSolo ? -Infinity : rect.top, vr = this.lastSolo ? Infinity : rect.right, vb = this.lastSolo ? Infinity : rect.bottom;
     for (let n: HTMLElement | null = this.stage() ?? canvas.parentElement; n && n !== document.body; n = n.parentElement) {
       const cs = getComputedStyle(n);
       if (n === this.stage() || cs.overflow !== 'visible' || cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {
@@ -634,6 +636,7 @@ export class NativeCollageLayer {
     }
     vl = Math.max(vl, 0); vt = Math.max(vt, 0); vr = Math.min(vr, window.innerWidth); vb = Math.min(vb, window.innerHeight);
     const view = vr > vl && vb > vt ? { l: vl, t: vt, r: vr, b: vb } : { l: 0, t: 0, r: 0, b: 0 };
+    (globalThis as any).__abaiLayerView = view;   // 測試用：原生可畫範圍
     const api = this.api, generation = ++this.gen; diag.sent++; diag.gen = generation;
     /* 原生這一版畫的位置（螢幕座標，跟 takePhotoCell 同一個算法）：捏合只動鏡頭時也會更新，放手正式重畫就不會被當成新位置 */
     this.genPaths.set(generation, [...new Set([...canvasCells.map(c => c.path), ...cells.map(c => geomKey(c.path, 1, [c.l, c.t, c.r, c.b, c.ix, c.iy, c.iw, c.ih]))])]);
