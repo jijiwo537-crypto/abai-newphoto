@@ -161,7 +161,10 @@ export function paintPhotoRegion(ctx: CanvasRenderingContext2D, region: PhotoReg
   }
   /* 12/9 使用者回報：預覽照片之間有細縫、跟成品不一樣。每一格的邊落在半個像素上，兩格各自柔化邊緣 → 透出底色。
      把每一格的邊對齊到畫布的實際像素（相鄰兩格的共同邊算出來一樣，剛好接上）；只有單純縮放＋位移時才對齊（有旋轉就照舊） */
-  const m = ctx.getTransform(), snap = !m.b && !m.c && m.a > 0 && m.d > 0;
+  /* 12/10：單一畫面模式（原生畫整張）不在網頁畫布像素上對齊：網頁畫布解析度會變（編輯中／放手），對齊後的邊跟著跳一下；
+     原生拿精確的邊、自己在螢幕像素上對齊（相鄰格共同邊算出來一樣） */
+  const soloNative = !!(globalThis as any).__abaiLayerSolo?.(ctx.canvas);
+  const m = ctx.getTransform(), snap = !soloNative && !m.b && !m.c && m.a > 0 && m.d > 0;
   const sxp = (v: number) => snap ? (Math.round(v * m.a + m.e) - m.e) / m.a : v, syp = (v: number) => snap ? (Math.round(v * m.d + m.f) - m.f) / m.d : v;
   rects.forEach((r, i) => {
     if(indices&&!indices.includes(i))return;

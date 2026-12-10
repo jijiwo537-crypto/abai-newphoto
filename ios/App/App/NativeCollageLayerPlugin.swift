@@ -651,7 +651,11 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             guard clip.width > 0, clip.height > 0 else { continue }
             /* 單一畫面模式：選中別張時這張變暗（跟網頁一樣蓋 65% 黑） */
             let shown = c.dim ? Self.dimmed(img) : img
-            placedCells.append((shown, clip))
+            /* 12/10 使用者回報照片之間有很細的縫：照片縮放後的邊落在小數像素上，跟格子邊差一點點 → 透出底色。
+               照片邊緣往外延伸最多 1.5 像素補滿格子（不會影響照片本身；真的比格子小很多時不延伸） */
+            let ext = shown.extent
+            let filled = ext.isInfinite ? shown : shown.clampedToExtent().cropped(to: ext.insetBy(dx: -1.5, dy: -1.5))
+            placedCells.append((filled, clip))
         }
         flushSeam()
         if moving, sp == nil, let cr = canvasRect {
