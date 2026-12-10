@@ -665,7 +665,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         let gen = generation, isReady = ready, ctx = ciContext, frame = out, lm = levelMs
         let filmMeta = (size: ds, viewFrame: self.frame, k: k)
         let filmBox: FilmBox? = Self.presentLogOn ? FilmBox() : nil
-        let filmCells = cells.count
+        let filmCells = solid == nil ? 0 : cells.count   // 只有單一畫面模式（原生畫整張）錄影才疊原生；混合模式網頁在上面、原生只從洞露出
         let isPlaced = !isReady && missDec == 0 && missCube == 0 && missFx == 0 && !cells.contains { $0.seam != nil }   // 畫面外的格子本來就跳過，不算缺
         let cubeSig = Self.presentLogOn ? "畫\(placedCells.count + directCells + cells.filter { $0.seam != nil }.count)/\(cells.count) 缺圖\(missDec) 缺色表\(missCube)" + (moving ? " 移動" : "") + "|" + cells.map { $0.cube ?? "-" }.joined(separator: ",") : ""
         inFlight += 1
