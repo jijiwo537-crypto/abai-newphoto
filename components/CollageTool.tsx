@@ -4859,6 +4859,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const committedViewRef = useRef(viewT);
   if (committedViewRef.current !== viewT) { viewTRef.current = viewT; committedViewRef.current = viewT; }
   (globalThis as any).__abaiViewT = () => ({ ...viewTRef.current, solo: soloViewRef.current, cap: maxZoomRef.current });   /* 測試用：讀目前畫面縮放倍率 */
+  (globalThis as any).__abaiRegionFx = () => photoRegionRef.current?.photos.map(p => JSON.stringify(p.fx ?? null));   /* 測試用：每張照片目前的調整 */
   const viewPinchRef = useRef<{ d0: number; k0: number; cx: number; cy: number } | null>(null);
   /* 預覽畫布要畫多細。
      工作解析度只有 1080（為了拖曳順），螢幕上又是 CSS transform 放大 ——

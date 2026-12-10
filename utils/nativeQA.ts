@@ -2075,6 +2075,7 @@ async function scenarioPro(run: string) {
         const g = window as any;
         const sig = async (label: string, run: () => Promise<void>) => { g.__abaiFilmLog = []; await run(); await sleep(1500);
           const log = ((g.__abaiFilmLog || []) as { sig: string; ev: string }[]).filter(e => /^(mv|st)/.test(e.ev)); g.__abaiFilmLog = null;
+          lines.push(`（${label} 照片調整 ${JSON.stringify(g.__abaiRegionFx?.() ?? null).slice(0, 300)}｜色表狀態 ${JSON.stringify(g.__abaiCubeDbg?.() ?? null).slice(0, 400)}）`);
           return { label, last: log.length ? log[log.length - 1].sig : '(沒送原生)', n: log.length }; };
         const tapText = async (t: string) => { const b = buttons().find(x => (x.textContent || '').trim() === t); if (b) click(b); else lines.push(`（找不到「${t}」）`); };
         const setSl = async (v: number) => { const sl = visibleSliders()[0]; if (!sl) { lines.push('（找不到強度滑桿）'); return; }

@@ -49,6 +49,7 @@ const lutBakes = new Map<string, ReturnType<typeof bakePhotoFxLut>>();
 const PENDING = '\u0000pending';
 const lutAsync = new Set<string>();
 let asyncBroken = false;
+(globalThis as any).__abaiCubeDbg = () => ({ async: lutAsync.size, want: lutWant.size, broken: asyncBroken, stale: diag.stale, cubeNull: diag.cubeNull, last: [...lastCube.entries()].map(([k, v]) => `${k.slice(-12)}=${(v ?? "-").slice(0, 40)}`) });   /* 測試用 */
 let bakeRepaintFn: (() => void) | null = null, bakeRaf = 0;
 /* 烤好的色表併到下一格畫面才重畫（同一格好幾張照片烤好只畫一次，不會一格畫兩次，原生 GPU 不加倍） */
 const bakeRepaint = () => { if (bakeRaf) return; bakeRaf = requestAnimationFrame(() => { bakeRaf = 0; bakeRepaintFn?.(); }); };
