@@ -2273,6 +2273,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        抬起的那一刻就記下來，捏合不再用它 */
     const lift = (event: Event) => { if ('pointerId' in event) liftedPointers.current.add((event as PointerEvent).pointerId); };
     window.addEventListener('pointerup', lift, true); window.addEventListener('pointercancel', lift, true);
+    const land = (event: Event) => { if ('pointerId' in event) liftedPointers.current.delete((event as PointerEvent).pointerId); };
+    window.addEventListener('pointerdown', land, true);
     const finish = (event: Event) => setTimeout(() => {
       if ('pointerId' in event) liftedPointers.current.delete((event as PointerEvent).pointerId);
       if (event.type === 'blur' || event.type === 'pointercancel'
@@ -2305,6 +2307,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     return () => {
       window.removeEventListener('pointerup', finish, true);
       window.removeEventListener('pointerup', lift, true); window.removeEventListener('pointercancel', lift, true);
+      window.removeEventListener('pointerdown', land, true);
       window.removeEventListener('pointercancel', finish, true);
       window.removeEventListener('touchend', finish, true);
       window.removeEventListener('blur', finish);
