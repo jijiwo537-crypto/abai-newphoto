@@ -187,6 +187,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     var spatial: Spatial? { didSet { setNeedsDisplay() } }
     /// 網頁要的光暈層還沒算好（特效剛換）：先不回報畫好
     var spatialPending = false
+    var cubeOrder: [String] = []
     /* 跟 ABAIOptics 的 composite 同一條式子（mix：依強度混合；否則濾色 b + (1-b)·l·s），在 sRGB 數值上做（網頁畫布上的數值） */
     /* 無縫：跟網頁（seamlessPreview 的 fused 模式、原生核心 seamFragment）同一個公式：權重＝四邊融合帶內 smoothstep 相乘，
        顏色在編碼後的值上加權平均（網頁是在畫布的編碼值上混），最後再轉回線性 */
@@ -874,10 +875,14 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             v.canvasRect = canvasRect; v.moving = moving
             if v.solid?.rect != solid?.rect || v.solid?.color != solid?.color { v.solid = solid; v.setNeedsDisplay() }
             if let b = backs { v.backs = b.map { (rect: $0.0, color: $0.1) } }
-            for (k, c) in newCubes { v.cubes[k] = c }
-            if v.cubes.count > 32 {   // 用不到的舊色表清掉（只留這次格子用到的）
-                let used = Set(cells.compactMap { $0.cube } + cells.compactMap { $0.gcube }).union(v.lastCubeByPath.values)   // 沿用中的舊色表也留著
-                v.cubes = v.cubes.filter { used.contains($0.key) }
+            for (k, c) in newCubes { v.cubes[k] = c; v.cubeOrder.removeAll { $0 == k }; v.cubeOrder.append(k) }
+            /* 12/10：以前超過 32 張就只留「這次用到的」，拖滑桿時剛收到、下一格要用的也被丟掉 → 網頁一直補送（實測 300 多次）。
+               改成照收到的先後，只丟最舊的；這次用到的、沿用中的永遠留著。33 格色表一張約 0.6MB，最多 48 張 */
+            if v.cubes.count > 48 {
+                let used = Set(cells.compactMap { $0.cube } + cells.compactMap { $0.gcube }).union(v.lastCubeByPath.values)
+                var drop = v.cubes.count - 48
+                for k in v.cubeOrder where drop > 0 && !used.contains(k) { v.cubes[k] = nil; drop -= 1 }
+                v.cubeOrder = v.cubeOrder.filter { v.cubes[$0] != nil }
             }
             v.generation = gen
             if let q = qaNoCube, q != v.qaNoCube { v.qaNoCube = q; v.setNeedsDisplay() }
