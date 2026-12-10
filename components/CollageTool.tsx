@@ -4942,6 +4942,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
      而且畫布總量永遠壓在預算內（分頁不會被系統回收）。
      這一行由 renderCanvas 算完之後寫進來（那時才知道畫布佔多少 CSS 寬）。 */
   const maxZoomRef = useRef(6);
+  const stageRevealedRef = useRef(false);
+  const revealStage = () => { if (stageRevealedRef.current) return; stageRevealedRef.current = true; const el = stageRef.current; if (el) el.style.opacity = ''; };
+  const stageHasImage = !!imageState;
+  useLayoutEffect(() => {
+    if (!stageHasImage || stageRevealedRef.current) return;
+    const el = stageRef.current; if (el) el.style.opacity = '0';
+    const t = window.setTimeout(revealStage, 1200);   // 保險：最多藏 1.2 秒
+    return () => clearTimeout(t);
+  }, [stageHasImage]);   // eslint-disable-line react-hooks/exhaustive-deps
   /* 12/10 使用者回報「無法縮放到想要的大小」：上限是照網頁畫布的記憶體預算算的。
      原生單一畫面模式照片由原生用原圖直接畫到螢幕解析度，網頁畫布只剩透明的介面，不受那個預算限制 → 放大上限給到 6 倍 */
   const soloViewRef = useRef(false);
@@ -6872,7 +6881,13 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         const tr = performance.now();
         try { return gfx ? renderSceneUnderGlobal(targetCanvas, renderScale, previewCapture) : renderScene(targetCanvas, renderScale, previewCapture); }
         finally { layer.end(targetCanvas); (((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).layerDraw ||= []).push(performance.now() - tr);
-          { const fl = (globalThis as any).__abaiFilmLog; if (fl) fl.push({ t: performance.now(), sig: '', ev: 'draw' + (viewPinchRef.current ? 'P' : '') }); } }
+          { const fl = (globalThis as any).__abaiFilmLog; if (fl) fl.push({ t: performance.now(), sig: '', ev: 'draw' + (viewPinchRef.current ? 'P' : '') }); } 
+          /* 12/10 使用者回報：導入照片第一秒畫面閃一下（錄影：舞台一出現是空的深色，照片解好才陸續出現）。
+             照片全部解好、真的畫進畫面那一格才把舞台露出來（最多等 1.5 秒） */
+          if (targetCanvas === canvasRef.current && !stageRevealedRef.current) {
+            const ps = photoRegionRef.current?.photos || [];
+            if (ps.length && (ps.every(p => !p.src || decodedRegionPhotos.current.has(p.src)) || (globalThis as any).__abaiLayerSolo?.(targetCanvas))) requestAnimationFrame(() => revealStage());
+          } }
       }
     }
     if (!gfx || !imageState || !region) return renderScene(targetCanvas, renderScale, previewCapture);
