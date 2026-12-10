@@ -334,7 +334,11 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                     try? dtxt.write(to: dir.appendingPathComponent(String(format: "%02d-native.txt", Self.filmSeq)), atomically: true, encoding: .utf8)
                 }
                 self.filmNatDebug = nil
-                for (i, sp) in spike.enumerated() where sp > 0 && saved.count < 15 {
+                /* 12/10：除了閃的格子，也存「最黑的那一格」和最後一格（看被裁切／露出底色長什麼樣） */
+                var marks = spike
+                if let mi = dark.indices.max(by: { dark[$0] < dark[$1] }), mi < marks.count, dark[mi] > (dark.first ?? 0) + 0.01 { marks[mi] = max(marks[mi], 1) }
+                if !marks.isEmpty { marks[marks.count - 1] = max(marks[marks.count - 1], 1) }
+                for (i, sp) in marks.enumerated() where sp > 0 && saved.count < 15 {
                     for j in max(0, i - 2)...min(frames.count - 1, i + 2) where !saved.contains(j) {
                         saved.insert(j); let f = frames[j]
                         if j < nats.count, let nc = nats[j], let np = UIImage(cgImage: nc).pngData() {

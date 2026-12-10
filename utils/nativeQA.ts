@@ -2043,8 +2043,9 @@ async function scenarioPro(run: string) {
       const lines: string[] = []; let ok = true;
       try {
         pickInto('collage')(f); await settle(); await sleep(1500);
+        { const tab = document.querySelector('[data-creative-tab="objedit"]') as HTMLElement | null; if (tab) { click(tab); await sleep(1000); } }
         const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
-        const act = async (label: string, kind: 'zoomIn' | 'zoomOut' | 'pan', run: () => Promise<void>) => {
+        const act =async (label: string, kind: 'zoomIn' | 'zoomOut' | 'pan', run: () => Promise<void>) => {
           (window as any).__abaiFilmLog = []; const on = await filmStart(st);
           await run(); await sleep(1200);
           const film = on ? await filmStop() : null;
