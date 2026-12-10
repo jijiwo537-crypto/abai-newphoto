@@ -2071,6 +2071,21 @@ async function scenarioPro(run: string) {
           await sleep(100); pe('pointerup', 22, cx + to - pan, cy - pan); pe('pointerup', 21, cx - to - pan, cy - pan);
         };
         const k = () => { const e = st.querySelector('canvas') as HTMLElement | null; const m = e ? new DOMMatrixReadOnly(getComputedStyle(e).transform === 'none' ? undefined : getComputedStyle(e).transform) : null; return m ? m.a : 1; };
+        /* 12/10 使用者回報：選一張照片、第一次在格子裡移動／放大它時會閃黑 */
+        { const px = r.left + r.width * 0.3, py = r.top + r.height * 0.3;
+          await tapAt(px, py); await sleep(1200);
+          const dg0 = { ...((window as any).__abaiLayerState || {}) };
+          await act('選中照片後第一次拖動照片', 'pan', async () => {
+            pe('pointerdown', 21, px, py); await raf();
+            for (let i = 1; i <= 20; i++) { pe('pointermove', 21, px + i * 2, py + i); await raf(); }
+            pe('pointerup', 21, px + 40, py + 20); });
+          await act('選中照片後兩指放大照片', 'pan', async () => {
+            pe('pointerdown', 21, px - 20, py); await raf(); pe('pointerdown', 22, px + 20, py); await raf();
+            for (let i = 1; i <= 20; i++) { const d = 20 + i * 2; pe('pointermove', 21, px - d, py); pe('pointermove', 22, px + d, py); await raf(); }
+            pe('pointerup', 22, px + 60, py); pe('pointerup', 21, px - 60, py); });
+          const dg = (window as any).__abaiLayerState || {};
+          lines.push(`（移動／放大單張照片：新照片等原生 ${(dg.waitNew ?? 0) - (dg0.waitNew ?? 0)} 次、網頁自己畫 ${(dg.cubeNull ?? 0) - (dg0.cubeNull ?? 0)} 格、原生收下 ${(dg.punched ?? 0) - (dg0.punched ?? 0)} 格、單一畫面 ${(dg.solo ?? 0) - (dg0.solo ?? 0)} 次）`);
+          await tapAt(r.left + 4, r.top + 4); await sleep(800); }
         await act('快速放大 1→2.5 倍', 'zoomIn', async () => { await pinch(40, 100); });
         await act('放大後平移', 'pan', async () => { await pinch(60, 60, 60); });
         await act('縮小回原尺寸以下', 'zoomOut', async () => { await pinch(120, 30); });
