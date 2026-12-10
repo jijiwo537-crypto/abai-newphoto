@@ -2043,6 +2043,41 @@ async function scenarioPro(run: string) {
     { id: 'realVideoCollage', name: '真實影片：創意拼圖（影片當底＋一張照片）存影片', run: needAssets(VIDEO_RE, '影片', realMedia(TOOL_ENTRY.collage, async () => [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 1)], true)) },
     { id: 'realVideoLayout', name: '真實影片：跨頁拼圖（影片＋照片）存檔', run: needAssets(VIDEO_RE, '影片', realMedia(TOOL_ENTRY.layout, async () => [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 2)], true)) },
     { id: 'tuneEditCollage', name: '流暢度：編輯裡的拼圖，單張照片拖調節', run: photoTune(pickInto('collage')) },
+    /* 12/10 使用者回報：單張照片套第一個濾鏡後點別的濾鏡沒反應、強度滑桿調不動、拉到 0 時全部照片的濾鏡一起消失 */
+    { id: 'collageOwnFilter', name: '拼圖單張濾鏡：換濾鏡、調強度、強度 0 只影響這張', run: async (): Promise<StepOut> => {
+      const f = await photos(5); (window as any).__abaiQAFiles = () => f;
+      const lines: string[] = []; let ok = true;
+      try {
+        pickInto('collage')(f); await settle(); await sleep(1500);
+        { const tab = document.querySelector('[data-creative-tab="objedit"]') as HTMLElement | null; if (tab) { click(tab); await sleep(1000); } }
+        const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
+        const r = st.getBoundingClientRect();
+        await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3); await sleep(1200);
+        const g = window as any;
+        const sig = async (label: string, run: () => Promise<void>) => { g.__abaiFilmLog = []; await run(); await sleep(1500);
+          const log = (g.__abaiFilmLog || []) as { sig: string }[]; g.__abaiFilmLog = null;
+          return { label, last: log.length ? log[log.length - 1].sig : '(沒送原生)', n: log.length }; };
+        const tapText = async (t: string) => { const b = buttons().find(x => (x.textContent || '').trim() === t); if (b) click(b); else lines.push(`（找不到「${t}」）`); };
+        const setSl = async (v: number) => { const sl = visibleSliders()[0]; if (!sl) { lines.push('（找不到強度滑桿）'); return; }
+          const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+          const from = +sl.value;
+          sl.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+          for (let i = 1; i <= 10; i++) { set.call(sl, String(from + (v - from) * i / 10)); sl.dispatchEvent(new Event('input', { bubbles: true })); await new Promise(res => requestAnimationFrame(res)); }
+          sl.dispatchEvent(new Event('change', { bubbles: true })); sl.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); };
+        const a0 = await sig('選中', async () => {});
+        const a1 = await sig('F1', () => tapText('F1'));
+        const a2 = await sig('F2', () => tapText('F2'));
+        const a3 = await sig('F3', () => tapText('F3'));
+        const a4 = await sig('強度 50', () => setSl(50));
+        const a5 = await sig('強度 0', () => setSl(0));
+        for (const x of [a0, a1, a2, a3, a4, a5]) lines.push(`（${x.label}：送 ${x.n} 次、各格色表 ${x.last.slice(0, 160)}）`);
+        const cubesOf = (x: { last: string }) => (x.last.split('|')[0] || '').split(',');
+        const chk = (name: string, p: typeof a0, q: typeof a0) => { const A = cubesOf(p), B = cubesOf(q); const d = A.filter((v, i) => v !== B[i]).length;
+          const good = d === 1; lines.push(`${good ? '✓' : '✗'} ${name}：變了的照片 ${d} 張（要剛好 1 張）`); if (!good) ok = false; };
+        chk('點 F1', a0, a1); chk('換 F2', a1, a2); chk('換 F3', a2, a3); chk('強度 50', a3, a4); chk('強度 0', a4, a5);
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
+      return { ok, detail: lines.join('；') };
+    } },
     /* 12/10 使用者回報（原生單一畫面開著）：點濾鏡／特效時照片突然消失閃黑、縮小時照片被異常裁切、縮不到想要的大小。
        照使用者的操作連著做，每一步都逐格錄影（照片消失、閃黑、只剩底色、原生整格沒照片都算錯），縮放後量畫面倍率 */
     { id: 'collageTour', name: '拼圖實際操作：點濾鏡、點特效、放大、平移、縮小（逐格錄影）', run: async (): Promise<StepOut> => {
