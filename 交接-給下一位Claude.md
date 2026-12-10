@@ -660,3 +660,10 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 放大上限：原生單一畫面模式（soloViewRef）上限 6 倍，不受網頁畫布預算。實測用力放大只到 3.85 倍（測試要 ≥4），原因未查完：可能 soloViewRef 在縮放途中變 false。
 - collageTour 新增：單張編輯完退出（未重現閃黑）、放手不彈（量 __abaiViewT，實測不彈）、能放大到 ≥4 倍。
 - 平移黑邊 2.3% 看過畫面是拼圖外框，不是照片被裁；回主頁解碼照片佔 167MB 仍待修。
+
+## 12/10 晚上
+- 根本原因：套整體特效（柔光）時 soloOk 因 layerSpatial 變 false → 退回網頁畫照片（縫隙、縮放卡、裁切都從這來）。已讓有整體特效也 solo（localStorage abaiSoloSpatial='0' 可關）。實測套柔光後 solo=true。
+- 放大上限：solo 時 6 倍（soloViewRef），實測 6.00。__abaiViewT() 回 {k,tx,ty,solo,cap} 給測試用。
+- 原生色表：以前超過 32 張只留這次用到的 → 網頁以為送過不再送 → 缺色表。改成：原生 update 回 missing、網頁 gotMissing 補送；快取改先進先出最多 48 張。柔光拖全部照片測試已通過（補送 317→20 次）。
+- workingComposer（光暈合成）現在也套 gcube。
+- 未解：ZoomPlain「兩指放大 1→3 黑變多 0→1.5%」（原生畫面本身看起來完整，可能是錄影/網頁選取框，未確認）；ZoomPlain 拖曝光「畫面完全沒變」是測試流程問題；回主頁照片佔 167MB（CollageTool 網頁端，需 sourcemap 查）；捏合主執行緒偶發 71ms。
