@@ -30,7 +30,7 @@ enum ABAIStage { static var value = "" }
 final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     /// 無縫（P4，12/7）：同一組（g）的照片加權平均。box＝這張照片外擴融合帶後的範圍（點、y 往下），band＝左上右下各外擴多少
     struct Seam: Equatable { let g: Int; let box: CGRect; let left: CGFloat; let top: CGFloat; let right: CGFloat; let bottom: CGFloat }
-    struct Cell: Equatable { let path: String; let rect: CGRect; let place: CGRect; var cube: String? = nil; var optics: [String: Double]? = nil; var seam: Seam? = nil
+    struct Cell: Equatable { let path: String; let rect: CGRect; let place: CGRect; var cube: String? = nil; var gcube: String? = nil; var optics: [String: Double]? = nil; var seam: Seam? = nil
         /// 12/9 單一畫面模式：選中一張時其他照片變暗（網頁以前自己畫暗的那張）
         var dim = false
         /// 這張照片自己的特效（柔光／光暈／朦朧）光暈層的鍵：同一張照片、同一組色表＋特效共用
@@ -547,16 +547,23 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             let px = c.place.minX * k, py = ds.height - c.place.maxY * k
             /* 有濾鏡／調節：在照片本身（縮放前）套色表，跟網頁一樣在 sRGB 上查表 */
             var src = d.image
-            if let key = c.cube, !qaNoCube {
-                /* 12/10：新色表還沒到 → 先沿用這張照片上一次的色表（單一畫面模式網頁不畫照片，跳過會整張消失）；
-                   這格照樣不算畫好、算缺色表，新的一到就換 */
-                if let cube = cubes[key] { lastCubeByPath[c.path] = key; src = ABAIImageCore.apply(cube: cube, to: src) }
-                else {
-                    ready = false; missCube += 1
-                    guard let ok = lastCubeByPath[c.path], let old = cubes[ok] else { continue }
-                    src = ABAIImageCore.apply(cube: old, to: src)
+            /* 12/10：要套的色表依序「照片自己的 → 整體的（gcube，全部照片共用）」。新色表還沒到 → 先沿用這張照片上一次的
+               （單一畫面模式網頁不畫照片，跳過會整張消失；不套又會閃回原圖），這格照樣不算畫好、算缺色表，新的一到就換。
+               縮小用的金字塔那一階也套同一串（以前那邊色表沒到就不套 → 閃回原圖） */
+            var chain: [ABAIImageCore.Cube] = []
+            var chainOK = true
+            if !qaNoCube {
+                for (key, memo) in [(c.cube, c.path), (c.gcube, "\u{1}global")] {
+                    guard let key = key else { continue }
+                    if let cube = cubes[key] { lastCubeByPath[memo] = key; chain.append(cube) }
+                    else {
+                        ready = false; missCube += 1
+                        if let ok = lastCubeByPath[memo], let old = cubes[ok] { chain.append(old) } else { chainOK = false }
+                    }
                 }
             }
+            guard chainOK else { continue }
+            for cube in chain { src = ABAIImageCore.apply(cube: cube, to: src) }
             /* 12/8：照片多解了一倍，平常是縮小著畫：縮到 0.75 以下要高品質縮小（直接線性縮細紋會閃）。
                先找金字塔裡「剛好比畫面大一點」的那一階（見 pickLevel），從它線性縮；做不了（超過記憶體上限）才每格 Lanczos */
             if let o = c.optics, Self.isGeneralFx(o), let key = c.opticsKey {
@@ -597,7 +604,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             let picked = level > 0 ? pickLevel(c.path, d, smax, buffer) : nil
             levelMs += (CACurrentMediaTime() - lt0) * 1000
             if level > 0, var li = picked {
-                if let key = c.cube, !qaNoCube, let cube = cubes[key] { li = ABAIImageCore.apply(cube: cube, to: li) }
+                for cube in chain { li = ABAIImageCore.apply(cube: cube, to: li) }
                 lv = li
             }
             var img: CIImage
@@ -815,7 +822,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                       let el = e("el"), let et = e("et"), let er = e("er"), let eb = e("eb"), ew > 0, eh > 0 else { return nil }
                 seam = .init(g: g, box: CGRect(x: ex, y: ey, width: ew, height: eh), left: el, top: et, right: er, bottom: eb)
             }
-            var cell = ABAICollageLayerView.Cell(path: p, rect: CGRect(x: l, y: t, width: r - l, height: b - t), place: CGRect(x: ix, y: iy, width: iw, height: ih), cube: o["cube"] as? String, optics: optics, seam: seam)
+            var cell = ABAICollageLayerView.Cell(path: p, rect: CGRect(x: l, y: t, width: r - l, height: b - t), place: CGRect(x: ix, y: iy, width: iw, height: ih), cube: o["cube"] as? String, gcube: o["gcube"] as? String, optics: optics, seam: seam)
             cell.dim = (o["dim"] as? Bool) ?? false
             return cell
 
@@ -862,7 +869,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             if let b = backs { v.backs = b.map { (rect: $0.0, color: $0.1) } }
             for (k, c) in newCubes { v.cubes[k] = c }
             if v.cubes.count > 32 {   // 用不到的舊色表清掉（只留這次格子用到的）
-                let used = Set(cells.compactMap { $0.cube }).union(v.lastCubeByPath.values)   // 沿用中的舊色表也留著
+                let used = Set(cells.compactMap { $0.cube } + cells.compactMap { $0.gcube }).union(v.lastCubeByPath.values)   // 沿用中的舊色表也留著
                 v.cubes = v.cubes.filter { used.contains($0.key) }
             }
             v.generation = gen
