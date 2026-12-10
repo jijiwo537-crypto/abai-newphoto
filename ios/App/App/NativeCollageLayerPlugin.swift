@@ -866,6 +866,10 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             if let l = d("l"), let t = d("t"), let r = d("r"), let b = d("b"), r > l, b > t { canvasRect = CGRect(x: l, y: t, width: r - l, height: b - t) }
         }
         let spatialRaw = call.getObject("spatial")
+        /* 12/10：工作複本（整張拼圖的小圖，可能上 MB）在這裡（外掛的背景執行緒）先解開，不在主執行緒解 —— 捏合中途換新工作複本那一格主執行緒卡到 71ms */
+        var workBytes: [UInt8]? = nil
+        if let o = spatialRaw, let data = o["data"] as? String, let w = (o["w"] as? NSNumber)?.intValue, let h = (o["h"] as? NSNumber)?.intValue,
+           let bytes = Data(base64Encoded: data), bytes.count == w * h * 4 { workBytes = [UInt8](bytes) }
         let spatialOff = call.getBool("spatialOff") ?? false
         let qaNoCube = call.getBool("qaNoCube")
         DispatchQueue.main.async {
@@ -895,7 +899,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             else if v.inFlight > 0 && spatialRaw == nil { v.setNeedsDisplay() }   // 背景那一格還沒上屏：再畫一次，用它回報
             /* 整體特效放在格子、色表都換好之後：合成模式要用這一版的照片格子（12/8） */
             if spatialOff { v.spatial = nil; v.spatialPending = false; self.spatialKey = "" }
-            else if let o = spatialRaw { self.takeSpatial(o, into: v) }
+            else if let o = spatialRaw { self.takeSpatial(o, into: v, bytes: workBytes) }
             /* 12/10：這一版用到、原生手上卻沒有的色表告訴網頁（網頁以為送過了就不會再送） */
             let missing = Array(Set(cells.compactMap { $0.cube } + cells.compactMap { $0.gcube }).filter { v.cubes[$0] == nil })
             call.resolve(missing.isEmpty ? [:] : ["missing": missing])
@@ -912,14 +916,11 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private let latestLock = NSLock()
     private func latestSpatial(_ set: String?) -> String { latestLock.lock(); defer { latestLock.unlock() }; if let k = set { latestKey = k }; return latestKey }
     private let opticsQueue = DispatchQueue(label: "abai.collagelayer.optics", qos: .userInitiated)
-    private func takeSpatial(_ o: JSObject, into v: ABAICollageLayerView) {
+    private func takeSpatial(_ o: JSObject, into v: ABAICollageLayerView, bytes pre: [UInt8]? = nil) {
         func d(_ k: String) -> CGFloat? { (o[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
         guard let wk = o["work"] as? String, let fk = o["fxKey"] as? String, let l = d("l"), let t = d("t"), let r = d("r"), let b = d("b") else { return }
         let scene = CGRect(x: l, y: t, width: r - l, height: b - t)
-        if let data = o["data"] as? String, let w = (o["w"] as? NSNumber)?.intValue, let h = (o["h"] as? NSNumber)?.intValue,
-           let bytes = Data(base64Encoded: data), bytes.count == w * h * 4 {
-            work = (wk, [UInt8](bytes), w, h)
-        }
+        if let px = pre, let w = (o["w"] as? NSNumber)?.intValue, let h = (o["h"] as? NSNumber)?.intValue { work = (wk, px, w, h) }
         let hybrid = (o["hybrid"] as? Bool) ?? false
         /* 合成模式（12/8）：網頁只送照片以外那一層（照片挖空），照片由這裡自己合成進去。
            鍵加上每格照片的位置＋色表：拖照片調節時只有這個在變，網頁不用每格重做工作複本 */
@@ -929,7 +930,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             let q = { (x: CGFloat) in Int((x * 1000).rounded()) }
             return "\(q((r.minX - scene.minX) / scene.width)),\(q((r.minY - scene.minY) / scene.height)),\(q(r.width / scene.width)),\(q(r.height / scene.height))"
         }
-        let cellsSig = hybrid ? v.cells.map { c in "\(c.path)|\(c.cube ?? "")|\(rel(c.place))|\(rel(c.rect))" }.joined(separator: ";") : ""
+        let cellsSig = hybrid ? v.cells.map { c in "\(c.path)|\(c.cube ?? "")|\(c.gcube ?? "")|\(rel(c.place))|\(rel(c.rect))" }.joined(separator: ";") : ""
         let key = wk + "|" + fk + (hybrid ? "|" + cellsSig : "")
         if key == spatialKey {
             if v.spatial?.scene != scene { v.spatial?.scene = scene }

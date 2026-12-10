@@ -48,7 +48,16 @@ const own = (im: HTMLImageElement) => { owned.add(im); return im; };
 const handedOff = new Map<string, string>();
 
 /** 從原圖做一張長邊 long 的 */
+/* 12/10 實機：回主頁後還有 60MB 分級圖 —— 離開工具（forgetTiered 全部）時還在做的那張，做好時工具已經走了，沒人放它。
+   離開之後才做好、而且沒有新工具要這張照片 → 當場放掉 */
+let leaveEpoch = 0;
 async function make(src: string, e: Pick<Entry, 'ow' | 'oh' | 'alpha'>, long: number): Promise<{ img: HTMLImageElement; url: string } | null> {
+  const ep = leaveEpoch;
+  const m = await make0(src, e, long);
+  if (m && ep !== leaveEpoch && !reg.has(src)) { m.img.removeAttribute('src'); if (m.url.startsWith('blob:')) URL.revokeObjectURL(m.url); return null; }
+  return m;
+}
+async function make0(src: string, e: Pick<Entry, 'ow' | 'oh' | 'alpha'>, long: number): Promise<{ img: HTMLImageElement; url: string } | null> {
   /* App 裡、照片從系統選擇器來的：原生端用 ImageIO 在解碼時就縮小，WebKit 不必解開原圖 */
   const nativePath = nativePathOf(src);
   if (nativePath) {
@@ -175,6 +184,7 @@ export function ensureTier(src: string, required: number): Promise<HTMLImageElem
 
 /** 已經不用的照片（或離開工具時）：把自己做的檔案網址收掉 */
 export function forgetTiered(src?: string) {
+  if (!src) leaveEpoch++;
   const list = src ? [src] : [...reg.keys()];
   for (const s of list) {
     const e = reg.get(s); if (!e) continue;

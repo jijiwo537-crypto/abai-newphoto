@@ -1495,7 +1495,9 @@ async function scenarioPro(run: string) {
         }
         r = st.getBoundingClientRect();
       }
-      if (!view?.all) { await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3); await sleep(1200); }
+      /* 12/10：放大＋平移之後 0.3／0.3 那點可能落在照片外或邊框上（ZoomPlain 拖曝光畫面完全沒變）→ 放大時點畫面正中間 */
+      const tx = view && view.zoom > 1 ? 0.5 : 0.3;
+      if (!view?.all) { await tapAt(r.left + r.width * tx, r.top + r.height * tx); await sleep(1200); }
       /* 創意拼圖：第一次點是「整張選中」，再點一次才是單張 */
       if (creative) { await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3); await sleep(1200); }
       if (withGlobal) lines.push('（已先套整體濾鏡 F1）');
