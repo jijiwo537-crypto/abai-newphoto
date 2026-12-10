@@ -2061,6 +2061,9 @@ async function scenarioPro(run: string) {
         await act('點特效分頁＋柔光', 'pan', async () => { await tapText('特效'); await sleep(600);
           const card = buttons().find(b => (b.textContent || '').trim() === '柔光') ?? [...document.querySelectorAll('[data-fx-card="softLight"]')].find(c => (c as HTMLElement).getBoundingClientRect().height > 0) as HTMLElement | undefined;
           if (card) click(card); else lines.push('（找不到柔光）'); });
+        /* 12/10：套整體特效後也要維持原生畫整張（之前退回網頁畫 → 縫隙、縮放卡、縮小被裁切） */
+        { await sleep(600); const so = !!(window as any).__abaiViewT?.()?.solo;
+          lines.push(`${so ? '✓' : '✗'} 套柔光後仍由原生畫整張`); if (!so) ok = false; }
         const cv = st.querySelector('canvas') as HTMLCanvasElement | null; if (!cv) return { ok: false, detail: '找不到畫布' };
         const r = st.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
         const pe = (type: string, id: number, px: number, py: number) => cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: id, isPrimary: id === 21 }));

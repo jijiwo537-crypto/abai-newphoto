@@ -6854,7 +6854,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const wasLayer = !!nativeLayerRef.current?.active;
       /* 12/9 單一畫面模式：只有照片＋底色的拼圖（編輯裡的拼圖、沒有文字／貼圖／圖形／遮罩／圖案、沒有整體特效）
          整張由原生畫，網頁那層只剩介面。其他情況照舊（之後逐步搬） */
-      const soloOk = layerOk && simpleOk && !objectsRef.current.length && !layerSpatial && targetCanvas === canvasRef.current && (() => { try { return localStorage.getItem('abaiCollageSolo') !== '0'; } catch { return true; } })();
+      /* 12/10 使用者：套整體特效（柔光等）後縫隙、縮放卡、縮小被裁切又回來 —— 原因是有整體光暈時退回網頁畫照片。
+         原生本來就會把整張照片疊好再算一次光暈（applyOptics），所以有整體特效也改成原生畫整張 */
+      const soloOk = layerOk && simpleOk && !objectsRef.current.length && (!layerSpatial || (() => { try { return localStorage.getItem('abaiSoloSpatial') !== '0'; } catch { return true; } })()) && targetCanvas === canvasRef.current && (() => { try { return localStorage.getItem('abaiCollageSolo') !== '0'; } catch { return true; } })();
       if (targetCanvas === canvasRef.current) soloViewRef.current = soloOk;
       layer?.begin(targetCanvas, layerOk, layerOk ? (split ? split.colour : gfx) : null, layerSpatial, soloOk);
       /* 原生層剛收掉、改回網頁畫：網頁那邊的照片可能還是小張，補清楚（見 ensureTiers 原生層那條） */
