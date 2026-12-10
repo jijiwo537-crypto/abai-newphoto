@@ -2094,7 +2094,8 @@ async function scenarioPro(run: string) {
           /* 12/10 使用者回報：單張編輯完退出（取消選取）的瞬間整張閃黑 */
           await act('單張編輯完退出', 'pan', async () => { await tapAt(r.left + 4, r.top + 4); }); }
         await act('快速放大 1→2.5 倍', 'zoomIn', async () => { await pinch(40, 100); });
-        await act('放大後平移', 'pan', async () => { await pinch(60, 60, 60); });
+        /* 12/10：平移 60 點會移到拼圖外面（拼圖比畫面矮，外面本來就是深色底），被當成「黑的變多」。只平移 20 點，看平移中照片有沒有被裁 */
+        await act('放大後平移', 'pan', async () => { await pinch(60, 60, 20); });
         await act('縮小回原尺寸以下', 'zoomOut', async () => { await pinch(120, 30); });
         /* 12/10 使用者回報：縮放放手時會彈一下。放手前最後一格倍率 vs 放手後 1 秒的倍率 */
         { let before = 0;
@@ -3008,7 +3009,7 @@ async function scenarioPro(run: string) {
     { const hero = document.querySelector<HTMLImageElement>('.home-hero-art img');
       if (hero && !r.skipped && !res.crash) { for (let w = 0; w < 20 && !(hero.complete && hero.naturalWidth); w++) await sleep(100);
         if (!hero.naturalWidth) { res.ok = false; res.detail += '；✗ 回主頁後主視覺沒畫出來（放掉像素誤傷畫面上那張）'; } } }
-    { const im = heapImgMB(); if (im > 30 && !r.skipped && !res.crash) { res.ok = false; res.detail += `；✗ 回主頁後解碼的照片還佔 ${im}MB（要 ≤30；開它的：${heapImgTop()}）`; } else if (im > 0) res.detail += `；（回主頁後解碼的照片 ${im}MB）`; }
+    { const im = heapImgMB(); if (im > 30 && !r.skipped && !res.crash) { res.ok = false; res.detail += `；✗ 回主頁後解碼的照片還佔 ${im}MB（要 ≤30；開它的：${heapImgTop()}；拼圖畫面還在：${!!document.querySelector('[data-creative-stage]')}、分級圖還記著：${JSON.stringify((window as any).__abaiTierHeld?.() ?? null)}）`; } else if (im > 0) res.detail += `；（回主頁後解碼的照片 ${im}MB）`; }
     const gpuAfter = gpuTraceMB();
     // 先記下同一時刻最大的畫布，再等待後續釋放。
     /* 殘留 >20MB 就列出來，依「開它的程式位置」合計前 5 名（12/5：原生比對後一直留 40MB，50MB 門檻看不到是誰） */
