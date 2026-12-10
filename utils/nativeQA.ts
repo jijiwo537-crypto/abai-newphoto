@@ -1605,7 +1605,7 @@ async function scenarioPro(run: string) {
         /* 12/8 重新設計：原生照片層開著、只改顏色時拖滑桿只換原生色表，網頁不重畫（60 格裡網頁畫應該只剩放手那一兩次） */
         { const dg = (window as any).__abaiLayerState, rc = (dg?.recolour ?? 0) - (lst0.recolour ?? 0), ldn = ldAfter1 - ld0;
           /* 12/10：拖滑桿時原生到底收下幾格、色表從哪來（查「原生畫了但照片沒跟著變」） */
-          if (dg) { const dd = (k: string) => ((dg as any)[k] ?? 0) - ((lst0 as any)[k] ?? 0); lines.push(`（${name}：原生收下 ${dd('punched')} 格、色表 自己 ${dd('cubeOwn')}／整體 ${dd('cubeGlobal')}／沿用舊的 ${dd('stale')}／網頁畫 ${dd('cubeNull')}、單一畫面 ${dd('solo')} 次、新照片等原生 ${dd('waitNew')}）`); }
+          if (dg) { const dd = (k: string) => ((dg as any)[k] ?? 0) - ((lst0 as any)[k] ?? 0); lines.push(`（${name}：原生收下 ${dd('punched')} 格、色表 自己 ${dd('cubeOwn')}／整體 ${dd('cubeGlobal')}／沿用舊的 ${dd('stale')}／網頁畫 ${dd('cubeNull')}、單一畫面 ${dd('solo')} 次、新照片等原生 ${dd('waitNew')}、送出不同色表 ${dd('cubeDistinct')} 種）`); }
           if (rc > 0) { const okRc = ldn <= 6; if (!okRc) allOk = false; const rcT = (((q as any).recolour || []) as number[]).slice(-rc);
             lines.push(`${okRc ? '✓' : '✗'} ${name}：只換色表 ${rc} 格（網頁不重畫；每格 中位 ${med(rcT)}／最慢 ${rcT.length ? Math.max(...rcT).toFixed(0) : '-'}ms）、網頁還是畫了 ${ldn} 次`); }
           else if (view?.ownFx && dg?.ready) { allOk = false; lines.push(`✗ ${name}：照片有單張特效時沒走「只換色表」快路（網頁畫 ${ldn} 次；原因：${(globalThis as any).__abaiRecolourWhy || '沒記到'}）`); }

@@ -208,7 +208,8 @@ export function nativeCollageLayerWanted(): boolean {
 type Sink = { solo?: boolean; canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean; web?: Map<string, string>; known?: Set<string>; rect?: DOMRect };
 let sink: Sink | null = null;
 /** 給專業測試看的狀態：收到幾格、幾格沒有原生路徑、挖空幾格、送幾次、原生畫好第幾版 */
-const diag = { cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, waitMove: 0, waitWhy: '', solo: 0, hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, recolour: 0, recolourWeb: 0, spatialRect: '' };
+const cubeSeen = new Set<string>();
+const diag = { cubeDistinct: 0, cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, waitMove: 0, waitWhy: '', solo: 0, hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, recolour: 0, recolourWeb: 0, spatialRect: '' };
 (globalThis as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
 const geoed = (photo: RegionPhoto) => {
@@ -268,6 +269,7 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   if (cube === PENDING) { cube = prev; diag.stale++; }
   if (cube === null) { diag.cubeNull++; return false; }
   lastCube.set(path, cube);
+  if (cube) { cubeSeen.add(cube); diag.cubeDistinct = cubeSeen.size; }   // 測試：拖滑桿時送出的色表到底有沒有在變
   if (op) diag.optics++;
   if (cube) { if (globalFx && hasPhotoFx(globalFx)) diag.cubeGlobal++; else diag.cubeOwn++; }
   diag.global = globalFx ? JSON.stringify(globalFx).slice(0, 80) : '';
