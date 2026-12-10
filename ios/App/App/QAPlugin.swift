@@ -236,6 +236,9 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             self.film.removeAll(keepingCapacity: true); self.filmNat.removeAll()
             self.filmLink?.invalidate()
             ABAICollageLayerView.timingLock.lock(); ABAICollageLayerView.presentLog = []; ABAICollageLayerView.presentDropped = 0; ABAICollageLayerView.presentLogOn = true; ABAICollageLayerView.timingLock.unlock()
+            /* 12/10：原生畫面在錄影開始後才會被抓成小圖；靜止時原生不重畫 → 開頭幾格只能靠系統截圖（抓不準 Metal，出現假閃格）。
+               錄影一開始就請原生層重畫一張，第一格起都用原生真正上屏的畫面 */
+            for v in wv.superview?.subviews ?? [] where v is ABAICollageLayerView { v.setNeedsDisplay() }
             let link = CADisplayLink(target: self, selector: #selector(self.filmTick))
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
             link.add(to: .main, forMode: .common); self.filmLink = link
@@ -340,7 +343,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                     }
                 }
             }
-            call.resolve(["n": t.count, "t": t, "dark": dark, "diff": diff, "spike": spike, "costMed": cost.isEmpty ? 0 : cost[cost.count / 2], "costMax": cost.last ?? 0, "natPresents": plog.count, "natChanges": pChg, "natGap": pGap, "natOdd": oddText, "natDropped": pDrop, "natEmpty": plog.filter { $0.1.hasPrefix("畫0/") && !$0.1.hasPrefix("畫0/0") }.count, "natFirst": plog.prefix(3).map { "\(Int($0.0 - t0p))ms \($0.1.split(separator: "|").first ?? "")" }.joined(separator: "；")])
+            call.resolve(["n": t.count, "t": t, "dark": dark, "diff": diff, "spike": spike, "costMed": cost.isEmpty ? 0 : cost[cost.count / 2], "costMax": cost.last ?? 0, "natPresents": plog.count, "natChanges": pChg, "natGap": pGap, "natOdd": oddText, "flat": lum.map { c in (c.max() ?? 0) - (c.min() ?? 0) < 6 }, "natDropped": pDrop, "natEmpty": plog.filter { $0.1.hasPrefix("畫0/") && !$0.1.hasPrefix("畫0/0") }.count, "natFirst": plog.prefix(3).map { "\(Int($0.0 - t0p))ms \($0.1.split(separator: "|").first ?? "")" }.joined(separator: "；")])
         }
     }
 

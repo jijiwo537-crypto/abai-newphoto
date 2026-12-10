@@ -1353,7 +1353,7 @@ async function scenarioPro(run: string) {
      ① 閃一下：某幾塊這一格突然變、下一格又變回來（spike）
      ② 黑掉／被裁：接近全黑的比例突然變高（挖了洞原生沒畫，透出底下的黑）；放大中黑的只能變少不能變多
      ③ 不跟手（只看拖滑桿）：滑桿一直在動，照片卻連續好幾格完全沒變 */
-  type FilmOut = { n: number; t: number[]; dark: number[]; diff: number[]; spike: number[]; costMed?: number; costMax?: number; natPresents?: number; natChanges?: number; natGap?: number; natOdd?: string; natFirst?: string; natEmpty?: number; natDropped?: number };
+  type FilmOut = { n: number; t: number[]; dark: number[]; diff: number[]; spike: number[]; costMed?: number; costMax?: number; natPresents?: number; natChanges?: number; natGap?: number; natOdd?: string; natFirst?: string; natEmpty?: number; natDropped?: number; flat?: boolean[] };
   const filmApi = async () => (await nativePlugin<{ filmStart(o: { x: number; y: number; w: number; h: number }): Promise<void>; filmStop(): Promise<FilmOut> }>('ABAIQA').catch(() => null));
   const filmStart = async (el: Element) => { const a = await filmApi(); if (!a?.filmStart) return false; const r = el.getBoundingClientRect(); try { await a.filmStart({ x: r.left, y: r.top, w: r.width, h: r.height }); return true; } catch { return false; } };
   const filmStop = async () => { const a = await filmApi(); try { return a?.filmStop ? await a.filmStop() : null; } catch { return null; } };
@@ -1369,6 +1369,8 @@ async function scenarioPro(run: string) {
     if (kind === 'zoomIn' && dmax - d0 > 0.015) bad.push(`放大中黑的部分變多 ${(d0 * 100).toFixed(1)}%→${(dmax * 100).toFixed(1)}%（照片被裁掉／沒畫到）`);
     if (kind === 'pan' && dmax - d0 > 0.02) bad.push(`平移中黑的部分變多 ${(d0 * 100).toFixed(1)}%→${(dmax * 100).toFixed(1)}%`);
     /* 12/10：原生上屏的格子一張照片都沒畫 = 使用者看到照片消失（錄影可能抓不到，以原生紀錄為準） */
+    /* 12/10：照片整片不見、只剩深灰底色（#0A0A0A 亮度剛好不算「黑」，全黑比例抓不到）：整格亮度幾乎一樣 */
+    if (f.flat && !f.flat[0]) { const nFlat = f.flat.filter(Boolean).length; if (nFlat) bad.push(`照片整片不見（只剩底色）${nFlat} 格（第 ${f.flat.map((v, i) => v ? Math.round(f.t[i]) : -1).filter(v => v >= 0).slice(0, 6).join('、')}ms）`); }
     if ((f.natEmpty ?? 0) > 0) bad.push(`原生有 ${f.natEmpty} 格一張照片都沒畫（照片會消失）`);
     let stall = 0;
     if (kind === 'slider') { let run0 = -1; for (let i = 1; i < f.n; i++) { if (f.t[i] < 120) continue; if (f.diff[i] < 0.3) { if (run0 < 0) run0 = i - 1; stall = Math.max(stall, f.t[i] - f.t[run0]); } else run0 = -1; }
