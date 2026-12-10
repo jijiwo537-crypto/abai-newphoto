@@ -681,3 +681,10 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 ## 12/10 21:40（單張濾鏡第二輪）
 - 使用者實測：換濾鏡卡在第一個、強度像 100；調別的目標後恢復。根因：新濾鏡 LUT 載入中 cubeFor=null → photoCellWillTake=false → collageScene 走網頁 PhotoSceneColour 疊層（draw 在 key 變但 weight 同時直接 return，畫面卡住）。修：solo 時色表 null 沿用 lastCube（photoCellWillTake 與 takePhotoCell 都改）。collageOwnFilter 改點 F7/F8 通過。
 - 注意：這輪 VHS、柔光單張、沒有整體設定 三項拖曝光「最長沒變 250ms」沒過（上一輪 VHS 過、柔光 83ms）。要查是不是沿用舊色表的改動造成，或只是波動。
+
+## 12/11 凌晨
+- 無縫改預設原生畫（abaiNativeCollageSeam 沒設＝開）；原生單一畫面時無縫滑桿每格直接 commitRegion，不走網頁 GPU 層。測試 collageSeam。
+- 縫隙：原生照片裁切改成往外取整到像素（格子邊界四捨五入，照片原本裁在小數位置，差半像素透出底色）。
+- 縮小被裁：單一畫面時原生可畫範圍不從網頁畫布 rect 起算（放大時畫布只畫看得到的一塊）。測試 collageTour「從很大縮小途中原生沒被裁」。
+- 放手向內縮：外框 width/height／translate 的 90ms 動畫在 soloViewRef 時關掉。測試「放手畫面不抖」（__abaiLayerBox）。
+- 待查：新拼圖測試回主頁後解碼照片還佔 ~170MB（拼圖畫面已關）；collageTour「選中照片後兩指放大」那段錄影 40 秒全黑（可能錄影異常）。
