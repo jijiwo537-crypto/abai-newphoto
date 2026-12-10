@@ -2200,10 +2200,14 @@ async function scenarioPro(run: string) {
           pe('pointerdown', 21, cx - 40, cy); await raf(); pe('pointerdown', 22, cx + 40, cy); await raf();
           for (let i = 1; i <= 20; i++) { const d = 40 + i * 3; pe('pointermove', 21, cx - d, cy); pe('pointermove', 22, cx + d, cy); await raf(); }
           const vk = () => +((window as any).__abaiViewT?.()?.k ?? k());
-          await raf(); before = vk(); pe('pointerup', 22, cx + 100, cy); pe('pointerup', 21, cx - 100, cy);
+          await raf(); before = vk(); const g = window as any; const box0 = g.__abaiLayerBox; g.__abaiLayerBoxLog = []; pe('pointerup', 22, cx + 100, cy); pe('pointerup', 21, cx - 100, cy);
           let lo = before, hi = before; const t0 = performance.now();
           while (performance.now() - t0 < 1000) { await raf(); const v = vk(); lo = Math.min(lo, v); hi = Math.max(hi, v); }
           const after = vk();
+          /* 12/10 使用者回報「放大後鬆手，整個畫面向內縮一下」：倍率沒變但原生照片位置跳了。放手前 vs 放手後每一次送原生的照片範圍 */
+          { const log = (g.__abaiLayerBoxLog || []) as { l: number; t: number; r: number; b: number }[]; g.__abaiLayerBoxLog = null;
+            let dev = 0; if (box0) for (const b of log) dev = Math.max(dev, Math.abs(b.l - box0.l), Math.abs(b.t - box0.t), Math.abs(b.r - box0.r), Math.abs(b.b - box0.b));
+            lines.push(`${dev > 1.5 ? '✗' : '✓'} 放手畫面不抖：照片位置最多跳 ${dev.toFixed(1)} 點（送原生 ${log.length} 次、要 ≤1.5）${log.slice(0, 6).map(b => `[${b.l.toFixed(0)},${b.t.toFixed(0)},${b.r.toFixed(0)},${b.b.toFixed(0)}]`).join('')}${box0 ? ` 放手前[${box0.l.toFixed(0)},${box0.t.toFixed(0)},${box0.r.toFixed(0)},${box0.b.toFixed(0)}]` : ''}`); if (dev > 1.5) ok = false; }
           const jump = Math.max(hi - before, before - lo) / Math.max(before, 0.01);
           lines.push(`${jump > 0.02 ? '✗' : '✓'} 放手不彈：放手前 ${before.toFixed(3)} → 放手後 ${after.toFixed(3)}（期間 ${lo.toFixed(3)}～${hi.toFixed(3)}）`);
           if (jump > 0.02) ok = false; }
