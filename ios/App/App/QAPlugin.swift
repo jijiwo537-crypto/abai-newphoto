@@ -316,8 +316,11 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             /* 閃一下：這一格（或連續兩格）跟前後差很多，但前後兩格彼此很像 */
             var spike = [Int](repeating: 0, count: lum.count)
+            /* 12/10：原生層有在畫時，原生交出第一張之前的格子只能靠系統截圖（抓不準 Metal 剛開始畫的那一格）→ 不判閃 */
+            let firstNat = nats.firstIndex { $0 != nil } ?? -1
             if lum.count >= 4 { for i in 1..<(lum.count - 2) { for c in 0..<(gx * gy) {
                 let a = lum[i - 1][c], b = lum[i][c], n1 = lum[i + 1][c], n2 = lum[i + 2][c]
+                if i <= firstNat { continue }
                 if abs(b - a) > 30 && abs(b - n1) > 30 && abs(n1 - a) < 12 { spike[i] += 1 }
                 else if abs(b - a) > 30 && abs(n1 - a) > 30 && abs(n2 - a) < 12 && abs(b - n1) < 20 { spike[i] += 1 }
             } } }
