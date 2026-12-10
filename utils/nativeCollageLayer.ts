@@ -217,6 +217,9 @@ let sink: Sink | null = null;
 const cubeSeen = new Set<string>();
 const keyOrder = new Map<string, number>(), lastOrd = new Map<string, number>();
 let frameStale = 0, frameFresh = 0;
+/** 這一格色表是新算好的照片；上一次真的送出去的各照片色表；上一次全部照片一起換新的時間 */
+const framePaths = new Set<string>(), sentCube = new Map<string, string | undefined>();
+let lastSyncAt = 0;
 const diag = { cubeBack: 0, cubeBackWhy: '', unsync: 0, cubeDistinct: 0, cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, waitMove: 0, waitWhy: '', solo: 0, hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, recolour: 0, recolourWeb: 0, spatialRect: '' };
 (globalThis as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
@@ -274,14 +277,11 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   /* 這張照片上一格有畫過（色表還在）：這一格的色表可以交給背景執行緒烤，還沒好先沿用上一格的 */
   const prev = lastCube.get(path), canWait = lastCube.has(path) && (prev === undefined || cubes.has(prev));
   let cube = canWait ? cubeForPath(path, op ? op.colour : photo.fx as PhotoFx, true) : cubeFor(op ? op.colour : photo.fx as PhotoFx, false);
+  const stale = cube === PENDING;
   if (cube === PENDING) { cube = prev; diag.stale++; frameStale++; } else frameFresh++;
-  /* 12/10 使用者回報「拖滑桿時畫面在原圖和修改後之間來回跳、每張不同步」：記下色表倒退回比較舊的（含沒色表＝原圖） */
-  if (cube !== null) {
-    const ord = cube === undefined ? -1 : (keyOrder.get(cube) ?? (keyOrder.set(cube, keyOrder.size), keyOrder.size - 1));
-    const last = lastOrd.get(path);
-    if (last !== undefined && ord < last) { diag.cubeBack++; if (diag.cubeBackWhy.length < 120) diag.cubeBackWhy += `${last}→${ord} `; }
-    lastOrd.set(path, ord);
-  }
+  /* 12/10 使用者回報「拖滑桿時畫面在原圖和修改後之間來回跳」：明明有調整（新的還沒算好），送出去的卻是原圖 */
+  if (cube === undefined && stale && lastOrd.get(path) !== undefined && lastOrd.get(path)! >= 0) { diag.cubeBack++; if (diag.cubeBackWhy.length < 120) diag.cubeBackWhy += '原圖 '; }
+  if (cube !== null) { lastOrd.set(path, cube === undefined ? -1 : (keyOrder.get(cube) ?? (keyOrder.set(cube, keyOrder.size), keyOrder.size - 1))); if (!stale) framePaths.add(path); }
   if (cube === null) { diag.cubeNull++; return false; }
   lastCube.set(path, cube);
   if (cube) { cubeSeen.add(cube); diag.cubeDistinct = cubeSeen.size; }   // 測試：拖滑桿時送出的色表到底有沒有在變
@@ -491,7 +491,7 @@ export class NativeCollageLayer {
   private lastSolo = false;
   begin(canvas: HTMLCanvasElement, eligible: boolean, global: PhotoFx | null = null, spatial: LayerSpatial | null = null, solo = false) {
     this.solo = eligible && solo;
-    sink = null; frameStale = 0; frameFresh = 0;
+    sink = null; frameStale = 0; frameFresh = 0; framePaths.clear();
     bakeRepaintFn = this.onReady; this.lastRecolour = null;
     globalFx = global;
     this.spatial = eligible ? spatial : null;
@@ -528,7 +528,6 @@ export class NativeCollageLayer {
 
   /** 畫完主畫面：把收下的格子換成畫面座標送給原生 */
   end(canvas: HTMLCanvasElement) {
-    if (frameStale && frameFresh) diag.unsync++;   // 同一格裡有的照片換新、有的沿用舊的 = 不同步
     const s = sink; sink = null;
     if (!s || s.canvas !== canvas || !this.api) return;
     this.lastWeb = s.web ?? null; this.paintGlobal = JSON.stringify(globalFx ?? null);
@@ -542,6 +541,13 @@ export class NativeCollageLayer {
     this.pendingEmpty = null;
     const t0 = performance.now();
     this.lastSolo = !!s.solo;
+    /* 12/10 使用者回報「拖滑桿時每張照片變化不同步」：同一格裡有的照片新色表好了、有的還沒好 → 這一格先全部維持上一次送出的，
+       全部好了再一起換。最多等 100ms（一直有照片還沒好時照常換，不讓畫面停住） */
+    const now = performance.now();
+    if (frameStale && frameFresh && now - lastSyncAt < 100) { for (const c of s.cells) if (framePaths.has(c.path) && sentCube.has(c.path)) c.cube = sentCube.get(c.path); }
+    else if (!frameStale) lastSyncAt = now;
+    else if (frameFresh) diag.unsync++;   // 等太久照常換：同一格新舊不同步
+    for (const c of s.cells) sentCube.set(c.path, c.cube);
     this.send(canvas, s.cells);
     (((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).layerSend ||= []).push(performance.now() - t0);
   }
