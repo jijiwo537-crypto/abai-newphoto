@@ -2140,6 +2140,59 @@ async function scenarioPro(run: string) {
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
       return { ok, detail: lines.join('；') };
     } },
+    /* 12/11 使用者回報：①長按照片時其他照片變樣子 ②縮放有時放手照片突然變成另一個大小。
+       ①套整體 F1 後長按一張（逐格錄影），其他照片送原生的色表／位置不能變、仍原生畫整張
+       ②連續五種捏合（放大、縮小、到上限、到 1 倍、手停一下再放），放手前後倍率與照片範圍都不能跳 */
+    { id: 'collageHoldPinch', name: '拼圖長按不影響其他照片、各種捏合放手不跳', run: async (): Promise<StepOut> => {
+      const f = await photos(5); (window as any).__abaiQAFiles = () => f;
+      const lines: string[] = []; let ok = true; const g = window as any;
+      try {
+        pickInto('collage')(f); await settle(); await sleep(1500);
+        { const tab = document.querySelector('[data-creative-tab="objedit"]') as HTMLElement | null; if (tab) { click(tab); await sleep(1000); } }
+        { const b = buttons().find(x => (x.textContent || '').trim() === 'F1'); if (b) { click(b); await sleep(2000); } }
+        const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
+        const cv = st.querySelector('canvas') as HTMLCanvasElement | null; if (!cv) return { ok: false, detail: '找不到畫布' };
+        const r = st.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+        const raf = () => new Promise<number>(res => requestAnimationFrame(res));
+        const pe = (type: string, id: number, px: number, py: number) => cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: id, isPrimary: id === 31 }));
+        /* ① 長按 */
+        { g.__abaiFilmLog = []; const on = await filmStart(st);
+          const hx = r.left + r.width * 0.3, hy = r.top + r.height * 0.3;
+          await raf(); await raf(); const before = ((g.__abaiFilmLog || []) as any[]).length;
+          const sig0 = g.__abaiLayerBox ? JSON.stringify(g.__abaiLayerBox) : '';
+          pe('pointerdown', 31, hx, hy); await sleep(900);
+          const soloHold = !!g.__abaiViewT?.()?.solo;
+          pe('pointerup', 31, hx, hy); await sleep(1200);
+          const log = ((g.__abaiFilmLog || []) as { sig: string; ev: string }[]).filter(e => /^(mv|st)/.test(e.ev)); g.__abaiFilmLog = null;
+          if (on && !filmJudge('長按照片', 'pan', await filmStop(), lines)) ok = false;
+          const sigs = [...new Set(log.map(e => e.sig))];
+          const changed = sigs.length > 1 ? sigs[0].split(/,(?=[-o{])/).map((v, i) => sigs.some(s => s.split(/,(?=[-o{])/)[i] !== v) ? 1 : 0).reduce<number>((a, b) => a + b, 0) : 0;
+          lines.push(`${soloHold ? '✓' : '✗'} 長按時仍由原生畫整張`); if (!soloHold) ok = false;
+          lines.push(`${changed <= 1 ? '✓' : '✗'} 長按時色表變了的照片 ${changed} 張（要 ≤1；送原生 ${log.length} 次、${before}｜${sig0.slice(0, 40)}）`); if (changed > 1) ok = false;
+          lines.push(`（長按：為什麼不是原生 ${g.__abaiLayerWhy || '無'}）`); }
+        /* ② 各種捏合 */
+        const vk = () => +(g.__abaiViewT?.()?.k ?? 1);
+        const pinchCase = async (label: string, from: number, to: number, hold = 0) => {
+          pe('pointerdown', 31, cx - from, cy); await raf(); pe('pointerdown', 32, cx + from, cy); await raf();
+          for (let i = 1; i <= 16; i++) { const d = from + (to - from) * i / 16; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf(); }
+          if (hold) await sleep(hold);
+          await raf(); const k0 = vk(), box0 = g.__abaiLayerBox; g.__abaiLayerBoxLog = [];
+          pe('pointerup', 32, cx + to, cy); await raf(); pe('pointerup', 31, cx - to, cy);
+          let lo = k0, hi = k0; const t0 = performance.now();
+          while (performance.now() - t0 < 900) { await raf(); const v = vk(); lo = Math.min(lo, v); hi = Math.max(hi, v); }
+          const blog = (g.__abaiLayerBoxLog || []) as { l: number; t: number; r: number; b: number }[]; g.__abaiLayerBoxLog = null;
+          let dev = 0; if (box0) for (const b of blog) dev = Math.max(dev, Math.abs(b.l - box0.l), Math.abs(b.t - box0.t), Math.abs(b.r - box0.r), Math.abs(b.b - box0.b));
+          const kj = Math.max(hi - k0, k0 - lo) / Math.max(k0, .01);
+          const bad = kj > 0.02 || dev > 1.5;
+          lines.push(`${bad ? '✗' : '✓'} 放手不跳（${label}）：倍率 ${k0.toFixed(2)}→${vk().toFixed(2)}、照片位置最多跳 ${dev.toFixed(1)} 點`); if (bad) ok = false; };
+        await pinchCase('放大', 30, 80);
+        await pinchCase('手停一下再放', 60, 90, 300);
+        await pinchCase('放到上限', 20, 170);
+        await pinchCase('縮小一點', 120, 80);
+        await pinchCase('縮到 1 倍以下', 150, 10);
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
+      return { ok, detail: lines.join('；') };
+    } },
     /* 12/10 使用者回報（原生單一畫面開著）：點濾鏡／特效時照片突然消失閃黑、縮小時照片被異常裁切、縮不到想要的大小。
        照使用者的操作連著做，每一步都逐格錄影（照片消失、閃黑、只剩底色、原生整格沒照片都算錯），縮放後量畫面倍率 */
     { id: 'collageTour', name: '拼圖實際操作：點濾鏡、點特效、放大、平移、縮小（逐格錄影）', run: async (): Promise<StepOut> => {
