@@ -228,13 +228,14 @@ async function makeBigPhoto(i: number): Promise<File> {
 }
 async function backHome() {
   for (let k = 0; k < 4; k++) {
-    if (findButton(TOOL_ENTRY.collage) && findButton(/美顏/)) return true;
+    /* 12/10：主頁一直在底下，拼圖蓋在上面時主頁按鈕也找得到 → 以為回到主頁了，其實拼圖還開著（照片沒放、記憶體檢查誤判）。拼圖畫面要真的不見 */
+    if (findButton(TOOL_ENTRY.collage) && findButton(/美顏/) && !document.querySelector('[data-creative-stage]')) return true;
     const back = findButton(/^返回$|chevron_left|arrow_back/) || (document.querySelector('header button') as HTMLElement | null);
     if (back) click(back as HTMLElement);
     await sleep(900);
     const discard = findButton(/^(放棄|不儲存|離開)$/); if (discard) { click(discard); await sleep(900); }
   }
-  return !!findButton(TOOL_ENTRY.collage);
+  return !!findButton(TOOL_ENTRY.collage) && !document.querySelector('[data-creative-stage]');
 }
 /** 手機現在還能用多少記憶體（MB）；拿不到回 '?' */
 async function memMB() {
