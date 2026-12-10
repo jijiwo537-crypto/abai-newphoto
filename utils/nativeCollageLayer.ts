@@ -198,7 +198,9 @@ function cubeFor(fx: PhotoFx, allowAsync = false, gFx: PhotoFx | null = globalFx
 
 export function nativeCollageLayerWanted(): boolean {
   if (!isNative()) return false;
-  return nativeFlag('abaiNativeCollage');
+  /* 12/10：使用者同意打開親手試（整張拼圖原生畫）。'0' 可關回網頁畫法 */
+  try { if (localStorage.getItem('abaiNativeCollage') === '0') return false; } catch { /* 無痕 */ }
+  return true;
 }
 
 /** 畫照片格子時的接收者：paintPhotoRegion 對這張畫布畫照片前先問它，收下就只挖空 */
