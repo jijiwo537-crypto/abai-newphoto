@@ -347,7 +347,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                     }
                 }
             }
-            call.resolve(["n": t.count, "t": t, "dark": dark, "diff": diff, "spike": spike, "costMed": cost.isEmpty ? 0 : cost[cost.count / 2], "costMax": cost.last ?? 0, "natPresents": plog.count, "natChanges": pChg, "natGap": pGap, "natOdd": oddText, "flat": lum.map { c in (c.max() ?? 0) - (c.min() ?? 0) < 6 }, "natDropped": pDrop, "natEmpty": plog.filter { $0.1.hasPrefix("畫0/") && !$0.1.hasPrefix("畫0/0") }.count, "natFirst": plog.prefix(3).map { "\(Int($0.0 - t0p))ms \($0.1.split(separator: "|").first ?? "")" }.joined(separator: "；")])
+            call.resolve(["n": t.count, "t": t, "dark": dark, "diff": diff, "spike": spike, "costMed": cost.isEmpty ? 0 : cost[cost.count / 2], "costMax": cost.last ?? 0, "natPresents": plog.count, "natChanges": pChg, "natGap": pGap, "natOdd": oddText, "flat": lum.map { c in (c.max() ?? 0) - (c.min() ?? 0) < 6 }, "firstNat": firstNat, "natDropped": pDrop, "natEmpty": plog.filter { $0.1.hasPrefix("畫0/") && !$0.1.hasPrefix("畫0/0") }.count, "natFirst": plog.prefix(3).map { "\(Int($0.0 - t0p))ms \($0.1.split(separator: "|").first ?? "")" }.joined(separator: "；")])
         }
     }
 

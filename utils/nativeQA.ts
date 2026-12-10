@@ -1353,7 +1353,7 @@ async function scenarioPro(run: string) {
      ① 閃一下：某幾塊這一格突然變、下一格又變回來（spike）
      ② 黑掉／被裁：接近全黑的比例突然變高（挖了洞原生沒畫，透出底下的黑）；放大中黑的只能變少不能變多
      ③ 不跟手（只看拖滑桿）：滑桿一直在動，照片卻連續好幾格完全沒變 */
-  type FilmOut = { n: number; t: number[]; dark: number[]; diff: number[]; spike: number[]; costMed?: number; costMax?: number; natPresents?: number; natChanges?: number; natGap?: number; natOdd?: string; natFirst?: string; natEmpty?: number; natDropped?: number; flat?: boolean[] };
+  type FilmOut = { n: number; t: number[]; dark: number[]; diff: number[]; spike: number[]; costMed?: number; costMax?: number; natPresents?: number; natChanges?: number; natGap?: number; natOdd?: string; natFirst?: string; natEmpty?: number; natDropped?: number; flat?: boolean[]; firstNat?: number };
   const filmApi = async () => (await nativePlugin<{ filmStart(o: { x: number; y: number; w: number; h: number }): Promise<void>; filmStop(): Promise<FilmOut> }>('ABAIQA').catch(() => null));
   const filmStart = async (el: Element) => { const a = await filmApi(); if (!a?.filmStart) return false; const r = el.getBoundingClientRect(); try { await a.filmStart({ x: r.left, y: r.top, w: r.width, h: r.height }); return true; } catch { return false; } };
   const filmStop = async () => { const a = await filmApi(); try { return a?.filmStop ? await a.filmStop() : null; } catch { return null; } };
@@ -1363,7 +1363,7 @@ async function scenarioPro(run: string) {
     const bad: string[] = [];
     const spikes = f.spike.map((v, i) => v > 0 ? i : -1).filter(i => i >= 0);
     if (spikes.length) bad.push(`閃一下 ${spikes.length} 格（第 ${spikes.slice(0, 6).map(i => Math.round(f.t[i])).join('、')}ms，最多 ${Math.max(...f.spike)} 塊）`);
-    let flash = 0; for (let i = 1; i < f.n - 1; i++) if (f.dark[i] - Math.max(f.dark[i - 1], f.dark[i + 1]) > 0.01) flash++;   // 比前後兩格都黑才算（縮小時邊框慢慢露出來是正常的）
+    let flash = 0; for (let i = 1; i < f.n - 1; i++) if (i > (f.firstNat ?? -1) && f.dark[i] - Math.max(f.dark[i - 1], f.dark[i + 1]) > 0.01) flash++;   // 比前後兩格都黑才算（縮小時邊框慢慢露出來是正常的）
     if (flash) bad.push(`突然黑一塊 ${flash} 格`);
     const d0 = f.dark[0], dmax = Math.max(...f.dark);
     if (kind === 'zoomIn' && dmax - d0 > 0.015) bad.push(`放大中黑的部分變多 ${(d0 * 100).toFixed(1)}%→${(dmax * 100).toFixed(1)}%（照片被裁掉／沒畫到）`);
