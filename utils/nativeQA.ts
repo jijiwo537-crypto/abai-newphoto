@@ -235,6 +235,7 @@ async function backHome() {
     await sleep(900);
     const discard = findButton(/^(放棄|不儲存|離開)$/); if (discard) { click(discard); await sleep(900); }
   }
+  if (document.querySelector('[data-creative-stage]')) logButtons('拼圖畫面關不掉');
   return !!findButton(TOOL_ENTRY.collage) && !document.querySelector('[data-creative-stage]');
 }
 /** 手機現在還能用多少記憶體（MB）；拿不到回 '?' */
@@ -2111,7 +2112,8 @@ async function scenarioPro(run: string) {
       try {
         pickInto('collage')(f); await settle(); await sleep(1500);
         const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
-        { const b = buttons().find(x => (x.textContent || '').trim() === 'F1'); if (b) { click(b); await sleep(2000); } else lines.push('（找不到 F1）'); }
+        { const tab = document.querySelector('[data-creative-tab="objedit"]') as HTMLElement | null; if (tab) { click(tab); await sleep(1000); } }
+        { const b = buttons().find(x => (x.textContent || '').trim() === 'F1'); if (b) { click(b); await sleep(2000); } else { ok = false; lines.push('✗ 找不到 F1（沒套到濾鏡，後面判定無效）'); } }
         let sl: HTMLInputElement | null = null;
         for (const t of [...document.querySelectorAll('[data-creative-tab]')] as HTMLElement[]) {
           click(t); await sleep(700);
