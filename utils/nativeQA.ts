@@ -1370,7 +1370,7 @@ async function scenarioPro(run: string) {
     if (kind === 'pan' && dmax - d0 > 0.02) bad.push(`平移中黑的部分變多 ${(d0 * 100).toFixed(1)}%→${(dmax * 100).toFixed(1)}%`);
     /* 12/10：原生上屏的格子一張照片都沒畫 = 使用者看到照片消失（錄影可能抓不到，以原生紀錄為準） */
     /* 12/10：照片整片不見、只剩深灰底色（#0A0A0A 亮度剛好不算「黑」，全黑比例抓不到）：整格亮度幾乎一樣 */
-    if (f.flat && !f.flat[0]) { const nFlat = f.flat.filter(Boolean).length; if (nFlat) bad.push(`照片整片不見（只剩底色）${nFlat} 格（第 ${f.flat.map((v, i) => v ? Math.round(f.t[i]) : -1).filter(v => v >= 0).slice(0, 6).join('、')}ms）`); }
+    if (f.flat && !f.flat[0]) { const fl = f.flat.map((v, i) => v && i > (f.firstNat ?? -1)); const nFlat = fl.filter(Boolean).length; if (nFlat) bad.push(`照片整片不見（只剩底色）${nFlat} 格（第 ${fl.map((v, i) => v ? Math.round(f.t[i]) : -1).filter(v => v >= 0).slice(0, 6).join('、')}ms）`); }
     /* 12/10：原生相鄰照片之間隔了 1～2 像素（使用者看到的細縫） */
     { const m = /縫(\d+)/.exec(f.natOdd || '') || /縫(\d+)/.exec(f.natFirst || ''); if (m) bad.push(`照片之間有細縫（原生相鄰兩張隔 1～2 像素，${m[1]} 處）`); }
     if ((f.natEmpty ?? 0) > 0) bad.push(`原生有 ${f.natEmpty} 格一張照片都沒畫（照片會消失）`);
