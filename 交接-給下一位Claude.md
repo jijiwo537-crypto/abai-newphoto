@@ -677,3 +677,7 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 單張濾鏡換不動的根因：collageScene 選中照片時的網頁 PhotoSceneColour 畫在最上層擋住原生、且不更新；原生 cell 色表一直是 undefined。改成原生接手（nativeTakes）且照片只有顏色調整時不走那條（照片有自己特效如 VHS 照舊走，不然拖滑桿 1.8 秒不動）。collageOwnFilter 測試全過。ZoomPlain 拖曝光也跟著好了。
 - 導入閃：舞台先 opacity 0，照片解好（或 solo）那格才露出，最多 1.2 秒。collageImportFlash 測試仍判「照片整片不見 178～245ms」—— 可能是錄影從舞台出現就開始、前幾格是上一個畫面；需要存前 300ms 的畫格確認，未完成。
 - 未解：捏合主執行緒偶發 64ms；新測試回主頁後記憶體檢查（測試回主頁流程）。
+
+## 12/10 21:40（單張濾鏡第二輪）
+- 使用者實測：換濾鏡卡在第一個、強度像 100；調別的目標後恢復。根因：新濾鏡 LUT 載入中 cubeFor=null → photoCellWillTake=false → collageScene 走網頁 PhotoSceneColour 疊層（draw 在 key 變但 weight 同時直接 return，畫面卡住）。修：solo 時色表 null 沿用 lastCube（photoCellWillTake 與 takePhotoCell 都改）。collageOwnFilter 改點 F7/F8 通過。
+- 注意：這輪 VHS、柔光單張、沒有整體設定 三項拖曝光「最長沒變 250ms」沒過（上一輪 VHS 過、柔光 83ms）。要查是不是沿用舊色表的改動造成，或只是波動。
