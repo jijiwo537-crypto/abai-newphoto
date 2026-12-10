@@ -2073,8 +2073,13 @@ async function scenarioPro(run: string) {
         const r = st.getBoundingClientRect();
         await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3); await sleep(1200);
         const g = window as any;
-        const sig = async (label: string, run: () => Promise<void>) => { g.__abaiFilmLog = []; await run(); await sleep(1500);
-          const log = ((g.__abaiFilmLog || []) as { sig: string; ev: string }[]).filter(e => /^(mv|st)/.test(e.ev)); g.__abaiFilmLog = null;
+        const sig = async (label: string, run: () => Promise<void>) => { g.__abaiFilmLog = [];
+          /* 12/10 使用者實測：網頁送的對、畫面卻停在第一個濾鏡 → 同時錄原生，看原生實際有沒有拿到色表（缺色表） */
+          const on = await filmStart(st); await run(); await sleep(1500);
+          const log = ((g.__abaiFilmLog || []) as { sig: string; ev: string }[]).filter(e => /^(mv|st)/.test(e.ev));
+          if (on) { const film = await filmStop(); filmJudge(`單張濾鏡 ${label}`, 'slider', film, lines); }
+          g.__abaiFilmLog = null;
+          lines.push(`（${label}：網頁補送色表累計 ${(g.__abaiLayerState?.resend ?? 0)} 次）`);
           lines.push(`（${label} 照片調整 ${JSON.stringify(g.__abaiRegionFx?.() ?? null).slice(0, 300)}｜色表狀態 ${JSON.stringify(g.__abaiCubeDbg?.() ?? null).slice(0, 400)}）`);
           return { label, last: log.length ? log[log.length - 1].sig : '(沒送原生)', n: log.length }; };
         const tapText = async (t: string) => { const b = buttons().find(x => (x.textContent || '').trim() === t); if (b) click(b); else lines.push(`（找不到「${t}」）`); };
