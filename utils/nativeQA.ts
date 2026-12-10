@@ -2085,10 +2085,20 @@ async function scenarioPro(run: string) {
             pe('pointerup', 22, px + 60, py); pe('pointerup', 21, px - 60, py); });
           const dg = (window as any).__abaiLayerState || {};
           lines.push(`（移動／放大單張照片：新照片等原生 ${(dg.waitNew ?? 0) - (dg0.waitNew ?? 0)} 次、網頁自己畫 ${(dg.cubeNull ?? 0) - (dg0.cubeNull ?? 0)} 格、原生收下 ${(dg.punched ?? 0) - (dg0.punched ?? 0)} 格、單一畫面 ${(dg.solo ?? 0) - (dg0.solo ?? 0)} 次）`);
-          await tapAt(r.left + 4, r.top + 4); await sleep(800); }
+          /* 12/10 使用者回報：單張編輯完退出（取消選取）的瞬間整張閃黑 */
+          await act('單張編輯完退出', 'pan', async () => { await tapAt(r.left + 4, r.top + 4); }); }
         await act('快速放大 1→2.5 倍', 'zoomIn', async () => { await pinch(40, 100); });
         await act('放大後平移', 'pan', async () => { await pinch(60, 60, 60); });
         await act('縮小回原尺寸以下', 'zoomOut', async () => { await pinch(120, 30); });
+        /* 12/10 使用者回報：縮放放手時會彈一下。放手前最後一格倍率 vs 放手後 1 秒的倍率 */
+        { let before = 0;
+          pe('pointerdown', 21, cx - 40, cy); await raf(); pe('pointerdown', 22, cx + 40, cy); await raf();
+          for (let i = 1; i <= 20; i++) { const d = 40 + i * 3; pe('pointermove', 21, cx - d, cy); pe('pointermove', 22, cx + d, cy); await raf(); }
+          await raf(); before = k(); pe('pointerup', 22, cx + 100, cy); pe('pointerup', 21, cx - 100, cy);
+          await sleep(1000); const after = k();
+          const jump = Math.abs(after - before) / Math.max(before, 0.01);
+          lines.push(`${jump > 0.02 ? '✗' : '✓'} 放手不彈：放手前 ${before.toFixed(3)} → 放手後 ${after.toFixed(3)}`);
+          if (jump > 0.02) ok = false; }
         const vk = (window as any).__abaiViewK ?? null;
         lines.push(`（縮放後畫面倍率：CSS ${k().toFixed(2)}${vk !== null ? `、拼圖 ${(+vk).toFixed(2)}` : ''}）`);
         const dg = (window as any).__abaiLayerState; if (dg) lines.push(`（原生：單一畫面 ${dg.solo} 次、網頁自己畫 ${dg.cubeNull} 格、新照片等原生 ${dg.waitNew} 次）`);
