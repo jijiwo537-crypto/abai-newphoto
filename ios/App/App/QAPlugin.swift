@@ -258,7 +258,8 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
            底下畫「原生最後真正上屏的那一張」，上面疊網頁那層（網頁透明的地方就看到原生） */
         ABAICollageLayerView.timingLock.lock(); let nat = ABAICollageLayerView.presentLogOn ? ABAICollageLayerView.filmFrame : nil; ABAICollageLayerView.timingLock.unlock()
         var natCG: CGImage? = nil
-        if let nf = nat, bridge?.webView?.superview != nil {
+        /* 原生這格一張照片都沒拿到（網頁自己在畫照片）：實際螢幕網頁在上面，不能把原生底色疊上去蓋掉 */
+        if let nf = nat, nf.cells > 0, bridge?.webView?.superview != nil {
             /* 小圖是整個原生畫面縮到寬 300（CGImage 由上往下）：切出錄影那一塊 */
             let vr = r.offsetBy(dx: -nf.viewFrame.minX, dy: -nf.viewFrame.minY)
             let sc = CGFloat(nf.image.width) / max(1, nf.size.width) * nf.k
