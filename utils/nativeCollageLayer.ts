@@ -667,7 +667,7 @@ export class NativeCollageLayer {
     const prevGlobal = globalFx;
     globalFx = global.colour;
     const next: CanvasCell[] = [];
-    frameStale = 0; frameFresh = 0;
+    frameStale = 0; frameFresh = 0; framePaths.clear();
     const no = (w = '格子接不了') => { globalFx = prevGlobal; return why(w); };
     for (const c of this.last.cells) {
       if (!c.src) return no('格子沒有來源');
@@ -677,19 +677,21 @@ export class NativeCollageLayer {
       const op = !global.colour ? splitPhotoOptics(photo.fx as PhotoFx) : null;
       const prev = lastCube.get(c.path), canWait = lastCube.has(c.path) && (prev === undefined || cubes.has(prev));
       let cube = canWait ? cubeForPath(c.path, op ? op.colour : photo.fx as PhotoFx, true) : cubeFor(op ? op.colour : photo.fx as PhotoFx, false);
+      const stale = cube === PENDING;
       if (cube === PENDING) { cube = prev; diag.stale++; frameStale++; } else frameFresh++;
-      if (cube !== null) {
-        const ord = cube === undefined ? -1 : (keyOrder.get(cube) ?? (keyOrder.set(cube, keyOrder.size), keyOrder.size - 1));
-        const last = lastOrd.get(c.path);
-        if (last !== undefined && ord < last) { diag.cubeBack++; if (diag.cubeBackWhy.length < 120) diag.cubeBackWhy += `${last}→${ord} `; }
-        lastOrd.set(c.path, ord);
-      }
+      if (cube === undefined && stale && (lastOrd.get(c.path) ?? -1) >= 0) { diag.cubeBack++; if (diag.cubeBackWhy.length < 120) diag.cubeBackWhy += '原圖 '; }
+      if (cube !== null) { lastOrd.set(c.path, cube === undefined ? -1 : (keyOrder.get(cube) ?? (keyOrder.set(cube, keyOrder.size), keyOrder.size - 1))); if (!stale) framePaths.add(c.path); }
       if (cube === null) return no('色表接不了');
       const { optics: _old, ...rest } = c;
       next.push({ ...rest, cube: cube || undefined, ...(op ? { optics: op.optics } : {}) });
     }
-    if (frameStale && frameFresh) diag.unsync++;
     for (const c of next) lastCube.set(c.path, c.cube);
+    /* 同一格照片一起換新（跟正式畫 end() 同一套；最多等 100ms） */
+    { const now = performance.now();
+      if (frameStale && frameFresh && now - lastSyncAt < 100) { for (const c of next) if (framePaths.has(c.path) && sentCube.has(c.path)) c.cube = sentCube.get(c.path); }
+      else if (!frameStale) lastSyncAt = now;
+      else if (frameFresh) diag.unsync++;
+      for (const c of next) sentCube.set(c.path, c.cube); }
     /* 色表在背景烤好時：再換一次色表就好，不整張重畫（下一次正式重畫 begin 會換回原本的） */
     this.lastRecolour = { region, global };
     bakeRepaintFn = () => { const q = this.lastRecolour; if (!q || !this.recolour(q.region, q.global)) this.onReady(); };
