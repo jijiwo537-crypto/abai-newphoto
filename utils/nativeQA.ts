@@ -2043,6 +2043,25 @@ async function scenarioPro(run: string) {
     { id: 'realVideoCollage', name: '真實影片：創意拼圖（影片當底＋一張照片）存影片', run: needAssets(VIDEO_RE, '影片', realMedia(TOOL_ENTRY.collage, async () => [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 1)], true)) },
     { id: 'realVideoLayout', name: '真實影片：跨頁拼圖（影片＋照片）存檔', run: needAssets(VIDEO_RE, '影片', realMedia(TOOL_ENTRY.layout, async () => [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 2)], true)) },
     { id: 'tuneEditCollage', name: '流暢度：編輯裡的拼圖，單張照片拖調節', run: photoTune(pickInto('collage')) },
+    /* 12/10 使用者回報：拼圖導入照片的第一秒預覽畫面閃一下。畫面一出現就開始逐格錄影 2.5 秒 */
+    { id: 'collageImportFlash', name: '拼圖導入照片：第一秒畫面不閃（逐格錄影）', run: async (): Promise<StepOut> => {
+      const f = await photos(5); (window as any).__abaiQAFiles = () => f;
+      const lines: string[] = []; let ok = true;
+      try {
+        pickInto('collage')(f);
+        let st: HTMLElement | null = null; const t0 = performance.now();
+        while (!st && performance.now() - t0 < 20000) { st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) await new Promise(res => requestAnimationFrame(res)); }
+        if (!st) return { ok: false, detail: '找不到畫面' };
+        (window as any).__abaiFilmLog = []; const on = await filmStart(st);
+        await sleep(2500);
+        const film = on ? await filmStop() : null;
+        if (on && !filmJudge('導入照片第一秒', 'pan', film, lines)) ok = false;
+        if (!on) lines.push('（沒有錄影）');
+        const ev = (((window as any).__abaiFilmLog || []) as { t: number; ev: string }[]).map(e => `${e.ev}@${Math.round(e.t - t0)}`).slice(0, 30).join(' ');
+        lines.push(`（時間軸：${ev}）`); (window as any).__abaiFilmLog = null;
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
+      return { ok, detail: lines.join('；') };
+    } },
     /* 12/10 使用者回報：單張照片套第一個濾鏡後點別的濾鏡沒反應、強度滑桿調不動、拉到 0 時全部照片的濾鏡一起消失 */
     { id: 'collageOwnFilter', name: '拼圖單張濾鏡：換濾鏡、調強度、強度 0 只影響這張', run: async (): Promise<StepOut> => {
       const f = await photos(5); (window as any).__abaiQAFiles = () => f;
@@ -2055,7 +2074,7 @@ async function scenarioPro(run: string) {
         await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3); await sleep(1200);
         const g = window as any;
         const sig = async (label: string, run: () => Promise<void>) => { g.__abaiFilmLog = []; await run(); await sleep(1500);
-          const log = (g.__abaiFilmLog || []) as { sig: string }[]; g.__abaiFilmLog = null;
+          const log = ((g.__abaiFilmLog || []) as { sig: string; ev: string }[]).filter(e => /^(mv|st)/.test(e.ev)); g.__abaiFilmLog = null;
           return { label, last: log.length ? log[log.length - 1].sig : '(沒送原生)', n: log.length }; };
         const tapText = async (t: string) => { const b = buttons().find(x => (x.textContent || '').trim() === t); if (b) click(b); else lines.push(`（找不到「${t}」）`); };
         const setSl = async (v: number) => { const sl = visibleSliders()[0]; if (!sl) { lines.push('（找不到強度滑桿）'); return; }
