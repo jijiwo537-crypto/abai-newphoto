@@ -4927,7 +4927,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const applyView = useCallback((k: number, tx: number, ty: number) => {
     if (motionLockRef.current) return;
     const c = stageBox();
-    const kk = Math.max(1, Math.min(maxZoomRef.current, k));
+    const kk = Math.max(1, Math.min(soloViewRef.current ? 6 : maxZoomRef.current, k));
     // 限制平移範圍，免得把圖拖出畫面找不回來
     const mx = Math.max(0, (kk - 1) * c.w * 0.5);
     const my = Math.max(0, (kk - 1) * c.h * 0.5);
@@ -4941,6 +4941,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
      而且畫布總量永遠壓在預算內（分頁不會被系統回收）。
      這一行由 renderCanvas 算完之後寫進來（那時才知道畫布佔多少 CSS 寬）。 */
   const maxZoomRef = useRef(6);
+  /* 12/10 使用者回報「無法縮放到想要的大小」：上限是照網頁畫布的記憶體預算算的。
+     原生單一畫面模式照片由原生用原圖直接畫到螢幕解析度，網頁畫布只剩透明的介面，不受那個預算限制 → 放大上限給到 6 倍 */
+  const soloViewRef = useRef(false);
   /** 這張拼圖在預算內能畫到的最大畫布倍率 */
   const maxPreviewScale = useCallback(() => {
     if (!imageState) return 1;
@@ -5349,7 +5352,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const pin = viewPinchRef.current;
       const c = stageBox();
       const dist = Math.max(1, Math.hypot(pts[0].clientX - pts[1].clientX, pts[0].clientY - pts[1].clientY));
-      const k = Math.max(1, Math.min(maxZoomRef.current, pin.k0 * (dist / pin.d0)));
+      const k = Math.max(1, Math.min(soloViewRef.current ? 6 : maxZoomRef.current, pin.k0 * (dist / pin.d0)));
       const mx = (pts[0].clientX + pts[1].clientX) / 2 - c.x;
       const my = (pts[0].clientY + pts[1].clientY) / 2 - c.y;
       applyView(k, mx - pin.cx * k, my - pin.cy * k);
@@ -6852,6 +6855,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       /* 12/9 單一畫面模式：只有照片＋底色的拼圖（編輯裡的拼圖、沒有文字／貼圖／圖形／遮罩／圖案、沒有整體特效）
          整張由原生畫，網頁那層只剩介面。其他情況照舊（之後逐步搬） */
       const soloOk = layerOk && simpleOk && !objectsRef.current.length && !layerSpatial && targetCanvas === canvasRef.current && (() => { try { return localStorage.getItem('abaiCollageSolo') !== '0'; } catch { return true; } })();
+      if (targetCanvas === canvasRef.current) soloViewRef.current = soloOk;
       layer?.begin(targetCanvas, layerOk, layerOk ? (split ? split.colour : gfx) : null, layerSpatial, soloOk);
       /* 原生層剛收掉、改回網頁畫：網頁那邊的照片可能還是小張，補清楚（見 ensureTiers 原生層那條） */
       if (wasLayer && !layerOk && targetCanvas === canvasRef.current) window.setTimeout(() => { if (!leavingRef.current) void ensureTiersRef.current(previewScaleRef.current / SUPERSAMPLE, false); }, 0);

@@ -2102,6 +2102,10 @@ async function scenarioPro(run: string) {
           const jump = Math.max(hi - before, before - lo) / Math.max(before, 0.01);
           lines.push(`${jump > 0.02 ? '✗' : '✓'} 放手不彈：放手前 ${before.toFixed(3)} → 放手後 ${after.toFixed(3)}（期間 ${lo.toFixed(3)}～${hi.toFixed(3)}）`);
           if (jump > 0.02) ok = false; }
+        /* 12/10 使用者回報「無法縮放到想要的大小」：原生模式要能放大到 4 倍以上 */
+        { await pinch(20, 150); await sleep(800); const kk = +((window as any).__abaiViewT?.()?.k ?? 0);
+          lines.push(`${kk >= 4 ? '✓' : '✗'} 能放大到想要的大小：用力放大後 ${kk.toFixed(2)} 倍（要 ≥4）`); if (kk < 4) ok = false;
+          await pinch(150, 10); await sleep(800); }
         const vk = (window as any).__abaiViewK ?? null;
         lines.push(`（縮放後畫面倍率：CSS ${k().toFixed(2)}${vk !== null ? `、拼圖 ${(+vk).toFixed(2)}` : ''}）`);
         const dg = (window as any).__abaiLayerState; if (dg) lines.push(`（原生：單一畫面 ${dg.solo} 次、網頁自己畫 ${dg.cubeNull} 格、新照片等原生 ${dg.waitNew} 次）`);
