@@ -4948,7 +4948,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     viewFrameRef.current = 0;
     const next = pendingViewRef.current;
     pendingViewRef.current = null;
-    if (commit)     if (next && !commit && liveViewPaintRef.current) liveViewPaintRef.current(next);
+    if (next && !commit && liveViewPaintRef.current) liveViewPaintRef.current(next);
     else if (next || commit) setViewT(next || viewTRef.current);
   }, []);
   useEffect(() => () => { if (viewFrameRef.current) cancelAnimationFrame(viewFrameRef.current); }, []);
@@ -4961,7 +4961,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const mx = Math.max(0, (kk - 1) * c.w * 0.5);
     const my = Math.max(0, (kk - 1) * c.h * 0.5);
     const next = { k: kk, tx: Math.max(-mx, Math.min(mx, tx)), ty: Math.max(-my, Math.min(my, ty)) };
-    if (kk !== k)     pendingViewRef.current = next;
+    pendingViewRef.current = next;
     viewTRef.current = next;
     if (!viewFrameRef.current) viewFrameRef.current = requestAnimationFrame(() => flushView());
   }, [flushView]);
