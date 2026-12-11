@@ -485,6 +485,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     static var composes = 0, composeSkips = 0
     /// 12/8 金字塔：每格用了現成那一階幾次、退回每格 Lanczos 幾次、背景做了幾階
     static var levelHits = 0, levelMiss = 0, levelMade = 0
+    /// 12/12：倍率正在變的格子還是對整張原圖做 Lanczos 的次數（應該是 0）
+    static var zoomLanczos = 0
     static var drawableWait: [Double] = []
     /// 每次畫的 CPU 拆解：[金字塔選階／做階, Core Image 排程]（其餘是組合畫面的程式）
     static var cpuParts: [[Double]] = []
@@ -606,6 +608,10 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             let level = smax < 0.75 ? 1 : 0
             var lv: CIImage? = nil
             let lt0 = CACurrentMediaTime()
+            /* 12/12 捏合卡頓（實機一格 60～80ms）：倍率在 0.71～0.75 之間、或放大時該做的那一階是 0 時，金字塔不提供，
+               以前每格都對整張原圖做 Lanczos（CPU 排程＋GPU 都重）。倍率正在變的那幾格改用線性縮（不到 1.41 倍、手在動看不出來），
+               停下來那一格照舊高品質 */
+            let zooming = lastScale[c.path].map { abs($0 - smax) > smax * 0.001 } ?? false
             let picked = level > 0 ? pickLevel(c.path, d, smax, buffer) : nil
             levelMs += (CACurrentMediaTime() - lt0) * 1000
             if level > 0, var li = picked {
@@ -622,7 +628,9 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                     .transformed(by: CGAffineTransform(scaleX: c.place.width * k / le.width, y: c.place.height * k / le.height))
                     .transformed(by: CGAffineTransform(translationX: px, y: py))
             } else {
-                img = (min(sx, sy) < 0.75
+                let lanczos = min(sx, sy) < 0.75 && !(zooming && min(sx, sy) >= 0.5)
+                if lanczos && zooming { Self.timingLock.lock(); Self.zoomLanczos += 1; Self.timingLock.unlock() }
+                img = (lanczos
                     ? base.clampedToExtent().applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: sy, kCIInputAspectRatioKey: sx / sy])
                         .cropped(to: CGRect(x: 0, y: 0, width: e.width * sx, height: e.height * sy))   // 12/8 縫隙：邊緣不再半透明
                     : base.clampedToExtent().samplingLinear().transformed(by: CGAffineTransform(scaleX: sx, y: sy)))
@@ -787,6 +795,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         ABAICollageLayerView.timingLock.lock(); let t = ABAICollageLayerView.timing; ABAICollageLayerView.timing = ([], [])
         let cs = ABAICollageLayerView.composes, sk = ABAICollageLayerView.composeSkips; ABAICollageLayerView.composes = 0; ABAICollageLayerView.composeSkips = 0
         let lh = ABAICollageLayerView.levelHits, lm = ABAICollageLayerView.levelMiss, lmade = ABAICollageLayerView.levelMade
+        let zl = ABAICollageLayerView.zoomLanczos; ABAICollageLayerView.zoomLanczos = 0
         ABAICollageLayerView.levelHits = 0; ABAICollageLayerView.levelMiss = 0; ABAICollageLayerView.levelMade = 0
         let dw = ABAICollageLayerView.drawableWait; ABAICollageLayerView.drawableWait = []
         let parts = ABAICollageLayerView.cpuParts; ABAICollageLayerView.cpuParts = []
@@ -794,7 +803,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         /* App 主執行緒每格間隔（專業測試第一次問時才開始量）：看掉格是不是原生主執行緒被卡住 */
         let gaps = MainGapProbe.shared.take()
         let flip: String = ABAICollageLayerView.flipProbe.map { $0.map { $0 ? "顛倒（已翻回）" : "沒顛倒" } ?? "看不出來（不用金字塔）" } ?? "還沒測"
-        call.resolve(["cpuLevel": parts.map { $0[0] }, "cpuTask": parts.map { $0[1] }, "drawableWait": dw, "mainGaps": gaps, "cpu": t.cpu, "gpu": t.gpu, "composes": cs, "skips": sk, "levelHits": lh, "levelMiss": lm, "levelMade": lmade, "levelFlip": flip, "opaqueFlips": NativePreviewPlugin.opaqueFlips])
+        call.resolve(["cpuLevel": parts.map { $0[0] }, "cpuTask": parts.map { $0[1] }, "drawableWait": dw, "mainGaps": gaps, "cpu": t.cpu, "gpu": t.gpu, "composes": cs, "skips": sk, "levelHits": lh, "levelMiss": lm, "levelMade": lmade, "zoomLanczos": zl, "levelFlip": flip, "opaqueFlips": NativePreviewPlugin.opaqueFlips])
     }
     @objc func available(_ call: CAPPluginCall) { call.resolve(["available": MTLCreateSystemDefaultDevice() != nil]) }
 

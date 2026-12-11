@@ -1459,6 +1459,9 @@ async function scenarioPro(run: string) {
             /* 12/8 晚：Core Image 送出改到背景佇列，App 主執行緒不該再被原生卡住（之前實機一格卡 146ms） */
             if (mg.length && NAT_MODE === '1') { const okMain = Math.max(...mg) <= 50; if (!okMain) allOk = false;
               lines.push(`${okMain ? '✓' : '✗'} 原生不卡 App 主執行緒：捏合中最慢一格 ${mx(mg)}ms（要 ≤50）`); }
+            /* 12/12：捏合中倍率在變的格子不能再對整張原圖做 Lanczos（實機一格卡 60～80ms 的來源） */
+            if (t?.zoomLanczos != null && NAT_MODE === '1') { const okL = t.zoomLanczos === 0; if (!okL) allOk = false;
+              lines.push(`${okL ? '✓' : '✗'} 捏合中原生不整張重縮：${t.zoomLanczos} 次（要 0）`); }
             if (t?.cpuTask?.length) natLine += `；原生 CPU 拆解 金字塔 中位 ${md(t.cpuLevel)}／最慢 ${mx(t.cpuLevel)}ms、Core Image 排程 中位 ${md(t.cpuTask)}／最慢 ${mx(t.cpuTask)}ms`;
             if (t?.cpu.length) natLine += `；原生畫 ${t.cpu.length} 次 CPU 中位 ${md(t.cpu)}／最慢 ${mx(t.cpu)}ms、GPU 中位 ${md(t.gpu)}／最慢 ${mx(t.gpu)}ms${t.levelHits != null ? `；金字塔 用現成 ${t.levelHits}、退回 Lanczos ${t.levelMiss}、新做 ${t.levelMade} 階（方向 ${t.levelFlip ?? '-'}）` : ''}`; } catch { /* 舊版沒有 */ }
           /* 12/8 重新設計：原生照片層開著時捏合只動鏡頭（網頁 CSS 縮放、不重畫），16 格裡網頁正式重畫應該只剩幾次（換倍率基準時） */
