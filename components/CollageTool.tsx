@@ -7804,6 +7804,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     pinchCamRef.current=null;
     if(motionFrameRef.current?.style.transform){motionFrameRef.current.style.transform='';motionFrameRef.current.style.transformOrigin='top left';}
     if(!imageState || !baseCss || motionLockRef.current || !canvasRef.current) return;
+    /* 12/11 使用者偵錯紀錄：1 倍時還往內捏，捏合中直接改過外框尺寸（停在 1.23 倍）；放手倍率仍是 1，React 認為尺寸沒變不會寫回 →
+       外框留在 1.23 倍，照片突然變大。正式重畫時直接把外框尺寸、位移寫成現在的倍率 */
+    {const fr=motionFrameRef.current;if(fr&&!motionUiOn){fr.style.width=`${baseCss.w*viewT.k}px`;fr.style.height=`${baseCss.h*viewT.k}px`;
+      const par=fr.parentElement;if(par)par.style.transform=`translate(${viewT.tx}px, ${viewT.ty}px)`;}}
     const cs=collageSizeOf(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio);
     const scale=fitScale(baseCss.w,cs.w,viewT.k);
     previewScaleRef.current=scale;

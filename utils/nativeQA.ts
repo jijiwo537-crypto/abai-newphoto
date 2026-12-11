@@ -2192,6 +2192,8 @@ async function scenarioPro(run: string) {
         await pinchCase('放到上限', 20, 170);
         await pinchCase('縮小一點', 120, 80);
         await pinchCase('縮到 1 倍以下', 150, 10);
+        /* 12/11 使用者偵錯紀錄：放大一點（1.2 倍）再一路捏到 1 倍以下才放手 → 放手照片突然變大 */
+        await pinchCase('放大一點', 50, 62); await pinchCase('從 1.2 倍捏到 1 倍以下再放', 62, 20);
         /* 12/11 使用者：沒選圖、雙指一起放開（多半縮小）時大小突然變。模擬放手事件被別層攔下（畫布收不到），
            另一根手指抬起前還動了一下：倍率不能跟著跳 */
         { await pinchCase('先放大', 30, 90);
