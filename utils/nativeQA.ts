@@ -3190,11 +3190,15 @@ async function scenarioPro(run: string) {
       await sleep(500);
     } })();
     const t0 = Date.now();
+    (window as any).__abaiResClip = null;
     let r: StepOut;
     /* 12/8 使用者回報：連點濾鏡時 App 頂部變白、一直閃。每一項都監看畫面頂部那一條（狀態列＋頂欄），變白就不算過 */
     const ww = await nativePlugin<{ whiteWatch(o: { on: boolean; h?: number }): Promise<{ samples: number; white: number; firstAt: number; maxLuma: number; transparentWhite: number }> }>('ABAIQA').catch(() => null);
     try { await ww?.whiteWatch({ on: true, h: 60 }); } catch { /* 舊版沒有這個功能 */ }
     try { r = await step.run(); } catch (e: any) { r = { ok: false, detail: `失敗：${String(e?.message ?? e)}` }; }
+    /* 12/12：原尺寸重建的殘差截斷量測（只記錄，先不判定；有數據再決定要不要改成更高精度） */
+    { const rc = (window as any).__abaiResClip; (window as any).__abaiResClip = null;
+      if (rc) r = { ...r, detail: `${r.detail}；（原尺寸重建：殘差截斷 ${rc.clip}/${rc.n}（${(rc.clip / Math.max(1, rc.n) * 1e6).toFixed(1)} ppm）、超過 8 階 ${rc.big}、最多差 ${rc.max} 階）` }; }
     /* 12/11：拼圖類測試自己沒回主頁（拼圖畫面還開著，照片當然還在）→ 記憶體檢查前統一回主頁 */
     if (document.querySelector('[data-creative-stage]')) { try { await backHome(); await sleep(1500); } catch { /* 回不去照樣檢查 */ } }
     try {

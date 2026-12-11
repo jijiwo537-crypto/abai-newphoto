@@ -62,6 +62,8 @@ export function buildTransfer(P: Uint8ClampedArray, D: Uint8ClampedArray, pw: nu
   let scratch: Float32Array[] | null = null;
   const ab = new Map<number, { a: Float32Array[]; b: Float32Array[] }>();
   const resB = new Map<number, Int8Array>();
+  /* 12/12 量測（專業測試讀）：殘差超出 ±127 被截掉的次數、截掉最多幾階、截掉超過 8 階的次數、總樣本數 */
+  const rs = ((globalThis as any).__abaiResClip = { clip: 0, big: 0, max: 0, n: pw * ph * 3 });
   const abBand = (k: number) => {
     let e = ab.get(k); if (e) return e;
     if (!scratch) scratch = Array.from({ length: 9 }, () => new Float32Array(cap));
@@ -109,7 +111,9 @@ export function buildTransfer(P: Uint8ClampedArray, D: Uint8ClampedArray, pw: nu
         const o = (y * pw + x) * 4;
         for (let c = 0; c < 3; c++) {
           const av = Aa[c][xa] * w00 + Aa[c][xb] * w10 + Ab[c][xa] * w01 + Ab[c][xb] * w11, bv = Ba[c][xa] * w00 + Ba[c][xb] * w10 + Bb[c][xa] * w01 + Bb[c][xb] * w11;
-          e[((y - y0) * pw + x) * 3 + c] = clampI(Math.round(P[o + c] - (av * D[o + c] + bv)), -127, 127);
+          const rv = Math.round(P[o + c] - (av * D[o + c] + bv));
+          if (rv > 127 || rv < -127) { rs.clip++; const a2 = Math.abs(rv) - 127; if (a2 > rs.max) rs.max = a2; if (a2 > 8) rs.big++; }
+          e[((y - y0) * pw + x) * 3 + c] = clampI(rv, -127, 127);
         }
       }
     }
