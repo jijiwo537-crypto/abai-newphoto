@@ -1079,6 +1079,20 @@ function revokeOwnedLater(alive: { current: boolean }, owned: Set<string>) {
   }, 15000);
 }
 
+const FxDebugButton: React.FC = () => {
+  const [msg, setMsg] = useState('複製調整紀錄'); const [text, setText] = useState<string | null>(null);
+  const copy = async () => {
+    const a = ((globalThis as any).__abaiFxDbg || []) as string[];
+    const t = 'ABAI調整紀錄\n' + a.join('\n');
+    try { await navigator.clipboard.writeText(t); setMsg(`已複製 ${a.length} 筆`); } catch { setText(t); setMsg('請手動複製'); }
+    window.setTimeout(() => setMsg('複製調整紀錄'), 2500);
+  };
+  return <>
+    <button onPointerDown={e => e.stopPropagation()} onClick={copy} style={{ position: 'absolute', left: 8, top: 8, zIndex: 50, fontSize: 11, padding: '4px 8px', borderRadius: 6, background: '#c33', color: '#fff' }}>{msg}</button>
+    <button onPointerDown={e => e.stopPropagation()} onClick={() => { (globalThis as any).__abaiFxDbg = []; setMsg('已清空'); window.setTimeout(() => setMsg('複製調整紀錄'), 1500); }} style={{ position: 'absolute', left: 120, top: 8, zIndex: 50, fontSize: 11, padding: '4px 8px', borderRadius: 6, background: '#555', color: '#fff' }}>清空</button>
+    {text !== null && <textarea readOnly value={text} onPointerDown={e => e.stopPropagation()} onBlur={() => setText(null)} style={{ position: 'absolute', left: 8, top: 40, right: 8, height: 200, zIndex: 50, fontSize: 9, background: '#111', color: '#eee', userSelect: 'text', WebkitUserSelect: 'text' }}/>}
+  </>;
+};
 export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit, initialFile, initialExtras, onImportNew, initialState, histKey, lutList = [], sandbox = false, patternSizes = null, initialPattern = 'star', onPatternSizeTuned, onMotionChange, tunerMotion = null, simple = false }) => {
   const saveToolDraft: typeof saveToolDraftImpl = (...args) => sandbox ? Promise.resolve() as any : saveToolDraftImpl(...args);
   useKeyboardRecovery();
@@ -4869,6 +4883,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const viewTRef = useRef(viewT);
   const committedViewRef = useRef(viewT);
   if (committedViewRef.current !== viewT) { viewTRef.current = viewT; committedViewRef.current = viewT; }
+  /* 12/11 臨時偵錯：給 nativeCollageLayer 記錄選中哪張、各張設定（查完拿掉） */
+  (globalThis as any).__abaiSelState = () => { const r = photoRegionRef.current, f = (x: any) => !x ? '-' : `${x.lut ?? ''}${x.lut ? '@' + (x.lutAmount ?? 100) : ''}${x.exposure ? '/曝' + x.exposure : ''}${Object.keys(x).filter(k => x[k] && !['lut', 'lutAmount', 'exposure'].includes(k)).map(k => '/' + k).join('')}` || '-';
+    return { sel: selectedRegionPhotoRef.current, all: regionAllRef.current, fx: (r?.photos || []).map((p: any) => f(p.fx)), g: f(r?.globalFx) }; };
   (globalThis as any).__abaiViewT = () => ({ ...viewTRef.current, solo: soloViewRef.current, cap: maxZoomRef.current });   /* 測試用：讀目前畫面縮放倍率 */
   (globalThis as any).__abaiRegionFx = () => photoRegionRef.current?.photos.map(p => JSON.stringify(p.fx ?? null));   /* 測試用：每張照片目前的調整 */
   const viewPinchRef = useRef<{ d0: number; k0: number; cx: number; cy: number } | null>(null);
@@ -9652,6 +9669,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           /* 簡易拼圖：點照片外面的空白＝放掉選中的照片，回到「全部照片」 */
           if (simple && e.target === e.currentTarget && selectedRegionPhotoRef.current !== null) { selectedRegionPhotoRef.current = null; (setRegionAll(false),setSelectedRegionPhoto(null)); regionPaintRef.current(); } }}
       >
+        {/* 12/11 臨時偵錯按鈕（查完拿掉） */}
+        {imageState && <FxDebugButton/>}
         {imageState && (
           <div
             ref={stageRef}

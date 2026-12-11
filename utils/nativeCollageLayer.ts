@@ -573,6 +573,11 @@ export class NativeCollageLayer {
     else if (!frameStale) lastSyncAt = now;
     else if (moved.length) diag.unsync++;   // 等太久照常換：同一格新舊不同步
     for (const c of s.cells) sentCube.set(c.path, c.cube);
+    /* 12/11 臨時偵錯（使用者重現「強度超過 0 就像 100」「選中單張卻調到整張」）：每次送原生記下選中哪張、各張照片設定、各格色表。查完拿掉 */
+    { const g = globalThis as any, sh = (k?: string) => { if (!k) return '-'; const m = /"lut":"(\w+)".*?"lutAmount":(\d+)/.exec(k); const ex = /"exposure":(-?\d+)/.exec(k); return (m ? `${m[1]}@${m[2]}` : 'adj') + (ex ? `/曝${ex[1]}` : ''); };
+      const st = g.__abaiSelState?.() ?? {};
+      const line = `選${st.sel ?? '?'} 全${st.all ? 1 : 0} 照片[${(st.fx || []).join(' ')}] 整體${st.g || '-'} → 格[${s.cells.map(c => sh(c.cube) + (c.gcube ? '+G' + sh(c.gcube) : '')).join(' ')}]${frameStale ? ' 沿用舊' : ''}`;
+      if (line !== g.__abaiFxDbgLast) { g.__abaiFxDbgLast = line; const a: string[] = (g.__abaiFxDbg ||= []); a.push(`${Math.round(now)} ${line}`); if (a.length > 300) a.splice(0, a.length - 300); } }
     this.send(canvas, s.cells);
     (((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).layerSend ||= []).push(performance.now() - t0);
   }
