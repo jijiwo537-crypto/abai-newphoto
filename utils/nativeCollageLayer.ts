@@ -637,7 +637,7 @@ export class NativeCollageLayer {
     vl = Math.max(vl, 0); vt = Math.max(vt, 0); vr = Math.min(vr, window.innerWidth); vb = Math.min(vb, window.innerHeight);
     const view = vr > vl && vb > vt ? { l: vl, t: vt, r: vr, b: vb } : { l: 0, t: 0, r: 0, b: 0 };
     (globalThis as any).__abaiLayerView = view;   // 測試用：原生可畫範圍
-    if (cells.length) { const g = globalThis as any; g.__abaiLayerBox = { l: Math.min(...cells.map(c => c.l)), t: Math.min(...cells.map(c => c.t)), r: Math.max(...cells.map(c => c.r)), b: Math.max(...cells.map(c => c.b)), at: performance.now() }; (g.__abaiLayerBoxLog as unknown[] | undefined)?.push(g.__abaiLayerBox); }   // 測試用：照片在螢幕上的範圍
+    if (cells.length) { const g = globalThis as any; g.__abaiLayerBox = { l: Math.min(...cells.map(c => c.l)), t: Math.min(...cells.map(c => c.t)), r: Math.max(...cells.map(c => c.r)), b: Math.max(...cells.map(c => c.b)), at: performance.now() }; (g.__abaiLayerBoxLog as unknown[] | undefined)?.push(g.__abaiLayerBox); const b = g.__abaiLayerBox; (g.__abaiPinchDbg ||= []).push({ t: Math.round(b.at), ev: '原生位置', box: [b.l, b.t, b.r, b.b].map((v: number) => Math.round(v)).join(','), mv: moving }); }   // 測試用：照片在螢幕上的範圍
     const api = this.api, generation = ++this.gen; diag.sent++; diag.gen = generation;
     /* 原生這一版畫的位置（螢幕座標，跟 takePhotoCell 同一個算法）：捏合只動鏡頭時也會更新，放手正式重畫就不會被當成新位置 */
     this.genPaths.set(generation, [...new Set([...canvasCells.map(c => c.path), ...cells.map(c => geomKey(c.path, 1, [c.l, c.t, c.r, c.b, c.ix, c.iy, c.iw, c.ih]))])]);
