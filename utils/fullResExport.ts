@@ -54,7 +54,10 @@ const BAND = 64;
 /** P＝成品（縮小尺寸算出來的），D＝同尺寸的原圖；兩者都是 RGBA。只記下來，真正的計算在用到時才做 */
 export function buildTransfer(P: Uint8ClampedArray, D: Uint8ClampedArray, pw: number, ph: number): Transfer {
   const gw = Math.max(1, Math.ceil(pw / 2)), gh = Math.max(1, Math.ceil(ph / 2));
-  const r = 2, eps = 16;   // 5×5 鄰域；eps 讓平坦的地方不會亂學出很大的增益
+  /* 12/12 用真實 iPhone 照片量（工作尺寸 0.577 倍→原尺寸）：eps 16 在沒套效果時細節只留 95.6%、最大差 27 階；
+     eps 1 留 99.1%、最大差 9；套柔焦／強對比＋銳化時對「原尺寸直接算」的 PSNR 也都比較高（49.5→51.4、30.5→31.2dB），
+     沒有一種變差；增益本來就夾在 0～4，不會亂放大 */
+  const r = 2, eps = 1;   // 5×5 鄰域
   /* 分段算（每段 BAND 列格子，上下各多算 HALO 列）：兩次 5×5 平均，每一格最遠用到上下 4 列，
      多算 4 列就跟整張一起算是同一個結果（只差浮點累加的進位，成品偶爾 ±1）。 */
   const HALO = 2 * r;

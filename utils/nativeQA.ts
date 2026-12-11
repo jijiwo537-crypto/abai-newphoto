@@ -2065,6 +2065,23 @@ async function scenarioPro(run: string) {
       /* 顏色差只記錄：這張測試圖的工作尺寸不是原圖縮小來的，重建本來就不會還原（真實照片的細節保留另外量） */
       return { ok: badA === 0, detail: `${badA === 0 ? '✓' : '✗'} 透明度跟原圖不同的像素 ${badA} 個（要 0）；（沒套效果時顏色最大差 ${maxD}，只記錄）` };
     } },
+    /* 12/12：原尺寸重建要保留細節（eps 16→1）。仿照片的紋理（漸層＋細雜訊＋銳利邊），工作尺寸＝原圖面積平均縮到 0.577 倍、沒套效果 */
+    { id: 'fullResDetail', name: '大圖存檔：原尺寸重建保留細節（沒套效果時要跟原圖幾乎一樣）', run: async (): Promise<StepOut> => {
+      const { buildTransfer, applyStrip } = await import('./fullResExport');
+      const W = 600, H = 600, k = 0.577, pw = Math.round(W * k), ph = Math.round(H * k);
+      const O = new Uint8ClampedArray(W * H * 4);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const o = (y * W + x) * 4, n = 18 * Math.sin(x / 2.3) * Math.cos(y / 3.1);   // 週期約 15～20 像素的紋理（真實照片細節的尺度）
+        O[o] = 60 + x / 5 + n; O[o + 1] = (x > 280 && x < 320 ? 200 : 80) + n / 2; O[o + 2] = 40 + y / 4 + n; O[o + 3] = 255; }
+      const D = new Uint8ClampedArray(pw * ph * 4);
+      for (let y = 0; y < ph; y++) for (let x = 0; x < pw; x++) { const x0 = x / k, x1 = (x + 1) / k, y0 = y / k, y1 = (y + 1) / k;
+        for (let c = 0; c < 4; c++) { let s = 0, n = 0; for (let yy = Math.floor(y0); yy < Math.ceil(y1); yy++) for (let xx = Math.floor(x0); xx < Math.ceil(x1); xx++) { s += O[(Math.min(H - 1, yy) * W + Math.min(W - 1, xx)) * 4 + c]; n++; } D[(y * pw + x) * 4 + c] = s / n; } }
+      const hp = (A: Uint8ClampedArray) => { let e = 0; for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const o = (y * W + x) * 4 + 1; const l = 4 * A[o] - A[o - 4] - A[o + 4] - A[o - W * 4] - A[o + W * 4]; e += l * l; } return e; };
+      const out = O.slice(); applyStrip(buildTransfer(D.slice(), D, pw, ph), out, W, H, 0, H);
+      let se = 0; for (let i = 0; i < W * H; i++) for (let c = 0; c < 3; c++) { const d = out[i * 4 + c] - O[i * 4 + c]; se += d * d; }
+      const psnr = 10 * Math.log10(65025 / Math.max(1e-9, se / (W * H * 3))), keep = Math.sqrt(hp(out) / hp(O)) * 100;
+      const ok = keep >= 98.5 && psnr >= 60;   // 舊參數 95.5%／53dB、新參數 99.6%／70dB
+      return { ok, detail: `${keep >= 98.5 ? '✓' : '✗'} 細節保留 ${keep.toFixed(1)}%（要 ≥98.5）；${psnr >= 60 ? '✓' : '✗'} 跟原圖 PSNR ${psnr.toFixed(1)}dB（要 ≥60）` };
+    } },
     { id: 'collageImportFlash', name: '拼圖導入照片：第一秒畫面不閃（逐格錄影）', run: async (): Promise<StepOut> => {
       const f = await photos(5); (window as any).__abaiQAFiles = () => f;
       const lines: string[] = []; let ok = true;
