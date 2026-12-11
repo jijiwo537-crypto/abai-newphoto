@@ -1842,7 +1842,8 @@ async function scenarioPro(run: string) {
     (window as any).__abaiForceNativeOptic = true;
     try {
       /* 12/8 深夜：加柔光、光暈（原生分塊存檔新收的兩種；比對通過才會預設打開） */
-      for (const [name, noise] of [['朦朧', false], ['漏光', false], ['噪點', true], ['柔光(?!ll)', false], ['光暈', false]] as const) {
+      /* 12/11：原生分條存檔不再只收四種特殊特效 → 加掃描切片、螢幕、亮角、珍珠光澤（都能分條），一樣跟網頁成品比 */
+      for (const [name, noise] of [['朦朧', false], ['漏光', false], ['噪點', true], ['柔光(?!ll)', false], ['光暈', false], ['^掃描切片$', true], ['^螢幕$', false], ['^亮角$', false], ['^珍珠光澤$', false]] as const) {
         const f = await photos(1); (window as any).__abaiQAFiles = () => f;
         click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '工具入口')); await settle(); await sleep(800);
         const et = document.querySelector('button[data-edit-tab="effects"]') as HTMLElement | null; if (!et) throw new Error('找不到特效分頁'); click(et); await sleep(1200);
@@ -1855,7 +1856,7 @@ async function scenarioPro(run: string) {
         const mean = s / A.length, ga = grain(a.r.d, a.r.W, a.r.H), gw = grain(w.r.d, w.r.W, w.r.H), ratio = ga / Math.max(.01, gw);
         const good = a.native && mean <= 2.5 && (!noise || (ratio > .8 && ratio < 1.25));
         if (!good) ok = false;
-        parts.push(`${good ? '✓' : '✗'} ${name.replace('(?!ll)', '')}：${a.native ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒、網頁 ${w.sec.toFixed(1)} 秒；${noise ? '縮小 8 倍後' : ''}平均差 ${mean.toFixed(2)}、最大 ${m.toFixed(0)}${noise ? `；顆粒強度 原生 ${ga.toFixed(1)}／網頁 ${gw.toFixed(1)}` : ''}`);
+        parts.push(`${good ? '✓' : '✗'} ${name.replace('(?!ll)', '').replace(/[\^$]/g, '')}：${a.native ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒、網頁 ${w.sec.toFixed(1)} 秒；${noise ? '縮小 8 倍後' : ''}平均差 ${mean.toFixed(2)}、最大 ${m.toFixed(0)}${noise ? `；顆粒強度 原生 ${ga.toFixed(1)}／網頁 ${gw.toFixed(1)}` : ''}`);
         await backHome(); await sleep(800);
       }
       return { ok, detail: parts.join('；') };
@@ -1865,7 +1866,7 @@ async function scenarioPro(run: string) {
 
   /* ── 測試清單：每個功能、每種情況 ── */
   const steps: { id: string; name: string; run: () => Promise<StepOut> }[] = [
-    { id: 'editOpticNative', name: '修圖：朦朧／漏光／噪點／柔光／光暈原生存檔，和網頁成品比對', run: opticNative },
+    { id: 'editOpticNative', name: '修圖：朦朧／漏光／噪點／柔光／光暈／切片／螢幕／亮角／珍珠原生存檔，和網頁成品比對', run: opticNative },
     { id: 'edit48', name: '修圖：4800 萬像素＋濾鏡＋特效', run: tool(TOOL_ENTRY.edit, () => photos(1, { w: 8064, h: 6048 }), /修下一張/, 1, filterAndFx) },
     { id: 'batch20', name: '批量修圖：20 張（上限）', run: tool(TOOL_ENTRY.edit, () => photos(20), /修下一張/, 20, async () => { await tapText(/^F5$/); }) },
     { id: 'art', name: '藝術效果：1200 萬像素', run: tool(TOOL_ENTRY.art, () => photos(1), /修下一張/, 1) },

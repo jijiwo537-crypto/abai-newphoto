@@ -477,8 +477,9 @@ final class ABAIPipeline {
         /* 修圖存檔（sRGB 特效）：只收已和網頁比對過的單項 —— 四種特殊特效之一，或（沒有特殊特效時）單一個朦朧／漏光／噪點。
            光學那一項在下面算出 effects 後再檢查 */
         if useSRGBEffects && !activeSpecial.isEmpty {
-            guard activeSpecial.count == 1,
-                  ["fxLowfi", "fxExposureSpill", "fxBlocks", "fxVhs"].contains(activeSpecial[0].id) else {
+            /* 12/11：不再只收四種：ABAIFx 每種特效都跟網頁逐點比對過（nativeParityQA），能不能分條算由 stripPlan 決定
+               （需要整張的特效 stripOverlap 回 nil → 下面 requiresFullScene 退回網頁） */
+            guard activeSpecial.count == 1 else {
                 throw TiledExportError.requiresFullScene
             }
         }

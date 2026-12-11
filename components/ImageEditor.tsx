@@ -8779,7 +8779,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const optic = nativeOpticSave() ? nativeTiledOptic(p) : undefined; if (optic) return optic;
     if (!nativeColorCompatible(p)) return;
     const active = FX_DEFS.filter(d => Number(p[d.id as keyof EditorParams]) > 0);
-    if (active.length !== 1 || !['fxLowfi', 'fxExposureSpill', 'fxBlocks', 'fxVhs'].includes(active[0].id)) return;
+    if (active.length !== 1) return;   // 12/11：每種單一特效都試原生分條（原生不能分條的會回 requiresFullScene，退回網頁存）
     return Object.fromEntries(active.flatMap(d => [
       [d.id, Number(p[d.id as keyof EditorParams])],
       ...d.params.map(param => [param.id, Number(p[param.id as keyof EditorParams] ?? param.def)]),
