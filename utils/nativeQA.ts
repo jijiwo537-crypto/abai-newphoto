@@ -1827,12 +1827,13 @@ async function scenarioPro(run: string) {
     const memSeq: number[] = [];
     const save = async (web: boolean) => {
       (window as any).__abaiForceWebSave = web;
+      (window as any).__forceFullRes = web;   /* 12/12 暫時實驗：網頁那次改走「工作尺寸算＋逐條套回原尺寸」，看是不是 1200 萬像素整張畫布累積 */
       (window as any).__abaiLastSaveRoutes = null; const t0 = performance.now();
       click(await waitFor(() => findButton(/^儲存$/), 20000, '儲存按鈕'));
       const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
       await waitFor(() => findButton(/修下一張/), 300000, '存檔完成'); await sleep(1500);
       const sec = (performance.now() - t0) / 1000, routes = ((window as any).__abaiLastSaveRoutes || []) as string[], native = routes.includes('native-tiled-effects');
-      const r = web ? null : await grab(); /* 12/12 暫時實驗：網頁那次不讀回成品，看連存還會不會被收掉 */ const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(1200); }
+      const r = await grab(); const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(1200); }
       /* 12/12 連存 13 次 12MP 後網頁程序被收掉：每次存完記下 JS 大塊／畫布／GPU（寫進穩定性紀錄，閃退也留得住），看是累積還是某個特效特別吃 */
       void import('./stability').then(m => m.stabilityLog(`存檔後記憶體（${web ? '網頁' : '原生'}）：JS 大塊 ${heapTraceMB()}MB（照片 ${heapImgMB()}MB）、畫布 ${canvasMB()}MB、GPU ${gpuTraceMB()}MB｜變多：${heapGrowthTop() || "無"}`)).catch(() => {});
       memSeq.push(heapTraceMB());
@@ -1858,6 +1859,7 @@ async function scenarioPro(run: string) {
         const b = buttons().find(x => new RegExp(name).test(x.textContent || '') && visible(x)); if (!b) throw new Error(`找不到特效「${name}」`); click(b); await sleep(3500);
         why = ''; const a = await save(false); const whyA = why; const w = await save(true);
         (window as any).__abaiForceWebSave = false;
+        (window as any).__forceFullRes = false;
         if (!a.r || !w.r || a.r.W !== w.r.W || a.r.H !== w.r.H) { ok = false; parts.push(`${name}：讀不到成品或尺寸不同（原生 ${a.r ? `${a.r.W}×${a.r.H}` : '空白'}／網頁 ${w.r ? `${w.r.W}×${w.r.H}` : '空白'}；路線 ${a.route}${whyA ? `；${whyA}` : ''}）`); await backHome(); await sleep(800); continue; }
         const k = noise ? 8 : 1, A = box(a.r.d, a.r.W, a.r.H, k), B = box(w.r.d, w.r.W, w.r.H, k);
         let s = 0, m = 0; for (let i = 0; i < A.length; i++) { const dd = Math.abs(A[i] - B[i]); s += dd; if (dd > m) m = dd; }
