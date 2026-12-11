@@ -3169,6 +3169,8 @@ async function scenarioPro(run: string) {
     const ww = await nativePlugin<{ whiteWatch(o: { on: boolean; h?: number }): Promise<{ samples: number; white: number; firstAt: number; maxLuma: number; transparentWhite: number }> }>('ABAIQA').catch(() => null);
     try { await ww?.whiteWatch({ on: true, h: 60 }); } catch { /* 舊版沒有這個功能 */ }
     try { r = await step.run(); } catch (e: any) { r = { ok: false, detail: `失敗：${String(e?.message ?? e)}` }; }
+    /* 12/11：拼圖類測試自己沒回主頁（拼圖畫面還開著，照片當然還在）→ 記憶體檢查前統一回主頁 */
+    if (document.querySelector('[data-creative-stage]')) { try { await backHome(); await sleep(1500); } catch { /* 回不去照樣檢查 */ } }
     try {
       const w = await ww?.whiteWatch({ on: false });
       if (w && w.white > 0) r = { ...r, ok: false, detail: `${r.detail}；✗ 畫面頂部變白 ${w.white}/${w.samples} 次（第一次在 ${(w.firstAt / 1000).toFixed(1)} 秒，其中網頁透明時 ${w.transparentWhite} 次）` };
