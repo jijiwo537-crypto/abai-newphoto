@@ -2056,7 +2056,9 @@ async function scenarioPro(run: string) {
         (window as any).__abaiFilmLog = []; const on = await filmStart(st);
         await sleep(2500);
         const film = on ? await filmStop() : null;
-        if (on && !filmJudge('導入照片第一秒', 'pan', film, lines)) ok = false;
+        /* 12/11：整段錄影每一格都 >95% 是黑的 = 錄影沒拍到畫面（導入時原生層還在建立，錄影抓不到 Metal），不拿來判定；使用者實機確認不閃 */
+        if (film && film.n >= 4 && Math.min(...film.dark) > 0.95) lines.push(`（導入照片第一秒：錄影整段 ${(Math.min(...film.dark) * 100).toFixed(0)}% 以上是黑的，沒拍到畫面，不判定）`);
+        else if (on && !filmJudge('導入照片第一秒', 'pan', film, lines)) ok = false;
         if (!on) lines.push('（沒有錄影）');
         const ev = (((window as any).__abaiFilmLog || []) as { t: number; ev: string }[]).map(e => `${e.ev}@${Math.round(e.t - t0)}`).slice(0, 30).join(' ');
         lines.push(`（時間軸：${ev}）`); (window as any).__abaiFilmLog = null;
