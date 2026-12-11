@@ -31,7 +31,7 @@ async function waitFor<T>(fn: () => T | null | undefined | false, ms: number, wh
 }
 
 /** 測試程式現在的動作：寫進穩定性心跳，網頁程序被關掉時紀錄看得出停在哪一步 */
-import { gpuTraceMB, gpuTraceTop, heapTraceMB, heapTraceSummary, heapImgMB, heapImgTop, glHeavyTake } from './qaGpuTrace';
+import { gpuTraceMB, gpuTraceTop, heapTraceMB, heapTraceSummary, heapGrowthTop, heapImgMB, heapImgTop, glHeavyTake } from './qaGpuTrace';
 /** 測試規則版本：改到「某項測試怎麼做、怎麼判定」時加一（聰明略過的指紋會跟著變，所有項目重跑一次）。
     只是加量測、改回報文字就不要動它（見 vite.config.ts 的 qaFingerprints） */
 /** 原生開關（12/8 起 App 裡預設打開）：這一輪是原生（'1'）還是網頁畫法對照（'0'）；各項比對完用 natRestore 回到這一輪的設定 */
@@ -1833,7 +1833,7 @@ async function scenarioPro(run: string) {
       const sec = (performance.now() - t0) / 1000, routes = ((window as any).__abaiLastSaveRoutes || []) as string[], native = routes.includes('native-tiled-effects');
       const r = await grab(); const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(1200); }
       /* 12/12 連存 13 次 12MP 後網頁程序被收掉：每次存完記下 JS 大塊／畫布／GPU（寫進穩定性紀錄，閃退也留得住），看是累積還是某個特效特別吃 */
-      void import('./stability').then(m => m.stabilityLog(`存檔後記憶體（${web ? '網頁' : '原生'}）：JS 大塊 ${heapTraceMB()}MB（照片 ${heapImgMB()}MB）、畫布 ${canvasMB()}MB、GPU ${gpuTraceMB()}MB`)).catch(() => {});
+      void import('./stability').then(m => m.stabilityLog(`存檔後記憶體（${web ? '網頁' : '原生'}）：JS 大塊 ${heapTraceMB()}MB（照片 ${heapImgMB()}MB）、畫布 ${canvasMB()}MB、GPU ${gpuTraceMB()}MB｜變多：${heapGrowthTop() || "無"}`)).catch(() => {});
       return { r, sec, native, route: routes.join('+') || '不明' };
     };
     const box = (d: Uint8ClampedArray, W: number, H: number, k: number) => { const w = Math.floor(W / k), h = Math.floor(H / k), o = new Float64Array(w * h * 3);

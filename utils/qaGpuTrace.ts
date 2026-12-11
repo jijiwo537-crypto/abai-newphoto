@@ -234,6 +234,11 @@ export const heapTraceMB = () => installed ? mb(heapSweep().total) : 0;
 /** 現在還留著的解碼照片 MB（回主頁後應該接近 0） */
 export const heapImgMB = () => installed ? mb(heapSweep().t.img) : 0;
 /** 還留著的解碼照片依「開它的程式位置」合計的前幾名 */
+/** 和上次呼叫相比，哪幾個程式位置留著的大塊變多（查「每次存檔多一點、沒放掉」） */
+let growPrev = new Map<string, number>();
+export const heapGrowthTop = (n = 2) => { if (!installed) return ''; const { by } = heapSweep(); const out: [string, number][] = [];
+  for (const [k, b] of by) { const d = b - (growPrev.get(k) || 0); if (d > 1_000_000) out.push([k, d]); }
+  growPrev = new Map(by); return out.sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, d]) => `${k.slice(0, 160)} +${mb(d)}MB`).join('、'); };
 export const heapImgTop = (n = 4) => { if (!installed) return ''; const { by } = heapSweep(); return [...by].filter(([k]) => k.startsWith('img@')).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, b]) => `${k.slice(4)} ${mb(b)}MB`).join('、'); };
 /** 一行摘要：JS 大陣列／讀回像素／照片／ImageBitmap 各多少、背景執行緒幾個、吃最多的三處 */
 export function heapTraceSummary(): string {
