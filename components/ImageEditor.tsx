@@ -1260,6 +1260,7 @@ function putThumb(store: ThumbStore, id: string, src: HTMLCanvasElement, sig = '
 /* 前後對比用的原圖（以像素陣列為鑰匙：換照片、合併後陣列換成新的，自然對不上、重做；舊的跟著陣列一起被回收） */
 const compareBitmaps = new WeakMap<Uint8ClampedArray, ImageBitmap>();
 const comparePending = new WeakSet<Uint8ClampedArray>();
+const compareOrder: { px: WeakRef<Uint8ClampedArray>; bmp: ImageBitmap }[] = [];
 function prepareCompareBitmap(px: Uint8ClampedArray | null | undefined, w: number, h: number): void {
   if (!px || !w || !h || px.length !== w * h * 4 || compareBitmaps.has(px) || comparePending.has(px) || typeof createImageBitmap !== 'function') return;
   comparePending.add(px);
@@ -1267,7 +1268,13 @@ function prepareCompareBitmap(px: Uint8ClampedArray | null | undefined, w: numbe
   try { data = new ImageData(px, w, h); } catch { comparePending.delete(px); return; }
   /* 不預乘透明度、不做色彩轉換：貼出來的每個像素跟 putImageData 那條一模一樣 */
   createImageBitmap(data, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
-    .then(bmp => { compareBitmaps.set(px, bmp); }, () => { /* 做不出來就照舊當場貼 */ })
+    .then(bmp => {
+      compareBitmaps.set(px, bmp);
+      /* 只留最近兩張：舊的像素陣列若還被別處留著，點陣圖也會一起留著（12/12 連存每次多 9MB）。
+         關掉的點陣圖寬高變 0，使用處會自動改回當場貼，畫面一樣 */
+      compareOrder.push({ px: new WeakRef(px), bmp });
+      while (compareOrder.length > 2) { const o = compareOrder.shift()!; const k = o.px.deref(); if (k && compareBitmaps.get(k) === o.bmp) compareBitmaps.delete(k); try { o.bmp.close(); } catch { /* 已關 */ } }
+    }, () => { /* 做不出來就照舊當場貼 */ })
     .finally(() => comparePending.delete(px));
 }
 

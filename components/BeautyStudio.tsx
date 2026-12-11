@@ -354,6 +354,8 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
 
   const viewRef = useRef<HTMLCanvasElement>(null);
   const sessionRef = useRef<Session | null>(null);
+  /* 卸載時放掉整張照片的像素（原圖＋底圖約 2×12MB）：舊的工具實例若還被別處留著，像素不跟著留（12/12 連存每次多 12MB） */
+  useEffect(() => () => { sessionRef.current = null; }, []);
   /** 嵌在編輯器裡：這一次掛上來的代號，跟最後一次交出去時做到哪一步（見 takeResult） */
   const sessionIdRef = useRef(`beauty-${Math.random().toString(36).slice(2)}`);
   const committedSigRef = useRef('');

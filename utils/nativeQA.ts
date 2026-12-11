@@ -1824,6 +1824,7 @@ async function scenarioPro(run: string) {
       if (!d) { await im.decode().catch(() => {}); d = read(im); if (!d) why = `${how}；直接畫 img 也空白（${im.naturalWidth}×${im.naturalHeight} ${(im.currentSrc || im.src).slice(0, 40)}）`; }
       return d ? { d, W, H } : null;
     };
+    const memSeq: number[] = [];
     const save = async (web: boolean) => {
       (window as any).__abaiForceWebSave = web;
       (window as any).__abaiLastSaveRoutes = null; const t0 = performance.now();
@@ -1834,6 +1835,7 @@ async function scenarioPro(run: string) {
       const r = await grab(); const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(1200); }
       /* 12/12 連存 13 次 12MP 後網頁程序被收掉：每次存完記下 JS 大塊／畫布／GPU（寫進穩定性紀錄，閃退也留得住），看是累積還是某個特效特別吃 */
       void import('./stability').then(m => m.stabilityLog(`存檔後記憶體（${web ? '網頁' : '原生'}）：JS 大塊 ${heapTraceMB()}MB（照片 ${heapImgMB()}MB）、畫布 ${canvasMB()}MB、GPU ${gpuTraceMB()}MB｜變多：${heapGrowthTop() || "無"}`)).catch(() => {});
+      memSeq.push(heapTraceMB());
       return { r, sec, native, route: routes.join('+') || '不明' };
     };
     const box = (d: Uint8ClampedArray, W: number, H: number, k: number) => { const w = Math.floor(W / k), h = Math.floor(H / k), o = new Float64Array(w * h * 3);
@@ -1864,6 +1866,9 @@ async function scenarioPro(run: string) {
         parts.push(`${good ? '✓' : '✗'} ${name.replace('(?!ll)', '').replace(/[\^$]/g, '')}：${a.native ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒、網頁 ${w.sec.toFixed(1)} 秒；${noise ? '縮小 8 倍後' : ''}平均差 ${mean.toFixed(2)}、最大 ${m.toFixed(0)}${noise ? `；顆粒強度 原生 ${ga.toFixed(1)}／網頁 ${gw.toFixed(1)}` : ''}`);
         await backHome(); await sleep(800);
       }
+      /* 連存不能越存越多：12/12 每存一次多留 12～14MB，第 13 次被系統收掉。平均每次多超過 5MB 就算沒過 */
+      if (memSeq.length >= 4) { const per = (memSeq[memSeq.length - 1] - memSeq[0]) / (memSeq.length - 1); const g = per <= 5; if (!g) ok = false;
+        parts.push(`${g ? '✓' : '✗'} 連存 ${memSeq.length} 次記憶體：${memSeq[0]}→${memSeq[memSeq.length - 1]}MB（平均每次 ${per >= 0 ? '+' : ''}${per.toFixed(1)}MB）`); }
       return { ok, detail: parts.join('；') };
     } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${parts.join('；')}` }; }
     finally { (window as any).__abaiForceWebSave = false; (window as any).__abaiForceNativeOptic = false; const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); } await backHome(); }
