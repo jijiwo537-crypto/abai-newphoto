@@ -1849,8 +1849,9 @@ async function scenarioPro(run: string) {
     (window as any).__abaiForceNativeOptic = true;
     try {
       /* 12/8 深夜：加柔光、光暈（原生分塊存檔新收的兩種；比對通過才會預設打開） */
+      /* 12/12：螢幕排第一個：連存第 13 次（螢幕的網頁對照存檔）被系統收掉，先單獨看它在記憶體乾淨時會不會也被收掉 */
       /* 12/11：原生分條存檔不再只收四種特殊特效 → 加掃描切片、螢幕、亮角、珍珠光澤（都能分條），一樣跟網頁成品比 */
-      for (const [name, noise] of [['朦朧', false], ['漏光', false], ['噪點', true], ['柔光(?!ll)', false], ['光暈', false], ['^掃描切片$', true], ['^螢幕$', false], ['^亮角$', false], ['^珍珠光澤$', false]] as const) {
+      for (const [name, noise] of [['^螢幕$', false], ['朦朧', false], ['漏光', false], ['噪點', true], ['柔光(?!ll)', false], ['光暈', false], ['^掃描切片$', true], ['^亮角$', false], ['^珍珠光澤$', false]] as const) {
         const f = await photos(1); (window as any).__abaiQAFiles = () => f;
         click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '工具入口')); await settle(); await sleep(800);
         const et = document.querySelector('button[data-edit-tab="effects"]') as HTMLElement | null; if (!et) throw new Error('找不到特效分頁'); click(et); await sleep(1200);
