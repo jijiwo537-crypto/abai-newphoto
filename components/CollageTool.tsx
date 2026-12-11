@@ -1079,23 +1079,6 @@ function revokeOwnedLater(alive: { current: boolean }, owned: Set<string>) {
   }, 15000);
 }
 
-/* 12/11 臨時偵錯（使用者重現「雙指縮小放開大小突然變」）：縮放每一步記下來，畫面上「複製縮放紀錄」按鈕複製給 Claude。查完要拿掉 */
-const pinchDbg = (ev: string, d: Record<string, unknown> = {}) => { const g = globalThis as any; const a: unknown[] = (g.__abaiPinchDbg ||= []);
-  a.push({ t: Math.round(performance.now()), ev, ...Object.fromEntries(Object.entries(d).map(([k, v]) => [k, typeof v === 'number' ? Math.round(v * 1000) / 1000 : v])) }); if (a.length > 400) a.splice(0, a.length - 400); };
-const PinchDebugButton: React.FC = () => {
-  const [msg, setMsg] = useState('複製縮放紀錄'); const [text, setText] = useState<string | null>(null);
-  const copy = async () => {
-    const a = ((globalThis as any).__abaiPinchDbg || []) as Record<string, unknown>[];
-    const t = 'ABAI縮放紀錄 ' + a.map(e => Object.entries(e).map(([k, v]) => k === 'ev' ? v : `${k}=${v}`).join(' ')).join('\n');
-    try { await navigator.clipboard.writeText(t); setMsg(`已複製 ${a.length} 筆`); } catch { setText(t); setMsg('請手動複製'); }
-    window.setTimeout(() => setMsg('複製縮放紀錄'), 2500);
-  };
-  return <>
-    <button onPointerDown={e => e.stopPropagation()} onClick={copy} style={{ position: 'absolute', left: 8, top: 8, zIndex: 50, fontSize: 11, padding: '4px 8px', borderRadius: 6, background: '#c33', color: '#fff' }}>{msg}</button>
-    <button onPointerDown={e => e.stopPropagation()} onClick={() => { (globalThis as any).__abaiPinchDbg = []; setMsg('已清空'); window.setTimeout(() => setMsg('複製縮放紀錄'), 1500); }} style={{ position: 'absolute', left: 120, top: 8, zIndex: 50, fontSize: 11, padding: '4px 8px', borderRadius: 6, background: '#555', color: '#fff' }}>清空</button>
-    {text !== null && <textarea readOnly value={text} onPointerDown={e => e.stopPropagation()} onBlur={() => setText(null)} style={{ position: 'absolute', left: 8, top: 40, right: 8, height: 200, zIndex: 50, fontSize: 9, background: '#111', color: '#eee', userSelect: 'text', WebkitUserSelect: 'text' }}/>}
-  </>;
-};
 export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit, initialFile, initialExtras, onImportNew, initialState, histKey, lutList = [], sandbox = false, patternSizes = null, initialPattern = 'star', onPatternSizeTuned, onMotionChange, tunerMotion = null, simple = false }) => {
   const saveToolDraft: typeof saveToolDraftImpl = (...args) => sandbox ? Promise.resolve() as any : saveToolDraftImpl(...args);
   useKeyboardRecovery();
@@ -2288,9 +2271,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 12/11 使用者回報「沒選圖、雙指一起放開（多半是縮小）時照片突然變成另一個大小」：放手的事件有時被照片層攔下，
        這邊 setTimeout 才把那根手指移掉 —— 中間另一根手指的最後一下移動，拿已經抬起的那根的舊位置算距離 → 倍率一下跳很多。
        抬起的那一刻就記下來，捏合不再用它 */
-    const lift = (event: Event) => { if ('pointerId' in event) { liftedPointers.current.add((event as PointerEvent).pointerId); pinchDbg(event.type === 'pointerup' ? '抬起' : '取消', { id: (event as PointerEvent).pointerId, on: (event.target as Element)?.tagName, pinch: !!viewPinchRef.current, k: viewTRef.current.k }); } };
+    const lift = (event: Event) => { if ('pointerId' in event) { liftedPointers.current.add((event as PointerEvent).pointerId); } };
     window.addEventListener('pointerup', lift, true); window.addEventListener('pointercancel', lift, true);
-    const land = (event: Event) => { if ('pointerId' in event) { liftedPointers.current.delete((event as PointerEvent).pointerId); pinchDbg('按下', { id: (event as PointerEvent).pointerId, on: (event.target as Element)?.tagName, k: viewTRef.current.k }); } };
+    const land = (event: Event) => { if ('pointerId' in event) { liftedPointers.current.delete((event as PointerEvent).pointerId); } };
     window.addEventListener('pointerdown', land, true);
     const finish = (event: Event) => setTimeout(() => {
       if ('pointerId' in event) liftedPointers.current.delete((event as PointerEvent).pointerId);
@@ -4948,8 +4931,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     viewFrameRef.current = 0;
     const next = pendingViewRef.current;
     pendingViewRef.current = null;
-    if (commit) pinchDbg('放手提交', { k: (next || viewTRef.current).k, pending: !!next });
-    if (next && !commit && liveViewPaintRef.current) liveViewPaintRef.current(next);
+    if (commit)     if (next && !commit && liveViewPaintRef.current) liveViewPaintRef.current(next);
     else if (next || commit) setViewT(next || viewTRef.current);
   }, []);
   useEffect(() => () => { if (viewFrameRef.current) cancelAnimationFrame(viewFrameRef.current); }, []);
@@ -4962,8 +4944,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const mx = Math.max(0, (kk - 1) * c.w * 0.5);
     const my = Math.max(0, (kk - 1) * c.h * 0.5);
     const next = { k: kk, tx: Math.max(-mx, Math.min(mx, tx)), ty: Math.max(-my, Math.min(my, ty)) };
-    if (kk !== k) pinchDbg('夾倍率', { want: k, kk, solo: soloViewRef.current, cap: maxZoomRef.current });
-    pendingViewRef.current = next;
+    if (kk !== k)     pendingViewRef.current = next;
     viewTRef.current = next;
     if (!viewFrameRef.current) viewFrameRef.current = requestAnimationFrame(() => flushView());
   }, [flushView]);
@@ -5396,8 +5377,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const k = Math.max(1, Math.min(soloViewRef.current ? 6 : maxZoomRef.current, pin.k0 * (dist / pin.d0)));
       const mx = (pts[0].clientX + pts[1].clientX) / 2 - c.x;
       const my = (pts[0].clientY + pts[1].clientY) / 2 - c.y;
-      pinchDbg('捏', { k, dist, n: pts.length, all: activePointers.current.size, up: liftedPointers.current.size, ids: [...activePointers.current.keys()].join('/') });
-      applyView(k, mx - pin.cx * k, my - pin.cy * k);
+            applyView(k, mx - pin.cx * k, my - pin.cy * k);
       return;
     }
     const intr = interactionRef.current;
@@ -7775,8 +7755,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if(base){const cs0=collageSizeOf(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio),dpr0=Math.min(3,window.devicePixelRatio||1);
       density=previewScaleRef.current*cs0.w/Math.max(1,baseCss.w*next.k*dpr0);
       if(previewScaleRef.current>=maxPreviewScale()-1e-3)density=Math.max(density,1);}
-    pinchDbg(camOk&&base&&(ratio<=1?ratio>1/3:density>=1)?'鏡頭':'整張重畫', { k: next.k, base: base?.k ?? 0, ratio, density, camOk });
-    if(camOk&&base&&(ratio<=1?ratio>1/3:density>=1)){
+        if(camOk&&base&&(ratio<=1?ratio>1/3:density>=1)){
       {const g=globalThis as any;if(g.__abaiPinchQA)g.__abaiPinchMinDensity=Math.min(g.__abaiPinchMinDensity??9,density);}
       frame.style.transformOrigin='50% 50%';frame.style.transform=Math.abs(ratio-1)<1e-4?'':`scale(${ratio})`;
       L?.track();
@@ -7813,8 +7792,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     previewScaleRef.current=scale;
     setPreviewScale(prev=>Math.abs(prev-scale)<.001?prev:scale);
     {const fl=(globalThis as any).__abaiFilmLog;if(fl)fl.push({t:performance.now(),sig:'',ev:'commit'});}
-    pinchDbg('正式重畫', { k: viewT.k, tx: viewT.tx, ty: viewT.ty });
-    renderToCanvasRef.current(canvasRef.current,scale);
+        renderToCanvasRef.current(canvasRef.current,scale);
     syncDrawnRef.current={fn:renderToCanvasRef.current,ps:scale};
   },[viewT,baseCss]);
   useEffect(()=>{
@@ -9674,8 +9652,6 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           /* 簡易拼圖：點照片外面的空白＝放掉選中的照片，回到「全部照片」 */
           if (simple && e.target === e.currentTarget && selectedRegionPhotoRef.current !== null) { selectedRegionPhotoRef.current = null; (setRegionAll(false),setSelectedRegionPhoto(null)); regionPaintRef.current(); } }}
       >
-        {/* 12/11 臨時偵錯按鈕（查完拿掉）：複製最近的縮放紀錄 */}
-        {imageState && <PinchDebugButton/>}
         {imageState && (
           <div
             ref={stageRef}

@@ -688,3 +688,10 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 縮小被裁：單一畫面時原生可畫範圍不從網頁畫布 rect 起算（放大時畫布只畫看得到的一塊）。測試 collageTour「從很大縮小途中原生沒被裁」。
 - 放手向內縮：外框 width/height／translate 的 90ms 動畫在 soloViewRef 時關掉。測試「放手畫面不抖」（__abaiLayerBox）。
 - 待查：新拼圖測試回主頁後解碼照片還佔 ~170MB（拼圖畫面已關）；collageTour「選中照片後兩指放大」那段錄影 40 秒全黑（可能錄影異常）。
+
+## 12/11
+- 雙指放開大小突然變：使用者偵錯紀錄證實是「1 倍時還往內捏」→ 捏合中手動改過外框尺寸（停在 1.23 倍），放手時 viewT.k 仍 1、React 不寫回 → 外框留大。修：正式重畫的 layoutEffect 直接寫外框 width/height 與父層 translate。測試 collageHoldPinch「從 1.2 倍捏到 1 倍以下再放」。
+- 另加 liftedPointers：捏合不用已抬起手指的舊位置。
+- 臨時偵錯工具（複製縮放紀錄按鈕）已移除。
+- 測試執行器：拼圖畫面還開著就先 backHome 再查記憶體（之前 170MB 是測試沒退出）。collageImportFlash：錄影整段 >95% 黑＝沒拍到，不判定。
+- 待一次驗證：collageHoldPinch,collageTour,collageSeam,collageOwnFilter,collageImportFlash（使用者說等他方便再跑）。
