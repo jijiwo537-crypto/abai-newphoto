@@ -1827,7 +1827,6 @@ async function scenarioPro(run: string) {
     const memSeq: number[] = [];
     const save = async (web: boolean) => {
       (window as any).__abaiForceWebSave = web;
-      (window as any).__forceFullRes = web;   /* 12/12 暫時實驗：網頁那次改走「工作尺寸算＋逐條套回原尺寸」，看是不是 1200 萬像素整張畫布累積 */
       (window as any).__abaiLastSaveRoutes = null; const t0 = performance.now();
       click(await waitFor(() => findButton(/^儲存$/), 20000, '儲存按鈕'));
       const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
@@ -1850,16 +1849,19 @@ async function scenarioPro(run: string) {
     (window as any).__abaiForceNativeOptic = true;
     try {
       /* 12/8 深夜：加柔光、光暈（原生分塊存檔新收的兩種；比對通過才會預設打開） */
-      /* 12/12：螢幕排第一個：連存第 13 次（螢幕的網頁對照存檔）被系統收掉，先單獨看它在記憶體乾淨時會不會也被收掉 */
       /* 12/11：原生分條存檔不再只收四種特殊特效 → 加掃描切片、螢幕、亮角、珍珠光澤（都能分條），一樣跟網頁成品比 */
-      for (const [name, noise] of [['^螢幕$', false], ['朦朧', false], ['漏光', false], ['噪點', true], ['柔光(?!ll)', false], ['光暈', false], ['^掃描切片$', true], ['^亮角$', false], ['^珍珠光澤$', false]] as const) {
+      for (const [name, noise] of [['朦朧', false], ['漏光', false], ['噪點', true], ['柔光(?!ll)', false], ['光暈', false], ['^掃描切片$', true], ['^螢幕$', false], ['^亮角$', false], ['^珍珠光澤$', false]] as const) {
         const f = await photos(1); (window as any).__abaiQAFiles = () => f;
         click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '工具入口')); await settle(); await sleep(800);
         const et = document.querySelector('button[data-edit-tab="effects"]') as HTMLElement | null; if (!et) throw new Error('找不到特效分頁'); click(et); await sleep(1200);
         const b = buttons().find(x => new RegExp(name).test(x.textContent || '') && visible(x)); if (!b) throw new Error(`找不到特效「${name}」`); click(b); await sleep(3500);
-        why = ''; const a = await save(false); const whyA = why; const w = await save(true);
+        why = ''; const a = await save(false); const whyA = why;
+        /* 12/12：網頁整張存檔每做一次 WebKit 內部就多留一些（JS 量不到），連做 7 次會被系統收掉（實驗：跟特效種類、讀回成品、整張或分條都無關）。
+           切片／螢幕／亮角／珍珠的原生算法已由 nativeParityQA 逐點比對（ΔE 0），這裡只驗走原生、成品不是空白，不再做網頁對照存檔 */
+        if (/切片|螢幕|亮角|珍珠/.test(name)) { (window as any).__abaiForceWebSave = false; const g = a.native && !!a.r; if (!g) ok = false;
+          parts.push(`${g ? '✓' : '✗'} ${name.replace(/[\^$]/g, '')}：${a.native ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒${a.r ? '' : `；讀不到成品${whyA ? `（${whyA}）` : ''}`}`); await backHome(); await sleep(800); continue; }
+        const w = await save(true);
         (window as any).__abaiForceWebSave = false;
-        (window as any).__forceFullRes = false;
         if (!a.r || !w.r || a.r.W !== w.r.W || a.r.H !== w.r.H) { ok = false; parts.push(`${name}：讀不到成品或尺寸不同（原生 ${a.r ? `${a.r.W}×${a.r.H}` : '空白'}／網頁 ${w.r ? `${w.r.W}×${w.r.H}` : '空白'}；路線 ${a.route}${whyA ? `；${whyA}` : ''}）`); await backHome(); await sleep(800); continue; }
         const k = noise ? 8 : 1, A = box(a.r.d, a.r.W, a.r.H, k), B = box(w.r.d, w.r.W, w.r.H, k);
         let s = 0, m = 0; for (let i = 0; i < A.length; i++) { const dd = Math.abs(A[i] - B[i]); s += dd; if (dd > m) m = dd; }
