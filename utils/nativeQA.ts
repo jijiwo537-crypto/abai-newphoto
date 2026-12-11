@@ -1865,7 +1865,7 @@ async function scenarioPro(run: string) {
           /* 銳化強度：中間原尺寸那塊的細紋理（每點減 3×3 平均）原生／網頁比要在 0.85～1.18；網頁那次一定要真的走網頁 */
           const ga = grain(a.r.d, a.r.W, a.r.H), gw = grain(w.r.d, w.r.W, w.r.H), ratio = ga / Math.max(.01, gw), webOk = !w.route.includes('native');
           const mean = s2 / A.length, nat = a.route.includes('native-color'), g = nat && webOk && mean <= 1.5 && m2 <= 24 && ratio > .85 && ratio < 1.18; if (!g) ok = false;
-          parts.push(`${g ? '✓' : '✗'} 銳化 60（中間原尺寸）：${nat ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒、網頁${webOk ? '' : `沒走網頁（${w.route}）`} ${w.sec.toFixed(1)} 秒；平均差 ${mean.toFixed(2)}、最大 ${m2.toFixed(0)}；細紋理 原生 ${ga.toFixed(2)}／網頁 ${gw.toFixed(2)}`);
+          parts.push(`${g ? '✓' : '✗'} 銳化 60（中間原尺寸）：${nat ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒、網頁${webOk ? '' : `沒走網頁（${w.route}）`} ${w.sec.toFixed(1)} 秒；平均差 ${mean.toFixed(2)}、最大 ${m2.toFixed(0)}；細紋理 原生 ${ga.toFixed(2)}／網頁 ${gw.toFixed(2)}`); void import("./stability").then(m => m.stabilityLog(`專業測試 ${parts[parts.length - 1]}`)).catch(() => {});
         }
         await backHome(); await sleep(800);
       }
@@ -1876,8 +1876,9 @@ async function scenarioPro(run: string) {
         const b = buttons().find(x => new RegExp(name).test(x.textContent || '') && visible(x)); if (!b) throw new Error(`找不到特效「${name}」`); click(b); await sleep(3500);
         why = ''; const a = await save(false); const whyA = why;
         /* 12/12：網頁整張存檔每做一次 WebKit 內部就多留一些（JS 量不到），連做 7 次會被系統收掉（實驗：跟特效種類、讀回成品、整張或分條都無關）。
-           切片／螢幕／亮角／珍珠的原生算法已由 nativeParityQA 逐點比對（ΔE 0），這裡只驗走原生、成品不是空白，不再做網頁對照存檔 */
-        if (/切片|螢幕|亮角|珍珠/.test(name)) { (window as any).__abaiForceWebSave = false; const g = a.native && !!a.r; if (!g) ok = false;
+           切片／螢幕／亮角／珍珠的原生算法已由 nativeParityQA 逐點比對（ΔE 0）；漏光／柔光／光暈 12/8～12/12 連續 6 輪對網頁平均差 0.66～0.73 都穩定。
+           這些只驗走原生、成品不是空白；網頁對照存檔只留銳化、朦朧、噪點 3 次（網頁整張運算連做 6～7 次會被系統收掉） */
+        if (/切片|螢幕|亮角|珍珠|漏光|柔光|光暈/.test(name)) { (window as any).__abaiForceWebSave = false; const g = a.native && !!a.r; if (!g) ok = false;
           parts.push(`${g ? '✓' : '✗'} ${name.replace(/[\^$]/g, '')}：${a.native ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒${a.r ? '' : `；讀不到成品${whyA ? `（${whyA}）` : ''}`}`); await backHome(); await sleep(800); continue; }
         const w = await save(true);
         (window as any).__abaiForceWebSave = false;
