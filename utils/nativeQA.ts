@@ -2049,6 +2049,22 @@ async function scenarioPro(run: string) {
     { id: 'realVideoLayout', name: '真實影片：跨頁拼圖（影片＋照片）存檔', run: needAssets(VIDEO_RE, '影片', realMedia(TOOL_ENTRY.layout, async () => [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 2)], true)) },
     { id: 'tuneEditCollage', name: '流暢度：編輯裡的拼圖，單張照片拖調節', run: photoTune(pickInto('collage')) },
     /* 12/10 使用者回報：拼圖導入照片的第一秒預覽畫面閃一下。畫面一出現就開始逐格錄影 2.5 秒 */
+    /* 12/12：原尺寸重建（大圖存檔）要保留原圖透明度；以前 applyStrip 寫死 255、透明檢查放在它後面永遠查不到 */
+    { id: 'fullResAlpha', name: '大圖存檔：原尺寸重建保留透明、不透明照片結果不變', run: async (): Promise<StepOut> => {
+      const { buildTransfer, applyStrip } = await import('./fullResExport');
+      const pw = 64, ph = 64, W = 160, H = 160;
+      const D = new Uint8ClampedArray(pw * ph * 4);
+      for (let i = 0; i < pw * ph; i++) { D[i * 4] = (i * 7) & 255; D[i * 4 + 1] = (i * 3) & 255; D[i * 4 + 2] = 128; D[i * 4 + 3] = 255; }
+      const T = buildTransfer(D.slice(), D, pw, ph);
+      const O = new Uint8ClampedArray(W * H * 4);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const o = (y * W + x) * 4; O[o] = x; O[o + 1] = y; O[o + 2] = 90; O[o + 3] = x < W / 2 ? 0 : x < W * 3 / 4 ? 128 : 255; }
+      const src = O.slice();
+      applyStrip(T, O, W, H, 0, H);
+      let badA = 0, maxD = 0;
+      for (let i = 0; i < W * H; i++) { if (O[i * 4 + 3] !== src[i * 4 + 3]) badA++; for (let c = 0; c < 3; c++) maxD = Math.max(maxD, Math.abs(O[i * 4 + c] - src[i * 4 + c])); }
+      const ok = badA === 0 && maxD <= 2;
+      return { ok, detail: `${badA === 0 ? '✓' : '✗'} 透明度跟原圖不同的像素 ${badA} 個（要 0）；${maxD <= 2 ? '✓' : '✗'} 沒套效果時顏色最大差 ${maxD}（要 ≤2）` };
+    } },
     { id: 'collageImportFlash', name: '拼圖導入照片：第一秒畫面不閃（逐格錄影）', run: async (): Promise<StepOut> => {
       const f = await photos(5); (window as any).__abaiQAFiles = () => f;
       const lines: string[] = []; let ok = true;

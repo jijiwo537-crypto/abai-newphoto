@@ -149,7 +149,7 @@ export function applyStrip(T: Transfer, O: Uint8ClampedArray, W: number, H: numb
         const rv = Ra[r0 + c] * u00 + Ra[r1 + c] * u10 + Rb[r0 + c] * u01 + Rb[r1 + c] * u11;
         O[o + c] = av * O[o + c] + bv + rv;
       }
-      O[o + 3] = 255;
+      /* 12/12：保留原圖透明度（以前寫死 255，大張去背 PNG 存檔透明處變不透明）；不透明照片原本就是 255，結果不變 */
     }
   }
   // 由上往下做：這一條最上面用到的段以前的，之後都不會再用
@@ -268,8 +268,9 @@ export async function exportFullResToNative(src: StripSource, T: Transfer): Prom
       g.clearRect(0, 0, W, STRIP);
       src.drawStrip(g, y0, rows);
       const d = g.getImageData(0, 0, W, rows).data;
-      applyStrip(T, d, W, H, y0, rows);
+      /* 12/12：透明要在 applyStrip 之前查（applyStrip 會把 alpha 寫成 255，之前在它後面查永遠查不到 → 透明 PNG 存成不透明） */
       for (let i = 3; i < d.length; i += 4) if (d[i] !== 255) { writer.abort(); return null; }   // 有透明：照舊 PNG
+      applyStrip(T, d, W, H, y0, rows);
       if (!(await writer.append(new Uint8Array(d.buffer, d.byteOffset, d.byteLength)))) return null;
     }
     return await writer.finish(W, H);
