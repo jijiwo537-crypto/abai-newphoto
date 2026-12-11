@@ -390,6 +390,25 @@ enum ABAIImageCore {
         ])
     }
 
+    /* 銳化（12/12 從網頁搬到原生）：跟 utils/photoPixelCore 同一套 ——
+       細節＝原圖（sRGB 編碼值）紅色通道減去上下左右四點平均，套完色後三個通道都加上 細節×½×k，k＝強度/100×0.59×2。
+       加法在 sRGB 編碼值上做（跟網頁 8 位元那條一樣），做完轉回線性工作空間 */
+    private static let sharpenAddKernel = CIColorKernel(source: """
+    kernel vec4 abaiSharpenAdd(__sample c, __sample d, float k) { return vec4(c.rgb + d.r * k, c.a); }
+    """)
+    static func sharpen(_ colored: CIImage, source: CIImage, amount: Double) -> CIImage {
+        guard amount > 0, amount.isFinite, let kern = sharpenAddKernel else { return colored }
+        let ext = colored.extent
+        guard !ext.isInfinite, !ext.isEmpty else { return colored }
+        let weights = CIVector(values: [0, -0.25, 0, -0.25, 1, -0.25, 0, -0.25, 0], count: 9)
+        let detail = source.applyingFilter("CILinearToSRGBToneCurve").clampedToExtent()
+            .applyingFilter("CIConvolution3X3", parameters: ["inputWeights": weights, "inputBias": 0]).cropped(to: ext)
+        let encoded = colored.applyingFilter("CILinearToSRGBToneCurve")
+        let k = min(100, amount) / 100 * 0.59 * 2 * 0.5
+        guard let out = kern.apply(extent: ext, arguments: [encoded, detail, k]) else { return colored }
+        return out.applyingFilter("CISRGBToneCurveToLinear").cropped(to: ext)
+    }
+
     /// 存成 8 位元前的抖色：約 1/255 的細微雜訊，把濾鏡在漸層上造成的色階打散（肉眼看不到雜訊）
     static func dither(_ image: CIImage) -> CIImage {
         guard let f = CIFilter(name: "CIDither") else { return image }

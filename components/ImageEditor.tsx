@@ -1751,7 +1751,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /* 測試用：把預覽放大到 k 倍、置中再往右下移一點（模擬捏合後停下來） */
   useEffect(() => {
     (window as any).__abaiEditZoomTo = (k: number) => { const z = zoomRef.current; if (!z) return false; if (k <= 1) z.resetTransform(0); else { z.centerView(k, 0); const st = z.instance.transformState; z.setTransform(st.positionX - 40, st.positionY - 30, k, 0); } return true; };
-    return () => { delete (window as any).__abaiEditZoomTo; };
+    /* 測試用：直接設定一個調整值（專業測試驗原生銳化等，不靠拖滑桿） */
+    (window as any).__abaiQaSetParam = (k: string, v: number) => { setParams(prev => ({ ...prev, [k]: v })); return true; };
+    return () => { delete (window as any).__abaiEditZoomTo; delete (window as any).__abaiQaSetParam; };
   }, []);
   const [isInitialCreatingMask, setIsInitialCreatingMask] = useState(false);
   const [dismissedMaskHint, setDismissedMaskHint] = useState(false);
@@ -8757,9 +8759,11 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
      有局部、空間類的東西（陰影／高光、遮色片、特效、顆粒、銳化、構圖…）就不走這條，照原本的方式存。
      任何一步失敗都回 null，呼叫端照原本的方式存，所以不會比原本差。 */
   const NATIVE_CUBE = 64;
-  const nativeColorCompatible = (p: EditorParams) =>
-    !uses2dEffects(p) && !hasGlow(p) && !p.sharpen && !p.shadows && !p.highlights;
-  const nativeColorOnly = (p: EditorParams) => nativeColorCompatible(p) && !hasActiveFx(p);
+  /* sharpenOk：12/12 銳化改原生算（ABAIImageCore.sharpen，跟 photoPixelCore 同一套：原圖 sRGB 紅色通道減上下左右平均）。
+     只有非 RAW 的 nativeWideSave 會帶 sharpen 給原生；RAW（RawDecodePlugin）還不會，維持網頁算 */
+  const nativeColorCompatible = (p: EditorParams, sharpenOk = false) =>
+    !uses2dEffects(p) && !hasGlow(p) && (sharpenOk || !p.sharpen) && !p.shadows && !p.highlights;
+  const nativeColorOnly = (p: EditorParams, sharpenOk = false) => nativeColorCompatible(p, sharpenOk) && !hasActiveFx(p);
   /* 單一個朦朧／漏光／噪點（沒有別的特效、遮色片、顆粒…）：原生分塊的光學效果跟編輯頁預覽同一套數學
      （tests/native-parity/optics 逐點比對過 halationLayer），預覽和網頁成品本機量過平均差 <2／255。
      要原生有 tiledOptics（新版 App）才走，舊版照網頁存 */
@@ -8784,7 +8788,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const nativeTiledEffects = (p: EditorParams): Record<string, number> | undefined => {
     /* 暫停（12/4）：實機原生光學存檔的成品是全黑（預覽 2560×1920 只有 77KB、畫出來全黑），查清楚前一律走網頁存 */
     const optic = nativeOpticSave() ? nativeTiledOptic(p) : undefined; if (optic) return optic;
-    if (!nativeColorCompatible(p)) return;
+    if (!nativeColorCompatible(p, true)) return;
     const active = FX_DEFS.filter(d => Number(p[d.id as keyof EditorParams]) > 0);
     if (active.length !== 1) return;   // 12/11：每種單一特效都試原生分條（原生不能分條的會回 requiresFullScene，退回網頁存）
     return Object.fromEntries(active.flatMap(d => [
@@ -8844,7 +8848,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     opt: { base?: { path?: string; url?: string }; date?: string; tiledEffects?: Record<string, number> } = {}): Promise<NativeOut | null> => {
     const p = snap.params, base = opt.base;
     const optic = nativeOpticSave() && !base && !!opt.tiledEffects && !!nativeTiledOptic(p);
-    if (!(base ? nativeHybridOk(p) : optic || (opt.tiledEffects ? nativeColorCompatible(p) : nativeColorOnly(p)))) return null;
+    if (!(base ? nativeHybridOk(p) : optic || (opt.tiledEffects ? nativeColorCompatible(p, true) : nativeColorOnly(p, true)))) return null;
     /* 換過人像／仿色（或合併過）的照片：畫面一定要用網頁的成品（base），原生只負責從「最原始的那張原圖」補回廣色域與 HDR 亮部。
        沒有成品就不能只套色彩表（那會把人像／仿色的效果丟掉）。最原始那張是 RAW 的照舊走網頁那條 */
     const root = fullJobsRef.current[src] ? rootSrcOf(src) : src;
@@ -8870,11 +8874,11 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         const basePath = base.path || (tmp = await blobToNativeFile(await (await fetch(base.url!)).blob(), 'png'));
         r = await api.render({ ...common, basePath });
       } else {
-        if (tiledOnly) { const caps = await api.capabilities(); if (!caps.tiledExport || (optic && !caps.tiledOptics)) return null; }
+        if (tiledOnly || p.sharpen > 0) { const caps = await api.capabilities() as any; if ((tiledOnly && (!caps.tiledExport || (optic && !caps.tiledOptics))) || (p.sharpen > 0 && !caps.sharpen)) return null; }
         const cube = await bakeNativeCube(snap);
         if (!cube) return null;
         cubePath = cube.cubePath;
-        r = await api.render({ ...common, ...cube, tiledOnly, tiledEffects: opt.tiledEffects });
+        r = await api.render({ ...common, ...cube, tiledOnly, tiledEffects: opt.tiledEffects, ...(p.sharpen > 0 ? { sharpen: p.sharpen } : {}) } as any);
       }
       if (!r?.path) return null;
       qaLog(`wide ${base ? 'hybrid ' : ''}save: ${fmt} ${r.width}x${r.height}`);
@@ -9489,7 +9493,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                    App 裡日期跟編碼同一次在原生印，不再另外解一次、印完再編一次 */
                 const date = stampDate || undefined;
                 /* ① 只有顏色類調整：原生從原圖（RAW 從 RAW 檔）用浮點整條做完，網頁一個像素都不用算 */
-                if (isNative() && nativeColorOnly(p)) {
+                if (isNative() && nativeColorOnly(p, !ri)) {
                   const r = ri ? await rawNativeSave(ri, snap, nfmt, { date }) : await nativeWideSave(srcs[i], snap, nfmt, { date });
                   if (r) return { ...fromNative(r), route: ri ? 'raw-native' : 'native-color' };
                 }
