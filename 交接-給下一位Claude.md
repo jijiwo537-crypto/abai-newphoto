@@ -695,3 +695,10 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 臨時偵錯工具（複製縮放紀錄按鈕）已移除。
 - 測試執行器：拼圖畫面還開著就先 backHome 再查記憶體（之前 170MB 是測試沒退出）。collageImportFlash：錄影整段 >95% 黑＝沒拍到，不判定。
 - 待一次驗證：collageHoldPinch,collageTour,collageSeam,collageOwnFilter,collageImportFlash（使用者說等他方便再跑）。
+
+## 12/11 下午（使用者：進度表上的全部做、至少都開始）
+- 重大：拼圖整體／單張特效交給原生（abaiNativeCollageSpatial）原本 nativeFlag 預設關 → 只有跑過測試的手機是開的。改 nativeOnFlag（App 裡沒設＝開）。collageTour 開頭移除三個開關、用預設值跑。
+- 存檔原生分條特效：Swift `useSRGBEffects` 不再限四種，ImageEditor nativeTiledEffects 也放寬；能不能分條由 ABAIFx.stripOverlap 決定（nil → requiresFullScene → 退回網頁）。editOpticNative 加切片／螢幕／亮角／珍珠比對。
+- 測試腳本 ABAI專業測試.command（repo 內那份）也收 com.apple.WebKit*／WebContent 當機報告。
+- 臨時偵錯工具「複製調整紀錄」仍在（等使用者重現強度 1→100、單張變整張），記錄改在 send()（拖滑桿快路也記）。
+- 修圖原生預覽（abaiNativeEdit）下一步：拖動中也維持原生（每格送新色表，像拼圖 solo），不再網頁↔原生切換，就不會有清晰度差。
