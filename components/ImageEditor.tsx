@@ -9493,7 +9493,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                    App 裡日期跟編碼同一次在原生印，不再另外解一次、印完再編一次 */
                 const date = stampDate || undefined;
                 /* ① 只有顏色類調整：原生從原圖（RAW 從 RAW 檔）用浮點整條做完，網頁一個像素都不用算 */
-                if (isNative() && nativeColorOnly(p, !ri)) {
+                if (isNative() && nativeColorOnly(p, !ri) && !(window as any).__abaiForceWebSave) {
                   const r = ri ? await rawNativeSave(ri, snap, nfmt, { date }) : await nativeWideSave(srcs[i], snap, nfmt, { date });
                   if (r) return { ...fromNative(r), route: ri ? 'raw-native' : 'native-color' };
                 }

@@ -1801,16 +1801,18 @@ async function scenarioPro(run: string) {
     /* 讀成品頁的大圖。直接畫 <img> 在 iPhone 上對原生寫出的檔案可能畫出空白（解碼還沒好），
        所以先用網址重新讀檔、解碼成點陣圖再畫；不行才退回畫 <img>。讀不到時把原因寫進 why */
     let why = '';
-    const grab = async () => {
+    const grab = async (crop = false) => {
       const all = () => [...document.querySelectorAll('[data-export-screen] img')] as HTMLImageElement[];
       const pick = () => all().filter(x => x.complete && x.naturalWidth > 1).sort((a, b) => b.naturalWidth - a.naturalWidth)[0];
       let im = pick();
       for (let k = 0; k < 40 && !im; k++) { await sleep(150); im = pick(); }
       if (!im) { why = `成品頁沒有載入完成的圖（${all().length} 張 img：${all().map(x => `${x.naturalWidth}×${x.naturalHeight}${x.complete ? '' : ' 載入中'} ${(x.currentSrc || x.src).slice(0, 40)}`).join('、')}）`; return null; }
-      const W = 640, H = Math.round(640 * im.naturalHeight / Math.max(1, im.naturalWidth));
+      /* crop：取正中間 640×480 原尺寸（不縮小），看得到銳化這類細節 */
+      const W = 640, H = crop ? 480 : Math.round(640 * im.naturalHeight / Math.max(1, im.naturalWidth));
       const read = (src: CanvasImageSource) => {
         const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d', { willReadFrequently: true })!;
-        g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, W, H);
+        g.imageSmoothingQuality = 'high';
+        if (crop) { const sw = (src as any).width || im.naturalWidth, sh = (src as any).height || im.naturalHeight; g.drawImage(src, Math.floor((sw - W) / 2), Math.floor((sh - H) / 2), W, H, 0, 0, W, H); } else g.drawImage(src, 0, 0, W, H);
         const d = g.getImageData(0, 0, W, H).data; c.width = c.height = 1;
         let lit = 0; for (let i = 0; i < d.length; i += 4 * 97) if (d[i + 3] > 0 && d[i] + d[i + 1] + d[i + 2] > 6) lit++;
         return lit > 4 ? d : null;
@@ -1825,14 +1827,14 @@ async function scenarioPro(run: string) {
       return d ? { d, W, H } : null;
     };
     const memSeq: number[] = [];
-    const save = async (web: boolean) => {
+    const save = async (web: boolean, crop = false) => {
       (window as any).__abaiForceWebSave = web;
       (window as any).__abaiLastSaveRoutes = null; const t0 = performance.now();
       click(await waitFor(() => findButton(/^儲存$/), 20000, '儲存按鈕'));
       const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
       await waitFor(() => findButton(/修下一張/), 300000, '存檔完成'); await sleep(1500);
       const sec = (performance.now() - t0) / 1000, routes = ((window as any).__abaiLastSaveRoutes || []) as string[], native = routes.includes('native-tiled-effects');
-      const r = await grab(); const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(1200); }
+      const r = await grab(crop); const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(1200); }
       /* 12/12 連存 13 次 12MP 後網頁程序被收掉：每次存完記下 JS 大塊／畫布／GPU（寫進穩定性紀錄，閃退也留得住），看是累積還是某個特效特別吃 */
       void import('./stability').then(m => m.stabilityLog(`存檔後記憶體（${web ? '網頁' : '原生'}）：JS 大塊 ${heapTraceMB()}MB（照片 ${heapImgMB()}MB）、畫布 ${canvasMB()}MB、GPU ${gpuTraceMB()}MB｜變多：${heapGrowthTop() || "無"}`)).catch(() => {});
       memSeq.push(heapTraceMB());
@@ -1856,12 +1858,14 @@ async function scenarioPro(run: string) {
         const f = await photos(1); (window as any).__abaiQAFiles = () => f;
         click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '工具入口')); await settle(); await sleep(1500);
         const set = (window as any).__abaiQaSetParam; if (!set) throw new Error('沒有 __abaiQaSetParam'); set('sharpen', 60); await sleep(1500);
-        why = ''; const a = await save(false); const whyA = why; const w = await save(true); (window as any).__abaiForceWebSave = false;
+        why = ''; const a = await save(false, true); const whyA = why; const w = await save(true, true); (window as any).__abaiForceWebSave = false;
         if (!a.r || !w.r || a.r.W !== w.r.W || a.r.H !== w.r.H) { ok = false; parts.push(`✗ 銳化：讀不到成品或尺寸不同（路線 ${a.route}${whyA ? `；${whyA}` : ''}）`); }
         else {
           const A = box(a.r.d, a.r.W, a.r.H, 1), B = box(w.r.d, w.r.W, w.r.H, 1); let s2 = 0, m2 = 0; for (let i = 0; i < A.length; i++) { const dd = Math.abs(A[i] - B[i]); s2 += dd; if (dd > m2) m2 = dd; }
-          const mean = s2 / A.length, nat = a.route.includes('native-color'), g = nat && mean <= 1.5 && m2 <= 24; if (!g) ok = false;
-          parts.push(`${g ? '✓' : '✗'} 銳化 60：${nat ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒、網頁 ${w.sec.toFixed(1)} 秒；平均差 ${mean.toFixed(2)}、最大 ${m2.toFixed(0)}`);
+          /* 銳化強度：中間原尺寸那塊的細紋理（每點減 3×3 平均）原生／網頁比要在 0.85～1.18；網頁那次一定要真的走網頁 */
+          const ga = grain(a.r.d, a.r.W, a.r.H), gw = grain(w.r.d, w.r.W, w.r.H), ratio = ga / Math.max(.01, gw), webOk = !w.route.includes('native');
+          const mean = s2 / A.length, nat = a.route.includes('native-color'), g = nat && webOk && mean <= 1.5 && m2 <= 24 && ratio > .85 && ratio < 1.18; if (!g) ok = false;
+          parts.push(`${g ? '✓' : '✗'} 銳化 60（中間原尺寸）：${nat ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒、網頁${webOk ? '' : `沒走網頁（${w.route}）`} ${w.sec.toFixed(1)} 秒；平均差 ${mean.toFixed(2)}、最大 ${m2.toFixed(0)}；細紋理 原生 ${ga.toFixed(2)}／網頁 ${gw.toFixed(2)}`);
         }
         await backHome(); await sleep(800);
       }
