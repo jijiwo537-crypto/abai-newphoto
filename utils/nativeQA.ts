@@ -2211,6 +2211,8 @@ async function scenarioPro(run: string) {
     /* 12/10 使用者回報（原生單一畫面開著）：點濾鏡／特效時照片突然消失閃黑、縮小時照片被異常裁切、縮不到想要的大小。
        照使用者的操作連著做，每一步都逐格錄影（照片消失、閃黑、只剩底色、原生整格沒照片都算錯），縮放後量畫面倍率 */
     { id: 'collageTour', name: '拼圖實際操作：點濾鏡、點特效、放大、平移、縮小（逐格錄影）', run: async (): Promise<StepOut> => {
+      /* 12/11：一般使用者沒有測試開關 —— 拿掉整體／單張特效、無縫的開關，用 App 預設值跑（之前預設關，只有測試手機是開的） */
+      try { for (const k of ['abaiNativeCollageSpatial', 'abaiNativeCollageSeam', 'abaiNativeCollageGlobal']) localStorage.removeItem(k); } catch { /* 無痕 */ }
       const f = await photos(5); (window as any).__abaiQAFiles = () => f;
       const lines: string[] = []; let ok = true;
       try {

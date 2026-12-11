@@ -8,7 +8,7 @@
  * 打開方式：localStorage 'abaiNativeCollage' = '1'（實機驗收過才改成預設打開）。
  * 網頁先等原生真的畫出第一格才開始挖空（不會閃一下黑）。 */
 import { isGeoIdentity, type GeoParams } from './compose';
-import { isNative, nativeFlag } from './isNative';
+import { isNative, nativeFlag, nativeOnFlag } from './isNative';
 import { nativePlugin, nativePathOf } from './nativeBridge';
 import { punchThrough } from './nativePreview';
 import { scenePixelEdge } from './scenePixelGrid';
@@ -113,7 +113,7 @@ const OPTIC_KEYS = new Set(['soft', 'softThreshold', 'softRadius', 'softColor', 
  *  回傳 { colour（給色表）, optics（給原生算光暈層） }；接不了回 null */
 export function splitPhotoOptics(fx: PhotoFx | undefined): { colour: PhotoFx; optics: Record<string, number> } | null {
   if (!fx) return null;
-  if (!nativeFlag('abaiNativeCollageSpatial')) return null;
+  if (!nativeOnFlag('abaiNativeCollageSpatial')) return null;
   /* 12/8 深夜：一般特效（fx 系列）也交給原生特效引擎 ABAIFx（跟網頁 glEffects 同一套著色器、實機逐 pass 比對過；
      著色器用「基準像素」，跟解析度無關，原生在螢幕需要的解析度算）。參數一起放在 optics 裡（鍵以 fx 開頭），
      所以「有單張特效就存檔走網頁、不進無縫、不走合成模式」那些規則照舊適用。低保真（fxLowfi）的色階圖原生從 App 裡的 public/native/lowfi-lut.png 載入（12/8 接上） */
