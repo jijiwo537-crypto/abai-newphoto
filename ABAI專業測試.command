@@ -173,7 +173,7 @@ fi
 pull stability.log "$OUT/stability.log"
 tail -n +"$(( SBASE + 1 ))" "$OUT/stability.log" > "$OUT/穩定性紀錄（這次）.txt" 2>/dev/null || true
 mkdir -p "$OUT/閃退報告"
-find "$HOME/Library/Logs/CrashReporter/MobileDevice" -type f \( -name 'App*.ips' -o -name 'App*.crash' -o -name 'JetsamEvent*.ips' \) -newer "$OUT/.start" -exec cp {} "$OUT/閃退報告/" \; 2>/dev/null || true
+find "$HOME/Library/Logs/CrashReporter/MobileDevice" -type f \( -name 'App*.ips' -o -name 'App*.crash' -o -name 'JetsamEvent*.ips' -o -name 'com.apple.WebKit*.ips' -o -name '*WebContent*.ips' \) -newer "$OUT/.start" -exec cp {} "$OUT/閃退報告/" \; 2>/dev/null || true
 # 12/8 晚（使用者同意）：Mac 上那個資料夾只有 Xcode／Finder 同步過才會有，平常是空的。直接從手機的系統當機紀錄抓：
 # App、WebKit 各程序（網頁、GPU、網路）、記憶體紀錄（JetsamEvent），只抓這次測試開始之後的（看檔名裡的時間）
 SINCE=$(date -r "$START_EPOCH" +%Y-%m-%d-%H%M%S)
