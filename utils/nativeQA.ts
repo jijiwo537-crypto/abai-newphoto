@@ -1832,6 +1832,8 @@ async function scenarioPro(run: string) {
       await waitFor(() => findButton(/修下一張/), 300000, '存檔完成'); await sleep(1500);
       const sec = (performance.now() - t0) / 1000, routes = ((window as any).__abaiLastSaveRoutes || []) as string[], native = routes.includes('native-tiled-effects');
       const r = await grab(); const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(1200); }
+      /* 12/12 連存 13 次 12MP 後網頁程序被收掉：每次存完記下 JS 大塊／畫布／GPU（寫進穩定性紀錄，閃退也留得住），看是累積還是某個特效特別吃 */
+      void import('./stability').then(m => m.stabilityLog(`存檔後記憶體（${web ? '網頁' : '原生'}）：JS 大塊 ${heapTraceMB()}MB（照片 ${heapImgMB()}MB）、畫布 ${canvasMB()}MB、GPU ${gpuTraceMB()}MB｜${heapTraceSummary().slice(0, 200)}`)).catch(() => {});
       return { r, sec, native, route: routes.join('+') || '不明' };
     };
     const box = (d: Uint8ClampedArray, W: number, H: number, k: number) => { const w = Math.floor(W / k), h = Math.floor(H / k), o = new Float64Array(w * h * 3);
