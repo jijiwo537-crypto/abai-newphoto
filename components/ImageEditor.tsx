@@ -8942,11 +8942,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
            用編輯畫面那份（buffers.preview.source 就是原圖＋光，見 syncGlowSource），只有存正在顯示的那張、而且光已經對上這組參數才做得到 */
         const glowFirst = optic && hasGlow(p) && !!((await api.capabilities()) as any).glowFirst;
         let local: Awaited<ReturnType<typeof nativeLocalArgs>> = null;
-        if (localSH && glowFirst) {
-          const b = buffers.current.preview;
-          if (!opt.current || !b.source || b.glowKey !== `${b.w}x${b.h}|${bufIdent()}|${glowSig(p)}`) return null;
-          local = localArgsOf(b.source, b.w, b.h, p);
-        } else if (localSH) local = await nativeLocalArgs(root, p);
+        /* 柔光／光暈＋陰影亮部：實機成品比畫面暗 9（同底圖、同公式，原因待查）→ 這個組合先照網頁存 */
+        if (localSH && hasGlow(p)) return null;
+        if (localSH) local = await nativeLocalArgs(root, p);
         if (localSH && !local) return null;
         const mk = masked ? await nativeMaskArgs(p) : null;
         if (masked && !mk) return null;
