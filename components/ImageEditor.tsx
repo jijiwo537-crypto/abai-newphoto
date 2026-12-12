@@ -4392,16 +4392,15 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
      陰影、亮部都是 0 的時候完全不碰，畫面、速度都不受影響。 */
   /* 12/12：快取除了鑰匙還要對「是哪一份像素」—— 以前只看照片＋尺寸，先在原圖算過底圖、之後加了柔光（來源換成原圖＋光）還沿用舊的，
      畫面跟操作順序有關、也跟原生成品（用加了光那張）差 9 */
-  const localBaseCacheRef = useRef<Map<string, { src: Uint8ClampedArray; base: LocalBase }>>(new Map());
+  /* 12/12 晚：以前用 Map 最多留 4 份，每份連整張像素（src）一起抓著 → 已經換掉的像素放不掉，實機第一次柔光就被系統收。
+     改成以「那份像素」本身當鑰匙的 WeakMap：像素沒人用了，底圖跟著自動放掉 */
+  const localBaseCacheRef = useRef<WeakMap<Uint8ClampedArray, { key: string; base: LocalBase }>>(new WeakMap());
   const localGainRef = useRef<{ key: string; gain: Float32Array | null }>({ key: '', gain: null });
   const localFor = (p: EditorParams, src: Uint8ClampedArray | null | undefined, w: number, h: number, key: string) => {
     if ((!p.shadows && !p.highlights) || !src || !w || !h || src.length < w * h * 4) return null;
-    const m = localBaseCacheRef.current;
-    let base = m.get(key)?.src === src ? m.get(key)!.base : undefined;
-    if (!base) {
-      base = buildLocalBase(src, w, h); m.delete(key); m.set(key, { src, base });
-      if (m.size > 4) { const old = m.keys().next().value; if (old !== undefined) m.delete(old); }
-    }
+    const m = localBaseCacheRef.current, hit = m.get(src);
+    let base = hit && hit.key === key ? hit.base : undefined;
+    if (!base) { base = buildLocalBase(src, w, h); m.set(src, { key, base }); }
     const gk = `${p.exposure},${p.brightness},${p.contrast},${p.shadows},${p.highlights},${p.whites || 0},${p.blacks || 0},${p.temp},${p.tint}`;
     const g = localGainRef.current;
     if (g.key !== gk || !g.gain) { g.key = gk; g.gain = makeLocalGain(p); }
@@ -9007,7 +9006,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const api = await nativeImage();
     if (!api) return null;
     if (needExtras && !((await api.capabilities()) as any).rawExtras) return null;
-    const glowFirst = !!fx && hasGlow(p);
+    /* 12/12 晚實機：RAW＋柔光＋調色原生暗 13（RAW 沖出來的亮部超過 1，先算光那一步存成 8 位元把它截掉了）→ RAW 有發光類照網頁存 */
+    if (fx && hasGlow(p)) return null;
+    const glowFirst = false;
     const capsR = (await api.capabilities()) as any, glowFxR = GLOW_FX_IDS.some(id => Number((p as any)[id]) > 0);
     if (fx && !(capsR.rawTiled && (!glowFirst || capsR.glowFirst) && (!glowFxR || capsR.glowFx))) return null;
     /* RAW 的陰影／亮部：底圖只用編輯畫面那份像素（RAW 的 src 可能是相機內嵌預覽，亮度不同 → 實機亮 7.9）；不是正在顯示的那張就照網頁存 */
