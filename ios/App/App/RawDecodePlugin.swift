@@ -271,6 +271,11 @@ public class RawDecodePlugin: CAPPlugin, CAPBridgedPlugin {
         let outW = call.getInt("outW") ?? 0, outH = call.getInt("outH") ?? 0
         let dateText = call.getString("date").flatMap { $0.isEmpty ? nil : $0 }
         let preview = call.getInt("preview") ?? 0
+        /* 12/12：銳化、陰影／亮部、顆粒、彩噪 II、遮色片也在原生做（跟 NativeImagePlugin.render 同一套） */
+        let sharpen = call.getDouble("sharpen") ?? 0, grain = call.getDouble("grain") ?? 0, colorNoise2 = call.getDouble("colorNoise2") ?? 0
+        let masks = (call.getArray("masks", JSObject.self) ?? []).map { o in o.mapValues { $0 as Any } }
+        let localBase = call.getString("localBase").flatMap { Data(base64Encoded: $0) }, localGain = call.getString("localGain").flatMap { Data(base64Encoded: $0) }
+        let localBaseW = call.getInt("localBaseW") ?? 0, localBaseH = call.getInt("localBaseH") ?? 0
         headlessQueue.async {
             autoreleasepool {
                 guard let rawURL = ABAIImageCore.fileURL(from: path), let s = self.headlessSession(path, look: look, longSide: 2048) else {
@@ -294,7 +299,14 @@ public class RawDecodePlugin: CAPPlugin, CAPBridgedPlugin {
                     guard let bu = ABAIImageCore.fileURL(from: bp), let base = ABAIImageCore.ciImage(bu) else { call.reject("讀不出成品"); return }
                     img = keepGamut ? ABAIImageCore.keepGamut(edited: base, original: img) : base
                 } else if let c = cube {
+                    let src0 = img
+                    if let lb = localBase, let lg = localGain {
+                        guard let l = ABAIImageCore.localTone(img, base: lb, baseW: localBaseW, baseH: localBaseH, gain: lg) else { call.reject("局部陰影亮部失敗"); return }
+                        img = l
+                    }
                     img = keepGamut ? ABAIImageCore.applyKeepingGamut(cube: c, to: img) : ABAIImageCore.apply(cube: c, to: img)
+                    guard let ex = ABAIImageCore.editorExtras(img, source: src0, sharpen: sharpen, grain: grain, colorNoise2: colorNoise2, masks: masks) else { call.reject("遮色片失敗"); return }
+                    img = ex
                 }
                 img = ABAIImageCore.uprightProperties(img)
                 if let d = dateText { img = ABAIDateStamp.stampDate(d, on: img) }

@@ -293,10 +293,12 @@ export async function rawDevelopSize(path: string, b: RawBaseParams, look: RawLo
 export async function rawDevelopRender(path: string, b: RawBaseParams, look: RawLook | null, o: {
   srcW: number; srcH: number; format: 'jpeg' | 'heic' | 'heic10' | 'png'; quality?: number; keepGamut?: boolean;
   cubePath?: string; cubeSize?: number; basePath?: string; homography?: number[]; outW?: number; outH?: number; date?: string; preview?: number;
+  /** 12/12：銳化、顆粒、彩噪 II、陰影／亮部（localBase…）、遮色片（masks）—— 要原生 capabilities().rawExtras */
+  extras?: Record<string, unknown>;
 }): Promise<{ path: string; width: number; height: number; previewPath?: string } | null> {
   const p = await rawDev();
   if (!p?.developRender) return null;
-  try { return await p.developRender({ path, params: rawParams(b), look, quality: 1, keepGamut: true, ...o }); }
+  try { const { extras, ...rest } = o; return await p.developRender({ path, params: rawParams(b), look, quality: 1, keepGamut: true, ...rest, ...(extras || {}) }); }
   catch { return null; }
 }
 

@@ -63,7 +63,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         var heic10 = true
         if #unavailable(iOS 15.0) { heic10 = false }
         let headroom = 1.0   // 不用 EDR（不出 HDR 亮度），永遠回報 1
-        call.resolve(["hdrGainMap": hdr, "heic10": heic10, "edrHeadroom": headroom, "tiledExport": true, "tiledOptics": true, "sharpen": true, "localTone": true, "grain": true, "colorNoise2": true, "masks": true])
+        call.resolve(["hdrGainMap": hdr, "heic10": heic10, "edrHeadroom": headroom, "tiledExport": true, "tiledOptics": true, "sharpen": true, "localTone": true, "grain": true, "colorNoise2": true, "masks": true, "rawExtras": true])
     }
 
     /// available：系統現在還讓這個 App 再用多少位元組（超過就會被系統關掉）
@@ -239,16 +239,9 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                         img = l
                     }
                     img = keepGamut ? ABAIImageCore.applyKeepingGamut(cube: c, to: img) : ABAIImageCore.apply(cube: c, to: img, amount: amount)
-                    if sharpen > 0 { img = ABAIImageCore.sharpen(img, source: src0, amount: sharpen) }
-                    if grain > 0 { img = ABAIImageCore.grain(img, amount: grain) }
-                    if colorNoise2 > 0 { img = ABAIImageCore.colorNoise2(img, amount: colorNoise2) }
-                    for m in masks {
-                        guard let cp = m["cubePath"] as? String, let cs = m["cubeSize"] as? Int, let ap = m["alphaPath"] as? String,
-                              let cu = ABAIImageCore.fileURL(from: cp), let cd = try? Data(contentsOf: cu), let mc = ABAIImageCore.cube(data: cd, size: cs),
-                              let au = ABAIImageCore.fileURL(from: ap), let a = CIImage(contentsOf: au, options: [.colorSpace: NSNull()]),
-                              let out = ABAIImageCore.maskBlend(img, cube: mc, alpha: a) else { call.reject("遮色片失敗"); return }
-                        img = out
-                    } }
+                    guard let ex = ABAIImageCore.editorExtras(img, source: src0, sharpen: sharpen, grain: grain, colorNoise2: colorNoise2,
+                                                              masks: masks.map { o in o.mapValues { $0 as Any } }) else { call.reject("遮色片失敗"); return }
+                    img = ex }
                 if keepGamut { img = ABAIImageCore.uprightProperties(img) }
                 if fx.isOn { img = fx.apply(to: img) }
                 if let d = dateText { img = ABAIDateStamp.stampDate(d, on: img) }

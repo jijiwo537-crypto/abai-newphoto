@@ -543,6 +543,23 @@ enum ABAIImageCore {
         return f.outputImage?.applyingFilter("CISRGBToneCurveToLinear").cropped(to: ext)
     }
 
+    /// 編輯器調色之後的那幾步（跟網頁同順序）：銳化 → 顆粒 → 彩噪 II → 遮色片。一般照片（NativeImagePlugin）和 RAW（RawDecodePlugin）共用。
+    /// 遮色片任何一個讀不出來就回 nil（呼叫端拒絕 → 網頁照舊存）
+    static func editorExtras(_ image: CIImage, source: CIImage, sharpen sh: Double, grain gr: Double, colorNoise2 n2: Double, masks: [[String: Any]]) -> CIImage? {
+        var img = image
+        if sh > 0 { img = sharpen(img, source: source, amount: sh) }
+        if gr > 0 { img = grain(img, amount: gr) }
+        if n2 > 0 { img = colorNoise2(img, amount: n2) }
+        for m in masks {
+            guard let cp = m["cubePath"] as? String, let cs = (m["cubeSize"] as? NSNumber)?.intValue, let ap = m["alphaPath"] as? String,
+                  let cu = fileURL(from: cp), let cd = try? Data(contentsOf: cu), let mc = cube(data: cd, size: cs),
+                  let au = fileURL(from: ap), let a = CIImage(contentsOf: au, options: [.colorSpace: NSNull()]),
+                  let out = maskBlend(img, cube: mc, alpha: a) else { return nil }
+            img = out
+        }
+        return img
+    }
+
     /// 存成 8 位元前的抖色：約 1/255 的細微雜訊，把濾鏡在漸層上造成的色階打散（肉眼看不到雜訊）
     static func dither(_ image: CIImage) -> CIImage {
         guard let f = CIFilter(name: "CIDither") else { return image }

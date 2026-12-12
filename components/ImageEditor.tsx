@@ -8959,32 +8959,47 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /** 原生存檔（RAW）：沖洗、構圖、調色（或網頁成品＋從 RAW 補回廣色域）、日期、拍攝資訊一次在原生做完（見 RawDecodePlugin.developRender）。
       以前要先把 RAW 沖成一張中間檔、網頁那邊再沖一張，等於沖兩次；只有顏色類調整時現在一次都不用經過網頁。失敗回 null */
   const rawNativeSave = async (ri: RawInfo, snap: BatchSnap, fmt: 'heic10' | 'jpeg' | 'png',
-    opt: { base?: { path?: string; url?: string }; date?: string } = {}): Promise<NativeOut | null> => {
+    opt: { base?: { path?: string; url?: string }; date?: string; current?: boolean; src?: string } = {}): Promise<NativeOut | null> => {
     const p = snap.params, base = opt.base;
-    if (!(base ? nativeHybridOk(p) : nativeColorOnly(p))) return null;
+    if (!(base ? nativeHybridOk(p) : nativeColorOnly(p, true, !!opt.current))) return null;
+    /* 12/12：RAW 也在原生做銳化、陰影／亮部、顆粒、彩噪 II、遮色片（要新版 App 的 rawExtras） */
+    const localSH = !base && !!(p.shadows || p.highlights);
+    const masked = !base && anyMask(p) && maskList(p).list.some(m => m.maskCreated && hasMaskAdj(m));
+    const needExtras = !base && (p.sharpen > 0 || localSH || p.grain > 0 || p.colorNoise2 > 0 || masked);
     const api = await nativeImage();
     if (!api) return null;
+    if (needExtras && !((await api.capabilities()) as any).rawExtras) return null;
+    if (localSH && !isGeoIdentity(snap.geo)) return null;   // 底圖要跟原圖位置對得上
     const b = rawBaseOf(ri, await rawAsShotOf(ri), p);
     const size = await rawDevelopSize(ri.path, b, ri.look);
     if (!size || size.width * size.height > NATIVE_MAX_PIXELS) return null;
     const geoArgs = nativeGeoArgs(size.width, size.height, snap.geo);
     if (!geoArgs) return null;
     let tmp = '', cubePath = '';
+    const extraPaths: string[] = [];
     try {
       let extra: { basePath?: string; cubePath?: string; cubeSize?: number } = {};
       if (base) extra = { basePath: base.path || (tmp = await blobToNativeFile(await (await fetch(base.url!)).blob(), 'png')) };
-      else {
-        const cube = await bakeNativeCube(snap);
+      let extras: Record<string, unknown> | undefined;
+      if (!base) {
+        const local = localSH && opt.src ? await nativeLocalArgs(opt.src, p) : null;
+        if (localSH && !local) return null;
+        const mk = masked ? await nativeMaskArgs(p) : null;
+        if (masked && !mk) return null;
+        if (mk) for (const m of mk.masks) extraPaths.push(m.cubePath, m.alphaPath);
+        if (needExtras) extras = { ...(p.sharpen > 0 ? { sharpen: p.sharpen } : {}), ...(p.grain > 0 ? { grain: p.grain } : {}), ...(p.colorNoise2 > 0 ? { colorNoise2: p.colorNoise2 } : {}), ...(local || {}), ...(mk || {}) };
+        const cube = await bakeNativeCube(snap, localSH);
         if (!cube) return null;
         cubePath = cube.cubePath;
         extra = cube;
       }
-      const r = await rawDevelopRender(ri.path, b, ri.look, { srcW: size.width, srcH: size.height, format: fmt, ...extra, ...geoArgs, date: opt.date, preview: PREVIEW_PX });
+      const r = await rawDevelopRender(ri.path, b, ri.look, { srcW: size.width, srcH: size.height, format: fmt, ...extra, ...geoArgs, date: opt.date, preview: PREVIEW_PX, extras });
       if (!r?.path) return null;
       qaLog(`raw native save: ${fmt} ${r.width}x${r.height}${base ? ' hybrid' : ''}`);
       return { path: r.path, previewPath: r.previewPath };
     } catch { return null; }
     finally {
+      for (const x of extraPaths) api.remove({ path: x }).catch(() => {});
       if (tmp) api.remove({ path: tmp }).catch(() => {});
       if (cubePath) api.remove({ path: cubePath }).catch(() => {});
     }
@@ -9558,8 +9573,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                    App 裡日期跟編碼同一次在原生印，不再另外解一次、印完再編一次 */
                 const date = stampDate || undefined;
                 /* ① 只有顏色類調整：原生從原圖（RAW 從 RAW 檔）用浮點整條做完，網頁一個像素都不用算 */
-                if (isNative() && nativeColorOnly(p, !ri, !ri && i === safeIdx) && !(window as any).__abaiForceWebSave) {
-                  const r = ri ? await rawNativeSave(ri, snap, nfmt, { date }) : await nativeWideSave(srcs[i], snap, nfmt, { date, current: i === safeIdx });
+                if (isNative() && nativeColorOnly(p, true, i === safeIdx) && !(window as any).__abaiForceWebSave) {
+                  const r = ri ? await rawNativeSave(ri, snap, nfmt, { date, current: i === safeIdx, src: srcs[i] }) : await nativeWideSave(srcs[i], snap, nfmt, { date, current: i === safeIdx });
                   if (r) return { ...fromNative(r), route: ri ? 'raw-native' : 'native-color' };
                 }
                 /* __abaiForceWebSave：專業測試拿網頁成品跟原生成品比對用，平常不會有 */
