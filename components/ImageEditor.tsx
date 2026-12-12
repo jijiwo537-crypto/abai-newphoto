@@ -8808,8 +8808,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
        發光類特效（曝光溢出、Y2K、變形寬銀幕）網頁在原圖上先算、原生在最後，有調色就對不上 → 照網頁存 */
     const optic = nativeOpticSave() ? nativeTiledOptic(noFx(p), masksOk) : undefined;
     if (!active.length) return optic;
-    if (active.length > 2 || hasGlow({ ...p, soft: 0, fringeIntensity: 0 })) return;
-    if (!optic && !nativeColorCompatible(p, true, masksOk)) return;   // 12/11：每種特效都試原生分條（原生不能分條的會回 requiresFullScene，退回網頁存）
+    if (active.length > 2) return;
+    /* 發光類特效：原生在原圖上先算（glowFirst），顏色那段的相容判斷不算它們 */
+    if (!optic && !nativeColorCompatible({ ...p, ...Object.fromEntries(GLOW_FX_IDS.map(id => [id, 0])) } as EditorParams, true, masksOk)) return;   // 12/11：每種特效都試原生分條（原生不能分條的會回 requiresFullScene，退回網頁存）
     return Object.fromEntries([...Object.entries(optic || {}), ...active.flatMap(d => [
       [d.id, Number(p[d.id as keyof EditorParams])],
       ...d.params.map(param => [param.id, Number(p[param.id as keyof EditorParams] ?? param.def)]),
@@ -8956,7 +8957,10 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         if (localSH && !isGeoIdentity(snap.geo)) return null;   // 底圖要跟原圖位置對得上
         /* 12/12：柔光／光暈跟網頁一樣在原圖上先算（原生 glowFirst）。陰影亮部的底圖也要從「加了光」的那張算：
            用編輯畫面那份（buffers.preview.source 就是原圖＋光，見 syncGlowSource），只有存正在顯示的那張、而且光已經對上這組參數才做得到 */
-        const glowFirst = optic && hasGlow(p) && !!((await api.capabilities()) as any).glowFirst;
+        /* 12/12：發光類特效（曝光溢出、霓虹、變形光斑）也在原圖上先算（caps.glowFx）；舊版 App 沒有就照網頁存 */
+        const glowFx = GLOW_FX_IDS.some(id => Number((p as any)[id]) > 0), capsG = (await api.capabilities()) as any;
+        const glowFirst = !!opt.tiledEffects && hasGlow(p) && !!capsG.glowFirst && (!glowFx || !!capsG.glowFx);
+        if (glowFx && !glowFirst) return null;
         let local: Awaited<ReturnType<typeof nativeLocalArgs>> = null;
         /* 陰影亮部的底圖：存正在顯示的那張時用編輯畫面那份像素（就是畫面上用的那份；有柔光／光暈時是原圖＋光），
            畫面跟成品一定同一張底圖。別張（批量）才從原圖重算 */
@@ -9004,7 +9008,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     if (!api) return null;
     if (needExtras && !((await api.capabilities()) as any).rawExtras) return null;
     const glowFirst = !!fx && hasGlow(p);
-    if (fx && !(((await api.capabilities()) as any).rawTiled && (!glowFirst || ((await api.capabilities()) as any).glowFirst))) return null;
+    const capsR = (await api.capabilities()) as any, glowFxR = GLOW_FX_IDS.some(id => Number((p as any)[id]) > 0);
+    if (fx && !(capsR.rawTiled && (!glowFirst || capsR.glowFirst) && (!glowFxR || capsR.glowFx))) return null;
     /* RAW 的陰影／亮部：底圖只用編輯畫面那份像素（RAW 的 src 可能是相機內嵌預覽，亮度不同 → 實機亮 7.9）；不是正在顯示的那張就照網頁存 */
     if (localSH && (!opt.current || !buffers.current.preview.source || hasGlow(p))) return null;
     const b = rawBaseOf(ri, await rawAsShotOf(ri), p);

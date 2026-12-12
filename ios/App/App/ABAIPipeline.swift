@@ -437,7 +437,10 @@ final class ABAIPipeline {
     /// 原圖逐條寫進 16 位元暫存檔 → 光學分塊（跟 exportTiledColour 同一套）→ 轉 8 位元 sRGB 檔 → 交回一張 CIImage。
     /// 不從 16 位元檔直接建 CIImage（iPhone 上讀出全 0，見 exportTiledColour 結尾）。回傳的 url 是那個 8 位元檔，呼叫端用完要刪
     /// glowFirst 用掉的鍵（柔光／光暈和它們的細項）：剩下的（特效）照舊交給分塊匯出
-    static let glowKeys: Set<String> = ["soft", "softThreshold", "softRadius", "softColor", "fringeIntensity", "fringeSize", "fringeFeather", "fringeHue"]
+    /// 發光類特效（跟 utils/glowFx.ts 的 GLOW_FX_IDS 同一份）：網頁在原圖上先算
+    static let glowFxIds: Set<String> = ["fxExposureSpill", "fxY2k", "fxAnamorphic"]
+    static let glowKeys: Set<String> = Set(["soft", "softThreshold", "softRadius", "softColor", "fringeIntensity", "fringeSize", "fringeFeather", "fringeHue"]
+        + ABAIFxShaders.effects.filter { glowFxIds.contains($0.id) }.flatMap { [$0.id] + $0.params.map { $0.id } })
     static func afterGlow(_ fx: [String: Any]) -> [String: Any] { fx.filter { !glowKeys.contains($0.key) } }
 
     func glowFirst(_ source: CIImage, fx: [String: Any], stripPixels: Int = 524_288) throws -> (CIImage, URL) {
@@ -448,14 +451,24 @@ final class ABAIPipeline {
         let w = Int(bounds.width), h = Int(bounds.height)
         func num(_ k: String, _ d: Double = 0) -> Double { (fx[k] as? NSNumber)?.doubleValue ?? d }
         let soft = num("soft"), halo = num("fringeIntensity")
-        guard [soft, halo].allSatisfy({ $0.isFinite && (0...100).contains($0) }), (soft > 0) != (halo > 0) else { throw TiledExportError.invalidImage }
-        let effect: ABAIOptics.TiledEffect = soft > 0
+        /* 12/12：發光類特效（曝光溢出、霓虹、變形光斑）也在這裡先算：網頁順序是 柔光／光暈 → 發光特效（applyComplexEffects 同一趟） */
+        var glowStage: [String: Double] = [:]
+        for effect in ABAIFxShaders.effects where Self.glowFxIds.contains(effect.id) {
+            guard let v = (fx[effect.id] as? NSNumber)?.doubleValue, v > 0 else { continue }
+            glowStage[effect.id] = v
+            for p in effect.params { if let q = (fx[p.id] as? NSNumber)?.doubleValue { glowStage[p.id] = q } }
+        }
+        guard [soft, halo].allSatisfy({ $0.isFinite && (0...100).contains($0) }), !(soft > 0 && halo > 0), soft > 0 || halo > 0 || !glowStage.isEmpty,
+              glowStage.values.allSatisfy({ $0.isFinite }) else { throw TiledExportError.invalidImage }
+        if !glowStage.isEmpty, ABAIFx.stripPlan(glowStage, width: Int(bounds.width), height: Int(bounds.height), stripPixels: stripPixels) == nil { throw TiledExportError.requiresFullScene }
+        let effect: ABAIOptics.TiledEffect? = soft > 0
             ? .soft(amount: soft, threshold: num("softThreshold", Self.defaultSoftThreshold), radius: num("softRadius", 100), hue: num("softColor"))
-            : .halo(amount: halo, size: num("fringeSize", 10), feather: num("fringeFeather", 100), hue: num("fringeHue", 8))
+            : halo > 0 ? .halo(amount: halo, size: num("fringeSize", 10), feather: num("fringeFeather", 100), hue: num("fringeHue", 8)) : nil
         let context = CIContext(options: [.workingColorSpace: space, .workingFormat: CIFormat.RGBAh, .cacheIntermediates: false])
         let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let file8 = fixture.appendingPathExtension("glow8")
-        defer { try? FileManager.default.removeItem(at: fixture) }
+        let fixture2 = fixture.appendingPathExtension("fx")
+        defer { try? FileManager.default.removeItem(at: fixture); try? FileManager.default.removeItem(at: fixture2) }
         guard FileManager.default.createFile(atPath: fixture.path, contents: nil) else { throw TiledExportError.backingFile }
         do {
             let file = try FileHandle(forWritingTo: fixture)
@@ -475,7 +488,7 @@ final class ABAIPipeline {
                 try file.write(contentsOf: data)
             })
         }
-        do {
+        if let effect = effect {
             let update = try FileHandle(forUpdating: fixture)
             defer { try? update.close() }
             _ = fcntl(update.fileDescriptor, F_NOCACHE, 1)
@@ -488,9 +501,25 @@ final class ABAIPipeline {
                 try update.write(contentsOf: data)
             })
         }
+        var lit = fixture
+        if !glowStage.isEmpty {
+            guard FileManager.default.createFile(atPath: fixture2.path, contents: nil) else { throw TiledExportError.backingFile }
+            let input = try FileHandle(forReadingFrom: fixture), output = try FileHandle(forWritingTo: fixture2)
+            defer { try? input.close(); try? output.close() }
+            _ = fcntl(input.fileDescriptor, F_NOCACHE, 1); _ = fcntl(output.fileDescriptor, F_NOCACHE, 1)
+            do {
+                try ABAIFx.shared.applyStrips(glowStage, width: w, height: h, format: .rgba16Float, stripPixels: stripPixels,
+                    read: { y, rows, stride in
+                        try input.seek(toOffset: UInt64(y * stride))
+                        guard let data = try input.read(upToCount: stride * rows) else { throw TiledExportError.backingFile }
+                        return data
+                    }, write: { _, _, data in try output.write(contentsOf: data) })
+            } catch ABAIFx.TiledError.unsupported { throw TiledExportError.requiresFullScene }
+            lit = fixture2
+        }
         guard FileManager.default.createFile(atPath: file8.path, contents: nil) else { throw TiledExportError.backingFile }
         do {
-            let input = try FileHandle(forReadingFrom: fixture), output = try FileHandle(forWritingTo: file8)
+            let input = try FileHandle(forReadingFrom: lit), output = try FileHandle(forWritingTo: file8)
             defer { try? input.close(); try? output.close() }
             guard var inFmt = vImage_CGImageFormat(bitsPerComponent: 16, bitsPerPixel: 64, colorSpace: srgb,
                                 bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.floatComponents.rawValue | CGBitmapInfo.byteOrder16Little.rawValue)),
