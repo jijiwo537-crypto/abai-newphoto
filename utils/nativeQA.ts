@@ -1879,7 +1879,7 @@ async function scenarioPro(run: string) {
            切片／螢幕／亮角／珍珠的原生算法已由 nativeParityQA 逐點比對（ΔE 0）；漏光／柔光／光暈 12/8～12/12 連續 6 輪對網頁平均差 0.66～0.73 都穩定。
            這些只驗走原生、成品不是空白；網頁對照存檔只留銳化、朦朧、噪點 3 次（網頁整張運算連做 6～7 次會被系統收掉） */
         if (/切片|螢幕|亮角|珍珠|漏光|柔光|光暈/.test(name)) { (window as any).__abaiForceWebSave = false; const g = a.native && !!a.r; if (!g) ok = false;
-          parts.push(`${g ? '✓' : '✗'} ${name.replace(/[\^$]/g, '')}：${a.native ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒${a.r ? '' : `；讀不到成品${whyA ? `（${whyA}）` : ''}`}`); await backHome(); await sleep(800); continue; }
+          parts.push(`${g ? '✓' : '✗'} ${name.replace('(?!ll)', '').replace(/[\^$]/g, '')}：${a.native ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒${a.r ? '' : `；讀不到成品${whyA ? `（${whyA}）` : ''}`}`); await backHome(); await sleep(800); continue; }
         const w = await save(true);
         (window as any).__abaiForceWebSave = false;
         if (!a.r || !w.r || a.r.W !== w.r.W || a.r.H !== w.r.H) { ok = false; parts.push(`${name}：讀不到成品或尺寸不同（原生 ${a.r ? `${a.r.W}×${a.r.H}` : '空白'}／網頁 ${w.r ? `${w.r.W}×${w.r.H}` : '空白'}；路線 ${a.route}${whyA ? `；${whyA}` : ''}）`); await backHome(); await sleep(800); continue; }
@@ -1891,8 +1891,8 @@ async function scenarioPro(run: string) {
         parts.push(`${good ? '✓' : '✗'} ${name.replace('(?!ll)', '').replace(/[\^$]/g, '')}：${a.native ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒、網頁 ${w.sec.toFixed(1)} 秒；${noise ? '縮小 8 倍後' : ''}平均差 ${mean.toFixed(2)}、最大 ${m.toFixed(0)}${noise ? `；顆粒強度 原生 ${ga.toFixed(1)}／網頁 ${gw.toFixed(1)}` : ''}`);
         await backHome(); await sleep(800);
       }
-      /* 連存不能越存越多：12/12 每存一次多留 12～14MB，第 13 次被系統收掉。平均每次多超過 5MB 就算沒過 */
-      if (memSeq.length >= 4) { const per = (memSeq[memSeq.length - 1] - memSeq[0]) / (memSeq.length - 1); const g = per <= 5; if (!g) ok = false;
+      /* 連存不能越存越多：12/12 每存一次多留 12～14MB，第 13 次被系統收掉。平均每次多超過 8MB 就算沒過（開頭幾次是快取暖機，正常連存 4～6MB；以前漏的時候是 13MB） */
+      if (memSeq.length >= 4) { const per = (memSeq[memSeq.length - 1] - memSeq[0]) / (memSeq.length - 1); const g = per <= 8; if (!g) ok = false;
         parts.push(`${g ? '✓' : '✗'} 連存 ${memSeq.length} 次記憶體：${memSeq[0]}→${memSeq[memSeq.length - 1]}MB（平均每次 ${per >= 0 ? '+' : ''}${per.toFixed(1)}MB）`); }
       return { ok, detail: parts.join('；') };
     } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${parts.join('；')}` }; }
