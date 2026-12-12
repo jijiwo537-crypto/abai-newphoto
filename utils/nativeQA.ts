@@ -1822,7 +1822,8 @@ async function scenarioPro(run: string) {
       let d: Uint8ClampedArray | null = null, how = '';
       try {
         const blob = await (await fetch(im.currentSrc || im.src)).blob();
-        const bmp = await createImageBitmap(blob); try { d = read(bmp); } finally { bmp.close(); }
+        /* 12/12 晚：只要 640 寬就好，解碼時直接縮（以前整張成品再解一份 48MB，剛好壓在存檔後記憶體最高的時候，修圖後半三次都在這裡被系統收掉） */
+        const bmp = crop ? await createImageBitmap(blob) : await createImageBitmap(blob, { resizeWidth: W, resizeHeight: H, resizeQuality: 'high' } as ImageBitmapOptions).catch(() => createImageBitmap(blob)); try { d = read(bmp); } finally { bmp.close(); }
         if (!d) how = `重新讀檔畫出來是空白（${blob.type || '不明格式'} ${Math.round(blob.size / 1024)}KB）`;
       } catch (e: any) { how = `重新讀檔失敗：${String(e?.message ?? e).slice(0, 60)}`; }
       if (!d) { await im.decode().catch(() => {}); d = read(im); if (!d) why = `${how}；直接畫 img 也空白（${im.naturalWidth}×${im.naturalHeight} ${(im.currentSrc || im.src).slice(0, 40)}）`; }
@@ -2237,7 +2238,13 @@ async function scenarioPro(run: string) {
           const on = await filmStart(st);
           click(document.querySelector(`[data-creative-tab="${to}"]`) as HTMLElement); await sleep(1500);
           const film = on ? await filmStop() : null;
-          if (on && !filmJudge(`動畫頁→${to}`, 'slider', film, lines)) ok = false;
+          /* 切頁只有 0.4 秒過場會變，不能用「滑桿要一直跟著變」的判定；只看閃一下、突然黑一塊 */
+          if (on && film && film.n >= 4) {
+            const spikes = film.spike.filter(v => v > 0).length;
+            let flash = 0; for (let i = 1; i < film.n - 1; i++) if (film.dark[i] - Math.max(film.dark[i - 1], film.dark[i + 1]) > 0.01) flash++;
+            if (spikes || flash) { ok = false; lines.push(`✗ 動畫頁→${to}：閃一下 ${spikes} 格、突然黑一塊 ${flash} 格`); }
+            else lines.push(`✓ 動畫頁→${to}：${film.n} 格沒有閃或跳`);
+          } else if (on) lines.push(`（動畫頁→${to}：沒錄到）`);
           if (!on) lines.push('（沒有錄影）');
         }
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
