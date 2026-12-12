@@ -6126,7 +6126,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     thumbJobRef.current++;   // 背景還在排的縮圖工作一律作廢（不然會讀到下面清空的緩衝區）
     buffers.current = { preview: empty(), fast: empty() };
     extremeBuffersRef.current = { activeToolId: '', base: null, min: null, max: null };
-    warmPixelsRef.current.clear(); warmSigRef.current.clear(); bakeCacheRef.current.clear(); localBaseCacheRef.current.clear();
+    warmPixelsRef.current.clear(); warmSigRef.current.clear(); bakeCacheRef.current.clear(); localBaseCacheRef.current = new WeakMap();
   }, []);
   const noiseLayerFor=(w:number,h:number)=>{
     let c=noiseLayerRef.current;const pattern=noisePatternRef.current;

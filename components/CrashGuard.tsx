@@ -23,6 +23,7 @@ export class CrashGuard extends React.Component<{ children: React.ReactNode }, S
     try {
       const msg = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
       const where = (info?.componentStack || '').trim().split('\n').slice(0, 3).map(s => s.trim()).join(' < ');
+      try { const w = window as any; (w.__abaiGuardHits ||= []).push(`${msg.slice(0, 160)}｜${where.slice(0, 120)}`); } catch { /* 測試用計數 */ }
       stabilityLog(`⚠️ 畫面出錯被安全網接住：${msg.slice(0, 200)}｜${where.slice(0, 200)}`);
     } catch { /* 紀錄失敗也不能再出錯 */ }
   }

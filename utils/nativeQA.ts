@@ -3326,7 +3326,7 @@ async function scenarioPro(run: string) {
       for (const im of document.querySelectorAll<HTMLImageElement>('[data-cm-ref] img')) if (im.naturalWidth > 400 && im.naturalHeight > 400) { bigRefThumb = Math.max(bigRefThumb, im.naturalWidth); break; }
       await sleep(500);
     } })();
-    const t0 = Date.now();
+    const t0 = Date.now(); const guardBase = ((window as any).__abaiGuardHits || []).length;
     (window as any).__abaiResClip = null;
     let r: StepOut;
     /* 12/8 使用者回報：連點濾鏡時 App 頂部變白、一直閃。每一項都監看畫面頂部那一條（狀態列＋頂欄），變白就不算過 */
@@ -3367,6 +3367,8 @@ async function scenarioPro(run: string) {
       await sleep(3000);
       res.detail += `；畫布估算（較本項開始）：測項結束 ${immediate}；3 秒後 ${retained()}（總計 ${canvasMB()}MB）`;
     }
+    /* 12/12：安全網（「畫面出了點問題」）被觸發就算失敗——用戶絕對不能看到那個畫面 */
+    { const gh: string[] = (window as any).__abaiGuardHits || []; if (gh.length > guardBase && !res.crash) { res.ok = false; res.detail += `；✗ 出現「畫面出了點問題」安全網畫面 ${gh.length - guardBase} 次：${gh.slice(guardBase).join('／').slice(0, 400)}`; } }
     st.results.push(res);
     for (const x of r.extra || []) st.results.push({ round, id: step.id + ':flow', name: x.name, ok: x.ok, detail: x.detail });
     {
