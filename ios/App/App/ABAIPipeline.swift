@@ -863,8 +863,9 @@ extension ABAIPipeline {
         let r = 2, eps: Float = 1
         @inline(__always) func cl(_ v: Int, _ lo: Int, _ hi: Int) -> Int { v < lo ? lo : (v > hi ? hi : v) }
         @inline(__always) func clf(_ v: Float, _ lo: Float, _ hi: Float) -> Float { v < lo ? lo : (v > hi ? hi : v) }
-        // a、b（每通道一張格子）
-        var A = [[Float]](repeating: [], count: 3), B = [[Float]](repeating: [], count: 3)
+        // a、b（每通道一張格子）：放同一塊記憶體 AB[(c*2+0)*n] 是 a、AB[(c*2+1)*n] 是 b，迴圈裡直接用指標（不在每個像素複製陣列參照）
+        let AB = UnsafeMutablePointer<Float>.allocate(capacity: 6 * n)
+        defer { AB.deallocate() }
         do {
             var Dg = [Float](repeating: 0, count: n), Pg = Dg, DD = Dg, DP = Dg, mD = Dg, mP = Dg, mDD = Dg, mDP = Dg, tmp = Dg
             for c in 0..<3 {
@@ -882,9 +883,11 @@ extension ABAIPipeline {
                     DD[i] = ai; DP[i] = mP[i] - ai * mD[i]
                 }
                 Self.boxMean(DD, gw, gh, r, &tmp, &mD); Self.boxMean(DP, gw, gh, r, &tmp, &mP)
-                A[c] = mD; B[c] = mP
+                mD.withUnsafeBufferPointer { (AB + c * 2 * n).update(from: $0.baseAddress!, count: n) }
+                mP.withUnsafeBufferPointer { (AB + (c * 2 + 1) * n).update(from: $0.baseAddress!, count: n) }
             }
         }
+        let ABc = UnsafePointer(AB)
         // 殘差：成品尺寸，用到哪一列算哪一列（由上往下，用過的丟掉）
         var res: [Int: [Int8]] = [:]
         func resRow(_ y: Int) -> [Int8] {
@@ -896,7 +899,7 @@ extension ABAIPipeline {
                 let w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty
                 let o = (y * pw + x) * 4
                 for c in 0..<3 {
-                    let a = A[c], b = B[c]
+                    let a = ABc + c * 2 * n, b = ABc + (c * 2 + 1) * n
                     let av = a[ya * gw + xa] * w00 + a[ya * gw + xb] * w10 + a[yb * gw + xa] * w01 + a[yb * gw + xb] * w11
                     let bv = b[ya * gw + xa] * w00 + b[ya * gw + xb] * w10 + b[yb * gw + xa] * w01 + b[yb * gw + xb] * w11
                     let rv = (Float(P[o + c]) - (av * Float(D[o + c]) + bv) + 0.5).rounded(.down)   // 跟 JS Math.round 一樣（.5 往上）
@@ -936,7 +939,8 @@ extension ABAIPipeline {
                             let y = y0 + yy
                             let py = (Float(y) + 0.5) * ky - 0.5, pya = cl(Int(py.rounded(.down)), 0, ph - 1), pyb = cl(pya + 1, 0, ph - 1), pty = clf(py - Float(pya), 0, 1)
                             let gyf = (py + 0.5) / 2 - 0.5, gya = cl(Int(gyf.rounded(.down)), 0, gh - 1), gyb = cl(gya + 1, 0, gh - 1), gty = clf(gyf - Float(gya), 0, 1)
-                            let Ra = resSnap[pya]!, Rb = resSnap[pyb]!
+                            let Ra0 = resSnap[pya]!, Rb0 = resSnap[pyb]!
+                            Ra0.withUnsafeBufferPointer { Ra in Rb0.withUnsafeBufferPointer { Rb in
                             for x in 0..<W {
                                 let px = (Float(x) + 0.5) * kx - 0.5, pxa = cl(Int(px.rounded(.down)), 0, pw - 1), pxb = cl(pxa + 1, 0, pw - 1), ptx = clf(px - Float(pxa), 0, 1)
                                 let gxf = (px + 0.5) / 2 - 0.5, gxa = cl(Int(gxf.rounded(.down)), 0, gw - 1), gxb = cl(gxa + 1, 0, gw - 1), gtx = clf(gxf - Float(gxa), 0, 1)
@@ -944,7 +948,7 @@ extension ABAIPipeline {
                                 let u00 = (1 - ptx) * (1 - pty), u10 = ptx * (1 - pty), u01 = (1 - ptx) * pty, u11 = ptx * pty
                                 let o = (yy * W + x) * 4
                                 for c in 0..<3 {
-                                    let a = A[c], b = B[c]
+                                    let a = ABc + c * 2 * n, b = ABc + (c * 2 + 1) * n
                                     let av = a[gya * gw + gxa] * v00 + a[gya * gw + gxb] * v10 + a[gyb * gw + gxa] * v01 + a[gyb * gw + gxb] * v11
                                     let bv = b[gya * gw + gxa] * v00 + b[gya * gw + gxb] * v10 + b[gyb * gw + gxa] * v01 + b[gyb * gw + gxb] * v11
                                     let rv = Float(Ra[pxa * 3 + c]) * u00 + Float(Ra[pxb * 3 + c]) * u10 + Float(Rb[pxa * 3 + c]) * u01 + Float(Rb[pxb * 3 + c]) * u11
@@ -953,6 +957,7 @@ extension ABAIPipeline {
                                 }
                                 base[o + 3] = 255
                             }
+                            } }
                         }
                     }
                     try out.write(contentsOf: Data(strip))
