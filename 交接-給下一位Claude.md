@@ -737,3 +737,13 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 12/12 傍晚 20170149：editOpticNative 20 項全過、沒閃退（含柔光＋銳化／調色、光暈＋調色、漏光＋顆粒、彩噪 II（32 倍比）、遮色片）；rawExtrasNative（RAW＋銳化＋顆粒、RAW＋遮色片）過。
 - 柔光／光暈原生存檔以前「先調色再加光」，網頁是「原圖先加光再調色」→ 有調色就對不上（已上線的 bug）。修：ABAIPipeline.glowFirst（原圖分塊加光→8 位元 sRGB 檔→CIImage），caps.glowFirst。
 - 仍待查：①柔光／光暈＋陰影亮部原生暗 9（同底圖同公式），暫時照網頁存；②RAW＋陰影亮部原生亮 7.9、最大差 122（底圖位置疑似對不上），暫時照網頁存；③連開 20 次編輯器時 WebKit 被收（JS 量穩定，疑似 WebGL／畫布），這次 20 項沒再發生。
+
+### 12/12 晚上（還沒實機驗證，下一次實機要跑 editOpticNative,rawExtrasNative,nativeEditPreview）
+- 2c34c010：localFor 底圖快取改成「同一份像素陣列才重用」（以前加了柔光還用沒加光的底圖）；原生陰影亮部底圖改用編輯畫面那份（buffers.preview.source）→ 恢復「柔光＋銳化＋陰影亮部」「RAW＋陰影亮部」兩項（待實機）。
+- 0e95240f：原生修圖預覽（abaiNativeEdit，預設關）加 maxSide＝網頁工作圖長邊，原生只解到那麼大，按著（網頁）／放手（原生）清晰度一致。下一步：nativeEditPreview 過了就考慮預設打開。
+- 3b796912：日期戳記＋特效走原生：ABAIDateStamp.stampLight 只算字的光，ABAIPipeline.addStampLight 在特效算完後直接加到 16F 暫存檔右下角（sRGB 編碼→線性相加→編回）。網頁 `__abaiQADate` 給測試模擬日期。
+- 12832040：RAW＋單一效果走原生（developRender 收 tiledEffects／glowFirst，caps.rawTiled）。
+- ce2772f9：特效＋遮色片、柔光／光暈＋遮色片走原生（caps.tiledMasks）。朦朧／漏光／噪點＋遮色片仍走網頁（網頁順序是光學→遮色片，原生遮色片在調色那段、比光學早）。
+- 95a82cca：兩種特效一起、光學＋特效、柔光＋特效走原生（exportTiledColour 放寬；glowFirst 後剩下的特效鍵用 ABAIPipeline.afterGlow 留著）。發光類特效（曝光溢出、霓虹、變形光斑）還是網頁（網頁在原圖上先算）。
+- 這些組合都加在 opticNative 的 cases／rawCases；沒過就把對應組合退回網頁（改 nativeTiledEffects）。
+- 還沒做：人像／仿色工作室 4800 萬像素存檔（fullResFromProcessed 導向上採樣在網頁做，要解原尺寸原圖）→ 計畫：P、D 用 NativeRawWriter 交原生，Swift 照 buildTransfer／applyStrip 移植，原生解原圖逐條套。
