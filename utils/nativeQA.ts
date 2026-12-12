@@ -1833,7 +1833,7 @@ async function scenarioPro(run: string) {
       click(await waitFor(() => findButton(/^儲存$/), 20000, '儲存按鈕'));
       const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
       await waitFor(() => findButton(/修下一張/), 300000, '存檔完成'); await sleep(1500);
-      const sec = (performance.now() - t0) / 1000, routes = ((window as any).__abaiLastSaveRoutes || []) as string[], native = routes.includes('native-tiled-effects');
+      const sec = (performance.now() - t0) / 1000, routes = ((window as any).__abaiLastSaveRoutes || []) as string[], native = routes.some(x => x === 'native-tiled-effects' || x === 'native-color');
       const r = await grab(crop); const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(1200); }
       /* 12/12 連存 13 次 12MP 後網頁程序被收掉：每次存完記下 JS 大塊／畫布／GPU（寫進穩定性紀錄，閃退也留得住），看是累積還是某個特效特別吃 */
       void import('./stability').then(m => m.stabilityLog(`存檔後記憶體（${web ? '網頁' : '原生'}）：JS 大塊 ${heapTraceMB()}MB（照片 ${heapImgMB()}MB）、畫布 ${canvasMB()}MB、GPU ${gpuTraceMB()}MB｜變多：${heapGrowthTop() || "無"}`)).catch(() => {});
@@ -1868,7 +1868,7 @@ async function scenarioPro(run: string) {
       const clip = (d: Uint8ClampedArray) => { let n = 0; for (let i = 0; i < d.length; i += 4) { const mx = Math.max(d[i], d[i + 1], d[i + 2]); if (mx >= 254 || mx <= 1) n++; } return n / (d.length / 4); };
       const luma = (d: Uint8ClampedArray) => { let s = 0; for (let i = 0; i < d.length; i += 4) s += .2126 * d[i] + .7152 * d[i + 1] + .0722 * d[i + 2]; return s / (d.length / 4); };
       type Case = [label: string, set: Record<string, number> | string, texture: boolean];
-      const cases: Case[] = [['銳化 60', { sharpen: 60 }, false], ['陰影 +60／亮部 −40', { shadows: 60, highlights: -40 }, false], ['顆粒 60', { grain: 60 }, true],
+      const cases: Case[] = [['銳化 60', { sharpen: 60 }, false], ['陰影 +60／亮部 −40', { shadows: 60, highlights: -40 }, false], ['陰影 +60', { shadows: 60 }, false], ['亮部 −40', { highlights: -40 }, false], ['顆粒 60', { grain: 60 }, true],
         ['朦朧', '朦朧', false], ['漏光', '漏光', false], ['噪點', '噪點', true], ['柔光', '柔光(?!ll)', false], ['光暈', '光暈', false],
         ['掃描切片', '^掃描切片$', true], ['螢幕', '^螢幕$', false], ['亮角', '^亮角$', false], ['珍珠光澤', '^珍珠光澤$', false]];
       for (const [label, how, texture] of cases) {
