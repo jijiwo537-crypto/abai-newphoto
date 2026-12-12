@@ -1889,7 +1889,9 @@ async function scenarioPro(run: string) {
         /* 12/12：相機日期＋特效改走原生（原生在特效算完後才把字加到右下角）：要走原生、右下角要真的有字（比畫面亮）、其他地方跟畫面一樣 */
         ['漏光＋日期', '漏光', false, { __abaiQADate: "'26 12 12" }]];
       const rawCases: Case[] = [['RAW＋銳化＋顆粒', { sharpen: 50, grain: 40 }, false], ['RAW＋陰影亮部', { shadows: 40, highlights: -30 }, false],
-        ['RAW＋遮色片 放射狀', { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }, false]];
+        ['RAW＋遮色片 放射狀', { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }, false],
+        /* 12/12：RAW＋單一效果改走原生分塊（沖洗→柔光先算→調色→效果→日期） */
+        ['RAW＋漏光＋日期', '漏光', false, { __abaiQADate: "'26 12 12" }], ['RAW＋柔光＋調色', '柔光(?!ll)', false, { contrast: 40, exposure: 20, temp: 30 }]];
       for (const [label, how, texture, extra] of (raw ? rawCases : cases)) {
         const f = raw ? await real(RAW_RE, 1) : await photos(1); (window as any).__abaiQAFiles = () => f;
         click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '工具入口')); await settle(); await sleep(1500);

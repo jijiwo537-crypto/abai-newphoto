@@ -276,6 +276,9 @@ public class RawDecodePlugin: CAPPlugin, CAPBridgedPlugin {
         let masks = (call.getArray("masks", JSObject.self) ?? []).map { o in o.mapValues { $0 as Any } }
         let localBase = call.getString("localBase").flatMap { Data(base64Encoded: $0) }, localGain = call.getString("localGain").flatMap { Data(base64Encoded: $0) }
         let localBaseW = call.getInt("localBaseW") ?? 0, localBaseH = call.getInt("localBaseH") ?? 0
+        /* 12/12：RAW＋單一光學效果／特效：跟一般照片同一條原生分塊（ABAIPipeline.exportTiledColour），柔光／光暈在沖好的 RAW 上先算（glowFirst） */
+        let tiledEffects: [String: Any] = call.getObject("tiledEffects") ?? [:]
+        let glowFirst = call.getBool("glowFirst") ?? false
         headlessQueue.async {
             autoreleasepool {
                 guard let rawURL = ABAIImageCore.fileURL(from: path), let s = self.headlessSession(path, look: look, longSide: 2048) else {
@@ -288,6 +291,16 @@ public class RawDecodePlugin: CAPPlugin, CAPBridgedPlugin {
                 if let hm = homography {
                     guard let w = ABAIImageCore.warp(img, homography: hm, outW: outW, outH: outH) else { call.reject("構圖失敗"); return }
                     img = w
+                }
+                var tiledFx = tiledEffects
+                var glowFile: URL? = nil
+                defer { if let u = glowFile { try? FileManager.default.removeItem(at: u) } }
+                if !tiledEffects.isEmpty {
+                    guard masks.isEmpty, basePath == nil else { call.reject("特效分塊匯出需要原本的處理流程"); return }
+                    if glowFirst {
+                        do { let (g, u) = try ABAIPipeline.shared.glowFirst(img, fx: tiledEffects); img = g; glowFile = u; tiledFx = [:] }
+                        catch { call.reject("發光先算失敗：\(error.localizedDescription)"); return }
+                    }
                 }
                 var cube: ABAIImageCore.Cube?
                 if let cp = cubePath {
@@ -309,7 +322,31 @@ public class RawDecodePlugin: CAPPlugin, CAPBridgedPlugin {
                     img = ex
                 }
                 img = ABAIImageCore.uprightProperties(img)
-                if let d = dateText { img = ABAIDateStamp.stampDate(d, on: img) }
+                let postDate: String? = tiledFx.isEmpty ? nil : dateText   // 有特效：字在特效算完後才加
+                if let d = dateText, postDate == nil { img = ABAIDateStamp.stampDate(d, on: img) }
+                if !tiledEffects.isEmpty {
+                    let tf: ABAIPipeline.TiledFormat
+                    switch format {
+                    case .jpeg: tf = .jpeg
+                    case .heic: tf = .heic
+                    case .heic10: tf = .heic10
+                    case .png: tf = .png
+                    default: call.reject("分塊格式不支援"); return
+                    }
+                    let target = ABAIImageCore.newFileURL(ext: format == .png ? "png" : (format == .jpeg ? "jpg" : "heic"))
+                    do {
+                        try ABAIPipeline.shared.exportTiledColour(img, to: target, fx: tiledFx, format: tf, quality: quality, useSRGBEffects: true, date: postDate)
+                        let data = try Data(contentsOf: target, options: .mappedIfSafe)
+                        try ABAIImageCore.copyMetadata(data, from: rawURL).write(to: target, options: .atomic)
+                        var res: [String: Any] = ["path": target.path, "width": Int(img.extent.width), "height": Int(img.extent.height)]
+                        if preview > 0, let image = ABAIImageCore.ciImage(target), let pv = ABAIImageCore.writePreview(image, maxPixel: preview, space: nil) { res["previewPath"] = pv.path }
+                        call.resolve(res)
+                    } catch {
+                        try? FileManager.default.removeItem(at: target)
+                        call.reject(error.localizedDescription)
+                    }
+                    return
+                }
                 var sdr = img
                 if cube != nil && format != .heic10 { sdr = ABAIImageCore.dither(sdr) }
                 do {

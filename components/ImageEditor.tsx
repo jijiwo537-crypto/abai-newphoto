@@ -8978,9 +8978,10 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /** 原生存檔（RAW）：沖洗、構圖、調色（或網頁成品＋從 RAW 補回廣色域）、日期、拍攝資訊一次在原生做完（見 RawDecodePlugin.developRender）。
       以前要先把 RAW 沖成一張中間檔、網頁那邊再沖一張，等於沖兩次；只有顏色類調整時現在一次都不用經過網頁。失敗回 null */
   const rawNativeSave = async (ri: RawInfo, snap: BatchSnap, fmt: 'heic10' | 'jpeg' | 'png',
-    opt: { base?: { path?: string; url?: string }; date?: string; current?: boolean; src?: string } = {}): Promise<NativeOut | null> => {
-    const p = snap.params, base = opt.base;
-    if (!(base ? nativeHybridOk(p) : nativeColorOnly(p, true, !!opt.current))) return null;
+    opt: { base?: { path?: string; url?: string }; date?: string; current?: boolean; src?: string; tiledEffects?: Record<string, number> } = {}): Promise<NativeOut | null> => {
+    const p = snap.params, base = opt.base, fx = opt.tiledEffects;
+    /* 12/12：RAW＋單一光學效果／特效（nativeTiledEffects 已檢查過其他參數）也走原生分塊；遮色片、構圖不收（跟一般照片的分塊一樣） */
+    if (fx ? (base || !isGeoIdentity(snap.geo) || anyMask(p)) : !(base ? nativeHybridOk(p) : nativeColorOnly(p, true, !!opt.current))) return null;
     /* 12/12：RAW 也在原生做銳化、陰影／亮部、顆粒、彩噪 II、遮色片（要新版 App 的 rawExtras） */
     const localSH = !base && !!(p.shadows || p.highlights);
     const masked = !base && anyMask(p) && maskList(p).list.some(m => m.maskCreated && hasMaskAdj(m));
@@ -8988,6 +8989,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const api = await nativeImage();
     if (!api) return null;
     if (needExtras && !((await api.capabilities()) as any).rawExtras) return null;
+    const glowFirst = !!fx && hasGlow(p);
+    if (fx && !(((await api.capabilities()) as any).rawTiled && (!glowFirst || ((await api.capabilities()) as any).glowFirst))) return null;
     /* RAW 的陰影／亮部：底圖只用編輯畫面那份像素（RAW 的 src 可能是相機內嵌預覽，亮度不同 → 實機亮 7.9）；不是正在顯示的那張就照網頁存 */
     if (localSH && (!opt.current || !buffers.current.preview.source || hasGlow(p))) return null;
     const b = rawBaseOf(ri, await rawAsShotOf(ri), p);
@@ -9014,9 +9017,10 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         cubePath = cube.cubePath;
         extra = cube;
       }
-      const r = await rawDevelopRender(ri.path, b, ri.look, { srcW: size.width, srcH: size.height, format: fmt, ...extra, ...geoArgs, date: opt.date, preview: PREVIEW_PX, extras });
+      const r = await rawDevelopRender(ri.path, b, ri.look, { srcW: size.width, srcH: size.height, format: fmt, ...extra, ...geoArgs, date: opt.date, preview: PREVIEW_PX,
+        extras: fx ? { ...(extras || {}), tiledEffects: fx, ...(glowFirst ? { glowFirst: true } : {}) } : extras });
       if (!r?.path) return null;
-      qaLog(`raw native save: ${fmt} ${r.width}x${r.height}${base ? ' hybrid' : ''}`);
+      qaLog(`raw native save: ${fmt} ${r.width}x${r.height}${base ? ' hybrid' : ''}${fx ? ` fx=${Object.keys(fx).join('+')}${glowFirst ? ' glowFirst' : ''}` : ''}`);
       return { path: r.path, previewPath: r.previewPath };
     } catch { return null; }
     finally {
@@ -9597,6 +9601,14 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 if (isNative() && nativeColorOnly(p, true, i === safeIdx) && !(window as any).__abaiForceWebSave) {
                   const r = ri ? await rawNativeSave(ri, snap, nfmt, { date, current: i === safeIdx, src: srcs[i] }) : await nativeWideSave(srcs[i], snap, nfmt, { date, current: i === safeIdx });
                   if (r) return { ...fromNative(r), route: ri ? 'raw-native' : 'native-color' };
+                }
+                /* 12/12：RAW＋單一效果也走原生（沖洗→發光先算→調色→效果→日期，一次做完） */
+                if (ri && isNative() && !(window as any).__abaiForceWebSave) {
+                  const tiledEffects = nativeTiledEffects(p);
+                  if (tiledEffects) {
+                    const r = await rawNativeSave(ri, snap, nfmt, { date, current: i === safeIdx, src: srcs[i], tiledEffects });
+                    if (r) return { ...fromNative(r), route: 'raw-native' };
+                  }
                 }
                 /* __abaiForceWebSave：專業測試拿網頁成品跟原生成品比對用，平常不會有 */
                 /* 12/12：日期戳記也能跟效果一起走原生（原生在效果算完後才印字，跟網頁順序一樣；舊版 App 會回絕 → 照網頁存） */
