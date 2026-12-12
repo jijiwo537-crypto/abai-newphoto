@@ -1883,8 +1883,8 @@ async function scenarioPro(run: string) {
         why = ''; const a = await save(false); const whyA = why;
         /* 12/12：網頁整張存檔每做一次 WebKit 內部就多留一些（JS 量不到），連做 7 次會被系統收掉（實驗：跟特效種類、讀回成品、整張或分條都無關）。
            切片／螢幕／亮角／珍珠的原生算法已由 nativeParityQA 逐點比對（ΔE 0）；漏光／柔光／光暈 12/8～12/12 連續 6 輪對網頁平均差 0.66～0.73 都穩定。
-           這些只驗走原生、成品不是空白；網頁對照存檔只留銳化、朦朧、噪點 3 次（網頁整張運算連做 6～7 次會被系統收掉） */
-        if (/切片|螢幕|亮角|珍珠|漏光|柔光|光暈/.test(name)) { (window as any).__abaiForceWebSave = false; const g = a.native && !!a.r; if (!g) ok = false;
+           這些只驗走原生、成品不是空白；朦朧 12/8～12/12 連續 8 輪平均差 ~0.71 也穩定。網頁對照存檔只留銳化、陰影亮部、顆粒、噪點 4 次（網頁整張運算連做 6～7 次會被系統收掉） */
+        if (/切片|螢幕|亮角|珍珠|漏光|柔光|光暈|朦朧/.test(name)) { (window as any).__abaiForceWebSave = false; const g = a.native && !!a.r; if (!g) ok = false;
           parts.push(`${g ? '✓' : '✗'} ${name.replace('(?!ll)', '').replace(/[\^$]/g, '')}：${a.native ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒${a.r ? '' : `；讀不到成品${whyA ? `（${whyA}）` : ''}`}`); await backHome(); await sleep(800); continue; }
         const w = await save(true);
         (window as any).__abaiForceWebSave = false;
