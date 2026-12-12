@@ -1753,7 +1753,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     (window as any).__abaiEditZoomTo = (k: number) => { const z = zoomRef.current; if (!z) return false; if (k <= 1) z.resetTransform(0); else { z.centerView(k, 0); const st = z.instance.transformState; z.setTransform(st.positionX - 40, st.positionY - 30, k, 0); } return true; };
     /* 測試用：直接設定一個調整值（專業測試驗原生銳化等，不靠拖滑桿） */
     (window as any).__abaiQaSetParam = (k: string, v: number) => { setParams(prev => ({ ...prev, [k]: v })); return true; };
-    return () => { delete (window as any).__abaiEditZoomTo; delete (window as any).__abaiQaSetParam; };
+    /* 測試用：編輯畫面（預覽畫布）本身，專業測試拿它跟成品比（「成品跟畫面看到的一樣」） */
+    (window as any).__abaiQaPreview = () => displayCanvasRef.current;
+    return () => { delete (window as any).__abaiEditZoomTo; delete (window as any).__abaiQaSetParam; delete (window as any).__abaiQaPreview; };
   }, []);
   const [isInitialCreatingMask, setIsInitialCreatingMask] = useState(false);
   const [dismissedMaskHint, setDismissedMaskHint] = useState(false);

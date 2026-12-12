@@ -1854,47 +1854,40 @@ async function scenarioPro(run: string) {
       /* 12/11：原生分條存檔不再只收四種特殊特效 → 加掃描切片、螢幕、亮角、珍珠光澤（都能分條），一樣跟網頁成品比 */
       /* 12/12 銳化改原生算（ABAIImageCore.sharpen）：同一張照片銳化 60 原生存一次、強制網頁存一次比（取捨：細節在 P3 編碼值上算、網頁在 sRGB 8 位元，差一點點）。
          平均差 ≤1.5、最大 ≤24 算過；也驗走原生（native-color），沒走就是能力判斷或原生回絕 */
-      /* 12/12 陰影／亮部也改原生（ABAIImageCore.localTone）：陰影 +60、亮部 −40 整張縮小比（局部亮度是低頻的），平均差 ≤1.5、最大 ≤20 */
-      for (const [label, vals, crop] of [['銳化 60', { sharpen: 60 }, true], ['陰影 +60／亮部 −40', { shadows: 60, highlights: -40 }, false], ['顆粒 60', { grain: 60 }, true]] as const) {
+      /* 12/12 使用者：「不一定要拿網頁畫法當標準答案」。標準改成「成品跟編輯畫面看到的一樣」＋專業檢查，
+         不再強制做網頁整張存檔（那條連做 5～7 次網頁程序會被系統收掉）。
+         比法：編輯畫面（預覽畫布）和原生成品都縮到 640 寬：平均差 ≤3、亮度平均差 ≤2（細紋理類先再縮 8 倍比顏色）；
+         專業檢查：成品被截成全黑／全白的比例不能比畫面多 0.5% 以上（不能爆掉、不能死黑）；細紋理類成品的細紋理不能比畫面弱一半以上 */
+      const shot = (): { d: Uint8ClampedArray; W: number; H: number } | null => {
+        const c = (window as any).__abaiQaPreview?.() as HTMLCanvasElement | null; if (!c || !c.width || !c.height) return null;
+        const W = 640, H = Math.round(640 * c.height / c.width), o = document.createElement('canvas'); o.width = W; o.height = H;
+        const g = o.getContext('2d', { willReadFrequently: true })!; g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, W, H);
+        const d = g.getImageData(0, 0, W, H).data; o.width = o.height = 0; let lit = 0; for (let i = 0; i < d.length; i += 4 * 97) if (d[i] + d[i + 1] + d[i + 2] > 6) lit++;
+        return lit > 4 ? { d, W, H } : null;
+      };
+      const clip = (d: Uint8ClampedArray) => { let n = 0; for (let i = 0; i < d.length; i += 4) { const mx = Math.max(d[i], d[i + 1], d[i + 2]); if (mx >= 254 || mx <= 1) n++; } return n / (d.length / 4); };
+      const luma = (d: Uint8ClampedArray) => { let s = 0; for (let i = 0; i < d.length; i += 4) s += .2126 * d[i] + .7152 * d[i + 1] + .0722 * d[i + 2]; return s / (d.length / 4); };
+      type Case = [label: string, set: Record<string, number> | string, texture: boolean];
+      const cases: Case[] = [['銳化 60', { sharpen: 60 }, false], ['陰影 +60／亮部 −40', { shadows: 60, highlights: -40 }, false], ['顆粒 60', { grain: 60 }, true],
+        ['朦朧', '朦朧', false], ['漏光', '漏光', false], ['噪點', '噪點', true], ['柔光', '柔光(?!ll)', false], ['光暈', '光暈', false],
+        ['掃描切片', '^掃描切片$', true], ['螢幕', '^螢幕$', false], ['亮角', '^亮角$', false], ['珍珠光澤', '^珍珠光澤$', false]];
+      for (const [label, how, texture] of cases) {
         const f = await photos(1); (window as any).__abaiQAFiles = () => f;
         click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '工具入口')); await settle(); await sleep(1500);
-        const set = (window as any).__abaiQaSetParam; if (!set) throw new Error('沒有 __abaiQaSetParam'); for (const [k, v] of Object.entries(vals)) set(k, v); await sleep(1500);
-        why = ''; const a = await save(false, crop); const whyA = why; const w = await save(true, crop); (window as any).__abaiForceWebSave = false;
-        if (!a.r || !w.r || a.r.W !== w.r.W || a.r.H !== w.r.H) { ok = false; parts.push(`✗ ${label}：讀不到成品或尺寸不同（路線 ${a.route}${whyA ? `；${whyA}` : ''}）`); }
-        else {
-          const A = box(a.r.d, a.r.W, a.r.H, 1), B = box(w.r.d, w.r.W, w.r.H, 1); let s2 = 0, m2 = 0; for (let i = 0; i < A.length; i++) { const dd = Math.abs(A[i] - B[i]); s2 += dd; if (dd > m2) m2 = dd; }
-          const ga = grain(a.r.d, a.r.W, a.r.H), gw = grain(w.r.d, w.r.W, w.r.H), ratio = ga / Math.max(.01, gw), webOk = !w.route.includes('native');
-          const mean = s2 / A.length, nat = a.route.includes('native-color');
-          /* 顆粒是隨機圖樣，逐點不會一樣：改比每 32×32 一格的平均顏色（≤2.5）和細紋理強度（0.8～1.25） */
-          const isGrain = label.startsWith('顆粒'); let gm = mean, gx = m2;
-          /* 中間原尺寸那塊：顆粒放大約 3.7 倍，8×8 一格只平均到 ~5 顆，兩張各自隨機的圖樣本來就差 ~4 → 用 32×32 一格（~75 顆） */
-          if (isGrain) { const A8 = box(a.r.d, a.r.W, a.r.H, 32), B8 = box(w.r.d, w.r.W, w.r.H, 32); let s8 = 0, m8 = 0; for (let i = 0; i < A8.length; i++) { const dd = Math.abs(A8[i] - B8[i]); s8 += dd; if (dd > m8) m8 = dd; } gm = s8 / A8.length; gx = m8; }
-          const g = nat && webOk && (isGrain ? gm <= 2.5 && ratio > .8 && ratio < 1.25 : mean <= 1.5 && m2 <= (crop ? 24 : 20) && (!crop || (ratio > .85 && ratio < 1.18))); if (!g) ok = false;
-          parts.push(`${g ? '✓' : '✗'} ${label}${crop ? '（中間原尺寸）' : ''}：${nat ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒、網頁${webOk ? '' : `沒走網頁（${w.route}）`} ${w.sec.toFixed(1)} 秒；${isGrain ? '每 32×32 一格' : ''}平均差 ${gm.toFixed(2)}、最大 ${gx.toFixed(0)}${crop ? `；細紋理 原生 ${ga.toFixed(2)}／網頁 ${gw.toFixed(2)}` : ''}`);
-          void import('./stability').then(m => m.stabilityLog(`專業測試 ${parts[parts.length - 1]}`)).catch(() => {});
-        }
-        await backHome(); await sleep(800);
-      }
-      for (const [name, noise] of [['朦朧', false], ['漏光', false], ['噪點', true], ['柔光(?!ll)', false], ['光暈', false], ['^掃描切片$', true], ['^螢幕$', false], ['^亮角$', false], ['^珍珠光澤$', false]] as const) {
-        const f = await photos(1); (window as any).__abaiQAFiles = () => f;
-        click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '工具入口')); await settle(); await sleep(800);
-        const et = document.querySelector('button[data-edit-tab="effects"]') as HTMLElement | null; if (!et) throw new Error('找不到特效分頁'); click(et); await sleep(1200);
-        const b = buttons().find(x => new RegExp(name).test(x.textContent || '') && visible(x)); if (!b) throw new Error(`找不到特效「${name}」`); click(b); await sleep(3500);
-        why = ''; const a = await save(false); const whyA = why;
-        /* 12/12：網頁整張存檔每做一次 WebKit 內部就多留一些（JS 量不到），連做 7 次會被系統收掉（實驗：跟特效種類、讀回成品、整張或分條都無關）。
-           切片／螢幕／亮角／珍珠的原生算法已由 nativeParityQA 逐點比對（ΔE 0）；漏光／柔光／光暈 12/8～12/12 連續 6 輪對網頁平均差 0.66～0.73 都穩定。
-           這些只驗走原生、成品不是空白；朦朧 12/8～12/12 連續 8 輪平均差 ~0.71 也穩定。網頁對照存檔只留銳化、陰影亮部、顆粒、噪點 4 次（網頁整張運算連做 6～7 次會被系統收掉） */
-        if (/切片|螢幕|亮角|珍珠|漏光|柔光|光暈|朦朧/.test(name)) { (window as any).__abaiForceWebSave = false; const g = a.native && !!a.r; if (!g) ok = false;
-          parts.push(`${g ? '✓' : '✗'} ${name.replace('(?!ll)', '').replace(/[\^$]/g, '')}：${a.native ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒${a.r ? '' : `；讀不到成品${whyA ? `（${whyA}）` : ''}`}`); await backHome(); await sleep(800); continue; }
-        const w = await save(true);
-        (window as any).__abaiForceWebSave = false;
-        if (!a.r || !w.r || a.r.W !== w.r.W || a.r.H !== w.r.H) { ok = false; parts.push(`${name}：讀不到成品或尺寸不同（原生 ${a.r ? `${a.r.W}×${a.r.H}` : '空白'}／網頁 ${w.r ? `${w.r.W}×${w.r.H}` : '空白'}；路線 ${a.route}${whyA ? `；${whyA}` : ''}）`); await backHome(); await sleep(800); continue; }
-        const k = noise ? 8 : 1, A = box(a.r.d, a.r.W, a.r.H, k), B = box(w.r.d, w.r.W, w.r.H, k);
-        let s = 0, m = 0; for (let i = 0; i < A.length; i++) { const dd = Math.abs(A[i] - B[i]); s += dd; if (dd > m) m = dd; }
-        const mean = s / A.length, ga = grain(a.r.d, a.r.W, a.r.H), gw = grain(w.r.d, w.r.W, w.r.H), ratio = ga / Math.max(.01, gw);
-        const good = a.native && mean <= 2.5 && (!noise || (ratio > .8 && ratio < 1.25));
-        if (!good) ok = false;
-        parts.push(`${good ? '✓' : '✗'} ${name.replace('(?!ll)', '').replace(/[\^$]/g, '')}：${a.native ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒、網頁 ${w.sec.toFixed(1)} 秒；${noise ? '縮小 8 倍後' : ''}平均差 ${mean.toFixed(2)}、最大 ${m.toFixed(0)}${noise ? `；顆粒強度 原生 ${ga.toFixed(1)}／網頁 ${gw.toFixed(1)}` : ''}`);
+        if (typeof how === 'string') {
+          const et = document.querySelector('button[data-edit-tab="effects"]') as HTMLElement | null; if (!et) throw new Error('找不到特效分頁'); click(et); await sleep(1200);
+          const b = buttons().find(x => new RegExp(how).test(x.textContent || '') && visible(x)); if (!b) throw new Error(`找不到特效「${label}」`); click(b);
+        } else { const set = (window as any).__abaiQaSetParam; if (!set) throw new Error('沒有 __abaiQaSetParam'); for (const [k, v] of Object.entries(how)) set(k, v); }
+        await sleep(3500);
+        const pv = shot(); why = ''; const a = await save(false);
+        if (!pv || !a.r || a.r.W !== pv.W || Math.abs(a.r.H - pv.H) > 1) { ok = false; parts.push(`✗ ${label}：${pv ? '' : '讀不到編輯畫面；'}${a.r ? `成品 ${a.r.W}×${a.r.H}／畫面 ${pv?.W}×${pv?.H}` : `讀不到成品${why ? `（${why}）` : ''}`}；路線 ${a.route}`); await backHome(); await sleep(800); continue; }
+        const H = Math.min(a.r.H, pv.H), k = texture ? 8 : 1, A = box(a.r.d, 640, H, k), B = box(pv.d, 640, H, k);
+        let s2 = 0, m2 = 0; for (let i = 0; i < A.length; i++) { const dd = Math.abs(A[i] - B[i]); s2 += dd; if (dd > m2) m2 = dd; }
+        const mean = s2 / A.length, dl = luma(a.r.d) - luma(pv.d), dc = clip(a.r.d) - clip(pv.d);
+        const ga = grain(a.r.d, 640, H), gp = grain(pv.d, 640, H), texOk = !texture || ga > gp * .5;
+        const g = a.native && mean <= 3 && Math.abs(dl) <= 2 && dc <= .005 && texOk; if (!g) ok = false;
+        parts.push(`${g ? '✓' : '✗'} ${label}：${a.native ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒；對編輯畫面${texture ? '（縮小 8 倍）' : ''}平均差 ${mean.toFixed(2)}、最大 ${m2.toFixed(0)}、亮度 ${dl >= 0 ? '+' : ''}${dl.toFixed(1)}、截斷 ${dc >= 0 ? '+' : ''}${(dc * 100).toFixed(2)}%${texture ? `；細紋理 成品 ${ga.toFixed(2)}／畫面 ${gp.toFixed(2)}` : ''}`);
+        void import('./stability').then(m => m.stabilityLog(`專業測試 ${parts[parts.length - 1]}`)).catch(() => {});
         await backHome(); await sleep(800);
       }
       /* 連存不能越存越多：12/12 每存一次多留 12～14MB，第 13 次被系統收掉。平均每次多超過 8MB 就算沒過（開頭幾次是快取暖機，正常連存 4～6MB；以前漏的時候是 13MB） */
@@ -1907,7 +1900,7 @@ async function scenarioPro(run: string) {
 
   /* ── 測試清單：每個功能、每種情況 ── */
   const steps: { id: string; name: string; run: () => Promise<StepOut> }[] = [
-    { id: 'editOpticNative', name: '修圖：銳化／陰影亮部／顆粒／朦朧／漏光／噪點／柔光／光暈／切片／螢幕／亮角／珍珠原生存檔，和網頁成品比對', run: opticNative },
+    { id: 'editOpticNative', name: '修圖：銳化／陰影亮部／顆粒／朦朧／漏光／噪點／柔光／光暈／切片／螢幕／亮角／珍珠原生存檔，和編輯畫面比對', run: opticNative },
     { id: 'edit48', name: '修圖：4800 萬像素＋濾鏡＋特效', run: tool(TOOL_ENTRY.edit, () => photos(1, { w: 8064, h: 6048 }), /修下一張/, 1, filterAndFx) },
     { id: 'batch20', name: '批量修圖：20 張（上限）', run: tool(TOOL_ENTRY.edit, () => photos(20), /修下一張/, 20, async () => { await tapText(/^F5$/); }) },
     { id: 'art', name: '藝術效果：1200 萬像素', run: tool(TOOL_ENTRY.art, () => photos(1), /修下一張/, 1) },
