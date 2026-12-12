@@ -574,6 +574,10 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
     if (cmAliveRef.current) return;
     for (const im of [srcImgRef.current, refImgRef.current, previewSrcRef.current]) im?.removeAttribute('src');
     plainBmpRef.current?.bmp.close(); plainBmpRef.current = null; plainBmpWaitRef.current = null; previewSrcRef.current = null;
+    /* 12/12：預覽像素（長邊 1400，約 6MB）跟著算出來的幾份也放掉 —— 實機每進出一次編輯器就多留一份（heapGrowthTop 指到 toImageData），
+       連開十幾次網頁程序被系統收掉 */
+    previewRef.current = null; glImageRef.current = null; processedRef.current = null; skinRef.current = null; weightRef.current = null;
+    luts0Ref.current = null; lutCacheRef.current = { src: null, map: new Map() };
   }, 0); }; }, []);
 
   /* AI 模式（AI 寫實＝CAP-VSTNet）：第一次選到才算（要下載模型、算十幾秒）。
