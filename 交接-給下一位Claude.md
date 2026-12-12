@@ -734,3 +734,6 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - RAW：RawDecodePlugin.developRender 也接 localTone＋editorExtras（銳化→顆粒→彩噪 II→遮色片），caps.rawExtras。
 - 記憶體：仿色工作室（ColorMatchStudio，內嵌在編輯器）每次進出留一份 1400px 預覽像素（約 6MB）→ 卸載時清 previewRef／glImageRef／processedRef／色彩表快取。對應 source map 方法：`git worktree add /tmp/abai-wt <sha>`＋連 node_modules，`npx vite build --sourcemap`，hash 會跟 CI 一樣，用 source-map-js 對位置。
 - 待使用者同意：nativeQA 加「真實 RAW 原生後段」測試（rawExtrasNative）那次修改被自動權限擋下。
+- 12/12 傍晚 20170149：editOpticNative 20 項全過、沒閃退（含柔光＋銳化／調色、光暈＋調色、漏光＋顆粒、彩噪 II（32 倍比）、遮色片）；rawExtrasNative（RAW＋銳化＋顆粒、RAW＋遮色片）過。
+- 柔光／光暈原生存檔以前「先調色再加光」，網頁是「原圖先加光再調色」→ 有調色就對不上（已上線的 bug）。修：ABAIPipeline.glowFirst（原圖分塊加光→8 位元 sRGB 檔→CIImage），caps.glowFirst。
+- 仍待查：①柔光／光暈＋陰影亮部原生暗 9（同底圖同公式），暫時照網頁存；②RAW＋陰影亮部原生亮 7.9、最大差 122（底圖位置疑似對不上），暫時照網頁存；③連開 20 次編輯器時 WebKit 被收（JS 量穩定，疑似 WebGL／畫布），這次 20 項沒再發生。
