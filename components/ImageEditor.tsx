@@ -8767,7 +8767,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
      同樣只有非 RAW 的 nativeWideSave 會帶 */
   /* 顆粒（12/12）也一樣：ABAIImageCore.grain，只有非 RAW 的 nativeWideSave 會帶 */
   const nativeColorCompatible = (p: EditorParams, sharpenOk = false) =>
-    !uses2dEffects(sharpenOk ? { ...p, grain: 0 } : p) && !hasGlow(p) && (sharpenOk || (!p.sharpen && !p.shadows && !p.highlights));
+    !uses2dEffects(sharpenOk ? { ...p, grain: 0, colorNoise2: 0 } : p) && !hasGlow(p) && (sharpenOk || (!p.sharpen && !p.shadows && !p.highlights));
   const nativeColorOnly = (p: EditorParams, sharpenOk = false) => nativeColorCompatible(p, sharpenOk) && !hasActiveFx(p);
   /* 單一個朦朧／漏光／噪點（沒有別的特效、遮色片、顆粒…）：原生分塊的光學效果跟編輯頁預覽同一套數學
      （tests/native-parity/optics 逐點比對過 halationLayer），預覽和網頁成品本機量過平均差 <2／255。
@@ -8785,7 +8785,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     /* hasGlow 把柔光／光暈本身也算進去：這裡只排除「其他」發光特效（柔光／光暈本身由下面的開關決定） */
     /* 12/12：銳化、陰影／亮部、顆粒原生都會做了（順序跟網頁一樣：調色→局部→銳化→顆粒→光學效果），可以跟光學效果一起走原生 */
     if (hasActiveFx(p) || hasGlow({ ...p, soft: 0, fringeIntensity: 0 }) || anyMask(p)) return;
-    if (p.colorNoise2 || p.vignette) return;
+    if (p.vignette) return;
     if ((p.soft || p.fringeIntensity) && !nativeSoftSave()) return;
     const on = Object.keys(OPTIC_KEYS).filter(k => Number(p[k as keyof EditorParams]) > 0);
     if (on.length !== 1) return;
@@ -8897,14 +8897,14 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         r = await api.render({ ...common, basePath });
       } else {
         const localSH = !!(p.shadows || p.highlights);
-        if (tiledOnly || p.sharpen > 0 || localSH || p.grain > 0) { const caps = await api.capabilities() as any; if ((tiledOnly && (!caps.tiledExport || (optic && !caps.tiledOptics))) || (p.sharpen > 0 && !caps.sharpen) || (localSH && !caps.localTone) || (p.grain > 0 && !caps.grain)) return null; }
+        if (tiledOnly || p.sharpen > 0 || localSH || p.grain > 0 || p.colorNoise2 > 0) { const caps = await api.capabilities() as any; if ((tiledOnly && (!caps.tiledExport || (optic && !caps.tiledOptics))) || (p.sharpen > 0 && !caps.sharpen) || (localSH && !caps.localTone) || (p.grain > 0 && !caps.grain) || (p.colorNoise2 > 0 && !caps.colorNoise2)) return null; }
         if (localSH && !isGeoIdentity(snap.geo)) return null;   // 底圖要跟原圖位置對得上
         const local = localSH ? await nativeLocalArgs(root, p) : null;
         if (localSH && !local) return null;
         const cube = await bakeNativeCube(snap, localSH);
         if (!cube) return null;
         cubePath = cube.cubePath;
-        r = await api.render({ ...common, ...cube, tiledOnly, tiledEffects: opt.tiledEffects, ...(p.sharpen > 0 ? { sharpen: p.sharpen } : {}), ...(p.grain > 0 ? { grain: p.grain } : {}), ...(local || {}) } as any);
+        r = await api.render({ ...common, ...cube, tiledOnly, tiledEffects: opt.tiledEffects, ...(p.sharpen > 0 ? { sharpen: p.sharpen } : {}), ...(p.grain > 0 ? { grain: p.grain } : {}), ...(p.colorNoise2 > 0 ? { colorNoise2: p.colorNoise2 } : {}), ...(local || {}) } as any);
       }
       if (!r?.path) return null;
       qaLog(`wide ${base ? 'hybrid ' : ''}save: ${fmt} ${r.width}x${r.height}`);

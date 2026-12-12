@@ -1880,7 +1880,7 @@ async function scenarioPro(run: string) {
         ['朦朧', '朦朧', false], ['漏光', '漏光', false], ['噪點', '噪點', true], ['柔光', '柔光(?!ll)', false], ['光暈', '光暈', false],
         ['掃描切片', '^掃描切片$', true], ['螢幕', '^螢幕$', false], ['亮角', '^亮角$', false], ['珍珠光澤', '^珍珠光澤$', false],
         /* 12/12：光學效果疊銳化／陰影亮部／顆粒也走原生 */
-        ['柔光＋銳化＋陰影亮部', '柔光(?!ll)', false, { sharpen: 50, shadows: 40, highlights: -30 }], ['漏光＋顆粒', '漏光', true, { grain: 50 }]];
+        ['柔光＋銳化＋陰影亮部', '柔光(?!ll)', false, { sharpen: 50, shadows: 40, highlights: -30 }], ['漏光＋顆粒', '漏光', true, { grain: 50 }], ['彩噪 II 60', { colorNoise2: 60 }, true]];
       for (const [label, how, texture, extra] of cases) {
         const f = await photos(1); (window as any).__abaiQAFiles = () => f;
         click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '工具入口')); await settle(); await sleep(1500);
@@ -1916,7 +1916,7 @@ async function scenarioPro(run: string) {
 
   /* ── 測試清單：每個功能、每種情況 ── */
   const steps: { id: string; name: string; run: () => Promise<StepOut> }[] = [
-    { id: 'editOpticNative', name: '修圖：銳化／陰影亮部／顆粒／朦朧／漏光／噪點／柔光／光暈／切片／螢幕／亮角／珍珠原生存檔，和編輯畫面比對', run: opticNative },
+    { id: 'editOpticNative', name: '修圖：銳化／陰影亮部／顆粒／彩噪II／朦朧／漏光／噪點／柔光／光暈／切片／螢幕／亮角／珍珠原生存檔，和編輯畫面比對', run: opticNative },
     { id: 'edit48', name: '修圖：4800 萬像素＋濾鏡＋特效', run: tool(TOOL_ENTRY.edit, () => photos(1, { w: 8064, h: 6048 }), /修下一張/, 1, filterAndFx) },
     { id: 'batch20', name: '批量修圖：20 張（上限）', run: tool(TOOL_ENTRY.edit, () => photos(20), /修下一張/, 20, async () => { await tapText(/^F5$/); }) },
     { id: 'art', name: '藝術效果：1200 萬像素', run: tool(TOOL_ENTRY.art, () => photos(1), /修下一張/, 1) },

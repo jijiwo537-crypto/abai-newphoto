@@ -491,6 +491,41 @@ enum ABAIImageCore {
         return out.applyingFilter("CISRGBToneCurveToLinear").cropped(to: ext)
     }
 
+    /* 彩噪 II（網頁 ImageEditor 第 3 步）：在長邊 800 的工作圖上鋪彩色雜訊（雜訊一格＝原圖 2×scale1080 像素），
+       透明度＝強度×0.756×(1−亮度³)（亮度取工作圖、編碼值），工作圖放大回原尺寸再用 overlay 疊上 */
+    private static let noise2Kernel = CIColorKernel(source: """
+    kernel vec4 abaiNoise2(__sample c, __sample n, __sample m, float a) {
+        vec3 b = clamp(c.rgb, 0.0, 1.0), s = n.rgb;
+        float l = clamp(dot(m.rgb, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
+        vec3 o = mix(2.0 * b * s, 1.0 - 2.0 * (1.0 - b) * (1.0 - s), step(0.5, b));
+        return vec4(mix(c.rgb, o, a * (1.0 - l * l * l)), c.a);
+    }
+    """)
+    static func colorNoise2(_ image: CIImage, amount: Double) -> CIImage {
+        let ext = image.extent
+        guard amount > 0, amount.isFinite, let kern = noise2Kernel, !ext.isInfinite, !ext.isEmpty else { return image }
+        let n = 512
+        var bytes = [UInt8](repeating: 255, count: n * n * 4)
+        var rng = SystemRandomNumberGenerator()
+        for i in stride(from: 0, to: bytes.count, by: 4) { bytes[i] = UInt8.random(in: 0...254, using: &rng); bytes[i + 1] = UInt8.random(in: 0...254, using: &rng); bytes[i + 2] = UInt8.random(in: 0...254, using: &rng) }
+        let tile = CIImage(bitmapData: Data(bytes), bytesPerRow: n * 4, size: CGSize(width: n, height: n), format: .RGBA8, colorSpace: nil)
+        let maxSide = max(ext.width, ext.height), k = min(1, 800 / maxSide)
+        let pw = max(1, floor(ext.width * k)), ph = max(1, floor(ext.height * k))
+        let sx = ext.width / pw, sy = ext.height / ph
+        /* 工作圖上的雜訊：一格 = scale1080×2×k 個工作像素，再線性放大回原尺寸（跟網頁畫布放大一樣變柔） */
+        let tiler = CIFilter.affineTile(); tiler.inputImage = tile
+        let ns = maxSide / 1080 * 2 * k; tiler.transform = CGAffineTransform(scaleX: ns, y: ns)
+        guard let tiled = tiler.outputImage else { return image }
+        let small = CGRect(x: 0, y: 0, width: pw, height: ph)
+        let up = CGAffineTransform(scaleX: sx, y: sy).concatenating(CGAffineTransform(translationX: ext.minX, y: ext.minY))
+        let pattern = tiled.cropped(to: small).clampedToExtent().transformed(by: up).cropped(to: ext)
+        let enc = image.applyingFilter("CILinearToSRGBToneCurve")
+        /* 亮度遮罩：網頁從長邊 800 的工作圖取、再放大（等於模糊過）—— 這裡直接在原尺寸用一格工作像素寬的方塊模糊 */
+        let maskUp = enc.clampedToExtent().applyingFilter("CIBoxBlur", parameters: ["inputRadius": max(1, sx)]).cropped(to: ext)
+        guard let out = kern.apply(extent: ext, arguments: [enc, pattern, maskUp, min(100, amount) / 100 * 0.756]) else { return image }
+        return out.applyingFilter("CISRGBToneCurveToLinear").cropped(to: ext)
+    }
+
     /// 存成 8 位元前的抖色：約 1/255 的細微雜訊，把濾鏡在漸層上造成的色階打散（肉眼看不到雜訊）
     static func dither(_ image: CIImage) -> CIImage {
         guard let f = CIFilter(name: "CIDither") else { return image }
