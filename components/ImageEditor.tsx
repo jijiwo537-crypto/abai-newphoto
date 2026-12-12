@@ -8786,20 +8786,23 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /* 12/5：原生改 8 位元＋ImageIO 編碼，並在原生端自檢全黑（全黑就丟例外 → 這裡拿到 null → 照網頁存），所以開給使用者。
      專業測試比對網頁成品時用 __abaiForceWebSave 關掉 */
   const nativeOpticSave = () => !!(window as any).__abaiForceNativeOptic || !(window as any).__abaiForceWebSave;
-  const nativeTiledOptic = (p: EditorParams): Record<string, number> | undefined => {
+  const nativeTiledOptic = (p: EditorParams, masksOk = false): Record<string, number> | undefined => {
     /* hasGlow 把柔光／光暈本身也算進去：這裡只排除「其他」發光特效（柔光／光暈本身由下面的開關決定） */
     /* 12/12：銳化、陰影／亮部、顆粒原生都會做了（順序跟網頁一樣：調色→局部→銳化→顆粒→光學效果），可以跟光學效果一起走原生 */
-    if (hasActiveFx(p) || hasGlow({ ...p, soft: 0, fringeIntensity: 0 }) || anyMask(p)) return;
+    /* 12/12：遮色片在網頁是「光學效果之後、特效之前」：柔光／光暈原生先算（glowFirst）→ 調色 → 遮色片，順序一樣，可以收；
+       朦朧／漏光／噪點在網頁先於遮色片、原生在後，順序不同 → 有遮色片照網頁存 */
+    if (hasActiveFx(p) || hasGlow({ ...p, soft: 0, fringeIntensity: 0 }) || (anyMask(p) && !(masksOk && (p.soft || p.fringeIntensity)))) return;
     if (p.vignette) return;
     if ((p.soft || p.fringeIntensity) && !nativeSoftSave()) return;
     const on = Object.keys(OPTIC_KEYS).filter(k => Number(p[k as keyof EditorParams]) > 0);
     if (on.length !== 1) return;
     return Object.fromEntries([on[0], ...OPTIC_KEYS[on[0]]].map(k => [k, Number(p[k as keyof EditorParams])]));
   };
-  const nativeTiledEffects = (p: EditorParams): Record<string, number> | undefined => {
+  /** masksOk：存的是正在顯示的那張（遮色片的遮罩只在記憶體裡有這一張的） */
+  const nativeTiledEffects = (p: EditorParams, masksOk = false): Record<string, number> | undefined => {
     /* 暫停（12/4）：實機原生光學存檔的成品是全黑（預覽 2560×1920 只有 77KB、畫出來全黑），查清楚前一律走網頁存 */
-    const optic = nativeOpticSave() ? nativeTiledOptic(p) : undefined; if (optic) return optic;
-    if (!nativeColorCompatible(p, true)) return;
+    const optic = nativeOpticSave() ? nativeTiledOptic(p, masksOk) : undefined; if (optic) return optic;
+    if (!nativeColorCompatible(p, true, masksOk)) return;
     const active = FX_DEFS.filter(d => Number(p[d.id as keyof EditorParams]) > 0);
     if (active.length !== 1) return;   // 12/11：每種單一特效都試原生分條（原生不能分條的會回 requiresFullScene，退回網頁存）
     return Object.fromEntries(active.flatMap(d => [
@@ -8908,7 +8911,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const nativeWideSave = async (src: string, snap: BatchSnap, fmt: 'heic10' | 'jpeg' | 'png',
     opt: { base?: { path?: string; url?: string }; date?: string; tiledEffects?: Record<string, number>; current?: boolean } = {}): Promise<NativeOut | null> => {
     const p = snap.params, base = opt.base;
-    const masked = !base && !opt.tiledEffects && !!opt.current && anyMask(p) && maskList(p).list.some(m => m.maskCreated && hasMaskAdj(m));
+    const masked = !base && !!opt.current && anyMask(p) && maskList(p).list.some(m => m.maskCreated && hasMaskAdj(m));
     const optic = nativeOpticSave() && !base && !!opt.tiledEffects && !!nativeTiledOptic(p);
     if (!(base ? nativeHybridOk(p) : optic || (opt.tiledEffects ? nativeColorCompatible(p, true) : nativeColorOnly(p, true, !!opt.current)))) return null;
     /* 換過人像／仿色（或合併過）的照片：畫面一定要用網頁的成品（base），原生只負責從「最原始的那張原圖」補回廣色域與 HDR 亮部。
@@ -8939,7 +8942,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         r = await api.render({ ...common, basePath });
       } else {
         const localSH = !!(p.shadows || p.highlights);
-        if (tiledOnly || p.sharpen > 0 || localSH || p.grain > 0 || p.colorNoise2 > 0 || masked) { const caps = await api.capabilities() as any; if ((masked && (!caps.masks || tiledOnly)) || (tiledOnly && (!caps.tiledExport || (optic && !caps.tiledOptics))) || (p.sharpen > 0 && !caps.sharpen) || (localSH && !caps.localTone) || (p.grain > 0 && !caps.grain) || (p.colorNoise2 > 0 && !caps.colorNoise2)) return null; }
+        if (tiledOnly || p.sharpen > 0 || localSH || p.grain > 0 || p.colorNoise2 > 0 || masked) { const caps = await api.capabilities() as any; if ((masked && (!caps.masks || (tiledOnly && !caps.tiledMasks))) || (tiledOnly && (!caps.tiledExport || (optic && !caps.tiledOptics))) || (p.sharpen > 0 && !caps.sharpen) || (localSH && !caps.localTone) || (p.grain > 0 && !caps.grain) || (p.colorNoise2 > 0 && !caps.colorNoise2)) return null; }
         if (localSH && !isGeoIdentity(snap.geo)) return null;   // 底圖要跟原圖位置對得上
         /* 12/12：柔光／光暈跟網頁一樣在原圖上先算（原生 glowFirst）。陰影亮部的底圖也要從「加了光」的那張算：
            用編輯畫面那份（buffers.preview.source 就是原圖＋光，見 syncGlowSource），只有存正在顯示的那張、而且光已經對上這組參數才做得到 */
@@ -9613,7 +9616,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 /* __abaiForceWebSave：專業測試拿網頁成品跟原生成品比對用，平常不會有 */
                 /* 12/12：日期戳記也能跟效果一起走原生（原生在效果算完後才印字，跟網頁順序一樣；舊版 App 會回絕 → 照網頁存） */
                 if (!ri && isNative() && !(window as any).__abaiForceWebSave) {
-                  const tiledEffects = nativeTiledEffects(p);
+                  const tiledEffects = nativeTiledEffects(p, i === safeIdx);
                   if (tiledEffects) {
                     const r = await nativeWideSave(srcs[i], snap, nfmt, { tiledEffects, current: i === safeIdx, date });
                     if (r) return { ...fromNative(r), route: 'native-tiled-effects' };

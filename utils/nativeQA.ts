@@ -1887,7 +1887,10 @@ async function scenarioPro(run: string) {
         /* 12/12：遮色片（局部調整）原生：放射狀、提亮＋暖 */
         ['遮色片 放射狀', { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }, false],
         /* 12/12：相機日期＋特效改走原生（原生在特效算完後才把字加到右下角）：要走原生、右下角要真的有字（比畫面亮）、其他地方跟畫面一樣 */
-        ['漏光＋日期', '漏光', false, { __abaiQADate: "'26 12 12" }]];
+        ['漏光＋日期', '漏光', false, { __abaiQADate: "'26 12 12" }],
+        /* 12/12：特效＋遮色片、柔光＋遮色片也走原生（遮色片在特效前、柔光後，跟網頁同順序） */
+        ['螢幕＋遮色片', '^螢幕$', false, { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }],
+        ['柔光＋遮色片', '柔光(?!ll)', false, { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }]];
       const rawCases: Case[] = [['RAW＋銳化＋顆粒', { sharpen: 50, grain: 40 }, false], ['RAW＋陰影亮部', { shadows: 40, highlights: -30 }, false],
         ['RAW＋遮色片 放射狀', { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }, false],
         /* 12/12：RAW＋單一效果改走原生分塊（沖洗→柔光先算→調色→效果→日期） */
