@@ -230,7 +230,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                 var glowFile: URL? = nil
                 defer { if let u = glowFile { try? FileManager.default.removeItem(at: u) } }
                 if glowFirst, tiledOnly, !tiledEffects.isEmpty {
-                    do { let (g, u) = try ABAIPipeline.shared.glowFirst(img, fx: tiledEffects); img = g; glowFile = u; tiledFx = [:] }
+                    do { let (g, u) = try ABAIPipeline.shared.glowFirst(img, fx: tiledEffects); img = g; glowFile = u; tiledFx = ABAIPipeline.afterGlow(tiledEffects) }
                     catch { call.reject("發光先算失敗：\(error.localizedDescription)"); return }
                 }
                 var cube: ABAIImageCore.Cube?

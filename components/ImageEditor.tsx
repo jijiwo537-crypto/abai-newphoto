@@ -8786,6 +8786,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /* 12/5：原生改 8 位元＋ImageIO 編碼，並在原生端自檢全黑（全黑就丟例外 → 這裡拿到 null → 照網頁存），所以開給使用者。
      專業測試比對網頁成品時用 __abaiForceWebSave 關掉 */
   const nativeOpticSave = () => !!(window as any).__abaiForceNativeOptic || !(window as any).__abaiForceWebSave;
+  /** 特效全部歸零的參數（判斷光學那一部分能不能走原生用） */
+  const noFx = (p: EditorParams): EditorParams => ({ ...p, ...Object.fromEntries(FX_DEFS.map(d => [d.id, 0])) } as EditorParams);
   const nativeTiledOptic = (p: EditorParams, masksOk = false): Record<string, number> | undefined => {
     /* hasGlow 把柔光／光暈本身也算進去：這裡只排除「其他」發光特效（柔光／光暈本身由下面的開關決定） */
     /* 12/12：銳化、陰影／亮部、顆粒原生都會做了（順序跟網頁一樣：調色→局部→銳化→顆粒→光學效果），可以跟光學效果一起走原生 */
@@ -8801,14 +8803,17 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /** masksOk：存的是正在顯示的那張（遮色片的遮罩只在記憶體裡有這一張的） */
   const nativeTiledEffects = (p: EditorParams, masksOk = false): Record<string, number> | undefined => {
     /* 暫停（12/4）：實機原生光學存檔的成品是全黑（預覽 2560×1920 只有 77KB、畫出來全黑），查清楚前一律走網頁存 */
-    const optic = nativeOpticSave() ? nativeTiledOptic(p, masksOk) : undefined; if (optic) return optic;
-    if (!nativeColorCompatible(p, true, masksOk)) return;
     const active = FX_DEFS.filter(d => Number(p[d.id as keyof EditorParams]) > 0);
-    if (active.length !== 1) return;   // 12/11：每種單一特效都試原生分條（原生不能分條的會回 requiresFullScene，退回網頁存）
-    return Object.fromEntries(active.flatMap(d => [
+    /* 12/12：光學效果（一種）＋特效（最多兩種）也收：網頁順序是 光學 → 遮色片 → 特效，原生分塊同順序。
+       發光類特效（曝光溢出、Y2K、變形寬銀幕）網頁在原圖上先算、原生在最後，有調色就對不上 → 照網頁存 */
+    const optic = nativeOpticSave() ? nativeTiledOptic(noFx(p), masksOk) : undefined;
+    if (!active.length) return optic;
+    if (active.length > 2 || hasGlow({ ...p, soft: 0, fringeIntensity: 0 })) return;
+    if (!optic && !nativeColorCompatible(p, true, masksOk)) return;   // 12/11：每種特效都試原生分條（原生不能分條的會回 requiresFullScene，退回網頁存）
+    return Object.fromEntries([...Object.entries(optic || {}), ...active.flatMap(d => [
       [d.id, Number(p[d.id as keyof EditorParams])],
       ...d.params.map(param => [param.id, Number(p[param.id as keyof EditorParams] ?? param.def)]),
-    ]));
+    ])]);
   };
   /** 有局部、空間類編輯，但還能「網頁成品＋原圖超出 sRGB 的部分」補回廣色域的：
       不能有模糊類（柔光、光暈、漏光、模糊、發光、GLSL 特效）—— 補回的清晰細節會跟模糊的畫面錯開；
@@ -8912,7 +8917,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     opt: { base?: { path?: string; url?: string }; date?: string; tiledEffects?: Record<string, number>; current?: boolean } = {}): Promise<NativeOut | null> => {
     const p = snap.params, base = opt.base;
     const masked = !base && !!opt.current && anyMask(p) && maskList(p).list.some(m => m.maskCreated && hasMaskAdj(m));
-    const optic = nativeOpticSave() && !base && !!opt.tiledEffects && !!nativeTiledOptic(p);
+    const optic = nativeOpticSave() && !base && !!opt.tiledEffects && !!nativeTiledOptic(noFx(p), true);
     if (!(base ? nativeHybridOk(p) : optic || (opt.tiledEffects ? nativeColorCompatible(p, true) : nativeColorOnly(p, true, !!opt.current)))) return null;
     /* 換過人像／仿色（或合併過）的照片：畫面一定要用網頁的成品（base），原生只負責從「最原始的那張原圖」補回廣色域與 HDR 亮部。
        沒有成品就不能只套色彩表（那會把人像／仿色的效果丟掉）。最原始那張是 RAW 的照舊走網頁那條 */

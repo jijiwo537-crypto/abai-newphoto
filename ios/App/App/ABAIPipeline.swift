@@ -436,6 +436,10 @@ final class ABAIPipeline {
     /// 12/12：發光類（柔光／光暈）跟網頁一樣「在原圖上先算」（網頁 syncGlowSource：先加光、再調色／陰影亮部／銳化）。
     /// 原圖逐條寫進 16 位元暫存檔 → 光學分塊（跟 exportTiledColour 同一套）→ 轉 8 位元 sRGB 檔 → 交回一張 CIImage。
     /// 不從 16 位元檔直接建 CIImage（iPhone 上讀出全 0，見 exportTiledColour 結尾）。回傳的 url 是那個 8 位元檔，呼叫端用完要刪
+    /// glowFirst 用掉的鍵（柔光／光暈和它們的細項）：剩下的（特效）照舊交給分塊匯出
+    static let glowKeys: Set<String> = ["soft", "softThreshold", "softRadius", "softColor", "fringeIntensity", "fringeSize", "fringeFeather", "fringeHue"]
+    static func afterGlow(_ fx: [String: Any]) -> [String: Any] { fx.filter { !glowKeys.contains($0.key) } }
+
     func glowFirst(_ source: CIImage, fx: [String: Any], stripPixels: Int = 524_288) throws -> (CIImage, URL) {
         let bounds = source.extent
         guard !bounds.isInfinite, !bounds.isEmpty, bounds == bounds.integral,
@@ -601,7 +605,8 @@ final class ABAIPipeline {
         if useSRGBEffects && !activeSpecial.isEmpty {
             /* 12/11：不再只收四種：ABAIFx 每種特效都跟網頁逐點比對過（nativeParityQA），能不能分條算由 stripPlan 決定
                （需要整張的特效 stripOverlap 回 nil → 下面 requiresFullScene 退回網頁） */
-            guard activeSpecial.count == 1 else {
+            /* 12/12：最多兩種特效一起（分條依序套，跟網頁同順序；專業測試「螢幕＋亮角」比對） */
+            guard activeSpecial.count <= 2 else {
                 throw TiledExportError.requiresFullScene
             }
         }
@@ -643,8 +648,9 @@ final class ABAIPipeline {
             if activeSpecial.isEmpty {
                 /* 12/8 深夜：柔光／光暈也收（網頁端只在比對通過的開關打開時才送來；4800 萬像素＋柔光在網頁套回原尺寸會被系統收掉） */
                 guard effects.count <= 1, vignette == 0 else { throw TiledExportError.requiresFullScene }   // 0：發光已先算（glowFirst），這裡只剩 sRGB 編碼
-            } else if !effects.isEmpty {
-                throw TiledExportError.requiresFullScene
+            } else {
+                /* 12/12：光學效果（一種）＋特效：網頁也是先光學、後特效，這裡 effects 先套、specialStages 後套，同順序 */
+                guard effects.count <= 1, vignette == 0 else { throw TiledExportError.requiresFullScene }
             }
         }
         try renderColourStrips(width: w, height: h, fx: colourFx, inputFormat: .rgba16Float, stripPixels: stripPixels, read: { y, rows, stride in

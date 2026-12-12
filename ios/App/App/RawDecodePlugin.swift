@@ -298,7 +298,7 @@ public class RawDecodePlugin: CAPPlugin, CAPBridgedPlugin {
                 if !tiledEffects.isEmpty {
                     guard masks.isEmpty, basePath == nil else { call.reject("特效分塊匯出需要原本的處理流程"); return }
                     if glowFirst {
-                        do { let (g, u) = try ABAIPipeline.shared.glowFirst(img, fx: tiledEffects); img = g; glowFile = u; tiledFx = [:] }
+                        do { let (g, u) = try ABAIPipeline.shared.glowFirst(img, fx: tiledEffects); img = g; glowFile = u; tiledFx = ABAIPipeline.afterGlow(tiledEffects) }
                         catch { call.reject("發光先算失敗：\(error.localizedDescription)"); return }
                     }
                 }
