@@ -1855,7 +1855,7 @@ async function scenarioPro(run: string) {
       /* 12/12 銳化改原生算（ABAIImageCore.sharpen）：同一張照片銳化 60 原生存一次、強制網頁存一次比（取捨：細節在 P3 編碼值上算、網頁在 sRGB 8 位元，差一點點）。
          平均差 ≤1.5、最大 ≤24 算過；也驗走原生（native-color），沒走就是能力判斷或原生回絕 */
       /* 12/12 陰影／亮部也改原生（ABAIImageCore.localTone）：陰影 +60、亮部 −40 整張縮小比（局部亮度是低頻的），平均差 ≤1.5、最大 ≤20 */
-      for (const [label, vals, crop] of [['銳化 60', { sharpen: 60 }, true], ['陰影 +60／亮部 −40', { shadows: 60, highlights: -40 }, false]] as const) {
+      for (const [label, vals, crop] of [['銳化 60', { sharpen: 60 }, true], ['陰影 +60／亮部 −40', { shadows: 60, highlights: -40 }, false], ['顆粒 60', { grain: 60 }, true]] as const) {
         const f = await photos(1); (window as any).__abaiQAFiles = () => f;
         click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '工具入口')); await settle(); await sleep(1500);
         const set = (window as any).__abaiQaSetParam; if (!set) throw new Error('沒有 __abaiQaSetParam'); for (const [k, v] of Object.entries(vals)) set(k, v); await sleep(1500);
@@ -1865,8 +1865,11 @@ async function scenarioPro(run: string) {
           const A = box(a.r.d, a.r.W, a.r.H, 1), B = box(w.r.d, w.r.W, w.r.H, 1); let s2 = 0, m2 = 0; for (let i = 0; i < A.length; i++) { const dd = Math.abs(A[i] - B[i]); s2 += dd; if (dd > m2) m2 = dd; }
           const ga = grain(a.r.d, a.r.W, a.r.H), gw = grain(w.r.d, w.r.W, w.r.H), ratio = ga / Math.max(.01, gw), webOk = !w.route.includes('native');
           const mean = s2 / A.length, nat = a.route.includes('native-color');
-          const g = nat && webOk && mean <= 1.5 && m2 <= (crop ? 24 : 20) && (!crop || (ratio > .85 && ratio < 1.18)); if (!g) ok = false;
-          parts.push(`${g ? '✓' : '✗'} ${label}${crop ? '（中間原尺寸）' : ''}：${nat ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒、網頁${webOk ? '' : `沒走網頁（${w.route}）`} ${w.sec.toFixed(1)} 秒；平均差 ${mean.toFixed(2)}、最大 ${m2.toFixed(0)}${crop ? `；細紋理 原生 ${ga.toFixed(2)}／網頁 ${gw.toFixed(2)}` : ''}`);
+          /* 顆粒是隨機圖樣，逐點不會一樣：改比縮小 8 倍後的平均顏色（≤2.5）和細紋理強度（0.8～1.25） */
+          const isGrain = label.startsWith('顆粒'); let gm = mean, gx = m2;
+          if (isGrain) { const A8 = box(a.r.d, a.r.W, a.r.H, 8), B8 = box(w.r.d, w.r.W, w.r.H, 8); let s8 = 0, m8 = 0; for (let i = 0; i < A8.length; i++) { const dd = Math.abs(A8[i] - B8[i]); s8 += dd; if (dd > m8) m8 = dd; } gm = s8 / A8.length; gx = m8; }
+          const g = nat && webOk && (isGrain ? gm <= 2.5 && ratio > .8 && ratio < 1.25 : mean <= 1.5 && m2 <= (crop ? 24 : 20) && (!crop || (ratio > .85 && ratio < 1.18))); if (!g) ok = false;
+          parts.push(`${g ? '✓' : '✗'} ${label}${crop ? '（中間原尺寸）' : ''}：${nat ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒、網頁${webOk ? '' : `沒走網頁（${w.route}）`} ${w.sec.toFixed(1)} 秒；${isGrain ? '縮小 8 倍後' : ''}平均差 ${gm.toFixed(2)}、最大 ${gx.toFixed(0)}${crop ? `；細紋理 原生 ${ga.toFixed(2)}／網頁 ${gw.toFixed(2)}` : ''}`);
           void import('./stability').then(m => m.stabilityLog(`專業測試 ${parts[parts.length - 1]}`)).catch(() => {});
         }
         await backHome(); await sleep(800);
@@ -1903,7 +1906,7 @@ async function scenarioPro(run: string) {
 
   /* ── 測試清單：每個功能、每種情況 ── */
   const steps: { id: string; name: string; run: () => Promise<StepOut> }[] = [
-    { id: 'editOpticNative', name: '修圖：銳化／陰影亮部／朦朧／漏光／噪點／柔光／光暈／切片／螢幕／亮角／珍珠原生存檔，和網頁成品比對', run: opticNative },
+    { id: 'editOpticNative', name: '修圖：銳化／陰影亮部／顆粒／朦朧／漏光／噪點／柔光／光暈／切片／螢幕／亮角／珍珠原生存檔，和網頁成品比對', run: opticNative },
     { id: 'edit48', name: '修圖：4800 萬像素＋濾鏡＋特效', run: tool(TOOL_ENTRY.edit, () => photos(1, { w: 8064, h: 6048 }), /修下一張/, 1, filterAndFx) },
     { id: 'batch20', name: '批量修圖：20 張（上限）', run: tool(TOOL_ENTRY.edit, () => photos(20), /修下一張/, 20, async () => { await tapText(/^F5$/); }) },
     { id: 'art', name: '藝術效果：1200 萬像素', run: tool(TOOL_ENTRY.art, () => photos(1), /修下一張/, 1) },

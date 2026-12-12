@@ -12,6 +12,7 @@
 
 import Foundation
 import CoreImage
+import CoreImage.CIFilterBuiltins
 import ImageIO
 import UniformTypeIdentifiers
 import UIKit
@@ -459,6 +460,34 @@ enum ABAIImageCore {
         let args: [Any] = [enc, bImg, gImg, CIVector(x: ext.minX, y: ext.minY, z: ext.width, w: ext.height),
                            CIVector(x: CGFloat(baseW), y: CGFloat(baseH)), Double(n - 1)]
         guard let out = kern.apply(extent: ext, roiCallback: { i, r in i == 0 ? r : (i == 1 ? bImg.extent : gImg.extent) }, arguments: args) else { return nil }
+        return out.applyingFilter("CISRGBToneCurveToLinear").cropped(to: ext)
+    }
+
+    /* 顆粒（12/12 從網頁搬到原生）：跟編輯器 applyComplexEffects 第 1 步同一套 ——
+       512×512 均勻隨機灰階圖樣，依長邊/1080 放大（雙線性）鋪滿，在 sRGB 編碼值上用「疊加」混合，不透明度＝強度/100×0.42。
+       圖樣是隨機的，跟網頁那張逐點不會一樣；平均顏色和顆粒強度一樣 */
+    private static let overlayKernel = CIColorKernel(source: """
+    kernel vec4 abaiOverlay(__sample c, __sample n, float a) {
+        vec3 b = clamp(c.rgb, 0.0, 1.0), s = n.rgb;
+        vec3 o = mix(2.0 * b * s, 1.0 - 2.0 * (1.0 - b) * (1.0 - s), step(0.5, b));
+        return vec4(mix(c.rgb, o, a), c.a);
+    }
+    """)
+    static func grain(_ image: CIImage, amount: Double) -> CIImage {
+        let ext = image.extent
+        guard amount > 0, amount.isFinite, let kern = overlayKernel, !ext.isInfinite, !ext.isEmpty else { return image }
+        let n = 512
+        var bytes = [UInt8](repeating: 255, count: n * n * 4)
+        var rng = SystemRandomNumberGenerator()
+        for i in stride(from: 0, to: bytes.count, by: 4) { let v = UInt8.random(in: 0...254, using: &rng); bytes[i] = v; bytes[i + 1] = v; bytes[i + 2] = v }
+        /* colorSpace nil：不做色彩管理，取樣到的就是編碼值（跟網頁畫布一樣在編碼值上內插） */
+        let tile = CIImage(bitmapData: Data(bytes), bytesPerRow: n * 4, size: CGSize(width: n, height: n), format: .RGBA8, colorSpace: nil)
+        let s = max(ext.width, ext.height) / 1080
+        let tiler = CIFilter.affineTile(); tiler.inputImage = tile; tiler.transform = CGAffineTransform(scaleX: s, y: s)
+        guard let tiled = tiler.outputImage else { return image }
+        let pattern = tiled.transformed(by: CGAffineTransform(translationX: ext.minX, y: ext.minY)).cropped(to: ext)
+        let enc = image.applyingFilter("CILinearToSRGBToneCurve")
+        guard let out = kern.apply(extent: ext, arguments: [enc, pattern, min(100, amount) / 100 * 0.42]) else { return image }
         return out.applyingFilter("CISRGBToneCurveToLinear").cropped(to: ext)
     }
 

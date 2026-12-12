@@ -8763,8 +8763,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
      只有非 RAW 的 nativeWideSave 會帶 sharpen 給原生；RAW（RawDecodePlugin）還不會，維持網頁算 */
   /* 12/12 陰影／亮部也改原生（ABAIImageCore.localTone）：底圖（256 像素）跟增益表在網頁算好交過去，逐點那段原生做。
      同樣只有非 RAW 的 nativeWideSave 會帶 */
+  /* 顆粒（12/12）也一樣：ABAIImageCore.grain，只有非 RAW 的 nativeWideSave 會帶 */
   const nativeColorCompatible = (p: EditorParams, sharpenOk = false) =>
-    !uses2dEffects(p) && !hasGlow(p) && (sharpenOk || (!p.sharpen && !p.shadows && !p.highlights));
+    !uses2dEffects(sharpenOk ? { ...p, grain: 0 } : p) && !hasGlow(p) && (sharpenOk || (!p.sharpen && !p.shadows && !p.highlights));
   const nativeColorOnly = (p: EditorParams, sharpenOk = false) => nativeColorCompatible(p, sharpenOk) && !hasActiveFx(p);
   /* 單一個朦朧／漏光／噪點（沒有別的特效、遮色片、顆粒…）：原生分塊的光學效果跟編輯頁預覽同一套數學
      （tests/native-parity/optics 逐點比對過 halationLayer），預覽和網頁成品本機量過平均差 <2／255。
@@ -8893,14 +8894,14 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         r = await api.render({ ...common, basePath });
       } else {
         const localSH = !!(p.shadows || p.highlights);
-        if (tiledOnly || p.sharpen > 0 || localSH) { const caps = await api.capabilities() as any; if ((tiledOnly && (!caps.tiledExport || (optic && !caps.tiledOptics))) || (p.sharpen > 0 && !caps.sharpen) || (localSH && !caps.localTone)) return null; }
+        if (tiledOnly || p.sharpen > 0 || localSH || p.grain > 0) { const caps = await api.capabilities() as any; if ((tiledOnly && (!caps.tiledExport || (optic && !caps.tiledOptics))) || (p.sharpen > 0 && !caps.sharpen) || (localSH && !caps.localTone) || (p.grain > 0 && !caps.grain)) return null; }
         if (localSH && !isGeoIdentity(snap.geo)) return null;   // 底圖要跟原圖位置對得上
         const local = localSH ? await nativeLocalArgs(root, p) : null;
         if (localSH && !local) return null;
         const cube = await bakeNativeCube(snap, localSH);
         if (!cube) return null;
         cubePath = cube.cubePath;
-        r = await api.render({ ...common, ...cube, tiledOnly, tiledEffects: opt.tiledEffects, ...(p.sharpen > 0 ? { sharpen: p.sharpen } : {}), ...(local || {}) } as any);
+        r = await api.render({ ...common, ...cube, tiledOnly, tiledEffects: opt.tiledEffects, ...(p.sharpen > 0 ? { sharpen: p.sharpen } : {}), ...(p.grain > 0 ? { grain: p.grain } : {}), ...(local || {}) } as any);
       }
       if (!r?.path) return null;
       qaLog(`wide ${base ? 'hybrid ' : ''}save: ${fmt} ${r.width}x${r.height}`);
