@@ -1837,7 +1837,10 @@ async function scenarioPro(run: string) {
       const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
       await waitFor(() => findButton(/修下一張/), 300000, '存檔完成'); await sleep(1500);
       const sec = (performance.now() - t0) / 1000, routes = ((window as any).__abaiLastSaveRoutes || []) as string[], native = routes.some(x => x === 'native-tiled-effects' || x === 'native-color' || x === 'raw-native');
-      const r = await grab(crop); const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(1200); }
+      /* 12/13：連三次在「存完 → 成品頁 → 讀成品 → 繼續編輯」這幾秒被系統收掉，以前這段沒有任何紀錄。每一步記下當下記憶體（閃退也留得住） */
+      const step = (s: string) => void import('./stability').then(m => m.stabilityCrumb(`QA 存檔後：${s}（JS 大塊 ${heapTraceMB()}MB、照片 ${heapImgMB()}MB、畫布 ${canvasMB()}MB、GPU ${gpuTraceMB()}MB）`, true)).catch(() => {});
+      step('成品頁出現');
+      const r = await grab(crop); step('讀完成品'); const cont = findButton(/繼續編輯/); if (cont) { click(cont); step('按了繼續編輯'); await sleep(1200); step('回到修圖 1.2 秒'); }
       /* 12/12 連存 13 次 12MP 後網頁程序被收掉：每次存完記下 JS 大塊／畫布／GPU（寫進穩定性紀錄，閃退也留得住），看是累積還是某個特效特別吃 */
       void import('./stability').then(m => m.stabilityLog(`存檔後記憶體（${web ? '網頁' : '原生'}）：JS 大塊 ${heapTraceMB()}MB（照片 ${heapImgMB()}MB）、畫布 ${canvasMB()}MB、GPU ${gpuTraceMB()}MB｜變多：${heapGrowthTop() || "無"}`)).catch(() => {});
       memSeq.push(heapTraceMB());

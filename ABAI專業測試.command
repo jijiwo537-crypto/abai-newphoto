@@ -96,7 +96,8 @@ fi
 # ── 共用：從手機拿 App 的紀錄檔 ─────────────────────────────────────────────
 pull() { # pull <手機上 Documents 裡的檔名> <存到哪>
   rm -f "$2"
-  xcrun devicectl device copy from --device "$PHONE" --domain-type appDataContainer --domain-identifier "$BUNDLE" \
+  # 12/13：devicectl 偶爾整個卡住（實測一次卡 5 分鐘以上）→ 最多等 60 秒，卡住就放棄這次，下一圈再讀
+  perl -e 'alarm 60; exec @ARGV' xcrun devicectl device copy from --device "$PHONE" --domain-type appDataContainer --domain-identifier "$BUNDLE" \
     --source "Documents/$1" --destination "$2" >/dev/null 2>&1 || true
   [ -f "$2" ] || : > "$2"
 }
