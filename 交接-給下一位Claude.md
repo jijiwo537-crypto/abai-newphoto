@@ -750,3 +750,10 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - d950f77a：批量裡沒打開的照片，放射狀／線性遮色片也走原生（geoMasksOnly；範圍圖照成品比例畫長邊 1440）。`__abaiQaNotCurrent` 測試開關。
 - c30ad782：發光類特效（曝光溢出、霓虹、變形光斑）原生在原圖上先算（glowFirst 加 ABAIFx 那段，caps.glowFx），可以走原生了。
 - 下一次實機：`ABAI_ONLY=editOpticNative,rawExtrasNative,transferNative,nativeEditPreview`（新加的組合都在 editOpticNative 裡）。
+
+### 12/12 晚上實機（f61b6f38）與修正（4500bf21）
+- transferNative ✅（原生 vs 網頁平均差 0.28），但原生 27.5 秒／網頁 2.1 秒 → 原因：`更新到手機.command` 用 Debug 組態，專案 Debug 的 SWIFT_OPTIMIZATION_LEVEL 是 -Onone（使用者手機上的原生程式一直沒開最佳化）。已把專案層 Debug 改成 -O（DEBUG 條件不變、邊界檢查照留）。
+- rawExtrasNative：RAW＋銳化顆粒、RAW＋遮色片、RAW＋漏光＋日期（右下角亮 6.3）✓；RAW＋柔光＋調色暗 13 → RAW 有發光類一律照網頁存（glowFirst 存成 8 位元會截掉 RAW 超過 1 的亮部）。RAW＋陰影亮部也照網頁存（三次都亮 7.9）。
+- editOpticNative 兩段都在「第一次柔光」時網頁程序被 jetsam：懷疑 2c34c010 的 localFor Map 快取每份抓著整張 src → 改 WeakMap<src, {key, base}>。
+- nativeEditPreview（預設關）：按著 vs 放手平均差 1.0～1.3、區塊最大約 11（放大 3 倍那組過），還沒過，暫不預設打開。
+- 測試腳本：手機測試要用 run_in_background 並設 timeout 7200000（預設 30 分鐘會被停掉，報告資料夾就沒有穩定性紀錄）。
