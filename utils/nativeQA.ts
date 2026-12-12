@@ -2244,6 +2244,7 @@ async function scenarioPro(run: string) {
             let flash = 0; for (let i = 1; i < film.n - 1; i++) if (film.dark[i] - Math.max(film.dark[i - 1], film.dark[i + 1]) > 0.01) flash++;
             if (spikes || flash) { ok = false; lines.push(`✗ 動畫頁→${to}：閃一下 ${spikes} 格、突然黑一塊 ${flash} 格（閃的時間：${film.spike.map((v, i) => v > 0 ? `${Math.round(film.t[i])}ms×${v}` : '').filter(Boolean).slice(0, 6).join('、')}）`); }
             else lines.push(`✓ 動畫頁→${to}：${film.n} 格沒有閃或跳`);
+            if (film.natPresents !== undefined) lines.push(`（原生 動畫頁→${to}：上屏 ${film.natPresents} 格；前幾格 ${film.natFirst || '-'}；有缺的格 ${film.natOdd || '沒有'}）`);
           } else if (on) lines.push(`（動畫頁→${to}：沒錄到）`);
           if (!on) lines.push('（沒有錄影）');
         }

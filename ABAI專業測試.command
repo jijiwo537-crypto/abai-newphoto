@@ -143,6 +143,8 @@ while :; do
     SEEN=$NEW; LAST_CHANGE=$(date +%s)
   fi
   tail -n +"$(( BASE + 1 ))" "$OUT/abaiqa.log" | grep -q "ABAIQA-SUMMARY .*\"run\":\"$RUN\"" && break
+  # 12/12：總結那一行沒抄回來（讀檔剛好讀到一半）也算跑完，不然 5 分鐘後會當成閃退、自己重開 App 再跑一遍
+  tail -n +"$(( BASE + 1 ))" "$OUT/abaiqa.log" | grep -q "專業測試結束" && break
   NOW=$(date +%s)
   if [ "$NOW" -gt "$LIMIT" ]; then say "⚠️ 超過時間上限，停止等待"; break; fi
   # 很久沒有新紀錄：App 整個不見了（原生閃退）或卡死 → 重開，測試會從下一項接著做（那一項記成閃退）
