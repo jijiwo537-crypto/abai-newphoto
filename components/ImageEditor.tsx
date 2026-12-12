@@ -8928,6 +8928,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const common = { path, format: fmt, quality: 1, hdr: fmt !== 'png', keepGamut: true, metaPath: rawOf(src)?.path, date: opt.date || undefined, preview: PREVIEW_PX, ...geoArgs };
     let tmp = '', cubePath = '';
     const extraPaths: string[] = [];
+    let glowFirstUsed = false, localUsed = false;
     try {
       let r: { path: string; width: number; height: number; previewPath?: string };
       if (base) {
@@ -8953,10 +8954,11 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         const cube = await bakeNativeCube(snap, localSH);
         if (!cube) return null;
         cubePath = cube.cubePath;
+        glowFirstUsed = glowFirst; localUsed = !!local;
         r = await api.render({ ...common, ...cube, tiledOnly, tiledEffects: opt.tiledEffects, ...(glowFirst ? { glowFirst: true } : {}), ...(p.sharpen > 0 ? { sharpen: p.sharpen } : {}), ...(p.grain > 0 ? { grain: p.grain } : {}), ...(p.colorNoise2 > 0 ? { colorNoise2: p.colorNoise2 } : {}), ...(mk || {}), ...(local || {}) } as any);
       }
       if (!r?.path) return null;
-      qaLog(`wide ${base ? 'hybrid ' : ''}save: ${fmt} ${r.width}x${r.height}`);
+      qaLog(`wide ${base ? 'hybrid ' : ''}save: ${fmt} ${r.width}x${r.height}${opt.tiledEffects ? ` fx=${Object.keys(opt.tiledEffects).join('+')}` : ''}${glowFirstUsed ? ' glowFirst' : ''}${localUsed ? ' local' : ''}`);
       return { path: r.path, previewPath: r.previewPath };
     } catch (e) {
       qaLog(`wide save failed: ${String((e as any)?.message ?? e)}`);
@@ -8980,7 +8982,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const api = await nativeImage();
     if (!api) return null;
     if (needExtras && !((await api.capabilities()) as any).rawExtras) return null;
-    if (localSH && !isGeoIdentity(snap.geo)) return null;   // 底圖要跟原圖位置對得上
+    /* RAW 的陰影／亮部：實機成品比畫面亮 7.9、最大差 122（底圖位置對不上，待查）→ 先照網頁存 */
+    if (localSH) return null;
     const b = rawBaseOf(ri, await rawAsShotOf(ri), p);
     const size = await rawDevelopSize(ri.path, b, ri.look);
     if (!size || size.width * size.height > NATIVE_MAX_PIXELS) return null;
