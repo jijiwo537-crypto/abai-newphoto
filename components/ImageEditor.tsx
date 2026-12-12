@@ -8855,10 +8855,13 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       const c = document.createElement('canvas'); c.width = w; c.height = h;
       const g = c.getContext('2d', { willReadFrequently: true })!; g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, w, h);
       const d = g.getImageData(0, 0, w, h).data; c.width = c.height = 0; try { im.src = ''; } catch { /* 放掉解碼 */ }
+      return localArgsOf(d, w, h, p);
+    } catch { return null; }
+  };
+  const localArgsOf = (d: Uint8ClampedArray, w: number, h: number, p: EditorParams) => {
       const base = buildLocalBase(d, w, h), gain = makeLocalGain(p);
       const b64 = (f: Float32Array) => { const u = new Uint8Array(f.buffer, f.byteOffset, f.byteLength); let s2 = ''; for (let i = 0; i < u.length; i += 0x8000) s2 += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s2); };
       return { localBase: b64(base.data), localBaseW: base.w, localBaseH: base.h, localGain: b64(gain) };
-    } catch { return null; }
   };
   /** 遮色片（局部調整）交給原生（12/12）：每個有調整的遮色片 → 64³ 色彩表（maskTonePixels，跟編輯畫面同一支）＋
       選取範圍灰階圖（maskAlpha，用編輯畫面的尺寸畫；顏色／明度範圍看的是編輯畫面「套遮色片之前」那張）。
@@ -8934,7 +8937,15 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         const localSH = !!(p.shadows || p.highlights);
         if (tiledOnly || p.sharpen > 0 || localSH || p.grain > 0 || p.colorNoise2 > 0 || masked) { const caps = await api.capabilities() as any; if ((masked && (!caps.masks || tiledOnly)) || (tiledOnly && (!caps.tiledExport || (optic && !caps.tiledOptics))) || (p.sharpen > 0 && !caps.sharpen) || (localSH && !caps.localTone) || (p.grain > 0 && !caps.grain) || (p.colorNoise2 > 0 && !caps.colorNoise2)) return null; }
         if (localSH && !isGeoIdentity(snap.geo)) return null;   // 底圖要跟原圖位置對得上
-        const local = localSH ? await nativeLocalArgs(root, p) : null;
+        /* 12/12：柔光／光暈跟網頁一樣在原圖上先算（原生 glowFirst）。陰影亮部的底圖也要從「加了光」的那張算：
+           用編輯畫面那份（buffers.preview.source 就是原圖＋光，見 syncGlowSource），只有存正在顯示的那張、而且光已經對上這組參數才做得到 */
+        const glowFirst = optic && hasGlow(p) && !!((await api.capabilities()) as any).glowFirst;
+        let local: Awaited<ReturnType<typeof nativeLocalArgs>> = null;
+        if (localSH && glowFirst) {
+          const b = buffers.current.preview;
+          if (!opt.current || !b.source || b.glowKey !== `${b.w}x${b.h}|${bufIdent()}|${glowSig(p)}`) return null;
+          local = localArgsOf(b.source, b.w, b.h, p);
+        } else if (localSH) local = await nativeLocalArgs(root, p);
         if (localSH && !local) return null;
         const mk = masked ? await nativeMaskArgs(p) : null;
         if (masked && !mk) return null;
@@ -8942,7 +8953,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         const cube = await bakeNativeCube(snap, localSH);
         if (!cube) return null;
         cubePath = cube.cubePath;
-        r = await api.render({ ...common, ...cube, tiledOnly, tiledEffects: opt.tiledEffects, ...(p.sharpen > 0 ? { sharpen: p.sharpen } : {}), ...(p.grain > 0 ? { grain: p.grain } : {}), ...(p.colorNoise2 > 0 ? { colorNoise2: p.colorNoise2 } : {}), ...(mk || {}), ...(local || {}) } as any);
+        r = await api.render({ ...common, ...cube, tiledOnly, tiledEffects: opt.tiledEffects, ...(glowFirst ? { glowFirst: true } : {}), ...(p.sharpen > 0 ? { sharpen: p.sharpen } : {}), ...(p.grain > 0 ? { grain: p.grain } : {}), ...(p.colorNoise2 > 0 ? { colorNoise2: p.colorNoise2 } : {}), ...(mk || {}), ...(local || {}) } as any);
       }
       if (!r?.path) return null;
       qaLog(`wide ${base ? 'hybrid ' : ''}save: ${fmt} ${r.width}x${r.height}`);
@@ -9581,7 +9592,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 if (!ri && isNative() && !date && !(window as any).__abaiForceWebSave) {
                   const tiledEffects = nativeTiledEffects(p);
                   if (tiledEffects) {
-                    const r = await nativeWideSave(srcs[i], snap, nfmt, { tiledEffects });
+                    const r = await nativeWideSave(srcs[i], snap, nfmt, { tiledEffects, current: i === safeIdx });
                     if (r) return { ...fromNative(r), route: 'native-tiled-effects' };
                   }
                 }

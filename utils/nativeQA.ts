@@ -641,7 +641,7 @@ const PASS_TTL_STABLE = 30 * 24 * 3600 * 1000;
 const C = 'components/', CORE = ['core'];
 const QA_TOOL_OF: [RegExp, string[], string[]][] = [
   [/^(deepEditCollage|editCollage|tuneEditCollage|nativeCollageLayer|nativePhotoExport|rawSoft3|nativeEditPreview)/, [C + 'ImageEditor.tsx', C + 'CollageTool.tsx'], ['core', 'layer']],
-  [/^(deepEdit|deepBatch|edit48|editOpticNative|batch20|editorHotspots|realRaw|nativeParity)/, [C + 'ImageEditor.tsx'], CORE],
+  [/^(deepEdit|deepBatch|edit48|editOpticNative|rawExtrasNative|batch20|editorHotspots|realRaw|nativeParity)/, [C + 'ImageEditor.tsx'], CORE],
   [/^deepBeauty$/, [C + 'BeautyStudio.tsx'], CORE],
   [/^deepMatch$/, [C + 'ColorMatchStudio.tsx'], CORE],
   [/^art$/, [C + 'ArtStudio.tsx'], CORE],
@@ -1796,7 +1796,8 @@ async function scenarioPro(run: string) {
   /* 修圖單一光學特效（朦朧／漏光／噪點）改走原生分塊存檔：同一張照片先照平常存（原生），
      再強制走網頁存一次，兩張成品縮到同一大小逐點比。噪點是隨機圖樣、逐點不會一樣：
      改比「縮小後的平均顏色」和「顆粒強度」（每點減去周圍 3×3 平均的大小） */
-  const opticNative = async (): Promise<StepOut> => {
+  /* raw：12/12 RAW 也原生做銳化／陰影亮部／顆粒／遮色片 —— 用手機上的真實 RAW、只跑 RAW 那幾項 */
+  const opticNative = async (raw = false): Promise<StepOut> => {
     const parts: string[] = []; let ok = true;
     /* 讀成品頁的大圖。直接畫 <img> 在 iPhone 上對原生寫出的檔案可能畫出空白（解碼還沒好），
        所以先用網址重新讀檔、解碼成點陣圖再畫；不行才退回畫 <img>。讀不到時把原因寫進 why */
@@ -1833,7 +1834,7 @@ async function scenarioPro(run: string) {
       click(await waitFor(() => findButton(/^儲存$/), 20000, '儲存按鈕'));
       const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
       await waitFor(() => findButton(/修下一張/), 300000, '存檔完成'); await sleep(1500);
-      const sec = (performance.now() - t0) / 1000, routes = ((window as any).__abaiLastSaveRoutes || []) as string[], native = routes.some(x => x === 'native-tiled-effects' || x === 'native-color');
+      const sec = (performance.now() - t0) / 1000, routes = ((window as any).__abaiLastSaveRoutes || []) as string[], native = routes.some(x => x === 'native-tiled-effects' || x === 'native-color' || x === 'raw-native');
       const r = await grab(crop); const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(1200); }
       /* 12/12 連存 13 次 12MP 後網頁程序被收掉：每次存完記下 JS 大塊／畫布／GPU（寫進穩定性紀錄，閃退也留得住），看是累積還是某個特效特別吃 */
       void import('./stability').then(m => m.stabilityLog(`存檔後記憶體（${web ? '網頁' : '原生'}）：JS 大塊 ${heapTraceMB()}MB（照片 ${heapImgMB()}MB）、畫布 ${canvasMB()}MB、GPU ${gpuTraceMB()}MB｜變多：${heapGrowthTop() || "無"}`)).catch(() => {});
@@ -1880,11 +1881,15 @@ async function scenarioPro(run: string) {
         ['朦朧', '朦朧', false], ['漏光', '漏光', false], ['噪點', '噪點', true], ['柔光', '柔光(?!ll)', false], ['光暈', '光暈', false],
         ['掃描切片', '^掃描切片$', true], ['螢幕', '^螢幕$', false], ['亮角', '^亮角$', false], ['珍珠光澤', '^珍珠光澤$', false],
         /* 12/12：光學效果疊銳化／陰影亮部／顆粒也走原生 */
-        ['柔光＋銳化＋陰影亮部', '柔光(?!ll)', false, { sharpen: 50, shadows: 40, highlights: -30 }], ['漏光＋顆粒', '漏光', true, { grain: 50 }], ['彩噪 II 60', { colorNoise2: 60 }, true],
+        ['柔光＋銳化＋陰影亮部', '柔光(?!ll)', false, { sharpen: 50, shadows: 40, highlights: -30 }],
+        /* 12/12：網頁柔光／光暈在原圖上先算、再調色；原生以前順序相反，有調色就對不上 → glowFirst */
+        ['柔光＋調色', '柔光(?!ll)', false, { contrast: 40, exposure: 20, temp: 30 }], ['光暈＋調色', '光暈', false, { contrast: 40, exposure: 20, temp: 30 }], ['漏光＋顆粒', '漏光', true, { grain: 50 }], ['彩噪 II 60', { colorNoise2: 60 }, true],
         /* 12/12：遮色片（局部調整）原生：放射狀、提亮＋暖 */
         ['遮色片 放射狀', { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }, false]];
-      for (const [label, how, texture, extra] of cases) {
-        const f = await photos(1); (window as any).__abaiQAFiles = () => f;
+      const rawCases: Case[] = [['RAW＋銳化＋陰影亮部＋顆粒', { sharpen: 50, shadows: 40, highlights: -30, grain: 40 }, false],
+        ['RAW＋遮色片 放射狀', { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }, false]];
+      for (const [label, how, texture, extra] of (raw ? rawCases : cases)) {
+        const f = raw ? await real(RAW_RE, 1) : await photos(1); (window as any).__abaiQAFiles = () => f;
         click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '工具入口')); await settle(); await sleep(1500);
         if (typeof how === 'string') {
           const et = document.querySelector('button[data-edit-tab="effects"]') as HTMLElement | null; if (!et) throw new Error('找不到特效分頁'); click(et); await sleep(1200);
@@ -1920,7 +1925,8 @@ async function scenarioPro(run: string) {
 
   /* ── 測試清單：每個功能、每種情況 ── */
   const steps: { id: string; name: string; run: () => Promise<StepOut> }[] = [
-    { id: 'editOpticNative', name: '修圖：銳化／陰影亮部／顆粒／彩噪II／遮色片／朦朧／漏光／噪點／柔光／光暈／切片／螢幕／亮角／珍珠原生存檔，和編輯畫面比對', run: opticNative },
+    { id: 'editOpticNative', name: '修圖：銳化／陰影亮部／顆粒／彩噪II／遮色片／朦朧／漏光／噪點／柔光／光暈／切片／螢幕／亮角／珍珠原生存檔，和編輯畫面比對', run: () => opticNative() },
+    { id: 'rawExtrasNative', name: '真實 RAW：銳化／陰影亮部／顆粒／遮色片原生存檔，和編輯畫面比對', run: needAssets(RAW_RE, ' RAW', () => opticNative(true)) },
     { id: 'edit48', name: '修圖：4800 萬像素＋濾鏡＋特效', run: tool(TOOL_ENTRY.edit, () => photos(1, { w: 8064, h: 6048 }), /修下一張/, 1, filterAndFx) },
     { id: 'batch20', name: '批量修圖：20 張（上限）', run: tool(TOOL_ENTRY.edit, () => photos(20), /修下一張/, 20, async () => { await tapText(/^F5$/); }) },
     { id: 'art', name: '藝術效果：1200 萬像素', run: tool(TOOL_ENTRY.art, () => photos(1), /修下一張/, 1) },

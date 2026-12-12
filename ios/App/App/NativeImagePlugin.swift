@@ -63,7 +63,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         var heic10 = true
         if #unavailable(iOS 15.0) { heic10 = false }
         let headroom = 1.0   // 不用 EDR（不出 HDR 亮度），永遠回報 1
-        call.resolve(["hdrGainMap": hdr, "heic10": heic10, "edrHeadroom": headroom, "tiledExport": true, "tiledOptics": true, "sharpen": true, "localTone": true, "grain": true, "colorNoise2": true, "masks": true, "rawExtras": true])
+        call.resolve(["hdrGainMap": hdr, "heic10": heic10, "edrHeadroom": headroom, "tiledExport": true, "tiledOptics": true, "sharpen": true, "localTone": true, "grain": true, "colorNoise2": true, "masks": true, "rawExtras": true, "glowFirst": true])
     }
 
     /// available：系統現在還讓這個 App 再用多少位元組（超過就會被系統關掉）
@@ -197,6 +197,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         let preview = call.getInt("preview") ?? 0
         let tiledOnly = call.getBool("tiledOnly") ?? false
         let tiledEffects = call.getObject("tiledEffects") ?? [:]
+        let glowFirst = call.getBool("glowFirst") ?? false   // 12/12：柔光／光暈在原圖上先算（見 ABAIPipeline.glowFirst）
         let sharpen = call.getDouble("sharpen") ?? 0   // 銳化（見 ABAIImageCore.sharpen）
         let grain = call.getDouble("grain") ?? 0       // 顆粒（見 ABAIImageCore.grain）
         let masks = call.getArray("masks", JSObject.self) ?? []   // 遮色片：[{ cubePath, cubeSize, alphaPath }]（見 ABAIImageCore.maskBlend）
@@ -225,6 +226,13 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                 }
                 if let k = kelvin { img = ABAIImageCore.kelvin(img, k) }
                 if abs(develop) > 0.001 { img = ABAIDateStamp.develop(img, ev: develop) }
+                var tiledFx: [String: Any] = tiledEffects
+                var glowFile: URL? = nil
+                defer { if let u = glowFile { try? FileManager.default.removeItem(at: u) } }
+                if glowFirst, tiledOnly, !tiledEffects.isEmpty {
+                    do { let (g, u) = try ABAIPipeline.shared.glowFirst(img, fx: tiledEffects); img = g; glowFile = u; tiledFx = [:] }
+                    catch { call.reject("發光先算失敗：\(error.localizedDescription)"); return }
+                }
                 var cube: ABAIImageCore.Cube?
                 if let cp = cubePath, cubeSize > 1, let u = ABAIImageCore.fileURL(from: cp), let d = try? Data(contentsOf: u) { cube = ABAIImageCore.cube(data: d, size: cubeSize) }
                 else if let b = cubeB64, cubeSize > 1 { cube = ABAIImageCore.cube(base64: b, size: cubeSize) }
@@ -279,7 +287,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                     }
                     let target = ABAIImageCore.newFileURL(ext: format == .png ? "png" : (format == .jpeg ? "jpg" : "heic"))
                     do {
-                        try ABAIPipeline.shared.exportTiledColour(sdr, to: target, fx: tiledEffects,
+                        try ABAIPipeline.shared.exportTiledColour(sdr, to: target, fx: tiledFx,
                                                                   format: tiledFormat, quality: quality,
                                                                   useSRGBEffects: !tiledEffects.isEmpty)
                         let data = try Data(contentsOf: target, options: .mappedIfSafe)
