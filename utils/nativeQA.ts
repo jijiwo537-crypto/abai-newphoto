@@ -1883,7 +1883,7 @@ async function scenarioPro(run: string) {
         ['朦朧', '朦朧', false], ['漏光', '漏光', false], ['噪點', '噪點', true], ['柔光', '柔光(?!ll)', false], ['光暈', '光暈', false],
         ['掃描切片', '^掃描切片$', true], ['螢幕', '^螢幕$', false], ['亮角', '^亮角$', false], ['珍珠光澤', '^珍珠光澤$', false],
         /* 12/12：光學效果疊銳化／陰影亮部／顆粒也走原生 */
-        ['柔光＋銳化', '柔光(?!ll)', false, { sharpen: 50 }], ['柔光＋銳化＋陰影亮部', '柔光(?!ll)', false, { sharpen: 50, shadows: 40, highlights: -30 }],
+        ['柔光＋銳化', '柔光(?!ll)', false, { sharpen: 50 }],   /* 12/12 深夜：柔光＋銳化＋陰影亮部原生暗 8.8 → 退回網頁存，修好再加回 */
         /* 12/12：網頁柔光／光暈在原圖上先算、再調色；原生以前順序相反，有調色就對不上 → glowFirst */
         ['柔光＋調色', '柔光(?!ll)', false, { contrast: 40, exposure: 20, temp: 30 }], ['光暈＋調色', '光暈', false, { contrast: 40, exposure: 20, temp: 30 }], ['漏光＋顆粒', '漏光', true, { grain: 50 }], ['彩噪 II 60', { colorNoise2: 60 }, true],
         /* 12/12：遮色片（局部調整）原生：放射狀、提亮＋暖 */
@@ -2242,7 +2242,7 @@ async function scenarioPro(run: string) {
           if (on && film && film.n >= 4) {
             const spikes = film.spike.filter(v => v > 0).length;
             let flash = 0; for (let i = 1; i < film.n - 1; i++) if (film.dark[i] - Math.max(film.dark[i - 1], film.dark[i + 1]) > 0.01) flash++;
-            if (spikes || flash) { ok = false; lines.push(`✗ 動畫頁→${to}：閃一下 ${spikes} 格、突然黑一塊 ${flash} 格`); }
+            if (spikes || flash) { ok = false; lines.push(`✗ 動畫頁→${to}：閃一下 ${spikes} 格、突然黑一塊 ${flash} 格（閃的時間：${film.spike.map((v, i) => v > 0 ? `${Math.round(film.t[i])}ms×${v}` : '').filter(Boolean).slice(0, 6).join('、')}）`); }
             else lines.push(`✓ 動畫頁→${to}：${film.n} 格沒有閃或跳`);
           } else if (on) lines.push(`（動畫頁→${to}：沒錄到）`);
           if (!on) lines.push('（沒有錄影）');

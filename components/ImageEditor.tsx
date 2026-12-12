@@ -8967,6 +8967,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         let local: Awaited<ReturnType<typeof nativeLocalArgs>> = null;
         /* 陰影亮部的底圖：存正在顯示的那張時用編輯畫面那份像素（就是畫面上用的那份；有柔光／光暈時是原圖＋光），
            畫面跟成品一定同一張底圖。別張（批量）才從原圖重算 */
+        /* 12/12 深夜：柔光／光暈＋陰影亮部原生實機暗 8.8（RAW 也偏 7.9）→ 先照網頁存，查清楚再開 */
+        if (localSH && hasGlow(p)) return null;
         if (localSH) {
           const b = buffers.current.preview;
           if (opt.current && b.source && (!hasGlow(p) || b.glowKey === `${b.w}x${b.h}|${bufIdent()}|${glowSig(p)}`)) local = localArgsOf(b.source, b.w, b.h, p);
