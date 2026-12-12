@@ -829,3 +829,148 @@ final class ABAIPipeline {
         return o
     }
 }
+
+// MARK: - 導向上採樣（12/12：人像／仿色工作室的 4800 萬像素存檔搬到原生）
+/* 跟 utils/fullResExport.ts 的 buildTransfer／applyStrip 同一套算法、同一組常數（r=2、eps=1、a 夾 0～4、殘差夾 ±127）：
+   P＝網頁在畫布上限內算好的成品、D＝同尺寸原圖（都是網頁畫出來的 RGBA8，原樣交過來），
+   每 2×2 一格學「成品 ≈ a×原圖＋b」、再加殘差，套到原生逐條解出來的原尺寸原圖上。
+   網頁那條要把整張原圖畫進 WebKit、JS 逐像素算，4800 萬像素時網頁程序記憶體很緊；這裡全在原生 */
+extension ABAIPipeline {
+    enum TransferError: Error { case invalid, render, encode }
+
+    private static func boxMean(_ src: UnsafePointer<Float>, _ w: Int, _ h: Int, _ r: Int, _ tmp: UnsafeMutablePointer<Float>, _ out: UnsafeMutablePointer<Float>) {
+        let inv = 1 / Float(2 * r + 1)
+        @inline(__always) func cl(_ v: Int, _ hi: Int) -> Int { v < 0 ? 0 : (v > hi ? hi : v) }
+        for y in 0..<h {
+            let o = y * w; var s: Float = 0
+            for i in -r...r { s += src[o + cl(i, w - 1)] }
+            for x in 0..<w { tmp[o + x] = s * inv; s += src[o + min(w - 1, x + r + 1)] - src[o + max(0, x - r)] }
+        }
+        for x in 0..<w {
+            var s: Float = 0
+            for i in -r...r { s += tmp[cl(i, h - 1) * w + x] }
+            for y in 0..<h { out[y * w + x] = s * inv; s += tmp[min(h - 1, y + r + 1) * w + x] - tmp[max(0, y - r) * w + x] }
+        }
+    }
+
+    /// source：原尺寸原圖（已轉正）；P、D：pw×ph 的 RGBA8（列由上往下）。成品寫成 PNG 或 JPEG（sRGB，跟網頁那條一樣）
+    func transferFullRes(source: CIImage, P: UnsafePointer<UInt8>, D: UnsafePointer<UInt8>, pw: Int, ph: Int,
+                         to url: URL, png: Bool, quality: Double, metaFrom: URL?) throws {
+        let e = source.extent
+        guard !e.isInfinite, e.width >= 1, e.height >= 1, pw >= 1, ph >= 1, let srgb = CGColorSpace(name: CGColorSpace.sRGB) else { throw TransferError.invalid }
+        let W = Int(e.width.rounded()), H = Int(e.height.rounded())
+        let gw = max(1, (pw + 1) / 2), gh = max(1, (ph + 1) / 2), n = gw * gh
+        let r = 2, eps: Float = 1
+        @inline(__always) func cl(_ v: Int, _ lo: Int, _ hi: Int) -> Int { v < lo ? lo : (v > hi ? hi : v) }
+        @inline(__always) func clf(_ v: Float, _ lo: Float, _ hi: Float) -> Float { v < lo ? lo : (v > hi ? hi : v) }
+        // a、b（每通道一張格子）
+        var A = [[Float]](repeating: [], count: 3), B = [[Float]](repeating: [], count: 3)
+        do {
+            var Dg = [Float](repeating: 0, count: n), Pg = Dg, DD = Dg, DP = Dg, mD = Dg, mP = Dg, mDD = Dg, mDP = Dg, tmp = Dg
+            for c in 0..<3 {
+                for gy in 0..<gh { for gx in 0..<gw {
+                    var sd: Float = 0, sp: Float = 0, k: Float = 0
+                    for yy in (gy * 2)..<min(ph, gy * 2 + 2) { for xx in (gx * 2)..<min(pw, gx * 2 + 2) {
+                        let o = (yy * pw + xx) * 4 + c; sd += Float(D[o]); sp += Float(P[o]); k += 1 } }
+                    let i = gy * gw + gx; Dg[i] = sd / k; Pg[i] = sp / k; DD[i] = Dg[i] * Dg[i]; DP[i] = Dg[i] * Pg[i]
+                } }
+                Self.boxMean(Dg, gw, gh, r, &tmp, &mD); Self.boxMean(Pg, gw, gh, r, &tmp, &mP)
+                Self.boxMean(DD, gw, gh, r, &tmp, &mDD); Self.boxMean(DP, gw, gh, r, &tmp, &mDP)
+                for i in 0..<n {
+                    let v = mDD[i] - mD[i] * mD[i], cv = mDP[i] - mD[i] * mP[i]
+                    let ai = clf(cv / (v + eps), 0, 4)
+                    DD[i] = ai; DP[i] = mP[i] - ai * mD[i]
+                }
+                Self.boxMean(DD, gw, gh, r, &tmp, &mD); Self.boxMean(DP, gw, gh, r, &tmp, &mP)
+                A[c] = mD; B[c] = mP
+            }
+        }
+        // 殘差：成品尺寸，用到哪一列算哪一列（由上往下，用過的丟掉）
+        var res: [Int: [Int8]] = [:]
+        func resRow(_ y: Int) -> [Int8] {
+            if let v = res[y] { return v }
+            var row = [Int8](repeating: 0, count: pw * 3)
+            let fy = (Float(y) + 0.5) / 2 - 0.5, ya = cl(Int(fy.rounded(.down)), 0, gh - 1), yb = cl(ya + 1, 0, gh - 1), ty = clf(fy - Float(ya), 0, 1)
+            for x in 0..<pw {
+                let fx = (Float(x) + 0.5) / 2 - 0.5, xa = cl(Int(fx.rounded(.down)), 0, gw - 1), xb = cl(xa + 1, 0, gw - 1), tx = clf(fx - Float(xa), 0, 1)
+                let w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty
+                let o = (y * pw + x) * 4
+                for c in 0..<3 {
+                    let a = A[c], b = B[c]
+                    let av = a[ya * gw + xa] * w00 + a[ya * gw + xb] * w10 + a[yb * gw + xa] * w01 + a[yb * gw + xb] * w11
+                    let bv = b[ya * gw + xa] * w00 + b[ya * gw + xb] * w10 + b[yb * gw + xa] * w01 + b[yb * gw + xb] * w11
+                    let rv = (Float(P[o + c]) - (av * Float(D[o + c]) + bv) + 0.5).rounded(.down)   // 跟 JS Math.round 一樣（.5 往上）
+                    row[x * 3 + c] = Int8(clf(rv, -127, 127))
+                }
+            }
+            res[y] = row; return row
+        }
+        // 原尺寸：逐條解原圖 → 套關係 → 接到暫存檔，最後 ImageIO 編碼
+        let rawFile = url.appendingPathExtension("rgba")
+        defer { try? FileManager.default.removeItem(at: rawFile) }
+        guard FileManager.default.createFile(atPath: rawFile.path, contents: nil) else { throw TransferError.render }
+        let out = try FileHandle(forWritingTo: rawFile)
+        let ctx = CIContext(options: [.workingColorSpace: CGColorSpace(name: CGColorSpace.displayP3) as Any, .workingFormat: CIFormat.RGBAh, .cacheIntermediates: false])
+        let src0 = source.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+        let kx = Float(pw) / Float(W), ky = Float(ph) / Float(H)
+        let STRIP = max(8, min(256, 2_000_000 / W))
+        do {
+            defer { try? out.close() }
+            var y0 = 0
+            while y0 < H {
+                try autoreleasepool {
+                    let rows = min(STRIP, H - y0)
+                    var strip = [UInt8](repeating: 0, count: W * rows * 4)
+                    strip.withUnsafeMutableBytes { ctx.render(src0, toBitmap: $0.baseAddress!, rowBytes: W * 4, bounds: CGRect(x: 0, y: H - y0 - rows, width: W, height: rows), format: .RGBA8, colorSpace: srgb) }
+                    // 這一條用到的殘差列先算好（之後多執行緒只讀）
+                    var minP = Int.max
+                    for yy in 0..<rows {
+                        let py = (Float(y0 + yy) + 0.5) * ky - 0.5, pya = cl(Int(py.rounded(.down)), 0, ph - 1)
+                        minP = min(minP, pya); _ = resRow(pya); _ = resRow(cl(pya + 1, 0, ph - 1))
+                    }
+                    for k in res.keys where k < minP { res[k] = nil }
+                    let resSnap = res
+                    strip.withUnsafeMutableBufferPointer { O in
+                        let base = O.baseAddress!
+                        DispatchQueue.concurrentPerform(iterations: rows) { yy in
+                            let y = y0 + yy
+                            let py = (Float(y) + 0.5) * ky - 0.5, pya = cl(Int(py.rounded(.down)), 0, ph - 1), pyb = cl(pya + 1, 0, ph - 1), pty = clf(py - Float(pya), 0, 1)
+                            let gyf = (py + 0.5) / 2 - 0.5, gya = cl(Int(gyf.rounded(.down)), 0, gh - 1), gyb = cl(gya + 1, 0, gh - 1), gty = clf(gyf - Float(gya), 0, 1)
+                            let Ra = resSnap[pya]!, Rb = resSnap[pyb]!
+                            for x in 0..<W {
+                                let px = (Float(x) + 0.5) * kx - 0.5, pxa = cl(Int(px.rounded(.down)), 0, pw - 1), pxb = cl(pxa + 1, 0, pw - 1), ptx = clf(px - Float(pxa), 0, 1)
+                                let gxf = (px + 0.5) / 2 - 0.5, gxa = cl(Int(gxf.rounded(.down)), 0, gw - 1), gxb = cl(gxa + 1, 0, gw - 1), gtx = clf(gxf - Float(gxa), 0, 1)
+                                let v00 = (1 - gtx) * (1 - gty), v10 = gtx * (1 - gty), v01 = (1 - gtx) * gty, v11 = gtx * gty
+                                let u00 = (1 - ptx) * (1 - pty), u10 = ptx * (1 - pty), u01 = (1 - ptx) * pty, u11 = ptx * pty
+                                let o = (yy * W + x) * 4
+                                for c in 0..<3 {
+                                    let a = A[c], b = B[c]
+                                    let av = a[gya * gw + gxa] * v00 + a[gya * gw + gxb] * v10 + a[gyb * gw + gxa] * v01 + a[gyb * gw + gxb] * v11
+                                    let bv = b[gya * gw + gxa] * v00 + b[gya * gw + gxb] * v10 + b[gyb * gw + gxa] * v01 + b[gyb * gw + gxb] * v11
+                                    let rv = Float(Ra[pxa * 3 + c]) * u00 + Float(Ra[pxb * 3 + c]) * u10 + Float(Rb[pxa * 3 + c]) * u01 + Float(Rb[pxb * 3 + c]) * u11
+                                    let v = av * Float(base[o + c]) + bv + rv
+                                    base[o + c] = UInt8(clf(v.rounded(.toNearestOrEven), 0, 255))
+                                }
+                                base[o + 3] = 255
+                            }
+                        }
+                    }
+                    try out.write(contentsOf: Data(strip))
+                    y0 += rows
+                }
+            }
+        }
+        guard let provider = CGDataProvider(url: rawFile as CFURL),
+              let cg = CGImage(width: W, height: H, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: W * 4, space: srgb,
+                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
+              let dest = CGImageDestinationCreateWithURL(url as CFURL, (png ? UTType.png : UTType.jpeg).identifier as CFString, 1, nil) else { throw TransferError.encode }
+        var props: [CFString: Any] = png ? [:] : [kCGImageDestinationLossyCompressionQuality: quality]
+        if let m = metaFrom, let s = CGImageSourceCreateWithURL(m as CFURL, nil), var meta = CGImageSourceCopyPropertiesAtIndex(s, 0, nil) as? [CFString: Any] {
+            meta[kCGImagePropertyOrientation] = 1   // 像素已經轉正
+            meta.removeValue(forKey: kCGImagePropertyPixelWidth); meta.removeValue(forKey: kCGImagePropertyPixelHeight)
+            for (k, v) in meta where props[k] == nil { props[k] = v }
+        }
+        CGImageDestinationAddImage(dest, cg, props as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { throw TransferError.encode }
+    }
+}

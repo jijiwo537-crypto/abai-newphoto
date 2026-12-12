@@ -48,6 +48,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "endBackgroundTask", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "capabilities", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "subjectMask", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "transferFullRes", returnType: CAPPluginReturnPromise),
     ]
 
     /// 縮圖、編碼都是重工作：用一條序列佇列，同時只做一件，記憶體尖峰可預期
@@ -57,13 +58,44 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func available(_ call: CAPPluginCall) { call.resolve(["available": true]) }
 
+    /// 12/12 人像／仿色工作室大照片存檔：網頁給工作尺寸的成品 P、原圖 D（.abpx），原生解原尺寸原圖做導向上採樣（見 ABAIPipeline.transferFullRes）
+    @objc func transferFullRes(_ call: CAPPluginCall) {
+        guard let url = ABAIImageCore.fileURL(from: call.getString("path") ?? ""),
+              let pu = ABAIImageCore.fileURL(from: call.getString("pPath") ?? ""), let du = ABAIImageCore.fileURL(from: call.getString("dPath") ?? "") else {
+            call.reject("缺少檔案"); return
+        }
+        let pw = call.getInt("pw") ?? 0, ph = call.getInt("ph") ?? 0, W = call.getInt("w") ?? 0, H = call.getInt("h") ?? 0
+        let png = (call.getString("format") ?? "png") == "png", quality = call.getDouble("quality") ?? 1
+        queue.async {
+            autoreleasepool {
+                guard pw > 0, ph > 0, W > 0, H > 0, let src = ABAIImageCore.ciImage(url),
+                      Int(src.extent.width.rounded()) == W, Int(src.extent.height.rounded()) == H else { call.reject("大小對不上"); return }
+                if let s = CGImageSourceCreateWithURL(url as CFURL, nil), let p = CGImageSourceCopyPropertiesAtIndex(s, 0, nil) as? [CFString: Any],
+                   p[kCGImagePropertyHasAlpha] as? Bool == true { call.reject("有透明"); return }
+                guard let P = try? Data(contentsOf: pu, options: .alwaysMapped), let D = try? Data(contentsOf: du, options: .alwaysMapped),
+                      P.count == pw * ph * 4 + 16, D.count == pw * ph * 4 + 16 else { call.reject("像素檔不對"); return }
+                let target = ABAIImageCore.newFileURL(ext: png ? "png" : "jpg")
+                do {
+                    try P.withUnsafeBytes { pp in try D.withUnsafeBytes { dd in
+                        try ABAIPipeline.shared.transferFullRes(source: src, P: pp.bindMemory(to: UInt8.self).baseAddress!, D: dd.bindMemory(to: UInt8.self).baseAddress!,
+                                                                pw: pw, ph: ph, to: target, png: png, quality: quality, metaFrom: url)
+                    } }
+                    call.resolve(["path": target.path, "width": W, "height": H])
+                } catch {
+                    try? FileManager.default.removeItem(at: target)
+                    call.reject("導向上採樣失敗：\(error)")
+                }
+            }
+        }
+    }
+
     @objc func capabilities(_ call: CAPPluginCall) {
         // 不出 HDR（見 render）：回報不支援增益圖，網頁就不會走 HDR 的路
         let hdr = false
         var heic10 = true
         if #unavailable(iOS 15.0) { heic10 = false }
         let headroom = 1.0   // 不用 EDR（不出 HDR 亮度），永遠回報 1
-        call.resolve(["hdrGainMap": hdr, "heic10": heic10, "edrHeadroom": headroom, "tiledExport": true, "tiledOptics": true, "sharpen": true, "localTone": true, "grain": true, "colorNoise2": true, "masks": true, "rawExtras": true, "glowFirst": true, "rawTiled": true, "tiledMasks": true])
+        call.resolve(["hdrGainMap": hdr, "heic10": heic10, "edrHeadroom": headroom, "tiledExport": true, "tiledOptics": true, "sharpen": true, "localTone": true, "grain": true, "colorNoise2": true, "masks": true, "rawExtras": true, "glowFirst": true, "rawTiled": true, "tiledMasks": true, "transferFullRes": true])
     }
 
     /// available：系統現在還讓這個 App 再用多少位元組（超過就會被系統關掉）

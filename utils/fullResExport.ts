@@ -237,10 +237,40 @@ export function workingResUrl(P: Uint8ClampedArray, pw: number, ph: number, type
   return canvasToUrl(c, type, 1).finally(() => { c.width = c.height = 0; });
 }
 
+/** 12/12：App 裡交給原生做同一套導向上採樣（ABAIPipeline.transferFullRes）：原生自己解原尺寸原圖，網頁不必把 4800 萬像素畫進 WebKit、
+ *  也不用 JS 逐像素算。原圖不在原生（沒有路徑）、舊版 App、有透明、任何一步失敗 → null，照網頁那條做 */
+async function nativeTransfer(img: CanvasImageSource, P: Uint8ClampedArray, D: Uint8ClampedArray, pw: number, ph: number,
+  W: number, H: number, type: 'image/jpeg' | 'image/png'): Promise<string | null> {
+  const { isNative } = await import('./isNative');
+  if (!isNative() || (globalThis as any).__abaiForceWebTransfer) return null;
+  const { nativePathOf, fileSrc } = await import('./nativeBridge');
+  const el = img as HTMLImageElement;
+  const path = nativePathOf(el.currentSrc || el.src);
+  if (!path) return null;
+  const { nativeImage, pixelsToNativeFile } = await import('./nativeImage');
+  const api = await nativeImage() as any;
+  if (!api || !((await api.capabilities()) as any)?.transferFullRes) return null;
+  const tmp: string[] = [];
+  try {
+    const pPath = await pixelsToNativeFile(P, pw, ph, false, true); if (!pPath) return null; tmp.push(pPath);
+    const dPath = await pixelsToNativeFile(D, pw, ph, false, true); if (!dPath) return null; tmp.push(dPath);
+    const r = await api.transferFullRes({ path, pPath, dPath, pw, ph, w: W, h: H, format: type === 'image/png' ? 'png' : 'jpeg', quality: 1 });
+    if (!r?.path) return null; tmp.push(r.path);
+    const blob = await (await fetch(fileSrc(r.path))).blob();
+    if (!blob.size) return null;
+    (globalThis as any).__abaiLastTransfer = 'native';
+    return URL.createObjectURL(new Blob([blob], { type }));
+  } catch { return null; }
+  finally { for (const x of tmp) api.remove({ path: x }).catch(() => {}); }
+}
+
 /** 從一張「縮小尺寸算好的成品畫布」＋同尺寸原圖，做出原尺寸成品（工具共用） */
 export async function fullResFromProcessed(img: CanvasImageSource & { width: number; height: number }, P: Uint8ClampedArray, D: Uint8ClampedArray,
   pw: number, ph: number, type: 'image/jpeg' | 'image/png' = 'image/png'): Promise<string | null> {
   const W = (img as HTMLImageElement).naturalWidth || img.width, H = (img as HTMLImageElement).naturalHeight || img.height;
+  const nat = await nativeTransfer(img, P, D, pw, ph, W, H, type).catch(() => null);
+  if (nat) return nat;
+  (globalThis as any).__abaiLastTransfer = 'web';
   const T = buildTransfer(P, D, pw, ph);
   const url = await exportFullRes({ W, H, drawStrip: (ctx, y0, h) => ctx.drawImage(img, 0, y0, W, h, 0, 0, W, h) }, T, type);
   return url || workingResUrl(P, pw, ph, type);

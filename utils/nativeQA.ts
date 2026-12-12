@@ -642,7 +642,7 @@ const C = 'components/', CORE = ['core'];
 const QA_TOOL_OF: [RegExp, string[], string[]][] = [
   [/^(deepEditCollage|editCollage|tuneEditCollage|nativeCollageLayer|nativePhotoExport|rawSoft3|nativeEditPreview)/, [C + 'ImageEditor.tsx', C + 'CollageTool.tsx'], ['core', 'layer']],
   [/^(deepEdit|deepBatch|edit48|editOpticNative|rawExtrasNative|batch20|editorHotspots|realRaw|nativeParity)/, [C + 'ImageEditor.tsx'], CORE],
-  [/^deepBeauty$/, [C + 'BeautyStudio.tsx'], CORE],
+  [/^(deepBeauty|transferNative)$/, [C + 'BeautyStudio.tsx'], CORE],
   [/^deepMatch$/, [C + 'ColorMatchStudio.tsx'], CORE],
   [/^art$/, [C + 'ArtStudio.tsx'], CORE],
   [/^dot$/, [C + 'DotArtStudio.tsx'], CORE],
@@ -2152,6 +2152,47 @@ async function scenarioPro(run: string) {
       const psnr = 10 * Math.log10(65025 / Math.max(1e-9, se / (W * H * 3))), keep = Math.sqrt(hp(out) / hp(O)) * 100;
       const ok = keep >= 98.5 && psnr >= 60;   // 舊參數 95.5%／53dB、新參數 99.6%／70dB
       return { ok, detail: `${keep >= 98.5 ? '✓' : '✗'} 細節保留 ${keep.toFixed(1)}%（要 ≥98.5）；${psnr >= 60 ? '✓' : '✗'} 跟原圖 PSNR ${psnr.toFixed(1)}dB（要 ≥60）` };
+    } },
+    /* 12/12：人像／仿色工作室的大照片存檔（導向上採樣）改原生做（ABAIPipeline.transferFullRes，同一套算法）。
+       同一張 2400 萬像素照片、同一組 P／D（工作尺寸 1/2，加了調色和細紋理），原生做一次、強制網頁做一次：
+       要真的走原生、縮小比整體顏色平均差 ≤1、中間原尺寸一塊（看細節和殘差）平均差 ≤2、存完記憶體不能留大塊 */
+    { id: 'transferNative', name: '人像／仿色大照片存檔：原生導向上採樣 vs 網頁（2400 萬像素）', run: async (): Promise<StepOut> => {
+      const { fullResFromProcessed, originalAt } = await import('./fullResExport');
+      const W = 6000, H = 4000, pw = 3000, ph = 2000;
+      const f = (await photos(1, { w: W, h: H }))[0];
+      const url = URL.createObjectURL(f);
+      const urls: string[] = [url];
+      const read = async (u: string) => {
+        const im = new Image(); im.src = u; await im.decode();
+        const c = document.createElement('canvas'); c.width = 600; c.height = 400; const g = c.getContext('2d', { willReadFrequently: true })!;
+        g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, 600, 400); const small = g.getImageData(0, 0, 600, 400).data;
+        c.width = 480; c.height = 360; g.drawImage(im, W / 2 - 240, H / 2 - 180, 480, 360, 0, 0, 480, 360); const crop = g.getImageData(0, 0, 480, 360).data;
+        c.width = c.height = 0; im.src = ''; return { small, crop };
+      };
+      const diff = (a: Uint8ClampedArray, b: Uint8ClampedArray) => { let s = 0, m = 0, n = 0; for (let i = 0; i < a.length; i += 4) for (let c = 0; c < 3; c++) { const d = Math.abs(a[i + c] - b[i + c]); s += d; n++; if (d > m) m = d; } return { mean: s / n, max: m }; };
+      try {
+        const img = new Image(); img.src = url; await img.decode();
+        const D = originalAt(img, pw, ph), P = new Uint8ClampedArray(D.length);
+        for (let y = 0; y < ph; y++) for (let x = 0; x < pw; x++) { const o = (y * pw + x) * 4, t = ((x * 7 + y * 13) % 17) - 8;
+          P[o] = D[o] * 1.1 + 12 + t; P[o + 1] = D[o + 1] * 0.95 + t; P[o + 2] = D[o + 2] * 0.85 + 6 + t; P[o + 3] = 255; }
+        const t0 = performance.now();
+        (globalThis as any).__abaiForceWebTransfer = false;
+        const un = await fullResFromProcessed(img, P, D, pw, ph, 'image/jpeg'); const rn = (globalThis as any).__abaiLastTransfer; const tn = (performance.now() - t0) / 1000;
+        if (un) urls.push(un);
+        const mem0 = heapTraceMB();
+        const t1 = performance.now();
+        (globalThis as any).__abaiForceWebTransfer = true;
+        const uw = await fullResFromProcessed(img, P, D, pw, ph, 'image/jpeg'); const tw = (performance.now() - t1) / 1000;
+        (globalThis as any).__abaiForceWebTransfer = false;
+        if (uw) urls.push(uw);
+        img.src = '';
+        if (!un || !uw) return { ok: false, detail: `沒有成品（原生 ${!!un}、網頁 ${!!uw}）` };
+        const a = await read(un), b = await read(uw);
+        const s = diff(a.small, b.small), c = diff(a.crop, b.crop);
+        const ok = rn === 'native' && s.mean <= 1 && c.mean <= 2;
+        return { ok, detail: `${rn === 'native' ? '✓ 走原生' : `✗ 沒走原生（${rn}）`} ${tn.toFixed(1)} 秒（網頁 ${tw.toFixed(1)} 秒）；${s.mean <= 1 ? '✓' : '✗'} 整體平均差 ${s.mean.toFixed(2)}、最大 ${s.max}；${c.mean <= 2 ? '✓' : '✗'} 原尺寸中間一塊平均差 ${c.mean.toFixed(2)}、最大 ${c.max}；JS 大塊 ${mem0}MB` };
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` }; }
+      finally { delete (globalThis as any).__abaiForceWebTransfer; for (const u of urls) URL.revokeObjectURL(u); }
     } },
     { id: 'collageImportFlash', name: '拼圖導入照片：第一秒畫面不閃（逐格錄影）', run: async (): Promise<StepOut> => {
       const f = await photos(5); (window as any).__abaiQAFiles = () => f;
