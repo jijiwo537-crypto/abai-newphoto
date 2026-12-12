@@ -8923,7 +8923,11 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const p = snap.params, base = opt.base;
     const masked = !base && (!!opt.current || geoMasksOnly(p)) && anyMask(p) && maskList(p).list.some(m => m.maskCreated && hasMaskAdj(m));
     const optic = nativeOpticSave() && !base && !!opt.tiledEffects && !!nativeTiledOptic(noFx(p), true);
-    if (!(base ? nativeHybridOk(p) : optic || (opt.tiledEffects ? nativeColorCompatible(p, true) : nativeColorOnly(p, true, !!opt.current)))) return null;
+    /* 12/12 晚：入口這道檢查要跟 nativeTiledEffects 用同一套判斷——以前這裡沒把發光類特效（原生先算）和
+       「批量別張的放射狀／線性遮色片」算進去，霓虹／變形光斑＋調色、螢幕＋遮色片、別張遮色片都被擋回網頁存 */
+    const masksOk = !!opt.current || geoMasksOnly(p);
+    const noGlowFx = { ...p, ...Object.fromEntries(GLOW_FX_IDS.map(id => [id, 0])) } as EditorParams;
+    if (!(base ? nativeHybridOk(p) : optic || (opt.tiledEffects ? nativeColorCompatible(noGlowFx, true, masksOk) : nativeColorOnly(p, true, masksOk)))) return null;
     /* 換過人像／仿色（或合併過）的照片：畫面一定要用網頁的成品（base），原生只負責從「最原始的那張原圖」補回廣色域與 HDR 亮部。
        沒有成品就不能只套色彩表（那會把人像／仿色的效果丟掉）。最原始那張是 RAW 的照舊走網頁那條 */
     const root = fullJobsRef.current[src] ? rootSrcOf(src) : src;
