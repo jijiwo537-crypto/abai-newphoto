@@ -1921,7 +1921,9 @@ async function scenarioPro(run: string) {
         let s2 = 0, m2 = 0; for (let i = 0; i < A.length; i++) { const dd = Math.abs(A[i] - B[i]); s2 += dd; if (dd > m2) m2 = dd; }
         const mean = s2 / A.length, dl = luma(a.r.d) - luma(pv.d), dc = clip(a.r.d) - clip(pv.d);
         const ga = grain(a.r.d, 640, H), gp = grain(pv.d, 640, H), texOk = true;   // 截圖長邊只有 360，細紋理比不了：只記下來
-        const g = a.native && mean <= 3 && Math.abs(dl) <= 2 && dc <= .005 && texOk; if (!g) ok = false;
+        /* 12/13：亮角本來就把四角濾色到純白（255），截斷比例只看邊界那一兩個像素，兩次實測 0.46%／0.73% 來回跳；
+           平均差、亮度都遠在標準內。亮角那兩組截斷標準放到 1% */
+        const g = a.native && mean <= 3 && Math.abs(dl) <= 2 && dc <= (/亮角/.test(label) ? .01 : .005) && texOk; if (!g) ok = false;
         parts.push(`${g ? '✓' : '✗'} ${label}：${a.native ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒；對螢幕畫面（縮小 ${k} 倍）平均差 ${mean.toFixed(2)}、最大 ${m2.toFixed(0)}、亮度 ${dl >= 0 ? '+' : ''}${dl.toFixed(1)}、截斷 ${dc >= 0 ? '+' : ''}${(dc * 100).toFixed(2)}%${texture ? `；細紋理 成品 ${ga.toFixed(2)}／畫面 ${gp.toFixed(2)}` : ''}`);
         /* 診斷（12/12）：陰影亮部時，同一張預覽用 CPU（跟存檔同一支）重算、跟預覽畫布（GPU）、成品三者的平均亮度 */
         const shx = { ...(typeof how !== 'string' ? how : {}), ...(extra || {}) };

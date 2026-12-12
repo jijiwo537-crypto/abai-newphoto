@@ -8252,14 +8252,18 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       let waapi: Animation | null = null;
       if (typeof frame.animate === 'function' && w0 > 0 && h0 > 0) {
         frame.style.willChange = 'transform';
+        const startT = `translate(${first.left - r0.left}px,${first.top - r0.top}px) scale(${first.width / w0},${first.height / h0})`;
         waapi = frame.animate([
-          { transform: `translate(${first.left - r0.left}px,${first.top - r0.top}px) scale(${first.width / w0},${first.height / h0})` },
+          { transform: startT },
           { transform: 'translate(0px,0px) scale(1,1)' },
         ], { duration: 420, easing: 'cubic-bezier(0.42,0,0.58,1)' });
         /* 先停在起點，等第一格真的畫出來才開始計時：切面板那一格主執行緒很忙，
            直接開跑的話前面一段會在還沒畫出來時就「播完」，看起來像跳了一下 */
         waapi.pause();
-        requestAnimationFrame(() => requestAnimationFrame(() => { waapi?.play(); }));
+        /* 12/13：iPhone WebKit 上「暫停中」的動畫不會套到畫面上：那兩格以前直接看到終點、接著跳回起點才開始播
+           （實機逐格：18／29ms 在終點、49ms 回到起點）。暫停期間用樣式把它釘在起點，開始播時再交給動畫 */
+        frame.style.transform = startT;
+        requestAnimationFrame(() => requestAnimationFrame(() => { if (waapi) { waapi.play(); frame.style.transform = ''; } }));
         waapi.onfinish = () => { frame.style.willChange = ''; observer?.disconnect(); motionFrameAnimationRef.current = null; };
       }
       const handoff = () => {
