@@ -8193,6 +8193,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     selectedRegionPhotoRef.current = null;
     setSelectedObj(null); setSelectedTarget(null); setBaseSelected(false); setMaskSelected(false);
     (setRegionAll(false),setSelectedRegionPhoto(null));
+    /* 12/12：離開動畫頁的第一格要畫「靜止」的樣子。以前這裡還帶著動畫最後一格的狀態（animRef），
+       等下一個 effect 才清掉重畫，所以離開時預覽會先停在動畫那一格、再跳回靜止的樣子 */
+    if (!entering) { motionClockRef.current = 0; animRef.current = null; }
     // FLIP 過渡一開始一定要是完整的場景，不能是 viewport 的圖塊
     forceFullPreviewRef.current=true;
     if(canvasRef.current)renderToCanvasRef.current(canvasRef.current,previewScaleRef.current);

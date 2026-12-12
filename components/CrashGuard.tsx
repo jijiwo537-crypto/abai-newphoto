@@ -28,23 +28,30 @@ export class CrashGuard extends React.Component<{ children: React.ReactNode }, S
     } catch { /* 紀錄失敗也不能再出錯 */ }
   }
 
-  private reopen = () => {
-    try { window.location.reload(); } catch { this.setState({ failed: false }); }
-  };
+  /* 12/12 使用者要求：不准再出現「畫面出了點問題」的介面。
+     改成靜默自動復原：先原地重畫（多數是一次性的狀態錯誤），10 秒內第 3 次才自動重新載入
+     （有自動草稿會接回）；剛重新載入過 20 秒內就不再重載，只繼續原地重畫，避免無限重載。
+     復原期間只顯示一片黑（跟 App 背景一樣），沒有任何文字或按鈕。 */
+  private hits: number[] = [];
+  private timer: any = 0;
+
+  componentDidUpdate() {
+    if (!this.state.failed || this.timer) return;
+    const now = Date.now();
+    this.hits = this.hits.filter(t => now - t < 10000); this.hits.push(now);
+    let recentReload = false;
+    try { recentReload = now - Number(sessionStorage.getItem('abai.guardReload') || 0) < 20000; } catch { /* 拿不到就當沒有 */ }
+    if (this.hits.length >= 3 && !recentReload) {
+      try { sessionStorage.setItem('abai.guardReload', String(now)); } catch { /* 無妨 */ }
+      try { window.location.reload(); return; } catch { /* 退回原地重畫 */ }
+    }
+    this.timer = setTimeout(() => { this.timer = 0; this.setState({ failed: false }); }, this.hits.length > 1 ? 600 : 50);
+  }
+
+  componentWillUnmount() { clearTimeout(this.timer); }
 
   render() {
     if (!this.state.failed) return this.props.children;
-    return (
-      <div data-crash-guard role="alert"
-        style={{ position: 'fixed', inset: 0, zIndex: 2147483647, background: '#000', color: '#fff',
-          display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 18, padding: 32, textAlign: 'center' }}>
-        <div style={{ fontSize: 16, fontWeight: 600 }}>畫面出了點問題</div>
-        <div style={{ fontSize: 13, color: 'rgba(255,255,255,.6)', lineHeight: 1.6 }}>編輯中的內容已經自動保存<br />重新開啟後可以繼續編輯</div>
-        <button onClick={this.reopen}
-          style={{ marginTop: 6, padding: '12px 28px', borderRadius: 999, background: '#fff', color: '#000', fontSize: 15, fontWeight: 600, border: 0 }}>
-          重新開啟
-        </button>
-      </div>
-    );
+    return <div data-crash-guard aria-hidden style={{ position: 'fixed', inset: 0, zIndex: 2147483647, background: '#000' }} />;
   }
 }

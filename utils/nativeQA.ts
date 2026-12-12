@@ -2222,6 +2222,26 @@ async function scenarioPro(run: string) {
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
       return { ok, detail: lines.join('；') };
     } },
+    /* 12/12 使用者回報：從動畫頁離開到其他頁時預覽跳一下（第一格還帶著動畫最後一格的狀態）；
+       逐格錄影離開的那一段，有閃一下／突然黑一塊就算失敗 */
+    { id: 'collageMotionLeave', name: '拼圖離開動畫頁：預覽不跳（逐格錄影）', run: async (): Promise<StepOut> => {
+      const f = await photos(3); (window as any).__abaiQAFiles = () => f;
+      const lines: string[] = []; let ok = true;
+      try {
+        pickInto('collage')(f); await settle(); await sleep(1500);
+        const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
+        for (const to of ['setting', 'objedit']) {
+          const mo = document.querySelector('[data-creative-tab="motion"]') as HTMLElement | null; if (!mo) return { ok: false, detail: '找不到動畫分頁' };
+          click(mo); await sleep(2500);
+          const on = await filmStart(st);
+          click(document.querySelector(`[data-creative-tab="${to}"]`) as HTMLElement); await sleep(1500);
+          const film = on ? await filmStop() : null;
+          if (on && !filmJudge(`動畫頁→${to}`, 'slider', film, lines)) ok = false;
+          if (!on) lines.push('（沒有錄影）');
+        }
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
+      return { ok, detail: lines.join('；') || '離開動畫頁兩次都沒有跳' };
+    } },
     /* 12/10 使用者回報：單張照片套第一個濾鏡後點別的濾鏡沒反應、強度滑桿調不動、拉到 0 時全部照片的濾鏡一起消失 */
     { id: 'collageOwnFilter', name: '拼圖單張濾鏡：換濾鏡、調強度、強度 0 只影響這張', run: async (): Promise<StepOut> => {
       const f = await photos(5); (window as any).__abaiQAFiles = () => f;
