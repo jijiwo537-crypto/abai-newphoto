@@ -237,9 +237,11 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         /* 放大時要更清楚的那一張：需要的解析度＝畫面大小÷看得到的比例（上限 6144，4800 萬像素不整張解開） */
         let zoom = max(1, 1 / max(0.05, min(v.sub?.width ?? 1, v.sub?.height ?? 1)))
-        let need = min(6144, Int(max(v.bounds.width, v.bounds.height) * UIScreen.main.scale * 1.5 * zoom))
+        /* maxSide（12/12 修圖預覽）：網頁工作圖的長邊 —— 原生解得比網頁清楚，按著（網頁）vs 放手（原生）就看得出換畫面，所以跟網頁一樣大 */
+        let cap = max(256, min(6144, call.getInt("maxSide") ?? 6144))
+        let need = min(cap, Int(max(v.bounds.width, v.bounds.height) * UIScreen.main.scale * 1.5 * zoom))
         if let path = call.getString("path"), path != loadedPath || need > loadedSide + 256, let url = ABAIImageCore.fileURL(from: path) {
-            loadedPath = path; loadedSide = max(1024, need)
+            loadedPath = path; loadedSide = min(cap, max(1024, need))
             /* 一律用照片的一般亮度那一張（不展開 HDR 增益圖，使用者規定），只解到畫面需要的大小（再多留一點縮放空間） */
             let side = loadedSide
             v.loading = true

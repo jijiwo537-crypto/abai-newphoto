@@ -7945,6 +7945,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     view: editView,
     clip: () => zoomRef.current?.instance.wrapperComponent?.getBoundingClientRect() ?? null,
     canvas: () => displayCanvasRef.current,
+    maxSide: () => Math.max(buffers.current.preview.w || 0, buffers.current.preview.h || 0),
     hide: () => [displayCanvasRef.current, fxSurfaceRef.current],
     bake: () => {
       const p = params, lut = lutList[selectedLutIdx], data = lut?.url ? lutDataRef.current[lut.id] : null;

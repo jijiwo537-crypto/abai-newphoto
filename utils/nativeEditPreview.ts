@@ -53,6 +53,8 @@ export function useNativeEditPreview(o: {
   clip?: () => DOMRect | null;
   canvas: () => HTMLCanvasElement | null;
   hide: () => (HTMLElement | null | undefined)[];
+  /** 網頁工作圖的長邊：原生只解到這麼大（跟網頁一樣清楚，換畫面看不出來） */
+  maxSide?: () => number;
   /** 烤色表（RGBA8，NATIVE_EDIT_CUBE³）；濾鏡資料還沒好就回 null */
   bake: () => Uint8Array | null;
 }) {
@@ -98,7 +100,7 @@ export function useNativeEditPreview(o: {
         const whole = l <= r.left + 0.5 && t <= r.top + 0.5 && rr >= r.right - 0.5 && b >= r.bottom - 0.5;
         const sub = whole ? null : [(l - r.left) / r.width, (t - r.top) / r.height, (rr - l) / r.width, (b - t) / r.height];
         const seq = ++diag.seq; s.want = seq;
-        await api.show({ path: o.path, x: l, y: t, w: rr - l, h: b - t, cube: s.cube64, cubeSize: NATIVE_EDIT_CUBE, amount: 1, hdr: false, seq, ...(sub ? { sub } : { noSub: true }) });
+        await api.show({ path: o.path, x: l, y: t, w: rr - l, h: b - t, cube: s.cube64, cubeSize: NATIVE_EDIT_CUBE, amount: 1, hdr: false, seq, ...(o.maxSide?.() ? { maxSide: o.maxSide() } : {}), ...(sub ? { sub } : { noSub: true }) });
       } catch (e: any) { diag.errors++; diag.lastError = String(e?.message ?? e).slice(0, 120); }
     }, 250);
     return () => window.clearTimeout(s.timer);
