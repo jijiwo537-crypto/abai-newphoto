@@ -2225,12 +2225,13 @@ async function scenarioPro(run: string) {
     /* 12/12 使用者回報：從動畫頁離開到其他頁時預覽跳一下（第一格還帶著動畫最後一格的狀態）；
        逐格錄影離開的那一段，有閃一下／突然黑一塊就算失敗 */
     { id: 'collageMotionLeave', name: '拼圖離開動畫頁：預覽不跳（逐格錄影）', run: async (): Promise<StepOut> => {
-      const f = await photos(3); (window as any).__abaiQAFiles = () => f;
+      const f = await photos(1); (window as any).__abaiQAFiles = () => f;
       const lines: string[] = []; let ok = true;
       try {
-        pickInto('collage')(f); await settle(); await sleep(1500);
-        const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
-        for (const to of ['setting', 'objedit']) {
+        /* 動畫頁只在主頁的「創意拼圖」有（編輯裡的拼圖是簡易模式，沒有動畫頁） */
+        click(await waitFor(() => findButton(TOOL_ENTRY.collage), 20000, '創意拼圖入口'));
+        const st = await waitFor(() => document.querySelector('[data-creative-stage]') as HTMLElement | null, 30000, '拼圖畫面'); await sleep(3000);
+        for (const to of ['setting', 'shape']) {
           const mo = document.querySelector('[data-creative-tab="motion"]') as HTMLElement | null; if (!mo) return { ok: false, detail: '找不到動畫分頁' };
           click(mo); await sleep(2500);
           const on = await filmStart(st);
@@ -3342,7 +3343,7 @@ async function scenarioPro(run: string) {
       if (typeof m === 'number' && m > 0 && m < min) { min = m; if (s.current) { s.current.minMB = m; proSave(s); } }
       /* 12/8 深夜：仿色參考圖格子要用小縮圖（以前直接放 1600px 原圖，加多張參考圖時 223 張共 2.3GB，網頁程序被收掉） */
       /* 12/8 深夜：4800 萬像素不預先掛人像／仿色（各自整張解碼 190MB）；這一項沒點那兩個分頁，出現就是又預先掛了 */
-      if (step.id === 'edit48' && document.querySelector('[data-studio-host]')) studioPrewarm = true;
+      if (/^(edit48|editOpticNative2?)$/.test(step.id) && document.querySelector('[data-studio-host]')) studioPrewarm = true;   // 12/12 晚：1200 萬像素也不預先掛
       for (const im of document.querySelectorAll<HTMLImageElement>('[data-cm-ref] img')) if (im.naturalWidth > 400 && im.naturalHeight > 400) { bigRefThumb = Math.max(bigRefThumb, im.naturalWidth); break; }
       await sleep(500);
     } })();
@@ -3366,7 +3367,7 @@ async function scenarioPro(run: string) {
     const res: ProResult = { round, id: step.id, name: step.name, ok: r.ok, ...(r.skipped ? { skipped: true } : {}), sec: Math.round((Date.now() - t0) / 1000), minMB: Number.isFinite(min) ? min : undefined, canvasMB: canvasPeak, canvasAfterMB: canvasMB(), detail: heapPeak >= 50 ? `${r.detail}；（記憶體最高時：${heapPeakTop}）` : r.detail };
     /* 12/8 晚：解碼的照片回主頁後要放掉（以前原生縮好的那幾張離開拼圖不放，每項累積 60MB，跑到第四項網頁程序 1.6GB 被收掉） */
     /* 12/8 深夜：大的 GPU 畫布不准開反鋸齒／深度緩衝（特效都是蓋滿整張的三角形，用不到；每個白吃好幾倍記憶體、記在網頁程序帳上） */
-    if (studioPrewarm && !r.skipped) { res.ok = false; res.detail += '；✗ 4800 萬像素照片也預先掛了人像／仿色（各自整張解碼，多吃約 380MB）'; }
+    if (studioPrewarm && !r.skipped) { res.ok = false; res.detail += '；✗ 超過 800 萬像素的照片也預先掛了人像／仿色（各自整張解碼，1200 萬像素多吃約 190MB）'; }
     if (bigRefThumb && !r.skipped) { res.ok = false; res.detail += `；✗ 仿色參考圖格子放了大圖（寬 ${bigRefThumb}px，要用 ≤400 的縮圖）`; }
     { const hv = glHeavyTake(); if (hv && !r.skipped) { res.ok = false; res.detail += `；✗ 大的 GPU 畫布開了反鋸齒／深度緩衝（白吃網頁程序記憶體）：${hv}`; } }
     /* 12/8 深夜：主頁主視覺離開時會放掉像素（HomePage dropHeroOnUnmount），回主頁那張一定要畫得出來 */
