@@ -726,3 +726,11 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 ### 12/12 實機驗收（766594f）
 - editOpticNative 14 項全過：成品對「螢幕截圖」平均差 1.1～1.6、亮度差 ≤0.8，全部走原生，連存 14 次每次 +6.9MB，沒閃退。
 - 陰影亮部之前的「成品比預覽暗 13 級」是量錯層：2D 預覽畫布底下是沒套陰影亮部的底圖（115.3），螢幕實際（GPU 疊層）101.7＝成品 102.1，兩邊一致，不用修。
+
+### 12/12 下午：剩下的「網頁整張存檔」繼續搬原生
+- 光學效果（朦朧／漏光／噪點／柔光／光暈）疊銳化、陰影亮部、顆粒：nativeTiledOptic 不再排除，順序跟網頁一樣（調色→局部→銳化→顆粒→光學）。
+- 彩噪 II：ABAIImageCore.colorNoise2（工作圖尺度的彩色雜訊、亮度遮罩 1−L³、overlay），caps.colorNoise2。
+- 遮色片（局部調整）：nativeMaskArgs 每個有調整的遮色片烤 64³ 色彩表（maskTonePixels）＋用編輯畫面尺寸畫範圍灰階圖（maskAlpha）→ 原生 ABAIImageCore.maskBlend 在編碼值上混。限制：只走顏色路線 ①、只有存「正在顯示的那張」、比例要跟成品一致（不然退回網頁）。caps.masks。
+- RAW：RawDecodePlugin.developRender 也接 localTone＋editorExtras（銳化→顆粒→彩噪 II→遮色片），caps.rawExtras。
+- 記憶體：仿色工作室（ColorMatchStudio，內嵌在編輯器）每次進出留一份 1400px 預覽像素（約 6MB）→ 卸載時清 previewRef／glImageRef／processedRef／色彩表快取。對應 source map 方法：`git worktree add /tmp/abai-wt <sha>`＋連 node_modules，`npx vite build --sourcemap`，hash 會跟 CI 一樣，用 source-map-js 對位置。
+- 待使用者同意：nativeQA 加「真實 RAW 原生後段」測試（rawExtrasNative）那次修改被自動權限擋下。
