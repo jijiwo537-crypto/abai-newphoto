@@ -8877,10 +8877,15 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /** 遮色片（局部調整）交給原生（12/12）：每個有調整的遮色片 → 64³ 色彩表（maskTonePixels，跟編輯畫面同一支）＋
       選取範圍灰階圖（maskAlpha，用編輯畫面的尺寸畫；顏色／明度範圍看的是編輯畫面「套遮色片之前」那張）。
       只有存「正在顯示的那張」才做得到（範圍圖要用畫面上那一張）；做不到回 null → 照網頁存 */
-  const nativeMaskArgs = async (p: EditorParams): Promise<{ masks: { cubePath: string; cubeSize: number; alphaPath: string }[] } | null> => {
+  /** 只有放射狀／線性遮色片（範圍只看參數、不看照片像素）：批量裡沒打開的照片也能交給原生 */
+  const geoMasksOnly = (p: EditorParams) => { const l = maskList(p).list.filter(m => m.maskCreated && hasMaskAdj(m)); return l.length > 0 && l.every(m => m.maskType === 'radial' || m.maskType === 'linear'); };
+  /** dims：不是正在顯示的那張時，用成品的寬高（範圍圖畫成長邊 1440，原生再放大；只收 geoMasksOnly） */
+  const nativeMaskArgs = async (p: EditorParams, dims?: { w: number; h: number }): Promise<{ masks: { cubePath: string; cubeSize: number; alphaPath: string }[] } | null> => {
     const el = displayCanvasRef.current;
-    if (!el) return null;
-    const w = el.width, h = el.height;
+    if (!dims && !el) return null;
+    if (dims && !geoMasksOnly(p)) return null;
+    const k = dims ? Math.min(1, 1440 / Math.max(dims.w, dims.h)) : 1;
+    const w = dims ? Math.max(1, Math.round(dims.w * k)) : el!.width, h = dims ? Math.max(1, Math.round(dims.h * k)) : el!.height;
     const list = maskList(p).list.filter(m => m.maskCreated && hasMaskAdj(m));
     const range = list.some(m => m.maskType === 'color' || m.maskType === 'luma');
     const base = maskBaseCopyRef.current;
@@ -8916,7 +8921,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const nativeWideSave = async (src: string, snap: BatchSnap, fmt: 'heic10' | 'jpeg' | 'png',
     opt: { base?: { path?: string; url?: string }; date?: string; tiledEffects?: Record<string, number>; current?: boolean } = {}): Promise<NativeOut | null> => {
     const p = snap.params, base = opt.base;
-    const masked = !base && !!opt.current && anyMask(p) && maskList(p).list.some(m => m.maskCreated && hasMaskAdj(m));
+    const masked = !base && (!!opt.current || geoMasksOnly(p)) && anyMask(p) && maskList(p).list.some(m => m.maskCreated && hasMaskAdj(m));
     const optic = nativeOpticSave() && !base && !!opt.tiledEffects && !!nativeTiledOptic(noFx(p), true);
     if (!(base ? nativeHybridOk(p) : optic || (opt.tiledEffects ? nativeColorCompatible(p, true) : nativeColorOnly(p, true, !!opt.current)))) return null;
     /* 換過人像／仿色（或合併過）的照片：畫面一定要用網頁的成品（base），原生只負責從「最原始的那張原圖」補回廣色域與 HDR 亮部。
@@ -8962,7 +8967,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
           else local = await nativeLocalArgs(root, p);
         }
         if (localSH && !local) return null;
-        const mk = masked ? await nativeMaskArgs(p) : null;
+        if (masked && !opt.current && !isGeoIdentity(snap.geo)) return null;   // 別張：範圍圖照成品比例畫，構圖動過就對不上
+        const mk = masked ? await nativeMaskArgs(p, opt.current ? undefined : { w: size.width, h: size.height }) : null;
         if (masked && !mk) return null;
         if (mk) for (const m of mk.masks) extraPaths.push(m.cubePath, m.alphaPath);
         const cube = await bakeNativeCube(snap, localSH);
@@ -8989,7 +8995,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     opt: { base?: { path?: string; url?: string }; date?: string; current?: boolean; src?: string; tiledEffects?: Record<string, number> } = {}): Promise<NativeOut | null> => {
     const p = snap.params, base = opt.base, fx = opt.tiledEffects;
     /* 12/12：RAW＋單一光學效果／特效（nativeTiledEffects 已檢查過其他參數）也走原生分塊；遮色片、構圖不收（跟一般照片的分塊一樣） */
-    if (fx ? (base || !isGeoIdentity(snap.geo) || anyMask(p)) : !(base ? nativeHybridOk(p) : nativeColorOnly(p, true, !!opt.current))) return null;
+    if (fx ? (base || !isGeoIdentity(snap.geo) || anyMask(p)) : !(base ? nativeHybridOk(p) : nativeColorOnly(p, true, !!opt.current || geoMasksOnly(p)))) return null;
     /* 12/12：RAW 也在原生做銳化、陰影／亮部、顆粒、彩噪 II、遮色片（要新版 App 的 rawExtras） */
     const localSH = !base && !!(p.shadows || p.highlights);
     const masked = !base && anyMask(p) && maskList(p).list.some(m => m.maskCreated && hasMaskAdj(m));
@@ -9016,7 +9022,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         const lb = buffers.current.preview;
         const local = localSH && lb.source ? localArgsOf(lb.source, lb.w, lb.h, p) : null;
         if (localSH && !local) return null;
-        const mk = masked ? await nativeMaskArgs(p) : null;
+        if (masked && !opt.current && !isGeoIdentity(snap.geo)) return null;   // 別張：範圍圖照成品比例畫，構圖動過就對不上
+        const mk = masked ? await nativeMaskArgs(p, opt.current ? undefined : { w: size.width, h: size.height }) : null;
         if (masked && !mk) return null;
         if (mk) for (const m of mk.masks) extraPaths.push(m.cubePath, m.alphaPath);
         if (needExtras) extras = { ...(p.sharpen > 0 ? { sharpen: p.sharpen } : {}), ...(p.grain > 0 ? { grain: p.grain } : {}), ...(p.colorNoise2 > 0 ? { colorNoise2: p.colorNoise2 } : {}), ...(local || {}), ...(mk || {}) };
@@ -9605,25 +9612,27 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 /* 相機拍的有日期的照片：編輯的是沒印日期的那張，存檔時才印上去（日期是光加上去的，畫面調暗了字自然更清楚）。
                    App 裡日期跟編碼同一次在原生印，不再另外解一次、印完再編一次 */
                 const date = stampDate || (window as any).__abaiQADate || undefined;   // __abaiQADate：專業測試模擬相機拍的有日期照片
+                /* 是不是正在顯示的那張（遮色片範圍、陰影亮部底圖只有這張在記憶體裡）；__abaiQaNotCurrent：專業測試把它當成批量裡的別張 */
+                const cur = i === safeIdx && !(window as any).__abaiQaNotCurrent;
                 /* ① 只有顏色類調整：原生從原圖（RAW 從 RAW 檔）用浮點整條做完，網頁一個像素都不用算 */
-                if (isNative() && nativeColorOnly(p, true, i === safeIdx) && !(window as any).__abaiForceWebSave) {
-                  const r = ri ? await rawNativeSave(ri, snap, nfmt, { date, current: i === safeIdx, src: srcs[i] }) : await nativeWideSave(srcs[i], snap, nfmt, { date, current: i === safeIdx });
+                if (isNative() && nativeColorOnly(p, true, cur || geoMasksOnly(p)) && !(window as any).__abaiForceWebSave) {
+                  const r = ri ? await rawNativeSave(ri, snap, nfmt, { date, current: cur, src: srcs[i] }) : await nativeWideSave(srcs[i], snap, nfmt, { date, current: cur });
                   if (r) return { ...fromNative(r), route: ri ? 'raw-native' : 'native-color' };
                 }
                 /* 12/12：RAW＋單一效果也走原生（沖洗→發光先算→調色→效果→日期，一次做完） */
                 if (ri && isNative() && !(window as any).__abaiForceWebSave) {
                   const tiledEffects = nativeTiledEffects(p);
                   if (tiledEffects) {
-                    const r = await rawNativeSave(ri, snap, nfmt, { date, current: i === safeIdx, src: srcs[i], tiledEffects });
+                    const r = await rawNativeSave(ri, snap, nfmt, { date, current: cur, src: srcs[i], tiledEffects });
                     if (r) return { ...fromNative(r), route: 'raw-native' };
                   }
                 }
                 /* __abaiForceWebSave：專業測試拿網頁成品跟原生成品比對用，平常不會有 */
                 /* 12/12：日期戳記也能跟效果一起走原生（原生在效果算完後才印字，跟網頁順序一樣；舊版 App 會回絕 → 照網頁存） */
                 if (!ri && isNative() && !(window as any).__abaiForceWebSave) {
-                  const tiledEffects = nativeTiledEffects(p, i === safeIdx);
+                  const tiledEffects = nativeTiledEffects(p, cur || geoMasksOnly(p));
                   if (tiledEffects) {
-                    const r = await nativeWideSave(srcs[i], snap, nfmt, { tiledEffects, current: i === safeIdx, date });
+                    const r = await nativeWideSave(srcs[i], snap, nfmt, { tiledEffects, current: cur, date });
                     if (r) return { ...fromNative(r), route: 'native-tiled-effects' };
                   }
                 }

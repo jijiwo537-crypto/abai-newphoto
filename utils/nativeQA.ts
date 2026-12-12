@@ -1886,6 +1886,8 @@ async function scenarioPro(run: string) {
         ['柔光＋調色', '柔光(?!ll)', false, { contrast: 40, exposure: 20, temp: 30 }], ['光暈＋調色', '光暈', false, { contrast: 40, exposure: 20, temp: 30 }], ['漏光＋顆粒', '漏光', true, { grain: 50 }], ['彩噪 II 60', { colorNoise2: 60 }, true],
         /* 12/12：遮色片（局部調整）原生：放射狀、提亮＋暖 */
         ['遮色片 放射狀', { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }, false],
+        /* 12/12：批量裡沒打開的照片，放射狀／線性遮色片也走原生（範圍圖照成品比例畫）：用測試開關把這張當成「別張」存 */
+        ['遮色片 放射狀（當批量別張）', { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }, false, { __abaiQaNotCurrent: true }],
         /* 12/12：相機日期＋特效改走原生（原生在特效算完後才把字加到右下角）：要走原生、右下角要真的有字（比畫面亮）、其他地方跟畫面一樣 */
         ['漏光＋日期', '漏光', false, { __abaiQADate: "'26 12 12" }],
         /* 12/12：特效＋遮色片、柔光＋遮色片也走原生（遮色片在特效前、柔光後，跟網頁同順序） */
@@ -1906,7 +1908,7 @@ async function scenarioPro(run: string) {
         } else { const set = (window as any).__abaiQaSetParam; if (!set) throw new Error('沒有 __abaiQaSetParam'); for (const [k, v] of Object.entries(how)) set(k, v); }
         if (extra) { await sleep(1500); const set = (window as any).__abaiQaSetParam; if (!set) throw new Error('沒有 __abaiQaSetParam'); for (const [k, v] of Object.entries(extra)) { if (k.startsWith('__')) (window as any)[k] = v; else set(k, v); } }
         await sleep(3500);
-        const pv = await shot(); why = ''; const a = await save(false); delete (window as any).__abaiQADate;
+        const pv = await shot(); why = ''; const a = await save(false); for (const k of Object.keys(extra || {})) if (k.startsWith('__')) delete (window as any)[k];
         if (!pv || !a.r || a.r.W !== pv.W || Math.abs(a.r.H - pv.H) > 1) { ok = false; parts.push(`✗ ${label}：${pv ? '' : '讀不到編輯畫面；'}${a.r ? `成品 ${a.r.W}×${a.r.H}／畫面 ${pv?.W}×${pv?.H}` : `讀不到成品${why ? `（${why}）` : ''}`}；路線 ${a.route}`); await backHome(); await sleep(800); continue; }
         /* 彩噪 II 的雜訊顆粒大（工作圖一格＝原圖 5 像素以上），兩邊隨機圖樣不同，8 倍平均抵銷不掉 → 用 32 倍比整體 */
         const H = Math.min(a.r.H, pv.H), k = typeof how !== 'string' && how.colorNoise2 ? 32 : 8, A = box(a.r.d, 640, H, k), B = box(pv.d, 640, H, k);
@@ -1934,7 +1936,7 @@ async function scenarioPro(run: string) {
         parts.push(`${g ? '✓' : '✗'} 連存 ${memSeq.length} 次記憶體：${memSeq[0]}→${memSeq[memSeq.length - 1]}MB（平均每次 ${per >= 0 ? '+' : ''}${per.toFixed(1)}MB）`); }
       return { ok, detail: parts.join('；') };
     } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${parts.join('；')}` }; }
-    finally { (window as any).__abaiForceWebSave = false; (window as any).__abaiForceNativeOptic = false; delete (window as any).__abaiQADate; const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); } await backHome(); }
+    finally { (window as any).__abaiForceWebSave = false; (window as any).__abaiForceNativeOptic = false; delete (window as any).__abaiQADate; delete (window as any).__abaiQaNotCurrent; const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); } await backHome(); }
   };
 
   /* ── 測試清單：每個功能、每種情況 ── */
