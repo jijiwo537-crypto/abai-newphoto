@@ -4390,14 +4390,16 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
      拖亮度、對比、陰影、亮部時只上傳 1025 筆的表 */
   /* 局部陰影／亮部（utils/localTone）：每張來源算一次保邊亮度底圖，滑桿只重算 1025 格的增益表。
      陰影、亮部都是 0 的時候完全不碰，畫面、速度都不受影響。 */
-  const localBaseCacheRef = useRef<Map<string, LocalBase>>(new Map());
+  /* 12/12：快取除了鑰匙還要對「是哪一份像素」—— 以前只看照片＋尺寸，先在原圖算過底圖、之後加了柔光（來源換成原圖＋光）還沿用舊的，
+     畫面跟操作順序有關、也跟原生成品（用加了光那張）差 9 */
+  const localBaseCacheRef = useRef<Map<string, { src: Uint8ClampedArray; base: LocalBase }>>(new Map());
   const localGainRef = useRef<{ key: string; gain: Float32Array | null }>({ key: '', gain: null });
   const localFor = (p: EditorParams, src: Uint8ClampedArray | null | undefined, w: number, h: number, key: string) => {
     if ((!p.shadows && !p.highlights) || !src || !w || !h || src.length < w * h * 4) return null;
     const m = localBaseCacheRef.current;
-    let base = m.get(key);
+    let base = m.get(key)?.src === src ? m.get(key)!.base : undefined;
     if (!base) {
-      base = buildLocalBase(src, w, h); m.set(key, base);
+      base = buildLocalBase(src, w, h); m.delete(key); m.set(key, { src, base });
       if (m.size > 4) { const old = m.keys().next().value; if (old !== undefined) m.delete(old); }
     }
     const gk = `${p.exposure},${p.brightness},${p.contrast},${p.shadows},${p.highlights},${p.whites || 0},${p.blacks || 0},${p.temp},${p.tint}`;
@@ -8942,9 +8944,14 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
            用編輯畫面那份（buffers.preview.source 就是原圖＋光，見 syncGlowSource），只有存正在顯示的那張、而且光已經對上這組參數才做得到 */
         const glowFirst = optic && hasGlow(p) && !!((await api.capabilities()) as any).glowFirst;
         let local: Awaited<ReturnType<typeof nativeLocalArgs>> = null;
-        /* 柔光／光暈＋陰影亮部：實機成品比畫面暗 9（同底圖、同公式，原因待查）→ 這個組合先照網頁存 */
-        if (localSH && hasGlow(p)) return null;
-        if (localSH) local = await nativeLocalArgs(root, p);
+        /* 陰影亮部的底圖：存正在顯示的那張時用編輯畫面那份像素（就是畫面上用的那份；有柔光／光暈時是原圖＋光），
+           畫面跟成品一定同一張底圖。別張（批量）才從原圖重算 */
+        if (localSH) {
+          const b = buffers.current.preview;
+          if (opt.current && b.source && (!hasGlow(p) || b.glowKey === `${b.w}x${b.h}|${bufIdent()}|${glowSig(p)}`)) local = localArgsOf(b.source, b.w, b.h, p);
+          else if (hasGlow(p)) return null;
+          else local = await nativeLocalArgs(root, p);
+        }
         if (localSH && !local) return null;
         const mk = masked ? await nativeMaskArgs(p) : null;
         if (masked && !mk) return null;
@@ -8980,8 +8987,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const api = await nativeImage();
     if (!api) return null;
     if (needExtras && !((await api.capabilities()) as any).rawExtras) return null;
-    /* RAW 的陰影／亮部：實機成品比畫面亮 7.9、最大差 122（底圖位置對不上，待查）→ 先照網頁存 */
-    if (localSH) return null;
+    /* RAW 的陰影／亮部：底圖只用編輯畫面那份像素（RAW 的 src 可能是相機內嵌預覽，亮度不同 → 實機亮 7.9）；不是正在顯示的那張就照網頁存 */
+    if (localSH && (!opt.current || !buffers.current.preview.source || hasGlow(p))) return null;
     const b = rawBaseOf(ri, await rawAsShotOf(ri), p);
     const size = await rawDevelopSize(ri.path, b, ri.look);
     if (!size || size.width * size.height > NATIVE_MAX_PIXELS) return null;
@@ -8994,7 +9001,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       if (base) extra = { basePath: base.path || (tmp = await blobToNativeFile(await (await fetch(base.url!)).blob(), 'png')) };
       let extras: Record<string, unknown> | undefined;
       if (!base) {
-        const local = localSH && opt.src ? await nativeLocalArgs(opt.src, p) : null;
+        const lb = buffers.current.preview;
+        const local = localSH && lb.source ? localArgsOf(lb.source, lb.w, lb.h, p) : null;
         if (localSH && !local) return null;
         const mk = masked ? await nativeMaskArgs(p) : null;
         if (masked && !mk) return null;
