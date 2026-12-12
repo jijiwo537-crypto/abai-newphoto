@@ -8783,8 +8783,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const nativeOpticSave = () => !!(window as any).__abaiForceNativeOptic || !(window as any).__abaiForceWebSave;
   const nativeTiledOptic = (p: EditorParams): Record<string, number> | undefined => {
     /* hasGlow 把柔光／光暈本身也算進去：這裡只排除「其他」發光特效（柔光／光暈本身由下面的開關決定） */
-    if (hasActiveFx(p) || hasGlow({ ...p, soft: 0, fringeIntensity: 0 }) || p.sharpen || p.shadows || p.highlights || anyMask(p)) return;
-    if (p.grain || p.colorNoise2 || p.vignette) return;
+    /* 12/12：銳化、陰影／亮部、顆粒原生都會做了（順序跟網頁一樣：調色→局部→銳化→顆粒→光學效果），可以跟光學效果一起走原生 */
+    if (hasActiveFx(p) || hasGlow({ ...p, soft: 0, fringeIntensity: 0 }) || anyMask(p)) return;
+    if (p.colorNoise2 || p.vignette) return;
     if ((p.soft || p.fringeIntensity) && !nativeSoftSave()) return;
     const on = Object.keys(OPTIC_KEYS).filter(k => Number(p[k as keyof EditorParams]) > 0);
     if (on.length !== 1) return;

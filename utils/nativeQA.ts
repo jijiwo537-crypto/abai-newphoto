@@ -1875,17 +1875,20 @@ async function scenarioPro(run: string) {
       };
       const clip = (d: Uint8ClampedArray) => { let n = 0; for (let i = 0; i < d.length; i += 4) { const mx = Math.max(d[i], d[i + 1], d[i + 2]); if (mx >= 254 || mx <= 1) n++; } return n / (d.length / 4); };
       const luma = (d: Uint8ClampedArray) => { let s = 0; for (let i = 0; i < d.length; i += 4) s += .2126 * d[i] + .7152 * d[i + 1] + .0722 * d[i + 2]; return s / (d.length / 4); };
-      type Case = [label: string, set: Record<string, number> | string, texture: boolean];
+      type Case = [label: string, set: Record<string, number> | string, texture: boolean, extra?: Record<string, number>];
       const cases: Case[] = [['銳化 60', { sharpen: 60 }, false], ['陰影 +60／亮部 −40', { shadows: 60, highlights: -40 }, false], ['陰影 +60', { shadows: 60 }, false], ['亮部 −40', { highlights: -40 }, false], ['顆粒 60', { grain: 60 }, true],
         ['朦朧', '朦朧', false], ['漏光', '漏光', false], ['噪點', '噪點', true], ['柔光', '柔光(?!ll)', false], ['光暈', '光暈', false],
-        ['掃描切片', '^掃描切片$', true], ['螢幕', '^螢幕$', false], ['亮角', '^亮角$', false], ['珍珠光澤', '^珍珠光澤$', false]];
-      for (const [label, how, texture] of cases) {
+        ['掃描切片', '^掃描切片$', true], ['螢幕', '^螢幕$', false], ['亮角', '^亮角$', false], ['珍珠光澤', '^珍珠光澤$', false],
+        /* 12/12：光學效果疊銳化／陰影亮部／顆粒也走原生 */
+        ['柔光＋銳化＋陰影亮部', '柔光(?!ll)', false, { sharpen: 50, shadows: 40, highlights: -30 }], ['漏光＋顆粒', '漏光', true, { grain: 50 }]];
+      for (const [label, how, texture, extra] of cases) {
         const f = await photos(1); (window as any).__abaiQAFiles = () => f;
         click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '工具入口')); await settle(); await sleep(1500);
         if (typeof how === 'string') {
           const et = document.querySelector('button[data-edit-tab="effects"]') as HTMLElement | null; if (!et) throw new Error('找不到特效分頁'); click(et); await sleep(1200);
           const b = buttons().find(x => new RegExp(how).test(x.textContent || '') && visible(x)); if (!b) throw new Error(`找不到特效「${label}」`); click(b);
         } else { const set = (window as any).__abaiQaSetParam; if (!set) throw new Error('沒有 __abaiQaSetParam'); for (const [k, v] of Object.entries(how)) set(k, v); }
+        if (extra) { await sleep(1500); const set = (window as any).__abaiQaSetParam; if (!set) throw new Error('沒有 __abaiQaSetParam'); for (const [k, v] of Object.entries(extra)) set(k, v); }
         await sleep(3500);
         const pv = await shot(); why = ''; const a = await save(false);
         if (!pv || !a.r || a.r.W !== pv.W || Math.abs(a.r.H - pv.H) > 1) { ok = false; parts.push(`✗ ${label}：${pv ? '' : '讀不到編輯畫面；'}${a.r ? `成品 ${a.r.W}×${a.r.H}／畫面 ${pv?.W}×${pv?.H}` : `讀不到成品${why ? `（${why}）` : ''}`}；路線 ${a.route}`); await backHome(); await sleep(800); continue; }
