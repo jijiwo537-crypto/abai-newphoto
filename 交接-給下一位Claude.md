@@ -746,4 +746,7 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - ce2772f9：特效＋遮色片、柔光／光暈＋遮色片走原生（caps.tiledMasks）。朦朧／漏光／噪點＋遮色片仍走網頁（網頁順序是光學→遮色片，原生遮色片在調色那段、比光學早）。
 - 95a82cca：兩種特效一起、光學＋特效、柔光＋特效走原生（exportTiledColour 放寬；glowFirst 後剩下的特效鍵用 ABAIPipeline.afterGlow 留著）。發光類特效（曝光溢出、霓虹、變形光斑）還是網頁（網頁在原圖上先算）。
 - 這些組合都加在 opticNative 的 cases／rawCases；沒過就把對應組合退回網頁（改 nativeTiledEffects）。
-- 還沒做：人像／仿色工作室 4800 萬像素存檔（fullResFromProcessed 導向上採樣在網頁做，要解原尺寸原圖）→ 計畫：P、D 用 NativeRawWriter 交原生，Swift 照 buildTransfer／applyStrip 移植，原生解原圖逐條套。
+- b39e037d／a36bc567：人像／仿色工作室大照片存檔的導向上採樣搬原生（ABAIPipeline.transferFullRes，同常數同公式；P、D 用 pixelsToNativeFile 交過去，原生 CI 逐條解原圖、多執行緒套、ImageIO 編碼）。caps.transferFullRes；`__abaiForceWebTransfer` 強制網頁；測試 transferNative（2400 萬像素原生 vs 網頁）。
+- d950f77a：批量裡沒打開的照片，放射狀／線性遮色片也走原生（geoMasksOnly；範圍圖照成品比例畫長邊 1440）。`__abaiQaNotCurrent` 測試開關。
+- c30ad782：發光類特效（曝光溢出、霓虹、變形光斑）原生在原圖上先算（glowFirst 加 ABAIFx 那段，caps.glowFx），可以走原生了。
+- 下一次實機：`ABAI_ONLY=editOpticNative,rawExtrasNative,transferNative,nativeEditPreview`（新加的組合都在 editOpticNative 裡）。
