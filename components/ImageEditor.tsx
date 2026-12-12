@@ -8766,9 +8766,11 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /* 12/12 陰影／亮部也改原生（ABAIImageCore.localTone）：底圖（256 像素）跟增益表在網頁算好交過去，逐點那段原生做。
      同樣只有非 RAW 的 nativeWideSave 會帶 */
   /* 顆粒（12/12）也一樣：ABAIImageCore.grain，只有非 RAW 的 nativeWideSave 會帶 */
-  const nativeColorCompatible = (p: EditorParams, sharpenOk = false) =>
-    !uses2dEffects(sharpenOk ? { ...p, grain: 0, colorNoise2: 0 } : p) && !hasGlow(p) && (sharpenOk || (!p.sharpen && !p.shadows && !p.highlights));
-  const nativeColorOnly = (p: EditorParams, sharpenOk = false) => nativeColorCompatible(p, sharpenOk) && !hasActiveFx(p);
+  /* masksOk：遮色片也能原生（只有顏色路線 ①、存正在顯示的那張；網頁遮色片在光學效果之後，分塊特效那條順序對不上，不走） */
+  const NO_MASK = { maskCreated: false, masks: [] } as unknown as Partial<EditorParams>;
+  const nativeColorCompatible = (p: EditorParams, sharpenOk = false, masksOk = false) =>
+    !uses2dEffects(sharpenOk ? { ...p, grain: 0, colorNoise2: 0, ...(masksOk ? NO_MASK : {}) } : p) && !hasGlow(p) && (sharpenOk || (!p.sharpen && !p.shadows && !p.highlights));
+  const nativeColorOnly = (p: EditorParams, sharpenOk = false, masksOk = false) => nativeColorCompatible(p, sharpenOk, masksOk) && !hasActiveFx(p);
   /* 單一個朦朧／漏光／噪點（沒有別的特效、遮色片、顆粒…）：原生分塊的光學效果跟編輯頁預覽同一套數學
      （tests/native-parity/optics 逐點比對過 halationLayer），預覽和網頁成品本機量過平均差 <2／255。
      要原生有 tiledOptics（新版 App）才走，舊版照網頁存 */
@@ -8858,6 +8860,37 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       return { localBase: b64(base.data), localBaseW: base.w, localBaseH: base.h, localGain: b64(gain) };
     } catch { return null; }
   };
+  /** 遮色片（局部調整）交給原生（12/12）：每個有調整的遮色片 → 64³ 色彩表（maskTonePixels，跟編輯畫面同一支）＋
+      選取範圍灰階圖（maskAlpha，用編輯畫面的尺寸畫；顏色／明度範圍看的是編輯畫面「套遮色片之前」那張）。
+      只有存「正在顯示的那張」才做得到（範圍圖要用畫面上那一張）；做不到回 null → 照網頁存 */
+  const nativeMaskArgs = async (p: EditorParams): Promise<{ masks: { cubePath: string; cubeSize: number; alphaPath: string }[] } | null> => {
+    const el = displayCanvasRef.current;
+    if (!el) return null;
+    const w = el.width, h = el.height;
+    const list = maskList(p).list.filter(m => m.maskCreated && hasMaskAdj(m));
+    const range = list.some(m => m.maskType === 'color' || m.maskType === 'luma');
+    const base = maskBaseCopyRef.current;
+    if (range && (!base || base.width !== w || base.height !== h)) return null;
+    const out: { cubePath: string; cubeSize: number; alphaPath: string }[] = [];
+    const a = document.createElement('canvas'), grey = document.createElement('canvas');
+    try {
+      for (const m of list) {
+        const baked = bakeColorLut((bs, bd) => { bd.set(bs); maskTonePixels(bd, m); }, NATIVE_CUBE);
+        const n = NATIVE_CUBE ** 3, f = new Float32Array(n * 4);
+        for (let i = 0; i < n; i++) { f[i * 4] = baked.data[i * 3] / 255; f[i * 4 + 1] = baked.data[i * 3 + 1] / 255; f[i * 4 + 2] = baked.data[i * 3 + 2] / 255; f[i * 4 + 3] = 1; }
+        const cubePath = await blobToNativeFile(new Blob([f.buffer]), 'cube');
+        maskAlpha(a, maskCacheId(m), m, w, h, range ? base : null, `nsave|${Date.now()}`, false);
+        const d = a.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, w, h), px = d.data;
+        for (let i = 0; i < px.length; i += 4) { const v = px[i + 3]; px[i] = v; px[i + 1] = v; px[i + 2] = v; px[i + 3] = 255; }
+        grey.width = w; grey.height = h; grey.getContext('2d')!.putImageData(d, 0, 0);
+        const png = await new Promise<Blob | null>(r => grey.toBlob(r, 'image/png'));
+        if (!png) return null;
+        out.push({ cubePath, cubeSize: NATIVE_CUBE, alphaPath: await blobToNativeFile(png, 'png') });
+      }
+      return { masks: out };
+    } catch { return null; }
+    finally { a.width = a.height = grey.width = grey.height = 0; }
+  };
   /** 一路往前找到這張照片最原始的來源（換過人像／仿色、合併過的照片，記錄裡都有「從哪一張來」） */
   /** 這一路上的人像有沒有搬過像素（液化、修補、去痘）：搬過就不能從原圖補廣色域（位置對不上），只做編碼＋拍攝資訊 */
   const chainAligned = (u: string) => { let s = u; for (let g = 0; g < 64 && fullJobsRef.current[s]; g++) { if (fullJobsRef.current[s].aligned === false) return false; s = fullJobsRef.current[s].input; } return true; };
@@ -8867,10 +8900,11 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       直接編碼成最後的格式。成品留在原生（存相簿時直接用這個檔），另外出一張顯示用的小圖。
       opt.base：網頁算好的成品（原生檔路徑或 PNG 網址；路徑由呼叫端負責刪）。任何一步失敗都回 null，呼叫端照原本的方式存 */
   const nativeWideSave = async (src: string, snap: BatchSnap, fmt: 'heic10' | 'jpeg' | 'png',
-    opt: { base?: { path?: string; url?: string }; date?: string; tiledEffects?: Record<string, number> } = {}): Promise<NativeOut | null> => {
+    opt: { base?: { path?: string; url?: string }; date?: string; tiledEffects?: Record<string, number>; current?: boolean } = {}): Promise<NativeOut | null> => {
     const p = snap.params, base = opt.base;
+    const masked = !base && !opt.tiledEffects && !!opt.current && anyMask(p) && maskList(p).list.some(m => m.maskCreated && hasMaskAdj(m));
     const optic = nativeOpticSave() && !base && !!opt.tiledEffects && !!nativeTiledOptic(p);
-    if (!(base ? nativeHybridOk(p) : optic || (opt.tiledEffects ? nativeColorCompatible(p, true) : nativeColorOnly(p, true)))) return null;
+    if (!(base ? nativeHybridOk(p) : optic || (opt.tiledEffects ? nativeColorCompatible(p, true) : nativeColorOnly(p, true, !!opt.current)))) return null;
     /* 換過人像／仿色（或合併過）的照片：畫面一定要用網頁的成品（base），原生只負責從「最原始的那張原圖」補回廣色域與 HDR 亮部。
        沒有成品就不能只套色彩表（那會把人像／仿色的效果丟掉）。最原始那張是 RAW 的照舊走網頁那條 */
     const root = fullJobsRef.current[src] ? rootSrcOf(src) : src;
@@ -8890,6 +8924,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     if (!geoArgs) return null;
     const common = { path, format: fmt, quality: 1, hdr: fmt !== 'png', keepGamut: true, metaPath: rawOf(src)?.path, date: opt.date || undefined, preview: PREVIEW_PX, ...geoArgs };
     let tmp = '', cubePath = '';
+    const extraPaths: string[] = [];
     try {
       let r: { path: string; width: number; height: number; previewPath?: string };
       if (base) {
@@ -8897,14 +8932,17 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         r = await api.render({ ...common, basePath });
       } else {
         const localSH = !!(p.shadows || p.highlights);
-        if (tiledOnly || p.sharpen > 0 || localSH || p.grain > 0 || p.colorNoise2 > 0) { const caps = await api.capabilities() as any; if ((tiledOnly && (!caps.tiledExport || (optic && !caps.tiledOptics))) || (p.sharpen > 0 && !caps.sharpen) || (localSH && !caps.localTone) || (p.grain > 0 && !caps.grain) || (p.colorNoise2 > 0 && !caps.colorNoise2)) return null; }
+        if (tiledOnly || p.sharpen > 0 || localSH || p.grain > 0 || p.colorNoise2 > 0 || masked) { const caps = await api.capabilities() as any; if ((masked && (!caps.masks || tiledOnly)) || (tiledOnly && (!caps.tiledExport || (optic && !caps.tiledOptics))) || (p.sharpen > 0 && !caps.sharpen) || (localSH && !caps.localTone) || (p.grain > 0 && !caps.grain) || (p.colorNoise2 > 0 && !caps.colorNoise2)) return null; }
         if (localSH && !isGeoIdentity(snap.geo)) return null;   // 底圖要跟原圖位置對得上
         const local = localSH ? await nativeLocalArgs(root, p) : null;
         if (localSH && !local) return null;
+        const mk = masked ? await nativeMaskArgs(p) : null;
+        if (masked && !mk) return null;
+        if (mk) for (const m of mk.masks) extraPaths.push(m.cubePath, m.alphaPath);
         const cube = await bakeNativeCube(snap, localSH);
         if (!cube) return null;
         cubePath = cube.cubePath;
-        r = await api.render({ ...common, ...cube, tiledOnly, tiledEffects: opt.tiledEffects, ...(p.sharpen > 0 ? { sharpen: p.sharpen } : {}), ...(p.grain > 0 ? { grain: p.grain } : {}), ...(p.colorNoise2 > 0 ? { colorNoise2: p.colorNoise2 } : {}), ...(local || {}) } as any);
+        r = await api.render({ ...common, ...cube, tiledOnly, tiledEffects: opt.tiledEffects, ...(p.sharpen > 0 ? { sharpen: p.sharpen } : {}), ...(p.grain > 0 ? { grain: p.grain } : {}), ...(p.colorNoise2 > 0 ? { colorNoise2: p.colorNoise2 } : {}), ...(mk || {}), ...(local || {}) } as any);
       }
       if (!r?.path) return null;
       qaLog(`wide ${base ? 'hybrid ' : ''}save: ${fmt} ${r.width}x${r.height}`);
@@ -8915,6 +8953,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     } finally {
       if (tmp) api.remove({ path: tmp }).catch(() => {});
       if (cubePath) api.remove({ path: cubePath }).catch(() => {});
+      for (const x of extraPaths) api.remove({ path: x }).catch(() => {});
     }
   };
   /** 原生存檔（RAW）：沖洗、構圖、調色（或網頁成品＋從 RAW 補回廣色域）、日期、拍攝資訊一次在原生做完（見 RawDecodePlugin.developRender）。
@@ -9519,8 +9558,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                    App 裡日期跟編碼同一次在原生印，不再另外解一次、印完再編一次 */
                 const date = stampDate || undefined;
                 /* ① 只有顏色類調整：原生從原圖（RAW 從 RAW 檔）用浮點整條做完，網頁一個像素都不用算 */
-                if (isNative() && nativeColorOnly(p, !ri) && !(window as any).__abaiForceWebSave) {
-                  const r = ri ? await rawNativeSave(ri, snap, nfmt, { date }) : await nativeWideSave(srcs[i], snap, nfmt, { date });
+                if (isNative() && nativeColorOnly(p, !ri, !ri && i === safeIdx) && !(window as any).__abaiForceWebSave) {
+                  const r = ri ? await rawNativeSave(ri, snap, nfmt, { date }) : await nativeWideSave(srcs[i], snap, nfmt, { date, current: i === safeIdx });
                   if (r) return { ...fromNative(r), route: ri ? 'raw-native' : 'native-color' };
                 }
                 /* __abaiForceWebSave：專業測試拿網頁成品跟原生成品比對用，平常不會有 */

@@ -63,7 +63,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         var heic10 = true
         if #unavailable(iOS 15.0) { heic10 = false }
         let headroom = 1.0   // 不用 EDR（不出 HDR 亮度），永遠回報 1
-        call.resolve(["hdrGainMap": hdr, "heic10": heic10, "edrHeadroom": headroom, "tiledExport": true, "tiledOptics": true, "sharpen": true, "localTone": true, "grain": true, "colorNoise2": true])
+        call.resolve(["hdrGainMap": hdr, "heic10": heic10, "edrHeadroom": headroom, "tiledExport": true, "tiledOptics": true, "sharpen": true, "localTone": true, "grain": true, "colorNoise2": true, "masks": true])
     }
 
     /// available：系統現在還讓這個 App 再用多少位元組（超過就會被系統關掉）
@@ -199,6 +199,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         let tiledEffects = call.getObject("tiledEffects") ?? [:]
         let sharpen = call.getDouble("sharpen") ?? 0   // 銳化（見 ABAIImageCore.sharpen）
         let grain = call.getDouble("grain") ?? 0       // 顆粒（見 ABAIImageCore.grain）
+        let masks = call.getArray("masks", JSObject.self) ?? []   // 遮色片：[{ cubePath, cubeSize, alphaPath }]（見 ABAIImageCore.maskBlend）
         let colorNoise2 = call.getDouble("colorNoise2") ?? 0   // 彩噪 II（見 ABAIImageCore.colorNoise2）
         /* 局部陰影／亮部（見 ABAIImageCore.localTone）：底圖、增益表都是 base64 的 Float32 */
         let localBase = call.getString("localBase").flatMap { Data(base64Encoded: $0) }, localGain = call.getString("localGain").flatMap { Data(base64Encoded: $0) }
@@ -240,7 +241,14 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                     img = keepGamut ? ABAIImageCore.applyKeepingGamut(cube: c, to: img) : ABAIImageCore.apply(cube: c, to: img, amount: amount)
                     if sharpen > 0 { img = ABAIImageCore.sharpen(img, source: src0, amount: sharpen) }
                     if grain > 0 { img = ABAIImageCore.grain(img, amount: grain) }
-                    if colorNoise2 > 0 { img = ABAIImageCore.colorNoise2(img, amount: colorNoise2) } }
+                    if colorNoise2 > 0 { img = ABAIImageCore.colorNoise2(img, amount: colorNoise2) }
+                    for m in masks {
+                        guard let cp = m["cubePath"] as? String, let cs = m["cubeSize"] as? Int, let ap = m["alphaPath"] as? String,
+                              let cu = ABAIImageCore.fileURL(from: cp), let cd = try? Data(contentsOf: cu), let mc = ABAIImageCore.cube(data: cd, size: cs),
+                              let au = ABAIImageCore.fileURL(from: ap), let a = CIImage(contentsOf: au, options: [.colorSpace: NSNull()]),
+                              let out = ABAIImageCore.maskBlend(img, cube: mc, alpha: a) else { call.reject("遮色片失敗"); return }
+                        img = out
+                    } }
                 if keepGamut { img = ABAIImageCore.uprightProperties(img) }
                 if fx.isOn { img = fx.apply(to: img) }
                 if let d = dateText { img = ABAIDateStamp.stampDate(d, on: img) }

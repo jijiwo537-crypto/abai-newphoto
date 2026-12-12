@@ -1875,12 +1875,14 @@ async function scenarioPro(run: string) {
       };
       const clip = (d: Uint8ClampedArray) => { let n = 0; for (let i = 0; i < d.length; i += 4) { const mx = Math.max(d[i], d[i + 1], d[i + 2]); if (mx >= 254 || mx <= 1) n++; } return n / (d.length / 4); };
       const luma = (d: Uint8ClampedArray) => { let s = 0; for (let i = 0; i < d.length; i += 4) s += .2126 * d[i] + .7152 * d[i + 1] + .0722 * d[i + 2]; return s / (d.length / 4); };
-      type Case = [label: string, set: Record<string, number> | string, texture: boolean, extra?: Record<string, number>];
+      type Case = [label: string, set: Record<string, any> | string, texture: boolean, extra?: Record<string, any>];
       const cases: Case[] = [['銳化 60', { sharpen: 60 }, false], ['陰影 +60／亮部 −40', { shadows: 60, highlights: -40 }, false], ['陰影 +60', { shadows: 60 }, false], ['亮部 −40', { highlights: -40 }, false], ['顆粒 60', { grain: 60 }, true],
         ['朦朧', '朦朧', false], ['漏光', '漏光', false], ['噪點', '噪點', true], ['柔光', '柔光(?!ll)', false], ['光暈', '光暈', false],
         ['掃描切片', '^掃描切片$', true], ['螢幕', '^螢幕$', false], ['亮角', '^亮角$', false], ['珍珠光澤', '^珍珠光澤$', false],
         /* 12/12：光學效果疊銳化／陰影亮部／顆粒也走原生 */
-        ['柔光＋銳化＋陰影亮部', '柔光(?!ll)', false, { sharpen: 50, shadows: 40, highlights: -30 }], ['漏光＋顆粒', '漏光', true, { grain: 50 }], ['彩噪 II 60', { colorNoise2: 60 }, true]];
+        ['柔光＋銳化＋陰影亮部', '柔光(?!ll)', false, { sharpen: 50, shadows: 40, highlights: -30 }], ['漏光＋顆粒', '漏光', true, { grain: 50 }], ['彩噪 II 60', { colorNoise2: 60 }, true],
+        /* 12/12：遮色片（局部調整）原生：放射狀、提亮＋暖 */
+        ['遮色片 放射狀', { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }, false]];
       for (const [label, how, texture, extra] of cases) {
         const f = await photos(1); (window as any).__abaiQAFiles = () => f;
         click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '工具入口')); await settle(); await sleep(1500);
@@ -1916,7 +1918,7 @@ async function scenarioPro(run: string) {
 
   /* ── 測試清單：每個功能、每種情況 ── */
   const steps: { id: string; name: string; run: () => Promise<StepOut> }[] = [
-    { id: 'editOpticNative', name: '修圖：銳化／陰影亮部／顆粒／彩噪II／朦朧／漏光／噪點／柔光／光暈／切片／螢幕／亮角／珍珠原生存檔，和編輯畫面比對', run: opticNative },
+    { id: 'editOpticNative', name: '修圖：銳化／陰影亮部／顆粒／彩噪II／遮色片／朦朧／漏光／噪點／柔光／光暈／切片／螢幕／亮角／珍珠原生存檔，和編輯畫面比對', run: opticNative },
     { id: 'edit48', name: '修圖：4800 萬像素＋濾鏡＋特效', run: tool(TOOL_ENTRY.edit, () => photos(1, { w: 8064, h: 6048 }), /修下一張/, 1, filterAndFx) },
     { id: 'batch20', name: '批量修圖：20 張（上限）', run: tool(TOOL_ENTRY.edit, () => photos(20), /修下一張/, 20, async () => { await tapText(/^F5$/); }) },
     { id: 'art', name: '藝術效果：1200 萬像素', run: tool(TOOL_ENTRY.art, () => photos(1), /修下一張/, 1) },

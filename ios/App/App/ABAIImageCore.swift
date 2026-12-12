@@ -526,6 +526,23 @@ enum ABAIImageCore {
         return out.applyingFilter("CISRGBToneCurveToLinear").cropped(to: ext)
     }
 
+    /* 遮色片（局部調整）：這個遮色片的調整烤成色彩表（網頁 maskTonePixels），選取範圍是一張灰階圖（白＝選到，網頁 maskAlpha 畫的）。
+       跟網頁一樣在編碼值上混：結果＝原本＋(調整後−原本)×選取 */
+    static func maskBlend(_ image: CIImage, cube: Cube, alpha: CIImage) -> CIImage? {
+        let ext = image.extent, ae = alpha.extent
+        guard !ext.isInfinite, !ext.isEmpty, !ae.isInfinite, ae.width >= 1, ae.height >= 1,
+              abs(ext.width / ext.height - ae.width / ae.height) < 0.02 * ext.width / ext.height else { return nil }   // 範圍圖跟成品比例對不上（構圖不同）→ 退回網頁
+        let adj = apply(cube: cube, to: image)
+        let up = alpha.transformed(by: CGAffineTransform(translationX: -ae.minX, y: -ae.minY)
+            .concatenating(CGAffineTransform(scaleX: ext.width / ae.width, y: ext.height / ae.height))
+            .concatenating(CGAffineTransform(translationX: ext.minX, y: ext.minY))).clampedToExtent().cropped(to: ext)
+        guard let f = CIFilter(name: "CIBlendWithMask") else { return nil }
+        f.setValue(adj.applyingFilter("CILinearToSRGBToneCurve"), forKey: kCIInputImageKey)
+        f.setValue(image.applyingFilter("CILinearToSRGBToneCurve"), forKey: kCIInputBackgroundImageKey)
+        f.setValue(up, forKey: kCIInputMaskImageKey)
+        return f.outputImage?.applyingFilter("CISRGBToneCurveToLinear").cropped(to: ext)
+    }
+
     /// 存成 8 位元前的抖色：約 1/255 的細微雜訊，把濾鏡在漸層上造成的色階打散（肉眼看不到雜訊）
     static func dither(_ image: CIImage) -> CIImage {
         guard let f = CIFilter(name: "CIDither") else { return image }
