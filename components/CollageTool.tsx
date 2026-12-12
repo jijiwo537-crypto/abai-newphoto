@@ -7798,7 +7798,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 捏合結束（或倍率正式改了）：拿掉鏡頭那層 CSS 縮放，照新尺寸正式重畫 */
     if(pinchIdleRef.current){clearTimeout(pinchIdleRef.current);pinchIdleRef.current=0;}
     pinchCamRef.current=null;
-    if(motionFrameRef.current?.style.transform){motionFrameRef.current.style.transform='';motionFrameRef.current.style.transformOrigin='top left';}
+    /* 12/12 深夜：進出動畫頁的縮放過場（motionFrameAnimationRef）也是寫在這個 transform 上；
+       切到面板高度不同的分頁（例如版面）時預覽尺寸會變、這裡會跑，以前一把清掉 → 那一格跳到終點、下一格又接回過場（閃一下）。過場中不清 */
+    if(motionFrameRef.current?.style.transform&&!motionFrameAnimationRef.current){motionFrameRef.current.style.transform='';motionFrameRef.current.style.transformOrigin='top left';}
     if(!imageState || !baseCss || motionLockRef.current || !canvasRef.current) return;
     /* 12/11 使用者偵錯紀錄：1 倍時還往內捏，捏合中直接改過外框尺寸（停在 1.23 倍）；放手倍率仍是 1，React 認為尺寸沒變不會寫回 →
        外框留在 1.23 倍，照片突然變大。正式重畫時直接把外框尺寸、位移寫成現在的倍率 */
