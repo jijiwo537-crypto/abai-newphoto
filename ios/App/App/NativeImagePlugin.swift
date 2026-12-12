@@ -252,7 +252,9 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                     img = ex }
                 if keepGamut { img = ABAIImageCore.uprightProperties(img) }
                 if fx.isOn { img = fx.apply(to: img) }
-                if let d = dateText { img = ABAIDateStamp.stampDate(d, on: img) }
+                /* 日期＋分塊特效（12/12）：字要印在特效之後，交給分塊匯出在最後加；其他情況照舊先印 */
+                let postDate: String? = (tiledOnly && !tiledFx.isEmpty) ? dateText : nil
+                if let d = dateText, postDate == nil { img = ABAIDateStamp.stampDate(d, on: img) }
                 /* HDR：調完色的結果就是 HDR 那一張；SDR 那一張是把亮部壓回 1.0 以內的版本。
                    原圖本身沒有 HDR 資訊時，兩張一樣，就不帶增益圖。 */
                 var hdr: CIImage? = nil
@@ -278,7 +280,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                         call.reject("分塊匯出需要原本的處理流程"); return
                     }
                     if !tiledEffects.isEmpty {
-                        guard dateText == nil, ["jpg", "jpeg", "heic", "heif"].contains(url.pathExtension.lowercased()),
+                        guard ["jpg", "jpeg", "heic", "heif"].contains(url.pathExtension.lowercased()),
                               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
                               properties[kCGImagePropertyHasAlpha] as? Bool != true else {
@@ -289,7 +291,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                     do {
                         try ABAIPipeline.shared.exportTiledColour(sdr, to: target, fx: tiledFx,
                                                                   format: tiledFormat, quality: quality,
-                                                                  useSRGBEffects: !tiledEffects.isEmpty)
+                                                                  useSRGBEffects: !tiledEffects.isEmpty, date: postDate)
                         let data = try Data(contentsOf: target, options: .mappedIfSafe)
                         try ABAIImageCore.copyMetadata(data, from: metaURL ?? url).write(to: target, options: .atomic)
                         var result: [String: Any] = ["path": target.path, "width": Int(sdr.extent.width), "height": Int(sdr.extent.height)]

@@ -1885,7 +1885,9 @@ async function scenarioPro(run: string) {
         /* 12/12：網頁柔光／光暈在原圖上先算、再調色；原生以前順序相反，有調色就對不上 → glowFirst */
         ['柔光＋調色', '柔光(?!ll)', false, { contrast: 40, exposure: 20, temp: 30 }], ['光暈＋調色', '光暈', false, { contrast: 40, exposure: 20, temp: 30 }], ['漏光＋顆粒', '漏光', true, { grain: 50 }], ['彩噪 II 60', { colorNoise2: 60 }, true],
         /* 12/12：遮色片（局部調整）原生：放射狀、提亮＋暖 */
-        ['遮色片 放射狀', { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }, false]];
+        ['遮色片 放射狀', { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }, false],
+        /* 12/12：相機日期＋特效改走原生（原生在特效算完後才把字加到右下角）：要走原生、右下角要真的有字（比畫面亮）、其他地方跟畫面一樣 */
+        ['漏光＋日期', '漏光', false, { __abaiQADate: "'26 12 12" }]];
       const rawCases: Case[] = [['RAW＋銳化＋顆粒', { sharpen: 50, grain: 40 }, false], ['RAW＋陰影亮部', { shadows: 40, highlights: -30 }, false],
         ['RAW＋遮色片 放射狀', { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }, false]];
       for (const [label, how, texture, extra] of (raw ? rawCases : cases)) {
@@ -1895,9 +1897,9 @@ async function scenarioPro(run: string) {
           const et = document.querySelector('button[data-edit-tab="effects"]') as HTMLElement | null; if (!et) throw new Error('找不到特效分頁'); click(et); await sleep(1200);
           const b = buttons().find(x => new RegExp(how).test(x.textContent || '') && visible(x)); if (!b) throw new Error(`找不到特效「${label}」`); click(b);
         } else { const set = (window as any).__abaiQaSetParam; if (!set) throw new Error('沒有 __abaiQaSetParam'); for (const [k, v] of Object.entries(how)) set(k, v); }
-        if (extra) { await sleep(1500); const set = (window as any).__abaiQaSetParam; if (!set) throw new Error('沒有 __abaiQaSetParam'); for (const [k, v] of Object.entries(extra)) set(k, v); }
+        if (extra) { await sleep(1500); const set = (window as any).__abaiQaSetParam; if (!set) throw new Error('沒有 __abaiQaSetParam'); for (const [k, v] of Object.entries(extra)) { if (k.startsWith('__')) (window as any)[k] = v; else set(k, v); } }
         await sleep(3500);
-        const pv = await shot(); why = ''; const a = await save(false);
+        const pv = await shot(); why = ''; const a = await save(false); delete (window as any).__abaiQADate;
         if (!pv || !a.r || a.r.W !== pv.W || Math.abs(a.r.H - pv.H) > 1) { ok = false; parts.push(`✗ ${label}：${pv ? '' : '讀不到編輯畫面；'}${a.r ? `成品 ${a.r.W}×${a.r.H}／畫面 ${pv?.W}×${pv?.H}` : `讀不到成品${why ? `（${why}）` : ''}`}；路線 ${a.route}`); await backHome(); await sleep(800); continue; }
         /* 彩噪 II 的雜訊顆粒大（工作圖一格＝原圖 5 像素以上），兩邊隨機圖樣不同，8 倍平均抵銷不掉 → 用 32 倍比整體 */
         const H = Math.min(a.r.H, pv.H), k = typeof how !== 'string' && how.colorNoise2 ? 32 : 8, A = box(a.r.d, 640, H, k), B = box(pv.d, 640, H, k);
@@ -1912,6 +1914,11 @@ async function scenarioPro(run: string) {
           const lumOf = (c: HTMLCanvasElement | null) => { if (!c || !c.width) return NaN; const o = document.createElement('canvas'); o.width = 320; o.height = Math.round(320 * c.height / c.width); const x = o.getContext('2d', { willReadFrequently: true })!; x.drawImage(c, 0, 0, o.width, o.height); const v = luma(x.getImageData(0, 0, o.width, o.height).data); o.width = o.height = 0; return v; };
           parts[parts.length - 1] += `；亮度 CPU 重算 ${lumOf((window as any).__abaiQaCpuPreview?.()).toFixed(1)}／預覽畫布 ${lumOf((window as any).__abaiQaPreview?.()).toFixed(1)}／螢幕 ${luma(pv.d).toFixed(1)}／成品 ${luma(a.r.d).toFixed(1)}`;
         }
+        if (extra && '__abaiQADate' in extra) {   // 右下角（字的位置）：成品要明顯比畫面亮（字是光加上去的）
+          const corner = (d: Uint8ClampedArray) => { let s = 0, n = 0; for (let y = Math.floor(H * .86); y < H; y++) for (let x = Math.floor(640 * .7); x < 640; x++) { const i = (y * 640 + x) * 4; s += d[i]; n++; } return s / Math.max(1, n); };
+          const up = corner(a.r.d) - corner(pv.d), gd = up >= 2; if (!gd) ok = false;
+          parts[parts.length - 1] += `；${gd ? '✓' : '✗'} 右下角日期：成品比畫面亮 ${up.toFixed(1)}（要 ≥2）`;
+        }
         void import('./stability').then(m => m.stabilityLog(`專業測試 ${parts[parts.length - 1]}`)).catch(() => {});
         await backHome(); await sleep(800);
       }
@@ -1920,7 +1927,7 @@ async function scenarioPro(run: string) {
         parts.push(`${g ? '✓' : '✗'} 連存 ${memSeq.length} 次記憶體：${memSeq[0]}→${memSeq[memSeq.length - 1]}MB（平均每次 ${per >= 0 ? '+' : ''}${per.toFixed(1)}MB）`); }
       return { ok, detail: parts.join('；') };
     } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${parts.join('；')}` }; }
-    finally { (window as any).__abaiForceWebSave = false; (window as any).__abaiForceNativeOptic = false; const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); } await backHome(); }
+    finally { (window as any).__abaiForceWebSave = false; (window as any).__abaiForceNativeOptic = false; delete (window as any).__abaiQADate; const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); } await backHome(); }
   };
 
   /* ── 測試清單：每個功能、每種情況 ── */

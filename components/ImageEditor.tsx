@@ -8925,7 +8925,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const tiledOnly = size.width * size.height > NATIVE_MAX_PIXELS || !!opt.tiledEffects;
     /* PNG 也能分塊（原生 ABAIPipeline 的 .png）：舊版 App 沒有這一格會回絕，這裡收到 null 就照原本的網頁路線存 */
     if (tiledOnly && (base || !isGeoIdentity(snap.geo))) return null;
-    if (opt.tiledEffects && (!tiledOnly || opt.date || !/\.(?:jpe?g|heic|heif)$/i.test(path))) return null;
+    if (opt.tiledEffects && (!tiledOnly || !/\.(?:jpe?g|heic|heif)$/i.test(path))) return null;
     const geoArgs = nativeGeoArgs(size.width, size.height, snap.geo);
     if (!geoArgs) return null;
     const common = { path, format: fmt, quality: 1, hdr: fmt !== 'png', keepGamut: true, metaPath: rawOf(src)?.path, date: opt.date || undefined, preview: PREVIEW_PX, ...geoArgs };
@@ -9592,17 +9592,18 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 const metaPath = ri?.path ?? nativePathOf(srcs[i]) ?? nativePathOf(rootSrcOf(srcs[i])) ?? rawOf(rootSrcOf(srcs[i]))?.path;
                 /* 相機拍的有日期的照片：編輯的是沒印日期的那張，存檔時才印上去（日期是光加上去的，畫面調暗了字自然更清楚）。
                    App 裡日期跟編碼同一次在原生印，不再另外解一次、印完再編一次 */
-                const date = stampDate || undefined;
+                const date = stampDate || (window as any).__abaiQADate || undefined;   // __abaiQADate：專業測試模擬相機拍的有日期照片
                 /* ① 只有顏色類調整：原生從原圖（RAW 從 RAW 檔）用浮點整條做完，網頁一個像素都不用算 */
                 if (isNative() && nativeColorOnly(p, true, i === safeIdx) && !(window as any).__abaiForceWebSave) {
                   const r = ri ? await rawNativeSave(ri, snap, nfmt, { date, current: i === safeIdx, src: srcs[i] }) : await nativeWideSave(srcs[i], snap, nfmt, { date, current: i === safeIdx });
                   if (r) return { ...fromNative(r), route: ri ? 'raw-native' : 'native-color' };
                 }
                 /* __abaiForceWebSave：專業測試拿網頁成品跟原生成品比對用，平常不會有 */
-                if (!ri && isNative() && !date && !(window as any).__abaiForceWebSave) {
+                /* 12/12：日期戳記也能跟效果一起走原生（原生在效果算完後才印字，跟網頁順序一樣；舊版 App 會回絕 → 照網頁存） */
+                if (!ri && isNative() && !(window as any).__abaiForceWebSave) {
                   const tiledEffects = nativeTiledEffects(p);
                   if (tiledEffects) {
-                    const r = await nativeWideSave(srcs[i], snap, nfmt, { tiledEffects, current: i === safeIdx });
+                    const r = await nativeWideSave(srcs[i], snap, nfmt, { tiledEffects, current: i === safeIdx, date });
                     if (r) return { ...fromNative(r), route: 'native-tiled-effects' };
                   }
                 }

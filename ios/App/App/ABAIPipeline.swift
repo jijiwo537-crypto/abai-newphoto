@@ -524,8 +524,39 @@ final class ABAIPipeline {
         return (img, file8)
     }
 
+    /// 把日期戳記的光加到 16 位元浮點 sRGB 暫存檔（列由上往下、每像素 RGBA 各 2 位元組）
+    static func addStampLight(_ text: String, to fixture: URL, width w: Int, height h: Int, context: CIContext) throws {
+        guard let light = ABAIDateStamp.stampLight(text, width: w, height: h) else { return }
+        let r = light.extent.intersection(CGRect(x: 0, y: 0, width: w, height: h)).integral
+        guard !r.isNull, !r.isInfinite, r.width >= 1, r.height >= 1, let lin = CGColorSpace(name: CGColorSpace.extendedLinearSRGB) else { return }
+        let pw = Int(r.width), ph = Int(r.height), x0 = Int(r.minX), top = h - Int(r.maxY)
+        guard x0 >= 0, top >= 0, x0 + pw <= w, top + ph <= h else { throw TiledExportError.invalidImage }
+        var add = [Float](repeating: 0, count: pw * ph * 4)
+        add.withUnsafeMutableBytes { context.render(light, toBitmap: $0.baseAddress!, rowBytes: pw * 16, bounds: r, format: .RGBAf, colorSpace: lin) }
+        let file = try FileHandle(forUpdating: fixture)
+        defer { try? file.close() }
+        @inline(__always) func dec(_ c: Float) -> Float { c <= 0.04045 ? c / 12.92 : powf((c + 0.055) / 1.055, 2.4) }
+        @inline(__always) func enc(_ l: Float) -> Float { let v = min(max(l, 0), 1); return v <= 0.0031308 ? v * 12.92 : 1.055 * powf(v, 1 / 2.4) - 0.055 }
+        for j in 0..<ph {
+            let off = UInt64(((top + j) * w + x0) * 8)
+            try file.seek(toOffset: off)
+            guard let data = try file.read(upToCount: pw * 8), data.count == pw * 8 else { throw TiledExportError.backingFile }
+            var px = [Float16](repeating: 0, count: pw * 4)
+            _ = px.withUnsafeMutableBytes { data.copyBytes(to: $0) }
+            for i in 0..<pw {
+                let a = (j * pw + i) * 4
+                for c in 0..<3 where add[a + c] != 0 {
+                    px[i * 4 + c] = Float16(enc(dec(Float(px[i * 4 + c])) + add[a + c]))
+                }
+            }
+            try file.seek(toOffset: off)
+            try file.write(contentsOf: px.withUnsafeBytes { Data($0) })
+        }
+    }
+
     func exportTiledColour(_ source: CIImage, to url: URL, fx: [String: Any], format: TiledFormat,
-                           quality: Double = 0.97, stripPixels: Int = 524_288, useSRGBEffects: Bool = false) throws {
+                           quality: Double = 0.97, stripPixels: Int = 524_288, useSRGBEffects: Bool = false,
+                           date: String? = nil) throws {
         let bounds = source.extent
         guard !bounds.isInfinite, !bounds.isEmpty, bounds == bounds.integral,
               (1...16384).contains(bounds.width), (1...16384).contains(bounds.height),
@@ -674,6 +705,13 @@ final class ABAIPipeline {
                 throw TiledExportError.requiresFullScene
             }
             renderedFixture = destination
+        }
+
+        /* 12/12 日期戳記＋特效：字要印在特效「之後」（網頁也是最後才印），所以等特效都算完，
+           再把字的光直接加到暫存檔右下角那幾列（sRGB 編碼值 → 線性相加 → 編回去，跟整張 Core Image 加法同一件事） */
+        if let text = date {
+            guard useSRGBEffects, format != .heic10 else { throw TiledExportError.requiresFullScene }
+            try Self.addStampLight(text, to: renderedFixture, width: w, height: h, context: context)
         }
 
         /* 特效那條（sRGB）：16 位元浮點的暫存檔先逐條轉成 8 位元，再用 ImageIO 直接編碼，不經過 Core Image。

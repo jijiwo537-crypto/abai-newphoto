@@ -162,14 +162,31 @@ enum ABAIDateStamp {
         let margin = short * 0.045
         let tx = e.maxX - CGFloat(cg.width) - margin + CGFloat(pad), ty = e.minY + margin - CGFloat(pad)
         stamp = stamp.transformed(by: CGAffineTransform(translationX: tx, y: ty))
-        /* 從底片背面印上去：字本身有一點點糊，外面再一圈暈；光是加上去的 */
+        let light = lightOf(stamp, unit: unit)
+        return light.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: input]).cropped(to: full)
+    }
+
+    /* 從底片背面印上去：字本身有一點點糊，外面再一圈暈；光是加上去的 */
+    private static func lightOf(_ stamp: CIImage, unit: CGFloat) -> CIImage {
         let soft = stamp.clampedToExtent().applyingGaussianBlur(sigma: Double(unit) * 0.06).cropped(to: stamp.extent)
         let glow = stamp.clampedToExtent().applyingGaussianBlur(sigma: Double(unit) * 0.55).cropped(to: stamp.extent)
             .applyingFilter("CIColorMatrix", parameters: ["inputRVector": CIVector(x: 0.9, y: 0, z: 0, w: 0),
                                                          "inputGVector": CIVector(x: 0, y: 0.6, z: 0, w: 0),
                                                          "inputBVector": CIVector(x: 0, y: 0, z: 0.5, w: 0),
                                                          "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0)])
-        let light = soft.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: glow])
-        return light.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: input]).cropped(to: full)
+        return soft.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: glow])
+    }
+
+    /// 12/12 分塊匯出用：只算「加上去的光」（座標＝整張照片、原點左下），跟 stampDate 印橫的、整張當範圍時一模一樣。
+    /// 字只在右下角一小塊，分塊匯出直接把它加到暫存檔那幾列，不用整張再過一次 Core Image
+    static func stampLight(_ text: String, width: Int, height: Int) -> CIImage? {
+        let short = CGFloat(min(width, height))
+        let charH = (short * 0.034).rounded()
+        guard charH >= 4, let made = stampImage(text, charH: charH) else { return nil }
+        let (cg, pad) = made
+        let margin = short * 0.045
+        let tx = CGFloat(width) - CGFloat(cg.width) - margin + CGFloat(pad), ty = margin - CGFloat(pad)
+        let stamp = CIImage(cgImage: cg).transformed(by: CGAffineTransform(translationX: tx, y: ty))
+        return lightOf(stamp, unit: charH / 1.75).cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
     }
 }
