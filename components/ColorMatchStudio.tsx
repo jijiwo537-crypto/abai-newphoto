@@ -576,6 +576,10 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
     plainBmpRef.current?.bmp.close(); plainBmpRef.current = null; plainBmpWaitRef.current = null; previewSrcRef.current = null;
     /* 12/12：預覽像素（長邊 1400，約 6MB）跟著算出來的幾份也放掉 —— 實機每進出一次編輯器就多留一份（heapGrowthTop 指到 toImageData），
        連開十幾次網頁程序被系統收掉 */
+    /* 只把引用拿掉不夠（實機量到那份像素還是活著，有別的地方抓著這個物件）：直接把像素記憶體轉移走（detach），
+       不管誰還抓著 ImageData，裡面的 6MB 都立刻還回去。已經卸載，之後不會再讀它 */
+    const drop = (x: ImageData | null | undefined) => { try { const b = x?.data?.buffer; if (b && b.byteLength) structuredClone(b, { transfer: [b] }); } catch { /* 舊系統不支援就算了 */ } };
+    drop(previewRef.current); drop(glImageRef.current); drop(processedRef.current);
     previewRef.current = null; glImageRef.current = null; processedRef.current = null; skinRef.current = null; weightRef.current = null;
     luts0Ref.current = null; lutCacheRef.current = { src: null, map: new Map() };
   }, 0); }; }, []);

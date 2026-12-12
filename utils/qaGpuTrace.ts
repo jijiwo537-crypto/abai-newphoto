@@ -210,7 +210,7 @@ function heapSweep() {
   const by = new Map<string, number>();
   for (const [id, e] of heap) {
     const o = e.ref.deref(); if (!o) { heap.delete(id); continue; }
-    const b = e.k === 'bmp' ? o.width * o.height * 4 : (e.k === 'buf' && (o.byteLength ?? 0) === 0) ? 0 : e.bytes;   // 關掉的 bitmap／轉移走的 buffer 是 0
+    const b = e.k === 'bmp' ? o.width * o.height * 4 : (e.k === 'buf' && (o.byteLength ?? 0) === 0) || (e.k === 'pix' && (o.data?.byteLength ?? 1) === 0) ? 0 : e.bytes;   // 關掉的 bitmap／轉移走的 buffer（含讀回像素）是 0
     if (!b) { heap.delete(id); continue; }
     t[e.k] += b; n[e.k]++; by.set(`${e.k}@${e.at}`, (by.get(`${e.k}@${e.at}`) || 0) + b);
   }

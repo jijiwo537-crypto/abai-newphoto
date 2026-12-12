@@ -1894,14 +1894,16 @@ async function scenarioPro(run: string) {
         await sleep(3500);
         const pv = await shot(); why = ''; const a = await save(false);
         if (!pv || !a.r || a.r.W !== pv.W || Math.abs(a.r.H - pv.H) > 1) { ok = false; parts.push(`✗ ${label}：${pv ? '' : '讀不到編輯畫面；'}${a.r ? `成品 ${a.r.W}×${a.r.H}／畫面 ${pv?.W}×${pv?.H}` : `讀不到成品${why ? `（${why}）` : ''}`}；路線 ${a.route}`); await backHome(); await sleep(800); continue; }
-        const H = Math.min(a.r.H, pv.H), k = 8, A = box(a.r.d, 640, H, k), B = box(pv.d, 640, H, k);
+        /* 彩噪 II 的雜訊顆粒大（工作圖一格＝原圖 5 像素以上），兩邊隨機圖樣不同，8 倍平均抵銷不掉 → 用 32 倍比整體 */
+        const H = Math.min(a.r.H, pv.H), k = typeof how !== 'string' && how.colorNoise2 ? 32 : 8, A = box(a.r.d, 640, H, k), B = box(pv.d, 640, H, k);
         let s2 = 0, m2 = 0; for (let i = 0; i < A.length; i++) { const dd = Math.abs(A[i] - B[i]); s2 += dd; if (dd > m2) m2 = dd; }
         const mean = s2 / A.length, dl = luma(a.r.d) - luma(pv.d), dc = clip(a.r.d) - clip(pv.d);
         const ga = grain(a.r.d, 640, H), gp = grain(pv.d, 640, H), texOk = true;   // 截圖長邊只有 360，細紋理比不了：只記下來
         const g = a.native && mean <= 3 && Math.abs(dl) <= 2 && dc <= .005 && texOk; if (!g) ok = false;
-        parts.push(`${g ? '✓' : '✗'} ${label}：${a.native ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒；對螢幕畫面（縮小 8 倍）平均差 ${mean.toFixed(2)}、最大 ${m2.toFixed(0)}、亮度 ${dl >= 0 ? '+' : ''}${dl.toFixed(1)}、截斷 ${dc >= 0 ? '+' : ''}${(dc * 100).toFixed(2)}%${texture ? `；細紋理 成品 ${ga.toFixed(2)}／畫面 ${gp.toFixed(2)}` : ''}`);
+        parts.push(`${g ? '✓' : '✗'} ${label}：${a.native ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒；對螢幕畫面（縮小 ${k} 倍）平均差 ${mean.toFixed(2)}、最大 ${m2.toFixed(0)}、亮度 ${dl >= 0 ? '+' : ''}${dl.toFixed(1)}、截斷 ${dc >= 0 ? '+' : ''}${(dc * 100).toFixed(2)}%${texture ? `；細紋理 成品 ${ga.toFixed(2)}／畫面 ${gp.toFixed(2)}` : ''}`);
         /* 診斷（12/12）：陰影亮部時，同一張預覽用 CPU（跟存檔同一支）重算、跟預覽畫布（GPU）、成品三者的平均亮度 */
-        if (typeof how !== 'string' && ('shadows' in how || 'highlights' in how)) {
+        const shx = { ...(typeof how !== 'string' ? how : {}), ...(extra || {}) };
+        if ('shadows' in shx || 'highlights' in shx) {
           const lumOf = (c: HTMLCanvasElement | null) => { if (!c || !c.width) return NaN; const o = document.createElement('canvas'); o.width = 320; o.height = Math.round(320 * c.height / c.width); const x = o.getContext('2d', { willReadFrequently: true })!; x.drawImage(c, 0, 0, o.width, o.height); const v = luma(x.getImageData(0, 0, o.width, o.height).data); o.width = o.height = 0; return v; };
           parts[parts.length - 1] += `；亮度 CPU 重算 ${lumOf((window as any).__abaiQaCpuPreview?.()).toFixed(1)}／預覽畫布 ${lumOf((window as any).__abaiQaPreview?.()).toFixed(1)}／螢幕 ${luma(pv.d).toFixed(1)}／成品 ${luma(a.r.d).toFixed(1)}`;
         }
