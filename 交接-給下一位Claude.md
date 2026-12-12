@@ -757,3 +757,12 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - editOpticNative 兩段都在「第一次柔光」時網頁程序被 jetsam：懷疑 2c34c010 的 localFor Map 快取每份抓著整張 src → 改 WeakMap<src, {key, base}>。
 - nativeEditPreview（預設關）：按著 vs 放手平均差 1.0～1.3、區塊最大約 11（放大 3 倍那組過），還沒過，暫不預設打開。
 - 測試腳本：手機測試要用 run_in_background 並設 timeout 7200000（預設 30 分鐘會被停掉，報告資料夾就沒有穩定性紀錄）。
+
+## 12/12 深夜（接續）
+- 「畫面出了點問題」：起因是 `localBaseCacheRef` 改 WeakMap 後還在呼叫 `.clear()`（WeakMap 沒有）→ 已改成換新 WeakMap。使用者要求永遠不准出現那個介面：`CrashGuard` 改成靜默自動復原（先原地重畫，10 秒內第 3 次才重新載入，20 秒內重載過就不再重載），只顯示一片黑。測試裡只要安全網被觸發（`__abaiGuardHits`）該項就失敗。
+- 離開動畫頁預覽跳一下，兩個原因都修了：① 離開第一格還帶著動畫最後一格的 animRef；② 切到面板高度不同的分頁（版面）時，CollageTool 的「捏合結束清 transform」layout effect 把進出動畫頁過場的 transform 清掉 → 過場中（motionFrameAnimationRef）不清。測試 `collageMotionLeave`（從主頁創意拼圖進，逐格錄影只判閃一下／黑一塊）。
+- 修圖被 iOS 收掉：1200 萬像素照片不再預先掛人像／仿色（門檻 2400 萬→800 萬；同一張原本 5 份整張解碼 237MB）。測試讀成品改成解碼時直接縮到 640 寬。
+- 原生存檔入口（nativeWideSave）改用跟 nativeTiledEffects 同一套判斷：發光類特效＋調色、特效＋遮色片、批量別張遮色片都走原生了（實機通過）。
+- 柔光／光暈＋陰影亮部原生暗 8.8 → 先照網頁存，測試那組暫拿掉（待查根因，跟 RAW＋陰影亮部亮 7.9 可能同一件事）。
+- 測試腳本：看到「專業測試結束」就收尾（以前沒抄到總結那行，5 分鐘後誤判閃退、自己重開 App 重跑）。
+- 改 `utils/nativeQA.ts` 用 python 一次改多處，常被 Mac 的權限檢查擋下：被擋就問使用者，不要換方法繞。
