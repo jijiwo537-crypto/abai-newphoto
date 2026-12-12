@@ -409,6 +409,59 @@ enum ABAIImageCore {
         return out.applyingFilter("CISRGBToneCurveToLinear").cropped(to: ext)
     }
 
+    /* 局部陰影／亮部（12/12 從網頁搬到原生）：跟 utils/localTone.makeLocalApplier 同一套 ——
+       像素（sRGB 編碼 0…1）的亮度 Y → 保邊底圖雙線性四點、依「跟自己亮度差多少」加權（σ＝0.12）→ 這一帶的亮度 B →
+       查增益表 → 提亮時亮部保護（最亮色版 0.75 以上漸少、不推過頂）→ 線性光裡乘上去 → 轉回編碼。
+       底圖第 0 列是最上面（網頁的排法），CI 座標原點在左下，所以取樣時上下翻 */
+    private static let localToneKernel = CIKernel(source: """
+    float abaiLin(float v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); }
+    float abaiEnc(float v) { return v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1.0 / 2.4) - 0.055; }
+    float abaiRw(float d) { return 1.0 / (1.0 + d * d / 0.0144); }
+    kernel vec4 abaiLocalTone(sampler s, sampler base, sampler gain, vec4 ext, vec2 bsz, float N) {
+        vec2 dc = destCoord();
+        vec4 c = sample(s, samplerCoord(s));
+        vec3 e = clamp(c.rgb, 0.0, 1.0);
+        float Y = dot(e, vec3(0.2126, 0.7152, 0.0722));
+        float u = (dc.x - ext.x) / ext.z, v = 1.0 - (dc.y - ext.y) / ext.w;
+        float fx = u * bsz.x - 0.5, fy = v * bsz.y - 0.5;
+        float x0 = floor(fx), y0 = floor(fy), tx = fx - x0, ty = fy - y0;
+        float xa = clamp(x0, 0.0, bsz.x - 1.0), xb = clamp(x0 + 1.0, 0.0, bsz.x - 1.0);
+        float ya = bsz.y - 0.5 - clamp(y0, 0.0, bsz.y - 1.0), yb = bsz.y - 0.5 - clamp(y0 + 1.0, 0.0, bsz.y - 1.0);
+        float b00 = sample(base, samplerTransform(base, vec2(xa + 0.5, ya))).r, b10 = sample(base, samplerTransform(base, vec2(xb + 0.5, ya))).r;
+        float b01 = sample(base, samplerTransform(base, vec2(xa + 0.5, yb))).r, b11 = sample(base, samplerTransform(base, vec2(xb + 0.5, yb))).r;
+        float w00 = (1.0 - tx) * (1.0 - ty) * abaiRw(Y - b00), w10 = tx * (1.0 - ty) * abaiRw(Y - b10);
+        float w01 = (1.0 - tx) * ty * abaiRw(Y - b01), w11 = tx * ty * abaiRw(Y - b11);
+        float ws = w00 + w10 + w01 + w11;
+        float B = ws > 1e-6 ? (w00 * b00 + w10 * b10 + w01 * b01 + w11 * b11) / ws : (b00 + b10 + b01 + b11) * 0.25;
+        B = clamp(B, 0.0, 1.0);
+        float f = B * N, j = min(floor(f), N - 1.0);
+        float g0 = sample(gain, samplerTransform(gain, vec2(j + 0.5, 0.5))).r, g1 = sample(gain, samplerTransform(gain, vec2(j + 1.5, 0.5))).r;
+        float k = g0 + (g1 - g0) * (f - j);
+        vec3 l = vec3(abaiLin(e.r), abaiLin(e.g), abaiLin(e.b));
+        if (k > 1.0) {
+            float M = max(e.r, max(e.g, e.b)), t = clamp((M - 0.75) / 0.25, 0.0, 1.0);
+            k = 1.0 + (k - 1.0) * (1.0 - t * t * (3.0 - 2.0 * t));
+            float mLin = max(l.r, max(l.g, l.b)), cap = mLin > 1e-6 ? 1.0 / mLin : 1e9;
+            if (k > cap) k = cap < 1.0 ? 1.0 : cap;
+        }
+        l = clamp(l * k, 0.0, 1.0);
+        return vec4(abaiEnc(l.r), abaiEnc(l.g), abaiEnc(l.b), c.a);
+    }
+    """)
+    static func localTone(_ image: CIImage, base: Data, baseW: Int, baseH: Int, gain: Data) -> CIImage? {
+        let ext = image.extent
+        guard let kern = localToneKernel, !ext.isInfinite, !ext.isEmpty, baseW > 0, baseH > 0,
+              base.count == baseW * baseH * 4, gain.count >= 8, gain.count % 4 == 0 else { return nil }
+        let n = gain.count / 4
+        let bImg = CIImage(bitmapData: base, bytesPerRow: baseW * 4, size: CGSize(width: baseW, height: baseH), format: .Rf, colorSpace: nil)
+        let gImg = CIImage(bitmapData: gain, bytesPerRow: gain.count, size: CGSize(width: n, height: 1), format: .Rf, colorSpace: nil)
+        let enc = image.applyingFilter("CILinearToSRGBToneCurve")
+        let args: [Any] = [enc, bImg, gImg, CIVector(x: ext.minX, y: ext.minY, z: ext.width, w: ext.height),
+                           CIVector(x: CGFloat(baseW), y: CGFloat(baseH)), Double(n - 1)]
+        guard let out = kern.apply(extent: ext, roiCallback: { i, r in i == 0 ? r : (i == 1 ? bImg.extent : gImg.extent) }, arguments: args) else { return nil }
+        return out.applyingFilter("CISRGBToneCurveToLinear").cropped(to: ext)
+    }
+
     /// 存成 8 位元前的抖色：約 1/255 的細微雜訊，把濾鏡在漸層上造成的色階打散（肉眼看不到雜訊）
     static func dither(_ image: CIImage) -> CIImage {
         guard let f = CIFilter(name: "CIDither") else { return image }

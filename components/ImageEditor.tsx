@@ -8761,8 +8761,10 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const NATIVE_CUBE = 64;
   /* sharpenOk：12/12 銳化改原生算（ABAIImageCore.sharpen，跟 photoPixelCore 同一套：原圖 sRGB 紅色通道減上下左右平均）。
      只有非 RAW 的 nativeWideSave 會帶 sharpen 給原生；RAW（RawDecodePlugin）還不會，維持網頁算 */
+  /* 12/12 陰影／亮部也改原生（ABAIImageCore.localTone）：底圖（256 像素）跟增益表在網頁算好交過去，逐點那段原生做。
+     同樣只有非 RAW 的 nativeWideSave 會帶 */
   const nativeColorCompatible = (p: EditorParams, sharpenOk = false) =>
-    !uses2dEffects(p) && !hasGlow(p) && (sharpenOk || !p.sharpen) && !p.shadows && !p.highlights;
+    !uses2dEffects(p) && !hasGlow(p) && (sharpenOk || (!p.sharpen && !p.shadows && !p.highlights));
   const nativeColorOnly = (p: EditorParams, sharpenOk = false) => nativeColorCompatible(p, sharpenOk) && !hasActiveFx(p);
   /* 單一個朦朧／漏光／噪點（沒有別的特效、遮色片、顆粒…）：原生分塊的光學效果跟編輯頁預覽同一套數學
      （tests/native-parity/optics 逐點比對過 halationLayer），預覽和網頁成品本機量過平均差 <2／255。
@@ -8823,8 +8825,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     return hm ? { homography: [...hm.H], outW: hm.outW, outH: hm.outH } : null;
   };
   /** 編輯器的整條調色（濾鏡、曝光、對比、色溫、HSL、色輪、曲線…）烤成 64³ 色彩表交給原生。濾鏡檔還沒下載完回 null */
-  const bakeNativeCube = async (snap: BatchSnap): Promise<{ cubePath: string; cubeSize: number } | null> => {
-    const p = snap.params;
+  const bakeNativeCube = async (snap: BatchSnap, noSH = false): Promise<{ cubePath: string; cubeSize: number } | null> => {
+    /* noSH：陰影／亮部由原生局部那一段做，色彩表裡就不能再算一次（跟 processPixels 的 local 模式一樣） */
+    const p = noSH ? { ...snap.params, shadows: 0, highlights: 0 } : snap.params;
     const lut = lutList[snap.selectedLutIdx];
     const activeLut = lut && lut.url ? lutDataRef.current[lut.id] : null;
     if (lut && lut.url && !activeLut) return null;
@@ -8835,6 +8838,21 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const n = NATIVE_CUBE ** 3, f = new Float32Array(n * 4);
     for (let i = 0; i < n; i++) { f[i * 4] = baked.data[i * 3] / 255; f[i * 4 + 1] = baked.data[i * 3 + 1] / 255; f[i * 4 + 2] = baked.data[i * 3 + 2] / 255; f[i * 4 + 3] = 1; }
     return { cubePath: await blobToNativeFile(new Blob([f.buffer]), 'cube'), cubeSize: NATIVE_CUBE };
+  };
+  /** 原生局部陰影／亮部要的兩樣東西：保邊亮度底圖（長邊 256，跟 buildLocalBase 同一支，從長邊 1024 的縮圖算 —— 底圖本來就是區塊平均，結果幾乎一樣）
+      和增益表（makeLocalGain，1025 格）。都轉成 base64 的 Float32 */
+  const nativeLocalArgs = async (src: string, p: EditorParams): Promise<{ localBase: string; localBaseW: number; localBaseH: number; localGain: string } | null> => {
+    try {
+      const im = await loadImg(src);
+      const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height, k = Math.min(1, 1024 / Math.max(iw, ih));
+      const w = Math.max(1, Math.round(iw * k)), h = Math.max(1, Math.round(ih * k));
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const g = c.getContext('2d', { willReadFrequently: true })!; g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, w, h);
+      const d = g.getImageData(0, 0, w, h).data; c.width = c.height = 0; try { im.src = ''; } catch { /* 放掉解碼 */ }
+      const base = buildLocalBase(d, w, h), gain = makeLocalGain(p);
+      const b64 = (f: Float32Array) => { const u = new Uint8Array(f.buffer, f.byteOffset, f.byteLength); let s2 = ''; for (let i = 0; i < u.length; i += 0x8000) s2 += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s2); };
+      return { localBase: b64(base.data), localBaseW: base.w, localBaseH: base.h, localGain: b64(gain) };
+    } catch { return null; }
   };
   /** 一路往前找到這張照片最原始的來源（換過人像／仿色、合併過的照片，記錄裡都有「從哪一張來」） */
   /** 這一路上的人像有沒有搬過像素（液化、修補、去痘）：搬過就不能從原圖補廣色域（位置對不上），只做編碼＋拍攝資訊 */
@@ -8874,11 +8892,15 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         const basePath = base.path || (tmp = await blobToNativeFile(await (await fetch(base.url!)).blob(), 'png'));
         r = await api.render({ ...common, basePath });
       } else {
-        if (tiledOnly || p.sharpen > 0) { const caps = await api.capabilities() as any; if ((tiledOnly && (!caps.tiledExport || (optic && !caps.tiledOptics))) || (p.sharpen > 0 && !caps.sharpen)) return null; }
-        const cube = await bakeNativeCube(snap);
+        const localSH = !!(p.shadows || p.highlights);
+        if (tiledOnly || p.sharpen > 0 || localSH) { const caps = await api.capabilities() as any; if ((tiledOnly && (!caps.tiledExport || (optic && !caps.tiledOptics))) || (p.sharpen > 0 && !caps.sharpen) || (localSH && !caps.localTone)) return null; }
+        if (localSH && !isGeoIdentity(snap.geo)) return null;   // 底圖要跟原圖位置對得上
+        const local = localSH ? await nativeLocalArgs(root, p) : null;
+        if (localSH && !local) return null;
+        const cube = await bakeNativeCube(snap, localSH);
         if (!cube) return null;
         cubePath = cube.cubePath;
-        r = await api.render({ ...common, ...cube, tiledOnly, tiledEffects: opt.tiledEffects, ...(p.sharpen > 0 ? { sharpen: p.sharpen } : {}) } as any);
+        r = await api.render({ ...common, ...cube, tiledOnly, tiledEffects: opt.tiledEffects, ...(p.sharpen > 0 ? { sharpen: p.sharpen } : {}), ...(local || {}) } as any);
       }
       if (!r?.path) return null;
       qaLog(`wide ${base ? 'hybrid ' : ''}save: ${fmt} ${r.width}x${r.height}`);

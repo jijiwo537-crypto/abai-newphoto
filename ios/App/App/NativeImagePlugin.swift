@@ -63,7 +63,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         var heic10 = true
         if #unavailable(iOS 15.0) { heic10 = false }
         let headroom = 1.0   // 不用 EDR（不出 HDR 亮度），永遠回報 1
-        call.resolve(["hdrGainMap": hdr, "heic10": heic10, "edrHeadroom": headroom, "tiledExport": true, "tiledOptics": true, "sharpen": true])
+        call.resolve(["hdrGainMap": hdr, "heic10": heic10, "edrHeadroom": headroom, "tiledExport": true, "tiledOptics": true, "sharpen": true, "localTone": true])
     }
 
     /// available：系統現在還讓這個 App 再用多少位元組（超過就會被系統關掉）
@@ -198,6 +198,9 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         let tiledOnly = call.getBool("tiledOnly") ?? false
         let tiledEffects = call.getObject("tiledEffects") ?? [:]
         let sharpen = call.getDouble("sharpen") ?? 0   // 銳化（見 ABAIImageCore.sharpen）
+        /* 局部陰影／亮部（見 ABAIImageCore.localTone）：底圖、增益表都是 base64 的 Float32 */
+        let localBase = call.getString("localBase").flatMap { Data(base64Encoded: $0) }, localGain = call.getString("localGain").flatMap { Data(base64Encoded: $0) }
+        let localBaseW = call.getInt("localBaseW") ?? 0, localBaseH = call.getInt("localBaseH") ?? 0
         queue.async {
             autoreleasepool {
                 var image: CIImage?
@@ -227,7 +230,12 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                     img = base
                 } else if keepGamut, let bp = basePath, let bu = ABAIImageCore.fileURL(from: bp), let base = ABAIImageCore.ciImage(bu) {
                     img = ABAIImageCore.keepGamut(edited: base, original: img)
-                } else if let c = cube { let src0 = img; img = keepGamut ? ABAIImageCore.applyKeepingGamut(cube: c, to: img) : ABAIImageCore.apply(cube: c, to: img, amount: amount)
+                } else if let c = cube { let src0 = img
+                    if let lb = localBase, let lg = localGain {
+                        guard let l = ABAIImageCore.localTone(img, base: lb, baseW: localBaseW, baseH: localBaseH, gain: lg) else { call.reject("局部陰影亮部失敗"); return }
+                        img = l
+                    }
+                    img = keepGamut ? ABAIImageCore.applyKeepingGamut(cube: c, to: img) : ABAIImageCore.apply(cube: c, to: img, amount: amount)
                     if sharpen > 0 { img = ABAIImageCore.sharpen(img, source: src0, amount: sharpen) } }
                 if keepGamut { img = ABAIImageCore.uprightProperties(img) }
                 if fx.isOn { img = fx.apply(to: img) }
