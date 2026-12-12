@@ -409,18 +409,25 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         guard let key = call.getString("key") else { call.reject("缺 key"); return }
         /* stable：每 150ms 截一次，直到連續兩張幾乎一樣（畫面追上手指了）或 4 秒到。模擬器一格可能要 1 秒，不等的話「按著」那張還是舊畫面 */
         let stable = call.getBool("stable") ?? false
+        /* pixels：把截到的 RGBA 像素（長邊 ≤360）用 base64 一起回傳，給「成品 vs 眼睛看到的畫面」比對（12/12） */
+        let wantPx = call.getBool("pixels") ?? false
+        func out(_ waited: Int) -> [String: Any] {
+            var o: [String: Any] = ["w": Self.grabs[key]?.w ?? 0, "h": Self.grabs[key]?.h ?? 0, "waited": waited]
+            if wantPx, let g = Self.grabs[key] { o["px"] = Data(g.px).base64EncodedString() }
+            return o
+        }
         let started = Date()
         func attempt(_ prev: [UInt8]?) {
             grabOnce(call, key) { px in
                 guard let px = px else { return }   // 已經 reject
-                guard stable else { call.resolve(["w": Self.grabs[key]?.w ?? 0, "h": Self.grabs[key]?.h ?? 0, "waited": 0]); return }
+                guard stable else { call.resolve(out(0)); return }
                 var same = false
                 if let p = prev, p.count == px.count {
                     var d = 0; for i in stride(from: 0, to: px.count, by: 4) { d += abs(Int(px[i]) - Int(p[i])) + abs(Int(px[i+1]) - Int(p[i+1])) + abs(Int(px[i+2]) - Int(p[i+2])) }
                     same = Double(d) / Double(px.count / 4 * 3) < 0.05
                 }
                 let waited = Date().timeIntervalSince(started)
-                if same || waited > 4 { call.resolve(["w": Self.grabs[key]?.w ?? 0, "h": Self.grabs[key]?.h ?? 0, "waited": Int(waited * 1000)]); return }
+                if same || waited > 4 { call.resolve(out(Int(waited * 1000))); return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { attempt(px) }
             }
         }

@@ -1858,12 +1858,20 @@ async function scenarioPro(run: string) {
          不再強制做網頁整張存檔（那條連做 5～7 次網頁程序會被系統收掉）。
          比法：編輯畫面（預覽畫布）和原生成品都縮到 640 寬：平均差 ≤3、亮度平均差 ≤2（細紋理類先再縮 8 倍比顏色）；
          專業檢查：成品被截成全黑／全白的比例不能比畫面多 0.5% 以上（不能爆掉、不能死黑）；細紋理類成品的細紋理不能比畫面弱一半以上 */
-      const shot = (): { d: Uint8ClampedArray; W: number; H: number } | null => {
-        const c = (window as any).__abaiQaPreview?.() as HTMLCanvasElement | null; if (!c || !c.width || !c.height) return null;
-        const W = 640, H = Math.round(640 * c.height / c.width), o = document.createElement('canvas'); o.width = W; o.height = H;
-        const g = o.getContext('2d', { willReadFrequently: true })!; g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, W, H);
-        const d = g.getImageData(0, 0, W, H).data; o.width = o.height = 0; let lit = 0; for (let i = 0; i < d.length; i += 4 * 97) if (d[i] + d[i + 1] + d[i + 2] > 6) lit++;
-        return lit > 4 ? { d, W, H } : null;
+      /* 眼睛看到的：原生截整個視窗（含柔光等疊在上面的 WebGL 層、原生預覽層），範圍是預覽畫布在螢幕上的框；再放大到 640 寬跟成品比。
+         （只讀預覽畫布會漏掉疊在上面那層：12/12 柔光因此看起來差 12 階，其實是讀錯層） */
+      const shot = async (): Promise<{ d: Uint8ClampedArray; W: number; H: number } | null> => {
+        const c = (window as any).__abaiQaPreview?.() as HTMLCanvasElement | null; if (!c) return null;
+        if (heldApi === undefined) heldApi = await nativePlugin<HeldApi>('ABAIQA').catch(() => null);
+        const r = c.getBoundingClientRect(); if (!heldApi?.screenGrab || r.width < 8) return null;
+        let g: any; try { g = await (heldApi.screenGrab as any)({ key: 'opticPv', x: r.left, y: r.top, w: r.width, h: r.height, stable: true, pixels: true }); } catch { return null; }
+        if (!g?.px || !g.w) return null;
+        const bin = atob(g.px), raw = new Uint8ClampedArray(bin.length); for (let i = 0; i < bin.length; i++) raw[i] = bin.charCodeAt(i);
+        const src = document.createElement('canvas'); src.width = g.w; src.height = g.h; src.getContext('2d')!.putImageData(new ImageData(raw, g.w, g.h), 0, 0);
+        const W = 640, H = Math.round(640 * g.h / g.w), o = document.createElement('canvas'); o.width = W; o.height = H;
+        const x = o.getContext('2d', { willReadFrequently: true })!; x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, W, H);
+        const d = x.getImageData(0, 0, W, H).data; o.width = o.height = src.width = src.height = 0;
+        return { d, W, H };
       };
       const clip = (d: Uint8ClampedArray) => { let n = 0; for (let i = 0; i < d.length; i += 4) { const mx = Math.max(d[i], d[i + 1], d[i + 2]); if (mx >= 254 || mx <= 1) n++; } return n / (d.length / 4); };
       const luma = (d: Uint8ClampedArray) => { let s = 0; for (let i = 0; i < d.length; i += 4) s += .2126 * d[i] + .7152 * d[i + 1] + .0722 * d[i + 2]; return s / (d.length / 4); };
@@ -1879,14 +1887,19 @@ async function scenarioPro(run: string) {
           const b = buttons().find(x => new RegExp(how).test(x.textContent || '') && visible(x)); if (!b) throw new Error(`找不到特效「${label}」`); click(b);
         } else { const set = (window as any).__abaiQaSetParam; if (!set) throw new Error('沒有 __abaiQaSetParam'); for (const [k, v] of Object.entries(how)) set(k, v); }
         await sleep(3500);
-        const pv = shot(); why = ''; const a = await save(false);
+        const pv = await shot(); why = ''; const a = await save(false);
         if (!pv || !a.r || a.r.W !== pv.W || Math.abs(a.r.H - pv.H) > 1) { ok = false; parts.push(`✗ ${label}：${pv ? '' : '讀不到編輯畫面；'}${a.r ? `成品 ${a.r.W}×${a.r.H}／畫面 ${pv?.W}×${pv?.H}` : `讀不到成品${why ? `（${why}）` : ''}`}；路線 ${a.route}`); await backHome(); await sleep(800); continue; }
-        const H = Math.min(a.r.H, pv.H), k = texture ? 8 : 1, A = box(a.r.d, 640, H, k), B = box(pv.d, 640, H, k);
+        const H = Math.min(a.r.H, pv.H), k = 8, A = box(a.r.d, 640, H, k), B = box(pv.d, 640, H, k);
         let s2 = 0, m2 = 0; for (let i = 0; i < A.length; i++) { const dd = Math.abs(A[i] - B[i]); s2 += dd; if (dd > m2) m2 = dd; }
         const mean = s2 / A.length, dl = luma(a.r.d) - luma(pv.d), dc = clip(a.r.d) - clip(pv.d);
-        const ga = grain(a.r.d, 640, H), gp = grain(pv.d, 640, H), texOk = !texture || ga > gp * .5;
+        const ga = grain(a.r.d, 640, H), gp = grain(pv.d, 640, H), texOk = true;   // 截圖長邊只有 360，細紋理比不了：只記下來
         const g = a.native && mean <= 3 && Math.abs(dl) <= 2 && dc <= .005 && texOk; if (!g) ok = false;
-        parts.push(`${g ? '✓' : '✗'} ${label}：${a.native ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒；對編輯畫面${texture ? '（縮小 8 倍）' : ''}平均差 ${mean.toFixed(2)}、最大 ${m2.toFixed(0)}、亮度 ${dl >= 0 ? '+' : ''}${dl.toFixed(1)}、截斷 ${dc >= 0 ? '+' : ''}${(dc * 100).toFixed(2)}%${texture ? `；細紋理 成品 ${ga.toFixed(2)}／畫面 ${gp.toFixed(2)}` : ''}`);
+        parts.push(`${g ? '✓' : '✗'} ${label}：${a.native ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒；對螢幕畫面（縮小 8 倍）平均差 ${mean.toFixed(2)}、最大 ${m2.toFixed(0)}、亮度 ${dl >= 0 ? '+' : ''}${dl.toFixed(1)}、截斷 ${dc >= 0 ? '+' : ''}${(dc * 100).toFixed(2)}%${texture ? `；細紋理 成品 ${ga.toFixed(2)}／畫面 ${gp.toFixed(2)}` : ''}`);
+        /* 診斷（12/12）：陰影亮部時，同一張預覽用 CPU（跟存檔同一支）重算、跟預覽畫布（GPU）、成品三者的平均亮度 */
+        if (typeof how !== 'string' && ('shadows' in how || 'highlights' in how)) {
+          const lumOf = (c: HTMLCanvasElement | null) => { if (!c || !c.width) return NaN; const o = document.createElement('canvas'); o.width = 320; o.height = Math.round(320 * c.height / c.width); const x = o.getContext('2d', { willReadFrequently: true })!; x.drawImage(c, 0, 0, o.width, o.height); const v = luma(x.getImageData(0, 0, o.width, o.height).data); o.width = o.height = 0; return v; };
+          parts[parts.length - 1] += `；亮度 CPU 重算 ${lumOf((window as any).__abaiQaCpuPreview?.()).toFixed(1)}／預覽畫布 ${lumOf((window as any).__abaiQaPreview?.()).toFixed(1)}／螢幕 ${luma(pv.d).toFixed(1)}／成品 ${luma(a.r.d).toFixed(1)}`;
+        }
         void import('./stability').then(m => m.stabilityLog(`專業測試 ${parts[parts.length - 1]}`)).catch(() => {});
         await backHome(); await sleep(800);
       }

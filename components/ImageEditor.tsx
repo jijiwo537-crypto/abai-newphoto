@@ -10887,6 +10887,15 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       }
   };
 
+  /* 測試用（12/12 查「陰影亮部成品比畫面暗」）：同一張預覽改用 CPU（跟存檔同一支 processPixels）重算一次，回傳畫布 */
+  (window as any).__abaiQaCpuPreview = () => {
+    const b = buffers.current.preview; if (!b) return null;
+    const p = paramsRef.current, lut = lutList[selectedLutIdx], activeLut = lut && lut.url ? lutDataRef.current[lut.id] : null;
+    const out = new Uint8ClampedArray(b.w * b.h * 4), base = new Uint8Array(256);
+    generateBaseCorrectionLut(p.exposure, p.contrast, p.brightness, base as any);
+    processPixels(b.source, out, b.w, b.h, p, activeLut ? activeLut.data : null, activeLut ? activeLut.size : 0, base as any, b.sharpenDetail, false, getCurveLuts(p.curves), localFor(p, b.source, b.w, b.h, `qa|${b.w}x${b.h}|${srcIdent()}`));
+    const c = document.createElement('canvas'); c.width = b.w; c.height = b.h; c.getContext('2d')!.putImageData(new ImageData(out, b.w, b.h), 0, 0); return c;
+  };
   return (
     <div className={`safe-top ${compactBottomBar ? 'relative w-full h-[100dvh]' : 'fixed inset-0'} bg-[#080808] z-[60] flex flex-col font-sans text-white overflow-hidden no-callout`}
          onMouseMove={dragPointIdx !== -1 ? (e) => handleCurveMove(e) : undefined}
