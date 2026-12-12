@@ -1865,11 +1865,12 @@ async function scenarioPro(run: string) {
           const A = box(a.r.d, a.r.W, a.r.H, 1), B = box(w.r.d, w.r.W, w.r.H, 1); let s2 = 0, m2 = 0; for (let i = 0; i < A.length; i++) { const dd = Math.abs(A[i] - B[i]); s2 += dd; if (dd > m2) m2 = dd; }
           const ga = grain(a.r.d, a.r.W, a.r.H), gw = grain(w.r.d, w.r.W, w.r.H), ratio = ga / Math.max(.01, gw), webOk = !w.route.includes('native');
           const mean = s2 / A.length, nat = a.route.includes('native-color');
-          /* 顆粒是隨機圖樣，逐點不會一樣：改比縮小 8 倍後的平均顏色（≤2.5）和細紋理強度（0.8～1.25） */
+          /* 顆粒是隨機圖樣，逐點不會一樣：改比每 32×32 一格的平均顏色（≤2.5）和細紋理強度（0.8～1.25） */
           const isGrain = label.startsWith('顆粒'); let gm = mean, gx = m2;
-          if (isGrain) { const A8 = box(a.r.d, a.r.W, a.r.H, 8), B8 = box(w.r.d, w.r.W, w.r.H, 8); let s8 = 0, m8 = 0; for (let i = 0; i < A8.length; i++) { const dd = Math.abs(A8[i] - B8[i]); s8 += dd; if (dd > m8) m8 = dd; } gm = s8 / A8.length; gx = m8; }
+          /* 中間原尺寸那塊：顆粒放大約 3.7 倍，8×8 一格只平均到 ~5 顆，兩張各自隨機的圖樣本來就差 ~4 → 用 32×32 一格（~75 顆） */
+          if (isGrain) { const A8 = box(a.r.d, a.r.W, a.r.H, 32), B8 = box(w.r.d, w.r.W, w.r.H, 32); let s8 = 0, m8 = 0; for (let i = 0; i < A8.length; i++) { const dd = Math.abs(A8[i] - B8[i]); s8 += dd; if (dd > m8) m8 = dd; } gm = s8 / A8.length; gx = m8; }
           const g = nat && webOk && (isGrain ? gm <= 2.5 && ratio > .8 && ratio < 1.25 : mean <= 1.5 && m2 <= (crop ? 24 : 20) && (!crop || (ratio > .85 && ratio < 1.18))); if (!g) ok = false;
-          parts.push(`${g ? '✓' : '✗'} ${label}${crop ? '（中間原尺寸）' : ''}：${nat ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒、網頁${webOk ? '' : `沒走網頁（${w.route}）`} ${w.sec.toFixed(1)} 秒；${isGrain ? '縮小 8 倍後' : ''}平均差 ${gm.toFixed(2)}、最大 ${gx.toFixed(0)}${crop ? `；細紋理 原生 ${ga.toFixed(2)}／網頁 ${gw.toFixed(2)}` : ''}`);
+          parts.push(`${g ? '✓' : '✗'} ${label}${crop ? '（中間原尺寸）' : ''}：${nat ? '原生' : `沒走原生（${a.route}）`} ${a.sec.toFixed(1)} 秒、網頁${webOk ? '' : `沒走網頁（${w.route}）`} ${w.sec.toFixed(1)} 秒；${isGrain ? '每 32×32 一格' : ''}平均差 ${gm.toFixed(2)}、最大 ${gx.toFixed(0)}${crop ? `；細紋理 原生 ${ga.toFixed(2)}／網頁 ${gw.toFixed(2)}` : ''}`);
           void import('./stability').then(m => m.stabilityLog(`專業測試 ${parts[parts.length - 1]}`)).catch(() => {});
         }
         await backHome(); await sleep(800);
