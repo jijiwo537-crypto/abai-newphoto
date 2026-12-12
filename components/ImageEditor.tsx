@@ -9012,6 +9012,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     if (fx && !(capsR.rawTiled && (!glowFirst || capsR.glowFirst) && (!glowFxR || capsR.glowFx))) return null;
     /* RAW 的陰影／亮部：底圖只用編輯畫面那份像素（RAW 的 src 可能是相機內嵌預覽，亮度不同 → 實機亮 7.9）；不是正在顯示的那張就照網頁存 */
     if (localSH && (!opt.current || !buffers.current.preview.source || hasGlow(p))) return null;
+    /* 12/12 實機第三次：RAW＋陰影亮部原生還是比畫面亮 7.9（換底圖也一樣，原因還沒找到）→ 先照網頁存 */
+    if (localSH) return null;
     const b = rawBaseOf(ri, await rawAsShotOf(ri), p);
     const size = await rawDevelopSize(ri.path, b, ri.look);
     if (!size || size.width * size.height > NATIVE_MAX_PIXELS) return null;
