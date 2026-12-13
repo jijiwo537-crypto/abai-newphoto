@@ -1007,6 +1007,8 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     ///   fxKey／fx＝特效參數（拖滑桿時只有這個在變，光暈層從同一份工作複本重算，800 像素很快），l/t/r/b＝整張拼圖在畫面上的範圍（CSS 點）
     private var work: (key: String, px: [UInt8], w: Int, h: Int)?
     private var spatialKey = ""
+    /// 照片還沒解好時自己重試的次數（成功就歸零；超過上限就等下一次網頁更新）
+    private var spatialRetry = 0
     /// 最新要算的整體特效鍵（主執行緒寫、背景讀；傳 nil 只讀）
     private var latestKey = ""
     private let latestLock = NSLock()
@@ -1041,7 +1043,19 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         guard let wv = work, wv.key == wk else { v.spatialPending = true; return }   // 工作複本還沒到：先不算畫好
         var compose: (() -> [UInt8]?)? = nil
         if hybrid {
-            guard let c = v.workingComposer(web: wv.px, w: wv.w, h: wv.h, scene: scene) else { v.spatialPending = true; return }   // 照片還沒解好：下次再算
+            guard let c = v.workingComposer(web: wv.px, w: wv.w, h: wv.h, scene: scene) else {
+                v.spatialPending = true
+                /* 12/14 實機：照片還沒解好就放棄，畫面靜止時不會再有更新來叫它重算 → 整體柔光永遠出不來（原生跟沒套特效一模一樣）。
+                   照片解好之前每 0.1 秒自己重試（最多 10 秒；期間來了新的更新就以新的為準） */
+                spatialRetry += 1
+                let n = spatialRetry
+                if n <= 100 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak v] in
+                    guard let self = self, let v = v, self.spatialRetry == n, self.spatialKey != key else { return }
+                    self.takeSpatial(o, into: v)
+                } }
+                return
+            }
+            spatialRetry = 0
             compose = c
         }
         var fx: [String: Double] = [:]
