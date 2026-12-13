@@ -1898,11 +1898,11 @@ async function scenarioPro(run: string) {
            局部改用 sRGB 編碼值判斷後數字完全不變。原因未明，暫時拿掉這兩項（使用者照舊走網頁存，成品正確），要再查時加回：
            12/13 晚：底圖改用原圖（畫面那條的做法）實測更暗 −9.6（成品 107.3），所以不是底圖選錯；已退回。 */
         /* 12/13 診斷：陰影只開 1（局部幾乎不動）→ 原生還暗 8 就是「走局部那條」本身的問題，不是增益 */
-        ['柔光＋陰影 1（診斷）', '柔光(?!ll)', false, { shadows: 1, __abaiQaGlowSH: true }],
-        /* 12/13 逐點：跟上一項（陰影 1≈沒調）同一張照片比，每一點原生／畫面各自被乘了幾倍，再跟網頁公式算的增益比 */
-        ['柔光＋陰影 60（逐點）', '柔光(?!ll)', false, { shadows: 60, __abaiQaGlowSH: true, __abaiQaProbe: true }],
-        /* 原生故意不套局部：原生倍數若還是 g（不是 1）→ 多的那一次在別的地方（色彩表／匯出），不是局部那段 */
-        ['柔光＋陰影 60（原生不套局部）', '柔光(?!ll)', false, { shadows: 60, __abaiQaGlowSH: true, __abaiQaProbe: true, __abaiQaLocalOff: true }],
+        /* 12/14：柔光＋陰影亮部定案照網頁存（成品正確）。以下三項診斷先關掉，要再查時取消註解：
+           實機結果：原生倍數≈g²、不套局部時＝1.00；Mac 上單獨跑核心倍數正確 → 多乘的那次在後段 */
+        // ['柔光＋陰影 1（診斷）', '柔光(?!ll)', false, { shadows: 1, __abaiQaGlowSH: true }],
+        // ['柔光＋陰影 60（逐點）', '柔光(?!ll)', false, { shadows: 60, __abaiQaGlowSH: true, __abaiQaProbe: true }],
+        // ['柔光＋陰影 60（原生不套局部）','柔光(?!ll)', false, { shadows: 60, __abaiQaGlowSH: true, __abaiQaProbe: true, __abaiQaLocalOff: true }],
         /* 12/12：網頁柔光／光暈在原圖上先算、再調色；原生以前順序相反，有調色就對不上 → glowFirst */
         ['柔光＋調色', '柔光(?!ll)', false, { contrast: 40, exposure: 20, temp: 30 }], ['光暈＋調色', '光暈', false, { contrast: 40, exposure: 20, temp: 30 }], ['漏光＋顆粒', '漏光', true, { grain: 50 }], ['彩噪 II 60', { colorNoise2: 60 }, true],
         /* 12/12：遮色片（局部調整）原生：放射狀、提亮＋暖 */
