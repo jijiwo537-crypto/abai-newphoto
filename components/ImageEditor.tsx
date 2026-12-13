@@ -8784,8 +8784,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const nativeSoftSave = () => { if ((window as any).__abaiForceNativeOptic) return true; try { return localStorage.getItem('abaiNativeSoftSave') !== '0'; } catch { return true; } };
   /* 12/5：原生改 8 位元＋ImageIO 編碼，並在原生端自檢全黑（全黑就丟例外 → 這裡拿到 null → 照網頁存），所以開給使用者。
      專業測試比對網頁成品時用 __abaiForceWebSave 關掉 */
-  /** 12/14：多種光學效果原生分塊：實機比對前預設關（專業測試用 __abaiForceNativeMultiOptic 打開） */
-  const nativeMultiOptic = () => { if ((window as any).__abaiForceNativeMultiOptic) return true; try { return localStorage.getItem('abaiNativeMultiOptic') === '1'; } catch { return false; } };
+  /** 12/14：多種光學效果原生分塊。實機（63612380）漏光＋噪點、朦朧＋暗角、暗角三組成品跟編輯畫面比對都過 → 預設打開；localStorage abaiNativeMultiOptic='0' 可關 */
+  const nativeMultiOptic = () => { if ((window as any).__abaiForceNativeMultiOptic) return true; try { return localStorage.getItem('abaiNativeMultiOptic') !== '0'; } catch { return true; } };
   const nativeOpticSave = () => !!(window as any).__abaiForceNativeOptic || !(window as any).__abaiForceWebSave;
   /** 特效全部歸零的參數（判斷光學那一部分能不能走原生用） */
   const noFx = (p: EditorParams): EditorParams => ({ ...p, ...Object.fromEntries(FX_DEFS.map(d => [d.id, 0])) } as EditorParams);
