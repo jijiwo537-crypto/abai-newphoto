@@ -356,7 +356,11 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 if !marks.isEmpty { marks[marks.count - 1] = max(marks[marks.count - 1], 1) }
                 /* 12/13：「突然黑一塊」的格子（比前後兩格都暗 1% 以上）也存 */
                 if dark.count >= 3 { for i in 1..<(dark.count - 1) where i < marks.count && dark[i] - max(dark[i - 1], dark[i + 1]) > 0.01 { marks[i] = max(marks[i], 1) } }
-                for (i, sp) in marks.enumerated() where sp > 0 && saved.count < 15 {
+                /* 12/14：all＝每一格都存（逐格親眼看整段動作，不只閃的那幾格） */
+                let all = call.getBool("all") ?? false
+                if all { marks = [Int](repeating: 1, count: marks.count) }
+                let cap = all ? 240 : 15
+                for (i, sp) in marks.enumerated() where sp > 0 && saved.count < cap {
                     for j in max(0, i - 2)...min(frames.count - 1, i + 2) where !saved.contains(j) {
                         saved.insert(j); let f = frames[j]
                         if j < nats.count, let nc = nats[j], let np = UIImage(cgImage: nc).pngData() {

@@ -1358,9 +1358,9 @@ async function scenarioPro(run: string) {
      ② 黑掉／被裁：接近全黑的比例突然變高（挖了洞原生沒畫，透出底下的黑）；放大中黑的只能變少不能變多
      ③ 不跟手（只看拖滑桿）：滑桿一直在動，照片卻連續好幾格完全沒變 */
   type FilmOut = { n: number; t: number[]; dark: number[]; diff: number[]; spike: number[]; costMed?: number; costMax?: number; natPresents?: number; natChanges?: number; natGap?: number; natOdd?: string; natFirst?: string; natEmpty?: number; natDropped?: number; flat?: boolean[]; firstNat?: number };
-  const filmApi = async () => (await nativePlugin<{ filmStart(o: { x: number; y: number; w: number; h: number }): Promise<void>; filmStop(): Promise<FilmOut> }>('ABAIQA').catch(() => null));
+  const filmApi = async () => (await nativePlugin<{ filmStart(o: { x: number; y: number; w: number; h: number }): Promise<void>; filmStop(o?: { all?: boolean }): Promise<FilmOut> }>('ABAIQA').catch(() => null));
   const filmStart = async (el: Element) => { const a = await filmApi(); if (!a?.filmStart) return false; const r = el.getBoundingClientRect(); try { await a.filmStart({ x: r.left, y: r.top, w: r.width, h: r.height }); return true; } catch { return false; } };
-  const filmStop = async () => { const a = await filmApi(); try { return a?.filmStop ? await a.filmStop() : null; } catch { return null; } };
+  const filmStop = async () => { const a = await filmApi(); try { return a?.filmStop ? await a.filmStop((window as any).__abaiFilmAll ? { all: true } : undefined) : null;   // 12/14：__abaiFilmAll＝每一格都存（拉回 Mac 逐格看） } catch { return null; } };
   const moving0 = (f: FilmOut) => f.diff.filter(v => v >= 0.3).length;
   const filmJudge = (label: string, kind: 'zoomIn' | 'zoomOut' | 'pan' | 'slider', f: FilmOut | null, lines: string[]) => {
     if (!f || f.n < 4) { lines.push(`（逐格 ${label}：沒錄到）`); return true; }
@@ -2283,6 +2283,7 @@ async function scenarioPro(run: string) {
         /* 動畫頁只在主頁的「創意拼圖」有（編輯裡的拼圖是簡易模式，沒有動畫頁） */
         click(await waitFor(() => findButton(TOOL_ENTRY.collage), 20000, '創意拼圖入口'));
         const st = await waitFor(() => document.querySelector('[data-creative-stage]') as HTMLElement | null, 30000, '拼圖畫面'); await sleep(3000);
+        (window as any).__abaiFilmAll = true;   // 12/14 使用者：進出動畫頁「非常奇怪」→ 每一格都存，逐格看
         for (const to of ['setting', 'shape']) {
           const mo = document.querySelector('[data-creative-tab="motion"]') as HTMLElement | null; if (!mo) return { ok: false, detail: '找不到動畫分頁' };
           /* 12/13 使用者：進、出動畫頁都會閃黑、抖一下（原生底圖慢一格、跟遮罩不同步）→ 進和出都錄 */
@@ -2309,6 +2310,7 @@ async function scenarioPro(run: string) {
           await judge(`動畫頁→${to}`, document.querySelector(`[data-creative-tab="${to}"]`) as HTMLElement);
         }
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
+      finally { (window as any).__abaiFilmAll = false; }
       return { ok, detail: lines.join('；') || '離開動畫頁兩次都沒有跳' };
     } },
     /* 12/10 使用者回報：單張照片套第一個濾鏡後點別的濾鏡沒反應、強度滑桿調不動、拉到 0 時全部照片的濾鏡一起消失 */
@@ -2326,13 +2328,13 @@ async function scenarioPro(run: string) {
         const pe = (type: string, id: number, px: number, py: number) => cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: id, isPrimary: id === 31 }));
         const vk = () => +(g.__abaiViewT?.()?.k ?? 1);
         lines.push(`（原生：${g.__abaiLayerWhy ? '沒接手：' + g.__abaiLayerWhy : '接手'}）`);
-        const pinch = async (label: string, from: number, to: number) => {
+        const pinch = async (label: string, from: number, to: number, n = 16) => {
           const on = await filmStart(st);
           pe('pointerdown', 31, cx - from, cy); await raf(); pe('pointerdown', 32, cx + from, cy); await raf();
           /* 12/14：捏合中原生可畫範圍要蓋滿拼圖畫面框（以前裁在網頁畫布那塊 → 縮小中四周一圈黑，錄影判定沒抓到） */
           /* 基準：手勢前原生的可畫範圍（外層容器本來就會裁，不能拿整個畫面框比） */
           let short = 0; const s = g.__abaiLayerView ? { ...g.__abaiLayerView } : null;
-          for (let i = 1; i <= 16; i++) { const d = from + (to - from) * i / 16; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf();
+          for (let i = 1; i <= n; i++) { const d = from + (to - from) * i / n; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf();
             const v = g.__abaiLayerView;
             if (s && v && v.r > v.l) short = Math.max(short, v.l - s.l, v.t - s.t, s.r - v.r, s.b - v.b); }
           /* 縮到 1 倍以下時拼圖本身比畫面框小，可畫範圍跟著變小是對的 → 只判斷全程 ≥1 倍的捏合 */
@@ -2350,6 +2352,10 @@ async function scenarioPro(run: string) {
         };
         await pinch('放大', 30, 90); await pinch('再放大', 40, 120); await pinch('縮小一點', 120, 70);
         await pinch('縮到 1 倍以下', 150, 10); await pinch('放大一點', 50, 62); await pinch('縮回', 120, 20);
+        /* 12/14 使用者回報「放大縮小很快的時候很奇怪」：快速捏合（4 格就到），每一格都存下來拉回 Mac 逐格看 */
+        g.__abaiFilmAll = true;
+        try { await pinch('快速放大', 30, 130, 4); await pinch('快速縮小', 130, 20, 4); await pinch('快速放大2', 20, 110, 3); await pinch('快速縮回', 110, 15, 3); }
+        finally { g.__abaiFilmAll = false; }
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
       return { ok, detail: lines.join('；') };
     } },
