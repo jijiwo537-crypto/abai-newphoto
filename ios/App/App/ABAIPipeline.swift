@@ -589,7 +589,7 @@ final class ABAIPipeline {
 
     func exportTiledColour(_ source: CIImage, to url: URL, fx: [String: Any], format: TiledFormat,
                            quality: Double = 0.97, stripPixels: Int = 524_288, useSRGBEffects: Bool = false,
-                           date: String? = nil) throws {
+                           date: String? = nil, postMasks: [(cube: ABAIImageCore.Cube, alpha: CIImage)] = []) throws {
         let bounds = source.extent
         guard !bounds.isInfinite, !bounds.isEmpty, bounds == bounds.integral,
               (1...16384).contains(bounds.width), (1...16384).contains(bounds.height),
@@ -710,6 +710,44 @@ final class ABAIPipeline {
                 try update.seek(toOffset: UInt64(y * w * 8))
                 try update.write(contentsOf: data)
             })
+        }
+
+        /* 12/14 遮色片在光學效果之後（網頁順序：光學 → 遮色片 → 特效）：朦朧／漏光／噪點＋遮色片以前照網頁存。
+           暫存檔是 sRGB 編碼的 16 位元浮點，逐段（每段 256 列）讀出來當 CIImage、用同一個 maskBlend 混、寫回原位。
+           範圍圖先放大到整張尺寸再裁出這一段，跟整張一次做的結果一樣 */
+        if !postMasks.isEmpty {
+            guard useSRGBEffects, let srgb = CGColorSpace(name: CGColorSpace.sRGB) else { throw TiledExportError.requiresFullScene }
+            let full = CGRect(x: 0, y: 0, width: w, height: h)
+            let ups: [(ABAIImageCore.Cube, CIImage)] = postMasks.map { m in
+                let ae = m.alpha.extent
+                let up = m.alpha.transformed(by: CGAffineTransform(translationX: -ae.minX, y: -ae.minY)
+                    .concatenating(CGAffineTransform(scaleX: CGFloat(w) / ae.width, y: CGFloat(h) / ae.height))).clampedToExtent().cropped(to: full)
+                return (m.cube, up)
+            }
+            let update = try FileHandle(forUpdating: fixture)
+            defer { try? update.close() }
+            _ = fcntl(update.fileDescriptor, F_NOCACHE, 1)
+            let band = max(16, min(256, stripPixels / max(1, w)))
+            var top = 0
+            while top < h {
+                let rows = min(band, h - top)
+                try update.seek(toOffset: UInt64(top * w * 8))
+                guard let data = try update.read(upToCount: rows * w * 8), data.count == rows * w * 8 else { throw TiledExportError.backingFile }
+                var img = CIImage(bitmapData: data, bytesPerRow: w * 8, size: CGSize(width: w, height: rows), format: .RGBAh, colorSpace: srgb)
+                // 這一段在整張 CI 座標（原點左下）裡的位置
+                let ciY = CGFloat(h - top - rows)
+                for (cube, up) in ups {
+                    let a = up.cropped(to: CGRect(x: 0, y: ciY, width: CGFloat(w), height: CGFloat(rows)))
+                        .transformed(by: CGAffineTransform(translationX: 0, y: -ciY))
+                    guard let o = ABAIImageCore.maskBlend(img, cube: cube, alpha: a) else { throw TiledExportError.requiresFullScene }
+                    img = o
+                }
+                var out = Data(count: rows * w * 8)
+                out.withUnsafeMutableBytes { context.render(img, toBitmap: $0.baseAddress!, rowBytes: w * 8, bounds: CGRect(x: 0, y: 0, width: w, height: rows), format: .RGBAh, colorSpace: srgb) }
+                try update.seek(toOffset: UInt64(top * w * 8))
+                try update.write(contentsOf: out)
+                top += rows
+            }
         }
 
         var renderedFixture = fixture

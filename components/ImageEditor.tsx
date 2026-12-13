@@ -8792,7 +8792,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     /* 12/12：銳化、陰影／亮部、顆粒原生都會做了（順序跟網頁一樣：調色→局部→銳化→顆粒→光學效果），可以跟光學效果一起走原生 */
     /* 12/12：遮色片在網頁是「光學效果之後、特效之前」：柔光／光暈原生先算（glowFirst）→ 調色 → 遮色片，順序一樣，可以收；
        朦朧／漏光／噪點在網頁先於遮色片、原生在後，順序不同 → 有遮色片照網頁存 */
-    if (hasActiveFx(p) || hasGlow({ ...p, soft: 0, fringeIntensity: 0 }) || (anyMask(p) && !(masksOk && (p.soft || p.fringeIntensity)))) return;
+    if (hasActiveFx(p) || hasGlow({ ...p, soft: 0, fringeIntensity: 0 }) || (anyMask(p) && !masksOk)) return;   // 12/14：朦朧／漏光／噪點＋遮色片也收（原生遮色片改在光學之後混：masksAfterOptics）
     if (p.vignette) return;
     if ((p.soft || p.fringeIntensity) && !nativeSoftSave()) return;
     const on = Object.keys(OPTIC_KEYS).filter(k => Number(p[k as keyof EditorParams]) > 0);
@@ -8985,7 +8985,10 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         if (!cube) return null;
         cubePath = cube.cubePath;
         glowFirstUsed = glowFirst; localUsed = !!local;
-        r = await api.render({ ...common, ...cube, tiledOnly, tiledEffects: opt.tiledEffects, ...(glowFirst ? { glowFirst: true } : {}), ...(p.sharpen > 0 ? { sharpen: p.sharpen } : {}), ...(p.grain > 0 ? { grain: p.grain } : {}), ...(p.colorNoise2 > 0 ? { colorNoise2: p.colorNoise2 } : {}), ...(mk || {}), ...(local || {}), ...((window as any).__abaiQaLocalOff ? { qaLocalOff: true } : {}) } as any);
+        /* 12/14：朦朧／漏光／噪點＋遮色片：網頁是光學之後才混遮色片 → 原生遮色片也放到光學之後（舊版 App 沒有就照網頁存） */
+        const opticMask = !!mk && !!opt.tiledEffects && ['blur', 'leakOpacity', 'colorNoise'].some(k => Number((opt.tiledEffects as any)[k]) > 0);
+        if (opticMask && !((await api.capabilities()) as any).opticMasks) return null;
+        r = await api.render({ ...common, ...cube, tiledOnly, tiledEffects: opt.tiledEffects, ...(glowFirst ? { glowFirst: true } : {}), ...(opticMask ? { masksAfterOptics: true } : {}),...(p.sharpen > 0 ? { sharpen: p.sharpen } : {}), ...(p.grain > 0 ? { grain: p.grain } : {}), ...(p.colorNoise2 > 0 ? { colorNoise2: p.colorNoise2 } : {}), ...(mk || {}), ...(local || {}), ...((window as any).__abaiQaLocalOff ? { qaLocalOff: true } : {}) } as any);
       }
       if (!r?.path) return null;
       qaLog(`wide ${base ? 'hybrid ' : ''}save: ${fmt} ${r.width}x${r.height}${opt.tiledEffects ? ` fx=${Object.keys(opt.tiledEffects).join('+')}` : ''}${glowFirstUsed ? ' glowFirst' : ''}${localUsed ? ' local' : ''}`);

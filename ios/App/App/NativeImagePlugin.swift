@@ -95,7 +95,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         var heic10 = true
         if #unavailable(iOS 15.0) { heic10 = false }
         let headroom = 1.0   // 不用 EDR（不出 HDR 亮度），永遠回報 1
-        call.resolve(["hdrGainMap": hdr, "heic10": heic10, "edrHeadroom": headroom, "tiledExport": true, "tiledOptics": true, "sharpen": true, "localTone": true, "grain": true, "colorNoise2": true, "masks": true, "rawExtras": true, "glowFirst": true, "rawTiled": true, "tiledMasks": true, "transferFullRes": true, "glowFx": true])
+        call.resolve(["hdrGainMap": hdr, "heic10": heic10, "edrHeadroom": headroom, "tiledExport": true, "tiledOptics": true, "sharpen": true, "localTone": true, "grain": true, "colorNoise2": true, "masks": true, "rawExtras": true, "glowFirst": true, "rawTiled": true, "tiledMasks": true, "opticMasks": true, "transferFullRes": true, "glowFx": true])
     }
 
     /// available：系統現在還讓這個 App 再用多少位元組（超過就會被系統關掉）
@@ -234,6 +234,8 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         let sharpen = call.getDouble("sharpen") ?? 0   // 銳化（見 ABAIImageCore.sharpen）
         let grain = call.getDouble("grain") ?? 0       // 顆粒（見 ABAIImageCore.grain）
         let masks = call.getArray("masks", JSObject.self) ?? []   // 遮色片：[{ cubePath, cubeSize, alphaPath }]（見 ABAIImageCore.maskBlend）
+        /* 12/14：朦朧／漏光／噪點＋遮色片：網頁是光學之後才混遮色片 → 遮色片留到分塊匯出的光學之後（ABAIPipeline.exportTiledColour postMasks） */
+        let masksAfterOptics = call.getBool("masksAfterOptics") ?? false
         let colorNoise2 = call.getDouble("colorNoise2") ?? 0   // 彩噪 II（見 ABAIImageCore.colorNoise2）
         /* 局部陰影／亮部（見 ABAIImageCore.localTone）：底圖、增益表都是 base64 的 Float32 */
         let localBase = call.getString("localBase").flatMap { Data(base64Encoded: $0) }, localGain = call.getString("localGain").flatMap { Data(base64Encoded: $0) }
@@ -281,7 +283,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                     }
                     img = keepGamut ? ABAIImageCore.applyKeepingGamut(cube: c, to: img) : ABAIImageCore.apply(cube: c, to: img, amount: amount)
                     guard let ex = ABAIImageCore.editorExtras(img, source: src0, sharpen: sharpen, grain: grain, colorNoise2: colorNoise2,
-                                                              masks: masks.map { o in o.mapValues { $0 as Any } }) else { call.reject("遮色片失敗"); return }
+                                                              masks: masksAfterOptics ? [] : masks.map { o in o.mapValues { $0 as Any } }) else { call.reject("遮色片失敗"); return }
                     img = ex }
                 if keepGamut { img = ABAIImageCore.uprightProperties(img) }
                 if fx.isOn { img = fx.apply(to: img) }
@@ -320,11 +322,25 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                             call.reject("特效分塊匯出需要原本的處理流程"); return
                         }
                     }
+                    var postMasks: [(cube: ABAIImageCore.Cube, alpha: CIImage)] = []
+                    if masksAfterOptics {
+                        guard !tiledEffects.isEmpty else { call.reject("遮色片在光學之後需要分塊特效"); return }
+                        for m0 in masks { let m = m0.mapValues { $0 as Any }
+                            guard let cp = m["cubePath"] as? String, let cs = (m["cubeSize"] as? NSNumber)?.intValue, let ap = m["alphaPath"] as? String,
+                                  let cu = ABAIImageCore.fileURL(from: cp), let cd = try? Data(contentsOf: cu), let mc = ABAIImageCore.cube(data: cd, size: cs),
+                                  let au = ABAIImageCore.fileURL(from: ap), let a = CIImage(contentsOf: au, options: [.colorSpace: NSNull()]) else {
+                                call.reject("遮色片失敗"); return
+                            }
+                            let ext = sdr.extent, ae = a.extent
+                            guard ae.width >= 1, ae.height >= 1, abs(ext.width / ext.height - ae.width / ae.height) < 0.02 * ext.width / ext.height else { call.reject("遮色片比例不符"); return }
+                            postMasks.append((mc, a))
+                        }
+                    }
                     let target = ABAIImageCore.newFileURL(ext: format == .png ? "png" : (format == .jpeg ? "jpg" : "heic"))
                     do {
                         try ABAIPipeline.shared.exportTiledColour(sdr, to: target, fx: tiledFx,
                                                                   format: tiledFormat, quality: quality,
-                                                                  useSRGBEffects: !tiledEffects.isEmpty, date: postDate)
+                                                                  useSRGBEffects: !tiledEffects.isEmpty, date: postDate, postMasks: postMasks)
                         let data = try Data(contentsOf: target, options: .mappedIfSafe)
                         try ABAIImageCore.copyMetadata(data, from: metaURL ?? url).write(to: target, options: .atomic)
                         var result: [String: Any] = ["path": target.path, "width": Int(sdr.extent.width), "height": Int(sdr.extent.height)]

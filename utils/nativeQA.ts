@@ -1914,6 +1914,10 @@ async function scenarioPro(run: string) {
         /* 12/12：特效＋遮色片、柔光＋遮色片也走原生（遮色片在特效前、柔光後，跟網頁同順序） */
         ['螢幕＋遮色片', '^螢幕$', false, { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }],
         ['柔光＋遮色片', '柔光(?!ll)', false, { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }],
+        /* 12/14 新：朦朧／漏光／噪點＋遮色片走原生（遮色片在光學之後混，masksAfterOptics）。對螢幕畫面比，沒過就退回網頁 */
+        ['朦朧＋遮色片', '朦朧', false, { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }],
+        ['漏光＋遮色片', '漏光', false, { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }],
+        ['噪點＋遮色片', '噪點', true, { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }],
         /* 12/12：兩種特效一起、光學＋特效、柔光＋特效也走原生（順序：柔光先算 → 調色 → 光學 → 特效） */
         /* 12/12：發光類特效（網頁在原圖上先算）原生也先算：加調色才看得出順序對不對 */
         ['霓虹＋調色', { fxY2k: 60, contrast: 40, exposure: 20, temp: 30 }, false], ['變形光斑＋調色', { fxAnamorphic: 60, contrast: 40, exposure: 20, temp: 30 }, false],

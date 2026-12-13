@@ -782,3 +782,10 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - ABAIImageCore.localTone 已改成用真正 sRGB 編碼值判斷、乘回線性值：sRGB 測試照數字完全不變（不是原因），保留（P3 照片更貼近網頁）。
 - 已排除：色彩空間、處理順序、底圖上下顛倒、參數沒傳。診斷項目註解在 nativeQA opticNative 的 cases／rawCases，要查時取消註解。
 - 閃一下：再進動畫頁 162ms 前掉一格（41ms 間隔）；跨頁整頁放大 100ms 中間照片跳一格；佈局縮小黑底逐格變大，可能是正常。逐格存在手機 Documents/qa-film（App id com.abai.photo）。
+
+## 12/14（使用者暫時不能跑實機：先把能做的做完，最後一起驗證）
+- 柔光／光暈＋陰影亮部原生：實機逐點證實原生倍數≈g²（網頁 g），但 Mac 上單獨跑 localTone 核心（一般圖、8 位元 CGImage 圖）倍數都正確 → 多乘的那次在後面某步，還沒找到。**決定：這組合維持網頁存（成品正確，只是慢）**，不再花額度追。`qaLocalOff` 實驗：原生不套局部時倍數＝1.00。
+- 進動畫頁閃一下（144ms，上緣露一條照片）：原因是交接時原生先收到「停動畫（跳終點）」、下一則才收到新位置。修：Swift update 的 `anim` 收到 dur 0 就停（animStop），`cancelAnim` 改成跟位置同一則送；CollageTool handoff 先 apply() 擺好網頁位置再 cancelAnim；JS 時間起點 t0 對齊 startPerf。（0b11837d）
+- 跨頁佈局放大 91／100ms 右緣露一條底色：疑為升層（will-change）晚 React 一兩格 → markLayoutMotion 當下直接寫 style.willChange。（0b11837d）
+- 朦朧／漏光／噪點＋遮色片走原生：exportTiledColour 新增 postMasks（光學之後、特效之前逐段 maskBlend），NativeImagePlugin `masksAfterOptics`，能力旗標 caps.opticMasks；nativeQA 新增三組比對。
+- 下一次實機：`ABAI_ONLY=collageMotionLeave,layoutPinchFilm,editOpticNative`。
