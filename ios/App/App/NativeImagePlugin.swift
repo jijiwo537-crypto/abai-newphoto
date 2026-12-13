@@ -230,6 +230,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         let tiledOnly = call.getBool("tiledOnly") ?? false
         let tiledEffects = call.getObject("tiledEffects") ?? [:]
         let glowFirst = call.getBool("glowFirst") ?? false   // 12/12：柔光／光暈在原圖上先算（見 ABAIPipeline.glowFirst）
+        let qaLocalOff = call.getBool("qaLocalOff") ?? false   // 12/13 專業測試診斷用：不套局部陰影亮部（查柔光＋陰影亮部被套兩次）
         let sharpen = call.getDouble("sharpen") ?? 0   // 銳化（見 ABAIImageCore.sharpen）
         let grain = call.getDouble("grain") ?? 0       // 顆粒（見 ABAIImageCore.grain）
         let masks = call.getArray("masks", JSObject.self) ?? []   // 遮色片：[{ cubePath, cubeSize, alphaPath }]（見 ABAIImageCore.maskBlend）
@@ -274,7 +275,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                 } else if keepGamut, let bp = basePath, let bu = ABAIImageCore.fileURL(from: bp), let base = ABAIImageCore.ciImage(bu) {
                     img = ABAIImageCore.keepGamut(edited: base, original: img)
                 } else if let c = cube { let src0 = img
-                    if let lb = localBase, let lg = localGain {
+                    if let lb = localBase, let lg = localGain, !qaLocalOff {
                         guard let l = ABAIImageCore.localTone(img, base: lb, baseW: localBaseW, baseH: localBaseH, gain: lg) else { call.reject("局部陰影亮部失敗"); return }
                         img = l
                     }

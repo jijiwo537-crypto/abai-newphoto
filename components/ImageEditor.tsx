@@ -8985,7 +8985,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         if (!cube) return null;
         cubePath = cube.cubePath;
         glowFirstUsed = glowFirst; localUsed = !!local;
-        r = await api.render({ ...common, ...cube, tiledOnly, tiledEffects: opt.tiledEffects, ...(glowFirst ? { glowFirst: true } : {}), ...(p.sharpen > 0 ? { sharpen: p.sharpen } : {}), ...(p.grain > 0 ? { grain: p.grain } : {}), ...(p.colorNoise2 > 0 ? { colorNoise2: p.colorNoise2 } : {}), ...(mk || {}), ...(local || {}) } as any);
+        r = await api.render({ ...common, ...cube, tiledOnly, tiledEffects: opt.tiledEffects, ...(glowFirst ? { glowFirst: true } : {}), ...(p.sharpen > 0 ? { sharpen: p.sharpen } : {}), ...(p.grain > 0 ? { grain: p.grain } : {}), ...(p.colorNoise2 > 0 ? { colorNoise2: p.colorNoise2 } : {}), ...(mk || {}), ...(local || {}), ...((window as any).__abaiQaLocalOff ? { qaLocalOff: true } : {}) } as any);
       }
       if (!r?.path) return null;
       qaLog(`wide ${base ? 'hybrid ' : ''}save: ${fmt} ${r.width}x${r.height}${opt.tiledEffects ? ` fx=${Object.keys(opt.tiledEffects).join('+')}` : ''}${glowFirstUsed ? ' glowFirst' : ''}${localUsed ? ' local' : ''}`);

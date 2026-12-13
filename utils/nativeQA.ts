@@ -1901,6 +1901,8 @@ async function scenarioPro(run: string) {
         ['柔光＋陰影 1（診斷）', '柔光(?!ll)', false, { shadows: 1, __abaiQaGlowSH: true }],
         /* 12/13 逐點：跟上一項（陰影 1≈沒調）同一張照片比，每一點原生／畫面各自被乘了幾倍，再跟網頁公式算的增益比 */
         ['柔光＋陰影 60（逐點）', '柔光(?!ll)', false, { shadows: 60, __abaiQaGlowSH: true, __abaiQaProbe: true }],
+        /* 原生故意不套局部：原生倍數若還是 g（不是 1）→ 多的那一次在別的地方（色彩表／匯出），不是局部那段 */
+        ['柔光＋陰影 60（原生不套局部）', '柔光(?!ll)', false, { shadows: 60, __abaiQaGlowSH: true, __abaiQaProbe: true, __abaiQaLocalOff: true }],
         /* 12/12：網頁柔光／光暈在原圖上先算、再調色；原生以前順序相反，有調色就對不上 → glowFirst */
         ['柔光＋調色', '柔光(?!ll)', false, { contrast: 40, exposure: 20, temp: 30 }], ['光暈＋調色', '光暈', false, { contrast: 40, exposure: 20, temp: 30 }], ['漏光＋顆粒', '漏光', true, { grain: 50 }], ['彩噪 II 60', { colorNoise2: 60 }, true],
         /* 12/12：遮色片（局部調整）原生：放射狀、提亮＋暖 */

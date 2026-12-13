@@ -591,7 +591,10 @@ export class NativeCollageLayer {
     (globalThis as any).__abaiLayerResend = () => { if (this.last) this.send(this.last.canvas, this.last.cells); };
     /* 12/13 實機：捏合放手時畫布換解析度（寬高變了）、新的格子還沒畫出來，這時用舊格子（舊解析度的像素座標）配新寬高重送，
        原生那一格照片變小、下一格才回來 → 看起來「彈一下、被裁切」。舊格子只能配它當時的畫布大小，等正式重畫送新格子 */
-    if (this.last && canvasCells === this.last.cells && (canvas.width !== this.last.cw || canvas.height !== this.last.ch)) return;
+    /* 12/13 晚：以前這裡直接不送 → 進動畫頁時畫布換解析度、過場中場景不重畫，原生整段卡在終點、網頁還在半路（放大錄格：上緣露出一條照片）。
+       改成：舊格子照「它當時的畫布大小」換算到現在的框（照片在框裡的比例位置不變），位置照樣每格跟上 */
+    const reuse = !!(this.last && canvasCells === this.last.cells);
+    const CW = reuse ? this.last!.cw : canvas.width, CH = reuse ? this.last!.ch : canvas.height;
     const rect = this.animRect && performance.now() < this.animUntil ? this.animRect : canvas.getBoundingClientRect();
     const nkey =`${rect.left},${rect.top},${rect.width},${rect.height}`;
     /* 12/9：捏合第一格是網頁整張重畫（不是 CSS 移動），位置也變了，一樣要補邊（逐格錄影：第一格閃黑 22 塊）。
@@ -601,7 +604,7 @@ export class NativeCollageLayer {
       if (this.stillTimer) clearTimeout(this.stillTimer);
       this.stillTimer = window.setTimeout(() => { this.stillTimer = 0; if (this.last && this.shown) { sendWhy = 'still'; this.send(this.last.canvas, this.last.cells); } }, 200);
     }
-    this.last = { canvas, cells: canvasCells, key: nkey, cw: canvas.width, ch: canvas.height };
+    this.last = { canvas, cells: canvasCells, key: nkey, cw: CW, ch: CH };
     /* 12/13：預覽畫布尺寸一變（工具列伸縮、版面改變）同一格就跟上：ResizeObserver 在排版後、畫面送出前呼叫，
        以前靠下一個 rAF 才發現 → 原生照片慢一格、跟網頁那層（遮罩、圖案）不同步 */
     if (this.roFor !== canvas && typeof ResizeObserver !== 'undefined') {
@@ -613,7 +616,7 @@ export class NativeCollageLayer {
       const st = g.__abaiSelState?.() ?? {};
       const line = `選${st.sel ?? '?'} 全${st.all ? 1 : 0} 照片[${(st.fx || []).join(' ')}] 整體${st.g || '-'} → 格[${canvasCells.map(c => sh(c.cube) + (c.gcube ? '+G' + sh(c.gcube) : '')).join(' ')}]${frameStale ? ' 沿用舊' : ''}${moving ? ' 移動' : ''}`;
       if (line !== g.__abaiFxDbgLast) { g.__abaiFxDbgLast = line; const a: string[] = (g.__abaiFxDbg ||= []); a.push(`${Math.round(performance.now())} ${line}`); if (a.length > 300) a.splice(0, a.length - 300); } }
-    const kx = rect.width / Math.max(1, canvas.width), ky = rect.height / Math.max(1, canvas.height);
+    const kx = rect.width / Math.max(1, CW), ky = rect.height / Math.max(1, CH);
     const cells: LayerCell[] = canvasCells.map(c => ({
       path: c.path, l: rect.left + c.l * kx, t: rect.top + c.t * ky, r: rect.left + c.r * kx, b: rect.top + c.b * ky,
       ix: rect.left + c.ix * kx, iy: rect.top + c.iy * ky, iw: c.iw * kx, ih: c.ih * ky, cube: c.cube, ...(c.gcube ? { gcube: c.gcube } : {}), optics: c.optics, ...(c.dim ? { dim: true } : {}),
