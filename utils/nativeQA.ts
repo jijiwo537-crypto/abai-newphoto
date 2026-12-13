@@ -2250,7 +2250,9 @@ async function scenarioPro(run: string) {
             /* 切頁只有 0.4 秒過場會變，不能用「滑桿要一直跟著變」的判定；只看閃一下、突然黑一塊 */
             if (on && film && film.n >= 4) {
               const spikes = film.spike.filter(v => v > 0).length;
-              let flash = 0; for (let i = 1; i < film.n - 1; i++) if (film.dark[i] - Math.max(film.dark[i - 1], film.dark[i + 1]) > 0.01) flash++;
+              let flash = 0; const fl: string[] = [];
+              for (let i = 1; i < film.n - 1; i++) { const d = film.dark[i] - Math.max(film.dark[i - 1], film.dark[i + 1]); if (d > 0.01) { flash++; fl.push(`${Math.round(film.t[i])}ms 暗+${(d * 100).toFixed(1)}%（前 ${(film.dark[i - 1] * 100).toFixed(1)}／這格 ${(film.dark[i] * 100).toFixed(1)}／後 ${(film.dark[i + 1] * 100).toFixed(1)}）`); } }
+              if (fl.length) lines.push(`（${label} 變暗的格：${fl.slice(0, 4).join('、')}）`);
               if (spikes || flash) { ok = false; lines.push(`✗ ${label}：閃一下 ${spikes} 格、突然黑一塊 ${flash} 格（閃的時間：${film.spike.map((v, i) => v > 0 ? `${Math.round(film.t[i])}ms×${v}` : '').filter(Boolean).slice(0, 6).join('、')}）`); }
               else lines.push(`✓ ${label}：${film.n} 格沒有閃或跳`);
               if (film.natPresents !== undefined) lines.push(`（原生 ${label}：上屏 ${film.natPresents} 格；前幾格 ${film.natFirst || '-'}；有缺的格 ${film.natOdd || '沒有'}）`);
