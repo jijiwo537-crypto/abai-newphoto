@@ -207,6 +207,9 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     final class FilmBox { var cg: CGImage? }
     /// 錄影期間原生畫好卻沒真的上屏的格數（view 被藏起來／被系統丟掉）
     static var presentDropped = 0
+    /// 12/14 逐格錄影除錯：這段錄影期間原生收到幾次更新、draw 被叫幾次、為什麼沒畫（快速捏合時原生 0 格上屏、停在放大的樣子）
+    static var dbg: [String: Int] = [:]
+    static func dbgInc(_ k: String) { timingLock.lock(); if presentLogOn { dbg[k, default: 0] += 1 }; timingLock.unlock() }
     /// 選中別張時其他照片變暗（跟網頁一樣蓋 65% 黑）
     static func dimmed(_ img: CIImage) -> CIImage {
         img.applyingFilter("CIColorMatrix", parameters: ["inputRVector": CIVector(x: 0.35, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: 0.35, z: 0, w: 0), "inputBVector": CIVector(x: 0, y: 0, z: 0.35, w: 0)])
@@ -530,7 +533,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     func draw(in view: MTKView) {
         ABAIStage.value = "原生照片層 draw：開始"
         defer { ABAIStage.value = "原生照片層 draw：結束" }
-        if inFlight >= 2 { redrawAfterFlight = true; return }   // 背景還有兩格沒送出：先不畫（drawQueued 保持），做完再補
+        Self.dbgInc("draw")
+        if inFlight >= 2 { Self.dbgInc("busy"); redrawAfterFlight = true; return }   // 背景還有兩格沒送出：先不畫（drawQueued 保持），做完再補
         drawQueued = false
         let drawStart = CACurrentMediaTime()
         let ds = drawableSize
@@ -544,7 +548,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         let canvasRect = axf.flatMap { x in self.canvasRect.map { $0.applying(x) } } ?? self.canvasRect
         /* 12/8 專業測試：拿畫面緩衝要等多久（拿不到會卡住主執行緒，App 整個畫面跟著掉格） */
         let waitStart = CACurrentMediaTime()
-        guard ds.width > 0, ds.height > 0, let drawable = currentDrawable, let buffer = commandQueue.makeCommandBuffer() else { return }
+        guard ds.width > 0, ds.height > 0, let drawable = currentDrawable, let buffer = commandQueue.makeCommandBuffer() else { Self.dbgInc("noDrawable"); return }
         let waited = (CACurrentMediaTime() - waitStart) * 1000
         Self.timingLock.lock(); if Self.drawableWait.count < 600 { Self.drawableWait.append(waited) }; Self.timingLock.unlock()
         let k = contentScaleFactor
@@ -751,6 +755,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         }
         let cubeSig = Self.presentLogOn ? "畫\(placedCells.count + directCells + cells.filter { $0.seam != nil }.count)/\(cells.count) 缺圖\(missDec) 缺色表\(missCube)" + (seamGaps > 0 ? " 縫\(seamGaps / 2)" : "") + (moving ? " 移動" : "") + "|" + cells.map { $0.cube ?? "-" }.joined(separator: ",") : ""
         inFlight += 1
+        Self.dbgInc("submit")
         ABAIStage.value = "原生照片層 draw：送到背景"
         renderQueue.async { [weak self] in
             /* 12/7 CI：原生回報「畫好了」但畫面全空（合成那一步失敗、畫面留透明）。失敗就回報原因、不算畫好（網頁就不會挖空） */
@@ -955,8 +960,9 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             if dur > 0, from.a > 0, from.d > 0 { anim = .init(from: from, begin: begin, dur: dur, x1: n("x1", 0.42), y1: n("y1", 0), x2: n("x2", 0.58), y2: n("y2", 1)) } else { animStop = true }
         }
         let qaNoCube = call.getBool("qaNoCube")
+        ABAICollageLayerView.dbgInc("update")
         DispatchQueue.main.async {
-            guard let v = self.view else { call.resolve(); return }
+            guard let v = self.view else { ABAICollageLayerView.dbgInc("updateNoView"); call.resolve(); return }
             if let web = self.bridge?.webView, v.frame != web.frame { v.frame = web.frame }
             /* 12/13：過場動畫跟「換到最後位置」同一則訊息、同一格生效（分兩則可能中間一格先跳到終點） */
             if let a = anim { v.anim = a } else if animStop { v.anim = nil }   // 12/14：停掉動畫跟新位置同一則生效
