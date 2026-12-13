@@ -38,10 +38,19 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     /// 同一份紀錄也寫進 App 的 Documents/abaiqa.log，CI 從模擬器裡直接拿檔案（不靠系統紀錄）
+    private static var trimmed = false
     private static func write(_ line: String) {
         NSLog("ABAIQA %@", line)
         let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("abaiqa.log")
         let data = Data("\(Date().timeIntervalSince1970) \(line)\n".utf8)
+        /* 12/13：紀錄檔長到 15MB，Mac 每次讀超過 60 秒 → 測試誤判「App 不見了／卡住」。每次啟動第一次寫時，超過 2MB 就只留最後 1MB */
+        if !trimmed { trimmed = true
+            if let sz = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue, sz > 2_000_000,
+               let h = try? FileHandle(forReadingFrom: url) {
+                try? h.seek(toOffset: UInt64(sz - 1_000_000)); let tail = (try? h.readToEnd()) ?? Data(); try? h.close()
+                try? tail.write(to: url, options: .atomic)
+            }
+        }
         if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(data); try? h.close() }
         else { try? data.write(to: url) }
     }
