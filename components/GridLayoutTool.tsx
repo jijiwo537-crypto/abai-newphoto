@@ -4755,7 +4755,9 @@ export const reopenGridPreviews = () => { gridPreviewsClosed = false; };
 const getPreviewImg = (src: string) => {
   /* 沒有 src：不解碼、不佔記憶體；呼叫端看到沒載好會自己略過。保險：畫面上還有拼圖畫面（另一個工具開著）就照常開 */
   if (gridPreviewsClosed) {
-    if (!document.querySelector('[data-grid-preview-viewport],[data-creative-stage]')) return new Image();
+    /* 只認「看得到」的拼圖畫面：離開後畫面節點可能還掛著（藏起來）一下，那時候不能又開原圖 */
+    const st = document.querySelector('[data-grid-preview-viewport],[data-creative-stage]') as HTMLElement | null;
+    if (!st || !st.isConnected || st.getClientRects().length === 0) return new Image();
     gridPreviewsClosed = false;
   }
   let el = previewImgCache.get(src);
