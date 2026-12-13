@@ -4697,13 +4697,13 @@ export const releaseGridPreviewCaches = (dropImages = false) => {
   if (dropImages) { for (const r of madePreviewImgs) r.deref()?.removeAttribute('src'); madePreviewImgs.clear(); }
   /* 12/13 實機：回主頁後還留 60MB —— 離開那一刻之後，還在跑的預覽工作又開了幾張原圖（卸載後才排到的那幾格）。
      1.5 秒後再掃一次：拼圖畫面都已經不在了才放（又進工具的話新開的照片不動） */
-  if (dropImages) window.setTimeout(() => {
+  if (dropImages) for (const ms of [300, 1500]) window.setTimeout(() => {
     if (document.querySelector('[data-grid-preview-viewport],[data-creative-stage]')) return;
     for (const r of madePreviewImgs) r.deref()?.removeAttribute('src');
     madePreviewImgs.clear();
     for (const im of previewImgCache.values()) im.removeAttribute('src');
     previewImgCache.clear();
-  }, 1500);
+  }, ms);
   if (dropImages) { for (const im of previewImgCache.values()) im.removeAttribute('src'); for (const im of droppedPreviewImgs) im.removeAttribute('src'); droppedPreviewImgs.clear(); }
   previewImgCache.clear();
   for (const c of cardThumbCache.values()) if (!c.isConnected) c.width = c.height = 1;
@@ -8722,6 +8722,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   useEffect(() => onFramePhotoReady(() => setFramePhotoTick(t => t + 1)), []);
   // 離開跨頁拼圖：預覽用的原圖與卡片縮圖快取當場放掉（見 releaseGridPreviewCaches）
   useEffect(() => () => releaseGridPreviewCaches(true), []);
+  /* 12/13 實機：回主頁後浮動照片的 <img>（一張 24MB）已經離開畫面卻還解開著（React 還拿著舊節點）。
+     卸載前（節點還在畫面上、找得到）先把它們的 src 拿掉，當場放掉像素 */
+  useLayoutEffect(() => () => {
+    for (const im of Array.from(document.querySelectorAll('[data-floating-id] img, [data-cell-id] img, [data-grid-preview-viewport] img')) as HTMLImageElement[]) im.removeAttribute('src');
+  }, []);
   /* 這一次匯入的照片／影片各自開了一個 blob 網址（指向原檔）。以前沒有人回收：
      每進出一次就多留一份原檔在記憶體裡，進出幾次 App 就可能被系統砍掉重開。
      離開時統一回收。存檔、寫歷史紀錄都在離開「之前」就做完了（見 handleLeave 的 await），

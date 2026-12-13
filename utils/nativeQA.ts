@@ -2910,9 +2910,11 @@ async function scenarioPro(run: string) {
         if (!document.querySelector('[data-layout-wrapper]')) {
           /* 按鈕文字前面會多圖示名稱（例如「add新增內容」），不能用 ^…$ 比對 */
           /* 剛縮放完工具列可能還收著：等它出來（最多 4 秒）；還是沒有就列出看得到的按鈕 */
-          const add = await waitFor(() => findButton(/新增內容/) ?? null, 4000, '新增內容').catch(() => null);
+          /* 分頁列可以左右捲：按鈕可能捲在畫面外，「看得到」的篩選會漏掉 → 直接用標題找 */
+          const anyBtn = (re: RegExp) => (Array.from(document.querySelectorAll('button')) as HTMLButtonElement[]).find(b => re.test(`${b.title || ''} ${b.getAttribute('aria-label') || ''} ${b.textContent || ''}`)) ?? null;
+          const add = await waitFor(() => anyBtn(/新增內容/), 4000, '新增內容').catch(() => null);
           if (add) { click(add); await sleep(900); } else lines.push(`（找不到「新增內容」；看得到：${buttons().map(b => (b.title || b.textContent || '').trim().slice(0, 8)).filter(Boolean).slice(0, 20).join('、')}）`);
-          const nl = await waitFor(() => findButton(/新增佈局/) ?? null, 4000, '新增佈局').catch(() => null);
+          const nl = await waitFor(() => anyBtn(/新增佈局/), 4000, '新增佈局').catch(() => null);
           if (nl) { click(nl); await sleep(1500); } else lines.push('（找不到「新增佈局」）');
           const tmpl = buttons().filter(b => { const r = b.getBoundingClientRect(); return r.top > innerHeight * 0.6 && r.width < innerWidth / 3; });
           if (tmpl[1]) { click(tmpl[1]); await sleep(2000); }
