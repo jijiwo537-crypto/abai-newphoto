@@ -2337,7 +2337,8 @@ async function scenarioPro(run: string) {
           let short = 0; const s = g.__abaiLayerView ? { ...g.__abaiLayerView } : null;
           for (let i = 1; i <= n; i++) { const d = from + (to - from) * i / n; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf();
             const v = g.__abaiLayerView;
-            if (s && v && v.r > v.l) short = Math.max(short, v.l - s.l, v.t - s.t, s.r - v.r, s.b - v.b); }
+            if (s && v && v.r > v.l) { const fr = cv.parentElement!.getBoundingClientRect();   // 12/14：縮放中原生只畫在拼圖外框（含鏡頭）裡，基準也跟它取交集
+              short = Math.max(short, v.l - Math.max(s.l, fr.left), v.t - Math.max(s.t, fr.top), Math.min(s.r, fr.right) - v.r, Math.min(s.b, fr.bottom) - v.b); } }
           /* 縮到 1 倍以下時拼圖本身比畫面框小，可畫範圍跟著變小是對的 → 只判斷全程 ≥1 倍的捏合 */
           if (vk() >= 1.01) { const bad = short > 1.5; if (bad) ok = false; lines.push(`${bad ? '✗' : '✓'} 捏合中照片不被裁小（${label}）：可畫範圍比畫面框最多少 ${short.toFixed(1)} 點`); }
           await raf(); const k0 = vk(), box0 = g.__abaiLayerBox; g.__abaiLayerBoxLog = [];
