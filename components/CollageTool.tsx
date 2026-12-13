@@ -7799,10 +7799,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     pinchCamRef.current=L?.active?{k:next.k}:null;
     frame.style.width=`${baseCss.w*next.k}px`;frame.style.height=`${baseCss.h*next.k}px`;
     const cs=collageSizeOf(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio);
-    const scale=fitScale(baseCss.w,cs.w,next.k);
+    /* 12/14 實機時間線（快速縮小）：每格都正式重畫的話，網頁那層先換、原生晚 1～2 格才收到新位置 → 幾乎每格都對不上。
+       改成：從「只畫看得到那一塊」開始縮小時，只重畫一次「整張拼圖」（用 1 倍的解析度，記憶體小），之後整段縮小都只動鏡頭（跟原生同一格） */
+    const fullOnce=partialDrawn;
+    const scale=fitScale(baseCss.w,cs.w,fullOnce?Math.min(next.k,1):next.k);
     previewScaleRef.current=scale;
     lastPatternPaintRef.current=null;
-    renderToCanvasRef.current(canvas,scale);
+    if(fullOnce){const was=forceFullPreviewRef.current;forceFullPreviewRef.current=true;try{renderToCanvasRef.current(canvas,scale);}finally{forceFullPreviewRef.current=was;}}
+    else renderToCanvasRef.current(canvas,scale);
     /* 12/8 專業測試：捏合每格的網頁時間（含改版面尺寸、強迫排版一次量出來） */
     }finally{const g=globalThis as any;if(g.__abaiPinchQA){void frame.offsetWidth;(g.__abaiPinchPaint||=[]).push(performance.now()-pt0);}}
   } : null;
