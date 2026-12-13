@@ -209,7 +209,15 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     static var presentDropped = 0
     /// 12/14 逐格錄影除錯：這段錄影期間原生收到幾次更新、draw 被叫幾次、為什麼沒畫（快速捏合時原生 0 格上屏、停在放大的樣子）
     static var dbg: [String: Int] = [:]
-    static let filmQueue = DispatchQueue(label: "abai.collagelayer.film", qos: .utility)
+    static let filmQueue = DispatchQueue(label: "abai.collagelayer.film", qos: .userInitiated)
+    /// 正在讀回的錄影格數（上限 3，超過就跳過那一格，免得整張畫布的複本堆起來）
+    static var filmPending = 0
+    static func filmPendingTake() -> Bool { timingLock.lock(); defer { timingLock.unlock() }; guard filmPending < 3 else { return false }; filmPending += 1; return true }
+    static func filmPendingDone(_ cg: CGImage?, _ m: (size: CGSize, viewFrame: CGRect, k: CGFloat), _ cells: Int) {
+        timingLock.lock(); filmPending = max(0, filmPending - 1)
+        if let cg = cg, presentLogOn { filmFrame = (cg, m.size, m.viewFrame, m.k, cells) }
+        timingLock.unlock()
+    }
     static func dbgInc(_ k: String) { timingLock.lock(); if presentLogOn { dbg[k, default: 0] += 1 }; timingLock.unlock() }
     /// 選中別張時其他照片變暗（跟網頁一樣蓋 65% 黑）
     static func dimmed(_ img: CIImage) -> CIImage {
@@ -765,19 +773,29 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             do { _ = try ctx.startTask(toRender: frame, to: dest) } catch { err = "合成：\(error)" }
             /* 逐格錄影開著：GPU 畫完後，直接讀「真正要上屏的那張畫布」縮成寬 300 小圖
                （12/10：改讀合成前的畫面描述會漏掉照片貼圖，錄到整片底色 → 假全黑） */
-            if let fb = filmBox, err.isEmpty, filmMeta.size.width > 0 {
+            /* 12/14 實機：讀回改到另一條佇列後，① 上屏那一刻常常還沒讀好 → 錄影沿用上一格；② 讀的時候畫布可能已被下一格重用 →
+               拖曝光 15 項全部誤判「照片連續 100～230ms 沒跟著滑桿變」（12/12 同樣的項目最長只 33～67ms）。
+               改成：同一個 GPU 指令裡把這一格整張複製到自己的貼圖（不會被重用、不用等），畫完後在錄影佇列讀那張，讀好才更新錄影格。
+               最多同時 3 張在讀，多了就跳過這一格（只在測試錄影時才有） */
+            if let fb = filmBox, err.isEmpty, filmMeta.size.width > 0, Self.filmPendingTake() {
                 let tex = drawable.texture
-                buffer.addCompletedHandler { b in
-                    guard b.status != .error, let src = CIImage(mtlTexture: tex, options: [.colorSpace: ABAIImageCore.linearP3]) else { return }
-                    let sc = 300 / filmMeta.size.width, h = filmMeta.size.height
-                    /* Metal 貼圖由上往下、CoreImage 由下往上：翻正再縮 */
-                    let up = src.transformed(by: CGAffineTransform(scaleX: sc, y: -sc).translatedBy(x: 0, y: -h))
-                    /* 12/14：不在 GPU 完成回呼裡同步讀回（會等 GPU；快速捏合時跟繪製佇列互等 → 原生永遠「忙」、照片凍住，實機 busy8 submit0）。
-                       另開一條佇列做，錄到的格子晚一點到沒關係 */
-                    Self.filmQueue.async {
-                        fb.cg = ctx.createCGImage(up, from: CGRect(x: 0, y: 0, width: 300, height: (h * sc).rounded()), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+                let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: tex.pixelFormat, width: tex.width, height: tex.height, mipmapped: false)
+                td.usage = [.shaderRead]; td.storageMode = .private
+                if let copy = tex.device.makeTexture(descriptor: td), let blit = buffer.makeBlitCommandEncoder() {
+                    blit.copy(from: tex, to: copy); blit.endEncoding()
+                    let meta = filmMeta, cellsN = filmCells
+                    buffer.addCompletedHandler { b in
+                        guard b.status != .error, let src = CIImage(mtlTexture: copy, options: [.colorSpace: ABAIImageCore.linearP3]) else { Self.filmPendingDone(nil, meta, cellsN); return }
+                        let sc = 300 / meta.size.width, h = meta.size.height
+                        /* Metal 貼圖由上往下、CoreImage 由下往上：翻正再縮 */
+                        let up = src.transformed(by: CGAffineTransform(scaleX: sc, y: -sc).translatedBy(x: 0, y: -h))
+                        Self.filmQueue.async {
+                            let cg = ctx.createCGImage(up, from: CGRect(x: 0, y: 0, width: 300, height: (h * sc).rounded()), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+                            fb.cg = cg
+                            Self.filmPendingDone(cg, meta, cellsN)
+                        }
                     }
-                }
+                } else { Self.filmPendingDone(nil, filmMeta, filmCells) }
             }
             let taskMs = (CACurrentMediaTime() - tt0) * 1000
             Self.timingLock.lock(); if Self.cpuParts.count < 600 { Self.cpuParts.append([lm, taskMs]) }; Self.timingLock.unlock()
@@ -809,7 +827,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 drawable.addPresentedHandler { d in
                     guard d.presentedTime > 0 else { Self.timingLock.lock(); Self.presentDropped += 1; Self.timingLock.unlock(); return }
                     Self.timingLock.lock(); if Self.presentLog.count < 2000 { Self.presentLog.append((d.presentedTime * 1000, sig)) }
-                    if let cg = filmBox?.cg { Self.filmFrame = (cg, filmMeta.size, filmMeta.viewFrame, filmMeta.k, filmCells) }; Self.timingLock.unlock()
+                    Self.timingLock.unlock()   // 錄影格改在讀好時更新（filmPendingDone）
                 }
             }
             buffer.present(drawable)

@@ -161,12 +161,16 @@ done
 if [ -n "${ABAI_ONLY:-}" ]; then say "（只跑指定項目：略過草稿實測）"; else
 say "草稿實測：批量編輯 3 張、調到一半直接把 App 砍掉…"
 DBASE=$(lines "$OUT/abaiqa.log")
+# 12/14 實機：手機上明明 24 秒就寫了「draftprep ready」，Mac 用「第幾行之後」找卻 3 分鐘都沒看到 → 判成準備沒完成。
+# 改用每行開頭的時間（手機與 Mac 都對網路時間）：只看草稿實測開始之後寫的行，不受讀檔失敗、行數算錯影響
+DSTART=$(( $(date +%s) - 5 ))
+dsince() { awk -v t="$DSTART" '($1+0) >= t' "$OUT/abaiqa.log"; }
 launch draftprep || true
-for _ in $(seq 1 18); do sleep 10; pull abaiqa.log "$OUT/abaiqa.log"; tail -n +"$(( DBASE + 1 ))" "$OUT/abaiqa.log" | grep -qE 'draftprep ready|FAILED draftprep' && break; done
-if tail -n +"$(( DBASE + 1 ))" "$OUT/abaiqa.log" | grep -q 'draftprep ready'; then
+for _ in $(seq 1 18); do sleep 10; pull abaiqa.log "$OUT/abaiqa.log"; dsince | grep -qE 'draftprep ready|FAILED draftprep' && break; done
+if dsince | grep -q 'draftprep ready'; then
   say "已調好、已自動存草稿；現在砍掉 App 再重開"
   launch draftcheck || true   # --terminate-existing：先把 App 砍掉（跟往上滑掉一樣），再重開
-  for _ in $(seq 1 18); do sleep 10; pull abaiqa.log "$OUT/abaiqa.log"; tail -n +"$(( DBASE + 1 ))" "$OUT/abaiqa.log" | grep -qE '"scenario":"draft"|FAILED draftcheck' && break; done
+  for _ in $(seq 1 18); do sleep 10; pull abaiqa.log "$OUT/abaiqa.log"; dsince | grep -qE '"scenario":"draft"|FAILED draftcheck' && break; done
 else
   say "❌ 草稿實測的準備步驟沒有完成"
 fi

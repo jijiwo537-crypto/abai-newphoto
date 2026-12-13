@@ -1436,7 +1436,7 @@ async function scenarioPro(run: string) {
         const cv = st.querySelector('canvas') as HTMLCanvasElement | null; if (!cv) return { ok: false, detail: '找不到畫布' };
         const w0 = cv.parentElement!.getBoundingClientRect().width;
         const x = r.left + r.width * 0.5, y = r.top + r.height * 0.5, d0 = 30;
-        const pe = (type: string, id: number, px: number, py: number) => cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: id, isPrimary: id === 21 }));
+        const pe = (type: string, id: number, px: number, py: number) => ((st.querySelector('canvas') as HTMLCanvasElement | null) ?? cv).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: id, isPrimary: id === 21 }));
         const raf = () => new Promise<number>(res => requestAnimationFrame(res));
         /* 12/7 使用者回報：放大時 App 最頂端看得到預覽（原生照片層沒裁到預覽框）。放大前後各截一次預覽框上方那一條，要一樣 */
         const topBand = { getBoundingClientRect: () => ({ left: 0, top: 0, width: window.innerWidth, height: Math.max(8, Math.floor(r.top)) }) } as unknown as Element;
@@ -2331,7 +2331,7 @@ async function scenarioPro(run: string) {
         const cv = st.querySelector('canvas') as HTMLCanvasElement | null; if (!cv) return { ok: false, detail: '找不到畫布' };
         const r = st.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
         const raf = () => new Promise<number>(res => requestAnimationFrame(res));
-        const pe = (type: string, id: number, px: number, py: number) => cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: id, isPrimary: id === 31 }));
+        const pe = (type: string, id: number, px: number, py: number) => ((st.querySelector('canvas') as HTMLCanvasElement | null) ?? cv).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: id, isPrimary: id === 31 }));
         const vk = () => +(g.__abaiViewT?.()?.k ?? 1);
         lines.push(`（原生：${g.__abaiLayerWhy ? '沒接手：' + g.__abaiLayerWhy : '接手'}）`);
         const pinch = async (label: string, from: number, to: number, n = 16) => {
@@ -2461,7 +2461,7 @@ async function scenarioPro(run: string) {
         const cv = st.querySelector('canvas') as HTMLCanvasElement | null; if (!cv) return { ok: false, detail: '找不到畫布' };
         const r = st.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
         const raf = () => new Promise<number>(res => requestAnimationFrame(res));
-        const pe = (type: string, id: number, px: number, py: number) => cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: id, isPrimary: id === 31 }));
+        const pe = (type: string, id: number, px: number, py: number) => ((st.querySelector('canvas') as HTMLCanvasElement | null) ?? cv).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: id, isPrimary: id === 31 }));
         /* ① 長按 */
         { g.__abaiFilmLog = []; const on = await filmStart(st);
           const hx = r.left + r.width * 0.3, hy = r.top + r.height * 0.3;
@@ -2542,7 +2542,9 @@ async function scenarioPro(run: string) {
           lines.push(`${so ? '✓' : '✗'} 套柔光後仍由原生畫整張`); if (!so) ok = false; }
         const cv = st.querySelector('canvas') as HTMLCanvasElement | null; if (!cv) return { ok: false, detail: '找不到畫布' };
         const r = st.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-        const pe = (type: string, id: number, px: number, py: number) => cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: id, isPrimary: id === 21 }));
+        /* 12/14 實機：放大後網頁畫布會換成另一個元素（只畫看得到的那塊），一直對一開始那個舊畫布發手勢 → 舊的已不在畫面上，
+           「用力放大」完全沒反應（3.00→3.00，12/12 還到 6 倍）。每次都找目前畫面上的畫布（真人手指本來就是點到畫面上的那個） */
+        const pe = (type: string, id: number, px: number, py: number) => ((st.querySelector('canvas') as HTMLCanvasElement | null) ?? cv).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: id, isPrimary: id === 21 }));
         const raf = () => new Promise<number>(res => requestAnimationFrame(res));
         const pinch = async (from: number, to: number, pan = 0) => {
           pe('pointerdown', 21, cx - from, cy); await raf(); pe('pointerdown', 22, cx + from, cy); await raf();
@@ -2755,7 +2757,7 @@ async function scenarioPro(run: string) {
         /* 放大 3 倍（原生層開著時捏合：順便比按著 vs 放手） */
         const cv = st.querySelector('canvas') as HTMLCanvasElement | null; if (!cv) return { ok: false, detail: '找不到畫布' };
         const r = st.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, d0 = 30;
-        const pe = (type: string, id: number, px: number) => cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: y, pointerType: 'touch', pointerId: id, isPrimary: id === 21 }));
+        const pe = (type: string, id: number, px: number) => ((st.querySelector('canvas') as HTMLCanvasElement | null) ?? cv).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: y, pointerType: 'touch', pointerId: id, isPrimary: id === 21 }));
         const raf = () => new Promise<number>(res => requestAnimationFrame(res));
         pe('pointerdown', 21, x - d0); await raf(); pe('pointerdown', 22, x + d0); await raf();
         for (let i = 1; i <= 16; i++) { const d = d0 * (1 + 2 * i / 16); pe('pointermove', 21, x - d); pe('pointermove', 22, x + d); await raf(); }
@@ -3272,7 +3274,11 @@ async function scenarioPro(run: string) {
           (globalThis as any).__abaiVideoFallback = '';
           const t0 = performance.now(); const r = await saveAndCheckMedia(true);
           lines.push(`${mode === 'product' ? '原生' : '網頁'}：${r.detail}；${((performance.now() - t0) / 1000).toFixed(1)} 秒${mode === 'product' ? `；走原生：${audit.used}${audit.used ? '' : `（原因：${(globalThis as any).__abaiVideoFallback || '沒記到'}）`}` : ''}`);
-          if (!r.ok || (mode === 'product' && !audit.used)) ok = false;
+          /* 12/14：動畫不是整數格、又重複不到兩次 → 設計上就走網頁逐格（12/7 實測網頁比原生快：原生每格要網頁畫兩張）。
+             這種照設計走網頁不算失敗（成品下面照樣逐秒比），其他原因沒走原生才算 */
+          const byDesign = /有動畫（沒有整數格循環/.test(String((globalThis as any).__abaiVideoFallback || ''));
+          if (!r.ok || (mode === 'product' && !audit.used && !byDesign)) ok = false;
+          if (mode === 'product' && !audit.used && byDesign) lines.push('（照設計走網頁逐格：動畫不是整數格循環，網頁比較快）');
           const v = document.querySelector('[data-export-screen] video') as HTMLVideoElement | null; const shots: Uint8ClampedArray[] = [];
           if (v) { v.pause(); for (const t of [0.4, 1.3, 2.6, 3.5]) { v.currentTime = Math.min(t, Math.max(0, v.duration - 0.1)); await new Promise(res => { v.onseeked = res; setTimeout(res, 3000); }); await sleep(150);
             const k = document.createElement('canvas'); k.width = k.height = 32; const kg = k.getContext('2d')!; kg.drawImage(v, 0, 0, 32, 32); shots.push(kg.getImageData(0, 0, 32, 32).data);
