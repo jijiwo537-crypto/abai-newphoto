@@ -8258,7 +8258,24 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       /* 12/13：有原生照片層時不交給合成器（Web Animations）：合成器動畫原生拿不到每一格的位置，底圖會慢一格、跟遮罩不同步、露黑。
          改走下面每格算 transform 的版本，同一格裡網頁和原生一起移動 */
       const nativeShown = !!(nativeLayerRef.current as any)?.shown;
-      if (!nativeShown && typeof frame.animate === 'function' && w0 > 0 && h0 > 0) {
+      /* 12/13 第二版：原生支援的話，原生跟網頁各自用系統動畫跑同一段（同一個開始時間、同一條曲線）。
+         iOS 的網頁合成器動畫本來就是系統動畫，兩邊在同一個時鐘上 → 每一格位置一致，不靠 JS 每格量 */
+      let syncNative = false;
+      if (nativeShown && typeof frame.animate === 'function' && w0 > 0 && h0 > 0) {
+        const sx = first.width / w0, sy = first.height / h0, ox = first.left - r0.left, oy = first.top - r0.top;
+        const startT = `translate(${ox}px,${oy}px) scale(${sx},${sy})`;
+        const startPerf = performance.now() + 50;   // 留 3 格：切面板那一格主執行緒很忙，原生也要時間收到
+        syncNative = !!nativeLayerRef.current?.animateFrom({ a: sx, d: sy, tx: r0.left + ox - sx * r0.left, ty: r0.top + oy - sy * r0.top }, startPerf, 420, [0.42, 0, 0.58, 1]);
+        if (syncNative) {
+          frame.style.willChange = 'transform';
+          frame.style.transform = startT;   // 開始前停在起點；結束時 fill 停在終點，再一起清掉
+          const wa = frame.animate([{ transform: startT }, { transform: 'translate(0px,0px) scale(1,1)' }], { duration: 420, easing: 'cubic-bezier(0.42,0,0.58,1)', fill: 'forwards' });
+          wa.startTime = startPerf;
+          waapi = wa;
+          wa.onfinish = () => { frame.style.transform = ''; frame.style.willChange = ''; wa.cancel(); observer?.disconnect(); motionFrameAnimationRef.current = null; };
+        }
+      }
+      if (!syncNative && !nativeShown && typeof frame.animate === 'function' && w0 > 0 && h0 > 0) {
         frame.style.willChange = 'transform';
         const startT = `translate(${first.left - r0.left}px,${first.top - r0.top}px) scale(${first.width / w0},${first.height / h0})`;
         waapi = frame.animate([
@@ -8284,6 +8301,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           if (Math.abs(l - L0) < .5 && Math.abs(t - T0) < .5) return;
         }
         waapi.cancel(); waapi = null; frame.style.willChange = '';
+        if (syncNative) { syncNative = false; frame.style.transform = ''; nativeLayerRef.current?.cancelAnim(); }
         step();
       };
       if (typeof ResizeObserver !== 'undefined') {
@@ -8293,7 +8311,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         if (stage) observer.observe(stage);
       }
       if (!waapi) step();
-      motionFrameAnimationRef.current = { cancel: () => { waapi?.cancel(); waapi = null; frame.style.willChange = ''; clear(); } };
+      motionFrameAnimationRef.current = { cancel: () => { waapi?.cancel(); waapi = null; frame.style.willChange = ''; if (syncNative) { syncNative = false; nativeLayerRef.current?.cancelAnim(); } clear(); } };
     }
     motionTransitionUntilRef.current = performance.now() + 420;
     setMotionTransitioning(true);
