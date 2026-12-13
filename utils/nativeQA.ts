@@ -1888,7 +1888,9 @@ async function scenarioPro(run: string) {
         /* 12/12：光學效果疊銳化／陰影亮部／顆粒也走原生 */
         ['柔光＋銳化', '柔光(?!ll)', false, { sharpen: 50 }],   /* 12/12 深夜：柔光＋銳化＋陰影亮部原生暗 8.8 → 退回網頁存，修好再加回 */
         /* 12/13 診斷：柔光＋陰影／亮部強制走原生，分暗／中／亮三段看是哪一段差（查原生暗 8.8） */
-        ['柔光＋陰影（診斷）', '柔光(?!ll)', false, { shadows: 60, __abaiQaGlowSH: true }], ['柔光＋亮部（診斷）', '柔光(?!ll)', false, { highlights: -40, __abaiQaGlowSH: true }],
+        /* 結果（12/13 實機）：陰影 +60 成品−畫面 −5.6（上半 −7.5／下半 −3.5）、亮部 −40 也 −5.6；加光像素方向正確（原圖上/下 103.6/114.0 → 加光後 109.5/130.6）；
+           局部改用 sRGB 編碼值判斷後數字完全不變。原因未明，暫時拿掉這兩項（使用者照舊走網頁存，成品正確），要再查時加回：
+           ['柔光＋陰影（診斷）', '柔光(?!ll)', false, { shadows: 60, __abaiQaGlowSH: true }], ['柔光＋亮部（診斷）', '柔光(?!ll)', false, { highlights: -40, __abaiQaGlowSH: true }], */
         /* 12/12：網頁柔光／光暈在原圖上先算、再調色；原生以前順序相反，有調色就對不上 → glowFirst */
         ['柔光＋調色', '柔光(?!ll)', false, { contrast: 40, exposure: 20, temp: 30 }], ['光暈＋調色', '光暈', false, { contrast: 40, exposure: 20, temp: 30 }], ['漏光＋顆粒', '漏光', true, { grain: 50 }], ['彩噪 II 60', { colorNoise2: 60 }, true],
         /* 12/12：遮色片（局部調整）原生：放射狀、提亮＋暖 */
@@ -1910,7 +1912,9 @@ async function scenarioPro(run: string) {
         /* 12/12：RAW＋單一效果改走原生分塊（沖洗→柔光先算→調色→效果→日期） */
         ['RAW＋漏光＋日期', '漏光', false, { __abaiQADate: "'26 12 12" }],
         /* 12/13 診斷：RAW＋陰影亮部強制原生（局部明暗改用真正的 sRGB 編碼值判斷後，看還亮不亮） */
-        ['RAW＋陰影／亮部（診斷）', { shadows: 60, highlights: -40 }, false, { __abaiQaGlowSH: true }]];   // 12/12 晚：RAW＋柔光＋調色原生暗 13 → 退回網頁存，修好再加回
+        /* 12/13 實機：RAW＋陰影／亮部強制原生 → 成品比畫面亮 11.1（暗 +8.7／中 +13.5／亮 +9.4，各段都亮）。原因未明，暫時拿掉：
+           ['RAW＋陰影／亮部（診斷）', { shadows: 60, highlights: -40 }, false, { __abaiQaGlowSH: true }] */
+      ];   // 12/12 晚：RAW＋柔光＋調色原生暗 13 → 退回網頁存，修好再加回
       const half = Math.ceil(cases.length / 2), list = raw ? rawCases : part === 1 ? cases.slice(0, half) : part === 2 ? cases.slice(half) : cases;
       for (const [label, how, texture, extra] of list) {
         const f = raw ? await real(RAW_RE, 1) : await photos(1); (window as any).__abaiQAFiles = () => f;

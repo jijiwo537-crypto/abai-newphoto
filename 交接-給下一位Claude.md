@@ -774,3 +774,11 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 跨頁拼圖記憶體：getImageDimensions 讀完尺寸當場拿掉 src（186MB）；卸載前拿掉浮動照片 <img> src；工具關掉後 getPreviewImg 不再開原圖（gridPreviewsClosed／reopenGridPreviews）。
 - 新測試：creativePinchFilm（創意拼圖捏合逐格＋放手照片範圍與來源 sendWhy）、layoutPinchFilm（跨頁整頁＋佈局捏合；用按鈕 title 找「新增內容／新增佈局／N張: 版型」）。collageMotionLeave 加了進動畫頁與變暗格明細。
 - 還剩：進出動畫頁、跨頁捏合偶爾 1 格輕微變暗（約 1%）；柔光／光暈＋陰影亮部原生暗 8.8 的根因（目前照網頁存，結果正確）。
+
+## 12/13 晚：柔光＋陰影亮部、RAW＋陰影亮部原生（未解）
+- 仍走網頁存（ImageEditor.tsx `if (localSH && hasGlow(p) && !__abaiQaGlowSH) return null;`、RAW 的 `if (localSH && !__abaiQaGlowSH) return null;`），成品正確。
+- 實機診斷：柔光＋陰影 +60 原生暗 5.6（上半 −7.5／下半 −3.5），柔光＋亮部 −40 也暗 5.6；加光像素方向正確；原生已確實收到 glowFirst＋local（abaiqa.log「glowFirst local」）。
+- RAW＋陰影／亮部原生各段都亮（+8.7／+13.5／+9.4），不是單純增益差。
+- ABAIImageCore.localTone 已改成用真正 sRGB 編碼值判斷、乘回線性值：sRGB 測試照數字完全不變（不是原因），保留（P3 照片更貼近網頁）。
+- 已排除：色彩空間、處理順序、底圖上下顛倒、參數沒傳。診斷項目註解在 nativeQA opticNative 的 cases／rawCases，要查時取消註解。
+- 閃一下：再進動畫頁 162ms 前掉一格（41ms 間隔）；跨頁整頁放大 100ms 中間照片跳一格；佈局縮小黑底逐格變大，可能是正常。逐格存在手機 Documents/qa-film（App id com.abai.photo）。
