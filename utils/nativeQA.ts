@@ -2364,7 +2364,11 @@ async function scenarioPro(run: string) {
         await pinch('縮到 1 倍以下', 150, 10); await pinch('放大一點', 50, 62); await pinch('縮回', 120, 20);
         /* 12/14 使用者回報「放大縮小很快的時候很奇怪」：快速捏合（4 格就到），每一格都存下來拉回 Mac 逐格看 */
         g.__abaiFilmAll = true;
-        try { await pinch('快速放大', 30, 130, 4); await pinch('快速縮小', 130, 20, 4); await pinch('快速放大2', 20, 110, 3); await pinch('快速縮回', 110, 15, 3); }
+        try { await pinch('快速放大', 30, 130, 4); await pinch('快速縮小', 130, 20, 4); await pinch('快速放大2', 20, 110, 3); await pinch('快速縮回', 110, 15, 3);
+          /* 12/14：同樣四個快速捏合，打開「捏合同步」（網頁鏡頭延後一格、跟原生同一格出現）再錄一次。只記錄不判定，比兩組閃的格數決定預設 */
+          const okBefore = ok; let sync = false; try { localStorage.setItem('abaiPinchSync', '1'); sync = true; } catch { /* 無痕 */ }
+          if (sync) try { await pinch('同步 快速放大', 30, 130, 4); await pinch('同步 快速縮小', 130, 20, 4); await pinch('同步 快速放大2', 20, 110, 3); await pinch('同步 快速縮回', 110, 15, 3); }
+          finally { try { localStorage.removeItem('abaiPinchSync'); } catch { /* 無痕 */ } ok = okBefore; } }
         finally { g.__abaiFilmAll = false; }
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
       return { ok, detail: lines.join('；') };
