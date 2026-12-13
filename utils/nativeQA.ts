@@ -2335,7 +2335,8 @@ async function scenarioPro(run: string) {
           for (let i = 1; i <= 16; i++) { const d = from + (to - from) * i / 16; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf();
             const v = g.__abaiLayerView;
             if (s && v && v.r > v.l) short = Math.max(short, v.l - s.l, v.t - s.t, s.r - v.r, s.b - v.b); }
-          { const bad = short > 1.5; if (bad) ok = false; lines.push(`${bad ? '✗' : '✓'} 捏合中照片不被裁小（${label}）：可畫範圍比畫面框最多少 ${short.toFixed(1)} 點`); }
+          /* 縮到 1 倍以下時拼圖本身比畫面框小，可畫範圍跟著變小是對的 → 只判斷全程 ≥1 倍的捏合 */
+          if (vk() >= 1.01) { const bad = short > 1.5; if (bad) ok = false; lines.push(`${bad ? '✗' : '✓'} 捏合中照片不被裁小（${label}）：可畫範圍比畫面框最多少 ${short.toFixed(1)} 點`); }
           await raf(); const k0 = vk(), box0 = g.__abaiLayerBox; g.__abaiLayerBoxLog = [];
           pe('pointerup', 32, cx + to, cy); await raf(); pe('pointerup', 31, cx - to, cy);
           let lo = k0, hi = k0; const t0 = performance.now();
