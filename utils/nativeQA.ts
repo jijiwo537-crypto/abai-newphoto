@@ -3473,7 +3473,8 @@ async function scenarioPro(run: string) {
     { const rc = (window as any).__abaiResClip; (window as any).__abaiResClip = null;
       if (rc) r = { ...r, detail: `${r.detail}；（原尺寸重建：殘差截斷 ${rc.clip}/${rc.n}（${(rc.clip / Math.max(1, rc.n) * 1e6).toFixed(1)} ppm）、超過 8 階 ${rc.big}、最多差 ${rc.max} 階）` }; }
     /* 12/11：拼圖類測試自己沒回主頁（拼圖畫面還開著，照片當然還在）→ 記憶體檢查前統一回主頁 */
-    if (document.querySelector('[data-creative-stage]')) { try { await backHome(); await sleep(1500); } catch { /* 回不去照樣檢查 */ } }
+    /* 12/13：跨頁拼圖畫面也算（以前只認創意拼圖，跨頁測試沒回主頁就量 → 誤報「回主頁後還佔 72MB」） */
+    if (document.querySelector('[data-creative-stage],[data-grid-preview-viewport]')) { try { await backHome(); await sleep(1500); } catch { /* 回不去照樣檢查 */ } }
     try {
       const w = await ww?.whiteWatch({ on: false });
       if (w && w.white > 0) r = { ...r, ok: false, detail: `${r.detail}；✗ 畫面頂部變白 ${w.white}/${w.samples} 次（第一次在 ${(w.firstAt / 1000).toFixed(1)} 秒，其中網頁透明時 ${w.transparentWhite} 次）` };
