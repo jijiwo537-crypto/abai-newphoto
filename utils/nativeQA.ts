@@ -1887,6 +1887,8 @@ async function scenarioPro(run: string) {
         ['掃描切片', '^掃描切片$', true], ['螢幕', '^螢幕$', false], ['亮角', '^亮角$', false], ['珍珠光澤', '^珍珠光澤$', false],
         /* 12/12：光學效果疊銳化／陰影亮部／顆粒也走原生 */
         ['柔光＋銳化', '柔光(?!ll)', false, { sharpen: 50 }],   /* 12/12 深夜：柔光＋銳化＋陰影亮部原生暗 8.8 → 退回網頁存，修好再加回 */
+        /* 12/13 診斷：柔光＋陰影／亮部強制走原生，分暗／中／亮三段看是哪一段差（查原生暗 8.8） */
+        ['柔光＋陰影（診斷）', '柔光(?!ll)', false, { shadows: 60, __abaiQaGlowSH: true }], ['柔光＋亮部（診斷）', '柔光(?!ll)', false, { highlights: -40, __abaiQaGlowSH: true }],
         /* 12/12：網頁柔光／光暈在原圖上先算、再調色；原生以前順序相反，有調色就對不上 → glowFirst */
         ['柔光＋調色', '柔光(?!ll)', false, { contrast: 40, exposure: 20, temp: 30 }], ['光暈＋調色', '光暈', false, { contrast: 40, exposure: 20, temp: 30 }], ['漏光＋顆粒', '漏光', true, { grain: 50 }], ['彩噪 II 60', { colorNoise2: 60 }, true],
         /* 12/12：遮色片（局部調整）原生：放射狀、提亮＋暖 */
@@ -1932,6 +1934,8 @@ async function scenarioPro(run: string) {
         const shx = { ...(typeof how !== 'string' ? how : {}), ...(extra || {}) };
         if ('shadows' in shx || 'highlights' in shx) {
           const lumOf = (c: HTMLCanvasElement | null) => { if (!c || !c.width) return NaN; const o = document.createElement('canvas'); o.width = 320; o.height = Math.round(320 * c.height / c.width); const x = o.getContext('2d', { willReadFrequently: true })!; x.drawImage(c, 0, 0, o.width, o.height); const v = luma(x.getImageData(0, 0, o.width, o.height).data); o.width = o.height = 0; return v; };
+          { const band = (lo: number, hi: number) => { let sa = 0, sb = 0, n = 0; for (let i = 0; i < pv.d.length && i < a.r!.d.length; i += 4) { const y = .2126 * pv.d[i] + .7152 * pv.d[i + 1] + .0722 * pv.d[i + 2]; if (y < lo || y >= hi) continue; sb += y; sa += .2126 * a.r!.d[i] + .7152 * a.r!.d[i + 1] + .0722 * a.r!.d[i + 2]; n++; } return n ? `${(sa / n - sb / n) >= 0 ? '+' : ''}${(sa / n - sb / n).toFixed(1)}（${Math.round(n * 400 / pv.d.length)}%）` : '無'; };
+            parts[parts.length - 1] += `；分段（成品−畫面）暗 ${band(0, 70)}／中 ${band(70, 170)}／亮 ${band(170, 256)}`; }
           parts[parts.length - 1] += `；亮度 CPU 重算 ${lumOf((window as any).__abaiQaCpuPreview?.()).toFixed(1)}／預覽畫布 ${lumOf((window as any).__abaiQaPreview?.()).toFixed(1)}／螢幕 ${luma(pv.d).toFixed(1)}／成品 ${luma(a.r.d).toFixed(1)}`;
         }
         if (extra && '__abaiQADate' in extra) {   // 右下角（字的位置）：成品要明顯比畫面亮（字是光加上去的）
