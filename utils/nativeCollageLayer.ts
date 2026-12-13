@@ -531,7 +531,7 @@ export class NativeCollageLayer {
     if (sink.solo) diag.solo++;
   }
 
-  private last: { canvas: HTMLCanvasElement; cells: CanvasCell[]; key: string; cw: number; ch: number } | null = null;
+  private last: { canvas: HTMLCanvasElement; cells: CanvasCell[]; key: string; cw: number; ch: number; win?: string } | null = null;
   /** 已經送給原生的色表（原生收起來重開時清空） */
   private sentCubes = new Set<string>();
   private raf = 0;
@@ -594,6 +594,11 @@ export class NativeCollageLayer {
     /* 12/13 晚：以前這裡直接不送 → 進動畫頁時畫布換解析度、過場中場景不重畫，原生整段卡在終點、網頁還在半路（放大錄格：上緣露出一條照片）。
        改成：舊格子照「它當時的畫布大小」換算到現在的框（照片在框裡的比例位置不變），位置照樣每格跟上 */
     const reuse = !!(this.last && canvasCells === this.last.cells);
+    /* 12/14 實機逐格（快速縮小 208～236ms：網頁已回 1 倍、照片還是放大的樣子）：放大後網頁畫布只畫看得到的那一塊
+       （position:absolute＋百分比位置）。縮小時畫布換了「畫哪一塊」，舊格子是舊那一塊的座標，照比例套到新框上就整個錯位放大。
+       只有畫的範圍沒變（只是 CSS 變形，例如進動畫頁過場）才能沿用舊格子；範圍變了就等正式重畫送新格子 */
+    const cs = canvas.style, win = cs.position === 'absolute' ? `${cs.left},${cs.top},${cs.width},${cs.height}` : 'full';
+    if (reuse && this.last!.win !== undefined && win !== this.last!.win) return;
     const CW = reuse ? this.last!.cw : canvas.width, CH = reuse ? this.last!.ch : canvas.height;
     const rect = this.animRect && performance.now() < this.animUntil ? this.animRect : canvas.getBoundingClientRect();
     const nkey =`${rect.left},${rect.top},${rect.width},${rect.height}`;
@@ -604,7 +609,7 @@ export class NativeCollageLayer {
       if (this.stillTimer) clearTimeout(this.stillTimer);
       this.stillTimer = window.setTimeout(() => { this.stillTimer = 0; if (this.last && this.shown) { sendWhy = 'still'; this.send(this.last.canvas, this.last.cells); } }, 200);
     }
-    this.last = { canvas, cells: canvasCells, key: nkey, cw: CW, ch: CH };
+    this.last = { canvas, cells: canvasCells, key: nkey, cw: CW, ch: CH, win: reuse ? this.last!.win : win };
     /* 12/13：預覽畫布尺寸一變（工具列伸縮、版面改變）同一格就跟上：ResizeObserver 在排版後、畫面送出前呼叫，
        以前靠下一個 rAF 才發現 → 原生照片慢一格、跟網頁那層（遮罩、圖案）不同步 */
     if (this.roFor !== canvas && typeof ResizeObserver !== 'undefined') {
