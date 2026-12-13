@@ -2330,7 +2330,7 @@ async function scenarioPro(run: string) {
         lines.push(`（原生：${g.__abaiLayerWhy ? '沒接手：' + g.__abaiLayerWhy : '接手'}）`);
         const pinch = async (label: string, from: number, to: number, n = 16) => {
           const on = await filmStart(st); g.__abaiSendN = 0; g.__abaiSendLog = []; const tl: string[] = [], tz = performance.now();
-          const tick = () => { if (!g.__abaiSendLog) return; tl.push(`${Math.round(performance.now() - tz)}:${Math.round(cv.getBoundingClientRect().width)}`); requestAnimationFrame(tick); }; requestAnimationFrame(tick);
+          const tick = () => { if (!g.__abaiSendLog) return; tl.push(`${Math.round(performance.now() - tz)}:${Math.round(cv.getBoundingClientRect().width)}${(cv.parentElement?.style.transform || '').replace(/^scale\(([\d.]+)\)$/, (_m, x) => '×' + (+x).toFixed(2))}k${vk().toFixed(2)}`); requestAnimationFrame(tick); }; requestAnimationFrame(tick);
           pe('pointerdown', 31, cx - from, cy); await raf(); pe('pointerdown', 32, cx + from, cy); await raf();
           /* 12/14：捏合中原生可畫範圍要蓋滿拼圖畫面框（以前裁在網頁畫布那塊 → 縮小中四周一圈黑，錄影判定沒抓到） */
           /* 基準：手勢前原生的可畫範圍（外層容器本來就會裁，不能拿整個畫面框比） */
