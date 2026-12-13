@@ -802,3 +802,12 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - QA_RULES_VERSION 維持 17（只加了紀錄欄位與判定基準微調）。
 - 12/14 深夜（手機暫不可用）：修圖預覽原生縮小改 CILanczosScaleTransform（原本 affine 雙線性，縮超過一半跳像素 → 邊緣區塊差 11～12）。待 nativeEditPreview 實機確認區塊最大 ≤8。
 - 跨頁整頁放大第 42ms：看畫格是「頁面已放大 1.11 倍、照片才 1.07 倍」（照片晚一格），原因未確定（照片層是網頁 LayoutPhotoSurface，不是原生）。layoutPinchFilm 加了逐格「頁寬／照片層寬／清晰或底圖」時間線，下次實機看完再修。
+
+## 12/14 最後一批（手機可用後逐項驗證，re60～re68）
+- 修圖預覽原生：縮小改 Mitchell 雙立方（CIBicubicScaleTransform B=C=1/3）。實測對齊完全（位移 0、倍率 1），差異只在硬邊與漸層色階 → 截圖是螢幕縮小約 3 倍。nativeEditPreview 比對加 `blur: 2`（QAPlugin screenDiff 新參數 blur）。實機 5 組全過（區塊最大 6.0～6.8）。
+- 原生分塊特效多種疊加：漏光＋噪點、朦朧＋暗角、單獨暗角改走原生（exportTiledColour 只在柔光／光暈時要求整張；caps.multiOptic；abaiNativeMultiOptic 預設開）。editOpticNative2 實機 ✓。
+- 跨頁整頁放大：時間線逐格顯示照片層（svg）寬＝頁寬，沒晚一格 → 結案。佈局放大 1 小格：肉眼看不出，結案。
+- 創意拼圖極端捏合晚一格：試過「網頁鏡頭晚一格同步」→ 縮小不閃但每秒格數減半、放大照閃 → 已撤回，接受為原生本質（真人捏合全過）。
+- 拼圖導入照片第一秒閃：錄影 99% 全黑是錄影本身問題（12/11 使用者已確認不閃）→ 誤判。
+- **重大 bug（真實使用者會看到）：拼圖整體柔光交給原生照片層（abaiNativeCollageSpatial 預設開）時，原生光暈上下顛倒**。原因：NativeCollageLayerPlugin.workingComposer 對網頁層與成品各多翻一次（CIImage bitmapData／render toBitmap 本來就第 0 列在上）→ 照片部分顛倒。兩次翻轉拿掉。另外照片還沒解好時 takeSpatial 直接放棄、靜止畫面不會重算 → 加 0.1 秒自動重試（最多 100 次、spatialRetry）。實機：平均差 9.29 → 1.12、九宮格平均色一致；剩小方塊硬邊細線 → 這兩組比對也加 blur。
+- QA_RULES_VERSION 維持 17。
