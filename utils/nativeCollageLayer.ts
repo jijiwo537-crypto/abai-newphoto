@@ -670,7 +670,7 @@ export class NativeCollageLayer {
     }
     /* 12/14 實機逐格（快速縮小 135ms）：網頁那層已縮回去、原生照片慢一格還是放大的，照片溢出到拼圖外框外、蓋住黑邊。
        捏合／滾輪縮放中再跟「拼圖外框現在的位置（含鏡頭縮放）」取交集：慢一格也不會畫到拼圖外面。只在畫面縮放中套用（動畫過場不受影響） */
-    if (hasStage && !this.lastSolo && (globalThis as any).__abaiViewMoving?.()) {
+    if (hasStage && !this.lastSolo && performance.now() >= this.animUntil && !this.pendingAnim) {   // 放手那一格原生也可能還慢一格 → 不只捏合中，動畫過場以外都裁
       const fr = canvas.parentElement?.getBoundingClientRect();
       if (fr && fr.width > 0 && fr.height > 0) { vl = Math.max(vl, fr.left); vt = Math.max(vt, fr.top); vr = Math.min(vr, fr.right); vb = Math.min(vb, fr.bottom); }
     }
