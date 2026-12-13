@@ -1391,10 +1391,12 @@ async function scenarioPro(run: string) {
     lines.push(`${bad.length ? '✗' : '✓'} 逐格（${label}）：${f.n} 格／${Math.round(f.t[f.n - 1])}ms、畫面有變 ${moving} 格${kind === 'slider' ? `、最長沒變 ${Math.round(stall)}ms` : ''}、全黑比例 ${(d0 * 100).toFixed(1)}%～${(dmax * 100).toFixed(1)}%${bad.length ? '：' + bad.join('；') : ''}`);
     return !bad.length;
   };
-  const heldDiff = async (label: string, name: string, lines: string[]) => {
+  /* soft：比之前兩張都先做 1 像素柔化（12/14 修圖預覽網頁 vs 原生：兩邊縮放演算法不同，只有硬邊色塊邊緣那 1 像素混色不同，
+     放大 6 倍看兩張一樣；位置、縮放、銳利度都對齊，平均差 ~1。柔化消掉邊緣取樣差，顏色錯、位置錯照樣抓得到） */
+  const heldDiff = async (label: string, name: string, lines: string[], soft = false) => {
     if (!heldApi?.screenDiff) return true;
     try {
-      const d = await heldApi.screenDiff({ a: `${name}-held`, b: `${name}-settled`, name });
+      const d = await (heldApi.screenDiff as any)({ a: `${name}-held`, b: `${name}-settled`, name, ...(soft ? { blur: 1 } : {}) });
       const ok = d.blockMax <= 8 && d.mean <= 1.5;
       lines.push(`${ok ? '✓' : '✗'} 按著 vs 放手（${label}）：平均差 ${d.mean.toFixed(2)}、區塊最大 ${d.blockMax.toFixed(1)}、p99 ${d.p99.toFixed(1)}`
         + (!ok && d.gridA ? `；九宮格平均色 前［${d.gridA}］後［${d.gridB}］` : ''));
@@ -2634,7 +2636,7 @@ async function scenarioPro(run: string) {
           if (w >= 100) { ok = false; lines.push(`✗ ${label}：等了 10 秒原生沒接手（${JSON.stringify(st)}）`); return; }
           await sleep(400);
           if (!await heldGrab(`${key}-settled`, el, true)) { lines.push(`（${label}：截不到圖）`); return; }
-          if (!await heldDiff(`${label}：網頁 vs 原生`, key, lines)) ok = false;
+          if (!await heldDiff(`${label}：網頁 vs 原生`, key, lines, true)) ok = false;
           lines.push(`（烤色表 ${st?.bakeMs}ms）`);
           note(`修圖原生預覽 ${lines.slice(-2).join('；')}`);
         };
@@ -2964,8 +2966,8 @@ async function scenarioPro(run: string) {
         fire('touchstart', [[cx - from, cy]], [[cx - from, cy]]); fire('touchstart', [[cx - from, cy], [cx + from, cy]], [[cx + from, cy]]); await raf();
         /* 12/14：整頁放大第一格「照片比頁面晚一格放大」→ 每格記頁面寬、照片層寬、照片層是哪一張（清晰／底圖），失敗時印出來 */
         const tl2: string[] = [], tz2 = performance.now(); let tlOn = true;
-        const tick2 = () => { if (!tlOn) return; const p = (document.querySelector("[data-page-id]") as HTMLElement | null)?.getBoundingClientRect(), ph = (document.querySelector('[data-layout-photo-surface]') ?? Array.from(document.querySelectorAll<HTMLElement>('[data-grid-preview-viewport] img, [data-grid-preview-viewport] canvas')).sort((a, b) => b.getBoundingClientRect().width * b.getBoundingClientRect().height - a.getBoundingClientRect().width * a.getBoundingClientRect().height)[0]) as HTMLElement | null, q = ph?.getBoundingClientRect();
-          tl2.push(`${Math.round(performance.now() - tz2)}:頁${p ? p.width.toFixed(1) : '-'}/照${q ? q.width.toFixed(1) : '-'}${ph ? (ph.tagName === 'CANVAS' && (ph as HTMLCanvasElement).width > 1 ? '清' : '底') : ''}`); requestAnimationFrame(tick2); }; requestAnimationFrame(tick2);
+        const tick2 = () => { if (!tlOn) return; const p = (document.querySelector("[data-page-id]") as HTMLElement | null)?.getBoundingClientRect(), ph = (document.querySelector('[data-layout-photo-surface]') ?? Array.from(document.querySelectorAll<HTMLElement>('[data-grid-preview-viewport] img, [data-grid-preview-viewport] canvas, [data-grid-preview-viewport] svg, [data-grid-preview-viewport] [data-cell-id]')).sort((a, b) => b.getBoundingClientRect().width * b.getBoundingClientRect().height - a.getBoundingClientRect().width * a.getBoundingClientRect().height)[0]) as HTMLElement | null, q = ph?.getBoundingClientRect();
+          tl2.push(`${Math.round(performance.now() - tz2)}:頁${p ? p.width.toFixed(1) : '-'}/照${q ? q.width.toFixed(1) : '-'}${ph ? (ph.tagName === 'CANVAS' && (ph as HTMLCanvasElement).width > 1 ? '清' : ph.tagName === 'CANVAS' ? '底' : ph.tagName.toLowerCase()) : ''}`); requestAnimationFrame(tick2); }; requestAnimationFrame(tick2);
         for (let i = 1; i <= 20; i++) { const d = from + (to - from) * i / 20, pts: [number, number][] = [[cx - d, cy], [cx + d, cy]]; fire('touchmove', pts, pts); await raf(); }
         tlOn = false; lines.push(`（時間線 ${label}：${tl2.slice(0, 10).join(' ')}）`);
         await raf(); const r0 = el()?.getBoundingClientRect();

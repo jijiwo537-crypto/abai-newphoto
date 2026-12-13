@@ -497,8 +497,21 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         guard let A = Self.grabs[a], let B = Self.grabs[b] else { call.reject("找不到截圖"); return }
         if call.getBool("keepA") != true { Self.grabs[a] = nil }; Self.grabs[b] = nil   // keepA：同一張基準要跟好幾張比（12/8 繼續編輯連拍）
         guard A.w == B.w, A.h == B.h else { call.reject("尺寸不同"); return }
+        let blurR = call.getInt("blur") ?? 0
         DispatchQueue.global(qos: .userInitiated).async {
             let w = A.w, h = A.h
+            /* 12/14：blur＝比之前兩張都做 3×3 平均（消掉兩種縮放演算法在硬邊上那 1 像素的混色差；顏色、位置錯照樣抓得到） */
+            func soften(_ g: (w: Int, h: Int, px: [UInt8])) -> (w: Int, h: Int, px: [UInt8]) {
+                guard blurR > 0 else { return g }
+                var o = g.px
+                for y in 0..<h { for x in 0..<w { for c in 0..<3 {
+                    var s = 0, n = 0
+                    for dy in -1...1 { for dx in -1...1 { let X = x + dx, Y = y + dy; if X >= 0, Y >= 0, X < w, Y < h { s += Int(g.px[(Y * w + X) * 4 + c]); n += 1 } } }
+                    o[(y * w + x) * 4 + c] = UInt8(s / n)
+                } } }
+                return (g.w, g.h, o)
+            }
+            let A = soften(A), B = soften(B)
             var total = 0.0, maxPx = 0
             let bw = (w + 7) / 8, bh = (h + 7) / 8
             var blocks = [Double](repeating: 0, count: bw * bh), counts = [Int](repeating: 0, count: bw * bh)
