@@ -22,7 +22,7 @@ interface LayerApi {
   show(): Promise<void>;
   available(): Promise<{ available: boolean; anim?: boolean }>;
   /** 12/13：跟網頁同一個系統時鐘做位移縮放動畫（m＝從「最後位置」到「起點」的變換，WebView 的 CSS 點；start＝開始時間，Unix 毫秒） */
-  animate(o: { a: number; d: number; tx: number; ty: number; start: number; dur: number; x1: number; y1: number; x2: number; y2: number }): Promise<void>;
+  animate(o: { a: number; d: number; tx: number; ty: number; start: number; delay?: number; dur: number; x1: number; y1: number; x2: number; y2: number }): Promise<void>;
   update(o: { cells: LayerCell[]; generation: number; backs?: Back[]; solid?: { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number }; cubes?: { key: string; size: number; data: string }[];
     spatial?: SpatialMsg; spatialOff?: boolean; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; canvas?: { l: number; t: number; r: number; b: number } }): Promise<{ missing?: string[] } | void>;
   hide(): Promise<void>;
@@ -689,7 +689,8 @@ export class NativeCollageLayer {
     } else {
       /* 專業測試：暫時不套色表，量色表在原生 GPU 上的成本 */
       const qa = (globalThis as any).__abaiQANoCube;
-      void api.update({ cells, generation, cubes: newCubes, spatial, spatialOff, view, moving: moving && !this.lastSolo, canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}), ...(qa !== undefined ? { qaNoCube: !!qa } : {}) }).then(r => this.gotMissing(r)).catch(() => {});
+      const anim = this.pendingAnim; this.pendingAnim = null;
+      void api.update({ ...(anim ? { anim } : {}), cells, generation, cubes: newCubes, spatial, spatialOff, view, moving: moving && !this.lastSolo, canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}), ...(qa !== undefined ? { qaNoCube: !!qa } : {}) }).then(r => this.gotMissing(r)).catch(() => {});
     }
   }
 
@@ -785,6 +786,7 @@ export class NativeCollageLayer {
   /** 12/13 使用者回報「進出動畫頁時遮罩跟底圖時機不同」：原生跟網頁位置以前靠每格量了再送，慢一格。
       改成兩邊各自用系統的動畫（同一個時鐘、同一條曲線、同一個開始時間）—— iOS 的網頁動畫本來就交給系統合成器跑 */
   private canAnim = false;
+  private pendingAnim: { a: number; d: number; tx: number; ty: number; start: number; delay: number; dur: number; x1: number; y1: number; x2: number; y2: number } | null = null;
   private animUntil = 0;
   private animRect: DOMRect | null = null;
   private animTimer = 0;
@@ -794,8 +796,11 @@ export class NativeCollageLayer {
     const now = performance.now();
     this.animRect = this.last.canvas.getBoundingClientRect();
     this.animUntil = startPerf + dur + 40;
-    this.send(this.last.canvas, this.last.cells, true);   // 原生先換到最後位置（同一批訊息裡緊接著套起點變換，畫面上不會先跳到終點）
-    void this.api.animate({ ...m, start: performance.timeOrigin + startPerf, dur, x1: curve[0], y1: curve[1], x2: curve[2], y2: curve[3] }).catch(() => {});
+    /* 原生換到最後位置＋套起點變換放在「同一則訊息」：分兩則的話可能落在不同格，中間那一格照片先跳到終點（實機：進動畫頁第 89ms 閃一下）。
+       delay＝從現在起幾毫秒後開始（不用牆上時鐘換算：網頁的 timeOrigin 跟系統時間會漂移） */
+    this.pendingAnim = { ...m, start: performance.timeOrigin + startPerf, delay: startPerf - performance.now(), dur, x1: curve[0], y1: curve[1], x2: curve[2], y2: curve[3] };
+    sendWhy = 'anim'; this.send(this.last.canvas, this.last.cells, true);
+    if (this.pendingAnim) { void this.api.animate(this.pendingAnim).catch(() => {}); this.pendingAnim = null; }   // 這次沒送出（例如畫布大小不符）：單獨送
     if (this.animTimer) clearTimeout(this.animTimer);
     this.animTimer = window.setTimeout(() => { this.animTimer = 0; this.animUntil = 0; this.animRect = null; this.track(); }, Math.max(0, startPerf + dur + 40 - now));
     { const fl = (globalThis as any).__abaiFilmLog; if (fl) fl.push({ t: now, sig: '', ev: 'anim' }); }

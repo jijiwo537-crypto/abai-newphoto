@@ -2908,8 +2908,9 @@ async function scenarioPro(run: string) {
         await pinch('整頁放大', pg, 40, 110); await pinch('整頁縮小', pg, 110, 40);
         /* 佈局：沒有就先新增一個（新增內容 → 新增佈局 → 第二個版型），點一下選中，再捏合縮放佈局 */
         if (!document.querySelector('[data-layout-wrapper]')) {
-          const add = findButton(/^新增內容$/); if (add) { click(add); await sleep(900); }
-          const nl = findButton(/新增佈局/); if (nl) { click(nl); await sleep(1500); }
+          /* 按鈕文字前面會多圖示名稱（例如「add新增內容」），不能用 ^…$ 比對 */
+          const add = findButton(/新增內容/); if (add) { click(add); await sleep(900); } else lines.push('（找不到「新增內容」）');
+          const nl = findButton(/新增佈局/); if (nl) { click(nl); await sleep(1500); } else lines.push('（找不到「新增佈局」）');
           const tmpl = buttons().filter(b => { const r = b.getBoundingClientRect(); return r.top > innerHeight * 0.6 && r.width < innerWidth / 3; });
           if (tmpl[1]) { click(tmpl[1]); await sleep(2000); }
         }

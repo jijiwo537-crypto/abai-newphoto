@@ -4692,6 +4692,15 @@ export const releaseGridPreviewCaches = (dropImages = false) => {
   /* 12/8 實機：回主頁後還留一張卡片用的原圖（36MB）—— 被快取清掉之後、預備縮圖的工作手上還拿著的那張。
      自己開過的每一張都記著（弱參照），離開時一律放掉 */
   if (dropImages) { for (const r of madePreviewImgs) r.deref()?.removeAttribute('src'); madePreviewImgs.clear(); }
+  /* 12/13 實機：回主頁後還留 60MB —— 離開那一刻之後，還在跑的預覽工作又開了幾張原圖（卸載後才排到的那幾格）。
+     1.5 秒後再掃一次：拼圖畫面都已經不在了才放（又進工具的話新開的照片不動） */
+  if (dropImages) window.setTimeout(() => {
+    if (document.querySelector('[data-grid-preview-viewport],[data-creative-stage]')) return;
+    for (const r of madePreviewImgs) r.deref()?.removeAttribute('src');
+    madePreviewImgs.clear();
+    for (const im of previewImgCache.values()) im.removeAttribute('src');
+    previewImgCache.clear();
+  }, 1500);
   if (dropImages) { for (const im of previewImgCache.values()) im.removeAttribute('src'); for (const im of droppedPreviewImgs) im.removeAttribute('src'); droppedPreviewImgs.clear(); }
   previewImgCache.clear();
   for (const c of cardThumbCache.values()) if (!c.isConnected) c.width = c.height = 1;

@@ -858,7 +858,8 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         func n(_ k: String, _ def: Double) -> Double { call.getDouble(k) ?? def }
         let from = CGAffineTransform(a: n("a", 1), b: 0, c: 0, d: n("d", 1), tx: n("tx", 0), ty: n("ty", 0))
         let dur = n("dur", 0) / 1000
-        let begin = CACurrentMediaTime() + (n("start", 0) / 1000 - Date().timeIntervalSince1970)
+        /* 優先用「幾毫秒後開始」（跟網頁的動畫時鐘同一個單調時鐘、不受系統時間漂移影響；誤差只剩傳過來那幾毫秒） */
+        let begin = call.getDouble("delay").map { CACurrentMediaTime() + $0 / 1000 } ?? (CACurrentMediaTime() + (n("start", 0) / 1000 - Date().timeIntervalSince1970))
         let curve = (n("x1", 0.42), n("y1", 0), n("x2", 0.58), n("y2", 1))
         DispatchQueue.main.async {
             guard let v = self.view else { call.resolve(); return }
@@ -944,10 +945,20 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         if let o = spatialRaw, let data = o["data"] as? String, let w = (o["w"] as? NSNumber)?.intValue, let h = (o["h"] as? NSNumber)?.intValue,
            let bytes = Data(base64Encoded: data), bytes.count == w * h * 4 { workBytes = [UInt8](bytes) }
         let spatialOff = call.getBool("spatialOff") ?? false
+        var anim: ABAICollageLayerView.Anim? = nil
+        if let ao = call.getObject("anim") {
+            func n(_ k: String, _ def: Double) -> Double { (ao[k] as? NSNumber)?.doubleValue ?? def }
+            let from = CGAffineTransform(a: n("a", 1), b: 0, c: 0, d: n("d", 1), tx: n("tx", 0), ty: n("ty", 0))
+            let dur = n("dur", 0) / 1000
+            let begin = (ao["delay"] as? NSNumber).map { CACurrentMediaTime() + $0.doubleValue / 1000 } ?? (CACurrentMediaTime() + (n("start", 0) / 1000 - Date().timeIntervalSince1970))
+            if dur > 0, from.a > 0, from.d > 0 { anim = .init(from: from, begin: begin, dur: dur, x1: n("x1", 0.42), y1: n("y1", 0), x2: n("x2", 0.58), y2: n("y2", 1)) }
+        }
         let qaNoCube = call.getBool("qaNoCube")
         DispatchQueue.main.async {
             guard let v = self.view else { call.resolve(); return }
             if let web = self.bridge?.webView, v.frame != web.frame { v.frame = web.frame }
+            /* 12/13：過場動畫跟「換到最後位置」同一則訊息、同一格生效（分兩則可能中間一格先跳到終點） */
+            if let a = anim { v.anim = a }
             v.viewClip = viewClip
             v.canvasRect = canvasRect; v.moving = moving
             if v.solid?.rect != solid?.rect || v.solid?.color != solid?.color { v.solid = solid; v.setNeedsDisplay() }
