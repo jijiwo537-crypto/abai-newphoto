@@ -8971,9 +8971,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         if (localSH && hasGlow(p) && !(window as any).__abaiQaGlowSH) return null;
         if (localSH) {
           const b = buffers.current.preview;
-          if (opt.current && b.source && (!hasGlow(p) || b.glowKey === `${b.w}x${b.h}|${bufIdent()}|${glowSig(p)}`)) local = localArgsOf(hasGlow(p) ? (b.original || b.source) : b.source, b.w, b.h, p);
-          /* 12/13：畫面（gpuFinalImage）上傳的是原圖、底圖也是用原圖算（localFor(original)），光只在像素上另外加；
-             以前原生拿「原圖＋光」算底圖 → 每一區被當成比較亮 → 陰影提得少、亮部壓得多，成品比畫面暗 5.6。改成跟畫面同一張底圖 */
+          if (opt.current && b.source && (!hasGlow(p) || b.glowKey === `${b.w}x${b.h}|${bufIdent()}|${glowSig(p)}`)) local = localArgsOf(b.source, b.w, b.h, p);
+          /* 12/13 實測：底圖改用原圖（畫面 gpuFinalImage 那條的做法）反而更暗（−9.6，原本 −5.6）→ 退回原圖＋光 */
           else if (hasGlow(p)) return null;
           else local = await nativeLocalArgs(root, p);
         }
