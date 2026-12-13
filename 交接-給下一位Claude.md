@@ -789,3 +789,5 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 跨頁佈局放大 91／100ms 右緣露一條底色：疑為升層（will-change）晚 React 一兩格 → markLayoutMotion 當下直接寫 style.willChange。（0b11837d）
 - 朦朧／漏光／噪點＋遮色片走原生：exportTiledColour 新增 postMasks（光學之後、特效之前逐段 maskBlend），NativeImagePlugin `masksAfterOptics`，能力旗標 caps.opticMasks；nativeQA 新增三組比對。
 - 下一次實機：`ABAI_ONLY=collageMotionLeave,layoutPinchFilm,editOpticNative`。
+- 12/14 深夜：使用者回報「創意拼圖放大縮小很奇怪」。逐格看（creativePinchFilm）：放大後網頁畫布只畫看得到的那塊（collageScene 的 windowed，position:absolute），縮小只動 CSS 鏡頭 → 外圈沒畫：色塊、貼圖缺一截，以前原生照片又被裁在畫布那塊 → 四周一圈黑。修：CollageTool 捏合縮小且畫布沒蓋滿外框時照新倍率正式重畫；nativeCollageLayer 可畫範圍改用拼圖畫面框。實機逐格已確認正常（b59db3f4）。測試加「捏合中照片不被裁小」。
+- 12/14 整批實機（9474cff6）：朦朧／漏光／噪點＋遮色片三組原生 ✓；進動畫頁 ✓；跨頁佈局放大仍閃 1 格（166ms）；nativeEditPreview 平均差 1.0～1.4 仍未過（預設關）。
