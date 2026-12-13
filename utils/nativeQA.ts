@@ -1908,7 +1908,9 @@ async function scenarioPro(run: string) {
       const rawCases: Case[] = [['RAW＋銳化＋顆粒', { sharpen: 50, grain: 40 }, false],
         ['RAW＋遮色片 放射狀', { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }, false],
         /* 12/12：RAW＋單一效果改走原生分塊（沖洗→柔光先算→調色→效果→日期） */
-        ['RAW＋漏光＋日期', '漏光', false, { __abaiQADate: "'26 12 12" }]];   // 12/12 晚：RAW＋柔光＋調色原生暗 13 → 退回網頁存，修好再加回
+        ['RAW＋漏光＋日期', '漏光', false, { __abaiQADate: "'26 12 12" }],
+        /* 12/13 診斷：RAW＋陰影亮部強制原生（局部明暗改用真正的 sRGB 編碼值判斷後，看還亮不亮） */
+        ['RAW＋陰影／亮部（診斷）', { shadows: 60, highlights: -40 }, false, { __abaiQaGlowSH: true }]];   // 12/12 晚：RAW＋柔光＋調色原生暗 13 → 退回網頁存，修好再加回
       const half = Math.ceil(cases.length / 2), list = raw ? rawCases : part === 1 ? cases.slice(0, half) : part === 2 ? cases.slice(half) : cases;
       for (const [label, how, texture, extra] of list) {
         const f = raw ? await real(RAW_RE, 1) : await photos(1); (window as any).__abaiQAFiles = () => f;

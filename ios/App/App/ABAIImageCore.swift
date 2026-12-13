@@ -418,7 +418,7 @@ enum ABAIImageCore {
     float abaiLin(float v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); }
     float abaiEnc(float v) { return v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1.0 / 2.4) - 0.055; }
     float abaiRw(float d) { return 1.0 / (1.0 + d * d / 0.0144); }
-    kernel vec4 abaiLocalTone(sampler s, sampler base, sampler gain, vec4 ext, vec2 bsz, float N) {
+    kernel vec4 abaiLocalTone(sampler s, sampler lin, sampler base, sampler gain, vec4 ext, vec2 bsz, float N) {
         vec2 dc = destCoord();
         vec4 c = sample(s, samplerCoord(s));
         vec3 e = clamp(c.rgb, 0.0, 1.0);
@@ -445,8 +445,8 @@ enum ABAIImageCore {
             float mLin = max(l.r, max(l.g, l.b)), cap = mLin > 1e-6 ? 1.0 / mLin : 1e9;
             if (k > cap) k = cap < 1.0 ? 1.0 : cap;
         }
-        l = clamp(l * k, 0.0, 1.0);
-        return vec4(abaiEnc(l.r), abaiEnc(l.g), abaiEnc(l.b), c.a);
+        vec4 o = sample(lin, samplerCoord(lin));
+        return vec4(max(o.rgb * k, vec3(0.0)), o.a);
     }
     """)
     static func localTone(_ image: CIImage, base: Data, baseW: Int, baseH: Int, gain: Data) -> CIImage? {
@@ -456,11 +456,16 @@ enum ABAIImageCore {
         let n = gain.count / 4
         let bImg = CIImage(bitmapData: base, bytesPerRow: baseW * 4, size: CGSize(width: baseW, height: baseH), format: .Rf, colorSpace: nil)
         let gImg = CIImage(bitmapData: gain, bytesPerRow: gain.count, size: CGSize(width: n, height: 1), format: .Rf, colorSpace: nil)
-        let enc = image.applyingFilter("CILinearToSRGBToneCurve")
-        let args: [Any] = [enc, bImg, gImg, CIVector(x: ext.minX, y: ext.minY, z: ext.width, w: ext.height),
+        /* 12/13：網頁的底圖、亮度、增益都是 sRGB 編碼值上算的。以前用「工作空間（線性 P3）＋sRGB 曲線」當編碼值，
+           原圖不是 sRGB（P3 照片、發光先算那張被轉成 sRGB 再讀回、RAW）時跟網頁看到的數字不一樣 → 柔光＋陰影原生暗 8.8、RAW 亮 7.9。
+           改成：判斷（亮度、增益、亮部保護）一律用真正的 sRGB 編碼值；乘上去則乘在原本的線性工作值上（線性空間互轉跟乘倍數可交換，
+           sRGB 以外的廣色域顏色也不會被截掉） */
+        guard let srgb = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let enc = image.matchedFromWorkingSpace(to: srgb) ?? image.applyingFilter("CILinearToSRGBToneCurve")
+        let args: [Any] = [enc, image, bImg, gImg, CIVector(x: ext.minX, y: ext.minY, z: ext.width, w: ext.height),
                            CIVector(x: CGFloat(baseW), y: CGFloat(baseH)), Double(n - 1)]
-        guard let out = kern.apply(extent: ext, roiCallback: { i, r in i == 0 ? r : (i == 1 ? bImg.extent : gImg.extent) }, arguments: args) else { return nil }
-        return out.applyingFilter("CISRGBToneCurveToLinear").cropped(to: ext)
+        guard let out = kern.apply(extent: ext, roiCallback: { i, r in i <= 1 ? r : (i == 2 ? bImg.extent : gImg.extent) }, arguments: args) else { return nil }
+        return out.cropped(to: ext)
     }
 
     /* 顆粒（12/12 從網頁搬到原生）：跟編輯器 applyComplexEffects 第 1 步同一套 ——
