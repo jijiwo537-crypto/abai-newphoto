@@ -766,3 +766,11 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 柔光／光暈＋陰影亮部原生暗 8.8 → 先照網頁存，測試那組暫拿掉（待查根因，跟 RAW＋陰影亮部亮 7.9 可能同一件事）。
 - 測試腳本：看到「專業測試結束」就收尾（以前沒抄到總結那行，5 分鐘後誤判閃退、自己重開 App 重跑）。
 - 改 `utils/nativeQA.ts` 用 python 一次改多處，常被 Mac 的權限檢查擋下：被擋就問使用者，不要換方法繞。
+
+## 12/13（進出動畫頁、捏合、跨頁拼圖記憶體）
+- 進出動畫頁閃黑：① 過場 0.42 秒內場景跳過不畫，原生層卻照樣 begin/end 收到 0 張、超過 0.3 秒清掉照片 → CollageTool 過場中直接 return（不碰原生層）；② creativePhotoLayout 先問原生接手、再看網頁解好沒（以前沒解好先塗黑）。
+- 遮罩跟底圖時機不同：原生層位置以前靠網頁每格量了再送（慢一格）。現在 `NativeCollageLayer.animateFrom` ＋ Swift `animate`／update 的 `anim`：原生用 CADisplayLink.targetTimestamp 算同一條 cubic-bezier，網頁用 WAAPI `startTime`；兩邊「換位置＋起點變換」同一則訊息、用相對延遲 delay（不用牆上時鐘）。原生 available() 回 `anim: true` 才走，舊 App 退回逐格。
+- 創意拼圖放手彈一下：預覽框 `width/height 90ms` 漸變在放手換解析度時重播 → 捏合放手 0.4 秒內不做漸變（pinchEndAtRef）。
+- 跨頁拼圖記憶體：getImageDimensions 讀完尺寸當場拿掉 src（186MB）；卸載前拿掉浮動照片 <img> src；工具關掉後 getPreviewImg 不再開原圖（gridPreviewsClosed／reopenGridPreviews）。
+- 新測試：creativePinchFilm（創意拼圖捏合逐格＋放手照片範圍與來源 sendWhy）、layoutPinchFilm（跨頁整頁＋佈局捏合；用按鈕 title 找「新增內容／新增佈局／N張: 版型」）。collageMotionLeave 加了進動畫頁與變暗格明細。
+- 還剩：進出動畫頁、跨頁捏合偶爾 1 格輕微變暗（約 1%）；柔光／光暈＋陰影亮部原生暗 8.8 的根因（目前照網頁存，結果正確）。
