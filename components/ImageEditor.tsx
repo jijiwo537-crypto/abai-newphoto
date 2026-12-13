@@ -8784,6 +8784,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const nativeSoftSave = () => { if ((window as any).__abaiForceNativeOptic) return true; try { return localStorage.getItem('abaiNativeSoftSave') !== '0'; } catch { return true; } };
   /* 12/5：原生改 8 位元＋ImageIO 編碼，並在原生端自檢全黑（全黑就丟例外 → 這裡拿到 null → 照網頁存），所以開給使用者。
      專業測試比對網頁成品時用 __abaiForceWebSave 關掉 */
+  /** 12/14：多種光學效果原生分塊：實機比對前預設關（專業測試用 __abaiForceNativeMultiOptic 打開） */
+  const nativeMultiOptic = () => { if ((window as any).__abaiForceNativeMultiOptic) return true; try { return localStorage.getItem('abaiNativeMultiOptic') === '1'; } catch { return false; } };
   const nativeOpticSave = () => !!(window as any).__abaiForceNativeOptic || !(window as any).__abaiForceWebSave;
   /** 特效全部歸零的參數（判斷光學那一部分能不能走原生用） */
   const noFx = (p: EditorParams): EditorParams => ({ ...p, ...Object.fromEntries(FX_DEFS.map(d => [d.id, 0])) } as EditorParams);
@@ -8793,9 +8795,14 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     /* 12/12：遮色片在網頁是「光學效果之後、特效之前」：柔光／光暈原生先算（glowFirst）→ 調色 → 遮色片，順序一樣，可以收；
        朦朧／漏光／噪點在網頁先於遮色片、原生在後，順序不同 → 有遮色片照網頁存 */
     if (hasActiveFx(p) || hasGlow({ ...p, soft: 0, fringeIntensity: 0 }) || (anyMask(p) && !masksOk)) return;   // 12/14：朦朧／漏光／噪點＋遮色片也收（原生遮色片改在光學之後混：masksAfterOptics）
-    if (p.vignette) return;
     if ((p.soft || p.fringeIntensity) && !nativeSoftSave()) return;
     const on = Object.keys(OPTIC_KEYS).filter(k => Number(p[k as keyof EditorParams]) > 0);
+    /* 12/14：多種光學效果（噪點／模糊／漏光＋暗角）一起交給原生分塊：網頁、原生都照「噪點→模糊→漏光→暗角」一層疊一層。
+       柔光／光暈（原生先在原圖算）不能跟別的混。實機比對網頁成品通過前只在開關 abaiNativeMultiOptic='1' 或專業測試打開 */
+    if (on.length > 1 || p.vignette) {
+      if (!nativeMultiOptic() || on.some(k => k === 'soft' || k === 'fringeIntensity')) return;
+      return Object.fromEntries([...on.flatMap(k => [k, ...OPTIC_KEYS[k]]), ...(p.vignette ? ['vignette'] : [])].map(k => [k, Number(p[k as keyof EditorParams])]));
+    }
     if (on.length !== 1) return;
     return Object.fromEntries([on[0], ...OPTIC_KEYS[on[0]]].map(k => [k, Number(p[k as keyof EditorParams])]));
   };
@@ -8988,6 +8995,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         /* 12/14：朦朧／漏光／噪點＋遮色片：網頁是光學之後才混遮色片 → 原生遮色片也放到光學之後（舊版 App 沒有就照網頁存） */
         const opticMask = !!mk && !!opt.tiledEffects && ['blur', 'leakOpacity', 'colorNoise'].some(k => Number((opt.tiledEffects as any)[k]) > 0);
         if (opticMask && !((await api.capabilities()) as any).opticMasks) return null;
+        /* 12/14：多種光學效果一起（或暗角）要新版原生才收 */
+        { const te = (opt.tiledEffects || {}) as Record<string, number>; const multiOptic = ['blur', 'leakOpacity', 'colorNoise', 'vignette'].filter(k => Number(te[k]) > 0).length > 1 || Number(te.vignette) > 0;
+          if (multiOptic && !((await api.capabilities()) as any).multiOptic) return null; }
         r = await api.render({ ...common, ...cube, tiledOnly, tiledEffects: opt.tiledEffects, ...(glowFirst ? { glowFirst: true } : {}), ...(opticMask ? { masksAfterOptics: true } : {}),...(p.sharpen > 0 ? { sharpen: p.sharpen } : {}), ...(p.grain > 0 ? { grain: p.grain } : {}), ...(p.colorNoise2 > 0 ? { colorNoise2: p.colorNoise2 } : {}), ...(mk || {}), ...(local || {}), ...((window as any).__abaiQaLocalOff ? { qaLocalOff: true } : {}) } as any);
       }
       if (!r?.path) return null;

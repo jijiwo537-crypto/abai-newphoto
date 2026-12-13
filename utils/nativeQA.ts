@@ -1918,6 +1918,10 @@ async function scenarioPro(run: string) {
         ['朦朧＋遮色片', '朦朧', false, { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }],
         ['漏光＋遮色片', '漏光', false, { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }],
         ['噪點＋遮色片', '噪點', true, { maskType: 'radial', maskCx: 0.5, maskCy: 0.5, maskRx: 0.3, maskRy: 0.3, maskFeather: 60, maskCreated: true, maskExposure: 40, maskTemp: 30 }],
+        /* 12/14 新：多種光學效果一起（噪點→模糊→漏光→暗角一層疊一層）原生分塊，開關 abaiNativeMultiOptic 預設關，這裡強制打開比對；過了才預設打開 */
+        ['漏光＋噪點（多種）', '漏光', true, { colorNoise: 50, __abaiForceNativeMultiOptic: true }],
+        ['朦朧＋暗角（多種）', '朦朧', false, { vignette: 50, __abaiForceNativeMultiOptic: true }],
+        ['暗角', { vignette: 60 }, false, { __abaiForceNativeMultiOptic: true }],
         /* 12/12：兩種特效一起、光學＋特效、柔光＋特效也走原生（順序：柔光先算 → 調色 → 光學 → 特效） */
         /* 12/12：發光類特效（網頁在原圖上先算）原生也先算：加調色才看得出順序對不對 */
         ['霓虹＋調色', { fxY2k: 60, contrast: 40, exposure: 20, temp: 30 }, false], ['變形光斑＋調色', { fxAnamorphic: 60, contrast: 40, exposure: 20, temp: 30 }, false],

@@ -674,13 +674,12 @@ final class ABAIPipeline {
         }
         if vignette > 0 { effects.append(.vignette(amount: vignette)) }
         if useSRGBEffects {
-            if activeSpecial.isEmpty {
-                /* 12/8 深夜：柔光／光暈也收（網頁端只在比對通過的開關打開時才送來；4800 萬像素＋柔光在網頁套回原尺寸會被系統收掉） */
-                guard effects.count <= 1, vignette == 0 else { throw TiledExportError.requiresFullScene }   // 0：發光已先算（glowFirst），這裡只剩 sRGB 編碼
-            } else {
-                /* 12/12：光學效果（一種）＋特效：網頁也是先光學、後特效，這裡 effects 先套、specialStages 後套，同順序 */
-                guard effects.count <= 1, vignette == 0 else { throw TiledExportError.requiresFullScene }
-            }
+            /* 12/8 深夜：柔光／光暈也收（網頁端只在比對通過的開關打開時才送來；4800 萬像素＋柔光在網頁套回原尺寸會被系統收掉）
+               12/12：光學效果＋特效：網頁也是先光學、後特效，這裡 effects 先套、specialStages 後套，同順序
+               12/14：多種光學效果（噪點／模糊／漏光／暗角）一起：網頁照「噪點→模糊→柔光→漏光→光暈→暗角」一層疊一層，
+               上面 effects 同順序、每一項讀上一項的結果 → 可以疊。柔光／光暈（原生先在原圖算）不能跟別的光學效果混 */
+            let glowy = soft > 0 || halo > 0
+            guard (effects.count <= 1 && vignette == 0) || !glowy else { throw TiledExportError.requiresFullScene }
         }
         try renderColourStrips(width: w, height: h, fx: colourFx, inputFormat: .rgba16Float, stripPixels: stripPixels, read: { y, rows, stride in
             var strip = Data(count: stride * rows)
