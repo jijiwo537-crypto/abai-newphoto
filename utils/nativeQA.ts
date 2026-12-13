@@ -2916,8 +2916,10 @@ async function scenarioPro(run: string) {
           if (add) { click(add); await sleep(900); } else lines.push(`（找不到「新增內容」；看得到：${buttons().map(b => (b.title || b.textContent || '').trim().slice(0, 8)).filter(Boolean).slice(0, 20).join('、')}）`);
           const nl = await waitFor(() => anyBtn(/新增佈局/), 4000, '新增佈局').catch(() => null);
           if (nl) { click(nl); await sleep(1500); } else lines.push('（找不到「新增佈局」）');
-          const tmpl = buttons().filter(b => { const r = b.getBoundingClientRect(); return r.top > innerHeight * 0.6 && r.width < innerWidth / 3; });
-          if (tmpl[1]) { click(tmpl[1]); await sleep(2000); }
+          /* 版型卡片的標題是「N張: 名稱」（可能捲在畫面外，不用「看得到」篩選） */
+          const tmpl = (Array.from(document.querySelectorAll('[data-layout-panel] button')) as HTMLButtonElement[]).filter(b => /^\d+張:/.test(b.title || ''));
+          if (tmpl[1]) { click(tmpl[1]); await sleep(2000); } else lines.push(`（找不到佈局版型卡片：${tmpl.length} 張）`);
+          lines.push(`（新增佈局後畫面上的佈局：${document.querySelectorAll('[data-layout-wrapper]').length} 個）`);
         }
         const lw = document.querySelector('[data-layout-wrapper]') as HTMLElement | null;
         if (!lw) lines.push('（畫面上沒有佈局，略過佈局縮放）');

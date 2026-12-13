@@ -4695,6 +4695,7 @@ export const releaseGridPreviewCaches = (dropImages = false) => {
   /* 12/8 實機：回主頁後還留一張卡片用的原圖（36MB）—— 被快取清掉之後、預備縮圖的工作手上還拿著的那張。
      自己開過的每一張都記著（弱參照），離開時一律放掉 */
   if (dropImages) { for (const r of madePreviewImgs) r.deref()?.removeAttribute('src'); madePreviewImgs.clear(); }
+  if (dropImages) gridPreviewsClosed = true;
   /* 12/13 實機：回主頁後還留 60MB —— 離開那一刻之後，還在跑的預覽工作又開了幾張原圖（卸載後才排到的那幾格）。
      1.5 秒後再掃一次：拼圖畫面都已經不在了才放（又進工具的話新開的照片不動） */
   if (dropImages) for (const ms of [300, 1500]) window.setTimeout(() => {
@@ -4748,7 +4749,15 @@ const madePreviewImgs = new Set<WeakRef<HTMLImageElement>>();
 const dropBigPreviewImg = (img: HTMLImageElement) => {
   if (img.naturalWidth * img.naturalHeight > 4_000_000 && previewImgCache.get(img.src) === img) { previewImgCache.delete(img.src); droppedPreviewImgs.add(img); }
 };
+/** 12/13：工具已經關了（放掉快取之後）還在跑的預覽工作（排在後面的那幾格）不能再開原圖 —— 回主頁後又多解開 48MB */
+let gridPreviewsClosed = false;
+export const reopenGridPreviews = () => { gridPreviewsClosed = false; };
 const getPreviewImg = (src: string) => {
+  /* 沒有 src：不解碼、不佔記憶體；呼叫端看到沒載好會自己略過。保險：畫面上還有拼圖畫面（另一個工具開著）就照常開 */
+  if (gridPreviewsClosed) {
+    if (!document.querySelector('[data-grid-preview-viewport],[data-creative-stage]')) return new Image();
+    gridPreviewsClosed = false;
+  }
   let el = previewImgCache.get(src);
   if (!el) {
     el = new Image();
@@ -8721,6 +8730,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const [, setFramePhotoTick] = useState(0);
   useEffect(() => onFramePhotoReady(() => setFramePhotoTick(t => t + 1)), []);
   // 離開跨頁拼圖：預覽用的原圖與卡片縮圖快取當場放掉（見 releaseGridPreviewCaches）
+  useLayoutEffect(() => { reopenGridPreviews(); }, []);
   useEffect(() => () => releaseGridPreviewCaches(true), []);
   /* 12/13 實機：回主頁後浮動照片的 <img>（一張 24MB）已經離開畫面卻還解開著（React 還拿著舊節點）。
      卸載前（節點還在畫面上、找得到）先把它們的 src 拿掉，當場放掉像素 */

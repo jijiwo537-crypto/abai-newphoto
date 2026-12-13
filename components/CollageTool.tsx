@@ -82,7 +82,7 @@ import {
      兩邊的圖形不可能長得不一樣。 */
   ADD_SHAPE_ITEMS, fillTrackSquares, TRACK_SQUARE_KINDS, isOutlineShape, shapeGlowToUi, shapeGlowFromUi, shapeTexOptions, shapeTexDisabled, strokeCapOf, shapeHasNoDash, shapePickerSections, warmGlyphIconsWhenIdle, arrowShaftUi, arrowResize, isArrowShape, strokeWithTexture, stripeCountFor, ShapeGlyph, HoleGlyph, CrossStarIcon, VortexIcon, swatchStrip, ColorPick, SmoothRange, ScatterKindsPicker, GLOW_COLORS as GLOW_SWATCH_COLORS, SOFT_COLORS,
   /* 「新增符號」也是共用的：同一份符號清單、同一頁按鈕 */
-  SymbolPicker, symbolFontReady, compositeOutlineInk, releaseGridPreviewCaches,
+  SymbolPicker, symbolFontReady, compositeOutlineInk, releaseGridPreviewCaches, reopenGridPreviews,
   shapePathD, shapeMiterLimit, shapeGlowBlurs, shapeFeatherBlur, drawFeatheredShapeBody, strokeCompositeShape, shapeSupportsFeather, SHAPE_DEFAULT_LINEW, SHAPE_DEFAULT_RATIO, SHAPE_DEFAULT_COLOR, shapeDefaultColorFor, SHAPE_FIT, measureShapeInk, shapeSupportsStretch, SPECIAL_LINE_KINDS, WAVE_LIKE_KINDS, STITCH_LINE_KINDS, stitchKindD, stitchGapDefault, stitchWidthForGap, GapSlider, PolaroidFormatPicker, PolaroidPhotoControls, LINE_GLOW_CAP, GRID_GLOW_CAP, lineWFromUi, lineWToUi, lineEndsOf, GRID_SHAPE_KINDS, GRID_DOT_KINDS, DUAL_COLOR_SHAPE_KINDS, DOUBLE_CONTOUR_SHAPE_KINDS, COMPOSITE_SHAPE_KINDS, compositeInnerDefault,
 } from './GridLayoutTool';
 /* 真機 iOS 的 Canvas 字形取整與桌面 WebKit 不同；只在動畫 raster 與靜止
@@ -8765,6 +8765,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /* 離開拼圖：照片分級自己開的圖、共用卡片縮圖快取裡解開的原圖，一起當場放掉（12/8 晚實機：不放會一路累積） */
   /* 12/8 深夜：拼圖自己開的照片元素（構圖完成換上的新圖、物件照片、照片區快取）離開時一定放掉解碼像素：
      元件卸載後它們要等回收才會放，網頁程序不一定回收（實機回主頁後還留 11～47MB）。只動 <img>，影片不動 */
+  useLayoutEffect(() => { reopenGridPreviews(); }, []);   // 12/13：上一個工具關掉時停用了卡片原圖，這次重新開放
   useEffect(() => () => {
     forgetTiered(); releaseGridPreviewCaches(true);
     const drop = (im: unknown) => { if (im instanceof HTMLImageElement) im.removeAttribute('src'); };
