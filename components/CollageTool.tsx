@@ -2297,7 +2297,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       } else if ('pointerId' in event) {
         activePointers.current.delete((event as PointerEvent).pointerId);
       }
-      if (activePointers.current.size < 2) { viewPinchRef.current = null; flushCapGrow(); }
+      if (activePointers.current.size < 2) { if (viewPinchRef.current) pinchEndAtRef.current = performance.now(); viewPinchRef.current = null; flushCapGrow(); }
       if (activePointers.current.size !== 0) return;
       interactionRef.current = null;
       strokeStartHolesRef.current = null;
@@ -4889,6 +4889,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   (globalThis as any).__abaiViewT = () => ({ ...viewTRef.current, solo: soloViewRef.current, cap: maxZoomRef.current });   /* 測試用：讀目前畫面縮放倍率 */
   (globalThis as any).__abaiRegionFx = () => photoRegionRef.current?.photos.map(p => JSON.stringify(p.fx ?? null));   /* 測試用：每張照片目前的調整 */
   const viewPinchRef = useRef<{ d0: number; k0: number; cx: number; cy: number } | null>(null);
+  /** 12/13：手指捏合放開的時間（放手後一小段不做尺寸／位置漸變，見預覽框 transition） */
+  const pinchEndAtRef = useRef(0);
   /* 預覽畫布要畫多細。
      工作解析度只有 1080（為了拖曳順），螢幕上又是 CSS transform 放大 ——
      放到 6 倍等於把 1080 拉成 6480，當然糊。
@@ -5633,7 +5635,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       }
     }
     activePointers.current.delete(e.pointerId);
-    if (activePointers.current.size < 2) { viewPinchRef.current = null; flushCapGrow(); }
+    if (activePointers.current.size < 2) { if (viewPinchRef.current) pinchEndAtRef.current = performance.now(); viewPinchRef.current = null; flushCapGrow(); }
     if (activePointers.current.size === 0) {
       regionScenePinch.current=false;
       interactionRef.current = null;
@@ -9769,7 +9771,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                  也救不回來，那就是圖案與遮罩邊緣一直有鋸齒的根本原因。 */
               style={{
                 transform: `translate(${motionUiOn ? 0 : viewT.tx}px, ${displayY}px)`,
-                transition: (motionUiOn || previousMotionTabRef.current || motionTransitioning || viewPinchRef.current || soloViewRef.current) ? 'none' : 'transform 90ms linear',
+                transition: (motionUiOn || previousMotionTabRef.current || motionTransitioning || viewPinchRef.current || soloViewRef.current || performance.now() - pinchEndAtRef.current < 400) ? 'none' : 'transform 90ms linear',
               }}
             >
               {/* 畫布外面包一層「位置基準」，影片才有東西可以對齊。
@@ -9784,7 +9786,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                 // 不是圖片或光暈內容
                 boxShadow: 'none',
                 transition: (motionUiOn || previousMotionTabRef.current || motionTransitioning) ? 'none'
-                  : (viewPinchRef.current || viewT.k === 1 || sizeSnapRef.current || soloViewRef.current) ? 'none' : 'width 90ms linear, height 90ms linear',   /* 12/10：原生畫整張時不做尺寸動畫（放手時原生照片跟著動畫先縮一下再變回來） */
+                  /* 12/13 實機逐格：捏合放手那一刻畫布換解析度，這個尺寸漸變從舊尺寸重播 → 預覽先縮小再長回來（「彈一下」、邊緣像被裁）。
+                     手指捏合（含放手後 0.4 秒）一律不做尺寸漸變，只留給電腦滾輪 */
+                  : (viewPinchRef.current || viewT.k === 1 || sizeSnapRef.current || soloViewRef.current || performance.now() - pinchEndAtRef.current < 400) ? 'none' : 'width 90ms linear, height 90ms linear',   /* 12/10：原生畫整張時不做尺寸動畫（放手時原生照片跟著動畫先縮一下再變回來） */
                 ...(baseCss
                   ? { width: baseCss.w * displayScale, height: baseCss.h * displayScale }
                   : { maxWidth: '100%', maxHeight: '100%' }),
