@@ -209,6 +209,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     static var presentDropped = 0
     /// 12/14 逐格錄影除錯：這段錄影期間原生收到幾次更新、draw 被叫幾次、為什麼沒畫（快速捏合時原生 0 格上屏、停在放大的樣子）
     static var dbg: [String: Int] = [:]
+    static let filmQueue = DispatchQueue(label: "abai.collagelayer.film", qos: .utility)
     static func dbgInc(_ k: String) { timingLock.lock(); if presentLogOn { dbg[k, default: 0] += 1 }; timingLock.unlock() }
     /// 選中別張時其他照片變暗（跟網頁一樣蓋 65% 黑）
     static func dimmed(_ img: CIImage) -> CIImage {
@@ -771,7 +772,11 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                     let sc = 300 / filmMeta.size.width, h = filmMeta.size.height
                     /* Metal 貼圖由上往下、CoreImage 由下往上：翻正再縮 */
                     let up = src.transformed(by: CGAffineTransform(scaleX: sc, y: -sc).translatedBy(x: 0, y: -h))
-                    fb.cg = ctx.createCGImage(up, from: CGRect(x: 0, y: 0, width: 300, height: (h * sc).rounded()), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+                    /* 12/14：不在 GPU 完成回呼裡同步讀回（會等 GPU；快速捏合時跟繪製佇列互等 → 原生永遠「忙」、照片凍住，實機 busy8 submit0）。
+                       另開一條佇列做，錄到的格子晚一點到沒關係 */
+                    Self.filmQueue.async {
+                        fb.cg = ctx.createCGImage(up, from: CGRect(x: 0, y: 0, width: 300, height: (h * sc).rounded()), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+                    }
                 }
             }
             let taskMs = (CACurrentMediaTime() - tt0) * 1000
@@ -815,7 +820,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             buffer.commit()
             DispatchQueue.main.async {
                 guard let self = self else { return }
-                self.inFlight -= 1
+                self.inFlight -= 1; Self.dbgInc("done")
                 if err.isEmpty { self.lastDrawReady = isReady } else { self.lastDrawReady = false; self.onError?(gen, err) }
                 if self.redrawAfterFlight { self.redrawAfterFlight = false; self.setNeedsDisplay() }
             }
