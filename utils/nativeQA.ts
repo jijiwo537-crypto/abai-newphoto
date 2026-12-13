@@ -2239,19 +2239,23 @@ async function scenarioPro(run: string) {
         const st = await waitFor(() => document.querySelector('[data-creative-stage]') as HTMLElement | null, 30000, '拼圖畫面'); await sleep(3000);
         for (const to of ['setting', 'shape']) {
           const mo = document.querySelector('[data-creative-tab="motion"]') as HTMLElement | null; if (!mo) return { ok: false, detail: '找不到動畫分頁' };
-          click(mo); await sleep(2500);
-          const on = await filmStart(st);
-          click(document.querySelector(`[data-creative-tab="${to}"]`) as HTMLElement); await sleep(1500);
-          const film = on ? await filmStop() : null;
-          /* 切頁只有 0.4 秒過場會變，不能用「滑桿要一直跟著變」的判定；只看閃一下、突然黑一塊 */
-          if (on && film && film.n >= 4) {
-            const spikes = film.spike.filter(v => v > 0).length;
-            let flash = 0; for (let i = 1; i < film.n - 1; i++) if (film.dark[i] - Math.max(film.dark[i - 1], film.dark[i + 1]) > 0.01) flash++;
-            if (spikes || flash) { ok = false; lines.push(`✗ 動畫頁→${to}：閃一下 ${spikes} 格、突然黑一塊 ${flash} 格（閃的時間：${film.spike.map((v, i) => v > 0 ? `${Math.round(film.t[i])}ms×${v}` : '').filter(Boolean).slice(0, 6).join('、')}）`); }
-            else lines.push(`✓ 動畫頁→${to}：${film.n} 格沒有閃或跳`);
-            if (film.natPresents !== undefined) lines.push(`（原生 動畫頁→${to}：上屏 ${film.natPresents} 格；前幾格 ${film.natFirst || '-'}；有缺的格 ${film.natOdd || '沒有'}）`);
-          } else if (on) lines.push(`（動畫頁→${to}：沒錄到）`);
-          if (!on) lines.push('（沒有錄影）');
+          /* 12/13 使用者：進、出動畫頁都會閃黑、抖一下（原生底圖慢一格、跟遮罩不同步）→ 進和出都錄 */
+          const judge = async (label: string, tap: HTMLElement) => {
+            const on = await filmStart(st);
+            click(tap); await sleep(1500);
+            const film = on ? await filmStop() : null;
+            /* 切頁只有 0.4 秒過場會變，不能用「滑桿要一直跟著變」的判定；只看閃一下、突然黑一塊 */
+            if (on && film && film.n >= 4) {
+              const spikes = film.spike.filter(v => v > 0).length;
+              let flash = 0; for (let i = 1; i < film.n - 1; i++) if (film.dark[i] - Math.max(film.dark[i - 1], film.dark[i + 1]) > 0.01) flash++;
+              if (spikes || flash) { ok = false; lines.push(`✗ ${label}：閃一下 ${spikes} 格、突然黑一塊 ${flash} 格（閃的時間：${film.spike.map((v, i) => v > 0 ? `${Math.round(film.t[i])}ms×${v}` : '').filter(Boolean).slice(0, 6).join('、')}）`); }
+              else lines.push(`✓ ${label}：${film.n} 格沒有閃或跳`);
+              if (film.natPresents !== undefined) lines.push(`（原生 ${label}：上屏 ${film.natPresents} 格；前幾格 ${film.natFirst || '-'}；有缺的格 ${film.natOdd || '沒有'}）`);
+            } else if (on) lines.push(`（${label}：沒錄到）`);
+            if (!on) lines.push('（沒有錄影）');
+          };
+          await judge(`${to === 'setting' ? '進' : '再進'}動畫頁`, mo); await sleep(1000);
+          await judge(`動畫頁→${to}`, document.querySelector(`[data-creative-tab="${to}"]`) as HTMLElement);
         }
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
       return { ok, detail: lines.join('；') || '離開動畫頁兩次都沒有跳' };

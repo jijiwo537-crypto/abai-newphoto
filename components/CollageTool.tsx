@@ -8227,7 +8227,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       // 版面尺寸一變（工具欄還在縮、底圖尺寸重算），在同一格畫面裡就把 transform 重新對準 ——
       // ResizeObserver 在排版之後、繪製之前執行，所以新尺寸跟對應的縮放一定落在同一格
       let observer: ResizeObserver | null = null;
-      const clear = () => { stopped = true; cancelAnimationFrame(raf); observer?.disconnect(); frame.style.transform = ''; motionFrameAnimationRef.current = null; };
+      const clear = () => { stopped = true; cancelAnimationFrame(raf); observer?.disconnect(); frame.style.transform = ''; motionFrameAnimationRef.current = null; nativeLayerRef.current?.track(); };
       const apply = () => {
         if (stopped) return false;
         const p = Math.min(1, (performance.now() - t0) / 420);
@@ -8240,6 +8240,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         const w = first.width + (nw - first.width) * e, h = first.height + (nh - first.height) * e;
         dx = l - nl; dy = t - nt;
         frame.style.transform = `translate(${dx}px,${dy}px) scale(${w / nw},${h / nh})`;
+        /* 12/13：原生照片層同一格就跟上（跟捏合同一套）：以前原生每格自己量位置、慢一格 → 底圖跟遮罩時機不同、露黑、抖 */
+        nativeLayerRef.current?.track();
         return true;
       };
       const step = () => { if (apply()) raf = requestAnimationFrame(step); };
@@ -8250,7 +8252,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const pr0 = frame.offsetParent?.getBoundingClientRect();
       const L0 = (pr0?.left ?? 0) + frame.offsetLeft, T0 = (pr0?.top ?? 0) + frame.offsetTop;
       let waapi: Animation | null = null;
-      if (typeof frame.animate === 'function' && w0 > 0 && h0 > 0) {
+      /* 12/13：有原生照片層時不交給合成器（Web Animations）：合成器動畫原生拿不到每一格的位置，底圖會慢一格、跟遮罩不同步、露黑。
+         改走下面每格算 transform 的版本，同一格裡網頁和原生一起移動 */
+      const nativeShown = !!(nativeLayerRef.current as any)?.shown;
+      if (!nativeShown && typeof frame.animate === 'function' && w0 > 0 && h0 > 0) {
         frame.style.willChange = 'transform';
         const startT = `translate(${first.left - r0.left}px,${first.top - r0.top}px) scale(${first.width / w0},${first.height / h0})`;
         waapi = frame.animate([
