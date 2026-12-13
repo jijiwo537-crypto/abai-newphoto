@@ -529,7 +529,7 @@ export class NativeCollageLayer {
     if (sink.solo) diag.solo++;
   }
 
-  private last: { canvas: HTMLCanvasElement; cells: CanvasCell[]; key: string } | null = null;
+  private last: { canvas: HTMLCanvasElement; cells: CanvasCell[]; key: string; cw: number; ch: number } | null = null;
   /** 已經送給原生的色表（原生收起來重開時清空） */
   private sentCubes = new Set<string>();
   private raf = 0;
@@ -587,8 +587,11 @@ export class NativeCollageLayer {
   private send(canvas: HTMLCanvasElement, canvasCells: CanvasCell[], moving = false) {
     if (!this.api) return;
     (globalThis as any).__abaiLayerResend = () => { if (this.last) this.send(this.last.canvas, this.last.cells); };
+    /* 12/13 實機：捏合放手時畫布換解析度（寬高變了）、新的格子還沒畫出來，這時用舊格子（舊解析度的像素座標）配新寬高重送，
+       原生那一格照片變小、下一格才回來 → 看起來「彈一下、被裁切」。舊格子只能配它當時的畫布大小，等正式重畫送新格子 */
+    if (this.last && canvasCells === this.last.cells && (canvas.width !== this.last.cw || canvas.height !== this.last.ch)) return;
     const rect = this.animRect && performance.now() < this.animUntil ? this.animRect : canvas.getBoundingClientRect();
-    const nkey = `${rect.left},${rect.top},${rect.width},${rect.height}`;
+    const nkey =`${rect.left},${rect.top},${rect.width},${rect.height}`;
     /* 12/9：捏合第一格是網頁整張重畫（不是 CSS 移動），位置也變了，一樣要補邊（逐格錄影：第一格閃黑 22 塊）。
        位置一變就當「移動中」，停 200ms 沒再動才收掉補邊 */
     if (this.last && this.last.key !== nkey) moving = true;
@@ -596,7 +599,7 @@ export class NativeCollageLayer {
       if (this.stillTimer) clearTimeout(this.stillTimer);
       this.stillTimer = window.setTimeout(() => { this.stillTimer = 0; if (this.last && this.shown) this.send(this.last.canvas, this.last.cells); }, 200);
     }
-    this.last = { canvas, cells: canvasCells, key: nkey };
+    this.last = { canvas, cells: canvasCells, key: nkey, cw: canvas.width, ch: canvas.height };
     /* 12/13：預覽畫布尺寸一變（工具列伸縮、版面改變）同一格就跟上：ResizeObserver 在排版後、畫面送出前呼叫，
        以前靠下一個 rAF 才發現 → 原生照片慢一格、跟網頁那層（遮罩、圖案）不同步 */
     if (this.roFor !== canvas && typeof ResizeObserver !== 'undefined') {
