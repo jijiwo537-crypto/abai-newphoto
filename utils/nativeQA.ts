@@ -1396,7 +1396,7 @@ async function scenarioPro(run: string) {
   const heldDiff = async (label: string, name: string, lines: string[], soft = false) => {
     if (!heldApi?.screenDiff) return true;
     try {
-      const d = await (heldApi.screenDiff as any)({ a: `${name}-held`, b: `${name}-settled`, name, ...(soft ? { blur: 1 } : {}) });
+      const d = await (heldApi.screenDiff as any)({ a: `${name}-held`, b: `${name}-settled`, name, ...(soft ? { blur: 2 } : {}) });   // 2：截圖是螢幕縮小約 3 倍，邊緣取樣差會擴散 1～2 個截圖像素
       const ok = d.blockMax <= 8 && d.mean <= 1.5;
       lines.push(`${ok ? '✓' : '✗'} 按著 vs 放手（${label}）：平均差 ${d.mean.toFixed(2)}、區塊最大 ${d.blockMax.toFixed(1)}、p99 ${d.p99.toFixed(1)}`
         + (!ok && d.gridA ? `；九宮格平均色 前［${d.gridA}］後［${d.gridB}］` : ''));
@@ -2667,7 +2667,7 @@ async function scenarioPro(run: string) {
           let w = 0; for (; w < 80; w++) { const st = state(); if (st && st.shown && st.seq > (st0?.seq ?? 0) && st.drawn >= st.seq) break; await sleep(100); }
           await sleep(400); await heldGrab(`${key}-settled`, el, true);
           if (!webBack) { ok = false; lines.push('✗ 開始拖滑桿時原生沒有立刻讓回網頁'); }
-          if (!await heldDiff('拖滑桿：網頁（按著）vs 原生（放手）', key, lines)) ok = false;
+          if (!await heldDiff('拖滑桿：網頁（按著）vs 原生（放手）', key, lines, true)) ok = false;
         }
         const st = state(); if (st?.errors) { ok = false; lines.push(`✗ 原生錯誤 ${st.errors} 次：${st.lastError}`); }
         return { ok, detail: lines.join('；') };

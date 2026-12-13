@@ -506,7 +506,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 var o = g.px
                 for y in 0..<h { for x in 0..<w { for c in 0..<3 {
                     var s = 0, n = 0
-                    for dy in -1...1 { for dx in -1...1 { let X = x + dx, Y = y + dy; if X >= 0, Y >= 0, X < w, Y < h { s += Int(g.px[(Y * w + X) * 4 + c]); n += 1 } } }
+                    for dy in -blurR...blurR { for dx in -blurR...blurR { let X = x + dx, Y = y + dy; if X >= 0, Y >= 0, X < w, Y < h { s += Int(g.px[(Y * w + X) * 4 + c]); n += 1 } } }
                     o[(y * w + x) * 4 + c] = UInt8(s / n)
                 } } }
                 return (g.w, g.h, o)
