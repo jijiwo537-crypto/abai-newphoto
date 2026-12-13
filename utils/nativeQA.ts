@@ -2738,6 +2738,17 @@ async function scenarioPro(run: string) {
           note(`原生照片層 ${lines.slice(n0).join('；')}`);
         };
         await compare('一般大小');
+        /* 12/14：整體柔光／光暈交給原生（abaiNativeCollageSpatial，預設關）以前只在模擬器比網頁 vs 原生，模擬器 CI 停了之後沒人比。
+           實機一般大小網頁不會被收掉 → 在這裡比，兩組都過才把開關預設打開 */
+        { const setFx0 = (window as any).__abaiCollageSetPhotoFx;
+          if (typeof setFx0 === 'function' && !run.includes('heldci')) {
+            try { localStorage.setItem('abaiNativeCollageSpatial', '1'); } catch { /* 無痕 */ }
+            await setFx0(null, false, { soft: 60, softThreshold: 80, softRadius: 100 }); await sleep(3000);
+            await compare('一般大小＋整體柔光（實機）');
+            await setFx0(null, false, { fringeIntensity: 60, fringeSize: 10, fringeFeather: 100 }); await sleep(3000);
+            await compare('一般大小＋整體光暈（實機）');
+            await setFx0(null, false, null); await sleep(2500);
+          } }
         /* 放大 3 倍（原生層開著時捏合：順便比按著 vs 放手） */
         const cv = st.querySelector('canvas') as HTMLCanvasElement | null; if (!cv) return { ok: false, detail: '找不到畫布' };
         const r = st.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, d0 = 30;
