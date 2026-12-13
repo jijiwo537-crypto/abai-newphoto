@@ -414,11 +414,14 @@ const releasePreviewVideos = () => {
 const getImageDimensions = (url: string): Promise<{ width: number; height: number }> => {
   return new Promise((resolve) => {
     const img = new Image();
+    /* 12/13 實機：只為了讀尺寸卻把整張原圖解開，讀完一直留著（回主頁後還佔 186MB）→ 讀到就拿掉 src，當場放掉像素 */
+    const done = () => { img.onload = img.onerror = null; img.removeAttribute('src'); };
     img.onload = () => {
-      resolve({ width: img.naturalWidth || img.width, height: img.naturalHeight || img.height });
+      const d = { width: img.naturalWidth || img.width, height: img.naturalHeight || img.height };
+      done(); resolve(d);
     };
     img.onerror = () => {
-      resolve({ width: 800, height: 600 });
+      done(); resolve({ width: 800, height: 600 });
     };
     img.src = url;
   });
