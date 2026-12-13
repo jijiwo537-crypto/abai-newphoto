@@ -1937,6 +1937,9 @@ async function scenarioPro(run: string) {
         if ('shadows' in shx || 'highlights' in shx) {
           const lumOf = (c: HTMLCanvasElement | null) => { if (!c || !c.width) return NaN; const o = document.createElement('canvas'); o.width = 320; o.height = Math.round(320 * c.height / c.width); const x = o.getContext('2d', { willReadFrequently: true })!; x.drawImage(c, 0, 0, o.width, o.height); const v = luma(x.getImageData(0, 0, o.width, o.height).data); o.width = o.height = 0; return v; };
           { const band = (lo: number, hi: number) => { let sa = 0, sb = 0, n = 0; for (let i = 0; i < pv.d.length && i < a.r!.d.length; i += 4) { const y = .2126 * pv.d[i] + .7152 * pv.d[i + 1] + .0722 * pv.d[i + 2]; if (y < lo || y >= hi) continue; sb += y; sa += .2126 * a.r!.d[i] + .7152 * a.r!.d[i + 1] + .0722 * a.r!.d[i + 2]; n++; } return n ? `${(sa / n - sb / n) >= 0 ? '+' : ''}${(sa / n - sb / n).toFixed(1)}（${Math.round(n * 400 / pv.d.length)}%）` : '無'; };
+            { const hd = (top: boolean) => { let s = 0, n = 0; const H2 = Math.min(a.r!.H, pv.H), y0 = top ? 0 : H2 >> 1, y1 = top ? H2 >> 1 : H2; for (let y = y0; y < y1; y++) for (let x = 0; x < 640; x++) { const i = (y * 640 + x) * 4; s += (a.r!.d[i] + a.r!.d[i + 1] + a.r!.d[i + 2] - pv.d[i] - pv.d[i + 1] - pv.d[i + 2]) / 3; n++; } return (s / Math.max(1, n)).toFixed(1); };
+              parts[parts.length - 1] += `；成品−畫面 上半 ${hd(true)}／下半 ${hd(false)}`; }
+            parts[parts.length - 1] += `；方向：${(window as any).__abaiQaGlowFlip?.() || '-'}`;
             parts[parts.length - 1] += `；分段（成品−畫面）暗 ${band(0, 70)}／中 ${band(70, 170)}／亮 ${band(170, 256)}`; }
           parts[parts.length - 1] += `；亮度 CPU 重算 ${lumOf((window as any).__abaiQaCpuPreview?.()).toFixed(1)}／預覽畫布 ${lumOf((window as any).__abaiQaPreview?.()).toFixed(1)}／螢幕 ${luma(pv.d).toFixed(1)}／成品 ${luma(a.r.d).toFixed(1)}`;
         }

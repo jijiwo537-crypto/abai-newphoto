@@ -11008,6 +11008,12 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   };
 
   /* 測試用（12/12 查「陰影亮部成品比畫面暗」）：同一張預覽改用 CPU（跟存檔同一支 processPixels）重算一次，回傳畫布 */
+  /* 12/13 診斷：預覽的「原圖＋光」那份像素上下方向對不對（GPU 讀回是由下往上）：上半／下半平均亮度跟原圖比 */
+  (window as any).__abaiQaGlowFlip = () => {
+    const b = buffers.current.preview; if (!b?.source || !b.original) return '';
+    const half = (d: Uint8ClampedArray, top: boolean) => { let s = 0, n = 0; const y0 = top ? 0 : b.h >> 1, y1 = top ? b.h >> 1 : b.h; for (let y = y0; y < y1; y += 2) for (let x = 0; x < b.w; x += 2) { const i = (y * b.w + x) * 4; s += d[i] + d[i + 1] + d[i + 2]; n++; } return (s / Math.max(1, n) / 3).toFixed(1); };
+    return `原圖上/下 ${half(b.original, true)}/${half(b.original, false)}、加光後上/下 ${half(b.source, true)}/${half(b.source, false)}${b.source === b.original ? '（同一份）' : ''}`;
+  };
   (window as any).__abaiQaCpuPreview = () => {
     const b = buffers.current.preview; if (!b) return null;
     const p = paramsRef.current, lut = lutList[selectedLutIdx], activeLut = lut && lut.url ? lutDataRef.current[lut.id] : null;
