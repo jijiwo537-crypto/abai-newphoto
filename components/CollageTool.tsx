@@ -6857,7 +6857,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         !!region?.seamless && !NATIVE_LAYER_SEAM && '無縫', layout === AROUND && '四周包圍',
         region && !region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || (!gfx && !!splitPhotoOptics(p.fx as PhotoFx))) && '有照片特效原生不支援'].filter(Boolean).join('、');
       else (globalThis as any).__abaiLayerWhy = '';
-      const layer = layerOk ? (nativeLayerRef.current ??= new NativeCollageLayer(() => canvasRef.current?.parentElement ?? null, () => regionPaintRef.current?.())) : nativeLayerRef.current;
+      /* 12/13 使用者回報「進出動畫頁閃黑、抖一下」：切頁 0.42 秒過場中場景直接跳過不畫（collageScene 開頭），
+         但原生層照樣 begin/end → 收到「0 張照片」，超過 0.3 秒就把照片清掉、過場結束又畫回來。過場中原生層維持原樣 */
+      if (layerOk && targetCanvas === canvasRef.current && !previewCapture && performance.now() < motionTransitionUntilRef.current) return;
+      const layer = layerOk ? (nativeLayerRef.current ??=new NativeCollageLayer(() => canvasRef.current?.parentElement ?? null, () => regionPaintRef.current?.())) : nativeLayerRef.current;
       let layerSpatial: LayerSpatial | null = null;
       if (layerOk && split?.spatial && imageState && region) {
         const m = mainWindowMap(targetCanvas), colourPart = split.colour, sceneKey = globalSceneKey(region, imageTransform);
