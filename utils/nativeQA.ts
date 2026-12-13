@@ -2293,7 +2293,7 @@ async function scenarioPro(run: string) {
           const kj = Math.max(hi - k0, k0 - lo) / Math.max(k0, .01), bad = kj > 0.02 || dev > 1.5;
           if (on && !filmJudge(label, to > from ? 'zoomIn' : 'zoomOut', await filmStop(), lines)) ok = false;
           const bs = (b?: { l: number; t: number; r: number; b: number }) => b ? `${Math.round(b.l)},${Math.round(b.t)},${Math.round(b.r)},${Math.round(b.b)}` : '-';
-          lines.push(`${bad ? '✗' : '✓'} 放手不彈（${label}）：倍率 ${k0.toFixed(2)}→${vk().toFixed(2)}（範圍 ${lo.toFixed(2)}～${hi.toFixed(2)}）、照片位置最多跳 ${dev.toFixed(1)} 點${bad ? `〔放手前 ${bs(box0)} → 之後 ${blog.slice(0, 4).map(bs).join(' / ')}；原生可畫範圍 ${bs(g.__abaiLayerView)}〕` : ''}`); if (bad) ok = false;
+          lines.push(`${bad ? '✗' : '✓'} 放手不彈（${label}）：倍率 ${k0.toFixed(2)}→${vk().toFixed(2)}（範圍 ${lo.toFixed(2)}～${hi.toFixed(2)}）、照片位置最多跳 ${dev.toFixed(1)} 點${bad ? `〔放手前 ${bs(box0)}［${(box0 as any)?.why ?? ''}］ → 之後 ${blog.slice(0, 5).map(b => `${bs(b)}［${(b as any).why ?? ''}］`).join(' / ')}；原生可畫範圍 ${bs(g.__abaiLayerView)}〕` : ''}`); if (bad) ok = false;
         };
         await pinch('放大', 30, 90); await pinch('再放大', 40, 120); await pinch('縮小一點', 120, 70);
         await pinch('縮到 1 倍以下', 150, 10); await pinch('放大一點', 50, 62); await pinch('縮回', 120, 20);
@@ -2872,6 +2872,51 @@ async function scenarioPro(run: string) {
         const dev = s.length ? Math.max(...s.map((x, i) => Math.abs(x - s[0]) * w[i])) : 0; const okO = dev <= 1.5; if (!okO) ok = false;
         lines.push(`${okO ? '✓' : '✗'} 物件 ${j + 1} 相對頁面的位置偏離 最大 ${dev.toFixed(1)} 點（要 ≤1.5）`); }
       if (!n) lines.push('（畫面上沒有物件）');
+      return { ok, detail: lines.join('；') };
+    } },
+    /* 12/13 使用者：創意拼圖放大縮小有裁切、放手彈一下，跨頁拼圖（尤其佈局）也要查。
+       整張畫面縮放＋選中佈局後縮放，每段逐格錄影；放手後 0.9 秒內頁面／佈局的大小位置不能再跳 */
+    { id: 'layoutPinchFilm', name: '跨頁拼圖捏合（整頁、佈局）：不裁切、放手不彈（逐格錄影）', run: async () => {
+      const files = await photos(4); (window as any).__abaiQAFiles = () => files;
+      enterTool(TOOL_ENTRY.layout)(); await settle(); await sleep(1500);
+      const vp = await waitFor(() => document.querySelector('[data-grid-preview-viewport]') as HTMLElement | null, 10000, '跨頁拼圖畫面');
+      const page = await waitFor(() => document.querySelector('[data-page-id]') as HTMLElement | null, 10000, '跨頁拼圖頁面');
+      const raf = () => new Promise<number>(res => requestAnimationFrame(res));
+      const lines: string[] = []; let ok = true;
+      const pinch = async (label: string, el: () => HTMLElement | null, from: number, to: number) => {
+        const pr = page.getBoundingClientRect(), cx = pr.left + pr.width / 2, cy = pr.top + pr.height / 2;
+        const target = (document.elementFromPoint(cx, cy) as HTMLElement | null) ?? page;
+        const touch = (id: number, x: number, y: number) => new Touch({ identifier: id, target, clientX: x, clientY: y, pageX: x, pageY: y, radiusX: 2, radiusY: 2, force: 1 } as TouchInit);
+        const fire = (type: string, pts: [number, number][], changed: [number, number][]) => {
+          const all = pts.map((p, i) => touch(i + 1, p[0], p[1])), ch = changed.map(p => touch(pts.indexOf(p) + 1 || 1, p[0], p[1]));
+          target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: all, targetTouches: all, changedTouches: ch }));
+        };
+        const on = await filmStart(vp);
+        fire('touchstart', [[cx - from, cy]], [[cx - from, cy]]); fire('touchstart', [[cx - from, cy], [cx + from, cy]], [[cx + from, cy]]); await raf();
+        for (let i = 1; i <= 20; i++) { const d = from + (to - from) * i / 20, pts: [number, number][] = [[cx - d, cy], [cx + d, cy]]; fire('touchmove', pts, pts); await raf(); }
+        await raf(); const r0 = el()?.getBoundingClientRect();
+        fire('touchend', [[cx - to, cy]], [[cx + to, cy]]); fire('touchend', [], [[cx - to, cy]]);
+        let dev = 0, dw = 0; const t0 = performance.now();
+        while (performance.now() - t0 < 900) { await raf(); const r = el()?.getBoundingClientRect(); if (r && r0) { dev = Math.max(dev, Math.abs(r.left - r0.left), Math.abs(r.top - r0.top)); dw = Math.max(dw, Math.abs(r.width - r0.width) / Math.max(1, r0.width)); } }
+        const film = on ? await filmStop() : null;
+        if (on && !filmJudge(label, to > from ? 'zoomIn' : 'zoomOut', film, lines)) ok = false;
+        const bad = dev > 1.5 || dw > 0.01; if (bad) ok = false;
+        lines.push(`${bad ? '✗' : '✓'} 放手不彈（${label}）：位置最多跳 ${dev.toFixed(1)} 點、大小變 ${(dw * 100).toFixed(1)}%`);
+      };
+      try {
+        const pg = () => document.querySelector('[data-page-id]') as HTMLElement | null;
+        await pinch('整頁放大', pg, 40, 110); await pinch('整頁縮小', pg, 110, 40);
+        /* 佈局：點一下佈局選中它，再捏合縮放佈局 */
+        const lw = document.querySelector('[data-layout-wrapper]') as HTMLElement | null;
+        if (!lw) lines.push('（畫面上沒有佈局，略過佈局縮放）');
+        else {
+          click(lw); await sleep(800);
+          const sel = !!document.querySelector('[data-layout-chrome-box]');
+          lines.push(`（佈局${sel ? '已選中' : '沒選中（照樣捏合）'}）`);
+          const ly = () => document.querySelector('[data-layout-wrapper]') as HTMLElement | null;
+          await pinch('佈局放大', ly, 40, 90); await pinch('佈局縮小', ly, 90, 40);
+        }
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
       return { ok, detail: lines.join('；') };
     } },
     { id: 'nativeParity', name: '原生化：照片處理 網頁 vs 原生（ΔE2000，每一項調節／濾鏡／光學／特效）', run: async () => {
