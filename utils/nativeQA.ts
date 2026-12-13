@@ -1830,6 +1830,11 @@ async function scenarioPro(run: string) {
       return d ? { d, W, H } : null;
     };
     const memSeq: number[] = [];
+    /* 12/13 逐點診斷用：陰影 1 那一項的成品／畫面（640 寬），和某一點 9×9 平均的編碼亮度（0…255） */
+    let probeRef: { nat: Uint8ClampedArray; pv: Uint8ClampedArray; H: number } | null = null;
+    const lumAt = (d: Uint8ClampedArray, H: number, x: number, y: number) => { let s = 0, n = 0;
+      for (let yy = Math.max(0, y - 4); yy <= Math.min(H - 1, y + 4); yy++) for (let xx = Math.max(0, x - 4); xx <= Math.min(639, x + 4); xx++) { const i = (yy * 640 + xx) * 4; s += .2126 * d[i] + .7152 * d[i + 1] + .0722 * d[i + 2]; n++; }
+      return s / Math.max(1, n); };
     const save = async (web: boolean, crop = false) => {
       (window as any).__abaiForceWebSave = web;
       (window as any).__abaiLastSaveRoutes = null; const t0 = performance.now();
@@ -1893,6 +1898,8 @@ async function scenarioPro(run: string) {
            12/13 晚：底圖改用原圖（畫面那條的做法）實測更暗 −9.6（成品 107.3），所以不是底圖選錯；已退回。 */
         /* 12/13 診斷：陰影只開 1（局部幾乎不動）→ 原生還暗 8 就是「走局部那條」本身的問題，不是增益 */
         ['柔光＋陰影 1（診斷）', '柔光(?!ll)', false, { shadows: 1, __abaiQaGlowSH: true }],
+        /* 12/13 逐點：跟上一項（陰影 1≈沒調）同一張照片比，每一點原生／畫面各自被乘了幾倍，再跟網頁公式算的增益比 */
+        ['柔光＋陰影 60（逐點）', '柔光(?!ll)', false, { shadows: 60, __abaiQaGlowSH: true, __abaiQaProbe: true }],
         /* 12/12：網頁柔光／光暈在原圖上先算、再調色；原生以前順序相反，有調色就對不上 → glowFirst */
         ['柔光＋調色', '柔光(?!ll)', false, { contrast: 40, exposure: 20, temp: 30 }], ['光暈＋調色', '光暈', false, { contrast: 40, exposure: 20, temp: 30 }], ['漏光＋顆粒', '漏光', true, { grain: 50 }], ['彩噪 II 60', { colorNoise2: 60 }, true],
         /* 12/12：遮色片（局部調整）原生：放射狀、提亮＋暖 */
@@ -1927,7 +1934,14 @@ async function scenarioPro(run: string) {
         } else { const set = (window as any).__abaiQaSetParam; if (!set) throw new Error('沒有 __abaiQaSetParam'); for (const [k, v] of Object.entries(how)) set(k, v); }
         if (extra) { await sleep(1500); const set = (window as any).__abaiQaSetParam; if (!set) throw new Error('沒有 __abaiQaSetParam'); for (const [k, v] of Object.entries(extra)) { if (k.startsWith('__')) (window as any)[k] = v; else set(k, v); } }
         await sleep(3500);
-        const pv = await shot(); why = ''; const a = await save(false); for (const k of Object.keys(extra || {})) if (k.startsWith('__')) delete (window as any)[k];
+        const pv = await shot();
+        /* 逐點：取點（8×6 格，每格中心 9×9 平均的編碼亮度），存檔前先用網頁公式算那一點的底圖亮度和增益 */
+        const isProbe = !!(extra && (extra as any).__abaiQaProbe && probeRef && pv);
+        const probePts = isProbe ? (() => { const r = probeRef!, out: { x: number; y: number; Y: number }[] = [];
+          for (let gy = 0; gy < 6; gy++) for (let gx = 0; gx < 8; gx++) { const x = Math.round((gx + .5) * 640 / 8), y = Math.round((gy + .5) * r.H / 6); out.push({ x, y, Y: lumAt(r.pv, r.H, x, y) / 255 }); }
+          return out; })() : [];
+        const probeK = isProbe ? probePts.map(q => (window as any).__abaiQaLocalK?.((q.x + .5) / 640, (q.y + .5) / probeRef!.H, q.Y)) : [];
+        why = ''; const a = await save(false); for (const k of Object.keys(extra || {})) if (k.startsWith('__')) delete (window as any)[k];
         if (!pv || !a.r || a.r.W !== pv.W || Math.abs(a.r.H - pv.H) > 1) { ok = false; parts.push(`✗ ${label}：${pv ? '' : '讀不到編輯畫面；'}${a.r ? `成品 ${a.r.W}×${a.r.H}／畫面 ${pv?.W}×${pv?.H}` : `讀不到成品${why ? `（${why}）` : ''}`}；路線 ${a.route}`); await backHome(); await sleep(800); continue; }
         /* 彩噪 II 的雜訊顆粒大（工作圖一格＝原圖 5 像素以上），兩邊隨機圖樣不同，8 倍平均抵銷不掉 → 用 32 倍比整體 */
         const H = Math.min(a.r.H, pv.H), k = typeof how !== 'string' && how.colorNoise2 ? 32 : 8, A = box(a.r.d, 640, H, k), B = box(pv.d, 640, H, k);
@@ -1953,6 +1967,16 @@ async function scenarioPro(run: string) {
           const corner = (d: Uint8ClampedArray) => { let s = 0, n = 0; for (let y = Math.floor(H * .86); y < H; y++) for (let x = Math.floor(640 * .7); x < 640; x++) { const i = (y * 640 + x) * 4; s += d[i]; n++; } return s / Math.max(1, n); };
           const up = corner(a.r.d) - corner(pv.d), gd = up >= 2; if (!gd) ok = false;
           parts[parts.length - 1] += `；${gd ? '✓' : '✗'} 右下角日期：成品比畫面亮 ${up.toFixed(1)}（要 ≥2）`;
+        }
+        if (label.startsWith('柔光＋陰影 1') && pv && a.r) probeRef = { nat: a.r.d, pv: pv.d, H: Math.min(a.r.H, pv.H) };
+        if (isProbe && pv && a.r) {
+          const lin = (c: number) => c <= .04045 ? c / 12.92 : Math.pow((c + .055) / 1.055, 2.4);
+          const rows = probePts.map((q, i) => { const r = probeRef!;
+            const kn = lin(lumAt(a.r!.d, r.H, q.x, q.y) / 255) / Math.max(1e-4, lin(lumAt(r.nat, r.H, q.x, q.y) / 255));
+            const kw = lin(lumAt(pv.d, r.H, q.x, q.y) / 255) / Math.max(1e-4, lin(q.Y));
+            const k = probeK[i]; return { Y: q.Y, kn, kw, gs: k?.src?.g ?? NaN, bs: k?.src?.B ?? NaN, go: k?.orig?.g ?? NaN, bo: k?.orig?.B ?? NaN }; }).sort((x, y) => x.Y - y.Y);
+          const pick = [0, 6, 12, 18, 24, 30, 36, 42, 47].map(i => rows[Math.min(rows.length - 1, i)]);
+          parts[parts.length - 1] += `；逐點（亮度：原生倍數／畫面倍數／公式 原圖＋光底圖 g(B)／公式 原圖底圖 g(B)）${pick.map(r => `${r.Y.toFixed(2)}：${r.kn.toFixed(2)}／${r.kw.toFixed(2)}／${r.gs.toFixed(2)}(${r.bs.toFixed(2)})／${r.go.toFixed(2)}(${r.bo.toFixed(2)})`).join('、')}`;
         }
         void import('./stability').then(m => m.stabilityLog(`專業測試 ${parts[parts.length - 1]}`)).catch(() => {});
         await backHome(); await sleep(800);

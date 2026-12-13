@@ -228,12 +228,14 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     private var film: [(t: Double, w: Int, h: Int, px: [UInt8])] = []
     /// 每一格用到的原生小圖（閃一下的格子要一起存出來，判斷是原生真的沒畫還是錄影誤判）
     private var filmNat: [CGImage?] = []
+    /// 12/13：存檔用的大張（寬 216，前 240 格；判定照舊用寬 72 的小圖，數字不變）
+    private var filmBig: [CGImage] = []
     @objc func filmStart(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard let win = self.bridge?.webView?.window, let wv = self.bridge?.webView else { call.reject("沒有視窗"); return }
             let r = CGRect(x: call.getDouble("x") ?? 0, y: call.getDouble("y") ?? 0, width: call.getDouble("w") ?? 100, height: call.getDouble("h") ?? 100)
             self.filmRect = wv.convert(r, to: win).intersection(win.bounds)
-            self.film.removeAll(keepingCapacity: true); self.filmNat.removeAll()
+            self.film.removeAll(keepingCapacity: true); self.filmNat.removeAll(); self.filmBig.removeAll()
             self.filmLink?.invalidate()
             ABAICollageLayerView.timingLock.lock(); ABAICollageLayerView.presentLog = []; ABAICollageLayerView.presentDropped = 0; ABAICollageLayerView.presentLogOn = true; ABAICollageLayerView.timingLock.unlock()
             /* 12/10：原生畫面在錄影開始後才會被抓成小圖；靜止時原生不重畫 → 開頭幾格只能靠系統截圖（抓不準 Metal，出現假閃格）。
@@ -251,8 +253,10 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         guard film.count < 900, let win = bridge?.webView?.window, filmRect.width >= 4, filmRect.height >= 4 else { return }
         let c0 = CACurrentMediaTime(); defer { filmCost.append((CACurrentMediaTime() - c0) * 1000) }
         let r = filmRect, full = win.bounds
-        let scale = 72 / r.width
-        let w = 72, h = max(4, Int((r.height * scale).rounded()))
+        let w = 72, h = max(4, Int((r.height * 72 / r.width).rounded()))
+        /* 12/13：畫成寬 216 的大張（存檔看得清楚），判定用的小圖從大張縮（同一格） */
+        let BW = 216, BH = max(12, Int((r.height * CGFloat(BW) / r.width).rounded()))
+        let scale = CGFloat(BW) / r.width
         let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = true; fmt.preferredRange = .standard
         /* 12/10：原生拼圖層開著時不靠系統截圖抓 Metal（會抓到整片黑的假閃格）：
            底下畫「原生最後真正上屏的那一張」，上面疊網頁那層（網頁透明的地方就看到原生） */
@@ -267,13 +271,13 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             natCG = nf.image.cropping(to: cropR)
             filmNatDebug = (nf.image, "img\(nf.image.width)x\(nf.image.height) ds\(Int(nf.size.width))x\(Int(nf.size.height)) k\(nf.k) vf\(Int(nf.viewFrame.minX)),\(Int(nf.viewFrame.minY)),\(Int(nf.viewFrame.width))x\(Int(nf.viewFrame.height)) r\(Int(r.minX)),\(Int(r.minY)),\(Int(r.width))x\(Int(r.height)) crop\(Int(cropR.minX)),\(Int(cropR.minY)),\(Int(cropR.width))x\(Int(cropR.height))")
         }
-        let img = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: fmt).image { rc in
+        let img = UIGraphicsImageRenderer(size: CGSize(width: BW, height: BH), format: fmt).image { rc in
             /* 12/10：先截整個視窗（含網頁介面），再把原生真正上屏的那張（透明處保留）疊上去。
                不能反過來疊網頁：WKWebView 截圖會把透明處畫成不透明底色，整片蓋掉原生 → 假全黑 */
             win.drawHierarchy(in: CGRect(x: -r.minX * scale, y: -r.minY * scale, width: full.width * scale, height: full.height * scale), afterScreenUpdates: false)
             if let nc = natCG {
-                rc.cgContext.saveGState(); rc.cgContext.translateBy(x: 0, y: CGFloat(h)); rc.cgContext.scaleBy(x: 1, y: -1)
-                rc.cgContext.draw(nc, in: CGRect(x: 0, y: 0, width: w, height: h)); rc.cgContext.restoreGState()
+                rc.cgContext.saveGState(); rc.cgContext.translateBy(x: 0, y: CGFloat(BH)); rc.cgContext.scaleBy(x: 1, y: -1)
+                rc.cgContext.draw(nc, in: CGRect(x: 0, y: 0, width: BW, height: BH)); rc.cgContext.restoreGState()
             }
         }
         guard let cg = img.cgImage else { return }
@@ -283,12 +287,12 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                                       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
             ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h)); return true
         }
-        if ok { film.append((CACurrentMediaTime() * 1000, w, h, px)); filmNat.append(natCG) }
+        if ok { film.append((CACurrentMediaTime() * 1000, w, h, px)); filmNat.append(natCG); if filmBig.count < 240 && filmBig.count == film.count - 1 { filmBig.append(cg) } }
     }
     @objc func filmStop(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             self.filmLink?.invalidate(); self.filmLink = nil
-            let frames = self.film; self.film = []; let nats = self.filmNat; self.filmNat = []
+            let frames = self.film; self.film = []; let nats = self.filmNat; self.filmNat = []; let bigs = self.filmBig; self.filmBig = []
             let cost = self.filmCost.sorted(); self.filmCost = []
             ABAICollageLayerView.timingLock.lock(); let plog = ABAICollageLayerView.presentLog; ABAICollageLayerView.presentLog = []; let pDrop = ABAICollageLayerView.presentDropped; ABAICollageLayerView.presentDropped = 0; ABAICollageLayerView.presentLogOn = false; ABAICollageLayerView.filmFrame = nil; ABAICollageLayerView.timingLock.unlock()
             var pChg = 0, pGap = 0.0, pPrev = "", pLast = plog.first?.0 ?? 0
@@ -348,6 +352,9 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                         saved.insert(j); let f = frames[j]
                         if j < nats.count, let nc = nats[j], let np = UIImage(cgImage: nc).pngData() {
                             try? np.write(to: dir.appendingPathComponent(String(format: "%02d-%03d-nat.png", Self.filmSeq, j)))
+                        }
+                        if j < bigs.count, let png = UIImage(cgImage: bigs[j]).pngData() {
+                            try? png.write(to: dir.appendingPathComponent(String(format: "%02d-%03d-%04dms.png", Self.filmSeq, j, Int(f.t - f0.t)))); continue
                         }
                         var px = f.px
                         guard let ctx = CGContext(data: &px, width: f.w, height: f.h, bitsPerComponent: 8, bytesPerRow: f.w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue), let cg = ctx.makeImage(),

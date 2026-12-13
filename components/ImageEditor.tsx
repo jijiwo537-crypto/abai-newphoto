@@ -665,7 +665,7 @@ import { processPixelsParallel, releasePixelPool } from '../utils/pixelParallel'
 import { BATCH_MAX, BATCH_RAW_MAX } from '../utils/batchLimit';
 import { registerTrim, trimMemory } from '../utils/memoryPressure';
 import { makeToneStage, applyToneStage, applySaturation, makeToneFast, vibranceGain } from '../utils/photoToneMath';
-import { buildLocalBase, makeLocalGain, type LocalBase } from '../utils/localTone';
+import { buildLocalBase, makeLocalGain, sampleLocalBase, type LocalBase } from '../utils/localTone';
 /* 快取鍵用短 id 代表照片，不用來源字串：data: 網址有好幾 MB，每格滑桿都把它串進鍵裡，一格就要多花約 15ms */
 const SRC_IDS = new Map<string, number>();
 /* 編號一直往上加、不重複使用：編輯器關掉時整張表清掉（data: 網址當鍵會把好幾 MB 的字串一直留在記憶體裡，
@@ -11014,6 +11014,17 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const b = buffers.current.preview; if (!b?.source || !b.original) return '';
     const half = (d: Uint8ClampedArray, top: boolean) => { let s = 0, n = 0; const y0 = top ? 0 : b.h >> 1, y1 = top ? b.h >> 1 : b.h; for (let y = y0; y < y1; y += 2) for (let x = 0; x < b.w; x += 2) { const i = (y * b.w + x) * 4; s += d[i] + d[i + 1] + d[i + 2]; n++; } return (s / Math.max(1, n) / 3).toFixed(1); };
     return `原圖上/下 ${half(b.original, true)}/${half(b.original, false)}、加光後上/下 ${half(b.source, true)}/${half(b.source, false)}${b.source === b.original ? '（同一份）' : ''}`;
+  };
+  /* 12/13 逐像素診斷：某一點（u、v 0…1，Y＝那一點自己的編碼亮度）照網頁算出來的底圖亮度 B 和增益 g；
+     src＝原圖＋光算的底圖（原生拿的那份）、orig＝原圖算的底圖（畫面 GPU 那條用的） */
+  (window as any).__abaiQaLocalK = (u: number, v: number, Y: number) => {
+    const b = buffers.current.preview, p = paramsRef.current; if (!b?.source) return null;
+    const one = (src: Uint8ClampedArray, tag: string) => {
+      const L = localFor(p, src, b.w, b.h, `qak-${tag}|${b.w}x${b.h}|${srcIdent()}`); if (!L) return null;
+      const B = Math.min(1, Math.max(0, sampleLocalBase(L.base, u, v, Y))), N = L.gain.length - 1, f = B * N, j = Math.min(N - 1, Math.floor(f));
+      return { B, g: L.gain[j] + (L.gain[j + 1] - L.gain[j]) * (f - j) };
+    };
+    return { src: one(b.source, 's'), orig: one(b.original || b.source, 'o') };
   };
   (window as any).__abaiQaCpuPreview = () => {
     const b = buffers.current.preview; if (!b) return null;
