@@ -20,6 +20,9 @@ import { FX_DEFS, hasActiveFx } from './glEffects';
 
 interface LayerApi {
   show(): Promise<void>;
+  available(): Promise<{ available: boolean; anim?: boolean }>;
+  /** 12/13：跟網頁同一個系統時鐘做位移縮放動畫（m＝從「最後位置」到「起點」的變換，WebView 的 CSS 點；start＝開始時間，Unix 毫秒） */
+  animate(o: { a: number; d: number; tx: number; ty: number; start: number; dur: number; x1: number; y1: number; x2: number; y2: number }): Promise<void>;
   update(o: { cells: LayerCell[]; generation: number; backs?: Back[]; solid?: { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number }; cubes?: { key: string; size: number; data: string }[];
     spatial?: SpatialMsg; spatialOff?: boolean; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; canvas?: { l: number; t: number; r: number; b: number } }): Promise<{ missing?: string[] } | void>;
   hide(): Promise<void>;
@@ -474,6 +477,7 @@ export class NativeCollageLayer {
       const api = await nativePlugin<LayerApi>('NativeCollageLayer').catch(() => null);
       if (!api || this.disposed) return false;
       this.api = api;
+      void api.available().then(r => { this.canAnim = !!r?.anim; }).catch(() => {});
       /* 12/9 晚：原生照片已經畫在新位置（只是高解析度還在解）→ 先回報「位置到了」：只記位置記號，網頁在等的位置就能挖洞。
          以前要等高解析度也好了才回報「畫好」，放手那次重畫一定等不到，網頁自己多畫一次照片＋再重畫一次（捏合重畫 3 次的來源） */
       this.placedListener = await api.addListener('placed', d => {
@@ -536,6 +540,7 @@ export class NativeCollageLayer {
   private follow = () => {
     this.raf = 0;
     if (!this.shown || !this.last) return;
+    if (performance.now() < this.animUntil) { this.raf = requestAnimationFrame(this.follow); return; }   // 原生自己在做過場動畫：不跟網頁量到的（變形中的）位置
     const r = this.last.canvas.getBoundingClientRect();
     const key = `${r.left},${r.top},${r.width},${r.height}`;
     if (key !== this.last.key) this.send(this.last.canvas, this.last.cells, true);
@@ -545,6 +550,7 @@ export class NativeCollageLayer {
   /** 12/8 捏合只動鏡頭：網頁那層用 CSS 縮放後馬上呼叫，原生照片同一格就跟上（不用等下一個 rAF 才發現位置變了） */
   track() {
     if (!this.shown || !this.last) return;
+    if (performance.now() < this.animUntil) return;
     const r = this.last.canvas.getBoundingClientRect();
     if (`${r.left},${r.top},${r.width},${r.height}` !== this.last.key) this.send(this.last.canvas, this.last.cells, true);
   }
@@ -581,7 +587,7 @@ export class NativeCollageLayer {
   private send(canvas: HTMLCanvasElement, canvasCells: CanvasCell[], moving = false) {
     if (!this.api) return;
     (globalThis as any).__abaiLayerResend = () => { if (this.last) this.send(this.last.canvas, this.last.cells); };
-    const rect = canvas.getBoundingClientRect();
+    const rect = this.animRect && performance.now() < this.animUntil ? this.animRect : canvas.getBoundingClientRect();
     const nkey = `${rect.left},${rect.top},${rect.width},${rect.height}`;
     /* 12/9：捏合第一格是網頁整張重畫（不是 CSS 移動），位置也變了，一樣要補邊（逐格錄影：第一格閃黑 22 塊）。
        位置一變就當「移動中」，停 200ms 沒再動才收掉補邊 */
@@ -769,6 +775,34 @@ export class NativeCollageLayer {
     if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
     this.restore?.(); this.restore = null;
     if (was) { await this.api?.hide().catch(() => {}); this.onReady(); }
+  }
+
+  /** 12/13 使用者回報「進出動畫頁時遮罩跟底圖時機不同」：原生跟網頁位置以前靠每格量了再送，慢一格。
+      改成兩邊各自用系統的動畫（同一個時鐘、同一條曲線、同一個開始時間）—— iOS 的網頁動畫本來就交給系統合成器跑 */
+  private canAnim = false;
+  private animUntil = 0;
+  private animRect: DOMRect | null = null;
+  private animTimer = 0;
+  /** 呼叫時畫布已經在最後位置（還沒套起點變換）。回傳 false＝原生不支援，呼叫端照舊逐格跟 */
+  animateFrom(m: { a: number; d: number; tx: number; ty: number }, startPerf: number, dur: number, curve: [number, number, number, number]): boolean {
+    if (!this.canAnim || !this.api || !this.shown || !this.last || this.spatial) return false;
+    const now = performance.now();
+    this.animRect = this.last.canvas.getBoundingClientRect();
+    this.animUntil = startPerf + dur + 40;
+    this.send(this.last.canvas, this.last.cells, true);   // 原生先換到最後位置（同一批訊息裡緊接著套起點變換，畫面上不會先跳到終點）
+    void this.api.animate({ ...m, start: performance.timeOrigin + startPerf, dur, x1: curve[0], y1: curve[1], x2: curve[2], y2: curve[3] }).catch(() => {});
+    if (this.animTimer) clearTimeout(this.animTimer);
+    this.animTimer = window.setTimeout(() => { this.animTimer = 0; this.animUntil = 0; this.animRect = null; this.track(); }, Math.max(0, startPerf + dur + 40 - now));
+    { const fl = (globalThis as any).__abaiFilmLog; if (fl) fl.push({ t: now, sig: '', ev: 'anim' }); }
+    return true;
+  }
+  /** 過場被打斷（又切頁）：原生動畫停在最後位置，回到逐格跟 */
+  cancelAnim() {
+    if (!this.animUntil) return;
+    this.animUntil = 0; this.animRect = null;
+    if (this.animTimer) { clearTimeout(this.animTimer); this.animTimer = 0; }
+    void this.api?.animate({ a: 1, d: 1, tx: 0, ty: 0, start: 0, dur: 0, x1: 0, y1: 0, x2: 1, y2: 1 }).catch(() => {});
+    this.track();
   }
 
   private ro: ResizeObserver | null = null;

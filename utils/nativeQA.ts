@@ -2266,6 +2266,39 @@ async function scenarioPro(run: string) {
       return { ok, detail: lines.join('；') || '離開動畫頁兩次都沒有跳' };
     } },
     /* 12/10 使用者回報：單張照片套第一個濾鏡後點別的濾鏡沒反應、強度滑桿調不動、拉到 0 時全部照片的濾鏡一起消失 */
+    /* 12/13 使用者：創意拼圖（主頁入口、有遮罩圖案）放大縮小時照片被裁切、放手彈一下。
+       逐格錄影每一段捏合（裁切＝突然黑一塊／只剩底色、彈＝放手後倍率或照片位置跳） */
+    { id: 'creativePinchFilm', name: '創意拼圖捏合：不裁切、放手不彈（逐格錄影）', run: async (): Promise<StepOut> => {
+      const f = await photos(3); (window as any).__abaiQAFiles = () => f;
+      const lines: string[] = []; let ok = true; const g = window as any;
+      try {
+        click(await waitFor(() => findButton(TOOL_ENTRY.collage), 20000, '創意拼圖入口'));
+        const st = await waitFor(() => document.querySelector('[data-creative-stage]') as HTMLElement | null, 30000, '拼圖畫面'); await sleep(3000);
+        const cv = st.querySelector('canvas') as HTMLCanvasElement | null; if (!cv) return { ok: false, detail: '找不到畫布' };
+        const r = st.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+        const raf = () => new Promise<number>(res => requestAnimationFrame(res));
+        const pe = (type: string, id: number, px: number, py: number) => cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: id, isPrimary: id === 31 }));
+        const vk = () => +(g.__abaiViewT?.()?.k ?? 1);
+        lines.push(`（原生：${g.__abaiLayerWhy ? '沒接手：' + g.__abaiLayerWhy : '接手'}）`);
+        const pinch = async (label: string, from: number, to: number) => {
+          const on = await filmStart(st);
+          pe('pointerdown', 31, cx - from, cy); await raf(); pe('pointerdown', 32, cx + from, cy); await raf();
+          for (let i = 1; i <= 16; i++) { const d = from + (to - from) * i / 16; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf(); }
+          await raf(); const k0 = vk(), box0 = g.__abaiLayerBox; g.__abaiLayerBoxLog = [];
+          pe('pointerup', 32, cx + to, cy); await raf(); pe('pointerup', 31, cx - to, cy);
+          let lo = k0, hi = k0; const t0 = performance.now();
+          while (performance.now() - t0 < 900) { await raf(); const v = vk(); lo = Math.min(lo, v); hi = Math.max(hi, v); }
+          const blog = (g.__abaiLayerBoxLog || []) as { l: number; t: number; r: number; b: number }[]; g.__abaiLayerBoxLog = null;
+          let dev = 0; if (box0) for (const b of blog) dev = Math.max(dev, Math.abs(b.l - box0.l), Math.abs(b.t - box0.t), Math.abs(b.r - box0.r), Math.abs(b.b - box0.b));
+          const kj = Math.max(hi - k0, k0 - lo) / Math.max(k0, .01), bad = kj > 0.02 || dev > 1.5;
+          if (on && !filmJudge(label, to > from ? 'zoomIn' : 'zoomOut', await filmStop(), lines)) ok = false;
+          lines.push(`${bad ? '✗' : '✓'} 放手不彈（${label}）：倍率 ${k0.toFixed(2)}→${vk().toFixed(2)}（範圍 ${lo.toFixed(2)}～${hi.toFixed(2)}）、照片位置最多跳 ${dev.toFixed(1)} 點`); if (bad) ok = false;
+        };
+        await pinch('放大', 30, 90); await pinch('再放大', 40, 120); await pinch('縮小一點', 120, 70);
+        await pinch('縮到 1 倍以下', 150, 10); await pinch('放大一點', 50, 62); await pinch('縮回', 120, 20);
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
+      return { ok, detail: lines.join('；') };
+    } },
     { id: 'collageOwnFilter', name: '拼圖單張濾鏡：換濾鏡、調強度、強度 0 只影響這張', run: async (): Promise<StepOut> => {
       const f = await photos(5); (window as any).__abaiQAFiles = () => f;
       const lines: string[] = []; let ok = true;

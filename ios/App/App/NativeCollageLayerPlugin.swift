@@ -152,6 +152,42 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     private let commandQueue: MTLCommandQueue
     private let ciContext: CIContext
     var cells: [Cell] = [] { didSet { setNeedsDisplay() } }
+    /// 12/13：過場動畫（跟網頁的系統動畫同一個時鐘、同一條曲線）。from＝起點變換，begin＝CACurrentMediaTime 的開始時間
+    struct Anim { let from: CGAffineTransform; let begin: CFTimeInterval; let dur: CFTimeInterval; let x1: Double; let y1: Double; let x2: Double; let y2: Double }
+    var anim: Anim? { didSet { animLinkSync(); setNeedsDisplay() } }
+    private var animLink: CADisplayLink?
+    /// 這一格會上屏的時間（CADisplayLink.targetTimestamp）：動畫照這個時間算位置，跟系統動畫同一格對齊
+    private var animTarget: CFTimeInterval = 0
+    private final class AnimProxy { weak var v: ABAICollageLayerView?; init(_ v: ABAICollageLayerView) { self.v = v }
+        @objc func tick(_ l: CADisplayLink) { v?.animTick(l) } }
+    private func animLinkSync() {
+        if anim != nil, animLink == nil {
+            let l = CADisplayLink(target: AnimProxy(self), selector: #selector(AnimProxy.tick(_:)))
+            l.add(to: .main, forMode: .common); animLink = l
+        } else if anim == nil, let l = animLink { l.invalidate(); animLink = nil; animTarget = 0 }
+    }
+    fileprivate func animTick(_ l: CADisplayLink) {
+        animTarget = l.targetTimestamp
+        guard let a = anim else { return }
+        if animTarget > a.begin + a.dur + 0.05 { anim = nil; return }   // 結束：最後一格（不變形）由 didSet 排的重畫畫
+        setNeedsDisplay()
+    }
+    /// 現在這一格的變換（nil＝不在動畫中）
+    func animTransform() -> CGAffineTransform? {
+        guard let a = anim else { return nil }
+        let now = animTarget > 0 ? animTarget : CACurrentMediaTime()
+        let t = a.dur > 0 ? min(1, max(0, (now - a.begin) / a.dur)) : 1
+        if t >= 1 { return nil }
+        var u = t   // cubic-bezier：解 x(u)=t 再取 y(u)（跟網頁同一條曲線）
+        for _ in 0..<8 {
+            let x = 3 * (1 - u) * (1 - u) * u * a.x1 + 3 * (1 - u) * u * u * a.x2 + u * u * u - t
+            let dx = 3 * (1 - u) * (1 - u) * a.x1 + 6 * (1 - u) * u * (a.x2 - a.x1) + 3 * u * u * (1 - a.x2)
+            if abs(dx) < 1e-6 { break }
+            u = min(1, max(0, u - x / dx))
+        }
+        let e = CGFloat(3 * (1 - u) * (1 - u) * u * a.y1 + 3 * (1 - u) * u * u * a.y2 + u * u * u), k = 1 - e, f = a.from
+        return CGAffineTransform(a: f.a * k + e, b: 0, c: 0, d: f.d * k + e, tx: f.tx * k, ty: f.ty * k)
+    }
     /// 12/8：已經排了重畫、還沒畫（排了的那一格會用最新的 generation 回報畫好）
     private(set) var drawQueued = false
     /// 上一格畫的時候所有照片都畫好了（之後內容完全沒變就可以直接回報畫好，不用再畫一次）
@@ -498,6 +534,14 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         drawQueued = false
         let drawStart = CACurrentMediaTime()
         let ds = drawableSize
+        /* 12/13 過場動畫中：照片、底色、畫布範圍套這一格的變換（外圍底色和可畫範圍不動，跟網頁一樣只有預覽框在動） */
+        let axf = animTransform()
+        let cells: [Cell] = axf.map { x in self.cells.map { c in
+            var m = Cell(path: c.path, rect: c.rect.applying(x), place: c.place.applying(x), cube: c.cube, gcube: c.gcube, optics: c.optics,
+                         seam: c.seam.map { s in Seam(g: s.g, box: s.box.applying(x), left: s.left * x.a, top: s.top * x.d, right: s.right * x.a, bottom: s.bottom * x.d) })
+            m.dim = c.dim; return m } } ?? self.cells
+        let solid = axf.flatMap { x in self.solid.map { (rect: $0.rect.applying(x), color: $0.color) } } ?? self.solid
+        let canvasRect = axf.flatMap { x in self.canvasRect.map { $0.applying(x) } } ?? self.canvasRect
         /* 12/8 專業測試：拿畫面緩衝要等多久（拿不到會卡住主執行緒，App 整個畫面跟著掉格） */
         let waitStart = CACurrentMediaTime()
         guard ds.width > 0, ds.height > 0, let drawable = currentDrawable, let buffer = commandQueue.makeCommandBuffer() else { return }
@@ -786,6 +830,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "show", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "update", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "hide", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "animate", returnType: CAPPluginReturnPromise),
     ]
     private var view: ABAICollageLayerView?
     private var memoryObserver: NSObjectProtocol?
@@ -805,7 +850,22 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let flip: String = ABAICollageLayerView.flipProbe.map { $0.map { $0 ? "顛倒（已翻回）" : "沒顛倒" } ?? "看不出來（不用金字塔）" } ?? "還沒測"
         call.resolve(["cpuLevel": parts.map { $0[0] }, "cpuTask": parts.map { $0[1] }, "drawableWait": dw, "mainGaps": gaps, "cpu": t.cpu, "gpu": t.gpu, "composes": cs, "skips": sk, "levelHits": lh, "levelMiss": lm, "levelMade": lmade, "zoomLanczos": zl, "levelFlip": flip, "opaqueFlips": NativePreviewPlugin.opaqueFlips])
     }
-    @objc func available(_ call: CAPPluginCall) { call.resolve(["available": MTLCreateSystemDefaultDevice() != nil]) }
+    @objc func available(_ call: CAPPluginCall) { call.resolve(["available": MTLCreateSystemDefaultDevice() != nil, "anim": true]) }
+
+    /// 12/13：過場動畫跟網頁同一個時鐘（使用者回報進出動畫頁時底圖跟遮罩時機不同）。
+    /// a/d/tx/ty＝起點變換（WebView 的 CSS 點，左上為原點），start＝開始時間（Unix 毫秒），dur＝毫秒；dur 0＝停掉
+    @objc func animate(_ call: CAPPluginCall) {
+        func n(_ k: String, _ def: Double) -> Double { call.getDouble(k) ?? def }
+        let from = CGAffineTransform(a: n("a", 1), b: 0, c: 0, d: n("d", 1), tx: n("tx", 0), ty: n("ty", 0))
+        let dur = n("dur", 0) / 1000
+        let begin = CACurrentMediaTime() + (n("start", 0) / 1000 - Date().timeIntervalSince1970)
+        let curve = (n("x1", 0.42), n("y1", 0), n("x2", 0.58), n("y2", 1))
+        DispatchQueue.main.async {
+            guard let v = self.view else { call.resolve(); return }
+            v.anim = dur > 0 && from.a > 0 && from.d > 0 ? .init(from: from, begin: begin, dur: dur, x1: curve.0, y1: curve.1, x2: curve.2, y2: curve.3) : nil
+            call.resolve()
+        }
+    }
 
     @objc func show(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
