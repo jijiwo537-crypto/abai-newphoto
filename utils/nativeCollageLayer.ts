@@ -786,6 +786,13 @@ export class NativeCollageLayer {
 const takePhotoCellNoted: typeof takePhotoCell = (ctx, photo, crop, dx, dy, dw, dh, clip, dim) => {
   const ok = takePhotoCell(ctx, photo, crop, dx, dy, dw, dh, clip, dim);
   if (!ok && !exportSink && sink && sink.canvas === ctx.canvas) (sink.web ||= new Map()).set(photo.origSrc || photo.src, JSON.stringify(photo.fx ?? null));
+  /* 12/13 測試：網頁自己畫照片（原生沒收）的原因，連同時間記下來（進動畫頁那幾格原生收到 0 張） */
+  { const g = globalThis as any;
+    if (!ok && !exportSink && Array.isArray(g.__abaiCellMiss) && g.__abaiCellMiss.length < 40) {
+      const m = ctx.getTransform();
+      const why = !sink ? '沒sink' : sink.canvas !== ctx.canvas ? '別張畫布' : !cellPath(photo) ? '沒路徑' : (m.b || m.c || m.a <= 0 || m.d <= 0) ? `變形${m.a.toFixed(2)}/${m.d.toFixed(2)}` : (crop.sw <= 0 || crop.sh <= 0) ? '裁切0' : (dim && !sink.solo) ? '變暗' : '色表null';
+      g.__abaiCellMiss.push(`${Math.round(performance.now())}:${why}`);
+    } }
   return ok;
 };
 (globalThis as { __abaiPhotoCellSink?: typeof takePhotoCell }).__abaiPhotoCellSink = takePhotoCellNoted;

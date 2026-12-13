@@ -2242,8 +2242,11 @@ async function scenarioPro(run: string) {
           /* 12/13 使用者：進、出動畫頁都會閃黑、抖一下（原生底圖慢一格、跟遮罩不同步）→ 進和出都錄 */
           const judge = async (label: string, tap: HTMLElement) => {
             const on = await filmStart(st);
+            const gm = window as any; gm.__abaiCellMiss = []; const tc = performance.now();
             click(tap); await sleep(1500);
             const film = on ? await filmStop() : null;
+            { const ms = (gm.__abaiCellMiss || []) as string[]; gm.__abaiCellMiss = null;
+              lines.push(`（${label} 原生沒收的照片：${ms.length ? ms.slice(0, 12).map(s => { const [t, w] = s.split(':'); return `${Math.round(+t - tc)}ms ${w}`; }).join('、') : '沒有'}）`); }
             /* 切頁只有 0.4 秒過場會變，不能用「滑桿要一直跟著變」的判定；只看閃一下、突然黑一塊 */
             if (on && film && film.n >= 4) {
               const spikes = film.spike.filter(v => v > 0).length;
