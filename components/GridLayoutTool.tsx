@@ -13816,7 +13816,13 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const layoutMotionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [, bumpLayoutMotion] = useState(0);
   const markLayoutMotion = (id: string) => {
-    if (!layoutMotion.current.has(id)) { layoutMotion.current.add(id); bumpLayoutMotion(v => v + 1); }
+    if (!layoutMotion.current.has(id)) {
+      layoutMotion.current.add(id);
+      /* 12/14：升層當下就直接寫到外框上（跟第一格的 transform 同一格），不等 React 下一次重畫 ——
+         以前第一格已經縮放、下一兩格才升層，升層那一格 iOS 重新點陣化，實機逐格 91／100ms 照片右緣露出一條底色 */
+      document.querySelectorAll<HTMLElement>(`[data-layout-wrapper][data-layout-id="${id}"]`).forEach(el => { el.style.willChange = 'transform'; });
+      bumpLayoutMotion(v => v + 1);
+    }
     if (layoutMotionTimer.current) clearTimeout(layoutMotionTimer.current);
     layoutMotionTimer.current = setTimeout(() => {
       layoutMotionTimer.current = null;

@@ -814,8 +814,12 @@ export class NativeCollageLayer {
     if (!this.animUntil) return;
     this.animUntil = 0; this.animRect = null;
     if (this.animTimer) { clearTimeout(this.animTimer); this.animTimer = 0; }
-    void this.api?.animate({ a: 1, d: 1, tx: 0, ty: 0, start: 0, dur: 0, x1: 0, y1: 0, x2: 1, y2: 1 }).catch(() => {});
-    this.track();
+    /* 12/14：停掉動畫跟目前位置放同一則訊息（以前分兩則：中間一格原生跳到終點，進動畫頁 143ms 上緣露一條照片） */
+    if (this.shown && this.last && this.api) {
+      this.pendingAnim = { a: 1, d: 1, tx: 0, ty: 0, start: 0, delay: 0, dur: 0, x1: 0, y1: 0, x2: 1, y2: 1 };
+      sendWhy = 'animStop'; this.send(this.last.canvas, this.last.cells, true);
+      if (this.pendingAnim) { void this.api.animate(this.pendingAnim).catch(() => {}); this.pendingAnim = null; this.track(); }
+    }
   }
 
   private ro: ResizeObserver | null = null;

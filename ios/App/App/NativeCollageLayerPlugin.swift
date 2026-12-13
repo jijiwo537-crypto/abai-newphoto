@@ -946,19 +946,20 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
            let bytes = Data(base64Encoded: data), bytes.count == w * h * 4 { workBytes = [UInt8](bytes) }
         let spatialOff = call.getBool("spatialOff") ?? false
         var anim: ABAICollageLayerView.Anim? = nil
+        var animStop = false
         if let ao = call.getObject("anim") {
             func n(_ k: String, _ def: Double) -> Double { (ao[k] as? NSNumber)?.doubleValue ?? def }
             let from = CGAffineTransform(a: n("a", 1), b: 0, c: 0, d: n("d", 1), tx: n("tx", 0), ty: n("ty", 0))
             let dur = n("dur", 0) / 1000
             let begin = (ao["delay"] as? NSNumber).map { CACurrentMediaTime() + $0.doubleValue / 1000 } ?? (CACurrentMediaTime() + (n("start", 0) / 1000 - Date().timeIntervalSince1970))
-            if dur > 0, from.a > 0, from.d > 0 { anim = .init(from: from, begin: begin, dur: dur, x1: n("x1", 0.42), y1: n("y1", 0), x2: n("x2", 0.58), y2: n("y2", 1)) }
+            if dur > 0, from.a > 0, from.d > 0 { anim = .init(from: from, begin: begin, dur: dur, x1: n("x1", 0.42), y1: n("y1", 0), x2: n("x2", 0.58), y2: n("y2", 1)) } else { animStop = true }
         }
         let qaNoCube = call.getBool("qaNoCube")
         DispatchQueue.main.async {
             guard let v = self.view else { call.resolve(); return }
             if let web = self.bridge?.webView, v.frame != web.frame { v.frame = web.frame }
             /* 12/13：過場動畫跟「換到最後位置」同一則訊息、同一格生效（分兩則可能中間一格先跳到終點） */
-            if let a = anim { v.anim = a }
+            if let a = anim { v.anim = a } else if animStop { v.anim = nil }   // 12/14：停掉動畫跟新位置同一則生效
             v.viewClip = viewClip
             v.canvasRect = canvasRect; v.moving = moving
             if v.solid?.rect != solid?.rect || v.solid?.color != solid?.color { v.solid = solid; v.setNeedsDisplay() }

@@ -8227,7 +8227,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         }
         return 3 * (1 - u) * u * u + u * u * u;
       };
-      const t0 = performance.now();
+      let t0 = performance.now();
       let raf = 0, dx = 0, dy = 0, stopped = false;
       // 版面尺寸一變（工具欄還在縮、底圖尺寸重算），在同一格畫面裡就把 transform 重新對準 ——
       // ResizeObserver 在排版之後、繪製之前執行，所以新尺寸跟對應的縮放一定落在同一格
@@ -8235,7 +8235,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const clear = () => { stopped = true; cancelAnimationFrame(raf); observer?.disconnect(); frame.style.transform = ''; motionFrameAnimationRef.current = null; nativeLayerRef.current?.track(); };
       const apply = () => {
         if (stopped) return false;
-        const p = Math.min(1, (performance.now() - t0) / 420);
+        const p = Math.max(0, Math.min(1, (performance.now() - t0) / 420));
         // 目前（不含我們這層 transform）的框：位置扣掉自己加的位移（transform-origin 在左上，縮放不動左上角），大小用版面尺寸
         const r = frame.getBoundingClientRect();
         const nl = r.left - dx, nt = r.top - dy, nw = frame.offsetWidth, nh = frame.offsetHeight;
@@ -8269,6 +8269,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         const startPerf = performance.now() + 50;   // 留 3 格：切面板那一格主執行緒很忙，原生也要時間收到
         syncNative = !!nativeLayerRef.current?.animateFrom({ a: sx, d: sy, tx: r0.left + ox - sx * r0.left, ty: r0.top + oy - sy * r0.top }, startPerf, 420, [0.42, 0, 0.58, 1]);
         if (syncNative) {
+          t0 = startPerf;   // 12/14：中途交回 JS 時跟原生／網頁動畫同一個起點（以前差 50ms，交接那格會跳）
           frame.style.willChange = 'transform';
           frame.style.transform = startT;   // 開始前停在起點；結束時 fill 停在終點，再一起清掉
           const wa = frame.animate([{ transform: startT }, { transform: 'translate(0px,0px) scale(1,1)' }], { duration: 420, easing: 'cubic-bezier(0.42,0,0.58,1)', fill: 'forwards' });
@@ -8303,7 +8304,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           if (Math.abs(l - L0) < .5 && Math.abs(t - T0) < .5) return;
         }
         waapi.cancel(); waapi = null; frame.style.willChange = '';
-        if (syncNative) { syncNative = false; frame.style.transform = ''; nativeLayerRef.current?.cancelAnim(); }
+        /* 12/14：先把網頁放到這一刻的位置，再停原生動畫（原生停掉時直接用這個位置，不會先跳到終點） */
+        if (syncNative) { syncNative = false; frame.style.transform = ''; if (apply()) raf = requestAnimationFrame(step); nativeLayerRef.current?.cancelAnim(); return; }
         step();
       };
       if (typeof ResizeObserver !== 'undefined') {
