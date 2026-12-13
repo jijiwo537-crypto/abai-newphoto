@@ -445,13 +445,13 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                     .clampedToExtent().cropped(to: p.clip).composited(over: acc)
             }
             self?.workScaled = keep
-            /* 網頁那層：未預乘 RGBA8（第 0 列在上）→ 預乘、翻成 Core Image 方向，疊在照片上；整張在 GPU 上合成，讀回未預乘 sRGB */
+            /* 網頁那層：未預乘 RGBA8（第 0 列在上）→ 預乘，疊在照片上；整張在 GPU 上合成，讀回未預乘 sRGB。
+               12/14 實機：Core Image 讀寫點陣本來就是「第 0 列在上」，原本多翻兩次 → 網頁層翻兩次剛好抵銷，
+               但照片部分被上下顛倒，整體柔光從顛倒的照片算（光暈位置上下相反）。兩次都拿掉 */
             let webImg = CIImage(bitmapData: Data(web), bytesPerRow: w * 4, size: CGSize(width: w, height: h), format: .RGBA8, colorSpace: ABAIImageCore.sRGB)
                 .premultiplyingAlpha()
-                .transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(h)))
             let out = webImg.composited(over: acc)
                 .unpremultiplyingAlpha()
-                .transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(h)))
             var px = [UInt8](repeating: 0, count: w * h * 4)
             ctx.render(out, toBitmap: &px, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: ABAIImageCore.sRGB)
             return px
