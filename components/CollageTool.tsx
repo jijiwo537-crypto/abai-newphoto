@@ -4944,8 +4944,6 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const liveViewPaintRef = useRef<((next:{k:number;tx:number;ty:number},precise?:boolean)=>void)|null>(null);
   /** 捏合只動鏡頭（見 liveViewPaintRef）：上一次正式畫的倍率、手停下來補正式重畫的計時器 */
   const pinchCamRef = useRef<{k:number}|null>(null);
-  /** 捏合同步（abaiPinchSync）：下一格要換上的鏡頭 */
-  const pinchSyncRef = useRef('');
   const pinchIdleRef = useRef(0);
   const flushView = useCallback((commit = false) => {
     if (viewFrameRef.current) cancelAnimationFrame(viewFrameRef.current);
@@ -7792,14 +7790,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         if(camOk&&base&&(camThenSharpen||(ratio<=1?ratio>1/3&&!(partialDrawn&&ratio<1-1e-4):density>=1))){
       if(camThenSharpen)requestAnimationFrame(()=>{if(viewPinchRef.current)liveViewPaintRef.current?.(viewTRef.current,true);});
       {const g=globalThis as any;if(g.__abaiPinchQA)g.__abaiPinchMinDensity=Math.min(g.__abaiPinchMinDensity??9,density);}
-      frame.style.transformOrigin='50% 50%';
-      {const want=Math.abs(ratio-1)<1e-4?'':`scale(${ratio})`;
-        /* 12/14 實機逐格（快速捏合）：原生照片固定比網頁晚一格出現 → 一格縮很多時兩層對不上。
-           開關 abaiPinchSync='1'：先用新鏡頭量好位置送給原生，網頁這一格維持舊鏡頭，下一格才換 → 兩層同一格出現。測試比對兩種後決定預設 */
-        let sync=false;try{sync=localStorage.getItem('abaiPinchSync')==='1';}catch{/* 無痕 */}
-        if(sync&&L?.active){const prev=frame.style.transform;frame.style.transform=want;L.track();frame.style.transform=prev;L.skipFollow=1;
-          pinchSyncRef.current=want;requestAnimationFrame(()=>{if(pinchSyncRef.current===want&&viewPinchRef.current)frame.style.transform=want;});}
-        else{frame.style.transform=want;L?.track();}}
+      frame.style.transformOrigin='50% 50%';frame.style.transform=Math.abs(ratio-1)<1e-4?'':`scale(${ratio})`;
+      L?.track();
       if(pinchIdleRef.current)clearTimeout(pinchIdleRef.current);
       pinchIdleRef.current=window.setTimeout(()=>{pinchIdleRef.current=0;if(viewPinchRef.current||performance.now()<wheelUntilRef.current){const g=globalThis as any;if(g.__abaiPinchQA!==undefined)g.__abaiPinchIdle=(g.__abaiPinchIdle||0)+1;liveViewPaintRef.current?.(viewTRef.current,true);}},90);
       const g=globalThis as any;if(g.__abaiPinchQA)g.__abaiPinchCam=(g.__abaiPinchCam||0)+1;

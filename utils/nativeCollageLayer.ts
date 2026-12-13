@@ -535,8 +535,6 @@ export class NativeCollageLayer {
   /** 已經送給原生的色表（原生收起來重開時清空） */
   private sentCubes = new Set<string>();
   private raf = 0;
-  /** 捏合同步：接下來幾次跟隨迴圈不送（見 follow） */
-  skipFollow = 0;
   private stillTimer = 0;
   private emptyTimer = 0;
   private pendingEmpty: HTMLCanvasElement | null = null;
@@ -547,8 +545,6 @@ export class NativeCollageLayer {
     if (performance.now() < this.animUntil) { this.raf = requestAnimationFrame(this.follow); return; }   // 原生自己在做過場動畫：不跟網頁量到的（變形中的）位置
     const r = this.last.canvas.getBoundingClientRect();
     const key = `${r.left},${r.top},${r.width},${r.height}`;
-    /* 12/14 捏合同步（abaiPinchSync）：原生已先收到下一格的位置、網頁這一格還是舊鏡頭 → 這一格別把舊位置送回去 */
-    if (this.skipFollow > 0) { this.skipFollow--; this.raf = requestAnimationFrame(this.follow); return; }
     if (key !== this.last.key) { sendWhy = 'follow'; this.send(this.last.canvas, this.last.cells, true); }
     this.raf = requestAnimationFrame(this.follow);
   };
