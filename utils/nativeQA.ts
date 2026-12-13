@@ -32,6 +32,8 @@ async function waitFor<T>(fn: () => T | null | undefined | false, ms: number, wh
 
 /** 測試程式現在的動作：寫進穩定性心跳，網頁程序被關掉時紀錄看得出停在哪一步 */
 import { gpuTraceMB, gpuTraceTop, heapTraceMB, heapTraceSummary, heapGrowthTop, heapImgMB, heapImgTop, glHeavyTake } from './qaGpuTrace';
+/* 12/13 逐點診斷：「柔光＋陰影 1」那一項的成品／畫面。放模組層：修圖前半／後半是兩次呼叫，兩項可能分在不同半 */
+let probeRef: { nat: Uint8ClampedArray; pv: Uint8ClampedArray; H: number } | null = null;
 /** 測試規則版本：改到「某項測試怎麼做、怎麼判定」時加一（聰明略過的指紋會跟著變，所有項目重跑一次）。
     只是加量測、改回報文字就不要動它（見 vite.config.ts 的 qaFingerprints） */
 /** 原生開關（12/8 起 App 裡預設打開）：這一輪是原生（'1'）還是網頁畫法對照（'0'）；各項比對完用 natRestore 回到這一輪的設定 */
@@ -1831,7 +1833,6 @@ async function scenarioPro(run: string) {
     };
     const memSeq: number[] = [];
     /* 12/13 逐點診斷用：陰影 1 那一項的成品／畫面（640 寬），和某一點 9×9 平均的編碼亮度（0…255） */
-    let probeRef: { nat: Uint8ClampedArray; pv: Uint8ClampedArray; H: number } | null = null;
     const lumAt = (d: Uint8ClampedArray, H: number, x: number, y: number) => { let s = 0, n = 0;
       for (let yy = Math.max(0, y - 4); yy <= Math.min(H - 1, y + 4); yy++) for (let xx = Math.max(0, x - 4); xx <= Math.min(639, x + 4); xx++) { const i = (yy * 640 + xx) * 4; s += .2126 * d[i] + .7152 * d[i + 1] + .0722 * d[i + 2]; n++; }
       return s / Math.max(1, n); };
