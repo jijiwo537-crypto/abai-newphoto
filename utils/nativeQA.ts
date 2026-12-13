@@ -2292,7 +2292,8 @@ async function scenarioPro(run: string) {
           let dev = 0; if (box0) for (const b of blog) dev = Math.max(dev, Math.abs(b.l - box0.l), Math.abs(b.t - box0.t), Math.abs(b.r - box0.r), Math.abs(b.b - box0.b));
           const kj = Math.max(hi - k0, k0 - lo) / Math.max(k0, .01), bad = kj > 0.02 || dev > 1.5;
           if (on && !filmJudge(label, to > from ? 'zoomIn' : 'zoomOut', await filmStop(), lines)) ok = false;
-          lines.push(`${bad ? '✗' : '✓'} 放手不彈（${label}）：倍率 ${k0.toFixed(2)}→${vk().toFixed(2)}（範圍 ${lo.toFixed(2)}～${hi.toFixed(2)}）、照片位置最多跳 ${dev.toFixed(1)} 點`); if (bad) ok = false;
+          const bs = (b?: { l: number; t: number; r: number; b: number }) => b ? `${Math.round(b.l)},${Math.round(b.t)},${Math.round(b.r)},${Math.round(b.b)}` : '-';
+          lines.push(`${bad ? '✗' : '✓'} 放手不彈（${label}）：倍率 ${k0.toFixed(2)}→${vk().toFixed(2)}（範圍 ${lo.toFixed(2)}～${hi.toFixed(2)}）、照片位置最多跳 ${dev.toFixed(1)} 點${bad ? `〔放手前 ${bs(box0)} → 之後 ${blog.slice(0, 4).map(bs).join(' / ')}；原生可畫範圍 ${bs(g.__abaiLayerView)}〕` : ''}`); if (bad) ok = false;
         };
         await pinch('放大', 30, 90); await pinch('再放大', 40, 120); await pinch('縮小一點', 120, 70);
         await pinch('縮到 1 倍以下', 150, 10); await pinch('放大一點', 50, 62); await pinch('縮回', 120, 20);
