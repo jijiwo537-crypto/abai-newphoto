@@ -327,7 +327,10 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             /* 12/9：閃的那幾格前後各兩格存成圖（Documents/qa-film/第幾次-格.png），測試完拉回 Mac 親眼看是真閃還是錄影誤判 */
             Self.filmSeq += 1
             if let doc = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
-                let dir = doc.appendingPathComponent("qa-film"); try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                let dir = doc.appendingPathComponent("qa-film")
+                /* 12/13：這次 App 啟動的第一段錄影先清掉舊的（以前新舊混在一起，同名覆蓋、對不上是哪一輪） */
+                if Self.filmSeq == 1 { try? FileManager.default.removeItem(at: dir) }
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 var saved = Set<Int>()
                 if let (dimg, dtxt) = self.filmNatDebug, let png = UIImage(cgImage: dimg).pngData() {
                     try? png.write(to: dir.appendingPathComponent(String(format: "%02d-native.png", Self.filmSeq)))
@@ -338,6 +341,8 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 var marks = spike
                 if let mi = dark.indices.max(by: { dark[$0] < dark[$1] }), mi < marks.count, dark[mi] > (dark.first ?? 0) + 0.01 { marks[mi] = max(marks[mi], 1) }
                 if !marks.isEmpty { marks[marks.count - 1] = max(marks[marks.count - 1], 1) }
+                /* 12/13：「突然黑一塊」的格子（比前後兩格都暗 1% 以上）也存 */
+                if dark.count >= 3 { for i in 1..<(dark.count - 1) where i < marks.count && dark[i] - max(dark[i - 1], dark[i + 1]) > 0.01 { marks[i] = max(marks[i], 1) } }
                 for (i, sp) in marks.enumerated() where sp > 0 && saved.count < 15 {
                     for j in max(0, i - 2)...min(frames.count - 1, i + 2) where !saved.contains(j) {
                         saved.insert(j); let f = frames[j]
