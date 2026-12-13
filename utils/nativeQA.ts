@@ -2942,7 +2942,7 @@ async function scenarioPro(run: string) {
     /* 12/13 使用者：創意拼圖放大縮小有裁切、放手彈一下，跨頁拼圖（尤其佈局）也要查。
        整張畫面縮放＋選中佈局後縮放，每段逐格錄影；放手後 0.9 秒內頁面／佈局的大小位置不能再跳 */
     { id: 'layoutPinchFilm', name: '跨頁拼圖捏合（整頁、佈局）：不裁切、放手不彈（逐格錄影）', run: async () => {
-      const files = await photos(4); (window as any).__abaiQAFiles = () => files; (window as any).__abaiFilmAll = true;   // 12/14：每格都存，拉回 Mac 看那 1 格暗的是什麼
+      const files = await photos(4); (window as any).__abaiQAFiles = () => files;
       enterTool(TOOL_ENTRY.layout)(); await settle(); await sleep(1500);
       const vp = await waitFor(() => document.querySelector('[data-grid-preview-viewport]') as HTMLElement | null, 10000, '跨頁拼圖畫面');
       const page = await waitFor(() => document.querySelector('[data-page-id]') as HTMLElement | null, 10000, '跨頁拼圖頁面');
