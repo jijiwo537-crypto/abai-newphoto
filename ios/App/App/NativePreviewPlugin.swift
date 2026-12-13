@@ -135,8 +135,10 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
         img = img.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
         /* 12/14 實機（nativeEditPreview）：縮小用 affine 是雙線性、縮超過一半會跳像素 → 邊緣小區塊跟網頁（高品質縮放）差 11～12。
            縮小時改用 Lanczos（有濾波），跟網頁一樣平順；放大仍用 affine */
-        if k < 0.999, let f = CIFilter(name: "CILanczosScaleTransform") {
+        /* 12/14 實機量：Lanczos 比網頁銳利約 5%（色塊邊緣差 10）。網頁高品質縮放較柔和 → 改用 Mitchell 雙三次（B=C=1/3，不加銳） */
+        if k < 0.999, let f = CIFilter(name: "CIBicubicScaleTransform") {
             f.setValue(img, forKey: kCIInputImageKey); f.setValue(k, forKey: kCIInputScaleKey); f.setValue(1.0, forKey: kCIInputAspectRatioKey)
+            f.setValue(1.0 / 3, forKey: "inputB"); f.setValue(1.0 / 3, forKey: "inputC")
             img = (f.outputImage ?? img.transformed(by: CGAffineTransform(scaleX: k, y: k)))
             img = img.cropped(to: CGRect(x: 0, y: 0, width: e.width * k, height: e.height * k))
         } else { img = img.transformed(by: CGAffineTransform(scaleX: k, y: k)) }
