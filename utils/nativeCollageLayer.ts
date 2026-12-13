@@ -598,7 +598,7 @@ export class NativeCollageLayer {
        （position:absolute＋百分比位置）。縮小時畫布換了「畫哪一塊」，舊格子是舊那一塊的座標，照比例套到新框上就整個錯位放大。
        只有畫的範圍沒變（只是 CSS 變形，例如進動畫頁過場）才能沿用舊格子；範圍變了就等正式重畫送新格子 */
     const cs = canvas.style, win = cs.position === 'absolute' ? `${cs.left},${cs.top},${cs.width},${cs.height}` : 'full';
-    if (reuse && this.last!.win !== undefined && win !== this.last!.win) return;
+    if (reuse && this.last!.win !== undefined && win !== this.last!.win) { const g = globalThis as any; if (g.__abaiSendLog) g.__abaiSendLog.push(`${Math.round(performance.now())}${sendWhy || '?'}略`); return; }
     const CW = reuse ? this.last!.cw : canvas.width, CH = reuse ? this.last!.ch : canvas.height;
     const rect = this.animRect && performance.now() < this.animUntil ? this.animRect : canvas.getBoundingClientRect();
     const nkey =`${rect.left},${rect.top},${rect.width},${rect.height}`;
@@ -671,7 +671,8 @@ export class NativeCollageLayer {
     vl = Math.max(vl, 0); vt = Math.max(vt, 0); vr = Math.min(vr, window.innerWidth); vb = Math.min(vb, window.innerHeight);
     const view = vr > vl && vb > vt ? { l: vl, t: vt, r: vr, b: vb } : { l: 0, t: 0, r: 0, b: 0 };
     (globalThis as any).__abaiLayerView = view;   // 測試用：原生可畫範圍
-    { const g = globalThis as any; g.__abaiSendN = (g.__abaiSendN || 0) + 1; }   // 12/14 測試用：送給原生幾次
+    { const g = globalThis as any; g.__abaiSendN = (g.__abaiSendN || 0) + 1;   // 12/14 測試用：送給原生幾次＋時間線（何時、為什麼、框多寬、是不是沿用舊格子）
+      if (g.__abaiSendLog) g.__abaiSendLog.push(`${Math.round(performance.now())}${sendWhy || '?'}${reuse ? '舊' : '新'}${Math.round(rect.width)}`); }
     if (cells.length) { const g = globalThis as any; g.__abaiLayerBox = { l: Math.min(...cells.map(c => c.l)), t: Math.min(...cells.map(c => c.t)), r: Math.max(...cells.map(c => c.r)), b: Math.max(...cells.map(c => c.b)), at: performance.now(), why: `${sendWhy || '?'} 畫布${canvas.width}×${canvas.height} 框${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.width)}×${Math.round(rect.height)} 捏${(globalThis as any).__abaiPinching?.() ? 1 : 0}` }; sendWhy = ''; (g.__abaiLayerBoxLog as unknown[] | undefined)?.push(g.__abaiLayerBox); }   // 測試用：照片在螢幕上的範圍
     const api = this.api, generation = ++this.gen; diag.sent++; diag.gen = generation;
     /* 原生這一版畫的位置（螢幕座標，跟 takePhotoCell 同一個算法）：捏合只動鏡頭時也會更新，放手正式重畫就不會被當成新位置 */
