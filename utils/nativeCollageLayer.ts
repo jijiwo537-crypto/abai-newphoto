@@ -652,7 +652,11 @@ export class NativeCollageLayer {
     /* 預覽框（12/7 放大時頂端露出預覽）：拼圖畫面本身與外層會裁切的容器交集，原生照片只畫在這裡面 */
     /* 12/10 使用者回報「從放很大縮小時畫面被裁切」：放大時網頁畫布只畫看得到的那一塊，縮小（CSS 鏡頭）時那塊跟著變小，
        原生的可畫範圍從它開始算 → 照片被裁掉。單一畫面模式由拼圖畫面框（stage）決定範圍，不受網頁畫布大小限制 */
-    let vl = this.lastSolo ? -Infinity : rect.left, vt = this.lastSolo ? -Infinity : rect.top, vr = this.lastSolo ? Infinity : rect.right, vb = this.lastSolo ? Infinity : rect.bottom;
+    /* 12/14 使用者回報「創意拼圖放大縮小很奇怪」，實機逐格（creativePinchFilm 縮小一點 234～312ms）：有貼圖（不是單一畫面）時
+       照片被裁在網頁畫布那塊（放大時只畫看得到的部分），縮小中畫布跟著變小 → 四周一圈黑，放手才補滿。
+       照片的位置本來就是整張拼圖的畫面座標，跟網頁畫布大小無關 → 一律只用拼圖畫面框（stage）裁 */
+    const hasStage = !!this.stage();
+    let vl = this.lastSolo || hasStage ? -Infinity : rect.left, vt = this.lastSolo || hasStage ? -Infinity : rect.top, vr = this.lastSolo || hasStage ? Infinity : rect.right, vb = this.lastSolo || hasStage ? Infinity : rect.bottom;
     for (let n: HTMLElement | null = this.stage() ?? canvas.parentElement; n && n !== document.body; n = n.parentElement) {
       const cs = getComputedStyle(n);
       if (n === this.stage() || cs.overflow !== 'visible' || cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {

@@ -2329,7 +2329,12 @@ async function scenarioPro(run: string) {
         const pinch = async (label: string, from: number, to: number) => {
           const on = await filmStart(st);
           pe('pointerdown', 31, cx - from, cy); await raf(); pe('pointerdown', 32, cx + from, cy); await raf();
-          for (let i = 1; i <= 16; i++) { const d = from + (to - from) * i / 16; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf(); }
+          /* 12/14：捏合中原生可畫範圍要蓋滿拼圖畫面框（以前裁在網頁畫布那塊 → 縮小中四周一圈黑，錄影判定沒抓到） */
+          let short = 0;
+          for (let i = 1; i <= 16; i++) { const d = from + (to - from) * i / 16; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf();
+            const v = g.__abaiLayerView, s = st.getBoundingClientRect();
+            if (v && v.r > v.l) short = Math.max(short, v.l - Math.max(0, s.left), v.t - Math.max(0, s.top), Math.min(innerWidth, s.right) - v.r, Math.min(innerHeight, s.bottom) - v.b); }
+          { const bad = short > 1.5; if (bad) ok = false; lines.push(`${bad ? '✗' : '✓'} 捏合中照片不被裁小（${label}）：可畫範圍比畫面框最多少 ${short.toFixed(1)} 點`); }
           await raf(); const k0 = vk(), box0 = g.__abaiLayerBox; g.__abaiLayerBoxLog = [];
           pe('pointerup', 32, cx + to, cy); await raf(); pe('pointerup', 31, cx - to, cy);
           let lo = k0, hi = k0; const t0 = performance.now();
