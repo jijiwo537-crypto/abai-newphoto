@@ -133,7 +133,13 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
         guard e.width > 0, e.height > 0 else { return }
         let k = fill ? max(ds.width / e.width, ds.height / e.height) : min(ds.width / e.width, ds.height / e.height)
         img = img.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
-            .transformed(by: CGAffineTransform(scaleX: k, y: k))
+        /* 12/14 實機（nativeEditPreview）：縮小用 affine 是雙線性、縮超過一半會跳像素 → 邊緣小區塊跟網頁（高品質縮放）差 11～12。
+           縮小時改用 Lanczos（有濾波），跟網頁一樣平順；放大仍用 affine */
+        if k < 0.999, let f = CIFilter(name: "CILanczosScaleTransform") {
+            f.setValue(img, forKey: kCIInputImageKey); f.setValue(k, forKey: kCIInputScaleKey); f.setValue(1.0, forKey: kCIInputAspectRatioKey)
+            img = (f.outputImage ?? img.transformed(by: CGAffineTransform(scaleX: k, y: k)))
+            img = img.cropped(to: CGRect(x: 0, y: 0, width: e.width * k, height: e.height * k))
+        } else { img = img.transformed(by: CGAffineTransform(scaleX: k, y: k)) }
         img = img.transformed(by: CGAffineTransform(translationX: (ds.width - e.width * k) / 2, y: (ds.height - e.height * k) / 2))
         let bg = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: CGRect(origin: .zero, size: ds))
         img = img.composited(over: bg)
