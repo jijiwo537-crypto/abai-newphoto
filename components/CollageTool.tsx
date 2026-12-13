@@ -7784,7 +7784,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     let partialDrawn=false;
     if(canvas.style.position==='absolute'&&ratio<1-1e-4){const cr=canvas.getBoundingClientRect(),fr=frame.getBoundingClientRect();
       partialDrawn=cr.left>fr.left+1||cr.top>fr.top+1||cr.right<fr.right-1||cr.bottom<fr.bottom-1;}
-        if(camOk&&base&&(ratio<=1?ratio>1/3&&!(partialDrawn&&ratio<1-1e-4):density>=1)){
+    /* 12/14 實機逐格（快速放大第一格）：一步放大太多（密度不夠）就走正式重畫 → 網頁先變大、原生晚一格才收到 → 照片還在 1 倍、四周黑。
+       改成：這一格先動鏡頭（跟原生同一格），下一格再照同一個倍率正式重畫變清楚（位置不變，只是變清楚，兩層不會錯開） */
+    const camThenSharpen=camOk&&!!base&&ratio>1&&density<1&&!!viewPinchRef.current;
+        if(camOk&&base&&(camThenSharpen||(ratio<=1?ratio>1/3&&!(partialDrawn&&ratio<1-1e-4):density>=1))){
+      if(camThenSharpen)requestAnimationFrame(()=>{if(viewPinchRef.current)liveViewPaintRef.current?.(viewTRef.current,true);});
       {const g=globalThis as any;if(g.__abaiPinchQA)g.__abaiPinchMinDensity=Math.min(g.__abaiPinchMinDensity??9,density);}
       frame.style.transformOrigin='50% 50%';frame.style.transform=Math.abs(ratio-1)<1e-4?'':`scale(${ratio})`;
       L?.track();
