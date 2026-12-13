@@ -7777,7 +7777,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if(base){const cs0=collageSizeOf(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio),dpr0=Math.min(3,window.devicePixelRatio||1);
       density=previewScaleRef.current*cs0.w/Math.max(1,baseCss.w*next.k*dpr0);
       if(previewScaleRef.current>=maxPreviewScale()-1e-3)density=Math.max(density,1);}
-        if(camOk&&base&&(ratio<=1?ratio>1/3:density>=1)){
+    /* 12/14 使用者回報「創意拼圖放大縮小很奇怪」，實機逐格（creativePinchFilm 縮到 1 倍以下 233～266ms）：
+       放大後網頁畫布只畫看得到的那一塊（position:absolute 局部畫布），縮小時只動鏡頭 → 外圈沒畫過：
+       網頁那層（色塊、貼圖）缺一截、底下照片露出來（以前原生照片裁在畫布那塊，變成四周一圈黑）。
+       局部畫布＋縮小就照新倍率正式重畫，外圈一定畫到 */
+    let partialDrawn=false;
+    if(canvas.style.position==='absolute'&&ratio<1-1e-4){const cr=canvas.getBoundingClientRect(),fr=frame.getBoundingClientRect();
+      partialDrawn=cr.left>fr.left+1||cr.top>fr.top+1||cr.right<fr.right-1||cr.bottom<fr.bottom-1;}
+        if(camOk&&base&&(ratio<=1?ratio>1/3&&!(partialDrawn&&ratio<1-1e-4):density>=1)){
       {const g=globalThis as any;if(g.__abaiPinchQA)g.__abaiPinchMinDensity=Math.min(g.__abaiPinchMinDensity??9,density);}
       frame.style.transformOrigin='50% 50%';frame.style.transform=Math.abs(ratio-1)<1e-4?'':`scale(${ratio})`;
       L?.track();
