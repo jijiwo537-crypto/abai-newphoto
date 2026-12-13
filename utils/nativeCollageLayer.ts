@@ -591,6 +591,12 @@ export class NativeCollageLayer {
       this.stillTimer = window.setTimeout(() => { this.stillTimer = 0; if (this.last && this.shown) this.send(this.last.canvas, this.last.cells); }, 200);
     }
     this.last = { canvas, cells: canvasCells, key: nkey };
+    /* 12/13：預覽畫布尺寸一變（工具列伸縮、版面改變）同一格就跟上：ResizeObserver 在排版後、畫面送出前呼叫，
+       以前靠下一個 rAF 才發現 → 原生照片慢一格、跟網頁那層（遮罩、圖案）不同步 */
+    if (this.roFor !== canvas && typeof ResizeObserver !== 'undefined') {
+      this.ro?.disconnect(); this.roFor = canvas;
+      this.ro = new ResizeObserver(() => this.track()); this.ro.observe(canvas);
+    }
     /* 12/11 臨時偵錯（使用者重現「強度超過 0 就像 100」「選中單張卻調到整張」）：每次送原生記下選中哪張、各張照片設定、各格色表。查完拿掉 */
     { const g = globalThis as any, sh = (k?: string) => { if (!k) return '-'; const m = /"lut":"(\w+)".*?"lutAmount":(\d+)/.exec(k); const ex = /"exposure":(-?\d+)/.exec(k); return (m ? `${m[1]}@${m[2]}` : 'adj') + (ex ? `/曝${ex[1]}` : ''); };
       const st = g.__abaiSelState?.() ?? {};
@@ -765,8 +771,11 @@ export class NativeCollageLayer {
     if (was) { await this.api?.hide().catch(() => {}); this.onReady(); }
   }
 
+  private ro: ResizeObserver | null = null;
+  private roFor: HTMLCanvasElement | null = null;
   dispose() {
     this.disposed = true;
+    this.ro?.disconnect(); this.ro = null; this.roFor = null;
     void this.hide();
     this.listener?.remove(); this.listener = null; this.placedListener?.remove(); this.placedListener = null;
   }

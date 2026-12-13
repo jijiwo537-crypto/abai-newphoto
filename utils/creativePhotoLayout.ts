@@ -171,10 +171,11 @@ export function paintPhotoRegion(ctx: CanvasRenderingContext2D, region: PhotoReg
     const photo = region.photos[i];
     let img = decoded.get(photo.src);
     const dx = sxp(x + r.x * w), dy = syp(y + r.y * h), dw = sxp(x + (r.x + r.w) * w) - dx, dh = syp(y + (r.y + r.h) * h) - dy;
-    if (!img) {ctx.save();ctx.fillStyle='#0c0c0c';ctx.fillRect(dx,dy,dw,dh);ctx.restore();return;}
     const c=photoCrop(photo,dw,dh);
     /* 原生照片層接手時：這一格挖空、交給原生畫（見 utils/nativeCollageLayer.ts；用全域接口，這支會被打包進原生核心，不能引用 Capacitor） */
+    /* 12/13：先問原生要不要接手、再看網頁有沒有解好這張（以前反過來：第一次進動畫頁時網頁那份還沒解好 → 直接塗黑、原生也沒收到，閃黑一下） */
     if((globalThis as any).__abaiPhotoCellSink?.(ctx,photo,c,dx,dy,dw,dh,undefined,i===dimIndex))return;
+    if (!img) {ctx.save();ctx.fillStyle='#0c0c0c';ctx.fillRect(dx,dy,dw,dh);ctx.restore();return;}
     /* 調節延後算的照片（原生原本要收、結果沒收）：現在才算（見 collageScene 的 lazyImg） */
     const lazy=(photo as any).lazyImg as (()=>HTMLImageElement|null|undefined)|undefined;
     if(lazy){const li=lazy();if(li)img=li;}
