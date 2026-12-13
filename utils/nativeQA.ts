@@ -1360,7 +1360,7 @@ async function scenarioPro(run: string) {
   type FilmOut = { n: number; t: number[]; dark: number[]; diff: number[]; spike: number[]; costMed?: number; costMax?: number; natPresents?: number; natChanges?: number; natGap?: number; natOdd?: string; natFirst?: string; natEmpty?: number; natDropped?: number; flat?: boolean[]; firstNat?: number };
   const filmApi = async () => (await nativePlugin<{ filmStart(o: { x: number; y: number; w: number; h: number }): Promise<void>; filmStop(o?: { all?: boolean }): Promise<FilmOut> }>('ABAIQA').catch(() => null));
   const filmStart = async (el: Element) => { const a = await filmApi(); if (!a?.filmStart) return false; const r = el.getBoundingClientRect(); try { await a.filmStart({ x: r.left, y: r.top, w: r.width, h: r.height }); return true; } catch { return false; } };
-  const filmStop = async () => { const a = await filmApi(); try { return a?.filmStop ? await a.filmStop((window as any).__abaiFilmAll ? { all: true } : undefined) : null;   // 12/14：__abaiFilmAll＝每一格都存（拉回 Mac 逐格看） } catch { return null; } };
+  const filmStop = async () => { const a = await filmApi(); try { return a?.filmStop ? await a.filmStop((window as any).__abaiFilmAll ? { all: true } : undefined) : null; } catch { return null; } };   // 12/14：__abaiFilmAll＝每一格都存（拉回 Mac 逐格看）
   const moving0 = (f: FilmOut) => f.diff.filter(v => v >= 0.3).length;
   const filmJudge = (label: string, kind: 'zoomIn' | 'zoomOut' | 'pan' | 'slider', f: FilmOut | null, lines: string[]) => {
     if (!f || f.n < 4) { lines.push(`（逐格 ${label}：沒錄到）`); return true; }
