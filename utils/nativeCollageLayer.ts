@@ -179,20 +179,26 @@ function globalCube(): string | null | undefined {
   if (k === null) return null;
   lastCube.set(P, k); frameG = { key: k }; return k;
 }
-const recentAsk = new Map<string, { fx: PhotoFx; g: PhotoFx | null }[]>();
+const recentAsk = new Map<string, { fx: PhotoFx; g: PhotoFx | null; seq: number }[]>();
+let askSeq = 0;
+/** 每張照片現在顯示的色表是第幾次要求的（只准換成更晚要求的） */
+const shownAsk = new Map<string, number>();
 function cubeForPath(path: string, fx: PhotoFx, allowAsync: boolean): string | null | undefined | typeof PENDING {
+  const seq = ++askSeq;
   const c = cubeFor(fx, allowAsync);
-  if (c !== PENDING) { recentAsk.delete(path); return c; }
-  const list = recentAsk.get(path) ?? []; list.push({ fx, g: noGlobal ? null : globalFx }); while (list.length > 8) list.shift(); recentAsk.set(path, list);
+  if (c !== PENDING) { recentAsk.delete(path); shownAsk.set(path, seq); return c; }
+  const list = recentAsk.get(path) ?? []; list.push({ fx, g: noGlobal ? null : globalFx, seq }); while (list.length > 8) list.shift(); recentAsk.set(path, list);
   for (let i = list.length - 2; i >= 0; i--) {
     peekOnly = true; let k: ReturnType<typeof cubeFor> | typeof PENDING;
     try { k = cubeFor(list[i].fx, true, list[i].g); } finally { peekOnly = false; }
     if (k !== PENDING && k !== null) {
       /* 12/10 實機抓到：退回找舊值時找到比「這張現在顯示的」還舊的（41→18、甚至沒色表＝原圖），畫面就在新舊之間來回跳。
          只准往前：比現在顯示的舊就不用，維持現在這張（回 PENDING＝沿用上一格） */
-      const cur = lastOrd.get(path), ord = k === undefined ? -1 : keyOrder.get(k);
-      if (cur !== undefined && (ord === undefined ? false : ord < cur)) { diag.staleBack++; return PENDING; }
-      list.splice(0, i); return k;
+      /* 12/14 實機：以前用「顯示過的先後」判斷新舊 —— 滑桿來回拖時，回到以前顯示過的值會被當成「比現在舊」拒用（沿用舊色表 74 次、照片 450ms 不動）。
+         改用「要求的先後」：比現在顯示的那張「更晚要求」的才換上 */
+      const cur = shownAsk.get(path);
+      if (cur !== undefined && list[i].seq < cur) { diag.staleBack++; return PENDING; }
+      shownAsk.set(path, list[i].seq); list.splice(0, i); return k;
     }
   }
   diag.staleNone++; if (lutAsync.size >= 2) diag.staleBusy++;   // 12/14 實機：拖曝光沿用舊色表 96 次 → 分清是「找到的比現在舊」「一張都還沒烤好」「背景兩個都在忙」
