@@ -1594,6 +1594,8 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     // 讀不到原圖就退回工作解析度，至少不會失敗
     const q = type === 'image/jpeg' ? 1 : undefined;
     if (!img) return canvasToUrl(cv, type, q);
+    /* 12/14 re77：用完原圖要放掉解碼像素（4032×3024 一張 47MB，以前回主頁後還留著） */
+    try {
 
     // 手機上成品面積有上限（見 utils/exportLimits）：48MP 照片原尺寸重播會讓記憶體爆掉閃退
     const sc = Math.min(1, EXPORT_MAX / Math.max(img.width, img.height)) * safeScale(img.width, img.height);
@@ -1628,6 +1630,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
       if (u) return u;
     }
     try { return await canvasToUrl(c, type, q); } finally { c.width = c.height = 0; }
+    } finally { img.removeAttribute('src'); }
   }, [imageSrc]);
 
   /* 嵌在編輯器裡：切分頁或按「完成」時，馬上交出工作解析度的成品（同步，不用等），

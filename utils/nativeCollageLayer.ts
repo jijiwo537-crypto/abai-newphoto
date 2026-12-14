@@ -547,6 +547,18 @@ export class NativeCollageLayer {
 
   /** 原生照片層現在正在畫面上（網頁的整體濾鏡快速路線要讓開：照片顏色由原生的色表負責） */
   get active() { return this.shown; }
+  /** 12/14 re77（導入 4 張 4800 萬像素：讀取中收掉那一刻整片黑）：等原生真的把這些照片畫出來（或逾時）。
+      原生照片層還沒開（第一格還沒送）也一起等；從頭到尾都沒開＝網頁自己畫，不用等 */
+  async whenDrawn(paths: string[], ms: number): Promise<boolean> {
+    const t0 = performance.now(), end = t0 + ms;
+    while (performance.now() < end) {
+      if (this.disposed) return false;
+      if (!this.shown && performance.now() - t0 > 1500) return false;   // 1.5 秒都沒開：這次是網頁自己畫，不用再等
+      if (this.shown && this.ready && paths.every(p => this.known.has(p))) return true;
+      await new Promise(r => setTimeout(r, 40));
+    }
+    return false;
+  }
 
   /** 畫主畫面之前：開著且條件符合就收下照片格子 */
   private spatial: LayerSpatial | null = null;

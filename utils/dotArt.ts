@@ -36,8 +36,9 @@ export async function prepareDotArtImage(file: Blob): Promise<HTMLCanvasElement>
      iPhone 上會讓分頁直接崩潰。寬度超過 768 就直接解碼成縮小後的尺寸（跟原本同一個縮圖呼叫，結果一樣）。 */
   const natW = await new Promise<number>(res => {
     const url = URL.createObjectURL(file), im = new Image();
-    im.onload = () => { res(im.naturalWidth); URL.revokeObjectURL(url); };
-    im.onerror = () => { res(0); URL.revokeObjectURL(url); };
+    /* 12/14 re77：iPhone 上 <img> 載完就整張解碼（4032×3024 佔 47MB），量完尺寸馬上放掉，不然回主頁後還留著 */
+    im.onload = () => { res(im.naturalWidth); URL.revokeObjectURL(url); im.removeAttribute('src'); };
+    im.onerror = () => { res(0); URL.revokeObjectURL(url); im.removeAttribute('src'); };
     im.src = url;
   });
   const bmp = natW > MAX_INPUT_W
