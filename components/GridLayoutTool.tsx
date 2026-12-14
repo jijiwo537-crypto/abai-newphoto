@@ -15161,7 +15161,14 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   });
 
   /** 存成圖片時用完就放掉（見 drawPageLayout 的 release） */
-  const dropExportImage = (url: string) => { exportImgCache.current.delete(url); };
+  /* 12/14 re77（真實素材存檔 JS 大塊 1073MB，其中這裡 884MB／41 張）：以前只從快取拿掉，解碼好的原圖要等網頁自己回收才放 →
+     4800 萬像素一張 190MB，一頁好幾張就疊上去。用完當場放掉解碼像素；下一塊已經先讀的同一張留著給它用 */
+  const nextExportUrl = useRef<string | undefined>(undefined);
+  const dropExportImage = (url: string) => {
+    if (url === nextExportUrl.current) return;
+    const im = exportImgCache.current.get(url); exportImgCache.current.delete(url);
+    if (im) im.removeAttribute('src');
+  };
   /* 還在讀的那幾張也記著：「先讀下一張」跟「真的要畫時」拿到的是同一次讀取，不會讀兩遍 */
   const exportImgPending = useRef(new Map<string, Promise<HTMLImageElement | null>>());
   const loadExportImage = (url: string) => {
@@ -15179,7 +15186,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     return p;
   };
   /** 存檔時「畫這一張的同時先讀下一張」：只是先開始讀，不等它 */
-  const prefetchExportImage = (url?: string) => { if (url) void loadExportImage(url); };
+  const prefetchExportImage = (url?: string) => { nextExportUrl.current = url; if (url) void loadExportImage(url); };
 
   /**
    * 匯出時把文字圖層畫上去。字級、字距、行高、換行規則都跟預覽同一套，
@@ -16822,7 +16829,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     } finally {
       /* 這次匯出讀進來的原圖全部放掉（一直開著的即時預覽畫布還要用，那種才留著）。
          這個快取一定要清：不清的話匯出過一次之後，每一張原圖都永遠留在記憶體裡 */
-      if (!live) exportImgCache.current.clear();
+      if (!live) { for (const im of exportImgCache.current.values()) im?.removeAttribute('src'); exportImgCache.current.clear(); nextExportUrl.current = undefined; }
       /* 成品那張原尺寸畫布（9:16 高解析度約 30～60MB）編碼完就沒用了：立刻還回去，不等回收 */
       if (mainCanvas) mainCanvas.width = mainCanvas.height = 0;
     }
