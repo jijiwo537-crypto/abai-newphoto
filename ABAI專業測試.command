@@ -108,6 +108,9 @@ lines() { wc -l < "$1" | tr -d ' '; }
 pull abaiqa.log "$OUT/.before.log"; BASE=$(lines "$OUT/.before.log")
 pull stability.log "$OUT/.stab-before.log"; SBASE=$(lines "$OUT/.stab-before.log")
 START_EPOCH=$(date +%s)
+# 12/14 實機：手機上的紀錄檔太長時會被裁短，用「第幾行之後」截取會截到空的（報告說「沒有收到最後的結果」，其實手機都跑完了）。
+# 判斷有沒有跑完、做報告都改用每行開頭的時間（手機與 Mac 都對網路時間）
+rsince() { awk -v t="$(( START_EPOCH - 5 ))" '($1+0) >= t' "$OUT/abaiqa.log"; }
 touch "$OUT/.start"
 
 # ── 真實素材：桌面「ABAI測試素材」裡的 RAW、影片、照片複製到 App 裡（每次都整批重放，檔案多大就花多久）──
@@ -143,9 +146,9 @@ while :; do
     tail -n +"$(( BASE + SEEN + 1 ))" "$OUT/abaiqa.log" | grep -E '開始：|✅|❌|💥|⏭|進度：|輪開始|專業測試結束|MEMORY WARNING|reloaded' | sed 's/^[0-9.]* //; s/^web: //' | while read -r l; do say "$l"; done
     SEEN=$NEW; LAST_CHANGE=$(date +%s)
   fi
-  tail -n +"$(( BASE + 1 ))" "$OUT/abaiqa.log" | grep -q "ABAIQA-SUMMARY .*\"run\":\"$RUN\"" && break
+  rsince | grep -q "ABAIQA-SUMMARY .*\"run\":\"$RUN\"" && break
   # 12/12：總結那一行沒抄回來（讀檔剛好讀到一半）也算跑完，不然 5 分鐘後會當成閃退、自己重開 App 再跑一遍
-  tail -n +"$(( BASE + 1 ))" "$OUT/abaiqa.log" | grep -q "專業測試結束" && break
+  rsince | grep -q "專業測試結束" && break
   NOW=$(date +%s)
   if [ "$NOW" -gt "$LIMIT" ]; then say "⚠️ 超過時間上限，停止等待"; break; fi
   # 很久沒有新紀錄：App 整個不見了（原生閃退）或卡死 → 重開，測試會從下一項接著做（那一項記成閃退）
@@ -192,7 +195,7 @@ xcrun devicectl device info files --device "$PHONE" --domain-type systemCrashLog
       xcrun devicectl device copy from --device "$PHONE" --domain-type systemCrashLogs --source "$f" \
         --destination "$OUT/閃退報告/$(basename "$f")" >/dev/null 2>&1 || true
     done
-tail -n +"$(( BASE + 1 ))" "$OUT/abaiqa.log" > "$OUT/測試紀錄（這次）.txt"
+rsince > "$OUT/測試紀錄（這次）.txt"
 
 # ── 6. 報告 ─────────────────────────────────────────────────────────────────
 python3 - "$OUT" "$DEVICE_DESC" "$VERSION" "$ROUNDS" "$RUN" "$START_EPOCH" <<'PY'
