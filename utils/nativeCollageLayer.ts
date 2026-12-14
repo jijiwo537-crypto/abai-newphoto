@@ -266,7 +266,7 @@ export function nativeCollageLayerWanted(): boolean {
 
 /** 畫照片格子時的接收者：paintPhotoRegion 對這張畫布畫照片前先問它，收下就只挖空 */
 /** punch＝原生已經接手（挖空、不畫照片）；false＝原生還沒畫出第一格，照片網頁照畫，只記下格子先交給原生畫 */
-type Sink = { solo?: boolean; canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean; web?: Map<string, string>; known?: Set<string>; rect?: DOMRect };
+type Sink = { spatial?: boolean; solo?: boolean; canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean; web?: Map<string, string>; known?: Set<string>; rect?: DOMRect };
 let sink: Sink | null = null;
 /** 給專業測試看的狀態：收到幾格、幾格沒有原生路徑、挖空幾格、送幾次、原生畫好第幾版 */
 const cubeSeen = new Set<string>();
@@ -275,7 +275,7 @@ let frameStale = 0, frameFresh = 0;
 /** 這一格色表是新算好的照片；上一次真的送出去的各照片色表；上一次全部照片一起換新的時間 */
 const framePaths = new Set<string>(), sentCube = new Map<string, string | undefined>();
 let lastSyncAt = 0;
-const diag = { cubeBack: 0, cubeBackWhy: '', unsync: 0, cubeDistinct: 0, cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, waitMove: 0, waitWhy: '', solo: 0, hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, syncRescue: 0, staleBack: 0, staleNone: 0, staleBusy: 0, recolour: 0, recolourWeb: 0, spatialRect: '', nativeColour: 0, nativeColourFail: 0 };
+const diag = { cubeBack: 0, cubeBackWhy: '', unsync: 0, cubeDistinct: 0, cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, waitMove: 0, waitWhy: '', solo: 0, hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, syncRescue: 0, staleBack: 0, staleNone: 0, staleBusy: 0, recolour: 0, recolourWeb: 0, spatialRect: '', nativeColour: 0, nativeColourFail: 0, waitMoveSkip: 0, missKeys: '' };
 (globalThis as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
 const geoed = (photo: RegionPhoto) => {
@@ -380,7 +380,11 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   if (sink.known && !sink.known.has(path)) { diag.waitNew++; return false; }
   /* 12/9 逐格存圖：網頁重畫時照片位置變了（手勢、版面改變），洞馬上移走、原生晚一格才畫到新位置 → 露出黑一格。
      這個位置原生還沒真的畫過：這一格網頁自己畫，原生畫好（回報 drawn）會叫網頁再重畫一次才挖 */
-  if (sink.known && !sink.known.has(gk) && !knownNear(sink.known, gk)) { diag.waitMove++; waitingGeom.add(gk); if (!diag.waitWhy) { const head = gk.slice(0, gk.lastIndexOf('|') + 1); diag.waitWhy = gk.slice(head.length) + ' vs ' + ([...sink.known].filter(k => k.startsWith(head)).slice(-2).map(k => k.slice(head.length)).join(' / ') || '（原生沒畫過這張）') + ' rect ' + [R.left, R.top, R.width, R.height].map(v => v.toFixed(1)).join(','); } return false; }
+  /* 12/14 re77（創意拼圖＋整體柔光，捏合中途重畫一次卡 477ms）：原生還沒畫過這個新位置時網頁會自己畫照片，
+     但有整體特效時網頁畫照片要連光暈一起算（幾百 ms）。捏合中原生每格都跟著鏡頭畫（移動中還往外多畫一圈），
+     這張照片原生也畫過了 → 直接挖洞交給原生，不讓網頁算 */
+  if (sink.spatial && gestureNow() && sink.known && sink.known.has(path) && !sink.known.has(gk) && !knownNear(sink.known, gk)) { diag.waitMoveSkip++; }
+  else if (sink.known && !sink.known.has(gk) && !knownNear(sink.known, gk)) { diag.waitMove++; waitingGeom.add(gk); if (!diag.waitWhy) { const head = gk.slice(0, gk.lastIndexOf('|') + 1); diag.waitWhy = gk.slice(head.length) + ' vs ' + ([...sink.known].filter(k => k.startsWith(head)).slice(-2).map(k => k.slice(head.length)).join(' / ') || '（原生沒畫過這張）') + ' rect ' + [R.left, R.top, R.width, R.height].map(v => v.toFixed(1)).join(','); } return false; }
   diag.punched++;
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'destination-out';
   ctx.fillStyle = '#000'; ctx.fillRect(l, t, r - l, b - t); ctx.restore();
@@ -578,7 +582,7 @@ export class NativeCollageLayer {
     if (!eligible) { if (this.shown) { diag.hides++; diag.hideWhy = String((globalThis as any).__abaiLayerWhy || '').slice(0, 80); void this.hide(); } return; }
     if (!this.api) { void this.start(); return; }
     if (!this.ready) diag.notReady++;
-    sink = { canvas, cells: [], punch: this.ready, known: this.known, solo: this.ready && this.solo };
+    sink = { canvas, cells: [], punch: this.ready, known: this.known, solo: this.ready && this.solo, spatial: !!this.spatial };
     if (sink.solo) diag.solo++;
   }
 
@@ -777,6 +781,7 @@ export class NativeCollageLayer {
       requestAnimationFrame(() => this.onReady());
     }
     const miss = ((r && r.missing) || []).filter(k => !specFail.has(k));
+    if (miss.length && diag.missKeys.length < 300) diag.missKeys += miss.map(k => k.slice(0, 60)).join('｜') + ' ‖ ';   // 測試用：原生缺哪個色表
     if (!miss.length) return;
     for (const k of miss) this.sentCubes.delete(k);
     (diag as any).resend = ((diag as any).resend || 0) + miss.length;
