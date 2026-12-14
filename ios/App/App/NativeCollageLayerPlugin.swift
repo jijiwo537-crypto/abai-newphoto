@@ -869,6 +869,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "NativeCollageLayer"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "cubeParity", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "timing", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "show", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "update", returnType: CAPPluginReturnPromise),
@@ -888,12 +889,24 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let dw = ABAICollageLayerView.drawableWait; ABAICollageLayerView.drawableWait = []
         let parts = ABAICollageLayerView.cpuParts; ABAICollageLayerView.cpuParts = []
         ABAICollageLayerView.timingLock.unlock()
+        let colourBake = ABAINativeCubes.takeStats()
         /* App 主執行緒每格間隔（專業測試第一次問時才開始量）：看掉格是不是原生主執行緒被卡住 */
         let gaps = MainGapProbe.shared.take()
         let flip: String = ABAICollageLayerView.flipProbe.map { $0.map { $0 ? "顛倒（已翻回）" : "沒顛倒" } ?? "看不出來（不用金字塔）" } ?? "還沒測"
-        call.resolve(["cpuLevel": parts.map { $0[0] }, "cpuTask": parts.map { $0[1] }, "drawableWait": dw, "mainGaps": gaps, "cpu": t.cpu, "gpu": t.gpu, "composes": cs, "skips": sk, "levelHits": lh, "levelMiss": lm, "levelMade": lmade, "zoomLanczos": zl, "levelFlip": flip, "opaqueFlips": NativePreviewPlugin.opaqueFlips])
+        call.resolve(["cpuLevel": parts.map { $0[0] }, "cpuTask": parts.map { $0[1] }, "drawableWait": dw, "mainGaps": gaps, "cpu": t.cpu, "gpu": t.gpu, "composes": cs, "skips": sk, "levelHits": lh, "levelMiss": lm, "levelMade": lmade, "zoomLanczos": zl, "levelFlip": flip, "opaqueFlips": NativePreviewPlugin.opaqueFlips, "colourBake": colourBake.ms, "colourFail": colourBake.fails])
     }
-    @objc func available(_ call: CAPPluginCall) { call.resolve(["available": MTLCreateSystemDefaultDevice() != nil, "anim": true]) }
+    @objc func available(_ call: CAPPluginCall) { call.resolve(["available": MTLCreateSystemDefaultDevice() != nil, "anim": true, "colour": true]) }
+    /// 專業測試：同一組參數，原生烤的色表跟網頁烤的（data＝RGBA8 base64）差多少
+    @objc func cubeParity(_ call: CAPPluginCall) {
+        guard let fx = call.getObject("fx"), let b = call.getString("data"), let web = Data(base64Encoded: b) else { call.reject("參數不對"); return }
+        let t0 = CACurrentMediaTime()
+        guard let mine = ABAINativeCubes.bake(fx as [String: Any]) else { call.resolve(["ok": false, "why": "原生烤不出來（濾鏡檔載不到）"]); return }
+        let ms = (CACurrentMediaTime() - t0) * 1000
+        guard web.count == mine.count else { call.resolve(["ok": false, "why": "大小不同 \(web.count) vs \(mine.count)"]); return }
+        var diff = 0, mx = 0, sum = 0
+        for i in 0..<mine.count where i & 3 != 3 { let d = abs(Int(mine[i]) - Int(web[i])); if d > 0 { diff += 1; sum += d; mx = max(mx, d) } }
+        call.resolve(["ok": true, "diff": diff, "max": mx, "mean": Double(sum) / Double(mine.count / 4 * 3), "ms": ms])
+    }
 
     /// 12/13：過場動畫跟網頁同一個時鐘（使用者回報進出動畫頁時底圖跟遮罩時機不同）。
     /// a/d/tx/ty＝起點變換（WebView 的 CSS 點，左上為原點），start＝開始時間（Unix 毫秒），dur＝毫秒；dur 0＝停掉
@@ -952,10 +965,21 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             return cell
 
         }
-        let newCubes: [(String, ABAIImageCore.Cube)] = (call.getArray("cubes") as? [[String: Any]] ?? []).compactMap { o in
+        let cubeMsgs = call.getArray("cubes") as? [[String: Any]] ?? []
+        var newCubes: [(String, ABAIImageCore.Cube)] = cubeMsgs.compactMap { o in
             guard let k = o["key"] as? String, let n = (o["size"] as? NSNumber)?.intValue, let b = o["data"] as? String,
                   let cube = ABAIImageCore.cube(base64: b, size: n) else { return nil }
             return (k, cube)
+        }
+        /* 12/14：網頁只送參數的色表（沒有 data、有 own／glob）在這裡（外掛的背景執行緒）當場烤好，跟這一版格子同一則生效 ——
+           不用等、不用沿用舊色表，各張照片同一格一起換新 */
+        let specMsgs = cubeMsgs.filter { $0["data"] == nil && ($0["own"] != nil || $0["glob"] != nil) }
+        var colourFail: [String] = []
+        if !specMsgs.isEmpty {
+            let baked = ABAINativeCubes.bakeSpecs(specMsgs)
+            for (k, rgba) in baked { newCubes.append((k, ABAINativeCubes.cube(rgba))) }
+            let ok = Set(baked.map { $0.0 })
+            colourFail = specMsgs.compactMap { $0["key"] as? String }.filter { !ok.contains($0) }
         }
         let backs: [(CGRect, CIColor)]? = (call.getArray("backs") as? [[String: Any]])?.compactMap { o in
             func d(_ k: String) -> CGFloat? { (o[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
@@ -1031,7 +1055,9 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             else if let o = spatialRaw { self.takeSpatial(o, into: v, bytes: workBytes) }
             /* 12/10：這一版用到、原生手上卻沒有的色表告訴網頁（網頁以為送過了就不會再送） */
             let missing = Array(Set(cells.compactMap { $0.cube } + cells.compactMap { $0.gcube }).filter { v.cubes[$0] == nil })
-            call.resolve(missing.isEmpty ? [:] : ["missing": missing])
+            var res: [String: Any] = missing.isEmpty ? [:] : ["missing": missing]
+            if !colourFail.isEmpty { res["colourFail"] = colourFail }   // 原生烤不出來（濾鏡檔載不到）：網頁改回自己烤
+            call.resolve(res)
         }
     }
 
@@ -1163,5 +1189,113 @@ final class MainGapProbe: NSObject {
     @objc private func tick(_ l: CADisplayLink) {
         if last > 0, gaps.count < 1200 { gaps.append((l.timestamp - last) * 1000) }
         last = l.timestamp
+    }
+}
+
+/// 12/14 架構改正第 1 項：照片的顏色由原生自己算（網頁只送調整參數，不再在網頁烤 33³ 色表再用 base64 傳過來）。
+/// 算法跟網頁 photoFx.bakePhotoFxLut 同一套：ABAIColorCore.bake33（tests/native-parity 逐位元對過）；
+/// 濾鏡強度不到 100% 時「有濾鏡／沒濾鏡」兩顆再混一次（Uint8ClampedArray 四捨五入、.5 取偶數）；
+/// 「自己的＋整體的」合成照網頁 nativeCollageLayer.cubeFor：在每個格點上把自己的結果查整體色表（三線性、Math.round）。
+enum ABAINativeCubes {
+    static let N = 33
+    private static let lock = NSLock()
+    private static var fxCache: [String: [UInt8]] = [:]
+    private static var fxOrder: [String] = []
+    private static var films: [String: ([UInt8], Int)] = [:]
+    /// 每次烤（毫秒）：專業測試從 timing() 拿走
+    static var bakeMs: [Double] = []
+    static var fails = 0
+    static func takeStats() -> (ms: [Double], fails: Int) { lock.lock(); defer { bakeMs = []; fails = 0; lock.unlock() }; return (bakeMs, fails) }
+
+    /// 參數的鍵（排序過的 JSON，同一組參數同一個鍵）
+    static func key(_ fx: [String: Any]) -> String {
+        guard let d = try? JSONSerialization.data(withJSONObject: fx, options: [.sortedKeys]) else { return "\(fx)" }
+        return String(decoding: d, as: UTF8.self)
+    }
+    static func film(_ id: String) -> ([UInt8], Int)? {
+        lock.lock(); let hit = films[id]; lock.unlock()
+        if let f = hit { return f }
+        guard let f = ABAIPipeline.loadFilmTable(id) else { return nil }
+        lock.lock(); films[id] = f
+        if films.count > 6, let old = films.keys.first(where: { $0 != id }) { films[old] = nil }
+        lock.unlock()
+        return f
+    }
+    /// 一組調整 → 33³ RGBA8（紅色變化最快）；濾鏡載不到回 nil
+    static func bake(_ fx: [String: Any]) -> [UInt8]? {
+        func num(_ k: String) -> Double { let v = (fx[k] as? NSNumber)?.doubleValue ?? 0; return v.isFinite ? v : 0 }
+        var p = ABAIColorCore.Params()
+        p.brightness = num("brightness"); p.exposure = num("exposure"); p.contrast = num("contrast"); p.highlights = num("highlights"); p.shadows = num("shadows")
+        p.whites = num("whites"); p.blacks = num("blacks"); p.temp = num("temp"); p.tint = num("tint"); p.sat = num("sat"); p.vib = num("vib")
+        p.lutAmount = (fx["lutAmount"] as? NSNumber)?.doubleValue ?? 100
+        var film: ([UInt8], Int)? = nil
+        if let id = fx["lut"] as? String, !id.isEmpty, id != "none" { guard let f = Self.film(id) else { return nil }; film = f }
+        let a = ABAIColorCore.bake33(p, film: film?.0, filmSize: film?.1 ?? 0)
+        let amt = p.lutAmount / 100
+        guard film != nil, amt < 1 else { return a }
+        let b = ABAIColorCore.bake33(p, film: nil, filmSize: 0)
+        var m = a
+        for i in 0..<a.count { m[i] = ABAIColorCore.u8(Double(b[i]) + (Double(a[i]) - Double(b[i])) * amt) }
+        return m
+    }
+    /// 有快取就直接拿（拖單張時整體那一組不變、拖整體時各張自己的不變，都不用重烤）
+    static func cached(_ k: String, _ fx: [String: Any]) -> [UInt8]? {
+        lock.lock(); if let hit = fxCache[k] { fxOrder.removeAll { $0 == k }; fxOrder.append(k); lock.unlock(); return hit }; lock.unlock()
+        let t0 = CACurrentMediaTime()
+        guard let v = bake(fx) else { lock.lock(); fails += 1; lock.unlock(); return nil }
+        lock.lock()
+        fxCache[k] = v; fxOrder.removeAll { $0 == k }; fxOrder.append(k)
+        while fxOrder.count > 24 { fxCache[fxOrder.removeFirst()] = nil }
+        if bakeMs.count < 400 { bakeMs.append((CACurrentMediaTime() - t0) * 1000) }
+        lock.unlock()
+        return v
+    }
+    /// 網頁 lookup()：三線性查表（RGBA8、紅色變化最快），輸入 0～255 → 輸出 0～255（四則運算順序照抄，結果一致）
+    static func compose(_ own: [UInt8], _ glob: [UInt8], _ n: Int) -> [UInt8] {
+        var out = [UInt8](repeating: 255, count: own.count)
+        let m = Double(n - 1)
+        @inline(__always) func f(_ v: UInt8) -> Double { min(m, max(0, Double(v) / 255 * m)) }
+        for i in stride(from: 0, to: own.count, by: 4) {
+            let x = f(own[i]), y = f(own[i + 1]), z = f(own[i + 2])
+            let x0 = Int(x.rounded(.down)), y0 = Int(y.rounded(.down)), z0 = Int(z.rounded(.down))
+            let x1 = min(n - 1, x0 + 1), y1 = min(n - 1, y0 + 1), z1 = min(n - 1, z0 + 1)
+            let ax = x - Double(x0), ay = y - Double(y0), az = z - Double(z0)
+            for c in 0..<3 {
+                @inline(__always) func at(_ xx: Int, _ yy: Int, _ zz: Int) -> Double { Double(glob[((zz * n + yy) * n + xx) * 4 + c]) }
+                let c00 = at(x0, y0, z0) * (1 - ax) + at(x1, y0, z0) * ax, c10 = at(x0, y1, z0) * (1 - ax) + at(x1, y1, z0) * ax
+                let c01 = at(x0, y0, z1) * (1 - ax) + at(x1, y0, z1) * ax, c11 = at(x0, y1, z1) * (1 - ax) + at(x1, y1, z1) * ax
+                let v = (c00 * (1 - ay) + c10 * ay) * (1 - az) + (c01 * (1 - ay) + c11 * ay) * az
+                out[i + c] = UInt8(max(0, min(255, (v + 0.5).rounded(.down))))   // Math.round（結果本來就在 0～255）
+            }
+        }
+        return out
+    }
+    static func cube(_ rgba: [UInt8]) -> ABAIImageCore.Cube {
+        var f = [Float](repeating: 1, count: rgba.count)
+        for i in 0..<rgba.count where i & 3 != 3 { f[i] = Float(rgba[i]) / 255 }
+        return ABAIImageCore.Cube(size: N, data: f.withUnsafeBufferPointer { Data(buffer: $0) })
+    }
+    /// 一批「參數色表」（網頁送 { key, own?, glob? }）：不同的參數平行烤（各張照片同一格一起換新），回傳烤好的 RGBA8
+    static func bakeSpecs(_ specs: [[String: Any]]) -> [(String, [UInt8])] {
+        var fxs: [String: [String: Any]] = [:]
+        for o in specs { for part in ["own", "glob"] { if let f = o[part] as? [String: Any] { fxs[key(f)] = f } } }
+        let keys = Array(fxs.keys)
+        var res = [[UInt8]?](repeating: nil, count: keys.count)
+        res.withUnsafeMutableBufferPointer { buf in
+            DispatchQueue.concurrentPerform(iterations: keys.count) { i in buf[i] = cached(keys[i], fxs[keys[i]]!) }
+        }
+        var got: [String: [UInt8]] = [:]
+        for (i, k) in keys.enumerated() { if let r = res[i] { got[k] = r } }
+        return specs.compactMap { o in
+            guard let k = o["key"] as? String else { return nil }
+            let own = (o["own"] as? [String: Any]).map { got[key($0)] }, glob = (o["glob"] as? [String: Any]).map { got[key($0)] }
+            if case .some(.none) = own { return nil }; if case .some(.none) = glob { return nil }   // 有要卻烤不出來（濾鏡檔載不到）
+            switch (own ?? nil, glob ?? nil) {
+            case let (a?, g?): return (k, compose(a, g, N))
+            case let (a?, nil): return (k, a)
+            case let (nil, g?): return (k, g)
+            default: return nil
+            }
+        }
     }
 }

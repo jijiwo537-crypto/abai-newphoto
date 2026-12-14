@@ -1616,6 +1616,12 @@ async function scenarioPro(run: string) {
           if (ld.length) lines.push(`（${name}：原生層每格 網頁畫 ${ld.length} 次 中位 ${med(ld)}／最慢 ${mxx(ld)}ms（含做色表 ${lb.length} 次 中位 ${med(lb)}／最慢 ${mxx(lb)}ms、送原生 中位 ${med(ls)}／最慢 ${mxx(ls)}ms））`); }
         try { const t = await natT?.timing(); if (t && t.cpu.length) { const md = (a: number[]) => a.length ? a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)].toFixed(1) : '-'; const mxn = (a: number[]) => a.length ? Math.max(...a).toFixed(0) : '-';
           lines.push(`（${name}：原生每格 ${t.cpu.length} 次 CPU 中位 ${md(t.cpu)}／最慢 ${mxn(t.cpu)}ms、GPU 中位 ${md(t.gpu)}／最慢 ${mxn(t.gpu)}ms；原生合成 ${(t as any).composes ?? '-'} 次、跳過 ${(t as any).skips ?? '-'} 次）`);
+          /* 12/14 架構改正第 1 項：顏色由原生自己烤。有色表的格子卻沒走原生烤＝退回舊路（網頁烤）；原生烤失敗＝濾鏡檔載不到 */
+          { const cb = ((t as any).colourBake || []) as number[], cf = Number((t as any).colourFail || 0), dg = (window as any).__abaiLayerState || {};
+            const nc = (dg.nativeColour ?? 0) - (lst0.nativeColour ?? 0), withCube = ((dg.cubeOwn ?? 0) - (lst0.cubeOwn ?? 0)) + ((dg.cubeGlobal ?? 0) - (lst0.cubeGlobal ?? 0));
+            lines.push(`（${name}：顏色原生自己算 ${nc} 次、原生烤色表 ${cb.length} 顆 中位 ${md(cb)}／最慢 ${mxn(cb)}ms、烤不出來 ${cf}）`);
+            if (Array.isArray((t as any).colourBake) && withCube > 0 && nc === 0) { allOk = false; lines.push(`✗ ${name}：App 能自己算顏色，拖調節卻還是網頁烤色表`); }
+            if (cf > 0) { allOk = false; lines.push(`✗ ${name}：原生烤色表失敗 ${cf} 次（濾鏡檔載不到，退回網頁烤）`); } }
           /* 12/8：掉格是不是 App 主執行緒卡住（拿畫面緩衝要等、主執行緒畫面間隔） */
           { const dw = ((t as any).drawableWait || []) as number[], mg = ((t as any).mainGaps || []) as number[];
             if (dw.length || mg.length) lines.push(`（${name}：原生拿畫面緩衝等 中位 ${md(dw)}／最慢 ${mxn(dw)}ms；App 主執行緒每格間隔 中位 ${md(mg)}／最慢 ${mxn(mg)}ms、超過 25ms ${mg.filter(x => x > 25).length}/${mg.length} 格）`); } }
@@ -3053,6 +3059,40 @@ async function scenarioPro(run: string) {
         }
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
       return { ok, detail: lines.join('；') };
+    } },
+    /* 12/14 架構改正第 1 項：拼圖拖調節時顏色改由原生自己烤色表（網頁只送參數）。
+       這項驗：同一組參數原生烤的 33³ 色表跟網頁 bakePhotoFxLut 一樣（不一樣畫面就會變色）、原生烤一顆多快（太慢拖滑桿會卡） */
+    { id: 'nativeCollageLayerColour', name: '原生化：拼圖顏色原生自己算（色表 網頁 vs 原生逐格比對＋烤表速度）', run: async () => {
+      const layer = await nativePlugin<{ available(): Promise<{ colour?: boolean }>; cubeParity(o: { fx: Record<string, unknown>; data: string }): Promise<{ ok: boolean; why?: string; diff?: number; max?: number; mean?: number; ms?: number }> }>('NativeCollageLayer').catch(() => null);
+      if (!layer) return { ok: false, detail: '找不到原生照片層' };
+      const av = await layer.available().catch(() => ({} as { colour?: boolean }));
+      if (!av.colour) return { ok: false, detail: 'App 還是舊版（原生不會自己算顏色）' };
+      const { bakePhotoFxLut, loadLut } = await import('./photoFx');
+      for (const id of ['f1', 'f3', 'f10', 'f19']) await loadLut(id, `./luts/${id}.webp?v=2`, true);
+      const cases: [string, Record<string, unknown>][] = [
+        ['曝光+40', { exposure: 40 }], ['曝光−80', { exposure: -80 }], ['對比+60 亮度−20', { contrast: 60, brightness: -20 }],
+        ['高光−70 陰影+70', { highlights: -70, shadows: 70 }], ['白+50 黑−50', { whites: 50, blacks: -50 }],
+        ['色溫+80 色調−40', { temp: 80, tint: -40 }], ['飽和+80 自然+60', { sat: 80, vib: 60 }], ['飽和−100', { sat: -100 }],
+        ['濾鏡 f1 100%', { lut: 'f1', lutAmount: 100 }], ['濾鏡 f3 60%＋曝光', { lut: 'f3', lutAmount: 60, exposure: 25 }],
+        ['濾鏡 f10 35%＋對比＋色溫', { lut: 'f10', lutAmount: 35, contrast: 30, temp: -30 }], ['濾鏡 f19 100%＋全部調節', { lut: 'f19', lutAmount: 100, exposure: 10, contrast: 10, highlights: -20, shadows: 20, whites: 5, blacks: -5, temp: 10, tint: 5, sat: 10, vib: 10 }],
+      ];
+      const bad: string[] = [], ms: number[] = [], lines: string[] = [];
+      for (const [name, fx] of cases) {
+        const web = bakePhotoFxLut(fx as never, 33);
+        if (!web) { bad.push(`${name}：網頁烤不出來`); continue; }
+        let bin = ''; for (let i = 0; i < web.tex.length; i += 0x8000) bin += String.fromCharCode(...web.tex.subarray(i, i + 0x8000));
+        const r = await layer.cubeParity({ fx, data: btoa(bin) }).catch(e => ({ ok: false, why: String(e) } as { ok: boolean; why?: string; diff?: number; max?: number; mean?: number; ms?: number }));
+        if (!r.ok) { bad.push(`${name}：${r.why}`); continue; }
+        ms.push(r.ms ?? 0);
+        lines.push(`${name} 不同${r.diff}格 最大差${r.max} 平均${(r.mean ?? 0).toFixed(3)} ${Math.round(r.ms ?? 0)}ms`);
+        /* 允許最大差 2／255、平均 < 0.05（濾鏡圖網頁與原生各自解碼，可能差 1；肉眼看不出 3 以下） */
+        if ((r.max ?? 99) > 2 || (r.mean ?? 9) >= 0.05) bad.push(`${name} 差太多（最大 ${r.max}、平均 ${(r.mean ?? 0).toFixed(3)}）`);
+      }
+      const slow = Math.max(0, ...ms);
+      /* 原生在收到參數的那一則訊息裡當場烤：一顆要在半格（8ms）內，最差（濾鏡不到 100% 要烤兩顆）也要 < 16ms */
+      if (slow >= 16) bad.push(`原生烤一顆最慢 ${slow.toFixed(1)}ms（≥16ms 拖滑桿會掉格）`);
+      log(`native colour ${lines.join('；')}`);
+      return { ok: !bad.length, detail: `${cases.length} 組參數、最慢 ${slow.toFixed(1)}ms${bad.length ? '；' + bad.join('；') : '，全部一致'}` };
     } },
     { id: 'nativeParity', name: '原生化：照片處理 網頁 vs 原生（ΔE2000，每一項調節／濾鏡／光學／特效）', run: async () => {
       const { runNativeParity } = await import('./nativeParityQA');

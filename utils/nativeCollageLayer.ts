@@ -20,11 +20,11 @@ import { FX_DEFS, hasActiveFx } from './glEffects';
 
 interface LayerApi {
   show(): Promise<void>;
-  available(): Promise<{ available: boolean; anim?: boolean }>;
+  available(): Promise<{ available: boolean; anim?: boolean; colour?: boolean }>;
   /** 12/13：跟網頁同一個系統時鐘做位移縮放動畫（m＝從「最後位置」到「起點」的變換，WebView 的 CSS 點；start＝開始時間，Unix 毫秒） */
   animate(o: { a: number; d: number; tx: number; ty: number; start: number; delay?: number; dur: number; x1: number; y1: number; x2: number; y2: number }): Promise<void>;
-  update(o: { cells: LayerCell[]; generation: number; backs?: Back[]; solid?: { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number }; cubes?: { key: string; size: number; data: string }[];
-    spatial?: SpatialMsg; spatialOff?: boolean; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; canvas?: { l: number; t: number; r: number; b: number } }): Promise<{ missing?: string[] } | void>;
+  update(o: { cells: LayerCell[]; generation: number; backs?: Back[]; solid?: { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number }; cubes?: { key: string; size: number; data?: string; own?: Record<string, unknown>; glob?: Record<string, unknown> }[];
+    spatial?: SpatialMsg; spatialOff?: boolean; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; canvas?: { l: number; t: number; r: number; b: number } }): Promise<{ missing?: string[]; colourFail?: string[] } | void>;
   hide(): Promise<void>;
   addListener(ev: 'drawn' | 'placed', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
   addListener(ev: 'drawError', cb: (d: { generation: number; error: string }) => void): Promise<{ remove(): void }>;
@@ -94,6 +94,18 @@ function startWanted() {
   lutFor(fx, 33, true); void k;
 }
 export function setCoarseCube(on: boolean) { coarseCube = on; }
+/** 原生能自己算顏色（App 回報 available().colour）；'abaiNativeColour'='0' 可關回網頁烤色表 */
+let nativeColour = false;
+const nativeColourOn = () => { try { return localStorage.getItem('abaiNativeColour') !== '0'; } catch { return true; } };
+const specFail = new Set<string>();
+/** 只留逐點顏色的參數（鍵排序）：同一組調整同一個鍵 */
+const colourOnly = (fx: PhotoFx) => { const o: Record<string, unknown> = {}; for (const k of Object.keys(fx).sort()) { const v = (fx as any)[k]; if (COLOUR_KEYS.has(k) && v !== undefined && v !== null) o[k] = v; } return o; };
+const specKey = (own: PhotoFx | null, glob: PhotoFx | null) => 'n' + JSON.stringify([own ? colourOnly(own) : null, glob ? colourOnly(glob) : null]);
+/** 參數鍵 → 送給原生的內容（鍵本身就是參數，不用另外存，不會被清掉） */
+function specMsg(key: string): { own?: Record<string, unknown>; glob?: Record<string, unknown> } | null {
+  if (!key.startsWith('n[')) return null;
+  try { const [own, glob] = JSON.parse(key.slice(1)); return { ...(own ? { own } : {}), ...(glob ? { glob } : {}) }; } catch { return null; }
+}
 /** 整體那一層（第三段：只有逐點顏色時）。簡易拼圖的整體設定只套在照片上（邊框、底色不變），
  *  所以照片的色表＝「自己的色表」之後再接「整體色表」，合成一張交給原生 */
 let globalFx: PhotoFx | null = null;
@@ -212,6 +224,13 @@ function cubeFor(fx: PhotoFx, allowAsync = false, gFx: PhotoFx | null = noGlobal
   if (photoOn && !supportsSceneColour(fx)) return null;         // 有特效：網頁畫
   if (photoOn && fx.lut && !getLoadedLut(fx.lut)) return null;  // 濾鏡還沒好：網頁畫（好了會重畫）
   if (globalOn && gFx!.lut && !getLoadedLut(gFx!.lut)) return null;
+  /* 12/14 架構改正第 1 項：原生自己算顏色。這裡只回「參數」當鍵（不在網頁烤、不排背景、不用沿用舊色表），
+     原生收到時當場用同一套算法烤（ABAIColorCore.bake33，逐位元對過），跟這一版格子同一格生效。
+     存檔（exportSink）照舊網頁烤好整顆送；原生烤不出來（濾鏡檔載不到）的鍵記在 specFail，改回網頁烤 */
+  if (nativeColour && !exportSink && nativeColourOn()) {
+    const key = specKey(photoOn ? fx : null, globalOn ? gFx : null);
+    if (!specFail.has(key)) { diag.nativeColour++; return key; }
+  }
   const N = coarseCube ? 17 : CUBE_N;
   const key = JSON.stringify(photoOn ? fx : null) + '|' + JSON.stringify(globalOn ? gFx : null) + (N === CUBE_N ? '' : '|' + N);
   if (cubes.has(key)) return key;
@@ -255,7 +274,7 @@ let frameStale = 0, frameFresh = 0;
 /** 這一格色表是新算好的照片；上一次真的送出去的各照片色表；上一次全部照片一起換新的時間 */
 const framePaths = new Set<string>(), sentCube = new Map<string, string | undefined>();
 let lastSyncAt = 0;
-const diag = { cubeBack: 0, cubeBackWhy: '', unsync: 0, cubeDistinct: 0, cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, waitMove: 0, waitWhy: '', solo: 0, hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, syncRescue: 0, staleBack: 0, staleNone: 0, staleBusy: 0, recolour: 0, recolourWeb: 0, spatialRect: '' };
+const diag = { cubeBack: 0, cubeBackWhy: '', unsync: 0, cubeDistinct: 0, cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, waitMove: 0, waitWhy: '', solo: 0, hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, syncRescue: 0, staleBack: 0, staleNone: 0, staleBusy: 0, recolour: 0, recolourWeb: 0, spatialRect: '', nativeColour: 0, nativeColourFail: 0 };
 (globalThis as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
 const geoed = (photo: RegionPhoto) => {
@@ -498,7 +517,7 @@ export class NativeCollageLayer {
       const api = await nativePlugin<LayerApi>('NativeCollageLayer').catch(() => null);
       if (!api || this.disposed) return false;
       this.api = api;
-      void api.available().then(r => { this.canAnim = !!r?.anim; }).catch(() => {});
+      void api.available().then(r => { this.canAnim = !!r?.anim; nativeColour = !!r?.colour; }).catch(() => {});
       /* 12/9 晚：原生照片已經畫在新位置（只是高解析度還在解）→ 先回報「位置到了」：只記位置記號，網頁在等的位置就能挖洞。
          以前要等高解析度也好了才回報「畫好」，放手那次重畫一定等不到，網頁自己多畫一次照片＋再重畫一次（捏合重畫 3 次的來源） */
       this.placedListener = await api.addListener('placed', d => {
@@ -648,7 +667,8 @@ export class NativeCollageLayer {
     }));
     /* 原生還沒拿到的色表一起送（同一個色表只送一次） */
     const newCubes = [...new Set(cells.flatMap(c => [c.cube, c.gcube]).filter((k): k is string => !!k && !this.sentCubes.has(k)))]
-      .map(key => ({ key, size: cubes.get(key)?.n ?? CUBE_N, data: cubes.get(key)?.data || '' })).filter(c => c.data);
+      .map(key => { const sp = specMsg(key); return sp ? { key, size: CUBE_N, ...sp } : { key, size: cubes.get(key)?.n ?? CUBE_N, data: cubes.get(key)?.data || '' }; })
+      .filter(c => ('data' in c ? !!c.data : true));
     for (const c of newCubes) this.sentCubes.add(c.key);
     { const fl = (globalThis as any).__abaiFilmLog; if (fl) fl.push({ t: performance.now(), sig: cells.map(c => c.cube ?? (c.optics ? 'o' : '-')).join(','), ev: (moving ? 'mv' : 'st') + cells.length }); }   // 逐格錄影測試用：每次送原生的時間與各格色表
     /* 整體特效：整張拼圖的範圍換成畫面座標；工作複本只在內容（或整體顏色）變了才做、才送 */
@@ -735,8 +755,15 @@ export class NativeCollageLayer {
 
   /** 12/10：原生為了省記憶體會丟掉舊色表，網頁卻以為還在 → 不再送 → 原生一直缺色表、照片停在舊顏色（柔光＋拖全部照片時照片 1 秒多不跟）。
       原生回報這一版缺哪些色表：從「送過」裡拿掉，下一格補送 */
-  private gotMissing(r: { missing?: string[] } | void) {
-    const miss = (r && r.missing) || [];
+  private gotMissing(r: { missing?: string[]; colourFail?: string[] } | void) {
+    const fail = (r && r.colourFail) || [];
+    if (fail.length) {
+      /* 原生烤不出來（濾鏡檔載不到）：這些參數改回網頁烤，整張重畫一次換上網頁的色表 */
+      for (const k of fail) specFail.add(k);
+      diag.nativeColourFail += fail.length;
+      requestAnimationFrame(() => this.onReady());
+    }
+    const miss = ((r && r.missing) || []).filter(k => !specFail.has(k));
     if (!miss.length) return;
     for (const k of miss) this.sentCubes.delete(k);
     (diag as any).resend = ((diag as any).resend || 0) + miss.length;
