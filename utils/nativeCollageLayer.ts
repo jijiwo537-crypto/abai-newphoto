@@ -57,6 +57,9 @@ let bakeRepaintFn: (() => void) | null = null, bakeRaf = 0;
 /* 烤好的色表併到下一格畫面才重畫（同一格好幾張照片烤好只畫一次，不會一格畫兩次，原生 GPU 不加倍） */
 const bakeRepaint = () => { if (bakeRaf) return; bakeRaf = requestAnimationFrame(() => { bakeRaf = 0; bakeRepaintFn?.(); }); };
 const lastCube = new Map<string, string | undefined>();
+/* 12/14 實機：拖調節時照片固定有一段 380～420ms 不跟（背景執行緒剛啟動／前面排著預熱工作時，烤好的都太舊）。
+   保險：從「第一次要不到」算起超過 100ms 還沒有任何一張烤好，就在主執行緒直接烤現在這個值一次（一格多 10～20ms，換來照片不停住） */
+let pendingSince = 0;
 function putLut(k: string, v: ReturnType<typeof bakePhotoFxLut>) { lutBakes.delete(k); lutBakes.set(k, v); while (lutBakes.size > 16) lutBakes.delete(lutBakes.keys().next().value as string); }
 function lutFor(fx: PhotoFx, N: number, allowAsync: boolean): ReturnType<typeof bakePhotoFxLut> | typeof PENDING {
   const k = JSON.stringify(fx) + '|' + N;
@@ -65,13 +68,16 @@ function lutFor(fx: PhotoFx, N: number, allowAsync: boolean): ReturnType<typeof 
   if (allowAsync && !asyncBroken && N === 33) {
     /* 12/9 逐格錄影：拖滑桿每格都丟一個新值給背景，排隊越來越長，烤好時早就過時（放大後照片 0.4～1 秒不動）。
        改成「最新優先」：同時最多 2 個在烤，其餘只記住最新要的那幾個，舊的直接丟掉 */
+    { const now = performance.now();
+      if (!pendingSince) pendingSince = now;
+      else if (now - pendingSince > 100) { diag.syncRescue++; pendingSince = 0; const r = bakePhotoFxLut(fx, N); putLut(k, r); return r; } }
     if (!lutAsync.has(k) && lutAsync.size >= 2) { lutWant.delete(k); lutWant.set(k, fx); while (lutWant.size > 4) lutWant.delete(lutWant.keys().next().value as string); return PENDING; }
     if (!lutAsync.has(k)) {
       lutWant.delete(k); lutAsync.add(k); const t0 = performance.now();
       void bakePhotoFxLutAsync(fx).then(r => {
         lutAsync.delete(k);
         if (!r) { asyncBroken = true; bakeRepaint(); return; }   // 背景執行緒用不了：之後都在主執行緒烤
-        putLut(k, r);
+        putLut(k, r); pendingSince = 0;   // 新烤好一張：重新計時
         (((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).layerBakeAsync ||= []).push(performance.now() - t0);
         bakeRepaint(); startWanted();
       });
@@ -181,10 +187,11 @@ function cubeForPath(path: string, fx: PhotoFx, allowAsync: boolean): string | n
       /* 12/10 實機抓到：退回找舊值時找到比「這張現在顯示的」還舊的（41→18、甚至沒色表＝原圖），畫面就在新舊之間來回跳。
          只准往前：比現在顯示的舊就不用，維持現在這張（回 PENDING＝沿用上一格） */
       const cur = lastOrd.get(path), ord = k === undefined ? -1 : keyOrder.get(k);
-      if (cur !== undefined && (ord === undefined ? false : ord < cur)) return PENDING;
+      if (cur !== undefined && (ord === undefined ? false : ord < cur)) { diag.staleBack++; return PENDING; }
       list.splice(0, i); return k;
     }
   }
+  diag.staleNone++; if (lutAsync.size >= 2) diag.staleBusy++;   // 12/14 實機：拖曝光沿用舊色表 96 次 → 分清是「找到的比現在舊」「一張都還沒烤好」「背景兩個都在忙」
   return PENDING;
 }
 function cubeFor(fx: PhotoFx, allowAsync = false, gFx: PhotoFx | null = noGlobal ? null : globalFx): string | null | undefined {
@@ -236,7 +243,7 @@ let frameStale = 0, frameFresh = 0;
 /** 這一格色表是新算好的照片；上一次真的送出去的各照片色表；上一次全部照片一起換新的時間 */
 const framePaths = new Set<string>(), sentCube = new Map<string, string | undefined>();
 let lastSyncAt = 0;
-const diag = { cubeBack: 0, cubeBackWhy: '', unsync: 0, cubeDistinct: 0, cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, waitMove: 0, waitWhy: '', solo: 0, hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, recolour: 0, recolourWeb: 0, spatialRect: '' };
+const diag = { cubeBack: 0, cubeBackWhy: '', unsync: 0, cubeDistinct: 0, cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, waitMove: 0, waitWhy: '', solo: 0, hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, syncRescue: 0, staleBack: 0, staleNone: 0, staleBusy: 0, recolour: 0, recolourWeb: 0, spatialRect: '' };
 (globalThis as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
 const geoed = (photo: RegionPhoto) => {

@@ -151,7 +151,11 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     var cubes: [String: ABAIImageCore.Cube] = [:]
     private let commandQueue: MTLCommandQueue
     private let ciContext: CIContext
-    var cells: [Cell] = [] { didSet { setNeedsDisplay() } }
+    var cells: [Cell] = [] { didSet { if cells.isEmpty { hadFull = false; holdSince = nil }; setNeedsDisplay() } }
+    /* 12/14 實機（拼圖導入第一秒）：原生層第一次出現時照片陸續解好，前 0.5 秒上屏的是「0/5、1/5、2/5…」張 → 照片一張一張冒出來。
+       還沒完整畫過一次時，有照片沒解好就先不上屏（最多等 1 秒），全部好了一次出現；畫過完整一次之後照舊（不影響拖動、換照片） */
+    private var hadFull = false
+    private var holdSince: CFTimeInterval? = nil
     /// 12/13：過場動畫（跟網頁的系統動畫同一個時鐘、同一條曲線）。from＝起點變換，begin＝CACurrentMediaTime 的開始時間
     struct Anim { let from: CGAffineTransform; let begin: CFTimeInterval; let dur: CFTimeInterval; let x1: Double; let y1: Double; let x2: Double; let y2: Double }
     var anim: Anim? { didSet { animLinkSync(); setNeedsDisplay() } }
@@ -742,6 +746,17 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             let shown = Self.applyOptics(photos, sp, k: k, height: ds.height) ?? photos
             /* 以前每個格子各裁一次（光暈鏈跑 N 次）；格子外已經是透明，整張疊一次就好 */
             out = shown.composited(over: out)
+        }
+        if !cells.isEmpty {
+            if missDec == 0 { hadFull = true; holdSince = nil }
+            else if !hadFull {
+                let now = CACurrentMediaTime()
+                if holdSince == nil {
+                    holdSince = now
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.05) { [weak self] in self?.setNeedsDisplay() }   // 等滿 1 秒還沒好也要畫
+                }
+                if let h0 = holdSince, now - h0 < 1.0 { Self.dbgInc("firstHold"); return }
+            }
         }
         let dest = CIRenderDestination(width: Int(ds.width), height: Int(ds.height), pixelFormat: colorPixelFormat,
                                        commandBuffer: buffer, mtlTextureProvider: { drawable.texture })

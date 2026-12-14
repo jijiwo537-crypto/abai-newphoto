@@ -6857,7 +6857,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       if (!layerOk) (globalThis as any).__abaiLayerWhy = [!gColourOnly && `整體設定不是純顏色${gfx ? `（${Object.keys(gfx).filter(k => !!(gfx as any)[k]).join(',')}；空間=${!!split?.spatial}、開關=${NATIVE_LAYER_SPATIAL}、色表=${lutOk}）` : ''}`,
         !(simpleOk || creativeOk) && (simple ? '簡易拼圖但有圖案／遮罩／物件' : '創意拼圖有底片影片或背景遮罩'), !region && '沒有照片區', !nativeCollageLayerWanted() && '開關沒開',
         !!region?.seamless && !NATIVE_LAYER_SEAM && '無縫', layout === AROUND && '四周包圍',
-        region && !region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || (!gfx && !!splitPhotoOptics(p.fx as PhotoFx))) && '有照片特效原生不支援'].filter(Boolean).join('、');
+        region && !region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || (!gfx && !!splitPhotoOptics(p.fx as PhotoFx))) && `有照片特效原生不支援（${region.photos.filter(p => p.fx && hasPhotoFx(p.fx as PhotoFx) && !supportsSceneColour(p.fx as PhotoFx) && !(!gfx && splitPhotoOptics(p.fx as PhotoFx))).map(p => Object.entries(p.fx as Record<string, unknown>).filter(([, v]) => !!v).map(([k, v]) => `${k}=${typeof v === 'number' ? Math.round(v) : String(v).slice(0, 12)}`).join(',')).join('／').slice(0, 300)}）`].filter(Boolean).join('、');
       else (globalThis as any).__abaiLayerWhy = '';
       /* 12/13 使用者回報「進出動畫頁閃黑、抖一下」：切頁 0.42 秒過場中場景直接跳過不畫（collageScene 開頭），
          但原生層照樣 begin/end → 收到「0 張照片」，超過 0.3 秒就把照片清掉、過場結束又畫回來。過場中原生層維持原樣 */
