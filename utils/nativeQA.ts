@@ -41,7 +41,7 @@ const NAT_FLAGS = ['abaiNativeCollage', 'abaiNativeCollageGlobal', 'abaiNativeCo
 let NAT_MODE: '0' | '1' = '1';
 const natRestore = () => { try { for (const k of NAT_FLAGS) localStorage.setItem(k, NAT_MODE); localStorage.setItem('abaiqa:natSet', String(Date.now())); } catch { /* 無痕 */ } };
 
-export const QA_RULES_VERSION = 17;
+export const QA_RULES_VERSION = 18;
 /** 這一版只跑這幾項（找閃退原因用）；過了 until 自動恢復整套 */
 const QA_FOCUS: { only: string[]; until: string } = { only: [], until: '2026-12-06T00:00:00+08:00' };
 let crumbsBetween: (t0: number, t1: number) => string[] = () => [];
@@ -1362,12 +1362,36 @@ async function scenarioPro(run: string) {
      ③ 不跟手（只看拖滑桿）：滑桿一直在動，照片卻連續好幾格完全沒變 */
   type FilmOut = { n: number; t: number[]; dark: number[]; diff: number[]; spike: number[]; costMed?: number; costMax?: number; natPresents?: number; natChanges?: number; natGap?: number; natOdd?: string; natFirst?: string; natEmpty?: number; natDropped?: number; flat?: boolean[]; firstNat?: number };
   const filmApi = async () => (await nativePlugin<{ filmStart(o: { x: number; y: number; w: number; h: number }): Promise<void>; filmStop(o?: { all?: boolean }): Promise<FilmOut> }>('ABAIQA').catch(() => null));
-  const filmStart = async (el: Element) => { const a = await filmApi(); if (!a?.filmStart) return false; const r = el.getBoundingClientRect(); try { await a.filmStart({ x: r.left, y: r.top, w: r.width, h: r.height }); return true; } catch { return false; } };
+  /* 12/14 使用者要求「任何時候畫面有問題都要抓得到：閃一下、不合理的抖動、不合理的位移」：
+     錄影同時每格記下畫面框（網頁那層）位置大小＋原生照片範圍，結束時判定方向來回（抖）、滑桿中位置有動（位移）、停下時兩層錯開 */
+  type Geo = { t: number; l: number; t0: number; w: number; h: number; nl?: number; nt?: number; nw?: number; nh?: number };
+  const geoRec = (el: Element) => { const g = window as any; const log: Geo[] = []; g.__abaiGeoLog = log; const s0 = performance.now(); let on = true;
+    const tick = () => { if (!on) return; const r = el.getBoundingClientRect(), nb = g.__abaiLayerBox;
+      log.push({ t: performance.now() - s0, l: r.left, t0: r.top, w: r.width, h: r.height, ...(nb ? { nl: nb.l, nt: nb.t, nw: nb.r - nb.l, nh: nb.b - nb.t } : {}) });
+      if (log.length < 600) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick); g.__abaiGeoStop = () => { on = false; }; };
+  const geoJudge = (label: string, kind: 'zoomIn' | 'zoomOut' | 'pan' | 'slider', lines: string[], bad: string[]) => {
+    const g = window as any; g.__abaiGeoStop?.(); const L = (g.__abaiGeoLog || []) as Geo[]; g.__abaiGeoLog = null;
+    if (L.length < 4) return;
+    const rev = (v: number[], tol: number) => { let dir = 0, n = 0, worst = 0; for (let i = 1; i < v.length; i++) { const d = v[i] - v[i - 1]; if (Math.abs(d) < tol) continue; const s = Math.sign(d); if (dir && s !== dir) { n++; worst = Math.max(worst, Math.abs(d)); } dir = s; } return { n, worst }; };
+    const W = L.map(x => x.w), CX = L.map(x => x.l + x.w / 2), CY = L.map(x => x.t0 + x.h / 2);
+    if (kind === 'zoomIn' || kind === 'zoomOut') { const r = rev(W, 1.5); if (r.n) bad.push(`縮放中大小來回 ${r.n} 次（抖，最大 ${r.worst.toFixed(1)} 點）`); }
+    if (kind === 'pan') { const rx = rev(CX, 1.5), ry = rev(CY, 1.5); if (rx.n + ry.n) bad.push(`平移中位置來回 ${rx.n + ry.n} 次（抖，最大 ${Math.max(rx.worst, ry.worst).toFixed(1)} 點）`); }
+    if (kind === 'slider') { const mv = Math.max(...L.map(x => Math.max(Math.abs(x.l - L[0].l), Math.abs(x.t0 - L[0].t0), Math.abs(x.w - L[0].w), Math.abs(x.h - L[0].h)))); if (mv > 0.75) bad.push(`拖滑桿時畫面框動了 ${mv.toFixed(1)} 點（不合理位移）`); }
+    /* 原生照片範圍相對畫面框：框連續 3 格沒動（停下來了）時兩層應該對齊；相對位置在停下的那幾段之間差超過 0.6% 就是錯開／位移 */
+    const rel: number[][] = [];
+    for (let i = 2; i < L.length; i++) { const a = L[i], b = L[i - 1], c = L[i - 2]; if (a.nw === undefined || !(a.w > 0)) continue;
+      if ([b, c].every(x => Math.abs(x.l - a.l) < 0.3 && Math.abs(x.w - a.w) < 0.3 && x.nl === a.nl && x.nw === a.nw)) rel.push([(a.nl! - a.l) / a.w, (a.nt! - a.t0) / a.h, a.nw! / a.w, a.nh! / a.h]); }
+    if (rel.length >= 2) { let dev = 0; for (const r of rel) for (let k = 0; k < 4; k++) dev = Math.max(dev, Math.abs(r[k] - rel[rel.length - 1][k])); if (dev > 0.006) bad.push(`停下時原生照片跟畫面框錯開 ${(dev * 100).toFixed(2)}%（位移）`); }
+    lines.push(`（幾何 ${label}：${L.length} 格、框寬 ${W[0].toFixed(0)}→${W[W.length - 1].toFixed(0)}、停下段 ${rel.length}）`);
+  };
+  const filmStart = async (el: Element) => { geoRec(el); const a = await filmApi(); if (!a?.filmStart) return false; const r = el.getBoundingClientRect(); try { await a.filmStart({ x: r.left, y: r.top, w: r.width, h: r.height }); return true; } catch { return false; } };
   const filmStop = async () => { const a = await filmApi(); try { return a?.filmStop ? await a.filmStop((window as any).__abaiFilmAll ? { all: true } : undefined) : null; } catch { return null; } };   // 12/14：__abaiFilmAll＝每一格都存（拉回 Mac 逐格看）
   const moving0 = (f: FilmOut) => f.diff.filter(v => v >= 0.3).length;
   const filmJudge = (label: string, kind: 'zoomIn' | 'zoomOut' | 'pan' | 'slider', f: FilmOut | null, lines: string[]) => {
-    if (!f || f.n < 4) { lines.push(`（逐格 ${label}：沒錄到）`); return true; }
     const bad: string[] = [];
+    geoJudge(label, kind, lines, bad);
+    if (!f || f.n < 4) { lines.push(`（逐格 ${label}：沒錄到）`); if (bad.length) lines.push(`✗ 幾何（${label}）：${bad.join('、')}`); return !bad.length; }
     const spikes = f.spike.map((v, i) => v > 0 ? i : -1).filter(i => i >= 0);
     if (spikes.length) bad.push(`閃一下 ${spikes.length} 格（第 ${spikes.slice(0, 6).map(i => Math.round(f.t[i])).join('、')}ms，最多 ${Math.max(...f.spike)} 塊）`);
     let flash = 0; for (let i = 1; i < f.n - 1; i++) if (i > (f.firstNat ?? -1) && f.dark[i] - Math.max(f.dark[i - 1], f.dark[i + 1]) > 0.01) flash++;   // 比前後兩格都黑才算（縮小時邊框慢慢露出來是正常的）
