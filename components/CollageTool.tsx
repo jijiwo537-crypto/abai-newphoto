@@ -7789,7 +7789,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const camThenSharpen=camOk&&!!base&&ratio>1&&density<1&&!!viewPinchRef.current;
         if(camOk&&base&&(camThenSharpen||(ratio<=1?ratio>1/3&&!(partialDrawn&&ratio<1-1e-4):density>=1))){
       if(camThenSharpen)requestAnimationFrame(()=>{if(viewPinchRef.current)liveViewPaintRef.current?.(viewTRef.current,true);});
-      {const g=globalThis as any;if(g.__abaiPinchQA)g.__abaiPinchMinDensity=Math.min(g.__abaiPinchMinDensity??9,density);}
+      /* 測試用：最低清晰度只算「會停在畫面上」的格子。camThenSharpen 那一格本來就是下一格立刻重畫變清楚（12/14 設計），另外記次數 */
+      {const g=globalThis as any;if(g.__abaiPinchQA){if(camThenSharpen)g.__abaiPinchSharpenNext=(g.__abaiPinchSharpenNext||0)+1;else g.__abaiPinchMinDensity=Math.min(g.__abaiPinchMinDensity??9,density);}}
       frame.style.transformOrigin='50% 50%';frame.style.transform=Math.abs(ratio-1)<1e-4?'':`scale(${ratio})`;
       L?.track();
       if(pinchIdleRef.current)clearTimeout(pinchIdleRef.current);

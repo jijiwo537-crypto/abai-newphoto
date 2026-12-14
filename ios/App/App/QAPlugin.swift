@@ -308,7 +308,9 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             ABAICollageLayerView.timingLock.unlock()
             var pChg = 0, pGap = 0.0, pPrev = "", pLast = plog.first?.0 ?? 0
             /* 色表比較只看「|」後面；前面是這一格畫了幾張、缺什麼 */
-            for (t, sg0) in plog { let sg = sg0.split(separator: "|", maxSplits: 1).last.map(String.init) ?? sg0; if sg != pPrev { pChg += 1; pGap = max(pGap, t - pLast); pLast = t; pPrev = sg } }
+            /* 12/14：第 1 次「換」是錄影開始那格本身、第 2 次是滑桿開始動後第一張新色表 —— 兩者之間是「錄影開始→手指開始拖→第一張色表烤好」的等待，
+               不是拖動中卡住（以前把它算進最久間隔，拖曝光 15 項全部 150～230ms 誤判）。只量拖動中相鄰兩次換色表的間隔 */
+            for (t, sg0) in plog { let sg = sg0.split(separator: "|", maxSplits: 1).last.map(String.init) ?? sg0; if sg != pPrev { pChg += 1; if pChg >= 3 { pGap = max(pGap, t - pLast) }; pLast = t; pPrev = sg } }
             let t0p = plog.first?.0 ?? 0
             let odd = plog.filter { p in let h = p.1.split(separator: "|").first.map(String.init) ?? ""; return h.contains("缺") && !h.contains("缺圖0 缺色表0") || h.hasPrefix("畫0/") || h.contains("縫") }
             let oddText = odd.prefix(6).map { "\(Int($0.0 - t0p))ms \($0.1.split(separator: "|").first ?? "")" }.joined(separator: "；")

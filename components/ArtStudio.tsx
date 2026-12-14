@@ -112,7 +112,11 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
    for(const c of [asciiCanvas.current!,trackingCanvas.current!]){c.width=im.naturalWidth;c.height=im.naturalHeight;}setReady(true);
   }catch(e){setError(String(e));}};
   im.onerror=()=>{if(!cancelled)setError('照片無法讀取，請重新選擇。');};im.src=src;
-  return()=>{cancelled=true;im.onload=null;im.onerror=null;image.current=null;};
+  /* 12/14 實機：離開藝術效果後這張照片（1200 萬像素解碼 47MB）一直留著（回主頁後還佔），之後開 4800 萬像素就容易頂到網頁程序上限。
+     換照片或離開時主動放掉解碼（src 清空），縮過的那張（safeImage 另開的）也一起放 */
+  return()=>{cancelled=true;im.onload=null;im.onerror=null;const cur=image.current;image.current=null;drawn.current.source=null;
+   try{im.removeAttribute('src');}catch{/* 放不掉就交給回收 */}
+   if(cur&&cur!==im){try{cur.removeAttribute('src');}catch{/* 同上 */}}};
  },[src,sourceRevision]);
  const drawn=useRef({source:null as HTMLImageElement|null,raster:'',vector:''});
  const draw=useCallback((original=false)=>{
