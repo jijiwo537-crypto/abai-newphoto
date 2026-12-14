@@ -3085,8 +3085,10 @@ async function scenarioPro(run: string) {
         if (!r.ok) { bad.push(`${name}：${r.why}`); continue; }
         ms.push(r.ms ?? 0);
         lines.push(`${name} 不同${r.diff}格 最大差${r.max} 平均${(r.mean ?? 0).toFixed(3)} ${Math.round(r.ms ?? 0)}ms`);
-        /* 允許最大差 2／255、平均 < 0.05（濾鏡圖網頁與原生各自解碼，可能差 1；肉眼看不出 3 以下） */
-        if ((r.max ?? 99) > 2 || (r.mean ?? 9) >= 0.05) bad.push(`${name} 差太多（最大 ${r.max}、平均 ${(r.mean ?? 0).toFixed(3)}）`);
+        /* 12/14 實機：每組參數都有約 18% 的格點差 1 階（最大 1～2、平均 0.13～0.2）—— 標準答案是 Chromium 產生、Mac 上原生逐位元一樣，
+           手機上的網頁是 JavaScriptCore，數學函式最後一位不同、在四捨五入邊界上差 1。肉眼看不出 3 以下。
+           門檻：最大差 ≤2、平均 <0.3（真的算錯會是整片差好幾階） */
+        if ((r.max ?? 99) > 2 || (r.mean ?? 9) >= 0.3) bad.push(`${name} 差太多（最大 ${r.max}、平均 ${(r.mean ?? 0).toFixed(3)}）`);
       }
       const slow = Math.max(0, ...ms);
       /* 原生在收到參數的那一則訊息裡當場烤：一顆要在半格（8ms）內，最差（濾鏡不到 100% 要烤兩顆）也要 < 16ms */

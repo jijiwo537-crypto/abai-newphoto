@@ -130,7 +130,7 @@ const identityTex = (n: number) => {
 };
 const COLOUR_KEYS = new Set(['lut', 'lutAmount', ...ADJUST_KEYS.map(([k]) => k as string)]);
 const FX_PARAM_KEYS = new Set(FX_DEFS.flatMap(d => d.params.map(q => q.id)));   // 一般特效的細項（不含開關本身）
-const FX_PARAM_KEYS_SKIP = false;
+const FX_PARAM_KEYS_SKIP = true;
 const OPTIC_KEYS = new Set(['soft', 'softThreshold', 'softRadius', 'softColor', 'fringeIntensity', 'fringeSize', 'fringeFeather', 'fringeHue', 'blur', 'leakOpacity', 'leakAngle', 'leakHue', 'colorNoise', 'vignette']);
 /** 單張照片的特效交給原生（P3 第四段之二，開關同整體特效 abaiNativeCollageSpatial）：柔光／光暈／朦朧剛好一種＋逐點顏色。
  *  回傳 { colour（給色表）, optics（給原生算光暈層） }；接不了回 null */
@@ -161,7 +161,8 @@ export function splitPhotoOptics(fx: PhotoFx | undefined): { colour: PhotoFx; op
   for (const [k, v] of Object.entries(fx)) {
     /* 12/14 實機試過：創意拼圖點「柔光」卡片會把所有一般特效的細項預設值（fxSpillRange…）一起寫進照片設定，這裡因此退回網頁。
        試著略過這些細項讓原生接手 → 拖曝光「按著時」部分照片變黑（放手才正常，平均差 56）→ 先撤回，維持網頁畫（較慢但畫面正確）。
-       要接手得先修原生「單張柔光＋創意拼圖拖色表」那一段（見交接 12/14 下午） */
+       要接手得先修原生「單張柔光＋創意拼圖拖色表」那一段（見交接 12/14 下午）。
+       12/14 晚找到原因並修好：原生換色表時光暈層的鍵跟著換，新的算好之前那一格直接不畫照片（變黑）→ 改成沿用同一種特效上一份光暈層，重新打開 */
     if (FX_PARAM_KEYS_SKIP && FX_PARAM_KEYS.has(k)) continue;
     if (OPTIC_KEYS.has(k)) { if (typeof v === 'number') optics[k] = v; }
     else if (COLOUR_KEYS.has(k) || !v) colour[k] = v;

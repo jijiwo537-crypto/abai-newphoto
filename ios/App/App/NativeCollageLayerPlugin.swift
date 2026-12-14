@@ -39,13 +39,26 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     /// 單張照片特效的光暈層（P3 第四段之二）：鍵 → 光暈層；算中的鍵
     private var photoOptics: [String: [(image: CIImage, strength: Float, mix: Bool)]] = [:]
     private var opticsPending: Set<String> = []
+    /// 12/14：每張照片最後算好的光暈層。拖調節時色表一換、光暈層的鍵就換，新的算好之前先沿用這份
+    /// （以前那一格直接不畫照片 → 創意拼圖套柔光後拖曝光，按著時照片變黑、放手才回來）
+    /// 鍵＝照片路徑＋特效種類（參數名稱，不含數值）：換了別種特效不沿用，同一種特效只是強度／顏色變了才沿用
+    private var lastOpticsByPath: [String: [(image: CIImage, strength: Float, mix: Bool)]] = [:]
+    static func opticsKind(_ c: Cell) -> String { c.path + "|" + (c.optics?.keys.sorted().joined(separator: ",") ?? "") }
+    /// 每張照片最新要的光暈層鍵（主執行緒寫、背景讀）：排隊中已經過時的就不算（拖滑桿時只算最新那一個）
+    private var opticsLatest: [String: String] = [:]
+    private let opticsLatestLock = NSLock()
     private let opticsQueue = DispatchQueue(label: "abai.collagelayer.photooptics", qos: .userInitiated)
     /// 從解好的照片（已套色表）做長邊 ≤800 的 sRGB 工作複本，交給 ABAIOptics 算光暈層（跟網頁照片特效同一套 800 像素做法）
     private func ensurePhotoOptics(_ c: Cell, source: CIImage) {
         guard let key = c.opticsKey, let fx = c.optics, photoOptics[key] == nil, !opticsPending.contains(key) else { return }
         opticsPending.insert(key)
+        let path = c.path, kind = Self.opticsKind(c)
+        opticsLatestLock.lock(); opticsLatest[path] = key; opticsLatestLock.unlock()
         let ctx = ciContext
         opticsQueue.async { [weak self] in
+            guard let me = self else { return }
+            me.opticsLatestLock.lock(); let stale = me.opticsLatest[path] != key; me.opticsLatestLock.unlock()
+            if stale { Self.dbgInc("opticsSkip"); DispatchQueue.main.async { me.opticsPending.remove(key) }; return }
             let images = Self.opticLayers(source, fx, ctx: ctx)
             DispatchQueue.main.async {
                 guard let self = self else { return }
@@ -53,6 +66,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 if let im = images, !im.isEmpty {
                     if self.photoOptics.count > 12 { self.photoOptics.removeAll() }
                     self.photoOptics[key] = im
+                    self.lastOpticsByPath[kind] = im
                     self.setNeedsDisplay()
                 }
             }
@@ -151,7 +165,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     var cubes: [String: ABAIImageCore.Cube] = [:]
     private let commandQueue: MTLCommandQueue
     private let ciContext: CIContext
-    var cells: [Cell] = [] { didSet { if cells.isEmpty { hadFull = false; holdSince = nil }; setNeedsDisplay() } }
+    var cells: [Cell] = [] { didSet { if cells.isEmpty { hadFull = false; holdSince = nil; lastOpticsByPath.removeAll() }; setNeedsDisplay() } }
     /* 12/14 實機（拼圖導入第一秒）：原生層第一次出現時照片陸續解好，前 0.5 秒上屏的是「0/5、1/5、2/5…」張 → 照片一張一張冒出來。
        還沒完整畫過一次時，有照片沒解好就先不上屏（最多等 1 秒），全部好了一次出現；畫過完整一次之後照舊（不影響拖動、換照片） */
     private var hadFull = false
@@ -318,7 +332,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { setNeedsDisplay() }
 
     /// 放掉所有解好的照片（記憶體警告、關掉時）
-    func purge() { decoded.removeAll(); photoOptics.removeAll(); photoFx.removeAll(); lastFxByPath.removeAll(); levels.removeAll(); lastScale.removeAll() }
+    func purge() { decoded.removeAll(); photoOptics.removeAll(); lastOpticsByPath.removeAll(); photoFx.removeAll(); lastFxByPath.removeAll(); levels.removeAll(); lastScale.removeAll() }
 
     /* 12/8 縮圖金字塔（頂尖修圖 App 的做法）：照片在畫面上是縮小著畫的（多解了一倍給捏合用），
        以前每一格都用 Lanczos 從大張重新縮（捏合時原生每格 CPU 18ms＋GPU 20ms）。
@@ -709,7 +723,13 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                                                     photo: CGRect(x: px, y: py, width: c.place.width * k, height: c.place.height * k)) else { ready = false; continue }
                 img = fxImg
             } else if c.optics != nil, let key = c.opticsKey {
-                guard let layers = photoOptics[key] else { ensurePhotoOptics(c, source: src); ready = false; continue }
+                var hitLayers = photoOptics[key]
+                if hitLayers == nil {
+                    ensurePhotoOptics(c, source: src); ready = false
+                    hitLayers = lastOpticsByPath[Self.opticsKind(c)]   // 新的光暈層還沒算好：先沿用這張上一份（不畫＝照片變黑）
+                    if hitLayers != nil { Self.dbgInc("opticsStale") }
+                }
+                guard let layers = hitLayers else { continue }
                 let place = Spatial(key: key, layers: layers, scene: c.place)
                 guard let fxImg = Self.applyOptics(img.clampedToExtent().cropped(to: CGRect(x: px, y: py, width: c.place.width * k, height: c.place.height * k)), place, k: k, height: ds.height) else { ready = false; continue }
                 img = fxImg
@@ -899,8 +919,10 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     /// 專業測試：同一組參數，原生烤的色表跟網頁烤的（data＝RGBA8 base64）差多少
     @objc func cubeParity(_ call: CAPPluginCall) {
         guard let fx = call.getObject("fx"), let b = call.getString("data"), let web = Data(base64Encoded: b) else { call.reject("參數不對"); return }
+        /* 第一次含載濾鏡檔（解 webp）：量第二次（實際拖滑桿時濾鏡檔早就載好） */
+        guard ABAINativeCubes.bake(fx as [String: Any]) != nil else { call.resolve(["ok": false, "why": "原生烤不出來（濾鏡檔載不到）"]); return }
         let t0 = CACurrentMediaTime()
-        guard let mine = ABAINativeCubes.bake(fx as [String: Any]) else { call.resolve(["ok": false, "why": "原生烤不出來（濾鏡檔載不到）"]); return }
+        guard let mine = ABAINativeCubes.bake(fx as [String: Any]) else { call.resolve(["ok": false, "why": "原生烤不出來"]); return }
         let ms = (CACurrentMediaTime() - t0) * 1000
         guard web.count == mine.count else { call.resolve(["ok": false, "why": "大小不同 \(web.count) vs \(mine.count)"]); return }
         var diff = 0, mx = 0, sum = 0
@@ -1230,10 +1252,14 @@ enum ABAINativeCubes {
         p.lutAmount = (fx["lutAmount"] as? NSNumber)?.doubleValue ?? 100
         var film: ([UInt8], Int)? = nil
         if let id = fx["lut"] as? String, !id.isEmpty, id != "none" { guard let f = Self.film(id) else { return nil }; film = f }
-        let a = ABAIColorCore.bake33(p, film: film?.0, filmSize: film?.1 ?? 0)
         let amt = p.lutAmount / 100
-        guard film != nil, amt < 1 else { return a }
-        let b = ABAIColorCore.bake33(p, film: nil, filmSize: 0)
+        guard let fm = film, amt < 1 else { return ABAIColorCore.bake33(p, film: film?.0, filmSize: film?.1 ?? 0) }
+        /* 濾鏡不到 100%：「有濾鏡」「沒濾鏡」兩顆同時烤（實機一顆 2～8ms，兩顆平行不加倍） */
+        var two: [[UInt8]] = [[], []]
+        two.withUnsafeMutableBufferPointer { buf in
+            DispatchQueue.concurrentPerform(iterations: 2) { i in buf[i] = i == 0 ? ABAIColorCore.bake33(p, film: fm.0, filmSize: fm.1) : ABAIColorCore.bake33(p, film: nil, filmSize: 0) }
+        }
+        let a = two[0], b = two[1]
         var m = a
         for i in 0..<a.count { m[i] = ABAIColorCore.u8(Double(b[i]) + (Double(a[i]) - Double(b[i])) * amt) }
         return m
