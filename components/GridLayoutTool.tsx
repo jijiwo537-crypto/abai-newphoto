@@ -1,3 +1,4 @@
+import { dropImgOnUnmount } from '../utils/imgRelease';
 import { slideBack, revealBack } from '../utils/pageTransition';
 import { texDotColorFor, texStripeColorFor } from '../utils/texColor';
 import { centerActiveChip } from '../utils/centerChip';
@@ -17003,6 +17004,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                         />
                       ) : (
                         <img
+                          ref={dropImgOnUnmount}
                           src={finalPreviews[src] || src}
                           alt={`Final Result ${i + 1}`}
                           className="max-w-[80vw] max-h-[52vh] md:max-w-[38vh] object-contain allow-callout relative z-10"

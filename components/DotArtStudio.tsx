@@ -1,6 +1,7 @@
 /* 點陣文字：照片轉成可以複製貼上的點字圖案（演算法見 utils/dotArt）
    版面跟美顏同一套：上面成品（黑底白點、即時更新、可以用手指畫點／擦點），
    預覽下緣懸空放換照片、線稿／陰影、反轉；下面一塊滑桿和一排工具；右上角複製、儲存成圖片。 */
+import { dropImgOnUnmount } from '../utils/imgRelease';
 import { slideBack, revealBack } from '../utils/pageTransition';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, Copy, Check, Plus } from 'lucide-react';
@@ -803,7 +804,7 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
             <button aria-label="返回主頁" onClick={onClose} className="p-2 -ml-2 text-[#888]"><ChevronLeft size={22} /></button>
           </header>
           <div data-export-media className="flex-1 min-h-0 flex items-center justify-center p-6">
-            <img className="allow-callout max-w-[80vw] max-h-[60vh] object-contain rounded" style={{ boxShadow: '0 0 0 1px #ffffff1a' }} src={exportUrl} alt="匯出預覽" />
+            <img ref={dropImgOnUnmount} className="allow-callout max-w-[80vw] max-h-[60vh] object-contain rounded" style={{ boxShadow: '0 0 0 1px #ffffff1a' }} src={exportUrl} alt="匯出預覽" />
           </div>
           <footer data-export-actions className="flex flex-col gap-3 px-6 pt-2 pb-6">
             <SaveButton urls={[exportUrl]} />
