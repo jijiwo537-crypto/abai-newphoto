@@ -3889,6 +3889,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     }
     return thumb;
   };
+  /* 12/14 實機：離開拼圖後這些 240×240 小縮圖畫布還留著（每進一次多 20 多張、回主頁後累積到 105 張 21MB）→ 離開時清空 */
+  useEffect(()=>()=>{for(const c of swapThumbs.current.values()){c.width=c.height=0;}swapThumbs.current.clear();},[]);
   const regionHold = useRef<{ id:number;source:PhotoSource;x:number;y:number;timer:number;active:boolean } | null>(null);
   const [regionSwapPhoto,setRegionSwapPhoto]=useState<string|null>(null);
   const [swapSource,setSwapSource]=useState<PhotoSource|null>(null);
