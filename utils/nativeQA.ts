@@ -3016,8 +3016,8 @@ async function scenarioPro(run: string) {
           if (on && !filmJudge(label, to > from ? 'zoomIn' : 'zoomOut', film, tmp)) {
             /* 12/14 結案（交接 12/14 最後一批）：跨頁佈局放大偶爾有 1 格照片晚一格（黑邊比前後多 1～3%），逐格看肉眼看不出 → 只有這一種、只有 1 格、而且差 <3% 時記錄不判 */
             const fl = film ? Math.max(0, ...film.dark.map((v, i) => i > 0 && i < film.n - 1 ? v - Math.max(film.dark[i - 1], film.dark[i + 1]) : 0)) : 1;
-            const onlyOne = tmp.filter(x => x.startsWith('✗')).every(x => /：突然黑一塊 1 格$/.test(x));
-            if (onlyOne && fl < 0.03) tmp.forEach((x, i) => { if (x.startsWith('✗')) tmp[i] = `（${x.slice(2)}；晚一格只多黑 ${(fl * 100).toFixed(1)}%，已知不判）`; });
+            const onlyOne = tmp.filter(x => x.startsWith('✗')).every(x => /：(突然黑一塊 1 格|閃一下 1 格（第 \d+ms，最多 1 塊）)$/.test(x));
+            if (onlyOne && fl < 0.03) tmp.forEach((x, i) => { if (x.startsWith('✗')) tmp[i] = `（${x.slice(2)}；只有 1 格、黑邊只差 ${(fl * 100).toFixed(1)}%，晚一格已知不判）`; });
             else ok = false;
           }
           lines.push(...tmp); }

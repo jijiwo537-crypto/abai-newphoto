@@ -117,6 +117,7 @@ const identityTex = (n: number) => {
   return t;
 };
 const COLOUR_KEYS = new Set(['lut', 'lutAmount', ...ADJUST_KEYS.map(([k]) => k as string)]);
+const FX_PARAM_KEYS = new Set(FX_DEFS.flatMap(d => d.params.map(q => q.id)));   // 一般特效的細項（不含開關本身）
 const OPTIC_KEYS = new Set(['soft', 'softThreshold', 'softRadius', 'softColor', 'fringeIntensity', 'fringeSize', 'fringeFeather', 'fringeHue', 'blur', 'leakOpacity', 'leakAngle', 'leakHue', 'colorNoise', 'vignette']);
 /** 單張照片的特效交給原生（P3 第四段之二，開關同整體特效 abaiNativeCollageSpatial）：柔光／光暈／朦朧剛好一種＋逐點顏色。
  *  回傳 { colour（給色表）, optics（給原生算光暈層） }；接不了回 null */
@@ -145,6 +146,9 @@ export function splitPhotoOptics(fx: PhotoFx | undefined): { colour: PhotoFx; op
   }
   const colour: Record<string, unknown> = {}, optics: Record<string, number> = {};
   for (const [k, v] of Object.entries(fx)) {
+    /* 12/14 實機：創意拼圖點「柔光」卡片會把所有一般特效的細項預設值（fxSpillRange、fxLowfiGrain…）一起寫進照片設定。
+       這些特效本身沒開（hasActiveFx＝false），細項不起作用 → 略過，不要因此整個退回網頁（網頁那條太重，被系統關掉） */
+    if (FX_PARAM_KEYS.has(k)) continue;
     if (OPTIC_KEYS.has(k)) { if (typeof v === 'number') optics[k] = v; }
     else if (COLOUR_KEYS.has(k) || !v) colour[k] = v;
     else return null;
