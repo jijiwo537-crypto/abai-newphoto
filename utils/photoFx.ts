@@ -1170,7 +1170,9 @@ export function applyPhotoFx(
   opts?: Parameters<typeof applyPhotoFxRaw>[4],
 ): HTMLCanvasElement {
   if (opts?.out) touchPipe(opts.out);
+  const pf = (globalThis as any).__abaiFxProf as { n: number; ms: number; px: number } | undefined, pt = pf ? performance.now() : 0;
   const r = applyPhotoFxRaw(source, w, h, fx, opts);
+  if (pf) { pf.n++; pf.ms += performance.now() - pt; pf.px += w * h; }
   if (opts?.out) { const op = opticalInputs.get(opts.out); pipeKind.set(opts.out, op && op.canvas === r ? 'optical' : 'effect'); }
   if (!sourceHasAlpha(source)) return r;
   /* 結果在 GPU 上、而且沒有特效（只有濾鏡／調節）：顏色著色器本來就保留原圖的透明度

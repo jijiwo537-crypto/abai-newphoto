@@ -849,3 +849,13 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 柔光卡 477ms 的原因（re77 拆解「含改尺寸＋排版 最慢 477ms」＋「等原生換位置 20 張」）：捏合中途重畫時原生還沒畫過新位置 → 網頁自己畫照片，有整體特效要連光暈一起算。已修：有整體特效＋手勢中＋這張原生畫過 → 直接挖洞交給原生（diag.waitMoveSkip）。
 - 「缺色表、網頁補送」原因未明：測試現在會印出缺的鍵（diag.missKeys），下次實機看。
 - re77 JS 大塊最高 1073MB（其中 884MB／41 張）：GridLayoutTool `loadExportImage`（分塊存檔讀原圖）→ `dropExportImage` 只刪快取不放解碼像素。已修：用完 removeAttribute('src')（下一塊先讀的同一張保留），存完清快取也放。RAW 存檔被系統關掉很可能是同一類累積，下次實機看 JS 大塊高峰。
+
+## 12/15 re78／re79 分析與修正（QA 規則 20）
+- re78 的「位移 139～238%」是判定錯（拿固定視窗當基準）→ 改看原生照片範圍本身（抖＝大小／位置來回、點按／滑桿時原生範圍動＝位移）。點濾鏡不當滑桿判（'tap'）。
+- 柔光捏合卡 453／470ms：full@ 原因印出 cam0（precise＝camThenSharpen 下一格正式重畫）。re77 的 waitMoveSkip 只看 sink.spatial，照片自帶 optics 沒走 → 放寬到 op.optics。重畫加 fullDone 計時（特效次數／ms／MP、工作複本重做、畫布大小），下一輪確認。
+- 跨頁佈局放大閃一格：抓回畫面是最上面那張照片邊緣露出底下顏色一格。拿掉「1 格 <3% 已知不判」例外；LayoutPhotoSurface 每次重畫記入 __abaiFilmLog（lay），失敗時印重畫時間線。
+- 錄影檔名加 App 啟動時間（重開不覆蓋）、失敗行印「錄影 HHmmss-NN」；測試腳本跑完自動抓 Documents/qa-film 到報告資料夾「逐格畫面」。
+- 原生層第一則更新在 api.show().then 之後才送，後面的先到 → 原生缺色表（補送）＋舊畫面最後才套。改成 showing 佇列照順序送；collageOwnFilter 加「補送 ≤2」。
+- 記憶體：ArtStudio 匯出向量圖層 47MB 畫完 removeAttribute('src')；ImageEditor 卸載時斷開 buffers／濾鏡快取等大陣列（RAW、多語言兩次 jetsam）。
+- 原生主執行緒：MainGapProbe.note 記主執行緒上 >12ms 的 draw／update，捏合判定失敗時印出。
+- 拖照片每 6 格慢一格（~31ms、紀錄點空）：dragAt 慢格改記事件／網頁畫／原生層畫／送原生次數。

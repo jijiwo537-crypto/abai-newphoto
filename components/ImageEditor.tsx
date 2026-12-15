@@ -4380,6 +4380,13 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     editorGoneRef.current = true; gpuRef.current?.dispose(); gpuRef.current = null;
     /* 預覽尺寸的 0%／100% 濾鏡畫布、噪點層：離開後強制回收也還被拉住（本機量到兩張 1800×1350 共 19MB 留在主頁），直接縮掉 */
     for (const r of [lut0CanvasRef, lut100CanvasRef, noiseLayerRef]) { const c = r.current; if (c) { c.width = c.height = 0; r.current = null; } }
+    /* 12/15 re79：修圖存完回主頁、馬上開下一張 RAW 時網頁程序被 iOS 關掉 —— 上一個編輯器的 23 塊像素陣列（約 165MB）還被
+       還沒跑完的計時器／閉包拉著，跟新的一起疊上去。離開時主動斷開所有大塊陣列的參照，回收時一定放得掉 */
+    const empty = () => ({ source: null, dest: null, shared: null, lutted: null, lut0: null, lut100: null, temp: null, sharpenDetail: null, w: 0, h: 0 });
+    buffers.current = { preview: empty(), fast: empty() } as typeof buffers.current;
+    filterPixelCacheRef.current = {}; cacheOrderRef.current = [];
+    extremeBuffersRef.current = { activeToolId: '', base: null, min: null, max: null };
+    lut0StateRef.current = {} as any; pixelBufferCanvasRef.current = null;
   }, []);
 
   /**

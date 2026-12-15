@@ -183,7 +183,7 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
    const ctx=c.getContext('2d')!;ctx.drawImage(raster,0,0,c.width,c.height);
    const ink=effect==='ascii'?asciiVector(image.current!,settings):vector.current!.innerHTML;
    const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${c.width}" height="${c.height}" viewBox="0 0 ${dimensions.w} ${dimensions.h}"><g opacity="${effect==='tracking'?tracking.opacity:1}">${ink}</g></svg>`;
-   url=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));const overlay=new Image();await new Promise<void>((resolve,reject)=>{overlay.onload=()=>resolve();overlay.onerror=()=>reject(Error('向量圖層無法匯出'));overlay.src=url;});ctx.drawImage(overlay,0,0,c.width,c.height);
+   url=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));const overlay=new Image();await new Promise<void>((resolve,reject)=>{overlay.onload=()=>resolve();overlay.onerror=()=>reject(Error('向量圖層無法匯出'));overlay.src=url;});ctx.drawImage(overlay,0,0,c.width,c.height);overlay.removeAttribute('src');/* 12/15 re79：向量圖層解碼成 4032×3024（47MB）畫完就放，不然回主頁後還佔著 */
    let blob:Blob|null;
    if(exportFormat==='heic'){heicUrl=await exportHeic(c);blob=await (await fetch(heicUrl)).blob();setExportPreview(c.toDataURL('image/png'));}
    else{blob=await new Promise<Blob|null>(resolve=>c.toBlob(resolve,exportFormat==='jpg'?'image/jpeg':'image/png',1));setExportPreview('');}

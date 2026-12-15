@@ -559,7 +559,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     static let timingLock = NSLock()
     func draw(in view: MTKView) {
         ABAIStage.value = "原生照片層 draw：開始"
-        defer { ABAIStage.value = "原生照片層 draw：結束" }
+        let probeT0 = CACurrentMediaTime()
+        defer { ABAIStage.value = "原生照片層 draw：結束"; MainGapProbe.note("draw\(cells.count)格", probeT0) }
         Self.dbgInc("draw")
         if inFlight >= 2 { Self.dbgInc("busy"); redrawAfterFlight = true; return }   // 背景還有兩格沒送出：先不畫（drawQueued 保持），做完再補
         drawQueued = false
@@ -912,8 +913,9 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let colourBake = ABAINativeCubes.takeStats()
         /* App 主執行緒每格間隔（專業測試第一次問時才開始量）：看掉格是不是原生主執行緒被卡住 */
         let gaps = MainGapProbe.shared.take()
+        let mainSlow = Thread.isMainThread ? MainGapProbe.shared.takeSlow() : DispatchQueue.main.sync { MainGapProbe.shared.takeSlow() }
         let flip: String = ABAICollageLayerView.flipProbe.map { $0.map { $0 ? "顛倒（已翻回）" : "沒顛倒" } ?? "看不出來（不用金字塔）" } ?? "還沒測"
-        call.resolve(["cpuLevel": parts.map { $0[0] }, "cpuTask": parts.map { $0[1] }, "drawableWait": dw, "mainGaps": gaps, "cpu": t.cpu, "gpu": t.gpu, "composes": cs, "skips": sk, "levelHits": lh, "levelMiss": lm, "levelMade": lmade, "zoomLanczos": zl, "levelFlip": flip, "opaqueFlips": NativePreviewPlugin.opaqueFlips, "colourBake": colourBake.ms, "colourFail": colourBake.fails])
+        call.resolve(["cpuLevel": parts.map { $0[0] }, "cpuTask": parts.map { $0[1] }, "drawableWait": dw, "mainGaps": gaps, "mainSlow": mainSlow, "cpu": t.cpu, "gpu": t.gpu, "composes": cs, "skips": sk, "levelHits": lh, "levelMiss": lm, "levelMade": lmade, "zoomLanczos": zl, "levelFlip": flip, "opaqueFlips": NativePreviewPlugin.opaqueFlips, "colourBake": colourBake.ms, "colourFail": colourBake.fails])
     }
     @objc func available(_ call: CAPPluginCall) { call.resolve(["available": MTLCreateSystemDefaultDevice() != nil, "anim": true, "colour": true]) }
     /// 專業測試：同一組參數，原生烤的色表跟網頁烤的（data＝RGBA8 base64）差多少
@@ -1046,6 +1048,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let qaNoCube = call.getBool("qaNoCube")
         ABAICollageLayerView.dbgInc("update")
         DispatchQueue.main.async {
+            let probeT0 = CACurrentMediaTime(); defer { MainGapProbe.note("update", probeT0) }
             guard let v = self.view else { ABAICollageLayerView.dbgInc("updateNoView"); call.resolve(); return }
             if let web = self.bridge?.webView, v.frame != web.frame { v.frame = web.frame }
             /* 12/13：過場動畫跟「換到最後位置」同一則訊息、同一格生效（分兩則可能中間一格先跳到終點） */
@@ -1199,6 +1202,13 @@ final class MainGapProbe: NSObject {
     private var link: CADisplayLink?
     private var last: CFTimeInterval = 0
     private var gaps: [Double] = []
+    /* 12/15 re79：捏合中主執行緒有一格 84～101ms，要知道是誰：原生在主執行緒上做的事超過 12ms 就記「做什麼、多久」 */
+    private static var slow: [String] = []
+    static func note(_ what: String, _ t0: CFTimeInterval) {
+        let ms = (CACurrentMediaTime() - t0) * 1000
+        if ms > 12, slow.count < 40 { slow.append("\(what) \(Int(ms))ms") }
+    }
+    func takeSlow() -> [String] { let s = Self.slow; Self.slow = []; return s }
     func take() -> [Double] {
         if !Thread.isMainThread { return DispatchQueue.main.sync { take() } }
         if link == nil {

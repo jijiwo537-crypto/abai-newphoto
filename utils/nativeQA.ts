@@ -41,7 +41,7 @@ const NAT_FLAGS = ['abaiNativeCollage', 'abaiNativeCollageGlobal', 'abaiNativeCo
 let NAT_MODE: '0' | '1' = '1';
 const natRestore = () => { try { for (const k of NAT_FLAGS) localStorage.setItem(k, NAT_MODE); localStorage.setItem('abaiqa:natSet', String(Date.now())); } catch { /* 無痕 */ } };
 
-export const QA_RULES_VERSION = 19;
+export const QA_RULES_VERSION = 20;
 /** 這一版只跑這幾項（找閃退原因用）；過了 until 自動恢復整套 */
 const QA_FOCUS: { only: string[]; until: string } = { only: [], until: '2026-12-06T00:00:00+08:00' };
 let crumbsBetween: (t0: number, t1: number) => string[] = () => [];
@@ -980,9 +980,14 @@ async function scenarioPro(run: string) {
     const ev = (t: string, cx: number, cy: number) => el.dispatchEvent(new PointerEvent(t, { bubbles: true, cancelable: true, clientX: cx, clientY: cy, pointerType: 'touch', isPrimary: true, pointerId: 9 }));
     ev('pointerdown', x, y); await nextFrame();
     const frames: number[] = []; let last = performance.now(); const slow: string[] = [];
-    for (let i = 1; i <= n; i++) { ev('pointermove', x + 40 * Math.sin(i / 8), y + 30 * Math.cos(i / 8) - 30); await nextFrame(); const now = performance.now(); frames.push(now - last);
+    const w = window as any, lenOf = (a: unknown) => Array.isArray(a) ? a.length : 0;
+    for (let i = 1; i <= n; i++) {
+      /* 12/15 re79：拖照片每 6 格（約 100ms）就慢一格到 31ms、紀錄點都是空的 → 記這一格裡網頁畫了幾次、各花多久、送原生幾次 */
+      const r0 = lenOf(w.__abaiCollageRender), d0 = lenOf(w.__sceneColourStats?.layerDraw), s0 = (w.__abaiLayerState?.sent ?? 0), h0 = performance.now();
+      ev('pointermove', x + 40 * Math.sin(i / 8), y + 30 * Math.cos(i / 8) - 30); const hMs = performance.now() - h0; await nextFrame(); const now = performance.now(); frames.push(now - last);
       /* 12/8 深夜：慢的那一格（>25ms）當時 App 在做什麼（紀錄點）：創意拼圖剛進來第一下拖照片 p90 52ms，要知道是誰 */
-      if (now - last > 25 && slow.length < 6) slow.push(`第 ${i} 格 ${Math.round(now - last)}ms：${crumbsBetween(last - 5, now).slice(-3).join('／') || '沒有紀錄點'}`);
+      if (now - last > 25 && slow.length < 6) { const rr = (w.__abaiCollageRender || []).slice(r0) as number[], dd = (w.__sceneColourStats?.layerDraw || []).slice(d0) as number[];
+        slow.push(`第 ${i} 格 ${Math.round(now - last)}ms：事件 ${hMs.toFixed(1)}ms、網頁畫 ${rr.map(v => v.toFixed(1)).join('+') || '0 次'}、原生層畫 ${dd.map(v => v.toFixed(1)).join('+') || '0 次'}、送原生 ${(w.__abaiLayerState?.sent ?? 0) - s0} 次；${crumbsBetween(last - 5, now).slice(-3).join('／') || '沒有紀錄點'}`); }
       last = now; }
     if (slow.length) note(`拖曳慢格：${slow.join('；')}`);
     ev('pointerup', x, y); await sleep(1200);
@@ -1360,7 +1365,7 @@ async function scenarioPro(run: string) {
      ① 閃一下：某幾塊這一格突然變、下一格又變回來（spike）
      ② 黑掉／被裁：接近全黑的比例突然變高（挖了洞原生沒畫，透出底下的黑）；放大中黑的只能變少不能變多
      ③ 不跟手（只看拖滑桿）：滑桿一直在動，照片卻連續好幾格完全沒變 */
-  type FilmOut = { n: number; t: number[]; dark: number[]; diff: number[]; spike: number[]; costMed?: number; costMax?: number; natPresents?: number; natChanges?: number; natGap?: number; natOdd?: string; natFirst?: string; natEmpty?: number; natDropped?: number; flat?: boolean[]; firstNat?: number };
+  type FilmOut = { film?: string; n: number; t: number[]; dark: number[]; diff: number[]; spike: number[]; costMed?: number; costMax?: number; natPresents?: number; natChanges?: number; natGap?: number; natOdd?: string; natFirst?: string; natEmpty?: number; natDropped?: number; flat?: boolean[]; firstNat?: number };
   const filmApi = async () => (await nativePlugin<{ filmStart(o: { x: number; y: number; w: number; h: number }): Promise<void>; filmStop(o?: { all?: boolean }): Promise<FilmOut> }>('ABAIQA').catch(() => null));
   /* 12/14 使用者要求「任何時候畫面有問題都要抓得到：閃一下、不合理的抖動、不合理的位移」：
      錄影同時每格記下畫面框（網頁那層）位置大小＋原生照片範圍，結束時判定方向來回（抖）、滑桿中位置有動（位移）、停下時兩層錯開 */
@@ -1419,7 +1424,7 @@ async function scenarioPro(run: string) {
     const moving = f.diff.filter(v => v >= 0.3).length;
     if (f.costMax !== undefined) lines.push(`（錄影 ${label}：每格擷取 中位 ${(f.costMed ?? 0).toFixed(1)}／最慢 ${f.costMax.toFixed(0)}ms，錄影本身拖慢的話會算在「沒變」裡）`);
     if (f.natPresents !== undefined) lines.push(`（原生 ${label}：真正上屏 ${f.natPresents} 格、畫好沒上屏 ${f.natDropped ?? 0} 格、色表有換 ${f.natChanges} 次、兩次換色表最久隔 ${Math.round(f.natGap ?? 0)}ms；前幾格 ${f.natFirst || '-'}；有缺的格 ${f.natOdd || '沒有'}）`);
-    lines.push(`${bad.length ? '✗' : '✓'} 逐格（${label}）：${f.n} 格／${Math.round(f.t[f.n - 1])}ms、畫面有變 ${moving} 格${kind === 'slider' ? `、最長沒變 ${Math.round(stall)}ms` : ''}、全黑比例 ${(d0 * 100).toFixed(1)}%～${(dmax * 100).toFixed(1)}%${bad.length ? '：' + bad.join('；') : ''}`);
+    lines.push(`${bad.length ? '✗' : '✓'} 逐格（${label}${bad.length && f.film ? `，錄影 ${f.film}` : ''}）：${f.n} 格／${Math.round(f.t[f.n - 1])}ms、畫面有變 ${moving} 格${kind === 'slider' ? `、最長沒變 ${Math.round(stall)}ms` : ''}、全黑比例 ${(d0 * 100).toFixed(1)}%～${(dmax * 100).toFixed(1)}%${bad.length ? '：' + bad.join('；') : ''}`);
     return !bad.length;
   };
   /* soft：比之前兩張都先做 1 像素柔化（12/14 修圖預覽網頁 vs 原生：兩邊縮放演算法不同，只有硬邊色塊邊緣那 1 像素混色不同，
@@ -1493,7 +1498,7 @@ async function scenarioPro(run: string) {
             if (mg.length) natLine += `；App 主執行緒每格間隔 中位 ${md(mg)}／最慢 ${mx(mg)}ms、超過 25ms ${mg.filter(v => v > 25).length}/${mg.length}；拿畫面緩衝等 最慢 ${mx(dw)}ms`;
             /* 12/8 晚：Core Image 送出改到背景佇列，App 主執行緒不該再被原生卡住（之前實機一格卡 146ms） */
             if (mg.length && NAT_MODE === '1') { const okMain = Math.max(...mg) <= 50; if (!okMain) allOk = false;
-              lines.push(`${okMain ? '✓' : '✗'} 原生不卡 App 主執行緒：捏合中最慢一格 ${mx(mg)}ms（要 ≤50）`); }
+              lines.push(`${okMain ? '✓' : '✗'} 原生不卡 App 主執行緒：捏合中最慢一格 ${mx(mg)}ms（要 ≤50）${(t?.mainSlow || []).length ? `〔主執行緒上原生做比較久的：${(t.mainSlow as string[]).slice(0, 8).join('、')}〕` : '〔原生自己在主執行緒上沒有超過 12ms 的工作：卡的是系統／網頁〕'}`); }
             /* 12/12：捏合中倍率在變的格子不能再對整張原圖做 Lanczos（實機一格卡 60～80ms 的來源） */
             if (t?.zoomLanczos != null && NAT_MODE === '1') { const okL = t.zoomLanczos === 0; if (!okL) allOk = false;
               lines.push(`${okL ? '✓' : '✗'} 捏合中原生不整張重縮：${t.zoomLanczos} 次（要 0）`); }
@@ -1507,7 +1512,7 @@ async function scenarioPro(run: string) {
                  要驗兩件事：重畫次數真的降了（≤2）；捏合中網頁那層從沒低於 1 個畫布像素／螢幕像素（不會看得出糊） */
               const dens = (window as any).__abaiPinchMinDensity as number | undefined;
               if (NAT_MODE === '1') { const okD = ld.length <= 2 && (dens == null || dens >= 1); if (!okD) allOk = false;
-                lines.push(`${okD ? '✓' : '✗'} 捏合少重畫且不糊：網頁正式重畫 ${ld.length} 次〔${(((window as any).__abaiFilmLog || []) as { t: number; ev: string; sig?: string }[]).map(e => e.ev + '@' + Math.round(e.t - pft0) + (e.ev === 'full' && e.sig ? `(${e.sig})` : '')).join(' ').slice(0, 420)}〕（要 ≤2；其中等原生換位置 ${((window as any).__abaiLayerState?.waitMove ?? 0) - pwm0} 張${(window as any).__abaiLayerState?.waitWhy ? '：' + (window as any).__abaiLayerState.waitWhy : ''}）、網頁那層最低清晰度 ${dens == null ? '-' : dens.toFixed(2)}（要 ≥1）${(window as any).__abaiPinchSharpenNext ? `；先動鏡頭下一格變清楚 ${(window as any).__abaiPinchSharpenNext} 格` : ''}`); } } }
+                lines.push(`${okD ? '✓' : '✗'} 捏合少重畫且不糊：網頁正式重畫 ${ld.length} 次〔${(((window as any).__abaiFilmLog || []) as { t: number; ev: string; sig?: string }[]).map(e => e.ev + '@' + Math.round(e.t - pft0) + ((e.ev === 'full' || e.ev === 'fullDone') && e.sig ? `(${e.sig})` : '')).join(' ').slice(0, 420)}〕（要 ≤2；其中等原生換位置 ${((window as any).__abaiLayerState?.waitMove ?? 0) - pwm0} 張${(window as any).__abaiLayerState?.waitWhy ? '：' + (window as any).__abaiLayerState.waitWhy : ''}）、網頁那層最低清晰度 ${dens == null ? '-' : dens.toFixed(2)}（要 ≥1）${(window as any).__abaiPinchSharpenNext ? `；先動鏡頭下一格變清楚 ${(window as any).__abaiPinchSharpenNext} 格` : ''}`); } } }
           lines.push(`（兩指放大 16 格拆解：網頁畫 ${ld.length} 次 中位 ${md(ld)}／最慢 ${mx(ld)}ms；含改尺寸＋排版 ${pp.length} 次 中位 ${md(pp)}／最慢 ${mx(pp)}ms；整個畫面重新整理 ${rd.length} 次 中位 ${md(rd)}／最慢 ${mx(rd)}ms${natLine}）`); }
         const heldKey = `pinch-${Date.now() % 100000}`;
         await sleep(95); const spHeld = (window as any).__abaiLayerState?.spatialRect || ''; const grabbed = await heldGrab(`${heldKey}-held`, st, true);
@@ -2437,6 +2442,7 @@ async function scenarioPro(run: string) {
         const r = st.getBoundingClientRect();
         await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3); await sleep(1200);
         const g = window as any;
+        if (g.__abaiLayerState) { g.__abaiLayerState.resend = 0; g.__abaiLayerState.missKeys = ''; }   // 補送次數從這項開始算
         const sig = async (label: string, run: () => Promise<void>, kind: 'slider' | 'tap' = 'slider') => { g.__abaiFilmLog = [];
           /* 12/10 使用者實測：網頁送的對、畫面卻停在第一個濾鏡 → 同時錄原生，看原生實際有沒有拿到色表（缺色表） */
           const on = await filmStart(st); await run(); await sleep(1500);
@@ -2464,6 +2470,8 @@ async function scenarioPro(run: string) {
         const chk = (name: string, p: typeof a0, q: typeof a0) => { const A = cubesOf(p), B = cubesOf(q); const d = A.filter((v, i) => v !== B[i]).length;
           const good = d === 1; lines.push(`${good ? '✓' : '✗'} ${name}：變了的照片 ${d} 張（要剛好 1 張）`); if (!good) ok = false; };
         chk('點 F1', a0, a1); chk('換 F7', a1, a2); chk('換 F8', a2, a3); chk('強度 50', a3, a4); chk('強度 0', a4, a5);
+        /* 12/15：原生層剛顯示時更新順序亂掉 → 原生缺色表、網頁一直補送（re79 這項補送 10 次、拖強度停 100ms）。改成照順序送後要 ≤2 次 */
+        { const rs = g.__abaiLayerState?.resend ?? 0, okR = rs <= 2; lines.push(`${okR ? '✓' : '✗'} 原生沒缺色表：網頁補送 ${rs} 次（要 ≤2；缺的 ${String(g.__abaiLayerState?.missKeys || '').slice(0, 200) || '沒有'}）`); if (!okR) ok = false; }
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
       return { ok, detail: lines.join('；') };
     } },
@@ -3034,6 +3042,7 @@ async function scenarioPro(run: string) {
           const all = pts.map((p, i) => touch(i + 1, p[0], p[1])), ch = changed.map(p => touch(pts.indexOf(p) + 1 || 1, p[0], p[1]));
           target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: all, targetTouches: all, changedTouches: ch }));
         };
+        (window as any).__abaiFilmLog = []; const flT0 = performance.now();
         const on = await filmStart(vp);
         fire('touchstart', [[cx - from, cy]], [[cx - from, cy]]); fire('touchstart', [[cx - from, cy], [cx + from, cy]], [[cx + from, cy]]); await raf();
         /* 12/14：整頁放大第一格「照片比頁面晚一格放大」→ 每格記頁面寬、照片層寬、照片層是哪一張（清晰／底圖），失敗時印出來 */
@@ -3050,12 +3059,12 @@ async function scenarioPro(run: string) {
         { const tmp: string[] = [];
           if (on && !filmJudge(label, to > from ? 'zoomIn' : 'zoomOut', film, tmp)) {
             /* 12/14 結案（交接 12/14 最後一批）：跨頁佈局放大偶爾有 1 格照片晚一格（黑邊比前後多 1～3%），逐格看肉眼看不出 → 只有這一種、只有 1 格、而且差 <3% 時記錄不判 */
-            const fl = film ? Math.max(0, ...film.dark.map((v, i) => i > 0 && i < film.n - 1 ? v - Math.max(film.dark[i - 1], film.dark[i + 1]) : 0)) : 1;
-            const onlyOne = tmp.filter(x => x.startsWith('✗')).every(x => /：(突然黑一塊 1 格|閃一下 1 格（第 \d+ms，最多 1 塊）)$/.test(x));
-            if (onlyOne && fl < 0.03) tmp.forEach((x, i) => { if (x.startsWith('✗')) tmp[i] = `（${x.slice(2)}；只有 1 格、黑邊只差 ${(fl * 100).toFixed(1)}%，晚一格已知不判）`; });
-            else ok = false;
+            /* 12/15 使用者：任何閃一下都要抓到 → 拿掉「只有 1 格、黑邊 <3% 已知不判」的例外，照實判；同時印出這段的重畫時間線找原因 */
+            ok = false;
+            const ev = (((window as any).__abaiFilmLog || []) as { t: number; ev: string; sig?: string }[]).map(e => `${e.ev}@${Math.round(e.t - flT0)}${e.sig ? `(${e.sig})` : ''}`);
+            tmp.push(`（重畫時間線 ${label}：${ev.slice(0, 24).join(' ').slice(0, 900) || '沒有重畫'}）`);
           }
-          lines.push(...tmp); }
+          lines.push(...tmp); (window as any).__abaiFilmLog = null; }
         const bad = dev > 1.5 || dw > 0.01; if (bad) ok = false;
         lines.push(`${bad ? '✗' : '✓'} 放手不彈（${label}）：位置最多跳 ${dev.toFixed(1)} 點、大小變 ${(dw * 100).toFixed(1)}%`);
       };

@@ -234,6 +234,8 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     private var filmRect = CGRect.zero
     private var filmCost: [Double] = []
     private static var filmSeq = 0
+    /* 12/15：App 被 iOS 關掉重開後編號從 1 重來、舊的被清掉（re79 對不上哪一段是哪個測試）→ 檔名前面加這次啟動的時間 */
+    private static let filmTag: String = { let f = DateFormatter(); f.dateFormat = "HHmmss"; return f.string(from: Date()) + "-" }()
     private var film: [(t: Double, w: Int, h: Int, px: [UInt8])] = []
     /// 每一格用到的原生小圖（閃一下的格子要一起存出來，判斷是原生真的沒畫還是錄影誤判）
     private var filmNat: [CGImage?] = []
@@ -346,12 +348,14 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             if let doc = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
                 let dir = doc.appendingPathComponent("qa-film")
                 /* 12/13：這次 App 啟動的第一段錄影先清掉舊的（以前新舊混在一起，同名覆蓋、對不上是哪一輪） */
-                if Self.filmSeq == 1 { try? FileManager.default.removeItem(at: dir) }
+                /* 只清 6 小時以前的（同一輪測試中途重開的不清） */
+                if Self.filmSeq == 1, let olds = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) {
+                    for u in olds { if let d = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate, Date().timeIntervalSince(d) > 6 * 3600 { try? FileManager.default.removeItem(at: u) } } }
                 try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 var saved = Set<Int>()
                 if let (dimg, dtxt) = self.filmNatDebug, let png = UIImage(cgImage: dimg).pngData() {
-                    try? png.write(to: dir.appendingPathComponent(String(format: "%02d-native.png", Self.filmSeq)))
-                    try? dtxt.write(to: dir.appendingPathComponent(String(format: "%02d-native.txt", Self.filmSeq)), atomically: true, encoding: .utf8)
+                    try? png.write(to: dir.appendingPathComponent(Self.filmTag + String(format: "%02d-native.png", Self.filmSeq)))
+                    try? dtxt.write(to: dir.appendingPathComponent(Self.filmTag + String(format: "%02d-native.txt", Self.filmSeq)), atomically: true, encoding: .utf8)
                 }
                 self.filmNatDebug = nil
                 /* 12/10：除了閃的格子，也存「最黑的那一格」和最後一格（看被裁切／露出底色長什麼樣） */
@@ -368,19 +372,19 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                     for j in max(0, i - 2)...min(frames.count - 1, i + 2) where !saved.contains(j) {
                         saved.insert(j); let f = frames[j]
                         if j < nats.count, let nc = nats[j], let np = UIImage(cgImage: nc).pngData() {
-                            try? np.write(to: dir.appendingPathComponent(String(format: "%02d-%03d-nat.png", Self.filmSeq, j)))
+                            try? np.write(to: dir.appendingPathComponent(Self.filmTag + String(format: "%02d-%03d-nat.png", Self.filmSeq, j)))
                         }
                         if j < bigs.count, let png = UIImage(cgImage: bigs[j]).pngData() {
-                            try? png.write(to: dir.appendingPathComponent(String(format: "%02d-%03d-%04dms.png", Self.filmSeq, j, Int(f.t - f0.t)))); continue
+                            try? png.write(to: dir.appendingPathComponent(Self.filmTag + String(format: "%02d-%03d-%04dms.png", Self.filmSeq, j, Int(f.t - f0.t)))); continue
                         }
                         var px = f.px
                         guard let ctx = CGContext(data: &px, width: f.w, height: f.h, bitsPerComponent: 8, bytesPerRow: f.w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue), let cg = ctx.makeImage(),
                               let png = UIImage(cgImage: cg).pngData() else { continue }
-                        try? png.write(to: dir.appendingPathComponent(String(format: "%02d-%03d-%04dms.png", Self.filmSeq, j, Int(f.t - f0.t))))
+                        try? png.write(to: dir.appendingPathComponent(Self.filmTag + String(format: "%02d-%03d-%04dms.png", Self.filmSeq, j, Int(f.t - f0.t))))
                     }
                 }
             }
-            call.resolve(["natDbg": natDbg, "n": t.count, "t": t, "dark": dark, "diff": diff, "spike": spike, "costMed": cost.isEmpty ? 0 : cost[cost.count / 2], "costMax": cost.last ?? 0, "natPresents": plog.count, "natChanges": pChg, "natGap": pGap, "natOdd": oddText, "flat": lum.map { c in (c.max() ?? 0) - (c.min() ?? 0) < 6 }, "firstNat": firstNat, "natDropped": pDrop, "natEmpty": plog.filter { $0.1.hasPrefix("畫0/") && !$0.1.hasPrefix("畫0/0") }.count, "natFirst": plog.prefix(3).map { "\(Int($0.0 - t0p))ms \($0.1.split(separator: "|").first ?? "")" }.joined(separator: "；")])
+            call.resolve(["film": Self.filmTag + String(format: "%02d", Self.filmSeq), "natDbg": natDbg, "n": t.count, "t": t, "dark": dark, "diff": diff, "spike": spike, "costMed": cost.isEmpty ? 0 : cost[cost.count / 2], "costMax": cost.last ?? 0, "natPresents": plog.count, "natChanges": pChg, "natGap": pGap, "natOdd": oddText, "flat": lum.map { c in (c.max() ?? 0) - (c.min() ?? 0) < 6 }, "firstNat": firstNat, "natDropped": pDrop, "natEmpty": plog.filter { $0.1.hasPrefix("畫0/") && !$0.1.hasPrefix("畫0/0") }.count, "natFirst": plog.prefix(3).map { "\(Int($0.0 - t0p))ms \($0.1.split(separator: "|").first ?? "")" }.joined(separator: "；")])
         }
     }
 

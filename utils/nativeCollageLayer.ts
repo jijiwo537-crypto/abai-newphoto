@@ -383,7 +383,9 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   /* 12/14 re77（創意拼圖＋整體柔光，捏合中途重畫一次卡 477ms）：原生還沒畫過這個新位置時網頁會自己畫照片，
      但有整體特效時網頁畫照片要連光暈一起算（幾百 ms）。捏合中原生每格都跟著鏡頭畫（移動中還往外多畫一圈），
      這張照片原生也畫過了 → 直接挖洞交給原生，不讓網頁算 */
-  if (sink.spatial && gestureNow() && sink.known && sink.known.has(path) && !sink.known.has(gk) && !knownNear(sink.known, gk)) { diag.waitMoveSkip++; }
+  /* 12/15 re78／re79 同一項還是卡 453／470ms：照片「自己」帶柔光等特效（不是整體特效）時 sink.spatial 是空的，沒走上面那條 →
+     網頁照樣自己連特效一起畫。照片自己有特效也一樣：捏合中原生已經畫過這張就直接交給原生 */
+  if ((sink.spatial || !!op?.optics) && gestureNow() && sink.known && sink.known.has(path) && !sink.known.has(gk) && !knownNear(sink.known, gk)) { diag.waitMoveSkip++; }
   else if (sink.known && !sink.known.has(gk) && !knownNear(sink.known, gk)) { diag.waitMove++; waitingGeom.add(gk); if (!diag.waitWhy) { const head = gk.slice(0, gk.lastIndexOf('|') + 1); diag.waitWhy = gk.slice(head.length) + ' vs ' + ([...sink.known].filter(k => k.startsWith(head)).slice(-2).map(k => k.slice(head.length)).join(' / ') || '（原生沒畫過這張）') + ' rect ' + [R.left, R.top, R.width, R.height].map(v => v.toFixed(1)).join(','); } return false; }
   diag.punched++;
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'destination-out';
@@ -589,6 +591,8 @@ export class NativeCollageLayer {
   private last: { canvas: HTMLCanvasElement; cells: CanvasCell[]; key: string; cw: number; ch: number; win?: string } | null = null;
   /** 已經送給原生的色表（原生收起來重開時清空） */
   private sentCubes = new Set<string>();
+  /** 原生層剛顯示、第一則更新還沒送完：之後的更新照順序排在它後面 */
+  private showing: Promise<unknown> | null = null;
   private raf = 0;
   private stillTimer = 0;
   private emptyTimer = 0;
@@ -760,13 +764,13 @@ export class NativeCollageLayer {
       (window as { __abaiLayerBacks?: string }).__abaiLayerBacks = `${seen.join(' > ')}；送出 ${backs.length} 層`;
       if (el) this.restore = punchThrough(el, []);
       { const fl = (globalThis as any).__abaiFilmLog; if (fl) fl.push({ t: performance.now(), sig: '', ev: 'show' }); }
-      void api.show().then(() => api.update({ cells, generation, backs, cubes: newCubes, spatial, spatialOff, view, moving: moving && !this.lastSolo, canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}) }).then(r => this.gotMissing(r))).catch(() => this.hide());
+      { const p: Promise<unknown> = api.show().then(() => api.update({ cells, generation, backs, cubes: newCubes, spatial, spatialOff, view, moving: moving && !this.lastSolo, canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}) }).then(r => this.gotMissing(r))).catch(() => this.hide()); this.showing = p; void p.finally(() => { if (this.showing === p) this.showing = null; }); }   // 12/15：顯示完成前的更新排在第一則後面送（以前後面的先到 → 原生缺色表、舊的第一則最後才套上）
       if (!this.raf) this.raf = requestAnimationFrame(this.follow);
     } else {
       /* 專業測試：暫時不套色表，量色表在原生 GPU 上的成本 */
       const qa = (globalThis as any).__abaiQANoCube;
       const anim = this.pendingAnim; this.pendingAnim = null;
-      void api.update({ ...(anim ? { anim } : {}), cells, generation, cubes: newCubes, spatial, spatialOff, view, moving: moving && !this.lastSolo, canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}), ...(qa !== undefined ? { qaNoCube: !!qa } : {}) }).then(r => this.gotMissing(r)).catch(() => {});
+      const go = () => api.update({ ...(anim ? { anim } : {}), cells, generation, cubes: newCubes, spatial, spatialOff, view, moving: moving && !this.lastSolo, canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}), ...(qa !== undefined ? { qaNoCube: !!qa } : {}) }).then(r => this.gotMissing(r)).catch(() => {}); if (this.showing) { const q: Promise<unknown> = this.showing.then(go, go); this.showing = q; void q.finally(() => { if (this.showing === q) this.showing = null; }); } else void go();
     }
   }
 
@@ -861,7 +865,7 @@ export class NativeCollageLayer {
     { const fl = (globalThis as any).__abaiFilmLog; if (fl) fl.push({ t: performance.now(), sig: '', ev: 'hide' }); }
     sink = null;
     const was = this.shown || this.ready;
-    this.shown = false; this.ready = false; this.drawnGen = -1; this.last = null; this.known.clear(); this.genPaths.clear(); this.sentCubes.clear(); this.sentWork = ''; this.spatialSent = false;
+    this.shown = false; this.ready = false; this.drawnGen = -1; this.last = null; this.known.clear(); this.genPaths.clear(); this.sentCubes.clear(); this.sentWork = ''; this.spatialSent = false; this.showing = null;
     if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
     this.restore?.(); this.restore = null;
     if (was) { await this.api?.hide().catch(() => {}); this.onReady(); }

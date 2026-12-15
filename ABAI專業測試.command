@@ -283,7 +283,10 @@ open(os.path.join(out, '報告.txt'), 'w', encoding='utf-8').write(text)
 print(text)
 PY
 pbcopy < "$OUT/報告.txt" 2>/dev/null && say "報告已複製到剪貼簿：直接貼給 Claude 就好"
-say "完整資料在桌面：${OUT}（報告.txt、測試紀錄、穩定性紀錄、閃退報告）"
+# 12/15：閃一下／黑一塊那幾格的畫面（手機 Documents/qa-film）一起抓回來，親眼看是哪裡閃
+mkdir -p "$OUT/逐格畫面" && perl -e 'alarm 120; exec @ARGV' xcrun devicectl device copy from --device "$PHONE" --domain-type appDataContainer --domain-identifier "$BUNDLE" \
+  --source "Documents/qa-film" --destination "$OUT/逐格畫面" >/dev/null 2>&1 || true
+say "完整資料在桌面：${OUT}（報告.txt、測試紀錄、穩定性紀錄、閃退報告、逐格畫面）"
 open "$OUT" 2>/dev/null || true
 [ -t 0 ] && read -r -p '按 Enter 關閉…' _
 exit 0

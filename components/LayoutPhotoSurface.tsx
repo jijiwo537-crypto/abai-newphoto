@@ -562,6 +562,8 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
       if(settleAfterPaint||(!basePainted&&baseDirty.current))settleLater();
       // 清晰那張這一格畫成功，過期的底圖才藏；沒畫成就讓底圖（就算舊一點）繼續顯示，下一格再試
       if(bc){const b=baseState.current,stale=!b||baseDirty.current||b.edges!==edges;bc.style.visibility=detailOk&&stale?'hidden':'';}
+      /* 12/15 re79：佈局放大中有一格最上面那張照片邊緣露出底下的顏色 → 逐格錄影時記下每次真的重畫（時間、尺寸、是不是手勢中、底圖藏了沒、畫成功沒） */
+      {const fl=(globalThis as any).__abaiFilmLog;if(fl)fl.push({t:performance.now(),ev:'lay',sig:`${viewOnly?'v':''}${gesture?'g':''} ${cv.width}x${cv.height} hr${headroom.toFixed(2)} ok${+detailOk} rs${+detailResized} base${bc?bc.style.visibility||'shown':'-'}`});}
       if(!detailOk&&retries.current++<5)schedule();else if(detailOk)retries.current=0;
     };
     // 任何一格出錯（例如畫布記憶體不夠）都不能讓佈局整個不見：底圖留著，下一格再試

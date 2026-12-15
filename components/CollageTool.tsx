@@ -7818,8 +7818,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const scale=fitScale(baseCss.w,cs.w,fullOnce?Math.min(next.k,1):next.k);
     previewScaleRef.current=scale;
     lastPatternPaintRef.current=null;
+    /* 12/15 re79：套柔光後捏合中這一次正式重畫卡 450ms，原因要量出來：記這次重畫總時間、特效套了幾次／多久／多少像素、原生工作複本重做幾次、畫布大小 */
+    const fl0=(globalThis as any).__abaiFilmLog as {t:number;sig:string;ev:string}[]|undefined, prof=fl0?((globalThis as any).__abaiFxProf={n:0,ms:0,px:0}):null, ws0=(globalThis as any).__abaiLayerState?.workSent??0, ft0=performance.now();
+    try{
     if(fullOnce){const was=forceFullPreviewRef.current;forceFullPreviewRef.current=true;try{renderToCanvasRef.current(canvas,scale);}finally{forceFullPreviewRef.current=was;}}
     else renderToCanvasRef.current(canvas,scale);
+    }finally{if(fl0&&prof){(globalThis as any).__abaiFxProf=undefined;fl0.push({t:performance.now(),ev:'fullDone',sig:`${Math.round(performance.now()-ft0)}ms fx${prof.n}/${Math.round(prof.ms)}ms/${(prof.px/1e6).toFixed(1)}MP work${((globalThis as any).__abaiLayerState?.workSent??0)-ws0} ${canvas.width}x${canvas.height}`});}}
     /* 12/8 專業測試：捏合每格的網頁時間（含改版面尺寸、強迫排版一次量出來） */
     }finally{const g=globalThis as any;if(g.__abaiPinchQA){void frame.offsetWidth;(g.__abaiPinchPaint||=[]).push(performance.now()-pt0);}}
   } : null;
