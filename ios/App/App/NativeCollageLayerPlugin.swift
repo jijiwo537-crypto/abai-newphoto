@@ -291,6 +291,41 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     var syncNow = false   // 12/15：網頁說這一版在移動中（含單一畫面模式）才記上屏時間（不是每格都掛上屏回呼）
     var moving = false { didSet { if moving != oldValue { setNeedsDisplay() } } }
     var canvasRect: CGRect? = nil
+    /* 12/16 捏合同步（一線 App 做法）：捏合中原生先在同一格用合成器把「已經畫好的那張」移到網頁現在的位置
+       （跟網頁那層的 CSS 變形同一個主執行緒更新），清楚的新版畫好後在同一個畫面交易裡換上並重算剩下的位移。
+       shownCanvas＝螢幕上那張是照哪個畫布框畫的；compositorOn＝現在圖層有沒有套位移 */
+    var shownCanvas: CGRect? = nil
+    var compositorOn = false
+    private var clipMask: CAShapeLayer? = nil
+    static var compositorEnabled = true
+    /// 把照 from 畫的畫面，用圖層變形對到 to（以圖層中心為錨點）；同時用遮罩把畫面裁回 viewClip（變形不能讓照片跑出拼圖外框）
+    func applyCompositor(from: CGRect?, to: CGRect?) {
+        guard let f = from, let t = to, f.width > 0, t.width > 0, anim == nil else { resetCompositor(); return }
+        let s = t.width / f.width
+        let dx = t.minX - s * f.minX, dy = t.minY - s * f.minY
+        if abs(s - 1) < 0.0005 && abs(dx) < 0.25 && abs(dy) < 0.25 { resetCompositor(); return }
+        let c = CGPoint(x: bounds.midX, y: bounds.midY)
+        let a = CGAffineTransform(a: s, b: 0, c: 0, d: s, tx: dx - (1 - s) * c.x, ty: dy - (1 - s) * c.y)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        layer.setAffineTransform(a)
+        if let vc = viewClip {
+            let m = clipMask ?? CAShapeLayer(); clipMask = m
+            m.frame = bounds
+            /* 遮罩在圖層自己的座標裡、會跟著變形：把螢幕上的 viewClip 反算回圖層座標 */
+            let toLocal = CGAffineTransform(translationX: -c.x, y: -c.y).concatenating(a.inverted()).concatenating(CGAffineTransform(translationX: c.x, y: c.y))
+            m.path = UIBezierPath(rect: vc.applying(toLocal)).cgPath
+            if layer.mask !== m { layer.mask = m }
+        } else { layer.mask = nil }
+        CATransaction.commit()
+        compositorOn = true
+    }
+    func resetCompositor() {
+        guard compositorOn else { return }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        layer.setAffineTransform(.identity); layer.mask = nil
+        CATransaction.commit()
+        compositorOn = false
+    }
     /// 每張照片解好的版本（照片路徑 → 解到多大、影像）。只在需要更清楚時才重解
     private var decoded: [String: (side: Int, image: CIImage)] = [:]
     private var pending: Set<String> = []
@@ -786,7 +821,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                                        commandBuffer: buffer, mtlTextureProvider: { drawable.texture })
         dest.colorSpace = ABAIImageCore.linearP3
         let gen = generation, isReady = ready, ctx = ciContext, frame = out, lm = levelMs, syncThis = syncNow
-        let filmMeta = (size: ds, viewFrame: self.frame, k: k)
+        let frameCanvas = canvasRect, viaTxn = Self.compositorEnabled && axf == nil && (syncNow || compositorOn)
+        let filmMeta = (size: ds, viewFrame: CGRect(x: center.x - bounds.width / 2, y: center.y - bounds.height / 2, width: bounds.width, height: bounds.height), k: k)   // 12/16：圖層有變形時 frame 不準，用未變形的位置
         let filmBox: FilmBox? = Self.presentLogOn ? FilmBox() : nil
         let filmCells = solid == nil ? 0 : cells.count   // 只有單一畫面模式（原生畫整張）錄影才疊原生；混合模式網頁在上面、原生只從洞露出
         let isPlaced = !isReady && missDec == 0 && missCube == 0 && missFx == 0 && !cells.contains { $0.seam != nil }   // 畫面外的格子本來就跳過，不算缺
@@ -861,7 +897,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                     }
                 }
             }
-            if syncThis {   // 12/15：網頁送 sync（移動中，含單一畫面模式）才記，最多留最近 600 格
+            if syncThis && !viaTxn {   // 12/15：網頁送 sync（移動中，含單一畫面模式）才記，最多留最近 600 格
                 let g = Double(gen)
                 drawable.addPresentedHandler { d in
                     /* 上屏時間拿不到（系統回 0）時用現在時間，並記成負的版號讓網頁知道是估的 */
@@ -878,7 +914,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                     Self.timingLock.unlock()   // 錄影格改在讀好時更新（filmPendingDone）
                 }
             }
-            buffer.present(drawable)
+            if !viaTxn { buffer.present(drawable) }
             buffer.addCompletedHandler { b in
                 let g = (b.gpuEndTime - b.gpuStartTime) * 1000
                 Self.timingLock.lock(); if Self.timing.gpu.count < 600 { Self.timing.gpu.append(g) }; Self.timingLock.unlock()
@@ -886,6 +922,21 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             buffer.commit()
             DispatchQueue.main.async {
                 guard let self = self else { return }
+                if viaTxn {
+                    /* 同一個畫面交易：換上新畫好的這張＋把它對到網頁「現在」的位置（捏合還在動就留剩下的位移，停了就歸零） */
+                    buffer.waitUntilScheduled()
+                    CATransaction.begin(); CATransaction.setDisableActions(true)
+                    (self.layer as? CAMetalLayer)?.presentsWithTransaction = true
+                    if self.anim == nil { self.applyCompositor(from: frameCanvas, to: self.canvasRect) } else { self.resetCompositor() }
+                    self.shownCanvas = frameCanvas
+                    drawable.present()
+                    CATransaction.commit()
+                    if syncThis {   // 同步對帳：合成器已把畫面對到最新一版的位置 → 記最新版號，時間取下一次上屏（約 1 格後）
+                        let unix = Date().timeIntervalSince1970 * 1000 + 1000.0 / 60
+                        Self.timingLock.lock(); Self.syncLog.append([Double(self.generation), unix]); if Self.syncLog.count > 600 { Self.syncLog.removeFirst(Self.syncLog.count - 600) }; Self.timingLock.unlock()
+                    }
+                    if !self.compositorOn { (self.layer as? CAMetalLayer)?.presentsWithTransaction = false }
+                } else { self.shownCanvas = frameCanvas }
                 self.inFlight -= 1; Self.dbgInc("done")
                 if err.isEmpty { self.lastDrawReady = isReady } else { self.lastDrawReady = false; self.onError?(gen, err) }
                 if self.redrawAfterFlight { self.redrawAfterFlight = false; self.setNeedsDisplay() }
@@ -1068,11 +1119,22 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             let probeT0 = CACurrentMediaTime(); defer { MainGapProbe.note("update", probeT0) }
             guard let v = self.view else { ABAICollageLayerView.dbgInc("updateNoView"); call.resolve(); return }
-            if let web = self.bridge?.webView, v.frame != web.frame { v.frame = web.frame }
+            /* 12/16：圖層有合成器變形時 frame 是變形後的外框，不能拿來比（會把變形當成尺寸變了而重設）→ 比 bounds＋center */
+            if let web = self.bridge?.webView, v.bounds.size != web.bounds.size || v.center != CGPoint(x: web.frame.midX, y: web.frame.midY) {
+                v.bounds = CGRect(origin: .zero, size: web.bounds.size); v.center = CGPoint(x: web.frame.midX, y: web.frame.midY)
+            }
             /* 12/13：過場動畫跟「換到最後位置」同一則訊息、同一格生效（分兩則可能中間一格先跳到終點） */
             if let a = anim { v.anim = a } else if animStop { v.anim = nil }   // 12/14：停掉動畫跟新位置同一則生效
             v.viewClip = viewClip
             v.canvasRect = canvasRect; v.moving = moving; v.syncNow = call.getBool("sync") ?? false
+            /* 12/16：位置一變，同一格先用合成器移動螢幕上那張（不等背景重畫） */
+            if ABAICollageLayerView.compositorEnabled, v.anim == nil, v.syncNow || v.compositorOn {
+                v.applyCompositor(from: v.shownCanvas, to: canvasRect)
+                if v.syncNow {   // 同步對帳：這一版的位置下一格就由合成器上屏
+                    let unix = Date().timeIntervalSince1970 * 1000 + 1000.0 / 60
+                    ABAICollageLayerView.timingLock.lock(); ABAICollageLayerView.syncLog.append([Double(gen), unix]); if ABAICollageLayerView.syncLog.count > 600 { ABAICollageLayerView.syncLog.removeFirst(ABAICollageLayerView.syncLog.count - 600) }; ABAICollageLayerView.timingLock.unlock()
+                }
+            }
             if v.solid?.rect != solid?.rect || v.solid?.color != solid?.color { v.solid = solid; v.setNeedsDisplay() }
             if let b = backs { v.backs = b.map { (rect: $0.0, color: $0.1) } }
             for (k, c) in newCubes { v.cubes[k] = c; v.cubeOrder.removeAll { $0 == k }; v.cubeOrder.append(k) }

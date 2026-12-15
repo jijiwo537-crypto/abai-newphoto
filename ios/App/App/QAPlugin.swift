@@ -241,6 +241,11 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     private var filmNat: [CGImage?] = []
     /// 12/13：存檔用的大張（寬 216，前 240 格；判定照舊用寬 72 的小圖，數字不變）
     private var filmBig: [CGImage] = []
+    /// 12/16：找原生拼圖圖層（逐格錄影要照它現在的合成器變形畫）
+    private func compositorView() -> ABAICollageLayerView? {
+        guard let parent = bridge?.webView?.superview else { return nil }
+        return parent.subviews.compactMap { $0 as? ABAICollageLayerView }.first
+    }
     @objc func filmStart(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard let win = self.bridge?.webView?.window, let wv = self.bridge?.webView else { call.reject("沒有視窗"); return }
@@ -286,7 +291,15 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             /* 12/10：先截整個視窗（含網頁介面），再把原生真正上屏的那張（透明處保留）疊上去。
                不能反過來疊網頁：WKWebView 截圖會把透明處畫成不透明底色，整片蓋掉原生 → 假全黑 */
             win.drawHierarchy(in: CGRect(x: -r.minX * scale, y: -r.minY * scale, width: full.width * scale, height: full.height * scale), afterScreenUpdates: false)
-            if let nc = natCG {
+            if let lv = compositorView(), lv.compositorOn, let nf = nat, nf.cells > 0 {
+                /* 12/16：原生圖層正套著合成器變形（捏合中跟手）：照螢幕上真正的樣子畫 —— 整張原生畫面套同一個變形、裁在 viewClip */
+                let g = rc.cgContext, V = nf.viewFrame, A = (lv.layer.presentation() ?? lv.layer).affineTransform(), c = CGPoint(x: V.midX, y: V.midY)
+                g.saveGState(); g.scaleBy(x: scale, y: scale); g.translateBy(x: -r.minX, y: -r.minY)
+                if let vc = lv.viewClip { g.clip(to: vc.offsetBy(dx: V.minX, dy: V.minY)) }
+                g.translateBy(x: c.x, y: c.y); g.concatenate(A); g.translateBy(x: -c.x, y: -c.y)
+                g.translateBy(x: V.minX, y: V.maxY); g.scaleBy(x: 1, y: -1)
+                g.draw(nf.image, in: CGRect(x: 0, y: 0, width: V.width, height: V.height)); g.restoreGState()
+            } else if let nc = natCG {
                 rc.cgContext.saveGState(); rc.cgContext.translateBy(x: 0, y: CGFloat(BH)); rc.cgContext.scaleBy(x: 1, y: -1)
                 rc.cgContext.draw(nc, in: CGRect(x: 0, y: 0, width: BW, height: BH)); rc.cgContext.restoreGState()
             }

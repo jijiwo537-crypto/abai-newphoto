@@ -23,7 +23,7 @@ import { FX_DEFS, hasActiveFx } from './glEffects';
    原生上屏那一刻，網頁那層已經在哪一版（取上屏前 8ms 以前送出的最新一版），兩版的框差幾點、差幾版。
    差超過 2 點就寫進穩定性紀錄（使用者看到時把紀錄貼過來就有數據），也留給專業測試讀 */
 /* 12/15 re86/87：開著對帳時導入 4 張照片沒一次全好 → 先關掉排除原因 */
-const SYNC_AUDIT = false;
+const SYNC_AUDIT = true;   // 12/16：查過不是它，打開（sync 也是原生合成器跟手的開關）
 type SyncSend = { g: number; u: number; l: number; t: number; w: number; h: number };
 let syncSends: SyncSend[] = [], syncTimer = 0;
 export type PinchSync = { frames: number; badFrames: number; maxPt: number; maxLag: number; worst: string; at: number };
