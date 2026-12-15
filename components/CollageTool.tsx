@@ -2343,14 +2343,6 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const motionStartRectRef = useRef<DOMRect | null>(null);
   const motionFrameAnimationRef = useRef<{ cancel: () => void } | null>(null);
   const [activeTab, setActiveTabState] = useState('setting');
-  /* 12/16 流暢度「隨機圖案」（拖佔比）第一格 60ms：照片位置一變、原生還沒畫到新位置的那一格網頁自己先畫照片（不閃黑），
-     網頁那份照片很久沒畫過、解碼結果已被系統丟掉 → 當場解碼約 40ms。換分頁／照片換了之後趁閒預先解碼（一線 App 的預解碼），第一格不必當場做 */
-  useEffect(()=>{
-    const warm=()=>{for(const img of decodedRegionPhotos.current.values()){const d=(img as any)?.decode;if(typeof d==='function')d.call(img).catch(()=>{});}};
-    const ric=(window as any).requestIdleCallback as ((f:()=>void,o?:any)=>number)|undefined;
-    const id=ric?ric(warm,{timeout:800}):window.setTimeout(warm,300);
-    return ()=>{const c=(window as any).cancelIdleCallback;if(ric&&c)c(id);else window.clearTimeout(id);};
-  },[activeTab,photoRegion?.photos.map(p=>p.src).join('|')]);
   const activeTabRef = useRef(activeTab); activeTabRef.current = activeTab;
   const setActiveTab = useCallback((next: React.SetStateAction<string>) => {
     motionStartRectRef.current = motionFrameRef.current?.getBoundingClientRect() || null;
