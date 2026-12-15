@@ -674,20 +674,22 @@ export class NativeCollageLayer {
     if (!this.qRaf) this.qRaf = requestAnimationFrame(fire);
   }
   /** 主畫布在螢幕上的位置（只用 CSS 移動、沒重畫時：捏合、平移）一變就重送，原生照片跟著走 */
+  private endTok = 0;
+  private endPending = false;
   private follow = () => {
     this.raf = 0;
     if (!this.shown || !this.last) return;
     if (performance.now() < this.animUntil) { this.raf = requestAnimationFrame(this.follow); return; }   // 原生自己在做過場動畫：不跟網頁量到的（變形中的）位置
     const r = this.last.canvas.getBoundingClientRect();
     const key = `${r.left},${r.top},${r.width},${r.height}`;
-    if (key !== this.last.key) { if (gestureNow() && DEFER_MOVE) this.queueMove(r); else { sendWhy = 'follow'; this.send(this.last.canvas, this.last.cells, true); } }
+    if (key !== this.last.key && !this.endPending) { if (gestureNow() && DEFER_MOVE) this.queueMove(r); else { sendWhy = 'follow'; this.send(this.last.canvas, this.last.cells, true); } }
     this.raf = requestAnimationFrame(this.follow);
   };
 
   /** 12/8 捏合只動鏡頭：網頁那層用 CSS 縮放後馬上呼叫，原生照片同一格就跟上（不用等下一個 rAF 才發現位置變了） */
   track() {
     if (!this.shown || !this.last) return;
-    if (performance.now() < this.animUntil) return;
+    if (performance.now() < this.animUntil || this.endPending) return;   // 整張重畫延後送的那一格：由那次送出帶新位置，不用舊格子配新位置
     const r = this.last.canvas.getBoundingClientRect();
     if (`${r.left},${r.top},${r.width},${r.height}` !== this.last.key) { if (gestureNow() && DEFER_MOVE) this.queueMove(r); else { sendWhy = 'track'; this.send(this.last.canvas, this.last.cells, true); } }
   }
@@ -716,7 +718,12 @@ export class NativeCollageLayer {
     else if (!frameStale) lastSyncAt = now;
     else if (moved.length) diag.unsync++;   // 等太久照常換：同一格新舊不同步
     for (const c of s.cells) sentCube.set(c.path, c.cube);
-    sendWhy = 'end'; this.send(canvas, s.cells);
+    /* 12/16 真錄影 re108：手勢中網頁「整張重畫」那格要多一格才上屏（鏡頭移動那格不用），原生立刻送就早一格（快速縮小時照片先縮回）→
+       手勢中的整張重畫延後一格送原生；這中間又有更新的重畫就只送最新那次 */
+    if (gestureNow()) {
+      const tok = ++this.endTok; this.endPending = true;
+      requestAnimationFrame(() => { if (tok !== this.endTok) return; this.endPending = false; if (!this.shown) return; sendWhy = 'end'; this.send(canvas, s.cells); });
+    } else { this.endTok++; this.endPending = false; sendWhy = 'end'; this.send(canvas, s.cells); }
     (((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).layerSend ||= []).push(performance.now() - t0);
   }
 
