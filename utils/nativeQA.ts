@@ -2469,7 +2469,7 @@ async function scenarioPro(run: string) {
         g.__abaiRecStop = async () => { if (!recOn) return; recOn = false; try { const r = await qa?.recStop({ label: 'pinch' }); lines.push(`（真螢幕錄影：${r?.n ?? 0} 格／${Math.round(r?.ms ?? 0)}ms，存在逐格畫面 rec-pinch-*）`);
           /* 12/17：真錄影是判準（使用者看到的就是它）：有單格異常就不過，列出第幾格、幾毫秒 */
           const sp = r?.spikes || []; if (!r?.n) { ok = false; lines.push('✗ 真螢幕錄影沒錄到畫面'); }
-          else { if (sp.length) ok = false; lines.push(`${sp.length ? '✗' : '✓'} 真螢幕錄影逐格：${r.n} 格裡單格異常 ${sp.length} 格${sp.length ? '：' + sp.slice(0, 8).map(x => `第 ${x.i} 格 ${x.ms}ms（前 ${x.a}／後 ${x.b}／前後 ${x.c}）`).join('、') : ''}`); } } catch { /* 無 */ } };
+          else { if (sp.length) ok = false; lines.push(`${sp.length ? '✗' : '✓'} 真螢幕錄影逐格：${r.n} 格裡單格異常 ${sp.length} 格${sp.length ? '：' + sp.slice(0, 8).map((x: any) => x.black ? `第 ${x.i} 格 ${x.ms}ms 閃黑（全黑 ${x.a}%→${x.c}%→${x.b}%）` : `第 ${x.i} 格 ${x.ms}ms（前 ${x.a}／後 ${x.b}／前後 ${x.c}）`).join('、') : ''}`); } } catch { /* 無 */ } };
         recJudge = recOn;   // 12/17：真錄影開成功 → 估算的同步／逐格只當參考
         g.__abaiFilmAll = true;   // 12/16：合成器跟手改完，每一格都存下來親眼看（判定只是線索）
         await pinch('放大', 30, 90); await pinch('再放大', 40, 120); await pinch('縮小一點', 120, 70);

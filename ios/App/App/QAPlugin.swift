@@ -289,6 +289,12 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                     let a = dist(small[i-1], small[i]), b = dist(small[i], small[i+1]), c = dist(small[i-1], small[i+1])
                     if a > 5 && b > 5 && c < 0.5 * min(a, b) { spikes.append(["i": i, "ms": Int(fr[i].0), "a": (a * 10).rounded() / 10, "b": (b * 10).rounded() / 10, "c": (c * 10).rounded() / 10]) }
                 } }
+                /* 12/16：縮放中畫面本來就一直變，單格比對抓不到「突然黑一大塊、下一格又回來」→ 另外看全黑比例：比前一格多 15 點以上、下一格又少 5 點以上 = 閃黑 */
+                func black(_ a: [UInt8]) -> Double { var n = 0; var i = 0; while i < a.count { if a[i] < 20 && a[i+1] < 20 && a[i+2] < 20 { n += 1 }; i += 4 }; return Double(n) * 400 / Double(a.count) }
+                let bk = small.map(black)
+                if bk.count > 2 { for i in 1..<(bk.count - 1) where bk[i] - bk[i-1] > 15 && bk[i] - bk[i+1] > 5 {
+                    spikes.append(["i": i, "ms": Int(fr[i].0), "a": (bk[i-1] * 10).rounded() / 10, "b": (bk[i+1] * 10).rounded() / 10, "c": (bk[i] * 10).rounded() / 10, "black": true])
+                } }
                 call.resolve(["n": fr.count, "ms": fr.last?.0 ?? 0, "spikes": spikes])
             }
         }
