@@ -1120,11 +1120,15 @@ async function scenarioPro(run: string) {
     try {
       const t0 = performance.now();
       enterTool(TOOL_ENTRY[tool])();
-      await waitFor(() => document.querySelector('[data-creative-import-loading]'), 8000, '讀取中畫面').catch(() => null);
+      /* 12/16 re92 截圖：「讀取完成」那一刻其實還是「匯入中」轉圈 —— 轉圈還沒掛上去前就判定完成。先等讀取中或轉圈其中一個出現 */
+      const anyLoading = () => !!document.querySelector('[data-creative-import-loading]') || [...document.querySelectorAll('[role="status"]')].some(e => (e as HTMLElement).getBoundingClientRect().width > 0);
+      await waitFor(() => anyLoading() || null, 8000, '讀取中畫面').catch(() => null);
       /* 12/14 實機：「讀取完成」那張截圖其實還是全螢幕「匯入中」轉圈（App 的匯入轉圈 BusySpinner，不是拼圖自己的讀取中）→
          比到「轉圈 vs 照片」平均差 106，誤判成照片一張一張出現。兩種讀取畫面都收掉才算進來 */
       const spinning = () => [...document.querySelectorAll('[role="status"]')].some(e => (e as HTMLElement).getBoundingClientRect().width > 0);
-      await waitFor(() => !document.querySelector('[data-creative-import-loading]') && !spinning() && document.querySelector(stageSel), 60000, '讀取完成');
+      const done = () => !document.querySelector('[data-creative-import-loading]') && !spinning() && document.querySelector(stageSel);
+      /* 轉圈收掉到拼圖自己的讀取中之間可能空一下：要連續 300ms 都沒有任何讀取畫面才算 */
+      for (let k = 0; k < 40; k++) { await waitFor(() => done() || null, 60000, '讀取完成'); await sleep(300); if (done()) break; }
       const shown = performance.now() - t0;
       const st = document.querySelector(stageSel)!, key = `imp-${tool}-${Date.now() % 100000}`;
       await heldGrab(`${key}-held`, st, false);

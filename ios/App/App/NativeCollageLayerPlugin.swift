@@ -233,9 +233,10 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     /// 正在讀回的錄影格數（上限 3，超過就跳過那一格，免得整張畫布的複本堆起來）
     static var filmPending = 0
     static func filmPendingTake() -> Bool { timingLock.lock(); defer { timingLock.unlock() }; guard filmPending < 3 else { return false }; filmPending += 1; return true }
-    static func filmPendingDone(_ cg: CGImage?, _ m: (size: CGSize, viewFrame: CGRect, k: CGFloat), _ cells: Int) {
+    static var filmCanvas: CGRect? = nil   // 12/16：錄影那張是照哪個畫布框畫的（錄影疊圖時自己對到現在位置）
+    static func filmPendingDone(_ cg: CGImage?, _ m: (size: CGSize, viewFrame: CGRect, k: CGFloat), _ cells: Int, _ canvas: CGRect? = nil) {
         timingLock.lock(); filmPending = max(0, filmPending - 1)
-        if let cg = cg, presentLogOn { filmFrame = (cg, m.size, m.viewFrame, m.k, cells) }
+        if let cg = cg, presentLogOn { filmFrame = (cg, m.size, m.viewFrame, m.k, cells); filmCanvas = canvas }
         timingLock.unlock()
     }
     static func dbgInc(_ k: String) { timingLock.lock(); if presentLogOn { dbg[k, default: 0] += 1 }; timingLock.unlock() }
@@ -858,16 +859,16 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 td.usage = [.shaderRead]; td.storageMode = .private
                 if let copy = tex.device.makeTexture(descriptor: td), let blit = buffer.makeBlitCommandEncoder() {
                     blit.copy(from: tex, to: copy); blit.endEncoding()
-                    let meta = filmMeta, cellsN = filmCells
+                    let meta = filmMeta, cellsN = filmCells, fcv = frameCanvas
                     buffer.addCompletedHandler { b in
-                        guard b.status != .error, let src = CIImage(mtlTexture: copy, options: [.colorSpace: ABAIImageCore.linearP3]) else { Self.filmPendingDone(nil, meta, cellsN); return }
+                        guard b.status != .error, let src = CIImage(mtlTexture: copy, options: [.colorSpace: ABAIImageCore.linearP3]) else { Self.filmPendingDone(nil, meta, cellsN, fcv); return }
                         let sc = 300 / meta.size.width, h = meta.size.height
                         /* Metal 貼圖由上往下、CoreImage 由下往上：翻正再縮 */
                         let up = src.transformed(by: CGAffineTransform(scaleX: sc, y: -sc).translatedBy(x: 0, y: -h))
                         Self.filmQueue.async {
                             let cg = ctx.createCGImage(up, from: CGRect(x: 0, y: 0, width: 300, height: (h * sc).rounded()), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
                             fb.cg = cg
-                            Self.filmPendingDone(cg, meta, cellsN)
+                            Self.filmPendingDone(cg, meta, cellsN, fcv)
                         }
                     }
                 } else { Self.filmPendingDone(nil, filmMeta, filmCells) }
