@@ -226,7 +226,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     /// 系統截圖（drawHierarchy）抓不準 Metal 剛換新的那一格（實測抓到整片黑，但原生紀錄那一格 5/5 都畫了），錄影改用這張
     static var filmFrame: (image: CGImage, size: CGSize, viewFrame: CGRect, k: CGFloat, cells: Int)? = nil
     /// 錄影用：這一格畫完當下縮成小張（事後再畫，照片貼圖可能已經放掉 → 全黑）
-    final class FilmBox { var cg: CGImage? }
+    final class DrawableBox { var d: CAMetalDrawable? }
+final class FilmBox { var cg: CGImage? }
     /// 錄影期間原生畫好卻沒真的上屏的格數（view 被藏起來／被系統丟掉）
     static var presentDropped = 0
     /// 12/14 逐格錄影除錯：這段錄影期間原生收到幾次更新、draw 被叫幾次、為什麼沒畫（快速捏合時原生 0 格上屏、停在放大的樣子）
@@ -628,10 +629,10 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         let solid = axf.flatMap { x in self.solid.map { (rect: $0.rect.applying(x), color: $0.color) } } ?? self.solid
         let canvasRect = axf.flatMap { x in self.canvasRect.map { $0.applying(x) } } ?? self.canvasRect
         /* 12/8 專業測試：拿畫面緩衝要等多久（拿不到會卡住主執行緒，App 整個畫面跟著掉格） */
-        let waitStart = CACurrentMediaTime()
-        guard ds.width > 0, ds.height > 0, let drawable = currentDrawable, let buffer = commandQueue.makeCommandBuffer() else { Self.dbgInc("noDrawable"); return }
-        let waited = (CACurrentMediaTime() - waitStart) * 1000
-        Self.timingLock.lock(); if Self.drawableWait.count < 600 { Self.drawableWait.append(waited) }; Self.timingLock.unlock()
+        /* 12/16 re109～111：畫面緩衝改在背景執行緒拿（專業 App 的做法）—— 主執行緒永遠不等緩衝，
+           交易上屏要等主執行緒送出才還緩衝的情況就不會互等（以前卡 1 秒） */
+        guard ds.width > 0, ds.height > 0, let mlayer = layer as? CAMetalLayer, let buffer = commandQueue.makeCommandBuffer() else { Self.dbgInc("noDrawable"); return }
+        let dbox = DrawableBox()
         let k = contentScaleFactor
         var levelMs = 0.0
         var out = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: CGRect(origin: .zero, size: ds))
@@ -833,7 +834,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             }
         }
         let dest = CIRenderDestination(width: Int(ds.width), height: Int(ds.height), pixelFormat: colorPixelFormat,
-                                       commandBuffer: buffer, mtlTextureProvider: { drawable.texture })
+                                       commandBuffer: buffer, mtlTextureProvider: { dbox.d!.texture })   // 背景先拿到緩衝才開始畫（拿不到就不畫），這裡一定有
         dest.colorSpace = ABAIImageCore.linearP3
         let gen = generation, isReady = ready, ctx = ciContext, frame = out, lm = levelMs, syncThis = syncNow
         let frameCanvas = sceneRect ?? canvasRect, viaTxn = Self.compositorEnabled && axf == nil && (syncNow || compositorOn || frameCanvasDiffers(sceneRect ?? canvasRect))   // 12/16 re104：每張都走交易太慢（捏合測試 32→73 秒）→ 只有在動、有位移、或這張的位置跟螢幕上那張不同時才走。原註： 12/16 re100 真錄影：直接上屏那張會搭到別張的位移（照片縮一圈一格）→ 每張都跟位移同一個交易上屏
@@ -857,6 +858,15 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         Self.dbgInc("submit")
         ABAIStage.value = "原生照片層 draw：送到背景"
         renderQueue.async { [weak self] in
+            let waitStart = CACurrentMediaTime()
+            guard let drawable = mlayer.nextDrawable() else {
+                Self.dbgInc("noDrawable")
+                DispatchQueue.main.async { guard let self = self else { return }; self.inFlight -= 1; self.setNeedsDisplay() }
+                return
+            }
+            dbox.d = drawable
+            let waited = (CACurrentMediaTime() - waitStart) * 1000
+            Self.timingLock.lock(); if Self.drawableWait.count < 600 { Self.drawableWait.append(waited) }; Self.timingLock.unlock()
             /* 12/7 CI：原生回報「畫好了」但畫面全空（合成那一步失敗、畫面留透明）。失敗就回報原因、不算畫好（網頁就不會挖空） */
             var err = ""
             let tt0 = CACurrentMediaTime()
@@ -947,7 +957,6 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                     self.shownCanvas = frameCanvas
                     drawable.present()
                     CATransaction.commit()
-                    CATransaction.flush()   // 12/16 re109/110：立刻送出交易，畫面緩衝馬上還回來（不然主執行緒同一輪又拿緩衝會互等 1 秒）
                     if !self.compositorOn { (self.layer as? CAMetalLayer)?.presentsWithTransaction = false }
                     Self.dbgInc(self.compositorOn ? "txnOn" : "txnOff")   // 12/16 偵錯：交易上屏後合成器還開著（照片有位移＋遮罩）幾次
                     if syncThis {   // 同步對帳：合成器已把畫面對到最新一版的位置 → 記最新版號，時間取下一次上屏（約 1 格後）
