@@ -2440,14 +2440,18 @@ async function scenarioPro(run: string) {
           const bs = (b?: { l: number; t: number; r: number; b: number }) => b ? `${Math.round(b.l)},${Math.round(b.t)},${Math.round(b.r)},${Math.round(b.b)}` : '-';
           lines.push(`${bad ? '✗' : '✓'} 放手不彈（${label}）：倍率 ${k0.toFixed(2)}→${vk().toFixed(2)}（範圍 ${lo.toFixed(2)}～${hi.toFixed(2)}）、照片位置最多跳 ${dev.toFixed(1)} 點${bad ? `〔放手前 ${bs(box0)}［${(box0 as any)?.why ?? ''}］ → 之後 ${blog.slice(0, 5).map(b => `${bs(b)}［${(b as any).why ?? ''}］`).join(' / ')}；原生可畫範圍 ${bs(g.__abaiLayerView)}〕` : ''}`); if (bad) ok = false;
         };
+        /* 12/16 真螢幕錄影：整段捏合錄真正顯示的畫面（第一次會跳「允許錄製螢幕」，要使用者按允許） */
+        const qa = await nativePlugin<{ recStart(): Promise<{ ok: boolean; why?: string }>; recStop(o: { label: string }): Promise<{ n: number; ms: number }> }>('ABAIQA').catch(() => null);
+        let recOn = false; try { const r = await qa?.recStart(); recOn = !!r?.ok; lines.push(`（真螢幕錄影：${recOn ? '開始' : '沒開成 ' + (r?.why || '')}）`); } catch (e) { lines.push(`（真螢幕錄影沒開成：${String(e)}）`); }
+        g.__abaiRecStop = async () => { if (!recOn) return; recOn = false; try { const r = await qa?.recStop({ label: 'pinch' }); lines.push(`（真螢幕錄影：${r?.n ?? 0} 格／${Math.round(r?.ms ?? 0)}ms，存在逐格畫面 rec-pinch-*）`); } catch { /* 無 */ } };
         g.__abaiFilmAll = true;   // 12/16：合成器跟手改完，每一格都存下來親眼看（判定只是線索）
         await pinch('放大', 30, 90); await pinch('再放大', 40, 120); await pinch('縮小一點', 120, 70);
         await pinch('縮到 1 倍以下', 150, 10); await pinch('放大一點', 50, 62); await pinch('縮回', 120, 20);
         /* 12/14 使用者回報「放大縮小很快的時候很奇怪」：快速捏合（4 格就到），每一格都存下來拉回 Mac 逐格看 */
         g.__abaiFilmAll = true;
         try { await pinch('快速放大', 30, 130, 4); await pinch('快速縮小', 130, 20, 4); await pinch('快速放大2', 20, 110, 3); await pinch('快速縮回', 110, 15, 3); }
-        finally { g.__abaiFilmAll = false; }
-      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
+        finally { g.__abaiFilmAll = false; await g.__abaiRecStop?.(); }
+      } catch (e: any) { await g.__abaiRecStop?.(); return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
       return { ok, detail: lines.join('；') };
     } },
     { id: 'collageOwnFilter', name: '拼圖單張濾鏡：換濾鏡、調強度、強度 0 只影響這張', run: async (): Promise<StepOut> => {

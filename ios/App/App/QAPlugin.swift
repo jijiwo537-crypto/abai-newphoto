@@ -13,6 +13,7 @@ import UIKit
 import CoreImage
 import ImageIO
 import os
+import ReplayKit
 
 @objc(QAPlugin)
 public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
@@ -31,6 +32,8 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "screenGrab", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "screenDiff", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "filmStart", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "recStart", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "recStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "filmStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openNativeCollage", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "parityPrepare", returnType: CAPPluginReturnPromise),
@@ -241,6 +244,41 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     private var filmNat: [CGImage?] = []
     /// 12/13：存檔用的大張（寬 216，前 240 格；判定照舊用寬 72 的小圖，數字不變）
     private var filmBig: [CGImage] = []
+    /* 12/16 真螢幕錄影（ReplayKit App 內錄影）：抓的是手機真正顯示的每一格（網頁那層＋原生照片已經合成好），
+       不是分開截圖再疊 → 用來驗收捏合時照片跟網頁那層是否同一格。每格縮成寬 216 存到 Documents/qa-film/rec-標籤-序號-毫秒.png */
+    private var recFrames: [(Double, CGImage)] = []
+    private var recT0: Double = 0
+    private let recCtx = CIContext(options: [.useSoftwareRenderer: false])
+    private let recLock = NSLock()
+    @objc func recStart(_ call: CAPPluginCall) {
+        let r = RPScreenRecorder.shared()
+        guard r.isAvailable else { call.resolve(["ok": false, "why": "這台不能錄螢幕"]); return }
+        recLock.lock(); recFrames = []; recT0 = 0; recLock.unlock()
+        r.isMicrophoneEnabled = false
+        r.startCapture(handler: { [weak self] sb, type, err in
+            guard let self = self, type == .video, err == nil, let pb = CMSampleBufferGetImageBuffer(sb) else { return }
+            let t = CMSampleBufferGetPresentationTimeStamp(sb).seconds * 1000
+            let ci = CIImage(cvPixelBuffer: pb); let sc = 216 / max(1, ci.extent.width)
+            guard let cg = self.recCtx.createCGImage(ci.transformed(by: CGAffineTransform(scaleX: sc, y: sc)), from: CGRect(x: 0, y: 0, width: 216, height: (ci.extent.height * sc).rounded()), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) else { return }
+            self.recLock.lock(); if self.recT0 == 0 { self.recT0 = t }; if self.recFrames.count < 900 { self.recFrames.append((t - self.recT0, cg)) }; self.recLock.unlock()
+        }, completionHandler: { err in call.resolve(["ok": err == nil, "why": err.map { "\($0)" } ?? ""]) })
+    }
+    @objc func recStop(_ call: CAPPluginCall) {
+        let label = call.getString("label") ?? "rec"
+        RPScreenRecorder.shared().stopCapture { [weak self] _ in
+            guard let self = self else { call.resolve(["n": 0]); return }
+            self.recLock.lock(); let fr = self.recFrames; self.recFrames = []; self.recLock.unlock()
+            DispatchQueue.global(qos: .utility).async {
+                let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-film", isDirectory: true)
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                for (i, f) in fr.enumerated() {
+                    let u = dir.appendingPathComponent(String(format: "rec-%@-%03d-%04dms.png", label, i, Int(f.0)))
+                    if let d = CGImageDestinationCreateWithURL(u as CFURL, "public.png" as CFString, 1, nil) { CGImageDestinationAddImage(d, f.1, nil); CGImageDestinationFinalize(d) }
+                }
+                call.resolve(["n": fr.count, "ms": fr.last?.0 ?? 0])
+            }
+        }
+    }
     /// 12/16：找原生拼圖圖層（逐格錄影要照它現在的合成器變形畫）
     private func compositorView() -> ABAICollageLayerView? {
         guard let parent = bridge?.webView?.superview else { return nil }
