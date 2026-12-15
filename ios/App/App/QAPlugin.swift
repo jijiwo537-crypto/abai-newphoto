@@ -278,7 +278,18 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                     let u = dir.appendingPathComponent(String(format: "rec-%@-%03d-%04dms.png", label, i, Int(f.0)))
                     if let d = CGImageDestinationCreateWithURL(u as CFURL, "public.png" as CFString, 1, nil) { CGImageDestinationAddImage(d, f.1, nil); CGImageDestinationFinalize(d) }
                 }
-                call.resolve(["n": fr.count, "ms": fr.last?.0 ?? 0])
+                /* 12/17：真錄影當判準 —— 每格縮成 54×117 比像素，某一格跟前後兩格都差很多、前後兩格彼此卻很像 → 單格異常（閃一下／跳一格） */
+                let small: [[UInt8]] = fr.map { f in
+                    let w = 54, h = 117; var px = [UInt8](repeating: 0, count: w * h * 4)
+                    if let c = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) { c.draw(f.1, in: CGRect(x: 0, y: 0, width: w, height: h)) }
+                    return px }
+                func dist(_ a: [UInt8], _ b: [UInt8]) -> Double { var t = 0; var i = 0; while i < a.count { t += abs(Int(a[i]) - Int(b[i])) + abs(Int(a[i+1]) - Int(b[i+1])) + abs(Int(a[i+2]) - Int(b[i+2])); i += 4 }; return Double(t) / Double(a.count) }
+                var spikes: [[String: Any]] = []
+                if small.count > 2 { for i in 1..<(small.count - 1) {
+                    let a = dist(small[i-1], small[i]), b = dist(small[i], small[i+1]), c = dist(small[i-1], small[i+1])
+                    if a > 5 && b > 5 && c < 0.5 * min(a, b) { spikes.append(["i": i, "ms": Int(fr[i].0), "a": (a * 10).rounded() / 10, "b": (b * 10).rounded() / 10, "c": (c * 10).rounded() / 10]) }
+                } }
+                call.resolve(["n": fr.count, "ms": fr.last?.0 ?? 0, "spikes": spikes])
             }
         }
     }
