@@ -35,11 +35,14 @@ async function auditSync(api: LayerApi) {
   const sends = syncSends; syncSends = [];
   let log: number[][] = [];
   try { log = (await api.syncLog?.())?.log ?? []; } catch { return; }
-  if (!sends.length || !log.length) return;
+  const g0 = globalThis as any;
+  if (!sends.length || !log.length) { (g0.__abaiPinchSyncs ||= []).push({ frames: -1, badFrames: 0, maxPt: 0, maxLag: 0, worst: `沒資料：網頁送 ${sends.length} 次、原生上屏紀錄 ${log.length} 筆${api.syncLog ? '' : '（沒有 syncLog）'}`, at: Date.now() }); return; }
+  let est = 0; log = log.map(([gg, P]) => { if (gg < 0) { est++; return [-gg, P]; } return [gg, P]; });
   const byG = new Map(sends.map(x => [x.g, x]));
   let bad = 0, maxPt = 0, maxLag = 0, worst = '', frames = 0;
+  let miss = 0;
   for (const [g, P] of log) {
-    const mine = byG.get(g); if (!mine) continue;
+    const mine = byG.get(g); if (!mine) { miss++; continue; }
     let web: SyncSend | null = null;
     for (const x of sends) { if (x.u <= P - 8) web = x; else break; }
     if (!web) continue;
@@ -50,7 +53,7 @@ async function auditSync(api: LayerApi) {
     if (pt > maxPt) { maxPt = pt; worst = `原生第${g}版 vs 網頁第${web.g}版（落後${lag}版；寬 ${mine.w.toFixed(0)}→${web.w.toFixed(0)}）`; }
     maxLag = Math.max(maxLag, lag);
   }
-  const res: PinchSync = { frames, badFrames: bad, maxPt: Math.round(maxPt * 10) / 10, maxLag, worst, at: Date.now() };
+  const res: PinchSync = { frames, badFrames: bad, maxPt: Math.round(maxPt * 10) / 10, maxLag, worst: worst + `（網頁送 ${sends.length}、原生上屏 ${log.length}、對不上版號 ${miss}、上屏時間用估的 ${est}）`, at: Date.now() };
   const g = globalThis as any; (g.__abaiPinchSyncs ||= []).push(res); if (g.__abaiPinchSyncs.length > 20) g.__abaiPinchSyncs.shift();
   if (maxPt > 2) { try { const { stabilityLog } = await import('./stability'); stabilityLog(`拼圖捏合不同步：${frames} 格裡 ${bad} 格照片跟網頁那層差超過 2 點，最多差 ${res.maxPt} 點、落後 ${maxLag} 版；最差：${worst}`); } catch { /* 記不了就算了 */ } }
 }

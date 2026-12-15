@@ -325,13 +325,13 @@ class SeamGpu {
             try{
               const ctx=pixels.getContext('2d',{colorSpace:this.color.colorSpace});if(!ctx)continue;
               ctx.imageSmoothingQuality='high';ctx.drawImage(image,0,0,pw,ph);
-              /* 12/15：分條讀回、分條上傳（每條最多約 1MB）。以前整張一次讀回 4800 萬像素＝60MB，
+              /* 12/15：分條讀回、分條上傳（每條最多約 4MB（試過 1MB：上傳變慢，導入時照片沒一次全好，re84））。以前整張一次讀回 4800 萬像素＝60MB，
                  和原圖同時在記憶體裡，導入時把網頁程序撐爆（re81 閃退） */
               while(gl.getError()!==gl.NO_ERROR){/* 清掉之前的錯誤 */}
               gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
               gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,pw,ph,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
               if(gl.getError()===gl.OUT_OF_MEMORY&&k>1/16)throw new Error('gpu memory');
-              const rows=Math.max(1,Math.floor((1<<20)/(pw*4)));let any=false,d:ImageData|null=null;
+              const rows=Math.max(1,Math.floor((4<<20)/(pw*4)));let any=false,d:ImageData|null=null;
               for(let y=0;y<ph;y+=rows){
                 const rh=Math.min(rows,ph-y);d=ctx.getImageData(0,y,pw,rh);
                 if(!any&&!isBlank(d.data))any=true;

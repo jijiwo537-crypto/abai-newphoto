@@ -863,9 +863,10 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             do {   // 12/15 re83：創意拼圖是單一畫面模式（moving 不送）→ 一律記，最多留最近 600 格
                 let g = Double(gen)
                 drawable.addPresentedHandler { d in
-                    guard d.presentedTime > 0 else { return }
-                    let unix = Date().timeIntervalSince1970 * 1000 - (CACurrentMediaTime() - d.presentedTime) * 1000
-                    Self.timingLock.lock(); Self.syncLog.append([g, unix]); if Self.syncLog.count > 600 { Self.syncLog.removeFirst(Self.syncLog.count - 600) }; Self.timingLock.unlock()
+                    /* 上屏時間拿不到（系統回 0）時用現在時間，並記成負的版號讓網頁知道是估的 */
+                    let pt = d.presentedTime > 0 ? d.presentedTime : CACurrentMediaTime()
+                    let unix = Date().timeIntervalSince1970 * 1000 - (CACurrentMediaTime() - pt) * 1000
+                    Self.timingLock.lock(); Self.syncLog.append([d.presentedTime > 0 ? g : -g, unix]); if Self.syncLog.count > 600 { Self.syncLog.removeFirst(Self.syncLog.count - 600) }; Self.timingLock.unlock()
                 }
             }
             if Self.presentLogOn {
