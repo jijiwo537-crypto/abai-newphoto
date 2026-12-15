@@ -2400,8 +2400,10 @@ async function scenarioPro(run: string) {
         lines.push(`（原生：${g.__abaiLayerWhy ? '沒接手：' + g.__abaiLayerWhy : '接手'}）`);
         const pinch = async (label: string, from: number, to: number, n = 16) => {
           const syncN0 = (g.__abaiPinchSyncs || []).length;   // 12/15：對帳在放手 0.6 秒後就出來，要從捏合前就記起點（re83～85 錯過）
-          const on = await filmStart(st); g.__abaiSendN = 0; g.__abaiSendLog = []; const tl: string[] = [], tz = performance.now();
-          const tick = () => { if (!g.__abaiSendLog) return; tl.push(`${Math.round(performance.now() - tz)}:${Math.round(cv.getBoundingClientRect().width)}${(cv.parentElement?.style.transform || '').replace(/^scale\(([\d.]+)\)$/, (_m, x) => '×' + (+x).toFixed(2))}k${vk().toFixed(2)}`); requestAnimationFrame(tick); }; requestAnimationFrame(tick);
+          const on = await filmStart(st); g.__abaiSendN = 0; g.__abaiSendLog = []; const tl: string[] = [], tz = performance.now(); const fwLog: { t: number; w: number; k: number; ev: string }[] = [];
+          const tick = () => { if (!g.__abaiSendLog) return; tl.push(`${Math.round(performance.now() - tz)}:${Math.round(cv.getBoundingClientRect().width)}${(cv.parentElement?.style.transform || '').replace(/^scale\(([\d.]+)\)$/, (_m, x) => '×' + (+x).toFixed(2))}k${vk().toFixed(2)}`); const fwl = (cv.parentElement?.getBoundingClientRect().width) || 0; const fl = g.__abaiFilmLog as { t: number; sig: string; ev: string }[] | undefined, le = fl && fl.length ? fl[fl.length - 1] : null;
+            fwLog.push({ t: Math.round(performance.now() - tz), w: fwl, k: vk(), ev: le ? `${le.ev}${le.sig ? '(' + le.sig.slice(0, 40) + ')' : ''}@${Math.round(le.t - tz)}` : '-' });
+            requestAnimationFrame(tick); }; requestAnimationFrame(tick);
           pe('pointerdown', 31, cx - from, cy); await raf(); pe('pointerdown', 32, cx + from, cy); await raf();
           /* 12/14：捏合中原生可畫範圍要蓋滿拼圖畫面框（以前裁在網頁畫布那塊 → 縮小中四周一圈黑，錄影判定沒抓到） */
           /* 基準：手勢前原生的可畫範圍（外層容器本來就會裁，不能拿整個畫面框比） */
@@ -2413,6 +2415,12 @@ async function scenarioPro(run: string) {
           /* 縮到 1 倍以下時拼圖本身比畫面框小，可畫範圍跟著變小是對的 → 只判斷全程 ≥1 倍的捏合 */
           if (vk() >= 1.01) { const bad = short > 1.5; if (bad) ok = false; lines.push(`${bad ? '✗' : '✓'} 捏合中照片不被裁小（${label}）：可畫範圍比畫面框最多少 ${short.toFixed(1)} 點`); }
           await raf(); const k0 = vk(), box0 = g.__abaiLayerBox; g.__abaiLayerBoxLog = [];
+                    /* 12/15 真錄影 re98/re99：捏合中整個畫面（照片＋網頁那層）有一格往反方向跳、下一格又回來。
+             每格量畫框在螢幕上的寬：方向跟手勢相反、超過 2% 就記下那一格最近的重畫事件（放手前的格子才算） */
+          { const dir = to > from ? 1 : -1, rev: string[] = [];
+            for (let i = 1; i < fwLog.length; i++) { const a0 = fwLog[i - 1], a1 = fwLog[i]; if (a0.w > 0 && (a1.w - a0.w) * dir < -0.02 * a0.w) rev.push(`${a1.t}ms ${Math.round(a0.w)}→${Math.round(a1.w)}（k${a0.k.toFixed(2)}→${a1.k.toFixed(2)}；最近 ${a1.ev}）`); }
+            if (rev.length) ok = false;
+            lines.push(`${rev.length ? '✗' : '✓'} 捏合中畫面不反向跳（${label}）：${fwLog.length} 格${rev.length ? '，反向 ' + rev.length + ' 格：' + rev.slice(0, 4).join('；') : ''}`); }
           pe('pointerup', 32, cx + to, cy); await raf(); pe('pointerup', 31, cx - to, cy);
           let lo = k0, hi = k0; const t0 = performance.now();
           while (performance.now() - t0 < 900) { await raf(); const v = vk(); lo = Math.min(lo, v); hi = Math.max(hi, v); }
