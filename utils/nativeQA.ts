@@ -991,7 +991,7 @@ async function scenarioPro(run: string) {
       last = now; }
     if (slow.length) note(`拖曳慢格：${slow.join('；')}`);
     ev('pointerup', x, y); await sleep(1200);
-    return stats(frames);
+    const st = stats(frames) as Fluency & { slowWhy?: string }; if (slow.length) st.slowWhy = slow.join('；'); return st;
   };
   /** 滑桿旁邊寫的名稱（往上找最近一層有字的） */
   const sliderName = (sl: HTMLElement) => { let el: HTMLElement | null = sl; for (let k = 0; k < 4 && el; k++) { el = el.parentElement; const t = (el?.textContent || '').replace(/[0-9%.\-\s]+/g, '').trim(); if (t) return `（${t.slice(0, 8)}）`; } return ''; };
@@ -1261,7 +1261,7 @@ async function scenarioPro(run: string) {
       /* 不夠順的排前面（第一格慢或中位慢的，p90 不一定高，不能只照 p90 排） */
       const worst = [...slow, ...flows.filter(x => smooth(x.f)).sort((a, b) => b.f.p90 - a.f.p90)].slice(0, 3);
       const extra = opt.flowName && flows.length ? [{ name: opt.flowName, ok: !slow.length,
-        detail: `量了 ${flows.length} 個滑桿／拖動，${slow.length ? `${slow.length} 個不夠順（一般一格超過 18.5ms、p90 超過 25ms，或第一格超過 50ms）` : '全部順暢（60Hz）'}；最慢：${worst.map(x => `「${x.name}」${fmt(x.f)}`).join('；')}${slow.length > 3 ? `；其他不夠順的：${slow.slice(3, 12).map(x => `「${x.name}」p90 ${x.f.p90.toFixed(0)}ms`).join('、')}` : ''}` }] : [];
+        detail: `量了 ${flows.length} 個滑桿／拖動，${slow.length ? `${slow.length} 個不夠順（一般一格超過 18.5ms、p90 超過 25ms，或第一格超過 50ms）` : '全部順暢（60Hz）'}；最慢：${worst.map(x => `「${x.name}」${fmt(x.f)}${!smooth(x.f) && (x.f as any).slowWhy ? `〔慢格：${(x.f as any).slowWhy}〕` : ''}`).join('；')}${slow.length > 3 ? `；其他不夠順的：${slow.slice(3, 12).map(x => `「${x.name}」p90 ${x.f.p90.toFixed(0)}ms`).join('、')}` : ''}` }] : [];
       if (opt.layoutProfile && !layoutProfiles) extra.push({ name: '跨頁拼圖分段量測', ok: false, detail: '這輪沒有收到有效的背景或圖片滑桿樣本' });
       return { extra, ok, detail: `點了 ${actions} 個東西（同種類略過 ${kindSkipped} 個）、拖了 ${sliders} 個滑桿、復原 ${undos} 次、重做 ${redos} 次；成品 ${imgs.map(x => `${x.w}×${x.h}${x.lum < 0 ? '（讀不到像素）' : `（亮度 ${x.lum}）`}`).join('、') || vid || '沒有'}${errs.length ? `；❗程式錯誤 ${errs.length} 個：${errs.slice(0, 3).join('｜')}` : '；沒有程式錯誤'}` };
     } catch (e: any) {
