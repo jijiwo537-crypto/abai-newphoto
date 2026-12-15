@@ -882,6 +882,8 @@ async function scenarioPro(run: string) {
     el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
     let previousRaf = await new Promise<number>(resolve => requestAnimationFrame(resolve));
     const frames: number[] = [], handler: number[] = []; let last = performance.now();
+    const qw = window as any, qlen = (a: unknown) => Array.isArray(a) ? a.length : 0; let firstWhy = '';
+    const fr0 = qlen(qw.__abaiCollageRender), fd0 = qlen(qw.__sceneColourStats?.layerDraw), fs0 = qw.__abaiLayerState?.sent ?? 0;
     for (let i = 0; i < n; i++) {
       set.call(el, String(min + (max - min) * (0.2 + 0.6 * Math.abs(Math.sin(i / 10)))));
       const h0 = performance.now();
@@ -891,6 +893,8 @@ async function scenarioPro(run: string) {
       cadence?.frames.push(raf - previousRaf); previousRaf = raf;
       const now = performance.now(); frames.push(now - last); last = now;
       if (cadence && i === 0) cadence.first = now - pressedAt;
+      if (i === 0) { const rr = (qw.__abaiCollageRender || []).slice(fr0) as number[], dd = (qw.__sceneColourStats?.layerDraw || []).slice(fd0) as number[];
+        firstWhy = `第一格 ${Math.round(frames[0])}ms：按下到第一格 ${Math.round(now - pressedAt)}ms、事件 ${handler[0].toFixed(1)}ms、網頁畫 ${rr.map(v => v.toFixed(1)).join('+') || '0 次'}、原生層畫 ${dd.map(v => v.toFixed(1)).join('+') || '0 次'}、送原生 ${(qw.__abaiLayerState?.sent ?? 0) - fs0} 次；${crumbsBetween(pressedAt - 5, now).slice(-4).join('／') || '沒有紀錄點'}`; }
     }
     if (releaseAudit) { await sleep(95); await releaseAudit('held'); }
     el.dispatchEvent(new Event('change', { bubbles: true })); el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
@@ -902,6 +906,7 @@ async function scenarioPro(run: string) {
     { const hs = handler.slice().sort((a, b) => a - b); out.handlerMed = hs[hs.length >> 1] ?? 0; out.handlerMax = hs[hs.length - 1] ?? 0; }
     const slowIdx = frames.map((f, i) => f > 25 ? i : -1).filter(i => i >= 0);
     if (slowIdx.length) out.slow = `慢格 ${slowIdx.length} 格（第 ${slowIdx.slice(0, 6).map(i => i + 1).join('、')} 格），這幾格 App 處理輸入最多 ${Math.round(Math.max(...slowIdx.map(i => handler[i] || 0)))}ms、整段最多 ${Math.round(Math.max(0, ...handler))}ms`;
+    (out as any).slowWhy = [firstWhy, out.slow].filter(Boolean).join('；');
     return out;
   };
   /* 版面滑桿透過透明觸控區接手。用與正式手勢一樣的 PointerEvent 路徑，量按下、事件處理、其後到下一格及放手。 */
