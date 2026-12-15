@@ -293,7 +293,7 @@ final class FilmBox { var cg: CGImage? }
        只畫在拼圖畫布範圍裡（畫布上照片以外是網頁不透明的邊框／底色，蓋得住），先畫多出來的那圈、再畫每格本身 ——
        洞先動的那一格露出的是照片本身（晚一格的位置），不是黑 */
     var syncNow = false   // 12/15：網頁說這一版在移動中（含單一畫面模式）才記上屏時間（不是每格都掛上屏回呼）
-    var moving = false { didSet { if moving != oldValue { setNeedsDisplay() } } }
+    var moving = false { didSet { if moving != oldValue { setNeedsDisplay(); if !moving { scheduleSnapCheck() } } } }
     var canvasRect: CGRect? = nil
     /// 12/16 re102：整張拼圖（場景）在螢幕上的範圍。合成器位移照它算 —— 網頁畫布只畫看得到的一塊時，那塊換範圍不等於場景動了
     var sceneRect: CGRect? = nil
@@ -356,12 +356,26 @@ final class FilmBox { var cg: CGImage? }
         p += "|" + (spatial?.key ?? "") + "|" + (solid.map { "\($0.color)" + n($0.rect) } ?? "") + "|" + backs.map { "\($0.color)" + n($0.rect) }.joined()
         return p
     }
+    /* 停住後補畫一次好拍底圖：同時只排一個（拖照片時內容每格都變，每次都排會多畫一倍、實測拖照片 p90 17→57ms） */
+    private var snapCheckPending = false
+    func scheduleSnapCheck() {
+        guard !snapCheckPending else { return }
+        snapCheckPending = true
+        let wait = max(0.05, 0.35 - (CACurrentMediaTime() - sigSince))
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self = self else { return }
+            self.snapCheckPending = false
+            guard !self.sigNow.isEmpty, self.backdropSig != self.sigNow else { return }
+            if CACurrentMediaTime() - self.sigSince < 0.3 { self.scheduleSnapCheck(); return }   // 還在變：晚點再看
+            if !self.moving { self.setNeedsDisplay() }
+        }
+    }
     func syncBackdrop() {
         guard let sup = superview else { return }
         let sig = contentSig()
         if sig != sigNow {
             sigNow = sig; sigSince = CACurrentMediaTime()
-            if !sig.isEmpty { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.setNeedsDisplay() } }   // 停住後補畫一次好拍底圖
+            if !sig.isEmpty { scheduleSnapCheck() }
         }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         if backdropBox.superlayer !== sup.layer {
