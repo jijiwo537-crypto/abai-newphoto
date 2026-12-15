@@ -6936,7 +6936,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         if (targetCanvas === canvasRef.current) ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).frames++;
         const tr = performance.now();
         try { return gfx ? renderSceneUnderGlobal(targetCanvas, renderScale, previewCapture) : renderScene(targetCanvas, renderScale, previewCapture); }
-        finally { layer.end(targetCanvas); (((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }).layerDraw ||= []).push(performance.now() - tr);
+        finally { const te = performance.now(); layer.end(targetCanvas); { const st = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] }); (st.layerDraw ||= []).push(performance.now() - tr); (st.layerEnd ||= []).push(performance.now() - te); if (st.layerEnd.length > 600) st.layerEnd.splice(0, 300); }
           { const fl = (globalThis as any).__abaiFilmLog; if (fl) fl.push({ t: performance.now(), sig: '', ev: 'draw' + (viewPinchRef.current ? 'P' : '') }); } 
           /* 12/10 使用者回報：導入照片第一秒畫面閃一下（錄影：舞台一出現是空的深色，照片解好才陸續出現）。
              照片全部解好、真的畫進畫面那一格才把舞台露出來（最多等 1.5 秒） */
