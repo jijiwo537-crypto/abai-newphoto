@@ -22,6 +22,8 @@ import { FX_DEFS, hasActiveFx } from './glEffects';
    移動中每次送原生都記「第幾版、何時、畫布框」，原生回報每版真正上屏的時間；手勢停 0.6 秒後對帳：
    原生上屏那一刻，網頁那層已經在哪一版（取上屏前 8ms 以前送出的最新一版），兩版的框差幾點、差幾版。
    差超過 2 點就寫進穩定性紀錄（使用者看到時把紀錄貼過來就有數據），也留給專業測試讀 */
+/* 12/15 re86/87：開著對帳時導入 4 張照片沒一次全好 → 先關掉排除原因 */
+const SYNC_AUDIT = false;
 type SyncSend = { g: number; u: number; l: number; t: number; w: number; h: number };
 let syncSends: SyncSend[] = [], syncTimer = 0;
 export type PinchSync = { frames: number; badFrames: number; maxPt: number; maxLag: number; worst: string; at: number };
@@ -786,7 +788,7 @@ export class NativeCollageLayer {
       if (g.__abaiSendLog) g.__abaiSendLog.push(`${Math.round(performance.now())}${sendWhy || '?'}${reuse ? '舊' : '新'}${Math.round(rect.width)}`); }
     if (cells.length) { const g = globalThis as any; g.__abaiLayerBox = { l: Math.min(...cells.map(c => c.l)), t: Math.min(...cells.map(c => c.t)), r: Math.max(...cells.map(c => c.r)), b: Math.max(...cells.map(c => c.b)), at: performance.now(), why: `${sendWhy || '?'} 畫布${canvas.width}×${canvas.height} 框${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.width)}×${Math.round(rect.height)} 捏${(globalThis as any).__abaiPinching?.() ? 1 : 0}` }; sendWhy = ''; (g.__abaiLayerBoxLog as unknown[] | undefined)?.push(g.__abaiLayerBox); }   // 測試用：照片在螢幕上的範圍
     const api = this.api, generation = ++this.gen; diag.sent++; diag.gen = generation;
-    if (moving) noteSyncSend(api, generation, rect);
+    if (moving && SYNC_AUDIT) noteSyncSend(api, generation, rect);
     /* 原生這一版畫的位置（螢幕座標，跟 takePhotoCell 同一個算法）：捏合只動鏡頭時也會更新，放手正式重畫就不會被當成新位置 */
     this.genPaths.set(generation, [...new Set([...canvasCells.map(c => c.path), ...cells.map(c => geomKey(c.path, 1, [c.l, c.t, c.r, c.b, c.ix, c.iy, c.iw, c.ih]))])]);
     if (this.genPaths.size > 64) this.genPaths.delete(this.genPaths.keys().next().value!);
@@ -810,13 +812,13 @@ export class NativeCollageLayer {
       (window as { __abaiLayerBacks?: string }).__abaiLayerBacks = `${seen.join(' > ')}；送出 ${backs.length} 層`;
       if (el) this.restore = punchThrough(el, []);
       { const fl = (globalThis as any).__abaiFilmLog; if (fl) fl.push({ t: performance.now(), sig: '', ev: 'show' }); }
-      { const p: Promise<unknown> = api.show().then(() => api.update({ cells, generation, backs, cubes: newCubes, spatial, spatialOff, view, moving: moving && !this.lastSolo, ...(moving ? { sync: true } : {}), canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}) }).then(r => this.gotMissing(r))).catch(() => this.hide()); this.showing = p; void p.finally(() => { if (this.showing === p) this.showing = null; }); }   // 12/15：顯示完成前的更新排在第一則後面送（以前後面的先到 → 原生缺色表、舊的第一則最後才套上）
+      { const p: Promise<unknown> = api.show().then(() => api.update({ cells, generation, backs, cubes: newCubes, spatial, spatialOff, view, moving: moving && !this.lastSolo, ...(moving && SYNC_AUDIT ? { sync: true } : {}), canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}) }).then(r => this.gotMissing(r))).catch(() => this.hide()); this.showing = p; void p.finally(() => { if (this.showing === p) this.showing = null; }); }   // 12/15：顯示完成前的更新排在第一則後面送（以前後面的先到 → 原生缺色表、舊的第一則最後才套上）
       if (!this.raf) this.raf = requestAnimationFrame(this.follow);
     } else {
       /* 專業測試：暫時不套色表，量色表在原生 GPU 上的成本 */
       const qa = (globalThis as any).__abaiQANoCube;
       const anim = this.pendingAnim; this.pendingAnim = null;
-      const go = () => api.update({ ...(anim ? { anim } : {}), cells, generation, cubes: newCubes, spatial, spatialOff, view, moving: moving && !this.lastSolo, ...(moving ? { sync: true } : {}), canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}), ...(qa !== undefined ? { qaNoCube: !!qa } : {}) }).then(r => this.gotMissing(r)).catch(() => {}); if (this.showing) { const q: Promise<unknown> = this.showing.then(go, go); this.showing = q; void q.finally(() => { if (this.showing === q) this.showing = null; }); } else void go();
+      const go = () => api.update({ ...(anim ? { anim } : {}), cells, generation, cubes: newCubes, spatial, spatialOff, view, moving: moving && !this.lastSolo, ...(moving && SYNC_AUDIT ? { sync: true } : {}), canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}), ...(qa !== undefined ? { qaNoCube: !!qa } : {}) }).then(r => this.gotMissing(r)).catch(() => {}); if (this.showing) { const q: Promise<unknown> = this.showing.then(go, go); this.showing = q; void q.finally(() => { if (this.showing === q) this.showing = null; }); } else void go();
     }
   }
 
