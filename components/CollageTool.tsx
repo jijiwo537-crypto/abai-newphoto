@@ -3182,8 +3182,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
         const preview = previewScaleRef.current / SUPERSAMPLE;
         const swapped = await Promise.race([ensureTiersRef.current(preview, false, false, undefined, true), new Promise<boolean>(r => setTimeout(() => r(true), 6000))]).catch(() => true);
+        /* 12/15 re85～88：4 張 4800 萬像素時，讀取中收掉那一刻有兩張還沒解碼進來（之後才冒出來）。
+           每一格的照片都解碼好了才往下（最多 6 秒），沒到齊時下面一定重畫一次 */
+        let late = false;
+        { const t0 = performance.now(); const all = () => (photoRegionRef.current?.photos || []).every(p => !p.src || (decodedRegionPhotos.current.get(p.src) as HTMLImageElement | undefined)?.naturalWidth);
+          while (!all() && performance.now() - t0 < 6000) { late = true; await new Promise(r => setTimeout(r, 50)); } }
         await Promise.all([...decodedRegionPhotos.current.values()].map(im => (im as HTMLImageElement)?.decode?.().catch(() => {}) ?? Promise.resolve()));
-        if (swapped) regionPaintRef.current?.();
+        if (swapped || late) { regionPaintRef.current?.(); await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))); }
+        stabilityCrumb(`導入：照片解碼${late ? '有晚到的（等到了）' : '一次到齊'}`, true);
         /* 12/14 re77：原生照片層接手時，網頁不會把照片升到清楚版（交給原生從原圖畫），上面幾乎立刻就好 →
            讀取中收掉時原生還在解 4800 萬像素，畫面整片黑。再等原生真的把每張畫出來（最多 5 秒，原生沒開就不等） */
         if (nativeCollageLayerWanted()) {
