@@ -2400,9 +2400,9 @@ async function scenarioPro(run: string) {
         lines.push(`（原生：${g.__abaiLayerWhy ? '沒接手：' + g.__abaiLayerWhy : '接手'}）`);
         const pinch = async (label: string, from: number, to: number, n = 16) => {
           const syncN0 = (g.__abaiPinchSyncs || []).length;   // 12/15：對帳在放手 0.6 秒後就出來，要從捏合前就記起點（re83～85 錯過）
-          const on = await filmStart(st); g.__abaiSendN = 0; g.__abaiSendLog = []; const tl: string[] = [], tz = performance.now(); const fwLog: { t: number; w: number; k: number; ev: string }[] = [];
-          const tick = () => { if (!g.__abaiSendLog) return; tl.push(`${Math.round(performance.now() - tz)}:${Math.round(cv.getBoundingClientRect().width)}${(cv.parentElement?.style.transform || '').replace(/^scale\(([\d.]+)\)$/, (_m, x) => '×' + (+x).toFixed(2))}k${vk().toFixed(2)}`); const fwl = (cv.parentElement?.getBoundingClientRect().width) || 0; const fl = g.__abaiFilmLog as { t: number; sig: string; ev: string }[] | undefined, le = fl && fl.length ? fl[fl.length - 1] : null;
-            fwLog.push({ t: Math.round(performance.now() - tz), w: fwl, k: vk(), ev: le ? `${le.ev}${le.sig ? '(' + le.sig.slice(0, 40) + ')' : ''}@${Math.round(le.t - tz)}` : '-' });
+          const on = await filmStart(st); g.__abaiSendN = 0; g.__abaiSendLog = []; const tl: string[] = [], tz = performance.now(); const fwLog: { t: number; w: number; x: number; y: number; k: number; ev: string }[] = []; let tUp = 0;
+          const tick = () => { if (!g.__abaiSendLog) return; tl.push(`${Math.round(performance.now() - tz)}:${Math.round(cv.getBoundingClientRect().width)}${(cv.parentElement?.style.transform || '').replace(/^scale\(([\d.]+)\)$/, (_m, x) => '×' + (+x).toFixed(2))}k${vk().toFixed(2)}`); const fr0 = cv.parentElement?.getBoundingClientRect(), fwl = fr0?.width || 0; const fl = g.__abaiFilmLog as { t: number; sig: string; ev: string }[] | undefined, le = fl && fl.length ? fl[fl.length - 1] : null;
+            fwLog.push({ t: Math.round(performance.now() - tz), w: fwl, x: fr0 ? fr0.left + fr0.width / 2 : 0, y: fr0 ? fr0.top + fr0.height / 2 : 0, k: vk(), ev: le ? `${le.ev}${le.sig ? '(' + le.sig.slice(0, 40) + ')' : ''}@${Math.round(le.t - tz)}` : '-' });
             requestAnimationFrame(tick); }; requestAnimationFrame(tick);
           pe('pointerdown', 31, cx - from, cy); await raf(); pe('pointerdown', 32, cx + from, cy); await raf();
           /* 12/14：捏合中原生可畫範圍要蓋滿拼圖畫面框（以前裁在網頁畫布那塊 → 縮小中四周一圈黑，錄影判定沒抓到） */
@@ -2421,9 +2421,17 @@ async function scenarioPro(run: string) {
             for (let i = 1; i < fwLog.length; i++) { const a0 = fwLog[i - 1], a1 = fwLog[i]; if (a0.w > 0 && (a1.w - a0.w) * dir < -0.02 * a0.w) rev.push(`${a1.t}ms ${Math.round(a0.w)}→${Math.round(a1.w)}（k${a0.k.toFixed(2)}→${a1.k.toFixed(2)}；最近 ${a1.ev}）`); }
             if (rev.length) ok = false;
             lines.push(`${rev.length ? '✗' : '✓'} 捏合中畫面不反向跳（${label}）：${fwLog.length} 格${rev.length ? '，反向 ' + rev.length + ' 格：' + rev.slice(0, 4).join('；') : ''}`); }
-          pe('pointerup', 32, cx + to, cy); await raf(); pe('pointerup', 31, cx - to, cy);
+          tUp = Math.round(performance.now() - tz); pe('pointerup', 32, cx + to, cy); await raf(); pe('pointerup', 31, cx - to, cy);
           let lo = k0, hi = k0; const t0 = performance.now();
           while (performance.now() - t0 < 900) { await raf(); const v = vk(); lo = Math.min(lo, v); hi = Math.max(hi, v); }
+          /* 12/16 真錄影 re101：放手那一格整個畫面（兩層一起）多放大一格又回來。放手前後每格畫框大小／中心：
+             單獨一格跟前後兩格都差、前後兩格又彼此相近 → 單格突起 */
+          { const sp: string[] = [];
+            for (let i = 1; i + 1 < fwLog.length; i++) { const a0 = fwLog[i - 1], a1 = fwLog[i], a2 = fwLog[i + 1];
+              const dw = (p: typeof a0, q: typeof a0) => Math.max(Math.abs(p.w - q.w) / Math.max(1, q.w) * 100, Math.hypot(p.x - q.x, p.y - q.y) / Math.max(1, q.w) * 100);
+              if (dw(a1, a0) > 1 && dw(a1, a2) > 1 && dw(a0, a2) < Math.min(dw(a1, a0), dw(a1, a2)) * 0.5) sp.push(`${a1.t}ms${a1.t >= tUp ? '（放手後）' : ''} 寬 ${Math.round(a0.w)}→${Math.round(a1.w)}→${Math.round(a2.w)}（最近 ${a1.ev}）`); }
+            if (sp.length) ok = false;
+            lines.push(`${sp.length ? '✗' : '✓'} 捏合／放手畫面不單格跳（${label}）：${fwLog.length} 格${sp.length ? '，跳 ' + sp.length + ' 格：' + sp.slice(0, 4).join('；') : ''}`); }
           const blog = (g.__abaiLayerBoxLog || []) as { l: number; t: number; r: number; b: number }[]; g.__abaiLayerBoxLog = null;
           let dev = 0; if (box0) for (const b of blog) dev = Math.max(dev, Math.abs(b.l - box0.l), Math.abs(b.t - box0.t), Math.abs(b.r - box0.r), Math.abs(b.b - box0.b));
           const kj = Math.max(hi - k0, k0 - lo) / Math.max(k0, .01), bad = kj > 0.02 || dev > 1.5;
