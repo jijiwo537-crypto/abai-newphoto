@@ -36,7 +36,10 @@ function noteSyncSend(api: LayerApi, g: number, r: DOMRect | { left: number; top
 async function auditSync(api: LayerApi) {
   const sends = syncSends; syncSends = [];
   let log: number[][] = [];
-  try { log = (await api.syncLog?.())?.log ?? []; } catch { return; }
+  let lat: number[][] = [];
+  try { const r = await api.syncLog?.(); log = r?.log ?? []; lat = r?.lat ?? []; } catch { return; }
+  const pct = (a: number[], q: number) => { if (!a.length) return -1; const b = [...a].sort((x, y) => x - y); return Math.round(b[Math.min(b.length - 1, Math.floor(b.length * q))]); };
+  const latTxt = lat.length ? `；送到原生 收到中位 ${pct(lat.map(x => x[0]), .5)}ms／最慢 ${pct(lat.map(x => x[0]), 1)}ms、套用中位 ${pct(lat.map(x => x[1]), .5)}ms／最慢 ${pct(lat.map(x => x[1]), 1)}ms` : '';
   const g0 = globalThis as any;
   if (!sends.length || !log.length) { (g0.__abaiPinchSyncs ||= []).push({ frames: -1, badFrames: 0, maxPt: 0, maxLag: 0, worst: `沒資料：網頁送 ${sends.length} 次、原生上屏紀錄 ${log.length} 筆${api.syncLog ? '' : '（沒有 syncLog）'}`, at: Date.now() }); return; }
   let est = 0; log = log.map(([gg, P]) => { if (gg < 0) { est++; return [-gg, P]; } return [gg, P]; });
@@ -55,7 +58,7 @@ async function auditSync(api: LayerApi) {
     if (pt > maxPt) { maxPt = pt; worst = `原生第${g}版 vs 網頁第${web.g}版（落後${lag}版；寬 ${mine.w.toFixed(0)}→${web.w.toFixed(0)}）`; }
     maxLag = Math.max(maxLag, lag);
   }
-  const res: PinchSync = { frames, badFrames: bad, maxPt: Math.round(maxPt * 10) / 10, maxLag, worst: worst + `（網頁送 ${sends.length}、原生上屏 ${log.length}、對不上版號 ${miss}、上屏時間用估的 ${est}）`, at: Date.now() };
+  const res: PinchSync = { frames, badFrames: bad, maxPt: Math.round(maxPt * 10) / 10, maxLag, worst: worst + `（網頁送 ${sends.length}、原生上屏 ${log.length}、對不上版號 ${miss}、上屏時間用估的 ${est}）${latTxt}`, at: Date.now() };
   const g = globalThis as any; (g.__abaiPinchSyncs ||= []).push(res); if (g.__abaiPinchSyncs.length > 20) g.__abaiPinchSyncs.shift();
   if (maxPt > 2) { try { const { stabilityLog } = await import('./stability'); stabilityLog(`拼圖捏合不同步：${frames} 格裡 ${bad} 格照片跟網頁那層差超過 2 點，最多差 ${res.maxPt} 點、落後 ${maxLag} 版；最差：${worst}`); } catch { /* 記不了就算了 */ } }
 }
@@ -65,9 +68,9 @@ interface LayerApi {
   /** 12/13：跟網頁同一個系統時鐘做位移縮放動畫（m＝從「最後位置」到「起點」的變換，WebView 的 CSS 點；start＝開始時間，Unix 毫秒） */
   animate(o: { a: number; d: number; tx: number; ty: number; start: number; delay?: number; dur: number; x1: number; y1: number; x2: number; y2: number }): Promise<void>;
   update(o: { cells: LayerCell[]; generation: number; backs?: Back[]; solid?: { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number }; cubes?: { key: string; size: number; data?: string; own?: Record<string, unknown>; glob?: Record<string, unknown> }[];
-    spatial?: SpatialMsg; spatialOff?: boolean; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; sync?: boolean; canvas?: { l: number; t: number; r: number; b: number } }): Promise<{ missing?: string[]; colourFail?: string[] } | void>;
+    spatial?: SpatialMsg; spatialOff?: boolean; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; sync?: boolean; sentAt?: number; canvas?: { l: number; t: number; r: number; b: number } }): Promise<{ missing?: string[]; colourFail?: string[] } | void>;
   hide(): Promise<void>;
-  syncLog?(): Promise<{ log: number[][] }>;
+  syncLog?(): Promise<{ log: number[][]; lat?: number[][] }>;
   addListener(ev: 'drawn' | 'placed', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
   addListener(ev: 'drawError', cb: (d: { generation: number; error: string }) => void): Promise<{ remove(): void }>;
 }
@@ -814,13 +817,13 @@ export class NativeCollageLayer {
       (window as { __abaiLayerBacks?: string }).__abaiLayerBacks = `${seen.join(' > ')}；送出 ${backs.length} 層`;
       if (el) this.restore = punchThrough(el, []);
       { const fl = (globalThis as any).__abaiFilmLog; if (fl) fl.push({ t: performance.now(), sig: '', ev: 'show' }); }
-      { const p: Promise<unknown> = api.show().then(() => api.update({ cells, generation, backs, cubes: newCubes, spatial, spatialOff, view, moving: moving && !this.lastSolo, ...(moving && SYNC_AUDIT ? { sync: true } : {}), canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}) }).then(r => this.gotMissing(r))).catch(() => this.hide()); this.showing = p; void p.finally(() => { if (this.showing === p) this.showing = null; }); }   // 12/15：顯示完成前的更新排在第一則後面送（以前後面的先到 → 原生缺色表、舊的第一則最後才套上）
+      { const p: Promise<unknown> = api.show().then(() => api.update({ cells, generation, backs, cubes: newCubes, spatial, spatialOff, view, moving: moving && !this.lastSolo, ...(moving && SYNC_AUDIT ? { sync: true, sentAt: performance.timeOrigin + performance.now() } : {}), canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}) }).then(r => this.gotMissing(r))).catch(() => this.hide()); this.showing = p; void p.finally(() => { if (this.showing === p) this.showing = null; }); }   // 12/15：顯示完成前的更新排在第一則後面送（以前後面的先到 → 原生缺色表、舊的第一則最後才套上）
       if (!this.raf) this.raf = requestAnimationFrame(this.follow);
     } else {
       /* 專業測試：暫時不套色表，量色表在原生 GPU 上的成本 */
       const qa = (globalThis as any).__abaiQANoCube;
       const anim = this.pendingAnim; this.pendingAnim = null;
-      const go = () => api.update({ ...(anim ? { anim } : {}), cells, generation, cubes: newCubes, spatial, spatialOff, view, moving: moving && !this.lastSolo, ...(moving && SYNC_AUDIT ? { sync: true } : {}), canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}), ...(qa !== undefined ? { qaNoCube: !!qa } : {}) }).then(r => this.gotMissing(r)).catch(() => {}); if (this.showing) { const q: Promise<unknown> = this.showing.then(go, go); this.showing = q; void q.finally(() => { if (this.showing === q) this.showing = null; }); } else void go();
+      const go = () => api.update({ ...(anim ? { anim } : {}), cells, generation, cubes: newCubes, spatial, spatialOff, view, moving: moving && !this.lastSolo, ...(moving && SYNC_AUDIT ? { sync: true, sentAt: performance.timeOrigin + performance.now() } : {}), canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}), ...(qa !== undefined ? { qaNoCube: !!qa } : {}) }).then(r => this.gotMissing(r)).catch(() => {}); if (this.showing) { const q: Promise<unknown> = this.showing.then(go, go); this.showing = q; void q.finally(() => { if (this.showing === q) this.showing = null; }); } else void go();
     }
   }
 

@@ -220,6 +220,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     static var presentLog: [(Double, String)] = []
     /// 12/15 捏合同步偵錯：移動中每一格真正上屏的時間（Unix 毫秒）＋那是第幾版（generation）。網頁拿來對自己送出的位置，算原生照片落後幾格、差幾點
     static var syncLog: [[Double]] = []
+    /// 12/16：網頁送出→外掛收到→主執行緒套用 各花多久（毫秒）：[收到-送出, 套用-送出]
+    static var bridgeLat: [[Double]] = []
     /// 12/10 逐格錄影：最後真正上屏的那一張（合成好的畫面、畫面像素大小、view 在視窗的位置、點→像素倍率）。
     /// 系統截圖（drawHierarchy）抓不準 Metal 剛換新的那一格（實測抓到整片黑，但原生紀錄那一格 5/5 都畫了），錄影改用這張
     static var filmFrame: (image: CGImage, size: CGSize, viewFrame: CGRect, k: CGFloat, cells: Int)? = nil
@@ -984,8 +986,8 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     /// 12/15 捏合同步偵錯：拿走移動中每格上屏的紀錄（[generation, Unix 毫秒]）
     @objc func syncLog(_ call: CAPPluginCall) {
-        ABAICollageLayerView.timingLock.lock(); let l = ABAICollageLayerView.syncLog; ABAICollageLayerView.syncLog = []; ABAICollageLayerView.timingLock.unlock()
-        call.resolve(["log": l])
+        ABAICollageLayerView.timingLock.lock(); let l = ABAICollageLayerView.syncLog; ABAICollageLayerView.syncLog = []; let bl = ABAICollageLayerView.bridgeLat; ABAICollageLayerView.bridgeLat = []; ABAICollageLayerView.timingLock.unlock()
+        call.resolve(["log": l, "lat": bl])
     }
     @objc func available(_ call: CAPPluginCall) { call.resolve(["available": MTLCreateSystemDefaultDevice() != nil, "anim": true, "colour": true]) }
     /// 專業測試：同一組參數，原生烤的色表跟網頁烤的（data＝RGBA8 base64）差多少
@@ -1115,10 +1117,12 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             let begin = (ao["delay"] as? NSNumber).map { CACurrentMediaTime() + $0.doubleValue / 1000 } ?? (CACurrentMediaTime() + (n("start", 0) / 1000 - Date().timeIntervalSince1970))
             if dur > 0, from.a > 0, from.d > 0 { anim = .init(from: from, begin: begin, dur: dur, x1: n("x1", 0.42), y1: n("y1", 0), x2: n("x2", 0.58), y2: n("y2", 1)) } else { animStop = true }
         }
+        let sentAt = (call.getDouble("sentAt") ?? 0), recvAt = Date().timeIntervalSince1970 * 1000
         let qaNoCube = call.getBool("qaNoCube")
         ABAICollageLayerView.dbgInc("update")
         DispatchQueue.main.async {
             let probeT0 = CACurrentMediaTime(); defer { MainGapProbe.note("update", probeT0) }
+            if sentAt > 0 { let now = Date().timeIntervalSince1970 * 1000; ABAICollageLayerView.timingLock.lock(); ABAICollageLayerView.bridgeLat.append([recvAt - sentAt, now - sentAt]); if ABAICollageLayerView.bridgeLat.count > 600 { ABAICollageLayerView.bridgeLat.removeFirst(100) }; ABAICollageLayerView.timingLock.unlock() }
             guard let v = self.view else { ABAICollageLayerView.dbgInc("updateNoView"); call.resolve(); return }
             /* 12/16：圖層有合成器變形時 frame 是變形後的外框，不能拿來比（會把變形當成尺寸變了而重設）→ 比 bounds＋center */
             if let web = self.bridge?.webView, v.bounds.size != web.bounds.size || v.center != CGPoint(x: web.frame.midX, y: web.frame.midY) {
