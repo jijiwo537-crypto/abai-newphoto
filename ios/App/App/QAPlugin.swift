@@ -254,6 +254,9 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         let r = RPScreenRecorder.shared()
         guard r.isAvailable else { call.resolve(["ok": false, "why": "這台不能錄螢幕"]); return }
         recLock.lock(); recFrames = []; recT0 = 0; recLock.unlock()
+        /* 舊的真螢幕錄影畫格先刪掉（檔名沒有時間標記，不刪會跟上一次混在一起） */
+        let rd = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-film", isDirectory: true)
+        for f in (try? FileManager.default.contentsOfDirectory(atPath: rd.path)) ?? [] where f.hasPrefix("rec-") { try? FileManager.default.removeItem(at: rd.appendingPathComponent(f)) }
         r.isMicrophoneEnabled = false
         r.startCapture(handler: { [weak self] sb, type, err in
             guard let self = self, type == .video, err == nil, let pb = CMSampleBufferGetImageBuffer(sb) else { return }
