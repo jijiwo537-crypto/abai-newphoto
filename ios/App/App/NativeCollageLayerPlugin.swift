@@ -324,6 +324,11 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         CATransaction.commit()
         compositorOn = true
     }
+    /// 這張要畫的位置跟螢幕上那張不同（差超過 0.25 點）→ 要跟位移同一交易上屏
+    func frameCanvasDiffers(_ r: CGRect?) -> Bool {
+        guard let a = r, let b = shownCanvas else { return r != nil }
+        return abs(a.minX - b.minX) > 0.25 || abs(a.minY - b.minY) > 0.25 || abs(a.width - b.width) > 0.25 || abs(a.height - b.height) > 0.25
+    }
     func resetCompositor() {
         guard compositorOn else { return }
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -826,7 +831,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                                        commandBuffer: buffer, mtlTextureProvider: { drawable.texture })
         dest.colorSpace = ABAIImageCore.linearP3
         let gen = generation, isReady = ready, ctx = ciContext, frame = out, lm = levelMs, syncThis = syncNow
-        let frameCanvas = sceneRect ?? canvasRect, viaTxn = Self.compositorEnabled && axf == nil   // 12/16 re100 真錄影：直接上屏那張會搭到別張的位移（照片縮一圈一格）→ 每張都跟位移同一個交易上屏
+        let frameCanvas = sceneRect ?? canvasRect, viaTxn = Self.compositorEnabled && axf == nil && (syncNow || compositorOn || frameCanvasDiffers(sceneRect ?? canvasRect))   // 12/16 re104：每張都走交易太慢（捏合測試 32→73 秒）→ 只有在動、有位移、或這張的位置跟螢幕上那張不同時才走。原註： 12/16 re100 真錄影：直接上屏那張會搭到別張的位移（照片縮一圈一格）→ 每張都跟位移同一個交易上屏
         let filmMeta = (size: ds, viewFrame: CGRect(x: center.x - bounds.width / 2, y: center.y - bounds.height / 2, width: bounds.width, height: bounds.height), k: k)   // 12/16：圖層有變形時 frame 不準，用未變形的位置
         let filmBox: FilmBox? = Self.presentLogOn ? FilmBox() : nil
         let filmCells = solid == nil ? 0 : cells.count   // 只有單一畫面模式（原生畫整張）錄影才疊原生；混合模式網頁在上面、原生只從洞露出
@@ -937,6 +942,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                     self.shownCanvas = frameCanvas
                     drawable.present()
                     CATransaction.commit()
+                    if !self.compositorOn { (self.layer as? CAMetalLayer)?.presentsWithTransaction = false }
                     if syncThis {   // 同步對帳：合成器已把畫面對到最新一版的位置 → 記最新版號，時間取下一次上屏（約 1 格後）
                         let unix = Date().timeIntervalSince1970 * 1000 + 1000.0 / 60
                         Self.timingLock.lock(); Self.syncLog.append([Double(self.generation), unix]); if Self.syncLog.count > 600 { Self.syncLog.removeFirst(Self.syncLog.count - 600) }; Self.timingLock.unlock()
