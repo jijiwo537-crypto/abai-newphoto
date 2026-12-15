@@ -559,7 +559,9 @@ export class NativeCollageLayer {
     const t0 = performance.now(), end = t0 + ms;
     while (performance.now() < end) {
       if (this.disposed) return false;
-      if (!this.shown && performance.now() - t0 > 1500) return false;   // 1.5 秒都沒開：這次是網頁自己畫，不用再等
+      /* 12/15 re80：4800 萬像素還在解碼時原生層 1.5 秒內還沒開，以前就當成「網頁自己畫」放行 → 讀取中收掉時照片整片黑。
+         改成：只有這段時間裡正式畫過、而且確定不交給原生（begin eligible=false）才放行 */
+      if (!this.shown && this.lastBeginAt > t0 && !this.lastBeginEligible) return false;
       if (this.shown && this.ready && paths.every(p => this.known.has(p))) return true;
       await new Promise(r => setTimeout(r, 40));
     }
@@ -575,7 +577,10 @@ export class NativeCollageLayer {
   private solo = false;
   /** 上一次正式畫是不是單一畫面模式（網頁沒鋪底色 → 原生要鋪） */
   private lastSolo = false;
+  private lastBeginAt = 0;
+  private lastBeginEligible = false;
   begin(canvas: HTMLCanvasElement, eligible: boolean, global: PhotoFx | null = null, spatial: LayerSpatial | null = null, solo = false) {
+    this.lastBeginAt = performance.now(); this.lastBeginEligible = eligible;
     this.solo = eligible && solo;
     sink = null; frameStale = 0; frameFresh = 0; framePaths.clear(); frameG = null;
     bakeRepaintFn = this.onReady; this.lastRecolour = null;

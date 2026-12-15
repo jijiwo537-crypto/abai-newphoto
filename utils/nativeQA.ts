@@ -3043,7 +3043,8 @@ async function scenarioPro(run: string) {
           target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: all, targetTouches: all, changedTouches: ch }));
         };
         (window as any).__abaiFilmLog = []; const flT0 = performance.now();
-        const on = await filmStart(vp);
+        /* 12/15 re80：錄整個預覽區會錄到頁面旁的「＋」按鈕（放大時移出畫面被當成閃一下）→ 只錄頁面本身 */
+        const on = await filmStart((document.querySelector('[data-page-id]') as HTMLElement | null) ?? vp);
         fire('touchstart', [[cx - from, cy]], [[cx - from, cy]]); fire('touchstart', [[cx - from, cy], [cx + from, cy]], [[cx + from, cy]]); await raf();
         /* 12/14：整頁放大第一格「照片比頁面晚一格放大」→ 每格記頁面寬、照片層寬、照片層是哪一張（清晰／底圖），失敗時印出來 */
         const tl2: string[] = [], tz2 = performance.now(); let tlOn = true;

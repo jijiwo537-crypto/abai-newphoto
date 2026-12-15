@@ -3186,7 +3186,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
            讀取中收掉時原生還在解 4800 萬像素，畫面整片黑。再等原生真的把每張畫出來（最多 5 秒，原生沒開就不等） */
         if (nativeCollageLayerWanted()) {
           const ps = (photoRegionRef.current?.photos || []).map(p => nativeCellPath(p)).filter((x): x is string => !!x);
-          if (ps.length) { const ok = await nativeLayerRef.current?.whenDrawn(ps, 5000); stabilityCrumb(`導入：原生照片${ok ? '都畫好了' : '等逾時'}`, true); }
+          if (ps.length) { const ok = await nativeLayerRef.current?.whenDrawn(ps, 8000); stabilityCrumb(`導入：原生照片${ok ? '都畫好了' : '等逾時'}`, true); }
         }
         stabilityCrumb('導入：照片都準備好了，收掉讀取中', true);
       }).finally(() => {

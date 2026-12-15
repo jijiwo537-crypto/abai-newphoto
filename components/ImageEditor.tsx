@@ -1278,6 +1278,9 @@ function prepareCompareBitmap(px: Uint8ClampedArray | null | undefined, w: numbe
     .finally(() => comparePending.delete(px));
 }
 
+/** 12/15 re80：前後對比點陣圖放在模組層，離開修圖後還留著（19MB），疊上下一個工具被 iOS 關掉 → 離開時全部關掉 */
+function dropCompareBitmaps(): void { for (const o of compareOrder.splice(0)) { const k = o.px.deref(); if (k) compareBitmaps.delete(k); try { o.bmp.close(); } catch { /* 已關 */ } } }
+
 /** 背景執行緒算好的像素直接寫進倉庫的畫布（不經過暫存畫布、不回讀） */
 function putThumbPixels(store: ThumbStore, id: string, px: Uint8ClampedArray, W: number, H: number, sig: string): void {
   let e = store.current[id];
@@ -3568,10 +3571,13 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /* 12/8 深夜：關掉編輯器時把解好的大圖放掉（實機：離開後還留 233MB，下一項 4800 萬像素就把網頁程序撐爆）。
      晚一拍再放：開發模式 StrictMode 會卸載又馬上掛回來，那時候不能放 */
   const editorAliveRef = useRef(false);
+  const createdImgsRef = useRef(new Set<HTMLImageElement>());
   useEffect(() => { editorAliveRef.current = true; return () => { editorAliveRef.current = false; setTimeout(() => {
     if (editorAliveRef.current) return;
     const all = new Set<HTMLImageElement>([...viewedImgRef.current.values(), ...warmImgRef.current.values()]);
     if (originalImgRef.current) all.add(originalImgRef.current);
+    for (const im of createdImgsRef.current) all.add(im); createdImgsRef.current.clear();   // 12/15：這個編輯器開過的每一張（換照片後舊的那張不在上面幾個表裡）
+    dropCompareBitmaps();
     viewedImgRef.current.clear(); warmImgRef.current.clear(); originalImgRef.current = null;
     for (const im of all) { im.onload = im.onerror = null; im.removeAttribute('src'); }
   }, 0); }; }, []);
@@ -7865,7 +7871,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       /* 從主頁導入：等介面進場動畫先開播（交給 GPU）再做這段重工作（見 utils/importHero 的 waitEntranceStart） */
       void waitEntranceStart().then(() => { if (loadIsCurrent) ready(done); });
     } else {
-      const img = new Image();
+      const img = new Image(); createdImgsRef.current.add(img);
       /* 批量：有工作預覽就解工作預覽（快、省記憶體）。這張自己有裁切、旋轉的話構圖要更多像素，照舊解原圖 */
       const ownGeoNow = pendingSnapSrcRef.current === activeSrc && pendingSnapIdxRef.current != null ? ownGeoRef.current[pendingSnapIdxRef.current] : null;
       const proxyUrl = !ownGeoNow || isGeoIdentity(ownGeoNow) ? proxyOf(activeSrc) : null;

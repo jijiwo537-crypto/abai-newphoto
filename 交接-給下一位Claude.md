@@ -859,3 +859,7 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 記憶體：ArtStudio 匯出向量圖層 47MB 畫完 removeAttribute('src')；ImageEditor 卸載時斷開 buffers／濾鏡快取等大陣列（RAW、多語言兩次 jetsam）。
 - 原生主執行緒：MainGapProbe.note 記主執行緒上 >12ms 的 draw／update，捏合判定失敗時印出。
 - 拖照片每 6 格慢一格（~31ms、紀錄點空）：dragAt 慢格改記事件／網頁畫／原生層畫／送原生次數。
+- 12/15 re80（只跑 17 項）：柔光捏合 470ms ✅（fullDone 4～7ms）；主執行緒 ✅。跨頁「閃」是頁旁「＋」按鈕移出畫面 → 錄影只錄頁面。創意極端快速捏合閃 2 格＝星星（網頁）先放大、照片（原生）晚 1～2 格；評估過「網頁層截圖交原生」：系統截圖會把固定介面（旋轉鍵）一起截、讀回像素 29MB 卡一下 → 暫不做。
+- 4800 萬導入：whenDrawn 原本 1.5 秒原生層沒開就放行 → 改成確定 begin(eligible=false) 才放行，上限 8 秒。
+- 多語言 jetsam：修圖卸載後模組層 compareOrder 對比點陣圖（19MB）與換照片前的舊 img 還留著 → dropCompareBitmaps＋createdImgsRef 全部放掉。
+- 待查：創意拼圖剛進來 5 秒內拖照片每格 87ms（事件 0ms、網頁原生都沒畫）；柔光後拖曝光 p90 33ms；創意拼圖每項回主頁還佔 15.3MB（1733x2310，collageHoles 1552）。
