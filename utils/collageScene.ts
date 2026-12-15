@@ -1028,7 +1028,7 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
          先鋪底圖與遮罩色塊 → 畫物件 → 再把兩側的圖案補回最上層。
          物件如果畫在 drawMaskLayer 之前，會整個沉到遮罩色塊底下、
          在遮罩那一半完全看不見 —— 那是不對的。 */
-      if (!patternBaseHit) { drawCentreImage(); drawBackdrop(); snapPatternBase(); }
+      if (!patternBaseHit) { drawCentreImage(); debugSection('centre'); drawBackdrop(); debugSection('backdrop'); snapPatternBase(); }
       debugSection('photographs');
       drawMaskLayer();
       debugSection('mask-patterns');
