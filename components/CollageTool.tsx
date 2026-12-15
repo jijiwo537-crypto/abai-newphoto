@@ -7808,23 +7808,6 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       partialDrawn=cr.left>fr.left+1||cr.top>fr.top+1||cr.right<fr.right-1||cr.bottom<fr.bottom-1;}
     /* 12/14 實機逐格（快速放大第一格）：一步放大太多（密度不夠）就走正式重畫 → 網頁先變大、原生晚一格才收到 → 照片還在 1 倍、四周黑。
        改成：這一格先動鏡頭（跟原生同一格），下一格再照同一個倍率正式重畫變清楚（位置不變，只是變清楚，兩層不會錯開） */
-    /* 12/17 真錄影 re114：放大後（網頁只畫看得到的一塊）快速縮小，以前走「改外框尺寸＋整張重畫」→ 位置跟內容一起換，
-       網頁那格上屏時間不穩（有時晚一格），原生怎麼跟都會錯一半。改成：整張重畫但外框、鏡頭基準不動（畫面位置不變），
-       這一格照樣用鏡頭縮放 —— 跟原生同一條、已驗證同格的路。解析度最高 2 倍（記憶體有上限），放手照常正式重畫變清楚 */
-    if(camOk&&base&&partialDrawn&&ratio<1-1e-4&&ratio>1/3&&!!viewPinchRef.current){
-      const csF=collageSizeOf(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio);
-      const sF=fitScale(baseCss.w,csF.w,Math.min(next.k,2));
-      previewScaleRef.current=sF;lastPatternPaintRef.current=null;
-      const was=forceFullPreviewRef.current;forceFullPreviewRef.current=true;
-      const gN=globalThis as any;gN.__abaiNoDeferEnd=true;   // 位置不變的重畫：原生不用延後一格，同一格跟鏡頭一起送
-      try{renderToCanvasRef.current(canvas,sF);}finally{forceFullPreviewRef.current=was;gN.__abaiNoDeferEnd=false;}
-      {const fl=(globalThis as any).__abaiFilmLog;if(fl)fl.push({t:performance.now(),sig:`fullCam r${ratio.toFixed(2)} s${sF.toFixed(2)}`,ev:'full'});}
-      frame.style.transformOrigin='50% 50%';frame.style.transform=`scale(${ratio})`;
-      L?.track();
-      if(pinchIdleRef.current)clearTimeout(pinchIdleRef.current);
-      pinchIdleRef.current=window.setTimeout(()=>{pinchIdleRef.current=0;if(viewPinchRef.current||performance.now()<wheelUntilRef.current)liveViewPaintRef.current?.(viewTRef.current,true);},90);
-      return;
-    }
     const camThenSharpen=camOk&&!!base&&ratio>1&&density<1&&!!viewPinchRef.current;
         if(camOk&&base&&(camThenSharpen||(ratio<=1?ratio>1/3&&!(partialDrawn&&ratio<1-1e-4):density>=1))){
       if(camThenSharpen)requestAnimationFrame(()=>{if(viewPinchRef.current)liveViewPaintRef.current?.(viewTRef.current,true);});
