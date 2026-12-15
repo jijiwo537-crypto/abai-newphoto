@@ -649,6 +649,26 @@ export class NativeCollageLayer {
   private stillTimer = 0;
   private emptyTimer = 0;
   private pendingEmpty: HTMLCanvasElement | null = null;
+  /* 12/16 真螢幕錄影（re96）：原生改成合成器跟手後，原生反而比網頁那層早 1～2 格（網頁 CSS 變形要等下一次排版送出才上屏）。
+     手勢中改成：這一格量到的位置，下一格才送原生 —— 原生套用跟網頁真正上屏同一格。網頁卡住（長工作）時下一格也不會來，原生一起等 */
+  private queued: { l: number; t: number; w: number; h: number; at: number } | null = null;
+  private qRaf = 0;
+  private queuedKey = '';
+  private rectOverride: { left: number; top: number; width: number; height: number; right: number; bottom: number } | null = null;
+  private queueMove(r: DOMRect) {
+    const key = `${r.left},${r.top},${r.width},${r.height}`;
+    if (key === this.queuedKey) return;
+    this.queuedKey = key; this.queued = { l: r.left, t: r.top, w: r.width, h: r.height, at: performance.now() };
+    const fire = () => {
+      const q = this.queued;
+      if (q && performance.now() - q.at < 8) { this.qRaf = requestAnimationFrame(fire); return; }   // 同一格量到的：等下一格
+      this.qRaf = 0; this.queued = null;
+      if (!q || !this.last || !this.shown) return;
+      this.rectOverride = { left: q.l, top: q.t, width: q.w, height: q.h, right: q.l + q.w, bottom: q.t + q.h };
+      try { sendWhy = 'track'; this.send(this.last.canvas, this.last.cells, true); } finally { this.rectOverride = null; }
+    };
+    if (!this.qRaf) this.qRaf = requestAnimationFrame(fire);
+  }
   /** 主畫布在螢幕上的位置（只用 CSS 移動、沒重畫時：捏合、平移）一變就重送，原生照片跟著走 */
   private follow = () => {
     this.raf = 0;
@@ -656,7 +676,7 @@ export class NativeCollageLayer {
     if (performance.now() < this.animUntil) { this.raf = requestAnimationFrame(this.follow); return; }   // 原生自己在做過場動畫：不跟網頁量到的（變形中的）位置
     const r = this.last.canvas.getBoundingClientRect();
     const key = `${r.left},${r.top},${r.width},${r.height}`;
-    if (key !== this.last.key) { sendWhy = 'follow'; this.send(this.last.canvas, this.last.cells, true); }
+    if (key !== this.last.key) { if (gestureNow()) this.queueMove(r); else { sendWhy = 'follow'; this.send(this.last.canvas, this.last.cells, true); } }
     this.raf = requestAnimationFrame(this.follow);
   };
 
@@ -665,7 +685,7 @@ export class NativeCollageLayer {
     if (!this.shown || !this.last) return;
     if (performance.now() < this.animUntil) return;
     const r = this.last.canvas.getBoundingClientRect();
-    if (`${r.left},${r.top},${r.width},${r.height}` !== this.last.key) { sendWhy = 'track'; this.send(this.last.canvas, this.last.cells, true); }
+    if (`${r.left},${r.top},${r.width},${r.height}` !== this.last.key) { if (gestureNow()) this.queueMove(r); else { sendWhy = 'track'; this.send(this.last.canvas, this.last.cells, true); } }
   }
 
   /** 畫完主畫面：把收下的格子換成畫面座標送給原生 */
@@ -711,7 +731,7 @@ export class NativeCollageLayer {
     const cs = canvas.style, win = cs.position === 'absolute' ? `${cs.left},${cs.top},${cs.width},${cs.height}` : 'full';
     if (reuse && this.last!.win !== undefined && win !== this.last!.win) { const g = globalThis as any; if (g.__abaiSendLog) g.__abaiSendLog.push(`${Math.round(performance.now())}${sendWhy || '?'}略`); return; }
     const CW = reuse ? this.last!.cw : canvas.width, CH = reuse ? this.last!.ch : canvas.height;
-    const rect = this.animRect && performance.now() < this.animUntil ? this.animRect : canvas.getBoundingClientRect();
+    const rect = this.rectOverride ?? (this.animRect && performance.now() < this.animUntil ? this.animRect : canvas.getBoundingClientRect());
     const nkey =`${rect.left},${rect.top},${rect.width},${rect.height}`;
     /* 12/9：捏合第一格是網頁整張重畫（不是 CSS 移動），位置也變了，一樣要補邊（逐格錄影：第一格閃黑 22 塊）。
        位置一變就當「移動中」，停 200ms 沒再動才收掉補邊 */
