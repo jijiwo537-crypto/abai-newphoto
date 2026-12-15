@@ -925,11 +925,12 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 Self.timingLock.lock(); if Self.timing.gpu.count < 600 { Self.timing.gpu.append(g) }; Self.timingLock.unlock()
             }
             buffer.commit()
+            /* 12/16 re103：每張都走交易後，在主執行緒等 GPU 排好會把主執行緒卡住（柔光重特效時滑桿 6 秒沒反應）→ 在背景這裡等好再交給主執行緒 */
+            if viaTxn { buffer.waitUntilScheduled() }
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 if viaTxn {
                     /* 同一個畫面交易：換上新畫好的這張＋把它對到網頁「現在」的位置（捏合還在動就留剩下的位移，停了就歸零） */
-                    buffer.waitUntilScheduled()
                     CATransaction.begin(); CATransaction.setDisableActions(true)
                     (self.layer as? CAMetalLayer)?.presentsWithTransaction = true
                     if self.anim == nil { self.applyCompositor(from: frameCanvas, to: self.sceneRect ?? self.canvasRect) } else { self.resetCompositor() }
