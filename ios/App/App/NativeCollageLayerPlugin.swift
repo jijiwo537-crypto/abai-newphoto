@@ -288,6 +288,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
        洞先移到新位置、照片還在舊位置 → 露出底下的黑。移動中（網頁說 moving）每張照片往外多畫 bleed 點，
        只畫在拼圖畫布範圍裡（畫布上照片以外是網頁不透明的邊框／底色，蓋得住），先畫多出來的那圈、再畫每格本身 ——
        洞先動的那一格露出的是照片本身（晚一格的位置），不是黑 */
+    var syncNow = false   // 12/15：網頁說這一版在移動中（含單一畫面模式）才記上屏時間（不是每格都掛上屏回呼）
     var moving = false { didSet { if moving != oldValue { setNeedsDisplay() } } }
     var canvasRect: CGRect? = nil
     /// 每張照片解好的版本（照片路徑 → 解到多大、影像）。只在需要更清楚時才重解
@@ -784,7 +785,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         let dest = CIRenderDestination(width: Int(ds.width), height: Int(ds.height), pixelFormat: colorPixelFormat,
                                        commandBuffer: buffer, mtlTextureProvider: { drawable.texture })
         dest.colorSpace = ABAIImageCore.linearP3
-        let gen = generation, isReady = ready, ctx = ciContext, frame = out, lm = levelMs
+        let gen = generation, isReady = ready, ctx = ciContext, frame = out, lm = levelMs, syncThis = syncNow
         let filmMeta = (size: ds, viewFrame: self.frame, k: k)
         let filmBox: FilmBox? = Self.presentLogOn ? FilmBox() : nil
         let filmCells = solid == nil ? 0 : cells.count   // 只有單一畫面模式（原生畫整張）錄影才疊原生；混合模式網頁在上面、原生只從洞露出
@@ -860,7 +861,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                     }
                 }
             }
-            do {   // 12/15 re83：創意拼圖是單一畫面模式（moving 不送）→ 一律記，最多留最近 600 格
+            if syncThis {   // 12/15：網頁送 sync（移動中，含單一畫面模式）才記，最多留最近 600 格
                 let g = Double(gen)
                 drawable.addPresentedHandler { d in
                     /* 上屏時間拿不到（系統回 0）時用現在時間，並記成負的版號讓網頁知道是估的 */
@@ -1071,7 +1072,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             /* 12/13：過場動畫跟「換到最後位置」同一則訊息、同一格生效（分兩則可能中間一格先跳到終點） */
             if let a = anim { v.anim = a } else if animStop { v.anim = nil }   // 12/14：停掉動畫跟新位置同一則生效
             v.viewClip = viewClip
-            v.canvasRect = canvasRect; v.moving = moving
+            v.canvasRect = canvasRect; v.moving = moving; v.syncNow = call.getBool("sync") ?? false
             if v.solid?.rect != solid?.rect || v.solid?.color != solid?.color { v.solid = solid; v.setNeedsDisplay() }
             if let b = backs { v.backs = b.map { (rect: $0.0, color: $0.1) } }
             for (k, c) in newCubes { v.cubes[k] = c; v.cubeOrder.removeAll { $0 == k }; v.cubeOrder.append(k) }

@@ -2395,6 +2395,7 @@ async function scenarioPro(run: string) {
         const vk = () => +(g.__abaiViewT?.()?.k ?? 1);
         lines.push(`（原生：${g.__abaiLayerWhy ? '沒接手：' + g.__abaiLayerWhy : '接手'}）`);
         const pinch = async (label: string, from: number, to: number, n = 16) => {
+          const syncN0 = (g.__abaiPinchSyncs || []).length;   // 12/15：對帳在放手 0.6 秒後就出來，要從捏合前就記起點（re83～85 錯過）
           const on = await filmStart(st); g.__abaiSendN = 0; g.__abaiSendLog = []; const tl: string[] = [], tz = performance.now();
           const tick = () => { if (!g.__abaiSendLog) return; tl.push(`${Math.round(performance.now() - tz)}:${Math.round(cv.getBoundingClientRect().width)}${(cv.parentElement?.style.transform || '').replace(/^scale\(([\d.]+)\)$/, (_m, x) => '×' + (+x).toFixed(2))}k${vk().toFixed(2)}`); requestAnimationFrame(tick); }; requestAnimationFrame(tick);
           pe('pointerdown', 31, cx - from, cy); await raf(); pe('pointerdown', 32, cx + from, cy); await raf();
@@ -2425,7 +2426,7 @@ async function scenarioPro(run: string) {
               /* 12/15 使用者：快速捏合對不上「很嚴重」→ 拿掉已知不判，一律算 */
               lines.push(...tmp); if (!good) ok = false; } }
           /* 12/15 捏合同步對帳：原生每格真正上屏那一刻，照片框跟網頁那層差幾點（原生上屏時間 vs 網頁送出時間） */
-          { const n0 = (g.__abaiPinchSyncs || []).length; const t1 = performance.now();
+          { const n0 = syncN0; const t1 = performance.now();
             while (performance.now() - t1 < 2500 && (g.__abaiPinchSyncs || []).length === n0) await sleep(100);
             const ps = (g.__abaiPinchSyncs || [])[(g.__abaiPinchSyncs || []).length - 1];
             if ((g.__abaiPinchSyncs || []).length === n0 || !ps) lines.push(`（同步對帳 ${label}：沒拿到原生上屏紀錄）`);
