@@ -824,7 +824,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                                        commandBuffer: buffer, mtlTextureProvider: { drawable.texture })
         dest.colorSpace = ABAIImageCore.linearP3
         let gen = generation, isReady = ready, ctx = ciContext, frame = out, lm = levelMs, syncThis = syncNow
-        let frameCanvas = canvasRect, viaTxn = Self.compositorEnabled && axf == nil && (syncNow || compositorOn)
+        let frameCanvas = canvasRect, viaTxn = Self.compositorEnabled && axf == nil   // 12/16 re100 真錄影：直接上屏那張會搭到別張的位移（照片縮一圈一格）→ 每張都跟位移同一個交易上屏
         let filmMeta = (size: ds, viewFrame: CGRect(x: center.x - bounds.width / 2, y: center.y - bounds.height / 2, width: bounds.width, height: bounds.height), k: k)   // 12/16：圖層有變形時 frame 不準，用未變形的位置
         let filmBox: FilmBox? = Self.presentLogOn ? FilmBox() : nil
         let filmCells = solid == nil ? 0 : cells.count   // 只有單一畫面模式（原生畫整張）錄影才疊原生；混合模式網頁在上面、原生只從洞露出
@@ -938,7 +938,6 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                         let unix = Date().timeIntervalSince1970 * 1000 + 1000.0 / 60
                         Self.timingLock.lock(); Self.syncLog.append([Double(self.generation), unix]); if Self.syncLog.count > 600 { Self.syncLog.removeFirst(Self.syncLog.count - 600) }; Self.timingLock.unlock()
                     }
-                    if !self.compositorOn { (self.layer as? CAMetalLayer)?.presentsWithTransaction = false }
                 } else { self.shownCanvas = frameCanvas }
                 self.inFlight -= 1; Self.dbgInc("done")
                 if err.isEmpty { self.lastDrawReady = isReady } else { self.lastDrawReady = false; self.onError?(gen, err) }
@@ -1129,11 +1128,12 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 v.bounds = CGRect(origin: .zero, size: web.bounds.size); v.center = CGPoint(x: web.frame.midX, y: web.frame.midY)
             }
             /* 12/13：過場動畫跟「換到最後位置」同一則訊息、同一格生效（分兩則可能中間一格先跳到終點） */
-            if let a = anim { v.anim = a } else if animStop { v.anim = nil }   // 12/14：停掉動畫跟新位置同一則生效
+            if let a = anim { v.anim = a } else if animStop { v.anim = nil }
+            if v.anim != nil { v.resetCompositor(); (v.layer as? CAMetalLayer)?.presentsWithTransaction = false }   // 過場動畫自己算位置、直接上屏：不能留著合成器的位移   // 12/14：停掉動畫跟新位置同一則生效
             v.viewClip = viewClip
             v.canvasRect = canvasRect; v.moving = moving; v.syncNow = call.getBool("sync") ?? false
             /* 12/16：位置一變，同一格先用合成器移動螢幕上那張（不等背景重畫） */
-            if ABAICollageLayerView.compositorEnabled, v.anim == nil, v.syncNow || v.compositorOn {
+            if ABAICollageLayerView.compositorEnabled, v.anim == nil {   // 12/16：位置一變（不只捏合中）同一格就用合成器跟上
                 v.applyCompositor(from: v.shownCanvas, to: canvasRect)
                 if v.syncNow {   // 同步對帳：這一版的位置下一格就由合成器上屏
                     let unix = Date().timeIntervalSince1970 * 1000 + 1000.0 / 60
