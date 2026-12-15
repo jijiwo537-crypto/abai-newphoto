@@ -784,7 +784,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         let dest = CIRenderDestination(width: Int(ds.width), height: Int(ds.height), pixelFormat: colorPixelFormat,
                                        commandBuffer: buffer, mtlTextureProvider: { drawable.texture })
         dest.colorSpace = ABAIImageCore.linearP3
-        let gen = generation, isReady = ready, ctx = ciContext, frame = out, lm = levelMs, movingNow = moving
+        let gen = generation, isReady = ready, ctx = ciContext, frame = out, lm = levelMs
         let filmMeta = (size: ds, viewFrame: self.frame, k: k)
         let filmBox: FilmBox? = Self.presentLogOn ? FilmBox() : nil
         let filmCells = solid == nil ? 0 : cells.count   // 只有單一畫面模式（原生畫整張）錄影才疊原生；混合模式網頁在上面、原生只從洞露出
@@ -860,12 +860,12 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                     }
                 }
             }
-            if movingNow {
+            do {   // 12/15 re83：創意拼圖是單一畫面模式（moving 不送）→ 一律記，最多留最近 600 格
                 let g = Double(gen)
                 drawable.addPresentedHandler { d in
                     guard d.presentedTime > 0 else { return }
                     let unix = Date().timeIntervalSince1970 * 1000 - (CACurrentMediaTime() - d.presentedTime) * 1000
-                    Self.timingLock.lock(); if Self.syncLog.count < 3000 { Self.syncLog.append([g, unix]) }; Self.timingLock.unlock()
+                    Self.timingLock.lock(); Self.syncLog.append([g, unix]); if Self.syncLog.count > 600 { Self.syncLog.removeFirst(Self.syncLog.count - 600) }; Self.timingLock.unlock()
                 }
             }
             if Self.presentLogOn {

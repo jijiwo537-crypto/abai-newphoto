@@ -223,9 +223,6 @@ class SeamGpu {
     gl.uniform2fv(uniform('clipGuard'),view.clipGuard||[0,0]);
     gl.uniform4fv(uniform('otherClip'),view.other?.clip||[-1,-1,-1,-1]);
     const other=view.other||view;gl.uniform3f(uniform('otherX'),other.xx,other.xy,other.x0);gl.uniform3f(uniform('otherY'),other.yx,other.yy,other.y0);
-    /* 12/15（re82 閃退）：導入時照片先用小一階、再換清楚的那張 → 舊那張的貼圖還留在 GPU，新那張又整張讀回上傳，
-       兩份同時在網頁程序裡。不是共用的那種（創意拼圖自己一個）時，這一格用不到的照片貼圖馬上還掉 */
-    if(!this.shared){const cur=new Set<unknown>(sources.map(x=>x?.image));for(const [img,t] of [...this.textures]){if(cur.has(img)||img===this.blank)continue;gl.deleteTexture(t);this.textures.delete(img);this.textureBytes.delete(img);this.revisions.delete(img);}}
     for(let i=0;i<count;i++){
       const c=cells[i]||{url:'',zoom:1,offsetX:0,offsetY:0,rotation:0},source=sources[i];
       const g=seamGeometry(rects,i,w,h,amount),t=view.crops?.[i]||seamImageTransform(c,source?.width||1,source?.height||1,g);
