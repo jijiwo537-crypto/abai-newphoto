@@ -1472,10 +1472,16 @@ async function scenarioPro(run: string) {
       if (view && view.zoom > 1) {
         if (view.effect) {
           /* 創意拼圖：整體特效要先點一下畫面（整張選中）才出現「特效」 */
-          if (creative) { await tapAt(r.left + r.width * 0.5, r.top + r.height * 0.5); await sleep(1200); }
-          const fxTab = buttons().find(b => (b.textContent || '').trim() === '特效'); if (fxTab) { click(fxTab); await sleep(900); }
-          const card = buttons().find(b => (b.textContent || '').trim() === view.effect)
-            ?? (view.effect === '柔光' ? [...document.querySelectorAll('[data-fx-card="softLight"]')].find(c => (c as HTMLElement).getBoundingClientRect().height > 0) as HTMLElement | undefined : undefined); if (!card) return { ok: false, detail: `找不到整體特效「${view.effect}」` };
+          /* 12/16 re105：點正中間有時點到圖案（選中圖案、沒有「特效」）→ 換幾個位置重試 */
+          const findCard = () => buttons().find(b => (b.textContent || '').trim() === view.effect)
+            ?? (view.effect === '柔光' ? [...document.querySelectorAll('[data-fx-card="softLight"]')].find(c => (c as HTMLElement).getBoundingClientRect().height > 0) as HTMLElement | undefined : undefined);
+          let card: HTMLElement | undefined;
+          for (const [fx, fy] of [[0.5, 0.5], [0.06, 0.06], [0.94, 0.94], [0.06, 0.94]]) {
+            if (creative) { await tapAt(r.left + r.width * fx, r.top + r.height * fy); await sleep(1200); }
+            const fxTab = buttons().find(b => (b.textContent || '').trim() === '特效'); if (fxTab) { click(fxTab); await sleep(900); }
+            card = findCard(); if (card || !creative) break;
+          }
+          if (!card) return { ok: false, detail: `找不到整體特效「${view.effect}」` };
           click(card); await sleep(2500); lines.push(`（已先套整體特效「${view.effect}」）`);
         }
         const cv = st.querySelector('canvas') as HTMLCanvasElement | null; if (!cv) return { ok: false, detail: '找不到畫布' };

@@ -871,3 +871,10 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 預定步驟：①列出每個工具／滑桿／按鈕的標準 ②畫質跟一線軟體並排比 ③色卡、漸層驗色彩 ④每個操作的反應時間與手感 ⑤長時間、極端照片。
 - 目前狀態：6fa30052 在工作分支（捏合同步偵錯 syncLog、繼續編輯畫好就滑、導入時舊貼圖馬上還、讀回 1MB 一條），Swift 還沒在 Mac 編譯、還沒推 main。Mac 上 utils/seamlessPreview.ts 可能有一個沒提交的同樣修改（1MB），合併前先 git checkout 掉。
 - 下次實機 ABAI_ONLY：creativePinchFilm,saveContinueEdit,saveContinueLayout,saveContinueCreative,i18nScreens,importAllAtOnceCreative,collage48,deepCollage,deepEditCollage
+
+## 12/16 晚：創意拼圖捏合跳格（真螢幕錄影為準）
+- 已修：①原生直接上屏那張搭到別張位移（改：位置換了／在動／有位移時與位移同一 CATransaction 上屏，等 GPU 排好在背景執行緒）；②網頁局部畫布換範圍被當成場景移動（改：JS 送 `scene`（整張拼圖螢幕範圍），原生合成器照 sceneRect 算）；③手勢中延後一格送原生（DEFER_MOVE=false）。
+- 真錄影單格異常 4→2 格（re107）。剩：放手附近原生照片清晰度單格跳一下（位置對、細節不同，疑似移動中／靜止的解析度層級來回）。
+- 捏合測試時間 82 秒（re101 前約 32 秒），需再查是否錄影本身拖慢。
+- 「隨機圖案」第一格 53～60ms（上限 50），上一步紀錄延後一格沒效，待換方法。
+- 分析工具：Mac 上 /tmp/recan2/o（找單格異常）、/tmp/recan2/d（跟前後格比）、/tmp/recan/a（黑比例跳動）。
