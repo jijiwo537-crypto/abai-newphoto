@@ -338,7 +338,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 /* 錄影這張自己的畫布框 → 網頁現在的畫布框（螢幕上合成器對任何一張都是這樣對）；不用圖層當下的變形（那是對上屏那張的，不一定是這張） */
                 ABAICollageLayerView.timingLock.lock(); let fc = ABAICollageLayerView.filmCanvas; ABAICollageLayerView.timingLock.unlock()
                 var A = (lv.layer.presentation() ?? lv.layer).affineTransform()
-                if let f = fc, let t = lv.canvasRect, f.width > 0 { let s = t.width / f.width; A = CGAffineTransform(a: s, b: 0, c: 0, d: s, tx: t.minX - s * f.minX - (1 - s) * (V.width / 2), ty: t.minY - s * f.minY - (1 - s) * (V.height / 2)) }
+                if let f = fc, let t = lv.sceneRect ?? lv.canvasRect, f.width > 0 { let s = t.width / f.width; A = CGAffineTransform(a: s, b: 0, c: 0, d: s, tx: t.minX - s * f.minX - (1 - s) * (V.width / 2), ty: t.minY - s * f.minY - (1 - s) * (V.height / 2)) }
                 g.saveGState(); g.scaleBy(x: scale, y: scale); g.translateBy(x: -r.minX, y: -r.minY)
                 if let vc = lv.viewClip { g.clip(to: vc.offsetBy(dx: V.minX, dy: V.minY)) }
                 g.translateBy(x: c.x, y: c.y); g.concatenate(A); g.translateBy(x: -c.x, y: -c.y)

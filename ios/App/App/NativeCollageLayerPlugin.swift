@@ -294,6 +294,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     var syncNow = false   // 12/15：網頁說這一版在移動中（含單一畫面模式）才記上屏時間（不是每格都掛上屏回呼）
     var moving = false { didSet { if moving != oldValue { setNeedsDisplay() } } }
     var canvasRect: CGRect? = nil
+    /// 12/16 re102：整張拼圖（場景）在螢幕上的範圍。合成器位移照它算 —— 網頁畫布只畫看得到的一塊時，那塊換範圍不等於場景動了
+    var sceneRect: CGRect? = nil
     /* 12/16 捏合同步（一線 App 做法）：捏合中原生先在同一格用合成器把「已經畫好的那張」移到網頁現在的位置
        （跟網頁那層的 CSS 變形同一個主執行緒更新），清楚的新版畫好後在同一個畫面交易裡換上並重算剩下的位移。
        shownCanvas＝螢幕上那張是照哪個畫布框畫的；compositorOn＝現在圖層有沒有套位移 */
@@ -824,7 +826,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                                        commandBuffer: buffer, mtlTextureProvider: { drawable.texture })
         dest.colorSpace = ABAIImageCore.linearP3
         let gen = generation, isReady = ready, ctx = ciContext, frame = out, lm = levelMs, syncThis = syncNow
-        let frameCanvas = canvasRect, viaTxn = Self.compositorEnabled && axf == nil   // 12/16 re100 真錄影：直接上屏那張會搭到別張的位移（照片縮一圈一格）→ 每張都跟位移同一個交易上屏
+        let frameCanvas = sceneRect ?? canvasRect, viaTxn = Self.compositorEnabled && axf == nil   // 12/16 re100 真錄影：直接上屏那張會搭到別張的位移（照片縮一圈一格）→ 每張都跟位移同一個交易上屏
         let filmMeta = (size: ds, viewFrame: CGRect(x: center.x - bounds.width / 2, y: center.y - bounds.height / 2, width: bounds.width, height: bounds.height), k: k)   // 12/16：圖層有變形時 frame 不準，用未變形的位置
         let filmBox: FilmBox? = Self.presentLogOn ? FilmBox() : nil
         let filmCells = solid == nil ? 0 : cells.count   // 只有單一畫面模式（原生畫整張）錄影才疊原生；混合模式網頁在上面、原生只從洞露出
@@ -930,7 +932,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                     buffer.waitUntilScheduled()
                     CATransaction.begin(); CATransaction.setDisableActions(true)
                     (self.layer as? CAMetalLayer)?.presentsWithTransaction = true
-                    if self.anim == nil { self.applyCompositor(from: frameCanvas, to: self.canvasRect) } else { self.resetCompositor() }
+                    if self.anim == nil { self.applyCompositor(from: frameCanvas, to: self.sceneRect ?? self.canvasRect) } else { self.resetCompositor() }
                     self.shownCanvas = frameCanvas
                     drawable.present()
                     CATransaction.commit()
@@ -1101,6 +1103,11 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             func d(_ k: String) -> CGFloat? { (co[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
             if let l = d("l"), let t = d("t"), let r = d("r"), let b = d("b"), r > l, b > t { canvasRect = CGRect(x: l, y: t, width: r - l, height: b - t) }
         }
+        var sceneRect: CGRect? = nil
+        if let so = call.getObject("scene") {
+            func d(_ k: String) -> CGFloat? { (so[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
+            if let l = d("l"), let t = d("t"), let w = d("w"), let h = d("h"), w > 0, h > 0 { sceneRect = CGRect(x: l, y: t, width: w, height: h) }
+        }
         let spatialRaw = call.getObject("spatial")
         /* 12/10：工作複本（整張拼圖的小圖，可能上 MB）在這裡（外掛的背景執行緒）先解開，不在主執行緒解 —— 捏合中途換新工作複本那一格主執行緒卡到 71ms */
         var workBytes: [UInt8]? = nil
@@ -1131,10 +1138,10 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             if let a = anim { v.anim = a } else if animStop { v.anim = nil }
             if v.anim != nil { v.resetCompositor(); (v.layer as? CAMetalLayer)?.presentsWithTransaction = false }   // 過場動畫自己算位置、直接上屏：不能留著合成器的位移   // 12/14：停掉動畫跟新位置同一則生效
             v.viewClip = viewClip
-            v.canvasRect = canvasRect; v.moving = moving; v.syncNow = call.getBool("sync") ?? false
+            v.canvasRect = canvasRect; v.sceneRect = sceneRect ?? canvasRect; v.moving = moving; v.syncNow = call.getBool("sync") ?? false
             /* 12/16：位置一變，同一格先用合成器移動螢幕上那張（不等背景重畫） */
             if ABAICollageLayerView.compositorEnabled, v.anim == nil {   // 12/16：位置一變（不只捏合中）同一格就用合成器跟上
-                v.applyCompositor(from: v.shownCanvas, to: canvasRect)
+                v.applyCompositor(from: v.shownCanvas, to: v.sceneRect)
                 if v.syncNow {   // 同步對帳：這一版的位置下一格就由合成器上屏
                     let unix = Date().timeIntervalSince1970 * 1000 + 1000.0 / 60
                     ABAICollageLayerView.timingLock.lock(); ABAICollageLayerView.syncLog.append([Double(gen), unix]); if ABAICollageLayerView.syncLog.count > 600 { ABAICollageLayerView.syncLog.removeFirst(ABAICollageLayerView.syncLog.count - 600) }; ABAICollageLayerView.timingLock.unlock()

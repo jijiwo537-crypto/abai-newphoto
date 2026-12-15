@@ -3437,7 +3437,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       count: countOverride ?? holeCount });
     setHoles(newHoles);
     if (record === 'reset') resetHistory(newHoles);
-    else if (record === 'push') pushHistory(newHoles);
+    /* 12/16 流暢度「隨機圖案」第一格 53ms（上限 50）：上一步紀錄晚一格再記，新圖案那一格只重畫一次（跟關對稱同一招） */
+    else if (record === 'push') setTimeout(() => pushHistory(newHoles), 0);
   }, [imageState, holeCount, holeSize, sizeJitter, pushHistory, resetHistory, symmetryEnabled, layout, maskScale, canvasRatio]);
 
   /* 對稱鎖定：本來是 header 上的一顆按鈕，現在收進三個點的選單裡。
