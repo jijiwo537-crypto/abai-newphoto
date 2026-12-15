@@ -64,7 +64,13 @@ export const transitionDone = (): Promise<void> => running ?? Promise.resolve();
 export async function revealUnder(overlay: HTMLElement | null, prepare: () => void, done: () => void, settleMs = 300): Promise<void> {
   flushSync(prepare);
   await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
-  await new Promise<void>(r => setTimeout(r, settleMs));
+  /* 12/15 使用者：按「繼續編輯」好像延遲一下 —— 以前一律再等 300ms 才開始滑。改成：底下的原生照片層回報畫到最新一版就馬上滑，
+     300ms 只當最長等待（沒有原生層的網頁版只等 2 格＋一點點） */
+  { const st = (globalThis as { __abaiLayerState?: { gen: number; drawn: number; sent: number } }).__abaiLayerState;
+    const t0 = performance.now(), want = st ? st.gen : 0;
+    if (!st || !st.sent) await new Promise<void>(r => setTimeout(r, Math.min(settleMs, 60)));
+    else while (performance.now() - t0 < settleMs && st.drawn < want) await new Promise<void>(r => requestAnimationFrame(() => r())); }
+  (globalThis as { __abaiRevealAt?: number }).__abaiRevealAt = performance.now();   // 專業測試：按下到開始滑多久
   if (overlay && !reduceMotion() && overlay.animate) {
     try {
       await overlay.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(100%)' }],

@@ -223,6 +223,9 @@ class SeamGpu {
     gl.uniform2fv(uniform('clipGuard'),view.clipGuard||[0,0]);
     gl.uniform4fv(uniform('otherClip'),view.other?.clip||[-1,-1,-1,-1]);
     const other=view.other||view;gl.uniform3f(uniform('otherX'),other.xx,other.xy,other.x0);gl.uniform3f(uniform('otherY'),other.yx,other.yy,other.y0);
+    /* 12/15（re82 閃退）：導入時照片先用小一階、再換清楚的那張 → 舊那張的貼圖還留在 GPU，新那張又整張讀回上傳，
+       兩份同時在網頁程序裡。不是共用的那種（創意拼圖自己一個）時，這一格用不到的照片貼圖馬上還掉 */
+    if(!this.shared){const cur=new Set<unknown>(sources.map(x=>x?.image));for(const [img,t] of [...this.textures]){if(cur.has(img)||img===this.blank)continue;gl.deleteTexture(t);this.textures.delete(img);this.textureBytes.delete(img);this.revisions.delete(img);}}
     for(let i=0;i<count;i++){
       const c=cells[i]||{url:'',zoom:1,offsetX:0,offsetY:0,rotation:0},source=sources[i];
       const g=seamGeometry(rects,i,w,h,amount),t=view.crops?.[i]||seamImageTransform(c,source?.width||1,source?.height||1,g);
@@ -325,13 +328,13 @@ class SeamGpu {
             try{
               const ctx=pixels.getContext('2d',{colorSpace:this.color.colorSpace});if(!ctx)continue;
               ctx.imageSmoothingQuality='high';ctx.drawImage(image,0,0,pw,ph);
-              /* 12/15：分條讀回、分條上傳（每條最多約 4MB）。以前整張一次讀回 4800 萬像素＝60MB，
+              /* 12/15：分條讀回、分條上傳（每條最多約 1MB）。以前整張一次讀回 4800 萬像素＝60MB，
                  和原圖同時在記憶體裡，導入時把網頁程序撐爆（re81 閃退） */
               while(gl.getError()!==gl.NO_ERROR){/* 清掉之前的錯誤 */}
               gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
               gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,pw,ph,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
               if(gl.getError()===gl.OUT_OF_MEMORY&&k>1/16)throw new Error('gpu memory');
-              const rows=Math.max(1,Math.floor((4<<20)/(pw*4)));let any=false,d:ImageData|null=null;
+              const rows=Math.max(1,Math.floor((1<<20)/(pw*4)));let any=false,d:ImageData|null=null;
               for(let y=0;y<ph;y+=rows){
                 const rh=Math.min(rows,ph-y);d=ctx.getImageData(0,y,pw,rh);
                 if(!any&&!isBlank(d.data))any=true;

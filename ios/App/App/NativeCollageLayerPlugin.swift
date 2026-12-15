@@ -218,6 +218,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     /// 逐格錄影測試用（12/9）：原生每一格真正上屏的時間＋當時各格的色表鍵
     static var presentLogOn = false
     static var presentLog: [(Double, String)] = []
+    /// 12/15 捏合同步偵錯：移動中每一格真正上屏的時間（Unix 毫秒）＋那是第幾版（generation）。網頁拿來對自己送出的位置，算原生照片落後幾格、差幾點
+    static var syncLog: [[Double]] = []
     /// 12/10 逐格錄影：最後真正上屏的那一張（合成好的畫面、畫面像素大小、view 在視窗的位置、點→像素倍率）。
     /// 系統截圖（drawHierarchy）抓不準 Metal 剛換新的那一格（實測抓到整片黑，但原生紀錄那一格 5/5 都畫了），錄影改用這張
     static var filmFrame: (image: CGImage, size: CGSize, viewFrame: CGRect, k: CGFloat, cells: Int)? = nil
@@ -782,7 +784,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         let dest = CIRenderDestination(width: Int(ds.width), height: Int(ds.height), pixelFormat: colorPixelFormat,
                                        commandBuffer: buffer, mtlTextureProvider: { drawable.texture })
         dest.colorSpace = ABAIImageCore.linearP3
-        let gen = generation, isReady = ready, ctx = ciContext, frame = out, lm = levelMs
+        let gen = generation, isReady = ready, ctx = ciContext, frame = out, lm = levelMs, movingNow = moving
         let filmMeta = (size: ds, viewFrame: self.frame, k: k)
         let filmBox: FilmBox? = Self.presentLogOn ? FilmBox() : nil
         let filmCells = solid == nil ? 0 : cells.count   // 只有單一畫面模式（原生畫整張）錄影才疊原生；混合模式網頁在上面、原生只從洞露出
@@ -858,6 +860,14 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                     }
                 }
             }
+            if movingNow {
+                let g = Double(gen)
+                drawable.addPresentedHandler { d in
+                    guard d.presentedTime > 0 else { return }
+                    let unix = Date().timeIntervalSince1970 * 1000 - (CACurrentMediaTime() - d.presentedTime) * 1000
+                    Self.timingLock.lock(); if Self.syncLog.count < 3000 { Self.syncLog.append([g, unix]) }; Self.timingLock.unlock()
+                }
+            }
             if Self.presentLogOn {
                 let sig = cubeSig
                 drawable.addPresentedHandler { d in
@@ -892,6 +902,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cubeParity", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "timing", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "syncLog", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "show", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "update", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "hide", returnType: CAPPluginReturnPromise),
@@ -916,6 +927,11 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let mainSlow = Thread.isMainThread ? MainGapProbe.shared.takeSlow() : DispatchQueue.main.sync { MainGapProbe.shared.takeSlow() }
         let flip: String = ABAICollageLayerView.flipProbe.map { $0.map { $0 ? "顛倒（已翻回）" : "沒顛倒" } ?? "看不出來（不用金字塔）" } ?? "還沒測"
         call.resolve(["cpuLevel": parts.map { $0[0] }, "cpuTask": parts.map { $0[1] }, "drawableWait": dw, "mainGaps": gaps, "mainSlow": mainSlow, "cpu": t.cpu, "gpu": t.gpu, "composes": cs, "skips": sk, "levelHits": lh, "levelMiss": lm, "levelMade": lmade, "zoomLanczos": zl, "levelFlip": flip, "opaqueFlips": NativePreviewPlugin.opaqueFlips, "colourBake": colourBake.ms, "colourFail": colourBake.fails])
+    }
+    /// 12/15 捏合同步偵錯：拿走移動中每格上屏的紀錄（[generation, Unix 毫秒]）
+    @objc func syncLog(_ call: CAPPluginCall) {
+        ABAICollageLayerView.timingLock.lock(); let l = ABAICollageLayerView.syncLog; ABAICollageLayerView.syncLog = []; ABAICollageLayerView.timingLock.unlock()
+        call.resolve(["log": l])
     }
     @objc func available(_ call: CAPPluginCall) { call.resolve(["available": MTLCreateSystemDefaultDevice() != nil, "anim": true, "colour": true]) }
     /// 專業測試：同一組參數，原生烤的色表跟網頁烤的（data＝RGBA8 base64）差多少

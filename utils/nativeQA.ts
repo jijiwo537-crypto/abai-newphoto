@@ -1071,7 +1071,7 @@ async function scenarioPro(run: string) {
      每個工具：進去等畫好 → 整個畫面截一張 → 儲存 → 按「繼續編輯」→ 等畫面穩定再截一張，兩張要一樣 */
   const saveContinue = (tool: string, n: number) => async (): Promise<StepOut> => {
     const f = await photos(n); (window as any).__abaiQAFiles = () => f;
-    const lines: string[] = [];
+    const lines: string[] = []; let revealSlow = false;
     try {
       enterTool(TOOL_ENTRY[tool])(); await settle(); await sleep(3500);
       const whole = { getBoundingClientRect: () => ({ left: 0, top: 0, width: innerWidth, height: innerHeight }) } as unknown as Element, key = `cont-${tool}-${Date.now() % 100000}`;
@@ -1085,7 +1085,11 @@ async function scenarioPro(run: string) {
       const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
       const cont = await waitFor(() => findButton(/繼續編輯|繼續調整/), 180000, '存檔完成').catch(() => null);   // 仿色的成品頁叫「繼續調整」
       if (!cont) return { ok: false, detail: '存檔沒完成（等不到「繼續編輯」）' };
-      await sleep(1500); click(cont);
+      await sleep(1500); (window as any).__abaiRevealAt = 0; const tClick = performance.now(); click(cont);
+      /* 12/15 使用者：按「繼續編輯」好像延遲一下 → 量按下到成品頁開始滑走（要 ≤150ms；以前固定等 2 格＋300ms） */
+      void (async () => { const t1 = performance.now(); while (!(window as any).__abaiRevealAt && performance.now() - t1 < 2000) await new Promise(r => requestAnimationFrame(r));
+        const at = (window as any).__abaiRevealAt; const ms = at ? Math.round(at - tClick) : -1; const good = ms >= 0 && ms <= 150;
+        lines.push(`${good ? '✓' : '✗'} 按「繼續編輯」到開始滑：${ms < 0 ? '量不到' : ms + 'ms'}（要 ≤150）`); if (!good) revealSlow = true; })();
       /* 剛按下去那一瞬間最容易怪（跳位置、先出舊畫面、閃一下）：前 1.5 秒連拍，每張都跟存檔前比（等滑回動畫 450ms 之後才算） */
       let ok = true; await sleep(520);
       if (await heldGrab(`${key}-L-settled`, leftStrip, false) && !await heldDiff('滑回途中左邊露出的編輯畫面', `${key}-L`, lines)) ok = false;
@@ -1104,6 +1108,7 @@ async function scenarioPro(run: string) {
       await sleep(1700);
       await heldGrab(`${key}-settled`, whole, true);
       if (!await heldDiff('存檔前 vs 繼續編輯回來 3.5 秒（整個畫面）', key, lines)) ok = false;
+      if (revealSlow) ok = false;
       return { ok, detail: lines.join('；') };
     } finally { await backHome(); }
   };
@@ -2417,9 +2422,15 @@ async function scenarioPro(run: string) {
                試過讓網頁也晚一格同步：每秒格數減半、放大照樣閃 → 撤回。真人手指一格只變幾 %（16 步那組全過）。
                極端組只剩「閃一下 1 格」時記下來不判失敗；其他問題（黑掉、被裁、閃 2 格以上）照樣算 */
             { const tmp: string[] = []; const good = filmJudge(label, to > from ? 'zoomIn' : 'zoomOut', fm, tmp);
-              const onlyOne = !good && n <= 4 && tmp.filter(s => s.startsWith('✗')).every(s => /：閃一下 1 格（第 \d+ms，最多 [12] 塊）$/.test(s));
-              if (onlyOne) lines.push(...tmp.map(s => s.startsWith('✗') ? `（極端快速捏合，原生晚一格，已知不判：${s.slice(2)}）` : s));
-              else { lines.push(...tmp); if (!good) ok = false; } } }
+              /* 12/15 使用者：快速捏合對不上「很嚴重」→ 拿掉已知不判，一律算 */
+              lines.push(...tmp); if (!good) ok = false; } }
+          /* 12/15 捏合同步對帳：原生每格真正上屏那一刻，照片框跟網頁那層差幾點（原生上屏時間 vs 網頁送出時間） */
+          { const n0 = (g.__abaiPinchSyncs || []).length; const t1 = performance.now();
+            while (performance.now() - t1 < 2500 && (g.__abaiPinchSyncs || []).length === n0) await sleep(100);
+            const ps = (g.__abaiPinchSyncs || [])[(g.__abaiPinchSyncs || []).length - 1];
+            if ((g.__abaiPinchSyncs || []).length === n0 || !ps) lines.push(`（同步對帳 ${label}：沒拿到原生上屏紀錄）`);
+            else { const bad = ps.maxPt > 2; if (bad) ok = false;
+              lines.push(`${bad ? '✗' : '✓'} 捏合中照片跟網頁那層同步（${label}）：${ps.frames} 格裡差超過 2 點的 ${ps.badFrames} 格、最多差 ${ps.maxPt} 點、落後最多 ${ps.maxLag} 版（要 ≤2 點）${bad ? '；最差：' + ps.worst : ''}`); } }
           const bs = (b?: { l: number; t: number; r: number; b: number }) => b ? `${Math.round(b.l)},${Math.round(b.t)},${Math.round(b.r)},${Math.round(b.b)}` : '-';
           lines.push(`${bad ? '✗' : '✓'} 放手不彈（${label}）：倍率 ${k0.toFixed(2)}→${vk().toFixed(2)}（範圍 ${lo.toFixed(2)}～${hi.toFixed(2)}）、照片位置最多跳 ${dev.toFixed(1)} 點${bad ? `〔放手前 ${bs(box0)}［${(box0 as any)?.why ?? ''}］ → 之後 ${blog.slice(0, 5).map(b => `${bs(b)}［${(b as any).why ?? ''}］`).join(' / ')}；原生可畫範圍 ${bs(g.__abaiLayerView)}〕` : ''}`); if (bad) ok = false;
         };

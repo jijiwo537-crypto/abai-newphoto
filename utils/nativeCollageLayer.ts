@@ -18,6 +18,42 @@ import { ADJUST_KEYS, bakePhotoFxLut, bakePhotoFxLutAsync, getLoadedLut, hasPhot
 import { supportsSceneColour } from './photoSceneColour';
 import { FX_DEFS, hasActiveFx } from './glEffects';
 
+/* 12/15 捏合同步偵錯（使用者：創意拼圖放大縮小時照片跟網頁那層對不上，很嚴重但難重現）。
+   移動中每次送原生都記「第幾版、何時、畫布框」，原生回報每版真正上屏的時間；手勢停 0.6 秒後對帳：
+   原生上屏那一刻，網頁那層已經在哪一版（取上屏前 8ms 以前送出的最新一版），兩版的框差幾點、差幾版。
+   差超過 2 點就寫進穩定性紀錄（使用者看到時把紀錄貼過來就有數據），也留給專業測試讀 */
+type SyncSend = { g: number; u: number; l: number; t: number; w: number; h: number };
+let syncSends: SyncSend[] = [], syncTimer = 0;
+export type PinchSync = { frames: number; badFrames: number; maxPt: number; maxLag: number; worst: string; at: number };
+function noteSyncSend(api: LayerApi, g: number, r: DOMRect | { left: number; top: number; width: number; height: number }) {
+  syncSends.push({ g, u: performance.timeOrigin + performance.now(), l: r.left, t: r.top, w: r.width, h: r.height });
+  if (syncSends.length > 800) syncSends.splice(0, syncSends.length - 800);
+  if (syncTimer) clearTimeout(syncTimer);
+  syncTimer = window.setTimeout(() => { syncTimer = 0; void auditSync(api); }, 600);
+}
+async function auditSync(api: LayerApi) {
+  const sends = syncSends; syncSends = [];
+  let log: number[][] = [];
+  try { log = (await api.syncLog?.())?.log ?? []; } catch { return; }
+  if (!sends.length || !log.length) return;
+  const byG = new Map(sends.map(x => [x.g, x]));
+  let bad = 0, maxPt = 0, maxLag = 0, worst = '', frames = 0;
+  for (const [g, P] of log) {
+    const mine = byG.get(g); if (!mine) continue;
+    let web: SyncSend | null = null;
+    for (const x of sends) { if (x.u <= P - 8) web = x; else break; }
+    if (!web) continue;
+    frames++;
+    const pt = Math.max(Math.abs(web.l - mine.l), Math.abs(web.t - mine.t), Math.abs(web.l + web.w - mine.l - mine.w), Math.abs(web.t + web.h - mine.t - mine.h));
+    const lag = sends.indexOf(web) - sends.indexOf(mine);
+    if (pt > 2) bad++;
+    if (pt > maxPt) { maxPt = pt; worst = `原生第${g}版 vs 網頁第${web.g}版（落後${lag}版；寬 ${mine.w.toFixed(0)}→${web.w.toFixed(0)}）`; }
+    maxLag = Math.max(maxLag, lag);
+  }
+  const res: PinchSync = { frames, badFrames: bad, maxPt: Math.round(maxPt * 10) / 10, maxLag, worst, at: Date.now() };
+  const g = globalThis as any; (g.__abaiPinchSyncs ||= []).push(res); if (g.__abaiPinchSyncs.length > 20) g.__abaiPinchSyncs.shift();
+  if (maxPt > 2) { try { const { stabilityLog } = await import('./stability'); stabilityLog(`拼圖捏合不同步：${frames} 格裡 ${bad} 格照片跟網頁那層差超過 2 點，最多差 ${res.maxPt} 點、落後 ${maxLag} 版；最差：${worst}`); } catch { /* 記不了就算了 */ } }
+}
 interface LayerApi {
   show(): Promise<void>;
   available(): Promise<{ available: boolean; anim?: boolean; colour?: boolean }>;
@@ -26,6 +62,7 @@ interface LayerApi {
   update(o: { cells: LayerCell[]; generation: number; backs?: Back[]; solid?: { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number }; cubes?: { key: string; size: number; data?: string; own?: Record<string, unknown>; glob?: Record<string, unknown> }[];
     spatial?: SpatialMsg; spatialOff?: boolean; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; canvas?: { l: number; t: number; r: number; b: number } }): Promise<{ missing?: string[]; colourFail?: string[] } | void>;
   hide(): Promise<void>;
+  syncLog?(): Promise<{ log: number[][] }>;
   addListener(ev: 'drawn' | 'placed', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
   addListener(ev: 'drawError', cb: (d: { generation: number; error: string }) => void): Promise<{ remove(): void }>;
 }
@@ -746,6 +783,7 @@ export class NativeCollageLayer {
       if (g.__abaiSendLog) g.__abaiSendLog.push(`${Math.round(performance.now())}${sendWhy || '?'}${reuse ? '舊' : '新'}${Math.round(rect.width)}`); }
     if (cells.length) { const g = globalThis as any; g.__abaiLayerBox = { l: Math.min(...cells.map(c => c.l)), t: Math.min(...cells.map(c => c.t)), r: Math.max(...cells.map(c => c.r)), b: Math.max(...cells.map(c => c.b)), at: performance.now(), why: `${sendWhy || '?'} 畫布${canvas.width}×${canvas.height} 框${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.width)}×${Math.round(rect.height)} 捏${(globalThis as any).__abaiPinching?.() ? 1 : 0}` }; sendWhy = ''; (g.__abaiLayerBoxLog as unknown[] | undefined)?.push(g.__abaiLayerBox); }   // 測試用：照片在螢幕上的範圍
     const api = this.api, generation = ++this.gen; diag.sent++; diag.gen = generation;
+    if (moving) noteSyncSend(api, generation, rect);
     /* 原生這一版畫的位置（螢幕座標，跟 takePhotoCell 同一個算法）：捏合只動鏡頭時也會更新，放手正式重畫就不會被當成新位置 */
     this.genPaths.set(generation, [...new Set([...canvasCells.map(c => c.path), ...cells.map(c => geomKey(c.path, 1, [c.l, c.t, c.r, c.b, c.ix, c.iy, c.iw, c.ih]))])]);
     if (this.genPaths.size > 64) this.genPaths.delete(this.genPaths.keys().next().value!);
