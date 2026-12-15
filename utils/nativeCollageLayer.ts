@@ -720,7 +720,7 @@ export class NativeCollageLayer {
     for (const c of s.cells) sentCube.set(c.path, c.cube);
     /* 12/16 真錄影 re108：手勢中網頁「整張重畫」那格要多一格才上屏（鏡頭移動那格不用），原生立刻送就早一格（快速縮小時照片先縮回）→
        手勢中的整張重畫延後一格送原生；這中間又有更新的重畫就只送最新那次 */
-    if (gestureNow()) {
+    if (gestureNow() && !(globalThis as any).__abaiNoDeferEnd) {
       const tok = ++this.endTok; this.endPending = true;
       requestAnimationFrame(() => { if (tok !== this.endTok) return; this.endPending = false; if (!this.shown) return; sendWhy = 'end'; this.send(canvas, s.cells); });
     } else { this.endTok++; this.endPending = false; sendWhy = 'end'; this.send(canvas, s.cells); }
