@@ -863,3 +863,11 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 4800 萬導入：whenDrawn 原本 1.5 秒原生層沒開就放行 → 改成確定 begin(eligible=false) 才放行，上限 8 秒。
 - 多語言 jetsam：修圖卸載後模組層 compareOrder 對比點陣圖（19MB）與換照片前的舊 img 還留著 → dropCompareBitmaps＋createdImgsRef 全部放掉。
 - 待查：創意拼圖剛進來 5 秒內拖照片每格 87ms（事件 0ms、網頁原生都沒畫）；柔光後拖曝光 p90 33ms；創意拼圖每項回主頁還佔 15.3MB（1733x2310，collageHoles 1552）。
+
+## 12/15 晚：使用者對「頂尖標準總審核」的要求
+- 這輪（導入閃退、拖照片／光暈流暢度、捏合同步）全過之後，開始「頂尖標準總審核」：現有所有功能都要達到能跟一線修圖軟體比的程度（不加新功能）。
+- **審核要一步一步問使用者、跟使用者討論**（不要一次丟一大份結論）。每一步：說明要審什麼、標準是什麼，問使用者意見再做。
+- 已確認：最低機型 iPhone 13 Pro 沒問題（使用者同意）。
+- 預定步驟：①列出每個工具／滑桿／按鈕的標準 ②畫質跟一線軟體並排比 ③色卡、漸層驗色彩 ④每個操作的反應時間與手感 ⑤長時間、極端照片。
+- 目前狀態：6fa30052 在工作分支（捏合同步偵錯 syncLog、繼續編輯畫好就滑、導入時舊貼圖馬上還、讀回 1MB 一條），Swift 還沒在 Mac 編譯、還沒推 main。Mac 上 utils/seamlessPreview.ts 可能有一個沒提交的同樣修改（1MB），合併前先 git checkout 掉。
+- 下次實機 ABAI_ONLY：creativePinchFilm,saveContinueEdit,saveContinueLayout,saveContinueCreative,i18nScreens,importAllAtOnceCreative,collage48,deepCollage,deepEditCollage
