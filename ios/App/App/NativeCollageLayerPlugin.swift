@@ -908,7 +908,7 @@ final class FilmBox { var cg: CGImage? }
                                        commandBuffer: buffer, mtlTextureProvider: { dbox.d!.texture })   // 背景先拿到緩衝才開始畫（拿不到就不畫），這裡一定有
         dest.colorSpace = ABAIImageCore.linearP3
         let gen = generation, isReady = ready, ctx = ciContext, frame = out, lm = levelMs, syncThis = syncNow
-        let frameCanvas = sceneRect ?? canvasRect, viaTxn = Self.compositorEnabled && axf == nil && (syncNow || compositorOn || frameCanvasDiffers(sceneRect ?? canvasRect))   // 12/16 re104：每張都走交易太慢（捏合測試 32→73 秒）→ 只有在動、有位移、或這張的位置跟螢幕上那張不同時才走。原註： 12/16 re100 真錄影：直接上屏那張會搭到別張的位移（照片縮一圈一格）→ 每張都跟位移同一個交易上屏
+        let frameCanvas = sceneRect ?? canvasRect, viaTxn = Self.compositorEnabled && axf == nil && (compositorOn || frameCanvasDiffers(sceneRect ?? canvasRect))   // 12/16 拖照片 p90 18→60ms（re101→re108）：拖照片時整張位置沒變、合成器沒開，直接上屏不會配錯位移 → 不再因「同步」就走交易   // 12/16 re104：每張都走交易太慢（捏合測試 32→73 秒）→ 只有在動、有位移、或這張的位置跟螢幕上那張不同時才走。原註： 12/16 re100 真錄影：直接上屏那張會搭到別張的位移（照片縮一圈一格）→ 每張都跟位移同一個交易上屏
         let filmMeta = (size: ds, viewFrame: CGRect(x: center.x - bounds.width / 2, y: center.y - bounds.height / 2, width: bounds.width, height: bounds.height), k: k)   // 12/16：圖層有變形時 frame 不準，用未變形的位置
         let filmBox: FilmBox? = Self.presentLogOn ? FilmBox() : nil
         let filmCells = solid == nil ? 0 : cells.count   // 只有單一畫面模式（原生畫整張）錄影才疊原生；混合模式網頁在上面、原生只從洞露出
