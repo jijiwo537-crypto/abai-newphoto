@@ -614,8 +614,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         defer { ABAIStage.value = "原生照片層 draw：結束"; MainGapProbe.note("draw\(cells.count)格", probeT0) }
         Self.dbgInc("draw")
         /* 12/16 re109：交易上屏時，畫面緩衝要等主執行緒那次交易送出才還回來；主執行緒卻卡在這裡等緩衝 → 互等 1 秒。
-           交易上屏（合成器開著／在動）時只留 1 格在路上，拿緩衝不會卡 */
-        if inFlight >= (compositorOn || syncNow || frameCanvasDiffers(sceneRect ?? canvasRect) ? 1 : 2) { Self.dbgInc("busy"); redrawAfterFlight = true; return }   // 背景還有兩格沒送出：先不畫（drawQueued 保持），做完再補
+           → 交易上屏後立刻 flush（見上屏那段），這裡維持 2 格 */
+        if inFlight >= 2 { Self.dbgInc("busy"); redrawAfterFlight = true; return }   // 背景還有兩格沒送出：先不畫（drawQueued 保持），做完再補
         drawQueued = false
         let drawStart = CACurrentMediaTime()
         let ds = drawableSize
@@ -947,6 +947,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                     self.shownCanvas = frameCanvas
                     drawable.present()
                     CATransaction.commit()
+                    CATransaction.flush()   // 12/16 re109/110：立刻送出交易，畫面緩衝馬上還回來（不然主執行緒同一輪又拿緩衝會互等 1 秒）
                     if !self.compositorOn { (self.layer as? CAMetalLayer)?.presentsWithTransaction = false }
                     Self.dbgInc(self.compositorOn ? "txnOn" : "txnOff")   // 12/16 偵錯：交易上屏後合成器還開著（照片有位移＋遮罩）幾次
                     if syncThis {   // 同步對帳：合成器已把畫面對到最新一版的位置 → 記最新版號，時間取下一次上屏（約 1 格後）
