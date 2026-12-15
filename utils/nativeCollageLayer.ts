@@ -23,7 +23,9 @@ import { FX_DEFS, hasActiveFx } from './glEffects';
    原生上屏那一刻，網頁那層已經在哪一版（取上屏前 8ms 以前送出的最新一版），兩版的框差幾點、差幾版。
    差超過 2 點就寫進穩定性紀錄（使用者看到時把紀錄貼過來就有數據），也留給專業測試讀 */
 /* 12/15 re86/87：開著對帳時導入 4 張照片沒一次全好 → 先關掉排除原因 */
-const SYNC_AUDIT = true;   // 12/16：查過不是它，打開（sync 也是原生合成器跟手的開關）
+const SYNC_AUDIT = true;
+/* 12/16 真錄影 re106：手勢中「晚一格才送原生」加上傳過去 15～30ms，大跳動第一格原生晚兩格 → 關掉延後（合成器同一格就跟上） */
+const DEFER_MOVE = false;   // 12/16：查過不是它，打開（sync 也是原生合成器跟手的開關）
 type SyncSend = { g: number; u: number; l: number; t: number; w: number; h: number };
 let syncSends: SyncSend[] = [], syncTimer = 0;
 export type PinchSync = { frames: number; badFrames: number; maxPt: number; maxLag: number; worst: string; at: number };
@@ -678,7 +680,7 @@ export class NativeCollageLayer {
     if (performance.now() < this.animUntil) { this.raf = requestAnimationFrame(this.follow); return; }   // 原生自己在做過場動畫：不跟網頁量到的（變形中的）位置
     const r = this.last.canvas.getBoundingClientRect();
     const key = `${r.left},${r.top},${r.width},${r.height}`;
-    if (key !== this.last.key) { if (gestureNow()) this.queueMove(r); else { sendWhy = 'follow'; this.send(this.last.canvas, this.last.cells, true); } }
+    if (key !== this.last.key) { if (gestureNow() && DEFER_MOVE) this.queueMove(r); else { sendWhy = 'follow'; this.send(this.last.canvas, this.last.cells, true); } }
     this.raf = requestAnimationFrame(this.follow);
   };
 
@@ -687,7 +689,7 @@ export class NativeCollageLayer {
     if (!this.shown || !this.last) return;
     if (performance.now() < this.animUntil) return;
     const r = this.last.canvas.getBoundingClientRect();
-    if (`${r.left},${r.top},${r.width},${r.height}` !== this.last.key) { if (gestureNow()) this.queueMove(r); else { sendWhy = 'track'; this.send(this.last.canvas, this.last.cells, true); } }
+    if (`${r.left},${r.top},${r.width},${r.height}` !== this.last.key) { if (gestureNow() && DEFER_MOVE) this.queueMove(r); else { sendWhy = 'track'; this.send(this.last.canvas, this.last.cells, true); } }
   }
 
   /** 畫完主畫面：把收下的格子換成畫面座標送給原生 */
