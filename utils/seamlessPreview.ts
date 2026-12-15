@@ -420,6 +420,8 @@ export function drawSeamShared(target:HTMLCanvasElement,cells:SeamPhoto[],rects:
   return true;
 }
 export function releaseSeamShared(target:HTMLCanvasElement){sharedGpu?.forget(target);}
+/** 12/15 re80：共用 GPU 畫布只會變大（1733×2310＝15MB），離開拼圖工具後一直留著 → 離開工具時縮回 1×1（著色器、照片貼圖照留，下次用到再長大） */
+export function shrinkSeamShared(){const c=(sharedGpu as unknown as {canvas?:HTMLCanvasElement}|null)?.canvas;if(c&&(c.width>1||c.height>1)){c.width=1;c.height=1;}}
 /** 上一次共用繪製有沒有用到還沒上傳完整的貼圖（深色底或 1024 小材質） */
 export function seamSharedPartial(){return !!sharedGpu&&sharedGpu.partial;}
 /** 共用 GPU 上這張原圖的貼圖已經完整（可以拿來換掉畫面上的另一份，不會先閃一下深色或糊的） */

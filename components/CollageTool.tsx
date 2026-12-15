@@ -1,3 +1,4 @@
+import { shrinkSeamShared } from '../utils/seamlessPreview';
 import { measureCollageRasterWeights } from '../utils/collageRasterAudit';
 import { dropImgOnUnmount } from '../utils/imgRelease';
 import { nativeFlag, nativeOnFlag } from '../utils/isNative';
@@ -1116,6 +1117,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /** 「全部照片」那一格的色彩表在背景烤：只畫最新那一次 */
   const allBakeSeq = useRef(0);
   /* 簡易拼圖：開起來閒下來之後，先把背景烤色彩表的執行緒跑熱 */
+  useEffect(() => () => shrinkSeamShared(), []);   // 12/15：離開工具時共用無縫 GPU 畫布縮回（不然一直佔 15MB）
   useEffect(() => { if (!simple) return; const t = window.setTimeout(() => { try { warmColourBakers(); } catch { /* 預熱失敗不影響使用 */ } }, 1500); return () => { window.clearTimeout(t); releaseColourBakers(); }; }, [simple]);
   const photoRegionRef = useRef(photoRegion);
   const committedRegionRef=useRef(photoRegion);

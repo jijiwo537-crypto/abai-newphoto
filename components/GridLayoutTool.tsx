@@ -1,3 +1,4 @@
+import { shrinkSeamShared } from '../utils/seamlessPreview';
 import { dropImgOnUnmount } from '../utils/imgRelease';
 import { slideBack, revealBack } from '../utils/pageTransition';
 import { texDotColorFor, texStripeColorFor } from '../utils/texColor';
@@ -8725,6 +8726,7 @@ function LayoutGeomSlider({ label, field, min, max, value, previewId, live, onSt
 }
 
 export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome, onRequestExit, onImportNew, initialFiles, initialState, lutList = [] }) => {
+  useEffect(() => () => shrinkSeamShared(), []);   // 12/15：離開工具時共用無縫 GPU 畫布縮回（不然一直佔 15MB）
   useEffect(() => () => releasePreviewVideos(), []);
   useKeyboardRecovery();
   /* 拍立得裡的照片：選中拍立得後再點一下照片窗口 → 選中照片（見 PolaPhotoLayer） */
