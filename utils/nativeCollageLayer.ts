@@ -604,7 +604,9 @@ export class NativeCollageLayer {
       /* 12/15 re80：4800 萬像素還在解碼時原生層 1.5 秒內還沒開，以前就當成「網頁自己畫」放行 → 讀取中收掉時照片整片黑。
          改成：只有這段時間裡正式畫過、而且確定不交給原生（begin eligible=false）才放行 */
       if (!this.shown && this.lastBeginAt > t0 && !this.lastBeginEligible) return false;
-      if (this.shown && this.ready && paths.every(p => this.known.has(p))) return true;
+      /* 12/15 re90：「從點進去到畫面出現 0.8 秒」照片全黑 —— known 裡是之前畫過的同一批路徑，馬上放行。
+         還要原生回報畫好的那一版 ≥ 現在送出的最新一版（這次的照片真的畫上去了） */
+      if (this.shown && this.ready && paths.every(p => this.known.has(p)) && this.drawnGen >= this.gen && this.gen > 0) return true;
       await new Promise(r => setTimeout(r, 40));
     }
     return false;
