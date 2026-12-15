@@ -325,13 +325,20 @@ class SeamGpu {
             try{
               const ctx=pixels.getContext('2d',{colorSpace:this.color.colorSpace});if(!ctx)continue;
               ctx.imageSmoothingQuality='high';ctx.drawImage(image,0,0,pw,ph);
-              const d=ctx.getImageData(0,0,pw,ph);
-              if(isBlank(d.data)&&k>1/16)throw new Error('blank');
-              // GPU 記憶體不夠時 texImage2D 也不報錯，貼圖就是空的：先試傳一次，失敗就縮小再來
-              for(let i=3;i<d.data.length;i+=4){const a=d.data[i]/255;if(a!==1){d.data[i-3]*=a;d.data[i-2]*=a;d.data[i-1]*=a;}}
+              /* 12/15：分條讀回、分條上傳（每條最多約 4MB）。以前整張一次讀回 4800 萬像素＝60MB，
+                 和原圖同時在記憶體裡，導入時把網頁程序撐爆（re81 閃退） */
               while(gl.getError()!==gl.NO_ERROR){/* 清掉之前的錯誤 */}
               gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
-              gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,pw,ph,0,gl.RGBA,gl.UNSIGNED_BYTE,d.data);
+              gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,pw,ph,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+              if(gl.getError()===gl.OUT_OF_MEMORY&&k>1/16)throw new Error('gpu memory');
+              const rows=Math.max(1,Math.floor((4<<20)/(pw*4)));let any=false,d:ImageData|null=null;
+              for(let y=0;y<ph;y+=rows){
+                const rh=Math.min(rows,ph-y);d=ctx.getImageData(0,y,pw,rh);
+                if(!any&&!isBlank(d.data))any=true;
+                for(let i=3;i<d.data.length;i+=4){const a=d.data[i]/255;if(a!==1){d.data[i-3]*=a;d.data[i-2]*=a;d.data[i-1]*=a;}}
+                gl.texSubImage2D(gl.TEXTURE_2D,0,0,y,pw,rh,gl.RGBA,gl.UNSIGNED_BYTE,d.data);
+              }
+              if(!any&&k>1/16)throw new Error('blank');
               if(gl.getError()===gl.OUT_OF_MEMORY&&k>1/16)throw new Error('gpu memory');
               data=d;break;
             }catch{/* 記憶體不夠：再縮小一半 */}

@@ -1533,7 +1533,7 @@ const ThumbCanvas = React.memo<{
     paint();                                 // 剛掛上來（或換照片）先補畫一次
     const h = host.current;
     // 卸下時把倉庫的畫布還回去（拿下來），下一次進分頁才能直接再掛上
-    return () => { set.delete(paint); drawn.current = ''; h?.replaceChildren(); };
+    return () => { set.delete(paint); drawn.current = ''; h?.replaceChildren(); const c = copy.current; if (c) { c.width = c.height = 1; copy.current = null; } };
   }, [painters, paint]);
   return <div ref={host} className="absolute inset-0" />;
 });
@@ -4392,7 +4392,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     buffers.current = { preview: empty(), fast: empty() } as typeof buffers.current;
     filterPixelCacheRef.current = {}; cacheOrderRef.current = [];
     extremeBuffersRef.current = { activeToolId: '', base: null, min: null, max: null };
-    lut0StateRef.current = {} as any; pixelBufferCanvasRef.current = null;
+    lut0StateRef.current = {} as any; (pixelBufferCanvasRef.current && (pixelBufferCanvasRef.current.width = pixelBufferCanvasRef.current.height = 1)), pixelBufferCanvasRef.current = null;
   }, []);
 
   /**
@@ -5163,7 +5163,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     }
     const scratch = pixelBufferCanvasRef.current;
     if (scratch) scratch.width = scratch.height = 0;
-    pixelBufferCanvasRef.current = null;
+    (pixelBufferCanvasRef.current && (pixelBufferCanvasRef.current.width = pixelBufferCanvasRef.current.height = 1)), pixelBufferCanvasRef.current = null;
   }, []);
   /* 鍵裡放照片的短編號，不放網址本身：照片網址可能是好幾 MB 的 data URL，
      每次重畫 React 比對 25 顆縮圖的 id 字串都要逐字比過一遍，點一下就卡上百毫秒。 */
@@ -7767,7 +7767,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     compiledNoisePatternRef.current = null;
     lut0CanvasRef.current = null;
     lut100CanvasRef.current = null;
-    pixelBufferCanvasRef.current = null;
+    (pixelBufferCanvasRef.current && (pixelBufferCanvasRef.current.width = pixelBufferCanvasRef.current.height = 1)), pixelBufferCanvasRef.current = null;
 
     if (lazyCacheTimeoutRef.current) {
       clearTimeout(lazyCacheTimeoutRef.current);
@@ -8165,7 +8165,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         lut0StateRef.current = {};
         lut0CanvasRef.current = null;
         lut100CanvasRef.current = null;
-        pixelBufferCanvasRef.current = null;
+        (pixelBufferCanvasRef.current && (pixelBufferCanvasRef.current.width = pixelBufferCanvasRef.current.height = 1)), pixelBufferCanvasRef.current = null;
         cachedBlurCanvasRef.current = null;
         cachedSoftCanvasRef.current = null;
         cachedNoise2CanvasRef.current = null;
@@ -10271,7 +10271,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     extremeBuffersRef.current = { activeToolId: '', base: null, min: null, max: null };
     fastPreviewCacheRef.current.active = false;
     lut0StateRef.current = {} as any; lut0CanvasRef.current = null; lut100CanvasRef.current = null;
-    pixelBufferCanvasRef.current = null;
+    (pixelBufferCanvasRef.current && (pixelBufferCanvasRef.current.width = pixelBufferCanvasRef.current.height = 1)), pixelBufferCanvasRef.current = null;
     cachedBlurCanvasRef.current = null; cachedSoftCanvasRef.current = null; cachedNoise2CanvasRef.current = null;
     cachedHalationCanvasRef.current = null; cachedVignetteCanvasRef.current = null;
     blurCacheStateRef.current = null; softCacheStateRef.current = null; noise2CacheStateRef.current = null; halationCacheStateRef.current = null;
