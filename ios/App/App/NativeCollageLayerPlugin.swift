@@ -348,13 +348,30 @@ final class FilmBox { var cg: CGImage? }
        內容（照片、色表、特效、版面）一變就先藏起來，等新的拍好才再露出 —— 不會露出舊內容 */
     let backdropBox = CALayer(), backdropImg = CALayer()
     var backdropSig = "", sigNow = "", sigSince = 0.0
+    /* 內容指紋：只看照片、色表、特效、變暗（捏合時畫面外的格子會被跳過，不能把「有哪些格子」算進來）。
+       版面另外比：拍底圖時記下每張照片在整張裡的相對位置，現在看得到的每一張都要對得上（看不到的不算） */
+    var backdropPlaces: [String: CGRect] = [:]
     func contentSig() -> String {
         guard let s = sceneRect, s.width > 0, !cells.isEmpty else { return "" }
-        func n(_ r: CGRect) -> String { String(format: "%.4f,%.4f,%.4f,%.4f;", (r.minX - s.minX) / s.width, (r.minY - s.minY) / s.width, r.width / s.width, r.height / s.width) }
-        var p = String(format: "%.1f|", contentScaleFactor)
-        for c in cells { p += c.path + "|" + (c.cube ?? "") + "|" + (c.gcube ?? "") + "|" + (c.opticsKey ?? "") + "|\(c.dim)|\(c.seam?.g ?? -1)|" + n(c.rect) + n(c.place) }
-        p += "|" + (spatial?.key ?? "") + "|" + (solid.map { "\($0.color)" + n($0.rect) } ?? "") + "|" + backs.map { "\($0.color)" + n($0.rect) }.joined()
+        var seen = Set<String>(), p = String(format: "%.1f|", contentScaleFactor)
+        for c in cells.sorted(by: { $0.path < $1.path }) where seen.insert(c.path).inserted { p += c.path + "|" + (c.cube ?? "") + "|" + (c.gcube ?? "") + "|" + (c.opticsKey ?? "") + "|\(c.dim)|\(c.seam?.g ?? -1);" }
+        p += "|" + (spatial?.key ?? "") + "|" + (solid.map { "\($0.color)" } ?? "")
         return p
+    }
+    func normPlaces() -> [String: CGRect] {
+        guard let s = sceneRect, s.width > 0 else { return [:] }
+        var m: [String: CGRect] = [:]
+        for c in cells { m[c.path] = CGRect(x: (c.place.minX - s.minX) / s.width, y: (c.place.minY - s.minY) / s.width, width: c.place.width / s.width, height: c.place.height / s.width) }
+        return m
+    }
+    var lastPlaces: [String: CGRect] = [:], backdropFresh = false
+    /// 現在看得到的每張照片，相對位置都跟 ref 一樣（needAll：ref 裡一定要有這張）
+    static func placesClose(_ now: [String: CGRect], _ ref: [String: CGRect], needAll: Bool = false) -> Bool {
+        for (k, r) in now {
+            guard let o = ref[k] else { if needAll { return false }; continue }
+            if abs(o.minX - r.minX) > 0.002 || abs(o.minY - r.minY) > 0.002 || abs(o.width - r.width) > 0.002 || abs(o.height - r.height) > 0.002 { return false }
+        }
+        return true
     }
     /* 停住後補畫一次好拍底圖：同時只排一個（拖照片時內容每格都變，每次都排會多畫一倍、實測拖照片 p90 17→57ms） */
     private var snapCheckPending = false
@@ -365,7 +382,7 @@ final class FilmBox { var cg: CGImage? }
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
             guard let self = self else { return }
             self.snapCheckPending = false
-            guard !self.sigNow.isEmpty, self.backdropSig != self.sigNow else { return }
+            guard !self.sigNow.isEmpty, !self.backdropFresh else { return }
             if CACurrentMediaTime() - self.sigSince < 0.3 { self.scheduleSnapCheck(); return }   // 還在變：晚點再看
             if !self.moving { self.setNeedsDisplay() }
         }
@@ -373,10 +390,12 @@ final class FilmBox { var cg: CGImage? }
     func syncBackdrop() {
         guard let sup = superview else { return }
         let sig = contentSig()
-        if sig != sigNow {
-            sigNow = sig; sigSince = CACurrentMediaTime()
+        let pl = normPlaces()
+        if sig != sigNow || !Self.placesClose(pl, lastPlaces) {   // 內容或版面有變：重新計時，停住後再拍
+            sigNow = sig; lastPlaces = pl; sigSince = CACurrentMediaTime()
             if !sig.isEmpty { scheduleSnapCheck() }
         }
+        backdropFresh = backdropImg.contents != nil && !sig.isEmpty && backdropSig == sig && Self.placesClose(pl, backdropPlaces, needAll: true)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         if backdropBox.superlayer !== sup.layer {
             backdropBox.masksToBounds = true; backdropBox.addSublayer(backdropImg)
@@ -387,7 +406,7 @@ final class FilmBox { var cg: CGImage? }
         let vc = viewClip ?? bounds
         backdropBox.frame = vc.offsetBy(dx: org.x, dy: org.y)
         if let s = sceneRect { backdropImg.frame = s.offsetBy(dx: -vc.minX, dy: -vc.minY) }
-        backdropBox.isHidden = isHidden || backdropImg.contents == nil || sig.isEmpty || backdropSig != sig || sceneRect == nil || anim != nil
+        backdropBox.isHidden = isHidden || backdropImg.contents == nil || !backdropFresh || sceneRect == nil || anim != nil
         CATransaction.commit()
     }
     /// 每張照片解好的版本（照片路徑 → 解到多大、影像）。只在需要更清楚時才重解
@@ -909,10 +928,10 @@ final class FilmBox { var cg: CGImage? }
         inFlight += 1
         Self.dbgInc("submit")
         /* 底圖：整張在預覽框裡、全畫好、沒在動、內容停住 0.3 秒、還沒拍過這份內容 → 這一格順便拍下來（背景、低優先） */
-        var snap: (sig: String, rect: CGRect)? = nil
-        if isReady, !moving, axf == nil, !sigNow.isEmpty, backdropSig != sigNow, CACurrentMediaTime() - sigSince >= 0.3,
+        var snap: (sig: String, rect: CGRect, places: [String: CGRect])? = nil
+        if isReady, !moving, axf == nil, !sigNow.isEmpty, !backdropFresh, CACurrentMediaTime() - sigSince >= 0.3,
            let s = sceneRect, s.width > 1, s.height > 1, (viewClip ?? bounds).insetBy(dx: -0.5, dy: -0.5).contains(s) {
-            snap = (sigNow, CGRect(x: s.minX * k, y: ds.height - s.maxY * k, width: s.width * k, height: s.height * k).integral)
+            snap = (sigNow, CGRect(x: s.minX * k, y: ds.height - s.maxY * k, width: s.width * k, height: s.height * k).integral, normPlaces())
             Self.dbgInc("snap")
         }
         ABAIStage.value = "原生照片層 draw：送到背景"
@@ -932,13 +951,15 @@ final class FilmBox { var cg: CGImage? }
             do { _ = try ctx.startTask(toRender: frame, to: dest) } catch { err = "合成：\(error)" }
             if let sn = snap, err.isEmpty {
                 DispatchQueue.global(qos: .utility).async {
-                    let cg = ctx.createCGImage(frame, from: sn.rect, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.displayP3))
+                    /* 半解析度就夠（只在快速縮回、畫面在動的那一兩格露出），GPU 工作只剩 1/4，不跟拖照片搶 */
+                    let h = CGAffineTransform(scaleX: 0.5, y: 0.5)
+                    let cg = ctx.createCGImage(frame.cropped(to: sn.rect).transformed(by: h), from: sn.rect.applying(h).integral, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.displayP3))
                     DispatchQueue.main.async { [weak self] in
-                        guard let self = self, let cg = cg, self.sigNow == sn.sig else { return }
+                        guard let self = self, let cg = cg, self.sigNow == sn.sig, Self.placesClose(self.normPlaces(), sn.places) else { return }
                         CATransaction.begin(); CATransaction.setDisableActions(true)
                         self.backdropImg.contents = cg
                         CATransaction.commit()
-                        self.backdropSig = sn.sig; Self.snapCount += 1; self.syncBackdrop()
+                        self.backdropSig = sn.sig; self.backdropPlaces = sn.places; Self.snapCount += 1; self.syncBackdrop()
                     }
                 }
             }
@@ -1363,7 +1384,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func hide(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             self.view?.purge()
-            if let v = self.view { CATransaction.begin(); CATransaction.setDisableActions(true); v.backdropImg.contents = nil; v.backdropBox.removeFromSuperlayer(); CATransaction.commit(); v.backdropSig = "" }   // 底圖跟著原生層一起拿掉
+            if let v = self.view { CATransaction.begin(); CATransaction.setDisableActions(true); v.backdropImg.contents = nil; v.backdropBox.removeFromSuperlayer(); CATransaction.commit(); v.backdropSig = ""; v.backdropPlaces = [:]; v.backdropFresh = false }   // 底圖跟著原生層一起拿掉
             self.spatialKey = ""; self.work = nil
             self.view?.removeFromSuperview()
             self.view = nil
