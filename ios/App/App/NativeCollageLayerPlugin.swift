@@ -438,7 +438,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         if let l = levels[path], l.side == d.side {
             if l.level == exact { return l.image }
             let r = Double(smax) / pow(0.5.squareRoot(), Double(l.level))
-            if changing && r >= 0.5 && r <= 1.0 { return l.image }
+            /* 12/16 真錄影 re107：靜止時位置有極小抖動會被當成「在動」，層級來回切一格（清晰度閃一下）→ 手上那層只要在合適範圍（1～2 倍）就一直沿用 */
+            if r >= 0.5 && r <= 1.0 { return l.image }
         }
         let want = changing && zoomIn ? exact - 1 : exact
         if want <= 0 { return nil }
