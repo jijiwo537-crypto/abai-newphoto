@@ -364,7 +364,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             let frames = self.film; self.film = []; let nats = self.filmNat; self.filmNat = []; let bigs = self.filmBig; self.filmBig = []
             let cost = self.filmCost.sorted(); self.filmCost = []
             ABAICollageLayerView.timingLock.lock(); let plog = ABAICollageLayerView.presentLog; ABAICollageLayerView.presentLog = []; let pDrop = ABAICollageLayerView.presentDropped; ABAICollageLayerView.presentDropped = 0; ABAICollageLayerView.presentLogOn = false; ABAICollageLayerView.filmFrame = nil
-            let natDbg = ABAICollageLayerView.dbg.sorted { $0.key < $1.key }.map { "\($0.key)\($0.value)" }.joined(separator: " "); ABAICollageLayerView.dbg = [:]
+            let natDbg = ABAICollageLayerView.dbg.sorted { $0.key < $1.key }.map { "\($0.key)\($0.value)" }.joined(separator: " ") + " 合成器\(self.compositorView()?.compositorOn == true ? "開" : "關") 最後\(ABAICollageLayerView.lastComp)"; ABAICollageLayerView.dbg = [:]
             ABAICollageLayerView.timingLock.unlock()
             var pChg = 0, pGap = 0.0, pPrev = "", pLast = plog.first?.0 ?? 0
             /* 色表比較只看「|」後面；前面是這一格畫了幾張、缺什麼 */

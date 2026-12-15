@@ -323,7 +323,9 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         } else { layer.mask = nil }
         CATransaction.commit()
         compositorOn = true
+        Self.lastComp = String(format: "s%.3f dx%.1f dy%.1f", s, dx, dy)
     }
+    static var lastComp = ""
     /// 這張要畫的位置跟螢幕上那張不同（差超過 0.25 點）→ 要跟位移同一交易上屏
     func frameCanvasDiffers(_ r: CGRect?) -> Bool {
         guard let a = r, let b = shownCanvas else { return r != nil }
@@ -943,6 +945,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                     drawable.present()
                     CATransaction.commit()
                     if !self.compositorOn { (self.layer as? CAMetalLayer)?.presentsWithTransaction = false }
+                    Self.dbgInc(self.compositorOn ? "txnOn" : "txnOff")   // 12/16 偵錯：交易上屏後合成器還開著（照片有位移＋遮罩）幾次
                     if syncThis {   // 同步對帳：合成器已把畫面對到最新一版的位置 → 記最新版號，時間取下一次上屏（約 1 格後）
                         let unix = Date().timeIntervalSince1970 * 1000 + 1000.0 / 60
                         Self.timingLock.lock(); Self.syncLog.append([Double(self.generation), unix]); if Self.syncLog.count > 600 { Self.syncLog.removeFirst(Self.syncLog.count - 600) }; Self.timingLock.unlock()
