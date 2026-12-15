@@ -654,6 +654,7 @@ export class NativeCollageLayer {
   private queued: { l: number; t: number; w: number; h: number; at: number } | null = null;
   private qRaf = 0;
   private queuedKey = '';
+  private directSendAt = 0;
   private rectOverride: { left: number; top: number; width: number; height: number; right: number; bottom: number } | null = null;
   private queueMove(r: DOMRect) {
     const key = `${r.left},${r.top},${r.width},${r.height}`;
@@ -664,6 +665,7 @@ export class NativeCollageLayer {
       if (q && performance.now() - q.at < 8) { this.qRaf = requestAnimationFrame(fire); return; }   // 同一格量到的：等下一格
       this.qRaf = 0; this.queued = null;
       if (!q || !this.last || !this.shown) return;
+      if (this.directSendAt > q.at) return;   // 這中間已經正式重畫送過更新的位置：舊的排隊位置丟掉（不然原生會跳回上一格的大小）
       this.rectOverride = { left: q.l, top: q.t, width: q.w, height: q.h, right: q.l + q.w, bottom: q.t + q.h };
       try { sendWhy = 'track'; this.send(this.last.canvas, this.last.cells, true); } finally { this.rectOverride = null; }
     };
@@ -731,6 +733,7 @@ export class NativeCollageLayer {
     const cs = canvas.style, win = cs.position === 'absolute' ? `${cs.left},${cs.top},${cs.width},${cs.height}` : 'full';
     if (reuse && this.last!.win !== undefined && win !== this.last!.win) { const g = globalThis as any; if (g.__abaiSendLog) g.__abaiSendLog.push(`${Math.round(performance.now())}${sendWhy || '?'}略`); return; }
     const CW = reuse ? this.last!.cw : canvas.width, CH = reuse ? this.last!.ch : canvas.height;
+    if (!this.rectOverride) { this.directSendAt = performance.now(); this.queuedKey = ''; }
     const rect = this.rectOverride ?? (this.animRect && performance.now() < this.animUntil ? this.animRect : canvas.getBoundingClientRect());
     const nkey =`${rect.left},${rect.top},${rect.width},${rect.height}`;
     /* 12/9：捏合第一格是網頁整張重畫（不是 CSS 移動），位置也變了，一樣要補邊（逐格錄影：第一格閃黑 22 塊）。
