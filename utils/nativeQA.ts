@@ -894,7 +894,7 @@ async function scenarioPro(run: string) {
       const now = performance.now(); frames.push(now - last); last = now;
       if (cadence && i === 0) cadence.first = now - pressedAt;
       if (i === 0) { const rr = (qw.__abaiCollageRender || []).slice(fr0) as number[], dd = (qw.__sceneColourStats?.layerDraw || []).slice(fd0) as number[];
-        firstWhy = `第一格 ${Math.round(frames[0])}ms：按下到第一格 ${Math.round(now - pressedAt)}ms、事件 ${handler[0].toFixed(1)}ms、網頁畫 ${rr.map(v => v.toFixed(1)).join('+') || '0 次'}、原生層畫 ${dd.map(v => v.toFixed(1)).join('+') || '0 次'}（其中送原生那步 ${((qw.__sceneColourStats?.layerEnd || []).slice(fe0) as number[]).map(v => v.toFixed(1)).join('+') || '-'}）、送原生 ${(qw.__abaiLayerState?.sent ?? 0) - fs0} 次；${crumbsBetween(pressedAt - 5, now).slice(-4).join('／') || '沒有紀錄點'}`; }
+        firstWhy = `第一格 ${Math.round(frames[0])}ms：按下到第一格 ${Math.round(now - pressedAt)}ms、事件 ${handler[0].toFixed(1)}ms、網頁畫 ${rr.map(v => v.toFixed(1)).join('+') || '0 次'}、原生層畫 ${dd.map(v => v.toFixed(1)).join('+') || '0 次'}（其中送原生那步 ${((qw.__sceneColourStats?.layerEnd || []).slice(fe0) as number[]).map(v => v.toFixed(1)).join('+') || '-'}）、送原生 ${(qw.__abaiLayerState?.sent ?? 0) - fs0} 次；分段 ${Object.entries(qw.__abaiSceneSect || {}).map(([k, v]) => `${k} ${(v as number).toFixed(1)}`).join('、') || '-'}；${crumbsBetween(pressedAt - 5, now).slice(-4).join('／') || '沒有紀錄點'}`; }
     }
     if (releaseAudit) { await sleep(95); await releaseAudit('held'); }
     el.dispatchEvent(new Event('change', { bubbles: true })); el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));

@@ -49,9 +49,10 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
       const newW=layout===AROUND?next.cw:next.iw,newH=layout===AROUND?next.ch:next.ih;
       holes=holes.map(h=>({...h,x:h.x/oldW*newW,y:h.y/oldH*newH}));
     }
-    const debugPaintStart = import.meta.env.DEV ? performance.now() : 0;
-    const debugSections:Record<string,number>={};let debugPrevious=debugPaintStart;
-    const debugSection=(name:string)=>{if(import.meta.env.DEV){const now=performance.now();debugSections[name]=now-debugPrevious;debugPrevious=now;}};
+    const debugPaintStart = performance.now();
+    /* 12/16：分段計時正式版也記（測試找第一格慢在哪一段；每格只多十幾次讀時鐘） */
+    const debugSections:Record<string,number>={};let debugPrevious=debugPaintStart;(globalThis as any).__abaiSceneSect=debugSections;
+    const debugSection=(name:string)=>{const now=performance.now();debugSections[name]=now-debugPrevious;debugPrevious=now;};
     const {selectedTarget, selectedPatternSide, selectedObj, baseSelected} = chromeSelectionRef.current;
     if (!imageState) return;
     // 所有繪製路線共用這道檢查，包含暫停和選取的 effect。改畫布大小會立刻清空它，所以過渡動畫進行中絕不改大小
