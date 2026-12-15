@@ -323,6 +323,7 @@ final class FilmBox { var cg: CGImage? }
             if layer.mask !== m { layer.mask = m }
         } else { layer.mask = nil }
         CATransaction.commit()
+        syncBackdrop()
         compositorOn = true
         Self.lastComp = String(format: "s%.3f dx%.1f dy%.1f", s, dx, dy)
     }
@@ -333,11 +334,46 @@ final class FilmBox { var cg: CGImage? }
         return abs(a.minX - b.minX) > 0.25 || abs(a.minY - b.minY) > 0.25 || abs(a.width - b.width) > 0.25 || abs(a.height - b.height) > 0.25
     }
     func resetCompositor() {
+        syncBackdrop()
         guard compositorOn else { return }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         layer.setAffineTransform(.identity); layer.mask = nil
         CATransaction.commit()
         compositorOn = false
+    }
+    /* 12/16 閃黑（re116 第 381 格）：快速縮回時合成器把上一張（只有螢幕大小）縮小對位，四周沒內容 → 露出底下的黑。
+       一線 App 的做法：整張墊一張底圖。拼圖整張都在畫面裡、停住、內容沒變 0.3 秒時，把那一格上屏的畫面（同一份合成，
+       像素一模一樣）拍下來，放在原生層正下方、每次都跟著整張拼圖的位置（sceneRect）走、裁在預覽框（viewClip）裡。
+       內容（照片、色表、特效、版面）一變就先藏起來，等新的拍好才再露出 —— 不會露出舊內容 */
+    let backdropBox = CALayer(), backdropImg = CALayer()
+    var backdropSig = "", sigNow = "", sigSince = 0.0
+    func contentSig() -> String {
+        guard let s = sceneRect, s.width > 0, !cells.isEmpty else { return "" }
+        func n(_ r: CGRect) -> String { String(format: "%.4f,%.4f,%.4f,%.4f;", (r.minX - s.minX) / s.width, (r.minY - s.minY) / s.width, r.width / s.width, r.height / s.width) }
+        var p = String(format: "%.1f|", contentScaleFactor)
+        for c in cells { p += c.path + "|" + (c.cube ?? "") + "|" + (c.gcube ?? "") + "|" + (c.opticsKey ?? "") + "|\(c.dim)|\(c.seam?.g ?? -1)|" + n(c.rect) + n(c.place) }
+        p += "|" + (spatial?.key ?? "") + "|" + (solid.map { "\($0.color)" + n($0.rect) } ?? "") + "|" + backs.map { "\($0.color)" + n($0.rect) }.joined()
+        return p
+    }
+    func syncBackdrop() {
+        guard let sup = superview else { return }
+        let sig = contentSig()
+        if sig != sigNow {
+            sigNow = sig; sigSince = CACurrentMediaTime()
+            if !sig.isEmpty { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.setNeedsDisplay() } }   // 停住後補畫一次好拍底圖
+        }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if backdropBox.superlayer !== sup.layer {
+            backdropBox.masksToBounds = true; backdropBox.addSublayer(backdropImg)
+            backdropImg.contentsGravity = .resize
+            sup.layer.insertSublayer(backdropBox, below: layer)
+        }
+        let org = CGPoint(x: center.x - bounds.width / 2, y: center.y - bounds.height / 2)
+        let vc = viewClip ?? bounds
+        backdropBox.frame = vc.offsetBy(dx: org.x, dy: org.y)
+        if let s = sceneRect { backdropImg.frame = s.offsetBy(dx: -vc.minX, dy: -vc.minY) }
+        backdropBox.isHidden = isHidden || backdropImg.contents == nil || sig.isEmpty || backdropSig != sig || sceneRect == nil || anim != nil
+        CATransaction.commit()
     }
     /// 每張照片解好的版本（照片路徑 → 解到多大、影像）。只在需要更清楚時才重解
     private var decoded: [String: (side: Int, image: CIImage)] = [:]
@@ -618,6 +654,7 @@ final class FilmBox { var cg: CGImage? }
            → 交易上屏後立刻 flush（見上屏那段），這裡維持 2 格 */
         if inFlight >= 2 { Self.dbgInc("busy"); redrawAfterFlight = true; return }   // 背景還有兩格沒送出：先不畫（drawQueued 保持），做完再補
         drawQueued = false
+        syncBackdrop()
         let drawStart = CACurrentMediaTime()
         let ds = drawableSize
         /* 12/13 過場動畫中：照片、底色、畫布範圍套這一格的變換（外圍底色和可畫範圍不動，跟網頁一樣只有預覽框在動） */
@@ -856,6 +893,13 @@ final class FilmBox { var cg: CGImage? }
         let cubeSig = Self.presentLogOn ? "畫\(placedCells.count + directCells + cells.filter { $0.seam != nil }.count)/\(cells.count) 缺圖\(missDec) 缺色表\(missCube)" + (seamGaps > 0 ? " 縫\(seamGaps / 2)" : "") + (moving ? " 移動" : "") + "|" + cells.map { $0.cube ?? "-" }.joined(separator: ",") : ""
         inFlight += 1
         Self.dbgInc("submit")
+        /* 底圖：整張在預覽框裡、全畫好、沒在動、內容停住 0.3 秒、還沒拍過這份內容 → 這一格順便拍下來（背景、低優先） */
+        var snap: (sig: String, rect: CGRect)? = nil
+        if isReady, !moving, axf == nil, !sigNow.isEmpty, backdropSig != sigNow, CACurrentMediaTime() - sigSince >= 0.3,
+           let s = sceneRect, s.width > 1, s.height > 1, (viewClip ?? bounds).insetBy(dx: -0.5, dy: -0.5).contains(s) {
+            snap = (sigNow, CGRect(x: s.minX * k, y: ds.height - s.maxY * k, width: s.width * k, height: s.height * k).integral)
+            Self.dbgInc("snap")
+        }
         ABAIStage.value = "原生照片層 draw：送到背景"
         renderQueue.async { [weak self] in
             let waitStart = CACurrentMediaTime()
@@ -871,6 +915,18 @@ final class FilmBox { var cg: CGImage? }
             var err = ""
             let tt0 = CACurrentMediaTime()
             do { _ = try ctx.startTask(toRender: frame, to: dest) } catch { err = "合成：\(error)" }
+            if let sn = snap, err.isEmpty {
+                DispatchQueue.global(qos: .utility).async {
+                    let cg = ctx.createCGImage(frame, from: sn.rect, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.displayP3))
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self = self, let cg = cg, self.sigNow == sn.sig else { return }
+                        CATransaction.begin(); CATransaction.setDisableActions(true)
+                        self.backdropImg.contents = cg
+                        CATransaction.commit()
+                        self.backdropSig = sn.sig; self.syncBackdrop()
+                    }
+                }
+            }
             /* 逐格錄影開著：GPU 畫完後，直接讀「真正要上屏的那張畫布」縮成寬 300 小圖
                （12/10：改讀合成前的畫面描述會漏掉照片貼圖，錄到整片底色 → 假全黑） */
             /* 12/14 實機：讀回改到另一條佇列後，① 上屏那一刻常常還沒讀好 → 錄影沿用上一格；② 讀的時候畫布可能已被下一格重用 →
@@ -1292,6 +1348,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func hide(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             self.view?.purge()
+            if let v = self.view { CATransaction.begin(); CATransaction.setDisableActions(true); v.backdropImg.contents = nil; v.backdropBox.removeFromSuperlayer(); CATransaction.commit(); v.backdropSig = "" }   // 底圖跟著原生層一起拿掉
             self.spatialKey = ""; self.work = nil
             self.view?.removeFromSuperview()
             self.view = nil
