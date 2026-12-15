@@ -325,9 +325,10 @@ final class FilmBox { var cg: CGImage? }
         CATransaction.commit()
         syncBackdrop()
         compositorOn = true
-        Self.lastComp = String(format: "s%.3f dx%.1f dy%.1f", s, dx, dy)
+        Self.lastComp = String(format: "s%.3f dx%.1f dy%.1f 底圖拍%d%@", s, dx, dy, Self.snapCount, backdropBox.isHidden ? "未墊" : "有墊")
     }
     static var lastComp = ""
+    static var snapCount = 0   // 底圖拍了幾次（不分錄影與否，測試報告看得到）
     /// 這張要畫的位置跟螢幕上那張不同（差超過 0.25 點）→ 要跟位移同一交易上屏
     func frameCanvasDiffers(_ r: CGRect?) -> Bool {
         guard let a = r, let b = shownCanvas else { return r != nil }
@@ -923,7 +924,7 @@ final class FilmBox { var cg: CGImage? }
                         CATransaction.begin(); CATransaction.setDisableActions(true)
                         self.backdropImg.contents = cg
                         CATransaction.commit()
-                        self.backdropSig = sn.sig; self.syncBackdrop()
+                        self.backdropSig = sn.sig; Self.snapCount += 1; self.syncBackdrop()
                     }
                 }
             }
