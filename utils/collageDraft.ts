@@ -71,7 +71,7 @@ async function putBlob(src: string): Promise<string | null> {
 async function putBlobOnce(src: string): Promise<string | null> {
   const hit = savedSrc.get(src);
   if (hit) {
-    const existing = await tx<Blob>(STORE_BLOBS, 'readonly', s => s.get(hit) as IDBRequest<Blob>);
+    const existing = await database.readAsset(STORE_BLOBS, hit);
     if (existing instanceof Blob && existing.size > 0) return hit;
     savedSrc.delete(src);
   }
@@ -81,9 +81,9 @@ async function putBlobOnce(src: string): Promise<string | null> {
     const blob = await response.blob();
     if (!blob.size) return null;
     const id = `b${Date.now().toString(36)}-${blobSeq++}`;
-    const written = await tx<IDBValidKey>(STORE_BLOBS, 'readwrite', s => s.put(blob, id));
-    if (written == null) return null;
-    const verified = await tx<Blob>(STORE_BLOBS, 'readonly', s => s.get(id) as IDBRequest<Blob>);
+    const written = await database.writeAsset(STORE_BLOBS, id, blob);
+    if (!written) return null;
+    const verified = await database.readAsset(STORE_BLOBS, id);
     if (!(verified instanceof Blob) || !verified.size) return null;
     savedSrc.set(src, id);
     return id;
@@ -138,7 +138,7 @@ async function internalize(value: any, urls: Map<string, string>): Promise<any> 
         const id = v.slice(4);
         let url = urls.get(id);
         if (!url) {
-          const blob = await tx<Blob>(STORE_BLOBS, 'readonly', s => s.get(id) as IDBRequest<Blob>);
+          const blob = await database.readAsset(STORE_BLOBS, id);
           if (blob instanceof Blob && blob.size > 0) {
             url = URL.createObjectURL(await memBlob(blob));
             urls.set(id, url);

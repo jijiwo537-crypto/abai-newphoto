@@ -1,3 +1,13 @@
+type StoredPhoto = Blob | string | { bytes: ArrayBuffer; type: string };
+
+export function decodePhoto(value: unknown): Blob | string | null | undefined {
+  if (value === undefined || value === null) return value as null | undefined;
+  if (value instanceof Blob || typeof value === 'string') return value;
+  if (typeof value === 'object' && 'bytes' in value && value.bytes instanceof ArrayBuffer &&
+      'type' in value && typeof value.type === 'string') return new Blob([value.bytes], { type: value.type });
+  return null;
+}
+
 /** 只快取可用的連線。WebKit 回收連線、別的分頁升級或開啟失敗後，下次操作重開。 */
 export function draftDatabase(name: string, stores: string[]) {
   let pending: Promise<IDBDatabase | null> | undefined;
@@ -67,5 +77,34 @@ export function draftDatabase(name: string, stores: string[]) {
       return () => req.result;
     });
   }
-  return { transaction, request };
+  // iPhone Safari 有時連 1 byte 的 Blob 都無法存入 IndexedDB。只在這種錯誤下
+  // 以原始位元組重試整筆交易，保留 MIME。配額不足與其他寫入錯誤照常回報。
+  let requiresBytes = false;
+  async function writeAsset(store: string, key: string, value: Blob | string | undefined,
+    writeMeta?: (s: IDBObjectStore) => void): Promise<boolean> {
+    let blobRejected = false;
+    const commit = (data: StoredPhoto | undefined) => transaction(store, 'readwrite', t => {
+      const s = t.objectStore(store);
+      if (data !== undefined) {
+        const put = s.put(data, key);
+        if (data instanceof Blob) put.onerror = () => {
+          blobRejected = put.error?.name === 'UnknownError' && /Blob\/File/.test(put.error.message);
+        };
+      }
+      writeMeta?.(s);
+      return () => true;
+    });
+    if (!(value instanceof Blob)) return !!await commit(value);
+    if (!requiresBytes) {
+      if (await commit(value)) return true;
+      if (!blobRejected) return false;
+    }
+    const ok = await commit({ bytes: await value.arrayBuffer(), type: value.type });
+    if (ok) requiresBytes = true;
+    return !!ok;
+  }
+  async function readAsset(store: string, key: string) {
+    return decodePhoto(await request<StoredPhoto>(store, 'readonly', s => s.get(key)));
+  }
+  return { transaction, request, writeAsset, readAsset };
 }

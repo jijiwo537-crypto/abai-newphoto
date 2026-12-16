@@ -1,4 +1,4 @@
-import { draftDatabase } from './draftDatabase';
+import { draftDatabase, decodePhoto } from './draftDatabase';
 import { memBlob } from './memBlob';
 import { isNative } from './native';
 /**
@@ -45,8 +45,8 @@ function readSnapshot() {
   return database.transaction(STORE, 'readonly', t => {
     const store = t.objectStore(STORE);
     const meta = store.get(META_KEY) as IDBRequest<ToolDraftMeta | undefined>;
-    const photo = store.get(BLOB_KEY) as IDBRequest<Blob | string | undefined>;
-    return () => ({ meta: meta.result, photo: photo.result });
+    const photo = store.get(BLOB_KEY);
+    return () => ({ meta: meta.result, photo: decodePhoto(photo.result) });
   });
 }
 
@@ -206,7 +206,7 @@ async function storeStateAsset(src: string): Promise<string | null> {
   }
   if (cached) {
     if (Date.now() - (verifiedAt.get(cached) ?? 0) < VERIFY_EVERY_MS) return cached;
-    const hit = await tx<Blob>('readonly', s => s.get(cached) as IDBRequest<Blob>);
+    const hit = await database.readAsset(STORE, cached);
     if (hit instanceof Blob && hit.size > 0) { verifiedAt.set(cached, Date.now()); return cached; }
     storedAssets.delete(src); verifiedAt.delete(cached);
   }
@@ -216,9 +216,9 @@ async function storeStateAsset(src: string): Promise<string | null> {
     const blob = await response.blob();
     if (!blob.size) return null;
     const key = `asset:${Date.now().toString(36)}-${assetSeq++}`;
-    const written = await tx<IDBValidKey>('readwrite', s => s.put(blob, key));
-    if (written == null) return null;
-    const verified = await tx<Blob>('readonly', s => s.get(key) as IDBRequest<Blob>);
+    const written = await database.writeAsset(STORE, key, blob);
+    if (!written) return null;
+    const verified = await database.readAsset(STORE, key);
     if (!(verified instanceof Blob) || !verified.size) return null;
     storedAssets.set(src, key); verifiedAt.set(key, Date.now());
     return key;
@@ -301,7 +301,7 @@ async function blobToUrl(blob: Blob, asFile: boolean): Promise<string> {
 /** 從資料庫讀一個附加照片。iOS 的資料庫偶爾第一次讀不到，等一下再讀一次 */
 async function readAsset(id: string): Promise<Blob | null> {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const blob = await tx<Blob>('readonly', s => s.get(id) as IDBRequest<Blob>);
+    const blob = await database.readAsset(STORE, id);
     if (blob instanceof Blob && blob.size > 0) return blob;
     if (attempt === 0) await new Promise(r => setTimeout(r, 150));
     else if (blob === null) throw new Error('draft-read-failed');
@@ -492,7 +492,7 @@ async function saveDraftNow(tool: ToolKind, src: string | null, state: any, resu
       }
     } else {
       if (photoOwner !== tool) return false;
-      const existing = await tx<Blob | string>('readonly', s => s.get(BLOB_KEY));
+      const existing = await database.readAsset(STORE, BLOB_KEY);
       if (!isFileRef(existing) && (!(existing instanceof Blob) || !existing.size)) return false;
     }
     /* state 給 null 的意思跟 src 一樣是「不要動它」（見上面的說明）。
@@ -510,11 +510,8 @@ async function saveDraftNow(tool: ToolKind, src: string | null, state: any, resu
       catch { noteFailure(); return false; }
     }
     const meta: ToolDraftMeta = { tool, savedAt: Date.now(), state: persistedState };
-    const committed = await database.transaction(STORE, 'readwrite', t => {
-      const store = t.objectStore(STORE);
-      if (photo !== undefined) store.put(photo, BLOB_KEY);
+    const committed = await database.writeAsset(STORE, BLOB_KEY, photo, store => {
       store.put(meta, META_KEY);
-      return () => true;
     });
     if (!committed) { noteFailure(); return false; }
     photoOwner = tool;
