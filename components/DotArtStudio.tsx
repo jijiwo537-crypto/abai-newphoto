@@ -600,7 +600,7 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
   const travel = (from: typeof undoStack, to: typeof undoStack, redo: boolean) => {
     commitSet();
     const step = from.current.pop(); if (!step) return;
-    if (step.set) applySnap(redo ? step.after : step.before);
+    if (!('key' in step)) applySnap(redo ? step.after : step.before);
     else {
       const m = edits.current.get(step.key);
       if (m) step.idx.forEach((i, j) => { m[i] = redo ? step.after[j] : step.before[j]; });

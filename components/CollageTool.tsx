@@ -849,7 +849,7 @@ interface ColorPickerProps {
   onClose: () => void;
   title: string;
   /** 下方那排色票。不給就用預設的韓系色（發光那邊給的是自己那組） */
-  swatches?: string[];
+  swatches?: readonly string[];
 }
 
 // --- 下方內嵌選色器元件 (支援手動輸入色號) ---
@@ -2445,7 +2445,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const original=decodedRegionPhotos.current.get(photo.src);if(!original)return;
       const id=`region-fx-${index}@${photo.src}`;
       const cv=fxCanvasOf({...photo,id,img:original},true,Math.max(Math.abs(imageTransform.w),Math.abs(imageTransform.h))*previewScaleRef.current,true);
-      const cached=objFxCache.current.get(id);if(!cv||!cached)return;
+      const cached=objFxCache.current.get(id);if(!cv||!cached||!('width' in cv)||typeof cv.width!=='number'||typeof cv.height!=='number')return;
       if(cv instanceof HTMLCanvasElement&&cv.dataset.regionImmutable==='1')return;
       const snapshot=document.createElement('canvas');
       if(snapshot.width!==cv.width)snapshot.width=cv.width;
@@ -3608,7 +3608,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const txt = choice.symbol;
       const { size, w, h } = prepareCreativeSymbolPlacement(txt, off.cw, off.ch);
       return {
-        id, type: 'text', text: txt, sym: txt, color: '#ffffff', size,
+        id, type: 'text' as const, text: txt, sym: txt, color: '#ffffff', size,
         fontFamily: SYMBOL_FONT, bold: false, italic: false,
         letterSpacing: 0, strokeWidth: 0, strokeColor: '#000000',
         glow: 0, glowColor: '#ffffff',  /* 符號是白色，發光同色 */
@@ -3623,7 +3623,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const w = Math.max(8, Math.round(short * SHAPE_DEFAULT_RATIO(it.kind)));
       const h = it.ratio ? Math.max(4, Math.round(w * it.ratio)) : w;
       return {
-        id, type: 'shape', kind: it.kind, hole: it.hole, filled: it.filled, shapeItemId: it.id,
+        id, type: 'shape' as const, kind: it.kind, hole: it.hole, filled: it.filled, shapeItemId: it.id,
         ...(isClefTex(it.hole) ? { dotSize: CLEF_TEX_DEFAULTS.size, dotGap: CLEF_TEX_DEFAULTS.gap, stripeN: CLEF_TEX_DEFAULTS.stripeN } : null),
         ...(isBackdropMask(it.kind)?maskDefaults(it.kind):{}),
         lineBase: WAVE_LIKE_KINDS.has(it.kind)
@@ -9150,7 +9150,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if(photoRegionRef.current)commitRegion(changePhotoTemplate(photoRegionRef.current,count,index));
     (setRegionAll(false),setSelectedRegionPhoto(null));setBaseSelected(false);
   };
-  const photoLayoutTimerRef=useRef<number>();
+  const photoLayoutTimerRef=useRef<number | undefined>(undefined);
   useEffect(()=>()=>window.clearTimeout(photoLayoutTimerRef.current),[]);
   const changePhotoLayoutOpen=(open:boolean)=>{
     // 幾何過渡期間保持完整的場景：每個動畫畫格都不清畫布、不做中間合成、不重新編碼照片

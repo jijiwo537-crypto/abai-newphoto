@@ -128,6 +128,7 @@ export interface EditorParams {
   maskShowOverlay: boolean;
   /* ── 多個遮色片（見 utils/masks）：上面那組 mask* 是「目前選中的那一個」，masks 存全部 ── */
   maskId?: string;
+  maskAutoV?: number;
   maskType?: MaskType;
   maskInvert?: boolean;
   maskRx?: number; maskRy?: number; maskFeather?: number;
@@ -2797,7 +2798,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const handleMaskPointerDown = (e: React.PointerEvent<SVGElement>, type: MaskDragType) => {
     e.preventDefault();
     e.stopPropagation();
-    try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch (err) { /* 沒抓到也無所謂 */ }
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) { /* 沒抓到也無所謂 */ }
     const pt = maskPoint(e); if (!pt) return;
     const p = paramsRef.current;
     const W = canvasBounds.width, H = canvasBounds.height;
@@ -2952,7 +2953,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       if (!p.maskStrokes.some(s => !s.e)) p.maskCreated = false;   // 全部擦光了
       const c = document.querySelector('#mask-svg-overlay [data-brush-cursor]'); c?.setAttribute('visibility', 'hidden');
     }
-    try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId); } catch (err) { /* 同上 */ }
+    try { e.currentTarget.releasePointerCapture(e.pointerId); } catch (err) { /* 同上 */ }
     activeDragRef.current = null;
     setIsInteracting(false);
     paramsRef.current = p;
@@ -9839,7 +9840,6 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     if (!tool && activeCategory === 'halation') tool = HALATION_TOOLS.find(t => t.id === activeToolId);
     if (!tool && activeCategory === 'grain') tool = GRAIN_TOOLS.find(t => t.id === activeToolId);
     if (!tool && activeCategory === 'mask') tool = MASK_TOOLS.find(t => t.id === activeToolId) || MASK_TYPE_TOOL_LIST.find(t => t.id === activeToolId);
-    if (!tool && activeCategory === 'fx') tool = (FX_TOOLS[activeFxId] || []).find(t => t.id === activeToolId);
     return tool;
   }, [activeToolId, selectedLutIdx, activeCategory, activeFxId]);
 
@@ -10739,14 +10739,14 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
             onPointerDown={(e) => { 
                 e.preventDefault(); 
                 try {
-                    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                    e.currentTarget.setPointerCapture(e.pointerId);
                 } catch(err) {}
                 setShowOriginal(true); 
             }} 
             onPointerUp={(e) => { 
                 e.preventDefault(); 
                 try {
-                    (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+                    e.currentTarget.releasePointerCapture(e.pointerId);
                 } catch(err) {}
                 setShowOriginal(false); 
             }} 
@@ -11961,7 +11961,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                       key={pItem.id}
                       value={typeof v === 'number' ? v : 0}
                       min={pItem.slider.min} max={pItem.slider.max} step={pItem.slider.step ?? 1}
-                      toolId={pItem.id} label={pItem.label} dense
+                      toolId={pItem.id} label={pItem.label} dense snapZero={false}
                       onUpdate={(id, val) => {
                         const nextParams = { ...paramsRef.current, [id]: val };
                         paramsRef.current = nextParams;
@@ -12858,7 +12858,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         {(() => {
           const enterCompose = () => {
               if (activeCategory === 'compose') return;
-              if (activeCategory !== 'compose') beforeComposeRef.current = { cat: activeCategory, tool: activeToolId };
+              beforeComposeRef.current = { cat: activeCategory, tool: activeToolId };
               // 在合成底部改變可用空間之前，先擷取實際已經縮放好的預覽。previewAspect 是 {w,h} 物件，不是數字比例；
               // 拿它來除會得到 NaN，第一次移動指標後裁切幾何就壞了
               const bounds = previewFitRef.current?.getBoundingClientRect();

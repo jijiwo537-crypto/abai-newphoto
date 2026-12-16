@@ -550,7 +550,7 @@ interface ColorPickerProps {
   onChange: (color: string) => void;
   onClose: () => void;
   /** 換掉預設的那一排色票。條紋的兩個顏色用的就是遮罩那一組（全 App 同一份）。 */
-  colors?: string[];
+  colors?: readonly string[];
   /** 有給的話，最上面會多一列「這個節點 ＋ 色號」，色票那一排就整排讓出來給色票 */
   headerLeft?: React.ReactNode;
 }
@@ -785,7 +785,7 @@ export const swatchStrip = (
  */
 export const ColorPickerPage: React.FC<{
   value: string;
-  colors?: string[];
+  colors?: readonly string[];
   onPick: (c: string) => void;
   onBack: () => void;
 }> = ({ value, colors, onPick, onBack }) => {
@@ -2146,7 +2146,7 @@ const LayoutEmptyPromptLayer: React.FC<{
 export const ColorPick: React.FC<{
   label: string;
   value: string;
-  colors?: string[];
+  colors?: readonly string[];
   onPick: (c: string) => void;
   /** 有給就不再原地攤開色票，改成叫呼叫端切到獨立的顏色頁 */
   onOpen?: () => void;
@@ -2300,7 +2300,7 @@ export const TextEditorPanel: React.FC<{
   pickRef.current = pickFont;
   /* 顏色改成「點進去有一頁」：這裡存的是那一頁要調哪個顏色。 */
   const [colorPage, setColorPage] = useState<
-    { value: string; colors?: string[]; onPick: (c: string) => void } | null
+    { value: string; colors?: readonly string[]; onPick: (c: string) => void } | null
   >(null);
   const [cat, setCat] = useState<FontCategory>('zh');
 
@@ -2486,7 +2486,7 @@ export const TextEditorPanel: React.FC<{
             <p className="pt-3 text-center text-[9px] tracking-wider text-white/25">字體僅供個人非商業用途使用</p>
           </div>
         )}
-        {!colorPage && tab !== 'font' && tab !== 'card' && (
+        {!colorPage && tab !== 'font' && (
           /* 每一頁只放兩三樣東西，上下空間夠用，不必捲動 */
           <div className={`space-y-3.5 pt-2 ${tab === 'shadow' ? 'pb-20' : 'pb-8'}`}>
             {tab === 'color' && <>
@@ -2536,25 +2536,6 @@ export const TextEditorPanel: React.FC<{
                 ))}
               </div>
             )}
-            {tab === 'bg' && <>
-              {/* 色票在上面：點一個顏色就加上背景；最前面那顆「無」拿掉背景 */}
-              <div className="flex items-center gap-2">
-                {/* 「無」：禁止圖標，跟最左那顆自訂顏色一樣大；按下去只亮一下 */}
-                <button onClick={() => onChange({ bgOn: false })} aria-label="無背景"
-                  className="shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-[#9a9a9a] active:text-white active:scale-90 transition-all">
-                  <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6">
-                    <circle cx="13" cy="13" r="11" /><line x1="5.2" y1="20.8" x2="20.8" y2="5.2" />
-                  </svg>
-                </button>
-                <div className="flex-1 min-w-0">
-                  {swatchRow(layer.bgOn ? (layer.bgColor || TEXT_BG_DEFAULT) : undefined, c => onChange({ bgColor: c, bgOn: true }), TEXT_COLORS)}
-                </div>
-              </div>
-              {/* 透明度：還沒選背景顏色之前是暗的、不能拉 */}
-              <div className={`px-2 transition-opacity ${layer.bgOn ? '' : 'opacity-35 pointer-events-none'}`}>
-                {slider('透明度', 100 - (layer.bgAlpha ?? 100), 0, 100, v => onChange({ bgAlpha: 100 - v }))}
-              </div>
-            </>}
             {tab === 'layout' && (
               <div className="space-y-3 px-2">
                 {/* 六種排列：橫排靠左／置中／靠右，直排靠上／置中／靠下 */}
@@ -2634,7 +2615,7 @@ export const ShapeEditorPanel: React.FC<{
   const canFeather = shapeSupportsFeather(layer.shape, layer.shapeFilled, layer.holeType);
   /* 顏色改成「點進去有一頁」（跟文字那一頁同一顆元件） */
   const [colorPage, setColorPage] = useState<
-    { value: string; colors?: string[]; onPick: (c: string) => void } | null
+    { value: string; colors?: readonly string[]; onPick: (c: string) => void } | null
   >(null);
 
   const slider = (label: string, value: number, min: number, max: number, onVal: (v: number) => void) => (
@@ -14504,7 +14485,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     // 雙指縮放不會跟捲頁衝突，所以不管手指落在哪裡都拿來縮放選中的物件
     const twoFingerOnSelection = selectedObjectPinch;
     const kind: 'floating' | 'cell' | 'layout' | null =
-      selectedObjectPinch ? (lockedTarget?.kind || (selectedFloatingId ? 'floating' : selectedIndex !== null ? 'cell' : 'layout'))
+      selectedObjectPinch && lockedTarget.kind !== 'canvas' ? lockedTarget.kind
       : scope === 'floating' ? 'floating'
       : scope === 'layout' ? 'layout'
       : twoFingerOnSelection ? (selectedFloatingId ? 'floating' : selectedIndex !== null ? 'cell' : 'layout')

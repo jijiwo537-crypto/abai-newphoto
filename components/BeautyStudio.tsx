@@ -150,6 +150,7 @@ interface Session {
 }
 
 interface BeautyStudioProps {
+  onPainted?: () => void;
   imageSrc: string;
   /** 嵌在編輯器裡：照片目前的構圖（畫面照構圖顯示，作畫仍在原圖座標，見 studioGeo） */
   geo?: GeoParams | null;
@@ -827,7 +828,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     return pr;
   }, [brushRadius, toBase]);
 
-  const localPoint = (e: React.PointerEvent) => {
+  const localPoint = (e: Pick<PointerEvent, 'clientX' | 'clientY'>) => {
     const view = viewRef.current!;
     const s = sessionRef.current!;
     const gw = sgRef.current.clientToWork(e.clientX, e.clientY);

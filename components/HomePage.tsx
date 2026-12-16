@@ -1723,14 +1723,13 @@ export const HomePage: React.FC<HomePageProps> = ({
                     inputMode="numeric"
                     autoComplete="one-time-code"
                     placeholder={'•'.repeat(OTP_LEN)}
-                    disabled={step === 'busy'}
                     /* 字距從 0.5em 收到 0.32em：8～10 位的時候 0.5em 會擠到框外面 */
                     className="w-full h-[52px] px-4 rounded-[12px] bg-white/[0.05] border border-white/10 outline-none focus:border-white/30 text-center text-[22px] font-bold tabular-nums tracking-[0.32em] indent-[0.32em] text-white placeholder:text-white/20 transition-colors"
                   />
                   <div className="mt-3 flex justify-center">
                     <button
                       onClick={() => { setCooldown(60); sendEmailOtp(idInput).catch(e => setLoginErr(authErrText(e))); }}
-                      disabled={cooldown > 0 || step === 'busy'}
+                      disabled={cooldown > 0}
                       className="text-[11px] text-white/45 disabled:text-white/20 tracking-[0.06em]"
                     >
                       {cooldown > 0 ? `重新取得（${cooldown}）` : '重新取得驗證碼'}
@@ -1738,15 +1737,10 @@ export const HomePage: React.FC<HomePageProps> = ({
                   </div>
                   <button
                     onClick={() => submitCode()}
-                    disabled={code.length < OTP_LEN || step === 'busy'}
+                    disabled={code.length < OTP_LEN}
                     className="mt-4 w-full h-[52px] rounded-[12px] bg-white text-black text-[13px] font-black tracking-[0.1em] disabled:opacity-25 active:scale-[0.98] transition-[opacity,transform] duration-200 flex items-center justify-center gap-2"
                   >
-                    {step === 'busy' ? (
-                      <>
-                        <span className="w-4 h-4 rounded-full border-2 border-black/25 border-t-black animate-spin" />
-                        登入中
-                      </>
-                    ) : '登入'}
+                    登入
                   </button>
                 </>
               )}

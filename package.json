@@ -34,10 +34,13 @@
   "devDependencies": {
     "@capacitor/cli": "7.6.10",
     "@capacitor/ios": "7.6.10",
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/container-queries": "^0.1.1",
     "@tailwindcss/forms": "^0.5.11",
     "@tailwindcss/typography": "^0.5.20",
     "@types/node": "^22.14.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "@types/three": "^0.185.1",
     "@vitejs/plugin-react": "^5.0.0",
     "autoprefixer": "^10.5.4",
