@@ -1,3 +1,4 @@
+import { draftDatabase } from './draftDatabase';
 import { memBlob } from './memBlob';
 import { isNative } from './native';
 /**
@@ -12,8 +13,6 @@ import { isNative } from './native';
  */
 
 const DB_NAME = 'abai-tools';
-/* 版本不再寫死（見下面 openDb 的說明），保留常數只為了文件用途 */
-const DB_VERSION = 1;
 const STORE = 'draft';
 const BLOB_KEY = 'photo';
 const META_KEY = 'meta';
@@ -37,92 +36,18 @@ export interface LoadedToolDraft extends ToolDraftMeta {
   lost?: number;
 }
 
-let dbPromise: Promise<IDBDatabase | null> | null = null;
+const database = draftDatabase(DB_NAME, [STORE]);
+function tx<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>) {
+  return database.request(STORE, mode, run);
+}
 
-/** 真正去開資料庫。version 給 undefined＝「現在是第幾版就開第幾版」 */
-function rawOpen(version?: number): Promise<IDBDatabase | null> {
-  return new Promise(resolve => {
-    if (typeof indexedDB === 'undefined') return resolve(null);
-    let req: IDBOpenDBRequest;
-    try {
-      req = version == null ? indexedDB.open(DB_NAME) : indexedDB.open(DB_NAME, version);
-    } catch { return resolve(null); }
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => resolve(null);
-    req.onblocked = () => resolve(null);
+function readSnapshot() {
+  return database.transaction(STORE, 'readonly', t => {
+    const store = t.objectStore(STORE);
+    const meta = store.get(META_KEY) as IDBRequest<ToolDraftMeta | undefined>;
+    const photo = store.get(BLOB_KEY) as IDBRequest<Blob | string | undefined>;
+    return () => ({ meta: meta.result, photo: photo.result });
   });
-}
-
-/**
- * 開資料庫。
- *
- * 這裡本來有一個「永遠不會好」的坑，而且它一直都在發生：
- * index.html 的暖機那一段會先跑 `indexedDB.open('abai-tools')`（不帶版本），
- * 那一下就把資料庫**建成第 1 版、而且裡面一個 store 都沒有**。
- * 等這裡再用 `open(DB_NAME, 1)` 打開時版本沒變 → onupgradeneeded 不會跑
- * → draft 這個 store 永遠不存在 → 每一次 db.transaction('draft') 都丟例外、
- * 被 tx() 吞成 null。使用者看到的就是「離開再回來，草稿永遠不見」，
- * 而且完全沒有錯誤訊息，重開 App 也不會好。
- *
- * 修法：
- * 先用「現在的版本」開，發現沒有那個 store 就把版本加一、逼它跑一次升級補上；
- * 也不再寫死版本 1 —— 萬一裝置上的版本比 1 高，指定 1 會直接 VersionError。
- */
-function openDb(): Promise<IDBDatabase | null> {
-  if (dbPromise) return dbPromise;
-  dbPromise = (async () => {
-    let db = await rawOpen();
-    if (db && !db.objectStoreNames.contains(STORE)) {
-      const next = db.version + 1;
-      db.close();
-      db = await rawOpen(next);
-    }
-    if (db && !db.objectStoreNames.contains(STORE)) return null;
-    return db;
-  })();
-  return dbPromise;
-}
-
-function tx<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T | null> {
-  return openDb().then(db => {
-    if (!db) return null;
-    return new Promise<T | null>(resolve => {
-      try {
-        const t = db.transaction(STORE, mode);
-        const req = run(t.objectStore(STORE));
-        let result: T | null = null;
-        req.onsuccess = () => { result = req.result as T; };
-        req.onerror = () => { /* transaction handlers below settle the promise */ };
-        t.oncomplete = () => resolve(result);
-        t.onerror = () => resolve(null);
-        t.onabort = () => resolve(null);
-      } catch {
-        resolve(null);
-      }
-    });
-  });
-}
-
-/** 跟 tx 一樣，但分得出「讀取失敗」和「沒有這筆」：ok=false 就是失敗（資料庫打不開、交易出錯） */
-function txr<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<{ ok: boolean; value: T | null }> {
-  return openDb().then(db => {
-    if (!db) return { ok: false, value: null };
-    return new Promise<{ ok: boolean; value: T | null }>(resolve => {
-      try {
-        const t = db.transaction(STORE, mode);
-        const req = run(t.objectStore(STORE));
-        let result: T | null = null, reqOk = false;
-        req.onsuccess = () => { result = (req.result ?? null) as T | null; reqOk = true; };
-        t.oncomplete = () => resolve({ ok: reqOk, value: result });
-        t.onerror = () => resolve({ ok: false, value: null });
-        t.onabort = () => resolve({ ok: false, value: null });
-      } catch { resolve({ ok: false, value: null }); }
-    });
-  }, () => ({ ok: false, value: null }));
 }
 
 /** 同步就問得到：有沒有一份還沒過期的草稿 */
@@ -159,7 +84,8 @@ let saving = false;
 let backoffUntil = 0, failures = 0;
 const BACKOFF_MS = [5000, 15000, 30000];
 const noteFailure = () => { backoffUntil = Date.now() + BACKOFF_MS[Math.min(failures, BACKOFF_MS.length - 1)]; failures++; };
-let queued: { tool: ToolKind; src: string | null; state: any; resumable: boolean } | null = null;
+let clearing: Promise<void> | null = null;
+let queued: { tool: ToolKind; src: string | null; state: any; resumable: boolean; manual: boolean } | null = null;
 
 /* 創意拼圖的 state 內還可能有多張浮動圖片。它們同樣是 blob: 網址，
    不能原封不動塞進 meta，否則重開 App 後物件仍可選、內容卻完全透明。 */
@@ -244,11 +170,10 @@ async function pruneFilesNow(): Promise<void> {
   let release!: () => void;
   pruning = new Promise<void>(r => { release = r; });   // 同一拍設好鎖：之後開始的存檔都會等
   try {
-    const meta = await txr<ToolDraftMeta>('readonly', s => s.get(META_KEY) as IDBRequest<ToolDraftMeta>);
-    const main = await txr<Blob | string>('readonly', s => s.get(BLOB_KEY) as IDBRequest<Blob | string>);
-    if (!meta.ok || !main.ok) return;   // 讀不到不等於沒有：整次不清
-    const refs = [...assetRefs(meta.value?.state)].filter(isFileRef);
-    if (isFileRef(main.value)) refs.push(main.value);
+    const snapshot = await readSnapshot();
+    if (!snapshot) return;
+    const refs = [...assetRefs(snapshot.meta?.state)].filter(isFileRef);
+    if (isFileRef(snapshot.photo)) refs.push(snapshot.photo);
     const keep = [...new Set([...refs.map(refName), ...leases.keys()])];
     if (leases.size) scheduleFilePrune(10_000);   // 有人借用中：之後再清一次
     await api.draftFiles!({ keep, prune: true });
@@ -287,6 +212,7 @@ async function storeStateAsset(src: string): Promise<string | null> {
   }
   try {
     const response = await fetch(src);
+    if (!response.ok) return null;
     const blob = await response.blob();
     if (!blob.size) return null;
     const key = `asset:${Date.now().toString(36)}-${assetSeq++}`;
@@ -378,6 +304,7 @@ async function readAsset(id: string): Promise<Blob | null> {
     const blob = await tx<Blob>('readonly', s => s.get(id) as IDBRequest<Blob>);
     if (blob instanceof Blob && blob.size > 0) return blob;
     if (attempt === 0) await new Promise(r => setTimeout(r, 150));
+    else if (blob === null) throw new Error('draft-read-failed');
   }
   return null;
 }
@@ -481,28 +408,28 @@ function assetRefs(value: any, out = new Set<string>()): Set<string> {
   return out;
 }
 /** 清掉「這份草稿已經用不到」的附加照片。以前從來不清：每換一張照片、每次批量編輯都多留一份在手機裡，越積越多。
- *  keep 給 null＝全部清掉（放棄草稿） */
-async function pruneAssets(keep: Set<string> | null): Promise<void> {
+ */
+async function pruneAssets(keep: Set<string>): Promise<void> {
   scheduleFilePrune();
   const keys = await tx<IDBValidKey[]>('readonly', s => s.getAllKeys());
   if (!keys) return;
   for (const k of keys) {
-    if (typeof k !== 'string' || !k.startsWith('asset:') || (keep && keep.has(k))) continue;
+    if (typeof k !== 'string' || !k.startsWith('asset:') || keep.has(k)) continue;
     await tx('readwrite', s => s.delete(k));
     for (const [src, key] of storedAssets) if (key === k) storedAssets.delete(src);
     verifiedAt.delete(k);
   }
 }
 
-/* 這一次執行中，資料庫裡的主照片是不是「現在這份草稿」的（存照片成功或接回草稿時為 true，放棄草稿時清掉） */
-let photoOwned = false;
+/* 只有剛存好或已接回的同一工具可以沿用主照片。 */
+let photoOwner: ToolKind | null = null;
 let queuedWaiters: ((ok: boolean) => void)[] = [];
 /** 佇列裡等著的那一次存檔：鎖空出來就馬上做 */
 function flushQueued() {
-  if (saving || pruning || !queued) return;
+  if (saving || pruning || clearing || !queued) return;
   const next = queued, waiters = queuedWaiters;
   queued = null; queuedWaiters = [];
-  void saveDraft(next.tool, next.src, next.state, next.resumable).then(ok => waiters.forEach(w => w(ok)));
+  void saveDraft(next.tool, next.src, next.state, next.resumable, next.manual).then(ok => waiters.forEach(w => w(ok)));
 }
 
 /**
@@ -512,9 +439,15 @@ function flushQueued() {
  * 回傳是否「真的寫進去了」：暫停重試中、空間不足、資料庫失敗都是 false
  * （呼叫端據此知道照片沒存成，下一次要再帶照片，不能只存參數）。
  */
-export async function saveDraft(tool: ToolKind, src: string | null, state: any, resumable = true): Promise<boolean> {
-  if (Date.now() < backoffUntil) return false;
-  if (saving || pruning) {
+export async function saveDraft(tool: ToolKind, src: string | null, state: any, resumable = true, manual = false): Promise<boolean> {
+  if (!manual && Date.now() < backoffUntil) return false;
+  // 只預存素材時，不能抹掉仍可接續的上一份草稿。第一次編輯時由呼叫者重送照片。
+  if (!resumable && state == null && hasDraft()) return false;
+  if (saving || pruning || clearing) {
+    if (queued && queued.tool !== tool) {
+      queued = null;
+      for (const done of queuedWaiters.splice(0)) done(false);
+    }
     /* 佇列只有一格，不能直接覆蓋 —— 那會把「還沒寫進去的那張照片」蓋掉。
        實際發生過的順序：選完照片的那一次存檔被排進佇列，緊接著的參數自動存檔
        （src 是 null）把整格換掉，結果草稿只有參數、沒有照片，
@@ -526,6 +459,7 @@ export async function saveDraft(tool: ToolKind, src: string | null, state: any, 
       src: src ?? queued?.src ?? null,
       state: state ?? queued?.state ?? null,
       resumable: resumable || queued?.resumable || false,
+      manual: manual || queued?.manual || false,
     };
     return new Promise<boolean>(r => queuedWaiters.push(r));
   }
@@ -541,42 +475,31 @@ export async function saveDraft(tool: ToolKind, src: string | null, state: any, 
 }
 
 async function saveDraftNow(tool: ToolKind, src: string | null, state: any, resumable: boolean): Promise<boolean> {
+    let photo: Blob | string | undefined;
     if (src) {
-      let stored = false;
-      /* App 裡的原生照片：只記路徑（見上面 keepAsFile） */
+      photoOwner = null;
       const hit = storedAssets.get(src);
       const ref = hit && isFileRef(hit) ? hit : await keepAsFile(src);
       if (ref) {
         storedAssets.set(src, ref); verifiedAt.set(ref, Date.now());
-        const written = await tx<IDBValidKey>('readwrite', s => s.put(ref, BLOB_KEY));
-        stored = written != null;
-      } else try {
-        const response = await fetch(src);
-        const blob = await response.blob();
-        if (blob.size > 0) {
-          const written = await tx<IDBValidKey>('readwrite', s => s.put(blob, BLOB_KEY));
-          const verified = written == null ? null
-            : await tx<Blob>('readonly', s => s.get(BLOB_KEY) as IDBRequest<Blob>);
-          stored = verified instanceof Blob && verified.size > 0;
-        }
-      } catch { /* handled below */ }
-      /* 讀不到照片時絕不能照樣更新 meta/旗標，否則會把上一份可用草稿
-         變成「物件可選、圖片全透明」的壞草稿。 */
-      if (!stored) { noteFailure(); return false; }
-      photoOwned = true;
+        photo = ref;
+      } else {
+        try {
+          const response = await fetch(src);
+          if (response.ok) photo = await response.blob();
+        } catch { /* 保留上一份完整草稿 */ }
+        if (!(photo instanceof Blob) || !photo.size) { noteFailure(); return false; }
+      }
     } else {
-      /* 只存參數的那一次：資料庫裡的照片必須是「這一次」存進去（或接回）的那張。
-         不然第一次存照片失敗之後，參數會配到上一份草稿留下的別張照片 —— 接回時就是錯的照片 */
-      if (!photoOwned) return false;
-      const existing = await tx<Blob | string>('readonly', s => s.get(BLOB_KEY) as IDBRequest<Blob | string>);
+      if (photoOwner !== tool) return false;
+      const existing = await tx<Blob | string>('readonly', s => s.get(BLOB_KEY));
       if (!isFileRef(existing) && (!(existing instanceof Blob) || !existing.size)) return false;
     }
     /* state 給 null 的意思跟 src 一樣是「不要動它」（見上面的說明）。
        不能不分青紅皂白直接寫進去，不然「只存照片」那一次
        （state 是 null）會把先前存好的參數清成 null。 */
-    const prev = state == null
-      ? await tx<ToolDraftMeta>('readonly', s => s.get(META_KEY) as IDBRequest<ToolDraftMeta>)
-      : null;
+    const prev = state == null ? await tx<ToolDraftMeta>('readonly', s => s.get(META_KEY)) : undefined;
+    if (prev === null) return false; // 交易失敗與沒有舊紀錄（undefined）不同
     /* 只沿用「同一個工具」的參數。跨工具不能沿用 —— 上一份是編輯的參數、
        這一次存的是創意拼圖，接回去會是另一個工具看不懂的東西。
        （正常流程離開工具時會 clearDraft，但硬關掉 App 的話舊的那份會留著。） */
@@ -587,11 +510,15 @@ async function saveDraftNow(tool: ToolKind, src: string | null, state: any, resu
       catch { noteFailure(); return false; }
     }
     const meta: ToolDraftMeta = { tool, savedAt: Date.now(), state: persistedState };
-    const metaWritten = await tx<IDBValidKey>('readwrite', s => s.put(meta, META_KEY));
-    if (metaWritten == null) { noteFailure(); return false; }
+    const committed = await database.transaction(STORE, 'readwrite', t => {
+      const store = t.objectStore(STORE);
+      if (photo !== undefined) store.put(photo, BLOB_KEY);
+      store.put(meta, META_KEY);
+      return () => true;
+    });
+    if (!committed) { noteFailure(); return false; }
+    photoOwner = tool;
     failures = 0; backoffUntil = 0;
-    /* 新的參數寫好之後才清：先清再寫的話，中途 App 被關掉，草稿會指向已經刪掉的照片 */
-    await pruneAssets(assetRefs(persistedState));
     try {
       if (resumable) {
         localStorage.setItem(FLAG_KEY, String(meta.savedAt));
@@ -601,23 +528,23 @@ async function saveDraftNow(tool: ToolKind, src: string | null, state: any, resu
         localStorage.removeItem(FLAG_KEY);
         localStorage.removeItem(FLAG_KEY + ':tool');
       }
-    } catch { /* 私密瀏覽會擋 */ }
+    } catch { return false; }
+    await pruneAssets(assetRefs(persistedState));
     return true;
+}
+
+// 手動重試不受背景自動儲存的退避時間限制。
+export function saveExitDraft(tool: ToolKind, src: string | null, state: unknown) {
+  return saveDraft(tool, src, state, true, true);
 }
 
 export async function loadDraft(): Promise<LoadedToolDraft | null> {
   if (!hasDraft()) return null;
-  const meta = await tx<ToolDraftMeta>('readonly', s => s.get(META_KEY) as IDBRequest<ToolDraftMeta>);
-  const blob = await tx<Blob | string>('readonly', s => s.get(BLOB_KEY) as IDBRequest<Blob | string>);
-  const bad = () => {
-    try {
-      localStorage.removeItem(FLAG_KEY);
-      localStorage.removeItem(FLAG_KEY + ':tool');
-    } catch { /* ignore */ }
-    return null;
-  };
+  const snapshot = await readSnapshot();
+  if (!snapshot) return null;
+  const { meta, photo: blob } = snapshot;
   if (!meta || Date.now() - (meta.savedAt || 0) > MAX_AGE_MS
-      || (!isFileRef(blob) && (!(blob instanceof Blob) || !blob.size))) return bad();
+      || (!isFileRef(blob) && (!(blob instanceof Blob) || !blob.size))) return null;
   try {
     await purgeOldFiles();
     /* 草稿檔一次問完哪些不見了（只檢查、不刪） */
@@ -626,42 +553,46 @@ export async function loadDraft(): Promise<LoadedToolDraft | null> {
     if (isFileRef(blob)) refs.push(blob);
     if (refs.length) {
       const api = await draftApi();
-      /* 新版草稿卻是沒有這支的 App（不可能，保險）：當成全部不見 */
+      /* 無法查詢時保留草稿，只有原生明確回報缺少的檔案才略過。 */
       const r = api ? await api.draftFiles!({ keep: refs.map(refName), prune: false }).catch(() => null) : null;
-      const miss = r ? new Set(r.missing) : null;
-      for (const x of refs) if (!miss || miss.has(refName(x))) missingFiles.add(x);
+      if (!r) return null;
+      const miss = new Set(r.missing);
+      for (const x of refs) if (miss.has(refName(x))) missingFiles.add(x);
     }
-    if (isFileRef(blob) && missingFiles.has(blob) && !meta.state?.batch) return bad();
+    if (isFileRef(blob) && missingFiles.has(blob) && !meta.state?.batch) return null;
     const urls = new Map<string, string>();
     const got = await internalizeBatch(meta.state, urls);
-    if (got && 'dead' in got) return bad();
+    if (got && 'dead' in got) return null;
     const batch = got as { state: any; firstSrc: string; lost: number } | null;
     const restoredState = await internalizeState(batch ? batch.state : meta.state, urls);
     /* 批量：第一張就是批量清單的第一張（上面已經讀好、不必再複製一份主照片）；其他照舊 */
     const src = batch ? batch.firstSrc
       : isFileRef(blob) ? await fileRefUrl(blob)
       : URL.createObjectURL(await memBlob(blob as Blob));
-    photoOwned = true;   // 接回的這份草稿的照片，之後「只存參數」可以沿用
+    photoOwner = meta.tool;   // 接回的這份草稿的照片，之後「只存參數」可以沿用
     return { ...meta, state: restoredState, src, ...(batch && batch.lost ? { lost: batch.lost } : {}) };
   } catch {
-    return bad();
+    return null;
   }
 }
 
-export async function clearDraft(): Promise<void> {
-  /* 明確選「放棄」時，不能讓已排隊的自動存檔在清除後又寫回來。 */
+export function clearDraft(): Promise<void> {
   queued = null;
-  while (saving) await new Promise(resolve => setTimeout(resolve, 0));
-  queued = null;
-  for (const w of queuedWaiters.splice(0)) w(false);
-  photoOwned = false;
+  for (const done of queuedWaiters.splice(0)) done(false);
+  if (clearing) return clearing;
+  clearing = clearNow().finally(() => { clearing = null; flushQueued(); });
+  return clearing;
+}
+
+async function clearNow() {
+  while (saving || pruning) await (pruning ?? new Promise(resolve => setTimeout(resolve, 10)));
+  photoOwner = null;
   backoffUntil = 0; failures = 0;
   storedAssets.clear(); verifiedAt.clear();
   try {
     localStorage.removeItem(FLAG_KEY);
     localStorage.removeItem(FLAG_KEY + ':tool');
-  } catch { /* ignore */ }
-  await tx('readwrite', s => s.delete(META_KEY));
-  await tx('readwrite', s => s.delete(BLOB_KEY));
-  await pruneAssets(null);
+  } catch { /* 私密瀏覽 */ }
+  await tx('readwrite', s => s.clear());
+  scheduleFilePrune();
 }

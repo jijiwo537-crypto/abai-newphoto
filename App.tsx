@@ -77,7 +77,7 @@ import {
   clearDraft as clearToolDraft,
   type ToolKind,
 } from './utils/toolDraft';
-import type { ExitChoice } from './types';
+import type { ExitChoice, RequestExit } from './types';
 import { watchAppUpdates } from './utils/appUpdate';
 import { trimMemory, watchMemoryPressure } from './utils/memoryPressure';
 import { isNative } from './utils/native';
@@ -223,11 +223,25 @@ const App: React.FC = () => {
   const exitSaveStartedAt = useRef(0);
   const exitCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const requestExit = useCallback((): Promise<ExitChoice> => {
+  const exitPending = useRef(false);
+  const requestExit = useCallback<RequestExit>(async save => {
+    if (exitPending.current) return 'cancel';
+    exitPending.current = true;
     setExitPromptOpen(true);
     setExitPromptBusy(false);
     exitSaveStartedAt.current = 0;
-    return new Promise(resolve => { exitPromptResolver.current = resolve; });
+    const choice = await new Promise<ExitChoice>(resolve => { exitPromptResolver.current = resolve; });
+    if (choice === 'cancel') exitPending.current = false;
+    if (choice !== 'save') return choice;
+    try {
+      if (await save()) return 'save';
+    } catch { /* 快照建立或寫入失敗都留在編輯頁 */ }
+    exitPending.current = false;
+    exitSaveStartedAt.current = 0;
+    setExitPromptBusy(false);
+    setExitPromptOpen(false);
+    alert('儲存失敗，請再試一次');
+    return 'cancel';
   }, []);
 
   const resolveExit = useCallback((choice: ExitChoice) => {
@@ -268,6 +282,7 @@ const App: React.FC = () => {
     const close = () => {
       exitCloseTimer.current = null;
       void slideBack(() => {
+        exitPending.current = false;
         complete?.();
         setExitPromptOpen(false);
         setExitPromptBusy(false);
@@ -587,35 +602,31 @@ const App: React.FC = () => {
   };
 
   /**
-   * 使用者自己按返回／完成＝這份工作結束，草稿收掉（不是跳出應用）。
+   * 儲存後保留草稿。放棄或完成才在離開工具時清除，以免過場中自動存檔又寫回去。
    *
    * 這幾個 callback 都用 useCallback 固定住：編輯器裡有「換照片就把參數歸零」
    * 的 effect 相依於 onCancel，函式每次 render 都變新的話，App 只要重新 render
    * 一次就會把使用者的調整整組打回預設（接續上次時剛好會踩到）。
    */
   const leaveTool = useCallback((keepDraft = false, cleanup?: () => void) => {
-    /* 主動返回（儲存或放棄）與完成／導出都不是意外中斷，不能留下啟動恢復提示。 */
-    clearToolDraft();
     finishExit(() => {
+      if (!keepDraft) void clearToolDraft();
       setCurrentView('home');
       setToolDraftState(null);
       cleanup?.();
     });
   }, [finishExit]);
 
-  const handleEditorSave = useCallback((newSrc: string) => {
-    leaveTool(false, () => {
-      setEditorImage(null);
-      setEditorFile(null);
-    });
-  }, [leaveTool]);
-
   const handleEditorCancel = useCallback((keepDraft = false) => {
     leaveTool(keepDraft, () => {
       setEditorImage(null);
+      setEditorImages([]);
+      setEditorRaw(null);
+      setEditorRawMap({});
       setEditorFile(null);
     });
   }, [leaveTool]);
+  const handleEditorSave = useCallback(() => handleEditorCancel(false), [handleEditorCancel]);
 
   /** 接續上次：經典拼圖自己會從草稿還原，其他工具要把照片與參數餵回去 */
   /* 按了「繼續編輯」一定要有結果：讀草稿期間蓋一層轉圈（批量的草稿要讀很多張，以前這段畫面毫無反應，
@@ -634,7 +645,7 @@ const App: React.FC = () => {
     void p.then(d => {
       if (!live) return;
       window.clearTimeout(t);
-      if (!d) { preloadedDraft.current = null; void clearToolDraft(); setResume(null); }
+      if (!d) { preloadedDraft.current = null; setResume(null); }
       setDraftChecked(true);
     });
     return () => { live = false; window.clearTimeout(t); };
@@ -652,7 +663,7 @@ const App: React.FC = () => {
       const draft = await (preloadedDraft.current ?? loadToolDraft()).catch(() => null);
       preloadedDraft.current = null;
       /* 開 App 時已經確認過讀得出來，這裡幾乎不可能落空；真的落空就安靜地收掉，不跳提示 */
-      if (!draft) { await clearToolDraft(); setResume(null); return; }
+      if (!draft) { setResume(null); return; }
       setToolDraftState(draft.state ?? null);
       /* 自動恢復也要延續原歷史項目的身份；否則工具會生成新 key，
          再次儲存時歷史中就會多出一份完全相同的項目。 */
@@ -981,10 +992,9 @@ const App: React.FC = () => {
           initialState={toolDraftState}
           onRequestExit={requestExit}
           onCancel={(keepDraft = false) => {
-            if (!keepDraft) clearToolDraft();
-            finishExit(() => { setCurrentView('home'); setMatchImage(null); setMatchRef(null); setToolDraftState(null); });
+            leaveTool(keepDraft, () => { setMatchImage(null); setMatchRef(null); });
           }}
-          onHome={() => void slideBack(() => { setCurrentView('home'); setMatchImage(null); setMatchRef(null); })}
+          onHome={() => leaveTool(false, () => { setMatchImage(null); setMatchRef(null); })}
           onImportNew={handleMatchImportClick}
           onSendToEditor={handleBeautyToEditor}
         />
@@ -1012,7 +1022,6 @@ const App: React.FC = () => {
           key={layoutKey}
           onRequestExit={requestExit}
           onHome={() => {
-            clearCollageDraft();
             finishExit(() => {
               setCurrentView('home');
               setLayoutInitialFiles([]);
@@ -1063,7 +1072,7 @@ const App: React.FC = () => {
       {editorPrewarm && currentView === 'home' && (
         <div data-prewarm aria-hidden style={{ position: 'fixed', left: 0, top: 0, width: '100vw', height: '100dvh', transform: 'translate3d(-300vw,0,0)', opacity: 0, pointerEvents: 'none', overflow: 'hidden', zIndex: -1, contain: 'strict' }}>
           <ImageEditor prewarm compactBottomBar fullTabs imageSrc={editorPrewarm} lutList={LUT_LIST}
-            onSave={prewarmNoop} onCancel={prewarmNoop} onHome={prewarmNoop} onRequestExit={prewarmNoop} onImportNew={prewarmNoop} />
+            onSave={prewarmNoop} onCancel={prewarmNoop} onHome={prewarmNoop} onImportNew={prewarmNoop} />
         </div>
       )}
       {currentView === 'editor' && editorImage && (
@@ -1081,7 +1090,7 @@ const App: React.FC = () => {
           lutList={LUT_LIST}
           onSave={handleEditorSave}
           onCancel={handleEditorCancel}
-          onHome={leaveTool}
+          onHome={handleEditorSave}
           onRequestExit={requestExit}
           onImportNew={handleGlobalImportClick}
           originalFile={editorFile}

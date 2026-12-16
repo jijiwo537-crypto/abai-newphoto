@@ -13,8 +13,8 @@ const readPixels = (c: HTMLCanvasElement): Uint8ClampedArray | null => {
   } catch { return null; }
 };
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { saveDraft } from '../utils/toolDraft';
-import type { ExitChoice } from '../types';
+import { saveDraft, saveExitDraft } from '../utils/toolDraft';
+import type { RequestExit } from '../types';
 import { ChevronLeft } from 'lucide-react';
 import { Icon } from './Icon';
 import { SaveButton } from './SaveButton';
@@ -57,7 +57,7 @@ interface Props {
   /** 嵌在編輯器裡：照片目前的構圖（畫面照構圖顯示，見 studioGeo） */
   geo?: GeoParams | null;
   onCancel: (keepDraft?: boolean) => void;
-  onRequestExit?: () => Promise<ExitChoice>;
+  onRequestExit?: RequestExit;
   onHome: () => void;
   /** 換一張要調色的照片 */
   onImportNew: () => void;
@@ -840,9 +840,9 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
     if(exitPending.current)return;exitPending.current=true;
     try{
       if(!referenceSrc){onCancel();return;}
-      const choice=onRequestExit?await onRequestExit():'discard';
-      if(choice==='cancel')return;
-      if(choice==='save'){await saveDraft('match',imageSrc,matchState());}
+      const choice = onRequestExit ? await onRequestExit(() =>
+        saveExitDraft('match', imageSrc, matchState())) : 'discard';
+      if (choice === 'cancel') return;
       onCancel(choice==='save');
     }finally{exitPending.current=false;}
   };

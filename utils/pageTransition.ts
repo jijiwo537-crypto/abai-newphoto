@@ -19,11 +19,12 @@ let running: Promise<void> | null = null;
 
 export function slideBack(update: () => void): Promise<void> {
   const doc = document as Document & { startViewTransition?: (cb: () => void) => { finished: Promise<void>; ready: Promise<void> } };
-  if (!doc.startViewTransition || reduceMotion()) { update(); return Promise.resolve(); }
+  if (!doc.startViewTransition || document.hidden || reduceMotion()) { update(); return Promise.resolve(); }
   const root = document.documentElement;
   root.dataset.vt = 'back';
   let ran = false;
   const t = doc.startViewTransition(() => { ran = true; flushSync(update); });
+  void t.ready.catch(() => {}); // 準備期間切到背景，WebKit 會跳過過場並拒絕 ready。
   const done = t.finished.catch(() => {}).finally(() => {
     // 被下一個過場打斷時 update 可能沒跑到：補跑，畫面一定會換過去
     if (!ran) update();
@@ -38,15 +39,16 @@ export function slideBack(update: () => void): Promise<void> {
  * 觀景窗是黑的；升到定位、過場結束才露出鏡頭畫面 —— 停好之後跟直接打開相機完全一樣。 */
 export const viewTransitionsSupported = () => {
   const doc = document as Document & { startViewTransition?: unknown };
-  return !!doc.startViewTransition && !reduceMotion();
+  return !!doc.startViewTransition && !document.hidden && !reduceMotion();
 };
 export function slideUp(update: () => void): Promise<void> {
   const doc = document as Document & { startViewTransition?: (cb: () => void) => { finished: Promise<void>; ready: Promise<void> } };
-  if (!doc.startViewTransition || reduceMotion()) { update(); return Promise.resolve(); }
+  if (!doc.startViewTransition || document.hidden || reduceMotion()) { update(); return Promise.resolve(); }
   const root = document.documentElement;
   root.dataset.vt = 'up';
   let ran = false;
   const t = doc.startViewTransition(() => { ran = true; flushSync(update); });
+  void t.ready.catch(() => {}); // 準備期間切到背景，WebKit 會跳過過場並拒絕 ready。
   const done = t.finished.catch(() => {}).finally(() => {
     if (!ran) update();
     if (running === done) { delete root.dataset.vt; running = null; }

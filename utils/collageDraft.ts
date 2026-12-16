@@ -1,3 +1,4 @@
+import { draftDatabase } from './draftDatabase';
 import { nativePathOf, fileSrc } from './nativeBridge';
 import { remapContainerUrl } from './nativeImage';
 import { memBlob } from './memBlob';
@@ -10,7 +11,6 @@ import { memBlob } from './memBlob';
  */
 
 const DB_NAME = 'abai-collage';
-const DB_VERSION = 1;
 const STORE_BLOBS = 'blobs';
 const STORE_META = 'meta';
 const META_KEY = 'draft';
@@ -29,47 +29,8 @@ export interface CollageDraft {
   isLandscape: boolean;
 }
 
-let dbPromise: Promise<IDBDatabase | null> | null = null;
-
-function openDb(): Promise<IDBDatabase | null> {
-  if (dbPromise) return dbPromise;
-  dbPromise = new Promise(resolve => {
-    if (typeof indexedDB === 'undefined') return resolve(null);
-    try {
-      const req = indexedDB.open(DB_NAME, DB_VERSION);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(STORE_BLOBS)) db.createObjectStore(STORE_BLOBS);
-        if (!db.objectStoreNames.contains(STORE_META)) db.createObjectStore(STORE_META);
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
-  return dbPromise;
-}
-
-function tx<T>(store: string, mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T | null> {
-  return openDb().then(db => {
-    if (!db) return null;
-    return new Promise<T | null>(resolve => {
-      try {
-        const t = db.transaction(store, mode);
-        const req = run(t.objectStore(store));
-        let result: T | null = null;
-        req.onsuccess = () => { result = req.result as T; };
-        req.onerror = () => { /* transaction handlers below settle the promise */ };
-        t.oncomplete = () => resolve(result);
-        t.onerror = () => resolve(null);
-        t.onabort = () => resolve(null);
-      } catch {
-        resolve(null);
-      }
-    });
-  });
-}
+const database = draftDatabase(DB_NAME, [STORE_META, STORE_BLOBS]);
+const tx = database.request;
 
 /** 同步就能問到的旗標：App 啟動時用它決定要不要問「要不要繼續上次的編輯」。 */
 export function hasDraft(): boolean {
@@ -95,14 +56,15 @@ let blobSeq = 0;
 
 /** 存失敗過的網址：同一個網址不要每次自動存草稿都再整個讀一次（跨頁拼圖放了影片時，
  *  每秒一次把幾百 MB 的檔案讀進記憶體、失敗、再讀，網頁最後被系統關掉） */
-const failedSrc = new Set<string>();
+const retryAt = new Map<string, number>();
 /** 影片：iOS 上用 fetch 讀 App 檔案網址的影片常常直接失敗，而且整段讀進記憶體也沒必要 —— 不存檔案本身，只記網址 */
 const isVideoSrc = (src: string) => /\.(mov|mp4|m4v|3gp|hevc|webm)(\?|#|$)/i.test(src);
 
 async function putBlob(src: string): Promise<string | null> {
-  if (failedSrc.has(src)) return null;
+  if ((retryAt.get(src) ?? 0) > Date.now()) return null;
   const id = await putBlobOnce(src);
-  if (!id) failedSrc.add(src);
+  if (!id) retryAt.set(src, Date.now() + 15_000);
+  else retryAt.delete(src);
   return id;
 }
 
@@ -196,50 +158,66 @@ async function internalize(value: any, urls: Map<string, string>): Promise<any> 
   return value;
 }
 
-let saving = false;
-let queued: CollageDraft | null = null;
+// 只保留最新的待寫快照。等待中的呼叫者都等到該快照真正提交，包含離開前的手動儲存。
+type Pending = { draft: CollageDraft; done: ((ok: boolean) => void)[] };
+let queued: Pending | null = null;
+let writing: Promise<void> | null = null;
+let clearing: Promise<void> | null = null;
 
-export async function saveDraft(draft: Omit<CollageDraft, 'savedAt'>): Promise<void> {
-  const payload: CollageDraft = { ...draft, savedAt: Date.now() };
-  if (saving) { queued = payload; return; }
-  saving = true;
-  try {
-    const seen = new Map<string, string>();
-    const data = await externalize(payload, seen);
-    const written = await tx<IDBValidKey>(STORE_META, 'readwrite', s => s.put(data, META_KEY));
-    if (written == null) throw new Error('draft-meta-persistence-failed');
-    try { localStorage.setItem(FLAG_KEY, String(payload.savedAt)); } catch { /* 私密瀏覽會擋 */ }
-  } finally {
-    saving = false;
-    const next = queued;
-    queued = null;
-    if (next) saveDraft(next);
-  }
+export function saveDraft(draft: Omit<CollageDraft, 'savedAt'>, manual = false): Promise<boolean> {
+  if (manual) retryAt.clear();
+  return new Promise(resolve => {
+    const payload = { ...draft, savedAt: Date.now() };
+    if (!queued) queued = { draft: payload, done: [] };
+    queued.draft = payload;
+    queued.done.push(resolve);
+    flush();
+  });
+}
+
+function flush() {
+  if (writing || clearing || !queued) return;
+  const { draft, done } = queued;
+  queued = null;
+  writing = persist(draft).catch(() => false).then(ok => {
+    writing = null;
+    done.forEach(f => f(ok));
+    flush();
+  });
+}
+
+async function persist(payload: CollageDraft) {
+  const data = await externalize(payload, new Map());
+  const written = await tx(STORE_META, 'readwrite', s => s.put(data, META_KEY));
+  if (written == null) return false;
+  localStorage.setItem(FLAG_KEY, String(payload.savedAt));
+  return true;
 }
 
 export async function loadDraft(): Promise<CollageDraft | null> {
   if (!hasDraft()) return null;
-  const raw = await tx<CollageDraft>(STORE_META, 'readonly', s => s.get(META_KEY) as IDBRequest<CollageDraft>);
-  if (!raw || Date.now() - (raw.savedAt || 0) > MAX_AGE_MS) {
-    try { localStorage.removeItem(FLAG_KEY); } catch { /* ignore */ }
-    return null;
-  }
-  try {
-    return await internalize(raw, new Map());
-  } catch {
-    /* 不把「物件仍在、照片卻透明」的壞草稿交給畫面；也避免每次進首頁反覆詢問。 */
-    try { localStorage.removeItem(FLAG_KEY); } catch { /* ignore */ }
-    return null;
-  }
+  const raw = await tx<CollageDraft>(STORE_META, 'readonly', s => s.get(META_KEY));
+  if (!raw || Date.now() - (raw.savedAt || 0) > MAX_AGE_MS) return null;
+  try { return await internalize(raw, new Map()); }
+  catch { return null; } // 暫時讀不到素材，保留重試機會
 }
 
-export async function clearDraft(): Promise<void> {
-  /* 等正在寫入的自動存檔結束再清，避免使用者放棄後草稿又出現。 */
+export function clearDraft(): Promise<void> {
+  queued?.done.forEach(f => f(false));
   queued = null;
-  while (saving) await new Promise(resolve => setTimeout(resolve, 0));
-  queued = null;
+  if (clearing) return clearing;
+  clearing = clearNow().finally(() => { clearing = null; flush(); });
+  return clearing;
+}
+
+async function clearNow() {
+  await writing;
   savedSrc.clear();
-  try { localStorage.removeItem(FLAG_KEY); } catch { /* ignore */ }
-  await tx(STORE_META, 'readwrite', s => s.delete(META_KEY));
-  await tx(STORE_BLOBS, 'readwrite', s => s.clear());
+  retryAt.clear();
+  try { localStorage.removeItem(FLAG_KEY); } catch { /* 私密瀏覽 */ }
+  await database.transaction([STORE_META, STORE_BLOBS], 'readwrite', t => {
+    t.objectStore(STORE_META).delete(META_KEY);
+    t.objectStore(STORE_BLOBS).clear();
+    return () => true;
+  });
 }

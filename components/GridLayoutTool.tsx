@@ -162,7 +162,7 @@ import { normalizeImageFiles } from '../utils/imageLoader';
 import { RAW_ACCEPT as RAW_ACCEPT_IMG } from '../utils/fileTypes';
 import { IgPreview } from './IgPreview';
 import { SaveButton } from './SaveButton';
-import type { ExitChoice } from '../types';
+import type { RequestExit } from '../types';
 import { DEFAULT_GEO, GeoParams, composeCanvas, isGeoIdentity, geoFrameCanvas, geoCssBox } from '../utils/compose';
 import {
   ObjectMotionConfig, ObjectMotionFrame, CLASSIC_OBJECT_MOTION_DEFAULT, OBJECT_IN_KINDS,
@@ -8684,7 +8684,7 @@ interface GridLayoutToolProps {
   /** 從歷史紀錄點開來的那一筆的 key。再記一次的時候沿用它＝更新同一筆 */
   histKey?: string | null;
   onHome: () => void;
-  onRequestExit?: () => Promise<ExitChoice>;
+  onRequestExit?: RequestExit;
   onImportNew?: () => void;
   initialFiles?: File[];
   /** 從首頁的歷史紀錄點回來時，把那一份版面餵回來（優先於自動存檔的草稿） */
@@ -13266,23 +13266,20 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       onHome();
       return;
     }
-    const choice = onRequestExit ? await onRequestExit() : 'discard';
+    const choice = onRequestExit ? await onRequestExit(() => saveDraft(latestDraftRef.current, true)) : 'discard';
     if (choice === 'cancel') return;
     leavingRef.current = true;
     leftRef.current = true;
-    if (choice === 'save') {
-      await saveDraft({ pages, floatingImages, brushStrokes, selectedRatio, isLandscape,
-        coordinateVersion: CLASSIC_COORDINATE_VERSION, pageWidth: previewW });
-    } else {
-      await clearDraft();
-    }
+    if (choice === 'discard') await clearDraft();
     onHome();
   };
 
-  const latestDraftRef = useRef({ pages, floatingImages, brushStrokes, selectedRatio, isLandscape,
-    coordinateVersion: CLASSIC_COORDINATE_VERSION, pageWidth: previewW });
-  latestDraftRef.current = { pages, floatingImages, brushStrokes, selectedRatio, isLandscape,
-    coordinateVersion: CLASSIC_COORDINATE_VERSION, pageWidth: previewW };
+  const draftSnapshot = useMemo(() => ({ pages, floatingImages, brushStrokes, selectedRatio, isLandscape,
+    coordinateVersion: CLASSIC_COORDINATE_VERSION, pageWidth: previewW }),
+    [pages, floatingImages, brushStrokes, selectedRatio, isLandscape, previewW]);
+  const latestDraftRef = useRef(draftSnapshot);
+  latestDraftRef.current = draftSnapshot;
+  const savedSnapshot = useRef<typeof draftSnapshot | null>(null);
   useEffect(() => {
     if (!draftReady) return;
     const timer = window.setInterval(() => {
@@ -13290,7 +13287,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       const latest = latestDraftRef.current;
       const empty = latest.floatingImages.length === 0 && latest.brushStrokes.length === 0
         && latest.pages.every(p => p.layouts.length === 0);
-      if (!empty) saveDraft(latest);
+      if (empty || savedSnapshot.current === latest) return;
+      savedSnapshot.current = latest;
+      void saveDraft(latest).then(ok => {
+        if (!ok && savedSnapshot.current === latest) savedSnapshot.current = null;
+      });
     }, 1000);
     return () => window.clearInterval(timer);
   }, [draftReady]);
@@ -13398,7 +13399,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const handleReplaceFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const targetLayout = activeLayout;
     if (!targetLayout) return;
-    const files = Array.from(e.target.files || []).slice(0, targetLayout.images.length);
+    const files = Array.from<File>(e.target.files || []).slice(0, targetLayout.images.length);
     if (files.length === 0) return;
 
     const targetIdx = slotToUpload !== null ? slotToUpload : selectedIndex;
@@ -13407,7 +13408,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       const url = ownUrl(URL.createObjectURL(file));
       try {
         const dims = await getImageDimensions(url);
-        await ensurePreviewCopy(url, (file as File).type);
+        await ensurePreviewCopy(url, file.type);
         return { file, url, dims };
       } catch (error) {
         URL.revokeObjectURL(url);

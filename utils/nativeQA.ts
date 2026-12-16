@@ -509,7 +509,7 @@ async function qaWaitEditor() {
   await waitFor(() => !document.querySelector('[data-editor-initial-loading]') && document.querySelectorAll('[data-batch-thumb]').length > 0 ? true : null, 60000, '編輯器準備好');
   await sleep(1500);
 }
-async function scenarioDraftPrep() {
+async function scenarioDraftPrep(manual = false) {
   const files: File[] = []; for (let i = 0; i < 3; i++) files.push(await makeSized(i ? 3024 : 4032, i ? 4032 : 3024, i));
   (window as any).__abaiQAFiles = () => files;
   click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '編輯按鈕'));
@@ -519,6 +519,18 @@ async function scenarioDraftPrep() {
   if (!t1) throw new Error('沒有進到批量編輯（找不到第二張縮圖）');
   await qaTap(t1); await sleep(2500); await qaOpenExposure(); await qaSetRange(60);
   await sleep(4000);   // 自動存草稿每秒一次；多等幾秒確定寫進去
+  if (manual) {
+    const w = window as any;
+    const prior = w.__abaiQAExitAnswer;
+    w.__abaiQAExitAnswer = 'save';
+    try {
+      const back = await waitFor(() => document.querySelector<HTMLElement>('button[aria-label="返回"]'), 5000, '修圖返回');
+      click(back);
+      await waitFor(() => findButton(TOOL_ENTRY.edit), 30000, '手動儲存回到首頁');
+      const { hasDraft } = await import('./toolDraft');
+      if (!hasDraft()) throw Error('手動儲存後草稿消失');
+    } finally { w.__abaiQAExitAnswer = prior; }
+  }
   log(`draftprep ready thumbs=${document.querySelectorAll('[data-batch-thumb]').length} exp=${qaRange()?.value}`);
 }
 async function scenarioDraftCheck() {
@@ -4374,6 +4386,8 @@ export async function runNativeQA(forced?: string) {
     else if (scenario === 'rings') await scenarioRings();
     else if (scenario === 'layoutvideo') await scenarioLayoutVideo();
     else if (scenario.startsWith('pro-')) await scenarioPro(scenario);
+    // draftsave 後重開執行 draftcheck，與自動儲存共用逐張曝光及復原檢查。
+    else if (scenario === 'draftsave') await scenarioDraftPrep(true);
     else if (scenario === 'draftprep') await scenarioDraftPrep();
     else if (scenario === 'draftcheck') await scenarioDraftCheck();
     else if (scenario === 'layoutundo') await scenarioLayoutUndo();

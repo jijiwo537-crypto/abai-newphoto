@@ -67,7 +67,8 @@ import { ExportActionLift } from './ExportActionLift';
 import { IgPreview } from './IgPreview';
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { flushSync, createPortal } from 'react-dom';
-import { saveDraft as saveToolDraft } from '../utils/toolDraft';
+import { resolveSource } from '../utils/fullResolutionSource';
+import { saveDraft as saveToolDraft, saveExitDraft } from '../utils/toolDraft';
 import { canvasToUrl, revokeUrls, revokeUrlsLater } from '../utils/blobUrl';
 import { canExportHeic, exportHeic, exportHeicFromUrl } from '../utils/heicExport';
 import { PREMIUM_GLASS, SAVE_MENU_GLASS, SAVE_MENU_BUTTON } from '../utils/premiumGlass';
@@ -76,7 +77,7 @@ import { TransformWrapper, TransformComponent, ReactZoomPanPinchRef } from "reac
 import { ChevronLeft } from 'lucide-react';
 import ExifReader from 'exifreader';
 import { Icon } from './Icon';
-import type { ExitChoice } from '../types';
+import type { RequestExit } from '../types';
 
 import { pushHistory as pushHistoryEntry } from '../utils/history';
 interface Point { x: number; y: number; }
@@ -802,7 +803,7 @@ interface ImageEditorProps {
   onSave: (newSrc: string) => void;
   onCancel: (keepDraft?: boolean) => void;
   onHome?: () => void;
-  onRequestExit?: () => Promise<ExitChoice>;
+  onRequestExit?: RequestExit;
   onImportNew?: () => void;
   originalFile?: File | null;
   /** 接續上次時把存下來的參數餵回來（跳出應用再回來用的） */
@@ -2504,6 +2505,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const resumeSrcRef = useRef<string | null>(null);
 
   // 照片先存一次，之後只要參數變了就（延遲）更新參數那一份
+  const savingExitDraft = useRef(false);
   const draftSrcSavedRef = useRef<string | null>(null);
   const latestEditorDraftRef = useRef({ params, geo, selectedLutIdx });
   latestEditorDraftRef.current = { params, geo, selectedLutIdx };
@@ -2581,8 +2583,10 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   useEffect(() => {
     if (!imageSrc || prewarm) return;
     const timer = window.setInterval(() => { try {
-      const first = draftSrcSavedRef.current !== imageSrc;
-      draftSrcSavedRef.current = imageSrc;
+      if (savingExitDraft.current) return;
+      const primary = srcListRef.current[0] || imageSrc;
+      const first = draftSrcSavedRef.current !== primary;
+      draftSrcSavedRef.current = primary;
       const latest = latestEditorDraftRef.current;
       const hasEditedContent =
         Boolean(initialState) ||
@@ -2602,8 +2606,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       const state = { ...buildDraftState(), __histKey: histKey || initialState?.__histKey || null };
       /* 未編輯時仍可預存原圖，但不能建立首頁的「繼續編輯」提示。 */
       /* 沒真的寫進去（暫停重試中、空間不足、資料庫失敗）：下一次重來，而且要再帶照片 —— 不能只存參數 */
-      const retry = () => { draftSigRef.current = ''; if (draftSrcSavedRef.current === imageSrc) draftSrcSavedRef.current = null; };
-      void saveToolDraft('editor', first ? imageSrc : null, state, hasEditedContent).then(ok => { if (!ok) retry(); }, retry);
+      const retry = () => { draftSigRef.current = ''; if (draftSrcSavedRef.current === primary) draftSrcSavedRef.current = null; };
+      void saveToolDraft('editor', first ? primary : null, state, hasEditedContent).then(ok => { if (!ok) retry(); }, retry);
     } catch { draftSigRef.current = ''; /* 這一次存不了就下一秒再試，絕不影響編輯 */ } }, 1000);
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -5158,12 +5162,12 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     // 元件卸載後縮圖和前後對比都不再使用。直接歸還畫布像素，不等 WebKit 回收物件。
     for (const { canvas } of pristineRef.current.splice(0)) canvas.width = canvas.height = 0;
     for (const store of [filterThumbStore, fxThumbStore]) {
-      for (const { cvs } of Object.values(store.current)) cvs.width = cvs.height = 0;
+      for (const { cvs } of Object.values<ThumbEntry>(store.current)) cvs.width = cvs.height = 0;
       store.current = {};
     }
     const scratch = pixelBufferCanvasRef.current;
     if (scratch) scratch.width = scratch.height = 0;
-    (pixelBufferCanvasRef.current && (pixelBufferCanvasRef.current.width = pixelBufferCanvasRef.current.height = 1)), pixelBufferCanvasRef.current = null;
+    pixelBufferCanvasRef.current = null;
   }, []);
   /* 鍵裡放照片的短編號，不放網址本身：照片網址可能是好幾 MB 的 data URL，
      每次重畫 React 比對 25 顆縮圖的 id 字串都要逐字比過一遍，點一下就卡上百毫秒。 */
@@ -7915,7 +7919,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         console.error("Failed to load image in canvas:", activeSrc);
         alert("無法在畫布中解析此圖片，這可能是記憶體不足或格式損毀。");
         setIsEditorLoading(false);
-        onCancel();
+        onCancel(Boolean(initialStateRef.current));
       };
       img.src = loadUrl;
       /* blob/data URL 在快取命中時可能在綁定 onload 前後立刻完成；補查一次，
@@ -9134,30 +9138,27 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
      （存檔、輸出、IG 預覽）時才依序烤出來。這樣合併後不管點什麼都跟沒合併一樣快。
      key 是合併後那張預覽圖的網址；input 是合併前那張（可能也是待辦，會一路往前接）。 */
   /* bake：人像／仿色換上來的預覽尺寸照片，原尺寸那張由那個工具自己重播（見 installStudioResult） */
-  const fullJobsRef = useRef<Record<string, { input: string; snap?: BatchSnap; bake?: (fullSrc: string) => Promise<string | null>; run?: Promise<string>; session?: string; aligned?: boolean }>>({});
-  const resolveFullSrc = (u: string): Promise<string> => {
-    const job = fullJobsRef.current[u];
-    if (!job) return Promise.resolve(u);
-    if (!job.run && job.bake) job.run = (async () => {
-      const input = await resolveFullSrc(job.input);
-      const url = await job.bake!(input);
-      if (!url) return input;
-      mergedUrlsRef.current.push(url);
-      return url;
-    })().catch(() => job.input);
-    if (!job.run) job.run = (async () => {
-      const input = await resolveFullSrc(job.input);
+  type FullJob = {
+    input: string;
+    snap?: BatchSnap;
+    bake?: (fullSrc: string) => Promise<string | null>;
+    run?: Promise<string>;
+    session?: string;
+    aligned?: boolean;
+  };
+  const fullJobsRef = useRef<Record<string, FullJob>>({});
+  const resolveFullSrc = (u: string) => resolveSource<FullJob>(u, fullJobsRef.current, async (job, input) => {
+    let url: string | null;
+    if (job.bake) url = await job.bake(input);
+    else if (job.snap) {
       const img = input === srcListRef.current[safeIdxRef.current] && originalImgRef.current?.src === input
         ? originalImgRef.current : await loadImg(input);
-      if (Number(job.snap!.params.fxLowfi) > 0) await warmLowfiLut();
-      // 合併後的原尺寸那張：大照片也要原尺寸（之後存檔才是原尺寸），無損 PNG 分段存（中間檔不能再壓一次失真）
-      const url = await renderFullUrl(img, job.snap!, 'image/png');
-      if (!url) return input;
-      mergedUrlsRef.current.push(url);
-      return url;
-    })().catch(() => job.input);
-    return job.run;
-  };
+      if (Number(job.snap.params.fxLowfi) > 0) await warmLowfiLut();
+      url = await renderFullUrl(img, job.snap, 'image/png');
+    } else return null;
+    if (url) mergedUrlsRef.current.push(url);
+    return url;
+  });
   /** 存檔／輸出用：這張照片原尺寸的樣子（有待辦就先烤完） */
   const loadFullImg = async (u: string, fallback: HTMLImageElement | null) => {
     if (!fullJobsRef.current[u]) return fallback || await loadImg(u);
@@ -9173,22 +9174,31 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const geoChanged = !isGeoIdentity(geo);
     const sourceChanged = activeSrc !== imageSrc;
     const hasEditedContent =
-      historyIndex > 0 || paramsChanged || geoChanged || selectedLutIdx !== 0 || sourceChanged;
+      srcListRef.current.length > 1 || historyIndex > 0 || paramsChanged || geoChanged || selectedLutIdx !== 0 || sourceChanged;
     if (!hasEditedContent) {
       onCancel(Boolean(initialState));
       return;
     }
-    const choice = onRequestExit ? await onRequestExit() : 'discard';
+    const choice = onRequestExit ? await onRequestExit(async () => {
+      savingExitDraft.current = true;
+      let saved = false;
+      try {
+        await studioInstallRef.current;
+        const state = { ...buildDraftState(), __histKey: histKey || initialState?.__histKey || null };
+        // 待重算的函式無法跨啟動保存。依序完成合併、人像與仿色，避免存到原圖或預覽小圖。
+        const list = state.batch?.list ?? [{ src: srcListRef.current[0] || imageSrc }];
+        for (const item of list) {
+          if (!rawOf(item.src)) item.src = await resolveFullSrc(item.src);
+        }
+        saved = await saveExitDraft('editor', list[0].src, state);
+        return saved;
+      } finally {
+        if (!saved) savingExitDraft.current = false;
+      }
+    }) : 'discard';
     if (choice === 'cancel') return;
-    if (choice === 'save') {
-      await saveToolDraft('editor', imageSrc, {
-        ...buildDraftState(),
-        params: paramsRef.current, geo, selectedLutIdx,
-        __histKey: histKey || initialState?.__histKey || null,
-      });
-    }
     onCancel(choice === 'save');
-  }, [historyIndex, initialState, onRequestExit, onCancel, imageSrc, activeSrc, geo, selectedLutIdx]);
+  }, [historyIndex, initialState, onRequestExit, onCancel, imageSrc, activeSrc, geo, selectedLutIdx, histKey]);
   const requestLeaveRef = useRef(requestLeave); requestLeaveRef.current = requestLeave;
 
   /* 「合併」：把現在畫面上的樣子用全解析度烤成一張新的原圖，參數整組歸零。

@@ -65,7 +65,7 @@ import { scoreRandomFeedback, SCORE_RANDOM_BTN } from '../utils/scoreFeedback';
 import {DEFAULT_COLORS,CREATIVE_MASK_COLORS,STROKE_COLORS,TEXT_COLORS as NEW_TEXT_COLORS} from '../utils/colorPalettes';
 import type { PhotoRegion } from '../utils/creativePhotoLayout';
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
-import { saveDraft as saveToolDraftImpl } from '../utils/toolDraft';
+import { saveDraft as saveToolDraftImpl, saveExitDraft } from '../utils/toolDraft';
 import { patternDefaultSize } from '../utils/patternDefaults';
 import { Download, RefreshCw, Type, Circle, Heart, Star, Square, Shapes, Hexagon, Blocks, Sparkles, Asterisk, Crop, Palette, X, Plus, ChevronLeft, ArrowLeft, Paintbrush, Eraser, MousePointer, Link, Link2Off, SlidersHorizontal, MoveUp, MoveDown, Copy, Sliders, Trash2, Play, Pause, ImageIcon, Film } from 'lucide-react';
 import { Icon } from './Icon';
@@ -153,7 +153,7 @@ import { PatternIcon, patternIconUrl } from './PatternIcon';
 import { PATTERN_ORDER } from '../utils/pickerOrder';
 import { isBlurShape, blurShapeDefault } from '../utils/blurShapes';
 import { ExportActionLift } from './ExportActionLift';
-import type { ExitChoice } from '../types';
+import type { RequestExit } from '../types';
 
 // 內嵌圖示的資料保持原樣，但第一次排面板時不要每次重新解析超大的 base64 CSS 遮罩。
 // 這些小的固定資源網址跟著模組存一份就好
@@ -997,7 +997,7 @@ const ColorPickerEmbedded: React.FC<ColorPickerProps> = ({ color, onChange, onCl
 
 interface CollageToolProps {
   onHome: (keepDraft?: boolean) => void;
-  onRequestExit?: () => Promise<ExitChoice>;
+  onRequestExit?: RequestExit;
   /** 濾鏡清單，跟「編輯」「經典拼圖」同一份 */
   lutList?: { id: string; name: string; url: string }[];
   initialFile?: File | null;
@@ -1095,7 +1095,7 @@ const FxDebugButton: React.FC = () => {
   </>;
 };
 export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit, initialFile, initialExtras, onImportNew, initialState, histKey, lutList = [], sandbox = false, patternSizes = null, initialPattern = 'star', onPatternSizeTuned, onMotionChange, tunerMotion = null, simple = false }) => {
-  const saveToolDraft: typeof saveToolDraftImpl = (...args) => sandbox ? Promise.resolve() as any : saveToolDraftImpl(...args);
+  const saveToolDraft: typeof saveToolDraftImpl = (...args) => sandbox ? Promise.resolve(true) : saveToolDraftImpl(...args);
   useKeyboardRecovery();
   /* 12/8 專業測試：整個拼圖畫面重新整理（React 重算＋套用）一次多久。拖單張調節時每格 63ms、畫只占 16ms，看剩下的是不是這個 */
   const renderT0 = performance.now();
@@ -3136,11 +3136,28 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       );
       restoringRef.current = false;
     }, 320);
-    return () => window.clearTimeout(settle);
+    return () => {
+      window.clearTimeout(settle);
+      restoringRef.current = false;
+    };
   }, [initialState, imageState, resetHistory]);
 
-  /* 每秒只覆蓋同一個 META_KEY。畫面狀態從 ref 讀取，因此不會在這裡引用
-     尚未聲明的動畫狀態，也不會重現上次導入後黑屏的運行時錯誤。 */
+  // 自動與手動儲存共用完整快照，還原時才會套用構圖、遮罩與動畫設定。
+  const buildCollageDraft = useCallback(() => {
+    const { selectedObj, selectedTarget, ...env } = envSrcRef.current || {};
+    const mask = env.maskImageState;
+    return {
+      ...env,
+      photoRegion: photoRegionRef.current,
+      maskImageState: mask?.src ? { src: mask.src } : null,
+      __completeDraft: 1,
+      simple: simple ? 1 : 0,
+      holes: holesRef.current.map(h => ({ ...h })),
+      objects: objectsRef.current.map(({ img, ...rest }) => rest),
+      __histKey: histKey || initialState?.__histKey || null,
+    };
+  }, [simple, histKey, initialState]);
+
   useEffect(() => {
     if (!imageState) return;
     const persistLatest = () => {
@@ -3148,27 +3165,17 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
          或本來就是恢復中的已編輯專案，才建立下次啟動的恢復提示。 */
       const hasEditedContent =
         Boolean(initialState) || histRef.current.index > 0 || dirtyRef.current;
-      if (!hasEditedContent) return;
-      const sourceEnv = envSrcRef.current || {};
-      /* 選中狀態屬於臨時 UI，不是作品內容；草稿永遠只保存編輯結果。 */
-      const { selectedObj: _selectedObj, selectedTarget: _selectedTarget, ...env } = sourceEnv;
-      /* 底圖上次沒真的存進去（暫停重試中、空間不足）：這次連底圖一起存，不能只存參數 */
+      if (!hasEditedContent || leavingRef.current || restoringRef.current) return;
       const withPhoto = !collagePhotoSavedRef.current ? photoUrlRef.current : null;
-      void saveToolDraft('collage', withPhoto, {
-        ...env,
-        __completeDraft: 1,
-        /* 簡易拼圖的草稿：接續時要回到簡易拼圖（見 App 的 collageSimple） */
-        simple: simple ? 1 : 0,
-        holes: holesRef.current.map((h: any) => ({ ...h })),
-        objects: objectsRef.current.map(({ img, ...rest }: any) => rest),
-        __histKey: histKey || initialState?.__histKey || null,
-      }).then(ok => { if (withPhoto && ok) collagePhotoSavedRef.current = true; }, () => {});
+      void saveToolDraft('collage', withPhoto, buildCollageDraft()).then(ok => {
+        if (withPhoto && ok && photoUrlRef.current === withPhoto) collagePhotoSavedRef.current = true;
+      });
     };
     /* 首次恢復的 setState 要先完成；第一份新快照從一秒後開始寫，避免預設值
        在同一輪 effect 中覆蓋剛載入的草稿。 */
     const timer = window.setInterval(persistLatest, 1000);
     return () => window.clearInterval(timer);
-  }, [imageState, initialState, histKey]);
+  }, [imageState, initialState, buildCollageDraft]);
 
   useEffect(() => {
     if (initialFile) {
@@ -3293,7 +3300,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     }
     photoUrlRef.current = url;
     collagePhotoSavedRef.current = false;
-    void saveToolDraft('collage', url, null, false).then(ok => { if (ok && photoUrlRef.current === url) collagePhotoSavedRef.current = true; }, () => {});
+    // 接回舊草稿或換底圖時，保留完整舊版直到下一次照片和版面一起寫入。
+    if (!initialState && !imageStateRef.current) void saveToolDraft('collage', url, null, false).then(ok => { if (ok && photoUrlRef.current === url) collagePhotoSavedRef.current = true; }, () => {});
     /* 照片跟影片只差在「怎麼把來源生出來」，生出來之後的擺放完全一樣 ——
        所以擺放這一段抽出來共用，兩條路走的是同一份程式碼。
        w0 / h0 一定要傳進來：影片的原始尺寸在 videoWidth / videoHeight，
@@ -7173,28 +7181,13 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        最初匯入的原圖，仍然是一份尚未由使用者確認保存／放棄的編輯成果。
        不能用「history index 為 0、目前不 dirty」略過詢問：恢復流程會刻意
        把當下狀態設成新的歷史起點，這兩個值只代表本次工作階段沒再修改。 */
-    const choice = onRequestExit ? await onRequestExit() : 'discard';
+    const choice = onRequestExit ? await onRequestExit(() =>
+      sandbox ? Promise.resolve(true) : saveExitDraft('collage', photoUrlRef.current, buildCollageDraft())) : 'discard';
     if (choice === 'cancel') return;
     leavingRef.current = true;
     try { pauseVideos(allVideosRef.current()); } catch { /* 停不了就算了 */ }
-    if (choice === 'save') {
-      await saveToolDraft('collage', photoUrlRef.current, {
-        simple: simple ? 1 : 0,
-        photoRegion: photoRegionRef.current,
-        layout, maskScale, canvasRatio, canvasRatioBeforeFull, holeType, customText, holeSize, sizeJitter, holeAngle,
-        holeCount, holes, maskColor, patternType, dotColor, dotSize, dotGap, dotSquash, symmetryEnabled,
-        stripeN, stripeDir, stripeA: stripeAPick, stripeB: stripeBPick,
-        glowMode, holeGlow, holeGlowColor, glowIdle, glowAmp, glowSpeed, glowMoImg, glowMoText, linkColor,
-        objects: objectsRef.current.map(({ img, ...rest }: any) => rest),
-        __histKey: histKey || initialState?.__histKey || null,
-      });
-    }
     onHome(choice === 'save');
-  }, [onRequestExit, onHome, initialState, histKey, layout, maskScale, canvasRatio, canvasRatioBeforeFull, holeType, customText, holeSize, sizeJitter,
-      holeAngle, holeCount, holes, maskColor, patternType, dotColor, dotSize, dotGap, dotSquash,
-      symmetryEnabled, stripeN, stripeDir, stripeAPick, stripeBPick, stripeB, glowMode, holeGlow, holeGlowColor,
-      glowIdle, glowAmp, glowSpeed, glowMoImg, glowMoText, linkColor]);
-
+  }, [onRequestExit, onHome, buildCollageDraft]);
 
   /** 下面那個 useLayoutEffect 已經同步畫過的那一版（哪一支 renderToCanvas、畫在幾倍） */
   const syncDrawnRef = useRef<{ fn: any; ps: number } | null>(null);

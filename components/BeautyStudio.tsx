@@ -11,14 +11,14 @@ import { isDarkSwatch } from '../utils/swatch';
 import { BusyLayer, HeldBusy, afterBusyPainted } from './BusyLayer';
 import { ImportSpinner } from './BusySpinner';
 import React, { useState, useRef, useEffect, useCallback, useLayoutEffect } from 'react';
-import { saveDraft as saveToolDraft } from '../utils/toolDraft';
+import { saveDraft as saveToolDraft, saveExitDraft } from '../utils/toolDraft';
 import { Icon } from './Icon';
 import { useAlignPad, ALIGN_FILL_CSS, paintedWhenDecoded, useOriginalImage, drawOriginalInto, centerViewToShared, sharedToCenterView, type AlignRect, type StudioViewApi } from './studioAlign';
 import { ChevronLeft } from 'lucide-react';
 import { SaveButton } from './SaveButton';
 import { ExportActionLift } from './ExportActionLift';
 import {useStandaloneToolViewport,standaloneToolViewportCSS} from '../utils/useStandaloneToolViewport';
-import type { ExitChoice } from '../types';
+import type { RequestExit } from '../types';
 import {
   Rect, LiquifyMode, LiquifyField,
   BRUSH_REF_WIDTH, DEFAULT_BRUSH, BRUSH_RANGE, LIP_PRESETS, LIQUIFY_SCALE,
@@ -155,7 +155,7 @@ interface BeautyStudioProps {
   geo?: GeoParams | null;
   onCancel: (keepDraft?: boolean) => void;
   onHome: (keepDraft?: boolean) => void;
-  onRequestExit?: () => Promise<ExitChoice>;
+  onRequestExit?: RequestExit;
   onImportNew: () => void;
   onSendToEditor: (dataUrl: string) => void;
   /** 接續上次：把存下來的操作記錄餵回來（跳出應用再回來用的） */
@@ -292,7 +292,7 @@ const unionRect = (a: Rect | null, b: Rect): Rect => {
 export const BeautyStudio: React.FC<BeautyStudioProps> = ({
   imageSrc, onCancel, onHome, onRequestExit, onImportNew, onSendToEditor, initialState, embedded, align, onPainted, geo,
 }) => {
-  const initialOpsCountRef = useRef(Array.isArray(initialState?.ops) ? initialState!.ops!.length : 0);
+
   const [tool, setTool] = useState<BeautyTool>('blemish');
   const [brush, setBrush] = useState<Record<string, number>>({ ...DEFAULT_BRUSH });
   // 力度分工具記錄。共用一個值的話，液化套用預設會連帶改掉去皺的力度。
@@ -621,7 +621,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
       const saved = initialState?.ops;
       if (Array.isArray(saved) && saved.length) {
         const s2 = sessionRef.current;
-        s2.ops = saved as any;
+        s2.ops = saved.slice();
         s2.opsApplied = saved.length;
         replayOps(s2.ops, s2.opsApplied, s2.base, s2.lq, s2.W, s2.H, 1);
         setCanUndo(true);
@@ -1562,17 +1562,17 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
   }, [showOriginal, isLoading, render]);
 
   const requestLeave = useCallback(async () => {
-    const currentOps = sessionRef.current?.opsApplied ?? 0;
-    if (currentOps === initialOpsCountRef.current) {
+    const session = sessionRef.current;
+    const initialOps = initialState?.ops ?? [];
+    // 復原後再畫一筆，筆數可能相同，內容已經不同。
+    if (!session || (session.opsApplied === initialOps.length &&
+        initialOps.every((op, i) => op === session.ops[i]))) {
       onCancel(Boolean(initialState));
       return;
     }
-    const choice = onRequestExit ? await onRequestExit() : 'discard';
+    const choice = onRequestExit ? await onRequestExit(() =>
+      saveExitDraft('beauty', imageSrc, { ops: session.ops.slice(0, session.opsApplied) })) : 'discard';
     if (choice === 'cancel') return;
-    if (choice === 'save') {
-      const s = sessionRef.current;
-      if (s) await saveToolDraft('beauty', imageSrc, { ops: s.ops.slice(0, s.opsApplied) });
-    }
     onCancel(choice === 'save');
   }, [initialState, onRequestExit, onCancel, imageSrc]);
 
