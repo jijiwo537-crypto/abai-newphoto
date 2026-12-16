@@ -7,6 +7,32 @@ async function test() {
   URL.revokeObjectURL(missing);
   const checks:Record<string,unknown> = {};
   checks.initial = await tool.saveDraft('editor', a, {exposure: 30});
+  let fetches = 0, writes = 0;
+  const oldFetch = window.fetch;
+  const write = IDBObjectStore.prototype.put;
+  window.fetch = (...args) => { if (args[0] === a) fetches++; return oldFetch(...args); };
+  IDBObjectStore.prototype.put = function(value, key) {
+    if (key === 'photo') writes++;
+    return write.call(this, value, key);
+  };
+  try {
+    await tool.saveDraft('editor', null, {exposure: 42});
+    const ok = await tool.saveExitDraft('editor', a, {exposure: 30});
+    checks.reuse = [ok, fetches, writes];
+    // 模擬儲存區被清掉一部分。版本相同也不可丟下沒有主圖的參數。
+    await new Promise<void>((resolve,reject) => {
+      const open = indexedDB.open('abai-tools');
+      open.onsuccess = () => {
+        const db = open.result;
+        const t = db.transaction('draft','readwrite');
+        t.objectStore('draft').delete('photo');
+        t.oncomplete = () => { db.close(); resolve(); };
+        t.onabort = () => reject(t.error);
+      };
+      open.onerror = () => reject(open.error);
+    });
+    checks.repair = [await tool.saveExitDraft('editor', a, {exposure: 30}),fetches,writes>0];
+  } finally { window.fetch = oldFetch; IDBObjectStore.prototype.put = write; }
   checks.failedAsset = await tool.saveDraft('editor', b, {exposure: 60, overlay:{src:missing}});
   const old = await tool.loadDraft();
   checks.rollback = [await read(old?.src),old?.state.exposure];

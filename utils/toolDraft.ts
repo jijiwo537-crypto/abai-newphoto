@@ -23,6 +23,8 @@ const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export type ToolKind = 'editor' | 'beauty' | 'collage' | 'match';
 
 export interface ToolDraftMeta {
+  /** 只用來辨認本次工作階段已成功提交的 Blob。舊草稿可缺省。 */
+  photoRevision?: string;
   tool: ToolKind;
   savedAt: number;
   /** 各工具自己的參數，形狀由工具決定 */
@@ -413,12 +415,18 @@ async function pruneAssets(keep: Set<string>): Promise<void> {
   scheduleFilePrune();
   const keys = await tx<IDBValidKey[]>('readonly', s => s.getAllKeys());
   if (!keys) return;
-  for (const k of keys) {
-    if (typeof k !== 'string' || !k.startsWith('asset:') || keep.has(k)) continue;
-    await tx('readwrite', s => s.delete(k));
-    for (const [src, key] of storedAssets) if (key === k) storedAssets.delete(src);
-    verifiedAt.delete(k);
-  }
+  const stale = new Set(keys.filter((k): k is string =>
+    typeof k === 'string' && k.startsWith('asset:') && !keep.has(k)));
+  if (!stale.size) return;
+  // 保留原有的儲存鎖，一起提交刪除，失敗則保留快取供下次重試。
+  const removed = await database.transaction(STORE, 'readwrite', t => {
+    const store = t.objectStore(STORE);
+    for (const key of stale) store.delete(key);
+    return () => true;
+  });
+  if (!removed) return;
+  for (const [src, key] of storedAssets) if (stale.has(key)) storedAssets.delete(src);
+  for (const key of stale) verifiedAt.delete(key);
 }
 
 /* 只有剛存好或已接回的同一工具可以沿用主照片。 */
@@ -474,27 +482,30 @@ export async function saveDraft(tool: ToolKind, src: string | null, state: any, 
   }
 }
 
+// 同一 blob: URL 在有效期內不可變。必須在同一筆交易核對版本及主照片仍在，才可以只提交參數。
+let committedBlob: { src: string; revision: string } | null = null;
+function updateMatchingPhoto(meta: ToolDraftMeta, revision: string) {
+  return database.transaction(STORE, 'readwrite', t => {
+    const store = t.objectStore(STORE);
+    const key = store.getKey(BLOB_KEY);
+    const previous = store.get(META_KEY) as IDBRequest<ToolDraftMeta | undefined>;
+    let matched = false;
+    previous.onsuccess = () => {
+      if (key.result === undefined || previous.result?.tool !== meta.tool ||
+          previous.result.photoRevision !== revision) return;
+      try {
+        store.put({ ...meta, photoRevision: revision }, META_KEY);
+        matched = true;
+      } catch { t.abort(); }
+    };
+    return () => matched;
+  });
+}
+
 async function saveDraftNow(tool: ToolKind, src: string | null, state: any, resumable: boolean): Promise<boolean> {
-    let photo: Blob | string | undefined;
-    if (src) {
-      photoOwner = null;
-      const hit = storedAssets.get(src);
-      const ref = hit && isFileRef(hit) ? hit : await keepAsFile(src);
-      if (ref) {
-        storedAssets.set(src, ref); verifiedAt.set(ref, Date.now());
-        photo = ref;
-      } else {
-        try {
-          const response = await fetch(src);
-          if (response.ok) photo = await response.blob();
-        } catch { /* 保留上一份完整草稿 */ }
-        if (!(photo instanceof Blob) || !photo.size) { noteFailure(); return false; }
-      }
-    } else {
-      if (photoOwner !== tool) return false;
-      const existing = await database.readAsset(STORE, BLOB_KEY);
-      if (!isFileRef(existing) && (!(existing instanceof Blob) || !existing.size)) return false;
-    }
+    if (!src && photoOwner !== tool) return false;
+    const prior = photoOwner === tool && (!src || src === committedBlob?.src) ? committedBlob : null;
+    if (src && !prior) { photoOwner = null; committedBlob = null; }
     /* state 給 null 的意思跟 src 一樣是「不要動它」（見上面的說明）。
        不能不分青紅皂白直接寫進去，不然「只存照片」那一次
        （state 是 null）會把先前存好的參數清成 null。 */
@@ -510,10 +521,41 @@ async function saveDraftNow(tool: ToolKind, src: string | null, state: any, resu
       catch { noteFailure(); return false; }
     }
     const meta: ToolDraftMeta = { tool, savedAt: Date.now(), state: persistedState };
-    const committed = await database.writeAsset(STORE, BLOB_KEY, photo, store => {
-      store.put(meta, META_KEY);
-    });
-    if (!committed) { noteFailure(); return false; }
+    const reused = prior ? await updateMatchingPhoto(meta, prior.revision) : false;
+    if (reused === null) { noteFailure(); return false; }
+    if (!reused) {
+      // 版本變更、資料被清除或第一次寫入。沒有新來源時不可把參數接到其他作品。
+      if (prior && !src) return false;
+      committedBlob = null;
+      let photo: Blob | string | undefined;
+      if (src) {
+        photoOwner = null;
+        const hit = storedAssets.get(src);
+        const ref = hit && isFileRef(hit) ? hit : await keepAsFile(src);
+        if (ref) {
+          storedAssets.set(src, ref); verifiedAt.set(ref, Date.now());
+          photo = ref;
+        } else {
+          try {
+            const response = await fetch(src);
+            if (response.ok) photo = await response.blob();
+          } catch { /* 保留上一份完整草稿 */ }
+          if (!(photo instanceof Blob) || !photo.size) { noteFailure(); return false; }
+        }
+      } else {
+        if (photoOwner !== tool) return false;
+        const existing = await database.readAsset(STORE, BLOB_KEY);
+        if (!isFileRef(existing) && (!(existing instanceof Blob) || !existing.size)) return false;
+      }
+      if (src?.startsWith('blob:') && photo instanceof Blob && globalThis.crypto?.randomUUID) {
+        meta.photoRevision = crypto.randomUUID();
+      }
+      const committed = await database.writeAsset(STORE, BLOB_KEY, photo, store => {
+        store.put(meta, META_KEY);
+      });
+      if (!committed) { noteFailure(); return false; }
+      if (src && meta.photoRevision) committedBlob = { src, revision: meta.photoRevision };
+    }
     photoOwner = tool;
     failures = 0; backoffUntil = 0;
     try {
@@ -566,6 +608,7 @@ export async function loadDraft(): Promise<LoadedToolDraft | null> {
     const src = batch ? batch.firstSrc
       : isFileRef(blob) ? await fileRefUrl(blob)
       : URL.createObjectURL(await memBlob(blob as Blob));
+    committedBlob = null;
     photoOwner = meta.tool;   // 接回的這份草稿的照片，之後「只存參數」可以沿用
     return { ...meta, state: restoredState, src, ...(batch && batch.lost ? { lost: batch.lost } : {}) };
   } catch {
@@ -584,6 +627,7 @@ export function clearDraft(): Promise<void> {
 async function clearNow() {
   while (saving || pruning) await (pruning ?? new Promise(resolve => setTimeout(resolve, 10)));
   photoOwner = null;
+  committedBlob = null;
   backoffUntil = 0; failures = 0;
   storedAssets.clear(); verifiedAt.clear();
   try {
