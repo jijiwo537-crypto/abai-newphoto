@@ -19,6 +19,7 @@ try {
     window.onunhandledrejection=e=>report(String(e.reason));
   </script><script src="bundle.js"></script>`);
   for (const [entry, expected] of Object.entries({
+    surface: { preserved:true, recovered:true, retried:true },
     range: { commits:[1,2,3,4], changes:[41,42], released:true },
     layer: { lateUpdates:0, staleReady:0, liveReady:1, listeners:0, hooks:false, firstGesture:true, reads:1 },
     layout: { zooms:3, closed:true, cancelled:12, shared:true, drawn:true, green:true },

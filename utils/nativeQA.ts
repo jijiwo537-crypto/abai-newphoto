@@ -2533,7 +2533,9 @@ async function scenarioPro(run: string) {
           /* 12/10 使用者實測：網頁送的對、畫面卻停在第一個濾鏡 → 同時錄原生，看原生實際有沒有拿到色表（缺色表） */
           const on = await filmStart(st); await run(); await sleep(1500);
           const log = ((g.__abaiFilmLog || []) as { sig: string; ev: string }[]).filter(e => /^(mv|st)/.test(e.ev));
-          if (on) { const film = await filmStop(); filmJudge(`單張濾鏡 ${label}`, kind, film, lines); }
+          // 原本只記錄逐格警示，導致畫面停住仍可能報整項通過。
+          if (on && !filmJudge('單張濾鏡 ' + label, kind, await filmStop(), lines)) ok = false;
+          if (!on) lines.push('單張濾鏡 ' + label + ' 無逐格資料，僅檢查色表');
           g.__abaiFilmLog = null;
           lines.push(`（${label}：網頁補送色表累計 ${(g.__abaiLayerState?.resend ?? 0)} 次）`);
           lines.push(`（${label} 照片調整 ${JSON.stringify(g.__abaiRegionFx?.() ?? null).slice(0, 300)}｜色表狀態 ${JSON.stringify(g.__abaiCubeDbg?.() ?? null).slice(0, 400)}）`);
