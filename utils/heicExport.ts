@@ -24,7 +24,7 @@ export async function exportHeic(canvas: HTMLCanvasElement): Promise<string> {
   // 先讓原生直接讀 PNG 檔。大型畫布不要在 WebView 產生整張 base64 字串。
   const png = await new Promise<Blob>((resolve, reject) => canvas.toBlob(
     blob => blob?.size ? resolve(blob) : reject(new Error('PNG 編碼失敗')), 'image/png'));
-  return encodePng(png);
+  return encodePng(png, 1);
 }
 
 /** 從已經編好的圖片網址（例如原尺寸分段做出來的 PNG）轉 HEIC：不需要一整張畫布 */
@@ -32,10 +32,10 @@ export async function exportHeicFromUrl(url: string): Promise<string> {
   if (!canExportHeic()) throw new Error('HEIC encoder is not installed');
   const response = await fetch(url);
   if (!response.ok) throw new Error('圖片讀取失敗');
-  return encodePng(await response.blob());
+  return encodePng(await response.blob(), 0.97);
 }
 
-async function encodePng(blob: Blob): Promise<string> {
+async function encodePng(blob: Blob, quality: number): Promise<string> {
   if (!blob.size) throw new Error('圖片讀取失敗');
   /* 優先：分塊寫成原生暫存檔、原生直接讀檔編碼（記憶體固定在幾 MB）。
      舊的做法是整張 PNG 轉成一大串 base64 一次傳過去：大照片（幾十 MB 的 PNG）要好幾百 MB 記憶體，
@@ -48,7 +48,7 @@ async function encodePng(blob: Blob): Promise<string> {
       let inPath = '', outPath = '';
       try {
         inPath = await blobToNativeFile(blob, 'png');
-        outPath = (await api.encode({ path: inPath, format: 'heic', quality: 1 })).path;
+        outPath = (await api.encode({ path: inPath, format: 'heic', quality })).path;
         const out = await (await fetch(fileSrc(outPath))).blob();
         const header = new Uint8Array(await out.slice(4, 8).arrayBuffer());
         if (String.fromCharCode(...header) === 'ftyp') return URL.createObjectURL(new Blob([out], { type: 'image/heic' }));

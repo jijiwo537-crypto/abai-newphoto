@@ -9173,9 +9173,18 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
        因此以實際成品判斷：參數、濾鏡、構圖、已烤進來源的合併，任一不同即為已編輯。 */
     const paramsChanged = JSON.stringify(paramsRef.current) !== JSON.stringify(DEFAULT_PARAMS);
     const geoChanged = !isGeoIdentity(geo);
-    const sourceChanged = activeSrc !== imageSrc;
+    // 換到另一張本身不算修改。檢查所有來源、其他張的復原游標與「應用全部」留下的獨立參數。
+    const sources = srcListRef.current;
+    const sourceChanged = sources.length !== incoming.length || sources.some((src, i) => src !== incoming[i]);
+    const otherEdited = sources.some((src, i) => {
+      if (i === safeIdxRef.current) return false;
+      if ((histStashRef.current.get(src)?.idx ?? 0) > 0) return true;
+      const snap = soloSnapsRef.current[i];
+      return snap && (snap.selectedLutIdx !== 0 || !isGeoIdentity(snap.geo) ||
+        JSON.stringify(snap.params) !== JSON.stringify(DEFAULT_PARAMS));
+    });
     const hasEditedContent =
-      srcListRef.current.length > 1 || historyIndex > 0 || paramsChanged || geoChanged || selectedLutIdx !== 0 || sourceChanged;
+      otherEdited || historyIndex > 0 || paramsChanged || geoChanged || selectedLutIdx !== 0 || sourceChanged;
     if (!hasEditedContent) {
       onCancel(Boolean(initialState));
       return;
@@ -9199,7 +9208,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     }) : 'discard';
     if (choice === 'cancel') return;
     onCancel(choice === 'save');
-  }, [historyIndex, initialState, onRequestExit, onCancel, imageSrc, activeSrc, geo, selectedLutIdx, histKey]);
+  }, [historyIndex, initialState, onRequestExit, onCancel, imageSrc, batchSrcs, geo, selectedLutIdx, histKey]);
   const requestLeaveRef = useRef(requestLeave); requestLeaveRef.current = requestLeave;
 
   /* 「合併」：把現在畫面上的樣子用全解析度烤成一張新的原圖，參數整組歸零。
