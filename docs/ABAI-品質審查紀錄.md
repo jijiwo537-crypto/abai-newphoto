@@ -1,0 +1,173 @@
+# ABAI 品質審查交接簿
+
+每組修改記錄來源、可重現的風險、採用理由、代價、驗證與未驗項目。各項結論只適用於所列版本和情境。保留未採用的嘗試。後續變更一起補記。以 Git 逐行差異為準，可用 `git show <提交> -- <檔案>` 追查。回退先在隔離分支從最後一組逆序撤回並重跑驗收，不要單獨移除相依測試或資料讀取相容層。
+
+## 第三輪進度表
+
+|順序|區域|重點|驗證方式|
+|---|---|---|---|
+|1|跨頁拼圖|切換清晰度、快速復原、單格調色重算、材質生命週期|可控次序測試、WebKit|
+|2|編輯內拼圖與創意拼圖|退出重開、原生層非同步與手勢、滑桿|橋接延遲、重複事件、實機|
+|3|創意拼圖|佔比第一格延遲|相同照片、相同輸入、像素對照|
+|4|回歸|原有行為、資源回收和程式隔離|全套測試、型別、建置與差異檢查|
+
+## 前兩輪逐筆檔案索引與取捨
+
+### 7037501c 草稿與匯出：原子寫入照片與設定，儲存失敗留在編輯頁，原尺寸重算可重試
+
+交易失敗時會停留在編輯器，需等寫入完成。優先避免誤報儲存成功和丟失修改。
+
+`App.tsx`、`components/BeautyStudio.tsx`、`components/CollageTool.tsx`、`components/ColorMatchStudio.tsx`、`components/GridLayoutTool.tsx`、`components/ImageEditor.tsx`、`tests/color-match-navigation.test.mjs`、`tests/color-match-qa.tsx`、`types.ts`、`utils/collageDraft.ts`、`utils/draftDatabase.ts`、`utils/fullResolutionSource.ts`、`utils/nativeQA.ts`、`utils/pageTransition.ts`、`utils/toolDraft.ts`
+
+### 2ebe904a 影像：補齊半透明拼圖接縫，逐段傳送原尺寸像素，加入 WebKit 資料與畫面測試
+
+增加傳輸次數與邊界運算以限制單次配置。保留原尺寸與取樣座標。
+
+`tests/quality.test.mjs`、`tests/quality/WebKit.swift`、`tests/quality/drafts.ts`、`tests/quality/exit.ts`、`tests/quality/pixels.ts`、`tests/quality/run.mjs`、`tests/support/load-utility.mjs`、`utils/canvasPixels.ts`、`utils/coveredPhoto.ts`、`utils/heicExport.ts`、`utils/photoSceneColour.ts`、`utils/tiledExport.ts`
+
+### e1bb07e1 驗證：修正畫布與圖層型別，讓幾何與手勢測試使用目前的實作
+
+跟隨目前函式邊界，減少舊文字比對。幾何測試無法代表整套觸控行為。
+
+`components/ExportActionLift.tsx`、`components/LayoutPhotoSurface.tsx`、`tests/backdrop-masks.test.mjs`、`tests/creative-cold-effect-path.test.mjs`、`tests/creative-controls-stretch.test.mjs`、`tests/creative-mask-photo.test.mjs`、`tests/creative-v7-audit.ts`、`tests/localization.test.mjs`、`tests/pattern-grid-controls.test.mjs`、`tests/photo-scene-colour-audit.ts`、`tests/slider-touch-targets.test.mjs`、`tests/symbol-visual.ts`、`tsconfig.json`、`utils/collageScene.ts`、`utils/creativeFeatherSurface.ts`、`utils/creativeViewportFeatherSurface.ts`、`utils/nativeSeamless.ts`、`utils/symbolGeometry.ts`
+
+### b85c9eeb Enable React and Playwright types and correct invalid component contracts
+
+增加開發依賴與型別檢查範圍。移除不可達分支後若日後放寬外層條件需重新審查。
+
+`components/BeautyStudio.tsx`、`components/CollageTool.tsx`、`components/DotArtStudio.tsx`、`components/GridLayoutTool.tsx`、`components/HomePage.tsx`、`components/ImageEditor.tsx`、`components/LayoutPhotoSurface.tsx`、`package-lock.json`、`package.json`
+
+### 43c28743 Keep existing HEIC quality settings and check actual batch edits before exit
+
+回收前輪額外改動，維持已有畫質與提示習慣。多照檢查多一次比對。
+
+`components/ImageEditor.tsx`、`utils/heicExport.ts`
+
+### 37c90fbd Retry WebKit Blob-specific storage failures with lossless binary data
+
+備援多一次寫入與位元組複製。失敗仍須明確回報。回退前確認舊版本能讀取備援資料。
+
+`utils/collageDraft.ts`、`utils/draftDatabase.ts`、`utils/toolDraft.ts`
+
+### a36eaff3 Align 25 outdated checks with current render paths and exercise real font, video and image data
+
+測試對齊現況。部分仍只檢查程式文字，需搭配實機和像素驗收。
+
+`tests/base-photo-lifecycle.test.mjs`、`tests/classic-preview-synchronization.test.mjs`、`tests/creative-base-edit-path.test.mjs`、`tests/creative-base-photo.test.mjs`、`tests/creative-cold-effect-path.test.mjs`、`tests/creative-effect-geometry-cache.test.mjs`、`tests/creative-feather-preview.test.mjs`、`tests/creative-pattern-controls.test.mjs`、`tests/creative-tools.test.mjs`、`tests/editor-compose-lifecycle.test.mjs`、`tests/export-action-lift.test.mjs`、`tests/interaction-revision.test.mjs`、`tests/localization.test.mjs`、`tests/mask-texture.test.mjs`、`tests/photo-master-worker.test.mjs`、`tests/quality.test.mjs`、`tests/stable-scene-tiles.test.mjs`、`tests/texture-vector-preview.test.mjs`
+
+### 55ba049d Exercise HEIC decode, color patches, seams and creative occupancy on device
+
+測試入口增加少量程式碼，合成事件無法涵蓋真手勢及螢幕合成延遲。
+
+`utils/nativeQA.ts`
+
+## 前兩輪驗收快照（止於 55ba049d，補丁檔名沿用，最新範圍見文末）
+
+
+2026 年 12 月 16 日 · iPhone 13 Pro · iOS 27.2.1 · Xcode 27.2 · Debug 開發簽署
+
+### 進度與交付範圍
+
+| 工作 | 進度 | 結論 |
+|---|---|---|
+| 回查上輪 45 個檔案 | 已完成一輪差異審查 | 收回非必要的 HEIC 設定變化，縮小批次離開提示的觸發範圍 |
+| 上輪 25 項失敗 | 已解決 | 完整套件 399 通過、0 失敗、0 跳過，含本輪新增 2 項 |
+| 上輪 5 個型別錯誤 | 已解決 | 補全 React、Playwright 開發依賴後，另修正 36 個新揭露的診斷。專案既有 tsconfig 範圍內零錯誤 |
+| 編譯、簽署及隔離 | 已完成 | Vite 正式建置和 iOS Debug 簽署建置成功，安裝期間原版與測試版共存 |
+| 實機草稿、像素、匯出 | 指定案例已通過 | 合成照片、測試版容器、相簿外的暫存檔。未測完整使用者圖庫 |
+| 手勢與記憶體 | 部分通過 | 首格、幀間隔與圖層同步分開看。未達完整的 120 Hz 驗收 |
+| 長時壓力、全部工具、全機型、發版 | 未驗收 | 不據此將版本列為可直接上架 |
+
+Claude 留下效能目標與原有 QA 工具。草稿失敗回滾、原尺寸重算、接縫、分段讀回和 Safari 備援由 Codex 在閱讀程式、測試與實機追查後選定。沒有把 Claude 的維護分支合併進來，也沒有把這次改動合併或推送到原分支。
+
+基準為 `a98606e9`，獨立分支為 `codex/abai-quality`，工作樹在 `~/.codex/worktrees/abai-quality/abai-newphoto`。最終 `55ba049d` 相較基準共涉及 64 個檔案，其中 34 個在 tests 目錄。沒有改 iOS 專案簽署設定、原生 Swift、相簿權限或後端。測試版名稱、網址協定及封裝識別碼只寫入建置副本。隨附的 `ABAI-quality.patch` 是相對基準的完整變更，已檢查可正向及反向套用。有獨立分支就不需再套補丁。
+
+| 本機提交 | 審查要點 |
+|---|---|
+| `7037501c` | 五個工具等待存檔結果。主照片和設定同筆交易，失敗可留在原畫面重試。合併、人像和仿色原尺寸重算失敗不冒用原圖 |
+| `2ebe904a` | 保留原圖取樣位置，補相鄰格子的露底，分段傳送像素並依實際讀回色域標記 |
+| `e1bb07e1` | Vite、畫布和圖層型別，幾何測試讀取實際匯出的函式 |
+| `b85c9eeb` | 安裝完整型別，修正唯讀色票、手勢事件、回呼和歷史記錄判別。移除登入及文字面板中被外層條件排除的 JSX，沒有改驗證服務或可選的編輯工具。Mac ARM64 的 Rollup 與 esbuild 選用依賴補回鎖檔 |
+| `43c28743` | 將既有檔案網址轉 HEIC 維持在 0.97，畫布 PNG 備援保持 1。返回時檢查其他照片的修改，避免僅因多選就提示 |
+| `37c90fbd` | 特定 WebKit Blob 寫入錯誤才改存等值位元組和 MIME。舊格式照常讀取。空間不足、其他資料庫錯誤照常回報 |
+| `a36eaff3` | 修正 17 個測試檔中 25 項過時檢查，另加備援資料與錄影規格測試 |
+| `55ba049d` | 增加僅供測試啟動參數使用的 HEIC 解碼與佔比滑桿探測，沒有新增使用者功能 |
+
+### 實機證據
+
+- 測試版為 `ABAI QA`，主程式 `com.abai.photo.quality`，擴充功能 `com.abai.photo.quality.edit`。簽署後逐一檢查名稱、識別碼、網址協定和權限，未設共用 App 群組或共用鑰匙圈群組。未啟動或直接讀寫正式版的資料容器。
+- Safari 實測連 1 位元組的 Blob 也無法寫入 IndexedDB，同樣內容以 ArrayBuffer 可存。修正前第一筆儲存回傳 false，修正後兩種故障注入都保留照片 A 與曝光 30，連續存檔取回 B，取消、失敗留頁和重試均成功。Safari 的網頁測試不含原生選圖器，批次流程以安裝版驗證。
+- 安裝版以 3 張約 1,200 萬像素的合成圖測試。手動儲存返回首頁後強制終止再開，5/5 通過，接回 3 張約 2.0 秒。自動儲存後另做一次相同終止與重開，5/5 通過，約 2.1 秒。兩次均有接續提示，停在第二張曝光 60，第一張保留 30，復原至 0。
+- 4032 × 3024 P3 畫布經 App HEIC 匯出後解碼，尺寸不變。單次匯出呼叫耗時 722 ms。編碼前分界三列無透明像素，解碼後綠色取樣 (0,255,0) 和灰色 (128,128,128)。只有兩個測點，無法外推到所有內容或證明無損。
+- 另以 800 × 600 廣色域合成圖走原生 HEIC10、JPEG、PNG 原色與灰階路徑，以及 HEIC10、JPEG 混合路徑。8 次都有可解碼輸出。原色綠塊分別為 (0,253,0)、(2,252,2)、(2,253,2)，灰色參照都是 (128,128,128)。沒有呼叫寫入相簿情境。
+- 原生模式連跑單張濾鏡、無縫、長按捏合、跨頁曝光 4/4 通過，閃退 0 次。四項量到的網頁畫布高點依序為 69、63、68、21 MB，回首頁後為 8、8、8、13 MB。這些是網頁畫布估值，未量到完整程序峰值。跨頁曝光有效輸入 60/60、首格 17 ms、平均 16.667 ms、p90 17 ms，沒有一格達 25 ms。
+
+### 實機對照的解讀
+
+同一支手機、同一測試識別碼，依序安裝兩個版本，每版開始前只移除 QA 副本。舊版取自 `git archive a98606e9`，只加入相同的佔比測試程式。兩次都在原生模式跑長按捏合與跨頁曝光，之後重開跑單張 4032 × 3024 佔比滑桿。三段各 30 次合成輸入，計時從發送輸入到下一個動畫回呼，並核對釋放後的數值和比例文字。這個數字不是實際觸控到螢幕發光的時間。最初測試使用的兩個終值 44 和 46 恰好都顯示 1/2.8，會誤判沒有更新，正式對照改用 44 和 66，應顯示 1/2.8 及 1/3.6。
+
+| 指標 | 基準 a98606e9 | 本版 55ba049d |
+|---|---:|---:|
+| 佔比三段首格，毫秒 | 52、18、18 | 54、4、3 |
+| 佔比中位數／第 95 百分位，毫秒 | 17／18 | 17／18 |
+| 佔比超過 50 ms 次數 | 1/90 | 1/90 |
+| 跨頁曝光按下至首格，毫秒 | 31 | 37 |
+| 跨頁曝光平均／第 90 百分位，毫秒 | 16.667／17 | 16.667／17 |
+| 長按捏合測試耗時，秒 | 39 | 48 |
+| 長按捏合網頁畫布估計高點，MB | 61 | 52 |
+| 捏合警示區段內，推算偏差大於 2 點的幀數 | 79/242 | 94/232 |
+| 捏合最大推算差距，點 | 582.3 | 893.6 |
+| 最大落後版本數 | 2 | 2 |
+
+兩版佔比初次輸入都未達 50 ms 目標。此輪新版的曝光首格和捏合數字較差，不能排除退步。另一次新版本獨立跑曝光為 17 ms，錄影擷取耗時也有波動。單次順序對照沒有控制溫度及快取，無法把差異歸因到個別改動，也不能聲稱整體更快。8.3 ms 每幀與全程圖層同步仍屬未達標。
+
+長按捏合案例會檢查其他照片及放手後的表現。額外檢查穩定性紀錄時，兩版都有移動中圖層不同步的警示。同步估計以原生顯示時刻和網頁送出時間比對，並非直接讀取螢幕顯示。兩版都有極端縮放，只有觸發警示的區段會留存，不能當成全程掉幀率。沒有改手勢同步排程、降低畫質或調低原有門檻。未進行使用者手指操作、系統螢幕錄影或 Instruments 剖析。
+
+### Mac 上的重現與回歸
+
+| 案例 | 基準或失敗模式 | 改後觀察 |
+|---|---|---|
+| 新照片的附加素材讀不到、寫入參數時模擬空間不足 | 照片 B 配上 A 的曝光 30 | 兩種故障都回報失敗，仍讀回 A 和曝光 30 |
+| 讀取連線暫時失效 | 後續讀不到原稿 | 下一次重連讀回 A |
+| 經典拼圖存 A 再存 B | 等第二次完成仍可能讀不到 B | 讀回 B，清除與新存檔交錯仍保留新稿 |
+| 修圖離開、儲存失敗、立即重試 | 未處理失敗便離開 | 取消及失敗都留頁，重試後回首頁且仍可讀到曝光 30 |
+| 16 個非整數拼接位置 | 2,580 個半透明像素 | 0 個，手機 Safari 複測也是 0 |
+| 補充 210 組縮放裁切平移 | 54,306 個半透明像素 | 0 個。只檢查透明度，不能推論邊緣所有顏色都相同 |
+| 24 次完整覆蓋整數邊界 | 216 次 drawImage | 24 次，桌機兩版中位時間都約 1 ms |
+| 4032 × 3024 P3 不透明畫布 | 一次讀取 48,771,072 位元組 | 分 6 段，單段最大 8,386,560 位元組。Mac WebKit 和手機 Safari 與整張參考逐位元組比對差異 0 |
+| 專案測試 | 390 項中 33 項失敗，上一輪尚有 25 項 | 399/399，沒有跳過 |
+| TypeScript | 205 項診斷，上一輪尚有 5 項 | 0 項，沒有新增略過或排除設定 |
+
+分段讀回減少單一 JS 像素陣列約 82.8%，不能推算 App 的整體尖峰記憶體也降了同樣比例。直接傳送不透明照片保留原設定，透明畫布走 PNG 備援，成本較高。Safari 位元組備援也會多占一份檔案大小的記憶體，只在原本無法寫入時啟用。
+
+### 25 個測試的判斷
+
+這批測試大多依賴程式文字。通過代表受檢查的結構或函式符合目前設計，並不代表每個畫面都由真人操作過。未刪除失敗案例，也沒有把 25 項都當成 25 個產品錯誤。
+
+| 類別 | 數量 | 審查依據 |
+|---|---:|---|
+| 底圖生命週期、特效、快取、縮放與選取 | 12 | 對應目前共用 WebGL 釋放、WeakMap 子類、縮放後擴容、只在來源版本變動時分段上傳、背景圖塊與畫面框隔離。保留實體像素密度和原尺寸保存路徑 |
+| 筆刷、影片及相片匯出、合成、載入遮罩 | 4 | 簡易模式限制、實際格式與動態碼率、強制重畫、顯示成功時不被載入狀態擋住 |
+| 動畫、字體、多語、相機與啟動畫面 | 5 | 分開核對符號和文字預設值，實際字庫每排 3 個且名稱不重複，檢查字體載入、相機 portal 與內嵌 SVG |
+| 遮罩、像素核心與圖形控制 | 4 | 檢查歷史、快取及繪製都包含擠壓參數，共用像素核心，區分霧框透明度及文字面板 |
+
+### 未完成的驗收
+
+- 大批 RAW、48 MP、含透明素材及影片的完整跨啟動還原，記憶體壓力下連續編輯、切背景、照片 App 實際寫入與還原、登入、相機及跨機型視覺比較仍待測試。
+- 儲存含合併、人像或仿色的非 RAW 草稿時會依序完成原尺寸重算。成本是離開前可能多等一段時間。突然終止前自動暫存仍可能只留下合併預覽。重算失敗時應留頁重試。
+- 既有設計只有一份工具草稿及一份經典拼圖草稿。繼續提示使用 localStorage，照片和參數使用 IndexedDB，兩者不能同一交易提交。經典拼圖初始狀態仍有 500 ms 穩定期，在剛進入就編輯時需專測。
+- 部分元件與測試仍依賴大型 TSX 檔和原始碼比對。沒有以一次大拆分取代逐步驗證。既有 tsconfig 排除 supabase/functions，沒有另驗證後端、完整 Playwright 視覺套件或 App Store Release。
+
+### 重跑
+
+在獨立分支執行以下命令。WebKit 測試使用系統 WKWebView 和獨立資料庫。手機測試需另用隔離的封裝及簽署，請勿對正式識別碼執行草稿測試。
+
+```sh
+npm test
+node_modules/.bin/tsc --noEmit
+node tests/quality/run.mjs
+npm run build
+node_modules/.bin/cap copy ios
+```
+
+實機使用 `-abaiQA` 搭配 `pixelcheck`、`widesave`、`occupancy`、`draftsave` 或 `draftprep` 後重開執行 `draftcheck`。互動組使用 `pro-1-cdx02-nat:collageOwnFilter,collageSeam,collageHoldPinch,layoutPhotoSliders`，只選指定項目。各組開始前使用乾淨的測試容器。
