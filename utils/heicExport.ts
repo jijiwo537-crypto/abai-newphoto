@@ -1,3 +1,4 @@
+import { writeOpaqueCanvas } from './canvasPixels';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 const encoder = registerPlugin<{ encode(options: { png: string }): Promise<{ base64: string }> }>('HeicExport');
 export const canExportHeic = () => Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('HeicExport');
@@ -9,19 +10,33 @@ export async function exportHeic(canvas: HTMLCanvasElement): Promise<string> {
   /* 原生卡住 60 秒：直接回報失敗（呼叫端會改存 PNG），不在原生還在跑的時候再開一條同樣吃記憶體的備援 ——
      原生沒有辦法中途取消，兩條同時跑正好在記憶體最緊的時候加倍 */
   const TIMEOUT = Symbol('timeout');
-  const native = await Promise.race([heicViaPixels(canvas).catch(() => null), new Promise<typeof TIMEOUT>(r => setTimeout(() => r(TIMEOUT), 60000))]);
-  if (native === TIMEOUT) throw new Error('HEIC 編碼逾時');
+  let timer: ReturnType<typeof setTimeout>;
+  const job = heicViaPixels(canvas).catch(() => null);
+  const deadline = new Promise<typeof TIMEOUT>(resolve => {
+    timer = setTimeout(() => resolve(TIMEOUT), 60000);
+  });
+  const native = await Promise.race([job, deadline]).finally(() => clearTimeout(timer));
+  if (native === TIMEOUT) {
+    void job.then(url => { if (url) URL.revokeObjectURL(url); });
+    throw new Error('HEIC 編碼逾時');
+  }
   if (native) return native;
-  const { base64 } = await encoder.encode({ png: canvas.toDataURL('image/png').split(',')[1] });
-  const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
-  if (String.fromCharCode(...bytes.slice(4, 8)) !== 'ftyp') throw new Error('Invalid HEIC output');
-  return URL.createObjectURL(new Blob([bytes], { type: 'image/heic' }));
+  // 先讓原生直接讀 PNG 檔。大型畫布不要在 WebView 產生整張 base64 字串。
+  const png = await new Promise<Blob>((resolve, reject) => canvas.toBlob(
+    blob => blob?.size ? resolve(blob) : reject(new Error('PNG 編碼失敗')), 'image/png'));
+  return encodePng(png);
 }
 
 /** 從已經編好的圖片網址（例如原尺寸分段做出來的 PNG）轉 HEIC：不需要一整張畫布 */
 export async function exportHeicFromUrl(url: string): Promise<string> {
   if (!canExportHeic()) throw new Error('HEIC encoder is not installed');
-  const blob = await (await fetch(url)).blob();
+  const response = await fetch(url);
+  if (!response.ok) throw new Error('圖片讀取失敗');
+  return encodePng(await response.blob());
+}
+
+async function encodePng(blob: Blob): Promise<string> {
+  if (!blob.size) throw new Error('圖片讀取失敗');
   /* 優先：分塊寫成原生暫存檔、原生直接讀檔編碼（記憶體固定在幾 MB）。
      舊的做法是整張 PNG 轉成一大串 base64 一次傳過去：大照片（幾十 MB 的 PNG）要好幾百 MB 記憶體，
      iPhone 會直接把 App 關掉（白屏後重啟） */
@@ -33,9 +48,10 @@ export async function exportHeicFromUrl(url: string): Promise<string> {
       let inPath = '', outPath = '';
       try {
         inPath = await blobToNativeFile(blob, 'png');
-        outPath = (await api.encode({ path: inPath, format: 'heic', quality: 0.97 })).path;
+        outPath = (await api.encode({ path: inPath, format: 'heic', quality: 1 })).path;
         const out = await (await fetch(fileSrc(outPath))).blob();
-        if (out.size) return URL.createObjectURL(new Blob([out], { type: 'image/heic' }));
+        const header = new Uint8Array(await out.slice(4, 8).arrayBuffer());
+        if (String.fromCharCode(...header) === 'ftyp') return URL.createObjectURL(new Blob([out], { type: 'image/heic' }));
       } finally {
         if (inPath) api.remove({ path: inPath }).catch(() => {});
         if (outPath) api.remove({ path: outPath }).catch(() => {});
@@ -55,14 +71,13 @@ async function heicViaPixels(canvas: HTMLCanvasElement): Promise<string | null> 
   const w = canvas.width, h = canvas.height;
   const ctx = canvas.getContext('2d') as CanvasRenderingContext2D | null;
   if (!ctx || !w || !h) return null;
-  const p3 = (ctx.getContextAttributes?.() as any)?.colorSpace === 'display-p3';
-  const { nativeImage, pixelsToNativeFile } = await import('./nativeImage');
+  const { nativeImage, nativeIoReady, NativeRawWriter } = await import('./nativeImage');
   const { fileSrc } = await import('./nativeBridge');
   const api = await nativeImage();
-  if (!api) return null;
+  if (!api || !await nativeIoReady()) return null;
   let inPath: string | null = null, outPath = '';
   try {
-    inPath = await pixelsToNativeFile(ctx.getImageData(0, 0, w, h).data, w, h, p3);
+    inPath = await writeOpaqueCanvas(ctx, new NativeRawWriter());
     if (!inPath) return null;
     outPath = (await api.encode({ path: inPath, format: 'heic', quality: 0.97 })).path;
     const out = await (await fetch(fileSrc(outPath))).blob();
@@ -89,6 +104,7 @@ async function meanDiff(canvas: HTMLCanvasElement, blob: Blob): Promise<number> 
     const im = new Image(); im.src = url;
     await im.decode();
     if (!im.naturalWidth) return -1;
+    if (im.naturalWidth !== canvas.width || im.naturalHeight !== canvas.height) return Infinity;
     const a = px(canvas), b = px(im);
     let s = 0; for (let i = 0; i < a.length; i += 4) s += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
     return s / (N * N * 3);

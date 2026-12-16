@@ -122,7 +122,7 @@ export class PhotoSceneColour {
   const gl=this.gl;if(!this.ready||main.width>gl.getParameter(gl.MAX_TEXTURE_SIZE)||main.height>gl.getParameter(gl.MAX_TEXTURE_SIZE))return false;
   this.canvas.width=main.width;this.canvas.height=main.height;
   for(let i=0;i<3;i++){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,this.textures[i]);
-   if(this.colourSpace.colorSpace==='display-p3'&&!this.colourSpace.directUpload){const data=scenes[i].getContext('2d')!.getImageData(0,0,scenes[i].width,scenes[i].height).data;gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,scenes[i].width,scenes[i].height,0,gl.RGBA,gl.UNSIGNED_BYTE,data);}
+   if(this.colourSpace.colorSpace==='display-p3'&&!this.colourSpace.directUpload){const data=scenes[i].getContext('2d')!.getImageData(0,0,scenes[i].width,scenes[i].height,{colorSpace:'display-p3'}).data;gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,scenes[i].width,scenes[i].height,0,gl.RGBA,gl.UNSIGNED_BYTE,data);}
    else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,scenes[i]);}
   this.signature=signature;this.width=main.width;this.height=main.height;this.scale=scale;this.key='';this.film=undefined;
   this.generation++;this.requestedKey='';this.pending=null;

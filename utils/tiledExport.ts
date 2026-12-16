@@ -1,3 +1,4 @@
+import { readCanvasPixels } from './canvasPixels';
 /* 分塊存檔：成品一塊一塊畫（網頁單張畫布有 4096 邊長、約 1600 萬像素的上限），每塊交給原生拼成一整張再編碼。
    照片原本多大就能存多大；網頁不必開一張成品大小的畫布（記憶體大幅降低）。
    每一塊四邊多畫 margin 再裁掉：會取樣「周圍畫面」的圖層（背景遮罩的模糊、折射）在接縫處才跟整張畫的一樣。
@@ -95,8 +96,7 @@ async function tileFile(t: { x: number; y: number; w: number; h: number }, margi
     if (c.width !== win.w || c.height !== win.h) { lastTiledFailure = `這一塊畫成 ${c.width}×${c.height}`; return null; }
     const ctx = c.getContext('2d') as CanvasRenderingContext2D | null;
     if (!ctx) return null;
-    const p3 = (ctx.getContextAttributes?.() as any)?.colorSpace === 'display-p3';
-    const px = ctx.getImageData(t.x - x0, t.y - y0, t.w, t.h).data;
+    const { p3, data: px } = readCanvasPixels(ctx, t.x - x0, t.y - y0, t.w, t.h);
     // Pixel data is independent of the drawing surface. Free the surface before the native transfer.
     c.width = c.height = 0;
     /* 照片交給原生時，照片格子是挖空的（透明）：原生先畫照片、再把這一塊疊上去 */
@@ -141,8 +141,8 @@ export async function exportTiled(W: number, H: number, margin: number, render: 
     for (const t of tileGrid(W, H, margin, maxTileSide)) {
       const f = await tileFile(t, margin, W, H, render, photos);
       if (!f) return null;
-      if (p3 === null) p3 = f.p3; else if (p3 !== f.p3) return null;   // 每一塊的色彩空間一定要一樣
       done.push({ path: f.path, x: t.x, y: t.y });
+      if (p3 === null) p3 = f.p3; else if (p3 !== f.p3) return null;   // 每一塊的色彩空間一定要一樣
       await new Promise(r => setTimeout(r, 0));   // 每塊之間讓畫面喘口氣（「儲存中」的轉圈不會卡住）
     }
     const extra: { cells?: ExportCell[]; cubes?: { key: string; size: number; data: string }[]; spatial?: NativeExportSpatial; globalFx?: Record<string, number> } = photos ? {
