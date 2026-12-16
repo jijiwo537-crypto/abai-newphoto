@@ -1752,7 +1752,14 @@ async function scenarioPro(run: string) {
     const f = await photos(4); (window as any).__abaiQAFiles = () => f;
     const lines: string[] = [`開始時 ${glContextStats()}`];
     try {
-      enterTool(TOOL_ENTRY.collage)(); await settle(); await sleep(800);
+      if (rapid) pickInto('collage')(f);
+      else enterTool(TOOL_ENTRY.collage)();
+      await settle(); await sleep(rapid ? 1500 : 800);
+      if (rapid) {
+        // 固定四格版型，避免隨機模板的遮罩或重疊區讓手勢落在別格。
+        const preset = document.querySelector<HTMLElement>('[data-layout-count="4"][data-layout-index="0"]');
+        if (preset && preset.getAttribute('aria-pressed') !== 'true') { click(preset); await sleep(800); }
+      }
       const tab = document.querySelector('[data-creative-tab="objedit"]') as HTMLElement | null; if (tab) { click(tab); await sleep(1000); }
       const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
       const r = st.getBoundingClientRect();
@@ -1762,8 +1769,15 @@ async function scenarioPro(run: string) {
         const c = document.querySelector<HTMLElement>('[data-photo-cell="' + i + '"]');
         const b = c && visible(c) ? c.getBoundingClientRect() : null;
         // 選取工具列可能遮住格子中心，重試時在同一格內換個落點。
-        const delta = [0, -.2, .2][attempt % 3];
-        return b && b.width > 4 ? [b.left + b.width * (.5+delta), b.top + b.height * (.5-delta)] as const : null;
+        if (!b || b.width <= 4 || b.height <= 4) return null;
+        const points = [[.5,.5],[.3,.3],[.7,.7],[.7,.3],[.3,.7],[.5,.65]];
+        for (let k=0; k<points.length; k++) {
+          const [u,v] = points[(attempt+k)%points.length];
+          const x=b.left+b.width*u, y=b.top+b.height*v;
+          const hit=document.elementFromPoint(x,y);
+          if (hit && st.contains(hit) && !hit.closest('button,input')) return [x,y] as const;
+        }
+        return null;
       };
       const tapCell = async (i: number, fx: number, fy: number, attempt = 0) => {
         const p = cellAt(i, attempt);
@@ -1779,7 +1793,11 @@ async function scenarioPro(run: string) {
         let f1: HTMLElement | undefined;
         for (let k = 0; k < 6 && !f1; k++) {
           crumb(`連按特效：選第 ${i + 1} 張`); await tapCell(i, fx, fy, k); await sleep(900);
-          if (rapid && !selected(i)) continue;
+          if (rapid) {
+            const status = (window as any).__abaiSelState?.();
+            lines.push('點格' + (i+1) + '→' + (status?.all ? '全選' : status?.sel == null ? '無' : status.sel+1));
+            if (!selected(i)) continue;
+          }
           const fl = named('濾鏡'); if (fl) { click(fl); await sleep(700); }
           f1 = named('F1');
         }
