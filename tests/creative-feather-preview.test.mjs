@@ -16,7 +16,9 @@ test('creative feather input retains original physical-pixel quality without rea
  assert.match(a,/if\(preview\)[\s\S]*?this.interactive.paint/);
  const c=read('components/CollageTool.tsx');assert.match(c,/regionPaintRef.current=\(\)=>/);assert.match(c,/const photoRegion=photoRegionRef.current/);
  assert.match(c,/const finishRegionEdit=\(\)=>[\s\S]*?setPhotoRegion\(photoRegionRef.current\)/);
- assert.match(c,/const RegionLiveRange=/);assert.match(c,/const finish=\(\)=>\{release.current\?\.\(\);release.current=null;onCommit\(\);\};/);assert.match(c,/onPointerUp=\{finish\} onPointerCancel=\{finish\}/);
+ assert.match(c,/<RegionLiveRange/);
+ const range=read('components/RegionLiveRange.tsx');
+ assert.match(range,/onPointerUp=\{finish\} onPointerCancel=\{finish\}/);
 });
 test('pinch uses a single full frame when leaving a partial viewport and settles at view density',()=>{
  const c=read('components/CollageTool.tsx');

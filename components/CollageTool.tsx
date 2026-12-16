@@ -1,3 +1,4 @@
+import {RegionLiveRange} from './RegionLiveRange';
 import { shrinkSeamShared } from '../utils/seamlessPreview';
 import { measureCollageRasterWeights } from '../utils/collageRasterAudit';
 import { dropImgOnUnmount } from '../utils/imgRelease';
@@ -4914,10 +4915,22 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const committedViewRef = useRef(viewT);
   if (committedViewRef.current !== viewT) { viewTRef.current = viewT; committedViewRef.current = viewT; }
   /* 12/11 臨時偵錯：給 nativeCollageLayer 記錄選中哪張、各張設定（查完拿掉） */
-  (globalThis as any).__abaiSelState = () => { const r = photoRegionRef.current, f = (x: any) => !x ? '-' : `${x.lut ?? ''}${x.lut ? '@' + (x.lutAmount ?? 100) : ''}${x.exposure ? '/曝' + x.exposure : ''}${Object.keys(x).filter(k => x[k] && !['lut', 'lutAmount', 'exposure'].includes(k)).map(k => '/' + k).join('')}` || '-';
+  useLayoutEffect(() => {
+    const g = globalThis as any;
+    const selState = () => { const r = photoRegionRef.current, f = (x: any) => !x ? '-' : `${x.lut ?? ''}${x.lut ? '@' + (x.lutAmount ?? 100) : ''}${x.exposure ? '/曝' + x.exposure : ''}${Object.keys(x).filter(k => x[k] && !['lut', 'lutAmount', 'exposure'].includes(k)).map(k => '/' + k).join('')}` || '-';
     return { sel: selectedRegionPhotoRef.current, all: regionAllRef.current, fx: (r?.photos || []).map((p: any) => f(p.fx)), g: f(r?.globalFx) }; };
-  (globalThis as any).__abaiViewT = () => ({ ...viewTRef.current, solo: soloViewRef.current, cap: maxZoomRef.current });   /* 測試用：讀目前畫面縮放倍率 */
-  (globalThis as any).__abaiRegionFx = () => photoRegionRef.current?.photos.map(p => JSON.stringify(p.fx ?? null));   /* 測試用：每張照片目前的調整 */
+    const view = () => ({ ...viewTRef.current, solo: soloViewRef.current, cap: maxZoomRef.current });   /* 測試用：讀目前畫面縮放倍率 */
+    const regionFx = () => photoRegionRef.current?.photos.map(p => JSON.stringify(p.fx ?? null));   /* 測試用：每張照片目前的調整 */
+    g.__abaiSelState = selState;
+    g.__abaiViewT = view;
+    g.__abaiRegionFx = regionFx;
+    return () => {
+      if (g.__abaiSelState === selState) delete g.__abaiSelState;
+      if (g.__abaiViewT === view) delete g.__abaiViewT;
+      if (g.__abaiRegionFx === regionFx) delete g.__abaiRegionFx;
+      if (g.__abaiViewMoving === viewMoving) delete g.__abaiViewMoving;
+    };
+  }, []);
   const viewPinchRef = useRef<{ d0: number; k0: number; cx: number; cy: number } | null>(null);
   /** 12/13：手指捏合放開的時間（放手後一小段不做尺寸／位置漸變，見預覽框 transition） */
   const pinchEndAtRef = useRef(0);
@@ -4969,6 +4982,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const viewFrameRef = useRef(0);
   const wheelCommitRef=useRef<ReturnType<typeof setTimeout>|null>(null);
   const wheelUntilRef=useRef(0);
+  const viewMoving=React.useCallback(()=>!!viewPinchRef.current||performance.now()<wheelUntilRef.current,[]);
   zoomCheckRef.current=()=>!!viewPinchRef.current||performance.now()<wheelUntilRef.current;
   const wheelPhotoReleaseRef=useRef<(()=>void)|null>(null);
   const liveViewPaintRef = useRef<((next:{k:number;tx:number;ty:number},precise?:boolean)=>void)|null>(null);
@@ -7776,7 +7790,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        不重排版、不重畫；照片由原生從原圖（金字塔）畫，一樣清楚。手停 90ms 或放手才照新倍率正式重畫一次。
        跟上次正式畫的倍率差超過 1.4 倍就先正式重畫一次（網頁那層的線條不會放到看得出糊）。測試開關 abaiPinchCamera = '0' 關掉 */
     const L=nativeLayerRef.current;
-    (globalThis as any).__abaiViewMoving=()=>!!viewPinchRef.current||performance.now()<wheelUntilRef.current;
+    (globalThis as any).__abaiViewMoving=viewMoving;
     /* 12/9 使用者回報：網頁畫法捏合會卡（原生模式早就只動鏡頭）。網頁畫法也一樣只動 CSS 鏡頭，停手／放手才正式重畫 */
     let camOk=!precise&&!!L?.active&&!motionOn;   // 網頁畫法不用 CSS 鏡頭（放大後畫布只畫看得到的一塊，縮小會露出沒畫的地方）
     try{if(localStorage.getItem('abaiPinchCamera')==='0')camOk=false;}catch{/* 無痕 */}
@@ -11923,20 +11937,6 @@ const IdleOnce=({k,run,visible}:{k:string;run:()=>void;visible?:{current:boolean
   },[k]);
   return null;
 };
-const RegionLiveRange=({value,onChange,onCommit,onStart,min=0,max=100,step=1,label='融合程度'}:{value:number;onChange:(v:number)=>void;onCommit:()=>void;onStart?:()=>void;min?:number;max?:number;step?:number;label?:string})=>{
-  const [shown,setShown]=React.useState(value);
-  const release=React.useRef<(()=>void)|null>(null);
-  const finish=()=>{release.current?.();release.current=null;onCommit();};
-  React.useEffect(()=>()=>release.current?.(),[]);
-  React.useEffect(()=>setShown(value),[value]);
-  return <div className="slider-wrap w-full" style={{height:16}}>
-    {/* 白點連續跟手（step="any"）：無縫、佔比都吃小數，不必一格一格跳 */}
-    <input aria-label={label} type="range" min={min} max={max} step={step===1?"any":step} value={shown} className="premium-slider w-full"
-      onChange={e=>{const v=Number(e.target.value);setShown(v);deferHeavyWork();onChange(v);}}
-      onPointerDown={e=>{e.stopPropagation();release.current?.();release.current=holdPhotoInteraction();onStart?.();}}
-      onPointerUp={finish} onPointerCancel={finish} onTouchEnd={finish} onKeyUp={finish}/></div>;
-};
-
 /** 只有一根軌道的滑桿，同樣把輸入收斂到每一幀一次 */
 const RafRange = ({ min, max, step, value, onChange }: any) => {
   const { push, flush } = useRafOnChange(onChange);

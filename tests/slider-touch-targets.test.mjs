@@ -7,7 +7,7 @@ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 test('creative occupancy and seamless sliders retain layout with enlarged touch zones',()=>{
  const s=read('components/CollageTool.tsx');
  for(const name of ['RegionLiveRange','RafRange']){
-  const block=s.slice(s.indexOf('const '+name+' =')>=0?s.indexOf('const '+name+' ='):s.indexOf('const '+name+'='));
+  const block=name==='RegionLiveRange'?read('components/RegionLiveRange.tsx'):s.slice(s.indexOf('const '+name+' =')>=0?s.indexOf('const '+name+' ='):s.indexOf('const '+name+'='));
   assert.match(block.slice(0,1600),/slider-wrap w-full/);
  }
  assert.match(read('styles.css'),/slider-wrap::before[^}]*height: 56px/);

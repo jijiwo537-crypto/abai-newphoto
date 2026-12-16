@@ -541,6 +541,9 @@ function takeExportCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto, crop:
   return true;
 }
 
+// 上一個畫面關閉後才收到的事件不能命中新頁的版號。
+let layerGeneration = 0;
+
 /** 一個拼圖畫面一份 */
 export class NativeCollageLayer {
   private api: LayerApi | null = null;
@@ -548,8 +551,14 @@ export class NativeCollageLayer {
   private drawnGen = -1;
   private gen = 0;
   private restore: (() => void) | null = null;
-  private listener: { remove(): void } | null = null;
-  private placedListener: { remove(): void } | null = null;
+  private listeners: { remove(): void }[] = [];
+  private session = 0;
+  private resend = () => { if (this.shown && this.last) this.send(this.last.canvas, this.last.cells); };
+  private repaintColour = () => {
+    if (this.disposed || !this.shown) return;
+    const q = this.lastRecolour;
+    if (!q || !this.recolour(q.region, q.global)) this.onReady();
+  };
   private starting: Promise<boolean> | null = null;
   private ready = false;
   /** 12/8：原生已經真的畫出來過的照片；每一版送出去的照片（版號 → 路徑），原生回報畫好時收進來 */
@@ -557,7 +566,8 @@ export class NativeCollageLayer {
   private genPaths = new Map<number, string[]>();
   disposed = false;
 
-  constructor(private stage: () => HTMLElement | null, private onReady: () => void) {}
+  constructor(private stage: () => HTMLElement | null, private onReady: () => void,
+    private loadApi = () => nativePlugin<LayerApi>('NativeCollageLayer')) {}
 
   /** 網頁在等的位置裡，有沒有已經被原生畫到（容許誤差／格子被裁小）的 → 有就清掉並回 true（叫網頁重畫挖洞） */
   private wakeWaiting(): boolean {
@@ -568,17 +578,25 @@ export class NativeCollageLayer {
 
   private start(): Promise<boolean> {
     return this.starting ??= (async () => {
-      const api = await nativePlugin<LayerApi>('NativeCollageLayer').catch(() => null);
+      const api = await this.loadApi().catch(() => null);
       if (!api || this.disposed) return false;
-      this.api = api;
-      void api.available().then(r => { this.canAnim = !!r?.anim; nativeColour = !!r?.colour; }).catch(() => {});
+      const retain = async (registration: Promise<{ remove(): void }>) => {
+        const handle = await registration.catch(() => null);
+        if (!handle) return false;
+        if (this.disposed) { handle.remove(); return false; }
+        this.listeners.push(handle);
+        return true;
+      };
+      void api.available().then(r => { if (this.disposed) return; this.canAnim = !!r?.anim; nativeColour = !!r?.colour; }).catch(() => {});
       /* 12/9 晚：原生照片已經畫在新位置（只是高解析度還在解）→ 先回報「位置到了」：只記位置記號，網頁在等的位置就能挖洞。
          以前要等高解析度也好了才回報「畫好」，放手那次重畫一定等不到，網頁自己多畫一次照片＋再重畫一次（捏合重畫 3 次的來源） */
-      this.placedListener = await api.addListener('placed', d => {
+      const placed = retain(api.addListener('placed', d => {
+        if (!this.shown || !this.genPaths.has(d.generation)) return;
         for (const [g, paths] of this.genPaths) if (g <= d.generation) for (const p of paths) if (p.startsWith('#')) this.known.add(p);
         if (this.wakeWaiting() && this.ready && this.shown && !gestureNow()) this.onReady();
-      }).catch(() => null);
-      this.listener = await api.addListener('drawn', d => {
+      }));
+      const drawn = retain(api.addListener('drawn', d => {
+        if (!this.shown || !this.genPaths.has(d.generation)) return;
         this.drawnGen = Math.max(this.drawnGen, d.generation); diag.drawn = this.drawnGen;
         let added = false;
         /* 新照片（路徑）原生畫好 → 要叫網頁重畫挖洞；新位置（# 開頭）只有網頁真的在等它時才叫（捏合只動鏡頭時原生每格都是新位置，不能每格都叫網頁重畫） */
@@ -591,9 +609,13 @@ export class NativeCollageLayer {
         if (added && this.ready && this.shown) this.onReady();
         /* 原生第一次真的畫出來了：網頁才開始挖空（重畫一次） */
         if (!this.ready && this.shown) { this.ready = true; diag.ready = true; this.onReady(); }
-      }).catch(() => null);
+      }));
       /* 原生畫失敗（合成或 GPU 錯誤）：記下來給專業測試看（不算畫好） */
-      void api.addListener('drawError', d => { diag.errors++; diag.lastError = `第 ${d.generation} 版：${d.error}`; }).catch(() => null);
+      void retain(api.addListener('drawError', d => { if (!this.shown || !this.genPaths.has(d.generation)) return; diag.errors++; diag.lastError = `第 ${d.generation} 版：${d.error}`; }));
+      const [canDraw] = await Promise.all([drawn, placed]);
+      if (this.disposed || !canDraw) return false;
+      this.api = api;
+      if (this.lastBeginEligible) this.onReady();
       return true;
     })();
   }
@@ -629,6 +651,7 @@ export class NativeCollageLayer {
   private lastBeginAt = 0;
   private lastBeginEligible = false;
   begin(canvas: HTMLCanvasElement, eligible: boolean, global: PhotoFx | null = null, spatial: LayerSpatial | null = null, solo = false) {
+    if (this.disposed) return;
     this.lastBeginAt = performance.now(); this.lastBeginEligible = eligible;
     this.solo = eligible && solo;
     sink = null; frameStale = 0; frameFresh = 0; framePaths.clear(); frameG = null;
@@ -682,7 +705,7 @@ export class NativeCollageLayer {
     if (performance.now() < this.animUntil) { this.raf = requestAnimationFrame(this.follow); return; }   // 原生自己在做過場動畫：不跟網頁量到的（變形中的）位置
     const r = this.last.canvas.getBoundingClientRect();
     const key = `${r.left},${r.top},${r.width},${r.height}`;
-    if (key !== this.last.key && !this.endPending) { if (gestureNow() && DEFER_MOVE) this.queueMove(r); else { sendWhy = 'follow'; this.send(this.last.canvas, this.last.cells, true); } }
+    if (key !== this.last.key && !this.endPending) { if (gestureNow() && DEFER_MOVE) this.queueMove(r); else { sendWhy = 'follow'; this.send(this.last.canvas, this.last.cells, true, r); } }
     this.raf = requestAnimationFrame(this.follow);
   };
 
@@ -691,7 +714,7 @@ export class NativeCollageLayer {
     if (!this.shown || !this.last) return;
     if (performance.now() < this.animUntil || this.endPending) return;   // 整張重畫延後送的那一格：由那次送出帶新位置，不用舊格子配新位置
     const r = this.last.canvas.getBoundingClientRect();
-    if (`${r.left},${r.top},${r.width},${r.height}` !== this.last.key) { if (gestureNow() && DEFER_MOVE) this.queueMove(r); else { sendWhy = 'track'; this.send(this.last.canvas, this.last.cells, true); } }
+    if (`${r.left},${r.top},${r.width},${r.height}` !== this.last.key) { if (gestureNow() && DEFER_MOVE) this.queueMove(r); else { sendWhy = 'track'; this.send(this.last.canvas, this.last.cells, true, r); } }
   }
 
   /** 畫完主畫面：把收下的格子換成畫面座標送給原生 */
@@ -720,7 +743,7 @@ export class NativeCollageLayer {
     for (const c of s.cells) sentCube.set(c.path, c.cube);
     /* 12/16 真錄影 re108：手勢中網頁「整張重畫」那格要多一格才上屏（鏡頭移動那格不用），原生立刻送就早一格（快速縮小時照片先縮回）→
        手勢中的整張重畫延後一格送原生；這中間又有更新的重畫就只送最新那次 */
-    if (gestureNow()) {
+    if (this.shown && gestureNow()) {
       const tok = ++this.endTok; this.endPending = true;
       requestAnimationFrame(() => { if (tok !== this.endTok) return; this.endPending = false; if (!this.shown) return; sendWhy = 'end'; this.send(canvas, s.cells); });
     } else { this.endTok++; this.endPending = false; sendWhy = 'end'; this.send(canvas, s.cells); }
@@ -728,9 +751,9 @@ export class NativeCollageLayer {
   }
 
   /** moving：畫面正在移動（捏合、平移、跟著版面位置變）→ 原生每張照片往外多畫一圈，蓋住「網頁的洞先動、原生晚一格」露出的黑 */
-  private send(canvas: HTMLCanvasElement, canvasCells: CanvasCell[], moving = false) {
-    if (!this.api) return;
-    (globalThis as any).__abaiLayerResend = () => { if (this.last) this.send(this.last.canvas, this.last.cells); };
+  private send(canvas: HTMLCanvasElement, canvasCells: CanvasCell[], moving = false, measured?: DOMRect) {
+    if (!this.api || this.disposed) return;
+    (globalThis as any).__abaiLayerResend = this.resend;
     /* 12/13 實機：捏合放手時畫布換解析度（寬高變了）、新的格子還沒畫出來，這時用舊格子（舊解析度的像素座標）配新寬高重送，
        原生那一格照片變小、下一格才回來 → 看起來「彈一下、被裁切」。舊格子只能配它當時的畫布大小，等正式重畫送新格子 */
     /* 12/13 晚：以前這裡直接不送 → 進動畫頁時畫布換解析度、過場中場景不重畫，原生整段卡在終點、網頁還在半路（放大錄格：上緣露出一條照片）。
@@ -743,7 +766,7 @@ export class NativeCollageLayer {
     if (reuse && this.last!.win !== undefined && win !== this.last!.win) { const g = globalThis as any; if (g.__abaiSendLog) g.__abaiSendLog.push(`${Math.round(performance.now())}${sendWhy || '?'}略`); return; }
     const CW = reuse ? this.last!.cw : canvas.width, CH = reuse ? this.last!.ch : canvas.height;
     if (!this.rectOverride) { this.directSendAt = performance.now(); this.queuedKey = ''; }
-    const rect = this.rectOverride ?? (this.animRect && performance.now() < this.animUntil ? this.animRect : canvas.getBoundingClientRect());
+    const rect = this.rectOverride ?? measured ?? (this.animRect && performance.now() < this.animUntil ? this.animRect : canvas.getBoundingClientRect());
     const nkey =`${rect.left},${rect.top},${rect.width},${rect.height}`;
     /* 12/16 真錄影 re102：放大後網頁畫布只畫看得到的一塊（百分比定位）。原生合成器要照「整張拼圖」的位置算位移，
        不然放手重畫換了那一塊的範圍（場景沒動）原生會以為動了、照片縮一圈一格 → 從百分比反推整張拼圖的範圍一起送 */
@@ -809,11 +832,11 @@ export class NativeCollageLayer {
     /* 12/14 使用者回報「創意拼圖放大縮小很奇怪」，實機逐格（creativePinchFilm 縮小一點 234～312ms）：有貼圖（不是單一畫面）時
        照片被裁在網頁畫布那塊（放大時只畫看得到的部分），縮小中畫布跟著變小 → 四周一圈黑，放手才補滿。
        照片的位置本來就是整張拼圖的畫面座標，跟網頁畫布大小無關 → 一律只用拼圖畫面框（stage）裁 */
-    const hasStage = !!this.stage();
+    const stage = this.stage(), hasStage = !!stage;
     let vl = this.lastSolo || hasStage ? -Infinity : rect.left, vt = this.lastSolo || hasStage ? -Infinity : rect.top, vr = this.lastSolo || hasStage ? Infinity : rect.right, vb = this.lastSolo || hasStage ? Infinity : rect.bottom;
-    for (let n: HTMLElement | null = this.stage() ?? canvas.parentElement; n && n !== document.body; n = n.parentElement) {
+    for (let n: HTMLElement | null = stage ?? canvas.parentElement; n && n !== document.body; n = n.parentElement) {
       const cs = getComputedStyle(n);
-      if (n === this.stage() || cs.overflow !== 'visible' || cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {
+      if (n === stage || cs.overflow !== 'visible' || cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {
         const q = n.getBoundingClientRect(); vl = Math.max(vl, q.left); vt = Math.max(vt, q.top); vr = Math.min(vr, q.right); vb = Math.min(vb, q.bottom);
       }
     }
@@ -829,14 +852,33 @@ export class NativeCollageLayer {
     { const g = globalThis as any; g.__abaiSendN = (g.__abaiSendN || 0) + 1;   // 12/14 測試用：送給原生幾次＋時間線（何時、為什麼、框多寬、是不是沿用舊格子）
       if (g.__abaiSendLog) g.__abaiSendLog.push(`${Math.round(performance.now())}${sendWhy || '?'}${reuse ? '舊' : '新'}${Math.round(rect.width)}`); }
     if (cells.length) { const g = globalThis as any; g.__abaiLayerBox = { l: Math.min(...cells.map(c => c.l)), t: Math.min(...cells.map(c => c.t)), r: Math.max(...cells.map(c => c.r)), b: Math.max(...cells.map(c => c.b)), at: performance.now(), why: `${sendWhy || '?'} 畫布${canvas.width}×${canvas.height} 框${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.width)}×${Math.round(rect.height)} 捏${(globalThis as any).__abaiPinching?.() ? 1 : 0}` }; sendWhy = ''; (g.__abaiLayerBoxLog as unknown[] | undefined)?.push(g.__abaiLayerBox); }   // 測試用：照片在螢幕上的範圍
-    const api = this.api, generation = ++this.gen; diag.sent++; diag.gen = generation;
+    const api = this.api, generation = ++layerGeneration;
+    this.gen = generation; diag.sent++; diag.gen = generation;
     if (moving && SYNC_AUDIT) noteSyncSend(api, generation, rect);
     /* 原生這一版畫的位置（螢幕座標，跟 takePhotoCell 同一個算法）：捏合只動鏡頭時也會更新，放手正式重畫就不會被當成新位置 */
     this.genPaths.set(generation, [...new Set([...canvasCells.map(c => c.path), ...cells.map(c => geomKey(c.path, 1, [c.l, c.t, c.r, c.b, c.ix, c.iy, c.iw, c.ih]))])]);
     if (this.genPaths.size > 64) this.genPaths.delete(this.genPaths.keys().next().value!);
+    const session = this.session;
+    const current = () => this.shown && !this.disposed && this.session === session;
+    const payload = {
+      cells, generation, cubes: newCubes, spatial, spatialOff, view, moving: moving && !this.lastSolo,
+      canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, scene,
+      ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}),
+    };
+    const update = async (extra: Partial<Parameters<LayerApi['update']>[0]>) => {
+      if (!current()) return;
+      const result = await api.update({ ...payload, ...extra,
+        ...(moving && SYNC_AUDIT ? { sync: true, sentAt: performance.timeOrigin + performance.now() } : {}),
+      });
+      if (current()) this.gotMissing(result);
+    };
+    const enqueue = (p: Promise<unknown>) => {
+      this.showing = p;
+      void p.finally(() => { if (this.showing === p) this.showing = null; });
+    };
     if (!this.shown) {
       this.shown = true;
-      const el = this.stage();
+      const el = stage;
       /* 挖透明之前先記下每一層原本的底色和範圍（外層先），交給原生畫在照片底下：拼圖外圍的深灰底不會變黑 */
       const backs: Back[] = [], seen: string[] = [];
       for (let n: HTMLElement | null = el; n; n = n.parentElement) {
@@ -854,32 +896,36 @@ export class NativeCollageLayer {
       (window as { __abaiLayerBacks?: string }).__abaiLayerBacks = `${seen.join(' > ')}；送出 ${backs.length} 層`;
       if (el) this.restore = punchThrough(el, []);
       { const fl = (globalThis as any).__abaiFilmLog; if (fl) fl.push({ t: performance.now(), sig: '', ev: 'show' }); }
-      { const p: Promise<unknown> = api.show().then(() => api.update({ cells, generation, backs, cubes: newCubes, spatial, spatialOff, view, moving: moving && !this.lastSolo, ...(moving && SYNC_AUDIT ? { sync: true, sentAt: performance.timeOrigin + performance.now() } : {}), canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, scene, ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}) }).then(r => this.gotMissing(r))).catch(() => this.hide()); this.showing = p; void p.finally(() => { if (this.showing === p) this.showing = null; }); }   // 12/15：顯示完成前的更新排在第一則後面送（以前後面的先到 → 原生缺色表、舊的第一則最後才套上）
+      // 首則含背景與色表，後續更新必須等它。舊頁失敗不得收掉新頁。
+      enqueue(api.show().then(() => update({ backs })).catch(() => { if (current()) return this.hide(); }));
       if (!this.raf) this.raf = requestAnimationFrame(this.follow);
     } else {
       /* 專業測試：暫時不套色表，量色表在原生 GPU 上的成本 */
       const qa = (globalThis as any).__abaiQANoCube;
       const anim = this.pendingAnim; this.pendingAnim = null;
-      const go = () => api.update({ ...(anim ? { anim } : {}), cells, generation, cubes: newCubes, spatial, spatialOff, view, moving: moving && !this.lastSolo, ...(moving && SYNC_AUDIT ? { sync: true, sentAt: performance.timeOrigin + performance.now() } : {}), canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, scene, ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}), ...(qa !== undefined ? { qaNoCube: !!qa } : {}) }).then(r => this.gotMissing(r)).catch(() => {}); if (this.showing) { const q: Promise<unknown> = this.showing.then(go, go); this.showing = q; void q.finally(() => { if (this.showing === q) this.showing = null; }); } else void go();
+      const go = () => update({ ...(anim ? { anim } : {}), ...(qa !== undefined ? { qaNoCube: !!qa } : {}) }).catch(() => {});
+      if (this.showing) enqueue(this.showing.then(go, go));
+      else void go();
     }
   }
 
   /** 12/10：原生為了省記憶體會丟掉舊色表，網頁卻以為還在 → 不再送 → 原生一直缺色表、照片停在舊顏色（柔光＋拖全部照片時照片 1 秒多不跟）。
       原生回報這一版缺哪些色表：從「送過」裡拿掉，下一格補送 */
   private gotMissing(r: { missing?: string[]; colourFail?: string[] } | void) {
+    const session = this.session;
     const fail = (r && r.colourFail) || [];
     if (fail.length) {
       /* 原生烤不出來（濾鏡檔載不到）：這些參數改回網頁烤，整張重畫一次換上網頁的色表 */
       for (const k of fail) specFail.add(k);
       diag.nativeColourFail += fail.length;
-      requestAnimationFrame(() => this.onReady());
+      requestAnimationFrame(() => { if (session === this.session) this.onReady(); });
     }
     const miss = ((r && r.missing) || []).filter(k => !specFail.has(k));
     if (miss.length && diag.missKeys.length < 300) diag.missKeys += miss.map(k => k.slice(0, 60)).join('｜') + ' ‖ ';   // 測試用：原生缺哪個色表
     if (!miss.length) return;
     for (const k of miss) this.sentCubes.delete(k);
     (diag as any).resend = ((diag as any).resend || 0) + miss.length;
-    requestAnimationFrame(() => { if (this.last && this.shown) { sendWhy = 'raf'; this.send(this.last.canvas, this.last.cells); } });
+    requestAnimationFrame(() => { if (session === this.session && this.last && this.shown) { sendWhy = 'raf'; this.send(this.last.canvas, this.last.cells); } });
   }
 
   /** 12/8 重新設計（場景／參數分開）：拖照片調節時只有照片顏色在變，網頁那層（照片挖空）完全沒變 ——
@@ -942,7 +988,7 @@ export class NativeCollageLayer {
       for (const c of next) sentCube.set(c.path, c.cube); }
     /* 色表在背景烤好時：再換一次色表就好，不整張重畫（下一次正式重畫 begin 會換回原本的） */
     this.lastRecolour = { region, global };
-    bakeRepaintFn = () => { const q = this.lastRecolour; if (!q || !this.recolour(q.region, q.global)) this.onReady(); };
+    bakeRepaintFn = this.repaintColour;
     (globalThis as any).__abaiRecolourWhy = '';
     const t0 = performance.now();
     sendWhy = 'recolour'; this.send(this.last.canvas, next);
@@ -954,11 +1000,24 @@ export class NativeCollageLayer {
   async hide() {
     { const fl = (globalThis as any).__abaiFilmLog; if (fl) fl.push({ t: performance.now(), sig: '', ev: 'hide' }); }
     sink = null;
+    const session = ++this.session;
+    this.endTok++; this.endPending = false;
+    cancelAnimationFrame(this.qRaf); this.qRaf = 0; this.queued = null; this.queuedKey = '';
+    clearTimeout(this.stillTimer); clearTimeout(this.emptyTimer); clearTimeout(this.animTimer);
+    this.stillTimer = this.emptyTimer = this.animTimer = this.animUntil = 0;
+    this.pendingEmpty = null; this.pendingAnim = null; this.animRect = null;
+    this.lastRecolour = null; this.lastWeb = null; this.spatial = null;
+    this.ro?.disconnect(); this.ro = null; this.roFor = null;
+    const g = globalThis as any;
+    if (g.__abaiLayerResend === this.resend) delete g.__abaiLayerResend;
+    if (bakeRepaintFn === this.onReady || bakeRepaintFn === this.repaintColour) {
+      bakeRepaintFn = null; waitingGeom.clear(); sentCube.clear(); lastSyncAt = 0;
+    }
     const was = this.shown || this.ready;
     this.shown = false; this.ready = false; this.drawnGen = -1; this.last = null; this.known.clear(); this.genPaths.clear(); this.sentCubes.clear(); this.sentWork = ''; this.spatialSent = false; this.showing = null;
     if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
     this.restore?.(); this.restore = null;
-    if (was) { await this.api?.hide().catch(() => {}); this.onReady(); }
+    if (was) { await this.api?.hide().catch(() => {}); if (!this.disposed && session === this.session && !this.shown) this.onReady(); }
   }
 
   /** 12/13 使用者回報「進出動畫頁時遮罩跟底圖時機不同」：原生跟網頁位置以前靠每格量了再送，慢一格。
@@ -1000,10 +1059,11 @@ export class NativeCollageLayer {
   private ro: ResizeObserver | null = null;
   private roFor: HTMLCanvasElement | null = null;
   dispose() {
+    if (this.disposed) return;
     this.disposed = true;
-    this.ro?.disconnect(); this.ro = null; this.roFor = null;
     void this.hide();
-    this.listener?.remove(); this.listener = null; this.placedListener?.remove(); this.placedListener = null;
+    for (const listener of this.listeners.splice(0)) listener.remove();
+    this.api = null;
   }
 }
 
