@@ -4344,6 +4344,85 @@ async function scenarioRings() {
   await sleep(4000);
 }
 
+// 合成滑桿事件後等到下一個動畫回呼，包含畫布重畫。不是手指到螢幕的延遲。
+async function scenarioOccupancy() {
+  const files = [await makeSized(4032, 3024, 0)];
+  (window as any).__abaiQAFiles = () => files;
+  click(await waitFor(() => findButton(TOOL_ENTRY.collage), 20000, '創意拼圖入口'));
+  const tab = await waitFor(() => document.querySelector<HTMLElement>('[data-creative-tab="setting"]'), 30000, '排版');
+  click(tab);
+  const slider = await waitFor(() => document.querySelector<HTMLInputElement>('[data-creative-occupancy] input'), 10000, '佔比');
+  await sleep(2000);
+  const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  const label = () => document.querySelector('[data-creative-occupancy-value]')?.textContent;
+  const samples: number[] = [];
+  // 44 與 46 在介面都會四捨五入為 1/2.8。三段使用不同終值，同時核對數字和標籤。
+  for (const start of [15, 95, 15]) {
+    const before = label();
+    await frame();
+    const times: number[] = [];
+    slider.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    for (let i = 0; i < 30; i++) {
+      const t = performance.now();
+      set.call(slider, String(start + (start === 15 ? i : -i)));
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      await frame();
+      times.push(performance.now() - t);
+    }
+    slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    await sleep(500);
+    const expected = start === 15 ? 44 : 66;
+    const current = document.querySelector<HTMLInputElement>('[data-creative-occupancy] input');
+    if (!current || Number(current.value) !== expected || label() !== (expected === 44 ? '1/2.8' : '1/3.6')) {
+      throw Error('佔比未提交 ' + current?.value + ' ' + label());
+    }
+    samples.push(...times);
+    log('occupancy ' + JSON.stringify({ before, after: label(), first: times[0], max: Math.max(...times) }));
+  }
+  samples.sort((a, b) => a - b);
+  log('occupancy ' + JSON.stringify({ n: samples.length, median: samples[45], p95: samples[85], over50: samples.filter(t => t > 50).length }));
+}
+
+// 只用程式產生的色塊，不讀寫相簿。直接驗證畫布到最終 HEIC 的尺寸、接縫與色域。
+async function scenarioPixelCheck() {
+  const { drawCoveredPhoto } = await import('./coveredPhoto');
+  const { exportHeic } = await import('./heicExport');
+  const make = (w: number, h: number) => {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    return c.getContext('2d', { colorSpace: 'display-p3' })!;
+  };
+  const source = make(128, 96), frame = make(4032, 3024);
+  source.fillStyle = 'color(display-p3 0 1 0)';
+  source.fillRect(0, 0, 128, 96);
+  source.fillStyle = '#808080';
+  source.fillRect(0, 0, 64, 96);
+  const split = 2016.375;
+  drawCoveredPhoto(frame, source.canvas, 0, 0, 128, 96, 0, 0, split, 3024);
+  drawCoveredPhoto(frame, source.canvas, 0, 0, 128, 96, split, 0, 4032 - split, 3024);
+  const seam = frame.getImageData(2015, 0, 3, 3024).data;
+  for (let i = 3; i < seam.length; i += 4) if (seam[i] !== 255) throw Error('拼圖接縫露底');
+  const start = performance.now();
+  const url = await exportHeic(frame.canvas);
+  try {
+    const ms = Math.round(performance.now() - start);
+    const image = new Image(); image.src = url;
+    await image.decode();
+    const decoded = make(64, 48);
+    decoded.drawImage(image, 0, 0, 64, 48);
+    const sample = (x: number) => Array.from(decoded.getImageData(x, 24, 1, 1, { colorSpace:'display-p3' }).data);
+    const green = sample(24), gray = sample(8);
+    const size = [image.naturalWidth, image.naturalHeight];
+    const maxError = Math.max(green[0], 255 - green[1], green[2], ...gray.slice(0, 3).map(v => Math.abs(v - 128)));
+    log('pixelcheck ' + JSON.stringify({ size, ms, green, gray, maxError, holes: 0 }));
+    if (size[0] !== 4032 || size[1] !== 3024 || maxError > 6) throw Error('HEIC 尺寸或色塊不符');
+  } finally {
+    URL.revokeObjectURL(url);
+    frame.canvas.width = source.canvas.width = 1;
+  }
+}
+
 export async function runNativeQA(forced?: string) {
   if (running) return;
   const probe = Promise.race([nativePlugin<QAApi>('ABAIQA'), new Promise<null>(r => setTimeout(() => r(null), 3000))]);
@@ -4377,6 +4456,8 @@ export async function runNativeQA(forced?: string) {
     else if (scenario === 'video') await scenarioVideo();
     else if (scenario === 'gallery') await scenarioGallery();
     else if (scenario === 'camfx') await scenarioCamFx();
+    else if (scenario === 'occupancy') await scenarioOccupancy();
+    else if (scenario === 'pixelcheck') await scenarioPixelCheck();
     else if (scenario === 'widesave') await scenarioWideSave();
     else if (scenario === 'stickerperf') await scenarioStickerPerf();
     else if (scenario === 'selgap') await scenarioSelGap();
