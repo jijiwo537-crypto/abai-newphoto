@@ -6761,20 +6761,33 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
     if (liveFxFrame.current) return;
     liveFxFrame.current = requestAnimationFrame(() => { liveFxFrame.current = 0; drawRef.current?.(); });
   }), [image.id]);
+  const settlingFx = useRef<symbol | null>(null);
   useEffect(() => () => {
     cancelAnimationFrame(liveFxFrame.current);
-    const c = fxInputRef.current;
+    liveFxFrame.current = 0;
+    settlingFx.current = null;
+    // 面板可以先預熱特效，照片尚未真的套用時，畫布只在共用表內。
+    const c = fxInputRef.current ?? classicFxInputs.get(image.id);
+    fxInputRef.current = null;
+    fxCacheRef.current = null;
     if (c) { releasePhotoFxSurface(c); c.width = c.height = 1; }
     if (c && classicFxInputs.get(image.id) === c) classicFxInputs.delete(image.id);
     for (const k of [...warmedFx]) if (k.startsWith(`${image.id}|`)) warmedFx.delete(k);
   }, []);
   const settleFx = () => {
+    // 選取中不收掉 GPU。取消選取會再叫一次，連續調整不必每幀新增閒置輪詢。
+    if (selectedRef.current || settlingFx.current || !fxCacheRef.current) return;
+    const ticket = settlingFx.current = Symbol();
     void awaitPhotoIdle().then(() => {
+      if (settlingFx.current !== ticket) return;
+      settlingFx.current = null;
       const hit = fxCacheRef.current, input = fxInputRef.current;
       if (!hit || !input || liveFxRef.current || selectedRef.current || hit.canvas.dataset.fxSettled === '1') return;
       // 收 GPU 管線時那張 GPU 畫布會被拔掉：要先記下它是不是正掛在畫面上
       const wasShown = hit.canvas.parentElement === fxHostRef.current;
       const settled = settlePhotoFx(hit.canvas, input);
+      // 2D 配置失敗會回傳原來的 GPU 畫布，不能當作已回收。
+      if (settled !== input) return;
       settled.dataset.fxSettled = '1';
       fxCacheRef.current = { key: hit.key, canvas: settled };
       // 畫面上直接掛著的是 GPU 那張：換成同像素的 2D 那張
@@ -6814,10 +6827,10 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
       }
       return;
     }
-    if (fxWarmedRef.current || hasPhotoFx(image.fx)) return;
+    if (fxWarmedRef.current || hasPhotoFx(image.fx) || fxCacheRef.current) return;
     let alive = true;
     void awaitPhotoIdle().then(() => {
-      if (!alive || !selectedRef.current || hasPhotoFx(image.fx) || liveFxRef.current) return;
+      if (!alive || !selectedRef.current || hasPhotoFx(image.fx) || liveFxRef.current || fxCacheRef.current) return;
       const img = getPreviewImg(pvSrc);
       if (!img.naturalWidth) return;
       try {

@@ -1758,21 +1758,40 @@ async function scenarioPro(run: string) {
       const r = st.getBoundingClientRect();
       const named = (n: string) => buttons().find(b => (b.textContent || '').trim() === n);
       /* 照片只排在版面的一部分（其餘是遮罩）：直接點每一格照片的中心，不要用固定比例的位置 */
-      const cellAt = (i: number) => { const c = document.querySelector<HTMLElement>(`[data-photo-cell="${i}"]`); const b = c && visible(c) ? c.getBoundingClientRect() : null;
-        return b && b.width > 4 ? [b.left + b.width / 2, b.top + b.height / 2] as const : null; };
-      const tapCell = async (i: number, fx: number, fy: number) => { const p = cellAt(i); await tapAt(p ? p[0] : r.left + r.width * fx, p ? p[1] : r.top + r.height * fy); };
+      const cellAt = (i: number, attempt = 0) => {
+        const c = document.querySelector<HTMLElement>('[data-photo-cell="' + i + '"]');
+        const b = c && visible(c) ? c.getBoundingClientRect() : null;
+        // 選取工具列可能遮住格子中心，重試時在同一格內換個落點。
+        const delta = [0, -.2, .2][attempt % 3];
+        return b && b.width > 4 ? [b.left + b.width * (.5+delta), b.top + b.height * (.5-delta)] as const : null;
+      };
+      const tapCell = async (i: number, fx: number, fy: number, attempt = 0) => {
+        const p = cellAt(i, attempt);
+        await tapAt(p ? p[0] : r.left + r.width * fx, p ? p[1] : r.top + r.height * fy);
+      };
+      let prepared = 0;
+      const selected = (i: number) => {
+        const state = (window as any).__abaiSelState?.();
+        return state?.sel === i && !state.all;
+      };
       for (const [i, fx, fy] of [[0, 0.25, 0.25], [1, 0.75, 0.25], [2, 0.25, 0.75], [3, 0.75, 0.75]]) {
         /* 點照片是「選／取消」切換，上一張的選取狀態會影響這一下：點到出現 F1 為止（最多 6 下；12/8 深夜實機第 4 張 4 下沒點到） */
         let f1: HTMLElement | undefined;
         for (let k = 0; k < 6 && !f1; k++) {
-          crumb(`連按特效：選第 ${i + 1} 張`); await tapCell(i, fx, fy); await sleep(900);
+          crumb(`連按特效：選第 ${i + 1} 張`); await tapCell(i, fx, fy, k); await sleep(900);
+          if (rapid && !selected(i)) continue;
           const fl = named('濾鏡'); if (fl) { click(fl); await sleep(700); }
           f1 = named('F1');
+        }
+        if (rapid && !f1) {
+          lines.push('未選中照片或未找到濾鏡，跳過第 ' + (i+1) + ' 張');
+          continue;
         }
         crumb(`連按特效：第 ${i + 1} 張套 F1`); if (f1) { click(f1); await sleep(1500); }
         const tune = named('調節'); if (tune) { click(tune); await sleep(700); }
         const br = buttons().find(x => (x.textContent || '').includes('亮度')); if (br) { click(br); await sleep(600); }
         crumb(`連按特效：第 ${i + 1} 張拖亮度`); const sl = visibleSliders()[0]; if (sl) await dragSlider(sl, 30);
+        if (f1 && tune && br && sl && selected(i)) prepared++;
         await sleep(800); lines.push(`照片 ${i + 1}${cellAt(i) ? '' : '（找不到格子，用固定位置）'}：濾鏡${f1 ? '✓' : '✗'} 調節${sl ? '✓' : '✗'}，可用 ${await memMB()}MB${f1 ? '' : `（${(() => { const p = cellAt(i); return whatAt(p ? p[0] : r.left + r.width * fx, p ? p[1] : r.top + r.height * fy); })()}）`}`);
       }
       if (!named('特效')) { await tapCell(0, 0.25, 0.25); await sleep(900); }
@@ -1800,7 +1819,8 @@ async function scenarioPro(run: string) {
         lines.push(`最後一顆（${last?.getAttribute('data-fx-card') || '原圖'}）${lastOn ? '有套上' : '沒套上 ✗'}`);
         lines.push(`${glContextStats()}；開最多環境的：${glContextSites()}`);
         const glOk = !/GL 1[6-9]|GL [2-9]\d/.test(glContextStats()); if (!glOk) lines.push('WebGL 環境頂到上限 ✗');
-        return { ok: !!soft && !!none && cards.length >= 6 && lastOn && glOk && flipOk, detail: `沒有閃退；${lines.join('；')}` };
+        lines.push('完成指定照片的濾鏡與調節操作 ' + prepared + '/4');
+        return { ok: prepared === 4 && !!soft && !!none && cards.length >= 8 && lastOn && glOk && flipOk, detail: `沒有閃退；${lines.join('；')}` };
       }
       if (saveCont) {
         /* 12/7 使用者回報：存檔成功後按「繼續編輯」畫面局部白屏。存檔前、回來後各截一次拼圖畫面比對（要一樣）。

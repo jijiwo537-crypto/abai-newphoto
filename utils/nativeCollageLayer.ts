@@ -11,6 +11,7 @@ import { isGeoIdentity, type GeoParams } from './compose';
 import { isNative, nativeFlag, nativeOnFlag } from './isNative';
 import { nativePlugin, nativePathOf } from './nativeBridge';
 import { punchThrough } from './nativePreview';
+import { CollagePositions } from './collagePositions';
 import { scenePixelEdge } from './scenePixelGrid';
 import { regionRects, seamlessPhotoBase, type RegionPhoto, type PhotoRegion } from './creativePhotoLayout';
 import { seamGeometry, seamImageTransform } from './seamGeometry';
@@ -313,7 +314,7 @@ export function nativeCollageLayerWanted(): boolean {
 
 /** 畫照片格子時的接收者：paintPhotoRegion 對這張畫布畫照片前先問它，收下就只挖空 */
 /** punch＝原生已經接手（挖空、不畫照片）；false＝原生還沒畫出第一格，照片網頁照畫，只記下格子先交給原生畫 */
-type Sink = { spatial?: boolean; solo?: boolean; canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean; web?: Map<string, string>; known?: Set<string>; rect?: DOMRect };
+type Sink = { spatial?: boolean; solo?: boolean; canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean; web?: Map<string, string>; known?: CollagePositions; rect?: DOMRect };
 let sink: Sink | null = null;
 /** 給專業測試看的狀態：收到幾格、幾格沒有原生路徑、挖空幾格、送幾次、原生畫好第幾版 */
 const cubeSeen = new Set<string>();
@@ -353,18 +354,6 @@ let sendWhy = '';
    網頁這段時間自己畫著照片（不會黑），手勢自然的下一次重畫（停 90ms／放手）就會挖洞交給原生 */
 const gestureNow = () => { try { return !!(globalThis as any).__abaiViewMoving?.(); } catch { return false; } };
 const geomKey = (path: string, cw: number, v: number[]) => '#' + path + '|' + cw + '|' + v.map(x => Math.round(x * 2)).join(',');   // 螢幕座標，半點為單位
-/** 原生畫過「幾乎一樣」的位置也算（不同解析度重畫時，格子邊緣取整到像素會差一點點；容許 2/500 畫布） */
-function knownNear(known: Set<string>, gk: string): boolean {
-  const cut = gk.lastIndexOf('|'), head = gk.slice(0, cut + 1), v = gk.slice(cut + 1).split(',').map(Number);
-  for (const k of known) {
-    if (!k.startsWith(head) || k.length - head.length > v.length * 6) continue;
-    const w = k.slice(head.length).split(',').map(Number);
-    if (w.length !== v.length) continue;
-    /* 照片擺放（後 4 個）一樣，格子（前 4 個：左上右下）落在原生已經畫過的格子裡面（放大後網頁只畫看得到的一塊，格子會被裁小）→ 洞底下原生已經有正確的照片 */
-    if (w.every((x, i) => i < 4 ? (i < 2 ? v[i] >= x - 2 : v[i] <= x + 2) : Math.abs(x - v[i]) <= 2)) return true;
-  }
-  return false;
-}
 /** 畫布像素 → 相對位置（x 類 ÷ 寬、y 類 ÷ 高；順序 l,t,r,b,ix,iy,iw,ih） */
 const relGeom = (v: number[], cw: number, ch: number) => v.map((x, i) => x / Math.max(1, i % 2 ? ch : cw));
 export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto, crop: { sx: number; sy: number; sw: number; sh: number },
@@ -415,7 +404,7 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   /* 位置記號用「螢幕上的位置」（捏合放手後照新倍率重畫：畫布像素全變，但螢幕上照片沒動，不能當成位置變了） */
   /* 12/9 第二版：用「在畫布裡的相對位置」（÷畫布寬高）：畫布在螢幕上的位置要重畫後段才更新，拿來比會一直對不上 */
   /* 第三版：還是用螢幕位置（放大時畫布只畫看得到的那一塊，換倍率時相對位置本來就會變），
-     但畫布在螢幕上的位置要在「開始畫照片這一刻」才量（這時畫布尺寸、位置都已經換好），容許 1 點誤差（knownNear） */
+     但畫布在螢幕上的位置要在「開始畫照片這一刻」才量（這時畫布尺寸、位置都已經換好），容許 1 點誤差（CollagePositions.covers） */
   const R = (sink.rect ??= ctx.canvas.getBoundingClientRect()), sxk = R.width / Math.max(1, ctx.canvas.width), syk = R.height / Math.max(1, ctx.canvas.height);
   const gk = geomKey(path, 1, [R.left + l * sxk, R.top + t * syk, R.left + r * sxk, R.top + b * syk, R.left + cellIx * sxk, R.top + cellIy * syk, cellIw * sxk, cellIh * syk]);
   sink.cells.push({ gk, src: photo.origSrc || photo.src, path, l, t, r, b, ix: cellIx, iy: cellIy, iw: cellIw, ih: cellIh, cube: cube || undefined, ...(gcube ? { gcube } : {}), optics: op?.optics, ...(dim ? { dim: true } : {}) });
@@ -432,8 +421,9 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
      這張照片原生也畫過了 → 直接挖洞交給原生，不讓網頁算 */
   /* 12/15 re78／re79 同一項還是卡 453／470ms：照片「自己」帶柔光等特效（不是整體特效）時 sink.spatial 是空的，沒走上面那條 →
      網頁照樣自己連特效一起畫。照片自己有特效也一樣：捏合中原生已經畫過這張就直接交給原生 */
-  if ((sink.spatial || !!op?.optics) && gestureNow() && sink.known && sink.known.has(path) && !sink.known.has(gk) && !knownNear(sink.known, gk)) { diag.waitMoveSkip++; }
-  else if (sink.known && !sink.known.has(gk) && !knownNear(sink.known, gk)) { diag.waitMove++; waitingGeom.add(gk); if (!diag.waitWhy) { const head = gk.slice(0, gk.lastIndexOf('|') + 1); diag.waitWhy = gk.slice(head.length) + ' vs ' + ([...sink.known].filter(k => k.startsWith(head)).slice(-2).map(k => k.slice(head.length)).join(' / ') || '（原生沒畫過這張）') + ' rect ' + [R.left, R.top, R.width, R.height].map(v => v.toFixed(1)).join(','); } return false; }
+  const waiting = sink.known && !sink.known.covers(gk);
+  if (waiting && (sink.spatial || !!op?.optics) && gestureNow()) { diag.waitMoveSkip++; }
+  else if (waiting && sink.known) { diag.waitMove++; waitingGeom.add(gk); if (!diag.waitWhy) { const head = gk.slice(0, gk.lastIndexOf('|') + 1); diag.waitWhy = gk.slice(head.length) + ' vs ' + ([...sink.known].filter(k => k.startsWith(head)).slice(-2).map(k => k.slice(head.length)).join(' / ') || '（原生沒畫過這張）') + ' rect ' + [R.left, R.top, R.width, R.height].map(v => v.toFixed(1)).join(','); } return false; }
   diag.punched++;
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'destination-out';
   ctx.fillStyle = '#000'; ctx.fillRect(l, t, r - l, b - t); ctx.restore();
@@ -562,7 +552,7 @@ export class NativeCollageLayer {
   private starting: Promise<boolean> | null = null;
   private ready = false;
   /** 12/8：原生已經真的畫出來過的照片；每一版送出去的照片（版號 → 路徑），原生回報畫好時收進來 */
-  private known = new Set<string>();
+  private known = new CollagePositions();
   private genPaths = new Map<number, string[]>();
   disposed = false;
 
@@ -572,7 +562,7 @@ export class NativeCollageLayer {
   /** 網頁在等的位置裡，有沒有已經被原生畫到（容許誤差／格子被裁小）的 → 有就清掉並回 true（叫網頁重畫挖洞） */
   private wakeWaiting(): boolean {
     let hit = false;
-    for (const w of waitingGeom) if (this.known.has(w) || knownNear(this.known, w)) { waitingGeom.delete(w); hit = true; }
+    for (const w of waitingGeom) if (this.known.covers(w)) { waitingGeom.delete(w); hit = true; }
     return hit;
   }
 
