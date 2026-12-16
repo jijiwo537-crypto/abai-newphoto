@@ -3194,13 +3194,26 @@ async function scenarioPro(run: string) {
           lines.push(`（新增佈局後畫面上的佈局：${document.querySelectorAll('[data-layout-wrapper]').length} 個）`);
         }
         const lw = document.querySelector('[data-layout-wrapper]') as HTMLElement | null;
-        if (!lw) lines.push('（畫面上沒有佈局，略過佈局縮放）');
+        if (!lw) { ok = false; lines.push('畫面上沒有佈局，無法驗證'); }
         else {
-          click(lw); await sleep(800);
-          const sel = !!document.querySelector('[data-layout-chrome-box]');
-          lines.push(`（佈局${sel ? '已選中' : '沒選中（照樣捏合）'}）`);
-          const ly = () => document.querySelector('[data-layout-wrapper]') as HTMLElement | null;
-          await pinch('佈局放大', ly, 40, 90); await pinch('佈局縮小', ly, 90, 40);
+          const selected = () => !!document.querySelector('[data-layout-chrome-box]');
+          // 點外框只會冒泡到頁面。點格子才會選中整組。
+          if (!selected()) {
+            const cell = lw.querySelector<HTMLElement>('[data-cell-id]');
+            if (cell) { click(cell); await sleep(800); }
+          }
+          if (!selected()) { ok = false; lines.push('未選中佈局，無法驗證'); }
+          else {
+            const ly = () => document.querySelector<HTMLElement>('[data-layout-content-wrapper]');
+            const fraction = () => (ly()?.getBoundingClientRect().width ?? 0) / page.getBoundingClientRect().width;
+            const start = fraction();
+            await pinch('佈局放大', ly, 40, 90);
+            const peak = fraction();
+            await pinch('佈局縮小', ly, 90, 40);
+            const end = fraction();
+            lines.push('佈局相對頁寬 ' + [start,peak,end].map(x=>x.toFixed(3)).join('→'));
+            if (!(peak > start * 1.05 && end < peak * .95)) ok = false;
+          }
         }
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
       return { ok, detail: lines.join('；') };

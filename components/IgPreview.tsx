@@ -39,6 +39,8 @@ export type IgPreviewProps = {
   frame: { w: number; h: number };
   /** 共幾頁（頁碼、頁點、左右滑都看它） */
   pageCount: number;
+  /** 跨頁作品需要看清整張照片，頁碼移到下方頁點列。 */
+  pageNumberBelow?: boolean;
   /** 頭像與「說讚」那排小頭像要用的照片，最多三張 */
   faces: string[];
   /** 這一頁有沒有影片：有的話才顯示聲音鍵 */
@@ -84,7 +86,7 @@ export type IgPreviewProps = {
 };
 
 export const IgPreview: React.FC<IgPreviewProps> = ({
-  shots, frame, pageCount, faces, hasVideo = (_pageIdx: number) => false, supported = true,
+  shots, frame, pageCount, pageNumberBelow = false, faces, hasVideo = (_pageIdx: number) => false, supported = true,
   slot = '', embedded = false, flow = false, video, kinds, canvases, mediaNode, music, onMusicChange, onClose,
 }) => {
   /** 這一篇貼文自己的存檔前綴。沒有 slot 就沿用原本的鍵名。 */
@@ -1887,7 +1889,7 @@ export const IgPreview: React.FC<IgPreviewProps> = ({
                 </div>
               </div>
               {/* 多圖貼文右上角的頁碼膠囊：上緣與右緣留一樣的空隙 */}
-              {pageCount > 1 && (
+              {pageCount > 1 && !pageNumberBelow && (
                 <div className="absolute top-[14px] right-[14px] h-[26px] px-[10px] rounded-full bg-black/60 flex items-center pointer-events-none">
                   <span className="text-white text-[12px] font-medium leading-none tabular-nums">
                     {igPage + 1}/{pageCount}
@@ -1898,7 +1900,12 @@ export const IgPreview: React.FC<IgPreviewProps> = ({
 
             {/* 頁點：IG 最多只露五顆，兩邊還有頁面時最外面那兩顆會縮小 */}
             {pageCount > 1 && (
-              <div className="flex items-center justify-center gap-[5px] pt-[13px] pb-[2px]">
+              <div className="relative flex items-center justify-center gap-[5px] pt-[13px] pb-[2px]">
+                {pageNumberBelow && (
+                  <span className="absolute right-[14px] bottom-0 text-white/85 text-[12px] leading-none tabular-nums">
+                    {igPage + 1}/{pageCount}
+                  </span>
+                )}
                 {Array.from({ length: pageCount }).map((_, i) => {
                   const s = igDotPx(i);
                   if (!s) return null;

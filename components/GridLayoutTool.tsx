@@ -6629,9 +6629,26 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
   /* 畫到預覽上用「夠清楚就好」的那一份（見 utils/previewCopies）：一般大小用小副本，
      拉大或畫面放大到小副本不夠時才換原圖。存檔、構圖照樣用原圖 */
   usePreviewCopies();
-  const pvSrc = image.text !== undefined || image.isVideo || !image.src ? image.src
+  const requestedSrc = image.text !== undefined || image.isVideo || !image.src ? image.src
     : previewSrc(image.src, Math.max(boxW, boxH) * Math.min(3, window.devicePixelRatio || 1) * previewZoom() * 1.1);
-  const pvSrcRef = useRef(pvSrc); pvSrcRef.current = pvSrc;
+  // 同一張照片切換解析度時，場景繼續使用上一個可畫的元素。不能提前把新網址
+  // 傳給 paint，否則新元素還沒載入的那格會直接略過整張照片。
+  const [ready, setReady] = useState<{ original:string; src:string; el:HTMLImageElement } | null>(null);
+  const raster = image.text === undefined && !image.isVideo && !!image.src;
+  const photo = raster && ready?.original === image.src ? ready : null;
+  const pvSrc = photo?.src ?? requestedSrc;
+  const shapeImgReady = !!photo;
+  useEffect(() => {
+    if (!raster) { setReady(null); return; }
+    const el = getPreviewImg(requestedSrc);
+    let active = true;
+    const publish = () => {
+      if (active && el.complete && el.naturalWidth) setReady({ original: image.src, src: requestedSrc, el });
+    };
+    if (el.complete && el.naturalWidth) publish();
+    else el.addEventListener('load', publish);
+    return () => { active = false; el.removeEventListener('load', publish); };
+  }, [image.src, requestedSrc, raster]);
   const renderScale = Math.max(
     boxW / Math.max(1, image.width),
     boxH / Math.max(1, image.height),
@@ -6660,18 +6677,6 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [boxW, boxH, image.imgRadius, image.feather, image.imgShape],
   );
-  // 原圖先在背景解好，第一次切到 canvas 才不會有一格空白（看起來就是閃一下）
-  const [shapeImgReady, setShapeImgReady] = useState(false);
-  useEffect(() => {
-    if (image.text !== undefined || image.isVideo || !image.src) return;
-    const el = getPreviewImg(pvSrc);
-    if (el.complete && el.naturalWidth) { setShapeImgReady(true); return; }
-    setShapeImgReady(false);
-    const on = () => setShapeImgReady(true);
-    el.addEventListener('load', on);
-    return () => el.removeEventListener('load', on);
-  }, [pvSrc, image.text]);
-
   /* ── 影片也要能調 ──────────────────────────────────────────────────
      這裡不把影片排除在 canvas 那條路之外，不然濾鏡、圓角、羽化、
      描邊、發光在影片上**全部按了沒反應**（面板照樣長出來，只是不會動）。
@@ -7645,7 +7650,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
       backdropKey: () => {
         // 草稿、動畫畫格或排序姿態是內容，不是選取介面。不明的 DOM、影片圖層由場景收集器排除
         const current={...committedImage,...classicVectorDraft(committedImage.id)};
-        const source=current.src?getPreviewImg(pvSrcRef.current):null;
+        const source=photo?.el;
         return JSON.stringify([Object.fromEntries(Object.entries(current).filter(([key])=>key!=='src')),
           source?.complete,source?.naturalWidth,sceneMotionFrame?.(current,stackIndex),
           performance.now()<shift.at+220?performance.now():0,
@@ -7715,7 +7720,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
           const source=scene.backdrop(ctx,(dragShift?.live?450100:60)+stackIndex*2,density,backdropRoot,!!dragShift?.live||backdropFrozen||gestureRendering||isDragging||isScaling);
           drawBackdropMask(ctx,image.shape!,image.width,image.height,image,source,scene.backdropCacheStamp);
         } else if (isScenePhoto) {
-          const source = getPreviewImg(pvSrcRef.current);
+          const source = photo!.el;
           if (source.complete && source.naturalWidth) {
             const cx = image.x + image.width / 2, cy = image.y + image.height / 2;
             const hw = image.width * image.scale / 2, hh = image.height * image.scale / 2;
@@ -12441,6 +12446,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   previewHRef.current = previewH;
   classicPage.w = previewW; classicPage.h = previewH;
   containerWRef.current = containerSize.width;
+  const lastFirstPageCenter = useRef<number | null>(null);
   /**
    * 沒有縮放動畫在跑的時候，整排的版面就是目標倍率該有的樣子。
    * （換頁數、換版型比例、視窗大小改變都走這裡；動畫期間交給 rAF 每一帧寫。）
@@ -12455,11 +12461,23 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     stripTopRef.current = motionModeRef.current ? 0 :
       (containerSize.height - previewH * pagesScale) / 2;
     applyStripGeometry(pagesScale);
+    // 最小 16pt 留白供拖動使用。寬頁若從 scrollLeft=0 起步，右邊會超出視窗。
+    // 僅跟隨仍然置中的首頁。手動平移、縮放與模式切換保留自己的錨點。
+    const viewport = containerRef.current;
+    if (viewport && containerMeasured && draftReady && !pagesMode && !motionModeRef.current) {
+      const center = pageScrollLeft(0, containerSize.width, pagesScale);
+      const previous = lastFirstPageCenter.current ?? 0;
+      if (activePageIndex === 0 && Math.abs(viewport.scrollLeft - previous) < 0.51
+          && Math.abs(previewW * pagesScale - fitWidth) < 0.51) {
+        viewport.scrollLeft = center;
+      }
+      lastFirstPageCenter.current = center;
+    }
     /* 首次量到真正畫布尺寸時，幾何會由預設值再更新一次；加號也必須在
        同一輪 layout 後重新定位，不能沿用第一次量測留下的 Y 位移。 */
     const raf = requestAnimationFrame(positionPageCtls);
     return () => cancelAnimationFrame(raf);
-  }, [pagesScale, pages.length, previewW, previewH, containerSize.width, containerSize.height, applyStripGeometry, positionPageCtls]);
+  }, [pagesScale, pages.length, previewW, previewH, containerSize.width, containerSize.height, containerMeasured, draftReady, fitWidth, applyStripGeometry, positionPageCtls]);
   /** 格子在畫面上的實際大小會乘上整組佈局的縮放；把螢幕位移換算成格內偏移時要跟著乘。 */
   const layoutScale = activeLayout?.t?.scale ?? 1;
 
@@ -19967,6 +19985,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           canvases={igCanvases}
           frame={{ w: previewW, h: previewH }}
           pageCount={pages.length}
+          pageNumberBelow
           faces={igFaces}
           hasVideo={igPageHasVideo}
           supported={igPreviewSupported}
