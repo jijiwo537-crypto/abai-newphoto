@@ -171,3 +171,13 @@ node_modules/.bin/cap copy ios
 ```
 
 實機使用 `-abaiQA` 搭配 `pixelcheck`、`widesave`、`occupancy`、`draftsave` 或 `draftprep` 後重開執行 `draftcheck`。互動組使用 `pro-1-cdx02-nat:collageOwnFilter,collageSeam,collageHoldPinch,layoutPhotoSliders`，只選指定項目。各組開始前使用乾淨的測試容器。
+
+## 第三輪 A · 跨頁拼圖
+
+由 Codex 審查縮放和單張調色流程發現。沒有修改儲存原圖、尺寸上限、色彩公式、草稿格式或匯出參數。
+
+- `components/LayoutPhotoSurface.tsx`、`utils/layoutPhotoJobs.ts`。原先解碼失敗仍換掉可見圖片，且在換好前先改 URL。改為每格獨立候選工作，反向縮放、清空格子、換圖和卸載取消舊工作。解碼失敗、尺寸為零、GPU 預熱失敗或超過 5 秒保留原畫面。相同網址可在下次重算來源時再試。代價為失敗時可能暫時停在舊清晰度，沒有持續重試或降級匯出。
+- 同格原尺寸特效工作按身分驗證。復原到快取成品、新一段拖動和換圖使舊工作失效。清除等待狀態後才可再排同值，編輯中等結束通知。非同步失敗保留代理，最多主動再排兩次。已進入瀏覽器的解碼與閒置等待無法強制中止，拒收過期結果。
+- `utils/seamlessPreview.ts`。舊淘汰邏輯漏清待上傳與底色集合，可能持續持有原圖。共用目標仍需要時保留，最後一個目標放手即取消未完成貼圖。下一段分配原尺寸陣列前再查存活，重試前先關掉 bitmap。完整貼圖維持原快取策略，取消後回到同張可能多一次上傳。沒有改 WebGL 取樣。
+- `utils/previewCopies.ts`。手勢結束提交的每次不同倍率都通知，包括連續小於 0.05 的變化，代價為微調放手後多一次來源評估。離開時重設手勢，拒絕舊工作回填，釋放過期 blob，避免舊工作刪除同網址新工作。
+- `tests/layout-photo-jobs.test.mjs` 控制完成順序及故障。四項通過，完整套件 403/403。`tests/quality/layout.ts` 和 `tests/quality/run.mjs` 在 macOS WKWebView 做三次小倍率變更、離開競態、12 次取消、雙目標共用與取樣，連同舊像素、草稿、離開測試通過。初版測試把 P3 讀值 (117,251,76) 當作 sRGB 純綠，轉回 sRGB 也有邊界量化差 (3,255,0)。最終用同輸出色域 Canvas 2D 當參照，逐通道差至多 1 且不透明。曾遇到非 async 函式內 await 的建置錯誤，已修正。未推論為程序記憶體峰值、所有裝置與色彩皆通過。

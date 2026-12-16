@@ -70,7 +70,7 @@ class SeamGpu {
    */
   private targetSets=new Map<HTMLCanvasElement,Set<CanvasImageSource>>();
   /** 正在分條準備完整解析度的原圖（這段期間先用 1024 的小材質頂著） */
-  private pendingFull=new Map<CanvasImageSource,string>();
+  private pendingFull=new Map<CanvasImageSource,symbol>();
   /** 還只是一格底色的材質（背景解碼還沒好）。這一次 draw 用到了就是 incomplete：結果不能拿去蓋畫面 */
   private placeholder=new Set<CanvasImageSource>();
   incomplete=false;
@@ -91,16 +91,24 @@ class SeamGpu {
     this.blank.width=this.blank.height=1;const empty=this.blank.getContext('2d')!;empty.fillStyle='#121212';empty.fillRect(0,0,1,1);
     this.buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,this.buffer);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
   }
-  dispose(){const gl=this.gl;for(const t of this.textures.values())gl.deleteTexture(t);for(const p of this.programs.values())gl.deleteProgram(p);gl.deleteBuffer(this.buffer);this.textures.clear();this.textureBytes.clear();this.revisions.clear();this.programs.clear();this.uniforms.clear();this.lastPresentation=null;if(!gl.isContextLost())gl.getExtension('WEBGL_lose_context')?.loseContext();}
+  dispose(){const gl=this.gl;for(const t of this.textures.values())gl.deleteTexture(t);for(const p of this.programs.values())gl.deleteProgram(p);gl.deleteBuffer(this.buffer);this.targetSets.clear();this.pendingFull.clear();this.placeholder.clear();this.textures.clear();this.textureBytes.clear();this.revisions.clear();this.programs.clear();this.uniforms.clear();this.lastPresentation=null;if(!gl.isContextLost())gl.getExtension('WEBGL_lose_context')?.loseContext();}
   get lost(){return this.invalid||this.gl.isContextLost();}
   /** 這張原圖的貼圖已經是完整解析度了（不是空格子的底色，也不是先頂著的 1024 小材質） */
   ready(image:CanvasImageSource){return this.textures.has(image)&&!this.placeholder.has(image)&&!this.pendingFull.has(image);}
   get surface(){return this.canvas as HTMLCanvasElement;}
+  private evict(image:CanvasImageSource){
+    const tex=this.textures.get(image);
+    if(tex)this.gl.deleteTexture(tex);
+    this.textures.delete(image);this.textureBytes.delete(image);this.revisions.delete(image);
+    this.pendingFull.delete(image);this.placeholder.delete(image);
+  }
   /** 目標沒了：它的貼圖變成沒在用（可以淘汰） */
   forget(target:HTMLCanvasElement){
     const set=this.targetSets.get(target);if(!set)return;this.targetSets.delete(target);
     const still=new Set<CanvasImageSource>();for(const other of this.targetSets.values())for(const image of other)still.add(image);
-    for(const image of set){if(still.has(image)||!(image instanceof HTMLCanvasElement))continue;const tex=this.textures.get(image);if(tex)this.gl.deleteTexture(tex);this.textures.delete(image);this.textureBytes.delete(image);this.revisions.delete(image);}
+    for(const image of set){
+      if(!still.has(image)&&(image instanceof HTMLCanvasElement||this.pendingFull.has(image)))this.evict(image);
+    }
   }
   copyPixels(ctx:CanvasRenderingContext2D,x:number,y:number,presentation?:HTMLCanvasElement){
     // Chromium 會把畫好的點陣轉進顯示的畫布，並清空 OffscreenCanvas 的畫面暫存。讀顯示的點陣，
@@ -200,10 +208,10 @@ class SeamGpu {
     let resident=Array.from(this.textureBytes.values()).reduce((a,b)=>a+b,0);
     // 編輯過的畫布是暫時的結果，不是可以重用的照片原圖。一被別的結果取代就放掉，
     // 不要在反覆編輯、換照片時一直多留一份原圖大小的複本
-    for(const [image,tex] of this.textures){
+    for(const image of this.textures.keys()){
       if(active.has(image))continue;
-      if(!(image instanceof HTMLCanvasElement)&&resident+incoming<=32*1024*1024&&this.textures.size<=12)continue;
-      resident-=this.textureBytes.get(image)||0;gl.deleteTexture(tex);this.textures.delete(image);this.textureBytes.delete(image);this.revisions.delete(image);
+      if(!this.pendingFull.has(image)&&!(image instanceof HTMLCanvasElement)&&resident+incoming<=32*1024*1024&&this.textures.size<=12)continue;
+      resident-=this.textureBytes.get(image)||0;this.evict(image);
     }
     if(count>this.maxTextureUnits)throw new Error('佈局相片數超過 GPU 上限');
     // 共用畫布只會變大：不同大小的版面畫在它的左下角，不必每次繪製都重新配置畫面暫存
@@ -240,7 +248,9 @@ class SeamGpu {
       const limit=this.direct?Infinity:count<=2?4096:count<=4?3072:2048;
       const sw=source?.width||1,sh=source?.height||1,shrink=Math.min(1,limit/Math.max(sw,sh));
       const uploadW=Math.max(1,Math.round(sw*shrink)),uploadH=Math.max(1,Math.round(sh*shrink));
-      if(!tex||this.revisions.get(image)!==revision){tex||=gl.createTexture()!;gl.bindTexture(gl.TEXTURE_2D,tex);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
+      if(!tex||this.revisions.get(image)!==revision){
+        this.pendingFull.delete(image);this.placeholder.delete(image);
+        tex||=gl.createTexture()!;gl.bindTexture(gl.TEXTURE_2D,tex);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
         if(srgbCanvas){
           // 照片特效明確是 sRGB。直接匯入它常駐的畫布、在著色器裡轉換原色，
           // Safari 上每次特效輸入才不必同步 GPU → CPU → GPU 讀回
@@ -261,13 +271,13 @@ class SeamGpu {
           gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
           gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([18,18,18,255]));
           this.placeholder.add(image);this.incomplete=true;
-          const job=`${revision}|${uploadW}x${uploadH}`;
+          const job=Symbol();
           this.pendingFull.set(image,job);
           const alive=()=>!this.lost&&this.pendingFull.get(image)===job&&this.textures.get(image)===tex;
           const put=(w:number,h:number,data:ArrayBufferView)=>{
             gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
             gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,data);gl.generateMipmap(gl.TEXTURE_2D);
-            seamTextureEpochValue++;window.dispatchEvent(new Event('abai-seam-texture'));
+            seamTextureEpochValue++;
           };
           const space=this.color.colorSpace;
           /* 背景準備：任何一步出錯（iPhone 一次打開很多張照片時畫布記憶體不夠、圖還沒解碼完畫出全透明…）
@@ -281,7 +291,7 @@ class SeamGpu {
               gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image as TexImageSource);gl.generateMipmap(gl.TEXTURE_2D);
               this.placeholder.delete(image);this.pendingFull.delete(image);
               seamTextureEpochValue++;window.dispatchEvent(new Event('abai-seam-texture'));
-            }catch{/* 下次畫到時會重新來過 */}
+            }catch{if(alive())this.evict(image);}
           };
           const attempt=async(tries:number):Promise<void>=>{
             await yieldTask();if(!alive())return;
@@ -297,16 +307,16 @@ class SeamGpu {
               const k=1024/Math.max(uploadW,uploadH),pw=Math.max(1,Math.round(uploadW*k)),ph=Math.max(1,Math.round(uploadH*k));
               const small=smallPixels(src,pw,ph,space);
               if(blank(small))throw new Error('blank');
-              this.placeholder.delete(image);put(pw,ph,small);
-              await yieldTask();
+              put(pw,ph,small);this.placeholder.delete(image);window.dispatchEvent(new Event('abai-seam-texture'));
+              await yieldTask();if(!alive())return;
               const full=await stripPixels(src,sw,sh,uploadW,uploadH,space,alive);
               if(full&&alive()){
                 if(blank(full))throw new Error('blank');
-                this.pendingFull.delete(image);put(uploadW,uploadH,full);
+                put(uploadW,uploadH,full);this.pendingFull.delete(image);window.dispatchEvent(new Event('abai-seam-texture'));
               }
             }catch{
               if(!alive())return;
-              if(tries>0){await new Promise(r=>setTimeout(r,700));return attempt(tries-1);}
+              if(tries>0){bmp?.close();bmp=null;await new Promise(r=>setTimeout(r,700));return attempt(tries-1);}
               direct();
             }finally{bmp?.close();}
           };
@@ -438,12 +448,38 @@ export function seamTextureReady(image:CanvasImageSource){return !!sharedGpu&&!s
  * 同一張照片換另一份解析度時用：新的那份完整上傳好（收到 abai-seam-texture、seamTextureReady 為真）之前，
  * 畫面上繼續畫舊的那份。用完要 releaseSeamShared(holder)。
  */
-export function warmSeamTextures(holder:HTMLCanvasElement,sources:SeamTexture[]){
+function warmSeamTextures(holder:HTMLCanvasElement,sources:SeamTexture[]){
   if(sharedGpu?.lost){sharedGpu.dispose();sharedGpu=null;}
-  try{sharedGpu??=new SeamGpu(document.createElement('canvas'),false,false,true,true);}catch{return;}
+  try{sharedGpu??=new SeamGpu(document.createElement('canvas'),false,false,true,true);}catch{return false;}
   holder.width=holder.height=1;
   const rects=sources.map(()=>({x:0,y:0,w:1,h:1})),cells=sources.map(()=>({url:'',zoom:1,offsetX:0,offsetY:0,rotation:0}));
-  try{sharedGpu.draw(holder,cells,rects,sources,-1,{width:1,height:1,xx:1,xy:0,x0:0,yx:0,yy:1,y0:0,isolated:true});}catch{/* 下一次真的畫時會再上傳 */}
+  try{sharedGpu.draw(holder,cells,rects,sources,-1,{width:1,height:1,xx:1,xy:0,x0:0,yx:0,yy:1,y0:0,isolated:true});return !sharedGpu.lost;}catch{return false;}
+}
+
+// 暫存目標也會佔用共享的 GPU 預算。取消要同步釋放，交棒時等新畫面接手才釋放。
+export function waitForSeamTexture(image:HTMLImageElement,index:number,count:number,signal:AbortSignal):Promise<boolean>{
+  if(signal.aborted)return Promise.resolve(false);
+  const holder=document.createElement('canvas');
+  const sources:SeamTexture[]=Array(count).fill(null);
+  sources[index]={image,width:image.naturalWidth,height:image.naturalHeight};
+  const release=()=>{releaseSeamShared(holder);holder.width=holder.height=0;};
+  if(!warmSeamTextures(holder,sources)){release();return Promise.resolve(false);}
+  return new Promise(resolve=>{
+    const finish=(ok:boolean)=>{
+      clearTimeout(timer);
+      window.removeEventListener('abai-seam-texture',check);
+      signal.removeEventListener('abort',cancel);
+      if(ok)requestAnimationFrame(()=>requestAnimationFrame(release));
+      else release();
+      resolve(ok);
+    };
+    const check=()=>{if(seamTextureReady(image))finish(true);};
+    const cancel=()=>finish(false);
+    const timer=setTimeout(cancel,5000);
+    window.addEventListener('abai-seam-texture',check);
+    signal.addEventListener('abort',cancel);
+    check();
+  });
 }
 /**
  * 2D 拼圖合成沒辦法直接顯示 WebGL 圖層。WebKit 上用帶標記的原始像素，避開它在 DOM 的第二次色彩轉換

@@ -19,6 +19,7 @@ try {
     window.onunhandledrejection=e=>report(String(e.reason));
   </script><script src="bundle.js"></script>`);
   for (const [entry, expected] of Object.entries({
+    layout: { zooms:3, closed:true, cancelled:12, shared:true, drawn:true, green:true },
     pixels: { space:'P3', total:48771072, largest:8386560, chunks:6, differences:0, holes:0 },
     drafts: { initial:true, failedAsset:false, rollback:['A',30], failedMeta:false, atomic:['A',30],
       retry:'A', queued:'B', clearRace:'B', cancelled:false, crossTool:false, shared:true },

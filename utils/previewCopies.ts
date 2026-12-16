@@ -28,6 +28,7 @@ interface Entry { small: string | null; smallLong: number; long: number; orig: H
   nativeSmall?: boolean }
 const copies = new Map<string, Entry>();
 const pending = new Map<string, Promise<void>>();
+let session = 0;
 let version = 0;
 const subs = new Set<(v: number) => void>();
 const bump = () => { version++; subs.forEach(f => f(version)); };
@@ -35,9 +36,11 @@ const bump = () => { version++; subs.forEach(f => f(version)); };
 /** 預覽畫面目前放大幾倍（跨頁拼圖的雙指縮放）。畫到預覽上需要多少像素要乘它 */
 let viewZoom = 1;
 export function setPreviewZoom(k: number) {
-  const prev = viewZoom; viewZoom = Math.max(1, k || 1);
-  // 放大跨過「小副本夠不夠」的門檻時通知一次，各處重算該用哪一份
-  if (Math.abs(prev - viewZoom) > 0.05) bump();
+  // GridLayoutTool 只在手勢結束提交倍率。小幅連續縮放也可能剛好跨過解析度門檻。
+  const next = Math.max(1, k || 1);
+  if (next === viewZoom) return;
+  viewZoom = next;
+  bump();
 }
 export const previewZoom = () => viewZoom;
 
@@ -57,10 +60,11 @@ async function shrink(im: HTMLImageElement, target: number, type: string): Promi
 }
 
 /** 導入照片時呼叫（等它做完再放進畫面）：原圖比 PREVIEW_LONG 大就做一份小副本 */
-export function ensurePreviewCopy(url: string, type = ''): Promise<void> {
+export async function ensurePreviewCopy(url: string, type = ''): Promise<void> {
   if (!url || copies.has(url)) return Promise.resolve();
   const run = pending.get(url);
   if (run) return run;
+  const owner = session;
   const p = (async () => {
     /* App 裡、照片從系統選擇器來的：原生端用 ImageIO 在解碼時就縮小，WebKit 完全不必解開原圖 */
     const nativePath = nativePathOf(url);
@@ -68,24 +72,29 @@ export function ensurePreviewCopy(url: string, type = ''): Promise<void> {
       const size = await nativeImageSize(nativePath);
       const long = size ? Math.max(size.width, size.height) : 0;
       const small = long > PREVIEW_LONG * 1.15 ? await nativeDownsample(nativePath, PREVIEW_LONG) : null;
+      if (owner !== session) return;
       if (small) {
         copies.set(url, { small: small.url, smallLong: PREVIEW_LONG, long, orig: null, origReady: false, origLoading: false, mid: null, midLong: 0, midLoading: false, type, nativeSmall: true });
-        pending.delete(url); bump(); return;
+        bump(); return;
       }
     }
     try {
       const im = await loadImg(url);
+      if (owner !== session) return;
       const w = im.naturalWidth, h = im.naturalHeight, long = Math.max(w, h);
       if (!long || long <= PREVIEW_LONG * 1.15) { copies.set(url, { small: null, smallLong: long, long, orig: im, origReady: true, origLoading: false, mid: null, midLong: 0, midLoading: false, type }); return; }
       const small = await shrink(im, PREVIEW_LONG, type);
+      if (owner !== session) { URL.revokeObjectURL(small); return; }
       copies.set(url, { small, smallLong: PREVIEW_LONG, long, orig: null, origReady: false, origLoading: false, mid: null, midLong: 0, midLoading: false, type });
     } catch {
+      if (owner !== session) return;
       copies.set(url, { small: null, smallLong: 0, long: 0, orig: null, origReady: true, origLoading: false, mid: null, midLong: 0, midLoading: false, type });
-    } finally { pending.delete(url); }
+    }
     bump();
   })();
   pending.set(url, p);
-  return p;
+  try { await p; }
+  finally { if (pending.get(url) === p) pending.delete(url); }
 }
 
 /* need=0 是縮圖、卡片這類「不知道多大」的查詢，不算數；同一張照片可能好幾處同時在畫，
@@ -123,7 +132,7 @@ export function previewSrc(url: string, need = 0): string {
   if (e.origReady) return url;
   if (!e.origLoading) {
     e.origLoading = true;
-    loadImg(url).then(async im => { try { await im.decode?.(); } catch { /* ok */ } e.orig = im; e.origReady = true; bump(); scheduleBudgetCheck(); })
+    loadImg(url).then(async im => { try { await im.decode?.(); } catch { /* ok */ } if (copies.get(url) !== e) return; e.orig = im; e.origReady = true; bump(); scheduleBudgetCheck(); })
       .catch(() => { e.origLoading = false; });
   }
   return e.small;
@@ -141,7 +150,7 @@ export const subscribePreviewCopies = (f: (v: number) => void) => { subs.add(f);
 /** 離開跨頁拼圖時收掉小副本 */
 export function forgetPreviewCopies() {
   for (const e of copies.values()) { if (e.small && !e.nativeSmall) URL.revokeObjectURL(e.small); if (e.mid && e.mid.startsWith('blob:')) URL.revokeObjectURL(e.mid); }
-  copies.clear(); pending.clear(); viewZoom = 1;
+  session++; copies.clear(); pending.clear(); viewZoom = 1; gestureActive = false;
 }
 
 /* 記憶體吃緊時：放掉已經讀進來的大原圖（還要用的時候 previewSrc 會先用小副本、再重新讀） */

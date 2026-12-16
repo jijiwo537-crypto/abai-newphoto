@@ -1,9 +1,10 @@
 import React,{useLayoutEffect,useEffect,useRef} from 'react';
 import {applyPhotoFx,hasPhotoFx,releasePhotoFxSurface,settlePhotoFx,getLoadedLut,type PhotoFx} from '../utils/photoFx';
+import {LayoutPhotoJobs,prepareLayoutPhoto} from '../utils/layoutPhotoJobs';
 import {awaitPhotoIdle} from '../utils/photoInteractionIdle';
 import {subscribeCellPhoto,subscribeCellPrime,isEditingCell,subscribeEditingCell} from '../utils/liveCellPhoto';
 import {resolveSeamSurface} from '../utils/seamlessSurfaceGeometry';
-import {drawSeamShared,releaseSeamShared,drawSeamPreview,seamTextureEpoch,seamTextureReady,warmSeamTextures,seamSharedPartial,type SeamTexture} from '../utils/seamlessPreview';
+import {drawSeamShared,releaseSeamShared,drawSeamPreview,seamTextureEpoch,waitForSeamTexture,seamSharedPartial,type SeamTexture} from '../utils/seamlessPreview';
 import {previews as seamlessPreviews} from './SeamlessLayout';
 import {drawCoveredPhoto} from '../utils/coveredPhoto';
 import {get2dWide} from '../utils/colorSpace';
@@ -21,7 +22,7 @@ type Cell={id:string;url:string;naturalWidth?:number;naturalHeight?:number;zoom:
 type Rect={x:number;y:number;w:number;h:number};
 type Resource={url:string;src0?:string;image:HTMLImageElement;input:HTMLCanvasElement;key:string;output:CanvasImageSource|null;
   /** 按住滑桿時用的編輯器大小代理（跟首頁編輯器的預覽一樣大） */
-  preview?:HTMLCanvasElement;previewKey?:string;previewOutput?:HTMLCanvasElement|null;pending?:string;primed?:boolean};
+  preview?:HTMLCanvasElement;previewKey?:string;previewOutput?:HTMLCanvasElement|null;jobs:LayoutPhotoJobs;bakeFailures?:number;primed?:boolean};
 // 首頁編輯器用 1800px 預覽。用一樣的大小，每格滑桿就跟照片原始尺寸（手機上 1200 萬像素以上）無關
 const LIVE_PREVIEW=1800;
 /** 每個佈局畫布（含畫面外多畫的那一圈）最多幾個實體像素 */
@@ -40,7 +41,7 @@ const previewSize=(im:HTMLImageElement)=>{const k=Math.min(1,LIVE_PREVIEW/Math.m
 // 特效像素只取決於這一格自己的 LUT 有沒有解碼好，不受其他背景 LUT 載入讓整個編輯器版本號變動的影響
 const fxKey=(fx:PhotoFx)=>JSON.stringify([fx,fx.lut?!!getLoadedLut(fx.lut):0]);
 const releasePreview=(r:Resource)=>{if(!r.preview)return;releasePhotoFxSurface(r.preview);r.preview.width=r.preview.height=1;r.preview=undefined;r.previewKey=undefined;r.previewOutput=null;};
-const releaseResource=(r:Resource)=>{r.image.onload=null;r.pending=undefined;releasePhotoFxSurface(r.input);r.input.width=r.input.height=1;if(r.preview){releasePhotoFxSurface(r.preview);r.preview.width=r.preview.height=1;}};
+const releaseResource=(r:Resource)=>{r.image.onload=null;r.jobs.dispose();releasePhotoFxSurface(r.input);r.input.width=r.input.height=1;if(r.preview){releasePhotoFxSurface(r.preview);r.preview.width=r.preview.height=1;}};
 /**
  * 每一格都畫在同一個不變的版面平面上。選取絕不會換 SVG／HTML 幾何，相鄰的邊也不會各自合成
  */
@@ -107,7 +108,7 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
   // 編輯結束（或換編輯別格）：之前延後的原尺寸成品現在排進去
   useEffect(()=>subscribeEditingCell(()=>schedule()),[]);
   useLayoutEffect(()=>{
-    const active=new Set(cells.map(c=>c.id));
+    const active=new Set(cells.filter(c=>c.url).map(c=>c.id));
     for(const [id,r] of resources.current)if(!active.has(id)){releaseResource(r);resources.current.delete(id);}
     cells.forEach((c,i)=>{
       if(!c.url)return;
@@ -116,40 +117,29 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
       const cw=(rc?.w||1)*width,ch=(rc?.h||1)*height,pw=c.naturalWidth||1,ph=c.naturalHeight||1;
       const need=Math.max(cw/pw,ch/ph)*Math.max(pw,ph)*Math.max(1,c.zoom||1)*Math.min(3,window.devicePixelRatio||1)*previewZoom()*1.1;
       const src=previewSrc(c.url,need);
-      const old=resources.current.get(c.id);if(old?.url===src)return;
-      // decode()：解碼在背景執行緒做完才通知重畫，第一次畫這張時主執行緒不必同步解碼整張原圖
-      const image=new Image();image.src=src;
-      /* 同一張照片換另一份（小副本↔原圖）：新的那份解碼好之前舊的照畫，不會空一格 */
-      if(old&&old.image.naturalWidth&&old.src0===c.url){
-        old.url=src;
-        void image.decode().catch(()=>{}).then(()=>{
-          const current=()=>resources.current.get(c.id)===old&&old.url===src;
-          if(!current())return;
-          const swap=()=>{releaseResource(old);resources.current.set(c.id,{url:src,src0:c.url,image,input:document.createElement('canvas'),key:'',output:null});schedule();};
-          /* 放大縮小時換成另一份解析度：大張的原圖在 GPU 上是先放一格深色、再 1024 的小材質、最後才是完整的
-             （見 seamlessPreview 的背景上傳）。直接換過去，畫面就會先閃一下深色／糊的。
-             所以先在背景把新的那份上傳完整，這段期間畫面上照樣畫舊的那份，好了才一次換過去。
-             有特效的格子畫的是特效成品（畫布，當下就上傳完），不用等。 */
-          const fx=live.current.get(c.id)||c.fx||{};
-          if(!image.naturalWidth||hasPhotoFx(fx)){swap();return;}
-          const holder=document.createElement('canvas');
-          warmSeamTextures(holder,cells.map((_,k)=>k===i?{image,width:image.naturalWidth,height:image.naturalHeight}:null));
-          let done=false;
-          const finish=()=>{
-            if(done)return;done=true;window.removeEventListener('abai-seam-texture',check);clearTimeout(timer);
-            if(current())swap();
-            // 等換過去的那一格真的畫好、新的貼圖算「在用」了，才放掉暫存目標（不然可能被當成沒在用而淘汰）
-            requestAnimationFrame(()=>requestAnimationFrame(()=>{releaseSeamShared(holder);holder.width=holder.height=0;}));
-          };
-          const check=()=>{if(!current()||seamTextureReady(image))finish();};
-          const timer=setTimeout(finish,5000);
-          window.addEventListener('abai-seam-texture',check);check();
-        });
+      const old=resources.current.get(c.id);
+      const makeResource=(image:HTMLImageElement):Resource=>({
+        url:src,src0:c.url,image,input:document.createElement('canvas'),key:'',output:null,jobs:new LayoutPhotoJobs(),
+      });
+      if(old&&old.src0===c.url&&old.image.naturalWidth){
+        // 候選圖失敗或被下一次縮放取代時，不動已畫好的格子。
+        void old.jobs.changeSource(old.url,src,signal=>{
+          const image=new Image();image.src=src;
+          return prepareLayoutPhoto(image,signal,async()=>{
+            if(hasPhotoFx(live.current.get(c.id)||c.fx||{}))return true;
+            return waitForSeamTexture(image,i,cells.length,signal);
+          },()=>{
+            if(resources.current.get(c.id)!==old)return;
+            releaseResource(old);resources.current.set(c.id,makeResource(image));schedule();
+          });
+        })?.catch(error=>console.warn('layout photo upgrade failed',error));
         return;
       }
+      if(old?.url===src&&old.src0===c.url&&!old.image.complete)return;
       if(old)releaseResource(old);
+      const image=new Image();image.src=src;
       void image.decode().catch(()=>{}).then(()=>{if(resources.current.get(c.id)?.image===image)schedule();});
-      resources.current.set(c.id,{url:src,src0:c.url,image,input:document.createElement('canvas'),key:'',output:null});
+      resources.current.set(c.id,makeResource(image));
     });
     const drawImpl=(viewOnly=false,settle=false)=>{
       const gl=geomLive.current;
@@ -330,11 +320,11 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
         clips.push({x:x/width,y:y/height,w:cw/width,h:ch/height});
         if(!im?.naturalWidth){sources.push(null);radii.push(radius);crops.push({tx:0,ty:0,scale:1,angle:0});contents.push('empty');return;}
         const liveFx=live.current.get(c.id),fx=liveFx||c.fx||{},key=fxKey(fx),r0=resource!;
+        r0.jobs.select(key,!!liveFx);
         const bake=()=>{
-          r0.pending=undefined;
           r0.output=hasPhotoFx(fx)?settlePhotoFx(applyPhotoFx(im,im.naturalWidth,im.naturalHeight,fx,{cacheSource:true,gpuSurface:true,out:r0.input}),r0.input):im;
           if(r0.output instanceof HTMLCanvasElement)r0.output.dataset.seamRevision=key;
-          r0.key=key;
+          r0.key=key;r0.bakeFailures=0;
         };
         let shown:CanvasImageSource|null=null;
         if(liveFx&&hasPhotoFx(fx)){
@@ -351,12 +341,14 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
           if(hasPhotoFx(fx)&&r0.previewKey===key&&r0.previewOutput){
             // 剛放開：畫面上維持同一份代理，原解析度的像素等編輯器閒置時再做完，不在 pointerup 時做
             editPresentation.current=true;shown=r0.previewOutput;
-            if(r0.pending!==key){r0.pending=key;void awaitPhotoIdle().then(()=>{
-              if(r0.pending!==key||resources.current.get(c.id)!==r0||live.current.has(c.id))return;
-              // 還在編輯這一格：先不算原尺寸成品（見 liveCellPhoto 的 setEditingCell），編輯結束會再排一次
-              if(isEditingCell(c.id)){r0.pending=undefined;return;}
+            if(!isEditingCell(c.id))void r0.jobs.afterIdle(key,awaitPhotoIdle,()=>{
+              if(resources.current.get(c.id)!==r0||live.current.has(c.id)||isEditingCell(c.id))return;
               bake();schedule();
-            });}
+            }).catch(error=>{
+              console.warn('layout photo settle failed',error);
+              r0.bakeFailures=(r0.bakeFailures||0)+1;
+              if(resources.current.get(c.id)===r0&&r0.bakeFailures<=2)schedule();
+            });
           }else{
             if(hasPhotoFx(fx))editPresentation.current=true;
             bake();
