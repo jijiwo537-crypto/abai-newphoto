@@ -44,7 +44,7 @@ test('off-center thumb drag claims immediately, updates diagonally, prevents scr
  const input=new Input();
  const wrap={classList:{contains:c=>c==='slider-wrap'},querySelector:()=>input,getBoundingClientRect:()=>input.getBoundingClientRect(),setPointerCapture:()=>events.push('capture'),releasePointerCapture:()=>events.push('release')};
  const add=(name,fn)=>listeners.set(name,fn);
- const sandbox={exports:{},require:()=>({fineSliderValue:()=>50}),HTMLInputElement:Input,Event,PointerEvent:Event,MouseEvent:Event,getComputedStyle:()=>({getPropertyValue:()=>14}),document:{addEventListener:add,querySelectorAll:()=>[wrap]},window:{addEventListener:add,removeEventListener:(name)=>listeners.delete(name)}};
+ const sandbox={exports:{},require:()=>({fineSliderValue:()=>50,noteRangeValue(){},haptic(){}}),HTMLInputElement:Input,Event,PointerEvent:Event,MouseEvent:Event,getComputedStyle:()=>({getPropertyValue:()=>14}),document:{addEventListener:add,querySelectorAll:()=>[wrap]},window:{addEventListener:add,removeEventListener:(name)=>listeners.delete(name)}};
  vm.runInNewContext(ts.transpileModule(read('utils/sliderTouch.ts'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,sandbox);
  sandbox.exports.installSliderTouch();
  listeners.get('pointerdown')({target:wrap,clientX:200,clientY:128,pointerId:1,pointerType:'touch'});

@@ -78,13 +78,13 @@ test('320 optical changes allocate one renderer and update the correct effect ea
  let allocations=0,disposals=0,sourcePaints=0;const calls=[];
  const canvas=()=>({width:1,height:1,getContext:()=>({})});
  class Layer{
-  lost=false;constructor(){allocations++;}setScene(){}dispose(){disposals++;}
+  lost=false;releaseUnusedFor(){}constructor(){allocations++;}setScene(){}dispose(){disposals++;}
   renderSoft(){calls.push('soft');return canvas();}render(){calls.push('halo');return canvas();}
   renderLeak(){calls.push('leak');return canvas();}
  }
- const context={opticalInputs:new WeakMap(),opticalKeys:new Set(['soft','softThreshold','softRadius','softColor','fringeIntensity','fringeSize','fringeFeather','fringeHue','leakOpacity','leakAngle','leakHue','blur','colorNoise','vignette']),HalationLayer:Layer,document:{createElement:canvas},hasActiveFx:()=>false,effectInputKey:(_s,w,h,p)=>JSON.stringify([w,h,p]),applyPhotoFx:(_s,_w,_h,_p,o)=>{sourcePaints++;return o.out;},releasePhotoFxSurface:()=>{},toParams:()=>({}),hslToRgb:()=>[],getNoisePattern:canvas,newSurface:canvas,getLoadedLut:()=>null,ADJUST_KEYS:[['brightness'],['exposure']],surfaceColourImage:()=>null};
+ const context={stabilityCrumb(){},trimIdlePipes(){},opticalSurface:canvas,effectInputs:new WeakMap(),lastFxCrumb:"",opticalInputs:new WeakMap(),opticalKeys:new Set(['soft','softThreshold','softRadius','softColor','fringeIntensity','fringeSize','fringeFeather','fringeHue','leakOpacity','leakAngle','leakHue','blur','colorNoise','vignette']),HalationLayer:Layer,document:{createElement:canvas},hasActiveFx:()=>false,effectInputKey:(_s,w,h,p)=>JSON.stringify([w,h,p]),applyPhotoFxRaw:(_s,_w,_h,_p,o)=>{sourcePaints++;return o.out;},releasePhotoFxSurface:()=>{},toParams:()=>({}),hslToRgb:()=>[],getNoisePattern:canvas,newSurface:canvas,getLoadedLut:()=>null,ADJUST_KEYS:[['brightness'],['exposure']],surfaceColourImage:()=>null};
  vm.createContext(context);
- const code='this.run=function(source,out,fx){const oW=100,oH=100,opts={scene:{},cacheSource:true,gpuSurface:true};'+branch+'};';
+ const code='this.run=function(source,out,fx){const w=100,h=100,oW=w,oH=h,opts={scene:{},cacheSource:true,gpuSurface:true};'+branch+'};';
  vm.runInContext(ts.transpile(code,{target:ts.ScriptTarget.ES2022}),context);
  const out=canvas(),source=canvas();
  for(let i=0;i<320;i++)context.run(source,out,[{soft:40},{fringeIntensity:20},{leakOpacity:50}][i%3]);

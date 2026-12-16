@@ -1,10 +1,11 @@
+import { loadUtility } from './support/load-utility.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const creative = readFileSync(new URL('../components/CollageTool.tsx', import.meta.url), 'utf8');
 const classic = readFileSync(new URL('../components/GridLayoutTool.tsx', import.meta.url), 'utf8');
-const miter = new Function('w', 'h', 'base = 4', `return ${classic.match(/export const shapeMiterLimit[^=]*= \(w:[\s\S]*?=>\s*([^;]+);/)[1]}`);
-const fit = new Function('stageW', 'stageH', 'w', 'h', `return ${creative.match(/export const creativePreviewFit[\s\S]*?=>\s*([^;]+);/)[1]}`);
+const {shapeMiterLimit:miter}=await loadUtility('gridShapePaint');
+const {creativePreviewFit:fit}=await loadUtility('collageGeometry');
 test('all preview ratios retain the original contain-fit size, including short square viewports', () => {
   for (const height of [240, 330, 380, 496, 650])
     for (const [w, h] of [[600, 600], [600, 800], [800, 600]])

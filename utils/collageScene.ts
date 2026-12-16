@@ -446,14 +446,14 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
       && !isVideoEl(imageState.img) && !objects.some(o => isVideoEl(o.img)||isBackdropMask(o.kind));
     let dirtyPatternRect: {x:number;y:number;w:number;h:number}|null = null;
     if (canRetain && priorPatternPaint?.identity === patternSceneIdentity && priorPatternPaint.scale === s) {
-      const previousById = new Map(priorPatternPaint.holes.map(h => [h.id, h]));
+      const previousById = new Map<string, { id: string; x: number; y: number; side?: string }>(priorPatternPaint.holes.map(h => [h.id, h]));
       const changed = holes.flatMap((h,i) => previousById.has(h.id) && h !== previousById.get(h.id) ? [i] : []);
       const added = holes.filter(h => !previousById.has(h.id));
       const retained = priorPatternPaint.holes.every(h => holes.some(next => next.id === h.id));
       if (retained && changed.length === 1 && (added.length === 0 ||
           (added.length === 1 && added[0].id === holes[changed[0]].id + '_paired'))) {
         const i=changed[0], next=holes[i], old=previousById.get(next.id);
-        if(old.id===next.id){
+        if(old?.id===next.id){
           const rects=[old,next,...added].flatMap(h=>{
             const size=getHoleSize(h)*s;
             const radius=(isTextHole(holeType) ? Math.max(size,glyphInk(holeType,holeGlyph(holeType,customText,h),size).r) : size)*1.5+32*sgs;
@@ -672,7 +672,7 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
     }
     if (isMain) maskCacheKeyRef.current = maskKey;
 
-    const regionDecoded = new Map(decodedRegionPhotos.current);
+    const regionDecoded = new Map<string, HTMLImageElement>(decodedRegionPhotos.current);
     // ImageBitmap 會把解碼好的原圖像素釘住；
     // HTMLImageElement 在第一次縮放、記憶體被回收後可以從壓縮檔重新解碼，不涉及改尺寸、降畫質或每次縮放重讀。
     // 無縫 GPU 合成器自己釘住原圖貼圖，直接匯入帶色彩描述檔的原圖：WebKit 可能丟掉 P3 bitmap 的描述檔。

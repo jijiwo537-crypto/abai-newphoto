@@ -1,15 +1,10 @@
+import { loadUtility } from './support/load-utility.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import vm from 'node:vm';
-import ts from 'typescript';
-const compile = source => ts.transpileModule(source, {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 const grid = fs.readFileSync('components/GridLayoutTool.tsx','utf8');
 const creative = fs.readFileSync('components/CollageTool.tsx','utf8');
-const start = grid.indexOf('export const shapePathD =');
-const scope = {exports:{},r3:n=>Math.round(n*1000)/1000,isFrameShape:()=>false,STITCH_LINE_KINDS:new Set(),stitchLineD:()=>'',blurShapeBaseD:()=>''};
-vm.runInNewContext(compile(grid.slice(start,grid.indexOf('\n};',start)+3)),scope);
-const path = scope.exports.shapePathD;
+const {shapePathD:path}=await loadUtility('shapePaths');
 test('orbit grid keeps complete rings inside the stretched frame',()=>{
   const radii = d => [...d.matchAll(/A\s*([\d.]+)/g)].map(m=>Number(m[1]));
   const base=Math.max(...radii(path('grid-orbits',160,160,160,160)));
@@ -23,10 +18,8 @@ test('orbit grid keeps complete rings inside the stretched frame',()=>{
   const full=new Set(radii(path('grid-orbits',160,160,160,160)));
   for(const p of [.01,.25,.51,.99]) for(const r of radii(path('grid-orbits',160,160,160,160,2.325,p))) assert.ok(full.has(r),'signal must reveal fixed rings, not scale them');
 });
-test('signal reveals circles progressively and joins its loop continuously',()=>{
-  const context={exports:{}};
-  vm.runInNewContext(compile(fs.readFileSync('utils/objectMotion.ts','utf8')),context);
-  const frame=context.exports.objectMotionFrame;
+test('signal reveals circles progressively and joins its loop continuously',async()=>{
+  const {objectMotionFrame:frame}=await loadUtility('objectMotion');
   const cfg={in:'signal',idle:'signal',delay:0,dur:1,speed:1,amp:100};
   assert.equal(frame(cfg,0).ringReveal,0);
   assert.equal(frame(cfg,.5).ringReveal,.5);

@@ -156,7 +156,7 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
       const gap=gl?.gap!==undefined?gl.gap*geomScaleRef.current:gapProp,radius=gl?.radius!==undefined?gl.radius*geomScaleRef.current:radiusProp;
       const cv=ref.current,flat=editSurface.current,root=plane.current;if(!cv||!flat||!root||width<=0||height<=0)return;
       const aw=Math.max(1,width-gap),ah=Math.max(1,height-gap);
-      const points=Array.from(root.querySelectorAll<SVGCircleElement>('[data-layout-probe]')).map(n=>{const b=n.getBoundingClientRect();return{x:b.x+b.width/2,y:b.y+b.height/2};});
+      const points=Array.from<SVGCircleElement>(root.querySelectorAll<SVGCircleElement>('[data-layout-probe]')).map(n=>{const b=n.getBoundingClientRect();return{x:b.x+b.width/2,y:b.y+b.height/2};});
       const bounds=root.getBoundingClientRect(),clip=root.closest('[data-grid-preview-viewport]')?.getBoundingClientRect();
       // 一律用實體螢幕密度直接從原圖畫，絕不用固定大小的中間圖再靠 CSS 拉伸。配置大小以看得到的 viewport 為限，
       // 不是可能很大的整個版面

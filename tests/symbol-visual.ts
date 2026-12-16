@@ -355,7 +355,7 @@ const drawCanonical = (
     card.append(label,generatedCanvas,canvas,bubbleCanvas,scaleCanvas);grid.append(card);
     if(index%12===0) await new Promise(requestAnimationFrame);
   }
-  const summary=document.querySelector('#summary')!;
+  const summary=document.querySelector<HTMLElement>('#summary')!;
   summary.textContent=`${symbolsToTest.length-failed.length}/${symbolsToTest.length} 通過；失敗 ${failed.length}`;
   summary.style.color=failed.length?'#ff7777':'#64e6a5';
   window.__symbolReport={done:true,total:symbolsToTest.length,failed};

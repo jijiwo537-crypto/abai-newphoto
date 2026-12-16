@@ -1,3 +1,4 @@
+import { loadUtility } from './support/load-utility.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -88,15 +89,11 @@ test('startup logo is available with the document, without changing minimum anim
  assert.match(html,/BOOT_MIN_MS = 3000/);
  assert.match(html,/<style>html,body\{background:#000;margin:0\}/);
 });
-test('all new grid paths remain finite at square, stretched and small dimensions',()=>{
- const source=fs.readFileSync('components/GridLayoutTool.tsx','utf8');
- const start=source.indexOf('export const shapePathD =');
- const end=source.indexOf('\n};',start)+3;
- const js=ts.transpileModule(source.slice(start,end),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
- const sandbox={exports:{},r3:n=>Math.round(n*1000)/1000,isFrameShape:()=>false,STITCH_LINE_KINDS:new Set(),stitchLineD:()=>'',blurShapeBaseD:()=>''};vm.runInNewContext(js,sandbox);
+test('all new grid paths remain finite at square, stretched and small dimensions',async()=>{
+ const {shapePathD}=await loadUtility('shapePaths');
  const kinds=['grid-dots-staggered','grid-dots-fade-diagonal','grid-diag-cross','grid-plus','grid-orbits','grid-chevron'];
  for(const kind of kinds) for(const [w,h] of [[160,160],[320,160],[160,320],[24,24]]){
-  const d=sandbox.exports.shapePathD(kind,w,h);assert.ok(d.length>20,kind);assert.doesNotMatch(d,/NaN|Infinity/,kind);
+  const d=shapePathD(kind,w,h);assert.ok(d.length>20,kind);assert.doesNotMatch(d,/NaN|Infinity/,kind);
  }
- assert.notEqual(sandbox.exports.shapePathD('grid-dots',160,160),sandbox.exports.shapePathD('grid-dots-staggered',160,160));
+ assert.notEqual(shapePathD('grid-dots',160,160),shapePathD('grid-dots-staggered',160,160));
 });

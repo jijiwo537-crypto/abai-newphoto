@@ -20,7 +20,7 @@ export class CreativeFeatherSurface {
     const rects=regionRects(region,logicalW,logicalH);
     const nativeBytes=rects.reduce((bytes,_,i)=>{
       const p=region.photos[i],g=seamGeometry(rects,i,logicalW,logicalH,region.seamlessAmount||0);
-      const tr=seamImageTransform({url:p.src,zoom:p.zoom||1,offsetX:p.offsetX||0,offsetY:p.offsetY||0,rotation:0},p.width,p.height,g);
+      const tr=seamImageTransform({zoom:p.zoom||1,offsetX:p.offsetX||0,offsetY:p.offsetY||0,rotation:0},p.width,p.height,g);
       const density=decoded.has(p.src)?1/tr.scale:1;
       return bytes+4*(Math.ceil(g.ew*density)+2)*(Math.ceil(g.eh*density)+2);
     },0);
@@ -69,7 +69,7 @@ export class CreativeFeatherSurface {
       const r=Math.min(right,Math.ceil((x+(g.ex+g.ew)*ratio)*m.a+m.e)),b=Math.min(bottom,Math.ceil((y+(g.ey+g.eh)*ratio)*m.d+m.f));
       if(r<=l||b<=t)continue;
       let cell=scene.cells[i];if(!cell)cell=scene.cells[i]={canvas:document.createElement('canvas'),key:'',x:0,y:0,scale:1};
-      const tr=seamImageTransform({url:p.src,zoom:p.zoom||1,offsetX:p.offsetX||0,offsetY:p.offsetY||0,rotation:0},p.width,p.height,g);
+      const tr=seamImageTransform({zoom:p.zoom||1,offsetX:p.offsetX||0,offsetY:p.offsetY||0,rotation:0},p.width,p.height,g);
       // 整數的來源像素原點讓快取的照片是同一組取樣格，唯一的內插就是最後 viewport 取樣。
       // 密度＝螢幕上看得到的密度（分級，不超過原圖）：快取只跟照片／裁切／密度級有關，跟平移無關
       const density=image?Math.min(1/tr.scale,level(dispD)):1;
