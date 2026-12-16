@@ -20,7 +20,12 @@ test('preview uses resident photo textures without uploading the changing scene 
  assert.match(presenter,/main.dataset.creativePhotoComposition='live-layer'/);
  assert.doesNotMatch(single.replace(/main.dataset.creativePhotoComposition='live-layer';[\s\S]*?return true;\n    \}/,''),/prepend\(surface\)|clearRect\(clearLeft/);
  assert.doesNotMatch(single,/getBoundingClientRect/);
- assert.doesNotMatch(shader,/sceneOverlay|overlayTexture|texSubImage2D/);
+ assert.doesNotMatch(shader,/sceneOverlay|overlayTexture/);
+ // 允許上傳來源照片的像素條帶，但不能每一格重新上傳主畫布。
+ assert.match(shader,/if\(!tex\|\|this.revisions.get\(image\)!==revision\)/);
+ const uploads=shader.match(/gl\.texSubImage2D\([^;]+/g);
+ assert.ok(uploads?.length);
+ for(const upload of uploads)assert.match(upload,/gl\.UNSIGNED_BYTE,d\.data\)$/);
  assert.doesNotMatch(presenter,/this.main.style.opacity='0'/);
  assert.match(collage,/Math.ceil\(maskW\)/);
  assert.match(collage,/maskGuard-maskX, maskGuard-maskY/);
@@ -66,7 +71,7 @@ test('all live base editing avoids synchronous snapshots and native idle bakes',
 });
 test('wheel zoom holds background photo work until the gesture commits',()=>{
  assert.match(collage,/wheelPhotoReleaseRef.current\?\?=holdPhotoInteraction\(\)/);
- assert.match(collage,/flushView\(true\);wheelPhotoReleaseRef.current\?\.\(\)/);
+ assert.match(collage,/flushView\(true\);flushCapGrow\(\);wheelPhotoReleaseRef.current\?\.\(\)/);
 });
 test('seam GPU capability and uniform queries are cached outside the hot path',()=>{
  const seam=readFileSync(new URL('../utils/seamlessPreview.ts',import.meta.url),'utf8');

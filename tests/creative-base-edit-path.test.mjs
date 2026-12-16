@@ -14,16 +14,18 @@ test('base FX paints live, commits on release, and retains its full-resolution p
  assert.match(collage,/fxCanvasOf\(\{\.\.\.p,id:`region-fx-\$\{i\}@\$\{p.src\}`,img:original\}, isMain/);
  assert.match(collage,/if \(isMain && regionPhoto\) \{[\s\S]{0,700}cap=regionEffectCapacity\(o,slot,[^\n]*onScreenPx\)/);
  assert.match(collage,/const cap=photoPreviewCapacity\(required,/);
- // 容量只增不減；工作尺寸＝畫面需要的 1.5 倍、下限 1024（以前一律至少 2048，多張照片反覆編輯時 iOS 記憶體爆掉）
- assert.match(collage,/required\*=1\.5;\s*const cap=photoPreviewCapacity\(required,regionPreviewCaps\.current\.get\(id\)\|\|0,sourceSize,1024\)/);
+ // 已有超取樣的畫布直接以實體像素計算，縮放期間延後擴容，放開才重算。
+ assert.match(collage,/const prevCap=regionPreviewCaps.current.get\(id\)\|\|0/);
+ assert.match(collage,/if\(prevCap>0&&zoomCheckRef.current\(\)\)\{[^}]*capGrowPending.current=true;\s*return prevCap;/);
+ assert.match(collage,/const cap=photoPreviewCapacity\(required,prevCap,sourceSize,1024\);\s*regionPreviewCaps.current.set\(id,cap\)/);
  assert.match(collage,/const live = isMain && !regionPhoto/);
- assert.match(collage,/isolateFxUpdates=\{regionEditing\|\|liveObjFx\}/);
- assert.match(collage,/onAdjustmentCommit=\{regionEditing \? finishRegionEdit : liveObjFx \? commitObjFxLive : undefined\}/);
+ assert.match(collage,/isolateFxUpdates=\{regionEditing\|\|allEditing\|\|liveObjFx\}/);
+ assert.match(collage,/onAdjustmentCommit=\{regionEditing \|\| allEditing \? finishRegionEdit : liveObjFx \? commitObjFxLive : undefined\}/);
  assert.match(panel,/if\(!sliderInput.current\)setLocalFx\(next\)/);
  assert.match(panel,/onPointerUpCapture=\{isolateFxUpdates \? finishAdjustment/);
  // 滑桿一律非受控（defaultValue），拖動中不被 React 寫回；只有沒在等寫回時才同步白點
  assert.match(panel,/defaultValue=\{value\}\s+ref=\{el=>\{if\(el && !editorDrag.current && \(!isolateFxUpdates \|\| pendingCommit.current===null\)\)el.value=String\(value\);\}\}/);
- assert.match(collage,/!regionSliderHeld.current && nowT > regionLiveUntil.current && nowT - thumbAtRef.current > 400/);
+ assert.match(collage,/if\(regionSliderHeld.current\|\|sliderHeld\(\)[^\n]*performance.now\(\)<regionLiveUntil.current\)return;\s*regionPaintRef.current\(\);\},400/);
  assert.match(collage,/if\(live\)\{[^}]*regionLiveUntil.current=performance.now\(\)\+350;deferHeavyWork\(600\);\}/);
 });
 test('base-photo colour math keeps the existing full-quality shared renderer',()=>{

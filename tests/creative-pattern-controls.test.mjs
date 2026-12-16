@@ -35,9 +35,10 @@ test('selected pattern controls split mirrored copies and change only the select
   assert.equal(holes[0].angle,120);assert.equal(holes[1].angle,undefined);assert.equal(holes[2].angle,30);
 });
 test('plain selection changes do not invalidate the high-resolution scene callback',()=>{
-  const start=creative.indexOf('  const renderToCanvas = useCallback');
-  const end=creative.indexOf('\n  /* ── 首頁的歷史紀錄',start);
-  const body=creative.slice(start,end), deps=body.slice(body.lastIndexOf('}, ['));
+  const start=creative.indexOf('  const renderScene = useCallback');
+  const end=creative.indexOf('\n  }, [imageState, bvEdit',start);
+  assert.ok(start >= 0 && end > start);
+  const body=creative.slice(start,end), deps=creative.slice(end,creative.indexOf(']);',end));
   assert.ok(!/\b(selectedTarget|selectedPatternSide|baseSelected)\b/.test(deps));
   assert.ok(deps.includes('shapeSel ? selectedObj : null'),'only nonrectangular image outlines require scene repaint on selection');
   assert.ok(creative.includes('selectedPattern && !animRef.current && !composeState'));

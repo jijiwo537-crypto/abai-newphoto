@@ -61,3 +61,28 @@ test('整格已蓋滿只畫一次，少一列時仍要補邊', () => {
   drawCoveredPhoto(ctx,image,0,0,4000,3000,0,0,1000,750,[0,0,1000,751]);
   assert.ok(calls.some(c=>c[2]===2999 && c[4]===1));
 });
+
+test('草稿兼容舊照片、檔案參照和 iPhone 無法寫入 Blob 時的備援位元組', async () => {
+  const {decodePhoto} = await loadUtility('draftDatabase');
+  const bytes = Uint8Array.of(0, 255, 128, 23);
+  const blob = new Blob([bytes], {type:'image/heic'});
+  assert.equal(decodePhoto(blob),blob);
+  assert.equal(decodePhoto('file:original.heic'),'file:original.heic');
+  const restored=decodePhoto({type:blob.type, bytes:bytes.buffer});
+  assert.equal(restored.type,blob.type);
+  assert.deepEqual(new Uint8Array(await restored.arrayBuffer()),bytes);
+  assert.equal(decodePhoto({bytes:'broken',type:blob.type}),null);
+});
+
+test('拼圖錄影碼率隨解析度及幀率上升，格式不受支援時不冒用其他副檔名', async () => {
+  const {videoBitrateFor,videoScaleFor,collageVideoMime} = await loadUtility('collageVideoFormat');
+  assert.equal(videoScaleFor(1080,720,1280),1.5);
+  assert.equal(videoScaleFor(1080,1280,720),1.5);
+  const hd = videoBitrateFor(1920,1080,30);
+  assert.ok(hd > videoBitrateFor(1280,720,30));
+  assert.ok(videoBitrateFor(1920,1080,60) > hd);
+  assert.equal(videoBitrateFor(3840,2160,120),60000000);
+  const supported = type => type==='video/mp4';
+  assert.equal(collageVideoMime('mov',supported),'');
+  assert.equal(collageVideoMime('auto',supported),'video/mp4');
+});

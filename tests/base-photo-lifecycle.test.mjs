@@ -12,7 +12,7 @@ test('occupancy edits retain pixel density without per-frame capacity changes',(
  assert.equal(photoPreviewCapacity(8000,cap,4096),4096);
  assert.equal(photoPreviewCapacity(900,0,1200),1200);
  const collage=read('../components/CollageTool.tsx');
- assert.match(collage,/!previewCapture && !isPhotoInteractionBusy\(\)/);
+ assert.match(collage,/!activePointers.current.size&&!isPhotoInteractionBusy\(\)&&!regionSliderHeld.current/);
  assert.match(collage,/release.current=holdPhotoInteraction\(\)/);
 });
 test('effects preflight uses the real persistent surface and shares captured endpoints',()=>{
@@ -35,7 +35,7 @@ test('tab changes retain one bounded warm pipeline and snapshots keep geometry p
  assert.match(read('../components/GridLayoutTool.tsx'),/export const FX_PARAM_DEFAULTS/);
  assert.match(collage,/regionSpatialActive.current=activeTab!=='motion'/);
  assert.match(collage,/regionColourActive.current=activeTab!=='motion'/);
- assert.match(gl,/getExtension\('WEBGL_lose_context'\)\?\.loseContext\(\)/);
+ assert.match(gl,/disposeFxSurface\(canvas:HTMLCanvasElement\)[\s\S]*?surfaces.delete\(canvas\)[\s\S]*?releaseSharedGl\(gl\)/);
 });
 test('returning camera controls has stable thermostat geometry without entry translation',()=>{
  const ui=read('../components/CameraInterface.tsx');

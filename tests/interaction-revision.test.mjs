@@ -34,7 +34,9 @@ test('classic and creative use identical object idle defaults', async () => {
   const { idleDefaults } = await load('utils/animationDefaults.ts');
   for (const file of ['components/GridLayoutTool.tsx', 'components/CollageTool.tsx']) assert.match(source(file), /idleDefaults\(/);
   // 預設值改成滑桿刻度的整數（50 ＝ 1.25，edfcb38）
-  assert.deepEqual(idleDefaults('symbol-breathe2', { symbol: true }), { amp: 60, speed: 1.25 });
+  assert.deepEqual(idleDefaults('symbol-breathe2', { symbol: true }), { amp: 90, speed: 1.25 });
+  assert.deepEqual(idleDefaults('symbol-breathe2', { text: true }), { amp: 50, speed: 1.25 });
+  assert.deepEqual(idleDefaults('symbol-breathe2', {}), { amp: 60, speed: 1.25 });
   // 圖形的波浪預設是滑桿 90（＝ .2 + 90×.018）
   assert.ok(Math.abs(idleDefaults('grid-wave', { shape: true, grid: true }).speed - (.2 + 90 * .018)) < 1e-9);
 });

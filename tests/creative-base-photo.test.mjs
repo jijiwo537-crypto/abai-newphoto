@@ -17,15 +17,15 @@ test('base selected frame is painted before foreground objects, not as a DOM bor
  assert.match(s,/ctx\.clip\('evenodd'\)/);
 });
 test('base photos edit through the same image panel without shapes',()=>{
- assert.match(s,/hideShape=\{regionEditing \|\| baseVideoEditing\}/);assert.match(s,/photos:photoRegionRef\.current\.photos\.map/);
+ assert.match(s,/hideShape=\{regionEditing \|\| allEditing \|\| baseVideoEditing\}/);assert.match(s,/const photoRegion=photoRegionRef\.current;[\s\S]*?const regionForPaint = photoRegion \? \{\.\.\.photoRegion,photos:photoRegion\.photos\.map/);
  assert.match(s,/region-fx-\$\{i\}@\$\{p\.src\}/);
  assert.match(s,/region-processed-\$\{i\}@\$\{p\.src\}/);
  assert.match(s,/width:\(processed as any\)\.naturalWidth \|\| \(processed as any\)\.width/);
 });
-test('base-photo composition persists back to the region and thumbnail excludes its frame',()=>{
+test('base-photo composition persists back to the region and offscreen renders exclude its frame',()=>{
  assert.match(s,/regionIndex >= 0 \? photoRegionRef\.current\?\.photos\[regionIndex\]/);
  assert.match(s,/src:newSrc,origSrc:srcUrl,geo:st\.geo,width:el\.naturalWidth,height:el\.naturalHeight/);
- assert.match(s,/if \(selectedRegionPhotoRef\.current !== null \|\| creativeSeam\.current\?\.shown\) renderToCanvas\(tc, s \* tk\)/);
+ assert.match(s,/if \(!isMain \|\| !photoRegion\?\.multi \|\| index === null \|\| activeTab === 'motion' \|\| hideChromeRef.current/);
 });
 test('single imported base image shares the editor and rendered adjusted source',()=>{
  assert.match(s,/selectedRegionPhoto \?\? \(baseSelected \? 0 : null\)/);

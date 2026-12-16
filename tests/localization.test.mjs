@@ -41,7 +41,8 @@ test('font samples start before opening picker and export awaits font CSS',()=>{
  const panel=fs.readFileSync('components/GridLayoutTool.tsx','utf8');
  const card=panel.slice(panel.indexOf('const FontCard:'),panel.indexOf('/* ── 新增符號'));
  assert.doesNotMatch(card,/IntersectionObserver/);
- assert.match(panel,/warmTextFonts\(layer.text/);
+ assert.match(panel,/for \(const c of FONT_CATEGORIES\) void prepareSprite\(c.id\)/);
+ assert.match(panel,/await waitForFont\(family, f.bold \? 700 : 400, !!f.italic\)/);
 });
 test('all locales cover every key and preserve all interpolation placeholders',()=>{
  assert.ok(Object.keys(catalog).length>500);
@@ -60,11 +61,15 @@ test('compiler translates UI literals, not object IDs or dynamic project text',(
  assert.match(result.code,/id="crop"/);
  assert.equal(plugin.transform('const text="儲存";',path.resolve('utils/symbolGeometry.ts')),undefined);
 });
-test('font category sizes are multiples of three',()=>{
- const source=fs.readFileSync('utils/fonts.ts','utf8');
- for(const [cat,count] of [['zh',12],['en',54],['ja',42],['ko',30]]){
-  const block=source.match(new RegExp('const '+cat+'[\\s\\S]*?= \\[([\\s\\S]*?)\\n\\];'))[1];
-  assert.equal((block.match(/\['/g)||[]).length,count); assert.equal(count%3,0);
+test('font categories contain complete rows of three with unique names', async()=>{
+ const {FONTS, FONT_CATEGORIES}=await loadUtility('fonts');
+ const minimum={zh:12,en:54,ja:42,ko:30};
+ assert.deepEqual(FONT_CATEGORIES.map(c=>c.id).sort(),Object.keys(minimum).sort());
+ for(const [cat,min] of Object.entries(minimum)){
+  const names=FONTS.filter(f=>f.category===cat).map(f=>f.name);
+  assert.ok(names.length>=min,cat);
+  assert.equal(new Set(names).size,names.length,cat);
+  assert.equal(names.length%3,0,cat);
  }
 });
 test('photo antialias inset is not clamped by global img max-width',()=>{
@@ -77,15 +82,16 @@ test('photo antialias inset is not clamped by global img max-width',()=>{
 test('camera editor escapes camera safe-area and transform container',()=>{
  const source=fs.readFileSync('components/CameraInterface.tsx','utf8');
  assert.match(source,/editingPhoto && createPortal\(/);
- assert.match(source,/<div className="fixed inset-0 z-\[300\] bg-black" data-camera-editor>/);
+ assert.match(source,/<div className=\{\x60fixed inset-0 z-\[300\] bg-black [^\n]*data-camera-editor>/);
  assert.match(source,/<\/div>, document.body/);
 });
 test('startup logo is available with the document, without changing minimum animation duration',()=>{
  const html=fs.readFileSync('index.html','utf8');
- const data=html.match(/src="data:image\/png;base64,([^"]+)"/)[1];
- const png=Buffer.from(data,'base64');
- assert.equal(png.subarray(1,4).toString(),'PNG');
- assert.ok(png.length>10000);
+ const svg=html.match(/<div class="boot-logo">(<svg[^]*?<\/svg>)/)?.[1];
+ assert.ok(svg,'first paint must contain the logo');
+ assert.match(svg,/viewBox="0 0 737 342"/);
+ assert.match(svg,/<path [^>]*d="M[^"]{100,}"/);
+ assert.doesNotMatch(svg,/href=|<image|NaN|Infinity/);
  assert.match(html,/BOOT_MIN_MS = 3000/);
  assert.match(html,/<style>html,body\{background:#000;margin:0\}/);
 });

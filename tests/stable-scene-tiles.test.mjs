@@ -32,9 +32,18 @@ test('oversized snapshots are refused rather than downsampling or unbounded allo
 test('both editors remove shape opacity controls without rewriting saved alpha',()=>{
  for(const file of ['CollageTool','GridLayoutTool']){
   const s=fs.readFileSync(new URL('../components/'+file+'.tsx',import.meta.url),'utf8');
-  // 一般圖形不給透明度；只有霧框（23f91ec）在圓角旁邊刻意加了一顆
-  for(const m of s.matchAll(/shapeSlider\('透明度'/g))assert.match(s.slice(Math.max(0,m.index-400),m.index),/isMistFrame\(sel\.kind\) && <div[^\n]*\n[^\n]*shapeSlider\('圓角'/);
-  if(file==='GridLayoutTool')assert.ok(!/slider\('透明度', layer\.opacity/.test(s));
+  // 經典拼圖的文字面板也有透明度，這裡只檢查圖形面板。
+  if(file==='GridLayoutTool'){
+   const start=s.indexOf('export const ShapeEditorPanel');
+   assert.ok(start>=0);
+   const panel=s.slice(start,s.indexOf('\nexport ',start+1));
+   assert.match(panel,/shapeGlowFromUi/);
+   assert.doesNotMatch(panel,/slider\('透明度', layer\.opacity/);
+  } else {
+   const controls=[...s.matchAll(/shapeSlider\('透明度'/g)];
+   assert.equal(controls.length,1);
+   assert.match(s.slice(0,controls[0].index).split('<div').slice(-2).join('<div'),/isMistFrame\(sel\.kind\) && <div[^]*?sel.kind !== 'mist-frame-tb' && shapeSlider\('圓角'/);
+  }
  }
 });
 test('an interrupted preparation resumes the same scene instead of starting over',async()=>{

@@ -20,7 +20,7 @@ test('brush eraser handles palette objects and pinch cancels both kinds of unfin
  const c=read('components/CollageTool.tsx');assert.match(c,/brushStamp: true/);
  assert.match(c,/else if \(intr.type === 'brush_object_erase'\)/);
  assert.match(c,/setBrushMode\('eraser'\)/);assert.match(c,/strokeStartObjectsRef.current=|objectsRef.current=strokeStartObjectsRef.current/);
- assert.match(c,/activeTab !== 'motion' && <button/);
+ assert.match(c,/activeTab !== 'motion' && !simple && <button/);
 });
 test('group flash clips to visible artwork with the same alpha and scale checks',()=>{
  const c=read('components/CollageTool.tsx'),flash=c.slice(c.indexOf('const groupFlash ='),c.indexOf('/* 選取框只畫'));
@@ -28,10 +28,10 @@ test('group flash clips to visible artwork with the same alpha and scale checks'
  assert.match(flash,/ctx.clip\(side==='mask'&&layout===AROUND\?'evenodd':'nonzero'\)/);
 });
 test('creative export settings are connected to real encoders, track rate and bitrate',()=>{
- const c=read('components/CollageTool.tsx');assert.match(c,/imageExportFormat==='heic'\?await exportHeic/);
- assert.match(c,/imageExportFormat==='jpg'\?'image\/jpeg'/);
+ const c=read('components/CollageTool.tsx');assert.match(c,/const saveFormat = audit\?\.format \?\? imageExportFormat;[\s\S]*?saveFormat==='heic'\?await exportHeic/);
+ assert.match(c,/saveFormat==='jpg'\?'image\/jpeg'/);
  assert.match(c,/captureStream\(videoExportFps \|\| preferredVideoFrameRate\(vids\)\)/);
- assert.match(c,/videoBitsPerSecond: videoExportQuality/);
+ assert.match(c,/videoBitsPerSecond: videoBitrateFor\(cv.width, cv.height, videoExportFps \|\| preferredVideoFrameRate\(vids\)\)/);
  assert.match(c,/collageVideoMime\(videoExportFormat\)/);
  assert.doesNotMatch(c,/w-px h-4 bg-white\/10 mx-1/);
 });
