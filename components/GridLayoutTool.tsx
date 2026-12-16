@@ -1,3 +1,4 @@
+import { createLayoutExportImages } from '../utils/layoutExportImages';
 import { shrinkSeamShared } from '../utils/seamlessPreview';
 import { dropImgOnUnmount } from '../utils/imgRelease';
 import { slideBack, revealBack } from '../utils/pageTransition';
@@ -10738,7 +10739,16 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   useEffect(()=>{if(primedCellId)primeCellPhoto(primedCellId);setEditingCell(primedCellId||null);},[primedCellId]);
   useEffect(()=>()=>setEditingCell(null),[]);
   const normalPreviewSize = useRef<{ width: number; height: number } | null>(null);
-  const getRatioDimensions = (ratio = selectedRatio, landscape = isLandscape) => {
+  const [containerMeasured, setContainerMeasured] = useState(false);
+  const [draftReady, setDraftReady] = useState(false);
+  // 草稿的圖片、筆跡、裁切位移都用工作區的邏輯像素。換裝置或面板時只調顯示倍率。
+  const pageWidths = useRef(new Map<string, number>());
+  const pageKey = (ratio: string, landscape: boolean) => ratio + (landscape ? '-h' : '-v');
+  const rememberPageWidth = (ratio: string, landscape: boolean, width?: number) => {
+    if (width && Number.isInteger(width) && width > 0 && width <= 450)
+      pageWidths.current.set(pageKey(ratio, landscape), width);
+  };
+  const getRatioDimensions = (ratio = selectedRatio, landscape = isLandscape, fit = false) => {
     if (activeTab === 'pages' && normalPreviewSize.current) return normalPreviewSize.current;
     const pad = 8;
     const maxW = Math.min(450, Math.max(200, containerSize.width - pad));
@@ -10753,7 +10763,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
        等比縮放，都不可能同時貼齊四邊，預覽與導出自然會留下次像素白縫。
        用同一個整數單位生成兩邊，頁面與同長寬比照片才能數學上完全重合。 */
     const unit = Math.max(1, Math.floor(Math.min(maxW / ratioW, maxH / ratioH)));
-    return { width: ratioW * unit, height: ratioH * unit };
+    const stored = !fit && pageWidths.current.get(pageKey(ratio, landscape));
+    const units = stored && stored % ratioW === 0 ? stored / ratioW : unit;
+    return { width: ratioW * units, height: ratioH * units };
   };
   const { width: previewW, height: previewH } = getRatioDimensions();
   if (activeTab !== 'pages' && activeTab !== 'motion') normalPreviewSize.current = { width: previewW, height: previewH };
@@ -10865,7 +10877,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   /* 存好了（成品頁）：匯出是記憶體用最多的時候，先把可以重建的快取放掉 ——
      不然按「繼續編輯」回去時再長一次，iPhone 可能直接把 App 重開（又播一次開場動畫） */
   useEffect(() => { if (exportState !== 'success') return; const t = setTimeout(() => trimMemory('background'), 400); return () => clearTimeout(t); }, [exportState]);
-  const exportStateRef = useRef(exportState); exportStateRef.current = exportState;
+
   const [exportOptionsOpen,setExportOptionsOpen]=useState(false);
   const [imageExportFormat,setImageExportFormat]=useState<'png'|'jpg'|'heic'>('png');
   const [videoExportFormat,setVideoExportFormat]=useState<CollageVideoFormat>('auto');
@@ -11403,6 +11415,20 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
      使用者的倍率就是「沒有在排頁面時的 k」。這樣捲動幾何、頁面置中、
      底下那排按鈕的定位全部自動跟著對，不必再開一條平行的邏輯。 */
   const [userZoom, setUserZoom] = useState(1);
+  const fitWidth = getRatioDimensions(selectedRatio, isLandscape, true).width;
+  const lastFit = useRef(1);
+  useLayoutEffect(() => {
+    if (!containerMeasured || !draftReady || activeTab === 'pages' || activeTab === 'motion') return;
+    rememberPageWidth(selectedRatio, isLandscape, previewW);
+    const fit = Math.max(PREVIEW_MIN_SCALE, Math.min(3, fitWidth / previewW));
+    // 保留使用者手動調整的倍率。只有原本貼齊視窗時才跟著重新貼齊。
+    const previous = lastFit.current;
+    lastFit.current = fit;
+    if (fit !== previous && !canvasZoomRef.current && userZoomRef.current === previous) {
+      scaleLayoutInitializedRef.current = false;
+      setUserZoom(fit);
+    }
+  }, [containerMeasured, draftReady, activeTab, selectedRatio, isLandscape, previewW, fitWidth]);
   /* 手勢期間倍率是直接寫進 DOM 的（不經過 state，才不會每一帧重繪整棵樹），
      所以這個 ref 是「現在真正的倍率」。千萬不要在 render 裡把它蓋回 state ——
      捏合中如果剛好有別的原因重繪一次，就會把手勢的值抹掉。 */
@@ -11902,6 +11928,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       isUndoing.current = true;
       const prevIndex = historyState.index - 1;
       const state = historyState.history[prevIndex];
+      pageFrameRef.current = null; // 歷史快照本身已經是目標比例
       setPages(state.pages);
       setFloatingImages(state.floatingImages);
       setBrushStrokes(state.brushStrokes || []);
@@ -11916,6 +11943,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       isUndoing.current = true;
       const nextIndex = historyState.index + 1;
       const state = historyState.history[nextIndex];
+      pageFrameRef.current = null; // 歷史快照本身已經是目標比例
       setPages(state.pages);
       setFloatingImages(state.floatingImages);
       setBrushStrokes(state.brushStrokes || []);
@@ -11944,7 +11972,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
 
   const [slotToUpload, setSlotToUpload] = useState<number | null>(null);
   /** 容器還沒量到之前用的是預設值，先不要畫出來，不然量到的瞬間會跳一下 */
-  const [containerMeasured, setContainerMeasured] = useState(false);
   const [allowSingleLayout, setAllowSingleLayout] = useState(false);
   const [layoutSortBase, setLayoutSortBase] = useState(() => 4);
   const isLayoutChangeRef = useRef(false);
@@ -13193,7 +13220,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
      重新整理（沒有帶照片）才會把上次的接回來。 */
   // 用 state 而不是 ref：旗標翻起來的時候要讓存檔的 effect 再跑一次，
   // 不然「進來就沒再動過」的那一份會漏存
-  const [draftReady, setDraftReady] = useState(false);
   useEffect(() => {
     let alive = true;
     (async () => {
@@ -13203,6 +13229,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         if (!alive) return;
         const restored = joinLegacyPages(initialState,
           previewDimensionsRef.current(initialState.selectedRatio || '3:4', !!initialState.isLandscape).width);
+        rememberPageWidth(initialState.selectedRatio || '3:4', !!initialState.isLandscape, restored.pageWidth);
+        pageFrameRef.current = null; // 已在作品座標中，不可再從上一個空白畫布轉換一次
         setPages(restored.pages);
         setFloatingImages(restored.floatingImages || []);
         setBrushStrokes(restored.brushStrokes || []);
@@ -13223,6 +13251,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       if (draft) {
         const restored = joinLegacyPages(draft,
           previewDimensionsRef.current(draft.selectedRatio, draft.isLandscape).width);
+        rememberPageWidth(draft.selectedRatio || '3:4', !!draft.isLandscape, restored.pageWidth);
+        pageFrameRef.current = null; // 已在作品座標中，不可再從上一個空白畫布轉換一次
         setPages(restored.pages);
         setFloatingImages(restored.floatingImages);
         setBrushStrokes(restored.brushStrokes || []);
@@ -15141,10 +15171,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     }
   });
 
-  /** 匯出時同一張圖可能要畫在好幾頁上，載一次就好。 */
-  const exportImgCache = useRef<Map<string, HTMLImageElement | null>>(new Map());
-  /* 記憶體吃緊時：沒在存檔就把存檔用的原圖快取清掉 */
-  useEffect(() => registerTrim('grid-export-cache', () => { if (exportStateRef.current !== 'processing') exportImgCache.current.clear(); }), []);
   /**
    * 匯出影片圖層時用的來源：直接拿預覽在播的那個 video 元素，
    * 所以存出來的就是畫面上看到的那一格。
@@ -15156,34 +15182,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     v.addEventListener('loadeddata', on);
     setTimeout(on, 3000);
   });
-
-  /** 存成圖片時用完就放掉（見 drawPageLayout 的 release） */
-  /* 12/14 re77（真實素材存檔 JS 大塊 1073MB，其中這裡 884MB／41 張）：以前只從快取拿掉，解碼好的原圖要等網頁自己回收才放 →
-     4800 萬像素一張 190MB，一頁好幾張就疊上去。用完當場放掉解碼像素；下一塊已經先讀的同一張留著給它用 */
-  const nextExportUrl = useRef<string | undefined>(undefined);
-  const dropExportImage = (url: string) => {
-    if (url === nextExportUrl.current) return;
-    const im = exportImgCache.current.get(url); exportImgCache.current.delete(url);
-    if (im) im.removeAttribute('src');
-  };
-  /* 還在讀的那幾張也記著：「先讀下一張」跟「真的要畫時」拿到的是同一次讀取，不會讀兩遍 */
-  const exportImgPending = useRef(new Map<string, Promise<HTMLImageElement | null>>());
-  const loadExportImage = (url: string) => {
-    const cache = exportImgCache.current;
-    if (cache.has(url)) return Promise.resolve(cache.get(url)!);
-    const pending = exportImgPending.current.get(url);
-    if (pending) return pending;
-    const p = new Promise<HTMLImageElement | null>((resolve) => {
-      const i = new Image();
-      i.onload = () => { exportImgPending.current.delete(url); cache.set(url, i); resolve(i); };
-      i.onerror = () => { exportImgPending.current.delete(url); cache.set(url, null); resolve(null); };
-      i.src = url;
-    });
-    exportImgPending.current.set(url, p);
-    return p;
-  };
-  /** 存檔時「畫這一張的同時先讀下一張」：只是先開始讀，不等它 */
-  const prefetchExportImage = (url?: string) => { nextExportUrl.current = url; if (url) void loadExportImage(url); };
 
   /**
    * 匯出時把文字圖層畫上去。字級、字距、行高、換行規則都跟預覽同一套，
@@ -15553,6 +15551,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   previewSeamUnder = previewSeamEdges;
   previewSeamPage = { width: previewW, height: previewH, count: pages.length };
   const drawFloatingLayers = async (
+    sources: ReturnType<typeof createLayoutExportImages>,
     ctx: CanvasRenderingContext2D,
     layers: FloatingImage[],
     scaleFactor: number,
@@ -15650,7 +15649,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         og.clearRect(0, 0, W, H);
         og.save();
         og.translate(W / 2 - cx, H / 2 - cy);
-        await drawFloatingLayers(og, [fImg], scaleFactor, live, null);
+        await drawFloatingLayers(sources, og, [fImg], scaleFactor, live, null);
         og.restore();
 
         const x0 = cx - W / 2;
@@ -15711,8 +15710,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         if (frame) ctx.restore();
         continue;
       }
-      let img: any = fImg.isVideo ? await loadExportVideo(fImg.src) : await loadExportImage(fImg.src);
-      if (!img) { if (frame) ctx.restore(); continue; }
+      let img: any = fImg.isVideo ? await loadExportVideo(fImg.src) : await sources.load(fImg.src);
+      if (!img) { if (frame) ctx.restore(); throw new Error('Cannot load layout video'); }
       // 存影片時：原生精準讀出的那一格（見 utils/frameExactVideo），沒有就是影片本身
       if (fImg.isVideo) img = currentVideoSource(img);
       /* 影片的構圖是「留著參數、畫的時候才套」（照片是烤成一張新圖）。
@@ -15869,7 +15868,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       if (frame) ctx.restore();
       /* 存成圖片（不是逐格錄影片、也不是一直在重畫的即時預覽）：畫完就把這張原圖放掉，
          同一時間只解開一張。不然 20 幾張圖層的原圖會在存檔時全部同時解開（實測將近 1.5GB） */
-      if (release && !live && !fImg.isVideo && fImg.src) dropExportImage(fImg.src);
+      if (release && !live && !fImg.isVideo && fImg.src) sources.drop(fImg.src);
     }
   };
 
@@ -15901,8 +15900,10 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
      打開「⋯」選單時就先開始算（預熱）：選「預覽」的那一刻多半已經算好，就算還沒好也已經算了一段。
      選單收起來卻沒選預覽，就把算好的丟掉。 */
   type IgBuild = { urls: string[]; live: (LivePage | null)[] } | null;
-  const igWarmRef = useRef<{ p: Promise<IgBuild>; dead: boolean } | null>(null);
-  const buildIgShots = async (): Promise<IgBuild> => {
+  const igWarmRef = useRef<{
+    p: Promise<IgBuild>; controller: AbortController; snapshot: typeof draftSnapshot; claimed: boolean;
+  } | null>(null);
+  const buildIgShots = async (signal: AbortSignal): Promise<IgBuild> => {
     /* 這一疊裡有影片嗎。有的話就走「現場合成」那條路：
        有影片的那幾頁交出一張一直在重畫的畫布，打開的當下就在動。
        不先出靜態圖、背景再用 MediaRecorder 錄一段真正的影片換上去 ——
@@ -15913,16 +15914,17 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     const needsLivePreview = pages.some((_p, i) => igPageHasVideoRef.current(i)) || anyClassicMotion;
     /* IG 圖片區在 iPhone Retina 上約需 3 倍實體像素。舊的 900px 成品在
        390pt 寬螢幕只有約 2.3 倍，細小圖形會先被壓成低解析再放大。
-       1440px 足以覆蓋 3x 顯示，同時仍遠低於正式匯出的記憶體成本。 */
+       1800px 足以覆蓋 3x 顯示，同時仍遠低於正式匯出的記憶體成本。 */
     const opts = needsLivePreview
-      ? { silent: true as const, previewWidth: 1800, live: true }
-      : { silent: true as const, previewWidth: 1800, stillOnly: true };
+      ? { signal, silent: true as const, previewWidth: 1800, live: true }
+      : { signal, silent: true as const, previewWidth: 1800, stillOnly: true };
     let r = await handleExport(opts);
     let urls = (r && 'urls' in r) ? r.urls : [];
     // 偶爾第一次會算不出來（圖還沒解碼完之類），隔一下再試一次
-    if (!urls.length) {
+    if (!urls.length && !signal.aborted) {
       if (r && 'live' in r && r.live) r.live.forEach(l => l && l.stop());
       await new Promise(res => setTimeout(res, 400));
+      if (signal.aborted) return null;
       r = await handleExport(opts);
       urls = (r && 'urls' in r) ? r.urls : [];
     }
@@ -15931,40 +15933,54 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     /* 先把每一張都解碼完再交給畫面。
        不能拿到網址就立刻 setState，<img> 還在解碼的那幾百毫秒畫面上是空的，
        看起來就是「進 IG 預覽時整片白」。等解碼完再換就沒有那段空窗。 */
-    await Promise.all(urls.map(u => new Promise<void>(res => {
-      const im = new Image();
-      im.onload = () => res();
-      im.onerror = () => res();
-      im.src = u;
-    })));
-    return { urls, live };
+    const build = { urls, live };
+    try {
+      if (!signal.aborted && urls.length === pages.length) {
+        await Promise.all(urls.map(u => {
+          const img = new Image();
+          img.src = u;
+          return img.decode();
+        }));
+        if (!signal.aborted) return build;
+      }
+    } catch { /* 有一頁無法顯示，整批重試或提示使用者。 */ }
+    dropIgBuild(build);
+    return null;
   };
   const dropIgBuild = (b: IgBuild) => { if (!b) return; b.urls.forEach(u => URL.revokeObjectURL(u)); b.live.forEach(l => l && l.stop()); };
   useEffect(() => {
     if (!moreOpen || igPreview || !igPreviewSupported) return;
-    const warm = { p: buildIgShots(), dead: false };
+    const controller = new AbortController();
+    const warm = { p: buildIgShots(controller.signal), controller, snapshot: draftSnapshot, claimed: false };
     igWarmRef.current = warm;
     return () => {
-      // 選單收起來了：是去開預覽就把這一份交給預覽用，不是的話丟掉
-      setTimeout(() => {
-        if (igWarmRef.current !== warm || igPreviewOpeningRef.current) return;
-        igWarmRef.current = null; warm.dead = true;
+      // 同一次 React commit 中，預覽 effect 可接手選單那份工作。
+      queueMicrotask(() => {
+        if (warm.claimed) return;
+        if (igWarmRef.current === warm) igWarmRef.current = null;
+        controller.abort();
         void warm.p.then(dropIgBuild);
-      }, 0);
+      });
     };
-  }, [moreOpen]);
-  const igPreviewOpeningRef = useRef(false);
+  }, [moreOpen, igPreview, igPreviewSupported]);
   useEffect(() => {
     if (!igPreview) return;
-    igPreviewOpeningRef.current = false;
     let alive = true;
     const stopLive = () => { igLiveRef.current.forEach(l => l && l.stop()); igLiveRef.current = []; };
     const warm = igWarmRef.current;
     igWarmRef.current = null;
+    const useWarm = warm && warm.snapshot === draftSnapshot && !warm.controller.signal.aborted;
+    if (useWarm) warm.claimed = true;
+    const controller = useWarm ? warm.controller : new AbortController();
     (async () => {
-      let b = warm && !warm.dead ? await warm.p : null;
-      if (!b && alive) b = await buildIgShots();
-      if (!alive || !b) { dropIgBuild(b); return; }   // 算不出來就留著備援，不要清成空白
+      let b = useWarm ? await warm.p : null;
+      if (!b && alive) b = await buildIgShots(controller.signal);
+      if (!alive) { dropIgBuild(b); return; }
+      if (!b) {
+        setIgPreview(false);
+        alert('無法完整載入預覽，請檢查照片或影片後重試');
+        return;
+      }
       const { urls, live } = b;
       igShotsRef.current.forEach(u => URL.revokeObjectURL(u));
       igShotsRef.current = urls;
@@ -15976,6 +15992,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     })();
     return () => {
       alive = false;
+      controller.abort();
       stopLive();
       igShotsRef.current.forEach(u => URL.revokeObjectURL(u));
       igShotsRef.current = [];
@@ -16019,7 +16036,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
    */
   /* 開發模式探針：分塊存檔比對（tests/native-parity/scene/layout-tiled.cjs）直接叫匯出拿每一頁的網址 */
   const handleExport = async (
-    opts?: { silent?: boolean; previewWidth?: number; stillOnly?: boolean; live?: boolean; noTile?: boolean },
+    opts?: { silent?: boolean; previewWidth?: number; stillOnly?: boolean; live?: boolean; noTile?: boolean; signal?: AbortSignal },
   ): Promise<{ urls: string[]; kinds: ('image' | 'video')[]; live?: LivePage[] } | void> => {
     if (pages.length === 0) return;
     const silent = !!opts?.silent;
@@ -16028,18 +16045,25 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       setExportState('processing');
       // 按儲存：文字編輯頁一起關掉（存完回來不會還開著）
       setTextSheetId(null); setSelectedFloatingId(null);
+      videoAbortRef.current = false;
     }
-    videoAbortRef.current = false;
-    /* 這一輪的號碼。使用者按「取消匯出」時號碼會被推走，cancelled() 就成立。
-       silent（背景）那幾輪永遠是 false —— 它們沒有取消鍵，也不該被取消。 */
+    // 取消存檔與關閉預覽各有自己的訊號，不相互覆寫。
     const runId = silent ? -1 : ++exportRunRef.current;
-    const cancelled = () => !silent && exportRunRef.current !== runId;
+    const cancelled = () => opts?.signal?.aborted || (!silent && exportRunRef.current !== runId);
     /** 已經產出的網址在中途放棄時要收回去，不然那幾個 blob 會一直留在記憶體 */
     const dropUrls = (list: string[]) => { list.forEach(u => { try { URL.revokeObjectURL(u); } catch { /* ignore */ } }); };
     /* live = true：有影片的那幾頁不錄影，改成交出一張「一直在重畫的畫布」
        （IG 預覽用）。那幾頁照樣也會出一張靜態圖當底，畫布還沒接上時先頂著。 */
     const live = !!opts?.live;
     const livePages: LivePage[] = [];
+    const sources = createLayoutExportImages();
+    if (cancelled()) return;
+    opts?.signal?.addEventListener('abort', sources.dispose, { once: true });
+    const { load: loadExportImage, prefetch: prefetchExportImage, drop: dropExportImage } = sources;
+    const urls: string[] = [];
+    const previewOf: Record<string, string> = {};
+    let published = false;
+    let running = 0;
     let mainCanvas: HTMLCanvasElement | null = null;
 
     try {
@@ -16077,6 +16101,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           continue;
         }
         if (f.shape) continue;
+        if (cancelled()) return;
         const d = f.isVideo ? await getVideoDimensions(f.src) : await getImageDimensions(f.src);
         // 圖層在版面上只佔一部分寬度，換算回整頁需要的解析度
         const frac = Math.max(0.05, (f.width * f.scale) / previewW);
@@ -16438,7 +16463,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
               const frame = motionAt === undefined || !hasConfiguredMotion(fImg)
                 ? null
                 : frameForItem(fImg, i, motionAt);
-              await drawFloatingLayers(c, [fImg], scaleFactor, live, frame, motionAt === undefined);
+              await drawFloatingLayers(sources, c, [fImg], scaleFactor, live, frame, motionAt === undefined);
             } finally {
               c.restore();
             }
@@ -16646,10 +16671,16 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         vids.forEach(v => { try { v.play().catch(() => {}); } catch { /* ignore */ } });
 
         const t0 = performance.now();
-        await new Promise<void>(resolve => {
+        await new Promise<void>((resolve, reject) => {
           const frame = async () => {
             const el = performance.now() - t0;
-            await composite(el / 1000);
+            try { await composite(el / 1000); }
+            catch (error) {
+              if (rec.state !== 'inactive') rec.stop();
+              stream.getTracks().forEach(track => track.stop());
+              reject(error);
+              return;
+            }
             // 整批的進度＝(已錄完的頁數 + 這一頁錄到幾成) ÷ 總共要錄的頁數
             const local = Math.max(0, Math.min(1, el / (dur * 1000)));
             setVideoProg(Math.max(0, Math.min(1, (vidDone + local) / Math.max(1, vidTotal))));
@@ -16658,7 +16689,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           };
           requestAnimationFrame(frame);
         });
-        rec.stop();
+        if (rec.state !== 'inactive') rec.stop();
+        stream.getTracks().forEach(track => track.stop());
         /* onstop 不回來的時候（編碼器被系統收走就會這樣）就拿手上已經收到的
            片段湊一段出來 —— 不要讓整個匯出停在那裡。 */
         const blob = await Promise.race([
@@ -16693,16 +16725,22 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           composite((performance.now() - started) / 1000).catch(() => { /* ignore */ }).then(() => { busy = false; });
         };
         raf = requestAnimationFrame(tick);
-        return { canvas: rc, stop: () => { alive = false; cancelAnimationFrame(raf); } };
+        running++;
+        return { canvas: rc, stop: () => {
+          if (!alive) return;
+          alive = false;
+          cancelAnimationFrame(raf);
+          rc.width = rc.height = 0;
+          if (--running === 0) sources.dispose();
+        } };
       };
 
       // 每頁各自輸出一張畫布：解析度不再被頁數瓜分，跨頁的東西靠平移座標接續。
-      setVideoProg(null);
-      setVideoLabel('正在匯出成品');
-      const urls: string[] = [];
+      if (!silent) {
+        setVideoProg(null);
+        setVideoLabel('正在匯出成品');
+      }
       const kinds: ('image' | 'video')[] = [];
-      /** 分塊存的那幾頁：存好頁面顯示用的小張（成品太大，網頁整張解開很吃記憶體） */
-      const previewOf: Record<string, string> = {};
       /**
        * 這一頁上面真的有影片嗎。
        * 留 0.5px 的容差：滿版的影片剛好切齊頁面邊界，浮點誤差會讓隔壁那一頁
@@ -16733,13 +16771,12 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       // 有影片的那一頁輸出影片、沒有影片的那一頁照舊輸出無損 PNG，各出各的
       for (let pageIdx = 0; pageIdx < pages.length; pageIdx++) {
         // 按了取消就別再做下一頁 —— 多頁時剩下的每一頁都要再等一輪錄影
-        if (cancelled()) { dropUrls(urls); livePages.forEach(l => l && l.stop()); setVideoProg(null); return; }
+        if (cancelled()) return;
         const pageLeft = pageIdx * targetW;
         const hasVideo = pageHasVideo(pageIdx);
         if (hasVideo && live) {
           // 現場合成：畫布留給呼叫端，這一頁再往下走一次，出一張靜態圖當底
-          try { livePages[pageIdx] = await livePageCanvas(pageIdx, pageLeft); }
-          catch { livePages[pageIdx] = null; }
+          livePages[pageIdx] = await livePageCanvas(pageIdx, pageLeft);
         } else if (hasVideo && !stillOnly && typeof MediaRecorder !== 'undefined') {
           urls.push(await recordPageVideo(pageIdx, pageLeft));
           kinds.push('video');
@@ -16765,7 +16802,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           }, imageExportFormat === 'jpg' ? 'jpeg' : imageExportFormat, imageExportFormat === 'jpg' ? 1 : 0.97);
           if (!res) {
             stabilityLog(`版面分塊存檔沒成功，改用整張存（${targetW}×${targetH}）：${lastTiledFailure}`);
-            dropUrls(urls); Object.keys(previewOf).map(k => previewOf[k]).forEach(u => { try { URL.revokeObjectURL(u); } catch { /* ignore */ } });
             return handleExport({ ...opts, noTile: true });
           }
           stabilityLog(`ℹ️ 版面分塊存檔：第 ${pageIdx + 1} 頁 ${targetW}×${targetH}（${(targetW * targetH / 1e6).toFixed(1)}MP）`);
@@ -16787,6 +16823,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         for (const [n, job] of onPage.entries()) {
           // 畫這一層的同時先讀下一層的第一張原圖（見 prefetchExportImage）
           prefetchExportImage(onPage[n + 1]?.firstUrl);
+          if (cancelled()) return;
           await job.run(ctx);
         }
         ctx.restore();
@@ -16802,32 +16839,35 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       }
 
       if (urls.length === 0) throw new Error('Blob creation failed');
-      setVideoProg(null);                      // 錄完了，進度畫面收掉
-      if (silent) return { urls, kinds, live: live ? livePages : undefined };
-      /* 使用者在這一輪跑完之前按了「取消匯出」：留在編輯頁，
-         成品直接丟掉（畫面早就退回 idle 了，這裡不要再去動它）。 */
-      if (cancelled()) { dropUrls(urls); return; }
+      if (cancelled()) return;
+      if (silent) {
+        published = true;
+        return { urls, kinds, live: live ? livePages : undefined };
+      }
+      setVideoProg(null);
       finalImagesRef.current.forEach(u => URL.revokeObjectURL(u));
       Object.keys(finalPreviewsRef.current).map(k => finalPreviewsRef.current[k]).forEach(u => URL.revokeObjectURL(u));
       finalPreviewsRef.current = previewOf; setFinalPreviews(previewOf);
       finalImagesRef.current = urls;
       setFinalImages(urls);
       setFinalKinds(kinds);
+      published = true;
       setExportState('success');
     } catch (err) {
-      console.error(err);
-      setVideoProg(null);
-      livePages.forEach(l => l && l.stop());
-      if (silent) return;
-      // 取消掉的那一輪半路壞掉是正常的（來源被收走），不要再彈一次失敗
       if (cancelled()) return;
+      console.error(err);
+      if (silent) return;
+      setVideoProg(null);
       alert('存檔失敗，請重試');
       setExportState('idle');
     } finally {
-      /* 這次匯出讀進來的原圖全部放掉（一直開著的即時預覽畫布還要用，那種才留著）。
-         這個快取一定要清：不清的話匯出過一次之後，每一張原圖都永遠留在記憶體裡 */
-      if (!live) { for (const im of exportImgCache.current.values()) im?.removeAttribute('src'); exportImgCache.current.clear(); nextExportUrl.current = undefined; }
-      /* 成品那張原尺寸畫布（9:16 高解析度約 30～60MB）編碼完就沒用了：立刻還回去，不等回收 */
+      if (!published) {
+        dropUrls(urls);
+        dropUrls(Object.values(previewOf));
+        livePages.forEach(l => l?.stop());
+      }
+      opts?.signal?.removeEventListener('abort', sources.dispose);
+      if (!running) sources.dispose();
       if (mainCanvas) mainCanvas.width = mainCanvas.height = 0;
     }
   };
@@ -17149,7 +17189,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                     ...(igPreviewSupported ? [{ id: 'preview', type: 'action' as const, title: '預覽' }] : []),
                     { id: 'snap', type: 'switch' as const, title: '對齊', value: enableSnappingRef.current },
                   ], (id, v) => {
-                    if (id === 'preview') { igPreviewOpeningRef.current = true; setIgPreview(true); }
+                    if (id === 'preview') { setIgPreview(true); }
                     else if (id === 'snap') {
                       const next = v === 'true';
                       enableSnappingRef.current = next;
@@ -17178,7 +17218,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                     {igPreviewSupported && (
                       <>
                         <button
-                          onClick={() => { igPreviewOpeningRef.current = true; setMoreOpen(false); setIgPreview(true); }}
+                          onClick={() => { setMoreOpen(false); setIgPreview(true); }}
                           className="w-full h-11 px-4 flex items-center text-[12px] font-bold text-white/90 hover:bg-white/10 transition-colors"
                         >
                           <span>預覽</span>

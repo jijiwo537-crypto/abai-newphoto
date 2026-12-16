@@ -1470,27 +1470,16 @@ export const IgPreview: React.FC<IgPreviewProps> = ({
      （例如 390），畫面上就是圖先出現在錯的大小、下一格再跳到定位。
      useLayoutEffect 在瀏覽器繪製之前就跑完，所以第一次畫出來就是就定位的。 */
   useLayoutEffect(() => {
-    setIgPage(0);
-    let ro: ResizeObserver | null = null;
-    const el0 = igStripRef.current;
-    const measure = (el: HTMLElement) =>
-      setIgBox({ w: Math.round(el.clientWidth), h: Math.round(el.clientHeight) });
-    if (el0) {
-      measure(el0);
-      ro = new ResizeObserver(() => measure(el0));
-      ro.observe(el0);
-    } else {
-      // 理論上 layout effect 跑的時候節點已經在了；萬一沒有就退回原本的等法
-      const attach = () => {
-        const el = igStripRef.current;
-        if (!el) { requestAnimationFrame(attach); return; }
-        measure(el);
-        ro = new ResizeObserver(() => measure(el));
-        ro.observe(el);
-      };
-      attach();
-    }
-    return () => ro?.disconnect();
+    const el = igStripRef.current;
+    if (!el) return;
+    // clientWidth 會先取整，誤差會隨著頁數累積。觀察實際排版尺寸，忽略外層動畫縮放。
+    const measure = ({ width: w, height: h }: DOMRectReadOnly) => {
+      if (w > 0) setIgBox(prev => prev.w === w && prev.h === h ? prev : { w, h });
+    };
+    measure(el.getBoundingClientRect());
+    const ro = new ResizeObserver(([entry]) => measure(entry.contentRect));
+    ro.observe(el);
+    return () => ro.disconnect();
   }, []);
 
   /* ── IG 貼文的翻頁 ────────────────────────────────────────────────
@@ -1526,12 +1515,17 @@ export const IgPreview: React.FC<IgPreviewProps> = ({
   }, []);
   // 框寬或頁數改變時才校正位置。igPage 是手勢放開前已經先移動好的；
   // 若 state 更新後又下第二次 transition 指令，iOS 會重啟收尾、手感就會忽快忽慢。
-  useEffect(() => {
-    igMoveTrack(-igPage * igBox.w, !igDragRef.current);
+  useLayoutEffect(() => {
+    igDragRef.current = null;
+    cancelAnimationFrame(igDragRafRef.current);
+    igDragRafRef.current = 0;
+    const page = Math.max(0, Math.min(igPage, pageCount - 1));
+    if (page !== igPage) setIgPage(page);
+    igMoveTrack(-page * igBox.w, false);
   }, [igBox.w, pageCount]);
 
   const onIgPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (pageCount < 2) return;
+    if (pageCount < 2 || igDragRef.current || !e.isPrimary) return;
     igDragRef.current = { x0: e.clientX, y0: e.clientY, t0: e.timeStamp, dx: 0, id: e.pointerId, lock: '' };
     /* 這裡刻意「先不」setPointerCapture ——
        一按下去就捕捉的話，瀏覽器會把這一串當成我們的手勢，
@@ -1566,6 +1560,10 @@ export const IgPreview: React.FC<IgPreviewProps> = ({
        避免放手同一幀先跳到新座標、再開始吸附。 */
     if (igDragRafRef.current) { cancelAnimationFrame(igDragRafRef.current); igDragRafRef.current = 0; }
     try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* 已經放開了 */ }
+    if (e.type === 'pointercancel') {
+      igMoveTrack(-igPage * igBox.w, true);
+      return;
+    }
     const w = igBox.w || 1;
     const dt = Math.max(1, e.timeStamp - d.t0);
     const v = d.dx / dt;                       // px/ms，甩一下也要能翻
@@ -1811,7 +1809,7 @@ export const IgPreview: React.FC<IgPreviewProps> = ({
                 所以這裡自己接指標事件、自己算位移，容器本身完全不捲動。
               */}
               <div
-                ref={igStripRef}
+                ref={igStripRef} data-ig-viewport=""
                 className={flow ? 'w-full overflow-hidden' : 'flex-1 min-h-0 w-full overflow-hidden'}
 
                 /* pan-y：橫的交給我們自己接（翻頁），直的還給瀏覽器（外層上下捲）。
@@ -1844,13 +1842,9 @@ export const IgPreview: React.FC<IgPreviewProps> = ({
                   {Array.from({ length: pageCount }).map((_, idx) => (
                     <div
                       key={`ig-${idx}`}
-                      // 寬度用整數的 px（不是 100%）：小數寬度會讓隔壁那一頁露出一條白線
                       className="h-full shrink-0 flex items-center justify-center bg-black overflow-hidden"
                       style={{
-                        /* 每張向右多畫 1px、再用負 margin 抵消版面寬度：軌道步長仍
-                           是 igBox.w，但 GPU 次像素取整時不會露出兩頁間的黑縫。 */
-                        width: `${igBox.w + 1}px`,
-                        marginRight: '-1px',
+                        width: igBox.w,
                         transform: 'translateZ(0)',
                         backfaceVisibility: 'hidden',
                         WebkitBackfaceVisibility: 'hidden',
