@@ -9,6 +9,7 @@ import CoreGraphics
 enum Projection {'
   sed -n '/static func coveredTransform/,/^    }/p' ios/App/App/NativeCollageLayerPlugin.swift
   sed -n '/static func overscanBounds/,/^    }/p' ios/App/App/NativeCollageLayerPlugin.swift
+  sed -n '/static func outerStrips/,/^    }/p' ios/App/App/NativeCollageLayerPlugin.swift
   echo '}'
   cat tests/quality/viewport-coverage.swift
 } > "$target/main.swift"

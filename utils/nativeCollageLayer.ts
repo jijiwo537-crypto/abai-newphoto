@@ -827,7 +827,8 @@ export class NativeCollageLayer {
     const stage = this.stage(), hasStage = !!stage;
     // Permit a small extension only behind the web frame's opaque rim.
     // The clipping ancestors (including the toolbar boundary) remain unchanged.
-    const maskedMargin = !this.lastSolo && moving && stage?.dataset.collageEdge === 'masked'
+    // Keep the resting frame ready for the first scale step, before Metal catches up.
+    const maskedMargin = !this.lastSolo && stage?.dataset.collageEdge === 'masked'
       && stage.hasAttribute('data-abai-punch') && !this.pendingAnim && performance.now() >= this.animUntil ? 28 : 0;
     let vl = this.lastSolo || hasStage ? -Infinity : rect.left, vt = this.lastSolo || hasStage ? -Infinity : rect.top, vr = this.lastSolo || hasStage ? Infinity : rect.right, vb = this.lastSolo || hasStage ? Infinity : rect.bottom;
     for (let n: HTMLElement | null = stage ?? canvas.parentElement; n && n !== document.body; n = n.parentElement) {

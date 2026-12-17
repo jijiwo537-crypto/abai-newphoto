@@ -25,3 +25,17 @@ precondition(Projection.overscanBounds(canvas: tile, scene: scene, margin: 28)
 precondition(Projection.overscanBounds(canvas: scene.insetBy(dx:-30,dy:-30), scene:scene, margin:28) == scene)
 precondition(Projection.overscanBounds(canvas:tile.offsetBy(dx:500,dy:0),scene:scene,margin:28).isNull)
 print("4 overscan cases")
+
+for offset in [-400,-28,0,45,250,370] {
+    let box = CGRect(x:offset, y:offset, width:160, height:160)
+    let strips = Projection.outerStrips(box, outside:scene)
+    let overlap = box.intersection(scene)
+    var area = overlap.isEmpty ? 0 : overlap.width * overlap.height
+    for (i, strip) in strips.enumerated() {
+        precondition(box.contains(strip) && strip.intersection(scene).isEmpty)
+        precondition(strips.prefix(i).allSatisfy { $0.intersection(strip).isEmpty })
+        area += strip.width * strip.height
+    }
+    precondition(abs(area - box.width * box.height) < 0.001)
+}
+print("6 perimeter cases")

@@ -8,9 +8,10 @@ const style = source.slice(source.indexOf('const PUNCH_ATTR'), source.indexOf('c
   const browser = await chromium.launch({channel:'chrome'});
   try {
     const page = await browser.newPage({viewport:{width:400,height:400}});
-    await page.setContent('<body style="margin:0;background:#0a0a0a"><div id="photo" style="position:absolute;background:red"></div><div id="frame" data-abai-punch="1" data-collage-edge="masked" style="position:absolute;left:100px;top:100px;width:200px;height:200px"></div>');
+    await page.setContent('<body style="margin:0;background:black"><div id="photo" style="position:absolute;background:red"></div><div id="frame" data-abai-punch="1" data-collage-edge="masked" style="position:absolute;left:100px;top:100px;width:200px;height:200px"></div>');
     await page.addScriptTag({content:style+'\ninstallPunchStyle();'});
-    for (const scale of [.34,1,1.5]) {
+    for (const mode of ['frame','masked']) for (const scale of [.34,1,1.5]) {
+      await page.evaluate(mode=>document.querySelector('#frame').dataset.collageEdge=mode,mode);
       await page.evaluate(k=>{
         const frame=document.querySelector('#frame');
         frame.style.transform='scale('+k+')';
@@ -25,12 +26,12 @@ const style = source.slice(source.indexOf('const PUNCH_ATTR'), source.indexOf('c
         const r=document.querySelector('#frame').getBoundingClientRect();
         const pixel=(x,y)=>[...g.getImageData(x,y,1,1).data].slice(0,3);
         return [[r.left,200,1,0],[r.right,200,-1,0],[200,r.top,0,1],[200,r.bottom,0,-1]].map(([x,y,dx,dy])=>
-          [pixel(x+dx*2,y+dy*2),pixel(x-dx*20,y-dy*20),document.elementFromPoint(x-dx*20,y-dy*20).id]);
+          [pixel(x+dx*2,y+dy*2),pixel(x-dx*20,y-dy*20),pixel(x-dx*44,y-dy*44),document.elementFromPoint(x-dx*20,y-dy*20).id]);
       },'data:image/png;base64,'+png.toString('base64'));
-      for(const edge of actual)assert.deepEqual(edge,[[255,0,0],[10,10,10],'photo']);
+      for(const edge of actual)assert.deepEqual(edge,[[255,0,0],[10,10,10],[10,10,10],'photo']);
     }
     await page.evaluate(()=>document.querySelector('#frame').removeAttribute('data-abai-punch'));
     assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('#frame'),'::before').content),'none');
-    console.log('Verified 12 inside/outside edge pairs, input passthrough and teardown');
+    console.log('Verified 24 inside/outside edge pairs, input passthrough and teardown');
   } finally {await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

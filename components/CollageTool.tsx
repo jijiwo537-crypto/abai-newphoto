@@ -9830,7 +9830,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                   放大之後畫布會超過 100%，外框卻被夾住，裡面的百分比就會
                   對到一個比畫布小的框 —— 影片於是愈放大偏得愈多。
                   所以這裡照抄畫布那一組尺寸規則。 */}
-              <div ref={motionFrameRef} data-collage-edge={!simple && !motionUiOn && !motionTransitioning ? 'masked' : undefined} style={{
+              <div ref={motionFrameRef} data-collage-edge={!motionUiOn && !motionTransitioning ? (simple ? 'frame' : 'masked') : undefined} style={{
                 position: 'relative', lineHeight: 0, flexShrink: 0,
                 transformOrigin: 'top left',
                 // 在一直改大小的整個畫面大的畫布上加模糊陰影，WebKit 每個縮放畫格都要再點陣化一層大圖。這只是介面裝飾，

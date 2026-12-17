@@ -315,7 +315,9 @@ final class FilmBox { var cg: CGImage? }
         if newSuperview !== superview { workspace.removeFromSuperlayer() }
         super.willMove(toSuperview: newSuperview)
     }
-    var maskedMargin: CGFloat = 0
+    var maskedMargin: CGFloat = 0 {
+        didSet { if maskedMargin != oldValue { setNeedsDisplay() } }
+    }
     /// 12/9 單一畫面模式：拼圖畫布本身的底色（網頁那層變透明、只剩選取框等介面），畫在照片底下、裁到預覽框
     var solid: (rect: CGRect, color: CIColor)? = nil
     /// 預覽框在畫面上的範圍（CSS 點）。12/7 使用者回報：放大時 App 最頂端看得到預覽 —— 原生層鋪滿整個畫面、照片只照格子裁，
@@ -361,6 +363,18 @@ final class FilmBox { var cg: CGImage? }
     /// never paint outside the full composition into transparent UI space.
     static func overscanBounds(canvas: CGRect, scene: CGRect, margin: CGFloat) -> CGRect {
         canvas.insetBy(dx: -margin, dy: -margin).intersection(scene)
+    }
+
+    static func outerStrips(_ expanded: CGRect, outside frame: CGRect) -> [CGRect] {
+        let inside = expanded.intersection(frame)
+        if inside.isEmpty { return expanded.isEmpty ? [] : [expanded] }
+        if inside == expanded { return [] }
+        return [
+            CGRect(x: expanded.minX, y: expanded.minY, width: expanded.width, height: inside.minY - expanded.minY),
+            CGRect(x: expanded.minX, y: inside.maxY, width: expanded.width, height: expanded.maxY - inside.maxY),
+            CGRect(x: expanded.minX, y: inside.minY, width: inside.minX - expanded.minX, height: inside.height),
+            CGRect(x: inside.maxX, y: inside.minY, width: expanded.maxX - inside.maxX, height: inside.height)
+        ].filter { !$0.isEmpty }
     }
 
     var constrainsPresentation: Bool {
@@ -956,7 +970,7 @@ final class FilmBox { var cg: CGImage? }
             placedCells.append((shown, clip))
         }
         flushSeam()
-        if moving, sp == nil, let cr = canvasRect {
+        if moving || maskedMargin > 0, sp == nil, let cr = canvasRect {
             let margin: CGFloat = 28
             let m = margin * k
             let scene = axf == nil
@@ -965,7 +979,20 @@ final class FilmBox { var cg: CGImage? }
             let limits = Self.overscanBounds(canvas: cr, scene: scene, margin: margin)
             let canvasPx = limits.isNull ? CGRect.null : CGRect(x: limits.minX * k, y: ds.height - limits.maxY * k,
                                   width: limits.width * k, height: limits.height * k)
-            for (img, clip) in placedCells { let bl = clip.insetBy(dx: -m, dy: -m).intersection(canvasPx); if !bl.isNull { place(img, bl) } }
+            let picture = sceneRect ?? cr
+            let picturePx = CGRect(x: picture.minX * k, y: ds.height - picture.maxY * k,
+                                   width: picture.width * k, height: picture.height * k)
+            for (img, clip) in placedCells {
+                let extensionRect = clip.insetBy(dx: -m, dy: -m).intersection(canvasPx)
+                guard !extensionRect.isEmpty else { continue }
+                if moving {
+                    place(img, extensionRect)
+                } else if axf == nil {
+                    // Only prepare the hidden perimeter at rest. Interior gaps
+                    // and transparent areas of the composition must stay intact.
+                    for strip in Self.outerStrips(extensionRect, outside: picturePx) { place(img, strip) }
+                }
+            }
         }
         for (img, clip) in placedCells { place(img, clip) }
         ABAIStage.value = "原生照片層 draw：光暈層"
