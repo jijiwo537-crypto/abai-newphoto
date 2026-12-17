@@ -70,7 +70,7 @@ interface LayerApi {
   available(): Promise<{ available: boolean; anim?: boolean; colour?: boolean }>;
   /** 12/13：跟網頁同一個系統時鐘做位移縮放動畫（m＝從「最後位置」到「起點」的變換，WebView 的 CSS 點；start＝開始時間，Unix 毫秒） */
   animate(o: { a: number; d: number; tx: number; ty: number; start: number; delay?: number; dur: number; x1: number; y1: number; x2: number; y2: number }): Promise<void>;
-  update(o: { cells: LayerCell[]; generation: number; backs?: Back[]; solid?: { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number }; cubes?: { key: string; size: number; data?: string; own?: Record<string, unknown>; glob?: Record<string, unknown> }[];
+  update(o: { cells: LayerCell[]; generation: number; maskedMargin?: number; backs?: Back[]; solid?: { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number }; cubes?: { key: string; size: number; data?: string; own?: Record<string, unknown>; glob?: Record<string, unknown> }[];
     spatial?: SpatialMsg; spatialOff?: boolean; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; sync?: boolean; sentAt?: number; scene?: { l: number; t: number; w: number; h: number }; canvas?: { l: number; t: number; r: number; b: number } }): Promise<{ missing?: string[]; colourFail?: string[] } | void>;
   hide(): Promise<void>;
   syncLog?(): Promise<{ log: number[][]; lat?: number[][] }>;
@@ -825,16 +825,23 @@ export class NativeCollageLayer {
        照片被裁在網頁畫布那塊（放大時只畫看得到的部分），縮小中畫布跟著變小 → 四周一圈黑，放手才補滿。
        照片的位置本來就是整張拼圖的畫面座標，跟網頁畫布大小無關 → 一律只用拼圖畫面框（stage）裁 */
     const stage = this.stage(), hasStage = !!stage;
+    // Permit a small extension only behind the web frame's opaque rim.
+    // The clipping ancestors (including the toolbar boundary) remain unchanged.
+    const maskedMargin = !this.lastSolo && moving && stage?.dataset.collageEdge === 'masked'
+      && stage.hasAttribute('data-abai-punch') && !this.pendingAnim && performance.now() >= this.animUntil ? 28 : 0;
     let vl = this.lastSolo || hasStage ? -Infinity : rect.left, vt = this.lastSolo || hasStage ? -Infinity : rect.top, vr = this.lastSolo || hasStage ? Infinity : rect.right, vb = this.lastSolo || hasStage ? Infinity : rect.bottom;
     for (let n: HTMLElement | null = stage ?? canvas.parentElement; n && n !== document.body; n = n.parentElement) {
       const cs = getComputedStyle(n);
       if (n === stage || cs.overflow !== 'visible' || cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {
-        const q = n.getBoundingClientRect(); vl = Math.max(vl, q.left); vt = Math.max(vt, q.top); vr = Math.min(vr, q.right); vb = Math.min(vb, q.bottom);
+        const q = n.getBoundingClientRect();
+        const margin = n === stage ? maskedMargin : 0;
+        vl = Math.max(vl, q.left - margin); vt = Math.max(vt, q.top - margin);
+        vr = Math.min(vr, q.right + margin); vb = Math.min(vb, q.bottom + margin);
       }
     }
     /* 12/14 實機逐格（快速縮小 135ms）：網頁那層已縮回去、原生照片慢一格還是放大的，照片溢出到拼圖外框外、蓋住黑邊。
        捏合／滾輪縮放中再跟「拼圖外框現在的位置（含鏡頭縮放）」取交集：慢一格也不會畫到拼圖外面。只在畫面縮放中套用（動畫過場不受影響） */
-    if (hasStage && !this.lastSolo && performance.now() >= this.animUntil && !this.pendingAnim) {   // 放手那一格原生也可能還慢一格 → 不只捏合中，動畫過場以外都裁
+    if (!maskedMargin && hasStage && !this.lastSolo && performance.now() >= this.animUntil && !this.pendingAnim) {   // 放手那一格原生也可能還慢一格 → 不只捏合中，動畫過場以外都裁
       const fr = canvas.parentElement?.getBoundingClientRect();
       if (fr && fr.width > 0 && fr.height > 0) { vl = Math.max(vl, fr.left); vt = Math.max(vt, fr.top); vr = Math.min(vr, fr.right); vb = Math.min(vb, fr.bottom); }
     }
@@ -853,7 +860,7 @@ export class NativeCollageLayer {
     const session = this.session;
     const current = () => this.shown && !this.disposed && this.session === session;
     const payload = {
-      cells, generation, cubes: newCubes, spatial, spatialOff, view, moving: moving && !this.lastSolo,
+      cells, generation, cubes: newCubes, spatial, spatialOff, view, maskedMargin, moving: moving && !this.lastSolo,
       canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, scene,
       ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}),
     };

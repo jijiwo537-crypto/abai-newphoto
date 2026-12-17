@@ -42,7 +42,11 @@ function installPunchStyle() {
   if (punchStyleInstalled) return;
   punchStyleInstalled = true;
   const st = document.createElement('style');
-  st.textContent = `[${PUNCH_ATTR}]{background-color:transparent!important;background-image:none!important}[data-abai-punch-hide]{visibility:hidden!important}`;
+  st.textContent = `[${PUNCH_ATTR}]{background-color:transparent!important;background-image:none!important}[data-abai-punch-hide]{visibility:hidden!important}
+    [data-collage-edge="masked"][${PUNCH_ATTR}]::before {
+      content:"";
+      pointer-events:none;position:absolute;inset:-96px;border:96px solid #0a0a0a;box-sizing:border-box;
+    }`;
   document.head.appendChild(st);
 }
 const bump = (n: HTMLElement, attr: string, d: number) => {

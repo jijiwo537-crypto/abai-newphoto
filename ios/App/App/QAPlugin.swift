@@ -334,7 +334,9 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = true; fmt.preferredRange = .standard
         /* 12/10：原生拼圖層開著時不靠系統截圖抓 Metal（會抓到整片黑的假閃格）：
            底下畫「原生最後真正上屏的那一張」，上面疊網頁那層（網頁透明的地方就看到原生） */
-        ABAICollageLayerView.timingLock.lock(); let nat = ABAICollageLayerView.presentLogOn ? ABAICollageLayerView.filmFrame : nil; ABAICollageLayerView.timingLock.unlock()
+        ABAICollageLayerView.timingLock.lock(); let nat = ABAICollageLayerView.presentLogOn ? ABAICollageLayerView.filmFrame : nil
+        let fc = ABAICollageLayerView.filmCanvas
+        ABAICollageLayerView.timingLock.unlock()
         var natCG: CGImage? = nil
         /* 原生這格一張照片都沒拿到（網頁自己在畫照片）：實際螢幕網頁在上面，不能把原生底色疊上去蓋掉 */
         if let nf = nat, nf.cells > 0, bridge?.webView?.superview != nil {
@@ -353,11 +355,16 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 /* 12/16：原生圖層正套著合成器變形（捏合中跟手）：照螢幕上真正的樣子畫 —— 整張原生畫面套同一個變形、裁在 viewClip */
                 let g = rc.cgContext, V = nf.viewFrame, c = CGPoint(x: V.midX, y: V.midY)
                 /* 錄影這張自己的畫布框 → 網頁現在的畫布框（螢幕上合成器對任何一張都是這樣對）；不用圖層當下的變形（那是對上屏那張的，不一定是這張） */
-                ABAICollageLayerView.timingLock.lock(); let fc = ABAICollageLayerView.filmCanvas; ABAICollageLayerView.timingLock.unlock()
+                let target = lv.sceneRect ?? lv.canvasRect
                 var A = (lv.layer.presentation() ?? lv.layer).affineTransform()
-                if let f = fc, let t = lv.sceneRect ?? lv.canvasRect, f.width > 0 { let s = t.width / f.width; A = CGAffineTransform(a: s, b: 0, c: 0, d: s, tx: t.minX - s * f.minX - (1 - s) * (V.width / 2), ty: t.minY - s * f.minY - (1 - s) * (V.height / 2)) }
+                if let f = fc, let t = target, f.width > 0, t.width > 0 {
+                    A = lv.presentationTransform(from: f, to: t)
+                }
                 g.saveGState(); g.scaleBy(x: scale, y: scale); g.translateBy(x: -r.minX, y: -r.minY)
-                if let vc = lv.viewClip { g.clip(to: vc.offsetBy(dx: V.minX, dy: V.minY)) }
+                if let vc = lv.viewClip {
+                    let visible = lv.constrainsPresentation ? vc.intersection(target ?? vc) : vc
+                    g.clip(to: visible.offsetBy(dx: V.minX, dy: V.minY))
+                }
                 g.translateBy(x: c.x, y: c.y); g.concatenate(A); g.translateBy(x: -c.x, y: -c.y)
                 g.translateBy(x: V.minX, y: V.maxY); g.scaleBy(x: 1, y: -1)
                 g.draw(nf.image, in: CGRect(x: 0, y: 0, width: V.width, height: V.height)); g.restoreGState()

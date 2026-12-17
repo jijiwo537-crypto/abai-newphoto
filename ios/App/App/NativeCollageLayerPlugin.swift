@@ -282,7 +282,40 @@ final class FilmBox { var cg: CGImage? }
         "kernel vec4 abaiOptic(__sample b, __sample l, float s, float m) { vec3 r = m > 0.5 ? mix(b.rgb, l.rgb, s) : b.rgb + (vec3(1.0) - b.rgb) * l.rgb * s; return vec4(r * b.a, b.a); }")
     /* 12/8：結果乘上照片的不透明度（格子內是 1，數值不變；格子外是 0）→ 格子外保持透明，光暈整張只要算一次、直接疊上去 */
     /// 網頁挖透明的那幾層原本的底色（外層先畫）：照片底下先補回來，畫面其他地方的顏色不會變
-    var backs: [(rect: CGRect, color: CIColor)] = [] { didSet { setNeedsDisplay() } }
+    // The Metal layer is masked and transformed during gestures. Keep the
+    // opaque workspace colour underneath it in stationary view coordinates.
+    private let workspace = CALayer()
+    var backs: [(rect: CGRect, color: CIColor)] = [] {
+        didSet {
+            if let parent = superview {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                workspace.frame = CGRect(origin: CGPoint(x: center.x - bounds.midX, y: center.y - bounds.midY), size: bounds.size)
+                let fill = backs.last { $0.color.alpha == 1 && $0.rect.insetBy(dx: -0.5, dy: -0.5).contains(bounds) }
+                workspace.backgroundColor = fill.map {
+                    UIColor(red: $0.color.red, green: $0.color.green, blue: $0.color.blue, alpha: 1).cgColor
+                }
+                let anchor = backdropBox.superlayer === parent.layer ? backdropBox : layer
+                parent.layer.insertSublayer(workspace, below: anchor)
+                CATransaction.commit()
+            }
+            setNeedsDisplay()
+        }
+    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard workspace.superlayer != nil else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        workspace.bounds = bounds
+        workspace.position = center
+        CATransaction.commit()
+    }
+    override func willMove(toSuperview newSuperview: UIView?) {
+        if newSuperview !== superview { workspace.removeFromSuperlayer() }
+        super.willMove(toSuperview: newSuperview)
+    }
+    var maskedMargin: CGFloat = 0
     /// 12/9 單一畫面模式：拼圖畫布本身的底色（網頁那層變透明、只剩選取框等介面），畫在照片底下、裁到預覽框
     var solid: (rect: CGRect, color: CIColor)? = nil
     /// 預覽框在畫面上的範圍（CSS 點）。12/7 使用者回報：放大時 App 最頂端看得到預覽 —— 原生層鋪滿整個畫面、照片只照格子裁，
@@ -330,6 +363,19 @@ final class FilmBox { var cg: CGImage? }
         canvas.insetBy(dx: -margin, dy: -margin).intersection(scene)
     }
 
+    var constrainsPresentation: Bool {
+        solid != nil && backdropBox.isHidden && viewClip != nil
+    }
+
+    func presentationTransform(from f: CGRect, to t: CGRect) -> CGAffineTransform {
+        let requested = t.width / f.width
+        let (s, dx, dy) = constrainsPresentation
+            ? Self.coveredTransform(from: f, to: t, viewport: viewClip ?? bounds)
+            : (requested, t.minX - requested * f.minX, t.minY - requested * f.minY)
+        return CGAffineTransform(a: s, b: 0, c: 0, d: s,
+                                 tx: dx - (1 - s) * bounds.midX, ty: dy - (1 - s) * bounds.midY)
+    }
+
     /// 把照 from 畫的畫面，用圖層變形對到 to（以圖層中心為錨點）；同時用遮罩把畫面裁回 viewClip（變形不能讓照片跑出拼圖外框）
     func applyCompositor(from: CGRect?, to: CGRect?) {
         guard let f = from, let t = to, f.width > 0, t.width > 0, anim == nil else { resetCompositor(); return }
@@ -339,12 +385,8 @@ final class FilmBox { var cg: CGImage? }
         syncBackdrop()
         // Only a single native scene can move independently. A mixed scene
         // must stay registered with the holes in the web overlay.
-        let constrain = solid != nil && backdropBox.isHidden && viewClip != nil
-        let (s, dx, dy) = constrain
-            ? Self.coveredTransform(from: f, to: t, viewport: viewClip ?? bounds)
-            : (requested, x, y)
+        let a = presentationTransform(from: f, to: t)
         let c = CGPoint(x: bounds.midX, y: bounds.midY)
-        let a = CGAffineTransform(a: s, b: 0, c: 0, d: s, tx: dx - (1 - s) * c.x, ty: dy - (1 - s) * c.y)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         layer.setAffineTransform(a)
         if let vc = viewClip {
@@ -352,13 +394,13 @@ final class FilmBox { var cg: CGImage? }
             m.frame = bounds
             /* 遮罩在圖層自己的座標裡、會跟著變形：把螢幕上的 viewClip 反算回圖層座標 */
             let toLocal = CGAffineTransform(translationX: -c.x, y: -c.y).concatenating(a.inverted()).concatenating(CGAffineTransform(translationX: c.x, y: c.y))
-            let visible = constrain ? vc.intersection(t) : vc
+            let visible = constrainsPresentation ? vc.intersection(t) : vc
             m.path = visible.isEmpty ? CGMutablePath() : UIBezierPath(rect: visible.applying(toLocal)).cgPath
             if layer.mask !== m { layer.mask = m }
         } else { layer.mask = nil }
         CATransaction.commit()
         compositorOn = true
-        Self.lastComp = String(format: "s%.3f dx%.1f dy%.1f 底圖拍%d%@", s, dx, dy, Self.snapCount, backdropBox.isHidden ? "未墊" : "有墊")
+        Self.lastComp = String(format: "s%.3f dx%.1f dy%.1f 底圖拍%d%@", a.a, a.tx, a.ty, Self.snapCount, backdropBox.isHidden ? "未墊" : "有墊")
     }
     static var lastComp = ""
     static var snapCount = 0   // 底圖拍了幾次（不分錄影與否，測試報告看得到）
@@ -917,7 +959,9 @@ final class FilmBox { var cg: CGImage? }
         if moving, sp == nil, let cr = canvasRect {
             let margin: CGFloat = 28
             let m = margin * k
-            let scene = axf == nil ? (sceneRect ?? cr) : cr
+            let scene = axf == nil
+                ? (sceneRect ?? cr).insetBy(dx: -maskedMargin, dy: -maskedMargin)
+                : cr
             let limits = Self.overscanBounds(canvas: cr, scene: scene, margin: margin)
             let canvasPx = limits.isNull ? CGRect.null : CGRect(x: limits.minX * k, y: ds.height - limits.maxY * k,
                                   width: limits.width * k, height: limits.height * k)
@@ -1289,6 +1333,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             /* 12/13：過場動畫跟「換到最後位置」同一則訊息、同一格生效（分兩則可能中間一格先跳到終點） */
             if let a = anim { v.anim = a } else if animStop { v.anim = nil }
             if v.anim != nil { v.resetCompositor(); (v.layer as? CAMetalLayer)?.presentsWithTransaction = false }   // 過場動畫自己算位置、直接上屏：不能留著合成器的位移   // 12/14：停掉動畫跟新位置同一則生效
+            v.maskedMargin = min(28, max(0, CGFloat(call.getDouble("maskedMargin") ?? 0)))
             v.viewClip = viewClip
             v.canvasRect = canvasRect; v.sceneRect = sceneRect ?? canvasRect; v.moving = moving; v.syncNow = call.getBool("sync") ?? false
             /* 12/16：位置一變，同一格先用合成器移動螢幕上那張（不等背景重畫） */
