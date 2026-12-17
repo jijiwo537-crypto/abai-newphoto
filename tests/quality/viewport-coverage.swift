@@ -16,3 +16,12 @@ for k in [1.0, 1.15, 1.5, 2, 3, 4] {
     }
 }
 print(count,"viewport cases")
+
+let scene = CGRect(x: 15, y: 44, width: 360, height: 360)
+let tile = CGRect(x: 50, y: 60, width: 170, height: 200)
+precondition(Projection.overscanBounds(canvas: scene, scene: scene, margin: 28) == scene)
+precondition(Projection.overscanBounds(canvas: tile, scene: scene, margin: 28)
+             == CGRect(x: 22, y: 44, width: 226, height: 244))
+precondition(Projection.overscanBounds(canvas: scene.insetBy(dx:-30,dy:-30), scene:scene, margin:28) == scene)
+precondition(Projection.overscanBounds(canvas:tile.offsetBy(dx:500,dy:0),scene:scene,margin:28).isNull)
+print("4 overscan cases")

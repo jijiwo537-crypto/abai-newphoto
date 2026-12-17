@@ -380,11 +380,16 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
         ? {position:'absolute',left:`${vp.x/tW*100}%`,top:`${vp.y/tH*100}%`,width:`${backingW/tW*100}%`,height:`${backingH/tH*100}%`}
         : {position:'relative',left:'0px',top:'0px',width:'100%',height:'100%'});
     }
-    if (targetCanvas.width !== backingW || targetCanvas.height !== backingH) {
-      targetCanvas.width = backingW;
-      targetCanvas.height = backingH;
+    // Changing either dimension resets the full bitmap and its context. Only
+    // reused preview buffers need an explicit clear of the transparent padding.
+    const resizeWidth = targetCanvas.width !== backingW;
+    const resizeHeight = targetCanvas.height !== backingH;
+    if (resizeWidth) targetCanvas.width = backingW;
+    if (resizeHeight) targetCanvas.height = backingH;
+    if (bucketed && !resizeWidth && !resizeHeight) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, backingW, backingH);
     }
-    if(bucketed){ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,backingW,backingH);}
     /* 指派寬高會順便把 context 狀態全部重置；現在尺寸沒變就不指派了，
        所以 transform／透明度／合成模式要自己歸位，免得上一格的狀態殘留。 */
     const frameContext=ctx;
@@ -401,7 +406,9 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
       &&!objDragRef.current&&!objPinchRef.current&&!objStretchRef.current&&!baseDragRef.current&&!basePinchRef.current&&!interactionRef.current
       &&!isVideoEl(imageState.img)&&!objects.some(o=>isVideoEl(o.img));
     // 不點陣化來源、不上傳著色器、不逐物件取整、換縮放也不重建。每個像素都用同一份固定的上層座標對應
-    const liveSceneKey=JSON.stringify([backdropSceneFingerprint,objects,photoRegion,lutRevision,fontEpoch],compactSceneValue);
+    const liveSceneKey = sceneIsStatic && targetCanvas === canvasRef.current && !previewCapture
+      ? JSON.stringify([backdropSceneFingerprint, objects, photoRegion, lutRevision, fontEpoch], compactSceneValue)
+      : '';
     /* 原生照片層接手照片時不貼預存圖塊（圖塊裡有照片，會蓋掉原生畫的） */
     const photoLayerOn=!!(globalThis as any).__abaiPhotoLayerOn?.(targetCanvas);
     if(targetCanvas===canvasRef.current&&!previewCapture&&sceneIsStatic&&!photoLayerOn&&stableScene.current.paint(ctx,liveSceneKey,offs.cw,offs.ch)){

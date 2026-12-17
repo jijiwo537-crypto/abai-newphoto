@@ -324,6 +324,12 @@ final class FilmBox { var cg: CGImage? }
                 min(target.minY - scale * source.minY, max(target.maxY - scale * source.maxY, y)))
     }
 
+    /// Keep overscan around internal cells and partial preview tiles, but
+    /// never paint outside the full composition into transparent UI space.
+    static func overscanBounds(canvas: CGRect, scene: CGRect, margin: CGFloat) -> CGRect {
+        canvas.insetBy(dx: -margin, dy: -margin).intersection(scene)
+    }
+
     /// 把照 from 畫的畫面，用圖層變形對到 to（以圖層中心為錨點）；同時用遮罩把畫面裁回 viewClip（變形不能讓照片跑出拼圖外框）
     func applyCompositor(from: CGRect?, to: CGRect?) {
         guard let f = from, let t = to, f.width > 0, t.width > 0, anim == nil else { resetCompositor(); return }
@@ -909,8 +915,12 @@ final class FilmBox { var cg: CGImage? }
         }
         flushSeam()
         if moving, sp == nil, let cr = canvasRect {
-            let m = 28 * k
-            let canvasPx = CGRect(x: cr.minX * k, y: ds.height - cr.maxY * k, width: cr.width * k, height: cr.height * k).insetBy(dx: -m, dy: -m)
+            let margin: CGFloat = 28
+            let m = margin * k
+            let scene = axf == nil ? (sceneRect ?? cr) : cr
+            let limits = Self.overscanBounds(canvas: cr, scene: scene, margin: margin)
+            let canvasPx = limits.isNull ? CGRect.null : CGRect(x: limits.minX * k, y: ds.height - limits.maxY * k,
+                                  width: limits.width * k, height: limits.height * k)
             for (img, clip) in placedCells { let bl = clip.insetBy(dx: -m, dy: -m).intersection(canvasPx); if !bl.isNull { place(img, bl) } }
         }
         for (img, clip) in placedCells { place(img, clip) }
