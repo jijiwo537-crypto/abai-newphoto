@@ -4932,6 +4932,17 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       if (g.__abaiViewMoving === viewMoving) delete g.__abaiViewMoving;
     };
   }, []);
+  useLayoutEffect(() => {
+    const g = globalThis as any;
+    if (!g.__abaiQAFiles) return;
+    // Let the device harness locate a visible filled cell without changing selection.
+    const hitPhoto = (x: number, y: number) => {
+      const source = photoAt(x, y);
+      return source?.kind === 'region' && photoContent(source)?.src ? source.index : null;
+    };
+    g.__abaiHitPhoto = hitPhoto;
+    return () => { if (g.__abaiHitPhoto === hitPhoto) delete g.__abaiHitPhoto; };
+  });
   const viewPinchRef = useRef<{ d0: number; k0: number; cx: number; cy: number } | null>(null);
   /** 12/13：手指捏合放開的時間（放手後一小段不做尺寸／位置漸變，見預覽框 transition） */
   const pinchEndAtRef = useRef(0);

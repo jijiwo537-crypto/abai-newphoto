@@ -1432,7 +1432,7 @@ async function scenarioPro(run: string) {
     let flash = 0; for (let i = 1; i < f.n - 1; i++) if (i > (f.firstNat ?? -1) && f.dark[i] - Math.max(f.dark[i - 1], f.dark[i + 1]) > 0.01) flash++;   // 比前後兩格都黑才算（縮小時邊框慢慢露出來是正常的）
     if (flash) bad.push(`突然黑一塊 ${flash} 格`);
     const d0 = f.dark[0], dmax = Math.max(...f.dark);
-    if (kind === 'zoomIn' && dmax - d0 > 0.015) bad.push(`放大中黑的部分變多 ${(d0 * 100).toFixed(1)}%→${(dmax * 100).toFixed(1)}%（照片被裁掉／沒畫到）`);
+    if (kind === 'zoomIn' && dmax - d0 > 0.015) bad.push(`放大中黑的部分變多 ${(d0 * 100).toFixed(1)}%→${(dmax * 100).toFixed(1)}%（需比對照片、空格及框線）`);
     if (kind === 'pan' && dmax - d0 > 0.02) bad.push(`平移中黑的部分變多 ${(d0 * 100).toFixed(1)}%→${(dmax * 100).toFixed(1)}%`);
     /* 12/10：原生上屏的格子一張照片都沒畫 = 使用者看到照片消失（錄影可能抓不到，以原生紀錄為準） */
     /* 12/10：照片整片不見、只剩深灰底色（#0A0A0A 亮度剛好不算「黑」，全黑比例抓不到）：整格亮度幾乎一樣 */
@@ -1572,17 +1572,33 @@ async function scenarioPro(run: string) {
         }
         r = st.getBoundingClientRect();
       }
-      /* 12/10：放大＋平移之後 0.3／0.3 那點可能落在照片外或邊框上（ZoomPlain 拖曝光畫面完全沒變）→ 放大時點畫面正中間 */
-      const tx = view && view.zoom > 1 ? 0.5 : 0.3;
-      if (!view?.all) { await tapAt(r.left + r.width * tx, r.top + r.height * tx); await sleep(1200); }
-      /* 創意拼圖：第一次點是「整張選中」，再點一次才是單張 */
-      if (creative) { await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3); await sleep(1200); }
+      const qa = window as any;
+      const state = () => qa.__abaiSelState?.();
+      const selected = () => view?.all
+        ? state()?.sel === null && (!creative || state()?.all)
+        : Number.isInteger(state()?.sel);
+      const tuneButton = () => buttons().find(b => (b.textContent || '').trim() === '調節');
+      const photoPoint = () => {
+        const rect = st.getBoundingClientRect();
+        for (const fy of [0.5, 0.3, 0.7]) for (const fx of [0.5, 0.3, 0.7, 0.15, 0.85]) {
+          const x = rect.left + rect.width * fx, y = rect.top + rect.height * fy;
+          const hit = qa.__abaiHitPhoto?.(x, y);
+          if (Number.isInteger(hit) && st.contains(document.elementFromPoint(x, y))) return { x, y, hit };
+        }
+      };
+      // Creative collage selects the group first. Do not toggle a valid
+      // selection off while the toolbar is still appearing.
+      for (let attempt = 0; attempt < 3 && !selected(); attempt++) {
+        const point = photoPoint();
+        if (!point) return { ok: false, detail: lines.concat('找不到可點選的有圖格子').join('；') };
+        await tapAt(point.x, point.y);
+        await sleep(1200);
+        lines.push(`點格 ${point.hit}，單張 ${state()?.sel}，全部 ${state()?.all}`);
+      }
       if (withGlobal) lines.push('（已先套整體濾鏡 F1）');
-      let tune = buttons().find(b => (b.textContent || '').trim() === '調節');
-      /* 12/5 實機一次找不到：選取還沒生效（前一項剛收完記憶體、畫面還在重建）。再等一下、再點一次 */
-      if (!tune && !view?.all) { await sleep(1500); await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3); await sleep(1200); tune = buttons().find(b => (b.textContent || '').trim() === '調節'); }
-      if (!tune && creative) { await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3); await sleep(1200); tune = buttons().find(b => (b.textContent || '').trim() === '調節'); }
-      if (!tune) return { ok: false, detail: `點了照片之後找不到「調節」（重試兩次）；${whatAt(r.left + r.width * 0.3, r.top + r.height * 0.3)}` };
+      if (!selected()) return { ok: false, detail: lines.concat('選取狀態與測項不符').join('；') };
+      const tune = await waitFor(tuneButton, 2500, '調節').catch(() => null);
+      if (!tune || !selected()) return { ok: false, detail: lines.concat('調節尚未就緒或選取已改變').join('；') };
       click(tune); await sleep(900);
       /* 亮度／曝光／對比走同一條運算（12/7 同種類只測一個）：只拖曝光 */
       for (const name of ['曝光']) {

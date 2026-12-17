@@ -559,13 +559,6 @@ export class NativeCollageLayer {
   constructor(private stage: () => HTMLElement | null, private onReady: () => void,
     private loadApi = () => nativePlugin<LayerApi>('NativeCollageLayer')) {}
 
-  /** 網頁在等的位置裡，有沒有已經被原生畫到（容許誤差／格子被裁小）的 → 有就清掉並回 true（叫網頁重畫挖洞） */
-  private wakeWaiting(): boolean {
-    let hit = false;
-    for (const w of waitingGeom) if (this.known.covers(w)) { waitingGeom.delete(w); hit = true; }
-    return hit;
-  }
-
   private start(): Promise<boolean> {
     return this.starting ??= (async () => {
       const api = await this.loadApi().catch(() => null);
@@ -583,20 +576,29 @@ export class NativeCollageLayer {
       const placed = retain(api.addListener('placed', d => {
         if (!this.shown || !this.genPaths.has(d.generation)) return;
         for (const [g, paths] of this.genPaths) if (g <= d.generation) for (const p of paths) if (p.startsWith('#')) this.known.add(p);
-        if (this.wakeWaiting() && this.ready && this.shown && !gestureNow()) this.onReady();
+        if (this.known.consumeCovered(waitingGeom, gestureNow()) && this.ready && this.shown) this.onReady();
       }));
       const drawn = retain(api.addListener('drawn', d => {
         if (!this.shown || !this.genPaths.has(d.generation)) return;
         this.drawnGen = Math.max(this.drawnGen, d.generation); diag.drawn = this.drawnGen;
-        let added = false;
-        /* 新照片（路徑）原生畫好 → 要叫網頁重畫挖洞；新位置（# 開頭）只有網頁真的在等它時才叫（捏合只動鏡頭時原生每格都是新位置，不能每格都叫網頁重畫） */
-        for (const [g, paths] of this.genPaths) if (g <= d.generation) { for (const p of paths) if (!this.known.has(p)) { this.known.add(p); if (!p.startsWith('#') || waitingGeom.delete(p)) added = true; } this.genPaths.delete(g); }
-        if (!added && this.wakeWaiting() && !gestureNow()) added = true;
+        let newPhoto = false;
+        for (const [generation, paths] of this.genPaths) {
+          if (generation > d.generation) continue;
+          for (const path of paths) {
+            if (this.known.has(path)) continue;
+            this.known.add(path);
+            if (!path.startsWith('#')) newPhoto = true;
+          }
+          this.genPaths.delete(generation);
+        }
+        // A geometry-only acknowledgement during pinch is already covered by
+        // the web fallback. The final view commit repaints at full resolution.
+        const geometryReady = this.known.consumeCovered(waitingGeom, gestureNow());
         if (waitingGeom.size > 200) waitingGeom.clear();
         /* 位置記號（# 開頭）會一直累積：太多就丟掉最舊的位置記號（照片路徑本身留著） */
         if (this.known.size > 600) { let n = this.known.size - 400; for (const k of this.known) { if (n <= 0) break; if (k.startsWith('#')) { this.known.delete(k); n--; } } }
         /* 新照片原生畫好了：重畫一次，網頁才挖空交給原生（之前網頁自己畫著，不會空一格） */
-        if (added && this.ready && this.shown) this.onReady();
+        if ((newPhoto || geometryReady) && this.ready && this.shown) this.onReady();
         /* 原生第一次真的畫出來了：網頁才開始挖空（重畫一次） */
         if (!this.ready && this.shown) { this.ready = true; diag.ready = true; this.onReady(); }
       }));

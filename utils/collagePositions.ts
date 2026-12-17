@@ -31,6 +31,19 @@ export class CollagePositions extends Set<string> {
     super.clear();
   }
 
+  /** Exact and tolerance matches must obey the same gesture policy.
+   * New photo paths are handled separately and must always wake the renderer. */
+  consumeCovered(waiting: Set<string>, moving: boolean): boolean {
+    let matched = false;
+    for (const key of waiting) {
+      if (this.covers(key)) {
+        waiting.delete(key);
+        matched = true;
+      }
+    }
+    return matched && !moving;
+  }
+
   covers(key: string): boolean {
     if (this.has(key)) return true;
     const end = key.lastIndexOf('|') + 1;

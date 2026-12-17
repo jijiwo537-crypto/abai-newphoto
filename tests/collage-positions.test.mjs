@@ -30,3 +30,17 @@ test('同圖多個位置依原有順序淘汰，不留下能命中的舊位置',
   entries.clear();
   assert.equal(entries.covers(key([...pose.slice(0,7),801])),false);
 });
+
+test('捏合中的精確和容差位置回報都清理等待，不重畫，靜止時才通知', () => {
+  const known = new CollagePositions();
+  const exact = key(pose);
+  const near = key(pose.map(x => x + 1));
+  const other = key(pose, 'two');
+  known.add(exact);
+  for (const moving of [true, false]) {
+    const pending = new Set([exact, near, other]);
+    assert.equal(known.consumeCovered(pending, moving), !moving);
+    assert.deepEqual([...pending], [other]);
+    assert.equal(known.consumeCovered(pending, false), false);
+  }
+});
