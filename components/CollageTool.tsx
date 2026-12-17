@@ -1,3 +1,4 @@
+import { pinchRotation } from '../utils/pinchTransform';
 import { collectRecording, videoReachesEnd } from '../utils/videoCompletion';
 import {RegionLiveRange} from './RegionLiveRange';
 import { shrinkSeamShared } from '../utils/seamlessPreview';
@@ -4716,7 +4717,6 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
             ? ((oo as any).textStretchBaseH || oo.h) : 0,
           textureBaseW0: (oo as any).textureBaseW || oo.w,
           textureBaseH0: (oo as any).textureBaseH || oo.h,
-          rotOn: false, rotBias: 0,   // 旋轉的不動區：超過門檻才開始轉
           cx0: oo.x + oo.w / 2, cy0: oo.y + oo.h / 2,
           /* 已經進到「選中形狀」的話，兩指捏的是**圖片在形狀裡的大小**，
              不是整個物件 —— 物件本身的大小與角度在這個狀態下不動。 */
@@ -4990,12 +4990,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /** 捏合只動鏡頭（見 liveViewPaintRef）：上一次正式畫的倍率、手停下來補正式重畫的計時器 */
   const pinchCamRef = useRef<{k:number}|null>(null);
   const pinchIdleRef = useRef(0);
-  const flushView = useCallback((commit = false) => {
+  const flushView = useCallback((commit = false, precise = false) => {
     if (viewFrameRef.current) cancelAnimationFrame(viewFrameRef.current);
     viewFrameRef.current = 0;
     const next = pendingViewRef.current;
     pendingViewRef.current = null;
-    if (next && !commit && liveViewPaintRef.current) liveViewPaintRef.current(next);
+    if (next && !commit && liveViewPaintRef.current) liveViewPaintRef.current(next, precise);
     else if (next || commit) setViewT(next || viewTRef.current);
   }, []);
   useEffect(() => () => { if (viewFrameRef.current) cancelAnimationFrame(viewFrameRef.current); }, []);
@@ -5321,21 +5321,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         ? Math.max(pinchMin, Math.min(8, layoutNow.cw / Math.max(1, pin.w0), layoutNow.ch / Math.max(1, pin.h0)))
         : Math.max(pinchMin, textMax);
       let k = Math.max(pinchMin, Math.min(pinchMax, dist / pin.d0));
-      /* 旋轉有一段「不動區」：兩指轉不到 ROT_START 度就當成純縮放。
-         超過之後把門檻扣掉再開始轉，所以不會在跨過門檻那一瞬間跳一下。
-         另外靠近 0/90/180/270 就吸過去 —— 想轉正只要大概轉回去就會自己歸位。 */
-      const ROT_START = 8;   // 度：低於這個角度完全不轉
-      const ROT_SNAP = 6;    // 度：離直角這麼近就吸正
-      const wrap180 = (v: number) => ((v + 180) % 360 + 360) % 360 - 180;
-      let dRot = wrap180(ang - pin.a0);
-      if (!pin.rotOn) {
-        if (Math.abs(dRot) < ROT_START) dRot = 0;
-        else { pin.rotOn = true; pin.rotBias = dRot > 0 ? ROT_START : -ROT_START; }
-      }
-      if (pin.rotOn) dRot -= pin.rotBias;
-      let nrot = ((pin.rot0 + dRot) % 360 + 360) % 360;
-      const upright = (Math.round(nrot / 90) * 90) % 360;
-      if (Math.abs(wrap180(nrot - upright)) < ROT_SNAP) nrot = upright;
+      const { rotation: nrot } = pinchRotation(pin.rot0, ang - pin.a0);
       /* 倍率也吸一下：讓外接框的某一邊剛好落在畫布邊界／遮罩交界上。
          置中放大時左右算出來的倍率一樣，所以兩條邊會同時貼上、兩條線一起亮。 */
       const pinchSnap = snapPinchScale(k, pin.w0, pin.h0, pin.cx0, pin.cy0, nrot, pin.id);
@@ -7818,7 +7804,17 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        改成：這一格先動鏡頭（跟原生同一格），下一格再照同一個倍率正式重畫變清楚（位置不變，只是變清楚，兩層不會錯開） */
     const camThenSharpen=camOk&&!!base&&ratio>1&&density<1&&!!viewPinchRef.current;
         if(camOk&&base&&(camThenSharpen||(ratio<=1?ratio>1/3&&!(partialDrawn&&ratio<1-1e-4):density>=1))){
-      if(camThenSharpen)requestAnimationFrame(()=>{if(viewPinchRef.current)liveViewPaintRef.current?.(viewTRef.current,true);});
+      if (camThenSharpen) {
+        const pinch = viewPinchRef.current;
+        requestAnimationFrame(() => {
+          // A newer full paint or gesture supersedes this request. Consume a
+          // pending zoom once, instead of painting it again in its own RAF.
+          if (!pinch || viewPinchRef.current !== pinch || pinchCamRef.current !== base) return;
+          const pending = pendingViewRef.current;
+          if (pending) flushView(false, pending.k > base.k);
+          else liveViewPaintRef.current?.(viewTRef.current, true);
+        });
+      }
       /* 測試用：最低清晰度只算「會停在畫面上」的格子。camThenSharpen 那一格本來就是下一格立刻重畫變清楚（12/14 設計），另外記次數 */
       {const g=globalThis as any;if(g.__abaiPinchQA){if(camThenSharpen)g.__abaiPinchSharpenNext=(g.__abaiPinchSharpenNext||0)+1;else g.__abaiPinchMinDensity=Math.min(g.__abaiPinchMinDensity??9,density);}}
       frame.style.transformOrigin='50% 50%';frame.style.transform=Math.abs(ratio-1)<1e-4?'':`scale(${ratio})`;

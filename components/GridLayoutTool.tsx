@@ -1,3 +1,4 @@
+import { pinchRotation, pinchScale } from '../utils/pinchTransform';
 import { collectRecording, videoReachesEnd, IncompleteVideoError } from '../utils/videoCompletion';
 import { createLayoutExportImages } from '../utils/layoutExportImages';
 import { shrinkSeamShared } from '../utils/seamlessPreview';
@@ -14251,9 +14252,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     startX: number; startY: number; startDist: number;
     /** 兩指連線的起始角度與物件當下的角度，雙指旋轉用 */
     startAngle: number; baseRotation: number;
-    /** 旋轉的不動區：轉超過門檻才開始轉，rotBias 是要扣掉的那一段 */
-    rotOn?: boolean; rotBias?: number;
-    /** 低通後的連續倍率與帶遲滯的吸附倍率；避免臨界點反覆吸入／跳出。 */
+    rotOn?: boolean;
     lastScale?: number; snapScale?: number; snapExtent?: number;
     /** 第二指落下不等於手勢已開始；超過微小移動門檻後才允許改幾何。 */
     gestureStarted?: boolean;
@@ -14602,7 +14601,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         startX: cx, startY: cy, startDist: dist,
         startAngle: ang,
         baseRotation: fImg?.rotation ?? 0,
-        rotOn: false, rotBias: 0,   // 旋轉的不動區：超過門檻才開始轉
+        rotOn: false,
         baseX: kind === 'floating' ? (fImg?.x ?? 0) : lt.x,
         baseY: kind === 'floating' ? (fImg?.y ?? 0) : lt.y,
         baseScale: kind === 'floating' ? (fImg?.scale ?? 1) : lt.scale,
@@ -14779,43 +14778,14 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
               ? { ...img, imgShapeZoom: nz, imgShapeX: n.x, imgShapeY: n.y } : img)));
             return;
           }
-          // 圖片跟文字都可以轉，邏輯跟創意拼圖同一套
-          const canRotate = true;
-          let rot = target?.rotation ?? 0;
-          let straight = false;
-          {
-            /* 旋轉有一段「不動區」：兩指轉不到 ROT_START 度就當成純縮放，
-               不然只是想放大也會不小心轉到。超過之後把門檻扣掉再開始轉，
-               所以不會在跨過門檻那一瞬間跳一下。
-               靠近 0/90/180/270 就吸正，並在物件中心打兩條臨時線，讓人知道是正的。 */
-            const ROT_START = 8, ROT_SNAP = 6;
-            const wrap180 = (v: number) => ((v + 180) % 360 + 360) % 360 - 180;
-            const ang = Math.atan2(
-              e.touches[1].clientY - e.touches[0].clientY,
-              e.touches[1].clientX - e.touches[0].clientX
-            ) * 180 / Math.PI;
-            let dRot = wrap180(ang - g.startAngle);
-            if (!g.rotOn) {
-              if (Math.abs(dRot) < ROT_START) dRot = 0;
-              else { g.rotOn = true; g.rotBias = dRot > 0 ? ROT_START : -ROT_START; }
-            }
-            if (g.rotOn) dRot -= (g.rotBias || 0);
-            rot = ((g.baseRotation + dRot) % 360 + 360) % 360;
-            const nearest = (Math.round(rot / 90) * 90) % 360;
-            straight = Math.abs(wrap180(rot - nearest)) <= ROT_SNAP;
-            if (straight) rot = nearest;
-          }
+          const { rotation: rot, straight } = pinchRotation(g.baseRotation, angleTravel);
           /* 雙指縮放時也要吸附畫布邊界並顯示輔助線 —— 不能只有拖曳和拉四角
              才有，捏合完全沒有，很難把圖縮到剛好貼齊畫布。
              中心點在捏合時不動，所以只有「四個邊界」會隨倍率移動：把倍率解成
              「這條邊剛好落在畫布邊界上」的值，最近的那一個在門檻內就吸附過去。 */
           const targetScaleFloor = floatingScaleFloor(target);
           const rawScale = Math.max(targetScaleFloor, Math.min(floatingScaleCeil(target), g.baseScale * k));
-          // 距離感測會在相鄰事件間抖動零點幾 px；創意拼圖是一幀只採最後一筆，
-          // DOM 版再加輕量低通，避免這些高頻雜訊直接變成盒子尺寸。
-          let ns = g.lastScale === undefined || Math.abs(rawScale - g.lastScale) < 0.0005
-            ? (g.lastScale ?? rawScale)
-            : g.lastScale + (rawScale - g.lastScale) * 0.72;
+          let ns = pinchScale(rawScale, g.lastScale, g.baseScale);
           g.lastScale = ns;
           const rasterSeamBleed = 0;
           /* 圖片、圖形、符號、文字共用完全相同的邊緣倍率吸附。舊版刻意把
@@ -14863,8 +14833,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
               g.snapExtent = bestExtent;
               ns = bestScale;
             }
-            /* 後續低通與當前真正畫出的倍率使用同一個基準，不能讓 lastScale 還停在
-               吸附前的值，否則下一幀會先向外漂再被遲滯拉回，邊緣會細微抖動。 */
+            // 記錄實際吸附後的倍率。
             g.lastScale = ns;
           }
           let nextGuidelines: AlignmentGuideline[] | null = null;
@@ -14873,11 +14842,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
             const pageLines = pageGuidelinesAt(
               target.x, target.y, target.width, target.height, ns, true, rot, rasterSeamBleed,
             );
-            /* 中心的那兩條線是「轉正了」的回饋，只有真的在轉的時候才該出現。
-               原本只看 straight —— 沒轉過的物件角度本來就是 0，等於一整趟
-               純縮放都掛著那兩條線，看起來莫名其妙。加上 g.rotOn：
-               手指真的轉超過不動區才算在轉。 */
-            nextGuidelines = dedupeGuidelines(straight && g.rotOn
+            nextGuidelines = dedupeGuidelines(straight
               ? [
                   { type: 'vertical', coord: target.x + target.width / 2 },
                   { type: 'horizontal', coord: target.y + target.height / 2 },
@@ -14889,37 +14854,18 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           queueInteraction(() => {
             setFloatingImages(prev => prev.map(img =>
               img.id === g.floatingId
-                ? { ...img, scale: finalNs, ...(canRotate ? { rotation: finalRot } : {}) }
+                ? { ...img, scale: finalNs, rotation: finalRot }
                 : img
             ));
             if (nextGuidelines) setActiveGuidelines(nextGuidelines);
           });
         } else if (g.kind === 'layout') {
           scaleLayoutSnapped(g.baseScale * k, wsGestureLayoutIdRef.current);
-          /* 整組佈局的兩指旋轉，手感跟一般圖片、文字同一套：
-             ① 先有一段「不動區」——轉不到 ROT_START 度就當成純縮放，
-                免得只是想放大卻不小心歪掉；
-             ② 超過門檻之後把門檻那一段扣掉再開始轉，跨過去的瞬間不會跳一下；
-             ③ 靠近 0/90/180/270 就吸正。 */
-          {
-            const ROT_START = 8, ROT_SNAP = 6;
-            const wrap180 = (v: number) => ((v + 180) % 360 + 360) % 360 - 180;
-            const ang2 = Math.atan2(
-              e.touches[1].clientY - e.touches[0].clientY,
-              e.touches[1].clientX - e.touches[0].clientX
-            ) * 180 / Math.PI;
-            let dRot = wrap180(ang2 - g.startAngle);
-            if (!g.rotOn) {
-              if (Math.abs(dRot) < ROT_START) dRot = 0;
-              else { g.rotOn = true; g.rotBias = dRot > 0 ? ROT_START : -ROT_START; }
-            }
-            if (g.rotOn) {
-              dRot -= (g.rotBias || 0);
-              let rot = ((g.baseLayoutRot + dRot) % 360 + 360) % 360;
-              const nearest = (Math.round(rot / 90) * 90) % 360;
-              if (Math.abs(wrap180(rot - nearest)) <= ROT_SNAP) rot = nearest;
-              patchLayoutT({ rot }, wsGestureLayoutIdRef.current);
-            }
+          // Returning through the dead zone must restore the starting angle.
+          if (Math.abs(angleTravel) > 8 || g.rotOn) {
+            g.rotOn = true;
+            const { rotation: rot } = pinchRotation(g.baseLayoutRot, angleTravel);
+            patchLayoutT({ rot }, wsGestureLayoutIdRef.current);
           }
         } else if (g.kind === 'cell' && g.cellIdx >= 0) {
           applyCellZoom(g.cellIdx, Math.max(1.0, Math.min(5.0, g.baseZoom * k)));
