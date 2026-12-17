@@ -3,7 +3,7 @@ import { dropImgOnUnmount } from '../utils/imgRelease';
 import { canvasToUrl, revokeUrl, revokeUrlsLater } from '../utils/blobUrl';
 import { BusyLayer, HeldBusy, afterBusyPainted } from './BusyLayer';
 import { safeSize } from '../utils/exportLimits';
-import { fullResFromProcessed, originalAt } from '../utils/fullResExport';
+import { fullResFromProcessed, originalAt, requireFullSize } from '../utils/fullResExport';
 /** 讀出畫布像素（GPU 畫布先複製到一般畫布再讀） */
 const readPixels = (c: HTMLCanvasElement): Uint8ClampedArray | null => {
   try {
@@ -20,7 +20,7 @@ import { Icon } from './Icon';
 import { SaveButton } from './SaveButton';
 import { BusySpinner } from './BusySpinner';
 import { ExportActionLift } from './ExportActionLift';
-import { canExportHeic, exportHeic } from '../utils/heicExport';
+import { canExportHeic, exportHeic, exportHeicFromUrl } from '../utils/heicExport';
 import { PREMIUM_GLASS, SAVE_MENU_GLASS, SAVE_MENU_BUTTON } from '../utils/premiumGlass';
 import { openGlassMenu, nativeDialog } from '../utils/nativeGlass';
 import { flushSync } from 'react-dom';
@@ -772,12 +772,11 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
     const c = renderAt(srcImg, full.w, full.h);
     if (!c) return null;
     // 超過手機畫布上限的大照片：在上限內算，再用導向上採樣做出原尺寸（見 utils/fullResExport）
-    if (full.k < 1) {
-      const P = readPixels(c), D = originalAt(srcImg, full.w, full.h);
-      const u = P && await fullResFromProcessed(srcImg, P, D, full.w, full.h, 'image/png');
-      if (u) { c.width = c.height = 0; return u; }
-    }
-    try { return await canvasToUrl(c); } finally { c.width = c.height = 0; }
+    try {
+      if (full.k >= 1) return await canvasToUrl(c);
+      const P = readPixels(c);
+      return P ? await fullResFromProcessed(srcImg, P, originalAt(srcImg, full.w, full.h), full.w, full.h) : null;
+    } finally { c.width = c.height = 0; }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [srcImg, luts, picked, strength]);
 
@@ -806,14 +805,16 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
         const im = new Image();
         if (!src.startsWith('blob:') && !src.startsWith('data:')) im.crossOrigin = 'anonymous';
         im.onload = async () => {
-          const z = safeSize(im.naturalWidth, im.naturalHeight); const c = render(im, z.w, z.h);
-          if (!c) { res(null); return; }
-          if (z.k < 1) {
-            const P = readPixels(c), D = originalAt(im, z.w, z.h);
-            const u = P && await fullResFromProcessed(im, P, D, z.w, z.h, 'image/png').catch(() => null);
-            if (u) { c.width = c.height = 0; res(u); return; }
-          }
-          canvasToUrl(c).then(res, () => res(null)).finally(() => { c.width = c.height = 0; });
+          let c: HTMLCanvasElement | null = null;
+          try {
+            const z = safeSize(im.naturalWidth, im.naturalHeight);
+            c = render(im, z.w, z.h);
+            if (!c) return res(null);
+            if (z.k >= 1) return res(await canvasToUrl(c));
+            const P = readPixels(c);
+            res(P ? await fullResFromProcessed(im, P, originalAt(im, z.w, z.h), z.w, z.h) : null);
+          } catch { res(null); }
+          finally { if (c) c.width = c.height = 0; }
         };
         im.onerror = () => res(null);
         im.src = src;
@@ -850,35 +851,46 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
   const saveCanvas = async (canvas: HTMLCanvasElement) => {
     /* App 裡：網頁的無損成品交給原生收尾（廣色域、HDR、10 位元 HEIC、拍攝資訊；見 utils/nativeFinish）。
        大照片先用導向上採樣做出原尺寸的無損 PNG 再交過去 */
+    const big = srcImg && safeSize(srcImg.naturalWidth || srcImg.width, srcImg.naturalHeight || srcImg.height).k < 1;
+    if (big && srcImg) {
+      const P = readPixels(canvas);
+      if (!P) throw new Error('無法讀取仿色圖層');
+      const D = originalAt(srcImg, canvas.width, canvas.height);
+      const directJpeg = !isNative() && exportFormat === 'jpg';
+      const full = (type: 'image/jpeg' | 'image/png') =>
+        fullResFromProcessed(srcImg, P, D, canvas.width, canvas.height, type).then(requireFullSize);
+      const base = await full(directJpeg ? 'image/jpeg' : 'image/png');
+      let file: string | null = null;
+      try {
+        file = isNative() ? await nativeFinish(base, imageSrc, exportFormat) : null;
+        if (!file) {
+          if (exportFormat === 'heic') file = await exportHeicFromUrl(base);
+          else if (exportFormat === 'jpg' && !directJpeg) file = await full('image/jpeg');
+          else file = base;
+        }
+        const preview = requireFullSize(await canvasToUrl(canvas));
+        revokeUrl(finalPreviewRef.current);
+        finalPreviewRef.current = preview;
+        setFinalPreview(preview);
+        putFinal(requireFullSize(file));
+      } catch (error) {
+        if (file && file !== base) revokeUrl(file);
+        file = null;
+        throw error;
+      } finally { if (file !== base) revokeUrl(base); }
+      return;
+    }
     if (isNative()) {
-      const big = srcImg && safeSize(srcImg.naturalWidth || srcImg.width, srcImg.naturalHeight || srcImg.height).k < 1;
-      const P = big ? readPixels(canvas) : null, D = big && P ? originalAt(srcImg!, canvas.width, canvas.height) : null;
-      const base = big ? (P && D ? await fullResFromProcessed(srcImg!, P, D, canvas.width, canvas.height, 'image/png') : null) : await canvasToUrl(canvas);
+      const base = await canvasToUrl(canvas);
       const fin = base ? await nativeFinish(base, imageSrc, exportFormat) : null;
       if (fin) {
-        const previewUrl = big ? await canvasToUrl(canvas) : base!;
-        if (big && base) revokeUrl(base);
         revokeUrl(finalPreviewRef.current);
-        finalPreviewRef.current = previewUrl;
-        setFinalPreview(previewUrl);
+        finalPreviewRef.current = base;
+        setFinalPreview(base);
         putFinal(fin);
         return;
       }
       if (base) revokeUrl(base);
-    }
-    /* 超過手機畫布上限的大照片：這張是上限內算的，用導向上採樣做出原尺寸檔案（見 utils/fullResExport）；
-       預覽與歷史紀錄用上限內那張就夠 */
-    if (srcImg && safeSize(srcImg.naturalWidth || srcImg.width, srcImg.naturalHeight || srcImg.height).k < 1 && exportFormat !== 'heic') {
-      const P = readPixels(canvas), D = originalAt(srcImg, canvas.width, canvas.height);
-      const big = P ? await fullResFromProcessed(srcImg, P, D, canvas.width, canvas.height, exportFormat === 'jpg' ? 'image/jpeg' : 'image/png') : null;
-      if (big) {
-        const previewUrl = await canvasToUrl(canvas);
-        revokeUrl(finalPreviewRef.current);
-        finalPreviewRef.current = previewUrl;
-        setFinalPreview(previewUrl);
-        putFinal(big);
-        return;
-      }
     }
     // 歷史紀錄和瀏覽器預覽維持無損 PNG；分享出去的檔案用選的編碼
     const previewUrl = await canvasToUrl(canvas);

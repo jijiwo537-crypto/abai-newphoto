@@ -1,3 +1,4 @@
+import { collectRecording, videoReachesEnd } from '../utils/videoCompletion';
 import {RegionLiveRange} from './RegionLiveRange';
 import { shrinkSeamShared } from '../utils/seamlessPreview';
 import { measureCollageRasterWeights } from '../utils/collageRasterAudit';
@@ -8623,9 +8624,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         const stream = (cv as any).captureStream(videoExportFps || preferredVideoFrameRate(vids));
         exportStream=stream;
         const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: videoBitrateFor(cv.width, cv.height, videoExportFps || preferredVideoFrameRate(vids)) });
-        const chunks: Blob[] = [];
-        rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-        const done = new Promise<Blob>(res => { rec.onstop = () => res(new Blob(chunks, { type: mime || 'video/webm' })); });
+        const finishRecording = collectRecording(rec, mime);
         rec.start();
         await new Promise<void>(resolve => {
           const t0 = performance.now();
@@ -8639,22 +8638,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           };
           requestAnimationFrame(frame);
         });
-        rec.stop();
-        /* onstop 也有不回來的時候（編碼器被系統收走時就會這樣）。
-           等超過就拿手上已經收到的片段湊一段出來，不要讓進度條停在那裡
-           —— 那一層蓋著返回鍵，卡住就等於退不出去。 */
-        blob = await Promise.race([
-          done,
-          new Promise<Blob>(res => setTimeout(
-            () => res(new Blob(chunks, { type: mime || 'video/webm' })), 8000)),
-        ]);
+        if (rec.state !== 'inactive') rec.stop();
+        if (!videoAbortRef.current) blob = await finishRecording();
       }
       if (!blob) return;
       // 取消：錄到一半的東西直接丟掉，什麼都不改
       if (videoAbortRef.current) return;
       if(!blob.size)throw Error('影片編碼沒有產生資料');
       /* 交給成品頁之前先確認真的播得出來：播不出來就明確報錯，不要顯示一個空白的成功畫面 */
-      if(!(await isPlayableVideo(blob)))throw Error('影片輸出失敗，請換一個畫質或稍後再試');
+      if(!(await videoReachesEnd(blob, span)))throw Error('影片輸出失敗，請換一個畫質或稍後再試');
       revokeUrl(finalUrlRef.current);
       revokeUrl(finalPreviewRef.current); finalPreviewRef.current = null; setFinalPreview(null);
       const url = URL.createObjectURL(blob);

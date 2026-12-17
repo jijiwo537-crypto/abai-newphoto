@@ -169,17 +169,19 @@ export function setSaveContext(ctx: SaveContext | null) { saveContext = ctx; }
 export interface SaveOutcome { status: 'saved' | 'failed'; error?: string }
 /** 存進相簿。回傳 null＝不是 App 或這版 App 沒有相簿外掛（呼叫端走原本的分享／下載） */
 /** buzz：存好時要不要在這裡就震動（不給＝要）。成品頁自動存檔時傳 false：震動改由成品頁在「畫面真的掀開」的那一格震（見 SaveButton） */
-export async function saveToPhotos(files: File[], buzz = true): Promise<SaveOutcome | null> {
+export async function saveToPhotos(files: File[], buzz = true, onCommitted?: () => void): Promise<SaveOutcome | null> {
   const p = await nativePhotos();
+  if (!p) return null;
+  return writePhotoBatch(files, options => p.save(options), buzz, onCommitted);
+}
+
+// 只建立新成品，不覆蓋相簿來源。將相簿寫入與檔案準備分離，方便驗證部分失敗。
+export async function writePhotoBatch(files: File[], write: NativePhotosApi['save'], buzz: boolean,
+  onCommitted?: () => void): Promise<SaveOutcome | null> {
   const img = await nativeImage();
-  if (!p || !img) return null;
+  if (!img) return null;
   return withBackgroundTask('abai-save', async () => {
     let ok = 0, error = '';
-    /* 一律存成一張新照片（不覆蓋原圖）：使用者要的是「多一張成品」 */
-    const single: SaveContext | null = null;
-    if (single?.assetId) {
-      try { await p.authorize({ level: 'readWrite' }); } catch { /* 沒給就存成新照片 */ }
-    }
     for (const f of files) {
       let path = '';
       /* 原生本來就有這個檔（成品直接在原生編碼好的、從相簿選進來的）：直接存那個檔，不再搬一次；那個檔不是這裡建的，不刪 */
@@ -188,15 +190,14 @@ export async function saveToPhotos(files: File[], buzz = true): Promise<SaveOutc
         const ext = (f.name.includes('.') ? f.name.split('.').pop()! : (f.type.split('/')[1] ?? 'jpg')).toLowerCase();
         path = own || await blobToNativeFile(f, ext);
         const kind = f.type.startsWith('video') ? 'video' : 'photo';
-        await p.save({
-          path, kind,
-          assetId: single?.assetId,
-          adjustment: single?.adjustment ? JSON.stringify({ app: 'abai', v: 1, at: Date.now(),
-            state: typeof single.adjustment === 'function' ? (single.adjustment as () => unknown)() : single.adjustment }) : undefined,
-        });
+        const result = await write({ path, kind });
+        if (!result.saved) throw new Error('相簿未確認儲存成功');
         ok++;
+        onCommitted?.();
       } catch (e: any) {
         error = String(e?.message ?? e ?? '');
+        // 續存模式保留順序，沒有進度回呼的舊呼叫端仍逐一嘗試。
+        if (onCommitted) break;
       } finally {
         if (path && !own) img.remove({ path }).catch(() => {});
       }

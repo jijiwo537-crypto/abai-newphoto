@@ -38,7 +38,7 @@ import { ColorMatchStudio } from './ColorMatchStudio';
 import { TemplatePanel } from './TemplatePanel';
 import { ComposeStudio, COMPOSE_WARMUP_CLASSES } from './ComposeStudio';
 import { safeScale, MOBILE_MAX_PIXELS } from '../utils/exportLimits';
-import { buildTransfer, exportFullRes, workingResUrl } from '../utils/fullResExport';
+import { buildTransfer, exportFullRes, requireFullSize } from '../utils/fullResExport';
 import { LUT_DEFAULT_AMOUNT, lutDefaultAmount, lutMaxAmount } from '../utils/photoFx';
 import { setLutCap } from '../utils/effectControlValues';
 import { GLOW_FX_IDS, hasGlow, glowSig, stripGlow, pickGlow } from '../utils/glowFx';
@@ -8758,8 +8758,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const D = keep.data; keep.data = null;
     const pw = proc.width, ph = proc.height;
     const P = proc.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, pw, ph).data;
-    if (!D || D.length !== P.length) return encodeAndFree(proc, type, quality);
     proc.width = proc.height = 0;
+    if (!D || D.length !== P.length) throw new Error('原尺寸比對資料不足，請重試');
     const T = buildTransfer(P, D, pw, ph);
     stabilityCrumb(`存檔：套回原尺寸 ${pw}×${ph}→${out!.w}×${out!.h}`, true);
     const url = await exportFullRes({
@@ -8770,8 +8770,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         ctx.setTransform(1, 0, 0, 1, 0, 0);
       },
     }, T, type);
-    // 原尺寸重試也失敗：存手機上算好的那張（畫面正確），不要存出空的
-    return url || workingResUrl(P, pw, ph, type);
+    return requireFullSize(url);
   };
   /* ── 廣色域＋高位元存檔（App 才有）────────────────────────────────
      只用了「顏色類」調整的照片（濾鏡、曝光、對比、色溫、HSL、色輪、曲線…）：顏色整條是一個純 RGB→RGB
@@ -9814,7 +9813,13 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
             setFinalImages(out);
             setFinalImage(out[safeIdx] || out[0]);
             setSaveState('success');
-        } catch (e) { console.error("Save failed", e); if (request === saveRequestRef.current) setSaveState('idle'); }
+        } catch (e) {
+          console.error('Save failed', e);
+          if (request === saveRequestRef.current) {
+            setSaveState('idle');
+            alert('無法完成匯出，已保留編輯，請重試。');
+          }
+        }
         finally { if (request === saveRequestRef.current) saveBusyRef.current = false; releasePixelPool(30000); }
     }, 100);
   };

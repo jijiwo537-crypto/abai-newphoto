@@ -32,7 +32,7 @@ import { findHealSource, fallbackHealSource, sideHealSource, applyHeal, strokeCo
 import { safeScale } from '../utils/exportLimits';
 import { useStudioGeo } from './studioGeo';
 import { isGeoIdentity, type GeoParams } from '../utils/compose';
-import { fullResFromProcessed } from '../utils/fullResExport';
+import { fullResFromProcessed, requireFullSize } from '../utils/fullResExport';
 import { StrokeLayer, STROKE_INNER, wrinkleStrength, smoothStrength, smoothInvalidate, type StrokeKind } from '../utils/beauty/strokeFilter';
 
 // 互動時的運算解析度。全解析度即時運算會爆手機記憶體，所以要縮，
@@ -210,7 +210,7 @@ export async function renderBeautyOn(src: string, ops: Op[], count: number, sess
   ctx.drawImage(img, 0, 0, FW, FH);
   const base = ctx.getImageData(0, 0, FW, FH);
   // 超過手機畫布上限的大照片：先在上限內算，最後用導向上採樣做出原尺寸（見 utils/fullResExport）
-  const big = safeScale(img.width, img.height) < 1;
+  const big = sc < 1;
   const orig = big ? base.data.slice() : null;
   const field = createLiquifyField(FW, FH);
   replayOps(ops, count, base, field, FW, FH, FW / sessionW);
@@ -221,8 +221,7 @@ export async function renderBeautyOn(src: string, ops: Op[], count: number, sess
   } else ctx.putImageData(base, 0, 0);
   if (orig) {
     const P = ctx.getImageData(0, 0, FW, FH).data; c.width = c.height = 0;
-    const u = await fullResFromProcessed(img, P, orig, FW, FH, 'image/png');
-    if (u) return u;
+    return requireFullSize(await fullResFromProcessed(img, P, orig, FW, FH, 'image/png'));
   }
   const url = await canvasToUrl(c);
   c.width = c.height = 0;
@@ -1612,7 +1611,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     const base = ctx.getImageData(0, 0, FW, FH);
     const k = FW / s.W;
     // 超過手機畫布上限的大照片：先在上限內算，最後用導向上採樣做出原尺寸（見 utils/fullResExport）
-    const big = safeScale(img.width, img.height) < 1;
+    const big = sc < 1;
     const orig = big ? base.data.slice() : null;
 
     const field = createLiquifyField(FW, FH);
@@ -1627,8 +1626,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     }
     if (orig) {
       const P = ctx.getImageData(0, 0, FW, FH).data; c.width = c.height = 0;
-      const u = await fullResFromProcessed(img, P, orig, FW, FH, type);
-      if (u) return u;
+      return requireFullSize(await fullResFromProcessed(img, P, orig, FW, FH, type));
     }
     try { return await canvasToUrl(c, type, q); } finally { c.width = c.height = 0; }
     } finally { img.removeAttribute('src'); }
@@ -1678,28 +1676,33 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     setShowOriginal(false);
     setSaveState('processing');
     setTimeout(async () => {
-      /* 「儲存中」那一層確定畫到螢幕上才開始算 */
-      await afterBusyPainted();
-      const fmt = exportFormatRef.current;
-      /* App 裡：先做無損 PNG，交給原生收尾（廣色域、HDR、10 位元 HEIC、拍攝資訊；見 utils/nativeFinish）；做不到才照舊用網頁編碼 */
-      const png = isNative() || fmt !== 'jpg' ? await exportFullRes('image/png') : null;
-      /* 有搬過像素（液化、修補、去痘）：原圖的位置對不上成品，不補廣色域，只交給原生編碼、寫入拍攝資訊 */
-      const moved = !!sessionRef.current && (beautyMovesPixels(sessionRef.current.ops.slice(0, sessionRef.current.opsApplied)) || sessionRef.current.lq.max > 0);
-      const fin = png ? (moved ? await nativeEncodeWithMeta(png, nativePathOf(imageSrc), fmt) : await nativeFinish(png, imageSrc, fmt)) : null;
-      let url = fin ?? (fmt !== 'jpg' ? png : await exportFullRes('image/jpeg'));
-      if (!fin && fmt === 'jpg' && png) revokeUrl(png);
-      if (fin && png) revokeUrl(png);
-      /* HEIC：先做無損 PNG，再交給原生編碼器（跟編輯器同一條） */
-      if (url && fmt === 'heic' && !fin) {
-        try { const h = await exportHeicFromUrl(url); if (h) { revokeUrl(url); url = h; } } catch { /* 轉不了就存 PNG */ }
-      }
-      if (url) {
+      let png: string | null = null;
+      try {
+        /* 「儲存中」那一層確定畫到螢幕上才開始算 */
+        await afterBusyPainted();
+        const fmt = exportFormatRef.current;
+        /* App 裡：先做無損 PNG，交給原生收尾（廣色域、HDR、10 位元 HEIC、拍攝資訊；見 utils/nativeFinish）；做不到才照舊用網頁編碼 */
+        png = isNative() || fmt !== 'jpg' ? await exportFullRes('image/png') : null;
+        /* 有搬過像素（液化、修補、去痘）：原圖的位置對不上成品，不補廣色域，只交給原生編碼、寫入拍攝資訊 */
+        const moved = !!sessionRef.current && (beautyMovesPixels(sessionRef.current.ops.slice(0, sessionRef.current.opsApplied)) || sessionRef.current.lq.max > 0);
+        const fin = png ? (moved ? await nativeEncodeWithMeta(png, nativePathOf(imageSrc), fmt) : await nativeFinish(png, imageSrc, fmt)) : null;
+        let url = fin ?? (fmt !== 'jpg' ? png : await exportFullRes('image/jpeg'));
+        /* HEIC：先做無損 PNG，再交給原生編碼器（跟編輯器同一條） */
+        if (url && fmt === 'heic' && !fin) {
+          try { const h = await exportHeicFromUrl(url); if (h) { url = h; } } catch { /* 轉不了就存 PNG */ }
+        }
+        if (!url || url === 'data:,') throw new Error('無法建立成品');
+        if (url === png) png = null;
         revokeUrl(finalUrlRef.current);
         finalUrlRef.current = url;
         setFinalImage(url);
         setSaveState('success');
+      } catch {
+        setSaveState('idle');
+        alert('人像成品儲存失敗，已保留編輯，請重試。');
+      } finally {
+        if (png) revokeUrl(png);
       }
-      else setSaveState('idle');
     }, 40);
   };
 

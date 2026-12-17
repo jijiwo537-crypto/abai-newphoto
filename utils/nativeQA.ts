@@ -4510,6 +4510,10 @@ export async function runNativeQA(forced?: string) {
     else if (scenario === 'gallery') await scenarioGallery();
     else if (scenario === 'camfx') await scenarioCamFx();
     else if (scenario === 'occupancy') await scenarioOccupancy();
+    else if (scenario === 'p0check') {
+      const { verifyExports } = await import('../tests/quality/p0check');
+      await verifyExports(log, () => encodeTest('native', 60));
+    }
     else if (scenario === 'pixelcheck') await scenarioPixelCheck();
     else if (scenario === 'widesave') await scenarioWideSave();
     else if (scenario === 'stickerperf') await scenarioStickerPerf();

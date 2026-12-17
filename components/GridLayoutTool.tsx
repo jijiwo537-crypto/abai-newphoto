@@ -1,3 +1,4 @@
+import { collectRecording, videoReachesEnd, IncompleteVideoError } from '../utils/videoCompletion';
 import { createLayoutExportImages } from '../utils/layoutExportImages';
 import { shrinkSeamShared } from '../utils/seamlessPreview';
 import { dropImgOnUnmount } from '../utils/imgRelease';
@@ -113,7 +114,7 @@ import { TEMPLATE_MAP } from '../utils/layoutTemplates';
 import {SOLID_PLUS_PATH,emptyCellSeparators} from '../utils/photoCellChrome';
 import { FONTS, FONT_CATEGORIES, FONT_SAMPLE, FontCategory, DEFAULT_FONT, SYMBOL_FONT, ensureFont, ensureItalic, knownItalic, fontCssLoaded, waitForFont, fontStack, prepareFontSample, primeCanvasFont, ensureTextFonts, downloadFontFully } from '../utils/fonts';
 import { videoPoster } from '../utils/videoPoster';
-import { canEncodeFrames, encodeCanvasFrames, isPlayableVideo, seekVideosTo } from '../utils/frameExactVideo';
+import { canEncodeFrames, encodeCanvasFrames, seekVideosTo } from '../utils/frameExactVideo';
 import { sourceHasAlpha, lutMaxAmount, warmPhotoFxSurface, markDirectSource } from '../utils/photoFx';
 import { strokeAlphaContour } from '../utils/alphaStroke';
 import { PhotoFx, ADJUST_KEYS, applyPhotoFx, releasePhotoFxSurface, settlePhotoFx, hasPhotoFx, loadLut, getLoadedLut, bakePhotoFxLut, lutDefaultAmount, colorKeyOf, getNoisePattern, warmEditorLuts } from '../utils/photoFx';
@@ -16658,12 +16659,17 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
               audioSources: vids.length ? vids : undefined,   // 原聲：App 裡原生編碼時混進成品（這一頁上的影片）
             });
             /* 播不出來的檔案不交出去：當作這條路失敗，改走下面的即時錄影 */
-            if (blob && !videoAbortRef.current && !cancelled() && !(await isPlayableVideo(blob))) blob = null;
+            if (blob && !videoAbortRef.current && !cancelled() && !(await videoReachesEnd(blob, dur))) {
+              throw new IncompleteVideoError(`第 ${pageIdx + 1} 頁影片不完整，請重試`);
+            }
             if (blob || videoAbortRef.current || cancelled()) {
               vidDone++;
               return blob ? URL.createObjectURL(blob) : '';
             }
-          } catch { /* 編碼器中途失敗：退回即時錄影 */ }
+          } catch (error) {
+            if (error instanceof IncompleteVideoError) throw error;
+            // 編碼器不可用時保留既有即時錄影路徑。
+          }
           finally {
             vids.forEach((v, i) => { if (wasPlaying[i]) { try { v.play().catch(() => {}); } catch { /* ignore */ } } });
           }
@@ -16677,13 +16683,12 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           ({ rc, composite, dur, vids } = await preparePageVideo(pageIdx, pageLeft, true));
         }
 
+        if (typeof MediaRecorder === 'undefined') throw new Error('此裝置無法錄製影片');
         const mime = collageVideoMime(videoExportFormat);
         if(!mime)throw Error('此裝置不支援所選的影片格式');
         const stream = rc.captureStream(videoExportFps||preferredVideoFrameRate(vids));
         const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: videoBitrateFor(rc.width, rc.height, videoExportFps || preferredVideoFrameRate(vids)) });
-        const chunks: Blob[] = [];
-        rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-        const done = new Promise<Blob>(res => { rec.onstop = () => res(new Blob(chunks, { type: mime || 'video/webm' })); });
+        const finishRecording = collectRecording(rec, mime);
         rec.start();
         // 錄影開始之後才播，第一帧才會剛好是影片的第 0 秒
         vids.forEach(v => { try { v.play().catch(() => {}); } catch { /* ignore */ } });
@@ -16709,13 +16714,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         });
         if (rec.state !== 'inactive') rec.stop();
         stream.getTracks().forEach(track => track.stop());
-        /* onstop 不回來的時候（編碼器被系統收走就會這樣）就拿手上已經收到的
-           片段湊一段出來 —— 不要讓整個匯出停在那裡。 */
-        const blob = await Promise.race([
-          done,
-          new Promise<Blob>(res => setTimeout(
-            () => res(new Blob(chunks, { type: mime || 'video/webm' })), 8000)),
-        ]);
+        if (videoAbortRef.current || cancelled()) return '';
+        const blob = await finishRecording();
+        if (!await videoReachesEnd(blob, dur)) throw new Error(`第 ${pageIdx + 1} 頁影片不完整，請重試`);
         vidDone++;
         return URL.createObjectURL(blob);
       };
@@ -16777,7 +16778,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
          有影片也有圖片 → 文案「正在匯出成品」。 */
       /* live 那條路不錄影（改成現場合成），所以也沒有「錄到第幾成」可言 —— 算 0。 */
       const videoPages = (stillOnly || live) ? 0 : pages.reduce(
-        (n, _p, i) => n + (pageHasVideo(i) && typeof MediaRecorder !== 'undefined' ? 1 : 0), 0);
+        (n, _p, i) => n + (pageHasVideo(i) ? 1 : 0), 0);
       vidTotal = videoPages;
       /* stillOnly 時根本不會去錄影片，那個進度畫面就不能跳出來
          （它是整片蓋住的一層，閃一下很明顯）。 */
@@ -16795,7 +16796,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         if (hasVideo && live) {
           // 現場合成：畫布留給呼叫端，這一頁再往下走一次，出一張靜態圖當底
           livePages[pageIdx] = await livePageCanvas(pageIdx, pageLeft);
-        } else if (hasVideo && !stillOnly && typeof MediaRecorder !== 'undefined') {
+        } else if (hasVideo && !stillOnly) {
           urls.push(await recordPageVideo(pageIdx, pageLeft));
           kinds.push('video');
           continue;

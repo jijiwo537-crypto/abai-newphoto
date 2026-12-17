@@ -1,4 +1,3 @@
-import { canvasToUrl } from './blobUrl';
 /* 原尺寸存檔（超過手機畫布上限的大照片，例如 48MP）
  *
  * iPhone 的 Safari 單張畫布最多約 1677 萬像素，48MP 照片（約 4900 萬）放不進任何一張畫布，
@@ -230,11 +229,10 @@ async function exportFullResOnce(src: StripSource, T: Transfer, type: 'image/jpe
   }
 }
 
-/** 原尺寸做不出來（重試也失敗）時的最後退路：存手機上算好的那張（工作解析度），畫面正確、一定存得出來 */
-export function workingResUrl(P: Uint8ClampedArray, pw: number, ph: number, type: 'image/jpeg' | 'image/png'): Promise<string> {
-  const c = document.createElement('canvas'); c.width = pw; c.height = ph;
-  c.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(P), pw, ph), 0, 0);
-  return canvasToUrl(c, type, 1).finally(() => { c.width = c.height = 0; });
+/** 工作圖只供預覽。原尺寸工作失敗必須交還呼叫端重試。 */
+export function requireFullSize(url: string | null): string {
+  if (!url || url === 'data:,') throw new Error('原尺寸影像處理失敗，請重試');
+  return url;
 }
 
 /** 12/12：App 裡交給原生做同一套導向上採樣（ABAIPipeline.transferFullRes）：原生自己解原尺寸原圖，網頁不必把 4800 萬像素畫進 WebKit、
@@ -273,7 +271,7 @@ export async function fullResFromProcessed(img: CanvasImageSource & { width: num
   (globalThis as any).__abaiLastTransfer = 'web';
   const T = buildTransfer(P, D, pw, ph);
   const url = await exportFullRes({ W, H, drawStrip: (ctx, y0, h) => ctx.drawImage(img, 0, y0, W, h, 0, 0, W, h) }, T, type);
-  return url || workingResUrl(P, pw, ph, type);
+  return requireFullSize(url);
 }
 
 /** 同尺寸的原圖像素（給 fullResFromProcessed 用） */

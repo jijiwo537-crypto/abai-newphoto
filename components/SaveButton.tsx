@@ -12,10 +12,11 @@ import { saveToPhotos, noteExportForReview } from '../utils/nativePhotos';
  *   沒有 Web Share 的瀏覽器則退回一張一張下載。檔案在按鈕出現時就先備好 ——
  *   navigator.share 中間不能 await，一 await 就失去「暫時性啟用」，Safari 會擋掉。
  * ‧ App：成品一做好就自動存進相簿（按「儲存」就是存檔，不用再按一次），
- *   按鈕顯示「已存到相簿」；想再存一份可以再按。
+ *   按鈕顯示「已存到相簿」；再按一次開啟分享。
  */
-/** 已經自動存過的成品（同一份不重複存，例如成品頁重新顯示時） */
-const autoSaved = new Set<string>();
+// 只保留進度，不長期持有成品 File。重掛同一份作品時可接回進行中的工作。
+type SaveJob = { committed: number; running?: ReturnType<typeof saveToPhotos> };
+const jobs = new Map<string, SaveJob>();
 /** 成品頁準備好之前（App 還要等存相簿）蓋著的那一層：接手剛剛的「匯出中」，照原樣繼續顯示（見 BusyLayer） */
 /** 上一層是有百分比／取消鍵的匯出畫面（兩個拼圖的影片匯出）：那種才照原樣接手 */
 const wantsSnapshot = () => !!document.querySelector('[data-busy-layer]:not([data-held-busy])');
@@ -33,70 +34,92 @@ function coverLayer() {
 }
 /** 已經算過「儲存成功一次」的成品 */
 const reviewCounted = new Set<string>();
-/** 自動存檔已經結束（成功或失敗）的成品：成品頁不再蓋著 */
-const autoDone = new Set<string>();
-/** 自動存檔結束了、還沒震的那一下（成品頁掀開的那一格才震）：成功或失敗 */
-const pendingBuzz = new Map<string, 'success' | 'error'>();
-export const SaveButton: React.FC<{
+type SaveProps = {
   urls: string[];
+  writeFiles?: typeof saveToPhotos;
   className?: string;
   /** 自己指定字樣，不給就依張數與類型自動決定 */
   label?: string;
   /** 這個工具的儲存要算進「請評分」的次數（編輯、仿色、創意拼圖、跨頁拼圖） */
   review?: boolean;
-}> = ({ urls, className, label, review = false }) => {
+};
+export function SaveButton(props: SaveProps) {
+  // 成品更換必須同步清除舊檔。等到 effect 才清，另一個 effect 仍會拿到上一批。
+  return <SaveSession key={JSON.stringify(props.urls)} {...props} />;
+}
+
+function SaveSession({ urls, className, label, review = false, writeFiles = saveToPhotos }: SaveProps) {
   const [files, setFiles] = useState<File[]>([]);
   /* App 裡直接存進相簿：按下去顯示「儲存中…」，存好變成「已存到相簿」，失敗就說原因 */
   const [phase, setPhase] = useState<'idle' | 'saving' | 'saved'>('idle');
-  const [, setTick] = useState(0);
-  /** 成品頁上的圖片／影片都已經解好、畫得出來了（之前一直蓋著轉圈，不露出空的黑畫面） */
   const [mediaReady, setMediaReady] = useState(false);
-  const key = urls.join('|');
-  useEffect(() => { setPhase('idle'); }, [key]);
+  const [prepareFailed, setPrepareFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [uncovered, setUncovered] = useState(false);
+  const [remaining, setRemaining] = useState(0);
+  const buzz = useRef<'success' | 'error' | null>(null);
+  const alive = useRef(false);
+  const key = JSON.stringify(urls);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
+
   const save = async (auto = false) => {
     if (!isNative()) { void shareFiles(files); return; }
-    if (phase === 'saving') return;
+    const job: SaveJob = jobs.get(key) ?? { committed: 0 };
+    jobs.set(key, job);
+    if (job.committed === files.length) { setPhase('saved'); setUncovered(true); return; }
     setPhase('saving');
-    /* 自動存檔：存好的當下先不震 —— 那時「儲存中」那層可能還蓋著（成品頁的圖還在解、或還沒輪到畫面更新），
-       震動會比看到成品頁早。記下來，等那層真的掀開、成品頁畫上螢幕的那一格再震（見下面 covering） */
-    const r = await saveToPhotos(files, !auto);
-    if (auto) pendingBuzz.set(key, r?.status === 'saved' ? 'success' : 'error');
-    if (!r) { setPhase('idle'); void shareFiles(files); return; }
-    if (r.status === 'saved') {
+    // 超時只允許離開，原生寫入結果未明之前不可重送。
+    const timer = window.setTimeout(() => setUncovered(true), 30000);
+    try {
+      job.running ??= writeFiles(files.slice(job.committed), !auto, () => { job.committed++; })
+        .finally(() => { job.running = undefined; });
+      const r = await job.running;
+      if (!alive.current) return;
+      if (!r && !job.committed) { setPhase('idle'); void shareSheet(files); return; }
+      if (r?.status !== 'saved') throw new Error(r?.error || '請再試一次');
+      if (auto) buzz.current = 'success';
       setPhase('saved');
-      /* 同一份成品只算一次「儲存成功」（一次存五張也是一次；同一份再按一次儲存也不重複算） */
       if (review && !reviewCounted.has(key)) { reviewCounted.add(key); noteExportForReview(); }
-      return;
+    } catch (error) {
+      if (!alive.current) return;
+      if (auto) buzz.current = 'error';
+      setPhase('idle');
+      setRemaining(files.length - job.committed);
+      const reason = error instanceof Error ? error.message : String(error);
+      const message = /denied|權限|authoriz/i.test(reason)
+        ? '請在設定中允許加入照片後重試。' : reason;
+      alert(`已儲存 ${job.committed}/${files.length}。可從第 ${job.committed + 1} 個檔案重試。\n${message}`);
+    } finally {
+      clearTimeout(timer);
+      if (alive.current) setUncovered(true);
     }
-    setPhase('idle');
-    alert(/denied|權限|authoriz/i.test(r.error || '')
-      ? '沒有存到相簿的權限。請到「設定 → ABAI → 照片」打開「僅限加入照片」後再試一次。'
-      : `存檔失敗：${r.error || '請再試一次'}`);
   };
 
   useEffect(() => {
-    if (!urls.length) { setFiles([]); return; }
-    let alive = true;
-    setFiles([]);
-    prepareFiles(urls, 'abai').then(fs => { if (alive) setFiles(fs); }).catch(() => {});
-    return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-
-  /* App：檔案備好就自動存進相簿 */
-  useEffect(() => {
-    if (!isNative() || !files.length || autoSaved.has(key)) return;
-    autoSaved.add(key);
-    let done = false;
-    const uncover = () => {
-      if (done) return; done = true;
-      autoDone.add(key); setTick(t => t + 1);
+    if (!urls.length) return;
+    let live = true;
+    const fail = () => {
+      if (!live) return;
+      live = false;
+      setPrepareFailed(true);
+      finishHeldBusy();
     };
-    /* 保險：存檔 30 秒都沒回來就先掀開，不讓畫面一直蓋著 */
-    const t = setTimeout(uncover, 30000);
-    void save(true).finally(() => { clearTimeout(t); uncover(); });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [files, key]);
+    const timer = window.setTimeout(fail, 30000);
+    prepareFiles(urls, 'abai').then(fs => {
+      if (!live) return;
+      if (fs.length !== urls.length) fail();
+      else setFiles(fs);
+    }, fail).finally(() => clearTimeout(timer));
+    return () => { live = false; clearTimeout(timer); };
+  }, [key, attempt]);
+
+  useEffect(() => {
+    if (!isNative() || !files.length) return;
+    void save(true);
+  }, [files]);
 
   const ready = files.length > 0;
   const videos = files.filter(f => f.type.startsWith('video')).length;
@@ -135,13 +158,13 @@ export const SaveButton: React.FC<{
     all.then(() => requestAnimationFrame(() => requestAnimationFrame(() => { if (alive) setMediaReady(true); })));
     return () => { alive = false; };
   }, [key]);
-  const covering = urls.length > 0 && (!mediaReady || (isNative() && !autoDone.has(key)));
+  const covering = urls.length > 0 && !prepareFailed && (!mediaReady || (isNative() && !uncovered));
   /* 「儲存中」那層掀開了：這次 render 已經畫上螢幕（useEffect 在畫面更新之後才跑），這一刻震動 —— 看到成品頁跟震動是同一瞬間 */
   useEffect(() => {
     if (covering) return;
-    const k = pendingBuzz.get(key);
+    const k = buzz.current;
     if (!k) return;
-    pendingBuzz.delete(key);
+    buzz.current = null;
     /* 「儲存中」那一層是跨工具共用的同一個元素，最後一個人放手後還會多留 1.2 秒（讓算完圖接著存相簿接得上）——
        存相簿已經結束、不會再有人接手了，所以叫它下一格就拿掉；等它真的從畫面上消失、畫出去之後才震 */
     finishHeldBusy();
@@ -154,12 +177,12 @@ export const SaveButton: React.FC<{
       ref={btnRef}
       data-save-btn=""
       /* App 裡存好之後（按鈕顯示「已存到相簿」），再按一次不是再存一份，而是叫出 iOS 原生的分享面板 */
-      onClick={(e) => { e.stopPropagation(); if (!ready) return; if (isNative() && phase === 'saved') void shareSheet(files); else void save(); }}
-      disabled={!ready || phase === 'saving'}
+      onClick={(e) => { e.stopPropagation(); if (prepareFailed) { setPrepareFailed(false); setAttempt(n => n + 1); return; } if (!ready) return; if (isNative() && phase === 'saved') void shareSheet(files); else void save(); }}
+      disabled={(!ready && !prepareFailed) || phase === 'saving'}
       className={className ?? `h-12 rounded-full bg-white text-black font-black tracking-widest uppercase text-sm shadow-lg shadow-white/10 transition-all ${ready ? 'active:scale-95' : 'opacity-40'}`}
     >
-      {!ready ? (isNative() ? '儲存中…' : '準備中…') : phase === 'saving' ? '儲存中…'
-        : phase === 'saved' ? '已存到相簿' : text}
+      {prepareFailed ? '檔案準備失敗，點此重試' : !ready ? (isNative() ? '儲存中…' : '準備中…') : phase === 'saving' ? '儲存中…'
+        : phase === 'saved' ? '已存到相簿' : remaining ? `重試剩餘 ${remaining} 個` : text}
     </button>
 
     </>
