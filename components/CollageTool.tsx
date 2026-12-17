@@ -1,3 +1,4 @@
+import { regionPinchAxis } from '../utils/regionPinch';
 import { pinchRotation } from '../utils/pinchTransform';
 import { collectRecording, videoReachesEnd } from '../utils/videoCompletion';
 import {RegionLiveRange} from './RegionLiveRange';
@@ -2681,7 +2682,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   useEffect(()=>{
     let cancelled=false;
     if(!regionSelectionFeedbackPending.current)return;
-    void awaitPhotoIdle().then(()=>{if(cancelled)return;regionSelectionFeedbackPending.current=false;regionPaintRef.current();});
+    void awaitPhotoIdle().then(()=>{if(cancelled || !regionSelectionFeedbackPending.current)return;regionSelectionFeedbackPending.current=false;regionPaintRef.current();});
     return()=>{cancelled=true;};
   },[selectedRegionPhoto,activeTab]);
   useEffect(()=>{
@@ -3942,7 +3943,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const regionTap=useRef<{id:number;index:number|null;x:number;y:number;moved:boolean}|null>(null);
   const emptyCellTap=useRef<{id:number;index:number;x:number;y:number;moved:boolean}|null>(null);
   const regionScenePinch=useRef(false);
-  const regionGesture=useRef<{index:number;photo:any;cx:number;cy:number;distance:number;w:number;h:number}|null>(null);
+  const regionGesture=useRef<{index:number;photo:any;cx:number;cy:number;distance:number;w:number;h:number;centreX:number;centreY:number}|null>(null);
   const regionLiveUntil=useRef(0);
   const regionSliderHeld=useRef(false);
   /* 任何滑桿按住中（遮罩格數／折射、圖形、文字、圖案…），場景快取都不能
@@ -3970,7 +3971,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 這次重畫只是「換回精確畫法」。這 400ms 內如果又開始拖（拖滑桿、整體特效蓋在上面那層、手放開後的重畫已經排好），
        就不要在拖動中途整張重拼一次（那一下就是「剛開始拖第 2、3 格卡一下」）—— 拖完那次正式重畫一樣是精確畫法，結果相同 */
     regionThumbTimer.current=setTimeout(()=>{regionThumbTimer.current=null;
-      if(regionSliderHeld.current||sliderHeld()||globalSettle.current||(globalOverlay.current&&!winOverlay.current)||performance.now()<regionLiveUntil.current)return;
+      if(regionTouches.current.size || viewMoving() || regionSliderHeld.current||sliderHeld()||globalSettle.current||(globalOverlay.current&&!winOverlay.current)||performance.now()<regionLiveUntil.current)return;
       regionPaintRef.current();},400);
     if(regionPaintRaf.current){cancelAnimationFrame(regionPaintRaf.current);regionPaintRaf.current=0;}
     regionPaintRef.current();
@@ -4106,8 +4107,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const index=selectedRegionPhotoRef.current,region=photoRegionRef.current;
     if(index===null||!region||!regionTouches.current.size){regionGesture.current=null;return;}
     const pts=[...regionTouches.current.values()],a=pts[0],b=pts[1]||a,cell=regionCell(index);
-    if(!cell)return;
-    regionGesture.current={index,photo:{...region.photos[index]},cx:(a.x+b.x)/2,cy:(a.y+b.y)/2,
+    if(!cell || cell.w<=0 || cell.h<=0){regionGesture.current=null;return;}
+    regionGesture.current={centreX:cell.x+cell.w/2,centreY:cell.y+cell.h/2,index,photo:{...region.photos[index]},cx:(a.x+b.x)/2,cy:(a.y+b.y)/2,
       distance:pts.length>1?Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)):0,w:cell.w,h:cell.h};
   };
   useLayoutEffect(()=>{
@@ -4127,6 +4128,18 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if(emptyCellTap.current&&emptyCellTap.current.id!==e.pointerId)emptyCellTap.current.moved=true;
     photoGestureIds.current.add(e.pointerId);
     photoGestureRelease.current??=holdPhotoInteraction();
+    // A previous slider may still own the full-scene overlay. Its settle
+    // timer would suppress live region paints for up to 280 ms or repaint
+    // in the middle of the next gesture. Finish once before handing off.
+    if (simple && globalSettle.current && !regionSliderHeld.current && !sliderHeld()) {
+      clearTimeout(globalSettle.current);
+      globalSettle.current = 0;
+      globalTuneEpoch.current++;
+      globalTunePending.current = null;
+      hideGlobalOverlay();
+      globalLast.current = null;
+      if (photoRegionRef.current) commitRegion(photoRegionRef.current, true);
+    }
     const second=activePointers.current.size||regionTouches.current.size||regionHold.current;
     if(second)cancelRegionHold();
     const source=photoAt(e.clientX,e.clientY);
@@ -4222,8 +4235,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const zoom=Math.max(1,Math.min(8,(d.photo.zoom||1)*(d.distance?Math.hypot(a.x-b.x,a.y-b.y)/d.distance:1)));
     const cover=Math.max(d.w/d.photo.width,d.h/d.photo.height)*zoom;
     const mx=(d.photo.width*cover/d.w-1)/2,my=(d.photo.height*cover/d.h-1)/2;
-    const offsetX=Math.max(-mx,Math.min(mx,(d.photo.offsetX||0)+((a.x+b.x)/2-d.cx)/d.w));
-    const offsetY=Math.max(-my,Math.min(my,(d.photo.offsetY||0)+((a.y+b.y)/2-d.cy)/d.h));
+    const ratio = zoom / (d.photo.zoom || 1);
+    const offsetX = regionPinchAxis(d.photo.offsetX||0,d.cx,(a.x+b.x)/2,d.centreX,d.w,ratio,mx);
+    const offsetY = regionPinchAxis(d.photo.offsetY||0,d.cy,(a.y+b.y)/2,d.centreY,d.h,ratio,my);
     commitRegion({...region,photos:region.photos.map((q,i)=>i===d.index?{...q,zoom,offsetX,offsetY}:q)},true);
   };
   const regionPointerUp=(e:React.PointerEvent)=>{
@@ -10995,7 +11009,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                     photoRegionRef.current = { ...photoRegionRef.current, globalFx: next };
                     /* 把整張拼圖當成「一張照片」來調：拼好的那張不動，每一格只在 GPU 上套一次效果，直接蓋在預覽上
                        （跟編輯單張照片同一種成本）。手停下來才正式重畫一次（切回每一格），畫面就跟存檔完全一樣 */
-                    if (!recolourNative(photoRegionRef.current!) && !showGlobalOverlay(next)) commitRegion(photoRegionRef.current!, true);
+                    // Native colour updates already present the final result, as in
+                    // single-photo tuning. Keep settlement for any prior web overlay.
+                    if (recolourNative(photoRegionRef.current!)) {
+                      if (!globalOverlay.current && !globalSettle.current) return;
+                    } else if (!showGlobalOverlay(next)) commitRegion(photoRegionRef.current!, true);
                     if (globalSettle.current) clearTimeout(globalSettle.current);
                     globalSettle.current = window.setTimeout(() => { globalSettle.current = 0; hideGlobalOverlay(); globalLast.current = null; commitRegion(photoRegionRef.current!, true); }, globalSettleMs());
                   } else if (regionEditing && photoRegionRef.current) {
