@@ -1,3 +1,4 @@
+import { aperturePhoto, releaseQueue } from '../utils/collageHandoff';
 import { regionPinchAxis } from '../utils/regionPinch';
 import { pinchRotation } from '../utils/pinchTransform';
 import { collectRecording, videoReachesEnd } from '../utils/videoCompletion';
@@ -2293,9 +2294,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        抬起的那一刻就記下來，捏合不再用它 */
     const lift = (event: Event) => { if ('pointerId' in event) { liftedPointers.current.add((event as PointerEvent).pointerId); } };
     window.addEventListener('pointerup', lift, true); window.addEventListener('pointercancel', lift, true);
-    const land = (event: Event) => { if ('pointerId' in event) { liftedPointers.current.delete((event as PointerEvent).pointerId); } };
+    const releases = releaseQueue();
+    const land = (event: Event) => { releases.flush(); if ('pointerId' in event) { liftedPointers.current.delete((event as PointerEvent).pointerId); } };
     window.addEventListener('pointerdown', land, true);
-    const finish = (event: Event) => setTimeout(() => {
+    const finish = (event: Event) => releases.enqueue(() => {
       if ('pointerId' in event) liftedPointers.current.delete((event as PointerEvent).pointerId);
       if (event.type === 'blur' || event.type === 'pointercancel'
           || (event.type === 'touchend' && !(event as TouchEvent).touches.length)) {
@@ -2319,12 +2321,13 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       setObjPinching(false);
       setObjStretching(false);
       setGuides([]);
-    }, 0);
+    });
     window.addEventListener('pointerup', finish, true);
     window.addEventListener('pointercancel', finish, true);
     window.addEventListener('touchend', finish, true);
     window.addEventListener('blur', finish);
     return () => {
+      releases.cancel();
       window.removeEventListener('pointerup', finish, true);
       window.removeEventListener('pointerup', lift, true); window.removeEventListener('pointercancel', lift, true);
       window.removeEventListener('pointerdown', land, true);
@@ -6928,7 +6931,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         const holdWork = '';
         spatialWorkKey.current = holdWork || freshWork;
         /* 合成模式的鍵：不含照片自己的調節（照片由原生合成，網頁這層只有照片以外的部分） */
-        const hybridRegion = { ...region, photos: region.photos.map(p => ({ ...p, fx: undefined })) } as typeof region;
+        const nativeCrops = !region.seamless && region.photos.every(p => !!p.src && !!nativeCellPath(p));
+        const hybridRegion = { ...region, photos: region.photos.map(p => aperturePhoto(p, nativeCrops)) };
         /* 整體顏色畫面上只套在照片（邊框、底色不變）：合成模式網頁那層不套整體顏色、鍵也不含它 → 拖「全部照片」調節時這層完全不變 */
         const hybridWork = hashKey(globalSceneKey(hybridRegion, imageTransform) + '|' + lutRevision);
         /* 給專業測試：合成模式的鍵變了是哪一欄在變（12/8：拖「全部照片」時 18 格換了 14 次） */
