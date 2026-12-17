@@ -12809,7 +12809,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       pendingLongPressPosRef.current = null;
       return;
     } else if (e.touches.length === 1) {
-      wasZoomingRef.current = false;
       // 空格子不能拖
       const thisLayout = pages.flatMap(p => p.layouts).find(l => l.id === layoutId);
       if (!thisLayout?.images[idx]?.url) {
@@ -12984,9 +12983,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   };
 
   const handleCellTouchEnd = (e: React.TouchEvent<HTMLDivElement>, idx: number, layoutId: string) => {
-    if (e.touches.length === 0) {
-      wasZoomingRef.current = false;
-    }
+    // 雙指的兩次 touchend 都不能當成點格子。WebKit 不一定送出足夠的 pointermove。
+    if (wasZoomingRef.current || e.type === 'touchcancel') dragOrMoveOccurredRef.current = true;
 
     // 清掉進行中的長按計時器
     if (longPressTimeoutRef.current) {
@@ -14478,6 +14476,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   };
 
   const handleWorkspaceTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    // 第二指可能落在另一個格子或背景，必須由整個工作區記住，直到下一次單指起手。
+    wasZoomingRef.current = e.touches.length >= 2;
     layoutScaleSnapRef.current = null;
     /* 長按尚在等待期間，只要第二根手指落下就確定是雙指手勢。無論第二根
        手指落在同一張圖或畫布其他位置，都立即取消格子圖與自由圖片的長按
