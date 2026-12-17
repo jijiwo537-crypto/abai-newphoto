@@ -285,6 +285,20 @@ final class FilmBox { var cg: CGImage? }
     // The Metal layer is masked and transformed during gestures. Keep the
     // opaque workspace colour underneath it in stationary view coordinates.
     private let workspace = CALayer()
+    private let stageFill = CALayer()
+    // The parent clip is stationary. Keep it below both snapshot and Metal
+    // so that narrowing the Metal mask cannot expose the black web backing.
+    func updateStageFill(_ rect: CGRect?, color: CIColor?) {
+        let area = rect?.intersection(bounds) ?? .null
+        guard let color, !area.isEmpty else {
+            if stageFill.superlayer != nil { stageFill.removeFromSuperlayer() }
+            return
+        }
+        if stageFill.superlayer == nil { workspace.addSublayer(stageFill) }
+        if stageFill.frame != area { stageFill.frame = area }
+        let fill = UIColor(red: color.red, green: color.green, blue: color.blue, alpha: 1).cgColor
+        if stageFill.backgroundColor != fill { stageFill.backgroundColor = fill }
+    }
     var backs: [(rect: CGRect, color: CIColor)] = [] {
         didSet {
             if let parent = superview {
@@ -1308,6 +1322,14 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             /* 網頁的 CSS 顏色是 sRGB（0～255）；半透明的照樣半透明疊（例如黑底上的白色 4%） */
             return (CGRect(x: l, y: t, width: r - l, height: b - t), CIColor(red: cr / 255, green: cg / 255, blue: cb / 255, alpha: ca, colorSpace: ABAIImageCore.sRGB) ?? CIColor(red: cr / 255, green: cg / 255, blue: cb / 255, alpha: ca))
         }
+        var stageClip: CGRect?
+        if let o = call.getObject("workspace"),
+           let l = o["l"] as? NSNumber, let t = o["t"] as? NSNumber,
+           let r = o["r"] as? NSNumber, let b = o["b"] as? NSNumber {
+            let rect = CGRect(x: l.doubleValue, y: t.doubleValue,
+                              width: r.doubleValue - l.doubleValue, height: b.doubleValue - t.doubleValue)
+            if rect.width > 0 && rect.height > 0 { stageClip = rect }
+        }
         var viewClip: CGRect? = nil
         if let vo = call.getObject("view") {
             func d(_ k: String) -> CGFloat? { (vo[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
@@ -1361,6 +1383,11 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             if let a = anim { v.anim = a } else if animStop { v.anim = nil }
             if v.anim != nil { v.resetCompositor(); (v.layer as? CAMetalLayer)?.presentsWithTransaction = false }   // 過場動畫自己算位置、直接上屏：不能留著合成器的位移   // 12/14：停掉動畫跟新位置同一則生效
             v.maskedMargin = min(28, max(0, CGFloat(call.getDouble("maskedMargin") ?? 0)))
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if v.solid?.rect != solid?.rect || v.solid?.color != solid?.color { v.solid = solid; v.setNeedsDisplay() }
+            if let b = backs { v.backs = b.map { (rect: $0.0, color: $0.1) } }
+            v.updateStageFill(stageClip, color: solid?.color)
             v.viewClip = viewClip
             v.canvasRect = canvasRect; v.sceneRect = sceneRect ?? canvasRect; v.moving = moving; v.syncNow = call.getBool("sync") ?? false
             /* 12/16：位置一變，同一格先用合成器移動螢幕上那張（不等背景重畫） */
@@ -1371,8 +1398,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                     ABAICollageLayerView.timingLock.lock(); ABAICollageLayerView.syncLog.append([Double(gen), unix]); if ABAICollageLayerView.syncLog.count > 600 { ABAICollageLayerView.syncLog.removeFirst(ABAICollageLayerView.syncLog.count - 600) }; ABAICollageLayerView.timingLock.unlock()
                 }
             }
-            if v.solid?.rect != solid?.rect || v.solid?.color != solid?.color { v.solid = solid; v.setNeedsDisplay() }
-            if let b = backs { v.backs = b.map { (rect: $0.0, color: $0.1) } }
+            CATransaction.commit()
             for (k, c) in newCubes { v.cubes[k] = c; v.cubeOrder.removeAll { $0 == k }; v.cubeOrder.append(k) }
             /* 12/10：以前超過 32 張就只留「這次用到的」，拖滑桿時剛收到、下一格要用的也被丟掉 → 網頁一直補送（實測 300 多次）。
                改成照收到的先後，只丟最舊的；這次用到的、沿用中的永遠留著。33 格色表一張約 0.6MB，最多 48 張 */

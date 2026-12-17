@@ -43,7 +43,7 @@ function installPunchStyle() {
   punchStyleInstalled = true;
   const st = document.createElement('style');
   st.textContent = `[${PUNCH_ATTR}]{background-color:transparent!important;background-image:none!important}[data-abai-punch-hide]{visibility:hidden!important}
-    [data-collage-edge][${PUNCH_ATTR}]::before {
+    [data-collage-edge][${PUNCH_ATTR}]:not([data-native-collage-edge])::before {
       content:"";
       pointer-events:none;position:absolute;inset:-160px;border:160px solid #0a0a0a;box-sizing:border-box;
     }`;

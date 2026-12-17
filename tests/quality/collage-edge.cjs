@@ -30,8 +30,24 @@ const style = source.slice(source.indexOf('const PUNCH_ATTR'), source.indexOf('c
       },'data:image/png;base64,'+png.toString('base64'));
       for(const edge of actual)assert.deepEqual(edge,[[255,0,0],[10,10,10],[10,10,10],'photo']);
     }
+    // Replay a native frame advancing while WebKit still has an older rim.
+    const widths = await page.evaluate(() => {
+      const frame=document.querySelector('#frame'), photo=document.querySelector('#photo');
+      frame.dataset.collageEdge='frame';
+      const sample=native=>{
+        frame.toggleAttribute('data-native-collage-edge',native);
+        return [172,202,216,216].map((width,i)=>{
+          frame.style.transform='scale('+[172,202,184,216][i]/200+')';
+          photo.style.width=width+'px';
+          const rim=getComputedStyle(frame,'::before').content!=='none';
+          return Math.round(Math.min(photo.getBoundingClientRect().width,rim?frame.getBoundingClientRect().width:Infinity));
+        });
+      };
+      return [sample(false),sample(true),sample(false)];
+    });
+    assert.deepEqual(widths,[[172,202,184,216],[172,202,216,216],[172,202,184,216]]);
     await page.evaluate(()=>document.querySelector('#frame').removeAttribute('data-abai-punch'));
     assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('#frame'),'::before').content),'none');
-    console.log('Verified 24 inside/outside edge pairs, input passthrough and teardown');
+    console.log('Verified 24 inside/outside edge pairs, native-only clip, fallback, input passthrough and teardown');
   } finally {await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

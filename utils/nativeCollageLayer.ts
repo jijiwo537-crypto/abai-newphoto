@@ -71,7 +71,7 @@ interface LayerApi {
   /** 12/13：跟網頁同一個系統時鐘做位移縮放動畫（m＝從「最後位置」到「起點」的變換，WebView 的 CSS 點；start＝開始時間，Unix 毫秒） */
   animate(o: { a: number; d: number; tx: number; ty: number; start: number; delay?: number; dur: number; x1: number; y1: number; x2: number; y2: number }): Promise<void>;
   update(o: { cells: LayerCell[]; generation: number; maskedMargin?: number; backs?: Back[]; solid?: { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number }; cubes?: { key: string; size: number; data?: string; own?: Record<string, unknown>; glob?: Record<string, unknown> }[];
-    spatial?: SpatialMsg; spatialOff?: boolean; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; sync?: boolean; sentAt?: number; scene?: { l: number; t: number; w: number; h: number }; canvas?: { l: number; t: number; r: number; b: number } }): Promise<{ missing?: string[]; colourFail?: string[] } | void>;
+    spatial?: SpatialMsg; spatialOff?: boolean; workspace?: { l: number; t: number; r: number; b: number }; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; sync?: boolean; sentAt?: number; scene?: { l: number; t: number; w: number; h: number }; canvas?: { l: number; t: number; r: number; b: number } }): Promise<{ missing?: string[]; colourFail?: string[] } | void>;
   hide(): Promise<void>;
   syncLog?(): Promise<{ log: number[][]; lat?: number[][] }>;
   addListener(ev: 'drawn' | 'placed', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
@@ -828,6 +828,11 @@ export class NativeCollageLayer {
     // Permit a small extension only behind the web frame's opaque rim.
     // The clipping ancestors (including the toolbar boundary) remain unchanged.
     // Keep the resting frame ready for the first scale step, before Metal catches up.
+    // A solo photo already has a native clip. A second, independently
+    // composited CSS rim can replay the previous scale for one frame.
+    const nativeEdge = this.lastSolo && stage?.dataset.collageEdge === 'frame'
+      && !this.pendingAnim && performance.now() >= this.animUntil;
+    let frameBounds: DOMRect | undefined;
     const maskedMargin = !this.lastSolo && stage?.dataset.collageEdge === 'masked'
       && stage.hasAttribute('data-abai-punch') && !this.pendingAnim && performance.now() >= this.animUntil ? 28 : 0;
     let vl = this.lastSolo || hasStage ? -Infinity : rect.left, vt = this.lastSolo || hasStage ? -Infinity : rect.top, vr = this.lastSolo || hasStage ? Infinity : rect.right, vb = this.lastSolo || hasStage ? Infinity : rect.bottom;
@@ -835,6 +840,8 @@ export class NativeCollageLayer {
       const cs = getComputedStyle(n);
       if (n === stage || cs.overflow !== 'visible' || cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {
         const q = n.getBoundingClientRect();
+        // Retain the stationary ancestor clip separately from the moving frame.
+        if (nativeEdge && n === stage) { frameBounds = q; continue; }
         const margin = n === stage ? maskedMargin : 0;
         vl = Math.max(vl, q.left - margin); vt = Math.max(vt, q.top - margin);
         vr = Math.min(vr, q.right + margin); vb = Math.min(vb, q.bottom + margin);
@@ -847,6 +854,13 @@ export class NativeCollageLayer {
       if (fr && fr.width > 0 && fr.height > 0) { vl = Math.max(vl, fr.left); vt = Math.max(vt, fr.top); vr = Math.min(vr, fr.right); vb = Math.min(vb, fr.bottom); }
     }
     vl = Math.max(vl, 0); vt = Math.max(vt, 0); vr = Math.min(vr, window.innerWidth); vb = Math.min(vb, window.innerHeight);
+    const workspace = frameBounds && vr > vl && vb > vt ? { l: vl, t: vt, r: vr, b: vb } : undefined;
+    if (frameBounds) {
+      vl = Math.max(vl, frameBounds.left); vt = Math.max(vt, frameBounds.top);
+      vr = Math.min(vr, frameBounds.right); vb = Math.min(vb, frameBounds.bottom);
+    }
+    if (stage && stage.hasAttribute('data-native-collage-edge') !== !!workspace)
+      stage.toggleAttribute('data-native-collage-edge', !!workspace);
     const view = vr > vl && vb > vt ? { l: vl, t: vt, r: vr, b: vb } : { l: 0, t: 0, r: 0, b: 0 };
     (globalThis as any).__abaiLayerView = view;   // 測試用：原生可畫範圍
     { const g = globalThis as any; g.__abaiSendN = (g.__abaiSendN || 0) + 1;   // 12/14 測試用：送給原生幾次＋時間線（何時、為什麼、框多寬、是不是沿用舊格子）
@@ -861,7 +875,7 @@ export class NativeCollageLayer {
     const session = this.session;
     const current = () => this.shown && !this.disposed && this.session === session;
     const payload = {
-      cells, generation, cubes: newCubes, spatial, spatialOff, view, maskedMargin, moving: moving && !this.lastSolo,
+      cells, generation, cubes: newCubes, spatial, spatialOff, view, workspace, maskedMargin, moving: moving && !this.lastSolo,
       canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, scene,
       ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}),
     };
@@ -1016,6 +1030,7 @@ export class NativeCollageLayer {
     const was = this.shown || this.ready;
     this.shown = false; this.ready = false; this.drawnGen = -1; this.last = null; this.known.clear(); this.genPaths.clear(); this.sentCubes.clear(); this.sentWork = ''; this.spatialSent = false; this.showing = null;
     if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
+    this.stage()?.removeAttribute('data-native-collage-edge');
     this.restore?.(); this.restore = null;
     if (was) { await this.api?.hide().catch(() => {}); if (!this.disposed && session === this.session && !this.shown) this.onReady(); }
   }
