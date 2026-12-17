@@ -304,12 +304,39 @@ final class FilmBox { var cg: CGImage? }
     var compositorOn = false
     private var clipMask: CAShapeLayer? = nil
     static var compositorEnabled = true
+    /// Map the last visible crop onto the new visible crop. During zoom-out a
+    /// transformed drawable cannot supply pixels that were outside its viewport.
+    /// Keep the requested transform whenever possible, otherwise constrain only
+    /// this temporary presentation until the next Metal drawable arrives.
+    static func coveredTransform(from: CGRect, to: CGRect, viewport: CGRect)
+        -> (scale: CGFloat, dx: CGFloat, dy: CGFloat) {
+        let source = from.intersection(viewport)
+        let target = to.intersection(viewport)
+        let requested = to.width / from.width
+        let dx = to.minX - requested * from.minX
+        let dy = to.minY - requested * from.minY
+        guard !source.isEmpty, !target.isEmpty else { return (requested, dx, dy) }
+        let scale = max(requested, target.width / source.width, target.height / source.height)
+        let x = to.midX - scale * from.midX
+        let y = to.midY - scale * from.midY
+        return (scale,
+                min(target.minX - scale * source.minX, max(target.maxX - scale * source.maxX, x)),
+                min(target.minY - scale * source.minY, max(target.maxY - scale * source.maxY, y)))
+    }
+
     /// 把照 from 畫的畫面，用圖層變形對到 to（以圖層中心為錨點）；同時用遮罩把畫面裁回 viewClip（變形不能讓照片跑出拼圖外框）
     func applyCompositor(from: CGRect?, to: CGRect?) {
         guard let f = from, let t = to, f.width > 0, t.width > 0, anim == nil else { resetCompositor(); return }
-        let s = t.width / f.width
-        let dx = t.minX - s * f.minX, dy = t.minY - s * f.minY
-        if abs(s - 1) < 0.0005 && abs(dx) < 0.25 && abs(dy) < 0.25 { resetCompositor(); return }
+        let requested = t.width / f.width
+        let x = t.minX - requested * f.minX, y = t.minY - requested * f.minY
+        if abs(requested - 1) < 0.0005 && abs(x) < 0.25 && abs(y) < 0.25 { resetCompositor(); return }
+        syncBackdrop()
+        // Only a single native scene can move independently. A mixed scene
+        // must stay registered with the holes in the web overlay.
+        let constrain = solid != nil && backdropBox.isHidden && viewClip != nil
+        let (s, dx, dy) = constrain
+            ? Self.coveredTransform(from: f, to: t, viewport: viewClip ?? bounds)
+            : (requested, x, y)
         let c = CGPoint(x: bounds.midX, y: bounds.midY)
         let a = CGAffineTransform(a: s, b: 0, c: 0, d: s, tx: dx - (1 - s) * c.x, ty: dy - (1 - s) * c.y)
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -319,11 +346,11 @@ final class FilmBox { var cg: CGImage? }
             m.frame = bounds
             /* 遮罩在圖層自己的座標裡、會跟著變形：把螢幕上的 viewClip 反算回圖層座標 */
             let toLocal = CGAffineTransform(translationX: -c.x, y: -c.y).concatenating(a.inverted()).concatenating(CGAffineTransform(translationX: c.x, y: c.y))
-            m.path = UIBezierPath(rect: vc.applying(toLocal)).cgPath
+            let visible = constrain ? vc.intersection(t) : vc
+            m.path = visible.isEmpty ? CGMutablePath() : UIBezierPath(rect: visible.applying(toLocal)).cgPath
             if layer.mask !== m { layer.mask = m }
         } else { layer.mask = nil }
         CATransaction.commit()
-        syncBackdrop()
         compositorOn = true
         Self.lastComp = String(format: "s%.3f dx%.1f dy%.1f 底圖拍%d%@", s, dx, dy, Self.snapCount, backdropBox.isHidden ? "未墊" : "有墊")
     }

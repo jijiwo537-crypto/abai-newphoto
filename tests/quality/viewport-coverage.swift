@@ -1,0 +1,18 @@
+// Append to the extracted coveredTransform in an enum named Projection.
+let viewport = CGRect(x: 0, y: 0, width: 390, height: 448)
+var count = 0
+for k in [1.0, 1.15, 1.5, 2, 3, 4] {
+    for next in [1.0, 1.05, 1.5, 2.5, 3, 4] {
+        for pan in [-1.0, 0, 1] {
+            let a = CGRect(x: 195 - 166*k, y: 224 - 208*k, width: 332*k, height: 416*k)
+            let b = CGRect(x: 195 - 166*next + 80*(next-1)*pan, y: 224 - 208*next - 120*(next-1)*pan, width: 332*next, height: 416*next)
+            let (s,x,y) = Projection.coveredTransform(from:a,to:b,viewport:viewport)
+            let src = a.intersection(viewport), dst = b.intersection(viewport)
+            let crop = CGRect(x:src.minX*s+x, y:src.minY*s+y,width:src.width*s,height:src.height*s)
+            precondition(crop.insetBy(dx:-1e-6,dy:-1e-6).contains(dst))
+            if viewport.contains(a) || a == b { precondition(abs(s-next/k)<1e-6) }
+            count += 1
+        }
+    }
+}
+print(count,"viewport cases")
