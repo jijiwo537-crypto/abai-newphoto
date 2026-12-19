@@ -1,9 +1,15 @@
+import type { ProjectCopyCommitted } from './utils/projectCapacity';
+import { HOME_TEMPLATES, type HomeTemplate, type CollageTemplate, type MultiPageTemplate, type EditTemplate } from './utils/homeTemplates';
+import { createPortal } from 'react-dom';
+import { PROJECT_LIMIT } from './utils/projectCapacity';
+import { useSyncExternalStore } from "react";
+import { isMediaPickerOpen, watchMediaPicker } from "./utils/pickerVisibility";
 
 import { slideBack, slideUp } from './utils/pageTransition';
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { CameraInterface } from './components/CameraInterface';
 import { HomePage } from './components/HomePage';
-import { ImageEditor } from './components/ImageEditor';
+import { DEFAULT_PARAMS, ImageEditor } from './components/ImageEditor';
 import { CollageTool } from './components/CollageTool';
 import { GridLayoutTool } from './components/GridLayoutTool';
 import { BeautyStudio } from './components/BeautyStudio';
@@ -69,12 +75,14 @@ applyCssMotion();
 import {
   draftTime as collageDraftTime,
   clearDraft as clearCollageDraft,
+  listLayoutProjects, restoreLayoutProject, deleteLayoutProject, duplicateLayoutProject, loadLayoutProjectThumbnail,
 } from './utils/collageDraft';
 import {
   draftTime as toolDraftTime,
   draftTool,
   loadDraft as loadToolDraft,
   clearDraft as clearToolDraft,
+  listEditableProjects, removeEditableProject, duplicateEditableProject, loadEditableProjectThumbnail, type EditableProject, type ProjectStatus,
   type ToolKind,
 } from './utils/toolDraft';
 import type { ExitChoice, RequestExit } from './types';
@@ -134,21 +142,32 @@ const App: React.FC = () => {
     const tool = draftTool();
     return tool ? { kind: tool, at: t } : null;
   });
+
   const [resuming, setResuming] = useState(false);
+  const resumeLock = useRef(false);
   /* 以前「被系統關掉就自動接回」的記號（已拿掉這個功能，一律先問）：舊版留下的兩筆資料清掉一次 */
   useState(() => { try { localStorage.removeItem('abai-active-tool'); localStorage.removeItem('abai-crash-log'); } catch { /* 私密瀏覽 */ } return 0; });
-  /* 歷史紀錄（最近輸出）整個拿掉了：舊版存在手機裡的紀錄（每筆都有一張原圖）清掉，把空間還給使用者。
-     等首頁畫出來、閒下來才清，不擋開機。草稿（abai-tools、經典拼圖的草稿）完全不碰 */
-  useEffect(() => {
-    const t = window.setTimeout(() => {
-      try { localStorage.removeItem('abai:exports'); } catch { /* 私密瀏覽 */ }
-      try { if (typeof indexedDB !== 'undefined') indexedDB.deleteDatabase('abai-exports'); } catch { /* 刪不了就算了 */ }
-    }, 4000);
-    return () => window.clearTimeout(t);
-  }, []);
-
   const [toolDraftState, setToolDraftState] = useState<any>(null);
   const [currentView, setCurrentView] = useState<AppView>('home');
+  const lastCommittedView = useRef<AppView>('home');
+  const dockReturnFrom = lastCommittedView.current === 'home' ? undefined : lastCommittedView.current;
+  useLayoutEffect(() => { lastCommittedView.current = currentView; }, [currentView]);
+  const [editableProjects, setEditableProjects] = useState<EditableProject[]>([]);
+  const [projectIndexReady, setProjectIndexReady] = useState(false);
+  const [layoutProjects, setLayoutProjects] = useState<{id:string;at:number;status:ProjectStatus}[]>([]);
+  useEffect(() => {
+    if (currentView !== 'home') { setProjectIndexReady(false); return; }
+    let live = true, refreshEpoch = 0;
+    const refresh = () => {
+      const epoch = ++refreshEpoch;
+      void Promise.all([listEditableProjects(), listLayoutProjects()]).then(([tools, layouts]) => {
+        if (live && epoch === refreshEpoch) {setEditableProjects(tools);setLayoutProjects(layouts);setProjectIndexReady(true);}
+      }).catch(()=>{if (live && epoch === refreshEpoch) setProjectIndexReady(true);});
+    };
+    refresh();
+    window.addEventListener('abai:projects-changed',refresh);
+    return () => {live=false;window.removeEventListener('abai:projects-changed',refresh);};
+  },[currentView]);
   useLayoutEffect(() => {
     if (currentView === 'layout' && isNative()) return enableLayoutPhotoTonePreview();
   }, [currentView]);
@@ -181,9 +200,20 @@ const App: React.FC = () => {
   const [collageExtras, setCollageExtras] = useState<File[]>([]);
   /** 簡易拼圖（從編輯的導入相簿選「拼圖」進來）：同一個拼圖引擎，只留比例、圖片排版、無縫、濾鏡、調節 */
   const [collageSimple, setCollageSimple] = useState(false);
+  const [collageTemplate, setCollageTemplate] = useState<CollageTemplate | null>(null);
+  const [returnToTemplates, setReturnToTemplates] = useState(false);
   const [layoutInitialFiles, setLayoutInitialFiles] = useState<File[]>([]);
+  const [layoutTemplate, setLayoutTemplate] = useState<MultiPageTemplate | null>(null);
   const [editorKey, setEditorKey] = useState(0);
   const [collageKey, setCollageKey] = useState(0);
+  const [creativeImporting, setCreativeImporting] = useState(false);
+  const creativeImportFile = useRef<File | null>(null);
+  const finishCreativeImport = useCallback((file: File) => {
+    if (creativeImportFile.current !== file) return;
+    creativeImportFile.current = null;
+    setCreativeImporting(false);
+    setRawImportHint(false);
+  }, []);
   const [layoutKey, setLayoutKey] = useState(0);
   const [beautyImage, setBeautyImage] = useState<string | null>(null);
   const [matchImage, setMatchImage] = useState<string | null>(null);
@@ -303,35 +333,42 @@ const App: React.FC = () => {
      所以 RAW／HEIC 這種瀏覽器讀不懂的檔案到那裡就是一張載不出來的 <img>，
      畫面空白。這裡先解碼成一般 JPEG 再交出去，工具那邊一行都不用改。
      一般的 JPEG/PNG 會原樣放行，不會多轉一次、也不會掉畫質。 */
-  const handleImportToCollage = async (files: File | File[], simple = false) => {
+  const handleImportToCollage = async (files: File | File[], simple = false, template?: CollageTemplate) => {
     // 創意拼圖收圖片與影片（第一個當底，其餘變成物件）。accept 只是選擇器提示，
     // 拖放／分享進來的檔案仍可能繞過它，因此在真正進工具前再做一次型別防線。
     const list = (Array.isArray(files) ? files : [files]).filter(file =>
       file.type.startsWith('image/') || file.type.startsWith('video/')
       || /\.(heic|heif|dng|cr2|cr3|nef|arw|orf|rw2|raf|srw|jpe?g|png|webp|gif|bmp|tiff?|mp4|mov|m4v|webm)$/i.test(file.name),
-    ).slice(0, 9);
-    if (!list.length) return;
-    setIsImporting(true);
+    ).slice(0, template?.count ?? 9);
+    if (!list.length) {
+      setCreativeImporting(false);
+      setIsImporting(false);
+      setRawImportHint(false);
+      return;
+    }
+    creativeImportFile.current = null;
+    setCreativeImporting(true);
+    setIsImporting(false);
     setImportPreviewUrl(null);
     let ready = list;
     try {
-      ready = await normalizeImageFiles(list, (u) => setImportPreviewUrl(u));
+      ready = await normalizeImageFiles(list);
     } catch (err) {
       console.error('Failed to process image:', err);
-    } finally {
-      setIsImporting(false);
-      setImportPreviewUrl(null);
     }
+    creativeImportFile.current = ready[0];
     setToolDraftState(null);
     setHistKey(null);
     setCollageInitialFile(ready[0]);
     setCollageExtras(ready.slice(1));
     setCollageSimple(simple);
+    setCollageTemplate(template ?? null);
+    setReturnToTemplates(Boolean(template));
     setCollageKey(prev => prev + 1);
     setCurrentView('collage');
   };
 
-  const handleImportToLayout = async (files: File[]) => {
+  const handleImportToLayout = async (files: File[], template?: MultiPageTemplate) => {
     if (!files.length) return;
     setIsImporting(true);
     setImportPreviewUrl(null);
@@ -353,12 +390,15 @@ const App: React.FC = () => {
     setToolDraftState(null);
     setHistKey(null);
     setLayoutInitialFiles(ready);
+    setLayoutTemplate(template ?? null);
+    setReturnToTemplates(Boolean(template));
     setLayoutKey(prev => prev + 1);
     setCurrentView('layout');
   };
   const [editorFile, setEditorFile] = useState<File | null>(null);
   const [motionTunerOn] = useState(motionTunerEnabled);
   const [isImporting, setIsImporting] = useState(false);
+  const mediaPickerOpen = useSyncExternalStore(watchMediaPicker, isMediaPickerOpen, () => false);
   /* 導入一結束（不管哪個工具、成功或失敗），「正在解析RAW」的提示都收掉 ——
      除了 RAW 剛進編輯器：編輯器自己的載入畫面接著顯示，等第一張 RAW 畫面出來才收（見 ImageEditor 的 rawFirstDone） */
   const rawHintToEditorRef = useRef(false);
@@ -395,12 +435,12 @@ const App: React.FC = () => {
   }, []);
   const handleAddPhotosChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     /* 批量最多 BATCH_MAX 張；含 RAW 時（已經在編輯器裡的或這次選的）最多 BATCH_RAW_MAX 張。
-       多的直接不收（系統選擇器、網頁版擋不住張數），含 RAW 被擋掉時說一聲 */
+       多的直接不收（系統選擇器、網頁版擋不住張數），超額時說明實際上限 */
     const picked = Array.from(e.target.files || []) as File[];
     const hasRaw = picked.some(isRawFile) || Object.keys(editorRawMap).length > 0;
     const room = Math.max(0, batchCap(hasRaw) - editorImages.length);
     const files = picked.slice(0, room);
-    if (hasRaw && picked.length > room && picked.length + editorImages.length > BATCH_RAW_MAX) window.setTimeout(() => alert(BATCH_RAW_NOTE), 0);
+    if (picked.length > room) window.setTimeout(() => alert(hasRaw ? BATCH_RAW_NOTE : `批量編輯最多 ${BATCH_MAX} 張，超出的照片未加入。`), 0);
     if (files.length) {
       setIsImporting(true);
       try {
@@ -422,6 +462,17 @@ const App: React.FC = () => {
   };
 
   const collageFileInputRef = useRef<HTMLInputElement>(null);
+  const templateFileInputRef = useRef<HTMLInputElement>(null);
+  const handleUseTemplate = (template: HomeTemplate) => {
+    const input = templateFileInputRef.current;
+    if (!input) return;
+    input.dataset.templateId = template.id;
+    input.dataset.max = String(template.count);
+    input.multiple = template.count > 1;
+    input.toggleAttribute('data-creative-picker', template.kind === 'collage');
+    input.dataset.pickHint = `最多選擇 ${template.count} 張照片`;
+    input.click();
+  };
   const layoutFileInputRef = useRef<HTMLInputElement>(null);
   const beautyFileInputRef = useRef<HTMLInputElement>(null);
   const matchFileInputRef = useRef<HTMLInputElement>(null);
@@ -524,7 +575,15 @@ const App: React.FC = () => {
     window.addEventListener('abai-import-cover', on);
     return () => window.removeEventListener('abai-import-cover', on);
   }, []);
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  useEffect(() => {
+    const on = (e: Event) => {
+      const showing = (e as CustomEvent<boolean>).detail;
+      if (showing || !creativeImportFile.current) setCreativeImporting(showing);
+    };
+    window.addEventListener('abai-creative-import-cover', on);
+    return () => window.removeEventListener('abai-creative-import-cover', on);
+  }, []);
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>, template?: EditTemplate) => {
     /* 從 App 自己的相簿選的：上面那排選了哪一種（編輯／拼圖／批量編輯，見 utils/nativePhotos 的 data-pick-modes）。
        讀完就清掉，下一次沒有帶的（系統選擇器、網頁版）照原本：一張＝編輯、多張＝批量 */
     const pickMode = e.target.dataset.pickMode;
@@ -536,9 +595,15 @@ const App: React.FC = () => {
       return;
     }
     /* 含 RAW 時最多 BATCH_RAW_MAX 張（相簿裡點的當下就擋了；系統選擇器、網頁版在這裡再擋一次） */
-    const cap = batchCap(picked.some(isRawFile));
+    const cap = template ? 1 : batchCap(picked.some(isRawFile));
     const files = picked.slice(0, cap);
-    if (picked.length > cap && cap === BATCH_RAW_MAX) window.setTimeout(() => alert(BATCH_RAW_NOTE), 0);
+    if (picked.length > cap) window.setTimeout(() => alert(cap === BATCH_RAW_MAX ? BATCH_RAW_NOTE : `批量編輯最多 ${cap} 張，超出的照片未加入。`), 0);
+    const templateState = () => {
+      if (!template) return null;
+      const original = { params: DEFAULT_PARAMS, selectedLutIdx: 0 };
+      const params = { ...DEFAULT_PARAMS, ...template.adjustments };
+      return { params, selectedLutIdx: 0, history: { items: [original, { params, selectedLutIdx: 0 }], idx: 1 } };
+    };
     if (files.length) {
       setIsImporting(true);
       setImportPreviewUrl(null);
@@ -556,7 +621,8 @@ const App: React.FC = () => {
             rawHintToEditorRef.current = true;
             upgradeImportHero(r.url);
             setEditorRaw({ src: r.url, path, protectEV: 0, look: null });
-            setToolDraftState(null);
+            setToolDraftState(templateState());
+            if (template) { setHistKey(null); setReturnToTemplates(true); }
             setEditorImages([r.url]);
             setEditorImage(r.url);
             setEditorKey(prev => prev + 1);
@@ -579,7 +645,8 @@ const App: React.FC = () => {
             setImportPreviewUrl(previewUrl);
           })));
         }
-        setToolDraftState(null);
+        setToolDraftState(templateState());
+        if (template) { setHistKey(null); setReturnToTemplates(true); }
         if (Object.keys(rawMap).length) rawHintToEditorRef.current = true;
         setEditorRawMap(rawMap);
         setEditorImages(urls);
@@ -630,7 +697,7 @@ const App: React.FC = () => {
 
   /** 接續上次：經典拼圖自己會從草稿還原，其他工具要把照片與參數餵回去 */
   /* 按了「繼續編輯」一定要有結果：讀草稿期間蓋一層轉圈（批量的草稿要讀很多張，以前這段畫面毫無反應，
-     看起來像停在主頁）；讀不到或出錯就明講，不會靜靜地什麼都不做。讀草稿最多等 20 秒（資料庫被卡住時不會永遠等） */
+     看起來像停在主頁）；讀不到或出錯就明講，不會靜靜地什麼都不做 */
   /* 「繼續編輯」一定要有反應、而且不跳煩人的提示：一開 App 就先把草稿讀好、確認讀得出來，
      讀得出來才問；讀不出來（壞掉、過期）就直接收掉，根本不會問。按下「繼續編輯」時用的就是這份已經讀好的草稿 */
   const preloadedDraft = useRef<Promise<Awaited<ReturnType<typeof loadToolDraft>> | null> | null>(null);
@@ -640,30 +707,38 @@ const App: React.FC = () => {
     let live = true;
     const p = loadToolDraft().catch(() => null);
     preloadedDraft.current = p;
-    /* 資料庫卡住超過 20 秒：這次就不問（草稿留著，下次開 App 再試），不顯示任何提示 */
-    const t = window.setTimeout(() => { if (live) { preloadedDraft.current = null; setResume(null); } }, 20_000);
+    // 背景讀取不阻擋首頁。只有仍是同一份草稿才顯示晚到的結果。
     void p.then(d => {
       if (!live) return;
-      window.clearTimeout(t);
-      if (!d) { preloadedDraft.current = null; setResume(null); }
+      if (!d || currentViewRef.current !== 'home' || toolDraftTime() !== resume.at || collageDraftTime() >= resume.at) { preloadedDraft.current = null; setResume(null); }
       setDraftChecked(true);
     });
-    return () => { live = false; window.clearTimeout(t); };
+    return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const handleResume = async () => {
-    if (!resume || resuming) return;
-    if (resume.kind === 'layout') {
-      setResume(null);
-      setCurrentView('layout');
-      return;
-    }
+  const handleResume = async (project?: {id:string;kind:ToolKind|'layout'}) => {
+    if ((!resume && !project) || resumeLock.current) return;
+    resumeLock.current = true;
     setResuming(true);
     try {
-      const draft = await (preloadedDraft.current ?? loadToolDraft()).catch(() => null);
+      if ((project?.kind ?? resume?.kind) === 'layout') {
+        if (project && !(await restoreLayoutProject(project.id))) {
+          alert('無法開啟這份專案，原始資料已保留，可以稍後再試。');
+          return;
+        }
+        setResume(null);
+        setLayoutInitialFiles([]);
+        setLayoutTemplate(null);
+        setToolDraftState(null);
+        setHistKey(null);
+        setLayoutKey(k => k + 1);
+        setCurrentView('layout');
+        return;
+      }
+      const draft = await (project ? loadToolDraft(project.id) : (preloadedDraft.current ?? loadToolDraft())).catch(() => null);
       preloadedDraft.current = null;
       /* 開 App 時已經確認過讀得出來，這裡幾乎不可能落空；真的落空就安靜地收掉，不跳提示 */
-      if (!draft) { setResume(null); return; }
+      if (!draft) { if (project) alert('無法開啟這份專案，原始資料已保留，可以稍後再試。'); else setResume(null); return; }
       setToolDraftState(draft.state ?? null);
       /* 自動恢復也要延續原歷史項目的身份；否則工具會生成新 key，
          再次儲存時歷史中就會多出一份完全相同的項目。 */
@@ -692,6 +767,7 @@ const App: React.FC = () => {
         // 拼貼原本就是吃 File，草稿的照片轉回 File 就能走同一條載入路徑
         const blob = await (await fetch(draft.src)).blob();
         setCollageInitialFile(new File([blob], 'resume', { type: blob.type || 'image/png' }));
+        setCollageTemplate(null);
         setCollageSimple(draft.state?.simple === 1);
         setCollageKey(prev => prev + 1);
         setCurrentView('collage');
@@ -700,8 +776,10 @@ const App: React.FC = () => {
       /* 批量草稿有幾張讀不回來：其他的照常接回，但要明講（不能默默少掉照片） */
       if (draft.lost && draft.lost > 0) window.setTimeout(() => alert(`有 ${draft.lost} 張照片沒能接回，其他的都已經回來了`), 700);
     } catch {
-      setResume(null);
+      if (project) alert('無法開啟這份專案，原始資料已保留，可以稍後再試。');
+      else setResume(null);
     } finally {
+      resumeLock.current = false;
       setResuming(false);
     }
   };
@@ -720,46 +798,89 @@ const App: React.FC = () => {
     }, 800);
     return () => window.clearTimeout(t);
   }, [currentView]);
-  /* 開機預熱編輯器（見下面 data-prewarm）：只做一次 */
+  /* Cold home must not compete with a hidden editor or shader compilation
+     while the user is already scrolling the gallery. Warm only after a quiet
+     interval, and interrupt speculative work on actual interaction. */
   const [editorPrewarm, setEditorPrewarm] = useState<string | null>(null);
-  const prewarmDone = useRef(false);
+  const editorWarmPhase = useRef<'waiting' | 'mounting' | 'shaders' | 'done'>('waiting');
+  const warmedEffect = useRef(0);
   const prewarmNoop = useCallback((..._a: unknown[]) => {}, []);
   useEffect(() => {
-    if (prewarmDone.current || currentView !== 'home') { if (currentView !== 'home') setEditorPrewarm(null); return; }
-    let t2 = 0;
-    const t = window.setTimeout(() => {
-      const go = () => {
-        if (prewarmDone.current || currentViewRef.current !== 'home') return;
-        prewarmDone.current = true;
-        /* 一張 120×160 的漸層小圖（夠走完整條流程，記憶體可忽略） */
-        const c = document.createElement('canvas'); c.width = 120; c.height = 160;
-        const g = c.getContext('2d')!; const gr = g.createLinearGradient(0, 0, 120, 160);
-        gr.addColorStop(0, '#6b8fb5'); gr.addColorStop(0.5, '#d9b38c'); gr.addColorStop(1, '#3a4a3f');
-        g.fillStyle = gr; g.fillRect(0, 0, 120, 160);
-        setEditorPrewarm(c.toDataURL('image/jpeg', 0.9));
-        t2 = window.setTimeout(() => {
-          setEditorPrewarm(null);
-          /* 接著在主頁的空檔裡，一支一支把特效的 GPU 繪圖程式編好（整個 App 共用、只編一次）。
-             實測第一次進編輯器時，特效縮圖要先編這些程式、總共約 1 秒（之後每次只要約 0.1 秒）——
-             提前在主頁閒著時做掉，第一次進編輯器就跟之後一樣 */
-          void import('./utils/glEffects').then(({ FX_DEFS, warmFx }) => {
-            const ric = (window as any).requestIdleCallback as undefined | ((cb: () => void, o?: { timeout: number }) => void);
-            let i = 0;
-            const step = () => {
-              if (i >= FX_DEFS.length || currentViewRef.current !== 'home') return;
-              try { warmFx(FX_DEFS[i++].id); } catch { /* 編不了就算了 */ }
-              if (ric) ric(step, { timeout: 3000 }); else window.setTimeout(step, 120);
-            };
-            if (ric) ric(step, { timeout: 3000 }); else window.setTimeout(step, 120);
-          }).catch(() => {});
-        }, 2600);
-      };
-      const ric = (window as any).requestIdleCallback as undefined | ((cb: () => void, o?: { timeout: number }) => void);
-      if (ric) ric(go, { timeout: 2500 }); else go();
-    }, 3500);
-    return () => { window.clearTimeout(t); };
-    // t2 不在離開時清：預熱一旦開始就讓它自己在 2.6 秒後收掉；離開主頁時上面會立刻收
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (currentView !== 'home' || editorWarmPhase.current === 'done') return;
+    let disposed = false, timer = 0, unmountTimer = 0, idle = 0;
+    let lastInput = performance.now();
+    const quietFor = 8000;
+    const activeGallery = () => !!document.querySelector('[data-compare-running="true"]');
+    const available = () => !disposed && currentViewRef.current === 'home'
+      && document.visibilityState === 'visible' && !activeGallery();
+    const idleWork = (work: () => void) => {
+      if (typeof window.requestIdleCallback === 'function') idle = window.requestIdleCallback(deadline => {
+        idle = 0;
+        if (deadline.timeRemaining() >= 8) work();
+        else if (available()) idleWork(work);
+      });
+      else timer = window.setTimeout(work, 120);
+    };
+    const canWork = () => available() && performance.now() - lastInput >= quietFor;
+    const warmEffects = () => {
+      void import('./utils/glEffects').then(({ FX_DEFS, warmFx }) => {
+        const next = () => {
+          if (!canWork()) return;
+          if (warmedEffect.current >= FX_DEFS.length) { editorWarmPhase.current = 'done'; return; }
+          try { warmFx(FX_DEFS[warmedEffect.current++].id); } catch { /* Retry on demand. */ }
+          idleWork(next);
+        };
+        if (canWork()) idleWork(next);
+      }).catch(() => { editorWarmPhase.current = 'done'; });
+    };
+    function schedule() {
+      if (editorWarmPhase.current === 'done' || disposed) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (!canWork()) return;
+        idleWork(() => {
+          if (!canWork()) return;
+          if (editorWarmPhase.current === 'shaders') { warmEffects(); return; }
+          editorWarmPhase.current = 'mounting';
+          const c = document.createElement('canvas'); c.width = 120; c.height = 160;
+          const g = c.getContext('2d');
+          if (!g) { editorWarmPhase.current = 'done'; return; }
+          const gr = g.createLinearGradient(0, 0, 120, 160);
+          gr.addColorStop(0, '#6b8fb5'); gr.addColorStop(0.5, '#d9b38c'); gr.addColorStop(1, '#3a4a3f');
+          g.fillStyle = gr; g.fillRect(0, 0, 120, 160);
+          setEditorPrewarm(c.toDataURL('image/jpeg', .9));
+          unmountTimer = window.setTimeout(() => {
+            setEditorPrewarm(null);
+            editorWarmPhase.current = 'shaders';
+            warmEffects();
+          }, 2600);
+        });
+      }, quietFor + 20);
+    }
+    const interrupt = () => {
+      if (editorWarmPhase.current === 'done') return;
+      lastInput = performance.now();
+      window.clearTimeout(unmountTimer);
+      if (idle) window.cancelIdleCallback(idle);
+      idle = 0;
+      if (editorWarmPhase.current === 'mounting') {
+        setEditorPrewarm(null);
+        editorWarmPhase.current = 'shaders';
+      }
+      schedule();
+    };
+    const events = ['pointerdown', 'scroll', 'visibilitychange'] as const;
+    for (const event of events) document.addEventListener(event, interrupt, { passive: true, capture: true });
+    schedule();
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      window.clearTimeout(unmountTimer);
+      if (idle) window.cancelIdleCallback(idle);
+      if (editorWarmPhase.current === 'mounting') editorWarmPhase.current = 'shaders';
+      setEditorPrewarm(null);
+      for (const event of events) document.removeEventListener(event, interrupt, true);
+    };
   }, [currentView]);
   /* 記憶體快不夠（App 版由系統通知）或切到背景時，先把可以重建的快取放掉，降低被系統關掉的機會 */
   useEffect(() => watchMemoryPressure(), []);
@@ -821,6 +942,10 @@ const App: React.FC = () => {
      <div className="abai-frame">
       {/* 測試網站網址加上 ?motion：動畫時長面板 */}
       {motionTunerOn && <MotionTuner />}
+      {creativeImporting && createPortal(
+        <div className="fixed inset-0 z-[10001] flex items-center justify-center bg-black" data-creative-import-loading="1">
+          <ImportSpinner belowStatusBar />
+        </div>, document.body)}
       {(isImporting || (resuming && currentView === 'home')) && (
         <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black">
           <ImportSpinner belowStatusBar text={resuming && !isImporting ? '草稿還原中' : undefined} />
@@ -876,6 +1001,7 @@ const App: React.FC = () => {
       <input
         type="file"
         ref={collageFileInputRef}
+        data-creative-picker=""
         className="hidden"
         accept={MEDIA_ACCEPT}
         multiple
@@ -887,6 +1013,24 @@ const App: React.FC = () => {
           if (collageFileInputRef.current) collageFileInputRef.current.value = '';
         }}
       />
+
+      <input type="file" ref={templateFileInputRef} data-home-template-input
+        className="hidden" accept={RAW_ACCEPT} multiple onChange={e => {
+          const template = HOME_TEMPLATES.find(item => item.id === e.currentTarget.dataset.templateId);
+          const files = Array.from(e.currentTarget.files || []);
+          delete e.currentTarget.dataset.templateId;
+          if (template?.kind === 'edit' && files.length) {
+            setCreativeImporting(false);
+            void handleFileChange(e, template);
+            e.currentTarget.value = '';
+            return;
+          }
+          e.currentTarget.value = '';
+          if (!template || !files.length) { setCreativeImporting(false); return; }
+          if (template.kind === 'collage') { void handleImportToCollage(files, true, template); return; }
+          setCreativeImporting(false);
+          if (template.kind === 'pages') void handleImportToLayout(files.slice(0, template.count), template);
+        }} />
 
       <input
         type="file"
@@ -926,7 +1070,7 @@ const App: React.FC = () => {
             </p>
             <div className="mt-6 flex flex-col gap-2">
               <button
-                onClick={handleResume}
+                onClick={() => {void handleResume();}}
                 disabled={resuming}
                 className="h-12 rounded-full bg-white text-black font-black tracking-widest text-sm active:scale-95 transition-transform disabled:opacity-60"
               >
@@ -946,9 +1090,56 @@ const App: React.FC = () => {
 
       {currentView === 'home' && (
         <HomePage 
+          dockReturnFrom={dockReturnFrom}
+          dockBlockReason={mediaPickerOpen ? 'picker' : resumeAsk || resuming ? 'dialog' : undefined}
+          navigationBlocked={resumeAsk || resuming || isImporting || creativeImporting || mediaPickerOpen || !homeShown}
+          projectIndexReady={projectIndexReady}
+          projectDrafts={[
+            ...(draftChecked && resume && editableProjects.length + layoutProjects.length < PROJECT_LIMIT && !editableProjects.some(p=>p.at===resume.at) && !layoutProjects.some(p=>p.at===resume.at)
+              ? [{id:'current',title:TOOL_NAMES[resume.kind],at:resume.at,status:'draft' as const,open:()=>{void handleResume();},
+                  thumbnail:(signal?:AbortSignal)=>resume.kind==='layout'?loadLayoutProjectThumbnail(undefined,signal):loadEditableProjectThumbnail(undefined,signal),
+                  duplicate:(ready?: ProjectCopyCommitted)=>resume.kind==='layout'?duplicateLayoutProject(undefined, copy => ready?.({ ...copy, id: 'layout:'+copy.id })):duplicateEditableProject(undefined, ready),
+                  remove:async()=>{
+                    const clear = resume.kind === 'layout' ? clearCollageDraft : clearToolDraft;
+                    await clear();
+                    preloadedDraft.current = null;
+                    setResume(current => current?.at === resume.at && current.kind === resume.kind ? null : current);
+                    return true;
+                  }}] : []),
+            ...editableProjects.map(project=>({id:project.id,title:TOOL_NAMES[project.tool],at:project.at,status:project.status,
+              thumbnail:(signal?:AbortSignal)=>loadEditableProjectThumbnail(project.id,signal),
+              duplicate:(ready?: ProjectCopyCommitted)=>duplicateEditableProject(project.id, ready),
+              open:()=>{void handleResume({id:project.id,kind:project.tool});},
+              remove:async()=>{
+                const ok = await removeEditableProject(project.id);
+                if (ok) {
+                  setEditableProjects(list => list.filter(item => item.id !== project.id));
+                  if (resume?.kind === project.tool && resume.at === project.at) preloadedDraft.current = null;
+                  setResume(current => current?.kind === project.tool && current.at === project.at ? null : current);
+                }
+                return ok;
+              }})),
+            ...layoutProjects.map(project=>({id:'layout:'+project.id,title:TOOL_NAMES.layout,at:project.at,status:project.status,
+              thumbnail:(signal?:AbortSignal)=>loadLayoutProjectThumbnail(project.id,signal),
+              duplicate:(ready?: ProjectCopyCommitted)=>duplicateLayoutProject(project.id, copy => ready?.({ ...copy, id: 'layout:'+copy.id })),
+              open:()=>{void handleResume({id:project.id,kind:'layout'});},
+              remove:async()=>{
+                const ok = await deleteLayoutProject(project.id);
+                if (ok) {
+                  setLayoutProjects(list => list.filter(item => item.id !== project.id));
+                  if (resume?.kind === 'layout' && resume.at === project.at) preloadedDraft.current = null;
+                  setResume(current => current?.kind === 'layout' && current.at === project.at ? null : current);
+                  window.dispatchEvent(new Event('abai:projects-changed'));
+                }
+                return ok;
+              }}))
+          ].sort((a,b)=>b.at-a.at)}
           onOpenCamera={() => { void slideUp(() => setCurrentView('camera')); }} 
           onImportPhoto={handleGlobalImportClick} 
           onImportToCollage={handleCollageImportClick}
+          onUseTemplate={handleUseTemplate}
+          returnToTemplates={returnToTemplates}
+          onTemplateReturnShown={() => setReturnToTemplates(false)}
           onOpenLayout={() => {
             layoutFileInputRef.current?.click();
           }}
@@ -976,7 +1167,7 @@ const App: React.FC = () => {
         } catch { alert('無法處理此圖片格式'); }
         finally { setIsImporting(false);setImportPreviewUrl(null); }
       }}/>
-      {currentView === 'art' && artImage && <ArtStudio initialSrc={artImage} onClose={() => void slideBack(() => setCurrentView('home'))} />}
+      {currentView === 'art' && artImage && <ArtStudio initialSrc={artImage} onClose={() => void slideBack(() => { setCurrentView('home'); setArtImage(null); })} />}
       {/* 點陣文字：一次一張（跟美顏、仿色一樣，點照片就直接進）。data-instant：相簿點下去就直接進工具，
           不另外顯示「匯入中」（工具裡本來就有轉圈），左下先放相簿的縮圖，原檔在背景拿好再交進來 */}
       <input ref={dotArtInputRef} hidden type="file" accept="image/*" data-instant onChange={e => {
@@ -1025,9 +1216,11 @@ const App: React.FC = () => {
             finishExit(() => {
               setCurrentView('home');
               setLayoutInitialFiles([]);
+              setLayoutTemplate(null);
             });
           }}
           initialFiles={layoutInitialFiles}
+          initialTemplate={layoutTemplate}
           initialState={toolDraftState}
           histKey={histKey}
           lutList={LUT_LIST}
@@ -1045,10 +1238,13 @@ const App: React.FC = () => {
             leaveTool(keepDraft, () => {
               setCollageInitialFile(null);
               setCollageExtras([]);
+              setCollageTemplate(null);
             });
           }}
           initialFile={collageInitialFile}
+          onInitialImportSettled={creativeImportFile.current === collageInitialFile && collageInitialFile ? finishCreativeImport : undefined}
           initialExtras={collageExtras}
+          initialTemplate={collageTemplate}
           initialState={toolDraftState}
           histKey={histKey}
           lutList={LUT_LIST}

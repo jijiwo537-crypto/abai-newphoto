@@ -1,3 +1,4 @@
+import type { MultiPageTemplate } from '../utils/homeTemplates';
 import { pinchRotation, pinchScale } from '../utils/pinchTransform';
 import { collectRecording, videoReachesEnd, IncompleteVideoError } from '../utils/videoCompletion';
 import { createLayoutExportImages } from '../utils/layoutExportImages';
@@ -127,7 +128,7 @@ import {effectControlValue,effectStoredValue,effectControlMin,effectControlStep}
 import {effectPreset} from '../utils/effectPresets';
 import {effectDetailIcon} from '../utils/effectDetailIcons';
 import { orderEffectCards } from '../utils/effectDisplayOrder';
-import { saveDraft, loadDraft, clearDraft, hasDraft } from '../utils/collageDraft';
+import { saveDraft, loadDraft, clearDraft, hasDraft, archiveLayoutProject, markLayoutProjectSaved, newLayoutProjectId } from '../utils/collageDraft';
 import { CLASSIC_COORDINATE_VERSION, joinLegacyPages } from '../utils/classicPageCoordinates';
 // 匯出成品一律走這一支（內建 toBlob 的看門狗，見那個檔案的說明）
 import { canvasToUrl } from '../utils/blobUrl';
@@ -8689,6 +8690,7 @@ interface GridLayoutToolProps {
   onRequestExit?: RequestExit;
   onImportNew?: () => void;
   initialFiles?: File[];
+  initialTemplate?: MultiPageTemplate;
   /** 從首頁的歷史紀錄點回來時，把那一份版面餵回來（優先於自動存檔的草稿） */
   initialState?: any;
   /** 濾鏡清單，跟「編輯」用的是同一份 */
@@ -8727,7 +8729,7 @@ function LayoutGeomSlider({ label, field, min, max, value, previewId, live, onSt
   );
 }
 
-export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome, onRequestExit, onImportNew, initialFiles, initialState, lutList = [] }) => {
+export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome, onRequestExit, onImportNew, initialFiles, initialTemplate, initialState, lutList = [] }) => {
   useEffect(() => () => shrinkSeamShared(), []);   // 12/15：離開工具時共用無縫 GPU 畫布縮回（不然一直佔 15MB）
   useEffect(() => () => releasePreviewVideos(), []);
   useKeyboardRecovery();
@@ -8805,9 +8807,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
      （互換時量圖失敗、舊草稿沒存），照片就被擠扁拉長。每次格子內容變了都對照真正解出來的圖，
      比例不一樣就改正（只改比例，寬不動，裁切位置照舊） */
   const healCellRatio = useRef(0);
-  const [pages, setPages] = useState<PageConfig[]>(() => [
-    { id: 'page-1', bgColor: '#ffffff', layouts: [] }
-  ]);
+  const [pages, setPages] = useState<PageConfig[]>(() => Array.from({ length: initialTemplate?.count ?? 1 }, (_, i) =>
+    ({ id: `page-${i + 1}`, bgColor: '#ffffff', layouts: [] })));
   const [activePageIndex, setActivePageIndex] = useState<number>(0);
   const [floatingImages, setFloatingImages] = useState<FloatingImage[]>([]);
   useEffect(() => {
@@ -10682,7 +10683,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     setActivePageIndex(prev => remap(prev));
   };
 
-  const [selectedRatio, setSelectedRatio] = useState('3:4');
+  const [selectedRatio, setSelectedRatio] = useState(initialTemplate?.ratio ?? '3:4');
   const [isLandscape, setIsLandscape] = useState(false);
   const changePageShape = (ratio = selectedRatio, landscape = isLandscape) => {
     // 改頁面之前先把舊版面凍結。使用者明確改過的版面比例、方向、裁切或變形絕不能蓋掉
@@ -10874,6 +10875,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       host.removeEventListener('pointerdown', down, true); window.removeEventListener('pointermove', move, true); window.removeEventListener('pointerup', up, true); window.removeEventListener('pointercancel', cancel, true);
     };
   }, []);
+  const [archiveFailed, setArchiveFailed] = useState(false);
   const [exportState, setExportState] = useState<'idle' | 'processing' | 'success'>('idle');
   /* 存好那一頁：成品影片自己有聲音，編輯畫面的影片先靜音（不然兩個聲音疊在一起）；回到編輯再打開 */
   useEffect(() => {
@@ -10918,6 +10920,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   /** 每一頁匯出的是圖片還是影片（有影片圖層的那一頁會輸出影片） */
   const [finalKinds, setFinalKinds] = useState<('image' | 'video')[]>([]);
   const finalImagesRef = useRef<string[]>([]);
+  const archivedOutputRef = useRef<{output:string;done:Promise<boolean>;id:string}|null>(null);
   /** 分塊存的頁：成品網址 → 顯示用的小張（存到相簿的永遠是原尺寸） */
   const [finalPreviews, setFinalPreviews] = useState<Record<string, string>>({});
   const finalPreviewsRef = useRef<Record<string, string>>({});
@@ -10992,13 +10995,16 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     };
   }, [finalImages, exportState]);
 
-  const clearFinalImages = useCallback(() => {
-    finalImagesRef.current.forEach(u => URL.revokeObjectURL(u));
+  const clearFinalImages = useCallback((keepForTransition = false) => {
+    const urls = [...new Set([...finalImagesRef.current, ...Object.values(finalPreviewsRef.current)])];
     finalImagesRef.current = [];
-    Object.keys(finalPreviewsRef.current).map(k => finalPreviewsRef.current[k]).forEach(u => URL.revokeObjectURL(u));
-    finalPreviewsRef.current = {}; setFinalPreviews({});
+    finalPreviewsRef.current = {};
+    setFinalPreviews({});
     setFinalImages([]);
     setFinalKinds([]);
+    const release = () => urls.forEach(url => URL.revokeObjectURL(url));
+    if (!keepForTransition) release();
+    return release;
   }, []);
   useEffect(() => () => { finalImagesRef.current.forEach(u => URL.revokeObjectURL(u)); Object.keys(finalPreviewsRef.current).map(k => finalPreviewsRef.current[k]).forEach(u => URL.revokeObjectURL(u)); }, []);
   /** 頁面順序模式：操作欄往下滑、畫布往下移到中央、每一頁下面出現握把與刪除鍵 */
@@ -13130,6 +13136,21 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         };
         void Promise.all([worker(), worker()]);
         const waitFor = async (i: number) => { while (!tasks[i]) await new Promise(r => setTimeout(r, 16)); return tasks[i]; };
+        if (initialTemplate) {
+          // Each uploaded photo belongs to its own page, not a stack of floating layers.
+          const dimensions = await Promise.all(prepared.map((_, i) => waitFor(i).catch(() => null)));
+          const layouts = Array.from({ length: initialTemplate.count }, (_, i) => {
+            const layout = makeLayout(0, 1);
+            const info = dimensions[i];
+            const source = prepared[i];
+            const cell = info && source && !source.video
+              ? { ...layout.images[0], url: source.url, file: source.f, naturalWidth: info.width, naturalHeight: info.height }
+              : layout.images[0];
+            return { ...layout, t: { ...layout.t, scale: 1 }, ratio: initialTemplate.ratio, landscape: false, images: [cell] };
+          });
+          setPages(prev => prev.map((page, i) => ({ ...page, layouts: layouts[i] ? [layouts[i]] : page.layouts })));
+          return;
+        }
         for (let idx = 0; idx < filesToLoad.length; idx++) {
           const { url, video } = prepared[idx];
           let dims: { width: number; height: number; poster?: string };
@@ -13211,7 +13232,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       };
       void loadInitial().catch(() => {}).finally(() => { initialLoadingRef.current = false; });
     }
-  }, [initialFiles, containerMeasured]);
+  }, [initialFiles, initialTemplate, containerMeasured]);
 
   /* 收尾單獨一支：上面那支現在會因為 containerMeasured 變動而重跑，
      清空的動作要是還留在裡面，量好尺寸的那一刻就會把剛放好的圖全部清掉。 */
@@ -13267,6 +13288,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       const draft = await loadDraft();
       if (!alive) return;
       if (draft) {
+        if (draft.projectId) projectIdRef.current = draft.projectId;
         const restored = joinLegacyPages(draft,
           previewDimensionsRef.current(draft.selectedRatio, draft.isLandscape).width);
         rememberPageWidth(draft.selectedRatio || '3:4', !!draft.isLandscape, restored.pageWidth);
@@ -13286,6 +13308,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   /** 離開拼圖＝這一份結束了：先關掉自動存檔再把草稿收掉，
       不然剛排隊的那次存檔會在清掉之後又寫回去。 */
   const leftRef = useRef(false);
+  const projectIdRef = useRef<string>(newLayoutProjectId());
 
   const exitBaselineRef = useRef('');
   useEffect(() => {
@@ -13308,7 +13331,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       onHome();
       return;
     }
-    const choice = onRequestExit ? await onRequestExit(() => saveDraft(latestDraftRef.current, true)) : 'discard';
+    const choice = onRequestExit ? await onRequestExit(async () => {
+      const snapshot = latestDraftRef.current;
+      const id = projectIdRef.current;
+      return await archiveLayoutProject(snapshot, id) && await saveDraft({ ...snapshot, projectId: id }, true);
+    }) : 'discard';
     if (choice === 'cancel') return;
     leavingRef.current = true;
     leftRef.current = true;
@@ -13331,7 +13358,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         && latest.pages.every(p => p.layouts.length === 0);
       if (empty || savedSnapshot.current === latest) return;
       savedSnapshot.current = latest;
-      void saveDraft(latest).then(ok => {
+      void saveDraft({ ...latest, projectId: projectIdRef.current }).then(ok => {
         if (!ok && savedSnapshot.current === latest) savedSnapshot.current = null;
       });
     }, 1000);
@@ -16817,7 +16844,15 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       setFinalImages(urls);
       setFinalKinds(kinds);
       published = true;
+      setArchiveFailed(false);
       setExportState('success');
+      const snapshot = latestDraftRef.current;
+      const id = projectIdRef.current;
+      const done = archiveLayoutProject(snapshot, id);
+      archivedOutputRef.current = { output: urls[0], done, id };
+      void done.then(ok => {
+        if (exportRunRef.current === runId) setArchiveFailed(!ok);
+      });
     } catch (err) {
       if (cancelled()) return;
       console.error(err);
@@ -17035,10 +17070,19 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
             )}
           </div>
           <div data-export-actions className="bg-black flex flex-col gap-3 px-6 pb-6 pt-2">
-            <SaveButton urls={finalImages} review />
+            {archiveFailed && <p role="status" className="text-center text-xs text-white/65">可續編草稿未儲存，仍可將成品存入相簿</p>}
+            <SaveButton urls={finalImages} review onSaved={archivedOutputRef.current?.output === finalImages[0] && archivedOutputRef.current ?
+              markArchivedLayoutOutput.bind(null, archivedOutputRef.current) : undefined} />
             <div className="flex items-center justify-center gap-4">
             <button
-              onClick={(e) => { e.stopPropagation(); void revealBack(() => { setExportState('idle'); clearFinalImages(); }); }}
+              onClick={(e) => {
+                e.stopPropagation();
+                let release: (() => void) | undefined;
+                void revealBack(() => {
+                  setExportState('idle');
+                  release = clearFinalImages(true);
+                }).finally(() => release?.());
+              }}
               className="flex-1 h-14 rounded-full border border-white/20 bg-white/5 text-white font-bold tracking-widest uppercase hover:bg-white/10 active:scale-95 transition-all text-sm"
             >
               繼續編輯
@@ -20184,3 +20228,7 @@ export const scatterIconURL = (id: string) => {
   }
   return u;
 };
+
+async function markArchivedLayoutOutput(output:{id:string;done:Promise<boolean>}) {
+  if (await output.done) await markLayoutProjectSaved(output.id);
+}

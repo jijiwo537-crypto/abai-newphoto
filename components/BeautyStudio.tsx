@@ -11,7 +11,7 @@ import { isDarkSwatch } from '../utils/swatch';
 import { BusyLayer, HeldBusy, afterBusyPainted } from './BusyLayer';
 import { ImportSpinner } from './BusySpinner';
 import React, { useState, useRef, useEffect, useCallback, useLayoutEffect } from 'react';
-import { saveDraft as saveToolDraft, saveExitDraft } from '../utils/toolDraft';
+import { saveDraft as saveToolDraft, saveExitDraft, saveExportProject, markEditableProjectSaved } from '../utils/toolDraft';
 import { Icon } from './Icon';
 import { useAlignPad, ALIGN_FILL_CSS, paintedWhenDecoded, useOriginalImage, drawOriginalInto, centerViewToShared, sharedToCenterView, type AlignRect, type StudioViewApi } from './studioAlign';
 import { ChevronLeft } from 'lucide-react';
@@ -345,6 +345,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
   const [formatOpen, setFormatOpen] = useState(false);
   const [finalImage, setFinalImage] = useState<string | null>(null);
   /* 成品是 blob 網址：重新導出時先回收上一張，離開時也要回收 */
+  const savedProjectRef = useRef<{id:string;output:string|null}|null>(null);
   const finalUrlRef = useRef<string | null>(null);
   /* 離開時晚一點再回收：導出紀錄的縮圖與分享用的檔案都是非同步去讀這個
      網址的，按下儲存後馬上離開的話會來不及讀完。 */
@@ -1571,7 +1572,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
       return;
     }
     const choice = onRequestExit ? await onRequestExit(() =>
-      saveExitDraft('beauty', imageSrc, { ops: session.ops.slice(0, session.opsApplied) })) : 'discard';
+      saveExitDraft('beauty', imageSrc, { ops: session.ops.slice(0, session.opsApplied), __histKey:(initialState as {__histKey?:string}|null|undefined)?.__histKey })) : 'discard';
     if (choice === 'cancel') return;
     onCancel(choice === 'save');
   }, [initialState, onRequestExit, onCancel, imageSrc]);
@@ -1696,6 +1697,9 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
         revokeUrl(finalUrlRef.current);
         finalUrlRef.current = url;
         setFinalImage(url);
+        const project = sessionRef.current;
+        if (!embedded && project) await saveExportProject('beauty',imageSrc,{ops:project.ops.slice(0,project.opsApplied),
+          __histKey:(initialState as {__histKey?:string}|null|undefined)?.__histKey},id=>{ savedProjectRef.current={id,output:url}; });
         setSaveState('success');
       } catch {
         setSaveState('idle');
@@ -1825,7 +1829,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
             </div>
           </div>
           <div data-export-actions className="flex flex-col gap-3 px-6 pb-8">
-            <SaveButton urls={finalImage ? [finalImage] : []} />
+            <SaveButton onSaved={savedProjectRef.current?.output === finalImage && savedProjectRef.current ? markEditableProjectSaved.bind(null,savedProjectRef.current.id) : undefined} urls={finalImage ? [finalImage] : []} />
             <button
               onClick={() => onSendToEditor(finalImage)}
               className="h-12 rounded-full border border-white/20 bg-white/5 text-white font-bold tracking-widest uppercase hover:bg-white/10 active:scale-95 transition-all text-xs"

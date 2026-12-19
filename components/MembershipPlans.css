@@ -1,0 +1,156 @@
+.abai-plan {
+  position: fixed; inset: 0; box-sizing: border-box;
+  width: 100%; height: 100%; max-width: none; max-height: none;
+  border: 0; margin: 0; padding: 0; overflow: clip;
+  color: #fff; background: transparent; color-scheme: dark;
+}
+.abai-plan :where(*) { border-color: currentColor; }
+
+.abai-plan::backdrop { background: transparent; }
+.abai-plan-backdrop { position: absolute; inset: 0; background: #000; }
+.abai-plan-screen {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  background: #000;
+}
+.abai-plan-bar {
+  flex: none; position: relative; display: grid; place-items: center;
+  width: min(100%, 520px); align-self: center;
+  height: calc(env(safe-area-inset-top, 0px) + 58px); padding-top: env(safe-area-inset-top, 0px);
+}
+.abai-plan button { -webkit-tap-highlight-color: transparent; }
+.abai-plan button:focus-visible { outline: 1px solid #aaa; outline-offset: 3px; }
+.abai-plan-close {
+  position: absolute; left: 14px; bottom: 7px;
+  width: 44px; height: 44px; display: grid; place-items: center;
+  border: 0; border-radius: 50%; background: transparent; color: #fff;
+}
+/* Original photo colors on a dark, diagonal cover. */
+.abai-plan-screen { isolation: isolate; background: #0a0a0a; }
+.abai-plan-hero {
+  position: absolute; inset: 0 0 auto; z-index: -1;
+  height: min(68%, 620px); pointer-events: none; overflow: hidden;
+  /* The grid extends beyond the transparent endpoint. Nothing hard-clips before the fade. */
+  mask-image: linear-gradient(#000 36%, #000d 60%, #0008 76%, #0003 89%, transparent 100%);
+}
+.abai-plan-hero-grid {
+  width: max(114%, 400px); position: absolute; left: 50%; top: max(-135px, -16vh);
+  display: grid; grid-template-columns: 1fr 1fr; gap: 9px;
+  transform: translateX(-50%) rotate(-19deg);
+  transform-origin: 50% max(193px, 54vw);
+}
+.abai-plan-hero img {
+  display: block; width: 100%; aspect-ratio: 1.07; object-fit: cover;
+  object-position: center 53%; border-radius: 12px;
+  filter: brightness(.65);
+}
+.abai-plan-hero img:nth-child(even) { transform: translateY(24%); }
+.abai-plan-bar { z-index: 1; }
+.abai-plan-close { border-radius: 5px; }
+.abai-plan-close:not(:focus-visible) { outline: none; }
+@keyframes abai-plan-text-in { from { opacity: 0; } }
+
+.abai-plan-scroll {
+  display: flex; flex-direction: column; flex: 1; min-height: 0;
+  overflow-y: auto; overscroll-behavior: contain;
+}
+.abai-plan-content {
+  width: min(100%, 520px); margin: auto auto 0;
+  padding: clamp(18px, 7vh, 56px) 18px 0;
+}
+.abai-plan-details {
+  display: grid; text-align: left; row-gap: 14px;
+  animation: abai-plan-text-in 220ms cubic-bezier(.22,.7,.2,1) both;
+}
+.abai-plan-details h2 {
+  align-content: end; min-height: clamp(38px, 12.8vw, 50px); margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  font-size: clamp(30px, 9vw, 35px);
+  line-height: 1.15; font-weight: 600; letter-spacing: normal; word-spacing: .03em;
+}
+.abai-plan-features {
+  margin: 0; padding: 0; list-style: none;
+  display: grid; gap: 8px;
+}
+.abai-plan-features li {
+  display: grid; grid-template-columns: 13px minmax(0, 1fr);
+  column-gap: 8px; align-items: baseline;
+  color: #fff; font-size: 15px; line-height: 1.23; font-weight: 500;
+}
+.abai-plan-features svg { width: 13px; height: 13px; color: #e1e1e1; }
+.abai-plan-options { display: grid; gap: 8px; margin-top: 14px; }
+.abai-plan-status {
+  min-height: 52px; padding: 0 18px; display: flex;
+  align-items: center; justify-content: flex-start; gap: 10px;
+  position: relative; cursor: pointer; user-select: none; -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  border: 1px solid transparent; border-radius: 15px; background: #1f1f1f; color: #fff;
+  font-size: 16px; font-weight: 580;
+}
+.abai-plan-status[data-selected="true"] { border-color: #fff; }
+.abai-plan-status:active { background: #1f1f1f; }
+.abai-plan-status:has(input:focus-visible) { outline: 1px solid #b0b0b0; outline-offset: 3px; }
+.abai-plan-status > * { -webkit-tap-highlight-color: transparent; }
+.abai-plan .abai-plan-status input[type="radio"] {
+  position: absolute; top: 50%; left: 16px; width: 1px; height: 1px; margin: 0; padding: 0;
+  opacity: 0; pointer-events: none; appearance: none; -webkit-appearance: none;
+  border: 0; background: transparent; color: #fff; accent-color: #fff; outline-color: transparent;
+}
+.abai-plan-status strong { font-weight: 600; }
+.abai-plan-unlock-value {
+  white-space: nowrap; font-size: inherit; font-weight: 450; color: #ddd;
+  font-variant-numeric: tabular-nums;
+}
+/* Reserve the final amount's width throughout the reveal so neither card shifts. */
+.abai-plan-unlock-value { position: relative; text-decoration: none; }
+.abai-plan-unlock-value::after {
+  position: absolute; content: ""; height: 1px; inset: 50% 0 auto;
+  background: currentColor; transform: scaleX(0); transform-origin: left center;
+}
+.abai-plan-free-value {
+  margin-inline-start: auto; flex: none; white-space: nowrap; font-variant-numeric: tabular-nums;
+  font-size: inherit; font-weight: 580; color: #fff; opacity: 0;
+}
+.abai-plan-options[data-price-stage="reveal"] .abai-plan-unlock-value::after {
+  animation: abai-plan-strike var(--strike-time) cubic-bezier(.33,.68,.27,1) var(--strike-hold) both;
+}
+.abai-plan-options[data-price-stage="reveal"] .abai-plan-free-value {
+  animation: abai-plan-reveal-zero var(--zero-fade) ease-out var(--zero-delay) both;
+}
+.abai-plan-options[data-price-stage="complete"] .abai-plan-unlock-value::after { transform: scaleX(1); }
+.abai-plan-options[data-price-stage="complete"] .abai-plan-free-value { opacity: 1; }
+@keyframes abai-plan-strike { to { transform: scaleX(1); } }
+@keyframes abai-plan-reveal-zero { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .abai-plan-options[data-price-stage="reveal"] .abai-plan-unlock-value::after { animation: none; transform: scaleX(1); }
+  .abai-plan-options[data-price-stage="reveal"] .abai-plan-free-value { animation: none; opacity: 1; }
+}
+.abai-plan-footer {
+  position: relative; flex: none; width: min(100%, 520px); margin: 0 auto;
+  padding: 15px 18px calc(23px + max(11px, env(safe-area-inset-bottom, 0px) - 5px)); background: #0a0a0a;
+}
+.abai-plan-footer button {
+  width: 100%; height: 46px; border: 0; border-radius: 23px;
+  background: #fff; color: #080808; font-size: 16px; font-weight: 680;
+}
+.abai-plan-footer button[data-claimed="true"] { color: #080808; background: #fff; opacity: 1; }
+.abai-plan-footer button[data-native="true"] { visibility: hidden; }
+.abai-plan-footer-line { min-height: 22.3px; padding-top: 8px; }
+.abai-plan-reference-note { color: #b0b0b0; text-align: center; font-size: 11px; line-height: 1.2; margin: 0; }
+.abai-plan-claim-error { text-align: center; margin: 0 0 8px; font-size: 13px; color: #ddd; }
+
+.abai-plan-reset {
+  position: absolute; right: 16px; bottom: 7px; height: 44px;
+  background: transparent; color: #fff; border: 0; border-radius: 6px;
+  font-size: 12px; font-weight: 600; white-space: nowrap; padding: 0;
+}
+.abai-plan-reset:disabled { color: #8c8c8c; }
+
+@media (prefers-reduced-motion: reduce) { .abai-plan-details { animation: none; } }
+
+.abai-plan-claim-spinner {
+  display: inline-block; vertical-align: middle; width: 18px; height: 18px;
+  border: 2px solid #0808082b; border-top-color: #080808; border-radius: 50%;
+  animation: abai-plan-claim-spin 560ms linear both;
+}
+@keyframes abai-plan-claim-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .abai-plan-claim-spinner { animation: none; } }

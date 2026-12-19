@@ -1,3 +1,4 @@
+import { beginMediaPicker, markSystemMediaPicker } from "./pickerVisibility";
 /* 選照片、存進相簿（對應 ios/App/App/NativePhotosPlugin.swift、PhotoLibraryPlugin.swift）。
  *
  * ‧ installNativeFilePicker：App 裡所有「選照片／影片」的 <input type=file> 一律直接打開
@@ -15,6 +16,7 @@ import { haptic } from './haptics';
 import { PHOTO_EXTS, RAW_EXTS, VIDEO_EXTS } from './fileTypes';
 import { openGallery, photoLibrary } from './nativeGallery';
 import { allowsAlpha, dropAlphaFiles, ALPHA_NOT_ALLOWED_MSG } from './alphaGuard';
+import { cancelImportHero } from './importHero';
 
 interface PickedItem { path: string; name: string; type: string; size: number; assetId?: string; width?: number; height?: number }
 interface NativePhotosApi {
@@ -79,6 +81,10 @@ export function installNativeFilePicker() {
     /* 多選的上限：輸入框自己寫 data-max（例如批量編輯 15 張）；沒寫＝不限 */
     const maxAttr = Number(input.getAttribute('data-max'));
     const limit = input.multiple ? (maxAttr > 0 ? Math.floor(maxAttr) : 0) : 1;
+    const creativeFlow = input.hasAttribute('data-creative-picker');
+    function creativeCover(show: boolean) {
+      if (creativeFlow) window.dispatchEvent(new CustomEvent('abai-creative-import-cover', { detail: show }));
+    }
     let files: File[] | null = null;
     /** 從自己的相簿選的時候用的是哪一種導入（見 data-pick-modes）；系統選擇器、網頁版沒有這個 */
     let pickMode = '';
@@ -101,6 +107,7 @@ export function installNativeFilePicker() {
       const trayHint = input.getAttribute('data-pick-hint') || undefined;
       input.removeAttribute('data-pick-start');
       if (gallery) files = await openGallery({ limit, filter, noAlpha: !allowsAlpha(input), hero: input.getAttribute('data-import-hero') || undefined, quiet: maxAttr > 0, rawLimit, trayHint,
+        ...(creativeFlow ? { onExternalImportCover: creativeCover } : {}),
         ...(modes ? {
           modes: true,
           initialMode: start === 'collage' || start === 'batch' ? start : 'edit',
@@ -111,26 +118,28 @@ export function installNativeFilePicker() {
           onInstantFail: () => input.dispatchEvent(new CustomEvent('abai-pick-fail')),
         } : {}) });
       /* 自己的相簿用不了（權限被拒、使用者選了系統的）→ 系統照片選擇器 */
-      if (files === null) files = await pickNativeFiles(limit, filter);
+      if (files === null) {
+        markSystemMediaPicker();
+        files = await pickNativeFiles(limit, filter);
+      }
     }
-    catch (e: any) { alert(`開不了相簿：${String(e?.message ?? e ?? '')}`); return; }
+    catch (e: any) { creativeCover(false); alert(`開不了相簿：${String(e?.message ?? e ?? '')}`); return; }
+    const failInstant = () => { if (input.hasAttribute('data-instant')) input.dispatchEvent(new CustomEvent('abai-pick-fail')); };
+    if (!files?.length) { creativeCover(false); cancelImportHero(); failInstant(); return; }
+    creativeCover(true);
     /* 編輯的導入（主頁的編輯、批量）：相簿一關上，主頁的「匯入中」轉圈就要立刻蓋上去。
        以前要等下面幾個非同步步驟做完、App 收到 change 才蓋 —— 中間那一下露出主頁，看起來就是轉圈被拆成兩段。
        同一拍發出去（相簿要 40ms 後才真的拿掉），App 收到就馬上蓋；最後沒有照片時再收掉 */
     const cover = !!files?.length && input.hasAttribute('data-pick-modes');
     if (cover) window.dispatchEvent(new CustomEvent('abai-import-cover', { detail: true }));
-    const uncover = () => { if (cover) window.dispatchEvent(new CustomEvent('abai-import-cover', { detail: false })); };
+    const uncover = () => { creativeCover(false); if (cover) window.dispatchEvent(new CustomEvent('abai-import-cover', { detail: false })); };
     if (files && limit > 1 && files.length > limit) files = files.slice(0, limit);
     /* 從主頁導入單張的過場：工具畫出來後，替身飛到照片的位置；其他情況收掉 */
-    const { landImportHero, cancelImportHero, importHeroActive, setImportHeroFile } = await import('./importHero');
+    const { landImportHero, importHeroActive, setImportHeroFile } = await import('./importHero');
     if (importHeroActive()) {
       if (files && files.length === 1) { setImportHeroFile(files[0]); void landImportHero(); }
       else cancelImportHero();
     }
-    /* 直接進工具的那種（已經先打開工具了）：最後沒有拿到照片就通知它退回去 */
-    const failInstant = () => { if (input.hasAttribute('data-instant')) input.dispatchEvent(new CustomEvent('abai-pick-fail')); };
-    if (!files) { uncover(); failInstant(); return; }
-    if (!files.length) { uncover(); failInstant(); return; }    // 使用者按了取消
     /* 系統照片選擇器（或舊版 App 的相簿）沒辦法事先藏去背圖：選完再過濾 */
     if (!allowsAlpha(input) && filter !== 'videos') {
       const { kept, dropped } = await dropAlphaFiles(files);
@@ -155,7 +164,8 @@ export function installNativeFilePicker() {
     if (!filter) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    void open(t, filter);
+    const releasePicker = beginMediaPicker();
+    void open(t, filter).finally(releasePicker);
   }, true);
 }
 

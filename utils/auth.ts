@@ -277,7 +277,8 @@ export const signInWithProvider = async (provider: 'google' | 'apple') => {
 
 export const signOut = async () => {
   if (!supabase) return;
-  await supabase.auth.signOut();
+  const { error } = await supabase.auth.signOut();
+  if (error) throw error;
 };
 
 /**

@@ -89,10 +89,20 @@ export function revealBack(update: () => void, settleMs = 300): Promise<void> {
   if (!real || !real.parentElement) return slideBack(update);
   const r = real.getBoundingClientRect(), host = real.parentElement, hr = host.getBoundingClientRect();
   const ghost = real.cloneNode(true) as HTMLElement;
-  ghost.removeAttribute('data-export-screen'); ghost.setAttribute('aria-hidden', 'true'); ghost.style.pointerEvents = 'none';
+  ghost.removeAttribute('data-export-screen'); ghost.setAttribute('aria-hidden', 'true'); ghost.inert = true; ghost.style.pointerEvents = 'none';
   /* 跟原本同一個位置、同一層（原本若是 absolute inset-0 就照樣；保險起見直接釘住量到的範圍） */
   Object.assign(ghost.style, { position: 'absolute', left: `${r.left - hr.left}px`, top: `${r.top - hr.top}px`, width: `${r.width}px`, height: `${r.height}px`, margin: '0' });
   ghost.querySelectorAll('video').forEach(v => { try { (v as HTMLVideoElement).muted = true; } catch { /* 無 */ } });
   host.appendChild(ghost);
+  // cloneNode keeps the strip markup, not the page the user scrolled to.
+  const strips = [...real.querySelectorAll<HTMLElement>('.snap-x')];
+  ghost.querySelectorAll<HTMLElement>('.snap-x').forEach((copy, i) => {
+    const original = strips[i];
+    if (!original) return;
+    copy.style.scrollBehavior = 'auto';
+    copy.style.scrollSnapType = 'none';
+    copy.scrollLeft = original.scrollLeft;
+    copy.scrollTop = original.scrollTop;
+  });
   return revealUnder(ghost, update, () => ghost.remove(), settleMs).catch(() => { ghost.remove(); });
 }

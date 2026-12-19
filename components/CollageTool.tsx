@@ -1,3 +1,4 @@
+import type { CollageTemplate } from '../utils/homeTemplates';
 import { aperturePhoto, releaseQueue } from '../utils/collageHandoff';
 import { regionPinchAxis } from '../utils/regionPinch';
 import { pinchRotation } from '../utils/pinchTransform';
@@ -70,7 +71,7 @@ import { scoreRandomFeedback, SCORE_RANDOM_BTN } from '../utils/scoreFeedback';
 import {DEFAULT_COLORS,CREATIVE_MASK_COLORS,STROKE_COLORS,TEXT_COLORS as NEW_TEXT_COLORS} from '../utils/colorPalettes';
 import type { PhotoRegion } from '../utils/creativePhotoLayout';
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
-import { saveDraft as saveToolDraftImpl, saveExitDraft } from '../utils/toolDraft';
+import { saveDraft as saveToolDraftImpl, saveExitDraft, saveExportProject, markEditableProjectSaved } from '../utils/toolDraft';
 import { patternDefaultSize } from '../utils/patternDefaults';
 import { Download, RefreshCw, Type, Circle, Heart, Star, Square, Shapes, Hexagon, Blocks, Sparkles, Asterisk, Crop, Palette, X, Plus, ChevronLeft, ArrowLeft, Paintbrush, Eraser, MousePointer, Link, Link2Off, SlidersHorizontal, MoveUp, MoveDown, Copy, Sliders, Trash2, Play, Pause, ImageIcon, Film } from 'lucide-react';
 import { Icon } from './Icon';
@@ -1006,8 +1007,10 @@ interface CollageToolProps {
   /** 濾鏡清單，跟「編輯」「經典拼圖」同一份 */
   lutList?: { id: string; name: string; url: string }[];
   initialFile?: File | null;
+  onInitialImportSettled?: (file: File) => void;
   /** 首頁多選的其餘照片：按選取順序加入同一個圖片排版區域。 */
   initialExtras?: File[];
+  initialTemplate?: CollageTemplate | null;
   onImportNew: () => void;
   /** 簡易拼圖（從編輯的導入相簿選「拼圖」進來）：同一套引擎，只留比例、圖片排版、無縫、濾鏡、調節。
       沒有圖案、遮罩、新增、動畫；沒選照片時濾鏡／調節套在全部照片上 */
@@ -1085,21 +1088,7 @@ function revokeOwnedLater(alive: { current: boolean }, owned: Set<string>) {
   }, 15000);
 }
 
-const FxDebugButton: React.FC = () => {
-  const [msg, setMsg] = useState('複製調整紀錄'); const [text, setText] = useState<string | null>(null);
-  const copy = async () => {
-    const a = ((globalThis as any).__abaiFxDbg || []) as string[];
-    const t = 'ABAI調整紀錄\n' + a.join('\n');
-    try { await navigator.clipboard.writeText(t); setMsg(`已複製 ${a.length} 筆`); } catch { setText(t); setMsg('請手動複製'); }
-    window.setTimeout(() => setMsg('複製調整紀錄'), 2500);
-  };
-  return <>
-    <button onPointerDown={e => e.stopPropagation()} onClick={copy} style={{ position: 'absolute', left: 8, top: 8, zIndex: 50, fontSize: 11, padding: '4px 8px', borderRadius: 6, background: '#c33', color: '#fff' }}>{msg}</button>
-    <button onPointerDown={e => e.stopPropagation()} onClick={() => { (globalThis as any).__abaiFxDbg = []; setMsg('已清空'); window.setTimeout(() => setMsg('複製調整紀錄'), 1500); }} style={{ position: 'absolute', left: 120, top: 8, zIndex: 50, fontSize: 11, padding: '4px 8px', borderRadius: 6, background: '#555', color: '#fff' }}>清空</button>
-    {text !== null && <textarea readOnly value={text} onPointerDown={e => e.stopPropagation()} onBlur={() => setText(null)} style={{ position: 'absolute', left: 8, top: 40, right: 8, height: 200, zIndex: 50, fontSize: 9, background: '#111', color: '#eee', userSelect: 'text', WebkitUserSelect: 'text' }}/>}
-  </>;
-};
-export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit, initialFile, initialExtras, onImportNew, initialState, histKey, lutList = [], sandbox = false, patternSizes = null, initialPattern = 'star', onPatternSizeTuned, onMotionChange, tunerMotion = null, simple = false }) => {
+export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit, initialFile, initialExtras, initialTemplate, onInitialImportSettled, onImportNew, initialState, histKey, lutList = [], sandbox = false, patternSizes = null, initialPattern = 'star', onPatternSizeTuned, onMotionChange, tunerMotion = null, simple = false }) => {
   const saveToolDraft: typeof saveToolDraftImpl = (...args) => sandbox ? Promise.resolve(true) : saveToolDraftImpl(...args);
   useKeyboardRecovery();
   /* 12/8 專業測試：整個拼圖畫面重新整理（React 重算＋套用）一次多久。拖單張調節時每格 63ms、畫只占 16ms，看剩下的是不是這個 */
@@ -1132,7 +1121,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   useEffect(()=>()=>{if(regionPaintRaf.current)cancelAnimationFrame(regionPaintRaf.current);},[]);
   const decodedRegionPhotos = useRef(new Map<string, HTMLImageElement>());
   const regionDrawables=useRef(new Map<string,ImageBitmap>());
-  const [layout, setLayout] = useState('mask-bottom');
+  const [layout, setLayout] = useState(initialTemplate ? FULL : 'mask-bottom');
   useEffect(()=>{
     let cancelled=false;const sources=new Set(photoRegion?.photos.map(p=>p.src).filter(Boolean));
     for(const [src,bitmap] of regionDrawables.current)if(!sources.has(src)){bitmap.close();regionDrawables.current.delete(src);}
@@ -1216,7 +1205,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const maskScaleValue=useRef(maskScale);maskScaleValue.current=maskScale;
   const occupancyFrame=useRef(0);
   useEffect(()=>()=>cancelAnimationFrame(occupancyFrame.current),[]);
-  const [canvasRatio, setCanvasRatio] = useState<CanvasRatio>('1:1');
+  const [canvasRatio, setCanvasRatio] = useState<CanvasRatio>(initialTemplate?.ratio ?? '1:1');
   const [canvasRatioBeforeFull, setCanvasRatioBeforeFull] = useState<CanvasRatio|null>(null);
   const [holeType, setHoleType] = useState(initialPattern); 
   const [customText, setCustomText] = useState('Abai'); 
@@ -2760,6 +2749,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /** 成品是影片還是圖片 —— 完成頁要換成 <video>，副檔名也不一樣 */
   const [finalIsVideo, setFinalIsVideo] = useState(false);
   /* 成品是 blob 網址：換一張新的之前先回收，離開時也要回收 */
+  const savedProjectRef = useRef<{id:string;output:string|null}|null>(null);
   const finalUrlRef = useRef<string | null>(null);
   /* 離開時晚一點再回收：導出紀錄的縮圖與分享用的檔案都是非同步去讀這個
      網址的，按下儲存後馬上離開的話會來不及讀完。 */
@@ -3184,13 +3174,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     return () => window.clearInterval(timer);
   }, [imageState, initialState, buildCollageDraft]);
 
+  const parentOwnsImportCover = useRef(Boolean(onInitialImportSettled)).current;
   useEffect(() => {
+    let alive = true;
     if (initialFile) {
       const e = { target: { files: [initialFile, ...(initialExtras || [])] } } as any;
       /* 照片還在準備（解碼、做合適的解析度）時，接著主頁的導入畫面一樣顯示純黑底＋圓環，
          照片畫上去之後才收掉 —— 不會先露出一片黑的空舞台 */
       setImportBusy(true);
-      void Promise.resolve(handleImageUpload(e)).catch(() => {}).then(async () => {
+      void Promise.resolve(handleImageUpload(e, initialTemplate ?? undefined)).catch(() => {}).then(async () => {
         /* 12/8 使用者：進來時照片要已經全部好，不要一張一張出現。等版面量好（兩格），每張換成預覽要的清楚版本（最多 6 秒）
            並解碼好，畫完整張，才收讀取中畫面 */
         await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
@@ -3217,9 +3209,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         }
         stabilityCrumb('導入：照片都準備好了，收掉讀取中', true);
       }).finally(() => {
-        requestAnimationFrame(() => requestAnimationFrame(() => setImportBusy(false)));
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (!alive) return;
+          setImportBusy(false);
+          onInitialImportSettled?.(initialFile);
+        }));
       });
     }
+    return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialFile]);
 
@@ -3248,14 +3245,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const baseVidRef = useRef<HTMLVideoElement | null>(null);
 
   const addMediaFilesRef = useRef<(files: File[]) => void>(() => {});
-  const [importBusy, setImportBusy] = useState(false);
-  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const [importBusy, setImportBusy] = useState(Boolean(initialFile));
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>, template?: CollageTemplate) => {
     /* 先把元素抓起來再 await —— 這支現在是非同步的，等解碼回來之後
        才去碰 e.target 會依賴「事件物件還活著」。React 19 不回收事件所以
        其實沒事，但抓起來就完全不用依賴那件事。
        （從 initialFile 那支 effect 呼叫時 e 是自己造的假物件，一樣沒問題。） */
     const inputEl = e.target as HTMLInputElement;
-    const preserveLayout = inputEl === replaceFileInputRef.current;
+    const preserveLayout = Boolean(template) || inputEl === replaceFileInputRef.current;
     /* 第一個檔案當底（照片或影片都可以）。底是影片時，其餘的檔案變成浮動物件；
        底是照片時，其餘的照片照舊排進圖片排版，影片則變成浮動物件（影片不能當格子）。 */
     const allPicked = (Array.from(inputEl.files || []) as File[]).slice(0, CREATIVE_PHOTO_LIMIT);
@@ -3360,10 +3357,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         return { src, width: t.ow, height: t.oh };
       })));
       if (epoch !== photoImportEpoch.current) return;
-      setPhotoRegion({ photos, arrangement: 'grid', templateIndex: 0, multi: photos.length > 1, landscape: photos[0].width > photos[0].height });
+      const region: PhotoRegion = { photos, arrangement: 'grid', templateIndex: 0, multi: photos.length > 1, landscape: photos[0].width > photos[0].height };
+      setPhotoRegion(template ? changePhotoTemplate(region, template.count, template.layout) : region);
       (setRegionAll(false),setSelectedRegionPhoto(null));
       const img = decodedRegionPhotos.current.get(url)!;
-      place(img, photos[0].width, photos[0].height, photos.length > 1);
+      place(img, photos[0].width, photos[0].height, Boolean(template) || photos.length > 1);
       addExtras();
     } catch (error) {
       console.error('Creative photo region import failed', error);
@@ -8678,10 +8676,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       finalUrlRef.current = url;
       setFinalIsVideo(true);
       setFinalImage(url);
+      if (!sandbox) await saveExportProject('collage',photoUrlRef.current,buildCollageDraft(),id=>{ savedProjectRef.current={id,output:url}; });
       setSaveState('success');
     } catch (e) {
       console.error('動態影片做不出來', e);exportDiag(`creative video failed: ${String((e as any)?.message ?? e)}`);
-      setSaveState('idle');{const w=window as any;const lines=(w.__abaiQALog||[]).filter((l:string)=>l.startsWith('export:')).slice(-6).map((l:string)=>l.slice(8));alert('影片儲存失敗，請更換格式後重試'+(lines.length?'\n\n診斷：\n'+lines.join('\n'):''));}
+      setSaveState('idle'); alert('影片儲存失敗，請更換格式後重試');
     } finally {
       exportStream?.getTracks().forEach(track=>track.stop());
       cv.width = 0; cv.height = 0;
@@ -9017,7 +9016,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
             finalUrlRef.current = res.url;
             if (finalAudit?.inspectExport) await finalAudit.inspectExport(res.url).catch(() => {});
             setFinalImage(res.url);
-            setSaveState('success');
+            if (!sandbox) await saveExportProject('collage',photoUrlRef.current,buildCollageDraft(),id=>{ savedProjectRef.current={id,output:res.url}; });
+      setSaveState('success');
             return;
           }
           stabilityLog(`創意拼圖分塊存檔沒成功，改用整張存（${t.W}×${t.H}）：${lastTiledFailure}`);
@@ -9075,7 +9075,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         finalUrlRef.current = url;
         if (finalAudit?.inspectExport) await finalAudit.inspectExport(url).catch(() => {});
         setFinalImage(url);
-        setSaveState('success');
+        if (!sandbox) await saveExportProject('collage',photoUrlRef.current,buildCollageDraft(),id=>{ savedProjectRef.current={id,output:url}; });
+      setSaveState('success');
         
         // 明確清掉
         exportCanvas.width = 0; exportCanvas.height = 0;
@@ -9259,8 +9260,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   };
 
   return (
-    <div onPointerDownCapture={()=>deferHeavyWork(600)} onClickCapture={()=>deferHeavyWork(600)} className="safe-top flex flex-col h-[100dvh] w-full bg-[#0A0A0A] text-white font-sans overflow-hidden animate-in fade-in duration-300">
-      {importBusy && createPortal(
+    <div onPointerDownCapture={()=>deferHeavyWork(600)} onClickCapture={()=>deferHeavyWork(600)} className={`safe-top flex flex-col h-[100dvh] w-full bg-[#0A0A0A] text-white font-sans overflow-hidden ${parentOwnsImportCover ? '' : 'animate-in fade-in duration-300'}`}>
+      {importBusy && !parentOwnsImportCover && createPortal(
         <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black" data-creative-import-loading="1">
           <ImportSpinner belowStatusBar />
         </div>, document.body)}
@@ -9542,7 +9543,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
             </div>
           </div>
           <div data-export-actions className="bg-black flex flex-col gap-3 px-6 pb-6 pt-2">
-            <SaveButton urls={finalImage ? [finalImage] : []} review />
+            <SaveButton onSaved={savedProjectRef.current?.output === finalImage && savedProjectRef.current ? markEditableProjectSaved.bind(null,savedProjectRef.current.id) : undefined} urls={finalImage ? [finalImage] : []} review />
             <div className="flex items-center justify-center gap-4">
             <button 
               onClick={(e) => { e.stopPropagation(); void revealBack(() => setSaveState('idle')); }}
@@ -9776,7 +9777,6 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           if (simple && e.target === e.currentTarget && selectedRegionPhotoRef.current !== null) { selectedRegionPhotoRef.current = null; (setRegionAll(false),setSelectedRegionPhoto(null)); regionPaintRef.current(); } }}
       >
         {/* 12/11 臨時偵錯按鈕（查完拿掉） */}
-        {imageState && <FxDebugButton/>}
         {imageState && (
           <div
             ref={stageRef}

@@ -13,7 +13,7 @@ const readPixels = (c: HTMLCanvasElement): Uint8ClampedArray | null => {
   } catch { return null; }
 };
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { saveDraft, saveExitDraft } from '../utils/toolDraft';
+import { saveDraft, saveExitDraft, saveExportProject, markEditableProjectSaved } from '../utils/toolDraft';
 import type { RequestExit } from '../types';
 import { ChevronLeft } from 'lucide-react';
 import { Icon } from './Icon';
@@ -309,6 +309,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
     };
   }, [formatOpen]);
   /* 成品是 blob 網址：換新的之前先回收，離開時也要回收 */
+  const savedProjectRef = useRef<{id:string;output:string|null}|null>(null);
   const finalUrlRef = useRef<string | null>(null);
   const putFinal = useCallback((u: string) => {
     revokeUrl(finalUrlRef.current);
@@ -720,7 +721,7 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
   }, [initialState]);
 
   /** 現在這一組設定。參考圖也一起存 —— 少了它就重算不出同一組顏色。 */
-  const matchState = () => ({ picked, strength, referenceSrc });
+  const matchState = () => ({ picked, strength, referenceSrc, __histKey:(initialState as {__histKey?:string}|null|undefined)?.__histKey });
 
   /* 自動草稿：跟編輯器、人像一樣，停手 1 秒就存一次。
      以前只在「離開時選保存」才存，中途當掉或被系統收掉，這次的仿色就全沒了。
@@ -849,6 +850,10 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
   };
 
   const saveCanvas = async (canvas: HTMLCanvasElement) => {
+    const finishProject = async (url:string) => {
+      if (!embedded) await saveExportProject('match',imageSrc,matchState(),id=>{ savedProjectRef.current={id,output:url}; });
+      putFinal(url);
+    };
     /* App 裡：網頁的無損成品交給原生收尾（廣色域、HDR、10 位元 HEIC、拍攝資訊；見 utils/nativeFinish）。
        大照片先用導向上採樣做出原尺寸的無損 PNG 再交過去 */
     const big = srcImg && safeSize(srcImg.naturalWidth || srcImg.width, srcImg.naturalHeight || srcImg.height).k < 1;
@@ -872,7 +877,7 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
         revokeUrl(finalPreviewRef.current);
         finalPreviewRef.current = preview;
         setFinalPreview(preview);
-        putFinal(requireFullSize(file));
+        await finishProject(requireFullSize(file));
       } catch (error) {
         if (file && file !== base) revokeUrl(file);
         file = null;
@@ -887,7 +892,7 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
         revokeUrl(finalPreviewRef.current);
         finalPreviewRef.current = base;
         setFinalPreview(base);
-        putFinal(fin);
+        await finishProject(fin);
         return;
       }
       if (base) revokeUrl(base);
@@ -904,7 +909,7 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
     revokeUrl(finalPreviewRef.current);
     finalPreviewRef.current = previewUrl;
     setFinalPreview(previewUrl);
-    putFinal(fileUrl);
+    await finishProject(fileUrl);
   };
 
   const handleSave = () => {
@@ -1252,7 +1257,7 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
           </div>
         </div>
         <div data-export-actions className="flex flex-col gap-3 px-6 pb-8">
-          <SaveButton urls={[finalUrl]} review />
+          <SaveButton onSaved={savedProjectRef.current?.output === finalUrl && savedProjectRef.current ? markEditableProjectSaved.bind(null,savedProjectRef.current.id) : undefined} urls={[finalUrl]} review />
           {/* 「繼續調整」與「接著調色」併成最下面同一排 */}
           <div className="flex gap-3">
             <button

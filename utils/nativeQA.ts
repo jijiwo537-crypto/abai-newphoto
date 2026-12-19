@@ -4509,6 +4509,35 @@ export async function runNativeQA(forced?: string) {
   window.addEventListener('error', e => log(`js error: ${e.message}`));
   window.addEventListener('unhandledrejection', e => log(`js rejection: ${String((e as PromiseRejectionEvent).reason?.message ?? (e as PromiseRejectionEvent).reason)}`));
   log(`start ${scenario}`);
+  if (scenario === 'template-cold-scroll') {
+    // No test runner, heavy GPU diagnostics, recording or photo writes.
+    try {
+      const cover = await waitFor(() => document.querySelector<HTMLElement>('.template-compare'), 4000, 'template cover');
+      const scroller = cover.closest<HTMLElement>('.home-scroll');
+      if (!scroller) throw Error('missing home scroll surface');
+      const target = scroller.scrollTop + cover.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 75;
+      const gaps: number[] = [];
+      const info = await new Promise<{ readyMs: number; maxGap: number; frames: number; late: number }>((resolve, reject) => {
+        let start = -1, prev = -1, ready = -1;
+        function tick(t: number) {
+          if (start < 0) start = t;
+          const time = t - start;
+          if (time <= 380) scroller!.scrollTop = target * (1 - Math.pow(1 - Math.min(1,time/350), 3));
+          if (cover!.hasAttribute('data-compare-running') && ready < 0) ready = t;
+          if (ready >= 0 && prev >= ready) gaps.push(t - prev);
+          prev = t;
+          if (ready >= 0 && t - ready >= 1000) {
+            resolve({ readyMs:Math.round(ready-start), maxGap:Math.round(Math.max(...gaps)), frames:gaps.length, late:gaps.filter(gap=>gap>25).length });
+          } else if (time < 4500) requestAnimationFrame(tick);
+          else reject(Error('template divider did not start'));
+        }
+        requestAnimationFrame(tick);
+      });
+      log('template-cold-scroll result ' + JSON.stringify(info));
+    } catch (e) { log('template-cold-scroll failed ' + String(e)); }
+    return;
+  }
+
   /* 閃退時要知道「當時誰佔了記憶體」：GPU 貼圖記帳＋畫布用量，每 0.25 秒送給原生（見 utils/qaGpuTrace）。
      紀錄裡「被關掉前最後回報」就會帶著這一段，一次測試就能定位，不必為了找位置再跑一次 */
   try {

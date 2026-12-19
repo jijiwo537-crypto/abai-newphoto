@@ -1,3 +1,4 @@
+import { EDITABLE_PROJECT_STORE, PROJECT_LIMIT, withProjectCapacity, type ProjectCopyCommitted } from './projectCapacity';
 import { draftDatabase, decodePhoto } from './draftDatabase';
 import { memBlob } from './memBlob';
 import { isNative } from './native';
@@ -12,10 +13,48 @@ import { isNative } from './native';
  * 相機刻意不存（照使用者要求）。
  */
 
-const DB_NAME = 'abai-tools';
-const STORE = 'draft';
+const DB_NAME = EDITABLE_PROJECT_STORE.database;
+const STORE = EDITABLE_PROJECT_STORE.stores[0];
 const BLOB_KEY = 'photo';
 const META_KEY = 'meta';
+const PROJECTS_KEY = EDITABLE_PROJECT_STORE.index;
+export type ProjectStatus = 'draft' | 'saved';
+export type EditableProject = { id: string; tool: ToolKind; at: number; status: ProjectStatus };
+type StoredProject = EditableProject & { meta: ToolDraftMeta; photo: Blob | string };
+type ProjectIndex = (Omit<EditableProject, 'status'> & { status?: ProjectStatus } & { assets: string[]; files: string[] })[];
+const projectKey = (id:string) => 'project:v1:'+id;
+const published = () => { if (typeof window !== 'undefined') window.dispatchEvent(new Event('abai:projects-changed')); };
+
+export async function listEditableProjects(): Promise<EditableProject[]> {
+  const index = await tx<ProjectIndex | undefined>('readonly',s => s.get(PROJECTS_KEY));
+  return (index ?? []).map(({id,tool,at,status}):EditableProject => ({id,tool,at,status:status === 'saved' ? 'saved' : 'draft'})).sort((a,b)=>b.at-a.at);
+}
+function archiveActiveDraft() {
+  return withProjectCapacity('editable', otherCount => database.transaction(STORE,'readwrite',t => {
+    const store=t.objectStore(STORE);
+    const meta=store.get(META_KEY) as IDBRequest<ToolDraftMeta | undefined>;
+    const photo=store.get(BLOB_KEY);
+    const index=store.get(PROJECTS_KEY) as IDBRequest<ProjectIndex | undefined>;
+    let archived:boolean|'full'=false;
+    index.onsuccess=()=>{
+      try {
+        const value=meta.result, raw=photo.result, decoded=decodePhoto(raw);
+        if (!value || (!isFileRef(decoded) && (!(decoded instanceof Blob)||!decoded.size))) return;
+        const h=value.state?.__histKey;
+        const id=typeof h==='string' && h ? value.tool+':'+h : value.tool+':'+value.savedAt;
+        if (otherCount + (index.result?.length ?? 0) >= PROJECT_LIMIT && !index.result?.some(entry=>entry.id===id)) { archived='full'; return; }
+        const status:ProjectStatus=index.result?.find(entry=>entry.id===id)?.status === 'saved' ? 'saved' : 'draft';
+        const summary={id,tool:value.tool,at:value.savedAt,status};
+        const entry={...summary,assets:[...assetRefs(value.state)],files:[...fileRefs(value.state),...(isFileRef(decoded)?[decoded]:[])]};
+        // Copy raw storage, keeping WebKit's ArrayBuffer fallback representation.
+        store.put({...summary,meta:value,photo:raw},projectKey(id));
+        store.put([entry,...(index.result??[]).filter(item=>item.id!==id)],PROJECTS_KEY);
+        archived=true;
+      } catch {t.abort();}
+    };
+    return ()=>archived;
+  }));
+}
 const FLAG_KEY = 'abai:tool-draft';
 /** 太久以前的就不要問了 */
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -174,7 +213,9 @@ async function pruneFilesNow(): Promise<void> {
   try {
     const snapshot = await readSnapshot();
     if (!snapshot) return;
-    const refs = [...assetRefs(snapshot.meta?.state)].filter(isFileRef);
+    const projects = await tx<ProjectIndex | undefined>('readonly',s=>s.get(PROJECTS_KEY));
+    if (projects === null) return; // Do not prune anything if project index could not be read.
+    const refs = [...fileRefs(snapshot.meta?.state),...(projects ?? []).flatMap(p=>p.files)];
     if (isFileRef(snapshot.photo)) refs.push(snapshot.photo);
     const keep = [...new Set([...refs.map(refName), ...leases.keys()])];
     if (leases.size) scheduleFilePrune(10_000);   // 有人借用中：之後再清一次
@@ -411,8 +452,17 @@ function assetRefs(value: any, out = new Set<string>()): Set<string> {
 }
 /** 清掉「這份草稿已經用不到」的附加照片。以前從來不清：每換一張照片、每次批量編輯都多留一份在手機裡，越積越多。
  */
+function fileRefs(value:any,out = new Set<string>()):Set<string> {
+  if (isFileRef(value)) out.add(value);
+  else if (Array.isArray(value)) value.forEach(v=>fileRefs(v,out));
+  else if (value && typeof value === 'object') Object.values(value).forEach(v=>fileRefs(v,out));
+  return out;
+}
 async function pruneAssets(keep: Set<string>): Promise<void> {
   scheduleFilePrune();
+  const projects = await tx<ProjectIndex | undefined>('readonly',s=>s.get(PROJECTS_KEY));
+  if (projects === null) return;
+  for (const project of projects ?? []) for (const asset of project.assets) keep.add(asset);
   const keys = await tx<IDBValidKey[]>('readonly', s => s.getAllKeys());
   if (!keys) return;
   const stale = new Set(keys.filter((k): k is string =>
@@ -462,6 +512,7 @@ export async function saveDraft(tool: ToolKind, src: string | null, state: any, 
        「繼續上次的編輯」回來就是一片空白。
        改成合併：照片與參數各自保留最新的非 null 值，誰都不會被對方蓋掉。
        清理草稿檔進行中也排隊（見 pruneFilesNow 的鎖） */
+    if (queued?.manual && !manual) return new Promise<boolean>(r => queuedWaiters.push(r));
     queued = {
       tool,
       src: src ?? queued?.src ?? null,
@@ -473,7 +524,12 @@ export async function saveDraft(tool: ToolKind, src: string | null, state: any, 
   }
   saving = true;
   try {
-    return await saveDraftNow(tool, src, state, resumable);
+    const saved = await saveDraftNow(tool, src, state, resumable);
+    if (!saved || !manual) return saved;
+    const archived = await archiveActiveDraft();
+    if (archived === true) published();
+    if (archived === 'full') alert('專案已達 18 個。請先移除不需要的專案，再儲存這份編輯。既有專案不會自動刪除。');
+    return archived === true;
   } catch {
     return false;
   } finally {
@@ -573,22 +629,135 @@ async function saveDraftNow(tool: ToolKind, src: string | null, state: any, resu
 }
 
 // 手動重試不受背景自動儲存的退避時間限制。
+const sessionKeys = new Map<string,string>();
+function editableState(tool:ToolKind,src:string|null,state:any) {
+  if (state?.__histKey || !src) return state;
+  const key=tool+':'+src;
+  let id=sessionKeys.get(key);
+  if (!id) {
+    if (sessionKeys.size >= 40) sessionKeys.delete(sessionKeys.keys().next().value!);
+    id=globalThis.crypto?.randomUUID?.()??String(Date.now())+Math.random();
+    sessionKeys.set(key,id);
+  }
+  return {...state,__histKey:id};
+}
 export function saveExitDraft(tool: ToolKind, src: string | null, state: unknown) {
-  return saveDraft(tool, src, state, true, true);
+  return saveDraft(tool, src, editableState(tool,src,state), true, true);
+}
+export async function saveExportProject(tool:ToolKind,src:string|null,state:unknown, onArchived?:(id:string)=>void) {
+  const editable=editableState(tool,src,state);
+  const saved=await saveDraft(tool,src,editable,false,true);
+  if (saved && typeof editable?.__histKey === 'string') onArchived?.(tool+':'+editable.__histKey);
+  if (!saved) alert('成品已產生，但未能儲存可續編的專案。既有專案未受影響。');
+  return saved;
+}
+/** Promote a specific archived revision only after the output is actually saved. */
+export async function markEditableProjectSaved(id:string):Promise<boolean> {
+  const changed=await database.transaction(STORE,'readwrite',t=>{
+    const store=t.objectStore(STORE);
+    const index=store.get(PROJECTS_KEY) as IDBRequest<ProjectIndex|undefined>;
+    const project=store.get(projectKey(id));
+    let result=false;
+    project.onsuccess=()=>{
+      const headers=index.result;
+      const header=headers?.find(x=>x.id===id);
+      if (!headers || !header || !project.result) return;
+      if (header.status !== 'saved') {
+        store.put(headers.map(x=>x.id===id?{...x,status:'saved'}:x),PROJECTS_KEY);
+        store.put({...project.result,status:'saved'},projectKey(id));
+      }
+      result=true;
+    };
+    return ()=>result;
+  }).catch(()=>false);
+  if (changed) published();
+  return !!changed;
+}
+/** Duplicate the persisted revision without changing the active recovery snapshot. */
+export async function duplicateEditableProject(sourceId?: string, onCommitted?: ProjectCopyCommitted): Promise<boolean> {
+  const unique = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const copied = await withProjectCapacity('editable', otherCount => database.transaction(STORE, 'readwrite', t => {
+    const store = t.objectStore(STORE);
+    const index = store.get(PROJECTS_KEY) as IDBRequest<ProjectIndex | undefined>;
+    const project = sourceId ? store.get(projectKey(sourceId)) as IDBRequest<StoredProject | undefined> : undefined;
+    const activeMeta = !sourceId ? store.get(META_KEY) as IDBRequest<ToolDraftMeta | undefined> : undefined;
+    const activePhoto = !sourceId ? store.get(BLOB_KEY) : undefined;
+    let result: { id: string; at: number } | null = null;
+    const last = project ?? activePhoto!;
+    last.onsuccess = () => {
+      try {
+        const prev = index.result ?? [];
+        if (otherCount + prev.length >= PROJECT_LIMIT) return;
+        const source = project?.result;
+        const meta = source?.meta ?? activeMeta?.result;
+        const photo = source?.photo ?? activePhoto?.result;
+        const decoded = decodePhoto(photo);
+        if (!meta || (!isFileRef(decoded) && (!(decoded instanceof Blob) || !decoded.size))) return;
+        const id = meta.tool + ':' + unique;
+        const at = Date.now();
+        const state = { ...meta.state, __histKey: unique };
+        const summary = { id, tool: meta.tool, at, status: 'draft' as const };
+        store.put({ ...summary, meta: { ...meta, state, savedAt: at }, photo }, projectKey(id));
+        store.put([{ ...summary, assets: [...assetRefs(state)], files: [...fileRefs(state), ...(isFileRef(decoded) ? [decoded] : [])] }, ...prev], PROJECTS_KEY);
+        result = { id, at };
+      } catch { t.abort(); }
+    };
+    return () => result;
+  })).catch(() => false);
+  if (!copied) return false;
+  // Reuse the displayed cover before publishing the new project into the grid.
+  try { onCommitted?.(copied); } catch { /* The database copy is already committed. */ }
+  published();
+  return true;
 }
 
-export async function loadDraft(): Promise<LoadedToolDraft | null> {
-  if (!hasDraft()) return null;
-  const snapshot = await readSnapshot();
+export async function removeEditableProject(id:string) {
+  let clearedAt: number | undefined;
+  const removed=await database.transaction(STORE,'readwrite',t=>{
+    const store=t.objectStore(STORE);
+    const index=store.get(PROJECTS_KEY) as IDBRequest<ProjectIndex | undefined>;
+    const active=store.get(META_KEY) as IDBRequest<ToolDraftMeta | undefined>;
+    active.onsuccess=()=>{try {
+      const current = active.result;
+      const histKey = current?.state?.__histKey;
+      const currentId = current ? current.tool + ':' + (typeof histKey === 'string' && histKey ? histKey : current.savedAt) : null;
+      if (current && currentId === id) {
+        store.delete(META_KEY);
+        store.delete(BLOB_KEY);
+        clearedAt = current.savedAt;
+      }
+      store.delete(projectKey(id));
+      store.put((index.result??[]).filter(p=>p.id!==id),PROJECTS_KEY);
+    } catch {t.abort();}};
+    return ()=>true;
+  });
+  if (removed) {
+    if (clearedAt !== undefined) try {
+      if (localStorage.getItem(FLAG_KEY) === String(clearedAt)) {
+        localStorage.removeItem(FLAG_KEY);
+        localStorage.removeItem(FLAG_KEY + ':tool');
+      }
+    } catch { /* Recovery storage is optional. */ }
+    published();
+  }
+  // Asset pruning is deferred until normal storage maintenance, under its lock.
+  return removed === true;
+}
+
+export async function loadDraft(projectID?:string): Promise<LoadedToolDraft | null> {
+  if (!projectID && !hasDraft()) return null;
+  const snapshot = projectID
+    ? await tx<StoredProject | undefined>('readonly',s=>s.get(projectKey(projectID)))
+    : await readSnapshot();
   if (!snapshot) return null;
-  const { meta, photo: blob } = snapshot;
-  if (!meta || Date.now() - (meta.savedAt || 0) > MAX_AGE_MS
+  const meta = snapshot.meta, blob = decodePhoto(snapshot.photo);
+  if (!meta || (!projectID && Date.now() - (meta.savedAt || 0) > MAX_AGE_MS)
       || (!isFileRef(blob) && (!(blob instanceof Blob) || !blob.size))) return null;
   try {
     await purgeOldFiles();
     /* 草稿檔一次問完哪些不見了（只檢查、不刪） */
     missingFiles = new Set();
-    const refs = [...assetRefs(meta.state)].filter(isFileRef);
+    const refs = [...fileRefs(meta.state)];
     if (isFileRef(blob)) refs.push(blob);
     if (refs.length) {
       const api = await draftApi();
@@ -609,7 +778,7 @@ export async function loadDraft(): Promise<LoadedToolDraft | null> {
       : isFileRef(blob) ? await fileRefUrl(blob)
       : URL.createObjectURL(await memBlob(blob as Blob));
     committedBlob = null;
-    photoOwner = meta.tool;   // 接回的這份草稿的照片，之後「只存參數」可以沿用
+    photoOwner = projectID ? null : meta.tool;   // 接回的這份草稿的照片，之後「只存參數」可以沿用
     return { ...meta, state: restoredState, src, ...(batch && batch.lost ? { lost: batch.lost } : {}) };
   } catch {
     return null;
@@ -630,10 +799,176 @@ async function clearNow() {
   committedBlob = null;
   backoffUntil = 0; failures = 0;
   storedAssets.clear(); verifiedAt.clear();
+  const cleared = await database.transaction(STORE,'readwrite',t=>{
+    const store=t.objectStore(STORE); store.delete(BLOB_KEY); store.delete(META_KEY);
+    return ()=>true;
+  });
+  if (!cleared) return; // The active draft and its support files are still owned.
   try {
     localStorage.removeItem(FLAG_KEY);
     localStorage.removeItem(FLAG_KEY + ':tool');
   } catch { /* 私密瀏覽 */ }
-  await tx('readwrite', s => s.clear());
-  scheduleFilePrune();
+  await pruneAssets(new Set());
+}
+
+// Grid thumbnails are owned by the caller and must be revoked when discarded.
+const projectThumbSide = 320;
+const projectThumbByteLimit = 28 * 1024 * 1024;
+async function thumbDimensions(blob:Blob):Promise<[number,number]|null> {
+  const d=new DataView(await blob.slice(0,65536).arrayBuffer());
+  const size=d.byteLength;
+  if (size>=24 && d.getUint32(0)===0x89504e47) return [d.getUint32(16),d.getUint32(20)];
+  if (size>=4 && d.getUint16(0)===0xffd8) {
+    let pos=2;
+    while (pos+8<size && d.getUint8(pos)===255) {
+      const marker=d.getUint8(pos+1), n=d.getUint16(pos+2);
+      if ([0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf].includes(marker))
+        return [d.getUint16(pos+7),d.getUint16(pos+5)];
+      if (n<2 || marker===0xda) break;
+      pos+=n+2;
+    }
+  }
+  return null;
+}
+function paintProjectThumb(source:CanvasImageSource,width:number,height:number):Promise<string|null> {
+  if (!width || !height || !Number.isFinite(width*height)) return Promise.resolve(null);
+  const ratio=Math.min(1,projectThumbSide/Math.max(width,height));
+  const canvas=document.createElement('canvas');
+  canvas.width=Math.max(1,Math.round(width*ratio));canvas.height=Math.max(1,Math.round(height*ratio));
+  const ctx=canvas.getContext('2d');
+  if(!ctx) return Promise.resolve(null);
+  try {ctx.drawImage(source,0,0,canvas.width,canvas.height);}
+  catch {return Promise.resolve(null);}
+  return new Promise(resolve=>canvas.toBlob(blob=>{
+    canvas.width=canvas.height=0;
+    resolve(blob?URL.createObjectURL(blob):null);
+  },'image/webp',.84));
+}
+function projectVideoFrame(url:string, signal?:AbortSignal):Promise<string|null> {
+  return new Promise(resolve=>{
+    if (signal?.aborted) { resolve(null); return; }
+    const video=document.createElement('video');
+    video.muted=true;video.playsInline=true;video.preload='metadata';
+    let done=false, drawing=false;
+    const finish=(thumb:string|null)=>{
+      if (done) {if(thumb)URL.revokeObjectURL(thumb);return;}
+      done=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);
+      video.onerror=video.onloadedmetadata=video.onloadeddata=video.onseeked=null;
+      video.removeAttribute('src');video.load();
+      resolve(thumb);
+    };
+    const draw=()=>{
+      if (done||drawing||video.readyState<2)return;
+      drawing=true;
+      void paintProjectThumb(video,video.videoWidth,video.videoHeight).then(finish,()=>finish(null));
+    };
+    const timer=setTimeout(()=>finish(null),2000);
+    const abort=()=>finish(null);
+    signal?.addEventListener('abort',abort,{once:true});
+    video.onerror=abort;
+    video.onloadedmetadata=()=>{try {if(video.duration>0 && Number.isFinite(video.duration)) video.currentTime=Math.min(.04,video.duration/2);} catch { /* loadeddata can still provide a frame */ }};
+    video.onloadeddata=video.onseeked=draw;
+    video.src=url;
+  });
+}
+/** Create a small, revocable thumbnail from one explicitly resolved local source. */
+export async function projectThumbnailUrl(source:Blob|string,nativePath?:string,signal?:AbortSignal):Promise<string|null> {
+  if (typeof document==='undefined'||signal?.aborted) return null;
+  let temporaryURL:string|undefined;
+  let tempPath:string|undefined;
+  try {
+    if(nativePath) {
+      const {nativeDownsample,nativeImage}=await import('./nativeImage');
+      const native=await nativeDownsample(nativePath,projectThumbSide);
+      if(native){
+        if(native.path!==nativePath) tempPath=native.path;
+        try {
+          if (signal?.aborted) return null;
+          const response=await fetch(native.url,{signal}).catch(()=>null);
+          const blob=response?.ok?await response.blob():null;
+          if(blob?.size) return URL.createObjectURL(blob);
+          // Some WebKit versions can render but not fetch capacitor file URLs.
+          const {Filesystem}=await import('@capacitor/filesystem');
+          if (signal?.aborted) return null;
+          const raw=await Filesystem.readFile({path:native.path.startsWith('file://')?native.path:'file://'+native.path}).catch(()=>null);
+          if (signal?.aborted) return null;
+          if (raw?.data instanceof Blob && raw.data.size) return URL.createObjectURL(raw.data);
+          if (typeof raw?.data==='string' && raw.data.length && raw.data.length<2*1024*1024) {
+            const type=native.path.endsWith('.png')?'image/png':'image/jpeg';
+            return URL.createObjectURL(new Blob([Uint8Array.from(atob(raw.data),x=>x.charCodeAt(0))],{type}));
+          }
+        } finally {
+          if(tempPath){const p=tempPath;tempPath=undefined;void nativeImage().then(api=>api?.remove({path:p})).catch(()=>{});}
+        }
+      }
+      if (signal?.aborted || typeof source !== 'string') return null;
+      if (/\.(mov|mp4|webm|m4v|3gp)(?:[?#]|$)/i.test(nativePath)) return projectVideoFrame(source,signal);
+      // Keep a bounded byte fallback for formats unsupported by the native downsampler.
+      const { Filesystem } = await import('@capacitor/filesystem');
+      const path=nativePath.startsWith('file://')?nativePath:'file://'+nativePath;
+      const stat=await Filesystem.stat({path}).catch(()=>null);
+      if (signal?.aborted || !stat?.size || stat.size>projectThumbByteLimit) return null;
+      const retry=await fetch(source,{signal}).then(r=>r.ok?r.blob():null).catch(()=>null);
+      return retry ? projectThumbnailUrl(retry,undefined,signal) : null;
+    }
+    if(typeof source==='string'&&!/^blob:|^data:image\//i.test(source)) return null;
+    if(typeof source==='string'&&source.startsWith('data:')&&source.length>projectThumbByteLimit*1.35) return null;
+    const blob=typeof source==='string'?await fetch(source,{signal}).then(r=>r.ok?r.blob():null):source;
+    if(signal?.aborted||!blob?.size||blob.size>projectThumbByteLimit)return null;
+    if(blob.type.startsWith('video/')) {
+      temporaryURL=URL.createObjectURL(blob);
+      return await projectVideoFrame(temporaryURL,signal);
+    }
+    const dims=await thumbDimensions(blob);
+    if(dims && (Math.max(...dims)>20000||dims[0]*dims[1]>55_000_000))return null;
+    if(typeof createImageBitmap==='function' && (dims||blob.size<=6*1024*1024)){
+      const scale=dims?Math.min(1,projectThumbSide/Math.max(...dims)):1;
+      // Let the browser preserve orientation (including EXIF rotations).
+      const options:ImageBitmapOptions = dims&&scale<1
+        ? (dims[0]>=dims[1]?{resizeWidth:Math.max(1,Math.round(dims[0]*scale))}:{resizeHeight:Math.max(1,Math.round(dims[1]*scale))})
+        : {};
+      const bitmap=await createImageBitmap(blob,options).catch(()=>null);
+      if(bitmap){try {return signal?.aborted?null:await paintProjectThumb(bitmap,bitmap.width,bitmap.height);} finally{bitmap.close();}}
+    }
+    if(blob.size>3*1024*1024 || (dims&&dims[0]*dims[1]>12_000_000))return null;
+    temporaryURL=URL.createObjectURL(blob);
+    const image=new Image();
+    image.decoding='async';
+    image.src=temporaryURL;
+    const stop=()=>image.removeAttribute('src');
+    signal?.addEventListener('abort',stop,{once:true});
+    try {
+      await image.decode();
+      return signal?.aborted?null:await paintProjectThumb(image,image.naturalWidth,image.naturalHeight);
+    } finally { signal?.removeEventListener('abort',stop); stop(); }
+  } catch { return null; }
+  finally {if(temporaryURL)URL.revokeObjectURL(temporaryURL);}
+}
+
+export async function loadEditableProjectThumbnail(id?:string, signal?:AbortSignal):Promise<string|null> {
+    try {
+      const item=id?await tx<StoredProject|undefined>('readonly',s=>s.get(projectKey(id))):await readSnapshot();
+      if(!item)return null;
+      const batch=item.meta?.state?.batch?.list;
+      const inputs=[decodePhoto(item.photo),...(Array.isArray(batch)?batch.slice(0,4).map(x=>x?.src):[])];
+      for(const input of inputs){
+        if (signal?.aborted) return null;
+        if(isFileRef(input)){
+          const dir=await draftDir();
+          const name=refName(input);
+          if(!dir||!name||name==='.'||name==='..'||/[\/\\]/.test(name))continue;
+          const path=dir+'/'+name;
+          const {fileSrc}=await import('./nativeBridge');
+          const thumb=await projectThumbnailUrl(fileSrc(path),path,signal);
+          if(thumb)return thumb;
+        } else {
+          const source=typeof input==='string'&&input.startsWith('idbtool:')?await readAsset(input.slice(8)).catch(()=>null):input;
+          if(typeof source==='string'||source instanceof Blob){
+            const thumb=await projectThumbnailUrl(source,undefined,signal);
+            if(thumb)return thumb;
+          }
+        }
+      }
+    } catch { /* Unavailable source leaves the default icon. */ }
+    return null;
 }

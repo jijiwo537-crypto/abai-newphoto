@@ -614,7 +614,10 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
     try { await navigator.clipboard.writeText(finalText); }
     catch {
       const t = document.createElement('textarea'); t.value = finalText; t.style.position = 'fixed'; t.style.top = '0';
-      document.body.appendChild(t); t.focus(); t.select(); try { document.execCommand('copy'); } catch { /* 無法複製 */ } t.remove();
+      document.body.appendChild(t); let copied = false;
+      try { t.focus(); t.select(); copied = document.execCommand('copy'); }
+      catch { /* 下方統一提示 */ } finally { t.remove(); }
+      if (!copied) { setCopied(false); alert('無法複製，請重試。'); return; }
     }
     setCopied(true); setTimeout(() => setCopied(false), 1500);
   };
@@ -654,8 +657,10 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
       g.drawImage(dots, 0, 0); dots.width = dots.height = 0;
       const blob = await new Promise<Blob | null>(r => c.toBlob(r, 'image/png'));
       c.width = c.height = 0;
-      if (blob) setExportUrl(URL.createObjectURL(blob));
-    } finally { setSaving(false); }
+      if (!blob) throw new Error('PNG');
+      setExportUrl(URL.createObjectURL(blob));
+    } catch { alert('無法產生 PNG，請重試。'); }
+    finally { setSaving(false); }
   };
 
   const cur = TOOLS.find(t => t.id === tool) || TOOLS[0];

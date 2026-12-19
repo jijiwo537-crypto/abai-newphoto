@@ -68,7 +68,7 @@ import { IgPreview } from './IgPreview';
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { flushSync, createPortal } from 'react-dom';
 import { resolveSource } from '../utils/fullResolutionSource';
-import { saveDraft as saveToolDraft, saveExitDraft } from '../utils/toolDraft';
+import { saveDraft as saveToolDraft, saveExitDraft, saveExportProject, markEditableProjectSaved } from '../utils/toolDraft';
 import { canvasToUrl, revokeUrls, revokeUrlsLater } from '../utils/blobUrl';
 import { canExportHeic, exportHeic, exportHeicFromUrl } from '../utils/heicExport';
 import { PREMIUM_GLASS, SAVE_MENU_GLASS, SAVE_MENU_BUTTON } from '../utils/premiumGlass';
@@ -1580,6 +1580,33 @@ function runThumbChunks<T>(
   step();
 }
 
+function EditorExportCard({ src, index, isBatch, poster, near }: {
+  src: string; index: number; isBatch: boolean; poster: string | null; near: boolean;
+}) {
+  const [decoded, setDecoded] = useState(false);
+  useLayoutEffect(() => { if (!near) setDecoded(false); }, [near]);
+  return (
+    <div data-editor-export-card={index}
+      className={`shrink-0 snap-center flex flex-col items-center gap-2 ${isBatch ? 'w-[80vw] h-[60vh] justify-center' : ''}`}
+      style={{
+        scrollSnapStop: 'always',
+        ...(!decoded && poster ? { backgroundImage: `url("${poster}")`, backgroundPosition: 'center', backgroundRepeat: 'no-repeat', backgroundSize: 'contain', borderRadius: 4 } : {}),
+      }}>
+      <div data-export-media className="relative shadow-2xl rounded overflow-hidden max-h-[60vh]">
+        {near && <img ref={dropImgOnUnmount} src={src} alt={`Final Result ${index + 1}`}
+          decoding="async" onLoad={e => {
+            const img = e.currentTarget;
+            void img.decode().catch(() => {}).then(() => {
+              if (img.isConnected && img.naturalWidth) setDecoded(true);
+            });
+          }}
+          className="max-w-[80vw] max-h-[60vh] object-contain allow-callout relative z-10" />}
+        <div className="absolute inset-0 pointer-events-none ring-1 ring-white/10 rounded" />
+      </div>
+    </div>
+  );
+}
+
 export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histKey, imageSrc, batchSrcs, onAddPhotos, lutList: builtInLutList, onSave, onCancel, onHome, onRequestExit, onImportNew, originalFile, initialState, compactBottomBar = false, fullTabs = false, raw: rawProp = null, rawMap, stampDate }) => {
   /* 關掉編輯器：照片網址對應的編號表清掉（見 SRC_IDS） */
   useEffect(() => {
@@ -1962,6 +1989,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const [finalImage, setFinalImage] = useState<string | null>(null);
   /** 批量編輯時，一次存出來的所有成品 */
   const [finalImages, setFinalImages] = useState<string[]>([]);
+  const [finalPosters, setFinalPosters] = useState<(string | null)[]>([]);
   /* 批量存好、成品頁顯示時：各處登記的暫存（批量縮圖、特效暫存、讀回的原圖像素…）先還回去。
      12/5 實機：RAW 批量 10 張存完 2 秒網頁程序就被系統收掉。拼圖、跨頁存檔成功也是這樣做；畫面一樣，之後用到再重建。
      單張也一樣（12/5 第七次全套：修圖單張 4032×3024 存好 2 秒後網頁程序被收掉，當時剛用過仿色的找臉模型） */
@@ -1972,6 +2000,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   }, [saveState, finalImages.length]);
   /* 成品是 blob 網址，換掉舊的之前要回收，不然按第二次儲存
      上一輪那幾張會一直留在記憶體裡。 */
+  const savedProjectRef = useRef<{id:string;output:string|null}|null>(null);
   const finalImagesRef = useRef<string[]>([]);
   /* 導出畫面那一排成品。
      成品是照 srcList 的順序排的，所以第一張永遠在最左邊 ——
@@ -9595,6 +9624,29 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       </div>
     </div>
   );
+  // Keep only small placeholders for the off-screen result cards. The real
+  // image still mounts at its original resolution near the active card.
+  const createResultPoster = async (source: string): Promise<string | null> => {
+    let image: HTMLImageElement | undefined;
+    const canvas = document.createElement('canvas');
+    try {
+      image = await loadImg(source);
+      const scale = Math.min(1, 480 / Math.max(image.naturalWidth, image.naturalHeight));
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const poster = canvas.toDataURL('image/webp', 0.84);
+      if (poster === 'data:,') return null;
+      const warm = new Image();
+      warm.src = poster;
+      await warm.decode().catch(() => {});
+      return poster;
+    } catch { return null; }
+    finally { canvas.width = canvas.height = 0; image?.removeAttribute('src'); }
+  };
+
   const handleSave = () => {
     if (saveBusyRef.current || saveState !== 'idle') return;
     saveBusyRef.current = true;
@@ -9804,6 +9856,13 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 revokeUrls(was.filter(u => u !== out[k] && u !== encoded[k]));
               }
             }
+            const posters: (string | null)[] = [];
+            if (out.length > 1) {
+              for (const src of out) {
+                if (request !== saveRequestRef.current) break;
+                posters.push(await createResultPoster(src));
+              }
+            }
             if (request !== saveRequestRef.current) { revokeUrls([...out, ...encoded]); return; }
             revokeUrls(finalImagesRef.current.filter(u => !out.includes(u)));
             finalImagesRef.current = out;
@@ -9811,8 +9870,15 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
             encodedExportsRef.current = encoded;
             setEncodedExports(encoded);
             setFinalImages(out);
+            setFinalPosters(posters);
             setFinalImage(out[safeIdx] || out[0]);
-            setSaveState('success');
+            const archive = {...buildDraftState(),__histKey:histKey || initialState?.__histKey || null};
+            const archivePhotos = archive.batch?.list ?? [{src:srcListRef.current[0] || imageSrc}];
+            try {
+              for (const item of archivePhotos) if (!rawOf(item.src)) item.src=await resolveFullSrc(item.src);
+              await saveExportProject('editor',archivePhotos[0].src,archive, id=>{ savedProjectRef.current={id,output:out[0]}; });
+            } catch {alert('成品已產生，但未能保存可續編的專案。');}
+            if (request === saveRequestRef.current) setSaveState('success');
         } catch (e) {
           console.error('Save failed', e);
           if (request === saveRequestRef.current) {
@@ -11247,33 +11313,14 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                     className={`w-full flex flex-row items-center gap-4 ${finalImages.length > 1 ? 'overflow-x-auto no-scrollbar snap-x snap-mandatory px-[max(0px,calc(50%-40vw))]' : 'justify-center'}`}
                   >
                     {(finalImages.length ? finalImages : [finalImage!]).map((src, i) => (
-                      <div
-                        key={src}
-                        /* 多張時每一格固定 80vw × 60vh（照片在格子裡置中，看起來跟以前一樣），
-                           這樣只要載入「現在這張和左右兩張」：五十張的成品不會同時解在記憶體裡 */
-                        className={`shrink-0 snap-center flex flex-col items-center gap-2 ${finalImages.length > 1 ? 'w-[80vw] h-[60vh] justify-center' : ''}`}
-                        /* 一次只准滑一張。
-                           snap-mandatory 只保證「最後會停在某個定位點」，慣性滑動
-                           照樣會衝過好幾張再吸住 —— 那就是「明明只滑一次卻跳過不只一張」。
-                           scroll-snap-stop: always 就是專門管這件事的：
-                           每個定位點都必須停下來，再快的一下也只前進一張。 */
-                        style={{ scrollSnapStop: 'always' }}
-                      >
-                        <div data-export-media className="relative shadow-2xl rounded overflow-hidden max-h-[60vh]">
-                          {(finalImages.length <= 1 || Math.abs(i - finalViewIdx) <= 2) && <img ref={dropImgOnUnmount}
-                              src={src}
-                              alt={`Final Result ${i + 1}`}
-                              decoding="async"
-                              className="max-w-[80vw] max-h-[60vh] object-contain allow-callout relative z-10"
-                          />}
-                          <div className="absolute inset-0 pointer-events-none ring-1 ring-white/10 rounded"></div>
-                        </div>
-                      </div>
+                      <EditorExportCard key={src} src={src} index={i}
+                        isBatch={finalImages.length > 1} poster={finalPosters[i] ?? null}
+                        near={finalImages.length <= 1 || Math.abs(i - finalViewIdx) <= 2} />
                     ))}
                   </div>
               </div>
               <div data-export-actions className="bg-black flex flex-col gap-3 px-6 pb-6 pt-2">
-                   <SaveButton review urls={encodedExports.length ? encodedExports : finalImages.length ? finalImages : (finalImage ? [finalImage] : [])} />
+                   <SaveButton onSaved={savedProjectRef.current?.output === (finalImages[0] ?? finalImage) && savedProjectRef.current ? markEditableProjectSaved.bind(null,savedProjectRef.current.id) : undefined} review urls={encodedExports.length ? encodedExports : finalImages.length ? finalImages : (finalImage ? [finalImage] : [])} />
                    <div className="flex items-center justify-center gap-4">
                    <button 
                        onClick={() => { void revealBack(() => setSaveState('idle')); }}

@@ -779,11 +779,6 @@ export class NativeCollageLayer {
       this.ro?.disconnect(); this.roFor = canvas;
       this.ro = new ResizeObserver(() => this.track()); this.ro.observe(canvas);
     }
-    /* 12/11 臨時偵錯（使用者重現「強度超過 0 就像 100」「選中單張卻調到整張」）：每次送原生記下選中哪張、各張照片設定、各格色表。查完拿掉 */
-    { const g = globalThis as any, sh = (k?: string) => { if (!k) return '-'; const m = /"lut":"(\w+)".*?"lutAmount":(\d+)/.exec(k); const ex = /"exposure":(-?\d+)/.exec(k); return (m ? `${m[1]}@${m[2]}` : 'adj') + (ex ? `/曝${ex[1]}` : ''); };
-      const st = g.__abaiSelState?.() ?? {};
-      const line = `選${st.sel ?? '?'} 全${st.all ? 1 : 0} 照片[${(st.fx || []).join(' ')}] 整體${st.g || '-'} → 格[${canvasCells.map(c => sh(c.cube) + (c.gcube ? '+G' + sh(c.gcube) : '')).join(' ')}]${frameStale ? ' 沿用舊' : ''}${moving ? ' 移動' : ''}`;
-      if (line !== g.__abaiFxDbgLast) { g.__abaiFxDbgLast = line; const a: string[] = (g.__abaiFxDbg ||= []); a.push(`${Math.round(performance.now())} ${line}`); if (a.length > 300) a.splice(0, a.length - 300); } }
     const kx = rect.width / Math.max(1, CW), ky = rect.height / Math.max(1, CH);
     const cells: LayerCell[] = canvasCells.map(c => ({
       path: c.path, l: rect.left + c.l * kx, t: rect.top + c.t * ky, r: rect.left + c.r * kx, b: rect.top + c.b * ky,

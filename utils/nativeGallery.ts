@@ -1,3 +1,4 @@
+import { beginMediaPicker } from './pickerVisibility';
 /* App 自己的相簿畫面（對應 ios/App/App/PhotoLibraryPlugin.swift、components/NativeGallery.tsx）。
  *
  * openGallery 會在畫面最上層開一個相簿，選好就回傳一般的 File（同時記下原生路徑與相簿 id，
@@ -183,7 +184,7 @@ export function openGallery(o: { limit: number; filter: GalleryFilter; noAlpha?:
   /** 點下去就直接進工具（不顯示匯入中）：見 NativeGallery 的 onInstant */ onInstant?: (thumb: string | null) => void; onInstantFail?: () => void;
   /** 編輯的導入相簿：上面多一排「編輯／拼圖／批量編輯」（見 NativeGallery 的 modes），選好時 onMode 回報是哪一種 */
   /** 多選時下方那一條左邊的字 */ trayHint?: string;
-  modes?: boolean; initialMode?: 'edit' | 'collage' | 'batch'; onMode?: (mode: 'edit' | 'collage' | 'batch') => void }): Promise<File[] | null> {
+  onExternalImportCover?: (visible: boolean) => void; modes?: boolean; initialMode?: 'edit' | 'collage' | 'batch'; onMode?: (mode: 'edit' | 'collage' | 'batch') => void }): Promise<File[] | null> {
   if (opening) return opening;              // 連點兩下不會疊兩個相簿
   opening = (async () => {
     const p = await photoLibrary();
@@ -196,12 +197,28 @@ export function openGallery(o: { limit: number; filter: GalleryFilter; noAlpha?:
       host.setAttribute('data-abai-gallery', '');
       document.body.appendChild(host);
       const root = createRoot(host);
+      const releaseVisual = beginMediaPicker();
+      let closed = false;
       const close = (files: File[] | null) => {
-        resolve(files);
-        /* 等收起來的動畫跑完再拆掉 */
-        setTimeout(() => { root.unmount(); host.remove(); }, 40);
+        if (closed) return;
+        closed = true;
+        const unmount = () => {
+          root.unmount();
+          host.remove();
+          releaseVisual();
+        };
+        if (!files?.length) {
+          // Cancellation/handoff has already finished its exit transition.
+          // Keep the dock suppressed until the host itself is gone.
+          queueMicrotask(() => { unmount(); resolve(files); });
+        } else {
+          resolve(files);
+          // Successful import overlays stay in place until the next tool
+          // has claimed the handoff; a separate visual lease prevents flashes.
+          setTimeout(unmount, 40);
+        }
       };
-      root.render(createElement(NativeGallery, { api: p, limit: o.limit, filter: o.filter, noAlpha: !!o.noAlpha, hero: o.hero, quiet: !!o.quiet, rawLimit: o.rawLimit || 0, onInstant: o.onInstant, onInstantFail: o.onInstantFail, modes: !!o.modes, initialMode: o.initialMode, trayHint: o.trayHint, onMode: o.onMode, onClose: close }));
+      root.render(createElement(NativeGallery, { api: p, limit: o.limit, filter: o.filter, noAlpha: !!o.noAlpha, hero: o.hero, quiet: !!o.quiet, rawLimit: o.rawLimit || 0, onInstant: o.onInstant, onInstantFail: o.onInstantFail, modes: !!o.modes, initialMode: o.initialMode, trayHint: o.trayHint, onMode: o.onMode, onExternalImportCover: o.onExternalImportCover, onClose: close }));
     });
   })().finally(() => { opening = null; });
   return opening;

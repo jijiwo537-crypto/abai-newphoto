@@ -101,6 +101,17 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
     private func nextGeneration() -> Int { genLock.lock(); defer { genLock.unlock() }; generation += 1; return generation }
     private func currentGeneration() -> Int { genLock.lock(); defer { genLock.unlock() }; return generation }
 
+    private func reportCameraStart(_ state: String, detail: String? = nil) {
+        #if DEBUG
+        guard Bundle.main.bundleIdentifier == "com.abai.photo.quality",
+              let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let record: [String: Any] = ["state": state, "detail": detail ?? "", "at": Date().timeIntervalSince1970]
+        if let bytes = try? JSONSerialization.data(withJSONObject: record) {
+            try? bytes.write(to: docs.appendingPathComponent("abai-camera-start-check.json"), options: .atomic)
+        }
+        #endif
+    }
+
     @objc func start(_ call: CAPPluginCall) {
         /* 號碼在收到呼叫的當下就拿（照網頁呼叫的先後），不是排到主執行緒才拿：
            翻轉鏡頭是「先關、再開」，關的號碼晚一步生效的話，會把剛開的相機誤判成作廢 */
@@ -110,12 +121,12 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
         amount = call.getDouble("amount") ?? 1
         if let name = call.getString("lut"), !name.isEmpty, let u = ABAIImageCore.bundledLut(name) { cube = ABAIImageCore.cube(fromAtlas: u) } else { cube = nil }
         AVCaptureDevice.requestAccess(for: .video) { granted in
-            guard granted else { call.reject("沒有相機權限"); return }
+            guard granted else { self.reportCameraStart("permission-denied"); call.reject("沒有相機權限", "camera_permission"); return }
             DispatchQueue.main.async {
                 guard gen == self.currentGeneration() else { call.reject("superseded"); return }
-                guard let web = self.bridge?.webView, let parent = web.superview else { call.reject("沒有 WebView"); return }
+                guard let web = self.bridge?.webView, let parent = web.superview else { self.reportCameraStart("preview-host-missing"); call.reject("沒有 WebView", "camera_preview_host"); return }
                 if self.view == nil {
-                    guard let v = ABAIMetalView.make(frame: .zero) else { call.reject("這台裝置沒有 Metal"); return }
+                    guard let v = ABAIMetalView.make(frame: .zero) else { self.reportCameraStart("preview-renderer-unavailable"); call.reject("這台裝置沒有 Metal", "camera_preview_renderer"); return }
                     v.fill = true
                     v.isHidden = self.previewHidden   // 相簿還開著時重開相機：照樣藏著
                     parent.insertSubview(v, belowSubview: web)
@@ -133,10 +144,27 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
                     guard gen == self.currentGeneration() else { call.reject("superseded"); return }
                     do {
                         ABAICameraFx.prewarm()
-                        try self.configure()
-                        // 設定送出（格式定下來）之後才鎖觀景窗格數：在設定中途改會被預設格式蓋掉
-                        if let d = self.device { self.lockViewfinderFrameRate(d) }
-                        if !self.session.isRunning { self.session.startRunning() }
+                        func configureAndRun(_ overrideDevice: AVCaptureDevice? = nil) throws {
+                            try self.configure(overrideDevice: overrideDevice)
+                            if let d = self.device { self.lockViewfinderFrameRate(d) }
+                            if !self.session.isRunning { self.session.startRunning() }
+                            guard self.session.isRunning else { throw ABAIImageCore.CoreError.unsupported("相機未啟動") }
+                        }
+                        let selectedDevice = self.bestDevice(self.position)
+                        var usingStandardLens = false
+                        do {
+                            try configureAndRun(selectedDevice)
+                        } catch {
+                            self.reportCameraStart("preferred-lens-failed", detail: error.localizedDescription)
+                            guard gen == self.currentGeneration(),
+                                  let wide = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: self.position),
+                                  wide.uniqueID != selectedDevice?.uniqueID else { throw error }
+                            if self.session.isRunning { self.session.stopRunning() }
+                            try configureAndRun(wide)
+                            usingStandardLens = true
+                        }
+                        guard gen == self.currentGeneration() else { call.reject("superseded"); return }
+                        self.reportCameraStart(usingStandardLens ? "ready-standard-lens" : "ready")
                         /* 後鏡頭：真的閃光燈；前鏡頭：螢幕補光（跟內建相機一樣把整個螢幕打亮） */
                         let ledFlash = self.photoOutput.supportedFlashModes.contains(.on)
                         /* 介面倍率的範圍（1＝主鏡頭）：0.5 以下＝有超廣角；最大到多少倍 */
@@ -149,7 +177,10 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
                                       "maxWidth": self.maxDimensions.width, "maxHeight": self.maxDimensions.height,
                                       "flash": ledFlash || self.position == .front,
                                       "screenFlash": !ledFlash && self.position == .front])
-                    } catch { call.reject(error.localizedDescription) }
+                    } catch {
+                        self.reportCameraStart("start-failed", detail: error.localizedDescription)
+                        call.reject(error.localizedDescription, "camera_start_failed")
+                    }
                 }
             }
         }
@@ -273,12 +304,12 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
         }
     }
 
-    private func configure() throws {
+    private func configure(overrideDevice: AVCaptureDevice? = nil) throws {
         session.beginConfiguration()
         defer { session.commitConfiguration() }
         session.sessionPreset = .photo
         for input in session.inputs { session.removeInput(input) }
-        guard let dev = bestDevice(position) else { throw ABAIImageCore.CoreError.unsupported("相機") }
+        guard let dev = overrideDevice ?? bestDevice(position) else { throw ABAIImageCore.CoreError.unsupported("相機") }
         let input = try AVCaptureDeviceInput(device: dev)
         guard session.canAddInput(input) else { throw ABAIImageCore.CoreError.unsupported("相機輸入") }
         session.addInput(input)

@@ -232,80 +232,6 @@ select:focus, select:focus-visible {
   background: #fff; border: none; cursor: pointer;
 }
 
-/* ── 首頁的視差捲動 ──────────────────────────────────────────────
-   HomePage.tsx 早就備好了兩條路：支援 CSS 捲動時間軸的瀏覽器走這一段，
-   不支援的落回它自己的 JS（每一格讀捲動位置）。但這一段 CSS 之前是缺的，
-   所以在支援的瀏覽器上等於整套視差都沒有作用 —— 這裡把它補回來。
-
-   兩層的速度差就是「精緻」的來源：
-     ‧ 修圖那一屏（.home-hero）走 45% 的速度 —— 捲了 y 就自己往下補 0.55y，
-       看起來像被留在後面；同時用 smoothstep 慢慢淡掉，捲到約 46% 屏就不見。
-       這個數字試過三檔：0.26＝走 74%（太淡，看不出視差）、0.70＝走 30%
-       （太重），0.55 是兩者中間。
-     ‧ 主視覺裡的照片（.home-hero-art）再慢一層（整體走 39%），並且推近
-       （1 → 1.09）；三層不同速度疊起來才會有深度，而不是整片一起滑。
-       推近的幅度只會讓照片變大、覆蓋更多，不會露出邊，所以是安全的加法。
-     ‧ 模板那一段（.home-lib）反過來比捲軸快 0.35 屏，由下往上追上來。
-
-   ── 這個數字管的是「跑多快」，不是「多早出現」，兩件事要分開看 ─────
-   模板在靜止時的位置＝修圖那一格的高度（下面的 min-h），它從那裡一路
-   往上追，追到畫面頂端要捲的距離是
-     那一格的高度 ÷ (1 ＋ 這個倍率)
-   所以「早一點出現」有兩條路，效果完全不同：
-     ‧ 加大這個倍率 → 起點不變，但整段跑得更快（0.90 ＝ 比手指快 90%，
-       看起來會「衝上來」）。
-     ‧ 縮小那一格的高度 → 速度不變，模板整個往上坐，靜止時就先露一截。
-   使用者要的是後者。前者調過 0.90 之後太衝，已經放回 0.35（＝比手指快
-   35%，這是一開始就在用、也沒人抱怨過的速度）。
-   那一格的高度目前是 821（一屏 783 ＋ min-h 多撐的 59 － 捲動區的 21），
-   每從它身上少 1px，模板就往上坐 1px，但上半屏的大圖也會跟著矮 1px ——
-   是 1:1 的交換，沒有免費的空間可以挪。
-
-   登場時機對照（倍率 0.35 時）：
-     那一格 821 → 捲 608px　　那一格 792 → 捲 587px　　那一格 762 → 捲 564px
-
-   （修圖這一屏的位移幅度是 0.55，但那只影響「捲動時怎麼動」，
-   靜止時的排版一個像素都沒動。
-   靜止時歷史紀錄離模板的遮罩還有 14px；捲動中會被追上 ——
-   「靜止不擋到就好」是講好的。）
-
-   所有位移都寫在 transform／opacity 上，整段動畫由合成執行緒照捲動位置自己算，
-   主執行緒完全不參與 —— 這是不抖的關鍵。
-   --hero-range 是「一屏有多高」，由 HomePage.tsx 量好寫進 .home-scroll；
-   還沒寫進來之前先用 100vh 頂著，畫面不會因為少了它而錯位。 */
-.home-scroll {
-  --hero-range: 100vh;
-  /* 模板那一段一開始往下藏多少。HomePage.tsx 會讀這個值：
-     排版上先用負的 margin-top 把它往上收同樣的量，可捲長度才不會被撐長
-     （撐長的話捲到底會被瀏覽器夾回來，就是「滑到底會回朔」）。 */
-  --lib-lift: calc(var(--hero-range, 100vh) * 0.35);
-  /* 具名的捲動時間軸。
-     不能用 scroll(nearest block)：主視覺裡的照片包在 overflow:hidden 裡面，
-     而 overflow:hidden 本身就算一個「可捲容器」，nearest 會停在那一層 ——
-     那一層根本捲不動，時間軸等於永遠停在起點，照片就完全不會動。
-     取名字之後是往上找同名的祖先，不管中間隔了幾層 overflow 都找得到。 */
-  scroll-timeline: --homeScroll block;
-}
-
-@keyframes home-hero-scroll {
-  /* opacity 的每一站是 JS 那條路的 smoothstep 取樣點（起點 6%、終點 46%），
-     兩條路的節奏才會完全一樣。直線淡出在頭尾會有「開關感」。 */
-  0%   { transform: translate3d(0, 0, 0); opacity: 1; }
-  3%   { transform: translate3d(0, calc(var(--hero-range) * .002578125), 0); }
-  6%   { transform: translate3d(0, calc(var(--hero-range) * .0165), 0); opacity: 1; }
-  9%   { transform: translate3d(0, calc(var(--hero-range) * .041765625), 0); }
-  12%  { transform: translate3d(0, calc(var(--hero-range) * .066), 0); }
-  10%  { opacity: 0.972; }
-  15%  { opacity: 0.874; }
-  20%  { opacity: 0.692; }
-  25%  { opacity: 0.518; }
-  30%  { opacity: 0.352; }
-  35%  { opacity: 0.206; }
-  40%  { opacity: 0.091; }
-  46%  { opacity: 0; }
-  100% { transform: translate3d(0, calc(var(--hero-range, 100vh) * 0.55), 0); opacity: 0; }
-}
-
 /* 品牌字首次出場只動合成層，不交給 JS 動畫庫，也不觸發版面重排。 */
 @keyframes abai-wordmark-enter {
   from { opacity: 0; transform: translate3d(0, 10px, 0); }
@@ -317,57 +243,132 @@ select:focus, select:focus-visible {
   backface-visibility: hidden;
 }
 
-/* 主視覺裡的照片：在 .home-hero 已經慢下來的基礎上再慢一層，
-   等於整體走 39% 的速度。scale 讓它同時推近，避免「只是往下掉」。
-   位移量刻意壓在 6% 屏以內：照片上下各只多留 10% 的餘裕，超過就會露出空白 ——
-   小螢幕上那 10% 只有十幾 px，這個 0.06 已經是安全上限，不要再加。
-   scale 反過來只會讓照片更大、蓋得更滿，所以要更明顯就是加 scale。 */
-@keyframes home-hero-art-scroll {
-  from { transform: translate3d(0, 0, 0) scale(1); }
-  3% { transform: translate3d(0, calc(var(--hero-range) * .00028125), 0) scale(1.000421875); }
-  6% { transform: translate3d(0, calc(var(--hero-range) * .0018), 0) scale(1.0027); }
-  9% { transform: translate3d(0, calc(var(--hero-range) * .00455625), 0) scale(1.006834375); }
-  12% { transform: translate3d(0, calc(var(--hero-range) * .0072), 0) scale(1.0108); }
-  to   { transform: translate3d(0, calc(var(--hero-range, 100vh) * 0.06), 0) scale(1.09); }
+:root { --abai-home-surface-rgb: 8 8 8; --abai-home-card-radius: 4px; }
+.home-base-surface { background-color: rgb(var(--abai-home-surface-rgb)); }
+
+.home-scroll { overscroll-behavior-y: none; }
+[data-project-panel] { --project-header-height: calc(env(safe-area-inset-top, 0px) + 105px); }
+
+/* Preserve the existing press scale; remove WebKit's dark tap overlay on all eight tiles. */
+button[data-home-tile],
+button[data-home-tile] * { -webkit-tap-highlight-color: transparent; }
+
+[data-profile-page] :is(button, a) {
+  -webkit-tap-highlight-color: transparent;
 }
 
-/* 模板那一段：一開始往下藏 --lib-lift，隨捲動收回 0 */
-@keyframes home-lib-scroll {
-  from { transform: translate3d(0, var(--lib-lift, 0px), 0); }
-  3% { transform: translate3d(0, calc(var(--lib-lift) * .9953125), 0); }
-  6% { transform: translate3d(0, calc(var(--lib-lift) * .97), 0); }
-  9% { transform: translate3d(0, calc(var(--lib-lift) * .9240625), 0); }
-  12% { transform: translate3d(0, calc(var(--lib-lift) * .88), 0); }
-  to   { transform: translate3d(0, 0, 0); }
+/* Shade the scrolling content, not the controls or the native glass. */
+.home-edge-shade {
+  position: absolute;
+  inset-inline: 0;
+  pointer-events: none;
 }
-
-@supports (animation-timeline: scroll()) {
-  @media (prefers-reduced-motion: no-preference) {
-    .home-hero,
-    .home-hero-art,
-    .home-lib {
-      animation-timeline: --homeScroll;
-      animation-range: 0 var(--hero-range, 100vh);
-      animation-timing-function: linear;
-      animation-fill-mode: both;
-      animation-duration: 1ms;   /* 用捲動時間軸時會被忽略，只是給不支援的情況一個安全值 */
-    }
-    .home-hero     { animation-name: home-hero-scroll; }
-    .home-hero-art { animation-name: home-hero-art-scroll; }
-    .home-lib      { animation-name: home-lib-scroll; }
+.home-edge-shade--top {
+  top: 0;
+  height: calc(env(safe-area-inset-top, 0px) + 40px);
+  background: linear-gradient(to bottom, rgb(var(--abai-home-surface-rgb) / 65%) 0%, rgb(var(--abai-home-surface-rgb) / 43%) 32%, rgb(var(--abai-home-surface-rgb) / 16%) 64%, rgb(var(--abai-home-surface-rgb) / 4%) 87%, rgb(var(--abai-home-surface-rgb) / 0%) 100%);
+}
+[data-profile-page] .home-edge-shade--top {
+  height: calc(env(safe-area-inset-top, 0px) + 106px);
+  /* Smootherstep: the rate of change settles to zero at both ends. */
+  background: linear-gradient(to bottom,
+    rgb(var(--abai-home-surface-rgb) / 84.000%) 0%,
+    rgb(var(--abai-home-surface-rgb) / 83.903%) 5%,
+    rgb(var(--abai-home-surface-rgb) / 83.281%) 10%,
+    rgb(var(--abai-home-surface-rgb) / 81.765%) 15%,
+    rgb(var(--abai-home-surface-rgb) / 79.135%) 20%,
+    rgb(var(--abai-home-surface-rgb) / 75.305%) 25%,
+    rgb(var(--abai-home-surface-rgb) / 70.301%) 30%,
+    rgb(var(--abai-home-surface-rgb) / 64.246%) 35%,
+    rgb(var(--abai-home-surface-rgb) / 57.335%) 40%,
+    rgb(var(--abai-home-surface-rgb) / 49.823%) 45%,
+    rgb(var(--abai-home-surface-rgb) / 42.000%) 50%,
+    rgb(var(--abai-home-surface-rgb) / 34.177%) 55%,
+    rgb(var(--abai-home-surface-rgb) / 26.665%) 60%,
+    rgb(var(--abai-home-surface-rgb) / 19.754%) 65%,
+    rgb(var(--abai-home-surface-rgb) / 13.699%) 70%,
+    rgb(var(--abai-home-surface-rgb) / 8.695%) 75%,
+    rgb(var(--abai-home-surface-rgb) / 4.865%) 80%,
+    rgb(var(--abai-home-surface-rgb) / 2.235%) 85%,
+    rgb(var(--abai-home-surface-rgb) / 0.719%) 90%,
+    rgb(var(--abai-home-surface-rgb) / 0.316%) 92.5%,
+    rgb(var(--abai-home-surface-rgb) / 0.097%) 95%,
+    rgb(var(--abai-home-surface-rgb) / 0.013%) 97.5%,
+    rgb(var(--abai-home-surface-rgb) / 0.000%) 100%);
+}
+.home-edge-shade--bottom {
+  bottom: 0;
+  /* Web dock: 56px high, 3px clear of the bottom safe area. */
+  height: calc(env(safe-area-inset-bottom, 0px) + var(--home-dock-depth, 59px));
+  /* Smoothstep opacity, with extra stops near the zero-opacity edge. */
+  background: linear-gradient(to top,
+    rgb(var(--abai-home-surface-rgb) / 74.00%) 0%, rgb(var(--abai-home-surface-rgb) / 71.93%) 10%, rgb(var(--abai-home-surface-rgb) / 66.30%) 20%, rgb(var(--abai-home-surface-rgb) / 58.02%) 30%, rgb(var(--abai-home-surface-rgb) / 47.95%) 40%, rgb(var(--abai-home-surface-rgb) / 37.00%) 50%, rgb(var(--abai-home-surface-rgb) / 26.05%) 60%, rgb(var(--abai-home-surface-rgb) / 15.98%) 70%, rgb(var(--abai-home-surface-rgb) / 7.70%) 80%, rgb(var(--abai-home-surface-rgb) / 2.07%) 90%, rgb(var(--abai-home-surface-rgb) / 0.54%) 95%, rgb(var(--abai-home-surface-rgb) / 0.14%) 97.5%, rgb(var(--abai-home-surface-rgb) / 0.00%) 100%);
+}
+.home-edge-shade--bottom[data-native-dock] {
+  /* System dock on iPhone: 49pt above the bottom safe area. */
+  --home-dock-depth: 49px;
+}
+.home-hero-fade, .home-banner-fade, .gallery-video-fade { background: var(--abai-fade-fallback); }
+/* Black UI overlays share dithered ramps with fully transparent edges.
+   CSS gradients above and inline remain the fallback if alpha masks are unavailable. */
+@supports (mask-image: url("")) or (-webkit-mask-image: url("")) {
+  .home-edge-shade--top,
+  .home-edge-shade--bottom,
+  .home-hero-fade,
+  .home-banner-fade,
+  .gallery-video-fade {
+    background: rgb(var(--abai-home-surface-rgb));
+    -webkit-mask: var(--abai-fade-mask) top left / 96px 100% repeat-x;
+    mask: var(--abai-fade-mask) top left / 96px 100% repeat-x;
+  }
+  .home-edge-shade--top { --abai-fade-mask: url('/home-top-fade-mask.png'); }
+  [data-profile-page] .home-edge-shade--top { background: rgb(var(--abai-home-surface-rgb)); --abai-fade-mask: url('/profile-top-fade-mask.png'); }
+  .home-edge-shade--bottom { --abai-fade-mask: url('/home-bottom-fade-mask.png'); }
+  .home-hero-fade { --abai-fade-mask: url('/home-hero-fade-mask.png'); }
+  .home-banner-fade {
+    --abai-fade-mask: url('/home-banner-fade-mask.png');
+    background: #000;
+    -webkit-mask-size: 100% 96px;
+    mask-size: 100% 96px;
+    -webkit-mask-repeat: repeat-y;
+    mask-repeat: repeat-y;
+  }
+  .gallery-video-fade {
+    --abai-fade-mask: url('/gallery-video-fade-mask.png');
+    background: #000;
   }
 }
-
-/* 使用者要求減少動態時：整套關掉，模板那一段也不要預先往下藏
-   （不然負的 margin-top 會把它往上拉，跟修圖那一屏疊在一起）。 */
-@media (prefers-reduced-motion: reduce) {
-  .home-scroll { --lib-lift: 0px; }
+.home-tab-content { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 68px); }
+/* Start the template cards around the floating dock's vertical midpoint
+   on the resting home page; keep the separate tab's safe-area padding. */
+.home-template-join {
+  margin-top: clamp(-78px, calc(-48px - env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px)), -24px);
 }
 
-/* Contain edge overscroll without disabling the scroll-linked visual effects. */
-@media (pointer: coarse) {
-  .home-scroll { overscroll-behavior-y: none; }
+.home-tabs-fallback {
+  position: absolute; z-index: 8; inset-inline: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 3px);
+  animation: home-tabs-enter .28s cubic-bezier(.18,.72,.22,1) both;
+  display: flex; align-items: center; justify-content: center; gap: 8px; height: 56px; color: white;
 }
+.home-tabs-fallback[data-cold-entry="true"] { animation: home-tabs-enter .24s cubic-bezier(.18,.72,.22,1) both; }
+@keyframes home-tabs-enter {
+  from { opacity: 0; transform: translateY(9px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) { .home-tabs-fallback, .home-tabs-fallback[data-cold-entry="true"] { animation: none; } }
+.home-tabs-fallback-track {
+  border: 1px solid rgba(255,255,255,.2); border-radius: 999px;
+  background: rgba(15,15,15,.32);
+  -webkit-backdrop-filter: blur(16px) saturate(145%); backdrop-filter: blur(16px) saturate(145%);
+}
+.home-tabs-fallback-track { flex: 1; min-width: 0; display: flex; align-items: stretch; padding: 3px; height: 100%; }
+.home-tabs-fallback-track > button {
+  flex: 1; min-width: 0; padding: 3px; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 2px; border-radius: 999px;
+  font-size: 10px; line-height: 1.1; white-space: nowrap;
+}
+.home-tabs-fallback-track > button[aria-current=page] { background: rgba(255,255,255,.14); }
+@media (prefers-reduced-motion: reduce) { .home-tab-content { transition: none !important; } }
 
 /* 首頁使用透明狀態列，但所有工具頁仍必須保有修改前的獨立 viewport。
    用實際的位置與高度重建舊 viewport，並建立 fixed containing block：如此美顏、
@@ -544,7 +545,7 @@ img, video, canvas, svg { -webkit-user-drag: none; -webkit-touch-callout: none; 
 
 /* ── 主頁的入口方塊（相機、四個工具、藝術效果、點陣文字）──
    照設計參考圖逐點取樣調出來的（參考圖是 3 倍圖，數值換算成 CSS px）：
-   ‧ 方塊本身幾乎純黑（#060606），左右兩側幾乎沒有邊
+   ‧ 方塊底色比主頁底色亮 9 個色階，左右兩側幾乎沒有邊
    ‧ 亮的只有上緣與下緣：一條很細的亮線，往內幾 px 的柔光很快收掉
      —— 亮線與柔光都是「中間最亮、越靠左右兩端越弱」（橢圓形的光，不是整排一樣亮）
    ‧ 四個小工具的上緣柔光比較強（.home-tile-sm）
@@ -553,6 +554,7 @@ img, video, canvas, svg { -webkit-user-drag: none; -webkit-touch-callout: none; 
 .home-tile {
   position: relative;
   isolation: isolate;
+  --home-tile-base: #111111;
   border: 0;
   --glow-top: .052;
   --glow-bot: .052;
@@ -563,7 +565,7 @@ img, video, canvas, svg { -webkit-user-drag: none; -webkit-touch-callout: none; 
   background:
     radial-gradient(ellipse 62% var(--glow-h) at 50% 0, rgba(255,255,255,var(--glow-top)) 0, rgba(255,255,255,calc(var(--glow-top) * .5)) 30%, rgba(255,255,255,calc(var(--glow-top) * .18)) 62%, rgba(255,255,255,0) 100%),
     radial-gradient(ellipse 62% var(--glow-hb) at 50% 100%, rgba(255,255,255,var(--glow-bot)) 0, rgba(255,255,255,calc(var(--glow-bot) * .5)) 30%, rgba(255,255,255,calc(var(--glow-bot) * .18)) 62%, rgba(255,255,255,0) 100%),
-    #060606;
+    var(--home-tile-base);
 }
 .home-tile::after {
   content: '';
@@ -605,7 +607,7 @@ img, video, canvas, svg { -webkit-user-drag: none; -webkit-touch-callout: none; 
     radial-gradient(ellipse 24px 50% at 0 50%, rgba(255,255,255,.05) 0, rgba(255,255,255,.035) 18%, rgba(255,255,255,.018) 45%, rgba(255,255,255,.006) 72%, rgba(255,255,255,0) 100%),
     radial-gradient(ellipse 62% var(--glow-h) at 50% 0, rgba(255,255,255,var(--glow-top)) 0, rgba(255,255,255,calc(var(--glow-top) * .5)) 30%, rgba(255,255,255,calc(var(--glow-top) * .18)) 62%, rgba(255,255,255,0) 100%),
     radial-gradient(ellipse 62% var(--glow-hb) at 50% 100%, rgba(255,255,255,var(--glow-bot)) 0, rgba(255,255,255,calc(var(--glow-bot) * .5)) 30%, rgba(255,255,255,calc(var(--glow-bot) * .18)) 62%, rgba(255,255,255,0) 100%),
-    #060606;
+    var(--home-tile-base);
 }
 
 /* ── 主頁入口方塊的進場（只在打開 App、主頁第一次出來時播；之後回主頁直接在原位）──
@@ -616,7 +618,181 @@ img, video, canvas, svg { -webkit-user-drag: none; -webkit-touch-callout: none; 
 .home-tile-in > * { animation: homeTileContent .5s cubic-bezier(.22,1,.36,1) backwards; animation-delay: calc(var(--i) * 28ms + 110ms); }
 .home-tile-in::after { animation: homeTileRim .55s cubic-bezier(.4,0,.2,1) backwards; animation-delay: calc(var(--i) * 28ms + 180ms); }
 html.booting .home-tile-in, html.booting .home-tile-in > *, html.booting .home-tile-in::after { animation-play-state: paused; }
+/* UIKit owns only the settled appearance. Leave the DOM operable and keep its geometry. */
 @keyframes homeTileIn { from { opacity: 0; transform: translate3d(0, 18px, 0) scale(.955); } to { opacity: 1; transform: none; } }
 @keyframes homeTileContent { from { opacity: 0; transform: translate3d(0, 6px, 0); } to { opacity: 1; transform: none; } }
 @keyframes homeTileRim { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .home-tile-in, .home-tile-in > *, .home-tile-in::after { animation: none; } }
+
+/* Template shelf: independently staggered columns with fixed-ratio cover boxes. */
+.template-library {
+  --template-inset: 10px;
+  min-height: 100dvh;
+  padding: calc(env(safe-area-inset-top,0px) + 8px) 20px 20px;
+  color: #f5f5f5;
+}
+.template-library-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 15px;
+}
+.template-library-header h2 { font-size: 21px; line-height: 1.25; font-weight: 650; }
+.template-library-filters { display: flex; align-items: center; gap: 4px; }
+.template-library-filters button, .template-library-empty button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border-radius: 0;
+  min-height: 42px;
+  padding: 0 12px;
+  color: #a2a2a2;
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.template-library-filters button[aria-pressed="true"], .template-library-empty button {
+  background: #242424;
+  color: #fff;
+}
+.template-library-masonry {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 9px;
+  margin-left: calc(max(var(--template-inset), env(safe-area-inset-left,0px)) - 20px);
+  margin-right: calc(max(var(--template-inset), env(safe-area-inset-right,0px)) - 20px);
+}
+.template-library-column { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.template-library-masonry[data-align-bottom] .template-library-column { justify-content: space-between; }
+.template-library-card { min-width: 0; }
+.template-library-cover {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: var(--abai-home-card-radius) var(--abai-home-card-radius) 0 0;
+  background: #151515;
+}
+.template-library-cover-cell { position: absolute; overflow: hidden; background: #202020; }
+.template-library-cover-cell img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.template-library-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-inline: 2px 7px;
+  background: #171717;
+  border-radius: 0 0 var(--abai-home-card-radius) var(--abai-home-card-radius);
+}
+.template-library-actions button {
+  position: relative;
+  isolation: isolate;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+}
+.template-library-use::before {
+  content: "";
+  position: absolute;
+  inset: 8px 0 8px 6px;
+  z-index: -1;
+  border-radius: 3px;
+  border: 1px solid #ffffff3b;
+}
+.template-library-use { min-width: 46px; padding-inline: 9px; font-size: 13px; font-weight: 550; white-space: nowrap; }
+.template-library-use > span { transform: translateX(3px); }
+.template-library-use:active::before { background: #272727; }
+.template-library-star { width: 44px; color: #e6e6e6; -webkit-tap-highlight-color: transparent; }
+.template-library-star[aria-pressed="true"] { color: #fff; }
+.template-library button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.template-library-empty { padding: 44px 10px 70px; display: grid; justify-items: center; gap: 13px; color: #a2a2a2; font-size: 14px; }
+.template-library-notice { color: #ffcf83; font-size: 12px; margin-bottom: 12px; }
+/* Only the user fills these previews; no bundled demo imagery. */
+.template-library-cover-cell { background: transparent; }
+.home-recommendation-tile { border-radius: var(--abai-home-card-radius); border: 0; }
+.template-sample { display: grid; place-items: center; width: 100%; height: 100%; color: #929292; background: transparent; }
+.template-sample img { width: 100%; height: 100%; object-fit: cover; }
+.template-page-track { display: flex; position: absolute; inset: 0; overflow: auto hidden; scrollbar-width: none; scroll-snap-type: x mandatory; overscroll-behavior-x: none; }
+.template-page-track::-webkit-scrollbar { display: none; }
+.template-page-slide { flex: 0 0 100%; height: 100%; scroll-snap-align: start; }
+.template-page-resting-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #151515; pointer-events: none; }
+.template-page-dots { position: absolute; inset-inline: 0; bottom: 2px; display: flex; justify-content: center; pointer-events: none; }
+.template-page-dots button { display: grid; place-items: center; width: 10px; height: 25px; pointer-events: auto; }
+.template-page-dots button:focus-visible { outline-offset: -1px; }
+.template-page-dots button span { display: block; border-radius: 50%; background: #ffffff68; box-shadow: 0 0.5px 1px #0006; }
+.template-page-dots button[aria-current] span { background: #fff; }
+.template-compare-image { position: absolute; inset: 0; width: 100%; height: 100%; }
+.template-compare-image { object-fit: cover; pointer-events: none; }
+.template-compare:focus-within { outline: 1px solid #ccc; outline-offset: 1px; }
+.template-compare-divider { position: absolute; top: 0; bottom: 0; width: 1px; transform: translateX(-50%); background: #fff; pointer-events: none; z-index: 2; }
+.template-compare-pick { position: absolute; inset: 0; width: 100%; height: 100%; background: transparent; z-index: 4; }
+.template-compare-labels { display: flex; justify-content: space-between; position: absolute; inset-inline: 7px; bottom: 8px; pointer-events: none; z-index: 2; }
+.template-compare-labels span { font-size: 11px; font-weight: 600; color: #fff; text-shadow: 0 1px 3px #000b; }
+
+/* Fixed-size reveal window slides above the result. The original translates in
+   the opposite direction so it stays aligned. Only transforms are animated:
+   no per-frame custom properties, layout or clip-path invalidation. */
+.template-compare-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  transform: translate3d(calc(-100% + 1.5px),0,0);
+}
+.template-compare-before { transform: translate3d(calc(100% - 1.5px),0,0); }
+.template-compare-divider { left: auto; right: 0; transform: none; }
+.template-compare:not([data-compare-ready]) .template-compare-divider { visibility: hidden; }
+.template-compare[data-compare-ready] {
+  /* Option A, sampled in position rather than angle: identical cadence. */
+  --template-sweep-ease: linear(
+    0, .0000790, .0003159, .0007106, .0012631, .0019730, .0028404, .0038647, .0050458, .0063833,
+    .0078766, .0095254, .0113292, .0132873, .0153992, .0176641, .0200815, .0226503, .0253701, .0282397,
+    .0312583, .0344251, .0377388, .0411986, .0448034, .0485519, .0524431, .0564756, .0606482, .0649596,
+    .0694085, .0739933, .0787127, .0835652, .0885492, .0936633, .0989057, .1042747, .1097688, .1153862,
+    .1211249, .1269835, .1329599, .1390521, .1452585, .1515769, .1580053, .1645418, .1711842, .1779305,
+    .1847786, .1917261, .1987711, .2059113, .2131443, .2204680, .2278800, .2353778, .2429594, .2506220,
+    .2583636, .2661813, .2740726, .2820350, .2900655, .2981606, .3063159, .3145254, .3227798, .3310644,
+    .3393555, .3476156, .3557893, .3637997, .3715529, .3789499, .3859052, .3923637, .3983075, .4037511,
+    .4087305, .4132923, .4174855, .4213565, .4249473, .4282945, .4314294, .4343790, .4371660, .4398097,
+    .4423267, .4447310, .4470349, .4492489, .4513819, .4534421, .4554360, .4573703, .4592501, .4610802,
+    .4628651, .4646085, .4663139, .4679844, .4696232, .4712325, .4728151, .4743727, .4759078, .4774221,
+    .4789175, .4803954, .4818575, .4833052, .4847399, .4861629, .4875753, .4889786, .4903737, .4917617,
+    .4931437, .4945209, .4958940, .4972643, .4986326, .5000000, .5013674, .5027357, .5041060, .5054791,
+    .5068563, .5082383, .5096263, .5110214, .5124247, .5138371, .5152601, .5166948, .5181425, .5196046,
+    .5210825, .5225779, .5240922, .5256273, .5271849, .5287675, .5303768, .5320156, .5336861, .5353915,
+    .5371349, .5389198, .5407499, .5426297, .5445640, .5465579, .5486181, .5507511, .5529651, .5552690,
+    .5576733, .5601903, .5628340, .5656210, .5685706, .5717055, .5750527, .5786435, .5825145, .5867077,
+    .5912695, .5962489, .6016925, .6076363, .6140948, .6210501, .6284471, .6362003, .6442107, .6523844,
+    .6606445, .6689356, .6772202, .6854746, .6936841, .7018394, .7099345, .7179650, .7259274, .7338187,
+    .7416364, .7493780, .7570406, .7646222, .7721200, .7795320, .7868557, .7940887, .8012289, .8082739,
+    .8152214, .8220695, .8288158, .8354582, .8419947, .8484231, .8547415, .8609479, .8670401, .8730165,
+    .8788751, .8846138, .8902312, .8957253, .9010943, .9063367, .9114508, .9164348, .9212873, .9260067,
+    .9305915, .9350404, .9393518, .9435244, .9475569, .9514481, .9551966, .9588014, .9622612, .9655749,
+    .9687417, .9717603, .9746299, .9773497, .9799185, .9823359, .9846008, .9867127, .9886708, .9904746,
+    .9921234, .9936167, .9949542, .9961353, .9971596, .9980270, .9987369, .9992894, .9996841, .9999210,
+    1
+  );
+}
+.template-compare[data-compare-ready] :is(.template-compare-mask,.template-compare-before) {
+  animation-duration: 2.5s;
+  animation-timing-function: var(--template-sweep-ease);
+  animation-iteration-count: infinite;
+  animation-direction: alternate;
+  animation-play-state: paused;
+}
+.template-compare[data-compare-ready] .template-compare-mask { animation-name: template-preview-mask; }
+.template-compare[data-compare-ready] .template-compare-before { animation-name: template-preview-lock; }
+.template-compare[data-compare-near] :is(.template-compare-mask,.template-compare-before) { will-change: transform; }
+.template-compare[data-compare-running] :is(.template-compare-mask,.template-compare-before) {
+  animation-play-state: running;
+  will-change: transform;
+}
+@keyframes template-preview-mask { to { transform: translate3d(-.5px,0,0); } }
+@keyframes template-preview-lock { to { transform: translate3d(.5px,0,0); } }
+@media (prefers-reduced-motion: reduce) {
+  .template-compare[data-compare-ready] :is(.template-compare-mask,.template-compare-before) { animation: none; will-change: auto; }
+  .template-compare-mask { transform: translate3d(calc(-50% + .5px),0,0); }
+  .template-compare-before { transform: translate3d(calc(50% - .5px),0,0); }
+}

@@ -20,7 +20,7 @@ import UIKit
 import StoreKit
 
 @objc(NativePhotosPlugin)
-public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
+public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
     public let identifier = "NativePhotosPlugin"
     public let jsName = "NativePhotos"
     public let pluginMethods: [CAPPluginMethod] = [
@@ -34,6 +34,7 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
     ]
 
     private var pickCall: CAPPluginCall?
+    private weak var activePhotoPicker: PHPickerViewController?
     private var lutPickCall: CAPPluginCall?
 
     @objc func available(_ call: CAPPluginCall) { call.resolve(["available": true]) }
@@ -110,6 +111,11 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
     /// 參數：limit（0＝不限）、filter（images／videos／any）
     @objc func pick(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
+            guard self.pickCall == nil, let host = self.bridge?.viewController,
+                  host.viewIfLoaded?.window != nil, host.presentedViewController == nil else {
+                call.reject("相簿目前無法開啟")
+                return
+            }
             var config = PHPickerConfiguration(photoLibrary: .shared())
             config.selectionLimit = call.getInt("limit") ?? 1
             config.preferredAssetRepresentationMode = .current   // 原檔原格式，不讓系統轉成 JPEG
@@ -122,18 +128,26 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
             let picker = PHPickerViewController(configuration: config)
             picker.delegate = self
             self.pickCall = call
-            self.bridge?.viewController?.present(picker, animated: true)
+            self.activePhotoPicker = picker
+            picker.presentationController?.delegate = self
+            host.present(picker, animated: true)
+            picker.presentationController?.delegate = self
         }
     }
 
     public func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-        picker.dismiss(animated: true)
-        guard let call = pickCall else { return }
-        pickCall = nil
-        if results.isEmpty { call.resolve(["items": []]); return }
+        guard activePhotoPicker === picker, let call = pickCall else { return }
+        self.pickCall = nil
+        activePhotoPicker = nil
+        if results.isEmpty {
+            picker.dismiss(animated: true) { call.resolve(["items": []]) }
+            return
+        }
         var items = [[String: Any]?](repeating: nil, count: results.count)
         let lock = NSLock()
         let group = DispatchGroup()
+        group.enter()
+        picker.dismiss(animated: true) { group.leave() }
         for (i, r) in results.enumerated() {
             let provider = r.itemProvider
             let isMovie = provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
@@ -164,6 +178,15 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
             }
         }
         group.notify(queue: .main) { call.resolve(["items": items.compactMap { $0 }]) }
+    }
+
+    public func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        // An interactive dismissal is only final after UIKit fully dismisses it.
+        guard let picker = activePhotoPicker, presentationController.presentedViewController === picker,
+              let call = pickCall else { return }
+        activePhotoPicker = nil
+        pickCall = nil
+        call.resolve(["items": []])
     }
 
     // MARK: 權限

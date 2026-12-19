@@ -42,13 +42,14 @@ type SaveProps = {
   label?: string;
   /** 這個工具的儲存要算進「請評分」的次數（編輯、仿色、創意拼圖、跨頁拼圖） */
   review?: boolean;
+  onSaved?: () => void | Promise<unknown>;
 };
 export function SaveButton(props: SaveProps) {
   // 成品更換必須同步清除舊檔。等到 effect 才清，另一個 effect 仍會拿到上一批。
   return <SaveSession key={JSON.stringify(props.urls)} {...props} />;
 }
 
-function SaveSession({ urls, className, label, review = false, writeFiles = saveToPhotos }: SaveProps) {
+function SaveSession({ urls, className, label, review = false, onSaved, writeFiles = saveToPhotos }: SaveProps) {
   const [files, setFiles] = useState<File[]>([]);
   /* App 裡直接存進相簿：按下去顯示「儲存中…」，存好變成「已存到相簿」，失敗就說原因 */
   const [phase, setPhase] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -77,6 +78,8 @@ function SaveSession({ urls, className, label, review = false, writeFiles = save
       job.running ??= writeFiles(files.slice(job.committed), !auto, () => { job.committed++; })
         .finally(() => { job.running = undefined; });
       const r = await job.running;
+      // Even if the preview has closed, the native operation may have committed.
+      if (r?.status === 'saved' && onSaved) void Promise.resolve().then(onSaved).catch(console.error);
       if (!alive.current) return;
       if (!r && !job.committed) { setPhase('idle'); void shareSheet(files); return; }
       if (r?.status !== 'saved') throw new Error(r?.error || '請再試一次');

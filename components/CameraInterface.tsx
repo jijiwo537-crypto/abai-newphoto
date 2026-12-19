@@ -821,7 +821,14 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
                 } else {
                     basicStream.getTracks().forEach(t => t.stop());
                 }
-             } catch(e) {}
+             } catch (e) {
+                if (mounted) {
+                  const denied = (e as DOMException)?.name === 'NotAllowedError';
+                  setCaptureNotice(denied
+                    ? '未開啟相機權限。請在設定中允許相機存取。'
+                    : '相機暫時無法使用。請結束鏡像或關閉其他使用相機的 App 後再試。');
+                }
+             }
         }
       }
     };
@@ -1321,7 +1328,14 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
         void cam.setWhiteBalance({ kelvin: nativeParamsRef.current.kelvin }).catch(() => {});
       } catch (e: any) {
         /* 被後面那一次開相機取代（翻轉鏡頭、換頁）不算失敗；真的開不起來才換成網頁相機 */
-        if (alive && !/superseded/.test(String(e?.message ?? e))) { setProPreferred(false); setCaptureNotice('原生相機無法啟動，已換成一般相機'); }
+        if (!alive || /superseded/.test(String(e?.message ?? e))) return;
+        const denied = e?.code === 'camera_permission' || /沒有相機權限/.test(String(e?.message ?? e));
+        if (denied) {
+          setCaptureNotice('未開啟相機權限。請到 iPhone 設定允許 ABAI QA 使用相機。');
+          return;
+        }
+        await cam.stop().catch(() => {});
+        if (alive) { setProPreferred(false); setCaptureNotice('原生相機未能啟動，正在嘗試一般相機'); }
         return;
       }
       if (!alive) return;
@@ -1744,7 +1758,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
 
   return (
     <div data-camera-root style={{ ['--cam-rot' as any]: `${uiAngle}deg` }} className={`safe-top flex flex-col h-screen max-h-screen justify-end pb-6 overflow-hidden select-none bg-black font-sans text-white ${enterFade ? 'animate-in fade-in duration-300' : ''}`}>
-      {captureNotice && <div role="status" className="fixed top-20 left-1/2 -translate-x-1/2 z-[300] rounded-full bg-black/85 px-4 py-2 text-xs whitespace-nowrap pointer-events-none">{captureNotice}</div>}
+      {captureNotice && <div role="status" className="fixed top-20 left-1/2 -translate-x-1/2 z-[300] w-max max-w-[calc(100vw-2rem)] rounded-2xl bg-black/85 px-4 py-2 text-center text-xs pointer-events-none">{captureNotice}</div>}
       
       {isImportingLocal && (
         <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/80 backdrop-blur-sm animate-in fade-in duration-300">

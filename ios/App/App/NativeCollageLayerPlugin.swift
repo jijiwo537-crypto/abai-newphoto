@@ -34,7 +34,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         /// 12/9 單一畫面模式：選中一張時其他照片變暗（網頁以前自己畫暗的那張）
         var dim = false
         /// 這張照片自己的特效（柔光／光暈／朦朧）光暈層的鍵：同一張照片、同一組色表＋特效共用
-        var opticsKey: String? { optics.map { o in path + "|" + (cube ?? "") + "|" + o.keys.sorted().map { "\($0)=\(o[$0]!)" }.joined(separator: ",") } }
+        var opticsKey: String? { optics.map { o in [path, cube ?? "", gcube ?? ""].joined(separator: "|") + "|" + o.keys.sorted().map { "\($0)=\(o[$0]!)" }.joined(separator: ",") } }
     }
     /// 單張照片特效的光暈層（P3 第四段之二）：鍵 → 光暈層；算中的鍵
     private var photoOptics: [String: [(image: CIImage, strength: Float, mix: Bool)]] = [:]
@@ -44,21 +44,32 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     /// 鍵＝照片路徑＋特效種類（參數名稱，不含數值）：換了別種特效不沿用，同一種特效只是強度／顏色變了才沿用
     private var lastOpticsByPath: [String: [(image: CIImage, strength: Float, mix: Bool)]] = [:]
     static func opticsKind(_ c: Cell) -> String { c.path + "|" + (c.optics?.keys.sorted().joined(separator: ",") ?? "") }
-    /// 每張照片最新要的光暈層鍵（主執行緒寫、背景讀）：排隊中已經過時的就不算（拖滑桿時只算最新那一個）
-    private var opticsLatest: [String: String] = [:]
-    private let opticsLatestLock = NSLock()
+    // All currently requested variants. The same source may occupy multiple
+    // cells with different adjustments; one cell must not cancel another's work.
+    private var wantedEffectKeys: Set<String> = []
+    private let wantedEffectLock = NSLock()
+    private func wantsEffect(_ key: String) -> Bool {
+        wantedEffectLock.lock()
+        defer { wantedEffectLock.unlock() }
+        return wantedEffectKeys.contains(key)
+    }
     private let opticsQueue = DispatchQueue(label: "abai.collagelayer.photooptics", qos: .userInitiated)
     /// 從解好的照片（已套色表）做長邊 ≤800 的 sRGB 工作複本，交給 ABAIOptics 算光暈層（跟網頁照片特效同一套 800 像素做法）
     private func ensurePhotoOptics(_ c: Cell, source: CIImage) {
         guard let key = c.opticsKey, let fx = c.optics, photoOptics[key] == nil, !opticsPending.contains(key) else { return }
         opticsPending.insert(key)
-        let path = c.path, kind = Self.opticsKind(c)
-        opticsLatestLock.lock(); opticsLatest[path] = key; opticsLatestLock.unlock()
+        let kind = Self.opticsKind(c)
         let ctx = ciContext
         opticsQueue.async { [weak self] in
             guard let me = self else { return }
-            me.opticsLatestLock.lock(); let stale = me.opticsLatest[path] != key; me.opticsLatestLock.unlock()
-            if stale { Self.dbgInc("opticsSkip"); DispatchQueue.main.async { me.opticsPending.remove(key) }; return }
+            if !me.wantsEffect(key) {
+                Self.dbgInc("opticsSkip")
+                DispatchQueue.main.async {
+                    me.opticsPending.remove(key)
+                    if me.wantsEffect(key) { me.setNeedsDisplay() }
+                }
+                return
+            }
             let images = Self.opticLayers(source, fx, ctx: ctx)
             DispatchQueue.main.async {
                 guard let self = self else { return }
@@ -66,7 +77,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 if let im = images, !im.isEmpty {
                     if self.photoOptics.count > 12 { self.photoOptics.removeAll() }
                     self.photoOptics[key] = im
-                    self.lastOpticsByPath[kind] = im
+                    if self.wantsEffect(key) { self.lastOpticsByPath[kind] = im }
                     self.setNeedsDisplay()
                 }
             }
@@ -149,6 +160,14 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         fxPending.insert(key)
         let ctx = ciContext
         opticsQueue.async { [weak self] in
+            guard let me = self else { return }
+            if !me.wantsEffect(key) {
+                DispatchQueue.main.async {
+                    me.fxPending.remove(key)
+                    if me.wantsEffect(key) { me.setNeedsDisplay() }
+                }
+                return
+            }
             let image = Self.fxImage(source, fx, cap: cap, ctx: ctx)
             DispatchQueue.main.async {
                 guard let self = self else { return }
@@ -156,7 +175,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 guard let im = image else { return }
                 if self.photoFx.count > 12 { self.photoFx.removeAll() }
                 if (self.photoFx[key]?.cap ?? 0) < cap { self.photoFx[key] = (im, cap) }
-                self.lastFxByPath[String(key.split(separator: "|").first ?? "")] = im
+                if self.wantsEffect(key) { self.lastFxByPath[String(key.split(separator: "|").first ?? "")] = im }
                 self.setNeedsDisplay()
             }
         }
@@ -165,7 +184,19 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     var cubes: [String: ABAIImageCore.Cube] = [:]
     private let commandQueue: MTLCommandQueue
     private let ciContext: CIContext
-    var cells: [Cell] = [] { didSet { if cells.isEmpty { hadFull = false; holdSince = nil; lastOpticsByPath.removeAll() }; setNeedsDisplay() } }
+    var cells: [Cell] = [] {
+        didSet {
+            let keys = Set(cells.compactMap(\.opticsKey))
+            wantedEffectLock.lock(); wantedEffectKeys = keys; wantedEffectLock.unlock()
+            if cells.isEmpty {
+                hadFull = false
+                holdSince = nil
+                lastOpticsByPath.removeAll()
+                lastFxByPath.removeAll()
+            }
+            setNeedsDisplay()
+        }
+    }
     /* 12/14 實機（拼圖導入第一秒）：原生層第一次出現時照片陸續解好，前 0.5 秒上屏的是「0/5、1/5、2/5…」張 → 照片一張一張冒出來。
        還沒完整畫過一次時，有照片沒解好就先不上屏（最多等 1 秒），全部好了一次出現；畫過完整一次之後照舊（不影響拖動、換照片） */
     private var hadFull = false
@@ -350,6 +381,8 @@ final class FilmBox { var cg: CGImage? }
        （跟網頁那層的 CSS 變形同一個主執行緒更新），清楚的新版畫好後在同一個畫面交易裡換上並重算剩下的位移。
        shownCanvas＝螢幕上那張是照哪個畫布框畫的；compositorOn＝現在圖層有沒有套位移 */
     var shownCanvas: CGRect? = nil
+    // Keep subsequent solo frames on the transaction path until the resized drawable reaches the display.
+    private var pendingSoloFrames = 0
     var compositorOn = false
     private var clipMask: CAShapeLayer? = nil
     static var compositorEnabled = true
@@ -422,7 +455,9 @@ final class FilmBox { var cg: CGImage? }
             m.frame = bounds
             /* 遮罩在圖層自己的座標裡、會跟著變形：把螢幕上的 viewClip 反算回圖層座標 */
             let toLocal = CGAffineTransform(translationX: -c.x, y: -c.y).concatenating(a.inverted()).concatenating(CGAffineTransform(translationX: c.x, y: c.y))
-            let visible = constrainsPresentation ? vc.intersection(t) : vc
+            // A backing snapshot can fill an uncovered edge, but never expand
+            // the live solo texture beyond the composition's current frame.
+            let visible = solid != nil ? vc.intersection(t) : vc
             m.path = visible.isEmpty ? CGMutablePath() : UIBezierPath(rect: visible.applying(toLocal)).cgPath
             if layer.mask !== m { layer.mask = m }
         } else { layer.mask = nil }
@@ -862,29 +897,29 @@ final class FilmBox { var cg: CGImage? }
                （單一畫面模式網頁不畫照片，跳過會整張消失；不套又會閃回原圖），這格照樣不算畫好、算缺色表，新的一到就換。
                縮小用的金字塔那一階也套同一串（以前那邊色表沒到就不套 → 閃回原圖） */
             var chain: [ABAIImageCore.Cube] = []
-            var chainOK = true
+            var chainOK = true, chainCurrent = true
             if !qaNoCube {
                 for (key, memo) in [(c.cube, c.path), (c.gcube, "\u{1}global")] {
                     guard let key = key else { continue }
                     if let cube = cubes[key] { lastCubeByPath[memo] = key; chain.append(cube) }
                     else {
-                        ready = false; missCube += 1
+                        ready = false; missCube += 1; chainCurrent = false
                         if let ok = lastCubeByPath[memo], let old = cubes[ok] { chain.append(old) } else { chainOK = false }
                     }
                 }
             }
-            guard chainOK else { continue }
+            guard chainOK else { missFx += 1; continue }
             for cube in chain { src = ABAIImageCore.apply(cube: cube, to: src) }
             /* 12/8：照片多解了一倍，平常是縮小著畫：縮到 0.75 以下要高品質縮小（直接線性縮細紋會閃）。
                先找金字塔裡「剛好比畫面大一點」的那一階（見 pickLevel），從它線性縮；做不了（超過記憶體上限）才每格 Lanczos */
             if let o = c.optics, Self.isGeneralFx(o), let key = c.opticsKey {
                 let want = min(d.side, max(1024, Int((max(c.place.width, c.place.height) * k).rounded(.up))))
                 let hit = photoFx[key]
-                if hit == nil || want > Int(Double(hit!.cap) * 1.25) { ensurePhotoFx(key, o, source: src, cap: want) }
+                if chainCurrent && (hit == nil || want > Int(Double(hit!.cap) * 1.25)) { ensurePhotoFx(key, o, source: src, cap: want) }
                 if hit == nil { ready = false }
                 guard let fxImg = hit?.image ?? lastFxByPath[c.path], fxImg.extent.width > 0, fxImg.extent.height > 0 else { ready = false; missFx += 1; continue }
                 let fe = fxImg.extent
-                let placed = fxImg.transformed(by: CGAffineTransform(translationX: -fe.minX, y: -fe.minY)).samplingLinear()
+                let placed = fxImg.transformed(by: CGAffineTransform(translationX: -fe.minX, y: -fe.minY)).clampedToExtent().samplingLinear()
                     .transformed(by: CGAffineTransform(scaleX: c.place.width * k / fe.width, y: c.place.height * k / fe.height))
                     .transformed(by: CGAffineTransform(translationX: px, y: py))
                 /* 12/8：無縫＋照片自己的一般特效：特效後的照片照樣加權進無縫（跟下面一般照片同一段） */
@@ -949,18 +984,19 @@ final class FilmBox { var cg: CGImage? }
             if let o = c.optics, Self.isPointFx(o) {
                 /* 12/8 深夜：漏光、噪點＋暗角不用光暈層，直接在螢幕解析度逐點算（公式只看照片裡的相對位置，跟網頁一樣） */
                 guard let fxImg = Self.applyPointFx(img.clampedToExtent().cropped(to: CGRect(x: px, y: py, width: c.place.width * k, height: c.place.height * k)), o,
-                                                    photo: CGRect(x: px, y: py, width: c.place.width * k, height: c.place.height * k)) else { ready = false; continue }
+                                                    photo: CGRect(x: px, y: py, width: c.place.width * k, height: c.place.height * k)) else { ready = false; missFx += 1; continue }
                 img = fxImg
             } else if c.optics != nil, let key = c.opticsKey {
                 var hitLayers = photoOptics[key]
                 if hitLayers == nil {
-                    ensurePhotoOptics(c, source: src); ready = false
+                    if chainCurrent { ensurePhotoOptics(c, source: src) }
+                    ready = false
                     hitLayers = lastOpticsByPath[Self.opticsKind(c)]   // 新的光暈層還沒算好：先沿用這張上一份（不畫＝照片變黑）
                     if hitLayers != nil { Self.dbgInc("opticsStale") }
                 }
-                guard let layers = hitLayers else { continue }
+                guard let layers = hitLayers else { missFx += 1; continue }
                 let place = Spatial(key: key, layers: layers, scene: c.place)
-                guard let fxImg = Self.applyOptics(img.clampedToExtent().cropped(to: CGRect(x: px, y: py, width: c.place.width * k, height: c.place.height * k)), place, k: k, height: ds.height) else { ready = false; continue }
+                guard let fxImg = Self.applyOptics(img.clampedToExtent().cropped(to: CGRect(x: px, y: py, width: c.place.width * k, height: c.place.height * k)), place, k: k, height: ds.height) else { ready = false; missFx += 1; continue }
                 img = fxImg
             }
             if let sm = c.seam, var a = seamAcc {
@@ -1008,6 +1044,9 @@ final class FilmBox { var cg: CGImage? }
                 }
             }
         }
+        // A skipped cell would expose the empty background. Keep the last drawable
+        // until the cube or effect completion requests a complete replacement.
+        if missFx > 0 { Self.dbgInc("holdIncomplete"); return }
         for (img, clip) in placedCells { place(img, clip) }
         ABAIStage.value = "原生照片層 draw：光暈層"
         if let sp = sp, !clips.isEmpty {
@@ -1030,7 +1069,11 @@ final class FilmBox { var cg: CGImage? }
                                        commandBuffer: buffer, mtlTextureProvider: { dbox.d!.texture })   // 背景先拿到緩衝才開始畫（拿不到就不畫），這裡一定有
         dest.colorSpace = ABAIImageCore.linearP3
         let gen = generation, isReady = ready, ctx = ciContext, frame = out, lm = levelMs, syncThis = syncNow
-        let frameCanvas = sceneRect ?? canvasRect, viaTxn = Self.compositorEnabled && axf == nil && (compositorOn || frameCanvasDiffers(sceneRect ?? canvasRect))   // 12/16 拖照片 p90 18→60ms（re101→re108）：拖照片時整張位置沒變、合成器沒開，直接上屏不會配錯位移 → 不再因「同步」就走交易   // 12/16 re104：每張都走交易太慢（捏合測試 32→73 秒）→ 只有在動、有位移、或這張的位置跟螢幕上那張不同時才走。原註： 12/16 re100 真錄影：直接上屏那張會搭到別張的位移（照片縮一圈一格）→ 每張都跟位移同一個交易上屏
+        let frameCanvas = sceneRect ?? canvasRect
+        let resizingSolo = solid != nil && (compositorOn || frameCanvasDiffers(frameCanvas))
+        let viaTxn = Self.compositorEnabled && axf == nil && (compositorOn || frameCanvasDiffers(frameCanvas) || pendingSoloFrames > 0)
+        let synchronizeSolo = viaTxn && resizingSolo
+        // 12/16 拖照片 p90 18→60ms（re101→re108）：拖照片時整張位置沒變、合成器沒開，直接上屏不會配錯位移 → 不再因「同步」就走交易   // 12/16 re104：每張都走交易太慢（捏合測試 32→73 秒）→ 只有在動、有位移、或這張的位置跟螢幕上那張不同時才走。原註： 12/16 re100 真錄影：直接上屏那張會搭到別張的位移（照片縮一圈一格）→ 每張都跟位移同一個交易上屏
         let filmMeta = (size: ds, viewFrame: CGRect(x: center.x - bounds.width / 2, y: center.y - bounds.height / 2, width: bounds.width, height: bounds.height), k: k)   // 12/16：圖層有變形時 frame 不準，用未變形的位置
         let filmBox: FilmBox? = Self.presentLogOn ? FilmBox() : nil
         let filmCells = solid == nil ? 0 : cells.count   // 只有單一畫面模式（原生畫整張）錄影才疊原生；混合模式網頁在上面、原生只從洞露出
@@ -1047,6 +1090,12 @@ final class FilmBox { var cg: CGImage? }
             } }
         }
         let cubeSig = Self.presentLogOn ? "畫\(placedCells.count + directCells + cells.filter { $0.seam != nil }.count)/\(cells.count) 缺圖\(missDec) 缺色表\(missCube)" + (seamGaps > 0 ? " 縫\(seamGaps / 2)" : "") + (moving ? " 移動" : "") + "|" + cells.map { $0.cube ?? "-" }.joined(separator: ",") : ""
+        if !viaTxn && pendingSoloFrames == 0 {
+            (layer as? CAMetalLayer)?.presentsWithTransaction = false
+        }
+        if synchronizeSolo {
+            pendingSoloFrames += 1
+        }
         inFlight += 1
         Self.dbgInc("submit")
         /* 底圖：整張在預覽框裡、全畫好、沒在動、內容停住 0.3 秒、還沒拍過這份內容 → 這一格順便拍下來（背景、低優先） */
@@ -1061,7 +1110,7 @@ final class FilmBox { var cg: CGImage? }
             let waitStart = CACurrentMediaTime()
             guard let drawable = mlayer.nextDrawable() else {
                 Self.dbgInc("noDrawable")
-                DispatchQueue.main.async { guard let self = self else { return }; self.inFlight -= 1; self.setNeedsDisplay() }
+                DispatchQueue.main.async { guard let self = self else { return }; self.inFlight -= 1; if synchronizeSolo { self.pendingSoloFrames -= 1 }; self.setNeedsDisplay() }
                 return
             }
             dbox.d = drawable
@@ -1160,7 +1209,25 @@ final class FilmBox { var cg: CGImage? }
             }
             buffer.commit()
             /* 12/16 re103：每張都走交易後，在主執行緒等 GPU 排好會把主執行緒卡住（柔光重特效時滑桿 6 秒沒反應）→ 在背景這裡等好再交給主執行緒 */
-            if viaTxn { buffer.waitUntilScheduled() }
+            // Never remove the old layer transform while the replacement texture is still rendering.
+            // This wait is confined to the serial render queue, never the main thread.
+            if synchronizeSolo {
+                buffer.waitUntilCompleted()
+                guard err.isEmpty, buffer.status == .completed else {
+                    DispatchQueue.main.async {
+                        guard let self = self else { return }
+                        self.pendingSoloFrames -= 1
+                        self.inFlight -= 1
+                        self.lastDrawReady = false
+                        if !err.isEmpty { self.onError?(gen, err) }
+                        if self.redrawAfterFlight { self.redrawAfterFlight = false; self.setNeedsDisplay() }
+                    }
+                    return
+                }
+                drawable.addPresentedHandler { [weak self] _ in
+                    DispatchQueue.main.async { [weak self] in self?.pendingSoloFrames -= 1 }
+                }
+            } else if viaTxn { buffer.waitUntilScheduled() }
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 if viaTxn {
@@ -1171,7 +1238,8 @@ final class FilmBox { var cg: CGImage? }
                     self.shownCanvas = frameCanvas
                     drawable.present()
                     CATransaction.commit()
-                    if !self.compositorOn { (self.layer as? CAMetalLayer)?.presentsWithTransaction = false }
+                    if synchronizeSolo { CATransaction.flush() }
+                    if !self.compositorOn && self.pendingSoloFrames == 0 { (self.layer as? CAMetalLayer)?.presentsWithTransaction = false }
                     Self.dbgInc(self.compositorOn ? "txnOn" : "txnOff")   // 12/16 偵錯：交易上屏後合成器還開著（照片有位移＋遮罩）幾次
                     if syncThis {   // 同步對帳：合成器已把畫面對到最新一版的位置 → 記最新版號，時間取下一次上屏（約 1 格後）
                         let unix = Date().timeIntervalSince1970 * 1000 + 1000.0 / 60

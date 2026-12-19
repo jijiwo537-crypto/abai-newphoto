@@ -2,9 +2,14 @@ export const clampHomeScroll = (position: number, extent: number) => Math.max(0,
 
 /** 保留 WebKit 原生的觸控追蹤和慣性，只擋往外拉的邊緣回彈 */
 export function installHomeScroll(el: HTMLElement) {
+  const stop = () => { el.scrollTop = clampHomeScroll(el.scrollTop, el.scrollHeight - el.clientHeight); };
+  // The scroll surface already has overscroll-behavior:none. Modern WebKit
+  // can track touch natively without consulting a non-passive listener.
+  if (typeof CSS !== 'undefined' && CSS.supports('overscroll-behavior-y', 'none')) {
+    return { stop, destroy: () => {} };
+  }
   let x = 0, y = 0;
   let axis: 'x' | 'y' | null = null;
-  const stop = () => { el.scrollTop = clampHomeScroll(el.scrollTop, el.scrollHeight - el.clientHeight); };
   const start = (e: TouchEvent) => {
     axis = null;
     if (e.touches.length !== 1) return;

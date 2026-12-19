@@ -1,13 +1,22 @@
+import { MembershipPlans } from './MembershipPlans';
+import { lifetimeMembership } from '../utils/lifetimeMembership';
+import { HomeTemplateGallery } from './HomeTemplateGallery';
+import type { HomeTemplate } from '../utils/homeTemplates';
+import { useDockReturnReady, type DockReturnCase, type DockExit } from '../utils/dockReturnTiming';
+import { mediaPickerExit, watchMediaPicker } from '../utils/pickerVisibility';
+import { transitionDone } from '../utils/pageTransition';
+import { PROJECT_LIMIT, type ProjectCopyCommitted } from '../utils/projectCapacity';
+import { House, Grid2X2, Folder, UserRound, Plus, Ellipsis, Trash2, CopyPlus } from 'lucide-react';
 import { copyStabilityReport } from '../utils/stability';
 import { dropImgOnUnmount } from '../utils/imgRelease';
 import { AbaiLogo } from './AbaiLogo';
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { sec as motionSec } from '../utils/motionTimings';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
+import { sec as motionSec, ms as motionMs } from '../utils/motionTimings';
 import { Icon } from './Icon';
-import { LOCALES, changeLocale, getLocale } from '../utils/locale';
+import { LOCALES, changeLocale, getLocale, t } from '../utils/locale';
 import { isNative } from '../utils/native';
-import { nativeDialog, closeNativeDialog, nativeSheet, closeNativeSheet, onNativeSheet, type NativeSheetPage } from '../utils/nativeGlass';
+import { nativeDialog, closeNativeDialog, openGlassMenu, closeNativeProjectMenu, nativeSheet, closeNativeSheet, onNativeSheet, useNativeHomeTabs, type NativeSheetPage } from '../utils/nativeGlass';
 import { haptic } from '../utils/haptics';
 import {
   type AuthUser, isAuthReady, authErrText, getUser, onAuthChange,
@@ -17,8 +26,10 @@ import {
 import { loadAvatar, saveAvatarFromFile, removeAvatar } from '../utils/avatar';
 import { installHomeScroll } from '../utils/homeScroll';
 import { PREMIUM_GLASS } from '../utils/premiumGlass';
+import { makeProjectCoverCache, type ProjectCoverCache } from '../utils/projectCoverCache';
 
 const CONTACT_EMAIL = 'chi888969930522@gmail.com';
+const CONTACT_MAILTO = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('ABAI 問題反饋')}`;
 const CONTACT_IG = 'abai_is.perfect';
 const CONTACT_IG_URL = 'https://www.instagram.com/abai_is.perfect/';
 const SETTINGS_GLASS = PREMIUM_GLASS;
@@ -27,13 +38,98 @@ interface HomePageProps {
   onOpenCamera: () => void;
   onImportPhoto: () => void;
   onImportToCollage: () => void;
+  onUseTemplate: (template: HomeTemplate) => void;
+  returnToTemplates?: boolean;
+  onTemplateReturnShown?: () => void;
   onOpenLayout: () => void;
   onOpenBeauty: () => void;
   onOpenMatch: () => void;
   onOpenArt: () => void;
   /** 點陣文字（圖片轉點字圖案） */
   onOpenDotArt?: () => void;
-  /** 導出紀錄，新的在前面 */
+  projectDrafts?: ProjectCard[];
+  projectIndexReady?: boolean;
+  navigationBlocked?: boolean;
+  dockReturnFrom?: DockReturnCase;
+  dockBlockReason?: DockReturnCase | 'picker';
+}
+
+type ProjectFilter = 'all' | 'draft' | 'saved';
+const PROJECT_FILTERS = [{id:'all',name:'所有'},{id:'draft',name:'草稿'},{id:'saved',name:'已儲存'}] as const;
+
+type ProjectCard = {
+  id: string;
+  title: string;
+  at: number;
+  status: Exclude<ProjectFilter, 'all'>;
+  open: () => void;
+  remove?: () => Promise<boolean>;
+  duplicate?: (onCommitted?: ProjectCopyCommitted) => Promise<boolean>;
+  thumbnail?: (signal?: AbortSignal) => Promise<string | null>;
+};
+
+function ProjectCover({ project, cache, active, onMenu, menuOpen }: {
+  project: ProjectCard;
+  cache: ProjectCoverCache;
+  active: boolean;
+  menuOpen: boolean;
+  onMenu: (el: HTMLButtonElement) => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const cover = useRef(project);
+  cover.current = project;
+  const [retry, refresh] = useState(0);
+  const preview = cache.url(project);
+  const key = cache.keyOf(project);
+  useEffect(() => {
+    const el = host.current;
+    if (!active || !cover.current.thumbnail || !el) return;
+    if (cache.url(cover.current)) {
+      if (!preview) refresh(i => i + 1);
+      return;
+    }
+    let live = true, visible = false, pending = false, timer = 0;
+    const request = () => {
+      if (!live || !visible || pending) return;
+      if (cache.url(cover.current)) { refresh(i => i + 1); return; }
+      const delay = cache.retryDelay(cover.current);
+      if (delay > 0) {
+        if (Number.isFinite(delay)) timer = window.setTimeout(request, delay + 12);
+        return;
+      }
+      const work = cache.load(cover.current, 10);
+      if (!work) return;
+      pending = true;
+      void work.then(() => {
+        pending = false;
+        if (!live) return;
+        if (cache.url(cover.current)) refresh(i => i + 1);
+        else request();
+      });
+    };
+    const observer = 'IntersectionObserver' in window ? new IntersectionObserver(entries => {
+      visible = entries.some(e => e.isIntersecting);
+      window.clearTimeout(timer);
+      if (visible) request();
+    }, { root: el.closest('[data-project-scroll]'), rootMargin: '36px' }) : null;
+    if (observer) observer.observe(el); else { visible = true; request(); }
+    return () => { live = false; window.clearTimeout(timer); observer?.disconnect(); };
+  }, [cache, key, active, retry]);
+  return (
+    <div ref={host} data-project-card={project.id} className="relative aspect-square min-w-0 overflow-hidden bg-[#191919]">
+      <button type="button" onClick={project.open} aria-label={`開啟${project.title}專案`}
+        className="absolute inset-0 flex items-center justify-center text-white/35">
+        <Folder size={24} strokeWidth={1.6} aria-hidden="true" />
+        {preview && <img src={preview} decoding="sync" onError={() => { cache.invalidate(project, preview); refresh(i => i + 1); }} alt=""
+          className="absolute inset-0 h-full w-full object-cover" />}
+      </button>
+      {project.remove && <button type="button" data-project-more aria-label={`${project.title}專案選項`}
+        aria-expanded={menuOpen} aria-haspopup="menu" onClick={event => onMenu(event.currentTarget)}
+        className="absolute right-0 top-0 flex h-11 w-11 items-start justify-end pr-[7px] pt-[6px] text-white">
+        <Ellipsis size={20} fill="currentColor" strokeWidth={1.7} aria-hidden="true" className="drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]" />
+      </button>}
+    </div>
+  );
 }
 
 /** Material Symbols 沒有 IG 的標誌，自己畫：圓角方框 + 鏡頭圓 + 右上角那點 */
@@ -46,22 +142,22 @@ const InstagramGlyph: React.FC<{ className?: string }> = ({ className = 'w-[18px
 );
 
 /** 還沒有內容的格子：跟上面那排功能按鈕同一個底色，不要另外畫斜線 */
-const EMPTY_TILE = 'bg-white/[0.06] border border-white/10';
 
 /* ── 暫時的：拿來看效果用的示意圖 ──────────────────────────────
-   主視覺、橫幅、模板格子都可以自己挑一張圖看看排起來長什麼樣。
+   主視覺、橫幅和推薦可以挑一張圖看看排起來長什麼樣。
    圖縮小後存在這台裝置的 localStorage，不會上傳任何地方。
    之後接上真的資料時，把 preview 這一整組（常數、狀態、那顆 input、
    以及各處的 onClick）拿掉就行，版面完全不用動。 */
 const PREVIEW_KEY = (k: string) => `abai:preview:${k}`;
 /** 橫幅本來自己一格，換成統一的鍵之後把舊的搬過來，已經挑過的圖不會不見 */
 const PROMO_BG_KEY = 'abai:promoBg';
-/** 各處示意圖縮到多大（長邊）。模板格子小、又有 12 格，就存小一點 */
+/** 各處示意圖縮到多大（長邊）。推薦卡片儲存較小的預覽 */
 const PREVIEW_MAX: Record<string, number> = { hero: 1080, promo: 1080 };
 const previewMaxOf = (k: string) => PREVIEW_MAX[k] ?? 720;
 
 /** 這次打開 App，主頁入口方塊的進場已經播過了（之後回主頁直接在原位，不重播） */
 let homeTilesEntered = false;
+let homeFallbackDockEntered = false;
 const TOOL_TILES = [
   { icon: 'collage_layout', label: '創意拼圖', key: 'collage' },
   { icon: 'grid_view', label: '跨頁拼圖', key: 'layout' },
@@ -69,16 +165,7 @@ const TOOL_TILES = [
   { icon: 'palette_round', label: '仿色', key: 'match' },
 ] as const;
 
-/**
- * 模板庫先放空版位看效果。
- * 每一格都是 3:4 直式 —— 兩欄的格子一樣高、逐排對齊，
- * 第一格頂端齊、最後一格底部也齊，不會有一欄凸出來。
- */
-const TILE_RATIO = '3 / 4';
-const LIB_TEMPLATES: { name: string; ratio: string }[] = Array.from({ length: 12 }, (_, i) => ({
-  name: `模板 ${String(i + 1).padStart(2, '0')}`,
-  ratio: TILE_RATIO,
-}));
+const TILE_RATIO = "3 / 4";
 
 /** 修圖首頁只放五張直式推薦預覽；歷史專案完整留在「我的」。 */
 const HOME_RECOMMENDATIONS = Array.from({ length: 5 }, (_, i) => ({
@@ -116,7 +203,30 @@ const toAccount = (u: AuthUser | null): Account | null =>
  */
 const LETTER_HUES = [212, 340, 24, 152, 268, 46, 190, 320];
 
-const SETTINGS_TITLE = { menu: '設定', language: '語言', terms: '使用條款', privacy: '隱私權政策', contact: '問題反饋' } as const;
+const SETTINGS_TITLE = { language: '語言', terms: '使用條款', privacy: '隱私權政策', contact: '問題反饋', faq: '常見問題', details: '應用程式詳情' } as const;
+type ProfileDestination = keyof typeof SETTINGS_TITLE;
+
+function ProfileGroup({ title, children }: { title: string; children: React.ReactNode }) {
+  return <section data-profile-group className="mb-[30px]" aria-label={t(title)}>
+    <h2 className="mb-[8px] px-5 text-[14px] font-normal leading-5 text-[#929292]">{t(title)}</h2>
+    <div className="overflow-hidden rounded-[22px] bg-[#1A1A1A]">{children}</div>
+  </section>;
+}
+
+function ProfileRow({ title, value, action, href, divider = false }: {
+  title: string; value?: string; action?: () => void; href?: string; divider?: boolean;
+}) {
+  const row = <><span className="min-w-0 flex-1 truncate text-left">{t(title)}</span>
+    {value && <span className="min-w-0 max-w-[58%] shrink truncate text-right text-[#929292]">{value}</span>}
+    {(action || href) && <svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" className="shrink-0 text-[#717171]"><path d="m6 3 5 5-5 5" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" /></svg>}
+  </>;
+  const className = 'flex min-h-[52px] w-full items-center gap-2 px-5 py-2 text-[16px] leading-6 text-white';
+  return <div>{divider && <div aria-hidden="true" className="mx-5 h-px bg-white/[0.08]" />}
+    {href ? <a href={href} target={href.startsWith("mailto:") ? undefined : "_blank"} rel="noopener noreferrer" className={className}>{row}</a>
+      : action ? <button type="button" onClick={action} className={className}>{row}</button>
+      : <div className={className}>{row}</div>}
+  </div>;
+}
 
 /* 使用條款／隱私權政策（範本，正式上架前請依實際營運主體與服務內容由法務確認） */
 const LEGAL: Record<'terms' | 'privacy', { updated: string; intro?: string; sections: [string, string][] }> = {
@@ -183,7 +293,6 @@ function readPreviews(): Record<string, string> {
     const keys = [
       'hero', 'promo',
       ...HOME_RECOMMENDATIONS.map(item => item.key),
-      ...Array.from({ length: LIB_TEMPLATES.length }, (_, i) => `lib${i}`),
     ];
     for (const k of keys) {
       const v = localStorage.getItem(PREVIEW_KEY(k));
@@ -280,35 +389,156 @@ const AvatarView: React.FC<{
   );
 };
 
-/* 分頁列只有文字、沒有圖示 —— 三個字並排本來就分得出來，
-   少一排圖示這條列也矮一點，畫面看起來更乾淨。 */
+const PROJECT_FOLDER_PATH = "M4.05 20L3 7Q2.85 5 5 5H10.4Q11.5 5 12 5.7L14.3 8H22Q24.2 8 24 10L23.05 20Q22.85 22 21.05 22H6.05Q4.2 22 4.05 20Z";
+
 const NAV_ITEMS = [
-  { id: 'home', label: '修圖' },
-  { id: 'lib', label: '模板' },
-  { id: 'me', label: '我的' },
+  { id: 'home', label: '首頁', icon: House, symbol: 'house', selectedSymbol: 'house.fill' },
+  { id: 'lib', label: '模板', icon: Grid2X2, symbol: 'square.grid.2x2', selectedSymbol: 'square.grid.2x2.fill' },
+  { id: 'projects', label: '專案', icon: Folder, symbol: 'folder', selectedSymbol: 'folder.fill' },
+  { id: 'me', label: '我的', icon: UserRound, symbol: 'person', selectedSymbol: 'person.fill' },
 ] as const;
+type HomeTab = typeof NAV_ITEMS[number]['id'];
 
 export const HomePage: React.FC<HomePageProps> = ({
-  onOpenCamera, onImportPhoto, onImportToCollage, onOpenLayout, onOpenBeauty, onOpenMatch, onOpenArt, onOpenDotArt,
+  onOpenCamera, onImportPhoto, onImportToCollage, onUseTemplate, returnToTemplates, onTemplateReturnShown, onOpenLayout, onOpenBeauty, onOpenMatch, onOpenArt, onOpenDotArt, projectDrafts = [], projectIndexReady = true, navigationBlocked, dockReturnFrom, dockBlockReason,
 
 }) => {
-  const [nav, setNav] = useState<string>('home');
-  const [libQuery, setLibQuery] = useState('');
+  const [nav, setNav] = useState<HomeTab>(() => returnToTemplates ? 'lib' : 'home');
+  const [projectFilter, setProjectFilter] = useState<ProjectFilter>('all');
+  const [projectsPrimed, setProjectsPrimed] = useState(false);
+  const [projectCovers] = useState(makeProjectCoverCache);
+  const projectScroll = useRef<HTMLDivElement>(null);
+  const [hiddenRemovals, setHiddenRemovals] = useState<ReadonlySet<string>>(() => new Set());
+  const visibleProjects = projectDrafts.filter(project => !hiddenRemovals.has(project.id) && (projectFilter === 'all' || project.status === projectFilter));
+  const currentProjects = useRef(visibleProjects);
+  currentProjects.current = visibleProjects;
+  const projectsSignature = visibleProjects.map(projectCovers.keyOf).join('|');
+  const allProjects = useRef(projectDrafts);
+  allProjects.current = projectDrafts;
+  const allProjectsSignature = projectDrafts.map(projectCovers.keyOf).join('|');
+  useEffect(() => {
+    projectCovers.prune(allProjects.current);
+  }, [projectCovers, allProjectsSignature]);
+  useEffect(() => {
+    if (!currentProjects.current.length || navigationBlocked || nav === 'projects') return;
+    // Warm only the first row; the visible grid takes priority once opened.
+    const warm = () => { for (const item of currentProjects.current.slice(0, 3)) projectCovers.load(item); };
+    if (typeof window.requestIdleCallback === 'function') {
+      const idle = window.requestIdleCallback(warm);
+      return () => window.cancelIdleCallback(idle);
+    }
+    const timer = window.setTimeout(warm, 240);
+    return () => window.clearTimeout(timer);
+  }, [projectCovers, projectsSignature, navigationBlocked, nav]);
+  useEffect(() => () => {
+    projectCovers.clear();
+    void closeNativeProjectMenu();
+  }, [projectCovers]);
+
+  const chooseProjectFilter = (filter: ProjectFilter) => {
+    setProjectMenu(null);
+    setProjectFilter(filter);
+    if (projectScroll.current) projectScroll.current.scrollTop = 0;
+  };
+  const [projectMenu, setProjectMenu] = useState<{ id: string; left: number; top: number; anchor: HTMLButtonElement } | null>(null);
+  const projectAction = useRef<HTMLButtonElement>(null);
+  const projectDeletePending = useRef(new Set<string>());
+  const deleteProject = async (id: string) => {
+    const remove = allProjects.current.find(project => project.id === id)?.remove;
+    if (!remove || projectDeletePending.current.has(id)) return;
+    projectDeletePending.current.add(id);
+    setHiddenRemovals(prev => new Set(prev).add(id));
+    try {
+      if (!await remove()) throw new Error('project-delete-failed');
+    } catch {
+      projectDeletePending.current.delete(id);
+      setHiddenRemovals(prev => {
+        const next = new Set(prev); next.delete(id); return next;
+      });
+      alert(t('無法移除專案，請重試。'));
+    }
+  };
+  const projectCopyPending = useRef(false);
+  const copyProject = async (id: string) => {
+    const source = allProjects.current.find(project => project.id === id);
+    const copy = source?.duplicate;
+    if (!source || !copy || projectCopyPending.current) return;
+    if (allProjects.current.filter(project => project.id !== 'current').length >= PROJECT_LIMIT) {
+      alert(t('專案已達 18 個，請先移除不需要的專案。'));
+      return;
+    }
+    projectCopyPending.current = true;
+    try {
+      if (!await copy(clone => projectCovers.shareDecodedCover(source, clone))) {
+        alert(t('無法複製專案。請確認專案數量和儲存空間。'));
+        return;
+      }
+      if (navRef.current === 'projects') {
+        if (projectFilter === 'saved') chooseProjectFilter('draft');
+        else if (projectScroll.current) projectScroll.current.scrollTop = 0;
+      }
+    } catch {
+      alert(t('無法複製專案。請確認專案數量和儲存空間。'));
+    } finally {
+      projectCopyPending.current = false;
+    }
+  };
+  useEffect(() => {
+    if (!projectMenu) return;
+    projectAction.current?.focus({ preventScroll: true });
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setProjectMenu(null);
+        projectMenu.anchor.focus({ preventScroll: true });
+      }
+    };
+    document.addEventListener('keydown', escape);
+    return () => document.removeEventListener('keydown', escape);
+  }, [projectMenu]);
+  const [planOpen, setPlanOpen] = useState(false);
+  const [lifetime, setLifetime] = useState(false);
+  useEffect(() => {
+    let current = true;
+    void lifetimeMembership().then(active => { if (current && active) setLifetime(true); }).catch(() => {});
+    return () => { current = false; };
+  }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsPage, setSettingsPage] = useState<'menu' | 'language' | 'terms' | 'privacy' | 'contact'>('menu');
+  const [settingsPage, setSettingsPage] = useState<ProfileDestination>('language');
+  const [appInfo, setAppInfo] = useState<{ version: string; build: string } | null>(null);
+  useEffect(() => {
+    if (!isNative()) return;
+    let active = true;
+    void import('@capacitor/app').then(({ App }) => App.getInfo()).then(info => {
+      if (active) setAppInfo({ version: info.version, build: info.build });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+  const openProfile = (page: ProfileDestination) => { setSettingsPage(page); setSettingsOpen(true); };
+  const faqSections = [
+    { head: t('不登入也能修圖嗎？'), body: t('可以。你不需要登入就能使用編輯工具。') },
+    { head: t('到哪裡繼續編輯？'), body: t('在「專案」開啟已儲存的草稿。草稿保存在這台裝置，不會跨裝置同步。') },
+    { head: t('刪除專案會影響已匯出的照片嗎？'), body: t('不會。刪除的是可續編的草稿，不會刪除相簿裡的成品。') },
+  ];
+  const infoSections = settingsPage === 'faq' ? faqSections
+    : [{ head: t('版本'), body: appInfo?.version || '—' }, ...(appInfo?.build ? [{ head: t('組建版本'), body: appInfo.build }] : [])];
   const [copied, setCopied] = useState(false);
 
   /* 首頁與靈感是同一條捲軸的上下兩段：往下滑就到靈感，搜尋欄剛好在第一屏外面。 */
   const scrollRef = useRef<HTMLDivElement>(null);
-  const stopHomeScroll = useRef(() => {});
-  const libRef = useRef<HTMLDivElement>(null);
-  /** 模板那一段的「排版盒」（外層，不會動）—— 量位置要看它，不能看會位移的那層 */
   const libBoxRef = useRef<HTMLDivElement>(null);
-  /** 視差的重算函式（放 ref 是為了讓上面的 effect 也叫得到） */
-  const applyRef = useRef<() => void>(() => {});
-  /* 在「我」的時候捲軸那一頁是藏起來的，捲動事件不能反過來改分頁 */
-  const navRef = useRef(nav);
-  useEffect(() => { navRef.current = nav; }, [nav]);
+  const navRef = useRef<HomeTab>(nav);
+  const returningToTemplates = useRef(Boolean(returnToTemplates));
+  useLayoutEffect(() => {
+    if (!returningToTemplates.current) return;
+    returningToTemplates.current = false;
+    if (scrollRef.current && libBoxRef.current) scrollRef.current.scrollTop = libBoxRef.current.offsetTop;
+    onTemplateReturnShown?.();
+  }, [onTemplateReturnShown]);
+  const previousTab = useRef<HomeTab>('home');
+  const reducedMotion = useReducedMotion();
+  const tabTransition = reducedMotion ? 'none' : 'transform 560ms cubic-bezier(0.22,1,0.36,1)';
+  const projectAdjacent = nav === 'projects' || previousTab.current === 'projects';
+  const stacked = nav === 'home' || nav === 'lib';
 
   /* --- 登入 ---
      真的帳號系統（Supabase）。四條路：Email 驗證碼、Email＋密碼、
@@ -448,6 +678,20 @@ export const HomePage: React.FC<HomePageProps> = ({
     } catch (e) { fail(e); }
   };
 
+  const [resending, setResending] = useState(false);
+  const resendCode = async () => {
+    if (resending || cooldown > 0) return;
+    setResending(true);
+    setLoginErr('');
+    try {
+      await sendEmailOtp(idInput);
+      setCooldown(60);
+    } catch (error) {
+      if ((error as {status?:number})?.status === 429) setCooldown(60);
+      setLoginErr(authErrText(error));
+    } finally { setResending(false); }
+  };
+
   const submitCode = async (value = code) => {
     if (value.length < OTP_LEN) { setLoginErr(`請輸入信裡的 ${OTP_LEN} 位數驗證碼`); return; }
     setLoginErr(''); beginBusy('code');
@@ -528,11 +772,17 @@ export const HomePage: React.FC<HomePageProps> = ({
     return () => { live = false; void closeNativeDialog(); };
   }, [nativeLoginStep, loginErr]);
 
-  const logout = () => {
-    signOut().catch(() => {});
-    setAccount(null);
-    setOutOpen(false);
-    setAcctOpen(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const logout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await signOut();
+      setAccount(null);
+      setOutOpen(false);
+      setAcctOpen(false);
+    } catch { alert('登出失敗，請檢查連線後重試。'); }
+    finally { setLoggingOut(false); }
   };
 
   /** 刪除帳號（App Store 規定一定要能在 App 裡刪） */
@@ -549,360 +799,66 @@ export const HomePage: React.FC<HomePageProps> = ({
     finally { setDelBusy(false); }
   };
 
-  /* 程式定位分頁時先鎖住高亮，避免 scroll 事件在同一幀仍用舊門檻
-     把剛點亮的分頁覆蓋回去；使用者自己觸碰滾動區就立即交還控制。 */
-  const navLockRef = useRef<string | null>(null);
-
-  /**
-   * 模板視差在第一屏內額外前進 0.35 屏；減少動態時則完全不位移。
-   *
-   * 這個值原本透過 liftPx 讀取，但該 helper 遺失後仍保留了呼叫：
-   * 首頁點「模板」會在事件中拋錯而不捲動，從「我的」返回時則會在
-   * layout effect 中拋錯、讓整棵首頁被卸載，所以畫面只剩黑色背景。
-   * 直接從捲動容器的實際高度計算，和 styles.css 的 --lib-lift 完全一致；
-   * 不去解析 CSS calc() 字串，也就不會在不同 WebView 得到 NaN。
-   */
-  const liftPx = (sc: HTMLDivElement) => {
-    try {
-      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return 0;
-    } catch { /* 舊 WebView 沒有 matchMedia 時沿用正常動畫 */ }
-    return sc.clientHeight * 0.35;
-  };
-
-  /**
-   * 「模板那一段的上緣要停在畫面上 atPx 的地方時，捲軸該在哪裡」。
-   *
-   * 模板不是跟著捲軸一比一走的：排版上先往上挪了 lift（那個負的 margin-top），
-   * 畫面上再由動畫補回 lift×(1 − y/range)，所以它比捲軸快 0.35 屏。
-   * 上緣在畫面上的位置是
-   *     top − y + lift × (1 − y / range)
-   * 令它等於 atPx：
-   *     y = (top + lift − atPx) ÷ (1 + lift / range)
-   * 捲滿一屏之後位移已經收乾淨，就變成單純的一比一（y = top − atPx）。
-   * 沒有視差（關了動態效果）時 lift 是 0，兩條式子都會退回原本的值。
-   */
-  const libScrollAt = (sc: HTMLDivElement, atPx = 0) => {
-    const top = libBoxRef.current?.offsetTop ?? sc.clientHeight;
-    const range = sc.clientHeight || 1;
-    const lift = liftPx(sc);
-    const y = (top + lift - atPx) / (1 + lift / range);
-    return Math.max(0, Math.round(y <= range ? y : top - atPx));
-  };
-
-  /**
-   * 點「模板」要捲到哪裡 —— 靈感區的頂端。
-   *
-   * 這裡不用多算一段：廣告版位是「絕對定位往下多長 50px」的，那一截
-   * 會蓋在 libRef 上面，捲到定位之後搜尋欄上方還看得到它的下緣。
-   * 版位拿掉之後沒有東西會蓋過來了，直接捲到 libRef 的頂端就對。
-   */
-  const libScrollTop = (sc: HTMLDivElement) => libScrollAt(sc, 0);
-
-  /* ── 分頁高亮的門檻 ────────────────────────────────────────────────
-     規則就一句話：**整條捲軸滑過 30% 就是「模板」**。
-     不換算模板在畫面上的哪裡、不管視差、不看上面有多少東西 ——
-     一個比例，滑到哪裡會亮永遠是同一個地方，手上也就沒有「它在想什麼」的感覺。
-     （上一版是拿模板的實際位置去算的，位置對，但門檻藏在一堆幾何後面，
-     跟手指滑了多少對不起來。） */
-  const NAV_LIB_AT = 0.30;
-  const navThreshRef = useRef(-1);
-  const navThresh = (sc: HTMLDivElement) => {
-    /* 算一次就存起來。捲動途中不能去讀 scrollHeight —— 前一行才剛寫過
-       transform，這一讀就會逼瀏覽器把整頁重新排一次版，每一格都來一次。 */
-    if (navThreshRef.current < 0) {
-      navThreshRef.current = Math.max(0, sc.scrollHeight - sc.clientHeight) * NAV_LIB_AT;
-    }
-    return navThreshRef.current;
-  };
-  /** 一屏高度、或上面那些東西的高度變了就要重算 */
-  const resetNavThresh = () => { navThreshRef.current = -1; };
-
-  /* JS 視差版直接沿用同一個 35% 數值。舊版每一幀都插入 DOM 再量高度，
-     會強迫瀏覽器同步排版，是 iOS 上 ABAI 出場動畫頓挫的主要來源。 */
-  const libLiftRef = useRef(0);
-
-  /** 分頁列：首頁／模板是同一條捲軸的兩個位置，「我」才是橫向換頁。 */
-  const goNav = useCallback((id: string) => {
-    stopHomeScroll.current();
+  const switchTab = useCallback((id: HomeTab) => {
     const sc = scrollRef.current;
-    const fromMe = nav === 'me';
-
-    /* 從「我的」切回修圖／模板時，捲軸仍藏在畫面外，先直接放到目標位置。
-       這樣點模板只會看到橫向切頁，不會先露出修圖頁再往下滑一整段。 */
-    if (fromMe && id !== 'me' && sc) {
-      navLockRef.current = id;
-      sc.scrollTop = id === 'lib' ? libScrollTop(sc) : 0;
-      applyRef.current();
-    }
-
+    const previous = navRef.current;
+    if (previous !== id) previousTab.current = previous;
     navRef.current = id;
+    if (id === 'projects') setProjectsPrimed(true);
+    setProjectMenu(null);
     setNav(id);
-    if (id === 'me' || !sc) return;
-    if (fromMe) return;
+    if (!sc || (id !== 'home' && id !== 'lib')) return;
+    const top = id === 'lib' ? (libBoxRef.current?.offsetTop ?? sc.clientHeight) : 0;
+    const behavior = (previous === 'home' || previous === 'lib') &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant';
+    sc.scrollTo({ top, behavior });
+  }, []);
 
-    navLockRef.current = id;
-    const target = id === 'lib' ? libScrollTop(sc) : 0;
-    let reduce = false;
-    try { reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch {}
+  const goNav = switchTab;
 
-    /* 修圖與模板都在同一頁時，仍保留原生平滑捲動。 */
-    const run = () => {
-      if (navRef.current !== id) return;
-      sc.scrollTo({ top: target, behavior: reduce ? 'auto' : 'smooth' });
-      if (reduce) applyRef.current();
-    };
-    run();
-  }, [nav]);
-
-  /* 使用者自己碰捲軸就立刻解鎖 */
-  const releaseNavLock = useCallback(() => { navLockRef.current = null; }, []);
-
-  /** 捲到哪裡就亮哪一個分頁。
-      主視覺不用在這裡動 —— 它現在就在捲動內容裡，瀏覽器自己會捲，
-      跟品牌字與其他東西完全同一拍。捲過第一屏它就自然離開畫面了，
-      所以也不需要再淡出。 */
-  /* 首頁縱向慣性逐幀限制在內容範圍；橫向推薦列表仍使用原生捲動。 */
   useEffect(() => {
     const sc = scrollRef.current;
     if (!sc) return;
     const scrolling = installHomeScroll(sc);
-    stopHomeScroll.current = scrolling.stop;
-    return () => {
-      scrolling.destroy();
-      stopHomeScroll.current = () => {};
-    };
+    return scrolling.destroy;
   }, []);
 
-  /* ── 往下滑的視差 ────────────────────────────────────────────────
-     模板那一段照捲軸原速往上，修圖這一屏只走 45% 的速度 ——
-     捲了 y，它自己往下補 0.55y，看起來就是「慢半拍地被留在後面」。
-     同時整片慢慢淡掉，捲到大約三分之二屏就完全不見。
-
-     **優先交給 CSS 的捲動時間軸**（styles.css 裡的 .home-hero）：
-     整段動畫由合成執行緒照捲動位置自己算，主執行緒完全不參與 ——
-     這正是抖動的解法。不用 JS 監聽捲動、再排進 requestAnimationFrame 改
-     transform：捲動跑在合成執行緒、算式跑在主執行緒，中間又壓了一格 rAF，
-     兩邊只要差一格，畫面上就是「圖跟著手指抖一下」。
-
-     這裡只剩兩件事：把「一屏有多高」量好寫成 --hero-range 給 CSS 用；
-     以及在不支援的瀏覽器上落回 JS 版 —— 那時候刻意**同步**寫 style，
-     不進 rAF（排進下一格＝固定慢捲動一格，就是會看到抖的那一格）。 */
-  const heroRef = useRef<HTMLDivElement>(null);
-  /* 入口方塊的進場：只有這次打開 App 第一次掛上主頁時播（見 styles.css 的 .home-tile-in） */
   const [tilesEnter] = useState(() => { const first = !homeTilesEntered; homeTilesEntered = true; return first; });
   const tileIn = (i: number) => tilesEnter ? { className: ' home-tile-in', style: { ['--i' as string]: i } as React.CSSProperties } : { className: '', style: undefined };
-  /** 主視覺裡的照片。它比整屏再慢一層，JS 那條路也要跟著畫 */
-  const artRef = useRef<HTMLDivElement>(null);
-  const cssTimeline = useRef(typeof CSS !== 'undefined' && CSS.supports('animation-timeline: scroll()'));
-  // 觸控不代表要關掉視差。支援的瀏覽器優先用原生的捲動時間軸；只有無障礙設定會關掉它
-  const reduceMotion = useRef(typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches);
-  useEffect(() => {
-    try {
-      cssTimeline.current = typeof CSS !== 'undefined' && CSS.supports('animation-timeline: scroll()');
-      reduceMotion.current = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    } catch { /* 舊瀏覽器 */ }
-  }, []);
-
-  /** 把「一屏有多高」寫給 CSS 動畫用。值沒變就不要寫 ——
-      改動這個變數會讓兩支捲動動畫重新計算範圍，能省就省。 */
-  const rangeWritten = useRef(-1);
-  const rangeWidthWritten = useRef(-1);
-  /** 捲動中不改 --hero-range，把這件事押後到停下來再做（見下面的說明） */
-  const scrollingUntil = useRef(0);
-  const rangePending = useRef(false);
-  const syncRange = useCallback((force = false) => {
-    const sc = scrollRef.current;
-    if (!sc) return;
-    const h = sc.clientHeight;
-    const w = sc.clientWidth;
-    /* iOS 快速回頂時，狀態列／瀏覽器工具列可能只改變可視高度幾像素。
-       這不是版面真的改尺寸，卻會讓 scroll-timeline 的範圍重算並把整屏
-       瞬間貼到另一個進度。寬度沒變就鎖住本次會話的縱向基準；真正旋轉
-       螢幕時寬度會改變，仍會正常重算。 */
-    if (rangeWritten.current > 0 && Math.abs(w - rangeWidthWritten.current) < 1) {
-      rangePending.current = false;
-      return;
-    }
-    if (h === rangeWritten.current && w === rangeWidthWritten.current) {
-      rangePending.current = false;
-      return;
-    }
-    /* 捲動途中先不要寫。
-       iOS 在快速滑動時會收起／展開網址列，那一下 clientHeight 會變 ——
-       --hero-range 一改，兩支捲動動畫的範圍、每一格的位移、還有模板那個
-       負的 margin-top 全部同時改一次，畫面上就是「東西跳一下又回來」。
-       押後到停下來（260ms 沒有新的捲動事件）再寫，滑動途中的幾何完全不動。 */
-    if (!force && performance.now() < scrollingUntil.current) {
-      rangePending.current = true;
-      return;
-    }
-    rangePending.current = false;
-    rangeWritten.current = h;
-    rangeWidthWritten.current = w;
-    libLiftRef.current = reduceMotion.current ? 0 : h * 0.35;
-    resetNavThresh();                 // 一屏高度變了 → 模板的位置跟門檻都要重算
-    sc.style.setProperty('--hero-range', `${h}px`);
-  }, []);
-
-  const applyParallax = useCallback(() => {
-    const sc = scrollRef.current, el = heroRef.current;
-    if (!sc || !el) return;
-    if (reduceMotion.current) {
-      el.style.transform = ''; el.style.opacity = '';
-      el.style.pointerEvents = ''; el.style.visibility = '';
-      if (libRef.current) libRef.current.style.transform = '';
-      if (artRef.current) artRef.current.style.transform = '';
-      return;
-    }
-    if (cssTimeline.current) {
-      // 每個屬性只能有一個負責的地方，第一次排版也一樣
-      el.style.transform = ''; el.style.opacity = '';
-      if (artRef.current) artRef.current.style.transform = '';
-      if (libRef.current) libRef.current.style.transform = '';
-      return;
-    }
-    const h = rangeWritten.current > 0 ? rangeWritten.current : sc.clientHeight || 1;
-    // 夾在 0～可捲上限之間：iOS 橡皮筋期間讀到的值可能超出範圍，
-    // 直接拿去算會讓圖案往回彈一下。
-    const rawY = Math.max(0, sc.scrollTop);
-    // 到頂端時補償速度漸漸歸零。WebKit 非同步的捲動位置可能比合成器慢一格，
-    // 終點斜率為零才不會在最後一格看到修正，原生慣性也不受影響
-    const edge = Math.min(1, rawY / (h * 0.12));
-    const y = rawY * edge * edge * (3 - 2 * edge);
-    /* 位移在「捲滿一屏」就封頂，跟 CSS 那一版的 animation-range 完全一致。
-       0.55＝修圖那一屏走 45% 的速度。試過 0.26（走 74%，太淡看不出視差）
-       跟 0.70（走 30%，太重），0.55 是兩者中間。
-
-       它跟模板那一段的 0.35 相加＝ 0.90，就是兩者互相靠近的速度：
-       靜止時歷史紀錄離模板的黑色遮罩還有 14px（靠下面那個 pb-[55px] 撐開），
-       捲 16px 才會碰到、捲 86px 第二排被蓋滿。
-       規格是「靜止時不擋到就好」，捲動中被追上是正常的。 */
-    el.style.transform = `translate3d(0, ${(Math.min(y, h) * 0.55).toFixed(2)}px, 0)`;
-    /* 主視覺裡的照片在上面那層之外再慢一層（整體走 39%）＋推近。
-       數字跟 styles.css 的 .home-hero-art 完全一樣，兩條路長得一模一樣。 */
-    const art = artRef.current;
-    if (art) {
-      const p = Math.min(1, Math.min(y, h) / h);
-      art.style.transform = `translate3d(0, ${(p * h * 0.06).toFixed(2)}px, 0) scale(${(1 + p * 0.09).toFixed(4)})`;
-    }
-    // 模板那一段：一開始往下位移 +lift，隨捲動收回 0（等於比捲軸快 0.35 屏）
-    const lib = libRef.current;
-    if (lib) {
-      const lift = libLiftRef.current;
-      lib.style.transform = `translate3d(0, ${((1 - Math.min(1, y / h)) * lift).toFixed(2)}px, 0)`;
-    }
-    /* 淡出的節奏：前 6% 完全不動（手指才剛碰到就整片變淡會很躁），
-       之後到 45.98% 才淡完 —— 全透明的位置訂在 y = 360px（一屏 783 的 45.98%），
-       比「模板上緣碰到『編輯／相機』那一排上緣」的 450px 再提早 90px。
-       用 smoothstep 收頭尾，不是直線：直線的淡出在開始與結束那兩下
-       看得出「開關感」。 */
-    const t = Math.min(1, Math.max(0, (y / h - 0.06) / 0.3998));
-    const fade = t * t * (3 - 2 * t);
-    const o = 1 - fade;
-    el.style.opacity = o.toFixed(3);
-    // 淡到快看不見時就不該再吃得到點擊
-    el.style.pointerEvents = o < 0.35 ? 'none' : '';
-    /* 這裡刻意**不**設 visibility: hidden（原本全透明時會設）。
-       visibility 一翻回 visible，這一整層要重新光柵化；從模板很快滑回修圖
-       的那一下正好撞上這個切換，那一格來不及畫好，就會先用上一格的位置貼出來
-       —— 畫面上就是「修圖的東西先掉到下面一點，然後又自己歸位」。
-       整段都留著（透明度 0）合成層就一直在，沒有那一格。
-       透明度 0 的層不必畫內容，成本可以忽略；擋點擊已經由 pointer-events 做了。 */
-    if (el.style.visibility) el.style.visibility = '';
-  }, []);
-  applyRef.current = applyParallax;
-
-  /* ── JS 版專用：捲動期間改用每一格自己去讀捲動位置 ──────────────────
-     iOS（Safari）目前還不支援 CSS 的捲動時間軸，所以手機上跑的是這條路。
-     而 iOS 在慣性滑動期間，**scroll 事件的頻率遠低於畫面更新的頻率**：
-     只在收到事件時才改 transform，圖案就會一格一格地追捲動，
-     慣性快結束、最後一個事件進來時再一次補到位 —— 看起來就是
-     「到頂前後往下頓一下、像要回彈」。
-
-     改成：捲動一開始就啟動一個每格都跑的迴圈，直接讀當下的捲動位置來畫；
-     停下來 220ms 之後再收掉。這樣圖案跟捲動永遠是同一格的資料。
-     支援 CSS 捲動時間軸的瀏覽器完全不會進到這裡。 */
-  const pumpRaf = useRef<number | null>(null);
-  const pumpIdle = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pump = useCallback(() => {
-    applyParallax();
-    pumpRaf.current = requestAnimationFrame(pump);
-  }, [applyParallax]);
-  const kickPump = useCallback(() => {
-    if (cssTimeline.current || reduceMotion.current) return;
-    if (pumpRaf.current == null) pumpRaf.current = requestAnimationFrame(pump);
-    if (pumpIdle.current) clearTimeout(pumpIdle.current);
-    pumpIdle.current = setTimeout(() => {
-      pumpIdle.current = null;
-      if (pumpRaf.current != null) { cancelAnimationFrame(pumpRaf.current); pumpRaf.current = null; }
-      applyParallax();               // 收工前再對一次，確保停在正確的位置
-    }, 220);
-  }, [pump, applyParallax]);
-  useEffect(() => () => {
-    if (pumpRaf.current != null) cancelAnimationFrame(pumpRaf.current);
-    if (pumpIdle.current) clearTimeout(pumpIdle.current);
-  }, []);
-
-  /* 只在「第一次畫出來」與「尺寸變了」時重算。
-     原本連分頁切換也重算 —— 那會在剛滑到頂的那一刻多寫一次 CSS 變數，
-     等於在最不該打擾的時間點去動兩支捲動動畫的範圍。 */
-  useLayoutEffect(() => { syncRange(); applyParallax(); }, [syncRange, applyParallax]);
-  useEffect(() => {
-    const on = () => {
-      const sc = scrollRef.current;
-      /* 只有真正改變橫向版面（旋轉／分屏）才重算範本門檻。iOS 快速回頂
-         時狀態列造成的純高度 resize 不應該清空門檻，否則下一次 scroll
-         會在慣性途中同步讀取整頁高度並產生一次跳幀。 */
-      if (sc && (rangeWidthWritten.current < 0
-        || Math.abs(sc.clientWidth - rangeWidthWritten.current) >= 1)) {
-        resetNavThresh();
-      }
-      syncRange();
-      applyParallax();
-    };
-    window.addEventListener('resize', on);
-    window.addEventListener('orientationchange', on);
-    return () => {
-      window.removeEventListener('resize', on);
-      window.removeEventListener('orientationchange', on);
-    };
-  }, [syncRange, applyParallax]);
-
-  /* 歷史紀錄的張數會影響上半屏的高度，模板那一段的位置跟著變 —— 門檻要重算。
-     只是把快取作廢，下一次捲動才會真的去量，這裡不做任何量測。 */
-
-  /** 捲動停下來之後才做的事（目前只有補寫 --hero-range） */
-  const scrollIdle = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (scrollIdle.current) clearTimeout(scrollIdle.current); }, []);
-
-  const onScroll = useCallback(() => {
-    // 標記「現在正在捲」，這段時間內不准改動任何會影響幾何的 CSS 變數
-    scrollingUntil.current = performance.now() + 260;
-    if (scrollIdle.current) clearTimeout(scrollIdle.current);
-    scrollIdle.current = setTimeout(() => {
-      scrollIdle.current = null;
-      if (rangePending.current) { syncRange(true); applyParallax(); }
-    }, 280);
-    /* 先同步畫一次再啟動每格的迴圈：只靠迴圈的話，這一次捲動要等到
-       下一個畫面更新才會反映，等於固定慢一格。 */
-    applyParallax();
-    kickPump();
-    const sc = scrollRef.current;
-    if (!sc) return;
-    if (navRef.current === 'me') return;
-    const next = sc.scrollTop >= navThresh(sc) ? 'lib' : 'home';
-    // 捲動途中不要跟著跳，捲到目標了才解鎖交還控制權
-    if (navLockRef.current) {
-      if (next === navLockRef.current) navLockRef.current = null;
-      return;
-    }
-    /* 過了門檻就當場換，不再等。
-       這裡不壓 120ms 才換（原本是怕在捲動途中重繪一次首頁會頓一下），
-       但那 120ms 在手上就是「滑過去了、它慢半拍才亮」—— 主人說的那個延遲感
-       就是它。門檻本身是個確定的位置，越過去的那一格就該亮。 */
-    if (next === navRef.current) return;
-    setNav(next);
-  }, [kickPump, applyParallax, syncRange]);
+  const tabBlocked = Boolean(navigationBlocked || planOpen || loginOpen || settingsOpen || acctOpen || outOpen || delOpen);
+  useLayoutEffect(() => {
+    if (!tabBlocked) return;
+    setProjectMenu(null);
+    projectCovers.clear();
+    void closeNativeProjectMenu();
+  }, [tabBlocked, projectCovers]);
+  const [dockPageExiting, setDockPageExiting] = useState(() =>
+    !!dockReturnFrom && document.documentElement.dataset.vt === 'back');
+  useLayoutEffect(() => {
+    if (!dockPageExiting) return;
+    let alive = true;
+    void transitionDone().then(() => { if (alive) setDockPageExiting(false); });
+    return () => { alive = false; };
+  }, [dockPageExiting]);
+  const pickerExit = useSyncExternalStore(watchMediaPicker, mediaPickerExit, () => null);
+  const [toolExit] = useState<DockExit | null>(() => dockPageExiting && dockReturnFrom
+    ? { key: dockReturnFrom, start: performance.now(), duration: motionMs('pageBack') }
+    : null);
+  const dockReason = dockBlockReason ?? (settingsOpen ? 'settings' : loginOpen || acctOpen ? 'account' : outOpen || delOpen ? 'dialog' : undefined);
+  const exitTiming = dockReason === 'picker' ? pickerExit : dockPageExiting && !tabBlocked ? toolExit : null;
+  const { ready: dockReady, interactive: dockInteractive } = useDockReturnReady(
+    tabBlocked || dockPageExiting, exitTiming);
+  const useSystemTabs = useNativeHomeTabs(dockReady, nav, NAV_ITEMS, id => {
+    const page = NAV_ITEMS.find(n => n.id === id);
+    if (page) goNav(page.id);
+  }, dockInteractive);
+  const fallbackVisible = !useSystemTabs && dockReady;
+  const fallbackEntry = useRef({ visible: false, cold: false });
+  if (fallbackVisible && !fallbackEntry.current.visible) {
+    fallbackEntry.current.cold = !homeFallbackDockEntered;
+  }
+  fallbackEntry.current.visible = fallbackVisible;
+  useLayoutEffect(() => { if (fallbackVisible) homeFallbackDockEntered = true; }, [fallbackVisible]);
 
   /* 問題反饋的信箱：點下去直接開寄信畫面（系統郵件 App，收件人和主旨已填好），不再是複製。
      App 裡 Capacitor 會把 mailto: 交給系統開；網頁版由瀏覽器開預設郵件程式 */
@@ -928,7 +884,6 @@ export const HomePage: React.FC<HomePageProps> = ({
     setTimeout(() => setCopied(false), 1600);
   };
 
-  const libList = LIB_TEMPLATES.filter(t => !libQuery.trim() || t.name.includes(libQuery.trim()));
 
   const tileAction: Record<string, () => void> = {
     collage: onImportToCollage,
@@ -993,11 +948,11 @@ export const HomePage: React.FC<HomePageProps> = ({
     window.matchMedia?.('(display-mode: standalone)').matches ||
     (window.navigator as Navigator & { standalone?: boolean }).standalone === true
   );
-  const [homeBarColor, setHomeBarColor] = useState('#000000');
+  const [homeBarColor, setHomeBarColor] = useState('rgb(var(--abai-home-surface-rgb))');
 
   useEffect(() => {
     if (!heroSrc) {
-      setHomeBarColor('#000000');
+      setHomeBarColor('rgb(var(--abai-home-surface-rgb))');
       return;
     }
     let active = true;
@@ -1020,13 +975,13 @@ export const HomePage: React.FC<HomePageProps> = ({
         }
         const hex = (value: number) => Math.round(value / Math.max(1, count)).toString(16).padStart(2, '0');
         setHomeBarColor(`#${hex(red)}${hex(green)}${hex(blue)}`);
-      } catch { setHomeBarColor('#000000'); }
+      } catch { setHomeBarColor('rgb(var(--abai-home-surface-rgb))'); }
       /* 12/8 深夜：只取頂端顏色，取完就放掉解碼的像素（每回一次主頁多一張 810×1080，要等回收） */
       image.onerror = null; image.removeAttribute('src');
     };
     image.onerror = () => {
       if (!active) return;
-      setHomeBarColor('#000000');
+      setHomeBarColor('rgb(var(--abai-home-surface-rgb))');
     };
     image.src = heroSrc;
     return () => { active = false; image.onload = image.onerror = null; image.removeAttribute('src'); };
@@ -1039,13 +994,14 @@ export const HomePage: React.FC<HomePageProps> = ({
     const body = document.body;
     const previousHtml = html.style.backgroundColor;
     const previousBody = body.style.backgroundColor;
-    html.style.backgroundColor = homeBarColor;
-    body.style.backgroundColor = homeBarColor;
+    const surface = nav === 'home' ? homeBarColor : 'rgb(var(--abai-home-surface-rgb))';
+    html.style.backgroundColor = surface;
+    body.style.backgroundColor = surface;
     return () => {
       html.style.backgroundColor = previousHtml;
       body.style.backgroundColor = previousBody;
     };
-  }, [homeBarColor]);
+  }, [homeBarColor, nav]);
 
   /** 整頁共用的那顆檔案選擇器（掛在最外層，見 return 最下面） */
   const previewInput = (
@@ -1077,7 +1033,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   const sheetActs = useRef<(id: string) => void>(() => {});
   sheetActs.current = (id: string) => {
     if (id === '__close') setSettingsOpen(false);
-    else if (id === '__back') setSettingsPage('menu');
+    else if (id === '__back') { if (settingsPage === 'contact') setSettingsPage('faq'); else setSettingsOpen(false); }
     else if (id === 'language' || id === 'terms' || id === 'privacy') setSettingsPage(id);
     else if (id === 'contact') setSettingsPage('contact');
     else if (id === 'mail') openMailRef.current();
@@ -1093,17 +1049,19 @@ export const HomePage: React.FC<HomePageProps> = ({
   }, []);
   useEffect(() => {
     if (!settingsOpen || webSettings) { if (!settingsOpen) void closeNativeSheet(); return; }
+    const title = t(SETTINGS_TITLE[settingsPage]);
     const page: NativeSheetPage = settingsPage === 'contact'
-      ? { title: SETTINGS_TITLE.contact, back: true, rows: [{ id: 'mail', title: CONTACT_EMAIL, symbol: 'envelope' }, { id: 'ig', title: CONTACT_IG, symbol: 'camera' }, { id: 'stability', title: '複製穩定性紀錄', symbol: 'doc.on.doc' }], foot: copied ? '已複製' : '' }
-      : settingsPage === 'menu'
-      ? { title: SETTINGS_TITLE.menu, rows: [{ id: 'language', title: '語言' }, { id: 'contact', title: '問題反饋' }, { id: 'terms', title: '使用條款' }, { id: 'privacy', title: '隱私權政策' }] }
+      ? { title, back: true, rows: [{ id: 'mail', title: CONTACT_EMAIL, symbol: 'envelope' }, { id: 'ig', title: CONTACT_IG, symbol: 'camera' }, { id: 'stability', title: t('複製穩定性紀錄'), symbol: 'doc.on.doc' }], foot: copied ? t('已複製') : '' }
       : settingsPage === 'language'
-        ? { title: SETTINGS_TITLE.language, back: true, rows: LOCALES.map(l => ({ id: 'lang:' + l.id, title: l.name, checked: getLocale() === l.id })) }
-        : { title: SETTINGS_TITLE[settingsPage], back: true, intro: LEGAL[settingsPage].intro, note: `最後更新：${LEGAL[settingsPage].updated}`,
-            sections: LEGAL[settingsPage].sections.map(([head, body]) => ({ head, body })) };
+        ? { title, rows: LOCALES.map(l => ({ id: 'lang:' + l.id, title: l.name, checked: getLocale() === l.id })) }
+        : settingsPage === 'terms' || settingsPage === 'privacy'
+          ? { title, intro: LEGAL[settingsPage].intro, note: `最後更新：${LEGAL[settingsPage].updated}`,
+              sections: LEGAL[settingsPage].sections.map(([head, body]) => ({ head, body })) }
+          : { title, sections: infoSections, rows: settingsPage === 'faq' ? [{ id: 'contact', title: t('問題反饋') }] : undefined };
     void nativeSheet(page).then(ok => { if (!ok) setWebSettings(true); });
-  }, [settingsOpen, settingsPage, webSettings, copied]);
+  }, [settingsOpen, settingsPage, webSettings, copied, appInfo]);
   useEffect(() => () => { void closeNativeSheet(); }, []);
+
   /** 修圖首頁的推薦：五格直式 3:4，每格都能自行上傳圖片預覽。 */
   const recommendationSection = (
     /* 高度維持原本兩排歷史紀錄所佔的空間，首頁其餘內容不會因換區塊而下移。 */
@@ -1128,7 +1086,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               key={item.key}
               onClick={() => pickPreview(item.key)}
               aria-label={`${item.name}：上傳預覽圖片`}
-              className={`relative w-[110px] shrink-0 overflow-hidden rounded-[10px] flex items-center justify-center active:scale-[0.97] transition-transform duration-300 ${img ? 'border border-white/10' : 'border border-dashed border-white/15 text-white/25'}`}
+              className="home-recommendation-tile relative w-[110px] shrink-0 overflow-hidden flex items-center justify-center active:scale-[0.97] transition-transform duration-300 text-white/25"
               style={{ aspectRatio: TILE_RATIO }}
             >
               {img
@@ -1144,7 +1102,7 @@ export const HomePage: React.FC<HomePageProps> = ({
 
   return (
     <div
-      className="w-full h-screen bg-black text-white font-sans flex flex-col overflow-hidden relative"
+      className="w-full h-screen home-base-surface text-white font-sans flex flex-col overflow-hidden relative"
       /* cover 讓 CSS 視窗多出底部安全區；首頁原本已把分頁列排在舊視窗底端，
          所以只在主畫面 Web App 把這一項維持為修改前實際取得的 0px。 */
       style={standalone ? {
@@ -1170,58 +1128,147 @@ export const HomePage: React.FC<HomePageProps> = ({
         <div
           style={{
             transform: nav === 'me' ? 'translate3d(0,0,0)' : 'translate3d(100%,0,0)',
-            transition: 'transform 560ms cubic-bezier(0.22,1,0.36,1)',
+            transition: tabTransition,
             willChange: 'transform',
           }}
-          className={`no-scrollbar absolute inset-0 z-[6] overflow-y-auto px-6 pb-4 pt-[calc(env(safe-area-inset-top,0px)+62px)] box-border bg-black ${nav === 'me' ? '' : 'pointer-events-none'}`}
+          inert={nav !== 'me'}
+          className={`home-tab-content no-scrollbar absolute inset-0 z-[6] flex flex-col home-base-surface !pb-0 ${nav === 'me' ? '' : 'pointer-events-none'}`}
+          data-profile-page
         >
-          <button aria-label="設定" onClick={() => { setSettingsPage('menu'); setSettingsOpen(true); }}
-            className="absolute right-5 z-20 w-[34px] h-[34px] rounded-full border border-white/25 flex items-center justify-center text-white/75 hover:border-white/45 active:scale-95 transition-[border-color,transform] duration-300"
-            style={{ top: 'calc(env(safe-area-inset-top, 0px) + 20px)' }}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true"><path d="m9 3-.7 2.5-2 .9L4 5.7 2 9l1.8 1.8v2.4L2 15l2 3.3 2.3-.7 2 .9L9 21h6l.7-2.5 2-.9 2.3.7 2-3.3-1.8-1.8v-2.4L22 9l-2-3.3-2.3.7-2-.9L15 3Z"/><circle cx="12" cy="12" r="3"/></svg>
-          </button>
-          {/* 登入入口。
-              整列不再是一顆大按鈕 —— 只有右邊那顆箭頭會有反應，
-              點頭貼或名字都不會誤觸（登入前後都是同一顆，長相也一樣）。 */}
-          <div className="w-full flex items-center gap-4 pt-3 pb-5 text-left" style={{ transform: 'translateY(12px)' }}>
-            <span className="w-[68px] h-[68px] shrink-0 rounded-full overflow-hidden bg-white/[0.05] border border-white/[0.14] flex items-center justify-center text-white/30">
-              <AvatarView local={avatar} account={account} size={68} />
-            </span>
-            {/* 登入後只剩一行名字，讓它自己跟頭貼上下置中（外層已經 items-center）。
-                名字那一行不要用 leading-none —— 行高等於字級的話，g、y、p 這種
-                有下伸部的字母會超出行框，再被 truncate 的 overflow:hidden 切掉半截。
-                leading-[1.34] 剛好把上伸部與下伸部都框進來。 */}
-            <span className="flex-1 min-w-0 flex flex-col gap-1">
-              <span className="text-[24px] font-bold tracking-[0.02em] leading-[1.34] truncate">
-                {account ? displayName(account) : '立即登入'}
-              </span>
-              {!account && (
-                <span className="text-[11px] text-white/35">登入後可同步你的作品與偏好</span>
-              )}
-            </span>
-            <button
-              onClick={() => { account ? setAcctOpen(true) : openLogin(); }}
-              aria-label={account ? '帳號設定' : '登入'}
-              className="shrink-0 w-11 h-11 -mr-2.5 rounded-full flex items-center justify-center text-white/35 active:text-white active:scale-90 transition-[color,transform]"
-            >
-              <Icon name="chevron_right" className="text-[20px]" />
-            </button>
+          <span aria-hidden="true" className="home-edge-shade home-edge-shade--top z-[8]" />
+          <header className="pointer-events-none absolute inset-x-0 top-0 z-10 bg-transparent px-4 pb-3 pt-[calc(env(safe-area-inset-top,0px)+11px)]">
+            <h1 className="relative text-center text-[17px] font-semibold leading-6">{t('個人資料')}</h1>
+          </header>
+          <div data-profile-scroll className="absolute inset-0 overflow-y-auto overscroll-none px-4 pb-[calc(env(safe-area-inset-bottom,0px)+84px)] pt-[calc(env(safe-area-inset-top,0px)+87px)] no-scrollbar">
+            <ProfileGroup title="帳號">
+              <ProfileRow title={account ? '帳號設定' : '登入'} value={account ? displayName(account) : undefined}
+                action={() => { if (account) setAcctOpen(true); else openLogin(); }} />
+            </ProfileGroup>
+            <ProfileGroup title="方案">
+              <ProfileRow title="目前方案" value={t(lifetime ? '終身會員' : '免費')} />
+              <ProfileRow title="方案詳情" divider action={() => setPlanOpen(true)} />
+            </ProfileGroup>
+            <ProfileGroup title="關於">
+              <ProfileRow title="Instagram" href={CONTACT_IG_URL} />
+              <ProfileRow title="問題反饋" divider href={CONTACT_MAILTO} />
+            </ProfileGroup>
+            <ProfileGroup title="法律">
+              <ProfileRow title="隱私權政策" action={() => openProfile('privacy')} />
+              <ProfileRow title="使用條款" divider action={() => openProfile('terms')} />
+            </ProfileGroup>
+            <ProfileGroup title="應用程式詳情">
+              <ProfileRow title="版本" value={appInfo?.version || "—"} />
+            </ProfileGroup>
+            <ProfileGroup title="語言">
+              <ProfileRow title="語言" value={LOCALES.find(l => l.id === getLocale())?.name} action={() => openProfile('language')} />
+            </ProfileGroup>
           </div>
-
-
-          {/* 登出與刪除帳號都收進帳號設定那一頁了（點上面那列右邊的箭頭） */}
         </div>
       )}
 
-      {/* --- 首頁 ＋ 靈感：同一條捲軸的上下兩段 ---
-           第一段固定就是一屏（h-full），所以沒有往下滑的時候看不到靈感的搜尋欄；
-           往下滑就接著是搜尋欄與模板。 */}
+      <section aria-label={t('專案')} data-project-panel inert={nav !== 'projects'} aria-hidden={nav !== 'projects'}
+          style={{
+            transform: nav === 'projects' ? 'translate3d(0,0,0)' : nav === 'me' ? 'translate3d(-100%,0,0)' : 'translate3d(100%,0,0)',
+            visibility: nav === 'projects' ? 'visible' : 'hidden',
+            transition: projectAdjacent && !reducedMotion ? tabTransition + (nav === 'projects' ? '' : ', visibility 0s linear 560ms') : 'none',
+            willChange: projectAdjacent ? 'transform' : undefined,
+            backfaceVisibility: 'hidden',
+          }}
+          className="home-tab-content absolute inset-0 z-[7] flex flex-col home-base-surface !pb-0">
+          <header className="pointer-events-none absolute inset-x-0 top-0 z-[3] h-[var(--project-header-height)] home-base-surface pt-[env(safe-area-inset-top,0px)]">
+            <h1 className="relative grid h-11 place-items-center text-center text-[17px] font-semibold leading-6">{t('專案')}</h1>
+            <div role="tablist" aria-label={t('專案分類')} className="relative pointer-events-auto mx-4 mt-[10px] mb-[9px] grid h-[42px] grid-cols-3 items-stretch">
+              {PROJECT_FILTERS.map((filter, i) => (
+                <button key={filter.id} type="button" role="tab" aria-selected={projectFilter === filter.id}
+                  aria-controls="abai-project-gallery" id={`abai-project-filter-${filter.id}`} tabIndex={projectFilter === filter.id ? 0 : -1}
+                  onClick={() => chooseProjectFilter(filter.id)}
+                  onKeyDown={event => {
+                    const offset = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+                    if (!offset && event.key !== 'Home' && event.key !== 'End') return;
+                    event.preventDefault();
+                    const filters = PROJECT_FILTERS;
+                    const next = filters[event.key === 'Home' ? 0 : event.key === 'End' ? filters.length - 1 : (i + offset + filters.length) % filters.length];
+                    chooseProjectFilter(next.id);
+                    document.getElementById(`abai-project-filter-${next.id}`)?.focus({ preventScroll: true });
+                  }}
+                  className={`relative min-w-0 px-1 text-center text-[15px] font-normal leading-6 ${projectFilter === filter.id ? 'text-white' : 'text-white/50'}`}>
+                  {t(filter.name)}
+                  <span aria-hidden="true" data-project-filter-line className={`pointer-events-none absolute inset-x-0 bottom-0 mx-auto h-0.5 w-[22px] rounded-full bg-current transition-opacity duration-150 motion-reduce:transition-none ${projectFilter === filter.id ? 'opacity-100' : 'opacity-0'}`} />
+                </button>
+              ))}
+            </div>
+          </header>
+          <div ref={projectScroll} id="abai-project-gallery" role="tabpanel" aria-labelledby={`abai-project-filter-${projectFilter}`} data-project-scroll
+            className="absolute inset-x-0 bottom-0 top-[var(--project-header-height)] overflow-y-auto overscroll-none no-scrollbar pb-[calc(env(safe-area-inset-bottom,0px)+84px)]">
+            <div data-project-grid className="grid grid-cols-3 gap-[3px]">
+              {projectsPrimed && visibleProjects.map(project => (
+                <ProjectCover key={project.id} project={project} cache={projectCovers} active={nav === 'projects' && !tabBlocked} menuOpen={projectMenu?.id === project.id}
+                  onMenu={anchor => {
+                    const actions = [
+                      { id:'copy-project', type:'action' as const, title:t('複製'), symbol:'plus.square.on.square' },
+                      { id:'delete-project', type:'action' as const, title:t('刪除'), symbol:'trash', destructive:true },
+                    ];
+                    void openGlassMenu(anchor, actions, (id, value) => {
+                      if (value !== 'tap' || navRef.current !== 'projects') return;
+                      if (id === 'copy-project') void copyProject(project.id);
+                      else if (id === 'delete-project') void deleteProject(project.id);
+                    }, undefined, false, true).then(opened => {
+                      if (opened || navRef.current !== 'projects' || !anchor.isConnected) return;
+                      const r = (anchor.querySelector('svg') ?? anchor).getBoundingClientRect();
+                      const width = Math.min(250, window.innerWidth - 16);
+                      const left = Math.max(8, Math.min(window.innerWidth - width - 8, r.left - 2));
+                      const top = r.top + 106 < window.innerHeight - 84 ? r.top : Math.max(8, r.bottom - 106);
+                      setProjectMenu({ id:project.id, anchor, left, top });
+                    }).catch(() => {});
+                  }} />
+              ))}
+            </div>
+            {projectIndexReady && !visibleProjects.length && (
+              <div className="mt-16 flex flex-col items-center gap-4 text-white/55">
+                <svg width="34" height="34" viewBox="0 0 27 26" fill="none" stroke="currentColor"
+                  strokeWidth={1.35} strokeLinejoin="round" data-project-empty-icon aria-hidden="true">
+                  <path d={PROJECT_FOLDER_PATH} />
+                </svg>
+                <p className="text-sm">{t(projectFilter === 'draft' ? '還沒有草稿' : projectFilter === 'saved' ? '還沒有已儲存的專案' : '還沒有專案')}</p>
+                {projectFilter === 'all' && <button type="button" onClick={onImportPhoto} className="rounded-full bg-white/10 px-5 py-2.5 text-sm text-white">{t('新增專案')}</button>}
+              </div>
+            )}
+          </div>
+          {!tabBlocked && projectMenu && <div key={projectMenu.id} className="fixed inset-0 z-40 pointer-events-none">
+            <div aria-hidden="true" className="absolute inset-0 pointer-events-auto" onClick={() => {
+              setProjectMenu(null);
+              projectMenu.anchor.focus({ preventScroll: true });
+            }} />
+            <motion.div role="menu" aria-label="專案選項"
+              style={{ left: projectMenu.left, top: projectMenu.top, transformOrigin: 'top left' }}
+              initial={reducedMotion ? false : { opacity: 0, scale: 0.58, borderRadius: 48 }}
+              animate={{ opacity: 1, scale: 1, borderRadius: 30 }}
+              transition={reducedMotion ? { duration: 0 } : { type: 'spring', duration: .38, bounce: .15 }}
+              className="absolute pointer-events-auto w-[min(250px,calc(100vw-16px))] border border-white/15 bg-[#202020]/55 py-[9px] shadow-xl backdrop-blur-xl">
+              <button ref={projectAction} type="button" role="menuitem" onClick={() => {
+                setProjectMenu(null);
+                projectMenu.anchor.focus({ preventScroll: true });
+                void copyProject(projectMenu.id);
+              }} className="flex h-[42px] w-full items-center gap-[16px] rounded-lg px-[29px] text-left text-[17px] font-normal text-white active:bg-white/10">
+                <CopyPlus size={18} className="shrink-0" aria-hidden="true" />
+                <span>{t('複製')}</span>
+              </button>
+              <button type="button" role="menuitem" onClick={() => {
+                setProjectMenu(null);
+                void deleteProject(projectMenu.id);
+              }} className="flex h-[42px] w-full items-center gap-[16px] rounded-lg px-[29px] text-left text-[17px] font-normal text-[#ff6961] active:bg-white/10">
+                <Trash2 size={18} className="shrink-0" aria-hidden="true" />
+                <span>{t('刪除')}</span>
+              </button>
+            </motion.div>
+          </div>}
+
+      </section>
+
+      {/* 首頁與模板可連續捲動，但只有點按分頁才切換選取狀態或主動捲動。 */}
       <div
         ref={scrollRef}
-        onScroll={onScroll}
-        onPointerDown={releaseNavLock}
-        onWheel={releaseNavLock}
-        onTouchStart={releaseNavLock}
+        inert={!stacked}
         /* 這個內距是拿來抵銷分頁列高度變化的：分頁列一矮，這一格就多長，
            貼著下緣排的那一疊東西就會跟著移動。內距補回同樣的量，可用高度不變，
            主頁上面所有東西就都待在原位。
@@ -1230,11 +1277,11 @@ export const HomePage: React.FC<HomePageProps> = ({
           overscrollBehavior: 'none',
           /* 兩頁一起平移：「我的」從右邊進來多少，這一頁就往左讓開多少，
              看起來是整條橫向的軌道在滑，而不是新的一頁蓋在舊的上面。 */
-          transform: nav === 'me' ? 'translate3d(-100%,0,0)' : 'translate3d(0,0,0)',
-          transition: 'transform 560ms cubic-bezier(0.22,1,0.36,1)',
+          transform: stacked ? 'translate3d(0,0,0)' : 'translate3d(-100%,0,0)',
+          transition: tabTransition,
           willChange: 'transform',
         }}
-        className={`home-scroll no-scrollbar absolute inset-0 z-[5] overflow-y-auto box-border pb-[21px] ${nav === 'me' ? 'pointer-events-none' : ''}`}
+        className={`home-scroll home-tab-content no-scrollbar absolute inset-0 z-[5] overflow-y-auto box-border ${stacked ? '' : 'pointer-events-none'}`}
       >
       {/* 這一疊是靠上半屏的 flex-1 撐著、貼著下緣排的，底部留白加大就等於整組一起往上。
            用 min-h 而不是 h：矮的機型內容會比這個高度還高，寫死高度會被切掉；
@@ -1244,7 +1291,6 @@ export const HomePage: React.FC<HomePageProps> = ({
            所以整疊往下挪 8px。這一疊是貼著下緣排的，pb 少 8 就等於整組下移 8。
            主視覺與品牌字不在這個流裡（絕對定位），所以它們各自也加了同樣的 8px。 */}
       <div
-        ref={heroRef}
         /* z-0：模板那一段是 z-[1]，往上滑的時候會蓋過這一屏（這一屏正在淡出）。
            這一層背景是透明的，不會反過來遮住模板。
            這裡有 transform／opacity，本來就是自己的堆疊環境，
@@ -1305,7 +1351,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                    上面那一屏已經只走 40% 的速度，照片在它裡面再往下補一點，
                    整體只走 30%，同時輕輕推近 —— 兩層速度差就是深度的來源。
                    上下各多留 10% 的餘裕，位移與推近時邊緣才不會露出空白。 */}
-              <div ref={artRef} className="home-hero-art absolute -inset-y-[10%] inset-x-0 will-change-transform">
+              <div className="absolute -inset-y-[10%] inset-x-0">
                 <img ref={dropImgOnUnmount} src={heroSrc} alt="" className="w-full h-full object-cover" draggable={false} />
               </div>
               {/* 下緣多長 1px、左右也各多 1px：這道漸層的邊本來剛好壓在
@@ -1313,8 +1359,8 @@ export const HomePage: React.FC<HomePageProps> = ({
                    兩條邊落在同一個位置就會在某些格子上抗鋸齒出一條淺色的縫。
                    讓漸層的邊超出裁切線，就永遠不會有那條縫。 */}
               <div
-                className="absolute -inset-x-px -bottom-[4px] h-[calc(47%+4px)]"
-                style={{ background: 'linear-gradient(to top,#000 0%,rgba(0,0,0,.92) 20%,rgba(0,0,0,.66) 44%,rgba(0,0,0,.3) 70%,rgba(0,0,0,0) 100%)' }}
+                className="home-hero-fade absolute -inset-x-px -bottom-[4px] h-[calc(47%+4px)]"
+                style={{ '--abai-fade-fallback': 'linear-gradient(to top,rgb(var(--abai-home-surface-rgb)) 0%,rgb(var(--abai-home-surface-rgb) / .92) 20%,rgb(var(--abai-home-surface-rgb) / .66) 44%,rgb(var(--abai-home-surface-rgb) / .3) 70%,rgb(var(--abai-home-surface-rgb) / 0) 100%)' } as React.CSSProperties}
               />
             </div>
           )}
@@ -1405,14 +1451,14 @@ export const HomePage: React.FC<HomePageProps> = ({
                    那 12% 會像一層灰紗蓋在整張圖右半邊上。
                    中間照 smoothstep 取樣，透明度曲線沒有折角，看不到帶狀邊。 */}
               <div
-                className="absolute inset-0"
+                className="home-banner-fade absolute inset-0"
                 style={{
-                  background:
+                  '--abai-fade-fallback':
                     'linear-gradient(to right,'
                     + 'rgba(0,0,0,.88) 0%,rgba(0,0,0,.855) 8%,rgba(0,0,0,.789) 16%,rgba(0,0,0,.69) 24%,'
                     + 'rgba(0,0,0,.57) 32%,rgba(0,0,0,.44) 40%,rgba(0,0,0,.31) 48%,rgba(0,0,0,.19) 56%,'
                     + 'rgba(0,0,0,.092) 64%,rgba(0,0,0,.025) 72%,rgba(0,0,0,0) 80%,rgba(0,0,0,0) 100%)',
-                }}
+                } as React.CSSProperties}
               />
             </>
           )}
@@ -1448,129 +1494,52 @@ export const HomePage: React.FC<HomePageProps> = ({
         <div className="relative z-10 mt-[12px] shrink-0">{recommendationSection}</div>
       </div>
 
-      {/* --- 靈感 ---
-           接在第一屏下面，往下滑才看得到。 */}
-      {/* 捲動區現在頂到畫面最上面，所以這一段自己要留出瀏海／狀態列的高度 */}
-      {/* 廣告版位下緣到搜尋欄的間隔，對齊搜尋欄到第一排模板的 12px（mb-3）。
-           版位是絕對定位往下多長 50px 的，扣掉這一段自己的 pb-[21px]，
-           上緣留白 20px 是 12px、26px 就是 18px（12px 再多 0.5 倍）。
-           只動這一段的頂端留白，第一屏（含廣告版位）一個像素都不會移動。 */}
-      {/* 外面這一層是「排版盒」，裡面那一層才會動。
-          ‧ 負的上外距：排版上先把這一段往上挪 --lib-lift，可捲的長度就短掉同樣的量。
-          ‧ overflow: clip：裡面那層一開始是往下位移 +lift 的，不夾掉的話那一截會把
-            可捲的長度撐長，捲到底時瀏覽器再把你夾回去 —— 那就是「滑到底會回朔」。
-            夾掉之後可捲長度從頭到尾都是同一個數字。被夾掉的是模板最下面那一截，
-            那時候它離畫面還很遠；等你真的捲到下面，位移早就收回 0 了，什麼都不會少。 */}
-      <div ref={libBoxRef} style={{ marginTop: 'calc(var(--lib-lift, 0px) * -1)', overflow: 'clip' }}>
-      <div ref={libRef} className="home-lib relative z-[1] px-6 pb-4 pt-[calc(env(safe-area-inset-top,0px)+14px)]">
-        {/* 模板這一段的底：一整片黑，往下滑的時候修圖那一屏就不會透過來重疊。
-             上緣要羽化 43px（照 smoothstep 每 3px 取一站，曲線兩端都是平的、
-             中間沒有折角，所以看不到帶狀邊）。往上多長 34px，
-             純黑那一點落在這一段內 9px 處，離搜尋欄上緣還有 17px。
-
-             這一層不掛 zIndex:-1 —— 負的 z-index 子層在「會動的父層」裡會自己
-             變成一個合成層，捲動時兩層的邊各自四捨五入，就會閃出一條線。
-             做法：這一層不指定 z-index，下面的內容包一層 relative；
-             兩個都是 z-index auto，就照 DOM 順序畫，內容自然蓋在它上面，
-             不用負值也就沒有那條縫。 */}
-        <div
-          className="absolute -inset-x-px bottom-0 pointer-events-none"
-          style={{
-            /* 上緣跟著瀏海走，不再是寫死的 -34。
-               搜尋欄在這一段的 (瀏海高 + 14) 處，羽化長 43px、從這一層的頂端算起，
-               所以頂端訂在 (瀏海高 + 2 − 43) —— 羽化結束的位置永遠落在
-               搜尋欄上方 12px，不管有沒有瀏海都一樣近。
-               不寫死 -34：在有瀏海的手機上羽化會停在搜尋欄上面 50 幾 px，
-               中間隔著一大段純黑，那就是「遮罩離搜尋欄太遠」。 */
-            top: 'calc(env(safe-area-inset-top, 0px) - 41px)',
-            background:
-              'linear-gradient(to bottom,'
-              + 'rgba(0,0,0,0) 0px,rgba(0,0,0,.014) 3px,rgba(0,0,0,.053) 6px,rgba(0,0,0,.113) 9px,'
-              + 'rgba(0,0,0,.19) 12px,rgba(0,0,0,.28) 15px,rgba(0,0,0,.379) 18px,rgba(0,0,0,.483) 21px,'
-              + 'rgba(0,0,0,.587) 24px,rgba(0,0,0,.688) 27px,rgba(0,0,0,.781) 30px,rgba(0,0,0,.863) 33px,'
-              + 'rgba(0,0,0,.929) 36px,rgba(0,0,0,.976) 39px,rgba(0,0,0,.994) 41px,#000 43px)',
-          }}
-        />
-        {/* 內容包一層 relative，才會畫在上面那一層黑底之上（兩邊都不用 z-index） */}
-        <div className="relative">
-        {/* 搜尋欄 —— 還沒接真的模板資料，先做成純前端的字串過濾 */}
-        <div className="flex items-center gap-2 h-11 px-3.5 mb-3 rounded-full bg-white/[0.06] border border-white/10">
-          <Icon name="search" className="text-[18px] text-white/40 shrink-0" />
-          <input
-            value={libQuery}
-            onChange={e => setLibQuery(e.target.value)}
-            placeholder="搜尋模板"
-            className="flex-1 min-w-0 bg-transparent border-none outline-none text-[13px] text-white placeholder:text-white/30"
-          />
-          {libQuery && (
-            <button onClick={() => setLibQuery('')} aria-label="清除" className="shrink-0 text-white/40 active:scale-90 transition-transform">
-              <Icon name="close" className="text-[16px]" />
-            </button>
-          )}
-        </div>
-        {/* 兩欄各自往下排（不是 CSS multi-column）：這樣兩欄的第一格頂端一定齊。
-             兩欄的比例是同一組、只是順序不同，所以兩欄加起來一樣高，最後一格底部也齊。 */}
-        <div className="flex gap-3">
-          {[0, 1].map(col => (
-            <div key={col} className="flex-1 min-w-0 flex flex-col gap-3">
-              {libList.filter((_, i) => i % 2 === col).map(t => {
-                const key = `lib${LIB_TEMPLATES.indexOf(t)}`;
-                const img = previews[key];
-                return (
-                  /* 還沒接真的模板資料，所以每一格都可以自己放一張示意圖看效果。
-                     之後接上真的資料時，把 onClick 與 previews 這一段拿掉就好。 */
-                  <button
-                    key={t.name}
-                    onClick={() => pickPreview(key)}
-                    aria-label={`${t.name}：換一張示意圖`}
-                    className={`relative rounded-[14px] overflow-hidden flex items-end text-left active:scale-[0.99] transition-transform duration-300 ${img ? 'border border-white/10' : EMPTY_TILE}`}
-                    style={{ aspectRatio: t.ratio }}
-                  >
-                    {img && (
-                      <img src={img} alt="" className="absolute inset-0 w-full h-full object-cover" draggable={false} />
-                    )}
-                    <span
-                      className="relative w-full text-left px-3 py-2.5 text-[11px] font-black tracking-[0.08em] text-white/70"
-                      style={{ background: 'linear-gradient(to top,rgba(0,0,0,.8),rgba(0,0,0,0))' }}
-                    >
-                      {t.name}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </div>
-        </div>
-      </div>
+      <div ref={libBoxRef} data-home-template-section className="home-template-join relative z-[1]">
+        <HomeTemplateGallery onUse={onUseTemplate} />
       </div>
 
       </div>
+      {stacked && <span aria-hidden="true" className="home-edge-shade home-edge-shade--top z-[5]" />}
+      <span aria-hidden="true" className="home-edge-shade home-edge-shade--bottom z-[8]" data-native-dock={useSystemTabs || undefined} />
       </div>
 
-      {/* --- 底部分頁 ---
-           首頁／靈感是同一條捲軸的兩個位置，點下去就捲過去；「我」才是換頁。 */}
-      <div
-        className="relative z-[5] flex px-6 pt-2.5 pb-[calc(var(--abai-home-safe-bottom,env(safe-area-inset-bottom,0px))+20px)] border-t border-white/[0.08] shrink-0"
-        style={{ background: 'rgba(0,0,0,.6)', backdropFilter: 'blur(20px)', WebkitBackdropFilter: 'blur(20px)' }}
-      >
-        {NAV_ITEMS.map(n => {
-          const on = nav === n.id;
-          return (
-            <button
-              key={n.id}
-              onClick={() => goNav(n.id)}
-              className="flex-1 bg-transparent border-none flex flex-col items-center py-1.5"
-            >
-              <span className={`text-[12px] tracking-[0.16em] ${on ? 'font-black text-white' : 'font-bold text-white/35'}`}>
-                {n.label}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      {!useSystemTabs && dockReady && (
+        <nav aria-label="主導覽" inert={!dockInteractive} className="home-tabs-fallback" data-cold-entry={fallbackEntry.current.cold}>
+          <div className="home-tabs-fallback-track">
+            {NAV_ITEMS.map(item => (
+              <button type="button" key={item.id} onClick={() => goNav(item.id)}
+                aria-current={nav === item.id ? 'page' : undefined}>
+                {item.id === 'projects' ? (
+                  <svg width="20" height="20" viewBox="0 0 27 26" aria-hidden="true" data-project-dock-icon
+                    fill={nav === 'projects' ? 'currentColor' : 'none'} stroke={nav === 'projects' ? 'none' : 'currentColor'} strokeWidth={1.8} strokeLinejoin="round">
+                    <path d={PROJECT_FOLDER_PATH} />
+                  </svg>
+                ) : item.id === 'home' ? (
+                  <svg width="20" height="20" viewBox="0 0 27 26" aria-hidden="true" data-home-dock-icon
+                    fill={nav === 'home' ? 'currentColor' : 'none'} stroke={nav === 'home' ? 'none' : 'currentColor'} strokeWidth={1.8} strokeLinejoin="round">
+                    <path d="M4.05 10.05 L12.4 3.4 Q13.5 2.4 14.6 3.4 L22.95 10.05 Q23.5 10.5 23.5 11.25 L23.5 21.8 Q23.5 23.5 21.8 23.5 L17.35 23.5 Q16.6 23.5 16.6 22.75 L16.6 17.3 Q16.6 16.1 15.4 16.1 L11.6 16.1 Q10.4 16.1 10.4 17.3 L10.4 22.75 Q10.4 23.5 9.65 23.5 L5.2 23.5 Q3.5 23.5 3.5 21.8 L3.5 11.25 Q3.5 10.5 4.05 10.05 Z" />
+                  </svg>
+                ) : nav !== item.id && (item.id === 'lib' || item.id === 'me') ? (
+                  <svg width="20" height="20" viewBox="0 0 27 26" aria-hidden="true" data-spaced-dock-outline={item.id}
+                    fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinejoin="round">
+                    {item.id === 'lib' ? [4, 14.7].flatMap(y => [4.5, 15.2].map(x =>
+                      <rect key={`${x}-${y}`} x={x} y={y} width={7.3} height={7.3} rx={1.5} />
+                    )) : <>
+                      <circle cx={13.5} cy={7.425} r={4.125} />
+                      <path d="M5 21.1 C5 17 8.7 14.6 13.5 14.6 C18.3 14.6 22 17 22 21.1 Q22 22.7 20.5 22.7 H6.5 Q5 22.7 5 21.1 Z" />
+                    </>}
+                  </svg>
+                ) : <item.icon size={20} aria-hidden="true" />}
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </div>
+        </nav>
+      )}
 
       {previewInput}
+
+      {planOpen && <MembershipPlans lifetime={lifetime} onLifetimeChange={setLifetime} onDismiss={() => setPlanOpen(false)} reducedMotion={Boolean(reducedMotion)} />}
 
       {/* --- 登入 ---
            沒有後端可以驗，所以驗證碼收到就算過，帳號存在這台裝置上。
@@ -1728,8 +1697,8 @@ export const HomePage: React.FC<HomePageProps> = ({
                   />
                   <div className="mt-3 flex justify-center">
                     <button
-                      onClick={() => { setCooldown(60); sendEmailOtp(idInput).catch(e => setLoginErr(authErrText(e))); }}
-                      disabled={cooldown > 0}
+                      onClick={resendCode}
+                      disabled={resending || cooldown > 0}
                       className="text-[11px] text-white/45 disabled:text-white/20 tracking-[0.06em]"
                     >
                       {cooldown > 0 ? `重新取得（${cooldown}）` : '重新取得驗證碼'}
@@ -1866,7 +1835,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                   取消
                 </button>
                 <button
-                  onClick={logout}
+                  onClick={logout} disabled={loggingOut}
                   className="flex-1 h-[46px] rounded-[12px] bg-white text-black text-[13px] font-black active:scale-[0.98] transition-transform"
                 >
                   登出
@@ -1926,19 +1895,14 @@ export const HomePage: React.FC<HomePageProps> = ({
       <AnimatePresence>
       {settingsOpen && (webSettings || !isNative()) && <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: motionSec('homeSettingsBackdrop') }} className="fixed inset-0 z-[250] bg-black/35 flex items-center justify-center px-6" onClick={() => setSettingsOpen(false)}>
         {/* 從畫面中央由小變大彈出，收起時縮回中央 */}
-        <motion.section role="dialog" aria-modal="true" aria-label={SETTINGS_TITLE[settingsPage]} className="w-full max-w-sm border border-white/15 rounded-3xl p-5" style={{ ...SETTINGS_GLASS, transformOrigin: '50% 50%' }} onClick={e => e.stopPropagation()}
+        <motion.section role="dialog" aria-modal="true" aria-label={t(SETTINGS_TITLE[settingsPage])} className="w-full max-w-sm border border-white/15 rounded-3xl p-5" style={{ ...SETTINGS_GLASS, transformOrigin: '50% 50%' }} onClick={e => e.stopPropagation()}
           initial={{ opacity: 0, scale: 0.5 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.6 }}
           transition={{ type: 'spring', stiffness: 460, damping: 30, mass: 0.85, opacity: { duration: 0.16 } }}>
-          <div className="flex items-center justify-between mb-4"><h2 className="pl-2 text-sm font-medium tracking-[.06em] text-white/90 flex items-center gap-1">{(settingsPage === 'terms' || settingsPage === 'privacy' || settingsPage === 'contact') && <button aria-label="返回" onClick={() => setSettingsPage('menu')} className="-ml-2 w-7 h-7 flex items-center justify-center text-white/60"><Icon name="chevron_left" className="text-[20px]" /></button>}{SETTINGS_TITLE[settingsPage]}</h2>
+          <div className="flex items-center justify-between mb-4"><h2 className="pl-2 text-sm font-medium tracking-[.06em] text-white/90 flex items-center gap-1">{settingsPage === 'contact' && <button aria-label={t('返回')} onClick={() => setSettingsPage('faq')} className="-ml-2 w-7 h-7 flex items-center justify-center text-white/60"><Icon name="chevron_left" className="text-[20px]" /></button>}{t(SETTINGS_TITLE[settingsPage])}</h2>
             <button aria-label="關閉視窗" className="w-9 h-9 flex items-center justify-center text-white/65" onClick={() => setSettingsOpen(false)}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
           </div>
           <AnimatePresence mode="wait" initial={false}><motion.div key={settingsPage} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
-          {settingsPage === 'menu' ? <div className="flex flex-col gap-2">
-            <button className="premium-glass-button min-h-12 px-4 py-3 rounded-xl border border-white/10 text-left text-[13px] font-normal tracking-wide" onClick={() => setSettingsPage('language')}>語言</button>
-            <button className="premium-glass-button min-h-12 px-4 py-3 rounded-xl border border-white/10 text-left text-[13px] font-normal tracking-wide" onClick={() => setSettingsPage('contact')}>問題反饋</button>
-            <button className="premium-glass-button min-h-12 px-4 py-3 rounded-xl border border-white/10 text-left text-[13px] font-normal tracking-wide" onClick={() => setSettingsPage('terms')}>使用條款</button>
-            <button className="premium-glass-button min-h-12 px-4 py-3 rounded-xl border border-white/10 text-left text-[13px] font-normal tracking-wide" onClick={() => setSettingsPage('privacy')}>隱私權政策</button>
-          </div> : settingsPage === 'contact' ? <div className="relative">
+          {settingsPage === 'contact' ? <div className="relative">
               <div className="flex flex-col gap-2">
                 {/* 電子郵件 —— 點下去直接開寄信畫面 */}
                 <button
@@ -1966,10 +1930,13 @@ export const HomePage: React.FC<HomePageProps> = ({
                 </a>
               </div>
             {copied && <div className="mt-3 text-center text-[11px] tracking-[0.14em] text-white/45">已複製</div>}
-          </div> : settingsPage === 'terms' || settingsPage === 'privacy' ? <LegalText doc={settingsPage} /> : <div className="flex flex-col gap-2">{LOCALES.map(l => <button key={l.id} lang={l.id} onClick={() => changeLocale(l.id)} aria-pressed={getLocale() === l.id}
+          </div> : settingsPage === 'terms' || settingsPage === 'privacy' ? <LegalText doc={settingsPage} /> : settingsPage === 'language' ? <div className="flex flex-col gap-2">{LOCALES.map(l => <button key={l.id} lang={l.id} onClick={() => changeLocale(l.id)} aria-pressed={getLocale() === l.id}
             className={`premium-glass-button min-h-12 px-4 py-3 rounded-xl text-[13px] font-normal flex justify-between items-center border ${getLocale() === l.id ? 'border-white' : 'border-white/10'}`}>
             <span>{l.name}</span>{getLocale() === l.id && <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>}
-          </button>)}</div>}
+          </button>)}</div> : <div className="flex max-h-[55vh] flex-col gap-4 overflow-y-auto px-2 pb-1">
+            {infoSections.map(section => <div key={section.head}><h3 className="mb-1 text-[14px] font-semibold">{section.head}</h3><p className="text-[13px] leading-relaxed text-white/65">{section.body}</p></div>)}
+            {settingsPage === 'faq' && <button className="self-start min-h-11 text-[14px] font-medium text-white/85 underline" onClick={() => setSettingsPage('contact')}>{t('問題反饋')}</button>}
+          </div>}
           </motion.div></AnimatePresence>
         </motion.section>
       </motion.div>}

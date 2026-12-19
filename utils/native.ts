@@ -9,6 +9,7 @@
  * isNativePlatform() 直接回 false，不碰 DOM、不發請求、不註冊任何東西。
  */
 import { Capacitor } from '@capacitor/core';
+import { nativePlugin } from './nativeBridge';
 
 /**
  * 現在是不是跑在包好的 App 裡？
@@ -45,7 +46,14 @@ export async function setupNativeShell(): Promise<void> {
   /* 自動測試（只有 CI 用啟動參數打開時才會做事；不等下面任何一步） */
   (window as any).__abaiQA = (s: string) => { void import('./nativeQA').then(m => m.runNativeQA(s)).catch(e => ((window as any).__abaiQALog ||= []).push(`import failed ${String(e)}`)); };
   /* 正式版（Release）沒有自動測試外掛：連測試程式都不載入 */
-  if (Capacitor.isPluginAvailable('ABAIQA')) void import('./nativeQA').then(m => m.runNativeQA()).catch(e => ((window as any).__abaiQALog ||= []).push(`import failed ${String(e)}`));
+  // The QA build is also used normally. Ask for an actual scenario before
+  // parsing the diagnostic bundle and all of its image/rendering dependencies.
+  if (Capacitor.isPluginAvailable('ABAIQA')) {
+    void nativePlugin<{ scenario(): Promise<{ scenario: string }> }>('ABAIQA')
+      .then(plugin => plugin?.scenario()).then(result => {
+        if (result?.scenario) (window as any).__abaiQA(result.scenario);
+      }).catch(e => ((window as any).__abaiQALog ||= []).push(`scenario probe failed ${String(e)}`));
+  }
   /* 原生功能：系統照片選擇器、觸覺回饋、照系統實際記憶體調整的照片快取預算 */
   try {
     const [{ installNativeFilePicker }, { prepareHaptics }, { watchNativeMemoryBudget }] = await Promise.all([
