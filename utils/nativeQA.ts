@@ -2670,7 +2670,11 @@ async function scenarioPro(run: string) {
         await tapAt(pt[0], pt[1]); await sleep(300);
         if (!Number.isInteger(g.__abaiSelState?.().sel)) return { ok: false, detail: '點了照片但沒有選中' };
         /* 點照片後面板預設是「濾鏡」（沒有滑桿）：照使用者的順序切到「調節」，馬上拖第一個滑桿 */
-        { const tb = await waitFor(() => buttons().find(x => (x.textContent || '').trim() === '調節') || null, 3000, '調節分頁').catch(() => null); if (tb) click(tb); else lines.push('（找不到「調節」分頁）'); }
+        { const byText = (t: string) => [...document.querySelectorAll<HTMLElement>('button,[role="tab"],[role="button"]')].find(x => (x.textContent || '').trim().endsWith(t) && x.getBoundingClientRect().width > 0) || null;
+          const tb = await waitFor(() => byText('調節'), 3000, '調節分頁').catch(() => null); if (tb) click(tb); else lines.push('（找不到「調節」分頁）');
+          await sleep(400);
+          /* 調節分頁可能延後才選第一個工具（deferSlider）：沒有滑桿就點「亮度」 */
+          if (!visibleSliders()[0]) { const b = byText('亮度'); if (b) click(b); else lines.push('（找不到「亮度」）'); } }
         const tt = performance.now(); let sl = visibleSliders()[0];
         if (!sl) sl = await waitFor(() => visibleSliders()[0] || null, 3000, '點照片後的滑桿').catch(() => undefined as any);
         if (!sl) return { ok: false, detail: '點照片後 3 秒內都沒有滑桿' };
