@@ -319,9 +319,15 @@ async function scenarioStress(rounds = 8) {
 const QA_DATA = [{ db: 'abai-tools', stores: ['draft'] }, { db: 'abai-collage', stores: ['meta', 'blobs'] }];
 const QA_BAK = 'abai-qa-backup';
 const QA_LS = /draft|project/i;
-function idbOpen(name: string, upgrade?: (db: IDBDatabase) => void): Promise<IDBDatabase> {
+function idbOpenOnce(name: string, upgrade?: (db: IDBDatabase) => void): Promise<IDBDatabase> {
   return new Promise((res, rej) => { const r = indexedDB.open(name); if (upgrade) r.onupgradeneeded = () => upgrade(r.result);
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); r.onblocked = () => rej(Error(name + ' 被占用')); });
+}
+/* 只是打開資料庫：被中斷（例如 App 剛啟動還在整理資料庫）就等一下再試，最多 3 次；錯誤寫明是哪一個資料庫 */
+async function idbOpen(name: string, upgrade?: (db: IDBDatabase) => void): Promise<IDBDatabase> {
+  let last: any;
+  for (let i = 0; i < 3; i++) { try { return await idbOpenOnce(name, upgrade); } catch (e) { last = e; await sleep(1000 * (i + 1)); } }
+  throw Error(`打開 ${name} 失敗（試 3 次）：${last?.name ?? ''} ${last?.message ?? last}`);
 }
 function idbAll(db: IDBDatabase, store: string): Promise<[IDBValidKey, any][]> {
   return new Promise((res, rej) => { const out: [IDBValidKey, any][] = []; const t = db.transaction(store, 'readonly');
