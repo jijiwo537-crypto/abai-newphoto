@@ -337,13 +337,24 @@ async function qaUserData(mode: 'backup' | 'restore'): Promise<{ ok: boolean; de
     const rows: { db: string; store: string; key: IDBValidKey; value: any }[] = []; const counts: string[] = [];
     for (const d of QA_DATA) { if (!names.has(d.db)) { counts.push(`${d.db} 沒有資料`); continue; }
       const db = await idbOpen(d.db); try { for (const st of d.stores) { if (!db.objectStoreNames.contains(st)) continue;
-        const all = await idbAll(db, st); for (const [key, value] of all) rows.push({ db: d.db, store: st, key, value }); counts.push(`${d.db}/${st} ${all.length} 筆`); } } finally { db.close(); } }
+        const all = await idbAll(db, st).catch((e: any) => { throw Error(`讀 ${d.db}/${st} 失敗：${e?.name ?? ''} ${e?.message ?? e}`); }); for (const [key, value] of all) rows.push({ db: d.db, store: st, key, value }); counts.push(`${d.db}/${st} ${all.length} 筆`); } } finally { db.close(); } }
     const ls: Record<string, string> = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i)!; if (QA_LS.test(k)) ls[k] = localStorage.getItem(k)!; }
     const bak = await idbOpen(QA_BAK, db => { db.createObjectStore('rows', { autoIncrement: true }); db.createObjectStore('ls'); });
-    try { const t = bak.transaction(['rows', 'ls'], 'readwrite'); for (const r of rows) t.objectStore('rows').add(r); t.objectStore('ls').put(ls, 'ls'); t.objectStore('ls').put(Date.now(), 'at'); await idbDone(t); } finally { bak.close(); }
+    /* 一筆一個交易：哪一筆失敗看得出來；任何一筆失敗就整份備份刪掉，回報失敗（不留半份備份） */
+    let phase = '';
+    try {
+      for (let i = 0; i < rows.length; i++) { const r = rows[i]; phase = `第 ${i + 1}/${rows.length} 筆（${r.db}/${r.store}/${String(r.key).slice(0, 40)}，${r.value?.constructor?.name ?? typeof r.value}）`;
+        const t = bak.transaction('rows', 'readwrite'); t.objectStore('rows').add(r); await idbDone(t); }
+      phase = 'localStorage'; const t = bak.transaction('ls', 'readwrite'); t.objectStore('ls').put(ls, 'ls'); t.objectStore('ls').put(Date.now(), 'at'); await idbDone(t);
+    } catch (e: any) {
+      bak.close(); await new Promise<void>(res => { const r = indexedDB.deleteDatabase(QA_BAK); r.onsuccess = r.onerror = r.onblocked = () => res(); });
+      try { localStorage.removeItem('abai:qa-noprune'); } catch { /* */ }
+      return { ok: false, detail: `備份寫入失敗於 ${phase}：${e?.name ?? ''} ${e?.message ?? e}（已刪掉半份備份；不要跑會動草稿的測項）` };
+    }
+    bak.close();
     return { ok: true, detail: `已備份：${counts.join('、')}；localStorage ${Object.keys(ls).length} 項；測試期間暫停清草稿照片檔` };
   }
-  if (!names.has(QA_BAK)) return { ok: false, detail: '找不到備份，沒有還原任何東西（不動現有資料）' };
+  if (!names.has(QA_BAK)) { try { localStorage.removeItem('abai:qa-noprune'); } catch { /* */ } return { ok: false, detail: '找不到備份，沒有還原任何東西（不動現有資料；已恢復正常清檔）' }; }
   const bak = await idbOpen(QA_BAK); let rows: any[] = [], ls: Record<string, string> = {};
   try { rows = (await idbAll(bak, 'rows')).map(x => x[1]); ls = ((await idbAll(bak, 'ls')).find(x => x[0] === 'ls')?.[1]) || {}; } finally { bak.close(); }
   const counts: string[] = [];
