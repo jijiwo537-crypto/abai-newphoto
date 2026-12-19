@@ -877,8 +877,10 @@ export const HomePage: React.FC<HomePageProps> = ({
       ta.style.opacity = '0';
       document.body.appendChild(ta);
       ta.select();
-      try { document.execCommand('copy'); } catch { /* 真的不行就算了 */ }
+      let done = false;
+      try { done = document.execCommand('copy'); } catch { /* 下方提示 */ }
       document.body.removeChild(ta);
+      if (!done) { alert(`無法複製，請手動記下：${CONTACT_EMAIL}`); return; }
     }
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);

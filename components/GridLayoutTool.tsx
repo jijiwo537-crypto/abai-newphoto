@@ -1863,7 +1863,7 @@ function prepareSprite(cat: string): Promise<void> {
     const im = new Image();
     im.src = `${import.meta.env.BASE_URL}font-previews/${cat}.png`;
     p = (im.decode ? im.decode() : new Promise<void>((res, rej) => { im.onload = () => res(); im.onerror = rej; }))
-      .then(() => { spriteReady.add(cat); }, () => { spriteReady.add(cat); });
+      .then(() => { spriteReady.add(cat); }, () => { spriteWait.delete(cat); });   // 壞圖不標成就緒，下次打開再試
     spriteWait.set(cat, p);
   }
   return p;
@@ -1889,7 +1889,7 @@ const FontCard = React.memo<{
   }, [font.name, row]);
   const { w: PW, h: PH } = FONT_PREVIEW_CELL;
   const [spriteOk, setSpriteOk] = useState(() => spriteReady.has(font.category));
-  useEffect(() => { if (row === undefined || spriteOk) return; let alive = true; void prepareSprite(font.category).then(() => { if (alive) setSpriteOk(true); }); return () => { alive = false; }; }, [font.category, row, spriteOk]);
+  useEffect(() => { if (row === undefined || spriteOk) return; let alive = true; void prepareSprite(font.category).then(() => { if (alive && spriteReady.has(font.category)) setSpriteOk(true); }); return () => { alive = false; }; }, [font.category, row, spriteOk]);
   /* 下載狀態：還沒下載＝下載圖示（跟字體名同一排）；下載中＝按鈕變暗＋轉圈；下載過＝之後都從本機讀 */
   const [, setStoreTick] = useState(0);
   useEffect(() => onFontStoreChange(() => setStoreTick(t => t + 1)), []);
