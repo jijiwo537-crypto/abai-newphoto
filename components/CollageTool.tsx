@@ -10977,6 +10977,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                   : objects.find(o => o.id === selectedObj) || null;
                 const patch = (d0: any) => {
                   const d = sel?.type === 'shape' ? texFollow(sel, d0) : d0;
+                  // 重新從 ref 算出目前真正選中的格子，避免選照片→立刻拖滑桿時閉包抓到舊的 selectedRegionPhoto
+                  const liveEditIdx = selectedRegionPhotoRef.current ?? (baseSelected ? 0 : null);
+                  const liveRegionPhoto = liveEditIdx !== null ? photoRegionRef.current?.photos[liveEditIdx] : null;
+                  const liveRegionEditing = !!liveRegionPhoto?.src;
+                  const liveAllEditing = !liveRegionEditing && allEditing;
                   if (baseVideoEditing) {
                     const keep: any = {};
                     if ('fx' in d) keep.fx = d.fx;
@@ -10985,7 +10990,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                     if (Object.keys(keep).length) setBaseVidEdit(e => ({ ...(e.img === v ? e : {}), ...keep, img: v }));
                     return;
                   }
-                  if (allEditing && photoRegionRef.current) {
+                  if (liveAllEditing && photoRegionRef.current) {
                     /* 全部照片：改的是整張拼圖上面那一層（見 renderToCanvas 的 globalFx），不動每一張自己的調整。
                        每一格只要把已經拼好的整張圖套一次（GPU）；色彩表先交給背景執行緒烤，主執行緒不卡 */
                     if (!('fx' in d)) return;
@@ -11020,10 +11025,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                     } else if (!showGlobalOverlay(next)) commitRegion(photoRegionRef.current!, true);
                     if (globalSettle.current) clearTimeout(globalSettle.current);
                     globalSettle.current = window.setTimeout(() => { globalSettle.current = 0; hideGlobalOverlay(); globalLast.current = null; commitRegion(photoRegionRef.current!, true); }, globalSettleMs());
-                  } else if (regionEditing && photoRegionRef.current) {
+                  } else if (liveRegionEditing && photoRegionRef.current) {
                     clearPhotoDimmer();
                     const beforeEdit = photoRegionRef.current;
-                    const nextRegion = {...beforeEdit,photos:beforeEdit.photos.map((p,i)=>i===editRegionIndex ? {...p,...d} : p)};
+                    const nextRegion = {...beforeEdit,photos:beforeEdit.photos.map((p,i)=>i===liveEditIdx ? {...p,...d} : p)};
                     /* 原生照片層開著、只改顏色：網頁不重畫，只換原生色表（見 recolourNative） */
                     if ('fx' in d && Object.keys(d).length === 1 && recolourNative(nextRegion)) return;
                     /* 編輯裡的拼圖、「全部照片」已經套了整體那一層：調單張時正式路線每一格要
@@ -11034,9 +11039,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                     if (gfx) {
                       photoRegionRef.current = nextRegion;
                       if (['brightness', 'exposure', 'contrast'].includes(tuneTool) &&
-                        supportsResidentGlobalTune(nextRegion, gfx, editRegionIndex) &&
-                        supportsSceneColour(nextRegion.photos[editRegionIndex]?.fx as PhotoFx)) {
-                        queueGlobalTuneFrame({ before: beforeEdit, next: nextRegion, index: editRegionIndex, gfx });
+                        supportsResidentGlobalTune(nextRegion, gfx, liveEditIdx) &&
+                        supportsSceneColour(nextRegion.photos[liveEditIdx]?.fx as PhotoFx)) {
+                        queueGlobalTuneFrame({ before: beforeEdit, next: nextRegion, index: liveEditIdx, gfx });
                         if (globalSettle.current) clearTimeout(globalSettle.current);
                         globalSettle.current = window.setTimeout(() => {
                           globalSettle.current = 0; globalTuneEpoch.current++; globalTunePending.current = null;
@@ -11044,7 +11049,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                         }, globalSettleMs());
                         return;
                       }
-                      if (showGlobalOverlay(gfx, true, editRegionIndex, beforeEdit)) {
+                      if (showGlobalOverlay(gfx, true, liveEditIdx, beforeEdit)) {
                         if (globalSettle.current) clearTimeout(globalSettle.current);
                         globalSettle.current = window.setTimeout(() => { globalSettle.current = 0; hideGlobalOverlay(); globalLast.current = null; commitRegion(photoRegionRef.current!, true); }, globalSettleMs());
                         return;
