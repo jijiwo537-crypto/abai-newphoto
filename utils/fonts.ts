@@ -859,7 +859,8 @@ export function warmFontSamples() {
     await Promise.all(batchFetches);
     /* 有預先畫好預覽圖的字體（字體選單直接顯示圖，見 FontCard）不必一開 App 就下載範例字 ——
        四百多個字體全部下載會拖慢整個 App。先把那幾張預覽圖抓下來，選單一打開就是完整的。 */
-    if (typeof Image !== 'undefined') for (const c of Object.keys(FONT_PREVIEW_INDEX)) { const im = new Image(); im.src = `${import.meta.env.BASE_URL}font-previews/${c}.png`; }
+    // 只預抓檔案（約 1MB），不在首頁解碼成約 33MB 的點陣圖；字體選單打開時由 prepareSprite 解碼完才顯示
+    if (typeof fetch !== 'undefined') for (const c of Object.keys(FONT_PREVIEW_INDEX)) void fetch(`${import.meta.env.BASE_URL}font-previews/${c}.png`).catch(() => {});
     const queue = FONTS.filter(f => !FONT_PREVIEW_INDEX[f.category]?.includes(f.name));
     const worker = async () => {
       while (queue.length) await prepareFontSample(queue.shift()!);

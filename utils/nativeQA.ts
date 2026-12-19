@@ -1707,11 +1707,18 @@ async function scenarioPro(run: string) {
             const raf2 = () => new Promise<number>(res => requestAnimationFrame(res));
             const gesture = async (label: string, kind: 'zoomIn' | 'zoomOut' | 'pan', from: number, to: number, pan = 0) => {
               const gw = window as any; gw.__abaiFilmLog = []; const gt0 = performance.now();
+              /* 12/19 R11：上一輪只存了被標記那幾格，看不到捏合開始前的畫面 → 縮放這幾段每一格都存，
+                 並逐格記網頁鏡頭（__abaiViewT），才分得出那一格是網頁先動還是原生晚到 */
+              const filmAllWas = gw.__abaiFilmAll; gw.__abaiFilmAll = true;
+              const camLog: string[] = []; let camOn = true;
+              const camTick = () => { if (!camOn) return; const v = gw.__abaiViewT?.(); camLog.push(`${Math.round(performance.now() - gt0)}:${v ? `${(+v.k || 0).toFixed(2)}@${Math.round(+v.tx || 0)},${Math.round(+v.ty || 0)}` : '-'}`); if (camLog.length < 200) requestAnimationFrame(camTick); };
+              requestAnimationFrame(camTick);
               const on = await filmStart(st);
               pe2('pointerdown', 21, cx - from, cy); await raf2(); pe2('pointerdown', 22, cx + from, cy); await raf2();
               for (let i = 1; i <= 24; i++) { const d = from + (to - from) * i / 24, m = pan * i / 24; pe2('pointermove', 21, cx - d - m, cy - m); pe2('pointermove', 22, cx + d - m, cy - m); await raf2(); }
               await sleep(150); pe2('pointerup', 22, cx + to - pan, cy - pan); pe2('pointerup', 21, cx - to - pan, cy - pan);
-              await sleep(900); const f = on ? await filmStop() : null;
+              await sleep(900); const f = on ? await filmStop() : null; camOn = false; gw.__abaiFilmAll = filmAllWas;
+              lines.push(`（${label} 網頁鏡頭逐格 倍率@位移：${camLog.slice(0, 14).join(' ')}）`);
               if (on && !filmJudge(label, kind, f, lines)) allOk = false;
               { const log = (gw.__abaiFilmLog || []) as { t: number; ev?: string }[]; gw.__abaiFilmLog = null;
                 /* 同一種事件連續的合成一段：mv×24(100～500ms) */
@@ -2620,6 +2627,35 @@ async function scenarioPro(run: string) {
     { id: 'qaRestoreUserData', name: '保護資料：還原使用者的草稿與專案，清掉測試產生的', run: async (): Promise<StepOut> => {
       try { const r = await qaUserData('restore'); return { ok: r.ok, detail: r.detail }; }
       catch (e: any) { return { ok: false, detail: `還原失敗（備份仍保留，可再跑一次這項）：${String(e?.message ?? e)}` }; }
+    } },
+    /* 12/19：創意拼圖拖「佔比」的第一格（以前量到 60ms，中央照片網頁補畫約 41ms）。舊的 occupancy 情境只用 1 張，
+       多張才會走「原生還沒畫好新位置 → 網頁補畫」那條路，所以這裡用 4 張；每段第一格附上網頁分段計時，下一步才知道要改哪裡 */
+    { id: 'collageOccupancyFirst', name: '創意拼圖 4 張：拖「佔比」第一格 ≤50ms（附分段計時）', run: async (): Promise<StepOut> => {
+      const f = await photos(4); (window as any).__abaiQAFiles = () => f;
+      const lines: string[] = []; let ok = true; const g = window as any;
+      try {
+        click(await waitFor(() => findButton(TOOL_ENTRY.collage), 20000, '創意拼圖入口')); await settle(); await sleep(2500);
+        click(await waitFor(() => document.querySelector<HTMLElement>('[data-creative-tab="setting"]'), 30000, '排版'));
+        const slider = await waitFor(() => document.querySelector<HTMLInputElement>('[data-creative-occupancy] input'), 10000, '佔比');
+        await sleep(2000);
+        const frame = () => new Promise<void>(res => requestAnimationFrame(() => res()));
+        const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+        const all: number[] = [];
+        for (const [k, start] of [[0, 15], [1, 95], [2, 15]] as const) {
+          await frame(); const times: number[] = []; let sect = '';
+          slider.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+          for (let i = 0; i < 24; i++) { g.__abaiSceneSect = null; const t = performance.now();
+            set.call(slider, String(start + (start === 15 ? i : -i))); slider.dispatchEvent(new Event('input', { bubbles: true }));
+            await frame(); times.push(performance.now() - t);
+            if (i === 0) sect = JSON.stringify(g.__abaiSceneSect ?? null).slice(0, 260); }
+          slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); await sleep(1500);
+          const good = times[0] <= 50; if (!good) ok = false; all.push(...times.slice(1));
+          lines.push(`${good ? '✓' : '✗'} 第 ${k + 1} 段第一格 ${Math.round(times[0])}ms（要 ≤50）〔網頁分段 ${sect}〕`);
+        }
+        all.sort((a, b) => a - b); const p90 = Math.round(all[Math.floor(all.length * 0.9)] ?? 0);
+        if (p90 > 25) ok = false; lines.push(`${p90 > 25 ? '✗' : '✓'} 之後每格 p90 ${p90}ms、最慢 ${Math.round(all[all.length - 1] ?? 0)}ms（p90 要 ≤25）`);
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+      return { ok, detail: lines.join('；') };
     } },
     { id: 'exitSaveTiming', name: '離開存檔：按儲存到回首頁不多等（扣掉存檔本身 ≤150ms）、草稿完整、全程不閃黑', run: async (): Promise<StepOut> => {
       const lines: string[] = []; let ok = true; const w = window as any;
