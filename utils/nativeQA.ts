@@ -568,7 +568,8 @@ async function qaTap(el: HTMLElement) {
   await tapAt(r.left + r.width / 2, r.top + r.height / 2);
 }
 async function qaWaitEditor() {
-  await waitFor(() => !document.querySelector('[data-editor-initial-loading]') && document.querySelectorAll('[data-batch-thumb]').length > 0 ? true : null, 60000, '編輯器準備好');
+  /* 批量才有縮圖列；單張只看得到「儲存」，兩種都算準備好（以前只認縮圖列，單張的 A02 永遠等不到） */
+  await waitFor(() => !document.querySelector('[data-editor-initial-loading]') && (document.querySelectorAll('[data-batch-thumb]').length > 0 || findButton(/^儲存$/)) ? true : null, 60000, '編輯器準備好');
   await sleep(1500);
 }
 async function scenarioDraftPrep(manual = false) {
@@ -2855,7 +2856,7 @@ async function scenarioPro(run: string) {
       const sp = diff(thumbs['QA-chart-sRGB.jpg'], thumbs['QA-chart-P3.jpg']); if (sp >= 0) lines.push(`（參考）sRGB 版和 P3 版平均差 ${sp}：P3 圖有 sRGB 外的飽和色，本來就會不同`);
       return { ok: ok && list.length >= 7, detail: `${list.length} 張：${lines.join('；')}` };
     }) },
-    { id: 'badDngMixed', name: '真實素材 R20：4 張 CC0 DNG 夾 3 個壞 DNG 一起批量導入，好的照常出、壞的不閃退', run: needAssets(/^BAD-.*\.dng$/i, '壞 DNG', async (): Promise<StepOut> => {
+    { id: 'badDngMixed', name: '真實素材 R20：4 張 CC0 DNG 夾 3 個壞 DNG 一起批量導入，壞的略過並點名、好的 4 張照常存出、不閃退', run: needAssets(/^BAD-.*\.dng$/i, '壞 DNG', async (): Promise<StepOut> => {
       const all = await assets(), good = all.filter(a => /^CC0-.*\.dng$/i.test(a.name)), bad = all.filter(a => /^BAD-.*\.dng$/i.test(a.name));
       const order: typeof all = []; for (let k = 0; k < Math.max(good.length, bad.length); k++) { if (good[k]) order.push(good[k]); if (bad[k]) order.push(bad[k]); }
       const files: File[] = []; for (const a of order) files.push(await asFile(a));
@@ -2863,7 +2864,8 @@ async function scenarioPro(run: string) {
       const tell = () => `提示 ${msgs.length} 則${msgs.length ? '：' + msgs.map(s => s.slice(0, 80)).join('／') : ''}；當下畫面按鈕：${buttons().filter(b => visible(b)).map(b => (b.textContent || b.getAttribute('aria-label') || '').trim().slice(0, 12)).filter(Boolean).slice(0, 15).join('｜')}`;
       try {
         const r = await tool(TOOL_ENTRY.edit, async () => files, /修下一張/, good.length, async () => { await sleep(4000); crumb('R20 畫面：' + tell()); })();
-        return { ok: r.ok, detail: `導入順序 ${order.map(a => a.name).join('、')}；${r.detail}；${tell()}` };
+        const named = msgs.some(m => new RegExp(`有 ${bad.length} 張無法處理`).test(m) && bad.every(b => m.includes(b.name)));
+        return { ok: r.ok && named, detail: `導入順序 ${order.map(a => a.name).join('、')}；${r.detail}；${named ? '✓' : '✗'} 提示點名 ${bad.length} 個壞檔；${tell()}` };
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；導入順序 ${order.map(a => a.name).join('、')}；${tell()}` }; }
       finally { window.alert = prev; }
     }) },

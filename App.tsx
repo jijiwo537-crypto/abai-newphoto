@@ -462,7 +462,14 @@ const App: React.FC = () => {
       try {
         const urls: string[] = [];
         const map: Record<string, { path: string; protectEV: number; look: RawLook | null }> = {};
-        for (const f of files) urls.push((await developRawForBatch(f, map)) ?? ownEditorUrl(await processImageFile(f, (u) => setImportPreviewUrl(u))));
+        /* 同批量匯入：壞檔略過並記下檔名，好的照常加入；全部都打不開才當成失敗 */
+        const bad: string[] = [];
+        for (const f of files) {
+          try { urls.push((await developRawForBatch(f, map)) ?? ownEditorUrl(await processImageFile(f, (u) => setImportPreviewUrl(u)))); }
+          catch (err) { console.error('Failed to process image:', f.name, err); bad.push(f.name || '（未命名）'); }
+        }
+        if (!urls.length) throw new Error('全部都無法處理');
+        if (bad.length) window.setTimeout(() => alert(`有 ${bad.length} 張無法處理，已略過，其餘 ${urls.length} 張照常加入：\n${bad.slice(0, 5).join('\n')}${bad.length > 5 ? `\n…等 ${bad.length} 張` : ''}`), 0);
         setEditorRawMap(prev => ({ ...prev, ...map }));
         setEditorImages(prev => [...prev, ...urls]);
       } catch (err) {
@@ -652,15 +659,28 @@ const App: React.FC = () => {
         /* 裡面有 RAW：一樣顯示「正在解析RAW」，進編輯器後等第一張畫面出來才收 */
         if (files.some(isRawFile)) setRawImportHint(true);
         const rawMap: Record<string, { path: string; protectEV: number; look: RawLook | null }> = {};
+        /* 一張壞檔不連累整批：打不開的略過並記下檔名，好的照常進編輯器；全部都打不開才當成失敗 */
+        const bad: string[] = [];
+        let firstGood: File | null = null;
         for (const f of files) {
-          /* 批量裡的 RAW：一樣交給我們的 RAW 引擎（無銳化、亮部保護，跟單張 RAW 同一套），編輯時也在 RAW 上調。
-             不讓網頁層把它當一般圖片解（iOS 的網頁層看得懂 DNG，但那是 Apple 沖好、有銳化的版本） */
-          const ru = await developRawForBatch(f, rawMap);
-          if (ru) { urls.push(ru); continue; }
-          urls.push(ownEditorUrl(await processImageFile(f, (previewUrl) => {
-            setImportPreviewUrl(previewUrl);
-          })));
+          try {
+            /* 批量裡的 RAW：一樣交給我們的 RAW 引擎（無銳化、亮部保護，跟單張 RAW 同一套），編輯時也在 RAW 上調。
+               不讓網頁層把它當一般圖片解（iOS 的網頁層看得懂 DNG，但那是 Apple 沖好、有銳化的版本） */
+            const ru = await developRawForBatch(f, rawMap);
+            if (ru) urls.push(ru);
+            else urls.push(ownEditorUrl(await processImageFile(f, (previewUrl) => {
+              setImportPreviewUrl(previewUrl);
+            })));
+            firstGood ??= f;
+          } catch (err) {
+            if (files.length === 1) throw err;
+            console.error('Failed to process image:', f.name, err);
+            bad.push(f.name || '（未命名）');
+          }
         }
+        if (!urls.length) throw new Error('全部都無法處理');
+        if (firstGood && firstGood !== files[0]) setEditorFile(firstGood);
+        if (bad.length) window.setTimeout(() => alert(`有 ${bad.length} 張無法處理，已略過，其餘 ${urls.length} 張照常開啟：\n${bad.slice(0, 5).join('\n')}${bad.length > 5 ? `\n…等 ${bad.length} 張` : ''}`), 0);
         setToolDraftState(templateState());
         if (template) { setHistKey(null); setReturnToTemplates(true); }
         if (Object.keys(rawMap).length) rawHintToEditorRef.current = true;
