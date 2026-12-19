@@ -1160,6 +1160,8 @@ async function scenarioPro(run: string) {
       await heldGrab(`${key}-L-held`, leftStrip, false);
       const save = await waitFor(() => findButton(/^\s*儲存\s*$|^儲存$/), 15000, '儲存按鈕').catch(() => null);
       if (!save) return { ok: false, detail: '找不到儲存按鈕' };
+      const recQa = await nativePlugin<{ recStart(): Promise<{ ok: boolean }>; recStop(o: { label: string }): Promise<{ n: number; spikes?: any[] }> }>('ABAIQA').catch(() => null);
+      let rec = false; try { rec = !!(await Promise.race([recQa?.recStart(), sleep(8000).then(() => null)]))?.ok; } catch { /* 沒開成 */ }
       click(save);
       const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
       const cont = await waitFor(() => findButton(/繼續編輯|繼續調整/), 180000, '存檔完成').catch(() => null);   // 仿色的成品頁叫「繼續調整」
@@ -1186,6 +1188,9 @@ async function scenarioPro(run: string) {
       }
       await sleep(1700);
       await heldGrab(`${key}-settled`, whole, true);
+      if (rec) { const r = await recQa!.recStop({ label: `cont-${tool}` }); const sp = r?.spikes || []; const blk = sp.filter((x: any) => x.black).length;
+        if (!r?.n || blk) ok = false; lines.push(`${blk ? '✗' : '✓'} 存檔→成品頁→繼續編輯 真螢幕錄影 ${r?.n ?? 0} 格：閃黑 ${blk} 格、單格卡頓 ${sp.length - blk} 格（只記錄）`); }
+      else { ok = false; lines.push('✗ 真螢幕錄影沒開成，存檔後閃黑沒驗到'); }
       if (!await heldDiff('存檔前 vs 繼續編輯回來 3.5 秒（整個畫面）', key, lines)) ok = false;
       if (revealSlow) ok = false;
       return { ok, detail: lines.join('；') };
@@ -2683,6 +2688,34 @@ async function scenarioPro(run: string) {
         lines.push(`（記憶體：可用 ${await memMB()}MB）`);
         return { ok: good, detail: lines.join('；') };
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+    } },
+    { id: 'copyProjectCover', name: '複製專案：新卡片第一格就有封面、其他卡片不閃、全程不閃黑', run: async (): Promise<StepOut> => {
+      const lines: string[] = []; let ok = true; const w = window as any;
+      const qa = await nativePlugin<{ recStart(): Promise<{ ok: boolean }>; recStop(o: { label: string }): Promise<{ n: number; spikes?: any[] }> }>('ABAIQA').catch(() => null);
+      try {
+        const tab = await waitFor(() => findButton(/^專案$/), 10000, '專案分頁'); click(tab); await sleep(2500);
+        const cards = () => Array.from(document.querySelectorAll<HTMLElement>('[data-project-card]'));
+        const first = cards().find(c => c.dataset.projectCard !== 'current') ?? cards()[0];
+        if (!first || !w.__abaiQACopyProject) return { ok: false, detail: '沒有專案可複製（或找不到複製流程）' };
+        const shown = (c: HTMLElement) => { const im = c.querySelector('img'); return !!im && im.complete && im.naturalWidth > 0; };
+        const before = new Set(cards().map(c => c.dataset.projectCard)); const hadImg = new Set(cards().filter(shown).map(c => c.dataset.projectCard));
+        let rec = false; try { rec = !!(await Promise.race([qa?.recStart(), sleep(8000).then(() => null)]))?.ok; } catch { /* */ }
+        const t0 = performance.now(); void w.__abaiQACopyProject(first.dataset.projectCard);
+        let appearAt = -1, coverAt = -1, emptyFrames = 0, lostFrames = 0;
+        await new Promise<void>(res => { const lim = t0 + 6000; const f = () => { const now = performance.now(); const cs = cards();
+          const nu = cs.find(c => !before.has(c.dataset.projectCard));
+          if (nu) { if (appearAt < 0) appearAt = now - t0; if (shown(nu)) { if (coverAt < 0) coverAt = now - t0; } else emptyFrames++; }
+          if (cs.some(c => hadImg.has(c.dataset.projectCard) && !shown(c))) lostFrames++;
+          if ((coverAt >= 0 && now - t0 > coverAt + 1500) || now > lim) return res(); requestAnimationFrame(f); }; f(); });
+        const g1 = appearAt >= 0 && emptyFrames === 0; if (!g1) ok = false;
+        lines.push(`${g1 ? '✓' : '✗'} 新卡片 ${appearAt < 0 ? '沒出現' : Math.round(appearAt) + 'ms 出現'}、封面 ${coverAt < 0 ? '沒出來' : Math.round(coverAt) + 'ms'}；沒封面的格數 ${emptyFrames}（要 0）`);
+        if (lostFrames) ok = false; lines.push(`${lostFrames ? '✗' : '✓'} 原本有封面的卡片中途消失 ${lostFrames} 格（要 0）`);
+        if (rec) { const r = await qa!.recStop({ label: 'copyproject' }); const blk = (r?.spikes || []).filter((x: any) => x.black).length;
+          if (!r?.n || blk) ok = false; lines.push(`${blk ? '✗' : '✓'} 真螢幕錄影 ${r?.n ?? 0} 格：閃黑 ${blk} 格`); }
+        else { ok = false; lines.push('✗ 真螢幕錄影沒開成'); }
+        lines.push('（複製出的專案由最後的還原步驟清掉）');
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+      return { ok, detail: lines.join('；') };
     } },
     { id: 'exitSaveTiming', name: '離開存檔：按儲存到回首頁不多等（扣掉存檔本身 ≤150ms）、草稿完整、全程不閃黑', run: async (): Promise<StepOut> => {
       const lines: string[] = []; let ok = true; const w = window as any;

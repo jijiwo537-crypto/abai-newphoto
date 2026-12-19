@@ -483,6 +483,8 @@ export const HomePage: React.FC<HomePageProps> = ({
       projectCopyPending.current = false;
     }
   };
+  /* 真機測試用：原生選單點不到，直接叫同一個複製流程 */
+  useEffect(() => { (window as any).__abaiQACopyProject = copyProject; });
   useEffect(() => {
     if (!projectMenu) return;
     projectAction.current?.focus({ preventScroll: true });
