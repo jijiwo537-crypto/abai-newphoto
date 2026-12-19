@@ -55,3 +55,9 @@ test('真機測項用的「模擬缺檔」只在測試設定時有作用，且�
   assert.ok(at > 0 && hook > at && hook - at < 300);
   assert.match(src.slice(at, hook + 120), /Array\.isArray\(qaMiss\)/);
 });
+test('真機用「第幾張讀不回來」模擬：跟真的缺 B 結果一樣', async () => {
+  globalThis.__abaiQAMissingIdx = [1];
+  try { const r = await make(env([]))(state(0), new Map());
+    assert.equal(r.lost, 1); assert.equal(r.state.batch.solo[1].params.exposure, 30); }
+  finally { delete globalThis.__abaiQAMissingIdx; }
+});

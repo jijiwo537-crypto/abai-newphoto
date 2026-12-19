@@ -2693,7 +2693,8 @@ async function scenarioPro(run: string) {
       const lines: string[] = []; let ok = true; const w = window as any;
       const qa = await nativePlugin<{ recStart(): Promise<{ ok: boolean }>; recStop(o: { label: string }): Promise<{ n: number; spikes?: any[] }> }>('ABAIQA').catch(() => null);
       try {
-        const tab = await waitFor(() => findButton(/^專案$/), 10000, '專案分頁'); click(tab); await sleep(2500);
+        if (!w.__abaiQANav) return { ok: false, detail: '找不到首頁分頁開關' };
+        w.__abaiQANav('projects'); await sleep(2500);
         const cards = () => Array.from(document.querySelectorAll<HTMLElement>('[data-project-card]'));
         const first = cards().find(c => c.dataset.projectCard !== 'current') ?? cards()[0];
         if (!first || !w.__abaiQACopyProject) return { ok: false, detail: '沒有專案可複製（或找不到複製流程）' };
@@ -2733,6 +2734,7 @@ async function scenarioPro(run: string) {
         qa.failNext = 12; const c2 = qa.calls; await sleep(1500);
         const used = qa.calls - c2, g2 = used === 3 && alerts === 1 && qa.disposed === 1; if (!g2) ok = false;
         lines.push(`${g2 ? '✓' : '✗'} 連續 12 次拒絕：之後共呼叫 ${used} 次（要 3）、提示 ${alerts} 次（要 1）、釋放 ${qa.disposed} 次（要 1）`);
+        qa.failNext = 0;   // 沒用完的失敗次數不要帶到下一次
         const still = !!document.querySelector('img[src^="blob:"]'); lines.push(`${still ? '✓' : '✗'} 改顯示靜態畫面`); if (!still) ok = false;
         /* 重開一次正常播放，再滑離（關掉預覽）兩次 */
         w.__abaiQAIgPreview(false); await sleep(800); qa.disposed = 0; qa.calls = 0;
@@ -2760,8 +2762,8 @@ async function scenarioPro(run: string) {
         const refOf = (u: string) => decodeURIComponent(String(u).split('/').pop() || '').split('?')[0];
         const bName = refOf(fb.list[1].src);
         const cSolo = JSON.stringify(fb.solo?.[2] ?? null), cHist = JSON.stringify(fb.hist?.[2] ?? null), aTop = JSON.stringify(full.state.params ?? null);
-        w.__abaiQAMissing = [bName];
-        let part: any; try { part = await load(); } finally { delete w.__abaiQAMissing; }
+        w.__abaiQAMissingIdx = [1]; void bName;
+        let part: any; try { part = await load(); } finally { delete w.__abaiQAMissingIdx; }
         const pb = part?.state?.batch;
         const g1 = !!pb && pb.list.length === 2 && part.lost === 1; if (!g1) ok = false;
         lines.push(`${g1 ? '✓' : '✗'} 缺 B 接回：剩 ${pb?.list?.length ?? '?'} 張、回報沒接回 ${part?.lost ?? '?'} 張（要 2、1）`);
@@ -2772,7 +2774,7 @@ async function scenarioPro(run: string) {
         const again = await load(); const g4 = again?.state?.batch?.list?.length === 3; if (!g4) ok = false;
         lines.push(`${g4 ? '✓' : '✗'} 不缺檔時再讀一次仍是完整 3 張（完整草稿保留、可復原）`);
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
-      finally { w.__abaiQAExitAnswer = prior; delete w.__abaiQAMissing; }
+      finally { w.__abaiQAExitAnswer = prior; delete w.__abaiQAMissingIdx; }
       return { ok, detail: lines.join('；') };
     } },
     { id: 'exitSaveTiming', name: '離開存檔：按儲存到回首頁不多等（扣掉存檔本身 ≤150ms）、草稿完整、全程不閃黑', run: async (): Promise<StepOut> => {

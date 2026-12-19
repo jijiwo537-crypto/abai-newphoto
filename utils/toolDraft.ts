@@ -415,6 +415,8 @@ async function internalizeBatch(state: any, urls: Map<string, string>): Promise<
     }
     got.push(url);
   }
+  /* 真機測試用：模擬第幾張讀不回來（只在測試設定時有作用；跟真的讀不回來走同一條路） */
+  const qaIdx = (globalThis as any).__abaiQAMissingIdx; if (Array.isArray(qaIdx)) for (const i of qaIdx) if (i >= 0 && i < got.length) got[i] = null;
   const ok = got.map((u, i) => (u ? i : -1)).filter(i => i >= 0);
   if (!ok.length) return { dead: true };
   const map = new Map<number, number>(ok.map((o, i) => [o, i]));
