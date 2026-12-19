@@ -2696,8 +2696,9 @@ async function scenarioPro(run: string) {
         if (!w.__abaiQANav) return { ok: false, detail: '找不到首頁分頁開關' };
         w.__abaiQANav('projects'); await sleep(2500);
         const cards = () => Array.from(document.querySelectorAll<HTMLElement>('[data-project-card]'));
+        await waitFor(() => cards().length > 0 || null, 10000, '專案卡片').catch(() => null);
         const first = cards().find(c => c.dataset.projectCard !== 'current') ?? cards()[0];
-        if (!first || !w.__abaiQACopyProject) return { ok: false, detail: '沒有專案可複製（或找不到複製流程）' };
+        if (!first || !w.__abaiQACopyProject) return { ok: false, detail: `沒有專案可複製（卡片 ${cards().length} 張、複製流程 ${!!w.__abaiQACopyProject}）` };
         const shown = (c: HTMLElement) => { const im = c.querySelector('img'); return !!im && im.complete && im.naturalWidth > 0; };
         const before = new Set(cards().map(c => c.dataset.projectCard)); const hadImg = new Set(cards().filter(shown).map(c => c.dataset.projectCard));
         let rec = false; try { rec = !!(await Promise.race([qa?.recStart(), sleep(8000).then(() => null)]))?.ok; } catch { /* */ }

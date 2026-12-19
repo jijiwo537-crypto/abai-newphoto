@@ -484,7 +484,7 @@ export const HomePage: React.FC<HomePageProps> = ({
     }
   };
   /* 真機測試用：原生選單點不到，直接叫同一個複製流程 */
-  useEffect(() => { (window as any).__abaiQANav = setNav; });
+  useEffect(() => { (window as any).__abaiQANav = (id: HomeTab) => switchTab(id); });
   useEffect(() => { (window as any).__abaiQACopyProject = copyProject; });
   useEffect(() => {
     if (!projectMenu) return;
