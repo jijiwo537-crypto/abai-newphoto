@@ -2990,12 +2990,12 @@ async function scenarioPro(run: string) {
     } },
     { id: 'batchFastSwitch', name: '批量快速換張 12 次：不空白、不閃黑、最後停在最後點的那張（A08）', run: async (): Promise<StepOut> => {
       const lines: string[] = []; let ok = true; const w = window as any;
-      const qa = await nativePlugin<{ recStart(): Promise<{ ok: boolean }>; recStop(o: { label: string }): Promise<{ n: number; spikes?: any[] }> }>('ABAIQA').catch(() => null);
+      const qa = await nativePlugin<{ recStart(): Promise<{ ok: boolean; why?: string }>; recStop(o: { label: string }): Promise<{ n: number; spikes?: any[] }> }>('ABAIQA').catch(() => null);
       try {
         const f = await photos(4); w.__abaiQAFiles = () => f;
         click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '編輯按鈕')); await qaWaitEditor(); await sleep(2500);
         const E = w.__abaiEditQA; if (!E) return { ok: false, detail: '找不到編輯器測試開關' };
-        let rec = false; try { rec = !!(await Promise.race([qa?.recStart(), sleep(8000).then(() => null)]))?.ok; } catch { /* */ }
+        let rec = false, why = ''; try { const r = await Promise.race([qa?.recStart(), sleep(8000).then(() => 'timeout' as const)]); if (r === 'timeout') why = '8 秒內沒回應（多半是系統「允許錄螢幕」詢問沒人按；重新安裝後會再問）'; else { rec = !!r?.ok; why = r?.why || (qa ? '' : '沒有原生測試外掛'); } } catch (e) { why = String(e); }
         const order = [1, 2, 3, 0, 2, 1, 3, 2, 0, 1, 3, 2];
         for (const i of order) { w.__abaiEditQA.switchTo(i); await new Promise(r => setTimeout(r, 60)); }
         await sleep(2500);
@@ -3003,7 +3003,7 @@ async function scenarioPro(run: string) {
         const g1 = now === last; if (!g1) ok = false; lines.push(`${g1 ? '✓' : '✗'} 最後停在第 ${now + 1} 張（要第 ${last + 1} 張）`);
         if (rec) { const r = await qa!.recStop({ label: 'fastswitch' }); const blk = (r?.spikes || []).filter((x: any) => x.black).length;
           if (!r?.n || blk) ok = false; lines.push(`${blk ? '✗' : '✓'} 真螢幕錄影 ${r?.n ?? 0} 格：空白／閃黑 ${blk} 格（要 0）`); }
-        else { ok = false; lines.push('✗ 真螢幕錄影沒開成'); }
+        else { ok = false; lines.push(`✗ 真螢幕錄影沒開成：${why || '原因不明'}`); }
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
       finally { await backHome(); }
       return { ok, detail: lines.join('；') };
@@ -3183,8 +3183,10 @@ async function scenarioPro(run: string) {
         await sleep(1800);
         const t = (Q().floats() as any[]).find(o => o.text === '■■■■■');
         if (!t) return { ok: false, detail: '加文字後找不到這個文字圖層' };
-        const kept = Math.abs(t.x - x) < 0.5 && Math.abs(t.y - y) < 0.5; if (!kept) ok = false;
-        lines.push(`${kept ? '✓' : '✗'} 文字放在頁縫正中（x ${t.x.toFixed(1)}，要 ${x.toFixed(1)}；兩頁接縫在 ${pw}）`);
+        /* App 加字後會把框縮成剛好包住字、中心不動（GridLayoutTool 文字量寬），所以比「中心」不比左上角 */
+        const cx = t.x + t.width / 2, cy = t.y + t.height / 2;
+        const kept = Math.abs(cx - pw) < 0.5 && Math.abs(cy - ph / 2) < 0.5; if (!kept) ok = false;
+        lines.push(`${kept ? '✓' : '✗'} 文字中心在頁縫上（中心 x ${cx.toFixed(1)}、y ${cy.toFixed(1)}，要 x ${pw}、y ${(ph / 2).toFixed(1)}；框 ${t.width.toFixed(0)}×${t.height.toFixed(0)}，左上 ${t.x.toFixed(1)}）`);
         const B = await shot();
         /* 只取接縫兩邊各 4 欄：第 1 頁最右邊、第 2 頁最左邊 */
         const strip = async (u: string, right: boolean) => { const im = new Image(); im.src = u; await im.decode();
