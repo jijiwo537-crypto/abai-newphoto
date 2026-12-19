@@ -1929,7 +1929,7 @@ const FontCard = React.memo<{
         </span>
       )}
       {row !== undefined ? (
-        <span aria-hidden className="block shrink-0 transition-opacity duration-150" style={{
+        <span aria-hidden data-font-sprite={spriteOk ? '1' : '0'} className="block shrink-0 transition-opacity duration-150" style={{
           width: PW, height: PH, marginTop: 4, opacity: spriteOk ? 1 : 0,
           backgroundImage: `url(${import.meta.env.BASE_URL}font-previews/${font.category}.png)`,
           backgroundSize: `${PW}px auto`, backgroundPosition: `0 ${-row * PH}px`, backgroundRepeat: 'no-repeat',

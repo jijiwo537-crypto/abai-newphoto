@@ -2657,6 +2657,27 @@ async function scenarioPro(run: string) {
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
       return { ok, detail: lines.join('；') };
     } },
+    { id: 'fontMenuFirstOpen', name: '字體選單第一次打開：預覽圖 ≤300ms 全部出現、不空白', run: async (): Promise<StepOut> => {
+      const f = await photos(2); (window as any).__abaiQAFiles = () => f;
+      const lines: string[] = [];
+      try {
+        click(await waitFor(() => findButton(TOOL_ENTRY.collage), 20000, '創意拼圖入口')); await settle(); await sleep(2500);
+        let add: HTMLElement | null = null;
+        for (const t of Array.from(document.querySelectorAll<HTMLElement>('[data-creative-tab]'))) { click(t); await sleep(500); add = findButton(/新增文字/); if (add) break; }
+        if (!add) return { ok: false, detail: '找不到「新增文字」' };
+        const t0 = performance.now(); click(add);
+        let firstSeen = -1, blankFrames = 0, frames = 0;
+        const done = await new Promise<number>(res => { const lim = t0 + 5000; const f2 = () => {
+          const els = Array.from(document.querySelectorAll<HTMLElement>('[data-font-sprite]')).filter(e => e.getBoundingClientRect().height > 0);
+          const now = performance.now();
+          if (els.length) { if (firstSeen < 0) firstSeen = now - t0; frames++; const off = els.filter(e => e.dataset.fontSprite !== '1').length; if (off) blankFrames++; else return res(now - t0); }
+          if (now > lim) return res(-1); requestAnimationFrame(f2); }; f2(); });
+        const good = done >= 0 && done <= 300;
+        lines.push(`${good ? '✓' : '✗'} 字卡出現於 ${Math.round(firstSeen)}ms，預覽全部顯示於 ${done < 0 ? '5 秒內沒完成' : Math.round(done) + 'ms'}（要 ≤300）；字卡在但預覽還沒出來的格數 ${blankFrames}/${frames}（只記錄）`);
+        lines.push(`（記憶體：可用 ${await memMB()}MB）`);
+        return { ok: good, detail: lines.join('；') };
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+    } },
     { id: 'exitSaveTiming', name: '離開存檔：按儲存到回首頁不多等（扣掉存檔本身 ≤150ms）、草稿完整、全程不閃黑', run: async (): Promise<StepOut> => {
       const lines: string[] = []; let ok = true; const w = window as any;
       const qa = await nativePlugin<{ recStart(): Promise<{ ok: boolean; why?: string }>; recStop(o: { label: string }): Promise<{ n: number; ms: number; spikes?: any[] }> }>('ABAIQA').catch(() => null);
