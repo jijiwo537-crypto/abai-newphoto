@@ -2811,6 +2811,18 @@ async function scenarioPro(run: string) {
       const thumbs: Record<string, Uint8ClampedArray> = {};
       for (const a of list) {
         const f = await asFile(a); (window as any).__abaiQAFiles = () => [f];
+        if (/alpha/.test(a.name)) {
+          /* 修圖工具本來就不收去背圖（App 設計）：要跳提示、不能誤開編輯器 */
+          const msgs: string[] = []; const prev = window.alert; window.alert = (m?: any) => { msgs.push(String(m)); try { prev.call(window, m); } catch { } };
+          try {
+            click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '編輯按鈕')); await sleep(3000);
+            const hint = msgs.some(m => /去背/.test(m)), opened = !!findButton(/^儲存$/);
+            const good = hint && !opened; if (!good) ok = false;
+            lines.push(`${good ? '✓' : '✗'} ${a.name}：修圖工具${hint ? '有' : '沒有'}跳「去背圖片只能在拼圖使用」提示、${opened ? '卻開了編輯器' : '沒開編輯器'}`);
+          } catch (e: any) { ok = false; lines.push(`✗ ${a.name}：${String(e?.message ?? e)}`); }
+          finally { window.alert = prev; await backHome(); await sleep(800); }
+          continue;
+        }
         try {
           click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '編輯按鈕')); await settle(); await sleep(1500);
           click(await waitFor(() => findButton(/^儲存$/), 20000, '儲存按鈕'));
@@ -2823,13 +2835,16 @@ async function scenarioPro(run: string) {
           const c = document.createElement('canvas'); c.width = cw; c.height = ch; const g = c.getContext('2d')!; g.drawImage(im, 0, 0, cw, ch);
           const px = (nx: number, ny: number) => { const d = g.getImageData(Math.round(nx * cw) - 1, Math.round(ny * ch) - 1, 3, 3).data; let r = 0, gg = 0, b = 0; for (let k = 0; k < d.length; k += 4) { r += d[k]; gg += d[k + 1]; b += d[k + 2]; } return [r / 9, gg / 9, b / 9].map(Math.round); };
           const portrait = /orient[68]/.test(a.name), shapeOk = portrait ? H > W : W > H;
-          const arrowPos: [number, number] = portrait ? [60 / 900, 85 / 1200] : [60 / 1200, 85 / 900];
+          /* 素材的像素是橫的、只寫方向標記：擺正後箭頭在哪個角由標記決定（已用 Apple ImageIO 擺正結果核對過四種方向） */
+          const o = +(a.name.match(/orient(\d)/)?.[1] ?? 1), u = 0.05, v = 0.081;
+          const map = (x: number, y: number): [number, number] => o === 3 ? [1 - x, 1 - y] : o === 6 ? [1 - y, x] : o === 8 ? [y, 1 - x] : [x, y];
+          const arrowPos = map(u, v);
           const ar = px(...arrowPos), red = ar[0] > 150 && ar[1] < 100 && ar[2] < 100;
-          const bg = px(0.97, 0.03), alpha = /alpha/.test(a.name), gray = alpha || bg.every(v => Math.abs(v - 128) < 30);
+          const bg = px(0.5, 0.03), alpha = false, gray = bg.every(c => Math.abs(c - 128) < 30);
           /* 其他三個角不能是紅的（方向轉錯時箭頭會跑去別的角） */
-          const others = [[1 - arrowPos[0], arrowPos[1]], [arrowPos[0], 1 - arrowPos[1]], [1 - arrowPos[0], 1 - arrowPos[1]]].map(([x, y]) => px(x, y)).some(v => v[0] > 150 && v[1] < 100 && v[2] < 100);
+          const others = [map(1 - u, v), map(u, 1 - v), map(1 - u, 1 - v)].map(([x, y]) => px(x, y)).some(v => v[0] > 150 && v[1] < 100 && v[2] < 100);
           const good = shapeOk && red && gray && !others; if (!good) ok = false;
-          lines.push(`${good ? '✓' : '✗'} ${a.name}：${W}×${H}（${portrait ? '應直式' : '應橫式'}）、左上箭頭 rgb(${ar})、背景 rgb(${bg})${alpha ? '（透明圖不看背景）' : ''}${others ? '、別的角也是紅的' : ''}`);
+          lines.push(`${good ? '✓' : '✗'} ${a.name}：${W}×${H}（${portrait ? '應直式' : '應橫式'}）、箭頭應在（${arrowPos.map(n => n.toFixed(2))}）rgb(${ar})、背景 rgb(${bg})${alpha ? '（透明圖不看背景）' : ''}${others ? '、別的角也是紅的' : ''}`);
           const t = document.createElement('canvas'); t.width = 32; t.height = 24; t.getContext('2d')!.drawImage(im, 0, 0, 32, 24); thumbs[a.name] = t.getContext('2d')!.getImageData(0, 0, 32, 24).data;
         } catch (e: any) { ok = false; lines.push(`✗ ${a.name}：${String(e?.message ?? e)}`); }
         finally { const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); } await backHome(); await sleep(800); }
@@ -2844,11 +2859,13 @@ async function scenarioPro(run: string) {
       const all = await assets(), good = all.filter(a => /^CC0-.*\.dng$/i.test(a.name)), bad = all.filter(a => /^BAD-.*\.dng$/i.test(a.name));
       const order: typeof all = []; for (let k = 0; k < Math.max(good.length, bad.length); k++) { if (good[k]) order.push(good[k]); if (bad[k]) order.push(bad[k]); }
       const files: File[] = []; for (const a of order) files.push(await asFile(a));
-      const msgs: string[] = []; const prev = window.alert; window.alert = (m?: any) => { msgs.push(String(m)); };
+      const msgs: string[] = []; const prev = window.alert; window.alert = (m?: any) => { msgs.push(String(m)); try { prev.call(window, m); } catch { } };
+      const tell = () => `提示 ${msgs.length} 則${msgs.length ? '：' + msgs.map(s => s.slice(0, 80)).join('／') : ''}；當下畫面按鈕：${buttons().filter(b => visible(b)).map(b => (b.textContent || b.getAttribute('aria-label') || '').trim().slice(0, 12)).filter(Boolean).slice(0, 15).join('｜')}`;
       try {
-        const r = await tool(TOOL_ENTRY.edit, async () => files, /修下一張/, good.length, async () => { await sleep(4000); })();
-        return { ok: r.ok, detail: `導入順序 ${order.map(a => a.name).join('、')}；${r.detail}；提示 ${msgs.length} 則${msgs.length ? '：' + msgs.map(s => s.slice(0, 80)).join('／') : ''}` };
-      } finally { window.alert = prev; }
+        const r = await tool(TOOL_ENTRY.edit, async () => files, /修下一張/, good.length, async () => { await sleep(4000); crumb('R20 畫面：' + tell()); })();
+        return { ok: r.ok, detail: `導入順序 ${order.map(a => a.name).join('、')}；${r.detail}；${tell()}` };
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；導入順序 ${order.map(a => a.name).join('、')}；${tell()}` }; }
+      finally { window.alert = prev; }
     }) },
     { id: 'layoutPhotosRoundTrip', name: '真實素材 R09：跨頁拼圖存檔後從「照片」讀回，和成品頁逐格比對', run: needAssets(/^QA-chart/, '合成色塊圖', async (): Promise<StepOut> => {
       const { photoLibrary } = await import('./nativeGallery'); const p = await photoLibrary().catch(() => null); if (!p) return { ok: true, skipped: true, detail: '沒有相簿外掛' };
@@ -2864,16 +2881,21 @@ async function scenarioPro(run: string) {
         const ex = await p.export({ ids: added.map(a => a.id) });
         const lines: string[] = [`相簿新增 ${added.length} 張：${added.map(a => `${a.id}（${a.w}×${a.h}）`).join('、')}；成品頁 ${ims.length} 張`];
         let ok = added.length === ims.length && ims.length > 0;
-        const grid = (im: HTMLImageElement) => { const c = document.createElement('canvas'); c.width = 64; c.height = Math.round(64 * im.naturalHeight / im.naturalWidth); const g = c.getContext('2d')!; g.drawImage(im, 0, 0, c.width, c.height); return g.getImageData(0, 0, c.width, c.height).data; };
+        /* 分塊比對：先畫成 256 寬，再每 16×16 取平均（16 格寬），比的是每塊的平均顏色，不受縮圖取樣方式影響 */
+        const grid = (im: HTMLImageElement) => { const c = document.createElement('canvas'); c.width = 256; c.height = Math.round(256 * im.naturalHeight / im.naturalWidth); const g = c.getContext('2d')!; g.drawImage(im, 0, 0, c.width, c.height); const d = g.getImageData(0, 0, c.width, c.height).data; const bw = 16, bh = Math.floor(c.height / 16), out = new Float64Array(bw * bh * 4);
+          for (let y = 0; y < bh * 16; y++) for (let x = 0; x < 256; x++) { const i = (y * 256 + x) * 4, j = ((Math.floor(y / 16) * bw) + Math.floor(x / 16)) * 4; out[j] += d[i] / 256; out[j + 1] += d[i + 1] / 256; out[j + 2] += d[i + 2] / 256; out[j + 3] = 1; }
+          c.width = c.height = 0; return out; };
         for (const it of ex.items) {
           const back = new Image(); back.src = fileSrc(it.path); await back.decode();
+          try {
           const m = ims.find(x => x.naturalWidth === back.naturalWidth && x.naturalHeight === back.naturalHeight);
           if (!m) { ok = false; lines.push(`✗ 讀回 ${back.naturalWidth}×${back.naturalHeight} 找不到同尺寸的成品`); continue; }
           await m.decode().catch(() => {});
           const a = grid(m), b = grid(back); let worst = 0, sum = 0;
           for (let k = 0; k < a.length; k += 4) { const d = (Math.abs(a[k] - b[k]) + Math.abs(a[k + 1] - b[k + 1]) + Math.abs(a[k + 2] - b[k + 2])) / 3; sum += d; worst = Math.max(worst, d); }
-          const avg = sum / (a.length / 4), g = avg < 2 && worst < 12; if (!g) ok = false;
-          lines.push(`${g ? '✓' : '✗'} ${back.naturalWidth}×${back.naturalHeight}：64 格平均差 ${avg.toFixed(2)}、最大 ${worst.toFixed(1)}（要平均 <2、最大 <12）`);
+          const avg = sum / (a.length / 4), g = avg < 2 && worst < 6; if (!g) ok = false;
+          lines.push(`${g ? '✓' : '✗'} ${back.naturalWidth}×${back.naturalHeight}：分塊（16 格寬、每塊平均）平均差 ${avg.toFixed(2)}、最大一塊 ${worst.toFixed(1)}（要平均 <2、最大 <6）`);
+          } finally { back.src = ''; }   // 放掉讀回的大圖，免得算進「回主頁記憶體」
         }
         return { ok, detail: lines.join('；') };
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` }; }
@@ -2916,6 +2938,7 @@ async function scenarioPro(run: string) {
         const exp = JSON.stringify(d?.state ?? {}).match(/"exposure":(-?\d+(\.\d+)?)/)?.[1];
         const g2 = exp !== undefined && Math.abs(+exp - 65) < 0.5; if (!g2) ok = false;
         lines.push(`${g2 ? '✓' : '✗'} 讀回的草稿是最後的參數：曝光 ${exp ?? '找不到'}（要 65）`);
+        await T.clearDraft().catch(() => {});   // 清掉測試草稿：不然下一項開 App 會先跳原生的「要繼續上次的編輯嗎？」
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
       finally { w.__abaiQAExitAnswer = prior; delete w.__abaiQADraftCopies; }
       return { ok, detail: lines.join('；') };
