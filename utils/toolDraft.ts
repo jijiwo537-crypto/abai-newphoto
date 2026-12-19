@@ -703,7 +703,7 @@ export async function duplicateEditableProject(sourceId?: string, onCommitted?: 
       } catch { t.abort(); }
     };
     return () => result;
-  })).catch(() => false);
+  })).catch(() => null);
   if (!copied) return false;
   // Reuse the displayed cover before publishing the new project into the grid.
   try { onCommitted?.(copied); } catch { /* The database copy is already committed. */ }

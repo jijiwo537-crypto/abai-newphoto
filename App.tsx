@@ -252,6 +252,14 @@ const App: React.FC = () => {
   const exitPromptResolver = useRef<((choice: ExitChoice) => void) | null>(null);
   const exitSaveStartedAt = useRef(0);
   const exitCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /* 儲存中的轉圈：存得快（多數情況）就完全不出現、直接離開；超過 250ms 才淡入，不會一閃 */
+  const [exitSpinner, setExitSpinner] = useState(false);
+  const exitSpinnerTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopExitSpinner = useCallback(() => {
+    if (exitSpinnerTimer.current) clearTimeout(exitSpinnerTimer.current);
+    exitSpinnerTimer.current = null;
+    setExitSpinner(false);
+  }, []);
 
   const exitPending = useRef(false);
   const requestExit = useCallback<RequestExit>(async save => {
@@ -268,17 +276,20 @@ const App: React.FC = () => {
     } catch { /* 快照建立或寫入失敗都留在編輯頁 */ }
     exitPending.current = false;
     exitSaveStartedAt.current = 0;
+    stopExitSpinner();
     setExitPromptBusy(false);
     setExitPromptOpen(false);
     alert('儲存失敗，請再試一次');
     return 'cancel';
-  }, []);
+  }, [stopExitSpinner]);
 
   const resolveExit = useCallback((choice: ExitChoice) => {
     if (choice === 'cancel') setExitPromptOpen(false);
     else if (choice === 'save') {
       exitSaveStartedAt.current = performance.now();
       setExitPromptBusy(true);
+      if (exitSpinnerTimer.current) clearTimeout(exitSpinnerTimer.current);
+      exitSpinnerTimer.current = setTimeout(() => { exitSpinnerTimer.current = null; setExitSpinner(true); }, 250);
     }
     const resolve = exitPromptResolver.current;
     exitPromptResolver.current = null;
@@ -314,18 +325,19 @@ const App: React.FC = () => {
       void slideBack(() => {
         exitPending.current = false;
         complete?.();
+        stopExitSpinner();
         setExitPromptOpen(false);
         setExitPromptBusy(false);
       });
     };
-    const elapsed = exitSaveStartedAt.current ? performance.now() - exitSaveStartedAt.current : 500;
-    const remaining = Math.max(0, 500 - elapsed);
-    if (remaining > 0) exitCloseTimer.current = setTimeout(close, remaining);
-    else close();
-  }, []);
+    /* 以前存完還要硬等到滿 0.5 秒才離開（為了讓轉圈不要一閃）。轉圈改成慢才出現之後，這段等待沒有理由留著：存完立刻走 */
+    exitSaveStartedAt.current = 0;
+    close();
+  }, [stopExitSpinner]);
 
   useEffect(() => () => {
     if (exitCloseTimer.current) clearTimeout(exitCloseTimer.current);
+    if (exitSpinnerTimer.current) clearTimeout(exitSpinnerTimer.current);
   }, []);
 
   /** 創意拼圖：第一個當底，其餘的自動變成物件（相簿多選） */
@@ -952,7 +964,9 @@ const App: React.FC = () => {
         </div>
       )}
 
-      {exitPromptOpen && (!nativeAsk || webExitFallback || exitPromptBusy) && (
+      {/* 儲存中但還沒滿 250ms：只放一層看不見的擋板（存檔中不能再改圖），不變暗、不轉圈 */}
+      {exitPromptOpen && exitPromptBusy && !exitSpinner && <div className="fixed inset-0 z-[300]" aria-hidden />}
+      {exitPromptOpen && (!nativeAsk || webExitFallback || exitPromptBusy) && (!exitPromptBusy || exitSpinner) && (
         <div className={`fixed inset-0 z-[300] flex items-center justify-center bg-black/80 backdrop-blur-sm px-8 animate-in fade-in ${exitPromptBusy ? 'duration-300' : 'duration-200'}`}>
           <div role="dialog" aria-modal="true" aria-labelledby="exit-draft-title" className={`w-full max-w-[320px] min-h-[248px] p-6 text-center flex items-center justify-center ${exitPromptBusy ? 'bg-transparent' : 'rounded-3xl bg-[#141414] border border-white/10 shadow-2xl animate-in zoom-in-95 duration-200'}`}>
             {exitPromptBusy ? (
