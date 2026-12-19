@@ -469,7 +469,7 @@ const App: React.FC = () => {
           catch (err) { console.error('Failed to process image:', f.name, err); bad.push(f.name || '（未命名）'); }
         }
         if (!urls.length) throw new Error('全部都無法處理');
-        if (bad.length) window.setTimeout(() => alert(`有 ${bad.length} 張無法處理，已略過，其餘 ${urls.length} 張照常加入：\n${bad.slice(0, 5).join('\n')}${bad.length > 5 ? `\n…等 ${bad.length} 張` : ''}`), 0);
+        if (bad.length) window.setTimeout(() => alert(`有 ${bad.length} 張無法處理，已略過，其餘 ${urls.length} 張照常加入：` + '\n' + bad.slice(0, 5).join('\n') + (bad.length > 5 ? '\n' + `…等 ${bad.length} 張` : '')), 0);
         setEditorRawMap(prev => ({ ...prev, ...map }));
         setEditorImages(prev => [...prev, ...urls]);
       } catch (err) {
@@ -680,7 +680,7 @@ const App: React.FC = () => {
         }
         if (!urls.length) throw new Error('全部都無法處理');
         if (firstGood && firstGood !== files[0]) setEditorFile(firstGood);
-        if (bad.length) window.setTimeout(() => alert(`有 ${bad.length} 張無法處理，已略過，其餘 ${urls.length} 張照常開啟：\n${bad.slice(0, 5).join('\n')}${bad.length > 5 ? `\n…等 ${bad.length} 張` : ''}`), 0);
+        if (bad.length) window.setTimeout(() => alert(`有 ${bad.length} 張無法處理，已略過，其餘 ${urls.length} 張照常開啟：` + '\n' + bad.slice(0, 5).join('\n') + (bad.length > 5 ? '\n' + `…等 ${bad.length} 張` : '')), 0);
         setToolDraftState(templateState());
         if (template) { setHistKey(null); setReturnToTemplates(true); }
         if (Object.keys(rawMap).length) rawHintToEditorRef.current = true;

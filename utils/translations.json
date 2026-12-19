@@ -6688,5 +6688,8 @@
     "ja": "RAW 原本から露出、ホワイトバランス、ハイライト、シャドウを調整。",
     "ko": "RAW 원본에서 노출, 화이트 밸런스, 하이라이트, 섀도를 조절하세요.",
     "en": "Adjust exposure, white balance, highlights and shadows directly from the RAW original."
-  }
+  },
+  "有 {0} 張無法處理，已略過，其餘 {1} 張照常開啟：": {"zh-Hans":"有 {0} 张无法处理，已略过，其余 {1} 张照常打开：","ja":"{0} 枚を処理できなかったためスキップしました。残りの {1} 枚は通常どおり開きます：","ko":"{0}장을 처리할 수 없어 건너뛰었습니다. 나머지 {1}장은 그대로 엽니다:","en":"{0} could not be processed and were skipped. The other {1} opened normally:"},
+  "有 {0} 張無法處理，已略過，其餘 {1} 張照常加入：": {"zh-Hans":"有 {0} 张无法处理，已略过，其余 {1} 张照常加入：","ja":"{0} 枚を処理できなかったためスキップしました。残りの {1} 枚は通常どおり追加します：","ko":"{0}장을 처리할 수 없어 건너뛰었습니다. 나머지 {1}장은 그대로 추가합니다:","en":"{0} could not be processed and were skipped. The other {1} were added normally:"},
+  "…等 {0} 張": {"zh-Hans":"…等 {0} 张","ja":"…など計 {0} 枚","ko":"…등 총 {0}장","en":"…{0} in total"}
 }

@@ -2925,8 +2925,9 @@ async function scenarioPro(run: string) {
       const lines: string[] = []; let ok = true; const w = window as any; const prior = w.__abaiQAExitAnswer;
       try {
         const files: File[] = [await makeSized(4032, 3024, 0), await makeSized(3024, 4032, 1)]; w.__abaiQAFiles = () => files;
+        w.__abaiQADraftCopies = 0;   // 進編輯器前就歸零：第一次存草稿的複製也要算進去（以前進來後才歸零，量到的永遠是 0）
         click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '編輯按鈕')); await qaWaitEditor(); await sleep(2500);
-        w.__abaiQADraftCopies = 0;
+        const atEntry = w.__abaiQADraftCopies;
         const T = await import('./toolDraft');
         await qaOpenExposure();
         for (const v of [20, 35, 50, 65]) { await qaSetRange(v); await sleep(2200); }   // 每次調整都會自動存草稿
@@ -2935,7 +2936,8 @@ async function scenarioPro(run: string) {
         await waitFor(() => findButton(TOOL_ENTRY.edit) || null, 30000, '回到首頁'); await sleep(1500);
         const total = w.__abaiQADraftCopies;
         const g = total <= files.length; if (!g) ok = false;
-        lines.push(`${g ? '✓' : '✗'} 調 4 次＋離開存檔：照片檔共複製 ${total} 次（自動存到第 4 次時 ${afterAuto} 次；要 ≤${files.length}，也就是每張最多一次）`);
+        const g1 = total >= 1; if (!g1) ok = false;
+        lines.push(`${g && g1 ? '✓' : '✗'} 調 4 次＋離開存檔：照片檔共複製 ${total} 次（進編輯器時 ${atEntry} 次、自動存到第 4 次時 ${afterAuto} 次；要 1～${files.length}，也就是每張最多一次；0 次代表計數沒接到）`);
         const d: any = T.hasDraft() ? await Promise.race([T.loadDraft(), sleep(20000).then(() => null)]) : null;
         const exp = JSON.stringify(d?.state ?? {}).match(/"exposure":(-?\d+(\.\d+)?)/)?.[1];
         const g2 = exp !== undefined && Math.abs(+exp - 65) < 0.5; if (!g2) ok = false;

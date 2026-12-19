@@ -616,6 +616,7 @@ async function saveDraftNow(tool: ToolKind, src: string | null, state: any, resu
         store.put(meta, META_KEY);
       });
       if (!committed) { noteFailure(); return false; }
+      if (photo instanceof Blob) (globalThis as any).__abaiQADraftCopies = ((globalThis as any).__abaiQADraftCopies ?? 0) + 1;   // 真機測試用（A12）：主照片存進資料庫也算一次複製
       if (src && meta.photoRevision) committedBlob = { src, revision: meta.photoRevision };
     }
     photoOwner = tool;
