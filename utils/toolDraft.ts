@@ -173,6 +173,7 @@ async function keepAsFile(src: string): Promise<string | null> {
     const { nativePathOf } = await import('./nativeBridge');
     const path = nativePathOf(src); if (!path) return null;
     const r = await api.draftFile!({ path });
+    (globalThis as any).__abaiQADraftCopies = ((globalThis as any).__abaiQADraftCopies ?? 0) + 1;   // 真機測試用（A12）：實際複製了幾次照片檔
     const name = r && (typeof r.name === 'string' && r.name ? r.name : typeof r.path === 'string' ? r.path.split('/').pop() : '');
     return name ? FILE_PREFIX + name : null;
   } catch { return null; }
@@ -262,6 +263,7 @@ async function storeStateAsset(src: string): Promise<string | null> {
     if (!blob.size) return null;
     const key = `asset:${Date.now().toString(36)}-${assetSeq++}`;
     const written = await database.writeAsset(STORE, key, blob);
+    (globalThis as any).__abaiQADraftCopies = ((globalThis as any).__abaiQADraftCopies ?? 0) + 1;
     if (!written) return null;
     const verified = await database.readAsset(STORE, key);
     if (!(verified instanceof Blob) || !verified.size) return null;

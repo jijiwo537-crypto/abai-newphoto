@@ -8595,7 +8595,10 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     let release!: () => void;
     fullRenderLockRef.current = new Promise<void>(r => { release = r; });
     await prev;
-    try { return await renderOneCanvasNow(img, snap, maxPixels, keep); }
+    try {
+      /* 真機測試用（A02）：模擬原尺寸運算失敗幾次，確認失敗後可以重試、不會留下壞結果 */
+      const qa = (window as any).__abaiQAFailFullRender; if (typeof qa === 'number' && qa > 0) { (window as any).__abaiQAFailFullRender = qa - 1; throw new Error('qa-full-render'); }
+      return await renderOneCanvasNow(img, snap, maxPixels, keep); }
     finally { release(); }
   };
   const renderOneCanvasNow = async (img: HTMLImageElement, snap: BatchSnap, maxPixels?: number, keep?: { data: Uint8ClampedArray | null }): Promise<HTMLCanvasElement> => {
@@ -10912,6 +10915,12 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     setActiveCategory(previous.cat);
     setActiveToolId(previous.tool);
   }, []);
+  /* 真機測試用（只讀狀態、叫既有的同一批函式）：構圖／復原鏈（R22）、快速換張（A08） */
+  useEffect(() => { (window as any).__abaiEditQA = {
+    geo: () => geoRef.current, draftGeo: () => draftGeoNowRef.current, changeDraftGeo, cancelCompose,
+    hist: () => ({ idx: historyIdxRef.current, n: historyRef.current.length }), undo, redo,
+    params: () => paramsRef.current, idx: () => batchIdx, switchTo, category: () => activeCategory, setCategory: setActiveCategory,
+  }; });
 
   const isParamAdjusted = useCallback((id0: string): boolean => {
     /* RAW 照片的曝光、色溫、色調、高光、陰影存在 raw* 那幾個欄位 */

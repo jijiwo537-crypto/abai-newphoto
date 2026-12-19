@@ -2791,6 +2791,105 @@ async function scenarioPro(run: string) {
       finally { window.alert = prevAlert; await backHome(); }
       return { ok, detail: lines.join('；') };
     } },
+    { id: 'draftNoRewrite', name: '草稿重複存：同一張照片只複製一次、之後只存參數（A12）', run: async (): Promise<StepOut> => {
+      const lines: string[] = []; let ok = true; const w = window as any; const prior = w.__abaiQAExitAnswer;
+      try {
+        const files: File[] = [await makeSized(4032, 3024, 0), await makeSized(3024, 4032, 1)]; w.__abaiQAFiles = () => files;
+        click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '編輯按鈕')); await qaWaitEditor(); await sleep(2500);
+        w.__abaiQADraftCopies = 0;
+        const T = await import('./toolDraft');
+        await qaOpenExposure();
+        for (const v of [20, 35, 50, 65]) { await qaSetRange(v); await sleep(2200); }   // 每次調整都會自動存草稿
+        const afterAuto = w.__abaiQADraftCopies;
+        w.__abaiQAExitAnswer = 'save'; click(await waitFor(() => document.querySelector<HTMLElement>('button[aria-label="返回"]'), 5000, '修圖返回'));
+        await waitFor(() => findButton(TOOL_ENTRY.edit) || null, 30000, '回到首頁'); await sleep(1500);
+        const total = w.__abaiQADraftCopies;
+        const g = total <= files.length; if (!g) ok = false;
+        lines.push(`${g ? '✓' : '✗'} 調 4 次＋離開存檔：照片檔共複製 ${total} 次（自動存到第 4 次時 ${afterAuto} 次；要 ≤${files.length}，也就是每張最多一次）`);
+        const d: any = T.hasDraft() ? await Promise.race([T.loadDraft(), sleep(20000).then(() => null)]) : null;
+        const exp = JSON.stringify(d?.state ?? {}).match(/"exposure":(-?\d+(\.\d+)?)/)?.[1];
+        const g2 = exp !== undefined && Math.abs(+exp - 65) < 0.5; if (!g2) ok = false;
+        lines.push(`${g2 ? '✓' : '✗'} 讀回的草稿是最後的參數：曝光 ${exp ?? '找不到'}（要 65）`);
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+      finally { w.__abaiQAExitAnswer = prior; delete w.__abaiQADraftCopies; }
+      return { ok, detail: lines.join('；') };
+    } },
+    { id: 'fullRenderRetry', name: '原尺寸存檔失敗兩次後第三次成功：前兩次不存出壞圖、可以重試（A02）', run: async (): Promise<StepOut> => {
+      const lines: string[] = []; let ok = true; const w = window as any; const prevAlert = window.alert; const msgs: string[] = [];
+      try {
+        const f = [await makeSized(4032, 3024, 0)]; w.__abaiQAFiles = () => f;
+        click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '編輯按鈕')); await qaWaitEditor(); await sleep(2000);
+        await qaOpenExposure(); await qaSetRange(30); await sleep(1200);
+        window.alert = (m?: any) => { msgs.push(String(m)); };
+        w.__abaiQAFailFullRender = 2;
+        let reached = -1;
+        for (let k = 1; k <= 3; k++) {
+          const save = await waitFor(() => findButton(/^\s*儲存\s*$|^儲存$/), 15000, '儲存按鈕'); click(save);
+          const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
+          const done = await waitFor(() => findButton(/繼續編輯/) || null, k < 3 ? 15000 : 120000, '存檔完成').catch(() => null);
+          if (done) { reached = k; break; }
+          await sleep(1500);
+        }
+        const g1 = reached === 3; if (!g1) ok = false;
+        lines.push(`${g1 ? '✓' : '✗'} 第 ${reached < 0 ? '?（三次都沒成功）' : reached} 次才存成功（要第 3 次）；失敗提示 ${msgs.length} 次：${msgs.slice(0, 2).join('／').slice(0, 120) || '無'}`);
+        const g2 = msgs.length >= 2; if (!g2) ok = false;
+        lines.push(`${g2 ? '✓' : '✗'} 前兩次都有告知失敗（不是默默沒反應）`);
+        const left = w.__abaiQAFailFullRender ?? 0; lines.push(`（模擬失敗剩 ${left} 次，要 0）`); if (left) ok = false;
+        if (reached === 3) { click(findButton(/繼續編輯/)!); await sleep(1500); }
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+      finally { window.alert = prevAlert; delete w.__abaiQAFailFullRender; await backHome(); }
+      return { ok, detail: lines.join('；') };
+    } },
+    { id: 'batchFastSwitch', name: '批量快速換張 12 次：不空白、不閃黑、最後停在最後點的那張（A08）', run: async (): Promise<StepOut> => {
+      const lines: string[] = []; let ok = true; const w = window as any;
+      const qa = await nativePlugin<{ recStart(): Promise<{ ok: boolean }>; recStop(o: { label: string }): Promise<{ n: number; spikes?: any[] }> }>('ABAIQA').catch(() => null);
+      try {
+        const f = await photos(4); w.__abaiQAFiles = () => f;
+        click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '編輯按鈕')); await qaWaitEditor(); await sleep(2500);
+        const E = w.__abaiEditQA; if (!E) return { ok: false, detail: '找不到編輯器測試開關' };
+        let rec = false; try { rec = !!(await Promise.race([qa?.recStart(), sleep(8000).then(() => null)]))?.ok; } catch { /* */ }
+        const order = [1, 2, 3, 0, 2, 1, 3, 2, 0, 1, 3, 2];
+        for (const i of order) { w.__abaiEditQA.switchTo(i); await new Promise(r => setTimeout(r, 60)); }
+        await sleep(2500);
+        const last = order[order.length - 1], now = w.__abaiEditQA.idx();
+        const g1 = now === last; if (!g1) ok = false; lines.push(`${g1 ? '✓' : '✗'} 最後停在第 ${now + 1} 張（要第 ${last + 1} 張）`);
+        if (rec) { const r = await qa!.recStop({ label: 'fastswitch' }); const blk = (r?.spikes || []).filter((x: any) => x.black).length;
+          if (!r?.n || blk) ok = false; lines.push(`${blk ? '✗' : '✓'} 真螢幕錄影 ${r?.n ?? 0} 格：空白／閃黑 ${blk} 格（要 0）`); }
+        else { ok = false; lines.push('✗ 真螢幕錄影沒開成'); }
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+      finally { await backHome(); }
+      return { ok, detail: lines.join('；') };
+    } },
+    { id: 'composeUndoChain', name: '構圖取消不污染、套用算一步、連續復原／重做正確（R22）', run: async (): Promise<StepOut> => {
+      const lines: string[] = []; let ok = true; const w = window as any; const J = (x: any) => JSON.stringify(x);
+      try {
+        const f = [await makeSized(4032, 3024, 0)]; w.__abaiQAFiles = () => f;
+        click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '編輯按鈕')); await qaWaitEditor(); await sleep(2000);
+        const E = () => w.__abaiEditQA; if (!E()) return { ok: false, detail: '找不到編輯器測試開關' };
+        await qaOpenExposure(); await qaSetRange(30); await sleep(1500);
+        const geo0 = J(E().geo()), h0 = E().hist();
+        const enter = async () => { click(await waitFor(() => findButton(/^構圖$/), 5000, '構圖分頁')); await waitFor(() => E().draftGeo() || null, 5000, '進入構圖'); await sleep(400); };
+        const crop = (g: any) => ({ ...g, crop: { ...g.crop, x: 0.1, y: 0.1, w: 0.8, h: 0.8 } });
+        await enter(); E().changeDraftGeo(crop(E().draftGeo())); await sleep(500); E().cancelCompose(); await sleep(800);
+        const g1 = J(E().geo()) === geo0 && E().hist().n === h0.n; if (!g1) ok = false;
+        lines.push(`${g1 ? '✓' : '✗'} 改了裁切再取消：構圖不變、歷史 ${h0.n}→${E().hist().n} 步（要不變）`);
+        await enter(); E().changeDraftGeo(crop(E().draftGeo())); await sleep(500); E().setCategory('filter'); await sleep(1500);
+        const geo1 = J(E().geo()), h1 = E().hist();
+        const g2 = geo1 !== geo0 && h1.n === h0.n + 1; if (!g2) ok = false;
+        lines.push(`${g2 ? '✓' : '✗'} 改裁切後切到別頁：套用、算 1 步（歷史 ${h0.n}→${h1.n}）`);
+        E().undo(); await sleep(1200);
+        const g3 = J(E().geo()) === geo0 && Math.abs((E().params().exposure ?? 0) - 30) < 0.5; if (!g3) ok = false;
+        lines.push(`${g3 ? '✓' : '✗'} 復原 1 次：裁切回原樣、曝光仍是 30（${E().params().exposure}）`);
+        E().undo(); await sleep(1200);
+        const g4 = Math.abs(E().params().exposure ?? 0) < 0.5 && J(E().geo()) === geo0; if (!g4) ok = false;
+        lines.push(`${g4 ? '✓' : '✗'} 再復原：曝光回 0（${E().params().exposure}）、裁切仍原樣`);
+        E().redo(); await sleep(1000); E().redo(); await sleep(1200);
+        const g5 = J(E().geo()) === geo1 && Math.abs((E().params().exposure ?? 0) - 30) < 0.5; if (!g5) ok = false;
+        lines.push(`${g5 ? '✓' : '✗'} 重做 2 次：曝光 30、裁切回到套用後的樣子`);
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+      finally { await backHome(); }
+      return { ok, detail: lines.join('；') };
+    } },
     { id: 'exitSaveTiming', name: '離開存檔：按儲存到回首頁不多等（扣掉存檔本身 ≤150ms）、草稿完整、全程不閃黑', run: async (): Promise<StepOut> => {
       const lines: string[] = []; let ok = true; const w = window as any;
       const qa = await nativePlugin<{ recStart(): Promise<{ ok: boolean; why?: string }>; recStop(o: { label: string }): Promise<{ n: number; ms: number; spikes?: any[] }> }>('ABAIQA').catch(() => null);
