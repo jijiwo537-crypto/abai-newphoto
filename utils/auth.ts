@@ -278,7 +278,11 @@ export const signInWithProvider = async (provider: 'google' | 'apple') => {
 export const signOut = async () => {
   if (!supabase) return;
   const { error } = await supabase.auth.signOut();
-  if (error) throw error;
+  if (!error) return;
+  /* 網路失敗時登入套件仍會先清掉本機登入再回報錯誤：以本機實際狀態為準，
+     本機已經沒有登入就算登出成功（不要畫面已登出又跳「登出失敗」）；本機還在才回報失敗 */
+  const { data } = await supabase.auth.getSession().catch(() => ({ data: { session: 1 as unknown } }));
+  if (data.session) throw error;
 };
 
 /**
