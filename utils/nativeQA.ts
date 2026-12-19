@@ -2793,18 +2793,22 @@ async function scenarioPro(run: string) {
       return { ok, detail: lines.join('；') };
     } },
     /* ── 12/20 阿白授權輪：R19／R20／R09／R14＋相簿新增紀錄（只用 qa-assets 合成圖與 CC0 RAW）── */
-    { id: 'photosMark', name: '相簿新增紀錄：開始前記下目前最新一張', run: async (): Promise<StepOut> => {
+    /* 相簿新增紀錄：記下開始前「全部」的 ID，結束時逐一比對（成品會保留原拍攝日期，舊日期的成品排在相簿很後面，只看最新幾張會漏） */
+    { id: 'photosMark', name: '相簿新增紀錄：開始前記下相簿全部照片的 ID', run: async (): Promise<StepOut> => {
       const { photoLibrary } = await import('./nativeGallery'); const p = await photoLibrary().catch(() => null); if (!p) return { ok: true, skipped: true, detail: '沒有相簿外掛' };
-      const r = await p.assets({ album: 'recents', filter: 'any', offset: 0, limit: 1 });
-      localStorage.setItem('abaiQA-photosMark', JSON.stringify({ id: r.items[0]?.id ?? '', total: r.total, t: Date.now() }));
-      return { ok: true, detail: `開始前相簿共 ${r.total} 項，最新一張 ${r.items[0]?.id ?? '（空）'}` };
+      const ids: string[] = []; let total = 0;
+      for (let off = 0; ; off += 500) { const r = await p.assets({ album: 'recents', filter: 'any', offset: off, limit: 500 }); total = r.total; ids.push(...r.items.map(x => x.id)); if (r.items.length < 500 || off > 100000) break; }
+      localStorage.setItem('abaiQA-photosMark', JSON.stringify({ total, ids, t: Date.now() }));
+      return { ok: ids.length === total, detail: `開始前相簿共 ${total} 項，記下 ${ids.length} 個 ID` };
     } },
-    { id: 'photosDiff', name: '相簿新增紀錄：列出本輪確切新增的項目（不刪）', run: async (): Promise<StepOut> => {
+    { id: 'photosDiff', name: '相簿新增紀錄：逐一比對，列出本輪確切新增的項目（不刪）', run: async (): Promise<StepOut> => {
       const { photoLibrary } = await import('./nativeGallery'); const p = await photoLibrary().catch(() => null); if (!p) return { ok: true, skipped: true, detail: '沒有相簿外掛' };
-      const m = JSON.parse(localStorage.getItem('abaiQA-photosMark') || 'null'); if (!m) return { ok: false, detail: '找不到開始前的紀錄' };
-      const r = await p.assets({ album: 'recents', filter: 'any', offset: 0, limit: 80 });
-      const i = r.items.findIndex(x => x.id === m.id); const added = i < 0 ? r.items : r.items.slice(0, i);
-      return { ok: i >= 0 && r.total - m.total === added.length, detail: `本輪新增 ${added.length} 項（相簿 ${m.total} → ${r.total}）：${added.map(a => `${a.id}（${a.w}×${a.h}${a.video ? ' 影片' : ''}）`).join('、')}` };
+      const m = JSON.parse(localStorage.getItem('abaiQA-photosMark') || 'null'); if (!m?.ids) return { ok: false, detail: '找不到開始前的紀錄' };
+      const before = new Set<string>(m.ids), added: { id: string; w: number; h: number; video: boolean }[] = []; let total = 0, seen = 0;
+      for (let off = 0; ; off += 500) { const r = await p.assets({ album: 'recents', filter: 'any', offset: off, limit: 500 }); total = r.total; seen += r.items.length; for (const x of r.items) if (!before.has(x.id)) added.push(x); if (r.items.length < 500 || off > 100000) break; }
+      const gone = m.ids.length + added.length - seen;
+      localStorage.removeItem('abaiQA-photosMark');
+      return { ok: total - m.total === added.length && gone === 0, detail: `本輪新增 ${added.length} 項（相簿 ${m.total} → ${total}${gone ? `；⚠ 有 ${gone} 項原有照片不見了` : '；原有照片一張都沒少'}）：${added.map(a => `${a.id}（${a.w}×${a.h}${a.video ? ' 影片' : ''}）`).join('、')}` };
     } },
     { id: 'realOrientColor', name: '真實素材 R19：EXIF 方向 3/6/8、P3/sRGB、PNG 透明匯入後存檔，方向／尺寸／顏色正確', run: needAssets(/^QA-/, '合成色塊圖', async (): Promise<StepOut> => {
       const lines: string[] = []; let ok = true;

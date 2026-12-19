@@ -153,6 +153,12 @@ export async function processImageFile(file: File, onPreview?: (url: string) => 
   }
   /* 原生沖不出來：後面的網頁路線要真的位元組（相簿來的 RAW 是空殼） */
   file = await (await import('./nativeBridge')).hydrateNativeFile(file);
+  /* R20：App 裡的 RAW 沖不出來時，先看是不是截斷檔（下載／傳輸沒完成）。截斷檔常常還讀得出內嵌小預覽，
+     但那不是 RAW 本身 —— 當成壞檔交給呼叫端略過，不拿低畫質預覽頂替。只讀開頭 4MB，不整檔進記憶體 */
+  if (isRaw && isNative()) {
+    const { rawLooksTruncated } = await import('./rawIntegrity');
+    if (rawLooksTruncated(await file.slice(0, 4 << 20).arrayBuffer(), file.size)) throw new Error('RAW 檔案不完整');
+  }
   // 1. 先看瀏覽器能不能直接顯示這個檔
   try {
     const nativeUrl = URL.createObjectURL(file);

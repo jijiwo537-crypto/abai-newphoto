@@ -8596,8 +8596,6 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     fullRenderLockRef.current = new Promise<void>(r => { release = r; });
     await prev;
     try {
-      /* 真機測試用（A02）：模擬原尺寸運算失敗幾次，確認失敗後可以重試、不會留下壞結果 */
-      const qa = (window as any).__abaiQAFailFullRender; if (typeof qa === 'number' && qa > 0) { (window as any).__abaiQAFailFullRender = qa - 1; throw new Error('qa-full-render'); }
       return await renderOneCanvasNow(img, snap, maxPixels, keep); }
     finally { release(); }
   };
@@ -9706,6 +9704,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
               try { return await fn(); } finally { release(); }
             };
             const saveOne = async (i: number): Promise<Entry> => {
+              /* 真機測試用（A02）：模擬原尺寸存檔失敗幾次，確認失敗後可以重試、不會留下壞結果。
+                 放在每張存檔的最開頭：只調顏色時存檔走原生、不經過網頁算圖，放在網頁算圖裡會模擬不到 */
+              const qaFail = (window as any).__abaiQAFailFullRender; if (typeof qaFail === 'number' && qaFail > 0) { (window as any).__abaiQAFailFullRender = qaFail - 1; throw new Error('qa-full-render'); }
                 // 連結中的一律套現在這一份；解除連結的用它自己留下來的那一份。
                 // 沒有留下來的（例如從頭到尾沒被切過去過）就直接用現在這一份，
                 // 不能因為「還沒載入過」就跳過不套 —— 那就變成沒連結了。
