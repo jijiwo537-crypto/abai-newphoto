@@ -2778,6 +2778,19 @@ async function scenarioPro(run: string) {
       finally { w.__abaiQAExitAnswer = prior; delete w.__abaiQAMissingIdx; }
       return { ok, detail: lines.join('；') };
     } },
+    { id: 'importOverLimit', name: '批量匯入超過上限（21 張）：只收上限張數並跳提示（R17）', run: async (): Promise<StepOut> => {
+      const lines: string[] = []; let ok = true; const prevAlert = window.alert; const msgs: string[] = [];
+      try {
+        const f = await photos(21); window.alert = (m?: any) => { msgs.push(String(m)); };
+        pickInto('edit')(f); await qaWaitEditor(); await sleep(1500);
+        const n = (window as any).__abaiEditorCount?.() ?? document.querySelectorAll('[data-batch-thumb]').length;
+        const hint = msgs.find(m => /最多/.test(m));
+        const g1 = !!hint; if (!g1) ok = false; lines.push(`${g1 ? '✓' : '✗'} 提示：${hint ?? '沒有跳'}`);
+        const g2 = n > 0 && n <= 20; if (!g2) ok = false; lines.push(`${g2 ? '✓' : '✗'} 實際收進 ${n} 張（要 ≤20）`);
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+      finally { window.alert = prevAlert; await backHome(); }
+      return { ok, detail: lines.join('；') };
+    } },
     { id: 'exitSaveTiming', name: '離開存檔：按儲存到回首頁不多等（扣掉存檔本身 ≤150ms）、草稿完整、全程不閃黑', run: async (): Promise<StepOut> => {
       const lines: string[] = []; let ok = true; const w = window as any;
       const qa = await nativePlugin<{ recStart(): Promise<{ ok: boolean; why?: string }>; recStop(o: { label: string }): Promise<{ n: number; ms: number; spikes?: any[] }> }>('ABAIQA').catch(() => null);
