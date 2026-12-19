@@ -2552,6 +2552,82 @@ async function scenarioPro(run: string) {
       } catch (e: any) { await g.__abaiRecStop?.(); return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
       return { ok, detail: lines.join('；') };
     } },
+    /* 12/19 v134 隔離副本：一輪收齊「離開存檔耗時＋草稿完整」「全部→單張滑桿」「模板冷啟動」的證據。
+       真螢幕錄影（recStart/recStop）同時判閃黑與單格卡頓；沒開成就只報網頁量到的，不算通過 */
+    { id: 'exitSaveTiming', name: '離開存檔：按儲存到回首頁不多等（扣掉存檔本身 ≤150ms）、草稿完整、全程不閃黑', run: async (): Promise<StepOut> => {
+      const lines: string[] = []; let ok = true; const w = window as any;
+      const qa = await nativePlugin<{ recStart(): Promise<{ ok: boolean; why?: string }>; recStop(o: { label: string }): Promise<{ n: number; ms: number; spikes?: any[] }> }>('ABAIQA').catch(() => null);
+      const prior = w.__abaiQAExitAnswer;
+      try {
+        const files: File[] = [await makeSized(4032, 3024, 0)]; w.__abaiQAFiles = () => files;
+        click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '編輯按鈕'));
+        await qaWaitEditor(); await qaOpenExposure(); await qaSetRange(42); await sleep(1500);
+        w.__abaiQAExitAnswer = 'save'; w.__abaiExitTiming = null;
+        let rec = false; try { rec = !!(await qa?.recStart())?.ok; } catch { /* 沒開成 */ }
+        const back = await waitFor(() => document.querySelector<HTMLElement>('button[aria-label="返回"]'), 5000, '修圖返回');
+        const t0 = performance.now(); click(back);
+        await waitFor(() => findButton(TOOL_ENTRY.edit), 30000, '回到首頁');
+        const leaveMs = Math.round(performance.now() - t0); await sleep(1200);
+        const tm = w.__abaiExitTiming as { saveMs: number; ok: boolean } | null;
+        const extra = tm ? leaveMs - tm.saveMs : NaN;
+        const good = !!tm?.ok && extra <= 150; if (!good) ok = false;
+        lines.push(`${good ? '✓' : '✗'} 按儲存→回首頁 ${leaveMs}ms，其中存檔本身 ${tm?.saveMs ?? '?'}ms，額外等待 ${isNaN(extra) ? '?' : extra}ms（要 ≤150）`);
+        const { hasDraft, loadDraft } = await import('./toolDraft');
+        const d: any = hasDraft() ? await loadDraft() : null;
+        const exp = JSON.stringify(d?.state ?? {}).match(/"exposure":(-?\d+(\.\d+)?)/)?.[1];
+        const dOk = !!d && exp !== undefined && Math.abs(+exp - 42) < 0.5; if (!dOk) ok = false;
+        lines.push(`${dOk ? '✓' : '✗'} 草稿讀得回來、曝光 = ${exp ?? '找不到'}（要 42）`);
+        if (rec) { const r = await qa!.recStop({ label: 'exitsave' }); const sp = r?.spikes || [];
+          if (!r?.n || sp.some((x: any) => x.black)) ok = false;
+          lines.push(`${sp.some((x: any) => x.black) ? '✗' : '✓'} 真螢幕錄影 ${r?.n ?? 0} 格：閃黑 ${sp.filter((x: any) => x.black).length} 格、單格卡頓 ${sp.filter((x: any) => !x.black).length} 格（只記錄）`); }
+        else { ok = false; lines.push('✗ 真螢幕錄影沒開成，閃黑沒驗到'); }
+        lines.push(`（記憶體：可用 ${await memMB()}MB）`);
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+      finally { w.__abaiQAExitAnswer = prior; }
+      return { ok, detail: lines.join('；') };
+    } },
+    { id: 'collageAllThenSingle', name: '拼圖：先調「全部」再點一張、馬上拖滑桿，只改那一張、整體那層不動', run: async (): Promise<StepOut> => {
+      const f = await photos(4); (window as any).__abaiQAFiles = () => f;
+      const lines: string[] = []; const g = window as any;
+      try {
+        pickInto('collage')(f); await settle(); await sleep(1500);
+        { const tab = document.querySelector('[data-creative-tab="objedit"]') as HTMLElement | null; if (tab) { click(tab); await sleep(1000); } }
+        await g.__abaiCollageSetPhotoFx?.(null, false, { brightness: 20 }); await sleep(1500);
+        const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
+        const before = g.__abaiRegionFx?.(); const r = st.getBoundingClientRect();
+        await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3);
+        const sl = visibleSliders()[0]; if (!sl) return { ok: false, detail: '點照片後找不到滑桿' };
+        const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!; const from = +sl.value;
+        sl.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));   // 不等畫面更新：點完立刻拖（使用者回報的情況）
+        for (let i = 1; i <= 8; i++) { set.call(sl, String(from + 30 * i / 8)); sl.dispatchEvent(new Event('input', { bubbles: true })); if (i > 1) await new Promise(res => requestAnimationFrame(res)); }
+        sl.dispatchEvent(new Event('change', { bubbles: true })); sl.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); await sleep(1500);
+        const after = g.__abaiRegionFx?.();
+        if (!before || !after) return { ok: false, detail: '這版沒有讀照片調整的測試入口' };
+        const changed = after.fx.filter((v: string, i: number) => v !== before.fx[i]).length, gSame = after.g === before.g;
+        const ok = changed === 1 && gSame && after.sel !== null;
+        lines.push(`${ok ? '✓' : '✗'} 選中第 ${after.sel} 張；變了的照片 ${changed} 張（要 1）；整體那層${gSame ? '沒動' : '被改了'}（要沒動）`);
+        return { ok, detail: lines.join('；') };
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` }; }
+    } },
+    { id: 'templateColdStart', name: '冷啟動：一開 App 就捲到模板，前後對照動畫每格 p90 ≤25ms、不閃黑（要排在這一輪第一項）', run: async (): Promise<StepOut> => {
+      const lines: string[] = []; let ok = true;
+      const qa = await nativePlugin<{ recStart(): Promise<{ ok: boolean; why?: string }>; recStop(o: { label: string }): Promise<{ n: number; ms: number; spikes?: any[] }> }>('ABAIQA').catch(() => null);
+      try {
+        lines.push(`（開 App 到這裡 ${Math.round(performance.now())}ms）`);
+        let rec = false; try { rec = !!(await qa?.recStart())?.ok; } catch { /* 沒開成 */ }
+        const el = await waitFor(() => document.querySelector<HTMLElement>('[data-template-sample]'), 15000, '模板');
+        const gaps: number[] = []; let last = performance.now(), stop = false;
+        const tick = (t: number) => { gaps.push(t - last); last = t; if (!stop) requestAnimationFrame(tick); }; requestAnimationFrame(tick);
+        el.scrollIntoView({ block: 'center' }); await sleep(3000); stop = true; await sleep(50);
+        const s = gaps.slice(1).sort((a, b) => a - b), p90 = Math.round(s[Math.floor(s.length * 0.9)] ?? 0), mx = Math.round(s[s.length - 1] ?? 0);
+        if (p90 > 25) ok = false; lines.push(`${p90 > 25 ? '✗' : '✓'} 模板頭 3 秒：${s.length} 格，p90 ${p90}ms、最慢 ${mx}ms（p90 要 ≤25）`);
+        if (rec) { const r = await qa!.recStop({ label: 'template' }); const sp = r?.spikes || []; if (!r?.n || sp.length) ok = false;
+          lines.push(`${sp.length ? '✗' : '✓'} 真螢幕錄影 ${r?.n ?? 0} 格：異常 ${sp.length} 格${sp.length ? '：' + sp.slice(0, 6).map((x: any) => `第 ${x.i} 格${x.black ? '閃黑' : ' ' + x.ms + 'ms'}`).join('、') : ''}`); }
+        else { ok = false; lines.push('✗ 真螢幕錄影沒開成'); }
+        lines.push(`（記憶體：可用 ${await memMB()}MB）`);
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+      return { ok, detail: lines.join('；') };
+    } },
     { id: 'collageOwnFilter', name: '拼圖單張濾鏡：換濾鏡、調強度、強度 0 只影響這張', run: async (): Promise<StepOut> => {
       const f = await photos(5); (window as any).__abaiQAFiles = () => f;
       const lines: string[] = []; let ok = true;

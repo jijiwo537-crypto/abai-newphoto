@@ -271,9 +271,13 @@ const App: React.FC = () => {
     const choice = await new Promise<ExitChoice>(resolve => { exitPromptResolver.current = resolve; });
     if (choice === 'cancel') exitPending.current = false;
     if (choice !== 'save') return choice;
+    /* 給專業測試：這次存檔本身花多久（離開的總耗時扣掉它，就是額外的等待；見 nativeQA 的 exitSaveTiming） */
+    const saveT0 = performance.now();
+    const timing = (ok: boolean) => { (window as any).__abaiExitTiming = { saveMs: Math.round(performance.now() - saveT0), ok, at: Date.now() }; };
     try {
-      if (await save()) return 'save';
+      if (await save()) { timing(true); return 'save'; }
     } catch { /* 快照建立或寫入失敗都留在編輯頁 */ }
+    timing(false);
     exitPending.current = false;
     exitSaveStartedAt.current = 0;
     stopExitSpinner();
