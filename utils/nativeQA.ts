@@ -2633,7 +2633,8 @@ async function scenarioPro(run: string) {
         let rec = false; try { rec = !!(await Promise.race([qa?.recStart(), sleep(8000).then(() => null)]))?.ok; } catch { /* 沒開成 */ }
         log('exitSave: 錄影 ' + rec); const back = await waitFor(() => document.querySelector<HTMLElement>('button[aria-label="返回"]'), 5000, '修圖返回');
         const t0 = performance.now(); click(back);
-        await waitFor(() => findButton(TOOL_ENTRY.edit), 30000, '回到首頁');
+        /* 逐格看（不用每 200ms 輪詢）：首頁按鈕出現的那一格就算回到首頁 */
+        await new Promise<void>((res, rej) => { const lim = performance.now() + 30000; const f = () => { if (findButton(TOOL_ENTRY.edit)) res(); else if (performance.now() > lim) rej(Error('等不到：回到首頁')); else requestAnimationFrame(f); }; f(); });
         const leaveMs = Math.round(performance.now() - t0); log('exitSave: 回首頁 ' + leaveMs + 'ms'); await sleep(1200);
         const tm = w.__abaiExitTiming as { saveMs: number; ok: boolean } | null;
         const extra = tm ? leaveMs - tm.saveMs : NaN;
@@ -2661,8 +2662,13 @@ async function scenarioPro(run: string) {
         { const tab = document.querySelector('[data-creative-tab="objedit"]') as HTMLElement | null; if (tab) { click(tab); await sleep(1000); } }
         await g.__abaiCollageSetPhotoFx?.(null, false, { brightness: 20 }); await sleep(1500);
         const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
-        const before = g.__abaiRegionFx?.(); const r = st.getBoundingClientRect();
-        await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3);
+        const before = g.__abaiSelState?.(); const r = st.getBoundingClientRect();
+        /* 找一個真的點得到照片的位置（不落在縫隙上） */
+        let pt: number[] | null = null;
+        for (let i = 0; i < 25 && !pt; i++) { const x = r.left + r.width * (0.1 + 0.2 * (i % 5)), y = r.top + r.height * (0.1 + 0.2 * Math.floor(i / 5)); if (Number.isInteger(g.__abaiHitPhoto?.(x, y))) pt = [x, y]; }
+        if (!pt) return { ok: false, detail: '畫面上找不到點得到的照片' };
+        await tapAt(pt[0], pt[1]); await sleep(300);
+        if (!Number.isInteger(g.__abaiSelState?.().sel)) return { ok: false, detail: '點了照片但沒有選中' };
         /* 點照片後面板預設是「濾鏡」（沒有滑桿）：照使用者的順序切到「調節」，馬上拖第一個滑桿 */
         { const tb = await waitFor(() => buttons().find(x => (x.textContent || '').trim() === '調節') || null, 3000, '調節分頁').catch(() => null); if (tb) click(tb); else lines.push('（找不到「調節」分頁）'); }
         const tt = performance.now(); let sl = visibleSliders()[0];
@@ -2673,7 +2679,7 @@ async function scenarioPro(run: string) {
         sl.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));   // 不等畫面更新：點完立刻拖（使用者回報的情況）
         for (let i = 1; i <= 8; i++) { set.call(sl, String(from + 30 * i / 8)); sl.dispatchEvent(new Event('input', { bubbles: true })); if (i > 1) await new Promise(res => requestAnimationFrame(res)); }
         sl.dispatchEvent(new Event('change', { bubbles: true })); sl.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); await sleep(1500);
-        const after = g.__abaiRegionFx?.();
+        const after = g.__abaiSelState?.();
         if (!before || !after) return { ok: false, detail: '這版沒有讀照片調整的測試入口' };
         const changed = after.fx.filter((v: string, i: number) => v !== before.fx[i]).length, gSame = after.g === before.g;
         const ok = changed === 1 && gSame && after.sel !== null;
