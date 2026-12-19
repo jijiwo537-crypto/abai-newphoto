@@ -2791,6 +2791,112 @@ async function scenarioPro(run: string) {
       finally { window.alert = prevAlert; await backHome(); }
       return { ok, detail: lines.join('；') };
     } },
+    /* ── 12/20 阿白授權輪：R19／R20／R09／R14＋相簿新增紀錄（只用 qa-assets 合成圖與 CC0 RAW）── */
+    { id: 'photosMark', name: '相簿新增紀錄：開始前記下目前最新一張', run: async (): Promise<StepOut> => {
+      const { photoLibrary } = await import('./nativeGallery'); const p = await photoLibrary().catch(() => null); if (!p) return { ok: true, skipped: true, detail: '沒有相簿外掛' };
+      const r = await p.assets({ album: 'recents', filter: 'any', offset: 0, limit: 1 });
+      localStorage.setItem('abaiQA-photosMark', JSON.stringify({ id: r.items[0]?.id ?? '', total: r.total, t: Date.now() }));
+      return { ok: true, detail: `開始前相簿共 ${r.total} 項，最新一張 ${r.items[0]?.id ?? '（空）'}` };
+    } },
+    { id: 'photosDiff', name: '相簿新增紀錄：列出本輪確切新增的項目（不刪）', run: async (): Promise<StepOut> => {
+      const { photoLibrary } = await import('./nativeGallery'); const p = await photoLibrary().catch(() => null); if (!p) return { ok: true, skipped: true, detail: '沒有相簿外掛' };
+      const m = JSON.parse(localStorage.getItem('abaiQA-photosMark') || 'null'); if (!m) return { ok: false, detail: '找不到開始前的紀錄' };
+      const r = await p.assets({ album: 'recents', filter: 'any', offset: 0, limit: 80 });
+      const i = r.items.findIndex(x => x.id === m.id); const added = i < 0 ? r.items : r.items.slice(0, i);
+      return { ok: i >= 0 && r.total - m.total === added.length, detail: `本輪新增 ${added.length} 項（相簿 ${m.total} → ${r.total}）：${added.map(a => `${a.id}（${a.w}×${a.h}${a.video ? ' 影片' : ''}）`).join('、')}` };
+    } },
+    { id: 'realOrientColor', name: '真實素材 R19：EXIF 方向 3/6/8、P3/sRGB、PNG 透明匯入後存檔，方向／尺寸／顏色正確', run: needAssets(/^QA-/, '合成色塊圖', async (): Promise<StepOut> => {
+      const lines: string[] = []; let ok = true;
+      const list = (await assets()).filter(a => /^QA-/.test(a.name) && PHOTO_RE.test(a.name));
+      const thumbs: Record<string, Uint8ClampedArray> = {};
+      for (const a of list) {
+        const f = await asFile(a); (window as any).__abaiQAFiles = () => [f];
+        try {
+          click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '編輯按鈕')); await settle(); await sleep(1500);
+          click(await waitFor(() => findButton(/^儲存$/), 20000, '儲存按鈕'));
+          const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
+          await waitFor(() => document.querySelector('[data-export-screen]'), 300000, '存檔完成'); await sleep(1500);
+          const im = Array.from(document.querySelectorAll('[data-export-screen] img')).filter(x => (x as HTMLImageElement).naturalWidth >= 400)[0] as HTMLImageElement | undefined;
+          if (!im) { ok = false; lines.push(`✗ ${a.name}：沒有成品圖`); continue; }
+          await im.decode().catch(() => {});
+          const W = im.naturalWidth, H = im.naturalHeight, cw = 240, ch = Math.round(240 * H / W);
+          const c = document.createElement('canvas'); c.width = cw; c.height = ch; const g = c.getContext('2d')!; g.drawImage(im, 0, 0, cw, ch);
+          const px = (nx: number, ny: number) => { const d = g.getImageData(Math.round(nx * cw) - 1, Math.round(ny * ch) - 1, 3, 3).data; let r = 0, gg = 0, b = 0; for (let k = 0; k < d.length; k += 4) { r += d[k]; gg += d[k + 1]; b += d[k + 2]; } return [r / 9, gg / 9, b / 9].map(Math.round); };
+          const portrait = /orient[68]/.test(a.name), shapeOk = portrait ? H > W : W > H;
+          const arrowPos: [number, number] = portrait ? [60 / 900, 85 / 1200] : [60 / 1200, 85 / 900];
+          const ar = px(...arrowPos), red = ar[0] > 150 && ar[1] < 100 && ar[2] < 100;
+          const bg = px(0.97, 0.03), alpha = /alpha/.test(a.name), gray = alpha || bg.every(v => Math.abs(v - 128) < 30);
+          /* 其他三個角不能是紅的（方向轉錯時箭頭會跑去別的角） */
+          const others = [[1 - arrowPos[0], arrowPos[1]], [arrowPos[0], 1 - arrowPos[1]], [1 - arrowPos[0], 1 - arrowPos[1]]].map(([x, y]) => px(x, y)).some(v => v[0] > 150 && v[1] < 100 && v[2] < 100);
+          const good = shapeOk && red && gray && !others; if (!good) ok = false;
+          lines.push(`${good ? '✓' : '✗'} ${a.name}：${W}×${H}（${portrait ? '應直式' : '應橫式'}）、左上箭頭 rgb(${ar})、背景 rgb(${bg})${alpha ? '（透明圖不看背景）' : ''}${others ? '、別的角也是紅的' : ''}`);
+          const t = document.createElement('canvas'); t.width = 32; t.height = 24; t.getContext('2d')!.drawImage(im, 0, 0, 32, 24); thumbs[a.name] = t.getContext('2d')!.getImageData(0, 0, 32, 24).data;
+        } catch (e: any) { ok = false; lines.push(`✗ ${a.name}：${String(e?.message ?? e)}`); }
+        finally { const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); } await backHome(); await sleep(800); }
+      }
+      const diff = (x?: Uint8ClampedArray, y?: Uint8ClampedArray) => { if (!x || !y) return -1; let s = 0; for (let k = 0; k < x.length; k += 4) s += Math.abs(x[k] - y[k]) + Math.abs(x[k + 1] - y[k + 1]) + Math.abs(x[k + 2] - y[k + 2]); return +(s / (x.length / 4) / 3).toFixed(1); };
+      const hj = diff(thumbs['QA-chart-P3.jpg'], thumbs['QA-chart-P3.heic']);
+      if (hj >= 0) { const g = hj < 6; if (!g) ok = false; lines.push(`${g ? '✓' : '✗'} 同一張 P3 圖 JPEG 和 HEIC 存出來平均差 ${hj}（要 <6）`); }
+      const sp = diff(thumbs['QA-chart-sRGB.jpg'], thumbs['QA-chart-P3.jpg']); if (sp >= 0) lines.push(`（參考）sRGB 版和 P3 版平均差 ${sp}：P3 圖有 sRGB 外的飽和色，本來就會不同`);
+      return { ok: ok && list.length >= 7, detail: `${list.length} 張：${lines.join('；')}` };
+    }) },
+    { id: 'badDngMixed', name: '真實素材 R20：4 張 CC0 DNG 夾 3 個壞 DNG 一起批量導入，好的照常出、壞的不閃退', run: needAssets(/^BAD-.*\.dng$/i, '壞 DNG', async (): Promise<StepOut> => {
+      const all = await assets(), good = all.filter(a => /^CC0-.*\.dng$/i.test(a.name)), bad = all.filter(a => /^BAD-.*\.dng$/i.test(a.name));
+      const order: typeof all = []; for (let k = 0; k < Math.max(good.length, bad.length); k++) { if (good[k]) order.push(good[k]); if (bad[k]) order.push(bad[k]); }
+      const files: File[] = []; for (const a of order) files.push(await asFile(a));
+      const msgs: string[] = []; const prev = window.alert; window.alert = (m?: any) => { msgs.push(String(m)); };
+      try {
+        const r = await tool(TOOL_ENTRY.edit, async () => files, /修下一張/, good.length, async () => { await sleep(4000); })();
+        return { ok: r.ok, detail: `導入順序 ${order.map(a => a.name).join('、')}；${r.detail}；提示 ${msgs.length} 則${msgs.length ? '：' + msgs.map(s => s.slice(0, 80)).join('／') : ''}` };
+      } finally { window.alert = prev; }
+    }) },
+    { id: 'layoutPhotosRoundTrip', name: '真實素材 R09：跨頁拼圖存檔後從「照片」讀回，和成品頁逐格比對', run: needAssets(/^QA-chart/, '合成色塊圖', async (): Promise<StepOut> => {
+      const { photoLibrary } = await import('./nativeGallery'); const p = await photoLibrary().catch(() => null); if (!p) return { ok: true, skipped: true, detail: '沒有相簿外掛' };
+      const before = await p.assets({ album: 'recents', filter: 'images', offset: 0, limit: 1 });
+      const f = await real(/^QA-chart-sRGB|^QA-orient6/, 2); (window as any).__abaiQAFiles = () => f;
+      try {
+        click(await waitFor(() => findButton(TOOL_ENTRY.layout), 20000, '跨頁拼圖')); await settle(); await sleep(2000);
+        const r = await saveAndCheckMedia(false); if (!r.ok) return { ok: false, detail: `存檔：${r.detail}` };
+        let added: { id: string; w: number; h: number }[] = [];
+        for (let k = 0; k < 40 && !added.length; k++) { await sleep(1000); const n = await p.assets({ album: 'recents', filter: 'images', offset: 0, limit: 6 }); const i = n.items.findIndex(x => x.id === before.items[0]?.id); added = i < 0 ? [] : n.items.slice(0, i); }
+        if (!added.length) return { ok: false, detail: '存檔後 40 秒內相簿沒有出現新照片' };
+        const ims = Array.from(document.querySelectorAll('[data-export-screen] img')).filter(x => (x as HTMLImageElement).naturalWidth >= 400) as HTMLImageElement[];
+        const ex = await p.export({ ids: added.map(a => a.id) });
+        const lines: string[] = [`相簿新增 ${added.length} 張：${added.map(a => `${a.id}（${a.w}×${a.h}）`).join('、')}；成品頁 ${ims.length} 張`];
+        let ok = added.length === ims.length && ims.length > 0;
+        const grid = (im: HTMLImageElement) => { const c = document.createElement('canvas'); c.width = 64; c.height = Math.round(64 * im.naturalHeight / im.naturalWidth); const g = c.getContext('2d')!; g.drawImage(im, 0, 0, c.width, c.height); return g.getImageData(0, 0, c.width, c.height).data; };
+        for (const it of ex.items) {
+          const back = new Image(); back.src = fileSrc(it.path); await back.decode();
+          const m = ims.find(x => x.naturalWidth === back.naturalWidth && x.naturalHeight === back.naturalHeight);
+          if (!m) { ok = false; lines.push(`✗ 讀回 ${back.naturalWidth}×${back.naturalHeight} 找不到同尺寸的成品`); continue; }
+          await m.decode().catch(() => {});
+          const a = grid(m), b = grid(back); let worst = 0, sum = 0;
+          for (let k = 0; k < a.length; k += 4) { const d = (Math.abs(a[k] - b[k]) + Math.abs(a[k + 1] - b[k + 1]) + Math.abs(a[k + 2] - b[k + 2])) / 3; sum += d; worst = Math.max(worst, d); }
+          const avg = sum / (a.length / 4), g = avg < 2 && worst < 12; if (!g) ok = false;
+          lines.push(`${g ? '✓' : '✗'} ${back.naturalWidth}×${back.naturalHeight}：64 格平均差 ${avg.toFixed(2)}、最大 ${worst.toFixed(1)}（要平均 <2、最大 <12）`);
+        }
+        return { ok, detail: lines.join('；') };
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` }; }
+      finally { const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); } await backHome(); await sleep(800); }
+    }) },
+    { id: 'draftKillA', name: 'R14（前半）：單張曝光調到 42 後不離開，等測試腳本整個關掉 App', run: async (): Promise<StepOut> => {
+      const w = window as any; const f = [await makeSized(4032, 3024, 2)]; w.__abaiQAFiles = () => f;
+      click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '編輯按鈕')); await qaWaitEditor(); await sleep(2000);
+      await qaOpenExposure(); await qaSetRange(42); await sleep(4000);
+      localStorage.setItem('abaiQA-r14', JSON.stringify({ exposure: 42, t: Date.now() }));
+      return { ok: true, detail: '已在編輯中把曝光調到 42，停在編輯畫面（不按返回），接著由 Mac 端強制結束 App' };
+    } },
+    { id: 'draftKillB', name: 'R14（後半）：App 被完全關掉再打開，單張曝光草稿接得回來', run: async (): Promise<StepOut> => {
+      const m = JSON.parse(localStorage.getItem('abaiQA-r14') || 'null'); if (!m) return { ok: false, detail: '找不到前半的紀錄（前半沒跑完）' };
+      localStorage.removeItem('abaiQA-r14');
+      const T = await import('./toolDraft');
+      if (!T.hasDraft()) return { ok: false, detail: '重開後沒有草稿' };
+      const d: any = await Promise.race([T.loadDraft(), sleep(20000).then(() => null)]);
+      const exp = JSON.stringify(d?.state ?? {}).match(/"exposure":(-?\d+(\.\d+)?)/)?.[1];
+      const n = (d?.images ?? d?.files ?? d?.photos ?? []).length;
+      const ok = exp !== undefined && Math.abs(+exp - 42) < 0.5;
+      return { ok, detail: `重開後草稿：曝光 ${exp ?? '找不到'}（要 42）、照片 ${n} 張、距前半 ${Math.round((Date.now() - m.t) / 1000)} 秒` };
+    } },
     { id: 'draftNoRewrite', name: '草稿重複存：同一張照片只複製一次、之後只存參數（A12）', run: async (): Promise<StepOut> => {
       const lines: string[] = []; let ok = true; const w = window as any; const prior = w.__abaiQAExitAnswer;
       try {
