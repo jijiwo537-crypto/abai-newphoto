@@ -611,7 +611,7 @@ const CustomColorButton: React.FC<{
 type LiveDraw = { k: number; cache: Map<string, any> };
 
 /** IG 預覽用的「活的一頁」：一張一直在重畫的畫布，收掉時要 stop() */
-type LivePage = { canvas: HTMLCanvasElement; stop: () => void } | null;
+type LivePage = { canvas: HTMLCanvasElement; stop: () => void; failed?: boolean; onFail?: () => void } | null;
 
 /* 「圖片調整」的工具清單：id / 名稱 / Material 圖標 / 範圍 / 預設值，跟「編輯」同一組 */
 const TUNE_TOOLS: [string, string, string, number, number, number][] = [
@@ -15981,6 +15981,12 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       setIgShots(urls);
       setIgKinds(urls.map(() => 'image' as const));
       setIgCanvases(urls.map((_u, i) => (live[i] ? live[i]!.canvas : null)));
+      let told = false;
+      live.forEach(l => { if (!l) return; l.onFail = () => {
+        if (!alive) return;
+        setIgCanvases(cs => cs.map(c => (c === l.canvas ? null : c)));   // 換回這一頁的靜態畫面
+        if (!told) { told = true; alert('影片預覽播放失敗，已改顯示靜態畫面。成品不受影響。'); }
+      }; });
     })();
     return () => {
       alive = false;
@@ -16707,24 +16713,28 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       const livePageCanvas = async (pageIdx: number, pageLeft: number) => {
         const { rc, composite, vids } = await preparePageVideo(pageIdx, pageLeft);
         vids.forEach(v => { try { v.play().catch(() => {}); } catch { /* ignore */ } });
-        let alive = true, busy = false, raf = 0;
+        let alive = true, busy = false, raf = 0, fails = 0;
         const started = performance.now();
-        const tick = () => {
-          if (!alive) return;
-          raf = requestAnimationFrame(tick);
-          if (busy) return;                       // 上一格還沒畫完就跳過，不要堆積
-          busy = true;
-          composite((performance.now() - started) / 1000).catch(() => { /* ignore */ }).then(() => { busy = false; });
-        };
-        raf = requestAnimationFrame(tick);
-        running++;
-        return { canvas: rc, stop: () => {
-          if (!alive) return;
+        /* 偶爾一格合成失敗：下一格照常再畫（會自己恢復）；連續 3 格都失敗就停下不再空轉，改回靜態畫面並告知（R16） */
+        const page: NonNullable<LivePage> = { canvas: rc, stop: () => {
+          if (!alive) return;                     // 停幾次都只釋放一次
           alive = false;
           cancelAnimationFrame(raf);
           rc.width = rc.height = 0;
           if (--running === 0) sources.dispose();
         } };
+        const tick = () => {
+          if (!alive) return;
+          raf = requestAnimationFrame(tick);
+          if (busy) return;                       // 上一格還沒畫完就跳過，不要堆積
+          busy = true;
+          composite((performance.now() - started) / 1000).then(() => { fails = 0; }, () => {
+            if (++fails >= 3 && alive) { page.failed = true; page.stop(); try { page.onFail?.(); } catch { /* */ } }
+          }).then(() => { busy = false; });
+        };
+        raf = requestAnimationFrame(tick);
+        running++;
+        return page;
       };
 
       // 每頁各自輸出一張畫布：解析度不再被頁數瓜分，跨頁的東西靠平移座標接續。
