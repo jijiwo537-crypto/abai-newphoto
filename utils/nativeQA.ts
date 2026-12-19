@@ -2627,20 +2627,20 @@ async function scenarioPro(run: string) {
       const prior = w.__abaiQAExitAnswer;
       try {
         const files: File[] = [await makeSized(4032, 3024, 0), await makeSized(3024, 4032, 1)]; w.__abaiQAFiles = () => files;   // 2 張：編輯器準備好的判斷要看批量縮圖
-        click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '編輯按鈕'));
-        await qaWaitEditor(); await qaOpenExposure(); await qaSetRange(42); await sleep(1500);
+        log('exitSave: 進編輯'); click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '編輯按鈕'));
+        await qaWaitEditor(); log('exitSave: 編輯器好了'); await qaOpenExposure(); await qaSetRange(42); await sleep(1500); log('exitSave: 曝光 42');
         w.__abaiQAExitAnswer = 'save'; w.__abaiExitTiming = null;
-        let rec = false; try { rec = !!(await qa?.recStart())?.ok; } catch { /* 沒開成 */ }
-        const back = await waitFor(() => document.querySelector<HTMLElement>('button[aria-label="返回"]'), 5000, '修圖返回');
+        let rec = false; try { rec = !!(await Promise.race([qa?.recStart(), sleep(8000).then(() => null)]))?.ok; } catch { /* 沒開成 */ }
+        log('exitSave: 錄影 ' + rec); const back = await waitFor(() => document.querySelector<HTMLElement>('button[aria-label="返回"]'), 5000, '修圖返回');
         const t0 = performance.now(); click(back);
         await waitFor(() => findButton(TOOL_ENTRY.edit), 30000, '回到首頁');
-        const leaveMs = Math.round(performance.now() - t0); await sleep(1200);
+        const leaveMs = Math.round(performance.now() - t0); log('exitSave: 回首頁 ' + leaveMs + 'ms'); await sleep(1200);
         const tm = w.__abaiExitTiming as { saveMs: number; ok: boolean } | null;
         const extra = tm ? leaveMs - tm.saveMs : NaN;
         const good = !!tm?.ok && extra <= 150; if (!good) ok = false;
         lines.push(`${good ? '✓' : '✗'} 按儲存→回首頁 ${leaveMs}ms，其中存檔本身 ${tm?.saveMs ?? '?'}ms，額外等待 ${isNaN(extra) ? '?' : extra}ms（要 ≤150）`);
         const { hasDraft, loadDraft } = await import('./toolDraft');
-        const d: any = hasDraft() ? await loadDraft() : null;
+        const d: any = hasDraft() ? await Promise.race([loadDraft(), sleep(20000).then(() => { throw Error('讀草稿 20 秒沒回應'); })]) : null; log('exitSave: 草稿讀回');
         const exp = JSON.stringify(d?.state ?? {}).match(/"exposure":(-?\d+(\.\d+)?)/)?.[1];
         const dOk = !!d && exp !== undefined && Math.abs(+exp - 42) < 0.5; if (!dOk) ok = false;
         lines.push(`${dOk ? '✓' : '✗'} 草稿讀得回來、曝光 = ${exp ?? '找不到'}（要 42）`);
@@ -2663,7 +2663,8 @@ async function scenarioPro(run: string) {
         const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
         const before = g.__abaiRegionFx?.(); const r = st.getBoundingClientRect();
         await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3);
-        /* 先試「點完當下」就有滑桿（最貼近使用者的時間差）；React 還沒換上滑桿的話等它出現，並記下等了多久 */
+        /* 點照片後面板預設是「濾鏡」（沒有滑桿）：照使用者的順序切到「調節」，馬上拖第一個滑桿 */
+        { const tb = await waitFor(() => buttons().find(x => (x.textContent || '').trim() === '調節') || null, 3000, '調節分頁').catch(() => null); if (tb) click(tb); else lines.push('（找不到「調節」分頁）'); }
         const tt = performance.now(); let sl = visibleSliders()[0];
         if (!sl) sl = await waitFor(() => visibleSliders()[0] || null, 3000, '點照片後的滑桿').catch(() => undefined as any);
         if (!sl) return { ok: false, detail: '點照片後 3 秒內都沒有滑桿' };
