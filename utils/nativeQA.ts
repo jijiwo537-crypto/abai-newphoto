@@ -2626,7 +2626,7 @@ async function scenarioPro(run: string) {
       const qa = await nativePlugin<{ recStart(): Promise<{ ok: boolean; why?: string }>; recStop(o: { label: string }): Promise<{ n: number; ms: number; spikes?: any[] }> }>('ABAIQA').catch(() => null);
       const prior = w.__abaiQAExitAnswer;
       try {
-        const files: File[] = [await makeSized(4032, 3024, 0)]; w.__abaiQAFiles = () => files;
+        const files: File[] = [await makeSized(4032, 3024, 0), await makeSized(3024, 4032, 1)]; w.__abaiQAFiles = () => files;   // 2 張：編輯器準備好的判斷要看批量縮圖
         click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '編輯按鈕'));
         await qaWaitEditor(); await qaOpenExposure(); await qaSetRange(42); await sleep(1500);
         w.__abaiQAExitAnswer = 'save'; w.__abaiExitTiming = null;
@@ -2663,7 +2663,11 @@ async function scenarioPro(run: string) {
         const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
         const before = g.__abaiRegionFx?.(); const r = st.getBoundingClientRect();
         await tapAt(r.left + r.width * 0.3, r.top + r.height * 0.3);
-        const sl = visibleSliders()[0]; if (!sl) return { ok: false, detail: '點照片後找不到滑桿' };
+        /* 先試「點完當下」就有滑桿（最貼近使用者的時間差）；React 還沒換上滑桿的話等它出現，並記下等了多久 */
+        const tt = performance.now(); let sl = visibleSliders()[0];
+        if (!sl) sl = await waitFor(() => visibleSliders()[0] || null, 3000, '點照片後的滑桿').catch(() => undefined as any);
+        if (!sl) return { ok: false, detail: '點照片後 3 秒內都沒有滑桿' };
+        lines.push(`（點完到滑桿出現 ${Math.round(performance.now() - tt)}ms）`);
         const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!; const from = +sl.value;
         sl.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));   // 不等畫面更新：點完立刻拖（使用者回報的情況）
         for (let i = 1; i <= 8; i++) { set.call(sl, String(from + 30 * i / 8)); sl.dispatchEvent(new Event('input', { bubbles: true })); if (i > 1) await new Promise(res => requestAnimationFrame(res)); }
