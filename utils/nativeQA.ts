@@ -2717,6 +2717,33 @@ async function scenarioPro(run: string) {
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
       return { ok, detail: lines.join('；') };
     } },
+    { id: 'layoutLiveFail', name: '跨頁影片 IG 預覽：單次合成失敗會恢復、連敗停下改靜態並提示、滑離後連關兩次只釋放一次（R16）', run: async (): Promise<StepOut> => {
+      const lines: string[] = []; let ok = true; const w = window as any; const prevAlert = window.alert; let alerts = 0;
+      try {
+        const v = await encodeTest('native', 120); if (!v) return { ok: false, detail: '做不出測試影片' };
+        qaVideo = new File([v], 'qa.mp4', { type: 'video/mp4' }); await provideFiles(1);
+        click(await waitFor(() => findButton(TOOL_ENTRY.layout), 15000, '跨頁拼圖按鈕')); await sleep(6000);
+        if (!w.__abaiQAIgPreview) return { ok: false, detail: '找不到 IG 預覽開關' };
+        const qa = w.__abaiLiveQA = { calls: 0, failNext: 0, disposed: 0 }; window.alert = () => { alerts++; };
+        w.__abaiQAIgPreview(true);
+        await waitFor(() => qa.calls > 5 || null, 20000, '預覽開始播放');
+        qa.failNext = 1; const c1 = qa.calls; await sleep(1000);
+        const g1 = qa.calls - c1 > 20 && alerts === 0; if (!g1) ok = false;
+        lines.push(`${g1 ? '✓' : '✗'} 單次失敗後 1 秒內又畫了 ${qa.calls - c1} 格、提示 ${alerts} 次（要繼續播、0 次）`);
+        qa.failNext = 12; const c2 = qa.calls; await sleep(1500);
+        const used = qa.calls - c2, g2 = used === 3 && alerts === 1 && qa.disposed === 1; if (!g2) ok = false;
+        lines.push(`${g2 ? '✓' : '✗'} 連續 12 次拒絕：之後共呼叫 ${used} 次（要 3）、提示 ${alerts} 次（要 1）、釋放 ${qa.disposed} 次（要 1）`);
+        const still = !!document.querySelector('img[src^="blob:"]'); lines.push(`${still ? '✓' : '✗'} 改顯示靜態畫面`); if (!still) ok = false;
+        /* 重開一次正常播放，再滑離（關掉預覽）兩次 */
+        w.__abaiQAIgPreview(false); await sleep(800); qa.disposed = 0; qa.calls = 0;
+        w.__abaiQAIgPreview(true); await waitFor(() => qa.calls > 5 || null, 20000, '重開預覽播放');
+        w.__abaiQAIgPreview(false); w.__abaiQAIgPreview(false); await sleep(800); const after = qa.calls; await sleep(800);
+        const g3 = qa.disposed === 1 && qa.calls === after; if (!g3) ok = false;
+        lines.push(`${g3 ? '✓' : '✗'} 滑離後連關兩次：釋放 ${qa.disposed} 次（要 1）、關掉後還在畫 ${qa.calls - after} 格（要 0）`);
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+      finally { window.alert = prevAlert; delete w.__abaiLiveQA; try { w.__abaiQAIgPreview?.(false); } catch { /* */ } }
+      return { ok, detail: lines.join('；') };
+    } },
     { id: 'exitSaveTiming', name: '離開存檔：按儲存到回首頁不多等（扣掉存檔本身 ≤150ms）、草稿完整、全程不閃黑', run: async (): Promise<StepOut> => {
       const lines: string[] = []; let ok = true; const w = window as any;
       const qa = await nativePlugin<{ recStart(): Promise<{ ok: boolean; why?: string }>; recStop(o: { label: string }): Promise<{ n: number; ms: number; spikes?: any[] }> }>('ABAIQA').catch(() => null);

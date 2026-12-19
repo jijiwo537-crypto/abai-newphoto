@@ -12,7 +12,7 @@ async function run(seq, stopTwice = false) {
   const q = []; let disposed = 0, calls = 0, i = 0;
   const env = { rc: { width: 1, height: 1 }, sources: { dispose: () => disposed++ }, running: 0,
     composite: () => { calls++; const ok = seq[Math.min(i++, seq.length - 1)]; return ok ? Promise.resolve() : Promise.reject(new Error('x')); },
-    requestAnimationFrame: f => { q.push(f); return q.length; }, cancelAnimationFrame: () => { q.length = 0; }, performance };
+    window: {}, requestAnimationFrame: f => { q.push(f); return q.length; }, cancelAnimationFrame: () => { q.length = 0; }, performance };
   const page = new Function(...Object.keys(env), 'let running_ = 0;' + body.replace(/running\+\+/, 'running_++').replace(/--running/, '--running_'))(...Object.values(env));
   let failCalls = 0; page.onFail = () => failCalls++;
   for (let n = 0; n < 40 && q.length; n++) { const f = q.shift(); f(); await new Promise(r => setTimeout(r, 0)); }

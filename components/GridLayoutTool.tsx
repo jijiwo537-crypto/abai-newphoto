@@ -15955,6 +15955,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       });
     };
   }, [moreOpen, igPreview, igPreviewSupported]);
+  /* 真機測試用：原生選單點不到，直接開關 IG 預覽 */
+  useEffect(() => { (window as any).__abaiQAIgPreview = (on: boolean) => setIgPreview(on); });
   useEffect(() => {
     if (!igPreview) return;
     let alive = true;
@@ -16721,14 +16723,16 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           alive = false;
           cancelAnimationFrame(raf);
           rc.width = rc.height = 0;
-          if (--running === 0) sources.dispose();
+          if (--running === 0) { sources.dispose(); const qa = (window as any).__abaiLiveQA; if (qa) qa.disposed++; }
         } };
         const tick = () => {
           if (!alive) return;
           raf = requestAnimationFrame(tick);
           if (busy) return;                       // 上一格還沒畫完就跳過，不要堆積
           busy = true;
-          composite((performance.now() - started) / 1000).then(() => { fails = 0; }, () => {
+          const qa = (window as any).__abaiLiveQA; if (qa) qa.calls++;
+          const draw = qa?.failNext > 0 ? (qa.failNext--, Promise.reject(new Error('qa'))) : composite((performance.now() - started) / 1000);
+          draw.then(() => { fails = 0; }, () => {
             if (++fails >= 3 && alive) { page.failed = true; page.stop(); try { page.onFail?.(); } catch { /* */ } }
           }).then(() => { busy = false; });
         };
