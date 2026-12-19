@@ -747,6 +747,17 @@ async function scenarioPro(run: string) {
   const note = (m: string) => { log(m); stabilityLog('專業測試：' + m); stabilityCrumb('測試：' + m, true); };
   const rounds = Math.max(1, Math.min(10, Number(run.split('-')[1]) || 1));
   (window as any).__abaiQAExitAnswer = 'discard';
+  /* 12/20：開場跳出原生的「要繼續上次的編輯嗎？」時網頁點不到，後面每一項都會卡在「等不到編輯器」。
+     備份／還原這兩項不碰畫面，不處理；其他項目選「繼續編輯」再以「儲存」退回首頁 —— 什麼都不刪（不選「重新開始」，那會清掉草稿） */
+  if (!/qa(Backup|Restore)UserData/.test(run)) {
+    for (let k = 0; k < 8 && typeof (window as any).__abaiQAResume !== 'function'; k++) await sleep(500);
+    if (typeof (window as any).__abaiQAResume === 'function') {
+      log('⚠ 開場跳出「要繼續上次的編輯嗎？」：選繼續編輯，再存成草稿退回首頁（不刪任何東西）');
+      (window as any).__abaiQAResume(); await sleep(4000);
+      (window as any).__abaiQAExitAnswer = 'save'; try { await backHome(); } catch { /* 回不去也照跑，該項會自己報錯 */ }
+      (window as any).__abaiQAExitAnswer = 'discard'; await sleep(1000);
+    }
+  }
   /* 12/7：測試名稱帶「-nat」＝這一輪把原生路線全部打開跑（拼圖照片層、整體濾鏡／特效、無縫、修圖預覽），
      驗「網頁程序被 iOS 關掉」在原生打開後是不是就沒了。跑完（寫出 ABAIQA-SUMMARY）就關回去 */
   const natRun = /-nat\b/.test(run.split(':')[0]);
@@ -2784,10 +2795,10 @@ async function scenarioPro(run: string) {
       try {
         const f = await photos(21); window.alert = (m?: any) => { msgs.push(String(m)); };
         pickInto('edit')(f); await qaWaitEditor(); await sleep(1500);
-        const n = (window as any).__abaiEditorCount?.() ?? document.querySelectorAll('[data-batch-thumb]').length;
+        const n = (window as any).__abaiEditQA?.count?.() ?? document.querySelectorAll('[data-batch-thumb]').length;
         const hint = msgs.find(m => /最多/.test(m));
         const g1 = !!hint; if (!g1) ok = false; lines.push(`${g1 ? '✓' : '✗'} 提示：${hint ?? '沒有跳'}`);
-        const g2 = n > 0 && n <= 20; if (!g2) ok = false; lines.push(`${g2 ? '✓' : '✗'} 實際收進 ${n} 張（要 ≤20）`);
+        const g2 = n === 20; if (!g2) ok = false; lines.push(`${g2 ? '✓' : '✗'} 實際收進 ${n} 張（選 21 張，要剛好收 20 張）`);
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
       finally { window.alert = prevAlert; await backHome(); }
       return { ok, detail: lines.join('；') };
@@ -3114,6 +3125,89 @@ async function scenarioPro(run: string) {
         else { ok = false; lines.push('✗ 真螢幕錄影沒開成'); }
         lines.push(`（記憶體：可用 ${await memMB()}MB）`);
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+      return { ok, detail: lines.join('；') };
+    } },
+    /* R13：創意拼圖第一次拖照片換格（真的長按＋拖曳手勢）：只有那兩格互換、其他格不動、算 1 步、可以復原／重做 */
+    { id: 'collageSwapFirstDrag', name: '創意拼圖首拖換格：只換兩格、算一步、復原重做順序正確（R13）', run: async (): Promise<StepOut> => {
+      const f = await photos(4); (window as any).__abaiQAFiles = () => f;
+      const lines: string[] = []; let ok = true; const g = window as any;
+      try {
+        pickInto('collage')(f); await settle(); await sleep(2000);
+        const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
+        const Q = () => g.__abaiCollageQA; if (!Q()) return { ok: false, detail: '找不到拼圖測試開關' };
+        const s0: string[] = Q().srcs(); if (s0.length < 3) return { ok: false, detail: `版面只有 ${s0.length} 格照片（要 ≥3 格才能驗「其他格不動」）` };
+        /* 找每一格的中心：在畫面上撒 28×28 個點，問 App 那一點是哪一格，取平均 */
+        const r = st.getBoundingClientRect(), acc = new Map<number, { x: number; y: number; n: number }>();
+        for (let i = 0; i < 28; i++) for (let j = 0; j < 28; j++) { const x = r.left + r.width * (i + 0.5) / 28, y = r.top + r.height * (j + 0.5) / 28, k = Q().hit(x, y);
+          if (k >= 0) { const a = acc.get(k) ?? { x: 0, y: 0, n: 0 }; a.x += x; a.y += y; a.n++; acc.set(k, a); } }
+        const ctr = (k: number) => { const a = acc.get(k); return a ? { x: a.x / a.n, y: a.y / a.n } : null; };
+        const pe = (type: string, px: number, py: number) => ((st.querySelector('canvas') as HTMLCanvasElement | null) ?? st).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: 41, isPrimary: true }));
+        const raf = () => new Promise<number>(res => requestAnimationFrame(res));
+        const swap = async (a: number, b: number) => { const A = ctr(a), B = ctr(b); if (!A || !B) throw new Error(`找不到第 ${a + 1}／${b + 1} 格的位置`);
+          pe('pointerdown', A.x, A.y); await sleep(550);                  // 長按超過 0.3 秒才會拿起照片
+          for (let k = 1; k <= 12; k++) { pe('pointermove', A.x + (B.x - A.x) * k / 12, A.y + (B.y - A.y) * k / 12); await raf(); }
+          await sleep(150); pe('pointerup', B.x, B.y); await sleep(1500); };
+        const same = (x: string[], y: string[]) => x.length === y.length && x.every((v, i) => v === y[i]);
+        const expectSwap = (x: string[], a: number, b: number) => x.map((v, i) => i === a ? x[b] : i === b ? x[a] : v);
+        const h0 = Q().hist();
+        await swap(0, 1);
+        const s1: string[] = Q().srcs(), want1 = expectSwap(s0, 0, 1), h1 = Q().hist();
+        const moved = s1.filter((v, i) => v !== s0[i]).length;
+        const g1 = same(s1, want1); if (!g1) ok = false; lines.push(`${g1 ? '✓' : '✗'} 第一次拖（第 1 格→第 2 格）：變了 ${moved} 格（要剛好 2 格且是這兩格互換）`);
+        const g2 = h1.idx === h0.idx + 1; if (!g2) ok = false; lines.push(`${g2 ? '✓' : '✗'} 算 1 步：歷史 ${h0.idx}→${h1.idx}`);
+        await swap(1, 2);
+        const s2: string[] = Q().srcs(), g3 = same(s2, expectSwap(s1, 1, 2)); if (!g3) ok = false;
+        lines.push(`${g3 ? '✓' : '✗'} 再換一次（第 2 格→第 3 格）：只有這兩格互換`);
+        Q().undo(); await sleep(1200); const u1 = same(Q().srcs(), s1); Q().undo(); await sleep(1200); const u2 = same(Q().srcs(), s0);
+        const g4 = u1 && u2; if (!g4) ok = false; lines.push(`${g4 ? '✓' : '✗'} 復原 2 次：先回第一次換完的順序${u1 ? '✓' : '✗'}、再回原本順序${u2 ? '✓' : '✗'}`);
+        Q().redo(); await sleep(1200); const r1 = same(Q().srcs(), s1); Q().redo(); await sleep(1200); const r2 = same(Q().srcs(), s2);
+        const g5 = r1 && r2; if (!g5) ok = false; lines.push(`${g5 ? '✓' : '✗'} 重做 2 次：順序依序回來${r1 ? '✓' : '✗'}${r2 ? '✓' : '✗'}`);
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+      finally { await backHome(); }
+      return { ok, detail: lines.join('；') };
+    } },
+    { id: 'layoutSeamText', name: '跨頁拼圖文字跨頁接縫：匯出後兩頁接縫兩側上下偏移 ≤1px（R27）', run: async (): Promise<StepOut> => {
+      const f = await photos(2); (window as any).__abaiQAFiles = () => f;
+      const lines: string[] = []; let ok = true; const g = window as any; const urls: string[] = [];
+      try {
+        click(await waitFor(() => findButton(TOOL_ENTRY.layout), 20000, '跨頁拼圖')); await settle(); await sleep(2000);
+        const Q = () => g.__abaiLayoutQA; await waitFor(() => Q() || null, 10000, '拼版測試開關');
+        for (let k = 0; k < 3 && Q().pages() < 2; k++) { Q().addPage(); await sleep(1500); }
+        if (Q().pages() < 2) return { ok: false, detail: `加頁後只有 ${Q().pages()} 頁（要 ≥2 頁才有接縫）` };
+        const pw: number = Q().previewW, ph: number = Q().previewH;
+        /* 同一份版面先存一張沒字的當底，再加字存一張；兩張相減只剩文字本身，照片內容不會干擾量測 */
+        const shot = async () => { const r = await Q().exportStill(); if (!r?.urls?.length) throw new Error('靜音匯出沒有拿到頁面'); urls.push(...r.urls); return r.urls as string[]; };
+        const A = await shot();
+        const w = Math.round(pw * 0.6), h = Math.round(ph * 0.22), x = pw - w / 2, y = ph * 0.5 - h / 2;
+        Q().addText({ text: '■■■■■', fontSize: 44, bold: true, color: '#FF00FF', x, y, width: w, height: h });
+        await sleep(1800);
+        const t = (Q().floats() as any[]).find(o => o.text === '■■■■■');
+        if (!t) return { ok: false, detail: '加文字後找不到這個文字圖層' };
+        const kept = Math.abs(t.x - x) < 0.5 && Math.abs(t.y - y) < 0.5; if (!kept) ok = false;
+        lines.push(`${kept ? '✓' : '✗'} 文字放在頁縫正中（x ${t.x.toFixed(1)}，要 ${x.toFixed(1)}；兩頁接縫在 ${pw}）`);
+        const B = await shot();
+        /* 只取接縫兩邊各 4 欄：第 1 頁最右邊、第 2 頁最左邊 */
+        const strip = async (u: string, right: boolean) => { const im = new Image(); im.src = u; await im.decode();
+          const W = im.naturalWidth, H = im.naturalHeight, c = document.createElement('canvas'); c.width = 4; c.height = H;
+          const cx = c.getContext('2d', { willReadFrequently: true })!; cx.drawImage(im, right ? W - 4 : 0, 0, 4, H, 0, 0, 4, H);
+          const d = cx.getImageData(0, 0, 4, H).data; c.width = c.height = 0; im.src = ''; return { d, W, H }; };
+        const mask = (a: { d: Uint8ClampedArray; H: number }, b: { d: Uint8ClampedArray; H: number }) => { const m = new Float32Array(a.H);
+          for (let yy = 0; yy < a.H; yy++) { let n = 0; for (let xx = 0; xx < 4; xx++) { const i = (yy * 4 + xx) * 4; if (Math.abs(a.d[i] - b.d[i]) + Math.abs(a.d[i + 1] - b.d[i + 1]) + Math.abs(a.d[i + 2] - b.d[i + 2]) > 60) n++; } m[yy] = n / 4; } return m; };
+        const L = mask(await strip(A[0], true), await strip(B[0], true)), Ra = await strip(A[1], false), R = mask(Ra, await strip(B[1], false));
+        const sz = (await (async () => { const im = new Image(); im.src = B[0]; await im.decode(); const s = `${im.naturalWidth}×${im.naturalHeight}`; im.src = ''; return s; })());
+        const rows = (m: Float32Array) => { let top = -1, bot = -1, n = 0; m.forEach((v, i) => { if (v > 0) { n++; if (top < 0) top = i; bot = i; } }); return { top, bot, n }; };
+        const l = rows(L), r = rows(R);
+        const crossed = l.n > 20 && r.n > 20; if (!crossed) ok = false;
+        lines.push(`${crossed ? '✓' : '✗'} 文字真的跨過接縫：第 1 頁右緣 ${l.n} 列、第 2 頁左緣 ${r.n} 列有字（各要 >20）`);
+        if (crossed) {
+          let best = 0, bestErr = Infinity;
+          for (let s = -8; s <= 8; s++) { let e = 0; for (let yy = 0; yy < L.length; yy++) { const j = yy + s; e += Math.abs(L[yy] - (j >= 0 && j < R.length ? R[j] : 0)); } if (e < bestErr) { bestErr = e; best = s; } }
+          const dTop = r.top - l.top, dBot = r.bot - l.bot;
+          const g1 = Math.abs(best) <= 1 && Math.abs(dTop) <= 1 && Math.abs(dBot) <= 1; if (!g1) ok = false;
+          lines.push(`${g1 ? '✓' : '✗'} 成品 ${sz}：接縫兩側上下最吻合的偏移 ${best}px，字的上緣差 ${dTop}px、下緣差 ${dBot}px（都要 ≤1px）`);
+        }
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+      finally { urls.forEach(u => { try { URL.revokeObjectURL(u); } catch { /* ignore */ } }); await backHome(); await sleep(800); }
       return { ok, detail: lines.join('；') };
     } },
     { id: 'collageOwnFilter', name: '拼圖單張濾鏡：換濾鏡、調強度、強度 0 只影響這張', run: async (): Promise<StepOut> => {

@@ -16887,6 +16887,17 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   };
   /* 開發模式探針：分塊存檔比對（tests/native-parity/scene/layout-tiled.cjs）直接叫匯出拿每一頁的網址 */
   if (import.meta.env.DEV) (window as any).__abaiLayoutExportProbe = handleExport;
+  /* 實機測試掛勾（R27 文字跨頁接縫）：只讀狀態、叫既有的新增文字與靜音匯出，不改任何流程；離開拼圖就拿掉 */
+  useEffect(() => {
+    (window as any).__abaiLayoutQA = {
+      pages: () => pages.length, previewW, previewH,
+      addPage: () => addPageBtnRef.current?.click(),
+      addText: (init?: Partial<FloatingImage>) => handleAddTextLayer(init),
+      floats: () => floatingImages.map(f => ({ id: f.id, x: f.x, y: f.y, width: f.width, height: f.height, text: f.text })),
+      exportStill: () => handleExport({ silent: true, stillOnly: true }),
+    };
+  });
+  useEffect(() => () => { delete (window as any).__abaiLayoutQA; }, []);
 
   return (
     <div ref={gridRootRef} className="safe-top flex flex-col w-full h-[100dvh] bg-black text-white relative font-sans overflow-hidden">

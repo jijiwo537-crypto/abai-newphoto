@@ -6505,6 +6505,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   useEffect(() => () => { nativeLayerRef.current?.dispose(); nativeLayerRef.current = null; }, []);
   /* 專業測試用：切換原生照片層後要求重畫一次主畫面 */
   useEffect(() => { (window as any).__abaiCollageRepaint = () => regionPaintRef.current?.(); return () => { delete (window as any).__abaiCollageRepaint; }; }, []);
+  /* 真機測試用（R13，只讀狀態、叫既有的同一批函式）：各格照片順序、某一點是哪一格、復原／重做與歷史位置 */
+  useEffect(() => { (window as any).__abaiCollageQA = {
+    srcs: () => (photoRegionRef.current?.photos ?? []).map(p => p.src), hit: (x: number, y: number) => hitRegionPhoto(x, y),
+    undo, redo, hist: () => ({ idx: histRef.current.index, n: histRef.current.history.length }),
+  }; });
+  useEffect(() => () => { delete (window as any).__abaiCollageQA; }, []);
   /* 專業測試用：網頁那套整體畫法現在蓋著哪一種層（none／colour／spatial／guided），比對沒過時判斷是哪一邊少了整體顏色 */
   useEffect(() => { (window as any).__abaiWinOverlayKind = () => `${winOverlay.current?.kind ?? 'none'}${globalOverlay.current?.isConnected ? '+掛著' : ''}｜k=${viewTRef.current.k.toFixed(2)}`; return () => { delete (window as any).__abaiWinOverlayKind; }; }, []);
   /* 專業測試用：放大中蓋在畫面上的整體那層 vs 底下的畫面，8×8 平均色的平均差（只有濾鏡／調節時兩者構圖一樣、只差顏色；

@@ -3835,7 +3835,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         if (cached && cached.complete && cached.naturalWidth) return withImg(cached);
         /* 有工作預覽就解工作預覽（不解整張原圖） */
         decodeForEdit(src).then(im => {
-          if (cancelled) return;
+          /* R20 實機：關掉編輯器時預熱還在解，解好的圖沒人放（回主頁還佔 2×12MB）。
+             預熱被取消（換張、離開）時這張是預熱自己解的、沒有別人在用，立刻放掉，不等系統回收 */
+          if (cancelled || !editorAliveRef.current) { im.onload = im.onerror = null; im.removeAttribute('src'); return; }
           warmImgRef.current.set(src, im);
           while (warmImgRef.current.size > WARM_MAX + 1) {
             const oldest = warmImgRef.current.keys().next().value as string;
@@ -10920,7 +10922,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   useEffect(() => { (window as any).__abaiEditQA = {
     geo: () => geoRef.current, draftGeo: () => draftGeoNowRef.current, changeDraftGeo, cancelCompose,
     hist: () => ({ idx: historyIdxRef.current, n: historyRef.current.length }), undo, redo,
-    params: () => paramsRef.current, idx: () => batchIdx, switchTo, category: () => activeCategory, setCategory: setActiveCategory,
+    params: () => paramsRef.current, idx: () => batchIdx, count: () => srcListRef.current.length, switchTo, category: () => activeCategory, setCategory: setActiveCategory,
   }; });
 
   const isParamAdjusted = useCallback((id0: string): boolean => {
