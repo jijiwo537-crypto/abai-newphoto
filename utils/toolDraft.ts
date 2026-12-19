@@ -767,6 +767,8 @@ export async function loadDraft(projectID?:string): Promise<LoadedToolDraft | nu
       const r = api ? await api.draftFiles!({ keep: refs.map(refName), prune: false }).catch(() => null) : null;
       if (!r) return null;
       const miss = new Set(r.missing);
+      /* 真機測試用：模擬原生回報某些草稿檔不見了（只在測試設定時有作用） */
+      const qaMiss = (globalThis as any).__abaiQAMissing; if (Array.isArray(qaMiss)) for (const n of qaMiss) miss.add(String(n));
       for (const x of refs) if (miss.has(refName(x))) missingFiles.add(x);
     }
     if (isFileRef(blob) && missingFiles.has(blob) && !meta.state?.batch) return null;

@@ -2744,6 +2744,37 @@ async function scenarioPro(run: string) {
       finally { window.alert = prevAlert; delete w.__abaiLiveQA; try { w.__abaiQAIgPreview?.(false); } catch { /* */ } }
       return { ok, detail: lines.join('；') };
     } },
+    { id: 'batchDraftMissingMiddle', name: '批量草稿 A/B/C 缺中間 B：接回剩 A、C，C 帶自己的調整，完整草稿仍保留（R15）', run: async (): Promise<StepOut> => {
+      const lines: string[] = []; let ok = true; const w = window as any; const prior = w.__abaiQAExitAnswer;
+      try {
+        const files: File[] = [await makeSized(4032, 3024, 0), await makeSized(3024, 4032, 1), await makeSized(4032, 3024, 2)]; w.__abaiQAFiles = () => files;
+        click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '編輯按鈕')); await qaWaitEditor();
+        await qaOpenExposure(); await qaSetRange(42); await sleep(1500);
+        w.__abaiQAExitAnswer = 'save'; click(await waitFor(() => document.querySelector<HTMLElement>('button[aria-label="返回"]'), 5000, '修圖返回'));
+        await waitFor(() => findButton(TOOL_ENTRY.edit) || null, 30000, '回到首頁'); await sleep(1500);
+        const T = await import('./toolDraft');
+        const load = () => Promise.race([T.loadDraft(), sleep(20000).then(() => { throw Error('讀草稿 20 秒沒回應'); })]) as Promise<any>;
+        const full = await load(); const fb = full?.state?.batch;
+        if (!fb || fb.list?.length !== 3) return { ok: false, detail: `存下的不是 3 張批量草稿（${fb?.list?.length ?? 0} 張）` };
+        /* B 的草稿檔名＝網址最後一段（fileRefUrl 用 草稿資料夾/檔名 組網址） */
+        const refOf = (u: string) => decodeURIComponent(String(u).split('/').pop() || '').split('?')[0];
+        const bName = refOf(fb.list[1].src);
+        const cSolo = JSON.stringify(fb.solo?.[2] ?? null), cHist = JSON.stringify(fb.hist?.[2] ?? null), aTop = JSON.stringify(full.state.params ?? null);
+        w.__abaiQAMissing = [bName];
+        let part: any; try { part = await load(); } finally { delete w.__abaiQAMissing; }
+        const pb = part?.state?.batch;
+        const g1 = !!pb && pb.list.length === 2 && part.lost === 1; if (!g1) ok = false;
+        lines.push(`${g1 ? '✓' : '✗'} 缺 B 接回：剩 ${pb?.list?.length ?? '?'} 張、回報沒接回 ${part?.lost ?? '?'} 張（要 2、1）`);
+        const g2 = !!pb && refOf(pb.list[0].src) === refOf(fb.list[0].src) && refOf(pb.list[1].src) === refOf(fb.list[2].src); if (!g2) ok = false;
+        lines.push(`${g2 ? '✓' : '✗'} 順序是 A、C`);
+        const g3 = !!pb && JSON.stringify(pb.solo?.[1] ?? null) === cSolo && JSON.stringify(pb.hist?.[1] ?? null) === cHist && JSON.stringify(part.state.params ?? null) === aTop; if (!g3) ok = false;
+        lines.push(`${g3 ? '✓' : '✗'} C 的調整與復原紀錄原樣跟著 C、目前這張 A 的參數不變（沒有錯套）`);
+        const again = await load(); const g4 = again?.state?.batch?.list?.length === 3; if (!g4) ok = false;
+        lines.push(`${g4 ? '✓' : '✗'} 不缺檔時再讀一次仍是完整 3 張（完整草稿保留、可復原）`);
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+      finally { w.__abaiQAExitAnswer = prior; delete w.__abaiQAMissing; }
+      return { ok, detail: lines.join('；') };
+    } },
     { id: 'exitSaveTiming', name: '離開存檔：按儲存到回首頁不多等（扣掉存檔本身 ≤150ms）、草稿完整、全程不閃黑', run: async (): Promise<StepOut> => {
       const lines: string[] = []; let ok = true; const w = window as any;
       const qa = await nativePlugin<{ recStart(): Promise<{ ok: boolean; why?: string }>; recStop(o: { label: string }): Promise<{ n: number; ms: number; spikes?: any[] }> }>('ABAIQA').catch(() => null);

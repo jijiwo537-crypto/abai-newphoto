@@ -49,3 +49,9 @@ test('資料庫讀取故障：丟出錯誤（上游 loadDraft 整份回 null、�
   const s = state(0); s.batch.list[1].src = 'idbtool:asset:B';
   await assert.rejects(make(env([], true))(s, new Map()), /draft-read-failed/);
 });
+test('真機測項用的「模擬缺檔」只在測試設定時有作用，且接在原生回報之後', () => {
+  const at = src.indexOf('const miss = new Set(r.missing);');
+  const hook = src.indexOf('__abaiQAMissing', at);
+  assert.ok(at > 0 && hook > at && hook - at < 300);
+  assert.match(src.slice(at, hook + 120), /Array\.isArray\(qaMiss\)/);
+});
