@@ -206,6 +206,8 @@ function scheduleFilePrune(delay = 5_000) {
   pruneTimer = setTimeout(() => { pruneTimer = null; void pruneFilesNow(); }, ms);
 }
 async function pruneFilesNow(): Promise<void> {
+  /* 專業測試期間（使用者的草稿已備份、測完要原樣還原）：不清任何草稿照片檔，否則還原回來的草稿會缺圖 */
+  try { if (localStorage.getItem('abai:qa-noprune')) return; } catch { /* 讀不到就照常 */ }
   const api = await draftApi(); if (!api) return;
   while (saving || pruning) { await (pruning ?? new Promise(r => setTimeout(r, 50))); }
   let release!: () => void;

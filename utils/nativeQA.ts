@@ -315,6 +315,51 @@ async function scenarioStress(rounds = 8) {
      創意拼圖 5 張 1200 萬像素、無縫＋整體特效 → 存檔（最吃記憶體的情況）
      美顏／仿色／藝術效果／跨頁拼圖  各存一次
    每一項都檢查：存得完、成品張數、成品不是全黑／全白；每輪前後記可用記憶體（多輪下來一直掉＝有東西沒放掉）。 */
+/* ── 測試前後保護使用者資料（見 qaBackupUserData／qaRestoreUserData）── */
+const QA_DATA = [{ db: 'abai-tools', stores: ['draft'] }, { db: 'abai-collage', stores: ['meta', 'blobs'] }];
+const QA_BAK = 'abai-qa-backup';
+const QA_LS = /draft|project/i;
+function idbOpen(name: string, upgrade?: (db: IDBDatabase) => void): Promise<IDBDatabase> {
+  return new Promise((res, rej) => { const r = indexedDB.open(name); if (upgrade) r.onupgradeneeded = () => upgrade(r.result);
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); r.onblocked = () => rej(Error(name + ' 被占用')); });
+}
+function idbAll(db: IDBDatabase, store: string): Promise<[IDBValidKey, any][]> {
+  return new Promise((res, rej) => { const out: [IDBValidKey, any][] = []; const t = db.transaction(store, 'readonly');
+    const c = t.objectStore(store).openCursor(); c.onsuccess = () => { const x = c.result; if (x) { out.push([x.key, x.value]); x.continue(); } };
+    t.oncomplete = () => res(out); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); });
+}
+function idbDone(t: IDBTransaction): Promise<void> { return new Promise((res, rej) => { t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error ?? Error('中止')); }); }
+async function qaUserData(mode: 'backup' | 'restore'): Promise<{ ok: boolean; detail: string }> {
+  const names = new Set(((await (indexedDB as any).databases?.()) || []).map((d: any) => d.name));
+  if (mode === 'backup') {
+    if (names.has(QA_BAK)) { try { localStorage.setItem('abai:qa-noprune', '1'); } catch { /* */ } return { ok: true, detail: '已有上一輪沒還原的備份：保留那份（那才是使用者原本的資料），不重新備份' }; }
+    try { localStorage.setItem('abai:qa-noprune', '1'); } catch { return { ok: false, detail: '無法暫停清檔，不跑測試' }; }
+    const rows: { db: string; store: string; key: IDBValidKey; value: any }[] = []; const counts: string[] = [];
+    for (const d of QA_DATA) { if (!names.has(d.db)) { counts.push(`${d.db} 沒有資料`); continue; }
+      const db = await idbOpen(d.db); try { for (const st of d.stores) { if (!db.objectStoreNames.contains(st)) continue;
+        const all = await idbAll(db, st); for (const [key, value] of all) rows.push({ db: d.db, store: st, key, value }); counts.push(`${d.db}/${st} ${all.length} 筆`); } } finally { db.close(); } }
+    const ls: Record<string, string> = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i)!; if (QA_LS.test(k)) ls[k] = localStorage.getItem(k)!; }
+    const bak = await idbOpen(QA_BAK, db => { db.createObjectStore('rows', { autoIncrement: true }); db.createObjectStore('ls'); });
+    try { const t = bak.transaction(['rows', 'ls'], 'readwrite'); for (const r of rows) t.objectStore('rows').add(r); t.objectStore('ls').put(ls, 'ls'); t.objectStore('ls').put(Date.now(), 'at'); await idbDone(t); } finally { bak.close(); }
+    return { ok: true, detail: `已備份：${counts.join('、')}；localStorage ${Object.keys(ls).length} 項；測試期間暫停清草稿照片檔` };
+  }
+  if (!names.has(QA_BAK)) return { ok: false, detail: '找不到備份，沒有還原任何東西（不動現有資料）' };
+  const bak = await idbOpen(QA_BAK); let rows: any[] = [], ls: Record<string, string> = {};
+  try { rows = (await idbAll(bak, 'rows')).map(x => x[1]); ls = ((await idbAll(bak, 'ls')).find(x => x[0] === 'ls')?.[1]) || {}; } finally { bak.close(); }
+  const counts: string[] = [];
+  for (const d of QA_DATA) { if (!names.has(d.db) && !rows.some(r => r.db === d.db)) continue;
+    const db = await idbOpen(d.db); try { const stores = d.stores.filter(st => db.objectStoreNames.contains(st)); if (!stores.length) continue;
+      const t = db.transaction(stores, 'readwrite');
+      for (const st of stores) { const os = t.objectStore(st); os.clear(); const mine = rows.filter(r => r.db === d.db && r.store === st);
+        for (const r of mine) { if (os.keyPath !== null || os.autoIncrement) os.put(r.value); else os.put(r.value, r.key); } counts.push(`${d.db}/${st} ${mine.length} 筆`); }
+      await idbDone(t); } finally { db.close(); } }
+  const drop: string[] = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i)!; if (QA_LS.test(k)) drop.push(k); }
+  for (const k of drop) localStorage.removeItem(k); for (const [k, v] of Object.entries(ls)) localStorage.setItem(k, v);
+  await new Promise<void>(res => { const r = indexedDB.deleteDatabase(QA_BAK); r.onsuccess = r.onerror = r.onblocked = () => res(); });
+  try { localStorage.removeItem('abai:qa-noprune'); } catch { /* */ }
+  return { ok: true, detail: `已還原：${counts.join('、')}；localStorage ${Object.keys(ls).length} 項；備份已刪、恢復正常清檔（測試留下的照片檔之後會被自動清掉）` };
+}
+
 async function makeSized(w: number, h: number, i: number, png = false): Promise<File> {
   /* 優先在原生做（跟從相簿選的照片一樣是原生檔、記著路徑）：網頁不用開一張幾千萬像素的畫布 */
   try {
@@ -2554,6 +2599,17 @@ async function scenarioPro(run: string) {
     } },
     /* 12/19 v134 隔離副本：一輪收齊「離開存檔耗時＋草稿完整」「全部→單張滑桿」「模板冷啟動」的證據。
        真螢幕錄影（recStart/recStop）同時判閃黑與單格卡頓；沒開成就只報網頁量到的，不算通過 */
+    /* 12/19 測試前後保護使用者資料：這一輪第一項備份、最後一項原樣還原。
+       備份：草稿／專案兩個資料庫的每一筆原樣複製到 abai-qa-backup，草稿相關的 localStorage 一併記下，並暫停清草稿照片檔。
+       已經有備份（上一輪中斷沒還原）就不覆蓋：那份才是使用者真正的資料。 */
+    { id: 'qaBackupUserData', name: '保護資料：備份使用者的草稿與專案（測完原樣還原）', run: async (): Promise<StepOut> => {
+      try { const r = await qaUserData('backup'); return { ok: r.ok, detail: r.detail }; }
+      catch (e: any) { return { ok: false, detail: `備份失敗：${String(e?.message ?? e)}` }; }
+    } },
+    { id: 'qaRestoreUserData', name: '保護資料：還原使用者的草稿與專案，清掉測試產生的', run: async (): Promise<StepOut> => {
+      try { const r = await qaUserData('restore'); return { ok: r.ok, detail: r.detail }; }
+      catch (e: any) { return { ok: false, detail: `還原失敗（備份仍保留，可再跑一次這項）：${String(e?.message ?? e)}` }; }
+    } },
     { id: 'exitSaveTiming', name: '離開存檔：按儲存到回首頁不多等（扣掉存檔本身 ≤150ms）、草稿完整、全程不閃黑', run: async (): Promise<StepOut> => {
       const lines: string[] = []; let ok = true; const w = window as any;
       const qa = await nativePlugin<{ recStart(): Promise<{ ok: boolean; why?: string }>; recStop(o: { label: string }): Promise<{ n: number; ms: number; spikes?: any[] }> }>('ABAIQA').catch(() => null);
