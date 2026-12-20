@@ -1542,7 +1542,14 @@ async function scenarioPro(run: string) {
     let flash = 0; for (let i = 1; i < f.n - 1; i++) if (i > (f.firstNat ?? -1) && f.dark[i] - Math.max(f.dark[i - 1], f.dark[i + 1]) > 0.01) flash++;   // 比前後兩格都黑才算（縮小時邊框慢慢露出來是正常的）
     if (flash) bad.push(`突然黑一塊 ${flash} 格`);
     const d0 = f.dark[0], dmax = Math.max(...f.dark);
-    if (kind === 'zoomIn' && dmax - d0 > 0.015) bad.push(`放大中黑的部分變多 ${(d0 * 100).toFixed(1)}%→${(dmax * 100).toFixed(1)}%（需比對照片、空格及框線）`);
+    /* 12/20 R32 實機：簡易拼圖「佈局放大」時框線擴大、空格的深色底跟著露出來，黑的比例 0.1%→1.6% 被誤判（截圖照片完整、放手 0 位移）。
+       照片真的變黑一定是「突然」的（上面的突然黑一塊／閃一下／整片不見／原生沒畫會抓）；逐格穩定慢慢變多（每格增加 ≤0.3%）＝底色露出，只記參考 */
+    if (kind === 'zoomIn' && dmax - d0 > 0.015) {
+      let maxStep = 0; for (let i = 1; i < f.n; i++) maxStep = Math.max(maxStep, f.dark[i] - f.dark[i - 1]);
+      const gradual = maxStep <= 0.003 && !flash && !spikes.length;
+      if (gradual) lines.push(`△（參考）放大中黑的部分逐格慢慢變多 ${(d0 * 100).toFixed(1)}%→${(dmax * 100).toFixed(1)}%（每格最多 +${(maxStep * 100).toFixed(2)}%，屬底色隨框擴大露出）`);
+      else bad.push(`放大中黑的部分變多 ${(d0 * 100).toFixed(1)}%→${(dmax * 100).toFixed(1)}%（單格最多 +${(maxStep * 100).toFixed(2)}%）`);
+    }
     if (kind === 'pan' && dmax - d0 > 0.02) bad.push(`平移中黑的部分變多 ${(d0 * 100).toFixed(1)}%→${(dmax * 100).toFixed(1)}%`);
     /* 12/10：原生上屏的格子一張照片都沒畫 = 使用者看到照片消失（錄影可能抓不到，以原生紀錄為準） */
     /* 12/10：照片整片不見、只剩深灰底色（#0A0A0A 亮度剛好不算「黑」，全黑比例抓不到）：整格亮度幾乎一樣 */
