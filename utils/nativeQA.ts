@@ -2676,6 +2676,50 @@ async function scenarioPro(run: string) {
       } catch (e: any) { await g.__abaiRecStop?.(); return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
       return { ok, detail: lines.join('；') };
     } },
+    /* 12/20 阿白實機：創意拼圖拖動上方的照片時，底圖整個變黑（很早就有）。
+       一張底圖＋照片區 3 張：找最上面那張照片 → 點選 → 單指拖 → 錄影；再拖一次（往回）；
+       再不先點選直接拖。每段都看平移中黑的有沒有變多、閃一下、整片不見、原生沒畫，並記原生層收下／等待次數 */
+    { id: 'creativeDragFilm', name: '創意拼圖：拖動上方照片時底圖不變黑（逐格錄影）', run: async (): Promise<StepOut> => {
+      const f = await photos(3); (window as any).__abaiQAFiles = () => f;
+      const lines: string[] = []; let ok = true; const g = window as any;
+      try {
+        click(await waitFor(() => findButton(TOOL_ENTRY.collage), 20000, '創意拼圖入口'));
+        const st = await waitFor(() => document.querySelector('[data-creative-stage]') as HTMLElement | null, 30000, '拼圖畫面'); await sleep(3000);
+        lines.push(`（原生：${g.__abaiLayerWhy ? '沒接手：' + g.__abaiLayerWhy : '接手'}）`);
+        const r = st.getBoundingClientRect();
+        const pe = (type: string, id: number, px: number, py: number) => ((st.querySelector('canvas') as HTMLCanvasElement | null) ?? st).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: id, isPrimary: true }));
+        const raf = () => new Promise<number>(res => requestAnimationFrame(res));
+        /* 由上往下掃，找第一個點得到照片區照片的點（＝最上面那張） */
+        let top: { x: number; y: number } | null = null;
+        for (let yy = r.top + 8; yy < r.bottom && !top; yy += 12) for (let xx = r.left + r.width * 0.2; xx < r.right - 8; xx += r.width * 0.15) {
+          const i = g.__abaiHitPhoto?.(xx, yy); if (i != null && i >= 0) { top = { x: xx + 10, y: yy + 30 }; break; } }
+        if (!top) return { ok: false, detail: lines.concat('找不到照片區的照片（測試要修）').join('；') };
+        const act = async (label: string, run: () => Promise<void>) => {
+          const dg0 = { ...(g.__abaiLayerState || {}) };
+          g.__abaiFilmLog = []; const on = await filmStart(st);
+          await run(); await sleep(1200);
+          const film = on ? await filmStop() : null;
+          if (on && !filmJudge(label, 'pan', film, lines)) ok = false;
+          if (!on) { ok = false; lines.push(`✗ ${label}：沒有錄影（不能判斷，不算通過）`); }
+          const dg = g.__abaiLayerState || {}, d = (k: string) => (dg[k] ?? 0) - (dg0[k] ?? 0);
+          lines.push(`（原生 ${label}：收下 ${d('punched')} 格、等新位置 ${d('waitMove')} 格、手勢中照挖 ${d('waitMoveSkip')} 格、等新照片 ${d('waitNew')} 次、網頁自己畫 ${d('cubeNull')} 格、原生層收起 ${d('hides')} 次${dg.hideWhy ? '（' + String(dg.hideWhy).slice(-60) + '）' : ''}）`);
+          await sleep(500);
+        };
+        const drag = async (x: number, y: number, dx: number, dy: number) => {
+          pe('pointerdown', 41, x, y); await raf();
+          for (let i = 1; i <= 24; i++) { pe('pointermove', 41, x + dx * i / 24, y + dy * i / 24); await raf(); }
+          await sleep(80); pe('pointerup', 41, x + dx, y + dy);
+        };
+        const p = top;
+        await tapAt(p.x, p.y); await sleep(1200);
+        await act('點選後拖上方照片', () => drag(p.x, p.y, 36, 24));
+        await act('再拖一次（往回）', () => drag(p.x + 36, p.y + 24, -36, -24));
+        await tapAt(r.left + 4, r.top + 4); await sleep(1200);
+        await act('沒選取直接拖上方照片', () => drag(p.x, p.y, 30, 30));
+        await tapAt(r.left + 4, r.top + 4); await sleep(1200);
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
+      return { ok, detail: lines.join('；') };
+    } },
     /* 12/19 v134 隔離副本：一輪收齊「離開存檔耗時＋草稿完整」「全部→單張滑桿」「模板冷啟動」的證據。
        真螢幕錄影（recStart/recStop）同時判閃黑與單格卡頓；沒開成就只報網頁量到的，不算通過 */
     /* 12/19 測試前後保護使用者資料：這一輪第一項備份、最後一項原樣還原。
