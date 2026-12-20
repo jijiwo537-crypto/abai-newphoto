@@ -967,3 +967,13 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - creativePinchFilm／editCollagePinchFilm 結尾加「捏合中按著 vs 放手（原生）」截圖比對（門檻同其他按著 vs 放手：區塊最大 ≤8、平均 ≤1.5），
   專門抓同一層畫交回原生時看得出的差別（縫隙底色、邊緣）。
 - 已知取捨：同一層畫時手勢中照片最多 2 倍清楚度，放大超過 2 倍放手後才變最清楚（跟系統照片 App、Lightroom 縮放後再補清楚一樣）。
+
+### 12/21 第四輪（0c5de4cb、ffdb7baa、d03e450a，只在本機分支，沒推送）
+- **a9f24e30 實機**：指定 8 項 6 過、0 失敗、2 項卡住（creativePinchFilm、editCollagePinchFilm），0 閃退。修圖預覽拖滑桿原生（3 版、全背景烤、最慢 124ms、按著 vs 放手 0.00）、震動回主頁 28MB 都過。
+- **卡住原因判斷**：兩項都是開始後一行紀錄都沒有、只剩原生心跳；兩項共同的第一個原生等待是 `recStart`（ReplayKit `startCapture`）。系統跳「允許錄製螢幕」沒人按時 completion 永遠不回。
+  - 0c5de4cb：開始錄影最多等 15 秒（等不到就只用網頁逐格判定，結束照樣 recStop）；停止錄影 30 秒、按著／放手截圖各 10 秒上限；測項可設 `limitSec`（捏合兩項 180 秒，逾時報「最後做到：…」）；`filmProg()` 每段寫進實機紀錄。
+  - 順手修：捏合時間線 `__abaiPaintLog` 以前要 `__abaiPinchQA`（別的測試才設）才記，捏合錄影裡一直是空的 → 改成陣列存在就記。
+- **ffdb7baa（有改 Swift，NativePreviewPlugin）**：原生接手時網頁預覽區底色 #080808 被挖洞樣式變透明，露出視窗純黑 → 網頁／原生一切換整片底色跳。原生 `show` 新增 `bg`／`bgRGB`（照片後面鋪一個 UIView）、`corner`／`corners`（照片圓角，只切看得到的角）。沒帶 bg 的呼叫（相機等）收掉底色、跟以前一樣。測試多比一次整個預覽區。
+- **d03e450a**：特效類分頁（effects、fx、soft、leak、halation、grain）沒開特效時照樣原生；測試切分頁不換手、點柔光讓回網頁、按原始後再接手。
+- 下一次實機要跑：creativePinchFilm、editCollagePinchFilm（看是不是還卡、逐格紀錄的「更新方式」看快速縮回那格閃一下）、nativeEditPreview（新的含四周底色比對＋特效分頁）、回歸 nativeCollageLayer、deepEditCollage。
+- 如果捏合測試報「15 秒內沒等到系統允許錄螢幕」：請操作的人在手機上按一次「允許」再重跑，真錄影才是判準。
