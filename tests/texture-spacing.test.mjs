@@ -1,3 +1,4 @@
+import {creativeSource} from './creative-source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -32,6 +33,6 @@ test('preview and export use the same continuous radius, without changing object
  const read=p=>fs.readFileSync(p,'utf8');
  assert.match(read('components/PatternLayer.tsx'),/spacedTextureRadius\(baseRadius,dx,w\/1000,w,h,o.type\)/);
  assert.match(read('utils/pattern.ts'),/spacedTextureRadius\(baseRadius, dgap, s, w, h, o.type\)/);
- assert.match(read('components/CollageTool.tsx'),/spacedTextureRadius\(actualDotSize \/ 2, actualDotGap, sgs, maskW, maskH, patternType\)/);
+ assert.match(creativeSource(),/spacedTextureRadius\(actualDotSize \/ 2, actualDotGap, sgs, maskW, maskH, patternType\)/);
  assert.doesNotMatch(read('utils/holeShapes.ts'),/spacedTextureRadius/);
 });

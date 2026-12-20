@@ -1,7 +1,8 @@
+import {creativeSource} from './creative-source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-const collage=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
+const collage=creativeSource();
 const panel=readFileSync(new URL('../components/GridLayoutTool.tsx',import.meta.url),'utf8');
 const fx=readFileSync(new URL('../utils/photoFx.ts',import.meta.url),'utf8');
 test('new creative texture defaults use the displayed 10/20 mapping',()=>{
@@ -25,7 +26,7 @@ test('base FX paints live, commits on release, and retains its full-resolution p
  assert.match(panel,/onPointerUpCapture=\{isolateFxUpdates \? finishAdjustment/);
  // 滑桿一律非受控（defaultValue），拖動中不被 React 寫回；只有沒在等寫回時才同步白點
  assert.match(panel,/defaultValue=\{value\}\s+ref=\{el=>\{if\(el && !editorDrag.current && \(!isolateFxUpdates \|\| pendingCommit.current===null\)\)el.value=String\(value\);\}\}/);
- assert.match(collage,/if\(regionSliderHeld.current\|\|sliderHeld\(\)[^\n]*performance.now\(\)<regionLiveUntil.current\)return;\s*regionPaintRef.current\(\);\},400/);
+ assert.match(collage,/regionSliderHeld.current\|\|sliderHeld\(\)[^\n]*performance.now\(\)<regionLiveUntil.current\)return;\s*regionPaintRef.current\(\);\},400/);
  assert.match(collage,/if\(live\)\{[^}]*regionLiveUntil.current=performance.now\(\)\+350;deferHeavyWork\(600\);\}/);
 });
 test('base-photo colour math keeps the existing full-quality shared renderer',()=>{

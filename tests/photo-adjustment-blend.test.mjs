@@ -1,8 +1,9 @@
+import {creativeSource} from './creative-source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const helper=readFileSync(new URL('../utils/photoAdjustmentBlend.ts',import.meta.url),'utf8');
-const collage=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
+const collage=creativeSource();
 test('base tuning caches full-density frames without interaction resolution reduction',()=>{
  assert.match(helper,/applyPhotoFx\(source,w,h/);
  assert.match(helper,/immutable.width=projected.width;immutable.height=projected.height/);

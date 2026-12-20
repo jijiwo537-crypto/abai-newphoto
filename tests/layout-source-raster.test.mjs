@@ -1,9 +1,10 @@
+import {creativeSource} from './creative-source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const layout=readFileSync(new URL('../components/LayoutPhotoSurface.tsx',import.meta.url),'utf8');
 const seam=readFileSync(new URL('../components/SeamlessLayout.tsx',import.meta.url),'utf8');
-const creative=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
+const creative=creativeSource();
 test('ordinary and fused layout capture the non-bubbling strip transform event',()=>{
  for(const s of [layout,seam]){
   assert.match(s,/addEventListener\('abai-preview-transform',paint,true\)/);

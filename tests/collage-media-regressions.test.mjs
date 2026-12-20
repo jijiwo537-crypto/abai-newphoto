@@ -1,9 +1,10 @@
+import {creativeSource} from './creative-source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const grid = readFileSync(new URL('../components/GridLayoutTool.tsx', import.meta.url), 'utf8');
-const creative = readFileSync(new URL('../components/CollageTool.tsx', import.meta.url), 'utf8');
+const creative = creativeSource();
 
 test('classic media uses a shared affine preview transform, not per-child CSS zoom layout', () => {
   const block = grid.slice(grid.indexOf('// CSS zoom 會重排每個子元素'), grid.indexOf('// CSS zoom 會重排每個子元素') + 469);

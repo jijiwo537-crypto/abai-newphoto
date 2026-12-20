@@ -46,7 +46,7 @@ test('softll diffusion displays 0–100, maps to optical 10–100, and preserves
 });
 test('every effect detail shares fixed full-width geometry and both soft lights default to 20',()=>{
  const editor=readFileSync(new URL('../components/ImageEditor.tsx',import.meta.url),'utf8');
- const shared=readFileSync(new URL('../components/GridLayoutTool.tsx',import.meta.url),'utf8');
+ const shared=readFileSync(new URL('../components/GridLayoutTool.tsx',import.meta.url),'utf8')+'\n'+readFileSync(new URL('../utils/fxParamDefaults.ts',import.meta.url),'utf8'); // 拼圖特效參數表已移到 fxParamDefaults.ts
  const art=readFileSync(new URL('../components/ArtStudio.tsx',import.meta.url),'utf8');
  assert.doesNotMatch(editor+shared,/fxRows|fxRowH|height: fxDetailOpen \? '11rem'/);
  assert.match(editor,/soft: 0, softThreshold: 80/);

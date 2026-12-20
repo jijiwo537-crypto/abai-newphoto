@@ -27,9 +27,9 @@ test('startup position is captured before paint and is not tied to live flex cen
 test('language dialog contains only the title and language choices',()=>{
  const source=fs.readFileSync('components/HomePage.tsx','utf8');
  const dialog=source.slice(source.indexOf('{settingsOpen &&'),source.indexOf('{/* --- 聯絡方式'));
- assert.match(dialog,/aria-label=\{SETTINGS_TITLE\[settingsPage\]\}/);
- assert.match(dialog,/setSettingsPage\('language'\)/);
- assert.doesNotMatch(dialog,/<h3|<p /);
+ // v134 起設定改成個人頁分組（常見問題、應用程式詳情有段落文字），標題也經過翻譯
+ assert.match(dialog,/aria-label=\{t\(SETTINGS_TITLE\[settingsPage\]\)\}/);
+ assert.match(dialog,/settingsPage === 'language'[\s\S]*LOCALES\.map/);
  const locale=fs.readFileSync('utils/locale.ts','utf8');
  assert.doesNotMatch(locale,/locale === getLocale\(\).*return/);
  assert.match(locale,/location.reload\(\)/);

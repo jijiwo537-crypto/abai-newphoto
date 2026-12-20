@@ -1,8 +1,9 @@
+import {creativeSource} from './creative-source.mjs';
 import { loadUtility } from './support/load-utility.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-const creative = readFileSync(new URL('../components/CollageTool.tsx', import.meta.url), 'utf8');
+const creative = creativeSource();
 const classic = readFileSync(new URL('../components/GridLayoutTool.tsx', import.meta.url), 'utf8');
 const {shapeMiterLimit:miter}=await loadUtility('gridShapePaint');
 const {creativePreviewFit:fit}=await loadUtility('collageGeometry');
@@ -25,7 +26,7 @@ test('deforming a path does not switch its acute corners to a bevel', () => {
   assert.ok(creative.includes('ctx.miterLimit = shapeMiterLimit(bw, bh)'));
   assert.ok(classic.includes('ctx.miterLimit = shapeMiterLimit(drawW, drawH)'));
   assert.ok(classic.includes('ctx.miterLimit = shapeMiterLimit(fw, fh)'));
-  assert.ok(classic.includes('target.miterLimit = shapeMiterLimit(w, h, 12)'));
+  assert.ok(readFileSync(new URL('../utils/gridShapePaint.ts', import.meta.url), 'utf8').includes('target.miterLimit = shapeMiterLimit(w, h, 12)'));
 });
 test('pattern pages restore the original left icon rail and independent content scroll', () => {
   const block = creative.slice(creative.indexOf("{activeTab === 'shape' && <div"));

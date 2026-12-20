@@ -1,5 +1,6 @@
+import {creativeSource} from './creative-source.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
-const s=fs.readFileSync('components/CollageTool.tsx','utf8');
+const s=creativeSource();
 test('only centre photo painting requests swap dimming',()=>{
  assert.match(s,/allowDim = false/);assert.match(s,/isMain && allowDim && hover\?\.kind==='region'/);
  assert.match(s,/offs\.ix, offs\.iy, iw, ih, kIn, true/);
@@ -30,7 +31,7 @@ test('base-photo composition persists back to the region and offscreen renders e
 test('single imported base image shares the editor and rendered adjusted source',()=>{
  assert.match(s,/selectedRegionPhoto \?\? \(baseSelected \? 0 : null\)/);
  assert.match(s,/regionForPaint\?\.photos.length === 1/);
- assert.match(s,/i===editRegionIndex \? \{\.\.\.p,\.\.\.d\}/);
+ assert.match(s,/i===liveEditIdx \? \{\.\.\.p,\.\.\.d\}/);
 });
 test('selected base frame retains full stroke on all four clipped edges',()=>{
  assert.match(s,/t\.x\+r\.x\*t\.w\)\*s\*kIn\+uiPx\/2/);

@@ -1,3 +1,4 @@
+import {creativeSource} from './creative-source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -57,7 +58,7 @@ test('dark feedback uses one full-resolution RGB cache, preserving alpha and ori
 });
 test('four-photo shortcut ends with the cross-page special overlay without changing catalog indices',()=>{
  assert.deepEqual(quickPhotoTemplateIndices(4),[0,1,2,5]);assert.equal(photoTemplates(4)[quickPhotoTemplateIndices(4)[3]].name,'上下雙層方形');
- const c=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
+ const c=creativeSource();
  assert.match(c,/aria-label="所有圖片佈局"[\s\S]*?<circle cx="5"/);assert.match(c,/aria-label="返回圖片排版"/);
  assert.match(c,/absolute inset-0 z-\[61\]/);assert.doesNotMatch(c,/max-h-56.*data-photo-layout-options/);
  assert.match(c,/if\(JSON.stringify\(hover\)!==JSON.stringify\(swapHoverRef.current\)\)/);
@@ -89,8 +90,8 @@ test('painting uses the original decoded images, exact shared boundaries and cov
  assert.equal(ctx.globalCompositeOperation,'copy');assert.ok(calls[0][3]<1200);
 });
 test('imports, gestures, drafts and readonly IG statistics are wired into the mounted tools',()=>{
- const app=readFileSync(new URL('../App.tsx',import.meta.url),'utf8'),creative=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8'),grid=readFileSync(new URL('../components/GridLayoutTool.tsx',import.meta.url),'utf8'),ig=readFileSync(new URL('../components/IgPreview.tsx',import.meta.url),'utf8');
- assert.match(app,/handleImportToCollage[\s\S]*?\.slice\(0, 9\)/);assert.match(creative,/slice\(0, CREATIVE_PHOTO_LIMIT\)/);assert.doesNotMatch(creative,/pendingExtrasRef/);
+ const app=readFileSync(new URL('../App.tsx',import.meta.url),'utf8'),creative=creativeSource(),grid=readFileSync(new URL('../components/GridLayoutTool.tsx',import.meta.url),'utf8'),ig=readFileSync(new URL('../components/IgPreview.tsx',import.meta.url),'utf8');
+ assert.match(app,/handleImportToCollage[\s\S]*?\.slice\(0, template\?\.count \?\? 9\)/);assert.match(creative,/slice\(0, CREATIVE_PHOTO_LIMIT\)/);assert.doesNotMatch(creative,/pendingExtrasRef/);
  assert.match(creative,/nextCanvasRatio\(current,portrait,landscape,!!photoRegion\?\.landscape\)/);assert.match(creative,/onPointerDownCapture=\{regionPointerDown\}/);
  assert.match(creative,/if\(second\)cancelRegionHold\(\)/);assert.match(creative,/photoRegion: photoRegionRef.current/);assert.match(creative,/loadRegion\(st.photoRegion\)/);
  assert.match(grid,/const LONG_PRESS_MS = 304/);assert.doesNotMatch(grid,/border-2 border-white\/80/);
@@ -118,7 +119,7 @@ test('individual pan and zoom affect only the chosen source crop',()=>{
  assert.deepEqual(photoCrop(a,300,300),{sx:200,sy:0,sw:800,sh:800});
  const crop=photoCrop(b,300,300);assert.equal(crop.sw,400);assert.equal(crop.sx,320);
  assert.deepEqual(photoCrop(a,300,300),{sx:200,sy:0,sw:800,sh:800});
- const src=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
+ const src=creativeSource();
  assert.match(src,/createPortal\(<canvas ref=\{regionThumbRef\}/);
  assert.match(src,/swapPhotos\(hold.source,target\)/);
  assert.match(src,/regionTouches.current.set\(e.pointerId,\{x:p.x,y:p.y\}\);resetRegionGesture\(\)/);

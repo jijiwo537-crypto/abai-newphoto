@@ -1,3 +1,4 @@
+import {creativeSource} from './creative-source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -40,7 +41,7 @@ test('size slider maps 0–100 to existing physical 0–130 without changing sav
  assert.equal(maskTextureSizeFromUi(0),0);
  assert.ok(Math.abs(maskTextureSizeFromUi(maskTextureSizeToUi(15))-15)<1e-7);
  for(let n=0;n<=100;n++)assert.equal(maskTextureSizeToUi(maskTextureSizeFromUi(n)),n);
- const src=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
+ const src=creativeSource();
  assert.match(src,/value=\{maskTextureSizeToUi\(dotSize\)\}/);
  assert.match(src,/setDotSize\(maskTextureSizeFromUi\(v\)\)/);
 });
@@ -49,7 +50,7 @@ test('squash 0–100 represents old 20–80, centred at 50',()=>{
  for(let n=0;n<=100;n++)assert.equal(maskTextureSquashToUi(maskTextureSquashFromUi(n)),n);
 });
 test('squash participates in rendering cache, history and full-width non-stripe UI',()=>{
- const src=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
+ const src=creativeSource();
  assert.match(src,/setDotSquash\(st\.dotSquash \?\? 50\)/);
  assert.match(src,/setDotSquash\(e\.dotSquash \?\? 50\)/);
  assert.match(src,/envSrcRef.current = \{[^}]*dotSize, dotGap, dotSquash/);

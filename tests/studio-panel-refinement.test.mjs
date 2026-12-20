@@ -1,3 +1,4 @@
+import {creativeSource} from './creative-source.mjs';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,7 +20,7 @@ test('match save formats use real full-quality encoding and separate lossless pr
  assert.match(s,/exportHeic\(canvas\)/);
  assert.match(s,/canvasToUrl\(canvas, 'image\/jpeg', 1\)/);
  assert.match(s,/setFinalPreview\(previewUrl\)/);
- assert.match(s,/<SaveButton urls=\{\[finalUrl\]\}/);
+ assert.match(s,/<SaveButton [^\n]*urls=\{\[finalUrl\]\}/); // v134 前面多了「已存成可再編輯作品」的 onSaved
  assert.match(s,/finalPreview \|\| finalUrl/);
  assert.match(s,/disabled=\{format === 'heic' && !canExportHeic\(\)\}/);
  assert.match(s,/h-8 px-2.*more_horiz/);
@@ -29,7 +30,7 @@ test('art effect choices move up only within their own page',()=>{
  assert.match(s,/\.art-effect-list\{[^}]*padding-bottom:24px;box-sizing:border-box/);
 });
 test('random pattern feedback uses opaque white and a longer animation',()=>{
- const s=read('components/CollageTool.tsx');
+ const s=creativeSource();
  const block=s.slice(s.indexOf("{transform:'rotate(0deg) scale(1)'",s.indexOf('bottom: motionUiOn ? 76 : 0')),s.indexOf('{/* 動畫頁的播放列'));
  assert.match(block,/duration:680/);
  assert.match(block,/border-0 text-white active:scale-90/);
@@ -37,7 +38,7 @@ test('random pattern feedback uses opaque white and a longer animation',()=>{
  assert.ok(!block.includes('text-white/40'));
 });
 test('creative reset sits lower without moving animation playback controls',()=>{
- const s=read('components/CollageTool.tsx');
+ const s=creativeSource();
  assert.match(s,/bottom: motionUiOn \? 76 : 0/);
  assert.match(s,/p-3 bg-transparent border-0 text-white/);
 });

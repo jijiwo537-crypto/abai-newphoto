@@ -10683,7 +10683,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     setActivePageIndex(prev => remap(prev));
   };
 
-  const [selectedRatio, setSelectedRatio] = useState(initialTemplate?.ratio ?? '3:4');
+  const [selectedRatio, setSelectedRatio] = useState<string>(initialTemplate?.ratio ?? '3:4') /* 實際也會有 2:3、9:16、4:5（版面頁形） */;
   const [isLandscape, setIsLandscape] = useState(false);
   const changePageShape = (ratio = selectedRatio, landscape = isLandscape) => {
     // 改頁面之前先把舊版面凍結。使用者明確改過的版面比例、方向、裁切或變形絕不能蓋掉

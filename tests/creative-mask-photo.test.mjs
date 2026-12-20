@@ -1,8 +1,9 @@
+import {creativeSource} from './creative-source.mjs';
 import { loadUtility } from './support/load-utility.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-const source=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
+const source=creativeSource();
 const {resolveMaskPhotoTransform:resolve}=await loadUtility('collageGeometry');
 test('custom mask legacy crop and resized layout preserve cover without empty edges',()=>{
   const initial=resolve(null,600,800,300,800);

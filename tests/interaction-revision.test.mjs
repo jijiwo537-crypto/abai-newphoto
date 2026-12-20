@@ -1,3 +1,4 @@
+import {creativeSource} from './creative-source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -42,7 +43,7 @@ test('classic and creative use identical object idle defaults', async () => {
 });
 
 test('drag-to-pinch preserves the committed position; thumbnails are keyed to their photo', () => {
-  const creative = source('components/CollageTool.tsx');
+  const creative = creativeSource();
   const branch = creative.slice(creative.indexOf('} else if (activePointers.current.size === 2 && !regionScenePinch.current && selectedTarget)'), creative.indexOf('} else if (activePointers.current.size === 2 && !regionScenePinch.current && !motionLockRef.current && (baseSelectedRef.current'));
   assert.match(branch, /flushMoveNow\(\)/);
   assert.doesNotMatch(branch, /initX|initY|setHoles/);
@@ -58,22 +59,18 @@ test('curves float without a panel or grid backdrop and retain their established
   assert.match(editor, /transparent 5rem, #111111 5rem/);
 });
 
-test('touch devices retain parallax while overscroll remains contained', () => {
+test('home overscroll remains contained on every device', () => {
+  // v134 首頁已拿掉捲動視差；觸控與滑鼠共用同一條「不回彈」規則
   const home = source('components/HomePage.tsx');
-  assert.match(home, /libLiftRef\.current = reduceMotion\.current \? 0/);
   const css = source('styles.css');
-  assert.match(css, /@media\s*\(pointer:\s*coarse\)/);
+  assert.match(css, /\.home-scroll \{ overscroll-behavior-y: none; \}/);
   assert.doesNotMatch(home, /matchMedia\('\(pointer: coarse\)'\)/);
-  const touchRules = css.slice(css.indexOf('@media (pointer: coarse)'), css.indexOf('/* 首頁使用透明狀態列'));
-  assert.doesNotMatch(touchRules, /animation:\s*none|--lib-lift:\s*0/);
-  assert.match(touchRules, /overscroll-behavior-y:\s*none/);
-  assert.match(home, /const h = rangeWritten\.current > 0 \? rangeWritten\.current/);
 });
 
 test('parallax has one property owner from first layout and neutral black panels', () => {
  const home=source('components/HomePage.tsx');
- assert.match(home,/const cssTimeline = useRef\(typeof CSS/);
- assert.match(home,/const y = rawY \* edge \* edge \* \(3 - 2 \* edge\)/);
+ // v134 首頁已拿掉捲動視差，僅保留玻璃面板與緩動曲線本身的檢查
+ assert.doesNotMatch(home,/libLiftRef|cssTimeline/);
  for(const file of ['components/HomePage.tsx','components/ImageEditor.tsx']){
   assert.match(source(file),/PREMIUM_GLASS/);
   assert.doesNotMatch(source(file),/rgba\(30,32,37,.84\)/);

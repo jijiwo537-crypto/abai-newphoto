@@ -1,9 +1,10 @@
+import {creativeSource} from './creative-source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
-const creative=fs.readFileSync('components/CollageTool.tsx','utf8');
+const creative=creativeSource();
 const classic=fs.readFileSync('utils/gridShapePaint.ts','utf8')+'\n'+fs.readFileSync('components/GridLayoutTool.tsx','utf8');
 const compile=s=>ts.transpileModule(s,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 test('rapid pinch events accumulate distance but commit only the latest frame',()=>{
@@ -42,7 +43,7 @@ test('plain selection changes do not invalidate the high-resolution scene callba
   assert.ok(!/\b(selectedTarget|selectedPatternSide|baseSelected)\b/.test(deps));
   assert.ok(deps.includes('shapeSel ? selectedObj : null'),'only nonrectangular image outlines require scene repaint on selection');
   assert.ok(creative.includes('selectedPattern && !animRef.current && !composeState'));
-  assert.ok(body.includes('chromeSelectionRef.current'));
+  assert.ok(body.includes('chromeSelectionRef')&&creative.includes('= chromeSelectionRef.current')); // 本體在 utils/collageScene.ts
 });
 test('outer contour bounds grow continuously without changing the shape size',()=>{
   const start=classic.indexOf('export const compositeOutlineInk =');

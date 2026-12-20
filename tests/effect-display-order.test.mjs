@@ -32,7 +32,7 @@ test('saved IDs and chosen lowfi defaults are retained with the new names', () =
   const lowfi = source.slice(source.indexOf("id:'fxLowfi'"), source.indexOf("id:'fxExposureSpill'"));
   assert.match(lowfi, /id:'fxLowfiGrain'[^\n]*\n\s*\{id:'fxLowfiFilter'/);
   assert.match(lowfi, /c=\(\(c-\.5\)\*\(1\.\+fxLowfiContrast\*\.004\)\+\.5\)\*exp2/);
-  for (const file of ['components/ImageEditor.tsx','components/GridLayoutTool.tsx']) {
+  for (const file of ['components/ImageEditor.tsx','utils/fxParamDefaults.ts'] /* 拼圖特效清單已移到 fxParamDefaults.ts */) {
     assert.match(fs.readFileSync(file,'utf8'), /orderEffectCards</);
   }
 });

@@ -1,10 +1,11 @@
+import {creativeSource} from './creative-source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
-const collage=read('../components/CollageTool.tsx'),fx=read('../utils/photoFx.ts'),gl=read('../utils/glEffects.ts'),panel=read('../components/GridLayoutTool.tsx');
+const collage=creativeSource(),fx=read('../utils/photoFx.ts'),gl=read('../utils/glEffects.ts'),panel=read('../components/GridLayoutTool.tsx');
 test('background work cannot force itself through a held interaction timeout',async()=>{
  let time=0;const queue=[];
  const context={performance:{now:()=>time},setTimeout:(fn,ms)=>queue.push({at:time+ms,fn}),Symbol,Set,Date};
