@@ -73,8 +73,9 @@ export function useNativeEditPreview(o: {
   srcCrop?: () => { crop: { x: number; y: number; w: number; h: number }; w: number; h: number } | null;
   /** 12/21 第五輪：照片的轉向翻轉（位元：0～3＝順時針轉幾個 90 度、4＝左右翻、8＝上下翻）。原生先轉好再裁；srcCrop 的寬高要是轉好之後的 */
   orient?: () => number;
-  /** 12/21 第五輪：拉正角度、構圖縮放平移：整個構圖的仿射矩陣（網頁 geoAffine：原圖 y 朝下 → 構圖後）、原圖寬高、構圖後寬高。有它就不看 orient、srcCrop */
-  affine?: () => { m: number[]; srcW: number; srcH: number; outW: number; outH: number } | null;
+  /** 12/21 第五輪：拉正角度、構圖縮放平移、梯形：整個構圖的矩陣（6 個數＝網頁 geoAffine 仿射；9 個數＝geoHomography 投影，原圖 y 朝下 → 構圖後）、
+      原圖寬高、構圖後寬高、原圖每像素大約被放大幾倍（scale）。有它就不看 orient、srcCrop */
+  affine?: () => { m: number[]; srcW: number; srcH: number; outW: number; outH: number; scale: number } | null;
 }) {
   const st = useRef<{ restore: (() => void) | null; api: Api | null; listener: { remove(): void } | null; want: number; timer: number; cubeSig: string; cube64: string;
     shownView: string | undefined; shownGeom: string; shownPath: string; inflight: number; inflightAt: number; pending: boolean; raf: number; watch: number; lastP: unknown; baking: boolean; warmed: boolean }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '', shownView: undefined, shownGeom: '', shownPath: '', inflight: -1, inflightAt: 0, pending: false, raf: 0, watch: 0, lastP: undefined, baking: false, warmed: false });
@@ -186,10 +187,9 @@ export function useNativeEditPreview(o: {
     if (sc) { const c = sc.crop, s0 = sub ?? [0, 0, 1, 1];
       sub = [c.x + s0[0] * c.w, c.y + s0[1] * c.h, s0[2] * c.w, s0[3] * c.h];
       if (maxSide > 0) maxSide = Math.round(maxSide * Math.max(sc.w, sc.h) / Math.max(1e-6, Math.max(c.w * sc.w, c.h * sc.h))); }
-    /* 構圖矩陣：網頁工作圖長邊 M 對應構圖後長邊；原圖每像素被矩陣放大 √|det| 倍 → 原圖要解到 原圖長邊 × M ÷ 構圖後長邊 ÷ √|det| */
+    /* 構圖矩陣：網頁工作圖長邊 M 對應構圖後長邊；原圖每像素被矩陣放大 scale 倍 → 原圖要解到 原圖長邊 × M ÷ 構圖後長邊 ÷ scale */
     const af = o.affine?.() ?? null;
-    if (af && maxSide > 0) { const det = Math.sqrt(Math.abs(af.m[0] * af.m[3] - af.m[1] * af.m[2])) || 1;
-      maxSide = Math.round(Math.max(af.srcW, af.srcH) * maxSide / Math.max(1, af.outW, af.outH) / det); }
+    if (af && maxSide > 0) maxSide = Math.round(Math.max(af.srcW, af.srcH) * maxSide / Math.max(1, af.outW, af.outH) / (af.scale || 1));
     /* 12/21：照片的圓角（網頁畫布 rounded-sm，放大時跟著放大）：原生只把畫面上看得到的那幾個照片角切圓，跟網頁一樣 */
     const rad = (parseFloat(getComputedStyle(cv).borderTopLeftRadius) || 0) * (cv.offsetWidth > 0 ? r.width / cv.offsetWidth : 1);
     const near = (a: number, z: number) => Math.abs(a - z) <= 0.5;

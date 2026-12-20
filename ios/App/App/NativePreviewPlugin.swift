@@ -43,7 +43,8 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
     /// 跟網頁 compose 同一個順序：先翻轉、再轉，之後 sub（裁切＋看得到的那塊）以轉好的照片為準
     var orient = 0 { didSet { if orient != oldValue { setNeedsDisplay() } } }
     /// 12/21 第五輪（修圖預覽）：拉正角度、構圖縮放平移時整個構圖是一個仿射矩陣（網頁 geoAffine，y 朝下、原圖像素為單位）。
-    /// 10 個數：矩陣 a b c d e f、原圖寬高、構圖後寬高。有它就不看 orient；sub 以構圖後的照片為準
+    /// 10 個數：矩陣 a b c d e f、原圖寬高、構圖後寬高。13 個數（梯形）：3×3 投影矩陣 9 個、原圖寬高、構圖後寬高。
+    /// 有它就不看 orient；sub 以構圖後的照片為準
     var affine: [CGFloat]? = nil { didSet { if affine != oldValue { setNeedsDisplay() } } }
     var onDrawn: ((Int) -> Void)?
     /// 日期戳記（nil＝不印）。印在看得到的那一塊的右下角，跟拍出來的照片同一個位置
@@ -121,6 +122,23 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
                 .concatenating(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: a[9]))
                 .concatenating(CGAffineTransform(scaleX: kx, y: kx))
             img = img.clampedToExtent().transformed(by: t).cropped(to: CGRect(x: 0, y: 0, width: (a[8] * kx).rounded(), height: (a[9] * kx).rounded()))
+        } else if let a = affine, a.count == 13, !fill, a[9] > 0, a[10] > 0, a[11] > 0, a[12] > 0, let f = CIFilter(name: "CIPerspectiveTransform") {
+            /* 梯形：網頁 geoHomography 的 3×3 投影矩陣（列優先，原圖 y 朝下 → 構圖後 y 朝下，原圖像素為單位）。
+               透視轉換是把「輸入圖範圍的四個角」搬到指定位置：先把邊緣往外延伸 2 像素（裁切框邊上不會有半透明毛邊），
+               再用矩陣算出這個延伸後範圍四個角的位置（解碼座標 y 朝上、k 倍 ↔ 原圖 y 朝下） */
+            let e0 = img.extent, kx = e0.width / a[9], ky = e0.height / a[10], oh = a[12]
+            let base = img.transformed(by: CGAffineTransform(translationX: -e0.minX, y: -e0.minY))
+            let r = CGRect(x: -2, y: -2, width: e0.width + 4, height: e0.height + 4)
+            let P = { (x: CGFloat, y: CGFloat) -> CIVector in
+                let sx = x / kx, sy = a[10] - y / ky, w = a[6] * sx + a[7] * sy + a[8]
+                let X = (a[0] * sx + a[1] * sy + a[2]) / w, Y = (a[3] * sx + a[4] * sy + a[5]) / w
+                return CIVector(x: X * kx, y: (oh - Y) * kx) }
+            f.setValue(base.clampedToExtent().cropped(to: r), forKey: kCIInputImageKey)
+            f.setValue(P(r.minX, r.maxY), forKey: "inputTopLeft"); f.setValue(P(r.maxX, r.maxY), forKey: "inputTopRight")
+            f.setValue(P(r.maxX, r.minY), forKey: "inputBottomRight"); f.setValue(P(r.minX, r.minY), forKey: "inputBottomLeft")
+            /* 輸出一定是完整的構圖框（從 0 開始）：萬一照片沒蓋滿（理論上自動蓋滿會蓋滿），後面算 sub、縮放才不會錯位 */
+            let R = CGRect(x: 0, y: 0, width: (a[11] * kx).rounded(), height: (oh * kx).rounded())
+            if let o = f.outputImage { img = o.cropped(to: R).composited(over: CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: R)) }
         } else if orient != 0, !fill {
             /* CIImage 是 y 朝上：畫面上順時針轉 q×90° ＝ 數學上轉 -q×90°；用整數的 cos/sin，轉完的範圍不會有小數誤差 */
             let q = orient & 3, e0 = img.extent
@@ -292,7 +310,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         if let a = call.getDouble("amount") { v.amount = a }
         if let s = call.getInt("seq") { v.seq = s }
         if let o = call.getInt("orient") { v.orient = o & 15 }
-        if let a = call.getArray("affine") as? [Double] { v.affine = a.count == 10 && a.allSatisfy({ $0.isFinite }) ? a.map { CGFloat($0) } : nil }
+        if let a = call.getArray("affine") as? [Double] { v.affine = (a.count == 10 || a.count == 13) && a.allSatisfy({ $0.isFinite }) ? a.map { CGFloat($0) } : nil }
         if let a = call.getArray("sub") as? [Double], a.count == 4, a[2] > 0, a[3] > 0 { v.sub = CGRect(x: a[0], y: a[1], width: a[2], height: a[3]) }
         else if call.getArray("sub") != nil || call.getBool("noSub") == true { v.sub = nil }
         if let b = call.getString("cube"), let n = call.getInt("cubeSize") {

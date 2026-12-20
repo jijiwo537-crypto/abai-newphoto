@@ -3894,7 +3894,14 @@ async function scenarioPro(run: string) {
           if ((window as any).__abaiEditZoomTo?.(3)) { await sleep(1500); await compare('轉 90 度＋翻轉＋拉正＋裁切＋放大 3 倍'); (window as any).__abaiEditZoomTo(1); await sleep(1000); }
           (window as any).__abaiQaSetGeo({ ...G0, zoom: 1.6, offset: { x: 0.08, y: -0.05 } }); await sleep(2500);
           await compare('構圖放大 1.6 倍＋平移');
-          (window as any).__abaiQaSetGeo({ ...G0, angle: 0, zoom: 1, offset: { x: 0, y: 0 } }); await sleep(2500);
+          /* 梯形（透視）：原生用同一份 geoHomography 投影矩陣做透視轉換 */
+          (window as any).__abaiQaSetGeo({ ...G0, zoom: 1, offset: { x: 0, y: 0 }, keyV: 25 }); await sleep(3000);
+          await compare('垂直梯形 25');
+          (window as any).__abaiQaSetGeo({ ...G0, quarter: 1, angle: 5, keyV: -15, keyH: 20, aspect: 'free', crop: { x: 0.1, y: 0.15, w: 0.75, h: 0.65 } }); await sleep(3000);
+          await compare('轉 90＋拉正 5 度＋雙向梯形＋裁切');
+          if ((window as any).__abaiEditZoomTo?.(3)) { await sleep(1500); await compare('轉 90＋拉正＋雙向梯形＋裁切＋放大 3 倍'); (window as any).__abaiEditZoomTo(1); await sleep(1000); }
+          (window as any).__abaiQaSetGeo({ ...G0, angle: 0, zoom: 1, offset: { x: 0, y: 0 }, keyV: 0, keyH: 0 }); await sleep(2500);
+          lines.push(state()?.shown ? '✓ 構圖全部還原後原生接回' : '✗ 構圖全部還原後原生沒有接回');
         } else lines.push('（找不到設定構圖的測試接口）');
         /* 拖滑桿：拖動中（按著）跟放手停一下（放手）都是原生畫：兩張要一樣 */
         const st0 = state();
