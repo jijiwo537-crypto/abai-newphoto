@@ -32,11 +32,19 @@
   - 創意拼圖捏合：還有 3 次單格閃動。已用 9f4aaba2 修：捏合中畫整張、最多 2 倍清楚度。
   - 佔比第一格 58ms（要 ≤50）。預先解碼證實無效，已撤回；3667fa01 加了分段計時，下次看 photoSink／photoLazy／photoDraw 哪個大再修。
 
+## 12/21 第二輪實機（9f4aaba2，報告 ~/Library/Application Support/ABAI-QA-1221-9f4aaba2/run.Scb7Hesj/results/）
+- 3/4 過：佔比第一格 45ms ✓（photoDraw 22ms 佔大部分）、拖照片 ✓、拼圖實際操作 ✓。
+- 捏合沒過：05／07／08／10 各 1 格。原因（8cc257b6 已修）：
+  ① 放大一點每格手指只動 0.75 點，單指要滿 3 點才切同一層畫 → 前幾格照舊挖洞、原生晚一格。改兩指一動就切換。
+  ② 同一層畫時畫布是放大後的局部畫布，鏡頭縮小露出沒畫的外圈 → 底下慢幾版的原生露出來。改看 __abaiWin（真的畫到的範圍），不是整張就先整張重畫。
+  ③ 放手立刻挖洞交回，原生還在收放手後陸續送的新位置 → 一格對不上。改等 NativeCollageLayer.quiet()（沒有延後／排隊、位置最後變動那一版已畫在位置上）連續 3 格才交回，最多 1.5 秒。
+- 8cc257b6 另外：修圖預覽原生（abaiNativeEdit）預設打開，拖滑桿中不再換回網頁、每格送新色表；跨頁拼圖互換震動＋layoutSwapHaptic；editCollagePinchFilm（編輯裡的拼圖跑同一套捏合錄影）。
+
 ## 下一步
-1. 裝 9f4aaba2（簽章由本機處理，ID 要核對），跑 `creativePinchFilm,collageOccupancyFirst,creativeDragFilm,collageTour`。
-2. 依佔比分段結果修第一格。
-3. 還沒處理：套整體特效（柔光等）時的手勢變黑（網頁畫太慢，需要原生合成上層）；編輯裡的拼圖（單一畫面模式）縮放「看起來怪」，要先錄到畫面；跨頁拼圖互換震動。
-4. 之後進第一階段完整版：原生合成上層、全原生手勢。
+1. 裝 8cc257b6，跑 `creativePinchFilm,editCollagePinchFilm,creativeDragFilm,collageTour,collageSwapFirstDrag,layoutSwapHaptic,nativeEditPreview,tuneEditCollage`（ABAI_NAT=1）。
+2. 捏合還有異常就看新加的兩行：「手勢中網頁那層蓋滿畫面」「放手後等原生靜下來才交回」。
+3. 修圖預覽下一步：縮放、平移時原生跟著動（現在手勢中換回網頁、停 220ms 再換原生）；特效類原生即時畫。
+4. 第一階段完整版：原生合成上層（貼圖、文字、圖案）、全原生手勢。
 
 ## 跟 Codex 的協作
 - Codex 交來的差異要逐行審閱、`git apply --check`，再跑完整驗證才提交。每份都要使用者批准（自動模式會擋）。
