@@ -58,9 +58,12 @@ export function useNativeEditPreview(o: {
   maxSide?: () => number;
   /** 烤色表（RGBA8，NATIVE_EDIT_CUBE³）；濾鏡資料還沒好就回 null */
   bake: () => Uint8Array | null;
+  /** 12/21 第三輪：拖滑桿中參數只寫進編輯器的 ref、不重畫元件（FastSlider 為了順暢繞開 React），sig 要放手才會變 →
+      原生在畫面上時每格看一下 ref：物件換了就算新簽章、照樣原生換色表；ok＝這組參數還能純顏色畫（拖到銳化之類就讓回網頁） */
+  live?: { params: () => unknown; sig: () => string; ok: () => boolean };
 }) {
   const st = useRef<{ restore: (() => void) | null; api: Api | null; listener: { remove(): void } | null; want: number; timer: number; cubeSig: string; cube64: string;
-    shownView: string | undefined; inflight: number; inflightAt: number; pending: boolean; raf: number }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '', shownView: undefined, inflight: -1, inflightAt: 0, pending: false, raf: 0 });
+    shownView: string | undefined; inflight: number; inflightAt: number; pending: boolean; raf: number; watch: number; lastP: unknown }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '', shownView: undefined, inflight: -1, inflightAt: 0, pending: false, raf: 0, watch: 0, lastP: undefined });
   const oRef = useRef(o); oRef.current = o;
   /* 測試切換開關時要重新判斷（開關存在 localStorage，改了不會自己重畫） */
   const [, setTick] = useState(0);
@@ -68,7 +71,45 @@ export function useNativeEditPreview(o: {
   const on = isNative() && nativeEditEnabled() && o.eligible && !!o.path;
 
   /* 不再符合（空間類效果、放大手勢、離開）：同步把網頁畫布放回來，原生那張留著不用管 */
-  const unpunch = () => { const s = st.current; s.want = -1; s.pending = false; if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; } if (s.restore) { s.restore(); s.restore = null; diag.shown = false; } };
+  const unpunch = () => { const s = st.current; s.want = -1; s.pending = false; if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; } if (s.watch) { cancelAnimationFrame(s.watch); s.watch = 0; } if (s.restore) { s.restore(); s.restore = null; diag.shown = false; } };
+  /** 現在的顏色簽章：拖動中看 ref（live），不然看 React 狀態 */
+  const curSig = () => { const o = oRef.current; return o.live ? o.live.sig() : o.sig; };
+
+  /* 原生已經在畫面上：換一版顏色。每格最多送一版，上一版原生還沒畫好就先排著（最多等 250ms） */
+  const requestLive = () => {
+    const s = st.current;
+    if (s.raf) return;
+    s.raf = requestAnimationFrame(() => {
+      s.raf = 0;
+      if (!s.restore) return;
+      if (s.inflight > diag.drawn && performance.now() - s.inflightAt < 250) {
+        s.pending = true;
+        /* 保險：上一版的「畫好了」一直沒回來，最後的顏色也要送出去（不然放手後停在舊顏色） */
+        window.clearTimeout(s.timer);
+        s.timer = window.setTimeout(() => { if (s.pending && s.restore) { s.pending = false; void send(true).catch(() => unpunch()); } }, 260);
+        return;
+      }
+      s.pending = false; void send(true).catch((e: any) => { diag.errors++; diag.lastError = String(e?.message ?? e).slice(0, 120); unpunch(); });
+    });
+  };
+  /* 原生在畫面上時每格看一下參數 ref（只比物件是不是換了，幾乎不花時間）：拖滑桿中照樣原生換色表 */
+  const watchLive = () => {
+    const s = st.current;
+    if (s.watch || !oRef.current.live) return;
+    s.lastP = oRef.current.live.params();
+    const tick = () => {
+      s.watch = 0;
+      const L = oRef.current.live; if (!s.restore || !L) return;
+      const p = L.params();
+      if (p !== s.lastP) {
+        s.lastP = p;
+        if (!L.ok()) { unpunch(); return; }   // 拖到空間類效果（銳化…）：網頁畫布本來就照 ref 在畫，直接讓回網頁
+        if (L.sig() !== s.cubeSig) requestLive();
+      }
+      s.watch = requestAnimationFrame(tick);
+    };
+    s.watch = requestAnimationFrame(tick);
+  };
 
   /* 送一版給原生：顏色變了才重烤色表。live＝原生已經在畫面上（拖滑桿中），只換色表、不換回網頁 */
   const send = async (live: boolean) => {
@@ -83,13 +124,19 @@ export function useNativeEditPreview(o: {
       const cv = oRef.current.canvas(); if (!cv) return;
       s.restore = punchThrough(cv.parentElement ?? cv, oRef.current.hide().filter((x): x is HTMLElement => !!x));
       diag.shown = true;
+      watchLive();
+      /* 第一版在路上時又拖了：接著送最新的 */
+      if (curSig() !== s.cubeSig) requestLive();
     });
-    if (s.cubeSig !== o.sig) {
+    const sig = curSig();
+    if (live && s.cubeSig === sig && s.shownView === o.view && s.inflight > 0) return;   // 顏色、位置都沒變：不用再送
+    if (live && o.live && !o.live.ok()) { unpunch(); return; }
+    if (s.cubeSig !== sig) {
       const t0 = performance.now();
       const tex = o.bake();
       if (!tex) { if (live) unpunch(); return; }   // 濾鏡資料還沒好：先讓網頁畫
       diag.bakes++; diag.bakeMs = Math.round(performance.now() - t0); if (live) { diag.liveBakes++; diag.liveBakeMax = Math.max(diag.liveBakeMax, diag.bakeMs); }
-      s.cube64 = cubeBase64(tex, NATIVE_EDIT_CUBE); s.cubeSig = o.sig;
+      s.cube64 = cubeBase64(tex, NATIVE_EDIT_CUBE); s.cubeSig = sig;
     }
     const cv = o.canvas(); if (!cv) { if (live) unpunch(); return; }
     const r = cv.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return;
@@ -110,21 +157,7 @@ export function useNativeEditPreview(o: {
     if (!on) { unpunch(); return; }
     /* 12/21 第二階段：拖動中照樣原生。原生已經在畫面上、位置沒變，只是顏色變了：不換回網頁畫布（以前每次一拖就換回網頁、
        放手 250ms 再換原生，兩種畫法來回換）；每格最多送一版，上一版原生還沒畫好就先排著（最多等 250ms） */
-    if (s.restore && s.shownView === o.view) {
-      if (s.raf) return;
-      s.raf = requestAnimationFrame(() => {
-        s.raf = 0;
-        if (!s.restore) return;
-        if (s.inflight > diag.drawn && performance.now() - s.inflightAt < 250) {
-          s.pending = true;
-          /* 保險：上一版的「畫好了」一直沒回來，最後的顏色也要送出去（不然放手後停在舊顏色） */
-          s.timer = window.setTimeout(() => { if (s.pending && s.restore) { s.pending = false; void send(true).catch(() => unpunch()); } }, 260);
-          return;
-        }
-        s.pending = false; void send(true).catch((e: any) => { diag.errors++; diag.lastError = String(e?.message ?? e).slice(0, 120); unpunch(); });
-      });
-      return;
-    }
+    if (s.restore && s.shownView === o.view) { requestLive(); return; }
     unpunch();
     s.timer = window.setTimeout(() => { void send(false).catch((e: any) => { diag.errors++; diag.lastError = String(e?.message ?? e).slice(0, 120); }); }, 250);
     return () => window.clearTimeout(s.timer);

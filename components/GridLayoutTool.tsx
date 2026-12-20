@@ -8149,8 +8149,10 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
 
       const touch = e.touches[0];
       const previewCell = thisLayout?.images[idx];
+      /* 12/21 實機：跟著手指的縮圖只有 80 點寬，以前直接拿原圖（1200 萬像素解開 48MB），放手後節點離開畫面還解開著
+         （回主頁後還佔 72MB）→ 用預覽小副本（長邊 1024，約 3MB），看起來一樣 */
       setCellDragPreview(previewCell?.url
-        ? { src: previewCell.url, rotation: previewCell.rotation || 0 }
+        ? { src: previewSrc(previewCell.url, 0), rotation: previewCell.rotation || 0 }
         : null);
       touchStartPosRef.current = { x: touch.clientX, y: touch.clientY };
       pendingLongPressPosRef.current = { x: touch.clientX, y: touch.clientY };
@@ -9083,7 +9085,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     const t = e.touches[0];
     // 先解碼、先建立合成層；長按成立時只切可見度，不臨時建立黑色方塊。
     const polaSrc = polaCell >= 0 ? photoCellOf(fImg.shapeFrameOpts || {}, polaCell).imageSrc! : '';
-    const dragPoster = polaCell >= 0 ? polaSrc : fImg.isVideo ? (fImg.poster || fImg.src) : fImg.src;
+    /* 12/21：跟著手指的縮圖用預覽小副本（同上，不為 80 點的縮圖解開整張原圖） */
+    const dragPoster = previewSrc(polaCell >= 0 ? polaSrc : fImg.isVideo ? (fImg.poster || fImg.src) : fImg.src, 0);
     setFloatDragPreloadSrc(dragPoster);
     floatSwapRef.current = {
       id: fImg.id, src: polaCell >= 0 ? polaSrc : fImg.src, cell: polaCell,

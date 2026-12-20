@@ -317,7 +317,7 @@ export function nativeCollageLayerWanted(): boolean {
 
 /** 畫照片格子時的接收者：paintPhotoRegion 對這張畫布畫照片前先問它，收下就只挖空 */
 /** punch＝原生已經接手（挖空、不畫照片）；false＝原生還沒畫出第一格，照片網頁照畫，只記下格子先交給原生畫 */
-type Sink = { spatial?: boolean; solo?: boolean; canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean; web?: Map<string, string>; known?: CollagePositions; rect?: DOMRect };
+type Sink = { spatial?: boolean; solo?: boolean; soloWeb?: boolean; canvas: HTMLCanvasElement; cells: CanvasCell[]; punch: boolean; web?: Map<string, string>; known?: CollagePositions; rect?: DOMRect };
 let sink: Sink | null = null;
 /** 給專業測試看的狀態：收到幾格、幾格沒有原生路徑、挖空幾格、送幾次、原生畫好第幾版 */
 const cubeSeen = new Set<string>();
@@ -326,7 +326,7 @@ let frameStale = 0, frameFresh = 0;
 /** 這一格色表是新算好的照片；上一次真的送出去的各照片色表；上一次全部照片一起換新的時間 */
 const framePaths = new Set<string>(), sentCube = new Map<string, string | undefined>();
 let lastSyncAt = 0;
-const diag = { cubeBack: 0, cubeBackWhy: '', unsync: 0, cubeDistinct: 0, cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, waitMove: 0, waitWhy: '', solo: 0, hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, syncRescue: 0, staleBack: 0, staleNone: 0, staleBusy: 0, recolour: 0, recolourWeb: 0, spatialRect: '', nativeColour: 0, nativeColourFail: 0, waitMoveSkip: 0, missKeys: '', webMotion: 0 };
+const diag = { cubeBack: 0, cubeBackWhy: '', unsync: 0, cubeDistinct: 0, cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, waitMove: 0, waitWhy: '', solo: 0, hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, syncRescue: 0, staleBack: 0, staleNone: 0, staleBusy: 0, recolour: 0, recolourWeb: 0, spatialRect: '', nativeColour: 0, nativeColourFail: 0, waitMoveSkip: 0, missKeys: '', webMotion: 0, wmNoImg: 0 };
 (globalThis as unknown as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
 const geoed = (photo: RegionPhoto) => {
@@ -420,6 +420,7 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   sink.cells.push({ gk, src: photo.origSrc || photo.src, path, l, t, r, b, ix: cellIx, iy: cellIy, iw: cellIw, ih: cellIh, cube: cube || undefined, ...(gcube ? { gcube } : {}), optics: op?.optics, ...(dim ? { dim: true } : {}) });
   diag.cells++;
   if (!sink.punch) return false;
+  if (sink.soloWeb) { diag.webMotion++; return false; }   // 單一畫面模式手勢中：網頁那層不透明、照片自己畫（見 begin）
   if (webMotion && !sink.solo && !sink.spatial && !op?.optics) { diag.webMotion++; return false; }
   /* 單一畫面模式：網頁那層是透明的（底色也沒畫），照片不用挖洞、不用等位置；只有原生還沒解好的新照片網頁先自己畫 */
   if (sink.solo) { if (sink.known && !sink.known.has(path)) { diag.waitNew++; return false; } diag.punched++; return true; }
@@ -671,6 +672,11 @@ export class NativeCollageLayer {
     if (!this.api) { void this.start(); return; }
     if (!this.ready) diag.notReady++;
     sink = { canvas, cells: [], punch: this.ready, known: this.known, solo: this.ready && this.solo, spatial: !!this.spatial };
+    /* 12/21 第三輪（編輯裡的拼圖捏合，實機原生落後 1～3 版、最多差 478 點）：單一畫面模式手勢中也改同一層畫 ——
+       原生照樣收單一畫面的每一格（底色、照片都在底下跟著畫），網頁那層這段時間不透明、底色和照片自己畫（跟手、沒有兩層要對齊）；
+       放手等原生靜下來（CollageTool 的 settle）再把網頁那層清透明交回。呼叫端（CollageTool）只在照片都只有顏色調整、
+       沒有整體特效時才在單一畫面模式打開 webMotion（光學特效網頁畫太慢） */
+    sink.soloWeb = !!sink.solo && webMotion && !this.spatial && !(global && hasPhotoFx(global));
     if (sink.solo) diag.solo++;
   }
 
@@ -1121,7 +1127,15 @@ const takePhotoCellNoted: typeof takePhotoCell = (ctx, photo, crop, dx, dy, dw, 
 };
 (globalThis as { __abaiPhotoCellSink?: typeof takePhotoCell }).__abaiPhotoCellSink = takePhotoCellNoted;
 /** 單一畫面模式：這張畫布現在由原生畫底色＋照片 → collageScene 不鋪底色（留透明） */
-(globalThis as { __abaiLayerSolo?: (c: HTMLCanvasElement) => boolean }).__abaiLayerSolo = (c: HTMLCanvasElement) => !!sink && sink.canvas === c && !!sink.solo;
+/* 12/21 第三輪：手勢中同一層畫照片，網頁這一格偏偏還沒有解好的照片（以前直接塗黑 → 實機「放大一點」突然黑一塊 1 格）：
+   這張原生這一格有收到（底下照樣在畫）就挖洞讓原生那張露出來，不塗黑 */
+(globalThis as { __abaiWmPunch?: unknown }).__abaiWmPunch = (ctx: CanvasRenderingContext2D, photo: RegionPhoto, dx: number, dy: number, dw: number, dh: number): boolean => {
+  if (!webMotion || !sink || sink.canvas !== ctx.canvas) return false;
+  const path = cellPath(photo); if (!path || !sink.cells.some(c => c.path === path)) return false;
+  ctx.save(); ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = '#000'; ctx.fillRect(dx, dy, dw, dh); ctx.restore();
+  diag.wmNoImg++; return true;
+};
+(globalThis as { __abaiLayerSolo?: (c: HTMLCanvasElement) => boolean }).__abaiLayerSolo = (c: HTMLCanvasElement) => !!sink && sink.canvas === c && !!sink.solo && !sink.soloWeb;
 /** 12/8：照片調節要不要先算 —— 這一格會被原生收下（挖空、原生從原圖套色表畫）就不用。
     只是預告：真的收不收還是 takePhotoCell 決定，沒收時呼叫端當場補算（見 collageScene 的 lazyImg） */
 export function photoCellWillTake(canvas: HTMLCanvasElement, photo: RegionPhoto): boolean {

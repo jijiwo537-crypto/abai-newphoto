@@ -4151,6 +4151,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /* 12/10 使用者回報「無法縮放到想要的大小」：上限是照網頁畫布的記憶體預算算的。
      原生單一畫面模式照片由原生用原圖直接畫到螢幕解析度，網頁畫布只剩透明的介面，不受那個預算限制 → 放大上限給到 6 倍 */
   const soloViewRef = useRef(false);
+  const soloWmOkRef = useRef(false);
   /** 這張拼圖在預算內能畫到的最大畫布倍率 */
   const maxPreviewScale = useCallback(() => {
     if (!imageState) return 1;
@@ -6061,7 +6062,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       /* 12/10 使用者：套整體特效（柔光等）後縫隙、縮放卡、縮小被裁切又回來 —— 原因是有整體光暈時退回網頁畫照片。
          原生本來就會把整張照片疊好再算一次光暈（applyOptics），所以有整體特效也改成原生畫整張 */
       const soloOk = layerOk && simpleOk && !objectsRef.current.length && (!layerSpatial || (() => { try { return localStorage.getItem('abaiSoloSpatial') !== '0'; } catch { return true; } })()) && targetCanvas === canvasRef.current && (() => { try { return localStorage.getItem('abaiCollageSolo') !== '0'; } catch { return true; } })();
-      if (targetCanvas === canvasRef.current) soloViewRef.current = soloOk;
+      if (targetCanvas === canvasRef.current) {
+        soloViewRef.current = soloOk;
+        /* 12/21 第三輪：單一畫面模式手勢中能不能改同一層畫（網頁自己畫底色＋照片）：照片都只有顏色調整、沒有整體特效才行（光學特效網頁畫太慢） */
+        soloWmOkRef.current = soloOk && !layerSpatial && !(gfx && hasPhotoFx(gfx)) && (photoRegionRef.current?.photos ?? []).every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColourOnly(p.fx as PhotoFx));
+      }
       layer?.begin(targetCanvas, layerOk, layerOk ? (split ? split.colour : gfx) : null, layerSpatial, soloOk);
       /* 原生層剛收掉、改回網頁畫：網頁那邊的照片可能還是小張，補清楚（見 ensureTiers 原生層那條） */
       if (wasLayer && !layerOk && targetCanvas === canvasRef.current) window.setTimeout(() => { if (!leavingRef.current) void ensureTiersRef.current(previewScaleRef.current / SUPERSAMPLE, false); }, 0);
@@ -6787,8 +6792,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
      ② 快速放大放手後第 183ms：放手立刻挖洞交回，原生卻還在收放手後陸續送的新位置 → 一格對不上。
         放手後網頁繼續自己畫照片，等原生沒有待送／排隊的位置、最新一版已經畫在位置上、連續 3 格都這樣，才挖洞交回（最多等 1.5 秒）
      ③ 軟切換期間網頁根本沒重畫過（只是點一下、手指抖）：放手直接關掉，不多重畫 */
+  /* 12/21 第三輪：編輯裡的拼圖（單一畫面模式）也走這條（實機：捏合原生落後 1～3 版、最多差 478 點）。
+     單一畫面模式網頁那層平常透明；手勢中改成不透明、底色＋照片網頁自己畫，原生在底下照樣畫單一畫面（見 nativeCollageLayer begin 的 soloWeb） */
   useEffect(() => {
-    if (simple) return;
     const g = globalThis as any;
     const ptrs = new Map<number, { x: number; y: number }>();
     let on = false, hard = false, wm0 = 0, settleRaf = 0, upAt = 0, calm = 0;
@@ -6819,6 +6825,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const move = (e: PointerEvent) => {
       const p = ptrs.get(e.pointerId); if (!p || hard || !allowed()) return;
       if (!nativeLayerRef.current?.active || activeTabRef.current === 'motion') return;
+      /* 單一畫面模式：只有兩指捏合才換同一層畫（單指拖照片原生本來就跟得上，網頁每格重畫整張反而多花時間）；有光學／整體特效照舊原生畫（網頁畫太慢） */
+      if (soloViewRef.current && (!soloWmOkRef.current || ptrs.size < 2)) return;
       const d = Math.hypot(e.clientX - p.x, e.clientY - p.y); if (!(d > 0)) return;
       if (!on) { on = true; wm0 = wmCount(); setWebMotion(true); }
       if (ptrs.size >= 2 || d >= 3) { hard = true; regionPaintRef.current?.(); }
@@ -7000,7 +7008,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 12/14 實機逐格（快速放大第一格）：一步放大太多（密度不夠）就走正式重畫 → 網頁先變大、原生晚一格才收到 → 照片還在 1 倍、四周黑。
        改成：這一格先動鏡頭（跟原生同一格），下一格再照同一個倍率正式重畫變清楚（位置不變，只是變清楚，兩層不會錯開） */
     const camThenSharpen=camOk&&!!base&&ratio>1&&density<1&&!!viewPinchRef.current;
-        if(camOk&&base&&(camThenSharpen||(ratio<=1?ratio>1/3&&!(partialDrawn&&ratio<1-1e-4):density>=1))){
+    const camPath=!!(camOk&&base&&(camThenSharpen||(ratio<=1?ratio>1/3&&!(partialDrawn&&ratio<1-1e-4):density>=1)));
+    /* 12/21 第三輪：測試用時間線（每次捏合更新走「只動鏡頭」還是「整張重畫」、當時同一層畫、畫布是不是局部），查單格閃一下用 */
+    {const g=globalThis as any;if(g.__abaiPinchQA){(g.__abaiPaintLog||=[]).push(`${Math.round(performance.now())}${camPath?'鏡':'畫'}${wmPinch?'M':''}${windowedNow?'局':''}k${next.k.toFixed(2)}`);if(g.__abaiPaintLog.length>80)g.__abaiPaintLog.shift();}}
+        if(camPath){
       if (camThenSharpen) {
         const pinch = viewPinchRef.current;
         requestAnimationFrame(() => {

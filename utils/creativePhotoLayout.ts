@@ -178,7 +178,8 @@ export function paintPhotoRegion(ctx: CanvasRenderingContext2D, region: PhotoReg
     const took=(globalThis as any).__abaiPhotoCellSink?.(ctx,photo,c,dx,dy,dw,dh,undefined,i===dimIndex);
     if(sect)sect.photoSink=(sect.photoSink||0)+performance.now()-t0;   // 12/21 佔比第一格：分清楚時間花在問原生、算調節還是畫照片
     if(took)return;
-    if (!img) {ctx.save();ctx.fillStyle='#0c0c0c';ctx.fillRect(dx,dy,dw,dh);ctx.restore();return;}
+    /* 12/21 第三輪：手勢中同一層畫照片時網頁還沒有這張：原生底下有在畫就挖洞讓它露出來（見 nativeCollageLayer __abaiWmPunch），不塗黑 */
+    if (!img) {if((globalThis as any).__abaiWmPunch?.(ctx,photo,dx,dy,dw,dh))return;ctx.save();ctx.fillStyle='#0c0c0c';ctx.fillRect(dx,dy,dw,dh);ctx.restore();return;}
     /* 調節延後算的照片（原生原本要收、結果沒收）：現在才算（見 collageScene 的 lazyImg） */
     const lazy=(photo as any).lazyImg as (()=>HTMLImageElement|null|undefined)|undefined;
     if(lazy){const tl=performance.now();const li=lazy();if(li)img=li;if(sect)sect.photoLazy=(sect.photoLazy||0)+performance.now()-tl;}

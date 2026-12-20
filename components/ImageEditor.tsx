@@ -6560,10 +6560,11 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
      停手後由原生從原圖畫（見 utils/nativeEditPreview.ts）。空間類效果、RAW、遮色片照舊網頁畫 */
   const nativeEditPath = nativePathOf(activeSrc ?? undefined) ?? null;
   /* 12/21 第二階段：拖滑桿（isInteracting）中也交給原生，每格換色表（見 useNativeEditPreview），按著跟放手同一個畫法 */
+  /* 這組參數能不能純顏色畫（一顆色表）：拖動中也用 ref 裡最新的參數再判斷一次 */
+  const nativeEditColourOnly = (p: EditorParams) => !uses2dEffects(p) && !p.sharpen && !p.shadows && !p.highlights && !hasGlow(p) && !hasActiveFx(p);
   const nativeEditOk = !isEditorLoading && !showOriginal && !editGesture
     && (activeCategory === 'filter' || activeCategory === 'adjust')
-    && isGeoIdentity(geo) && !rawOf(activeSrc) && !uses2dEffects(params) && !params.sharpen && !params.shadows && !params.highlights
-    && !hasGlow(params) && !hasActiveFx(params);
+    && isGeoIdentity(geo) && !rawOf(activeSrc) && nativeEditColourOnly(params);
   useNativeEditPreview({
     eligible: nativeEditOk,
     path: nativeEditPath,
@@ -6573,8 +6574,14 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     canvas: () => displayCanvasRef.current,
     maxSide: () => Math.max(buffers.current.preview.w || 0, buffers.current.preview.h || 0),
     hide: () => [displayCanvasRef.current, fxSurfaceRef.current],
+    /* 12/21 第三輪：滑桿拖動中只寫 paramsRef（不重畫元件）→ 原生照 ref 每格換色表（實機：以前拖動中送了 0 版） */
+    live: {
+      params: () => paramsRef.current,
+      sig: () => `${selectedLutIdx}|${JSON.stringify(paramsRef.current)}`,
+      ok: () => nativeEditColourOnly(paramsRef.current),
+    },
     bake: () => {
-      const p = params, lut = lutList[selectedLutIdx], data = lut?.url ? lutDataRef.current[lut.id] : null;
+      const p = paramsRef.current, lut = lutList[selectedLutIdx], data = lut?.url ? lutDataRef.current[lut.id] : null;
       if (lut?.url && !data) return null;
       const base = new Uint8Array(256); generateBaseCorrectionLut(p.exposure, p.contrast, p.brightness, base);
       return bakedToTexture(bakeColorLut((bs, bd, bw, bh) => processPixels(bs, bd, bw, bh, p, data?.data ?? null, data?.size ?? 0, base, null, false, curveLutsFnRef.current(p.curves)), NATIVE_EDIT_CUBE));

@@ -2604,7 +2604,7 @@ async function scenarioPro(run: string) {
         const pinch = async (label: string, from: number, to: number, n = 16) => {
           const syncN0 = (g.__abaiPinchSyncs || []).length; const wm0 = +(g.__abaiLayerState?.webMotion ?? 0);   // 12/15：對帳在放手 0.6 秒後就出來，要從捏合前就記起點（re83～85 錯過）
           let wmFrames = 0, wmGap = 0, wmGapMax = 0; const wmGapAt: string[] = []; const ho0 = (g.__abaiWmHandoff || []).length;
-          const on = await filmStart(st); g.__abaiSendN = 0; g.__abaiSendLog = []; const tl: string[] = [], tz = performance.now(); const fwLog: { t: number; w: number; x: number; y: number; k: number; ev: string }[] = []; let tUp = 0;
+          const on = await filmStart(st); g.__abaiSendN = 0; g.__abaiSendLog = []; g.__abaiPaintLog = []; const wmNoImg0 = +(g.__abaiLayerState?.wmNoImg ?? 0); const tl: string[] = [], tz = performance.now(); const fwLog: { t: number; w: number; x: number; y: number; k: number; ev: string }[] = []; let tUp = 0;
           const tick = () => { if (!g.__abaiSendLog) return; tl.push(`${Math.round(performance.now() - tz)}:${Math.round(cv.getBoundingClientRect().width)}${(cv.parentElement?.style.transform || '').replace(/^scale\(([\d.]+)\)$/, (_m, x) => '×' + (+x).toFixed(2))}k${vk().toFixed(2)}`); const fr0 = cv.parentElement?.getBoundingClientRect(), fwl = fr0?.width || 0; const fl = g.__abaiFilmLog as { t: number; sig: string; ev: string }[] | undefined, le = fl && fl.length ? fl[fl.length - 1] : null;
             fwLog.push({ t: Math.round(performance.now() - tz), w: fwl, x: fr0 ? fr0.left + fr0.width / 2 : 0, y: fr0 ? fr0.top + fr0.height / 2 : 0, k: vk(), ev: le ? `${le.ev}${le.sig ? '(' + le.sig.slice(0, 40) + ')' : ''}@${Math.round(le.t - tz)}` : '-' });
             /* 12/21：同一層畫照片時，網頁畫布「真的畫到的範圍」（含鏡頭縮放）有沒有蓋滿畫面上看得到的拼圖。
@@ -2652,6 +2652,10 @@ async function scenarioPro(run: string) {
             lines.push(`（原生除錯 ${label}：網頁送 ${g.__abaiSendN ?? 0} 次；原生 ${(fm as any)?.natDbg || '-'}；上屏 ${fm?.natPresents ?? '-'}）`);
             const sl = ((g.__abaiSendLog || []) as string[]).map(s => s.replace(/^(\d+)/, (_m, a) => `${Math.round(+a - tz)}`)); g.__abaiSendLog = null;
             if (n <= 4) lines.push(`（時間線 ${label}：網頁畫布寬 ${tl.slice(0, 24).join(' ')}｜送原生 ${sl.slice(0, 16).join(' ')}）`);
+            /* 12/21 第三輪：每次更新走鏡頭還是整張重畫（查單格閃一下）；同一層畫時網頁沒照片改挖洞的次數 */
+            { const pl = ((g.__abaiPaintLog || []) as string[]).map(x => x.replace(/^(\d+)/, (_m, a) => `${Math.round(+a - tz)}`)); g.__abaiPaintLog = null;
+              const ni = +(g.__abaiLayerState?.wmNoImg ?? 0) - wmNoImg0;
+              if (pl.length || ni) lines.push(`（更新方式 ${label}：${pl.slice(0, 20).join(' ') || '-'}${ni ? `；網頁沒照片改挖洞 ${ni} 格` : ''}）`); }
             /* 12/14 定案：3～4 步就縮放 4～8 倍（一格變 40～60%）的極端捏合，原生本來就晚一格 → 只會有「閃一下 1 格」。
                試過讓網頁也晚一格同步：每秒格數減半、放大照樣閃 → 撤回。真人手指一格只變幾 %（16 步那組全過）。
                極端組只剩「閃一下 1 格」時記下來不判失敗；其他問題（黑掉、被裁、閃 2 格以上）照樣算 */
@@ -4143,6 +4147,9 @@ async function scenarioPro(run: string) {
       g.__abaiHapticLog = [];
       fire('touchstart', ax, ay, true); await sleep(520);
       const picked = ((g.__abaiHapticLog || []) as { kind: string }[]).some(x => x.kind === 'press');
+      /* 12/21 第三輪：跟著手指的縮圖只有 80 點寬，不准解開整張原圖（實機：放手後還佔 48MB，回主頁後 72MB） */
+      const thumb = document.querySelector<HTMLImageElement>('#mobile-drag-floating-thumbnail img');
+      const thumbLong = thumb && thumb.naturalWidth ? Math.max(thumb.naturalWidth, thumb.naturalHeight) : -1;
       for (let i = 1; i <= 10; i++) { fire('touchmove', ax + (bx - ax) * i / 10, ay + (by - ay) * i / 10, true); await raf(); }
       await raf(); fire('touchend', bx, by, false); await sleep(700);
       const hl = ((g.__abaiHapticLog || []) as { kind: string }[]).map(x => x.kind), dropped = hl.includes('snap');
@@ -4152,6 +4159,8 @@ async function scenarioPro(run: string) {
       lines.push(`${picked && dropped ? '✓' : '✗'} 震動：拿起 ${picked ? '有' : '沒有'}、放下互換 ${dropped ? '有' : '沒有'}（紀錄 ${hl.join(',') || '空'}）`);
       if (!swapped) ok = false;
       lines.push(`${swapped ? '✓' : '✗'} 只有那兩格照片對調（第 ${ia + 1}、${ib + 1} 格）：${swapped ? '是' : '否'}`);
+      if (thumbLong > 1100) { ok = false; lines.push(`✗ 跟著手指的縮圖解開了 ${thumbLong} 長邊的大圖（要用 ≤1024 的預覽小副本）`); }
+      else lines.push(thumbLong > 0 ? `✓ 跟著手指的縮圖用小副本：長邊 ${thumbLong}` : '（拿起時縮圖還沒解好，沒量到大小）');
       return { ok, detail: lines.join('；') };
     } },
     { id: 'layoutPinchFilm', name: '跨頁拼圖捏合（整頁、佈局）：不裁切、放手不彈（逐格錄影）', run: async () => {
