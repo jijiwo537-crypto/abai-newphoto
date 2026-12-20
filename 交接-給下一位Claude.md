@@ -946,3 +946,16 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 
 ### 12/16 底圖修閃黑（e99ba7ce～a94c7a8a）
 - 已完成，見 `頂尖總審核-給GPT.md` 第 1 節；拖照片卡頓見第 4 節。
+
+## 12/21 第三輪（eeee8465，本機分支 claude/v134-fixes，未推送）
+
+8cc257b6 實機九項 5 過、閃退 0：creativeDragFilm、collageSwapFirstDrag、collageTour、saveContinueEdit、deepEdit 過。
+沒過的四項與這輪的修正：
+- creativePinchFilm：只剩 2 格（放大一點「突然黑一塊」、快速縮回第 82ms 閃一下）。網頁那層蓋滿 0 缺口、交回 50～150ms、真螢幕錄影 0 異常。
+  修：手勢中同一層畫時網頁缺照片改挖洞露出原生（以前塗 #0c0c0c）；測試多一行「更新方式」時間線（鏡＝只動鏡頭、畫＝整張重畫、M＝同一層畫、局＝局部畫布）用來查快速縮回那格。
+- editCollagePinchFilm：逐格全過，但單一畫面模式原生落後 1～3 版（最多 478 點）。修：兩指捏合時單一畫面模式也同一層畫
+  （nativeCollageLayer begin 的 sink.soloWeb：網頁不透明、自己畫底色＋照片；原生照樣收單一畫面每一格）。只在照片都只有顏色調整、沒有整體特效時開；單指不開。
+- nativeEditPreview：拖動中送了 0 版 —— 滑桿只寫 paramsRef、不重畫元件，sig 不會變。修：hook 加 live（每格比 paramsRef 物件有沒有換），色表照 ref 烤。
+- layoutSwapHaptic：震動、互換都過，回主頁還佔 72MB —— 長按拖曳縮圖拿原圖（48MB）。修：改用 previewSrc(url, 0) 小副本；測試加縮圖大小檢查。
+
+下一次實機建議跑：creativePinchFilm、editCollagePinchFilm、nativeEditPreview、layoutSwapHaptic，回歸：creativeDragFilm、collageSwapFirstDrag、deepEditCollage、nativeCollageLayer。
