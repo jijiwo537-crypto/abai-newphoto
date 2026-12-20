@@ -3875,6 +3875,18 @@ async function scenarioPro(run: string) {
           lines.push(state()?.shown ? '✗ 裁得很小（8%）原生還在畫：會比網頁糊，應該留網頁' : '✓ 裁得很小（8%）留網頁畫（原生解不到那麼清楚）');
           (window as any).__abaiQaSetGeo({ aspect: 'orig', crop: { x: 0, y: 0, w: 1, h: 1 } }); await sleep(2500);
           lines.push(state()?.shown ? '✓ 裁切還原後原生接回' : '✗ 裁切還原後原生沒有接回');
+          /* 12/21 第五輪：90 度轉向、翻轉也原生（原生先翻再轉、跟網頁同順序）。方向錯一點就會整張不一樣，比對會抓到 */
+          const G0 = { quarter: 0, flipH: false, flipV: false, aspect: 'orig', crop: { x: 0, y: 0, w: 1, h: 1 } };
+          (window as any).__abaiQaSetGeo({ ...G0, quarter: 1 }); await sleep(2500);
+          await compare('順時針轉 90 度');
+          (window as any).__abaiQaSetGeo({ ...G0, flipH: true }); await sleep(2500);
+          await compare('左右翻轉');
+          (window as any).__abaiQaSetGeo({ ...G0, quarter: 3, flipV: true, aspect: 'free', crop: { x: 0.1, y: 0.2, w: 0.7, h: 0.6 } }); await sleep(2500);
+          await compare('轉 270 度＋上下翻轉＋裁切');
+          if ((window as any).__abaiEditZoomTo?.(3)) { await sleep(1500); await compare('轉 270 度＋上下翻轉＋裁切＋放大 3 倍'); (window as any).__abaiEditZoomTo(1); await sleep(1000); }
+          (window as any).__abaiQaSetGeo({ ...G0, quarter: 2 }); await sleep(2500);
+          await compare('轉 180 度');
+          (window as any).__abaiQaSetGeo(G0); await sleep(2500);
         } else lines.push('（找不到設定構圖的測試接口）');
         /* 拖滑桿：拖動中（按著）跟放手停一下（放手）都是原生畫：兩張要一樣 */
         const st0 = state();

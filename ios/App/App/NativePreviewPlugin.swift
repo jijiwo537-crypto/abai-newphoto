@@ -39,6 +39,9 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
     /// 正在解更清楚的那一張：這段時間畫出來的不算「這一版上屏」（不然網頁會先藏起來、露出一下糊的）
     var loading = false
     var sub: CGRect? = nil { didSet { if sub != oldValue { setNeedsDisplay() } } }
+    /// 12/21 第五輪（修圖預覽）：照片的轉向翻轉（構圖裡的 90 度轉、左右／上下翻轉）。位元：0～3＝順時針轉幾個 90 度、4＝左右翻、8＝上下翻。
+    /// 跟網頁 compose 同一個順序：先翻轉、再轉，之後 sub（裁切＋看得到的那塊）以轉好的照片為準
+    var orient = 0 { didSet { if orient != oldValue { setNeedsDisplay() } } }
     var onDrawn: ((Int) -> Void)?
     /// 日期戳記（nil＝不印）。印在看得到的那一塊的右下角，跟拍出來的照片同一個位置
     var dateText: String? = nil { didSet { if dateText != oldValue { setNeedsDisplay() } } }
@@ -104,6 +107,17 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
         var img = src
         let ds = drawableSize
         guard ds.width > 0, ds.height > 0 else { return }
+        if orient != 0, !fill {
+            /* CIImage 是 y 朝上：畫面上順時針轉 q×90° ＝ 數學上轉 -q×90°；用整數的 cos/sin，轉完的範圍不會有小數誤差 */
+            let q = orient & 3, e0 = img.extent
+            let cq: CGFloat = [1, 0, -1, 0][q], sq: CGFloat = [0, 1, 0, -1][q]
+            let t = CGAffineTransform(translationX: -e0.midX, y: -e0.midY)
+                .concatenating(CGAffineTransform(scaleX: orient & 4 != 0 ? -1 : 1, y: orient & 8 != 0 ? -1 : 1))
+                .concatenating(CGAffineTransform(a: cq, b: -sq, c: sq, d: cq, tx: 0, ty: 0))
+            /* 先算好轉完的範圍、一次搬回原點：整個轉換係數都是整數，像素原封不動換位置（分兩次搬會有半像素重新取樣） */
+            let e1 = e0.applying(t)
+            img = img.transformed(by: t.concatenating(CGAffineTransform(translationX: -e1.minX, y: -e1.minY)))
+        }
         /* 填滿畫面時，先裁成看得到的那一塊再處理：日期以「照片的範圍」為準，
            跟拍出來的那張（也是從中間裁成同一個比例）一樣大、一樣的位置；也少算看不到的部分 */
         if fill {
@@ -263,6 +277,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         if let a = call.getDouble("amount") { v.amount = a }
         if let s = call.getInt("seq") { v.seq = s }
+        if let o = call.getInt("orient") { v.orient = o & 15 }
         if let a = call.getArray("sub") as? [Double], a.count == 4, a[2] > 0, a[3] > 0 { v.sub = CGRect(x: a[0], y: a[1], width: a[2], height: a[3]) }
         else if call.getArray("sub") != nil || call.getBool("noSub") == true { v.sub = nil }
         if let b = call.getString("cube"), let n = call.getInt("cubeSize") {

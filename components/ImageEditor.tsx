@@ -6573,10 +6573,11 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
      以前一開始縮放就換回網頁畫、停手 0.5 秒再換原生，每次手勢兩次換畫法 */
   /* 12/21 第五輪：只有裁切（沒有轉向、翻轉、拉正、梯形、構圖縮放平移）也照樣原生：原生從原圖裁同一塊（見下面 srcCrop），
      以前只要裁切過，這張照片就一直網頁畫 */
-  const nativeGeoOk = (g: GeoParams) => g.quarter === 0 && g.angle === 0 && !g.flipH && !g.flipV && g.keyV === 0 && g.keyH === 0 && (g.zoom ?? 1) === 1 && !(g.offset?.x) && !(g.offset?.y);
+  /* 12/21 第五輪：90 度轉向、左右／上下翻轉也原生（原生先轉好再裁，見 NativePreviewPlugin orient）；微調角度、梯形、構圖縮放平移仍網頁 */
+  const nativeGeoOk = (g: GeoParams) => g.angle === 0 && g.keyV === 0 && g.keyH === 0 && (g.zoom ?? 1) === 1 && !(g.offset?.x) && !(g.offset?.y);
   /* 裁得很小：原生要把原圖解到超過上限（6144）才跟網頁一樣清楚，會比網頁糊 —— 這種就留網頁畫 */
   const nativeCropSharpOk = () => { const c = bufferGeoRef.current.crop, im = originalImgRef.current; if (isCropFull(c)) return true; if (!im) return false;
-    const W = im.naturalWidth || im.width || 1, H = im.naturalHeight || im.height || 1, M = Math.max(buffers.current.preview.w || 0, buffers.current.preview.h || 0);
+    const sw = ((bufferGeoRef.current.quarter % 4) + 4) % 4 % 2 === 1, W0 = im.naturalWidth || im.width || 1, H0 = im.naturalHeight || im.height || 1, W = sw ? H0 : W0, H = sw ? W0 : H0, M = Math.max(buffers.current.preview.w || 0, buffers.current.preview.h || 0);
     return M <= 0 || M * Math.max(W, H) / Math.max(1e-6, Math.max(c.w * W, c.h * H)) <= 6144; };
   const nativeEditOk = !isEditorLoading && !showOriginal
     /* 12/21：特效類分頁（還沒開任何特效時照片仍是純顏色）也照樣原生：以前從「調整」切到「特效」就換回網頁畫、切回來再換原生 */
@@ -6586,10 +6587,12 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     eligible: nativeEditOk,
     path: nativeEditPath,
     sig: `${selectedLutIdx}|${JSON.stringify(params)}`,
-    view: `${editView}|${geo.crop.x},${geo.crop.y},${geo.crop.w},${geo.crop.h}`,
+    view: `${editView}|${geo.crop.x},${geo.crop.y},${geo.crop.w},${geo.crop.h}|${geo.quarter}${geo.flipH ? 'h' : ''}${geo.flipV ? 'v' : ''}`,
     /* 裁切：原圖上的哪一塊（0～1）＋原圖比例；原生照這塊裁、解碼大小照網頁工作圖的清楚度換算 */
     srcCrop: () => { const c = bufferGeoRef.current.crop, im = originalImgRef.current; if (isCropFull(c) || !im) return null;
-      return { crop: c, w: im.naturalWidth || im.width || 1, h: im.naturalHeight || im.height || 1 }; },
+      const sw = ((bufferGeoRef.current.quarter % 4) + 4) % 4 % 2 === 1, W0 = im.naturalWidth || im.width || 1, H0 = im.naturalHeight || im.height || 1;
+      return { crop: c, w: sw ? H0 : W0, h: sw ? W0 : H0 }; },
+    orient: () => { const g = bufferGeoRef.current; return (((g.quarter % 4) + 4) % 4) | (g.flipH ? 4 : 0) | (g.flipV ? 8 : 0); },
     clip: () => zoomRef.current?.instance.wrapperComponent?.getBoundingClientRect() ?? null,
     canvas: () => displayCanvasRef.current,
     maxSide: () => Math.max(buffers.current.preview.w || 0, buffers.current.preview.h || 0),
