@@ -10922,7 +10922,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   useEffect(() => { (window as any).__abaiEditQA = {
     geo: () => geoRef.current, draftGeo: () => draftGeoNowRef.current, changeDraftGeo, cancelCompose,
     hist: () => ({ idx: historyIdxRef.current, n: historyRef.current.length }), undo, redo,
-    params: () => paramsRef.current, idx: () => batchIdx, count: () => srcListRef.current.length, switchTo, category: () => activeCategory, setCategory: setActiveCategory,
+    params: () => paramsRef.current, idx: () => batchIdx, count: () => srcListRef.current.length, stage: () => previewBoxRef.current, switchTo, category: () => activeCategory, setCategory: setActiveCategory,
   }; });
 
   const isParamAdjusted = useCallback((id0: string): boolean => {

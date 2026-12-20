@@ -2992,10 +2992,12 @@ async function scenarioPro(run: string) {
       const lines: string[] = []; let ok = true; const w = window as any;
       const qa = await nativePlugin<{ recStart(): Promise<{ ok: boolean; why?: string }>; recStop(o: { label: string }): Promise<{ n: number; spikes?: any[] }> }>('ABAIQA').catch(() => null);
       try {
-        const f = await photos(4); w.__abaiQAFiles = () => f;
+        const f = await photos(4, { w: 4032, h: 3024 }); w.__abaiQAFiles = () => f;   // 同方向：換張時黑邊比例不變，畫面突然變黑才一定是空白
         click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '編輯按鈕')); await qaWaitEditor(); await sleep(2500);
         const E = w.__abaiEditQA; if (!E) return { ok: false, detail: '找不到編輯器測試開關' };
         let rec = false, why = ''; try { const r = await Promise.race([qa?.recStart(), sleep(8000).then(() => 'timeout' as const)]); if (r === 'timeout') why = '8 秒內沒回應（多半是系統「允許錄螢幕」詢問沒人按；重新安裝後會再問）'; else { rec = !!r?.ok; why = r?.why || (qa ? '' : '沒有原生測試外掛'); } } catch (e) { why = String(e); }
+        /* 系統錄影要使用者按「允許錄螢幕」（重新安裝後會再問），自動跑沒人按時改用畫面逐格截圖（不用授權，含原生層） */
+        let filmOn = false; if (!rec) { const sg = E.stage?.(); if (sg) filmOn = await filmStart(sg); }
         const order = [1, 2, 3, 0, 2, 1, 3, 2, 0, 1, 3, 2];
         for (const i of order) { w.__abaiEditQA.switchTo(i); await new Promise(r => setTimeout(r, 60)); }
         await sleep(2500);
@@ -3003,7 +3005,19 @@ async function scenarioPro(run: string) {
         const g1 = now === last; if (!g1) ok = false; lines.push(`${g1 ? '✓' : '✗'} 最後停在第 ${now + 1} 張（要第 ${last + 1} 張）`);
         if (rec) { const r = await qa!.recStop({ label: 'fastswitch' }); const blk = (r?.spikes || []).filter((x: any) => x.black).length;
           if (!r?.n || blk) ok = false; lines.push(`${blk ? '✗' : '✓'} 真螢幕錄影 ${r?.n ?? 0} 格：空白／閃黑 ${blk} 格（要 0）`); }
-        else { ok = false; lines.push(`✗ 真螢幕錄影沒開成：${why || '原因不明'}`); }
+        else if (filmOn) {
+          const fm = await filmStop(); (window as any).__abaiGeoStop?.(); (window as any).__abaiGeoLog = null;
+          lines.push(`（系統錄影沒開成：${why || '原因不明'}；改用畫面逐格截圖）`);
+          if (!fm || fm.n < 10) { ok = false; lines.push(`✗ 畫面逐格截圖只有 ${fm?.n ?? 0} 格（要 ≥10）`); }
+          else {
+            let flash = 0; for (let i = 1; i < fm.n - 1; i++) if (fm.dark[i] - Math.max(fm.dark[i - 1], fm.dark[i + 1]) > 0.01) flash++;
+            const spikes = fm.spike.filter(v => v > 0).length, d0 = fm.dark[0], dmax = Math.max(...fm.dark);
+            const fl = (fm as any).flat as boolean[] | undefined, nFlat = fl && !fl[0] ? fl.filter(Boolean).length : 0;
+            const bad = flash + spikes + nFlat + ((fm.natEmpty ?? 0) > 0 ? 1 : 0); if (bad) ok = false;
+            lines.push(`${bad ? '✗' : '✓'} 畫面逐格 ${fm.n} 格／${Math.round(fm.t[fm.n - 1])}ms：突然變黑 ${flash} 格、閃一下 ${spikes} 格、照片整片不見 ${nFlat} 格（都要 0）；全黑比例 ${(d0 * 100).toFixed(1)}%～${(dmax * 100).toFixed(1)}%${bad && fm.film ? `；畫格存在 qa-film/${fm.film}` : ''}`);
+          }
+        }
+        else { ok = false; lines.push(`✗ 真螢幕錄影沒開成：${why || '原因不明'}；畫面逐格截圖也沒開成`); }
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
       finally { await backHome(); }
       return { ok, detail: lines.join('；') };
