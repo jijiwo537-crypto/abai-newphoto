@@ -35,7 +35,7 @@ import { TemplatePanel } from './TemplatePanel';
 import { ComposeStudio, COMPOSE_WARMUP_CLASSES } from './ComposeStudio';
 import { safeScale, MOBILE_MAX_PIXELS } from '../utils/exportLimits';
 import { buildTransfer, exportFullRes, requireFullSize } from '../utils/fullResExport';
-import { LUT_DEFAULT_AMOUNT, lutDefaultAmount, lutMaxAmount } from '../utils/photoFx';
+import { LUT_DEFAULT_AMOUNT, lutDefaultAmount, lutMaxAmount, bakeEditorCubeAsync } from '../utils/photoFx';
 import { setLutCap } from '../utils/effectControlValues';
 import { GLOW_FX_IDS, hasGlow, glowSig, stripGlow, pickGlow } from '../utils/glowFx';
 import { stabilityCrumb } from '../utils/stability';
@@ -6579,6 +6579,12 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       params: () => paramsRef.current,
       sig: () => `${selectedLutIdx}|${JSON.stringify(paramsRef.current)}`,
       ok: () => nativeEditColourOnly(paramsRef.current),
+    },
+    /* 12/21 第三輪：拖動中的色表交給背景執行緒烤（跟下面主執行緒那顆同一支 processPixels、逐位元一樣），主執行緒不卡 */
+    bakeAsync: () => {
+      const p = paramsRef.current, lut = lutList[selectedLutIdx], data = lut?.url ? lutDataRef.current[lut.id] : null;
+      if (lut?.url && !data) return null;
+      return bakeEditorCubeAsync(p, data?.data ?? null, data?.size ?? 0, curveLutsFnRef.current(p.curves));
     },
     bake: () => {
       const p = paramsRef.current, lut = lutList[selectedLutIdx], data = lut?.url ? lutDataRef.current[lut.id] : null;

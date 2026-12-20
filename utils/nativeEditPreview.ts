@@ -30,7 +30,7 @@ export function nativeEditEnabled(): boolean {
   return nativeOnFlag('abaiNativeEdit');
 }
 
-const diag = { seq: 0, drawn: -1, shown: false, bakes: 0, bakeMs: 0, errors: 0, lastError: '', live: 0, liveBakes: 0, liveBakeMax: 0 };
+const diag = { seq: 0, drawn: -1, shown: false, bakes: 0, bakeMs: 0, errors: 0, lastError: '', live: 0, liveBakes: 0, liveBakeMax: 0, asyncBakes: 0 };
 (globalThis as any).__abaiEditNativeState = diag;
 
 function cubeBase64(tex: Uint8Array, n: number): string {
@@ -61,9 +61,11 @@ export function useNativeEditPreview(o: {
   /** 12/21 第三輪：拖滑桿中參數只寫進編輯器的 ref、不重畫元件（FastSlider 為了順暢繞開 React），sig 要放手才會變 →
       原生在畫面上時每格看一下 ref：物件換了就算新簽章、照樣原生換色表；ok＝這組參數還能純顏色畫（拖到銳化之類就讓回網頁） */
   live?: { params: () => unknown; sig: () => string; ok: () => boolean };
+  /** 12/21 第三輪：拖動中的色表交給背景執行緒烤（主執行緒一顆 4～34ms，一格就超過）；用不了回 null 改主執行緒烤 */
+  bakeAsync?: () => Promise<Uint8Array | null> | null;
 }) {
   const st = useRef<{ restore: (() => void) | null; api: Api | null; listener: { remove(): void } | null; want: number; timer: number; cubeSig: string; cube64: string;
-    shownView: string | undefined; inflight: number; inflightAt: number; pending: boolean; raf: number; watch: number; lastP: unknown }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '', shownView: undefined, inflight: -1, inflightAt: 0, pending: false, raf: 0, watch: 0, lastP: undefined });
+    shownView: string | undefined; inflight: number; inflightAt: number; pending: boolean; raf: number; watch: number; lastP: unknown; baking: boolean }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '', shownView: undefined, inflight: -1, inflightAt: 0, pending: false, raf: 0, watch: 0, lastP: undefined, baking: false });
   const oRef = useRef(o); oRef.current = o;
   /* 測試切換開關時要重新判斷（開關存在 localStorage，改了不會自己重畫） */
   const [, setTick] = useState(0);
@@ -82,7 +84,7 @@ export function useNativeEditPreview(o: {
     s.raf = requestAnimationFrame(() => {
       s.raf = 0;
       if (!s.restore) return;
-      if (s.inflight > diag.drawn && performance.now() - s.inflightAt < 250) {
+      if (s.baking || (s.inflight > diag.drawn && performance.now() - s.inflightAt < 250)) {
         s.pending = true;
         /* 保險：上一版的「畫好了」一直沒回來，最後的顏色也要送出去（不然放手後停在舊顏色） */
         window.clearTimeout(s.timer);
@@ -113,7 +115,8 @@ export function useNativeEditPreview(o: {
 
   /* 送一版給原生：顏色變了才重烤色表。live＝原生已經在畫面上（拖滑桿中），只換色表、不換回網頁 */
   const send = async (live: boolean) => {
-    const s = st.current, o = oRef.current;
+    const s = st.current; let o = oRef.current;
+    if (live && s.baking) { s.pending = true; return; }   // 上一顆還在背景烤：烤好送出後接著送最新的
     const api = s.api ??= await nativePlugin<Api>('NativePreview');
     if (!api) { if (live) unpunch(); return; }
     if (!s.listener) s.listener = await api.addListener('drawn', d => {
@@ -128,12 +131,22 @@ export function useNativeEditPreview(o: {
       /* 第一版在路上時又拖了：接著送最新的 */
       if (curSig() !== s.cubeSig) requestLive();
     });
-    const sig = curSig();
+    let sig = curSig();
     if (live && s.cubeSig === sig && s.shownView === o.view && s.inflight > 0) return;   // 顏色、位置都沒變：不用再送
     if (live && o.live && !o.live.ok()) { unpunch(); return; }
     if (s.cubeSig !== sig) {
       const t0 = performance.now();
-      const tex = o.bake();
+      let tex: Uint8Array | null = null;
+      /* 拖動中：背景執行緒烤（不佔主執行緒，網頁介面照樣跟手）；烤的這段原生停在上一顆顏色 */
+      const pr = live ? o.bakeAsync?.() : null;
+      if (pr) {
+        s.baking = true;
+        try { tex = await pr; } finally { s.baking = false; }
+        o = oRef.current;
+        if (!s.restore) return;   // 烤的時候已經讓回網頁
+        if (tex) diag.asyncBakes++;
+      }
+      if (!tex) { sig = curSig(); tex = o.bake(); }
       if (!tex) { if (live) unpunch(); return; }   // 濾鏡資料還沒好：先讓網頁畫
       diag.bakes++; diag.bakeMs = Math.round(performance.now() - t0); if (live) { diag.liveBakes++; diag.liveBakeMax = Math.max(diag.liveBakeMax, diag.bakeMs); }
       s.cube64 = cubeBase64(tex, NATIVE_EDIT_CUBE); s.cubeSig = sig;

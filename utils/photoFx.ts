@@ -922,6 +922,20 @@ export function prebakeColours(list: PhotoFx[], reuseTonePermutations = false): 
   return Promise.all(waits).then(() => true);
 }
 
+/** 12/21 第三輪：修圖預覽拖滑桿中，原生每格要一顆新色表（編輯器參數、33³）。主執行緒烤一顆實測 4～34ms（調節多時一格就超過），
+ *  改交給同一組背景執行緒：同一支 processPixels、同一張抖色表、同樣的長條排法，結果逐位元一樣。用不了回 null（呼叫端改在主執行緒烤） */
+export function bakeEditorCubeAsync(params: EditorParams, film: Uint8ClampedArray | null, filmSize: number,
+  curves: { rgb: Uint8Array; r: Uint8Array; g: Uint8Array; b: Uint8Array }): Promise<Uint8Array | null> | null {
+  const pool = colourBakePool();
+  if (!pool) return null;
+  const id = ++bakeId, worker = pool[bakeRR++ % pool.length];
+  return new Promise<Uint8Array | null>(resolve => {
+    const timer = setTimeout(() => { bakeWaiting.delete(id); resolve(null); }, 1500);
+    bakeWaiting.set(id, tex => { clearTimeout(timer); resolve(tex); });
+    try { worker.postMessage({ id, params, film, filmSize, curves }); } catch { clearTimeout(timer); bakeWaiting.delete(id); resolve(null); }
+  });
+}
+
 /** 12/8：bakePhotoFxLut（33³）交給背景執行緒烤 —— 同一支 processPixels、同一組參數與抖色表、同樣的濾鏡強度混法，結果逐位元一樣。
  *  拖滑桿時原生照片層用它：主執行緒不烤（實機一格 10～21ms），烤好再重畫。背景執行緒用不了回 null（呼叫端改在主執行緒烤） */
 export function bakePhotoFxLutAsync(fx?: PhotoFx): Promise<{ tex: Uint8Array; size: number } | null> {

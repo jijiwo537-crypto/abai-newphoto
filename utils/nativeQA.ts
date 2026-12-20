@@ -3810,17 +3810,21 @@ async function scenarioPro(run: string) {
           /* 12/21 第二階段：拖滑桿中原生不再讓回網頁，每格換色表 → 按著（原生）跟放手（原生）同一個畫法。
              分 5 步拖（每步 40ms），檢查拖動中原生一直在畫面上、真的送了新顏色 */
           for (let w = 0; w < 40 && !state()?.shown; w++) await sleep(100);   // 先等原生接手（放大回 1 倍後要重送一次）
-          const live0 = state()?.live ?? 0; let stayed = !!state()?.shown;
+          const live0 = state()?.live ?? 0, async0 = (state() as any)?.asyncBakes ?? 0; let stayed = !!state()?.shown;
+          /* 12/21 第三輪：拖動中每格多久（色表改背景執行緒烤，主執行緒不該被一顆 4～34ms 的色表卡住；先只記錄） */
+          let gapMax = 0, gapOn = true, gapT = performance.now();
+          const gapTick = (t: number) => { if (!gapOn) return; gapMax = Math.max(gapMax, t - gapT); gapT = t; requestAnimationFrame(gapTick); }; requestAnimationFrame(t => { gapT = t; requestAnimationFrame(gapTick); });
           sl.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
           for (let i = 1; i <= 5; i++) { set.call(sl, String(Number(sl.value) + 2)); sl.dispatchEvent(new Event('input', { bubbles: true })); await sleep(40); if (!state()?.shown) stayed = false; }
           await sleep(300); if (!state()?.shown) stayed = false;
-          const liveN = (state()?.live ?? 0) - live0;
+          const liveN = (state()?.live ?? 0) - live0, asyncN = ((state() as any)?.asyncBakes ?? 0) - async0; gapOn = false;
           await heldGrab(`${key}-held`, el, true);
           sl.dispatchEvent(new Event('change', { bubbles: true })); sl.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
           let w = 0; for (; w < 80; w++) { const st = state(); if (st && st.shown && st.seq > (st0?.seq ?? 0) && st.drawn >= st.seq) break; await sleep(100); }
           await sleep(400); await heldGrab(`${key}-settled`, el, true);
           if (!stayed || liveN < 1) { ok = false; lines.push(`✗ 拖滑桿中原生沒有一直畫：中途${stayed ? '沒' : '有'}換回網頁、拖動中送了 ${liveN} 版新顏色`); }
-          else lines.push(`✓ 拖滑桿中原生一直畫：拖動中送了 ${liveN} 版新顏色、烤色表最慢 ${(state() as any)?.liveBakeMax ?? '-'}ms`);
+          else lines.push(`✓ 拖滑桿中原生一直畫：拖動中送了 ${liveN} 版新顏色（背景執行緒烤 ${asyncN} 顆）、烤色表最慢 ${(state() as any)?.liveBakeMax ?? '-'}ms`);
+          lines.push(`（拖動中畫面最長一格 ${Math.round(gapMax)}ms）`);
           if (!await heldDiff('拖滑桿：網頁（按著）vs 原生（放手）', key, lines, true)) ok = false;
         }
         const st = state(); if (st?.errors) { ok = false; lines.push(`✗ 原生錯誤 ${st.errors} 次：${st.lastError}`); }
