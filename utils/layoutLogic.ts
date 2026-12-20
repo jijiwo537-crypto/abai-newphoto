@@ -422,9 +422,11 @@ export const TEXT_ARRANGE = [
  * 為什麼 props 這麼多：那些 UI 狀態（現在停在哪個子分頁、選了哪張特效卡…）
  * 本來就住在各自的工具裡，留在外面才不會影響經典拼圖現有的行為。
  */
+export type AdjustmentInput = { deferred: true } | { deferred: false; delta: Partial<PhotoFx> };
+
 export type ImageAdjustPanelProps = {
   img: any;
-  set: (patch: any) => void;
+  set: (patch: any, input?: AdjustmentInput) => void;
   lutList: { id: string; name: string; url: string }[];
   loadingLut: string | null;
   setLoadingLut: (v: any) => void;

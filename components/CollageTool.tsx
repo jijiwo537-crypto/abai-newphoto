@@ -1,3 +1,4 @@
+import type { AdjustmentInput } from '../utils/layoutLogic';
 import type { CollageTemplate } from '../utils/homeTemplates';
 import { aperturePhoto, releaseQueue } from '../utils/collageHandoff';
 import { regionPinchAxis } from '../utils/regionPinch';
@@ -10076,13 +10077,24 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                   : allEditing ? {...allPhoto,fx:simpleAllFxRef.current,id:'region-photo-all',type:'image',img:decodedRegionPhotos.current.get(allPhoto!.src)}
                   : baseVideoEditing ? baseVideoSel(imageState, bvEdit, baseVidPoster)
                   : objects.find(o => o.id === selectedObj) || null;
-                const patch = (d0: any) => {
-                  const d = sel?.type === 'shape' ? texFollow(sel, d0) : d0;
-                  // 重新從 ref 算出目前真正選中的格子，避免選照片→立刻拖滑桿時閉包抓到舊的 selectedRegionPhoto
-                  const liveEditIdx = selectedRegionPhotoRef.current ?? (baseSelected ? 0 : null);
+                const patch = (d0: any, input?: AdjustmentInput) => {
+                  let d = sel?.type === 'shape' ? texFollow(sel, d0) : d0;
+                  // 特效卡片照原本點的那一張排隊套用；滑桿可能在面板重畫前就送到，
+                  // 所以只把「這次改的那一項」疊到目前那張原本的設定上
+                  const tuning = simple && (regionEditing || allEditing) ? input : undefined;
+                  const liveEditIdx = tuning?.deferred ? editRegionIndex :
+                    selectedRegionPhotoRef.current ?? (baseSelected ? 0 : null);
                   const liveRegionPhoto = liveEditIdx !== null ? photoRegionRef.current?.photos[liveEditIdx] : null;
                   const liveRegionEditing = !!liveRegionPhoto?.src;
-                  const liveAllEditing = !liveRegionEditing && allEditing;
+                  const liveAllEditing = tuning ? liveEditIdx === null : !liveRegionEditing && allEditing;
+                  if (tuning) {
+                    if (!liveAllEditing && !liveRegionEditing) return;
+                    if (tuning.deferred && regionEditing && liveRegionPhoto?.src !== regionPhoto?.src) return;
+                    if (tuning.deferred === false && liveEditIdx !== editRegionIndex) {
+                      const base = liveAllEditing ? photoRegionRef.current?.globalFx : liveRegionPhoto?.fx;
+                      d = { ...d, fx: { ...base, ...tuning.delta } };
+                    }
+                  }
                   if (baseVideoEditing) {
                     const keep: any = {};
                     if ('fx' in d) keep.fx = d.fx;
@@ -10612,7 +10624,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                       isolateFxUpdates={regionEditing||allEditing||liveObjFx}
                       onAdjustmentStart={regionEditing ? ()=>{regionSliderHeld.current=true;regionBlend.current?.setHeld(true);} : allEditing ? ()=>{allSliderHeld.current=true;allBlend.current?.setHeld(true);} : liveObjFx ? ()=>{maskSliderLive.current={id:sel.id,patch:{}};} : undefined}
                       onAdjustmentCommit={regionEditing || allEditing ? finishRegionEdit : liveObjFx ? commitObjFxLive : undefined}
-                      set={(d: any) => {
+                      set={(d: any, input) => {
                         /* 圖片物件拖效果滑桿：跟遮罩滑桿同一招 —— 只改 objectsRef、直接重畫畫布，
                            放開才寫回 state（整個創意拼圖不必每一格重新 render）。
                            拖到 0（變回沒有效果）或從 0 拖出來也一樣走這條：不然那一格要整個
@@ -10631,7 +10643,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                           if('imgStrokeWidth' in d||'imgStrokeGap' in d)occupancyBus.current.forEach(f=>f());
                           return;
                         }
-                        patch(d);
+                        patch(d, input);
                       }} lutList={lutList}
                       loadingLut={loadingLut} setLoadingLut={setLoadingLut}
                       lutRevision={lutRevision} setLutRevision={setLutRevision}
