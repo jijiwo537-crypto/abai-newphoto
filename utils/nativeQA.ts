@@ -2721,6 +2721,37 @@ async function scenarioPro(run: string) {
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
       return { ok, detail: lines.join('；') };
     } },
+    /* 12/20 Codex a54f3c45：記憶體警告清掉原生解好的照片後，以前「已畫齊」記號沒重設 → 重畫跳過缺的照片、只送出底色。
+       只用測試照片：照片畫齊後模擬一次記憶體警告（原生 qaPurge，跟系統警告做一樣的事），逐格錄影 1.6 秒。
+       分開記：1 秒內畫齊（恢復，記毫秒）與等滿 1 秒仍缺照片就上屏（超時缺圖，記格數）；兩種拼圖各一次 */
+    { id: 'collagePurgeRedraw', name: '拼圖記憶體警告後重畫：1 秒內恢復、不出現缺圖（逐格錄影）', run: async (): Promise<StepOut> => {
+      const lines: string[] = []; let ok = true; const g = window as any;
+      const q = g.__abaiQAPurge as { purge(): Promise<{ view: boolean } | null>; stat(end?: boolean): Promise<{ missFrames: number; recoveredMs?: number } | null> } | undefined;
+      if (!q) return { ok: false, detail: '這版沒有記憶體警告測試入口' };
+      const one = async (label: string, enter: () => Promise<void>) => {
+        await enter();
+        const st = await waitFor(() => document.querySelector('[data-creative-stage]') as HTMLElement | null, 30000, '拼圖畫面'); await settle(); await sleep(2500);
+        if (g.__abaiLayerWhy) { ok = false; lines.push(`✗ ${label}：原生照片層沒接手（${g.__abaiLayerWhy}），測不到`); await backHome(); return; }
+        g.__abaiFilmLog = []; const on = await filmStart(st);
+        const r = await q.purge(); if (!r?.view) { ok = false; lines.push(`✗ ${label}：原生層不在畫面上，沒觸發`); }
+        await sleep(1600);
+        const film = on ? await filmStop() : null; const s = await q.stat(true);
+        if (on) { if (!filmJudge(label, 'pan', film, lines)) ok = false; } else { ok = false; lines.push(`✗ ${label}：沒有錄影（不能判斷，不算通過）`); }
+        const rec = s?.recoveredMs, miss = s?.missFrames ?? -1;
+        const recOk = rec != null && rec <= 1000; if (!recOk) ok = false;
+        lines.push(`${recOk ? '✓' : '✗'} ${label}：1 秒內恢復 ${rec != null ? Math.round(rec) + 'ms' : '（1.6 秒內沒畫齊）'}（要 ≤1000ms）`);
+        const missOk = miss === 0; if (!missOk) ok = false;
+        lines.push(`${missOk ? '✓' : '✗'} ${label}：超時缺圖 ${miss < 0 ? '（沒拿到紀錄）' : miss + ' 格'}（要 0）`);
+        await backHome();
+      };
+      try {
+        const f = await photos(3); g.__abaiQAFiles = () => f;
+        await one('創意拼圖', async () => { click(await waitFor(() => findButton(TOOL_ENTRY.collage), 20000, '創意拼圖入口')); });
+        const f2 = await photos(4); g.__abaiQAFiles = () => f2;
+        await one('編輯裡的拼圖', async () => { pickInto('collage')(f2); });
+      } catch (e: any) { try { await q.stat(true); } catch { /* */ } return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
+      return { ok, detail: lines.join('；') };
+    } },
     /* 12/19 v134 隔離副本：一輪收齊「離開存檔耗時＋草稿完整」「全部→單張滑桿」「模板冷啟動」的證據。
        真螢幕錄影（recStart/recStop）同時判閃黑與單格卡頓；沒開成就只報網頁量到的，不算通過 */
     /* 12/19 測試前後保護使用者資料：這一輪第一項備份、最後一項原樣還原。

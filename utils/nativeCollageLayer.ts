@@ -74,6 +74,9 @@ interface LayerApi {
     spatial?: SpatialMsg; spatialOff?: boolean; workspace?: { l: number; t: number; r: number; b: number }; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; sync?: boolean; sentAt?: number; scene?: { l: number; t: number; w: number; h: number }; canvas?: { l: number; t: number; r: number; b: number } }): Promise<{ missing?: string[]; colourFail?: string[] } | void>;
   hide(): Promise<void>;
   syncLog?(): Promise<{ log: number[][]; lat?: number[][] }>;
+  /** 專業測試專用：模擬記憶體警告（放掉原生解好的照片並重畫）；qaPurgeStat 拿之後上屏缺照片的格數與多久畫齊 */
+  qaPurge?(o: { qa: string }): Promise<{ view: boolean }>;
+  qaPurgeStat?(o: { end?: boolean }): Promise<{ missFrames: number; recoveredMs?: number }>;
   addListener(ev: 'drawn' | 'placed', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
   addListener(ev: 'drawError', cb: (d: { generation: number; error: string }) => void): Promise<{ remove(): void }>;
 }
@@ -1124,3 +1127,9 @@ export function photoCellWillTake(canvas: HTMLCanvasElement, photo: RegionPhoto)
 };
 /** 這張畫布現在由原生照片層接手照片（場景就不能貼「含照片的預存圖塊」，不然會蓋掉原生畫的照片） */
 (globalThis as { __abaiPhotoLayerOn?: (c: HTMLCanvasElement) => boolean }).__abaiPhotoLayerOn = (c: HTMLCanvasElement) => (!!sink && sink.canvas === c) || (!!exportSink && exportSink.canvas === c);
+
+/** 專業測試專用（12/20）：模擬記憶體警告、讀恢復紀錄。只給 nativeQA 用，正式流程不會呼叫 */
+(globalThis as { __abaiQAPurge?: unknown }).__abaiQAPurge = {
+  purge: async () => { const api = await nativePlugin<LayerApi>('NativeCollageLayer').catch(() => null); return api?.qaPurge ? api.qaPurge({ qa: 'abai-pro-qa' }) : null; },
+  stat: async (end = false) => { const api = await nativePlugin<LayerApi>('NativeCollageLayer').catch(() => null); return api?.qaPurgeStat ? api.qaPurgeStat({ end }) : null; },
+};

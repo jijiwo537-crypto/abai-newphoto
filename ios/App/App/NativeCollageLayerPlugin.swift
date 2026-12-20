@@ -263,6 +263,10 @@ final class FilmBox { var cg: CGImage? }
     static var presentDropped = 0
     /// 12/14 逐格錄影除錯：這段錄影期間原生收到幾次更新、draw 被叫幾次、為什麼沒畫（快速捏合時原生 0 格上屏、停在放大的樣子）
     static var dbg: [String: Int] = [:]
+    /// 專業測試：模擬記憶體警告（qaPurge）的時間、之後上屏缺照片的格數、多久畫齊（毫秒）
+    static var qaPurgeAt: CFTimeInterval? = nil
+    static var qaMissFrames = 0
+    static var qaRecoveredMs: Double? = nil
     static let filmQueue = DispatchQueue(label: "abai.collagelayer.film", qos: .userInitiated)
     /// 正在讀回的錄影格數（上限 3，超過就跳過那一格，免得整張畫布的複本堆起來）
     static var filmPending = 0
@@ -1072,6 +1076,12 @@ final class FilmBox { var cg: CGImage? }
                 if let h0 = holdSince, now - h0 < 1.0 { Self.dbgInc("firstHold"); return }
             }
         }
+        /* 專業測試（僅測試觸發 qaPurge 後）：記錄真的要上屏的格子裡，缺照片的有幾格（＝等滿 1 秒仍缺、超時缺圖），以及多久畫齊（＝恢復） */
+        if !cells.isEmpty, let p0 = Self.qaPurgeAt {
+            Self.timingLock.lock()
+            if missDec > 0 { Self.qaMissFrames += 1 } else if Self.qaRecoveredMs == nil { Self.qaRecoveredMs = (CACurrentMediaTime() - p0) * 1000 }
+            Self.timingLock.unlock()
+        }
         let dest = CIRenderDestination(width: Int(ds.width), height: Int(ds.height), pixelFormat: colorPixelFormat,
                                        commandBuffer: buffer, mtlTextureProvider: { dbox.d!.texture })   // 背景先拿到緩衝才開始畫（拿不到就不畫），這裡一定有
         dest.colorSpace = ABAIImageCore.linearP3
@@ -1276,6 +1286,8 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "update", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "hide", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "animate", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "qaPurge", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "qaPurgeStat", returnType: CAPPluginReturnPromise),
     ]
     private var view: ABAICollageLayerView?
     private var memoryObserver: NSObjectProtocol?
@@ -1301,6 +1313,23 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func syncLog(_ call: CAPPluginCall) {
         ABAICollageLayerView.timingLock.lock(); let l = ABAICollageLayerView.syncLog; ABAICollageLayerView.syncLog = []; let bl = ABAICollageLayerView.bridgeLat; ABAICollageLayerView.bridgeLat = []; ABAICollageLayerView.timingLock.unlock()
         call.resolve(["log": l, "lat": bl])
+    }
+    /// 專業測試專用：跟收到系統記憶體警告時做一樣的事（放掉解好的照片、重畫），只在測試帶 qa 記號時才做
+    @objc func qaPurge(_ call: CAPPluginCall) {
+        guard call.getString("qa") == "abai-pro-qa" else { call.reject("僅限專業測試"); return }
+        DispatchQueue.main.async {
+            ABAICollageLayerView.timingLock.lock(); ABAICollageLayerView.qaPurgeAt = CACurrentMediaTime(); ABAICollageLayerView.qaMissFrames = 0; ABAICollageLayerView.qaRecoveredMs = nil; ABAICollageLayerView.timingLock.unlock()
+            self.view?.purge(); self.view?.setNeedsDisplay()
+            call.resolve(["view": self.view != nil])
+        }
+    }
+    @objc func qaPurgeStat(_ call: CAPPluginCall) {
+        ABAICollageLayerView.timingLock.lock()
+        let m = ABAICollageLayerView.qaMissFrames, r = ABAICollageLayerView.qaRecoveredMs
+        if call.getBool("end") ?? false { ABAICollageLayerView.qaPurgeAt = nil }
+        ABAICollageLayerView.timingLock.unlock()
+        var o: [String: Any] = ["missFrames": m]; if let r = r { o["recoveredMs"] = r }
+        call.resolve(o)
     }
     @objc func available(_ call: CAPPluginCall) { call.resolve(["available": MTLCreateSystemDefaultDevice() != nil, "anim": true, "colour": true]) }
     /// 專業測試：同一組參數，原生烤的色表跟網頁烤的（data＝RGBA8 base64）差多少
