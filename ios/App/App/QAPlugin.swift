@@ -418,11 +418,20 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 guard f.w == w, f.h == h else { continue }
                 var cells = [Double](repeating: 0, count: gx * gy), cnt = [Double](repeating: 0, count: gx * gy)
                 var dk = 0, d = 0
+                /* 12/21 258ae9f4 實機：「突然黑一塊」兩次都是拼圖外框那一條 1 像素的純黑細線（擷取看不到 Metal 那一條），
+                   縮小成判定用的小圖時剛好落在同一列就被算成一塊。全黑要「連著一片」（自己跟上下左右都黑）才算，
+                   細線不算；真的少一張照片、整塊變黑照樣抓得到 */
+                var isDark = [Bool](repeating: false, count: w * h)
                 for y in 0..<h { for x in 0..<w {
                     let i = (y * w + x) * 4; let l = (Int(f.px[i]) * 3 + Int(f.px[i + 1]) * 6 + Int(f.px[i + 2])) / 10
-                    if l < 10 { dk += 1 }
+                    if l < 10 { isDark[y * w + x] = true }
                     let c = min(gy - 1, y * gy / h) * gx + min(gx - 1, x * gx / w); cells[c] += Double(l); cnt[c] += 1
                     if let p = prev { d += abs(Int(f.px[i]) - Int(p[i])) + abs(Int(f.px[i + 1]) - Int(p[i + 1])) + abs(Int(f.px[i + 2]) - Int(p[i + 2])) }
+                } }
+                for y in 0..<h { for x in 0..<w where isDark[y * w + x] {
+                    let up = y == 0 || isDark[(y - 1) * w + x], dn = y == h - 1 || isDark[(y + 1) * w + x]
+                    let lf = x == 0 || isDark[y * w + x - 1], rt = x == w - 1 || isDark[y * w + x + 1]
+                    if up && dn && lf && rt { dk += 1 }
                 } }
                 lum.append(zip(cells, cnt).map { $0 / max(1, $1) }); dark.append(Double(dk) / Double(w * h))
                 diff.append(prev == nil ? 0 : Double(d) / Double(w * h * 3)); t.append(f.t - f0.t); prev = f.px
