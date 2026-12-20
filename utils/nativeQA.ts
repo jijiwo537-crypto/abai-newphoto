@@ -2700,6 +2700,17 @@ async function scenarioPro(run: string) {
         g.__abaiFilmAll = true;
         try { await pinch('快速放大', 30, 130, 4); await pinch('快速縮小', 130, 20, 4); await pinch('快速放大2', 20, 110, 3); await pinch('快速縮回', 110, 15, 3); }
         finally { g.__abaiFilmAll = false; await g.__abaiRecStop?.(); }
+        /* 12/21 第三輪：手指還按著（網頁同一層畫）vs 放手交回原生，畫面要一樣（換畫法看不出來：顏色、邊、縫、清楚度）。
+           編輯裡的拼圖這輪起捏合中也改網頁同一層畫，特別要看縫隙底色、照片邊緣 */
+        { await sleep(800); const key = `pinch-held-${Date.now() % 100000}`;
+          pe('pointerdown', 31, cx - 40, cy); await raf(); pe('pointerdown', 32, cx + 40, cy); await raf();
+          for (let i = 1; i <= 10; i++) { const d = 40 + 60 * i / 10; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf(); }
+          await sleep(500);
+          const wmHeld = !!g.__abaiWebMotionNow, grabbed = await heldGrab(`${key}-held`, st, true);
+          pe('pointerup', 32, cx + 100, cy); pe('pointerup', 31, cx - 100, cy);
+          await sleep(1800); await heldGrab(`${key}-settled`, st, true);
+          if (grabbed) { if (!await heldDiff(`捏合中按著（${wmHeld ? '網頁同一層畫' : '原生'}）vs 放手（原生）`, key, lines, true)) ok = false; }
+          else lines.push('（按著 vs 放手：這台沒有截圖接口）'); }
       } catch (e: any) { await g.__abaiRecStop?.(); return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
       return { ok, detail: lines.join('；') };
     };

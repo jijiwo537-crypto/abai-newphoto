@@ -63,9 +63,13 @@ export function useNativeEditPreview(o: {
   live?: { params: () => unknown; sig: () => string; ok: () => boolean };
   /** 12/21 第三輪：拖動中的色表交給背景執行緒烤（主執行緒一顆 4～34ms，一格就超過）；用不了回 null 改主執行緒烤 */
   bakeAsync?: () => Promise<Uint8Array | null> | null;
+  /** 第一次交給原生時呼叫一次：先把背景執行緒跑熱（iPhone 引擎剛開始是直譯，第一顆色表要上百 ms） */
+  warm?: () => void;
+  /** 離開編輯器：收掉背景執行緒（有預熱過才收） */
+  release?: () => void;
 }) {
   const st = useRef<{ restore: (() => void) | null; api: Api | null; listener: { remove(): void } | null; want: number; timer: number; cubeSig: string; cube64: string;
-    shownView: string | undefined; inflight: number; inflightAt: number; pending: boolean; raf: number; watch: number; lastP: unknown; baking: boolean }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '', shownView: undefined, inflight: -1, inflightAt: 0, pending: false, raf: 0, watch: 0, lastP: undefined, baking: false });
+    shownView: string | undefined; inflight: number; inflightAt: number; pending: boolean; raf: number; watch: number; lastP: unknown; baking: boolean; warmed: boolean }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '', shownView: undefined, inflight: -1, inflightAt: 0, pending: false, raf: 0, watch: 0, lastP: undefined, baking: false, warmed: false });
   const oRef = useRef(o); oRef.current = o;
   /* 測試切換開關時要重新判斷（開關存在 localStorage，改了不會自己重畫） */
   const [, setTick] = useState(0);
@@ -127,6 +131,7 @@ export function useNativeEditPreview(o: {
       const cv = oRef.current.canvas(); if (!cv) return;
       s.restore = punchThrough(cv.parentElement ?? cv, oRef.current.hide().filter((x): x is HTMLElement => !!x));
       diag.shown = true;
+      if (!s.warmed) { s.warmed = true; try { oRef.current.warm?.(); } catch { /* 預熱失敗不影響 */ } }
       watchLive();
       /* 第一版在路上時又拖了：接著送最新的 */
       if (curSig() !== s.cubeSig) requestLive();
@@ -181,6 +186,7 @@ export function useNativeEditPreview(o: {
   useEffect(() => () => {
     const s = st.current; unpunch(); window.clearTimeout(s.timer);
     s.listener?.remove(); s.listener = null;
+    if (s.warmed) { s.warmed = false; try { oRef.current.release?.(); } catch { /* 已經收掉 */ } }   // 背景烤色表的執行緒閒著也佔記憶體
     if (s.api) void s.api.hide().catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

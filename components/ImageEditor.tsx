@@ -35,7 +35,7 @@ import { TemplatePanel } from './TemplatePanel';
 import { ComposeStudio, COMPOSE_WARMUP_CLASSES } from './ComposeStudio';
 import { safeScale, MOBILE_MAX_PIXELS } from '../utils/exportLimits';
 import { buildTransfer, exportFullRes, requireFullSize } from '../utils/fullResExport';
-import { LUT_DEFAULT_AMOUNT, lutDefaultAmount, lutMaxAmount, bakeEditorCubeAsync } from '../utils/photoFx';
+import { LUT_DEFAULT_AMOUNT, lutDefaultAmount, lutMaxAmount, bakeEditorCubeAsync, warmColourBakers, releaseColourBakers } from '../utils/photoFx';
 import { setLutCap } from '../utils/effectControlValues';
 import { GLOW_FX_IDS, hasGlow, glowSig, stripGlow, pickGlow } from '../utils/glowFx';
 import { stabilityCrumb } from '../utils/stability';
@@ -6586,6 +6586,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       if (lut?.url && !data) return null;
       return bakeEditorCubeAsync(p, data?.data ?? null, data?.size ?? 0, curveLutsFnRef.current(p.curves));
     },
+    warm: () => warmColourBakers(),
+    release: () => releaseColourBakers(),
     bake: () => {
       const p = paramsRef.current, lut = lutList[selectedLutIdx], data = lut?.url ? lutDataRef.current[lut.id] : null;
       if (lut?.url && !data) return null;
