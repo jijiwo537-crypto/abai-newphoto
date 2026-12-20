@@ -30,7 +30,7 @@ export function nativeEditEnabled(): boolean {
   return nativeOnFlag('abaiNativeEdit');
 }
 
-const diag = { seq: 0, drawn: -1, shown: false, bakes: 0, bakeMs: 0, errors: 0, lastError: '', live: 0, liveBakes: 0, liveBakeMax: 0, asyncBakes: 0 };
+const diag = { seq: 0, drawn: -1, shown: false, bakes: 0, bakeMs: 0, errors: 0, lastError: '', live: 0, liveBakes: 0, liveBakeMax: 0, asyncBakes: 0, geomSends: 0, lastRect: '' };
 (globalThis as any).__abaiEditNativeState = diag;
 
 function cubeBase64(tex: Uint8Array, n: number): string {
@@ -69,9 +69,11 @@ export function useNativeEditPreview(o: {
   release?: () => void;
   /** 12/21：照片四周那塊底色（範圍＋顏色）。原生接手時網頁底色變透明，原生在照片後面鋪同一個顏色（不鋪會露出純黑） */
   backdrop?: () => { rect: DOMRect; rgb: [number, number, number] } | null;
+  /** 12/21 第五輪：照片裁切過（只有裁切）：原圖上的哪一塊（0～1）與原圖寬高。原生照這塊裁，解碼大小照網頁工作圖的清楚度換算 */
+  srcCrop?: () => { crop: { x: number; y: number; w: number; h: number }; w: number; h: number } | null;
 }) {
   const st = useRef<{ restore: (() => void) | null; api: Api | null; listener: { remove(): void } | null; want: number; timer: number; cubeSig: string; cube64: string;
-    shownView: string | undefined; inflight: number; inflightAt: number; pending: boolean; raf: number; watch: number; lastP: unknown; baking: boolean; warmed: boolean }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '', shownView: undefined, inflight: -1, inflightAt: 0, pending: false, raf: 0, watch: 0, lastP: undefined, baking: false, warmed: false });
+    shownView: string | undefined; shownGeom: string; shownPath: string; inflight: number; inflightAt: number; pending: boolean; raf: number; watch: number; lastP: unknown; baking: boolean; warmed: boolean }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '', shownView: undefined, shownGeom: '', shownPath: '', inflight: -1, inflightAt: 0, pending: false, raf: 0, watch: 0, lastP: undefined, baking: false, warmed: false });
   const oRef = useRef(o); oRef.current = o;
   /* 測試切換開關時要重新判斷（開關存在 localStorage，改了不會自己重畫） */
   const [, setTick] = useState(0);
@@ -82,6 +84,9 @@ export function useNativeEditPreview(o: {
   const unpunch = () => { const s = st.current; s.want = -1; s.pending = false; if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; } if (s.watch) { cancelAnimationFrame(s.watch); s.watch = 0; } if (s.restore) { s.restore(); s.restore = null; diag.shown = false; } };
   /** 現在的顏色簽章：拖動中看 ref（live），不然看 React 狀態 */
   const curSig = () => { const o = oRef.current; return o.live ? o.live.sig() : o.sig; };
+  /** 12/21 第五輪：照片現在在畫面上的位置（畫布框＋看得到的範圍）。縮放、平移中每格變，原生照著換位置 */
+  const geomKey = () => { const o = oRef.current, cv = o.canvas(); if (!cv) return ''; const r = cv.getBoundingClientRect(), c = o.clip?.();
+    const q = (v: number) => Math.round(v * 4) / 4; const sc = o.srcCrop?.(); return `${q(r.left)},${q(r.top)},${q(r.width)},${q(r.height)}|${c ? `${q(c.left)},${q(c.top)},${q(c.width)},${q(c.height)}` : '-'}|${o.maxSide?.() ?? 0}|${sc ? `${sc.crop.x},${sc.crop.y},${sc.crop.w},${sc.crop.h}` : ''}`; };
 
   /* 原生已經在畫面上：換一版顏色。每格最多送一版，上一版原生還沒畫好就先排著（最多等 250ms） */
   const requestLive = () => {
@@ -90,7 +95,9 @@ export function useNativeEditPreview(o: {
     s.raf = requestAnimationFrame(() => {
       s.raf = 0;
       if (!s.restore) return;
-      if (s.baking || (s.inflight > diag.drawn && performance.now() - s.inflightAt < 250)) {
+      /* 只換位置（縮放、平移中，顏色沒變）：每格直接送，不等上一版畫好（原生只是換框跟裁切，不會塞車；等的話照片會比手指慢好幾格） */
+      const geomOnly = curSig() === s.cubeSig && !s.baking;
+      if (!geomOnly && (s.baking || (s.inflight > diag.drawn && performance.now() - s.inflightAt < 250))) {
         s.pending = true;
         /* 保險：上一版的「畫好了」一直沒回來，最後的顏色也要送出去（不然放手後停在舊顏色） */
         window.clearTimeout(s.timer);
@@ -114,6 +121,8 @@ export function useNativeEditPreview(o: {
         if (!L.ok()) { unpunch(); return; }   // 拖到空間類效果（銳化…）：網頁畫布本來就照 ref 在畫，直接讓回網頁
         if (L.sig() !== s.cubeSig) requestLive();
       }
+      /* 12/21 第五輪：縮放、平移中照片位置變了：原生同一格換位置（以前一開始縮放就換回網頁畫、停手再換原生） */
+      if (geomKey() !== s.shownGeom) requestLive();
       s.watch = requestAnimationFrame(tick);
     };
     s.watch = requestAnimationFrame(tick);
@@ -139,7 +148,7 @@ export function useNativeEditPreview(o: {
       if (curSig() !== s.cubeSig) requestLive();
     });
     let sig = curSig();
-    if (live && s.cubeSig === sig && s.shownView === o.view && s.inflight > 0) return;   // 顏色、位置都沒變：不用再送
+    if (live && s.cubeSig === sig && s.shownGeom === geomKey() && s.inflight > 0) return;   // 顏色、位置都沒變：不用再送
     if (live && o.live && !o.live.ok()) { unpunch(); return; }
     if (s.cubeSig !== sig) {
       const t0 = performance.now();
@@ -165,15 +174,23 @@ export function useNativeEditPreview(o: {
     const l = Math.max(r.left, c.left), t = Math.max(r.top, c.top), rr = Math.min(r.right, c.right), b = Math.min(r.bottom, c.bottom);
     if (!(rr - l > 1 && b - t > 1)) return;
     const whole = l <= r.left + 0.5 && t <= r.top + 0.5 && rr >= r.right - 0.5 && b >= r.bottom - 0.5;
-    const sub = whole ? null : [(l - r.left) / r.width, (t - r.top) / r.height, (rr - l) / r.width, (b - t) / r.height];
+    let sub: number[] | null = whole ? null : [(l - r.left) / r.width, (t - r.top) / r.height, (rr - l) / r.width, (b - t) / r.height];
+    /* 裁切：畫面上看得到的那塊（相對裁切後的照片）換成原圖上的位置；網頁工作圖長邊 M 是「裁切後」的，
+       原生要把整張原圖解到 M × 原圖長邊 ÷ 裁切那塊的長邊，裁出來的那塊才跟網頁一樣清楚 */
+    let maxSide = o.maxSide?.() ?? 0;
+    const sc = o.srcCrop?.() ?? null;
+    if (sc) { const c = sc.crop, s0 = sub ?? [0, 0, 1, 1];
+      sub = [c.x + s0[0] * c.w, c.y + s0[1] * c.h, s0[2] * c.w, s0[3] * c.h];
+      if (maxSide > 0) maxSide = Math.round(maxSide * Math.max(sc.w, sc.h) / Math.max(1e-6, Math.max(c.w * sc.w, c.h * sc.h))); }
     /* 12/21：照片的圓角（網頁畫布 rounded-sm，放大時跟著放大）：原生只把畫面上看得到的那幾個照片角切圓，跟網頁一樣 */
     const rad = (parseFloat(getComputedStyle(cv).borderTopLeftRadius) || 0) * (cv.offsetWidth > 0 ? r.width / cv.offsetWidth : 1);
     const near = (a: number, z: number) => Math.abs(a - z) <= 0.5;
     const corners = rad > 0 ? (near(l, r.left) && near(t, r.top) ? 1 : 0) | (near(rr, r.right) && near(t, r.top) ? 2 : 0) | (near(l, r.left) && near(b, r.bottom) ? 4 : 0) | (near(rr, r.right) && near(b, r.bottom) ? 8 : 0) : 0;
     const bd = o.backdrop?.() ?? null;
-    const seq = ++diag.seq; s.want = seq; s.inflight = seq; s.inflightAt = performance.now(); s.shownView = o.view;
+    const seq = ++diag.seq; s.want = seq; s.inflight = seq; s.inflightAt = performance.now(); s.shownView = o.view; s.shownPath = o.path;
+    const gk = geomKey(); if (live && gk !== s.shownGeom && s.cubeSig === sig) diag.geomSends++; s.shownGeom = gk; diag.lastRect = `${Math.round(l * 10) / 10},${Math.round(t * 10) / 10},${Math.round((rr - l) * 10) / 10},${Math.round((b - t) * 10) / 10}`;
     if (live) diag.live++;
-    await api.show({ path: o.path, x: l, y: t, w: rr - l, h: b - t, cube: s.cube64, cubeSize: NATIVE_EDIT_CUBE, amount: 1, hdr: false, seq, ...(o.maxSide?.() ? { maxSide: o.maxSide() } : {}), ...(sub ? { sub } : { noSub: true }),
+    await api.show({ path: o.path, x: l, y: t, w: rr - l, h: b - t, cube: s.cube64, cubeSize: NATIVE_EDIT_CUBE, amount: 1, hdr: false, seq, ...(maxSide > 0 ? { maxSide } : {}), ...(sub ? { sub } : { noSub: true }),
       ...(bd && bd.rect.width > 0 && bd.rect.height > 0 ? { bg: [bd.rect.left, bd.rect.top, bd.rect.width, bd.rect.height], bgRGB: bd.rgb } : {}), ...(corners ? { corner: rad, corners } : {}) });
   };
 
@@ -183,7 +200,9 @@ export function useNativeEditPreview(o: {
     if (!on) { unpunch(); return; }
     /* 12/21 第二階段：拖動中照樣原生。原生已經在畫面上、位置沒變，只是顏色變了：不換回網頁畫布（以前每次一拖就換回網頁、
        放手 250ms 再換原生，兩種畫法來回換）；每格最多送一版，上一版原生還沒畫好就先排著（最多等 250ms） */
-    if (s.restore && s.shownView === o.view) { requestLive(); return; }
+    /* 12/21 第五輪：縮放停下來（view 變了）也一樣：原生已經在畫面上就只換位置，不換回網頁 */
+    /* 換了另一張照片：一定先換回網頁（原生還沒解好新照片前會先畫舊照片），解好再換原生 */
+    if (s.restore && s.shownPath === o.path) { requestLive(); return; }
     unpunch();
     s.timer = window.setTimeout(() => { void send(false).catch((e: any) => { diag.errors++; diag.lastError = String(e?.message ?? e).slice(0, 120); }); }, 250);
     return () => window.clearTimeout(s.timer);

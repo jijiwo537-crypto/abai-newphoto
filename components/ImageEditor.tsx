@@ -56,7 +56,7 @@ import {HalationLayer} from '../utils/halationLayer';
 import {highlightHistogram,selectHighlights,highlightWeight,luminanceBin} from '../utils/highlightSelection';
 import { makeHslFast, isMaskHslIdentity } from '../utils/maskColour';
 import { maskList, snapOf, hasMaskAdj, maskAdjSig, anyMask, maskAlpha, maskCacheId, freshMask, newMaskId, MASK_SNAP_KEYS, rgbToLab, type MaskSnap, type MaskType } from '../utils/masks';
-import { DEFAULT_GEO, FULL_CROP, GeoParams, composeCanvas, geoAffine, geoHomography, isGeoIdentity, sameGeoPixels, validGeo } from '../utils/compose';
+import { DEFAULT_GEO, FULL_CROP, GeoParams, composeCanvas, geoAffine, geoHomography, isGeoIdentity, isCropFull, sameGeoPixels, validGeo } from '../utils/compose';
 import { SaveButton } from './SaveButton';
 import { ExportActionLift } from './ExportActionLift';
 /* IG 貼文預覽跟拼圖那兩個工具共用同一顆元件 */
@@ -359,12 +359,17 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const editGestureTimer = useRef(0);
   /* 測試用：把預覽放大到 k 倍、置中再往右下移一點（模擬捏合後停下來） */
   useEffect(() => {
+    /* 測試用：用動畫縮放（每格都觸發 onTransformed，跟手指縮放一樣一格一格換位置） */
+    (window as any).__abaiEditZoomAnim = (k: number, ms: number, dx = 0, dy = 0) => { const z = zoomRef.current; if (!z) return false; const st = z.instance.transformState, w = z.instance.wrapperComponent?.getBoundingClientRect(); if (!w) return false;
+      const cx = w.width / 2, cy = w.height / 2, nx = cx - (cx - st.positionX) * k / st.scale + dx, ny = cy - (cy - st.positionY) * k / st.scale + dy; z.setTransform(nx, ny, k, ms, 'linear'); return true; };
     (window as any).__abaiEditZoomTo = (k: number) => { const z = zoomRef.current; if (!z) return false; if (k <= 1) z.resetTransform(0); else { z.centerView(k, 0); const st = z.instance.transformState; z.setTransform(st.positionX - 40, st.positionY - 30, k, 0); } return true; };
     /* 測試用：直接設定一個調整值（專業測試驗原生銳化等，不靠拖滑桿） */
     (window as any).__abaiQaSetParam = (k: string, v: number) => { setParams(prev => ({ ...prev, [k]: v })); return true; };
+    /* 測試用：直接設定構圖（裁切等），跟按「完成」一樣重建工作圖 */
+    (window as any).__abaiQaSetGeo = (g: Partial<GeoParams>) => applyGeoRef.current({ ...geoRef.current, ...g }, true);
     /* 測試用：編輯畫面（預覽畫布）本身，專業測試拿它跟成品比（「成品跟畫面看到的一樣」） */
     (window as any).__abaiQaPreview = () => displayCanvasRef.current;
-    return () => { delete (window as any).__abaiEditZoomTo; delete (window as any).__abaiQaSetParam; delete (window as any).__abaiQaPreview; };
+    return () => { delete (window as any).__abaiEditZoomTo; delete (window as any).__abaiEditZoomAnim; delete (window as any).__abaiQaSetParam; delete (window as any).__abaiQaSetGeo; delete (window as any).__abaiQaPreview; };
   }, []);
   const [isInitialCreatingMask, setIsInitialCreatingMask] = useState(false);
   const [dismissedMaskHint, setDismissedMaskHint] = useState(false);
@@ -6564,15 +6569,27 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /* 這些分頁在預覽上沒有自己的疊層（只有下方面板），照片照參數畫 */
   const NATIVE_EDIT_FX_TABS = new Set<string>(['effects', 'fx', 'soft', 'leak', 'halation', 'grain']);
   const nativeEditColourOnly = (p: EditorParams) => !uses2dEffects(p) && !p.sharpen && !p.shadows && !p.highlights && !hasGlow(p) && !hasActiveFx(p);
-  const nativeEditOk = !isEditorLoading && !showOriginal && !editGesture
+  /* 12/21 第五輪：縮放、平移中（editGesture）也照樣原生：原生每格跟著畫布位置換框（見 useNativeEditPreview geomKey），
+     以前一開始縮放就換回網頁畫、停手 0.5 秒再換原生，每次手勢兩次換畫法 */
+  /* 12/21 第五輪：只有裁切（沒有轉向、翻轉、拉正、梯形、構圖縮放平移）也照樣原生：原生從原圖裁同一塊（見下面 srcCrop），
+     以前只要裁切過，這張照片就一直網頁畫 */
+  const nativeGeoOk = (g: GeoParams) => g.quarter === 0 && g.angle === 0 && !g.flipH && !g.flipV && g.keyV === 0 && g.keyH === 0 && (g.zoom ?? 1) === 1 && !(g.offset?.x) && !(g.offset?.y);
+  /* 裁得很小：原生要把原圖解到超過上限（6144）才跟網頁一樣清楚，會比網頁糊 —— 這種就留網頁畫 */
+  const nativeCropSharpOk = () => { const c = bufferGeoRef.current.crop, im = originalImgRef.current; if (isCropFull(c)) return true; if (!im) return false;
+    const W = im.naturalWidth || im.width || 1, H = im.naturalHeight || im.height || 1, M = Math.max(buffers.current.preview.w || 0, buffers.current.preview.h || 0);
+    return M <= 0 || M * Math.max(W, H) / Math.max(1e-6, Math.max(c.w * W, c.h * H)) <= 6144; };
+  const nativeEditOk = !isEditorLoading && !showOriginal
     /* 12/21：特效類分頁（還沒開任何特效時照片仍是純顏色）也照樣原生：以前從「調整」切到「特效」就換回網頁畫、切回來再換原生 */
     && (activeCategory === 'filter' || activeCategory === 'adjust' || NATIVE_EDIT_FX_TABS.has(activeCategory))
-    && isGeoIdentity(geo) && !rawOf(activeSrc) && nativeEditColourOnly(params);
+    && nativeGeoOk(geo) && sameGeoPixels(bufferGeoRef.current, geo) && nativeCropSharpOk() && !rawOf(activeSrc) && nativeEditColourOnly(params);
   useNativeEditPreview({
     eligible: nativeEditOk,
     path: nativeEditPath,
     sig: `${selectedLutIdx}|${JSON.stringify(params)}`,
-    view: editView,
+    view: `${editView}|${geo.crop.x},${geo.crop.y},${geo.crop.w},${geo.crop.h}`,
+    /* 裁切：原圖上的哪一塊（0～1）＋原圖比例；原生照這塊裁、解碼大小照網頁工作圖的清楚度換算 */
+    srcCrop: () => { const c = bufferGeoRef.current.crop, im = originalImgRef.current; if (isCropFull(c) || !im) return null;
+      return { crop: c, w: im.naturalWidth || im.width || 1, h: im.naturalHeight || im.height || 1 }; },
     clip: () => zoomRef.current?.instance.wrapperComponent?.getBoundingClientRect() ?? null,
     canvas: () => displayCanvasRef.current,
     maxSide: () => Math.max(buffers.current.preview.w || 0, buffers.current.preview.h || 0),

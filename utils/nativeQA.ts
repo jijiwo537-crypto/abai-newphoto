@@ -2610,6 +2610,7 @@ async function scenarioPro(run: string) {
           filmProg(`捏合「${label}」開始`);
           const syncN0 = (g.__abaiPinchSyncs || []).length; const wm0 = +(g.__abaiLayerState?.webMotion ?? 0);   // 12/15：對帳在放手 0.6 秒後就出來，要從捏合前就記起點（re83～85 錯過）
           let wmFrames = 0, wmGap = 0, wmGapMax = 0; const wmGapAt: string[] = []; const ho0 = (g.__abaiWmHandoff || []).length;
+          g.__abaiViewLog = [];
           const on = await filmStart(st); g.__abaiSendN = 0; g.__abaiSendLog = []; g.__abaiPaintLog = []; const wmNoImg0 = +(g.__abaiLayerState?.wmNoImg ?? 0); const tl: string[] = [], tz = performance.now(); const fwLog: { t: number; w: number; x: number; y: number; k: number; ev: string }[] = []; let tUp = 0;
           const tick = () => { if (!g.__abaiSendLog) return; tl.push(`${Math.round(performance.now() - tz)}:${Math.round(cv.getBoundingClientRect().width)}${(cv.parentElement?.style.transform || '').replace(/^scale\(([\d.]+)\)$/, (_m, x) => '×' + (+x).toFixed(2))}k${vk().toFixed(2)}`); const fr0 = cv.parentElement?.getBoundingClientRect(), fwl = fr0?.width || 0; const fl = g.__abaiFilmLog as { t: number; sig: string; ev: string }[] | undefined, le = fl && fl.length ? fl[fl.length - 1] : null;
             fwLog.push({ t: Math.round(performance.now() - tz), w: fwl, x: fr0 ? fr0.left + fr0.width / 2 : 0, y: fr0 ? fr0.top + fr0.height / 2 : 0, k: vk(), ev: le ? `${le.ev}${le.sig ? '(' + le.sig.slice(0, 40) + ')' : ''}@${Math.round(le.t - tz)}` : '-' });
@@ -2641,6 +2642,10 @@ async function scenarioPro(run: string) {
             if (rev.length) ok = false;
             lines.push(`${rev.length ? '✗' : '✓'} 捏合中畫面不反向跳（${label}）：${fwLog.length} 格${rev.length ? '，反向 ' + rev.length + ' 格：' + rev.slice(0, 4).join('；') : ''}`); }
           tUp = Math.round(performance.now() - tz); pe('pointerup', 32, cx + to, cy); await raf(); pe('pointerup', 31, cx - to, cy);
+          /* 12/21：放手後收到的所有觸控／滾輪事件（isTrusted＝真的有人摸螢幕），配合鏡頭紀錄查「放手後自己放大」 */
+          const evAfter: string[] = []; const evRec = (e: Event) => { if (evAfter.length < 30) evAfter.push(`${Math.round(performance.now() - tz)}${e.type}${(e as PointerEvent).pointerId ?? ''}${e.isTrusted ? '真' : ''}`); };
+          const evTypes = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'touchstart', 'touchmove', 'touchend', 'wheel', 'gesturestart', 'gesturechange'];
+          evTypes.forEach(t => window.addEventListener(t, evRec, true));
           let lo = k0, hi = k0; const t0 = performance.now();
           while (performance.now() - t0 < 900) { await raf(); const v = vk(); lo = Math.min(lo, v); hi = Math.max(hi, v); }
           /* 12/16 真錄影 re101：放手那一格整個畫面（兩層一起）多放大一格又回來。放手前後每格畫框大小／中心：
@@ -2688,6 +2693,11 @@ async function scenarioPro(run: string) {
             if (!ho.length) { if (wmFrames > 0) { ok = false; lines.push(`✗ 放手後交回原生（${label}）：沒記到交回`); } }
             else { const h = ho[ho.length - 1], hb = h.forced || h.ms > 1000; if (hb) ok = false;
               lines.push(`${hb ? '✗' : '✓'} 放手後等原生靜下來才交回（${label}）：${h.ms}ms（放手約在逐格 ${tUp}ms、交回約在 ${tUp + h.ms}ms）${h.forced ? '（等不到原生靜下來，逾時硬交回）' : ''}（要不逾時、≤1000ms）`); } }
+          evTypes.forEach(t => window.removeEventListener(t, evRec, true));
+          { const kEnd = vk(); const vl = ((g.__abaiViewLog || []) as string[]); g.__abaiViewLog = null;
+            const after = vl.map(x => x.replace(/^(\d+)/, (_m, a) => `${Math.round(+a - tz)}`)).filter(x => +(x.match(/^\d+/)?.[0] ?? 0) >= tUp);
+            if (Math.abs(kEnd - k0) > 0.01 || after.length) lines.push(`（放手後鏡頭 ${label}：放手 ${tUp}ms、倍率 ${k0.toFixed(2)}→${kEnd.toFixed(2)}；放手後改鏡頭 ${after.length} 次：${after.slice(0, 12).join(' ') || '-'}；放手後事件：${evAfter.slice(0, 12).join(' ') || '沒有'}）`);
+            if (Math.abs(kEnd - k0) > 0.01) { ok = false; lines.push(`✗ 放手後倍率自己變了（${label}）：${k0.toFixed(2)}→${kEnd.toFixed(2)}`); } }
           const bs = (b?: { l: number; t: number; r: number; b: number }) => b ? `${Math.round(b.l)},${Math.round(b.t)},${Math.round(b.r)},${Math.round(b.b)}` : '-';
           lines.push(`${bad ? '✗' : '✓'} 放手不彈（${label}）：倍率 ${k0.toFixed(2)}→${vk().toFixed(2)}（範圍 ${lo.toFixed(2)}～${hi.toFixed(2)}）、照片位置最多跳 ${dev.toFixed(1)} 點${bad ? `〔放手前 ${bs(box0)}［${(box0 as any)?.why ?? ''}］ → 之後 ${blog.slice(0, 5).map(b => `${bs(b)}［${(b as any).why ?? ''}］`).join(' / ')}；原生可畫範圍 ${bs(g.__abaiLayerView)}〕` : ''}`); if (bad) ok = false;
         };
@@ -2713,10 +2723,13 @@ async function scenarioPro(run: string) {
         finally { g.__abaiFilmAll = false; await g.__abaiRecStop?.(); }
         /* 12/21 第三輪：手指還按著（網頁同一層畫）vs 放手交回原生，畫面要一樣（換畫法看不出來：顏色、邊、縫、清楚度）。
            編輯裡的拼圖這輪起捏合中也改網頁同一層畫，特別要看縫隙底色、照片邊緣 */
-        { filmProg('按著 vs 放手：開始'); await sleep(800); const key = `pinch-held-${Date.now() % 100000}`;
+        { filmProg('按著 vs 放手：開始'); await sleep(800); const key = `pinch-held-${Date.now() % 100000}`; g.__abaiPaintLog = []; const thz = performance.now();
           pe('pointerdown', 31, cx - 40, cy); await raf(); pe('pointerdown', 32, cx + 40, cy); await raf();
           for (let i = 1; i <= 10; i++) { const d = 40 + 60 * i / 10; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf(); }
           await sleep(500);
+          /* 12/21：258ae9f4 實機按著 vs 放手區塊最大 9.6（前兩輪 4.5、5.3）：記下按著時網頁最後是哪種畫法（鏡頭縮放的舊畫布 vs 停手後正式重畫）、倍率 */
+          { const pl = ((g.__abaiPaintLog || []) as string[]).map(x => x.replace(/^(\d+)/, (_m, a) => `${Math.round(+a - thz)}`)); g.__abaiPaintLog = null;
+            lines.push(`（按著那一刻：倍率 ${vk().toFixed(2)}、更新方式 ${pl.slice(-6).join(' ') || '-'}）`); }
           filmProg('按著 vs 放手：截按著'); const wmHeld = !!g.__abaiWebMotionNow, grabbed = await Promise.race([heldGrab(`${key}-held`, st, true), sleep(10000).then(() => false)]);
           pe('pointerup', 32, cx + 100, cy); pe('pointerup', 31, cx - 100, cy);
           filmProg('按著 vs 放手：截放手'); await sleep(1800); const grabbed2 = await Promise.race([heldGrab(`${key}-settled`, st, true), sleep(10000).then(() => false)]);
@@ -3828,6 +3841,41 @@ async function scenarioPro(run: string) {
         /* 放大 3 倍、移開中心：原生只畫看得到的那一塊、用更清楚的那一張 */
         if ((window as any).__abaiEditZoomTo?.(3)) { await sleep(1500); await compare('放大 3 倍＋濾鏡＋調節'); (window as any).__abaiEditZoomTo(1); await sleep(1200); }
         else lines.push('（找不到放大的測試接口）');
+        /* 12/21 第五輪：縮放、平移中原生照樣在畫（不換回網頁），每格跟著換位置；停下來後原生跟網頁畫的一樣。
+           用動畫縮放（每格都觸發縮放元件的 onTransformed，跟手指縮放一樣一格一格動） */
+        if ((window as any).__abaiEditZoomAnim) {
+          const anim = async (label: string, k: number, ms: number, dx: number, dy: number) => {
+            for (let w = 0; w < 40 && !state()?.shown; w++) await sleep(100);
+            const g0 = (state() as any)?.geomSends ?? 0; let frames = 0, hidden = 0, changed = 0, prevR = '', gapMax = 0, tPrev = performance.now();
+            (window as any).__abaiEditZoomAnim(k, ms, dx, dy);
+            const t0 = performance.now();
+            while (performance.now() - t0 < ms + 300) { await new Promise(r => requestAnimationFrame(r)); const tn = performance.now(); gapMax = Math.max(gapMax, tn - tPrev); tPrev = tn; frames++;
+              if (!state()?.shown) hidden++;
+              const r = view().getBoundingClientRect(), rk = `${r.left.toFixed(1)},${r.top.toFixed(1)},${r.width.toFixed(1)},${r.height.toFixed(1)}`; if (prevR && rk !== prevR) changed++; prevR = rk; }
+            const sends = ((state() as any)?.geomSends ?? 0) - g0;
+            let w = 0; for (; w < 30; w++) { const s2 = state(); if (s2 && s2.drawn >= s2.seq) break; await sleep(100); }
+            const bad = hidden > 0 || (changed >= 4 && sends < changed * 0.8);
+            if (bad) ok = false;
+            lines.push(`${bad ? '✗' : '✓'} ${label}：縮放中原生一直在畫（${frames} 格裡換回網頁 ${hidden} 格）、位置變了 ${changed} 格、原生跟著換位置 ${sends} 次（要 ≥ 八成）、最長一格 ${Math.round(gapMax)}ms`);
+            await sleep(500);
+          };
+          await anim('動畫放大到 2.2 倍並平移', 2.2, 450, -30, 20);
+          await compare('縮放動畫停下後（2.2 倍）');
+          await anim('動畫平移', 2.2, 300, 60, -40);
+          await anim('動畫縮回 1 倍', 1, 400, 0, 0);
+          (window as any).__abaiEditZoomTo?.(1); await sleep(800);
+        } else lines.push('（找不到動畫縮放的測試接口）');
+        /* 12/21 第五輪：裁切過的照片（只有裁切）也原生：原生從原圖裁同一塊、清楚度照網頁工作圖換算。網頁 vs 原生要一樣（一般、放大 3 倍） */
+        if ((window as any).__abaiQaSetGeo) {
+          (window as any).__abaiQaSetGeo({ aspect: 'free', crop: { x: 0.18, y: 0.12, w: 0.6, h: 0.7 } }); await sleep(2500);
+          await compare('裁切（中間偏右下 60%×70%）');
+          if ((window as any).__abaiEditZoomTo?.(3)) { await sleep(1500); await compare('裁切＋放大 3 倍'); (window as any).__abaiEditZoomTo(1); await sleep(1000); }
+          /* 裁得很小（8%×8%）：原生要解超過上限才夠清楚，應該留網頁畫（不然會比網頁糊） */
+          (window as any).__abaiQaSetGeo({ aspect: 'free', crop: { x: 0.4, y: 0.4, w: 0.08, h: 0.08 } }); await sleep(2500);
+          lines.push(state()?.shown ? '✗ 裁得很小（8%）原生還在畫：會比網頁糊，應該留網頁' : '✓ 裁得很小（8%）留網頁畫（原生解不到那麼清楚）');
+          (window as any).__abaiQaSetGeo({ aspect: 'orig', crop: { x: 0, y: 0, w: 1, h: 1 } }); await sleep(2500);
+          lines.push(state()?.shown ? '✓ 裁切還原後原生接回' : '✗ 裁切還原後原生沒有接回');
+        } else lines.push('（找不到設定構圖的測試接口）');
         /* 拖滑桿：拖動中（按著）跟放手停一下（放手）都是原生畫：兩張要一樣 */
         const st0 = state();
         const sl = qaRange(); if (sl) {
