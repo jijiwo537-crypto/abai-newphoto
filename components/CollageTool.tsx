@@ -216,9 +216,6 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const regionPaintRaf=useRef(0);
   useEffect(()=>()=>{if(regionPaintRaf.current)cancelAnimationFrame(regionPaintRaf.current);},[]);
   const decodedRegionPhotos = useRef(new Map<string, HTMLImageElement>());
-  /* 12/20 實機（佔比第一格 58ms，其中 39ms 在畫照片）：原生接手後網頁從沒畫過這幾張，第一次要網頁先頂一格時才在主執行緒當場解 JPEG。
-     導入時就請 WebKit 在背景先解好（decode() 不佔主執行緒）；localStorage abaiPreDecode='0' 可關回原本做法 */
-  const preDecode = (img: HTMLImageElement) => { try { if (localStorage.getItem('abaiPreDecode') === '0') return; } catch { /* 無痕 */ } img.decode?.().catch(() => { /* 解不出來就照原本第一次畫時再解 */ }); };
   const regionDrawables=useRef(new Map<string,ImageBitmap>());
   const [layout, setLayout] = useState(initialTemplate ? FULL : 'mask-bottom');
   useEffect(()=>{
@@ -275,7 +272,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       if (!photo.src || decodedRegionPhotos.current.has(photo.src)) return Promise.resolve();
       // 只做成品用得到的解析度（見 utils/photoTiers）；之後需要更清楚時會自動換上
       return openTiered(photo.src, '', region.photos.length > 1 ? TIER_MULTI_START : TIER_SINGLE_START)
-        .then(t => { decodedRegionPhotos.current.set(photo.src, t.img); preDecode(t.img); });
+        .then(t => { decodedRegionPhotos.current.set(photo.src, t.img); });
     }));
     return {...region,multi:region.multi ?? region.photos.length>1};
   };
@@ -2452,7 +2449,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
          排版、裁切、存檔尺寸一律照原圖算；需要更清楚時（放大、存檔）會自動從原檔換上 */
       const start = picked.length > 1 ? TIER_MULTI_START : TIER_SINGLE_START;
       const photos = await Promise.all(picked.map(({ src, type }) => openTiered(src, type, start).then(t => {
-        decodedRegionPhotos.current.set(src, t.img); preDecode(t.img);
+        decodedRegionPhotos.current.set(src, t.img);
         return { src, width: t.ow, height: t.oh };
       })));
       if (epoch !== photoImportEpoch.current) return;
