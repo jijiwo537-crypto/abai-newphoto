@@ -5,11 +5,10 @@
  * 兩邊調同一個數值就會得到同一個結果，不會有兩套色彩邏輯。
  * 這裡只取需要的部分：調節（不含曲線）＋濾鏡＋柔光＋模糊。
  */
+import { processPixels, generateBaseCorrectionLut } from './photoPixelCore';
+import { generateCurveLut } from './curveLut';
+import { fastBlur } from './boxBlur';
 import {
-  processPixels,
-  generateBaseCorrectionLut,
-  generateCurveLut,
-  fastBlur,
   hslToRgb,
   generateNoisePattern,
   DEFAULT_PARAMS,
