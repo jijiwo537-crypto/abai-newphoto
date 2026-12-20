@@ -3796,6 +3796,9 @@ async function scenarioPro(run: string) {
         const compare = async (label: string) => {
           setFlag(false); await sleep(1500);
           const key = `edit-${label}-${Date.now() % 100000}`, el = view();
+          /* 12/21：連照片四周的預覽區一起比（原生接手時網頁底色變透明，以前會露出純黑、網頁是 #080808；照片圓角也要一樣） */
+          const box = document.querySelector('[data-editor-preview-box]') as HTMLElement | null, bkey = `${key}-box`;
+          const boxOk = !!box && await heldGrab(`${bkey}-held`, box, true);
           if (!await heldGrab(`${key}-held`, el, true)) { lines.push(`（${label}：截不到圖）`); return; }
           const s0 = state()?.seq ?? 0;
           setFlag(true);
@@ -3805,6 +3808,7 @@ async function scenarioPro(run: string) {
           await sleep(400);
           if (!await heldGrab(`${key}-settled`, el, true)) { lines.push(`（${label}：截不到圖）`); return; }
           if (!await heldDiff(`${label}：網頁 vs 原生`, key, lines, true)) ok = false;
+          if (boxOk && box && await heldGrab(`${bkey}-settled`, box, true)) { if (!await heldDiff(`${label}：網頁 vs 原生（含照片四周底色、圓角）`, bkey, lines, true)) ok = false; }
           lines.push(`（烤色表 ${st?.bakeMs}ms）`);
           note(`修圖原生預覽 ${lines.slice(-2).join('；')}`);
         };

@@ -172,6 +172,8 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     private var view: ABAIMetalView?
+    /// 12/21 修圖預覽：照片四周的底色（網頁那塊底色在原生接手時變透明，不鋪的話會露出視窗的純黑，跟網頁的 #080808 不一樣）
+    private var bgView: UIView?
     private var loadedPath: String?
     private var loadedSide = 0
     private let loadQueue = DispatchQueue(label: "abai.preview.load", qos: .userInitiated)
@@ -190,9 +192,33 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
                 self.view = v
             }
             NativePreviewPlugin.setWebTransparent(web, true)
+            self.applyBackdrop(call, web: web, parent: parent)
             self.apply(call, web: web)
             call.resolve()
         }
+    }
+
+    /// 12/21：bg＝照片四周那塊底色的範圍（網頁座標）＋ bgRGB；corner／corners＝照片圓角（點）與哪幾個角看得到（1 左上、2 右上、4 左下、8 右下）。
+    /// 沒帶 bg 的呼叫（相機等其他用途）一律收掉底色、不加圓角，跟以前一樣
+    private func applyBackdrop(_ call: CAPPluginCall, web: WKWebView, parent: UIView) {
+        guard let v = view else { return }
+        if let b = call.getArray("bg") as? [Double], b.count == 4, b[2] > 0, b[3] > 0 {
+            let c = (call.getArray("bgRGB") as? [Double]) ?? [8, 8, 8]
+            let bv = bgView ?? UIView(frame: .zero)
+            bv.isUserInteractionEnabled = false
+            if bv.superview !== parent || bgView == nil { bv.removeFromSuperview(); parent.insertSubview(bv, belowSubview: v) }
+            bgView = bv
+            bv.backgroundColor = UIColor(red: CGFloat(c.count > 0 ? c[0] : 8) / 255, green: CGFloat(c.count > 1 ? c[1] : 8) / 255, blue: CGFloat(c.count > 2 ? c[2] : 8) / 255, alpha: 1)
+            bv.frame = CGRect(x: web.frame.minX + b[0], y: web.frame.minY + b[1], width: b[2], height: b[3])
+        } else if let bv = bgView { bv.removeFromSuperview(); bgView = nil }
+        let r = max(0, call.getDouble("corner") ?? 0), m = call.getInt("corners") ?? 0
+        var mc: CACornerMask = []
+        if m & 1 != 0 { mc.insert(.layerMinXMinYCorner) }
+        if m & 2 != 0 { mc.insert(.layerMaxXMinYCorner) }
+        if m & 4 != 0 { mc.insert(.layerMinXMaxYCorner) }
+        if m & 8 != 0 { mc.insert(.layerMaxXMaxYCorner) }
+        if r > 0.01, !mc.isEmpty { v.layer.cornerRadius = CGFloat(r); v.layer.maskedCorners = mc; v.layer.masksToBounds = true }
+        else if v.layer.cornerRadius != 0 { v.layer.cornerRadius = 0; v.layer.masksToBounds = false }
     }
 
     @objc func update(_ call: CAPPluginCall) {
@@ -207,6 +233,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             self.view?.removeFromSuperview()
             self.view = nil
+            self.bgView?.removeFromSuperview(); self.bgView = nil
             self.loadedPath = nil; self.loadedSide = 0
             if let web = self.bridge?.webView { NativePreviewPlugin.setWebTransparent(web, false) }
             call.resolve()

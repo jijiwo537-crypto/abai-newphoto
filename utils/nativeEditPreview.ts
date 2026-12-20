@@ -67,6 +67,8 @@ export function useNativeEditPreview(o: {
   warm?: () => void;
   /** 離開編輯器：收掉背景執行緒（有預熱過才收） */
   release?: () => void;
+  /** 12/21：照片四周那塊底色（範圍＋顏色）。原生接手時網頁底色變透明，原生在照片後面鋪同一個顏色（不鋪會露出純黑） */
+  backdrop?: () => { rect: DOMRect; rgb: [number, number, number] } | null;
 }) {
   const st = useRef<{ restore: (() => void) | null; api: Api | null; listener: { remove(): void } | null; want: number; timer: number; cubeSig: string; cube64: string;
     shownView: string | undefined; inflight: number; inflightAt: number; pending: boolean; raf: number; watch: number; lastP: unknown; baking: boolean; warmed: boolean }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '', shownView: undefined, inflight: -1, inflightAt: 0, pending: false, raf: 0, watch: 0, lastP: undefined, baking: false, warmed: false });
@@ -164,9 +166,15 @@ export function useNativeEditPreview(o: {
     if (!(rr - l > 1 && b - t > 1)) return;
     const whole = l <= r.left + 0.5 && t <= r.top + 0.5 && rr >= r.right - 0.5 && b >= r.bottom - 0.5;
     const sub = whole ? null : [(l - r.left) / r.width, (t - r.top) / r.height, (rr - l) / r.width, (b - t) / r.height];
+    /* 12/21：照片的圓角（網頁畫布 rounded-sm，放大時跟著放大）：原生只把畫面上看得到的那幾個照片角切圓，跟網頁一樣 */
+    const rad = (parseFloat(getComputedStyle(cv).borderTopLeftRadius) || 0) * (cv.offsetWidth > 0 ? r.width / cv.offsetWidth : 1);
+    const near = (a: number, z: number) => Math.abs(a - z) <= 0.5;
+    const corners = rad > 0 ? (near(l, r.left) && near(t, r.top) ? 1 : 0) | (near(rr, r.right) && near(t, r.top) ? 2 : 0) | (near(l, r.left) && near(b, r.bottom) ? 4 : 0) | (near(rr, r.right) && near(b, r.bottom) ? 8 : 0) : 0;
+    const bd = o.backdrop?.() ?? null;
     const seq = ++diag.seq; s.want = seq; s.inflight = seq; s.inflightAt = performance.now(); s.shownView = o.view;
     if (live) diag.live++;
-    await api.show({ path: o.path, x: l, y: t, w: rr - l, h: b - t, cube: s.cube64, cubeSize: NATIVE_EDIT_CUBE, amount: 1, hdr: false, seq, ...(o.maxSide?.() ? { maxSide: o.maxSide() } : {}), ...(sub ? { sub } : { noSub: true }) });
+    await api.show({ path: o.path, x: l, y: t, w: rr - l, h: b - t, cube: s.cube64, cubeSize: NATIVE_EDIT_CUBE, amount: 1, hdr: false, seq, ...(o.maxSide?.() ? { maxSide: o.maxSide() } : {}), ...(sub ? { sub } : { noSub: true }),
+      ...(bd && bd.rect.width > 0 && bd.rect.height > 0 ? { bg: [bd.rect.left, bd.rect.top, bd.rect.width, bd.rect.height], bgRGB: bd.rgb } : {}), ...(corners ? { corner: rad, corners } : {}) });
   };
 
   useEffect(() => {

@@ -6574,6 +6574,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     canvas: () => displayCanvasRef.current,
     maxSide: () => Math.max(buffers.current.preview.w || 0, buffers.current.preview.h || 0),
     hide: () => [displayCanvasRef.current, fxSurfaceRef.current],
+    /* 12/21：預覽區底色 #080808（data-editor-preview-box 的 bg）：原生接手時這塊變透明，原生在照片後面鋪同一個顏色 */
+    backdrop: () => { const b = previewBoxRef.current; return b ? { rect: b.getBoundingClientRect(), rgb: [8, 8, 8] } : null; },
     /* 12/21 第三輪：滑桿拖動中只寫 paramsRef（不重畫元件）→ 原生照 ref 每格換色表（實機：以前拖動中送了 0 版） */
     live: {
       params: () => paramsRef.current,
