@@ -4122,8 +4122,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   }, []);
   useEffect(() => () => { if (viewFrameRef.current) cancelAnimationFrame(viewFrameRef.current); }, []);
   useEffect(()=>()=>{if(wheelCommitRef.current!==null)clearTimeout(wheelCommitRef.current);if(pinchIdleRef.current)clearTimeout(pinchIdleRef.current);wheelPhotoReleaseRef.current?.();},[]);
-  const applyView = useCallback((k: number, tx: number, ty: number) => {
+  const applyView = useCallback((k: number, tx: number, ty: number, src = '') => {
     if (motionLockRef.current) return;
+    /* 12/21 測試用：每次改鏡頭記來源（258ae9f4 實機編輯裡的拼圖放手後自己放大到 2.8 倍，查是誰改的） */
+    {const g=globalThis as any;if(Array.isArray(g.__abaiViewLog)&&g.__abaiViewLog.length<200)g.__abaiViewLog.push(`${Math.round(performance.now())}${src||'?'}k${k.toFixed(2)}p${activePointers.current.size}${viewPinchRef.current?'捏':''}`);}
     const c = stageBox();
     const kk = Math.max(1, Math.min(soloViewRef.current ? 6 : maxZoomRef.current, k));
     // 限制平移範圍，免得把圖拖出畫面找不回來
@@ -4550,7 +4552,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const k = Math.max(1, Math.min(soloViewRef.current ? 6 : maxZoomRef.current, pin.k0 * (dist / pin.d0)));
       const mx = (pts[0].clientX + pts[1].clientX) / 2 - c.x;
       const my = (pts[0].clientY + pts[1].clientY) / 2 - c.y;
-            applyView(k, mx - pin.cx * k, my - pin.cy * k);
+            applyView(k, mx - pin.cx * k, my - pin.cy * k, `捏[${pts.map((q: any) => `${q.pointerId ?? ''}@${Math.round(q.clientX)}`).join(',')}]`);
       return;
     }
     const intr = interactionRef.current;
@@ -9010,7 +9012,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
               const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?c.h:1);
               const k = Math.max(1, Math.min(6, v.k * Math.exp(Math.max(-.1655,Math.min(.1655,-delta*.002)))));
               const ax = e.clientX - c.x, ay = e.clientY - c.y;
-              applyView(k, ax - ((ax - v.tx) / v.k) * k, ay - ((ay - v.ty) / v.k) * k);
+              applyView(k, ax - ((ax - v.tx) / v.k) * k, ay - ((ay - v.ty) / v.k) * k, `滾${e.isTrusted ? '真' : '假'}`);
             }}
           >
             <div
