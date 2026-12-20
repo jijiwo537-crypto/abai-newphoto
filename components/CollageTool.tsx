@@ -4025,7 +4025,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const [viewT, setViewT] = useState({ k: 1, tx: 0, ty: 0 });
   const viewTRef = useRef(viewT);
   const committedViewRef = useRef(viewT);
-  if (committedViewRef.current !== viewT) { viewTRef.current = viewT; committedViewRef.current = viewT; }
+  /* 12/21 第六輪：鏡頭以 viewTRef 為準（捏合、滾輪每格寫它，React 狀態只是跟著它提交）。以前每次重畫都把「已提交的狀態」
+     抄回 viewTRef —— 狀態比手勢晚幾格時，會把倍率蓋回中間值（258ae9f4 編輯裡的拼圖放手後倍率自己變的嫌疑）。
+     直接設狀態的地方（換照片、換排版、進出拼圖）都同時寫 viewTRef，這裡不再反抄 */
+  if (committedViewRef.current !== viewT) committedViewRef.current = viewT;
   /* 12/11 臨時偵錯：給 nativeCollageLayer 記錄選中哪張、各張設定（查完拿掉） */
   useLayoutEffect(() => {
     const g = globalThis as any;
@@ -4250,7 +4253,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const key = imageState ? `${imageState.baseW}x${imageState.baseH}` : '';
     if (key !== viewResetKeyRef.current) {
       viewResetKeyRef.current = key;
-      setViewT({ k: 1, tx: 0, ty: 0 });
+      viewTRef.current = { k: 1, tx: 0, ty: 0 }; setViewT(viewTRef.current);
       setPreviewScale(1);
       setBaseCss(null);
     }
@@ -6453,6 +6456,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 本來就已經在原位／1 倍的話就別再設一次 —— 值一樣但物件是新的，
        React 照樣會重跑一輪。比例改成滑桿之後這一段一秒會跑幾十次，
        那兩輪白跑的 render 就是拖起來頓的一部分。 */
+    { const v0 = viewTRef.current; if (v0.k !== 1 || v0.tx !== 0 || v0.ty !== 0) viewTRef.current = { k: 1, tx: 0, ty: 0 }; }
     setViewT(prev => (prev.k === 1 && prev.tx === 0 && prev.ty === 0) ? prev : { k: 1, tx: 0, ty: 0 });
     // 這一次的尺寸變化不要做過場動畫（放大狀態下換排版才不會拉一下）
     sizeSnapRef.current = true;
@@ -7583,7 +7587,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     }, 440);
     if (!entering) return () => window.clearTimeout(finish);
     viewPinchRef.current = null;
-    setViewT({ k: 1, tx: 0, ty: 0 });
+    viewTRef.current = { k: 1, tx: 0, ty: 0 }; setViewT(viewTRef.current);
     setBaseSelected(false);
     setSelectedTarget(null);
     setSelectedObj(null);
