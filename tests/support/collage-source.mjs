@@ -10,11 +10,11 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const target = path.join(root, 'components/CollageTool.tsx');
 // GridLayoutTool 搬出去的頂層宣告（圖形繪製、特效參數預設）：讀它時接在後面
 const gridTarget = path.join(root, 'components/GridLayoutTool.tsx');
-const GRID_MOVED = ['utils/gridShapePaint.ts', 'utils/fxParamDefaults.ts', 'utils/featherBlur.ts', 'utils/layoutLogic.ts'];
+const GRID_MOVED = ['utils/gridShapePaint.ts', 'utils/fxParamDefaults.ts', 'utils/featherBlur.ts', 'utils/layoutLogic.ts', 'components/layoutParts.tsx'];
 // R32 第三步：從元件檔原封搬出的頂層純邏輯；讀元件檔時接在後面，比對原始碼文字的測試照樣找得到
 const editorTarget = path.join(root, 'components/ImageEditor.tsx');
-const EDITOR_MOVED = ['utils/editorLogic.ts', 'utils/curveLut.ts', 'utils/boxBlur.ts'];
-const CREATIVE_MOVED = ['utils/creativeLogic.ts'];
+const EDITOR_MOVED = ['utils/editorLogic.ts', 'utils/curveLut.ts', 'utils/boxBlur.ts', 'components/editorParts.tsx'];
+const CREATIVE_MOVED = ['utils/creativeLogic.ts', 'components/creativeParts.tsx'];
 const withMoved = (file, moved) => orig(file, 'utf8') + '\n' + moved.filter(m => fs.existsSync(path.join(root, m))).map(m => orig(path.join(root, m), 'utf8')).join('\n');
 // 搬出去的函式：名稱 → 檔案
 const MOVED = [
