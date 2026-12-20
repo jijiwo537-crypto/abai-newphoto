@@ -6,7 +6,9 @@ import { sliderHaptic } from '../utils/haptics';
 import { effectControlValue, effectStoredValue, effectControlMin, effectControlStep, isContinuousEffectControl } from '../utils/effectControlValues';
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { Icon } from './Icon';
-import { MASK_GLYPH_URL, MASK_GLYPH_ICON, type FastSliderProps, type ThumbEntry } from '../utils/editorLogic';
+import { MASK_GLYPH_URL, MASK_GLYPH_ICON } from '../utils/editorTools';
+import { type ThumbEntry } from '../utils/editorThumbs';
+import { type FastSliderProps } from '../utils/editorLogic';
 export const MaskGlyph: React.FC<{ k: string; size?: number }> = ({ k, size = 18 }) => {
   if (MASK_GLYPH_ICON[k]) return <span aria-hidden className="inline-flex items-center justify-center shrink-0 leading-none" style={{ width: size, height: size, fontSize: size + 2 }}><Icon name={MASK_GLYPH_ICON[k]} className="!text-[1em] leading-none" /></span>;
   const url = MASK_GLYPH_URL[k];

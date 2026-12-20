@@ -8,7 +8,8 @@
 import { processPixels, generateBaseCorrectionLut } from './photoPixelCore';
 import { generateCurveLut } from './curveLut';
 import { fastBlur } from './boxBlur';
-import { hslToRgb, generateNoisePattern, DEFAULT_PARAMS, type EditorParams } from './editorLogic';
+import { hslToRgb, generateNoisePattern } from './editorPixels';
+import { DEFAULT_PARAMS, type EditorParams } from './editorParams';
 import { stabilityCrumb, glLiveContexts } from './stability';
 import { registerTrim } from './memoryPressure';
 import { applyGlEffects, hasActiveFx, FX_DEFS, disposeFxSurface, compactFxSurface, warmFx, warmFxScene, composeFxScene, invalidateFxSurface, presentFxSource, type FxScene } from './glEffects';

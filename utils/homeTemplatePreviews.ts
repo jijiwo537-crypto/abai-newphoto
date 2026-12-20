@@ -1,4 +1,4 @@
-import { DEFAULT_PARAMS } from './editorLogic';
+import { DEFAULT_PARAMS } from './editorParams';
 import { generateCurveLut } from './curveLut';
 import { processPixels } from './photoPixelCore';
 import { processImageFile } from './imageLoader';

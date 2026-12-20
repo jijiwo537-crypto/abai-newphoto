@@ -1,4 +1,4 @@
-import type { EditorParams } from './editorLogic';
+import type { EditorParams } from './editorParams';
 import { makeToneStage, applyToneStage, applySaturation, makeToneFast, vibranceGain, type ToneParams } from './photoToneMath';
 import { makeGrade, applyGrade } from './colorGrade';
 import { makeLocalApplier, type LocalBase } from './localTone';
