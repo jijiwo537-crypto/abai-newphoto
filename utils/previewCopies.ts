@@ -126,16 +126,25 @@ export function previewSrc(url: string, need = 0): string {
           : loadImg(url).then(im => shrink(im, PREVIEW_MID, e.type))).then(u => { if (copies.get(url) === e) { e.mid = u; e.midLong = PREVIEW_MID; bump(); } else URL.revokeObjectURL(u); })
         .catch(() => { e.midLoading = false; });
     }
-    return e.small;
+    // 縮小時若中尺寸還在產生，先沿用已解碼的原圖。
+    return e.origReady ? url : e.small;
   }
   e.wantOrig = true; e.wantAt = Date.now();
   if (e.origReady) return url;
   if (!e.origLoading) {
     e.origLoading = true;
-    loadImg(url).then(async im => { try { await im.decode?.(); } catch { /* ok */ } if (copies.get(url) !== e) return; e.orig = im; e.origReady = true; bump(); scheduleBudgetCheck(); })
-      .catch(() => { e.origLoading = false; });
+    loadImg(url).then(async im => {
+      await im.decode?.();
+      if (copies.get(url) !== e) return;
+      if (!im.naturalWidth || !im.naturalHeight) { e.origLoading = false; return; }
+      e.orig = im;
+      e.origReady = true;
+      bump();
+      scheduleBudgetCheck();
+    }).catch(() => { e.origLoading = false; });
   }
-  return e.small;
+  // 等原圖時沿用現有的 2048 副本，避免先退回 1024。
+  return e.mid ?? e.small;
 }
 
 /** 預覽用的副本換了（做好了、或改用原圖了）時讓元件重畫 */

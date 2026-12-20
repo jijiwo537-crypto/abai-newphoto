@@ -591,7 +591,14 @@ final class FilmBox { var cg: CGImage? }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { setNeedsDisplay() }
 
     /// 放掉所有解好的照片（記憶體警告、關掉時）
-    func purge() { decoded.removeAll(); photoOptics.removeAll(); lastOpticsByPath.removeAll(); photoFx.removeAll(); lastFxByPath.removeAll(); levels.removeAll(); lastScale.removeAll() }
+    func purge() {
+        // 快取清空後須重新等待照片。保留上一張已提交畫面，沿用首次載入的一秒上限。
+        hadFull = false
+        holdSince = nil
+        lastDrawReady = false
+        decoded.removeAll(); photoOptics.removeAll(); lastOpticsByPath.removeAll()
+        photoFx.removeAll(); lastFxByPath.removeAll(); levels.removeAll(); lastScale.removeAll()
+    }
 
     /* 12/8 縮圖金字塔（頂尖修圖 App 的做法）：照片在畫面上是縮小著畫的（多解了一倍給捏合用），
        以前每一格都用 Lanczos 從大張重新縮（捏合時原生每格 CPU 18ms＋GPU 20ms）。

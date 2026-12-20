@@ -115,7 +115,9 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
       /* 這一格的照片在畫面上實際多大（裝置像素長邊）：格子大小、照片鋪滿格子的倍率、格子裡的放大、畫面放大 */
       const rc=rects[i];
       const cw=(rc?.w||1)*width,ch=(rc?.h||1)*height,pw=c.naturalWidth||1,ph=c.naturalHeight||1;
-      const need=Math.max(cw/pw,ch/ph)*Math.max(pw,ph)*Math.max(1,c.zoom||1)*Math.min(3,window.devicePixelRatio||1)*previewZoom()*1.1;
+      // 旋轉後的長寬方向與出血倍率必須跟實際裁切一致。
+      const cover=cellPhotoPlacement(cw,ch,pw,ph,c).scale;
+      const need=cover*Math.max(pw,ph)*Math.min(3,window.devicePixelRatio||1)*previewZoom()*1.1;
       const src=previewSrc(c.url,need);
       const old=resources.current.get(c.id);
       const makeResource=(image:HTMLImageElement):Resource=>({
