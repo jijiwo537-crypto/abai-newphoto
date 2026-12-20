@@ -959,3 +959,11 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - layoutSwapHaptic：震動、互換都過，回主頁還佔 72MB —— 長按拖曳縮圖拿原圖（48MB）。修：改用 previewSrc(url, 0) 小副本；測試加縮圖大小檢查。
 
 下一次實機建議跑：creativePinchFilm、editCollagePinchFilm、nativeEditPreview、layoutSwapHaptic，回歸：creativeDragFilm、collageSwapFirstDrag、deepEditCollage、nativeCollageLayer。
+
+### 12/21 第三輪追加（7c3ccd21、b21e4d64）
+- 修圖預覽拖滑桿中的色表改交給背景執行緒（photoFx.bakeEditorCubeAsync，用拼圖那組 colourBake.worker）。主執行緒烤一顆實測 4～34ms，
+  拖動中每格烤會卡；單元測試 tests/editor-cube-worker-parity.test.mjs 證明背景那顆跟主執行緒那顆逐位元一樣。第一次交給原生時預熱，離開編輯器收掉。
+- nativeEditPreview 測試多記「拖動中畫面最長一格」、背景烤了幾顆（只記錄）。
+- creativePinchFilm／editCollagePinchFilm 結尾加「捏合中按著 vs 放手（原生）」截圖比對（門檻同其他按著 vs 放手：區塊最大 ≤8、平均 ≤1.5），
+  專門抓同一層畫交回原生時看得出的差別（縫隙底色、邊緣）。
+- 已知取捨：同一層畫時手勢中照片最多 2 倍清楚度，放大超過 2 倍放手後才變最清楚（跟系統照片 App、Lightroom 縮放後再補清楚一樣）。
