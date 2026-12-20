@@ -16,7 +16,7 @@ import { nativePlugin } from './nativeBridge';
 import { punchThrough } from './nativePreview';
 
 interface Api {
-  show(o: Record<string, unknown>): Promise<{ needLocal?: boolean } | void>;
+  show(o: Record<string, unknown>): Promise<{ needLocal?: boolean; needCube?: boolean; side?: number } | void>;
   hide(): Promise<void>;
   addListener(ev: 'drawn', cb: (d: { seq: number }) => void): Promise<{ remove(): void }>;
 }
@@ -30,7 +30,7 @@ export function nativeEditEnabled(): boolean {
   return nativeOnFlag('abaiNativeEdit');
 }
 
-const diag = { seq: 0, drawn: -1, shown: false, bakes: 0, bakeMs: 0, errors: 0, lastError: '', live: 0, liveBakes: 0, liveBakeMax: 0, asyncBakes: 0, geomSends: 0, lastRect: '' };
+const diag = { seq: 0, drawn: -1, shown: false, bakes: 0, bakeMs: 0, errors: 0, lastError: '', live: 0, liveBakes: 0, liveBakeMax: 0, asyncBakes: 0, geomSends: 0, lastRect: '', cubeSends: 0, lightSends: 0, needCube: 0, maxSide: 0, nativeSide: 0 };
 (globalThis as any).__abaiEditNativeState = diag;
 
 function cubeBase64(tex: Uint8Array, n: number): string {
@@ -80,7 +80,7 @@ export function useNativeEditPreview(o: {
   extras?: () => { sharpen: number; local: { key: string; base: { data: Float32Array; w: number; h: number }; gain: Float32Array } | null } | null;
 }) {
   const st = useRef<{ restore: (() => void) | null; api: Api | null; listener: { remove(): void } | null; want: number; timer: number; cubeSig: string; cube64: string;
-    shownView: string | undefined; shownGeom: string; shownPath: string; localSent: string; inflight: number; inflightAt: number; pending: boolean; raf: number; watch: number; lastP: unknown; baking: boolean; warmed: boolean }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '', shownView: undefined, shownGeom: '', shownPath: '', localSent: '', inflight: -1, inflightAt: 0, pending: false, raf: 0, watch: 0, lastP: undefined, baking: false, warmed: false });
+    shownView: string | undefined; shownGeom: string; shownPath: string; localSent: string; inflight: number; inflightAt: number; pending: boolean; raf: number; watch: number; lastP: unknown; baking: boolean; warmed: boolean; cubeId: number; cubeSentId: number }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '', shownView: undefined, shownGeom: '', shownPath: '', localSent: '', inflight: -1, inflightAt: 0, pending: false, raf: 0, watch: 0, lastP: undefined, baking: false, warmed: false, cubeId: 0, cubeSentId: -1 });
   const oRef = useRef(o); oRef.current = o;
   /* 測試切換開關時要重新判斷（開關存在 localStorage，改了不會自己重畫） */
   const [, setTick] = useState(0);
@@ -96,23 +96,24 @@ export function useNativeEditPreview(o: {
     const q = (v: number) => Math.round(v * 4) / 4; const sc = o.srcCrop?.(); return `${q(r.left)},${q(r.top)},${q(r.width)},${q(r.height)}|${c ? `${q(c.left)},${q(c.top)},${q(c.width)},${q(c.height)}` : '-'}|${o.maxSide?.() ?? 0}|${sc ? `${sc.crop.x},${sc.crop.y},${sc.crop.w},${sc.crop.h}` : ''}|${o.orient?.() ?? 0}|${o.affine?.()?.m.map(v => Math.round(v * 1e4)).join(',') ?? ''}`; };
 
   /* 原生已經在畫面上：換一版顏色。每格最多送一版，上一版原生還沒畫好就先排著（最多等 250ms） */
+  const liveNow = () => {
+    const s = st.current;
+    if (!s.restore) return;
+    /* 只換位置（縮放、平移中，顏色沒變）：每格直接送，不等上一版畫好（原生只是換框跟裁切，不會塞車；等的話照片會比手指慢好幾格） */
+    const geomOnly = curSig() === s.cubeSig && !s.baking;
+    if (!geomOnly && (s.baking || (s.inflight > diag.drawn && performance.now() - s.inflightAt < 250))) {
+      s.pending = true;
+      /* 保險：上一版的「畫好了」一直沒回來，最後的顏色也要送出去（不然放手後停在舊顏色） */
+      window.clearTimeout(s.timer);
+      s.timer = window.setTimeout(() => { if (s.pending && s.restore) { s.pending = false; void send(true).catch(() => unpunch()); } }, 260);
+      return;
+    }
+    s.pending = false; void send(true).catch((e: any) => { diag.errors++; diag.lastError = String(e?.message ?? e).slice(0, 120); unpunch(); });
+  };
   const requestLive = () => {
     const s = st.current;
     if (s.raf) return;
-    s.raf = requestAnimationFrame(() => {
-      s.raf = 0;
-      if (!s.restore) return;
-      /* 只換位置（縮放、平移中，顏色沒變）：每格直接送，不等上一版畫好（原生只是換框跟裁切，不會塞車；等的話照片會比手指慢好幾格） */
-      const geomOnly = curSig() === s.cubeSig && !s.baking;
-      if (!geomOnly && (s.baking || (s.inflight > diag.drawn && performance.now() - s.inflightAt < 250))) {
-        s.pending = true;
-        /* 保險：上一版的「畫好了」一直沒回來，最後的顏色也要送出去（不然放手後停在舊顏色） */
-        window.clearTimeout(s.timer);
-        s.timer = window.setTimeout(() => { if (s.pending && s.restore) { s.pending = false; void send(true).catch(() => unpunch()); } }, 260);
-        return;
-      }
-      s.pending = false; void send(true).catch((e: any) => { diag.errors++; diag.lastError = String(e?.message ?? e).slice(0, 120); unpunch(); });
-    });
+    s.raf = requestAnimationFrame(() => { s.raf = 0; liveNow(); });
   };
   /* 原生在畫面上時每格看一下參數 ref（只比物件是不是換了，幾乎不花時間）：拖滑桿中照樣原生換色表 */
   const watchLive = () => {
@@ -129,7 +130,9 @@ export function useNativeEditPreview(o: {
         if (L.sig() !== s.cubeSig) requestLive();
       }
       /* 12/21 第五輪：縮放、平移中照片位置變了：原生同一格換位置（以前一開始縮放就換回網頁畫、停手再換原生） */
-      if (geomKey() !== s.shownGeom) requestLive();
+      /* 12/21 第七輪：位置變了就這一格直接送（c0b5e986 實機：以前排到下一格才送，送的那格又把位置記成已送，
+         變成隔一格才跟一次 —— 位置變了 19 格只跟了 10 次） */
+      if (geomKey() !== s.shownGeom) { if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; } liveNow(); }
       s.watch = requestAnimationFrame(tick);
     };
     s.watch = requestAnimationFrame(tick);
@@ -172,7 +175,7 @@ export function useNativeEditPreview(o: {
       if (!tex) { sig = curSig(); tex = o.bake(); }
       if (!tex) { if (live) unpunch(); return; }   // 濾鏡資料還沒好：先讓網頁畫
       diag.bakes++; diag.bakeMs = Math.round(performance.now() - t0); if (live) { diag.liveBakes++; diag.liveBakeMax = Math.max(diag.liveBakeMax, diag.bakeMs); }
-      s.cube64 = cubeBase64(tex, NATIVE_EDIT_CUBE); s.cubeSig = sig;
+      s.cube64 = cubeBase64(tex, NATIVE_EDIT_CUBE); s.cubeSig = sig; s.cubeId++;
     }
     const cv = o.canvas(); if (!cv) { if (live) unpunch(); return; }
     const r = cv.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return;
@@ -202,11 +205,17 @@ export function useNativeEditPreview(o: {
     const seq = ++diag.seq; s.want = seq; s.inflight = seq; s.inflightAt = performance.now(); s.shownView = o.view; s.shownPath = o.path;
     const gk = geomKey(); if (live && gk !== s.shownGeom && s.cubeSig === sig) diag.geomSends++; s.shownGeom = gk; diag.lastRect = `${Math.round(l * 10) / 10},${Math.round(t * 10) / 10},${Math.round((rr - l) * 10) / 10},${Math.round((b - t) * 10) / 10}`;
     if (live) diag.live++;
-    const res = await api.show({ ...localArgs, sharpen: ex?.sharpen ?? 0, crop: sc ? [sc.crop.x, sc.crop.y, sc.crop.w, sc.crop.h] : [], path: o.path, x: l, y: t, w: rr - l, h: b - t, cube: s.cube64, cubeSize: NATIVE_EDIT_CUBE, amount: 1, hdr: false, seq, orient: o.orient?.() ?? 0, affine: af ? [...af.m, af.srcW, af.srcH, af.outW, af.outH] : [], ...(maxSide > 0 ? { maxSide } : {}), ...(sub ? { sub } : { noSub: true }),
+    /* 12/21 第七輪：色表（約 190KB 文字）只在換了才送；縮放、平移中只送位置。原生手上不是這一版會回 needCube，再連色表送一次 */
+    const withCube = s.cubeSentId !== s.cubeId; s.cubeSentId = s.cubeId;
+    if (withCube) diag.cubeSends++; else diag.lightSends++;
+    const res = await api.show({ ...localArgs, sharpen: ex?.sharpen ?? 0, crop: sc ? [sc.crop.x, sc.crop.y, sc.crop.w, sc.crop.h] : [], path: o.path, x: l, y: t, w: rr - l, h: b - t, ...(withCube ? { cube: s.cube64, cubeSize: NATIVE_EDIT_CUBE } : {}), cubeId: s.cubeId, amount: 1, hdr: false, seq, orient: o.orient?.() ?? 0, affine: af ? [...af.m, af.srcW, af.srcH, af.outW, af.outH] : [], ...(maxSide > 0 ? { maxSide } : {}), ...(sub ? { sub } : { noSub: true }),
       ...(bd && bd.rect.width > 0 && bd.rect.height > 0 ? { bg: [bd.rect.left, bd.rect.top, bd.rect.width, bd.rect.height], bgRGB: bd.rgb } : {}), ...(corners ? { corner: rad, corners } : {}) });
     /* 原生手上沒有這份底圖（什麼都沒改）：連底圖馬上再送一次 */
-    if (res && (res as { needLocal?: boolean }).needLocal) { if (!('localBase' in localArgs)) { s.localSent = ''; s.shownGeom = ''; return send(live); } return; }   // 已經帶了底圖還說缺（底圖不合格）：不再重送，網頁照畫
+    if (res && (res as { needCube?: boolean }).needCube) { diag.needCube++; if (!withCube) { s.cubeSentId = -1; s.shownGeom = ''; return send(live); } return; }
+    if (res && (res as { needLocal?: boolean }).needLocal) { if (withCube) s.cubeSentId = -1;   // 這次什麼都沒套用（色表也沒有）
+      if (!('localBase' in localArgs)) { s.localSent = ''; s.shownGeom = ''; return send(live); } return; }   // 已經帶了底圖還說缺（底圖不合格）：不再重送，網頁照畫
     s.localSent = L ? L.key : s.localSent;
+    diag.maxSide = maxSide; if (res && typeof (res as { side?: number }).side === 'number') diag.nativeSide = (res as { side: number }).side;
   };
 
   useEffect(() => {

@@ -25,7 +25,9 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
     private let commandQueue: MTLCommandQueue
     private let ciContext: CIContext
     var source: CIImage? { didSet { setNeedsDisplay() } }
-    var cube: ABAIImageCore.Cube? { didSet { setNeedsDisplay() } }
+    var cube: ABAIImageCore.Cube? { didSet { cubeId = -1; setNeedsDisplay() } }   // 誰換了色表都先當「不知道是哪一版」，有版號的呼叫接著再設
+    /// 12/21 第七輪：現在這顆色表是網頁哪一版（cubeId）。縮放、平移中網頁只送位置不送色表（約 190KB），靠它確認手上那顆是對的
+    var cubeId = -1
     var amount: Double = 1 { didSet { setNeedsDisplay() } }
     /// 相機的色溫（套在濾鏡之前；5500 跟網頁觀景窗一樣有一點點暖）。nil＝不套（一般照片預覽）
     var kelvin: Double? = nil { didSet { if kelvin != oldValue { setNeedsDisplay() } } }
@@ -190,14 +192,23 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
             img = ABAIDateStamp.stampDate(d, on: img, region: e.insetBy(dx: e.width * (1 - 1 / z) / 2, dy: e.height * (1 - 1 / z) / 2), uprightTurns: dateTurns)
         }
         lastFrame = img
+        /* 要上屏的那一塊（照片座標，可以是小數）：放大時只有看得到的那一塊 */
+        var e = img.extent
         if let s = sub, !fill {
             let e0 = img.extent
-            let r = CGRect(x: e0.minX + s.minX * e0.width, y: e0.minY + (1 - s.maxY) * e0.height, width: s.width * e0.width, height: s.height * e0.height)
-            img = img.cropped(to: r)
+            e = CGRect(x: e0.minX + s.minX * e0.width, y: e0.minY + (1 - s.maxY) * e0.height, width: s.width * e0.width, height: s.height * e0.height)
+        }
+        guard e.width > 0, e.height > 0 else { return }
+        if !fill {
+            /* 12/21 第七輪（c0b5e986 實機：放大 3 倍時網頁 vs 原生區塊最大 9～25，一般大小都過）：
+               ① 縮放取樣改在 sRGB 數值上做，跟 WebKit 合成器、網頁畫布縮放一樣。CI 對中間結果（套色、銳化之後）預設在線性光取樣：
+                  放大 3 倍時亮暗交界的中間格比網頁亮 30 多階（離線量：線性光 124/168、網頁 87/143、改後 86/143）。
+               ② 邊緣夾住、多留 2 像素真實鄰居再取樣，最後裁到正好：以前裁到看得到的框才放大，螢幕邊那一排混到透明（alpha 170/255），
+                  露出底色的細線；照片本身的邊也一樣夾住（網頁畫布貼圖取樣也是夾住邊緣） */
+            img = img.clampedToExtent().cropped(to: e.insetBy(dx: -2, dy: -2).integral)
+                .applyingFilter("CILinearToSRGBToneCurve").insertingIntermediate(cache: false)
         }
         /* 照原比例縮進畫面、置中 */
-        let e = img.extent
-        guard e.width > 0, e.height > 0 else { return }
         let k = fill ? max(ds.width / e.width, ds.height / e.height) : min(ds.width / e.width, ds.height / e.height)
         img = img.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
         /* 12/14 實機（nativeEditPreview）：縮小用 affine 是雙線性、縮超過一半會跳像素 → 邊緣小區塊跟網頁（高品質縮放）差 11～12。
@@ -209,6 +220,8 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
             img = (f.outputImage ?? img.transformed(by: CGAffineTransform(scaleX: k, y: k)))
             img = img.cropped(to: CGRect(x: 0, y: 0, width: e.width * k, height: e.height * k))
         } else { img = img.transformed(by: CGAffineTransform(scaleX: k, y: k)) }
+        /* 取樣完：裁到正好那一塊（多留的鄰居不上屏），再換回線性光給後面合成 */
+        if !fill { img = img.cropped(to: CGRect(x: 0, y: 0, width: e.width * k, height: e.height * k)).applyingFilter("CISRGBToneCurveToLinear") }
         img = img.transformed(by: CGAffineTransform(translationX: (ds.width - e.width * k) / 2, y: (ds.height - e.height * k) / 2))
         let bg = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: CGRect(origin: .zero, size: ds))
         img = img.composited(over: bg)
@@ -262,6 +275,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             /* 局部陰影亮部要的底圖這邊沒有（網頁以為傳過了）：什麼都不改、請網頁連底圖再送一次（不能先畫一張沒有陰影亮部的） */
             if self.needsLocalBase(call) { call.resolve(["needLocal": true]); return }
+            if self.needsCube(call) { call.resolve(["needCube": true]); return }
             NativePreviewPlugin.setWebTransparent(web, true)
             self.applyBackdrop(call, web: web, parent: parent)
             /* 同一個原生畫面也給別的預覽用（HDR 預覽等）：它們不帶修圖這幾項 → 一律回到預設，不沿用上一個用途留下的構圖、陰影亮部、銳化 */
@@ -273,7 +287,8 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
                 if call.getDouble("sharpen") == nil { v.sharpen = 0 }
             }
             self.apply(call, web: web)
-            call.resolve()
+            /* 12/21 第七輪：回報原生這張解到多大（給專業測試核對「跟網頁工作圖一樣大」） */
+            call.resolve(["side": self.loadedSide])
         }
     }
 
@@ -304,6 +319,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             guard let web = self.bridge?.webView, self.view != nil else { call.resolve(); return }
             if self.needsLocalBase(call) { call.resolve(["needLocal": true]); return }
+            if self.needsCube(call) { call.resolve(["needCube": true]); return }
             self.apply(call, web: web)
             call.resolve()
         }
@@ -344,6 +360,12 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         return localStore?.key != lk
     }
 
+    /// 12/21 第七輪：網頁這次沒帶色表、只說「用第 cubeId 版」，手上卻不是那一版（畫面元件剛重開、被別的預覽換過）→ 什麼都不改、請網頁連色表再送
+    private func needsCube(_ call: CAPPluginCall) -> Bool {
+        guard call.getString("cube") == nil, call.getString("lut") == nil, let id = call.getInt("cubeId") else { return false }
+        return view?.cubeId != id
+    }
+
     private func apply(_ call: CAPPluginCall, web: WKWebView) {
         guard let v = view else { return }
         if let lk = call.getString("localKey") {
@@ -363,9 +385,9 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         if let a = call.getArray("sub") as? [Double], a.count == 4, a[2] > 0, a[3] > 0 { v.sub = CGRect(x: a[0], y: a[1], width: a[2], height: a[3]) }
         else if call.getArray("sub") != nil || call.getBool("noSub") == true { v.sub = nil }
         if let b = call.getString("cube"), let n = call.getInt("cubeSize") {
-            v.cube = ABAIImageCore.cube(base64: b, size: n)
+            v.cube = ABAIImageCore.cube(base64: b, size: n); v.cubeId = v.cube == nil ? -1 : (call.getInt("cubeId") ?? -1)
         } else if let name = call.getString("lut") {
-            v.cube = name.isEmpty ? nil : ABAIImageCore.bundledLut(name).flatMap { ABAIImageCore.cube(fromAtlas: $0) }
+            v.cube = name.isEmpty ? nil : ABAIImageCore.bundledLut(name).flatMap { ABAIImageCore.cube(fromAtlas: $0) }; v.cubeId = -1
         }
         /* 放大時要更清楚的那一張：需要的解析度＝畫面大小÷看得到的比例（上限 6144，4800 萬像素不整張解開） */
         let zoom = max(1, 1 / max(0.05, min(v.sub?.width ?? 1, v.sub?.height ?? 1)))
@@ -373,9 +395,13 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         let cap = max(256, min(6144, call.getInt("maxSide") ?? 6144))
         /* 12/21 第六輪：修圖預覽（有 maxSide）一律解到跟網頁工作圖一樣大：銳化（3×3）、裁切、構圖都在同一個像素格子上算，
            畫面上才跟網頁一樣（以前沒放大時只解到螢幕 1.5 倍，裁切、構圖放大時比網頁糊；加了銳化就看得出來） */
-        let need = call.getInt("maxSide") != nil ? cap : min(cap, Int(max(v.bounds.width, v.bounds.height) * UIScreen.main.scale * 1.5 * zoom))
-        if let path = call.getString("path"), path != loadedPath || need > loadedSide + 256, let url = ABAIImageCore.fileURL(from: path) {
-            loadedPath = path; loadedSide = min(cap, max(1024, need))
+        let hasMax = call.getInt("maxSide") != nil
+        let need = hasMax ? cap : min(cap, Int(max(v.bounds.width, v.bounds.height) * UIScreen.main.scale * 1.5 * zoom))
+        /* 12/21 第七輪：有 maxSide 時解碼大小一定要「剛好等於」網頁工作圖（以前只在變大時重解：裁切過解到 2400，裁切還原後網頁回到 1800，
+           原生還停在 2400 → 銳化、縮放取樣不在同一個像素格子上，放大 3 倍就看得出差）。maxSide 只在換照片、改構圖時變，不會每格重解 */
+        let want = hasMax ? cap : min(cap, max(1024, need))
+        if let path = call.getString("path"), path != loadedPath || (hasMax ? want != loadedSide : need > loadedSide + 256), let url = ABAIImageCore.fileURL(from: path) {
+            loadedPath = path; loadedSide = want
             /* 一律用照片的一般亮度那一張（不展開 HDR 增益圖，使用者規定），只解到畫面需要的大小（再多留一點縮放空間） */
             let side = loadedSide
             v.loading = true

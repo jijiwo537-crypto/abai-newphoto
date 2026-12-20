@@ -1582,8 +1582,14 @@ async function scenarioPro(run: string) {
     try {
       const d = await (heldApi.screenDiff as any)({ a: `${name}-held`, b: `${name}-settled`, name, ...(soft ? { blur: 2 } : {}) });   // 2：截圖是螢幕縮小約 3 倍，邊緣取樣差會擴散 1～2 個截圖像素
       const ok = d.blockMax <= 8 && d.mean <= 1.5;
+      /* 12/21 第七輪：沒過時多記三件事 —— 邊緣一圈 vs 裡面（螢幕邊／照片邊一條線，還是整張內容）、錯開幾像素最像（位置對不齊）、
+         截圖檔名（App 文件夾 qa-held/ 裡，拉回來就能直接看） */
+      const extra = !ok && typeof d.edgeMax === 'number'
+        ? `；邊緣一圈最大 ${d.edgeMax.toFixed(1)}／裡面最大 ${Number(d.innerMax ?? 0).toFixed(1)}`
+          + (d.shiftDx || d.shiftDy ? `；錯開 (${d.shiftDx},${d.shiftDy}) 像素最像（差少 ${Math.round(Number(d.shiftGain ?? 0) * 100)}%）` : '；位置沒有錯開')
+          + `；截圖 qa-held/${name}-held.png、${name}-settled.png` : '';
       lines.push(`${ok ? '✓' : '✗'} 按著 vs 放手（${label}）：平均差 ${d.mean.toFixed(2)}、區塊最大 ${d.blockMax.toFixed(1)}、p99 ${d.p99.toFixed(1)}`
-        + (!ok && d.gridA ? `；九宮格平均色 前［${d.gridA}］後［${d.gridB}］` : ''));
+        + (!ok && d.gridA ? `；九宮格平均色 前［${d.gridA}］後［${d.gridB}］` : '') + extra);
       return ok;
     } catch (e: any) { lines.push(`（按著 vs 放手 ${label}：比對失敗 ${String(e?.message ?? e)}）`); return false; }  /* 12/7：比對失敗不能算過 */
   };
@@ -3862,7 +3868,8 @@ async function scenarioPro(run: string) {
         if ((window as any).__abaiEditZoomAnim) {
           const anim = async (label: string, k: number, ms: number, dx: number, dy: number) => {
             for (let w = 0; w < 40 && !state()?.shown; w++) await sleep(100);
-            const g0 = (state() as any)?.geomSends ?? 0; let frames = 0, hidden = 0, changed = 0, prevR = '', gapMax = 0, tPrev = performance.now();
+            const g0 = (state() as any)?.geomSends ?? 0, c0 = (state() as any)?.cubeSends ?? 0, l0 = (state() as any)?.lightSends ?? 0, n0 = (state() as any)?.needCube ?? 0;
+            let frames = 0, hidden = 0, changed = 0, prevR = '', gapMax = 0, tPrev = performance.now();
             (window as any).__abaiEditZoomAnim(k, ms, dx, dy);
             const t0 = performance.now();
             while (performance.now() - t0 < ms + 300) { await new Promise(r => requestAnimationFrame(r)); const tn = performance.now(); gapMax = Math.max(gapMax, tn - tPrev); tPrev = tn; frames++;
@@ -3870,9 +3877,18 @@ async function scenarioPro(run: string) {
               const r = view().getBoundingClientRect(), rk = `${r.left.toFixed(1)},${r.top.toFixed(1)},${r.width.toFixed(1)},${r.height.toFixed(1)}`; if (prevR && rk !== prevR) changed++; prevR = rk; }
             const sends = ((state() as any)?.geomSends ?? 0) - g0;
             let w = 0; for (; w < 30; w++) { const s2 = state(); if (s2 && s2.drawn >= s2.seq) break; await sleep(100); }
-            const bad = hidden > 0 || (changed >= 4 && sends < changed * 0.8);
+            /* 12/21 第七輪：c0b5e986 實機只跟了一半（19 格跟 10 次：排到下一格才送）、最長一格 63ms（每格都帶 190KB 色表過橋）。
+               改成當格送、只送位置 → 要跟到八成、最長一格 ≤ 50ms（三格內）、縮放中送的都是不帶色表的輕量版、不能一直被要求補色表 */
+            const cubes = ((state() as any)?.cubeSends ?? 0) - c0, lights = ((state() as any)?.lightSends ?? 0) - l0, needs = ((state() as any)?.needCube ?? 0) - n0;
+            const why: string[] = [];
+            if (hidden > 0) why.push('中途換回網頁');
+            if (changed >= 4 && sends < changed * 0.8) why.push('原生沒跟上每一格');
+            if (gapMax > 50) why.push(`有一格 ${Math.round(gapMax)}ms（卡一下）`);
+            if (changed >= 4 && lights < Math.max(1, sends - 1)) why.push(`位置更新還在帶色表（輕量 ${lights}／帶色表 ${cubes}）`);
+            if (needs > 2) why.push(`原生一直要求補色表 ${needs} 次`);
+            const bad = why.length > 0;
             if (bad) ok = false;
-            lines.push(`${bad ? '✗' : '✓'} ${label}：縮放中原生一直在畫（${frames} 格裡換回網頁 ${hidden} 格）、位置變了 ${changed} 格、原生跟著換位置 ${sends} 次（要 ≥ 八成）、最長一格 ${Math.round(gapMax)}ms`);
+            lines.push(`${bad ? '✗' : '✓'} ${label}：縮放中原生一直在畫（${frames} 格裡換回網頁 ${hidden} 格）、位置變了 ${changed} 格、原生跟著換位置 ${sends} 次（要 ≥ 八成）、最長一格 ${Math.round(gapMax)}ms（要 ≤ 50）、只送位置 ${lights} 次／帶色表 ${cubes} 次／補色表 ${needs} 次${bad ? '：' + why.join('、') : ''}`);
             await sleep(500);
           };
           await anim('動畫放大到 2.2 倍並平移', 2.2, 450, -30, 20);
@@ -3891,6 +3907,9 @@ async function scenarioPro(run: string) {
           await compare('裁得很小（8%×8%）');
           (window as any).__abaiQaSetGeo({ aspect: 'orig', crop: { x: 0, y: 0, w: 1, h: 1 } }); await sleep(2500);
           lines.push(state()?.shown ? '✓ 裁切還原後原生接回' : '✗ 裁切還原後原生沒有接回');
+          /* 12/21 第七輪：解碼大小要「剛好等於」網頁工作圖（以前裁切過解到 2400，還原後網頁回到 1800、原生還停在 2400 → 放大 3 倍看得出差） */
+          { const sd = state() as any, want = Math.min(6144, Math.max(256, sd?.maxSide ?? 0)), good = !!sd?.maxSide && sd.nativeSide === want;
+            if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} 裁切還原後原生解碼大小跟網頁工作圖一樣（原生 ${sd?.nativeSide ?? '-'}／網頁 ${sd?.maxSide ?? '-'}）`); }
           /* 12/21 第五輪：90 度轉向、翻轉也原生（原生先翻再轉、跟網頁同順序）。方向錯一點就會整張不一樣，比對會抓到 */
           const G0 = { quarter: 0, flipH: false, flipV: false, aspect: 'orig', crop: { x: 0, y: 0, w: 1, h: 1 } };
           (window as any).__abaiQaSetGeo({ ...G0, quarter: 1 }); await sleep(2500);
@@ -3918,6 +3937,8 @@ async function scenarioPro(run: string) {
           if ((window as any).__abaiEditZoomTo?.(3)) { await sleep(1500); await compare('轉 90＋拉正＋雙向梯形＋裁切＋放大 3 倍'); (window as any).__abaiEditZoomTo(1); await sleep(1000); }
           (window as any).__abaiQaSetGeo({ ...G0, angle: 0, zoom: 1, offset: { x: 0, y: 0 }, keyV: 0, keyH: 0 }); await sleep(2500);
           lines.push(state()?.shown ? '✓ 構圖全部還原後原生接回' : '✗ 構圖全部還原後原生沒有接回');
+          { const sd = state() as any, want = Math.min(6144, Math.max(256, sd?.maxSide ?? 0)), good = !!sd?.maxSide && sd.nativeSide === want;
+            if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} 構圖還原後原生解碼大小跟網頁工作圖一樣（原生 ${sd?.nativeSide ?? '-'}／網頁 ${sd?.maxSide ?? '-'}）`); }
         } else lines.push('（找不到設定構圖的測試接口）');
         /* 拖滑桿：拖動中（按著）跟放手停一下（放手）都是原生畫：兩張要一樣 */
         const st0 = state();

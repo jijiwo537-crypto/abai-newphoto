@@ -649,9 +649,30 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 return cells.joined(separator: " ")
             }
             let gridA = grid((A.w, A.h, A.px)), gridB = grid((B.w, B.h, B.px))
+            /* 12/21 第七輪：邊緣一圈（外圍兩格區塊）跟裡面分開算最大：分得出「螢幕邊、照片邊一條線」還是「整張內容不一樣」 */
+            var edgeMax = 0.0, innerMax = 0.0
+            for by in 0..<bh { for bx in 0..<bw {
+                let v = blocks[by * bw + bx] / Double(max(1, counts[by * bw + bx]))
+                if bx < 2 || by < 2 || bx >= bw - 2 || by >= bh - 2 { edgeMax = max(edgeMax, v) } else { innerMax = max(innerMax, v) }
+            } }
             var bm = zip(blocks, counts).map { $0 / Double(max(1, $1)) }; bm.sort()
             let mean = total / Double(w * h)
             let p99 = bm[min(bm.count - 1, Int(Double(bm.count) * 0.99))], bmax = bm.last ?? 0
+            /* 12/21 第七輪：兩張錯開幾個像素最像（±2，只看裡面；區塊最大超過 6 才算）：最像的不是 (0,0) 而且差明顯變小＝位置對不齊，不是顏色或清晰度 */
+            var bestDx = 0, bestDy = 0, best = Double.infinity, zero = 0.0
+            let m = 4
+            if bmax > 6, w > 2 * m + 4, h > 2 * m + 4 {   // 只有差得多時才找（每張約 25 倍的比對量）
+                for dy in -2...2 { for dx in -2...2 {
+                    var t = 0.0
+                    for y in stride(from: m, to: h - m, by: 2) { for x in stride(from: m, to: w - m, by: 2) {
+                        let i = (y * w + x) * 4, j = ((y + dy) * w + x + dx) * 4
+                        t += Double(abs(Int(A.px[i]) - Int(B.px[j])) + abs(Int(A.px[i+1]) - Int(B.px[j+1])) + abs(Int(A.px[i+2]) - Int(B.px[j+2])))
+                    } }
+                    if dx == 0, dy == 0 { zero = t }
+                    if t < best { best = t; bestDx = dx; bestDy = dy }
+                } }
+            }
+            let shiftGain = zero > 0 ? 1 - best / zero : 0
             let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-held", isDirectory: true)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             for (tag, g) in [("held", A), ("settled", B)] {
@@ -663,7 +684,8 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                     try? png.write(to: dir.appendingPathComponent("\(name)-\(tag).png"))
                 }
             }
-            call.resolve(["mean": mean, "p99": p99, "blockMax": bmax, "pxMax": maxPx, "w": w, "h": h, "gridA": gridA, "gridB": gridB])
+            call.resolve(["mean": mean, "p99": p99, "blockMax": bmax, "pxMax": maxPx, "w": w, "h": h, "gridA": gridA, "gridB": gridB,
+                          "edgeMax": edgeMax, "innerMax": innerMax, "shiftDx": bestDx, "shiftDy": bestDy, "shiftGain": shiftGain])
         }
         }
     }
