@@ -9,7 +9,7 @@
  * 只接「純顏色」的情況：沒有空間類效果（顆粒、模糊、柔光、光暈、漏光、暈影、遮色片、陰影／亮部的局部運算）、
  * 不是 RAW（RAW 的曝光、白平衡在沖洗那一步）、沒放大。其他情況照舊網頁畫。
  * 變好的地方：預覽從原圖直接解到螢幕解析度（網頁是 1800 長邊的工作圖），運算 16 位元浮點，不佔網頁記憶體。 */
-import { nativeFlag } from './isNative';
+import { nativeOnFlag } from './isNative';
 import { useEffect, useRef, useState } from 'react';
 import { isNative } from './native';
 import { nativePlugin } from './nativeBridge';
@@ -25,11 +25,12 @@ export const NATIVE_EDIT_CUBE = 33;
 export function nativeEditEnabled(): boolean {
   /* 12/9 實機：原生從原圖解到螢幕大小，比網頁 1800 長邊工作圖清楚 → 按著（網頁）vs 放手（原生）區塊最大 11～17（門檻 8），
      看得出換畫面。App 裡先維持預設關（只有測試明確設 '1' 才開），等兩邊解析度一致再打開 */
-  try { if (localStorage.getItem('abaiNativeEdit') !== '1') return false; } catch { return false; }
-  return nativeFlag('abaiNativeEdit');
+  /* 12/21 第二階段：原生只解到網頁工作圖大小（0e95240f）、縮小改 Mitchell（12/14 實機 5 組區塊最大 6.0～6.8 全過），
+     而且拖滑桿時原生不再讓回網頁（見下面「拖動中照樣原生」）→ 按著跟放手同一個畫法，沒有換畫面。App 裡預設打開，'0' 關 */
+  return nativeOnFlag('abaiNativeEdit');
 }
 
-const diag = { seq: 0, drawn: -1, shown: false, bakes: 0, bakeMs: 0, errors: 0, lastError: '' };
+const diag = { seq: 0, drawn: -1, shown: false, bakes: 0, bakeMs: 0, errors: 0, lastError: '', live: 0, liveBakes: 0, liveBakeMax: 0 };
 (globalThis as any).__abaiEditNativeState = diag;
 
 function cubeBase64(tex: Uint8Array, n: number): string {
@@ -41,11 +42,11 @@ function cubeBase64(tex: Uint8Array, n: number): string {
 }
 
 export function useNativeEditPreview(o: {
-  /** 這一刻可以交給原生（純顏色、沒放大、沒在拖、編輯器載好…） */
+  /** 這一刻可以交給原生（純顏色、沒放大手勢、編輯器載好…）。12/21 起拖滑桿中也算（原生每格換色表） */
   eligible: boolean;
   /** 原圖的原生檔路徑（沒有就不走原生） */
   path: string | null;
-  /** 顏色參數簽章：一變就先換回網頁畫布 */
+  /** 顏色參數簽章：原生已經在畫時直接換色表；還沒接手時等停手 250ms 才第一次交給原生 */
   sig: string;
   /** 放大／移動停下來後的畫面位置簽章（變了就照新位置重送，色表不用重烤） */
   view?: string;
@@ -58,51 +59,74 @@ export function useNativeEditPreview(o: {
   /** 烤色表（RGBA8，NATIVE_EDIT_CUBE³）；濾鏡資料還沒好就回 null */
   bake: () => Uint8Array | null;
 }) {
-  const st = useRef<{ restore: (() => void) | null; api: Api | null; listener: { remove(): void } | null; want: number; timer: number; cubeSig: string; cube64: string }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '' });
-  const bakeRef = useRef(o.bake); bakeRef.current = o.bake;
+  const st = useRef<{ restore: (() => void) | null; api: Api | null; listener: { remove(): void } | null; want: number; timer: number; cubeSig: string; cube64: string;
+    shownView: string | undefined; inflight: number; inflightAt: number; pending: boolean; raf: number }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '', shownView: undefined, inflight: -1, inflightAt: 0, pending: false, raf: 0 });
+  const oRef = useRef(o); oRef.current = o;
   /* 測試切換開關時要重新判斷（開關存在 localStorage，改了不會自己重畫） */
   const [, setTick] = useState(0);
   useEffect(() => { const f = () => setTick(t => t + 1); window.addEventListener('abai-native-edit-flag', f); return () => window.removeEventListener('abai-native-edit-flag', f); }, []);
   const on = isNative() && nativeEditEnabled() && o.eligible && !!o.path;
 
-  /* 參數一變、或不再符合：同步把網頁畫布放回來（使用者馬上看到網頁畫的新樣子），原生那張留著不用管 */
-  const unpunch = () => { const s = st.current; s.want = -1; if (s.restore) { s.restore(); s.restore = null; diag.shown = false; } };
+  /* 不再符合（空間類效果、放大手勢、離開）：同步把網頁畫布放回來，原生那張留著不用管 */
+  const unpunch = () => { const s = st.current; s.want = -1; s.pending = false; if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; } if (s.restore) { s.restore(); s.restore = null; diag.shown = false; } };
+
+  /* 送一版給原生：顏色變了才重烤色表。live＝原生已經在畫面上（拖滑桿中），只換色表、不換回網頁 */
+  const send = async (live: boolean) => {
+    const s = st.current, o = oRef.current;
+    const api = s.api ??= await nativePlugin<Api>('NativePreview');
+    if (!api) { if (live) unpunch(); return; }
+    if (!s.listener) s.listener = await api.addListener('drawn', d => {
+      diag.drawn = Math.max(diag.drawn, d.seq);
+      /* 12/21 拖動中：上一版原生畫好了，排著的最新顏色接著送（一次只讓一版在路上，原生不會塞車、也不會跳回舊顏色） */
+      if (s.pending && d.seq >= s.inflight && s.restore) { s.pending = false; void send(true); }
+      if (d.seq !== s.want || s.restore) return;
+      const cv = oRef.current.canvas(); if (!cv) return;
+      s.restore = punchThrough(cv.parentElement ?? cv, oRef.current.hide().filter((x): x is HTMLElement => !!x));
+      diag.shown = true;
+    });
+    if (s.cubeSig !== o.sig) {
+      const t0 = performance.now();
+      const tex = o.bake();
+      if (!tex) { if (live) unpunch(); return; }   // 濾鏡資料還沒好：先讓網頁畫
+      diag.bakes++; diag.bakeMs = Math.round(performance.now() - t0); if (live) { diag.liveBakes++; diag.liveBakeMax = Math.max(diag.liveBakeMax, diag.bakeMs); }
+      s.cube64 = cubeBase64(tex, NATIVE_EDIT_CUBE); s.cubeSig = o.sig;
+    }
+    const cv = o.canvas(); if (!cv) { if (live) unpunch(); return; }
+    const r = cv.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return;
+    /* 放大時畫布比畫面大：原生只畫看得到的那一塊（sub＝那一塊在照片裡的位置，0～1），不用開一個比螢幕大好幾倍的畫面 */
+    const c = o.clip?.() ?? new DOMRect(0, 0, innerWidth, innerHeight);
+    const l = Math.max(r.left, c.left), t = Math.max(r.top, c.top), rr = Math.min(r.right, c.right), b = Math.min(r.bottom, c.bottom);
+    if (!(rr - l > 1 && b - t > 1)) return;
+    const whole = l <= r.left + 0.5 && t <= r.top + 0.5 && rr >= r.right - 0.5 && b >= r.bottom - 0.5;
+    const sub = whole ? null : [(l - r.left) / r.width, (t - r.top) / r.height, (rr - l) / r.width, (b - t) / r.height];
+    const seq = ++diag.seq; s.want = seq; s.inflight = seq; s.inflightAt = performance.now(); s.shownView = o.view;
+    if (live) diag.live++;
+    await api.show({ path: o.path, x: l, y: t, w: rr - l, h: b - t, cube: s.cube64, cubeSize: NATIVE_EDIT_CUBE, amount: 1, hdr: false, seq, ...(o.maxSide?.() ? { maxSide: o.maxSide() } : {}), ...(sub ? { sub } : { noSub: true }) });
+  };
 
   useEffect(() => {
     const s = st.current;
-    unpunch();
     window.clearTimeout(s.timer);
-    if (!on) return;
-    s.timer = window.setTimeout(async () => {
-      try {
-        const api = s.api ??= await nativePlugin<Api>('NativePreview');
-        if (!api) return;
-        if (!s.listener) s.listener = await api.addListener('drawn', d => {
-          diag.drawn = Math.max(diag.drawn, d.seq);
-          if (d.seq !== s.want || s.restore) return;
-          const cv = o.canvas(); if (!cv) return;
-          s.restore = punchThrough(cv.parentElement ?? cv, o.hide().filter((x): x is HTMLElement => !!x));
-          diag.shown = true;
-        });
-        if (s.cubeSig !== o.sig) {
-          const t0 = performance.now();
-          const tex = bakeRef.current();
-          if (!tex) return;
-          diag.bakes++; diag.bakeMs = Math.round(performance.now() - t0);
-          s.cube64 = cubeBase64(tex, NATIVE_EDIT_CUBE); s.cubeSig = o.sig;
+    if (!on) { unpunch(); return; }
+    /* 12/21 第二階段：拖動中照樣原生。原生已經在畫面上、位置沒變，只是顏色變了：不換回網頁畫布（以前每次一拖就換回網頁、
+       放手 250ms 再換原生，兩種畫法來回換）；每格最多送一版，上一版原生還沒畫好就先排著（最多等 250ms） */
+    if (s.restore && s.shownView === o.view) {
+      if (s.raf) return;
+      s.raf = requestAnimationFrame(() => {
+        s.raf = 0;
+        if (!s.restore) return;
+        if (s.inflight > diag.drawn && performance.now() - s.inflightAt < 250) {
+          s.pending = true;
+          /* 保險：上一版的「畫好了」一直沒回來，最後的顏色也要送出去（不然放手後停在舊顏色） */
+          s.timer = window.setTimeout(() => { if (s.pending && s.restore) { s.pending = false; void send(true).catch(() => unpunch()); } }, 260);
+          return;
         }
-        const cv = o.canvas(); if (!cv) return;
-        const r = cv.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return;
-        /* 放大時畫布比畫面大：原生只畫看得到的那一塊（sub＝那一塊在照片裡的位置，0～1），不用開一個比螢幕大好幾倍的畫面 */
-        const c = o.clip?.() ?? new DOMRect(0, 0, innerWidth, innerHeight);
-        const l = Math.max(r.left, c.left), t = Math.max(r.top, c.top), rr = Math.min(r.right, c.right), b = Math.min(r.bottom, c.bottom);
-        if (!(rr - l > 1 && b - t > 1)) return;
-        const whole = l <= r.left + 0.5 && t <= r.top + 0.5 && rr >= r.right - 0.5 && b >= r.bottom - 0.5;
-        const sub = whole ? null : [(l - r.left) / r.width, (t - r.top) / r.height, (rr - l) / r.width, (b - t) / r.height];
-        const seq = ++diag.seq; s.want = seq;
-        await api.show({ path: o.path, x: l, y: t, w: rr - l, h: b - t, cube: s.cube64, cubeSize: NATIVE_EDIT_CUBE, amount: 1, hdr: false, seq, ...(o.maxSide?.() ? { maxSide: o.maxSide() } : {}), ...(sub ? { sub } : { noSub: true }) });
-      } catch (e: any) { diag.errors++; diag.lastError = String(e?.message ?? e).slice(0, 120); }
-    }, 250);
+        s.pending = false; void send(true).catch((e: any) => { diag.errors++; diag.lastError = String(e?.message ?? e).slice(0, 120); unpunch(); });
+      });
+      return;
+    }
+    unpunch();
+    s.timer = window.setTimeout(() => { void send(false).catch((e: any) => { diag.errors++; diag.lastError = String(e?.message ?? e).slice(0, 120); }); }, 250);
     return () => window.clearTimeout(s.timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [on, o.path, o.sig, o.view]);

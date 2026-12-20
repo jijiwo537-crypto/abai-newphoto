@@ -6779,25 +6779,60 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     return () => window.removeEventListener('abai-font-ready', redraw);
   }, []);
   /* 12/20 創意拼圖手勢中照片改由網頁同一層畫（見 utils/nativeCollageLayer.ts setWebMotion）：手指在畫面上真的移動
-     （>3 點，含捏合、拖照片、拖底圖、拖物件）那一刻重畫一次不挖洞的整張，全部手指放開再重畫一次交回原生。
-     localStorage abaiWebMotion='0' 可關回原本做法 */
+     （含捏合、拖照片、拖底圖、拖物件）時網頁不挖洞、照片跟框線圖案一起畫，全部手指放開等原生靜下來再交回原生。
+     localStorage abaiWebMotion='0' 可關回原本做法。
+     12/21 實機（9f4aaba2）三個修正：
+     ① 放大一點（每格手指只動 0.75 點）：以前要單指移動滿 3 點才切換，前幾格捏合照舊挖洞、原生晚一格 → 黑一塊。
+        兩指一動就切換並重畫一次不挖洞的整張；單指移動不到 3 點先「軟切換」（之後的重畫都不挖洞，但不多重畫一次），滿 3 點照舊重畫
+     ② 快速放大放手後第 183ms：放手立刻挖洞交回，原生卻還在收放手後陸續送的新位置 → 一格對不上。
+        放手後網頁繼續自己畫照片，等原生沒有待送／排隊的位置、最新一版已經畫在位置上、連續 3 格都這樣，才挖洞交回（最多等 1.5 秒）
+     ③ 軟切換期間網頁根本沒重畫過（只是點一下、手指抖）：放手直接關掉，不多重畫 */
   useEffect(() => {
     if (simple) return;
-    const ptrs = new Map<number, { x: number; y: number }>(); let on = false;
+    const g = globalThis as any;
+    const ptrs = new Map<number, { x: number; y: number }>();
+    let on = false, hard = false, wm0 = 0, settleRaf = 0, upAt = 0, calm = 0;
     const allowed = () => { try { return localStorage.getItem('abaiWebMotion') !== '0'; } catch { return true; } };
     const stage = () => canvasRef.current?.closest('[data-creative-stage]') as HTMLElement | null;
-    const down = (e: PointerEvent) => { const s = stage(); if (s && e.target instanceof Node && s.contains(e.target)) ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); };
-    const move = (e: PointerEvent) => {
-      const p = ptrs.get(e.pointerId); if (!p || on || !allowed()) return;
-      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) < 3) return;
-      if (!nativeLayerRef.current?.active || activeTabRef.current === 'motion') return;
-      on = true; setWebMotion(true); regionPaintRef.current?.();
+    const wmCount = () => +(g.__abaiLayerState?.webMotion ?? 0);
+    const stopSettle = () => { if (settleRaf) cancelAnimationFrame(settleRaf); settleRaf = 0; };
+    const handBack = (forced: boolean) => {
+      stopSettle(); const drew = wmCount() > wm0; on = false; hard = false; setWebMotion(false);
+      /* 測試用：放手到交回原生多久、是不是等到逾時才強迫交回 */
+      if (upAt) { (g.__abaiWmHandoff ||= []).push({ ms: Math.round(performance.now() - upAt), forced, drew }); if (g.__abaiWmHandoff.length > 40) g.__abaiWmHandoff.shift(); }
+      upAt = 0;
+      if (drew) regionPaintRef.current?.();
     };
-    const up = (e: PointerEvent) => { ptrs.delete(e.pointerId); if (ptrs.size || !on) return; on = false; setWebMotion(false); regionPaintRef.current?.(); };
+    const settle = () => {
+      settleRaf = requestAnimationFrame(() => {
+        settleRaf = 0;
+        if (ptrs.size || !on) return;   // 又按下去了：等下一次全部放開
+        const L = nativeLayerRef.current;
+        const busy = !!viewPinchRef.current || !!pendingViewRef.current || !!pinchIdleRef.current || performance.now() < wheelUntilRef.current || !(L?.quiet() ?? true);
+        calm = busy ? 0 : calm + 1;
+        if (calm >= 3) { handBack(false); return; }
+        if (performance.now() - upAt > 1500) { handBack(true); return; }
+        settle();
+      });
+    };
+    const down = (e: PointerEvent) => { const s = stage(); if (s && e.target instanceof Node && s.contains(e.target)) { ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); stopSettle(); } };
+    const move = (e: PointerEvent) => {
+      const p = ptrs.get(e.pointerId); if (!p || hard || !allowed()) return;
+      if (!nativeLayerRef.current?.active || activeTabRef.current === 'motion') return;
+      const d = Math.hypot(e.clientX - p.x, e.clientY - p.y); if (!(d > 0)) return;
+      if (!on) { on = true; wm0 = wmCount(); setWebMotion(true); }
+      if (ptrs.size >= 2 || d >= 3) { hard = true; regionPaintRef.current?.(); }
+    };
+    const up = (e: PointerEvent) => {
+      if (!ptrs.delete(e.pointerId) || ptrs.size || !on) return;
+      /* 軟切換、網頁也沒自己畫過照片：沒有東西要交回 */
+      if (!hard && wmCount() === wm0) { on = false; setWebMotion(false); return; }
+      upAt = performance.now(); calm = 0; stopSettle(); settle();
+    };
     window.addEventListener('pointerdown', down, true); window.addEventListener('pointermove', move, true);
     window.addEventListener('pointerup', up, true); window.addEventListener('pointercancel', up, true);
     return () => { window.removeEventListener('pointerdown', down, true); window.removeEventListener('pointermove', move, true);
-      window.removeEventListener('pointerup', up, true); window.removeEventListener('pointercancel', up, true); if (on) setWebMotion(false); };
+      window.removeEventListener('pointerup', up, true); window.removeEventListener('pointercancel', up, true); stopSettle(); if (on) setWebMotion(false); };
   }, [simple]);
   regionPaintRef.current=()=>{
     if(imageExportInProgress.current)return;
@@ -6931,6 +6966,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 12/9 使用者回報：網頁畫法捏合會卡（原生模式早就只動鏡頭）。網頁畫法也一樣只動 CSS 鏡頭，停手／放手才正式重畫 */
     let camOk=!precise&&!!L?.active&&!motionOn;   // 網頁畫法不用 CSS 鏡頭（放大後畫布只畫看得到的一塊，縮小會露出沒畫的地方）
     try{if(localStorage.getItem('abaiPinchCamera')==='0')camOk=false;}catch{/* 無痕 */}
+    /* 12/21 實機（9f4aaba2 快速縮小 84ms、快速縮回 66ms）：手勢中網頁同一層畫照片時，畫布若只畫了看得到的那一塊（放大後的局部畫布），
+       用 CSS 鏡頭縮小／邊捏邊移就會露出沒畫到的外圈，底下慢幾版的原生照片從那裡露出來。
+       手勢中同一層畫照片時：畫布只要不是整張，這一格就先整張重畫（之後整段都只動鏡頭，外圈一定有畫）。
+       「有沒有畫滿」看場景真的畫到的範圍（__abaiWin），不看畫布元素大小（元素含暫存容量，會比畫到的大） */
+    const wmPinch=isWebMotion()&&!!viewPinchRef.current;
+    const drawnWin=(canvas as any).__abaiWin as {x:number;y:number;w:number;h:number;tW:number;tH:number}|undefined;
+    const windowedNow=!!drawnWin&&(drawnWin.x>0||drawnWin.y>0||drawnWin.w<drawnWin.tW-1||drawnWin.h<drawnWin.tH-1);
+    if(wmPinch&&windowedNow){camOk=false;const g=globalThis as any;if(g.__abaiPinchQA)g.__abaiWmFullFirst=(g.__abaiWmFullFirst||0)+1;}
     /* 12/9 逐格錄影：手勢第一格以前沒有「鏡頭基準」→ 網頁整張重畫、洞立刻移動，原生晚一格 → 閃黑一格。
        第一格就以「現在畫布正式畫的倍率」當基準，一開始就只動鏡頭 */
     if(camOk&&!pinchCamRef.current){const fw=parseFloat(frame.style.width);const k0=fw>0?fw/baseCss.w:viewTRef.current.k;if(k0>0)pinchCamRef.current={k:k0};}
@@ -6946,7 +6989,6 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 12/21 實機（2d9952ec 快速放大第 158ms）：手勢中網頁同一層畫照片時，放大到一半照新倍率重畫成「只畫看得到的那一塊」，
        那塊跟鏡頭差一格 → 畫面邊緣露出一條底下還沒跟上的原生照片。手勢中改成：照片最多畫到 2 倍清楚度的整張拼圖（不再切塊），
        超過 2 倍不在手勢中變清楚，放手後照舊正式重畫成最清楚 */
-    const wmPinch=isWebMotion()&&!!viewPinchRef.current;
     if(wmPinch&&next.k>2)density=Math.max(density,1);
     /* 12/14 使用者回報「創意拼圖放大縮小很奇怪」，實機逐格（creativePinchFilm 縮到 1 倍以下 233～266ms）：
        放大後網頁畫布只畫看得到的那一塊（position:absolute 局部畫布），縮小時只動鏡頭 → 外圈沒畫過：
@@ -6954,7 +6996,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        局部畫布＋縮小就照新倍率正式重畫，外圈一定畫到 */
     let partialDrawn=false;
     if(canvas.style.position==='absolute'&&ratio<1-1e-4){const cr=canvas.getBoundingClientRect(),fr=frame.getBoundingClientRect();
-      partialDrawn=cr.left>fr.left+1||cr.top>fr.top+1||cr.right<fr.right-1||cr.bottom<fr.bottom-1;}
+      partialDrawn=windowedNow||cr.left>fr.left+1||cr.top>fr.top+1||cr.right<fr.right-1||cr.bottom<fr.bottom-1;}
     /* 12/14 實機逐格（快速放大第一格）：一步放大太多（密度不夠）就走正式重畫 → 網頁先變大、原生晚一格才收到 → 照片還在 1 倍、四周黑。
        改成：這一格先動鏡頭（跟原生同一格），下一格再照同一個倍率正式重畫變清楚（位置不變，只是變清楚，兩層不會錯開） */
     const camThenSharpen=camOk&&!!base&&ratio>1&&density<1&&!!viewPinchRef.current;

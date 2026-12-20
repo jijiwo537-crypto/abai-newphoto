@@ -360,7 +360,7 @@ let sendWhy = '';
    原生照樣收到每一格的位置、在底下跟著畫（網頁沒畫到的邊緣露出的是原生照片，不是黑）。
    放手後照舊：原生畫好新位置（drawn）才挖洞交回原生。整體特效／照片光學特效網頁畫太慢，不走這條；單一畫面模式另案 */
 let webMotion = false;
-export function setWebMotion(on: boolean) { webMotion = on; }
+export function setWebMotion(on: boolean) { webMotion = on; (globalThis as any).__abaiWebMotionNow = on; }   // 測試用：現在是不是同一層畫
 export function isWebMotion() { return webMotion; }
 const gestureNow = () => { try { return !!(globalThis as any).__abaiViewMoving?.(); } catch { return false; } };
 const geomKey = (path: string, cw: number, v: number[]) => '#' + path + '|' + cw + '|' + v.map(x => Math.round(x * 2)).join(',');   // 螢幕座標，半點為單位
@@ -550,6 +550,11 @@ export class NativeCollageLayer {
   private api: LayerApi | null = null;
   private shown = false;
   private drawnGen = -1;
+  /** 12/21：原生回報「照片已經在新位置」（高解析度可能還在解）的最新一版 */
+  private placedGen = -1;
+  /** 12/21：照片位置最後一次變動的那一版、那一版的位置 */
+  private posGen = 0;
+  private lastGeo = '';
   private gen = 0;
   private restore: (() => void) | null = null;
   private listeners: { remove(): void }[] = [];
@@ -586,6 +591,7 @@ export class NativeCollageLayer {
          以前要等高解析度也好了才回報「畫好」，放手那次重畫一定等不到，網頁自己多畫一次照片＋再重畫一次（捏合重畫 3 次的來源） */
       const placed = retain(api.addListener('placed', d => {
         if (!this.shown || !this.genPaths.has(d.generation)) return;
+        this.placedGen = Math.max(this.placedGen, d.generation);
         for (const [g, paths] of this.genPaths) if (g <= d.generation) for (const p of paths) if (p.startsWith('#')) this.known.add(p);
         if (this.known.consumeCovered(waitingGeom, gestureNow()) && this.ready && this.shown) this.onReady();
       }));
@@ -711,6 +717,14 @@ export class NativeCollageLayer {
     if (key !== this.last.key && !this.endPending) { if (gestureNow() && DEFER_MOVE) this.queueMove(r); else { sendWhy = 'follow'; this.send(this.last.canvas, this.last.cells, true, r); } }
     this.raf = requestAnimationFrame(this.follow);
   };
+
+  /** 12/21 實機（9f4aaba2 快速放大放手後第 183ms）：放手後網頁挖洞交回原生，原生卻還在收放手後陸續送的新位置，
+      洞已經在網頁那層上屏、原生又換了一次位置 → 一格對不上。交回原生前先確認原生「靜下來了」：
+      沒有延後一格要送的、沒有排隊的位置、最新送出的那一版原生已經畫在位置上 */
+  quiet() {
+    if (!this.shown) return true;
+    return !this.endPending && !this.queued && !this.qRaf && Math.max(this.drawnGen, this.placedGen) >= this.posGen;
+  }
 
   /** 12/8 捏合只動鏡頭：網頁那層用 CSS 縮放後馬上呼叫，原生照片同一格就跟上（不用等下一個 rAF 才發現位置變了） */
   track() {
@@ -874,6 +888,9 @@ export class NativeCollageLayer {
     if (cells.length) { const g = globalThis as any; g.__abaiLayerBox = { l: Math.min(...cells.map(c => c.l)), t: Math.min(...cells.map(c => c.t)), r: Math.max(...cells.map(c => c.r)), b: Math.max(...cells.map(c => c.b)), at: performance.now(), why: `${sendWhy || '?'} 畫布${canvas.width}×${canvas.height} 框${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.width)}×${Math.round(rect.height)} 捏${(globalThis as any).__abaiPinching?.() ? 1 : 0}` }; sendWhy = ''; (g.__abaiLayerBoxLog as unknown[] | undefined)?.push(g.__abaiLayerBox); }   // 測試用：照片在螢幕上的範圍
     const api = this.api, generation = ++layerGeneration;
     this.gen = generation; diag.sent++; diag.gen = generation;
+    /* 12/21：照片位置真的變了的那一版（只換色表、移動中多畫一圈這類重送不算）：交回原生前只要原生畫到這一版的位置 */
+    { const geo = cells.map(c => `${c.path}|${[c.l, c.t, c.r, c.b, c.ix, c.iy, c.iw, c.ih].map(v => Math.round(v * 2)).join(',')}`).join(';');
+      if (geo !== this.lastGeo) { this.lastGeo = geo; this.posGen = generation; } }
     if (moving && SYNC_AUDIT) noteSyncSend(api, generation, rect);
     /* 原生這一版畫的位置（螢幕座標，跟 takePhotoCell 同一個算法）：捏合只動鏡頭時也會更新，放手正式重畫就不會被當成新位置 */
     this.genPaths.set(generation, [...new Set([...canvasCells.map(c => c.path), ...cells.map(c => geomKey(c.path, 1, [c.l, c.t, c.r, c.b, c.ix, c.iy, c.iw, c.ih]))])]);
@@ -1034,7 +1051,7 @@ export class NativeCollageLayer {
       bakeRepaintFn = null; waitingGeom.clear(); sentCube.clear(); lastSyncAt = 0;
     }
     const was = this.shown || this.ready;
-    this.shown = false; this.ready = false; this.drawnGen = -1; this.last = null; this.known.clear(); this.genPaths.clear(); this.sentCubes.clear(); this.sentWork = ''; this.spatialSent = false; this.showing = null;
+    this.shown = false; this.ready = false; this.drawnGen = -1; this.placedGen = -1; this.posGen = 0; this.lastGeo = ''; this.last = null; this.known.clear(); this.genPaths.clear(); this.sentCubes.clear(); this.sentWork = ''; this.spatialSent = false; this.showing = null;
     if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
     this.stage()?.removeAttribute('data-native-collage-edge');
     this.restore?.(); this.restore = null;

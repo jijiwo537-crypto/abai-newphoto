@@ -379,6 +379,8 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
       Object.assign(targetCanvas.style,windowed||bucketed
         ? {position:'absolute',left:`${vp.x/tW*100}%`,top:`${vp.y/tH*100}%`,width:`${backingW/tW*100}%`,height:`${backingH/tH*100}%`}
         : {position:'relative',left:'0px',top:'0px',width:'100%',height:'100%'});
+      /* 12/21：記下這張畫布「真的畫到」的範圍（場景像素）。畫布元素可能比畫到的大（暫存容量），只看元素大小會以為蓋滿了 */
+      (targetCanvas as any).__abaiWin = {x:vp.x,y:vp.y,w:vp.w,h:vp.h,tW,tH};
     }
     // Changing either dimension resets the full bitmap and its context. Only
     // reused preview buffers need an explicit clear of the transparent padding.

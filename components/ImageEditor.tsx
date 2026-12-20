@@ -6559,7 +6559,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /* 修圖預覽改原生（12/7 第三步第一批，測試開關 abaiNativeEdit）：純顏色、沒放大、不在比原圖時，
      停手後由原生從原圖畫（見 utils/nativeEditPreview.ts）。空間類效果、RAW、遮色片照舊網頁畫 */
   const nativeEditPath = nativePathOf(activeSrc ?? undefined) ?? null;
-  const nativeEditOk = !isEditorLoading && !showOriginal && !editGesture && !isInteracting
+  /* 12/21 第二階段：拖滑桿（isInteracting）中也交給原生，每格換色表（見 useNativeEditPreview），按著跟放手同一個畫法 */
+  const nativeEditOk = !isEditorLoading && !showOriginal && !editGesture
     && (activeCategory === 'filter' || activeCategory === 'adjust')
     && isGeoIdentity(geo) && !rawOf(activeSrc) && !uses2dEffects(params) && !params.sharpen && !params.shadows && !params.highlights
     && !hasGlow(params) && !hasActiveFx(params);

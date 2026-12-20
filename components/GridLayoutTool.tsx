@@ -17,7 +17,7 @@ import { PUZZLE_PIECES, isPuzzleKind, puzzlePathD, puzzleRatio, puzzleGlyph } fr
 import { selectedKinds, paintSelectedAnimation } from '../utils/selectedAnimations';
 import { BusyLayer } from './BusyLayer';
 import { EditBar, EditBarTab, EDIT_BAR_PAD } from './EditBar';
-import { snapHaptic } from '../utils/haptics';
+import { snapHaptic, haptic } from '../utils/haptics';
 import { hsvToHex, hexToHsv } from '../utils/hsv';
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, useSyncExternalStore, startTransition } from 'react';
 import { waveWarp } from '../utils/waveWarp';
@@ -8172,10 +8172,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         panRef.current = null;
         wsGestureRef.current = null;
 
-        // 有支援的話震動一下當作回饋
-        if (navigator.vibrate) {
-          navigator.vibrate(40);
-        }
+        /* 12/21 拿起照片輕震一下（跟創意拼圖、系統照片 App 一樣；navigator.vibrate 在 iPhone 上沒有作用） */
+        haptic('press');
 
         /* 沒有先選這個佈局也能直接長按互換：互換的那一套（找手指下面是哪一格、讓那一格變暗、
            放手時交換）都是對「選中的佈局」做的，所以這裡把它暫時選起來，放手後再取消。 */
@@ -8332,6 +8330,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         const targetOverIndex = touchDragOverIndexRef.current;
         const floatTarget = swapOverRef.current;
         const fromIdx = touchDragState.current.currentIndex;
+        /* 12/21 放下時真的換了位置才輕脆一下（拖回原位不震） */
+        if ((floatTarget && (floatTarget.kind === 'pola' || floatTarget.kind === 'floating' || (floatTarget.kind === 'cell' && floatTarget.layoutId && floatTarget.layoutId !== layoutId)))
+          || (targetOverIndex !== null && targetOverIndex !== fromIdx)) haptic('snap');
 
         if (floatTarget && floatTarget.kind === 'pola') {
           // 版面格子 ↔ 拍立得的格子（指名是哪一個佈局）
@@ -9104,7 +9105,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       panRef.current = null;
       wsGestureRef.current = null;
       setActiveGuidelines([]);
-      if (navigator.vibrate) navigator.vibrate(40);
+      haptic('press');   // 12/21 拿起輕震（同上）
       setFloatDragSrc(dragPoster);
     }, LONG_PRESS_MS);
   };
@@ -9148,6 +9149,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       setSwapOverTarget(null);
       setFloatDragSrc(null);
       if (target && !(target.kind === 'floating' && target.id === s.id)) {
+        haptic('snap');   // 12/21 放下互換輕脆一下
         void applySwap((s.cell ?? -1) >= 0 ? { kind: 'pola', id: s.id, cell: s.cell!, src: s.src } : { kind: 'floating', id: s.id, src: s.src }, target);
       }
     }
@@ -12237,6 +12239,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         })})));
         setFloatingImages([]);
       },
+      /* 12/21 只讀：佈局每一格現在是哪張照片（長按互換測試核對兩格有沒有對調） */
+      cellUrls: (id: string) => pages.flatMap(p => p.layouts).find(l => l.id === id)?.images.map(c => c.url || '') ?? [],
       addPage: () => addPageBtnRef.current?.click(),
       addText: (init?: Partial<FloatingImage>) => handleAddTextLayer(init),
       floats: () => floatingImages.map(f => ({ id: f.id, x: f.x, y: f.y, width: f.width, height: f.height, text: f.text })),
