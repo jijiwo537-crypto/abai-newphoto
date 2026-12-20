@@ -55,7 +55,7 @@ import { StableSceneTiles, SCENE_TILE_MAX_PIXELS, type SceneWindow } from '../ut
 import {drawCoveredPhoto} from '../utils/coveredPhoto';
 import { scenePixelEdge } from '../utils/scenePixelGrid';
 import { GuidedWindowGpu, readGpuWindow } from '../utils/guidedWindowGpu';
-import { setCoarseCube, setWebMotion, punchWorking, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, type LayerSpatial } from '../utils/nativeCollageLayer';
+import { setCoarseCube, setWebMotion, isWebMotion, punchWorking, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, type LayerSpatial } from '../utils/nativeCollageLayer';
 import { nativePathOf, rememberNativePath } from '../utils/nativeBridge';
 import { surfaceGl } from '../utils/fxSurfaceGl';
 import {emptyCellSeparators,SOLID_PLUS_PATH} from '../utils/photoCellChrome';
@@ -6943,6 +6943,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if(base){const cs0=collageSizeOf(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio),dpr0=Math.min(3,window.devicePixelRatio||1);
       density=previewScaleRef.current*cs0.w/Math.max(1,baseCss.w*next.k*dpr0);
       if(previewScaleRef.current>=maxPreviewScale()-1e-3)density=Math.max(density,1);}
+    /* 12/21 實機（2d9952ec 快速放大第 158ms）：手勢中網頁同一層畫照片時，放大到一半照新倍率重畫成「只畫看得到的那一塊」，
+       那塊跟鏡頭差一格 → 畫面邊緣露出一條底下還沒跟上的原生照片。手勢中改成：照片最多畫到 2 倍清楚度的整張拼圖（不再切塊），
+       超過 2 倍不在手勢中變清楚，放手後照舊正式重畫成最清楚 */
+    const wmPinch=isWebMotion()&&!!viewPinchRef.current;
+    if(wmPinch&&next.k>2)density=Math.max(density,1);
     /* 12/14 使用者回報「創意拼圖放大縮小很奇怪」，實機逐格（creativePinchFilm 縮到 1 倍以下 233～266ms）：
        放大後網頁畫布只畫看得到的那一塊（position:absolute 局部畫布），縮小時只動鏡頭 → 外圈沒畫過：
        網頁那層（色塊、貼圖）缺一截、底下照片露出來（以前原生照片裁在畫布那塊，變成四周一圈黑）。
@@ -6966,7 +6971,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         });
       }
       /* 測試用：最低清晰度只算「會停在畫面上」的格子。camThenSharpen 那一格本來就是下一格立刻重畫變清楚（12/14 設計），另外記次數 */
-      {const g=globalThis as any;if(g.__abaiPinchQA){if(camThenSharpen)g.__abaiPinchSharpenNext=(g.__abaiPinchSharpenNext||0)+1;else g.__abaiPinchMinDensity=Math.min(g.__abaiPinchMinDensity??9,density);}}
+      {const g=globalThis as any;if(g.__abaiPinchQA){if(camThenSharpen)g.__abaiPinchSharpenNext=(g.__abaiPinchSharpenNext||0)+1;else if(!(wmPinch&&next.k>2))g.__abaiPinchMinDensity=Math.min(g.__abaiPinchMinDensity??9,density);else g.__abaiPinchCapped=(g.__abaiPinchCapped||0)+1;}}
       frame.style.transformOrigin='50% 50%';frame.style.transform=Math.abs(ratio-1)<1e-4?'':`scale(${ratio})`;
       L?.track();
       if(pinchIdleRef.current)clearTimeout(pinchIdleRef.current);
@@ -6982,8 +6987,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const cs=collageSizeOf(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio);
     /* 12/14 實機時間線（快速縮小）：每格都正式重畫的話，網頁那層先換、原生晚 1～2 格才收到新位置 → 幾乎每格都對不上。
        改成：從「只畫看得到那一塊」開始縮小時，只重畫一次「整張拼圖」（用 1 倍的解析度，記憶體小），之後整段縮小都只動鏡頭（跟原生同一格） */
-    const fullOnce=partialDrawn;
-    const scale=fitScale(baseCss.w,cs.w,fullOnce?Math.min(next.k,1):next.k);
+    const fullOnce=partialDrawn||wmPinch;
+    const scale=fitScale(baseCss.w,cs.w,fullOnce?Math.min(next.k,wmPinch?2:1):next.k);
     previewScaleRef.current=scale;
     lastPatternPaintRef.current=null;
     /* 12/15 re79：套柔光後捏合中這一次正式重畫卡 450ms，原因要量出來：記這次重畫總時間、特效套了幾次／多久／多少像素、原生工作複本重做幾次、畫布大小 */
