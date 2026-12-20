@@ -35,6 +35,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "recStart", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "recStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "filmStop", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "killWeb", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openNativeCollage", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "parityPrepare", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "parityPaint", returnType: CAPPluginReturnPromise),
@@ -265,6 +266,17 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             guard let cg = self.recCtx.createCGImage(ci.transformed(by: CGAffineTransform(scaleX: sc, y: sc)), from: CGRect(x: 0, y: 0, width: 216, height: (ci.extent.height * sc).rounded()), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) else { return }
             self.recLock.lock(); if self.recT0 == 0 { self.recT0 = t }; if self.recFrames.count < 900 { self.recFrames.append((t - self.recT0, cg)) }; self.recLock.unlock()
         }, completionHandler: { err in call.resolve(["ok": err == nil, "why": err.map { "\($0)" } ?? ""]) })
+    }
+    /* R29 實機測項：模擬「網頁程序被 iOS 關掉」。整個檔案只編進測試用的 Debug 版；用 WebKit 測試用的關閉方法，
+       沒有這個方法就回報 ok:false、什麼都不做（不會閃退）。關掉後由 Capacitor 照平常的方式重新載入一次 */
+    @objc func killWeb(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let wv = self.bridge?.webView else { call.resolve(["ok": false, "why": "沒有網頁"]); return }
+            let sel = NSSelectorFromString("_killWebContentProcess")
+            guard wv.responds(to: sel) else { call.resolve(["ok": false, "why": "這版 WebKit 沒有測試用的關閉方法"]); return }
+            call.resolve(["ok": true])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { _ = wv.perform(sel) }
+        }
     }
     @objc func recStop(_ call: CAPPluginCall) {
         let label = call.getString("label") ?? "rec"

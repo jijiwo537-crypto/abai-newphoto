@@ -639,6 +639,7 @@ async function scenarioDraftCheck() {
 interface ProResult { round: number; id: string; name: string; ok: boolean; skipped?: boolean; crash?: boolean; sec?: number; minMB?: number; canvasMB?: number; canvasAfterMB?: number; detail: string }
 interface ProState { run: string; rounds: number; idx: number; current: { id: string; name: string; round: number; at: number; minMB?: number } | null; results: ProResult[]; roundMem: Record<number, number | string>; startMB?: number | string }
 const PRO_KEY = 'abaiqa:pro';
+const R29_KEY = 'abaiQA-r29';
 const proLoad = (): ProState | null => { try { return JSON.parse(localStorage.getItem(PRO_KEY) || 'null'); } catch { return null; } };
 const proSave = (s: ProState) => { try { localStorage.setItem(PRO_KEY, JSON.stringify(s)); } catch { /* 存不了就算了 */ } };
 
@@ -749,6 +750,15 @@ async function scenarioPro(run: string) {
   (window as any).__abaiQAExitAnswer = 'discard';
   /* 12/20：開場跳出原生的「要繼續上次的編輯嗎？」時網頁點不到，後面每一項都會卡在「等不到編輯器」。
      備份／還原這兩項不碰畫面，不處理；其他項目選「繼續編輯」再以「儲存」退回首頁 —— 什麼都不刪（不選「重新開始」，那會清掉草稿） */
+  /* R29：前半故意關掉網頁程序；重新載入後，在任何人碰畫面之前先記下「有沒有自動跳進編輯器、有沒有問要不要接回」 */
+  let r29: any = null; try { r29 = JSON.parse(localStorage.getItem(R29_KEY) || 'null'); } catch { /* 沒有就算了 */ }
+  if (r29) {
+    r29.loads = (r29.loads || 0) + 1;
+    for (let k = 0; k < 8 && typeof (window as any).__abaiQAResume !== 'function'; k++) await sleep(500);
+    r29.prompt = typeof (window as any).__abaiQAResume === 'function';
+    r29.editorOpen = !!document.querySelector('button[aria-label="返回"]') && !findButton(TOOL_ENTRY.edit);
+    try { localStorage.setItem(R29_KEY, JSON.stringify(r29)); } catch { /* */ }
+  }
   if (!/qa(Backup|Restore)UserData/.test(run)) {
     for (let k = 0; k < 8 && typeof (window as any).__abaiQAResume !== 'function'; k++) await sleep(500);
     if (typeof (window as any).__abaiQAResume === 'function') {
@@ -767,6 +777,27 @@ async function scenarioPro(run: string) {
   if (!st || st.run !== run) {
     st = { run, rounds, idx: 0, current: null, results: [], roundMem: {}, startMB: await memMB() };
     note(`開始，共 ${rounds} 輪；可用記憶體 ${st.startMB}MB`);
+  } else if (st.current && st.current.id === 'webKillReload' && r29) {
+    /* R29 後半：這次重新載入是測項自己要求的，不算閃退，改成驗收重載後的狀態 */
+    const c = st.current; const lines: string[] = []; let ok = true;
+    const g1 = r29.loads === 1; if (!g1) ok = false; lines.push(`${g1 ? '✓' : '✗'} 網頁程序被關掉後重新載入 ${r29.loads} 次（要剛好 1 次、不連續重載）`);
+    const g2 = !r29.editorOpen; if (!g2) ok = false; lines.push(`${g2 ? '✓' : '✗'} 重載後停在首頁，沒有自動跳進編輯器（自動開同一份草稿可能再閃退）`);
+    const g3 = !!r29.prompt; if (!g3) ok = false; lines.push(`${g3 ? '✓' : '✗'} 有問「要繼續上次的編輯嗎？」`);
+    try {
+      const T = await import('./toolDraft'); const d: any = T.hasDraft() ? await Promise.race([T.loadDraft(), sleep(20000).then(() => null)]) : null;
+      const exp = JSON.stringify(d?.state ?? {}).match(/"exposure":(-?\d+(\.\d+)?)/)?.[1];
+      const g4 = exp !== undefined && Math.abs(+exp - r29.exposure) < 0.5; if (!g4) ok = false;
+      lines.push(`${g4 ? '✓' : '✗'} 草稿接得回來：曝光 ${exp ?? '找不到'}（要 ${r29.exposure}）`);
+      await T.clearDraft().catch(() => {});   // 清掉測試草稿（使用者自己的草稿由備份／還原保護）
+    } catch (e: any) { ok = false; lines.push(`✗ 讀草稿出錯：${String(e?.message ?? e)}`); }
+    try { const sp = await nativePlugin<{ report(): Promise<{ text: string }> }>('Stability'); const t = sp ? (await sp.report()).text : '';
+      const why = t.split('\n').filter(l => /網頁程序/.test(l)).slice(-1)[0]; if (why) lines.push(`（原生紀錄：${why.slice(0, 200)}）`); } catch { /* */ }
+    localStorage.removeItem(R29_KEY);
+    st.results.push({ round: c.round, id: c.id, name: c.name, ok, sec: Math.round((Date.now() - c.at) / 1000), minMB: c.minMB, detail: lines.join('；') } as any);
+    { const m = passedLoad(); delete m[c.id]; passedSave(m); }
+    note(`${ok ? '✅' : '❌'} ${c.name}：${lines.join('；')}`);
+    st.current = null; st.idx++; proSave(st);
+    await sleep(1500);
   } else if (st.current) {
     /* 上一次做到這一項時網頁程序被收掉（或整個 App 被關掉）：記成閃退，跳到下一項 */
     const c = st.current;
@@ -3273,6 +3304,19 @@ async function scenarioPro(run: string) {
         await Promise.race([pending, sleep(5000)]); await waitFor(() => !host() || null, 10000, '相簿收起來').catch(() => {});
       }
       return { ok, detail: lines.join('；') };
+    } },
+    { id: 'webKillReload', name: '網頁程序被關掉後只重載一次、不自動開草稿、草稿接得回來（R29）', run: async (): Promise<StepOut> => {
+      const w = window as any; const f = [await makeSized(4032, 3024, 3)]; w.__abaiQAFiles = () => f;
+      const qa = await nativePlugin<{ killWeb(): Promise<{ ok: boolean; why?: string }> }>('ABAIQA').catch(() => null);
+      if (!qa?.killWeb) return { ok: false, detail: '這版 App 沒有關閉網頁程序的測試指令' };
+      click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '編輯按鈕')); await qaWaitEditor(); await sleep(2000);
+      await qaOpenExposure(); await qaSetRange(37); await sleep(4000);   // 等自動存草稿
+      localStorage.setItem(R29_KEY, JSON.stringify({ t: Date.now(), loads: 0, exposure: 37 }));
+      const r = await qa.killWeb();
+      if (!r?.ok) { localStorage.removeItem(R29_KEY); await backHome(); return { ok: false, detail: `沒辦法關掉網頁程序：${r?.why || '原因不明'}` }; }
+      await sleep(30000);   // 正常情況網頁會在這段時間內被關掉、重新載入，由重載後的開場接著驗收
+      localStorage.removeItem(R29_KEY); await backHome();
+      return { ok: false, detail: '叫了關閉，30 秒內網頁程序沒有被關掉' };
     } },
     { id: 'collageOwnFilter', name: '拼圖單張濾鏡：換濾鏡、調強度、強度 0 只影響這張', run: async (): Promise<StepOut> => {
       const f = await photos(5); (window as any).__abaiQAFiles = () => f;
