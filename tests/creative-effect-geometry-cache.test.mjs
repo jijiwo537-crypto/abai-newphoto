@@ -1,9 +1,8 @@
-import {creativeSource} from './creative-source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const gl=readFileSync(new URL('../utils/glEffects.ts',import.meta.url),'utf8');
-const collage=creativeSource();
+const collage=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
 const panel=readFileSync(new URL('../components/GridLayoutTool.tsx',import.meta.url),'utf8');
 test('preview uses resident photo textures without uploading the changing scene canvas',()=>{
  const presenter=readFileSync(new URL('../utils/creativeSeamless.ts',import.meta.url),'utf8');

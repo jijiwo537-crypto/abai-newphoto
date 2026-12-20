@@ -1,4 +1,3 @@
-import {creativeSource} from './creative-source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -15,14 +14,14 @@ test('creative feather input retains original physical-pixel quality without rea
  assert.match(fallback,/resident<=64\*1024\*1024/);
  assert.match(fallback,/if\(hx.height!==1\)hx.height=1/);
  assert.match(a,/if\(preview\)[\s\S]*?this.interactive.paint/);
- const c=creativeSource();assert.match(c,/regionPaintRef.current=\(\)=>/);assert.match(c,/const photoRegion=photoRegionRef.current/);
+ const c=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');assert.match(c,/regionPaintRef.current=\(\)=>/);assert.match(c,/const photoRegion=photoRegionRef.current/);
  assert.match(c,/const finishRegionEdit=\(\)=>[\s\S]*?setPhotoRegion\(photoRegionRef.current\)/);
  assert.match(c,/<RegionLiveRange/);
  const range=read('components/RegionLiveRange.tsx');
  assert.match(range,/onPointerUp=\{finish\} onPointerCancel=\{finish\}/);
 });
 test('pinch uses a single full frame when leaving a partial viewport and settles at view density',()=>{
- const c=creativeSource();
+ const c=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
  assert.match(c,/liveViewPaintRef.current = baseCss && imageState/);
  assert.match(c,/frame.style.width=`\$\{baseCss.w\*next.k\}px`/);
  assert.match(c,/const fullOnce=partialDrawn;\s*const scale=fitScale\(baseCss.w,cs.w,fullOnce\?Math.min\(next.k,1\):next.k\)/);

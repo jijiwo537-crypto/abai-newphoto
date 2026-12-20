@@ -1,4 +1,3 @@
-import {creativeSource} from './creative-source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -13,5 +12,5 @@ test('every image editor shares mosaic and glass brick without positional omissi
   assert.match(editor,/FX_DEFS.filter\(d => d.id !== 'fxSharpen'\)/);
   assert.doesNotMatch(editor,/slice\(0, -3\)|fxCrystal/);
  }
- assert.match(creativeSource(),/ImageAdjustPanel/);
+ assert.match(readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8'),/ImageAdjustPanel/);
 });

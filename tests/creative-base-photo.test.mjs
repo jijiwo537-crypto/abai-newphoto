@@ -1,6 +1,6 @@
-import {creativeSource} from './creative-source.mjs';
+import {readFileSync} from 'node:fs';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
-const s=creativeSource();
+const s=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
 test('only centre photo painting requests swap dimming',()=>{
  assert.match(s,/allowDim = false/);assert.match(s,/isMain && allowDim && hover\?\.kind==='region'/);
  assert.match(s,/offs\.ix, offs\.iy, iw, ih, kIn, true/);

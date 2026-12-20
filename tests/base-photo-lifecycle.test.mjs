@@ -1,4 +1,3 @@
-import {creativeSource} from './creative-source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -12,19 +11,19 @@ test('occupancy edits retain pixel density without per-frame capacity changes',(
  assert.equal(cap,2304);
  assert.equal(photoPreviewCapacity(8000,cap,4096),4096);
  assert.equal(photoPreviewCapacity(900,0,1200),1200);
- const collage=creativeSource();
+ const collage=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
  assert.match(collage,/!activePointers.current.size&&!isPhotoInteractionBusy\(\)&&!regionSliderHeld.current/);
  assert.match(collage,/release.current=holdPhotoInteraction\(\)/);
 });
 test('effects preflight uses the real persistent surface and shares captured endpoints',()=>{
- const collage=creativeSource(),fx=read('../utils/photoFx.ts');
+ const collage=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8'),fx=read('../utils/photoFx.ts');
  assert.match(fx,/warmFx\(id,retained.surface\)/);
  assert.match(collage,/await awaitPhotoIdle\(\);if\(cancelled\)return/);
  assert.match(collage,/scene:\{black:scenes\[1\],white:scenes\[2\],placements\}/);
  assert.match(collage,/input:resident\?\.input\|\|regionSpatialInput.current/);
 });
 test('tab changes retain one bounded warm pipeline and snapshots keep geometry pixels',()=>{
- const collage=creativeSource(),gl=read('../utils/glEffects.ts');
+ const collage=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8'),gl=read('../utils/glEffects.ts');
  assert.match(collage,/snapshot.width=cached.cv.width;snapshot.height=cached.cv.height/);
  assert.match(collage,/releasePhotoFxSurface\(surface\)/);
  assert.match(collage,/regionColour.current\?\.hide\(\)/);
@@ -44,7 +43,7 @@ test('returning camera controls has stable thermostat geometry without entry tra
  assert.doesNotMatch(row,/animate-in/);assert.match(row,/aria-label="色溫".*w-\[52px\] h-\[52px\]/);
 });
 test('continuous geometry gestures release native effect pools without waiting for idle',()=>{
- const collage=creativeSource();
+ const collage=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
  const start=collage.indexOf('if(regionPhoto&&isMain&&reuse&&base!==reuse');
  assert.ok(start>=0);
  const block=collage.slice(start,collage.indexOf('objFxCache.current.set(o.id',start));

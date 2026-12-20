@@ -1,8 +1,7 @@
-import {creativeSource} from './creative-source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-const creative=creativeSource();
+const creative=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
 const classic=readFileSync(new URL('../components/GridLayoutTool.tsx',import.meta.url),'utf8');
 test('grid stroke controls are excluded in both editors',()=>{
   assert.ok(creative.includes('!isDoubleContour && !isGrid &&'));

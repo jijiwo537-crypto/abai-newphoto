@@ -1,8 +1,7 @@
-import {creativeSource} from './creative-source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-const collage=creativeSource();
+const collage=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
 const panel=readFileSync(new URL('../components/GridLayoutTool.tsx',import.meta.url),'utf8');
 const fx=readFileSync(new URL('../utils/photoFx.ts',import.meta.url),'utf8');
 test('new creative texture defaults use the displayed 10/20 mapping',()=>{

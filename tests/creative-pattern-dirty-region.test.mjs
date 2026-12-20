@@ -1,8 +1,7 @@
-import {creativeSource} from './creative-source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-const source=creativeSource();
+const source=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
 test('pattern drag coalesces pointer events without lowering preview resolution',()=>{
  const drag=source.slice(source.indexOf("} else if (intr.type === 'move_hole')"),source.indexOf("} else if (intr.type === 'pinch_hole')"));
  assert.match(drag,/queueMove\(\(\) => \{ liveHolesRef\.current = /);

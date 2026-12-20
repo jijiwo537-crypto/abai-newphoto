@@ -1,9 +1,8 @@
-import {creativeSource} from './creative-source.mjs';
 import { loadUtility } from './support/load-utility.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-const creative = creativeSource();
+const creative = readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
 const classic = readFileSync(new URL('../components/GridLayoutTool.tsx', import.meta.url), 'utf8');
 const {shapeMiterLimit:miter}=await loadUtility('gridShapePaint');
 const {creativePreviewFit:fit}=await loadUtility('collageGeometry');

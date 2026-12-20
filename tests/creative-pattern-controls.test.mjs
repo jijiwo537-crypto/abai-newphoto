@@ -1,10 +1,10 @@
-import {creativeSource} from './creative-source.mjs';
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
-const creative=creativeSource();
+const creative=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
 const classic=fs.readFileSync('utils/gridShapePaint.ts','utf8')+'\n'+fs.readFileSync('components/GridLayoutTool.tsx','utf8');
 const compile=s=>ts.transpileModule(s,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 test('rapid pinch events accumulate distance but commit only the latest frame',()=>{

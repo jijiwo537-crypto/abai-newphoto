@@ -1,4 +1,3 @@
-import {creativeSource} from './creative-source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -43,7 +42,7 @@ test('classic and creative use identical object idle defaults', async () => {
 });
 
 test('drag-to-pinch preserves the committed position; thumbnails are keyed to their photo', () => {
-  const creative = creativeSource();
+  const creative = readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
   const branch = creative.slice(creative.indexOf('} else if (activePointers.current.size === 2 && !regionScenePinch.current && selectedTarget)'), creative.indexOf('} else if (activePointers.current.size === 2 && !regionScenePinch.current && !motionLockRef.current && (baseSelectedRef.current'));
   assert.match(branch, /flushMoveNow\(\)/);
   assert.doesNotMatch(branch, /initX|initY|setHoles/);
