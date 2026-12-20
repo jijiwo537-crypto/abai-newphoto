@@ -7010,7 +7010,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const camThenSharpen=camOk&&!!base&&ratio>1&&density<1&&!!viewPinchRef.current;
     const camPath=!!(camOk&&base&&(camThenSharpen||(ratio<=1?ratio>1/3&&!(partialDrawn&&ratio<1-1e-4):density>=1)));
     /* 12/21 第三輪：測試用時間線（每次捏合更新走「只動鏡頭」還是「整張重畫」、當時同一層畫、畫布是不是局部），查單格閃一下用 */
-    {const g=globalThis as any;if(g.__abaiPinchQA){(g.__abaiPaintLog||=[]).push(`${Math.round(performance.now())}${camPath?'鏡':'畫'}${wmPinch?'M':''}${windowedNow?'局':''}k${next.k.toFixed(2)}`);if(g.__abaiPaintLog.length>80)g.__abaiPaintLog.shift();}}
+    {const g=globalThis as any;if(Array.isArray(g.__abaiPaintLog)){g.__abaiPaintLog.push(`${Math.round(performance.now())}${camPath?'鏡':'畫'}${wmPinch?'M':''}${windowedNow?'局':''}k${next.k.toFixed(2)}`);if(g.__abaiPaintLog.length>80)g.__abaiPaintLog.shift();}}
         if(camPath){
       if (camThenSharpen) {
         const pinch = viewPinchRef.current;

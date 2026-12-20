@@ -46,6 +46,9 @@ export const QA_RULES_VERSION = 21;
 const QA_FOCUS: { only: string[]; until: string } = { only: [], until: '2026-12-06T00:00:00+08:00' };
 let crumbsBetween: (t0: number, t1: number) => string[] = () => [];
 void import('./stability').then(m => { crumbsBetween = m.crumbsBetween; }).catch(() => {});
+/* 12/21：長測試中途記進度（寫進實機紀錄）：卡住時看得出停在哪一步；單項逾時也報這一步 */
+let stepProg = '';
+const filmProg = (s: string) => { stepProg = s; log(`　…${s}`); };
 const crumb = (s: string) => { void import('./stability').then(m => m.stabilityCrumb(s)).catch(() => {}); return s; };
 const visible = (el: Element) => { const r = (el as HTMLElement).getBoundingClientRect(); return r.width > 0 && r.height > 0; };
 const buttons = () => Array.from(document.querySelectorAll('button')).filter(visible) as HTMLButtonElement[];
@@ -2258,7 +2261,7 @@ async function scenarioPro(run: string) {
   };
 
   /* ── 測試清單：每個功能、每種情況 ── */
-  const steps: { id: string; name: string; run: () => Promise<StepOut> }[] = [
+  const steps: { id: string; name: string; run: () => Promise<StepOut>; limitSec?: number }[] = [
     { id: 'editOpticNative', name: '修圖：銳化／陰影亮部／顆粒／彩噪II／遮色片／朦朧／漏光／噪點／柔光／光暈／切片／螢幕／亮角／珍珠原生存檔，和編輯畫面比對', run: () => opticNative(false, 1) },
     { id: 'editOpticNative2', name: '修圖（後半）：日期／遮色片／多特效／發光特效等組合原生存檔，和編輯畫面比對', run: () => opticNative(false, 2) },
     { id: 'rawExtrasNative', name: '真實 RAW：銳化／陰影亮部／顆粒／遮色片原生存檔，和編輯畫面比對', run: needAssets(RAW_RE, ' RAW', () => opticNative(true)) },
@@ -2602,6 +2605,7 @@ async function scenarioPro(run: string) {
         lines.push(`（原生：${g.__abaiLayerWhy ? '沒接手：' + g.__abaiLayerWhy : '接手'}）`);
         let recJudge = false;   // 真錄影開成功才為真
         const pinch = async (label: string, from: number, to: number, n = 16) => {
+          filmProg(`捏合「${label}」開始`);
           const syncN0 = (g.__abaiPinchSyncs || []).length; const wm0 = +(g.__abaiLayerState?.webMotion ?? 0);   // 12/15：對帳在放手 0.6 秒後就出來，要從捏合前就記起點（re83～85 錯過）
           let wmFrames = 0, wmGap = 0, wmGapMax = 0; const wmGapAt: string[] = []; const ho0 = (g.__abaiWmHandoff || []).length;
           const on = await filmStart(st); g.__abaiSendN = 0; g.__abaiSendLog = []; g.__abaiPaintLog = []; const wmNoImg0 = +(g.__abaiLayerState?.wmNoImg ?? 0); const tl: string[] = [], tz = performance.now(); const fwLog: { t: number; w: number; x: number; y: number; k: number; ev: string }[] = []; let tUp = 0;
@@ -2648,7 +2652,7 @@ async function scenarioPro(run: string) {
           const blog = (g.__abaiLayerBoxLog || []) as { l: number; t: number; r: number; b: number }[]; g.__abaiLayerBoxLog = null;
           let dev = 0; if (box0) for (const b of blog) dev = Math.max(dev, Math.abs(b.l - box0.l), Math.abs(b.t - box0.t), Math.abs(b.r - box0.r), Math.abs(b.b - box0.b));
           const kj = Math.max(hi - k0, k0 - lo) / Math.max(k0, .01), bad = kj > 0.02 || dev > 1.5;
-          if (on) { const fm = await filmStop();
+          filmProg(`捏合「${label}」放手、收錄影`); if (on) { const fm = await filmStop();
             lines.push(`（原生除錯 ${label}：網頁送 ${g.__abaiSendN ?? 0} 次；原生 ${(fm as any)?.natDbg || '-'}；上屏 ${fm?.natPresents ?? '-'}）`);
             const sl = ((g.__abaiSendLog || []) as string[]).map(s => s.replace(/^(\d+)/, (_m, a) => `${Math.round(+a - tz)}`)); g.__abaiSendLog = null;
             if (n <= 4) lines.push(`（時間線 ${label}：網頁畫布寬 ${tl.slice(0, 24).join(' ')}｜送原生 ${sl.slice(0, 16).join(' ')}）`);
@@ -2687,8 +2691,13 @@ async function scenarioPro(run: string) {
         };
         /* 12/16 真螢幕錄影：整段捏合錄真正顯示的畫面（第一次會跳「允許錄製螢幕」，要使用者按允許） */
         const qa = await nativePlugin<{ recStart(): Promise<{ ok: boolean; why?: string }>; recStop(o: { label: string }): Promise<{ n: number; ms: number; spikes?: { i: number; ms: number; a: number; b: number; c: number }[] }> }>('ABAIQA').catch(() => null);
-        let recOn = false; try { const r = await qa?.recStart(); recOn = !!r?.ok; lines.push(`（真螢幕錄影：${recOn ? '開始' : '沒開成 ' + (r?.why || '')}）`); } catch (e) { lines.push(`（真螢幕錄影沒開成：${String(e)}）`); }
-        g.__abaiRecStop = async () => { if (!recOn) return; recOn = false; try { const r = await qa?.recStop({ label: 'pinch' }); lines.push(`（真螢幕錄影：${r?.n ?? 0} 格／${Math.round(r?.ms ?? 0)}ms，存在逐格畫面 rec-pinch-*）`);
+        /* 12/21 a9f24e30 實機：兩個捏合測試都卡住 2 分鐘以上、之間一行紀錄都沒有。iOS 第一次錄螢幕會跳「允許錄製」詢問，
+           沒人按時系統的開始錄影永遠不回 → 整個測試停住。改成最多等 15 秒，等不到就不錄、照樣用網頁逐格判定，結束時照樣叫停錄影（萬一之後才按允許） */
+        let recOn = false, recLate = false; filmProg('等系統開始錄螢幕');
+        try { const r = await Promise.race([qa?.recStart(), sleep(15000).then(() => 'late' as const)]);
+          if (r === 'late') { recLate = true; lines.push('（真螢幕錄影沒開成：15 秒內沒等到系統允許錄螢幕（可能跳了「允許錄製」沒人按），這次只用網頁逐格判定）'); }
+          else { recOn = !!r?.ok; lines.push(`（真螢幕錄影：${recOn ? '開始' : '沒開成 ' + (r?.why || '')}）`); } } catch (e) { lines.push(`（真螢幕錄影沒開成：${String(e)}）`); }
+        g.__abaiRecStop = async () => { if (recLate) { recLate = false; await Promise.race([qa?.recStop({ label: 'late' }).catch(() => null), sleep(4000)]); } if (!recOn) return; recOn = false; try { filmProg('停止錄螢幕、算逐格'); const r = await Promise.race([qa?.recStop({ label: 'pinch' }), sleep(30000).then(() => null)]); if (!r) { lines.push('（真螢幕錄影：停止後 30 秒沒回結果）'); return; } lines.push(`（真螢幕錄影：${r?.n ?? 0} 格／${Math.round(r?.ms ?? 0)}ms，存在逐格畫面 rec-pinch-*）`);
           /* 12/17：真錄影是判準（使用者看到的就是它）：有單格異常就不過，列出第幾格、幾毫秒 */
           const sp = r?.spikes || []; if (!r?.n) { ok = false; lines.push('✗ 真螢幕錄影沒錄到畫面'); }
           else { if (sp.length) ok = false; lines.push(`${sp.length ? '✗' : '✓'} 真螢幕錄影逐格：${r.n} 格裡單格異常 ${sp.length} 格${sp.length ? '：' + sp.slice(0, 8).map((x: any) => x.black ? `第 ${x.i} 格 ${x.ms}ms 閃黑（全黑 ${x.a}%→${x.c}%→${x.b}%）` : `第 ${x.i} 格 ${x.ms}ms（前 ${x.a}／後 ${x.b}／前後 ${x.c}）`).join('、') : ''}`); } } catch { /* 無 */ } };
@@ -2702,21 +2711,21 @@ async function scenarioPro(run: string) {
         finally { g.__abaiFilmAll = false; await g.__abaiRecStop?.(); }
         /* 12/21 第三輪：手指還按著（網頁同一層畫）vs 放手交回原生，畫面要一樣（換畫法看不出來：顏色、邊、縫、清楚度）。
            編輯裡的拼圖這輪起捏合中也改網頁同一層畫，特別要看縫隙底色、照片邊緣 */
-        { await sleep(800); const key = `pinch-held-${Date.now() % 100000}`;
+        { filmProg('按著 vs 放手：開始'); await sleep(800); const key = `pinch-held-${Date.now() % 100000}`;
           pe('pointerdown', 31, cx - 40, cy); await raf(); pe('pointerdown', 32, cx + 40, cy); await raf();
           for (let i = 1; i <= 10; i++) { const d = 40 + 60 * i / 10; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf(); }
           await sleep(500);
-          const wmHeld = !!g.__abaiWebMotionNow, grabbed = await heldGrab(`${key}-held`, st, true);
+          filmProg('按著 vs 放手：截按著'); const wmHeld = !!g.__abaiWebMotionNow, grabbed = await Promise.race([heldGrab(`${key}-held`, st, true), sleep(10000).then(() => false)]);
           pe('pointerup', 32, cx + 100, cy); pe('pointerup', 31, cx - 100, cy);
-          await sleep(1800); await heldGrab(`${key}-settled`, st, true);
-          if (grabbed) { if (!await heldDiff(`捏合中按著（${wmHeld ? '網頁同一層畫' : '原生'}）vs 放手（原生）`, key, lines, true)) ok = false; }
+          filmProg('按著 vs 放手：截放手'); await sleep(1800); const grabbed2 = await Promise.race([heldGrab(`${key}-settled`, st, true), sleep(10000).then(() => false)]);
+          filmProg('按著 vs 放手：比對'); if (grabbed && grabbed2 !== false) { if (!await heldDiff(`捏合中按著（${wmHeld ? '網頁同一層畫' : '原生'}）vs 放手（原生）`, key, lines, true)) ok = false; }
           else lines.push('（按著 vs 放手：這台沒有截圖接口）'); }
       } catch (e: any) { await g.__abaiRecStop?.(); return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
       return { ok, detail: lines.join('；') };
     };
       return [
-        { id: 'creativePinchFilm', name: '創意拼圖捏合：不裁切、放手不彈（逐格錄影）', run: pinchFilmRun(false) },
-        { id: 'editCollagePinchFilm', name: '編輯裡的拼圖捏合：不裁切、放手不彈（逐格錄影）', run: pinchFilmRun(true) },
+        { id: 'creativePinchFilm', name: '創意拼圖捏合：不裁切、放手不彈（逐格錄影）', run: pinchFilmRun(false), limitSec: 180 },
+        { id: 'editCollagePinchFilm', name: '編輯裡的拼圖捏合：不裁切、放手不彈（逐格錄影）', run: pinchFilmRun(true), limitSec: 180 },
       ]; })(),
     /* 12/20 阿白實機：創意拼圖拖動上方的照片時，底圖整個變黑（很早就有）。
        一張底圖＋照片區 3 張：找最上面那張照片 → 點選 → 單指拖 → 錄影；再拖一次（往回）；
@@ -4871,7 +4880,9 @@ async function scenarioPro(run: string) {
     /* 12/8 使用者回報：連點濾鏡時 App 頂部變白、一直閃。每一項都監看畫面頂部那一條（狀態列＋頂欄），變白就不算過 */
     const ww = await nativePlugin<{ whiteWatch(o: { on: boolean; h?: number }): Promise<{ samples: number; white: number; firstAt: number; maxLuma: number; transparentWhite: number }> }>('ABAIQA').catch(() => null);
     try { await ww?.whiteWatch({ on: true, h: 60 }); } catch { /* 舊版沒有這個功能 */ }
-    try { r = await step.run(); } catch (e: any) { r = { ok: false, detail: `失敗：${String(e?.message ?? e)}` }; }
+    /* 12/21：有設上限的項目（會等系統回應的捏合錄影）超過上限就算卡住、報最後做到哪一步，後面的項目照樣跑 */
+    stepProg = '';
+    try { const lim = step.limitSec; r = lim ? await Promise.race([step.run(), sleep(lim * 1000).then((): StepOut => ({ ok: false, detail: `✗ 測試卡住超過 ${lim} 秒（最後做到：${stepProg || '還沒開始'}）` }))]) : await step.run(); } catch (e: any) { r = { ok: false, detail: `失敗：${String(e?.message ?? e)}` }; }
     /* 12/12：原尺寸重建的殘差截斷量測（只記錄，先不判定；有數據再決定要不要改成更高精度） */
     { const rc = (window as any).__abaiResClip; (window as any).__abaiResClip = null;
       if (rc) r = { ...r, detail: `${r.detail}；（原尺寸重建：殘差截斷 ${rc.clip}/${rc.n}（${(rc.clip / Math.max(1, rc.n) * 1e6).toFixed(1)} ppm）、超過 8 階 ${rc.big}、最多差 ${rc.max} 階）` }; }
