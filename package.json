@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --import ./tests/support/collage-source.mjs --test tests/*.test.mjs"
+    "test": "node --import ./tests/support/collage-source.mjs --test tests/*.test.mjs",
+    "test:golden": "CHANNEL=chrome node tests/native-parity/scene/run.cjs"
   },
   "dependencies": {
     "@capacitor/app": "^7.1.2",

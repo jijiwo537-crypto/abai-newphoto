@@ -1,0 +1,10 @@
+{
+ "chromium/chrome:backdrop-masks": "675x675:72bbfcce4c35edb0b0dd4533156262e415af23fee70d576f4699717a4d00fb98",
+ "chromium/chrome:mask-right-star": "1012x675:77b677acd7c8afc755ce843e6f7c8484aae68ac40a59a5a9bd09bc4524335fd0",
+ "chromium/chrome:mask-bottom-dots": "900x900:9def52db292c92403aa9c5c974bf6331a8551ec881589a7f2f06747699283109",
+ "chromium/chrome:around-glow-link": "540x675:663a179427cd5973c9bb47f13a1f79f7ae94e9c4caeb438d96f7b26c2798565f",
+ "chromium/chrome:gingham": "1012x675:57b83a1c8e04b501b32fedf751d5917bae0ba2c07e539c64615aeae97f22081a",
+ "chromium/chrome:stripes": "900x900:614ed590e0679b54fbe023cad33f11062c6754075bbf326439df0e47986a3568",
+ "chromium/chrome:full-objects": "675x675:5b649542cbe391529ae3dee46423f35c5be6c94470b801165d1ac6c7c12b6bcb",
+ "chromium/chrome:multi-photo": "1012x675:934a2eaa528b641e3e5c2f9959b8d2d9efecfdd3369c06a29f360471705cae80"
+}

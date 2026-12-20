@@ -101,7 +101,9 @@ createRoot(document.getElementById('root')!).render(params.has('simple')
   let diff = 0, maxd = 0;
   for (let i = 0; i < a.length; i += 4) { const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]), Math.abs(a[i + 3] - b[i + 3])); if (d) diff++; if (d > maxd) maxd = d; }
   let nonBg = 0; for (let i = 0; i < a.length; i += 4) if (a[i] + a[i + 1] + a[i + 2] > 30) nonBg++;
-  return { w: A.width, h: A.height, diff, maxd, nonBg };
+  /* 標準答案用：存檔路線那張的像素指紋（拆檔、重構前後要一模一樣） */
+  const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', a))).map(x => x.toString(16).padStart(2, '0')).join('');
+  return { w: A.width, h: A.height, diff, maxd, nonBg, hash };
 };
 
 /* 分塊存檔（utils/tiledExport）：同一份作品「整張畫」和「一塊一塊畫（每塊多畫 margin 再裁掉）再拼起來」要逐像素相同。
