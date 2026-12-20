@@ -2601,7 +2601,7 @@ async function scenarioPro(run: string) {
         lines.push(`（原生：${g.__abaiLayerWhy ? '沒接手：' + g.__abaiLayerWhy : '接手'}）`);
         let recJudge = false;   // 真錄影開成功才為真
         const pinch = async (label: string, from: number, to: number, n = 16) => {
-          const syncN0 = (g.__abaiPinchSyncs || []).length;   // 12/15：對帳在放手 0.6 秒後就出來，要從捏合前就記起點（re83～85 錯過）
+          const syncN0 = (g.__abaiPinchSyncs || []).length; const wm0 = +(g.__abaiLayerState?.webMotion ?? 0);   // 12/15：對帳在放手 0.6 秒後就出來，要從捏合前就記起點（re83～85 錯過）
           const on = await filmStart(st); g.__abaiSendN = 0; g.__abaiSendLog = []; const tl: string[] = [], tz = performance.now(); const fwLog: { t: number; w: number; x: number; y: number; k: number; ev: string }[] = []; let tUp = 0;
           const tick = () => { if (!g.__abaiSendLog) return; tl.push(`${Math.round(performance.now() - tz)}:${Math.round(cv.getBoundingClientRect().width)}${(cv.parentElement?.style.transform || '').replace(/^scale\(([\d.]+)\)$/, (_m, x) => '×' + (+x).toFixed(2))}k${vk().toFixed(2)}`); const fr0 = cv.parentElement?.getBoundingClientRect(), fwl = fr0?.width || 0; const fl = g.__abaiFilmLog as { t: number; sig: string; ev: string }[] | undefined, le = fl && fl.length ? fl[fl.length - 1] : null;
             fwLog.push({ t: Math.round(performance.now() - tz), w: fwl, x: fr0 ? fr0.left + fr0.width / 2 : 0, y: fr0 ? fr0.top + fr0.height / 2 : 0, k: vk(), ev: le ? `${le.ev}${le.sig ? '(' + le.sig.slice(0, 40) + ')' : ''}@${Math.round(le.t - tz)}` : '-' });
@@ -2654,7 +2654,10 @@ async function scenarioPro(run: string) {
             const ps = (g.__abaiPinchSyncs || [])[(g.__abaiPinchSyncs || []).length - 1];
             if ((g.__abaiPinchSyncs || []).length === n0 || !ps) lines.push(`（同步對帳 ${label}：沒拿到原生上屏紀錄）`);
             else if (ps.frames < 0) { ok = false; lines.push(`✗ 同步對帳 ${label}：${ps.worst}`); }
-            else { const bad = ps.maxPt > 2 || ps.frames === 0; if (bad) ok = false;   // 12/20 改嚴：基準實測差到 223 點，一律算
+            else { const wm = +(g.__abaiLayerState?.webMotion ?? 0) - wm0;
+              /* 12/20 手勢中網頁同一層畫照片（setWebMotion）：原生在網頁照片底下、看不到，它慢幾版不影響畫面 → 只記參考，畫面以逐格錄影判 */
+              const bad = (ps.maxPt > 2 || ps.frames === 0) && wm === 0; if (bad) ok = false;   // 12/20 改嚴：基準實測差到 223 點，一律算
+              if (wm > 0) lines.push(`（手勢中網頁同一層畫照片 ${wm} 格：原生在底下，下面的同步差只是參考）`);
               lines.push(`${bad ? '✗' : '✓'} 捏合中照片跟網頁那層同步（${label}）：${ps.frames} 格裡差超過 2 點的 ${ps.badFrames} 格、最多差 ${ps.maxPt} 點、落後最多 ${ps.maxLag} 版（要 ≤2 點）；${ps.worst}`); } }
           const bs = (b?: { l: number; t: number; r: number; b: number }) => b ? `${Math.round(b.l)},${Math.round(b.t)},${Math.round(b.r)},${Math.round(b.b)}` : '-';
           lines.push(`${bad ? '✗' : '✓'} 放手不彈（${label}）：倍率 ${k0.toFixed(2)}→${vk().toFixed(2)}（範圍 ${lo.toFixed(2)}～${hi.toFixed(2)}）、照片位置最多跳 ${dev.toFixed(1)} 點${bad ? `〔放手前 ${bs(box0)}［${(box0 as any)?.why ?? ''}］ → 之後 ${blog.slice(0, 5).map(b => `${bs(b)}［${(b as any).why ?? ''}］`).join(' / ')}；原生可畫範圍 ${bs(g.__abaiLayerView)}〕` : ''}`); if (bad) ok = false;
@@ -2703,7 +2706,7 @@ async function scenarioPro(run: string) {
           if (on && !filmJudge(label, 'pan', film, lines)) ok = false;
           if (!on) { ok = false; lines.push(`✗ ${label}：沒有錄影（不能判斷，不算通過）`); }
           const dg = g.__abaiLayerState || {}, d = (k: string) => (dg[k] ?? 0) - (dg0[k] ?? 0);
-          lines.push(`（原生 ${label}：收下 ${d('punched')} 格、等新位置 ${d('waitMove')} 格、手勢中照挖 ${d('waitMoveSkip')} 格、等新照片 ${d('waitNew')} 次、網頁自己畫 ${d('cubeNull')} 格、原生層收起 ${d('hides')} 次${dg.hideWhy ? '（' + String(dg.hideWhy).slice(-60) + '）' : ''}）`);
+          lines.push(`（原生 ${label}：收下 ${d('punched')} 格、等新位置 ${d('waitMove')} 格、手勢中照挖 ${d('waitMoveSkip')} 格、等新照片 ${d('waitNew')} 次、網頁自己畫 ${d('cubeNull')} 格、手勢中同一層畫 ${d('webMotion')} 格、原生層收起 ${d('hides')} 次${dg.hideWhy ? '（' + String(dg.hideWhy).slice(-60) + '）' : ''}）`);
           await sleep(500);
         };
         const drag = async (x: number, y: number, dx: number, dy: number) => {

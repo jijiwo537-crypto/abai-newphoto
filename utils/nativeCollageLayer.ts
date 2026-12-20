@@ -326,8 +326,8 @@ let frameStale = 0, frameFresh = 0;
 /** 這一格色表是新算好的照片；上一次真的送出去的各照片色表；上一次全部照片一起換新的時間 */
 const framePaths = new Set<string>(), sentCube = new Map<string, string | undefined>();
 let lastSyncAt = 0;
-const diag = { cubeBack: 0, cubeBackWhy: '', unsync: 0, cubeDistinct: 0, cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, waitMove: 0, waitWhy: '', solo: 0, hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, syncRescue: 0, staleBack: 0, staleNone: 0, staleBusy: 0, recolour: 0, recolourWeb: 0, spatialRect: '', nativeColour: 0, nativeColourFail: 0, waitMoveSkip: 0, missKeys: '' };
-(globalThis as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
+const diag = { cubeBack: 0, cubeBackWhy: '', unsync: 0, cubeDistinct: 0, cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, waitMove: 0, waitWhy: '', solo: 0, hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, syncRescue: 0, staleBack: 0, staleNone: 0, staleBusy: 0, recolour: 0, recolourWeb: 0, spatialRect: '', nativeColour: 0, nativeColourFail: 0, waitMoveSkip: 0, missKeys: '', webMotion: 0 };
+(globalThis as unknown as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
 const geoed = (photo: RegionPhoto) => {
   const geo = (photo as { geo?: GeoParams }).geo;
@@ -355,6 +355,12 @@ const waitingGeom = new Set<string>();
 let sendWhy = '';
 /* 12/9 晚：捏合／平移中，原生跟上新位置後不另外叫網頁重畫（那次重畫就是「捏合重畫 3 次」多出來的一次、會掉格）；
    網頁這段時間自己畫著照片（不會黑），手勢自然的下一次重畫（停 90ms／放手）就會挖洞交給原生 */
+/* 12/20 手勢中由網頁一人畫照片（創意拼圖）：實機捏合時原生照片比網頁那層慢 2～3 版、最多差 223 點、閃黑。
+   兩層靠傳話同步一定會慢一拍，所以動的時候改成同一層：網頁不挖洞、自己畫照片，跟框線、圖案、底色同一個畫面一起動；
+   原生照樣收到每一格的位置、在底下跟著畫（網頁沒畫到的邊緣露出的是原生照片，不是黑）。
+   放手後照舊：原生畫好新位置（drawn）才挖洞交回原生。整體特效／照片光學特效網頁畫太慢，不走這條；單一畫面模式另案 */
+let webMotion = false;
+export function setWebMotion(on: boolean) { webMotion = on; }
 const gestureNow = () => { try { return !!(globalThis as any).__abaiViewMoving?.(); } catch { return false; } };
 const geomKey = (path: string, cw: number, v: number[]) => '#' + path + '|' + cw + '|' + v.map(x => Math.round(x * 2)).join(',');   // 螢幕座標，半點為單位
 /** 畫布像素 → 相對位置（x 類 ÷ 寬、y 類 ÷ 高；順序 l,t,r,b,ix,iy,iw,ih） */
@@ -413,6 +419,7 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   sink.cells.push({ gk, src: photo.origSrc || photo.src, path, l, t, r, b, ix: cellIx, iy: cellIy, iw: cellIw, ih: cellIh, cube: cube || undefined, ...(gcube ? { gcube } : {}), optics: op?.optics, ...(dim ? { dim: true } : {}) });
   diag.cells++;
   if (!sink.punch) return false;
+  if (webMotion && !sink.solo && !sink.spatial && !op?.optics) { diag.webMotion++; return false; }
   /* 單一畫面模式：網頁那層是透明的（底色也沒畫），照片不用挖洞、不用等位置；只有原生還沒解好的新照片網頁先自己畫 */
   if (sink.solo) { if (sink.known && !sink.known.has(path)) { diag.waitNew++; return false; } diag.punched++; return true; }
   /* 12/8 導入照片陸續出現：原生還沒真的畫出這張（剛導入、還在解碼）就先不挖，網頁照畫；原生畫好會再叫網頁重畫一次才挖 */

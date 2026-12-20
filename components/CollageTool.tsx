@@ -55,7 +55,7 @@ import { StableSceneTiles, SCENE_TILE_MAX_PIXELS, type SceneWindow } from '../ut
 import {drawCoveredPhoto} from '../utils/coveredPhoto';
 import { scenePixelEdge } from '../utils/scenePixelGrid';
 import { GuidedWindowGpu, readGpuWindow } from '../utils/guidedWindowGpu';
-import { setCoarseCube, punchWorking, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, type LayerSpatial } from '../utils/nativeCollageLayer';
+import { setCoarseCube, setWebMotion, punchWorking, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, type LayerSpatial } from '../utils/nativeCollageLayer';
 import { nativePathOf, rememberNativePath } from '../utils/nativeBridge';
 import { surfaceGl } from '../utils/fxSurfaceGl';
 import {emptyCellSeparators,SOLID_PLUS_PATH} from '../utils/photoCellChrome';
@@ -6781,6 +6781,27 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     window.addEventListener('abai-font-ready', redraw);
     return () => window.removeEventListener('abai-font-ready', redraw);
   }, []);
+  /* 12/20 創意拼圖手勢中照片改由網頁同一層畫（見 utils/nativeCollageLayer.ts setWebMotion）：手指在畫面上真的移動
+     （>3 點，含捏合、拖照片、拖底圖、拖物件）那一刻重畫一次不挖洞的整張，全部手指放開再重畫一次交回原生。
+     localStorage abaiWebMotion='0' 可關回原本做法 */
+  useEffect(() => {
+    if (simple) return;
+    const ptrs = new Map<number, { x: number; y: number }>(); let on = false;
+    const allowed = () => { try { return localStorage.getItem('abaiWebMotion') !== '0'; } catch { return true; } };
+    const stage = () => canvasRef.current?.closest('[data-creative-stage]') as HTMLElement | null;
+    const down = (e: PointerEvent) => { const s = stage(); if (s && e.target instanceof Node && s.contains(e.target)) ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); };
+    const move = (e: PointerEvent) => {
+      const p = ptrs.get(e.pointerId); if (!p || on || !allowed()) return;
+      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) < 3) return;
+      if (!nativeLayerRef.current?.active || activeTabRef.current === 'motion') return;
+      on = true; setWebMotion(true); regionPaintRef.current?.();
+    };
+    const up = (e: PointerEvent) => { ptrs.delete(e.pointerId); if (ptrs.size || !on) return; on = false; setWebMotion(false); regionPaintRef.current?.(); };
+    window.addEventListener('pointerdown', down, true); window.addEventListener('pointermove', move, true);
+    window.addEventListener('pointerup', up, true); window.addEventListener('pointercancel', up, true);
+    return () => { window.removeEventListener('pointerdown', down, true); window.removeEventListener('pointermove', move, true);
+      window.removeEventListener('pointerup', up, true); window.removeEventListener('pointercancel', up, true); if (on) setWebMotion(false); };
+  }, [simple]);
   regionPaintRef.current=()=>{
     if(imageExportInProgress.current)return;
     if(canvasRef.current){lastPatternPaintRef.current=null;renderToCanvasRef.current(canvasRef.current,previewScaleRef.current);}
