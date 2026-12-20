@@ -3212,6 +3212,16 @@ async function scenarioPro(run: string) {
       finally { urls.forEach(u => { try { URL.revokeObjectURL(u); } catch { /* ignore */ } }); await backHome(); await sleep(800); }
       return { ok, detail: lines.join('；') };
     } },
+    { id: 'fontFailNotReady', name: '字體 CSS 抓不到不能記成已載入、下次會再抓（R30）', run: async (): Promise<StepOut> => {
+      const F = await import('./fonts'); const fam = `Abai QA Missing ${Date.now() % 100000}`;   // Google 沒有這個家族 → 一定 400
+      const before = document.querySelectorAll('link[href*="Abai+QA+Missing"]').length;
+      await Promise.race([F.ensureFont(fam), sleep(15000)]);
+      const r1 = F.fontCssLoaded(fam), n1 = document.querySelectorAll('link[href*="Abai+QA+Missing"]').length - before;
+      await Promise.race([F.ensureFont(fam), sleep(15000)]);
+      const r2 = F.fontCssLoaded(fam);
+      const ok = !r1 && !r2 && n1 === 0;
+      return { ok, detail: `${ok ? '✓' : '✗'} 抓不到的字體：第一次後已載入＝${r1}、失敗的 CSS 留在頁面 ${n1} 張（要 false、0 張）；再要一次後已載入＝${r2}（要 false，代表有重抓而不是沿用失敗紀錄）` };
+    } },
     { id: 'collageOwnFilter', name: '拼圖單張濾鏡：換濾鏡、調強度、強度 0 只影響這張', run: async (): Promise<StepOut> => {
       const f = await photos(5); (window as any).__abaiQAFiles = () => f;
       const lines: string[] = []; let ok = true;

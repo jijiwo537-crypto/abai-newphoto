@@ -715,7 +715,9 @@ export function ensureFont(family: string): Promise<void> {
       (SINGLE_WEIGHT_FONTS.has(family) ? ':wght@400&display=swap' : ':wght@400;700&display=swap');
     const done = () => { cssDone.add(family); resolve(); };
     link.onload = done;
-    link.onerror = done;
+    /* R30：CSS 沒下載到（離線、網路斷一下）不能記成「已載入」—— 以前記了之後整段使用期間都不會再抓，
+       網路回來也一直是系統字。改成跟上面字體檔那條一樣：放掉這次的紀錄，下次用到再抓 */
+    link.onerror = () => { requested.delete(family); link.remove(); resolve(); };
     document.head.appendChild(link);
   });
   requested.set(family, p);
@@ -766,7 +768,14 @@ export function ensureItalic(family: string): Promise<boolean> {
         document.fonts.load(`italic 700 40px "${family}"`).catch(() => {});
       }
     };
-    link.onerror = () => { italicSupport.set(family, false); link.remove(); resolve(false); };
+    /* Google Fonts 對沒有斜體的家族回 400，這種才記成「沒有斜體」；
+       離線時同樣會失敗，但那不是答案（R30）—— 不記，下次再問 */
+    link.onerror = () => {
+      link.remove();
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) italicPending.delete(family);
+      else italicSupport.set(family, false);
+      resolve(false);
+    };
     document.head.appendChild(link);
   });
   italicPending.set(family, p);

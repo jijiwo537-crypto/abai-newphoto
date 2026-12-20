@@ -128,7 +128,8 @@ export function FontOrderLab({ onToast }: { onToast: (s: string) => void }) {
     try { await navigator.clipboard.writeText(t); onToast('已複製，貼給 Claude 就好'); }
     catch {
       const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select();
-      try { document.execCommand('copy'); onToast('已複製，貼給 Claude 就好'); } catch { onToast('複製失敗'); }
+      let done = false; try { done = document.execCommand('copy'); } catch { /* 下方提示 */ }
+      onToast(done ? '已複製，貼給 Claude 就好' : '複製失敗，請長按選取文字自行複製');   // R25：沒複製成功不能說已複製
       ta.remove();
     }
   };
