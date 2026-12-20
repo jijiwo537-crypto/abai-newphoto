@@ -16,7 +16,7 @@ import { nativePlugin } from './nativeBridge';
 import { punchThrough } from './nativePreview';
 
 interface Api {
-  show(o: Record<string, unknown>): Promise<void>;
+  show(o: Record<string, unknown>): Promise<{ needLocal?: boolean } | void>;
   hide(): Promise<void>;
   addListener(ev: 'drawn', cb: (d: { seq: number }) => void): Promise<{ remove(): void }>;
 }
@@ -76,9 +76,11 @@ export function useNativeEditPreview(o: {
   /** 12/21 第五輪：拉正角度、構圖縮放平移、梯形：整個構圖的矩陣（6 個數＝網頁 geoAffine 仿射；9 個數＝geoHomography 投影，原圖 y 朝下 → 構圖後）、
       原圖寬高、構圖後寬高、原圖每像素大約被放大幾倍（scale）。有它就不看 orient、srcCrop */
   affine?: () => { m: number[]; srcW: number; srcH: number; outW: number; outH: number; scale: number } | null;
+  /** 12/21 第六輪：空間類的兩項也交給原生（跟原生存檔同一支）：銳化強度、局部陰影亮部（底圖＋增益表；key 換了才重傳約 200KB 的底圖） */
+  extras?: () => { sharpen: number; local: { key: string; base: { data: Float32Array; w: number; h: number }; gain: Float32Array } | null } | null;
 }) {
   const st = useRef<{ restore: (() => void) | null; api: Api | null; listener: { remove(): void } | null; want: number; timer: number; cubeSig: string; cube64: string;
-    shownView: string | undefined; shownGeom: string; shownPath: string; inflight: number; inflightAt: number; pending: boolean; raf: number; watch: number; lastP: unknown; baking: boolean; warmed: boolean }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '', shownView: undefined, shownGeom: '', shownPath: '', inflight: -1, inflightAt: 0, pending: false, raf: 0, watch: 0, lastP: undefined, baking: false, warmed: false });
+    shownView: string | undefined; shownGeom: string; shownPath: string; localSent: string; inflight: number; inflightAt: number; pending: boolean; raf: number; watch: number; lastP: unknown; baking: boolean; warmed: boolean }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '', shownView: undefined, shownGeom: '', shownPath: '', localSent: '', inflight: -1, inflightAt: 0, pending: false, raf: 0, watch: 0, lastP: undefined, baking: false, warmed: false });
   const oRef = useRef(o); oRef.current = o;
   /* 測試切換開關時要重新判斷（開關存在 localStorage，改了不會自己重畫） */
   const [, setTick] = useState(0);
@@ -180,13 +182,15 @@ export function useNativeEditPreview(o: {
     if (!(rr - l > 1 && b - t > 1)) return;
     const whole = l <= r.left + 0.5 && t <= r.top + 0.5 && rr >= r.right - 0.5 && b >= r.bottom - 0.5;
     let sub: number[] | null = whole ? null : [(l - r.left) / r.width, (t - r.top) / r.height, (rr - l) / r.width, (b - t) / r.height];
-    /* 裁切：畫面上看得到的那塊（相對裁切後的照片）換成原圖上的位置；網頁工作圖長邊 M 是「裁切後」的，
+    /* 裁切：原生先把裁切框裁好（crop），sub 照舊以裁好的照片為準；網頁工作圖長邊 M 是「裁切後」的，
        原生要把整張原圖解到 M × 原圖長邊 ÷ 裁切那塊的長邊，裁出來的那塊才跟網頁一樣清楚 */
     let maxSide = o.maxSide?.() ?? 0;
     const sc = o.srcCrop?.() ?? null;
-    if (sc) { const c = sc.crop, s0 = sub ?? [0, 0, 1, 1];
-      sub = [c.x + s0[0] * c.w, c.y + s0[1] * c.h, s0[2] * c.w, s0[3] * c.h];
-      if (maxSide > 0) maxSide = Math.round(maxSide * Math.max(sc.w, sc.h) / Math.max(1e-6, Math.max(c.w * sc.w, c.h * sc.h))); }
+    if (sc && maxSide > 0) { const c = sc.crop; maxSide = Math.round(maxSide * Math.max(sc.w, sc.h) / Math.max(1e-6, Math.max(c.w * sc.w, c.h * sc.h))); }
+    /* 銳化、局部陰影亮部：底圖只在換了才傳（原生留著最後一份） */
+    const ex = o.extras?.() ?? null, L = ex?.local ?? null;
+    const f32 = (f: Float32Array) => { const u = new Uint8Array(f.buffer, f.byteOffset, f.byteLength); let x = ''; for (let i = 0; i < u.length; i += 0x8000) x += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(x); };
+    const localArgs = L ? { localKey: L.key, localGain: f32(L.gain), ...(s.localSent !== L.key ? { localBase: f32(L.base.data), localBaseW: L.base.w, localBaseH: L.base.h } : {}) } : { localKey: '' };
     /* 構圖矩陣：網頁工作圖長邊 M 對應構圖後長邊；原圖每像素被矩陣放大 scale 倍 → 原圖要解到 原圖長邊 × M ÷ 構圖後長邊 ÷ scale */
     const af = o.affine?.() ?? null;
     if (af && maxSide > 0) maxSide = Math.round(Math.max(af.srcW, af.srcH) * maxSide / Math.max(1, af.outW, af.outH) / (af.scale || 1));
@@ -198,8 +202,11 @@ export function useNativeEditPreview(o: {
     const seq = ++diag.seq; s.want = seq; s.inflight = seq; s.inflightAt = performance.now(); s.shownView = o.view; s.shownPath = o.path;
     const gk = geomKey(); if (live && gk !== s.shownGeom && s.cubeSig === sig) diag.geomSends++; s.shownGeom = gk; diag.lastRect = `${Math.round(l * 10) / 10},${Math.round(t * 10) / 10},${Math.round((rr - l) * 10) / 10},${Math.round((b - t) * 10) / 10}`;
     if (live) diag.live++;
-    await api.show({ path: o.path, x: l, y: t, w: rr - l, h: b - t, cube: s.cube64, cubeSize: NATIVE_EDIT_CUBE, amount: 1, hdr: false, seq, orient: o.orient?.() ?? 0, affine: af ? [...af.m, af.srcW, af.srcH, af.outW, af.outH] : [], ...(maxSide > 0 ? { maxSide } : {}), ...(sub ? { sub } : { noSub: true }),
+    const res = await api.show({ ...localArgs, sharpen: ex?.sharpen ?? 0, crop: sc ? [sc.crop.x, sc.crop.y, sc.crop.w, sc.crop.h] : [], path: o.path, x: l, y: t, w: rr - l, h: b - t, cube: s.cube64, cubeSize: NATIVE_EDIT_CUBE, amount: 1, hdr: false, seq, orient: o.orient?.() ?? 0, affine: af ? [...af.m, af.srcW, af.srcH, af.outW, af.outH] : [], ...(maxSide > 0 ? { maxSide } : {}), ...(sub ? { sub } : { noSub: true }),
       ...(bd && bd.rect.width > 0 && bd.rect.height > 0 ? { bg: [bd.rect.left, bd.rect.top, bd.rect.width, bd.rect.height], bgRGB: bd.rgb } : {}), ...(corners ? { corner: rad, corners } : {}) });
+    /* 原生手上沒有這份底圖（什麼都沒改）：連底圖馬上再送一次 */
+    if (res && (res as { needLocal?: boolean }).needLocal) { if (!('localBase' in localArgs)) { s.localSent = ''; s.shownGeom = ''; return send(live); } return; }   // 已經帶了底圖還說缺（底圖不合格）：不再重送，網頁照畫
+    s.localSent = L ? L.key : s.localSent;
   };
 
   useEffect(() => {

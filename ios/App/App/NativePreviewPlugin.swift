@@ -46,6 +46,14 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
     /// 10 個數：矩陣 a b c d e f、原圖寬高、構圖後寬高。13 個數（梯形）：3×3 投影矩陣 9 個、原圖寬高、構圖後寬高。
     /// 有它就不看 orient；sub 以構圖後的照片為準
     var affine: [CGFloat]? = nil { didSet { if affine != oldValue { setNeedsDisplay() } } }
+    /// 12/21 第六輪：只裁切（沒有拉正、梯形等）時的裁切框（0～1、左上原點，轉向翻轉之後的照片上）。先裁好（取整數像素，跟網頁一樣），
+    /// 後面局部陰影亮部的底圖、sub 都以裁好的照片為準
+    var crop: CGRect? = nil { didSet { if crop != oldValue { setNeedsDisplay() } } }
+    /// 12/21 第六輪：修圖的局部陰影／亮部（網頁 utils/localTone 同一套，原生存檔 ABAIImageCore.localTone 同一支）：保邊底圖＋增益表
+    struct Local: Equatable { let key: String; let base: Data; let w: Int; let h: Int; let gain: Data }
+    var local: Local? = nil { didSet { if local != oldValue { setNeedsDisplay() } } }
+    /// 12/21 第六輪：修圖的銳化（0～100，原生存檔 ABAIImageCore.sharpen 同一支：細節從套色前的照片取、套色後加上去）
+    var sharpen: Double = 0 { didSet { if sharpen != oldValue { setNeedsDisplay() } } }
     var onDrawn: ((Int) -> Void)?
     /// 日期戳記（nil＝不印）。印在看得到的那一塊的右下角，跟拍出來的照片同一個位置
     var dateText: String? = nil { didSet { if dateText != oldValue { setNeedsDisplay() } } }
@@ -150,6 +158,18 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
             let e1 = e0.applying(t)
             img = img.transformed(by: t.concatenating(CGAffineTransform(translationX: -e1.minX, y: -e1.minY)))
         }
+        if let c = crop, !fill, affine == nil {
+            /* 取整數像素裁（網頁 composeCanvas 也是四捨五入到整數像素），再搬回原點：整數平移，像素不重新取樣 */
+            let e = img.extent
+            let x0 = (e.minX + c.minX * e.width).rounded(), x1 = (e.minX + c.maxX * e.width).rounded()
+            let y0 = (e.minY + (1 - c.maxY) * e.height).rounded(), y1 = (e.minY + (1 - c.minY) * e.height).rounded()
+            if x1 - x0 >= 1, y1 - y0 >= 1 {
+                img = img.cropped(to: CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)).transformed(by: CGAffineTransform(translationX: -x0, y: -y0))
+            }
+        }
+        /* 銳化的細節要從「套色之前、構圖之後」那張取（跟原生存檔 editorExtras 一樣） */
+        let pre = img
+        if !fill, let L = local, let l = ABAIImageCore.localTone(img, base: L.base, baseW: L.w, baseH: L.h, gain: L.gain) { img = l }
         /* 填滿畫面時，先裁成看得到的那一塊再處理：日期以「照片的範圍」為準，
            跟拍出來的那張（也是從中間裁成同一個比例）一樣大、一樣的位置；也少算看不到的部分 */
         if fill {
@@ -163,6 +183,7 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
         }
         if let k = kelvin { img = ABAIImageCore.kelvin(img, k) }
         if let c = cube { img = ABAIImageCore.apply(cube: c, to: img, amount: amount) }
+        if !fill, sharpen > 0 { img = ABAIImageCore.sharpen(img, source: pre, amount: sharpen) }
         if fx.isOn { img = fx.apply(to: img) }
         if let d = dateText, !d.isEmpty {
             let e = img.extent, z = max(1, dateZoom)
@@ -222,6 +243,8 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
     private var bgView: UIView?
     private var loadedPath: String?
     private var loadedSide = 0
+    /// 局部陰影亮部的底圖（約 200KB）只在換了才從網頁傳過來；這裡留最後一份（跟畫面元件分開，畫面收掉再開不用重傳）
+    private var localStore: (key: String, base: Data, w: Int, h: Int)?
     private let loadQueue = DispatchQueue(label: "abai.preview.load", qos: .userInitiated)
 
     @objc func available(_ call: CAPPluginCall) {
@@ -237,8 +260,18 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
                 v.onDrawn = { [weak self] s in self?.notifyListeners("drawn", data: ["seq": s]) }
                 self.view = v
             }
+            /* 局部陰影亮部要的底圖這邊沒有（網頁以為傳過了）：什麼都不改、請網頁連底圖再送一次（不能先畫一張沒有陰影亮部的） */
+            if self.needsLocalBase(call) { call.resolve(["needLocal": true]); return }
             NativePreviewPlugin.setWebTransparent(web, true)
             self.applyBackdrop(call, web: web, parent: parent)
+            /* 同一個原生畫面也給別的預覽用（HDR 預覽等）：它們不帶修圖這幾項 → 一律回到預設，不沿用上一個用途留下的構圖、陰影亮部、銳化 */
+            if let v = self.view {
+                if call.getInt("orient") == nil { v.orient = 0 }
+                if call.getArray("affine") == nil { v.affine = nil }
+                if call.getArray("crop") == nil { v.crop = nil }
+                if call.getString("localKey") == nil { v.local = nil }
+                if call.getDouble("sharpen") == nil { v.sharpen = 0 }
+            }
             self.apply(call, web: web)
             call.resolve()
         }
@@ -270,6 +303,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func update(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard let web = self.bridge?.webView, self.view != nil else { call.resolve(); return }
+            if self.needsLocalBase(call) { call.resolve(["needLocal": true]); return }
             self.apply(call, web: web)
             call.resolve()
         }
@@ -302,8 +336,23 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         web.window?.backgroundColor = .black
     }
 
+    /// 先收下這次帶來的底圖；要做局部陰影亮部、手上卻沒有那份底圖 → true
+    private func needsLocalBase(_ call: CAPPluginCall) -> Bool {
+        guard let lk = call.getString("localKey"), !lk.isEmpty else { return false }
+        if let b64 = call.getString("localBase"), let d = Data(base64Encoded: b64), let w = call.getInt("localBaseW"), let h = call.getInt("localBaseH"),
+           w > 0, h > 0, w <= 1024, h <= 1024, d.count == w * h * 4 { localStore = (lk, d, w, h) }
+        return localStore?.key != lk
+    }
+
     private func apply(_ call: CAPPluginCall, web: WKWebView) {
         guard let v = view else { return }
+        if let lk = call.getString("localKey") {
+            if !lk.isEmpty, let st = localStore, st.key == lk, let g64 = call.getString("localGain"), let g = Data(base64Encoded: g64), g.count >= 8, g.count % 4 == 0 {
+                v.local = ABAIMetalView.Local(key: lk, base: st.base, w: st.w, h: st.h, gain: g)
+            } else { v.local = nil }
+        }
+        if let sh = call.getDouble("sharpen") { v.sharpen = sh.isFinite ? max(0, min(100, sh)) : 0 }
+        if let c = call.getArray("crop") as? [Double] { v.crop = c.count == 4 && c[2] > 0 && c[3] > 0 && c.allSatisfy({ $0.isFinite }) ? CGRect(x: c[0], y: c[1], width: c[2], height: c[3]) : nil }
         if let x = call.getDouble("x"), let y = call.getDouble("y"), let w = call.getDouble("w"), let h = call.getDouble("h") {
             v.frame = CGRect(x: web.frame.minX + x, y: web.frame.minY + y, width: w, height: h)
         }
@@ -322,7 +371,9 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         let zoom = max(1, 1 / max(0.05, min(v.sub?.width ?? 1, v.sub?.height ?? 1)))
         /* maxSide（12/12 修圖預覽）：網頁工作圖的長邊 —— 原生解得比網頁清楚，按著（網頁）vs 放手（原生）就看得出換畫面，所以跟網頁一樣大 */
         let cap = max(256, min(6144, call.getInt("maxSide") ?? 6144))
-        let need = min(cap, Int(max(v.bounds.width, v.bounds.height) * UIScreen.main.scale * 1.5 * zoom))
+        /* 12/21 第六輪：修圖預覽（有 maxSide）一律解到跟網頁工作圖一樣大：銳化（3×3）、裁切、構圖都在同一個像素格子上算，
+           畫面上才跟網頁一樣（以前沒放大時只解到螢幕 1.5 倍，裁切、構圖放大時比網頁糊；加了銳化就看得出來） */
+        let need = call.getInt("maxSide") != nil ? cap : min(cap, Int(max(v.bounds.width, v.bounds.height) * UIScreen.main.scale * 1.5 * zoom))
         if let path = call.getString("path"), path != loadedPath || need > loadedSide + 256, let url = ABAIImageCore.fileURL(from: path) {
             loadedPath = path; loadedSide = min(cap, max(1024, need))
             /* 一律用照片的一般亮度那一張（不展開 HDR 增益圖，使用者規定），只解到畫面需要的大小（再多留一點縮放空間） */

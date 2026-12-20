@@ -3841,6 +3841,22 @@ async function scenarioPro(run: string) {
         /* 放大 3 倍、移開中心：原生只畫看得到的那一塊、用更清楚的那一張 */
         if ((window as any).__abaiEditZoomTo?.(3)) { await sleep(1500); await compare('放大 3 倍＋濾鏡＋調節'); (window as any).__abaiEditZoomTo(1); await sleep(1200); }
         else lines.push('（找不到放大的測試接口）');
+        /* 12/21 第六輪：銳化、陰影／亮部也原生畫（跟原生存檔同一支 ABAIImageCore.sharpen／localTone；色表裡不再算陰影亮部）。
+           網頁 vs 原生要一樣：銳化（細節）、陰影亮部（局部增益）、兩個一起＋放大 3 倍（同一個像素格子才看得出差）、改數值時原生不讓回網頁 */
+        const setP = (window as any).__abaiQaSetParam as ((k: string, v: number) => boolean) | undefined;
+        if (setP) {
+          setP('sharpen', 60); await sleep(2500);
+          await compare('銳化 60');
+          setP('sharpen', 0); setP('shadows', 60); setP('highlights', -40); await sleep(2500);
+          await compare('陰影 +60／亮部 −40');
+          setP('sharpen', 45); await sleep(2500);
+          await compare('陰影亮部＋銳化 45');
+          if ((window as any).__abaiEditZoomTo?.(3)) { await sleep(1500); await compare('陰影亮部＋銳化＋放大 3 倍'); (window as any).__abaiEditZoomTo(1); await sleep(1200); }
+          /* 改陰影數值：原生一直在畫面上（只換增益表，底圖不重傳） */
+          { let stayed = !!state()?.shown; for (const v of [40, 20, 70]) { setP('shadows', v); await sleep(300); if (!state()?.shown) stayed = false; } await sleep(1500);
+            lines.push(`${stayed ? '✓' : '✗'} 改陰影數值時原生不讓回網頁`); if (!stayed) ok = false; await compare('陰影改成 +70 之後'); }
+          setP('sharpen', 0); setP('shadows', 0); setP('highlights', 0); await sleep(2000);
+        } else lines.push('（找不到設定調整值的測試接口）');
         /* 12/21 第五輪：縮放、平移中原生照樣在畫（不換回網頁），每格跟著換位置；停下來後原生跟網頁畫的一樣。
            用動畫縮放（每格都觸發縮放元件的 onTransformed，跟手指縮放一樣一格一格動） */
         if ((window as any).__abaiEditZoomAnim) {

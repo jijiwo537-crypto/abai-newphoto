@@ -6568,7 +6568,25 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /* 這組參數能不能純顏色畫（一顆色表）：拖動中也用 ref 裡最新的參數再判斷一次 */
   /* 這些分頁在預覽上沒有自己的疊層（只有下方面板），照片照參數畫 */
   const NATIVE_EDIT_FX_TABS = new Set<string>(['effects', 'fx', 'soft', 'leak', 'halation', 'grain']);
-  const nativeEditColourOnly = (p: EditorParams) => !uses2dEffects(p) && !p.sharpen && !p.shadows && !p.highlights && !hasGlow(p) && !hasActiveFx(p);
+  /* 12/21 第六輪：銳化、陰影／亮部也原生畫（ABAIImageCore.sharpen／localTone，跟原生存檔同一支、存檔比對過）：
+     局部陰影亮部的底圖（長邊 256）跟網頁預覽用同一份（localFor 的快取），色表裡就不再算陰影亮部（跟 bakeNativeCube noSH 一樣） */
+  const nativeEditColourOnly = (p: EditorParams) => !uses2dEffects(p) && !hasGlow(p) && !hasActiveFx(p) && (!(p.shadows || p.highlights) || !!buffers.current.preview.source);
+  const nativeCubeParams = (p: EditorParams) => (p.shadows || p.highlights) ? { ...p, shadows: 0, highlights: 0 } : p;
+  const localIdsRef = useRef<{ ids: WeakMap<LocalBase, number>; n: number }>({ ids: new WeakMap(), n: 0 });
+  const nativeExtras = () => {
+    const p = paramsRef.current, sharpen = p.sharpen || 0;
+    if (!p.shadows && !p.highlights) return { sharpen, local: null };
+    const b = buffers.current.preview;
+    if (!b.source || !b.w || !b.h) return null;
+    /* 網頁預覽算過的那份底圖直接拿（同一份像素當鑰匙）；沒有才自己算 */
+    const hit = localBaseCacheRef.current.get(b.source);
+    const L = hit ? { base: hit.base } : localFor(p, b.source, b.w, b.h, `${b.w}x${b.h}|${srcIdent()}`);
+    if (!L) return null;
+    const gk = `${p.exposure},${p.brightness},${p.contrast},${p.shadows},${p.highlights},${p.whites || 0},${p.blacks || 0},${p.temp},${p.tint}`;
+    const g = localGainRef.current; if (g.key !== gk || !g.gain) { g.key = gk; g.gain = makeLocalGain(p); }
+    const ids = localIdsRef.current; let id = ids.ids.get(L.base); if (!id) { id = ++ids.n; ids.ids.set(L.base, id); }
+    return { sharpen, local: { key: `${id}|${L.base.w}x${L.base.h}`, base: L.base, gain: g.gain } };
+  };
   /* 12/21 第五輪：縮放、平移中（editGesture）也照樣原生：原生每格跟著畫布位置換框（見 useNativeEditPreview geomKey），
      以前一開始縮放就換回網頁畫、停手 0.5 秒再換原生，每次手勢兩次換畫法 */
   /* 12/21 第五輪：只有裁切（沒有轉向、翻轉、拉正、梯形、構圖縮放平移）也照樣原生：原生從原圖裁同一塊（見下面 srcCrop），
@@ -6625,12 +6643,13 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     bakeAsync: () => {
       const p = paramsRef.current, lut = lutList[selectedLutIdx], data = lut?.url ? lutDataRef.current[lut.id] : null;
       if (lut?.url && !data) return null;
-      return bakeEditorCubeAsync(p, data?.data ?? null, data?.size ?? 0, curveLutsFnRef.current(p.curves));
+      return bakeEditorCubeAsync(nativeCubeParams(p), data?.data ?? null, data?.size ?? 0, curveLutsFnRef.current(p.curves));
     },
+    extras: nativeExtras,
     warm: () => warmColourBakers(),
     release: () => releaseColourBakers(),
     bake: () => {
-      const p = paramsRef.current, lut = lutList[selectedLutIdx], data = lut?.url ? lutDataRef.current[lut.id] : null;
+      const p = nativeCubeParams(paramsRef.current), lut = lutList[selectedLutIdx], data = lut?.url ? lutDataRef.current[lut.id] : null;
       if (lut?.url && !data) return null;
       const base = new Uint8Array(256); generateBaseCorrectionLut(p.exposure, p.contrast, p.brightness, base);
       return bakedToTexture(bakeColorLut((bs, bd, bw, bh) => processPixels(bs, bd, bw, bh, p, data?.data ?? null, data?.size ?? 0, base, null, false, curveLutsFnRef.current(p.curves)), NATIVE_EDIT_CUBE));
