@@ -1542,8 +1542,10 @@ async function scenarioPro(run: string) {
     if (!f || f.n < 4) { lines.push(`（逐格 ${label}：沒錄到）`); if (bad.length) lines.push(`✗ 幾何（${label}）：${bad.join('、')}`); return !bad.length; }
     const spikes = f.spike.map((v, i) => v > 0 ? i : -1).filter(i => i >= 0);
     if (spikes.length) bad.push(`閃一下 ${spikes.length} 格（第 ${spikes.slice(0, 6).map(i => Math.round(f.t[i])).join('、')}ms，最多 ${Math.max(...f.spike)} 塊）`);
-    let flash = 0; for (let i = 1; i < f.n - 1; i++) if (i > (f.firstNat ?? -1) && f.dark[i] - Math.max(f.dark[i - 1], f.dark[i + 1]) > 0.01) flash++;   // 比前後兩格都黑才算（縮小時邊框慢慢露出來是正常的）
-    if (flash) bad.push(`突然黑一塊 ${flash} 格`);
+    let flash = 0; const flashAt: string[] = []; for (let i = 1; i < f.n - 1; i++) if (i > (f.firstNat ?? -1) && f.dark[i] - Math.max(f.dark[i - 1], f.dark[i + 1]) > 0.01) { flash++;   // 比前後兩格都黑才算（縮小時邊框慢慢露出來是正常的）
+      /* 12/21：記第幾格、幾毫秒、前後黑的比例（a35f1d09 只知道有 1 格，看不出在放手前還是交回原生那一刻） */
+      if (flashAt.length < 4) flashAt.push(`第 ${i} 格 ${Math.round(f.t[i])}ms 黑 ${(f.dark[i - 1] * 100).toFixed(1)}%→${(f.dark[i] * 100).toFixed(1)}%→${(f.dark[i + 1] * 100).toFixed(1)}%`); }
+    if (flash) bad.push(`突然黑一塊 ${flash} 格（${flashAt.join('、')}）`);
     const d0 = f.dark[0], dmax = Math.max(...f.dark);
     /* 12/20 R32 實機：跨頁拼圖「佈局放大」時框線擴大、空格的深色底跟著露出來，黑的比例 0.1%→1.6% 被誤判（截圖照片完整、放手 0 位移）。
        照片真的變黑一定是「突然」的（上面的突然黑一塊／閃一下／整片不見／原生沒畫會抓）；逐格穩定慢慢變多（每格增加 ≤0.3%）＝底色露出，只記參考 */
@@ -2685,7 +2687,7 @@ async function scenarioPro(run: string) {
             const ho = ((g.__abaiWmHandoff || []) as { ms: number; forced: boolean; drew: boolean }[]).slice(ho0);
             if (!ho.length) { if (wmFrames > 0) { ok = false; lines.push(`✗ 放手後交回原生（${label}）：沒記到交回`); } }
             else { const h = ho[ho.length - 1], hb = h.forced || h.ms > 1000; if (hb) ok = false;
-              lines.push(`${hb ? '✗' : '✓'} 放手後等原生靜下來才交回（${label}）：${h.ms}ms${h.forced ? '（等不到原生靜下來，逾時硬交回）' : ''}（要不逾時、≤1000ms）`); } }
+              lines.push(`${hb ? '✗' : '✓'} 放手後等原生靜下來才交回（${label}）：${h.ms}ms（放手約在逐格 ${tUp}ms、交回約在 ${tUp + h.ms}ms）${h.forced ? '（等不到原生靜下來，逾時硬交回）' : ''}（要不逾時、≤1000ms）`); } }
           const bs = (b?: { l: number; t: number; r: number; b: number }) => b ? `${Math.round(b.l)},${Math.round(b.t)},${Math.round(b.r)},${Math.round(b.b)}` : '-';
           lines.push(`${bad ? '✗' : '✓'} 放手不彈（${label}）：倍率 ${k0.toFixed(2)}→${vk().toFixed(2)}（範圍 ${lo.toFixed(2)}～${hi.toFixed(2)}）、照片位置最多跳 ${dev.toFixed(1)} 點${bad ? `〔放手前 ${bs(box0)}［${(box0 as any)?.why ?? ''}］ → 之後 ${blog.slice(0, 5).map(b => `${bs(b)}［${(b as any).why ?? ''}］`).join(' / ')}；原生可畫範圍 ${bs(g.__abaiLayerView)}〕` : ''}`); if (bad) ok = false;
         };

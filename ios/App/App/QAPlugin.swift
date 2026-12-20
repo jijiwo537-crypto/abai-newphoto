@@ -431,11 +431,18 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             var spike = [Int](repeating: 0, count: lum.count)
             /* 12/10：原生層有在畫時，原生交出第一張之前的格子只能靠系統截圖（抓不準 Metal 剛開始畫的那一格）→ 不判閃 */
             let firstNat = nats.firstIndex { $0 != nil } ?? -1
-            if lum.count >= 4 { for i in 1..<(lum.count - 2) { for c in 0..<(gx * gy) {
-                let a = lum[i - 1][c], b = lum[i][c], n1 = lum[i + 1][c], n2 = lum[i + 2][c]
+            /* 12/21 a35f1d09 實機：快速縮回（3 步從 2.1 倍到 1 倍）每格整張都換，前後兩格只有零星幾小塊剛好相像，
+               中間那格（正確的 1.25 倍）被當成「閃一下」。親眼逐格看過是對的中間畫面。
+               「閃一下」的前提是前後兩格整體很像（畫面本來就停著／慢慢動）：前後兩格相像的小塊不到六成時不判這一格
+               （整個畫面每格大變的快速捏合，另外有畫框單格跳、網頁蓋滿、真螢幕錄影在判） */
+            func alike(_ p: [Double], _ q: [Double]) -> Double { var k = 0; for c in 0..<min(p.count, q.count) where abs(p[c] - q[c]) < 12 { k += 1 }; return Double(k) / Double(max(1, p.count)) }
+            if lum.count >= 4 { for i in 1..<(lum.count - 2) {
                 if i <= firstNat { continue }
-                if abs(b - a) > 30 && abs(b - n1) > 30 && abs(n1 - a) < 12 { spike[i] += 1 }
-                else if abs(b - a) > 30 && abs(n1 - a) > 30 && abs(n2 - a) < 12 && abs(b - n1) < 20 { spike[i] += 1 }
+                let one = alike(lum[i - 1], lum[i + 1]) >= 0.6, two = alike(lum[i - 1], lum[i + 2]) >= 0.6
+                for c in 0..<(gx * gy) {
+                let a = lum[i - 1][c], b = lum[i][c], n1 = lum[i + 1][c], n2 = lum[i + 2][c]
+                if one && abs(b - a) > 30 && abs(b - n1) > 30 && abs(n1 - a) < 12 { spike[i] += 1 }
+                else if two && abs(b - a) > 30 && abs(n1 - a) > 30 && abs(n2 - a) < 12 && abs(b - n1) < 20 { spike[i] += 1 }
             } } }
             /* 12/9：閃的那幾格前後各兩格存成圖（Documents/qa-film/第幾次-格.png），測試完拉回 Mac 親眼看是真閃還是錄影誤判 */
             Self.filmSeq += 1
