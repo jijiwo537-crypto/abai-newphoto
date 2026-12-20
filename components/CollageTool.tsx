@@ -17,7 +17,7 @@ import { swatchEdge } from '../utils/swatch';
 import { paintTextBg, paintTextShadow, layoutText, drawTextRuns, drawUnderline, needsTextLayout, textInkShift, textInkShiftX, inkExtent, drawTextRunsAnimated, textFillStyle, setRunGradient, paintOuterStroke, paintTextDepth, paintDecoLines, textEffectPad } from '../utils/textDeco';
 import { BusyLayer, HeldBusy, afterBusyPainted } from './BusyLayer';
 import { waveWarp, revealPathD, drawWaveBatch, type WaveJob } from '../utils/waveWarp';
-import { snapHaptic } from '../utils/haptics';
+import { snapHaptic, haptic } from '../utils/haptics';
 import { hsvToHex, hexToHsv } from '../utils/hsv';
 import { canvasToUrl, revokeUrl, revokeUrlsLater } from '../utils/blobUrl';
 import { nativeImage, blobToNativeFile } from '../utils/nativeImage';
@@ -3297,7 +3297,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       if(regionHold.current!==hold||regionTouches.current.size+activePointers.current.size!==1)return;
       const photo=photoContent(source);if(!photo?.src)return;
       hold.active=true;objDragRef.current=null;baseDragRef.current=null;interactionRef.current=null;regionGesture.current=null;
-      regionThumbPoint.current={x:hold.x,y:hold.y};swapHoverRef.current=source;setSwapSource(source);setRegionSwapPhoto(photo.src);
+      regionThumbPoint.current={x:hold.x,y:hold.y};swapHoverRef.current=source;setSwapSource(source);setRegionSwapPhoto(photo.src);haptic('press');/* 12/20：長按拿起照片要有觸感（系統照片 App、頂尖拼圖 App 都有） */
       if(!regionPaintRaf.current)regionPaintRaf.current=requestAnimationFrame(()=>{regionPaintRaf.current=0;regionPaintRef.current();});
     },PHOTO_SWAP_HOLD_MS);regionHold.current=hold;
   };
@@ -3383,7 +3383,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if(hold?.id===e.pointerId){
       if(hold.active){
         e.stopPropagation();e.preventDefault();const target=e.type==='pointercancel'?null:photoAt(e.clientX,e.clientY,true);
-        if(target)swapPhotos(hold.source,target);
+        if(target){swapPhotos(hold.source,target);haptic('snap');}/* 放下互換：輕脆的一下 */
         activePointers.current.delete(e.pointerId);setObjDragging(false);objDraggingRef.current=false;
         try{e.currentTarget.releasePointerCapture(e.pointerId);}catch{}
       }

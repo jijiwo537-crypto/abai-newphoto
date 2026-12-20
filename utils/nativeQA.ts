@@ -3299,8 +3299,11 @@ async function scenarioPro(run: string) {
           await sleep(150); pe('pointerup', B.x, B.y); await sleep(1500); };
         const same = (x: string[], y: string[]) => x.length === y.length && x.every((v, i) => v === y[i]);
         const expectSwap = (x: string[], a: number, b: number) => x.map((v, i) => i === a ? x[b] : i === b ? x[a] : v);
-        const h0 = Q().hist();
+        const h0 = Q().hist(); g.__abaiHapticLog = [];
         await swap(0, 1);
+        /* 12/20：長按拿起要輕震（press）、放下互換要輕脆一下（snap） */
+        { const hl = ((g.__abaiHapticLog || []) as { kind: string }[]).map(x => x.kind), up = hl.includes('press'), dn = hl.includes('snap'), gh = up && dn; if (!gh) ok = false;
+          lines.push(`${gh ? '✓' : '✗'} 震動：拿起${up ? '✓' : '✗'}、放下互換${dn ? '✓' : '✗'}（送出 ${hl.join('、') || '沒有'}）`); }
         const s1: string[] = Q().srcs(), want1 = expectSwap(s0, 0, 1), h1 = Q().hist();
         const moved = s1.filter((v, i) => v !== s0[i]).length;
         const g1 = same(s1, want1); if (!g1) ok = false; lines.push(`${g1 ? '✓' : '✗'} 第一次拖（第 1 格→第 2 格）：變了 ${moved} 格（要剛好 2 格且是這兩格互換）`);

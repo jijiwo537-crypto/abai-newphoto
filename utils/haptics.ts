@@ -42,6 +42,8 @@ export function haptic(kind: Kind) {
   const now = performance.now();
   if (now - (last[kind] ?? -1e9) < (GAP[kind] ?? 40)) return;
   last[kind] = now;
+  /* 給專業測試看：最近送出的觸感（只記種類與時間，最多 40 筆） */
+  { const g = globalThis as { __abaiHapticLog?: { kind: string; t: number }[] }; const l = (g.__abaiHapticLog ||= []); l.push({ kind, t: Math.round(now) }); if (l.length > 40) l.splice(0, l.length - 40); }
   try {
     switch (kind) {
       case 'tick': api.selection(); break;
