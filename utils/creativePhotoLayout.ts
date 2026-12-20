@@ -174,19 +174,24 @@ export function paintPhotoRegion(ctx: CanvasRenderingContext2D, region: PhotoReg
     const c=photoCrop(photo,dw,dh);
     /* 原生照片層接手時：這一格挖空、交給原生畫（見 utils/nativeCollageLayer.ts；用全域接口，這支會被打包進原生核心，不能引用 Capacitor） */
     /* 12/13：先問原生要不要接手、再看網頁有沒有解好這張（以前反過來：第一次進動畫頁時網頁那份還沒解好 → 直接塗黑、原生也沒收到，閃黑一下） */
-    if((globalThis as any).__abaiPhotoCellSink?.(ctx,photo,c,dx,dy,dw,dh,undefined,i===dimIndex))return;
+    const sect=(globalThis as any).__abaiSceneSect as Record<string,number>|undefined,t0=performance.now();
+    const took=(globalThis as any).__abaiPhotoCellSink?.(ctx,photo,c,dx,dy,dw,dh,undefined,i===dimIndex);
+    if(sect)sect.photoSink=(sect.photoSink||0)+performance.now()-t0;   // 12/21 佔比第一格：分清楚時間花在問原生、算調節還是畫照片
+    if(took)return;
     if (!img) {ctx.save();ctx.fillStyle='#0c0c0c';ctx.fillRect(dx,dy,dw,dh);ctx.restore();return;}
     /* 調節延後算的照片（原生原本要收、結果沒收）：現在才算（見 collageScene 的 lazyImg） */
     const lazy=(photo as any).lazyImg as (()=>HTMLImageElement|null|undefined)|undefined;
-    if(lazy){const li=lazy();if(li)img=li;}
+    if(lazy){const tl=performance.now();const li=lazy();if(li)img=li;if(sect)sect.photoLazy=(sect.photoLazy||0)+performance.now()-tl;}
     /* 裁切座標是照片的邏輯尺寸（原圖尺寸）；手上這張可能是縮小過的（見 utils/photoTiers），換算到它的像素 */
     const iw=(img as any).naturalWidth||(img as any).width||photo.width,kx=iw/Math.max(1,photo.width),ky=((img as any).naturalHeight||(img as any).height||photo.height)/Math.max(1,photo.height);
     const sx=c.sx*kx,sy=c.sy*ky,sw=c.sw*kx,sh=c.sh*ky;
     // 只把看得到的取樣範圍變暗，絕不複製一份 4800 萬像素的來源
+    const td=performance.now();
     if(i!==dimIndex)drawCoveredPhoto(ctx,img,sx,sy,sw,sh,dx,dy,dw,dh);
     else{
       drawDimmedPhoto(ctx,img,sx,sy,sw,sh,dx,dy,dw,dh);
     }
+    if(sect){sect.photoDraw=(sect.photoDraw||0)+performance.now()-td;sect.photoN=(sect.photoN||0)+1;}
   });
   ctx.globalCompositeOperation = previousComposite;
 }

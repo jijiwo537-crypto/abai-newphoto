@@ -2787,7 +2787,7 @@ async function scenarioPro(run: string) {
           for (let i = 0; i < 24; i++) { g.__abaiSceneSect = null; const t = performance.now();
             set.call(slider, String(start + (start === 15 ? i : -i))); slider.dispatchEvent(new Event('input', { bubbles: true }));
             await frame(); times.push(performance.now() - t);
-            if (i === 0) sect = JSON.stringify(g.__abaiSceneSect ?? null).slice(0, 260); }
+            if (i === 0) sect = JSON.stringify(g.__abaiSceneSect ?? null, (_k, v) => typeof v === "number" ? Math.round(v * 10) / 10 : v).slice(0, 420); }
           slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); await sleep(1500);
           const good = times[0] <= 50; if (!good) ok = false; all.push(...times.slice(1));
           lines.push(`${good ? '✓' : '✗'} 第 ${k + 1} 段第一格 ${Math.round(times[0])}ms（要 ≤50）〔網頁分段 ${sect}〕`);
