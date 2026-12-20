@@ -1,3 +1,49 @@
+# 【最新・12/21 優先讀這節】目前狀態（雲端 Claude 交接給本機 Claude）
+
+> 這一節比下面所有內容新；衝突時以這節為準。下面 12/06 的內容是歷史背景。
+
+## 範圍與規則（使用者 12/20 更正，必守）
+- 只做 ABAI 修圖 App。Abai Cut、影跡、高圓寺、Fenwillow、進德夜行及其他專案一律不要查、不要改、不要測。
+- **ABAI 只有 iOS，不做網頁發布**。回報不要再附網頁連結。不合併、不發布、不下架，要等驗收和 iOS 交付方式確定。
+- 唯一正確的安裝目標是 `com.abai.photo.quality`，顯示名稱 ABAI。發給手機前要核對包內 ID；不要卸載現有 App，也不要裝成另一個 App。
+- 照片只寫入合成測試圖；不刪相簿、不清使用者資料；不跑 R10 30 分鐘壓力測試；不代登出真實帳號。
+- 先不要碰的地方：本機 main `~/Developer/abai-newphoto`（停在 a98606e9）、Codex 的 worktree、桌面上會直接安裝的捷徑；舊 stash 不要 pop。
+- 每次回報都要附**進度百分比**（使用者 12/21 要求），以進度表 https://claude.ai/artifact/R8WcRfbBPzQDtVWc6mbpbm 為準（21 項：完成算 1、改好等實機算 0.5）。
+
+## 工作樹與分支
+- 工作樹：`/Users/abai/Developer/abai-v134-claude`，分支 `claude/v134-fixes`，最新 **9f4aaba2**，沒有推送。
+- 離線驗證：`/Users/abai/Library/Caches/claude-r32/verify.sh`，內容是 tsc、449 個單元測試、vite 建置、畫面比對。
+- 只建置 iOS：用 `npx cap copy ios`，**不要用 cap sync**（會改寫 Package.swift）。未簽章檢查用 `xcodebuild … CODE_SIGNING_ALLOWED=NO build`。
+- 手機測試腳本是 `ABAI專業測試.command`（分支版），一定要帶以下環境變數：
+  - `ABAI_SELF_UPDATED=1`：沒帶的話腳本會換成 GitHub main 版，還會刪舊報告，出過事；
+  - `ABAI_REPO=<工作樹>`、`ABAI_BUNDLE=com.abai.photo.quality`、`ABAI_SKIP_INSTALL=1`、`ABAI_KEEP_REPORTS=1`；
+  - `ABAI_ASSETS=/nonexistent-abai-assets`、`ABAI_PHONE=00008110-000119E23C82801E`；
+  - **`ABAI_NAT=1`（用原生畫法，使用者實際用的就是這種，沒帶會測到網頁備用畫法）**；
+  - `ABAI_ONLY=<代號,逗號分隔，以開頭比對>`。
+
+## 根本原因與方向（已跟使用者確認）
+- 拼圖變黑、閃、落後的根本原因：照片由「網頁」和「原生」兩層靠傳話同步，交接一定慢一拍。
+- 計畫分三階段：一、三種拼圖的照片和手勢全原生；二、修圖預覽全原生；三、介面逐頁原生（外觀要跟現在逐像素一樣）。
+- 過渡修法（9f5265bf）：手勢中網頁不挖洞、照片和上層同一層畫，原生在底下跟著畫；放手後等原生畫好再交回。開關 `abaiWebMotion='0'`。
+
+## 12/21 實機結果（2d9952ec，Codex 跑，報告在 ~/Library/Application Support/ABAI-QA-1221-2d9952ec-01/results/實機報告.md）
+- 通過：拖上方照片不變黑、記憶體警告重畫（0.28／0.39 秒恢復、0 缺圖）、互換震動、全部→單張、跨頁捏合、拼圖實際操作。
+- 沒過：
+  - 創意拼圖捏合：還有 3 次單格閃動。已用 9f4aaba2 修：捏合中畫整張、最多 2 倍清楚度。
+  - 佔比第一格 58ms（要 ≤50）。預先解碼證實無效，已撤回；3667fa01 加了分段計時，下次看 photoSink／photoLazy／photoDraw 哪個大再修。
+
+## 下一步
+1. 裝 9f4aaba2（簽章由本機處理，ID 要核對），跑 `creativePinchFilm,collageOccupancyFirst,creativeDragFilm,collageTour`。
+2. 依佔比分段結果修第一格。
+3. 還沒處理：套整體特效（柔光等）時的手勢變黑（網頁畫太慢，需要原生合成上層）；編輯裡的拼圖（單一畫面模式）縮放「看起來怪」，要先錄到畫面；跨頁拼圖互換震動。
+4. 之後進第一階段完整版：原生合成上層、全原生手勢。
+
+## 跟 Codex 的協作
+- Codex 交來的差異要逐行審閱、`git apply --check`，再跑完整驗證才提交。每份都要使用者批准（自動模式會擋）。
+- 手機由使用者統一排程，兩邊不要同時操作。
+
+---
+
 # 交接：給下一位 Claude（2026-12-06 整理版）
 
 > 你接手的是 iPhone App「ABAI」（照片編輯＋拼圖，Capacitor）。使用者要的是**頂尖的專業 App**。
