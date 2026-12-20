@@ -30,7 +30,10 @@ import { ObjectMotionFrame } from '../utils/objectMotion';
 import { useSmoothSlider, snapToStep } from '../utils/smoothSlider';
 import { LiveRange } from './LiveRange';
 import { stitchKindD, GRID_SHAPE_KINDS, GRID_DOT_KINDS, DUAL_COLOR_SHAPE_KINDS, CUTOUT_SHAPE_KINDS, compositeOuterKind, compositeInnerDefault, COMPOSITE_SHAPE_KINDS, SHAPE_FIT, compositeInnerKind, circleInsetMatrix } from '../utils/gridShapePaint';
-import { SOFT_COLORS, r3, polaScreenGeo, polaToLocal, polaToScreen, type ShapeItem, shapePickerSections, GLYPH_ZOOM, SCATTER_SECTION_LABELS, blurGlyphURL, PATTERN_LINE_ICON_KINDS, GLYPH_ICON_BOX, glyphIconBox, centeredGlyphIcon, emptyPromptFit, alphaBySrc, alphaNow, type FloatingImage, pathPatternIconParts, PATH_PATTERN_ICON_FIT } from '../utils/layoutLogic';
+import { SOFT_COLORS } from '../utils/layoutGlow';
+import { type ShapeItem, shapePickerSections, SCATTER_SECTION_LABELS, pathPatternIconParts, PATH_PATTERN_ICON_FIT } from '../utils/layoutShapes';
+import { alphaBySrc, alphaNow } from '../utils/layoutMedia';
+import { r3, polaScreenGeo, polaToLocal, polaToScreen, GLYPH_ZOOM, blurGlyphURL, PATTERN_LINE_ICON_KINDS, GLYPH_ICON_BOX, glyphIconBox, centeredGlyphIcon, emptyPromptFit, type FloatingImage } from '../utils/layoutLogic';
 export const ReplayIcon: React.FC<{ size?: number }> = ({ size = 15 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
     stroke="currentColor" strokeWidth={1.7}

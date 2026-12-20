@@ -10,7 +10,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const target = path.join(root, 'components/CollageTool.tsx');
 // GridLayoutTool 搬出去的頂層宣告（圖形繪製、特效參數預設）：讀它時接在後面
 const gridTarget = path.join(root, 'components/GridLayoutTool.tsx');
-const GRID_MOVED = ['utils/gridShapePaint.ts', 'utils/fxParamDefaults.ts', 'utils/featherBlur.ts', 'utils/layoutLogic.ts', 'components/layoutParts.tsx', 'components/layoutPanels.tsx'];
+const GRID_MOVED = ['utils/gridShapePaint.ts', 'utils/fxParamDefaults.ts', 'utils/featherBlur.ts', 'utils/layoutLogic.ts', 'utils/layoutMedia.ts', 'utils/layoutShapes.ts', 'utils/layoutGlow.ts', 'utils/layoutImageShape.ts', 'utils/layoutFx.ts', 'components/layoutParts.tsx', 'components/layoutPanels.tsx'];
 // R32 第三步：從元件檔原封搬出的頂層純邏輯；讀元件檔時接在後面，比對原始碼文字的測試照樣找得到
 const editorTarget = path.join(root, 'components/ImageEditor.tsx');
 const EDITOR_MOVED = ['utils/editorLogic.ts', 'utils/editorParams.ts', 'utils/editorTools.ts', 'utils/editorMaskPixels.ts', 'utils/editorHistory.ts', 'utils/editorThumbs.ts', 'utils/editorPixels.ts', 'utils/curveLut.ts', 'utils/boxBlur.ts', 'components/editorParts.tsx', 'components/editorThumbWorker.tsx'];

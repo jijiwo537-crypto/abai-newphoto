@@ -32,7 +32,11 @@ import { maskTextureSquashFromUi, maskTextureSquashToUi } from '../utils/maskTex
 import { enablePreviewAudio, releasePreviewAudio } from '../utils/videoSource';
 import { GeoParams, isGeoIdentity, geoCssBox } from '../utils/compose';
 import { SPECIAL_LINE_KINDS, GRID_SHAPE_KINDS, GRID_DOT_KINDS, DUAL_COLOR_SHAPE_KINDS, CUTOUT_SHAPE_KINDS, compositeInnerDefault, DOUBLE_CONTOUR_SHAPE_KINDS, SHAPE_DEFAULT_COLOR, shapeSupportsFeather, isArrowShape, isOutlineShape, cornerR, isImgShaped, imgShapeXform } from '../utils/gridShapePaint';
-import { classicSymbolPlacementCache, TEXT_GLOW_MAX, previewVideos, NEW_LAYOUT_SCALE, GLOW_COLORS, SOFT_COLORS, TEXT_COLORS, SYMBOL_GLOW_MAX, stitchWidthForGap, LINE_GLOW_CAP, GRID_GLOW_CAP, lineWFromUi, lineWToUi, shapeGlowToUi, shapeGlowFromUi, shapeTexOptions, NO_TEXTURE_SHAPE_IDS, texKey, strokeCapOf, shapeHasNoDash, arrowShaftUi, arrowResize, shapePickerSections, preDecodeIcon, centeredGlyphIcon, FONT_PREVIEW_ROW, spriteReady, prepareSprite, type TextTab, TEXT_LINE_HEIGHT, TEXT_ARRANGE, clampImgZoom, imgShapePan, maskUrlCache, buildMaskUrl, maskWarmQueue, type FloatingImage, videoDeco, PATH_PATTERN_ICONS, pathPatternIconParts, scatterShapeItems } from '../utils/layoutLogic';
+import { TEXT_GLOW_MAX, GLOW_COLORS, SOFT_COLORS, TEXT_COLORS, SYMBOL_GLOW_MAX, LINE_GLOW_CAP, GRID_GLOW_CAP, shapeGlowToUi, shapeGlowFromUi } from '../utils/layoutGlow';
+import { previewVideos } from '../utils/layoutMedia';
+import { stitchWidthForGap, lineWFromUi, lineWToUi, shapeTexOptions, NO_TEXTURE_SHAPE_IDS, texKey, strokeCapOf, shapeHasNoDash, arrowShaftUi, arrowResize, shapePickerSections, PATH_PATTERN_ICONS, pathPatternIconParts, scatterShapeItems } from '../utils/layoutShapes';
+import { clampImgZoom, imgShapePan, maskUrlCache, buildMaskUrl, maskWarmQueue } from '../utils/layoutImageShape';
+import { classicSymbolPlacementCache, NEW_LAYOUT_SCALE, preDecodeIcon, centeredGlyphIcon, FONT_PREVIEW_ROW, spriteReady, prepareSprite, type TextTab, TEXT_LINE_HEIGHT, TEXT_ARRANGE, type FloatingImage, videoDeco } from '../utils/layoutLogic';
 import { CustomColorButton, swatchStrip, ColorPickerPage, PolaroidFormatPicker, PolaroidPhotoControls, GapSlider, ScatterKindsPicker, SmoothRange, SymbolGlyph, ColorPick, DecoCanvas, GlCanvasHost } from './layoutParts.tsx';
 /* 符號頁不能在打開後才開始下載字體。模組載入時就在背景把清單會用到的
    字形預熱；使用者點進頁面時，按鈕與新增物件便直接使用最終字身。 */

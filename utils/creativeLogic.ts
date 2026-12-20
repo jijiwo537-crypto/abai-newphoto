@@ -12,7 +12,7 @@ import { isFancyMotion, fancyEntryDur, fancyMotionLists } from './fancyMotion';
 import { isFancyKind } from './fancyShapes';
 import { DEFAULT_COLORS, CREATIVE_MASK_COLORS } from './colorPalettes';
 import { SHAPE_DEFAULT_COLOR, SPECIAL_LINE_KINDS, GRID_SHAPE_KINDS } from './gridShapePaint';
-import { shapeDefaultColorFor } from './layoutLogic';
+import { shapeDefaultColorFor } from './layoutShapes';
 import { SYMBOL_FONT } from './fonts';
 import { measureSymbolInk, measureSymbolStickerInk, measureSymbolUnitLayout, symbolBox as sharedSymbolBox } from './symbolGeometry';
 import type { RequestExit } from '../types';
