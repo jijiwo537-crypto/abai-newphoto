@@ -3318,6 +3318,25 @@ async function scenarioPro(run: string) {
       localStorage.removeItem(R29_KEY); await backHome();
       return { ok: false, detail: '叫了關閉，30 秒內網頁程序沒有被關掉' };
     } },
+    { id: 'copyFailAlert', name: '複製失敗要提示，不能顯示「已複製」（R25，點陣文字）', run: async (): Promise<StepOut> => {
+      const w = window as any; const f = await photos(1); w.__abaiQAFiles = () => f;
+      const clip = navigator.clipboard, oldWrite = clip?.writeText, oldExec = document.execCommand, oldAlert = window.alert;
+      const alerts: string[] = []; let ok = true; const lines: string[] = [];
+      try {
+        click(await waitFor(() => findButton(TOOL_ENTRY.dot), 20000, '點陣文字入口'));
+        const btn = await waitFor(() => { const b = document.querySelector('button[aria-label="複製"]') as HTMLButtonElement | null; return b && !b.disabled ? b : null; }, 40000, '複製按鈕可以按');
+        /* 模擬兩條複製路都失敗：剪貼簿被拒、退回的選取複製也回 false */
+        if (clip) (clip as any).writeText = () => Promise.reject(new Error('qa-denied'));
+        document.execCommand = (() => false) as any; window.alert = (m?: any) => { alerts.push(String(m)); };
+        click(btn); await sleep(1500);
+        const label = (document.querySelector('button[aria-label="已複製"]') ? '已複製' : '複製');
+        const g1 = alerts.some(a => /無法複製/.test(a)); if (!g1) ok = false;
+        const g2 = label !== '已複製'; if (!g2) ok = false;
+        lines.push(`${g1 ? '✓' : '✗'} 跳出提示：${alerts.join('／') || '沒有'}（要「無法複製」）`, `${g2 ? '✓' : '✗'} 按鈕沒有變成「已複製」`);
+      } catch (e: any) { ok = false; lines.push(`出錯：${String(e?.message ?? e)}`); }
+      finally { if (clip && oldWrite) (clip as any).writeText = oldWrite; document.execCommand = oldExec; window.alert = oldAlert; await backHome(); }
+      return { ok, detail: lines.join('；') };
+    } },
     { id: 'collageOwnFilter', name: '拼圖單張濾鏡：換濾鏡、調強度、強度 0 只影響這張', run: async (): Promise<StepOut> => {
       const f = await photos(5); (window as any).__abaiQAFiles = () => f;
       const lines: string[] = []; let ok = true;
