@@ -3851,6 +3851,24 @@ async function scenarioPro(run: string) {
           lines.push(`（拖動中畫面最長一格 ${Math.round(gapMax)}ms）`);
           if (!await heldDiff('拖滑桿：網頁（按著）vs 原生（放手）', key, lines, true)) ok = false;
         }
+        /* 12/21：切到「特效」分頁（沒開特效＝照片還是純顏色）原生照樣在畫、不換回網頁；點「柔光」讓回網頁畫特效；按「原始」關掉後原生再接手 */
+        { const et = document.querySelector('button[data-edit-tab="effects"]') as HTMLElement | null;
+          if (!et) lines.push('（找不到特效分頁）');
+          else { for (let w = 0; w < 40 && !state()?.shown; w++) await sleep(100);
+            const key = `edit-fxtab-${Date.now() % 100000}`, el = view(); await heldGrab(`${key}-held`, el, true);
+            let stayed = !!state()?.shown; click(et);
+            for (let i = 0; i < 12; i++) { await sleep(100); if (!state()?.shown) stayed = false; }
+            await heldGrab(`${key}-settled`, el, true);
+            if (!stayed) { ok = false; lines.push('✗ 切到特效分頁：原生換回網頁畫了（照片沒開特效，應該照樣原生）'); }
+            else { lines.push('✓ 切到特效分頁：原生照樣在畫'); if (!await heldDiff('切分頁前 vs 切到特效分頁後', key, lines, true)) ok = false; }
+            const soft = buttons().find(b => /柔光/.test(b.textContent || '') && visible(b));
+            if (soft) { click(soft); let gone = false; for (let i = 0; i < 30 && !gone; i++) { await sleep(100); gone = !state()?.shown; }
+              if (!gone) { ok = false; lines.push('✗ 點了柔光：原生沒讓回網頁（柔光不是純顏色，原生畫不出來）'); } else lines.push('✓ 點了柔光：讓回網頁畫特效');
+              const none = buttons().find(b => /^原始$/.test((b.textContent || '').trim()) && visible(b));
+              if (none) { click(none); let back = false; for (let i = 0; i < 60 && !back; i++) { await sleep(100); const s2 = state(); back = !!s2?.shown && s2.drawn >= s2.seq; }
+                if (!back) { ok = false; lines.push('✗ 按「原始」關掉特效後原生沒再接手'); } else lines.push('✓ 按「原始」後原生再接手'); }
+              else lines.push('（找不到「原始」）'); }
+            else lines.push('（找不到柔光）'); } }
         const st = state(); if (st?.errors) { ok = false; lines.push(`✗ 原生錯誤 ${st.errors} 次：${st.lastError}`); }
         return { ok, detail: lines.join('；') };
       } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }

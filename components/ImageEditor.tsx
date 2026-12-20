@@ -6561,9 +6561,12 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const nativeEditPath = nativePathOf(activeSrc ?? undefined) ?? null;
   /* 12/21 第二階段：拖滑桿（isInteracting）中也交給原生，每格換色表（見 useNativeEditPreview），按著跟放手同一個畫法 */
   /* 這組參數能不能純顏色畫（一顆色表）：拖動中也用 ref 裡最新的參數再判斷一次 */
+  /* 這些分頁在預覽上沒有自己的疊層（只有下方面板），照片照參數畫 */
+  const NATIVE_EDIT_FX_TABS = new Set<string>(['effects', 'fx', 'soft', 'leak', 'halation', 'grain']);
   const nativeEditColourOnly = (p: EditorParams) => !uses2dEffects(p) && !p.sharpen && !p.shadows && !p.highlights && !hasGlow(p) && !hasActiveFx(p);
   const nativeEditOk = !isEditorLoading && !showOriginal && !editGesture
-    && (activeCategory === 'filter' || activeCategory === 'adjust')
+    /* 12/21：特效類分頁（還沒開任何特效時照片仍是純顏色）也照樣原生：以前從「調整」切到「特效」就換回網頁畫、切回來再換原生 */
+    && (activeCategory === 'filter' || activeCategory === 'adjust' || NATIVE_EDIT_FX_TABS.has(activeCategory))
     && isGeoIdentity(geo) && !rawOf(activeSrc) && nativeEditColourOnly(params);
   useNativeEditPreview({
     eligible: nativeEditOk,
