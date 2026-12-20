@@ -169,52 +169,17 @@ import { holeSizeOf, holeFullyInsideMask } from '../utils/collageHoles';
 import { holeHit, objectAtIn } from '../utils/collageHit';
 import { warmedPatternIcons, PREVIEW_TIER_CAP, DEFAULT_MASK_SCALE, lutIds, MAX_FINAL_DIM, MAX_EXPORT_PIXELS, EXPORT_MIN_DIM, IG_GAP, IG_EDGE, MAX_VIDEO_SECONDS, maskPxFor, type VidScratch, MAX_PREVIEW_PIXELS, SUPERSAMPLE, ZOOM_COMP_PIXELS, globalSettleMs, TIER_SINGLE_START, TIER_MULTI_START, TIER_OBJECT_START, whenIdle, previewPixelsAt, sameHoles, objKeyOf, creativeSymbolPlacementCache, prepareCreativeSymbolPlacement, symBox, HOLE_GLOW_LEGACY_ON, CREATIVE_DUAL_INNER, creativeShapeColorFor, PARAM_GLYPH_URL, CREATIVE_MASK_DEFAULT, CREATIVE_GLOW_DEFAULT, MASK_SWATCHES, glowSpeedToUi, glowSpeedFromUi, GLOW_SPEED_DEFAULT, GLOW_IDLES, GLOW_IDLES_OBJ, DASH_ANIMS, patternBreathSpeedFromUi, speedFromDur, motionTargetCtxOf, sharedUi, sharedFromUi, motionSwitchPatch, startMotion, motionFromUi, motionKindLists, moEnd, type ColorPickerProps, KOREAN_PRESETS, type CollageToolProps, texFollow, revokeOwnedLater } from '../utils/creativeLogic';
 import { ReplayIcon, shapeSlider, ParamGlyph, type ParamItem, ParamStrip, ColorPickerEmbedded, CreativeShapePicker, LiveChrome, TunePrewarm, IdleOnce, CompactSlider, LayoutIcon } from './creativeParts.tsx';
+import { lutObjectId, plainTextBox } from './creativeTextMeasure.tsx';
 export { IN_KINDS, MASK_SWATCHES, glowSpeedToUi, glowSpeedFromUi, symbolBreathe2SpeedToUi, symbolBreathe2SpeedFromUi, GLOW_SPEED_DEFAULT, GLOW_IDLES, GLOW_IDLES_OBJ, DASH_ANIMS, IDLE_KINDS, speedFromDur, nonGridWaveSpeedToUi, nonGridWaveSpeedFromUi, type MotionTargetCtx, motionTargetCtxOf, PATTERN_MO_DEFAULT, motionPickPatch, motionDefaultUi, sharedUi, sharedFromUi, motionSwitchPatch, startMotion, motionUi, motionFromUi, motionKindLists } from '../utils/creativeLogic';
 export { LINK_EASES, linkEase } from '../utils/collageAnim';
 export type { MoFrame } from '../utils/collageAnim';
 // 原本在這個檔、別的地方也在用的：照舊從這裡匯出
 export { shapePathBox, hugsShapeInk, selectionFrameGap, durFromSpeed, MO_DEFAULT, moOf };
 export type { MoCfg };
-let lutIdNext = 1;
-const lutObjectId = (lut: unknown) => { if (!lut || typeof lut !== 'object') return 0; let n = lutIds.get(lut as object); if (!n) { n = lutIdNext++; lutIds.set(lut as object, n); } return n; };
 
 /* 若使用者極快進頁、恰好在字體完成前預算，最終字體就緒時丟掉那批 fallback
    幾何；後續點擊仍會以最終字身重新準備，不會保留錯誤外框。 */
 symbolFontReady.then(() => creativeSymbolPlacementCache.clear());
-
-/** 一般文字「剛好包住它」的框（未經四邊擠壓的自然尺寸）。跟繪製端同一套
-    字型、粗細、字距與描邊；字型還沒載好時回傳 null（載好再量一次）。 */
-let plainTextMeasure: CanvasRenderingContext2D | null = null;
-const plainTextBox = (o: any, force = false): { w: number; h: number } | null => {
-  if (typeof document === 'undefined') return null;
-  const fam = o.fontFamily || DEFAULT_FONT, size = o.size || 40;
-  const font = `${o.italic ? 'italic ' : ''}${o.bold ? 800 : 400} ${size}px ${fontStack(fam)}`;
-  if (!force && (document as any).fonts?.check && !(document as any).fonts.check(font)) return null;
-  // 量字用的畫布重複使用（捏合時每一格都會量一次）
-  const g = plainTextMeasure || (plainTextMeasure = document.createElement('canvas').getContext('2d'));
-  if (!g) return null;
-  g.setTransform(1, 0, 0, 1, 0, 0);
-  const spacing = o.letterSpacing || 0;
-  g.font = font; primeCanvasFont(g.font); (g as any).letterSpacing = `${spacing}px`;
-  g.textAlign = 'center'; g.textBaseline = 'middle';
-  const m = g.measureText(o.text || ' ');
-  const pad = Math.max(8, size * .12), stroke = (o.strokeWidth || 0) * size / 40;
-  // 多行或直排：框照段落排版的大小（跟繪製同一支 layoutText）
-  const ep = textEffectPad(o, size);
-  if ((o.text || '').includes('\n') || o.vertical) {
-    const L = layoutText(g, o, o.text || ' ', size, size * (o.lineHeight ?? 1.12), spacing);
-    return { w: Math.max(12, L.w + (pad + stroke) * 2 + ep.w * 2), h: Math.max(12, (L.vertical ? L.h : L.h + size * .25) + (pad + stroke) * 2 + ep.h) };
-  }
-  // 表情符號 iPhone 量得偏小（見 utils/stableText 的 emojiSafeInk），框至少撐到它真正的高度
-  // 實際像素量到的墨水（Safari 量字有些字體差很多）：框至少包住它；繪製時墨水會置中在框裡
-  const ink = inkExtent(g, o.text || ' ');
-  const half = Math.max(m.actualBoundingBoxAscent || size * .6, m.actualBoundingBoxDescent || size * .4, hasEmoji(o.text || '') ? size * .62 : 0,
-    ink ? (ink[3] - ink[2]) / 2 : 0);
-  return {
-    w: Math.max(12, m.width - spacing + (pad + stroke) * 2 + ep.w * 2, ink ? ink[1] - ink[0] + (pad + stroke) * 2 + ep.w * 2 : 0),
-    h: Math.max(12, half * 2 + (pad + stroke) * 2 + ep.h),
-  };
-};
 
 export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit, initialFile, initialExtras, initialTemplate, onInitialImportSettled, onImportNew, initialState, histKey, lutList = [], sandbox = false, patternSizes = null, initialPattern = 'star', onPatternSizeTuned, onMotionChange, tunerMotion = null, simple = false }) => {
   const saveToolDraft: typeof saveToolDraftImpl = (...args) => sandbox ? Promise.resolve(true) : saveToolDraftImpl(...args);

@@ -89,41 +89,20 @@ import { BATCH_MAX, BATCH_RAW_MAX } from '../utils/batchLimit';
 import { registerTrim, trimMemory } from '../utils/memoryPressure';
 import { makeToneStage, applyToneStage, applySaturation, makeToneFast, vibranceGain } from '../utils/photoToneMath';
 import { buildLocalBase, makeLocalGain, sampleLocalBase, type LocalBase } from '../utils/localTone';
-/* 編號一直往上加、不重複使用：編輯器關掉時整張表清掉（data: 網址當鍵會把好幾 MB 的字串一直留在記憶體裡，
-   每導入一次就多留一份），之後同一個網址拿到新編號 —— 舊快取只會對不上、不會拿錯 */
-let srcSeq = 0;
-const srcIdOf = (src: string) => { let id = SRC_IDS.get(src); if (id === undefined) { id = ++srcSeq; SRC_IDS.set(src, id); } return id; };
 
 import { fastBlur } from '../utils/boxBlur';
 import { RAW_TOOL, rawKeyOf, type Curves, type EditorParams, type HslAdjust, HSL_BANDS, HSL_SLIDERS, DEFAULT_HSL, isHslIdentity, DEFAULT_CURVES, toneSig, DEFAULT_PARAMS, type Category, STUDIO_CATS, SELF_CONTAINED_TABS, type MaskDragType, type CurveChannel, type LegacyKind, type ToolDef, MASK_TOOLS, MASK_TYPES, autoMaskSupported, MASK_TYPE_TOOLS, MASK_TYPE_TOOL_LIST, maskTonePixels, applyBakedCpu, MASK_GLYPH_URL, MASK_GLYPH_ICON, isColourPanelTool, ADJUST_TOOLS, SOFT_LIGHT_TOOLS, HALATION_TOOLS, GRAIN_TOOLS, NO_EFFECT_PARAMS, EFFECT_TOOLS, effectAmountId, EFFECT_OWN_KEYS, hasLiveEffect, glowOnly, resetAllEffectParams, EFFECT_DETAIL_CAT, FX_OWNER, FX_TOOLS, FX_ROOT_PARAM, LEAK_TOOLS, hslToRgb, SRC_IDS, IDENTITY_BASE_LUT, IDENTITY_CURVE_LUTS, filmBakeRun, precomputeSharpenDetail, patternIds, generateNoisePattern, type ImageEditorProps, DRAFT_HISTORY_MAX, isObj, safeClone, validSnap, cleanIndexed, validHistoryItem, HIST_STASH_MAX, DRAFT_OTHER_HISTORY_MAX, type HistStash, windowOf, fitHistoryToList, type HistoryItem, type BufferSet, type FastSliderProps, formatExifDate, LUT_CACHE, LUT_LOADING, LUT_IN_FLIGHT, THUMB_DPR, type ThumbEntry, compareBitmaps, prepareCompareBitmap, dropCompareBitmaps, thumbWorkerLuts, qaStat, type PreThumbs, preThumbPx, thumbsAlike, loadLutIntoCache, afterPaint, runThumbChunks } from '../utils/editorLogic';
 import { MaskGlyph, FastSlider, putThumb, putThumbPixels, putThumbAsync, ThumbCanvas, EditorExportCard } from './editorParts.tsx';
+import { srcIdOf, patternIdOf, getThumbWorker, releaseThumbWorker } from './editorThumbWorker.tsx';
 export { type EditorParams, type HslBand, type HslAdjust, HSL_BANDS, DEFAULT_HSL, isHslIdentity, toneSig, DEFAULT_PARAMS, resetPageScroll, hslToRgb, generateNoisePattern } from '../utils/editorLogic';
 export { fastBlur };
-let nextPatternId = 1;
-const patternIdOf = (c: HTMLCanvasElement | null) => { if (!c) return 0; let id = patternIds.get(c); if (!id) { id = nextPatternId++; patternIds.set(c, id); } return id; };
-/* 濾鏡縮圖的背景執行緒（整個 App 共用一個）。開不起來就回到主執行緒算 */
-let thumbWorker: Worker | null | undefined;
 let thumbJobSeq = 0;
-function getThumbWorker(): Worker | null {
-  if (thumbWorker !== undefined) return thumbWorker;
-  try {
-    thumbWorker = new Worker(new URL('../utils/filterThumbs.worker.ts', import.meta.url), { type: 'module' });
-    thumbWorker.postMessage({ dither: copyPixelDither() });
-  } catch { thumbWorker = null; }
-  return thumbWorker;
-}
 /* ── 濾鏡資料不要一直留好幾份 ──
  * 濾鏡的查色表（一顆約 0.75MB、24 顆約 18MB）主執行緒留一份（LUT_CACHE），縮圖背景執行緒為了算縮圖也收了一份。
  * 編輯器都關掉之後，背景執行緒那份完全用不到：直接把背景執行緒收掉（它的記憶體整塊還給系統），下次要用再開一個新的、
  * 用到哪顆才送哪顆過去（見 thumbWorkerLuts）。關掉的時候不會有縮圖在算：會送工作給它的只有編輯器本身，
  * 跟導入時的預先縮圖（那時編輯器還沒掛上來，而且是在這之後才開始，會開新的背景執行緒） */
 let editorsMounted = 0;
-function releaseThumbWorker() {
-  if (!thumbWorker) return;
-  try { thumbWorker.terminate(); } catch { /* 已經停了 */ }
-  thumbWorker = undefined;
-  thumbWorkerLuts.clear();
-}
 registerTrim('filter-lut-cache', () => {
   if (editorsMounted > 0 || preThumbs) return;   // 編輯器開著、或正在導入（預先算縮圖中）：不動
   releaseThumbWorker();
