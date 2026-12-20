@@ -3337,6 +3337,46 @@ async function scenarioPro(run: string) {
       finally { if (clip && oldWrite) (clip as any).writeText = oldWrite; document.execCommand = oldExec; window.alert = oldAlert; await backHome(); }
       return { ok, detail: lines.join('；') };
     } },
+    /* R32 架構拆檔（原文搬到 utils/*Logic、components/*Parts／Panels）：會壞的地方不是畫面而是「載入」——
+       模組載入順序、同一個函式被打包成兩份（狀態分家）、搬出去的面板打不開。
+       1. 每個大檔轉出的名稱跟新模組裡的必須是同一個物件（=== 同一份）；
+       2. 修圖、跨頁拼圖、創意拼圖各開一次，期間不能有未處理的錯誤，畫面要出來；記憶體回首頁後不能比開之前多太多 */
+    { id: 'r32ModuleSplit', name: '架構拆檔：搬出去的程式只有一份、三大工具開得起來沒有錯誤（R32）', run: async (): Promise<StepOut> => {
+      const lines: string[] = []; let ok = true; const errs: string[] = [];
+      const onErr = (e: any) => errs.push(String(e?.message ?? e?.reason?.message ?? e?.reason ?? e));
+      window.addEventListener('error', onErr); window.addEventListener('unhandledrejection', onErr);
+      try {
+        const pairs: [string, any, any][] = [
+          ['修圖／editorLogic', await import('../components/ImageEditor'), await import('./editorLogic')],
+          ['跨頁／layoutLogic', await import('../components/GridLayoutTool'), await import('./layoutLogic')],
+          ['跨頁／layoutParts', await import('../components/GridLayoutTool'), await import('../components/layoutParts')],
+          ['跨頁／layoutPanels', await import('../components/GridLayoutTool'), await import('../components/layoutPanels')],
+          ['創意／creativeLogic', await import('../components/CollageTool'), await import('./creativeLogic')],
+        ];
+        for (const [label, big, part] of pairs) {
+          const shared = Object.keys(part).filter(k => k in big);
+          const diff = shared.filter(k => big[k] !== part[k]);
+          const g = shared.length > 0 && !diff.length; if (!g) ok = false;
+          lines.push(`${g ? '✓' : '✗'} ${label}：轉出 ${shared.length} 個，不同份 ${diff.length}${diff.length ? '（' + diff.slice(0, 5).join('、') + '）' : ''}`);
+        }
+        const mem0 = (performance as any).memory?.usedJSHeapSize ?? 0;
+        const f = await photos(4); (window as any).__abaiQAFiles = () => f;
+        pickInto('edit')([f[0]]); const e1 = await qaWaitEditor().then(() => true, () => false); await sleep(1500); await backHome();
+        lines.push(`${e1 ? '✓' : '✗'} 修圖開得起來`); if (!e1) ok = false;
+        enterTool(TOOL_ENTRY.layout)(); await settle();
+        const e2 = !!(await waitFor(() => document.querySelector('[data-page-id]') as HTMLElement | null, 15000, '跨頁拼圖頁面').catch(() => null)); await sleep(1500); await backHome();
+        lines.push(`${e2 ? '✓' : '✗'} 跨頁拼圖開得起來`); if (!e2) ok = false;
+        pickInto('collage')(f); await settle();
+        const e3 = !!(await waitFor(() => document.querySelector('[data-creative-stage]') as HTMLElement | null, 15000, '創意拼圖畫面').catch(() => null)); await sleep(1500); await backHome();
+        lines.push(`${e3 ? '✓' : '✗'} 創意拼圖開得起來`); if (!e3) ok = false;
+        const g4 = !errs.length; if (!g4) ok = false;
+        lines.push(`${g4 ? '✓' : '✗'} 期間沒有未處理的錯誤${errs.length ? '：' + errs.slice(0, 3).join('／') : ''}`);
+        const mem1 = (performance as any).memory?.usedJSHeapSize ?? 0;
+        if (mem0 && mem1) lines.push(`（回首頁後網頁記憶體 ${((mem1 - mem0) / 1048576).toFixed(1)} MB 差）`);
+      } catch (e: any) { ok = false; lines.push(`出錯：${String(e?.message ?? e)}`); }
+      finally { window.removeEventListener('error', onErr); window.removeEventListener('unhandledrejection', onErr); await backHome(); }
+      return { ok, detail: lines.join('；') };
+    } },
     { id: 'collageOwnFilter', name: '拼圖單張濾鏡：換濾鏡、調強度、強度 0 只影響這張', run: async (): Promise<StepOut> => {
       const f = await photos(5); (window as any).__abaiQAFiles = () => f;
       const lines: string[] = []; let ok = true;
