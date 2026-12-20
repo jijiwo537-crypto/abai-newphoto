@@ -1,4 +1,5 @@
-import { DEFAULT_PARAMS, generateCurveLut } from '../components/ImageEditor';
+import { DEFAULT_PARAMS } from './editorLogic';
+import { generateCurveLut } from './curveLut';
 import { processPixels } from './photoPixelCore';
 import { processImageFile } from './imageLoader';
 import type { HomeTemplate } from './homeTemplates';

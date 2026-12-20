@@ -10,7 +10,12 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const target = path.join(root, 'components/CollageTool.tsx');
 // GridLayoutTool 搬出去的頂層宣告（圖形繪製、特效參數預設）：讀它時接在後面
 const gridTarget = path.join(root, 'components/GridLayoutTool.tsx');
-const GRID_MOVED = ['utils/gridShapePaint.ts', 'utils/fxParamDefaults.ts'];
+const GRID_MOVED = ['utils/gridShapePaint.ts', 'utils/fxParamDefaults.ts', 'utils/featherBlur.ts', 'utils/layoutLogic.ts'];
+// R32 第三步：從元件檔原封搬出的頂層純邏輯；讀元件檔時接在後面，比對原始碼文字的測試照樣找得到
+const editorTarget = path.join(root, 'components/ImageEditor.tsx');
+const EDITOR_MOVED = ['utils/editorLogic.ts', 'utils/curveLut.ts', 'utils/boxBlur.ts'];
+const CREATIVE_MOVED = ['utils/creativeLogic.ts'];
+const withMoved = (file, moved) => orig(file, 'utf8') + '\n' + moved.filter(m => fs.existsSync(path.join(root, m))).map(m => orig(path.join(root, m), 'utf8')).join('\n');
 // 搬出去的函式：名稱 → 檔案
 const MOVED = [
   ['renderCollageScene', 'utils/collageScene.ts'],
@@ -50,6 +55,7 @@ function restored() {
   }
   // 其他搬出去的模組（頂層輔助函式）接在最後，只用來「找得到」
   for (const f of ['utils/collageAnim.ts', 'utils/gridShapePaint.ts', 'utils/collageHoleGen.ts']) if (fs.existsSync(path.join(root, f))) tails.push(orig(path.join(root, f), 'utf8'));
+  for (const f of CREATIVE_MOVED) if (fs.existsSync(path.join(root, f))) tails.push(orig(path.join(root, f), 'utf8'));
   cache = text + '\n' + tails.join('\n');
   return cache;
 }
@@ -57,6 +63,7 @@ fs.readFileSync = function (p, ...rest) {
   try {
     const f = p instanceof URL ? fileURLToPath(p) : typeof p === 'string' ? path.resolve(p) : null;
     if (f === target) { const enc = rest[0]; const s = restored(); return enc ? s : Buffer.from(s); }
+    if (f === editorTarget) { const enc = rest[0]; const t = withMoved(editorTarget, EDITOR_MOVED); return enc ? t : Buffer.from(t); }
     if (f === gridTarget) {
       const enc = rest[0];
       const s = orig(gridTarget, 'utf8') + '\n' + GRID_MOVED.filter(m => fs.existsSync(path.join(root, m))).map(m => orig(path.join(root, m), 'utf8')).join('\n');
