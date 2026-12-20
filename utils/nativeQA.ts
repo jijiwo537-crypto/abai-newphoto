@@ -3181,26 +3181,45 @@ async function scenarioPro(run: string) {
         let pt: number[] | null = null;
         for (let i = 0; i < 25 && !pt; i++) { const x = r.left + r.width * (0.1 + 0.2 * (i % 5)), y = r.top + r.height * (0.1 + 0.2 * Math.floor(i / 5)); if (Number.isInteger(g.__abaiHitPhoto?.(x, y))) pt = [x, y]; }
         if (!pt) return { ok: false, detail: '畫面上找不到點得到的照片' };
-        await tapAt(pt[0], pt[1]); await sleep(300);
-        if (!Number.isInteger(g.__abaiSelState?.().sel)) return { ok: false, detail: '點了照片但沒有選中' };
-        /* 點照片後面板預設是「濾鏡」（沒有滑桿）：照使用者的順序切到「調節」，馬上拖第一個滑桿 */
-        { const byText = (t: string) => [...document.querySelectorAll<HTMLElement>('button,[role="tab"],[role="button"]')].find(x => (x.textContent || '').trim().endsWith(t) && x.getBoundingClientRect().width > 0) || null;
-          const tb = await waitFor(() => byText('調節'), 3000, '調節分頁').catch(() => null); if (tb) click(tb); else lines.push('（找不到「調節」分頁）');
-          await sleep(400);
-          /* 調節分頁可能延後才選第一個工具（deferSlider）：沒有滑桿就點「亮度」 */
-          if (!visibleSliders()[0]) { const b = byText('亮度'); if (b) click(b); else lines.push('（找不到「亮度」）'); } }
-        const tt = performance.now(); let sl = visibleSliders()[0];
-        if (!sl) sl = await waitFor(() => visibleSliders()[0] || null, 3000, '點照片後的滑桿').catch(() => undefined as any);
+        const target = g.__abaiHitPhoto(pt[0], pt[1]);
+        if (!Number.isInteger(target) || !before?.fx || before.g === '-' || target < 0 || target >= before.fx.length)
+          throw Error('整體調整或命中前置條件不成立');
+        const tt = performance.now();
+        await tapAt(pt[0], pt[1]);
+        await waitFor(() => g.__abaiSelState?.().sel === target, 1800, '命中照片');
+        const button = (label: string) => buttons().find(b => b.textContent?.trim().endsWith(label));
+        click(await waitFor(() => button('調節'), 2000, '調節'));
+        click(await waitFor(() => button('曝光'), 2000, '曝光'));
+        const sl = await waitFor(() => visibleSliders().find(x => x.getAttribute('aria-label')?.includes('曝光')), 2500, '曝光滑桿');
         if (!sl) return { ok: false, detail: '點照片後 3 秒內都沒有滑桿' };
         lines.push(`（點完到滑桿出現 ${Math.round(performance.now() - tt)}ms）`);
         const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!; const from = +sl.value;
         sl.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));   // 不等畫面更新：點完立刻拖（使用者回報的情況）
-        for (let i = 1; i <= 8; i++) { set.call(sl, String(from + 30 * i / 8)); sl.dispatchEvent(new Event('input', { bubbles: true })); if (i > 1) await new Promise(res => requestAnimationFrame(res)); }
-        sl.dispatchEvent(new Event('change', { bubbles: true })); sl.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); await sleep(1500);
+        const isolated = (v: any) => v?.sel === target && v.g === before.g &&
+          v.fx.length === before.fx.length && v.fx.every((x: string, i: number) => i === target || x === before.fx[i]);
+        const samples: string[] = [];
+        let tracked = true;
+        try {
+          const span = Math.min(30, Number(sl.max) - from);
+          if (!(span > 0)) throw Error('曝光滑桿無可用行程');
+          for (let i = 1; i <= 8; i++) {
+            const start = performance.now();
+            set.call(sl, String(from + span * i / 8));
+            sl.dispatchEvent(new Event('input', { bubbles: true }));
+            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+            const v = g.__abaiSelState();
+            const value = v.fx[target];
+            tracked = tracked && isolated(v) && value !== (samples.at(-1) ?? before.fx[target]);
+            samples.push(value);
+            lines.push('輸入 ' + i + ' 第一次 rAF ' + (performance.now() - start).toFixed(1) + 'ms 格 ' + target + ' ' + value);
+          }
+          sl.dispatchEvent(new Event('change', { bubbles: true }));
+        } finally { sl.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); }
+        await sleep(1500);
         const after = g.__abaiSelState?.();
         if (!before || !after) return { ok: false, detail: '這版沒有讀照片調整的測試入口' };
         const changed = after.fx.filter((v: string, i: number) => v !== before.fx[i]).length, gSame = after.g === before.g;
-        const ok = changed === 1 && gSame && after.sel !== null;
+        const ok = tracked && isolated(after) && changed === 1 && gSame && after.fx[target] === samples.at(-1);
         lines.push(`${ok ? '✓' : '✗'} 選中第 ${after.sel} 張；變了的照片 ${changed} 張（要 1）；整體那層${gSame ? '沒動' : '被改了'}（要沒動）`);
         return { ok, detail: lines.join('；') };
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` }; }
@@ -4049,7 +4068,32 @@ async function scenarioPro(run: string) {
         const tl2: string[] = [], tz2 = performance.now(); let tlOn = true;
         const tick2 = () => { if (!tlOn) return; const p = (document.querySelector("[data-page-id]") as HTMLElement | null)?.getBoundingClientRect(), ph = (document.querySelector('[data-layout-photo-surface]') ?? Array.from(document.querySelectorAll<HTMLElement>('[data-grid-preview-viewport] img, [data-grid-preview-viewport] canvas, [data-grid-preview-viewport] svg, [data-grid-preview-viewport] [data-cell-id]')).sort((a, b) => b.getBoundingClientRect().width * b.getBoundingClientRect().height - a.getBoundingClientRect().width * a.getBoundingClientRect().height)[0]) as HTMLElement | null, q = ph?.getBoundingClientRect();
           tl2.push(`${Math.round(performance.now() - tz2)}:頁${p ? p.width.toFixed(1) : '-'}/照${q ? q.width.toFixed(1) : '-'}${ph ? (ph.tagName === 'CANVAS' && (ph as HTMLCanvasElement).width > 1 ? '清' : ph.tagName === 'CANVAS' ? '底' : ph.tagName.toLowerCase()) : ''}`); requestAnimationFrame(tick2); }; requestAnimationFrame(tick2);
-        for (let i = 1; i <= 20; i++) { const d = from + (to - from) * i / 20, pts: [number, number][] = [[cx - d, cy], [cx + d, cy]]; fire('touchmove', pts, pts); await raf(); }
+        const owned = el()?.hasAttribute('data-layout-content-wrapper');
+        const measure = () => {
+          const box = el();
+          const clip = box?.querySelector('[data-layout-photo-clip]');
+          const surface = clip?.querySelector<HTMLCanvasElement>('canvas[data-layout-photo-surface]');
+          if (!box || !clip || !surface?.width || !surface.height) return null;
+          const b = box.getBoundingClientRect(), c = clip.getBoundingClientRect();
+          if (!b.width || !b.height || !c.width || !c.height) return null;
+          return [c.width/b.width, c.height/b.height, (c.left-b.left)/b.width, (c.top-b.top)/b.height];
+        };
+        const first = owned ? measure() : null;
+        let lost = 0, drift = 0;
+        for (let i = 1; i <= 20; i++) {
+          const d = from + (to - from) * i / 20;
+          const pts: [number, number][] = [[cx - d, cy], [cx + d, cy]];
+          fire('touchmove', pts, pts); await raf();
+          if (owned) {
+            const current = measure(), r = el()?.getBoundingClientRect();
+            if (!current || !first || !r) lost++;
+            else current.forEach((v, j) => { drift = Math.max(drift, Math.abs(v - first[j]) * (j % 2 ? r.height : r.width)); });
+          }
+        }
+        if (owned) {
+          lines.push(label + ' 照片裁切層缺失 ' + lost + ' 格，最大相對偏差 ' + drift.toFixed(2) + ' 點');
+          if (lost || drift > 2) ok = false;
+        }
         tlOn = false; lines.push(`（時間線 ${label}：${tl2.slice(0, 10).join(' ')}）`);
         await raf(); const r0 = el()?.getBoundingClientRect();
         fire('touchend', [[cx - to, cy]], [[cx + to, cy]]); fire('touchend', [], [[cx - to, cy]]);
@@ -4086,7 +4130,14 @@ async function scenarioPro(run: string) {
           if (tmpl[1]) { click(tmpl[1]); await sleep(2000); } else lines.push(`（找不到佈局版型卡片：${tmpl.length} 張）`);
           lines.push(`（新增佈局後畫面上的佈局：${document.querySelectorAll('[data-layout-wrapper]').length} 個）`);
         }
-        const lw = document.querySelector('[data-layout-wrapper]') as HTMLElement | null;
+        const qa = () => (window as any).__abaiLayoutQA;
+        const host = document.querySelector<HTMLElement>('[data-layout-content-wrapper]');
+        const id = host?.dataset.layoutId;
+        if (!id || !qa()?.fillTestLayout) throw Error('無法確認佈局歸屬');
+        await qa().fillTestLayout(id, files);
+        await waitFor(() => qa().filledTestLayout(id) && host.querySelector('canvas[data-layout-photo-surface]'), 4500, '佈局實圖');
+        await settle();
+        const lw = host;
         if (!lw) { ok = false; lines.push('畫面上沒有佈局，無法驗證'); }
         else {
           const selected = () => !!document.querySelector('[data-layout-chrome-box]');
@@ -4097,12 +4148,13 @@ async function scenarioPro(run: string) {
           }
           if (!selected()) { ok = false; lines.push('未選中佈局，無法驗證'); }
           else {
-            const ly = () => document.querySelector<HTMLElement>('[data-layout-content-wrapper]');
+            const ly = () => document.querySelector<HTMLElement>('[data-layout-content-wrapper][data-layout-id="' + CSS.escape(id) + '"]');
             const fraction = () => (ly()?.getBoundingClientRect().width ?? 0) / page.getBoundingClientRect().width;
             const start = fraction();
             await pinch('佈局放大', ly, 40, 90);
             const peak = fraction();
             await pinch('佈局縮小', ly, 90, 40);
+            if (!qa().filledTestLayout(id)) throw Error('佈局照片在縮放中遺失');
             const end = fraction();
             lines.push('佈局相對頁寬 ' + [start,peak,end].map(x=>x.toFixed(3)).join('→'));
             if (!(peak > start * 1.05 && end < peak * .95)) ok = false;

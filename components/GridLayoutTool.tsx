@@ -459,7 +459,7 @@ const editorSlider = (
       /* 換濾鏡＝換一根新的滑桿（白點直接在新的強度）。key 裡要有濾鏡：不然同一根滑桿會沿用，
          而點卡片時剛排了寫回的計時，下面那行 ref 不會去更新白點 —— 白點要等寫回之後才跳過去。 */
       key={`${img.id}|${adjustSub}|${tuneTool}|${shapeTool}|${effectCard}|${detailTool}|${adjustSub === 'filter' ? (fx.lut || '') : ''}`}
-      type="range" aria-label={label} min={min} max={max} step="any"
+      type="range" aria-label={label || (adjustSub === 'tune' ? TUNE_TOOLS.find(t => t[0] === tuneTool)?.[1] ?? TUNE_TOOLS[0][1] : undefined)} min={min} max={max} step="any"
       data-default={dflt === undefined ? undefined : String(dflt)}
       defaultValue={value}
       ref={el=>{if(el && !editorDrag.current && (!isolateFxUpdates || pendingCommit.current===null))el.value=String(value);}}
@@ -12209,6 +12209,29 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   useEffect(() => {
     (window as any).__abaiLayoutQA = {
       pages: () => pages.length, previewW, previewH,
+      /* 僅供專業測試：把合成測試浮圖填進指定的空佈局 */
+      filledTestLayout: (id: string) => !floatingImages.length && pages.some(p => p.layouts.some(l =>
+        l.id === id && l.images.length > 0 && l.images.every(c => c.url && c.naturalWidth && c.naturalHeight))),
+      fillTestLayout: async (id: string, files: File[]) => {
+        /* 只在專業測試進行中可用（測試會先掛上 __abaiQAFiles）；一般使用時呼叫一律拒絕 */
+        if (typeof (window as any).__abaiQAFiles !== 'function') throw Error('僅限專業測試');
+        const layout = pages.flatMap(p => p.layouts).find(l => l.id === id);
+        if (!layout || !layout.images.length || layout.images.some(c => c.url) ||
+            !files.length || floatingImages.length !== files.length || floatingImages.some(f => !f.src || f.text || f.sym))
+          throw Error('需空白佈局與完整測試照片');
+        const pics = await Promise.all(floatingImages.map(async (f, i) => {
+          const img = new Image();
+          try {
+            img.src = f.src;
+            await img.decode();
+            return {url: f.src, file: files[i], naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight};
+          } finally { img.removeAttribute('src'); }
+        }));
+        setPages(ps => ps.map(p => ({...p, layouts: p.layouts.map(l => l.id !== id ? l : {
+          ...l, images: l.images.map((c, i) => ({...c, ...pics[i % pics.length]}))
+        })})));
+        setFloatingImages([]);
+      },
       addPage: () => addPageBtnRef.current?.click(),
       addText: (init?: Partial<FloatingImage>) => handleAddTextLayer(init),
       floats: () => floatingImages.map(f => ({ id: f.id, x: f.x, y: f.y, width: f.width, height: f.height, text: f.text })),
