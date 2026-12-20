@@ -42,6 +42,9 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
     /// 12/21 第五輪（修圖預覽）：照片的轉向翻轉（構圖裡的 90 度轉、左右／上下翻轉）。位元：0～3＝順時針轉幾個 90 度、4＝左右翻、8＝上下翻。
     /// 跟網頁 compose 同一個順序：先翻轉、再轉，之後 sub（裁切＋看得到的那塊）以轉好的照片為準
     var orient = 0 { didSet { if orient != oldValue { setNeedsDisplay() } } }
+    /// 12/21 第五輪（修圖預覽）：拉正角度、構圖縮放平移時整個構圖是一個仿射矩陣（網頁 geoAffine，y 朝下、原圖像素為單位）。
+    /// 10 個數：矩陣 a b c d e f、原圖寬高、構圖後寬高。有它就不看 orient；sub 以構圖後的照片為準
+    var affine: [CGFloat]? = nil { didSet { if affine != oldValue { setNeedsDisplay() } } }
     var onDrawn: ((Int) -> Void)?
     /// 日期戳記（nil＝不印）。印在看得到的那一塊的右下角，跟拍出來的照片同一個位置
     var dateText: String? = nil { didSet { if dateText != oldValue { setNeedsDisplay() } } }
@@ -107,7 +110,18 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
         var img = src
         let ds = drawableSize
         guard ds.width > 0, ds.height > 0 else { return }
-        if orient != 0, !fill {
+        if let a = affine, a.count == 10, !fill, a[6] > 0, a[7] > 0, a[8] > 0, a[9] > 0 {
+            /* 解出來的照片可能比原圖小（k 倍）：y 朝上的解碼座標 → 原圖 y 朝下 → 套網頁同一個矩陣 → 構圖後 y 朝上、同樣 k 倍。
+               邊緣先延伸（clamp）再轉，裁切框邊上不會有半透明的毛邊 */
+            let e0 = img.extent, kx = e0.width / a[6], ky = e0.height / a[7]
+            let t = CGAffineTransform(translationX: -e0.minX, y: -e0.minY)
+                .concatenating(CGAffineTransform(scaleX: 1 / kx, y: -1 / ky))
+                .concatenating(CGAffineTransform(translationX: 0, y: a[7]))
+                .concatenating(CGAffineTransform(a: a[0], b: a[1], c: a[2], d: a[3], tx: a[4], ty: a[5]))
+                .concatenating(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: a[9]))
+                .concatenating(CGAffineTransform(scaleX: kx, y: kx))
+            img = img.clampedToExtent().transformed(by: t).cropped(to: CGRect(x: 0, y: 0, width: (a[8] * kx).rounded(), height: (a[9] * kx).rounded()))
+        } else if orient != 0, !fill {
             /* CIImage 是 y 朝上：畫面上順時針轉 q×90° ＝ 數學上轉 -q×90°；用整數的 cos/sin，轉完的範圍不會有小數誤差 */
             let q = orient & 3, e0 = img.extent
             let cq: CGFloat = [1, 0, -1, 0][q], sq: CGFloat = [0, 1, 0, -1][q]
@@ -278,6 +292,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         if let a = call.getDouble("amount") { v.amount = a }
         if let s = call.getInt("seq") { v.seq = s }
         if let o = call.getInt("orient") { v.orient = o & 15 }
+        if let a = call.getArray("affine") as? [Double] { v.affine = a.count == 10 && a.allSatisfy({ $0.isFinite }) ? a.map { CGFloat($0) } : nil }
         if let a = call.getArray("sub") as? [Double], a.count == 4, a[2] > 0, a[3] > 0 { v.sub = CGRect(x: a[0], y: a[1], width: a[2], height: a[3]) }
         else if call.getArray("sub") != nil || call.getBool("noSub") == true { v.sub = nil }
         if let b = call.getString("cube"), let n = call.getInt("cubeSize") {

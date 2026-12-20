@@ -3870,9 +3870,9 @@ async function scenarioPro(run: string) {
           (window as any).__abaiQaSetGeo({ aspect: 'free', crop: { x: 0.18, y: 0.12, w: 0.6, h: 0.7 } }); await sleep(2500);
           await compare('裁切（中間偏右下 60%×70%）');
           if ((window as any).__abaiEditZoomTo?.(3)) { await sleep(1500); await compare('裁切＋放大 3 倍'); (window as any).__abaiEditZoomTo(1); await sleep(1000); }
-          /* 裁得很小（8%×8%）：原生要解超過上限才夠清楚，應該留網頁畫（不然會比網頁糊） */
+          /* 裁得很小（8%×8%）：網頁工作圖是從 2400 長邊的整張裁出來的，原生照同樣清楚度解（不會超過上限），兩邊要一樣 */
           (window as any).__abaiQaSetGeo({ aspect: 'free', crop: { x: 0.4, y: 0.4, w: 0.08, h: 0.08 } }); await sleep(2500);
-          lines.push(state()?.shown ? '✗ 裁得很小（8%）原生還在畫：會比網頁糊，應該留網頁' : '✓ 裁得很小（8%）留網頁畫（原生解不到那麼清楚）');
+          await compare('裁得很小（8%×8%）');
           (window as any).__abaiQaSetGeo({ aspect: 'orig', crop: { x: 0, y: 0, w: 1, h: 1 } }); await sleep(2500);
           lines.push(state()?.shown ? '✓ 裁切還原後原生接回' : '✗ 裁切還原後原生沒有接回');
           /* 12/21 第五輪：90 度轉向、翻轉也原生（原生先翻再轉、跟網頁同順序）。方向錯一點就會整張不一樣，比對會抓到 */
@@ -3886,7 +3886,15 @@ async function scenarioPro(run: string) {
           if ((window as any).__abaiEditZoomTo?.(3)) { await sleep(1500); await compare('轉 270 度＋上下翻轉＋裁切＋放大 3 倍'); (window as any).__abaiEditZoomTo(1); await sleep(1000); }
           (window as any).__abaiQaSetGeo({ ...G0, quarter: 2 }); await sleep(2500);
           await compare('轉 180 度');
-          (window as any).__abaiQaSetGeo(G0); await sleep(2500);
+          /* 12/21 第五輪：拉正角度、構圖縮放平移也原生（整個構圖一個仿射矩陣，跟網頁同一份 geoAffine） */
+          (window as any).__abaiQaSetGeo({ ...G0, angle: 7.5 }); await sleep(2500);
+          await compare('拉正 7.5 度');
+          (window as any).__abaiQaSetGeo({ ...G0, quarter: 1, flipH: true, angle: -12, aspect: 'free', crop: { x: 0.15, y: 0.1, w: 0.6, h: 0.75 } }); await sleep(2500);
+          await compare('轉 90 度＋翻轉＋拉正 -12 度＋裁切');
+          if ((window as any).__abaiEditZoomTo?.(3)) { await sleep(1500); await compare('轉 90 度＋翻轉＋拉正＋裁切＋放大 3 倍'); (window as any).__abaiEditZoomTo(1); await sleep(1000); }
+          (window as any).__abaiQaSetGeo({ ...G0, zoom: 1.6, offset: { x: 0.08, y: -0.05 } }); await sleep(2500);
+          await compare('構圖放大 1.6 倍＋平移');
+          (window as any).__abaiQaSetGeo({ ...G0, angle: 0, zoom: 1, offset: { x: 0, y: 0 } }); await sleep(2500);
         } else lines.push('（找不到設定構圖的測試接口）');
         /* 拖滑桿：拖動中（按著）跟放手停一下（放手）都是原生畫：兩張要一樣 */
         const st0 = state();

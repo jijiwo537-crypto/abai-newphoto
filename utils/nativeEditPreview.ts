@@ -73,6 +73,8 @@ export function useNativeEditPreview(o: {
   srcCrop?: () => { crop: { x: number; y: number; w: number; h: number }; w: number; h: number } | null;
   /** 12/21 第五輪：照片的轉向翻轉（位元：0～3＝順時針轉幾個 90 度、4＝左右翻、8＝上下翻）。原生先轉好再裁；srcCrop 的寬高要是轉好之後的 */
   orient?: () => number;
+  /** 12/21 第五輪：拉正角度、構圖縮放平移：整個構圖的仿射矩陣（網頁 geoAffine：原圖 y 朝下 → 構圖後）、原圖寬高、構圖後寬高。有它就不看 orient、srcCrop */
+  affine?: () => { m: number[]; srcW: number; srcH: number; outW: number; outH: number } | null;
 }) {
   const st = useRef<{ restore: (() => void) | null; api: Api | null; listener: { remove(): void } | null; want: number; timer: number; cubeSig: string; cube64: string;
     shownView: string | undefined; shownGeom: string; shownPath: string; inflight: number; inflightAt: number; pending: boolean; raf: number; watch: number; lastP: unknown; baking: boolean; warmed: boolean }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '', shownView: undefined, shownGeom: '', shownPath: '', inflight: -1, inflightAt: 0, pending: false, raf: 0, watch: 0, lastP: undefined, baking: false, warmed: false });
@@ -88,7 +90,7 @@ export function useNativeEditPreview(o: {
   const curSig = () => { const o = oRef.current; return o.live ? o.live.sig() : o.sig; };
   /** 12/21 第五輪：照片現在在畫面上的位置（畫布框＋看得到的範圍）。縮放、平移中每格變，原生照著換位置 */
   const geomKey = () => { const o = oRef.current, cv = o.canvas(); if (!cv) return ''; const r = cv.getBoundingClientRect(), c = o.clip?.();
-    const q = (v: number) => Math.round(v * 4) / 4; const sc = o.srcCrop?.(); return `${q(r.left)},${q(r.top)},${q(r.width)},${q(r.height)}|${c ? `${q(c.left)},${q(c.top)},${q(c.width)},${q(c.height)}` : '-'}|${o.maxSide?.() ?? 0}|${sc ? `${sc.crop.x},${sc.crop.y},${sc.crop.w},${sc.crop.h}` : ''}|${o.orient?.() ?? 0}`; };
+    const q = (v: number) => Math.round(v * 4) / 4; const sc = o.srcCrop?.(); return `${q(r.left)},${q(r.top)},${q(r.width)},${q(r.height)}|${c ? `${q(c.left)},${q(c.top)},${q(c.width)},${q(c.height)}` : '-'}|${o.maxSide?.() ?? 0}|${sc ? `${sc.crop.x},${sc.crop.y},${sc.crop.w},${sc.crop.h}` : ''}|${o.orient?.() ?? 0}|${o.affine?.()?.m.map(v => Math.round(v * 1e4)).join(',') ?? ''}`; };
 
   /* 原生已經在畫面上：換一版顏色。每格最多送一版，上一版原生還沒畫好就先排著（最多等 250ms） */
   const requestLive = () => {
@@ -184,6 +186,10 @@ export function useNativeEditPreview(o: {
     if (sc) { const c = sc.crop, s0 = sub ?? [0, 0, 1, 1];
       sub = [c.x + s0[0] * c.w, c.y + s0[1] * c.h, s0[2] * c.w, s0[3] * c.h];
       if (maxSide > 0) maxSide = Math.round(maxSide * Math.max(sc.w, sc.h) / Math.max(1e-6, Math.max(c.w * sc.w, c.h * sc.h))); }
+    /* 構圖矩陣：網頁工作圖長邊 M 對應構圖後長邊；原圖每像素被矩陣放大 √|det| 倍 → 原圖要解到 原圖長邊 × M ÷ 構圖後長邊 ÷ √|det| */
+    const af = o.affine?.() ?? null;
+    if (af && maxSide > 0) { const det = Math.sqrt(Math.abs(af.m[0] * af.m[3] - af.m[1] * af.m[2])) || 1;
+      maxSide = Math.round(Math.max(af.srcW, af.srcH) * maxSide / Math.max(1, af.outW, af.outH) / det); }
     /* 12/21：照片的圓角（網頁畫布 rounded-sm，放大時跟著放大）：原生只把畫面上看得到的那幾個照片角切圓，跟網頁一樣 */
     const rad = (parseFloat(getComputedStyle(cv).borderTopLeftRadius) || 0) * (cv.offsetWidth > 0 ? r.width / cv.offsetWidth : 1);
     const near = (a: number, z: number) => Math.abs(a - z) <= 0.5;
@@ -192,7 +198,7 @@ export function useNativeEditPreview(o: {
     const seq = ++diag.seq; s.want = seq; s.inflight = seq; s.inflightAt = performance.now(); s.shownView = o.view; s.shownPath = o.path;
     const gk = geomKey(); if (live && gk !== s.shownGeom && s.cubeSig === sig) diag.geomSends++; s.shownGeom = gk; diag.lastRect = `${Math.round(l * 10) / 10},${Math.round(t * 10) / 10},${Math.round((rr - l) * 10) / 10},${Math.round((b - t) * 10) / 10}`;
     if (live) diag.live++;
-    await api.show({ path: o.path, x: l, y: t, w: rr - l, h: b - t, cube: s.cube64, cubeSize: NATIVE_EDIT_CUBE, amount: 1, hdr: false, seq, orient: o.orient?.() ?? 0, ...(maxSide > 0 ? { maxSide } : {}), ...(sub ? { sub } : { noSub: true }),
+    await api.show({ path: o.path, x: l, y: t, w: rr - l, h: b - t, cube: s.cube64, cubeSize: NATIVE_EDIT_CUBE, amount: 1, hdr: false, seq, orient: o.orient?.() ?? 0, affine: af ? [...af.m, af.srcW, af.srcH, af.outW, af.outH] : [], ...(maxSide > 0 ? { maxSide } : {}), ...(sub ? { sub } : { noSub: true }),
       ...(bd && bd.rect.width > 0 && bd.rect.height > 0 ? { bg: [bd.rect.left, bd.rect.top, bd.rect.width, bd.rect.height], bgRGB: bd.rgb } : {}), ...(corners ? { corner: rad, corners } : {}) });
   };
 
