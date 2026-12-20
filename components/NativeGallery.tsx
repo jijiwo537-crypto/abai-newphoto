@@ -160,6 +160,8 @@ export const NativeGallery: React.FC<{
   const [shown, setShown] = useState(false);              // 滑上來的動畫
   const [status, setStatus] = useState<LibraryStatus | 'checking' | 'error'>('checking');
   const [accessAttempt, setAccessAttempt] = useState(0);
+  /** 相簿第一頁讀取失敗（R23）：不能顯示成「這裡沒有照片」，要說讀不到並可重試 */
+  const [loadFailed, setLoadFailed] = useState(false);
   const [albums, setAlbums] = useState<LibraryAlbum[]>([]);
   const [album, setAlbum] = useState<LibraryAlbum>({ id: 'recents', title: '最近項目', count: 0, cover: '' });
   const [albumOpen, setAlbumOpen] = useState(false);
@@ -287,9 +289,10 @@ export const NativeGallery: React.FC<{
     const gen = reset ? ++genRef.current : genRef.current;
     try {
       const offset = reset ? 0 : items.length;
+      { const qf = (window as any).__abaiQAFailGalleryLoad; if (reset && typeof qf === 'number' && qf > 0) { (window as any).__abaiQAFailGalleryLoad = qf - 1; throw new Error('qa-gallery-load'); } }   // 實機測試掛勾（R23）
       const r = await api.assets({ album: album.id, filter, offset, limit: PAGE });
       if (gen !== genRef.current) return;
-      setTotal(r.total);
+      setTotal(r.total); if (reset) setLoadFailed(false);
       if (reset) prefetchThumbs(r.items.slice(0, 60).map(a => a.id));
       // 記下第一頁：下次打開相簿直接用它先畫
       if (reset && album.id === 'recents') rememberFirstPage(filter, r);
@@ -304,7 +307,7 @@ export const NativeGallery: React.FC<{
         });
       }
     } catch {
-      if (gen === genRef.current && reset) { setItems([]); setTotal(0); }
+      if (gen === genRef.current && reset) { setItems([]); setTotal(0); setLoadFailed(true); }
     } finally {
       if (gen === genRef.current) loadingRef.current = false;
     }
@@ -616,7 +619,14 @@ export const NativeGallery: React.FC<{
             </div>
           )}
 
-          {ok && total === 0 && (
+          {ok && loadFailed && (
+            <div className="h-full flex flex-col items-center justify-center text-white/45 text-[15px] gap-3" role="alert">
+              <span>無法讀取相簿。</span>
+              <button type="button" className="h-10 px-5 rounded-full bg-white/15 text-white text-[14px] font-semibold"
+                onClick={() => { haptic('tick'); reload(); }}>重試</button>
+            </div>
+          )}
+          {ok && total === 0 && !loadFailed && (
             <div className="h-full flex flex-col items-center justify-center text-white/45 text-[15px] gap-3">
               <span>{filter === 'videos' ? '這裡沒有影片' : '這裡沒有照片'}</span>
               {status === 'limited' && (

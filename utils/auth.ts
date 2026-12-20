@@ -72,6 +72,10 @@ export const authErrText = (e: any): string => {
   if (m.includes('invalid') && m.includes('token')) return '驗證碼不對';
   if (m.includes('rate limit') || m.includes('too many')) return '太頻繁了，等一下再試';
   if (m.includes('network') || m.includes('fetch')) return '連不上伺服器，檢查一下網路';
+  /* R26／R18：iPhone（WKWebView）斷網時 fetch 的錯誤是「Load failed」，Supabase 包成 AuthRetryableFetchError、status 0，
+     訊息裡沒有 network／fetch，以前會落到「出了點問題」—— 使用者不知道是網路的問題 */
+  if ((e?.name === 'AuthRetryableFetchError' && !e?.status) || m.includes('load failed') || m.includes('appears to be offline')
+    || m.includes('connection was lost') || m.includes('timed out')) return '連不上伺服器，檢查一下網路';
   return '出了點問題，請再試一次';
 };
 

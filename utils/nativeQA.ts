@@ -3236,6 +3236,44 @@ async function scenarioPro(run: string) {
       const ok = !r1 && !r2 && n1 === 0;
       return { ok, detail: `${ok ? '✓' : '✗'} 抓不到的字體：第一次後已載入＝${r1}、失敗的 CSS 留在頁面 ${n1} 張（要 false、0 張）；再要一次後已載入＝${r2}（要 false，代表有重抓而不是沿用失敗紀錄）` };
     } },
+    { id: 'authOfflineText', name: '斷網時登入／寄驗證碼的錯誤說「連不上伺服器」，不是籠統的出錯（R26／R18）', run: async (): Promise<StepOut> => {
+      /* 連本機一個沒開的埠：一定失敗、不會連到外面，拿到的就是這台 iPhone 真正的網路錯誤字串 */
+      let msg = ''; try { await fetch('https://127.0.0.1:9/abai-qa', { cache: 'no-store' }); msg = '（竟然連上了）'; } catch (e: any) { msg = String(e?.message ?? e); }
+      const A = await import('./auth');
+      const t = A.authErrText(Object.assign(new Error(msg), { name: 'AuthRetryableFetchError', status: 0 }));
+      const t5 = A.authErrText(Object.assign(new Error('HTTP 503'), { name: 'AuthRetryableFetchError', status: 503 }));
+      const ok = /連不上伺服器/.test(t) && !/連不上伺服器/.test(t5);
+      return { ok, detail: `${ok ? '✓' : '✗'} 這台的網路錯誤原文「${msg}」→ 顯示「${t}」（要說連不上伺服器）；伺服器 503 → 「${t5}」（不能說成斷網）` };
+    } },
+    { id: 'galleryLoadFail', name: '相簿讀取失敗：說讀不到並可重試，不能顯示成「沒有照片」或「沒權限」（R23）', run: async (): Promise<StepOut> => {
+      const g = window as any; const lines: string[] = []; let ok = true;
+      const { openGallery } = await import('./nativeGallery');
+      g.__abaiQAFailGalleryLoad = 1;   // 模擬第一次讀相簿失敗（例如網路斷掉時 iCloud 相簿讀不到）
+      const pending = openGallery({ limit: 0, filter: 'any' });
+      const host = () => document.querySelector('[data-abai-gallery]') as HTMLElement | null;
+      const txt = () => host()?.innerText || '';
+      try {
+        await waitFor(() => host(), 15000, '相簿打開');
+        await waitFor(() => /無法讀取相簿|這裡沒有照片|到「設定/.test(txt()) || null, 15000, '相簿第一頁結果');
+        const t1 = txt();
+        const g1 = /無法讀取相簿/.test(t1) && !/這裡沒有照片/.test(t1) && !/到「設定/.test(t1); if (!g1) ok = false;
+        lines.push(`${g1 ? '✓' : '✗'} 讀取失敗時顯示「無法讀取相簿」＋重試（不是「這裡沒有照片」、也不是叫你去設定開權限）`);
+        const retry = Array.from(host()!.querySelectorAll('button')).find(b => /^重試$/.test((b.textContent || '').trim())) as HTMLButtonElement | undefined;
+        if (!retry) { ok = false; lines.push('✗ 找不到重試按鈕'); }
+        else {
+          click(retry);
+          const back = await waitFor(() => host()!.querySelector('[data-asset]') ? true : null, 15000, '重試後照片出現').catch(() => false);
+          const g2 = !!back && !/無法讀取相簿/.test(txt()); if (!g2) ok = false;
+          lines.push(`${g2 ? '✓' : '✗'} 按重試後照片正常出現、錯誤字樣收掉`);
+        }
+      } catch (e: any) { ok = false; lines.push(`出錯：${String(e?.message ?? e)}`); }
+      finally {
+        g.__abaiQAFailGalleryLoad = 0;
+        const b = host()?.querySelector('button[aria-label="返回"]') as HTMLElement | null; if (b) click(b);
+        await Promise.race([pending, sleep(5000)]); await waitFor(() => !host() || null, 10000, '相簿收起來').catch(() => {});
+      }
+      return { ok, detail: lines.join('；') };
+    } },
     { id: 'collageOwnFilter', name: '拼圖單張濾鏡：換濾鏡、調強度、強度 0 只影響這張', run: async (): Promise<StepOut> => {
       const f = await photos(5); (window as any).__abaiQAFiles = () => f;
       const lines: string[] = []; let ok = true;
