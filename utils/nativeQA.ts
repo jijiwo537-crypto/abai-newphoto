@@ -41,7 +41,7 @@ const NAT_FLAGS = ['abaiNativeCollage', 'abaiNativeCollageGlobal', 'abaiNativeCo
 let NAT_MODE: '0' | '1' = '1';
 const natRestore = () => { try { for (const k of NAT_FLAGS) localStorage.setItem(k, NAT_MODE); localStorage.setItem('abaiqa:natSet', String(Date.now())); } catch { /* 無痕 */ } };
 
-export const QA_RULES_VERSION = 20;
+export const QA_RULES_VERSION = 21;
 /** 這一版只跑這幾項（找閃退原因用）；過了 until 自動恢復整套 */
 const QA_FOCUS: { only: string[]; until: string } = { only: [], until: '2026-12-06T00:00:00+08:00' };
 let crumbsBetween: (t0: number, t1: number) => string[] = () => [];
@@ -2646,15 +2646,16 @@ async function scenarioPro(run: string) {
                極端組只剩「閃一下 1 格」時記下來不判失敗；其他問題（黑掉、被裁、閃 2 格以上）照樣算 */
             { const tmp: string[] = []; const good = filmJudge(label, to > from ? 'zoomIn' : 'zoomOut', fm, tmp);
               /* 12/15 使用者：快速捏合對不上「很嚴重」→ 拿掉已知不判，一律算 */
-              lines.push(...tmp.map(x => recJudge ? x.replace(/^✗ /, '△（參考，以真錄影為準）') : x)); if (!good && !recJudge) ok = false; } }
+              /* 12/20 改嚴：真錄影抓不到 Metal 層慢一格，阿白肉眼看得到 → 逐格判定一律算，不再降為參考 */
+              lines.push(...tmp); if (!good) ok = false; } }
           /* 12/15 捏合同步對帳：原生每格真正上屏那一刻，照片框跟網頁那層差幾點（原生上屏時間 vs 網頁送出時間） */
           { const n0 = syncN0; const t1 = performance.now();
             while (performance.now() - t1 < 2500 && (g.__abaiPinchSyncs || []).length === n0) await sleep(100);
             const ps = (g.__abaiPinchSyncs || [])[(g.__abaiPinchSyncs || []).length - 1];
             if ((g.__abaiPinchSyncs || []).length === n0 || !ps) lines.push(`（同步對帳 ${label}：沒拿到原生上屏紀錄）`);
             else if (ps.frames < 0) { ok = false; lines.push(`✗ 同步對帳 ${label}：${ps.worst}`); }
-            else { const bad = ps.maxPt > 2 || ps.frames === 0; if (bad && !recJudge) ok = false;
-              lines.push(`${bad ? (recJudge ? '△（參考，以真錄影為準）' : '✗') : '✓'} 捏合中照片跟網頁那層同步（${label}）：${ps.frames} 格裡差超過 2 點的 ${ps.badFrames} 格、最多差 ${ps.maxPt} 點、落後最多 ${ps.maxLag} 版（要 ≤2 點）；${ps.worst}`); } }
+            else { const bad = ps.maxPt > 2 || ps.frames === 0; if (bad) ok = false;   // 12/20 改嚴：基準實測差到 223 點，一律算
+              lines.push(`${bad ? '✗' : '✓'} 捏合中照片跟網頁那層同步（${label}）：${ps.frames} 格裡差超過 2 點的 ${ps.badFrames} 格、最多差 ${ps.maxPt} 點、落後最多 ${ps.maxLag} 版（要 ≤2 點）；${ps.worst}`); } }
           const bs = (b?: { l: number; t: number; r: number; b: number }) => b ? `${Math.round(b.l)},${Math.round(b.t)},${Math.round(b.r)},${Math.round(b.b)}` : '-';
           lines.push(`${bad ? '✗' : '✓'} 放手不彈（${label}）：倍率 ${k0.toFixed(2)}→${vk().toFixed(2)}（範圍 ${lo.toFixed(2)}～${hi.toFixed(2)}）、照片位置最多跳 ${dev.toFixed(1)} 點${bad ? `〔放手前 ${bs(box0)}［${(box0 as any)?.why ?? ''}］ → 之後 ${blog.slice(0, 5).map(b => `${bs(b)}［${(b as any).why ?? ''}］`).join(' / ')}；原生可畫範圍 ${bs(g.__abaiLayerView)}〕` : ''}`); if (bad) ok = false;
         };
