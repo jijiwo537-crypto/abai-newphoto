@@ -381,6 +381,10 @@ final class FilmBox { var cg: CGImage? }
     var canvasRect: CGRect? = nil
     /// 12/16 re102：整張拼圖（場景）在螢幕上的範圍。合成器位移照它算 —— 網頁畫布只畫看得到的一塊時，那塊換範圍不等於場景動了
     var sceneRect: CGRect? = nil
+    /* 12/21 第十二輪：原生自己接兩指捏合（簡易拼圖單一畫面模式）時，手指現在對應的整張拼圖範圍。
+       有它時合成器、底圖都對到它（同一格跟手），畫好的內容照樣以網頁那一版的 sceneRect 為準（frameCanvas） */
+    var gestureScene: CGRect? = nil
+    var liveScene: CGRect? { gestureScene ?? sceneRect }
     /* 12/16 捏合同步（一線 App 做法）：捏合中原生先在同一格用合成器把「已經畫好的那張」移到網頁現在的位置
        （跟網頁那層的 CSS 變形同一個主執行緒更新），清楚的新版畫好後在同一個畫面交易裡換上並重算剩下的位移。
        shownCanvas＝螢幕上那張是照哪個畫布框畫的；compositorOn＝現在圖層有沒有套位移 */
@@ -547,7 +551,7 @@ final class FilmBox { var cg: CGImage? }
         let org = CGPoint(x: center.x - bounds.width / 2, y: center.y - bounds.height / 2)
         let vc = viewClip ?? bounds
         backdropBox.frame = vc.offsetBy(dx: org.x, dy: org.y)
-        if let s = sceneRect { backdropImg.frame = s.offsetBy(dx: -vc.minX, dy: -vc.minY) }
+        if let s = liveScene { backdropImg.frame = s.offsetBy(dx: -vc.minX, dy: -vc.minY) }
         backdropBox.isHidden = isHidden || backdropImg.contents == nil || !backdropFresh || sceneRect == nil || anim != nil
         CATransaction.commit()
     }
@@ -1251,7 +1255,7 @@ final class FilmBox { var cg: CGImage? }
                     /* 同一個畫面交易：換上新畫好的這張＋把它對到網頁「現在」的位置（捏合還在動就留剩下的位移，停了就歸零） */
                     CATransaction.begin(); CATransaction.setDisableActions(true)
                     (self.layer as? CAMetalLayer)?.presentsWithTransaction = true
-                    if self.anim == nil { self.applyCompositor(from: frameCanvas, to: self.sceneRect ?? self.canvasRect) } else { self.resetCompositor() }
+                    if self.anim == nil { self.applyCompositor(from: frameCanvas, to: self.liveScene ?? self.canvasRect) } else { self.resetCompositor() }
                     self.shownCanvas = frameCanvas
                     drawable.present()
                     CATransaction.commit()
@@ -1288,6 +1292,8 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "animate", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "qaPurge", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "qaPurgeStat", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "qaTouch", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "gestureStat", returnType: CAPPluginReturnPromise),
     ]
     private var view: ABAICollageLayerView?
     private var memoryObserver: NSObjectProtocol?
@@ -1373,6 +1379,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 v.onPlaced = { [weak self] gen in self?.notifyListeners("placed", data: ["generation": gen]) }
                 v.onError = { [weak self] gen, e in self?.notifyListeners("drawError", data: ["generation": gen, "error": String(e.prefix(300))]) }
                 self.view = v
+                self.installTouch(on: web)
                 self.memoryObserver = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
                     self?.view?.purge(); self?.view?.setNeedsDisplay()
                 }
@@ -1474,6 +1481,11 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         let sentAt = (call.getDouble("sentAt") ?? 0), recvAt = Date().timeIntervalSince1970 * 1000
         let qaNoCube = call.getBool("qaNoCube")
+        let cam: Cam? = call.getObject("cam").flatMap { o in
+            func d(_ k: String) -> CGFloat? { (o[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
+            guard let k = d("k"), let tx = d("tx"), let ty = d("ty"), let cx = d("cx"), let cy = d("cy"), let w = d("w"), let h = d("h"), let mk = d("maxK"), k > 0, w > 0, h > 0, [k, tx, ty, cx, cy, w, h, mk].allSatisfy({ $0.isFinite }) else { return nil }
+            return Cam(on: (o["on"] as? Bool) ?? false, rest: (o["rest"] as? Bool) ?? false, k: k, tx: tx, ty: ty, cx: cx, cy: cy, w: w, h: h, maxK: max(1, mk))
+        }
         ABAICollageLayerView.dbgInc("update")
         DispatchQueue.main.async {
             let probeT0 = CACurrentMediaTime(); defer { MainGapProbe.note("update", probeT0) }
@@ -1494,9 +1506,10 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             v.updateStageFill(stageClip, color: solid?.color)
             v.viewClip = viewClip
             v.canvasRect = canvasRect; v.sceneRect = sceneRect ?? canvasRect; v.moving = moving; v.syncNow = call.getBool("sync") ?? false
+            self.takeCam(cam, scene: v.sceneRect, view: v)
             /* 12/16：位置一變，同一格先用合成器移動螢幕上那張（不等背景重畫） */
             if ABAICollageLayerView.compositorEnabled, v.anim == nil {   // 12/16：位置一變（不只捏合中）同一格就用合成器跟上
-                v.applyCompositor(from: v.shownCanvas, to: v.sceneRect)
+                v.applyCompositor(from: v.shownCanvas, to: v.liveScene)
                 if v.syncNow {   // 同步對帳：這一版的位置下一格就由合成器上屏
                     let unix = Date().timeIntervalSince1970 * 1000 + 1000.0 / 60
                     ABAICollageLayerView.timingLock.lock(); ABAICollageLayerView.syncLog.append([Double(gen), unix]); if ABAICollageLayerView.syncLog.count > 600 { ABAICollageLayerView.syncLog.removeFirst(ABAICollageLayerView.syncLog.count - 600) }; ABAICollageLayerView.timingLock.unlock()
@@ -1620,6 +1633,170 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    // MARK: 12/21 第十二輪：原生直接接兩指捏合（簡易拼圖單一畫面模式）
+    /* 以前：手指 → 網頁算鏡頭 → 過橋送原生 → 原生移照片，實機照片比手指晚 1～3 格（最多差 500 點）。
+       現在：原生自己收觸控、用跟網頁完全一樣的公式算鏡頭（倍率＝起始倍率×兩指距離比、兩指中點對住同一點、平移夾在範圍內），
+       同一格用合成器把畫好的照片移過去。網頁照樣收同樣的觸控、算出一樣的鏡頭、照常重畫變清楚；原生不等它。
+       基準（倍率 1 時整張拼圖的位置）只在網頁「靜止」那一版校正；放手後等網頁靜止那一版到了才交回網頁的位置（兩邊算的一樣，不會跳） */
+    struct Cam { let on: Bool; let rest: Bool; let k, tx, ty, cx, cy, w, h, maxK: CGFloat }
+    private struct Gesture { var ids: [ObjectIdentifier]; let d0, k0, px, py: CGFloat }
+    private var camCfg: Cam?
+    private var restCam: Cam?
+    private var scene0: CGRect?
+    private var gesture: Gesture?
+    private var gestureEnded = false
+    /// 原生最後算的鏡頭（放手後等網頁靜止那一版「追到這裡」才交回）
+    private var gLast: (k: CGFloat, tx: CGFloat, ty: CGFloat)?
+    private var touchRec: TouchTap?
+    private var touchPts: [ObjectIdentifier: CGPoint] = [:]
+    private var touchOrder: [ObjectIdentifier] = []
+    private var gStat: [String: Double] = [:]
+    private func stat(_ k: String, _ v: Double = 1, max m: Bool = false) { gStat[k] = m ? Swift.max(gStat[k] ?? 0, v) : (gStat[k] ?? 0) + v }
+    /// 關掉開關（除錯用）：defaults 的 abaiNativeGesture = false
+    private var nativeGestureAllowed: Bool { (UserDefaults.standard.object(forKey: "abaiNativeGesture") as? Bool) ?? true }
+
+    /// 只觀察觸控、永遠不「辨識成功」：不搶、不延後網頁的觸控（網頁照樣收到同樣的手指）
+    final class TouchTap: UIGestureRecognizer, UIGestureRecognizerDelegate {
+        var onTouches: ((_ phase: Int, _ touches: Set<UITouch>) -> Void)?
+        var onReset: (() -> Void)?
+        override func reset() { super.reset(); onReset?() }
+        override init(target: Any?, action: Selector?) {
+            super.init(target: target, action: action)
+            cancelsTouchesInView = false; delaysTouchesBegan = false; delaysTouchesEnded = false; delegate = self
+        }
+        override func touchesBegan(_ t: Set<UITouch>, with e: UIEvent) { onTouches?(0, t) }
+        override func touchesMoved(_ t: Set<UITouch>, with e: UIEvent) { onTouches?(1, t) }
+        override func touchesEnded(_ t: Set<UITouch>, with e: UIEvent) { onTouches?(2, t); finishIfIdle(e) }
+        override func touchesCancelled(_ t: Set<UITouch>, with e: UIEvent) { onTouches?(2, t); finishIfIdle(e) }
+        private func finishIfIdle(_ e: UIEvent) {
+            let live = (e.allTouches ?? []).filter { $0.phase != .ended && $0.phase != .cancelled }
+            if live.isEmpty, state == .possible { state = .failed }
+        }
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { true }
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy o: UIGestureRecognizer) -> Bool { false }
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRequireFailureOf o: UIGestureRecognizer) -> Bool { false }
+    }
+
+    private func installTouch(on web: WKWebView) {
+        guard touchRec == nil else { return }
+        let r = TouchTap(target: nil, action: nil)
+        r.onTouches = { [weak self, weak web] phase, touches in
+            guard let self = self, let web = web else { return }
+            for t in touches { self.touch(phase, id: ObjectIdentifier(t), at: t.location(in: web)) }
+        }
+        /* 全部手指離開（或系統取消）時清空記住的手指：殘留的手指會讓下一次「兩指」判斷錯 */
+        r.onReset = { [weak self] in
+            guard let self = self else { return }
+            if self.gesture != nil { self.endGesture() }
+            self.touchPts = [:]; self.touchOrder = []
+        }
+        web.addGestureRecognizer(r); touchRec = r
+    }
+
+    /// 網頁每一版都帶鏡頭；靜止那一版拿來校正基準（倍率 1 時整張拼圖的位置），也拿來結束放手後的等待
+    private func takeCam(_ c: Cam?, scene: CGRect?, view v: ABAICollageLayerView) {
+        camCfg = c
+        /* 網頁說這張不能原生接手勢了（不再是單一畫面、進動畫頁…）：手勢中就交回網頁 */
+        if gesture != nil, !(c?.on ?? false) { abortGesture() }
+        guard let c = c, let s = scene, s.width > 0, s.height > 0 else { return }
+        /* 測試用：用基準＋網頁這一版的鏡頭推算整張拼圖位置，跟網頁量到的比（公式對不對） */
+        if let s0 = scene0 { let p = Self.forward(s0, k: c.k, tx: c.tx, ty: c.ty, cam: c)
+            stat("modelErr", Double(Swift.max(abs(p.minX - s.minX), abs(p.minY - s.minY), abs(p.width - s.width), abs(p.height - s.height))), max: true) }
+        guard c.rest else { return }
+        restCam = c
+        scene0 = CGRect(x: c.cx + (s.minX - c.cx - c.tx) / c.k, y: c.cy + (s.minY - c.cy - c.ty) / c.k, width: s.width / c.k, height: s.height / c.k)
+        /* 放手後網頁靜止的這一版到了：交回網頁的位置（記兩邊差多少，應該 ≈ 0） */
+        if gesture == nil, let g = v.gestureScene, let f = gLast, abs(c.k - f.k) < 0.002, abs(c.tx - f.tx) < 1, abs(c.ty - f.ty) < 1 {
+            stat("endDiff", Double(Swift.max(abs(g.minX - s.minX), abs(g.minY - s.minY), abs(g.width - s.width))), max: true)
+            v.gestureScene = nil; gestureEnded = false; stat("handBack")
+        }
+    }
+    static func forward(_ s0: CGRect, k: CGFloat, tx: CGFloat, ty: CGFloat, cam c: Cam) -> CGRect {
+        CGRect(x: c.cx + tx + k * (s0.minX - c.cx), y: c.cy + ty + k * (s0.minY - c.cy), width: k * s0.width, height: k * s0.height)
+    }
+
+    private func touch(_ phase: Int, id: ObjectIdentifier, at p: CGPoint) {
+        switch phase {
+        case 0:
+            touchPts[id] = p; touchOrder.append(id)
+            if gesture != nil { abortGesture(); return }
+            if touchOrder.count == 2 { startGesture() }
+        case 1:
+            guard touchPts[id] != nil else { return }
+            touchPts[id] = p
+            moveGesture()
+        default:
+            touchPts[id] = nil; touchOrder.removeAll { $0 == id }
+            if let g = gesture, g.ids.contains(id) { endGesture() }
+        }
+    }
+    private func startGesture() {
+        guard nativeGestureAllowed, let c = camCfg, c.on, let rc = restCam, scene0 != nil, let v = view, v.anim == nil, ABAICollageLayerView.compositorEnabled,
+              touchOrder.count == 2, let a = touchPts[touchOrder[0]], let b = touchPts[touchOrder[1]] else { stat("notStarted"); return }
+        let stage = CGRect(x: c.cx - c.w / 2, y: c.cy - c.h / 2, width: c.w, height: c.h)
+        guard stage.contains(a), stage.contains(b) else { stat("outside"); return }
+        /* 保險：用基準推算「現在」的整張位置，要跟畫面上那張（網頁最後一版）一致（差 ≤ 1 點）才接手；
+           不一致（例如網頁還在過場）就照舊由網頁帶，絕不在手指剛放上去時跳一下 */
+        if let s0 = scene0, let cur = v.sceneRect {
+            let p = Self.forward(s0, k: rc.k, tx: rc.tx, ty: rc.ty, cam: c)
+            let e = Swift.max(abs(p.minX - cur.minX), abs(p.minY - cur.minY), abs(p.width - cur.width), abs(p.height - cur.height))
+            stat("startErr", Double(e), max: true)
+            if e > 1 { stat("startMismatch"); return }
+        }
+        /* 跟網頁 viewPinchRef 同一套：d0＝兩指距離、px/py＝兩指中點在倍率 1 座標裡的位置 */
+        let mx = (a.x + b.x) / 2 - c.cx, my = (a.y + b.y) / 2 - c.cy
+        gesture = Gesture(ids: [touchOrder[0], touchOrder[1]], d0: Swift.max(1, hypot(a.x - b.x, a.y - b.y)), k0: rc.k,
+                          px: (mx - rc.tx) / rc.k, py: (my - rc.ty) / rc.k)
+        gestureEnded = false; gLast = (rc.k, rc.tx, rc.ty); stat("starts")
+    }
+    private func moveGesture() {
+        guard let g = gesture, let c = camCfg, let s0 = scene0, let v = view, let a = touchPts[g.ids[0]], let b = touchPts[g.ids[1]] else { return }
+        if v.anim != nil { abortGesture(); return }
+        let dist = Swift.max(1, hypot(a.x - b.x, a.y - b.y))
+        let k = Swift.max(1, Swift.min(c.maxK, g.k0 * (dist / g.d0)))
+        let mx = (a.x + b.x) / 2 - c.cx, my = (a.y + b.y) / 2 - c.cy
+        /* 網頁 applyView：平移夾在 ±(倍率-1)×舞台寬高的一半 */
+        let lx = Swift.max(0, (k - 1) * c.w * 0.5), ly = Swift.max(0, (k - 1) * c.h * 0.5)
+        let tx = Swift.max(-lx, Swift.min(lx, mx - g.px * k)), ty = Swift.max(-ly, Swift.min(ly, my - g.py * k))
+        let sc = Self.forward(s0, k: k, tx: tx, ty: ty, cam: c)
+        v.gestureScene = sc; gLast = (k, tx, ty)
+        v.applyCompositor(from: v.shownCanvas, to: sc)
+        stat("moves")
+    }
+    private func endGesture() {
+        guard gesture != nil else { return }
+        gesture = nil; gestureEnded = true; stat("ends")
+        /* 保險：網頁靜止那一版一直沒來（不該發生）→ 1.5 秒後交回網頁的位置 */
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self = self, self.gesture == nil, self.gestureEnded, let v = self.view, v.gestureScene != nil else { return }
+            self.gestureEnded = false; v.gestureScene = nil; self.stat("timeout")
+            v.applyCompositor(from: v.shownCanvas, to: v.sceneRect)
+        }
+    }
+    private func abortGesture() {
+        gesture = nil; gestureEnded = false; stat("aborts")
+        if let v = view, v.gestureScene != nil { v.gestureScene = nil; v.applyCompositor(from: v.shownCanvas, to: v.sceneRect) }
+    }
+
+    /// 專業測試：照網頁送的手指位置餵同一套原生觸控（真手指沒辦法自動化）。type: down/move/up
+    @objc func qaTouch(_ call: CAPPluginCall) {
+        let ty = call.getString("type") ?? "", id = call.getInt("id") ?? 0, x = call.getDouble("x") ?? 0, y = call.getDouble("y") ?? 0
+        DispatchQueue.main.async {
+            self.touch(ty == "down" ? 0 : ty == "move" ? 1 : 2, id: ObjectIdentifier(Self.qaKey(id)), at: CGPoint(x: x, y: y))
+            call.resolve()
+        }
+    }
+    private static var qaKeys: [Int: NSObject] = [:]
+    private static func qaKey(_ i: Int) -> NSObject { if let o = qaKeys[i] { return o }; let o = NSObject(); qaKeys[i] = o; return o }
+    /// 專業測試：原生捏合統計（讀了就歸零）
+    @objc func gestureStat(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            var r: [String: Any] = self.gStat; r["active"] = self.gesture != nil; r["holding"] = self.view?.gestureScene != nil
+            r["on"] = self.camCfg?.on ?? false; r["hasBase"] = self.scene0 != nil
+            self.gStat = [:]; call.resolve(r)
+        }
+    }
+
     @objc func hide(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             self.view?.purge()
@@ -1627,6 +1804,8 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             self.spatialKey = ""; self.work = nil
             self.view?.removeFromSuperview()
             self.view = nil
+            if let t = self.touchRec { t.view?.removeGestureRecognizer(t); self.touchRec = nil }
+            self.gesture = nil; self.gestureEnded = false; self.camCfg = nil; self.restCam = nil; self.scene0 = nil; self.touchPts = [:]; self.touchOrder = []
             if let o = self.memoryObserver { NotificationCenter.default.removeObserver(o); self.memoryObserver = nil }
             /* 12/8 使用者回報：連按特效時照片四周的黑邊一直閃白 —— WKWebView 每切一次不透明，那一格會先露出預設白底。
                延後 1.5 秒切回還是會切（12/9 實機：連按期間 12 次）→ 原生層關掉後 WebView 一直維持透明：

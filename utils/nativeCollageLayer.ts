@@ -65,13 +65,18 @@ async function auditSync(api: LayerApi) {
   const g = globalThis as any; (g.__abaiPinchSyncs ||= []).push(res); if (g.__abaiPinchSyncs.length > 20) g.__abaiPinchSyncs.shift();
   if (maxPt > 2) { try { const { stabilityLog } = await import('./stability'); stabilityLog(`拼圖捏合不同步：${frames} 格裡 ${bad} 格照片跟網頁那層差超過 2 點，最多差 ${res.maxPt} 點、落後 ${maxLag} 版；最差：${worst}`); } catch { /* 記不了就算了 */ } }
 }
+/** 12/21 第十二輪：鏡頭狀態（給原生自己接兩指捏合）。on＝這張可以原生接手勢；rest＝鏡頭靜止（原生拿這版校正基準） */
+export type LayerCam = { on: boolean; rest: boolean; k: number; tx: number; ty: number; cx: number; cy: number; w: number; h: number; maxK: number };
+let camProvider: (() => LayerCam | null) | null = null;
+/** CollageTool 登記：送原生時問現在的鏡頭（倍率、平移、舞台中心與大小、上限、能不能原生接手勢） */
+export function setLayerCamProvider(fn: (() => LayerCam | null) | null) { camProvider = fn; }
 interface LayerApi {
   show(): Promise<void>;
   available(): Promise<{ available: boolean; anim?: boolean; colour?: boolean }>;
   /** 12/13：跟網頁同一個系統時鐘做位移縮放動畫（m＝從「最後位置」到「起點」的變換，WebView 的 CSS 點；start＝開始時間，Unix 毫秒） */
   animate(o: { a: number; d: number; tx: number; ty: number; start: number; delay?: number; dur: number; x1: number; y1: number; x2: number; y2: number }): Promise<void>;
   update(o: { cells: LayerCell[]; generation: number; maskedMargin?: number; backs?: Back[]; solid?: { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number }; cubes?: { key: string; size: number; data?: string; own?: Record<string, unknown>; glob?: Record<string, unknown> }[];
-    spatial?: SpatialMsg; spatialOff?: boolean; workspace?: { l: number; t: number; r: number; b: number }; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; sync?: boolean; sentAt?: number; scene?: { l: number; t: number; w: number; h: number }; canvas?: { l: number; t: number; r: number; b: number } }): Promise<{ missing?: string[]; colourFail?: string[] } | void>;
+    spatial?: SpatialMsg; spatialOff?: boolean; workspace?: { l: number; t: number; r: number; b: number }; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; sync?: boolean; sentAt?: number; scene?: { l: number; t: number; w: number; h: number }; canvas?: { l: number; t: number; r: number; b: number }; cam?: LayerCam }): Promise<{ missing?: string[]; colourFail?: string[] } | void>;
   hide(): Promise<void>;
   syncLog?(): Promise<{ log: number[][]; lat?: number[][] }>;
   /** 專業測試專用：模擬記憶體警告（放掉原生解好的照片並重畫）；qaPurgeStat 拿之後上屏缺照片的格數與多久畫齊 */
@@ -906,6 +911,9 @@ export class NativeCollageLayer {
     const payload = {
       cells, generation, cubes: newCubes, spatial, spatialOff, view, workspace, maskedMargin, moving: moving && !this.lastSolo,
       canvas: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, scene,
+      ...(() => { let c: LayerCam | null = null; try { c = camProvider?.() ?? null; } catch { c = null; }
+        /* 過場動畫中、或量的是代用框（不是畫布真正的位置）：不算靜止，原生不拿來校正 */
+        return c ? { cam: { ...c, rest: c.rest && !this.rectOverride && !(this.animRect && performance.now() < this.animUntil) } } : {}; })(),
       ...(this.lastSolo ? { solid: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom, cr: 10, cg: 10, cb: 10 } } : {}),
     };
     const update = async (extra: Partial<Parameters<LayerApi['update']>[0]>) => {

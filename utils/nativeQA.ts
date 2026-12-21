@@ -2608,12 +2608,18 @@ async function scenarioPro(run: string) {
         const cv = st.querySelector('canvas') as HTMLCanvasElement | null; if (!cv) return { ok: false, detail: '找不到畫布' };
         const r = st.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
         const raf = () => new Promise<number>(res => requestAnimationFrame(res));
-        const pe = (type: string, id: number, px: number, py: number) => ((st.querySelector('canvas') as HTMLCanvasElement | null) ?? cv).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: id, isPrimary: id === 31 }));
+        /* 12/21 第十二輪：簡易拼圖兩指捏合改由原生直接接。自動測試的手指是網頁事件、原生收不到 → 同樣的位置也餵給原生那一套（先原生、再網頁，跟真手指順序一樣） */
+        const nApi: any = simple ? await nativePlugin<any>('NativeCollageLayer').catch(() => null) : null;
+        const pe = (type: string, id: number, px: number, py: number) => {
+          if (nApi?.qaTouch) void nApi.qaTouch({ type: type === 'pointerdown' ? 'down' : type === 'pointermove' ? 'move' : 'up', id, x: px, y: py }).catch(() => {});
+          return ((st.querySelector('canvas') as HTMLCanvasElement | null) ?? cv).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: id, isPrimary: id === 31 }));
+        };
         const vk = () => +(g.__abaiViewT?.()?.k ?? 1);
         lines.push(`（原生：${g.__abaiLayerWhy ? '沒接手：' + g.__abaiLayerWhy : '接手'}）`);
         let recJudge = false;   // 真錄影開成功才為真
         const pinch = async (label: string, from: number, to: number, n = 16) => {
           filmProg(`捏合「${label}」開始`);
+          if (nApi?.gestureStat) await nApi.gestureStat().catch(() => null);   // 歸零
           const syncN0 = (g.__abaiPinchSyncs || []).length; const wm0 = +(g.__abaiLayerState?.webMotion ?? 0);   // 12/15：對帳在放手 0.6 秒後就出來，要從捏合前就記起點（re83～85 錯過）
           let wmFrames = 0, wmGap = 0, wmGapMax = 0; const wmGapAt: string[] = []; const ho0 = (g.__abaiWmHandoff || []).length;
           g.__abaiViewLog = [];
@@ -2680,6 +2686,25 @@ async function scenarioPro(run: string) {
               /* 12/15 使用者：快速捏合對不上「很嚴重」→ 拿掉已知不判，一律算 */
               /* 12/20 改嚴：真錄影抓不到 Metal 層慢一格，阿白肉眼看得到 → 逐格判定一律算，不再降為參考 */
               lines.push(...tmp); if (!good) ok = false; } }
+          /* 12/21 第十二輪：原生直接接手勢 —— 有沒有真的接手、公式推算的位置跟網頁量到的差多少、放手後交回有沒有對上（不能逾時硬交、不能跳） */
+          let nativeLed = false;
+          if (nApi?.gestureStat) {
+            const acc: any = {}; const tg = performance.now();
+            /* 讀了會歸零：每次讀到的次數累加、誤差取最大；等到原生交回（不在手勢中、沒抓著位置）或 2 秒 */
+            while (performance.now() - tg < 2000) { const gs: any = await nApi.gestureStat().catch(() => null); if (!gs) break;
+              for (const [k, v] of Object.entries(gs)) { if (typeof v !== 'number') { acc[k] = v; continue; }
+                acc[k] = /Err|Diff/.test(k) ? Math.max(acc[k] ?? 0, v) : (acc[k] ?? 0) + v; }
+              if (!gs.holding && !gs.active) break; await sleep(100); }
+            nativeLed = (acc.moves ?? 0) > 0;
+            const why: string[] = [];
+            if (!nativeLed) why.push(`原生沒有接手勢（on ${acc.on}、有基準 ${acc.hasBase}、沒開始 ${acc.notStarted ?? 0}、手指在舞台外 ${acc.outside ?? 0}、開始位置對不上 ${acc.startMismatch ?? 0}）`);
+            if ((acc.timeout ?? 0) > 0) why.push('放手後等不到網頁追上、逾時硬交回（會跳）');
+            if ((acc.endDiff ?? 0) > 1) why.push(`放手交回時原生跟網頁差 ${(+acc.endDiff).toFixed(1)} 點`);
+            if ((acc.modelErr ?? 0) > 1) why.push(`原生推算位置跟網頁量到的差 ${(+acc.modelErr).toFixed(1)} 點`);
+            if ((acc.aborts ?? 0) > 0) why.push(`中途放棄 ${acc.aborts} 次`);
+            if (why.length) ok = false;
+            lines.push(`${why.length ? '✗' : '✓'} 原生直接接捏合（${label}）：開始 ${acc.starts ?? 0} 次、跟手更新 ${acc.moves ?? 0} 次、交回 ${acc.handBack ?? 0} 次、開始誤差 ${(+(acc.startErr ?? 0)).toFixed(2)} 點、推算誤差 ${(+(acc.modelErr ?? 0)).toFixed(2)} 點、交回差 ${(+(acc.endDiff ?? 0)).toFixed(2)} 點${why.length ? '：' + why.join('、') : ''}`);
+          }
           /* 12/15 捏合同步對帳：原生每格真正上屏那一刻，照片框跟網頁那層差幾點（原生上屏時間 vs 網頁送出時間） */
           { const n0 = syncN0; const t1 = performance.now();
             while (performance.now() - t1 < 2500 && (g.__abaiPinchSyncs || []).length === n0) await sleep(100);
@@ -2690,7 +2715,9 @@ async function scenarioPro(run: string) {
               /* 12/21 第十輪：簡易拼圖（編輯裡的拼圖）手勢中一律原生畫，不能改由網頁同一層畫（使用者：編輯後縮放怪、照片跳） */
               if (simple && wm > 0) { ok = false; lines.push(`✗ 簡易拼圖捏合中改成網頁自己畫照片 ${wm} 格（應該一直原生畫）`); }
               /* 12/20 手勢中網頁同一層畫照片（setWebMotion）：原生在網頁照片底下、看不到，它慢幾版不影響畫面 → 只記參考，畫面以逐格錄影判 */
-              const bad = (ps.maxPt > 2 || ps.frames === 0) && wm === 0; if (bad) ok = false;   // 12/20 改嚴：基準實測差到 223 點，一律算
+              /* 12/21 第十二輪：原生直接接手勢時原生跑在網頁前面（照片跟手指走、不等網頁），這個「原生 vs 網頁送的版本」差只當參考 */
+              const bad = (ps.maxPt > 2 || ps.frames === 0) && wm === 0 && !nativeLed; if (bad) ok = false;   // 12/20 改嚴：基準實測差到 223 點，一律算
+              if (nativeLed) lines.push(`（原生直接接手勢：照片跟手指走、比網頁早，下面的同步差只是參考）`);
               if (wm > 0) lines.push(`（手勢中網頁同一層畫照片 ${wm} 格：原生在底下，下面的同步差只是參考）`);
               lines.push(`${bad ? '✗' : '✓'} 捏合中照片跟網頁那層同步（${label}）：${ps.frames} 格裡差超過 2 點的 ${ps.badFrames} 格、最多差 ${ps.maxPt} 點、落後最多 ${ps.maxLag} 版（要 ≤2 點）；${ps.worst}`); } }
           /* 12/21：手勢中同一層畫照片時網頁畫布要蓋滿；放手後等原生靜下來才交回（不是等到逾時硬交） */

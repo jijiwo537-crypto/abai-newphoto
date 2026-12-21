@@ -55,7 +55,7 @@ import { StableSceneTiles, SCENE_TILE_MAX_PIXELS, type SceneWindow } from '../ut
 import {drawCoveredPhoto} from '../utils/coveredPhoto';
 import { scenePixelEdge } from '../utils/scenePixelGrid';
 import { GuidedWindowGpu, readGpuWindow } from '../utils/guidedWindowGpu';
-import { setCoarseCube, setWebMotion, isWebMotion, punchWorking, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, type LayerSpatial } from '../utils/nativeCollageLayer';
+import { setCoarseCube, setWebMotion, isWebMotion, punchWorking, setLayerCamProvider, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, type LayerSpatial } from '../utils/nativeCollageLayer';
 import { nativePathOf, rememberNativePath } from '../utils/nativeBridge';
 import { surfaceGl } from '../utils/fxSurfaceGl';
 import {emptyCellSeparators,SOLID_PLUS_PATH} from '../utils/photoCellChrome';
@@ -4157,6 +4157,21 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
      原生單一畫面模式照片由原生用原圖直接畫到螢幕解析度，網頁畫布只剩透明的介面，不受那個預算限制 → 放大上限給到 6 倍 */
   const soloViewRef = useRef(false);
   const soloWmOkRef = useRef(false);
+  /* 12/21 第十二輪（使用者：改成原生直接接手勢）：簡易拼圖單一畫面模式（照片全由原生畫、網頁那層透明）兩指捏合由原生自己接、
+     同一格移照片；網頁照樣收同樣的觸控算出一樣的鏡頭（照常重畫變清楚）。這裡告訴原生現在的鏡頭、舞台、上限、能不能接、是不是靜止 */
+  useEffect(() => {
+    if (!simple) return;
+    setLayerCamProvider(() => {
+      const el = stageRef.current; if (!el) return null;
+      const r = el.getBoundingClientRect(), v = viewTRef.current;
+      let allowed = true; try { allowed = localStorage.getItem('abaiNativeGesture') !== '0'; } catch { /* 無痕 */ }
+      const on = allowed && soloViewRef.current && activeTabRef.current !== 'motion' && !motionLockRef.current;
+      const rest = !viewPinchRef.current && !pendingViewRef.current && !viewFrameRef.current && performance.now() >= wheelUntilRef.current;
+      return { on, rest, k: v.k, tx: v.tx, ty: v.ty, cx: r.left + r.width / 2, cy: r.top + r.height / 2, w: r.width, h: r.height, maxK: 6 };
+    });
+    return () => setLayerCamProvider(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [simple]);
   /** 這張拼圖在預算內能畫到的最大畫布倍率 */
   const maxPreviewScale = useCallback(() => {
     if (!imageState) return 1;
