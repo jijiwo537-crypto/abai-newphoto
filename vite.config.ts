@@ -100,14 +100,10 @@ export default defineConfig(() => {
       },
       // 用相對路徑輸出，網站放在網域根目錄或 GitHub Pages 的 /<repo>/ 子路徑都能正常載入
       base: './',
-      // 第二個頁面 order.html：調整圖案／圖形排列順序用的小工具（給主人排好再把順序貼回來）
       build: {
         rollupOptions: {
           input: {
             main: path.resolve(__dirname, 'index.html'),
-            order: path.resolve(__dirname, 'order.html'),
-            // 第三個頁面 animation-tuner.html：調整每個動畫的預設參數（預覽就是真正的創意拼圖）
-            animationTuner: path.resolve(__dirname, 'animation-tuner.html'),
             // 原生拼圖畫面的畫圖引擎頁（只畫拼圖、沒有介面；原生用 WKWebView 開它，見 utils/collageRendererPage.ts）
             collageRenderer: path.resolve(__dirname, 'collage-renderer.html'),
           },
