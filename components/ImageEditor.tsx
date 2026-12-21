@@ -1,8 +1,9 @@
+import { useEditorHistory, useEditorSave, EditorSaveProgress } from './EditorShell';
 import { slideBack, revealBack } from '../utils/pageTransition';
 import { dropImgOnUnmount } from '../utils/imgRelease';
 import { haptic } from '../utils/haptics';
 import { SLIDER_DOUBLE_TAP_EVENT } from '../utils/sliderTouch';
-import { BusyLayer, HeldBusy } from './BusyLayer';
+import { BusyLayer } from './BusyLayer';
 import { loadPresets, storePresets, presetParamsOf, nextPresetNumber, MAX_PRESETS, type UserPreset } from '../utils/userPresets';
 import { loadCustomLuts, importCustomLut, removeCustomLut, type CustomLut } from '../utils/customLuts';
 import { pickCustomLutFiles, type LutFileSelection } from '../utils/customLutPicker';
@@ -338,14 +339,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const userGrainRef = useRef({ grain: 0, colorNoise: 40, colorNoise2: 0 });
   const userHalationRef = useRef<number>(50);
   const [showOriginal, setShowOriginal] = useState(false);
-  const [saveState, setSaveState] = useState<'idle' | 'processing' | 'success'>('idle');
-  const saveRequestRef = useRef(0);
-  const saveBusyRef = useRef(false);
-  /** 存檔中就等存完（背景工作在每一步之前都先等一下：不跟存檔搶記憶體、搶原生佇列） */
-  const waitSaveIdle = () => new Promise<void>(res => {
-    const check = () => { if (!saveBusyRef.current) res(); else window.setTimeout(check, 300); };
-    check();
-  });
+  const { saveState, setSaveState, saveRequestRef, saveBusyRef, waitSaveIdle } = useEditorSave();
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const editorHeaderRef = useRef<HTMLElement | null>(null);
   const [exportFormat, setExportFormat] = useState<'png' | 'jpg' | 'heic'>('png');
@@ -557,20 +551,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   useEffect(()=>{let active=true;void warmLowfiLut().then(()=>{if(active){setLutReadyTick(t=>t+1);setParams(p=>({...p}));}}).catch(console.error);return()=>{active=false;};},[]);
   /** 濾鏡檔載好了，但畫面還沒用它算過 —— 轉圈要撐到那一輪畫完 */
   const pendingLutPaintRef = useRef<string | null>(null);
-  const [history, setHistory] = useState<HistoryItem[]>([]);
-  const [historyIndex, setHistoryIndex] = useState(-1);
-  /* 陣列與游標各自用 setState 更新的話，同一拍被呼叫兩次（例如點濾鏡時
-     選取與載入完成各記一次）就會「只多一筆、游標卻加了兩次」——
-     游標指到陣列外，撤銷就會少退一步、重做整個按不動。
-     所以真正的值放在 ref，setState 只是拿來重繪。 */
-  const historyRef = useRef<HistoryItem[]>([]);
-  const historyIdxRef = useRef(-1);
-  const writeHistory = (arr: HistoryItem[], idx: number) => {
-    historyRef.current = arr;
-    historyIdxRef.current = idx;
-    setHistory(arr);
-    setHistoryIndex(idx);
-  };
+  const { history, historyIndex, historyRef, historyIdxRef, writeHistory } = useEditorHistory();
   const [finalImage, setFinalImage] = useState<string | null>(null);
   /** 批量編輯時，一次存出來的所有成品 */
   const [finalImages, setFinalImages] = useState<string[]>([]);
@@ -11652,7 +11633,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       )}
       {saveState === 'processing' && (
         /* 「儲存中」從按下去到存進相簿是同一個元素，動畫一路播完（見 HeldBusy） */
-        <HeldBusy label={'儲存中'} />
+        <EditorSaveProgress />
       )}
     </div>
   );
