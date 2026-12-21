@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { webkit } from '@playwright/test';
+import { chromium, webkit } from '@playwright/test';
 
-const browser = await webkit.launch();
+// ABAI_BROWSER=chrome：這台沒裝測試用 WebKit 時改用系統的 Chrome
+const browser = process.env.ABAI_BROWSER === 'chrome' ? await chromium.launch({channel:'chrome'}) : await webkit.launch();
 const withSamples = process.env.ABAI_TEMPLATE_SAMPLES === '1';
 const url = new URL(process.env.ABAI_TEST_URL || 'http://127.0.0.1:46809/');
 const makePage = async () => {
@@ -88,9 +89,9 @@ try {
   assert.ok(ramp.slice(-9).every(v=>v>=25.75));
   const shelf = p.locator('.template-library');
   const cards = shelf.locator('[data-home-template]');
-  assert.equal(await cards.count(),30);
-  assert.equal(new Set(await cards.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-home-template')))).size,30);
-  assert.equal(await cards.locator('.template-collage-cover').count(),20);
+  assert.equal(await cards.count(),24);
+  assert.equal(new Set(await cards.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-home-template')))).size,24);
+  assert.equal(await cards.locator('.template-collage-cover').count(),14);
   assert.equal(await cards.locator('.template-compare').count(),6);
   assert.equal(await cards.locator('.template-page-cover').count(),4);
   if (withSamples) {
@@ -107,7 +108,7 @@ try {
     assert.equal(await shelf.locator('img').count(),0);
   }
   assert.equal(await shelf.getByRole('heading',{level:3}).count(),0);
-  const still = card(p,'slow-morning'), edit = card(p,'edit-contrast'), pages = card(p,'sequence-two');
+  const still = card(p,'slow-morning'), edit = card(p,'edit-contrast'), pages = card(p,'sequence-six');
   const coverA=await still.locator('.template-library-cover').boundingBox(), coverB=await edit.locator('.template-library-cover').boundingBox();
   assert.ok(coverA && coverB && Math.abs(coverA.y-coverB.y)<1 && coverB.height-coverA.height>50);
   const action = still.getByRole('button',{name:'使用',exact:true});
@@ -149,7 +150,9 @@ try {
 
   console.log('Testing personal previews');
   await choose(p, still.locator('[data-template-sample]').first(),photo);
-  await still.locator('img[src^="data:"]').waitFor();
+  // 第一張上傳的照片要鋪滿所有格子
+  await still.locator('img[src^="data:"]').first().waitFor();
+  assert.equal(await still.locator('img[src^="data:"]').count(),2);
   const star = still.getByRole('button',{name:'收藏模板'});
   assert.equal(await star.getAttribute('data-haptic'),'tick');
   await star.scrollIntoViewIfNeeded();
@@ -169,7 +172,8 @@ try {
   assert.equal(await cards.count(),1);
   await p.reload();
   await openTemplates(p);
-  await still.locator('img[src^="data:"]').waitFor();
+  await still.locator('img[src^="data:"]').first().waitFor();
+  assert.equal(await still.locator('img[src^="data:"]').count(),2);
   assert.equal(await star.getAttribute('aria-pressed'),'true');
 
   // Content from page 2 is separate, and native scroll position updates the page indicator.
@@ -180,19 +184,19 @@ try {
     const css = getComputedStyle(node);
     return css.width === css.height && css.borderRadius === '50%';
   })));
-  const three = card(p,'sequence-three');
+  const three = card(p,'sequence-seven');
   const pointSizes = () => three.locator('.template-page-dots span').evaluateAll(nodes =>
     nodes.map(el => { const r=el.getBoundingClientRect();return [r.width,r.height,r.x+r.width/2]; }));
-  for (const selected of [0,1,2]) {
-    await three.locator('[data-template-page-track]').evaluate((el,i) => { el.scrollLeft=el.clientWidth*i; },selected);
+  for (const selected of [0,3,6]) {
+    await three.locator('[data-template-page-track]').evaluate((el,i) => { el.scrollLeft=(el.clientWidth+2)*i; },selected);
     await three.locator('.template-page-dots button').nth(selected).and(three.locator('[aria-current=page]')).waitFor();
     const points = await pointSizes();
-    assert.equal(points.length,3);
+    assert.equal(points.length,7);
     assert.ok(points.every(([w,h])=>w===h));
     assert.equal(points[selected][0],5.5);
-    for (let i=0;i<3;i++) {
-      for (let j=0;j<3;j++)
-        if (Math.abs(i-selected)<Math.abs(j-selected)) assert.ok(points[i][0]>points[j][0]);
+    for (let i=0;i<7;i++) {
+      for (let j=0;j<7;j++)
+        if (Math.abs(i-selected)<Math.abs(j-selected)) assert.ok(points[i][0]>=points[j][0]);
       if (i>0) assert.ok(Math.abs(points[i][2]-points[i-1][2]-10)<0.05);
     }
   }
@@ -206,7 +210,7 @@ try {
     el.scrollTo({ left:-2*el.clientWidth, behavior:'instant' }); await frame();
     const first = {offset:el.scrollLeft, exposed:sample(0).left-el.getBoundingClientRect().left};
     el.scrollTo({ left:9*el.clientWidth, behavior:'instant' }); await frame();
-    const last = {distance:el.scrollWidth-el.clientWidth-el.scrollLeft, exposed:el.getBoundingClientRect().right-sample(2).right};
+    const last = {distance:el.scrollWidth-el.clientWidth-el.scrollLeft, exposed:el.getBoundingClientRect().right-sample(6).right};
     return {values,first,last};
   });
   assert.deepEqual(pagingBounds.values,{horizontal:'none',vertical:'auto',snap:'x mandatory'});
@@ -214,15 +218,28 @@ try {
   console.log('Testing page 2 preview');
   await choose(p,pages.getByRole('button',{name:'選擇預覽照片：第 2 頁'}),photo);
   await pages.locator('.template-page-slide').nth(1).locator('img[src^="data:"]').waitFor();
-  const resting = pages.locator('.template-page-resting-image[src^="data:"]');
-  await resting.waitFor();
-  assert.ok(await resting.evaluate(img => {
-    const a=img.getBoundingClientRect(), b=img.parentElement.getBoundingClientRect();
-    return Math.abs(a.left-b.left)<.03 && Math.abs(a.right-b.right)<.03
-      && getComputedStyle(img).pointerEvents==='none' && getComputedStyle(img).objectFit==='cover';
-  }));
-
-  assert.equal(await pages.locator('.template-page-slide').nth(0).locator('img').count(),withSamples ? 1 : 0);
+  // 第一張鋪滿每一頁；停在每一頁時左右邊緣都是自己這一頁的照片；停在兩頁中間時整排都有照片（不閃黑）
+  assert.equal(await pages.locator('.template-page-slide img').count(),6);
+  await pages.scrollIntoViewIfNeeded();
+  const edges = await pages.locator('[data-template-page-track]').evaluate(async el => {
+    const wait = () => new Promise(done => setTimeout(done,150));
+    const hit = (x) => { const r=el.getBoundingClientRect();
+      const node=document.elementsFromPoint(r.left+x,r.top+r.height/2).find(n=>n.tagName==='IMG'&&el.contains(n));
+      return node ? [...el.children].indexOf(node.closest('.template-page-slide')) : -1; };
+    const bad=[], step=el.clientWidth+2, width=el.getBoundingClientRect().width;
+    for (let i=0;i<6;i++) {
+      el.scrollTo({left:step*i,behavior:'instant'}); await wait();
+      for (const x of [.2,width/2,width-.2]) if (hit(x)!==i) bad.push([i,x,hit(x)]);
+    }
+    el.style.scrollSnapType='none';
+    for (const part of [.1,.33,.5,.77]) {
+      el.scrollTo({left:step*(2+part),behavior:'instant'}); await wait();
+      for (let x=.5;x<width;x+=1) if (hit(x)<0) bad.push(['gap',part,x]);
+    }
+    el.style.scrollSnapType='';
+    return bad;
+  });
+  assert.deepEqual(edges,[]);
   await pages.getByRole('button',{name:'第 1 頁',exact:true}).click();
   await pages.locator('button[aria-label="第 1 頁"][aria-current=page]').waitFor();
 
@@ -300,8 +317,8 @@ try {
   if (process.env.ABAI_SCREENSHOT) { await openTemplates(p); await p.screenshot({path:process.env.ABAI_SCREENSHOT}); }
 
   console.log('Testing collage use');
-  await choose(p,card(p,'grid-06-01').getByRole('button',{name:'使用',exact:true}),photo);
-  await p.locator('[data-creative-stage][data-photo-count="6"][data-photo-template-index="1"][data-canvas-ratio="3:4"]').waitFor();
+  await choose(p,card(p,'afterglow').getByRole('button',{name:'使用',exact:true}),photo);
+  await p.locator('[data-creative-stage][data-photo-count="3"][data-photo-template-index="5"][data-canvas-ratio="3:4"]').waitFor();
   await p.locator('[data-creative-import-loading]').waitFor({state:'hidden'});
   await p.close();
 
@@ -332,5 +349,5 @@ try {
     return {passed:false,seen};
   });
   assert.ok(editorPixels.passed,JSON.stringify(editorPixels.seen));
-  console.log('Empty covers, personal preview persistence, stars, 2-page swipe, actual grayscale automatic comparison, and all 3 template use paths passed');
+  console.log('Empty covers, personal preview persistence, stars, multi-page swipe, actual grayscale automatic comparison, and all 3 template use paths passed');
 } finally { await browser.close(); }

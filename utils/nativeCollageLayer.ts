@@ -654,6 +654,18 @@ export class NativeCollageLayer {
     if (!this.api?.overlay || !this.shown) return false;
     try { return !!(await this.api.overlay(o)).ok; } catch { return false; }
   }
+  private lastUpdate: Promise<unknown> | null = null;
+  /** 12/22 實機（51c35fe9 創意拼圖捏合 0/10 接到）：上層圖交到原生時畫面是靜止的、位置沒變，track() 不會送 →
+      原生手上的鏡頭一直寫著「沒有可用的上層圖」，每次捏合都不接。這裡不管位置有沒有變都把現在的鏡頭送一次，
+      原生真的收下才回 true（網頁等到這時候才算「原生接得住」，兩邊的判斷不會不一樣） */
+  async syncCam(): Promise<boolean> {
+    if (!this.shown || !this.last || this.disposed || this.endPending || this.pendingAnim || performance.now() < this.animUntil) return false;
+    const before = this.gen; sendWhy = 'cam'; this.send(this.last.canvas, this.last.cells);
+    if (this.gen === before) return false;
+    const generation = this.gen;
+    if (this.showing) await this.showing; else await this.lastUpdate;
+    return this.shown && !this.disposed && this.gen === generation;
+  }
   overlayOff() { try { void this.api?.overlayOff?.(); } catch { /* 舊版沒有 */ } }
   /** 12/14 re77（導入 4 張 4800 萬像素：讀取中收掉那一刻整片黑）：等原生真的把這些照片畫出來（或逾時）。
       原生照片層還沒開（第一格還沒送）也一起等；從頭到尾都沒開＝網頁自己畫，不用等 */
@@ -974,7 +986,7 @@ export class NativeCollageLayer {
       const anim = this.pendingAnim; this.pendingAnim = null;
       const go = () => update({ ...(anim ? { anim } : {}), ...(qa !== undefined ? { qaNoCube: !!qa } : {}) }).catch(() => {});
       if (this.showing) enqueue(this.showing.then(go, go));
-      else void go();
+      else this.lastUpdate = go();
     }
   }
 

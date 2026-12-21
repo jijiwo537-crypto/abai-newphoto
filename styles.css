@@ -713,10 +713,12 @@ html.booting .home-tile-in, html.booting .home-tile-in > *, html.booting .home-t
 .home-recommendation-tile { border-radius: var(--abai-home-card-radius); border: 0; }
 .template-sample { display: grid; place-items: center; width: 100%; height: 100%; color: #929292; background: transparent; }
 .template-sample img { width: 100%; height: 100%; object-fit: cover; }
-.template-page-track { display: flex; position: absolute; inset: 0; overflow: auto hidden; scrollbar-width: none; scroll-snap-type: x mandatory; overscroll-behavior-x: none; }
+.template-page-track { display: flex; gap: 2px; position: absolute; inset: 0; overflow: auto hidden; scrollbar-width: none; scroll-snap-type: x mandatory; overscroll-behavior-x: none; }
 .template-page-track::-webkit-scrollbar { display: none; }
-.template-page-slide { flex: 0 0 100%; height: 100%; scroll-snap-align: start; }
-.template-page-resting-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #151515; pointer-events: none; }
+.template-page-slide { flex: 0 0 100%; height: 100%; scroll-snap-align: start; scroll-snap-stop: always; }
+/* 照片左右各多 1px，剛好補滿頁間的 2px；自己一層，捲動時不必重畫 */
+.template-page-slide .template-sample img { width: calc(100% + 2px); max-width: none; margin-inline: -1px; will-change: transform; }
+.template-page-slide:last-child .template-sample img { width: calc(100% + 1px); margin-right: 0; }
 .template-page-dots { position: absolute; inset-inline: 0; bottom: 2px; display: flex; justify-content: center; pointer-events: none; }
 .template-page-dots button { display: grid; place-items: center; width: 10px; height: 25px; pointer-events: auto; }
 .template-page-dots button:focus-visible { outline-offset: -1px; }

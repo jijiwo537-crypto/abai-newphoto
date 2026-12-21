@@ -21,6 +21,16 @@ function defaultPreview(item: HomeTemplate, slot: number): TemplatePreview | und
 type Previews = Record<string, TemplatePreview>;
 type PreviewTarget = { item: HomeTemplate; slot: number };
 const slotKey = (item: HomeTemplate, slot: number) => `${item.id}:${slot}`;
+/** 第一張上傳的照片：先鋪滿所有格子（頁），一次就看得到效果；之後點哪一格就只換那一格 */
+const fillKey = (item: HomeTemplate) => `${item.id}:fill`;
+const ownPreview = (previews: Previews, item: HomeTemplate, slot: number): TemplatePreview | undefined => {
+  const own = previews[slotKey(item, slot)] ?? previews[fillKey(item)];
+  if (own) return own;
+  // 舊版只存了某一格：拿最前面那一張鋪滿
+  for (let i = 0; i < item.count; i++) { const other = previews[slotKey(item, i)]; if (other) return other; }
+  return undefined;
+};
+const previewOf = (previews: Previews, item: HomeTemplate, slot: number) => ownPreview(previews, item, slot) ?? defaultPreview(item, slot);
 function loadFavorites(): Set<string> {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(FAVORITES_KEY) || '[]');
@@ -33,36 +43,31 @@ function Sample({ src, label, onPick, icon = 'plus' }: {
   src?: string; label: string; onPick: () => void; icon?: 'plus' | 'image';
 }) {
   return <button type="button" className="template-sample" data-template-sample aria-label={label} onClick={onPick}>
-    {src ? <img src={src} alt="" draggable={false} decoding="async" loading="lazy" /> : icon === 'image'
+    {src ? <img src={src} alt="" draggable={false} decoding="sync" /> : icon === 'image'
       ? <ImagePlus size={21} strokeWidth={1.3} aria-hidden="true" />
       : <Plus size={17} strokeWidth={1.35} aria-hidden="true" />}
   </button>;
 }
 
+/** 頁與頁之間 2px，由兩邊的照片各多畫 1px 補滿（styles.css 的 .template-page-slide）：
+    停下來時就算捲動位置差不到 1px，露出來的也是自己這一頁，不是隔壁頁。
+    照片一開始就全部載好、各自一層，滑動途中不換圖、不補圖，所以不會閃黑。 */
+const PAGE_GAP = 2;
+
 function SwipePages({ item, previews, pick }: { item: MultiPageTemplate; previews: Previews; pick: (slot: number) => void }) {
   const track = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(0);
-  const [settled, setSettled] = useState(true);
-  const settleTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(settleTimer.current), []);
-  const restingPhoto = (previews[slotKey(item, active)] ?? defaultPreview(item, active))?.original;
   const status = (i: number) => `第 ${i + 1} 頁`;
   return <div className="template-library-cover template-page-cover" style={{ aspectRatio: item.ratio.replace(':', ' / ') }}>
       <div ref={track} className="template-page-track" data-template-page-track
         onScroll={e => {
           const el = e.currentTarget;
-          setSettled(false);
-          if (el.clientWidth) setActive(Math.max(0, Math.min(item.count - 1, Math.round(el.scrollLeft / el.clientWidth))));
-          window.clearTimeout(settleTimer.current);
-          settleTimer.current = window.setTimeout(() => setSettled(true), 120);
+          if (el.clientWidth) setActive(Math.max(0, Math.min(item.count - 1, Math.round(el.scrollLeft / (el.clientWidth + PAGE_GAP)))));
         }}>
         {Array.from({ length: item.count }, (_, i) => <div key={i} className="template-page-slide">
-          <Sample src={(previews[slotKey(item, i)] ?? defaultPreview(item, i))?.original} label={`${t('選擇預覽照片')}：${status(i)}`} onPick={() => pick(i)} icon="image" />
+          <Sample src={previewOf(previews, item, i)?.original} label={`${t('選擇預覽照片')}：${status(i)}`} onPick={() => pick(i)} icon="image" />
         </div>)}
       </div>
-      {/* A single cover fills the viewport once native snapping has stopped.
-          Do not show fractional strips from the neighbouring slide at rest. */}
-      {settled && restingPhoto && <img className="template-page-resting-image" src={restingPhoto} alt="" aria-hidden="true" decoding="async" loading="lazy" draggable={false} />}
       <div className="template-page-dots" role="group" aria-label={t('預覽頁數')}>
         {Array.from({ length: item.count }, (_, i) => {
           const distance = Math.abs(active - i);
@@ -164,11 +169,11 @@ function TemplateCard({ item, previews, favorite, onStar, onUse, onPick }: {
   const count = item.kind === 'pages' ? `${item.count} 頁` : `${item.count} ${t('張照片')}`;
   return <article className="template-library-card" aria-label={`${type} · ${count} · ${item.ratio}`} data-home-template={item.id}>
     {item.kind === 'pages' ? <SwipePages item={item} previews={previews} pick={onPick} />
-      : item.kind === 'edit' ? <CompareCover ratio={item.ratio} value={previews[slotKey(item, 0)] ?? defaultPreview(item, 0)} pick={() => onPick(0)} />
+      : item.kind === 'edit' ? <CompareCover ratio={item.ratio} value={previewOf(previews, item, 0)} pick={() => onPick(0)} />
       : <div className="template-library-cover template-collage-cover" style={{ aspectRatio: item.ratio.replace(':', ' / ') }}>
         {homeTemplateRects(item).map((r, i) => <div key={i} className="template-library-cover-cell" style={{
           left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%`,
-        }}><Sample src={(previews[slotKey(item, i)] ?? defaultPreview(item, i))?.original} label={`選擇第 ${i + 1} 格預覽照片`} onPick={() => onPick(i)} /></div>)}
+        }}><Sample src={previewOf(previews, item, i)?.original} label={`選擇第 ${i + 1} 格預覽照片`} onPick={() => onPick(i)} /></div>)}
       </div>}
     <div className="template-library-actions">
       <button type="button" aria-pressed={favorite} aria-label={t('收藏模板')} className="template-library-star" data-haptic="tick" onClick={onStar}>
@@ -222,7 +227,8 @@ export function HomeTemplateGallery({ onUse }: { onUse: (item: HomeTemplate) => 
       processing.current = true;
       setNotice('');
       try {
-        const key = slotKey(choice.item, choice.slot);
+        const key = choice.item.kind !== 'edit' && !ownPreview(previews, choice.item, choice.slot)
+          ? fillKey(choice.item) : slotKey(choice.item, choice.slot);
         const preview = await createTemplatePreview(file, choice.item);
         if (mounted.current) setPreviews(current => ({ ...current, [key]: preview }));
         try { await saveTemplatePreview(key, preview); }

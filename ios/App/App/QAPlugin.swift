@@ -628,7 +628,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                     return out
                 }
                 let da = detail(A.px), db = detail(B.px)
-                let r = zip(da, db).filter { max($0, $1) > 2 }.map { $0 / max(0.01, $1) }.sorted()
+                let r = zip(da, db).filter { max($0, $1) > 1.2 }.map { $0 / max(0.01, $1) }.sorted()
                 call.resolve(["ratio": r.isEmpty ? 0 : r[r.count / 2], "tiles": r.count, "all": da.count])
             }
         }

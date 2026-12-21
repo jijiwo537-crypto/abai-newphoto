@@ -4137,7 +4137,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const nativeOwnsPinch = () => {
     if (jsOwnsGestureRef.current && activePointers.current.size) return false;   // 只限這一次手勢（放手後不影響下一次）   // 原生回報這次沒接到：整次手勢網頁自己來
     if (activeTabRef.current === 'motion' || motionLockRef.current || !nativeLayerRef.current?.active) return false;
-    if (simple ? !soloViewRef.current : !ovFresh()) return false;   // 創意拼圖：原生手上要有網頁現在這一版那層的圖
+    if (simple ? !soloViewRef.current : !(ovFresh() && ovCamRef.current === overlayAckRef.current)) return false;   // 創意拼圖：原生手上要有網頁現在這一版那層的圖
     try { if (localStorage.getItem('abaiNativeGesture') === '0') return false; } catch { /* 無痕 */ }
     return true;
   };
@@ -4148,6 +4148,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const jsOwnsGestureRef = useRef(false), fitAnsweredRef = useRef(false);
   const unhideNow = () => { if (revealTimerRef.current) { clearTimeout(revealTimerRef.current); revealTimerRef.current = 0; }
     const fr = motionFrameRef.current; if (fr) fr.style.visibility = ''; nativeHiddenRef.current = false; };
+  /** 原生的鏡頭已經知道「可以用哪一版上層圖」（見 NativeCollageLayer.syncCam）；同時只送一次 */
+  const ovCamRef = useRef(0), ovCamBusyRef = useRef(false);
+  const syncOverlayCam = (seq: number) => {
+    if (ovCamBusyRef.current || activePointers.current.size) return; ovCamBusyRef.current = true;
+    void (nativeLayerRef.current?.syncCam() ?? Promise.resolve(false)).catch(() => false).then(ok => { ovCamBusyRef.current = false; if (ok && overlayAckRef.current === seq) ovCamRef.current = seq; });
+  };
   const ovFresh = () => overlayAckRef.current > 0 && (activePointers.current.size ? downFreshRef.current : overlayAckRef.current === paintSeqRef.current);
   const nativeHiddenRef = useRef(false), revealTimerRef = useRef(0);
   const revealAfterNativeRef = useRef<(() => void) | null>(null);
@@ -4174,6 +4180,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       if (!L?.active || !cv || !el || activeTabRef.current === 'motion' || motionLockRef.current) return;
       const seq = paintSeqRef.current; const g = globalThis as any;
       g.__abaiOv = { seq, sent: overlaySentRef.current, ack: overlayAckRef.current, idleMs: Math.round(performance.now() - paintAtRef.current), pos: cv.style.position || '-', w: cv.width, ptr: activePointers.current.size, why: g.__abaiOv?.why ?? '' };
+      if (overlayAckRef.current === seq && ovCamRef.current !== seq && !viewPinchRef.current && !nativeHiddenRef.current) { syncOverlayCam(seq); return; }
       if (seq === overlaySentRef.current || performance.now() - paintAtRef.current < 300 || activePointers.current.size || viewPinchRef.current || nativeHiddenRef.current) return;
       const win = (cv as any).__abaiWin as { x: number; y: number; w: number; h: number; tW: number; tH: number } | undefined;
       if (!cv.width || (win && (win.x > 0 || win.y > 0 || win.w < win.tW - 1 || win.h < win.tH - 1))) { g.__abaiOv.why = '畫布只畫了一塊'; return; }   // 看實際畫到的範圍（不是 CSS 定位）
@@ -4181,7 +4188,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const r = cv.getBoundingClientRect(), sb = el.getBoundingClientRect(), v = viewTRef.current;
       cv.toBlob(b => { if (!b) { g.__abaiOv.why = '轉圖失敗'; overlaySentRef.current = 0; return; }
         void blobToNativeFile(b, 'png').then(path => nativeLayerRef.current?.sendOverlay({ path, gen: seq, l: r.left, t: r.top, w: r.width, h: r.height, k: v.k, tx: v.tx, ty: v.ty, cx: sb.left + sb.width / 2, cy: sb.top + sb.height / 2 }))
-          .then(ok => { g.__abaiOv.why = ok ? (seq === paintSeqRef.current ? '' : '送到時又重畫了') : '原生沒收'; if (ok && seq === paintSeqRef.current) { overlayAckRef.current = seq; nativeLayerRef.current?.track(); } else if (!ok) overlaySentRef.current = 0; })
+          .then(ok => { g.__abaiOv.why = ok ? (seq === paintSeqRef.current ? '' : '送到時又重畫了') : '原生沒收'; if (ok && seq === paintSeqRef.current) { overlayAckRef.current = seq; syncOverlayCam(seq); } else if (!ok) overlaySentRef.current = 0; })
           .catch(e => { g.__abaiOv.why = '傳檔失敗 ' + String(e?.message ?? e).slice(0, 80); overlaySentRef.current = 0; });
       }, 'image/png');
     }, 150);
@@ -4241,7 +4248,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     setLayerFitSetter((ok, why) => { const g = globalThis as any; g.__abaiFitLog = [...(g.__abaiFitLog || []).slice(-9), ok ? 'ok' : why]; (g.__abaiFitAll ||= []).push(ok ? 'ok' : why);
       fitAnsweredRef.current = true;
       /* 原生其實有接到、只是回報晚於 0.2 秒（網頁已先接手）：還給原生，不能兩邊同時縮放 */
-      if (ok) { if (jsOwnsGestureRef.current && activePointers.current.size) { jsOwnsGestureRef.current = false; g.__abaiPinchOwned = true; hideForNative(); } return; }
+      if (ok) { if (!simple) ovCamRef.current = overlayAckRef.current;
+        if (activePointers.current.size && (jsOwnsGestureRef.current || (!simple && !nativeHiddenRef.current))) { jsOwnsGestureRef.current = false; g.__abaiPinchOwned = true; hideForNative(); } return; }
       jsOwnsGestureRef.current = true; (globalThis as any).__abaiPinchOwned = false; unhideNow(); });
     return () => { setLayerCamProvider(null); setLayerCamSetter(null); setLayerFitSetter(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -5755,7 +5763,22 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         x: offs.cw / 2 - w / 2, y: offs.ch / 2 - h / 2, w, h, rot: 0 } as any]);
       return true;
     };
-    return () => { delete (window as any).__abaiCollageSetPhotoFx; delete (window as any).__abaiCollageAddText; };
+    /* 專業測試（12/22 使用者：縮放時上方的圖案、貼圖、文字、符號、圖片不能不同步）：五種都放一個，散在不同位置、有轉角度 */
+    (window as any).__abaiCollageAddMany = async () => {
+      const offs = (getLayoutOffsetsRef.current ?? getLayoutOffsets)(); if (!offs) return 0;
+      const u = Math.min(offs.cw, offs.ch), id = () => 'qa-' + Math.random().toString(36).slice(2, 7), at = (fx: number, fy: number, w: number, h: number) => ({ x: offs.cw * fx - w / 2, y: offs.ch * fy - h / 2, w, h });
+      const text = { fontFamily: DEFAULT_FONT, bold: true, italic: false, letterSpacing: 0, strokeWidth: 0, strokeColor: '#000000', glow: 0, glowColor: '#ffffff' };
+      const c = document.createElement('canvas'); c.width = c.height = 240; const x = c.getContext('2d')!;
+      for (let i = 0; i < 64; i++) { x.fillStyle = (i + (i >> 3)) & 1 ? '#f5d020' : '#203a90'; x.fillRect((i & 7) * 30, (i >> 3) * 30, 30, 30); }
+      const src = c.toDataURL('image/png'), img = new Image(); img.src = src; await img.decode();
+      setObjects(prev => [...prev,
+        { id: id(), type: 'text', text: 'ABAI 文字', color: '#ffffff', size: Math.round(u * .07), ...text, ...at(.5, .44, u * .36, u * .1), rot: 0 } as any,
+        { id: id(), type: 'text', text: '✦', sym: '✦', color: '#ff5a36', size: Math.round(u * .12), ...text, ...at(.36, .56, u * .13, u * .13), rot: 20 } as any,
+        { id: id(), type: 'shape', kind: 'circle', filled: true, color: '#36c275', stroke: 4, ...at(.64, .57, u * .12, u * .12), rot: 0 } as any,
+        { id: id(), type: 'image', img, src, ...at(.6, .36, u * .13, u * .13), rot: -15 } as any]);
+      return 4;
+    };
+    return () => { delete (window as any).__abaiCollageSetPhotoFx; delete (window as any).__abaiCollageAddText; delete (window as any).__abaiCollageAddMany; };
   }, [lutList]);
   const guidedBufs = useRef({ raw: new Uint8Array(0) });
   const guidedState = useRef<{ oGen: number; dKey: string; pAll: boolean; pRect: { x0: number; y0: number; pw: number; ph: number } | null }>({ oGen: -1, dKey: '', pAll: false, pRect: null });

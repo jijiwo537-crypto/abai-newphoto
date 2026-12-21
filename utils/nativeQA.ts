@@ -1496,7 +1496,7 @@ async function scenarioPro(run: string) {
   const hdKeys = new Set<string>();
   const hdGrab = async (key: string, r: { left: number; top: number; width: number; height: number }) => {
     if (!(heldApi as any)?.screenSharp || !/-(held|settled)$/.test(key)) return;
-    const w = Math.min(160, r.width), h = Math.min(160, r.height); if (w < 60 || h < 60) return;
+    const w = Math.min(340, r.width), h = Math.min(340, r.height); if (w < 60 || h < 60) return;
     try { await (heldApi as any).screenGrab({ key: `${key}~hd`, x: r.left + (r.width - w) / 2, y: r.top + (r.height - h) / 2, w, h, hd: true }); hdKeys.add(`${key}~hd`); } catch { /* 截不到就不比 */ }
   };
   const hdJudge = async (label: string, name: string, lines: string[]) => {
@@ -1504,6 +1504,8 @@ async function scenarioPro(run: string) {
     try {
       const s = await (heldApi as any).screenSharp({ a, b }) as { ratio: number; tiles: number; all: number };
       if (s.tiles < 3) { lines.push(`（清晰度 ${label}：這一塊沒有紋理，不能比）`); return true; }
+      /* 「網頁 vs 原生」是把原生關掉當對照組，使用者操作中按著、放手都是原生，不會看到這個差別 → 只記錄（51c35fe9 誤報 116～146%） */
+      if (/網頁 vs 原生/.test(label)) { lines.push(`（參考 清晰度 ${label}：網頁對照組是原生的 ${Math.round(s.ratio * 100)}%，比了 ${s.tiles} 塊）`); return true; }
       const good = s.ratio >= 0.9 && s.ratio <= 1.11;
       lines.push(`${good ? '✓' : '✗'} 按著跟放手一樣清楚（${label}）：按著是放手的 ${Math.round(s.ratio * 100)}%（要 90～111%，比了 ${s.tiles} 塊）`);
       return good;
@@ -1684,9 +1686,9 @@ async function scenarioPro(run: string) {
             if (t?.cpuTask?.length) natLine += `；原生 CPU 拆解 金字塔 中位 ${md(t.cpuLevel)}／最慢 ${mx(t.cpuLevel)}ms、Core Image 排程 中位 ${md(t.cpuTask)}／最慢 ${mx(t.cpuTask)}ms`;
             if (t?.cpu.length) natLine += `；原生畫 ${t.cpu.length} 次 CPU 中位 ${md(t.cpu)}／最慢 ${mx(t.cpu)}ms、GPU 中位 ${md(t.gpu)}／最慢 ${mx(t.gpu)}ms${t.levelHits != null ? `；金字塔 用現成 ${t.levelHits}、退回 Lanczos ${t.levelMiss}、新做 ${t.levelMade} 階（方向 ${t.levelFlip ?? '-'}）` : ''}`; } catch { /* 舊版沒有 */ }
           /* 12/8 重新設計：原生照片層開著時捏合只動鏡頭（網頁 CSS 縮放、不重畫），16 格裡網頁正式重畫應該只剩幾次（換倍率基準時） */
-          { const cam = (window as any).__abaiPinchCam || 0, natOn = !!(window as any).__abaiLayerState?.ready;
-            if (natOn) { const okCam = cam >= 8 && ld.length <= 8; if (!okCam && NAT_MODE === '1') allOk = false;
-              lines.push(`${okCam ? '✓' : NAT_MODE === '1' ? '✗' : '（'} 捏合只動鏡頭：16 格裡 ${cam} 格只動 CSS、網頁正式重畫 ${ld.length} 次${okCam || NAT_MODE === '1' ? '' : '）'}`);
+          { const cam = (window as any).__abaiPinchCam || 0, owned = !!(window as any).__abaiPinchOwned, natOn = !!(window as any).__abaiLayerState?.ready;
+            if (natOn) { const okCam = (owned || cam >= 8) && ld.length <= 8; if (!okCam && NAT_MODE === '1') allOk = false;
+              lines.push(`${okCam ? '✓' : NAT_MODE === '1' ? '✗' : '（'} 捏合只動鏡頭：${owned ? '原生自己帶著整張縮放' : `16 格裡 ${cam} 格只動 CSS`}、網頁正式重畫 ${ld.length} 次${okCam || NAT_MODE === '1' ? '' : '）'}`);
               /* 12/8 晚：改成「網頁那層 CSS 放大到每個螢幕像素分不到一個畫布像素、而且重畫會更細」才重畫。
                  要驗兩件事：重畫次數真的降了（≤2）；捏合中網頁那層從沒低於 1 個畫布像素／螢幕像素（不會看得出糊） */
               const dens = (window as any).__abaiPinchMinDensity as number | undefined;
@@ -2630,10 +2632,12 @@ async function scenarioPro(run: string) {
         /* 12/21 第十二輪：簡易拼圖兩指捏合改由原生直接接。自動測試的手指是網頁事件、原生收不到 → 同樣的位置也餵給原生那一套（先原生、再網頁，跟真手指順序一樣） */
         const nApi: any = await nativePlugin<any>('NativeCollageLayer').catch(() => null);   // 創意拼圖第十四輪起也由原生接手勢：模擬手指兩種拼圖都要送進原生（原本只送簡易拼圖，創意拼圖等於沒測到）
         const pe = (type: string, id: number, px: number, py: number) => {
-          if (nApi?.qaTouch) void nApi.qaTouch({ type: type === 'pointerdown' ? 'down' : type === 'pointermove' ? 'move' : 'up', id, x: px, y: py }).catch(() => {});
           return ((st.querySelector('canvas') as HTMLCanvasElement | null) ?? cv).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: id, isPrimary: id === 31 }));
         };
         const vk = () => +(g.__abaiViewT?.()?.k ?? 1);
+        g.__abaiFitAll = [];   // 上一項留下的回報不能算進來
+        /* 12/22：上方放文字、符號、圖形、圖片（加上本來就有的圖案）再縮放，任何一個跟照片不同步都會在逐格與按著 vs 放手抓到 */
+        if (!simple) { const n = await g.__abaiCollageAddMany?.(); if (!n) { ok = false; lines.push('✗ 上層物件放不上去，沒辦法測同步'); } else { lines.push(`（上層放了 ${n} 種物件）`); await sleep(2500); } }
         lines.push(`（原生：${g.__abaiLayerWhy ? '沒接手：' + g.__abaiLayerWhy : '接手'}）`);
         let recJudge = false;   // 真錄影開成功才為真
         const pinch = async (label: string, from: number, to: number, n = 16) => {
@@ -2846,6 +2850,19 @@ async function scenarioPro(run: string) {
             if (badRing + badOut > 12) why.push(`拼圖外有東西（${at.join(' ')}）`); if (why.length) ok = false;
             lines.push(`${why.length ? '✗' : '✓'} 縮小按著時拼圖外乾淨（真螢幕像素）：倍率 ${kh.toFixed(3)}、縮出來的空白 ${ring} 像素裡不對的 ${badRing}、原本就在外面的不對 ${badOut}、底色 ${base.join(',')}${why.length ? '：' + why.join('、') : ''}`);
             await sleep(1500); } }
+        /* 12/22 上層物件同步：縮放中三個倍率各停一下抓真螢幕，跟放手後（網頁重新畫）比：物件跟照片的相對位置要一樣 */
+        if (!simple) for (const [name, from, to] of [['放大', 40, 70], ['放大再移動', 40, 60]] as const) { await sleep(1500);
+          await waitFor(() => g.__abaiNativeFit?.() || null, 4000, '原生可接手').catch(() => null);
+          const key = `ov-${name}-${Date.now() % 100000}`, mv = name === '放大' ? 0 : 36;
+          pe('pointerdown', 31, cx - from, cy); await raf(); pe('pointerdown', 32, cx + from, cy); await raf();
+          for (let i = 1; i <= 12; i++) { const d = from + (to - from) * i / 12, m = mv * i / 12; pe('pointermove', 31, cx - d + m, cy + m); pe('pointermove', 32, cx + d + m, cy + m); await raf(); }
+          await sleep(350); const own = !!g.__abaiPinchOwned, a = await heldGrab(`${key}-held`, st, true);
+          pe('pointerup', 32, cx + to + mv, cy + mv); pe('pointerup', 31, cx - to + mv, cy + mv); await sleep(1800);
+          if (!own) { ok = false; lines.push(`✗ 上層物件同步（${name}）：原生沒接手`); }
+          if (a && await heldGrab(`${key}-settled`, st, true)) { if (!await heldDiff(`上層物件跟照片同步：${name}`, key, lines, true)) ok = false; }
+          pe('pointerdown', 31, cx - 130, cy); await raf(); pe('pointerdown', 32, cx + 130, cy); await raf();
+          for (let i = 1; i <= 10; i++) { const d = 130 - 105 * i / 10; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf(); }
+          pe('pointerup', 32, cx + 25, cy); pe('pointerup', 31, cx - 25, cy); await sleep(1500); }
         { filmProg('按著 vs 放手：開始'); await sleep(800); const key = `pinch-held-${Date.now() % 100000}`; g.__abaiPaintLog = []; const thz = performance.now();
           pe('pointerdown', 31, cx - 40, cy); await raf(); pe('pointerdown', 32, cx + 40, cy); await raf();
           for (let i = 1; i <= 10; i++) { const d = 40 + 60 * i / 10; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf(); }
@@ -4612,7 +4629,6 @@ async function scenarioPro(run: string) {
         if (!lw) { ok = false; lines.push('畫面上沒有佈局，無法驗證'); }
         else {
           /* 第十六輪：有照片的整頁縮放，剛停手那一刻 vs 放手後要一樣清楚 */
-          await pinch('整頁放大比清晰度', pg, 40, 80, true); await pinch('整頁縮回', pg, 80, 40);
           const selected = () => !!document.querySelector('[data-layout-chrome-box]');
           // 點外框只會冒泡到頁面。點格子才會選中整組。
           if (!selected()) {
@@ -4633,6 +4649,8 @@ async function scenarioPro(run: string) {
             if (!(peak > start * 1.05 && end < peak * .95)) ok = false;
             await pinch('佈局放大比清晰度', ly, 40, 80, true);
           }
+          /* 放在最後：先縮放整頁的話佈局會捲出點得到的位置，後面選不中（51c35fe9） */
+          await pinch('整頁放大比清晰度', pg, 40, 80, true); await pinch('整頁縮回', pg, 80, 40);
         }
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
       return { ok, detail: lines.join('；') };
@@ -5913,6 +5931,11 @@ export async function runNativeQA(forced?: string) {
   window.alert = (m?: unknown) => log(`alert: ${String(m)}`);
   window.addEventListener('error', e => log(`js error: ${e.message}`));
   window.addEventListener('unhandledrejection', e => log(`js rejection: ${String((e as PromiseRejectionEvent).reason?.message ?? (e as PromiseRejectionEvent).reason)}`));
+  /* 模擬的手指也要送進原生（真手指原生自己收得到）。以前每個測試各送各的，漏送的項目等於沒測到原生縮放（51c35fe9 tuneCollageZoom） */
+  { const api = nativePlugin<any>('NativeCollageLayer').catch(() => null); let nat: any = null; void api.then(a => { nat = a; });
+    for (const [ev, type] of [['pointerdown', 'down'], ['pointermove', 'move'], ['pointerup', 'up'], ['pointercancel', 'up']] as const)
+      window.addEventListener(ev, e => { if (e.isTrusted || e.pointerType !== 'touch' || !nat?.qaTouch || !(e.target instanceof Element) || !e.target.closest('[data-creative-stage]')) return;
+        void nat.qaTouch({ type, id: e.pointerId, x: e.clientX, y: e.clientY }).catch(() => {}); }, true); }
   log(`start ${scenario}`);
   if (scenario === 'template-cold-scroll') {
     // No test runner, heavy GPU diagnostics, recording or photo writes.
