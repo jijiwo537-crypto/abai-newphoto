@@ -675,7 +675,7 @@ final class FilmBox { var cg: CGImage? }
             /* 12/16 真錄影 re107：靜止時位置有極小抖動會被當成「在動」，層級來回切一格（清晰度閃一下）→ 手上那層只要在合適範圍（1～2 倍）就一直沿用 */
             if r >= 0.5 && r <= 1.0 { return l.image }
         }
-        let want = changing && zoomIn ? exact - 1 : exact
+        let want = changing && zoomIn && exact > 1 ? exact - 1 : exact   // 第十六輪：放大中也至少用第 1 階，跟停下來同一張
         if want <= 0 { return nil }
         return buildLevel(path, d, want, buffer)
     }
@@ -992,7 +992,9 @@ final class FilmBox { var cg: CGImage? }
                     .transformed(by: CGAffineTransform(scaleX: c.place.width * k / le.width, y: c.place.height * k / le.height))
                     .transformed(by: CGAffineTransform(translationX: px, y: py))
             } else {
-                let lanczos = min(sx, sy) < 0.75 && !(zooming && min(sx, sy) >= 0.5)
+                /* 第十六輪（使用者：縮放時模糊、放手才清楚）：0.7～0.75 倍以前是「在動用線性、停下來換 Lanczos」，停下那一格會突然變清楚。
+                   這個範圍一律線性（縮不到 1.43 倍，看不出差），更小的由金字塔負責，動不動都同一種畫法 */
+                let lanczos = min(sx, sy) < 0.7 && !(zooming && min(sx, sy) >= 0.5)
                 if lanczos && zooming { Self.timingLock.lock(); Self.zoomLanczos += 1; Self.timingLock.unlock() }
                 img = (lanczos
                     ? base.clampedToExtent().applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: sy, kCIInputAspectRatioKey: sx / sy])

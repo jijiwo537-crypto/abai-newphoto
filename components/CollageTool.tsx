@@ -8071,6 +8071,16 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /** 把 scale 倍率需要的細節補齊（wait＝等全部做完，存檔前用） */
   const ensureTiers = async (scale: number, wait: boolean, serial = false, skip?: Set<string>, awaitPreview = false): Promise<boolean> => {
     const jobs: Promise<void>[] = [];let swapped = false;const waitList: [string, number][] = [];
+    /* 第十六輪（使用者：移動、縮放時模糊，放手才清楚）：創意拼圖手勢中照片改由網頁同一層畫（setWebMotion），
+       網頁手上卻只留小張 → 拖著糊、放手換回原生才清楚。網頁也要有「螢幕上看到的那麼細」的一張，
+       另外多留 2 倍給手勢中放大。全部照片加起來最多 64MB，超過就不留放大的餘裕、最長邊 2048 */
+    const moveNeed = new Map<string, number>();
+    if (!wait && !awaitPreview && !simple && nativeLayerRef.current?.active) {
+      const own = [...tierNeeds(previewScaleRef.current / SUPERSAMPLE)].filter(([src]) => photoRegionRef.current?.photos.some(p => p.src === src));
+      const cap = PREVIEW_TIER_CAP / 1.12, roomy = own.map(([src, v]) => [src, Math.min(cap, v * 2)] as [string, number]);
+      const bytes = roomy.reduce((n, [src, v]) => { const im = tierOf(src)?.img, a = im?.naturalWidth ? Math.min(im.naturalWidth, im.naturalHeight) / Math.max(im.naturalWidth, im.naturalHeight) : 1; return n + (v * 1.25) ** 2 * a * 4; }, 0);
+      for (const [src, v] of bytes <= 64 * 1048576 ? roomy : own.map(([s, v]) => [s, Math.min(v, 2048 / 1.12)] as [string, number])) moveNeed.set(src, v);
+    }
     for (const [src, required] of tierNeeds(scale)) {
       if (skip?.has(src)) continue;   // 存檔時照片交給原生從原圖畫（P5）：網頁不用補到成品解析度
       const t = tierOf(src);
@@ -8082,7 +8092,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       if (wait) { waitList.push([src, required]); continue; }
       /* 12/8：原生照片層正在畫這張（照片格子裡的），網頁不用持有大張（同一張照片不佔兩份記憶體；原生模式網頁程序被關的主因）。
          原生層關掉（改回網頁畫）時下面會再補 */
-      if (nativeLayerRef.current?.active && photoRegionRef.current?.photos.some(p => p.src === src)) continue;
+      if (nativeLayerRef.current?.active && photoRegionRef.current?.photos.some(p => p.src === src)) {
+        const mv = moveNeed.get(src);
+        if (mv && t.tier < mv * 0.98) jobs.push(ensureTier(src, mv).then(img => { if (img && !leavingRef.current) { swapTier(src, img); swapped = true; } }));
+        continue;
+      }
       /* 預覽最清楚只到長邊 4096（使用者 12/7 同意）：4800 萬像素放大時換成 6144 那一下網頁程序會當。存檔（wait）不受限 */
       const previewNeed = Math.min(required, PREVIEW_TIER_CAP / 1.12);
       if (t.tier >= previewNeed * 0.98) continue;

@@ -31,6 +31,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "keepFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "screenGrab", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "screenDiff", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "screenSharp", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "filmStart", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "recStart", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "recStop", returnType: CAPPluginReturnPromise),
@@ -586,7 +587,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             if let wv = self.bridge?.webView { r = wv.convert(r, to: win) }
             r = r.intersection(full)
             guard r.width >= 4, r.height >= 4 else { call.reject("範圍太小"); done(nil); return }
-            let scale = min(1, 360 / max(r.width, r.height)) * 1.0
+            let scale = call.getBool("hd") == true ? win.screen.scale : min(1, 360 / max(r.width, r.height)) * 1.0   // hd：螢幕原本的像素（比清晰度用，只截小塊）
             let w = max(4, Int((r.width * scale).rounded())), h = max(4, Int((r.height * scale).rounded()))
             let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = true; fmt.preferredRange = .standard
             let img = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: fmt).image { _ in
@@ -603,6 +604,33 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             guard ok else { call.reject("轉換失敗"); done(nil); return }
             Self.grabs[key] = (w, h, px)
             done(px)
+        }
+    }
+
+    /// 第十六輪：兩張原尺寸截圖比清晰度。每 48×48 像素一塊算細節量（拉普拉斯平均），只看有紋理的塊，回傳 a÷b 的中位數（1＝一樣清楚、<1＝a 比較糊）。
+    /// 用中位數：選取框、把手那幾塊不會影響結果
+    @objc func screenSharp(_ call: CAPPluginCall) {
+        guard let a = call.getString("a"), let b = call.getString("b") else { call.reject("缺 a／b"); return }
+        DispatchQueue.main.async {
+            guard let A = Self.grabs[a], let B = Self.grabs[b] else { call.reject("找不到截圖"); return }
+            Self.grabs[a] = nil; Self.grabs[b] = nil
+            guard A.w == B.w, A.h == B.h else { call.reject("尺寸不同"); return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let w = A.w, h = A.h, T = 48
+                func detail(_ g: [UInt8]) -> [Double] {
+                    func lum(_ x: Int, _ y: Int) -> Int { let i = (y * w + x) * 4; return (Int(g[i]) * 54 + Int(g[i + 1]) * 183 + Int(g[i + 2]) * 19) >> 8 }
+                    var out: [Double] = []
+                    for ty in stride(from: 1, to: h - 1 - T, by: T) { for tx in stride(from: 1, to: w - 1 - T, by: T) {
+                        var s = 0
+                        for y in ty..<(ty + T) { for x in tx..<(tx + T) { s += abs(4 * lum(x, y) - lum(x - 1, y) - lum(x + 1, y) - lum(x, y - 1) - lum(x, y + 1)) } }
+                        out.append(Double(s) / Double(T * T))
+                    } }
+                    return out
+                }
+                let da = detail(A.px), db = detail(B.px)
+                let r = zip(da, db).filter { max($0, $1) > 2 }.map { $0 / max(0.01, $1) }.sorted()
+                call.resolve(["ratio": r.isEmpty ? 0 : r[r.count / 2], "tiles": r.count, "all": da.count])
+            }
         }
     }
 

@@ -1491,13 +1491,31 @@ async function scenarioPro(run: string) {
   type HeldApi = { screenGrab(o: { key: string; x: number; y: number; w: number; h: number; stable?: boolean }): Promise<{ w: number; h: number; waited: number }>;
     screenDiff(o: { a: string; b: string; name: string }): Promise<{ mean: number; p99: number; blockMax: number; pxMax: number; gridA?: string; gridB?: string }> };
   let heldApi: HeldApi | null | undefined;
+  /* 第十六輪（使用者：任何縮放、移動、編輯都不能「按著糊、放手才清楚」）：以前截圖縮到長邊 360 才比，糊不糊看不出來。
+     每次「按著 vs 放手」都另外截正中間 160×160 點的原尺寸像素，heldDiff 一起比清晰度 */
+  const hdKeys = new Set<string>();
+  const hdGrab = async (key: string, r: { left: number; top: number; width: number; height: number }) => {
+    if (!(heldApi as any)?.screenSharp || !/-(held|settled)$/.test(key)) return;
+    const w = Math.min(160, r.width), h = Math.min(160, r.height); if (w < 60 || h < 60) return;
+    try { await (heldApi as any).screenGrab({ key: `${key}~hd`, x: r.left + (r.width - w) / 2, y: r.top + (r.height - h) / 2, w, h, hd: true }); hdKeys.add(`${key}~hd`); } catch { /* 截不到就不比 */ }
+  };
+  const hdJudge = async (label: string, name: string, lines: string[]) => {
+    const a = `${name}-held~hd`, b = `${name}-settled~hd`; if (!hdKeys.delete(a) || !hdKeys.delete(b)) return true;
+    try {
+      const s = await (heldApi as any).screenSharp({ a, b }) as { ratio: number; tiles: number; all: number };
+      if (s.tiles < 3) { lines.push(`（清晰度 ${label}：這一塊沒有紋理，不能比）`); return true; }
+      const good = s.ratio >= 0.9 && s.ratio <= 1.11;
+      lines.push(`${good ? '✓' : '✗'} 按著跟放手一樣清楚（${label}）：按著是放手的 ${Math.round(s.ratio * 100)}%（要 90～111%，比了 ${s.tiles} 塊）`);
+      return good;
+    } catch (e: any) { lines.push(`（清晰度 ${label}：比對失敗 ${String(e?.message ?? e)}）`); return true; }
+  };
   const heldGrab = async (key: string, el: Element, stable = false) => {
     /* 12/8 晚：網頁程序當機時穩定性紀錄只看得到「選第 1 張」，不知道是測試的哪一步。每個截圖階段先記一筆（立刻送給原生） */
     stabilityCrumb(`測試階段：截圖 ${key.replace(/-\d+(?=-)/, '')}`, true);
     if (heldApi === undefined) heldApi = await nativePlugin<HeldApi>('ABAIQA').catch(() => null);
     if (!heldApi?.screenGrab) return false;
     const r = el.getBoundingClientRect();
-    try { await heldApi.screenGrab({ key, x: r.left, y: r.top, w: r.width, h: r.height, stable }); return true; } catch { return false; }
+    try { await heldApi.screenGrab({ key, x: r.left, y: r.top, w: r.width, h: r.height, stable }); await hdGrab(key, r); return true; } catch { return false; }
   };
   /* 12/9 逐格錄影檢查（使用者實測：放大縮小照片被裁掉、拖滑桿照片閃一下消失、滑桿順但畫面不跟）：
      原生每個螢幕更新截一張小圖（含原生層），手勢結束後判三件事：
@@ -1581,7 +1599,8 @@ async function scenarioPro(run: string) {
     if (!heldApi?.screenDiff) return true;
     try {
       const d = await (heldApi.screenDiff as any)({ a: `${name}-held`, b: `${name}-settled`, name, ...(soft ? { blur: 2 } : {}) });   // 2：截圖是螢幕縮小約 3 倍，邊緣取樣差會擴散 1～2 個截圖像素
-      const ok = d.blockMax <= 8 && d.mean <= 1.5;
+      let ok = d.blockMax <= 8 && d.mean <= 1.5;
+      const sharp = await hdJudge(label, name, lines);
       /* 12/21 第七輪：沒過時多記三件事 —— 邊緣一圈 vs 裡面（螢幕邊／照片邊一條線，還是整張內容）、錯開幾像素最像（位置對不齊）、
          截圖檔名（App 文件夾 qa-held/ 裡，拉回來就能直接看） */
       const extra = !ok && typeof d.edgeMax === 'number'
@@ -1590,7 +1609,7 @@ async function scenarioPro(run: string) {
           + `；截圖 qa-held/${name}-held.png、${name}-settled.png` : '';
       lines.push(`${ok ? '✓' : '✗'} 按著 vs 放手（${label}）：平均差 ${d.mean.toFixed(2)}、區塊最大 ${d.blockMax.toFixed(1)}、p99 ${d.p99.toFixed(1)}`
         + (!ok && d.gridA ? `；九宮格平均色 前［${d.gridA}］後［${d.gridB}］` : '') + extra);
-      return ok;
+      ok = ok && sharp; return ok;
     } catch (e: any) { lines.push(`（按著 vs 放手 ${label}：比對失敗 ${String(e?.message ?? e)}）`); return false; }  /* 12/7：比對失敗不能算過 */
   };
   const photoTune = (enter: (f: File[]) => void, withGlobal = false, creative = false, strictCadence = false, replay?: {
@@ -2887,6 +2906,18 @@ async function scenarioPro(run: string) {
         await tapAt(r.left + 4, r.top + 4); await sleep(1200);
         await act('沒選取直接拖上方照片', () => drag(p.x, p.y, 30, 30));
         await tapAt(r.left + 4, r.top + 4); await sleep(1200);
+        /* 第十六輪：單張照片移動、兩指縮放，按著 vs 放手要一樣清楚（原尺寸像素） */
+        { await tapAt(p.x, p.y); await sleep(1500);
+          const spot = (x: number, y: number) => ({ getBoundingClientRect: () => ({ left: x - 60, top: y - 60, width: 120, height: 120 }) }) as unknown as Element;
+          const hold = async (label: string, tag: string, x: number, y: number, press: () => Promise<void>, release: () => void) => {
+            const key = `photo-${tag}-${Date.now() % 100000}`; await press(); await sleep(400);
+            const a = await heldGrab(`${key}-held`, spot(x, y), true); release(); await sleep(2000);
+            const b = await heldGrab(`${key}-settled`, spot(x, y), true);
+            if (a && b) { if (!await heldDiff(label, key, lines, true)) ok = false; } else { ok = false; lines.push(`✗ ${label}：截不到畫面`); }
+          };
+          await hold('單張照片移動', 'move', p.x + 20, p.y + 40, async () => { pe('pointerdown', 41, p.x, p.y); await raf(); for (let i = 1; i <= 16; i++) { pe('pointermove', 41, p.x + 20 * i / 16, p.y + 14 * i / 16); await raf(); } }, () => pe('pointerup', 41, p.x + 20, p.y + 14));
+          await hold('單張照片放大', 'zoom', p.x + 20, p.y + 40, async () => { pe('pointerdown', 41, p.x - 20, p.y); await raf(); pe('pointerdown', 42, p.x + 20, p.y); await raf(); for (let i = 1; i <= 16; i++) { const d = 20 + 16 * i / 16; pe('pointermove', 41, p.x - d, p.y); pe('pointermove', 42, p.x + d, p.y); await raf(); } }, () => { pe('pointerup', 42, p.x + 36, p.y); pe('pointerup', 41, p.x - 36, p.y); });
+          await tapAt(r.left + 4, r.top + 4); await sleep(800); }
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
       return { ok, detail: lines.join('；') };
     } },
@@ -4480,9 +4511,11 @@ async function scenarioPro(run: string) {
       const page = await waitFor(() => document.querySelector('[data-page-id]') as HTMLElement | null, 10000, '跨頁拼圖頁面');
       const raf = () => new Promise<number>(res => requestAnimationFrame(res));
       const lines: string[] = []; let ok = true;
-      const pinch = async (label: string, el: () => HTMLElement | null, from: number, to: number) => {
+      /* hold（第十六輪）：不錄影，按著時停住截原尺寸畫面，放手後再截一次比清晰度 */
+      const pinch = async (label: string, el: () => HTMLElement | null, from: number, to: number, hold = false) => {
         const pr = page.getBoundingClientRect(), cx = pr.left + pr.width / 2, cy = pr.top + pr.height / 2;
         const target = (document.elementFromPoint(cx, cy) as HTMLElement | null) ?? page;
+        const spot = { getBoundingClientRect: () => ({ left: cx - 90, top: cy - 90, width: 180, height: 180 }) } as unknown as Element, hk = `layout-${Date.now() % 100000}`;
         const touch = (id: number, x: number, y: number) => new Touch({ identifier: id, target, clientX: x, clientY: y, pageX: x, pageY: y, radiusX: 2, radiusY: 2, force: 1 } as TouchInit);
         const fire = (type: string, pts: [number, number][], changed: [number, number][]) => {
           const all = pts.map((p, i) => touch(i + 1, p[0], p[1])), ch = changed.map(p => touch(pts.indexOf(p) + 1 || 1, p[0], p[1]));
@@ -4490,7 +4523,7 @@ async function scenarioPro(run: string) {
         };
         (window as any).__abaiFilmLog = []; const flT0 = performance.now();
         /* 12/15 re80：錄整個預覽區會錄到頁面旁的「＋」按鈕（放大時移出畫面被當成閃一下）→ 只錄頁面本身 */
-        const on = await filmStart((document.querySelector('[data-page-id]') as HTMLElement | null) ?? vp);
+        const on = hold ? false : await filmStart((document.querySelector('[data-page-id]') as HTMLElement | null) ?? vp);
         fire('touchstart', [[cx - from, cy]], [[cx - from, cy]]); fire('touchstart', [[cx - from, cy], [cx + from, cy]], [[cx + from, cy]]); await raf();
         /* 12/14：整頁放大第一格「照片比頁面晚一格放大」→ 每格記頁面寬、照片層寬、照片層是哪一張（清晰／底圖），失敗時印出來 */
         const tl2: string[] = [], tz2 = performance.now(); let tlOn = true;
@@ -4523,11 +4556,13 @@ async function scenarioPro(run: string) {
           if (lost || drift > 2) ok = false;
         }
         tlOn = false; lines.push(`（時間線 ${label}：${tl2.slice(0, 10).join(' ')}）`);
+        const heldOk = hold ? await heldGrab(`${hk}-held`, spot, false) : false;   // 不等：停太久會先補畫清楚，量不到剛停手那一刻
         await raf(); const r0 = el()?.getBoundingClientRect();
         fire('touchend', [[cx - to, cy]], [[cx + to, cy]]); fire('touchend', [], [[cx - to, cy]]);
         const springSeg = label.includes('縮過下限');   // 這段放手後本來就會彈簧回位（大小往回變），只算捏合中與黑塊
         let dev = 0, dw = 0; const t0 = performance.now();
         while (performance.now() - t0 < 900) { await raf(); const r = el()?.getBoundingClientRect(); if (r && r0) { dev = Math.max(dev, Math.abs(r.left - r0.left), Math.abs(r.top - r0.top)); dw = Math.max(dw, Math.abs(r.width - r0.width) / Math.max(1, r0.width)); } }
+        if (hold) { await sleep(1200); if (heldOk && await heldGrab(`${hk}-settled`, spot, true)) { if (!await heldDiff(label, hk, lines, true)) ok = false; } else { ok = false; lines.push(`✗ ${label}：截不到畫面`); } }
         const film = on ? await filmStop() : null;
         { const tmp: string[] = [];
           if (on && !filmJudge(label, to > from ? 'zoomIn' : 'zoomOut', film, tmp) && !(springSeg && tmp.filter(x => x.startsWith('✗')).every(x => x.includes('來回')))) {
@@ -4576,6 +4611,8 @@ async function scenarioPro(run: string) {
         const lw = host;
         if (!lw) { ok = false; lines.push('畫面上沒有佈局，無法驗證'); }
         else {
+          /* 第十六輪：有照片的整頁縮放，剛停手那一刻 vs 放手後要一樣清楚 */
+          await pinch('整頁放大比清晰度', pg, 40, 80, true); await pinch('整頁縮回', pg, 80, 40);
           const selected = () => !!document.querySelector('[data-layout-chrome-box]');
           // 點外框只會冒泡到頁面。點格子才會選中整組。
           if (!selected()) {
@@ -4594,6 +4631,7 @@ async function scenarioPro(run: string) {
             const end = fraction();
             lines.push('佈局相對頁寬 ' + [start,peak,end].map(x=>x.toFixed(3)).join('→'));
             if (!(peak > start * 1.05 && end < peak * .95)) ok = false;
+            await pinch('佈局放大比清晰度', ly, 40, 80, true);
           }
         }
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
