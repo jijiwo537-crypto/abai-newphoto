@@ -1835,7 +1835,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         guard let v = view, let c = camCfg else { return }
         v.camT = Self.camAffine(k, tx, ty, c)
         v.applyCompositor(from: v.shownCanvas, to: v.shownCanvas)
-        stat("minK", Double(-k), max: true)
+        stat("minK", Double(10 - k), max: true)
     }
     private func startFit() {
         guard nativeGestureAllowed, let c = camCfg, c.on, c.fit, let v = view, v.anim == nil, fitHave,

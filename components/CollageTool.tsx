@@ -4163,15 +4163,17 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const id = window.setInterval(() => {
       const L = nativeLayerRef.current, cv = canvasRef.current, el = stageRef.current;
       if (!L?.active || !cv || !el || activeTabRef.current === 'motion' || motionLockRef.current) return;
-      const seq = paintSeqRef.current;
+      const seq = paintSeqRef.current; const g = globalThis as any;
+      g.__abaiOv = { seq, sent: overlaySentRef.current, ack: overlayAckRef.current, idleMs: Math.round(performance.now() - paintAtRef.current), pos: cv.style.position || '-', w: cv.width, ptr: activePointers.current.size, why: g.__abaiOv?.why ?? '' };
       if (seq === overlaySentRef.current || performance.now() - paintAtRef.current < 300 || activePointers.current.size || viewPinchRef.current || nativeHiddenRef.current) return;
-      if (cv.style.position === 'absolute' || !cv.width) return;   // 只畫了看得到的一塊：不是整張
+      const win = (cv as any).__abaiWin as { x: number; y: number; w: number; h: number; tW: number; tH: number } | undefined;
+      if (!cv.width || (win && (win.x > 0 || win.y > 0 || win.w < win.tW - 1 || win.h < win.tH - 1))) { g.__abaiOv.why = '畫布只畫了一塊'; return; }   // 看實際畫到的範圍（不是 CSS 定位）
       overlaySentRef.current = seq;
       const r = cv.getBoundingClientRect(), sb = el.getBoundingClientRect(), v = viewTRef.current;
-      cv.toBlob(b => { if (!b) return;
+      cv.toBlob(b => { if (!b) { g.__abaiOv.why = '轉圖失敗'; overlaySentRef.current = 0; return; }
         void blobToNativeFile(b, 'png').then(path => nativeLayerRef.current?.sendOverlay({ path, gen: seq, l: r.left, t: r.top, w: r.width, h: r.height, k: v.k, tx: v.tx, ty: v.ty, cx: sb.left + sb.width / 2, cy: sb.top + sb.height / 2 }))
-          .then(ok => { if (ok && seq === paintSeqRef.current) { overlayAckRef.current = seq; nativeLayerRef.current?.track(); } else if (!ok) overlaySentRef.current = 0; })
-          .catch(() => { overlaySentRef.current = 0; });
+          .then(ok => { g.__abaiOv.why = ok ? (seq === paintSeqRef.current ? '' : '送到時又重畫了') : '原生沒收'; if (ok && seq === paintSeqRef.current) { overlayAckRef.current = seq; nativeLayerRef.current?.track(); } else if (!ok) overlaySentRef.current = 0; })
+          .catch(e => { g.__abaiOv.why = '傳檔失敗 ' + String(e?.message ?? e).slice(0, 80); overlaySentRef.current = 0; });
       }, 'image/png');
     }, 150);
     return () => clearInterval(id);

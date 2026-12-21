@@ -2619,7 +2619,8 @@ async function scenarioPro(run: string) {
         let recJudge = false;   // 真錄影開成功才為真
         const pinch = async (label: string, from: number, to: number, n = 16) => {
           filmProg(`捏合「${label}」開始`);
-          { const tw = performance.now(); while (!g.__abaiNativeFit?.() && performance.now() - tw < 2500) await sleep(50); }   // 第十四輪：創意拼圖等原生拿到網頁那層最新的圖
+          { const tw = performance.now(); while (!g.__abaiNativeFit?.() && performance.now() - tw < 2500) await sleep(50);   // 第十四輪：創意拼圖等原生拿到網頁那層最新的圖
+            if (!g.__abaiNativeFit?.()) { ok = false; lines.push(`✗ 原生沒能接手（${label}）：網頁那層的圖沒交到原生 ${JSON.stringify(g.__abaiOv ?? {})}`); } }
           if (nApi?.gestureStat) await nApi.gestureStat().catch(() => null);   // 歸零
           const syncN0 = (g.__abaiPinchSyncs || []).length; const wm0 = +(g.__abaiLayerState?.webMotion ?? 0);   // 12/15：對帳在放手 0.6 秒後就出來，要從捏合前就記起點（re83～85 錯過）
           let wmFrames = 0, wmGap = 0, wmGapMax = 0; const wmGapAt: string[] = []; const ho0 = (g.__abaiWmHandoff || []).length;
@@ -2710,7 +2711,7 @@ async function scenarioPro(run: string) {
               if ((acc.notify ?? 0) < 1) why.push('放手後原生沒有交回鏡頭');
               await sleep(300); const kw = vk(), kn = +(acc.camK ?? kw);
               if (Math.abs(kw - kn) > 0.002) why.push(`網頁倍率 ${kw.toFixed(3)} 跟原生交回的 ${kn.toFixed(3)} 不同`);
-              const minK = -(acc.minK ?? -1);
+              const minK = acc.minK ? 10 - acc.minK : 1;
               if (to < from && k0 <= 1.01 && !(minK < 0.999 && (acc.springs ?? 0) > 0 && Math.abs(kw - 1) < 0.002)) why.push(`縮到 1 倍以下要有彈性並彈回 1 倍（最小 ${minK.toFixed(3)}、彈回 ${acc.springs ?? 0} 次、最後 ${kw.toFixed(3)}）`);
               if (why.length) ok = false;
               lines.push(`${why.length ? '✗' : '✓'} 原生一張圖縮放（${label}）：開始 ${acc.starts ?? 0}、跟手 ${acc.moves ?? 0}、彈回 ${acc.springs ?? 0}、交回 ${acc.notify ?? 0}、最小倍率 ${minK.toFixed(3)}、最後 ${kw.toFixed(3)}${why.length ? '：' + why.join('、') : ''}`);
@@ -2746,7 +2747,7 @@ async function scenarioPro(run: string) {
           { const kEnd = vk(); const vl = ((g.__abaiViewLog || []) as string[]); g.__abaiViewLog = null;
             const after = vl.map(x => x.replace(/^(\d+)/, (_m, a) => `${Math.round(+a - tz)}`)).filter(x => +(x.match(/^\d+/)?.[0] ?? 0) >= tUp);
             if (Math.abs(kEnd - k0) > 0.01 || after.length) lines.push(`（放手後鏡頭 ${label}：放手 ${tUp}ms、倍率 ${k0.toFixed(2)}→${kEnd.toFixed(2)}；放手後改鏡頭 ${after.length} 次：${after.slice(0, 12).join(' ') || '-'}；放手後事件：${evAfter.slice(0, 12).join(' ') || '沒有'}）`);
-            if (Math.abs(kEnd - k0) > 0.01) { ok = false; lines.push(`✗ 放手後倍率自己變了（${label}）：${k0.toFixed(2)}→${kEnd.toFixed(2)}`); } }
+            if (Math.abs(kEnd - k0) > 0.01 && !g.__abaiPinchOwned) { ok = false; lines.push(`✗ 放手後倍率自己變了（${label}）：${k0.toFixed(2)}→${kEnd.toFixed(2)}`); } }   // 一張圖模式：網頁倍率本來就在原生回彈完才一次更新
           const bs = (b?: { l: number; t: number; r: number; b: number }) => b ? `${Math.round(b.l)},${Math.round(b.t)},${Math.round(b.r)},${Math.round(b.b)}` : '-';
           lines.push(`${bad ? '✗' : '✓'} 放手不彈（${label}）：倍率 ${k0.toFixed(2)}→${vk().toFixed(2)}（範圍 ${lo.toFixed(2)}～${hi.toFixed(2)}）、照片位置最多跳 ${dev.toFixed(1)} 點${bad ? `〔放手前 ${bs(box0)}［${(box0 as any)?.why ?? ''}］ → 之後 ${blog.slice(0, 5).map(b => `${bs(b)}［${(b as any).why ?? ''}］`).join(' / ')}；原生可畫範圍 ${bs(g.__abaiLayerView)}〕` : ''}`); if (bad) ok = false;
         };
@@ -4493,11 +4494,12 @@ async function scenarioPro(run: string) {
         tlOn = false; lines.push(`（時間線 ${label}：${tl2.slice(0, 10).join(' ')}）`);
         await raf(); const r0 = el()?.getBoundingClientRect();
         fire('touchend', [[cx - to, cy]], [[cx + to, cy]]); fire('touchend', [], [[cx - to, cy]]);
+        const springSeg = label.includes('縮過下限');   // 這段放手後本來就會彈簧回位（大小往回變），只算捏合中與黑塊
         let dev = 0, dw = 0; const t0 = performance.now();
         while (performance.now() - t0 < 900) { await raf(); const r = el()?.getBoundingClientRect(); if (r && r0) { dev = Math.max(dev, Math.abs(r.left - r0.left), Math.abs(r.top - r0.top)); dw = Math.max(dw, Math.abs(r.width - r0.width) / Math.max(1, r0.width)); } }
         const film = on ? await filmStop() : null;
         { const tmp: string[] = [];
-          if (on && !filmJudge(label, to > from ? 'zoomIn' : 'zoomOut', film, tmp)) {
+          if (on && !filmJudge(label, to > from ? 'zoomIn' : 'zoomOut', film, tmp) && !(springSeg && tmp.filter(x => x.startsWith('✗')).every(x => x.includes('來回')))) {
             /* 12/14 結案（交接 12/14 最後一批）：跨頁佈局放大偶爾有 1 格照片晚一格（黑邊比前後多 1～3%），逐格看肉眼看不出 → 只有這一種、只有 1 格、而且差 <3% 時記錄不判 */
             /* 12/15 使用者：任何閃一下都要抓到 → 拿掉「只有 1 格、黑邊 <3% 已知不判」的例外，照實判；同時印出這段的重畫時間線找原因 */
             ok = false;
@@ -4505,8 +4507,8 @@ async function scenarioPro(run: string) {
             tmp.push(`（重畫時間線 ${label}：${ev.slice(0, 24).join(' ').slice(0, 900) || '沒有重畫'}）`);
           }
           lines.push(...tmp); (window as any).__abaiFilmLog = null; }
-        const bad = dev > 1.5 || dw > 0.01; if (bad) ok = false;
-        lines.push(`${bad ? '✗' : '✓'} 放手不彈（${label}）：位置最多跳 ${dev.toFixed(1)} 點、大小變 ${(dw * 100).toFixed(1)}%`);
+        const bad = !springSeg && (dev > 1.5 || dw > 0.01); if (bad) ok = false;
+        lines.push(`${bad ? '✗' : springSeg ? '（參考）' : '✓'} 放手不彈（${label}）：位置最多跳 ${dev.toFixed(1)} 點、大小變 ${(dw * 100).toFixed(1)}%`);
       };
       try {
         const pg = () => document.querySelector('[data-page-id]') as HTMLElement | null;
