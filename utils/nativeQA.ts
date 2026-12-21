@@ -3941,6 +3941,20 @@ async function scenarioPro(run: string) {
             lines.push(`${bad ? '✗' : '✓'} ${label}：縮放中原生一直在畫（${frames} 格裡換回網頁 ${hidden} 格）、位置變了 ${changed} 格、原生跟著換位置 ${sends} 次（要 ≥ 八成）、最長一格 ${Math.round(gapMax)}ms（要 ≤ 50）、只送位置 ${lights} 次／帶色表 ${cubes} 次／補色表 ${needs} 次、編輯器重畫 ${renders} 次、最慢那格在開始後 ${Math.round(gapAt)}ms${bad ? '：' + why.join('、') : ''}`);
             await sleep(500);
           };
+          /* 12/21 第十一輪：084c6054 實機修圖器閒著也每 100ms 卡一格（6 秒都沒閒下來）。分三段各 2 秒量慢格數，找來源：
+             ① 照常 ② 暫停測試自己的記憶體回報（每 0.25 秒掃全部畫布、貼圖） ③ 再關掉原生預覽（網頁自己畫） */
+          { const g = window as any;
+            const measure = async () => { const t0 = performance.now(); let tp = t0, n = 0, slow = 0, worst = 0; const s0 = (state() as any)?.live ?? 0, d0 = (state() as any)?.nDraws ?? 0;
+              while (performance.now() - t0 < 2000) { await new Promise(r => requestAnimationFrame(r)); const tn = performance.now(), dt = tn - tp; tp = tn; n++; if (dt > 25) slow++; worst = Math.max(worst, dt); }
+              return `${n} 格、慢格 ${slow}、最慢 ${Math.round(worst)}ms、送原生 ${((state() as any)?.live ?? 0) - s0} 次`; };
+            const a1 = await measure();
+            g.__abaiQuietBeat = true; const a2 = await measure();
+            setFlag(false); await sleep(1500); const a3 = await measure();
+            setFlag(true); g.__abaiQuietBeat = false;
+            for (let w = 0; w < 40 && !state()?.shown; w++) await sleep(100); await sleep(800);
+            lines.push(`（閒著卡頓來源：照常 ${a1}／暫停測試記憶體回報 ${a2}／再關原生預覽 ${a3}）`);
+            g.__abaiQuietBeat = true;   // 下面幾段縮放動畫量的是預覽本身，不算測試自己的回報
+          }
           await anim('動畫放大到 2.2 倍並平移', 2.2, 450, -30, 20);
           await compare('縮放動畫停下後（2.2 倍）');
           await anim('動畫平移', 2.2, 300, 60, -40);
@@ -3955,6 +3969,7 @@ async function scenarioPro(run: string) {
           }
           await anim('動畫縮回 1 倍', 1, 400, 0, 0);
           (window as any).__abaiEditZoomTo?.(1); await sleep(800);
+          (window as any).__abaiQuietBeat = false;
         } else lines.push('（找不到動畫縮放的測試接口）');
         /* 12/21 第五輪：裁切過的照片（只有裁切）也原生：原生從原圖裁同一塊、清楚度照網頁工作圖換算。網頁 vs 原生要一樣（一般、放大 3 倍） */
         if ((window as any).__abaiQaSetGeo) {
@@ -5814,7 +5829,7 @@ export async function runNativeQA(forced?: string) {
     const [{ installGpuTrace, gpuTraceSummary, heapTraceSummary }, { setStabilityExtra, stabilityBeatNow }] = await Promise.all([import('./qaGpuTrace'), import('./stability')]);
     installGpuTrace();
     setStabilityExtra(() => `｜畫布 ${canvasMB()}MB；${gpuTraceSummary()}；${heapTraceSummary()}`);
-    window.setInterval(stabilityBeatNow, 250);
+    window.setInterval(() => { if (!(window as any).__abaiQuietBeat) stabilityBeatNow(); }, 250);   // 12/21 第十一輪：量卡頓來源時可暫停
   } catch { /* 裝不上就照舊 */ }
   await sleep(4000);
   try {
