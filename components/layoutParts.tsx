@@ -1,4 +1,5 @@
 /* 從 components/GridLayoutTool.tsx 原封搬出的頂層純邏輯（R32 第三步，工具自動挑選：沒有畫面、沒有 React），原文一字不改 */
+import { frameDash } from '../utils/selectionFrame';
 import { isFancyKind, fancyPathD, fancyRatio } from '../utils/fancyShapes';
 import { isScoreKind, scorePathD, scoreRatio } from '../utils/scoreShapes';
 import { swatchEdge } from '../utils/swatch';
@@ -350,7 +351,9 @@ export const PolaPhotoLayer: React.FC<{ img: FloatingImage; onPatch: (o: FrameOp
         onPointerCancel={e => { pts.current.delete(e.pointerId); gest.current = pts.current.size ? { mode: 'done' } : null; }}
       />
       {poly && <svg className="fixed inset-0 pointer-events-none z-[96]" width="100%" height="100%" style={{ overflow: 'visible' }} aria-hidden="true">
-        <polygon points={poly.map(p => `${p.x},${p.y}`).join(' ')} fill="none" stroke="#FFFFFF" strokeWidth={0.9} strokeDasharray="4.8 4.8"
+        <polygon points={poly.map(p => `${p.x},${p.y}`).join(' ')} fill="none" stroke="#FFFFFF" strokeWidth={1}
+          strokeDasharray={poly.length === 4 ? frameDash(Math.hypot(poly[1].x - poly[0].x, poly[1].y - poly[0].y), Math.hypot(poly[2].x - poly[1].x, poly[2].y - poly[1].y)) : '4 4'}
+          shapeRendering={poly.every((p, i) => { const q = poly[(i + 1) % poly.length]; return Math.min(Math.abs(p.x - q.x), Math.abs(p.y - q.y)) < .02; }) ? 'crispEdges' : undefined}
           style={{ filter: 'drop-shadow(0 0 1.5px rgba(0,0,0,0.35))' }} />
       </svg>}
     </>

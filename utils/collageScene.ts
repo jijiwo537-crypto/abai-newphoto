@@ -21,7 +21,7 @@ import { spacedTextureRadius } from './textureSpacing';
 import { isVideoEl, videoToken, videoFrame } from './videoSource';
 import { isGeoIdentity } from './compose';
 import { AROUND, FULL, layoutGeometry, resolveMaskPhotoTransform } from './collageGeometry';
-import { makeObjectPainter, strokeImgShapeOutline } from './collageObjectPaint';
+import { makeObjectPainter } from './collageObjectPaint';
 import { makePatternPainter } from './collagePatternPaint';
 import { makeMaskTopPainter } from './collageMaskTop';
 
@@ -911,33 +911,7 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
     const drawCentreImage = () => {
       drawImg(baseImg as any, imageTransform, offs.ix, offs.iy, iw, ih, kIn, true);
       drawEmptyCellPrompts();
-      // 底圖的外框屬於底圖層，在物件和圖案下面
-      const index = selectedRegionPhotoRef.current;
-      /* 創意拼圖的整張選中：沿整個照片區畫一圈虛線（跟單張的外框同一種樣式） */
-      if (isMain && regionAllRef.current && index === null && photoRegion && activeTab !== 'motion' && !hideChromeRef.current && !animRef.current && !globalInner.current) {
-        ctx.save();ctx.beginPath();ctx.rect(offs.ix,offs.iy,iw,ih);ctx.clip();
-        ctx.strokeStyle='white';ctx.lineWidth=uiPx;ctx.setLineDash([4*uiPx,4*uiPx]);
-        ctx.strokeRect(offs.ix+uiPx/2,offs.iy+uiPx/2,Math.max(0,iw-uiPx),Math.max(0,ih-uiPx));
-        ctx.restore();
-        return;
-      }
-      /* 簡易拼圖：單張的選中框改由畫布上面那層 SVG 畫（CollageTool 的 data-region-selection-frame），
-         不再烘進畫布 —— 烘進去的線會跟著畫布的像素被縮放（四邊粗細不一），取消選取也要等整張重畫才會消失 */
-      if (regionFrameOverlay) return;
-      if (!isMain || !photoRegion?.multi || index === null || activeTab === 'motion' || hideChromeRef.current || animRef.current || globalInner.current) return;
-      const t=imageTransform,rects=regionRects(photoRegion,t.w*s*kIn,t.h*s*kIn),r=rects[index];
-      if (!r) return;
-      ctx.save();ctx.beginPath();ctx.rect(offs.ix,offs.iy,iw,ih);ctx.clip();
-      // 疊放版面裡較上層的照片格也要蓋住這個底圖外框
-      rects.forEach((cell,i)=>{if(i>index&&photoRegion.photos[i].src){
-        ctx.beginPath();ctx.rect(offs.ix,offs.iy,iw,ih);
-        ctx.rect(offs.ix+(t.x+cell.x*t.w)*s*kIn,offs.iy+(t.y+cell.y*t.h)*s*kIn,cell.w*t.w*s*kIn,cell.h*t.h*s*kIn);
-        ctx.clip('evenodd');
-      }});
-      ctx.strokeStyle='white';ctx.lineWidth=uiPx;ctx.setLineDash([4*uiPx,4*uiPx]);
-      // 整條線都留在格子裡，包含被裁掉的外緣
-      ctx.strokeRect(offs.ix+(t.x+r.x*t.w)*s*kIn+uiPx/2,offs.iy+(t.y+r.y*t.h)*s*kIn+uiPx/2,Math.max(0,r.w*t.w*s*kIn-uiPx),Math.max(0,r.h*t.h*s*kIn-uiPx));
-      ctx.restore();
+      /* 選取框一律由畫布上面那層向量線畫（見 utils/selectionFrame），不烘進畫布 —— 烘進去放大就糊、四邊粗細不一 */
     };
     const drawBackdrop = () => (layout === AROUND
       ? drawBackdropAround()
@@ -1083,23 +1057,6 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
     /* 有造型的圖片仍沿著造型本身描框；一般矩形框與底圖虛線框改由畫布上方
        的獨立 SVG overlay 顯示。overlay 不受畫布裁切，因此靠著黑色遮罩或
        畫布邊緣時也不會被吃掉。這裡只留下不能用矩形取代的造型外框。 */
-    if (isMain && !motionLockRef.current && selectedObj && !hideChromeRef.current && !objDragging && !objPinching
-        && !objStretching && !tuningEdge && !animRef.current) {
-      const o = objects.find(z => z.id === selectedObj);
-      if (o && shapeSel === o.id && isImgShaped(o.imgShape)) {
-        ctx.save();
-        ctx.translate((o.x + o.w / 2) * s, (o.y + o.h / 2) * s);
-        ctx.rotate((o.rot || 0) * Math.PI / 180);
-        ctx.strokeStyle = '#FFFFFF';
-        ctx.lineWidth = (o.type === 'shape' ? (o.kind === 'line' ? 0.32 : 0.55) : o.sym ? 0.5 : 0.75) * uiPx;
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.22)';
-        ctx.shadowBlur = 2 * uiPx;
-        ctx.setLineDash([]);
-        strokeImgShapeOutline(ctx, o, o.w * s, o.h * s, 2 * uiPx);
-        ctx.restore();
-      }
-    }
-
     /* 動畫目標選到「圖案」時，每一顆圖案都短暫顯示同一種淡入淡出的虛線框。
        直接沿用正式選取框的兩側座標，遮罩／圖片並排或四周包圍時都不會跑位。 */
     const groupFlash = motionTargetFlashRef.current;

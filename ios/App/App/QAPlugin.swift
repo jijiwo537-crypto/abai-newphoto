@@ -250,6 +250,8 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
        不是分開截圖再疊 → 用來驗收捏合時照片跟網頁那層是否同一格。每格縮成寬 216 存到 Documents/qa-film/rec-標籤-序號-毫秒.png */
     private var recFrames: [(Double, CGImage)] = []
     private var recT0: Double = 0
+    /// 第一格真正顯示時的世界時間（毫秒），用來對上網頁記的時段
+    private var recWall: Double = 0
     private let recCtx = CIContext(options: [.useSoftwareRenderer: false])
     private let recLock = NSLock()
     @objc func recStart(_ call: CAPPluginCall) {
@@ -265,7 +267,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             let t = CMSampleBufferGetPresentationTimeStamp(sb).seconds * 1000
             let ci = CIImage(cvPixelBuffer: pb); let sc = 216 / max(1, ci.extent.width)
             guard let cg = self.recCtx.createCGImage(ci.transformed(by: CGAffineTransform(scaleX: sc, y: sc)), from: CGRect(x: 0, y: 0, width: 216, height: (ci.extent.height * sc).rounded()), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) else { return }
-            self.recLock.lock(); if self.recT0 == 0 { self.recT0 = t }; if self.recFrames.count < 900 { self.recFrames.append((t - self.recT0, cg)) }; self.recLock.unlock()
+            self.recLock.lock(); if self.recT0 == 0 { self.recT0 = t; self.recWall = Date().timeIntervalSince1970 * 1000 - (CACurrentMediaTime() * 1000 - t) }; if self.recFrames.count < 900 { self.recFrames.append((t - self.recT0, cg)) }; self.recLock.unlock()
         }, completionHandler: { err in call.resolve(["ok": err == nil, "why": err.map { "\($0)" } ?? ""]) })
     }
     /* R29 實機測項：模擬「網頁程序被 iOS 關掉」。整個檔案只編進測試用的 Debug 版；用 WebKit 測試用的關閉方法，
@@ -281,9 +283,13 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     @objc func recStop(_ call: CAPPluginCall) {
         let label = call.getString("label") ?? "rec"
+        /* 12/21 第十八輪（使用者：創意拼圖正常縮放，上方遮罩、圖案時不時閃一下）：網頁給幾段「畫面應該完全不動」的時間
+           （兩指按著不動 → 放手 → 之後），錄到的每一格跟前一格比，切成小方塊看最大差 → 抓得到只有局部、半透明的一閃 */
+        let still = (call.getArray("still") as? [[String: Any]]) ?? []
+        func num(_ o: [String: Any], _ k: String) -> Double { (o[k] as? NSNumber)?.doubleValue ?? 0 }
         RPScreenRecorder.shared().stopCapture { [weak self] _ in
             guard let self = self else { call.resolve(["n": 0]); return }
-            self.recLock.lock(); let fr = self.recFrames; self.recFrames = []; self.recLock.unlock()
+            self.recLock.lock(); let fr = self.recFrames; let wall = self.recWall; self.recFrames = []; self.recLock.unlock()
             DispatchQueue.global(qos: .utility).async {
                 let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-film", isDirectory: true)
                 try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -308,7 +314,31 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 if bk.count > 2 { for i in 1..<(bk.count - 1) where bk[i] - bk[i-1] > 15 && bk[i] - bk[i+1] > 5 {
                     spikes.append(["i": i, "ms": Int(fr[i].0), "a": (bk[i-1] * 10).rounded() / 10, "b": (bk[i+1] * 10).rounded() / 10, "c": (bk[i] * 10).rounded() / 10, "black": true])
                 } }
-                call.resolve(["n": fr.count, "ms": fr.last?.0 ?? 0, "spikes": spikes])
+                var stills: [[String: Any]] = []
+                for o in still {
+                    let from = num(o, "from") - wall, to = num(o, "to") - wall, sw = num(o, "sw"); guard sw > 0 else { continue }
+                    let idx = fr.indices.filter { fr[$0].0 >= from && fr[$0].0 <= to }
+                    var changed = 0, worst = 0.0, at = 0; var prev: [UInt8]? = nil; var bw = 0, bh = 0
+                    for i in idx {
+                        autoreleasepool {
+                            let cg = fr[i].1, q = Double(cg.width) / sw
+                            let box = CGRect(x: num(o, "x") * q, y: num(o, "y") * q, width: num(o, "w") * q, height: num(o, "h") * q).integral
+                            guard let c = cg.cropping(to: box) else { return }
+                            bw = c.width; bh = c.height; var px = [UInt8](repeating: 0, count: bw * bh * 4)
+                            if let g = CGContext(data: &px, width: bw, height: bh, bitsPerComponent: 8, bytesPerRow: bw * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) { g.draw(c, in: CGRect(x: 0, y: 0, width: bw, height: bh)) }
+                            if let p = prev, p.count == px.count {
+                                var m = 0.0; let T = 6
+                                var ty = 0; while ty + T <= bh { var tx = 0; while tx + T <= bw {
+                                    var s = 0; for y in ty..<(ty + T) { for x in tx..<(tx + T) { let k = (y * bw + x) * 4; s += abs(Int(px[k]) - Int(p[k])) + abs(Int(px[k + 1]) - Int(p[k + 1])) + abs(Int(px[k + 2]) - Int(p[k + 2])) } }
+                                    m = max(m, Double(s) / Double(T * T * 3)); tx += T }; ty += T }
+                                if m > 2.5 { changed += 1; if m > worst { worst = m; at = Int(fr[i].0 - from) } } else { worst = max(worst, m) }
+                            }
+                            prev = px
+                        }
+                    }
+                    stills.append(["name": (o["name"] as? String) ?? "", "frames": idx.count, "changed": changed, "worst": (worst * 10).rounded() / 10, "at": at])
+                }
+                call.resolve(["n": fr.count, "ms": fr.last?.0 ?? 0, "spikes": spikes, "still": stills])
             }
         }
     }
@@ -336,6 +366,13 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     /// 錄影除錯：最後一次用的原生整張小圖＋裁切數字（存到 qa-film 對照）
     private var filmNatDebug: (CGImage, String)? = nil
+    /// 原生顯示的那張上層圖（圖案、文字、遮罩）照它在原生畫面裡的位置畫上去
+    private static func drawOverlay(_ lv: ABAICollageLayerView, _ V: CGRect, _ g: CGContext) {
+        guard !lv.overlayLayer.isHidden, lv.overlayLayer.superlayer != nil, let c = lv.overlayLayer.contents, CFGetTypeID(c as CFTypeRef) == CGImage.typeID else { return }
+        let f = lv.overlayLayer.frame
+        g.saveGState(); g.translateBy(x: V.minX + f.minX, y: V.minY + f.maxY); g.scaleBy(x: 1, y: -1)
+        g.draw(c as! CGImage, in: CGRect(x: 0, y: 0, width: f.width, height: f.height)); g.restoreGState()
+    }
     @objc private func filmTick() {
         guard film.count < 900, let win = bridge?.webView?.window, filmRect.width >= 4, filmRect.height >= 4 else { return }
         let c0 = CACurrentMediaTime(); defer { filmCost.append((CACurrentMediaTime() - c0) * 1000) }
@@ -368,22 +405,29 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 /* 12/16：原生圖層正套著合成器變形（捏合中跟手）：照螢幕上真正的樣子畫 —— 整張原生畫面套同一個變形、裁在 viewClip */
                 let g = rc.cgContext, V = nf.viewFrame, c = CGPoint(x: V.midX, y: V.midY)
                 /* 錄影這張自己的畫布框 → 網頁現在的畫布框（螢幕上合成器對任何一張都是這樣對）；不用圖層當下的變形（那是對上屏那張的，不一定是這張） */
-                let target = lv.sceneRect ?? lv.canvasRect
+                /* 12/21 第十八輪：一張圖模式（camT）整張套鏡頭；停著和縮放時上層圖都由原生那張顯示，要一起畫進來 */
+                let cam = lv.camT
+                let target = cam != nil && fc != nil ? fc!.applying(cam!) : lv.sceneRect ?? lv.canvasRect
                 var A = (lv.layer.presentation() ?? lv.layer).affineTransform()
                 if let f = fc, let t = target, f.width > 0, t.width > 0 {
                     A = lv.presentationTransform(from: f, to: t)
                 }
                 g.saveGState(); g.scaleBy(x: scale, y: scale); g.translateBy(x: -r.minX, y: -r.minY)
-                if let vc = lv.viewClip {
-                    let visible = lv.constrainsPresentation ? vc.intersection(target ?? vc) : vc
+                if let vc = cam != nil ? (lv.screenClip ?? lv.viewClip) : lv.viewClip {
+                    let visible = cam != nil ? vc.intersection((lv.viewClip ?? vc).applying(cam!)) : lv.constrainsPresentation ? vc.intersection(target ?? vc) : vc
                     g.clip(to: visible.offsetBy(dx: V.minX, dy: V.minY))
                 }
                 g.translateBy(x: c.x, y: c.y); g.concatenate(A); g.translateBy(x: -c.x, y: -c.y)
-                g.translateBy(x: V.minX, y: V.maxY); g.scaleBy(x: 1, y: -1)
+                g.saveGState(); g.translateBy(x: V.minX, y: V.maxY); g.scaleBy(x: 1, y: -1)
                 g.draw(nf.image, in: CGRect(x: 0, y: 0, width: V.width, height: V.height)); g.restoreGState()
+                Self.drawOverlay(lv, V, g); g.restoreGState()
             } else if let nc = natCG {
                 rc.cgContext.saveGState(); rc.cgContext.translateBy(x: 0, y: CGFloat(BH)); rc.cgContext.scaleBy(x: 1, y: -1)
                 rc.cgContext.draw(nc, in: CGRect(x: 0, y: 0, width: BW, height: BH)); rc.cgContext.restoreGState()
+                if let lv = compositorView(), let nf = nat {
+                    let g = rc.cgContext; g.saveGState(); g.scaleBy(x: scale, y: scale); g.translateBy(x: -r.minX, y: -r.minY)
+                    Self.drawOverlay(lv, nf.viewFrame, g); g.restoreGState()
+                }
             }
         }
         guard let cg = img.cgImage else { return }

@@ -12,10 +12,10 @@ test('swap pixels move with their photo cache and bypass editing overlays',()=>{
  assert.match(s,/try\{regionPaintRef.current\(\);\}finally\{swapPaintForced.current=false;\}/);
  assert.match(s,/photoGestureRelease.current\?\?=holdPhotoInteraction\(\)/);
 });
-test('base selected frame is painted before foreground objects, not as a DOM border',()=>{
+test('base selected frame is a vector overlay, never baked into the zoomed canvas or a DOM border',()=>{
  const cell=s.slice(s.indexOf('return <div key={i} data-photo-cell'),s.indexOf('return <div key={i} data-photo-cell')+500);
- assert.doesNotMatch(cell,/border:/);assert.match(s,/底圖的外框屬於底圖層/);
- assert.match(s,/ctx\.clip\('evenodd'\)/);
+ assert.doesNotMatch(cell,/border:/);assert.match(s,/data-region-selection-frame/);
+ assert.doesNotMatch(s,/regionAllRef\.current && index === null/);
 });
 test('base photos edit through the same image panel without shapes',()=>{
  assert.match(s,/hideShape=\{regionEditing \|\| allEditing \|\| baseVideoEditing\}/);assert.match(s,/const photoRegion=photoRegionRef\.current;[\s\S]*?const regionForPaint = photoRegion \? \{\.\.\.photoRegion,photos:photoRegion\.photos\.map/);
@@ -26,7 +26,7 @@ test('base photos edit through the same image panel without shapes',()=>{
 test('base-photo composition persists back to the region and offscreen renders exclude its frame',()=>{
  assert.match(s,/regionIndex >= 0 \? photoRegionRef\.current\?\.photos\[regionIndex\]/);
  assert.match(s,/src:newSrc,origSrc:srcUrl,geo:st\.geo,width:el\.naturalWidth,height:el\.naturalHeight/);
- assert.match(s,/if \(!isMain \|\| !photoRegion\?\.multi \|\| index === null \|\| activeTab === 'motion' \|\| hideChromeRef.current/);
+ assert.match(s,/selectedRegionPhoto !== null \? photoRegion\.multi : !simple && regionAll\) && activeTab !== 'motion' && !composeState/);
 });
 test('single imported base image shares the editor and rendered adjusted source',()=>{
  assert.match(s,/selectedRegionPhoto \?\? \(baseSelected \? 0 : null\)/);
@@ -34,9 +34,8 @@ test('single imported base image shares the editor and rendered adjusted source'
  assert.match(s,/i===liveEditIdx \? \{\.\.\.p,\.\.\.d\}/);
 });
 test('selected base frame retains full stroke on all four clipped edges',()=>{
- assert.match(s,/t\.x\+r\.x\*t\.w\)\*s\*kIn\+uiPx\/2/);
- assert.match(s,/r\.w\*t\.w\*s\*kIn-uiPx/);
- assert.match(s,/r\.h\*t\.h\*s\*kIn-uiPx/);
+ assert.match(s,/inset=\.5\*css/);
+ assert.match(s,/x=\{x0\+inset\} y=\{y0\+inset\} width=\{Math\.max\(0,x1-x0-2\*inset\)\} height=\{Math\.max\(0,y1-y0-2\*inset\)\}/);
 });
 test('base effects reuse full quality buffers and feather caches track revisions',()=>{
  assert.match(s,/isVid \|\| o\.id\?\.startsWith\('region-fx-'\)/);

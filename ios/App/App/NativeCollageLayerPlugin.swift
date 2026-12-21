@@ -364,6 +364,10 @@ final class FilmBox { var cg: CGImage? }
         if newSuperview !== superview { workspace.removeFromSuperlayer() }
         super.willMove(toSuperview: newSuperview)
     }
+    /* 12/21 第十八輪（使用者：絕對不能有縫、縮放後每張照片位置好像動了一點）：格子邊剛好落在半個像素上時，
+       浮點誤差（十億分之一）就會讓同一條邊這次往左、下次往右，相鄰兩張各自取整還會錯開一個像素＝縫。
+       往同一邊推千分之一像素：同一條邊永遠取到同一個像素 */
+    static func pixelEdge(_ v: CGFloat) -> CGFloat { (v + 0.001).rounded() }
     var maskedMargin: CGFloat = 0 {
         didSet { if maskedMargin != oldValue { setNeedsDisplay() } }
     }
@@ -905,7 +909,7 @@ final class FilmBox { var cg: CGImage? }
         for c in cells {
             if let a = seamAcc, c.seam?.g != a.g { flushSeam() }
             if let sm = c.seam {
-                let l = (c.rect.minX * k).rounded(), r = (c.rect.maxX * k).rounded(), t = (c.rect.minY * k).rounded(), b = (c.rect.maxY * k).rounded()
+                let l = Self.pixelEdge(c.rect.minX * k), r = Self.pixelEdge(c.rect.maxX * k), t = Self.pixelEdge(c.rect.minY * k), b = Self.pixelEdge(c.rect.maxY * k)
                 if seamAcc == nil { seamAcc = (sm.g, zero, zero, CGRect(x: l, y: ds.height - b, width: r - l, height: b - t), 0, 0) }
                 seamAcc!.total += 1
             }
@@ -958,8 +962,8 @@ final class FilmBox { var cg: CGImage? }
                     a.sum = sum; a.cov = cov; a.ok += 1; seamAcc = a
                     continue
                 }
-                let l = (c.rect.minX * k).rounded(), r = (c.rect.maxX * k).rounded()
-                let t = (c.rect.minY * k).rounded(), b = (c.rect.maxY * k).rounded()
+                let l = Self.pixelEdge(c.rect.minX * k), r = Self.pixelEdge(c.rect.maxX * k)
+                let t = Self.pixelEdge(c.rect.minY * k), b = Self.pixelEdge(c.rect.maxY * k)
                 let clip = CGRect(x: l, y: ds.height - b, width: r - l, height: b - t)
                 if clip.width > 0, clip.height > 0 {
                     /* 12/10：特效照片也要跟一般照片一樣，選中別張時變暗 */
@@ -1038,8 +1042,8 @@ final class FilmBox { var cg: CGImage? }
                 continue
             }
             /* 格子範圍對齊到像素格（跟網頁 scenePixelEdge 一樣，共用的邊只歸一格） */
-            let l = (c.rect.minX * k).rounded(), r = (c.rect.maxX * k).rounded()
-            let t = (c.rect.minY * k).rounded(), b = (c.rect.maxY * k).rounded()
+            let l = Self.pixelEdge(c.rect.minX * k), r = Self.pixelEdge(c.rect.maxX * k)
+            let t = Self.pixelEdge(c.rect.minY * k), b = Self.pixelEdge(c.rect.maxY * k)
             let clip = CGRect(x: l, y: ds.height - b, width: r - l, height: b - t)
             guard clip.width > 0, clip.height > 0 else { continue }
             /* 單一畫面模式：選中別張時這張變暗（跟網頁一樣蓋 65% 黑） */
@@ -1306,7 +1310,8 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "qaPurgeStat", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "qaTouch", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "overlay", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "overlayOff", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "overlayShow", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "fitCancel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "gestureStat", returnType: CAPPluginReturnPromise),
     ]
     private var view: ABAICollageLayerView?
@@ -1393,7 +1398,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 v.onPlaced = { [weak self] gen in self?.notifyListeners("placed", data: ["generation": gen]) }
                 v.onError = { [weak self] gen, e in self?.notifyListeners("drawError", data: ["generation": gen, "error": String(e.prefix(300))]) }
                 self.view = v
-                self.installTouch(on: web)
+                self.installTouch(on: web); self.watchTheme(web)
                 self.memoryObserver = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
                     self?.view?.purge(); self?.view?.setNeedsDisplay()
                 }
@@ -1498,7 +1503,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let cam: Cam? = call.getObject("cam").flatMap { o in
             func d(_ k: String) -> CGFloat? { (o[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
             guard let k = d("k"), let tx = d("tx"), let ty = d("ty"), let cx = d("cx"), let cy = d("cy"), let w = d("w"), let h = d("h"), let mk = d("maxK"), k > 0, w > 0, h > 0, [k, tx, ty, cx, cy, w, h, mk].allSatisfy({ $0.isFinite }) else { return nil }
-            return Cam(on: (o["on"] as? Bool) ?? false, rest: (o["rest"] as? Bool) ?? false, k: k, tx: tx, ty: ty, cx: cx, cy: cy, w: w, h: h, maxK: max(1, mk), fit: (o["fit"] as? Bool) ?? false, ov: (o["ov"] as? NSNumber)?.intValue ?? 0)
+            return Cam(on: (o["on"] as? Bool) ?? false, rest: (o["rest"] as? Bool) ?? false, k: k, tx: tx, ty: ty, cx: cx, cy: cy, w: w, h: h, maxK: max(1, mk), fit: (o["fit"] as? Bool) ?? false, ov: (o["ov"] as? NSNumber)?.intValue ?? 0, pinch: (o["pinch"] as? Bool) ?? true)
         }
         ABAICollageLayerView.dbgInc("update")
         DispatchQueue.main.async {
@@ -1527,6 +1532,14 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                     solid = solid.map { (rect: $0.rect.applying(inv), color: $0.color) }
                     backs = backs?.map { ($0.0.applying(inv), $0.1) }
                     canvasRect = canvasRect?.applying(inv); sceneRect = sceneRect?.applying(inv)
+                    if self.fitHave, let h = Self.holdAffine(from: sceneRect, to: v.sceneRect) {
+                        cells = Self.holdCells(cells.map { Self.mapCell($0, h, h.a) }, v.cells)
+                        if let old = v.solid {
+                            solid = solid.map { n in let q = n.rect.applying(h); return (rect: Self.near(old.rect, q) ? old.rect : q, color: n.color) }
+                        } else { solid = solid.map { (rect: $0.rect.applying(h), color: $0.color) } }
+                        canvasRect = canvasRect.map { r in let q = r.applying(h); return v.canvasRect.map { Self.near($0, q) ? $0 : q } ?? q }
+                        sceneRect = v.sceneRect; self.stat("fitHold")
+                    }
                     if c.rest { self.fitHave = true }
                     self.stat("fitGeo")
                 } else {
@@ -1678,7 +1691,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
        現在：原生自己收觸控、用跟網頁完全一樣的公式算鏡頭（倍率＝起始倍率×兩指距離比、兩指中點對住同一點、平移夾在範圍內），
        同一格用合成器把畫好的照片移過去。網頁照樣收同樣的觸控、算出一樣的鏡頭、照常重畫變清楚；原生不等它。
        基準（倍率 1 時整張拼圖的位置）只在網頁「靜止」那一版校正；放手後等網頁靜止那一版到了才交回網頁的位置（兩邊算的一樣，不會跳） */
-    struct Cam { let on: Bool; let rest: Bool; let k, tx, ty, cx, cy, w, h, maxK: CGFloat; var fit = false; var ov = 0 }
+    struct Cam { let on: Bool; let rest: Bool; let k, tx, ty, cx, cy, w, h, maxK: CGFloat; var fit = false; var ov = 0; var pinch = true }
     private struct Gesture { var ids: [ObjectIdentifier]; let d0, k0, px, py: CGFloat }
     private var camCfg: Cam?
     private var restCam: Cam?
@@ -1773,9 +1786,11 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     // MARK: 一張圖模式的手勢（第十四輪）
     private var fitOn = false, fitHave = false, fitWhy = ""
+    private var fitFrom: (k: CGFloat, tx: CGFloat, ty: CGFloat) = (1, 0, 0)
     private var camNow: (k: CGFloat, tx: CGFloat, ty: CGFloat) = (1, 0, 0)
     private var lastMid: CGPoint = .zero
     private var spring: CADisplayLink?
+    private var springFinish: (() -> Void)?
     private var awaitJS: (k: CGFloat, tx: CGFloat, ty: CGFloat, until: CFTimeInterval)?
     private final class LinkProxy { let f: (CADisplayLink) -> Void; init(_ f: @escaping (CADisplayLink) -> Void) { self.f = f }; @objc func tick(_ l: CADisplayLink) { f(l) } }
     static func camAffine(_ k: CGFloat, _ tx: CGFloat, _ ty: CGFloat, _ c: Cam) -> CGAffineTransform {
@@ -1796,6 +1811,26 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         fitOn = false; fitHave = false; spring?.invalidate(); spring = nil; awaitJS = nil; gesture = nil
         v.camT = nil; v.screenClip = nil; v.resetCompositor()
         CATransaction.begin(); CATransaction.setDisableActions(true); v.overlayLayer.isHidden = true; CATransaction.commit()
+    }
+    /* 12/21 第十八輪：放大後靜止時網頁量到的位置（排版只能到 1/64 點）換回 1 倍，每次都差一點點，照片邊就可能換一個像素、放大後看得出來。
+       整張拼圖的範圍差不到 0.08 點＝同一個版面：把這一版對回原本那一版的範圍，每一格再跟原本比，差不到 0.02 點就沿用原本的數字（完全不重畫） */
+    static func holdAffine(from s: CGRect?, to o: CGRect?) -> CGAffineTransform? {
+        guard let s = s, let o = o, s.width > 0, s.height > 0, o.width > 0, o.height > 0,
+              abs(s.minX - o.minX) < 0.08, abs(s.minY - o.minY) < 0.08, abs(s.width - o.width) < 0.08, abs(s.height - o.height) < 0.08 else { return nil }
+        let a = o.width / s.width, d = o.height / s.height
+        return CGAffineTransform(a: a, b: 0, c: 0, d: d, tx: o.minX - a * s.minX, ty: o.minY - d * s.minY)
+    }
+    static func near(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 0.02 && abs(a.minY - b.minY) < 0.02 && abs(a.width - b.width) < 0.02 && abs(a.height - b.height) < 0.02
+    }
+    static func holdCells(_ now: [ABAICollageLayerView.Cell], _ old: [ABAICollageLayerView.Cell]) -> [ABAICollageLayerView.Cell] {
+        now.enumerated().map { i, n in
+            guard i < old.count, old[i].path == n.path, near(old[i].rect, n.rect), near(old[i].place, n.place) else { return n }
+            var seam = n.seam
+            if let a = n.seam, let b = old[i].seam, a.g == b.g, near(a.box, b.box), abs(a.left - b.left) < 0.02, abs(a.top - b.top) < 0.02, abs(a.right - b.right) < 0.02, abs(a.bottom - b.bottom) < 0.02 { seam = b }
+            var m = ABAICollageLayerView.Cell(path: n.path, rect: old[i].rect, place: old[i].place, cube: n.cube, gcube: n.gcube, optics: n.optics, seam: seam)
+            m.dim = n.dim; return m
+        }
     }
     /// 網頁那層照 1 倍畫好的圖（PNG 檔）。rect＝送出那一刻畫布在螢幕上的位置，配同一刻的鏡頭換回 1 倍
     @objc func overlay(_ call: CAPPluginCall) {
@@ -1825,12 +1860,62 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             }
         }
     }
-    /// 網頁那層已經照最後的倍率畫好露出來了：收掉原生這張
-    @objc func overlayOff(_ call: CAPPluginCall) {
+    /* 12/21 第十八輪（使用者：創意拼圖正常縮放，上方遮罩、圖案時不時閃一下）。以前每次捏合開始和結束都換一次手：
+       網頁那層和原生這張有 1～3 格同時在畫面上，半透明的遮罩、陰影疊兩次＝閃一下。
+       現在停著的時候一直由原生這張顯示，整段縮放都不換手；只有內容在編輯時才換回網頁，而且兩邊在同一格換：
+       網頁把畫布的顯示／隱藏跟 <meta theme-color> 一起改，WebKit 會把主題色放在同一次畫面更新裡交給 App
+       （WebPageProxy::didCommitLayerTree 套完圖層馬上更新 themeColor），這裡收到就在同一個交易裡切換原生這張。
+       overlayShow 是保險：主題色那條路 0.1 秒內沒到才照它切 */
+    private var ovWant = false, ovSeq = 0
+    private var themeObs: NSKeyValueObservation?
+    /// 主題色代碼：#010203＝原生這張顯示；其他＝網頁那層顯示
+    private static func themeSaysNative(_ c: UIColor?) -> Bool {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard let c = c, c.getRed(&r, green: &g, blue: &b, alpha: &a) else { return false }
+        return Int((r * 255).rounded()) == 1 && Int((g * 255).rounded()) == 2 && Int((b * 255).rounded()) == 3
+    }
+    private func watchTheme(_ web: WKWebView) {
+        guard themeObs == nil else { return }
+        if #available(iOS 15.0, *) {
+            themeObs = web.observe(\.themeColor, options: [.new]) { [weak self] w, _ in
+                guard let self = self else { return }
+                self.setOverlay(Self.themeSaysNative(w.themeColor), "ovTheme")
+            }
+        }
+    }
+    private func setOverlay(_ on: Bool, _ why: String) {
+        guard let v = view else { return }
+        let show = on && v.overlayLayer.contents != nil
+        guard v.overlayLayer.isHidden == show else { return }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if show, v.overlayLayer.superlayer !== v.layer { v.layer.addSublayer(v.overlayLayer) }
+        v.overlayLayer.isHidden = !show
+        CATransaction.commit()
+        stat(why)
+        /* 原生正在縮放、網頁卻說內容變了（例如拖著物件時第二根手指才放上來）：這張已經是舊的，收手還給網頁 */
+        if !show, fitOn, (camCfg?.ov ?? 0) != 0 {
+            if gesture != nil { cancelFit("overlayGone") } else if spring != nil { springFinish?() }   // 正在彈回：直接到定位、交回網頁
+        }
+    }
+    @objc func overlayShow(_ call: CAPPluginCall) {
+        let on = call.getBool("on") ?? false, seq = call.getInt("seq") ?? 0
         DispatchQueue.main.async {
-            if let v = self.view, self.gesture == nil, self.spring == nil { CATransaction.begin(); CATransaction.setDisableActions(true); v.overlayLayer.isHidden = true; CATransaction.commit() }
+            self.ovWant = on; self.ovSeq = seq
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                guard let self = self, self.ovSeq == seq else { return }
+                self.setOverlay(self.ovWant, "ovFallback")
+            }
             call.resolve()
         }
+    }
+    /// 這次兩指不是縮放整張（網頁在調選中的東西）：回到手指放上來之前的樣子
+    private func cancelFit(_ why: String) {
+        guard fitOn, gesture != nil else { return }
+        gesture = nil; spring?.invalidate(); spring = nil; springFinish = nil
+        setCam(fitFrom.k, fitFrom.tx, fitFrom.ty); stat("cancel"); fitResult(false, why)
+    }
+    @objc func fitCancel(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { self.cancelFit("notScene"); call.resolve() }
     }
     static func rubberK(_ raw: CGFloat, _ m: CGFloat) -> CGFloat { raw < 1 ? 1 - (1 - raw) * 0.35 : raw > m ? m + (raw - m) * 0.25 : raw }
     static func rubber(_ v: CGFloat, _ l: CGFloat) -> CGFloat { v > l ? l + (v - l) * 0.35 : v < -l ? -l + (v + l) * 0.35 : v }
@@ -1846,12 +1931,14 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
               touchOrder.count == 2, let a = touchPts[touchOrder[0]], let b = touchPts[touchOrder[1]] else { stat("notStarted"); fitResult(false, "notStarted"); return }
         let stage = CGRect(x: c.cx - c.w / 2, y: c.cy - c.h / 2, width: c.w, height: c.h)
         guard stage.contains(a), stage.contains(b) else { stat("outside"); fitResult(false, "outside"); return }
-        /* 創意拼圖要有跟網頁現在這一版一致的那層圖才接（網頁也照同一個條件決定自己不接） */
-        if c.ov != 0 { guard v.overlayGen == c.ov, v.overlayLayer.contents != nil else { stat("overlayStale"); fitResult(false, "overlayStale ov=\(c.ov) gen=\(v.overlayGen) img=\(v.overlayLayer.contents != nil)"); return }
-            if v.overlayLayer.superlayer !== v.layer { v.layer.addSublayer(v.overlayLayer) }
-            CATransaction.begin(); CATransaction.setDisableActions(true); v.overlayLayer.isHidden = false; CATransaction.commit(); stat("overlayShown") }
+        /* 選中照片、圖案、物件時，兩指是在調那一個（網頁處理），整張拼圖不能跟著縮放 */
+        guard c.pinch else { stat("selected"); fitResult(false, "selected"); return }
+        /* 創意拼圖要有跟網頁現在這一版一致的那層圖、而且正顯示著才接（網頁也照同一個條件決定自己不接） */
+        if c.ov != 0 { guard v.overlayGen == c.ov, v.overlayLayer.contents != nil, !v.overlayLayer.isHidden else { stat("overlayStale"); fitResult(false, "overlayStale ov=\(c.ov) gen=\(v.overlayGen) img=\(v.overlayLayer.contents != nil) show=\(!v.overlayLayer.isHidden)"); return }
+            stat("overlayShown") }
         spring?.invalidate(); spring = nil; awaitJS = nil
         let (k0, tx0, ty0) = camNow
+        fitFrom = camNow
         let mx = (a.x + b.x) / 2 - c.cx, my = (a.y + b.y) / 2 - c.cy
         lastMid = CGPoint(x: mx, y: my)
         gesture = Gesture(ids: [touchOrder[0], touchOrder[1]], d0: Swift.max(1, hypot(a.x - b.x, a.y - b.y)), k0: k0, px: (mx - tx0) / k0, py: (my - ty0) / k0)
@@ -1878,13 +1965,13 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let txf = Swift.max(-lx, Swift.min(lx, lastMid.x - (lastMid.x - tx) / k * kf)), tyf = Swift.max(-ly, Swift.min(ly, lastMid.y - (lastMid.y - ty) / k * kf))
         let finish = { [weak self] in
             guard let self = self else { return }
-            self.spring?.invalidate(); self.spring = nil
+            self.spring?.invalidate(); self.spring = nil; self.springFinish = nil
             self.setCam(kf, txf, tyf)
             self.awaitJS = (kf, txf, tyf, CACurrentMediaTime() + 1)
             self.notifyListeners("cam", data: ["k": Double(kf), "tx": Double(txf), "ty": Double(tyf)]); self.stat("notify")
         }
         if abs(kf - k) < 0.0005 && abs(txf - tx) < 0.25 && abs(tyf - ty) < 0.25 { finish(); return }
-        stat("springs")
+        stat("springs"); springFinish = finish
         let t0 = CACurrentMediaTime(), dur = 0.32
         let link = CADisplayLink(target: LinkProxy { [weak self] _ in
             guard let self = self else { return }
@@ -1973,7 +2060,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             self.view?.purge()
             if let v = self.view { CATransaction.begin(); CATransaction.setDisableActions(true); v.backdropImg.contents = nil; v.backdropBox.removeFromSuperlayer(); CATransaction.commit(); v.backdropSig = ""; v.backdropPlaces = [:]; v.backdropFresh = false }   // 底圖跟著原生層一起拿掉
-            self.spatialKey = ""; self.work = nil
+            self.spatialKey = ""; self.work = nil; self.themeObs?.invalidate(); self.themeObs = nil
             self.view?.removeFromSuperview()
             self.view = nil
             if let t = self.touchRec { t.view?.removeGestureRecognizer(t); self.touchRec = nil }

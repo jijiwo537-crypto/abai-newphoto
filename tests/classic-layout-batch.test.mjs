@@ -50,7 +50,7 @@ test('inset size uses stored 50..100, defaults to 80, and keeps a stable center'
 });
 test('inset photos share page units and layout chrome stays outside the image',()=>{
  assert.doesNotMatch(source,/data-inset-photo-layer="1"[^\n]*viewBox/);
- assert.match(source,/outline: `\$\{0.75 \* layoutUiInv\}px solid/);
+ assert.match(source,/outline: `calc\(var\(--layout-grid-stroke, 1px\) \* \$\{crispStroke\(0\.75\)\}\) solid/);
 });
 test('layout corner resize preserves the opposite corner, including rotation',()=>{
  for(const a of [0,30,90,173])for(const sx of [-1,1])for(const sy of [-1,1])for(const ratio of [.2,.7,1,2,4]){

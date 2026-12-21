@@ -2783,12 +2783,30 @@ async function scenarioPro(run: string) {
         try { const r = await Promise.race([qa?.recStart(), sleep(15000).then(() => 'late' as const)]);
           if (r === 'late') { recLate = true; lines.push('（真螢幕錄影沒開成：15 秒內沒等到系統允許錄螢幕（可能跳了「允許錄製」沒人按），這次只用網頁逐格判定）'); }
           else { recOn = !!r?.ok; lines.push(`（真螢幕錄影：${recOn ? '開始' : '沒開成 ' + (r?.why || '')}）`); } } catch (e) { lines.push(`（真螢幕錄影沒開成：${String(e)}）`); }
-        g.__abaiRecStop = async () => { if (recLate) { recLate = false; await Promise.race([qa?.recStop({ label: 'late' }).catch(() => null), sleep(4000)]); } if (!recOn) return; recOn = false; try { filmProg('停止錄螢幕、算逐格'); const r = await Promise.race([qa?.recStop({ label: 'pinch' }), sleep(30000).then(() => null)]); if (!r) { lines.push('（真螢幕錄影：停止後 30 秒沒回結果）'); return; } lines.push(`（真螢幕錄影：${r?.n ?? 0} 格／${Math.round(r?.ms ?? 0)}ms，存在逐格畫面 rec-pinch-*）`);
+        g.__abaiRecStop = async () => { if (recLate) { recLate = false; await Promise.race([qa?.recStop({ label: 'late' }).catch(() => null), sleep(4000)]); } if (!recOn) return; recOn = false; try { filmProg('停止錄螢幕、算逐格'); const r = await Promise.race([qa?.recStop({ label: 'pinch', still: g.__abaiStills || [] } as any), sleep(30000).then(() => null)]); if (!r) { lines.push('（真螢幕錄影：停止後 30 秒沒回結果）'); return; } lines.push(`（真螢幕錄影：${r?.n ?? 0} 格／${Math.round(r?.ms ?? 0)}ms，存在逐格畫面 rec-pinch-*）`);
           /* 12/17：真錄影是判準（使用者看到的就是它）：有單格異常就不過，列出第幾格、幾毫秒 */
+          for (const w of ((r as any)?.still || []) as { name: string; frames: number; changed: number; worst: number; at: number }[]) { const bad = w.changed > 0; if (bad) ok = false;
+            lines.push(`${bad ? '✗' : '✓'} 不閃（真螢幕，${w.name}）：錄到 ${w.frames} 格、變了 ${w.changed} 格、局部最大差 ${w.worst}${bad ? `（在第 ${w.at}ms）` : ''}（要 0 格）`); }
           const sp = r?.spikes || []; if (!r?.n) { ok = false; lines.push('✗ 真螢幕錄影沒錄到畫面'); }
           else { if (sp.length) ok = false; lines.push(`${sp.length ? '✗' : '✓'} 真螢幕錄影逐格：${r.n} 格裡單格異常 ${sp.length} 格${sp.length ? '：' + sp.slice(0, 8).map((x: any) => x.black ? `第 ${x.i} 格 ${x.ms}ms 閃黑（全黑 ${x.a}%→${x.c}%→${x.b}%）` : `第 ${x.i} 格 ${x.ms}ms（前 ${x.a}／後 ${x.b}／前後 ${x.c}）`).join('、') : ''}`); } } catch { /* 無 */ } };
         recJudge = recOn;   // 12/17：真錄影開成功 → 估算的同步／逐格只當參考
         g.__abaiFilmAll = true;   // 12/16：合成器跟手改完，每一格都存下來親眼看（判定只是線索）
+        /* 第十八輪：兩指放上去停著 → 放手 → 等 1.2 秒，這段畫面照理一格都不能變（圖案、遮罩閃一下就是在這兩個交接點）。
+           ReplayKit 沒有變化時不送新格，所以「格數少、變了 0 格」是最好的結果 */
+        const stills: any[] = [];
+        const stillPinch = async (name: string, from: number, to: number) => {
+          await sleep(1300); await waitFor(() => g.__abaiNativeFit?.() || null, 4000, '原生可接手').catch(() => null);
+          const sr = st.getBoundingClientRect(), mk = (label: string, a: number, b: number) => stills.push({ name: label, from: a, to: b, sw: window.innerWidth, x: sr.left + 6, y: sr.top + 6, w: sr.width - 12, h: sr.height - 12 });
+          const t0 = Date.now() - 250; pe('pointerdown', 31, cx - from, cy); await raf(); pe('pointerdown', 32, cx + from, cy); await sleep(350); mk(`${name}：兩指放上去`, t0, Date.now());
+          for (let i = 1; i <= 12; i++) { const d = from + (to - from) * i / 12; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf(); }
+          await sleep(250); const t1 = Date.now(); await sleep(150); pe('pointerup', 32, cx + to, cy); pe('pointerup', 31, cx - to, cy); await sleep(1300); mk(`${name}：放手`, t1, Date.now());
+        };
+        if (recOn) { const sw0 = +(g.__abaiOvSwaps || 0); g.__abaiCamOnly = 0;
+          await stillPinch('放大', 40, 64); await stillPinch('再放大', 40, 60); await stillPinch('縮小', 90, 70);
+          const sw = +(g.__abaiOvSwaps || 0) - sw0; if (!simple && sw > 0) { ok = false; }
+          if (!simple) lines.push(`${sw > 0 ? '✗' : '✓'} 縮放時上層圖不換手：換了 ${sw} 次（要 0）、只改鏡頭沒重畫 ${g.__abaiCamOnly ?? 0} 次、上層圖 ${JSON.stringify(g.__abaiOv ?? {})}`);
+          await pinch('回到 1 倍', 150, 20); await sleep(800); }
+        g.__abaiStills = stills;
         await pinch('放大', 30, 90); await pinch('再放大', 40, 120); await pinch('縮小一點', 120, 70);
         await pinch('縮到 1 倍以下', 150, 10); await pinch('放大一點', 50, 62); await pinch('縮回', 120, 20);
         /* 12/14 使用者回報「放大縮小很快的時候很奇怪」：快速捏合（4 格就到），每一格都存下來拉回 Mac 逐格看 */
@@ -2863,6 +2881,21 @@ async function scenarioPro(run: string) {
           pe('pointerdown', 31, cx - 130, cy); await raf(); pe('pointerdown', 32, cx + 130, cy); await raf();
           for (let i = 1; i <= 10; i++) { const d = 130 - 105 * i / 10; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf(); }
           pe('pointerup', 32, cx + 25, cy); pe('pointerup', 31, cx - 25, cy); await sleep(1500); }
+        /* 第十八輪：選中一張照片時，兩指只縮放那一張，整張拼圖不能跟著動；選取框要在畫布外的向量層、線寬是整數個螢幕像素 */
+        { await sleep(1200); const box = () => { const b = ((st.querySelector('canvas') as HTMLCanvasElement | null) ?? cv).getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; };
+          const frame = () => st.querySelector('[data-region-selection-frame] rect[stroke]') as SVGRectElement | null;
+          const c = box(); let hit = false;
+          for (const [fx, fy] of [[.2, .2], [.8, .8], [.2, .8], [.8, .2]]) { const x = c[0] + c[2] * fx, y = c[1] + c[3] * fy; pe('pointerdown', 31, x, y); await raf(); pe('pointerup', 31, x, y); await sleep(500); if (frame()) { hit = true; break; } }
+          if (!hit) lines.push('（選中單張縮放：點不到沒有被物件蓋住的照片，這次沒測到）');
+          else { await nApi?.gestureStat?.().catch(() => null); const k0 = vk(), b0 = box();
+            pe('pointerdown', 31, cx - 40, cy); await raf(); pe('pointerdown', 32, cx + 40, cy); await raf(); let dev = 0;
+            for (let i = 1; i <= 10; i++) { const d = 40 + 4 * i; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf(); const b = box(); dev = Math.max(dev, ...b.map((v, j) => Math.abs(v - b0[j]))); }
+            await sleep(200); const gs: any = await nApi?.gestureStat?.().catch(() => null); pe('pointerup', 32, cx + 80, cy); pe('pointerup', 31, cx - 80, cy); await sleep(900);
+            const f = frame(), w = f ? parseFloat(getComputedStyle(f).strokeWidth) * (window.devicePixelRatio || 1) : 0, crisp = f?.style.getPropertyValue('width') ? '已對齊' : '沒對齊';
+            const why: string[] = []; if ((gs?.moves ?? 0) > 0) why.push(`原生把整張拼圖也縮放了 ${gs.moves} 次`); if (Math.abs(vk() - k0) > .002 || dev > .6) why.push(`整張拼圖動了（倍率 ${k0.toFixed(3)}→${vk().toFixed(3)}、位置 ${dev.toFixed(1)} 點）`);
+            if (!f) why.push('選取框不見了'); else if (Math.abs(w - Math.round(w)) > .02 || crisp !== '已對齊') why.push(`框線不是整數像素（${w.toFixed(2)}、${crisp}）`);
+            if (why.length) ok = false; lines.push(`${why.length ? '✗' : '✓'} 選中單張時兩指只調那一張、框線四邊一樣粗：框線 ${w.toFixed(0)} 像素${why.length ? '：' + why.join('、') : ''}`);
+            const e = st.closest('main') ?? st; void e; pe('pointerdown', 31, cx, st.getBoundingClientRect().top + 3); await raf(); pe('pointerup', 31, cx, st.getBoundingClientRect().top + 3); await sleep(700); } }
         { filmProg('按著 vs 放手：開始'); await sleep(800); const key = `pinch-held-${Date.now() % 100000}`; g.__abaiPaintLog = []; const thz = performance.now();
           pe('pointerdown', 31, cx - 40, cy); await raf(); pe('pointerdown', 32, cx + 40, cy); await raf();
           for (let i = 1; i <= 10; i++) { const d = 40 + 60 * i / 10; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf(); }

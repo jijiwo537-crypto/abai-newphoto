@@ -23,7 +23,7 @@ test('creative animation retains transient flashes but hides persistent selectio
   assert.match(creative, /activeTab !== 'motion' && selectedPattern/);
   assert.match(creative, /activeTab !== 'motion' && !composeState/);
   assert.match(creative, /activeTab !== 'motion' && imageState && selectedObj/);
-  assert.match(creative, /isMain && !motionLockRef\.current && selectedObj/);
+  assert.match(creative, /const pola = !motionLockRef\.current && polaPhoto/);
 });
 
 test('grid line width uses the same object-relative unit in both editors', () => {

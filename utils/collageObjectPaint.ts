@@ -607,26 +607,6 @@ export function makeObjectPainter(env: ObjectPaintEnv) {
             });
             tc.restore();
           });
-          // 拍立得裡的照片選中時：虛線框住整張照片（只畫在螢幕上那張，不會存進成品）
-          if (polaPhotoRef.current === o.id && isMain && !previewCapture && !hideChromeRef.current) {
-            const pr = polaroidPhotoRect(bw, bh, (o as any).frameOpts || {});
-            if (pr) {
-              // 四個角換成畫布像素再畫：框線粗細、虛線節奏跟其他選取框一樣，不受物件縮放影響
-              // 虛線框框住照片窗口（不是整張照片）
-              const m = ctx.getTransform(), wr = pr.win;
-              const pts = [[wr.x, wr.y], [wr.x + wr.w, wr.y], [wr.x + wr.w, wr.y + wr.h], [wr.x, wr.y + wr.h]]
-                .map(([X, Y]) => [m.a * X + m.c * Y + m.e, m.b * X + m.d * Y + m.f]);
-              const cssK = ctx.canvas.width / Math.max(1, ctx.canvas.getBoundingClientRect().width || ctx.canvas.width);
-              ctx.save();
-              ctx.setTransform(1, 0, 0, 1, 0, 0);
-              ctx.beginPath(); pts.forEach(([X, Y], i) => (i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y))); ctx.closePath();
-              ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 0.9 * cssK;
-              ctx.shadowColor = 'rgba(0,0,0,0.28)'; ctx.shadowBlur = 3 * cssK;
-              ctx.setLineDash([4.8 * cssK, 4.8 * cssK]);
-              ctx.stroke();
-              ctx.restore();
-            }
-          }
           ctx.restore();
         } else {
         const shapeP0 = shapePathBox(

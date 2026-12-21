@@ -66,13 +66,40 @@ async function auditSync(api: LayerApi) {
   if (maxPt > 2) { try { const { stabilityLog } = await import('./stability'); stabilityLog(`拼圖捏合不同步：${frames} 格裡 ${bad} 格照片跟網頁那層差超過 2 點，最多差 ${res.maxPt} 點、落後 ${maxLag} 版；最差：${worst}`); } catch { /* 記不了就算了 */ } }
 }
 /** 12/21 第十二輪：鏡頭狀態（給原生自己接兩指捏合）。on＝這張可以原生接手勢；rest＝鏡頭靜止（原生拿這版校正基準） */
-export type LayerCam = { on: boolean; rest: boolean; k: number; tx: number; ty: number; cx: number; cy: number; w: number; h: number; maxK: number; fit?: boolean; ov?: number };
+export type LayerCam = { on: boolean; rest: boolean; k: number; tx: number; ty: number; cx: number; cy: number; w: number; h: number; maxK: number; fit?: boolean; ov?: number;
+  /** 兩指是要縮放整張（沒有選中任何東西）；false＝網頁在調選中的那一個，原生不能動 */
+  pinch?: boolean };
 /* 12/21 第十四輪：一張圖模式下原生自己接捏合、彈回後把最後的鏡頭交回網頁（網頁照它更新 viewT，點選位置才對） */
 let camSetter: ((k: number, tx: number, ty: number) => void) | null = null;
 export function setLayerCamSetter(fn: ((k: number, tx: number, ty: number) => void) | null) { camSetter = fn; }
 /** 原生回報這次兩指有沒有接到（沒接到網頁要立刻自己接手） */
 let fitSetter: ((ok: boolean, why: string) => void) | null = null;
 export function setLayerFitSetter(fn: ((ok: boolean, why: string) => void) | null) { fitSetter = fn; }
+/* 12/21 第十八輪：創意拼圖的上層（圖案、文字、遮罩）由網頁顯示還是原生顯示，兩邊要在同一格換。
+   主題色跟網頁畫面走同一次更新交給 App，原生一收到就切換（NativeCollageLayerPlugin 的 watchTheme）。#010203＝原生顯示、#000000＝網頁顯示 */
+export function overlayTheme(native: boolean) {
+  const m = document.querySelector('meta[name="theme-color"]'); if (!m) return;
+  const c = native ? '#010203' : '#000000'; if (m.getAttribute('content') !== c) m.setAttribute('content', c);
+}
+let pngWorker: Worker | null = null, pngBroken = false, pngSeq = 0;
+const pngWaits = new Map<number, { ok: (b: Blob) => void; no: (e: unknown) => void }>();
+/** 畫布轉 PNG 放到背景執行緒做（主執行緒只複製一次畫面），每次編輯停手後不會卡一下。做不到就丟錯，呼叫端退回 toBlob */
+export async function canvasPngOffMain(cv: HTMLCanvasElement): Promise<Blob> {
+  if (pngBroken || typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') throw new Error('不支援');
+  const colorSpace = (cv.getContext('2d') as CanvasRenderingContext2D | null)?.getContextAttributes?.()?.colorSpace ?? 'srgb';
+  const bmp = await createImageBitmap(cv);
+  if (!pngWorker) {
+    pngWorker = new Worker(new URL('./canvasPng.worker.ts', import.meta.url), { type: 'module' });
+    const fail = (e: unknown) => { pngBroken = true; pngWorker?.terminate(); pngWorker = null; for (const w of pngWaits.values()) w.no(e); pngWaits.clear(); };
+    pngWorker.onerror = fail;
+    pngWorker.onmessage = (e: MessageEvent<{ id: number; blob?: Blob; error?: string }>) => {
+      const w = pngWaits.get(e.data.id); if (!w) return; pngWaits.delete(e.data.id);
+      if (e.data.blob) w.ok(e.data.blob); else { pngBroken = true; w.no(new Error(e.data.error || '轉圖失敗')); }
+    };
+  }
+  const id = ++pngSeq;
+  return new Promise<Blob>((ok, no) => { pngWaits.set(id, { ok, no }); pngWorker!.postMessage({ id, bmp, colorSpace }, [bmp]); });
+}
 let camProvider: (() => LayerCam | null) | null = null;
 /** CollageTool 登記：送原生時問現在的鏡頭（倍率、平移、舞台中心與大小、上限、能不能原生接手勢） */
 export function setLayerCamProvider(fn: (() => LayerCam | null) | null) { camProvider = fn; }
@@ -85,7 +112,8 @@ interface LayerApi {
     spatial?: SpatialMsg; spatialOff?: boolean; workspace?: { l: number; t: number; r: number; b: number }; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; sync?: boolean; sentAt?: number; scene?: { l: number; t: number; w: number; h: number }; canvas?: { l: number; t: number; r: number; b: number }; cam?: LayerCam }): Promise<{ missing?: string[]; colourFail?: string[] } | void>;
   hide(): Promise<void>;
   overlay?(o: { path: string; gen: number; l: number; t: number; w: number; h: number; k: number; tx: number; ty: number; cx: number; cy: number }): Promise<{ ok: boolean; busy?: boolean }>;
-  overlayOff?(): Promise<void>;
+  overlayShow?(o: { on: boolean; seq: number }): Promise<void>;
+  fitCancel?(): Promise<void>;
   syncLog?(): Promise<{ log: number[][]; lat?: number[][] }>;
   /** 專業測試專用：模擬記憶體警告（放掉原生解好的照片並重畫）；qaPurgeStat 拿之後上屏缺照片的格數與多久畫齊 */
   qaPurge?(o: { qa: string }): Promise<{ view: boolean }>;
@@ -666,7 +694,11 @@ export class NativeCollageLayer {
     if (this.showing) await this.showing; else await this.lastUpdate;
     return this.shown && !this.disposed && this.gen === generation;
   }
-  overlayOff() { try { void this.api?.overlayOff?.(); } catch { /* 舊版沒有 */ } }
+  /** 上層圖換成原生顯示／網頁顯示的保險（主要走主題色，見 NativeCollageLayerPlugin 的 watchTheme）。舊版原生沒有這個方法 → 回 false，網頁照舊自己顯示 */
+  get canHoldOverlay() { return this.shown && !!this.api?.overlayShow; }
+  overlayShow(on: boolean, seq: number) { try { void this.api?.overlayShow?.({ on, seq })?.catch?.(() => {}); } catch { /* 舊版沒有 */ } }
+  /** 這次兩指是在調選中的東西：原生如果已經開始縮放整張，立刻回到原樣 */
+  fitCancel() { try { void this.api?.fitCancel?.()?.catch?.(() => {}); } catch { /* 舊版沒有 */ } }
   /** 12/14 re77（導入 4 張 4800 萬像素：讀取中收掉那一刻整片黑）：等原生真的把這些照片畫出來（或逾時）。
       原生照片層還沒開（第一格還沒送）也一起等；從頭到尾都沒開＝網頁自己畫，不用等 */
   async whenDrawn(paths: string[], ms: number): Promise<boolean> {

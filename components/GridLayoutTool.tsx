@@ -148,6 +148,7 @@ import { installCanvasShadowSpace } from '../utils/canvasShadowSpace';
 installCanvasShadowSpace();
 import { isVectorShape, VECTOR_SHAPES } from '../utils/vectorShapes';
 import { STAR_BURSTS, glintHasRing } from '../utils/starBursts';
+import { applyFrameZoom, snapFrame, snapFrames, axisAligned, crispStroke, frameDash } from '../utils/selectionFrame';
 import { TRACK_SQUARE_KINDS, trackSquareCenters, trackSquaresD, STITCH_LINE_KINDS, stitchGapDefault, stitchPitch, stitchLineD, shapePathD } from '../utils/shapePaths';
 export { TRACK_SQUARE_KINDS, trackSquaresD, STITCH_LINE_KINDS, stitchGapDefault, shapePathD };
 import { isFrameShape, paintFrameShape, frameRangeDefault, FRAME_ITEMS, frameIconURL, setFrameShapeD, setFrameShapeItem, setFrameSprite, FRAME_SLIDERS, SCATTER_KINDS_DEFAULT, FRAME_SCATTER, isScatterFrame, scatterAllNoGlow, POLAROID_FORMATS, POLAROID_DEFAULT_FORMAT, polaroidGeom, polaroidBox, polaroidResize, loadFramePhoto, onFramePhotoReady, framePhotoReady, polaroidPhotoRect, photoCellOf, switchPhotoCell, photoCellHit, polaroidWindowAt, setPhotoCell, type FrameOpts, type FrameSprite } from '../utils/frameShapes';
@@ -3505,8 +3506,8 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
               /* 有描邊時框要把描邊一起框進去（描邊往外長「粗細＋間距」），拖描邊滑桿時跟著即時變大變小 */
               /* 框線整條畫在素材外面、內緣剛好貼著素材的邊：往外推的量＝框線粗細。
                  以前往外推 1px、框線只有 0.75px，框跟素材之間四邊都空著 0.25px 的一條縫，看起來沒貼齊 */
-              inset: -0.75 * previewInv - strokeOut,
-              borderWidth: 0.75 * previewInv,
+              inset: `calc(var(--layout-grid-stroke, 1px) * ${-crispStroke(0.75)} - ${strokeOut}px)`,
+              borderWidth: `calc(var(--layout-grid-stroke, 1px) * ${crispStroke(0.75)})`,
               boxShadow: `0 0 ${4 * previewInv}px rgba(0,0,0,0.3)`,
             }}
           />
@@ -3528,9 +3529,10 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
             <rect
               x="0" y="0" width="100%" height="100%"
               fill="none" stroke="#ffffff"
-              strokeWidth={r3((image.sym ? 0.5 : image.shape === 'line' ? 0.55 : image.shape ? 1.05 : 0.75) / kNow)}
+              style={{ strokeWidth: `calc(var(--layout-grid-stroke, 1px) * ${crispStroke(image.sym ? 0.5 : image.shape === 'line' ? 0.55 : image.shape ? 1.05 : 0.75)})` }}
+              ref={snapFrame} data-frame-snap={axisAligned(image.rotation) ? 'on' : 'off'}
               /* 拍立得：選取框是虛線（跟圖案的選取框同款） */
-              strokeDasharray={image.shape === 'frame-polaroid' ? `${r3(4.8 / kNow)} ${r3(4.8 / kNow)}` : undefined}
+              {...(image.shape === 'frame-polaroid' ? { 'data-frame-w': frameRect.width, 'data-frame-h': frameRect.height, strokeDasharray: frameDash(frameRect.width * kNow, frameRect.height * kNow, 4, 1 / kNow) } : null)}
             />
           </svg>
         )}
@@ -3937,7 +3939,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
           className="absolute pointer-events-none"
           style={{
             inset: `${-4 / previewK}px`,
-            border: `${1 / previewK}px dashed rgba(255,255,255,.95)`,
+            border: `var(--layout-grid-stroke, 1px) dashed rgba(255,255,255,.95)`,
             borderRadius: `${4 / previewK}px`,
             animation: 'classic-motion-target-flash 850ms ease-out both',
             zIndex: 100,
@@ -6947,10 +6949,14 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
          重新光柵化。left 使用內容座標，zoom 後剛好補回 scrollLeft 的次像素
          尾數，兩層中心仍完全重合，但框線／圓點／藥丸／Lucide 圖示保持銳利。 */
       (chrome.style as any).zoom = String(k);
+      // 框的線寬、離照片的距離、虛線長度每一格都照目前倍率算（以前等鬆手才更新 → 縮放中變粗變糊）
+      chrome.style.setProperty('--layout-grid-stroke', `${1 / Math.max(0.0001, k)}px`);
+      applyFrameZoom(chrome, Math.max(0.0001, k));
       chrome.style.width = `${n * pw}px`;
       chrome.style.height = `${previewHRef.current}px`;
     }
     applyStripPose(k);
+    if (chrome && !liveTransform) snapFrames(chrome);
     if(!liveTransform)col?.dispatchEvent(new Event('abai-preview-transform'));
   }, [applyStripPose]);
 
@@ -13062,7 +13068,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                         opacity={(c.opacity ?? 100)/100} preserveAspectRatio="none"
                                         transform={`translate(${x+w/2+place.dx} ${y+h/2+place.dy}) rotate(${place.rotation}) scale(${s})`}/>
                                     </g> : <rect x={x} y={y} width={w} height={h} fill="#0c0c0c"/>}
-                                    {isThisLayoutSelected && selectedIndex===idx && !selectionDragging && <rect x={x} y={y} width={w} height={h} fill="none" stroke="white" strokeDasharray={`${4 / Math.max(0.0001, kRef.current)} ${4 / Math.max(0.0001, kRef.current)}`} style={{strokeWidth:'var(--layout-grid-stroke, 1px)'}}/>}
+                                    {isThisLayoutSelected && selectedIndex===idx && !selectionDragging && !chromeLayer && <rect shapeRendering="crispEdges" x={x} y={y} width={w} height={h} fill="none" stroke="white" strokeDasharray={`${4 / Math.max(0.0001, kRef.current)} ${4 / Math.max(0.0001, kRef.current)}`} style={{strokeWidth:'var(--layout-grid-stroke, 1px)'}}/>}
                                   </g>;
                                 })}
                                 {layout.images.some(c=>!c.url) && <path
@@ -13567,7 +13573,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                     strokeDasharray={`${3 / V} ${3 / V}`}
                                     style={{ strokeWidth: `calc(var(--layout-grid-stroke, 1px) / ${V})` }}
                                   />
-                                  {selectedEmpty && (
+                                  {selectedEmpty && !chromeLayer && (
                                     <rect
                                       x={selectedEmpty.x} y={selectedEmpty.y}
                                       width={selectedEmpty.w} height={selectedEmpty.h}
@@ -13624,7 +13630,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                       className="absolute inset-0 pointer-events-none z-[55] border-solid border-white/95"
                                       style={{
                                         borderWidth: 0,
-                                        outline: `${0.75 * layoutUiInv}px solid rgba(255,255,255,0.95)`,
+                                        outline: `calc(var(--layout-grid-stroke, 1px) * ${crispStroke(0.75)}) solid rgba(255,255,255,0.95)`,
                                         boxShadow: `0 0 ${4 * layoutUiInv}px rgba(0,0,0,0.3)`,
                                       }}
                                     />
@@ -13759,14 +13765,15 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                   不再畫在格子裡面 —— 格子是內容的一部分，放大預覽時被當成一張圖拉大，線就糊了；
                                   而且線不能壓在照片內側最外圈。現在框線的內緣剛好貼著照片外緣，
                                   不管放多大都是 1 個螢幕像素、清楚的。 */}
-                              {chromeLayer && isThisLayoutSelected && selectedIndex !== null && !selectionDragging && draggedIndex === null && touchDraggedIndex === null && !!layout.images[selectedIndex]?.url && (() => {
+                              {chromeLayer && isThisLayoutSelected && selectedIndex !== null && !selectionDragging && draggedIndex === null && touchDraggedIndex === null && (() => {
                                 const raw = pageActiveTemplate.rects[selectedIndex];
                                 if (!raw) return null;
-                                const inset = gap / 2, areaW = Math.max(1, lw - gap), areaH = Math.max(1, lh - gap);
+                                const gapF = nativeInset ? 0 : gap, inset = gapF / 2, areaW = Math.max(1, lw - gapF), areaH = Math.max(1, lh - gapF);
                                 const rr = resolveLayoutRect(raw, areaW, areaH, layout.overlaySize);
-                                const px = inset + rr.x * areaW + gap / 2, py = inset + rr.y * areaH + gap / 2;
-                                const pw = Math.max(0, rr.w * areaW - gap), ph = Math.max(0, rr.h * areaH - gap);
-                                const ui = 1 / Math.max(0.0001, kRef.current), off = ui / 2;
+                                const px = inset + rr.x * areaW + gapF / 2, py = inset + rr.y * areaH + gapF / 2;
+                                const pw = Math.max(0, rr.w * areaW - gapF), ph = Math.max(0, rr.h * areaH - gapF);
+                                const kF = Math.max(0.0001, kRef.current), half = `var(--layout-grid-stroke, 1px) / 2`;
+                                const fw = pw / lw * lwTrue, fh = ph / lh * lhTrue;
                                 const cr = Math.min(radius, pw / 2, ph / 2) * (lwTrue / Math.max(1e-6, lw));
                                 const mvC = pageContentShift(pageIdx);
                                 return createPortal(
@@ -13780,12 +13787,13 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                       ...((layout.t?.rot || 0) !== 0 ? { transform: `rotate(${layout.t!.rot}deg)`, transformOrigin: 'center center' } : null),
                                     }}>
                                       <svg data-cell-selection-frame aria-hidden className="absolute pointer-events-none" style={{
-                                        left: `calc(${(px / lw) * 100}% - ${off}px)`, top: `calc(${(py / lh) * 100}% - ${off}px)`,
-                                        width: `calc(${(pw / lw) * 100}% + ${off * 2}px)`, height: `calc(${(ph / lh) * 100}% + ${off * 2}px)`,
+                                        left: `calc(${(px / lw) * 100}% - ${half})`, top: `calc(${(py / lh) * 100}% - ${half})`,
+                                        width: `calc(${(pw / lw) * 100}% + var(--layout-grid-stroke, 1px))`, height: `calc(${(ph / lh) * 100}% + var(--layout-grid-stroke, 1px))`,
                                         overflow: 'visible',
                                       }}>
-                                        <rect x="0" y="0" width="100%" height="100%" rx={cr > 0 ? cr + off : 0} fill="none" stroke="white"
-                                          strokeWidth={ui} strokeDasharray={`${4 * ui} ${4 * ui}`} />
+                                        <rect width="100%" height="100%" rx={cr > 0 ? cr + .5 / kF : 0} fill="none" stroke="white"
+                                          ref={snapFrame} data-frame-snap={axisAligned(layout.t?.rot) ? 'on' : 'off'} data-frame-w={fw} data-frame-h={fh} data-frame-r={cr} strokeDasharray={frameDash(fw * kF, fh * kF, 4, 1 / kF, cr * kF)}
+                                          style={{ strokeWidth: 'var(--layout-grid-stroke, 1px)' }} />
                                       </svg>
                                     </div>
                                   </div>,
@@ -14291,8 +14299,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                       if (!stroke) return null;
                       const b = brushBounds(stroke);
                       return (
-                        <div data-brush-id={stroke.id} className="absolute pointer-events-none border border-dashed border-white/95"
-                          style={{ left: b.x, top: b.y, width: b.w, height: b.h, zIndex: 500001,
+                        <div data-brush-id={stroke.id} className="absolute pointer-events-none border-dashed border-white/95"
+                          style={{ left: b.x, top: b.y, width: b.w, height: b.h, zIndex: 500001, borderWidth: 'var(--layout-grid-stroke, 1px)',
                             boxShadow: '0 1px 3px rgba(0,0,0,.42)' }}>
                           <div
                             className="absolute left-1/2 top-full mt-2 -translate-x-1/2 h-9 px-1 rounded-full bg-white text-black flex items-center pointer-events-auto"
