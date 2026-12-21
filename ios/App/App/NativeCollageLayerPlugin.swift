@@ -388,6 +388,9 @@ final class FilmBox { var cg: CGImage? }
     /* 12/21 第十四輪（使用者：要像一般的放大縮小）：簡易拼圖「一張圖、一個式子」。原生永遠用 1 倍的位置畫整張拼圖，
        縮放只是把畫好的這一張整個套 camT（不重畫、不重排）；screenClip＝螢幕上的預覽框（遮罩用），viewClip 這時是 1 倍的整張範圍（畫圖用） */
     var camT: CGAffineTransform? = nil
+    /* 創意拼圖：網頁那層（貼圖、文字、遮罩，照片位置是透明的洞）照 1 倍畫好的一張圖。手勢中疊在照片上、跟照片同一個變形一起動 */
+    let overlayLayer: CALayer = { let l = CALayer(); l.isHidden = true; l.contentsGravity = .resize; l.actions = ["contents": NSNull(), "hidden": NSNull(), "frame": NSNull(), "position": NSNull(), "bounds": NSNull()]; return l }()
+    var overlayGen = 0
     var screenClip: CGRect? = nil
     /* 12/16 捏合同步（一線 App 做法）：捏合中原生先在同一格用合成器把「已經畫好的那張」移到網頁現在的位置
        （跟網頁那層的 CSS 變形同一個主執行緒更新），清楚的新版畫好後在同一個畫面交易裡換上並重算剩下的位移。
@@ -1299,6 +1302,8 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "qaPurge", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "qaPurgeStat", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "qaTouch", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "overlay", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "overlayOff", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "gestureStat", returnType: CAPPluginReturnPromise),
     ]
     private var view: ABAICollageLayerView?
@@ -1490,7 +1495,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let cam: Cam? = call.getObject("cam").flatMap { o in
             func d(_ k: String) -> CGFloat? { (o[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
             guard let k = d("k"), let tx = d("tx"), let ty = d("ty"), let cx = d("cx"), let cy = d("cy"), let w = d("w"), let h = d("h"), let mk = d("maxK"), k > 0, w > 0, h > 0, [k, tx, ty, cx, cy, w, h, mk].allSatisfy({ $0.isFinite }) else { return nil }
-            return Cam(on: (o["on"] as? Bool) ?? false, rest: (o["rest"] as? Bool) ?? false, k: k, tx: tx, ty: ty, cx: cx, cy: cy, w: w, h: h, maxK: max(1, mk), fit: (o["fit"] as? Bool) ?? false)
+            return Cam(on: (o["on"] as? Bool) ?? false, rest: (o["rest"] as? Bool) ?? false, k: k, tx: tx, ty: ty, cx: cx, cy: cy, w: w, h: h, maxK: max(1, mk), fit: (o["fit"] as? Bool) ?? false, ov: (o["ov"] as? NSNumber)?.intValue ?? 0)
         }
         ABAICollageLayerView.dbgInc("update")
         DispatchQueue.main.async {
@@ -1669,7 +1674,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
        現在：原生自己收觸控、用跟網頁完全一樣的公式算鏡頭（倍率＝起始倍率×兩指距離比、兩指中點對住同一點、平移夾在範圍內），
        同一格用合成器把畫好的照片移過去。網頁照樣收同樣的觸控、算出一樣的鏡頭、照常重畫變清楚；原生不等它。
        基準（倍率 1 時整張拼圖的位置）只在網頁「靜止」那一版校正；放手後等網頁靜止那一版到了才交回網頁的位置（兩邊算的一樣，不會跳） */
-    struct Cam { let on: Bool; let rest: Bool; let k, tx, ty, cx, cy, w, h, maxK: CGFloat; var fit = false }
+    struct Cam { let on: Bool; let rest: Bool; let k, tx, ty, cx, cy, w, h, maxK: CGFloat; var fit = false; var ov = 0 }
     private struct Gesture { var ids: [ObjectIdentifier]; let d0, k0, px, py: CGFloat }
     private var camCfg: Cam?
     private var restCam: Cam?
@@ -1786,6 +1791,42 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private func leaveFit(_ v: ABAICollageLayerView) {
         fitOn = false; fitHave = false; spring?.invalidate(); spring = nil; awaitJS = nil; gesture = nil
         v.camT = nil; v.screenClip = nil; v.resetCompositor()
+        CATransaction.begin(); CATransaction.setDisableActions(true); v.overlayLayer.isHidden = true; CATransaction.commit()
+    }
+    /// 網頁那層照 1 倍畫好的圖（PNG 檔）。rect＝送出那一刻畫布在螢幕上的位置，配同一刻的鏡頭換回 1 倍
+    @objc func overlay(_ call: CAPPluginCall) {
+        guard let path = call.getString("path"), let gen = call.getInt("gen") else { call.reject("缺參數"); return }
+        let k = CGFloat(call.getDouble("k") ?? 1), tx = CGFloat(call.getDouble("tx") ?? 0), ty = CGFloat(call.getDouble("ty") ?? 0)
+        let cx = CGFloat(call.getDouble("cx") ?? 0), cy = CGFloat(call.getDouble("cy") ?? 0)
+        let r = CGRect(x: call.getDouble("l") ?? 0, y: call.getDouble("t") ?? 0, width: call.getDouble("w") ?? 0, height: call.getDouble("h") ?? 0)
+        let url = URL(fileURLWithPath: path.hasPrefix("file://") ? String(path.dropFirst(7)) : path)
+        DispatchQueue.global(qos: .userInitiated).async {
+            /* 背景先解碼成點陣（主執行緒放上去時不用再解） */
+            var cg: CGImage? = nil
+            if let src = CGImageSourceCreateWithURL(url as CFURL, nil) {
+                cg = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+            }
+            try? FileManager.default.removeItem(at: url)
+            DispatchQueue.main.async {
+                guard let v = self.view, let img = cg, k > 0, r.width > 0 else { call.resolve(["ok": false]); return }
+                if self.gesture != nil || self.spring != nil { call.resolve(["ok": false, "busy": true]); return }   // 手勢中不換（換了位置會跳）
+                let c = Cam(on: true, rest: true, k: k, tx: tx, ty: ty, cx: cx, cy: cy, w: 1, h: 1, maxK: 6)
+                let fitR = r.applying(Self.camAffine(k, tx, ty, c).inverted())
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                if v.overlayLayer.superlayer !== v.layer { v.layer.addSublayer(v.overlayLayer) }
+                v.overlayLayer.contents = img; v.overlayLayer.frame = fitR
+                CATransaction.commit()
+                v.overlayGen = gen; self.stat("overlayIn")
+                call.resolve(["ok": true])
+            }
+        }
+    }
+    /// 網頁那層已經照最後的倍率畫好露出來了：收掉原生這張
+    @objc func overlayOff(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            if let v = self.view, self.gesture == nil, self.spring == nil { CATransaction.begin(); CATransaction.setDisableActions(true); v.overlayLayer.isHidden = true; CATransaction.commit() }
+            call.resolve()
+        }
     }
     static func rubberK(_ raw: CGFloat, _ m: CGFloat) -> CGFloat { raw < 1 ? 1 - (1 - raw) * 0.35 : raw > m ? m + (raw - m) * 0.25 : raw }
     static func rubber(_ v: CGFloat, _ l: CGFloat) -> CGFloat { v > l ? l + (v - l) * 0.35 : v < -l ? -l + (v + l) * 0.35 : v }
@@ -1801,6 +1842,10 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
               touchOrder.count == 2, let a = touchPts[touchOrder[0]], let b = touchPts[touchOrder[1]] else { stat("notStarted"); return }
         let stage = CGRect(x: c.cx - c.w / 2, y: c.cy - c.h / 2, width: c.w, height: c.h)
         guard stage.contains(a), stage.contains(b) else { stat("outside"); return }
+        /* 創意拼圖要有跟網頁現在這一版一致的那層圖才接（網頁也照同一個條件決定自己不接） */
+        if c.ov != 0 { guard v.overlayGen == c.ov, v.overlayLayer.contents != nil else { stat("overlayStale"); return }
+            if v.overlayLayer.superlayer !== v.layer { v.layer.addSublayer(v.overlayLayer) }
+            CATransaction.begin(); CATransaction.setDisableActions(true); v.overlayLayer.isHidden = false; CATransaction.commit(); stat("overlayShown") }
         spring?.invalidate(); spring = nil; awaitJS = nil
         let (k0, tx0, ty0) = camNow
         let mx = (a.x + b.x) / 2 - c.cx, my = (a.y + b.y) / 2 - c.cy

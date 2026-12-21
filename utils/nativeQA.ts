@@ -2619,6 +2619,7 @@ async function scenarioPro(run: string) {
         let recJudge = false;   // 真錄影開成功才為真
         const pinch = async (label: string, from: number, to: number, n = 16) => {
           filmProg(`捏合「${label}」開始`);
+          { const tw = performance.now(); while (!g.__abaiNativeFit?.() && performance.now() - tw < 2500) await sleep(50); }   // 第十四輪：創意拼圖等原生拿到網頁那層最新的圖
           if (nApi?.gestureStat) await nApi.gestureStat().catch(() => null);   // 歸零
           const syncN0 = (g.__abaiPinchSyncs || []).length; const wm0 = +(g.__abaiLayerState?.webMotion ?? 0);   // 12/15：對帳在放手 0.6 秒後就出來，要從捏合前就記起點（re83～85 錯過）
           let wmFrames = 0, wmGap = 0, wmGapMax = 0; const wmGapAt: string[] = []; const ho0 = (g.__abaiWmHandoff || []).length;
@@ -2670,7 +2671,7 @@ async function scenarioPro(run: string) {
             lines.push(`${sp.length ? '✗' : '✓'} 捏合／放手畫面不單格跳（${label}）：${fwLog.length} 格${sp.length ? '，跳 ' + sp.length + ' 格：' + sp.slice(0, 4).join('；') : ''}`); }
           const blog = (g.__abaiLayerBoxLog || []) as { l: number; t: number; r: number; b: number }[]; g.__abaiLayerBoxLog = null;
           let dev = 0; if (box0) for (const b of blog) dev = Math.max(dev, Math.abs(b.l - box0.l), Math.abs(b.t - box0.t), Math.abs(b.r - box0.r), Math.abs(b.b - box0.b));
-          const fitMode = !!(simple && g.__abaiNativeFit?.());   // 第十四輪：一張圖模式由原生接手勢，網頁倍率放手後才一次更新成原生交回的值 → 不算「放手後倍率跳」
+          const fitMode = !!g.__abaiPinchOwned;   // 第十四輪：一張圖模式由原生接手勢，網頁倍率放手後才一次更新成原生交回的值 → 不算「放手後倍率跳」
           const kj = Math.max(hi - k0, k0 - lo) / Math.max(k0, .01), bad = !fitMode && (kj > 0.02 || dev > 1.5);
           filmProg(`捏合「${label}」放手、收錄影`); if (on) { const fm = await filmStop();
             lines.push(`（原生除錯 ${label}：網頁送 ${g.__abaiSendN ?? 0} 次；原生 ${(fm as any)?.natDbg || '-'}；上屏 ${fm?.natPresents ?? '-'}）`);

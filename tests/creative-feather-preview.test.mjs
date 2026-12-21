@@ -24,8 +24,8 @@ test('pinch uses a single full frame when leaving a partial viewport and settles
  const c=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
  assert.match(c,/liveViewPaintRef.current = baseCss && imageState/);
  assert.match(c,/frame.style.width=`\$\{baseCss.w\*next.k\}px`/);
- assert.match(c,/const fullOnce=partialDrawn\|\|wmPinch;\s*const scale=fitScale\(baseCss.w,cs.w,fullOnce\?Math.min\(next.k,wmPinch\?2:1\):next.k\)/);
- assert.match(c,/const scale=fitScale\(baseCss.w,cs.w,viewT.k\)/);
+ assert.match(c,/const fullOnce=partialDrawn\|\|wmPinch;\s*const scale=fitScale\(baseCss.w,cs.w,fitDensity\(\)\?1:fullOnce\?Math.min\(next.k,wmPinch\?2:1\):next.k\)/);
+ assert.match(c,/const scale=fitScale\(baseCss.w,cs.w,fitDensity\(\)\?1:viewT.k\)/);
  assert.match(c,/renderToCanvasRef.current\(canvas,scale\)/);
  assert.match(c,/const handlePointerUp[\s\S]*?flushView\(true\)/);
  assert.match(c,/committedViewRef.current !== viewT/);

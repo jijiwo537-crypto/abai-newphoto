@@ -66,7 +66,7 @@ async function auditSync(api: LayerApi) {
   if (maxPt > 2) { try { const { stabilityLog } = await import('./stability'); stabilityLog(`拼圖捏合不同步：${frames} 格裡 ${bad} 格照片跟網頁那層差超過 2 點，最多差 ${res.maxPt} 點、落後 ${maxLag} 版；最差：${worst}`); } catch { /* 記不了就算了 */ } }
 }
 /** 12/21 第十二輪：鏡頭狀態（給原生自己接兩指捏合）。on＝這張可以原生接手勢；rest＝鏡頭靜止（原生拿這版校正基準） */
-export type LayerCam = { on: boolean; rest: boolean; k: number; tx: number; ty: number; cx: number; cy: number; w: number; h: number; maxK: number; fit?: boolean };
+export type LayerCam = { on: boolean; rest: boolean; k: number; tx: number; ty: number; cx: number; cy: number; w: number; h: number; maxK: number; fit?: boolean; ov?: number };
 /* 12/21 第十四輪：一張圖模式下原生自己接捏合、彈回後把最後的鏡頭交回網頁（網頁照它更新 viewT，點選位置才對） */
 let camSetter: ((k: number, tx: number, ty: number) => void) | null = null;
 export function setLayerCamSetter(fn: ((k: number, tx: number, ty: number) => void) | null) { camSetter = fn; }
@@ -81,6 +81,8 @@ interface LayerApi {
   update(o: { cells: LayerCell[]; generation: number; maskedMargin?: number; backs?: Back[]; solid?: { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number }; cubes?: { key: string; size: number; data?: string; own?: Record<string, unknown>; glob?: Record<string, unknown> }[];
     spatial?: SpatialMsg; spatialOff?: boolean; workspace?: { l: number; t: number; r: number; b: number }; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; sync?: boolean; sentAt?: number; scene?: { l: number; t: number; w: number; h: number }; canvas?: { l: number; t: number; r: number; b: number }; cam?: LayerCam }): Promise<{ missing?: string[]; colourFail?: string[] } | void>;
   hide(): Promise<void>;
+  overlay?(o: { path: string; gen: number; l: number; t: number; w: number; h: number; k: number; tx: number; ty: number; cx: number; cy: number }): Promise<{ ok: boolean; busy?: boolean }>;
+  overlayOff?(): Promise<void>;
   syncLog?(): Promise<{ log: number[][]; lat?: number[][] }>;
   /** 專業測試專用：模擬記憶體警告（放掉原生解好的照片並重畫）；qaPurgeStat 拿之後上屏缺照片的格數與多久畫齊 */
   qaPurge?(o: { qa: string }): Promise<{ view: boolean }>;
@@ -642,6 +644,12 @@ export class NativeCollageLayer {
 
   /** 原生照片層現在正在畫面上（網頁的整體濾鏡快速路線要讓開：照片顏色由原生的色表負責） */
   get active() { return this.shown; }
+  /** 第十四輪：網頁那層照 1 倍畫好的圖交給原生（手勢中原生疊在照片上一起縮放） */
+  async sendOverlay(o: { path: string; gen: number; l: number; t: number; w: number; h: number; k: number; tx: number; ty: number; cx: number; cy: number }) {
+    if (!this.api?.overlay || !this.shown) return false;
+    try { return !!(await this.api.overlay(o)).ok; } catch { return false; }
+  }
+  overlayOff() { try { void this.api?.overlayOff?.(); } catch { /* 舊版沒有 */ } }
   /** 12/14 re77（導入 4 張 4800 萬像素：讀取中收掉那一刻整片黑）：等原生真的把這些照片畫出來（或逾時）。
       原生照片層還沒開（第一格還沒送）也一起等；從頭到尾都沒開＝網頁自己畫，不用等 */
   async whenDrawn(paths: string[], ms: number): Promise<boolean> {

@@ -3911,6 +3911,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         cx: (mx - v.tx) / v.k,
         cy: (my - v.ty) / v.k,
       };
+      { const own = nativeOwnsPinch(); (globalThis as any).__abaiPinchOwned = own; if (own) hideForNative(); }
     }
   };
 
@@ -4125,11 +4126,57 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   }, []);
   useEffect(() => () => { if (viewFrameRef.current) cancelAnimationFrame(viewFrameRef.current); }, []);
   useEffect(()=>()=>{if(wheelCommitRef.current!==null)clearTimeout(wheelCommitRef.current);if(pinchIdleRef.current)clearTimeout(pinchIdleRef.current);wheelPhotoReleaseRef.current?.();},[]);
-  const nativeOwnsPinch = () => {
-    if (!simple || !soloViewRef.current || activeTabRef.current === 'motion' || motionLockRef.current || !nativeLayerRef.current?.active) return false;
+  const fitDensity = () => {
+    if (activeTabRef.current === 'motion' || !nativeLayerRef.current?.active) return false;
     try { if (localStorage.getItem('abaiNativeGesture') === '0') return false; } catch { /* 無痕 */ }
     return true;
   };
+  const nativeOwnsPinch = () => {
+    if (activeTabRef.current === 'motion' || motionLockRef.current || !nativeLayerRef.current?.active) return false;
+    if (simple ? !soloViewRef.current : overlayAckRef.current !== paintSeqRef.current) return false;   // 創意拼圖：原生手上要有網頁現在這一版那層的圖
+    try { if (localStorage.getItem('abaiNativeGesture') === '0') return false; } catch { /* 無痕 */ }
+    return true;
+  };
+  /* 第十四輪：創意拼圖「一張圖」—— 網頁那層每次畫好、停 0.3 秒就存成圖交給原生；捏合時網頁那層先藏起來（原生疊同一張圖一起縮放），
+     原生交回鏡頭、網頁照最後倍率畫好後才露出、原生收掉那張（兩張一樣，換的那一格看不出來） */
+  const paintSeqRef = useRef(1), paintAtRef = useRef(0), overlayAckRef = useRef(0), overlaySentRef = useRef(0);
+  const nativeHiddenRef = useRef(false), revealTimerRef = useRef(0);
+  const revealAfterNativeRef = useRef<(() => void) | null>(null);
+  revealAfterNativeRef.current = () => {
+    if (!nativeHiddenRef.current) return;
+    if (revealTimerRef.current) { clearTimeout(revealTimerRef.current); revealTimerRef.current = 0; }
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const fr = motionFrameRef.current; if (fr) fr.style.visibility = '';
+      nativeHiddenRef.current = false;
+      requestAnimationFrame(() => nativeLayerRef.current?.overlayOff());
+    }));
+  };
+  const hideForNative = () => {
+    if (simple) return; const fr = motionFrameRef.current; if (!fr) return;
+    fr.style.visibility = 'hidden'; nativeHiddenRef.current = true;
+    /* 保險：原生沒接（或沒交回）就 2 秒後露出來 */
+    if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
+    revealTimerRef.current = window.setTimeout(() => { revealTimerRef.current = 0; if (activePointers.current.size) { hideForNative(); return; } revealAfterNativeRef.current?.(); }, 2000);
+  };
+  useEffect(() => {
+    if (simple) return;
+    const id = window.setInterval(() => {
+      const L = nativeLayerRef.current, cv = canvasRef.current, el = stageRef.current;
+      if (!L?.active || !cv || !el || activeTabRef.current === 'motion' || motionLockRef.current) return;
+      const seq = paintSeqRef.current;
+      if (seq === overlaySentRef.current || performance.now() - paintAtRef.current < 300 || activePointers.current.size || viewPinchRef.current || nativeHiddenRef.current) return;
+      if (cv.style.position === 'absolute' || !cv.width) return;   // 只畫了看得到的一塊：不是整張
+      overlaySentRef.current = seq;
+      const r = cv.getBoundingClientRect(), sb = el.getBoundingClientRect(), v = viewTRef.current;
+      cv.toBlob(b => { if (!b) return;
+        void blobToNativeFile(b, 'png').then(path => nativeLayerRef.current?.sendOverlay({ path, gen: seq, l: r.left, t: r.top, w: r.width, h: r.height, k: v.k, tx: v.tx, ty: v.ty, cx: sb.left + sb.width / 2, cy: sb.top + sb.height / 2 }))
+          .then(ok => { if (ok && seq === paintSeqRef.current) { overlayAckRef.current = seq; nativeLayerRef.current?.track(); } else if (!ok) overlaySentRef.current = 0; })
+          .catch(() => { overlaySentRef.current = 0; });
+      }, 'image/png');
+    }, 150);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [simple]);
   (globalThis as any).__abaiNativeFit = nativeOwnsPinch;
   const applyViewRef = useRef<((k: number, tx: number, ty: number, src?: string) => void) | null>(null);
   const flushViewRef = useRef<((commit?: boolean) => void) | null>(null);
@@ -4169,17 +4216,16 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /* 12/21 第十二輪（使用者：改成原生直接接手勢）：簡易拼圖單一畫面模式（照片全由原生畫、網頁那層透明）兩指捏合由原生自己接、
      同一格移照片；網頁照樣收同樣的觸控算出一樣的鏡頭（照常重畫變清楚）。這裡告訴原生現在的鏡頭、舞台、上限、能不能接、是不是靜止 */
   useEffect(() => {
-    if (!simple) return;
     setLayerCamProvider(() => {
       const el = stageRef.current; if (!el) return null;
       const r = el.getBoundingClientRect(), v = viewTRef.current;
       let allowed = true; try { allowed = localStorage.getItem('abaiNativeGesture') !== '0'; } catch { /* 無痕 */ }
-      const on = allowed && soloViewRef.current && activeTabRef.current !== 'motion' && !motionLockRef.current;
+      const on = allowed && (simple ? soloViewRef.current : !!nativeLayerRef.current?.active) && activeTabRef.current !== 'motion' && !motionLockRef.current;
       const rest = !viewPinchRef.current && !pendingViewRef.current && !viewFrameRef.current && performance.now() >= wheelUntilRef.current;
-      return { on, rest, k: v.k, tx: v.tx, ty: v.ty, cx: r.left + r.width / 2, cy: r.top + r.height / 2, w: r.width, h: r.height, maxK: 6, fit: true };
+      return { on, rest, k: v.k, tx: v.tx, ty: v.ty, cx: r.left + r.width / 2, cy: r.top + r.height / 2, w: r.width, h: r.height, maxK: 6, fit: true, ov: simple ? 0 : paintSeqRef.current };
     });
     /* 原生彈回後交回的鏡頭：網頁照它正式更新（點選、拖照片的位置才對得上） */
-    setLayerCamSetter((k, tx, ty) => { applyViewRef.current?.(k, tx, ty, '原生'); flushViewRef.current?.(true); });
+    setLayerCamSetter((k, tx, ty) => { applyViewRef.current?.(k, tx, ty, '原生'); flushViewRef.current?.(true); revealAfterNativeRef.current?.(); });
     return () => { setLayerCamProvider(null); setLayerCamSetter(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [simple]);
@@ -4234,7 +4280,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       /* ×1.35 的超取樣：剛好 1:1 時圖案邊緣的抗鋸齒沒有取樣空間，多給一點
          才是「一載入就已經最清楚」，不用先放大一次才變利。
          而且無條件進位到 0.25，不會被四捨五入往下砍掉那 0.1。 */
-      const snapped = fitScale(cssW, cs.w, viewT.k);
+      const snapped = fitScale(cssW, cs.w, fitDensity() ? 1 : viewT.k);   // 第十四輪：一張圖模式放大不重畫變清楚（放手前後一樣）
       setPreviewScale(prev => (Math.abs(prev - snapped) < 0.01 ? prev : snapped));
       /* 播動畫時另外壓一個上限：一秒烤 30 次，照靜態那個倍率跑會把
          手機的畫布記憶體吃光。正常倍率下這一行不會生效。 */
@@ -6017,6 +6063,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     // Layout, fonts and image decodes can request a preview outside the normal rAF.
     // Leave that raster intact while the still export owns the rendering budget.
     if (imageExportInProgress.current && (targetCanvas === canvasRef.current || previewCapture)) return;
+    if (targetCanvas === canvasRef.current && !previewCapture) { paintSeqRef.current++; paintAtRef.current = performance.now(); }
     const region = photoRegionRef.current;
     const gfx = simple && !globalInner.current && imageState && region?.globalFx && hasPhotoFx(region.globalFx as PhotoFx) ? region.globalFx as PhotoFx : null;
     /* 放大時蓋在畫面上的那層：這次不是放大＋整體的畫法（縮回原大小、整體拿掉…），畫面要整張重畫，那層直接拿掉 */
@@ -7079,7 +7126,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 12/14 實機時間線（快速縮小）：每格都正式重畫的話，網頁那層先換、原生晚 1～2 格才收到新位置 → 幾乎每格都對不上。
        改成：從「只畫看得到那一塊」開始縮小時，只重畫一次「整張拼圖」（用 1 倍的解析度，記憶體小），之後整段縮小都只動鏡頭（跟原生同一格） */
     const fullOnce=partialDrawn||wmPinch;
-    const scale=fitScale(baseCss.w,cs.w,fullOnce?Math.min(next.k,wmPinch?2:1):next.k);
+    const scale=fitScale(baseCss.w,cs.w,fitDensity()?1:fullOnce?Math.min(next.k,wmPinch?2:1):next.k);
     previewScaleRef.current=scale;
     lastPatternPaintRef.current=null;
     /* 12/15 re79：套柔光後捏合中這一次正式重畫卡 450ms，原因要量出來：記這次重畫總時間、特效套了幾次／多久／多少像素、原生工作複本重做幾次、畫布大小 */
@@ -7104,7 +7151,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     {const fr=motionFrameRef.current;if(fr&&!motionUiOn){fr.style.width=`${baseCss.w*viewT.k}px`;fr.style.height=`${baseCss.h*viewT.k}px`;
       const par=fr.parentElement;if(par)par.style.transform=`translate(${viewT.tx}px, ${viewT.ty}px)`;}}
     const cs=collageSizeOf(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio);
-    const scale=fitScale(baseCss.w,cs.w,viewT.k);
+    const scale=fitScale(baseCss.w,cs.w,fitDensity()?1:viewT.k);
     previewScaleRef.current=scale;
     setPreviewScale(prev=>Math.abs(prev-scale)<.001?prev:scale);
     {const fl=(globalThis as any).__abaiFilmLog;if(fl)fl.push({t:performance.now(),sig:'',ev:'commit'});}
