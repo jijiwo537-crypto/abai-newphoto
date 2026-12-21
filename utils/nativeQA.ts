@@ -4511,6 +4511,13 @@ async function scenarioPro(run: string) {
       try {
         const pg = () => document.querySelector('[data-page-id]') as HTMLElement | null;
         await pinch('整頁放大', pg, 40, 110); await pinch('整頁縮小', pg, 110, 40);
+        /* 第十四輪：縮過下限（0.4 倍）要有彈性、放手彈簧回到下限，不能硬卡住或停在下限以外 */
+        { const g = globalThis as any, sp0 = g.__abaiGridSprings || 0;
+          await pinch('整頁縮過下限', pg, 150, 20); await sleep(700);
+          const sp = (g.__abaiGridSprings || 0) - sp0, sc = page.getBoundingClientRect().width;
+          const okS = sp >= 1; if (!okS) ok = false;
+          lines.push(`${okS ? '✓' : '✗'} 縮過下限放手彈簧回位：回彈 ${sp} 次、最後頁寬 ${sc.toFixed(1)}（要 ≥1 次）`);
+          await pinch('整頁放回', pg, 40, 110); }
         /* 佈局：沒有就先新增一個（新增內容 → 新增佈局 → 第二個版型），點一下選中，再捏合縮放佈局 */
         if (!document.querySelector('[data-layout-wrapper]')) {
           /* 按鈕文字前面會多圖示名稱（例如「add新增內容」），不能用 ^…$ 比對 */
