@@ -3911,6 +3911,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         cx: (mx - v.tx) / v.k,
         cy: (my - v.ty) / v.k,
       };
+      /* 12/21 根除（使用者：縮小最明顯、任何編輯後更明顯）：編輯後正式重畫在放大狀態只畫「看得到那一塊」，
+         之後一縮小就得在手勢中途整張重畫 → 那一格網頁換尺寸、原生晚一格 → 跳／閃。改成手指一放下（還沒動）就先整張畫好，
+         整段手勢都只動鏡頭（縮小只是把已畫好的圖縮小，永遠夠清楚），放手才正式重畫變最清楚 */
+      prepPinchRef.current?.();
     }
   };
 
@@ -4111,6 +4115,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const viewMoving=React.useCallback(()=>!!viewPinchRef.current||performance.now()<wheelUntilRef.current,[]);
   zoomCheckRef.current=()=>!!viewPinchRef.current||performance.now()<wheelUntilRef.current;
   const wheelPhotoReleaseRef=useRef<(()=>void)|null>(null);
+  const prepPinchRef = useRef<(()=>void)|null>(null);
   const liveViewPaintRef = useRef<((next:{k:number;tx:number;ty:number},precise?:boolean)=>void)|null>(null);
   /** 捏合只動鏡頭（見 liveViewPaintRef）：上一次正式畫的倍率、手停下來補正式重畫的計時器 */
   const pinchCamRef = useRef<{k:number}|null>(null);
@@ -6983,6 +6988,20 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   },[]);
   // 縮放的每一格只更新場景幾何和完整密度的畫布，放開手指才把最後的視角交給 React；畫布手勢進行時，
   // 工具面板不需要每秒重建 60 次
+  prepPinchRef.current = baseCss && imageState ? () => {
+    const frame=motionFrameRef.current, canvas=canvasRef.current, L=nativeLayerRef.current;
+    if(!frame||!canvas||!L?.active||motionOn)return;
+    const w=(canvas as any).__abaiWin as {x:number;y:number;w:number;h:number;tW:number;tH:number}|undefined;
+    const part=(!!w&&(w.x>0||w.y>0||w.w<w.tW-1||w.h<w.tH-1))||canvas.style.position==='absolute';
+    if(!part)return;
+    const k=viewTRef.current.k, cs=collageSizeOf(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio);
+    const scale=fitScale(baseCss.w,cs.w,Math.min(k,2));
+    previewScaleRef.current=scale;lastPatternPaintRef.current=null;
+    const was=forceFullPreviewRef.current;forceFullPreviewRef.current=true;
+    try{renderToCanvasRef.current(canvas,scale);}finally{forceFullPreviewRef.current=was;}
+    pinchCamRef.current={k};
+    {const g=globalThis as any;if(g.__abaiPinchQA)g.__abaiPinchPrep=(g.__abaiPinchPrep||0)+1;}
+  } : null;
   liveViewPaintRef.current = baseCss && imageState ? (next, precise = false) => {
     const frame=motionFrameRef.current, canvas=canvasRef.current;
     if(!frame || !canvas)return;
@@ -7033,7 +7052,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 12/14 實機逐格（快速放大第一格）：一步放大太多（密度不夠）就走正式重畫 → 網頁先變大、原生晚一格才收到 → 照片還在 1 倍、四周黑。
        改成：這一格先動鏡頭（跟原生同一格），下一格再照同一個倍率正式重畫變清楚（位置不變，只是變清楚，兩層不會錯開） */
     const camThenSharpen=camOk&&!!base&&ratio>1&&density<1&&!!viewPinchRef.current;
-    const camPath=!!(camOk&&base&&(camThenSharpen||(ratio<=1?ratio>1/3&&!(partialDrawn&&ratio<1-1e-4):density>=1)));
+    /* 手指捏合中縮小一律只動鏡頭（手勢開始已整張畫好，見 prepPinchRef）；只有滾輪才保留舊的中途重畫條件 */
+    const pinching=!!viewPinchRef.current&&!partialDrawn;
+    const camPath=!!(camOk&&base&&(camThenSharpen||(ratio<=1?(pinching||ratio>1/3&&!(partialDrawn&&ratio<1-1e-4)):density>=1)));
     /* 12/21 第三輪：測試用時間線（每次捏合更新走「只動鏡頭」還是「整張重畫」、當時同一層畫、畫布是不是局部），查單格閃一下用 */
     {const g=globalThis as any;if(Array.isArray(g.__abaiPaintLog)){g.__abaiPaintLog.push(`${Math.round(performance.now())}${camPath?'鏡':'畫'}${wmPinch?'M':''}${windowedNow?'局':''}k${next.k.toFixed(2)}`);if(g.__abaiPaintLog.length>80)g.__abaiPaintLog.shift();}}
         if(camPath){
@@ -7050,7 +7071,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       }
       /* 測試用：最低清晰度只算「會停在畫面上」的格子。camThenSharpen 那一格本來就是下一格立刻重畫變清楚（12/14 設計），另外記次數 */
       {const g=globalThis as any;if(g.__abaiPinchQA){if(camThenSharpen)g.__abaiPinchSharpenNext=(g.__abaiPinchSharpenNext||0)+1;else if(!(wmPinch&&next.k>2))g.__abaiPinchMinDensity=Math.min(g.__abaiPinchMinDensity??9,density);else g.__abaiPinchCapped=(g.__abaiPinchCapped||0)+1;}}
-      frame.style.transformOrigin='50% 50%';frame.style.transform=Math.abs(ratio-1)<1e-4?'':`scale(${ratio})`;
+      /* 12/21 使用者錄影（縮小時整張縮到比 1 倍還小、四周黑邊、星星和照片錯開，放手才彈回）：以前用記住的基準倍率算縮放比，
+         編輯後框的尺寸換了、基準沒跟上 → 比例算錯。改成每格照「框現在真正的 CSS 寬」算：畫面寬＝baseCss.w×倍率，倍率最小 1，就不可能比 1 倍小 */
+      const fwNow=parseFloat(frame.style.width)||frame.offsetWidth||baseCss.w*base!.k;
+      const vis=(baseCss.w*next.k)/Math.max(1,fwNow);
+      {const g=globalThis as any;if(g.__abaiPinchQA){g.__abaiPinchMinVis=Math.min(g.__abaiPinchMinVis??9,fwNow*vis/baseCss.w);if(Math.abs(vis-ratio)>0.01)g.__abaiPinchBaseStale=(g.__abaiPinchBaseStale||0)+1;}}
+      frame.style.transformOrigin='50% 50%';frame.style.transform=Math.abs(vis-1)<1e-4?'':`scale(${vis})`;
       L?.track();
       if(pinchIdleRef.current)clearTimeout(pinchIdleRef.current);
       pinchIdleRef.current=window.setTimeout(()=>{pinchIdleRef.current=0;if(viewPinchRef.current||performance.now()<wheelUntilRef.current){const g=globalThis as any;if(g.__abaiPinchQA!==undefined)g.__abaiPinchIdle=(g.__abaiPinchIdle||0)+1;liveViewPaintRef.current?.(viewTRef.current,true);}},90);
