@@ -66,7 +66,10 @@ async function auditSync(api: LayerApi) {
   if (maxPt > 2) { try { const { stabilityLog } = await import('./stability'); stabilityLog(`拼圖捏合不同步：${frames} 格裡 ${bad} 格照片跟網頁那層差超過 2 點，最多差 ${res.maxPt} 點、落後 ${maxLag} 版；最差：${worst}`); } catch { /* 記不了就算了 */ } }
 }
 /** 12/21 第十二輪：鏡頭狀態（給原生自己接兩指捏合）。on＝這張可以原生接手勢；rest＝鏡頭靜止（原生拿這版校正基準） */
-export type LayerCam = { on: boolean; rest: boolean; k: number; tx: number; ty: number; cx: number; cy: number; w: number; h: number; maxK: number };
+export type LayerCam = { on: boolean; rest: boolean; k: number; tx: number; ty: number; cx: number; cy: number; w: number; h: number; maxK: number; fit?: boolean };
+/* 12/21 第十四輪：一張圖模式下原生自己接捏合、彈回後把最後的鏡頭交回網頁（網頁照它更新 viewT，點選位置才對） */
+let camSetter: ((k: number, tx: number, ty: number) => void) | null = null;
+export function setLayerCamSetter(fn: ((k: number, tx: number, ty: number) => void) | null) { camSetter = fn; }
 let camProvider: (() => LayerCam | null) | null = null;
 /** CollageTool 登記：送原生時問現在的鏡頭（倍率、平移、舞台中心與大小、上限、能不能原生接手勢） */
 export function setLayerCamProvider(fn: (() => LayerCam | null) | null) { camProvider = fn; }
@@ -84,6 +87,7 @@ interface LayerApi {
   qaPurgeStat?(o: { end?: boolean }): Promise<{ missFrames: number; recoveredMs?: number }>;
   addListener(ev: 'drawn' | 'placed', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
   addListener(ev: 'drawError', cb: (d: { generation: number; error: string }) => void): Promise<{ remove(): void }>;
+  addListener(ev: 'cam', cb: (d: { k: number; tx: number; ty: number }) => void): Promise<{ remove(): void }>;
 }
 /** 都是 WebView 的 CSS 點 */
 export type LayerCell = { gcube?: string; dim?: boolean; path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string; optics?: Record<string, number>; seam?: { g: number; ex: number; ey: number; ew: number; eh: number; el: number; et: number; er: number; eb: number } };
@@ -595,6 +599,7 @@ export class NativeCollageLayer {
       void api.available().then(r => { if (this.disposed) return; this.canAnim = !!r?.anim; nativeColour = !!r?.colour; }).catch(() => {});
       /* 12/9 晚：原生照片已經畫在新位置（只是高解析度還在解）→ 先回報「位置到了」：只記位置記號，網頁在等的位置就能挖洞。
          以前要等高解析度也好了才回報「畫好」，放手那次重畫一定等不到，網頁自己多畫一次照片＋再重畫一次（捏合重畫 3 次的來源） */
+      void retain(api.addListener('cam', d => { if (!this.shown) return; const g = globalThis as any; g.__abaiNativeCamN = (g.__abaiNativeCamN || 0) + 1; camSetter?.(d.k, d.tx, d.ty); }));
       const placed = retain(api.addListener('placed', d => {
         if (!this.shown || !this.genPaths.has(d.generation)) return;
         this.placedGen = Math.max(this.placedGen, d.generation);

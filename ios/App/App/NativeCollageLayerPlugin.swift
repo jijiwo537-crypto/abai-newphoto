@@ -385,6 +385,10 @@ final class FilmBox { var cg: CGImage? }
        有它時合成器、底圖都對到它（同一格跟手），畫好的內容照樣以網頁那一版的 sceneRect 為準（frameCanvas） */
     var gestureScene: CGRect? = nil
     var liveScene: CGRect? { gestureScene ?? sceneRect }
+    /* 12/21 第十四輪（使用者：要像一般的放大縮小）：簡易拼圖「一張圖、一個式子」。原生永遠用 1 倍的位置畫整張拼圖，
+       縮放只是把畫好的這一張整個套 camT（不重畫、不重排）；screenClip＝螢幕上的預覽框（遮罩用），viewClip 這時是 1 倍的整張範圍（畫圖用） */
+    var camT: CGAffineTransform? = nil
+    var screenClip: CGRect? = nil
     /* 12/16 捏合同步（一線 App 做法）：捏合中原生先在同一格用合成器把「已經畫好的那張」移到網頁現在的位置
        （跟網頁那層的 CSS 變形同一個主執行緒更新），清楚的新版畫好後在同一個畫面交易裡換上並重算剩下的位移。
        shownCanvas＝螢幕上那張是照哪個畫布框畫的；compositorOn＝現在圖層有沒有套位移 */
@@ -438,7 +442,7 @@ final class FilmBox { var cg: CGImage? }
 
     func presentationTransform(from f: CGRect, to t: CGRect) -> CGAffineTransform {
         let requested = t.width / f.width
-        let (s, dx, dy) = constrainsPresentation
+        let (s, dx, dy) = constrainsPresentation && camT == nil
             ? Self.coveredTransform(from: f, to: t, viewport: viewClip ?? bounds)
             : (requested, t.minX - requested * f.minX, t.minY - requested * f.minY)
         return CGAffineTransform(a: s, b: 0, c: 0, d: s,
@@ -446,7 +450,8 @@ final class FilmBox { var cg: CGImage? }
     }
 
     /// 把照 from 畫的畫面，用圖層變形對到 to（以圖層中心為錨點）；同時用遮罩把畫面裁回 viewClip（變形不能讓照片跑出拼圖外框）
-    func applyCompositor(from: CGRect?, to: CGRect?) {
+    func applyCompositor(from: CGRect?, to toIn: CGRect?) {
+        let to: CGRect? = (camT != nil && from != nil) ? from!.applying(camT!) : toIn
         guard let f = from, let t = to, f.width > 0, t.width > 0, anim == nil else { resetCompositor(); return }
         let requested = t.width / f.width
         let x = t.minX - requested * f.minX, y = t.minY - requested * f.minY
@@ -458,14 +463,14 @@ final class FilmBox { var cg: CGImage? }
         let c = CGPoint(x: bounds.midX, y: bounds.midY)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         layer.setAffineTransform(a)
-        if let vc = viewClip {
+        if let vc = (camT != nil ? (screenClip ?? viewClip) : viewClip) {
             let m = clipMask ?? CAShapeLayer(); clipMask = m
             m.frame = bounds
             /* 遮罩在圖層自己的座標裡、會跟著變形：把螢幕上的 viewClip 反算回圖層座標 */
             let toLocal = CGAffineTransform(translationX: -c.x, y: -c.y).concatenating(a.inverted()).concatenating(CGAffineTransform(translationX: c.x, y: c.y))
             // A backing snapshot can fill an uncovered edge, but never expand
             // the live solo texture beyond the composition's current frame.
-            let visible = solid != nil ? vc.intersection(t) : vc
+            let visible = solid != nil && camT == nil ? vc.intersection(t) : vc
             m.path = visible.isEmpty ? CGMutablePath() : UIBezierPath(rect: visible.applying(toLocal)).cgPath
             if layer.mask !== m { layer.mask = m }
         } else { layer.mask = nil }
@@ -535,6 +540,7 @@ final class FilmBox { var cg: CGImage? }
     }
     func syncBackdrop() {
         guard let sup = superview else { return }
+        if camT != nil { if !backdropBox.isHidden { CATransaction.begin(); CATransaction.setDisableActions(true); backdropBox.isHidden = true; CATransaction.commit() }; return }   // 一張圖模式：整張都畫了，不需要底圖
         let sig = contentSig()
         let pl = normPlaces()
         if sig != sigNow || !Self.placesClose(pl, lastPlaces) {   // 內容或版面有變：重新計時，停住後再拍
@@ -1484,7 +1490,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let cam: Cam? = call.getObject("cam").flatMap { o in
             func d(_ k: String) -> CGFloat? { (o[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
             guard let k = d("k"), let tx = d("tx"), let ty = d("ty"), let cx = d("cx"), let cy = d("cy"), let w = d("w"), let h = d("h"), let mk = d("maxK"), k > 0, w > 0, h > 0, [k, tx, ty, cx, cy, w, h, mk].allSatisfy({ $0.isFinite }) else { return nil }
-            return Cam(on: (o["on"] as? Bool) ?? false, rest: (o["rest"] as? Bool) ?? false, k: k, tx: tx, ty: ty, cx: cx, cy: cy, w: w, h: h, maxK: max(1, mk))
+            return Cam(on: (o["on"] as? Bool) ?? false, rest: (o["rest"] as? Bool) ?? false, k: k, tx: tx, ty: ty, cx: cx, cy: cy, w: w, h: h, maxK: max(1, mk), fit: (o["fit"] as? Bool) ?? false)
         }
         ABAICollageLayerView.dbgInc("update")
         DispatchQueue.main.async {
@@ -1499,14 +1505,39 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             if let a = anim { v.anim = a } else if animStop { v.anim = nil }
             if v.anim != nil { v.resetCompositor(); (v.layer as? CAMetalLayer)?.presentsWithTransaction = false }   // 過場動畫自己算位置、直接上屏：不能留著合成器的位移   // 12/14：停掉動畫跟新位置同一則生效
             v.maskedMargin = min(28, max(0, CGFloat(call.getDouble("maskedMargin") ?? 0)))
+            var cells = cells, solid = solid, backs = backs, canvasRect = canvasRect, sceneRect = sceneRect, viewClip = viewClip
+            let fm = (cam?.on ?? false) && (cam?.fit ?? false) && v.anim == nil
+            if fm, let c = cam {
+                /* 一張圖模式：網頁送來的是「現在螢幕上」的位置 → 用網頁同一版的鏡頭換回 1 倍。
+                   只有靜止那一版（鏡頭跟畫面一致）、而且格子齊全（放大時網頁可能只送看得到的格子）才拿來換位置；其他版只換內容（色表、特效） */
+                self.fitOn = true
+                let inv = Self.camAffine(c.k, c.tx, c.ty, c).inverted()
+                let samePaths = Set(cells.map { $0.path }) == Set(v.cells.map { $0.path })
+                if !self.fitHave || (c.rest && (abs(c.k - 1) < 0.001 || samePaths)) {
+                    cells = cells.map { Self.mapCell($0, inv, 1 / c.k) }
+                    solid = solid.map { (rect: $0.rect.applying(inv), color: $0.color) }
+                    backs = backs?.map { ($0.0.applying(inv), $0.1) }
+                    canvasRect = canvasRect?.applying(inv); sceneRect = sceneRect?.applying(inv)
+                    if c.rest { self.fitHave = true }
+                    self.stat("fitGeo")
+                } else {
+                    let byPath = Dictionary(cells.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+                    cells = v.cells.map { o in guard let n = byPath[o.path] else { return o }; var m = o; m.cube = n.cube; m.gcube = n.gcube; m.optics = n.optics; m.dim = n.dim; return m }
+                    solid = v.solid; backs = v.backs.map { ($0.rect, $0.color) }; canvasRect = v.canvasRect; sceneRect = v.sceneRect
+                }
+                v.screenClip = stageClip ?? viewClip
+                viewClip = sceneRect ?? canvasRect
+                self.camCfg = c
+                if self.gesture == nil && self.spring == nil && self.jsAgrees(c) { self.camNow = (c.k, c.tx, c.ty); v.camT = Self.camAffine(c.k, c.tx, c.ty, c) }
+            } else if self.fitOn { self.leaveFit(v) }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             if v.solid?.rect != solid?.rect || v.solid?.color != solid?.color { v.solid = solid; v.setNeedsDisplay() }
             if let b = backs { v.backs = b.map { (rect: $0.0, color: $0.1) } }
             v.updateStageFill(stageClip, color: solid?.color)
             v.viewClip = viewClip
-            v.canvasRect = canvasRect; v.sceneRect = sceneRect ?? canvasRect; v.moving = moving; v.syncNow = call.getBool("sync") ?? false
-            self.takeCam(cam, scene: v.sceneRect, view: v)
+            v.canvasRect = canvasRect; v.sceneRect = sceneRect ?? canvasRect; v.moving = moving && !fm; v.syncNow = call.getBool("sync") ?? false
+            if !fm { self.takeCam(cam, scene: v.sceneRect, view: v) }
             /* 12/16：位置一變，同一格先用合成器移動螢幕上那張（不等背景重畫） */
             if ABAICollageLayerView.compositorEnabled, v.anim == nil {   // 12/16：位置一變（不只捏合中）同一格就用合成器跟上
                 v.applyCompositor(from: v.shownCanvas, to: v.liveScene)
@@ -1638,7 +1669,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
        現在：原生自己收觸控、用跟網頁完全一樣的公式算鏡頭（倍率＝起始倍率×兩指距離比、兩指中點對住同一點、平移夾在範圍內），
        同一格用合成器把畫好的照片移過去。網頁照樣收同樣的觸控、算出一樣的鏡頭、照常重畫變清楚；原生不等它。
        基準（倍率 1 時整張拼圖的位置）只在網頁「靜止」那一版校正；放手後等網頁靜止那一版到了才交回網頁的位置（兩邊算的一樣，不會跳） */
-    struct Cam { let on: Bool; let rest: Bool; let k, tx, ty, cx, cy, w, h, maxK: CGFloat }
+    struct Cam { let on: Bool; let rest: Bool; let k, tx, ty, cx, cy, w, h, maxK: CGFloat; var fit = false }
     private struct Gesture { var ids: [ObjectIdentifier]; let d0, k0, px, py: CGFloat }
     private var camCfg: Cam?
     private var restCam: Cam?
@@ -1731,7 +1762,91 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             if let g = gesture, g.ids.contains(id) { endGesture() }
         }
     }
+    // MARK: 一張圖模式的手勢（第十四輪）
+    private var fitOn = false, fitHave = false
+    private var camNow: (k: CGFloat, tx: CGFloat, ty: CGFloat) = (1, 0, 0)
+    private var lastMid: CGPoint = .zero
+    private var spring: CADisplayLink?
+    private var awaitJS: (k: CGFloat, tx: CGFloat, ty: CGFloat, until: CFTimeInterval)?
+    private final class LinkProxy { let f: (CADisplayLink) -> Void; init(_ f: @escaping (CADisplayLink) -> Void) { self.f = f }; @objc func tick(_ l: CADisplayLink) { f(l) } }
+    static func camAffine(_ k: CGFloat, _ tx: CGFloat, _ ty: CGFloat, _ c: Cam) -> CGAffineTransform {
+        CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: c.cx + tx - k * c.cx, ty: c.cy + ty - k * c.cy)
+    }
+    static func mapCell(_ c: ABAICollageLayerView.Cell, _ t: CGAffineTransform, _ s: CGFloat) -> ABAICollageLayerView.Cell {
+        var m = ABAICollageLayerView.Cell(path: c.path, rect: c.rect.applying(t), place: c.place.applying(t), cube: c.cube, gcube: c.gcube, optics: c.optics,
+            seam: c.seam.map { x in .init(g: x.g, box: x.box.applying(t), left: x.left * s, top: x.top * s, right: x.right * s, bottom: x.bottom * s) })
+        m.dim = c.dim; return m
+    }
+    /// 原生剛把鏡頭交給網頁：網頁還沒套上那一版之前，送來的舊鏡頭不拿（最多等 1 秒）
+    private func jsAgrees(_ c: Cam) -> Bool {
+        guard let w = awaitJS else { return true }
+        if (abs(c.k - w.k) < 0.002 && abs(c.tx - w.tx) < 0.75 && abs(c.ty - w.ty) < 0.75) || CACurrentMediaTime() > w.until { awaitJS = nil; return true }
+        stat("jsWait"); return false
+    }
+    private func leaveFit(_ v: ABAICollageLayerView) {
+        fitOn = false; fitHave = false; spring?.invalidate(); spring = nil; awaitJS = nil; gesture = nil
+        v.camT = nil; v.screenClip = nil; v.resetCompositor()
+    }
+    static func rubberK(_ raw: CGFloat, _ m: CGFloat) -> CGFloat { raw < 1 ? 1 - (1 - raw) * 0.35 : raw > m ? m + (raw - m) * 0.25 : raw }
+    static func rubber(_ v: CGFloat, _ l: CGFloat) -> CGFloat { v > l ? l + (v - l) * 0.35 : v < -l ? -l + (v + l) * 0.35 : v }
+    private func setCam(_ k: CGFloat, _ tx: CGFloat, _ ty: CGFloat) {
+        camNow = (k, tx, ty)
+        guard let v = view, let c = camCfg else { return }
+        v.camT = Self.camAffine(k, tx, ty, c)
+        v.applyCompositor(from: v.shownCanvas, to: v.shownCanvas)
+        stat("minK", Double(-k), max: true)
+    }
+    private func startFit() {
+        guard nativeGestureAllowed, let c = camCfg, c.on, c.fit, let v = view, v.anim == nil, fitHave,
+              touchOrder.count == 2, let a = touchPts[touchOrder[0]], let b = touchPts[touchOrder[1]] else { stat("notStarted"); return }
+        let stage = CGRect(x: c.cx - c.w / 2, y: c.cy - c.h / 2, width: c.w, height: c.h)
+        guard stage.contains(a), stage.contains(b) else { stat("outside"); return }
+        spring?.invalidate(); spring = nil; awaitJS = nil
+        let (k0, tx0, ty0) = camNow
+        let mx = (a.x + b.x) / 2 - c.cx, my = (a.y + b.y) / 2 - c.cy
+        lastMid = CGPoint(x: mx, y: my)
+        gesture = Gesture(ids: [touchOrder[0], touchOrder[1]], d0: Swift.max(1, hypot(a.x - b.x, a.y - b.y)), k0: k0, px: (mx - tx0) / k0, py: (my - ty0) / k0)
+        stat("starts")
+    }
+    private func moveFit() {
+        guard let g = gesture, let c = camCfg, let a = touchPts[g.ids[0]], let b = touchPts[g.ids[1]] else { return }
+        let k = Self.rubberK(g.k0 * Swift.max(1, hypot(a.x - b.x, a.y - b.y)) / g.d0, c.maxK)
+        let mx = (a.x + b.x) / 2 - c.cx, my = (a.y + b.y) / 2 - c.cy
+        lastMid = CGPoint(x: mx, y: my)
+        let lx = Swift.max(0, (Swift.max(k, 1) - 1) * c.w / 2), ly = Swift.max(0, (Swift.max(k, 1) - 1) * c.h / 2)
+        setCam(k, Self.rubber(mx - g.px * k, lx), Self.rubber(my - g.py * k, ly))
+        stat("moves")
+    }
+    /// 放手：彈回合法範圍（以兩指最後的中點為中心），彈完把鏡頭交給網頁
+    private func endFit() {
+        gesture = nil; stat("ends")
+        guard let c = camCfg else { return }
+        let (k, tx, ty) = camNow
+        let kf = Swift.min(Swift.max(k, 1), c.maxK)
+        let lx = (kf - 1) * c.w / 2, ly = (kf - 1) * c.h / 2
+        let txf = Swift.max(-lx, Swift.min(lx, lastMid.x - (lastMid.x - tx) / k * kf)), tyf = Swift.max(-ly, Swift.min(ly, lastMid.y - (lastMid.y - ty) / k * kf))
+        let finish = { [weak self] in
+            guard let self = self else { return }
+            self.spring?.invalidate(); self.spring = nil
+            self.setCam(kf, txf, tyf)
+            self.awaitJS = (kf, txf, tyf, CACurrentMediaTime() + 1)
+            self.notifyListeners("cam", data: ["k": Double(kf), "tx": Double(txf), "ty": Double(tyf)]); self.stat("notify")
+        }
+        if abs(kf - k) < 0.0005 && abs(txf - tx) < 0.25 && abs(tyf - ty) < 0.25 { finish(); return }
+        stat("springs")
+        let t0 = CACurrentMediaTime(), dur = 0.32
+        let link = CADisplayLink(target: LinkProxy { [weak self] _ in
+            guard let self = self else { return }
+            let u = Swift.min(1, (CACurrentMediaTime() - t0) / dur)
+            if u >= 1 { finish(); return }
+            let e = CGFloat(1 - pow(1 - u, 3))
+            self.setCam(k + (kf - k) * e, tx + (txf - tx) * e, ty + (tyf - ty) * e)
+        }, selector: #selector(LinkProxy.tick(_:)))
+        if #available(iOS 15.0, *) { link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120) }
+        link.add(to: .main, forMode: .common); spring = link
+    }
     private func startGesture() {
+        if fitOn { startFit(); return }
         guard nativeGestureAllowed, let c = camCfg, c.on, let rc = restCam, scene0 != nil, let v = view, v.anim == nil, ABAICollageLayerView.compositorEnabled,
               touchOrder.count == 2, let a = touchPts[touchOrder[0]], let b = touchPts[touchOrder[1]] else { stat("notStarted"); return }
         let stage = CGRect(x: c.cx - c.w / 2, y: c.cy - c.h / 2, width: c.w, height: c.h)
@@ -1751,6 +1866,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         gestureEnded = false; gLast = (rc.k, rc.tx, rc.ty); stat("starts")
     }
     private func moveGesture() {
+        if fitOn { moveFit(); return }
         guard let g = gesture, let c = camCfg, let s0 = scene0, let v = view, let a = touchPts[g.ids[0]], let b = touchPts[g.ids[1]] else { return }
         if v.anim != nil { abortGesture(); return }
         let dist = Swift.max(1, hypot(a.x - b.x, a.y - b.y))
@@ -1766,6 +1882,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     private func endGesture() {
         guard gesture != nil else { return }
+        if fitOn { endFit(); return }
         gesture = nil; gestureEnded = true; stat("ends")
         /* 保險：網頁靜止那一版一直沒來（不該發生）→ 1.5 秒後交回網頁的位置 */
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
@@ -1775,6 +1892,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
     private func abortGesture() {
+        if fitOn { if gesture != nil { endFit() }; return }
         gesture = nil; gestureEnded = false; stat("aborts")
         if let v = view, v.gestureScene != nil { v.gestureScene = nil; v.applyCompositor(from: v.shownCanvas, to: v.sceneRect) }
     }
@@ -1793,7 +1911,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func gestureStat(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             var r: [String: Any] = self.gStat; r["active"] = self.gesture != nil; r["holding"] = self.view?.gestureScene != nil
-            r["on"] = self.camCfg?.on ?? false; r["hasBase"] = self.scene0 != nil
+            r["on"] = self.camCfg?.on ?? false; r["hasBase"] = self.scene0 != nil; r["spring"] = self.spring != nil; r["camK"] = Double(self.camNow.k); r["fit"] = self.fitOn
             self.gStat = [:]; call.resolve(r)
         }
     }
@@ -1806,6 +1924,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             self.view?.removeFromSuperview()
             self.view = nil
             if let t = self.touchRec { t.view?.removeGestureRecognizer(t); self.touchRec = nil }
+            if let v = self.view, self.fitOn { self.leaveFit(v) }; self.spring?.invalidate(); self.spring = nil; self.fitOn = false; self.fitHave = false
             self.gesture = nil; self.gestureEnded = false; self.camCfg = nil; self.restCam = nil; self.scene0 = nil; self.touchPts = [:]; self.touchOrder = []
             if let o = self.memoryObserver { NotificationCenter.default.removeObserver(o); self.memoryObserver = nil }
             /* 12/8 使用者回報：連按特效時照片四周的黑邊一直閃白 —— WKWebView 每切一次不透明，那一格會先露出預設白底。

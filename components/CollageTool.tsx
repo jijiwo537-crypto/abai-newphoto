@@ -55,7 +55,7 @@ import { StableSceneTiles, SCENE_TILE_MAX_PIXELS, type SceneWindow } from '../ut
 import {drawCoveredPhoto} from '../utils/coveredPhoto';
 import { scenePixelEdge } from '../utils/scenePixelGrid';
 import { GuidedWindowGpu, readGpuWindow } from '../utils/guidedWindowGpu';
-import { setCoarseCube, setWebMotion, isWebMotion, punchWorking, setLayerCamProvider, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, type LayerSpatial } from '../utils/nativeCollageLayer';
+import { setCoarseCube, setWebMotion, isWebMotion, punchWorking, setLayerCamProvider, setLayerCamSetter, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, type LayerSpatial } from '../utils/nativeCollageLayer';
 import { nativePathOf, rememberNativePath } from '../utils/nativeBridge';
 import { surfaceGl } from '../utils/fxSurfaceGl';
 import {emptyCellSeparators,SOLID_PLUS_PATH} from '../utils/photoCellChrome';
@@ -4125,6 +4125,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   }, []);
   useEffect(() => () => { if (viewFrameRef.current) cancelAnimationFrame(viewFrameRef.current); }, []);
   useEffect(()=>()=>{if(wheelCommitRef.current!==null)clearTimeout(wheelCommitRef.current);if(pinchIdleRef.current)clearTimeout(pinchIdleRef.current);wheelPhotoReleaseRef.current?.();},[]);
+  const nativeOwnsPinch = () => {
+    if (!simple || !soloViewRef.current || activeTabRef.current === 'motion' || motionLockRef.current || !nativeLayerRef.current?.active) return false;
+    try { if (localStorage.getItem('abaiNativeGesture') === '0') return false; } catch { /* 無痕 */ }
+    return true;
+  };
+  (globalThis as any).__abaiNativeFit = nativeOwnsPinch;
+  const applyViewRef = useRef<((k: number, tx: number, ty: number, src?: string) => void) | null>(null);
+  const flushViewRef = useRef<((commit?: boolean) => void) | null>(null);
   const applyView = useCallback((k: number, tx: number, ty: number, src = '') => {
     if (motionLockRef.current) return;
     /* 12/21 測試用：每次改鏡頭記來源（258ae9f4 實機編輯裡的拼圖放手後自己放大到 2.8 倍，查是誰改的） */
@@ -4139,6 +4147,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     viewTRef.current = next;
     if (!viewFrameRef.current) viewFrameRef.current = requestAnimationFrame(() => flushView());
   }, [flushView]);
+  applyViewRef.current = applyView; flushViewRef.current = flushView;
   /* 「還能放大到幾倍而不糊」的上限 —— 由記憶體預算反推。
      算不到那麼細就不讓你再放大，所以任何倍率下都是清楚的，
      而且畫布總量永遠壓在預算內（分頁不會被系統回收）。
@@ -4167,9 +4176,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       let allowed = true; try { allowed = localStorage.getItem('abaiNativeGesture') !== '0'; } catch { /* 無痕 */ }
       const on = allowed && soloViewRef.current && activeTabRef.current !== 'motion' && !motionLockRef.current;
       const rest = !viewPinchRef.current && !pendingViewRef.current && !viewFrameRef.current && performance.now() >= wheelUntilRef.current;
-      return { on, rest, k: v.k, tx: v.tx, ty: v.ty, cx: r.left + r.width / 2, cy: r.top + r.height / 2, w: r.width, h: r.height, maxK: 6 };
+      return { on, rest, k: v.k, tx: v.tx, ty: v.ty, cx: r.left + r.width / 2, cy: r.top + r.height / 2, w: r.width, h: r.height, maxK: 6, fit: true };
     });
-    return () => setLayerCamProvider(null);
+    /* 原生彈回後交回的鏡頭：網頁照它正式更新（點選、拖照片的位置才對得上） */
+    setLayerCamSetter((k, tx, ty) => { applyViewRef.current?.(k, tx, ty, '原生'); flushViewRef.current?.(true); });
+    return () => { setLayerCamProvider(null); setLayerCamSetter(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [simple]);
   /** 這張拼圖在預算內能畫到的最大畫布倍率 */
@@ -4562,6 +4573,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     }
     if (viewPinchRef.current && activePointers.current.size >= 2) {
       e.stopPropagation();
+      /* 12/21 第十四輪：簡易拼圖一張圖模式由原生自己接捏合（彈性、彈簧回位都在原生做完再交回鏡頭），網頁不再自己算一份 */
+      if (nativeOwnsPinch()) return;
       const pts: any[] = Array.from(activePointers.current.entries()).filter(([id]) => !liftedPointers.current.has(id)).map(([, p]) => p);
       if (pts.length < 2) return;
       const pin = viewPinchRef.current;

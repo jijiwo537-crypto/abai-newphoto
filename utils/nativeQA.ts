@@ -2670,7 +2670,8 @@ async function scenarioPro(run: string) {
             lines.push(`${sp.length ? '✗' : '✓'} 捏合／放手畫面不單格跳（${label}）：${fwLog.length} 格${sp.length ? '，跳 ' + sp.length + ' 格：' + sp.slice(0, 4).join('；') : ''}`); }
           const blog = (g.__abaiLayerBoxLog || []) as { l: number; t: number; r: number; b: number }[]; g.__abaiLayerBoxLog = null;
           let dev = 0; if (box0) for (const b of blog) dev = Math.max(dev, Math.abs(b.l - box0.l), Math.abs(b.t - box0.t), Math.abs(b.r - box0.r), Math.abs(b.b - box0.b));
-          const kj = Math.max(hi - k0, k0 - lo) / Math.max(k0, .01), bad = kj > 0.02 || dev > 1.5;
+          const fitMode = !!(simple && g.__abaiNativeFit?.());   // 第十四輪：一張圖模式由原生接手勢，網頁倍率放手後才一次更新成原生交回的值 → 不算「放手後倍率跳」
+          const kj = Math.max(hi - k0, k0 - lo) / Math.max(k0, .01), bad = !fitMode && (kj > 0.02 || dev > 1.5);
           filmProg(`捏合「${label}」放手、收錄影`); if (on) { const fm = await filmStop();
             lines.push(`（原生除錯 ${label}：網頁送 ${g.__abaiSendN ?? 0} 次；原生 ${(fm as any)?.natDbg || '-'}；上屏 ${fm?.natPresents ?? '-'}）`);
             const sl = ((g.__abaiSendLog || []) as string[]).map(s => s.replace(/^(\d+)/, (_m, a) => `${Math.round(+a - tz)}`)); g.__abaiSendLog = null;
@@ -2693,8 +2694,8 @@ async function scenarioPro(run: string) {
             /* 讀了會歸零：每次讀到的次數累加、誤差取最大；等到原生交回（不在手勢中、沒抓著位置）或 2 秒 */
             while (performance.now() - tg < 2000) { const gs: any = await nApi.gestureStat().catch(() => null); if (!gs) break;
               for (const [k, v] of Object.entries(gs)) { if (typeof v !== 'number') { acc[k] = v; continue; }
-                acc[k] = /Err|Diff/.test(k) ? Math.max(acc[k] ?? 0, v) : (acc[k] ?? 0) + v; }
-              if (!gs.holding && !gs.active) break; await sleep(100); }
+                acc[k] = /Err|Diff|minK|camK/.test(k) ? Math.max(acc[k] ?? 0, v) : (acc[k] ?? 0) + v; }
+              if (!gs.holding && !gs.active && !gs.spring) break; await sleep(100); }
             nativeLed = (acc.moves ?? 0) > 0;
             const why: string[] = [];
             if (!nativeLed) why.push(`原生沒有接手勢（on ${acc.on}、有基準 ${acc.hasBase}、沒開始 ${acc.notStarted ?? 0}、手指在舞台外 ${acc.outside ?? 0}、開始位置對不上 ${acc.startMismatch ?? 0}）`);
@@ -2702,8 +2703,20 @@ async function scenarioPro(run: string) {
             if ((acc.endDiff ?? 0) > 1) why.push(`放手交回時原生跟網頁差 ${(+acc.endDiff).toFixed(1)} 點`);
             if ((acc.modelErr ?? 0) > 1) why.push(`原生推算位置跟網頁量到的差 ${(+acc.modelErr).toFixed(1)} 點`);
             if ((acc.aborts ?? 0) > 0) why.push(`中途放棄 ${acc.aborts} 次`);
+            if (fitMode) {
+              /* 一張圖模式：要真的由原生接手、放手後一定交回一次鏡頭、網頁最後的倍率等於原生交回的；縮到 1 倍以下要有彈性、彈回 1 倍 */
+              why.length = 0; if (!nativeLed) why.push(`原生沒有接手勢（沒開始 ${acc.notStarted ?? 0}、手指在舞台外 ${acc.outside ?? 0}）`);
+              if ((acc.notify ?? 0) < 1) why.push('放手後原生沒有交回鏡頭');
+              await sleep(300); const kw = vk(), kn = +(acc.camK ?? kw);
+              if (Math.abs(kw - kn) > 0.002) why.push(`網頁倍率 ${kw.toFixed(3)} 跟原生交回的 ${kn.toFixed(3)} 不同`);
+              const minK = -(acc.minK ?? -1);
+              if (to < from && k0 <= 1.01 && !(minK < 0.999 && (acc.springs ?? 0) > 0 && Math.abs(kw - 1) < 0.002)) why.push(`縮到 1 倍以下要有彈性並彈回 1 倍（最小 ${minK.toFixed(3)}、彈回 ${acc.springs ?? 0} 次、最後 ${kw.toFixed(3)}）`);
+              if (why.length) ok = false;
+              lines.push(`${why.length ? '✗' : '✓'} 原生一張圖縮放（${label}）：開始 ${acc.starts ?? 0}、跟手 ${acc.moves ?? 0}、彈回 ${acc.springs ?? 0}、交回 ${acc.notify ?? 0}、最小倍率 ${minK.toFixed(3)}、最後 ${kw.toFixed(3)}${why.length ? '：' + why.join('、') : ''}`);
+            } else {
             if (why.length) ok = false;
             lines.push(`${why.length ? '✗' : '✓'} 原生直接接捏合（${label}）：開始 ${acc.starts ?? 0} 次、跟手更新 ${acc.moves ?? 0} 次、交回 ${acc.handBack ?? 0} 次、開始誤差 ${(+(acc.startErr ?? 0)).toFixed(2)} 點、推算誤差 ${(+(acc.modelErr ?? 0)).toFixed(2)} 點、交回差 ${(+(acc.endDiff ?? 0)).toFixed(2)} 點${why.length ? '：' + why.join('、') : ''}`);
+            }
           }
           /* 12/15 捏合同步對帳：原生每格真正上屏那一刻，照片框跟網頁那層差幾點（原生上屏時間 vs 網頁送出時間） */
           { const n0 = syncN0; const t1 = performance.now();
