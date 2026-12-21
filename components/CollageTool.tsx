@@ -3463,6 +3463,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       activePointers.current.delete(e.pointerId);
     }
     
+    if (!activePointers.current.size) downFreshRef.current = overlayAckRef.current === paintSeqRef.current;   // 第一根手指按下那一刻：原生手上那層的圖是不是最新的（之後按下造成的重畫不算）
     activePointers.current.set(e.pointerId, e); 
     try {
       target.setPointerCapture(e.pointerId);
@@ -4133,13 +4134,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   };
   const nativeOwnsPinch = () => {
     if (activeTabRef.current === 'motion' || motionLockRef.current || !nativeLayerRef.current?.active) return false;
-    if (simple ? !soloViewRef.current : overlayAckRef.current !== paintSeqRef.current) return false;   // 創意拼圖：原生手上要有網頁現在這一版那層的圖
+    if (simple ? !soloViewRef.current : !ovFresh()) return false;   // 創意拼圖：原生手上要有網頁現在這一版那層的圖
     try { if (localStorage.getItem('abaiNativeGesture') === '0') return false; } catch { /* 無痕 */ }
     return true;
   };
   /* 第十四輪：創意拼圖「一張圖」—— 網頁那層每次畫好、停 0.3 秒就存成圖交給原生；捏合時網頁那層先藏起來（原生疊同一張圖一起縮放），
      原生交回鏡頭、網頁照最後倍率畫好後才露出、原生收掉那張（兩張一樣，換的那一格看不出來） */
-  const paintSeqRef = useRef(1), paintAtRef = useRef(0), overlayAckRef = useRef(0), overlaySentRef = useRef(0);
+  const paintSeqRef = useRef(1), paintAtRef = useRef(0), overlayAckRef = useRef(0), overlaySentRef = useRef(0), downFreshRef = useRef(false);
+  /** 原生手上那層的圖能不能用：手指按著時看「第一根手指按下那一刻」是不是最新的；沒按著看現在 */
+  const ovFresh = () => overlayAckRef.current > 0 && (activePointers.current.size ? downFreshRef.current : overlayAckRef.current === paintSeqRef.current);
   const nativeHiddenRef = useRef(false), revealTimerRef = useRef(0);
   const revealAfterNativeRef = useRef<(() => void) | null>(null);
   revealAfterNativeRef.current = () => {
@@ -4224,7 +4227,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       let allowed = true; try { allowed = localStorage.getItem('abaiNativeGesture') !== '0'; } catch { /* 無痕 */ }
       const on = allowed && (simple ? soloViewRef.current : !!nativeLayerRef.current?.active) && activeTabRef.current !== 'motion' && !motionLockRef.current;
       const rest = !viewPinchRef.current && !pendingViewRef.current && !viewFrameRef.current && performance.now() >= wheelUntilRef.current;
-      return { on, rest, k: v.k, tx: v.tx, ty: v.ty, cx: r.left + r.width / 2, cy: r.top + r.height / 2, w: r.width, h: r.height, maxK: 6, fit: true, ov: simple ? 0 : paintSeqRef.current };
+      return { on, rest, k: v.k, tx: v.tx, ty: v.ty, cx: r.left + r.width / 2, cy: r.top + r.height / 2, w: r.width, h: r.height, maxK: 6, fit: true, ov: simple ? 0 : ovFresh() ? overlayAckRef.current : -1 };
     });
     /* 原生彈回後交回的鏡頭：網頁照它正式更新（點選、拖照片的位置才對得上） */
     setLayerCamSetter((k, tx, ty) => { applyViewRef.current?.(k, tx, ty, '原生'); flushViewRef.current?.(true); revealAfterNativeRef.current?.(); });
@@ -4373,6 +4376,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        解一顆濾鏡是 8ms 的同步運算，卡在拖曳中間就是掉一格。
        見 utils/photoFx.ts 的 deferHeavyWork。 */
     deferHeavyWork();
+    if (!activePointers.current.size) downFreshRef.current = overlayAckRef.current === paintSeqRef.current;
     activePointers.current.set(e.pointerId, e);
     /* 動畫頁：物件、圖案、底圖都只能點選，不能移動、縮放、旋轉。
        手指移動一律不處理（拖曳狀態保持「沒動過」），放開時就照「點一下」來選取。 */

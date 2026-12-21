@@ -41,7 +41,7 @@ const previewSize=(im:HTMLImageElement)=>{const k=Math.min(1,LIVE_PREVIEW/Math.m
 // 特效像素只取決於這一格自己的 LUT 有沒有解碼好，不受其他背景 LUT 載入讓整個編輯器版本號變動的影響
 const fxKey=(fx:PhotoFx)=>JSON.stringify([fx,fx.lut?!!getLoadedLut(fx.lut):0]);
 const releasePreview=(r:Resource)=>{if(!r.preview)return;releasePhotoFxSurface(r.preview);r.preview.width=r.preview.height=1;r.preview=undefined;r.previewKey=undefined;r.previewOutput=null;};
-const releaseResource=(r:Resource)=>{r.image.onload=null;r.jobs.dispose();releasePhotoFxSurface(r.input);r.input.width=r.input.height=1;if(r.preview){releasePhotoFxSurface(r.preview);r.preview.width=r.preview.height=1;}};
+const releaseResource=(r:Resource)=>{r.image.onload=null;r.image.removeAttribute('src');r.jobs.dispose();releasePhotoFxSurface(r.input);r.input.width=r.input.height=1;if(r.preview){releasePhotoFxSurface(r.preview);r.preview.width=r.preview.height=1;}};
 /**
  * 每一格都畫在同一個不變的版面平面上。選取絕不會換 SVG／HTML 幾何，相鄰的邊也不會各自合成
  */
@@ -127,6 +127,8 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
         // 候選圖失敗或被下一次縮放取代時，不動已畫好的格子。
         void old.jobs.changeSource(old.url,src,signal=>{
           const image=new Image();image.src=src;
+          /* 候選圖被取消（離開頁面、被下一次取代）就立刻放掉解碼記憶體，不讓卡住的等待一直抓著它 */
+          signal.addEventListener('abort',()=>{if(resources.current.get(c.id)?.image!==image){image.onload=null;image.src='';}},{once:true});
           return prepareLayoutPhoto(image,signal,async()=>{
             if(hasPhotoFx(live.current.get(c.id)||c.fx||{}))return true;
             return waitForSeamTexture(image,i,cells.length,signal);
