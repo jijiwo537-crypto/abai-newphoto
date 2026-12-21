@@ -3839,7 +3839,13 @@ async function scenarioPro(run: string) {
         const f = await photos(1); (window as any).__abaiQAFiles = () => f;
         enterTool(TOOL_ENTRY.edit)(); await settle(); await sleep(2500);
         const view = () => (document.querySelector('[data-edit-tab]') ? (document.querySelector('canvas') as HTMLCanvasElement | null)?.parentElement : null) ?? document.body;
-        const compare = async (label: string) => {
+        const compare = async (label: string, retry = true): Promise<void> => {
+          /* 12/21 第十輪：b4c1368e 實機「濾鏡＋曝光…」網頁那張整張全黑（切回網頁後 1.5 秒網頁還沒畫好，原生那張正常）。
+             不一致時等 4 秒讓網頁畫好、整組重拍一次（兩次都不一致才算沒過；第一次的結果留著當參考） */
+          if (retry) { const mark = lines.length, okBefore = ok; await compare(label, false);
+            if (ok || !okBefore) return;
+            const first = lines.splice(mark).map(x => x.replace(/^✗/, '△')); ok = okBefore; lines.push(`（${label} 第一次不一致，等網頁畫好重拍：${first.slice(0, 3).join(' / ').slice(0, 300)}）`);
+            await sleep(4000); await compare(label, false); return; }
           setFlag(false); await sleep(1500);
           const key = `edit-${label}-${Date.now() % 100000}`, el = view();
           /* 12/21：連照片四周的預覽區一起比（原生接手時網頁底色變透明，以前會露出純黑、網頁是 #080808；照片圓角也要一樣） */
@@ -3893,6 +3899,11 @@ async function scenarioPro(run: string) {
         if ((window as any).__abaiEditZoomAnim) {
           const anim = async (label: string, k: number, ms: number, dx: number, dy: number) => {
             for (let w = 0; w < 40 && !state()?.shown; w++) await sleep(100);
+            /* 12/21 第十輪：b4c1368e 實機第一組每 100ms 一格 50ms、來回 54ms（原生只花 4.5ms）→ 網頁主執行緒在忙（剛改完銳化、陰影，網頁還在背景重算）。
+               先等網頁連續 10 格都 < 25ms（最多 6 秒）再開始，等了多久另外記下（改完參數後網頁忙多久，供下一步查） */
+            { const tw = performance.now(); let calm = 0, tp = tw;
+              while (calm < 10 && performance.now() - tw < 6000) { await new Promise(r => requestAnimationFrame(r)); const tn = performance.now(); calm = tn - tp < 25 ? calm + 1 : 0; tp = tn; }
+              lines.push(`（${label} 開始前網頁忙了 ${Math.round(performance.now() - tw)}ms${calm < 10 ? '，6 秒還沒閒下來' : ''}）`); }
             const g0 = (state() as any)?.geomSends ?? 0, c0 = (state() as any)?.cubeSends ?? 0, l0 = (state() as any)?.lightSends ?? 0, n0 = (state() as any)?.needCube ?? 0;
             let frames = 0, hidden = 0, changed = 0, prevR = '', gapMax = 0, gapAt = 0, tPrev = performance.now();
             const slow: string[] = [];
