@@ -1,3 +1,4 @@
+import { createResultPoster, EditorExportMenu } from './EditorExport';
 import { useEditorHistory, useEditorSave, EditorSaveProgress } from './EditorShell';
 import { slideBack, revealBack } from '../utils/pageTransition';
 import { dropImgOnUnmount } from '../utils/imgRelease';
@@ -68,7 +69,7 @@ import { resolveSource } from '../utils/fullResolutionSource';
 import { saveDraft as saveToolDraft, saveExitDraft, saveExportProject, markEditableProjectSaved } from '../utils/toolDraft';
 import { canvasToUrl, revokeUrls, revokeUrlsLater } from '../utils/blobUrl';
 import { canExportHeic, exportHeic, exportHeicFromUrl } from '../utils/heicExport';
-import { PREMIUM_GLASS, SAVE_MENU_GLASS, SAVE_MENU_BUTTON } from '../utils/premiumGlass';
+import { PREMIUM_GLASS } from '../utils/premiumGlass';
 import { motion, AnimatePresence } from 'motion/react';
 import { TransformWrapper, TransformComponent, ReactZoomPanPinchRef } from "react-zoom-pan-pinch";
 import { ChevronLeft } from 'lucide-react';
@@ -8256,36 +8257,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       .then(ok => { if (!ok) setExportMenuOpen(v => !v); });
   };
   const exportMenuEl = (cls: string) => (
-    <div role="dialog" aria-label="匯出選項" className={`${cls} rounded-xl p-3`} style={SAVE_MENU_GLASS}>
-      <div className="text-xs text-white/50 mb-2">匯出格式</div>
-      <div className="flex gap-2">
-        {(['jpg', 'png'] as const).map(format => <button key={format} aria-pressed={exportFormat === format} onClick={() => setExportFormat(format)} className={`flex-1 py-2 rounded-lg text-xs ${exportFormat === format ? 'bg-white text-black' : SAVE_MENU_BUTTON}`}>{format.toUpperCase()}</button>)}
-        <button disabled={!canExportHeic()} aria-pressed={exportFormat === 'heic'} onClick={() => setExportFormat('heic')} className={`flex-1 py-2 rounded-lg text-xs disabled:opacity-35 ${exportFormat === 'heic' ? 'bg-white text-black' : 'bg-[#303034]'}`}>HEIC</button>
-      </div>
-    </div>
+    <EditorExportMenu cls={cls} exportFormat={exportFormat} setExportFormat={setExportFormat} />
   );
-  // Keep only small placeholders for the off-screen result cards. The real
-  // image still mounts at its original resolution near the active card.
-  const createResultPoster = async (source: string): Promise<string | null> => {
-    let image: HTMLImageElement | undefined;
-    const canvas = document.createElement('canvas');
-    try {
-      image = await loadImg(source);
-      const scale = Math.min(1, 480 / Math.max(image.naturalWidth, image.naturalHeight));
-      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return null;
-      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-      const poster = canvas.toDataURL('image/webp', 0.84);
-      if (poster === 'data:,') return null;
-      const warm = new Image();
-      warm.src = poster;
-      await warm.decode().catch(() => {});
-      return poster;
-    } catch { return null; }
-    finally { canvas.width = canvas.height = 0; image?.removeAttribute('src'); }
-  };
 
   const handleSave = () => {
     if (saveBusyRef.current || saveState !== 'idle') return;
@@ -8503,7 +8476,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
             if (out.length > 1) {
               for (const src of out) {
                 if (request !== saveRequestRef.current) break;
-                posters.push(await createResultPoster(src));
+                posters.push(await createResultPoster(src, loadImg));
               }
             }
             if (request !== saveRequestRef.current) { revokeUrls([...out, ...encoded]); return; }
