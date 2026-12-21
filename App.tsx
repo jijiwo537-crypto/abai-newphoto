@@ -1,3 +1,4 @@
+import { DEFAULT_PARAMS, resetPageScroll } from './utils/editorLogic';
 import type { ProjectCopyCommitted } from './utils/projectCapacity';
 import { HOME_TEMPLATES, type HomeTemplate, type CollageTemplate, type MultiPageTemplate, type EditTemplate } from './utils/homeTemplates';
 import { createPortal } from 'react-dom';
@@ -7,16 +8,7 @@ import { isMediaPickerOpen, watchMediaPicker } from "./utils/pickerVisibility";
 
 import { slideBack, slideUp } from './utils/pageTransition';
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
-import { CameraInterface } from './components/CameraInterface';
 import { HomePage } from './components/HomePage';
-import { DEFAULT_PARAMS, ImageEditor } from './components/ImageEditor';
-import { CollageTool } from './components/CollageTool';
-import { GridLayoutTool } from './components/GridLayoutTool';
-import { BeautyStudio } from './components/BeautyStudio';
-import { ColorMatchStudio } from './components/ColorMatchStudio';
-import { ArtStudio } from './components/ArtStudio';
-import { DotArtStudio } from './components/DotArtStudio';
-import { resetPageScroll, warmFilterThumbLuts } from './components/ImageEditor';
 import { warmCameraLuts } from './utils/cameraLuts';
 import { warmFontSamples } from './utils/fonts';
 import {warmLowfiLut} from './utils/lowfiLut';
@@ -93,6 +85,37 @@ import { nativeDialog, closeNativeDialog } from './utils/nativeGlass';
 import { ImportSpinner } from './components/BusySpinner';
 import { MOBILE_MAX_PIXELS } from './utils/exportLimits';
 
+// 點擊與閒置預載共用瀏覽器的模組快取。預載失敗時仍允許點擊重試。
+function tool<T extends React.ComponentType<any>>(load: () => Promise<{ default: T }>) {
+  return Object.assign(React.lazy(load), { warm: () => load().catch(() => undefined) });
+}
+const ImageEditor = tool(() => import('./components/ImageEditor').then(m => ({ default: m.ImageEditor })));
+const CameraInterface = tool(() => import('./components/CameraInterface').then(m => ({ default: m.CameraInterface })));
+const BeautyStudio = tool(() => import('./components/BeautyStudio').then(m => ({ default: m.BeautyStudio })));
+const ColorMatchStudio = tool(() => import('./components/ColorMatchStudio').then(m => ({ default: m.ColorMatchStudio })));
+const ArtStudio = tool(() => import('./components/ArtStudio').then(m => ({ default: m.ArtStudio })));
+const DotArtStudio = tool(() => import('./components/DotArtStudio').then(m => ({ default: m.DotArtStudio })));
+const GridLayoutTool = tool(() => import('./components/GridLayoutTool').then(m => ({ default: m.GridLayoutTool })));
+const CollageTool = tool(() => import('./components/CollageTool').then(m => ({ default: m.CollageTool })));
+
+const warmQueue = [ImageEditor, CameraInterface, BeautyStudio, ColorMatchStudio, ArtStudio, DotArtStudio, GridLayoutTool, CollageTool];
+function warmOnHome() {
+  let cancelled = false;
+  let next = 0;
+  let timer: number;
+  function schedule() {
+    if (cancelled || next >= warmQueue.length) return;
+    const run = () => { if (!cancelled) void warmQueue[next++].warm().then(schedule); };
+    timer = window.requestIdleCallback ? window.requestIdleCallback(run, { timeout: 600 }) : window.setTimeout(run, 80);
+  }
+  schedule();
+  return () => {
+    cancelled = true;
+    if (window.cancelIdleCallback) window.cancelIdleCallback(timer);
+    else window.clearTimeout(timer);
+  };
+}
+
 const TOOL_NAMES: Record<ToolKind | 'layout', string> = {
   layout: '跨頁拼圖',
   editor: '編輯',
@@ -129,7 +152,7 @@ const App: React.FC = () => {
   useEffect(() => { void warmCameraLuts(LUT_LIST.map(lut => lut.url)); }, []);
   useEffect(() => { void warmEditorLuts(LUT_LIST); }, []);
   /* 編輯器濾鏡縮圖用的查色表：主頁一出現就（閒下來後）先載好，選照片、照片在飛的時候縮圖就能先算好 */
-  useEffect(() => { const t = window.setTimeout(() => warmFilterThumbLuts(LUT_LIST), 1200); return () => window.clearTimeout(t); }, []);
+  useEffect(() => { const t = window.setTimeout(() => void import('./components/ImageEditor').then(m => m.warmFilterThumbLuts(LUT_LIST)).catch(() => undefined), 1200); return () => window.clearTimeout(t); }, []);
   useEffect(() => { void warmLowfiLut().catch(console.error); }, []);
   // 上次沒做完的東西一律先問過再接回去，不要一開 App 就直接跳進去。
   // 兩份草稿（經典拼圖／其他工具）取比較新的那一份。
@@ -172,6 +195,7 @@ const App: React.FC = () => {
     if (currentView === 'layout' && isNative()) return enableLayoutPhotoTonePreview();
   }, [currentView]);
   /* 主畫面 App 不會自己換新版：回到前景時檢查，只在首頁才重新載入。 */
+  useEffect(() => currentView === 'home' ? warmOnHome() : undefined, [currentView]);
   const currentViewRef = useRef(currentView);
   /* 穩定性紀錄（App 才有）：網頁程序被關掉、程式錯誤時記下「當時在哪個工具」（見 utils/stability） */
   useEffect(() => { startStability(() => currentViewRef.current); }, []);
@@ -1126,6 +1150,7 @@ const App: React.FC = () => {
         </div>
       )}
 
+      <React.Suspense fallback={<ImportSpinner belowStatusBar />} >
       {currentView === 'home' && (
         <HomePage 
           dockReturnFrom={dockReturnFrom}
@@ -1330,6 +1355,7 @@ const App: React.FC = () => {
           originalFile={editorFile}
         />
       )}
+      </React.Suspense>
      </div>
     </div>
   );
