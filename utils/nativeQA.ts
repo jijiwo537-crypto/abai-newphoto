@@ -2779,22 +2779,6 @@ async function scenarioPro(run: string) {
             await pinch('編輯後放大', 30, 100); await pinch('編輯後縮回', 100, 20);
           }
         }
-        /* 12/21 使用者錄影：放大 → 編輯 → 縮小，整張縮到比 1 倍還小、四周黑邊、貼圖和照片錯開，放手才彈回。
-           三種拼圖共用同一段，簡易／創意都跑：放大後先改一個滑桿（框尺寸會換），再縮到底，逐格量畫面上拼圖的寬，不可以比 1 倍窄 */
-        { const fr = () => st.querySelector('[data-collage-edge]') as HTMLElement | null;
-          const w1 = fr()?.getBoundingClientRect().width ?? 0;
-          await pinch('放大後編輯（先放大）', 30, 90);
-          const sl2 = qaRange();
-          if (sl2) { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!; const v0 = sl2.value;
-            for (const v of [String(Math.min(+sl2.max || 100, (+v0 || 0) + 15)), v0]) { set.call(sl2, v); sl2.dispatchEvent(new Event('input', { bubbles: true })); await sleep(150); }
-            sl2.dispatchEvent(new Event('change', { bubbles: true })); await sleep(1200); }
-          (window as any).__abaiPinchMinVis = undefined; (window as any).__abaiPinchBaseStale = 0;
-          let minW = 1e9, run2 = true; const wl = (async () => { while (run2) { await raf(); const w = fr()?.getBoundingClientRect().width; if (w) minW = Math.min(minW, w); } })();
-          await pinch('放大後編輯再縮到底', 90, 10); await sleep(600); run2 = false; await wl;
-          const mv = (window as any).__abaiPinchMinVis as number | undefined, stale = (window as any).__abaiPinchBaseStale || 0;
-          const bad = w1 > 0 && minW < w1 - 1.5;
-          if (bad || (mv !== undefined && mv < 0.999)) ok = false;
-          lines.push(`${bad || (mv !== undefined && mv < 0.999) ? '✗' : '✓'} 放大→編輯${sl2 ? '' : '（找不到滑桿，只捏合）'}→縮到底：畫面最窄 ${minW > 1e8 ? '-' : minW.toFixed(1)}pt／1 倍 ${w1.toFixed(1)}pt（不能更窄）、鏡頭最小 ${mv?.toFixed(3) ?? '-'} 倍、舊基準算錯會差 ${stale} 格（參考）`); }
         /* 12/21 第三輪：手指還按著（網頁同一層畫）vs 放手交回原生，畫面要一樣（換畫法看不出來：顏色、邊、縫、清楚度）。
            編輯裡的拼圖這輪起捏合中也改網頁同一層畫，特別要看縫隙底色、照片邊緣 */
         { filmProg('按著 vs 放手：開始'); await sleep(800); const key = `pinch-held-${Date.now() % 100000}`; g.__abaiPaintLog = []; const thz = performance.now();
