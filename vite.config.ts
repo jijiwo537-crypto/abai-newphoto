@@ -22,7 +22,8 @@ const mediapipeWasm = () => {
     writeBundle(opts: any) {
       const out = path.join(opts.dir || path.resolve(__dirname, 'dist'), 'mediapipe');
       fs.mkdirSync(out, { recursive: true });
-      for (const f of fs.readdirSync(dir)) fs.copyFileSync(path.join(dir, f), path.join(out, f));
+      // 最低系統是 iOS 16.4，一定支援 SIMD：不帶「沒有 SIMD」那一份（少約 9.6 MB）
+      for (const f of fs.readdirSync(dir)) if (!f.includes('nosimd')) fs.copyFileSync(path.join(dir, f), path.join(out, f));
     },
   };
 };

@@ -118,7 +118,7 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
         if let layer = layer as? CAMetalLayer {
             layer.colorspace = ABAIImageCore.linearP3
             // 不開高亮度（EDR）：預覽跟成品一樣是一般亮度，不會出現 HDR 那種超亮的亮部（使用者規定）
-            if #available(iOS 16.0, *) { layer.wantsExtendedDynamicRangeContent = false }
+            layer.wantsExtendedDynamicRangeContent = false
             layer.isOpaque = false
         }
         isUserInteractionEnabled = false

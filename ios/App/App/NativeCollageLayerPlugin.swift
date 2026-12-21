@@ -602,7 +602,7 @@ final class FilmBox { var cg: CGImage? }
         colorPixelFormat = .rgba16Float
         if let layer = layer as? CAMetalLayer {
             layer.colorspace = ABAIImageCore.linearP3
-            if #available(iOS 16.0, *) { layer.wantsExtendedDynamicRangeContent = false }   // 不開 EDR
+            layer.wantsExtendedDynamicRangeContent = false   // 不開 EDR
             layer.isOpaque = false
         }
         isUserInteractionEnabled = false
@@ -1876,11 +1876,9 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     private func watchTheme(_ web: WKWebView) {
         guard themeObs == nil else { return }
-        if #available(iOS 15.0, *) {
-            themeObs = web.observe(\.themeColor, options: [.new]) { [weak self] w, _ in
-                guard let self = self else { return }
-                self.setOverlay(Self.themeSaysNative(w.themeColor), "ovTheme")
-            }
+        themeObs = web.observe(\.themeColor, options: [.new]) { [weak self] w, _ in
+            guard let self = self else { return }
+            self.setOverlay(Self.themeSaysNative(w.themeColor), "ovTheme")
         }
     }
     private func setOverlay(_ on: Bool, _ why: String) {
@@ -1980,7 +1978,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             let e = CGFloat(1 - pow(1 - u, 3))
             self.setCam(k + (kf - k) * e, tx + (txf - tx) * e, ty + (tyf - ty) * e)
         }, selector: #selector(LinkProxy.tick(_:)))
-        if #available(iOS 15.0, *) { link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120) }
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common); spring = link
     }
     private func startGesture() {

@@ -92,8 +92,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func capabilities(_ call: CAPPluginCall) {
         // 不出 HDR（見 render）：回報不支援增益圖，網頁就不會走 HDR 的路
         let hdr = false
-        var heic10 = true
-        if #unavailable(iOS 15.0) { heic10 = false }
+        let heic10 = true
         let headroom = 1.0   // 不用 EDR（不出 HDR 亮度），永遠回報 1
         call.resolve(["hdrGainMap": hdr, "heic10": heic10, "edrHeadroom": headroom, "tiledExport": true, "tiledOptics": true, "sharpen": true, "localTone": true, "grain": true, "colorNoise2": true, "masks": true, "rawExtras": true, "glowFirst": true, "rawTiled": true, "tiledMasks": true, "opticMasks": true, "multiOptic": true, "transferFullRes": true, "glowFx": true])
     }
