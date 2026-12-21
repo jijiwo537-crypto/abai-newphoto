@@ -6800,7 +6800,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
      ③ 軟切換期間網頁根本沒重畫過（只是點一下、手指抖）：放手直接關掉，不多重畫 */
   /* 12/21 第三輪：編輯裡的拼圖（單一畫面模式）也走這條（實機：捏合原生落後 1～3 版、最多差 478 點）。
      單一畫面模式網頁那層平常透明；手勢中改成不透明、底色＋照片網頁自己畫，原生在底下照樣畫單一畫面（見 nativeCollageLayer begin 的 soloWeb） */
+  /* 12/21 第十輪：使用者回報「簡易拼圖任何編輯後縮放都很奇怪（連只調無縫也會）、拖滑桿時每張照片會動一下」。
+     第三輪把簡易拼圖也拉進手勢中同一層畫：編輯過的照片手勢中改由網頁畫、放手再交回原生，兩種畫法來回換 → 位置／清晰度跳。
+     簡易拼圖退回手機 v134 原本做法（手勢中照樣原生畫），創意拼圖不變 */
   useEffect(() => {
+    if (simple) return;
     const g = globalThis as any;
     const ptrs = new Map<number, { x: number; y: number }>();
     let on = false, hard = false, wm0 = 0, settleRaf = 0, upAt = 0, calm = 0;

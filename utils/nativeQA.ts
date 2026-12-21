@@ -2687,6 +2687,8 @@ async function scenarioPro(run: string) {
             if ((g.__abaiPinchSyncs || []).length === n0 || !ps) lines.push(`（同步對帳 ${label}：沒拿到原生上屏紀錄）`);
             else if (ps.frames < 0) { ok = false; lines.push(`✗ 同步對帳 ${label}：${ps.worst}`); }
             else { const wm = +(g.__abaiLayerState?.webMotion ?? 0) - wm0;
+              /* 12/21 第十輪：簡易拼圖（編輯裡的拼圖）手勢中一律原生畫，不能改由網頁同一層畫（使用者：編輯後縮放怪、照片跳） */
+              if (simple && wm > 0) { ok = false; lines.push(`✗ 簡易拼圖捏合中改成網頁自己畫照片 ${wm} 格（應該一直原生畫）`); }
               /* 12/20 手勢中網頁同一層畫照片（setWebMotion）：原生在網頁照片底下、看不到，它慢幾版不影響畫面 → 只記參考，畫面以逐格錄影判 */
               const bad = (ps.maxPt > 2 || ps.frames === 0) && wm === 0; if (bad) ok = false;   // 12/20 改嚴：基準實測差到 223 點，一律算
               if (wm > 0) lines.push(`（手勢中網頁同一層畫照片 ${wm} 格：原生在底下，下面的同步差只是參考）`);
@@ -2727,6 +2729,29 @@ async function scenarioPro(run: string) {
         g.__abaiFilmAll = true;
         try { await pinch('快速放大', 30, 130, 4); await pinch('快速縮小', 130, 20, 4); await pinch('快速放大2', 20, 110, 3); await pinch('快速縮回', 110, 15, 3); }
         finally { g.__abaiFilmAll = false; await g.__abaiRecStop?.(); }
+        /* 12/21 第十輪（使用者：簡易拼圖編輯後縮放怪、拖滑桿每張照片動一下）：簡易拼圖先調一次整體調節（拖滑桿），
+           拖的時候逐格記畫布位置／倍率有沒有跳；調完再捏合同一套判準（放手不彈、同步、不改網頁自己畫） */
+        if (simple) {
+          const tab = buttons().find(b => /^(調節|調整)$/.test((b.textContent || '').trim()));
+          if (tab) { click(tab); await sleep(900); }
+          const ex = findButton(/曝光|亮度/); if (ex) { click(ex); await sleep(900); }
+          const sl = qaRange();
+          if (!sl) lines.push('（簡易拼圖找不到調節滑桿，略過編輯後捏合）');
+          else {
+            const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+            const box = () => { const c = (st.querySelector('canvas') as HTMLCanvasElement | null) ?? cv, b = c.getBoundingClientRect(); return `${b.left.toFixed(1)},${b.top.toFixed(1)},${b.width.toFixed(1)},${b.height.toFixed(1)}|k${vk().toFixed(3)}`; };
+            const b0 = box(); let jumps = 0; const jl: string[] = []; let run = true;
+            const watch = (async () => { while (run) { await raf(); const b = box(); if (b !== b0) { jumps++; if (jl.length < 4) jl.push(b); } } })();
+            sl.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+            for (const v of [10, 20, 30, 40, 30, 20]) { set.call(sl, String(v)); sl.dispatchEvent(new Event('input', { bubbles: true })); await sleep(120); }
+            sl.dispatchEvent(new Event('change', { bubbles: true })); sl.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+            await sleep(1500); run = false; await watch;
+            if (jumps) ok = false;
+            lines.push(`${jumps ? '✗' : '✓'} 簡易拼圖拖調節滑桿時照片不動：畫布位置／倍率變了 ${jumps} 格${jumps ? `（原本 ${b0} → ${jl.join(' / ')}）` : ''}（要 0）`);
+            await sleep(1500);
+            await pinch('編輯後放大', 30, 100); await pinch('編輯後縮回', 100, 20);
+          }
+        }
         /* 12/21 第三輪：手指還按著（網頁同一層畫）vs 放手交回原生，畫面要一樣（換畫法看不出來：顏色、邊、縫、清楚度）。
            編輯裡的拼圖這輪起捏合中也改網頁同一層畫，特別要看縫隙底色、照片邊緣 */
         { filmProg('按著 vs 放手：開始'); await sleep(800); const key = `pinch-held-${Date.now() % 100000}`; g.__abaiPaintLog = []; const thz = performance.now();
