@@ -24,17 +24,17 @@ import WebKit
 final class ABAIMetalView: MTKView, MTKViewDelegate {
     private let commandQueue: MTLCommandQueue
     private let ciContext: CIContext
-    var source: CIImage? { didSet { setNeedsDisplay() } }
-    var cube: ABAIImageCore.Cube? { didSet { cubeId = -1; setNeedsDisplay() } }   // 誰換了色表都先當「不知道是哪一版」，有版號的呼叫接著再設
+    var source: CIImage? { didSet { colorRev &+= 1; setNeedsDisplay() } }
+    var cube: ABAIImageCore.Cube? { didSet { cubeId = -1; colorRev &+= 1; setNeedsDisplay() } }   // 誰換了色表都先當「不知道是哪一版」，有版號的呼叫接著再設
     /// 12/21 第七輪：現在這顆色表是網頁哪一版（cubeId）。縮放、平移中網頁只送位置不送色表（約 190KB），靠它確認手上那顆是對的
     var cubeId = -1
-    var amount: Double = 1 { didSet { setNeedsDisplay() } }
+    var amount: Double = 1 { didSet { if amount != oldValue { colorRev &+= 1 }; setNeedsDisplay() } }
     /// 相機的色溫（套在濾鏡之前；5500 跟網頁觀景窗一樣有一點點暖）。nil＝不套（一般照片預覽）
-    var kelvin: Double? = nil { didSet { if kelvin != oldValue { setNeedsDisplay() } } }
+    var kelvin: Double? = nil { didSet { if kelvin != oldValue { colorRev &+= 1; setNeedsDisplay() } } }
     /// 相機的即時特效（套在濾鏡之後）
-    var fx = ABAICameraFx() { didSet { if fx != oldValue { setNeedsDisplay() } } }
+    var fx = ABAICameraFx() { didSet { if fx != oldValue { colorRev &+= 1; setNeedsDisplay() } } }
     /// true＝填滿畫面（相機觀景窗），false＝照原比例完整放進來（編輯預覽）
-    var fill = false
+    var fill = false { didSet { if fill != oldValue { colorRev &+= 1 } } }
     /// 修圖原生預覽（12/7）：網頁每次送新設定帶一個編號；這一版真的上屏才回報（網頁收到才把畫布藏起來，不會露出空白）
     var seq = 0
     /// 放大時只畫照片的這一塊（0～1，左上為原點；nil＝整張）。網頁算好「畫面上看得到的那一塊」送來
@@ -43,19 +43,19 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
     var sub: CGRect? = nil { didSet { if sub != oldValue { setNeedsDisplay() } } }
     /// 12/21 第五輪（修圖預覽）：照片的轉向翻轉（構圖裡的 90 度轉、左右／上下翻轉）。位元：0～3＝順時針轉幾個 90 度、4＝左右翻、8＝上下翻。
     /// 跟網頁 compose 同一個順序：先翻轉、再轉，之後 sub（裁切＋看得到的那塊）以轉好的照片為準
-    var orient = 0 { didSet { if orient != oldValue { setNeedsDisplay() } } }
+    var orient = 0 { didSet { if orient != oldValue { colorRev &+= 1; setNeedsDisplay() } } }
     /// 12/21 第五輪（修圖預覽）：拉正角度、構圖縮放平移時整個構圖是一個仿射矩陣（網頁 geoAffine，y 朝下、原圖像素為單位）。
     /// 10 個數：矩陣 a b c d e f、原圖寬高、構圖後寬高。13 個數（梯形）：3×3 投影矩陣 9 個、原圖寬高、構圖後寬高。
     /// 有它就不看 orient；sub 以構圖後的照片為準
-    var affine: [CGFloat]? = nil { didSet { if affine != oldValue { setNeedsDisplay() } } }
+    var affine: [CGFloat]? = nil { didSet { if affine != oldValue { colorRev &+= 1; setNeedsDisplay() } } }
     /// 12/21 第六輪：只裁切（沒有拉正、梯形等）時的裁切框（0～1、左上原點，轉向翻轉之後的照片上）。先裁好（取整數像素，跟網頁一樣），
     /// 後面局部陰影亮部的底圖、sub 都以裁好的照片為準
-    var crop: CGRect? = nil { didSet { if crop != oldValue { setNeedsDisplay() } } }
+    var crop: CGRect? = nil { didSet { if crop != oldValue { colorRev &+= 1; setNeedsDisplay() } } }
     /// 12/21 第六輪：修圖的局部陰影／亮部（網頁 utils/localTone 同一套，原生存檔 ABAIImageCore.localTone 同一支）：保邊底圖＋增益表
     struct Local: Equatable { let key: String; let base: Data; let w: Int; let h: Int; let gain: Data }
-    var local: Local? = nil { didSet { if local != oldValue { setNeedsDisplay() } } }
+    var local: Local? = nil { didSet { if local != oldValue { colorRev &+= 1; setNeedsDisplay() } } }
     /// 12/21 第六輪：修圖的銳化（0～100，原生存檔 ABAIImageCore.sharpen 同一支：細節從套色前的照片取、套色後加上去）
-    var sharpen: Double = 0 { didSet { if sharpen != oldValue { setNeedsDisplay() } } }
+    var sharpen: Double = 0 { didSet { if sharpen != oldValue { colorRev &+= 1; setNeedsDisplay() } } }
     var onDrawn: ((Int) -> Void)?
     /// 日期戳記（nil＝不印）。印在看得到的那一塊的右下角，跟拍出來的照片同一個位置
     var dateText: String? = nil { didSet { if dateText != oldValue { setNeedsDisplay() } } }
@@ -65,6 +65,19 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
     var dateTurns: Int = 0 { didSet { if dateTurns != oldValue { setNeedsDisplay() } } }
     /// 最後畫上去的那一格（已經裁成看得到的範圍、套好濾鏡）：離開相機的過場要用它當定格畫面
     private(set) var lastFrame: CIImage?
+
+    /* 12/21 第十輪：縮放、平移時顏色沒變，以前每一格都把整條修圖（局部陰影亮部、色表、銳化…）重算一次，再取看得到的那塊。
+       改成：顏色這一版畫完存成一張貼圖（16 位元浮點、線性 P3，跟原本運算同精度，離線量讀回跟直接畫最大差 0），
+       縮放、平移的每一格只從這張貼圖取樣上屏。顏色一變（拖滑桿）就丟掉、照舊直接畫（不會每格多畫整張）。
+       只給修圖預覽用（不是相機填滿、沒有日期），太大的（超過 600 萬像素，約 48MB）不存，照舊直接畫 */
+    private(set) var colorRev = 0
+    private var lastDrawRev = -1
+    private var colorTex: MTLTexture?
+    private var colorTexRev = -1
+    private var colorTexExtent = CGRect.zero
+    private var statCacheBuilds = 0, statCacheHits = 0
+    private var memObserver: NSObjectProtocol?
+    deinit { if let o = memObserver { NotificationCenter.default.removeObserver(o) } }
 
     /// 把最後一格存成 JPEG（長邊 maxSide），回傳檔案位置
     func snapshotFile(maxSide: CGFloat) -> URL? {
@@ -109,6 +122,10 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
             layer.isOpaque = false
         }
         isUserInteractionEnabled = false
+        /* 記憶體吃緊：先丟掉顏色快取（下一格照舊直接畫，畫面不變） */
+        memObserver = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.colorTex = nil; self?.colorTexRev = -1
+        }
     }
 
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -123,8 +140,8 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
     /// 給專業測試：每格 CPU 準備最久、拿畫布等最久、因為前面還在畫而先跳過幾次（讀了就歸零）
     private var statDrawMs = 0.0, statWaitMs = 0.0, statSkips = 0, statDraws = 0
     func takeStats() -> [String: Any] {
-        defer { statDrawMs = 0; statWaitMs = 0; statSkips = 0; statDraws = 0 }
-        return ["drawMs": statDrawMs, "waitMs": statWaitMs, "skips": statSkips, "draws": statDraws]
+        defer { statDrawMs = 0; statWaitMs = 0; statSkips = 0; statDraws = 0; statCacheBuilds = 0; statCacheHits = 0 }
+        return ["drawMs": statDrawMs, "waitMs": statWaitMs, "skips": statSkips, "draws": statDraws, "cacheBuilds": statCacheBuilds, "cacheHits": statCacheHits, "cacheMB": colorTex.map { Double($0.width * $0.height * 8) / 1_048_576 } ?? 0]
     }
 
     func draw(in view: MTKView) {
@@ -137,6 +154,16 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
         var img = src
         let ds = drawableSize
         guard ds.width > 0, ds.height > 0 else { return }
+        let rev = colorRev
+        let cacheable = !fill && dateText == nil && !loading
+        /* 顏色沒變（上一格也是這一版）才用／才建快取：拖滑桿中每格顏色都變，照舊只算看得到的那塊 */
+        let wantCache = cacheable && rev == lastDrawRev
+        lastDrawRev = rev
+        if colorTexRev != rev, colorTex != nil { colorTex = nil; colorTexRev = -1 }   // 顏色換了：舊的那張馬上放掉
+        if wantCache, let t = colorTex, colorTexRev == rev, let ci = CIImage(mtlTexture: t, options: [.colorSpace: ABAIImageCore.linearP3]) {
+            img = ci.oriented(.downMirrored).transformed(by: CGAffineTransform(translationX: colorTexExtent.minX, y: colorTexExtent.minY))
+            statCacheHits += 1
+        } else {
         if let a = affine, a.count == 10, !fill, a[6] > 0, a[7] > 0, a[8] > 0, a[9] > 0 {
             /* 解出來的照片可能比原圖小（k 倍）：y 朝上的解碼座標 → 原圖 y 朝下 → 套網頁同一個矩陣 → 構圖後 y 朝上、同樣 k 倍。
                邊緣先延伸（clamp）再轉，裁切框邊上不會有半透明的毛邊 */
@@ -206,6 +233,24 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
         if let d = dateText, !d.isEmpty {
             let e = img.extent, z = max(1, dateZoom)
             img = ABAIDateStamp.stampDate(d, on: img, region: e.insetBy(dx: e.width * (1 - 1 / z) / 2, dy: e.height * (1 - 1 / z) / 2), uprightTurns: dateTurns)
+        }
+        if wantCache {
+            let ex = img.extent
+            if ex.minX.isFinite, ex.minY.isFinite, ex.width >= 1, ex.height >= 1, ex == ex.integral, ex.width * ex.height <= 6_000_000, let dev = device {
+                let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: Int(ex.width), height: Int(ex.height), mipmapped: false)
+                d.usage = [.shaderRead, .shaderWrite, .renderTarget]; d.storageMode = .private
+                /* 每次建新的一張（前一格可能還在讀舊的；command buffer 會留著它直到畫完） */
+                if let t = dev.makeTexture(descriptor: d) {
+                    let cd = CIRenderDestination(width: t.width, height: t.height, pixelFormat: .rgba16Float, commandBuffer: buffer, mtlTextureProvider: { t })
+                    cd.colorSpace = ABAIImageCore.linearP3
+                    if (try? ciContext.startTask(toRender: img.transformed(by: CGAffineTransform(translationX: -ex.minX, y: -ex.minY)), to: cd)) != nil,
+                       let ci = CIImage(mtlTexture: t, options: [.colorSpace: ABAIImageCore.linearP3]) {
+                        colorTex = t; colorTexRev = rev; colorTexExtent = ex; statCacheBuilds += 1
+                        img = ci.oriented(.downMirrored).transformed(by: CGAffineTransform(translationX: ex.minX, y: ex.minY))
+                    }
+                }
+            }
+        }
         }
         lastFrame = img
         /* 要上屏的那一塊（照片座標，可以是小數）：放大時只有看得到的那一塊 */

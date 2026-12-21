@@ -32,7 +32,7 @@ export function nativeEditEnabled(): boolean {
 
 const diag = { seq: 0, drawn: -1, shown: false, bakes: 0, bakeMs: 0, errors: 0, lastError: '', live: 0, liveBakes: 0, liveBakeMax: 0, asyncBakes: 0, geomSends: 0, lastRect: '', cubeSends: 0, lightSends: 0, needCube: 0, maxSide: 0, nativeSide: 0,
   /* 12/21 第九輪：縮放中每格花在哪（專業測試讀完自己歸零）：網頁送出前準備、送到原生回來、原生每格準備、原生拿畫布等、原生跳過 */
-  prepMax: 0, rtMax: 0, nDrawMax: 0, nWaitMax: 0, nSkips: 0, nDraws: 0 };
+  prepMax: 0, rtMax: 0, nDrawMax: 0, nWaitMax: 0, nSkips: 0, nDraws: 0, cacheBuilds: 0, cacheHits: 0, cacheMB: 0 };
 (globalThis as any).__abaiEditNativeState = diag;
 
 function cubeBase64(tex: Uint8Array, n: number): string {
@@ -84,7 +84,7 @@ export function useNativeEditPreview(o: {
   extras?: () => { sharpen: number; local: { key: string; base: { data: Float32Array; w: number; h: number }; gain: Float32Array } | null } | null;
 }) {
   const st = useRef<{ restore: (() => void) | null; api: Api | null; listener: { remove(): void } | null; want: number; timer: number; cubeSig: string; cube64: string;
-    shownView: string | undefined; shownGeom: string; shownPath: string; localSent: string; inflight: number; inflightAt: number; pending: boolean; raf: number; watch: number; lastP: unknown; baking: boolean; warmed: boolean; cubeId: number; cubeSentId: number }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '', shownView: undefined, shownGeom: '', shownPath: '', localSent: '', inflight: -1, inflightAt: 0, pending: false, raf: 0, watch: 0, lastP: undefined, baking: false, warmed: false, cubeId: 0, cubeSentId: -1 });
+    shownView: string | undefined; shownGeom: string; shownPath: string; localSent: string; inflight: number; inflightAt: number; pending: boolean; raf: number; watch: number; lastP: unknown; baking: boolean; warmed: boolean; cubeId: number; cubeSentId: number; radEl: HTMLElement | null; radCss: number }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '', shownView: undefined, shownGeom: '', shownPath: '', localSent: '', inflight: -1, inflightAt: 0, pending: false, raf: 0, watch: 0, lastP: undefined, baking: false, warmed: false, cubeId: 0, cubeSentId: -1, radEl: null, radCss: 0 });
   const oRef = useRef(o); oRef.current = o;
   /* 測試切換開關時要重新判斷（開關存在 localStorage，改了不會自己重畫） */
   const [, setTick] = useState(0);
@@ -203,7 +203,9 @@ export function useNativeEditPreview(o: {
     const af = o.affine?.() ?? null;
     if (af && maxSide > 0) maxSide = Math.round(Math.max(af.srcW, af.srcH) * maxSide / Math.max(1, af.outW, af.outH) / (af.scale || 1));
     /* 12/21：照片的圓角（網頁畫布 rounded-sm，放大時跟著放大）：原生只把畫面上看得到的那幾個照片角切圓，跟網頁一樣 */
-    const rad = (parseFloat(getComputedStyle(cv).borderTopLeftRadius) || 0) * (cv.offsetWidth > 0 ? r.width / cv.offsetWidth : 1);
+    /* 12/21 第十輪：圓角的 CSS 值同一個畫布不會變，記下來（縮放中每格都送，不每格重算樣式） */
+    if (s.radEl !== cv) { s.radEl = cv; s.radCss = parseFloat(getComputedStyle(cv).borderTopLeftRadius) || 0; }
+    const rad = s.radCss * (cv.offsetWidth > 0 ? r.width / cv.offsetWidth : 1);
     const near = (a: number, z: number) => Math.abs(a - z) <= 0.5;
     const corners = rad > 0 ? (near(l, r.left) && near(t, r.top) ? 1 : 0) | (near(rr, r.right) && near(t, r.top) ? 2 : 0) | (near(l, r.left) && near(b, r.bottom) ? 4 : 0) | (near(rr, r.right) && near(b, r.bottom) ? 8 : 0) : 0;
     const bd = o.backdrop?.() ?? null;
@@ -222,8 +224,10 @@ export function useNativeEditPreview(o: {
       if (!('localBase' in localArgs)) { s.localSent = ''; s.shownGeom = ''; return send(live); } return; }   // 已經帶了底圖還說缺（底圖不合格）：不再重送，網頁照畫
     s.localSent = L ? L.key : s.localSent;
     diag.rtMax = Math.max(diag.rtMax, performance.now() - tShow);
-    { const r = res as { drawMs?: number; waitMs?: number; skips?: number; draws?: number } | void;
-      if (r) { diag.nDrawMax = Math.max(diag.nDrawMax, r.drawMs ?? 0); diag.nWaitMax = Math.max(diag.nWaitMax, r.waitMs ?? 0); diag.nSkips += r.skips ?? 0; diag.nDraws += r.draws ?? 0; } }
+    { const r = res as { drawMs?: number; waitMs?: number; skips?: number; draws?: number; cacheBuilds?: number; cacheHits?: number; cacheMB?: number } | void;
+      if (r) { diag.nDrawMax = Math.max(diag.nDrawMax, r.drawMs ?? 0); diag.nWaitMax = Math.max(diag.nWaitMax, r.waitMs ?? 0); diag.nSkips += r.skips ?? 0; diag.nDraws += r.draws ?? 0;
+        /* 12/21 第十輪：原生顏色快取（縮放、平移時只取樣、不重算整條修圖）用了幾次、建了幾次、現在佔多少 MB */
+        diag.cacheBuilds += r.cacheBuilds ?? 0; diag.cacheHits += r.cacheHits ?? 0; diag.cacheMB = r.cacheMB ?? diag.cacheMB; } }
     diag.maxSide = maxSide; if (res && typeof (res as { side?: number }).side === 'number') diag.nativeSide = (res as { side: number }).side;
   };
 

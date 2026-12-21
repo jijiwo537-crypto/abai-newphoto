@@ -3871,7 +3871,7 @@ async function scenarioPro(run: string) {
             const g0 = (state() as any)?.geomSends ?? 0, c0 = (state() as any)?.cubeSends ?? 0, l0 = (state() as any)?.lightSends ?? 0, n0 = (state() as any)?.needCube ?? 0;
             let frames = 0, hidden = 0, changed = 0, prevR = '', gapMax = 0, gapAt = 0, tPrev = performance.now();
             const slow: string[] = [];
-            { const d0 = state() as any; if (d0) { d0.prepMax = 0; d0.rtMax = 0; d0.nDrawMax = 0; d0.nWaitMax = 0; d0.nSkips = 0; d0.nDraws = 0; } }
+            { const d0 = state() as any; if (d0) { d0.prepMax = 0; d0.rtMax = 0; d0.nDrawMax = 0; d0.nWaitMax = 0; d0.nSkips = 0; d0.nDraws = 0; d0.cacheBuilds = 0; d0.cacheHits = 0; } }
             const r0 = (window as any).__abaiEditRenders ?? 0;
             (window as any).__abaiEditZoomAnim(k, ms, dx, dy);
             const t0 = performance.now();
@@ -3885,7 +3885,7 @@ async function scenarioPro(run: string) {
             const renders = ((window as any).__abaiEditRenders ?? 0) - r0;
             const dd = state() as any;
             /* 12/21 第九輪：每格花在哪 —— 下一輪若還有慢格，看是網頁準備、過橋來回、原生準備、還是原生等畫布 */
-            lines.push(`（${label} 每格分段：網頁送出前準備最多 ${(dd?.prepMax ?? 0).toFixed(1)}ms、送到原生再回來最多 ${(dd?.rtMax ?? 0).toFixed(1)}ms、原生每格準備最多 ${(dd?.nDrawMax ?? 0).toFixed(1)}ms、原生拿畫布等最多 ${(dd?.nWaitMax ?? 0).toFixed(1)}ms、原生畫了 ${dd?.nDraws ?? 0} 格／前面還在畫先跳過 ${dd?.nSkips ?? 0} 次；超過 25ms 的格：${slow.join('、') || '沒有'}；平均一格 ${frames ? Math.round((performance.now() - t0) / frames) : 0}ms）`);
+            lines.push(`（${label} 每格分段：網頁送出前準備最多 ${(dd?.prepMax ?? 0).toFixed(1)}ms、送到原生再回來最多 ${(dd?.rtMax ?? 0).toFixed(1)}ms、原生每格準備最多 ${(dd?.nDrawMax ?? 0).toFixed(1)}ms、原生拿畫布等最多 ${(dd?.nWaitMax ?? 0).toFixed(1)}ms、原生畫了 ${dd?.nDraws ?? 0} 格／前面還在畫先跳過 ${dd?.nSkips ?? 0} 次；顏色快取：用了 ${dd?.cacheHits ?? 0} 格、建了 ${dd?.cacheBuilds ?? 0} 次、佔 ${(dd?.cacheMB ?? 0).toFixed(1)}MB；超過 25ms 的格：${slow.join('、') || '沒有'}；平均一格 ${frames ? Math.round((performance.now() - t0) / frames) : 0}ms）`);
             const cubes = ((state() as any)?.cubeSends ?? 0) - c0, lights = ((state() as any)?.lightSends ?? 0) - l0, needs = ((state() as any)?.needCube ?? 0) - n0;
             const why: string[] = [];
             if (hidden > 0) why.push('中途換回網頁');
@@ -3895,6 +3895,11 @@ async function scenarioPro(run: string) {
             if (renders > 0) why.push(`縮放中整個編輯器重畫了 ${renders} 次`);
             if (changed >= 4 && lights < Math.max(1, sends - 1)) why.push(`位置更新還在帶色表（輕量 ${lights}／帶色表 ${cubes}）`);
             if (needs > 2) why.push(`原生一直要求補色表 ${needs} 次`);
+            /* 12/21 第十輪：縮放、平移中顏色沒變 → 原生大部分格子要直接用顏色快取（只取樣），不再每格重算整條修圖；建快取最多幾次 */
+            { const nd = dd?.nDraws ?? 0, hit = dd?.cacheHits ?? 0, built = dd?.cacheBuilds ?? 0;
+              if (nd >= 4 && hit < nd * 0.5) why.push(`原生顏色快取只用了 ${hit}／${nd} 格`);
+              if (built > 2) why.push(`顏色沒變卻重建快取 ${built} 次`);
+              if ((dd?.cacheMB ?? 0) > 48) why.push(`顏色快取佔 ${(dd?.cacheMB ?? 0).toFixed(0)}MB（上限 48）`); }
             const bad = why.length > 0;
             if (bad) ok = false;
             lines.push(`${bad ? '✗' : '✓'} ${label}：縮放中原生一直在畫（${frames} 格裡換回網頁 ${hidden} 格）、位置變了 ${changed} 格、原生跟著換位置 ${sends} 次（要 ≥ 八成）、最長一格 ${Math.round(gapMax)}ms（要 ≤ 50）、只送位置 ${lights} 次／帶色表 ${cubes} 次／補色表 ${needs} 次、編輯器重畫 ${renders} 次、最慢那格在開始後 ${Math.round(gapAt)}ms${bad ? '：' + why.join('、') : ''}`);
@@ -3903,6 +3908,15 @@ async function scenarioPro(run: string) {
           await anim('動畫放大到 2.2 倍並平移', 2.2, 450, -30, 20);
           await compare('縮放動畫停下後（2.2 倍）');
           await anim('動畫平移', 2.2, 300, 60, -40);
+          /* 12/21 第十輪：放大中改顏色 → 顏色快取一定要丟掉重建（不然畫面停在舊顏色）。改完比對、再平移（用新的快取）再比對 */
+          if (setP) {
+            setP('shadows', 55); setP('sharpen', 35); await sleep(2500);
+            await compare('放大 2.2 倍中改陰影＋銳化（快取要換新）');
+            await anim('改顏色後再平移', 2.2, 300, -50, 30);
+            await compare('改顏色後平移停下（用新的快取）');
+            setP('shadows', 0); setP('sharpen', 0); await sleep(2000);
+            await compare('放大中顏色改回原樣');
+          }
           await anim('動畫縮回 1 倍', 1, 400, 0, 0);
           (window as any).__abaiEditZoomTo?.(1); await sleep(800);
         } else lines.push('（找不到動畫縮放的測試接口）');
