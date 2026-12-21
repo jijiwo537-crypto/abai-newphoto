@@ -1815,7 +1815,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
         <div data-export-screen className="absolute inset-0 z-[110] bg-black flex flex-col">
           <ExportActionLift />
           <header className="h-14 flex items-center px-5 shrink-0 z-20 bg-black/40 backdrop-blur-xl">
-            <button
+            <button aria-label="返回"
               onClick={() => { onHome(); }}
               className="p-2 -ml-2 text-[#888] hover:text-white transition-colors active:scale-90"
             >
@@ -1888,7 +1888,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
         <header className="h-14 relative flex items-center justify-between px-4 shrink-0 bg-black/40 backdrop-blur-xl z-20">
           <div className="w-24">
             {/* 退出鍵跟經典拼圖同一顆：左箭頭、同樣的顏色與按壓回饋 */}
-            <button onClick={requestLeave} className="p-2 -ml-2 text-[#aaa] hover:text-white transition-colors active:scale-90">
+            <button aria-label="返回" onClick={requestLeave} className="p-2 -ml-2 text-[#aaa] hover:text-white transition-colors active:scale-90">
               <ChevronLeft size={22} />
             </button>
           </div>

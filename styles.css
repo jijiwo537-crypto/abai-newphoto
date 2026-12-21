@@ -798,3 +798,13 @@ html.booting .home-tile-in, html.booting .home-tile-in > *, html.booting .home-t
   .template-compare-mask { transform: translate3d(calc(-50% + .5px),0,0); }
   .template-compare-before { transform: translate3d(calc(50% - .5px),0,0); }
 }
+
+/* 只擴大空白處可按範圍，不更動工具列的排列。 */
+button[data-shell-hit] { position: relative; }
+button[data-shell-hit]::after {
+  content: ""; position: absolute; left: 50%; top: 50%;
+  width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
+}
+@media (prefers-reduced-motion: reduce) {
+  button[data-shell-hit], button[data-shell-hit] > div { transition: none !important; }
+}

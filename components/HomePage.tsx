@@ -1757,7 +1757,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               {/* --- 頭貼 ---
                   只存在這台裝置，不會上傳雲端，所以下面那行小字要講清楚。 */}
               <div className="mt-2 flex flex-col items-center">
-                <button
+                <button aria-label="更換頭像"
                   onClick={() => avatarInputRef.current?.click()}
                   className="relative w-[96px] h-[96px] active:scale-[0.97] transition-transform"
                 >

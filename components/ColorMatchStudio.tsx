@@ -1072,7 +1072,7 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
       ) : (
       <header className={`relative h-14 flex items-center justify-between px-4 shrink-0 bg-black/40 ${formatOpen?'':'backdrop-blur-xl'} z-[81]`}>
         {/* 退出鍵跟經典拼圖同一顆：左箭頭、同樣的顏色與按壓回饋 */}
-        <button onClick={leave} className="p-2 -ml-2 text-[#aaa] hover:text-white transition-colors active:scale-90">
+        <button aria-label="返回" onClick={leave} className="p-2 -ml-2 text-[#aaa] hover:text-white transition-colors active:scale-90">
           <ChevronLeft size={22} />
         </button>
         <div ref={formatMenuRef}>
@@ -1197,7 +1197,7 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
             {/* 跟濾鏡的強度滑桿同一個做法：拖的時候不經過 React，每一格直接叫 GPU 重畫一次、數字直接改；
                 放手（或停下來一下）才把值存回狀態。整個仿色畫面不會每一格重新 render 一次 */}
             <input ref={strengthInputRef} type="range" min={0} max={maxFor(picked)} defaultValue={Math.min(strength, maxFor(picked))}
-              data-cm-slider="強度"
+              aria-label="強度" data-cm-slider="強度"
               onInput={(e) => liveStrength(Number((e.target as HTMLInputElement).value))}
               onPointerUp={() => commitStrength()} onTouchEnd={() => commitStrength()} onKeyUp={() => commitStrength()}
               className="custom-range" />

@@ -309,7 +309,8 @@ export const GalleryOverlay: React.FC<GalleryOverlayProps> = ({
                ['share', 'ios_share', () => void share(selectedIdx)],
                ['edit', 'tune', editSelected],
                ['delete', 'delete', () => remove(selectedIdx)]] as const).filter(([id]) => id !== 'edit' || canEdit).map(([id, icon, fn]) => (
-              <button key={id} onClick={fn} disabled={!selectedIdx.length} className="w-12 h-12 flex items-center justify-center disabled:opacity-30 active:scale-90 transition-transform">
+              <button key={id} aria-label={({ fav: '收藏', share: '分享', edit: '編輯', delete: '刪除' })[id]}
+                aria-pressed={id === 'fav' ? favAll : undefined} onClick={fn} disabled={!selectedIdx.length} className="w-12 h-12 flex items-center justify-center disabled:opacity-30 active:scale-90 transition-transform">
                 <Icon name={icon} className="text-[22px] text-white" />
               </button>
             ))}

@@ -1883,7 +1883,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
 
             {/* 設定選單按鈕 */}
             <div className="absolute top-1 right-2 z-50">
-                <button 
+                <button aria-label="更多"
                     onClick={(e) => { 
                         e.stopPropagation(); 
                         triggerHaptic();
@@ -1903,7 +1903,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
                                 <Icon name="grid_3x3" className="text-lg text-white/70" />
                                 <span>構圖線</span>
                             </div>
-                            <button 
+                            <button aria-label="構圖線" role="switch" aria-checked={showGrid} data-shell-hit=""
                                 onClick={(e) => { e.stopPropagation(); setShowGrid(!showGrid); triggerHaptic(); }}
                                 className={`w-11 h-6 rounded-full p-1 transition-colors duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)] border border-white/10 ${showGrid ? 'bg-white/40' : 'bg-white/10'}`}
                             >
@@ -2032,7 +2032,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
         <div className={`flex justify-center relative mb-2 h-14`}>
           {activeControl === 'none' ? (
             <div data-camera-main-row key="camera-main-controls" className="flex items-center justify-between w-full max-sm px-0 h-14 gap-1 overflow-x-auto no-scrollbar [&>button]:w-[52px] [&>button]:h-[52px] [&>button]:flex [&>button]:items-center [&>button]:justify-center">
-              <button onClick={() => setActiveControl('exposure')} className="relative p-3 active:scale-[0.86] transition-[transform,opacity,color] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] shrink-0 text-white/90">
+              <button aria-label="曝光" onClick={() => setActiveControl('exposure')} className="relative p-3 active:scale-[0.86] transition-[transform,opacity,color] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] shrink-0 text-white/90">
                 <Icon name="exposure" className="text-[25px]" />
               </button>
               
@@ -2154,7 +2154,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
                           />
                         )}
                     </div>
-                    <button onClick={() => { triggerHaptic(); setActiveControl('none'); }} className="absolute right-5 top-1/2 -translate-y-1/2 w-7 h-9 text-white/45 hover:text-white flex items-center justify-center active:scale-90 transition-all">
+                    <button aria-label="收合" onClick={() => { triggerHaptic(); setActiveControl('none'); }} className="absolute right-5 top-1/2 -translate-y-1/2 w-7 h-9 text-white/45 hover:text-white flex items-center justify-center active:scale-90 transition-all">
                       <Icon name="expand_more" className="text-lg" />
                     </button>
                  </div>
@@ -2165,7 +2165,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
 
         <div className="grid grid-cols-3 items-center w-full max-w-sm mx-auto pt-0">
           <div className="flex justify-center">
-            <button onClick={() => setShowGallery(true)} className="cam-rot w-[58px] h-[58px] rounded-[16px] overflow-hidden bg-zinc-900 ring-1 ring-inset ring-white/15 active:scale-[0.86] transition-[transform,opacity,color] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)]">
+            <button aria-label="相簿" onClick={() => setShowGallery(true)} className="cam-rot w-[58px] h-[58px] rounded-[16px] overflow-hidden bg-zinc-900 ring-1 ring-inset ring-white/15 active:scale-[0.86] transition-[transform,opacity,color] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)]">
               {photos.length > 0 ? (
                  thumbs[photos[0]] ? <img key={photos[0]} src={thumbs[photos[0]]} style={{ animationDuration: `${motionMs('camLastThumb')}ms` }} className="w-full h-full object-cover animate-in fade-in zoom-in-50 duration-500 ease-[cubic-bezier(0.2,0.8,0.2,1)]" alt="Latest" /> : <div className="w-full h-full bg-white/10" />
               ) : (
@@ -2201,7 +2201,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
           </div>
 
           <div className="flex justify-center">
-            <button 
+            <button aria-label="濾鏡"
               onClick={() => {
                 triggerHaptic();
                 setActiveControl(prev => prev === 'filters' ? 'none' : 'filters');

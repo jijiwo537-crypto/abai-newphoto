@@ -9961,7 +9961,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
           <div data-export-screen className="absolute inset-0 z-[110] bg-black flex flex-col">
               <ExportActionLift />
               <header className="h-14 flex items-center px-5 shrink-0 z-20 bg-black/40 backdrop-blur-xl">
-                <button 
+                <button aria-label="返回"
                   onClick={(e) => { e.stopPropagation(); if(onHome) onHome(); }}
                   className="p-2 -ml-2 text-[#888] hover:text-white transition-colors active:scale-90"
                 >
@@ -10031,14 +10031,14 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         </div>
         {activeCategory !== 'compose' ? (
         <div className="absolute left-1/2 -translate-x-1/2 flex items-center gap-4">
-           <button onClick={undo} disabled={historyIndex <= 0} className={`p-2 transition-all ${historyIndex <= 0 ? 'opacity-20 pointer-events-none' : 'opacity-100 active:scale-90'}`}><Icon name="undo" className="text-xl" /></button>
-           <button onClick={redo} disabled={historyIndex >= history.length - 1} className={`p-2 transition-all ${historyIndex >= history.length - 1 ? 'opacity-20 pointer-events-none' : 'opacity-100 active:scale-90'}`}><Icon name="redo" className="text-xl" /></button>
+           <button aria-label="復原" data-shell-hit="" onClick={undo} disabled={historyIndex <= 0} className={`p-2 transition-all ${historyIndex <= 0 ? 'opacity-20 pointer-events-none' : 'opacity-100 active:scale-90'}`}><Icon name="undo" className="text-xl" /></button>
+           <button aria-label="重做" data-shell-hit="" onClick={redo} disabled={historyIndex >= history.length - 1} className={`p-2 transition-all ${historyIndex >= history.length - 1 ? 'opacity-20 pointer-events-none' : 'opacity-100 active:scale-90'}`}><Icon name="redo" className="text-xl" /></button>
         </div>
         ) : (
         /* 構圖裡：撤銷／重做的是構圖的每一步（見 draftHistRef） */
         <div className="absolute left-1/2 -translate-x-1/2 flex items-center gap-4" data-draft-hist={draftHistTick}>
-           <button onClick={undoDraftGeo} disabled={!draftHistRef.current.past.length} className={`p-2 transition-all ${!draftHistRef.current.past.length ? 'opacity-20 pointer-events-none' : 'opacity-100 active:scale-90'}`}><Icon name="undo" className="text-xl" /></button>
-           <button onClick={redoDraftGeo} disabled={!draftHistRef.current.future.length} className={`p-2 transition-all ${!draftHistRef.current.future.length ? 'opacity-20 pointer-events-none' : 'opacity-100 active:scale-90'}`}><Icon name="redo" className="text-xl" /></button>
+           <button aria-label="復原" data-shell-hit="" onClick={undoDraftGeo} disabled={!draftHistRef.current.past.length} className={`p-2 transition-all ${!draftHistRef.current.past.length ? 'opacity-20 pointer-events-none' : 'opacity-100 active:scale-90'}`}><Icon name="undo" className="text-xl" /></button>
+           <button aria-label="重做" data-shell-hit="" onClick={redoDraftGeo} disabled={!draftHistRef.current.future.length} className={`p-2 transition-all ${!draftHistRef.current.future.length ? 'opacity-20 pointer-events-none' : 'opacity-100 active:scale-90'}`}><Icon name="redo" className="text-xl" /></button>
         </div>
         )}
         {activeCategory !== 'compose' ? (
