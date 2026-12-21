@@ -1049,3 +1049,7 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 只在簡易拼圖單一畫面模式（照片全原生、網頁透明）開；localStorage abaiNativeGesture='0' 可關（網頁 cam.on=false）。
 - 測試 editCollagePinchFilm：自動手指同時餵 qaTouch；新判定「原生直接接捏合」（有接手、推算誤差、開始誤差、交回差 ≤1、不逾時、不放棄）；原生接手時「原生 vs 網頁同步差」改為參考。
 - 取捨：選取框等網頁介面現在會比照片晚 1～3 格（以前反過來）。真手指只能靠阿白親手試。
+
+## 第十三輪（12/21，fd98ec0f 實機）
+- 原生直接接捏合：12 段全部原生接手，開始誤差 0.00、交回差 ≤0.05 點、無逾時無放棄。「推算誤差」50～650 點是量法錯：手勢中網頁 viewTRef 比 CSS 早一格，改成只在靜止那一版比。
+- 修圖閒著每 100ms 卡一格：暫停記憶體回報、關原生預覽都一樣 → 來源是 QAPlugin whiteWatch（每 0.1 秒主執行緒 drawHierarchy 約 40ms），只有測試才有。nativeEditPreview 量流暢度時改為 whitePause，並保留對照段；暫停後閒著慢格 >2 才算錯。

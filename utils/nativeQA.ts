@@ -3974,13 +3974,14 @@ async function scenarioPro(run: string) {
             const measure = async () => { const t0 = performance.now(); let tp = t0, n = 0, slow = 0, worst = 0; const s0 = (state() as any)?.live ?? 0, d0 = (state() as any)?.nDraws ?? 0;
               while (performance.now() - t0 < 2000) { await new Promise(r => requestAnimationFrame(r)); const tn = performance.now(), dt = tn - tp; tp = tn; n++; if (dt > 25) slow++; worst = Math.max(worst, dt); }
               return `${n} 格、慢格 ${slow}、最慢 ${Math.round(worst)}ms、送原生 ${((state() as any)?.live ?? 0) - s0} 次`; };
+            /* 12/21 第十三輪：fd98ec0f 實機三段都一樣每 100ms 卡一格 → 來源是測試工具的白屏監看（每 0.1 秒在主執行緒截整個畫面，約 40ms），
+               使用者平常不會有。量流暢度時一律暫停它（跟其他流暢度測試一樣），這裡留一段對照證明 */
+            const wp = async (on: boolean) => { try { await (await nativePlugin<{ whitePause(o: { on: boolean }): Promise<void> }>('ABAIQA'))?.whitePause({ on }); } catch { /* 舊版沒有 */ } };
             const a1 = await measure();
-            g.__abaiQuietBeat = true; const a2 = await measure();
-            setFlag(false); await sleep(1500); const a3 = await measure();
-            setFlag(true); g.__abaiQuietBeat = false;
-            for (let w = 0; w < 40 && !state()?.shown; w++) await sleep(100); await sleep(800);
-            lines.push(`（閒著卡頓來源：照常 ${a1}／暫停測試記憶體回報 ${a2}／再關原生預覽 ${a3}）`);
-            g.__abaiQuietBeat = true;   // 下面幾段縮放動畫量的是預覽本身，不算測試自己的回報
+            await wp(true); g.__abaiQuietBeat = true; const a2 = await measure();
+            lines.push(`（閒著卡頓來源對照：照常（測試白屏監看開著）${a1}／暫停測試白屏監看與記憶體回報 ${a2}）`);
+            { const m = /慢格 (\d+)/.exec(a2); if (m && +m[1] > 2) { ok = false; lines.push(`✗ 暫停測試工具後修圖畫面閒著仍有 ${m[1]} 格慢格（要 ≤ 2）`); } }
+            g.__wpResume = () => { void wp(false); };   // 縮放動畫量完再恢復
           }
           await anim('動畫放大到 2.2 倍並平移', 2.2, 450, -30, 20);
           await compare('縮放動畫停下後（2.2 倍）');
@@ -3996,7 +3997,7 @@ async function scenarioPro(run: string) {
           }
           await anim('動畫縮回 1 倍', 1, 400, 0, 0);
           (window as any).__abaiEditZoomTo?.(1); await sleep(800);
-          (window as any).__abaiQuietBeat = false;
+          (window as any).__abaiQuietBeat = false; (window as any).__wpResume?.(); (window as any).__wpResume = null;
         } else lines.push('（找不到動畫縮放的測試接口）');
         /* 12/21 第五輪：裁切過的照片（只有裁切）也原生：原生從原圖裁同一塊、清楚度照網頁工作圖換算。網頁 vs 原生要一樣（一般、放大 3 倍） */
         if ((window as any).__abaiQaSetGeo) {

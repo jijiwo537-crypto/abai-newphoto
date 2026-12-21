@@ -1700,7 +1700,8 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         if gesture != nil, !(c?.on ?? false) { abortGesture() }
         guard let c = c, let s = scene, s.width > 0, s.height > 0 else { return }
         /* 測試用：用基準＋網頁這一版的鏡頭推算整張拼圖位置，跟網頁量到的比（公式對不對） */
-        if let s0 = scene0 { let p = Self.forward(s0, k: c.k, tx: c.tx, ty: c.ty, cam: c)
+        /* 只在靜止那一版比：手勢中網頁的鏡頭數值比畫面（CSS）早一格更新，那時量到的位置本來就還是上一格的（fd98ec0f 誤報 50～650 點） */
+        if c.rest, let s0 = scene0 { let p = Self.forward(s0, k: c.k, tx: c.tx, ty: c.ty, cam: c)
             stat("modelErr", Double(Swift.max(abs(p.minX - s.minX), abs(p.minY - s.minY), abs(p.width - s.width), abs(p.height - s.height))), max: true) }
         guard c.rest else { return }
         restCam = c
