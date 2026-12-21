@@ -1037,3 +1037,11 @@
 | 只能導入 10 秒以內的影片，超過 10 秒的影片已略過。 | Only videos up to 10 seconds can be imported. Videos longer than 10 seconds were skipped. |
 | 有 {0} 張照片沒能接回，其他的都已經回來了 | {0} photos couldn't be restored; everything else is back |
 | 選 1～9 張照片 | Select 1–9 photos |
+| 儲存空間不足，請清出空間後重試。 | Free up storage and try again. |
+| 請在設定中允許 ABAI 取用這張照片，再重新選取。 | Allow ABAI to access this photo in Settings, then select it again. |
+| 尚未儲存，請留在編輯頁，確認空間後再試。 | Not saved. Stay in the editor, check storage and retry. |
+| 請檢查網路，在照片中下載原圖後再選一次。 | Check your connection and download the original in Photos, then select it again. |
+| 無法讀取照片，請在照片中確認原圖可開啟後重試。 | Check that the original opens in Photos, then retry. |
+| 收合 | Collapse |
+| 相簿 | Album |
+| 更換頭像 | Change profile photo |
