@@ -1839,11 +1839,11 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     private func startFit() {
         guard nativeGestureAllowed, let c = camCfg, c.on, c.fit, let v = view, v.anim == nil, fitHave,
-              touchOrder.count == 2, let a = touchPts[touchOrder[0]], let b = touchPts[touchOrder[1]] else { stat("notStarted"); return }
+              touchOrder.count == 2, let a = touchPts[touchOrder[0]], let b = touchPts[touchOrder[1]] else { stat("notStarted"); fitResult(false, "notStarted"); return }
         let stage = CGRect(x: c.cx - c.w / 2, y: c.cy - c.h / 2, width: c.w, height: c.h)
-        guard stage.contains(a), stage.contains(b) else { stat("outside"); return }
+        guard stage.contains(a), stage.contains(b) else { stat("outside"); fitResult(false, "outside"); return }
         /* 創意拼圖要有跟網頁現在這一版一致的那層圖才接（網頁也照同一個條件決定自己不接） */
-        if c.ov != 0 { guard v.overlayGen == c.ov, v.overlayLayer.contents != nil else { stat("overlayStale"); return }
+        if c.ov != 0 { guard v.overlayGen == c.ov, v.overlayLayer.contents != nil else { stat("overlayStale"); fitResult(false, "overlayStale ov=\(c.ov) gen=\(v.overlayGen) img=\(v.overlayLayer.contents != nil)"); return }
             if v.overlayLayer.superlayer !== v.layer { v.layer.addSublayer(v.overlayLayer) }
             CATransaction.begin(); CATransaction.setDisableActions(true); v.overlayLayer.isHidden = false; CATransaction.commit(); stat("overlayShown") }
         spring?.invalidate(); spring = nil; awaitJS = nil
@@ -1851,8 +1851,10 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let mx = (a.x + b.x) / 2 - c.cx, my = (a.y + b.y) / 2 - c.cy
         lastMid = CGPoint(x: mx, y: my)
         gesture = Gesture(ids: [touchOrder[0], touchOrder[1]], d0: Swift.max(1, hypot(a.x - b.x, a.y - b.y)), k0: k0, px: (mx - tx0) / k0, py: (my - ty0) / k0)
-        stat("starts")
+        stat("starts"); fitResult(true, "")
     }
+    /// 告訴網頁這一次兩指有沒有接到：網頁照這個決定藏不藏自己那層（沒接到就立刻由網頁接手，不會白白藏著）
+    private func fitResult(_ ok: Bool, _ why: String) { notifyListeners("fit", data: ["ok": ok, "why": why]) }
     private func moveFit() {
         guard let g = gesture, let c = camCfg, let a = touchPts[g.ids[0]], let b = touchPts[g.ids[1]] else { return }
         let k = Self.rubberK(g.k0 * Swift.max(1, hypot(a.x - b.x, a.y - b.y)) / g.d0, c.maxK)

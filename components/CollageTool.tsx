@@ -55,7 +55,7 @@ import { StableSceneTiles, SCENE_TILE_MAX_PIXELS, type SceneWindow } from '../ut
 import {drawCoveredPhoto} from '../utils/coveredPhoto';
 import { scenePixelEdge } from '../utils/scenePixelGrid';
 import { GuidedWindowGpu, readGpuWindow } from '../utils/guidedWindowGpu';
-import { setCoarseCube, setWebMotion, isWebMotion, punchWorking, setLayerCamProvider, setLayerCamSetter, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, type LayerSpatial } from '../utils/nativeCollageLayer';
+import { setCoarseCube, setWebMotion, isWebMotion, punchWorking, setLayerCamProvider, setLayerCamSetter, setLayerFitSetter, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, type LayerSpatial } from '../utils/nativeCollageLayer';
 import { nativePathOf, rememberNativePath } from '../utils/nativeBridge';
 import { surfaceGl } from '../utils/fxSurfaceGl';
 import {emptyCellSeparators,SOLID_PLUS_PATH} from '../utils/photoCellChrome';
@@ -3463,7 +3463,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       activePointers.current.delete(e.pointerId);
     }
     
-    if (!activePointers.current.size) downFreshRef.current = overlayAckRef.current === paintSeqRef.current;   // 第一根手指按下那一刻：原生手上那層的圖是不是最新的（之後按下造成的重畫不算）
+    if (!activePointers.current.size) { downFreshRef.current = overlayAckRef.current === paintSeqRef.current; jsOwnsGestureRef.current = false; fitAnsweredRef.current = false; }   // 第一根手指按下那一刻：原生手上那層的圖是不是最新的（之後按下造成的重畫不算）
     activePointers.current.set(e.pointerId, e); 
     try {
       target.setPointerCapture(e.pointerId);
@@ -3912,7 +3912,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         cx: (mx - v.tx) / v.k,
         cy: (my - v.ty) / v.k,
       };
-      { const own = nativeOwnsPinch(); (globalThis as any).__abaiPinchOwned = own; if (own) hideForNative(); }
+      { const own = nativeOwnsPinch(); (globalThis as any).__abaiPinchOwned = own; if (own) { hideForNative();
+          /* 原生 0.2 秒內都沒回報接到（例如觸控沒進到原生）：當作沒接到，網頁露出並自己縮放 */
+          window.setTimeout(() => { if (!fitAnsweredRef.current && activePointers.current.size >= 2) { const g = globalThis as any; g.__abaiFitLog = [...(g.__abaiFitLog || []).slice(-9), '沒回報']; jsOwnsGestureRef.current = true; g.__abaiPinchOwned = false; unhideNow(); } }, 200); } }
     }
   };
 
@@ -4133,6 +4135,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     return true;
   };
   const nativeOwnsPinch = () => {
+    if (jsOwnsGestureRef.current) return false;   // 原生回報這次沒接到：整次手勢網頁自己來
     if (activeTabRef.current === 'motion' || motionLockRef.current || !nativeLayerRef.current?.active) return false;
     if (simple ? !soloViewRef.current : !ovFresh()) return false;   // 創意拼圖：原生手上要有網頁現在這一版那層的圖
     try { if (localStorage.getItem('abaiNativeGesture') === '0') return false; } catch { /* 無痕 */ }
@@ -4142,6 +4145,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
      原生交回鏡頭、網頁照最後倍率畫好後才露出、原生收掉那張（兩張一樣，換的那一格看不出來） */
   const paintSeqRef = useRef(1), paintAtRef = useRef(0), overlayAckRef = useRef(0), overlaySentRef = useRef(0), downFreshRef = useRef(false);
   /** 原生手上那層的圖能不能用：手指按著時看「第一根手指按下那一刻」是不是最新的；沒按著看現在 */
+  const jsOwnsGestureRef = useRef(false), fitAnsweredRef = useRef(false);
+  const unhideNow = () => { if (revealTimerRef.current) { clearTimeout(revealTimerRef.current); revealTimerRef.current = 0; }
+    const fr = motionFrameRef.current; if (fr) fr.style.visibility = ''; nativeHiddenRef.current = false; };
   const ovFresh = () => overlayAckRef.current > 0 && (activePointers.current.size ? downFreshRef.current : overlayAckRef.current === paintSeqRef.current);
   const nativeHiddenRef = useRef(false), revealTimerRef = useRef(0);
   const revealAfterNativeRef = useRef<(() => void) | null>(null);
@@ -4231,7 +4237,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     });
     /* 原生彈回後交回的鏡頭：網頁照它正式更新（點選、拖照片的位置才對得上） */
     setLayerCamSetter((k, tx, ty) => { applyViewRef.current?.(k, tx, ty, '原生'); flushViewRef.current?.(true); revealAfterNativeRef.current?.(); });
-    return () => { setLayerCamProvider(null); setLayerCamSetter(null); };
+    /* 原生明確說這次兩指沒接到：網頁那層立刻露出、這一整次手勢改由網頁自己縮放（不會白白藏著、畫面不動） */
+    setLayerFitSetter((ok, why) => { const g = globalThis as any; g.__abaiFitLog = [...(g.__abaiFitLog || []).slice(-9), ok ? 'ok' : why]; (g.__abaiFitAll ||= []).push(ok ? 'ok' : why);
+      fitAnsweredRef.current = true; if (ok) return; jsOwnsGestureRef.current = true; (globalThis as any).__abaiPinchOwned = false; unhideNow(); });
+    return () => { setLayerCamProvider(null); setLayerCamSetter(null); setLayerFitSetter(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [simple]);
   /** 這張拼圖在預算內能畫到的最大畫布倍率 */
@@ -4376,7 +4385,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        解一顆濾鏡是 8ms 的同步運算，卡在拖曳中間就是掉一格。
        見 utils/photoFx.ts 的 deferHeavyWork。 */
     deferHeavyWork();
-    if (!activePointers.current.size) downFreshRef.current = overlayAckRef.current === paintSeqRef.current;
+    if (!activePointers.current.size) { downFreshRef.current = overlayAckRef.current === paintSeqRef.current; jsOwnsGestureRef.current = false; fitAnsweredRef.current = false; }
     activePointers.current.set(e.pointerId, e);
     /* 動畫頁：物件、圖案、底圖都只能點選，不能移動、縮放、旋轉。
        手指移動一律不處理（拖曳狀態保持「沒動過」），放開時就照「點一下」來選取。 */

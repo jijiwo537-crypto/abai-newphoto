@@ -2621,6 +2621,7 @@ async function scenarioPro(run: string) {
           filmProg(`捏合「${label}」開始`);
           { const tw = performance.now(); while (!g.__abaiNativeFit?.() && performance.now() - tw < 2500) await sleep(50);   // 第十四輪：創意拼圖等原生拿到網頁那層最新的圖
             if (!g.__abaiNativeFit?.()) { ok = false; lines.push(`✗ 原生沒能接手（${label}）：網頁那層的圖沒交到原生 ${JSON.stringify(g.__abaiOv ?? {})}`); } }
+          g.__abaiFitLog = [];
           if (nApi?.gestureStat) await nApi.gestureStat().catch(() => null);   // 歸零
           const syncN0 = (g.__abaiPinchSyncs || []).length; const wm0 = +(g.__abaiLayerState?.webMotion ?? 0);   // 12/15：對帳在放手 0.6 秒後就出來，要從捏合前就記起點（re83～85 錯過）
           let wmFrames = 0, wmGap = 0, wmGapMax = 0; const wmGapAt: string[] = []; const ho0 = (g.__abaiWmHandoff || []).length;
@@ -2796,13 +2797,17 @@ async function scenarioPro(run: string) {
         }
         /* 12/21 第三輪：手指還按著（網頁同一層畫）vs 放手交回原生，畫面要一樣（換畫法看不出來：顏色、邊、縫、清楚度）。
            編輯裡的拼圖這輪起捏合中也改網頁同一層畫，特別要看縫隙底色、照片邊緣 */
+        /* 第十五輪：每一次兩指原生都要明確回報接到；沒接到（或沒回報）網頁會立刻露出自己縮放，但這是退路，要抓出來 */
+        { const all = ((g.__abaiFitAll || []) as string[]); g.__abaiFitAll = []; const bad = all.filter(x => x !== 'ok');
+          if (!all.length) lines.push('（原生接手回報：沒收到任何回報）');
+          else { if (bad.length) ok = false; lines.push(`${bad.length ? '✗' : '✓'} 每次兩指原生都接到：${all.length - bad.length}/${all.length}${bad.length ? `（沒接到：${bad.slice(0, 4).join('／')}）` : ''}`); } }
         { filmProg('按著 vs 放手：開始'); await sleep(800); const key = `pinch-held-${Date.now() % 100000}`; g.__abaiPaintLog = []; const thz = performance.now();
           pe('pointerdown', 31, cx - 40, cy); await raf(); pe('pointerdown', 32, cx + 40, cy); await raf();
           for (let i = 1; i <= 10; i++) { const d = 40 + 60 * i / 10; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf(); }
           await sleep(500);
           /* 12/21：258ae9f4 實機按著 vs 放手區塊最大 9.6（前兩輪 4.5、5.3）：記下按著時網頁最後是哪種畫法（鏡頭縮放的舊畫布 vs 停手後正式重畫）、倍率 */
           { const pl = ((g.__abaiPaintLog || []) as string[]).map(x => x.replace(/^(\d+)/, (_m, a) => `${Math.round(+a - thz)}`)); g.__abaiPaintLog = null;
-            lines.push(`（按著那一刻：倍率 ${vk().toFixed(2)}、更新方式 ${pl.slice(-6).join(' ') || '-'}）`); }
+            lines.push(`（按著那一刻：倍率 ${vk().toFixed(2)}、更新方式 ${pl.slice(-6).join(' ') || '-'}、原生接手回報 ${((g.__abaiFitLog || []) as string[]).slice(-3).join(' ') || '-'}）`); }
           filmProg('按著 vs 放手：截按著'); const wmHeld = !!g.__abaiWebMotionNow, grabbed = await Promise.race([heldGrab(`${key}-held`, st, true), sleep(10000).then(() => false)]);
           pe('pointerup', 32, cx + 100, cy); pe('pointerup', 31, cx - 100, cy);
           filmProg('按著 vs 放手：截放手'); await sleep(1800); const grabbed2 = await Promise.race([heldGrab(`${key}-settled`, st, true), sleep(10000).then(() => false)]);
