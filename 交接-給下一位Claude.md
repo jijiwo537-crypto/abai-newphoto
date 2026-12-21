@@ -1062,3 +1062,13 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 測試：模擬手指統一在 runNativeQA 轉送原生（之前漏送的項目等於沒測到原生縮放）；「網頁 vs 原生」的清晰度只當參考（使用者看不到那個切換）；creativePinchFilm 會先放文字、符號、圖形、圖片，再比縮放中與放手後。
 - 簡易拼圖不能放貼圖、文字、圖形（只有「版面」「編輯」兩頁），不用為它做上層同步。
 - 首頁模板規則：不放 16:9／9:16、拼圖最多 3 張、多頁至少 5 頁、左右兩欄總高相等（tests/home-templates.test.mjs）。
+
+
+## 第十八輪（12/21，f8ef36ec，尚未實機驗證）
+- **閃一下**：以前每次捏合開始與結束，網頁層和原生上層圖會同時出現 1～3 格。改成停著和縮放都由原生顯示，只有編輯內容時換回網頁；兩邊靠主題色在同一次畫面更新切換，0.1 秒內沒到才走備援（`gestureStat` 的 `ovTheme`／`ovFallback`）。
+- **位置跑掉**：放大停下時沿用原本 1 倍的位置，不重新取整；選中單張時原生不再同時縮放整張（`pinch: false`）。
+- **縫**：共用邊落在半個像素時一律推向同一邊（`scenePixelEdge`、`pixelEdge`）。
+- **選取框**：共用 `utils/selectionFrame.ts`。不要用 `crispEdges`，WebKit 實測會左右不一樣粗；要用 `snapFrame`。檢查：`bash tests/webkit/selection-frame.sh`。
+- **分工**：`任務書-Codex.md`。Claude 只做畫面引擎；檔案歸屬以那份為準。
+- **Claude 接下來**：① 拼圖改成原生單一畫面（用既有 `scripts/native-core` 同一份場景程式），以開關並行，驗過才取代兩層疊放；② 慢路（毛玻璃、馬賽克、影片底、四周包圍）與修圖剩餘特效、遮色片搬原生；③ 匯出前確認所有素材就緒（標準答案剛啟動第一次匯出曾不同，之後三次相同）。
+- 待跑：`creativePinchFilm`、`editCollagePinchFilm`、`creativeDragFilm`、`layoutPinchFilm`、`tuneCollageZoom`、`tuneCollageZoomFx`、`nativeEditPreview`。
