@@ -6769,7 +6769,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
      所以這個 ref 是「現在真正的倍率」。千萬不要在 render 裡把它蓋回 state ——
      捏合中如果剛好有別的原因重繪一次，就會把手勢的值抹掉。 */
   const userZoomRef = useRef(1);
-  useEffect(() => { userZoomRef.current = userZoom; setPreviewZoom(userZoom); }, [userZoom]);
+  /* 第十四輪：照片解析度固定照「貼齊畫面」那個倍率挑，放大不換更清楚的圖 → 放手前後畫面一樣（使用者：拼圖放大不用變清楚） */
+  useEffect(() => { userZoomRef.current = userZoom; setPreviewZoom(Math.max(1, lastFit.current)); }, [userZoom]);
   /* 預覽小副本（見 utils/previewCopies）：做好或換成原圖時整棵重畫一次；離開時收掉 */
   usePreviewCopies();
   useEffect(() => () => forgetPreviewCopies(), []);
@@ -10016,6 +10017,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       }
       /* 基準倍率取「現在畫面上真正套用的」那個（kRef），不是 state ——
          連續捏兩次時，第二次一定要從第一次的結果接著算。 */
+      if (zoomSpringRef.current) { cancelAnimationFrame(zoomSpringRef.current); zoomSpringRef.current = 0; }   // 回彈中又捏：從現在的倍率接著
       canvasZoomRef.current = { startDist: d, baseZoom: k0, anchorC, anchorPx, lastZoom: k0 };
       setPreviewGesture(true);
       // 手勢接手目前的姿態。還在跑的模式過渡絕不能在兩次觸控取樣之間再寫一次姿態
@@ -10039,6 +10041,25 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     };
   };
 
+  const rubberZoom = (raw: number) => raw < ZOOM_MIN ? ZOOM_MIN * Math.pow(raw / ZOOM_MIN, 0.35) : raw > ZOOM_MAX ? ZOOM_MAX * Math.pow(raw / ZOOM_MAX, 0.35) : raw;
+  /** 縮放的一格：倍率、垂直置中、把錨點（預覽正中央對到的內容）擺回原位。捏合與放手回彈共用同一條式子 */
+  const zoomFrame = (z: number, cz: { anchorC: number; anchorPx: number }) => {
+    userZoomRef.current = z;
+    kRef.current = z;
+    stripTopRef.current = (containerSize.height - previewHRef.current * z) / 2;
+    applyStripGeometry(z, true);
+    const cont = containerRef.current;
+    const w = containerSize.width;
+    if (cont && w > 0) {
+      const desired = Math.max(0, Math.min(Math.max(0, cont.scrollWidth - cont.clientWidth), stripOffset(w, z) + cz.anchorC * z - cz.anchorPx));
+      cont.scrollLeft = desired;
+      stripSubpixelXRef.current = (cont.scrollLeft - desired) / Math.max(0.0001, z);
+      applyStripPose(z);
+    }
+    positionPageCtls();
+    pagesColRef.current?.dispatchEvent(new Event('abai-preview-transform'));
+  };
+  const zoomSpringRef = useRef(0);
   const handleWorkspaceTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
     // 長按拖曳圖片時，任何捲頁 / 物件位移都不該發生
     if (isLongPressedRef.current || touchDragState.current || floatSwapRef.current?.dragging) {
@@ -10063,41 +10084,16 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         e.touches[0].clientX - e.touches[1].clientX,
         e.touches[0].clientY - e.touches[1].clientY,
       ) || 1;
-      const rawZ = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, cz.baseZoom * (d / cz.startDist)));
+      /* 第十四輪：超出 0.4～3 倍不再硬卡住，有彈性（越拉越緊），放手彈簧回位 */
+      const rawZ = rubberZoom(cz.baseZoom * (d / cz.startDist));
       // 觸控距離會在相鄰事件間抖動零點幾個像素；直接把每一筆噪聲寫入 zoom
       // 會讓整張預覽反覆放大縮小。輕量低通只濾掉這種高頻抖動，手勢方向與範圍不變。
       // 慢慢縮放時也要連續。這裡設死區的話，門檻以下的移動會累積起來，然後整個畫布突然跳一下
       const z = cz.lastZoom + (rawZ - cz.lastZoom) * 0.72;
       cz.lastZoom = z;
-      userZoomRef.current = z;
-      kRef.current = z;
-      // 垂直方向也鎖住工作區中心；不能只校正水平、把畫布上緣留在原處。
-      stripTopRef.current =
-        (containerSize.height - previewHRef.current * z) / 2;
-      // 尺寸先寫（scrollWidth 才是對的），再把「捏住的那個點」放回原位
-      applyStripGeometry(z, true);
-      const cont = containerRef.current;
-      const w = containerSize.width;
-      if (cont && w > 0) {
-        /* z 還等於 baseZoom 時算出來就是起手的 scrollLeft 本身，
-           所以第一帧不會有任何位移 —— 純粹原地放大。 */
-        const desired = Math.max(0, Math.min(
-          Math.max(0, cont.scrollWidth - cont.clientWidth),
-          stripOffset(w, z) + cz.anchorC * z - cz.anchorPx,
-        ));
-        cont.scrollLeft = desired;
-        /* Safari 會把 scrollLeft 吸到離散像素，誤差會隨倍率在正負方向切換；
-           細線條看起來便會來回抖。縮放仍完全走原生 zoom，只用 translate3d
-           補回不足一像素的尾數，和創意拼圖「實際尺寸＋純平移」的結構一致。 */
-        const actual = cont.scrollLeft;
-        stripSubpixelXRef.current = (actual - desired) / Math.max(0.0001, z);
-        applyStripPose(z);
-      }
-      positionPageCtls();
-      pagesColRef.current?.dispatchEvent(new Event('abai-preview-transform'));
+      zoomFrame(z, cz);
       return;
     }
-
     const g = wsGestureRef.current;
     if (g) {
       const twoFinger = e.touches.length >= 2;
@@ -10338,11 +10334,17 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
        此時 kRef 已經等於目標值，所以上面那支縮放動畫的 layout effect
        會判定「沒有變化」直接跳過，不會再補一段動畫。 */
     if (canvasZoomRef.current) {
+      const cz = canvasZoomRef.current;
       canvasZoomRef.current = null;
       panRef.current = null;
-      setPreviewGesture(false);
-      applyStripGeometry(userZoomRef.current, false);
-      setUserZoom(userZoomRef.current);
+      const z0 = userZoomRef.current, zf = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z0));
+      const commit = () => { zoomSpringRef.current = 0; setPreviewGesture(false); applyStripGeometry(userZoomRef.current, false); setUserZoom(userZoomRef.current); };
+      if (Math.abs(zf - z0) < 1e-4) { commit(); return; }
+      /* 放手時超出範圍：彈簧回到範圍內（以預覽中央為錨點，跟捏合同一條式子），回完才正式提交 */
+      const t0 = performance.now(); const g = globalThis as any; g.__abaiGridSprings = (g.__abaiGridSprings || 0) + 1;
+      const step = () => { const u = Math.min(1, (performance.now() - t0) / 320), e = 1 - Math.pow(1 - u, 3);
+        zoomFrame(z0 + (zf - z0) * e, cz); if (u < 1) zoomSpringRef.current = requestAnimationFrame(step); else commit(); };
+      zoomSpringRef.current = requestAnimationFrame(step);
       return;
     }
     if (wsGestureRef.current) {
