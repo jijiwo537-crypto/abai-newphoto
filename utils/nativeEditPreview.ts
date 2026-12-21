@@ -30,7 +30,9 @@ export function nativeEditEnabled(): boolean {
   return nativeOnFlag('abaiNativeEdit');
 }
 
-const diag = { seq: 0, drawn: -1, shown: false, bakes: 0, bakeMs: 0, errors: 0, lastError: '', live: 0, liveBakes: 0, liveBakeMax: 0, asyncBakes: 0, geomSends: 0, lastRect: '', cubeSends: 0, lightSends: 0, needCube: 0, maxSide: 0, nativeSide: 0 };
+const diag = { seq: 0, drawn: -1, shown: false, bakes: 0, bakeMs: 0, errors: 0, lastError: '', live: 0, liveBakes: 0, liveBakeMax: 0, asyncBakes: 0, geomSends: 0, lastRect: '', cubeSends: 0, lightSends: 0, needCube: 0, maxSide: 0, nativeSide: 0,
+  /* 12/21 第九輪：縮放中每格花在哪（專業測試讀完自己歸零）：網頁送出前準備、送到原生回來、原生每格準備、原生拿畫布等、原生跳過 */
+  prepMax: 0, rtMax: 0, nDrawMax: 0, nWaitMax: 0, nSkips: 0, nDraws: 0 };
 (globalThis as any).__abaiEditNativeState = diag;
 
 function cubeBase64(tex: Uint8Array, n: number): string {
@@ -142,6 +144,7 @@ export function useNativeEditPreview(o: {
 
   /* 送一版給原生：顏色變了才重烤色表。live＝原生已經在畫面上（拖滑桿中），只換色表、不換回網頁 */
   const send = async (live: boolean) => {
+    const tSend = performance.now();
     const s = st.current; let o = oRef.current;
     if (live && s.baking) { s.pending = true; return; }   // 上一顆還在背景烤：烤好送出後接著送最新的
     const api = s.api ??= await nativePlugin<Api>('NativePreview');
@@ -210,6 +213,7 @@ export function useNativeEditPreview(o: {
     /* 12/21 第七輪：色表（約 190KB 文字）只在換了才送；縮放、平移中只送位置。原生手上不是這一版會回 needCube，再連色表送一次 */
     const withCube = s.cubeSentId !== s.cubeId; s.cubeSentId = s.cubeId;
     if (withCube) diag.cubeSends++; else diag.lightSends++;
+    const tShow = performance.now(); if (!withCube) diag.prepMax = Math.max(diag.prepMax, tShow - tSend);
     const res = await api.show({ ...localArgs, sharpen: ex?.sharpen ?? 0, crop: sc ? [sc.crop.x, sc.crop.y, sc.crop.w, sc.crop.h] : [], path: o.path, x: l, y: t, w: rr - l, h: b - t, ...(withCube ? { cube: s.cube64, cubeSize: NATIVE_EDIT_CUBE } : {}), cubeId: s.cubeId, amount: 1, hdr: false, seq, orient: o.orient?.() ?? 0, affine: af ? [...af.m, af.srcW, af.srcH, af.outW, af.outH] : [], ...(maxSide > 0 ? { maxSide } : {}), ...(sub ? { sub } : { noSub: true }),
       ...(bd && bd.rect.width > 0 && bd.rect.height > 0 ? { bg: [bd.rect.left, bd.rect.top, bd.rect.width, bd.rect.height], bgRGB: bd.rgb } : {}), ...(corners ? { corner: rad, corners } : {}) });
     /* 原生手上沒有這份底圖（什麼都沒改）：連底圖馬上再送一次 */
@@ -217,6 +221,9 @@ export function useNativeEditPreview(o: {
     if (res && (res as { needLocal?: boolean }).needLocal) { if (withCube) s.cubeSentId = -1;   // 這次什麼都沒套用（色表也沒有）
       if (!('localBase' in localArgs)) { s.localSent = ''; s.shownGeom = ''; return send(live); } return; }   // 已經帶了底圖還說缺（底圖不合格）：不再重送，網頁照畫
     s.localSent = L ? L.key : s.localSent;
+    diag.rtMax = Math.max(diag.rtMax, performance.now() - tShow);
+    { const r = res as { drawMs?: number; waitMs?: number; skips?: number; draws?: number } | void;
+      if (r) { diag.nDrawMax = Math.max(diag.nDrawMax, r.drawMs ?? 0); diag.nWaitMax = Math.max(diag.nWaitMax, r.waitMs ?? 0); diag.nSkips += r.skips ?? 0; diag.nDraws += r.draws ?? 0; } }
     diag.maxSide = maxSide; if (res && typeof (res as { side?: number }).side === 'number') diag.nativeSide = (res as { side: number }).side;
   };
 

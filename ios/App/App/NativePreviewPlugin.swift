@@ -115,9 +115,25 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { setNeedsDisplay() }
 
+    /* 12/21 第九輪：f365eba1 實機縮放動畫平均一格 26ms、偶爾 58～62ms。拿畫布（currentDrawable）在主執行緒上，
+       前面的格子 GPU 還沒畫完時會卡住主執行緒等 —— 主執行緒一卡，網頁那邊的畫面也跟著晚。
+       改成：已經有 2 格在路上就先不畫、記著，等前一格畫完再畫最新的（主執行緒永遠不等） */
+    private var inFlight = 0
+    private var redrawPending = false
+    /// 給專業測試：每格 CPU 準備最久、拿畫布等最久、因為前面還在畫而先跳過幾次（讀了就歸零）
+    private var statDrawMs = 0.0, statWaitMs = 0.0, statSkips = 0, statDraws = 0
+    func takeStats() -> [String: Any] {
+        defer { statDrawMs = 0; statWaitMs = 0; statSkips = 0; statDraws = 0 }
+        return ["drawMs": statDrawMs, "waitMs": statWaitMs, "skips": statSkips, "draws": statDraws]
+    }
+
     func draw(in view: MTKView) {
+        if inFlight >= 2 { redrawPending = true; statSkips += 1; return }
+        let t0 = CACurrentMediaTime()
         guard let src = source, let drawable = currentDrawable,
               let buffer = commandQueue.makeCommandBuffer() else { return }
+        let t1 = CACurrentMediaTime()
+        statWaitMs = max(statWaitMs, (t1 - t0) * 1000)
         var img = src
         let ds = drawableSize
         guard ds.width > 0, ds.height > 0 else { return }
@@ -240,8 +256,17 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
             guard b.status != .error else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0 / 60) { self?.onDrawn?(s) }
         } }
+        inFlight += 1
+        buffer.addCompletedHandler { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.inFlight = max(0, self.inFlight - 1)
+                if self.redrawPending { self.redrawPending = false; self.setNeedsDisplay() }
+            }
+        }
         buffer.present(drawable)
         buffer.commit()
+        statDraws += 1; statDrawMs = max(statDrawMs, (CACurrentMediaTime() - t1) * 1000)
     }
 }
 
@@ -293,7 +318,9 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             self.apply(call, web: web)
             /* 12/21 第七輪：回報原生這張解到多大（給專業測試核對「跟網頁工作圖一樣大」） */
-            call.resolve(["side": self.loadedSide])
+            var r: [String: Any] = ["side": self.loadedSide]
+            if let st = self.view?.takeStats() { r.merge(st) { a, _ in a } }
+            call.resolve(r)
         }
     }
 

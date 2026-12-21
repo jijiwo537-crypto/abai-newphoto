@@ -3870,10 +3870,12 @@ async function scenarioPro(run: string) {
             for (let w = 0; w < 40 && !state()?.shown; w++) await sleep(100);
             const g0 = (state() as any)?.geomSends ?? 0, c0 = (state() as any)?.cubeSends ?? 0, l0 = (state() as any)?.lightSends ?? 0, n0 = (state() as any)?.needCube ?? 0;
             let frames = 0, hidden = 0, changed = 0, prevR = '', gapMax = 0, gapAt = 0, tPrev = performance.now();
+            const slow: string[] = [];
+            { const d0 = state() as any; if (d0) { d0.prepMax = 0; d0.rtMax = 0; d0.nDrawMax = 0; d0.nWaitMax = 0; d0.nSkips = 0; d0.nDraws = 0; } }
             const r0 = (window as any).__abaiEditRenders ?? 0;
             (window as any).__abaiEditZoomAnim(k, ms, dx, dy);
             const t0 = performance.now();
-            while (performance.now() - t0 < ms + 300) { await new Promise(r => requestAnimationFrame(r)); const tn = performance.now(); if (tn - tPrev > gapMax) { gapMax = tn - tPrev; gapAt = tn - t0; } tPrev = tn; frames++;
+            while (performance.now() - t0 < ms + 300) { await new Promise(r => requestAnimationFrame(r)); const tn = performance.now(); if (tn - tPrev > gapMax) { gapMax = tn - tPrev; gapAt = tn - t0; } if (tn - tPrev > 25 && slow.length < 8) slow.push(`${Math.round(tn - t0)}ms 那格 ${Math.round(tn - tPrev)}`); tPrev = tn; frames++;
               if (!state()?.shown) hidden++;
               const r = view().getBoundingClientRect(), rk = `${r.left.toFixed(1)},${r.top.toFixed(1)},${r.width.toFixed(1)},${r.height.toFixed(1)}`; if (prevR && rk !== prevR) changed++; prevR = rk; }
             const sends = ((state() as any)?.geomSends ?? 0) - g0;
@@ -3881,6 +3883,9 @@ async function scenarioPro(run: string) {
             /* 12/21 第七輪：c0b5e986 實機只跟了一半（19 格跟 10 次：排到下一格才送）、最長一格 63ms（每格都帶 190KB 色表過橋）。
                改成當格送、只送位置 → 要跟到八成、最長一格 ≤ 50ms（三格內）、縮放中送的都是不帶色表的輕量版、不能一直被要求補色表 */
             const renders = ((window as any).__abaiEditRenders ?? 0) - r0;
+            const dd = state() as any;
+            /* 12/21 第九輪：每格花在哪 —— 下一輪若還有慢格，看是網頁準備、過橋來回、原生準備、還是原生等畫布 */
+            lines.push(`（${label} 每格分段：網頁送出前準備最多 ${(dd?.prepMax ?? 0).toFixed(1)}ms、送到原生再回來最多 ${(dd?.rtMax ?? 0).toFixed(1)}ms、原生每格準備最多 ${(dd?.nDrawMax ?? 0).toFixed(1)}ms、原生拿畫布等最多 ${(dd?.nWaitMax ?? 0).toFixed(1)}ms、原生畫了 ${dd?.nDraws ?? 0} 格／前面還在畫先跳過 ${dd?.nSkips ?? 0} 次；超過 25ms 的格：${slow.join('、') || '沒有'}；平均一格 ${frames ? Math.round((performance.now() - t0) / frames) : 0}ms）`);
             const cubes = ((state() as any)?.cubeSends ?? 0) - c0, lights = ((state() as any)?.lightSends ?? 0) - l0, needs = ((state() as any)?.needCube ?? 0) - n0;
             const why: string[] = [];
             if (hidden > 0) why.push('中途換回網頁');
