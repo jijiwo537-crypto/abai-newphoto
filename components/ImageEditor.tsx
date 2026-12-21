@@ -25,7 +25,7 @@ import { ms as motionMs, sec as motionSec } from '../utils/motionTimings';
 import { exposureEv } from '../utils/photoToneMath';
 import { nativeImage, blobToNativeFile, nativeImageSize, nativeDownsample, nativeIoReady, pixelsToNativeFile, removeNativeFilesLater } from '../utils/nativeImage';
 import { useNativeHdrPreview } from '../utils/nativePreview';
-import { useNativeEditPreview, NATIVE_EDIT_CUBE } from '../utils/nativeEditPreview';
+import { useNativeEditPreview, NATIVE_EDIT_CUBE, nativeEditShown } from '../utils/nativeEditPreview';
 import { PrimariesPanel, COLOUR_PANEL_H } from './PrimariesPanel';
 import { EditBar, EditBarTab, EDIT_BAR_H } from './EditBar';
 import { BeautyStudio, type StudioResult } from './BeautyStudio';
@@ -353,9 +353,12 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const encodedExportsRef = useRef<string[]>([]);
   useEffect(() => () => revokeUrls(encodedExportsRef.current), []);
   const [isInteracting, setIsInteracting] = useState(false);
-  /** 捏合／平移進行中（原生修圖預覽這時讓給網頁，停手 0.2 秒後照新位置換回原生） */
-  const [editGesture, setEditGesture] = useState(false);
+  /* 12/21 第七輪：拿掉 editGesture 狀態（第五輪起縮放中原生照畫、已經沒人讀它）。以前每次縮放／平移第一格都把它設成 true，
+     整個編輯器（一萬多行）重畫一次 —— 14db729d 實機縮放動畫每次都有一格 65ms */
+  /** 縮放停下來的位置：只有原生「不在畫面上」時才更新（原生在畫面上時它每格自己跟位置，不用整個編輯器重畫） */
   const [editView, setEditView] = useState('1,0,0');
+  /* 專業測試：編輯器整個重畫了幾次（縮放中應該 0 次） */
+  (globalThis as any).__abaiEditRenders = ((globalThis as any).__abaiEditRenders ?? 0) + 1;
   const editGestureTimer = useRef(0);
   /* 測試用：把預覽放大到 k 倍、置中再往右下移一點（模擬捏合後停下來） */
   useEffect(() => {
@@ -10146,14 +10149,10 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
           alignmentAnimation={{ sizeX: 0, sizeY: 0 }}
           /* 遮色片：沒有選中任何一個、也不是在新增的時候，預覽照常可以縮放 */
           disabled={activeCategory === 'mask' && !maskZoomable}
-          onZoomStart={() => setEditGesture(true)}
-          onPanningStart={() => setEditGesture(true)}
-          onPinchingStart={() => setEditGesture(true)}
           onTransformed={(_r, st) => {
-            setEditGesture(prev => prev || true);
             window.clearTimeout(editGestureTimer.current);
             const v = `${st.scale.toFixed(3)},${Math.round(st.positionX)},${Math.round(st.positionY)}`;
-            editGestureTimer.current = window.setTimeout(() => { setEditGesture(false); setEditView(v); }, 220);
+            editGestureTimer.current = window.setTimeout(() => { if (!nativeEditShown()) setEditView(v); }, 220);
           }}
         >
           <TransformComponent wrapperClass="!w-full !h-full absolute inset-0" contentClass="!w-full !h-full flex items-center justify-center p-4">

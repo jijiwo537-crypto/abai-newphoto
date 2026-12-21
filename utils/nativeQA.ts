@@ -3869,26 +3869,30 @@ async function scenarioPro(run: string) {
           const anim = async (label: string, k: number, ms: number, dx: number, dy: number) => {
             for (let w = 0; w < 40 && !state()?.shown; w++) await sleep(100);
             const g0 = (state() as any)?.geomSends ?? 0, c0 = (state() as any)?.cubeSends ?? 0, l0 = (state() as any)?.lightSends ?? 0, n0 = (state() as any)?.needCube ?? 0;
-            let frames = 0, hidden = 0, changed = 0, prevR = '', gapMax = 0, tPrev = performance.now();
+            let frames = 0, hidden = 0, changed = 0, prevR = '', gapMax = 0, gapAt = 0, tPrev = performance.now();
+            const r0 = (window as any).__abaiEditRenders ?? 0;
             (window as any).__abaiEditZoomAnim(k, ms, dx, dy);
             const t0 = performance.now();
-            while (performance.now() - t0 < ms + 300) { await new Promise(r => requestAnimationFrame(r)); const tn = performance.now(); gapMax = Math.max(gapMax, tn - tPrev); tPrev = tn; frames++;
+            while (performance.now() - t0 < ms + 300) { await new Promise(r => requestAnimationFrame(r)); const tn = performance.now(); if (tn - tPrev > gapMax) { gapMax = tn - tPrev; gapAt = tn - t0; } tPrev = tn; frames++;
               if (!state()?.shown) hidden++;
               const r = view().getBoundingClientRect(), rk = `${r.left.toFixed(1)},${r.top.toFixed(1)},${r.width.toFixed(1)},${r.height.toFixed(1)}`; if (prevR && rk !== prevR) changed++; prevR = rk; }
             const sends = ((state() as any)?.geomSends ?? 0) - g0;
             let w = 0; for (; w < 30; w++) { const s2 = state(); if (s2 && s2.drawn >= s2.seq) break; await sleep(100); }
             /* 12/21 第七輪：c0b5e986 實機只跟了一半（19 格跟 10 次：排到下一格才送）、最長一格 63ms（每格都帶 190KB 色表過橋）。
                改成當格送、只送位置 → 要跟到八成、最長一格 ≤ 50ms（三格內）、縮放中送的都是不帶色表的輕量版、不能一直被要求補色表 */
+            const renders = ((window as any).__abaiEditRenders ?? 0) - r0;
             const cubes = ((state() as any)?.cubeSends ?? 0) - c0, lights = ((state() as any)?.lightSends ?? 0) - l0, needs = ((state() as any)?.needCube ?? 0) - n0;
             const why: string[] = [];
             if (hidden > 0) why.push('中途換回網頁');
             if (changed >= 4 && sends < changed * 0.8) why.push('原生沒跟上每一格');
-            if (gapMax > 50) why.push(`有一格 ${Math.round(gapMax)}ms（卡一下）`);
+            if (gapMax > 50) why.push(`有一格 ${Math.round(gapMax)}ms（卡一下，在動畫開始後 ${Math.round(gapAt)}ms${gapAt > ms ? '，動畫已結束' : ''}）`);
+            /* 12/21 第七輪：14db729d 每次縮放動畫都有一格 65ms —— 縮放第一格設 editGesture 讓整個編輯器重畫。拿掉後縮放中應該 0 次 */
+            if (renders > 0) why.push(`縮放中整個編輯器重畫了 ${renders} 次`);
             if (changed >= 4 && lights < Math.max(1, sends - 1)) why.push(`位置更新還在帶色表（輕量 ${lights}／帶色表 ${cubes}）`);
             if (needs > 2) why.push(`原生一直要求補色表 ${needs} 次`);
             const bad = why.length > 0;
             if (bad) ok = false;
-            lines.push(`${bad ? '✗' : '✓'} ${label}：縮放中原生一直在畫（${frames} 格裡換回網頁 ${hidden} 格）、位置變了 ${changed} 格、原生跟著換位置 ${sends} 次（要 ≥ 八成）、最長一格 ${Math.round(gapMax)}ms（要 ≤ 50）、只送位置 ${lights} 次／帶色表 ${cubes} 次／補色表 ${needs} 次${bad ? '：' + why.join('、') : ''}`);
+            lines.push(`${bad ? '✗' : '✓'} ${label}：縮放中原生一直在畫（${frames} 格裡換回網頁 ${hidden} 格）、位置變了 ${changed} 格、原生跟著換位置 ${sends} 次（要 ≥ 八成）、最長一格 ${Math.round(gapMax)}ms（要 ≤ 50）、只送位置 ${lights} 次／帶色表 ${cubes} 次／補色表 ${needs} 次、編輯器重畫 ${renders} 次、最慢那格在開始後 ${Math.round(gapAt)}ms${bad ? '：' + why.join('、') : ''}`);
             await sleep(500);
           };
           await anim('動畫放大到 2.2 倍並平移', 2.2, 450, -30, 20);
@@ -4067,6 +4071,8 @@ async function scenarioPro(run: string) {
             await setFx0(null, false, null); await sleep(2500);
           } }
         /* 放大 3 倍（原生層開著時捏合：順便比按著 vs 放手） */
+        /* 12/21 第七輪：14db729d 實機在光暈比完、捏合到 3 倍時網頁程序被 iOS 收掉（前兩輪同一段都過）。先記一筆，萬一再發生知道是捏合那步 */
+        note('原生照片層：清掉整體特效，開始捏合到 3 倍');
         const cv = st.querySelector('canvas') as HTMLCanvasElement | null; if (!cv) return { ok: false, detail: '找不到畫布' };
         const r = st.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, d0 = 30;
         const pe = (type: string, id: number, px: number) => ((st.querySelector('canvas') as HTMLCanvasElement | null) ?? cv).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: y, pointerType: 'touch', pointerId: id, isPrimary: id === 21 }));

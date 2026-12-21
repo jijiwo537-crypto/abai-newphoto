@@ -41,6 +41,8 @@ function cubeBase64(tex: Uint8Array, n: number): string {
   return btoa(bin);
 }
 
+/** 12/21 第七輪：原生預覽現在在不在畫面上（在的話它每格自己跟位置，縮放停下來不用叫整個編輯器重畫） */
+export const nativeEditShown = () => diag.shown;
 export function useNativeEditPreview(o: {
   /** 這一刻可以交給原生（純顏色、沒放大手勢、編輯器載好…）。12/21 起拖滑桿中也算（原生每格換色表） */
   eligible: boolean;

@@ -208,21 +208,26 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
             img = img.clampedToExtent().cropped(to: e.insetBy(dx: -2, dy: -2).integral)
                 .applyingFilter("CILinearToSRGBToneCurve").insertingIntermediate(cache: false)
         }
-        /* 照原比例縮進畫面、置中 */
+        /* 照原比例縮進畫面、置中（相機 fill：蓋滿）。
+           12/21 第七輪：編輯預覽（!fill）改成寬、高各自剛好撐滿（跟網頁畫布 objectFit: fill 一樣）。以前寬高用同一個倍率再置中，
+           兩邊比例差一點點時左右會各留約 1 像素透明、露出底色（14db729d 實機：放大 3 倍那組只有左右最外 2 格截圖像素差 14） */
         let k = fill ? max(ds.width / e.width, ds.height / e.height) : min(ds.width / e.width, ds.height / e.height)
+        /* 只在比例只差一點點（< 1%，取整數造成的）時才各自撐滿；差很多的（HDR、RAW 預覽等共用這個畫面、框比照片大）照舊等比例置中，不會變形 */
+        let sx = ds.width / e.width, sy = ds.height / e.height, nearSame = !fill && abs(sx / sy - 1) < 0.01
+        let kx = nearSame ? sx : k, ky = nearSame ? sy : k
         img = img.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
         /* 12/14 實機（nativeEditPreview）：縮小用 affine 是雙線性、縮超過一半會跳像素 → 邊緣小區塊跟網頁（高品質縮放）差 11～12。
            縮小時改用 Lanczos（有濾波），跟網頁一樣平順；放大仍用 affine */
         /* 12/14 實機量：Lanczos 比網頁銳利約 5%（色塊邊緣差 10）。網頁高品質縮放較柔和 → 改用 Mitchell 雙三次（B=C=1/3，不加銳） */
-        if k < 0.999, let f = CIFilter(name: "CIBicubicScaleTransform") {
-            f.setValue(img, forKey: kCIInputImageKey); f.setValue(k, forKey: kCIInputScaleKey); f.setValue(1.0, forKey: kCIInputAspectRatioKey)
+        if ky < 0.999, let f = CIFilter(name: "CIBicubicScaleTransform") {
+            f.setValue(img, forKey: kCIInputImageKey); f.setValue(ky, forKey: kCIInputScaleKey); f.setValue(kx / ky, forKey: kCIInputAspectRatioKey)
             f.setValue(1.0 / 3, forKey: "inputB"); f.setValue(1.0 / 3, forKey: "inputC")
-            img = (f.outputImage ?? img.transformed(by: CGAffineTransform(scaleX: k, y: k)))
-            img = img.cropped(to: CGRect(x: 0, y: 0, width: e.width * k, height: e.height * k))
-        } else { img = img.transformed(by: CGAffineTransform(scaleX: k, y: k)) }
+            img = (f.outputImage ?? img.transformed(by: CGAffineTransform(scaleX: kx, y: ky)))
+            img = img.cropped(to: CGRect(x: 0, y: 0, width: e.width * kx, height: e.height * ky))
+        } else { img = img.transformed(by: CGAffineTransform(scaleX: kx, y: ky)) }
         /* 取樣完：裁到正好那一塊（多留的鄰居不上屏），再換回線性光給後面合成 */
-        if !fill { img = img.cropped(to: CGRect(x: 0, y: 0, width: e.width * k, height: e.height * k)).applyingFilter("CISRGBToneCurveToLinear") }
-        img = img.transformed(by: CGAffineTransform(translationX: (ds.width - e.width * k) / 2, y: (ds.height - e.height * k) / 2))
+        if !fill { img = img.cropped(to: CGRect(x: 0, y: 0, width: e.width * kx, height: e.height * ky)).applyingFilter("CISRGBToneCurveToLinear") }
+        img = img.transformed(by: CGAffineTransform(translationX: (ds.width - e.width * kx) / 2, y: (ds.height - e.height * ky) / 2))
         let bg = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: CGRect(origin: .zero, size: ds))
         img = img.composited(over: bg)
         let dest = CIRenderDestination(width: Int(ds.width), height: Int(ds.height), pixelFormat: colorPixelFormat,
