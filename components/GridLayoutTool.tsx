@@ -6770,7 +6770,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
      捏合中如果剛好有別的原因重繪一次，就會把手勢的值抹掉。 */
   const userZoomRef = useRef(1);
   /* 第十四輪：照片解析度固定照「貼齊畫面」那個倍率挑，放大不換更清楚的圖 → 放手前後畫面一樣（使用者：拼圖放大不用變清楚） */
-  useEffect(() => { userZoomRef.current = userZoom; setPreviewZoom(Math.max(1, lastFit.current)); }, [userZoom]);
+  useEffect(() => { userZoomRef.current = userZoom; setPreviewZoom(lastFit.current); }, [userZoom]);
   /* 預覽小副本（見 utils/previewCopies）：做好或換成原圖時整棵重畫一次；離開時收掉 */
   usePreviewCopies();
   useEffect(() => () => forgetPreviewCopies(), []);

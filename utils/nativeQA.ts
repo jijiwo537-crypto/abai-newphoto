@@ -4506,7 +4506,7 @@ async function scenarioPro(run: string) {
             const ev = (((window as any).__abaiFilmLog || []) as { t: number; ev: string; sig?: string }[]).map(e => `${e.ev}@${Math.round(e.t - flT0)}${e.sig ? `(${e.sig})` : ''}`);
             tmp.push(`（重畫時間線 ${label}：${ev.slice(0, 24).join(' ').slice(0, 900) || '沒有重畫'}）`);
           }
-          lines.push(...tmp); (window as any).__abaiFilmLog = null; }
+          lines.push(...(springSeg ? tmp.map(x => x.startsWith('✗') && x.includes('來回') ? '（參考：回彈）' + x.slice(1) : x) : tmp)); (window as any).__abaiFilmLog = null; }
         const bad = !springSeg && (dev > 1.5 || dw > 0.01); if (bad) ok = false;
         lines.push(`${bad ? '✗' : springSeg ? '（參考）' : '✓'} 放手不彈（${label}）：位置最多跳 ${dev.toFixed(1)} 點、大小變 ${(dw * 100).toFixed(1)}%`);
       };
