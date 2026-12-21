@@ -473,7 +473,10 @@ final class FilmBox { var cg: CGImage? }
             let toLocal = CGAffineTransform(translationX: -c.x, y: -c.y).concatenating(a.inverted()).concatenating(CGAffineTransform(translationX: c.x, y: c.y))
             // A backing snapshot can fill an uncovered edge, but never expand
             // the live solo texture beyond the composition's current frame.
-            let visible = solid != nil && camT == nil ? vc.intersection(t) : vc
+            /* 第十五輪：一張圖縮放時，縮到 1 倍以下要把畫面裁在拼圖本身（viewClip＝1 倍時拼圖本身的範圍，套上鏡頭），不然拼圖外圖層的黑底會露出來跟著動 */
+            let visible = camT != nil ? vc.intersection((viewClip ?? f).applying(camT!)) : (solid != nil ? vc.intersection(t) : vc)
+            /* 測試用：一張圖縮放時，可見範圍超出拼圖本身最多幾點（要 0，超出就是會露出黑底） */
+            if camT != nil { let pc = (viewClip ?? f).applying(camT!); let o = Swift.max(pc.minX - visible.minX, visible.maxX - pc.maxX, pc.minY - visible.minY, visible.maxY - pc.maxY, 0); Self.clipOverMax = Swift.max(Self.clipOverMax, Double(o)) }
             m.path = visible.isEmpty ? CGMutablePath() : UIBezierPath(rect: visible.applying(toLocal)).cgPath
             if layer.mask !== m { layer.mask = m }
         } else { layer.mask = nil }
@@ -482,6 +485,7 @@ final class FilmBox { var cg: CGImage? }
         Self.lastComp = String(format: "s%.3f dx%.1f dy%.1f 底圖拍%d%@", a.a, a.tx, a.ty, Self.snapCount, backdropBox.isHidden ? "未墊" : "有墊")
     }
     static var lastComp = ""
+    static var clipOverMax = 0.0
     static var snapCount = 0   // 底圖拍了幾次（不分錄影與否，測試報告看得到）
     /// 這張要畫的位置跟螢幕上那張不同（差超過 0.25 點）→ 要跟位移同一交易上屏
     func frameCanvasDiffers(_ r: CGRect?) -> Bool {
@@ -1958,7 +1962,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func gestureStat(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             var r: [String: Any] = self.gStat; r["active"] = self.gesture != nil; r["holding"] = self.view?.gestureScene != nil
-            r["on"] = self.camCfg?.on ?? false; r["hasBase"] = self.scene0 != nil; r["spring"] = self.spring != nil; r["camK"] = Double(self.camNow.k); r["fit"] = self.fitOn
+            r["on"] = self.camCfg?.on ?? false; r["hasBase"] = self.scene0 != nil; r["spring"] = self.spring != nil; r["camK"] = Double(self.camNow.k); r["fit"] = self.fitOn; r["clipOverErr"] = ABAICollageLayerView.clipOverMax; ABAICollageLayerView.clipOverMax = 0
             self.gStat = [:]; call.resolve(r)
         }
     }

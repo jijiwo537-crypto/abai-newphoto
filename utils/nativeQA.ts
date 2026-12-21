@@ -2703,6 +2703,7 @@ async function scenarioPro(run: string) {
             const why: string[] = [];
             if (!nativeLed) why.push(`原生沒有接手勢（on ${acc.on}、有基準 ${acc.hasBase}、沒開始 ${acc.notStarted ?? 0}、手指在舞台外 ${acc.outside ?? 0}、開始位置對不上 ${acc.startMismatch ?? 0}）`);
             if ((acc.timeout ?? 0) > 0) why.push('放手後等不到網頁追上、逾時硬交回（會跳）');
+            if ((acc.clipOverErr ?? 0) > 0.5) why.push(`縮放時拼圖外露出原生圖層底色 ${(+acc.clipOverErr).toFixed(1)} 點（要 0）`);
             if ((acc.endDiff ?? 0) > 1) why.push(`放手交回時原生跟網頁差 ${(+acc.endDiff).toFixed(1)} 點`);
             if ((acc.modelErr ?? 0) > 1) why.push(`原生推算位置跟網頁量到的差 ${(+acc.modelErr).toFixed(1)} 點`);
             if ((acc.aborts ?? 0) > 0) why.push(`中途放棄 ${acc.aborts} 次`);
