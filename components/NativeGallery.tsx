@@ -1,3 +1,4 @@
+import { recoveryMessage } from '../utils/shellRecovery';
 import { ALBUM_SHEET_CLOSE_MS, ALBUM_SHEET_EASE, albumBackdropStyle, albumSheetStyle, albumSheetHasExited } from '../utils/albumSheetMotion';
 import { markMediaPickerExit } from '../utils/pickerVisibility';
 import { BATCH_RAW_NOTE } from '../utils/batchLimit';
@@ -366,7 +367,7 @@ export const NativeGallery: React.FC<{
       } catch (e: any) {
         haptic('error');
         onInstantFail?.();
-        alert(`照片讀不進來：${String(e?.message ?? e ?? '請再試一次')}`);
+        alert(recoveryMessage(e, 'gallery'));
         onClose([]);
       }
       return;
@@ -402,7 +403,7 @@ export const NativeGallery: React.FC<{
       setExporting(false);
       onExternalImportCover?.(false);
       haptic('error');
-      alert(`照片讀不進來：${String(e?.message ?? e ?? '請再試一次')}`);
+      alert(recoveryMessage(e, 'gallery'));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [close, hero, modes, onMode, onInstant, onInstantFail, onClose, onExternalImportCover]);
@@ -552,7 +553,7 @@ export const NativeGallery: React.FC<{
             <div className="px-4 pb-2.5 flex items-center gap-3 text-[12.5px] text-white/65">
               <span className="flex-1 leading-snug">你只開放了部分照片給 ABAI。</span>
               <button type="button" className="shrink-0 h-7 px-3 rounded-full bg-white/15 text-white text-[12.5px] font-semibold active:opacity-60"
-                onClick={() => { haptic('tick'); void api.manageLimited().then(() => reload()); }}>選更多照片</button>
+                onClick={() => { haptic('tick'); void api.manageLimited().then(() => reload()).catch(e => alert(recoveryMessage(e, 'access'))); }}>選更多照片</button>
             </div>
           )}
           {multi && limit > 1 && ok && !quiet && !(modes && mode === 'collage') && (
@@ -631,7 +632,7 @@ export const NativeGallery: React.FC<{
               <span>{filter === 'videos' ? '這裡沒有影片' : '這裡沒有照片'}</span>
               {status === 'limited' && (
                 <button type="button" className="h-10 px-5 rounded-full bg-white/15 text-white text-[14px] font-semibold"
-                  onClick={() => void api.manageLimited().then(() => reload())}>選更多照片</button>
+                  onClick={() => void api.manageLimited().then(() => reload()).catch(e => alert(recoveryMessage(e, 'access')))}>選更多照片</button>
               )}
             </div>
           )}

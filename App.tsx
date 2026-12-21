@@ -1,3 +1,4 @@
+import { recoveryMessage } from './utils/shellRecovery';
 import { DEFAULT_PARAMS, resetPageScroll } from './utils/editorLogic';
 import type { ProjectCopyCommitted } from './utils/projectCapacity';
 import { HOME_TEMPLATES, type HomeTemplate, type CollageTemplate, type MultiPageTemplate, type EditTemplate } from './utils/homeTemplates';
@@ -298,16 +299,17 @@ const App: React.FC = () => {
     /* 給專業測試：這次存檔本身花多久（離開的總耗時扣掉它，就是額外的等待；見 nativeQA 的 exitSaveTiming） */
     const saveT0 = performance.now();
     const timing = (ok: boolean) => { (window as any).__abaiExitTiming = { saveMs: Math.round(performance.now() - saveT0), ok, at: Date.now() }; };
+    let failure: unknown;
     try {
       if (await save()) { timing(true); return 'save'; }
-    } catch { /* 快照建立或寫入失敗都留在編輯頁 */ }
+    } catch (error) { failure = error; }
     timing(false);
     exitPending.current = false;
     exitSaveStartedAt.current = 0;
     stopExitSpinner();
     setExitPromptBusy(false);
     setExitPromptOpen(false);
-    alert('儲存失敗，請再試一次');
+    alert(recoveryMessage(failure, 'save'));
     return 'cancel';
   }, [stopExitSpinner]);
 
@@ -498,7 +500,7 @@ const App: React.FC = () => {
         setEditorImages(prev => [...prev, ...urls]);
       } catch (err) {
         console.error('Failed to process image:', err);
-        alert('無法處理此圖片格式');
+        alert(recoveryMessage(err, 'import'));
       } finally {
         setIsImporting(false);
         setImportPreviewUrl(null);
@@ -554,7 +556,7 @@ const App: React.FC = () => {
         setCurrentView('beauty');
       } catch (err) {
         console.error("Failed to process image:", err);
-        alert("無法處理此圖片格式");
+        alert(recoveryMessage(err, 'import'));
       } finally {
         setIsImporting(false);
         setImportPreviewUrl(null);
@@ -581,7 +583,7 @@ const App: React.FC = () => {
         setCurrentView('match');
       } catch (err) {
         console.error('Failed to process image:', err);
-        alert('無法處理此圖片格式');
+        alert(recoveryMessage(err, 'import'));
       } finally { setIsImporting(false); setImportPreviewUrl(null); }
     }
     if (matchFileInputRef.current) matchFileInputRef.current.value = '';
@@ -595,7 +597,7 @@ const App: React.FC = () => {
         setMatchRef(ownEditorUrl(await processImageFile(file)));
       } catch (err) {
         console.error('Failed to process reference:', err);
-        alert('無法處理此圖片格式');
+        alert(recoveryMessage(err, 'import'));
       } finally { setMatchReferenceLoading(false); }
     }
     if (matchRefInputRef.current) matchRefInputRef.current.value = '';
@@ -715,7 +717,7 @@ const App: React.FC = () => {
         setCurrentView('editor');
       } catch (err) {
         console.error("Failed to process image:", err);
-        alert("無法處理此圖片格式");
+        alert(recoveryMessage(err, 'import'));
       } finally {
         setIsImporting(false);
         setImportPreviewUrl(null);
@@ -797,8 +799,8 @@ const App: React.FC = () => {
       }
       const draft = await (project ? loadToolDraft(project.id) : (preloadedDraft.current ?? loadToolDraft())).catch(() => null);
       preloadedDraft.current = null;
-      /* 開 App 時已經確認過讀得出來，這裡幾乎不可能落空；真的落空就安靜地收掉，不跳提示 */
-      if (!draft) { if (project) alert('無法開啟這份專案，原始資料已保留，可以稍後再試。'); else setResume(null); return; }
+      /* 讀取失敗仍保留入口，下次按下時重新讀取。 */
+      if (!draft) { alert(recoveryMessage(null, 'draft')); return; }
       setToolDraftState(draft.state ?? null);
       /* 自動恢復也要延續原歷史項目的身份；否則工具會生成新 key，
          再次儲存時歷史中就會多出一份完全相同的項目。 */
@@ -835,9 +837,9 @@ const App: React.FC = () => {
       setResume(null);
       /* 批量草稿有幾張讀不回來：其他的照常接回，但要明講（不能默默少掉照片） */
       if (draft.lost && draft.lost > 0) window.setTimeout(() => alert(`有 ${draft.lost} 張照片沒能接回，其他的都已經回來了`), 700);
-    } catch {
-      if (project) alert('無法開啟這份專案，原始資料已保留，可以稍後再試。');
-      else setResume(null);
+    } catch (error) {
+      preloadedDraft.current = null;
+      alert(recoveryMessage(error, 'draft'));
     } finally {
       resumeLock.current = false;
       setResuming(false);
@@ -1227,7 +1229,7 @@ const App: React.FC = () => {
           const capped=isNative()?await import('./utils/nativeImage').then(m=>m.nativeImportCapped(dev??file,MOBILE_MAX_PIXELS)).catch(()=>null):null;
           setArtImage(capped??ownEditorUrl(dev??await processImageFile(file,u=>setImportPreviewUrl(u))));
           setCurrentView('art');
-        } catch { alert('無法處理此圖片格式'); }
+        } catch (error) { alert(recoveryMessage(error, 'import')); }
         finally { setIsImporting(false);setImportPreviewUrl(null); }
       }}/>
       {currentView === 'art' && artImage && <ArtStudio initialSrc={artImage} onClose={() => void slideBack(() => { setCurrentView('home'); setArtImage(null); })} />}
