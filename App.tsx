@@ -88,7 +88,16 @@ import { MOBILE_MAX_PIXELS } from './utils/exportLimits';
 
 // 點擊與閒置預載共用瀏覽器的模組快取。預載失敗時仍允許點擊重試。
 function tool<T extends React.ComponentType<any>>(load: () => Promise<{ default: T }>) {
-  return Object.assign(React.lazy(load), { warm: () => load().catch(() => undefined) });
+  let ready: T | undefined;
+  const Lazy = React.lazy(load);
+  const Tool = (props: React.ComponentProps<T>) => React.createElement(ready ?? Lazy, props);
+  return Object.assign(Tool, {
+    warm: async () => {
+      if (ready) return;
+      try { ready = (await load()).default; }
+      catch { /* 點擊時讓 React.lazy 再嘗試載入 */ }
+    },
+  });
 }
 const ImageEditor = tool(() => import('./components/ImageEditor').then(m => ({ default: m.ImageEditor })));
 const CameraInterface = tool(() => import('./components/CameraInterface').then(m => ({ default: m.CameraInterface })));
@@ -1152,7 +1161,7 @@ const App: React.FC = () => {
         </div>
       )}
 
-      <React.Suspense fallback={<ImportSpinner belowStatusBar />} >
+      <React.Suspense fallback={<ImportSpinner belowStatusBar />}>
       {currentView === 'home' && (
         <HomePage 
           dockReturnFrom={dockReturnFrom}
@@ -1332,8 +1341,10 @@ const App: React.FC = () => {
           離開主頁（點任何工具）的那一刻立刻收掉，不會跟真正的編輯器同時存在 */}
       {editorPrewarm && currentView === 'home' && (
         <div data-prewarm aria-hidden style={{ position: 'fixed', left: 0, top: 0, width: '100vw', height: '100dvh', transform: 'translate3d(-300vw,0,0)', opacity: 0, pointerEvents: 'none', overflow: 'hidden', zIndex: -1, contain: 'strict' }}>
+          <React.Suspense fallback={null}>
           <ImageEditor prewarm compactBottomBar fullTabs imageSrc={editorPrewarm} lutList={LUT_LIST}
             onSave={prewarmNoop} onCancel={prewarmNoop} onHome={prewarmNoop} onImportNew={prewarmNoop} />
+          </React.Suspense>
         </div>
       )}
       {currentView === 'editor' && editorImage && (
