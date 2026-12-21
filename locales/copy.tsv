@@ -1032,3 +1032,8 @@ RAW 解析逾時	RAW processing timed out	RAWの処理がタイムアウトし�
 只能導入 10 秒以內的影片，超過 10 秒的影片已略過。	Only videos up to 10 seconds can be imported. Videos longer than 10 seconds were skipped.	読み込めるのは10秒以内の動画のみです。10秒を超える動画はスキップしました。	10초 이내의 동영상만 가져올 수 있습니다. 10초가 넘는 동영상은 건너뛰었습니다.	只能匯入 10 秒內影片，超過的已略過
 有 {0} 張照片沒能接回，其他的都已經回來了	{0} photos couldn't be restored; everything else is back	{0}枚の写真を復元できませんでした。その他はすべて戻りました	사진 {0}장을 복원하지 못했습니다. 나머지는 모두 복원되었습니다	有 {0} 張照片沒能接回，其他都回來了
 選 1～9 張照片	Select 1–9 photos	写真を1〜9枚選択	사진 1~9장 선택	選 1～9 張照片
+儲存空間不足，請清出空間後重試。	Free up storage and try again.	空き容量を確保してから再試行してください。	저장 공간을 확보한 후 다시 시도하세요.	儲存空間不足，請清出空間後重試。
+請在設定中允許 ABAI 取用這張照片，再重新選取。	Allow ABAI to access this photo in Settings, then select it again.	設定でこの写真へのアクセスを許可してから、もう一度選んでください。	설정에서 ABAI에 이 사진 접근을 허용한 후 다시 선택하세요.	請在設定中允許 ABAI 取用這張照片，再重新選取。
+尚未儲存，請留在編輯頁，確認空間後再試。	Not saved. Stay in the editor, check storage and retry.	未保存です。編集画面を閉じずに空き容量を確認し、再試行してください。	저장되지 않았습니다. 편집 화면에서 저장 공간을 확인하고 다시 시도하세요.	尚未儲存，請留在編輯頁，確認空間後再試。
+請檢查網路，在照片中下載原圖後再選一次。	Check your connection and download the original in Photos, then select it again.	接続を確認し、写真アプリでオリジナルをダウンロードしてから選び直してください。	네트워크를 확인하고 사진 앱에서 원본을 다운로드한 후 다시 선택하세요.	請檢查網路，在照片中下載原圖後再選一次。
+無法讀取照片，請在照片中確認原圖可開啟後重試。	Check that the original opens in Photos, then retry.	写真アプリで元の写真が開くことを確認して再試行してください。	사진 앱에서 원본을 열 수 있는지 확인하고 다시 시도하세요.	無法讀取照片，請在照片中確認原圖可開啟後重試。

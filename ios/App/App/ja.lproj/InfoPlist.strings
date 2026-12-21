@@ -1,0 +1,4 @@
+"NSCameraUsageDescription" = "写真撮影にカメラを使用します。";
+"NSPhotoLibraryUsageDescription" = "編集する写真や動画を選び、編集を元に戻せるように「写真」にオリジナルを残します。";
+"NSLocationWhenInUseUsageDescription" = "カメラで位置情報をオンにした場合、写真に撮影場所を記録します。";
+"NSPhotoLibraryAddUsageDescription" = "編集した写真を「写真」に保存します。";
