@@ -475,8 +475,6 @@ final class FilmBox { var cg: CGImage? }
             // the live solo texture beyond the composition's current frame.
             /* 第十五輪：一張圖縮放時，縮到 1 倍以下要把畫面裁在拼圖本身（viewClip＝1 倍時拼圖本身的範圍，套上鏡頭），不然拼圖外圖層的黑底會露出來跟著動 */
             let visible = camT != nil ? vc.intersection((viewClip ?? f).applying(camT!)) : (solid != nil ? vc.intersection(t) : vc)
-            /* 測試用：一張圖縮放時，可見範圍超出拼圖本身最多幾點（要 0，超出就是會露出黑底） */
-            if camT != nil { let pc = (viewClip ?? f).applying(camT!); let o = Swift.max(pc.minX - visible.minX, visible.maxX - pc.maxX, pc.minY - visible.minY, visible.maxY - pc.maxY, 0); Self.clipOverMax = Swift.max(Self.clipOverMax, Double(o)) }
             m.path = visible.isEmpty ? CGMutablePath() : UIBezierPath(rect: visible.applying(toLocal)).cgPath
             if layer.mask !== m { layer.mask = m }
         } else { layer.mask = nil }
@@ -485,7 +483,6 @@ final class FilmBox { var cg: CGImage? }
         Self.lastComp = String(format: "s%.3f dx%.1f dy%.1f 底圖拍%d%@", a.a, a.tx, a.ty, Self.snapCount, backdropBox.isHidden ? "未墊" : "有墊")
     }
     static var lastComp = ""
-    static var clipOverMax = 0.0
     static var snapCount = 0   // 底圖拍了幾次（不分錄影與否，測試報告看得到）
     /// 這張要畫的位置跟螢幕上那張不同（差超過 0.25 點）→ 要跟位移同一交易上屏
     func frameCanvasDiffers(_ r: CGRect?) -> Bool {
@@ -1516,6 +1513,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             v.maskedMargin = min(28, max(0, CGFloat(call.getDouble("maskedMargin") ?? 0)))
             var cells = cells, solid = solid, backs = backs, canvasRect = canvasRect, sceneRect = sceneRect, viewClip = viewClip
             let fm = (cam?.on ?? false) && (cam?.fit ?? false) && v.anim == nil
+            self.fitWhy = cam == nil ? "noCam" : !(cam!.on) ? "camOff" : !(cam!.fit) ? "noFit" : v.anim != nil ? "anim" : ""
             if fm, let c = cam {
                 /* 一張圖模式：網頁送來的是「現在螢幕上」的位置 → 用網頁同一版的鏡頭換回 1 倍。
                    只有靜止那一版（鏡頭跟畫面一致）、而且格子齊全（放大時網頁可能只送看得到的格子）才拿來換位置；其他版只換內容（色表、特效） */
@@ -1772,7 +1770,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
     // MARK: 一張圖模式的手勢（第十四輪）
-    private var fitOn = false, fitHave = false
+    private var fitOn = false, fitHave = false, fitWhy = ""
     private var camNow: (k: CGFloat, tx: CGFloat, ty: CGFloat) = (1, 0, 0)
     private var lastMid: CGPoint = .zero
     private var spring: CADisplayLink?
@@ -1898,6 +1896,8 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     private func startGesture() {
         if fitOn { startFit(); return }
+        /* 第十五輪：網頁要的是一張圖模式、原生卻沒進入 → 把原因回報給網頁（網頁立刻自己接、測試印出原因） */
+        if touchOrder.count == 2 { fitResult(false, "notFit:" + (fitWhy.isEmpty ? "noUpdate" : fitWhy)) }
         guard nativeGestureAllowed, let c = camCfg, c.on, let rc = restCam, scene0 != nil, let v = view, v.anim == nil, ABAICollageLayerView.compositorEnabled,
               touchOrder.count == 2, let a = touchPts[touchOrder[0]], let b = touchPts[touchOrder[1]] else { stat("notStarted"); return }
         let stage = CGRect(x: c.cx - c.w / 2, y: c.cy - c.h / 2, width: c.w, height: c.h)
@@ -1962,7 +1962,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func gestureStat(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             var r: [String: Any] = self.gStat; r["active"] = self.gesture != nil; r["holding"] = self.view?.gestureScene != nil
-            r["on"] = self.camCfg?.on ?? false; r["hasBase"] = self.scene0 != nil; r["spring"] = self.spring != nil; r["camK"] = Double(self.camNow.k); r["fit"] = self.fitOn; r["clipOverErr"] = ABAICollageLayerView.clipOverMax; ABAICollageLayerView.clipOverMax = 0
+            r["on"] = self.camCfg?.on ?? false; r["hasBase"] = self.scene0 != nil; r["spring"] = self.spring != nil; r["camK"] = Double(self.camNow.k); r["fit"] = self.fitOn
             self.gStat = [:]; call.resolve(r)
         }
     }

@@ -4135,7 +4135,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     return true;
   };
   const nativeOwnsPinch = () => {
-    if (jsOwnsGestureRef.current) return false;   // 原生回報這次沒接到：整次手勢網頁自己來
+    if (jsOwnsGestureRef.current && activePointers.current.size) return false;   // 只限這一次手勢（放手後不影響下一次）   // 原生回報這次沒接到：整次手勢網頁自己來
     if (activeTabRef.current === 'motion' || motionLockRef.current || !nativeLayerRef.current?.active) return false;
     if (simple ? !soloViewRef.current : !ovFresh()) return false;   // 創意拼圖：原生手上要有網頁現在這一版那層的圖
     try { if (localStorage.getItem('abaiNativeGesture') === '0') return false; } catch { /* 無痕 */ }
@@ -4239,7 +4239,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     setLayerCamSetter((k, tx, ty) => { applyViewRef.current?.(k, tx, ty, '原生'); flushViewRef.current?.(true); revealAfterNativeRef.current?.(); });
     /* 原生明確說這次兩指沒接到：網頁那層立刻露出、這一整次手勢改由網頁自己縮放（不會白白藏著、畫面不動） */
     setLayerFitSetter((ok, why) => { const g = globalThis as any; g.__abaiFitLog = [...(g.__abaiFitLog || []).slice(-9), ok ? 'ok' : why]; (g.__abaiFitAll ||= []).push(ok ? 'ok' : why);
-      fitAnsweredRef.current = true; if (ok) return; jsOwnsGestureRef.current = true; (globalThis as any).__abaiPinchOwned = false; unhideNow(); });
+      fitAnsweredRef.current = true;
+      /* 原生其實有接到、只是回報晚於 0.2 秒（網頁已先接手）：還給原生，不能兩邊同時縮放 */
+      if (ok) { if (jsOwnsGestureRef.current && activePointers.current.size) { jsOwnsGestureRef.current = false; g.__abaiPinchOwned = true; hideForNative(); } return; }
+      jsOwnsGestureRef.current = true; (globalThis as any).__abaiPinchOwned = false; unhideNow(); });
     return () => { setLayerCamProvider(null); setLayerCamSetter(null); setLayerFitSetter(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [simple]);

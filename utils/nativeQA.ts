@@ -2609,7 +2609,7 @@ async function scenarioPro(run: string) {
         const r = st.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
         const raf = () => new Promise<number>(res => requestAnimationFrame(res));
         /* 12/21 第十二輪：簡易拼圖兩指捏合改由原生直接接。自動測試的手指是網頁事件、原生收不到 → 同樣的位置也餵給原生那一套（先原生、再網頁，跟真手指順序一樣） */
-        const nApi: any = simple ? await nativePlugin<any>('NativeCollageLayer').catch(() => null) : null;
+        const nApi: any = await nativePlugin<any>('NativeCollageLayer').catch(() => null);   // 創意拼圖第十四輪起也由原生接手勢：模擬手指兩種拼圖都要送進原生（原本只送簡易拼圖，創意拼圖等於沒測到）
         const pe = (type: string, id: number, px: number, py: number) => {
           if (nApi?.qaTouch) void nApi.qaTouch({ type: type === 'pointerdown' ? 'down' : type === 'pointermove' ? 'move' : 'up', id, x: px, y: py }).catch(() => {});
           return ((st.querySelector('canvas') as HTMLCanvasElement | null) ?? cv).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: id, isPrimary: id === 31 }));
@@ -2703,7 +2703,6 @@ async function scenarioPro(run: string) {
             const why: string[] = [];
             if (!nativeLed) why.push(`原生沒有接手勢（on ${acc.on}、有基準 ${acc.hasBase}、沒開始 ${acc.notStarted ?? 0}、手指在舞台外 ${acc.outside ?? 0}、開始位置對不上 ${acc.startMismatch ?? 0}）`);
             if ((acc.timeout ?? 0) > 0) why.push('放手後等不到網頁追上、逾時硬交回（會跳）');
-            if ((acc.clipOverErr ?? 0) > 0.5) why.push(`縮放時拼圖外露出原生圖層底色 ${(+acc.clipOverErr).toFixed(1)} 點（要 0）`);
             if ((acc.endDiff ?? 0) > 1) why.push(`放手交回時原生跟網頁差 ${(+acc.endDiff).toFixed(1)} 點`);
             if ((acc.modelErr ?? 0) > 1) why.push(`原生推算位置跟網頁量到的差 ${(+acc.modelErr).toFixed(1)} 點`);
             if ((acc.aborts ?? 0) > 0) why.push(`中途放棄 ${acc.aborts} 次`);
@@ -2800,8 +2799,34 @@ async function scenarioPro(run: string) {
            編輯裡的拼圖這輪起捏合中也改網頁同一層畫，特別要看縫隙底色、照片邊緣 */
         /* 第十五輪：每一次兩指原生都要明確回報接到；沒接到（或沒回報）網頁會立刻露出自己縮放，但這是退路，要抓出來 */
         { const all = ((g.__abaiFitAll || []) as string[]); g.__abaiFitAll = []; const bad = all.filter(x => x !== 'ok');
-          if (!all.length) lines.push('（原生接手回報：沒收到任何回報）');
+          if (!all.length) { ok = false; lines.push('✗ 每次兩指原生都接到：原生完全沒有回報'); }
           else { if (bad.length) ok = false; lines.push(`${bad.length ? '✗' : '✓'} 每次兩指原生都接到：${all.length - bad.length}/${all.length}${bad.length ? `（沒接到：${bad.slice(0, 4).join('／')}）` : ''}`); } }
+        /* 第十六輪（使用者：縮小時拼圖外有黑色色塊跟著動）：縮到 1 倍以下按著不放，抓真螢幕像素：
+           縮小後的拼圖外面，要跟平常拼圖外的底色一樣（兩次都在拼圖外的像素要完全沒變） */
+        { filmProg('縮小按著：看拼圖外'); await sleep(1200); const qa: any = await nativePlugin<any>('ABAIQA').catch(() => null);
+          const sb = st.getBoundingClientRect(), c0 = ((st.querySelector('canvas') as HTMLCanvasElement | null) ?? cv).getBoundingClientRect(), k1 = vk();
+          const shot = async (key: string) => { const o = await qa.screenGrab({ key, x: sb.left, y: sb.top, w: sb.width, h: sb.height, stable: true, pixels: true }); const b = atob(o.px), px = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) px[i] = b.charCodeAt(i); return { w: +o.w, h: +o.h, px }; };
+          if (!qa?.screenGrab || !nApi?.gestureStat) lines.push('（縮小按著看拼圖外：這台沒有截圖接口）');
+          else if (Math.abs(k1 - 1) > 0.002) { ok = false; lines.push(`✗ 縮小按著看拼圖外：開始前不是 1 倍（${k1.toFixed(3)}）`); }
+          else { const A = await shot('shrink-rest');
+            pe('pointerdown', 31, cx - 130, cy); await raf(); pe('pointerdown', 32, cx + 130, cy); await raf();
+            for (let i = 1; i <= 12; i++) { const d = 130 - 90 * i / 12; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf(); }
+            await sleep(400); let B: typeof A | null = null, kh = 1;
+            try { B = await shot('shrink-held'); kh = +((await nApi.gestureStat().catch(() => null))?.camK ?? 1); }
+            finally { pe('pointerup', 32, cx + 40, cy); pe('pointerup', 31, cx - 40, cy); }
+            const s = A.w / sb.width, ox = sb.width / 2, oy = sb.height / 2, m = 3;
+            const box = (k: number) => [ox + (c0.left - sb.left - ox) * k, oy + (c0.top - sb.top - oy) * k, ox + (c0.right - sb.left - ox) * k, oy + (c0.bottom - sb.top - oy) * k].map(v => v * s);
+            const b0 = box(1), b1 = box(kh), out = (b: number[], x: number, y: number) => x < b[0] - m || y < b[1] - m || x > b[2] + m || y > b[3] + m;
+            const bg: number[][] = [[], [], []]; for (let y = 0; y < A.h; y++) for (let x = 0; x < A.w; x++) if (out(b0, x, y)) for (let c = 0; c < 3; c++) bg[c].push(A.px[(y * A.w + x) * 4 + c]);
+            const base = bg.map(v => v.sort((p, q) => p - q)[v.length >> 1] ?? 0); let ring = 0, badRing = 0, badOut = 0; const at: string[] = [];
+            if (B.w === A.w && B.h === A.h) for (let y = 0; y < A.h; y++) for (let x = 0; x < A.w; x++) { if (!out(b1, x, y)) continue; const i = (y * A.w + x) * 4, was = out(b0, x, y);
+              if (!was && !(x < b0[0] + m || y < b0[1] + m || x > b0[2] - m || y > b0[3] - m)) ring++; else if (!was) continue;
+              const d = Math.max(...[0, 1, 2].map(c => Math.abs(B!.px[i + c] - (was ? A.px[i + c] : base[c]))));
+              if (d > 5) { if (was) badOut++; else badRing++; if (at.length < 4) at.push(`${x},${y}:${B.px[i]},${B.px[i + 1]},${B.px[i + 2]}`); } }
+            const why: string[] = []; if (!(kh < 0.95)) why.push(`原生沒有縮到 1 倍以下（${kh.toFixed(3)}）`); if (ring < 200) why.push(`量到的範圍太小（${ring}）`); if (bg[0].length < 200) why.push('拼圖外的底色量不到');
+            if (badRing + badOut > 12) why.push(`拼圖外有東西（${at.join(' ')}）`); if (why.length) ok = false;
+            lines.push(`${why.length ? '✗' : '✓'} 縮小按著時拼圖外乾淨（真螢幕像素）：倍率 ${kh.toFixed(3)}、縮出來的空白 ${ring} 像素裡不對的 ${badRing}、原本就在外面的不對 ${badOut}、底色 ${base.join(',')}${why.length ? '：' + why.join('、') : ''}`);
+            await sleep(1500); } }
         { filmProg('按著 vs 放手：開始'); await sleep(800); const key = `pinch-held-${Date.now() % 100000}`; g.__abaiPaintLog = []; const thz = performance.now();
           pe('pointerdown', 31, cx - 40, cy); await raf(); pe('pointerdown', 32, cx + 40, cy); await raf();
           for (let i = 1; i <= 10; i++) { const d = 40 + 60 * i / 10; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf(); }
