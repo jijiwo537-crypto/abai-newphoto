@@ -1,0 +1,31 @@
+name: 工作分支出貨檢查
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit
+      - run: npm test
+      - run: npm run build
+      - run: |
+          node_modules/.bin/vite --host 127.0.0.1 --port 4321 --strictPort &
+          trap 'kill $!' EXIT
+          curl -fsS --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:4321/ >/dev/null
+          npm run test:golden
+      - run: npx cap copy ios
+      - run: xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -destination 'generic/platform=iOS' ABAI_BUNDLE_ID=com.abai.photo.quality CODE_SIGNING_ALLOWED=NO build
