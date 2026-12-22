@@ -2342,7 +2342,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
           if (!pw || !ph) return done();
           if (pw > PREVIEW_SIZE || ph > PREVIEW_SIZE) {
             const r = Math.min(PREVIEW_SIZE / pw, PREVIEW_SIZE / ph);
-            pw = (pw * r) | 0; ph = (ph * r) | 0;
+            pw = Math.round(pw * r); ph = Math.round(ph * r);
           }
           pw = Math.max(1, pw); ph = Math.max(1, ph);
           const sig = warmSigOf(sigP, lut.id, pw, ph);
@@ -6682,7 +6682,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       // 預覽尺寸
       const PREVIEW_SIZE = 1800;
       let pw = srcW, ph = srcH;
-      if (pw > PREVIEW_SIZE || ph > PREVIEW_SIZE) { const r = Math.min(PREVIEW_SIZE / pw, PREVIEW_SIZE / ph); pw = (pw * r) | 0; ph = (ph * r) | 0; }
+      if (pw > PREVIEW_SIZE || ph > PREVIEW_SIZE) { const r = Math.min(PREVIEW_SIZE / pw, PREVIEW_SIZE / ph); pw = Math.round(pw * r); ph = Math.round(ph * r); }
       pw = Math.max(1, pw); ph = Math.max(1, ph);
 
       const pc = document.createElement('canvas');
