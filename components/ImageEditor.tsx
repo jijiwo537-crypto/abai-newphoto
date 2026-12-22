@@ -6818,21 +6818,33 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
           const rows = Math.max(1, Math.min(ph, Math.ceil(400000 / pw)));
           const wSrc = pData.slice(0, pw * rows * 4), wDst = new Uint8ClampedArray(wSrc.length);
           const wBase = new Uint8Array(256); generateBaseCorrectionLut(0, 0, 0, wBase);
-          void awaitPhotoIdle(2500).then(() => {
-          if (editorGoneRef.current) return;   // 已經離開編輯器：不必再跑（不在主頁白白佔主執行緒）
-          processPixels(wSrc, wDst, pw, rows, WARMUP_PARAMS, null, 0, wBase, null, false, getCurveLuts(WARMUP_PARAMS.curves));
-          processPixels(wSrc, wDst, pw, rows, DEFAULT_PARAMS, null, 0, wBase, null, false, getCurveLuts(DEFAULT_PARAMS.curves));
-          // HSL 分支如果沒有被上面兩次身分參數覆蓋，要到首次拖動時才觸發 JIT，
-          // 因而只在前幾次手勢卡頓。用最多 192×192 的工作區先跑兩次，足以
-          // 最佳化熱點，又不會拿整張 1800px 預覽做無意義的重運算。
-          const hw = Math.min(pw, 192), hh = Math.min(ph, 192);
-          const hLen = hw * hh * 4;
-          const hSrc = wSrc.subarray(0, Math.min(hLen, wSrc.length));
-          const hDst = new Uint8ClampedArray(hLen);
-          const hCurves = getCurveLuts(WARMUP_HSL_PARAMS.curves);
-          processPixels(hSrc, hDst, hw, hh, WARMUP_HSL_PARAMS, null, 0, wBase, null, false, hCurves);
-          processPixels(hSrc, hDst, hw, hh, WARMUP_HSL_PARAMS, null, 0, wBase, null, false, hCurves);
-          });
+          // 進場鎖一解除，四次同步預熱曾與其他準備工作擠在同一幀。
+          // 只切分不顯示的 JIT 試算，實際預覽及匯出仍走完整影像。
+          void (async () => {
+            const hw = Math.min(pw, 192), hh = Math.min(ph, 192);
+            const passes = [
+              [pw, rows, WARMUP_PARAMS], [pw, rows, DEFAULT_PARAMS],
+              [hw, hh, WARMUP_HSL_PARAMS], [hw, hh, WARMUP_HSL_PARAMS],
+            ] as const;
+            let budget = 8192;
+            for (const [width, height, params] of passes) {
+              for (let y = 0; y < height;) {
+                if (editorGoneRef.current) return;
+                await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+                await awaitPhotoIdle(2500);
+                if (editorGoneRef.current || saveBusyRef.current) return;
+                const count = Math.min(height - y, Math.max(1, Math.floor(budget / width)));
+                const start = y * width * 4, end = start + count * width * 4;
+                const t = performance.now();
+                processPixels(wSrc.subarray(start, end), wDst.subarray(start, end), width, count,
+                  params, null, 0, wBase, null, false, getCurveLuts(params.curves));
+                // 目標每輪約 4ms，慢裝置縮小區塊，避免一個空檔連做數輪。
+                const elapsed = Math.max(1, performance.now() - t);
+                budget = Math.max(2048, Math.min(32768, Math.floor(count * width * 4 / elapsed)));
+                y += count;
+              }
+            }
+          })();
         }
         // 已經用預熱的畫面補上調整後的樣子了，就別再畫一次原圖 —— 那會閃一下。
         if (warmPaintedSrcRef.current !== warmKey) render(DEFAULT_PARAMS, 0);
