@@ -4168,6 +4168,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const ovSideRef = useRef<'web' | 'native'>('web'), ovSideSeqRef = useRef(0), ovSettleTimerRef = useRef(0);
   /** 第一根手指什麼時候按下、有沒有移動過（按下去造成的重畫內容沒變，先不換手：很可能是要兩指縮放） */
   const downAtRef = useRef(0), downMovedRef = useRef(false);
+  /** 進出動畫頁的過場（整張由原生當一張圖移動）進行中：第幾次；0＝沒有。過場中上層圖固定由原生顯示 */
+  const slideRef = useRef(0), slideTokRef = useRef(0);
+  /** 原生手上那張上層圖（靜止的樣子）是照哪些內容畫的、第幾版：離開動畫頁時內容沒變就直接用，不用等重拍 */
+  const stillKeyRef = useRef(''), stillGenRef = useRef(0);
+  const stillLookRef = useRef<() => string>(() => '');
   const setOverlaySide = (side: 'web' | 'native') => {
     const L = nativeLayerRef.current, cv = canvasRef.current;
     if (ovSideRef.current === side || (side === 'native' && (!L?.canHoldOverlay || !cv))) return;
@@ -4182,7 +4187,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const nativePinching = () => nativeHiddenRef.current || (!!viewPinchRef.current && nativeOwnsPinch());
   /** 網頁那層又畫了一次（可能有新內容）→ 換回網頁顯示 */
   const overlayPainted = () => {
-    if (ovSideRef.current !== 'native') return;
+    if (ovSideRef.current !== 'native' || slideRef.current) return;
     if (nativePinching() || (activePointers.current.size && !downMovedRef.current && performance.now() - downAtRef.current < 120)) {
       if (!ovSettleTimerRef.current) ovSettleTimerRef.current = window.setTimeout(() => { ovSettleTimerRef.current = 0; if (paintSeqRef.current !== overlayAckRef.current) overlayPainted(); }, 120);
       return;
@@ -4194,6 +4199,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       12/21 第十八輪：以前原生只看到兩根手指就縮放整張，選中照片用兩指調它的大小時，整張拼圖也跟著動 */
   const pinchIsSceneRef = useRef<() => boolean>(() => true);
   pinchIsSceneRef.current = () => {
+    if (activeTabRef.current === 'motion' || motionLockRef.current || slideRef.current) return false;   // 動畫頁、進出動畫頁的過場中不縮放
     if (composeState || selectedObjRef.current || selectedTarget || baseSelectedRef.current || maskSelectedRef.current || polaPhotoRef.current) return false;
     const i = selectedRegionPhotoRef.current;
     return !(i !== null && photoRegionRef.current?.photos[i]?.src);
@@ -4238,11 +4244,25 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
     revealTimerRef.current = window.setTimeout(() => { revealTimerRef.current = 0; if (activePointers.current.size) { hideForNative(); return; } revealAfterNativeRef.current?.(); }, 2000);
   };
+  /** 把網頁那層（靜止的樣子）拍成一張圖交給原生。r＝它在新版面的框 */
+  const captureOverlay = async (cv: HTMLCanvasElement, r: { left: number; top: number; width: number; height: number }): Promise<boolean> => {
+    const L = nativeLayerRef.current, el = stageRef.current; if (!L?.active || !el || !cv.width) return false;
+    const seq = overlaySentRef.current = paintSeqRef.current, sb = el.getBoundingClientRect(), look = stillLookRef.current();
+    try {
+      const b = await canvasPngOffMain(cv).catch(() => new Promise<Blob | null>(res => cv.toBlob(res, 'image/png')));
+      if (!b) return false;
+      const path = await blobToNativeFile(b, 'png');
+      const ok = await L.sendOverlay({ path, gen: seq, l: r.left, t: r.top, w: r.width, h: r.height, k: 1, tx: 0, ty: 0, cx: sb.left + sb.width / 2, cy: sb.top + sb.height / 2 });
+      if (ok) { overlayAckRef.current = stillGenRef.current = seq; stillKeyRef.current = look; } else overlaySentRef.current = 0;
+      return ok;
+    } catch { overlaySentRef.current = 0; return false; }
+  };
   useEffect(() => {
     if (simple) return;
     const id = window.setInterval(() => {
       const L = nativeLayerRef.current, cv = canvasRef.current, el = stageRef.current;
       if (!L?.active) { overlayAckRef.current = 0; overlaySentRef.current = 0; setOverlaySide('web'); return; }   // 原生層收掉了：那張圖也跟著沒了，之後要重送
+      if (slideRef.current) return;   // 進出動畫頁的過場中：不換手、不重拍（那時量到的位置還在路上）
       if (!cv || !el || activeTabRef.current === 'motion' || motionLockRef.current) { setOverlaySide('web'); return; }
       const seq = paintSeqRef.current; const g = globalThis as any;
       g.__abaiOv = { seq, sent: overlaySentRef.current, ack: overlayAckRef.current, side: ovSideRef.current, idleMs: Math.round(performance.now() - paintAtRef.current), pos: cv.style.position || '-', w: cv.width, ptr: activePointers.current.size, encodeMs: g.__abaiOv?.encodeMs, blockMs: g.__abaiOv?.blockMs, why: g.__abaiOv?.why ?? '' };
@@ -4341,7 +4361,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const el = stageRef.current; if (!el) return null;
       const r = el.getBoundingClientRect(), v = viewTRef.current;
       let allowed = true; try { allowed = localStorage.getItem('abaiNativeGesture') !== '0'; } catch { /* 無痕 */ }
-      const on = allowed && (simple ? soloViewRef.current : !!nativeLayerRef.current?.active) && activeTabRef.current !== 'motion' && !motionLockRef.current;
+      const on = allowed && (simple ? soloViewRef.current : !!nativeLayerRef.current?.active);   // 動畫頁也是同一張圖（只是不能縮放，見 pinch）
       const rest = !viewPinchRef.current && !pendingViewRef.current && !viewFrameRef.current && performance.now() >= wheelUntilRef.current;
       return { on, rest, k: v.k, tx: v.tx, ty: v.ty, cx: r.left + r.width / 2, cy: r.top + r.height / 2, w: r.width, h: r.height, maxK: 6, fit: true, ov: simple ? 0 : ovFresh() ? overlayAckRef.current : -1, pinch: (gateSentRef.current = pinchIsSceneRef.current()) };
     });
@@ -6233,8 +6253,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const simpleOk = simple && !maskImageState && patternType === 'none' && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));   // 12/8 ③：貼圖／文字／圖形疊在上面照樣網頁畫（跟創意拼圖一樣），只有會取樣底下的背景遮罩不行
       /* 12/21 第十九輪：創意拼圖也整張由原生畫 —— 底色、墊在遮罩底下的照片、中間的照片都在原生那一層，網頁這層透明、
          只畫遮罩、圖案、貼圖、文字。沒有「網頁挖洞、等原生補照片」這回事：不會閃黑、沒有縫、手勢中也不用換人畫照片。
-         動畫頁（遮罩、圖案在動）照舊挖洞。開關 abaiCreativeSolo = '0' 退回第十八輪的做法 */
-      const creativeSolo = creativeOk && activeTabRef.current !== 'motion' && !motionLockRef.current && (() => { try { return localStorage.getItem('abaiCreativeSolo') !== '0'; } catch { return true; } })();
+         開關 abaiCreativeSolo = '0' 退回第十八輪的做法。
+         12/22（使用者：進出動畫頁，每個物件錯位、時機不同）：動畫頁也一樣 —— 進出時照片那一層完全不用換模式，只有上面的物件在動 */
+      const creativeSolo = creativeOk && (() => { try { return localStorage.getItem('abaiCreativeSolo') !== '0'; } catch { return true; } })();
       const layerOk = gColourOnly && (simpleOk || creativeOk) && !!region && nativeCollageLayerWanted() && (!region.seamless || NATIVE_LAYER_SEAM) && (layout !== AROUND || creativeSolo) &&
         region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || (!gfx && !!splitPhotoOptics(p.fx as PhotoFx)));
       /* 給專業測試：原生層沒接手時是哪個條件擋下（12/7 實機：原生模式放大＋整體柔光拖單張仍一格 191ms） */
@@ -7357,11 +7378,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (!motionOn || !motionPlaying || !imageState || videoProg !== null) return;
     let raf = 0;
     let t0 = Math.max(performance.now(), motionTransitionUntilRef.current) - motionClockRef.current * 1000;
-    let last = performance.now();
+    let last = performance.now(), waiting = false;
     const tick = () => {
       raf = requestAnimationFrame(tick);
       const now = performance.now();
-      if (now < motionTransitionUntilRef.current) { last = now; deferHeavyWork(400); return; }
+      if (now < motionTransitionUntilRef.current) { last = now; waiting = true; deferHeavyWork(400); return; }
+      if (waiting) { waiting = false; t0 = now - motionClockRef.current * 1000; }   // 過場真的結束的那一刻才開始計時
       /* 有一格畫很久（第一次畫很多顆星芒、要先做貼圖）時，時鐘不跟著跳過去：
          一格最多只往前走 1/30 秒，多出來的時間從起點扣掉。不然進場動畫的時間
          都花在那幾格上，畫面上只看得到頭尾兩格，像沒播出來。 */
@@ -7690,6 +7712,52 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     setMotionSeq(n => n + 1);
   }, []);
 
+  /** 網頁那層靜止時的樣子由哪些內容決定（動畫的參數不算）：離開動畫頁時跟進來時一樣，就直接用原生手上那張 */
+  stillLookRef.current = () => { try { return JSON.stringify([objects.map(({ mo: _mo, ...o }: any) => o), holes, layout, canvasRatio, imageTransform, maskColor, maskTransform, maskScale, patternType, dotColor, dotGap, dotSize, dotSquash,
+    stripeN, stripeDir, stripeA, stripeB, holeType, customText, holeAngle, linkMode, linkColor, glowMode, holeGlow, holeGlowColor, glowIdle, patternSceneIdentity, backdropSceneFingerprint, lutRevision, fontTick, [moShape.idle, moShape.amp],
+    maskImageState && { ...maskImageState, img: undefined }, photoRegion && { ...photoRegion, photos: photoRegion.photos.map(p => p.src) }], compactSceneValue); } catch { return ''; } };
+  /* 12/22（使用者：進出動畫頁的時候，預覽畫面每個物件會錯位、時機不同）
+     原因：這 0.42 秒以前是兩個系統各自動 —— 遮罩、圖案、文字是網頁那層的動畫，照片是原生每格重畫。切頁那一刻網頁正忙著換面板，
+     網頁的動畫晚幾格才開始、照片已經先走；而且上層圖在原生和網頁之間換手、過場走到一半又拍了一張位置不對的。
+     現在：整張（底色＋照片＋上層圖）在原生同一個圖層裡，只移動那一層（跟兩指縮放同一套）→ 不可能錯開；網頁那層在過場中不顯示。
+     進：上層圖本來就由原生顯示，直接移過去，到定位才換回網頁開始播。
+     出：進來時那張上層圖還能用就直接換上；內容改過（或剛編輯完馬上切頁）就先停在原位拍一張，拍好才一起動 */
+  const slideOnePiece = (entering: boolean): boolean => {
+    const L = nativeLayerRef.current, cv = canvasRef.current, frame = motionFrameRef.current, first = motionStartRectRef.current;
+    if (simple || !creativeSoloRef.current || !L?.canSlide || !cv || !frame || !first || !(first.width > 0) || !(first.height > 0)) return false;
+    const token = slideRef.current = ++slideTokRef.current, look = stillLookRef.current(), ack = overlayAckRef.current;
+    const ready = entering ? ovSideRef.current === 'native' && ack === paintSeqRef.current
+      : ovSideRef.current === 'native' || (!!look && stillKeyRef.current === look && ack > 0 && ack === stillGenRef.current);
+    if (entering && ready) { stillKeyRef.current = look; stillGenRef.current = ack; }
+    motionFrameAnimationRef.current?.cancel();
+    if (previewTimer.current) window.clearTimeout(previewTimer.current);
+    if (entering) {
+      viewPinchRef.current = null; viewTRef.current = { k: 1, tx: 0, ty: 0 }; setViewT(viewTRef.current);
+      motionClockRef.current = 0; setMotionPlaying(true); setMotionSeq(n => n + 1);
+    }
+    const chrome = chromeRef.current; if (chrome) chrome.style.visibility = 'hidden';   // 空格按鈕、輔助線：到定位才出現（不然它先跳到終點）
+    motionTransitionUntilRef.current = 0;   // 這一次要真的畫（照新版面），之後到定位前都不重畫
+    forceFullPreviewRef.current = true;
+    const done = L.slide({ l: first.left, t: first.top, w: first.width, h: first.height }, 420, [0.42, 0, 0.58, 1], () => renderToCanvasRef.current(cv, previewScaleRef.current));
+    forceFullPreviewRef.current = false;
+    motionTransitionUntilRef.current = performance.now() + 2400; setMotionTransitioning(true);
+    const unpin = () => { L.pinned = false; frame.style.transform = ''; };
+    motionFrameAnimationRef.current = { cancel: () => { unpin(); motionFrameAnimationRef.current = null; } };   // 過場中：尺寸改變的那個 effect 不要清掉下面釘住用的 transform
+    if (ready) setOverlaySide('native');
+    else {
+      const r = frame.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) { L.pinned = true; frame.style.transform = `translate(${first.left - r.left}px,${first.top - r.top}px) scale(${first.width / r.width},${first.height / r.height})`; }   // 拍好之前停在原位
+      void captureOverlay(cv, r).then(ok => { if (slideRef.current !== token) return; if (ok) setOverlaySide('native'); else L.fitCancel(); unpin(); });
+    }
+    void done.then(why => {
+      { const g = globalThis as any; (g.__abaiSlides ||= []).push(`${entering ? '進' : '出'}${ready ? '' : '（先拍）'}${why ? '：' + why : ''}`); }
+      if (slideRef.current !== token) return;
+      slideRef.current = 0; motionTransitionUntilRef.current = 0; setMotionTransitioning(false);
+      motionFrameAnimationRef.current?.cancel(); if (chromeRef.current) chromeRef.current.style.visibility = '';
+      if (canvasRef.current) renderToCanvasRef.current(canvasRef.current, previewScaleRef.current);
+    });
+    return true;
+  };
   /* 一進動畫頁就從頭播並回到最小預覽；播放中仍可選取與操作物件。 */
   useLayoutEffect(() => {
     const entering = activeTab === 'motion';
@@ -7705,6 +7773,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 12/12：離開動畫頁的第一格要畫「靜止」的樣子。以前這裡還帶著動畫最後一格的狀態（animRef），
        等下一個 effect 才清掉重畫，所以離開時預覽會先停在動畫那一格、再跳回靜止的樣子 */
     if (!entering) { motionClockRef.current = 0; animRef.current = null; }
+    if (slideOnePiece(entering)) return;
     // FLIP 過渡一開始一定要是完整的場景，不能是 viewport 的圖塊
     forceFullPreviewRef.current=true;
     if(canvasRef.current)renderToCanvasRef.current(canvasRef.current,previewScaleRef.current);

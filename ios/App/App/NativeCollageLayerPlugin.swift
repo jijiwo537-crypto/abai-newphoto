@@ -412,6 +412,19 @@ final class FilmBox { var cg: CGImage? }
     /* 創意拼圖：網頁那層（貼圖、文字、遮罩，照片位置是透明的洞）照 1 倍畫好的一張圖。手勢中疊在照片上、跟照片同一個變形一起動 */
     let overlayLayer: CALayer = { let l = CALayer(); l.isHidden = true; l.contentsGravity = .resize; l.actions = ["contents": NSNull(), "hidden": NSNull(), "frame": NSNull(), "position": NSNull(), "bounds": NSNull()]; return l }()
     var overlayGen = 0
+    /// 上層圖交來時量到的範圍（1 倍）
+    var overlayHome: CGRect = .zero
+    /* 12/22（使用者：進出動畫頁，預覽裡每個物件錯位、時機不同）：上層圖永遠疊在「螢幕上那張」的整張範圍上。
+       整張拼圖換了大小或位置（切分頁、進出動畫頁）時，照片和上層圖在同一個交易裡一起換，不會一個先到、一個後到 */
+    func placeOverlay(_ drawn: CGRect?) {
+        guard camT != nil, let f = drawn, overlayLayer.contents != nil else { return }
+        let h = overlayHome
+        let same = abs(h.minX - f.minX) < 0.5 && abs(h.minY - f.minY) < 0.5 && abs(h.width - f.width) < 0.5 && abs(h.height - f.height) < 0.5
+        let r = same ? h : f
+        if overlayLayer.frame != r { CATransaction.begin(); CATransaction.setDisableActions(true); overlayLayer.frame = r; CATransaction.commit() }
+    }
+    /// 進出動畫頁的過場中、而且畫面是在縮小：先不換成小張的，留著原本那張縮小（清楚），到定位再換
+    var holdDraw = false { didSet { if oldValue && !holdDraw { setNeedsDisplay() } } }
     var screenClip: CGRect? = nil
     /* 12/16 捏合同步（一線 App 做法）：捏合中原生先在同一格用合成器把「已經畫好的那張」移到網頁現在的位置
        （跟網頁那層的 CSS 變形同一個主執行緒更新），清楚的新版畫好後在同一個畫面交易裡換上並重算剩下的位移。
@@ -475,7 +488,8 @@ final class FilmBox { var cg: CGImage? }
 
     /// 把照 from 畫的畫面，用圖層變形對到 to（以圖層中心為錨點）；同時用遮罩把畫面裁回 viewClip（變形不能讓照片跑出拼圖外框）
     func applyCompositor(from: CGRect?, to toIn: CGRect?) {
-        let to: CGRect? = (camT != nil && from != nil) ? from!.applying(camT!) : toIn
+        placeOverlay(from)
+        let to: CGRect? = (camT != nil && from != nil) ? (sceneRect ?? canvasRect ?? from!).applying(camT!) : toIn
         guard let f = from, let t = to, f.width > 0, t.width > 0, anim == nil else { resetCompositor(); return }
         let requested = t.width / f.width
         let x = t.minX - requested * f.minX, y = t.minY - requested * f.minY
@@ -870,6 +884,7 @@ final class FilmBox { var cg: CGImage? }
         let probeT0 = CACurrentMediaTime()
         defer { ABAIStage.value = "原生照片層 draw：結束"; MainGapProbe.note("draw\(cells.count)格", probeT0) }
         Self.dbgInc("draw")
+        if holdDraw { Self.dbgInc("holdSlide"); return }   // 過場到定位時會再排一次
         /* 12/16 re109：交易上屏時，畫面緩衝要等主執行緒那次交易送出才還回來；主執行緒卻卡在這裡等緩衝 → 互等 1 秒。
            → 交易上屏後立刻 flush（見上屏那段），這裡維持 2 格 */
         if inFlight >= 2 { Self.dbgInc("busy"); redrawAfterFlight = true; return }   // 背景還有兩格沒送出：先不畫（drawQueued 保持），做完再補
@@ -1408,7 +1423,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         var o: [String: Any] = ["missFrames": m]; if let r = r { o["recoveredMs"] = r }
         call.resolve(o)
     }
-    @objc func available(_ call: CAPPluginCall) { call.resolve(["available": MTLCreateSystemDefaultDevice() != nil, "anim": true, "colour": true]) }
+    @objc func available(_ call: CAPPluginCall) { call.resolve(["available": MTLCreateSystemDefaultDevice() != nil, "anim": true, "colour": true, "slide": true]) }
     /// 專業測試：同一組參數，原生烤的色表跟網頁烤的（data＝RGBA8 base64）差多少
     @objc func cubeParity(_ call: CAPPluginCall) {
         guard let fx = call.getObject("fx"), let b = call.getString("data"), let web = Data(base64Encoded: b) else { call.reject("參數不對"); return }
@@ -1566,6 +1581,11 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             let begin = (ao["delay"] as? NSNumber).map { CACurrentMediaTime() + $0.doubleValue / 1000 } ?? (CACurrentMediaTime() + (n("start", 0) / 1000 - Date().timeIntervalSince1970))
             if dur > 0, from.a > 0, from.d > 0 { anim = .init(from: from, begin: begin, dur: dur, x1: n("x1", 0.42), y1: n("y1", 0), x2: n("x2", 0.58), y2: n("y2", 1)) } else { animStop = true }
         }
+        let slideMsg: Slide? = call.getObject("slide").flatMap { o in
+            func n(_ k: String) -> Double? { (o[k] as? NSNumber)?.doubleValue }
+            guard let l = n("l"), let t = n("t"), let w = n("w"), let h = n("h"), let dur = n("dur"), w > 0, h > 0, dur > 0 else { return nil }
+            return Slide(id: Int(n("id") ?? 0), from: CGRect(x: l, y: t, width: w, height: h), dur: dur / 1000, x1: n("x1") ?? 0.42, y1: n("y1") ?? 0, x2: n("x2") ?? 0.58, y2: n("y2") ?? 1)
+        }
         let sentAt = (call.getDouble("sentAt") ?? 0), recvAt = Date().timeIntervalSince1970 * 1000
         let qaNoCube = call.getBool("qaNoCube")
         let cam: Cam? = call.getObject("cam").flatMap { o in
@@ -1633,8 +1653,10 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 v.screenClip = stageClip ?? viewClip
                 viewClip = sceneRect ?? canvasRect
                 self.camCfg = c
-                if self.gesture == nil && self.spring == nil && self.jsAgrees(c) { self.camNow = (c.k, c.tx, c.ty); v.camT = Self.camAffine(c.k, c.tx, c.ty, c) }
+                if let s = slideMsg { self.takeSlide(s, v) }
+                if self.slide == nil && self.gesture == nil && self.spring == nil && self.jsAgrees(c) { self.camNow = (c.k, c.tx, c.ty); v.camT = Self.camAffine(c.k, c.tx, c.ty, c) }
             } else if self.fitOn { self.leaveFit(v) }
+            if !fm, let s = slideMsg { self.slideDone(s.id, "notFit") }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             if v.solid?.rect != solid?.rect || v.solid?.color != solid?.color { v.solid = solid; v.setNeedsDisplay() }
@@ -1643,7 +1665,13 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             if let b = backs { v.backs = b.map { (rect: $0.0, color: $0.1) } }
             v.updateStageFill(stageClip, color: solid?.color)
             v.viewClip = viewClip
-            v.canvasRect = canvasRect; v.sceneRect = sceneRect ?? canvasRect; v.moving = moving && !fm; v.syncNow = call.getBool("sync") ?? false
+            v.canvasRect = canvasRect; v.sceneRect = sceneRect ?? canvasRect
+            if self.slide != nil {   // 過場中：新版面的範圍換了，這一格的位置照同一段過場重新對準
+                v.camT = self.slideCam(v)
+                /* 縮小的時候先留著原本那張（比較清楚），到定位再換；放大的時候馬上照新的大小畫 */
+                v.holdDraw = (v.shownCanvas?.width ?? 0) - 0.5 > (v.sceneRect?.width ?? .infinity)
+            }
+            v.moving = moving && !fm; v.syncNow = call.getBool("sync") ?? false
             if !fm { self.takeCam(cam, scene: v.sceneRect, view: v) }
             /* 12/16：位置一變，同一格先用合成器移動螢幕上那張（不等背景重畫） */
             if ABAICollageLayerView.compositorEnabled, v.anim == nil {   // 12/16：位置一變（不只捏合中）同一格就用合成器跟上
@@ -1894,6 +1922,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     private func leaveFit(_ v: ABAICollageLayerView) {
         fitOn = false; fitHave = false; spring?.invalidate(); spring = nil; awaitJS = nil; gesture = nil
+        if let s = slide { stopSlide(); slideDone(s.id, "leaveFit") }
         v.camT = nil; v.screenClip = nil; v.resetCompositor()
         CATransaction.begin(); CATransaction.setDisableActions(true); v.overlayLayer.isHidden = true; CATransaction.commit()
     }
@@ -1933,12 +1962,13 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             try? FileManager.default.removeItem(at: url)
             DispatchQueue.main.async {
                 guard let v = self.view, let img = cg, k > 0, r.width > 0 else { call.resolve(["ok": false]); return }
-                if self.gesture != nil || self.spring != nil { call.resolve(["ok": false, "busy": true]); return }   // 手勢中不換（換了位置會跳）
+                if self.gesture != nil || self.spring != nil || self.slide?.begin != nil { call.resolve(["ok": false, "busy": true]); return }   // 手勢中、過場中不換（換了位置會跳）
                 let c = Cam(on: true, rest: true, k: k, tx: tx, ty: ty, cx: cx, cy: cy, w: 1, h: 1, maxK: 6)
                 let fitR = r.applying(Self.camAffine(k, tx, ty, c).inverted())
                 CATransaction.begin(); CATransaction.setDisableActions(true)
                 if v.overlayLayer.superlayer !== v.layer { v.layer.addSublayer(v.overlayLayer) }
-                v.overlayLayer.contents = img; v.overlayLayer.frame = fitR
+                v.overlayLayer.contents = img; v.overlayLayer.frame = fitR; v.overlayHome = fitR
+                v.placeOverlay(v.shownCanvas)
                 CATransaction.commit()
                 v.overlayGen = gen; self.stat("overlayIn")
                 call.resolve(["ok": true])
@@ -1973,8 +2003,10 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         if show, v.overlayLayer.superlayer !== v.layer { v.layer.addSublayer(v.overlayLayer) }
         v.overlayLayer.isHidden = !show
+        v.placeOverlay(v.shownCanvas)
         CATransaction.commit()
         stat(why)
+        if slide != nil { if show { runSlide() } else { finishSlide("overlayGone") } }   // 上層圖跟照片都在同一層了 → 過場從這一格開始
         /* 原生正在縮放、網頁卻說內容變了（例如拖著物件時第二根手指才放上來）：這張已經是舊的，收手還給網頁 */
         if !show, fitOn, (camCfg?.ov ?? 0) != 0 {
             if gesture != nil { cancelFit("overlayGone") } else if spring != nil { springFinish?() }   // 正在彈回：直接到定位、交回網頁
@@ -1991,6 +2023,67 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             call.resolve()
         }
     }
+    // MARK: 進出動畫頁的過場（12/22）
+    /* 使用者：進出動畫頁時，預覽畫面每個物件會錯位、時機不同。以前這 0.42 秒是兩個系統各自動：
+       網頁那層（遮罩、圖案、文字）跑網頁的動畫、照片由原生每格重畫；網頁正忙著換面板，動畫晚開始、照片先走，每個東西就對不上。
+       現在整張拼圖（照片＋上層圖）在同一個圖層裡，過場只動這一個圖層（跟兩指縮放同一套）→ 任何一格都不可能錯開。
+       上層圖還沒換成原生顯示之前先停在起點，換好的那一格才開始動 */
+    struct Slide { let id: Int; var from: CGRect; let dur: CFTimeInterval; let x1, y1, x2, y2: Double; var begin: CFTimeInterval? = nil }
+    private var slide: Slide?
+    private var slideLink: CADisplayLink?
+    private var slideE: CGFloat = 0
+    private func slideCam(_ v: ABAICollageLayerView) -> CGAffineTransform? {
+        guard let s = slide, let to = v.sceneRect, to.width > 0, to.height > 0 else { return v.camT }
+        let e = slideE, x = s.from.minX + (to.minX - s.from.minX) * e, y = s.from.minY + (to.minY - s.from.minY) * e
+        let a = (s.from.width + (to.width - s.from.width) * e) / to.width, d = (s.from.height + (to.height - s.from.height) * e) / to.height
+        return CGAffineTransform(a: a, b: 0, c: 0, d: d, tx: x - a * to.minX, ty: y - d * to.minY)
+    }
+    private func takeSlide(_ m: Slide, _ v: ABAICollageLayerView) {
+        var s = m
+        /* 上一段還沒跑完又切頁：從螢幕上現在的位置接著走 */
+        if let old = slide, let t = v.camT, let r = v.sceneRect { s.from = r.applying(t); s.begin = nil; stopSlide(); slideDone(old.id, "next") }
+        gesture = nil; spring?.invalidate(); spring = nil; springFinish = nil; awaitJS = nil
+        slide = s; slideE = 0; stat("slides")
+        if !v.overlayLayer.isHidden && v.overlayLayer.contents != nil { DispatchQueue.main.async { [weak self] in self?.runSlide() } }
+        /* 上層圖一直沒來（不該發生）：1 秒後直接到定位，畫面不會卡在起點 */
+        let id = s.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in if let w = self?.slide, w.id == id, w.begin == nil { self?.finishSlide("timeout") } }
+    }
+    private func runSlide() {
+        guard var s = slide, s.begin == nil, view != nil else { return }
+        s.begin = CACurrentMediaTime(); slide = s
+        slideLink?.invalidate()
+        let link = CADisplayLink(target: LinkProxy { [weak self] l in self?.slideTick(l.targetTimestamp) }, selector: #selector(LinkProxy.tick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common); slideLink = link
+    }
+    private func slideTick(_ at: CFTimeInterval) {
+        guard let s = slide, let b = s.begin, let v = view else { stopSlide(); return }
+        let t = min(1, max(0, (at - b) / s.dur))
+        if t >= 1 { finishSlide(""); return }
+        var u = t   // cubic-bezier：解 x(u)=t 再取 y(u)（跟網頁原本的過場同一條曲線）
+        for _ in 0..<8 {
+            let x = 3 * (1 - u) * (1 - u) * u * s.x1 + 3 * (1 - u) * u * u * s.x2 + u * u * u - t
+            let dx = 3 * (1 - u) * (1 - u) * s.x1 + 6 * (1 - u) * u * (s.x2 - s.x1) + 3 * u * u * (1 - s.x2)
+            if abs(dx) < 1e-6 { break }
+            u = min(1, max(0, u - x / dx))
+        }
+        slideE = CGFloat(3 * (1 - u) * (1 - u) * u * s.y1 + 3 * (1 - u) * u * u * s.y2 + u * u * u)
+        v.camT = slideCam(v)
+        v.applyCompositor(from: v.shownCanvas, to: v.shownCanvas); stat("slideFrames")
+    }
+    private func stopSlide() { slideLink?.invalidate(); slideLink = nil; slide = nil; slideE = 0; view?.holdDraw = false }
+    /// 到定位（或中途要交回）：整張停在新版面的位置
+    private func finishSlide(_ why: String) {
+        guard let s = slide else { return }
+        stopSlide()
+        if let v = view, fitOn, let c = camCfg {
+            camNow = (c.k, c.tx, c.ty); v.camT = Self.camAffine(c.k, c.tx, c.ty, c)
+            v.applyCompositor(from: v.shownCanvas, to: v.shownCanvas)
+        }
+        slideDone(s.id, why)
+    }
+    private func slideDone(_ id: Int, _ why: String) { notifyListeners("slideEnd", data: ["id": id, "why": why]) }
     /// 這次兩指不是縮放整張（網頁在調選中的東西）：回到手指放上來之前的樣子
     private func cancelFit(_ why: String) {
         guard fitOn, gesture != nil else { return }
@@ -1998,7 +2091,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         setCam(fitFrom.k, fitFrom.tx, fitFrom.ty); stat("cancel"); fitResult(false, why)
     }
     @objc func fitCancel(_ call: CAPPluginCall) {
-        DispatchQueue.main.async { self.cancelFit("notScene"); call.resolve() }
+        DispatchQueue.main.async { self.finishSlide("cancel"); self.cancelFit("notScene"); call.resolve() }
     }
     static func rubberK(_ raw: CGFloat, _ m: CGFloat) -> CGFloat { raw < 1 ? 1 - (1 - raw) * 0.35 : raw > m ? m + (raw - m) * 0.25 : raw }
     static func rubber(_ v: CGFloat, _ l: CGFloat) -> CGFloat { v > l ? l + (v - l) * 0.35 : v < -l ? -l + (v + l) * 0.35 : v }
@@ -2010,7 +2103,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         stat("minK", Double(10 - k), max: true)
     }
     private func startFit() {
-        guard nativeGestureAllowed, let c = camCfg, c.on, c.fit, let v = view, v.anim == nil, fitHave,
+        guard slide == nil, nativeGestureAllowed, let c = camCfg, c.on, c.fit, let v = view, v.anim == nil, fitHave,
               touchOrder.count == 2, let a = touchPts[touchOrder[0]], let b = touchPts[touchOrder[1]] else { stat("notStarted"); fitResult(false, "notStarted"); return }
         let stage = CGRect(x: c.cx - c.w / 2, y: c.cy - c.h / 2, width: c.w, height: c.h)
         guard stage.contains(a), stage.contains(b) else { stat("outside"); fitResult(false, "outside"); return }
@@ -2144,6 +2237,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             self.view?.purge()
             if let v = self.view { CATransaction.begin(); CATransaction.setDisableActions(true); v.backdropImg.contents = nil; v.backdropBox.removeFromSuperlayer(); CATransaction.commit(); v.backdropSig = ""; v.backdropPlaces = [:]; v.backdropFresh = false }   // 底圖跟著原生層一起拿掉
             self.spatialKey = ""; self.work = nil; self.themeObs?.invalidate(); self.themeObs = nil
+            if let s = self.slide { self.stopSlide(); self.slideDone(s.id, "hide") }
             self.view?.removeFromSuperview()
             self.view = nil
             if let t = self.touchRec { t.view?.removeGestureRecognizer(t); self.touchRec = nil }

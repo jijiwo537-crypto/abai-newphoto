@@ -15,7 +15,9 @@ export const fake = {
   mute: false,
   /** 正在比對：會故意讓網頁自己畫一次，看守的那一段不算這幾格 */
   comparing: false,
-  async available() { return { available: true, anim: false, colour: false }; },
+  async available() { return { available: true, anim: false, colour: false, slide: true }; },
+  /** 測試模擬原生回報事件 */
+  fire(n: string, d: any) { emit(n, d); },
   async show() {}, async animate() {},
   async hide() { fake.hides++; fake.last = null; },
   async update(o: Msg) {

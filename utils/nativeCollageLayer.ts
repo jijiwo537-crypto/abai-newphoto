@@ -105,10 +105,10 @@ let camProvider: (() => LayerCam | null) | null = null;
 export function setLayerCamProvider(fn: (() => LayerCam | null) | null) { camProvider = fn; }
 interface LayerApi {
   show(): Promise<void>;
-  available(): Promise<{ available: boolean; anim?: boolean; colour?: boolean }>;
+  available(): Promise<{ available: boolean; anim?: boolean; colour?: boolean; slide?: boolean }>;
   /** 12/13：跟網頁同一個系統時鐘做位移縮放動畫（m＝從「最後位置」到「起點」的變換，WebView 的 CSS 點；start＝開始時間，Unix 毫秒） */
   animate(o: { a: number; d: number; tx: number; ty: number; start: number; delay?: number; dur: number; x1: number; y1: number; x2: number; y2: number }): Promise<void>;
-  update(o: { cells: LayerCell[]; generation: number; maskedMargin?: number; backs?: Back[]; solid?: Fill; fills?: Fill[]; bleed?: Bleed; whole?: boolean; cubes?: { key: string; size: number; data?: string; own?: Record<string, unknown>; glob?: Record<string, unknown> }[];
+  update(o: { cells: LayerCell[]; generation: number; slide?: SlideMsg; maskedMargin?: number; backs?: Back[]; solid?: Fill; fills?: Fill[]; bleed?: Bleed; whole?: boolean; cubes?: { key: string; size: number; data?: string; own?: Record<string, unknown>; glob?: Record<string, unknown> }[];
     spatial?: SpatialMsg; spatialOff?: boolean; workspace?: { l: number; t: number; r: number; b: number }; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; sync?: boolean; sentAt?: number; scene?: { l: number; t: number; w: number; h: number }; canvas?: { l: number; t: number; r: number; b: number }; cam?: LayerCam }): Promise<{ missing?: string[]; colourFail?: string[] } | void>;
   hide(): Promise<void>;
   overlay?(o: { path: string; gen: number; l: number; t: number; w: number; h: number; k: number; tx: number; ty: number; cx: number; cy: number }): Promise<{ ok: boolean; busy?: boolean }>;
@@ -122,7 +122,10 @@ interface LayerApi {
   addListener(ev: 'drawError', cb: (d: { generation: number; error: string }) => void): Promise<{ remove(): void }>;
   addListener(ev: 'cam', cb: (d: { k: number; tx: number; ty: number }) => void): Promise<{ remove(): void }>;
   addListener(ev: 'fit', cb: (d: { ok: boolean; why: string }) => void): Promise<{ remove(): void }>;
+  addListener(ev: 'slideEnd', cb: (d: { id: number; why: string }) => void): Promise<{ remove(): void }>;
 }
+/** 進出動畫頁的過場：整張拼圖從 l/t/w/h 這個框（CSS 點）移到這一版的新位置，dur 毫秒，曲線同 cubic-bezier */
+type SlideMsg = { id: number; l: number; t: number; w: number; h: number; dur: number; x1: number; y1: number; x2: number; y2: number };
 /** 都是 WebView 的 CSS 點 */
 /** 單一畫面模式的底色塊／照片可以多畫的範圍（CSS 點） */
 type Fill = { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number };
@@ -680,11 +683,12 @@ export class NativeCollageLayer {
         this.listeners.push(handle);
         return true;
       };
-      void api.available().then(r => { if (this.disposed) return; this.canAnim = !!r?.anim; nativeColour = !!r?.colour; }).catch(() => {});
+      void api.available().then(r => { if (this.disposed) return; this.canAnim = !!r?.anim; this.slideOk = !!r?.slide; nativeColour = !!r?.colour; }).catch(() => {});
       /* 12/9 晚：原生照片已經畫在新位置（只是高解析度還在解）→ 先回報「位置到了」：只記位置記號，網頁在等的位置就能挖洞。
          以前要等高解析度也好了才回報「畫好」，放手那次重畫一定等不到，網頁自己多畫一次照片＋再重畫一次（捏合重畫 3 次的來源） */
       void retain(api.addListener('fit', d => { if (this.shown) fitSetter?.(!!d.ok, String(d.why || '')); }));
       void retain(api.addListener('cam', d => { if (!this.shown) return; const g = globalThis as any; g.__abaiNativeCamN = (g.__abaiNativeCamN || 0) + 1; camSetter?.(d.k, d.tx, d.ty); }));
+      void retain(api.addListener('slideEnd', d => { if (d.id === this.slideId) this.slideWait?.(String(d.why || '')); }));
       const placed = retain(api.addListener('placed', d => {
         if (!this.shown || !this.genPaths.has(d.generation)) return;
         this.placedGen = Math.max(this.placedGen, d.generation);
@@ -737,7 +741,7 @@ export class NativeCollageLayer {
       原生手上的鏡頭一直寫著「沒有可用的上層圖」，每次捏合都不接。這裡不管位置有沒有變都把現在的鏡頭送一次，
       原生真的收下才回 true（網頁等到這時候才算「原生接得住」，兩邊的判斷不會不一樣） */
   async syncCam(): Promise<boolean> {
-    if (!this.shown || !this.last || this.disposed || this.endPending || this.pendingAnim || performance.now() < this.animUntil) return false;
+    if (!this.shown || !this.last || this.disposed || this.endPending || this.pendingAnim || this.pinned || performance.now() < this.animUntil) return false;
     const before = this.gen; sendWhy = 'cam'; this.send(this.last.canvas, this.last.cells);
     if (this.gen === before) return false;
     const generation = this.gen;
@@ -845,7 +849,7 @@ export class NativeCollageLayer {
   private follow = () => {
     this.raf = 0;
     if (!this.shown || !this.last) return;
-    if (performance.now() < this.animUntil) { this.raf = requestAnimationFrame(this.follow); return; }   // 原生自己在做過場動畫：不跟網頁量到的（變形中的）位置
+    if (performance.now() < this.animUntil || this.pinned) { this.raf = requestAnimationFrame(this.follow); return; }   // 原生自己在做過場動畫：不跟網頁量到的（變形中的）位置
     const r = this.last.canvas.getBoundingClientRect();
     const key = `${r.left},${r.top},${r.width},${r.height}`;
     if (key !== this.last.key && !this.endPending) { if (gestureNow() && DEFER_MOVE) this.queueMove(r); else { sendWhy = 'follow'; this.send(this.last.canvas, this.last.cells, true, r); } }
@@ -863,7 +867,7 @@ export class NativeCollageLayer {
   /** 12/8 捏合只動鏡頭：網頁那層用 CSS 縮放後馬上呼叫，原生照片同一格就跟上（不用等下一個 rAF 才發現位置變了） */
   track() {
     if (!this.shown || !this.last) return;
-    if (performance.now() < this.animUntil || this.endPending) return;   // 整張重畫延後送的那一格：由那次送出帶新位置，不用舊格子配新位置
+    if (performance.now() < this.animUntil || this.endPending || this.pinned) return;   // 整張重畫延後送的那一格：由那次送出帶新位置，不用舊格子配新位置
     const r = this.last.canvas.getBoundingClientRect();
     if (`${r.left},${r.top},${r.width},${r.height}` !== this.last.key) { if (gestureNow() && DEFER_MOVE) this.queueMove(r); else { sendWhy = 'track'; this.send(this.last.canvas, this.last.cells, true, r); } }
   }
@@ -934,7 +938,7 @@ export class NativeCollageLayer {
     if (this.last && this.last.key !== nkey) moving = true;
     if (moving) {
       if (this.stillTimer) clearTimeout(this.stillTimer);
-      this.stillTimer = window.setTimeout(() => { this.stillTimer = 0; if (this.last && this.shown) { sendWhy = 'still'; this.send(this.last.canvas, this.last.cells); } }, 200);
+      this.stillTimer = window.setTimeout(() => { this.stillTimer = 0; if (this.last && this.shown && !this.pinned) { sendWhy = 'still'; this.send(this.last.canvas, this.last.cells); } }, 200);
     }
     this.last = { canvas, cells: canvasCells, key: nkey, cw: CW, ch: CH, win: reuse ? this.last!.win : win };
     /* 12/13：預覽畫布尺寸一變（工具列伸縮、版面改變）同一格就跟上：ResizeObserver 在排版後、畫面送出前呼叫，
@@ -990,7 +994,8 @@ export class NativeCollageLayer {
     // A solo photo already has a native clip. A second, independently
     // composited CSS rim can replay the previous scale for one frame.
     /* 12/21 第十九輪：創意拼圖（masked）整張由原生畫時也一樣，不要網頁另外畫一圈黑邊 */
-    const nativeEdge = this.lastSolo && !!stage?.dataset.collageEdge
+    /* 12/22：動畫頁、過場中也一樣（那時沒有 data-collage-edge）：整張拼圖自己的範圍跟外面會裁切的容器分開送，過場時才不會被裁在終點的框裡 */
+    const nativeEdge = this.lastSolo && !!stage
       && !this.pendingAnim && performance.now() >= this.animUntil;
     let frameBounds: DOMRect | undefined;
     const maskedMargin = !this.lastSolo && stage?.dataset.collageEdge === 'masked'
@@ -1087,7 +1092,8 @@ export class NativeCollageLayer {
       /* 專業測試：暫時不套色表，量色表在原生 GPU 上的成本 */
       const qa = (globalThis as any).__abaiQANoCube;
       const anim = this.pendingAnim; this.pendingAnim = null;
-      const go = () => update({ ...(anim ? { anim } : {}), ...(qa !== undefined ? { qaNoCube: !!qa } : {}) }).catch(() => {});
+      const slide = this.pendingSlide; this.pendingSlide = null;
+      const go = () => update({ ...(anim ? { anim } : {}), ...(slide ? { slide } : {}), ...(qa !== undefined ? { qaNoCube: !!qa } : {}) }).catch(() => {});
       if (this.showing) enqueue(this.showing.then(go, go));
       else this.lastUpdate = go();
     }
@@ -1198,7 +1204,7 @@ export class NativeCollageLayer {
     cancelAnimationFrame(this.qRaf); this.qRaf = 0; this.queued = null; this.queuedKey = '';
     clearTimeout(this.stillTimer); clearTimeout(this.emptyTimer); clearTimeout(this.animTimer);
     this.stillTimer = this.emptyTimer = this.animTimer = this.animUntil = 0;
-    this.pendingEmpty = null; this.pendingAnim = null; this.animRect = null;
+    this.pendingEmpty = null; this.pendingAnim = null; this.animRect = null; this.pendingSlide = null; this.slideWait?.('hide');
     this.lastRecolour = null; this.lastWeb = null; this.spatial = null;
     this.ro?.disconnect(); this.ro = null; this.roFor = null;
     const g = globalThis as any;
@@ -1217,6 +1223,34 @@ export class NativeCollageLayer {
   /** 12/13 使用者回報「進出動畫頁時遮罩跟底圖時機不同」：原生跟網頁位置以前靠每格量了再送，慢一格。
       改成兩邊各自用系統的動畫（同一個時鐘、同一條曲線、同一個開始時間）—— iOS 的網頁動畫本來就交給系統合成器跑 */
   private canAnim = false;
+  /* 12/22（使用者：進出動畫頁，預覽裡每個物件錯位、時機不同）：整張拼圖（照片＋上層圖）由原生當一張圖移動，見 NativeCollageLayerPlugin 的 Slide */
+  private slideOk = false;
+  /** 過場還在等上層圖：網頁那層暫時釘在起點，這時量到的框不是新版面的位置 → 先不跟 */
+  pinned = false;
+  private pendingSlide: SlideMsg | null = null;
+  private slideId = 0;
+  private slideWait: ((why: string) => void) | null = null;
+  get canSlide() {
+    try { if (localStorage.getItem('abaiMotionOnePiece') === '0' || localStorage.getItem('abaiNativeGesture') === '0') return false; } catch { /* 無痕 */ }
+    return this.isSolo && this.slideOk && !this.spatial && !!this.api?.overlayShow;
+  }
+  /** 從 from 這個框（現在螢幕上的位置）移到新版面。paint＝照新版面畫一次，新位置和過場在同一則訊息送出。
+      原生到定位時完成（沒接到、收掉、逾時也會完成，附原因） */
+  slide(from: { l: number; t: number; w: number; h: number }, dur: number, c: [number, number, number, number], paint: () => void): Promise<string> {
+    const id = ++this.slideId;
+    this.pinned = false;
+    this.slideWait?.('next');
+    const done = new Promise<string>(resolve => {
+      const fin = (why: string) => { clearTimeout(timer); if (this.slideWait === fin) this.slideWait = null; resolve(why); };
+      const timer = window.setTimeout(() => fin('timeout'), dur + 1600);
+      this.slideWait = fin;
+    });
+    this.pendingSlide = { id, ...from, dur, x1: c[0], y1: c[1], x2: c[2], y2: c[3] };
+    paint();
+    if (this.pendingSlide && this.last && this.shown) { sendWhy = 'slide'; this.send(this.last.canvas, this.last.cells); }
+    if (this.pendingSlide) { this.pendingSlide = null; this.slideWait?.('notSent'); }
+    return done;
+  }
   private pendingAnim: { a: number; d: number; tx: number; ty: number; start: number; delay: number; dur: number; x1: number; y1: number; x2: number; y2: number } | null = null;
   private animUntil = 0;
   private animRect: DOMRect | null = null;
