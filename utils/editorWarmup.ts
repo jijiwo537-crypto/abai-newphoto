@@ -8,10 +8,12 @@ const fingers = new Set<number>();
 let running = false;
 let smooth = 0;
 let lastFrame = 0;
+let steady30 = 0;
 
 function reset() {
   smooth = 0;
   lastFrame = 0;
+  steady30 = 0;
 }
 function down(e: PointerEvent) { fingers.add(e.pointerId); reset(); }
 function up(e: PointerEvent) { fingers.delete(e.pointerId); reset(); }
@@ -39,7 +41,11 @@ function frame(t: number) {
     if (waiting[i].foreground()) waiting.splice(i, 1)[0].resume();
   }
   if (!waiting.length) { reset(); running = false; return; }
-  smooth = !blocked() && lastFrame && t - lastFrame <= 22 ? smooth + 1 : 0;
+  // 低耗電時 WebKit 有時固定在 30 Hz，不能讓預載永遠等不到兩格。
+  const dt = t - lastFrame;
+  const free = !blocked() && lastFrame > 0;
+  steady30 = free && dt >= 29 && dt <= 37 ? steady30 + 1 : 0;
+  smooth = free && (dt <= 22 || steady30 >= 5) ? smooth + 1 : 0;
   lastFrame = t;
   if (smooth < 2) { requestAnimationFrame(frame); return; }
   // 先讓當前畫格送出，再確認這段期間沒有新手勢。

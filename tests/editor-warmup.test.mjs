@@ -29,4 +29,8 @@ test('背景工作依序取得空檔，長幀和觸碰重置計時，前景不�
   await frame(209); await frame(226); await frame(243);
   await Promise.all([a,b,c]);
   assert.deepEqual(order, [3, 1, 2]);
+  const lowPower = editorTurn().then(() => order.push(4));
+  for (let i = 1; i <= 7; i++) await frame(243 + i * 33);
+  assert.deepEqual(order, [3, 1, 2, 4]);
+  await lowPower;
 });
