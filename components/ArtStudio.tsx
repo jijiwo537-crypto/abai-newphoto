@@ -116,7 +116,7 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
    // 手機上照片太大先縮到安全尺寸（見 utils/exportLimits）：畫布超過上限是空的、存檔會閃退
    const im2=await safeImage(im,MOBILE_MAX_PIXELS);if(cancelled){im2.removeAttribute("src");return;}try{
    const im=im2;image.current=im;invalidateTracking();setDimensions({w:im.naturalWidth,h:im.naturalHeight});
-   for(const c of [asciiCanvas.current!,trackingCanvas.current!]){c.width=im.naturalWidth;c.height=im.naturalHeight;}setReady(true);
+   setReady(true);
   }catch(e){setError(String(e));}};
   im.onerror=()=>{if(!cancelled)setError('照片無法讀取，請重新選擇。');};im.src=src;
   /* 12/14 實機：離開藝術效果後這張照片（1200 萬像素解碼 47MB）一直留著（回主頁後還佔），之後開 4800 萬像素就容易頂到網頁程序上限。
@@ -129,13 +129,37 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
  const draw=useCallback((original=false)=>{
   if(!ready)return;
   const im=image.current;if(!im||!vector.current)return;
-  const c=(effect==='ascii'?asciiCanvas.current:trackingCanvas.current)!.getContext('2d')!;
+  // 顯示和匯出共用同一張原尺寸畫布。沒有顯示的後端不保留整張像素。
+  const release = (canvas: HTMLCanvasElement | null) => {
+   if (canvas && (canvas.width || canvas.height)) canvas.width = canvas.height = 0;
+  };
+  const raster = (canvas: HTMLCanvasElement) => {
+   if (canvas.width !== im.naturalWidth) canvas.width = im.naturalWidth;
+   if (canvas.height !== im.naturalHeight) canvas.height = im.naturalHeight;
+   return canvas.getContext('2d')!;
+  };
   if(drawn.current.source!==im)drawn.current={source:im,raster:'',vector:''};
  const rasterKey=JSON.stringify(original?['original',effect]:effect==='ascii'?['ascii',settings.background]:['tracking',...['materials','zones','count','size','sizeVariation','pixels','blur','seed','nodeSeed','variation','imageOpacity','detection','threshold','circles','minDistance','maxRadius','minRadius','shapes'].map(k=>tracking[k])]);
   if(drawn.current.raster!==rasterKey){
-   if(original||effect==='ascii'){c.fillStyle='#080808';c.fillRect(0,0,im.width,im.height);if(original||settings.background)c.drawImage(im,0,0);}
-   else if(trackingGpu.current&&paintTrackingMaterials(trackingGpu.current,im,tracking)){trackingGpu.current.style.display='block';trackingCanvas.current!.style.visibility='hidden';}
-   else{if(trackingGpu.current)trackingGpu.current.style.display='none';trackingCanvas.current!.style.visibility='visible';renderTracking(c,im,.6,{...tracking,rasterOnly:true});}
+   const ascii = asciiCanvas.current!, tracking2d = trackingCanvas.current!, gpu = trackingGpu.current;
+   if (original || effect === 'ascii') {
+    release(gpu);
+    release(effect === 'ascii' ? tracking2d : ascii);
+    const c = raster(effect === 'ascii' ? ascii : tracking2d);
+    c.fillStyle='#080808';c.fillRect(0,0,im.width,im.height);
+    if(original||settings.background)c.drawImage(im,0,0);
+   } else {
+    release(ascii);
+    if (gpu && paintTrackingMaterials(gpu,im,tracking)) {
+     release(tracking2d);
+     gpu.style.display='block';tracking2d.style.visibility='hidden';
+    } else {
+     if(gpu)gpu.style.display='none';
+     release(gpu);
+     tracking2d.style.visibility='visible';
+     renderTracking(raster(tracking2d),im,.6,{...tracking,rasterOnly:true});
+    }
+   }
    drawn.current.raster=rasterKey;
   }
   if(original||effect==='ascii'){if(trackingGpu.current)trackingGpu.current.style.display='none';trackingCanvas.current!.style.visibility='visible';}
@@ -148,11 +172,14 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
   if(effect==='ascii')syncVector();
  },[ready,effect,settings,tracking]);
  const paintLatest=useRef({draw,compare});
+ const lastEffect=useRef(effect);
  useLayoutEffect(()=>{
   // 只有一條繪製佇列：滑桿新來的值直接蓋掉還沒畫的設定，不會取消已經準備好要畫的那一格
   paintLatest.current={draw,compare};
+  // 切換後端時在瀏覽器顯示前填好新畫布，避免露出空白一格。
+  if(lastEffect.current!==effect){lastEffect.current=effect;draw(compare);return;}
   if(!frame.current)frame.current=requestAnimationFrame(()=>{frame.current=0;const next=paintLatest.current;next.draw(next.compare);});
- },[draw,compare]);
+ },[draw,compare,effect]);
  useEffect(()=>()=>cancelAnimationFrame(frame.current),[]);
  const updateTracking=(key:string,value:any)=>setTracking(s=>({...s,[key]:value}));
  const randomizeFeedback=(button:HTMLButtonElement)=>{
