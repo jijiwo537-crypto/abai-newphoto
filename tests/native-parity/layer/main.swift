@@ -4,7 +4,8 @@
 
    layer <資料夾> <作品…>            每種作品比一次
    檢查：① 位置、順序、顏色（容許縮圖演算法不同造成的細微差） ② 照片邊、遮罩邊有沒有縫（底色換成洋紅，一個像素都不能露）
-         ③ 放大著送同一份資料，換回一倍後位置一點都不能變、畫出來一模一樣 */
+         ③ 放大著送同一份資料，換回一倍後位置一點都不能變、畫出來一模一樣（有整體特效時：光暈、雜訊也要留在照片上）
+         ④ 有整體特效時：照片格子外（底色、間隔）一個像素都不能被特效動到 */
 import UIKit
 import Capacitor
 import CoreImage
@@ -54,6 +55,21 @@ func diff(_ a: Pic, _ b: Pic) -> Diff {
         if d > r.maxd { r.maxd = d; r.at = "\((i / 4) % a.w),\(i / 4 / a.w)" }
     }
     r.mean = Double(sum) / Double(a.w * a.h); return r
+}
+/// 清楚程度：相鄰像素差的總和（差 4 階以內不算，那是防止色階斷層的細微抖動）；16×16 一塊的平均色差多少（看整片顏色、光暈位置）
+func sharpness(_ p: Pic) -> Double {
+    var s = 0
+    for y in 1..<p.h { for x in 1..<p.w { let i = (y * p.w + x) * 4 + 1, v = Int(p.px[i]); s += max(0, abs(v - Int(p.px[i - 4])) - 4) + max(0, abs(v - Int(p.px[i - p.w * 4])) - 4) } }
+    return Double(s)
+}
+func blockDiff(_ a: Pic, _ b: Pic) -> (Double, String) {
+    var mx = 0.0, at = ""
+    for y in stride(from: 0, through: a.h - 16, by: 16) { for x in stride(from: 0, through: a.w - 16, by: 16) { for k in 0..<3 {
+        var s = 0
+        for j in 0..<16 { for i in 0..<16 { let q = ((y + j) * a.w + x + i) * 4 + k; s += Int(a.px[q]) - Int(b.px[q]) } }
+        let v = abs(Double(s)) / 256; if v > mx { mx = v; at = "\(x),\(y)" }
+    } } }
+    return (mx, at)
 }
 func diffPic(_ a: Pic, _ b: Pic, _ gain: Int) -> Pic {
     var o = a; for i in 0..<o.px.count { o.px[i] = i % 4 == 3 ? 255 : UInt8(min(255, abs(Int(a.px[i]) - Int(b.px[i])) * gain)) }; return o
@@ -122,6 +138,7 @@ func mapped(_ p: [String: Any], _ t: CGAffineTransform) -> [String: Any] {
     for k in ["solid", "canvas"] { if let a = p[k] as? [String: Any] { o[k] = mapBox(a, ["l", "r"], ["t", "b"], fx, fy) } }
     if let a = p["bleed"] as? [String: Any] { o["bleed"] = mapBox(a, ["l", "r", "fl", "fr"], ["t", "b", "ft", "fb"], fx, fy) }
     if let a = p["scene"] as? [String: Any] { o["scene"] = mapBox(mapBox(a, ["l"], ["t"], fx, fy), ["w"], ["h"], sc, sc) }
+    if let a = p["spatial"] as? [String: Any] { o["spatial"] = mapBox(a, ["l", "r"], ["t", "b"], fx, fy) }   // w、h 是工作複本的像素數，不是位置
     return o
 }
 func recolour(_ p: [String: Any]) -> [String: Any] {
@@ -169,6 +186,7 @@ func quantised(_ p: [String: Any]) -> [String: Any] {
     for k in ["solid", "canvas"] { if let a = p[k] as? [String: Any] { o[k] = mapBox(a, ["l", "r"], ["t", "b"], q64, q64) } }
     if let a = p["bleed"] as? [String: Any] { o["bleed"] = mapBox(a, ["l", "r", "fl", "fr"], ["t", "b", "ft", "fb"], q64, q64) }
     if let a = p["scene"] as? [String: Any] { o["scene"] = mapBox(a, ["l", "w"], ["t", "h"], q64, q64) }
+    if let a = p["spatial"] as? [String: Any] { o["spatial"] = mapBox(a, ["l", "r"], ["t", "b"], q64, q64) }
     return o
 }
 
@@ -190,13 +208,40 @@ for name in args.dropFirst(2) { autoreleasepool {
     let st = Stage(size: size, k: k, px: px)
     guard let nat = st.show(payload) else { print("✗ \(name)：原生沒有畫好（\(st.errors.joined(separator: "；"))，畫了 \(st.frames) 格）"); bad += 1; return }
     let got = over(web, nat), r = diff(got, want), n = Double(W * H)
-    let ok = r.mean < 1.2 && Double(r.over24) < n * 0.002 && st.errors.isEmpty && st.missing.isEmpty
+    /* 特效（作品名稱 fx- 開頭，見 scene/fx.cjs）：看平均、一塊一塊的顏色、清楚程度（按著＝放手＝這一張，原生只有一套畫法）。
+       單張照片的特效網頁和原生各自在不同解析度算，雜訊粗細不同 → 只比顏色；柔光ll 的亮部門檻看整張亮度分布，邊界會挪一點 → 容許多一點 */
+    let effect = name.hasPrefix("fx-"), all = payload["spatial"] != nil, own = (payload["cells"] as? [[String: Any]] ?? []).contains { $0["optics"] != nil }
+    let bk = effect ? blockDiff(got, want) : (0, ""), clear = effect ? sharpness(got) / max(1, sharpness(want)) : 1
+    if effect { print("  \(name)：一塊最多差 \(String(format: "%.1f", bk.0))（\(bk.1)）、清楚程度 \(String(format: "%.0f", clear * 100))%\(all ? "" : "（整體沒有特效）")") }
+    /* 噪點圖樣每次開 App 重新亂數（網頁也是），逐點一定不同 → 只比一塊一塊的顏色和清楚程度；馬賽克、切片的一塊邊界會差一個像素 */
+    let grain = name.contains("noise"), blocky = name.contains("Mosaic") || name.contains("Slice")
+    let ok = (effect ? r.mean < (grain ? 20 : 2.5) && bk.0 < (blocky ? 26 : name.contains("ExposureSpill") || grain ? 14 : 8) && (own || (clear > 0.9 && clear < 1.11)) : r.mean < 1.2 && Double(r.over24) < n * 0.002) && st.errors.isEmpty && st.missing.isEmpty
     print("\(ok ? "✓" : "✗") \(name)：\(W)x\(H) 平均差 \(String(format: "%.3f", r.mean))，差超過 8 的 \(String(format: "%.3f", Double(r.over8) / n * 100))%、超過 24 的 \(String(format: "%.4f", Double(r.over24) / n * 100))%，最大 \(r.maxd)（\(r.at)）\(st.errors.isEmpty ? "" : "，錯誤 \(st.errors.prefix(2))")")
     if !ok { bad += 1 }
     /* 空格子、滿版沒有照片的地方本來就看得到底色：只比「換底色前後」有沒有不一樣 */
     let emptyCells = name.contains("empty")
+    /* ④ 特效只能動照片那幾格：把同一份資料的整體特效拿掉再畫一次，照片格子外要一模一樣 */
+    if all, let cells = payload["cells"] as? [[String: Any]] {
+        var bare = payload; bare["spatial"] = nil; bare["spatialOff"] = true; bare["generation"] = 12
+        if let plain = st.show(bare) {
+            var inside = [Bool](repeating: false, count: W * H)
+            let e = { (v: CGFloat) -> Int in Int((v * k + 0.001).rounded()) }
+            for c in cells { for y in max(0, e(num(c["t"])))..<min(H, e(num(c["b"]))) { for x in max(0, e(num(c["l"])))..<min(W, e(num(c["r"]))) { inside[y * W + x] = true } } }
+            var outN = 0, changed = 0, at = ""
+            for i in 0..<(W * H) {
+                let d = max(abs(Int(plain.px[i * 4]) - Int(nat.px[i * 4])), abs(Int(plain.px[i * 4 + 1]) - Int(nat.px[i * 4 + 1])), abs(Int(plain.px[i * 4 + 2]) - Int(nat.px[i * 4 + 2])))
+                if inside[i] { if d > 2 { changed += 1 } } else if d > 0 { outN += 1; if at.isEmpty { at = "\(i % W),\(i / W)" } }
+            }
+            let ok4 = outN == 0 && changed > 0   // 平滑的測試照片上朦朧、VHS 變化很小，有變就算
+            print("\(ok4 ? "✓" : "✗") \(name)｜特效只動照片：格子外變了 \(outN) 個像素\(at.isEmpty ? "" : "（\(at)）")，格子裡變了 \(changed * 100 / (W * H))%")
+            if !ok4 { bad += 1 }
+        } else { print("✗ \(name)：拿掉特效後沒有畫好 \(st.errors)"); bad += 1 }
+        payload["generation"] = 13
+        guard let again = st.show(payload) else { print("✗ \(name)：特效加回來沒有畫好 \(st.errors)"); bad += 1; return }
+        let back = diff(again, nat); if back.maxd > 0 { print("✗ \(name)：特效拿掉再加回來畫面差 \(back.maxd)（\(back.at)）"); bad += 1 }
+    }
     /* ② 縫：真正的螢幕倍率（3 倍、2 倍）、畫面左上角在小數位置，底色換成洋紅再畫一次，拼圖範圍內一個像素都不能露 */
-    if !emptyCells {
+    if !emptyCells, !all {   // 有整體特效時底色也是特效的來源（光、雜訊會取到旁邊的底色），換底色本來就會變；沒有特效的同一種版面已經查過縫
         for (scale, left, top) in [(CGFloat(3), CGFloat(16), CGFloat(195.328125)), (3, 15.671875, 79.25), (2, 16.328125, 129.40625)] {
             let sw = Int((size.width + left * 2) * scale), sh = Int((size.height + top + 40) * scale), full = CGSize(width: CGFloat(sw) / scale, height: CGFloat(sh) / scale)
             var moved = mapped(payload, CGAffineTransform(translationX: left, y: top))

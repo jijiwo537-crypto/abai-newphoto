@@ -14,7 +14,7 @@ export type InspectTiledOriginal = (path: string, blob: Blob, size: { width: num
 export const TILE_MAX_SIDE = 4096, TILE_MAX_PIXELS = 16_000_000;
 
 type AssembleApi = { assembleTiles(o: { width: number; height: number; p3: boolean; format: string; quality: number; tiles: { path: string; x: number; y: number }[];
-  cells?: ExportCell[]; cubes?: { key: string; size: number; data: string }[]; spatial?: NativeExportSpatial }): Promise<{ path: string }>; remove(o: { path: string }): Promise<unknown> };
+  cells?: ExportCell[]; cubes?: { key: string; size: number; data: string }[]; spatial?: NativeExportSpatial; globalFx?: Record<string, number> }): Promise<{ path: string }>; remove(o: { path: string }): Promise<unknown> };
 /** 整體柔光／光暈（12/7 B 階段）：整張拼圖（長邊 800、已套整體顏色）的 RGBA8 base64＋特效參數；原生算光暈層疊在照片上（跟原生照片層預覽同一套） */
 export type NativeExportSpatial = { fx: Record<string, number>; w: number; h: number; data: string };
 /** 照片交給原生合成（P5）時，每一塊收到的照片格子（成品像素座標）。null＝這次不交給原生 */
@@ -89,7 +89,7 @@ async function tileFile(t: { x: number; y: number; w: number; h: number }, margi
           let gid = photos.seamIds.get(gk); if (gid === undefined) { gid = photos.seamIds.size + 1; photos.seamIds.set(gk, gid); }
           g2.seam = { ...cell.seam, g: gid, ex: cell.seam.ex + win.x, ey: cell.seam.ey + win.y };
         }
-        const k = [g2.path, g2.l, g2.t, g2.r, g2.b, g2.ix, g2.iy, g2.iw, g2.ih, g2.cube, g2.optics ? JSON.stringify(g2.optics) : '', g2.seam ? `${g2.seam.g}:${g2.seam.ex.toFixed(3)},${g2.seam.ey.toFixed(3)}` : ''].map(v => typeof v === 'number' ? v.toFixed(3) : v).join('|');
+        const k = [g2.path, g2.l, g2.t, g2.r, g2.b, g2.ix, g2.iy, g2.iw, g2.ih, g2.cube, g2.gcube, g2.optics ? JSON.stringify(g2.optics) : '', g2.seam ? `${g2.seam.g}:${g2.seam.ex.toFixed(3)},${g2.seam.ey.toFixed(3)}` : ''].map(v => typeof v === 'number' ? v.toFixed(3) : v).join('|');
         if (!photos.seen.has(k)) { photos.seen.add(k); photos.cells.push(g2); }
       }
     }
@@ -145,13 +145,14 @@ export async function exportTiled(W: number, H: number, margin: number, render: 
       if (p3 === null) p3 = f.p3; else if (p3 !== f.p3) return null;   // 每一塊的色彩空間一定要一樣
       await new Promise(r => setTimeout(r, 0));   // 每塊之間讓畫面喘口氣（「儲存中」的轉圈不會卡住）
     }
+    const cubeKeys = photos ? [...new Set(photos.cells.flatMap(c => [c.cube, c.gcube]).filter((k): k is string => !!k))] : [];
     const extra: { cells?: ExportCell[]; cubes?: { key: string; size: number; data: string }[]; spatial?: NativeExportSpatial; globalFx?: Record<string, number> } = photos ? {
       cells: photos.cells,
-      cubes: [...new Set(photos.cells.map(c => c.cube).filter((k): k is string => !!k))].map(exportCube).filter((c): c is NonNullable<typeof c> => !!c),
+      cubes: cubeKeys.map(exportCube).filter((c): c is NonNullable<typeof c> => !!c),
       ...(nativeSpatial ? { spatial: nativeSpatial } : {}),
       ...(nativeSeries ? { globalFx: nativeSeries } : {}),   // 12/9 ④：整體一般特效，原生套在拼好的整張上
     } : {};
-    if (photos && extra.cubes!.length !== new Set(photos.cells.map(c => c.cube).filter(Boolean)).size) { lastTiledFailure = '原生合成照片：色表不見了'; return null; }
+    if (photos && extra.cubes!.length !== cubeKeys.length) { lastTiledFailure = '原生合成照片：色表不見了'; return null; }
     const r = await api.assembleTiles({ width: W, height: H, p3: !!p3, format, quality, tiles: done, ...extra });
     (window as any).__abaiFxPath = (r as any)?.fxPath || '';   // 12/9 診斷：整體特效走整張／分條／退回 4096
     done.length = 0;   // 原生拼好後自己刪掉每一塊

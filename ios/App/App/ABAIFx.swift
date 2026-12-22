@@ -19,6 +19,8 @@ final class ABAIFx {
     private var library: MTLLibrary?
     private var vertexFn: MTLFunction?
     private var renderPipes: [String: MTLRenderPipelineState] = [:]
+    /// 拼圖的整張特效、單張特效、修圖預覽、存檔各在自己的佇列用這個引擎：程式表和色階圖要上鎖，不然同時讀寫會閃退
+    private let lock = NSLock()
     private var flipPipe: MTLComputePipelineState?
     private var sampler: MTLSamplerState?
     private(set) var setupError: String?
@@ -47,6 +49,7 @@ final class ABAIFx {
 
     private func pipeline(_ name: String, _ format: MTLPixelFormat) throws -> MTLRenderPipelineState {
         let key = "\(name)|\(format.rawValue)"
+        lock.lock(); defer { lock.unlock() }
         if let p = renderPipes[key] { return p }
         guard let d = device, let lib = library, let fn = lib.makeFunction(name: name) else { throw NSError(domain: "ABAIFx", code: 1, userInfo: [NSLocalizedDescriptionKey: "找不到 \(name)"]) }
         let pd = MTLRenderPipelineDescriptor()
@@ -96,7 +99,11 @@ final class ABAIFx {
     }
 
     /// 低保真的色階圖（網頁 lowfiLut 修補後的 1024² 圖，第 0 列＝上緣、照原樣上傳；App 裡從 public/native/lowfi-lut.png 載入）
-    var lowfiAtlas: MTLTexture?
+    var lowfiAtlas: MTLTexture? {
+        get { lock.lock(); defer { lock.unlock() }; return atlas }
+        set { lock.lock(); atlas = newValue; lock.unlock() }
+    }
+    private var atlas: MTLTexture?
     func makeAtlas(_ rgba: [UInt8], _ w: Int, _ h: Int) -> MTLTexture? {
         let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false)
         td.usage = .shaderRead; td.storageMode = .shared

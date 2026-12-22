@@ -45,5 +45,16 @@ const BASE = process.env.BASE_URL || 'http://127.0.0.1:4321/';
     say(!up && Math.hypot(h1.x - h0.x, h1.y - h0.y) > 10 && !t.errs.length, `solo-left-multi｜已選中的圖案按住 0.5 秒再拖：圖案移動 ${Math.hypot(h1.x - h0.x, h1.y - h0.y).toFixed(0)}、沒有拿起照片${t.errs.length ? '｜程式錯誤 ' + t.errs[0] : ''}`);
     await t.close();
   }
+  { /* 剛按下去主執行緒就卡住 0.45 秒（手機忙的時候），這段時間手指已經開始拖：要當成拖照片，不能變成拿起照片 */
+    const t = await open('solo-left-multi'), at = await t.find('plain');
+    const lifted = await t.p.evaluate(({ x, y }) => new Promise(done => {
+      const el = document.elementFromPoint(x, y), pe = (type, px, py) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: 71, isPrimary: true, buttons: type === 'pointerup' ? 0 : 1 }));
+      let seen = false; const look = () => { seen = seen || !!document.querySelector('[data-creative-swap-thumbnail]'); };
+      pe('pointerdown', x, y); const t0 = performance.now(); while (performance.now() - t0 < 450);   // 卡住
+      setTimeout(() => { let i = 0; const step = () => { look(); if (++i <= 14) { pe('pointermove', x + 15 + 3 * i, y + 10 + 2 * i); requestAnimationFrame(step); } else setTimeout(() => { look(); pe('pointerup', x + 57, y + 38); setTimeout(() => done(seen), 300); }, 250); }; step(); }, 0);
+    }), at);
+    say(!lifted && !t.errs.length, `solo-left-multi｜按下去剛好卡住 0.45 秒、手指在拖：${lifted ? '卻拿起了照片' : '沒有誤認成長按'}${t.errs.length ? '｜程式錯誤 ' + t.errs[0] : ''}`);
+    await t.close();
+  }
   await b.close(); console.log(bad ? `✗ 長按照片：${bad} 項沒過` : '長按照片：都過'); process.exit(bad ? 1 : 0);
 })();

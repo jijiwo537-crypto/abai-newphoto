@@ -18,6 +18,7 @@ import { seamGeometry, seamImageTransform } from './seamGeometry';
 import { ADJUST_KEYS, bakePhotoFxLut, bakePhotoFxLutAsync, getLoadedLut, hasPhotoFx, type PhotoFx } from './photoFx';
 import { supportsSceneColour } from './photoSceneColour';
 import { FX_DEFS, hasActiveFx } from './glEffects';
+import { GLOW_FX_IDS } from './glowFx';
 
 /* 12/15 捏合同步偵錯（使用者：創意拼圖放大縮小時照片跟網頁那層對不上，很嚴重但難重現）。
    移動中每次送原生都記「第幾版、何時、畫布框」，原生回報每版真正上屏的時間；手勢停 0.6 秒後對帳：
@@ -105,7 +106,8 @@ let camProvider: (() => LayerCam | null) | null = null;
 export function setLayerCamProvider(fn: (() => LayerCam | null) | null) { camProvider = fn; }
 interface LayerApi {
   show(): Promise<void>;
-  available(): Promise<{ available: boolean; anim?: boolean; colour?: boolean; slide?: boolean }>;
+  /** series＝原生的特效引擎開得起來：「全部照片」的一般特效／漏光／噪點／暗角由原生直接算在拼好的整張上 */
+  available(): Promise<{ available: boolean; anim?: boolean; colour?: boolean; slide?: boolean; series?: boolean }>;
   /** 12/13：跟網頁同一個系統時鐘做位移縮放動畫（m＝從「最後位置」到「起點」的變換，WebView 的 CSS 點；start＝開始時間，Unix 毫秒） */
   animate(o: { a: number; d: number; tx: number; ty: number; start: number; delay?: number; dur: number; x1: number; y1: number; x2: number; y2: number }): Promise<void>;
   update(o: { cells: LayerCell[]; generation: number; slide?: SlideMsg; maskedMargin?: number; backs?: Back[]; solid?: Fill; fills?: Fill[]; bleed?: Bleed; whole?: boolean; cubes?: { key: string; size: number; data?: string; own?: Record<string, unknown>; glob?: Record<string, unknown> }[];
@@ -134,10 +136,13 @@ export type LayerCell = { part?: 0 | 1 | 2; gcube?: string; dim?: boolean; path:
 /** 挖透明那幾層原本的底色（CSS 點、sRGB 0～255），外層在前 */
 type Back = { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number; ca: number };
 /** 整體特效（P3 第四段）送給原生的：work＝工作複本的鍵；data 只在這個鍵第一次送；l/t/r/b＝整張拼圖在畫面上的範圍（CSS 點） */
-type SpatialMsg = { work: string; fxKey: string; fx: Record<string, number>; l: number; t: number; r: number; b: number; w?: number; h?: number; data?: string; hybrid?: boolean };
+type SpatialMsg = { work: string; fxKey: string; fx: Record<string, number>; l: number; t: number; r: number; b: number; w?: number; h?: number; data?: string; hybrid?: boolean; series?: boolean };
 /** 呼叫端交來的整體特效：rect＝整張拼圖在主畫布上的範圍（主畫布像素，放大時會超出畫布）；working＝要的時候才做工作複本（長邊 ≤800、已套整體顏色、sRGB） */
-export type LayerSpatial = { work: string; fx: Record<string, number>; rect: { l: number; t: number; r: number; b: number }; hybrid?: boolean; hybridWork?: string;
+/* series＝原生自己把照片拼好、在螢幕解析度上算這個特效（VHS、低保真、漏光、噪點、暗角…）：不用工作複本，網頁只交參數 */
+export type LayerSpatial = { work: string; fx: Record<string, number>; rect: { l: number; t: number; r: number; b: number }; hybrid?: boolean; hybridWork?: string; series?: boolean;
   working: (hybrid: boolean) => { w: number; h: number; data: Uint8ClampedArray } | null };
+/** 只換色表／特效參數時的「全部照片」設定：colour＝逐點顏色、spatial＝柔光類、series＝原生直接算在整張上的特效 */
+export type LayerGlobal = { colour: PhotoFx | null; spatial: Record<string, number> | null; series?: Record<string, number> | null };
 /** 主畫布像素座標（還沒換成畫面座標） */
 type CanvasCell = { part?: 0 | 1 | 2; gcube?: string; dim?: boolean; gk?: string; src?: string; path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string; optics?: Record<string, number>; seam?: { g: number; ex: number; ey: number; ew: number; eh: number; el: number; et: number; er: number; eb: number } };
 
@@ -196,6 +201,10 @@ function startWanted() {
 export function setCoarseCube(on: boolean) { coarseCube = on; }
 /** 原生能自己算顏色（App 回報 available().colour）；'abaiNativeColour'='0' 可關回網頁烤色表 */
 let nativeColour = false;
+/** 「全部照片」的特效能不能交給原生直接算在拼好的整張上。原生說開不起來、或真的畫失敗過 → 這次開 App 都改回網頁畫；
+    測試開關 abaiNativeCollageSeries = '0' 可以關掉 */
+let seriesBroken = false;
+export const nativeSeriesOk = () => { if (seriesBroken) return false; try { return localStorage.getItem('abaiNativeCollageSeries') !== '0'; } catch { return true; } };
 const nativeColourOn = () => { try { return localStorage.getItem('abaiNativeColour') !== '0'; } catch { return true; } };
 const specFail = new Set<string>();
 /** 只留逐點顏色的參數（鍵排序）：同一組調整同一個鍵 */
@@ -255,6 +264,9 @@ export function splitPhotoOptics(fx: PhotoFx | undefined): { colour: PhotoFx; op
     }
     if (!Object.keys(params).length) return null;
     if (hasPhotoFx(colour as PhotoFx) && !supportsSceneColour(colour as PhotoFx)) return null;
+    /* 發光類＋別的一般特效＋調色三樣都有（只有以前的草稿才可能，現在一次只能開一種）：順序是「光 → 調色 → 其他特效」要分三段算，交回網頁 */
+    const on = FX_DEFS.filter(d => params[d.id] > 0).map(d => d.id), glow = on.filter(id => GLOW_FX_IDS.includes(id)).length;
+    if (glow && glow < on.length && hasPhotoFx(colour as PhotoFx)) return null;
     return { colour: colour as PhotoFx, optics: params };
   }
   const colour: Record<string, unknown> = {}, optics: Record<string, number> = {};
@@ -294,6 +306,11 @@ function globalCube(): string | null | undefined {
   if (k === null) return null;
   lastCube.set(P, k); frameG = { key: k }; return k;
 }
+/** 整體設定的顏色跟照片自己的分開送：原生整張自己畫時（單一畫面模式，含還在準備的時候）、整體有特效時、存檔時。
+    照片自己的特效、顏色先算完，整體的最後套（跟網頁同一個順序）→ 照片自己有特效時也接得了 */
+const globalApart = () => !!globalFx && hasPhotoFx(globalFx) && !!(exportSink || sink?.solo || sink?.want || sink?.spatial);
+const ownOptics = (photo: RegionPhoto, apart: boolean) => !globalFx || apart ? splitPhotoOptics(photo.fx as PhotoFx) : null;
+const OWN = '\u0002own';
 const recentAsk = new Map<string, { fx: PhotoFx; g: PhotoFx | null; seq: number }[]>();
 let askSeq = 0;
 /** 每張照片現在顯示的色表是第幾次要求的（只准換成更晚要求的） */
@@ -451,15 +468,14 @@ export function takePhotoCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto,
   const m = ctx.getTransform();
   if (!path) diag.noPath++;
   if (!path || m.b || m.c || m.a <= 0 || m.d <= 0 || crop.sw <= 0 || crop.sh <= 0) return false;
-  /* 照片自己有特效（柔光等一種）：沒有整體設定時交給原生（整體顏色要在照片特效之後，色表接不起來） */
-  const op = !globalFx ? splitPhotoOptics(photo.fx as PhotoFx) : null;
+  /* 照片自己有特效（柔光等一種）：交給原生。整體有顏色時要分開送才行（整體顏色在照片特效之後） */
+  const splitG = globalApart(), op = ownOptics(photo, splitG);
   /* 這張照片上一格有畫過（色表還在）：這一格的色表可以交給背景執行緒烤，還沒好先沿用上一格的 */
   /* 12/10（拖「全部照片」時每張不同步）：單一畫面模式有整體顏色時，整體那張色表另外送（全部照片共用、每格只算一次），
      照片自己的色表只含自己的調整；原生依序套「自己的 → 整體的」 */
-  const splitG = !!sink.solo && !!globalFx && hasPhotoFx(globalFx);
   let gcube: string | undefined;
   if (splitG) { const g = globalCube(); if (g === null) { diag.cubeNull++; return false; } gcube = g; }
-  const ck = splitG ? path + '\u0002own' : path;
+  const ck = splitG ? path + OWN : path;
   const prev = lastCube.get(ck), canWait = lastCube.has(ck) && (prev === undefined || cubes.has(prev));
   noGlobal = splitG;
   let cube: ReturnType<typeof cubeForPath>;
@@ -549,6 +565,8 @@ export function takeSeamRegion(ctx: CanvasRenderingContext2D, region: PhotoRegio
   const m = ctx.getTransform();
   if (m.b || m.c || m.a <= 0 || m.d <= 0) return false;
   const rects = regionRects(base, w, h), group = ++seamGroup, out: CanvasCell[] = [];
+  /* 整體顏色分開送：原生先把照片融合好、最後才套整體顏色（跟網頁一樣） */
+  const apart = globalApart(), gcube = apart ? cubeFor({} as PhotoFx) : undefined;
   let l = scenePixelEdge(m.a * x + m.e), t = scenePixelEdge(m.d * y + m.f), r = scenePixelEdge(m.a * (x + w) + m.e), b = scenePixelEdge(m.d * (y + h) + m.f);
   if (clip && clip.length === 4) {
     l = Math.max(l, scenePixelEdge(m.a * clip[0] + m.e)); t = Math.max(t, scenePixelEdge(m.d * clip[1] + m.f));
@@ -559,13 +577,15 @@ export function takeSeamRegion(ctx: CanvasRenderingContext2D, region: PhotoRegio
     const no = (why: string) => { if (ex && ex.refused.length < 8) ex.refused.push(why); return false; };
     if (!path || !photo.width || !photo.height) { diag.noPath++; return no('無縫：沒有原生路徑'); }
     /* 12/8：單張特效＋無縫也交給原生（預覽與存檔都先套照片特效、再加權進無縫，跟網頁一樣） */
-    const op = !globalFx ? splitPhotoOptics(photo.fx as PhotoFx) : null;
-    const cube = cubeFor(op ? op.colour : photo.fx as PhotoFx);
-    if (cube === null) { diag.cubeNull++; return no('無縫：濾鏡還沒好'); }
+    const op = ownOptics(photo, apart);
+    noGlobal = apart;
+    let cube: ReturnType<typeof cubeFor>;
+    try { cube = cubeFor(op ? op.colour : photo.fx as PhotoFx); } finally { noGlobal = false; }
+    if (cube === null || gcube === null) { diag.cubeNull++; return no('無縫：濾鏡還沒好'); }
     const g = seamGeometry(rects, i, w, h, base.seamlessAmount || 0);
     const c = seamImageTransform({ zoom: photo.zoom || 1, offsetX: photo.offsetX || 0, offsetY: photo.offsetY || 0, rotation: 0 }, photo.width, photo.height, g);
     const sw = c.scale * photo.width, sh = c.scale * photo.height, cx = x + c.cx + c.tx, cy = y + c.cy + c.ty;
-    out.push({ src: photo.origSrc || photo.src, path, l, t, r, b, ix: m.a * (cx - sw / 2) + m.e, iy: m.d * (cy - sh / 2) + m.f, iw: m.a * sw, ih: m.d * sh, cube: cube || undefined, ...(op ? { optics: op.optics } : {}),
+    out.push({ src: photo.origSrc || photo.src, path, l, t, r, b, ix: m.a * (cx - sw / 2) + m.e, iy: m.d * (cy - sh / 2) + m.f, iw: m.a * sw, ih: m.d * sh, cube: cube || undefined, ...(gcube ? { gcube } : {}), ...(op ? { optics: op.optics } : {}),
       seam: { g: group, ex: m.a * (x + g.ex) + m.e, ey: m.d * (y + g.ey) + m.f, ew: m.a * g.ew, eh: m.d * g.eh, el: m.a * g.left, et: m.d * g.top, er: m.a * g.right, eb: m.d * g.bottom } });
   }
   if (ex) {
@@ -595,7 +615,8 @@ export function takeSeamRegion(ctx: CanvasRenderingContext2D, region: PhotoRegio
    原生拼塊時從原圖直接畫照片（套同一份色表）、再把每一塊疊上去。網頁不用把照片補到成品解析度
    （3 張 4800 萬像素存 6048 見方：網頁要補到長邊 6144，近 2 秒讀回 143MB —— 閃退的那一段就不見了）。
    只要有一格網頁沒辦法交出去（沒有原生路徑、構圖過、有特效、畫在別張中間畫布上…），整次就不算，呼叫端改走原本的存法 */
-export type ExportCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string; optics?: Record<string, number>; seam?: SeamInfo };
+/* cube＝照片自己的顏色、gcube＝「全部照片」的顏色（每一格都一樣）：跟預覽分開套的順序一樣，見 globalApart */
+export type ExportCell = { path: string; l: number; t: number; r: number; b: number; ix: number; iy: number; iw: number; ih: number; cube?: string; gcube?: string; optics?: Record<string, number>; seam?: SeamInfo };
 let exportSink: { canvas: HTMLCanvasElement; cells: ExportCell[]; refused: string[] } | null = null;
 /** 開始收這一塊（canvas＝這一塊的畫布）。global＝整體設定（只有逐點顏色；照片色表接整體色表，跟預覽一樣只套照片） */
 export function beginExportCells(canvas: HTMLCanvasElement, global: PhotoFx | null = null) { exportSink = { canvas, cells: [], refused: [] }; globalFx = global; coarseCube = false; }
@@ -618,10 +639,9 @@ function takeExportCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto, crop:
   const m = ctx.getTransform();
   if (m.b || m.c || m.a <= 0 || m.d <= 0 || crop.sw <= 0 || crop.sh <= 0) return refuse('有旋轉或翻轉');
   if (ctx.globalAlpha !== 1 || ctx.globalCompositeOperation !== 'source-over' || (ctx.filter && ctx.filter !== 'none')) return refuse('有透明度或混合');
-  /* 12/8 深夜：照片自己的特效（光學、漏光／噪點／暗角、一般特效）也交給原生合成（跟預覽同一套）；整體有設定時照舊網頁畫 */
-  const op = !globalFx ? splitPhotoOptics(photo.fx as PhotoFx) : null;
-  const cube = cubeFor(op ? op.colour : photo.fx as PhotoFx);
-  if (cube === null) return refuse('有特效或濾鏡還沒好');
+  /* 12/8 深夜：照片自己的特效（光學、漏光／噪點／暗角、一般特效）也交給原生合成（跟預覽同一套）；整體的顏色分開送，最後才套 */
+  const { op, cube, gcube } = ownCube(photo, path);
+  if (cube === null || gcube === null) return refuse('有特效或濾鏡還沒好');
   const x = m.a * dx + m.e, y = m.d * dy + m.f, w = m.a * dw, h = m.d * dh;
   /* 一般特效原生超過長邊 4096 分條算（12/8），上限 8192：成品裡這張照片比這更大就照舊網頁畫，清晰度不變 */
   if (op && Object.keys(op.optics).some(k => k.startsWith('fx')) && Math.max(photo.width * w / crop.sw, photo.height * h / crop.sh) > 8192) return refuse('特效照片在成品裡超過 8196');
@@ -632,7 +652,7 @@ function takeExportCell(ctx: CanvasRenderingContext2D, photo: RegionPhoto, crop:
   }
   if (r <= l || b <= t) return true;
   const kx = w / crop.sw, ky = h / crop.sh;
-  s.cells.push({ path, l, t, r, b, ix: x - crop.sx * kx, iy: y - crop.sy * ky, iw: photo.width * kx, ih: photo.height * ky, cube: cube || undefined, ...(op ? { optics: op.optics } : {}) });
+  s.cells.push({ path, l, t, r, b, ix: x - crop.sx * kx, iy: y - crop.sy * ky, iw: photo.width * kx, ih: photo.height * ky, cube: cube || undefined, ...(gcube ? { gcube } : {}), ...(op ? { optics: op.optics } : {}) });
   /* 挖空：照目前的裁切（圓角等）挖，邊緣的半透明留給原生疊的時候混 */
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'destination-out';
   ctx.fillStyle = '#000'; ctx.fillRect(l, t, r - l, b - t); ctx.restore();
@@ -683,7 +703,8 @@ export class NativeCollageLayer {
         this.listeners.push(handle);
         return true;
       };
-      void api.available().then(r => { if (this.disposed) return; this.canAnim = !!r?.anim; this.slideOk = !!r?.slide; nativeColour = !!r?.colour; }).catch(() => {});
+      void api.available().then(r => { if (this.disposed) return; this.canAnim = !!r?.anim; this.slideOk = !!r?.slide; nativeColour = !!r?.colour;
+        if (!r?.series && !seriesBroken) { seriesBroken = true; if (this.spatial?.series) this.onReady(); } }).catch(() => {});
       /* 12/9 晚：原生照片已經畫在新位置（只是高解析度還在解）→ 先回報「位置到了」：只記位置記號，網頁在等的位置就能挖洞。
          以前要等高解析度也好了才回報「畫好」，放手那次重畫一定等不到，網頁自己多畫一次照片＋再重畫一次（捏合重畫 3 次的來源） */
       void retain(api.addListener('fit', d => { if (this.shown) fitSetter?.(!!d.ok, String(d.why || '')); }));
@@ -720,7 +741,9 @@ export class NativeCollageLayer {
         if (!this.ready && this.shown) { this.ready = true; diag.ready = true; this.onReady(); }
       }));
       /* 原生畫失敗（合成或 GPU 錯誤）：記下來給專業測試看（不算畫好） */
-      void retain(api.addListener('drawError', d => { if (!this.shown || !this.genPaths.has(d.generation)) return; diag.errors++; diag.lastError = `第 ${d.generation} 版：${d.error}`; }));
+      void retain(api.addListener('drawError', d => { if (!this.shown || !this.genPaths.has(d.generation)) return; diag.errors++; diag.lastError = `第 ${d.generation} 版：${d.error}`;
+        /* 整體特效那一趟失敗：畫面停在上一格（不會變黑），改回網頁畫 */
+        if (String(d.error).startsWith('整體特效') && !seriesBroken) { seriesBroken = true; this.onReady(); } }));
       const [canDraw] = await Promise.all([drawn, placed]);
       if (this.disposed || !canDraw) return false;
       this.api = api;
@@ -962,7 +985,12 @@ export class NativeCollageLayer {
     /* 整體特效：整張拼圖的範圍換成畫面座標；工作複本只在內容（或整體顏色）變了才做、才送 */
     let spatial: SpatialMsg | undefined, spatialOff: boolean | undefined;
     const sp = this.spatial;
-    if (sp) {
+    if (sp?.series) {
+      spatial = { work: 'series', fxKey: JSON.stringify(sp.fx), fx: sp.fx, series: true, l: rect.left + sp.rect.l * kx, t: rect.top + sp.rect.t * ky, r: rect.left + sp.rect.r * kx, b: rect.top + sp.rect.b * ky };
+      this.sentWork = '';   // 之後換回柔光類：工作複本要重送
+      this.spatialSent = true; diag.spatial = 'series:' + spatial.fxKey.slice(0, 60);
+      diag.spatialRect = [spatial.l, spatial.t, spatial.r, spatial.b].map(v => v.toFixed(1)).join(',') + ' s';
+    } else if (sp) {
       /* 12/8 合成模式：網頁的工作複本只有照片以外那一層（照片挖空），照片由原生自己合成進去 ——
          拖照片調節時網頁這層不變、不用每格重做再傳（實機每格「送原生」70～100ms）。無縫、照片自己有特效的格子不用這個模式 */
       const hybrid = !!sp.hybrid && !!sp.hybridWork && canvasCells.length > 0 && canvasCells.every(c => !c.seam && !c.optics);
@@ -1134,14 +1162,17 @@ export class NativeCollageLayer {
   /** 上一次正式畫時網頁自己畫的照片（鍵 → 當時的調整）、當時的整體顏色 */
   private lastWeb: Map<string, string> | null = null;
   private paintGlobal = 'null';
-  private lastRecolour: { region: { photos: RegionPhoto[] }; global: { colour: PhotoFx | null; spatial: Record<string, number> | null } } | null = null;
-  recolour(region: { photos: RegionPhoto[] }, global: { colour: PhotoFx | null; spatial: Record<string, number> | null }): boolean {
+  private lastRecolour: { region: { photos: RegionPhoto[] }; global: LayerGlobal } | null = null;
+  recolour(region: { photos: RegionPhoto[] }, global: LayerGlobal): boolean {
     const why = (w: string) => { (globalThis as any).__abaiRecolourWhy = w; return false; };
     if (!this.shown || !this.ready || !this.last || !this.api) return why(`層沒好（shown=${this.shown} ready=${this.ready} last=${!!this.last}）`);
     /* 整體特效（柔光…）：只有合成模式（網頁那層不含照片、不含整體顏色）而且特效本身沒變才能不重畫網頁 */
     const sp = this.spatial;
-    if (JSON.stringify(sp?.fx ?? null) !== JSON.stringify(global.spatial ?? null)) return why('整體特效變了');
-    if (sp && !(sp.hybrid && sp.hybridWork && this.sentWork === sp.hybridWork + '|h')) return why('整體特效不是合成模式');
+    if (!!sp?.series !== !!global.series) return why('整體特效變了');
+    if (!sp?.series) {
+      if (JSON.stringify(sp?.fx ?? null) !== JSON.stringify(global.spatial ?? null)) return why('整體特效變了');
+      if (sp && !(sp.hybrid && sp.hybridWork && this.sentWork === sp.hybridWork + '|h')) return why('整體特效不是合成模式');
+    }
     if (this.last.cells.some(c => c.seam)) return why('無縫');
     /* 網頁自己畫的照片：它的調整（或整體顏色）變了就得重畫網頁 */
     if (this.lastWeb?.size) {
@@ -1159,12 +1190,12 @@ export class NativeCollageLayer {
       if (!c.src) return no('格子沒有來源');
       const photo = bySrc.get(c.src); if (!photo) return no('格子找不到照片');
       /* 12/8（②單張調整 GPU 即時）：照片自己有特效（柔光／漏光／VHS…）時也不重畫網頁 —— 跟正式畫（takeCell）同一套拆法：
-         顏色部分換色表、特效參數直接交給原生（原生算新的那張時照樣畫上一張，不會閃）。有整體顏色時照舊整張重畫 */
-      const op = !global.colour ? splitPhotoOptics(photo.fx as PhotoFx) : null;
-      const splitG = this.lastSolo && !!global.colour && hasPhotoFx(global.colour);   // 同 takePhotoCell：整體色表另外送
+         顏色部分換色表、特效參數直接交給原生（原生算新的那張時照樣畫上一張，不會閃） */
+      const splitG = (this.lastSolo || this.solo || !!this.spatial) && !!global.colour && hasPhotoFx(global.colour);   // 同 takePhotoCell：整體色表另外送
+      const op = ownOptics(photo, splitG);
       let gcube: string | undefined;
       if (splitG) { const g = globalCube(); if (g === null) return no('整體色表接不了'); gcube = g; }
-      const ck = splitG ? c.path + '\u0002own' : c.path;
+      const ck = splitG ? c.path + OWN : c.path;
       const prev = lastCube.get(ck), canWait = lastCube.has(ck) && (prev === undefined || cubes.has(prev));
       noGlobal = splitG;
       let cube: ReturnType<typeof cubeForPath>;
@@ -1191,6 +1222,7 @@ export class NativeCollageLayer {
     bakeRepaintFn = this.repaintColour;
     (globalThis as any).__abaiRecolourWhy = '';
     const t0 = performance.now();
+    if (sp?.series && global.series) this.spatial = { ...sp, fx: global.series };   // 拖特效的滑桿：網頁不重畫，只把新的參數交給原生
     sendWhy = 'recolour'; this.send(this.last.canvas, next);
     const st = ((globalThis as any).__sceneColourStats ||= { frames: 0, bakes: [] });
     st.frames++; (st.recolour ||= []).push(performance.now() - t0); diag.recolour++;
@@ -1338,20 +1370,27 @@ const takePhotoCellNoted: typeof takePhotoCell = (ctx, photo, crop, dx, dy, dw, 
 };
 (globalThis as { __abaiLayerSoloWanted?: (c: HTMLCanvasElement) => boolean }).__abaiLayerSoloWanted = (c: HTMLCanvasElement) => !!sink && sink.canvas === c && !!sink.want;
 (globalThis as { __abaiLayerSolo?: (c: HTMLCanvasElement) => boolean }).__abaiLayerSolo = (c: HTMLCanvasElement) => !!sink && sink.canvas === c && !!sink.solo && !sink.soloWeb;
+/** 這張照片自己的特效、自己的色表、整體的色表（要分開送的時候才有）。色表是 null＝接不了 */
+function ownCube(photo: RegionPhoto, path: string): { op: ReturnType<typeof splitPhotoOptics>; cube: ReturnType<typeof cubeFor>; gcube: ReturnType<typeof cubeFor>; ck: string } {
+  const apart = globalApart(), op = ownOptics(photo, apart), ck = apart ? path + OWN : path;
+  const gcube = apart ? (exportSink ? cubeFor({} as PhotoFx) : globalCube()) : undefined;
+  noGlobal = apart;
+  try { return { op, gcube, ck, cube: cubeFor(op ? op.colour : photo.fx as PhotoFx, !exportSink && lastCube.has(ck)) }; } finally { noGlobal = false; }
+}
 /** 12/8：照片調節要不要先算 —— 這一格會被原生收下（挖空、原生從原圖套色表畫）就不用。
     只是預告：真的收不收還是 takePhotoCell 決定，沒收時呼叫端當場補算（見 collageScene 的 lazyImg） */
 export function photoCellWillTake(canvas: HTMLCanvasElement, photo: RegionPhoto): boolean {
   const path = cellPath(photo);
   if (!path) return false;
   /* 存檔：原生合成會收的格子也先不算（以前每張有特效的照片都先在成品解析度用網頁算一次，那正是存檔的記憶體高峰） */
-  if (exportSink) { if (exportSink.canvas !== canvas) return false; const op = !globalFx ? splitPhotoOptics(photo.fx as PhotoFx) : null; return cubeFor(op ? op.colour : photo.fx as PhotoFx) !== null; }
+  if (exportSink) { if (exportSink.canvas !== canvas) return false; const q = ownCube(photo, path); return q.cube !== null && q.gcube !== null; }
   if (!sink || sink.canvas !== canvas || !sink.punch) return false;
   if (sink.known && !sink.known.has(path)) return false;   // 原生還沒畫過這張：網頁照畫
-  const op = !globalFx ? splitPhotoOptics(photo.fx as PhotoFx) : null;
-  const c = cubeFor(op ? op.colour : photo.fx as PhotoFx, lastCube.has(path));
+  const { cube: c, gcube, ck } = ownCube(photo, path);
+  if (gcube === null) return false;
   /* 12/10 使用者實測：換新濾鏡那一刻濾鏡檔還在載入（色表 null）→ 判成原生不收 → 網頁舊的單張顏色層蓋上來、之後不再更新，畫面卡在第一個濾鏡。
      單一畫面模式：照片一律原生畫，色表還沒好就先沿用這張上一次的（takePhotoCell 同樣處理），載好會重畫 */
-  if (c === null && sink.solo && lastCube.has(path)) return true;
+  if (c === null && sink.solo && lastCube.has(ck)) return true;
   return c !== null;
 }
 (globalThis as { __abaiPhotoCellWillTake?: typeof photoCellWillTake }).__abaiPhotoCellWillTake = photoCellWillTake;
@@ -1362,9 +1401,8 @@ export function photoCellWillTake(canvas: HTMLCanvasElement, photo: RegionPhoto)
   if (exportSink) return '存檔中';
   if (!sink) return '沒sink'; if (sink.canvas !== canvas) return '別張畫布'; if (!sink.punch) return '未就緒';
   if (sink.known && !sink.known.has(path)) return '原生沒畫過';
-  const op = !globalFx ? splitPhotoOptics(photo.fx as PhotoFx) : null;
-  const c = cubeFor(op ? op.colour : photo.fx as PhotoFx, lastCube.has(path));
-  return c === null ? `色表null(op=${!!op})` : '會收';
+  const { cube: c, gcube, op } = ownCube(photo, path);
+  return c === null || gcube === null ? `色表null(op=${!!op})` : '會收';
 };
 /** 這張畫布現在由原生照片層接手照片（場景就不能貼「含照片的預存圖塊」，不然會蓋掉原生畫的照片） */
 (globalThis as { __abaiPhotoLayerOn?: (c: HTMLCanvasElement) => boolean }).__abaiPhotoLayerOn = (c: HTMLCanvasElement) => (!!sink && sink.canvas === c) || (!!exportSink && exportSink.canvas === c);

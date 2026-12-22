@@ -56,8 +56,9 @@ import { scenePixelEdge } from '../utils/scenePixelGrid';
 import { frameLine, crispStroke, snapFrame, refitFrames } from '../utils/selectionFrame';
 import { imgShapeXform as frameShapeXform } from '../utils/gridShapePaint';
 import { GuidedWindowGpu, readGpuWindow } from '../utils/guidedWindowGpu';
+import { holdTimeout } from '../utils/holdTimer';
 import { panLimit, rubber, rubberK, settleAt, settled, settleTarget, SETTLE_MS } from '../utils/viewElastic';
-import { overlayTheme, canvasPngOffMain, setCoarseCube, setWebMotion, isWebMotion, punchWorking, setLayerCamProvider, setLayerCamSetter, setLayerFitSetter, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, type LayerSpatial } from '../utils/nativeCollageLayer';
+import { overlayTheme, canvasPngOffMain, setCoarseCube, setWebMotion, isWebMotion, punchWorking, setLayerCamProvider, setLayerCamSetter, setLayerFitSetter, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, nativeSeriesOk, type LayerSpatial, type LayerGlobal } from '../utils/nativeCollageLayer';
 import { nativePathOf, rememberNativePath } from '../utils/nativeBridge';
 import { surfaceGl } from '../utils/fxSurfaceGl';
 import {emptyCellSeparators,SOLID_PLUS_PATH} from '../utils/photoCellChrome';
@@ -3295,7 +3296,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const holdSource=source||photoAt(e.clientX,e.clientY,true);
     if(second||!holdSource||!photoContent(holdSource)?.src)return;
     const hold={id:e.pointerId,source:holdSource,x:e.clientX,y:e.clientY,timer:0,active:false};
-    hold.timer=window.setTimeout(()=>{
+    holdTimeout(PHOTO_SWAP_HOLD_MS,()=>{
       if(regionHold.current!==hold||regionTouches.current.size+activePointers.current.size!==1)return;
       // 按著的是「已經選中的圖案」：它有自己的拖曳，不拿起底下的照片（跟已選中的物件同一套規則）
       const grab=interactionRef.current;if(grab?.type==='move_hole'&&grab.hitItself&&!grab.pickId)return;
@@ -3304,7 +3305,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       hold.active=true;objDragRef.current=null;baseDragRef.current=null;interactionRef.current=null;regionGesture.current=null;
       regionThumbPoint.current={x:hold.x,y:hold.y};swapHoverRef.current=holdSource;setSwapSource(holdSource);setRegionSwapPhoto(photo.src);haptic('press');/* 12/20：長按拿起照片要有觸感（系統照片 App、頂尖拼圖 App 都有） */
       if(!regionPaintRaf.current)regionPaintRaf.current=requestAnimationFrame(()=>{regionPaintRaf.current=0;regionPaintRef.current();});
-    },PHOTO_SWAP_HOLD_MS);regionHold.current=hold;
+    },id=>{hold.timer=id;});regionHold.current=hold;
   };
   const regionPointerMove=(e:React.PointerEvent)=>{
     const empty=emptyCellTap.current;
@@ -5652,8 +5653,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     globalLast.current = null;
   }, []);
   /** 存檔：在成品畫布上原地套整體那一層。濾鏡、調節是逐像素的 —— 切成 1024 的方塊一塊一塊算（結果一樣，記憶體只要一小塊）；
-      有特效（模糊、暗角…要看整張圖）才整張算一次，算完立刻把 GPU 那幾份放掉 */
-  const applyGlobalInPlace = (cv: HTMLCanvasElement, gfx: PhotoFx) => {
+      有特效（模糊、暗角…要看整張圖）才整張算一次，算完立刻把 GPU 那幾份放掉。
+      cells＝照片那幾格（畫布像素）：結果只貼回這幾格 —— 底色、邊框跟預覽、原生存檔一樣不受影響（以前存出來連邊框都被套到） */
+  const applyGlobalInPlace = (cv: HTMLCanvasElement, gfx: PhotoFx, cells: number[][]) => {
     const W = cv.width, H = cv.height, ctx = get2dWide(cv);
     if (!ctx || !W || !H) return;
     const colourKeys = new Set(['lut', 'lutAmount', ...ADJUST_KEYS.map(([k]) => k as string)]);
@@ -5661,6 +5663,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const out = document.createElement('canvas');
     try {
       ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'copy';
+      ctx.beginPath(); for (const [x0, y0, x1, y1] of cells) ctx.rect(x0, y0, x1 - x0, y1 - y0); ctx.clip();
       if (colourOnly) {
         /* 方塊用一般的 sRGB 畫布：從成品畫布畫過來時瀏覽器就順便換好色域（跟以前讀像素前做的轉換是同一個），
            然後整塊直接傳上 GPU，不必用 getImageData 把像素讀回 CPU（那是存檔最慢的一步） */
@@ -5680,7 +5683,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         releasePhotoFxReadbacks(tile); forgetPhotoFxSource(tile); tile.width = tile.height = 0;
       } else if (W * H > exportFxWorkPixels() * 1.05) {
         ctx.restore();
-        applyGlobalGuided(cv, ctx, W, H, gfx, out);
+        applyGlobalGuided(cv, ctx, W, H, gfx, out, cells);
         return;
       } else {
         const R = applyPhotoFx(cv, W, H, gfx, { cacheSource: true, gpuSurface: true, out });
@@ -5698,7 +5701,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        ③ 學「縮小的成品 → 套完特效」的局部關係，一條一條套回原尺寸的成品上（原尺寸的細節保留）
      暫存從三張成品大小降到三張工作尺寸＋一小段，記憶體約剩三分之一以下。透明的地方照原本的透明度。 */
   const exportFxWorkPixels = () => Number((window as any).__abaiExportFxWork) || 4_000_000;
-  const applyGlobalGuided = (cv: HTMLCanvasElement, ctx: CanvasRenderingContext2D, W: number, H: number, gfx: PhotoFx, out: HTMLCanvasElement) => {
+  const applyGlobalGuided = (cv: HTMLCanvasElement, ctx: CanvasRenderingContext2D, W: number, H: number, gfx: PhotoFx, out: HTMLCanvasElement, cells: number[][]) => {
     const k = Math.sqrt(exportFxWorkPixels() / (W * H));
     const sw = Math.max(1, Math.round(W * k)), sh = Math.max(1, Math.round(H * k));
     const small = document.createElement('canvas'); small.width = sw; small.height = sh;
@@ -5723,7 +5726,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         for (let i = 0; i < alpha.length; i++) alpha[i] = d[i * 4 + 3];
         applyStrip(T, d, W, H, y0, rows);
         for (let i = 0; i < alpha.length; i++) d[i * 4 + 3] = alpha[i];
-        ctx.putImageData(img, 0, y0);
+        for (const [x0, t, x1, b] of cells) { const top = Math.max(t, y0), end = Math.min(b, y0 + rows); if (end > top) ctx.putImageData(img, 0, y0, x0, top - y0, x1 - x0, end - top); }
       }
     } finally { pc.width = pc.height = 0; small.width = small.height = 0; }
   };
@@ -5744,13 +5747,17 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const c = hasPhotoFx(colour as PhotoFx) ? colour as PhotoFx : null;
     return { colour: c, spatial: !other && active.length === 1 ? spatial : null };
   };
-  /** 12/9 ④：整體設定＝逐點顏色＋一般特效（fx 系列，VHS／故障方塊…）→ 存檔時一般特效交給原生 ABAIFx 套在原生拼好的整張成品上 */
-  const splitGlobalFxSeries = (gfx: PhotoFx): { colour: PhotoFx | null; fx: Record<string, number> } | null => {
-    const op = splitPhotoOptics(gfx);
+  /** 整體設定＝逐點顏色＋要在「拼好的整張」上直接算的特效（VHS、低保真、漏光、噪點、暗角…）→ 交給原生套在原生拼好的整張上，
+      預覽（拖動中、停下來）和存檔都是同一套。柔光／光暈／朦朧走 splitGlobalFx（光暈層），這裡回 null */
+  const splitGlobalWhole = (gfx: PhotoFx): { colour: PhotoFx | null; fx: Record<string, number> } | null => {
     /* splitPhotoOptics 在有一般特效時只回一般特效（含它們的子參數，名稱不一定 fx 開頭）；混了柔光等其他特效會回 null */
-    if (!hasActiveFx(gfx) || !op || !Object.keys(op.optics).length) return null;
+    const op = splitPhotoOptics(gfx);
+    if (!op || !Object.keys(op.optics).length) return null;
+    if (!hasActiveFx(gfx) && ['soft', 'fringeIntensity', 'blur'].some(k => (op.optics[k] ?? 0) > 0)) return null;
     return { colour: hasPhotoFx(op.colour) ? op.colour : null, fx: op.optics };
   };
+  /** 整體的柔光／光暈：先從還沒調色的照片取光、再調色（跟修圖同一個順序）→ 給原生的工作複本不能先套整體顏色。朦朧照舊先調色 */
+  const glowFirst = (spatial: Record<string, number>) => (spatial.soft ?? 0) > 0 || (spatial.fringeIntensity ?? 0) > 0;
   /** 原生照片層的整體特效要的工作複本：整張拼圖（不含整體那一層的照片）畫成長邊 800，套上整體顏色，讀回 sRGB 像素 */
   const spatialWorkKey = useRef('');
   /** 合成模式（原生自己合成照片進工作複本）不能用時永久改回整張 */
@@ -5810,13 +5817,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 12/8：照片自己的特效原生也接（拆成色表＋特效參數，見 NativeCollageLayer.recolour）；有整體顏色時那邊會回 false */
     if (!next.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || !!splitPhotoOptics(p.fx as PhotoFx))) return why('照片特效接不了');
     const gfx = simple && !globalInner.current && imageState && next.globalFx && hasPhotoFx(next.globalFx as PhotoFx) ? next.globalFx as PhotoFx : null;
-    let global: { colour: PhotoFx | null; spatial: Record<string, number> | null } = { colour: null, spatial: null };
+    let global: LayerGlobal = { colour: null, spatial: null };
     if (gfx) {
       try { if (localStorage.getItem('abaiNativeCollageGlobal') === '0') return false; } catch { /* 無痕 */ }
       if (gfx.lut && !getLoadedLut(gfx.lut)) return false;
-      const split = splitGlobalFx(gfx);
-      if (!colourOnlyFx(gfx) && !split.spatial) return false;
-      global = { colour: split.colour, spatial: split.spatial };
+      const split = splitGlobalFx(gfx), only = colourOnlyFx(gfx);
+      const whole = !only && !split.spatial && L.isSolo && nativeSeriesOk() ? splitGlobalWhole(gfx) : null;
+      if (!only && !split.spatial && !whole) return false;
+      global = { colour: split.colour, spatial: split.spatial, series: whole ? whole.fx : null };
     }
     if (!L.recolour(next, global)) return false;
     photoRegionRef.current = next;
@@ -6248,23 +6256,28 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       try { NATIVE_LAYER_SEAM = localStorage.getItem('abaiNativeCollageSeam') !== '0'; } catch { NATIVE_LAYER_SEAM = true; }   // 12/10：預設跟著原生照片層（調無縫時原生↔網頁交接會閃、調回 0 變原圖）
       const split = gfx ? splitGlobalFx(gfx) : null;
       const lutOk = !gfx?.lut || !!getLoadedLut(gfx.lut);
-      const gColourOnly = !gfx || (NATIVE_LAYER_GLOBAL && lutOk && (colourOnlyFx(gfx) || (NATIVE_LAYER_SPATIAL && !!split?.spatial)));
+      const simpleOk = simple && !maskImageState && patternType === 'none' && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));   // 12/8 ③：貼圖／文字／圖形疊在上面照樣網頁畫（跟創意拼圖一樣），只有會取樣底下的背景遮罩不行
+      /* 整張都由原生畫的條件（單一畫面模式，見下面 soloOk）。成立時：
+         ① 「全部照片」的特效由原生直接算在拼好的整張上（螢幕解析度）——拖動中、停下來、存檔同一套，不會手一停變一個樣；
+         ② 照片自己有特效、「全部照片」又有設定，也接得了（原生照網頁的順序：照片自己的 → 整體的） */
+      const soloAble = simpleOk && !objectsRef.current.length && (() => { try { return localStorage.getItem('abaiCollageSolo') !== '0' && localStorage.getItem('abaiSoloSpatial') !== '0'; } catch { return true; } })();
+      const whole = gfx && soloAble && NATIVE_LAYER_SPATIAL && !colourOnlyFx(gfx) && !split?.spatial && nativeSeriesOk() ? splitGlobalWhole(gfx) : null;
+      const gColourOnly = !gfx || (NATIVE_LAYER_GLOBAL && lutOk && (colourOnlyFx(gfx) || (NATIVE_LAYER_SPATIAL && (!!split?.spatial || !!whole))));
       /* P4：創意拼圖也可以（不是簡易拼圖時）：圖案、遮罩圖、文字／圖形都是疊在上面（或畫在別張畫布再貼回），照樣網頁畫；
          會「取樣底下畫面」的背景遮罩（毛玻璃、馬賽克…）、底是影片、四周包圍、無縫照舊整張網頁畫 */
       const creativeOk = !simple && !isVideoEl(imageState?.img) && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));
-      const simpleOk = simple && !maskImageState && patternType === 'none' && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));   // 12/8 ③：貼圖／文字／圖形疊在上面照樣網頁畫（跟創意拼圖一樣），只有會取樣底下的背景遮罩不行
       /* 12/21 第十九輪：創意拼圖也整張由原生畫 —— 底色、墊在遮罩底下的照片、中間的照片都在原生那一層，網頁這層透明、
          只畫遮罩、圖案、貼圖、文字。沒有「網頁挖洞、等原生補照片」這回事：不會閃黑、沒有縫、手勢中也不用換人畫照片。
          開關 abaiCreativeSolo = '0' 退回第十八輪的做法。
          12/22（使用者：進出動畫頁，每個物件錯位、時機不同）：動畫頁也一樣 —— 進出時照片那一層完全不用換模式，只有上面的物件在動 */
       const creativeSolo = creativeOk && (() => { try { return localStorage.getItem('abaiCreativeSolo') !== '0'; } catch { return true; } })();
       const layerOk = gColourOnly && (simpleOk || creativeOk) && !!region && nativeCollageLayerWanted() && (!region.seamless || NATIVE_LAYER_SEAM) && (layout !== AROUND || creativeSolo) &&
-        region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || (!gfx && !!splitPhotoOptics(p.fx as PhotoFx)));
+        region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || ((!gfx || soloAble) && !!splitPhotoOptics(p.fx as PhotoFx)));
       /* 給專業測試：原生層沒接手時是哪個條件擋下（12/7 實機：原生模式放大＋整體柔光拖單張仍一格 191ms） */
       if (!layerOk) (globalThis as any).__abaiLayerWhy = [!gColourOnly && `整體設定不是純顏色${gfx ? `（${Object.keys(gfx).filter(k => !!(gfx as any)[k]).join(',')}；空間=${!!split?.spatial}、開關=${NATIVE_LAYER_SPATIAL}、色表=${lutOk}）` : ''}`,
         !(simpleOk || creativeOk) && (simple ? '簡易拼圖但有圖案／遮罩／物件' : '創意拼圖有底片影片或背景遮罩'), !region && '沒有照片區', !nativeCollageLayerWanted() && '開關沒開',
         !!region?.seamless && !NATIVE_LAYER_SEAM && '無縫', layout === AROUND && !creativeSolo && '四周包圍',
-        region && !region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || (!gfx && !!splitPhotoOptics(p.fx as PhotoFx))) && `有照片特效原生不支援（${region.photos.filter(p => p.fx && hasPhotoFx(p.fx as PhotoFx) && !supportsSceneColour(p.fx as PhotoFx) && !(!gfx && splitPhotoOptics(p.fx as PhotoFx))).map(p => Object.entries(p.fx as Record<string, unknown>).filter(([, v]) => !!v).map(([k, v]) => `${k}=${typeof v === 'number' ? Math.round(v) : String(v).slice(0, 12)}`).join(',')).join('／').slice(0, 300)}）`].filter(Boolean).join('、');
+        region && !region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || ((!gfx || soloAble) && !!splitPhotoOptics(p.fx as PhotoFx))) && `有照片特效原生不支援（${region.photos.filter(p => p.fx && hasPhotoFx(p.fx as PhotoFx) && !supportsSceneColour(p.fx as PhotoFx) && !((!gfx || soloAble) && splitPhotoOptics(p.fx as PhotoFx))).map(p => Object.entries(p.fx as Record<string, unknown>).filter(([, v]) => !!v).map(([k, v]) => `${k}=${typeof v === 'number' ? Math.round(v) : String(v).slice(0, 12)}`).join(',')).join('／').slice(0, 300)}）`].filter(Boolean).join('、');
       else (globalThis as any).__abaiLayerWhy = '';
       /* 12/13 使用者回報「進出動畫頁閃黑、抖一下」：切頁 0.42 秒過場中場景直接跳過不畫（collageScene 開頭），
          但原生層照樣 begin/end → 收到「0 張照片」，超過 0.3 秒就把照片清掉、過場結束又畫回來。過場中原生層維持原樣 */
@@ -6272,7 +6285,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const layer = layerOk ? (nativeLayerRef.current ??=new NativeCollageLayer(() => canvasRef.current?.parentElement ?? null, () => regionPaintRef.current?.())) : nativeLayerRef.current;
       let layerSpatial: LayerSpatial | null = null;
       if (layerOk && split?.spatial && imageState && region) {
-        const m = mainWindowMap(targetCanvas), colourPart = split.colour, sceneKey = globalSceneKey(region, imageTransform);
+        const colourPart = glowFirst(split.spatial) ? null : split.colour, sceneKey = globalSceneKey(region, imageTransform);
         /* 拖滑桿中：沿用上一份工作複本（長邊 800、只給柔光取光用），不每格重拼一次再讀回（12/7 實機 p90 123ms）；放手那一格就換新的 */
         const freshWork = hashKey(sceneKey + '|' + JSON.stringify(colourPart) + '|' + lutRevision);
         /* 12/8：拖動中沿用舊工作複本，光暈用舊亮度算，實機按著 vs 放手差到 20（看得出來）→ 停用，每格都用最新的 */
@@ -6300,6 +6313,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                   get r() { return mainWindowMap(targetCanvas).fx(1); }, get b() { return mainWindowMap(targetCanvas).fy(1); } },
           working: (hybrid: boolean) => nativeSpatialWorking(colourPart, hybrid),
         };
+      } else if (layerOk && whole && imageState && region) {
+        layerSpatial = { series: true, work: '', fx: whole.fx, working: () => null,
+          rect: { get l() { return mainWindowMap(targetCanvas).fx(0); }, get t() { return mainWindowMap(targetCanvas).fy(0); },
+                  get r() { return mainWindowMap(targetCanvas).fx(1); }, get b() { return mainWindowMap(targetCanvas).fy(1); } } };
       }
       /* 12/8：拖動中用 17 格粗色表，實機按著 vs 放手區塊差到 20（看得出來）→ 停用，一律 33 格 */
       setCoarseCube(false);
@@ -6350,7 +6367,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (!mainLike) {
       globalInner.current = true;
       try { renderScene(targetCanvas, renderScale, false); } finally { globalInner.current = false; }
-      applyGlobalInPlace(targetCanvas, gfx);
+      /* 分塊存大圖時這張畫布只是整張的一塊（win＝這一塊在整張的位置）；邊緣跟畫照片時用同一個取整方式 */
+      const win = sceneTileWindow.current, eg = layoutGeometry(layout, imageState.baseW * renderScale, imageState.baseH * renderScale, maskScaleValue.current, canvasRatio);
+      const pw = imageTransform.w * renderScale, ph = imageTransform.h * renderScale, px = eg.ix + imageTransform.x * renderScale, py = eg.iy + imageTransform.y * renderScale;
+      const X = (v: number) => Math.min(targetCanvas.width, Math.max(0, scenePixelEdge(px + v * pw, 1, -(win?.x ?? 0)))), Y = (v: number) => Math.min(targetCanvas.height, Math.max(0, scenePixelEdge(py + v * ph, 1, -(win?.y ?? 0))));
+      applyGlobalInPlace(targetCanvas, gfx, regionRects(region, pw, ph).filter((_, i) => region.photos[i]?.src).map(r => [X(r.x), Y(r.y), X(r.x + r.w), Y(r.y + r.h)]));
       return;
     }
     const t = imageTransform;
@@ -8215,7 +8236,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const spatialNative = nativeOnFlag('abaiNativeCollageSpatial');
       const colourOnly = Object.entries(gfx).every(([k, v]) => colourKeys.has(k) || !v);
       /* 12/9 ④：整體一般特效（VHS…）由原生在拼好的整張上套，網頁分塊不畫它 → 照片都能交給原生時也可以分塊 */
-      if (!colourOnly && !(spatialNative && !!splitGlobalFx(gfx).spatial && !!nativePhotoExportSrcs()) && !(!!splitGlobalFxSeries(gfx) && !!nativePhotoExportSrcs())) return null;
+      if (!colourOnly && !(spatialNative && !!splitGlobalFx(gfx).spatial && !!nativePhotoExportSrcs()) && !(!!splitGlobalWhole(gfx) && !!nativePhotoExportSrcs())) return null;
     }
     const reach = objectsRef.current.reduce((r, o) => o.type === 'shape' && isBackdropMask(o.kind) ? Math.max(r, maskSampleReach(o.kind, o.w, o.h, o) * scale) : r, 0);
     const margin = Math.ceil(Math.max(64, reach + 8));
@@ -8382,18 +8403,18 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     let seamOk = true; try { seamOk = localStorage.getItem('abaiNativeCollageSeam') !== '0'; } catch { /* 無痕 */ }
     if (!isNative() || !nativeCollageLayerWanted() || !region?.photos.length || (region.seamless && !seamOk) || layout === AROUND || !imageState) return null;
     const gfx = region.globalFx && hasPhotoFx(region.globalFx as PhotoFx) ? region.globalFx as PhotoFx : null;
-    /* 整體設定只有逐點顏色（濾鏡＋調節、濾鏡已下載）才接；照片自己有柔光等特效時不接（整體顏色要在照片特效之後） */
+    /* 整體設定只有逐點顏色（濾鏡＋調節、濾鏡已下載）才接；照片自己有特效也接（整體顏色分開送、最後才套） */
     /* 12/7 B 階段：整體柔光／光暈／朦朧（剛好一種，可再加濾鏡＋調節）也接 —— 跟預覽同一個開關 abaiNativeCollageSpatial */
     const spatialOk = nativeOnFlag('abaiNativeCollageSpatial');
     const why = (w: string) => { (window as any).__abaiNativePhotoExportWhy = w; return null; };
-    if (gfx && (!simple || (gfx.lut && !getLoadedLut(gfx.lut)) || !(colourOnlyFx(gfx) || (spatialOk && !!splitGlobalFx(gfx).spatial) || !!splitGlobalFxSeries(gfx))))
+    if (gfx && (!simple || (gfx.lut && !getLoadedLut(gfx.lut)) || !(colourOnlyFx(gfx) || (spatialOk && !!splitGlobalFx(gfx).spatial) || !!splitGlobalWhole(gfx))))
       return why(`整體設定接不了（簡易=${simple}、濾鏡載好=${!gfx.lut || !!getLoadedLut(gfx.lut)}、開關=${spatialOk}、拆分=${JSON.stringify(splitGlobalFx(gfx).spatial)}、鍵=${Object.keys(gfx).filter(k => (gfx as any)[k]).join(',')}）`);
     const simpleOk = simple && !maskImageState && patternType === 'none' && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));   // 12/8 ③：貼圖／文字／圖形疊在上面照樣網頁畫（跟創意拼圖一樣），只有會取樣底下的背景遮罩不行
     const creativeOk = !simple && !isVideoEl(imageState.img) && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));
     if (!simpleOk && !creativeOk) return why('版面有遮色片／圖案／物件');
     /* 構圖過的照片：原生畫網頁烤好的那張（寫成原生檔了才接） */
     const ok = region.photos.every(p => !!p.src && !!nativeCellPath(p) &&
-      (!p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || (!gfx && !!splitPhotoOptics(p.fx as PhotoFx))));
+      (!p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || !!splitPhotoOptics(p.fx as PhotoFx)));
     /* 12/8：照片自己的特效（光學／漏光等逐點／一般特效）跟預覽同一條件交給原生合成（takeExportCell 帶 optics） */
     return ok ? new Set(region.photos.map(p => p.src)) : why('有照片沒有原生檔或特效接不了');
   };
@@ -8490,12 +8511,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           const rg = photoRegionRef.current?.globalFx;
           const rgFx = nativePhotoSrcs && simple && rg && hasPhotoFx(rg as PhotoFx) ? rg as PhotoFx : null;
           /* 整體有柔光／光暈：顏色那一段照舊接在照片色表後面，光暈那一段交給原生從整張的小工作複本算（同預覽） */
-          const rgSeries = rgFx && !colourOnlyFx(rgFx) ? splitGlobalFxSeries(rgFx) : null;
+          const rgSeries = rgFx && !colourOnlyFx(rgFx) ? splitGlobalWhole(rgFx) : null;
           const rgSplit = rgFx && !colourOnlyFx(rgFx) && !rgSeries ? splitGlobalFx(rgFx) : null;
           let nativeExportSpatial: NativeExportSpatial | null = null;
           let nativeExportSeries: Record<string, number> | null = null;
           if (rgSplit?.spatial) {
-            const wk = nativeSpatialWorking(rgSplit.colour);
+            const wk = nativeSpatialWorking(glowFirst(rgSplit.spatial) ? null : rgSplit.colour);
             if (wk) {
               const bytes = new Uint8Array(wk.data.buffer, wk.data.byteOffset, wk.data.byteLength); let bin = '';
               for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

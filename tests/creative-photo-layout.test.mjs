@@ -93,7 +93,7 @@ test('imports, gestures, drafts and readonly IG statistics are wired into the mo
  assert.match(app,/handleImportToCollage[\s\S]*?\.slice\(0, template\?\.count \?\? 9\)/);assert.match(creative,/slice\(0, CREATIVE_PHOTO_LIMIT\)/);assert.doesNotMatch(creative,/pendingExtrasRef/);
  assert.match(creative,/nextCanvasRatio\(current,portrait,landscape,!!photoRegion\?\.landscape\)/);assert.match(creative,/onPointerDownCapture=\{\(e\) => \{ stopSettle\(true\); regionPointerDown\(e\); \}\}/);
  // 長按照片上的圖案：照片是另外找到的 holdSource，計時器不能用空的 source
- assert.match(creative,/hold\.timer=window\.setTimeout\(\(\)=>\{[\s\S]{0,400}?photoContent\(holdSource\)[\s\S]{0,400}?setSwapSource\(holdSource\)/);
+ assert.match(creative,/holdTimeout\(PHOTO_SWAP_HOLD_MS,\(\)=>\{[\s\S]{0,400}?photoContent\(holdSource\)[\s\S]{0,400}?setSwapSource\(holdSource\)/);
  assert.match(creative,/if\(second\)cancelRegionHold\(\)/);assert.match(creative,/photoRegion: photoRegionRef.current/);assert.match(creative,/loadRegion\(st.photoRegion\)/);
  assert.match(grid,/const LONG_PRESS_MS = 304/);assert.doesNotMatch(grid,/border-2 border-white\/80/);
  const stat=ig.slice(ig.indexOf('const statInput'),ig.indexOf('/* 這裡本來有一顆右下角'));

@@ -468,7 +468,8 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         let tiles = (call.getArray("tiles") as? [[String: Any]]) ?? []
         guard W > 0, H > 0, W <= 20000, H <= 20000, W * H <= 80_000_000, !tiles.isEmpty else { call.reject("尺寸不對"); return }
         /* P5：照片交給原生合成。cells＝每一格照片（成品像素、左上原點）：path、格子 l/t/r/b、整張照片位置 ix/iy/iw/ih、色表鍵 cube；
-           cubes＝色表本身（跟原生照片層同一份）。有 cells 時每一塊的照片格子是挖空的（透明），這裡先畫照片、再疊上每一塊 */
+           gcube＝「全部照片」的色表鍵（每一格都一樣）；cubes＝色表本身（跟原生照片層同一份）。有 cells 時每一塊的照片格子是挖空的（透明），
+           這裡先畫照片、再疊上每一塊 */
         let cellList = (call.getArray("cells") as? [[String: Any]]) ?? []
         var cubeMap: [String: ABAIImageCore.Cube] = [:]
         for o in (call.getArray("cubes") as? [[String: Any]]) ?? [] {
@@ -491,6 +492,12 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         var seriesIn: [String: Double] = [:]
         for (k, v) in (call.getObject("globalFx") ?? [:]) { if let n = v as? NSNumber { seriesIn[k] = n.doubleValue } }
         let series = seriesIn
+        /* 整體的顏色什麼時候套（跟預覽 NativeCollageLayerPlugin 的 draw、修圖同一個順序）：整體是發光類（柔光、光暈、曝光溢出…）→ 光算完才套；
+           其他算在整張上的特效 → 先套在拼好的整張上再算特效；都沒有 → 每一格各自套 */
+        let glow = ABAICollageLayerView.isGlow(series) || (spatialWork.map { ABAICollageLayerView.isGlow($0.fx) } ?? false)
+        let hold = glow || !series.isEmpty, holdKey = hold ? cellList.first?["gcube"] as? String : nil
+        let globCube: ABAIImageCore.Cube? = holdKey.flatMap { cubeTable[$0] }
+        if holdKey != nil, globCube == nil { call.reject("整體的色表不見了"); return }
         queue.async {
             autoreleasepool {
                 let big = ABAIImageCore.newFileURL(ext: "abpx")
@@ -532,7 +539,8 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                     try out.seek(toOffset: UInt64(W * H * 4)); out.write(Data(tail))
                     try out.close()
                     // 拼好的這張就是一般的 .abpx：照原本的 encode 編碼（保留色彩空間）
-                    guard var img = ABAIImageCore.ciImage(big) else { throw NSError(domain: "tiles", code: 6) }
+                    guard let tilesImg = ABAIImageCore.ciImage(big) else { throw NSError(domain: "tiles", code: 6) }
+                    var img = tilesImg
                     if !cellList.isEmpty {
                         var sp: ABAICollageLayerView.Spatial? = nil
                         if let s = spatialWork {
@@ -541,14 +549,20 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                             guard ims.count == layers.count else { throw NSError(domain: "tiles", code: 9) }
                             sp = .init(key: "export", layers: ims, scene: CGRect(x: 0, y: 0, width: W, height: H))
                         }
-                        guard let composed = NativeImagePlugin.composePhotos(cells: cellList, cubes: cubeTable, over: img, width: W, height: H, spatial: sp) else { throw NSError(domain: "tiles", code: 7) }
+                        guard let composed = NativeImagePlugin.composePhotos(cells: cellList, cubes: cubeTable, over: img, width: W, height: H, spatial: sp, hold: hold, after: series.isEmpty ? globCube : nil) else { throw NSError(domain: "tiles", code: 7) }
                         img = composed
                     }
                     if !series.isEmpty {
                         let fctx = CIContext(options: [.workingColorSpace: ABAIImageCore.linearP3, .cacheIntermediates: false])
-                        let flat = img.composited(over: CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: W, height: H)))
-                        guard let fxd = ABAICollageLayerView.fxImage(flat, series, cap: max(W, H), ctx: fctx) else { throw NSError(domain: "tiles", code: 10) }
-                        img = fxd
+                        let full = CGRect(x: 0, y: 0, width: W, height: H)
+                        var flat = img.composited(over: CIImage(color: .black).cropped(to: full))
+                        if !glow, let g = globCube { flat = ABAIImageCore.apply(cube: g, to: flat) }
+                        /* 漏光、噪點、暗角：每一點只看自己的位置，直接算；其他交給特效引擎整張算 */
+                        guard var fxd = ABAICollageLayerView.isPointFx(series) ? ABAICollageLayerView.applyPointFx(flat, series, photo: full)
+                            : ABAICollageLayerView.fxImage(flat, series, cap: max(W, H), ctx: fctx) else { throw NSError(domain: "tiles", code: 10) }
+                        if glow, let g = globCube { fxd = ABAIImageCore.apply(cube: g, to: fxd) }
+                        /* 跟預覽一樣只有照片那幾格有特效：底色、間隔、邊框照網頁畫的那幾塊（照片格子在那幾塊上是挖空的） */
+                        img = cellList.isEmpty ? fxd : tilesImg.composited(over: fxd).cropped(to: full)
                     }
                     let data = try ABAIImageCore.encode(img, format: format, quality: quality, space: CGColorSpace(name: p3 ? CGColorSpace.displayP3 : CGColorSpace.sRGB))
                     let file = ABAIImageCore.newFileURL(ext: format == .png ? "png" : (format == .jpeg ? "jpg" : "heic"))
@@ -566,11 +580,13 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
     /// P5：照片從原圖畫在底下（套色表），網頁畫的那一張（照片格子挖空）疊在上面，最後鋪在不透明黑底上（成品一律不透明）。
     /// 畫法跟原生照片層（NativeCollageLayerPlugin 的 draw）一樣：照片整張縮放到它的位置、只露出格子範圍（對齊像素）、色表在縮放前套。
     /// 每張照片只解到成品需要的大小（ImageIO 解碼時就縮），同一張照片多格共用一份。任何一格讀不到就整個失敗（呼叫端改走原本的存法）
-    static func composePhotos(cells: [[String: Any]], cubes: [String: ABAIImageCore.Cube], over tiles: CIImage, width W: Int, height H: Int, spatial: ABAICollageLayerView.Spatial? = nil) -> CIImage? {
+    static func composePhotos(cells: [[String: Any]], cubes: [String: ABAIImageCore.Cube], over tiles: CIImage, width W: Int, height H: Int, spatial: ABAICollageLayerView.Spatial? = nil,
+                              hold: Bool = false, after: ABAIImageCore.Cube? = nil) -> CIImage? {
+        /* hold＝整體有特效：每一格先不套整體的顏色。光暈層疊好之後才套（after）；整張特效的那一種由呼叫端套 */
         let Hf = CGFloat(H)
         var decoded: [String: CIImage] = [:]
         var need: [String: Int] = [:]
-        struct C { let path: String; let rect: CGRect; let place: CGRect; let cube: String?; var seam: ABAICollageLayerView.Seam? = nil; var optics: [String: Double]? = nil }
+        struct C { let path: String; let rect: CGRect; let place: CGRect; let cube: String?; var gcube: String? = nil; var seam: ABAICollageLayerView.Seam? = nil; var optics: [String: Double]? = nil }
         var list: [C] = []
         for o in cells {
             func d(_ k: String) -> CGFloat? { (o[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
@@ -584,7 +600,8 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                 c.seam = .init(g: g, box: CGRect(x: ex, y: ey, width: ew, height: eh), left: el, top: et, right: er, bottom: eb)
             }
             if let op = o["optics"] as? [String: Any] { c.optics = op.compactMapValues { ($0 as? NSNumber)?.doubleValue } }
-            if let k = c.cube, cubes[k] == nil { return nil }
+            c.gcube = o["gcube"] as? String
+            for k in [c.cube, c.gcube] { if let k = k, cubes[k] == nil { return nil } }
             list.append(c)
             need[p] = max(need[p] ?? 0, Int(max(iw, ih).rounded(.up)))
         }
@@ -598,11 +615,12 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         var out = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 1)).cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
         /* 無縫（P4）：同一組照片加權平均（公式同預覽，見 ABAICollageLayerView 的 seam 核心），整組畫完才放上去 */
         let zero = out
-        var acc: (g: Int, sum: CIImage, cov: CIImage, clip: CGRect)? = nil
+        var acc: (g: Int, sum: CIImage, cov: CIImage, clip: CGRect, glob: ABAIImageCore.Cube?)? = nil
         func flush() -> Bool {
             guard let a = acc else { return true }
             acc = nil
-            guard let k = ABAICollageLayerView.seamDiv, let res = k.apply(extent: a.clip, arguments: [a.sum, a.cov]) else { return false }
+            guard let k = ABAICollageLayerView.seamDiv, var res = k.apply(extent: a.clip, arguments: [a.sum, a.cov]) else { return false }
+            if let g = a.glob { res = ABAIImageCore.apply(cube: g, to: res) }   // 整體的顏色：融合好之後才套（同預覽）
             out = res.cropped(to: a.clip).composited(over: out)
             return true
         }
@@ -612,7 +630,10 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
             let e = im.extent
             guard e.width > 0, e.height > 0 else { return nil }
             var src = im
-            if let k = c.cube, let cube = cubes[k] { src = ABAIImageCore.apply(cube: cube, to: src) }
+            /* 順序同預覽（見 NativeCollageLayerPlugin 的 draw）：發光類特效 → 照片自己的顏色 → 其他特效 → 整體的顏色 */
+            let own = c.cube.flatMap { cubes[$0] }, glob = hold ? nil : c.gcube.flatMap { cubes[$0] }
+            let late = c.optics.map(ABAICollageLayerView.isGlow) ?? false
+            if let cube = own, !late { src = ABAIImageCore.apply(cube: cube, to: src) }
             /* 12/8 深夜：照片自己的特效（跟原生照片層預覽同一套）。一般特效：在成品需要的大小（超過 4096 分條算，≤8192）算好再當作照片放上去 */
             let placeCI = CGRect(x: c.place.minX, y: Hf - c.place.maxY, width: c.place.width, height: c.place.height)
             if let o = c.optics, ABAICollageLayerView.isGeneralFx(o) {
@@ -636,11 +657,13 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                     img = r
                 }
             }
+            if let cube = own, late { img = ABAIImageCore.apply(cube: cube, to: img) }
+            if let cube = glob, c.seam == nil { img = ABAIImageCore.apply(cube: cube, to: img) }
             let l = c.rect.minX.rounded(), r = c.rect.maxX.rounded(), t = c.rect.minY.rounded(), b = c.rect.maxY.rounded()
             let clip = CGRect(x: l, y: Hf - b, width: r - l, height: b - t)
             guard clip.width > 0, clip.height > 0 else { continue }
             if let sm = c.seam {
-                if acc == nil { acc = (sm.g, zero, zero, clip) }
+                if acc == nil { acc = (sm.g, zero, zero, clip, glob) }
                 guard var a = acc else { return nil }
                 let box = CGRect(x: sm.box.minX, y: Hf - sm.box.maxY, width: sm.box.width, height: sm.box.height)
                 let band = CIVector(x: sm.left, y: sm.bottom, z: sm.right, w: sm.top)
@@ -659,6 +682,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
             guard let shown = ABAICollageLayerView.applyOptics(out, sp, k: 1, height: Hf) else { return nil }
             out = shown.cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
         }
+        if let g = after { out = ABAIImageCore.apply(cube: g, to: out) }
         return tiles.composited(over: out).cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
     }
 

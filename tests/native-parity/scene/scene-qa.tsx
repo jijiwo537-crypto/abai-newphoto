@@ -15,7 +15,8 @@ import { applyPhotoFx, supportsResidentPhotoEffects, hasPhotoFx, getLoadedLut, w
 import { awaitPhotoIdle } from '../../../utils/photoInteractionIdle';
 import { warmLowfiLut } from '../../../utils/lowfiLut';
 import { PhotoSceneColour, supportsSceneColour } from '../../../utils/photoSceneColour';
-import { fake, installFakeLayer, soloCompare, soloDump } from './soloLayer';
+import { fake, installFakeLayer, soloCompare, soloDump, soloFx } from './soloLayer';
+import { FX_DEFS } from '../../../utils/glEffects';
 import { shapePickerSections } from '../../../utils/layoutShapes';
 // 網頁版的 GPU 功能：跟 CollageTool 傳進去的同一批（比的是「狀態轉換」對不對，不是特效實作）
 const gpu = { sliderHeld, CreativeSeamless, applyPhotoFx, supportsResidentPhotoEffects, hasPhotoFx, getLoadedLut, warmPhotoFxSurface, warmPhotoSceneColour, awaitPhotoIdle, warmLowfiLut, PhotoSceneColour, supportsSceneColour };
@@ -88,6 +89,30 @@ export const CASES: Record<string, any> = {
   'solo-seam': { layout: 'mask-right', canvasRatio: '3:2', maskScale: .6, holeCount: 5, holeType: 'circle', holeSize: 60, holes: holesIn(5, 300, 650), maskColor: '#665544', multi: true, patch: { seamless: true, seamlessAmount: 60 } },
   'solo-around-seam': { layout: 'mask-around', canvasRatio: '4:5', maskScale: .5, holeCount: 6, holeType: 'circle', holeSize: 60, holes: holesIn(6, 520, 660), maskColor: '#665544', multi: true, patch: { seamless: true, seamlessAmount: 40 } },
 };
+/* 「全部照片」「單張照片」的特效（?simple&plain&solo，見 fx.cjs）：每一種特效單獨開，再加上常見的搭配（特效＋調色、單張＋整體、無縫） */
+const FX_ONE: Record<string, any> = { soft: { soft: 60, softThreshold: 80, softRadius: 100 }, fringe: { fringeIntensity: 60, fringeSize: 10, fringeFeather: 100 }, blur: { blur: 8 },
+  leak: { leakOpacity: 60 }, noise: { colorNoise: 50 }, vignette: { vignette: 60 }, ...Object.fromEntries(FX_DEFS.map(d => [d.id, { [d.id]: d.onAmount ?? 60 }])) };
+for (const [id, fx] of Object.entries(FX_ONE)) { CASES[`fx-all-${id}`] = { patch: { globalFx: fx } }; CASES[`fx-one-${id}`] = { photoFx: { 1: fx } }; }
+Object.assign(CASES, {
+  'fx-mix-all-vhs-colour': { patch: { globalFx: { fxVhs: 60, exposure: 20, contrast: 20 } } },
+  'fx-mix-all-y2k-colour': { patch: { globalFx: { fxY2k: 60, exposure: -30 } } },
+  'fx-mix-all-soft-colour': { patch: { globalFx: { ...FX_ONE.soft, exposure: -30 } } },
+  'fx-mix-all-fringe-colour': { patch: { globalFx: { ...FX_ONE.fringe, contrast: 40, exposure: 20, temp: 30 } } },
+  'fx-mix-all-blur-colour': { patch: { globalFx: { blur: 8, contrast: 40 } } },
+  'fx-mix-all-noise-colour': { patch: { globalFx: { colorNoise: 50, exposure: 20 } } },
+  'fx-mix-one-soft-colour': { photoFx: { 0: { ...FX_ONE.soft, exposure: -30 } } },
+  'fx-mix-one-y2k-colour': { photoFx: { 0: { fxY2k: 60, exposure: -30 } } },
+  'fx-mix-one-vhs-colour': { photoFx: { 0: { fxVhs: 60, exposure: 20, contrast: 20 } } },
+  'fx-mix-one-vhs-all-colour': { photoFx: { 1: { fxVhs: 60 } }, patch: { globalFx: { exposure: 20, sat: -40 } } },
+  'fx-mix-one-soft-all-colour': { photoFx: { 1: { ...FX_ONE.soft, contrast: 20 } }, patch: { globalFx: { exposure: -20, temp: 30 } } },
+  'fx-mix-one-soft-all-vhs': { photoFx: { 0: FX_ONE.soft }, patch: { globalFx: { fxVhs: 60 } } },
+  'fx-mix-one-colour-all-soft': { photoFx: { 0: { exposure: 30 }, 2: { sat: -100 } }, patch: { globalFx: { ...FX_ONE.soft, contrast: 30 } } },
+  'fx-mix-one-colour-all-vhs': { photoFx: { 0: { exposure: 30 }, 2: { sat: -100 } }, patch: { globalFx: { fxVhs: 60, contrast: 30 } } },
+  'fx-mix-seam-vhs-colour': { patch: { seamless: true, seamlessAmount: 60, globalFx: { fxVhs: 60, exposure: 20 } } },
+  'fx-mix-seam-soft-colour': { patch: { seamless: true, seamlessAmount: 60, globalFx: { ...FX_ONE.soft, exposure: -30 } } },
+  'fx-mix-seam-colour': { patch: { seamless: true, seamlessAmount: 60, globalFx: { contrast: 40, sat: 40 } } },
+});
+(window as any).__abaiFxCases = Object.keys(CASES).filter(k => k.startsWith('fx-'));
 const name = params.get('case') || 'mask-right-star';
 const st = CASES[name];
 /* ?video：底圖用一段影片（跟使用者匯入影片同一條路）。用畫布錄 1 秒的 webm 當測試影片 */
@@ -105,7 +130,8 @@ async function testVideo(): Promise<File> {
 const baseFile = params.has('video') ? await testVideo() : files[0];
 /* 簡易拼圖用：細節多的大照片（細線、小字），模糊或位移一看就知道 */
 const detailFiles: File[] = [];
-if (params.has('simple')) for (const [i, color] of colors.entries()) {
+if (params.has('plain')) detailFiles.push(...files);   // 比顏色、特效用：不要細線（縮圖演算法不同會蓋過真正的差別）
+else if (params.has('simple')) for (const [i, color] of colors.entries()) {
   const c = document.createElement('canvas'); c.width = 4000; c.height = 3000; const g = c.getContext('2d')!;
   g.fillStyle = color; g.fillRect(0, 0, 4000, 3000); g.strokeStyle = '#fff'; g.lineWidth = 3;
   for (let x = 0; x < 4000; x += 24) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 600, 3000); g.stroke(); }
@@ -117,16 +143,19 @@ if (params.has('simple')) for (const [i, color] of colors.entries()) {
 /* ?solo：塞一個假的原生照片層（見 soloLayer.ts），照 App 的走法「整張由原生畫」 */
 if (params.has('solo')) {
   installFakeLayer(params.has('simple') ? detailFiles : files);
+  if (name.startsWith('fx-')) fake.flags = ['abaiNativeCollageSpatial'];   // App 裡預設打開；瀏覽器要指定（見 utils/isNative.ts）
   const w = window as any;
   w.__abaiFake = fake;
   w.__abaiSoloReady = async () => {
     const probe = w.__abaiCreativeProbe; if (!probe) return false;
+    if (st.photoFx && !w.__abaiPhotoFx) { const ps = probe.state().photoRegion?.photos; if (!ps?.length) return false; w.__abaiPhotoFx = true; probe.patchRegion({ photos: ps.map((p: any, i: number) => st.photoFx[i] ? { ...p, fx: st.photoFx[i] } : p) }); }
     if (st.patch && !w.__abaiPatched) { w.__abaiPatched = true; probe.patchRegion(st.patch); }
     if (st.emptyCell !== undefined && !w.__abaiPatched) { w.__abaiPatched = true; const ps = probe.state().photoRegion?.photos; if (ps) probe.patchRegion({ photos: ps.map((p: any, i: number) => i === st.emptyCell ? { src: '', width: 0, height: 0 } : p) }); }
     return !!probe.layer()?.isSolo;
   };
   w.__abaiSoloCompare = (tol = 2, dump = false) => soloCompare(w.__abaiCreativeProbe, tol, dump);
-  w.__abaiSoloDump = () => soloDump(w.__abaiCreativeProbe);
+  w.__abaiSoloDump = (fx = false) => soloDump(w.__abaiCreativeProbe, fx);
+  w.__abaiSoloFx = (dump = false) => soloFx(w.__abaiCreativeProbe, dump);
   /* 作品座標（或第幾顆圖案；照片側的）→ 螢幕上的點；k＝作品 1 單位是幾個螢幕像素 */
   w.__abaiSoloPoint = (x: number | 'hole' | 'photo', y: number) => {
     const probe = w.__abaiCreativeProbe, c = probe.canvas() as HTMLCanvasElement, r = c.getBoundingClientRect(), s0 = probe.state(), o = probe.offsets();

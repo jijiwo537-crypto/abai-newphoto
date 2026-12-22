@@ -5,6 +5,8 @@
    照片用網頁手上同一張、同一支畫法 → 有差就是位置或範圍錯，不是縮圖演算法不同。 */
 import { rememberNativeFile } from '../../../utils/nativeBridge';
 import { drawCoveredPhoto } from '../../../utils/coveredPhoto';
+import { ADJUST_KEYS, applyPhotoFx, hasPhotoFx } from '../../../utils/photoFx';
+import { warmLowfiLut } from '../../../utils/lowfiLut';
 
 type Msg = any;
 const listeners = new Map<string, Set<(d: any) => void>>();
@@ -15,14 +17,20 @@ export const fake = {
   mute: false,
   /** 正在比對：會故意讓網頁自己畫一次，看守的那一段不算這幾格 */
   comparing: false,
-  async available() { return { available: true, anim: false, colour: false, slide: true }; },
+  async available() { return { available: true, anim: false, colour: false, slide: true, series: true }; },
   /** 測試模擬原生回報事件 */
   fire(n: string, d: any) { emit(n, d); },
+  /** 只送一次的東西（色表、柔光的工作複本）留著：存給 Mac 測試程式、照原生的順序算的時候要用 */
+  cubes: new Map<string, any>(), work: new Map<string, any>(),
+  /** 瀏覽器裡要當成打開的原生開關（utils/isNative.ts 的 nativeOnFlag） */
+  flags: [] as string[],
   async show() {}, async animate() {},
   async hide() { fake.hides++; fake.last = null; },
   async update(o: Msg) {
     fake.sent++; if (!o.cells.length) fake.empties++;
     fake.last = o; if (o.backs) fake.backs = o.backs;
+    for (const c of o.cubes ?? []) fake.cubes.set(c.key, c);
+    if (o.spatial?.data) fake.work.set(o.spatial.work, { w: o.spatial.w, h: o.spatial.h, data: o.spatial.data });
     if (!fake.mute) setTimeout(() => { emit('placed', { generation: o.generation }); emit('drawn', { generation: o.generation }); }, 20);
     return {};
   },
@@ -153,23 +161,120 @@ function soloCompareNow(probe: any, tol: number, dump: boolean) {
     ...(dump ? { a: url(A, W, H), b: url(B, W, H), m: url(M, W, H), web: url(raw, W, H), d: url(A.map((v, i) => i % 4 === 3 ? 255 : Math.min(255, Math.abs(v - B[i]) * 12)), W, H) } : {}) };
 }
 
+/* ───── 特效（12/22 第二十四輪）─────
+   「全部照片」「單張照片」的特效交給原生算：這裡照 NativeCollageLayerPlugin.draw 的順序，用網頁同一支 applyPhotoFx（原生是同一套著色器）算一次，
+   跟正確答案比。正確答案＝定義本身：網頁自己畫一張沒有整體設定的整張 → applyPhotoFx 套整體設定 → 只換照片那幾格。
+   抓的是：交出去的資料（照片自己的顏色、特效、整體的顏色、整體的特效）、先後順序、範圍對不對 */
+const srgb = (w: number, h: number) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D; g.imageSmoothingEnabled = true; g.imageSmoothingQuality = quality; return { c, g }; };
+const GLOW = ['soft', 'fringeIntensity', 'fxExposureSpill', 'fxY2k', 'fxAnamorphic'], glowing = (fx: any) => !!fx && GLOW.some(k => (fx[k] ?? 0) > 0);
+const colourOnly = (fx: any) => Object.entries(fx).every(([k, v]) => !v || k === 'lut' || k === 'lutAmount' || ADJUST_KEYS.some(([a]) => a === k));
+const withFx = (src: HTMLCanvasElement, fx: any) => {
+  const t = srgb(src.width, src.height); if (!fx || !hasPhotoFx(fx)) { t.g.drawImage(src, 0, 0); return t; }
+  const out = document.createElement('canvas'); t.g.drawImage(applyPhotoFx(src, src.width, src.height, fx, { out }), 0, 0, src.width, src.height); return t;
+};
+/** 套一張 33³ 色表（跟原生一樣在 sRGB 上查、三線性） */
+function withCube(t: { c: HTMLCanvasElement; g: CanvasRenderingContext2D }, key?: string) {
+  const m = key && fake.cubes.get(key); if (!key) return; if (!m?.data) throw new Error(`色表 ${key} 沒有送`);
+  if (!m.px) { const b = atob(m.data); m.px = Uint8Array.from(b, (q: string) => q.charCodeAt(0)); }
+  const n = m.size, L = m.px as Uint8Array, id = t.g.getImageData(0, 0, t.c.width, t.c.height), d = id.data, s = (n - 1) / 255;
+  for (let i = 0; i < d.length; i += 4) {
+    if (!d[i + 3]) continue;
+    const x = d[i] * s, y = d[i + 1] * s, z = d[i + 2] * s, x0 = Math.min(n - 2, x | 0), y0 = Math.min(n - 2, y | 0), z0 = Math.min(n - 2, z | 0), a = x - x0, b = y - y0, c = z - z0;
+    for (let k = 0; k < 3; k++) {
+      const at = (p: number, q: number, r: number) => L[((z0 + r) * n * n + (y0 + q) * n + x0 + p) * 4 + k];
+      const lo = (at(0, 0, 0) * (1 - a) + at(1, 0, 0) * a) * (1 - b) + (at(0, 1, 0) * (1 - a) + at(1, 1, 0) * a) * b, hi = (at(0, 0, 1) * (1 - a) + at(1, 0, 1) * a) * (1 - b) + (at(0, 1, 1) * (1 - a) + at(1, 1, 1) * a) * b;
+      d[i + k] = lo * (1 - c) + hi * c;
+    }
+  }
+  t.g.putImageData(id, 0, 0);
+}
+function composeFx(web: HTMLCanvasElement, probe: any) {
+  const o = fake.last, r = web.getBoundingClientRect(), W = web.width, H = web.height, kx = W / r.width, ky = H / r.height;
+  const X = (v: number) => (v - r.left) * kx, Y = (v: number) => (v - r.top) * ky, R = (v: number) => Math.round(v + .001);
+  const box = (b: any): [number, number, number, number] => [R(X(b.l)), R(Y(b.t)), R(X(b.r)) - R(X(b.l)), R(Y(b.b)) - R(Y(b.t))];
+  const out = srgb(W, H), photos = srgb(W, H), sp = o.spatial, all = sp?.fx ?? null, late = glowing(all), apart = !!sp?.series || late;
+  for (const f of [o.solid, ...(o.fills ?? [])]) if (f) { out.g.fillStyle = `rgb(${f.cr},${f.cg},${f.cb})`; out.g.fillRect(...box(f)); }
+  let glob: string | undefined;
+  for (const cell of o.cells) {
+    if (cell.seam) throw new Error('無縫只在 Mac 上比');
+    const st = probe.state(), p = st.photoRegion.photos.find((q: any) => q.src && probe.nativePath(q) === cell.path), img = p && probe.decodedRegionPhotos.get(p.src);
+    if (!img) throw new Error('找不到照片');
+    let t = srgb(Math.round(cell.iw * kx), Math.round(cell.ih * ky)); t.g.drawImage(img, 0, 0, t.c.width, t.c.height);
+    if (!glowing(cell.optics)) withCube(t, cell.cube);
+    if (cell.optics) t = withFx(t.c, cell.optics);
+    if (glowing(cell.optics)) withCube(t, cell.cube);
+    if (apart) glob = cell.gcube; else withCube(t, cell.gcube);
+    photos.g.save(); photos.g.beginPath(); photos.g.rect(...box(cell)); photos.g.clip(); photos.g.drawImage(t.c, X(cell.ix), Y(cell.iy), cell.iw * kx, cell.ih * ky); photos.g.restore();
+  }
+  if (sp) {
+    const flat = srgb(W, H); flat.g.drawImage(out.c, 0, 0); flat.g.drawImage(photos.c, 0, 0);
+    if (!late && sp.series) withCube(flat, glob);
+    const res = withFx(flat.c, all); if (late) withCube(res, glob);
+    for (const cell of o.cells) { const q = box(cell); out.g.drawImage(res.c, ...q, ...q); }
+  } else out.g.drawImage(photos.c, 0, 0);
+  for (const cell of o.cells) if (cell.dim) { out.g.fillStyle = 'rgba(0,0,0,.65)'; out.g.fillRect(...box(cell)); }
+  out.g.drawImage(web, 0, 0);
+  return out;
+}
+/** 清楚程度：相鄰像素差的總和（兩張比，1＝一樣清楚）。差 4 階以內不算：調色時防止色階斷層的細微抖動，不是細節 */
+const sharp = (d: Uint8ClampedArray, W: number, H: number) => { let s = 0; for (let y = 1; y < H; y++) for (let x = 1; x < W; x++) { const i = (y * W + x) * 4; s += Math.max(0, Math.abs(d[i + 1] - d[i - 3]) - 4) + Math.max(0, Math.abs(d[i + 1] - d[i + 1 - W * 4]) - 4); } return s; };
+/** 16×16 一塊的平均色差多少（看整片顏色、光暈的位置對不對，不受細線取樣影響） */
+const blocks = (a: Uint8ClampedArray, b: Uint8ClampedArray, W: number, H: number) => { let mx = 0, at = ''; for (let y = 0; y + 16 <= H; y += 16) for (let x = 0; x + 16 <= W; x += 16) { for (let k = 0; k < 3; k++) { let s = 0; for (let j = 0; j < 16; j++) for (let i = 0; i < 16; i++) { const q = ((y + j) * W + x + i) * 4 + k; s += a[q] - b[q]; } s = Math.abs(s) / 256; if (s > mx) { mx = s; at = `${x},${y}`; } } } return { mx, at }; };
+const settle = (ms = 350) => new Promise(r => setTimeout(r, ms));
+/** 網頁自己畫整張（原生層關掉、照片位置用精確值） */
+const webOnly = (probe: any) => { (globalThis as any).__abaiFakeLayer = null; (globalThis as any).__abaiExactCells = true; try { probe.paint(); return readMain(probe.canvas()); } finally { (globalThis as any).__abaiFakeLayer = fake; (globalThis as any).__abaiExactCells = false; } };
+async function fxTruth(probe: any) {
+  const web = probe.canvas() as HTMLCanvasElement, W = web.width, H = web.height, gfx = probe.state().photoRegion.globalFx, cells = JSON.parse(JSON.stringify(fake.last.cells)), r = web.getBoundingClientRect();
+  const own = webOnly(probe);   // 現在網頁自己畫的（停下來的樣子）：只給對照
+  if (gfx) { probe.patchRegion({ globalFx: undefined }); await settle(); }
+  const base = srgb(W, H); base.g.putImageData(new ImageData(new Uint8ClampedArray(webOnly(probe)), W, H), 0, 0);
+  if (gfx) { probe.patchRegion({ globalFx: gfx }); await settle(); }
+  if (gfx) { const res = withFx(base.c, gfx), kx = W / r.width, ky = H / r.height, E = (v: number, o: number, k: number) => Math.round((v - o) * k + .001);
+    for (const c of cells) { const x = E(c.l, r.left, kx), y = E(c.t, r.top, ky), w = E(c.r, r.left, kx) - x, h = E(c.b, r.top, ky) - y; base.g.drawImage(res.c, x, y, w, h, x, y, w, h); } }
+  return { b: base.g.getImageData(0, 0, W, H).data, own };
+}
+export async function soloFx(probe: any, dump = false) {
+  const web = probe.canvas() as HTMLCanvasElement, layer = probe.layer();
+  /* 等作品的設定真的送到原生（自己會重畫，不幫它催）；每一張的顏色、特效都要到齊；等 8 秒還沒送就是沒重畫，算失敗 */
+  const tinted = (fx: any) => ADJUST_KEYS.some(([k]) => !!fx?.[k]), other = (fx: any) => !!fx && !colourOnly(fx);
+  const sent = () => { const g = probe.state().photoRegion, cs = (fake.last?.cells ?? []) as any[], all = g.globalFx && hasPhotoFx(g.globalFx) ? g.globalFx : null;
+    return !!cs.length && g.photos.every((p: any) => { if (!p.src || !p.fx || !hasPhotoFx(p.fx)) return true; const c = cs.find(q => q.path === probe.nativePath(p)); return !!c && (!tinted(p.fx) || !!c.cube) && (!other(p.fx) || !!c.optics); }) &&
+      (!all || (!tinted(all) || cs.every(c => c.gcube)) && (!other(all) || !!fake.last.spatial)); };
+  for (let i = 0; i < 160 && !(layer?.isSolo && sent()); i++) await settle(50);   // 色表在背景烤：軟體模擬的顯示卡第一次要兩秒多
+  if (layer?.isSolo && !sent()) return { error: '改了設定卻沒有送給原生（沒有重畫）' };
+  if (!layer?.isSolo || !fake.last) return { error: `沒有進入「整張由原生畫」（${(globalThis as any).__abaiLayerWhy}）` };
+  await warmLowfiLut();   // 低保真的色階圖：兩邊都要有
+  const region = probe.state().photoRegion, want = !!region.globalFx && hasPhotoFx(region.globalFx), sp = fake.last.spatial, cells = fake.last.cells as any[];
+  const W = web.width, H = web.height, seam = cells.some(c => c.seam);
+  const A = seam ? null : composeFx(web, probe).g.getImageData(0, 0, W, H).data, { b: B, own } = await fxTruth(probe);
+  const d = A ? diffOf(A, B, W, 12) : null, bk = A ? blocks(A, B, W, H) : null;
+  return { w: W, h: H, cells: cells.length, want, series: !!sp?.series, spatial: sp ? Object.keys(sp.fx).join(',') : '', optics: cells.filter(c => c.optics).length, cube: cells.filter(c => c.cube).length, gcube: cells.filter(c => c.gcube).length,
+    seam, ...(d ? { over: d.over, maxd: d.maxd, at: d.at, mean: d.mean, block: bk!.mx, blockAt: bk!.at, sharp: sharp(A!, W, H) / sharp(B, W, H) } : {}), rest: sharp(own, W, H) / sharp(B, W, H),
+    ...(dump ? { a: A ? url(A, W, H) : '', b: url(B, W, H), own: url(own, W, H), web: url(readMain(web), W, H) } : {}) };
+}
+
 /** 存給 Mac 測試程式（tests/native-parity/layer）：原生收到的那一份資料、照片檔、網頁那層、正確答案（網頁自己畫整張）。
     座標全部改成「從主畫布左上角算起」，那邊的畫面就剛好是主畫布的像素 */
-export async function soloDump(probe: any) {
-  const web = probe.canvas() as HTMLCanvasElement, r = await soloCompare(probe, 2, true) as any;
+export async function soloDump(probe: any, fx = false) {
+  const web = probe.canvas() as HTMLCanvasElement, r = await (fx ? soloFx(probe, true) : soloCompare(probe, 2, true)) as any;
   if (r.error) return r;
+  if (fx) for (let i = 0; i < 40 && !probe.layer()?.isSolo; i++) { if (i % 5 === 0) probe.paint(); await settle(50); }
   probe.paint();
+  if (fx) r.web = url(readMain(web), web.width, web.height);
   const b = web.getBoundingClientRect(), o = JSON.parse(JSON.stringify(fake.last));
+  o.cubes = [...new Set(o.cells.flatMap((c: any) => [c.cube, c.gcube]).filter(Boolean))].map(k => { const { px, ...c } = fake.cubes.get(k as string) ?? {}; void px; return c; });
+  if (o.spatial && !o.spatial.series) Object.assign(o.spatial, fake.work.get(o.spatial.work) ?? {});
   if (!o.backs && fake.backs) o.backs = fake.backs;
   const mv = (q: any, xs: string[], ys: string[]) => { if (!q) return; for (const k of xs) if (typeof q[k] === 'number') q[k] -= b.left; for (const k of ys) if (typeof q[k] === 'number') q[k] -= b.top; };
   for (const c of o.cells) { mv(c, ['l', 'r', 'ix'], ['t', 'b', 'iy']); mv(c.seam, ['ex'], ['ey']); }
-  for (const q of [o.solid, ...(o.fills ?? []), ...(o.backs ?? []), o.canvas, o.view, o.workspace, o.scene]) mv(q, ['l', 'r'], ['t', 'b']);
+  for (const q of [o.solid, ...(o.fills ?? []), ...(o.backs ?? []), o.canvas, o.view, o.workspace, o.scene, o.spatial]) mv(q, ['l', 'r'], ['t', 'b']);
   mv(o.bleed, ['l', 'r', 'fl', 'fr'], ['t', 'b', 'ft', 'fb']);
   if (o.cam) { o.cam.cx -= b.left; o.cam.cy -= b.top; }
   /* 主畫布寬高各自取整，橫的直的「一點幾個像素」會差萬分之一：直的換算成跟橫的一樣，那邊只有一個倍率 */
   const kx = web.width / b.width, ky = web.height / b.height, q = ky / kx, ys = (z: any, ks: string[]) => { if (z) for (const k of ks) if (typeof z[k] === 'number') z[k] *= q; };
   for (const c of o.cells) { ys(c, ['t', 'b', 'iy', 'ih']); ys(c.seam, ['ey', 'eh', 'et', 'eb']); }
   for (const z of [o.solid, ...(o.fills ?? []), ...(o.backs ?? []), o.canvas, o.view, o.workspace, o.scene]) ys(z, ['t', 'b', 'h']);
+  ys(o.spatial, ['t', 'b']);   // 它的 h 是工作複本的像素數，不是位置
   ys(o.bleed, ['t', 'b', 'ft', 'fb']); ys(o.cam, ['cy', 'h', 'ty']);
   const files: Record<string, string> = {};
   for (const c of o.cells) if (!files[c.path]) { const f = byPath.get(c.path); if (f) files[c.path] = await new Promise<string>(ok => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result)); fr.readAsDataURL(f); }); }

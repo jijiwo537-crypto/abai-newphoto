@@ -1742,6 +1742,8 @@ async function scenarioPro(run: string) {
       return !el.closest('.vis-off') && r.width > 30 && r.height > 30 && s.visibility !== 'hidden' && s.stroke !== 'none' && +s.opacity > .2; }).sort((a, b) => area(b) - area(a))[0];
     if (!frame) { lines.push(`${must ? '✗ ' : '（'}${label}：畫面上沒有選取框${must ? '' : '）'}`); return !must; }
     const svg = frame.ownerSVGElement!, r = frame.getBoundingClientRect(), home = (frame.closest('[data-creative-stage],[data-grid-preview-viewport]') ?? document.body).getBoundingClientRect();
+    /* 白線疊在白底頁面上量不到（只剩壓在照片上的那 1～2 像素）→ 量的時候暫時換成洋紅色，粗細和位置不變 */
+    const ownStroke = frame.style.stroke; frame.style.stroke = 'rgb(255, 0, 255)';
     const ink = (getComputedStyle(frame).stroke.match(/[\d.]+/g) ?? ['255', '255', '255']).slice(0, 3).map(Number);
     const L = Math.max(home.left, 0), T = Math.max(home.top, 0), R = Math.min(home.right, innerWidth), B = Math.min(home.bottom, innerHeight);
     const strip = (side: string) => { const up = side === '左' || side === '右', at = side === '左' ? r.left : side === '右' ? r.right : side === '上' ? r.top : r.bottom;
@@ -1749,7 +1751,7 @@ async function scenarioPro(run: string) {
       const lo = up ? r.top : r.left, len = up ? r.height : r.width, c = Math.floor(at) - 4;
       for (const [p, q] of [[.15, .42], [.58, .85]]) {   // 避開四個角和邊中間的把手
         const a = Math.ceil(Math.max(up ? T : L, lo + len * p)), b = Math.floor(Math.min(up ? B : R, lo + len * q, a + 110));
-        if (b - a >= 24) return up ? { x: c, y: a, w: 9, h: b - a } : { x: a, y: c, w: b - a, h: 9 };
+        if (b - a >= 12) return up ? { x: c, y: a, w: 9, h: b - a } : { x: a, y: c, w: b - a, h: 9 };
       }
       return null; };
     const sides = ['左', '右', '上', '下'].map(s => [s, strip(s)] as const).filter((x): x is readonly [string, { x: number; y: number; w: number; h: number }] => !!x[1]);
@@ -1758,7 +1760,7 @@ async function scenarioPro(run: string) {
       return out; };
     const rest = async () => { for (let i = 0; i < 3; i++) await new Promise(res => requestAnimationFrame(res)); await sleep(90); };
     await rest(); const on = await grab('on'); svg.style.visibility = 'hidden';
-    let off: typeof on; try { await rest(); off = await grab('off'); } finally { svg.style.visibility = ''; }
+    let off: typeof on; try { await rest(); off = await grab('off'); } finally { svg.style.visibility = ''; frame.style.stroke = ownStroke; }
     const wide: number[] = [], got: string[] = []; let fuzz = 0;
     sides.forEach(([s], i) => { const A = on[i], Z = off[i], up = s === '左' || s === '右', N = up ? A.w : A.h, M = up ? A.h : A.w, prof: number[] = [];
       for (let j = 0; j < N; j++) { const c: number[] = [];
@@ -3394,9 +3396,17 @@ async function scenarioPro(run: string) {
       const speed = (label: string, t: number[], lines: string[], p90 = 21, max = 70) => { const p = t[Math.floor(t.length * .9)] ?? 0, m = t[t.length - 1] ?? 0, good = t.length > 8 && p <= p90 && m <= max;
         lines.push(`${good ? '✓' : '✗'} 跟手（${label}）：${t.length} 格，九成在 ${p.toFixed(0)}ms 內（要 ≤${p90}）、最慢一格 ${m.toFixed(0)}ms（要 ≤${max}）`); return good; };
       const spot = (x: number, y: number, s = 90) => ({ getBoundingClientRect: () => ({ left: x - s / 2, top: y - s / 2, width: s, height: s }) }) as unknown as Element;
+      /** 比畫面內容時先把選取框、把手、對齊線那些輔助線藏起來：它們按著和放手本來就不一樣，不是照片的差別 */
+      const bareGrab = async (key: string, el: Element) => {
+        const b = el.getBoundingClientRect(), hits = (q: DOMRect) => q.width > 0 && q.left < b.left + b.width && q.right > b.left && q.top < b.top + b.height && q.bottom > b.top;
+        /* 浮動工具列不在畫面框裡面，但會蓋到比對範圍 → 蓋到的都藏（有畫布的外層不藏） */
+        const hide = Array.from(document.querySelectorAll<HTMLElement | SVGElement>('body *')).filter(x => x.tagName.toLowerCase() !== 'canvas' && !x.querySelector('canvas') && hits(x.getBoundingClientRect())), was = hide.map(x => x.style.visibility);
+        hide.forEach(x => { x.style.visibility = 'hidden'; });
+        try { for (let i = 0; i < 3; i++) await raf(); await sleep(60); return await heldGrab(key, el, true); } finally { hide.forEach((x, i) => { x.style.visibility = was[i]; }); }
+      };
       const heldSame = async (label: string, tag: string, el: () => Element, release: () => void, lines: string[]) => { const key = `${tag}-${Date.now() % 100000}`;
-        await sleep(350); const a = await heldGrab(`${key}-held`, el(), true); release(); await sleep(1500);
-        if (!a || !await heldGrab(`${key}-settled`, el(), true)) { lines.push(`（${label}：沒有截圖接口）`); return true; }
+        await sleep(350); const a = await bareGrab(`${key}-held`, el()); release(); await sleep(1500);
+        if (!a || !await bareGrab(`${key}-settled`, el())) { lines.push(`（${label}：沒有截圖接口）`); return true; }
         return heldDiff(label, key, lines, true); };
       /** 選中的那個物件現在在螢幕哪裡（看它的選取框） */
       const chosen = () => { const el = Array.from(document.querySelectorAll('[data-creative-stage] rect[data-frame-snap]')).filter(x => !x.closest('[data-region-selection-frame]')).map(x => x.getBoundingClientRect()).filter(r => r.width > 12 && r.height > 12)[0]; return el ? { x: el.left + el.width / 2, y: el.top + el.height / 2, w: el.width, h: el.height } : null; };
@@ -3413,13 +3423,13 @@ async function scenarioPro(run: string) {
           try {
             { const f = await photos(4); g.__abaiQAFiles = () => f; pickInto('collage')(f); const st = await stageOf(); await settle(); await sleep(2000);
               const r = st.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, pe = sender(st);
-              await tapAt(cx - r.width * .18, cy - 40); await sleep(900); await see('編輯裡的拼圖，選全部');
+              await tapAt(cx - r.width * .18, cy - 40); await sleep(900); await see('編輯裡的拼圖，選一張');
               await spread(pe, cx, cy, 50, 80); await sleep(300); await see('編輯裡的拼圖，按著放大', false); lift(pe, cx, cy, 80); await sleep(1300); await see('編輯裡的拼圖，放大後放手', false);
               await spread(pe, cx, cy, 120, 20); lift(pe, cx, cy, 20); await sleep(1300);
-              await tapAt(cx - r.width * .18, cy - 40); await sleep(900); await see('編輯裡的拼圖，選一張照片'); await backHome(); await sleep(800); }
+              for (let k = 0; k < 2; k++) { await tapAt(cx + r.width * .18, cy + 40); await sleep(900); if (st.querySelector('rect[data-frame-snap="on"]')) break; } await see('編輯裡的拼圖，換選另一張');/* 點別張：第一下取消、第二下才選 */ await backHome(); await sleep(800); }
             { const st = await creative(), r = st.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, pe = sender(st), p = photoSpot(st);
               if (p) { await tapAt(p.x, p.y); await sleep(1000); await see('創意拼圖，選照片'); }
-              await nothing(st); await spread(pe, cx, cy, 50, 90); lift(pe, cx, cy, 90); await sleep(1500);
+              await nothing(st); await spread(pe, cx, cy, 50, 66); lift(pe, cx, cy, 66); await sleep(1500);
               const q = photoSpot(st); if (q) { await tapAt(q.x, q.y); await sleep(1000); await see('創意拼圖，放大後選照片', false); }
               await nothing(st); await g.__abaiCollageAddMany?.(); await sleep(1500); await spread(pe, cx, cy, 120, 20); lift(pe, cx, cy, 20); await sleep(1500);
               /* 圖形放在（64%，57%）：從那附近找到點得到它的位置 */
@@ -3433,13 +3443,17 @@ async function scenarioPro(run: string) {
               const host = document.querySelector<HTMLElement>('[data-layout-content-wrapper]'), id = host?.dataset.layoutId;
               if (!host || !id) { ok = false; lines.push('✗ 跨頁拼圖：沒有佈局'); }
               else { await g.__abaiLayoutQA.fillTestLayout(id, files); await settle(); await sleep(1200);
-                const cell = host.querySelector<HTMLElement>('[data-cell-id]'); if (cell) { click(cell); await sleep(900); } await see('跨頁拼圖，選佈局或格子');
+                const framed = () => !!document.querySelector('svg[data-cell-selection-frame] rect[data-frame-snap="on"]');
+                /* 用手指點「整格都看得到」的格子（直接 click 不會選中） */
+                const pickCell = async () => { for (let k = 0; k < 2 && !framed(); k++) { const c = Array.from(host.querySelectorAll<HTMLElement>('[data-cell-id]')).map(e => e.getBoundingClientRect()).filter(b => b.width > 30 && b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight)[0]
+                    ?? host.querySelector<HTMLElement>('[data-cell-id]')?.getBoundingClientRect(); if (!c) return; await tapAt(c.left + c.width / 2, c.top + c.height / 2); await sleep(900); } };
+                await pickCell(); await see('跨頁拼圖，選佈局或格子');
                 const page = document.querySelector('[data-page-id]') as HTMLElement, pr = page.getBoundingClientRect(), cx = pr.left + pr.width / 2, cy = pr.top + pr.height / 2, target = (document.elementFromPoint(cx, cy) as HTMLElement | null) ?? page;
                 const fire = (type: string, d: number, n = 2) => { const pts = [[cx - d, cy], [cx + d, cy]].slice(0, n), all = pts.map(([x, y], i) => new Touch({ identifier: i + 1, target, clientX: x, clientY: y, pageX: x, pageY: y, radiusX: 2, radiusY: 2, force: 1 } as TouchInit));
                   target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : all, targetTouches: type === 'touchend' ? [] : all, changedTouches: all })); };
-                await nothing(page); fire('touchstart', 40, 1); fire('touchstart', 40); await raf(); for (let i = 1; i <= 20; i++) { fire('touchmove', 40 + 2 * i); await raf(); }
+                fire('touchstart', 40, 1); fire('touchstart', 40); await raf(); for (let i = 1; i <= 20; i++) { fire('touchmove', 40 + 2 * i); await raf(); }
                 await sleep(300); await see('跨頁拼圖，按著放大', false); fire('touchend', 80); await sleep(1300);
-                const c2 = host.querySelector<HTMLElement>('[data-cell-id]'); if (c2) { click(c2); await sleep(900); } await see('跨頁拼圖，放大後選取', false); } }
+                await pickCell(); await see('跨頁拼圖，放大後選取', false); } }
           } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
           return { ok, detail: lines.join('；') };
         } },
@@ -3464,8 +3478,8 @@ async function scenarioPro(run: string) {
             }
             await nothing(st);
             /* 「只算玻璃自己那一塊、沿用底下沒變的」要跟「全部丟掉、整張重算」一模一樣 */
-            { const key = `glass-fresh-${Date.now() % 100000}`, cv = st.querySelector('canvas') as HTMLCanvasElement; const a = await heldGrab(`${key}-held`, st, true);
-              M.disposeBackdropMasks(cv); D.whole = true; try { g.__abaiCollageRepaint?.(); await sleep(1200); if (a && await heldGrab(`${key}-settled`, st, true)) { if (!await heldDiff('只算一塊 vs 整張重算', key, lines, true)) ok = false; } } finally { D.whole = false; } }
+            { const key = `glass-fresh-${Date.now() % 100000}`, cv = st.querySelector('canvas') as HTMLCanvasElement; const a = await bareGrab(`${key}-held`, st);
+              M.disposeBackdropMasks(cv); D.whole = true; try { g.__abaiCollageRepaint?.(); await sleep(1200); if (a && await bareGrab(`${key}-settled`, st)) { if (!await heldDiff('只算一塊 vs 整張重算', key, lines, true)) ok = false; } } finally { D.whole = false; } }
             { const t = await spread(pe, cx, cy, 45, 90); if (!speed('有玻璃時兩指放大', t, lines)) ok = false;
               if (!await heldSame('有玻璃時縮放', 'glass-zoom', () => st, () => lift(pe, cx, cy, 90), lines)) ok = false;
               await spread(pe, cx, cy, 130, 20); lift(pe, cx, cy, 20); await sleep(1500); }
@@ -3490,6 +3504,10 @@ async function scenarioPro(run: string) {
             await nothing(st); const at = d ?? p; say((g.__abaiHitPhoto?.(at.x, at.y) ?? null) === null, '這一點最上面是文字、不是照片');
             pe('down', 41, at.x, at.y); await sleep(150); const early = thumb(); await sleep(450); const up = thumb(); pe('up', 41, at.x, at.y); await sleep(700);
             say(!early && up && !thumb(), `長按壓在文字底下的照片：0.15 秒${early ? '太早就' : '還沒'}拿起、0.6 秒${up ? '拿起來了' : '沒反應'}、放手${thumb() ? '沒收掉' : '就收掉'}`);
+            /* 12/23 第二十六輪：按下去剛好卡住 0.45 秒（手機忙的時候）、手指已經在拖 → 要當成拖照片，不能變成拿起照片（以前時間一到就算長按） */
+            await nothing(st); const q = photoSpot(st) ?? p; pe('down', 41, q.x, q.y); for (const t0 = performance.now(); performance.now() - t0 < 450;); await sleep(0);
+            let took = false; for (let i = 1; i <= 12; i++) { pe('move', 41, q.x + 10 + 2 * i, q.y + 10 + 2 * i); await raf(); took = took || thumb(); } await sleep(250); took = took || thumb(); pe('up', 41, q.x + 34, q.y + 34); await sleep(700);
+            say(!took, `按下去剛好卡住 0.45 秒、手指在拖：${took ? '卻拿起了照片' : '沒有誤認成長按'}`);
           } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
           return { ok, detail: lines.join('；') };
         } },
@@ -3528,6 +3546,83 @@ async function scenarioPro(run: string) {
           return { ok, detail: lines.join('；') };
         } },
       ]; })(),
+    /* 12/22 第二十四輪：簡易拼圖「全部照片」的特效改由原生直接算在拼好的整張上（VHS、低保真、噪點、漏光…），發光類（柔光）先算光、再調色。
+       這次可能弄壞的地方一項一項驗：① 拖強度時（手指還按著）跟放手後一樣清楚、一樣顏色、位置不動 ② 每一格的時間 ③ 第一次套（著色器要編譯）畫面不能黑一下、照片不能不見
+       ④ 放大 2 倍再縮回來跟放大前一模一樣（光暈、雜訊要留在照片上）⑤ 存出來跟畫面一樣 ⑥ 一種換一種，可用記憶體不能一直掉 */
+    { id: 'editCollageAllFx', name: '拼圖「全部照片」特效：拖動中＝停下來＝存檔、第一次套不閃、放大縮回一模一樣、記憶體不疊高', limitSec: 300, run: async (): Promise<StepOut> => {
+      const lines: string[] = []; let ok = true; const g = window as any; const bad = (t: string) => { ok = false; lines.push(`✗ ${t}`); };
+      try {
+        const f = await photos(4); g.__abaiQAFiles = () => f; pickInto('collage')(f); await settle(); await sleep(1500);
+        const tab = document.querySelector('[data-creative-tab="objedit"]') as HTMLElement | null; if (tab) { click(tab); await sleep(900); }
+        const st = document.querySelector('[data-creative-stage]') as HTMLElement | null; if (!st) return { ok: false, detail: '找不到畫面' };
+        const fxTab = buttons().find(b => (b.textContent || '').trim() === '特效'); if (!fxTab) return { ok: false, detail: '找不到「特效」分頁' }; click(fxTab); await sleep(900);
+        const state = () => g.__abaiLayerState, nat = await nativePlugin<{ timing(): Promise<{ cpu: number[]; gpu: number[] }> }>('NativeCollageLayer').catch(() => null);
+        if (!nat) bad('這裡沒有原生照片層（電腦上空跑）：只看得到網頁畫的');
+        /* 原生把最新那一版畫上去了（第一次要編譯著色器，最多等 15 秒），而且沒有退回網頁畫 */
+        const drawn = async (what: string) => {
+          const t0 = performance.now(); await sleep(300); if (!nat) { await sleep(900); return true; }
+          while (performance.now() - t0 < 15000 && !(state()?.ready && state().drawn >= state().gen && !g.__abaiLayerWhy)) await sleep(50);
+          const good = state()?.ready && state().drawn >= state().gen && !g.__abaiLayerWhy;
+          if (!good) bad(`${what}：原生沒有接手（${g.__abaiLayerWhy || state()?.lastError || '15 秒內沒畫好'}）`);
+          return !!good;
+        };
+        const card = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-fx-card="${id}"]`)].find(c => c.getBoundingClientRect().height > 0);
+        const pair = async (label: string, key: string, before: () => Promise<unknown>, after: () => Promise<unknown>) => { await before(); const a = await heldGrab(`${key}-held`, st, true); await after(); if (a && await heldGrab(`${key}-settled`, st, true) && !await heldDiff(label, key, lines)) ok = false; };
+        const cv = () => (st.querySelector('canvas') as HTMLCanvasElement | null) ?? st, raf = () => new Promise<number>(r => requestAnimationFrame(r));
+        const pinch = async (from: number, to: number) => {
+          const r = st.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+          const pe = (type: string, id: number, px: number) => cv().dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: y, pointerType: 'touch', pointerId: id, isPrimary: id === 21 }));
+          pe('pointerdown', 21, x - from); await raf(); pe('pointerdown', 22, x + from); await raf();
+          for (let i = 1; i <= 16; i++) { const d = from + (to - from) * i / 16; pe('pointermove', 21, x - d); pe('pointermove', 22, x + d); await raf(); }
+          await sleep(120); pe('pointerup', 22, x + to); pe('pointerup', 21, x - to); await sleep(1500);
+        };
+        let mem0 = NaN, memN = NaN;
+        for (const [id, name] of [['fxVhs', 'VHS'], ['fxLowfi', '低保真'], ['colorNoise', '噪點'], ['lightLeak', '漏光'], ['fxVignette', '暗角'], ['softLight', '柔光']] as const) {
+          crumb(`全部照片特效：${name}`);
+          const c = card(id); if (!c) { bad(`找不到「${name}」`); continue; }
+          c.scrollIntoView({ inline: 'center', block: 'nearest' }); await sleep(300);
+          /* ③ 套上去那一下逐格錄影：不能黑、不能閃、照片不能不見 */
+          const on = await filmStart(st); click(c); await sleep(1800); const film = on ? await filmStop() : null;
+          if (on && !filmJudge(`套上${name}`, 'tap', film, lines)) ok = false;
+          if (!await drawn(name)) continue;
+          /* ①② 拖強度：按著（最後一下之後 0.1 秒）跟放手後 1.2 秒比；順便看每一格多久、原生每次多久 */
+          const sl = visibleSliders()[0]; if (!sl) { bad(`「${name}」沒有強度滑桿`); continue; }
+          try { await nat?.timing(); } catch { /* 舊版沒有 */ }
+          const key = `allfx-${id}-${Date.now() % 100000}`; let got = false;
+          const fl = await dragSlider(sl, 60, undefined, async phase => { if (phase === 'held') got = await heldGrab(`${key}-held`, st, true); if (phase === 'settled' && got) got = await heldGrab(`${key}-settled`, st, true); });
+          if (got && !await heldDiff(`全部照片 ${name}：拖強度`, key, lines)) ok = false;
+          let native = ''; try { const t = await nat?.timing(); const md = (a: number[]) => a.length ? a.slice().sort((p, q) => p - q)[a.length >> 1].toFixed(1) : '-'; if (t) native = `；原生畫 ${t.cpu.length} 次、CPU 中位 ${md(t.cpu)}ms、GPU 中位 ${md(t.gpu)}ms`; } catch { /* 舊版沒有 */ }
+          const good = smooth(fl); if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} 全部照片 ${name}：${fmt(fl)}${native}`);
+          if (state()?.lastError) bad(`${name}：原生回報「${state().lastError}」`);
+          const m = Number(await memMB()); if (Number.isNaN(mem0)) mem0 = m; memN = m;
+          /* ④ 放大 2 倍再縮回來：特效不能留在原地、不能錯開（柔光的光暈以前放大時會跟照片對不上） */
+          if (id === 'softLight' || id === 'fxVhs') { await pair(`全部照片 ${name}：放大 2 倍再縮回來`, `allfx-zoom-${id}-${Date.now() % 100000}`, async () => { await sleep(300); }, async () => { await pinch(40, 80); await drawn(`${name}（放大）`); await pinch(80, 38); await sleep(1200); }); }
+        }
+        if (mem0 > 0 && memN > 0) { const less = mem0 - memN, good = less <= 80; if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} 連換 6 種特效：可用記憶體 ${mem0}→${memN}MB（少 ${less.toFixed(0)}，要 ≤80）`); }
+        /* ⑤ 存出來跟畫面一樣：把成品蓋在畫面同一個位置截圖比。特效＋調節一起開，順便驗先後順序（柔光：先算光、再調色） */
+        const setFx = g.__abaiCollageSetPhotoFx;
+        if (typeof setFx !== 'function') bad('這版沒有套調整的測試入口');
+        else for (const [name, own, all] of [['VHS＋調節', null, { fxVhs: 60, exposure: 12 }], ['柔光＋調節', null, { soft: 60, softThreshold: 80, softRadius: 100, exposure: 12, tint: 10 }], ['單張 VHS＋整體調節', { fxVhs: 60 }, { exposure: 12, tint: 10 }]] as const) {
+          crumb(`全部照片特效：存檔 ${name}`);
+          await setFx(own ?? {}, false, all); await sleep(1500); if (!await drawn(`存檔前 ${name}`)) continue;
+          const box = (cv().parentElement ?? st).getBoundingClientRect(), at = { getBoundingClientRect: () => box } as unknown as Element, key = `allfx-save-${Date.now() % 100000}`;
+          const a = await heldGrab(`${key}-held`, at, true);
+          delete g.__abaiNativePhotoExport; delete g.__abaiNativePhotoExportWhy;
+          click(await waitFor(() => findButton(/^儲存$/), 20000, '儲存按鈕'));
+          const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
+          const screen = await waitFor(() => document.querySelector('[data-export-screen]'), 120000, '成品頁');
+          const im = await waitFor(() => [...screen.querySelectorAll('img')].find(i => i.naturalWidth >= 400), 30000, '成品圖');
+          const show = new Image(); show.src = im.src; Object.assign(show.style, { position: 'fixed', zIndex: '2147483647', left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
+          document.body.appendChild(show); try { await show.decode(); } catch { /* 已經解好 */ } await sleep(400);
+          const b = a && await heldGrab(`${key}-settled`, at, true); show.remove(); show.src = '';
+          const how = g.__abaiNativePhotoExportWhy ?? g.__abaiNativePhotoExport; if (how !== 'ok') bad(`存檔 ${name}：原生合成沒有用上（${how ?? '沒有走到分塊存檔'}）`);
+          if (b && !await heldDiff(`存檔 ${name}：成品縮到 1 倍 vs 畫面（網頁 vs 原生）`, key, lines, true)) ok = false;
+          const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(900); }
+        }
+      } catch (e: any) { ok = false; lines.push(`出錯：${String(e?.message ?? e)}`); }
+      finally { try { await g.__abaiCollageSetPhotoFx?.({}, false, null); } catch { /* 已經離開 */ } await backHome(); }
+      return { ok, detail: lines.join('；') };
+    } },
     /* 12/19 v134 隔離副本：一輪收齊「離開存檔耗時＋草稿完整」「全部→單張滑桿」「模板冷啟動」的證據。
        真螢幕錄影（recStart/recStop）同時判閃黑與單格卡頓；沒開成就只報網頁量到的，不算通過 */
     /* 12/19 測試前後保護使用者資料：這一輪第一項備份、最後一項原樣還原。

@@ -35,9 +35,16 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         var dim = false
         /// 12/21 第十九輪（創意拼圖整張由原生畫）：0＝中間那張、1＝墊在遮罩底下的、2＝四周包圍疊在遮罩上面的中間那張
         var part = 0
-        /// 這張照片自己的特效（柔光／光暈／朦朧）光暈層的鍵：同一張照片、同一組色表＋特效共用
-        var opticsKey: String? { optics.map { o in [path, cube ?? "", gcube ?? ""].joined(separator: "|") + "|" + o.keys.sorted().map { "\($0)=\(o[$0]!)" }.joined(separator: ",") } }
+        /// 發光類特效：從還沒調色的照片算，照片自己的顏色之後才套（見 ABAICollageLayerView.glowKeys）
+        var glow: Bool { optics.map(ABAICollageLayerView.isGlow) ?? false }
+        /// 這張照片自己的特效的鍵：同一張照片、同一組色表＋特效共用。發光類跟顏色無關 → 拖曝光、換濾鏡不用重算；
+        /// 整體的顏色（gcube）一律最後才套，不在鍵裡
+        var opticsKey: String? { optics.map { o in [path, glow ? "" : (cube ?? ""), ABAICollageLayerView.fxSig(o)].joined(separator: "|") } }
     }
+    /// 發光類（柔光、光暈、曝光溢出、霓虹、變形光斑）：跟修圖、網頁同一個順序 —— 先從還沒調色的照片取光，再套顏色（utils/glowFx.ts）
+    static let glowKeys: Set<String> = ["soft", "fringeIntensity", "fxExposureSpill", "fxY2k", "fxAnamorphic"]
+    static func isGlow(_ o: [String: Double]) -> Bool { o.contains { glowKeys.contains($0.key) && $0.value > 0 } }
+    static func fxSig(_ o: [String: Double]) -> String { o.keys.sorted().map { "\($0)=\(o[$0]!)" }.joined(separator: ",") }
     /// 單張照片特效的光暈層（P3 第四段之二）：鍵 → 光暈層；算中的鍵
     private var photoOptics: [String: [(image: CIImage, strength: Float, mix: Bool)]] = [:]
     private var opticsPending: Set<String> = []
@@ -78,7 +85,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 self.opticsPending.remove(key)
                 if let im = images, !im.isEmpty {
                     if self.photoOptics.count > 12 { self.photoOptics.removeAll() }
-                    self.photoOptics[key] = im
+                    self.photoOptics[key] = im; self.contentRev += 1
                     if self.wantsEffect(key) { self.lastOpticsByPath[kind] = im }
                     self.setNeedsDisplay()
                 }
@@ -177,6 +184,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 guard let im = image else { return }
                 if self.photoFx.count > 12 { self.photoFx.removeAll() }
                 if (self.photoFx[key]?.cap ?? 0) < cap { self.photoFx[key] = (im, cap) }
+                self.contentRev += 1
                 if self.wantsEffect(key) { self.lastFxByPath[String(key.split(separator: "|").first ?? "")] = im }
                 self.setNeedsDisplay()
             }
@@ -292,10 +300,120 @@ final class FilmBox { var cg: CGImage? }
     override func setNeedsDisplay() { drawQueued = true; super.setNeedsDisplay() }
     /// 整體特效（P3 第四段）：光暈層（整張拼圖座標、第 0 列在上的 Metal 貼圖做成的 CIImage）＋強度＋混合方式，
     /// scene＝整張拼圖在畫面上的範圍（CSS 點）。光暈層只跟拼圖內容有關，捏合、平移只改 scene
-    struct Spatial { var key: String; var layers: [(image: CIImage, strength: Float, mix: Bool)]; var scene: CGRect }
+    /// glow＝發光類（從還沒調色的照片取光）：整體的顏色等光疊上去之後才套
+    struct Spatial { var key: String; var layers: [(image: CIImage, strength: Float, mix: Bool)]; var scene: CGRect; var glow = false }
     var spatial: Spatial? { didSet { setNeedsDisplay() } }
     /// 網頁要的光暈層還沒算好（特效剛換）：先不回報畫好
     var spatialPending = false
+    /* 「全部照片」的特效直接算在拼好的整張上（VHS、低保真、曝光溢出、霓虹、漏光、噪點、暗角…）。
+       以前這些由網頁畫：手指在動時是一套（整張 GPU 結果蓋上去）、停下來又是另一套（切成一格一格再放回去），清楚程度差 17～33%。
+       現在：照片照位置拼成一張（螢幕解析度、含底色）→ 特效引擎整張算一次 → 只放回照片那幾格（底色、間隔不變）。
+       拖動中、停下來、放大縮小、存檔都是同一套 */
+    /// 特效參數（nil＝沒有）
+    var series: [String: Double]? { didSet { if oldValue != series { if series == nil { dropSeries() }; setNeedsDisplay() } } }
+    /// 照片內容的版次（新照片解好、換金字塔、照片自己的特效算好）：整張特效的來源圖要跟著重拼
+    private var contentRev = 0
+    struct SeriesJob { let flat: CIImage; let rect: CGRect; let clips: [CGRect]; let fx: [String: Double]; let sig: String; let after: [ABAIImageCore.Cube]; let dims: [CGRect] }
+    private lazy var seriesRenderer = SeriesRenderer(commandQueue, ciContext)
+    private var seriesFails = 0
+    private func dropSeries() { let r = seriesRenderer; renderQueue.async { r.clear() } }
+    /// 特效引擎第一次用要編譯全部著色器（1～2 秒）：進拼圖兩秒後在背景先做好（不跟進場搶）；還沒好就點了特效 → 馬上做，
+    /// 做好之前畫面停在上一格，不讓畫圖的佇列等它。0＝還沒、1＝正在、2＝好了（只在主執行緒）
+    static var fxWarm = 0
+    static func prewarmFx() { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if fxWarm == 0 { warmFx(qos: .utility) } } }
+    static func warmFx(qos: DispatchQoS.QoSClass = .userInitiated, _ done: (() -> Void)? = nil) {
+        if fxWarm == 2 { done?(); return }
+        if let d = done { warmWaiters.append(d) }
+        if fxWarm == 1 { return }
+        fxWarm = 1
+        DispatchQueue.global(qos: qos).async {
+            let fx = ABAIFx.shared
+            if fx.ready, fx.lowfiAtlas == nil, let a = lowfiAtlas { fx.lowfiAtlas = a }
+            DispatchQueue.main.async { fxWarm = 2; let w = warmWaiters; warmWaiters = []; for f in w { f() } }
+        }
+    }
+    private static var warmWaiters: [() -> Void] = []
+    /// 整張特效：來源圖、結果都留著，只在 renderQueue 上用。自己一個物件 → 背景在算的時候不用抓著畫面元件（畫面元件只能在主執行緒放掉）
+    final class SeriesRenderer {
+        private let queue: MTLCommandQueue, ctx: CIContext
+        /* 來源圖留著：拖特效滑桿時照片沒變，不用重拼；結果留著：只是重畫（選別張、拍底圖）不用重算 */
+        private var src: (sig: String, tex: MTLTexture, px: [UInt8]?)?
+        private var out: (sig: String, image: CIImage)?
+        /// Core Image 畫進貼圖時，第 0 列是不是畫面上緣（第一次用到時實際畫一張 1×2 的小圖看，不靠猜）
+        private var rowZeroTop: Bool?
+        init(_ q: MTLCommandQueue, _ c: CIContext) { queue = q; ctx = c }
+        func clear() { src = nil; out = nil }
+        private func fail(_ w: String) -> NSError { NSError(domain: "ABAISeries", code: 1, userInfo: [NSLocalizedDescriptionKey: w]) }
+        private func draw(_ img: CIImage, into tex: MTLTexture) throws {
+            guard let cb = queue.makeCommandBuffer() else { throw fail("指令緩衝") }
+            let d = CIRenderDestination(mtlTexture: tex, commandBuffer: cb)
+            d.colorSpace = ABAIImageCore.sRGB
+            do { _ = try ctx.startTask(toRender: img, to: d) } catch { cb.commit(); throw fail("拼照片：\(error)") }
+            cb.commit(); cb.waitUntilCompleted()
+            guard cb.status == .completed else { throw fail("拼照片：\(cb.error.map { String(describing: $0) } ?? "不明")") }
+        }
+        private func probe() throws -> Bool {
+            if let known = rowZeroTop { return known }
+            let down = CIImage(color: CIColor(red: 1, green: 0, blue: 0)).cropped(to: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let up = CIImage(color: CIColor(red: 0, green: 0, blue: 1)).cropped(to: CGRect(x: 0, y: 1, width: 1, height: 1))
+            guard let t = ABAIFx.shared.makeTexture(1, 2, .rgba8Unorm, shared: true) else { throw fail("來源貼圖") }
+            try draw(up.composited(over: down), into: t)
+            var px = [UInt8](repeating: 0, count: 8)
+            t.getBytes(&px, bytesPerRow: 4, from: MTLRegionMake2D(0, 0, 1, 2), mipmapLevel: 0)
+            let top = px[2] > px[0]   // 第 0 列是藍的＝上緣在第 0 列
+            rowZeroTop = top
+            return top
+        }
+        /// 回傳放在 job.rect 位置的結果
+        func render(_ job: SeriesJob) throws -> CIImage {
+            let r = job.rect, k = min(1, 4096 / max(r.width, r.height), (12_000_000 / (r.width * r.height)).squareRoot())
+            let w = max(1, Int((r.width * k).rounded())), h = max(1, Int((r.height * k).rounded()))
+            let srcSig = "\(w)x\(h)|" + job.sig, outSig = srcSig + "|" + ABAICollageLayerView.fxSig(job.fx)
+            let fxe = ABAIFx.shared, flip = CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(h))
+            var res: CIImage
+            if let hit = out, hit.sig == outSig { res = hit.image } else {
+                if src?.sig != srcSig {
+                    src = nil   // 先放掉舊的再配新的，兩張不同時在
+                    guard let tex = fxe.makeTexture(w, h, .rgba8Unorm, shared: true) else { throw fail("來源貼圖") }
+                    var img = job.flat.transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY))
+                    if k < 1 { img = img.clampedToExtent().samplingLinear().transformed(by: CGAffineTransform(scaleX: CGFloat(w) / r.width, y: CGFloat(h) / r.height)) }
+                    img = img.cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
+                    if !(try probe()) { img = img.transformed(by: flip) }   // 特效引擎要「第 0 列在上」
+                    try draw(img, into: tex)
+                    src = (srcSig, tex, nil)
+                }
+                guard let tex = src?.tex else { throw fail("來源貼圖") }
+                if (job.fx["fxExposureSpill"] ?? 0) > 0, src?.px == nil {   // 只有這個特效要看整張的亮度分布
+                    var px = [UInt8](repeating: 0, count: w * h * 4)
+                    px.withUnsafeMutableBytes { tex.getBytes($0.baseAddress!, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0) }
+                    src?.px = px
+                }
+                if (job.fx["fxLowfi"] ?? 0) > 0, fxe.lowfiAtlas == nil {
+                    guard let a = ABAICollageLayerView.lowfiAtlas else { throw fail("低保真色階圖") }
+                    fxe.lowfiAtlas = a
+                }
+                out = nil
+                guard let t = fxe.apply(job.fx, src: tex, sourceRGBA: src?.px), let im = CIImage(mtlTexture: t, options: [.colorSpace: ABAIImageCore.sRGB]) else { throw fail("特效引擎") }
+                res = im.transformed(by: flip)
+                out = (outSig, res)
+            }
+            for cube in job.after { res = ABAIImageCore.apply(cube: cube, to: res) }
+            if k < 1 { res = res.clampedToExtent().samplingLinear().transformed(by: CGAffineTransform(scaleX: r.width / CGFloat(w), y: r.height / CGFloat(h))) }
+            return res.transformed(by: CGAffineTransform(translationX: r.minX, y: r.minY)).cropped(to: r)
+        }
+    }
+    /// 只在照片那幾格換上 res（選中別張時變暗的那幾格再蓋一層），底色、間隔、邊框維持 under
+    static func inCells(_ res: CIImage, _ clips: [CGRect], dims: [CGRect], over under: CIImage) -> CIImage {
+        var mask = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: under.extent)
+        for c in clips { mask = CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: c).composited(over: mask) }
+        return darkened(res.applyingFilter("CIBlendWithAlphaMask", parameters: [kCIInputBackgroundImageKey: under, kCIInputMaskImageKey: mask]), dims)
+    }
+    /// 選中別張時變暗的那幾格（跟 dimmed 同一個深淺；整張特效算完才蓋，光暈、雜訊不會從變暗的照片算）
+    static func darkened(_ img: CIImage, _ dims: [CGRect]) -> CIImage {
+        var out = img
+        for d in dims { out = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0.65)).cropped(to: d).composited(over: out) }
+        return out
+    }
     var cubeOrder: [String] = []
     /* 跟 ABAIOptics 的 composite 同一條式子（mix：依強度混合；否則濾色 b + (1-b)·l·s），在 sRGB 數值上做（網頁畫布上的數值） */
     /* 無縫：跟網頁（seamlessPreview 的 fused 模式、原生核心 seamFragment）同一個公式：權重＝四邊融合帶內 smoothstep 相乘，
@@ -591,7 +709,7 @@ final class FilmBox { var cg: CGImage? }
         guard let s = sceneRect, s.width > 0, !cells.isEmpty else { return "" }
         var seen = Set<String>(), p = String(format: "%.1f|", contentScaleFactor)
         for c in cells.sorted(by: { ($0.path, $0.part) < ($1.path, $1.part) }) where seen.insert("\(c.part)|\(c.path)").inserted { p += "\(c.part)|" + c.path + "|" + (c.cube ?? "") + "|" + (c.gcube ?? "") + "|" + (c.opticsKey ?? "") + "|\(c.dim)|\(c.seam?.g ?? -1);" }
-        p += "|" + (spatial?.key ?? "") + "|" + (solid.map { "\($0.color)" } ?? "") + fills.map { "\($0.color)" }.joined(separator: ",")
+        p += "|" + (spatial?.key ?? "") + "|" + (series.map(Self.fxSig) ?? "") + "|" + (solid.map { "\($0.color)" } ?? "") + fills.map { "\($0.color)" }.joined(separator: ",")
         return p
     }
     func normPlaces() -> [String: CGRect] {
@@ -697,6 +815,7 @@ final class FilmBox { var cg: CGImage? }
         lastDrawReady = false
         decoded.removeAll(); photoOptics.removeAll(); lastOpticsByPath.removeAll()
         photoFx.removeAll(); lastFxByPath.removeAll(); levels.removeAll(); lastScale.removeAll()
+        contentRev += 1; dropSeries()
     }
 
     /* 12/8 縮圖金字塔（頂尖修圖 App 的做法）：照片在畫面上是縮小著畫的（多解了一倍給捏合用），
@@ -734,7 +853,7 @@ final class FilmBox { var cg: CGImage? }
         /* 畫進貼圖再包回 CIImage 會不會上下顛倒：第一次實際畫一張 1×2 的小圖確認（不靠猜，見 levelFlipped） */
         guard let wrapped = CIImage(mtlTexture: tex, options: [.colorSpace: ABAIImageCore.displayP3]) else { return nil }
         let out = flip ? wrapped.transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(h))) : wrapped
-        levels[path] = (d.side, level, bytes, out)
+        levels[path] = (d.side, level, bytes, out); contentRev += 1
         Self.timingLock.lock(); Self.levelMade += 1; Self.timingLock.unlock()
         return out
     }
@@ -784,7 +903,7 @@ final class FilmBox { var cg: CGImage? }
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.pending.remove(path)
-                if let cg = cg { self.decoded[path] = (want, CIImage(cgImage: cg)); self.setNeedsDisplay() }
+                if let cg = cg { self.decoded[path] = (want, CIImage(cgImage: cg)); self.contentRev += 1; self.setNeedsDisplay() }
             }
         }
     }
@@ -795,7 +914,8 @@ final class FilmBox { var cg: CGImage? }
     /// 12/8：照片縮到工作複本大小的那一份（還沒套色表）留著。拖單張調節時每格只有色表在變，
     /// 不用每格從大張原圖重新 Lanczos 縮小（只在背景佇列 opticsQueue 讀寫）
     private var workScaled: [String: CIImage] = [:]
-    func workingComposer(web: [UInt8], w: Int, h: Int, scene: CGRect) -> (() -> [UInt8]?)? {
+    /// glow＝整體是發光類（柔光／光暈）：從還沒套整體顏色的照片取光
+    func workingComposer(web: [UInt8], w: Int, h: Int, scene: CGRect, glow: Bool = false) -> (() -> [UInt8]?)? {
         guard w > 0, h > 0, scene.width > 0, scene.height > 0, web.count == w * h * 4 else { return nil }
         let sx = CGFloat(w) / scene.width, sy = CGFloat(h) / scene.height
         struct Part { let key: String; let raw: CIImage; let cube: ABAIImageCore.Cube?; var gcube: ABAIImageCore.Cube? = nil; let px: CGFloat; let py: CGFloat; let clip: CGRect }
@@ -806,7 +926,7 @@ final class FilmBox { var cg: CGImage? }
             if let key = c.cube { guard let cb = cubes[key] else { return nil }; cube = cb }
             /* 12/10：整體色表（gcube）也要套，光暈才是從「調好顏色的照片」算出來 */
             var gc: ABAIImageCore.Cube? = nil
-            if let key = c.gcube { guard let cb = cubes[key] else { return nil }; gc = cb }
+            if !glow, let key = c.gcube { guard let cb = cubes[key] else { return nil }; gc = cb }
             let e = d.image.extent
             guard e.width > 0, e.height > 0, c.place.width > 0, c.place.height > 0 else { continue }
             /* 畫面座標（點，左上原點）→ 工作複本像素（Core Image 左下原點） */
@@ -977,25 +1097,42 @@ final class FilmBox { var cg: CGImage? }
         }
         var ready = !spatialPending
         /* 有整體特效：照片先合成一張（格子以外透明），套完光暈層再照格子裁回來 */
-        let sp = spatial
+        let sp = spatial, se = series
+        /* 特效引擎還在編譯著色器（只有第一次）：畫面停在上一格，好了再畫 */
+        if se != nil, Self.fxWarm < 2 { Self.warmFx { [weak self] in self?.setNeedsDisplay() }; Self.dbgInc("fxWarm"); lastDrawReady = false; return }
+        /* 整體的顏色什麼時候套：沒有整體特效、或整體是朦朧 → 每一格各自套；整張特效 → 先套在整張上再算特效；
+           發光類（柔光、光暈、曝光溢出…）→ 光算完才套（跟修圖、網頁同一個順序） */
+        let globAfter = se.map(Self.isGlow) ?? sp?.glow ?? false, globApart = se != nil || globAfter
+        var globChain: [ABAIImageCore.Cube] = [], seSig = ""
+        /// 選中別張時變暗的格子：有整體特效時，特效算完才蓋
+        var dims: [CGRect] = []
         var photos = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: CGRect(origin: .zero, size: ds))
         var clips: [CGRect] = []
         let viewPx = viewClip.map { CGRect(x: $0.minX * k, y: ds.height - $0.maxY * k, width: $0.width * k, height: $0.height * k) }
         func place(_ img: CIImage, _ whole: CGRect) {
-            let clip = viewPx.map { whole.intersection($0) } ?? whole
-            guard !clip.isNull, clip.width > 0, clip.height > 0 else { return }
+            let clip = viewPx.map { whole.intersection($0) } ?? whole, seen = !clip.isNull && clip.width > 0 && clip.height > 0
+            if se != nil {   // 整張特效要看整張圖：來源不裁到畫面範圍（在畫面外的照片也算進去），最後放回照片那幾格時才裁
+                guard whole.width > 0, whole.height > 0 else { return }
+                photos = img.clampedToExtent().cropped(to: whole).composited(over: photos)
+                if seen { clips.append(clip) }
+                return
+            }
+            guard seen else { return }
             if sp != nil { photos = img.clampedToExtent().cropped(to: clip).composited(over: photos); clips.append(clip) }
             else { out = img.clampedToExtent().cropped(to: clip).composited(over: out) }
         }
         var placedCells: [(img: CIImage, clip: CGRect, part: Int)] = [], seamGroups = 0
         /* 無縫的一組：每張照片畫好就加進加權和；整組都畫好了才放上去（少一張就整組不放、這次不算畫好） */
-        var seamAcc: (g: Int, sum: CIImage, cov: CIImage, clip: CGRect, total: Int, ok: Int, part: Int)? = nil
+        var seamAcc: (g: Int, sum: CIImage, cov: CIImage, clip: CGRect, total: Int, ok: Int, part: Int, glob: [ABAIImageCore.Cube])? = nil
         let zero = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 1)).cropped(to: CGRect(origin: .zero, size: ds))
         func flushSeam() {
             guard let a = seamAcc else { return }
             seamAcc = nil
             /* 12/21：跟一般照片排在同一串照順序畫（四周包圍：墊底的先、中間那張後），往外多畫的那圈也有它 */
-            if a.ok == a.total, let k = Self.seamDiv, let res = k.apply(extent: a.clip, arguments: [a.sum, a.cov]) { placedCells.append((res, a.clip, a.part)); seamGroups += 1 } else { ready = false }
+            if a.ok == a.total, let k = Self.seamDiv, var res = k.apply(extent: a.clip, arguments: [a.sum, a.cov]) {
+                for cube in a.glob { res = ABAIImageCore.apply(cube: cube, to: res) }   // 整體的顏色：融合好之後才套（跟網頁一樣）
+                placedCells.append((res, a.clip, a.part)); seamGroups += 1
+            } else { ready = false }
         }
         var missDec = 0, missCube = 0, missFx = 0
         var firstScale: [String: CGFloat] = [:], usedSecond = false
@@ -1003,7 +1140,7 @@ final class FilmBox { var cg: CGImage? }
             if let a = seamAcc, c.seam?.g != a.g { flushSeam() }
             if let sm = c.seam {
                 let l = Self.pixelEdge(c.rect.minX * k), r = Self.pixelEdge(c.rect.maxX * k), t = Self.pixelEdge(c.rect.minY * k), b = Self.pixelEdge(c.rect.maxY * k)
-                if seamAcc == nil { seamAcc = (sm.g, zero, zero, CGRect(x: l, y: ds.height - b, width: r - l, height: b - t), 0, 0, c.part) }
+                if seamAcc == nil { seamAcc = (sm.g, zero, zero, CGRect(x: l, y: ds.height - b, width: r - l, height: b - t), 0, 0, c.part, []) }
                 seamAcc!.total += 1
             }
             ensureDecoded(c)
@@ -1013,33 +1150,55 @@ final class FilmBox { var cg: CGImage? }
             /* 照片整張縮放到它在畫面上的位置（點 → 像素，y 軸翻成 Core Image 的由下往上） */
             let sx = c.place.width * k / e.width, sy = c.place.height * k / e.height
             let px = c.place.minX * k, py = ds.height - c.place.maxY * k
-            /* 有濾鏡／調節：在照片本身（縮放前）套色表，跟網頁一樣在 sRGB 上查表 */
-            var src = d.image
             /* 12/10：要套的色表依序「照片自己的 → 整體的（gcube，全部照片共用）」。新色表還沒到 → 先沿用這張照片上一次的
                （單一畫面模式網頁不畫照片，跳過會整張消失；不套又會閃回原圖），這格照樣不算畫好、算缺色表，新的一到就換。
                縮小用的金字塔那一階也套同一串（以前那邊色表沒到就不套 → 閃回原圖） */
-            var chain: [ABAIImageCore.Cube] = []
-            var chainOK = true, chainCurrent = true
+            var own: [ABAIImageCore.Cube] = [], glob: [ABAIImageCore.Cube] = []
+            var chainOK = true, ownCurrent = true
             if !qaNoCube {
                 for (key, memo) in [(c.cube, c.path), (c.gcube, "\u{1}global")] {
                     guard let key = key else { continue }
-                    if let cube = cubes[key] { lastCubeByPath[memo] = key; chain.append(cube) }
+                    let mine = memo == c.path
+                    var used = key
+                    if cubes[key] != nil { lastCubeByPath[memo] = key }
                     else {
-                        ready = false; missCube += 1; chainCurrent = false
-                        if let ok = lastCubeByPath[memo], let old = cubes[ok] { chain.append(old) } else { chainOK = false }
+                        ready = false; missCube += 1; if mine { ownCurrent = false }
+                        used = lastCubeByPath[memo] ?? key
                     }
+                    guard let cube = cubes[used] else { chainOK = false; continue }
+                    if mine { own.append(cube) } else { glob.append(cube) }
+                    if se != nil, mine || !globAfter { seSig += used + ";" }
                 }
             }
             guard chainOK else { missFx += 1; continue }
-            for cube in chain { src = ABAIImageCore.apply(cube: cube, to: src) }
+            if globApart { globChain = glob; glob = [] }
+            if c.seam != nil { seamAcc!.glob = glob; glob = [] }   // 無縫：整組融合好才套
+            /* 順序跟網頁、修圖一樣：發光類特效 → 照片自己的顏色 → 其他特效 → 整體的顏色。
+               沒有自己的特效就一次套完。before＝特效之前、after＝特效之後 */
+            let before: [ABAIImageCore.Cube] = c.optics == nil ? own + glob : (c.glow ? [] : own)
+            let after: [ABAIImageCore.Cube] = c.optics == nil ? [] : (c.glow ? own + glob : glob)
+            /* 有濾鏡／調節：在照片本身（縮放前）套色表，跟網頁一樣在 sRGB 上查表 */
+            var src = d.image
+            for cube in before { src = ABAIImageCore.apply(cube: cube, to: src) }
+            if se != nil {   // 整張特效的來源圖指紋：照片、位置（像素）、自己的特效；內容換新看 contentRev
+                let o = sceneRect ?? canvasRect ?? .zero
+                func at(_ q: CGRect) -> String {
+                    let v: [CGFloat] = [q.minX - o.minX, q.minY - o.minY, q.width, q.height]
+                    return v.map { String(Int(($0 * k * 100).rounded())) }.joined(separator: ",")
+                }
+                seSig += "\(c.part)|" + c.path + "|" + (c.opticsKey ?? "") + "|" + at(c.rect) + "|" + at(c.place)
+                if let sm = c.seam { seSig += "|" + at(sm.box) + "|\(sm.left),\(sm.top),\(sm.right),\(sm.bottom)" }
+                seSig += "/"
+            }
             /* 12/8：照片多解了一倍，平常是縮小著畫：縮到 0.75 以下要高品質縮小（直接線性縮細紋會閃）。
                先找金字塔裡「剛好比畫面大一點」的那一階（見 pickLevel），從它線性縮；做不了（超過記憶體上限）才每格 Lanczos */
             if let o = c.optics, Self.isGeneralFx(o), let key = c.opticsKey {
                 let want = min(d.side, max(1024, Int((max(c.place.width, c.place.height) * k).rounded(.up))))
                 let hit = photoFx[key]
-                if chainCurrent && (hit == nil || want > Int(Double(hit!.cap) * 1.25)) { ensurePhotoFx(key, o, source: src, cap: want) }
+                if (c.glow || ownCurrent) && (hit == nil || want > Int(Double(hit!.cap) * 1.25)) { ensurePhotoFx(key, o, source: src, cap: want) }
                 if hit == nil { ready = false }
-                guard let fxImg = hit?.image ?? lastFxByPath[c.path], fxImg.extent.width > 0, fxImg.extent.height > 0 else { ready = false; missFx += 1; continue }
+                guard var fxImg = hit?.image ?? lastFxByPath[c.path], fxImg.extent.width > 0, fxImg.extent.height > 0 else { ready = false; missFx += 1; continue }
+                for cube in after { fxImg = ABAIImageCore.apply(cube: cube, to: fxImg) }
                 let fe = fxImg.extent
                 let placed = fxImg.transformed(by: CGAffineTransform(translationX: -fe.minX, y: -fe.minY)).clampedToExtent().samplingLinear()
                     .transformed(by: CGAffineTransform(scaleX: c.place.width * k / fe.width, y: c.place.height * k / fe.height))
@@ -1060,7 +1219,8 @@ final class FilmBox { var cg: CGImage? }
                 let clip = CGRect(x: l, y: ds.height - b, width: r - l, height: b - t)
                 if clip.width > 0, clip.height > 0 {
                     /* 12/10：特效照片也要跟一般照片一樣，選中別張時變暗。12/21：跟一般照片排在一起照順序畫（以前先畫，四周包圍時中間那張會被墊底的蓋住） */
-                    placedCells.append((c.dim ? Self.dimmed(placed) : placed, clip, c.part))
+                    if c.dim, sp != nil || se != nil { dims.append(clip) }
+                    placedCells.append((c.dim && sp == nil && se == nil ? Self.dimmed(placed) : placed, clip, c.part))
                 }
                 continue
             }
@@ -1080,7 +1240,7 @@ final class FilmBox { var cg: CGImage? }
             let picked = level > 0 ? pickLevel(lk, d, smax, buffer) : nil
             levelMs += (CACurrentMediaTime() - lt0) * 1000
             if level > 0, var li = picked {
-                for cube in chain { li = ABAIImageCore.apply(cube: cube, to: li) }
+                for cube in before { li = ABAIImageCore.apply(cube: cube, to: li) }
                 lv = li
             }
             var img: CIImage
@@ -1117,7 +1277,7 @@ final class FilmBox { var cg: CGImage? }
             } else if c.optics != nil, let key = c.opticsKey {
                 var hitLayers = photoOptics[key]
                 if hitLayers == nil {
-                    if chainCurrent { ensurePhotoOptics(c, source: src) }
+                    if c.glow || ownCurrent { ensurePhotoOptics(c, source: src) }
                     ready = false
                     hitLayers = lastOpticsByPath[Self.opticsKind(c)]   // 新的光暈層還沒算好：先沿用這張上一份（不畫＝照片變黑）
                     if hitLayers != nil { Self.dbgInc("opticsStale") }
@@ -1127,6 +1287,7 @@ final class FilmBox { var cg: CGImage? }
                 guard let fxImg = Self.applyOptics(img.clampedToExtent().cropped(to: CGRect(x: px, y: py, width: c.place.width * k, height: c.place.height * k)), place, k: k, height: ds.height) else { ready = false; missFx += 1; continue }
                 img = fxImg
             }
+            for cube in after { img = ABAIImageCore.apply(cube: cube, to: img) }
             if let sm = c.seam, var a = seamAcc {
                 let box = CGRect(x: sm.box.minX * k, y: ds.height - sm.box.maxY * k, width: sm.box.width * k, height: sm.box.height * k)
                 /* Core Image 由下往上：網頁的「下」邊融合帶在 y 小的那邊 */
@@ -1143,15 +1304,15 @@ final class FilmBox { var cg: CGImage? }
             let t = Self.pixelEdge(c.rect.minY * k), b = Self.pixelEdge(c.rect.maxY * k)
             let clip = CGRect(x: l, y: ds.height - b, width: r - l, height: b - t)
             guard clip.width > 0, clip.height > 0 else { continue }
-            /* 單一畫面模式：選中別張時這張變暗（跟網頁一樣蓋 65% 黑） */
-            let shown = c.dim ? Self.dimmed(img) : img
-            placedCells.append((shown, clip, c.part))
+            /* 單一畫面模式：選中別張時這張變暗（跟網頁一樣蓋 65% 黑）。有整體特效時最後才蓋，光不會從變暗的照片算 */
+            if c.dim, sp != nil || se != nil { dims.append(clip) }
+            placedCells.append((c.dim && sp == nil && se == nil ? Self.dimmed(img) : img, clip, c.part))
         }
         flushSeam()
         if !usedSecond, levels.keys.contains(where: { $0.hasSuffix(Self.secondSlot) }) {   // 離開四周包圍：墊底那一階放掉
             levels = levels.filter { !$0.key.hasSuffix(Self.secondSlot) }; lastScale = lastScale.filter { !$0.key.hasSuffix(Self.secondSlot) }
         }
-        if moving || maskedMargin > 0, sp == nil, let cr = canvasRect {
+        if moving || maskedMargin > 0, sp == nil, se == nil, let cr = canvasRect {
             let margin: CGFloat = 28
             let m = margin * k
             let scene = axf == nil
@@ -1180,7 +1341,7 @@ final class FilmBox { var cg: CGImage? }
         if missFx > 0 { Self.dbgInc("holdIncomplete"); return }
         /* 單一畫面模式：中間那張先往遮罩底下多畫一圈（見 Bleed）。順序：底色 → 多畫的那圈 → 墊在遮罩底下的 → 中間那張；
            四周包圍是中間那張疊在上面，多畫的那圈排在墊底的後面 */
-        let extra: [(img: CIImage, clip: CGRect)] = sp == nil ? (bleed.map { bl in
+        let extra: [(img: CIImage, clip: CGRect)] = sp == nil && se == nil ? (bleed.map { bl in
             let fr = snapped(bl.frame), lim = snapped(bl.limit)
             return placedCells.filter { $0.part != 1 }.map { (img: $0.img, clip: Self.bleedRect($0.clip, frame: fr, limit: lim, by: (bl.pt * k).rounded(.up))) }.filter { !$0.clip.isNull && !$0.clip.isEmpty }
         } ?? []) : []
@@ -1193,10 +1354,31 @@ final class FilmBox { var cg: CGImage? }
             for c in placedCells { place(c.img, c.clip) }
         }
         ABAIStage.value = "原生照片層 draw：光暈層"
-        if let sp = sp, !clips.isEmpty {
-            let shown = Self.applyOptics(photos, sp, k: k, height: ds.height) ?? photos
+        if let v = viewPx { dims = dims.map { $0.intersection(v) }.filter { !$0.isNull && !$0.isEmpty } }
+        var job: SeriesJob? = nil
+        if let fx = se, !clips.isEmpty {
+            /* 整張特效：照片＋底色拼成一張（跟網頁算特效的那張一樣），只放回照片那幾格 */
+            let area = snapped((axf == nil ? sceneRect ?? canvasRect : canvasRect) ?? bounds)
+            if area.width >= 1, area.height >= 1 {
+                var flat = photos.composited(over: out)
+                    .composited(over: CIImage(color: solid?.color ?? CIColor(red: 0, green: 0, blue: 0)).cropped(to: area)).cropped(to: area)
+                if !globAfter { for cube in globChain { flat = ABAIImageCore.apply(cube: cube, to: flat) } }
+                let after = globAfter ? globChain : []
+                if Self.isPointFx(fx) {   // 漏光、噪點、暗角：每一點只看自己的位置，直接在這一格算
+                    guard var res = Self.applyPointFx(flat, fx, photo: area) else { Self.dbgInc("holdIncomplete"); return }
+                    for cube in after { res = ABAIImageCore.apply(cube: cube, to: res) }
+                    out = Self.inCells(res, clips, dims: dims, over: out)
+                } else {
+                    let ground = ([solid?.color].compactMap { $0 } + fills.map { $0.color }).map { "\($0)" }.joined(separator: ",")
+                    let sig = "\(contentRev)|\(qaNoCube)|" + ground + "|" + seSig
+                    job = SeriesJob(flat: flat, rect: area, clips: clips, fx: fx, sig: sig, after: after, dims: dims)
+                }
+            }
+        } else if let sp = sp, !clips.isEmpty {
+            var shown = Self.applyOptics(photos, sp, k: k, height: ds.height) ?? photos
+            for cube in globChain { shown = ABAIImageCore.apply(cube: cube, to: shown) }   // 發光類：光疊好才套整體的顏色
             /* 以前每個格子各裁一次（光暈鏈跑 N 次）；格子外已經是透明，整張疊一次就好 */
-            out = shown.composited(over: out)
+            out = Self.darkened(shown.composited(over: out), dims)
         }
         if !cells.isEmpty {
             if missDec == 0 { hadFull = true; holdSince = nil }
@@ -1218,7 +1400,8 @@ final class FilmBox { var cg: CGImage? }
         let dest = CIRenderDestination(width: Int(ds.width), height: Int(ds.height), pixelFormat: colorPixelFormat,
                                        commandBuffer: buffer, mtlTextureProvider: { dbox.d!.texture })   // 背景先拿到緩衝才開始畫（拿不到就不畫），這裡一定有
         dest.colorSpace = ABAIImageCore.linearP3
-        let gen = generation, isReady = ready, ctx = ciContext, frame = out, lm = levelMs, syncThis = syncNow
+        let gen = generation, isReady = ready, ctx = ciContext, base = out, lm = levelMs, syncThis = syncNow
+        let whole = job.map { (job: $0, renderer: seriesRenderer) }
         let frameCanvas = sceneRect ?? canvasRect
         let resizingSolo = solid != nil && (compositorOn || frameCanvasDiffers(frameCanvas))
         let viaTxn = Self.compositorEnabled && axf == nil && (compositorOn || frameCanvasDiffers(frameCanvas) || pendingSoloFrames > 0)
@@ -1257,6 +1440,27 @@ final class FilmBox { var cg: CGImage? }
         }
         ABAIStage.value = "原生照片層 draw：送到背景"
         renderQueue.async { [weak self] in
+            /* 整張特效先算好再拿畫面緩衝（緩衝只有幾張，算的時候不佔著） */
+            var composed = base
+            if let w = whole {
+                do { composed = Self.inCells(try w.renderer.render(w.job), w.job.clips, dims: w.job.dims, over: base) }
+                catch {
+                    let msg = "整體特效：\(error.localizedDescription)"
+                    Self.dbgInc("seriesFail")
+                    DispatchQueue.main.async {
+                        guard let self = self else { return }
+                        self.inFlight -= 1; if synchronizeSolo { self.pendingSoloFrames -= 1 }
+                        self.lastDrawReady = false; self.redrawAfterFlight = false
+                        /* 做不出來：畫面停在上一格（不會變黑），等一下再試；連續三次都不行才說失敗，改回網頁畫。
+                           在背景時系統本來就不准用 GPU，不算失敗 */
+                        self.seriesFails = UIApplication.shared.applicationState == .background ? 0 : self.seriesFails + 1
+                        if self.seriesFails >= 3 { self.onError?(gen, msg) }
+                        else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.setNeedsDisplay() } }
+                    }
+                    return
+                }
+            }
+            let frame = composed
             let waitStart = CACurrentMediaTime()
             guard let drawable = mlayer.nextDrawable() else {
                 Self.dbgInc("noDrawable")
@@ -1396,7 +1600,7 @@ final class FilmBox { var cg: CGImage? }
                         Self.timingLock.lock(); Self.syncLog.append([Double(self.generation), unix]); if Self.syncLog.count > 600 { Self.syncLog.removeFirst(Self.syncLog.count - 600) }; Self.timingLock.unlock()
                     }
                 } else { self.shownCanvas = frameCanvas }
-                self.inFlight -= 1; Self.dbgInc("done")
+                self.inFlight -= 1; Self.dbgInc("done"); if whole != nil { self.seriesFails = 0 }
                 if err.isEmpty { self.lastDrawReady = isReady } else { self.lastDrawReady = false; self.onError?(gen, err) }
                 if self.redrawAfterFlight { self.redrawAfterFlight = false; self.setNeedsDisplay() }
             }
@@ -1469,7 +1673,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         var o: [String: Any] = ["missFrames": m]; if let r = r { o["recoveredMs"] = r }
         call.resolve(o)
     }
-    @objc func available(_ call: CAPPluginCall) { call.resolve(["available": MTLCreateSystemDefaultDevice() != nil, "anim": true, "colour": true, "slide": true]) }
+    @objc func available(_ call: CAPPluginCall) { let gpu = MTLCreateSystemDefaultDevice() != nil; call.resolve(["available": gpu, "anim": true, "colour": true, "slide": true, "series": gpu]) }
     /// 專業測試：同一組參數，原生烤的色表跟網頁烤的（data＝RGBA8 base64）差多少
     @objc func cubeParity(_ call: CAPPluginCall) {
         guard let fx = call.getObject("fx"), let b = call.getString("data"), let web = Data(base64Encoded: b) else { call.reject("參數不對"); return }
@@ -1512,6 +1716,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 v.onError = { [weak self] gen, e in self?.notifyListeners("drawError", data: ["generation": gen, "error": String(e.prefix(300))]) }
                 self.view = v
                 self.installTouch(on: web); self.watchTheme(web)
+                ABAICollageLayerView.prewarmFx()   // 特效引擎先在背景做好：第一次點特效不用等
                 self.memoryObserver = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
                     self?.view?.purge(); self?.view?.setNeedsDisplay()
                 }
@@ -1747,7 +1952,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             else if v.inFlight > 0 && spatialRaw == nil { v.setNeedsDisplay() }   // 背景那一格還沒上屏：再畫一次，用它回報
             /* 整體特效放在格子、色表都換好之後：合成模式要用這一版的照片格子（12/8） */
-            if spatialOff { v.spatial = nil; v.spatialPending = false; self.spatialKey = "" }
+            if spatialOff { v.spatial = nil; v.spatialPending = false; v.series = nil; self.spatialKey = "" }
             else if let o = spatialRaw { self.takeSpatial(o, into: v, bytes: workBytes) }
             /* 12/10：這一版用到、原生手上卻沒有的色表告訴網頁（網頁以為送過了就不會再送） */
             let missing = Array(Set(cells.compactMap { $0.cube } + cells.compactMap { $0.gcube }).filter { v.cubes[$0] == nil })
@@ -1772,7 +1977,30 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private func takeSpatial(_ o: JSObject, into v: ABAICollageLayerView, bytes pre: [UInt8]? = nil) {
         func d(_ k: String) -> CGFloat? { (o[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
         guard let wk = o["work"] as? String, let fk = o["fxKey"] as? String, let l = d("l"), let t = d("t"), let r = d("r"), let b = d("b") else { return }
-        let scene = CGRect(x: l, y: t, width: r - l, height: b - t)
+        let sent = CGRect(x: l, y: t, width: r - l, height: b - t)
+        /* 一張圖模式：照片一直停在 1 倍的位置，放大只是把畫好的整張放大 → 光暈的範圍也要用 1 倍的
+           （以前用網頁送來的「放大後」範圍，照片卻在 1 倍的位置 → 放大時光暈跟照片對不上） */
+        let scene = fitOn ? (v.sceneRect ?? sent) : sent
+        var fx: [String: Double] = [:]
+        for (k, val) in (o["fx"] as? JSObject) ?? [:] { if let n = val as? NSNumber { fx[k] = n.doubleValue } }
+        /* 直接算在拼好的整張上的特效：不用工作複本，換參數就重畫 */
+        if (o["series"] as? Bool) ?? false {
+            let key = "series|" + fk
+            if spatialKey != key { spatialKey = key; _ = latestSpatial(key); spatialRetry += 1 }   // 還在背景算的舊光暈層不要再放上來
+            let same = v.series == fx && v.spatial == nil && !v.spatialPending
+            v.spatialPending = false
+            if v.spatial != nil { v.spatial = nil }
+            v.series = fx
+            if same {
+                if v.inFlight > 0 { v.setNeedsDisplay() }
+                else if !v.drawQueued && v.lastDrawReady {
+                    let gen = v.generation
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0 / 60) { [weak v] in v?.onDrawn?(gen) }
+                }
+            }
+            return
+        }
+        let glow = ABAICollageLayerView.isGlow(fx)
         if let px = pre, let w = (o["w"] as? NSNumber)?.intValue, let h = (o["h"] as? NSNumber)?.intValue { work = (wk, px, w, h) }
         let hybrid = (o["hybrid"] as? Bool) ?? false
         /* 合成模式（12/8）：網頁只送照片以外那一層（照片挖空），照片由這裡自己合成進去。
@@ -1783,7 +2011,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             let q = { (x: CGFloat) in Int((x * 1000).rounded()) }
             return "\(q((r.minX - scene.minX) / scene.width)),\(q((r.minY - scene.minY) / scene.height)),\(q(r.width / scene.width)),\(q(r.height / scene.height))"
         }
-        let cellsSig = hybrid ? v.cells.map { c in "\(c.path)|\(c.cube ?? "")|\(c.gcube ?? "")|\(rel(c.place))|\(rel(c.rect))" }.joined(separator: ";") : ""
+        let cellsSig = hybrid ? v.cells.map { c in "\(c.path)|\(c.cube ?? "")|\(glow ? "" : c.gcube ?? "")|\(rel(c.place))|\(rel(c.rect))" }.joined(separator: ";") : ""
         let key = wk + "|" + fk + (hybrid ? "|" + cellsSig : "")
         if key == spatialKey {
             if v.spatial?.scene != scene { v.spatial?.scene = scene }
@@ -1798,7 +2026,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         guard let wv = work, wv.key == wk else { v.spatialPending = true; return }   // 工作複本還沒到：先不算畫好
         var compose: (() -> [UInt8]?)? = nil
         if hybrid {
-            guard let c = v.workingComposer(web: wv.px, w: wv.w, h: wv.h, scene: scene) else {
+            guard let c = v.workingComposer(web: wv.px, w: wv.w, h: wv.h, scene: scene, glow: glow) else {
                 v.spatialPending = true
                 /* 12/14 實機：照片還沒解好就放棄，畫面靜止時不會再有更新來叫它重算 → 整體柔光永遠出不來（原生跟沒套特效一模一樣）。
                    照片解好之前每 0.1 秒自己重試（最多 10 秒；期間來了新的更新就以新的為準） */
@@ -1813,8 +2041,6 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             spatialRetry = 0
             compose = c
         }
-        var fx: [String: Double] = [:]
-        for (k, val) in (o["fx"] as? JSObject) ?? [:] { if let n = val as? NSNumber { fx[k] = n.doubleValue } }
         spatialKey = key
         v.spatialPending = true
         if v.spatial != nil { v.spatial?.scene = scene }
@@ -1837,8 +2063,9 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 guard let v = v, self.spatialKey == key else { return }
                 if let im = images, im.count == layers?.count, !im.isEmpty {
                     let sc = v.spatial?.scene ?? scene
-                    v.spatial = .init(key: key, layers: im, scene: sc)
+                    v.spatial = .init(key: key, layers: im, scene: sc, glow: glow)
                 }
+                if v.series != nil { v.series = nil }   // 從「直接算在整張上」的特效換過來：新的光暈層好了才換掉，中間不會閃一格沒有特效
                 v.spatialPending = false
                 v.setNeedsDisplay()
             }

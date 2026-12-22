@@ -18,6 +18,7 @@ import { selectedKinds, paintSelectedAnimation } from '../utils/selectedAnimatio
 import { BusyLayer } from './BusyLayer';
 import { EditBar, EditBarTab, EDIT_BAR_PAD } from './EditBar';
 import { snapHaptic, haptic } from '../utils/haptics';
+import { holdTimeout } from '../utils/holdTimer';
 import { hsvToHex, hexToHsv } from '../utils/hsv';
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, useSyncExternalStore, startTransition } from 'react';
 import { waveWarp } from '../utils/waveWarp';
@@ -7375,7 +7376,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const touchPosRef = useRef<{ x: number; y: number } | null>(null);
 
   // 手機長按拖動換位置用的 ref
-  const longPressTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const longPressTimeoutRef = useRef<number | null>(null);
   const isLongPressedRef = useRef<boolean>(false);
   const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
   /** 長按成立前持續記錄手指真實位置，縮圖出現時才會正好以手指為中心。 */
@@ -7389,7 +7390,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     id: string; src: string; cell?: number; startX: number; startY: number;
     lastX: number; lastY: number; swiping: boolean; dragging: boolean;
   } | null>(null);
-  const floatSwapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const floatSwapTimerRef = useRef<number | null>(null);
   const swapOverRef = useRef<SwapTarget | null>(null);
   const [swapOver, setSwapOver] = useState<SwapTarget | null>(null);
   const [floatDragSrc, setFloatDragSrc] = useState<string | null>(null);
@@ -8171,7 +8172,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       /* 長按門檻。原本 150ms 太短，手指稍微停一下就被判定成「要拖去交換」，
          滑動與點選都很容易誤觸。250ms 是拖曳排序常見的手感：還是立即，
          但已經過了「手指剛放上去那一瞬間」。 */
-      longPressTimeoutRef.current = setTimeout(() => {
+      holdTimeout(LONG_PRESS_MS, () => {
         const point = pendingLongPressPosRef.current || { x: touch.clientX, y: touch.clientY };
         isLongPressedRef.current = true;
 
@@ -8201,7 +8202,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         };
 
         setTouchDraggedIndex(idx);
-      }, LONG_PRESS_MS);
+      }, id => { longPressTimeoutRef.current = id; });
     }
   };
 
@@ -9104,7 +9105,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       swiping: false, dragging: false,
     };
     if (floatSwapTimerRef.current) clearTimeout(floatSwapTimerRef.current);
-    floatSwapTimerRef.current = setTimeout(() => {
+    holdTimeout(LONG_PRESS_MS, () => {
       const s = floatSwapRef.current;
       if (!s || s.swiping) return;
       // 使用計時結束這一刻的真實觸點，不沿用剛按下時可能已有漂移的舊座標。
@@ -9120,7 +9121,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       setActiveGuidelines([]);
       haptic('press');   // 12/21 拿起輕震（同上）
       setFloatDragSrc(dragPoster);
-    }, LONG_PRESS_MS);
+    }, id => { floatSwapTimerRef.current = id; });
   };
 
   const handleFloatSwapTouchMove = (e: React.TouchEvent) => {
