@@ -3668,17 +3668,30 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
      if (isInteracting) return;
      let active = true;
      const preload = async () => {
-         for (let i = 0; i < lutList.length; i++) {
-             if (!active) break;
-             const lut = lutList[i];
-             if (!lut.url || lutDataRef.current[lut.id]) continue;
-             await ensureLutData(lut);
-             await new Promise(r => setTimeout(r, 50));   // 讓主執行緒喘一口氣
+       let pending = 0;
+       for (let i = 0; i < lutList.length && active; i++) {
+         const lut = lutList[i];
+         if (!lut.url || lutDataRef.current[lut.id]) continue;
+         // 首排及明確點選仍即時更新。後排逐張解碼，每四張才重排縮圖與烘色工作。
+         if (i < 8) await ensureLutData(lut);
+         else {
+           if (prewarm) break;
+           await awaitPhotoIdle();
+           if (!active) return;
+           await loadLutIntoCache(lut);
+           if (!active) return;
+           if (lutDataRef.current[lut.id] && ++pending === 4) {
+             setLutReadyTick(t => t + 1);
+             pending = 0;
+           }
          }
+         await new Promise(r => setTimeout(r, 50));
+       }
+       if (active && pending) setLutReadyTick(t => t + 1);
      };
-     preload();
+     void preload();
      return () => { active = false; };
-  }, [lutList, isInteracting, ensureLutData]);
+  }, [lutList, isInteracting, ensureLutData, prewarm]);
 
   /* ---- 濾鏡縮圖 -------------------------------------------------------------
      每一張都是「目前這張預覽圖套上那顆濾鏡」的樣子，而不是一個抽象的圖示。

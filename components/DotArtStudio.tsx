@@ -333,22 +333,27 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
   const redoStack = useRef<HistStep[]>([]);
   const [histTick, setHistTick] = useState(0);
 
-  const busy = useRef(false), shown = useRef('');
+  const openId = useRef(0);
+  const busy = useRef<DotArtSession | null>(null), shown = useRef('');
   const open = useCallback(async (file: File) => {
+    // 換圖即讓舊解碼、模型及背景預算失效，不讓前一張覆蓋新選擇。
+    const id = ++openId.current;
+    session.current = null;
     setStatus('loading'); setFrame(null); setModelReady(false); setRendered(false);
     edits.current.clear(); undoStack.current = []; redoStack.current = []; if (setTx.current) { clearTimeout(setTx.current.timer); setTx.current = null; } setHistTick(t => t + 1);
     curves.current.clear(); thrPos.current = null;
     try {
       const c = await prepareDotArtImage(file);
+      if (id !== openId.current) { c.width = c.height = 0; return; }
       setPhoto(c.toDataURL('image/jpeg', 0.8));
       const s = new DotArtSession(c);
       s.onCurve = (key, curve) => { if (session.current === s) { curves.current.set(key, curve); setCurveTick(t => t + 1); } };
       session.current = s; shown.current = '';
-      setStatus('ready');   // 先出「不疊線」的版本，線稿模型在背景跑
+      setStatus('ready');
       // 線稿模型跑完才開始出點陣（不先出暫時的版本）；模型失敗就直接出「不疊線」的版本，不會一直轉圈
       s.prepare().then(() => { if (session.current === s) { shown.current = ''; setModelReady(true); } })
         .catch(e => { console.error('dot art model', e); if (session.current === s) setModelReady(true); });
-    } catch (e) { console.error('dot art', e); setStatus('error'); }
+    } catch (e) { if (id !== openId.current) return; console.error('dot art', e); setStatus('error'); }
   }, []);
   useEffect(() => { warmLineArtModel(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
   /* 原檔到了才開始做（直接進來的時候會晚一點到；平常一進來就有） */
@@ -357,6 +362,7 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
   /* 離開時把大塊記憶體馬上還回去：線稿模型的背景執行緒、光暈的暫存陣列、畫面上的畫布點陣。
      不這樣做的話它們會一直留到系統回收，接著打開藝術效果時 iPhone 可能因為記憶體不夠直接把 App 收掉重開。 */
   useEffect(() => () => {
+    ++openId.current; openedFile.current = null; session.current = null;
     releaseDotArtWorkers();
     glowMem = null;
     for (const c of [cvs.current, glowCvs.current]) if (c) { c.width = 0; c.height = 0; }
@@ -383,10 +389,10 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
   const thrPos = useRef<{ key: string; t: number; p: number } | null>(null);
   const pump = useCallback(async () => {
     const s = session.current;
-    if (!s || busy.current) return;
-    busy.current = true;
+    if (!s || busy.current === s) return;
+    busy.current = s;
     try {
-      while (shown.current !== wantRef.current.key) {
+      while (session.current === s && shown.current !== wantRef.current.key) {
         const job = wantRef.current;
         const r = await s.renderWithCurve(job.kind, job.settings);
         if (session.current !== s) return;
@@ -394,15 +400,19 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
         setFrame(r.frame); setEditKey(`${job.kind}|${job.settings.width}`); setRendered(true);
         await new Promise(r => requestAnimationFrame(() => r(null)));
       }
-    } finally { busy.current = false; }
+    } catch (e) {
+      if (session.current === s) { console.error('dot art render', e); setStatus('error'); }
+      return;
+    } finally { if (busy.current === s) busy.current = null; }
+    if (session.current !== s) return;
     /* 停下來 0.4 秒後，先把另一種（線稿／陰影）照它目前的設定算好：切過去時直接拿現成的 */
     clearTimeout(prewarmTimer.current);
     prewarmTimer.current = window.setTimeout(async () => {
       const s2 = session.current, j = wantRef.current;
-      if (!s2 || s2 !== s || busy.current || shown.current !== j.key) return;
-      busy.current = true;
+      if (!s2 || s2 !== s || busy.current === s2 || shown.current !== j.key) return;
+      busy.current = s2;
       try { await s2.renderWithCurve(j.otherKind, j.otherSettings, true); } catch { /* 只是預先算，失敗就等真的切過去再算 */ }
-      finally { busy.current = false; }
+      finally { if (busy.current === s2) busy.current = null; }
       if (session.current === s2 && shown.current !== wantRef.current.key) pumpRef.current();
     }, 400);
   }, []);
