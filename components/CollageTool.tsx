@@ -4178,7 +4178,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (ovSideRef.current === side || (side === 'native' && (!L?.canHoldOverlay || !cv))) return;
     ovSideRef.current = side;
     if (side === 'web') ovCamRef.current = 0;
-    if (cv) cv.style.opacity = side === 'native' ? '0' : '';
+    /* 12/22 真螢幕錄影抓到：從原生換回網頁時，有一格上層物件整個不見（使用者說的「遮罩、圖案時不時閃一下」）。
+       WebKit：透明度剛好是 0 的圖層不配置畫面（RenderLayerBacking::containsPaintedContent 的 mayHaveNonZeroOpacity），變回來要重新配置、晚一格上屏。
+       用 0.001：一樣完全看不見，但畫面一直備著，換手只剩改透明度，跟原生那一格一起完成 */
+    if (cv) cv.style.opacity = side === 'native' ? '0.001' : '';
     overlayTheme(side === 'native');
     L?.overlayShow(side === 'native', ++ovSideSeqRef.current);
     { const g = globalThis as any; g.__abaiOvSwaps = (g.__abaiOvSwaps || 0) + 1; }
@@ -4267,7 +4270,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const seq = paintSeqRef.current; const g = globalThis as any;
       g.__abaiOv = { seq, sent: overlaySentRef.current, ack: overlayAckRef.current, side: ovSideRef.current, idleMs: Math.round(performance.now() - paintAtRef.current), pos: cv.style.position || '-', w: cv.width, ptr: activePointers.current.size, encodeMs: g.__abaiOv?.encodeMs, blockMs: g.__abaiOv?.blockMs, why: g.__abaiOv?.why ?? '' };
       /* 畫布元素被 React 換新（沒有藏起來）：兩層會同時看得到 → 換回網頁 */
-      if (ovSideRef.current === 'native' && cv.style.opacity !== '0') setOverlaySide('web');
+      if (ovSideRef.current === 'native' && !(parseFloat(cv.style.opacity || '1') < .5)) setOverlaySide('web');
       if (ovSideRef.current === 'native' && overlayAckRef.current !== seq) overlayPainted();
       const busy = activePointers.current.size > 0 || regionTouches.current.size > 0 || !!viewPinchRef.current || nativeHiddenRef.current || isWebMotion();
       if (overlayAckRef.current === seq) {

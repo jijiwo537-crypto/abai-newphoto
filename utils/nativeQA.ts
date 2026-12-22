@@ -2836,6 +2836,40 @@ async function scenarioPro(run: string) {
     } },
     /* 12/12 使用者回報：從動畫頁離開到其他頁時預覽跳一下（第一格還帶著動畫最後一格的狀態）；
        逐格錄影離開的那一段，有閃一下／突然黑一塊就算失敗 */
+    /* 12/22：上層物件（遮罩、圖案、文字、貼圖）停著時由原生顯示、一編輯就換回網頁。真螢幕錄影抓到換回網頁那一瞬間有一格整個不見
+       → 專門反覆換手：拖一下圖形、放開、停到換回原生，共 12 次，全程錄真正的螢幕，一格都不能少 */
+    { id: 'collageOverlaySwap', name: '創意拼圖上層物件反覆換手：一格都不閃（真螢幕錄影）', run: async (): Promise<StepOut> => {
+      const f = await photos(1); (window as any).__abaiQAFiles = () => f;
+      const lines: string[] = []; let ok = true; const g = window as any; let qr: any = null, on = false;
+      try {
+        click(await waitFor(() => findButton(TOOL_ENTRY.collage), 20000, '創意拼圖入口'));
+        const st = await waitFor(() => document.querySelector('[data-creative-stage]') as HTMLElement | null, 30000, '拼圖畫面'); await sleep(3000);
+        if (!(await g.__abaiCollageAddMany?.())) return { ok: false, detail: '上層物件放不上去' }; await sleep(2500);
+        const nApi: any = await nativePlugin<any>('NativeCollageLayer').catch(() => null); await nApi?.gestureStat?.().catch(() => null);
+        qr = await nativePlugin<any>('ABAIQA').catch(() => null);
+        const rec = await Promise.race([Promise.resolve(qr?.recStart?.()).catch(() => null), sleep(15000).then(() => null)]) as { ok?: boolean } | null; on = !!rec?.ok;
+        if (!on) return { ok: false, detail: '真螢幕錄影沒開成，這一項沒有測到' };
+        const cv = () => st.querySelector('canvas') as HTMLCanvasElement, hidden = () => parseFloat(cv().style.opacity || '1') < .5, raf = () => new Promise<number>(r => requestAnimationFrame(r));
+        const pe = (type: string, x: number, y: number) => cv().dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerType: 'touch', pointerId: 41, isPrimary: true }));
+        let toWeb = 0, toNative = 0, stuck = 0, dx = 0;
+        for (let i = 0; i < 12; i++) {
+          const b = cv().getBoundingClientRect(), x = b.left + b.width * .64 + dx, y = b.top + b.height * .57, d = i % 2 ? -14 : 14;
+          const was = hidden(); pe('pointerdown', x, y); await raf();
+          for (let k = 1; k <= 5; k++) { pe('pointermove', x + d * k / 5, y); await raf(); }
+          if (was && !hidden()) toWeb++; pe('pointerup', x + d, y); dx += d;
+          const t0 = performance.now(); while (!hidden() && performance.now() - t0 < 2500) await sleep(40);
+          if (hidden()) toNative++; else stuck++; await sleep(160);
+        }
+        const v = await Promise.race([Promise.resolve(qr.recStop({ label: 'swap' })).catch(() => null), sleep(30000).then(() => null)]) as any, sp = (v?.spikes ?? []) as any[]; on = false;
+        const gs: any = await nApi?.gestureStat?.().catch(() => null);
+        if (!v?.n || sp.length) ok = false;
+        lines.push(!v?.n ? '✗ 真螢幕錄影沒錄到畫面' : `${sp.length ? '✗' : '✓'} 真螢幕錄影：${v.n} 格／${Math.round(v.ms)}ms，單格異常 ${sp.length} 格${sp.length ? '：' + sp.slice(0, 8).map(x => `第 ${x.i} 格 ${x.ms}ms（前 ${x.a}／後 ${x.b}／前後 ${x.c}）`).join('、') : ''}（畫面存成 rec-swap-*）`);
+        const enough = toWeb >= 10 && toNative >= 10; if (!enough || stuck) ok = false;
+        lines.push(`${enough && !stuck ? '✓' : '✗'} 換手次數：換回網頁 ${toWeb} 次、換成原生 ${toNative} 次（各要 10 次以上）、沒換成 ${stuck} 次；同一格交接 ${gs?.ovTheme ?? 0} 次、保底 ${gs?.ovFallback ?? 0} 次`);
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
+      finally { if (on) await Promise.race([Promise.resolve(qr?.recStop?.({ label: 'swap' })).catch(() => null), sleep(8000)]); }
+      return { ok, detail: lines.join('；') };
+    } },
     { id: 'collageMotionLeave', name: '拼圖離開動畫頁：預覽不跳（逐格錄影）', run: async (): Promise<StepOut> => {
       const f = await photos(1); (window as any).__abaiQAFiles = () => f;
       const lines: string[] = []; let ok = true;
@@ -2847,11 +2881,15 @@ async function scenarioPro(run: string) {
            整張要由原生當一張圖移動（過場四次都到定位、沒有退回舊做法），網頁那層在路上不能露臉（露臉＝又變成兩套各自動） */
         const g = window as any, nApi: any = await nativePlugin<any>('NativeCollageLayer').catch(() => null);
         if (!(await g.__abaiCollageAddMany?.())) { ok = false; lines.push('✗ 上層物件放不上去'); } await sleep(2500);
+        /* 真螢幕錄影才是判準：網頁那支逐格錄影是「截網頁＋把原生那張疊上去」拼的，上層物件由網頁顯示時會被它自己蓋掉（假的閃） */
+        const qr: any = await nativePlugin<any>('ABAIQA').catch(() => null);
+        const rec = await Promise.race([Promise.resolve(qr?.recStart?.()).catch(() => null), sleep(15000).then(() => null)]) as { ok?: boolean } | null, real = !!rec?.ok;
+        lines.push(`（真螢幕錄影：${real ? '開始' : '沒開成，這次只看網頁逐格'}）`); g.__abaiMotionRec = real;
         g.__abaiSlides = []; await nApi?.gestureStat?.().catch(() => null);
         const onePiece = (label: string, ms: number) => new Promise<void>(done => {
           const cv = st.querySelector('canvas') as HTMLCanvasElement, box = () => { const b = cv.getBoundingClientRect(); return [b.left, b.top, b.width]; };
           const first = box(), seen: { t: number; b: number[] }[] = [], t0 = performance.now();
-          const f = () => { const t = performance.now() - t0; if (cv.style.opacity !== '0') seen.push({ t, b: box() }); if (t < ms) { requestAnimationFrame(f); return; }
+          const f = () => { const t = performance.now() - t0; if (parseFloat(cv.style.opacity || '1') > .5) seen.push({ t, b: box() }); if (t < ms) { requestAnimationFrame(f); return; }
             const last = box(), near = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) < 1.5), mid = seen.filter(s => !near(s.b, first) && !near(s.b, last));
             if (mid.length) { ok = false; lines.push(`✗ ${label}：網頁那層有 ${mid.length} 格在半路上露臉（${mid.slice(0, 3).map(s => `${Math.round(s.t)}ms`).join('、')}）`); } else lines.push(`✓ ${label}：物件跟照片是同一張圖在動`);
             done(); };
@@ -2877,7 +2915,7 @@ async function scenarioPro(run: string) {
                  真的黑一塊遠大於此 → 過場中「突然黑一塊」改成 >3% 才算 */
               for (let i = 1; i < film.n - 1; i++) { const d = film.dark[i] - Math.max(film.dark[i - 1], film.dark[i + 1]); if (d > 0.03) { flash++; fl.push(`${Math.round(film.t[i])}ms 暗+${(d * 100).toFixed(1)}%（前 ${(film.dark[i - 1] * 100).toFixed(1)}／這格 ${(film.dark[i] * 100).toFixed(1)}／後 ${(film.dark[i + 1] * 100).toFixed(1)}）`); } }
               if (fl.length) lines.push(`（${label} 變暗的格：${fl.slice(0, 4).join('、')}）`);
-              if (spikes || flash) { ok = false; lines.push(`✗ ${label}：閃一下 ${spikes} 格、突然黑一塊 ${flash} 格（閃的時間：${film.spike.map((v, i) => v > 0 ? `${Math.round(film.t[i])}ms×${v}` : '').filter(Boolean).slice(0, 6).join('、')}）`); }
+              if (spikes || flash) { if (!gm.__abaiMotionRec) ok = false; lines.push(`${gm.__abaiMotionRec ? '（參考，以真螢幕錄影為準）' : '✗ '}${label}：閃一下 ${spikes} 格、突然黑一塊 ${flash} 格（閃的時間：${film.spike.map((v, i) => v > 0 ? `${Math.round(film.t[i])}ms×${v}` : '').filter(Boolean).slice(0, 6).join('、')}）`); }
               else lines.push(`✓ ${label}：${film.n} 格沒有閃或跳`);
               if (film.natPresents !== undefined) lines.push(`（原生 ${label}：上屏 ${film.natPresents} 格；前幾格 ${film.natFirst || '-'}；有缺的格 ${film.natOdd || '沒有'}）`);
             } else if (on) lines.push(`（${label}：沒錄到）`);
@@ -2886,9 +2924,12 @@ async function scenarioPro(run: string) {
           await judge(`${to === 'setting' ? '進' : '再進'}動畫頁`, mo); await sleep(1000);
           await judge(`動畫頁→${to}`, document.querySelector(`[data-creative-tab="${to}"]`) as HTMLElement); await sleep(1000);
         }
+        if (real) { const v = await Promise.race([Promise.resolve(qr.recStop({ label: 'motion' })).catch(() => null), sleep(30000).then(() => null)]) as any, sp = (v?.spikes ?? []) as any[]; if (!v?.n || sp.length) ok = false;
+          lines.push(!v?.n ? '✗ 真螢幕錄影沒錄到畫面' : `${sp.length ? '✗' : '✓'} 真螢幕錄影：進出四次共 ${v.n} 格／${Math.round(v.ms)}ms，單格異常 ${sp.length} 格${sp.length ? '：' + sp.slice(0, 6).map(x => `第 ${x.i} 格 ${x.ms}ms（前 ${x.a}／後 ${x.b}／前後 ${x.c}${x.black ? '，閃黑' : ''}）`).join('、') : ''}（畫面存成 rec-motion-*）`); }
         const gs: any = await nApi?.gestureStat?.().catch(() => null), ran = (g.__abaiSlides ?? []) as string[], odd = ran.filter(s => s.includes('：'));
-        if (gs) { const good = ran.length === 4 && !odd.length && (gs.slideFrames ?? 0) >= 80; if (!good) ok = false;
-          lines.push(`${good ? '✓' : '✗'} 過場 ${ran.join('、') || '一次都沒走'}；原生移動 ${gs.slides ?? 0} 次、共 ${gs.slideFrames ?? 0} 格；上層圖同一格交接 ${gs.ovTheme ?? 0} 次、保底 ${gs.ovFallback ?? 0} 次`); }
+        /* 過場由系統的動畫照 120Hz 播（主執行緒忙也不掉格）：四次都要交給系統播、走到一半的位置要對 */
+        if (gs) { const good = ran.length === 4 && !odd.length && (gs.slideRuns ?? 0) >= 4 && (gs.slideMid ?? 0) >= 3 && (gs.slideMidOff ?? 99) < 3; if (!good) ok = false;
+          lines.push(`${good ? '✓' : '✗'} 過場 ${ran.join('、') || '一次都沒走'}：原生移動 ${gs.slides ?? 0} 次、交給系統播 ${gs.slideRuns ?? 0} 次、走到一半的位置最多差 ${(gs.slideMidOff ?? -1).toFixed(2)} 點（量了 ${gs.slideMid ?? 0} 次）、收尾最晚 ${Math.round(gs.slideLateMs ?? 0)}ms、上層圖同一格交接 ${gs.ovTheme ?? 0} 次、保底 ${gs.ovFallback ?? 0} 次`); }
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
       finally { (window as any).__abaiFilmAll = false; }
       return { ok, detail: lines.join('；') || '離開動畫頁兩次都沒有跳' };

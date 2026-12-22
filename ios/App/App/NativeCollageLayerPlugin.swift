@@ -491,6 +491,8 @@ final class FilmBox { var cg: CGImage? }
         placeOverlay(from)
         let to: CGRect? = (camT != nil && from != nil) ? (sceneRect ?? canvasRect ?? from!).applying(camT!) : toIn
         guard let f = from, let t = to, f.width > 0, t.width > 0, anim == nil else { resetCompositor(); return }
+        if let run = slideRun, applySlide(run, from: f) { return }
+        clearSlide()
         let requested = t.width / f.width
         let x = t.minX - requested * f.minX, y = t.minY - requested * f.minY
         if abs(requested - 1) < 0.0005 && abs(x) < 0.25 && abs(y) < 0.25 { resetCompositor(); return }
@@ -517,6 +519,49 @@ final class FilmBox { var cg: CGImage? }
         compositorOn = true
         Self.lastComp = String(format: "s%.3f dx%.1f dy%.1f 底圖拍%d%@", a.a, a.tx, a.ty, Self.snapCount, backdropBox.isHidden ? "未墊" : "有墊")
     }
+    /* 12/22 第二十四輪（進出動畫頁）：過場的每一格位置一次算好交給系統的動畫，由系統的合成程序照 120Hz 播 ——
+       切頁那一刻網頁和主執行緒都很忙，自己每格改位置會掉格；交給系統就不會。
+       過場中換上新畫的那張（大小不同）時，用同一個開始時間重算一次，位置剛好接著走 */
+    struct SlideRun { let from, to: CGRect; let begin, dur: CFTimeInterval; let ease: (Double) -> Double }
+    var slideRun: SlideRun?
+    private var slideOnLayer = false
+    static func lerp(_ a: CGRect, _ b: CGRect, _ e: Double) -> CGRect {
+        let k = CGFloat(e); return CGRect(x: a.minX + (b.minX - a.minX) * k, y: a.minY + (b.minY - a.minY) * k, width: a.width + (b.width - a.width) * k, height: a.height + (b.height - a.height) * k)
+    }
+    /// 畫面由 f 這個範圍畫好、要顯示在 r 時：圖層的變形，和（圖層自己座標裡的）裁切範圍
+    private func slideFrame(_ f: CGRect, _ r: CGRect) -> (CGAffineTransform, CGRect) {
+        let a = presentationTransform(from: f, to: r), c = CGPoint(x: bounds.midX, y: bounds.midY)
+        let toLocal = CGAffineTransform(translationX: -c.x, y: -c.y).concatenating(a.inverted()).concatenating(CGAffineTransform(translationX: c.x, y: c.y))
+        let v = (screenClip ?? bounds).intersection(r)
+        return (a, v.isEmpty ? .zero : v.applying(toLocal))
+    }
+    private func applySlide(_ run: SlideRun, from f: CGRect) -> Bool {
+        guard run.to.width > 0, run.from.width > 0 else { return false }
+        let n = max(2, Int((run.dur * 120).rounded()))
+        var ts: [NSValue] = [], ps: [CGPath] = [], ks: [NSNumber] = []
+        for i in 0...n {
+            let t = Double(i) / Double(n), q = slideFrame(f, Self.lerp(run.from, run.to, run.ease(t)))
+            ts.append(NSValue(caTransform3D: CATransform3DMakeAffineTransform(q.0))); ps.append(UIBezierPath(rect: q.1).cgPath); ks.append(NSNumber(value: t))
+        }
+        let end = slideFrame(f, run.to), m = clipMask ?? CAShapeLayer(); clipMask = m
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        layer.setAffineTransform(end.0); m.frame = bounds; m.path = UIBezierPath(rect: end.1).cgPath
+        if layer.mask !== m { layer.mask = m }
+        for (l, key, v) in [(layer, "transform", ts as [Any]), (m as CALayer, "path", ps as [Any])] {
+            let k = CAKeyframeAnimation(keyPath: key); k.values = v; k.keyTimes = ks; k.calculationMode = .linear; k.duration = run.dur
+            k.beginTime = l.convertTime(run.begin, from: nil); k.fillMode = .both; k.isRemovedOnCompletion = false
+            k.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+            l.add(k, forKey: "abaiSlide")
+        }
+        CATransaction.commit()
+        slideOnLayer = true; compositorOn = true
+        Self.lastComp = "過場"
+        return true
+    }
+    private func clearSlide() {
+        guard slideOnLayer else { return }
+        slideOnLayer = false; layer.removeAnimation(forKey: "abaiSlide"); clipMask?.removeAnimation(forKey: "abaiSlide")
+    }
     static var lastComp = ""
     static var snapCount = 0   // 底圖拍了幾次（不分錄影與否，測試報告看得到）
     /// 這張要畫的位置跟螢幕上那張不同（差超過 0.25 點）→ 要跟位移同一交易上屏
@@ -528,6 +573,7 @@ final class FilmBox { var cg: CGImage? }
         syncBackdrop()
         guard compositorOn else { return }
         CATransaction.begin(); CATransaction.setDisableActions(true)
+        clearSlide()
         layer.setAffineTransform(.identity); layer.mask = nil
         CATransaction.commit()
         compositorOn = false
@@ -2028,54 +2074,64 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
        網頁那層（遮罩、圖案、文字）跑網頁的動畫、照片由原生每格重畫；網頁正忙著換面板，動畫晚開始、照片先走，每個東西就對不上。
        現在整張拼圖（照片＋上層圖）在同一個圖層裡，過場只動這一個圖層（跟兩指縮放同一套）→ 任何一格都不可能錯開。
        上層圖還沒換成原生顯示之前先停在起點，換好的那一格才開始動 */
-    struct Slide { let id: Int; var from: CGRect; let dur: CFTimeInterval; let x1, y1, x2, y2: Double; var begin: CFTimeInterval? = nil }
+    struct Slide { let id: Int; var from: CGRect; let dur: CFTimeInterval; let x1, y1, x2, y2: Double; var begin: CFTimeInterval? = nil
+        /// cubic-bezier：解 x(u)=t 再取 y(u)（跟網頁原本的過場同一條曲線）
+        func ease(_ t: Double) -> Double {
+            if t <= 0 { return 0 }; if t >= 1 { return 1 }
+            var u = t
+            for _ in 0..<8 {
+                let x = 3 * (1 - u) * (1 - u) * u * x1 + 3 * (1 - u) * u * u * x2 + u * u * u - t
+                let dx = 3 * (1 - u) * (1 - u) * x1 + 6 * (1 - u) * u * (x2 - x1) + 3 * u * u * (1 - x2)
+                if abs(dx) < 1e-6 { break }
+                u = min(1, max(0, u - x / dx))
+            }
+            return 3 * (1 - u) * (1 - u) * u * y1 + 3 * (1 - u) * u * u * y2 + u * u * u
+        }
+    }
     private var slide: Slide?
-    private var slideLink: CADisplayLink?
-    private var slideE: CGFloat = 0
+    /// 過場這一刻，整張拼圖在螢幕上的範圍
+    private func slideRect(_ s: Slide, _ to: CGRect) -> CGRect {
+        guard let b = s.begin else { return s.from }
+        return ABAICollageLayerView.lerp(s.from, to, s.ease((CACurrentMediaTime() - b) / s.dur))
+    }
     private func slideCam(_ v: ABAICollageLayerView) -> CGAffineTransform? {
         guard let s = slide, let to = v.sceneRect, to.width > 0, to.height > 0 else { return v.camT }
-        let e = slideE, x = s.from.minX + (to.minX - s.from.minX) * e, y = s.from.minY + (to.minY - s.from.minY) * e
-        let a = (s.from.width + (to.width - s.from.width) * e) / to.width, d = (s.from.height + (to.height - s.from.height) * e) / to.height
-        return CGAffineTransform(a: a, b: 0, c: 0, d: d, tx: x - a * to.minX, ty: y - d * to.minY)
+        if let b = s.begin { v.slideRun = .init(from: s.from, to: to, begin: b, dur: s.dur, ease: s.ease) }
+        let r = slideRect(s, to), a = r.width / to.width, d = r.height / to.height
+        return CGAffineTransform(a: a, b: 0, c: 0, d: d, tx: r.minX - a * to.minX, ty: r.minY - d * to.minY)
     }
     private func takeSlide(_ m: Slide, _ v: ABAICollageLayerView) {
         var s = m
         /* 上一段還沒跑完又切頁：從螢幕上現在的位置接著走 */
-        if let old = slide, let t = v.camT, let r = v.sceneRect { s.from = r.applying(t); s.begin = nil; stopSlide(); slideDone(old.id, "next") }
+        if let old = slide, let r = v.sceneRect { s.from = slideRect(old, r); s.begin = nil; stopSlide(); slideDone(old.id, "next") }
         gesture = nil; spring?.invalidate(); spring = nil; springFinish = nil; awaitJS = nil
-        slide = s; slideE = 0; stat("slides")
+        slide = s; stat("slides")
         if !v.overlayLayer.isHidden && v.overlayLayer.contents != nil { DispatchQueue.main.async { [weak self] in self?.runSlide() } }
         /* 上層圖一直沒來（不該發生）：1 秒後直接到定位，畫面不會卡在起點 */
         let id = s.id
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in if let w = self?.slide, w.id == id, w.begin == nil { self?.finishSlide("timeout") } }
     }
     private func runSlide() {
-        guard var s = slide, s.begin == nil, view != nil else { return }
+        guard var s = slide, s.begin == nil, let v = view else { return }
         s.begin = CACurrentMediaTime(); slide = s
-        slideLink?.invalidate()
-        let link = CADisplayLink(target: LinkProxy { [weak self] l in self?.slideTick(l.targetTimestamp) }, selector: #selector(LinkProxy.tick(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-        link.add(to: .main, forMode: .common); slideLink = link
-    }
-    private func slideTick(_ at: CFTimeInterval) {
-        guard let s = slide, let b = s.begin, let v = view else { stopSlide(); return }
-        let t = min(1, max(0, (at - b) / s.dur))
-        if t >= 1 { finishSlide(""); return }
-        var u = t   // cubic-bezier：解 x(u)=t 再取 y(u)（跟網頁原本的過場同一條曲線）
-        for _ in 0..<8 {
-            let x = 3 * (1 - u) * (1 - u) * u * s.x1 + 3 * (1 - u) * u * u * s.x2 + u * u * u - t
-            let dx = 3 * (1 - u) * (1 - u) * s.x1 + 6 * (1 - u) * u * (s.x2 - s.x1) + 3 * u * u * (1 - s.x2)
-            if abs(dx) < 1e-6 { break }
-            u = min(1, max(0, u - x / dx))
-        }
-        slideE = CGFloat(3 * (1 - u) * (1 - u) * u * s.y1 + 3 * (1 - u) * u * u * s.y2 + u * u * u)
         v.camT = slideCam(v)
-        v.applyCompositor(from: v.shownCanvas, to: v.shownCanvas); stat("slideFrames")
+        v.applyCompositor(from: v.shownCanvas, to: v.shownCanvas)
+        if v.slideRun != nil { stat("slideRuns") }
+        let id = s.id
+        /* 專業測試：走到一半時，系統動畫算出來的位置跟該在的位置差幾點 */
+        DispatchQueue.main.asyncAfter(deadline: .now() + s.dur / 2) { [weak self] in
+            guard let self = self, let w = self.slide, w.id == id, let v = self.view, let to = v.sceneRect, let f = v.shownCanvas, let p = v.layer.presentation() else { return }
+            let c = CGPoint(x: v.bounds.midX, y: v.bounds.midY), a = p.affineTransform(), want = self.slideRect(w, to)
+            let x = c.x + (f.minX - c.x) * a.a + a.tx, y = c.y + (f.minY - c.y) * a.d + a.ty
+            self.stat("slideMidOff", Double(Swift.max(abs(x - want.minX), abs(y - want.minY))), max: true); self.stat("slideMid")
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + s.dur) { [weak self] in if self?.slide?.id == id { self?.finishSlide("") } }
     }
-    private func stopSlide() { slideLink?.invalidate(); slideLink = nil; slide = nil; slideE = 0; view?.holdDraw = false }
+    private func stopSlide() { slide = nil; view?.slideRun = nil; view?.holdDraw = false }
     /// 到定位（或中途要交回）：整張停在新版面的位置
     private func finishSlide(_ why: String) {
         guard let s = slide else { return }
+        if let b = s.begin { stat("slideLateMs", Swift.max(0, (CACurrentMediaTime() - b - s.dur) * 1000), max: true) }   // 收尾晚了多久（這段時間畫面已經停在定位，不影響看到的）
         stopSlide()
         if let v = view, fitOn, let c = camCfg {
             camNow = (c.k, c.tx, c.ty); v.camT = Self.camAffine(c.k, c.tx, c.ty, c)
