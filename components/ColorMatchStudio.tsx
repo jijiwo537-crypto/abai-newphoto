@@ -12,6 +12,7 @@ const readPixels = (c: HTMLCanvasElement): Uint8ClampedArray | null => {
     const d = g.getImageData(0, 0, t.width, t.height).data; t.width = t.height = 0; return d;
   } catch { return null; }
 };
+import { editorTurn } from '../utils/editorWarmup';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { saveDraft, saveExitDraft, saveExportProject, markEditableProjectSaved } from '../utils/toolDraft';
 import type { RequestExit } from '../types';
@@ -72,6 +73,8 @@ interface Props {
   /** 嵌在「編輯」的「仿色」分頁裡：不佔整個畫面、不導出，上面一列換成「取消／完成」，
       編輯器切分頁時呼叫 commitRef 拿成品（還沒選參考圖就是 null） */
   embedded?: {
+    isVisible?: () => boolean;
+    previewFor?: (src: string, w: number, h: number) => ImageData | null;
     commitRef: React.MutableRefObject<(() => StudioResult | null) | null>;
     onDone: (res: StudioResult | null) => void;
     onCancel: () => void;
@@ -414,7 +417,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
     setViewT({ k: kk, tx: Math.max(-mx, Math.min(mx, tx)), ty: Math.max(-my, Math.min(my, ty)) });
   }, []);
   // 參考圖改的是顏色，不是原圖的構圖
-  useEffect(() => { setViewT({ k: 1, tx: 0, ty: 0 }); }, [imageSrc]);
+  useEffect(() => { if (!embedded) setViewT({ k: 1, tx: 0, ty: 0 }); }, [imageSrc, embedded]);
 
   const onStageDown = (e: React.PointerEvent) => {
     // 前後對比那顆按鈕自己有事情要做，不要被當成縮放
@@ -822,9 +825,13 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
       }),
     };
   };
-  if (embedded) embedded.commitRef.current = takeResult;
+  useLayoutEffect(() => {
+    if (!embedded) return;
+    const ref = embedded.commitRef;
+    ref.current = takeResult;
+    return () => { if (ref.current === takeResult) ref.current = null; };
+  });
   const onPaintedRef = useRef(onPainted); onPaintedRef.current = onPainted;
-  useEffect(() => () => { if (embedded) embedded.commitRef.current = null; }, []);
   const finishEmbedded = () => { if (embedded) embedded.onDone(takeResult()); };
   /* 跟編輯器共用預覽縮放：切過來的那一下直接跳到同一個大小（不補間，不然會看到它滑過去） */
   const [viewJump, setViewJump] = useState(false);

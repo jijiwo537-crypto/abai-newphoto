@@ -1,0 +1,59 @@
+import { isPhotoInteractionBusy } from './photoInteractionIdle';
+
+// 同一條主執行緒只發一張通行證。每一段同步工作做完，下一段重新排隊。
+// 使用者主動開啟的面板不等背景工作，也不依賴 WebKit 的 requestIdleCallback。
+type Ticket = { foreground: () => boolean; resume: () => void };
+const waiting: Ticket[] = [];
+const fingers = new Set<number>();
+let running = false;
+let smooth = 0;
+let lastFrame = 0;
+
+function reset() {
+  smooth = 0;
+  lastFrame = 0;
+}
+function down(e: PointerEvent) { fingers.add(e.pointerId); reset(); }
+function up(e: PointerEvent) { fingers.delete(e.pointerId); reset(); }
+function clear() { fingers.clear(); reset(); }
+
+export function watchEditorTouches() {
+  window.addEventListener('pointerdown', down, true);
+  window.addEventListener('pointerup', up, true);
+  window.addEventListener('pointercancel', up, true);
+  window.addEventListener('blur', clear);
+  return () => {
+    window.removeEventListener('pointerdown', down, true);
+    window.removeEventListener('pointerup', up, true);
+    window.removeEventListener('pointercancel', up, true);
+    window.removeEventListener('blur', clear);
+    clear();
+  };
+}
+
+function blocked() { return fingers.size > 0 || isPhotoInteractionBusy(); }
+
+function frame(t: number) {
+  // 已切到前景或已取消的工作不被其他票擋住。
+  for (let i = waiting.length - 1; i >= 0; i--) {
+    if (waiting[i].foreground()) waiting.splice(i, 1)[0].resume();
+  }
+  if (!waiting.length) { reset(); running = false; return; }
+  smooth = !blocked() && lastFrame && t - lastFrame <= 22 ? smooth + 1 : 0;
+  lastFrame = t;
+  if (smooth < 2) { requestAnimationFrame(frame); return; }
+  // 先讓當前畫格送出，再確認這段期間沒有新手勢。
+  setTimeout(() => {
+    if (smooth >= 2 && !blocked()) waiting.shift()?.resume();
+    reset();
+    requestAnimationFrame(frame);
+  }, 0);
+}
+
+export function editorTurn(foreground: () => boolean = () => false) {
+  if (foreground()) return Promise.resolve();
+  return new Promise<void>(resume => {
+    waiting.push({ foreground, resume });
+    if (!running) { running = true; requestAnimationFrame(frame); }
+  });
+}

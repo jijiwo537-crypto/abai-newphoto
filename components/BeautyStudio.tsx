@@ -10,6 +10,7 @@ import { SAVE_MENU_GLASS, SAVE_MENU_BUTTON } from '../utils/premiumGlass';
 import { isDarkSwatch } from '../utils/swatch';
 import { BusyLayer, HeldBusy, afterBusyPainted } from './BusyLayer';
 import { ImportSpinner } from './BusySpinner';
+import { editorTurn } from '../utils/editorWarmup';
 import React, { useState, useRef, useEffect, useCallback, useLayoutEffect } from 'react';
 import { saveDraft as saveToolDraft, saveExitDraft, saveExportProject, markEditableProjectSaved } from '../utils/toolDraft';
 import { Icon } from './Icon';
@@ -164,6 +165,8 @@ interface BeautyStudioProps {
   /** 嵌在「編輯」的「人像」分頁裡：不佔整個畫面、不存草稿、不導出，
       上面一列換成「取消／復原／完成」，編輯器切分頁時呼叫 commitRef 拿成品 */
   embedded?: {
+    isVisible?: () => boolean;
+    previewFor?: (src: string, w: number, h: number) => ImageData | null;
     commitRef: React.MutableRefObject<(() => StudioResult | null) | null>;
     onDone: (res: StudioResult | null) => void;
     onCancel: () => void;
@@ -1661,7 +1664,12 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     const ops = s.ops.slice(0, s.opsApplied), W = s.W;
     return { preview: c, session: sessionIdRef.current, bake: (src: string) => renderBeautyOn(src, ops, ops.length, W), aligned: !beautyMovesPixels(ops) && !(s.lq.max > 0) };
   };
-  if (embedded) embedded.commitRef.current = takeResult;
+  useLayoutEffect(() => {
+    if (!embedded) return;
+    const ref = embedded.commitRef;
+    ref.current = takeResult;
+    return () => { if (ref.current === takeResult) ref.current = null; };
+  });
   if (embedded?.viewApi) embedded.viewApi.current.beauty = {
     get: () => { const v = viewTRef.current; return centerViewToShared(v.k, v.tx, v.ty, stageCenter()); },
     set: (sv) => { const v = sharedToCenterView(sv, stageCenter()); applyView(v.k, v.tx, v.ty); },
@@ -1669,7 +1677,6 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
   const onPaintedRef = useRef(onPainted); onPaintedRef.current = onPainted;
   const geoReady = !sg.gh || !!sg.wrapStyle?.transform;
   useEffect(() => { if (!isLoading && geoReady) onPaintedRef.current?.(); }, [isLoading, geoReady]);
-  useEffect(() => () => { if (embedded) embedded.commitRef.current = null; }, []);
   const finishEmbedded = () => { if (embedded) embedded.onDone(takeResult()); };
 
   const handleSave = () => {

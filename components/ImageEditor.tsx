@@ -49,6 +49,7 @@ import { LutGpu } from '../utils/lutGpu';
 import { preferWebgl2, surfaceGl, isWebgl2, type GpuImage } from '../utils/fxSurfaceGl';
 import { FX_DEFS, FX_DEFAULTS, applyGlEffects, releaseLargeFxBuffers, presentFxSource, disposeFxSurface, hasActiveFx, warmFx, type FxDef } from '../utils/glEffects';
 import {warmLowfiLut} from '../utils/lowfiLut';
+import { editorTurn, watchEditorTouches } from '../utils/editorWarmup';
 import { isPhotoInteractionBusy, awaitPhotoIdle, deferHeavyWork as deferHeavyWorkIdle } from '../utils/photoInteractionIdle';
 import { orderEffectCards } from '../utils/effectDisplayOrder';
 import {effectControlValue,effectStoredValue,effectControlMin,effectControlStep,isContinuousEffectControl} from '../utils/effectControlValues';
@@ -211,6 +212,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const footerHeight = EDIT_BAR_H;
   const [detailPanelHost, setDetailPanelHost] = useState<HTMLDivElement | null>(null);
   const lastUiInputRef = useRef(0);
+  useEffect(() => prewarm ? undefined : watchEditorTouches(), [prewarm]);
   /* ── 批量編輯 ───────────────────────────────────────────────────────────
      一次匯入多張時，編輯器本身完全不變 —— 畫面上永遠只有「目前這一張」，
      其他張的參數各自收在旁邊。連結中的照片共用同一份參數（改一張＝全部一起改），
@@ -3395,9 +3397,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         } else return;
       } catch { /* 預熱失敗不影響任何功能 */ }
       i++;
-      timer = window.setTimeout(step, 40);
+      void editorTurn(() => dead).then(step);
     };
-    const cancel = afterPaint(step, 700);
+    const cancel = afterPaint(() => { void editorTurn(() => dead).then(step); }, 700);
     return () => { dead = true; cancel(); window.clearTimeout(timer); };
   }, [activeCategory]);
   useEffect(() => {
@@ -3675,7 +3677,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
          if (i < 8) await ensureLutData(lut);
          else {
            if (prewarm) break;
-           await awaitPhotoIdle();
+           await editorTurn(() => !active);
            if (!active) return;
            await loadLutIntoCache(lut);
            if (lutDataRef.current[lut.id]) pendingLuts.current++;
@@ -3964,9 +3966,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
             if (isCancelled()) return;
             if (i >= items.length) { emit(); fin(); return; }
             if (make(items[i++])) emit();
-            void awaitPhotoIdle(2000).then(step);
+            void editorTurn(isCancelled).then(step);
           };
-          void awaitPhotoIdle(2000).then(step);
+          void editorTurn(isCancelled).then(step);
         }
       : runThumbChunks;
     runner(
@@ -4037,7 +4039,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
              （實測佔掉近一秒、正好壓在介面進場動畫上，就是卡頓的主因）。
              停在其他分頁時，等進場結束、主執行緒有空（awaitPhotoIdle）才算；正在看特效分頁就馬上算 */
           if (activeCategoryRef.current === 'effects') return buildFxThumbs(cur, curPixels(), cancelled, next);
-          void awaitPhotoIdle(4000).then(() => { if (cancelled()) return; if (fxThumbsMissing(cur)) buildFxThumbs(cur, curPixels(), cancelled, next, true); else next(); });
+          void editorTurn(cancelled).then(() => { if (cancelled()) return; if (fxThumbsMissing(cur)) buildFxThumbs(cur, curPixels(), cancelled, next, true); else next(); });
         }
       });
       /* 其他照片：分兩輪。第一輪先把每一張「現在這個分頁」那一排算完（濾鏡那排在背景執行緒，很快），
@@ -4328,13 +4330,16 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
      每格顏色是各自獨立算的，分段烤跟整顆一次烤出來的每一格完全一樣（實測差 0）。 */
   useEffect(() => {
     let stop = false, handle = 0;
-    const ric = (window as any).requestIdleCallback as ((f: (d: { timeRemaining(): number }) => void, o?: any) => number) | undefined;
-    const schedule = (later = false) => { handle = ric ? ric(step, { timeout: 4000 }) : window.setTimeout(() => step({ timeRemaining: () => 12 }), later ? 300 : 60); };
+    const schedule = (later = false) => {
+      const enqueue = () => { void editorTurn(() => stop).then(step); };
+      if (later) handle = window.setTimeout(enqueue, 300);
+      else enqueue();
+    };
     const N = 65 * 65 * 65, CHUNK = 32768;
     let job: { key: string; run: ReturnType<typeof filmBakeRun>; src: Uint8ClampedArray; dst: Uint8ClampedArray; o: number } | null = null;
-    const step = (d: { timeRemaining(): number }) => {
+    const step = () => {
       if (stop) return;
-      if (isInteractingRef.current || isPhotoInteractionBusy() || performance.now() - lastUiInputRef.current < 800 || d.timeRemaining() < 10) { schedule(true); return; }
+      if (isInteractingRef.current || isPhotoInteractionBusy() || performance.now() - lastUiInputRef.current < 800) { schedule(true); return; }
       if (job && bakeCacheRef.current.has(job.key)) job = null;   // 使用者先點了這顆：已經整顆烤好
       if (!job) {
         for (const lut of lutList) {
@@ -4353,7 +4358,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
           const k = Math.min(CHUNK, N - job.o);
           job.run(job.src.subarray(job.o * 4, (job.o + k) * 4), job.dst.subarray(job.o * 4, (job.o + k) * 4), k, 1);
           job.o += k;
-        } while (job.o < N && performance.now() - t0 < 5 && d.timeRemaining() > 10);
+        } while (job.o < N && performance.now() - t0 < 5);
       } catch { job = null; return; }
       if (job.o >= N) {
         if (!bakeCacheRef.current.has(job.key)) {
@@ -4365,7 +4370,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       schedule();
     };
     const t = window.setTimeout(() => schedule(), 1500);
-    return () => { stop = true; job = null; window.clearTimeout(t); if (ric) (window as any).cancelIdleCallback?.(handle); else window.clearTimeout(handle); };
+    return () => { stop = true; job = null; window.clearTimeout(t); window.clearTimeout(handle); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lutList, lutReadyTick]);
 
@@ -4375,10 +4380,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   useEffect(() => {
     let stop = false;
     let i = 0;
-    const idle: (cb: () => void) => void =
-      (window as any).requestIdleCallback
-        ? (cb) => (window as any).requestIdleCallback(cb, { timeout: 2000 })
-        : (cb) => { window.setTimeout(cb, 120); };
+    const idle = (cb: () => void) => { void editorTurn(() => stop).then(cb); };
     const step = () => {
       if (stop || i >= FX_DEFS.length) return;
       if (isPhotoInteractionBusy()) { window.setTimeout(() => idle(step), 80); return; }
@@ -6783,8 +6785,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
             for (const [width, height, params] of passes) {
               for (let y = 0; y < height;) {
                 if (editorGoneRef.current) return;
-                await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-                await awaitPhotoIdle(2500);
+                await editorTurn(() => editorGoneRef.current || saveBusyRef.current);
                 if (editorGoneRef.current || saveBusyRef.current) return;
                 const count = Math.min(height - y, Math.max(1, Math.floor(budget / width)));
                 const start = y * width * 4, end = start + count * width * 4;
@@ -8783,7 +8784,10 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /* ── 人像（美顏）與仿色：直接用那兩個工具本身，蓋在編輯器上 ─────────────
      它們改的是「照片本身」：做完換成新的來源圖，濾鏡、調節這些參數照樣疊在上面、還能再調。
      切去別的分頁就自動套用；套用也是一步，可以復原。 */
-  const studioCommitRef = useRef<(() => StudioResult | null) | null>(null);
+  // 隱藏面板也會重畫，兩邊不能共用同一個交件回呼。
+  const beautyCommit = useRef<(() => StudioResult | null) | null>(null);
+  const matchCommit = useRef<(() => StudioResult | null) | null>(null);
+  const studioCommitRef = activeCategory === 'match' ? matchCommit : beautyCommit;
   /* 換上工具交回來的預覽尺寸成品：跟「合併」同一招 —— 像素直接裝進緩衝區、當場換好，
      原尺寸那張記成待辦（存檔時才由那個工具重播）。濾鏡、調節這些參數不動，照樣疊在上面。
      所以按「完成」或切去別的分頁都是立刻的，不用等算圖。 */
@@ -9257,7 +9261,14 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     requestLeaveRef.current();
   };
   const studioEmbed = useMemo(() => ({
-    commitRef: studioCommitRef,
+    // 只複製同一來源未構圖、未加效果的像素，工具可獨立釋放自己的副本。
+    previewFor: (src: string, w: number, h: number) => {
+      const b = buffers.current.preview;
+      const data = b.original || b.source;
+      if (!data || buffersSrcRef.current !== src || !isGeoIdentity(bufferGeoRef.current)
+        || rawOf(src) || b.w !== w || b.h !== h || data.length !== w * h * 4) return null;
+      return new ImageData(new Uint8ClampedArray(data), w, h);
+    },
     onDone: (r: StudioResult | null) => studioActs.current.done(r),
     onCancel: () => studioActs.current.cancel(),
     onSave: () => studioSaveActs.current.save(),
@@ -9267,6 +9278,10 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     onMore: (el?: HTMLElement | null) => toggleExportMenu(el),
     viewApi: studioViewRef,
   }), []);
+  const beautyEmbed = useMemo(() => ({ ...studioEmbed, commitRef: beautyCommit,
+    isVisible: () => activeCategoryRef.current === 'beauty' }), [studioEmbed]);
+  const matchEmbed = useMemo(() => ({ ...studioEmbed, commitRef: matchCommit,
+    isVisible: () => activeCategoryRef.current === 'match' }), [studioEmbed]);
   /* 預覽縮放三邊共用：在調節裡放大／縮小後切到人像、仿色（或反過來），照片維持一樣的大小與位置。
      換頁的那一格（畫面出來之前）把離開那一邊的縮放換算過去（見 studioAlign 的 StudioView） */
   const prevViewCatRef = useRef(activeCategory);
@@ -9299,20 +9314,23 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     if (res) installStudioResult(res);
     next();
   };
-  /* 主頁進來的編輯：照片載好、閒下來就先把美顏與仿色掛上（藏在後面），第一次點進去就不用等它解析 */
-  const [studiosWarm, setStudiosWarm] = useState(false);
+  // 分開掛載，使用者先點到的分頁立即建立，離開後保留其操作紀錄。
+  const [warmed, setWarmed] = useState({ beauty: false, match: false });
+  useLayoutEffect(() => {
+    if (activeCategory === 'beauty' || activeCategory === 'match') {
+      setWarmed(v => v[activeCategory] ? v : { ...v, [activeCategory]: true });
+    }
+  }, [activeCategory]);
   useEffect(() => {
-    if (!fullTabs || studiosWarm || isEditorLoading) return;
-    /* 12/8 深夜：超過 2400 萬像素的照片不預先掛（人像、仿色一掛上就各自整張解碼：4800 萬像素各 190MB，
-       實機 4800 萬那項記憶體最高 1188MB、接著下一項網頁程序被收掉）。點進那兩個分頁時照舊立刻掛，只是第一次要等它解碼 */
-    { const m = /^(\d+)×(\d+)$/.exec(imageDimensions || ''); if (m && Number(m[1]) * Number(m[2]) > 8e6) return; }   /* 12/12 晚：門檻 2400 萬 → 800 萬：1200 萬像素照片預先掛也是人像、仿色、前後對比原圖各一份整張解碼（實機同時 5 張共 237MB），修圖連存兩次被系統收掉 */
-    /* 等介面進場結束、主執行緒真的有空（awaitPhotoIdle：避開打開後的 1.8 秒）才掛：
-       它們一掛上就要整張解碼、讀像素、建 GPU（實測幾百毫秒），以前就壓在進場動畫上。
-       仍然在你點進人像／仿色之前就準備好 —— 點進去時如果還沒掛，會立刻掛（見 beautySrc／matchSrc 的使用處） */
+    if (!fullTabs || isBatch || isEditorLoading || prewarm || (warmed.beauty && warmed.match)) return;
+    const m = /^(\d+)×(\d+)$/.exec(imageDimensions || '');
+    if (!m || Number(m[1]) * Number(m[2]) > 8e6) return;
     let alive = true;
-    void awaitPhotoIdle(3000).then(() => { if (alive) setStudiosWarm(true); });
+    void editorTurn(() => !alive).then(() => {
+      if (alive) setWarmed(v => ({ ...v, [!warmed.beauty ? 'beauty' : 'match']: true }));
+    });
     return () => { alive = false; };
-  }, [fullTabs, studiosWarm, isEditorLoading, imageDimensions]);
+  }, [fullTabs, isBatch, isEditorLoading, prewarm, imageDimensions, warmed]);
   /* 人像／仿色拿到的對齊框：構圖改過比例的話它們顯示的是原圖，比例對不上就自己置中（studioAlign 會判斷） */
   const studioAlign = useMemo(() => previewAlign,
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -9388,13 +9406,13 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   }
   const studioGeo = studioGeoKeyRef.current.geo;
   const beautyEl = useMemo(() => (
-    <BeautyStudio key={beautyKey} imageSrc={beautySrc} geo={studioGeo} embedded={studioEmbed} align={studioAlign} onPainted={beautyPainted}
+    <BeautyStudio key={beautyKey} imageSrc={beautySrc} geo={studioGeo} embedded={beautyEmbed} align={studioAlign} onPainted={beautyPainted}
       onCancel={studioNoop} onHome={studioNoop} onImportNew={studioNoop} onSendToEditor={studioNoop} />
-  ), [beautyKey, beautySrc, studioGeo, studioEmbed, studioNoop, studioAlign, beautyPainted]);
+  ), [beautyKey, beautySrc, studioGeo, beautyEmbed, studioNoop, studioAlign, beautyPainted]);
   const matchEl = useMemo(() => (
-    <ColorMatchStudio key={matchKey} imageSrc={matchSrc} geo={studioGeo} embedded={studioEmbed} align={studioAlign} onPainted={matchPainted}
+    <ColorMatchStudio key={matchKey} imageSrc={matchSrc} geo={studioGeo} embedded={matchEmbed} align={studioAlign} onPainted={matchPainted}
       onCancel={studioNoop} onHome={studioNoop} onImportNew={studioNoop} />
-  ), [matchKey, matchSrc, studioGeo, studioEmbed, studioNoop, studioAlign, matchPainted]);
+  ), [matchKey, matchSrc, studioGeo, matchEmbed, studioNoop, studioAlign, matchPainted]);
 
   /** 模板與疊圖層分頁：滑桿列與小分類列都收起來，整塊控制區給它自己的面板 */
   /** 前後對比鍵。float：浮在預覽右下角（單張；批量時滑桿列收起來的那幾頁浮在縮圖列上方）；row：批量時放在滑桿那一列的右邊 */
@@ -11563,15 +11581,15 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       {/* 人像、仿色：直接用那兩個工具，蓋住編輯器（分類列留著，切分頁會自動套用）。
           兩個都一直掛著、只切換看不看得到：進出都是立刻的，不會先黑一下再載入。
           兩邊的欄位高度跟編輯器一樣，預覽大小相同，切換時圖片不會跳。 */}
-      {fullTabs && !isBatch && (studiosWarm || STUDIO_CATS.includes(activeCategory)) && (
+      {fullTabs && !isBatch && (
         <>
           <div data-studio-host="beauty" className={`absolute inset-x-0 top-0 ${studioHold === 'beauty' && activeCategory === 'match' ? 'z-[71]' : 'z-[70]'} ${studioHostCls('beauty')}`} aria-hidden={activeCategory !== 'beauty'}
             style={{ bottom: footerHeight + 1, pointerEvents: activeCategory === 'beauty' ? 'auto' : 'none' }}>
-            {beautyEl}
+            {(warmed.beauty || activeCategory === 'beauty') && beautyEl}
           </div>
           <div data-studio-host="match" className={`absolute inset-x-0 top-0 z-[70] ${studioHostCls('match')}`} aria-hidden={activeCategory !== 'match'}
             style={{ bottom: footerHeight + 1, pointerEvents: activeCategory === 'match' ? 'auto' : 'none' }}>
-            {matchEl}
+            {(warmed.match || activeCategory === 'match') && matchEl}
           </div>
         </>
       )}
