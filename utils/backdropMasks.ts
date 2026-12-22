@@ -1,5 +1,6 @@
 import {FX_DEFS} from './glEffects';
 import {blurRGBA} from './artMaterials';
+import {get2dWide} from './colorSpace';
 
 /** 材質圖層取樣的是前面已經畫好的場景，絕不是存下來的來源照片 */
 export const MASK_SHAPE_ITEMS = [
@@ -60,12 +61,44 @@ const mosaicSamples=(w:number,n:number,m:{a:number;b:number;c:number;d:number})=
 /* 模糊用降低的解析度跑，並對齊到四分之一倍頻的級距：縮放毛玻璃遮罩時 sigma 每格都在變，
    中間尺寸一直變的話每格都要重新配置貼圖、取樣網格也會跟著移（看得到閃爍）。模糊強度本身照樣連續 */
 const blurBandwidth=(sigma:number)=>Math.min(1,2**(Math.floor(Math.log2(6/Math.max(1,sigma))*4)/4));
+const frostSigma=(kind:string,w:number,h:number,m:{a:number;b:number;c:number;d:number},settings:MaskSettings)=>kind.includes('frost')?Math.min(w*Math.hypot(m.a,m.b),h*Math.hypot(m.c,m.d))*.12*(settings.maskAmount??50)/100:0;
+const blurKernel=(sigma:number)=>{const bandwidth=blurBandwidth(sigma),radius=Math.max(.25,sigma*bandwidth);return{bandwidth,radius,step:Math.max(1,radius/8)};};
+/** 整張畫布（W×H）裡的一塊：左上角 x,y、大小 w×h，都是實體像素 */
+export type MaskView={x:number;y:number;w:number;h:number;W:number;H:number};
+const REGION_GRID=64;
+/* 12/22：每一格把整張畫布搬進顯示卡、再整張搬回來，是有遮罩時拖照片／文字最貴的一步
+   （Mac M1 的 WebKit 實測 1455×1455：進 7.1 毫秒、出 5.6 毫秒，一格就超過 60 格的預算）。
+   遮罩只看得到自己那一塊再往外一點（模糊半徑、磚塊折射、馬賽克格子），所以只搬那一塊。
+   大小對齊到 64：拖動遮罩時大小不變，不用一直重新配置。超過七成的畫布就照舊整張 */
+export function maskRegion(layers:{kind:string;w:number;h:number;settings:MaskSettings;matrix:DOMMatrix}[],W:number,H:number):MaskView|null{
+ let l=W,t=H,r=0,b=0;
+ for(const {kind,w,h,settings,matrix:m} of layers){
+  const sigma=frostSigma(kind,w,h,m,settings),k=blurKernel(sigma),scale=Math.max(Math.hypot(m.a,m.b),Math.hypot(m.c,m.d));
+  const pad=sigma>.25?Math.ceil((24*k.step+3)/k.bandwidth)+2:Math.ceil(maskSampleReach(kind,w,h,settings)*scale*Math.SQRT2)+4;
+  const o=maskPhysicalBounds(m,w,h,W,H,pad);if(!o.width||!o.height)continue;
+  l=Math.min(l,o.left);t=Math.min(t,o.top);r=Math.max(r,o.left+o.width);b=Math.max(b,o.top+o.height);
+ }
+ if(r<=l||b<=t)return null;
+ const size=(n:number,max:number)=>Math.min(max,Math.ceil((n+REGION_GRID)/REGION_GRID)*REGION_GRID),w=size(r-l,W),h=size(b-t,H);
+ if(w*h>W*H*.7)return null;
+ const at=(v:number,n:number,max:number)=>Math.max(0,Math.min(Math.floor(v/REGION_GRID)*REGION_GRID,max-n));
+ return {x:at(l,w,W),y:at(t,h,H),w,h,W,H};
+}
+const regionSurfaces=new Map<string,HTMLCanvasElement>();
+/** 把畫布的一塊原樣複製出來（同一種色域、逐像素），之後只上傳這一塊 */
+function regionOf(ctx:CanvasRenderingContext2D,view:MaskView){
+ const space=(ctx.getContextAttributes?.() as any)?.colorSpace==='display-p3'?'display-p3':'srgb';
+ let c=regionSurfaces.get(space);if(!c)regionSurfaces.set(space,c=document.createElement('canvas'));
+ if(c.width!==view.w)c.width=view.w;if(c.height!==view.h)c.height=view.h;
+ const g=(space==='srgb'?c.getContext('2d'):get2dWide(c))!;
+ g.globalCompositeOperation='copy';g.drawImage(ctx.canvas,view.x,view.y,view.w,view.h,0,0,view.w,view.h);return c;
+}
 const vertex='attribute vec2 p;varying vec2 uv;void main(){uv=(p+1.)*.5;gl_Position=vec4(p,0.,1.);}';
 const header=`precision highp float;varying vec2 uv;uniform sampler2D image;uniform vec2 size;`;
 // 一樣是 49 點的高斯，但權重每個遮罩只算一次，不必兩次都對每個像素算 49 次指數
-const blur=header+`uniform vec2 direction;uniform float stepSize;uniform float weights[25];void main(){vec4 sum=texture2D(image,uv)*weights[0];for(int i=1;i<=24;i++){vec2 d=direction*float(i)*stepSize;sum+=(texture2D(image,uv+d)+texture2D(image,uv-d))*weights[i];}gl_FragColor=sum;}`;
+const blur=header+`uniform vec4 map;uniform vec2 direction;uniform float stepSize;uniform float weights[25];void main(){vec2 at=uv*map.xy+map.zw;vec4 sum=texture2D(image,at)*weights[0];for(int i=1;i<=24;i++){vec2 d=direction*float(i)*stepSize;sum+=(texture2D(image,at+d)+texture2D(image,at-d))*weights[i];}gl_FragColor=sum;}`;
 const material=header+`
- uniform sampler2D softened,cellColors;uniform vec3 mapX,mapY,invX,invY;uniform vec2 uRes,sampleSize,origin,cellCount;
+ uniform sampler2D softened,cellColors;uniform vec4 softMap;uniform vec3 mapX,mapY,invX,invY;uniform vec2 uRes,sampleSize,origin,cellCount;
  uniform float mode,circle,feather,amount,edgeAA;
  uniform float fxMosaicBlocks,fxMosaicGap,fxMosaicShape,fxGlassBlocks,fxGlassRound,fxGlassRefract,fxGlassBevel;
  vec2 screenUV(vec2 p){vec3 q=vec3((p-.5)*uRes,1.);return vec2((dot(mapX,q)+origin.x)/sampleSize.x,1.-(dot(mapY,q)+origin.y)/sampleSize.y);}
@@ -79,7 +112,7 @@ const material=header+`
   float alpha=1.-smoothstep(.5-max(edgeAA,feather*.5),.5,distance);
   vec4 original=texture2D(image,vec2((uv.x*size.x+origin.x)/sampleSize.x,1.-((1.-uv.y)*size.y+origin.y)/sampleSize.y));vec3 c=original.rgb;
   if(mode<.5)c=mosaic(local).rgb;else if(mode<1.5)c=bricks(local).rgb;
-  else if(mode<2.5)c=texture2D(softened,uv).rgb;else if(mode<3.5)c=1.-c;
+  else if(mode<2.5)c=texture2D(softened,uv*softMap.xy+softMap.zw).rgb;else if(mode<3.5)c=1.-c;
   else if(mode<4.5)c=vec3(dot(c,vec3(.2126,.7152,.0722)));
   else if(mode>5.5)c=vec3(1.-dot(c,vec3(.2126,.7152,.0722)));
   else{float l=clamp(dot(c,vec3(.2126,.7152,.0722)),0.,1.)*5.;
@@ -99,7 +132,7 @@ const batchMaterial=material
  .replace('float alpha=1.-smoothstep(.5-max(edgeAA,feather*.5),.5,distance);',`float alpha=1.-smoothstep(.5-edgeAA,.5,distance);
   if(circle>1.5){bool inside=false;float nearest=2.;for(int i=0;i<10;i++){vec2 a=starPoints[i],b=starPoints[i==9?0:i+1],v=b-a;nearest=min(nearest,length(delta-a-v*clamp(dot(delta-a,v)/dot(v,v),0.,1.)));if((a.y>delta.y)!=(b.y>delta.y)&&delta.x<(b.x-a.x)*(delta.y-a.y)/(b.y-a.y)+a.x)inside=!inside;}alpha=smoothstep(-edgeAA*.5,edgeAA*.5,inside?nearest:-nearest);}`)
  .replace('vec4 original=texture2D(image,vec2((uv.x*size.x+origin.x)/sampleSize.x,1.-((1.-uv.y)*size.y+origin.y)/sampleSize.y));','vec4 original=straight(texture2D(image,vec2((uv.x*size.x+origin.x)/sampleSize.x,1.-((1.-uv.y)*size.y+origin.y)/sampleSize.y)));')
- .replace('c=texture2D(softened,uv).rgb','c=straight(texture2D(softened,uv)).rgb')
+ .replace('c=texture2D(softened,uv*softMap.xy+softMap.zw).rgb','c=straight(texture2D(softened,uv*softMap.xy+softMap.zw)).rgb')
  .replace('alpha*=original.a;gl_FragColor=vec4(c*alpha,alpha);','alpha*=objectOpacity;gl_FragColor=vec4(mix(original.rgb,c,alpha)*original.a,original.a);');
 const screenUVSource='vec2 screenUV(vec2 p){vec3 q=vec3((p-.5)*uRes,1.);return vec2((dot(mapX,q)+origin.x)/sampleSize.x,1.-(dot(mapY,q)+origin.y)/sampleSize.y);}';
 const cellPass=(sampler:string)=>header+`uniform vec3 mapX,mapY;uniform vec2 uRes,sampleSize,origin;uniform float fxMosaicBlocks,samples;
@@ -115,7 +148,7 @@ class MaskGpu {
  canvas=document.createElement('canvas');
  gl:WebGLRenderingContext;program:WebGLProgram;blurProgram:WebGLProgram;copyProgram:WebGLProgram;batchCopyProgram:WebGLProgram;
  batchProgram:WebGLProgram;batchTextures:WebGLTexture[]=[];batchWidth=0;batchHeight=0;
- photoProgram:WebGLProgram;photoTextures=new Map<string,{source:CanvasImageSource;texture:WebGLTexture;width:number;height:number}>();
+ pieceProgram:WebGLProgram;photoProgram:WebGLProgram;photoTextures=new Map<string,{source:CanvasImageSource;texture:WebGLTexture;width:number;height:number}>();
  input:WebGLTexture;first:WebGLTexture;second:WebGLTexture;frame:WebGLFramebuffer;
  cellProgram:WebGLProgram;batchCellProgram:WebGLProgram;cells:WebGLTexture;cellsWidth=1;cellsHeight=1;
  width=0;height=0;blurWidth=0;blurHeight=0;
@@ -132,10 +165,11 @@ class MaskGpu {
   const compile=(fragment:string)=>{const p=gl.createProgram()!;for(const [type,code]of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]] as const){const s=gl.createShader(type)!;gl.shaderSource(s,code);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s)||'mask shader');gl.attachShader(p,s);gl.deleteShader(s);}gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p)||'mask link');return p;};
   const copy=header+'void main(){vec4 c=texture2D(image,uv);gl_FragColor=vec4(c.rgb*c.a,c.a);}';
   const batchCopy=header+'void main(){gl_FragColor=texture2D(image,uv);}';
+  const piece=header+'uniform vec4 map;void main(){gl_FragColor=texture2D(image,uv*map.xy+map.zw);}';this.pieceProgram=compile(piece);
   const photo=header+`uniform vec4 rect,crop,clip;void main(){vec2 p=vec2(uv.x,1.-uv.y)*size;vec2 a=(p-rect.xy)/rect.zw;if(any(lessThan(p,clip.xy))||any(greaterThan(p,clip.xy+clip.zw)))discard;vec2 q=crop.xy+a*crop.zw;gl_FragColor=texture2D(image,vec2(q.x,1.-q.y));}`;
   this.photoProgram=compile(photo);
   this.program=compile(material);this.batchProgram=compile(batchMaterial);this.blurProgram=compile(blur);this.copyProgram=compile(copy);this.batchCopyProgram=compile(batchCopy);this.cellProgram=compile(cellMaterial);this.batchCellProgram=compile(batchCellMaterial);this.maxTextureSize=gl.getParameter(gl.MAX_TEXTURE_SIZE);
-  for(const [program,code]of [[this.program,material],[this.batchProgram,batchMaterial],[this.blurProgram,blur],[this.copyProgram,copy],[this.batchCopyProgram,batchCopy],[this.photoProgram,photo],[this.cellProgram,cellMaterial],[this.batchCellProgram,batchCellMaterial]] as const){
+  for(const [program,code]of [[this.program,material],[this.batchProgram,batchMaterial],[this.blurProgram,blur],[this.copyProgram,copy],[this.batchCopyProgram,batchCopy],[this.pieceProgram,piece],[this.photoProgram,photo],[this.cellProgram,cellMaterial],[this.batchCellProgram,batchCellMaterial]] as const){
    this.positions.set(program,gl.getAttribLocation(program,'p'));const locations=new Map<string,WebGLUniformLocation|null>();
    for(const match of code.matchAll(/uniform\s+\w+\s+([^;]+);/g))for(const variable of match[1].split(',')){const name=variable.trim().replace(/\[\d+\]/,'[0]');locations.set(name,gl.getUniformLocation(program,name));}this.locations.set(program,locations);
   }
@@ -145,6 +179,45 @@ class MaskGpu {
   this.cells=texture();gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
   // 每個取樣器都要完整，就算它在執行時的分支沒用到。不然 WebKit 可能在第一次用毛玻璃之前都輸出透明黑
   for(const t of [this.input,this.first,this.second,this.cells]){gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([0,0,0,255]));}
+ }
+ /** 剛剛那次模糊：低解析度格子的範圍（kx,ky 起、kw×kh 個）與比例 */
+ soft={kx:0,ky:0,kw:0,kh:0,ax:1,ay:1};
+ seen=new Map<unknown,unknown>();
+ /** 連續多個遮罩：底下那張整張畫面，沒變就一直留著（拖遮罩、調遮罩時不用每一格重搬） */
+ under?:{texture:WebGLTexture;source:HTMLCanvasElement;stamp:unknown;width:number;height:number};
+ holdUnder(source:HTMLCanvasElement,stamp:unknown){
+  const gl=this.gl,held=this.under;
+  if(held&&held.source===source&&held.stamp===stamp&&held.width===source.width&&held.height===source.height){gl.bindTexture(gl.TEXTURE_2D,held.texture);backdropMaskDiagnostics.reuses++;return;}
+  const texture=held?.texture??gl.createTexture()!;gl.bindTexture(gl.TEXTURE_2D,texture);
+  if(!held)for(const [k,v]of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,k,v);
+  if(held?.width===source.width&&held?.height===source.height)gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,source);else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source);
+  this.under={texture,source,stamp,width:source.width,height:source.height};backdropMaskDiagnostics.uploads++;
+ }
+ /** 底下的畫面這一格有沒有變。變了（拖照片、拖文字）→ 只搬遮罩那一塊；沒變（在拖遮罩）→ 整張搬一次，之後每一格都不用再搬 */
+ changing(key:unknown,source:HTMLCanvasElement,stamp:unknown){
+  const slot=key==='#batch'?this.under:this.sources.get(key);
+  if(stamp!==undefined&&slot&&slot.source===source&&slot.stamp===stamp&&slot.width===source.width&&slot.height===source.height)return false;
+  const same=stamp!==undefined&&this.seen.get(key)===stamp;
+  this.seen.delete(key);this.seen.set(key,stamp);if(this.seen.size>32)this.seen.delete(this.seen.keys().next().value);
+  return !same;
+ }
+ /** 毛玻璃的兩道模糊。低解析度的格子一律以「整張畫布」為準，view 只是其中一塊 → 取樣點跟整張算時完全相同 */
+ soften(input:WebGLTexture,view:MaskView,sigma:number,limit?:{w:number;h:number}){
+  const gl=this.gl,p=this.blurProgram,{bandwidth,radius,step}=blurKernel(sigma),bw=Math.max(1,Math.ceil(view.W*bandwidth)),bh=Math.max(1,Math.ceil(view.H*bandwidth)),ax=bw/view.W,ay=bh/view.H;
+  const whole=view.w===view.W&&view.h===view.H,kw=whole?bw:Math.min(bw,Math.ceil(view.w*ax)+1),kh=whole?bh:Math.min(bh,Math.ceil(view.h*ay)+1);
+  const kx=whole?0:Math.max(0,Math.min(bw-kw,Math.floor(view.x*ax))),ky=whole?0:Math.max(0,Math.min(bh-kh,Math.floor(view.y*ay)));
+  if(kw!==this.blurWidth||kh!==this.blurHeight){this.blurWidth=kw;this.blurHeight=kh;for(const t of [this.first,this.second]){gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,kw,kh,0,gl.RGBA,gl.UNSIGNED_BYTE,null);}}
+  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,input);gl.useProgram(p);const pos=this.positions.get(p)!;gl.enableVertexAttribArray(pos);gl.vertexAttribPointer(pos,2,gl.FLOAT,false,0,0);gl.uniform1i(this.location(p,'image'),0);gl.viewport(0,0,kw,kh);
+  const weights=new Float32Array(25);let total=0;for(let j=0;j<=24;j++){weights[j]=Math.exp(-((j*step)**2)/(2*radius*radius));total+=weights[j]*(j?2:1);}for(let j=0;j<=24;j++)weights[j]/=total;
+  gl.uniform1f(this.location(p,'stepSize'),step);gl.uniform1fv(this.location(p,'weights[0]'),weights);
+  // 模糊兩道只算可見那一塊再加上模糊半徑（第二道會往外取樣第一道的結果）
+  if(limit){const margin=Math.ceil(24*step)+2,sw=Math.min(bw,Math.ceil(limit.w*ax)+margin),sh=Math.min(bh,Math.ceil(limit.h*ay)+margin);gl.enable(gl.SCISSOR_TEST);gl.scissor(0,bh-sh,sw,sh);}
+  if(whole)gl.uniform4f(this.location(p,'map'),1,1,0,0);else gl.uniform4f(this.location(p,'map'),kw/ax/view.w,kh/ay/view.h,(kx/ax-view.x)/view.w,1-((ky+kh)/ay-view.y)/view.h);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,this.frame);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.first,0);gl.uniform2f(this.location(p,'direction'),whole?1/bw:1/ax/view.w,0);gl.drawArrays(gl.TRIANGLES,0,6);
+  gl.uniform4f(this.location(p,'map'),1,1,0,0);
+  gl.bindTexture(gl.TEXTURE_2D,this.first);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.second,0);gl.uniform2f(this.location(p,'direction'),0,1/kh);gl.drawArrays(gl.TRIANGLES,0,6);
+  gl.disable(gl.SCISSOR_TEST);
+  return this.soft={kx,ky,kw,kh,ax,ay};
  }
  /**
   * 馬賽克格子：每塊一個片段，各自是底下背景的面積平均。格子貼圖留在 unit 2，
@@ -165,8 +238,9 @@ class MaskGpu {
   gl.useProgram(material);gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,this.cells);gl.activeTexture(gl.TEXTURE0);
   gl.uniform1i(this.location(material,'cellColors'),2);gl.uniform2f(this.location(material,'cellCount'),cols,rows);
  }
- renderBatch(source:HTMLCanvasElement,layers:BackdropMaskLayer[],photos?:BackdropPhotoLayer[],limit?:{w:number;h:number}){
-  const gl=this.gl,w=source.width,h=source.height;
+ /** view：只算整張畫布的這一塊（沒有照片時 source 就是那一塊；有照片時直接在那一塊裡畫照片） */
+ renderBatch(source:HTMLCanvasElement,layers:BackdropMaskLayer[],photos?:BackdropPhotoLayer[],limit?:{w:number;h:number},view:MaskView={x:0,y:0,w:source.width,h:source.height,W:source.width,H:source.height},heldStamp?:unknown){
+  const gl=this.gl,w=view.w,h=view.h,whole=w===view.W&&h===view.H;
   /* limit：畫布左上角真正有畫面的那一塊（捏合縮放時畫布會留預留空間，外面本來就清成透明）。
      遮罩只算這一塊：每一道全畫面的 pass 都用 scissor 限在裡面，結果在這一塊裡逐像素相同。 */
   const LW=Math.max(1,Math.min(w,Math.ceil(limit?.w??w))),LH=Math.max(1,Math.min(h,Math.ceil(limit?.h??h)));
@@ -192,31 +266,25 @@ class MaskGpu {
      slot={source:photo.source,texture,width,height};backdropMaskDiagnostics.uploads++;
     }else{gl.bindTexture(gl.TEXTURE_2D,slot.texture);backdropMaskDiagnostics.reuses++;}
     this.photoTextures.delete(photo.key);this.photoTextures.set(photo.key,slot);
-    for(const [name,value]of [['rect',photo.rect],['crop',photo.uv],['clip',photo.clip]] as const)gl.uniform4fv(this.location(this.photoProgram,name),value);
+    const shift=(r:number[])=>[r[0]-view.x,r[1]-view.y,r[2],r[3]];
+    for(const [name,value]of [['rect',shift(photo.rect)],['crop',photo.uv],['clip',shift(photo.clip)]] as const)gl.uniform4fv(this.location(this.photoProgram,name),value);
     gl.drawArrays(gl.TRIANGLES,0,6);
    }
    let pixels=[...this.photoTextures.values()].reduce((n,t)=>n+t.width*t.height,0);const keep=new Set(photos.map(p=>p.key));
    for(const [key,slot]of this.photoTextures){if(this.photoTextures.size<=9&&pixels<=64*1024*1024)break;if(keep.has(key))continue;gl.deleteTexture(slot.texture);this.photoTextures.delete(key);pixels-=slot.width*slot.height;}
+  }else if(heldStamp!==undefined){
+   // 底下沒變：整張留在顯示卡裡，每一格只在顯示卡內把要用的那一塊（整數位移、逐像素）複製過來
+   this.holdUnder(source,heldStamp);gl.disable(gl.BLEND);gl.bindFramebuffer(gl.FRAMEBUFFER,this.frame);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.batchTextures[0],0);gl.viewport(0,0,w,h);
+   use(this.pieceProgram);gl.uniform4f(this.location(this.pieceProgram,'map'),w/view.W,h/view.H,view.x/view.W,1-(view.y+h)/view.H);gl.drawArrays(gl.TRIANGLES,0,6);
   }else{gl.bindTexture(gl.TEXTURE_2D,this.batchTextures[0]);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,source);backdropMaskDiagnostics.uploads++;}
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,0);
   gl.disable(gl.BLEND);let input=this.batchTextures[0];
   for(let i=0;i<layers.length;i++){
-   const layer=layers[i],m=layer.matrix,inv=m.inverse(),settings=layer.settings,program=this.batchProgram;
-   const sigma=layer.kind.includes('frost')?Math.min(layer.w*Math.hypot(m.a,m.b),layer.h*Math.hypot(m.c,m.d))*.12*(settings.maskAmount??50)/100:0;
-   if(sigma>.25){
-    const bandwidth=blurBandwidth(sigma),bw=Math.max(1,Math.ceil(w*bandwidth)),bh=Math.max(1,Math.ceil(h*bandwidth));
-    if(bw!==this.blurWidth||bh!==this.blurHeight){this.blurWidth=bw;this.blurHeight=bh;for(const t of [this.first,this.second]){gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,bw,bh,0,gl.RGBA,gl.UNSIGNED_BYTE,null);}}
-    gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,input);use(this.blurProgram);gl.viewport(0,0,bw,bh);
-    const radius=Math.max(.25,sigma*bandwidth),step=Math.max(1,radius/8),weights=new Float32Array(25);let total=0;for(let j=0;j<=24;j++){weights[j]=Math.exp(-((j*step)**2)/(2*radius*radius));total+=weights[j]*(j?2:1);}for(let j=0;j<=24;j++)weights[j]/=total;
-    gl.uniform1f(this.location(this.blurProgram,'stepSize'),step);gl.uniform1fv(this.location(this.blurProgram,'weights[0]'),weights);
-    // 模糊兩道只算可見那一塊再加上模糊半徑（第二道會往外取樣第一道的結果）
-    if(limited){const margin=Math.ceil(24*step)+2,sw=Math.min(bw,Math.ceil(LW*bw/w)+margin),sh=Math.min(bh,Math.ceil(LH*bh/h)+margin);gl.enable(gl.SCISSOR_TEST);gl.scissor(0,bh-sh,sw,sh);}
-    gl.bindFramebuffer(gl.FRAMEBUFFER,this.frame);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.first,0);gl.uniform2f(this.location(this.blurProgram,'direction'),1/bw,0);gl.drawArrays(gl.TRIANGLES,0,6);
-    gl.bindTexture(gl.TEXTURE_2D,this.first);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.second,0);gl.uniform2f(this.location(this.blurProgram,'direction'),0,1/bh);gl.drawArrays(gl.TRIANGLES,0,6);
-    gl.disable(gl.SCISSOR_TEST);
-   }
+   const layer=layers[i],at=layer.matrix,m=view.x||view.y?new DOMMatrix([at.a,at.b,at.c,at.d,at.e-view.x,at.f-view.y]):at,inv=m.inverse(),settings=layer.settings,program=this.batchProgram;
+   const sigma=frostSigma(layer.kind,layer.w,layer.h,m,settings),soft=sigma>.25?this.soften(input,view,sigma,limited?{w:LW,h:LH}:undefined):null;
    if(layer.kind==='mask-mosaic')this.mosaicCells(this.batchCellProgram,program,input,m,layer.w,layer.h,settings,w,h,0,0);
    use(program);gl.viewport(0,0,w,h);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,input);gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,sigma>.25?this.second:input);gl.uniform1i(this.location(program,'softened'),1);gl.activeTexture(gl.TEXTURE0);
+   if(soft&&!whole)gl.uniform4f(this.location(program,'softMap'),w*soft.ax/soft.kw,h*soft.ay/soft.kh,(view.x*soft.ax-soft.kx)/soft.kw,1-((view.y+h)*soft.ay-soft.ky)/soft.kh);else gl.uniform4f(this.location(program,'softMap'),1,1,0,0);
    const f=(name:string,v:number)=>gl.uniform1f(this.location(program,name),v),v3=(name:string,a:number,b:number,c:number)=>gl.uniform3f(this.location(program,name),a,b,c);
    v3('mapX',m.a,m.c,m.e);v3('mapY',m.b,m.d,m.f);v3('invX',inv.a,inv.c,inv.e);v3('invY',inv.b,inv.d,inv.f);gl.uniform2f(this.location(program,'size'),w,h);gl.uniform2f(this.location(program,'sampleSize'),w,h);gl.uniform2f(this.location(program,'origin'),0,0);gl.uniform2f(this.location(program,'uRes'),layer.w,layer.h);
    const shape=maskGeometry(layer.kind,settings);f('circle',shape==='star'?2:shape==='circle'?1:0);const points=new Float32Array(20);for(let j=0;j<10;j++){const a=-Math.PI/2+j*Math.PI/5,r=j%2?.225:.5;points[j*2]=Math.cos(a)*r;points[j*2+1]=Math.sin(a)*r;}gl.uniform2fv(this.location(program,'starPoints[0]'),points);
@@ -232,7 +300,7 @@ class MaskGpu {
   }
   this.lastBlur='';this.activeSource=null;return this.canvas;
  }
- render(source:HTMLCanvasElement,m:DOMMatrix,w:number,h:number,kind:string,settings:MaskSettings,b:{left:number;top:number;width:number;height:number},sigma:number,sourceStamp?:unknown,sourceKey:unknown='default'){
+ render(source:HTMLCanvasElement,m:DOMMatrix,w:number,h:number,kind:string,settings:MaskSettings,b:{left:number;top:number;width:number;height:number},sigma:number,sourceStamp?:unknown,sourceKey:unknown='default',view:MaskView={x:0,y:0,w:source.width,h:source.height,W:source.width,H:source.height}){
   const start=performance.now(),gl=this.gl;if(gl.isContextLost())throw Error('mask context lost');
   // 容量以小區塊增加；移動遮罩絕不重新配置它的來源
   const width=Math.ceil(b.width/64)*64,height=Math.ceil(b.height/64)*64;
@@ -270,19 +338,11 @@ class MaskGpu {
   gl.viewport(0,0,this.width,this.height);gl.disable(gl.BLEND);
   const use=(p:WebGLProgram)=>{gl.useProgram(p);const pos=this.positions.get(p)!;gl.enableVertexAttribArray(pos);gl.vertexAttribPointer(pos,2,gl.FLOAT,false,0,0);gl.uniform1i(this.location(p,'image'),0);};
   if(kind.includes('frost')){
-   const blurKey=`${sigma}|${source.width}x${source.height}`;
+   const blurKey=`${sigma}|${view.W}x${view.H}|${view.x},${view.y},${view.w}x${view.h}`;
    if(unchanged&&this.lastBlur===blurKey)return this.canvas;
    // 現有的藝術材質高斯每個 sigma 取六個樣本。只有這個刻意限制頻寬的模糊用這個頻寬取樣：
    // 原本的線條、負片、馬賽克、磚塊取樣和解析的遮罩邊緣都維持原解析度
-   const bandwidth=blurBandwidth(sigma);
-   const bw=Math.max(1,Math.ceil(source.width*bandwidth)),bh=Math.max(1,Math.ceil(source.height*bandwidth));
-   if(bw!==this.blurWidth||bh!==this.blurHeight){this.blurWidth=bw;this.blurHeight=bh;for(const t of [this.first,this.second]){gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,bw,bh,0,gl.RGBA,gl.UNSIGNED_BYTE,null);}}
-   gl.bindTexture(gl.TEXTURE_2D,this.input);gl.viewport(0,0,bw,bh);
-   use(this.blurProgram);const radius=Math.max(.25,sigma*bandwidth),step=Math.max(1,radius/8),weights=new Float32Array(25);let total=0;
-   for(let i=0;i<=24;i++){weights[i]=Math.exp(-((i*step)**2)/(2*radius*radius));total+=weights[i]*(i?2:1);}for(let i=0;i<=24;i++)weights[i]/=total;
-   gl.uniform1f(this.location(this.blurProgram,'stepSize'),step);gl.uniform1fv(this.location(this.blurProgram,'weights[0]'),weights);
-   gl.bindFramebuffer(gl.FRAMEBUFFER,this.frame);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.first,0);gl.uniform2f(this.location(this.blurProgram,'direction'),1/bw,0);gl.drawArrays(gl.TRIANGLES,0,6);
-   gl.bindTexture(gl.TEXTURE_2D,this.first);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.second,0);gl.uniform2f(this.location(this.blurProgram,'direction'),0,1/bh);gl.drawArrays(gl.TRIANGLES,0,6);
+   const {kw:bw,kh:bh}=this.soften(this.input,view,sigma);
    // 只傳模糊後的頻寬，不傳原解析度的 GPU 點陣。下面由 Canvas 用原生的解析邊緣裁切、合成這個材質
    if(this.canvas.width!==bw)this.canvas.width=bw;if(this.canvas.height!==bh)this.canvas.height=bh;
    gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,bw,bh);use(this.copyProgram);gl.bindTexture(gl.TEXTURE_2D,this.second);gl.drawArrays(gl.TRIANGLES,0,6);this.lastBlur=blurKey;return this.canvas;
@@ -290,13 +350,13 @@ class MaskGpu {
   this.lastBlur='';
   if(this.canvas.width!==this.width)this.canvas.width=this.width;if(this.canvas.height!==this.height)this.canvas.height=this.height;
   const local=new DOMMatrix([m.a,m.b,m.c,m.d,m.e-b.left,m.f-b.top]),inverse=local.inverse();
-  if(kind==='mask-mosaic')this.mosaicCells(this.cellProgram,this.program,this.input,local,w,h,settings,source.width,source.height,b.left,b.top);
+  if(kind==='mask-mosaic')this.mosaicCells(this.cellProgram,this.program,this.input,local,w,h,settings,source.width,source.height,b.left-view.x,b.top-view.y);
   gl.viewport(0,0,this.width,this.height);gl.bindFramebuffer(gl.FRAMEBUFFER,null);use(this.program);
   const f=(name:string,v:number)=>gl.uniform1f(this.location(this.program,name),v),v3=(name:string,x:number,y:number,z:number)=>gl.uniform3f(this.location(this.program,name),x,y,z);
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,this.input);gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,this.second);gl.uniform1i(this.location(this.program,'softened'),1);gl.activeTexture(gl.TEXTURE0);
   v3('mapX',local.a,local.c,local.e);v3('mapY',local.b,local.d,local.f);v3('invX',inverse.a,inverse.c,inverse.e);v3('invY',inverse.b,inverse.d,inverse.f);
   gl.uniform2f(this.location(this.program,'size'),this.width,this.height);gl.uniform2f(this.location(this.program,'uRes'),w,h);
-  gl.uniform2f(this.location(this.program,'sampleSize'),source.width,source.height);gl.uniform2f(this.location(this.program,'origin'),b.left,b.top);
+  gl.uniform2f(this.location(this.program,'sampleSize'),source.width,source.height);gl.uniform2f(this.location(this.program,'origin'),b.left-view.x,b.top-view.y);gl.uniform4f(this.location(this.program,'softMap'),1,1,0,0);
   f('mode',kind==='mask-mosaic'?0:kind==='mask-bricks'?1:kind==='mask-negative'?3:kind==='mask-negative-mono'?6:kind==='mask-monochrome'?4:kind==='mask-thermal'?5:2);f('circle',0);f('feather',0);f('amount',kind==='mask-mosaic'||kind==='mask-bricks'||kind==='mask-negative'||kind==='mask-negative-mono'?1:(settings.maskAmount??maskDefaults(kind).maskAmount!)/100);
   f('edgeAA',1/Math.max(1,Math.min(w*Math.hypot(m.a,m.b),h*Math.hypot(m.c,m.d))));
   f('fxMosaicBlocks',settings.maskCells??15);f('fxMosaicGap',0);f('fxMosaicShape',0);f('fxGlassBlocks',glassCells(settings));f('fxGlassRound',0);f('fxGlassRefract',(settings.maskRefract??100)/100);f('fxGlassBevel',0);
@@ -307,10 +367,11 @@ class MaskGpu {
   */
  release(canvas:HTMLCanvasElement){
   for(const slot of this.sources.values())if(slot.source===canvas){slot.source=null;slot.stamp=null;slot.width=slot.height=0;}
+  if(this.under?.source===canvas){this.gl.deleteTexture(this.under.texture);this.under=undefined;}
   if(this.lastSource===canvas){this.lastSource=null;this.lastStamp=null;this.inputWidth=this.inputHeight=0;}
   for(const [key,slot]of this.photoTextures)if(slot.source===canvas){this.gl.deleteTexture(slot.texture);this.photoTextures.delete(key);}
  }
- dispose(){this.sources.clear();this.photoTextures.clear();this.gl.getExtension('WEBGL_lose_context')?.loseContext();this.canvas.width=this.canvas.height=1;this.lastSource=null;this.lastStamp=null;}
+ dispose(){this.sources.clear();this.under=undefined;this.photoTextures.clear();this.gl.getExtension('WEBGL_lose_context')?.loseContext();this.canvas.width=this.canvas.height=1;this.lastSource=null;this.lastStamp=null;}
 }
 /* 所有目標畫布共用一組 GPU 程式。
    每張畫布各一個 WebGL context 加六個編譯好的程式的話（每個預覽圖塊、前綴快取、每個經典場景畫布），
@@ -330,9 +391,9 @@ const maskRenderer=()=>{
 const dropRenderer=(renderer:MaskGpu|null)=>{if(renderer&&renderer.gl.isContextLost()){renderer.dispose();if(renderers.shared===renderer)renderers.shared=undefined;}};
 /** 第一個遮罩加進來之前，趁閒置預熱共用程式 */
 export const warmBackdropMasks=()=>{try{maskRenderer();}catch{}};
-export const backdropMaskDiagnostics={gpuFrames:0,cpuFrames:0,uploads:0,reuses:0,lastError:'',renderMs:0,compositeMs:0,uploadMs:0};
+export const backdropMaskDiagnostics={gpuFrames:0,cpuFrames:0,uploads:0,reuses:0,lastError:'',renderMs:0,compositeMs:0,uploadMs:0,/** 只搬一塊的次數 */regions:0,/** 測試用：一律整張 */whole:false};
 const featherSurfaces=new WeakMap<HTMLCanvasElement,HTMLCanvasElement>();
-export const disposeBackdropMasks=(canvas:HTMLCanvasElement)=>{renderers.shared?.release(canvas);const native=nativeMaskSurface.get(canvas);if(native){native.width=native.height=1;nativeMaskSurface.delete(canvas);}const f=featherSurfaces.get(canvas);if(f)f.width=f.height=1;featherSurfaces.delete(canvas);};
+export const disposeBackdropMasks=(canvas:HTMLCanvasElement)=>{renderers.shared?.release(canvas);for(const c of regionSurfaces.values())c.width=c.height=1;const native=nativeMaskSurface.get(canvas);if(native){native.width=native.height=1;nativeMaskSurface.delete(canvas);}const f=featherSurfaces.get(canvas);if(f)f.width=f.height=1;featherSurfaces.delete(canvas);};
 type MaskBounds = ReturnType<typeof maskPhysicalBounds>;
 const nativeMaskSurface = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
 const nativePhotoSurfaces = new WeakMap<HTMLImageElement, HTMLCanvasElement>();
@@ -385,20 +446,24 @@ function tryNativeMasks(source: HTMLCanvasElement, layers: number[][], width: nu
  }catch{return;}
 }
 
-export function drawBackdropMaskBatch(ctx:CanvasRenderingContext2D,layers:BackdropMaskLayer[],photos?:BackdropPhotoLayer[],limit?:{w:number;h:number}){
+/** underStamp：這幾個遮罩底下的畫面有沒有變（一樣＝沒變，可以不用重搬）；會一直變的不給 */
+export function drawBackdropMaskBatch(ctx:CanvasRenderingContext2D,layers:BackdropMaskLayer[],photos?:BackdropPhotoLayer[],limit?:{w:number;h:number},underStamp?:unknown){
  layers=layers.filter(layer=>layer.opacity>0);
  if(!layers.length)return;let renderer:MaskGpu|null=null;const start=performance.now();
  try{
-  let output:HTMLCanvasElement|undefined;
+  let output:HTMLCanvasElement|undefined,view:MaskView|null=null;
+  const {width,height}=ctx.canvas;
   if(typeof (globalThis as any).__ncBackdropMasks==='function'){
-   const {width,height}=ctx.canvas;
    output=tryNativeMasks(ctx.canvas,layers.map(layer=>nativeMaskLayer(layer,
     maskPhysicalBounds(layer.matrix,layer.w,layer.h,width,height,2),true)),width,height,true,photos,limit);
   }
   if(!output){
    renderer=maskRenderer();
    if(!renderer)throw Error('mask batch fallback');
-   output=renderer.renderBatch(ctx.canvas,layers,photos,limit);
+   view=backdropMaskDiagnostics.whole?null:maskRegion(layers,width,height);
+   if(view)backdropMaskDiagnostics.regions++;
+   const held=!photos?.length&&underStamp!==undefined&&!backdropMaskDiagnostics.whole&&!renderer.changing('#batch',ctx.canvas,underStamp)?underStamp:undefined;
+   output=view?renderer.renderBatch(photos?.length||held!==undefined?ctx.canvas:regionOf(ctx,view),layers,photos,undefined,view,held):renderer.renderBatch(ctx.canvas,layers,photos,limit,undefined,held);
   }backdropMaskDiagnostics.gpuFrames+=layers.length;backdropMaskDiagnostics.renderMs=performance.now()-start;
   const t=performance.now();ctx.save();try{
    // 材質範圍外沒動到的廣色域像素保持原樣。聯集的輪廓全部共用同一個繞行方向，就算物件被鏡像也一樣
@@ -406,7 +471,8 @@ export function drawBackdropMaskBatch(ctx:CanvasRenderingContext2D,layers:Backdr
     if(shape==='circle'){ctx.moveTo(layer.w/2,0);ctx.ellipse(0,0,layer.w/2,layer.h/2,0,0,Math.PI*2,reverse);ctx.closePath();}
     else {const points=shape==='star'?Array.from({length:10},(_,i)=>{const a=-Math.PI/2+i*Math.PI/5,r=i%2?.45:1;return[Math.cos(a)*layer.w/2*r,Math.sin(a)*layer.h/2*r];}):[[-layer.w/2,-layer.h/2],[layer.w/2,-layer.h/2],[layer.w/2,layer.h/2],[-layer.w/2,layer.h/2]];if(reverse)points.reverse();points.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();}
    }ctx.setTransform(1,0,0,1,0,0);ctx.clip();ctx.globalAlpha=1;ctx.globalCompositeOperation='copy';
-   if(limit){const lw=Math.max(1,Math.min(output.width,Math.ceil(limit.w))),lh=Math.max(1,Math.min(output.height,Math.ceil(limit.h)));ctx.drawImage(output,0,0,lw,lh,0,0,lw,lh);}else ctx.drawImage(output,0,0);
+   if(view){const w=Math.min(view.w,Math.ceil(limit?.w??width)-view.x),h=Math.min(view.h,Math.ceil(limit?.h??height)-view.y);if(w>0&&h>0)ctx.drawImage(output,0,0,w,h,view.x,view.y,w,h);}
+   else if(limit){const lw=Math.max(1,Math.min(output.width,Math.ceil(limit.w))),lh=Math.max(1,Math.min(output.height,Math.ceil(limit.h)));ctx.drawImage(output,0,0,lw,lh,0,0,lw,lh);}else ctx.drawImage(output,0,0);
   }finally{ctx.restore();}backdropMaskDiagnostics.compositeMs=performance.now()-t;
  }catch(error){
   dropRenderer(renderer);backdropMaskDiagnostics.lastError=String(error);
@@ -436,9 +502,9 @@ function fallbackMask(source:HTMLCanvasElement,m:DOMMatrix,w:number,h:number,kin
 /** ctx 是物件本地座標；source 跟 ctx.canvas 共用實體 viewport 座標 */
 export function drawBackdropMask(ctx:CanvasRenderingContext2D,kind:string,w:number,h:number,settings:MaskSettings={},source=ctx.canvas,sourceStamp?:unknown,sourceKey?:unknown){
  if(w<=0||h<=0)return;const m=ctx.getTransform();if(![m.a,m.b,m.c,m.d,m.e,m.f].every(Number.isFinite)||Math.abs(m.a*m.d-m.b*m.c)<1e-8)return;
- const sigma=kind.includes('frost')?Math.min(w*Math.hypot(m.a,m.b),h*Math.hypot(m.c,m.d))*.12*(settings.maskAmount??50)/100:0;
+ const sigma=frostSigma(kind,w,h,m,settings);
  const b=maskPhysicalBounds(m,w,h,source.width,source.height,Math.max(sigma*3,kind==='mask-mosaic'||kind==='mask-bricks'?Math.max(w*Math.hypot(m.a,m.b),h*Math.hypot(m.c,m.d))*.1:0)+2);if(!b.width||!b.height)return;
- let renderer:MaskGpu|null=null,output:HTMLCanvasElement,native=false;const renderStart=performance.now();
+ let renderer:MaskGpu|null=null,output:HTMLCanvasElement,native=false,view:MaskView|null=null;const renderStart=performance.now();
  try{
   let result:HTMLCanvasElement|undefined;
   if(typeof (globalThis as any).__ncBackdropMasks==='function'){
@@ -450,14 +516,16 @@ export function drawBackdropMask(ctx:CanvasRenderingContext2D,kind:string,w:numb
   }
   native=!!result;
   if(!result)renderer=maskRenderer();
-  output=result??(renderer?renderer.render(source,m,w,h,kind,settings,b,sigma,sourceStamp,sourceKey):fallbackMask(source,m,w,h,kind,settings,b,sigma));
+  if(renderer&&source===ctx.canvas&&!backdropMaskDiagnostics.whole&&renderer.changing(sourceKey,source,sourceStamp))view=maskRegion([{kind,w,h,settings,matrix:m}],source.width,source.height);
+  if(view)backdropMaskDiagnostics.regions++;
+  output=result??(renderer?view?renderer.render(regionOf(ctx,view),m,w,h,kind,settings,b,sigma,undefined,'#region',view):renderer.render(source,m,w,h,kind,settings,b,sigma,sourceStamp,sourceKey):fallbackMask(source,m,w,h,kind,settings,b,sigma));
   if(renderer||native)backdropMaskDiagnostics.gpuFrames++;else backdropMaskDiagnostics.cpuFrames++;
  }catch(error){dropRenderer(renderer);renderer=null;backdropMaskDiagnostics.lastError=String(error);backdropMaskDiagnostics.cpuFrames++;console.warn('遮罩 GPU 改用安全備援',error);output=fallbackMask(source,m,w,h,kind,settings,b,sigma);}
  backdropMaskDiagnostics.renderMs=performance.now()-renderStart;const compositeStart=performance.now();ctx.save();try{
   // 形狀交給原生的解析裁切，不是低解析度的模糊點陣
   clipMask(ctx,w,h,maskGeometry(kind,settings));
   if((renderer||native)&&kind.includes('frost')&&!(native&&kind==='mask-frost-feather'&&(settings.maskFeather??35)>0)){
-   const sx=output.width*b.left/source.width,sy=output.height*b.top/source.height,sw=output.width*b.width/source.width,sh=output.height*b.height/source.height;
+   const k=view&&renderer?renderer.soft:{kx:0,ky:0,ax:output.width/source.width,ay:output.height/source.height},sx=b.left*k.ax-k.kx,sy=b.top*k.ay-k.ky,sw=b.width*k.ax,sh=b.height*k.ay;
    if(kind==='mask-frost-feather'&&(settings.maskFeather??35)>0){
     const surface=featherSurfaces.get(ctx.canvas)??document.createElement('canvas');featherSurfaces.set(ctx.canvas,surface);
     if(surface.width!==b.width)surface.width=b.width;if(surface.height!==b.height)surface.height=b.height;

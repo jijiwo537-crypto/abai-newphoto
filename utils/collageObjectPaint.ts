@@ -304,12 +304,26 @@ export const releaseLowResGlow = () => {
 };
 
 /** 一次畫面需要的元件狀態（CollageTool 的 renderScene 傳進來） */
-export type ObjectPaintEnv = { objects: any; isMain: any; waveObjectCanvasRef: any; vp: any; targetCanvas: any; ctx: any; animRef: any; swapHoverRef: any; aabbOf: any; s: any; backdropObjectTokens: any; backdropObjectSerial: any; imageState: any; backdropSceneFingerprint: any; photoRegion: any; compactSceneValue: any; maskScale: any; imageTransform: any; holes: any; objWarmStage: any; fxCanvasOf: any; objPlacement: any; polaPhotoRef: any; previewCapture: any; hideChromeRef: any; objPinchRef: any; editingFieldRef: any; editCaretRef: any; editingTextRef: any; objDragging: any; objPinching: any; symbolSizeTuningRef: any; motionTargetFlashRef: any; objStretching: any; tuningEdge: any; uiPx: any; shapeSel: any; fxTick: any; selectedObj: any; editingTextId: any; staticObjectTilesRef: any; directMaskPhotos: any };
+/** 物件小圖：單張、全部加起來最多幾個像素（4 bytes/px：全部約 24MB） */
+const OBJECT_TILE_MAX = 2_400_000, OBJECT_TILES_MAX = 6_000_000;
+/** 會往外散開的（發光、陰影、立體、底色、裝飾、邊框、模糊圖形…）：小圖要多留白，不然邊緣會被切掉 */
+const inkSpreads = (o: any) => glowAmount(o.glow) > 0 || (o.type === 'text'
+  ? !!(o.shadowAmt || o.depth || o.bgOn || o.deco || o.stroke2Width)
+  : isFrameShape(o.kind) || isScatterFrame(o.kind) || isBlurShape(o.kind) || isScoreKind(o.kind));
+export type ObjectPaintEnv = { photoDrawn?: string; objects: any; isMain: any; waveObjectCanvasRef: any; vp: any; targetCanvas: any; ctx: any; animRef: any; swapHoverRef: any; aabbOf: any; s: any; backdropObjectTokens: any; backdropObjectSerial: any; imageState: any; backdropSceneFingerprint: any; photoRegion: any; compactSceneValue: any; maskScale: any; imageTransform: any; holes: any; objWarmStage: any; fxCanvasOf: any; objPlacement: any; polaPhotoRef: any; previewCapture: any; hideChromeRef: any; objPinchRef: any; editingFieldRef: any; editCaretRef: any; editingTextRef: any; objDragging: any; objPinching: any; symbolSizeTuningRef: any; motionTargetFlashRef: any; objStretching: any; tuningEdge: any; uiPx: any; shapeSel: any; fxTick: any; selectedObj: any; editingTextId: any; staticObjectTilesRef: any; directMaskPhotos: any };
 
 export function makeObjectPainter(env: ObjectPaintEnv) {
-  const { objects, isMain, waveObjectCanvasRef, vp, targetCanvas, ctx, animRef, swapHoverRef, aabbOf, s, backdropObjectTokens, backdropObjectSerial, imageState, backdropSceneFingerprint, photoRegion, compactSceneValue, maskScale, imageTransform, holes, objWarmStage, fxCanvasOf, objPlacement, polaPhotoRef, previewCapture, hideChromeRef, objPinchRef, editingFieldRef, editCaretRef, editingTextRef, objDragging, objPinching, symbolSizeTuningRef, motionTargetFlashRef, objStretching, tuningEdge, uiPx, shapeSel, fxTick, selectedObj, editingTextId, staticObjectTilesRef, directMaskPhotos } = env;
+  const { photoDrawn = '', objects, isMain, waveObjectCanvasRef, vp, targetCanvas, ctx, animRef, swapHoverRef, aabbOf, s, backdropObjectTokens, backdropObjectSerial, imageState, backdropSceneFingerprint, photoRegion, compactSceneValue, maskScale, imageTransform, holes, objWarmStage, fxCanvasOf, objPlacement, polaPhotoRef, previewCapture, hideChromeRef, objPinchRef, editingFieldRef, editCaretRef, editingTextRef, objDragging, objPinching, symbolSizeTuningRef, motionTargetFlashRef, objStretching, tuningEdge, uiPx, shapeSel, fxTick, selectedObj, editingTextId, staticObjectTilesRef, directMaskPhotos } = env;
     const objIndex = new Map<string, number>();
     objects.forEach((o, i) => objIndex.set(o.id, i));
+    /* 這個遮罩底下的畫面有沒有變：整張場景＋比它低的物件（快取的是沒變的下層畫面，不是遮罩點陣）。
+       一樣＝底下沒變，拖遮罩只改著色器和裁切幾何，不用重新上傳；影片、動畫每一格都在變 → 不給 */
+    const underStamp = (o: any) => {
+      if (!isMain || animRef.current || isVideoEl(imageState.img) || objects.some(v => isVideoEl(v.img))) return undefined;
+      const at = objIndex.get(o.id) ?? 0, map = backdropObjectTokens.current;
+      const lower = objects.filter((item, index) => o.below ? item.below && index < at : item.below || index < at).map(item => { if (!map.has(item)) map.set(item, ++backdropObjectSerial.current); return map.get(item); });
+      return `${backdropSceneFingerprint}|${JSON.stringify(photoRegion, compactSceneValue)}|${photoDrawn}|${lower.join(',')}|${o.below ? 'below' : 'above'}|${s}|${vp.x},${vp.y}|${targetCanvas.width}x${targetCanvas.height}|${maskScale}|${JSON.stringify(imageTransform)}|${JSON.stringify(holes)}`;
+    };
     /* 圖片、文字、符號與一般圖形共用網格同款波浪：先畫到透明層，再以
        細直片套用同一條連續正弦；網格圖形仍走既有向量切片。 */
     let waveObjectCanvas: HTMLCanvasElement | null = isMain ? waveObjectCanvasRef.current : null;
@@ -345,6 +359,8 @@ export function makeObjectPainter(env: ObjectPaintEnv) {
       waveObjectCtx.translate(-vp.x,-vp.y);
       return { canvas: waveObjectCanvas, ctx: waveObjectCtx };
     };
+    /** 這一次重畫的記號：這一格貼過的小圖不能被擠掉 */
+    const paintTurn = {};
     let maskBatch:BackdropMaskLayer[]|null=null;
     /* 同一批連續的波浪物件：先記下來，遇到別的物件或畫完這一批時一次在 GPU 上合成、貼回畫面一次
        （每個物件各自從 GPU 貼回來都要等 GPU 做完，好幾個一起波浪就會掉幀） */
@@ -415,12 +431,7 @@ export function makeObjectPainter(env: ObjectPaintEnv) {
       ctx.globalAlpha = flattened ? 1 : objectAlpha;
       if (o.type==='shape'&&isBackdropMask(o.kind)) {
         if(maskBatch){maskBatch.push({kind:o.kind,w:o.w*s,h:o.h*s,settings:o,matrix:ctx.getTransform(),opacity:ctx.globalAlpha});ctx.restore();return;}
-        // 快取的是沒變的下層線條，不是遮罩點陣。拖動只改著色器和裁切幾何，只有編輯時才重新上傳來源像素
-        const maskIndex=objIndex.get(o.id)??0;
-        const lower=objects.filter((item,index)=>o.below?item.below&&index<maskIndex:item.below||index<maskIndex).map(item=>{const map=backdropObjectTokens.current;if(!map.has(item))map.set(item,++backdropObjectSerial.current);return map.get(item);});
-        const sourceStamp=isMain&&!animRef.current&&!f&&!isVideoEl(imageState.img)&&!objects.some(v=>isVideoEl(v.img))
-          ? `${backdropSceneFingerprint}|${JSON.stringify(photoRegion,compactSceneValue)}|${lower.join(',')}|${o.below?'below':'above'}|${s}|${vp.x},${vp.y}|${targetCanvas.width}x${targetCanvas.height}|${maskScale}|${JSON.stringify(imageTransform)}|${JSON.stringify(holes)}`:undefined;
-        drawBackdropMask(ctx,o.kind,o.w*s,o.h*s,o,ctx.canvas,sourceStamp,o.id);
+        drawBackdropMask(ctx,o.kind,o.w*s,o.h*s,o,ctx.canvas,f?undefined:underStamp(o),o.id);
       } else if (o.type === 'image' && o.img) {
         /* 虛線描邊有常駐動畫時，描邊不能烤進快取那張（快取是靠參數當 key 的，
            每一帧都變等於每一帧重算整張圖）。改成：快取那張不畫描邊，
@@ -1308,40 +1319,44 @@ export function makeObjectPainter(env: ObjectPaintEnv) {
         }
       }
       if (!layer) {
-        // 沒變、沒選中的向量和文字物件，用剛好的暫存解析度重用；正在動的物件即時畫，存檔和動畫一律用原本的繪製，
-        // 沒有較低解析度的互動模式
-        const eligible = isMain && !previewCapture && !f && o.type !== 'image' && !isBackdropMask(o.kind) && o.id !== selectedObj && o.id !== polaPhotoRef.current
+        /* 沒變、沒選中的文字和圖形存成一張小圖，之後每格直接貼（正在動的、選中的、存檔、動畫一律直接畫）。
+           實測 WebKit：15 個最重的貼圖，貼小圖每格 3 毫秒、直接畫 21 毫秒。
+           12/22 三個修正：
+           ① 存「畫布實體像素」、貼的時候 1:1 對齊整數 → 跟直接畫一樣（以前被畫布的小數縮放再取樣一次，選取、放手的那一格文字會抖不到半個像素）；
+           ② 留白只留需要的（以前一律 0.8 倍，15 個就裝不下）；
+           ③ 這一格用到的不會被擠掉：裝不下的直接畫（以前互相擠掉、每格整批重做，比不存還慢一倍）。
+           __abaiLiveObjects：測試用，全部直接畫（正式版沒有；tests/native-parity/scene/still.cjs） */
+        const eligible = isMain && !(import.meta.env.DEV && (globalThis as any).__abaiLiveObjects) && !previewCapture && !f && o.type !== 'image' && !isBackdropMask(o.kind) && o.id !== selectedObj && o.id !== polaPhotoRef.current
           && o.id !== editingTextId && !motionTargetFlashRef.current;
-        const tiles = staticObjectTilesRef.current;
-        const cached = eligible ? tiles.get(o.id) : null;
-        if (cached && cached.model === o && cached.scale === s && cached.fx === fxTick) {
-          ctx.drawImage(cached.tile,cached.x,cached.y);
-          return;
-        }
-        if (eligible) {
+        const tiles = staticObjectTilesRef.current, grid = ctx.getTransform();
+        if (eligible && !grid.b && !grid.c) {
+          const stamp = (t: any) => { t.used = paintTurn; ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(t.tile, t.x + grid.e, t.y + grid.f); ctx.restore(); };
+          const cached = tiles.get(o.id), page = !vp.x && !vp.y && vp.w === targetCanvas.width && vp.h === targetCanvas.height ? `${vp.w}x${vp.h}` : '';
+          if (cached && cached.model === o && cached.scale === s && cached.fx === fxTick && cached.font === fontEpoch && (!cached.page || cached.page === page)) { stamp(cached); return; }
           const ink = objectSelectionInk(o,s,0);
           const rad = (o.rot || 0)*Math.PI/180, c = Math.cos(rad), sn = Math.sin(rad);
           const corners = [[ink.x,ink.y],[ink.x+ink.w,ink.y],[ink.x,ink.y+ink.h],[ink.x+ink.w,ink.y+ink.h]]
             .map(([x,y]) => { const dx=x-o.w*s/2, dy=y-o.h*s/2;
               return [(o.x+o.w/2)*s+c*dx-sn*dy,(o.y+o.h/2)*s+sn*dx+c*dy]; });
-          const pad = Math.max(o.w,o.h)*s*.8+20*s;
-          const x = Math.floor(Math.min(...corners.map(p=>p[0]))-pad);
-          const y = Math.floor(Math.min(...corners.map(p=>p[1]))-pad);
-          const w = Math.ceil(Math.max(...corners.map(p=>p[0]))+pad)-x;
-          const h = Math.ceil(Math.max(...corners.map(p=>p[1]))+pad)-y;
-          if (w > 0 && h > 0 && w*h <= 1_000_000) {
-            const tile=document.createElement('canvas'); tile.width=w; tile.height=h;
-            const tc=get2dWide(tile);
+          const pad = Math.max(o.w,o.h)*s*(inkSpreads(o)?.8:.25)+20*s;
+          let x = Math.floor((Math.min(...corners.map(p=>p[0]))-pad)*grid.a), y = Math.floor((Math.min(...corners.map(p=>p[1]))-pad)*grid.d);
+          let x1 = Math.ceil((Math.max(...corners.map(p=>p[0]))+pad)*grid.a), y1 = Math.ceil((Math.max(...corners.map(p=>p[1]))+pad)*grid.d);
+          // 頁面外面看不到，不用存（貼得比頁面大的邊框類）
+          const cut = !!page && (x < 0 || y < 0 || x1 > vp.w || y1 > vp.h);
+          if (cut) { x = Math.max(0, x); y = Math.max(0, y); x1 = Math.min(vp.w, x1); y1 = Math.min(vp.h, y1); }
+          const w = x1 - x, h = y1 - y;
+          if (w > 0 && h > 0 && w*h <= OBJECT_TILE_MAX) {
+            const drop = (id: string) => { const v = tiles.get(id); if (v) { v.tile.width = v.tile.height = 0; tiles.delete(id); } };
+            drop(o.id);
+            let pixels = w*h; tiles.forEach((v: any) => { pixels += v.tile.width*v.tile.height; });
+            if (pixels > OBJECT_TILES_MAX) for (const [id, v] of [...tiles]) { if (pixels <= OBJECT_TILES_MAX) break; if (v.used !== paintTurn) { pixels -= v.tile.width*v.tile.height; drop(id); } }
+            const tile = pixels <= OBJECT_TILES_MAX ? document.createElement('canvas') : null;
+            if (tile) { tile.width = w; tile.height = h; }
+            const tc = tile && get2dWide(tile);
             if (tc) {
-              tc.translate(-x,-y); paintObject(tc);
-              const old=tiles.get(o.id); if(old) old.tile.width=old.tile.height=0;
-              tiles.delete(o.id); tiles.set(o.id,{model:o,scale:s,fx:fxTick,tile,x,y});
-              let pixels=0; tiles.forEach(v=>{pixels+=v.tile.width*v.tile.height;});
-              while(pixels>4_000_000) {
-                const key=tiles.keys().next().value!;const v=tiles.get(key)!;
-                pixels-=v.tile.width*v.tile.height; tiles.delete(key); v.tile.width=v.tile.height=0;
-              }
-              ctx.drawImage(tile,x,y); return;
+              tc.setTransform(grid.a,0,0,grid.d,-x,-y); paintObject(tc);
+              const kept = { model: o, scale: s, fx: fxTick, font: fontEpoch, page: cut ? page : '', tile, x, y, used: paintTurn };
+              tiles.set(o.id, kept); stamp(kept); return;
             }
           }
         }
@@ -1420,7 +1435,7 @@ export function makeObjectPainter(env: ObjectPaintEnv) {
       for(let i=0;i<list.length;){
         let end=i;while(end<list.length&&list[end].type==='shape'&&isBackdropMask(list[end].kind)&&list[end].kind!=='mask-frost-feather')end++;
         if(isMain&&!animRef.current&&(end-i>1||end>i&&directMaskPhotos?.length)){
-          maskBatch=[];try{for(let j=i;j<end;j++)drawObject(list[j]);drawBackdropMaskBatch(ctx,maskBatch,directMaskPhotos?.length?directMaskPhotos:undefined,{w:vp.w+1,h:vp.h+1});}finally{maskBatch=null;}i=end;
+          maskBatch=[];try{for(let j=i;j<end;j++)drawObject(list[j]);drawBackdropMaskBatch(ctx,maskBatch,directMaskPhotos?.length?directMaskPhotos:undefined,{w:vp.w+1,h:vp.h+1},underStamp(list[i]));}finally{maskBatch=null;}i=end;
         }else{drawObject(list[i]);i++;}
       }
       } finally { flushWave(); waveJobs=null; }

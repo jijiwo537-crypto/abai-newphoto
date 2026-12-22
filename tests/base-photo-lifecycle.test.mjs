@@ -12,7 +12,8 @@ test('occupancy edits retain pixel density without per-frame capacity changes',(
  assert.equal(photoPreviewCapacity(8000,cap,4096),4096);
  assert.equal(photoPreviewCapacity(900,0,1200),1200);
  const collage=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
- assert.match(collage,/!activePointers.current.size&&!isPhotoInteractionBusy\(\)&&!regionSliderHeld.current/);
+ // 放手後把整張換成預先畫好的圖塊：12/22 拿掉（縮放不再重畫畫布，換圖塊只會讓文字、毛玻璃位移不到一個像素）
+ assert.doesNotMatch(collage,/StableSceneTiles|stableScene/);
  assert.match(collage,/release.current=holdPhotoInteraction\(\)/);
 });
 test('effects preflight uses the real persistent surface and shares captured endpoints',()=>{

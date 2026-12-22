@@ -16,6 +16,7 @@ import { awaitPhotoIdle } from '../../../utils/photoInteractionIdle';
 import { warmLowfiLut } from '../../../utils/lowfiLut';
 import { PhotoSceneColour, supportsSceneColour } from '../../../utils/photoSceneColour';
 import { fake, installFakeLayer, soloCompare, soloDump } from './soloLayer';
+import { shapePickerSections } from '../../../utils/layoutShapes';
 // 網頁版的 GPU 功能：跟 CollageTool 傳進去的同一批（比的是「狀態轉換」對不對，不是特效實作）
 const gpu = { sliderHeld, CreativeSeamless, applyPhotoFx, supportsResidentPhotoEffects, hasPhotoFx, getLoadedLut, warmPhotoFxSurface, warmPhotoSceneColour, awaitPhotoIdle, warmLowfiLut, PhotoSceneColour, supportsSceneColour };
 
@@ -36,7 +37,17 @@ const holesIn = (n: number, w: number, h: number) => Array.from({ length: n }, (
   const cols = Math.ceil(Math.sqrt(n * w / h)), rows = Math.ceil(n / cols), cx = i % cols, cy = Math.floor(i / cols);
   return { id: `h${i}`, x: (cx + .5 + (i % 3 - 1) * .15) * w / cols, y: (cy + .5 + (i % 2 ? .2 : -.2)) * h / rows, randomFactor: (i * 37 % 10) - 5, angle: (i * 23) % 60 };
 });
+/* 面板上的每一種圖形＋各種文字，一頁 15 個（?page=第幾頁）；輪流帶上旋轉、發光、半透明、描邊、虛線 */
+const everyObject = (() => {
+  const T = [{}, { bold: true, strokeWidth: 3, strokeColor: '#ff2d55' }, { glow: 14, glowColor: '#5ac8fa' }, { shadowAmt: 60 }, { bgOn: true, bgColor: '#ff9500', bgAlpha: 80 }, { color2: '#ff375f' }, { depth: 40, depthColor: '#5856d6' }, { strokeWidth: 2, stroke2Width: 3, stroke2Color: '#ffcc00' }, { underline: true, alpha: .5 }, { fontFamily: 'Inter', italic: true }];
+  const all: any[] = [...T.map(t => (i: number) => text({ size: 34, w: 180, h: 48, rot: i * 13 % 50 - 25, ...t }))];
+  for (const [, list] of shapePickerSections()) for (const it of list as any[]) all.push((i: number) => { const w = 130, h = it.ratio ? Math.max(4, Math.min(190, Math.round(w * it.ratio))) : w;
+    return { type: 'shape', kind: it.kind, hole: it.hole, filled: it.filled, shapeItemId: it.id, lineBase: Math.max(w, h), textureBaseW: w, textureBaseH: h, lineW: 6, dash: i % 7 === 3 ? 8 : 0, color: ['#ffd60a', '#ffffff', '#34c759'][i % 3], glow: i % 4 === 1 ? 40 : 0, glowColor: '#5ac8fa', opacity: i % 5 === 2 ? 60 : 100, w, h, rot: (it.rot || 0) + i * 17 % 60 - 30 }; });
+  const page = +(params.get('page') || 0), n = 15; (window as any).__abaiPages = Math.ceil(all.length / n);
+  return all.slice(page * n, page * n + n).map((f, i) => { const o = f(page * n + i); return { id: `e${page * n + i}`, ...o, ...{ id: `e${page * n + i}` }, x: (i % 5 + .5) * 202 - o.w / 2, y: (Math.floor(i / 5) + .5) * 225 - o.h / 2 }; });
+})();
 export const CASES: Record<string, any> = {
+  'every-object': { layout: 'image-full', canvasRatio: '3:2', holeCount: 0, holes: [], multi: true, objects: everyObject },
   'mask-right-star': { layout: 'mask-right', canvasRatio: '3:2', holeCount: 18, holeType: 'star', holeSize: 40, maskColor: '#A8C3E6', holes: holesIn(18, 300, 650) },
   'mask-bottom-dots': { layout: 'mask-bottom', canvasRatio: '1:1', holeCount: 12, holeType: 'heart', holeSize: 35, holes: holesIn(12, 880, 280), patternType: 'dot', dotSize: 15, dotGap: 0, maskColor: '#f4b6c2' },
   'around-glow-link': { layout: 'mask-around', canvasRatio: '4:5', holeCount: 10, holeType: 'circle', holeSize: 45, holes: holesIn(10, 520, 660), holeGlow: 60, linkMode: 'solid', maskColor: '#1f2a44' },
@@ -50,6 +61,12 @@ export const CASES: Record<string, any> = {
     { id: 'm1', type: 'shape', kind: 'mask-frost', filled: true, color: '#ffffff', glow: 0, glowColor: '#ffffff', x: 180, y: 160, w: 360, h: 300, rot: 8, lineW: 6, dash: 0 },
     { id: 'm2', type: 'shape', kind: 'mask-bricks', filled: true, color: '#ffffff', glow: 0, glowColor: '#ffffff', x: 380, y: 420, w: 300, h: 260, rot: -6, lineW: 6, dash: 0 },
     { id: 'm3', type: 'shape', kind: 'mask-mosaic', filled: true, color: '#ffffff', glow: 0, glowColor: '#ffffff', x: 60, y: 480, w: 260, h: 240, rot: 0, lineW: 6, dash: 0 } ] },
+  /* 毛玻璃類遮罩疊在多張照片＋圖案上（最重的組合：玻璃下面有照片、遮罩、圖案、文字） */
+  'glass-multi': { layout: 'mask-right', canvasRatio: '3:2', holeCount: 6, holeType: 'star', holes: holesIn(6, 300, 650), multi: true, objects: [
+    text({ id: 't1', x: 120, y: 200 }),
+    { id: 'm1', type: 'shape', kind: 'mask-frost', filled: true, color: '#ffffff', glow: 0, glowColor: '#ffffff', x: 300, y: 180, w: 420, h: 320, rot: 8, lineW: 6, dash: 0 },
+    { id: 'm2', type: 'shape', kind: 'mask-negative', filled: true, color: '#ffffff', glow: 0, glowColor: '#ffffff', x: 60, y: 380, w: 260, h: 200, rot: -6, lineW: 6, dash: 0 },
+    text({ id: 't2', x: 420, y: 60, size: 60 }) ] },
   /* 影片當底＋照片（影片當底時，其餘照片一律變成浮動物件）：一張原樣、一張旋轉＋調色＋暗角 */
   'video-photo': { layout: 'image-full', canvasRatio: '4:5', holeCount: 0, objects: [
     { id: 'ph1', type: 'image', src: URL.createObjectURL(files[1]), x: 60, y: 80, w: 360, h: 270, rot: 0 },
