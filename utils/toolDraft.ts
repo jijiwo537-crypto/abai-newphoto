@@ -751,6 +751,20 @@ export async function removeEditableProject(id:string) {
   return removed === true;
 }
 
+// 只在確認專案已消失時清理索引。交易內再次檢查，保護同時寫回的專案。
+export async function forgetMissingProject(id:string) {
+  return database.transaction(STORE, 'readwrite', t => {
+    const store = t.objectStore(STORE);
+    const key = store.getKey(projectKey(id));
+    const index = store.get(PROJECTS_KEY) as IDBRequest<ProjectIndex | undefined>;
+    index.onsuccess = () => {
+      if (key.result === undefined && index.result?.some(item => item.id === id))
+        store.put(index.result.filter(item => item.id !== id), PROJECTS_KEY);
+    };
+    return () => key.result === undefined;
+  });
+}
+
 export async function loadDraft(projectID?:string): Promise<LoadedToolDraft | null> {
   if (!projectID && !hasDraft()) return null;
   const snapshot = projectID

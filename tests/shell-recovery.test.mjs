@@ -4,6 +4,9 @@ import {loadUtility} from './support/load-utility.mjs';
 const { recoveryMessage } = await loadUtility('shellRecovery');
 for (const [action, error, expectation] of [
   ['gallery', new Error('iCloud network'), /下載/],
+  ['gallery', {name:'NotAllowedError'}, /設定/],
+  ['gallery', 'Denied', /設定/],
+  ['gallery', 'PHPhotosErrorDomain Code=3311', /設定/],
   ['access', null, /設定/],
   ['save', { code: 'ENOSPC' }, /空間不足/],
   ['save', { name: 'QuotaExceededError' }, /空間不足/],

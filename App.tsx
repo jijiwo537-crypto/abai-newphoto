@@ -73,7 +73,7 @@ import {
 import {
   draftTime as toolDraftTime,
   draftTool,
-  loadDraft as loadToolDraft,
+  loadDraft as loadToolDraft, forgetMissingProject,
   clearDraft as clearToolDraft,
   listEditableProjects, removeEditableProject, duplicateEditableProject, loadEditableProjectThumbnail, type EditableProject, type ProjectStatus,
   type ToolKind,
@@ -813,7 +813,13 @@ const App: React.FC = () => {
       const draft = await (project ? loadToolDraft(project.id) : (preloadedDraft.current ?? loadToolDraft())).catch(() => null);
       preloadedDraft.current = null;
       /* 讀取失敗仍保留入口，下次按下時重新讀取。 */
-      if (!draft) { alert(recoveryMessage(null, 'draft')); return; }
+      if (!draft) {
+        if (project && await forgetMissingProject(project.id).catch(() => false)) {
+          window.dispatchEvent(new Event('abai:projects-changed'));
+          alert('找不到這份專案，已更新專案清單。');
+        } else alert(recoveryMessage(null, 'draft'));
+        return;
+      }
       setToolDraftState(draft.state ?? null);
       /* 自動恢復也要延續原歷史項目的身份；否則工具會生成新 key，
          再次儲存時歷史中就會多出一份完全相同的項目。 */
