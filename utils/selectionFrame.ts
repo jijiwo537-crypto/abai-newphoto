@@ -65,10 +65,19 @@ const snapNow = (el: SVGRectElement) => {
   st.setProperty('x', px(x0)); st.setProperty('y', px(y0)); st.setProperty('width', px(Math.max(0, x1 - x0))); st.setProperty('height', px(Math.max(0, y1 - y0)));
 };
 const late = new Set<SVGRectElement>(); let lateTimer = 0;
-/** 當作 ref 用（每次畫面更新都重新對齊）。畫面有 90ms 的滑動過場，過場結束後再對一次 */
+/** 當作 ref 用，而且要寫成 ref={el => snapFrame(el)}：固定不變的函式 React 只在剛出現時呼叫一次，
+    同一個框換了位置、大小會停在舊的地方。畫面有 90ms 的滑動過場，過場結束後再對一次 */
 export const snapFrame = (el: SVGRectElement | null) => {
   if (!el) return;
   snapNow(el); late.add(el);
   window.clearTimeout(lateTimer); lateTimer = window.setTimeout(() => { late.forEach(snapNow); late.clear(); }, 180);
 };
-export const snapFrames = (root: HTMLElement) => root.querySelectorAll<SVGRectElement>('[data-frame-snap]').forEach(snapFrame);
+/** 縮放途中每一格都會呼叫。跨頁拼圖每個物件都有一個藏著的框（vis-off），那些不用算 */
+export const snapFrames = (root: HTMLElement) => root.querySelectorAll<SVGRectElement>('[data-frame-snap]').forEach(el => { if (!el.closest('.vis-off')) snapFrame(el); });
+
+/** 拼圖縮放的每一格：框那一層剛換成新的大小 → 虛線照新的長度重排、四邊重新對齊像素（不等放手） */
+export const refitFrames = (root: HTMLElement) => root.querySelectorAll<SVGRectElement>('rect[data-frame-snap]').forEach(el => {
+  const b = el.getBBox(), m = el.getScreenCTM();
+  if (m && el.hasAttribute('stroke-dasharray')) el.setAttribute('stroke-dasharray', frameDash(b.width * Math.hypot(m.a, m.b), b.height * Math.hypot(m.c, m.d)));
+  snapFrame(el);
+});

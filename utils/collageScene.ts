@@ -13,7 +13,6 @@ import { emptyCellSeparators, SOLID_PLUS_PATH } from './photoCellChrome';
 import { FX_PARAM_DEFAULTS } from './fxParamDefaults';
 import { stabilityCrumb } from './stability';
 import { isImgShaped } from './gridShapePaint';
-import { fontEpoch } from './fonts';
 import { isTextHole, holeGlyph, glyphInk, patternPathBounds } from './holeShapes';
 import { paintStripesRect, isStripeLikeTex, stripeDirArg } from './pattern';
 import { paintMaskTexture } from './maskTexture';
@@ -30,10 +29,10 @@ import { makeMaskTopPainter } from './collageMaskTop';
 /* 網頁專用的 GPU／照片特效功能（WebGL、編輯器像素管線、滑桿狀態）不直接匯入：由呼叫端傳進來（env）。
    網頁 CollageTool 傳原本那幾個（行為不變）；原生傳自己的版本（照片特效走 ABAIPipeline），共用核心就不必載入 WebGL 與編輯器 */
 /** 一次畫面需要的元件狀態（CollageTool 的 renderScene 傳進來） */
-export type renderCollageSceneEnv = { liveMaskScale: any; maskScaleValue: any; photoRegionRef: any; objectsRef: any; committedImageTransform: any; liveHolesRef: any; committedHoles: any; imageState: any; layout: any; canvasRatio: any; chromeSelectionRef: any; targetCanvas: any; canvasRef: any; motionTransitionUntilRef: any; regionSceneStamp: any; selectedRegionPhotoRef: any; creativeSeam: any; regionHold: any; swapPaintForced: any; regionColour: any; regionSpatial: any; activeTab: any; previewCapture: any; baseEditingWas: any; baseEditGate: any; imageStateRef: any; leavingRef: any; activePointers: any; regionPaintRef: any; regionSliderHeld: any; objComposite: any; regionPreflight: any; regionSelectionFeedbackPending: any; decodedRegionPhotos: any; objDragRef: any; objPinchRef: any; objStretchRef: any; baseDragRef: any; basePinchRef: any; viewPinchRef: any; wheelUntilRef: any; regionGpuSceneKey: any; renderScale: any; regionColourActive: any; regionSpatialActive: any; animRef: any; regionEffectCapacity: any; regionWarmStage: any; regionPlacements: any; aroundBdRef: any; renderToCanvasRef: any; regionSpatialInput: any; placeOverMain: any; sceneColourWarmKey: any; regionTouches: any; adjustSubRef: any; activeTabRef: any; swapHoverRef: any; editingTextId: any; objCompositeBaseRef: any; compactSceneValue: any; maskSliderLive: any; objCompositePrewarm: any; objWarmStage: any; objPlacement: any; vidScratchRef: any; objGpuIdsRef: any; objFxCache: any; allSliderHeld: any; allBlendToolRef: any; allBlendStamp: any; allBlendKeyRef: any; allBlendDummy: any; allBlend: any; simpleAllFxRef: any; regionSceneKey: any; regionBlend: any; regionBlendTool: any; motionFrameRef: any; forceFullPreviewRef: any; motionLockRef: any; stageRef: any; sceneTileWindow: any; isLargeNativePhotoRegion?: () => boolean; regionFrameOverlay?: boolean; baseCssWRef: any; pinchBackingCapacity: any; polaPhotoRef: any; tunePrewarmPass: any; shapeSel: any; regionPhotoEditingRef: any; motionTargetFlashRef: any; swapSource: any; interactionRef: any; backdropSceneFingerprint: any; lutRevision: any; stableScene: any; drawnScaleRef: any; lastMainDrawRef: any; pinchSnapRef: any; lastPatternPaintRef: any; hideChromeRef: any; linkMode: any; glowIdle: any; guides: any; patternSceneIdentity: any; getHoleSize: any; holeType: any; customText: any; patternBaseRef: any; bvEdit: any; fxCanvasOf: any; baseVidCoverRef: any; maskImageState: any; patternType: any; baseMaskCanvasRef: any; maskTransform: any; maskColor: any; dotColor: any; dotGap: any; dotSize: any; dotSquash: any; stripeN: any; stripeDir: any; stripeA: any; stripeB: any; maskCacheKeyRef: any; fullMaskCanvasRef: any; regionDrawables: any; objEditImage: any; seamFlats: any; exportFlats: any; seamLiveRef: any; holeBackdropCanvasRef: any; regionAllRef: any; globalInner: any; aabbOf: any; tunePrewarmId: any; backdropObjectTokens: any; backdropObjectSerial: any; backdropPrefix: any; objDragging: any; objPinching: any; objStretching: any; tuningEdge: any; holeAngle: any; isHoleFullyInsideMask: any; basePatRef: any; cutMaskCacheKeyRef: any; editCaretRef: any; editingFieldRef: any; editingTextRef: any; fxTick: any; glowBmpRef: any; glowLayerCacheRef: any; glowLayerRef: any; glowMode: any; holeBdKeyRef: any; holeGlow: any; holeGlowColor: any; holeTopCacheRef: any; linkColor: any; linkGlowScratchRef: any; linkGlowTilesRef: any; linkLightCacheRef: any; lowerMaskCanvasRef: any; maxZoomRef: any; moShapeAmpRef: any; moShapeCfgRef: any; staticObjectTilesRef: any; symbolSizeTuningRef: any; viewTRef: any; waveObjectCanvasRef: any; sliderHeld: any; CreativeSeamless: any; applyPhotoFx: any; supportsResidentPhotoEffects: any; hasPhotoFx: any; getLoadedLut: any; warmPhotoFxSurface: any; warmPhotoSceneColour: any; awaitPhotoIdle: any; warmLowfiLut: any; PhotoSceneColour: any; supportsSceneColour: any };
+export type renderCollageSceneEnv = { liveMaskScale: any; maskScaleValue: any; photoRegionRef: any; objectsRef: any; committedImageTransform: any; liveHolesRef: any; committedHoles: any; imageState: any; layout: any; canvasRatio: any; chromeSelectionRef: any; targetCanvas: any; canvasRef: any; motionTransitionUntilRef: any; regionSceneStamp: any; selectedRegionPhotoRef: any; creativeSeam: any; regionHold: any; swapPaintForced: any; regionColour: any; regionSpatial: any; activeTab: any; previewCapture: any; baseEditingWas: any; baseEditGate: any; imageStateRef: any; leavingRef: any; activePointers: any; regionPaintRef: any; regionSliderHeld: any; objComposite: any; regionPreflight: any; regionSelectionFeedbackPending: any; decodedRegionPhotos: any; objDragRef: any; objPinchRef: any; objStretchRef: any; baseDragRef: any; basePinchRef: any; viewPinchRef: any; wheelUntilRef: any; regionGpuSceneKey: any; renderScale: any; regionColourActive: any; regionSpatialActive: any; animRef: any; regionEffectCapacity: any; regionWarmStage: any; regionPlacements: any; aroundBdRef: any; renderToCanvasRef: any; regionSpatialInput: any; placeOverMain: any; sceneColourWarmKey: any; regionTouches: any; adjustSubRef: any; activeTabRef: any; swapHoverRef: any; editingTextId: any; objCompositeBaseRef: any; compactSceneValue: any; maskSliderLive: any; objCompositePrewarm: any; objWarmStage: any; objPlacement: any; vidScratchRef: any; objGpuIdsRef: any; objFxCache: any; allSliderHeld: any; allBlendToolRef: any; allBlendStamp: any; allBlendKeyRef: any; allBlendDummy: any; allBlend: any; simpleAllFxRef: any; regionSceneKey: any; regionBlend: any; regionBlendTool: any; motionFrameRef: any; forceFullPreviewRef: any; motionLockRef: any; stageRef: any; sceneTileWindow: any; isLargeNativePhotoRegion?: () => boolean; regionFrameOverlay?: boolean; baseCssWRef: any; pinchBackingCapacity: any; polaPhotoRef: any; tunePrewarmPass: any; shapeSel: any; regionPhotoEditingRef: any; motionTargetFlashRef: any; swapSource: any; interactionRef: any; backdropSceneFingerprint: any; lutRevision: any; drawnScaleRef: any; lastMainDrawRef: any; lastPatternPaintRef: any; hideChromeRef: any; linkMode: any; glowIdle: any; guides: any; patternSceneIdentity: any; getHoleSize: any; holeType: any; customText: any; patternBaseRef: any; bvEdit: any; fxCanvasOf: any; baseVidCoverRef: any; maskImageState: any; patternType: any; baseMaskCanvasRef: any; maskTransform: any; maskColor: any; dotColor: any; dotGap: any; dotSize: any; dotSquash: any; stripeN: any; stripeDir: any; stripeA: any; stripeB: any; maskCacheKeyRef: any; fullMaskCanvasRef: any; regionDrawables: any; objEditImage: any; seamFlats: any; exportFlats: any; seamLiveRef: any; holeBackdropCanvasRef: any; regionAllRef: any; globalInner: any; aabbOf: any; tunePrewarmId: any; backdropObjectTokens: any; backdropObjectSerial: any; backdropPrefix: any; objDragging: any; objPinching: any; objStretching: any; tuningEdge: any; holeAngle: any; isHoleFullyInsideMask: any; basePatRef: any; cutMaskCacheKeyRef: any; editCaretRef: any; editingFieldRef: any; editingTextRef: any; fxTick: any; glowBmpRef: any; glowLayerCacheRef: any; glowLayerRef: any; glowMode: any; holeBdKeyRef: any; holeGlow: any; holeGlowColor: any; holeTopCacheRef: any; linkColor: any; linkGlowScratchRef: any; linkGlowTilesRef: any; linkLightCacheRef: any; lowerMaskCanvasRef: any; maxZoomRef: any; moShapeAmpRef: any; moShapeCfgRef: any; staticObjectTilesRef: any; symbolSizeTuningRef: any; viewTRef: any; waveObjectCanvasRef: any; sliderHeld: any; CreativeSeamless: any; applyPhotoFx: any; supportsResidentPhotoEffects: any; hasPhotoFx: any; getLoadedLut: any; warmPhotoFxSurface: any; warmPhotoSceneColour: any; awaitPhotoIdle: any; warmLowfiLut: any; PhotoSceneColour: any; supportsSceneColour: any };
 
 export function renderCollageScene(env: renderCollageSceneEnv) {
-  const { liveMaskScale, maskScaleValue, photoRegionRef, objectsRef, committedImageTransform, liveHolesRef, committedHoles, imageState, layout, canvasRatio, chromeSelectionRef, targetCanvas, canvasRef, motionTransitionUntilRef, regionSceneStamp, selectedRegionPhotoRef, creativeSeam, regionHold, swapPaintForced, regionColour, regionSpatial, activeTab, previewCapture, baseEditingWas, baseEditGate, imageStateRef, leavingRef, activePointers, regionPaintRef, regionSliderHeld, objComposite, regionPreflight, regionSelectionFeedbackPending, decodedRegionPhotos, objDragRef, objPinchRef, objStretchRef, baseDragRef, basePinchRef, viewPinchRef, wheelUntilRef, regionGpuSceneKey, renderScale, regionColourActive, regionSpatialActive, animRef, regionEffectCapacity, regionWarmStage, regionPlacements, aroundBdRef, renderToCanvasRef, regionSpatialInput, placeOverMain, sceneColourWarmKey, regionTouches, adjustSubRef, activeTabRef, swapHoverRef, editingTextId, objCompositeBaseRef, compactSceneValue, maskSliderLive, objCompositePrewarm, objWarmStage, objPlacement, vidScratchRef, objGpuIdsRef, objFxCache, allSliderHeld, allBlendToolRef, allBlendStamp, allBlendKeyRef, allBlendDummy, allBlend, simpleAllFxRef, regionSceneKey, regionBlend, regionBlendTool, motionFrameRef, forceFullPreviewRef, motionLockRef, stageRef, sceneTileWindow, isLargeNativePhotoRegion, baseCssWRef, pinchBackingCapacity, polaPhotoRef, tunePrewarmPass, shapeSel, regionPhotoEditingRef, motionTargetFlashRef, swapSource, interactionRef, backdropSceneFingerprint, lutRevision, stableScene, drawnScaleRef, lastMainDrawRef, pinchSnapRef, lastPatternPaintRef, hideChromeRef, linkMode, glowIdle, guides, patternSceneIdentity, getHoleSize, holeType, customText, patternBaseRef, bvEdit, fxCanvasOf, baseVidCoverRef, maskImageState, patternType, baseMaskCanvasRef, maskTransform, maskColor, dotColor, dotGap, dotSize, dotSquash, stripeN, stripeDir, stripeA, stripeB, maskCacheKeyRef, fullMaskCanvasRef, regionDrawables, objEditImage, seamFlats, exportFlats, seamLiveRef, holeBackdropCanvasRef, regionAllRef, globalInner, aabbOf, tunePrewarmId, backdropObjectTokens, backdropObjectSerial, backdropPrefix, objDragging, objPinching, objStretching, tuningEdge, holeAngle, isHoleFullyInsideMask, basePatRef, cutMaskCacheKeyRef, editCaretRef, editingFieldRef, editingTextRef, fxTick, glowBmpRef, glowLayerCacheRef, glowLayerRef, glowMode, holeBdKeyRef, holeGlow, holeGlowColor, holeTopCacheRef, linkColor, linkGlowScratchRef, linkGlowTilesRef, linkLightCacheRef, lowerMaskCanvasRef, maxZoomRef, moShapeAmpRef, moShapeCfgRef, staticObjectTilesRef, symbolSizeTuningRef, viewTRef, waveObjectCanvasRef, sliderHeld, CreativeSeamless, applyPhotoFx, supportsResidentPhotoEffects, hasPhotoFx, getLoadedLut, warmPhotoFxSurface, warmPhotoSceneColour, awaitPhotoIdle, warmLowfiLut, PhotoSceneColour, supportsSceneColour, regionFrameOverlay } = env;
+  const { liveMaskScale, maskScaleValue, photoRegionRef, objectsRef, committedImageTransform, liveHolesRef, committedHoles, imageState, layout, canvasRatio, chromeSelectionRef, targetCanvas, canvasRef, motionTransitionUntilRef, regionSceneStamp, selectedRegionPhotoRef, creativeSeam, regionHold, swapPaintForced, regionColour, regionSpatial, activeTab, previewCapture, baseEditingWas, baseEditGate, imageStateRef, leavingRef, activePointers, regionPaintRef, regionSliderHeld, objComposite, regionPreflight, regionSelectionFeedbackPending, decodedRegionPhotos, objDragRef, objPinchRef, objStretchRef, baseDragRef, basePinchRef, viewPinchRef, wheelUntilRef, regionGpuSceneKey, renderScale, regionColourActive, regionSpatialActive, animRef, regionEffectCapacity, regionWarmStage, regionPlacements, aroundBdRef, renderToCanvasRef, regionSpatialInput, placeOverMain, sceneColourWarmKey, regionTouches, adjustSubRef, activeTabRef, swapHoverRef, editingTextId, objCompositeBaseRef, compactSceneValue, maskSliderLive, objCompositePrewarm, objWarmStage, objPlacement, vidScratchRef, objGpuIdsRef, objFxCache, allSliderHeld, allBlendToolRef, allBlendStamp, allBlendKeyRef, allBlendDummy, allBlend, simpleAllFxRef, regionSceneKey, regionBlend, regionBlendTool, motionFrameRef, forceFullPreviewRef, motionLockRef, stageRef, sceneTileWindow, isLargeNativePhotoRegion, baseCssWRef, pinchBackingCapacity, polaPhotoRef, tunePrewarmPass, shapeSel, regionPhotoEditingRef, motionTargetFlashRef, swapSource, interactionRef, backdropSceneFingerprint, lutRevision, drawnScaleRef, lastMainDrawRef, lastPatternPaintRef, hideChromeRef, linkMode, glowIdle, guides, patternSceneIdentity, getHoleSize, holeType, customText, patternBaseRef, bvEdit, fxCanvasOf, baseVidCoverRef, maskImageState, patternType, baseMaskCanvasRef, maskTransform, maskColor, dotColor, dotGap, dotSize, dotSquash, stripeN, stripeDir, stripeA, stripeB, maskCacheKeyRef, fullMaskCanvasRef, regionDrawables, objEditImage, seamFlats, exportFlats, seamLiveRef, holeBackdropCanvasRef, regionAllRef, globalInner, aabbOf, tunePrewarmId, backdropObjectTokens, backdropObjectSerial, backdropPrefix, objDragging, objPinching, objStretching, tuningEdge, holeAngle, isHoleFullyInsideMask, basePatRef, cutMaskCacheKeyRef, editCaretRef, editingFieldRef, editingTextRef, fxTick, glowBmpRef, glowLayerCacheRef, glowLayerRef, glowMode, holeBdKeyRef, holeGlow, holeGlowColor, holeTopCacheRef, linkColor, linkGlowScratchRef, linkGlowTilesRef, linkLightCacheRef, lowerMaskCanvasRef, maxZoomRef, moShapeAmpRef, moShapeCfgRef, staticObjectTilesRef, symbolSizeTuningRef, viewTRef, waveObjectCanvasRef, sliderHeld, CreativeSeamless, applyPhotoFx, supportsResidentPhotoEffects, hasPhotoFx, getLoadedLut, warmPhotoFxSurface, warmPhotoSceneColour, awaitPhotoIdle, warmLowfiLut, PhotoSceneColour, supportsSceneColour, regionFrameOverlay } = env;
     const maskScale=liveMaskScale.current??maskScaleValue.current;
     const photoRegion=photoRegionRef.current;
     let objects=objectsRef.current;
@@ -402,55 +401,17 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
     ctx.beginPath();ctx.rect(0,0,offs.cw,offs.ch);ctx.clip();
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
-    // 一般的物件選取是畫布上方的 SVG 疊層，場景像素一樣，所以選著遮罩或形狀縮放時還是用固定的圖塊；
-    // 只有形狀外框的選取（描進畫布裡）才需要即時繪製
-    const sceneIsStatic=!polaPhotoRef.current&&!tunePrewarmPass.current&&liveMaskScale.current===null&&!(selectedObj&&shapeSel)&&!selectedTarget&&!baseSelected&&!regionAllRef.current&&selectedRegionPhotoRef.current===null&&!regionPhotoEditingRef.current&&!animRef.current&&!motionTargetFlashRef.current&&!editingTextId&&!swapSource&&!regionSliderHeld.current&&!regionHold.current?.active
-      &&!objDragRef.current&&!objPinchRef.current&&!objStretchRef.current&&!baseDragRef.current&&!basePinchRef.current&&!interactionRef.current
-      &&!isVideoEl(imageState.img)&&!objects.some(o=>isVideoEl(o.img));
-    // 不點陣化來源、不上傳著色器、不逐物件取整、換縮放也不重建。每個像素都用同一份固定的上層座標對應
-    const liveSceneKey = sceneIsStatic && targetCanvas === canvasRef.current && !previewCapture
-      ? JSON.stringify([backdropSceneFingerprint, objects, photoRegion, lutRevision, fontEpoch], compactSceneValue)
-      : '';
-    /* 原生照片層接手照片時不貼預存圖塊（圖塊裡有照片，會蓋掉原生畫的） */
+    /* 12/22：以前靜止 0.3 秒後會換成「預先畫好的圖塊」、縮放中會貼「最近一張靜止快照」。那是為了放大縮小時不用重畫整個場景；
+       第二十輪起縮放只動一個矩陣、根本不重畫，兩套都沒用了，反而讓放手後的畫面跟按著時差不到一個像素
+       （圖塊裡的毛玻璃以圖塊為準取樣、文字小圖被縮 0.04%），還多佔最多約 48MB。現在按著、放手、靜止都是同一條畫法 */
     const photoLayerOn=!!(globalThis as any).__abaiPhotoLayerOn?.(targetCanvas);
-    if(targetCanvas===canvasRef.current&&!previewCapture&&sceneIsStatic&&!photoLayerOn&&stableScene.current.paint(ctx,liveSceneKey,offs.cw,offs.ch)){
-      regionColour.current?.hide();if(regionSpatial.current?.shown)regionSpatial.current.shown.style.display='none';
-      drawnScaleRef.current=s;lastMainDrawRef.current=performance.now();
-      if(import.meta.env.DEV){targetCanvas.dataset.sceneSnapshot='tiles';targetCanvas.dataset.paintCount=String(Number(targetCanvas.dataset.paintCount||0)+1);targetCanvas.dataset.paintMs=String(performance.now()-debugPaintStart);targetCanvas.dataset.viewport=JSON.stringify(vp);targetCanvas.dataset.fullSize=JSON.stringify([tW,tH]);}
-      return;
-    }
-    /* 放大縮小預覽不改變任何內容：遮罩的結果、照片、圖形都一樣，只是看的倍率
-       不同。完整的預備畫面（上面的 tiles）還沒做好時（剛改過東西的那幾秒），
-       不要每一幀都把整個場景連遮罩重新算一次。改用「最近一次在靜止時畫好
-       的整張成品」直接縮放貼上，手勢期間零計算；手放開後才照新倍率畫清楚一次。 */
-    const viewMovingNow=!!viewPinchRef.current||performance.now()<wheelUntilRef.current;
-    const pinchSnap=pinchSnapRef.current;
-    if(targetCanvas===canvasRef.current&&!previewCapture&&sceneIsStatic&&viewMovingNow&&!photoLayerOn&&pinchSnap&&pinchSnap.key===liveSceneKey){
-      /* 12/9：原生照片層開著時不貼舊畫面（舊畫面的洞在舊位置、原生照片還沒跟上 → 手勢開頭閃一格） */
-      ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='low';
-      ctx.drawImage(pinchSnap.canvas,0,0,pinchSnap.canvas.width,pinchSnap.canvas.height,0,0,offs.cw,offs.ch);
-      regionColour.current?.hide();if(regionSpatial.current?.shown)regionSpatial.current.shown.style.display='none';
-      drawnScaleRef.current=s;lastMainDrawRef.current=performance.now();
-      if(import.meta.env.DEV){targetCanvas.dataset.sceneSnapshot='pinch-snapshot';targetCanvas.dataset.paintCount=String(Number(targetCanvas.dataset.paintCount||0)+1);targetCanvas.dataset.paintMs=String(performance.now()-debugPaintStart);}
-      return;
-    }
-    /* 剛加入的物件（點色票、導入）疊在圖塊已經有的場景上面。畫好圖塊、只畫新物件就好；
-       為了一個新形狀把所有照片和特效即時重畫，就是點了之後明顯延遲的原因。像素跟使用者原本看到的圖塊畫面一致 */
-    let tilePrefix:any[]|null=null;
-    // 磚塊解析度不夠這個倍率（放很大）時不用它：會糊，改畫即時的
-    const tilesSharp=(()=>{ctx.save();ctx.setTransform(rasterX,0,0,rasterY,0,0);const ok=stableScene.current.sharpFor(ctx,offs.cw,offs.ch);ctx.restore();return ok;})();
-    if(targetCanvas===canvasRef.current&&!previewCapture&&sceneIsStatic&&!photoLayerOn&&stableScene.current.key&&objects.length&&tilesSharp){
-      for(let k=1;k<=Math.min(3,objects.length);k++){
-        const tail=objects.slice(objects.length-k);
-        if(tail.some(o=>o.below||isVideoEl(o.img)))break;
-        if(JSON.stringify([backdropSceneFingerprint,objects.slice(0,objects.length-k),photoRegion,lutRevision,fontEpoch],compactSceneValue)===stableScene.current.key){tilePrefix=tail;break;}
-      }
-    }
-    if(targetCanvas===canvasRef.current&&import.meta.env.DEV)targetCanvas.dataset.sceneSnapshot=tilePrefix?'tiles+objects':'live';
-
+    /* 12/21 第十九輪：整張由原生畫（底色、墊在遮罩底下的、中間那張）。layerSolo＝網頁這層已經透明、只畫遮罩和上面的東西；
+       layerWant＝打算這樣做（原生還沒畫好第一格時網頁照畫，但照片的位置、底色先交代清楚，接手那一格才一模一樣） */
+    const layerSolo=!!(globalThis as any).__abaiLayerSolo?.(targetCanvas),layerWant=!!(globalThis as any).__abaiLayerSoloWanted?.(targetCanvas);
+    const layerPart=(part:0|1|2)=>{if(layerWant)(globalThis as any).__abaiLayerPart?.(targetCanvas,part);};
     const priorPatternPaint = lastPatternPaintRef.current;
     debugSection('geometry');
-    const canRetain = isMain && !tilePrefix && !previewCapture && !windowed && !animRef.current && !motionTargetFlashRef.current && !hideChromeRef.current
+    const canRetain = isMain && !previewCapture && !windowed && !animRef.current && !motionTargetFlashRef.current && !hideChromeRef.current
       && linkMode === 'none' && glowIdle === 'none' && !guides.length
       && !isVideoEl(imageState.img) && !objects.some(o => isVideoEl(o.img)||isBackdropMask(o.kind));
     let dirtyPatternRect: {x:number;y:number;w:number;h:number}|null = null;
@@ -491,7 +452,7 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
        拍下來，之後每一格只貼一次。手勢一結束就丟掉，下一次重新拍。 */
     const intrType = interactionRef.current?.type;
     const patternGestureBase = isMain && !previewCapture && targetCanvas === canvasRef.current
-      && (intrType === 'move_hole' || intrType === 'pinch_hole') && layout !== AROUND
+      && (intrType === 'move_hole' || intrType === 'pinch_hole') && layout !== AROUND && !layerWant
       && !animRef.current && !photoRegion?.seamless && !regionColourActive.current && !regionSpatialActive.current
       && !isVideoEl(imageState.img) && selectedRegionPhotoRef.current === null && !baseSelected && !swapSource;
     const patternBaseKey = patternGestureBase
@@ -504,7 +465,17 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
       ctx.drawImage(patternBaseHit.canvas, 0, 0); ctx.restore();
     } else {
     /* 12/9 單一畫面模式：底色由原生鋪（網頁這層透明，只畫選取框等介面） */
-    if ((globalThis as any).__abaiLayerSolo?.(targetCanvas)) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height); ctx.restore(); }
+    if (layerWant) {
+      const X = (v: number) => scenePixelEdge(v, rasterX, -vp.x), Y = (v: number) => scenePixelEdge(v, rasterY, -vp.y);
+      const box = (x: number, y: number, w: number, h: number) => ({ l: X(x), t: Y(y), r: X(x + w), b: Y(y + h) });
+      const image = box(offs.ix, offs.iy, iw, ih), mask = maskW > 0 && maskH > 0 ? box(offs.mx, offs.my, maskW, maskH) : null;
+      (globalThis as any).__abaiLayerGround?.(targetCanvas, {
+        /* 遮罩沒有洞時底下不會有照片：直接鋪遮罩色，遮罩邊那半個像素也是同一個顏色 */
+        fills: [{ ...image, c: '#1A1A1A' }, ...(mask ? [{ ...mask, c: holes.length || layout === AROUND ? '#1A1A1A' : maskColor }] : [])],
+        bleed: !mask ? null : layout === AROUND ? { frame: image, limit: box(0, 0, offs.cw, offs.ch), pt: .5, over: true } : { frame: image, limit: mask, pt: 28 },
+      });
+    }
+    if (layerSolo) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height); ctx.restore(); }
     else {
     ctx.fillStyle = '#0A0A0A'; ctx.fillRect(0, 0, offs.cw, offs.ch);
     ctx.fillStyle = '#1A1A1A'; ctx.fillRect(offs.ix, offs.iy, iw, ih); ctx.fillRect(offs.mx, offs.my, maskW, maskH);
@@ -697,7 +668,7 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
       const onPx=Math.max(Math.abs(imageTransform.w),Math.abs(imageTransform.h))*s;
       /* 12/8：原生照片層會把這一格挖空、從原圖自己套色表畫 —— 網頁先不算這張照片的調節（實機每格白做 6ms）。
          真的要畫時（原生沒收下這一格）才當場算：paintPhotoRegion 先問原生，沒收才叫 lazyImg */
-      if(!capturingPhoto&&!photoRegion.seamless&&!hasBackdrop&&!regionPlacements.current&&layout!==AROUND&&photoRegion.photos.length>1&&
+      if(!capturingPhoto&&!photoRegion.seamless&&!hasBackdrop&&!regionPlacements.current&&(layerWant||layout!==AROUND&&photoRegion.photos.length>1)&&
         (globalThis as any).__abaiPhotoCellWillTake?.(targetCanvas,p)){
         let made:HTMLCanvasElement|HTMLImageElement|null|undefined;
         return {...p,lazyImg:()=>made===undefined?(made=fxCanvasOf({...p,id:`region-fx-${i}@${p.src}`,img:original}, isMain,onPx) as any):made};
@@ -750,8 +721,11 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
     })} : null;
     // 原圖貼圖不受預覽縮放影響，這個只有照片的背景在 GPU 上重建，不要每格上傳放大後的 2D 畫面。
     // 複雜、向量或圖案的場景照樣走一般合成器，邊緣絕不點陣化成較低密度的快照
+    /* 12/22：照片選中、正在拖動或縮放時也走這條（以前選中框是畫進畫布的，直接從照片畫會漏掉框，所以選中就退回「每一格把整張畫布搬進顯示卡」，
+       拖照片反而最慢；框早已改成上面那層向量線）。只有兩種情況照舊：正在調這張照片（內容每格在變，搬整張照片更貴）、
+       影片當底（每一格都是同一張畫布換內容，用「同一張＝沒變」判斷的話玻璃裡會停在第一格） */
     const maskPhotosReady=!photoRegion||(photoRegion.photos.every(p=>p.src&&decodedRegionPhotos.current.has(p.src))&&regionRects(photoRegion,iw,ih).length===photoRegion.photos.length);
-    const directMaskPhotos:BackdropPhotoLayer[]|null=isMain&&!previewCapture&&hasBackdrop&&maskPhotosReady&&layout!==AROUND&&(layout===FULL||patternType==='none'&&!maskImageState)&&!holes.length&&!animRef.current&&!regionHold.current?.active&&!swapSource&&!baseSelected&&selectedRegionPhotoRef.current===null&&!photoRegion?.seamless&&objects.every(o=>!o.below&&o.type==='shape'&&isBackdropMask(o.kind)&&o.kind!=='mask-frost-feather')?[]:null;
+    const directMaskPhotos:BackdropPhotoLayer[]|null=isMain&&!previewCapture&&hasBackdrop&&maskPhotosReady&&layout!==AROUND&&(layout===FULL||patternType==='none'&&!maskImageState)&&!holes.length&&!animRef.current&&!regionHold.current?.active&&!swapSource&&!basePhotoEditing&&!isVideoEl(imageState.img)&&!photoRegion?.seamless&&objects.every(o=>!o.below&&o.type==='shape'&&isBackdropMask(o.kind)&&o.kind!=='mask-frost-feather')?[]:null;
     const drawBase = (g: CanvasRenderingContext2D, img: any, x: number, y: number, w: number, h: number, allowDim = false, clip?:number[]) => {
       if(directMaskPhotos&&img===baseImg){
         const m=g.getTransform(),transform=(r:number[])=>[m.a*r[0]+m.e,m.d*r[1]+m.f,m.a*r[2],m.d*r[3]],multi=photoRegion&&(photoRegion.multi||photoRegion.photos.length>1);
@@ -778,7 +752,7 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
         if(regionForPaint!.seamless&&dim<0&&(globalThis as any).__abaiPhotoSeamSink?.(g,regionForPaint,x,y,w,h,clip)){
           if(g===ctx&&targetCanvas===canvasRef.current)creativeSeam.current.hide();
           const base=seamlessPhotoBase(regionForPaint!);
-          if(base&&base!==regionForPaint)paintPhotoRegion(g,regionForPaint!,regionDecoded,x,y,w,h,dim,regionForPaint!.photos.slice(2).map((_,i)=>i+2));
+          if(base&&base!==regionForPaint)paintPhotoRegion(g,regionForPaint!,regionDecoded,x,y,w,h,dim,regionForPaint!.photos.slice(2).map((_,i)=>i+2),clip);
           return;
         }
         /* 有遮罩時也走 GPU：照片先畫進主畫布、遮罩再取主畫布當底，看到的就是正確的照片。
@@ -789,7 +763,7 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
           // 拖滑桿（無縫、佔比…）的那幾格：GPU 那層直接疊在畫布底下顯示，不複製進 2D 畫布
           try{if(creativeSeam.current.present(g,regionForPaint!,regionDecoded,x,y,w,h,[bounds[0]*m.a+m.e,bounds[1]*m.d+m.f,bounds[2]*m.a,bounds[3]*m.d],[vp.w,vp.h],seamLiveRef.current&&!hasBackdrop)){
             const base=seamlessPhotoBase(regionForPaint!);
-            if(base&&base!==regionForPaint)paintPhotoRegion(g,regionForPaint!,regionDecoded,x,y,w,h,dim,regionForPaint!.photos.slice(2).map((_,i)=>i+2));
+            if(base&&base!==regionForPaint)paintPhotoRegion(g,regionForPaint!,regionDecoded,x,y,w,h,dim,regionForPaint!.photos.slice(2).map((_,i)=>i+2),clip);
             return;
           }}
           catch{creativeSeam.current.hide();}
@@ -798,17 +772,18 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
            上一次拖滑桿留下的那一層一定要收掉。iPhone 上那一層最後畫的是遮罩底下那份照片，
            主畫布在動畫中變透明時就從下面透出來 —— 看起來像下方多了一張一樣的圖。 */
         if(!creativeSeam.current.paint(g,regionForPaint!,regionDecoded,x,y,w,h,dim,isMain))
-          paintPhotoRegion(g, regionForPaint!, regionDecoded, x, y, w, h, dim);
+          paintPhotoRegion(g, regionForPaint!, regionDecoded, x, y, w, h, dim, undefined, clip);
       } else {
         const single = img === baseImg && regionForPaint?.photos.length === 1
           ? regionDecoded.get(regionForPaint.photos[0].src) || img : img;
-        if(isMain&&allowDim&&swapHoverRef.current?.kind==='region'&&swapHoverRef.current.index===0)drawDimmedPhoto(g,single,0,0,single.naturalWidth||single.width,single.naturalHeight||single.height,x,y,w,h);
-        else {
-          /* 原生照片層接手單張底圖（P4）：整張照片的位置＋裁切範圍交給原生，這一塊挖空 */
-          const onlyPhoto=img===baseImg&&regionForPaint?.photos.length===1?regionForPaint.photos[0]:null;
-          if(onlyPhoto&&(globalThis as any).__abaiPhotoCellSink?.(g,onlyPhoto,{sx:0,sy:0,sw:onlyPhoto.width,sh:onlyPhoto.height},x,y,w,h,clip))return;
-          drawCoveredPhoto(g,single,0,0,single.naturalWidth||single.width,single.naturalHeight||single.height,x,y,w,h,clip);
-        }
+        const dimOne=isMain&&allowDim&&swapHoverRef.current?.kind==='region'&&swapHoverRef.current.index===0;
+        /* 原生照片層接手單張底圖（P4）：整張照片的位置＋裁切範圍交給原生，這一塊挖空（變暗的那張只有整張由原生畫時才收） */
+        const onlyPhoto=img===baseImg&&regionForPaint?.photos.length===1?regionForPaint.photos[0]:null;
+        if(onlyPhoto&&(!dimOne||layerSolo)&&(globalThis as any).__abaiPhotoCellSink?.(g,onlyPhoto,{sx:0,sy:0,sw:onlyPhoto.width,sh:onlyPhoto.height},x,y,w,h,clip,dimOne))return;
+        /* 調節延後算的（原生原本要收、結果沒收）：現在才算 */
+        const shot=((onlyPhoto as any)?.lazyImg as (()=>any)|undefined)?.()||single;
+        if(dimOne)drawDimmedPhoto(g,shot,0,0,shot.naturalWidth||shot.width,shot.naturalHeight||shot.height,x,y,w,h);
+        else drawCoveredPhoto(g,shot,0,0,shot.naturalWidth||shot.width,shot.naturalHeight||shot.height,x,y,w,h,clip);
       }
     };
     const drawImg = (img: any, t: any, ox: number, oy: number, w: number, h: number, kk = 1, allowDim = false) => {
@@ -870,6 +845,17 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
       return cv;
     };
     const drawBackdropAround = () => {
+      if (layerWant) {
+        /* 整張由原生畫：直接畫在主畫布上（跟下面那張中繼畫布同一個位置），原生才收得到「墊在底下那份」在哪裡 */
+        const img = baseImg as any, t = imageTransform;
+        if (!img || !t) return;
+        const m = Math.max(maskW / Math.max(1, sw), maskH / Math.max(1, sh));
+        ctx.save();
+        ctx.beginPath(); ctx.rect(0, 0, offs.cw, offs.ch); ctx.clip();
+        drawBase(ctx, img, t.x * s * m, t.y * s * m, t.w * s * m, t.h * s * m, false, [0, 0, offs.cw, offs.ch]);
+        ctx.restore();
+        return;
+      }
       const bd = aroundBackdrop();
       if (!bd) return;
       ctx.save();
@@ -909,13 +895,18 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
       ctx.restore();
     };
     const drawCentreImage = () => {
+      layerPart(layout === AROUND ? 2 : 0);
       drawImg(baseImg as any, imageTransform, offs.ix, offs.iy, iw, ih, kIn, true);
+      layerPart(0);
       drawEmptyCellPrompts();
       /* 選取框一律由畫布上面那層向量線畫（見 utils/selectionFrame），不烘進畫布 —— 烘進去放大就糊、四邊粗細不一 */
     };
-    const drawBackdrop = () => (layout === AROUND
-      ? drawBackdropAround()
-      : drawImg(baseImg as any, imageTransform, offs.mx, offs.my, maskW, maskH));
+    const drawBackdrop = () => {
+      layerPart(1);
+      if (layout === AROUND) drawBackdropAround();
+      else drawImg(baseImg as any, imageTransform, offs.mx, offs.my, maskW, maskH);
+      layerPart(0);
+    };
 
     /* ── 連線 ────────────────────────────────────────────────────
        線跟圖案走完全同一條路：在遮罩上是挖穿的、在圖片上是遮罩色的實心線，
@@ -929,7 +920,10 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
     /* 浮動物件（圖片／文字）。順序就是陣列順序（後面的蓋前面的）；
        標了 below 的那些會被畫在「所有圖案之下」，見下面兩次呼叫。 */
     /* 物件繪製在 utils/collageObjectPaint.ts（原生共用同一份） */
-    const { drawObjects } = makeObjectPainter({ objects, isMain, waveObjectCanvasRef, vp, targetCanvas, ctx, animRef, swapHoverRef, aabbOf, s, backdropObjectTokens, backdropObjectSerial, imageState, backdropSceneFingerprint, photoRegion, compactSceneValue, maskScale, imageTransform, holes, objWarmStage, fxCanvasOf, objPlacement, polaPhotoRef, previewCapture, hideChromeRef, objPinchRef, editingFieldRef, editCaretRef, editingTextRef, objDragging, objPinching, symbolSizeTuningRef, motionTargetFlashRef, objStretching, tuningEdge, uiPx, shapeSel, fxTick, selectedObj, editingTextId, staticObjectTilesRef, directMaskPhotos });
+    /* 照片這一格是拿哪一份點陣圖畫的：剛匯入時先用原圖畫、準備好之後換成解好的點陣圖，兩者差 1～2 階；
+       沿用「底下沒變」的快取（玻璃底下、拖動時的底）要跟著換，不然玻璃裡外是兩份不同的照片 */
+    const photoDrawn = photoRegion ? photoRegion.photos.map(p => { const d = regionDecoded.get(p.src) as any, map = backdropObjectTokens.current; if (!d) return 0; if (!map.has(d)) map.set(d, ++backdropObjectSerial.current); return map.get(d); }).join(',') : '';
+    const { drawObjects } = makeObjectPainter({ photoDrawn, objects, isMain, waveObjectCanvasRef, vp, targetCanvas, ctx, animRef, swapHoverRef, aabbOf, s, backdropObjectTokens, backdropObjectSerial, imageState, backdropSceneFingerprint, photoRegion, compactSceneValue, maskScale, imageTransform, holes, objWarmStage, fxCanvasOf, objPlacement, polaPhotoRef, previewCapture, hideChromeRef, objPinchRef, editingFieldRef, editCaretRef, editingTextRef, objDragging, objPinching, symbolSizeTuningRef, motionTargetFlashRef, objStretching, tuningEdge, uiPx, shapeSel, fxTick, selectedObj, editingTextId, staticObjectTilesRef, directMaskPhotos });
 
     /* 標了 below 的物件插在「底圖鋪好之後、所有圖案之前」——
        所以圖片側的圖案會蓋在它上面，遮罩側則是被遮罩蓋住、只從洞裡透出來。
@@ -976,21 +970,19 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
     const liftPrefix=!maskPrefix&&isMain&&!previewCapture&&!directMaskPhotos&&movingIndex>=0&&!animRef.current&&!editingTextId&&!shapeSel&&!isVideoEl(imageState.img)&&!objects.some(v=>isVideoEl(v.img));
     /* 長按換照片時，手指懸停的那張照片要變暗：底層每一格都可能不同，不能沿用快取
        （貼圖的調整面板開著時會走這條快取，懸停在底圖上就不會變暗） */
-    const prefixCacheable=!tilePrefix&&(maskPrefix||liftPrefix)&&!regionHold.current?.active&&!swapHoverRef.current;
+    const prefixCacheable=(maskPrefix||liftPrefix)&&!regionHold.current?.active&&!swapHoverRef.current;
     debugSection('prepare');
     const prefixEnd=maskPrefix?aboveObjs.findIndex(o=>o.id===selectedObj&&isBackdropMask(o.kind)):liftPrefix?movingIndex:-1;
     const prefixAbove=prefixEnd>0?aboveObjs.slice(0,prefixEnd):[];
     // 即時滑桿和格子裡的裁切手勢會先更新 ref 再更新 React state，所以要算進照片實際的版本，
     // 不能只看最後一次提交的 render
     const livePhotoKey=JSON.stringify(photoRegion,compactSceneValue);
-    const prefixKey=prefixCacheable?`${backdropSceneFingerprint}|${livePhotoKey}|${[...belowObjs,...prefixAbove].map(item=>{const tokens=backdropObjectTokens.current;if(!tokens.has(item))tokens.set(item,++backdropObjectSerial.current);return tokens.get(item);}).join(',')}|${s}|${vp.x},${vp.y}|${targetCanvas.width}x${targetCanvas.height}`:'';
+    /* 照片由誰畫也要算進鑰匙：網頁自己畫照片時拍的底，不能貼給「照片交給原生」的那一格（反過來也是） */
+    const prefixKey=prefixCacheable?`${(globalThis as any).__abaiLayerMode?.(targetCanvas)??''}|${backdropSceneFingerprint}|${livePhotoKey}|${photoDrawn}|${[...belowObjs,...prefixAbove].map(item=>{const tokens=backdropObjectTokens.current;if(!tokens.has(item))tokens.set(item,++backdropObjectSerial.current);return tokens.get(item);}).join(',')}|${s}|${vp.x},${vp.y}|${targetCanvas.width}x${targetCanvas.height}`:'';
     const cachedPrefix=prefixCacheable&&backdropPrefix.current?.key===prefixKey?backdropPrefix.current:null;
     if(cachedPrefix){
+      (globalThis as any).__abaiLayerKeep?.(targetCanvas);   // 照片這一格沒重畫也沒變：原生維持手上那份
       ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalCompositeOperation='copy';ctx.drawImage(cachedPrefix.canvas,0,0);ctx.restore();
-    }else if(tilePrefix){
-      ctx.save();ctx.setTransform(rasterX,0,0,rasterY,-vp.x,-vp.y);ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';
-      stableScene.current.paint(ctx,stableScene.current.key,offs.cw,offs.ch);ctx.restore();
-      regionColour.current?.hide();creativeSeam.current?.hide();if(regionSpatial.current?.shown)regionSpatial.current.shown.style.display='none';
     }else if (layout === FULL) {
       /* 滿版本身沒有遮罩區，但仍保留「圖案」層。圖案直接使用圖片側既有
          的同一支繪製器覆在底圖上，數量、位置、動畫、發光與其他排版一致；
@@ -1030,7 +1022,7 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
       backdropPrefix.current={key:prefixKey,canvas:prefix};
     }
 
-    drawObjects(tilePrefix||aboveObjs.slice(prefixAbove.length));
+    drawObjects(aboveObjs.slice(prefixAbove.length));
 
     /* ── 歷史紀錄的縮圖，就在這一行拍 ────────────────────────────────
        這裡是「成品都畫完了、選取框還沒畫上去」的唯一一個時間點 ——
@@ -1041,17 +1033,6 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
        所以底圖愈大等愈久。現在畫面每畫一次就順手留一張，返回鍵那一下
        手上已經有圖了，一格都不用再算。
        0.4 秒才留一次，播影片時多出來的成本可以忽略（實測一次約 2 毫秒）。 */
-    // 留一張整張成品給「預覽縮放手勢」用（見上面 pinchSnap）。只在重的場景、而且畫的是完整一頁
-    // （沒有放大裁窗）的靜止畫面時才留：遮罩，以及無縫拼圖 —— 無縫每畫一格都要跑一次 GPU 合成再讀回，
-    // 縮放手勢期間每一格重畫就是「開了無縫之後放大縮小很卡」。手放開後照新倍率畫清楚一次。
-    const heavyForPinch=hasBackdrop||!!(photoRegion?.seamless&&photoRegion.photos.length>1);
-    if(targetCanvas===canvasRef.current&&!previewCapture&&!windowed&&sceneIsStatic&&heavyForPinch&&!viewMovingNow&&targetCanvas.width>1){
-      const snap=pinchSnapRef.current?.canvas||document.createElement('canvas');
-      if(snap.width!==targetCanvas.width)snap.width=targetCanvas.width;if(snap.height!==targetCanvas.height)snap.height=targetCanvas.height;
-      const sg=get2dWide(snap);
-      if(sg){sg.setTransform(1,0,0,1,0,0);sg.globalCompositeOperation='copy';sg.drawImage(targetCanvas,0,0);sg.globalCompositeOperation='source-over';pinchSnapRef.current={key:liveSceneKey,canvas:snap};}
-    }else if(!heavyForPinch&&pinchSnapRef.current&&targetCanvas===canvasRef.current){pinchSnapRef.current.canvas.width=pinchSnapRef.current.canvas.height=1;pinchSnapRef.current=null;}
-
     // 對齊輔助是場景上方有動畫的 SVG，虛線的相位在動時絕不能重畫原圖或羽化畫布
 
     /* 有造型的圖片仍沿著造型本身描框；一般矩形框與底圖虛線框改由畫布上方

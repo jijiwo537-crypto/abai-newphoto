@@ -3530,7 +3530,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
               x="0" y="0" width="100%" height="100%"
               fill="none" stroke="#ffffff"
               style={{ strokeWidth: `calc(var(--layout-grid-stroke, 1px) * ${crispStroke(image.sym ? 0.5 : image.shape === 'line' ? 0.55 : image.shape ? 1.05 : 0.75)})` }}
-              ref={snapFrame} data-frame-snap={axisAligned(image.rotation) ? 'on' : 'off'}
+              ref={el => snapFrame(el)} data-frame-snap={axisAligned(image.rotation) ? 'on' : 'off'}
               /* 拍立得：選取框是虛線（跟圖案的選取框同款） */
               {...(image.shape === 'frame-polaroid' ? { 'data-frame-w': frameRect.width, 'data-frame-h': frameRect.height, strokeDasharray: frameDash(frameRect.width * kNow, frameRect.height * kNow, 4, 1 / kNow) } : null)}
             />
@@ -6855,14 +6855,16 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       這跟創意拼圖的 viewT.tx 一樣，只負責位置，不參與縮放與光柵化。 */
   const stripSubpixelXRef = useRef(0);
   const stripLayoutFractionRef = useRef({x:0,y:0});
-  const applyStripPose = useCallback((k:number) => {
+  const applyStripPose = useCallback((k:number,snap=true) => {
     const col=pagesColRef.current,chrome=chromeLayerRef.current;
     const fraction=stripLayoutFractionRef.current;
     const x=fraction.x+stripSubpixelXRef.current*k;
     // 整個手勢都用同一個 2D 仿射變換。捲動取整跨過零時在 scale() 和 translate3d()+scale() 之間切換，
     // WebKit 會把整條升降圖層，縮放到一半點陣化就失效了
     if(col)col.style.transform=`translate(${x}px, ${fraction.y}px) scale(${k})`;
-    if(chrome){chrome.style.left='0px';chrome.style.top='0px';chrome.style.transform=`translate(${x/k}px, ${fraction.y/k}px)`;}
+    /* 外框層只用排版定位（left／top），不能用 transform：外層只要有帶小數的 translate，
+       WebKit 就把裡面的線畫在小數位置，一條線糊成三個像素（Mac 本機 WebKit 實測：放大過就全部糊） */
+    if(chrome){chrome.style.transform='';chrome.style.left=`${x/k}px`;chrome.style.top=`${fraction.y/k}px`;if(snap)snapFrames(chrome);}
   },[]);
   const kAnimRef = useRef<{
     from: number; to: number; t0: number; fromTop: number; toTop: number;
@@ -6955,8 +6957,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       chrome.style.width = `${n * pw}px`;
       chrome.style.height = `${previewHRef.current}px`;
     }
-    applyStripPose(k);
-    if (chrome && !liveTransform) snapFrames(chrome);
+    applyStripPose(k,!liveTransform);   // 縮放途中呼叫的人調完捲動位置會再叫一次 applyStripPose，那次才對齊
     if(!liveTransform)col?.dispatchEvent(new Event('abai-preview-transform'));
   }, [applyStripPose]);
 
@@ -13627,6 +13628,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                     <div data-layout-chrome-motion={layout.id} className="absolute inset-0 pointer-events-none" style={{ transformOrigin: '50% 50%' }}>
                                     {/* 選取框跟一般圖片同款：細白線 + 陰影 */}
                                     <div
+                                      data-frame-line
                                       className="absolute inset-0 pointer-events-none z-[55] border-solid border-white/95"
                                       style={{
                                         borderWidth: 0,
@@ -13792,7 +13794,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                         overflow: 'visible',
                                       }}>
                                         <rect width="100%" height="100%" rx={cr > 0 ? cr + .5 / kF : 0} fill="none" stroke="white"
-                                          ref={snapFrame} data-frame-snap={axisAligned(layout.t?.rot) ? 'on' : 'off'} data-frame-w={fw} data-frame-h={fh} data-frame-r={cr} strokeDasharray={frameDash(fw * kF, fh * kF, 4, 1 / kF, cr * kF)}
+                                          ref={el => snapFrame(el)} data-frame-snap={axisAligned(layout.t?.rot) ? 'on' : 'off'} data-frame-w={fw} data-frame-h={fh} data-frame-r={cr} strokeDasharray={frameDash(fw * kF, fh * kF, 4, 1 / kF, cr * kF)}
                                           style={{ strokeWidth: 'var(--layout-grid-stroke, 1px)' }} />
                                       </svg>
                                     </div>
@@ -14339,7 +14341,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                     // 填滿頁面的照片的白色選取框不能在內容開始過渡時在頁面周圍閃一下。子元素明確設了 visibility:visible，
                     // 會蓋過繼承的 hidden，所以模式過渡期間直接拿掉整個介面繪製的子樹
                     display: pagesMode || pagesVisual ? 'none' : undefined,
-                    left: stripSubpixelXRef.current,
+                    left: 0,   // 真正的位置只由 applyStripPose 寫，這裡固定不變 React 才不會蓋掉
                     top: 0,
                     width: `${pages.length * previewW}px`,
                     height: `${previewH}px`,

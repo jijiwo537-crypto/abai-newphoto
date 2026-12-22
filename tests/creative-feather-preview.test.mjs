@@ -20,11 +20,15 @@ test('creative feather input retains original physical-pixel quality without rea
  const range=read('components/RegionLiveRange.tsx');
  assert.match(range,/onPointerUp=\{finish\} onPointerCancel=\{finish\}/);
 });
-test('pinch uses a single full frame when leaving a partial viewport and settles at view density',()=>{
+test('pinch only moves one matrix: no repaint, no relayout, held and released are the same state',()=>{
  const c=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
  assert.match(c,/liveViewPaintRef.current = baseCss && imageState/);
- assert.match(c,/frame.style.width=`\$\{baseCss.w\*next.k\}px`/);
- assert.match(c,/const fullOnce=partialDrawn\|\|wmPinch;\s*const scale=fitScale\(baseCss.w,cs.w,fitDensity\(\)\?1:fullOnce\?Math.min\(next.k,wmPinch\?2:1\):next.k\)/);
+ // 縮放只寫一個矩陣；一張圖模式在任何重畫之前就 return（唯一例外：剛從局部畫布換過來，先補畫整張一次）
+ const live=c.slice(c.indexOf('liveViewPaintRef.current = baseCss && imageState'));
+ const fit=live.slice(live.indexOf('if(fitDensity()){'),live.indexOf('let camOk='));
+ assert.match(fit,/placeFrame\(next,true\);pinchCamRef\.current=\{k:1\};L\?\.track\(\);[\s\S]*return;\s*\}\s*$/);
+ assert.equal((fit.match(/renderToCanvasRef\.current\(/g)||[]).length,1);
+ assert.match(c,/translate\(\$\{baseCss\.w \* \(1 - k\) \/ 2\}px, \$\{baseCss\.h \* \(1 - k\) \/ 2\}px\) scale\(\$\{k\}\)/);
  assert.match(c,/const scale=fitScale\(baseCss.w,cs.w,fitDensity\(\)\?1:viewT.k\)/);
  assert.match(c,/renderToCanvasRef.current\(canvas,scale\)/);
  assert.match(c,/const handlePointerUp[\s\S]*?flushView\(true\)/);

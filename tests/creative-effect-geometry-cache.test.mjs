@@ -129,7 +129,10 @@ test('every preview layer shares one exact integer-raster to continuous-scene ma
  assert.match(collage,/rasterX=isMain\?tW\/offs.cw:1/);
  assert.match(collage,/vp.x\/tW\*100/);
  assert.match(collage,/backingW\/tW\*100/);
- assert.equal((collage.match(/setTransform\(rasterX, 0, 0, rasterY, -vp.x, -vp.y\)/g)||[]).length,3);
+ // 主場景一處；遮罩上層的洞「沿用上次的」和「剛畫好的」都走同一支 paste（第十九輪合成一支）
+ assert.equal((collage.match(/setTransform\(rasterX, 0, 0, rasterY, -vp.x, -vp.y\)/g)||[]).length,2);
+ assert.match(collage,/hit\.key === sigTop\) \{ paste\(hit\.c, hit\.rx, hit\.ry, hit\.rw, hit\.rh\); return; \}/);
+ assert.match(collage,/paste\(topCv, rx0, ry0, rw0, rh0\);/);
  assert.match(collage,/selectedKey===null\|\|!objEditImage\)return/);
  for(const logical of [1000.001,1000.49,1000.99,1307.111,1703.73]){
   const raster=Math.floor(logical),css=358.7;
