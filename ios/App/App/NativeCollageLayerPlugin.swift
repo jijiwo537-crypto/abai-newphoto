@@ -33,6 +33,8 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     struct Cell: Equatable { let path: String; let rect: CGRect; let place: CGRect; var cube: String? = nil; var gcube: String? = nil; var optics: [String: Double]? = nil; var seam: Seam? = nil
         /// 12/9 單一畫面模式：選中一張時其他照片變暗（網頁以前自己畫暗的那張）
         var dim = false
+        /// 12/21 第十九輪（創意拼圖整張由原生畫）：0＝中間那張、1＝墊在遮罩底下的、2＝四周包圍疊在遮罩上面的中間那張
+        var part = 0
         /// 這張照片自己的特效（柔光／光暈／朦朧）光暈層的鍵：同一張照片、同一組色表＋特效共用
         var opticsKey: String? { optics.map { o in [path, cube ?? "", gcube ?? ""].joined(separator: "|") + "|" + o.keys.sorted().map { "\($0)=\(o[$0]!)" }.joined(separator: ",") } }
     }
@@ -373,6 +375,21 @@ final class FilmBox { var cg: CGImage? }
     }
     /// 12/9 單一畫面模式：拼圖畫布本身的底色（網頁那層變透明、只剩選取框等介面），畫在照片底下、裁到預覽框
     var solid: (rect: CGRect, color: CIColor)? = nil
+    /// 12/21 第十九輪：拼圖畫布底色上面的底色塊（圖片區、遮罩區；先畫的在前）。空格子、遮罩底下看到的就是它，跟網頁、成品同一套顏色
+    var fills: [(rect: CGRect, color: CIColor)] = []
+    /// 中間那張照片往外多畫的範圍：frame＝圖片區、limit＝可以多畫到哪裡（上面一定有網頁不透明的遮罩蓋著）、pt＝最多幾點。
+    /// 拉佔比時網頁的遮罩邊先動、原生慢一格，露出的是照片的延伸，不是一條黑縫；over＝中間那張疊在遮罩上面（四周包圍）
+    struct Bleed: Equatable { var frame: CGRect; var limit: CGRect; var pt: CGFloat; var over: Bool }
+    var bleed: Bleed? = nil
+    static func sameFills(_ a: [(rect: CGRect, color: CIColor)], _ b: [(rect: CGRect, color: CIColor)]) -> Bool {
+        a.count == b.count && zip(a, b).allSatisfy { $0.rect == $1.rect && $0.color == $1.color }
+    }
+    /// 中間那張的每一格，貼著圖片區外緣的那幾邊往外延伸（裡面相鄰格子的邊不動）
+    static func bleedRect(_ clip: CGRect, frame: CGRect, limit: CGRect, by m: CGFloat) -> CGRect {
+        let l = clip.minX <= frame.minX + 1.5 ? clip.minX - m : clip.minX, r = clip.maxX >= frame.maxX - 1.5 ? clip.maxX + m : clip.maxX
+        let b = clip.minY <= frame.minY + 1.5 ? clip.minY - m : clip.minY, t = clip.maxY >= frame.maxY - 1.5 ? clip.maxY + m : clip.maxY
+        return CGRect(x: l, y: b, width: r - l, height: t - b).intersection(limit)
+    }
     /// 預覽框在畫面上的範圍（CSS 點）。12/7 使用者回報：放大時 App 最頂端看得到預覽 —— 原生層鋪滿整個畫面、照片只照格子裁，
     /// 放大後格子超出預覽框，從網頁透明的地方（頂端）露出來。照片一律再裁到預覽框裡；底色（backs）不受影響
     var viewClip: CGRect? { didSet { if viewClip != oldValue { setNeedsDisplay() } } }
@@ -513,14 +530,14 @@ final class FilmBox { var cg: CGImage? }
     func contentSig() -> String {
         guard let s = sceneRect, s.width > 0, !cells.isEmpty else { return "" }
         var seen = Set<String>(), p = String(format: "%.1f|", contentScaleFactor)
-        for c in cells.sorted(by: { $0.path < $1.path }) where seen.insert(c.path).inserted { p += c.path + "|" + (c.cube ?? "") + "|" + (c.gcube ?? "") + "|" + (c.opticsKey ?? "") + "|\(c.dim)|\(c.seam?.g ?? -1);" }
-        p += "|" + (spatial?.key ?? "") + "|" + (solid.map { "\($0.color)" } ?? "")
+        for c in cells.sorted(by: { ($0.path, $0.part) < ($1.path, $1.part) }) where seen.insert("\(c.part)|\(c.path)").inserted { p += "\(c.part)|" + c.path + "|" + (c.cube ?? "") + "|" + (c.gcube ?? "") + "|" + (c.opticsKey ?? "") + "|\(c.dim)|\(c.seam?.g ?? -1);" }
+        p += "|" + (spatial?.key ?? "") + "|" + (solid.map { "\($0.color)" } ?? "") + fills.map { "\($0.color)" }.joined(separator: ",")
         return p
     }
     func normPlaces() -> [String: CGRect] {
         guard let s = sceneRect, s.width > 0 else { return [:] }
         var m: [String: CGRect] = [:]
-        for c in cells { m[c.path] = CGRect(x: (c.place.minX - s.minX) / s.width, y: (c.place.minY - s.minY) / s.width, width: c.place.width / s.width, height: c.place.height / s.width) }
+        for c in cells { m["\(c.part)|\(c.path)"] = CGRect(x: (c.place.minX - s.minX) / s.width, y: (c.place.minY - s.minY) / s.width, width: c.place.width / s.width, height: c.place.height / s.width) }
         return m
     }
     var lastPlaces: [String: CGRect] = [:], backdropFresh = false
@@ -629,6 +646,8 @@ final class FilmBox { var cg: CGImage? }
        每張照片只留一階（跟畫面大小差不多，記憶體很小）；照片換新版本時一起換 */
     private var levels: [String: (side: Int, level: Int, bytes: Int, image: CIImage)] = [:]
     private var lastScale: [String: CGFloat] = [:]
+    /// 同一張照片用兩種大小畫時，第二種大小的那一階（鍵的結尾）
+    private static let secondSlot = "\u{1}2"
     /// 那一階直接在這一格的 GPU 指令裡用 Lanczos 畫進一張 GPU 貼圖（不讀回 CPU、不再上傳），之後每格直接取用
     private func buildLevel(_ path: String, _ d: (side: Int, image: CIImage), _ level: Int, _ buffer: MTLCommandBuffer) -> CIImage? {
         let e = d.image.extent, scale = pow(0.5.squareRoot(), Double(level))
@@ -863,8 +882,10 @@ final class FilmBox { var cg: CGImage? }
         let cells: [Cell] = axf.map { x in self.cells.map { c in
             var m = Cell(path: c.path, rect: c.rect.applying(x), place: c.place.applying(x), cube: c.cube, gcube: c.gcube, optics: c.optics,
                          seam: c.seam.map { s in Seam(g: s.g, box: s.box.applying(x), left: s.left * x.a, top: s.top * x.d, right: s.right * x.a, bottom: s.bottom * x.d) })
-            m.dim = c.dim; return m } } ?? self.cells
+            m.dim = c.dim; m.part = c.part; return m } } ?? self.cells
         let solid = axf.flatMap { x in self.solid.map { (rect: $0.rect.applying(x), color: $0.color) } } ?? self.solid
+        let fills = axf.map { x in self.fills.map { (rect: $0.rect.applying(x), color: $0.color) } } ?? self.fills
+        let bleed = axf.flatMap { x in self.bleed.map { Bleed(frame: $0.frame.applying(x), limit: $0.limit.applying(x), pt: $0.pt, over: $0.over) } } ?? self.bleed
         let canvasRect = axf.flatMap { x in self.canvasRect.map { $0.applying(x) } } ?? self.canvasRect
         /* 12/8 專業測試：拿畫面緩衝要等多久（拿不到會卡住主執行緒，App 整個畫面跟著掉格） */
         /* 12/16 re109～111：畫面緩衝改在背景執行緒拿（專業 App 的做法）—— 主執行緒永遠不等緩衝，
@@ -883,6 +904,16 @@ final class FilmBox { var cg: CGImage? }
             if let vc = viewClip { r = r.intersection(CGRect(x: vc.minX * k, y: ds.height - vc.maxY * k, width: vc.width * k, height: vc.height * k)) }
             if !r.isNull, r.width > 0, r.height > 0 { out = CIImage(color: so.color).cropped(to: r).composited(over: out) }
         }
+        /* 點 → 像素（y 翻成由下往上），邊對到像素格：跟照片的格子同一條規則，底色塊和照片之間不會隔一個像素 */
+        func snapped(_ q: CGRect) -> CGRect {
+            let l = Self.pixelEdge(q.minX * k), r = Self.pixelEdge(q.maxX * k), t = Self.pixelEdge(q.minY * k), b = Self.pixelEdge(q.maxY * k)
+            return CGRect(x: l, y: ds.height - b, width: max(0, r - l), height: max(0, b - t))
+        }
+        for f in fills {
+            var r = snapped(f.rect)
+            if let vc = viewClip { r = r.intersection(CGRect(x: vc.minX * k, y: ds.height - vc.maxY * k, width: vc.width * k, height: vc.height * k)) }
+            if !r.isNull, r.width > 0, r.height > 0 { out = CIImage(color: f.color).cropped(to: r).composited(over: out) }
+        }
         var ready = !spatialPending
         /* 有整體特效：照片先合成一張（格子以外透明），套完光暈層再照格子裁回來 */
         let sp = spatial
@@ -895,22 +926,23 @@ final class FilmBox { var cg: CGImage? }
             if sp != nil { photos = img.clampedToExtent().cropped(to: clip).composited(over: photos); clips.append(clip) }
             else { out = img.clampedToExtent().cropped(to: clip).composited(over: out) }
         }
+        var placedCells: [(img: CIImage, clip: CGRect, part: Int)] = [], seamGroups = 0
         /* 無縫的一組：每張照片畫好就加進加權和；整組都畫好了才放上去（少一張就整組不放、這次不算畫好） */
-        var seamAcc: (g: Int, sum: CIImage, cov: CIImage, clip: CGRect, total: Int, ok: Int)? = nil
+        var seamAcc: (g: Int, sum: CIImage, cov: CIImage, clip: CGRect, total: Int, ok: Int, part: Int)? = nil
         let zero = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 1)).cropped(to: CGRect(origin: .zero, size: ds))
         func flushSeam() {
             guard let a = seamAcc else { return }
             seamAcc = nil
-            if a.ok == a.total, let k = Self.seamDiv, let res = k.apply(extent: a.clip, arguments: [a.sum, a.cov]) { place(res, a.clip) } else { ready = false }
+            /* 12/21：跟一般照片排在同一串照順序畫（四周包圍：墊底的先、中間那張後），往外多畫的那圈也有它 */
+            if a.ok == a.total, let k = Self.seamDiv, let res = k.apply(extent: a.clip, arguments: [a.sum, a.cov]) { placedCells.append((res, a.clip, a.part)); seamGroups += 1 } else { ready = false }
         }
-        var placedCells: [(CIImage, CGRect)] = []
-        var directCells = 0   // 特效照片直接畫上去的張數（錄影紀錄用）
         var missDec = 0, missCube = 0, missFx = 0
+        var firstScale: [String: CGFloat] = [:], usedSecond = false
         for c in cells {
             if let a = seamAcc, c.seam?.g != a.g { flushSeam() }
             if let sm = c.seam {
                 let l = Self.pixelEdge(c.rect.minX * k), r = Self.pixelEdge(c.rect.maxX * k), t = Self.pixelEdge(c.rect.minY * k), b = Self.pixelEdge(c.rect.maxY * k)
-                if seamAcc == nil { seamAcc = (sm.g, zero, zero, CGRect(x: l, y: ds.height - b, width: r - l, height: b - t), 0, 0) }
+                if seamAcc == nil { seamAcc = (sm.g, zero, zero, CGRect(x: l, y: ds.height - b, width: r - l, height: b - t), 0, 0, c.part) }
                 seamAcc!.total += 1
             }
             ensureDecoded(c)
@@ -966,8 +998,8 @@ final class FilmBox { var cg: CGImage? }
                 let t = Self.pixelEdge(c.rect.minY * k), b = Self.pixelEdge(c.rect.maxY * k)
                 let clip = CGRect(x: l, y: ds.height - b, width: r - l, height: b - t)
                 if clip.width > 0, clip.height > 0 {
-                    /* 12/10：特效照片也要跟一般照片一樣，選中別張時變暗 */
-                    place(c.dim ? Self.dimmed(placed) : placed, clip); directCells += 1
+                    /* 12/10：特效照片也要跟一般照片一樣，選中別張時變暗。12/21：跟一般照片排在一起照順序畫（以前先畫，四周包圍時中間那張會被墊底的蓋住） */
+                    placedCells.append((c.dim ? Self.dimmed(placed) : placed, clip, c.part))
                 }
                 continue
             }
@@ -979,8 +1011,12 @@ final class FilmBox { var cg: CGImage? }
             /* 12/12 捏合卡頓（實機一格 60～80ms）：倍率在 0.71～0.75 之間、或放大時該做的那一階是 0 時，金字塔不提供，
                以前每格都對整張原圖做 Lanczos（CPU 排程＋GPU 都重）。倍率正在變的那幾格改用線性縮（不到 1.41 倍、手在動看不出來），
                停下來那一格照舊高品質 */
-            let zooming = lastScale[c.path].map { abs($0 - smax) > smax * 0.001 } ?? false
-            let picked = level > 0 ? pickLevel(c.path, d, smax, buffer) : nil
+            /* 同一張照片畫兩次（中間那張＋墊在遮罩底下的）：大小一樣就共用同一階；不一樣（四周包圍：底下那張放大鋪滿）各留一階，
+               不然兩邊每一格輪流重做 */
+            var lk = c.path
+            if let f0 = firstScale[c.path] { if abs(f0 - smax) > f0 * 0.001 { lk = c.path + Self.secondSlot; usedSecond = true } } else { firstScale[c.path] = smax }
+            let zooming = lastScale[lk].map { abs($0 - smax) > smax * 0.001 } ?? false
+            let picked = level > 0 ? pickLevel(lk, d, smax, buffer) : nil
             levelMs += (CACurrentMediaTime() - lt0) * 1000
             if level > 0, var li = picked {
                 for cube in chain { li = ABAIImageCore.apply(cube: cube, to: li) }
@@ -1048,9 +1084,12 @@ final class FilmBox { var cg: CGImage? }
             guard clip.width > 0, clip.height > 0 else { continue }
             /* 單一畫面模式：選中別張時這張變暗（跟網頁一樣蓋 65% 黑） */
             let shown = c.dim ? Self.dimmed(img) : img
-            placedCells.append((shown, clip))
+            placedCells.append((shown, clip, c.part))
         }
         flushSeam()
+        if !usedSecond, levels.keys.contains(where: { $0.hasSuffix(Self.secondSlot) }) {   // 離開四周包圍：墊底那一階放掉
+            levels = levels.filter { !$0.key.hasSuffix(Self.secondSlot) }; lastScale = lastScale.filter { !$0.key.hasSuffix(Self.secondSlot) }
+        }
         if moving || maskedMargin > 0, sp == nil, let cr = canvasRect {
             let margin: CGFloat = 28
             let m = margin * k
@@ -1063,7 +1102,7 @@ final class FilmBox { var cg: CGImage? }
             let picture = sceneRect ?? cr
             let picturePx = CGRect(x: picture.minX * k, y: ds.height - picture.maxY * k,
                                    width: picture.width * k, height: picture.height * k)
-            for (img, clip) in placedCells {
+            for (img, clip, _) in placedCells {
                 let extensionRect = clip.insetBy(dx: -m, dy: -m).intersection(canvasPx)
                 guard !extensionRect.isEmpty else { continue }
                 if moving {
@@ -1078,7 +1117,20 @@ final class FilmBox { var cg: CGImage? }
         // A skipped cell would expose the empty background. Keep the last drawable
         // until the cube or effect completion requests a complete replacement.
         if missFx > 0 { Self.dbgInc("holdIncomplete"); return }
-        for (img, clip) in placedCells { place(img, clip) }
+        /* 單一畫面模式：中間那張先往遮罩底下多畫一圈（見 Bleed）。順序：底色 → 多畫的那圈 → 墊在遮罩底下的 → 中間那張；
+           四周包圍是中間那張疊在上面，多畫的那圈排在墊底的後面 */
+        let extra: [(img: CIImage, clip: CGRect)] = sp == nil ? (bleed.map { bl in
+            let fr = snapped(bl.frame), lim = snapped(bl.limit)
+            return placedCells.filter { $0.part != 1 }.map { (img: $0.img, clip: Self.bleedRect($0.clip, frame: fr, limit: lim, by: (bl.pt * k).rounded(.up))) }.filter { !$0.clip.isNull && !$0.clip.isEmpty }
+        } ?? []) : []
+        if bleed?.over == true {
+            for c in placedCells where c.part == 1 { place(c.img, c.clip) }
+            for e in extra { place(e.img, e.clip) }
+            for c in placedCells where c.part != 1 { place(c.img, c.clip) }
+        } else {
+            for e in extra { place(e.img, e.clip) }
+            for c in placedCells { place(c.img, c.clip) }
+        }
         ABAIStage.value = "原生照片層 draw：光暈層"
         if let sp = sp, !clips.isEmpty {
             let shown = Self.applyOptics(photos, sp, k: k, height: ds.height) ?? photos
@@ -1118,7 +1170,7 @@ final class FilmBox { var cg: CGImage? }
         /* 12/10 使用者回報「照片之間很細的縫」：錄影時檢查相鄰照片的像素範圍有沒有隔 1～2 像素（應該剛好接上） */
         var seamGaps = 0
         if Self.presentLogOn {
-            let cl = placedCells.map { $0.1 }
+            let cl = placedCells.map { $0.clip }
             for i in 0..<cl.count { for j in 0..<cl.count where i != j {
                 let a = cl[i], b = cl[j]
                 let dx = b.minX - a.maxX, dy = b.minY - a.maxY
@@ -1126,7 +1178,7 @@ final class FilmBox { var cg: CGImage? }
                 if dy > 0.5, dy < 2.5, min(a.maxX, b.maxX) - max(a.minX, b.minX) > 4 { seamGaps += 1 }
             } }
         }
-        let cubeSig = Self.presentLogOn ? "畫\(placedCells.count + directCells + cells.filter { $0.seam != nil }.count)/\(cells.count) 缺圖\(missDec) 缺色表\(missCube)" + (seamGaps > 0 ? " 縫\(seamGaps / 2)" : "") + (moving ? " 移動" : "") + "|" + cells.map { $0.cube ?? "-" }.joined(separator: ",") : ""
+        let cubeSig = Self.presentLogOn ? "畫\(placedCells.count - seamGroups + cells.filter { $0.seam != nil }.count)/\(cells.count) 缺圖\(missDec) 缺色表\(missCube)" + (seamGaps > 0 ? " 縫\(seamGaps / 2)" : "") + (moving ? " 移動" : "") + "|" + cells.map { $0.cube ?? "-" }.joined(separator: ",") : ""
         if !viaTxn && pendingSoloFrames == 0 {
             (layer as? CAMetalLayer)?.presentsWithTransaction = false
         }
@@ -1426,6 +1478,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             var cell = ABAICollageLayerView.Cell(path: p, rect: CGRect(x: l, y: t, width: r - l, height: b - t), place: CGRect(x: ix, y: iy, width: iw, height: ih), cube: o["cube"] as? String, gcube: o["gcube"] as? String, optics: optics, seam: seam)
             cell.dim = (o["dim"] as? Bool) ?? false
+            cell.part = (o["part"] as? NSNumber)?.intValue ?? 0
             return cell
 
         }
@@ -1473,6 +1526,21 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 solid = (CGRect(x: l, y: t, width: r - l, height: b - t), CIColor(red: cr / 255, green: cg / 255, blue: cb / 255, alpha: 1, colorSpace: ABAIImageCore.sRGB) ?? CIColor(red: cr / 255, green: cg / 255, blue: cb / 255))
             }
         }
+        /* 12/21 第十九輪：底色塊、照片可以多畫的範圍（見 ABAICollageLayerView.fills／bleed） */
+        let fills: [(rect: CGRect, color: CIColor)] = (call.getArray("fills") as? [[String: Any]] ?? []).compactMap { o in
+            func d(_ k: String) -> CGFloat? { (o[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
+            guard let l = d("l"), let t = d("t"), let r = d("r"), let b = d("b"), let cr = d("cr"), let cg = d("cg"), let cb = d("cb"), r > l, b > t else { return nil }
+            return (CGRect(x: l, y: t, width: r - l, height: b - t), CIColor(red: cr / 255, green: cg / 255, blue: cb / 255, alpha: 1, colorSpace: ABAIImageCore.sRGB) ?? CIColor(red: cr / 255, green: cg / 255, blue: cb / 255))
+        }
+        var bleed: ABAICollageLayerView.Bleed? = nil
+        if let bo = call.getObject("bleed") {
+            func d(_ k: String) -> CGFloat? { (bo[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
+            if let l = d("l"), let t = d("t"), let r = d("r"), let b = d("b"), let fl = d("fl"), let ft = d("ft"), let fr = d("fr"), let fb = d("fb"), let pt = d("pt"),
+               r > l, b > t, fr > fl, fb > ft, pt > 0 {
+                bleed = .init(frame: CGRect(x: fl, y: ft, width: fr - fl, height: fb - ft), limit: CGRect(x: l, y: t, width: r - l, height: b - t), pt: min(28, pt), over: (bo["over"] as? Bool) ?? false)
+            }
+        }
+        let whole = call.getBool("whole") ?? false
         var canvasRect: CGRect? = nil
         if let co = call.getObject("canvas") {
             func d(_ k: String) -> CGFloat? { (co[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
@@ -1518,7 +1586,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             if let a = anim { v.anim = a } else if animStop { v.anim = nil }
             if v.anim != nil { v.resetCompositor(); (v.layer as? CAMetalLayer)?.presentsWithTransaction = false }   // 過場動畫自己算位置、直接上屏：不能留著合成器的位移   // 12/14：停掉動畫跟新位置同一則生效
             v.maskedMargin = min(28, max(0, CGFloat(call.getDouble("maskedMargin") ?? 0)))
-            var cells = cells, solid = solid, backs = backs, canvasRect = canvasRect, sceneRect = sceneRect, viewClip = viewClip
+            var cells = cells, solid = solid, backs = backs, canvasRect = canvasRect, sceneRect = sceneRect, viewClip = viewClip, fills = fills, bleed = bleed
             let fm = (cam?.on ?? false) && (cam?.fit ?? false) && v.anim == nil
             self.fitWhy = cam == nil ? "noCam" : !(cam!.on) ? "camOff" : !(cam!.fit) ? "noFit" : v.anim != nil ? "anim" : ""
             if fm, let c = cam {
@@ -1526,10 +1594,13 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                    只有靜止那一版（鏡頭跟畫面一致）、而且格子齊全（放大時網頁可能只送看得到的格子）才拿來換位置；其他版只換內容（色表、特效） */
                 self.fitOn = true
                 let inv = Self.camAffine(c.k, c.tx, c.ty, c).inverted()
-                let samePaths = Set(cells.map { $0.path }) == Set(v.cells.map { $0.path })
+                /* whole＝網頁這一版送的是整張拼圖的每一格（不是只畫看得到的那一塊）→ 放大著換照片、加照片也整份換上 */
+                let samePaths = whole || Set(cells.map { $0.path }) == Set(v.cells.map { $0.path })
                 if !self.fitHave || (c.rest && (abs(c.k - 1) < 0.001 || samePaths)) {
                     cells = cells.map { Self.mapCell($0, inv, 1 / c.k) }
                     solid = solid.map { (rect: $0.rect.applying(inv), color: $0.color) }
+                    fills = fills.map { (rect: $0.rect.applying(inv), color: $0.color) }
+                    bleed = bleed.map { .init(frame: $0.frame.applying(inv), limit: $0.limit.applying(inv), pt: $0.pt, over: $0.over) }
                     backs = backs?.map { ($0.0.applying(inv), $0.1) }
                     canvasRect = canvasRect?.applying(inv); sceneRect = sceneRect?.applying(inv)
                     if self.fitHave, let h = Self.holdAffine(from: sceneRect, to: v.sceneRect) {
@@ -1537,15 +1608,27 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                         if let old = v.solid {
                             solid = solid.map { n in let q = n.rect.applying(h); return (rect: Self.near(old.rect, q) ? old.rect : q, color: n.color) }
                         } else { solid = solid.map { (rect: $0.rect.applying(h), color: $0.color) } }
+                        fills = fills.enumerated().map { i, n in
+                            let q = n.rect.applying(h)
+                            return (rect: i < v.fills.count && Self.near(v.fills[i].rect, q) ? v.fills[i].rect : q, color: n.color)
+                        }
+                        bleed = bleed.map { n in
+                            let f = n.frame.applying(h), l = n.limit.applying(h)
+                            if let o = v.bleed, Self.near(o.frame, f), Self.near(o.limit, l) { return .init(frame: o.frame, limit: o.limit, pt: n.pt, over: n.over) }
+                            return .init(frame: f, limit: l, pt: n.pt, over: n.over)
+                        }
                         canvasRect = canvasRect.map { r in let q = r.applying(h); return v.canvasRect.map { Self.near($0, q) ? $0 : q } ?? q }
                         sceneRect = v.sceneRect; self.stat("fitHold")
                     }
                     if c.rest { self.fitHave = true }
                     self.stat("fitGeo")
                 } else {
-                    let byPath = Dictionary(cells.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
-                    cells = v.cells.map { o in guard let n = byPath[o.path] else { return o }; var m = o; m.cube = n.cube; m.gcube = n.gcube; m.optics = n.optics; m.dim = n.dim; return m }
-                    solid = v.solid; backs = v.backs.map { ($0.rect, $0.color) }; canvasRect = v.canvasRect; sceneRect = v.sceneRect
+                    /* 同一張照片可能畫兩份（中間那張＋墊在遮罩底下的，變暗的狀態不一樣）→ 用「照片＋哪一份」對 */
+                    let byKey = Dictionary(cells.map { ("\($0.part)|\($0.path)", $0) }, uniquingKeysWith: { a, _ in a })
+                    cells = v.cells.map { o in guard let n = byKey["\(o.part)|\(o.path)"] else { return o }; var m = o; m.cube = n.cube; m.gcube = n.gcube; m.optics = n.optics; m.dim = n.dim; return m }
+                    let fresh = fills
+                    fills = v.fills.enumerated().map { i, o in (rect: o.rect, color: fresh.count == v.fills.count ? fresh[i].color : o.color) }
+                    bleed = v.bleed; solid = v.solid; backs = v.backs.map { ($0.rect, $0.color) }; canvasRect = v.canvasRect; sceneRect = v.sceneRect
                 }
                 v.screenClip = stageClip ?? viewClip
                 viewClip = sceneRect ?? canvasRect
@@ -1555,6 +1638,8 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             if v.solid?.rect != solid?.rect || v.solid?.color != solid?.color { v.solid = solid; v.setNeedsDisplay() }
+            if !ABAICollageLayerView.sameFills(v.fills, fills) { v.fills = fills; v.setNeedsDisplay() }
+            if v.bleed != bleed { v.bleed = bleed; v.setNeedsDisplay() }
             if let b = backs { v.backs = b.map { (rect: $0.0, color: $0.1) } }
             v.updateStageFill(stageClip, color: solid?.color)
             v.viewClip = viewClip
@@ -1799,7 +1884,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     static func mapCell(_ c: ABAICollageLayerView.Cell, _ t: CGAffineTransform, _ s: CGFloat) -> ABAICollageLayerView.Cell {
         var m = ABAICollageLayerView.Cell(path: c.path, rect: c.rect.applying(t), place: c.place.applying(t), cube: c.cube, gcube: c.gcube, optics: c.optics,
             seam: c.seam.map { x in .init(g: x.g, box: x.box.applying(t), left: x.left * s, top: x.top * s, right: x.right * s, bottom: x.bottom * s) })
-        m.dim = c.dim; return m
+        m.dim = c.dim; m.part = c.part; return m
     }
     /// 原生剛把鏡頭交給網頁：網頁還沒套上那一版之前，送來的舊鏡頭不拿（最多等 1 秒）
     private func jsAgrees(_ c: Cam) -> Bool {
@@ -1829,7 +1914,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             var seam = n.seam
             if let a = n.seam, let b = old[i].seam, a.g == b.g, near(a.box, b.box), abs(a.left - b.left) < 0.02, abs(a.top - b.top) < 0.02, abs(a.right - b.right) < 0.02, abs(a.bottom - b.bottom) < 0.02 { seam = b }
             var m = ABAICollageLayerView.Cell(path: n.path, rect: old[i].rect, place: old[i].place, cube: n.cube, gcube: n.gcube, optics: n.optics, seam: seam)
-            m.dim = n.dim; return m
+            m.dim = n.dim; m.part = n.part; return m
         }
     }
     /// 網頁那層照 1 倍畫好的圖（PNG 檔）。rect＝送出那一刻畫布在螢幕上的位置，配同一刻的鏡頭換回 1 倍

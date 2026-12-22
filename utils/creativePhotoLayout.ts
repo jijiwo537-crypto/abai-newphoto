@@ -148,7 +148,9 @@ export function swapRegionPhotos(region: PhotoRegion, a: number, b: number): Pho
 }
 
 export function paintPhotoRegion(ctx: CanvasRenderingContext2D, region: PhotoRegion,
-  decoded: Map<string, HTMLImageElement>, x: number, y: number, w: number, h: number, dimIndex = -1, indices?:readonly number[]) {
+  decoded: Map<string, HTMLImageElement>, x: number, y: number, w: number, h: number, dimIndex = -1, indices?:readonly number[], clip?: number[]) {
+  /* clip＝呼叫端已經套在畫布上的裁切範圍（[x,y,寬,高]）：原生接手時照片也只畫這一塊。以前沒交代 →
+     多張照片時「墊在遮罩底下」那份的格子超出遮罩區，原生會畫到中間照片上面 */
   const rects = regionRects(region, w, h);
   const previousComposite = ctx.globalCompositeOperation;
   // 一次畫多張圖時，每一格不能用 `copy`（會清掉前面的格子）
@@ -163,7 +165,7 @@ export function paintPhotoRegion(ctx: CanvasRenderingContext2D, region: PhotoReg
      把每一格的邊對齊到畫布的實際像素（相鄰兩格的共同邊算出來一樣，剛好接上）；只有單純縮放＋位移時才對齊（有旋轉就照舊） */
   /* 12/10：單一畫面模式（原生畫整張）不在網頁畫布像素上對齊：網頁畫布解析度會變（編輯中／放手），對齊後的邊跟著跳一下；
      原生拿精確的邊、自己在螢幕像素上對齊（相鄰格共同邊算出來一樣） */
-  const soloNative = !!(globalThis as any).__abaiLayerSolo?.(ctx.canvas);
+  const soloNative = !!(globalThis as any).__abaiLayerSolo?.(ctx.canvas) || !!(globalThis as any).__abaiExactCells;   // 後者只有比對測試會開
   const m = ctx.getTransform(), snap = !soloNative && !m.b && !m.c && m.a > 0 && m.d > 0;
   const sxp = (v: number) => snap ? (Math.round(v * m.a + m.e) - m.e) / m.a : v, syp = (v: number) => snap ? (Math.round(v * m.d + m.f) - m.f) / m.d : v;
   rects.forEach((r, i) => {
@@ -175,7 +177,7 @@ export function paintPhotoRegion(ctx: CanvasRenderingContext2D, region: PhotoReg
     /* 原生照片層接手時：這一格挖空、交給原生畫（見 utils/nativeCollageLayer.ts；用全域接口，這支會被打包進原生核心，不能引用 Capacitor） */
     /* 12/13：先問原生要不要接手、再看網頁有沒有解好這張（以前反過來：第一次進動畫頁時網頁那份還沒解好 → 直接塗黑、原生也沒收到，閃黑一下） */
     const sect=(globalThis as any).__abaiSceneSect as Record<string,number>|undefined,t0=performance.now();
-    const took=(globalThis as any).__abaiPhotoCellSink?.(ctx,photo,c,dx,dy,dw,dh,undefined,i===dimIndex);
+    const took=(globalThis as any).__abaiPhotoCellSink?.(ctx,photo,c,dx,dy,dw,dh,clip,i===dimIndex);
     if(sect)sect.photoSink=(sect.photoSink||0)+performance.now()-t0;   // 12/21 佔比第一格：分清楚時間花在問原生、算調節還是畫照片
     if(took)return;
     /* 12/21 第三輪：手勢中同一層畫照片時網頁還沒有這張：原生底下有在畫就挖洞讓它露出來（見 nativeCollageLayer __abaiWmPunch），不塗黑 */

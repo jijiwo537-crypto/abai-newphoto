@@ -7,6 +7,12 @@ import { drawTextShape } from './collagePatternPaint';
 
 
 
+/** 一點黑（擦洞用的圖樣：字符圖案走「填圖樣」那條畫法，邊緣跟補畫照片時逐像素相同） */
+let blackDot: HTMLCanvasElement | null = null;
+const blackPixel = () => {
+  if (!blackDot) { blackDot = document.createElement('canvas'); blackDot.width = blackDot.height = 1; const g = blackDot.getContext('2d')!; g.fillStyle = '#000'; g.fillRect(0, 0, 1, 1); }
+  return blackDot;
+};
 /** 一次畫面需要的元件狀態（CollageTool 的 renderScene 傳進來） */
 export type makeMaskTopPainterEnv = { baseImg: any; imageTransform: any; linksFor: any; animRef: any; layout: any; maskScale: any; s: any; offs: any; belowBox: any; maskW: any; maskH: any; baseVidTok: any; photoRegion: any; isMain: any; swapHoverRef: any; holeType: any; customText: any; holeAngle: any; linkMode: any; linkColor: any; LINK_W: any; holes: any; hA: any; getHoleSize: any; holeOrder: any; holeTopCacheRef: any; ctx: any; rasterX: any; rasterY: any; vp: any; aroundBackdrop: any; holeBackdropCanvasRef: any; holeBdKeyRef: any; drawBase: any; aroundBdRef: any; maskPlacements: any; seamSplit: any; strokeLinks: any };
 
@@ -24,8 +30,31 @@ export function makeMaskTopPainter(env: makeMaskTopPainterEnv) {
          現在先算簽名，一樣就把上一次畫好的整層直接貼回去。 */
       const maskLinksSig = linksFor('mask');
       const a0h = animRef.current;
+      /* 12/21 第十九輪（整張由原生畫）：洞裡看到的照片在原生那一層 → 這裡不補畫照片，把蓋在洞上面的物件「擦掉」就好。
+         擦掉一個半透明邊＝蓋上同樣濃淡的照片，算出來的顏色一樣；形狀走下面同一條畫法（只是貼照片換成塗黑、整層用擦的），邊緣才會逐像素相同。
+         擦洞用的那一層跟物件在哪裡無關：做一次就一直沿用，拖物件時每一格只貼「物件蓋到的那一塊」 */
+      const solo = isMain && !!(globalThis as any).__abaiLayerSolo?.(ctx.canvas);
+      const paste = (c: HTMLCanvasElement, rx: number, ry: number, rw: number, rh: number) => {
+        let x0 = rx, y0 = ry, x1 = rx + rw, y1 = ry + rh;
+        if (solo && belowBox) { x0 = Math.max(x0, Math.floor(belowBox.x0)); y0 = Math.max(y0, Math.floor(belowBox.y0)); x1 = Math.min(x1, Math.ceil(belowBox.x1)); y1 = Math.min(y1, Math.ceil(belowBox.y1)); }
+        if (x1 <= x0 || y1 <= y0) return;
+        ctx.save();
+        ctx.setTransform(rasterX, 0, 0, rasterY, -vp.x, -vp.y);
+        ctx.globalAlpha = 1;
+        if (solo) ctx.globalCompositeOperation = 'destination-out';
+        ctx.drawImage(c, x0 - rx, y0 - ry, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
+        ctx.restore();
+        // 自己有顏色的連線不是挖穿的：擦完洞再畫上去
+        if (solo && linkColor && maskLinksSig.length) {
+          ctx.save();
+          ctx.beginPath(); ctx.rect(x0, y0, x1 - x0, y1 - y0); ctx.clip();
+          ctx.strokeStyle = linkColor;
+          strokeLinks(ctx, maskLinksSig, offs.mx, offs.my);
+          ctx.restore();
+        }
+      };
       const sigTop = `${layout}|${maskScale}|${s.toFixed(4)}|${offs.cw}x${offs.ch}|${offs.mx},${offs.my}`
-        + `|B${belowBox ? [belowBox.x0, belowBox.y0, belowBox.x1, belowBox.y1].map(v => Math.round(v)).join(',') : ''}`
+        + `|${solo ? 'cut' : ''}|B${belowBox && !solo ? [belowBox.x0, belowBox.y0, belowBox.x1, belowBox.y1].map(v => Math.round(v)).join(',') : ''}`
         + `|${maskW}x${maskH}|${t.x},${t.y},${t.w},${t.h}|${(img as any).src || ''}|${baseVidTok}|${JSON.stringify(photoRegion)}|${isMain?JSON.stringify(swapHoverRef.current):''}`
         + `|${holeType}|${isTextHole(holeType) ? customText : ''}|${holeAngle}|${linkMode}|${linkColor || ''}`
         + `|${LINK_W.toFixed(3)}`
@@ -40,21 +69,15 @@ export function makeMaskTopPainter(env: makeMaskTopPainterEnv) {
           return `${pa.x.toFixed(1)},${pa.y.toFixed(1)},${pb.x.toFixed(1)},${pb.y.toFixed(1)},${local.toFixed(3)}`;
         }).join(';');
       const hit = isMain ? holeTopCacheRef.current : null;
-      if (hit && hit.key === sigTop) {
-        ctx.save();
-        ctx.setTransform(rasterX, 0, 0, rasterY, -vp.x, -vp.y);
-        ctx.globalAlpha = 1;
-        ctx.drawImage(hit.c, 0, 0, hit.rw, hit.rh, hit.rx, hit.ry, hit.rw, hit.rh);
-        ctx.restore();
-        return;
-      }
+      if (hit && hit.key === sigTop) { paste(hit.c, hit.rx, hit.ry, hit.rw, hit.rh); return; }
       /* 洞裡看到的就是墊在遮罩底下那張放大的圖：先畫成一張，再一個洞一個洞貼回去。
          這張要重複使用 —— 播動畫時一秒會走 30 次，每次 new 一張幾百萬像素的
          畫布，記憶體會被灌爆（就是「播一播閃退回主畫面」）。 */
       /* 四周包圍：洞裡看到的就是上面那張底圖，跟 drawBackdropAround 同一份
          （所以那邊算過就直接拿來用，不必再縮一次原圖）。 */
       let bd: HTMLCanvasElement | null = null;
-      if (layout === AROUND) {
+      if (solo) { /* 照片在原生那一層，不用準備 */ }
+      else if (layout === AROUND) {
         bd = aroundBackdrop();
         if (!bd) return;
       } else {
@@ -108,7 +131,7 @@ export function makeMaskTopPainter(env: makeMaskTopPainterEnv) {
       if (!Number.isFinite(tx0)) return;      // 這一側完全沒有洞，什麼都不用畫
       /* 只補畫「置底物件真的蓋到」的那一塊 —— 其他地方本來就沒被蓋住，
          補畫過去畫出來的跟原本一模一樣，純粹是白花時間（見 belowBox）。 */
-      if (belowBox) {
+      if (belowBox && !solo) {
         tx0 = Math.max(tx0, belowBox.x0); ty0 = Math.max(ty0, belowBox.y0);
         tx1 = Math.min(tx1, belowBox.x1); ty1 = Math.min(ty1, belowBox.y1);
         if (!(tx1 > tx0 && ty1 > ty0)) return;   // 完全沒有交集
@@ -123,7 +146,6 @@ export function makeMaskTopPainter(env: makeMaskTopPainterEnv) {
       const useLayer = isMain && rw0 * rh0 <= TOP_CAP;
       let topCv: HTMLCanvasElement | null = null;
       let ctx2 = ctx;
-      const ctx0 = ctx;
       if (useLayer) {
         const prev = holeTopCacheRef.current;
         topCv = prev ? prev.c : document.createElement('canvas');
@@ -142,11 +164,17 @@ export function makeMaskTopPainter(env: makeMaskTopPainterEnv) {
         // 整個座標系往回平移，畫出來的位置才會落在這張小畫布上
         ctx2.setTransform(1, 0, 0, 1, -rx0, -ry0);
       }
+      const direct = solo && !useLayer;   // 太大、不開暫存層：直接在主畫布上擦（只擦物件蓋到的那一塊）
+      if (direct) {
+        ctx.save();
+        if (belowBox) { ctx.beginPath(); ctx.rect(belowBox.x0, belowBox.y0, belowBox.x1 - belowBox.x0, belowBox.y1 - belowBox.y0); ctx.clip(); }
+        ctx.globalCompositeOperation = 'destination-out';
+      }
       /* createPattern 會把來源畫布整張複製一份 —— 幾百萬像素，每格一次很傷。
          只有「文字類的圖案」與「補畫連線」才用得到它，沒有就不要做。 */
       const maskLinks = maskLinksSig;
       const needPat = isTextHole(holeType) || (maskLinks.length > 0 && !linkColor);
-      const pat = needPat ? ctx2.createPattern(bd, 'no-repeat') : null;
+      const pat = needPat ? (solo ? ctx2.createPattern(blackPixel(), 'repeat') : ctx2.createPattern(bd!, 'no-repeat')) : null;
       holes.forEach(h => {
         const A = hA(h);
         if (!A.on) return;
@@ -183,15 +211,16 @@ export function makeMaskTopPainter(env: makeMaskTopPainterEnv) {
              所以貼出來的像素完全一樣。 */
           const r0 = sz;   // 旋轉之後最遠也不會超過 sz（半徑 0.71×sz）
           const sx0 = Math.max(0, Math.floor(hx - r0)), sy0 = Math.max(0, Math.floor(hy - r0));
-          const sx1 = Math.min(bd.width, Math.ceil(hx + r0)), sy1 = Math.min(bd.height, Math.ceil(hy + r0));
+          const sx1 = Math.min(Math.max(1, Math.round(offs.cw)), Math.ceil(hx + r0)), sy1 = Math.min(Math.max(1, Math.round(offs.ch)), Math.ceil(hy + r0));
           if (sx1 > sx0 && sy1 > sy0) {
-            ctx2.drawImage(bd, sx0, sy0, sx1 - sx0, sy1 - sy0, sx0, sy0, sx1 - sx0, sy1 - sy0);
+            if (solo) { ctx2.fillStyle = '#000'; ctx2.fillRect(sx0, sy0, sx1 - sx0, sy1 - sy0); }
+            else ctx2.drawImage(bd!, sx0, sy0, sx1 - sx0, sy1 - sy0, sx0, sy0, sx1 - sx0, sy1 - sy0);
           }
         });
         ctx2.restore();
         });
       });
-      if (maskLinks.length && (linkColor || pat)) {
+      if (maskLinks.length && (solo ? !linkColor : linkColor || pat)) {
         /* 連線也要一起補畫，不然 below 的物件會壓在線上面。
            沒有自己指定顏色時，線的「顏色」就是墊在遮罩底下那張照片
            （遮罩那一層是把線挖穿的），也就是上面這顆 pattern。
@@ -206,19 +235,20 @@ export function makeMaskTopPainter(env: makeMaskTopPainterEnv) {
         strokeLinks(ctx2, maskLinks, offs.mx, offs.my);
         ctx2.restore();
       }
+      if (direct) {
+        ctx.globalCompositeOperation = 'source-over';
+        if (linkColor && maskLinks.length) { ctx.strokeStyle = linkColor; strokeLinks(ctx, maskLinks, offs.mx, offs.my); }
+        ctx.restore();
+      }
       // 整層貼回目標，並留一份給下一格用
       if (useLayer && topCv) {
         ctx2.setTransform(1, 0, 0, 1, 0, 0);
-        ctx0.save();
-        ctx0.setTransform(rasterX, 0, 0, rasterY, -vp.x, -vp.y);
-        ctx0.globalAlpha = 1;
-        ctx0.drawImage(topCv, 0, 0, rw0, rh0, rx0, ry0, rw0, rh0);
-        ctx0.restore();
+        paste(topCv, rx0, ry0, rw0, rh0);
         holeTopCacheRef.current = { key: sigTop, c: topCv, rx: rx0, ry: ry0, rw: rw0, rh: rh0 };
       } else if (isMain) {
         holeTopCacheRef.current = null;   // 這一趟沒留成品，下一格要重畫
       }
-      if (!isMain) bd.width = 0;
+      if (!isMain && bd) bd.width = 0;
     };
   return { drawMaskHolesOnTop };
 }

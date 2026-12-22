@@ -413,6 +413,10 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
       : '';
     /* 原生照片層接手照片時不貼預存圖塊（圖塊裡有照片，會蓋掉原生畫的） */
     const photoLayerOn=!!(globalThis as any).__abaiPhotoLayerOn?.(targetCanvas);
+    /* 12/21 第十九輪：整張由原生畫（底色、墊在遮罩底下的、中間那張）。layerSolo＝網頁這層已經透明、只畫遮罩和上面的東西；
+       layerWant＝打算這樣做（原生還沒畫好第一格時網頁照畫，但照片的位置、底色先交代清楚，接手那一格才一模一樣） */
+    const layerSolo=!!(globalThis as any).__abaiLayerSolo?.(targetCanvas),layerWant=!!(globalThis as any).__abaiLayerSoloWanted?.(targetCanvas);
+    const layerPart=(part:0|1|2)=>{if(layerWant)(globalThis as any).__abaiLayerPart?.(targetCanvas,part);};
     if(targetCanvas===canvasRef.current&&!previewCapture&&sceneIsStatic&&!photoLayerOn&&stableScene.current.paint(ctx,liveSceneKey,offs.cw,offs.ch)){
       regionColour.current?.hide();if(regionSpatial.current?.shown)regionSpatial.current.shown.style.display='none';
       drawnScaleRef.current=s;lastMainDrawRef.current=performance.now();
@@ -491,7 +495,7 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
        拍下來，之後每一格只貼一次。手勢一結束就丟掉，下一次重新拍。 */
     const intrType = interactionRef.current?.type;
     const patternGestureBase = isMain && !previewCapture && targetCanvas === canvasRef.current
-      && (intrType === 'move_hole' || intrType === 'pinch_hole') && layout !== AROUND
+      && (intrType === 'move_hole' || intrType === 'pinch_hole') && layout !== AROUND && !layerWant
       && !animRef.current && !photoRegion?.seamless && !regionColourActive.current && !regionSpatialActive.current
       && !isVideoEl(imageState.img) && selectedRegionPhotoRef.current === null && !baseSelected && !swapSource;
     const patternBaseKey = patternGestureBase
@@ -504,7 +508,17 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
       ctx.drawImage(patternBaseHit.canvas, 0, 0); ctx.restore();
     } else {
     /* 12/9 單一畫面模式：底色由原生鋪（網頁這層透明，只畫選取框等介面） */
-    if ((globalThis as any).__abaiLayerSolo?.(targetCanvas)) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height); ctx.restore(); }
+    if (layerWant) {
+      const X = (v: number) => scenePixelEdge(v, rasterX, -vp.x), Y = (v: number) => scenePixelEdge(v, rasterY, -vp.y);
+      const box = (x: number, y: number, w: number, h: number) => ({ l: X(x), t: Y(y), r: X(x + w), b: Y(y + h) });
+      const image = box(offs.ix, offs.iy, iw, ih), mask = maskW > 0 && maskH > 0 ? box(offs.mx, offs.my, maskW, maskH) : null;
+      (globalThis as any).__abaiLayerGround?.(targetCanvas, {
+        /* 遮罩沒有洞時底下不會有照片：直接鋪遮罩色，遮罩邊那半個像素也是同一個顏色 */
+        fills: [{ ...image, c: '#1A1A1A' }, ...(mask ? [{ ...mask, c: holes.length || layout === AROUND ? '#1A1A1A' : maskColor }] : [])],
+        bleed: !mask ? null : layout === AROUND ? { frame: image, limit: box(0, 0, offs.cw, offs.ch), pt: .5, over: true } : { frame: image, limit: mask, pt: 28 },
+      });
+    }
+    if (layerSolo) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height); ctx.restore(); }
     else {
     ctx.fillStyle = '#0A0A0A'; ctx.fillRect(0, 0, offs.cw, offs.ch);
     ctx.fillStyle = '#1A1A1A'; ctx.fillRect(offs.ix, offs.iy, iw, ih); ctx.fillRect(offs.mx, offs.my, maskW, maskH);
@@ -697,7 +711,7 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
       const onPx=Math.max(Math.abs(imageTransform.w),Math.abs(imageTransform.h))*s;
       /* 12/8：原生照片層會把這一格挖空、從原圖自己套色表畫 —— 網頁先不算這張照片的調節（實機每格白做 6ms）。
          真的要畫時（原生沒收下這一格）才當場算：paintPhotoRegion 先問原生，沒收才叫 lazyImg */
-      if(!capturingPhoto&&!photoRegion.seamless&&!hasBackdrop&&!regionPlacements.current&&layout!==AROUND&&photoRegion.photos.length>1&&
+      if(!capturingPhoto&&!photoRegion.seamless&&!hasBackdrop&&!regionPlacements.current&&(layerWant||layout!==AROUND&&photoRegion.photos.length>1)&&
         (globalThis as any).__abaiPhotoCellWillTake?.(targetCanvas,p)){
         let made:HTMLCanvasElement|HTMLImageElement|null|undefined;
         return {...p,lazyImg:()=>made===undefined?(made=fxCanvasOf({...p,id:`region-fx-${i}@${p.src}`,img:original}, isMain,onPx) as any):made};
@@ -778,7 +792,7 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
         if(regionForPaint!.seamless&&dim<0&&(globalThis as any).__abaiPhotoSeamSink?.(g,regionForPaint,x,y,w,h,clip)){
           if(g===ctx&&targetCanvas===canvasRef.current)creativeSeam.current.hide();
           const base=seamlessPhotoBase(regionForPaint!);
-          if(base&&base!==regionForPaint)paintPhotoRegion(g,regionForPaint!,regionDecoded,x,y,w,h,dim,regionForPaint!.photos.slice(2).map((_,i)=>i+2));
+          if(base&&base!==regionForPaint)paintPhotoRegion(g,regionForPaint!,regionDecoded,x,y,w,h,dim,regionForPaint!.photos.slice(2).map((_,i)=>i+2),clip);
           return;
         }
         /* 有遮罩時也走 GPU：照片先畫進主畫布、遮罩再取主畫布當底，看到的就是正確的照片。
@@ -789,7 +803,7 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
           // 拖滑桿（無縫、佔比…）的那幾格：GPU 那層直接疊在畫布底下顯示，不複製進 2D 畫布
           try{if(creativeSeam.current.present(g,regionForPaint!,regionDecoded,x,y,w,h,[bounds[0]*m.a+m.e,bounds[1]*m.d+m.f,bounds[2]*m.a,bounds[3]*m.d],[vp.w,vp.h],seamLiveRef.current&&!hasBackdrop)){
             const base=seamlessPhotoBase(regionForPaint!);
-            if(base&&base!==regionForPaint)paintPhotoRegion(g,regionForPaint!,regionDecoded,x,y,w,h,dim,regionForPaint!.photos.slice(2).map((_,i)=>i+2));
+            if(base&&base!==regionForPaint)paintPhotoRegion(g,regionForPaint!,regionDecoded,x,y,w,h,dim,regionForPaint!.photos.slice(2).map((_,i)=>i+2),clip);
             return;
           }}
           catch{creativeSeam.current.hide();}
@@ -798,17 +812,18 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
            上一次拖滑桿留下的那一層一定要收掉。iPhone 上那一層最後畫的是遮罩底下那份照片，
            主畫布在動畫中變透明時就從下面透出來 —— 看起來像下方多了一張一樣的圖。 */
         if(!creativeSeam.current.paint(g,regionForPaint!,regionDecoded,x,y,w,h,dim,isMain))
-          paintPhotoRegion(g, regionForPaint!, regionDecoded, x, y, w, h, dim);
+          paintPhotoRegion(g, regionForPaint!, regionDecoded, x, y, w, h, dim, undefined, clip);
       } else {
         const single = img === baseImg && regionForPaint?.photos.length === 1
           ? regionDecoded.get(regionForPaint.photos[0].src) || img : img;
-        if(isMain&&allowDim&&swapHoverRef.current?.kind==='region'&&swapHoverRef.current.index===0)drawDimmedPhoto(g,single,0,0,single.naturalWidth||single.width,single.naturalHeight||single.height,x,y,w,h);
-        else {
-          /* 原生照片層接手單張底圖（P4）：整張照片的位置＋裁切範圍交給原生，這一塊挖空 */
-          const onlyPhoto=img===baseImg&&regionForPaint?.photos.length===1?regionForPaint.photos[0]:null;
-          if(onlyPhoto&&(globalThis as any).__abaiPhotoCellSink?.(g,onlyPhoto,{sx:0,sy:0,sw:onlyPhoto.width,sh:onlyPhoto.height},x,y,w,h,clip))return;
-          drawCoveredPhoto(g,single,0,0,single.naturalWidth||single.width,single.naturalHeight||single.height,x,y,w,h,clip);
-        }
+        const dimOne=isMain&&allowDim&&swapHoverRef.current?.kind==='region'&&swapHoverRef.current.index===0;
+        /* 原生照片層接手單張底圖（P4）：整張照片的位置＋裁切範圍交給原生，這一塊挖空（變暗的那張只有整張由原生畫時才收） */
+        const onlyPhoto=img===baseImg&&regionForPaint?.photos.length===1?regionForPaint.photos[0]:null;
+        if(onlyPhoto&&(!dimOne||layerSolo)&&(globalThis as any).__abaiPhotoCellSink?.(g,onlyPhoto,{sx:0,sy:0,sw:onlyPhoto.width,sh:onlyPhoto.height},x,y,w,h,clip,dimOne))return;
+        /* 調節延後算的（原生原本要收、結果沒收）：現在才算 */
+        const shot=((onlyPhoto as any)?.lazyImg as (()=>any)|undefined)?.()||single;
+        if(dimOne)drawDimmedPhoto(g,shot,0,0,shot.naturalWidth||shot.width,shot.naturalHeight||shot.height,x,y,w,h);
+        else drawCoveredPhoto(g,shot,0,0,shot.naturalWidth||shot.width,shot.naturalHeight||shot.height,x,y,w,h,clip);
       }
     };
     const drawImg = (img: any, t: any, ox: number, oy: number, w: number, h: number, kk = 1, allowDim = false) => {
@@ -870,6 +885,17 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
       return cv;
     };
     const drawBackdropAround = () => {
+      if (layerWant) {
+        /* 整張由原生畫：直接畫在主畫布上（跟下面那張中繼畫布同一個位置），原生才收得到「墊在底下那份」在哪裡 */
+        const img = baseImg as any, t = imageTransform;
+        if (!img || !t) return;
+        const m = Math.max(maskW / Math.max(1, sw), maskH / Math.max(1, sh));
+        ctx.save();
+        ctx.beginPath(); ctx.rect(0, 0, offs.cw, offs.ch); ctx.clip();
+        drawBase(ctx, img, t.x * s * m, t.y * s * m, t.w * s * m, t.h * s * m, false, [0, 0, offs.cw, offs.ch]);
+        ctx.restore();
+        return;
+      }
       const bd = aroundBackdrop();
       if (!bd) return;
       ctx.save();
@@ -909,13 +935,18 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
       ctx.restore();
     };
     const drawCentreImage = () => {
+      layerPart(layout === AROUND ? 2 : 0);
       drawImg(baseImg as any, imageTransform, offs.ix, offs.iy, iw, ih, kIn, true);
+      layerPart(0);
       drawEmptyCellPrompts();
       /* 選取框一律由畫布上面那層向量線畫（見 utils/selectionFrame），不烘進畫布 —— 烘進去放大就糊、四邊粗細不一 */
     };
-    const drawBackdrop = () => (layout === AROUND
-      ? drawBackdropAround()
-      : drawImg(baseImg as any, imageTransform, offs.mx, offs.my, maskW, maskH));
+    const drawBackdrop = () => {
+      layerPart(1);
+      if (layout === AROUND) drawBackdropAround();
+      else drawImg(baseImg as any, imageTransform, offs.mx, offs.my, maskW, maskH);
+      layerPart(0);
+    };
 
     /* ── 連線 ────────────────────────────────────────────────────
        線跟圖案走完全同一條路：在遮罩上是挖穿的、在圖片上是遮罩色的實心線，
@@ -983,9 +1014,11 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
     // 即時滑桿和格子裡的裁切手勢會先更新 ref 再更新 React state，所以要算進照片實際的版本，
     // 不能只看最後一次提交的 render
     const livePhotoKey=JSON.stringify(photoRegion,compactSceneValue);
-    const prefixKey=prefixCacheable?`${backdropSceneFingerprint}|${livePhotoKey}|${[...belowObjs,...prefixAbove].map(item=>{const tokens=backdropObjectTokens.current;if(!tokens.has(item))tokens.set(item,++backdropObjectSerial.current);return tokens.get(item);}).join(',')}|${s}|${vp.x},${vp.y}|${targetCanvas.width}x${targetCanvas.height}`:'';
+    /* 照片由誰畫也要算進鑰匙：網頁自己畫照片時拍的底，不能貼給「照片交給原生」的那一格（反過來也是） */
+    const prefixKey=prefixCacheable?`${(globalThis as any).__abaiLayerMode?.(targetCanvas)??''}|${backdropSceneFingerprint}|${livePhotoKey}|${[...belowObjs,...prefixAbove].map(item=>{const tokens=backdropObjectTokens.current;if(!tokens.has(item))tokens.set(item,++backdropObjectSerial.current);return tokens.get(item);}).join(',')}|${s}|${vp.x},${vp.y}|${targetCanvas.width}x${targetCanvas.height}`:'';
     const cachedPrefix=prefixCacheable&&backdropPrefix.current?.key===prefixKey?backdropPrefix.current:null;
     if(cachedPrefix){
+      (globalThis as any).__abaiLayerKeep?.(targetCanvas);   // 照片這一格沒重畫也沒變：原生維持手上那份
       ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalCompositeOperation='copy';ctx.drawImage(cachedPrefix.canvas,0,0);ctx.restore();
     }else if(tilePrefix){
       ctx.save();ctx.setTransform(rasterX,0,0,rasterY,-vp.x,-vp.y);ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';
@@ -1045,7 +1078,7 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
     // （沒有放大裁窗）的靜止畫面時才留：遮罩，以及無縫拼圖 —— 無縫每畫一格都要跑一次 GPU 合成再讀回，
     // 縮放手勢期間每一格重畫就是「開了無縫之後放大縮小很卡」。手放開後照新倍率畫清楚一次。
     const heavyForPinch=hasBackdrop||!!(photoRegion?.seamless&&photoRegion.photos.length>1);
-    if(targetCanvas===canvasRef.current&&!previewCapture&&!windowed&&sceneIsStatic&&heavyForPinch&&!viewMovingNow&&targetCanvas.width>1){
+    if(targetCanvas===canvasRef.current&&!previewCapture&&!windowed&&sceneIsStatic&&heavyForPinch&&!viewMovingNow&&!photoLayerOn&&targetCanvas.width>1){
       const snap=pinchSnapRef.current?.canvas||document.createElement('canvas');
       if(snap.width!==targetCanvas.width)snap.width=targetCanvas.width;if(snap.height!==targetCanvas.height)snap.height=targetCanvas.height;
       const sg=get2dWide(snap);
