@@ -150,3 +150,26 @@ function soloCompareNow(probe: any, tol: number, dump: boolean) {
   return { w: W, h: H, cells: cells.length, parts, clear: clear / (W * H), opaque: opaque / (W * H), ...d, bleed: bleed.over, bleedAt: bleed.at,
     ...(dump ? { a: url(A, W, H), b: url(B, W, H), m: url(M, W, H), web: url(raw, W, H), d: url(A.map((v, i) => i % 4 === 3 ? 255 : Math.min(255, Math.abs(v - B[i]) * 12)), W, H) } : {}) };
 }
+
+/** 存給 Mac 測試程式（tests/native-parity/layer）：原生收到的那一份資料、照片檔、網頁那層、正確答案（網頁自己畫整張）。
+    座標全部改成「從主畫布左上角算起」，那邊的畫面就剛好是主畫布的像素 */
+export async function soloDump(probe: any) {
+  const web = probe.canvas() as HTMLCanvasElement, r = await soloCompare(probe, 2, true) as any;
+  if (r.error) return r;
+  probe.paint();
+  const b = web.getBoundingClientRect(), o = JSON.parse(JSON.stringify(fake.last));
+  if (!o.backs && fake.backs) o.backs = fake.backs;
+  const mv = (q: any, xs: string[], ys: string[]) => { if (!q) return; for (const k of xs) if (typeof q[k] === 'number') q[k] -= b.left; for (const k of ys) if (typeof q[k] === 'number') q[k] -= b.top; };
+  for (const c of o.cells) { mv(c, ['l', 'r', 'ix'], ['t', 'b', 'iy']); mv(c.seam, ['ex'], ['ey']); }
+  for (const q of [o.solid, ...(o.fills ?? []), ...(o.backs ?? []), o.canvas, o.view, o.workspace, o.scene]) mv(q, ['l', 'r'], ['t', 'b']);
+  mv(o.bleed, ['l', 'r', 'fl', 'fr'], ['t', 'b', 'ft', 'fb']);
+  if (o.cam) { o.cam.cx -= b.left; o.cam.cy -= b.top; }
+  /* 主畫布寬高各自取整，橫的直的「一點幾個像素」會差萬分之一：直的換算成跟橫的一樣，那邊只有一個倍率 */
+  const kx = web.width / b.width, ky = web.height / b.height, q = ky / kx, ys = (z: any, ks: string[]) => { if (z) for (const k of ks) if (typeof z[k] === 'number') z[k] *= q; };
+  for (const c of o.cells) { ys(c, ['t', 'b', 'iy', 'ih']); ys(c.seam, ['ey', 'eh', 'et', 'eb']); }
+  for (const z of [o.solid, ...(o.fills ?? []), ...(o.backs ?? []), o.canvas, o.view, o.workspace, o.scene]) ys(z, ['t', 'b', 'h']);
+  ys(o.bleed, ['t', 'b', 'ft', 'fb']); ys(o.cam, ['cy', 'h', 'ty']);
+  const files: Record<string, string> = {};
+  for (const c of o.cells) if (!files[c.path]) { const f = byPath.get(c.path); if (f) files[c.path] = await new Promise<string>(ok => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result)); fr.readAsDataURL(f); }); }
+  return { W: web.width, H: web.height, kx, ky, dpr: window.devicePixelRatio || 1, left: b.left, top: b.top, space, payload: o, files, a: r.a, b: r.b, web: r.web };
+}

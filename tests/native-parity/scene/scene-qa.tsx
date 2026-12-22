@@ -15,7 +15,7 @@ import { applyPhotoFx, supportsResidentPhotoEffects, hasPhotoFx, getLoadedLut, w
 import { awaitPhotoIdle } from '../../../utils/photoInteractionIdle';
 import { warmLowfiLut } from '../../../utils/lowfiLut';
 import { PhotoSceneColour, supportsSceneColour } from '../../../utils/photoSceneColour';
-import { fake, installFakeLayer, soloCompare } from './soloLayer';
+import { fake, installFakeLayer, soloCompare, soloDump } from './soloLayer';
 // 網頁版的 GPU 功能：跟 CollageTool 傳進去的同一批（比的是「狀態轉換」對不對，不是特效實作）
 const gpu = { sliderHeld, CreativeSeamless, applyPhotoFx, supportsResidentPhotoEffects, hasPhotoFx, getLoadedLut, warmPhotoFxSurface, warmPhotoSceneColour, awaitPhotoIdle, warmLowfiLut, PhotoSceneColour, supportsSceneColour };
 
@@ -109,6 +109,7 @@ if (params.has('solo')) {
     return !!probe.layer()?.isSolo;
   };
   w.__abaiSoloCompare = (tol = 2, dump = false) => soloCompare(w.__abaiCreativeProbe, tol, dump);
+  w.__abaiSoloDump = () => soloDump(w.__abaiCreativeProbe);
   /* 作品座標（或第幾顆圖案；照片側的）→ 螢幕上的點；k＝作品 1 單位是幾個螢幕像素 */
   w.__abaiSoloPoint = (x: number | 'hole' | 'photo', y: number) => {
     const probe = w.__abaiCreativeProbe, c = probe.canvas() as HTMLCanvasElement, r = c.getBoundingClientRect(), s0 = probe.state(), o = probe.offsets();
