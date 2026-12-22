@@ -4178,9 +4178,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (ovSideRef.current === side || (side === 'native' && (!L?.canHoldOverlay || !cv))) return;
     ovSideRef.current = side;
     if (side === 'web') ovCamRef.current = 0;
-    /* 12/22 真螢幕錄影抓到：從原生換回網頁時，有一格上層物件整個不見（使用者說的「遮罩、圖案時不時閃一下」）。
-       WebKit：透明度剛好是 0 的圖層不配置畫面（RenderLayerBacking::containsPaintedContent 的 mayHaveNonZeroOpacity），變回來要重新配置、晚一格上屏。
-       用 0.001：一樣完全看不見，但畫面一直備著，換手只剩改透明度，跟原生那一格一起完成 */
+    /* 0.001：一樣完全看不見，但 WebKit 會一直備著這一層的畫面（剛好 0 會整個放掉，見 RenderLayerBacking::containsPaintedContent），
+       換回來的那一格只要改透明度、不用整張重畫。上層物件「少一格」的主因在原生端（見 NativeCollageLayerPlugin 的 setOverlay） */
     if (cv) cv.style.opacity = side === 'native' ? '0.001' : '';
     overlayTheme(side === 'native');
     L?.overlayShow(side === 'native', ++ovSideSeqRef.current);

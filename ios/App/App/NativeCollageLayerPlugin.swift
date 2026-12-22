@@ -410,7 +410,7 @@ final class FilmBox { var cg: CGImage? }
        縮放只是把畫好的這一張整個套 camT（不重畫、不重排）；screenClip＝螢幕上的預覽框（遮罩用），viewClip 這時是 1 倍的整張範圍（畫圖用） */
     var camT: CGAffineTransform? = nil
     /* 創意拼圖：網頁那層（貼圖、文字、遮罩，照片位置是透明的洞）照 1 倍畫好的一張圖。手勢中疊在照片上、跟照片同一個變形一起動 */
-    let overlayLayer: CALayer = { let l = CALayer(); l.isHidden = true; l.contentsGravity = .resize; l.actions = ["contents": NSNull(), "hidden": NSNull(), "frame": NSNull(), "position": NSNull(), "bounds": NSNull()]; return l }()
+    let overlayLayer: CALayer = { let l = CALayer(); l.isHidden = true; l.contentsGravity = .resize; l.actions = ["contents": NSNull(), "hidden": NSNull(), "frame": NSNull(), "position": NSNull(), "bounds": NSNull(), "transform": NSNull(), "opacity": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]; return l }()
     var overlayGen = 0
     /// 上層圖交來時量到的範圍（1 倍）
     var overlayHome: CGRect = .zero
@@ -2025,7 +2025,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
        網頁那層和原生這張有 1～3 格同時在畫面上，半透明的遮罩、陰影疊兩次＝閃一下。
        現在停著的時候一直由原生這張顯示，整段縮放都不換手；只有內容在編輯時才換回網頁，而且兩邊在同一格換：
        網頁把畫布的顯示／隱藏跟 <meta theme-color> 一起改，WebKit 會把主題色放在同一次畫面更新裡交給 App
-       （WebPageProxy::didCommitLayerTree 套完圖層馬上更新 themeColor），這裡收到就在同一個交易裡切換原生這張。
+       （WebPageProxy::didCommitMainFrameData，跟套用網頁圖層在主執行緒的同一輪），這裡收到就併進同一次送出一起切換原生這張。
        overlayShow 是保險：主題色那條路 0.1 秒內沒到才照它切 */
     private var ovWant = false, ovSeq = 0
     private var themeObs: NSKeyValueObservation?
@@ -2046,11 +2046,13 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         guard let v = view else { return }
         let show = on && v.overlayLayer.contents != nil
         guard v.overlayLayer.isHidden == show else { return }
-        CATransaction.begin(); CATransaction.setDisableActions(true)
+        /* 12/22 真螢幕錄影：拖圖案、放手時上層物件有一格整個不見（使用者說的「遮罩、圖案時不時閃一下」）。
+           WebKit 收到一次畫面更新時先通知主題色（didCommitMainFrameData），接著才更新網頁的圖層。這裡要是自己開交易，
+           它就是最外層的，commit 當下就送去上屏，網頁那層晚一步才到 → 中間空一格。
+           所以不自己開交易：改動併進這一輪主執行緒的交易，跟網頁的圖層同一次送出（這一層的隱含動畫已經用 actions 關掉） */
         if show, v.overlayLayer.superlayer !== v.layer { v.layer.addSublayer(v.overlayLayer) }
         v.overlayLayer.isHidden = !show
         v.placeOverlay(v.shownCanvas)
-        CATransaction.commit()
         stat(why)
         if slide != nil { if show { runSlide() } else { finishSlide("overlayGone") } }   // 上層圖跟照片都在同一層了 → 過場從這一格開始
         /* 原生正在縮放、網頁卻說內容變了（例如拖著物件時第二根手指才放上來）：這張已經是舊的，收手還給網頁 */

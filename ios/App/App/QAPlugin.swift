@@ -254,21 +254,27 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     private var recWall: Double = 0
     private let recCtx = CIContext(options: [.useSoftwareRenderer: false])
     private let recLock = NSLock()
+    /// recLive＝系統的錄影開著；recArmed＝現在要記畫格。錄影的項目接連跑時中間不真的停（recStop 帶 keep），整輪只跳一次「允許錄製螢幕」
+    private var recLive = false, recArmed = false
     @objc func recStart(_ call: CAPPluginCall) {
         let r = RPScreenRecorder.shared()
-        guard r.isAvailable else { call.resolve(["ok": false, "why": "這台不能錄螢幕"]); return }
-        recLock.lock(); recFrames = []; recT0 = 0; recLock.unlock()
-        /* 舊的真螢幕錄影畫格先刪掉（檔名沒有時間標記，不刪會跟上一次混在一起） */
+        recLock.lock(); recFrames = []; recT0 = 0; recArmed = true; let live = recLive; recLock.unlock()
+        /* 舊的真螢幕錄影畫格先刪掉（檔名沒有時間標記，不刪會跟上一次混在一起）；同一輪後面的項目帶 keepOld，前面項目的畫格留著 */
         let rd = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-film", isDirectory: true)
-        for f in (try? FileManager.default.contentsOfDirectory(atPath: rd.path)) ?? [] where f.hasPrefix("rec-") { try? FileManager.default.removeItem(at: rd.appendingPathComponent(f)) }
+        if call.getBool("keepOld") != true { for f in (try? FileManager.default.contentsOfDirectory(atPath: rd.path)) ?? [] where f.hasPrefix("rec-") { try? FileManager.default.removeItem(at: rd.appendingPathComponent(f)) } }
+        if live && r.isRecording { call.resolve(["ok": true, "kept": true]); return }
+        guard r.isAvailable else { call.resolve(["ok": false, "why": "這台不能錄螢幕"]); return }
         r.isMicrophoneEnabled = false
         r.startCapture(handler: { [weak self] sb, type, err in
             guard let self = self, type == .video, err == nil, let pb = CMSampleBufferGetImageBuffer(sb) else { return }
+            self.recLock.lock(); let armed = self.recArmed; self.recLock.unlock(); guard armed else { return }
             let t = CMSampleBufferGetPresentationTimeStamp(sb).seconds * 1000
             let ci = CIImage(cvPixelBuffer: pb); let sc = 216 / max(1, ci.extent.width)
             guard let cg = self.recCtx.createCGImage(ci.transformed(by: CGAffineTransform(scaleX: sc, y: sc)), from: CGRect(x: 0, y: 0, width: 216, height: (ci.extent.height * sc).rounded()), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) else { return }
-            self.recLock.lock(); if self.recT0 == 0 { self.recT0 = t; self.recWall = Date().timeIntervalSince1970 * 1000 - (CACurrentMediaTime() * 1000 - t) }; if self.recFrames.count < 900 { self.recFrames.append((t - self.recT0, cg)) }; self.recLock.unlock()
-        }, completionHandler: { err in call.resolve(["ok": err == nil, "why": err.map { "\($0)" } ?? ""]) })
+            self.recLock.lock(); guard self.recArmed else { self.recLock.unlock(); return }; if self.recT0 == 0 { self.recT0 = t; self.recWall = Date().timeIntervalSince1970 * 1000 - (CACurrentMediaTime() * 1000 - t) }; if self.recFrames.count < 900 { self.recFrames.append((t - self.recT0, cg)) }; self.recLock.unlock()
+        }, completionHandler: { [weak self] err in
+            if let s = self { s.recLock.lock(); s.recLive = err == nil; s.recLock.unlock() }
+            call.resolve(["ok": err == nil, "why": err.map { "\($0)" } ?? ""]) })
     }
     /* R29 實機測項：模擬「網頁程序被 iOS 關掉」。整個檔案只編進測試用的 Debug 版；用 WebKit 測試用的關閉方法，
        沒有這個方法就回報 ok:false、什麼都不做（不會閃退）。關掉後由 Capacitor 照平常的方式重新載入一次 */
@@ -287,7 +293,8 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
            （兩指按著不動 → 放手 → 之後），錄到的每一格跟前一格比，切成小方塊看最大差 → 抓得到只有局部、半透明的一閃 */
         let still = (call.getArray("still") as? [[String: Any]]) ?? []
         func num(_ o: [String: Any], _ k: String) -> Double { (o[k] as? NSNumber)?.doubleValue ?? 0 }
-        RPScreenRecorder.shared().stopCapture { [weak self] _ in
+        recLock.lock(); recArmed = false; let live = recLive; recLock.unlock()
+        let done: (Error?) -> Void = { [weak self] _ in
             guard let self = self else { call.resolve(["n": 0]); return }
             self.recLock.lock(); let fr = self.recFrames; let wall = self.recWall; self.recFrames = []; self.recLock.unlock()
             DispatchQueue.global(qos: .utility).async {
@@ -314,6 +321,42 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 if bk.count > 2 { for i in 1..<(bk.count - 1) where bk[i] - bk[i-1] > 15 && bk[i] - bk[i+1] > 5 {
                     spikes.append(["i": i, "ms": Int(fr[i].0), "a": (bk[i-1] * 10).rounded() / 10, "b": (bk[i+1] * 10).rounded() / 10, "c": (bk[i] * 10).rounded() / 10, "black": true])
                 } }
+                /* 12/22（使用者：進出動畫頁，上面的東西閃一下）：只有局部、半透明的一閃，整張平均看不出來。
+                   給了預覽框（area，網頁座標）就把框裡縮成 36 格寬的小方塊，找「只有這一格（或連續 2～8 格）不一樣、前後又一樣」的方塊；
+                   同一格有 2 塊以上才算（排除雜訊）。moving＝前後兩格本來就在動（過場中），這時網點、條紋剛好移半格也會像一閃 → 由網頁看佔多少塊再判；
+                   連續幾格的只在畫面本來靜止時算（移動中東西經過一塊再離開，也會連續幾格不同） */
+                var flashes: [[String: Any]] = []
+                if let ar = call.getObject("area"), num(ar, "sw") > 0, num(ar, "w") > 1, num(ar, "h") > 1, fr.count > 3 {
+                    let q = Double(fr[0].1.width) / num(ar, "sw"), box = CGRect(x: num(ar, "x") * q, y: num(ar, "y") * q, width: num(ar, "w") * q, height: num(ar, "h") * q).integral
+                    let gw = 36, gh = max(4, Int((36 * box.height / max(1, box.width)).rounded())), size = gw * gh
+                    let grid: [[UInt8]] = fr.map { f in autoreleasepool { () -> [UInt8] in
+                        var px = [UInt8](repeating: 0, count: size * 4)
+                        if let cut = f.1.cropping(to: box), let g = CGContext(data: &px, width: gw, height: gh, bitsPerComponent: 8, bytesPerRow: gw * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) {
+                            g.interpolationQuality = .high; g.draw(cut, in: CGRect(x: 0, y: 0, width: gw, height: gh))
+                        }
+                        return px
+                    } }
+                    func off(_ a: [UInt8], _ b: [UInt8], _ k: Int) -> Int { let o = k * 4; return abs(Int(a[o]) - Int(b[o])) + abs(Int(a[o + 1]) - Int(b[o + 1])) + abs(Int(a[o + 2]) - Int(b[o + 2])) }
+                    /* 先記每一格跟前一格有沒有哪一塊跳很大；一閃一定是「跳出去、跳回來」兩次 */
+                    var jump = [Bool](repeating: false, count: grid.count)
+                    for i in 1..<grid.count { for k in 0..<size where off(grid[i], grid[i - 1], k) > 24 { jump[i] = true; break } }
+                    var i = 1
+                    while i < grid.count - 1 {
+                        var len = 0
+                        if jump[i] { for m in 1...8 where len == 0 && i + m < grid.count && jump[i + m] {
+                            let p = grid[i - 1], n = grid[i + m]; var hit = 0, worst = 0, wx = 0, wy = 0, drift = 0; var cols = Set<Int>(), rows = Set<Int>()
+                            for k in 0..<size {
+                                let c = off(n, p, k); drift += c; var lo = Int.max
+                                for j in i..<(i + m) { lo = min(lo, off(grid[j], p, k), off(grid[j], n, k)); if lo <= 24 { break } }
+                                if lo > 24 && Double(c) < 0.3 * Double(lo) { hit += 1; cols.insert(k % gw); rows.insert(k / gw); if lo > worst { worst = lo; wx = k % gw; wy = k / gw } }
+                            }
+                            let moving = Double(drift) / Double(size * 3) > 1
+                            if hit >= 2 && (m == 1 || !moving) { len = m
+                                flashes.append(["i": i, "ms": Int(fr[i].0), "len": m, "blocks": hit, "share": Double(hit) / Double(size), "moving": moving, "cols": cols.count, "rows": rows.count, "worst": worst / 3, "x": Double(wx) / Double(gw), "y": Double(wy) / Double(gh)]) }
+                        } }
+                        i += max(1, len)
+                    }
+                }
                 var stills: [[String: Any]] = []
                 for o in still {
                     let from = num(o, "from") - wall, to = num(o, "to") - wall, sw = num(o, "sw"); guard sw > 0 else { continue }
@@ -338,9 +381,12 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                     }
                     stills.append(["name": (o["name"] as? String) ?? "", "frames": idx.count, "changed": changed, "worst": (worst * 10).rounded() / 10, "at": at])
                 }
-                call.resolve(["n": fr.count, "ms": fr.last?.0 ?? 0, "spikes": spikes, "still": stills])
+                call.resolve(["n": fr.count, "ms": fr.last?.0 ?? 0, "spikes": spikes, "flashes": flashes, "still": stills])
             }
         }
+        if live && call.getBool("keep") == true && RPScreenRecorder.shared().isRecording { done(nil); return }
+        recLock.lock(); recLive = false; recLock.unlock()
+        RPScreenRecorder.shared().stopCapture(handler: done)
     }
     /// 12/16：找原生拼圖圖層（逐格錄影要照它現在的合成器變形畫）
     private func compositorView() -> ABAICollageLayerView? {

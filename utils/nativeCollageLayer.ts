@@ -1085,6 +1085,7 @@ export class NativeCollageLayer {
       (window as { __abaiLayerBacks?: string }).__abaiLayerBacks = `${seen.join(' > ')}；送出 ${backs.length} 層`;
       if (el) this.restore = punchThrough(el, []);
       { const fl = (globalThis as any).__abaiFilmLog; if (fl) fl.push({ t: performance.now(), sig: '', ev: 'show' }); }
+      this.hideSoon?.();   // 上一次的還沒收：先收完再開
       // 首則含背景與色表，後續更新必須等它。舊頁失敗不得收掉新頁。
       enqueue(api.show().then(() => update({ backs })).catch(() => { if (current()) return this.hide(); }));
       if (!this.raf) this.raf = requestAnimationFrame(this.follow);
@@ -1217,7 +1218,22 @@ export class NativeCollageLayer {
     if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
     this.stage()?.removeAttribute('data-native-collage-edge');
     this.restore?.(); this.restore = null;
-    if (was) { await this.api?.hide().catch(() => {}); if (!this.disposed && session === this.session && !this.shown) this.onReady(); }
+    if (was) { await this.hideNative(); if (!this.disposed && session === this.session && !this.shown) this.onReady(); }
+  }
+  /** 等著要收的原生那一層（網頁還沒把整張畫到螢幕上） */
+  private hideSoon: (() => void) | null = null;
+  /* 12/22：收起原生層的訊息比網頁這一輪的重畫先到 → 照片先不見、網頁還沒上屏，中間黑幾格（例：第一次加毛玻璃、馬賽克遮罩，整張改由網頁畫）。
+     改成網頁畫完、上屏了（兩次 rAF）才真的收：原生在網頁底下，多留一下看不到。
+     這中間又要用原生層，或離開拼圖，就立刻收完（送給原生的順序跟以前一樣：先收、再開） */
+  private hideNative() {
+    if (this.disposed) return Promise.resolve(this.api?.hide()).catch(() => {});
+    return new Promise<void>(done => {
+      let ran = false;
+      const run = () => { if (ran) return; ran = true; clearTimeout(t); if (this.hideSoon === run) this.hideSoon = null; void Promise.resolve(this.api?.hide()).catch(() => {}).then(() => done()); };
+      const t = setTimeout(run, 400);
+      this.hideSoon = run;
+      requestAnimationFrame(() => requestAnimationFrame(run));
+    });
   }
 
   /** 12/13 使用者回報「進出動畫頁時遮罩跟底圖時機不同」：原生跟網頁位置以前靠每格量了再送，慢一格。
@@ -1289,6 +1305,7 @@ export class NativeCollageLayer {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.hideSoon?.();   // 還等著收的那次：現在就收（api 馬上要放掉）
     void this.hide();
     for (const listener of this.listeners.splice(0)) listener.remove();
     this.api = null;

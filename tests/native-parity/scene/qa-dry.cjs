@@ -22,6 +22,8 @@ const fake = scenario => {
     for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < g.w && Y < g.h) { s += g.px[(Y * g.w + X) * 4 + c]; n++; } } o[(y * g.w + x) * 4 + c] = Math.floor(s / n); } return { ...g, px: o }; };
   const qa = {
     available: async () => ({ available: true }), scenario: async () => ({ scenario }), log: async o => { window.__say(o.msg); },
+    /* 真螢幕錄影只有手機有：這裡假裝開成、什麼異常都沒有，只確認測項的點擊流程走得完 */
+    recStart: async () => ({ ok: true }), recStop: async () => ({ n: 1, ms: 1, spikes: [], flashes: [], still: [] }),
     screenGrab: async o => { const g = await grab(o); let px; if (o.pixels) { let s = ''; for (let i = 0; i < g.px.length; i += 0x8000) s += String.fromCharCode.apply(null, g.px.subarray(i, i + 0x8000)); px = btoa(s); } return { w: g.w, h: g.h, waited: 0, px }; },
     screenDiff: async o => { const [A, B] = pair(o).map(g => soften(g, o.blur || 0)), bw = Math.ceil(A.w / 8), sum = [], n = []; let total = 0, pxMax = 0;
       for (let y = 0; y < A.h; y++) for (let x = 0; x < A.w; x++) { const i = (y * A.w + x) * 4, d = (Math.abs(A.px[i] - B.px[i]) + Math.abs(A.px[i + 1] - B.px[i + 1]) + Math.abs(A.px[i + 2] - B.px[i + 2])) / 3, k = (y >> 3) * bw + (x >> 3); total += d; pxMax = Math.max(pxMax, d); sum[k] = (sum[k] || 0) + d; n[k] = (n[k] || 0) + 1; }
