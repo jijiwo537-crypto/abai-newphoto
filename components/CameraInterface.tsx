@@ -1,25 +1,26 @@
 
 import { edgeFadeRef } from '../utils/edgeFade';
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useSyncExternalStore } from 'react';
 import { ms as motionMs } from '../utils/motionTimings';
 import { isNative } from '../utils/native';
-import { nativeCamera, captureNative, lutFileName, RAW_PROTECT_EV, stampDateOnto, rawDevelopPreview, type RawLook } from '../utils/nativeCamera';
+import { nativeCamera, lutFileName, RAW_PROTECT_EV, stampDateOnto, rawDevelopPreview, type RawLook } from '../utils/nativeCamera';
+import { camRoll, changeRoll, fillThumbs, forgetShot, loadCamRoll, onRoll, rollVersion } from '../utils/cameraRoll';
+import { onShotNews, resumeShots, shotLine, takeShot, type ShotPlan } from '../utils/cameraShots';
+import { photoLibrary } from '../utils/nativeGallery';
 import { lutMaxAmount, lutDefaultAmount } from '../utils/photoFx';
 import { batchCap } from '../utils/batchLimit';
 import { haptic, dialHaptic } from '../utils/haptics';
-import { nativePhotos } from '../utils/nativePhotos';
-import { nativeImage } from '../utils/nativeImage';
 import { punchThrough } from '../utils/nativePreview';
 import { Icon } from './Icon';
 import { CameraSettings } from '../types';
 import { GalleryOverlay } from './GalleryOverlay';
-import { usePhotoThumbs, thumbFromCanvas } from '../utils/photoThumbs';
+import { thumbFromCanvas } from '../utils/photoThumbs';
 import { Viewfinder, FX_ZERO, type ViewfinderFx } from './Viewfinder';
 import { ImageEditor, DEFAULT_PARAMS } from './ImageEditor';
 import { createPortal } from 'react-dom';
 import { slideBack, transitionDone, viewTransitionsSupported } from '../utils/pageTransition';
 import { AbaiLogo } from './AbaiLogo';
-import { fileSrc, nativePathOf, rememberNativePath } from '../utils/nativeBridge';
+import { fileSrc } from '../utils/nativeBridge';
 import { processImageFile } from '../utils/imageLoader';
 import { RAW_ACCEPT } from '../utils/fileTypes';
 import {CAMERA_FX_ITEMS} from '../utils/cameraEffects';
@@ -244,106 +245,23 @@ const SmallFrameOverlay = React.memo(React.forwardRef<SmallFrameApi, { baseMm: n
   );
 }));
 
-/* 相機的相簿：存在相機頁外面（模組層級），離開相機再進來照片都還在（App 沒被關掉之前）。
-   照片網址、RAW、日期、愛心、濾鏡標籤、縮圖都在這裡，相機頁卸載時不能回收。 */
-const camRoll = {
-  photos: [] as string[],
-  rawOf: new Map<string, { path: string; protectEV: number; look: RawLook }>(),
-  rawShots: new Set<string>(),
-  dateOf: new Map<string, { clean: string; date: string }>(),
-  favorites: new Set<string>(),
-  labels: new Map<string, string>(),
-  owned: new Set<string>(),
-  thumbs: {} as Record<string, string>,
-  loaded: false,
-};
-
-/* 相機的相簿存到手機上（只記檔案路徑，照片本身在原生的相機相簿資料夾）：關掉 App、更新 App 之後還在 */
-const ROLL_KEY = 'abai-camera-roll-v1';
-type RollEntry = { path: string; raw?: { path: string; protectEV: number; look: RawLook }; clean?: { path: string; date: string }; fav?: boolean; label?: string };
-/* App 更新後，整個 App 資料夾的路徑會換（裡面的檔案都還在）。記住的路徑一律接到「相簿資料夾現在的位置」上 */
-const KEEP_KEY = 'abai-keep-dir';
-const KEEP_SEG = '/abai-camera-roll/';
-let keepDirNow: string | null = (() => { try { return localStorage.getItem(KEEP_KEY); } catch { return null; } })();
-const remapKeep = (p: string) => {
-  const i = p.indexOf(KEEP_SEG);
-  return i < 0 || !keepDirNow ? p : keepDirNow.replace(/\/+$/, '') + p.slice(i + KEEP_SEG.length - 1);
-};
-/** 問原生相簿資料夾現在在哪、哪些照片檔案已經不在了（很早以前存在暫存區、被系統清掉的）。
-    有變動就把手機上的清單修好、回 true，呼叫端要重新讀一次相簿 */
-async function refreshKeepDir(): Promise<boolean> {
-  try {
-    const img = await nativeImage();
-    if (!img?.keepDir) return false;
-    const r = await img.keepDir();
-    let changed = false;
-    if (r?.path && r.path !== keepDirNow) {
-      keepDirNow = r.path; changed = true;
-      try { localStorage.setItem(KEEP_KEY, r.path); } catch { /* 存不了就下次再問 */ }
-    }
-    const list = JSON.parse(localStorage.getItem(ROLL_KEY) || '[]') as RollEntry[];
-    if (!Array.isArray(list) || !list.length) return changed;
-    const fixed = list.filter(e => e?.path).map(e => remapKeep(e.path));
-    const { missing = [] } = await img.keepDir({ paths: fixed });
-    if (missing.length) {
-      const gone = new Set(missing);
-      localStorage.setItem(ROLL_KEY, JSON.stringify(list.filter(e => e?.path && !gone.has(remapKeep(e.path)))));
-      changed = true;
-    }
-    return changed;
-  } catch { return false; }
-}
-/** 重新從手機上的清單讀一次（路徑換過了）。容器原地清空重填：拿著它們的 ref 不用換 */
-function reloadCamRoll() {
-  camRoll.photos = [];
-  camRoll.rawOf.clear(); camRoll.rawShots = new Set(); camRoll.dateOf.clear();
-  camRoll.favorites = new Set(); camRoll.labels.clear();
-  for (const k of Object.keys(camRoll.thumbs)) delete camRoll.thumbs[k];
-  camRoll.loaded = false;
-  loadCamRoll();
-}
-function loadCamRoll() {
-  if (camRoll.loaded) return;
-  camRoll.loaded = true;
-  try {
-    const list = JSON.parse(localStorage.getItem(ROLL_KEY) || '[]') as RollEntry[];
-    if (!Array.isArray(list)) return;
-    for (const e0 of list) {
-      if (!e0?.path) continue;
-      const e: RollEntry = { ...e0, path: remapKeep(e0.path),
-        raw: e0.raw?.path ? { ...e0.raw, path: remapKeep(e0.raw.path), look: e0.raw.look?.match ? { ...e0.raw.look, match: remapKeep(e0.raw.look.match) } : e0.raw.look } : e0.raw,
-        clean: e0.clean?.path ? { ...e0.clean, path: remapKeep(e0.clean.path) } : e0.clean };
-      const url = fileSrc(e.path); rememberNativePath(url, e.path);
-      camRoll.photos.push(url);
-      if (e.raw?.path) { camRoll.rawOf.set(url, e.raw); camRoll.rawShots.add(url); }
-      if (e.clean?.path) { const cu = fileSrc(e.clean.path); rememberNativePath(cu, e.clean.path); camRoll.dateOf.set(url, { clean: cu, date: e.clean.date }); }
-      if (e.fav) camRoll.favorites.add(url);
-      if (e.label) camRoll.labels.set(url, e.label);
-    }
-  } catch { /* 讀不到就從空的開始 */ }
-}
-function saveCamRoll() {
-  try {
-    const list: RollEntry[] = [];
-    for (const url of camRoll.photos) {
-      const path = nativePathOf(url);
-      if (!path) continue;   // 不是原生檔案的（網頁相機拍的）存不住，只留在這一次
-      const d = camRoll.dateOf.get(url), cleanPath = d ? nativePathOf(d.clean) : undefined;
-      list.push({ path, raw: camRoll.rawOf.get(url), clean: d && cleanPath ? { path: cleanPath, date: d.date } : undefined,
-        fav: camRoll.favorites.has(url) || undefined, label: camRoll.labels.get(url) });
-    }
-    localStorage.setItem(ROLL_KEY, JSON.stringify(list));
-  } catch { /* 存不了就算了 */ }
-}
-
 export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutList, onImportNew }) => {
   const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
-  const [captureNotice, setCaptureNotice] = useState('');
+  /** 上方的提示。stay＝狀況還在就一直顯示（沒有權限、相機被別的 App 用走）；settings＝附一顆「打開設定」 */
+  const [notice, setNotice] = useState<{ text: string; stay?: boolean; settings?: boolean } | null>(null);
+  const setCaptureNotice = useCallback((text: string, o: { stay?: boolean; settings?: boolean } = {}) => setNotice(text ? { text, ...o } : null), []);
   useEffect(() => {
-    if (!captureNotice) return;
-    const timer = window.setTimeout(() => setCaptureNotice(''), 3500);
+    if (!notice || notice.stay) return;
+    const timer = window.setTimeout(() => setNotice(null), notice.settings ? 8000 : 3500);
     return () => window.clearTimeout(timer);
-  }, [captureNotice]);
+  }, [notice]);
+  /* 相機相簿：唯一的一份在 utils/cameraRoll，這裡只照著顯示（排隊沖好的照片會自己加進來） */
+  loadCamRoll();
+  const rollNow = useSyncExternalStore(onRoll, rollVersion);
+  const { photos, rawShots, favorites, thumbs } = camRoll;
+  useEffect(() => { fillThumbs(); }, [rollNow]);
+  /** 正在拍、排隊沖洗的照片（見 utils/shotLine） */
+  const line = useSyncExternalStore(shotLine.subscribe, shotLine.state);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewfinderRef = useRef<{
     getCanvas: () => HTMLCanvasElement | null;
@@ -398,23 +316,6 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
   const proMode = proAvailable && proPreferred;
   /** 一律用 RAW 拍：這顆鏡頭支援 RAW 就拍 RAW（成品從 RAW 沖），不支援（前鏡頭、舊機型）才拍一般照片。沒有開關 */
   const proRaw = proRawSupported;
-  /** 拍出來的照片 → 同一張的 RAW 檔（App 暫存裡的 DNG）＋拍的時候用的濾鏡。
-      編輯時從 RAW 沖，再自動套上同一個濾鏡（RAW 檔本身是感光元件的原始資料，存不進濾鏡） */
-  const rawOfRef = useRef(camRoll.rawOf);
-  const [rawShots, setRawShots] = useState<Set<string>>(() => { loadCamRoll(); return new Set(camRoll.rawShots); });
-  useEffect(() => { camRoll.rawShots = rawShots; saveCamRoll(); }, [rawShots]);
-  /** 有日期戳記的照片 → 沒印日期的同一張＋日期字。編輯一律改沒印的那張，存檔時才重新印上日期：
-      調色、濾鏡不會改到日期；日期是光加上去的，畫面調暗了字自然更清楚 */
-  const dateOfRef = useRef(camRoll.dateOf);
-  const forgetDate = (url: string) => {
-    const d = dateOfRef.current.get(url); if (!d) return;
-    dateOfRef.current.delete(url);
-    if (ownedUrlsRef.current.has(d.clean)) { URL.revokeObjectURL(d.clean); ownedUrlsRef.current.delete(d.clean); }
-  };
-  const forgetRaw = (url: string) => {
-    if (!rawOfRef.current.delete(url)) return;
-    setRawShots(prev => { const n = new Set(prev); n.delete(url); return n; });
-  };
   const proModeRef = useRef(false); proModeRef.current = proMode;
   /* App 裡先確定有沒有原生相機，再決定要不要開網頁相機：不然一進來會先開網頁相機、馬上又換掉，畫面閃一下 */
   const [proProbed, setProProbed] = useState(() => !isNative());
@@ -495,7 +396,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
       const d = pinchDist();
       if (d > 8 && zoomModeRef.current === 'full' && proModeRef.current) {
         /* 全螢幕縮放：從目前的倍率開始捏 */
-        const cur = liveZoomRef.current ?? (ZOOM_STEPS.find(z => z.label === focalRef.current)?.factor ?? 1);
+        const cur = zoomNow();
         pinchRef.current = { d0: d, z0: cur, full: true };
         gesturePinchedRef.current = true;
         if (lockTimerRef.current) { clearTimeout(lockTimerRef.current); lockTimerRef.current = null; }
@@ -511,6 +412,8 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
   const onFramePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!pointersRef.current.has(e.pointerId)) return;
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const from = evDragRef.current;
+    if (lockTimerRef.current && from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > 10) { clearTimeout(lockTimerRef.current); lockTimerRef.current = null; }   // 手指滑開了：不是長按鎖定
     if (moveExposureDrag(e)) return;
     const p = pinchRef.current;
     // 只有兩根手指同時在畫面上才縮放（線框、全螢幕都一樣），單指拖動不做任何事
@@ -551,19 +454,11 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
     if (pointersRef.current.size === 0) setTimeout(() => { gesturePinchedRef.current = false; }, 0);
   };
   
-  const [photos, setPhotos] = useState<string[]>(() => { loadCamRoll(); return camRoll.photos; });
-  useEffect(() => { camRoll.photos = photos; saveCamRoll(); }, [photos]);
-  const { thumbs, seed: seedThumb } = usePhotoThumbs(photos, camRoll.thumbs);
-  /* 只回收自己建立的 blob 網址；匯入的、編輯回存的字串不要亂動 */
-  const ownedUrlsRef = useRef(camRoll.owned);
-  const releaseUrl = useCallback((url: string) => {
-    if (ownedUrlsRef.current.has(url)) { URL.revokeObjectURL(url); ownedUrlsRef.current.delete(url); }
-  }, []);
-  /* 離開相機不回收：照片留在相機的相簿裡（camRoll），下次進來還在 */
   const [showGallery, setShowGallery] = useState(false);
   /** 相簿開始往下滑走（還沒滑完）：相機的按鈕這一刻就要放回來，滑完才出現會慢半拍 */
   const [galleryLeaving, setGalleryLeaving] = useState(false);
-  useEffect(() => { if (!showGallery) setGalleryLeaving(false); }, [showGallery]);
+  const stopCountdownRef = useRef<() => void>(() => {});
+  useEffect(() => { if (showGallery) stopCountdownRef.current(); else setGalleryLeaving(false); }, [showGallery]);
   const galleryCover = showGallery && !galleryLeaving;
   const [editingPhoto, setEditingPhoto] = useState<{ src: string, index: number, init?: { params: typeof DEFAULT_PARAMS; selectedLutIdx: number } | null; pro?: boolean; batch?: string[]; /** 存檔時要重新印上的日期 */ date?: string; /** 從 RAW 沖洗接過來：直接出現在原位，不再從下面滑上來 */ instant?: boolean; /** 這張有 RAW：一般編輯直接在 RAW 上調 */ raw?: { path: string; protectEV: number; look: RawLook | null; editLut?: number }; /** 多選進編輯：每一張 RAW 的資訊（以沖好的網址對應） */ rawMap?: Record<string, { path: string; protectEV: number; look: RawLook | null; editLut?: number }> } | null>(null);
   const [editorEntered, setEditorEntered] = useState(false);
@@ -611,20 +506,14 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
     }, hide ? motionMs('camGallerySheet') + 40 : 0);   // 等相簿真的滑到蓋滿（跟著動畫時長，不寫死）
     return () => { alive = false; window.clearTimeout(t); };
   }, [showGallery, proMode]);
-  /* 相簿：愛心、每張拍照時用的濾鏡（大圖右上的標籤） */
-  const [favorites, setFavorites] = useState<Set<string>>(() => new Set(camRoll.favorites));
-  useEffect(() => { camRoll.favorites = favorites; saveCamRoll(); }, [favorites]);
-  /* App 更新過（相簿資料夾換了位置）：路徑接到新位置、重新讀一次 */
+  /* 進相機：App 更新過（相簿資料夾換了位置）就把路徑接到新位置；上次沒沖完的照片接著做 */
+  useEffect(() => { resumeShots(); }, []);
+  /* 編輯照片時後製先停（兩邊同時吃記憶體，容易被系統關掉），回來再接著做 */
   useEffect(() => {
-    let alive = true;
-    void refreshKeepDir().then(changed => {
-      if (!alive || !changed) return;
-      reloadCamRoll();
-      setPhotos(camRoll.photos); setRawShots(new Set(camRoll.rawShots)); setFavorites(new Set(camRoll.favorites));
-    });
-    return () => { alive = false; };
-  }, []);
-  const labelsRef = useRef(camRoll.labels);
+    if (!editingPhoto) return;
+    shotLine.hold(true);
+    return () => shotLine.hold(false);
+  }, [editingPhoto]);
   /* 進相簿（或從相簿進編輯）就把小框收掉：回到相機時應該是重新開始的滿版畫面，
      不是停在上一次捏的位置。frameZoomRef 也一起歸 1，免得畫面上沒有框、拍下去卻還是裁過的。 */
   useEffect(() => {
@@ -825,7 +714,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
                 if (mounted) {
                   const denied = (e as DOMException)?.name === 'NotAllowedError';
                   setCaptureNotice(denied
-                    ? '未開啟相機權限。請在設定中允許相機存取。'
+                    ? '未開啟相機權限。請到 iPhone 設定允許 ABAI 使用相機。'
                     : '相機暫時無法使用。請結束鏡像或關閉其他使用相機的 App 後再試。');
                 }
              }
@@ -938,15 +827,13 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
     }
   }, [canWide, settings.focalLength]);
 
+  const triggerHaptic = () => haptic('tick');
   const toggleCamera = () => {
     triggerHaptic();
+    /* 換鏡頭一律從 1 倍開始：按鈕上寫的倍率跟鏡頭實際的倍率要一致 */
+    setLiveZoom(null);
+    setSettings(prev => prev.focalLength === '1.0x' ? prev : { ...prev, focalLength: '1.0x' });
     setFacingMode(prev => prev === 'user' ? 'environment' : 'user');
-  };
-  
-  const triggerHaptic = () => {
-    if ('vibrate' in navigator) {
-      navigator.vibrate(8);
-    }
   };
 
   /** 刻度轉盤：同一格只算一次。App 裡每一格都有段落感（網頁版保持安靜）：
@@ -962,10 +849,12 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
   /** 目前鏡頭的等效焦段（小框構圖的焦段＝這個 × 框的倍率） */
   const lensMm = parseInt(ZOOM_STEPS.find(z => z.label === settings.focalLength)?.mm || '24', 10) || 24;
   const focalRef = useRef(settings.focalLength); focalRef.current = settings.focalLength;
+  /** 現在的介面倍率（1＝主鏡頭）：雙指捏到的，或按鈕上的 */
+  const zoomNow = () => liveZoomRef.current ?? (ZOOM_STEPS.find(z => z.label === focalRef.current)?.factor ?? 1);
   const handleZoomClick = (val: string) => {
     haptic('detentMajor');
     setLiveZoom(null);
-    if (proModeRef.current) void nativeCamera().then(c => c?.setZoom({ uiZoom: parseFloat(val) || 1 }));
+    if (proModeRef.current) void nativeCamera().then(c => c?.setZoom({ uiZoom: parseFloat(val) || 1, glide: true })).catch(() => {});
     setSettings(prev => ({ ...prev, focalLength: val }));
     const mm = parseInt(ZOOM_STEPS.find(z => z.label === val)?.mm || '', 10);
     // 有小框時，顯示的是框的焦段（跟縮放時中間那個數字同一套）
@@ -975,9 +864,18 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
   };
 
   /* 對焦／曝光鎖定：長按畫面就把對焦與測光固定住（像 iOS 的 AE/AF LOCK），
-     再點一下解除。裝置沒開放 manual 模式時不顯示、也不會假裝鎖住。 */
+     再點一下解除。網頁相機沒開放 manual 模式時不顯示、也不會假裝鎖住。 */
   const [aeafLock, setAeafLock] = useState(false);
   const lockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 這一次按著已經鎖好了：放開那一下不能再當成點一下（會馬上又解除） */
+  const lockFiredRef = useRef(false);
+  /** 原生相機：對焦在按住的那一點，然後鎖著（拿去拍別的東西也不會變） */
+  const lockAt = (x: number, y: number, w: number, h: number) => {
+    void nativeCamera().then(c => c?.focus({ x: x / w, y: y / h, lock: true })).catch(() => {});
+    setAeafLock(true);
+    setFocusPoint({ x, y, nonce: Date.now() }); setEvShown(false);
+    hideFocusLater(1300);
+  };
   const canLock = (() => {
     const c = capabilities as any;
     return !!c && ((Array.isArray(c.focusMode) && c.focusMode.includes('manual')) ||
@@ -1005,7 +903,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
 
   const handleFocus = (e: React.MouseEvent<HTMLDivElement> | React.TouchEvent<HTMLDivElement> | React.PointerEvent<HTMLDivElement>) => {
     // 剛剛是雙指縮放小框，或是上下拖在調曝光，不是點一下對焦
-    if (evDraggedRef.current || gesturePinchedRef.current || performance.now() < focusGuardUntilRef.current) return;
+    if (lockFiredRef.current || evDraggedRef.current || gesturePinchedRef.current || performance.now() < focusGuardUntilRef.current) return;
     if (showSettingsMenu) {
       /* 收起選單不能吃掉這次點擊；同一次點擊仍然要顯示並執行對焦。 */
       setShowSettingsMenu(false);
@@ -1023,13 +921,16 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
 
     const x = clientX - rect.left;
     const y = clientY - rect.top;
-    if (proModeRef.current && rect.width && rect.height) void nativeCamera().then(c => c?.focus({ x: x / rect.width, y: y / rect.height }));
     /* 同一次觸控在新 WebKit 會依序送 pointerup 與 click。click 是舊版保底，
        但新版本不能因此讓相機硬體重做兩次對焦。 */
     const now = performance.now();
     const prevFocus = lastFocusEventRef.current;
     if (prevFocus && now - prevFocus.at < 180 && Math.hypot(x - prevFocus.x, y - prevFocus.y) < 3) return;
     lastFocusEventRef.current = { x, y, at: now };
+    if (proModeRef.current && rect.width && rect.height) {
+      void nativeCamera().then(c => c?.focus({ x: x / rect.width, y: y / rect.height })).catch(() => {});
+      setAeafLock(false);   // 鎖定中點一下＝解除，對焦到新的位置
+    }
     /* nonce 強制每次點擊都換一個節點，連續點同一位置時 CSS 動畫才會重播。 */
     setFocusPoint({ x, y, nonce: Date.now() }); setEvShown(false);
     /* 框多留一下：這段時間內上下拖可以調曝光 */
@@ -1125,42 +1026,30 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
   const lutAmt = lutMaxAmount(lutList[selectedLutIdx]?.id) / 100;
   proOptsRef.current = { lut: lutFileName(lutList[selectedLutIdx]?.url), amount: lutAmt, aspect: PORTRAIT_RATIO[aspectRatio] ?? 2 / 3, flash: flashOn, raw: proRaw, lutIdx: selectedLutIdx, date: dateOn };
   const capturePhoto = useCallback(async () => {
-    /* 專業模式：原生全解析度拍照，原生端套濾鏡、裁成畫面比例；ProRAW 開著時 RAW 檔直接存進相簿 */
+    /* 原生相機：全解析度拍照。照片檔一落地快門就能再按，沖洗、濾鏡、存相簿在背後一張一張做（見 utils/shotLine） */
     if (proModeRef.current) {
-      if (capturingRef.current) return;
-      capturingRef.current = true; setIsCapturing(true); setCaptureNotice('');
-      try {
-        const o = proOptsRef.current;
-        /* 橫拿：照片是橫的，比例反過來（寬÷高） */
-        const turns = uiTurnsRef.current;
-        const aspect = turns === 1 || turns === 3 ? 1 / o.aspect : o.aspect;
-        const look: RawLook = { lut: o.lut, amount: o.amount, aspect, zoom: frameZoomRef.current, fx: { ...nativeFxRef.current }, date: o.date ? dateStampText() : null };
-        const baseZoom = liveZoomRef.current ?? (ZOOM_STEPS.find(z => z.label === focalRef.current)?.factor ?? 1);
-        const r = await captureNative({ flash: o.flash ? 'on' : 'off', raw: o.raw, turns, baseZoom, lut: look.lut, amount: look.amount, aspect: look.aspect, zoom: look.zoom, fx: look.fx, kelvin: nativeParamsRef.current.kelvin, develop: o.raw ? RAW_PROTECT_EV : 0, date: look.date, keepOriginal: keepOriginalRef.current });
-        if (!r) { setCaptureNotice('未能儲存照片，請再拍一次'); return; }
-        ownedUrlsRef.current.add(r.url);
-        if (r.cleanUrl && look.date) { ownedUrlsRef.current.add(r.cleanUrl); dateOfRef.current.set(r.url, { clean: r.cleanUrl, date: look.date }); }
-        if (o.lutIdx > 0 && lutList[o.lutIdx]?.url) labelsRef.current.set(r.url, lutList[o.lutIdx].name);
-        setPhotos(prev => [r.url, ...prev]);
-        if (r.rawPath) {
-          rawOfRef.current.set(r.url, { path: r.rawPath, protectEV: o.raw ? RAW_PROTECT_EV : 0, look: { ...look, zoom: r.cropZoom, ...(r.matchPath ? { match: r.matchPath } : {}) } });   // 小框拍照時鏡頭已經變焦過，RAW 只要補剩下的裁切
-          setRawShots(prev => new Set(prev).add(r.url));
-        }
-        /* 存進手機相簿（跟 Dazz 一樣）：每一張都存套好濾鏡、特效、日期的成品。真正的 RAW 留在 App 的相機相簿裡（重新編輯用）。
-           保留原始圖片開著：原始的那張也另外存一張 —— 開 RAW 存 RAW 檔本身（相簿裡就是真正的 RAW），沒開 RAW 存沒套濾鏡的原圖 */
-        const keepRaw = keepOriginalRef.current ? r.rawPath : undefined, orig = r.originalPath;
-        void (async () => {
-          const ph = await nativePhotos();
-          if (!ph) return;
-          try {
-            if (keepRaw) await ph.save({ path: keepRaw, kind: 'photo' });
-            else if (orig) await ph.save({ path: orig, kind: 'photo' });
-          } catch { /* 原始那張存不了：成品照樣存 */ }
-          finally { if (orig) void nativeImage().then(i => i?.remove({ path: orig })).catch(() => {}); }
-          await ph.save({ path: r.path, kind: 'photo' }).catch(() => {});   // 成品檔留著（相機相簿裡那張的原生路徑，編輯存檔用）
-        })();
-      } catch { setCaptureNotice('未能儲存照片，請再拍一次'); }
-      finally { capturingRef.current = false; setIsCapturing(false); }
+      if (shotLine.state().full) { setCaptureNotice('照片處理中，請稍等一下再拍'); return; }
+      const o = proOptsRef.current;
+      /* 橫拿：照片是橫的，比例反過來（寬÷高） */
+      const turns = uiTurnsRef.current;
+      const aspect = turns === 1 || turns === 3 ? 1 / o.aspect : o.aspect;
+      const look: RawLook = { lut: o.lut, amount: o.amount, aspect, zoom: frameZoomRef.current, fx: { ...nativeFxRef.current }, date: o.date ? dateStampText() : null };
+      const protectEV = o.raw ? RAW_PROTECT_EV : 0;
+      const plan: ShotPlan = {
+        look, protectEV, develop: protectEV, kelvin: nativeParamsRef.current.kelvin,
+        /* 小框：鏡頭直接變焦到「倍率 × 框」去拍，不是事後裁切 */
+        optical: look.zoom > 1.001 ? zoomNow() * look.zoom : undefined,
+        keepOriginal: keepOriginalRef.current,
+        label: o.lutIdx > 0 && lutList[o.lutIdx]?.url ? lutList[o.lutIdx].name : undefined,
+      };
+      const shot = takeShot({ flash: o.flash ? 'on' : 'off', raw: o.raw, turns, plan });   // 先叫鏡頭拍，畫面上的東西後面再動（先動的話快門會晚一格）
+      setNotice(n => (n?.stay || n?.settings ? n : null));   // 要使用者去設定的提示留著，連拍不會把它洗掉
+      try { await shot; }
+      catch (e: any) {
+        if (e?.code === 'camera_not_ready') setCaptureNotice('相機準備中，請稍等一下再拍');
+        else if (e?.code === 'disk_full') setCaptureNotice('這台裝置的儲存空間不足');
+        else setCaptureNotice('未能拍攝，請再拍一次');
+      }
       return;
     }
     const video = videoEl;
@@ -1272,9 +1161,11 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
 
       const thumb = await thumbFromCanvas(photoCanvas, outW, outH);
       const url = await canvasToBlobUrl(photoCanvas);
-      ownedUrlsRef.current.add(url);
-      seedThumb(url, thumb);
-      setPhotos(prev => [url, ...prev]);
+      changeRoll(() => {
+        camRoll.owned.add(url);
+        if (thumb) camRoll.thumbs = { ...camRoll.thumbs, [url]: thumb };
+        camRoll.photos = [url, ...camRoll.photos];
+      });
     } catch {
       /* 相機或編碼器失敗時不要把 rejection 丟到全域；不新增黑圖，直接恢復快門。 */
       setCaptureNotice('未能儲存照片，請再拍一次');
@@ -1292,13 +1183,39 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
         requestAnimationFrame(() => capturePhotoRef.current());
       }
     }
-  }, [aspectRatio, canvasHasFrame, flashOn, hasTorch, seedThumb, setTorch, settings.exposure, videoTrack, videoEl, waitForCameraFrame]);
+  }, [aspectRatio, canvasHasFrame, flashOn, hasTorch, lutList, setCaptureNotice, setTorch, settings.exposure, videoTrack, videoEl, waitForCameraFrame]);
   capturePhotoRef.current = capturePhoto;
+
+  /** 現在按快門會不會立刻拍（原生回報）；不會的時候快門鍵變淡 */
+  const [shutterReady, setShutterReady] = useState(true);
+  /** 相機自己恢復不了：整個重新開一次 */
+  const [camRestart, setCamRestart] = useState(0);
+  const restartedAtRef = useRef(-1e9);
+  const cameraStateRef = useRef<(d: any) => void>(() => {});
+  cameraStateRef.current = d => {
+    if (d?.state === 'running') { setNotice(n => (n?.stay ? null : n)); return; }
+    if (d?.state === 'interrupted') {
+      if (d.reason === 'in-use') setCaptureNotice('其他 App 正在使用相機', { stay: true });
+      if (d.reason === 'hot') setCaptureNotice('手機太燙，相機先休息一下，涼下來會自動恢復', { stay: true });
+      return;
+    }
+    if (d?.state !== 'stopped') return;
+    if (performance.now() - restartedAtRef.current > 10_000) { restartedAtRef.current = performance.now(); setCamRestart(n => n + 1); }
+    else setCaptureNotice('相機暫時無法使用。請結束鏡像或關閉其他使用相機的 App 後再試。', { stay: true });
+  };
+  /* 後製排隊時發生的事 */
+  useEffect(() => onShotNews(n => {
+    if (n === 'plain') setCaptureNotice('這張沒有套到濾鏡，原本的照片已經存好');
+    else if (n === 'full') setCaptureNotice('手機空間不足，照片先留著，有空間會接著處理');
+    else if (n === 'album-denied') setCaptureNotice('沒有存進手機相簿。請到設定允許 ABAI 加入照片', { settings: true });
+    else setCaptureNotice('沒有存進手機相簿，照片在相機的相簿裡');
+  }), [setCaptureNotice]);
 
   /* 專業模式開著時：原生相機畫在網頁底下，觀景窗那一塊挖成透明；實體按鈕（音量鍵、相機控制）當快門 */
   useEffect(() => {
     if (!proMode) return;
-    let alive = true, restore: (() => void) | null = null, sub: { remove: () => void } | null = null, orientSub: { remove: () => void } | null = null, ro: ResizeObserver | null = null;
+    let alive = true, restore: (() => void) | null = null, ro: ResizeObserver | null = null;
+    const subs: { remove: () => void }[] = [];
     void (async () => {
       const cam = await nativeCamera();
       const canvas = viewfinderRef.current?.getCanvas?.() ?? null;
@@ -1307,8 +1224,20 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
       /* 圓角照觀景窗外框（rounded-camera）：原生畫面在網頁底下，要自己切成一樣的圓角 */
       const frame = (el.closest('.rounded-camera') as HTMLElement | null) ?? el;
       const rect = () => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, radius: parseFloat(getComputedStyle(frame).borderTopLeftRadius) || 0 }; };
+      const on = async (event: Parameters<typeof cam.addListener>[0], cb: (d: any) => void) => { const x = await cam.addListener(event, d => { if (alive) cb(d); }); if (alive) subs.push(x); else x.remove(); };
+      /* 先接好通知再開相機：開的途中就會送「準備好了」「被別的 App 用走」 */
+      await Promise.all([
+        on('ready', d => setShutterReady(d?.ready !== false)),
+        on('state', d => cameraStateRef.current(d)),
+        on('orientation', d => { if (typeof d?.turns === 'number') setUiTurns(d.turns); }),
+        /* 相機控制鍵（iPhone 16 起）改的倍率、曝光：畫面上的數字跟著 */
+        on('zoom', d => { if (Number(d?.ui) > 0) setLiveZoom(Number(d.ui)); }),
+        on('bias', d => { const v = Math.max(-EV_MAX, Math.min(EV_MAX, Number(d?.ev) || 0)); setSettings(prev => ({ ...prev, exposure: `${v > 0 ? '+' : ''}${v.toFixed(2)}` })); }),
+      ]);
+      if (!alive) return;
       try {
-        const info = await cam.start({ position: facingMode === 'user' ? 'front' : 'back', ...rect(), lut: proOptsRef.current.lut, amount: proOptsRef.current.amount, proRAW: true });
+        /* 一次就用要拍的設定開（RAW、現在的倍率）：開好之後再改設定，觀景窗會頓一下 */
+        const info = await cam.start({ position: facingMode === 'user' ? 'front' : 'back', ...rect(), lut: proOptsRef.current.lut, amount: proOptsRef.current.amount, proRAW: true, rawMode: true, uiZoom: zoomNow() });
         if (alive) {
           setNativeFlash(!!info?.flash);
           if (typeof info?.turns === 'number') setUiTurns(info.turns);
@@ -1323,7 +1252,6 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
         void cam.setFx(nativeFxRef.current).catch(() => {});
         /* 開起來就把目前的曝光、白平衡套上去 */
         void cam.setExposureBias({ ev: deviceBias(nativeParamsRef.current) }).catch(() => {});
-        void cam.setRawMode?.({ on: nativeParamsRef.current.raw })?.catch(() => {});
         pushDateRef.current();
         void cam.setWhiteBalance({ kelvin: nativeParamsRef.current.kelvin }).catch(() => {});
       } catch (e: any) {
@@ -1331,7 +1259,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
         if (!alive || /superseded/.test(String(e?.message ?? e))) return;
         const denied = e?.code === 'camera_permission' || /沒有相機權限/.test(String(e?.message ?? e));
         if (denied) {
-          setCaptureNotice('未開啟相機權限。請到 iPhone 設定允許 ABAI QA 使用相機。');
+          setCaptureNotice('未開啟相機權限。請到 iPhone 設定允許 ABAI 使用相機。', { stay: true, settings: true });
           return;
         }
         await cam.stop().catch(() => {});
@@ -1345,16 +1273,15 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
       restore = punchThrough(el, canvas ? [canvas] : []);
       ro = new ResizeObserver(() => { void cam.setRect(rect()).catch(() => {}); });
       ro.observe(el);
-      sub = await cam.addListener('shutter', () => capturePhotoRef.current());
-      orientSub = await cam.addListener('orientation', (d: any) => { if (typeof d?.turns === 'number') setUiTurns(d.turns); });
-      if (!alive) { sub.remove(); orientSub.remove(); }
+      await on('shutter', () => hardShutterRef.current());
     })();
     return () => {
-      alive = false; ro?.disconnect(); sub?.remove(); orientSub?.remove(); restore?.(); setUiTurns(0);
+      alive = false; ro?.disconnect(); subs.forEach(x => x.remove()); restore?.(); setUiTurns(0);
+      setShutterReady(true); setAeafLock(false); setNotice(n => (n?.stay ? null : n));
       void nativeCamera().then(c => c?.stop());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [proMode, facingMode, editingPhoto]);
+  }, [proMode, facingMode, editingPhoto, camRestart]);
   /* 原生相機的即時特效：直接畫在原生觀景窗上 */
   const nativeFx = { soft: (fx.soft || 0) / 100, blur: (fx.blur || 0) / 100, lowfi: (fx.lowfi || 0) / 100 };
   const nativeFxRef = useRef(nativeFx); nativeFxRef.current = nativeFx;
@@ -1370,10 +1297,6 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
   useEffect(() => {
     if (proMode) void nativeCamera().then(c => c?.setExposureBias({ ev: deviceBias({ exposure: settings.exposure, raw: proRaw }) })).catch(() => {});
   }, [proMode, settings.exposure, proRaw]);
-  /* RAW 開著：原生關掉「為了速度降低合成品質」的選項，每一張 RAW 都跟原相機一樣完整多張合成 */
-  useEffect(() => {
-    if (proMode) void nativeCamera().then(c => c?.setRawMode?.({ on: proRaw })).catch(() => {});
-  }, [proMode, proRaw]);
   /* 日期戳記：觀景窗右下角（原生端畫，跟照片同一個位置） */
   const dateOnRef = useRef(dateOn); dateOnRef.current = dateOn;
   /* 日期只印在拍出來的照片上，觀景窗不顯示（跟底片相機一樣，沖出來才看得到） */
@@ -1399,6 +1322,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
     if (countdownTimerRef.current) { clearInterval(countdownTimerRef.current); countdownTimerRef.current = null; }
     setCountdown(null);
   }, []);
+  stopCountdownRef.current = stopCountdown;
   useEffect(() => () => {
     if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
   }, []);
@@ -1432,20 +1356,24 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
       return;
     }
     if (timer > 0) {
-      setCountdown(timer);
+      let left: number = timer;
+      setCountdown(left);
       countdownTimerRef.current = setInterval(() => {
-        setCountdown(prev => {
-          if (prev === null || prev <= 1) {
-            if (countdownTimerRef.current) { clearInterval(countdownTimerRef.current); countdownTimerRef.current = null; }
-            capturePhoto();
-            return null;
-          }
-          return prev - 1;
-        });
+        left -= 1;
+        if (left > 0) { setCountdown(left); return; }
+        stopCountdown();
+        capturePhotoRef.current();
       }, 1000);
     } else {
       capturePhoto();
     }
+  };
+  /** 實體按鈕（音量鍵、相機控制鍵）：跟按畫面上的快門一樣；相簿、編輯蓋著的時候不拍 */
+  const hardShutterRef = useRef<() => void>(() => {});
+  hardShutterRef.current = () => {
+    if (galleryCover || editingPhoto) return;
+    shutterPress(true, true);
+    handleShutterClick();
   };
 
   /* 切到別的 app 或鎖屏時把影像擷取關掉 —— 串流跟每一幀的 GPU 運算
@@ -1539,7 +1467,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
      沖底圖要一點時間：在大圖頁看到 RAW 照片時就先在背景沖好（prepRaw），點「編輯」時通常已經好了 */
   const rawPrepRef = useRef(new Map<string, Promise<string | null>>());
   const rawInfoOf = (src: string) => {
-    const r = rawOfRef.current.get(src);
+    const r = camRoll.rawOf.get(src);
     /* 日期不在 RAW 這裡印：存檔時才印（stampDate） */
     if (!r) return null;
     /* 編輯 RAW：底圖不套拍照時的濾鏡（從原圖開始），那顆濾鏡改在編輯頁的濾鏡分頁選好（editLut），可以換、可以調 */
@@ -1561,7 +1489,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
   const openingRef = useRef(false);
   const openEditor = async (src: string, idx: number, pro = false) => {
     if (openingRef.current) return;
-    const d = dateOfRef.current.get(src);
+    const d = camRoll.dateOf.get(src);
     const r = rawInfoOf(src);
     if (r) {
       openingRef.current = true;
@@ -1597,7 +1525,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
           const info = rawInfoOf(src);
           const url = info ? await prepRaw(src) : null;
           if (info && url) { rawMap[url] = info; list.push(url); }
-          else { const d = dateOfRef.current.get(src); list.push(d?.clean ?? src); }
+          else { const d = camRoll.dateOf.get(src); list.push(d?.clean ?? src); }
         }
         setEditingPhoto({ src: list[0], index: indices[0], init: null, batch: list, raw: rawMap[list[0]], rawMap });
         setEditorId(prev => prev + 1);
@@ -1665,7 +1593,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
       const fz = frameZoomRef.current;
       pinchRef.current = null;
       if (m === 'full' && fz > 1.001) {
-        const cur = liveZoomRef.current ?? (ZOOM_STEPS.find(z => z.label === focalRef.current)?.factor ?? 1);
+        const cur = zoomNow();
         const r = nativeZoomRangeRef.current;
         const z = Math.max(r?.min ?? 1, Math.min(Math.min(r?.max ?? 10, 15), cur * fz));
         frameZoomRef.current = 1; smallFrameRef.current?.set(1, false);
@@ -1697,25 +1625,16 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
   }, [proMode, locationOn, facingMode]);
 
   const handleSaveEdit = async (newSrc: string, shouldClose: boolean = true) => {
-    if (editingPhoto) {
-      /* 有日期的照片：編輯的是沒印日期的那張，存回來時才印上去 */
-      let finalSrc = newSrc;
-      if (editingPhoto.date) {
-        const stamped = await stampDateOnto(newSrc, editingPhoto.date);
-        if (stamped) { finalSrc = stamped; ownedUrlsRef.current.add(stamped); dateOfRef.current.set(stamped, { clean: newSrc, date: editingPhoto.date }); }
-      }
-      setPhotos(prev => {
-        const next = [...prev];
-        forgetRaw(next[editingPhoto.index]);   // 存回來的是編輯完的成品，不再是 RAW
-        forgetDate(next[editingPhoto.index]);
-        releaseUrl(next[editingPhoto.index]);
-        next[editingPhoto.index] = finalSrc;
-        return next;
-      });
-      if (shouldClose) {
-        closeGalleryEditor();
-      }
-    }
+    if (!editingPhoto) return;
+    /* 有日期的照片：編輯的是沒印日期的那張，存回來時才印上去 */
+    const date = editingPhoto.date, old = photos[editingPhoto.index];
+    const stamped = date ? await stampDateOnto(newSrc, date) : null;
+    changeRoll(() => {
+      if (stamped && date) { camRoll.owned.add(stamped); camRoll.dateOf.set(stamped, { clean: newSrc, date }); }
+      forgetShot(old, false);   // 存回來的是編輯完的成品，不再是 RAW
+      camRoll.photos = camRoll.photos.map(u => (u === old ? stamped ?? newSrc : u));
+    });
+    if (shouldClose) closeGalleryEditor();
   };
 
   const handleLocalFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1731,8 +1650,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
            48MP 的 iPhone 照片超過手機的畫布上限，直接畫的話這一步就是空白或閃退；不重編碼也完全無損 */
         const img = new Image();
         img.onload = () => {
-            ownedUrlsRef.current.add(objectUrl);
-            setPhotos(prev => [objectUrl, ...prev]);
+            changeRoll(() => { camRoll.owned.add(objectUrl); camRoll.photos = [objectUrl, ...camRoll.photos]; });
             setEditingPhoto({ src: objectUrl, index: 0 });
             setEditorId(prev => prev + 1);
             setIsImportingLocal(false);
@@ -1756,9 +1674,23 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
     }
   };
 
+  /* 左下角的縮圖：還在排隊的最新一張先放小圖；沖好了（shotLine 的 last）沿用同一個 key，只換網址、不重播進場動畫 */
+  const waiting = [...line.items].reverse().find(i => i.quick);
+  const newest = waiting ? { id: waiting.id, src: waiting.quick }
+    : photos.length ? { id: photos[0] === line.last.url ? line.last.id : photos[0], src: thumbs[photos[0]] } : null;
+  const shutterDim = countdown !== null || (proMode && (!shutterReady || line.full));
+
   return (
     <div data-camera-root style={{ ['--cam-rot' as any]: `${uiAngle}deg` }} className={`safe-top flex flex-col h-screen max-h-screen justify-end pb-6 overflow-hidden select-none bg-black font-sans text-white ${enterFade ? 'animate-in fade-in duration-300' : ''}`}>
-      {captureNotice && <div role="status" className="fixed top-20 left-1/2 -translate-x-1/2 z-[300] w-max max-w-[calc(100vw-2rem)] rounded-2xl bg-black/85 px-4 py-2 text-center text-xs pointer-events-none">{captureNotice}</div>}
+      {notice && (
+        <div role="status" className="fixed top-20 left-1/2 -translate-x-1/2 z-[300] w-max max-w-[calc(100vw-2rem)] rounded-2xl bg-black/85 px-4 py-2 text-center text-xs pointer-events-none">
+          {notice.text}
+          {notice.settings && isNative() && (
+            <button className="block mx-auto mt-1.5 mb-0.5 rounded-full bg-white/15 px-3 py-1 font-semibold pointer-events-auto active:scale-95 transition-transform"
+              onClick={() => { triggerHaptic(); void photoLibrary().then(p => p?.openSettings()).catch(() => {}); }}>打開設定</button>
+          )}
+        </div>
+      )}
       
       {isImportingLocal && (
         <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/80 backdrop-blur-sm animate-in fade-in duration-300">
@@ -1820,11 +1752,17 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
               displayBox={frameDims()}
               /* click 保留為鍵盤／舊版 WebKit 的保底；新 iOS 由 pointerup 立即觸發。 */
               onClick={handleFocus}
-              onPointerDown={() => {
-                if (!canLock) return;
+              onPointerDown={(e) => {
+                lockFiredRef.current = false;
+                if (!canLock && !proMode) return;
                 if (lockTimerRef.current) clearTimeout(lockTimerRef.current);
-                // 按住 550ms 就鎖定；已經鎖住的話長按是解除
-                lockTimerRef.current = setTimeout(() => { triggerHaptic(); applyLock(!aeafLock); }, 550);
+                const r = e.currentTarget.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+                // 按住 550ms 就鎖定；網頁相機已經鎖住的話長按是解除
+                lockTimerRef.current = setTimeout(() => {
+                  lockTimerRef.current = null; lockFiredRef.current = true;
+                  triggerHaptic();
+                  if (proMode) lockAt(x, y, r.width || 1, r.height || 1); else applyLock(!aeafLock);
+                }, 550);
               }}
               onPointerUp={(e) => {
                 if (lockTimerRef.current) { clearTimeout(lockTimerRef.current); lockTimerRef.current = null; }
@@ -2166,8 +2104,9 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
         <div className="grid grid-cols-3 items-center w-full max-w-sm mx-auto pt-0">
           <div className="flex justify-center">
             <button onClick={() => setShowGallery(true)} className="cam-rot w-[58px] h-[58px] rounded-[16px] overflow-hidden bg-zinc-900 ring-1 ring-inset ring-white/15 active:scale-[0.86] transition-[transform,opacity,color] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)]">
-              {photos.length > 0 ? (
-                 thumbs[photos[0]] ? <img key={photos[0]} src={thumbs[photos[0]]} style={{ animationDuration: `${motionMs('camLastThumb')}ms` }} className="w-full h-full object-cover animate-in fade-in zoom-in-50 duration-500 ease-[cubic-bezier(0.2,0.8,0.2,1)]" alt="Latest" /> : <div className="w-full h-full bg-white/10" />
+              {/* 拍完先放按快門那一刻的小圖，沖好後同一個 <img> 直接換成成品（新的還沒載好之前舊的會留著，不會空一格） */}
+              {newest ? (
+                 newest.src ? <img data-camera-thumb key={newest.id} src={newest.src} style={{ animationDuration: `${motionMs('camLastThumb')}ms` }} className="w-full h-full object-cover animate-in fade-in zoom-in-50 duration-500 ease-[cubic-bezier(0.2,0.8,0.2,1)]" alt="Latest" /> : <div className="w-full h-full bg-white/10" />
               ) : (
                 <div className="w-full h-full flex items-center justify-center">
                   <Icon name="image" className="text-white/25 text-[22px]" />
@@ -2179,18 +2118,19 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
           <div className="flex justify-center">
             <button 
               aria-label="拍照"
-              disabled={countdown !== null}
               aria-busy={isCapturing}
-              className={`group relative w-[76px] h-[76px] flex items-center justify-center transition-opacity duration-200 ${countdown !== null ? 'opacity-50' : ''}`}
+              className={`group relative w-[76px] h-[76px] flex items-center justify-center transition-opacity duration-200 ${shutterDim ? 'opacity-50' : ''}`}
               onPointerDown={() => shutterPress(true)}
               onPointerUp={() => shutterPress(false)}
               onPointerCancel={() => shutterPress(false)}
               onPointerLeave={() => shutterPress(false)}
               onClick={() => {
-                /* 拍照那一下主執行緒會忙一陣子（讀畫面、編碼）。按鈕的縮放動畫交給合成器跑（Web Animations），
-                   真正開始拍再晚兩格，讓動畫先開始 —— 主執行緒忙的時候動畫照樣順 */
                 if (!shutterAnimRef.current) shutterPress(true, true);
                 if (countdown === null) haptic('shutter');
+                /* 原生相機：這一刻就拍，拍照、後製都不佔網頁的主執行緒 */
+                if (proMode) { handleShutterClick(); return; }
+                /* 網頁相機：拍照那一下主執行緒會忙一陣子（讀畫面、編碼）。按鈕的縮放動畫交給合成器跑（Web Animations），
+                   真正開始拍再晚兩格，讓動畫先開始 —— 主執行緒忙的時候動畫照樣順 */
                 requestAnimationFrame(() => requestAnimationFrame(handleShutterClick));
               }}
             >
@@ -2222,23 +2162,17 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
           onCloseStart={() => { setGalleryLeaving(true); if (proModeRef.current) void nativeCamera().then(c => c?.setPreviewHidden?.({ hidden: false })).catch(() => {}); }} 
           rawShots={rawShots}
           suspended={!!editingPhoto}
-          onDelete={(indices) => setPhotos(prev => {
-            const del = new Set(indices);
-            prev.forEach((u, i) => {
-              if (!del.has(i)) return;
-              /* 相機相簿資料夾裡的檔案一起刪掉（成品、沒印日期的、RAW） */
-              const files = [nativePathOf(u), rawOfRef.current.get(u)?.path, rawOfRef.current.get(u)?.look?.match, (() => { const d = dateOfRef.current.get(u); return d ? nativePathOf(d.clean) : undefined; })()];
-              void nativeImage().then(n => files.forEach(f => { if (f) void n?.remove({ path: f }).catch(() => {}); }));
-              forgetRaw(u); forgetDate(u); releaseUrl(u); labelsRef.current.delete(u);
-            });
-            return prev.filter((_, i) => !del.has(i));
-          })}
+          onDelete={(indices) => {
+            /* 先照「畫面上那一份」的號碼換成網址再刪：相簿開著時，排隊沖好的照片會加進來、號碼會往後移 */
+            const gone = new Set(indices.map(i => photos[i]).filter(Boolean));
+            changeRoll(() => { gone.forEach(u => forgetShot(u, true)); camRoll.photos = camRoll.photos.filter(u => !gone.has(u)); });
+          }}
           onEdit={(src, idx) => openEditor(src, idx)}
           onViewing={src => { void prepRaw(src); }}
           onEditMany={openEditMany}
           favorites={favorites}
-          onFavorite={(srcs, on) => setFavorites(prev => { const n = new Set(prev); srcs.forEach(s => on ? n.add(s) : n.delete(s)); return n; })}
-          labelOf={src => labelsRef.current.get(src) ?? null}
+          onFavorite={(srcs, on) => changeRoll(() => { const n = new Set(camRoll.favorites); srcs.forEach(s => on ? n.add(s) : n.delete(s)); camRoll.favorites = n; })}
+          labelOf={src => camRoll.labels.get(src) ?? null}
         />
       )}
 

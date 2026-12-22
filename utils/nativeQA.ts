@@ -728,7 +728,7 @@ const QA_TOOL_OF: [RegExp, string[], string[]][] = [
   [/^deepMatch$/, [C + 'ColorMatchStudio.tsx'], CORE],
   [/^art$/, [C + 'ArtStudio.tsx'], CORE],
   [/^dot$/, [C + 'DotArtStudio.tsx'], CORE],
-  [/^camera$/, [C + 'CameraInterface.tsx'], ['core', 'camera']],
+  [/^camera/, [C + 'CameraInterface.tsx'], ['core', 'camera']],
   [/^(collage|tuneCollage|fxAfterTuneCollage|deepCollage|rawAndVideoStress-collage|video$|realVideoCollage|nativeComposeAudit|nativeComposeAnim|globalTileAudit)/, [C + 'CollageTool.tsx'], ['core', 'video']],
   [/^(layout|deepLayout|rawAndVideoStress-draft|realVideoLayout)/, [C + 'GridLayoutTool.tsx'], ['core', 'video']],
 ];
@@ -969,6 +969,212 @@ async function scenarioPro(run: string) {
       try { await cam.stop(); } catch { /* ignore */ }
     }
     return { ok, detail: parts.join('；') };
+  };
+  /* 12/22：相機重整後的專門測項。真的鏡頭拍到什麼就是什麼（手機蓋著也能跑），只看「檔案、順序、時間、方向、尺寸」；
+     拍到的畫面一律不進手機相簿，App 裡新增的也只刪自己這次拍的 */
+  const camRect = () => { const w = Math.round(innerWidth), h = Math.round(innerWidth * 1.5); return { x: 0, y: Math.round((innerHeight - h) / 2), w, h }; };
+  const picSize = async (path: string) => { const { fileSrc } = await import('./nativeBridge'); const im = new Image(); im.src = fileSrc(path); await im.decode(); const r = { w: im.naturalWidth, h: im.naturalHeight }; im.src = ''; return r; };
+  const waitUntil = async (f: () => boolean | Promise<boolean>, ms: number) => { const t0 = performance.now(); while (performance.now() - t0 < ms) { if (await f()) return performance.now() - t0; await sleep(16); } return -1; };
+  /** 上次測到一半被關掉、留在待沖洗資料夾裡的測試照片：先清掉（使用者自己的不碰） */
+  const dropOldQAShots = async (cam: any) => { for (const s of ((await cam.pendingShots?.().catch(() => null))?.shots ?? []) as { id: string }[]) if (s.id.startsWith('qa-')) await cam.shotDone({ id: s.id }).catch(() => {}); };
+  /** 對焦會不會自己恢復、長按鎖定、相機被打斷多久回來、按倍率鈕平不平順、重開後倍率還在、橫拿的方向 */
+  const cameraRecover = async (): Promise<StepOut> => {
+    const { nativeCamera } = await import('./nativeCamera');
+    const cam = await nativeCamera();
+    if (!cam?.rehearse || !(await cam.available().catch(() => null))?.available) return { ok: true, skipped: true, detail: '沒有可用的相機（或不是測試版）' };
+    const lines: string[] = []; let ok = true;
+    const say = (g: boolean, t: string) => { if (!g) ok = false; lines.push(`${g ? '✓' : '✗'} ${t}`); };
+    const states: string[] = [], subs: { remove: () => void }[] = [];
+    try {
+      subs.push(await cam.addListener('state', d => states.push(`${d?.state}${d?.reason ? '/' + d.reason : ''}`)));
+      const t0 = performance.now();
+      const info = await cam.start({ position: 'back', ...camRect(), lut: '', amount: 0, proRAW: true, rawMode: true, uiZoom: 1 }) as any;
+      const opened = performance.now() - t0;
+      await sleep(1500);
+      const s0 = await cam.rehearse();
+      lines.push(`（開相機 ${opened.toFixed(0)}ms；RAW ${!!(info?.raw ?? info?.proRAW)}、零延遲快門 ${s0.zsl}、可連拍 ${s0.responsive}、快速降質 ${s0.fast}、觀景窗每格寬 ${s0.buffer}、${Number(s0.fps).toFixed(0)} 格／秒）`);
+      say(s0.fast !== true, '沒有打開「為了速度降低畫質」的選項');
+      await cam.focus({ x: 0.3, y: 0.3 }); await sleep(900);
+      const a = await cam.rehearse(), b = await cam.rehearse({ event: 'scene' });
+      say(a.watching === true && b.focus === 2 && b.exposure === 2, `點過對焦、畫面換了之後自己恢復自動（點完 對焦 ${a.focus}／測光 ${a.exposure}，恢復後 ${b.focus}／${b.exposure}；2＝連續自動）`);
+      await cam.focus({ x: 0.6, y: 0.5, lock: true }); await sleep(900);
+      const c = await cam.rehearse({ event: 'scene' });
+      say(c.focus !== 2 && c.exposure !== 2, `長按鎖定後畫面換了也不動（${c.focus}／${c.exposure}）`);
+      await cam.focus({ x: 0.5, y: 0.5 }); await sleep(600);
+      const d = await cam.rehearse({ event: 'scene' });
+      say(d.focus === 2 && d.exposure === 2, `再點一下就解除（${d.focus}／${d.exposure}）`);
+      /* 倍率鈕：平順推過去，不能倒退、不能一格跳到 */
+      const z: number[] = []; void cam.setZoom({ uiZoom: 2, glide: true });
+      const zt = performance.now(); let arrive = -1;
+      while (performance.now() - zt < 900) { const v = Number((await cam.rehearse()).zoom); z.push(v); if (arrive < 0 && v >= 1.98) arrive = performance.now() - zt; await sleep(12); }
+      const mids = new Set(z.filter(v => v > 1.02 && v < 1.98).map(v => v.toFixed(2))).size, back = z.some((v, i) => i > 0 && v < z[i - 1] - 0.005);
+      say(arrive > 0 && arrive < 700 && mids >= 3 && !back, `按 2 倍：${arrive.toFixed(0)}ms 推到、途中 ${mids} 個不同倍率${back ? '、有倒退' : ''}`);
+      /* 相機突然停住 */
+      states.length = 0; const st = performance.now(); await cam.rehearse({ event: 'stall' });
+      await waitUntil(async () => !!(await cam.rehearse!()).running, 6000); const came = performance.now() - st;
+      const f = await cam.rehearse();
+      say(!!f.running && came < 2500, `相機突然停住：${came.toFixed(0)}ms 自己恢復（通知 ${states.join('、') || '無'}）`);
+      say(Math.abs(Number(f.zoom) - 2) < 0.02, `恢復後倍率還在 2 倍（${Number(f.zoom).toFixed(2)}）`);
+      await (cam as any).stats(); await sleep(2500); const v = await (cam as any).stats();
+      say(v.fps >= 24 && v.dropped <= 5, `恢復後觀景窗 ${v.fps.toFixed(1)} 格／秒、丟 ${v.dropped} 格`);
+      await cam.stop(); await cam.start({ position: 'back', ...camRect(), lut: '', amount: 0, proRAW: true, rawMode: true, uiZoom: 2 });
+      const g = await cam.rehearse();
+      say(Math.abs(Number(g.zoom) - 2) < 0.02 && g.raw === true, `重開相機直接就是 2 倍、RAW（${Number(g.zoom).toFixed(2)}、${g.raw}）`);
+      const angles = (g.angles ?? []) as { front: boolean; turns: number; ours: number; apple: number }[], wrong = angles.filter(x => Math.abs(x.ours - x.apple) > 0.5);
+      if (angles.length) say(!wrong.length, `橫拿、直拿的照片方向跟系統標準一樣（${angles.length} 種${wrong.length ? '；不一樣：' + wrong.map(x => `${x.front ? '前' : '後'}${x.turns}＝${x.ours}，系統 ${x.apple}`).join('、') : ''}）`);
+      else lines.push('（這個 iOS 版本沒有標準角度可以對）');
+    } catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e).slice(0, 140)}`); }
+    finally { subs.forEach(s => s.remove()); await cam.stop().catch(() => {}); }
+    return { ok, detail: lines.join('；') };
+  };
+  /** 連拍 5 張（濾鏡＋日期＋保留原始）：快門多快能再按、順序、每一張的檔案齊不齊、後製時觀景窗順不順、記憶體 */
+  const cameraBurst = async (): Promise<StepOut> => {
+    const { nativeCamera, lutFileName } = await import('./nativeCamera'), { nativeImage } = await import('./nativeImage');
+    const { shotTools } = await import('./cameraShots'), { createShotLine } = await import('./shotLine'), { fileSrc } = await import('./nativeBridge');
+    const cam = await nativeCamera() as any, img = await nativeImage(), tools = await shotTools();
+    if (!cam || !img || !tools || !(await cam.available().catch(() => null))?.available) return { ok: true, skipped: true, detail: '沒有可用的相機' };
+    const lines: string[] = []; let ok = true;
+    const say = (g: boolean, t: string) => { if (!g) ok = false; lines.push(`${g ? '✓' : '✗'} ${t}`); };
+    type F = import('./shotLine').FinishedShot;
+    const roll: { f: F; at: number }[] = [], album: string[] = [], told: string[] = [], temp: string[] = [], subs: { remove: () => void }[] = [];
+    let notes: any = {}, ready = true, minFree = 1e12; const N = 5;
+    const line = createShotLine({ tools: async () => tools, notes: { read: () => notes, write: n => { notes = n; } }, ready: async () => {}, preload: async () => {},
+      add: f => { roll.push({ f, at: performance.now() }); return fileSrc(f.path); }, album: async p => { album.push(p); }, tell: w => { told.push(w); }, log: () => {}, thumbEdge: 720 });
+    const watch = setInterval(() => { void img.memory().then(m => { minFree = Math.min(minFree, m.available); }).catch(() => {}); }, 100);
+    const ids: string[] = [];
+    try {
+      subs.push(await cam.addListener('ready', (d: any) => { ready = d?.ready !== false; }));
+      const lut = lutFileName('./luts/f3.webp');
+      await dropOldQAShots(cam);
+      await cam.start({ position: 'back', ...camRect(), lut, amount: 0.7, proRAW: true, rawMode: true, uiZoom: 1 });
+      await sleep(1800); await cam.stats(); minFree = 1e12;
+      const plan = { look: { lut, amount: 0.7, aspect: 2 / 3, zoom: 1, fx: { soft: 0.4, blur: 0, lowfi: 0 }, date: "'26 12 22" }, kelvin: 5500, develop: 0, protectEV: 0, keepOriginal: true, label: 'QA' };
+      const press: number[] = [], land: number[] = [], quick: number[] = [], call: Promise<void>[] = []; let refused = 0;
+      const t0 = performance.now();
+      for (let i = 0; i < N; i++) {
+        if (await waitUntil(() => ready, 5000) < 0) { say(false, `第 ${i + 1} 張等了 5 秒相機還沒空`); break; }
+        const id = `qa-${Date.now().toString(36)}${i}`; ids.push(id); press[i] = performance.now();
+        const shot = cam.capture({ flash: 'off', raw: true, turns: 0, id, plan: JSON.stringify(plan) }); line.expect(id);
+        void cam.snapshot({ max: 320, turns: 0, zoom: 1 }).then((r: any) => { quick[i] = performance.now() - press[i]; temp.push(r.path); });
+        call.push(shot.then((s: any) => { land[i] = performance.now(); line.landed(id, s); }, (e: any) => { refused++; line.lost(id); lines.push(`（第 ${i + 1} 張被拒：${e?.code ?? e?.message}）`); }));
+        await sleep(80);   // 手指再快也要抬起來；同時讓「還沒空」的通知先到
+      }
+      await Promise.all(call);
+      const done = await waitUntil(() => !line.busy() && !line.state().items.length, 60000), v = await cam.stats();
+      const gaps = press.slice(1).map((x, i) => x - press[i]), avg = gaps.reduce((s, x) => s + x, 0) / Math.max(1, gaps.length);
+      say(refused === 0 && roll.length === N, `連拍 ${N} 張、收到 ${roll.length} 張`);
+      say(avg <= 1000, `每隔 ${gaps.map(x => x.toFixed(0)).join('／')}ms 就能再拍（平均 ${avg.toFixed(0)}，要 1000 以內；以前要等整張沖完 2000～3000）`);
+      say(quick.filter(Boolean).length === N && Math.max(...quick) < 500, `小圖 ${quick.map(x => x?.toFixed(0)).join('／')}ms 出來（要 500 以內）`);
+      lines.push(`（按下到檔案落地 ${land.map((x, i) => (x - press[i]).toFixed(0)).join('／')}ms；全部沖好 ${done < 0 ? '超過 60 秒' : ((performance.now() - t0) / 1000).toFixed(1) + ' 秒'}）`);
+      say(roll.map(r => r.f.id).join() === ids.join(), '順序跟拍的一樣');
+      const sizes = new Set<string>(); let short = 0;
+      for (const { f } of roll) { const s = await picSize(f.path); sizes.add(`${s.w}×${s.h}`); if (!f.raw || !f.raw.look.match || !f.clean || !f.thumb) short++; }
+      const [w, h] = [...sizes][0]?.split('×').map(Number) ?? [0, 0];
+      say(sizes.size === 1 && h >= 4000 && Math.abs(w / h - 2 / 3) < 0.002, `成品 ${[...sizes].join('、')}（2:3、長邊 4000 以上）`);
+      say(short === 0, `每一張的 RAW、對齊用底圖、沒印日期的、縮圖都在（缺 ${short} 張）`);
+      say(album.length === N * 2 && roll.every((r, i) => album[i * 2] === r.f.raw?.path && album[i * 2 + 1] === r.f.path), `要存進手機相簿的 ${album.length} 個檔案順序對（原始在前、成品在後）`);
+      say(!told.length, `沒有出錯的提示${told.length ? '：' + told.join('、') : ''}`);
+      const left = ((await cam.pendingShots()).shots as { id: string }[]).filter(s => ids.includes(s.id)).length;
+      say(left === 0, `待沖洗的檔案有收乾淨（剩 ${left}）`);
+      say(v.fps >= 24 && v.dropped <= Math.max(8, v.frames * 0.05), `邊拍邊沖時觀景窗 ${v.fps.toFixed(1)} 格／秒、丟 ${v.dropped}／${v.frames} 格、最久晚 ${v.lagMaxMs.toFixed(0)}ms`);
+      say(minFree > 300 * 1048576, `最少還剩 ${(minFree / 1048576).toFixed(0)}MB 記憶體可用（要 300 以上）`);
+    } catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e).slice(0, 140)}`); }
+    finally {
+      clearInterval(watch); subs.forEach(s => s.remove()); await cam.stop().catch(() => {});
+      for (const id of ids) await cam.shotDone({ id }).catch(() => {});
+      for (const p of [...temp, ...roll.flatMap(({ f }) => [f.path, f.clean?.path, f.raw?.path, f.raw?.look.match, f.original, f.thumb])]) if (p) await img.remove({ path: p }).catch(() => {});
+    }
+    return { ok, detail: lines.join('；') };
+  };
+  /** 拍完立刻關相機、App 等於被關掉：照片保管在手機上，下次接著沖；小圖的構圖跟成品一樣（含小框、橫拿） */
+  const cameraKeep = async (): Promise<StepOut> => {
+    const { nativeCamera } = await import('./nativeCamera'), { nativeImage } = await import('./nativeImage');
+    const { shotTools } = await import('./cameraShots'), { createShotLine } = await import('./shotLine'), { fileSrc } = await import('./nativeBridge');
+    const cam = await nativeCamera() as any, img = await nativeImage(), tools = await shotTools();
+    if (!cam || !img || !tools || !(await cam.available().catch(() => null))?.available) return { ok: true, skipped: true, detail: '沒有可用的相機' };
+    const lines: string[] = []; let ok = true;
+    const say = (g: boolean, t: string) => { if (!g) ok = false; lines.push(`${g ? '✓' : '✗'} ${t}`); };
+    const ids: string[] = [], trash: (string | undefined)[] = [];
+    /* 只碰自己這次拍的：使用者真的還沒沖完的照片不能動 */
+    const mineOnly = { ...tools, pendingShots: async () => ({ shots: (await tools.pendingShots()).shots.filter(s => ids.includes(s.id)) }) };
+    const fresh = (notes: any) => { const roll: any[] = [], album: string[] = [], told: string[] = []; let n = notes;
+      return { roll, album, told, line: createShotLine({ tools: async () => mineOnly, notes: { read: () => n, write: x => { n = x; } }, ready: async () => {}, preload: async () => {},
+        add: f => { roll.push(f); return fileSrc(f.path); }, album: async p => { album.push(p); }, tell: w => { told.push(w); }, log: () => {}, thumbEdge: 720 }) }; };
+    const small = async (path: string) => { const im = new Image(); im.src = fileSrc(path); await im.decode(); const c = document.createElement('canvas'); c.width = c.height = 16; const g = c.getContext('2d', { willReadFrequently: true })!; g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, 16, 16);
+      const d = g.getImageData(0, 0, 16, 16).data, r = { w: im.naturalWidth, h: im.naturalHeight, d: [...d].filter((_, i) => i % 4 !== 3) }; c.width = c.height = 0; im.src = ''; return r; };
+    /* 兩張 16×16 的明暗像不像（1＝一模一樣；整片一個顏色時不判） */
+    const like = (a: number[], b: number[]) => { const m = (x: number[]) => x.reduce((s, v) => s + v, 0) / x.length, ma = m(a), mb = m(b); let ab = 0, aa = 0, bb = 0; a.forEach((v, i) => { ab += (v - ma) * (b[i] - mb); aa += (v - ma) ** 2; bb += (b[i] - mb) ** 2; }); return aa / a.length < 9 || bb / b.length < 9 ? null : ab / Math.sqrt(aa * bb); };
+    const base = { look: { lut: '', amount: 0, aspect: 2 / 3, zoom: 1, fx: { soft: 0, blur: 0, lowfi: 0 }, date: null }, kelvin: 5500, develop: 0, protectEV: 0, keepOriginal: false };
+    try {
+      await dropOldQAShots(cam);
+      for (const [name, pos, turns, zoom] of [['直拿', 'back', 0, 1], ['橫拿＋小框 2 倍', 'back', 1, 2], ['前鏡頭', 'front', 0, 1]] as const) {
+        const info = await cam.start({ position: pos, ...camRect(), lut: '', amount: 0, proRAW: true, rawMode: true, uiZoom: 1 });
+        await sleep(1500);
+        const id = `qa-${Date.now().toString(36)}`; ids.push(id);
+        const plan = { ...base, look: { ...base.look, zoom, aspect: turns ? 1.5 : 2 / 3 }, optical: zoom > 1 ? zoom : undefined };
+        const shot = cam.capture({ flash: 'off', raw: !!(info?.raw ?? info?.proRAW), turns, id, opticalZoom: plan.optical, plan: JSON.stringify(plan) });
+        const q = await cam.snapshot({ max: 320, turns, zoom }); trash.push(q.path);
+        const s = await shot; await cam.stop();   // 一落地就關相機
+        const kept = ((await cam.pendingShots()).shots as any[]).find(x => x.id === id);
+        say(!!kept?.path && kept.plan === JSON.stringify(plan), `${name}：關掉相機後照片還保管著、怎麼沖也記著`);
+        const a = fresh({ [id]: { tries: 1 } }); void a.line.resume(); await waitUntil(() => a.roll.some(f => f.id === id) && !a.line.busy(), 40000);
+        const f = a.roll.find(x => x.id === id); for (const g of a.roll) trash.push(g.path, g.clean?.path, g.raw?.path, g.raw?.look?.match, g.original, g.thumb);
+        if (!f) { say(false, `${name}：沒有接著沖出來（${a.told.join('、')}）`); continue; }
+        const big = await small(f.path), qs = await small(q.path), r = like(big.d, qs.d), want = turns ? 1.5 : 2 / 3;
+        say(a.album.length === 1 && Math.abs(big.w / big.h - want) < 0.003, `${name}：下次打開接著沖好 ${big.w}×${big.h}（原始檔 ${s.width}×${s.height}）`);
+        say(Math.abs(qs.w / qs.h - want) < 0.02 && (r === null || r > 0.8), `${name}：小圖 ${qs.w}×${qs.h}，構圖跟成品${r === null ? '（畫面太單調，只比尺寸）' : ` 相似 ${r.toFixed(2)}（要 0.8 以上）`}`);
+        say(!((await cam.pendingShots()).shots as any[]).some(x => x.id === id), `${name}：做完有收乾淨`);
+      }
+    } catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e).slice(0, 140)}`); }
+    finally { await cam.stop().catch(() => {}); for (const id of ids) await cam.shotDone({ id }).catch(() => {}); for (const p of trash) if (p) await img.remove({ path: p }).catch(() => {}); }
+    return { ok, detail: lines.join('；') };
+  };
+  /** 真的從主頁進相機、按畫面上的快門：縮圖、連拍、拍完馬上離開、回來還在。只刪自己這次拍的 */
+  const cameraUI = async (): Promise<StepOut> => {
+    const { nativeCamera } = await import('./nativeCamera'), { shotLine } = await import('./cameraShots'), { camRoll, changeRoll, forgetShot, loadCamRoll } = await import('./cameraRoll');
+    const cam = await nativeCamera() as any;
+    if (!cam || !(await cam.available().catch(() => null))?.available) return { ok: true, skipped: true, detail: '沒有可用的相機' };
+    const lines: string[] = []; let ok = true;
+    const say = (g: boolean, t: string) => { if (!g) ok = false; lines.push(`${g ? '✓' : '✗'} ${t}`); };
+    const album: string[] = []; (globalThis as any).__abaiQAAlbum = album;
+    loadCamRoll(); const before = new Set(camRoll.photos), mine = () => camRoll.photos.filter(u => !before.has(u));
+    const shutter = () => document.querySelector('button[aria-label="拍照"]') as HTMLButtonElement | null, thumb = () => (document.querySelector('[data-camera-thumb]') as HTMLImageElement | null)?.src ?? '';
+    const lit = () => { const b = shutter(); return !!b && !b.className.includes('opacity-50'); };
+    const enter = async () => { click((await waitFor(() => document.querySelector('[data-home-tile="camera"]') as HTMLElement | null, 15000, '主頁的相機按鈕'))!); await waitFor(() => shutter(), 15000, '快門'); };
+    try {
+      const t0 = performance.now(); await enter();
+      const live = await waitUntil(async () => ((await cam.stats()).frames ?? 0) > 0, 8000);
+      say(live >= 0, `從主頁按相機到觀景窗有畫面 ${live < 0 ? '等不到' : (performance.now() - t0).toFixed(0) + 'ms'}`);
+      await sleep(1500);
+      const press: number[] = [], shown: number[] = [];
+      for (let i = 0; i < 3; i++) {
+        if (await waitUntil(lit, 5000) < 0) { say(false, `第 ${i + 1} 張：快門 5 秒沒恢復`); break; }
+        const was = thumb(); press.push(performance.now()); shutter()!.click();
+        shown.push(await waitUntil(() => thumb() !== was, 2000)); await sleep(60);
+      }
+      say(press.length === 3 && shown.every(x => x >= 0 && x < 700), `左下角縮圖 ${shown.map(x => x.toFixed(0)).join('／')}ms 出現（要 700 以內）`);
+      lines.push(`（兩張之間 ${press.slice(1).map((x, i) => (x - press[i]).toFixed(0)).join('／')}ms）`);
+      await waitUntil(() => !shotLine.state().items.length, 45000);
+      say(mine().length === 3, `相機相簿多了 ${mine().length} 張（要 3）`);
+      await sleep(500); say(thumb().length > 0 && thumb() === camRoll.thumbs[mine()[0]], '左下角是最後那張的成品');
+      if (await waitUntil(lit, 5000) >= 0) shutter()!.click();
+      const back = document.querySelector('button[aria-label="返回主頁"]') as HTMLElement | null; if (back) click(back);
+      await waitFor(() => (document.querySelector('[data-camera-root]') ? null : document.body), 15000, '回主頁');
+      await waitUntil(() => !shotLine.state().items.length, 45000);
+      say(mine().length === 4, `拍完馬上回主頁：照片照樣沖好（共 ${mine().length} 張，要 4）`);
+      const { nativePathOf } = await import('./nativeBridge');
+      const paths = mine().map(u => nativePathOf(u)!).reverse();
+      say(album.filter(p => paths.includes(p)).join() === paths.join(), '要存進手機相簿的順序跟拍的一樣');
+      await enter(); await sleep(1500); say(thumb().length > 0, '再進相機看得到剛剛拍的');
+    } catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e).slice(0, 140)}`); }
+    finally {
+      const back = document.querySelector('button[aria-label="返回主頁"]') as HTMLElement | null; if (back) { click(back); await sleep(1500); }
+      await waitUntil(() => !shotLine.state().items.length, 20000);
+      const gone = new Set(mine()); changeRoll(() => { gone.forEach(u => forgetShot(u, true)); camRoll.photos = camRoll.photos.filter(u => !gone.has(u)); });
+      delete (globalThis as any).__abaiQAAlbum;
+    }
+    say(camRoll.photos.length === before.size && camRoll.photos.every(u => before.has(u)), '測試拍的都刪掉了，原本的照片一張沒動');
+    return { ok, detail: lines.join('；') };
   };
   const fmt = (f: Fluency) => `第一格 ${f.first.toFixed(0)}ms、中位 ${f.median.toFixed(1)}ms、p90 ${f.p90.toFixed(1)}ms、最慢 ${f.max.toFixed(0)}ms（約 ${Math.min(60, Math.round(1000 / Math.max(16.7, f.median)))} 格／秒）`;
   /* 60Hz 一格是 16.7ms：中位 17ms 就是剛好每格都有畫，不是卡。「卡」的定義改成：
@@ -2477,6 +2683,10 @@ async function scenarioPro(run: string) {
     { id: 'layout20', name: '跨頁拼圖：20 張', run: tool(TOOL_ENTRY.layout, () => photos(20), /拼下一組/, 1) },
     { id: 'video', name: '影片匯出：創意拼圖 2 張', run: videoExport },
     { id: 'camera', name: '相機：觀景窗流暢度、快門延遲、RAW', run: cameraProfile },
+    { id: 'cameraRecover', name: '相機：對焦自己恢復、被打斷自己回來、變焦平順、照片方向', run: cameraRecover },
+    { id: 'cameraBurst', name: '相機：連拍 5 張（濾鏡＋日期＋原始檔）、快門多快能再按、觀景窗不卡', run: cameraBurst },
+    { id: 'cameraKeep', name: '相機：拍完立刻關掉也不會丟、小圖跟成品同構圖（橫拿、小框、前鏡頭）', run: cameraKeep },
+    { id: 'cameraUI', name: '相機：從主頁進去真的按快門、拍完馬上離開', run: cameraUI },
     { id: 'realRaw', name: '真實 RAW：單張修圖＋濾鏡＋特效', run: needAssets(RAW_RE, ' RAW', tool(TOOL_ENTRY.edit, () => real(RAW_RE, 1), /修下一張/, 1, filterAndFx)) },
     { id: 'realRawBatch', name: '真實 RAW：批量（最多 10 張）', run: needAssets(RAW_RE, ' RAW', async () => { const n = (await assets()).filter(a => RAW_RE.test(a.name)).slice(0, 10).length; return tool(TOOL_ENTRY.edit, () => real(RAW_RE, 10), /修下一張/, n, async () => { await tapText(/^F5$/); })(); }) },
     { id: 'realVideoCollage', name: '真實影片：創意拼圖（影片當底＋一張照片）存影片', run: needAssets(VIDEO_RE, '影片', realMedia(TOOL_ENTRY.collage, async () => [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 1)], true)) },

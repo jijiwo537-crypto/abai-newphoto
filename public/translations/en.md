@@ -309,6 +309,18 @@
 | 這顆鏡頭沒有閃光燈 | Flash is unavailable for this lens |
 | 相機影像尚未就緒，請再拍一次 | Camera not ready. Please try again. |
 | 未能儲存照片，請再拍一次 | Could not save the photo. Please try again. |
+| 相機準備中，請稍等一下再拍 | The camera is getting ready. Try again in a moment. |
+| 未能拍攝，請再拍一次 | Could not take the photo. Please try again. |
+| 照片處理中，請稍等一下再拍 | Still processing your photos. Try again in a moment. |
+| 手機空間不足，照片先留著，有空間會接著處理 | Not enough storage. Your photos are kept and will be processed once there is space. |
+| 這張沒有套到濾鏡，原本的照片已經存好 | The filter was not applied to this photo. The original has been saved. |
+| 沒有存進手機相簿，照片在相機的相簿裡 | Not saved to Photos. The picture is in the camera album. |
+| 沒有存進手機相簿。請到設定允許 ABAI 加入照片 | Not saved to Photos. Allow ABAI to add photos in Settings. |
+| 未開啟相機權限。請到 iPhone 設定允許 ABAI 使用相機。 | Camera access is off. Allow ABAI to use the camera in iPhone Settings. |
+| 其他 App 正在使用相機 | Another app is using the camera |
+| 手機太燙，相機先休息一下，涼下來會自動恢復 | iPhone is too hot. The camera is paused and will resume when it cools down. |
+| 相機暫時無法使用。請結束鏡像或關閉其他使用相機的 App 後再試。 | The camera is unavailable. Stop mirroring or close other apps that use the camera, then try again. |
+| 原生相機未能啟動，正在嘗試一般相機 | The main camera did not start. Trying the basic camera. |
 | 尚未拍攝或導入任何照片 | No photos yet |
 | 相簿 ( | Photos ( |
 | 照片資訊 | Photo info |

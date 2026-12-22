@@ -63,6 +63,7 @@ import { RAW_ACCEPT as SHARED_RAW_ACCEPT, MEDIA_ACCEPT, isRawFile } from './util
 const LAYOUT_IMPORT_MAX = 20;
 import { nativePathOf } from './utils/nativeBridge';
 import { startStability } from './utils/stability';
+import { resumeShots } from './utils/cameraShots';
 import { BATCH_MAX, BATCH_RAW_MAX, BATCH_RAW_NOTE, batchCap } from './utils/batchLimit';
 import { rawDevelopPreview, type RawLook } from './utils/nativeCamera';
 import { upgradeImportHero, cancelImportHero, perfMark } from './utils/importHero';
@@ -182,6 +183,12 @@ const App: React.FC = () => {
     return () => appUpdates.current?.stop();
   }, []);
   useEffect(() => { if (currentView === 'home') appUpdates.current?.retry(); }, [currentView]);
+  /* 拍完還沒沖好 App 就被關掉的照片：下次開 App 在首頁閒著時就接著做，不用等到再進相機 */
+  useEffect(() => {
+    if (currentView !== 'home' || !isNative()) return;
+    const t = window.setTimeout(resumeShots, 4000);
+    return () => window.clearTimeout(t);
+  }, [currentView]);
   const [editorImage, setEditorImage] = useState<string | null>(null);
   /** 導入的是 RAW（有原生檔案）：一般編輯直接編 RAW。只有在編的正是這一張（src 一樣）時才算數 */
   const [editorRaw, setEditorRaw] = useState<{ src: string; path: string; protectEV: number; look: RawLook | null } | null>(null);

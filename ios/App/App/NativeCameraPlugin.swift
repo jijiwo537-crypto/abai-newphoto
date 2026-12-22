@@ -10,15 +10,19 @@
 //  觀景窗用原生 Metal 畫，濾鏡（同一批 LUT）直接在觀景窗上即時套用。
 //
 //  網頁那邊的對應：utils/nativeCamera.ts
-//    start({ position, x, y, w, h, lut, amount, proRAW })   stop()
-//    capture({ flash, raw, turns, opticalZoom })  → { path, width, height, rawPath?, location?, zoomApplied? }
-//    setZoom({ factor })  focus({ x, y })  setExposureBias({ ev })  setLut({ lut, amount })
+//    start({ position, x, y, w, h, lut, amount, proRAW, rawMode, uiZoom })   stop()
+//    capture({ flash, raw, turns, opticalZoom, id, plan })
+//      有給 plan（這張要怎麼沖）：檔案落地就回 { id, path, rawPath?, zoomApplied?, location? }，沖洗、套濾鏡由網頁排隊做（utils/cameraShots.ts）
+//      沒給：沖好不銳化的成品才回 { path, width, height, rawPath?, unsharpened? }
+//    develop({ path, rawPath })  從 RAW 沖不銳化的成品；pendingShots() 還沒做完的；shotDone({ id }) 做完了，原始檔可以刪
+//    setZoom({ uiZoom, glide })  focus({ x, y, lock })  setExposureBias({ ev })  setLut({ lut, amount })
 //    setDate({ date, zoom })   日期戳記（見 ABAIDateStamp.swift）
-//    snapshot() → { path }      觀景窗現在這一格（離開相機的過場用）
+//    snapshot({ max, turns, zoom }) → { path }  觀景窗現在這一格。帶 turns＝拍完先放的小圖（構圖、方向跟成品一樣）；不帶＝離開相機的定格
 //    setLevel({ on })  setLocation({ on })  showMenu({ anchor, items })   水平儀、位置、原生設定選單
 //    事件 level { roll, flat }、menu { id, value }、menuClosed
 //    事件 orientation { turns }：手機怎麼拿（0 直拿、1 頂端朝左、3 頂端朝右），介面圖示跟著轉、橫拿拍出橫的照片
-//    事件：shutter（實體按鈕按下）、zoom（相機控制按鈕改了變焦）
+//    事件：shutter（實體按鈕按下）、zoom { factor, ui }、bias { ev }（相機控制按鈕改了變焦、曝光）、
+//          ready { ready }（現在按快門能不能馬上拍）、state { state, reason }（相機被系統中斷、恢復、救不回來）
 //
 //  不用「延後處理」（deferred photo delivery）：那種照片只能直接進相簿，
 //  拿不到像素就沒辦法再套 ABAI 的濾鏡。改用零快門延遲＋反應式拍攝，按下去的速度差不多。
@@ -45,6 +49,9 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
         CAPPluginMethod(name: "start", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "capture", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "develop", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pendingShots", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "shotDone", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setZoom", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "focus", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setExposureBias", returnType: CAPPluginReturnPromise),
@@ -61,7 +68,10 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
         CAPPluginMethod(name: "showMenu", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setPreviewHidden", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stats", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "rehearse", returnType: CAPPluginReturnPromise),
     ]
+
+    override public func load() { ABAIForeground.watch() }
 
     private let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "abai.camera.session")
@@ -75,10 +85,55 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
     private var amount: Double = 1
     private var configured = false
     private var proRAW = false
-    private var pendingCapture: CAPPluginCall?
-    private var captured: [String: Any] = [:]
-    /// 這一張使用者有沒有要 RAW（沒要的話，沖完不銳化的成品就把 RAW 刪掉）
-    private var rawWanted = false
+    /* 拍照中的每一張各自一份紀錄。以前整台相機只有一格：前一張還在合成、沖洗、套濾鏡（約 2～3 秒）時再按快門會被丟掉。
+       現在曝光可以一張接一張，後製另外排隊、一次一張，記憶體尖峰不疊加 */
+    private final class Shot {
+        let call: CAPPluginCall
+        /// 這一張使用者有沒有要 RAW（沒要的話，沖完不銳化的成品就把 RAW 刪掉）
+        let keepRaw: Bool
+        /// 待沖洗資料夾的名字；nil＝沒給 plan，沖好才一起回
+        let folder: String?
+        let plan: String
+        let at = Date().timeIntervalSince1970
+        var captured: [String: Any] = [:]
+        /// 診斷：哪個時間點的畫面（秒）、尺寸
+        var diag: [String: (Double, String)] = [:]
+        /// 這一張拍的時候鏡頭暫時變焦過（小框構圖）
+        var zoomed = false
+        /// 檔案寫不進去的原因（手機空間不足…）
+        var trouble: Error?
+        /// 按完快門馬上鎖屏、切走：跟系統多要一點時間把檔案寫完（只在主執行緒上改）
+        var task = UIBackgroundTaskIdentifier.invalid
+        func endTask() {
+            DispatchQueue.main.async {
+                guard self.task != .invalid else { return }
+                UIApplication.shared.endBackgroundTask(self.task); self.task = .invalid
+            }
+        }
+        init(_ call: CAPPluginCall, keepRaw: Bool, folder: String?, plan: String) { self.call = call; self.keepRaw = keepRaw; self.folder = folder; self.plan = plan }
+    }
+    private var shots: [Int64: Shot] = [:]
+    private let shotLock = NSLock()
+    /// 還沒交出檔案的那幾張；換鏡頭、關相機前先等它們拍完，不然會被系統中斷、照片就沒了
+    private let exposing = DispatchGroup()
+    /// 同時最多幾張在路上（每張相機系統都要留一份未壓縮的 RAW，再多就是在賭記憶體）
+    private static let maxShots = 3
+    private let developQueue = DispatchQueue(label: "abai.camera.develop", qos: .userInitiated)
+    private func shot(_ id: Int64) -> Shot? { shotLock.lock(); defer { shotLock.unlock() }; return shots[id] }
+    private var shotCount: Int { shotLock.lock(); defer { shotLock.unlock() }; return shots.count }
+    private func isExposing(_ folder: String) -> Bool { shotLock.lock(); defer { shotLock.unlock() }; return shots.values.contains { $0.folder == folder } }
+    /// 在 sessionQueue 上等還在路上的照片拿到檔案（最多等這麼久；檔案的通知走系統自己的佇列，不會互相卡住）
+    private func waitForShots(_ seconds: Double = 4) { if shotCount > 0 { _ = exposing.wait(timeout: .now() + seconds) } }
+    /// 這一張結束了（拍好、失敗、逾時）：只有第一個來收的拿得到，其他都回 nil
+    private func close(_ id: Int64) -> Shot? {
+        shotLock.lock(); let taken = shots.removeValue(forKey: id); shotLock.unlock()
+        guard let mine = taken else { return nil }
+        exposing.leave()
+        endScreenFlash()
+        if mine.zoomed { sessionQueue.async { self.zoomShotDone() } }
+        if #unavailable(iOS 17.0) { notifyListeners("ready", data: ["ready": true]) }
+        return mine
+    }
     private var interaction: UIInteraction?
     private var lastFrame = CFAbsoluteTimeGetCurrent()
 
@@ -118,6 +173,9 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
         let gen = nextGeneration()
         position = call.getString("position") == "front" ? .front : .back
         proRAW = call.getBool("proRAW") ?? false
+        /* 一開始就用對的拍攝設定：開好之後才切，相機要整條重新設定一次（觀景窗會頓一下） */
+        if let r = call.getBool("rawMode") { rawMode = r }
+        startZoom = CGFloat(call.getDouble("uiZoom") ?? 1)
         amount = call.getDouble("amount") ?? 1
         if let name = call.getString("lut"), !name.isEmpty, let u = ABAIImageCore.bundledLut(name) { cube = ABAIImageCore.cube(fromAtlas: u) } else { cube = nil }
         AVCaptureDevice.requestAccess(for: .video) { granted in
@@ -138,17 +196,22 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
                 self.view?.kelvin = self.kelvin
                 self.place(call, web: web)
                 self.startMotion()
+                if self.locationOn { self.locationManager.startUpdatingLocation() }   // 關相機時停掉的定位，這裡接著開
+                self.watchReadiness()
                 NativePreviewPlugin.setWebTransparent(web, true)
                 self.installHardwareShutter(on: web)
                 self.sessionQueue.async {
                     guard gen == self.currentGeneration() else { call.reject("superseded"); return }
                     do {
                         ABAICameraFx.prewarm()
+                        self.watchSession()
+                        self.waitForShots()   // 剛按完快門就翻轉鏡頭：先讓那張拍完，不要被重新設定打斷
                         func configureAndRun(_ overrideDevice: AVCaptureDevice? = nil) throws {
                             try self.configure(overrideDevice: overrideDevice)
                             if let d = self.device { self.lockViewfinderFrameRate(d) }
                             if !self.session.isRunning { self.session.startRunning() }
                             guard self.session.isRunning else { throw ABAIImageCore.CoreError.unsupported("相機未啟動") }
+                            self.wantRunning = true; self.recoverTries = 0
                         }
                         let selectedDevice = self.bestDevice(self.position)
                         var usingStandardLens = false
@@ -165,10 +228,11 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
                         }
                         guard gen == self.currentGeneration() else { call.reject("superseded"); return }
                         self.reportCameraStart(usingStandardLens ? "ready-standard-lens" : "ready")
+                        self.prepareShots()
                         /* 後鏡頭：真的閃光燈；前鏡頭：螢幕補光（跟內建相機一樣把整個螢幕打亮） */
                         let ledFlash = self.photoOutput.supportedFlashModes.contains(.on)
                         /* 介面倍率的範圍（1＝主鏡頭）：0.5 以下＝有超廣角；最大到多少倍 */
-                        let base = self.device?.virtualDeviceSwitchOverVideoZoomFactors.first.map { CGFloat(truncating: $0) } ?? 1
+                        let base = self.device.map { Self.mainLens($0) } ?? 1
                         let minUI = Double((self.device?.minAvailableVideoZoomFactor ?? 1) / base)
                         let maxUI = Double((self.device?.maxAvailableVideoZoomFactor ?? 1) / base)
                         call.resolve(["proRAW": self.photoOutput.isAppleProRAWEnabled, "turns": self.turns,
@@ -207,9 +271,10 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
         let gen = currentGeneration()
         sessionQueue.async {
             if paused {
-                if self.session.isRunning { self.session.stopRunning(); self.pausedGeneration = gen }
+                if self.session.isRunning { self.waitForShots(); self.wantRunning = false; self.session.stopRunning(); self.pausedGeneration = gen }
             } else if self.pausedGeneration == gen, gen == self.currentGeneration() {
                 self.pausedGeneration = nil
+                self.wantRunning = true; self.recoverTries = 0
                 if !self.session.isRunning { self.session.startRunning() }
             }
             call.resolve(["running": self.session.isRunning])
@@ -220,15 +285,24 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
         let stopGeneration = nextGeneration()
         sessionQueue.async {
             guard stopGeneration == self.currentGeneration() else { call.resolve(); return }
-            if self.session.isRunning { self.session.stopRunning() }
+            self.wantRunning = false
+            /* 畫面先收掉，鏡頭等還在路上的那張拍完才關（拍完馬上離開相機，那張不能不見） */
             DispatchQueue.main.async {
                 guard stopGeneration == self.currentGeneration() else { call.resolve(); return }
                 self.view?.removeFromSuperview(); self.view = nil
                 self.stopMotion()
+                /* 離開相機就不再定位（以前開過「位置」之後，整個 App 開著的期間都在定位、耗電） */
+                if self.locationOn { self.locationManager.stopUpdatingLocation() }
                 if let i = self.interaction, let web = self.bridge?.webView { web.removeInteraction(i) }
                 self.interaction = nil
                 if let web = self.bridge?.webView { NativePreviewPlugin.setWebTransparent(web, false) }
-                call.resolve()
+                self.sessionQueue.async {
+                    defer { call.resolve() }
+                    guard stopGeneration == self.currentGeneration() else { return }
+                    self.waitForShots()
+                    guard stopGeneration == self.currentGeneration() else { return }   // 等的時候相機又開了：不要把它關掉
+                    if self.session.isRunning { self.session.stopRunning() }
+                }
             }
         }
     }
@@ -263,6 +337,7 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
         return AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: pos).devices.first
     }
 
+    private var startZoom: CGFloat = 1
     /// 使用者開著 RAW 開關：見 applyRawMode
     private var rawMode = false
     /* 觀景窗至少每秒 30 格：光線暗時系統預設會把每一格曝光拉長、觀景窗掉到每秒 15 格（實機量到 15fps），看起來一頓一頓。
@@ -276,29 +351,29 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
         dev.unlockForConfiguration()
     }
 
-    /* RAW：跟原相機一樣每一張都完整多張合成。「回應式拍攝」「快速拍攝優先」會在連按、前一張還在處理時
-       自動降低合成品質換速度 —— ProRAW 的寬容度就是從多張合成來的，開 RAW 時兩個都關掉；沒開 RAW 時照舊開著（拍得快） */
+    /* RAW：跟原相機一樣每一張都完整多張合成。會為了速度自動降低合成品質的只有「快速拍攝優先」（蘋果標頭檔
+       AVCapturePhotoOutput.h 寫明），開 RAW 時關掉它；「回應式拍攝」只是讓下一張不用等上一張處理完、品質不變，一直開著
+       （12/22 以前兩個一起關，RAW 連拍時每一張都要等上一張整個處理完才能再按） */
+    private var rawActive: Bool { rawMode && photoOutput.isAppleProRAWEnabled }
     private func applyRawMode() {
         if #available(iOS 17.0, *) {
-            /* 「快速拍攝優先」要在「回應式拍攝」開著時才能開：關的時候先關它、開的時候後開它（順序錯了系統會丟例外） */
-            if rawMode {
-                if photoOutput.isFastCapturePrioritizationSupported { photoOutput.isFastCapturePrioritizationEnabled = false }
-                if photoOutput.isResponsiveCaptureSupported { photoOutput.isResponsiveCaptureEnabled = false }
-            } else {
-                if photoOutput.isResponsiveCaptureSupported { photoOutput.isResponsiveCaptureEnabled = true }
-                if photoOutput.isResponsiveCaptureEnabled && photoOutput.isFastCapturePrioritizationSupported { photoOutput.isFastCapturePrioritizationEnabled = true }
-            }
+            /* 「快速拍攝優先」要在「回應式拍攝」開著時才能動：先開回應式（順序錯了系統會丟例外） */
+            if photoOutput.isResponsiveCaptureSupported { photoOutput.isResponsiveCaptureEnabled = true }
+            if photoOutput.isFastCapturePrioritizationSupported { photoOutput.isFastCapturePrioritizationEnabled = !rawActive }
         }
     }
     /// setRawMode({ on })：RAW 開關切換時呼叫
     @objc func setRawMode(_ call: CAPPluginCall) {
         let on = call.getBool("on") ?? false
         sessionQueue.async {
+            let was = self.rawActive
             self.rawMode = on
-            if self.configured {
+            /* 實際上沒有變（例如這顆鏡頭本來就不支援 RAW）就不要重新設定相機：每設定一次觀景窗都會頓一下 */
+            if self.configured, self.rawActive != was {
                 self.session.beginConfiguration()
                 self.applyRawMode()
                 self.session.commitConfiguration()
+                self.prepareShots()
             }
             call.resolve()
         }
@@ -310,13 +385,16 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
         session.sessionPreset = .photo
         for input in session.inputs { session.removeInput(input) }
         guard let dev = overrideDevice ?? bestDevice(position) else { throw ABAIImageCore.CoreError.unsupported("相機") }
+        /* 換鏡頭：上一顆鏡頭預先備好的拍照資源先還掉（前鏡頭沒有 RAW，留著不適用） */
+        if configured, device?.uniqueID != dev.uniqueID { photoOutput.setPreparedPhotoSettingsArray([], completionHandler: nil) }
         let input = try AVCaptureDeviceInput(device: dev)
         guard session.canAddInput(input) else { throw ABAIImageCore.CoreError.unsupported("相機輸入") }
         session.addInput(input)
         device = dev
-        /* 虛擬鏡頭預設倍率 1 是超廣角；一打開要停在主鏡頭（介面上的 1x） */
-        if let base = dev.virtualDeviceSwitchOverVideoZoomFactors.first, (try? dev.lockForConfiguration()) != nil {
-            dev.videoZoomFactor = CGFloat(truncating: base)
+        /* 虛擬鏡頭預設倍率 1 是超廣角；一打開要停在主鏡頭（介面上的 1x）。
+           從編輯回來重開相機：停在介面上原本的倍率（以前按鈕亮著 2×，鏡頭其實回到 1×，拍出來是 1× 的） */
+        if (try? dev.lockForConfiguration()) != nil {
+            dev.videoZoomFactor = max(dev.minAvailableVideoZoomFactor, min(dev.maxAvailableVideoZoomFactor, Self.mainLens(dev) * startZoom))
             dev.unlockForConfiguration()
         }
 
@@ -345,8 +423,6 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
         photoOutput.isAppleProRAWEnabled = proRAW && photoOutput.isAppleProRAWSupported
         if #available(iOS 17.0, *) {
             if photoOutput.isZeroShutterLagSupported { photoOutput.isZeroShutterLagEnabled = true }
-            /* RAW：跟原相機一樣每一張都完整多張合成。「回應式拍攝」「快速拍攝優先」會在連按、前一張還在處理時
-               自動降低合成品質換速度 —— ProRAW 的寬容度就是從多張合成來的，開 RAW 時兩個都關掉 */
             applyRawMode()
         }
 
@@ -368,6 +444,119 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
             c.isVideoMirrored = false
         }
         installSystemControls(dev)
+        followScene(dev)
+        watchPressure(dev)
+    }
+
+    // MARK: 對焦測光跟著場景、中斷後自己恢復、過熱保護（iPhone 原相機、蘋果範例 AVCam 都是這樣做）
+
+    /// 整張畫面連續對焦、連續測光：剛開相機、或點過對焦之後手機已經拿去拍別的東西
+    private func followScene(_ d: AVCaptureDevice) {
+        guard (try? d.lockForConfiguration()) != nil else { return }
+        defer { d.unlockForConfiguration() }
+        let mid = CGPoint(x: 0.5, y: 0.5)
+        /* 每一項都先確認這顆鏡頭支援，不支援的設定會讓系統丟例外 */
+        if d.isFocusModeSupported(.continuousAutoFocus) {
+            if d.isFocusPointOfInterestSupported { d.focusPointOfInterest = mid }
+            d.focusMode = .continuousAutoFocus
+        }
+        if d.isExposureModeSupported(.continuousAutoExposure) {
+            if d.isExposurePointOfInterestSupported { d.exposurePointOfInterest = mid }
+            d.exposureMode = .continuousAutoExposure
+        }
+        d.isSubjectAreaChangeMonitoringEnabled = false
+    }
+
+    private var watching = false
+    /// 相機該開著嗎（開成功＝要；暫停、關掉＝不要）。只在 sessionQueue 上改
+    private var wantRunning = false
+    private var recoverTries = 0
+    private func watchSession() {
+        guard !watching else { return }
+        watching = true
+        let nc = NotificationCenter.default
+        /* 點過對焦之後，手機移去拍別的東西（畫面大幅改變）：回到連續對焦、連續測光。
+           12/22 以前點一下就一直鎖在那個距離和亮度，之後拍的都可能沒對到焦、過亮或過暗 */
+        nc.addObserver(forName: AVCaptureDevice.subjectAreaDidChangeNotification, object: nil, queue: nil) { [weak self] n in
+            let id = (n.object as? AVCaptureDevice)?.uniqueID
+            self?.sessionQueue.async {
+                guard let self = self, let d = self.device, id == nil || id == d.uniqueID else { return }
+                self.followScene(d)
+            }
+        }
+        /* 系統的媒體服務重啟、鏡頭出錯：觀景窗會整個停住，要自己重新開 */
+        nc.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: nil) { [weak self] n in
+            let e = n.userInfo?[AVCaptureSessionErrorKey] as? NSError
+            self?.reviveSession("error \(e?.code ?? 0)")
+        }
+        nc.addObserver(forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: nil) { [weak self] n in
+            let r = (n.userInfo?[AVCaptureSessionInterruptionReasonKey] as? NSNumber)?.intValue ?? 0
+            self?.notifyListeners("state", data: ["state": "interrupted", "reason": Self.interruption(r)])
+        }
+        nc.addObserver(forName: AVCaptureSession.interruptionEndedNotification, object: session, queue: nil) { [weak self] _ in self?.reviveSession("interruption ended") }
+        nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in self?.reviveSession("active") }
+    }
+    private static func interruption(_ r: Int) -> String {
+        switch AVCaptureSession.InterruptionReason(rawValue: r) {
+        case .videoDeviceNotAvailableInBackground: return "background"
+        case .videoDeviceInUseByAnotherClient, .audioDeviceInUseByAnotherClient: return "in-use"
+        case .videoDeviceNotAvailableWithMultipleForegroundApps: return "split-view"
+        case .videoDeviceNotAvailableDueToSystemPressure: return "hot"
+        default: return "other"
+        }
+    }
+    /// 該開著卻停了：重新開。連續失敗就隔久一點再試，四次都不行才告訴網頁（不會無止盡地重試）
+    private func reviveSession(_ why: String) {
+        sessionQueue.async {
+            guard self.wantRunning else { return }
+            if !self.session.isRunning { self.session.startRunning() }
+            if self.session.isRunning {
+                self.recoverTries = 0
+                self.notifyListeners("state", data: ["state": "running", "reason": why]); return
+            }
+            if self.session.isInterrupted { return }   // 鏡頭還在別的 App 手上：結束時系統會再通知一次
+            self.recoverTries += 1
+            StabilityPlugin.write("相機：停住了（\(why)），第 \(self.recoverTries) 次重新開沒成功")
+            guard self.recoverTries < 4 else { self.notifyListeners("state", data: ["state": "stopped", "reason": why]); return }
+            self.sessionQueue.asyncAfter(deadline: .now() + 0.4 * Double(self.recoverTries)) { self.reviveSession(why) }
+        }
+    }
+
+    /* 手機很燙時系統會直接把相機關掉。蘋果範例的做法：先把觀景窗降到每秒 15～20 格（拍出來的照片不受影響），涼下來再恢復 */
+    private var pressure: NSKeyValueObservation?
+    private var cooled = false
+    private func watchPressure(_ d: AVCaptureDevice) {
+        cooled = false   // 剛接上的鏡頭，格數是預設的
+        pressure = d.observe(\.systemPressureState, options: [.initial, .new]) { [weak self] dev, _ in
+            let level = dev.systemPressureState.level
+            self?.sessionQueue.async { self?.coolDown(dev, level == .serious || level == .critical || level == .shutdown) }
+        }
+    }
+    private func coolDown(_ d: AVCaptureDevice, _ hot: Bool) {
+        guard hot != cooled, d.uniqueID == device?.uniqueID else { return }
+        if hot {
+            guard d.activeFormat.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= 15 && $0.maxFrameRate >= 20 }),
+                  (try? d.lockForConfiguration()) != nil else { return }
+            cooled = true
+            /* 先放寬「一格最長多久」、再拉長「一格最短多久」：最短不能比最長還長 */
+            d.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 15)
+            d.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 20)
+            d.unlockForConfiguration()
+            StabilityPlugin.write("相機：手機太燙，觀景窗先降到每秒 20 格")
+        } else {
+            cooled = false
+            if (try? d.lockForConfiguration()) != nil { d.activeVideoMinFrameDuration = .invalid; d.unlockForConfiguration() }   // .invalid＝回到預設
+            lockViewfinderFrameRate(d)
+        }
+    }
+
+    /* 現在按快門能不能馬上拍（蘋果建議的做法）：不能的時候網頁把快門鍵變暗，不收按下去卻晚一秒才拍的那種照片。
+       iOS 17 起由系統判斷；舊系統一次只能拍一張 */
+    private var readiness: AnyObject?
+    private func watchReadiness() {
+        if #available(iOS 17.0, *), readiness == nil {
+            readiness = ReadinessWatch(photoOutput) { [weak self] ok in self?.notifyListeners("ready", data: ["ready": ok]) }
+        }
     }
 
     // MARK: 觀景窗
@@ -411,6 +600,52 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
                 self.statSince = now; self.statLagSum = 0; self.statLagMax = 0; self.statLagN = 0; self.statLagSlow = 0
             }
         }
+    }
+
+    /// 專業測試用（正式版沒有）：看對焦、變焦、連拍設定；event 假裝發生：scene＝畫面大幅改變、stall＝相機突然停住
+    @objc func rehearse(_ call: CAPPluginCall) {
+        #if DEBUG
+        let event = call.getString("event") ?? ""
+        sessionQueue.async {
+            if event == "stall" {
+                if self.session.isRunning { self.session.stopRunning() }
+                NotificationCenter.default.post(name: AVCaptureSession.runtimeErrorNotification, object: self.session)
+            } else if event == "scene", let d = self.device {
+                NotificationCenter.default.post(name: AVCaptureDevice.subjectAreaDidChangeNotification, object: d)
+            }
+            /* 上面兩件事都是排進同一個佇列處理的：再排一次，回的就是處理完的狀態 */
+            self.sessionQueue.async {
+                var o: [String: Any] = ["running": self.session.isRunning, "exposing": self.shotCount, "cooled": self.cooled, "raw": self.rawActive]
+                if let d = self.device {
+                    o["focus"] = d.focusMode.rawValue; o["exposure"] = d.exposureMode.rawValue   // 1＝對一次就鎖住、2＝連續
+                    o["watching"] = d.isSubjectAreaChangeMonitoringEnabled
+                    o["zoom"] = Double(d.videoZoomFactor / Self.mainLens(d)); o["gliding"] = d.isRampingVideoZoom
+                    o["fps"] = 1 / max(0.001, CMTimeGetSeconds(d.activeVideoMaxFrameDuration))
+                }
+                o["buffer"] = (self.videoOutput.videoSettings?[kCVPixelBufferWidthKey as String] as? NSNumber)?.intValue ?? 0
+                if #available(iOS 27.0, *) {
+                    /* 橫拿的旋轉角度：跟系統給的標準答案比（手機不用真的轉過去） */
+                    var angles: [[String: Any]] = []
+                    for pos in [AVCaptureDevice.Position.back, .front] {
+                        guard let d = self.bestDevice(pos) else { continue }
+                        let c = AVCaptureDevice.RotationCoordinator(device: d, previewLayer: nil)
+                        for (t, way) in [(0, AVCaptureVideoOrientation.portrait), (1, .landscapeRight), (3, .landscapeLeft)] {
+                            angles.append(["front": pos == .front, "turns": t, "ours": Double(Self.captureAngle(t, front: pos == .front)),
+                                           "apple": Double(c.videoRotationAngleRelative(toDeviceOrientation: way))])
+                        }
+                    }
+                    o["angles"] = angles
+                }
+                if #available(iOS 17.0, *) {
+                    o["zsl"] = self.photoOutput.isZeroShutterLagEnabled; o["responsive"] = self.photoOutput.isResponsiveCaptureEnabled
+                    o["fast"] = self.photoOutput.isFastCapturePrioritizationEnabled; o["readiness"] = self.photoOutput.captureReadiness.rawValue
+                }
+                call.resolve(o)
+            }
+        }
+        #else
+        call.reject("這個版本沒有")
+        #endif
     }
 
     // MARK: 日期戳記
@@ -557,11 +792,15 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
         }
     }
 
+    /// 感光元件的畫面要順時針轉幾度才是正的。直拿兩個鏡頭都是 90；橫拿時前後相反 ——
+    /// 前鏡頭朝著人看，手機往左轉，在它看來是往右轉（12/22 以前兩個鏡頭用同一個角度，橫拿自拍會上下顛倒）
+    static func captureAngle(_ t: Int, front: Bool) -> CGFloat { t == 0 ? 90 : (t == 1) != front ? 0 : 180 }
+
     /// 拍照的方向：橫拿拍出來就是橫的照片（照片檔本身擺正）
     private func applyCaptureRotation(_ t: Int) {
         guard let c = photoOutput.connection(with: .video) else { return }
         if #available(iOS 17.0, *) {
-            let angle: CGFloat = t == 1 ? 0 : t == 3 ? 180 : 90
+            let angle = Self.captureAngle(t, front: position == .front)
             if c.isVideoRotationAngleSupported(angle) { c.videoRotationAngle = angle }
         } else if c.isVideoOrientationSupported {
             c.videoOrientation = t == 1 ? .landscapeRight : t == 3 ? .landscapeLeft : .portrait
@@ -574,13 +813,16 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
         AudioServicesDisposeSystemSoundID(1108)
     }
 
-    /// 觀景窗現在這一格（離開相機的過場用：網頁那邊拿它蓋住觀景窗，再整頁滑走）→ { path }
+    /// 觀景窗現在這一格 → { path }。離開相機的過場用（網頁拿它蓋住觀景窗，再整頁滑走）；
+    /// max：長邊最多幾像素（按快門時先放到左下角的小圖，不用等沖洗）
     @objc func snapshot(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard let v = self.view else { call.reject("相機沒開"); return }
-            let side = max(v.bounds.width, v.bounds.height) * v.contentScaleFactor
+            let side = min(max(v.bounds.width, v.bounds.height) * v.contentScaleFactor, call.getDouble("max").map { CGFloat($0) } ?? .infinity)
+            /* 有帶 turns＝拍完先放的小圖：照成品的方向（橫拿轉正、自拍翻正）；沒帶＝離開相機的定格，跟畫面一模一樣 */
+            let turns = call.getInt("turns"), zoom = CGFloat(call.getDouble("zoom") ?? 1), mirrored = turns != nil && self.position == .front
             DispatchQueue.global(qos: .userInteractive).async {
-                if let url = v.snapshotFile(maxSide: max(64, side)) { call.resolve(["path": url.path]) }
+                if let url = v.snapshotFile(maxSide: max(64, side), zoom: zoom, turns: turns ?? 0, mirrored: mirrored) { call.resolve(["path": url.path]) }
                 else { call.reject("沒有畫面") }
             }
         }
@@ -588,106 +830,146 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
 
     // MARK: 拍照
 
+    /// 這一張的拍攝設定。預先準備（prepareShots）跟真的拍用同一套，系統才會留對的資源
+    private func photoSettings(wantRaw: Bool, flash: String) -> AVCapturePhotoSettings {
+        let hevc = photoOutput.availablePhotoCodecTypes.contains(.hevc)
+        let processed: [String: Any] = [AVVideoCodecKey: hevc ? AVVideoCodecType.hevc : AVVideoCodecType.jpeg]
+        let settings: AVCapturePhotoSettings
+        /* 不銳化的成品：系統處理好的照片（HEIC／JPEG）一定經過相機晶片的銳化，而且沒有 API 可以關。
+           所以只要這顆鏡頭能拍 ProRAW，就一律同時拍一張 RAW，成品改由 RAW 沖出來、銳化設成 0
+           （降噪、Smart HDR 的多張合成、色調都照蘋果的預設）。使用者沒開 RAW 時，沖完就把 RAW 刪掉 */
+        if let raw = rawFormat() {
+            settings = AVCapturePhotoSettings(rawPixelFormatType: raw, processedFormat: processed)
+        } else {
+            settings = AVCapturePhotoSettings(format: processed)
+        }
+        if #available(iOS 16.0, *) { settings.maxPhotoDimensions = photoOutput.maxPhotoDimensions }
+        /* RAW 檔裡內嵌一張「跟照片一樣大」的 JPEG 預覽（Apple WWDC21〈Capture and process ProRAW images〉的官方做法，
+           原相機、專業相機 App 都這樣）：「照片」App 打開立刻清楚，不會灰一下、也不會一直顯示小縮圖。
+           以前只指定格式、尺寸交給系統，給的是很小的一張，「照片」App 就一直拿它顯示（看起來很糊、像不同張）。
+           尺寸用這一次拍照實際的照片尺寸（相機自己回報支援的），拿不到就不內嵌（照片 App 自己沖，最多先灰一下） */
+        if wantRaw, settings.rawPhotoPixelFormatType != 0, let codec = settings.availableRawEmbeddedThumbnailPhotoCodecTypes.first {
+            var w = 0, h = 0
+            if #available(iOS 16.0, *) { w = Int(settings.maxPhotoDimensions.width); h = Int(settings.maxPhotoDimensions.height) }
+            if w <= 0 || h <= 0, let d = device {
+                let hr = d.activeFormat.highResolutionStillImageDimensions
+                w = Int(hr.width); h = Int(hr.height)
+            }
+            if w > 0 && h > 0 {
+                settings.rawEmbeddedThumbnailPhotoFormat = [AVVideoCodecKey: codec, AVVideoWidthKey: w, AVVideoHeightKey: h]
+            }
+        }
+        /* RAW 跟原相機一樣用「品質優先」：ProRAW 會多張合成（Smart HDR／Deep Fusion），雜訊低、寬容度大很多。
+           「平衡」合成得少，拉亮暗部、救亮部時就差很多（看起來像假的 RAW） */
+        settings.photoQualityPrioritization = (wantRaw && rawFormat() != nil) ? .quality : .balanced
+        switch flash {
+        case "on": if photoOutput.supportedFlashModes.contains(.on) { settings.flashMode = .on }
+        case "auto": if photoOutput.supportedFlashModes.contains(.auto) { settings.flashMode = .auto }
+        default: settings.flashMode = .off
+        }
+        return settings
+    }
+
+    /// 相機一開好就請系統先把拍照要用的記憶體、多張合成備好：RAW 的資源不先備，第一張要等它現場配置，比後面幾張慢
+    private func prepareShots() {
+        photoOutput.setPreparedPhotoSettingsArray([photoSettings(wantRaw: rawMode, flash: "off")], completionHandler: nil)
+    }
+
     @objc func capture(_ call: CAPPluginCall) {
+        let flash = call.getString("flash") ?? "off", wantRaw = call.getBool("raw") ?? false
+        /* 有給 plan：檔案直接寫進「待沖洗」（App 被關掉也還在），一落地就回網頁。名字只收英數和 - */
+        let plan = call.getString("plan")
+        let folder = plan == nil ? nil : (Self.folderName(call) ?? UUID().uuidString)
         sessionQueue.async {
-            guard self.pendingCapture == nil else { call.reject("上一張還在處理"); return }
+            guard self.shotCount < Self.maxShots else { call.reject("上一張還在處理", "camera_busy"); return }
             /* 相機還沒開好（或剛關掉）就按快門：capturePhoto 會丟例外讓 App 閃退，先擋下來 */
-            guard self.session.isRunning, let conn = self.photoOutput.connection(with: .video), conn.isEnabled, conn.isActive else {
-                call.reject("相機還沒準備好"); return
-            }
-            /* 開閃光燈也照樣拍 RAW（ProRAW 支援閃光燈；閃光燈模式下面會先確認這個設定支援才開） */
-            let wantRaw = call.getBool("raw") ?? false
-            let hevc = self.photoOutput.availablePhotoCodecTypes.contains(.hevc)
-            let processed: [String: Any] = [AVVideoCodecKey: hevc ? AVVideoCodecType.hevc : AVVideoCodecType.jpeg]
-            let settings: AVCapturePhotoSettings
-            /* 不銳化的成品：系統處理好的照片（HEIC／JPEG）一定經過相機晶片的銳化，而且沒有 API 可以關。
-               所以只要這顆鏡頭能拍 ProRAW，就一律同時拍一張 RAW，成品改由 RAW 沖出來、銳化設成 0
-               （降噪、Smart HDR 的多張合成、色調都照蘋果的預設）。使用者沒開 RAW 時，沖完就把 RAW 刪掉 */
-            self.rawWanted = wantRaw
-            if let raw = self.rawFormat() {
-                settings = AVCapturePhotoSettings(rawPixelFormatType: raw, processedFormat: processed)
-            } else {
-                settings = AVCapturePhotoSettings(format: processed)
-            }
-            if #available(iOS 16.0, *) { settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions }
-            /* RAW 檔裡內嵌一張「跟照片一樣大」的 JPEG 預覽（Apple WWDC21〈Capture and process ProRAW images〉的官方做法，
-               原相機、專業相機 App 都這樣）：「照片」App 打開立刻清楚，不會灰一下、也不會一直顯示小縮圖。
-               以前只指定格式、尺寸交給系統，給的是很小的一張，「照片」App 就一直拿它顯示（看起來很糊、像不同張）。
-               尺寸用這一次拍照實際的照片尺寸（相機自己回報支援的），拿不到就不內嵌（照片 App 自己沖，最多先灰一下） */
-            if wantRaw, settings.rawPhotoPixelFormatType != 0, let codec = settings.availableRawEmbeddedThumbnailPhotoCodecTypes.first {
-                var w = 0, h = 0
-                if #available(iOS 16.0, *) { w = Int(settings.maxPhotoDimensions.width); h = Int(settings.maxPhotoDimensions.height) }
-                if w <= 0 || h <= 0, let d = self.device {
-                    let hr = d.activeFormat.highResolutionStillImageDimensions
-                    w = Int(hr.width); h = Int(hr.height)
-                }
-                if w > 0 && h > 0 {
-                    settings.rawEmbeddedThumbnailPhotoFormat = [AVVideoCodecKey: codec, AVVideoWidthKey: w, AVVideoHeightKey: h]
-                }
-            }
-            /* RAW 跟原相機一樣用「品質優先」：ProRAW 會多張合成（Smart HDR／Deep Fusion），雜訊低、寬容度大很多。
-               「平衡」合成得少，拉亮暗部、救亮部時就差很多（看起來像假的 RAW） */
-            settings.photoQualityPrioritization = (wantRaw && self.rawFormat() != nil) ? .quality : .balanced
-            switch call.getString("flash") ?? "off" {
-            case "on": if self.photoOutput.supportedFlashModes.contains(.on) { settings.flashMode = .on }
-            case "auto": if self.photoOutput.supportedFlashModes.contains(.auto) { settings.flashMode = .auto }
-            default: settings.flashMode = .off
-            }
+            guard self.canShoot else { call.reject("相機還沒準備好", "camera_not_ready"); return }
+            /* 開閃光燈也照樣拍 RAW（ProRAW 支援閃光燈；閃光燈模式會先確認這個設定支援才開） */
+            let settings = self.photoSettings(wantRaw: wantRaw, flash: flash)
+            /* 前鏡頭沒有閃光燈：螢幕整片打白、亮度拉滿，等一下下讓測光跟上，再拍 */
+            let screenFlash = flash == "on" && settings.flashMode == .off && self.position == .front
+            if screenFlash { self.waitForShots() }   // 前一張結束會把補光收掉，所以要等它先結束
             self.applyCaptureRotation(call.getInt("turns") ?? self.turns)
-            let loc = self.locationPayload()   // 只讀最後一筆位置（主執行緒寫、這裡讀，讀到上一筆也沒關係）
-            self.captured = [:]
-            if let l = loc { self.captured["location"] = l }
-            self.pendingCapture = call
-            let wantFlash = (call.getString("flash") ?? "off") == "on"
-            let fire = {
-                if wantFlash && settings.flashMode == .off && self.position == .front {
-                    /* 前鏡頭沒有閃光燈：螢幕整片打白、亮度拉滿，等一下下讓測光跟上，再拍 */
-                    DispatchQueue.main.async {
-                        self.beginScreenFlash()
-                        self.sessionQueue.asyncAfter(deadline: .now() + 0.28) {
-                            self.photoOutput.capturePhoto(with: settings, delegate: self)
-                        }
-                    }
-                } else {
-                    self.photoOutput.capturePhoto(with: settings, delegate: self)
-                }
+            let mine = Shot(call, keepRaw: wantRaw, folder: folder, plan: plan ?? "")
+            if let l = self.locationPayload() { mine.captured["location"] = l }   // 只讀最後一筆位置（主執行緒寫、這裡讀，讀到上一筆也沒關係）
+            let id = settings.uniqueID
+            self.shotLock.lock(); self.shots[id] = mine; self.shotLock.unlock()
+            self.exposing.enter()
+            DispatchQueue.main.async { mine.task = UIApplication.shared.beginBackgroundTask(withName: "abai-shot") { mine.endTask() } }
+            if let f = folder {
+                try? FileManager.default.createDirectory(at: Self.pendingDir.appendingPathComponent(f), withIntermediateDirectories: true)
+                Self.writeJob(f, mine)
+            }
+            if #unavailable(iOS 17.0) { self.notifyListeners("ready", data: ["ready": false]) }
+            /* 系統一直沒有回覆（極少見）：放掉這一格，不然換鏡頭、關相機都會卡著等它 */
+            DispatchQueue.global().asyncAfter(deadline: .now() + 20) { [weak self] in
+                guard let self = self, let stuck = self.close(id) else { return }
+                StabilityPlugin.write("相機：這一張等了 20 秒，系統都沒有交出照片")
+                self.deliver(stuck, error: ABAIImageCore.CoreError.unsupported("相機沒有回應"))
             }
             /* 小框構圖（線框）：不是拍完再從 1x 的照片裁一小塊（那樣解析度只剩幾分之一，照片和日期都會糊），
                而是拍的那一下讓鏡頭真的變焦到框的倍率 —— 到 3x 會自動換成長焦鏡頭，超過的部分系統用超解析變焦補。
                變焦那一瞬間觀景窗停在上一格，不會看到畫面跳；拍完再變回來 */
-            if let want = call.getDouble("opticalZoom"), let d = self.device, (try? d.lockForConfiguration()) != nil {
-                let base = d.virtualDeviceSwitchOverVideoZoomFactors.first.map { CGFloat(truncating: $0) } ?? 1
-                let target = max(d.minAvailableVideoZoomFactor, min(d.maxAvailableVideoZoomFactor, CGFloat(want) * base))
-                if target > d.videoZoomFactor * 1.01 {
-                    self.zoomToRestore = d.videoZoomFactor
-                    self.previewFrozen = true
-                    d.videoZoomFactor = target
-                    d.unlockForConfiguration()
-                    self.captured["zoomApplied"] = Double(target / base)
-                    /* 等鏡頭切換、對焦測光跟上 */
-                    self.sessionQueue.asyncAfter(deadline: .now() + 0.4) { fire() }
-                    return
-                }
-                d.unlockForConfiguration()
+            if let want = call.getDouble("opticalZoom") { self.zoomForShot(mine, CGFloat(want)) }
+            if screenFlash {
+                let lit = DispatchSemaphore(value: 0)
+                DispatchQueue.main.async { self.beginScreenFlash(); lit.signal() }
+                _ = lit.wait(timeout: .now() + 1)
+                Thread.sleep(forTimeInterval: 0.28)
             }
-            fire()
+            /* 上面可能等過（補光、變焦），這段期間相機被系統中斷的話 capturePhoto 會丟例外，要再確認一次 */
+            guard self.canShoot else {
+                if let lost = self.close(id) { self.deliver(lost, error: ABAIImageCore.CoreError.unsupported("相機還沒準備好")) }
+                return
+            }
+            self.photoOutput.capturePhoto(with: settings, delegate: self)
         }
+    }
+    private static func folderName(_ call: CAPPluginCall) -> String? {
+        let s = (call.getString("id") ?? "").filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+        return s.isEmpty ? nil : String(s.prefix(64))
+    }
+    private var canShoot: Bool {
+        guard session.isRunning, let c = photoOutput.connection(with: .video) else { return false }
+        return c.isEnabled && c.isActive
     }
 
-    /// 小框構圖拍照時暫時變焦：拍完要變回去的倍率；這段期間觀景窗停在上一格
-    /// 這一次拍照的診斷：哪個時間點的畫面（秒）、尺寸
-    private var captureDiag: [String: (Double, String)] = [:]
-    private var zoomToRestore: CGFloat?
+    /// 小框構圖拍照時鏡頭暫時變焦：記著原本的倍率和是哪顆鏡頭；同時有好幾張在路上時，最後一張拍完才變回去。只在 sessionQueue 上用
+    private var zoomBack: (device: AVCaptureDevice, factor: CGFloat)?
+    private var zoomShots = 0
+    /// 按倍率鈕正在滑過去的目的地：滑到一半拍小框，拍完要回到目的地，不是停在半路
+    private var glideTo: CGFloat = 1
     private var previewFrozen = false
-    private func restoreZoomAfterCapture() {
-        guard let z = zoomToRestore else { return }
-        zoomToRestore = nil
-        sessionQueue.async {
-            if let d = self.device, (try? d.lockForConfiguration()) != nil { d.videoZoomFactor = z; d.unlockForConfiguration() }
-            /* 等鏡頭變回來、畫面穩了再放開觀景窗 */
-            self.sessionQueue.asyncAfter(deadline: .now() + 0.35) { self.previewFrozen = false }
-        }
+    private func zoomForShot(_ mine: Shot, _ want: CGFloat) {
+        guard let d = device else { return }
+        let base = Self.mainLens(d)
+        let target = max(d.minAvailableVideoZoomFactor, min(d.maxAvailableVideoZoomFactor, want * base))
+        let now = d.isRampingVideoZoom ? glideTo : d.videoZoomFactor
+        let home = zoomBack?.factor ?? now
+        guard target > home * 1.01, (try? d.lockForConfiguration()) != nil else { return }
+        let moves = abs(d.videoZoomFactor - target) > target * 0.002
+        if zoomBack == nil { zoomBack = (d, now) }
+        previewFrozen = true
+        if moves { d.videoZoomFactor = target }
+        d.unlockForConfiguration()
+        zoomShots += 1; mine.zoomed = true
+        mine.captured["zoomApplied"] = Double(target / base)
+        if moves { Thread.sleep(forTimeInterval: 0.4) }   // 等鏡頭切換、對焦測光跟上
     }
+    private func zoomShotDone() {
+        zoomShots = max(0, zoomShots - 1)
+        guard zoomShots == 0, let back = zoomBack else { return }
+        zoomBack = nil
+        /* 只還給當時那顆鏡頭：拍完馬上翻轉的話，後鏡頭的倍率可能超出前鏡頭的範圍（系統會丟例外） */
+        if back.device.uniqueID == device?.uniqueID, (try? back.device.lockForConfiguration()) != nil {
+            back.device.videoZoomFactor = max(back.device.minAvailableVideoZoomFactor, min(back.device.maxAvailableVideoZoomFactor, back.factor))
+            back.device.unlockForConfiguration()
+        }
+        /* 等鏡頭變回來、畫面穩了再放開觀景窗 */
+        sessionQueue.asyncAfter(deadline: .now() + 0.35) { if self.zoomBack == nil { self.previewFrozen = false } }
+    }
+    /// 三鏡頭／雙廣角的虛擬鏡頭：倍率 1 是超廣角，主鏡頭（介面上的 1x）在第一個切換點
+    private static func mainLens(_ d: AVCaptureDevice) -> CGFloat { d.virtualDeviceSwitchOverVideoZoomFactors.first.map { CGFloat(truncating: $0) } ?? 1 }
 
     /// 現在這顆鏡頭能拍的 ProRAW 格式（沒開 ProRAW、或這顆鏡頭不支援就回 nil）
     private func rawFormat() -> OSType? {
@@ -720,63 +1002,139 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
     }
 
     public func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
-        guard error == nil, let data = photo.fileDataRepresentation() else { return }
+        guard let mine = shot(photo.resolvedSettings.uniqueID) else { return }
+        guard error == nil, let data = photo.fileDataRepresentation() else { if mine.trouble == nil { mine.trouble = error }; return }
         let isRaw = photo.isRawPhoto
-        let url = ABAIImageCore.newFileURL(ext: isRaw ? "dng" : (output.availablePhotoCodecTypes.contains(.hevc) ? "heic" : "jpg"))
-        do { try data.write(to: url) } catch { return }
+        let ext = isRaw ? "dng" : (output.availablePhotoCodecTypes.contains(.hevc) ? "heic" : "jpg")
+        let url = mine.folder.map { Self.pendingDir.appendingPathComponent($0).appendingPathComponent((isRaw ? "raw." : "photo.") + ext) } ?? ABAIImageCore.newFileURL(ext: ext)
+        /* atomic：寫到一半被關掉，不會留下一個壞的檔案 */
+        do { try data.write(to: url, options: .atomic) } catch { mine.trouble = error; return }
         /* 診斷（寫進穩定性紀錄）：這一張是哪個時間點的畫面、多大 —— 用來確認 RAW 跟成品是不是同一瞬間、RAW 有沒有比較小 */
-        let t = CMTimeGetSeconds(photo.timestamp)
-        let dims = "\(photo.resolvedSettings.photoDimensions.width)×\(photo.resolvedSettings.photoDimensions.height)"
-        if isRaw { captureDiag["raw"] = (t, isRaw ? "\(photo.resolvedSettings.rawPhotoDimensions.width)×\(photo.resolvedSettings.rawPhotoDimensions.height)" : dims) }
-        else { captureDiag["processed"] = (t, dims) }
-        if isRaw { captured["rawPath"] = url.path }
-        else {
-            captured["path"] = url.path
-            if let s = ABAIImageCore.pixelSize(of: url) { captured["width"] = Int(s.width); captured["height"] = Int(s.height) }
-        }
+        let t = CMTimeGetSeconds(photo.timestamp), r = photo.resolvedSettings
+        mine.diag[isRaw ? "raw" : "processed"] = (t, isRaw ? "\(r.rawPhotoDimensions.width)×\(r.rawPhotoDimensions.height)" : "\(r.photoDimensions.width)×\(r.photoDimensions.height)")
+        mine.captured[isRaw ? "rawPath" : "path"] = url.path
     }
 
     public func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
-        let call = pendingCapture
-        endScreenFlash()
-        restoreZoomAfterCapture()
-        if let e = error {
-            for k in ["path", "rawPath"] { if let p = captured[k] as? String { try? FileManager.default.removeItem(atPath: p) } }
-            captured = [:]; pendingCapture = nil
-            call?.reject(e.localizedDescription); return
-        }
-        if let r = captureDiag["raw"], let p = captureDiag["processed"] {
+        guard let mine = close(resolvedSettings.uniqueID) else { return }
+        if let r = mine.diag["raw"], let p = mine.diag["processed"] {
             var zsl = "?"
             if #available(iOS 17.0, *) { zsl = output.isZeroShutterLagEnabled ? "開" : "關" }
             StabilityPlugin.write("拍照：成品 \(p.1)、RAW \(r.1)，兩張畫面相差 \(Int(((r.0 - p.0) * 1000).rounded())) 毫秒（正數＝RAW 比較晚），零延遲快門\(zsl)，鏡頭倍率 \(String(format: "%.2f", Double(self.device?.videoZoomFactor ?? 0)))")
         }
-        captureDiag = [:]
-        var result = captured
-        let keepRaw = rawWanted
-        captured = [:]
-        /* 沖不銳化成品（約 0.5～1 秒）：放到背景做；做完才放行下一張（同時只有一張在沖，記憶體尖峰不疊加） */
-        DispatchQueue.global(qos: .userInitiated).async {
-            autoreleasepool {
-                if let rawPath = result["rawPath"] as? String, let procPath = result["path"] as? String {
-                    let t0 = CACurrentMediaTime()
-                    if let out = Self.developUnsharpened(raw: URL(fileURLWithPath: rawPath), processed: URL(fileURLWithPath: procPath)) {
-                        try? FileManager.default.removeItem(atPath: procPath)
-                        result["path"] = out.path
-                        result["unsharpened"] = true
-                        if let s = ABAIImageCore.pixelSize(of: out) { result["width"] = Int(s.width); result["height"] = Int(s.height) }
-                        StabilityPlugin.write("拍照：成品由 RAW 沖出（不銳化），\(Int((CACurrentMediaTime() - t0) * 1000))ms")
-                    } else {
-                        StabilityPlugin.write("拍照：RAW 沖不出不銳化成品，改用系統處理好的那張")
-                    }
-                    if !keepRaw { try? FileManager.default.removeItem(atPath: rawPath); result["rawPath"] = nil }
-                }
-                if result["path"] == nil, let raw = result["rawPath"] { result["path"] = raw }
+        deliver(mine, error: error)
+    }
+
+    /// 把這一張交回網頁。只要有拿到任何一個檔案就算拍到了（RAW 沒寫成、成品有拿到，照片就還在）
+    private func deliver(_ mine: Shot, error: Error?) {
+        defer { mine.endTask() }
+        guard mine.captured["path"] != nil || mine.captured["rawPath"] != nil else {
+            if let f = mine.folder { try? FileManager.default.removeItem(at: Self.pendingDir.appendingPathComponent(f)) }
+            let full = ABAIImageCore.isDiskFull(mine.trouble)
+            mine.call.reject(full ? "手機空間不足" : ((mine.trouble ?? error)?.localizedDescription ?? "相機沒有交出照片"), full ? "disk_full" : "capture_failed"); return
+        }
+        if let f = mine.folder {
+            Self.writeJob(f, mine)
+            if let o = Self.pending(f) { mine.call.resolve(o) } else { mine.call.reject("相機沒有交出照片", "capture_failed") }
+            return
+        }
+        developQueue.async { mine.call.resolve(Self.finish(mine.captured, keepRaw: mine.keepRaw)) }
+    }
+
+    // MARK: 待沖洗：拍下來、還沒沖好的照片
+
+    /* 一張一個資料夾：照片檔、RAW 檔、job.json（這張要怎麼沖：濾鏡、比例、日期…）。放在 Application Support：
+       App 被系統關掉、手機重開機都還在，下次進相機接著做完。成品進了相機相簿、存進手機相簿之後才刪（shotDone） */
+    private static let pendingDir: URL = {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+        var dir = base.appendingPathComponent("abai-camera-pending", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var v = URLResourceValues(); v.isExcludedFromBackup = true   // 只是中途檔，不要備份到 iCloud
+        try? dir.setResourceValues(v)
+        return dir
+    }()
+    private static func writeJob(_ folder: String, _ mine: Shot) {
+        var job: [String: Any] = ["plan": mine.plan, "keepRaw": mine.keepRaw, "at": mine.at]
+        for k in ["zoomApplied", "location"] { if let v = mine.captured[k] { job[k] = v } }
+        guard let d = try? JSONSerialization.data(withJSONObject: job) else { return }
+        try? d.write(to: pendingDir.appendingPathComponent(folder).appendingPathComponent("job.json"), options: .atomic)
+    }
+    private static func job(_ folder: String) -> [String: Any]? {
+        guard let d = try? Data(contentsOf: pendingDir.appendingPathComponent(folder).appendingPathComponent("job.json")) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+    }
+    /// 這個資料夾裡的照片（路徑每次現查：App 更新後整個資料夾會換位置）；沒有照片回 nil
+    private static func pending(_ folder: String) -> [String: Any]? {
+        guard let j = job(folder) else { return nil }
+        let dir = pendingDir.appendingPathComponent(folder)
+        func file(_ names: [String]) -> URL? { names.map { dir.appendingPathComponent($0) }.first { FileManager.default.fileExists(atPath: $0.path) } }
+        let photo = file(["photo.heic", "photo.jpg"]), raw = file(["raw.dng"])
+        guard let main = photo ?? raw else { return nil }
+        var o: [String: Any] = ["id": folder, "path": main.path]
+        for k in ["plan", "keepRaw", "zoomApplied", "location"] { if let v = j[k] { o[k] = v } }
+        if let r = raw { o["rawPath"] = r.path }
+        if let s = ABAIImageCore.pixelSize(of: main) { o["width"] = Int(s.width); o["height"] = Int(s.height) }
+        return o
+    }
+    /// 還沒做完的照片，照拍的先後（正在曝光的不算）→ { shots }
+    @objc func pendingShots(_ call: CAPPluginCall) {
+        developQueue.async {
+            var list: [(at: Double, shot: [String: Any])] = []
+            for f in (try? FileManager.default.contentsOfDirectory(atPath: Self.pendingDir.path)) ?? [] where !self.isExposing(f) {
+                if let o = Self.pending(f) { list.append(((Self.job(f)?["at"] as? NSNumber)?.doubleValue ?? 0, o)) }
+                else { try? FileManager.default.removeItem(at: Self.pendingDir.appendingPathComponent(f)) }   // 按了但沒拍成的空資料夾
             }
-            self.sessionQueue.async {
-                self.pendingCapture = nil
-                call?.resolve(result)
+            call.resolve(["shots": list.sorted { $0.at < $1.at }.map { $0.shot }])
+        }
+    }
+    /// 這張做完了：原始檔可以刪
+    @objc func shotDone(_ call: CAPPluginCall) {
+        let f = Self.folderName(call)
+        developQueue.async {
+            if let f = f { try? FileManager.default.removeItem(at: Self.pendingDir.appendingPathComponent(f)) }
+            call.resolve()
+        }
+    }
+
+    /// develop({ path, rawPath })：從 RAW 沖不銳化的成品（約 1 秒），一次只沖一張 → { path, unsharpened }。
+    /// 沖不出來就把系統處理好的那張（path）原樣交回；原始檔都不動。App 在背景不能用圖形處理器：回 background，網頁等回到前景再叫一次
+    @objc func develop(_ call: CAPPluginCall) {
+        guard let path = call.getString("path"), FileManager.default.fileExists(atPath: path) else { call.reject("照片檔不在了", "gone"); return }
+        let raw = call.getString("rawPath")
+        developQueue.async {
+            autoreleasepool {
+                guard let mark = ABAIForeground.mark else { call.reject("App 在背景", "background"); return }
+                var made: URL?
+                if let r = raw, r != path {
+                    let t0 = CACurrentMediaTime()
+                    made = Self.developUnsharpened(raw: URL(fileURLWithPath: r), processed: URL(fileURLWithPath: path))
+                    StabilityPlugin.write(made == nil ? "拍照：RAW 沖不出不銳化成品，改用系統處理好的那張" : "拍照：成品由 RAW 沖出（不銳化），\(Int((CACurrentMediaTime() - t0) * 1000))ms")
+                }
+                guard ABAIForeground.mark == mark else {
+                    if let m = made { try? FileManager.default.removeItem(at: m) }
+                    call.reject("App 切到背景", "background"); return
+                }
+                call.resolve(["path": made?.path ?? path, "unsharpened": made != nil])
             }
         }
+    }
+
+    /// 沒給 plan 的拍法（專業測試用）：沖好不銳化的成品、把用不到的檔案刪掉再回
+    private static func finish(_ shot: [String: Any], keepRaw: Bool) -> [String: Any] {
+        var result = shot
+        autoreleasepool {
+            if let rawPath = result["rawPath"] as? String, let procPath = result["path"] as? String {
+                if let out = developUnsharpened(raw: URL(fileURLWithPath: rawPath), processed: URL(fileURLWithPath: procPath)) {
+                    try? FileManager.default.removeItem(atPath: procPath)
+                    result["path"] = out.path
+                    result["unsharpened"] = true
+                }
+                if !keepRaw { try? FileManager.default.removeItem(atPath: rawPath); result["rawPath"] = nil }
+            }
+            if result["path"] == nil, let raw = result["rawPath"] { result["path"] = raw }
+            if let p = result["path"] as? String, let s = ABAIImageCore.pixelSize(of: URL(fileURLWithPath: p)) { result["width"] = Int(s.width); result["height"] = Int(s.height) }
+        }
+        return result
     }
 
     /// 從 ProRAW 沖出「不銳化」的成品：銳化 0，其他（降噪、色調、多張合成、鏡頭校正）照蘋果預設；
@@ -825,22 +1183,28 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
 
     // MARK: 變焦、對焦、曝光、濾鏡
 
-    /// factor：鏡頭本身的倍率；或 uiZoom：介面上的倍率（1＝主鏡頭、0.5＝超廣角），自動換算
+    /// factor：鏡頭本身的倍率；或 uiZoom：介面上的倍率（1＝主鏡頭、0.5＝超廣角），自動換算。
+    /// glide：滑過去（按鏡頭按鈕時，跟 iPhone 原相機一樣約 0.25 秒）；不給就直接到（捏合時跟著手指）
     @objc func setZoom(_ call: CAPPluginCall) {
         sessionQueue.async {
             guard let d = self.device, (try? d.lockForConfiguration()) != nil else { call.resolve(); return }
-            /* 三鏡頭／雙廣角的虛擬鏡頭：倍率 1 是超廣角，主鏡頭在第一個切換點 */
-            let base = d.virtualDeviceSwitchOverVideoZoomFactors.first.map { CGFloat(truncating: $0) } ?? 1
-            let f: CGFloat = call.getDouble("uiZoom").map { CGFloat($0) * base } ?? CGFloat(call.getDouble("factor") ?? 1)
-            d.videoZoomFactor = max(d.minAvailableVideoZoomFactor, min(d.maxAvailableVideoZoomFactor, f))
-            d.unlockForConfiguration()
-            call.resolve(["factor": Double(d.videoZoomFactor)])
+            defer { d.unlockForConfiguration() }
+            let f: CGFloat = call.getDouble("uiZoom").map { CGFloat($0) * Self.mainLens(d) } ?? CGFloat(call.getDouble("factor") ?? 1)
+            let to = max(d.minAvailableVideoZoomFactor, min(d.maxAvailableVideoZoomFactor, f))
+            if self.zoomBack != nil { self.zoomBack?.factor = to }   // 小框構圖正在拍：拍完再變到這個倍率
+            else if call.getBool("glide") ?? false, self.session.isRunning, d.videoZoomFactor > 0 {
+                self.glideTo = to
+                /* 速度的單位是「每秒幾個兩倍」：不管 0.5→1 還是 1→3，都在 0.25 秒左右滑完 */
+                d.ramp(toVideoZoomFactor: to, withRate: Float(max(4, abs(log2(to / d.videoZoomFactor)) / 0.25)))
+            } else { d.videoZoomFactor = to }
+            call.resolve(["factor": Double(to)])
         }
     }
 
-    /// x、y：觀景窗裡的位置，0～1（左上角是 0,0）
+    /// x、y：觀景窗裡的位置，0～1（左上角是 0,0）。對好就停在那裡，畫面大幅改變時回到自動（見 watchSession）；
+    /// lock：長按鎖住，換了構圖也不放（跟 iPhone 原相機的 AE/AF 鎖定一樣），下一次點畫面才解除
     @objc func focus(_ call: CAPPluginCall) {
-        let x = call.getDouble("x") ?? 0.5, y = call.getDouble("y") ?? 0.5
+        let x = call.getDouble("x") ?? 0.5, y = call.getDouble("y") ?? 0.5, lock = call.getBool("lock") ?? false
         sessionQueue.async {
             guard let d = self.device, (try? d.lockForConfiguration()) != nil else { call.resolve(); return }
             /* 感光元件的座標是橫的：直拿時畫面的 (x, y) 對應到 (y, 1 - x) */
@@ -848,7 +1212,7 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
             /* 每一項都先確認這顆鏡頭支援，不支援的設定會讓系統丟例外 */
             if d.isFocusPointOfInterestSupported && d.isFocusModeSupported(.autoFocus) { d.focusPointOfInterest = p; d.focusMode = .autoFocus }
             if d.isExposurePointOfInterestSupported && d.isExposureModeSupported(.autoExpose) { d.exposurePointOfInterest = p; d.exposureMode = .autoExpose }
-            d.isSubjectAreaChangeMonitoringEnabled = true
+            d.isSubjectAreaChangeMonitoringEnabled = !lock
             d.unlockForConfiguration()
             call.resolve()
         }
@@ -908,10 +1272,13 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
     private func installSystemControls(_ dev: AVCaptureDevice) {
         guard #available(iOS 18.0, *), session.supportsControls else { return }
         for c in session.controls { session.removeControl(c) }
+        let base = Self.mainLens(dev)
         let zoom = AVCaptureSystemZoomSlider(device: dev) { [weak self] factor in
-            self?.notifyListeners("zoom", data: ["factor": Double(factor)])
+            self?.notifyListeners("zoom", data: ["factor": Double(factor), "ui": Double(CGFloat(factor) / base)])
         }
-        let exposure = AVCaptureSystemExposureBiasSlider(device: dev)
+        let exposure = AVCaptureSystemExposureBiasSlider(device: dev) { [weak self] ev in
+            self?.notifyListeners("bias", data: ["ev": Double(ev)])
+        }
         for c in [zoom, exposure] as [AVCaptureControl] where session.canAddControl(c) { session.addControl(c) }
         session.setControlsDelegate(ControlsDelegate.shared, queue: sessionQueue)
     }
@@ -925,4 +1292,21 @@ final class ControlsDelegate: NSObject, AVCaptureSessionControlsDelegate {
     func sessionControlsWillEnterFullscreenAppearance(_ session: AVCaptureSession) {}
     func sessionControlsWillExitFullscreenAppearance(_ session: AVCaptureSession) {}
     func sessionControlsDidBecomeInactive(_ session: AVCaptureSession) {}
+}
+
+/// 系統判斷「現在按快門能不能馬上拍」的回報（iOS 17 起，回呼都在主執行緒）。
+/// 短暫的還沒好（連按時的一瞬間）照蘋果的建議不算忙，不然快門鍵會一直閃
+@available(iOS 17.0, *)
+private final class ReadinessWatch: NSObject, AVCapturePhotoOutputReadinessCoordinatorDelegate {
+    private let coordinator: AVCapturePhotoOutputReadinessCoordinator
+    private let changed: (Bool) -> Void
+    init(_ output: AVCapturePhotoOutput, _ changed: @escaping (Bool) -> Void) {
+        coordinator = AVCapturePhotoOutputReadinessCoordinator(photoOutput: output)
+        self.changed = changed
+        super.init()
+        coordinator.delegate = self
+    }
+    func readinessCoordinator(_ coordinator: AVCapturePhotoOutputReadinessCoordinator, captureReadinessDidChange captureReadiness: AVCapturePhotoOutput.CaptureReadiness) {
+        changed(captureReadiness != .notReadyWaitingForCapture && captureReadiness != .notReadyWaitingForProcessing)
+    }
 }

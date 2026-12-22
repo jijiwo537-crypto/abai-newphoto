@@ -184,6 +184,14 @@ enum ABAIImageCore {
 
     enum Format: String { case jpeg, heic, heic10, png }
 
+    /// 是不是手機空間不夠（寫檔失敗的原因）
+    static func isDiskFull(_ error: Error?) -> Bool {
+        guard let e = error as NSError? else { return false }
+        if e.domain == NSCocoaErrorDomain && e.code == NSFileWriteOutOfSpaceError { return true }
+        if e.domain == NSPOSIXErrorDomain && e.code == Int(ENOSPC) { return true }
+        return isDiskFull(e.userInfo[NSUnderlyingErrorKey] as? Error)
+    }
+
     enum CoreError: LocalizedError {
         case decode, encode, unsupported(String)
         var errorDescription: String? {

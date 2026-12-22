@@ -1,110 +1,70 @@
 /* 原生相機（專業模式，對應 ios/App/App/NativeCameraPlugin.swift）。
  * 4800 萬像素、ProRAW、零快門延遲、相機控制按鈕。網頁版每一支都回 null。 */
-import { nativePlugin, fileSrc, rememberNativeFile, rememberNativePath } from './nativeBridge';
+import { nativePlugin, fileSrc, rememberNativePath } from './nativeBridge';
 import { nativeImage } from './nativeImage';
 
 export type CameraMenuItem =
   | { id: string; type: 'toggle'; title: string; symbol: string; value: boolean }
   | { id: string; type: 'choice'; title: string; symbol: string; value: string; options: { label: string; value: string }[] };
 
+/** 待沖洗的一張（ios 的 abai-camera-pending 資料夾裡）。plan＝拍的時候記下的設定（見 utils/shotLine 的 ShotPlan） */
+export interface PendingShot {
+  id: string; path: string; rawPath?: string;
+  /** RAW 要留下來給使用者（false＝只拿來沖成品，沖完就刪） */
+  keepRaw: boolean;
+  zoomApplied?: number; location?: { lat: number; lon: number; alt?: number };
+  plan?: string; width?: number; height?: number;
+}
+
 export interface NativeCameraApi {
   available(): Promise<{ available: boolean; proRAW: boolean; raw?: boolean }>;
   /** 開著 RAW：每一張都完整多張合成（關掉為了速度降品質的選項） */
   setRawMode?(o: { on: boolean }): Promise<void>;
-  start(o: { position: 'back' | 'front'; x: number; y: number; w: number; h: number; radius?: number; lut?: string; amount?: number; proRAW?: boolean }): Promise<{ proRAW: boolean; raw?: boolean; turns?: number; minZoom?: number; maxZoom?: number; maxWidth: number; maxHeight: number; flash?: boolean; screenFlash?: boolean }>;
+  start(o: { position: 'back' | 'front'; x: number; y: number; w: number; h: number; radius?: number; lut?: string; amount?: number; proRAW?: boolean; /** 直接用 RAW 的設定開（開好之後不用再重新設定一次） */ rawMode?: boolean; /** 開起來就在這個倍率（介面倍率，1＝主鏡頭） */ uiZoom?: number }): Promise<{ proRAW: boolean; raw?: boolean; turns?: number; minZoom?: number; maxZoom?: number; maxWidth: number; maxHeight: number; flash?: boolean; screenFlash?: boolean }>;
   stop(): Promise<void>;
   setRect(o: { x: number; y: number; w: number; h: number; radius?: number }): Promise<void>;
-  capture(o: { flash: 'off' | 'on' | 'auto'; raw?: boolean; turns?: number; opticalZoom?: number }): Promise<{ path: string; width: number; height: number; rawPath?: string; unsharpened?: boolean; zoomApplied?: number; location?: { lat: number; lon: number; alt?: number; time?: number } }>;
+  /** 拍一張。拒絕的代碼：camera_busy（相機還沒空）、camera_not_ready、disk_full（手機空間不夠）、capture_failed */
+  capture(o: { flash: 'off' | 'on' | 'auto'; raw?: boolean; turns?: number; opticalZoom?: number;
+    /** 帶了 plan（這一張要怎麼沖）＝照片檔直接寫進「待沖洗」資料夾，一落地就回來；App 被關掉也還在 */ id?: string; plan?: string }): Promise<Partial<PendingShot> & { path: string; width: number; height: number; rawPath?: string; unsharpened?: boolean; zoomApplied?: number; location?: { lat: number; lon: number; alt?: number; time?: number } }>;
+  /** 照片檔 → 不銳化的成品底圖（有 RAW 就從 RAW 沖）。拒絕的代碼：gone（檔案不見了）、background（App 在背景） */
+  develop?(o: { path: string; rawPath?: string }): Promise<{ path: string; unsharpened: boolean }>;
+  /** 還沒做完後製的照片，照拍的順序 */
+  pendingShots?(): Promise<{ shots: PendingShot[] }>;
+  /** 這一張做完了：待沖洗的檔案刪掉 */
+  shotDone?(o: { id: string }): Promise<void>;
   /** 日期戳記（null＝不印），觀景窗右下角；zoom＝小框構圖的倍率（字印在框的右下角、照框的大小） */
   setDate(o: { date: string | null; zoom?: number }): Promise<void>;
   /** 觀景窗整個藏起來（相簿、RAW 沖洗蓋在上面時） */
   setPreviewHidden?(o: { hidden: boolean }): Promise<void>;
   /** 暫停／恢復鏡頭（觀景窗、設定都留著） */
   setSessionPaused?(o: { paused: boolean }): Promise<{ running: boolean }>;
-  /** 觀景窗現在這一格（離開相機的過場用） */
-  snapshot(): Promise<{ path: string }>;
+  /** 觀景窗現在這一格（離開相機的過場用）。帶 turns＝拍完先放在左下角的小圖：構圖、方向跟成品一樣 */
+  snapshot(o?: { max?: number; turns?: number; zoom?: number }): Promise<{ path: string }>;
   /** 水平儀：開著時送 level 事件 { roll（度）, flat } */
   setLevel(o: { on: boolean }): Promise<void>;
   /** 位置：開著時拍照會帶 location，寫進照片的 GPS */
   setLocation(o: { on: boolean }): Promise<{ authorized?: boolean; denied?: boolean }>;
   /** 原生設定選單（iOS 26 起是液態玻璃）。改了送 menu { id, value }，關掉送 menuClosed */
   showMenu(o: { anchor: { x: number; y: number; w: number; h: number }; bounds?: { x: number; y: number; w: number; h: number }; items: CameraMenuItem[] }): Promise<void>;
-  setZoom(o: { uiZoom?: number; factor?: number }): Promise<{ factor: number }>;
-  focus(o: { x: number; y: number }): Promise<void>;
+  /** glide：約 0.25 秒平順推過去（按鈕）；不帶＝立刻到（跟著手指） */
+  setZoom(o: { uiZoom?: number; factor?: number; glide?: boolean }): Promise<{ factor: number }>;
+  /** 點一下對焦測光，畫面換了會自己恢復自動；lock（長按）＝一直鎖著，直到再點一下 */
+  focus(o: { x: number; y: number; lock?: boolean }): Promise<void>;
   setExposureBias(o: { ev: number }): Promise<void>;
   setWhiteBalance(o: { kelvin?: number; auto?: boolean }): Promise<void>;
   setFx(o: { soft: number; blur: number; lowfi: number }): Promise<void>;
   setLut(o: { lut: string; amount?: number }): Promise<void>;
-  addListener(event: 'shutter' | 'zoom' | 'orientation' | 'level' | 'menu' | 'menuClosed', cb: (data: any) => void): Promise<{ remove: () => void }>;
+  /** shutter 實體按鈕；ready { ready } 現在按快門會不會立刻拍；state { state, reason } 被別的 App 搶走、太熱、恢復；
+   *  zoom { ui }／bias { ev } 相機控制鍵改的；orientation、level、menu、menuClosed */
+  addListener(event: 'shutter' | 'ready' | 'state' | 'zoom' | 'bias' | 'orientation' | 'level' | 'menu' | 'menuClosed', cb: (data: any) => void): Promise<{ remove: () => void }>;
+  /** 專業測試用（正式版沒有）：模擬「畫面換了」「相機被打斷」，並回報相機現在的狀態 */
+  rehearse?(o?: { event?: 'scene' | 'stall' }): Promise<Record<string, any>>;
 }
 
 export const nativeCamera = () => nativePlugin<NativeCameraApi>('NativeCamera');
 
 /** './luts/f3.webp' → 'f3.webp'（原生端用 App 內建的同一份檔案）；原始＝'' */
 export const lutFileName = (url: string | undefined | null) => (url ? url.split('/').pop()!.split('?')[0] : '');
-
-/** 拍一張：原生全解析度拍照 → 原生端套濾鏡、裁成畫面比例（16 位元流程）→ 回傳網頁可用的網址 */
-export async function captureNative(o: {
-  flash: 'off' | 'on' | 'auto'; raw: boolean; lut: string; aspect: number; zoom: number;
-  /** 手機怎麼拿（0 直、1 頂端朝左、3 頂端朝右）：橫拿拍出橫的照片 */
-  turns?: number;
-  /** 目前鏡頭的介面倍率（1＝主鏡頭）。有小框（zoom > 1）時拍照那一下鏡頭直接變焦到「倍率 × 框」，不是事後裁切 */
-  baseZoom?: number;
-  /** 濾鏡強度 0～1（每顆濾鏡的最大強度，跟編輯頁一致） */
-  amount?: number;
-  /** 相機特效（0～1），拍出來的照片跟觀景窗看到的一樣 */
-  fx?: { soft: number; blur: number; lowfi: number };
-  /** 色溫（跟觀景窗一樣的公式），拍出來的照片跟看到的一樣 */
-  kelvin?: number;
-  /** 底片模式（RAW）：拍的時候少曝光了幾格保護亮部，成品照片沖回這麼多格（亮部柔收） */
-  develop?: number;
-  /** 日期戳記的字 */
-  date?: string | null;
-  /** 保留原始圖片：沒開 RAW 時，沒套濾鏡的原圖也留下來（originalPath，呼叫端存完要刪） */
-  keepOriginal?: boolean;
-}): Promise<{ url: string; path: string; cleanPath?: string; rawPath?: string; renderedPath?: string; originalPath?: string; matchPath?: string; cropZoom: number; /** 有日期時：沒印日期的同一張（編輯用這張，存檔時再印） */ cleanUrl?: string } | null> {
-  const cam = await nativeCamera(), img = await nativeImage();
-  if (!cam || !img) return null;
-  /* 小框：鏡頭真的變焦過去拍（清楚）；變不到的部分才用裁切補 */
-  const wantOptical = o.zoom > 1.001 && o.baseZoom ? o.baseZoom * o.zoom : undefined;
-  const shot = await cam.capture({ flash: o.flash, raw: o.raw, turns: o.turns ?? 0, opticalZoom: wantOptical });
-  const cropZoom = wantOptical && shot.zoomApplied ? Math.max(1, wantOptical / shot.zoomApplied) : o.zoom;
-  /* 成品用 Apple 處理好的那張（同一次拍攝一起產生的，跟 iPhone 原相機的成品同一套成像：多張合成、Smart HDR、高光處理），
-     再用原生的浮點流程套濾鏡、特效 —— 跟觀景窗看到的一樣（觀景窗也是 Apple 的成像）。
-     不用我們自己的 RAW 引擎沖成品：成像跟 Apple 不同，自拍的亮部會跟預覽不一樣。RAW 檔照樣留著給編輯用 */
-  const out = await img.render({
-    path: shot.path, lut: o.lut || undefined, amount: o.amount ?? 1, aspect: o.aspect, zoom: cropZoom, fx: o.fx, kelvin: o.kelvin,
-    develop: o.develop || undefined, gps: shot.location || undefined,
-    format: 'jpeg', quality: 0.95,
-  });
-  /* 保留原始圖片（沒開 RAW）：系統拍的那張原圖留給呼叫端存相簿。
-     拍了 RAW：Apple 處理好的那張（還沒套濾鏡）留在相機相簿資料夾，編輯 RAW 時讓預設成像對齊它（進編輯不會變樣）。
-     其他情況就刪 */
-  const originalPath = o.keepOriginal && !shot.rawPath ? shot.path : undefined;
-  let matchPath: string | undefined;
-  if (shot.rawPath) { try { matchPath = img.persist ? (await img.persist({ path: shot.path })).path : shot.path; } catch { matchPath = undefined; } }
-  else if (!originalPath) img.remove({ path: shot.path }).catch(() => {});
-  /* 日期：先留一張沒印的（之後編輯都改這張，日期不會被調色、濾鏡影響），再從它印出成品 */
-  let cleanPath: string | undefined;
-  if (o.date) {
-    const stamped = await img.render({ path: out.path, date: o.date, gps: shot.location || undefined, format: 'jpeg', quality: 0.95 });
-    cleanPath = out.path;
-    out.path = stamped.path;
-  }
-  /* 收進相機相簿資料夾（不會被系統清暫存清掉、App 更新也還在），直接用檔案網址顯示：
-     網頁不用把整張照片讀進記憶體，編輯存檔也能走原生 */
-  const keep = async (p?: string) => {
-    if (!p) return undefined;
-    try { return img.persist ? (await img.persist({ path: p })).path : p; } catch { return p; }
-  };
-  const mainPath = (await keep(out.path))!;
-  const keptClean = await keep(cleanPath);
-  const keptRaw = await keep(shot.rawPath);
-  const url = fileSrc(mainPath); rememberNativePath(url, mainPath);
-  let cleanUrl: string | undefined;
-  if (keptClean) { cleanUrl = fileSrc(keptClean); rememberNativePath(cleanUrl, keptClean); }
-  return { url, path: mainPath, cleanPath: keptClean, rawPath: keptRaw, renderedPath: keptRaw ? mainPath : undefined, originalPath, matchPath, cropZoom, cleanUrl };
-}
 
 /** 編輯完的圖重新印上日期（日期是「光加上去」的：畫面變暗，字自然更清楚）。沒有原生或失敗回 null */
 export async function stampDateOnto(url: string, date: string): Promise<string | null> {

@@ -82,14 +82,23 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
     private var memObserver: NSObjectProtocol?
     deinit { if let o = memObserver { NotificationCenter.default.removeObserver(o) } }
 
-    /// 把最後一格存成 JPEG（長邊 maxSide），回傳檔案位置
-    func snapshotFile(maxSide: CGFloat) -> URL? {
-        guard let img = lastFrame else { return nil }
+    /// 把最後一格存成 JPEG（長邊 maxSide），回傳檔案位置。
+    /// 相機拍完先放在左下角的小圖用後面三個，跟成品同樣的構圖：zoom＝小框構圖（只留框裡那一塊）、
+    /// turns＝手機橫拿（1 頂端朝左、3 頂端朝右，轉正）、mirrored＝前鏡頭（觀景窗是鏡像，照片不是，翻回來）
+    func snapshotFile(maxSide: CGFloat, zoom: CGFloat = 1, turns: Int = 0, mirrored: Bool = false) -> URL? {
+        guard var img = lastFrame else { return nil }
+        if zoom > 1.001 {
+            let e = img.extent
+            img = img.cropped(to: e.insetBy(dx: e.width * (1 - 1 / zoom) / 2, dy: e.height * (1 - 1 / zoom) / 2))
+        }
+        if turns == 1 { img = img.transformed(by: CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 0, ty: 0)) }
+        if turns == 3 { img = img.transformed(by: CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: 0)) }
+        if mirrored { img = img.transformed(by: CGAffineTransform(scaleX: -1, y: 1)) }
         let e = img.extent
         guard e.width > 0, e.height > 0 else { return nil }
         let k = min(1, maxSide / max(e.width, e.height))
         let scaled = img.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY)).transformed(by: CGAffineTransform(scaleX: k, y: k))
-        guard let cg = ciContext.createCGImage(scaled, from: scaled.extent, format: .RGBA8, colorSpace: ABAIImageCore.sRGB),
+        guard let cg = ciContext.createCGImage(scaled, from: CGRect(x: 0, y: 0, width: floor(e.width * k), height: floor(e.height * k)), format: .RGBA8, colorSpace: ABAIImageCore.sRGB),
               let data = UIImage(cgImage: cg).jpegData(compressionQuality: 0.88) else { return nil }
         let url = ABAIImageCore.newFileURL(ext: "jpg")
         do { try data.write(to: url) } catch { return nil }

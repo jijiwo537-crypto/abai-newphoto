@@ -20,6 +20,23 @@ import CoreImage
 import UIKit
 import os
 
+/// App 現在能不能用圖形處理器。iOS 不准背景的 App 用它：切到背景後 Core Image 不會丟錯誤，而是安靜地交出空白的圖。
+/// 做之前拿一次 mark（nil＝在背景），做完再比一次：不一樣＝中途離開過，這次的結果不能用
+enum ABAIForeground {
+    private static let lock = NSLock()
+    private static var active = true, leaves = 0, watching = false
+    /// 在主執行緒呼叫（外掛載入時）
+    static func watch() {
+        guard !watching else { return }
+        watching = true
+        active = UIApplication.shared.applicationState != .background
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { _ in lock.lock(); active = false; leaves += 1; lock.unlock() }
+        nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { _ in lock.lock(); active = true; lock.unlock() }
+    }
+    static var mark: Int? { lock.lock(); defer { lock.unlock() }; return active ? leaves : nil }
+}
+
 @objc(NativeImagePlugin)
 public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "NativeImagePlugin"
@@ -27,6 +44,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
     override public func load() {
         // 原生光學存檔的診斷（第一塊的輸入／輸出亮度）寫進穩定性紀錄
         ABAIOptics.shared.diagnostic = { StabilityPlugin.write($0) }
+        ABAIForeground.watch()
     }
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
@@ -239,8 +257,12 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         /* 局部陰影／亮部（見 ABAIImageCore.localTone）：底圖、增益表都是 base64 的 Float32 */
         let localBase = call.getString("localBase").flatMap { Data(base64Encoded: $0) }, localGain = call.getString("localGain").flatMap { Data(base64Encoded: $0) }
         let localBaseW = call.getInt("localBaseW") ?? 0, localBaseH = call.getInt("localBaseH") ?? 0
+        /* 拍照的後製（utils/cameraShots.ts）：App 在背景、或做到一半切到背景，都回 background，回到前景再做一次 */
+        let foregroundOnly = call.getBool("foregroundOnly") ?? false
         queue.async {
             autoreleasepool {
+                let mark = ABAIForeground.mark
+                if foregroundOnly && mark == nil { call.reject("App 在背景", "background"); return }
                 var image: CIImage?
                 if maxPixel > 0, let cg = ABAIImageCore.downsample(url, maxPixel: maxPixel) { image = CIImage(cgImage: cg) }
                 else { image = ABAIImageCore.ciImage(url, expandHDR: wantHDR) }
@@ -369,8 +391,12 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                     if preview > 0, let pv = ABAIImageCore.writePreview(sdr, maxPixel: preview, space: baseOnly ? CGColorSpace(name: CGColorSpace.sRGB) : nil) {
                         res["previewPath"] = pv.path
                     }
+                    if foregroundOnly && ABAIForeground.mark != mark {
+                        for k in ["path", "previewPath"] { if let p = res[k] as? String { try? FileManager.default.removeItem(atPath: p) } }
+                        call.reject("App 切到背景", "background"); return
+                    }
                     call.resolve(res)
-                } catch { call.reject(error.localizedDescription) }
+                } catch { call.reject(error.localizedDescription, foregroundOnly && ABAIForeground.mark != mark ? "background" : ABAIImageCore.isDiskFull(error) ? "disk_full" : nil) }
             }
         }
     }
@@ -732,7 +758,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                 if url.standardizedFileURL.path.hasPrefix(ABAIImageCore.tempDir.standardizedFileURL.path) { try FileManager.default.moveItem(at: url, to: dest) }
                 else { try FileManager.default.copyItem(at: url, to: dest) }
                 call.resolve(["path": dest.path])
-            } catch { call.reject(error.localizedDescription) }
+            } catch { call.reject(error.localizedDescription, ABAIImageCore.isDiskFull(error) ? "disk_full" : nil) }
         }
     }
 

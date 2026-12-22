@@ -86,6 +86,18 @@ Claude 這邊把拼圖和修圖的預覽改成「任何時候都一樣清楚、�
 - 測項放 `utils/nativeQAShell.ts`。
 - 真的需要改 Claude 的檔案：寫在回報裡，寫清楚要改哪一行、為什麼。
 
+### 相機這一輪歸 Claude（12/22 補充）
+
+相機的拍照流程整個重整過，請不要再改這幾個檔案，要改什麼寫在回報裡：
+`components/CameraInterface.tsx`、`ios/App/App/NativeCameraPlugin.swift`、`utils/nativeCamera.ts`、`utils/photoThumbs.ts`、
+新檔 `utils/cameraRoll.ts`（相機相簿唯一的一份）、`utils/shotLine.ts`（後製排隊）、`utils/cameraShots.ts`（按快門與接線）。
+
+- 你在 `CameraInterface.tsx` 加的按鈕名稱（更多、構圖線、曝光、收合、相簿、濾鏡）和 `GalleryOverlay.tsx` 的 3 行都保留，那幾行我沒有動，合併時不會衝突。
+- 我在 `App.tsx` 加了兩處、共 7 行：匯入 `resumeShots`，以及在首頁閒 4 秒後叫它（拍完還沒沖好就被關掉的照片接著做）。合併時請留著。
+- `locales/copy.tsv` 我加了 12 句（在「未能儲存照片，請再拍一次」後面）。
+- 你的檔案有一個既有問題要請你修：`utils/translations.json` 有 91 句不在 `locales/copy.tsv` 裡，照 `scripts/build-translations.mjs` 重新產生會把它們洗掉。
+  請把 91 句補回 `copy.tsv`（其中「規劃價格」「目前方案」那批如果介面已經不用，就從兩邊一起刪），讓來源表和成品檔一致。
+
 ## 開始前
 
 1. 你的 `codex/shell-quality` 合併 `origin/claude/v134-fixes`（已試過，沒有衝突），再開新分支 `codex/tools-quality`。

@@ -304,6 +304,18 @@ AE/AF 鎖定	AE/AF lock	AE/AFロック	AE/AF 잠금	AE/AF 鎖定
 這顆鏡頭沒有閃光燈	Flash is unavailable for this lens	このレンズではフラッシュを使えません	이 렌즈는 플래시를 지원하지 않습니다	這顆鏡頭沒有閃光燈
 相機影像尚未就緒，請再拍一次	Camera not ready. Please try again.	カメラの準備ができていません。もう一度撮影してください。	카메라가 준비되지 않았습니다. 다시 촬영해 주세요.	相機影像尚未就緒，請再拍一次
 未能儲存照片，請再拍一次	Could not save the photo. Please try again.	写真を保存できませんでした。もう一度撮影してください。	사진을 저장하지 못했습니다. 다시 촬영해 주세요.	未能儲存照片，請再拍一次
+相機準備中，請稍等一下再拍	The camera is getting ready. Try again in a moment.	カメラを準備しています。少し待ってから撮影してください。	카메라를 준비하고 있습니다. 잠시 후 촬영해 주세요.	相機準備中，請稍後再拍
+未能拍攝，請再拍一次	Could not take the photo. Please try again.	撮影できませんでした。もう一度撮影してください。	촬영하지 못했습니다. 다시 촬영해 주세요.	沒有拍成功，請再拍一次
+照片處理中，請稍等一下再拍	Still processing your photos. Try again in a moment.	写真を処理しています。少し待ってから撮影してください。	사진을 처리하고 있습니다. 잠시 후 촬영해 주세요.	照片處理中，請稍後再拍
+手機空間不足，照片先留著，有空間會接著處理	Not enough storage. Your photos are kept and will be processed once there is space.	空き容量が不足しています。写真は保管してあり、空きができたら処理を続けます。	저장 공간이 부족합니다. 사진은 보관되어 있으며 공간이 생기면 이어서 처리합니다.	空間不足，照片已保管，有空間後繼續處理
+這張沒有套到濾鏡，原本的照片已經存好	The filter was not applied to this photo. The original has been saved.	この写真にはフィルターを適用できませんでした。元の写真は保存済みです。	이 사진에는 필터가 적용되지 않았습니다. 원본은 저장되었습니다.	這張照片沒有套上濾鏡，原始照片已儲存
+沒有存進手機相簿，照片在相機的相簿裡	Not saved to Photos. The picture is in the camera album.	写真アプリに保存できませんでした。写真はカメラのアルバムにあります。	사진 앱에 저장하지 못했습니다. 사진은 카메라 앨범에 있습니다.	沒有存到「照片」，照片在相機的相簿裡
+沒有存進手機相簿。請到設定允許 ABAI 加入照片	Not saved to Photos. Allow ABAI to add photos in Settings.	写真アプリに保存できませんでした。「設定」でABAIの写真追加を許可してください。	사진 앱에 저장하지 못했습니다. 설정에서 ABAI의 사진 추가를 허용해 주세요.	沒有存到「照片」，請在設定允許 ABAI 加入照片
+未開啟相機權限。請到 iPhone 設定允許 ABAI 使用相機。	Camera access is off. Allow ABAI to use the camera in iPhone Settings.	カメラへのアクセスがオフです。iPhoneの「設定」でABAIのカメラを許可してください。	카메라 권한이 꺼져 있습니다. iPhone 설정에서 ABAI의 카메라 사용을 허용해 주세요.	相機權限未開啟，請在 iPhone 設定允許 ABAI 使用相機
+其他 App 正在使用相機	Another app is using the camera	ほかのアプリがカメラを使用中です	다른 앱이 카메라를 사용 중입니다	其他 App 正在使用相機
+手機太燙，相機先休息一下，涼下來會自動恢復	iPhone is too hot. The camera is paused and will resume when it cools down.	iPhoneが熱くなっています。カメラを一時停止し、冷めたら自動で再開します。	iPhone이 너무 뜨겁습니다. 카메라를 잠시 멈추고, 식으면 자동으로 다시 시작합니다.	iPhone 過熱，相機暫停，降溫後自動恢復
+相機暫時無法使用。請結束鏡像或關閉其他使用相機的 App 後再試。	The camera is unavailable. Stop mirroring or close other apps that use the camera, then try again.	カメラを使用できません。ミラーリングを終了するか、カメラを使うほかのアプリを閉じてから、もう一度お試しください。	카메라를 사용할 수 없습니다. 미러링을 끝내거나 카메라를 사용하는 다른 앱을 닫은 뒤 다시 시도해 주세요.	相機無法使用，請結束鏡像或關閉其他使用相機的 App 再試
+原生相機未能啟動，正在嘗試一般相機	The main camera did not start. Trying the basic camera.	標準のカメラを起動できませんでした。簡易カメラを試しています。	기본 카메라를 시작하지 못했습니다. 간이 카메라를 시도하고 있습니다.	主要相機沒有啟動，正在嘗試簡易相機
 尚未拍攝或導入任何照片	No photos yet	写真がありません	아직 사진이 없습니다	尚未拍攝或導入任何照片
 相簿 (	Photos (	写真（	사진 (	相簿 (
 照片資訊	Photo info	写真情報	사진 정보	照片資訊
