@@ -2038,6 +2038,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   activeSrcRef.current = activeSrc;
   const filterPixelCacheRef = useRef<Record<string, {
     src: string;
+    inputKey: string;
     lut0: Uint8ClampedArray;
     lut100: Uint8ClampedArray | null;
     width: number;
@@ -2065,7 +2066,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     if (!cached) return null;
     // 批量編輯時兩張照片的尺寸常常一模一樣，只比尺寸會拿到「另一張的像素」——
     // 一定要連「這份是哪一張的」也對得上才敢用。
-    if (cached.src !== buffersSrcRef.current) return null;
+    // 同一張照片、同一組顏色也可能已換了構圖或發光像素。
+    if (cached.src !== buffersSrcRef.current || cached.inputKey !== srcIdent()) return null;
     if (cached.width !== w || cached.height !== h) return null;
     if (cached.brightness !== p.brightness) return null;
     if (cached.exposure !== p.exposure) return null;
@@ -2111,7 +2113,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       delete filterPixelCacheRef.current[drop];
     }
     filterPixelCacheRef.current[key] = {
-      src: buffersSrcRef.current,
+      src: buffersSrcRef.current, inputKey: srcIdent(),
       lut0: new Uint8ClampedArray(lut0),
       lut100: lut100 ? new Uint8ClampedArray(lut100) : null,
       width: w,
@@ -2325,6 +2327,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         if (!item) return;
         const src = item.u;
         const sn = snapOrFresh(item.i);
+        // 預熱只算原圖的顏色，不能拿它頂替先做發光或構圖的來源。
+        if (hasGlow(sn.params) || !isGeoIdentity(sn.geo)) { yieldTo(step); return; }
         const lut = lutList[sn.selectedLutIdx];
         const activeLut = lut && lut.url ? lutDataRef.current[lut.id] : null;
         // 濾鏡檔還沒下載完就先不算這一張（下一輪自然會補上）
@@ -2426,7 +2430,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     if (!warm || warm.w !== w || warm.h !== h) return;
     const p = warm.p;
     filterPixelCacheRef.current[cacheKeyOf(warm.lutId, warm.w)] = {
-      src,
+      src, inputKey: String(srcIdOf(src)),
       lut0: warm.lut0,
       lut100: warm.lut100,
       width: w, height: h,
@@ -2447,6 +2451,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     if (!warm || !cvs) return false;
     // 預熱之後參數又被改過的話，那份就不能用了 —— 畫上去會是舊的調整。
     if (snap) {
+      if (hasGlow(snap.params) || !isGeoIdentity(snap.geo)) return false;
       const lut = lutList[snap.selectedLutIdx];
       if (!lut || warmSigRef.current.get(src) !== warmSigOf(snap.params, lut.id, warm.w, warm.h)) return false;
     }
@@ -6075,6 +6080,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 const hi = ord.indexOf(hitKey);
                 if (hi >= 0) { ord.splice(hi, 1); ord.push(hitKey); }
                 b.lut0!.set(cached.lut0);
+                // 這塊記憶體剛被覆寫，不能繼續聲稱它是上次現算的結果。
+                delete lut0StateRef.current[b.w];
                 cpuColourKeyRef.current = colourKeyOf(pRender);
                 if (activeLut && b.lut100 && cached.lut100) {
                     b.lut100.set(cached.lut100);
@@ -6123,7 +6130,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 const l0 = lut0StateRef.current[b.w] || {};
                 const canReuseLut0 =
                     l0.buf === b.lut0 &&
-                    l0.w === b.w && l0.h === b.h && l0.src === buffersSrcRef.current &&
+                    l0.w === b.w && l0.h === b.h && l0.src === buffersSrcRef.current && l0.inputKey === srcIdent() &&
                     l0.brightness === pRender.brightness && l0.exposure === pRender.exposure &&
                     l0.contrast === pRender.contrast && l0.highlights === pRender.highlights &&
                     l0.shadows === pRender.shadows && l0.temp === pRender.temp &&
@@ -6136,7 +6143,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                     processPixels(b.source, b.lut0!, b.w, b.h, pRender, null, 0, baseCorrectionLutRef.current, b.sharpenDetail, false, getCurveLuts(pRender.curves), localFor(pRender, b.source, b.w, b.h, `${b.w}x${b.h}|${srcIdent()}`));
                     lut0StateRef.current[b.w] = {
                         buf: b.lut0,
-                        w: b.w, h: b.h, src: buffersSrcRef.current,
+                        w: b.w, h: b.h, src: buffersSrcRef.current, inputKey: srcIdent(),
                         brightness: pRender.brightness, exposure: pRender.exposure, contrast: pRender.contrast,
                         highlights: pRender.highlights, shadows: pRender.shadows, temp: pRender.temp,
                         whites: pRender.whites, blacks: pRender.blacks,
@@ -6699,6 +6706,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       /* 同尺寸就沿用原本那幾塊大陣列（每塊約 10MB）：合併、構圖後重建緩衝區時不再整批重配，
          手機上就不會在合併後幾秒冒出一次很久的記憶體回收（那段期間點什麼都卡）。 */
       const prevBufs = buffers.current;
+      // 新緩衝區從未加光的像素開始，不能沿用上一張照片的發光序號。
+      glowGenRef.current = 0;
       const reuse = (old: Uint8ClampedArray | null | undefined, len: number) => old && old.length === len ? old : new Uint8ClampedArray(len);
       buffers.current = {
           preview: {
