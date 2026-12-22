@@ -150,6 +150,11 @@ interface Session {
   opsApplied: number;
 }
 
+// 第一次真正寫像素以前只持有原圖。縮放、調筆刷大小都不必配置第二份。
+function makeWritable(s: Session) {
+  if (s.base === s.orig) s.base = new ImageData(new Uint8ClampedArray(s.orig.data), s.W, s.H);
+}
+
 interface BeautyStudioProps {
   onPainted?: () => void;
   imageSrc: string;
@@ -532,7 +537,8 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
   const rebuild = useCallback(() => {
     const s = sessionRef.current;
     if (!s) return;
-    s.base.data.set(s.orig.data);
+    if (s.base === s.orig) makeWritable(s);
+    else s.base.data.set(s.orig.data);
     s.lq.data.fill(0);
     s.lq.max = 0;
     replayOps(s.ops, s.opsApplied, s.base, s.lq, s.W, s.H, 1);
@@ -590,20 +596,32 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
       const sc = Math.min(1, WORK_MAX / Math.max(img.width, img.height));
       const W = Math.max(2, Math.round(img.width * sc));
       const H = Math.max(2, Math.round(img.height * sc));
-      const c = document.createElement('canvas');
-      c.width = W; c.height = H;
-      const cx = c.getContext('2d', { willReadFrequently: true })!;
-      cx.imageSmoothingQuality = 'high';
-      cx.drawImage(img, 0, 0, W, H);
-      let orig = cx.getImageData(0, 0, W, H);
-      const blank = (d: Uint8ClampedArray) => { for (const [fx, fy] of [[0.5, 0.5], [0.25, 0.25], [0.75, 0.75], [0.25, 0.75], [0.75, 0.25]]) { const i = ((Math.floor(fy * H) * W) + Math.floor(fx * W)) * 4; if (d[i + 3] !== 0 || d[i] || d[i + 1] || d[i + 2]) return false; } return true; };
-      if (blank(orig.data) && typeof createImageBitmap === 'function') {
+      const urgent = () => cancelled || !embedded || embedded.isVisible?.() !== false;
+      if (!urgent()) await editorTurn(urgent);
+      if (cancelled) return;
+      let orig = embedded?.previewFor?.(imageSrc, W, H);
+      if (!orig) {
+        const c = document.createElement('canvas');
         try {
-          const bmp = await createImageBitmap(await (await fetch(imageSrc)).blob());
-          if (cancelled) { bmp.close?.(); return; }
-          cx.clearRect(0, 0, W, H); cx.drawImage(bmp, 0, 0, W, H); bmp.close?.();
+          c.width = W; c.height = H;
+          const cx = c.getContext('2d', { willReadFrequently: true })!;
+          cx.imageSmoothingQuality = 'high';
+          cx.drawImage(img, 0, 0, W, H);
+          if (!urgent()) await editorTurn(urgent);
+          if (cancelled) return;
           orig = cx.getImageData(0, 0, W, H);
-        } catch { /* 讀不到就用原本那張 */ }
+          if (!orig.data.some((v, i) => i % 4 === 3 && v !== 0) && typeof createImageBitmap === 'function') {
+            try {
+              const bmp = await createImageBitmap(await (await fetch(imageSrc)).blob());
+              try {
+                if (cancelled) return;
+                cx.clearRect(0, 0, W, H);
+                cx.drawImage(bmp, 0, 0, W, H);
+                orig = cx.getImageData(0, 0, W, H);
+              } finally { bmp.close(); }
+            } catch { /* 保留原本讀到的像素 */ }
+          }
+        } finally { c.width = c.height = 0; }
       }
       /* 12/8 深夜：像素已經複製到工作畫布，原圖用不到了，馬上放掉（實機：留在記憶體 47MB，4800 萬像素 190MB） */
       img.onload = img.onerror = null; img.removeAttribute('src');
@@ -611,7 +629,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
 
       sessionRef.current = {
         W, H, orig,
-        base: new ImageData(new Uint8ClampedArray(orig.data), W, H),
+        base: orig,
         lq: createLiquifyField(W, H),
         ops: [], opsApplied: 0,
       };
@@ -625,6 +643,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
       const saved = initialState?.ops;
       if (Array.isArray(saved) && saved.length) {
         const s2 = sessionRef.current;
+        makeWritable(s2);
         s2.ops = saved.slice();
         s2.opsApplied = saved.length;
         replayOps(s2.ops, s2.opsApplied, s2.base, s2.lq, s2.W, s2.H, 1);
@@ -633,7 +652,8 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
       }
       // 還沒動任何筆刷也要先存一份：跳出去再回來至少照片還在
       saveBeautyDraft();
-      requestAnimationFrame(() => render());
+      // 先畫好才通知父層可切換，避免快切時露出未繪製的畫布。
+      render();
     };
     img.onerror = () => { if (!cancelled) setIsLoading(false); };
     img.src = imageSrc;
@@ -929,6 +949,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
   const beginStroke = useCallback((p: { x: number; y: number }) => {
     const s = sessionRef.current;
     if (!s || startedRef.current) return;
+    makeWritable(s);
     startedRef.current = true;
     if (cfg.current.tool === 'liquify') {
       lqBeforeRef.current = s.lq.data.slice();
@@ -1451,6 +1472,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
           const [bx, by] = toBase(d.x, d.y);
           const pr = healRect(bx, by, R);
           if (pr.x >= 0 && pr.y >= 0 && pr.x + pr.w <= s.W && pr.y + pr.h <= s.H) {
+            makeWritable(s);
             if (healAt(s.base, s.W, s.H, bx, by, R)) {
               pushOp({ k: 'heal', x: bx, y: by, r: R });
               renderPixelRect(pr);
