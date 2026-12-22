@@ -7282,12 +7282,21 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     let gpuOk = false;
     if (!p.sharpen && !p.colorNoise2) {
       const gc = document.createElement('canvas');
-      gpuOk = gpuPaint(gc, sourceData, w, h, p,
-        activeLut ? activeLut.data : null, lutSize, 65, `export|${w}x${h}|${Math.random()}`, null,
-        activeLut ? `${lut?.id}#${lutSize}` : 'none');
+      try {
+        gpuOk = gpuPaint(gc, sourceData, w, h, p,
+          activeLut ? activeLut.data : null, lutSize, 65, `export|${w}x${h}|${Math.random()}`, null,
+          activeLut ? `${lut?.id}#${lutSize}` : 'none');
+        if (gpuOk) {
+          ctx.clearRect(0, 0, w, h);
+          ctx.drawImage(gc, 0, 0);
+        }
+      } finally {
+        // 已複製到輸出畫布。批量每張都要釋放，不等 WebKit 回收。
+        gc.width = gc.height = 0;
+        gpuSrcKeyRef.current = '';
+        gpuWarmKeyRef.current = '';
+      }
       if (gpuOk) {
-        ctx.clearRect(0, 0, w, h);
-        ctx.drawImage(gc, 0, 0);
         /* Safari 記憶體吃緊時偶爾不回 WebGL 錯誤，卻只交出全黑 drawing buffer。
            驗證真實像素；只有來源有色彩而輸出完全為零時才退回 CPU。 */
         const sourceHasColor = (() => {
@@ -7313,9 +7322,6 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
           } catch { gpuOk = false; }
         }
       }
-      // 貼圖已經被換成匯出那張了，讓預覽下次重新上傳自己的
-      gpuSrcKeyRef.current = '';
-      gpuWarmKeyRef.current = '';
     }
     if (!gpuOk) {
       /* 局部陰影／亮部的底圖：每一張照片自己算（不放進共用快取 —— 以前用「尺寸」當鑰匙，
