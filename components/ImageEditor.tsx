@@ -3661,6 +3661,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     }
   }, [lutList, ensureLutData]);
 
+  const pendingLuts = useRef(0);
   // 在背景依序預載所有 LUT，切濾鏡才會即時，也不會塞爆網路
   useEffect(() => {
      // 手指還在滑桿上就先停 —— 解一顆濾鏡要跑 64³ 次迴圈，是一整塊同步運算，
@@ -3668,7 +3669,6 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
      if (isInteracting) return;
      let active = true;
      const preload = async () => {
-       let pending = 0;
        for (let i = 0; i < lutList.length && active; i++) {
          const lut = lutList[i];
          if (!lut.url || lutDataRef.current[lut.id]) continue;
@@ -3679,15 +3679,19 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
            await awaitPhotoIdle();
            if (!active) return;
            await loadLutIntoCache(lut);
+           if (lutDataRef.current[lut.id]) pendingLuts.current++;
            if (!active) return;
-           if (lutDataRef.current[lut.id] && ++pending === 4) {
+           if (pendingLuts.current >= 4) {
              setLutReadyTick(t => t + 1);
-             pending = 0;
+             pendingLuts.current = 0;
            }
          }
          await new Promise(r => setTimeout(r, 50));
        }
-       if (active && pending) setLutReadyTick(t => t + 1);
+       if (active && pendingLuts.current) {
+         pendingLuts.current = 0;
+         setLutReadyTick(t => t + 1);
+       }
      };
      void preload();
      return () => { active = false; };
