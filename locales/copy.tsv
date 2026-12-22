@@ -1040,3 +1040,59 @@ RAW 解析逾時	RAW processing timed out	RAWの処理がタイムアウトし�
 收合	Collapse	閉じる	접기	收合
 相簿	Album	アルバム	앨범	相簿
 更換頭像	Change profile photo	プロフィール写真を変更	프로필 사진 변경	更換頭像
+免費終身使用，不自動扣款。	Free for life. No automatic charges.	永久に無料で利用できます。自動請求はありません。	평생 무료로 이용할 수 있으며 자동 결제되지 않습니다.	免費終身使用，不自動扣款。
+細調曝光、白平衡與明暗	Fine-tune exposure, white balance and tones	露出・ホワイトバランス・明暗を微調整	노출·화이트 밸런스·명암 미세 조정	細調曝光、白平衡與明暗
+重置解鎖	Reset	登録をリセット	등록 재설정	重設會員登記
+終身會員	Lifetime membership	永久会員	평생 멤버십	終身會員
+免費解鎖終身會員	Unlock free lifetime access	永久会員を無料で有効にする	평생 멤버십 무료 등록	免費啟用終身會員
+已解鎖終身會員	Lifetime membership active	永久会員に登録済み	평생 멤버십 등록 완료	已登記為終身會員
+暫時無法儲存，請再試一次。	Could not save. Please try again.	保存できませんでした。もう一度お試しください。	저장할 수 없습니다. 다시 시도해 주세요.	未能儲存，請重試。
+NT$0	Free	無料	무료	免費
+新增貼圖	Add sticker	ステッカー追加	스티커 추가	新增貼圖
+保存當前預設	Save current preset	現在の設定を保存	현재 설정 저장	儲存目前設定
+新增濾鏡	Add filter	フィルターを追加	필터 추가	新增濾鏡
+自訂{0}	Custom {0}	カスタム{0}	사용자 지정 {0}	自訂{0}
+個人資料	Profile	プロフィール	프로필	個人資料
+方案	Plan	プラン	요금제	方案
+目前方案	Current plan	現在のプラン	현재 요금제	目前方案
+方案詳情	Plan details	プランの詳細	요금제 상세	方案詳情
+免費	Free	無料	무료	免費
+關於	About	このアプリについて	정보	關於此 App
+常見問題	FAQ	よくある質問	자주 묻는 질문	常見問題
+法律	Legal	法的情報	법률	法律資訊
+應用程式詳情	App details	アプリの詳細	앱 정보	應用程式詳情
+版本	Version	バージョン	버전	版本
+組建版本	Build number	ビルド番号	빌드 번호	組建編號
+不登入也能修圖嗎？	Can I edit without signing in?	ログインせずに写真を編集できますか？	로그인하지 않고 사진을 편집할 수 있나요?	不登入也能修圖嗎？
+可以。你不需要登入就能使用編輯工具。	Yes. You can use the editing tools without signing in.	はい。編集ツールはログインなしで使えます。	네. 로그인 없이 편집 도구를 사용할 수 있어요.	可以。你不需要登入就能使用編輯工具。
+到哪裡繼續編輯？	Where can I resume editing?	どこから編集を再開できますか？	편집을 어디에서 이어서 할 수 있나요?	到哪裡繼續編輯？
+在「專案」開啟已儲存的草稿。草稿保存在這台裝置，不會跨裝置同步。	Open a saved draft from Projects. Drafts stay on this device and do not sync.	「プロジェクト」から保存済みの下書きを開けます。下書きはこの端末に保存され、他の端末には同期されません。	프로젝트에서 저장된 초안을 열 수 있어요. 초안은 이 기기에만 저장되며 다른 기기와 동기화되지 않아요.	在「專案」開啟已儲存的草稿。草稿保存在這台裝置，不會跨裝置同步。
+刪除專案會影響已匯出的照片嗎？	Does deleting a project remove exported photos?	プロジェクトを削除すると書き出した写真も消えますか？	프로젝트를 삭제하면 내보낸 사진도 삭제되나요?	刪除專案會影響已匯出的照片嗎？
+不會。刪除的是可續編的草稿，不會刪除相簿裡的成品。	No. Only the editable draft is removed. Exports already in Photos are kept.	いいえ。削除されるのは下書きだけで、写真ライブラリに保存した画像は残ります。	아니요. 편집 가능한 초안만 삭제되며 사진 보관함의 결과물은 그대로 남아요.	不會。刪除的是可續編的草稿，不會刪除相簿裡的成品。
+所有	All	すべて	전체	所有
+草稿	Drafts	下書き	초안	草稿
+專案分類	Project filters	プロジェクトの分類	프로젝트 분류	專案分類
+還沒有草稿	No drafts yet	下書きはありません	초안이 없어요	沒有草稿
+還沒有已儲存的專案	No saved projects yet	保存済みのプロジェクトはありません	저장된 프로젝트가 없어요	沒有已儲存的專案
+還沒有專案	No projects yet	プロジェクトはありません	프로젝트가 없어요	沒有專案
+新增專案	New project	新規プロジェクト	새 프로젝트	新增專案
+模板分類	Template categories	テンプレートの分類	템플릿 분류	模板分類
+還沒有收藏的模板	No saved templates yet	お気に入りのテンプレートはありません	즐겨찾는 템플릿이 없습니다	沒有收藏的模板
+瀏覽模板	Browse templates	テンプレートを見る	템플릿 둘러보기	瀏覽模板
+無法在這台裝置儲存收藏	Favorites couldn’t be saved on this device	この端末にお気に入りを保存できません	이 기기에 즐겨찾기를 저장할 수 없습니다	無法在這台裝置儲存收藏項目
+最多選擇 {0} 張照片	Choose up to {0} photos	写真は最大 {0} 枚	사진 최대 {0}장	最多 {0} 張照片
+收藏模板	Save template	テンプレートをお気に入りに追加	템플릿 즐겨찾기	將模板加入收藏
+選擇預覽照片	Choose a preview photo	プレビュー写真を選ぶ	미리보기 사진 선택	選擇預覽照片
+選擇第 {0} 格預覽照片	Choose preview photo {0}	{0} 枚目のプレビュー写真を選ぶ	{0}번째 미리보기 사진 선택	選擇第 {0} 張預覽照片
+更換預覽照片	Replace preview photo	プレビュー写真を変更	미리보기 사진 변경	更換預覽照片
+預覽頁數	Preview pages	プレビューページ	미리보기 페이지	預覽頁面
+原圖與成品對照	Compare before and after	編集前後を比較	편집 전후 비교	比較編輯前後
+原圖	Before	編集前	원본	編輯前
+成品	After	編集後	편집본	編輯後
+{0} 頁	Pages: {0}	{0} ページ	{0}페이지	{0} 頁
+無法在這台裝置儲存預覽	Preview couldn’t be saved on this device	この端末にプレビューを保存できません	이 기기에 미리보기를 저장할 수 없습니다	無法在這台裝置儲存預覽
+無法讀取這張預覽照片	Couldn’t open this preview photo	プレビュー写真を読み込めません	미리보기 사진을 읽을 수 없습니다	無法讀取這張預覽照片
+有 {0} 張無法處理，已略過，其餘 {1} 張照常開啟：	{0} could not be processed and were skipped. The other {1} opened normally:	{0} 枚を処理できなかったためスキップしました。残りの {1} 枚は通常どおり開きます：	{0}장을 처리할 수 없어 건너뛰었습니다. 나머지 {1}장은 그대로 엽니다:	有 {0} 張無法處理，已略過，其餘 {1} 張照常開啟：
+有 {0} 張無法處理，已略過，其餘 {1} 張照常加入：	{0} could not be processed and were skipped. The other {1} were added normally:	{0} 枚を処理できなかったためスキップしました。残りの {1} 枚は通常どおり追加します：	{0}장을 처리할 수 없어 건너뛰었습니다. 나머지 {1}장은 그대로 추가합니다:	有 {0} 張無法處理，已略過，其餘 {1} 張照常加入：
+…等 {0} 張	…{0} in total	…など計 {0} 枚	…등 총 {0}장	…等共 {0} 張
+無法讀取相簿。	Couldn't load the album.	アルバムを読み込めません。	앨범을 불러올 수 없습니다.	無法讀取相簿。

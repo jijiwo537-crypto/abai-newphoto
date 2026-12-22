@@ -1,108 +1,4 @@
 {
-  "更換頭像":{"en":"Change profile photo","ja":"プロフィール写真を変更","ko":"프로필 사진 변경","zh-Hans":"更换头像"},
-  "相簿":{"en":"Album","ja":"アルバム","ko":"앨범","zh-Hans":"相册"},
-  "收合":{"en":"Collapse","ja":"閉じる","ko":"접기","zh-Hans":"收起"},
-  "無法讀取照片，請在照片中確認原圖可開啟後重試。":{"en":"Check that the original opens in Photos, then retry.","ja":"写真アプリで元の写真が開くことを確認して再試行してください。","ko":"사진 앱에서 원본을 열 수 있는지 확인하고 다시 시도하세요.","zh-Hans":"无法读取照片，请在照片中确认原图可打开后重试。"},
-  "請檢查網路，在照片中下載原圖後再選一次。":{"en":"Check your connection and download the original in Photos, then select it again.","ja":"接続を確認し、写真アプリでオリジナルをダウンロードしてから選び直してください。","ko":"네트워크를 확인하고 사진 앱에서 원본을 다운로드한 후 다시 선택하세요.","zh-Hans":"请检查网络，在照片中下载原图后再选一次。"},
-  "尚未儲存，請留在編輯頁，確認空間後再試。":{"en":"Not saved. Stay in the editor, check storage and retry.","ja":"未保存です。編集画面を閉じずに空き容量を確認し、再試行してください。","ko":"저장되지 않았습니다. 편집 화면에서 저장 공간을 확인하고 다시 시도하세요.","zh-Hans":"尚未保存，请留在编辑页，确认空间后再试。"},
-  "請在設定中允許 ABAI 取用這張照片，再重新選取。":{"en":"Allow ABAI to access this photo in Settings, then select it again.","ja":"設定でこの写真へのアクセスを許可してから、もう一度選んでください。","ko":"설정에서 ABAI에 이 사진 접근을 허용한 후 다시 선택하세요.","zh-Hans":"请在设置中允许 ABAI 访问这张照片，再重新选择。"},
-  "儲存空間不足，請清出空間後重試。":{"en":"Free up storage and try again.","ja":"空き容量を確保してから再試行してください。","ko":"저장 공간을 확보한 후 다시 시도하세요.","zh-Hans":"保存空间不足，请清出空间后重试。"},
-  "免費終身使用，不自動扣款。":{"zh-Hans":"免费终身使用，不自动扣款。","ja":"永久に無料で利用できます。自動請求はありません。","ko":"평생 무료로 이용할 수 있으며 자동 결제되지 않습니다.","en":"Free for life. No automatic charges."},
-  "免費終身使用。不會自動續訂。":{"zh-Hans":"免费终身使用。不会自动续订。","ja":"永久に無料で利用できます。自動更新はありません。","ko":"평생 무료로 이용할 수 있습니다. 자동 갱신되지 않습니다.","en":"Free for life. No automatic renewal."},
-  "細調曝光、白平衡與明暗":{"zh-Hans":"微调曝光、白平衡与明暗","ja":"露出・ホワイトバランス・明暗を微調整","ko":"노출·화이트 밸런스·명암 미세 조정","en":"Fine-tune exposure, white balance and tones"},
-  "包含所有 Pro 功能":{"zh-Hans":"包含所有 Pro 功能","ja":"すべての Pro 機能を利用可能","ko":"모든 Pro 기능 포함","en":"Includes all Pro features"},
-  "重置解鎖": {"zh-Hans":"重置解锁","ja":"登録をリセット","ko":"등록 재설정","en":"Reset"},
-  "上方為原規劃價格，實際不扣款": {"zh-Hans":"上方为原计划价格，实际不扣款","ja":"表示は当初の予定価格です。請求はありません。","ko":"표시 가격은 기존 예정 가격이며 실제로 결제되지 않습니다.","en":"Prices shown were planned. You will not be charged."},
-  "批量 RAW 編輯與一鍵套用": {
-    "zh-Hans": "批量 RAW 编辑与一键套用",
-    "ja": "RAWの一括編集と一括適用",
-    "ko": "RAW 일괄 편집 및 한 번에 적용",
-    "en": "Batch RAW editing and apply to all"
-  },
-  "匯入自訂 .cube LUT": {
-    "zh-Hans": "导入自定义 .cube LUT",
-    "ja": "カスタム .cube LUT を読み込み",
-    "ko": "맞춤 .cube LUT 가져오기",
-    "en": "Import custom .cube LUTs"
-  },
-  "原規劃價格": {
-    "zh-Hans": "原计划价格",
-    "ja": "当初の予定価格",
-    "ko": "기존 예정 가격",
-    "en": "Originally planned pricing"
-  },
-  "原規劃價，不扣款": {
-    "zh-Hans": "原计划价，不扣款",
-    "ja": "当初の予定価格・請求なし",
-    "ko": "기존 예정 가격 · 결제 없음",
-    "en": "Planned price · no charge"
-  },
-  "終身會員": {
-    "zh-Hans": "终身会员",
-    "ja": "永久会員",
-    "ko": "평생 멤버십",
-    "en": "Lifetime membership"
-  },
-  "免費解鎖終身會員": {
-    "zh-Hans": "免费解锁终身会员",
-    "ja": "永久会員を無料で有効にする",
-    "ko": "평생 멤버십 무료 등록",
-    "en": "Unlock free lifetime access"
-  },
-  "已解鎖終身會員": {
-    "zh-Hans": "已解锁终身会员",
-    "ja": "永久会員に登録済み",
-    "ko": "평생 멤버십 등록 완료",
-    "en": "Lifetime membership active"
-  },
-  "不扣款、不續訂": {
-    "zh-Hans": "不扣款、不续订",
-    "ja": "請求・自動更新なし",
-    "ko": "결제 및 자동 갱신 없음",
-    "en": "No charge or renewal"
-  },
-  "免費開放": {
-    "zh-Hans": "免费开放",
-    "ja": "無料で利用可能",
-    "ko": "무료 이용",
-    "en": "Free access"
-  },
-  "包含兩個方案已推出的功能": {
-    "zh-Hans": "包含两个方案已推出的功能",
-    "ja": "両プランの提供中の機能を利用できます",
-    "ko": "두 플랜의 출시된 기능 포함",
-    "en": "Includes available features from both tiers"
-  },
-  "包含目前所有 Pro 功能": {
-    "zh-Hans": "包含目前所有 Pro 功能",
-    "ja": "提供中のすべての Pro 機能",
-    "ko": "현재 제공되는 모든 Pro 기능 포함",
-    "en": "Includes all available Pro features"
-  },
-  "RAW 批量調色（規劃中）": {
-    "zh-Hans": "批量 RAW 显影与同步调色（规划中）",
-    "ja": "RAW一括現像と色調整の同期（予定）",
-    "ko": "RAW 일괄 현상 및 색상 동기화(예정)",
-    "en": "Batch RAW editing and sync (planned)"
-  },
-  "LUT 與 16-bit TIFF（規劃中）": {
-    "zh-Hans": "自定义 LUT 与 16-bit TIFF 导出（规划中）",
-    "ja": "カスタムLUTと16ビットTIFF書き出し（予定）",
-    "ko": "맞춤 LUT 및 16비트 TIFF 내보내기(예정)",
-    "en": "Custom LUTs and 16-bit TIFF export (planned)"
-  },
-  "暫時無法儲存，請再試一次。": {
-    "zh-Hans": "暂时无法保存，请重试。",
-    "ja": "保存できませんでした。もう一度お試しください。",
-    "ko": "저장할 수 없습니다. 다시 시도해 주세요.",
-    "en": "Could not save. Please try again."
-  },
-  "NT$0": {
-    "zh-Hans": "NT$0",
-    "ja": "無料",
-    "ko": "무료",
-    "en": "Free"
-  },
   "圖片排版": {
     "zh-Hans": "图片排版",
     "ja": "写真配置",
@@ -6301,6 +6197,102 @@
     "ko": "사진 1~9장 선택",
     "en": "Select 1–9 photos"
   },
+  "儲存空間不足，請清出空間後重試。": {
+    "zh-Hans": "保存空间不足，请清出空间后重试。",
+    "ja": "空き容量を確保してから再試行してください。",
+    "ko": "저장 공간을 확보한 후 다시 시도하세요.",
+    "en": "Free up storage and try again."
+  },
+  "請在設定中允許 ABAI 取用這張照片，再重新選取。": {
+    "zh-Hans": "请在设置中允许 ABAI 访问这张照片，再重新选择。",
+    "ja": "設定でこの写真へのアクセスを許可してから、もう一度選んでください。",
+    "ko": "설정에서 ABAI에 이 사진 접근을 허용한 후 다시 선택하세요.",
+    "en": "Allow ABAI to access this photo in Settings, then select it again."
+  },
+  "尚未儲存，請留在編輯頁，確認空間後再試。": {
+    "zh-Hans": "尚未保存，请留在编辑页，确认空间后再试。",
+    "ja": "未保存です。編集画面を閉じずに空き容量を確認し、再試行してください。",
+    "ko": "저장되지 않았습니다. 편집 화면에서 저장 공간을 확인하고 다시 시도하세요.",
+    "en": "Not saved. Stay in the editor, check storage and retry."
+  },
+  "請檢查網路，在照片中下載原圖後再選一次。": {
+    "zh-Hans": "请检查网络，在照片中下载原图后再选一次。",
+    "ja": "接続を確認し、写真アプリでオリジナルをダウンロードしてから選び直してください。",
+    "ko": "네트워크를 확인하고 사진 앱에서 원본을 다운로드한 후 다시 선택하세요.",
+    "en": "Check your connection and download the original in Photos, then select it again."
+  },
+  "無法讀取照片，請在照片中確認原圖可開啟後重試。": {
+    "zh-Hans": "无法读取照片，请在照片中确认原图可打开后重试。",
+    "ja": "写真アプリで元の写真が開くことを確認して再試行してください。",
+    "ko": "사진 앱에서 원본을 열 수 있는지 확인하고 다시 시도하세요.",
+    "en": "Check that the original opens in Photos, then retry."
+  },
+  "收合": {
+    "zh-Hans": "收起",
+    "ja": "閉じる",
+    "ko": "접기",
+    "en": "Collapse"
+  },
+  "相簿": {
+    "zh-Hans": "相册",
+    "ja": "アルバム",
+    "ko": "앨범",
+    "en": "Album"
+  },
+  "更換頭像": {
+    "zh-Hans": "更换头像",
+    "ja": "プロフィール写真を変更",
+    "ko": "프로필 사진 변경",
+    "en": "Change profile photo"
+  },
+  "免費終身使用，不自動扣款。": {
+    "zh-Hans": "免费终身使用，不自动扣款。",
+    "ja": "永久に無料で利用できます。自動請求はありません。",
+    "ko": "평생 무료로 이용할 수 있으며 자동 결제되지 않습니다.",
+    "en": "Free for life. No automatic charges."
+  },
+  "細調曝光、白平衡與明暗": {
+    "zh-Hans": "微调曝光、白平衡与明暗",
+    "ja": "露出・ホワイトバランス・明暗を微調整",
+    "ko": "노출·화이트 밸런스·명암 미세 조정",
+    "en": "Fine-tune exposure, white balance and tones"
+  },
+  "重置解鎖": {
+    "zh-Hans": "重置解锁",
+    "ja": "登録をリセット",
+    "ko": "등록 재설정",
+    "en": "Reset"
+  },
+  "終身會員": {
+    "zh-Hans": "终身会员",
+    "ja": "永久会員",
+    "ko": "평생 멤버십",
+    "en": "Lifetime membership"
+  },
+  "免費解鎖終身會員": {
+    "zh-Hans": "免费解锁终身会员",
+    "ja": "永久会員を無料で有効にする",
+    "ko": "평생 멤버십 무료 등록",
+    "en": "Unlock free lifetime access"
+  },
+  "已解鎖終身會員": {
+    "zh-Hans": "已解锁终身会员",
+    "ja": "永久会員に登録済み",
+    "ko": "평생 멤버십 등록 완료",
+    "en": "Lifetime membership active"
+  },
+  "暫時無法儲存，請再試一次。": {
+    "zh-Hans": "暂时无法保存，请重试。",
+    "ja": "保存できませんでした。もう一度お試しください。",
+    "ko": "저장할 수 없습니다. 다시 시도해 주세요.",
+    "en": "Could not save. Please try again."
+  },
+  "NT$0": {
+    "zh-Hans": "NT$0",
+    "ja": "無料",
+    "ko": "무료",
+    "en": "Free"
+  },
   "新增貼圖": {
     "zh-Hans": "新增贴图",
     "ja": "ステッカー追加",
@@ -6426,12 +6418,6 @@
     "ja": "いいえ。削除されるのは下書きだけで、写真ライブラリに保存した画像は残ります。",
     "ko": "아니요. 편집 가능한 초안만 삭제되며 사진 보관함의 결과물은 그대로 남아요.",
     "en": "No. Only the editable draft is removed. Exports already in Photos are kept."
-  },
-  "目前可免費使用。此版本未開放付費訂閱，不會收費。": {
-    "zh-Hans": "目前可免费使用。此版本未开放付费订阅，不会收费。",
-    "ja": "現在は無料で利用できます。このバージョンには有料プランはありません。",
-    "ko": "현재 무료로 이용할 수 있어요. 이 버전에는 유료 구독이 없어요.",
-    "en": "This version is free to use and does not offer a paid subscription."
   },
   "所有": {
     "zh-Hans": "全部",
@@ -6571,134 +6557,28 @@
     "ko": "미리보기 사진을 읽을 수 없습니다",
     "en": "Couldn’t open this preview photo"
   },
-  "方案比較": {
-    "zh-Hans": "方案对比",
-    "ja": "プラン比較",
-    "ko": "요금제 비교",
-    "en": "Compare plans"
+  "有 {0} 張無法處理，已略過，其餘 {1} 張照常開啟：": {
+    "zh-Hans": "有 {0} 张无法处理，已略过，其余 {1} 张照常打开：",
+    "ja": "{0} 枚を処理できなかったためスキップしました。残りの {1} 枚は通常どおり開きます：",
+    "ko": "{0}장을 처리할 수 없어 건너뛰었습니다. 나머지 {1}장은 그대로 엽니다:",
+    "en": "{0} could not be processed and were skipped. The other {1} opened normally:"
   },
-  "功能": {
-    "zh-Hans": "功能",
-    "ja": "機能",
-    "ko": "기능",
-    "en": "Features"
+  "有 {0} 張無法處理，已略過，其餘 {1} 張照常加入：": {
+    "zh-Hans": "有 {0} 张无法处理，已略过，其余 {1} 张照常加入：",
+    "ja": "{0} 枚を処理できなかったためスキップしました。残りの {1} 枚は通常どおり追加します：",
+    "ko": "{0}장을 처리할 수 없어 건너뛰었습니다. 나머지 {1}장은 그대로 추가합니다:",
+    "en": "{0} could not be processed and were skipped. The other {1} were added normally:"
   },
-  "尚未開放": {
-    "zh-Hans": "暂未开放",
-    "ja": "未提供",
-    "ko": "제공 예정",
-    "en": "Not yet available"
+  "…等 {0} 張": {
+    "zh-Hans": "…等 {0} 张",
+    "ja": "…など計 {0} 枚",
+    "ko": "…등 총 {0}장",
+    "en": "…{0} in total"
   },
-  "濾鏡與色彩調整": {
-    "zh-Hans": "滤镜与色彩调整",
-    "ja": "フィルターと色調整",
-    "ko": "필터 및 색상 조정",
-    "en": "Filters & color"
-  },
-  "已包含": {
-    "zh-Hans": "已包含",
-    "ja": "含まれています",
-    "ko": "포함됨",
-    "en": "Included"
-  },
-  "權益待公布": {
-    "zh-Hans": "权益待公布",
-    "ja": "特典は未発表",
-    "ko": "혜택 공개 전",
-    "en": "Benefits not announced"
-  },
-  "基本工具": {
-    "zh-Hans": "基础工具",
-    "ja": "基本ツール",
-    "ko": "기본 도구",
-    "en": "Basic tools"
-  },
-  "進階工具": {
-    "zh-Hans": "高级工具",
-    "ja": "高度なツール",
-    "ko": "고급 도구",
-    "en": "Advanced tools"
-  },
-  "基礎編輯": {
-    "zh-Hans": "基础编辑",
-    "ja": "基本編集",
-    "ko": "기본 편집",
-    "en": "Basic editing"
-  },
-  "基本拼圖": {
-    "zh-Hans": "基础拼图",
-    "ja": "基本コラージュ",
-    "ko": "기본 콜라주",
-    "en": "Basic collage"
-  },
-  "未包含": {
-    "zh-Hans": "未包含",
-    "ja": "含まれていません",
-    "ko": "포함되지 않음",
-    "en": "Not included"
-  },
-  "免費使用基本工具，Pro 包含目前所有功能。": {
-    "zh-Hans": "免费使用基础工具，Pro 包含目前全部功能。",
-    "ja": "基本ツールは無料。Pro には現在のすべての機能が含まれます。",
-    "ko": "기본 도구는 무료이며, Pro에는 현재 모든 기능이 포함됩니다.",
-    "en": "Use basic tools for free. Pro includes all current features."
-  },
-  "方案預覽：訂閱尚未開放。此版本的功能與收費不變。": {
-    "zh-Hans": "方案预览：订阅尚未开放。此版本的功能与收费不变。",
-    "ja": "プランのプレビューです。購読は未提供で、このバージョンの機能と料金に変更はありません。",
-    "ko": "요금제 미리보기입니다. 구독은 아직 제공되지 않으며 이 버전의 기능과 요금은 변경되지 않습니다.",
-    "en": "Plan preview. Subscriptions are not available yet. This build does not change access or pricing."
-  },
-  "日常修圖與創作": {
-    "zh-Hans": "日常修图与创作",
-    "ja": "日常の編集とクリエイティブ",
-    "ko": "일상 편집과 창작",
-    "en": "Everyday editing and creation"
-  },
-  "編輯、濾鏡與調色": {
-    "zh-Hans": "编辑、滤镜与调色",
-    "ja": "編集・フィルター・色調整",
-    "ko": "편집, 필터, 색 보정",
-    "en": "Editing, filters & color"
-  },
-  "相機、人像與仿色": {
-    "zh-Hans": "相机、人像与仿色",
-    "ja": "カメラ・ポートレート・色合わせ",
-    "ko": "카메라, 인물, 색상 매칭",
-    "en": "Camera, portrait & color match"
-  },
-  "拼圖、創意拼圖與跨頁拼圖": {
-    "zh-Hans": "拼图、创意拼图与跨页拼图",
-    "ja": "コラージュ・クリエイティブ・複数ページ",
-    "ko": "콜라주, 크리에이티브 콜라주, 다중 페이지",
-    "en": "Collage, creative & multi-page"
-  },
-  "批量編輯、藝術效果與點陣文字": {
-    "zh-Hans": "批量编辑、艺术效果与点阵文字",
-    "ja": "一括編集・アート効果・ドット文字",
-    "ko": "일괄 편집, 아트 효과, 도트 문자",
-    "en": "Batch editing, art effects & dot text"
-  },
-  "包含免費版所有功能": {
-    "zh-Hans": "包含免费版全部功能",
-    "ja": "無料版の全機能を含む",
-    "ko": "무료 기능 모두 포함",
-    "en": "Everything in Free"
-  },
-  "RAW 顯影": {
-    "zh-Hans": "RAW 显影",
-    "ja": "RAW 現像",
-    "ko": "RAW 현상",
-    "en": "RAW development"
-  },
-  "直接從 RAW 原檔調整曝光、白平衡、高光與陰影。": {
-    "zh-Hans": "直接从 RAW 原片调整曝光、白平衡、高光和阴影。",
-    "ja": "RAW 原本から露出、ホワイトバランス、ハイライト、シャドウを調整。",
-    "ko": "RAW 원본에서 노출, 화이트 밸런스, 하이라이트, 섀도를 조절하세요.",
-    "en": "Adjust exposure, white balance, highlights and shadows directly from the RAW original."
-  },
-  "有 {0} 張無法處理，已略過，其餘 {1} 張照常開啟：": {"zh-Hans":"有 {0} 张无法处理，已略过，其余 {1} 张照常打开：","ja":"{0} 枚を処理できなかったためスキップしました。残りの {1} 枚は通常どおり開きます：","ko":"{0}장을 처리할 수 없어 건너뛰었습니다. 나머지 {1}장은 그대로 엽니다:","en":"{0} could not be processed and were skipped. The other {1} opened normally:"},
-  "有 {0} 張無法處理，已略過，其餘 {1} 張照常加入：": {"zh-Hans":"有 {0} 张无法处理，已略过，其余 {1} 张照常加入：","ja":"{0} 枚を処理できなかったためスキップしました。残りの {1} 枚は通常どおり追加します：","ko":"{0}장을 처리할 수 없어 건너뛰었습니다. 나머지 {1}장은 그대로 추가합니다:","en":"{0} could not be processed and were skipped. The other {1} were added normally:"},
-  "…等 {0} 張": {"zh-Hans":"…等 {0} 张","ja":"…など計 {0} 枚","ko":"…등 총 {0}장","en":"…{0} in total"},
-  "無法讀取相簿。": {"zh-Hans":"无法读取相册。","ja":"アルバムを読み込めません。","ko":"앨범을 불러올 수 없습니다.","en":"Couldn't load the album."}
+  "無法讀取相簿。": {
+    "zh-Hans": "无法读取相册。",
+    "ja": "アルバムを読み込めません。",
+    "ko": "앨범을 불러올 수 없습니다.",
+    "en": "Couldn't load the album."
+  }
 }
