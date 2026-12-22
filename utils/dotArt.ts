@@ -65,19 +65,33 @@ function finishPrepared(bmp: ImageBitmap): HTMLCanvasElement {
    試過 WebGPU：iPhone 上要多載一份較大的執行檔、模型要兩份（GPU 自我檢查用），
    768px 的中間結果在 GPU 上又要好幾百 MB —— Safari 會直接把整個分頁關掉（導入圖片就崩潰），所以拿掉。 */
 let worker: Worker | null = null, seq = 0;
-const pending = new Map<number, { res: (v: any) => void; rej: (e: any) => void }>();
+type Request = { owner: Worker; res: (v: any) => void; rej: (e: any) => void };
+const pending = new Map<number, Request>();
+function rejectWorker(requests: Map<number, Request>, owner: Worker, error: unknown) {
+  for (const [id, p] of requests) {
+    if (p.owner !== owner) continue;
+    requests.delete(id);
+    p.rej(error);
+  }
+}
 const modelUrl = () => new URL(`${(import.meta as any).env?.BASE_URL || '/'}models/line-art.onnx`, location.href).href;
 function lineWorker() {
   if (!worker) {
-    worker = new Worker(new URL('./lineArt.worker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = e => { const p = pending.get(e.data.id); if (!p) return; pending.delete(e.data.id); e.data.ok ? p.res(e.data) : p.rej(new Error(e.data.error)); };
-    worker.onerror = e => { for (const p of pending.values()) p.rej(e); pending.clear(); worker?.terminate(); worker = null; };
+    const w = worker = new Worker(new URL('./lineArt.worker.ts', import.meta.url), { type: 'module' });
+    w.onmessage = e => { const p = pending.get(e.data.id); if (!p) return; pending.delete(e.data.id); e.data.ok ? p.res(e.data) : p.rej(new Error(e.data.error)); };
+    w.onerror = e => {
+      rejectWorker(pending, w, e);
+      w.terminate();
+      if (worker === w) worker = null;
+    };
   }
   return worker;
 }
 const call = (msg: any) => new Promise<any>((res, rej) => {
-  const id = ++seq; pending.set(id, { res, rej });
-  lineWorker().postMessage({ ...msg, id, modelUrl: modelUrl() }, msg.data ? [(msg.data as Float32Array).buffer] : []);
+  const w = lineWorker(), id = ++seq;
+  pending.set(id, { owner: w, res, rej });
+  try { w.postMessage({ ...msg, id, modelUrl: modelUrl() }, msg.data ? [(msg.data as Float32Array).buffer] : []); }
+  catch (e) { pending.delete(id); rej(e); }
 });
 /** 離開點陣工具時呼叫：線稿模型（ONNX，載入後連同中間結果可佔數百 MB）跟線稿那條背景執行緒都關掉，
  *  記憶體立刻還給系統。不關的話它們一直留著，接著打開藝術效果之類吃記憶體的工具，iPhone 會直接把 App 收掉重開。
@@ -88,7 +102,7 @@ export function releaseDotArtWorkers() {
   /* 不在運算中途硬關：手上的工作做完、模型先自己釋放，再結束執行緒。
      結果已經沒人要了，回來的訊息直接丟掉 */
   // 線稿那支是一個接一個處理訊息：「釋放」排在手上的運算後面，回報了才結束它（最多等 60 秒）
-  const mineLs = new Set(lsPending.keys());
+  const mineLs = [...lsPending].filter(([, p]) => p.owner === ls).map(([id]) => id);
   void (async () => {
     if (w) {
       await new Promise<void>(res => {
@@ -97,11 +111,13 @@ export function releaseDotArtWorkers() {
         w.onmessage = e => { if (e.data?.id === -1) { clearTimeout(t); res(); } else prev?.call(w, e); };
         try { w.postMessage({ type: 'dispose', id: -1 }); } catch { clearTimeout(t); res(); }
       });
+      rejectWorker(pending, w, new Error("line worker closed"));
       try { w.terminate(); } catch { /* */ }
     }
     if (ls) {
       const t0 = Date.now();
-      while ([...mineLs].some(id => lsPending.has(id)) && Date.now() - t0 < 20000) await new Promise(r => setTimeout(r, 200));
+      while (mineLs.some(id => lsPending.has(id)) && Date.now() - t0 < 20000) await new Promise(r => setTimeout(r, 200));
+      rejectWorker(lsPending, ls, new Error("line stage closed"));
       try { ls.terminate(); } catch { /* */ }
     }
   })();
@@ -177,21 +193,39 @@ export type CurveListener = (key: string, curve: Float32Array) => void;
 /* 線稿版在背景執行緒算（見 dotArtLine.worker）：主畫面不卡，閒下來時先算好輪廓的前後幾格。
    不支援 OffscreenCanvas 的瀏覽器，或背景執行緒出錯時，自動改回在主畫面算（結果一樣）。 */
 let lineStage: Worker | null | undefined, lsSeq = 0, lsOwner: object | null = null;
-const lsPending = new Map<number, { res: (v: any) => void; rej: (e: any) => void }>();
+const lsPending = new Map<number, Request>();
+let stageRevision = 0;
 function lineStageWorker(): Worker | null {
   if (lineStage !== undefined) return lineStage;
   if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return (lineStage = null);
   try {
     const w = new Worker(new URL('./dotArtLine.worker.ts', import.meta.url), { type: 'module' });
-    w.onmessage = e => { if (e.data.type === 'curve') { (lsOwner as DotArtSession | null)?.workerCurve(e.data); return; } const p = lsPending.get(e.data.id); if (!p) return; lsPending.delete(e.data.id); e.data.ok ? p.res(e.data) : p.rej(new Error(e.data.error)); };
-    w.onerror = e => { e.preventDefault?.(); for (const p of lsPending.values()) p.rej(new Error('line stage worker failed')); lsPending.clear(); w.terminate(); lineStage = null; };
+    w.onmessage = e => {
+      if (e.data.type === 'curve') {
+        if (lineStage === w && e.data.revision === stageRevision) (lsOwner as DotArtSession | null)?.workerCurve(e.data);
+        return;
+      }
+      const p = lsPending.get(e.data.id);
+      if (!p || p.owner !== w) return;
+      lsPending.delete(e.data.id);
+      e.data.ok ? p.res(e.data) : p.rej(new Error(e.data.error));
+    };
+    w.onerror = e => {
+      e.preventDefault?.();
+      rejectWorker(lsPending, w, new Error('line stage worker failed'));
+      w.terminate();
+      if (lineStage === w) lineStage = null;
+    };
     lineStage = w;
   } catch { lineStage = null; }
   return lineStage;
 }
 const lsCall = (msg: any, transfer: Transferable[] = []) => new Promise<any>((res, rej) => {
   const w = lineStageWorker(); if (!w) { rej(new Error('no worker')); return; }
-  const id = ++lsSeq; lsPending.set(id, { res, rej }); w.postMessage({ ...msg, id }, transfer);
+  const id = ++lsSeq;
+  lsPending.set(id, { owner: w, res, rej });
+  try { w.postMessage({ ...msg, id, revision: stageRevision }, transfer); }
+  catch (e) { lsPending.delete(id); rej(e); }
 });
 
 export class DotArtSession {
@@ -256,14 +290,22 @@ export class DotArtSession {
   private async lineInWorker(s: DotArtSettings, level: number): Promise<{ full: string[] } | null> {
     if (!this.useWorker || !lineStageWorker()) return null;
     try {
-      if (lsOwner !== this) { lsOwner = this; this.sentBase = null; this.sentLa = null; }
-      if (!this.sentBase) this.sentBase = createImageBitmap(this.baseCanvas()).then(b => lsCall({ type: 'init', base: b }, [b]));
+      if (lsOwner !== this) { stageRevision++; lsOwner = this; this.sentBase = null; this.sentLa = null; }
+      const revision = stageRevision;
+      const current = () => lsOwner === this && revision === stageRevision;
+      // 換圖或離開時，舊的 createImageBitmap 可能還在解碼。絕不能用它重設下一張的工作區。
+      const send = (bitmap: ImageBitmap, base: boolean) => {
+        if (!current()) { bitmap.close(); return; }
+        return lsCall(base ? { type: 'init', base: bitmap } : { type: 'lineArt', la: bitmap }, [bitmap]);
+      };
+      if (!this.sentBase) this.sentBase = createImageBitmap(this.baseCanvas()).then(b => send(b, true));
       await this.sentBase;
+      if (!current()) return null;
       if (s.lines > 0) {
-        if (!this.sentLa) this.sentLa = lineArt(this.src).then(la => createImageBitmap(la)).then(b => lsCall({ type: 'lineArt', la: b }, [b]));
+        if (!this.sentLa) this.sentLa = lineArt(this.src).then(la => createImageBitmap(la)).then(b => send(b, false));
         await this.sentLa;
       }
-      if (lsOwner !== this) return null;
+      if (!current()) return null;
       const r = await lsCall({ type: 'render', lines: s.lines, thicken: s.thicken, level, width: s.width });
       return r.skipped ? null : { full: r.full };
     } catch (e) { console.warn('dot art worker → main thread', e); this.useWorker = false; return null; }
