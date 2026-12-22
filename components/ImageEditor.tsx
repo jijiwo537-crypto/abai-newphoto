@@ -2352,14 +2352,15 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
             return done();
           }
           let source: Uint8ClampedArray;
+          const c = document.createElement('canvas');
           try {
-            const c = document.createElement('canvas');
             c.width = pw; c.height = ph;
             const cx = c.getContext('2d', { willReadFrequently: true })!;
             cx.imageSmoothingQuality = 'high';
             cx.drawImage(img, 0, 0, pw, ph);
             source = cx.getImageData(0, 0, pw, ph).data;
           } catch { return done(); }
+          finally { c.width = c.height = 0; }
           // 讓一次主執行緒，再開始算像素
           yieldTo(() => {
             if (cancelled) return;
