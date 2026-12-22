@@ -1903,9 +1903,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const showOriginalRef = useRef(false);
 
   // 暫存管理：完整尺寸那份等存檔時才配置
-  const buffers = useRef<{ preview: BufferSet, fast: BufferSet }>({ 
+  const buffers = useRef<{ preview: BufferSet }>({
       preview: { source: null, dest: null, shared: null, lutted: null, lut0: null, lut100: null, temp: null, sharpenDetail: null, w: 0, h: 0 },
-      fast: { source: null, dest: null, shared: null, lutted: null, lut0: null, lut100: null, temp: null, sharpenDetail: null, w: 0, h: 0 }
   });
   const sharpenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
@@ -2992,7 +2991,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     /* 12/15 re79：修圖存完回主頁、馬上開下一張 RAW 時網頁程序被 iOS 關掉 —— 上一個編輯器的 23 塊像素陣列（約 165MB）還被
        還沒跑完的計時器／閉包拉著，跟新的一起疊上去。離開時主動斷開所有大塊陣列的參照，回收時一定放得掉 */
     const empty = () => ({ source: null, dest: null, shared: null, lutted: null, lut0: null, lut100: null, temp: null, sharpenDetail: null, w: 0, h: 0 });
-    buffers.current = { preview: empty(), fast: empty() } as typeof buffers.current;
+    buffers.current = { preview: empty() } as typeof buffers.current;
     filterPixelCacheRef.current = {}; cacheOrderRef.current = [];
     extremeBuffersRef.current = { activeToolId: '', base: null, min: null, max: null };
     lut0StateRef.current = {} as any; (pixelBufferCanvasRef.current && (pixelBufferCanvasRef.current.width = pixelBufferCanvasRef.current.height = 1)), pixelBufferCanvasRef.current = null;
@@ -4757,7 +4756,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     maskRangeOvCacheRef.current.clear();
     const empty = (): BufferSet => ({ source: null, dest: null, shared: null, lutted: null, lut0: null, lut100: null, temp: null, sharpenDetail: null, w: 0, h: 0 });
     thumbJobRef.current++;   // 背景還在排的縮圖工作一律作廢（不然會讀到下面清空的緩衝區）
-    buffers.current = { preview: empty(), fast: empty() };
+    buffers.current = { preview: empty() };
     extremeBuffersRef.current = { activeToolId: '', base: null, min: null, max: null };
     warmPixelsRef.current.clear(); warmSigRef.current.clear(); bakeCacheRef.current.clear(); localBaseCacheRef.current = new WeakMap();
   }, []);
@@ -5709,7 +5708,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     return true;
   };
   const render = useCallback((p: EditorParams, overrideLutIdx?: number) => {
-    if (p.sharpen > 0) for (const bb of [buffers.current.preview, buffers.current.fast]) {
+    if (p.sharpen > 0) {
+      const bb = buffers.current.preview;
       const base = bb.original || bb.source;
       if (base && !bb.sharpenDetail) bb.sharpenDetail = precomputeSharpenDetail(base, bb.w, bb.h);
     }
@@ -5735,7 +5735,6 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         cache.active && cache.toolId === activeToolId &&
         !!(cache.baseCanvas && cache.minCanvas && cache.maxCanvas);
 
-    const proxy = buffers.current.fast;
     /* 拖曳「新特效」的參數時不要降到低解析度代理。
        代理只有 ≤900px，GLSL 特效在上面算出來的結果跟全解析度本來就不一樣
        （取樣到的細節不同），這是拖曳中與鬆手看起來不一樣的最後一個來源。
@@ -5778,8 +5777,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     /* 不再先畫一張低解析度的：先畫 1/4 再換全解析度，整張會先糊再清楚，
        疊了特效、濾鏡時看起來就是預覽「抖一下」。直接畫全解析度（特效有分層快取，夠快）。 */
     quickFilterRef.current = false;
-    const useProxy = false;
-    const b = useProxy ? proxy : buffers.current.preview;
+    const b = buffers.current.preview;
 
     const cvs = displayCanvasRef.current;
     if (!b.source || !b.dest || !cvs) return;
@@ -6711,56 +6709,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
               sharpenDetail: null, 
               w: pw, h: ph
           },
-          fast: { // Built right below: low-res proxy used only while the user is actively dragging
-              source: null, dest: null, shared: null, lutted: null, lut0: null, lut100: null, temp: null, sharpenDetail: null, w: 0, h: 0
-          }
       };
-
-      // 互動代理：預覽暫存縮小的複本。每次指標移動都要重跑整條像素管線的工具（曲線、遮罩，
-      // 以及不在 FAST_BLEND_TOOLS 裡的特效）拖動時用它畫，手指一放開就回到完整預覽暫存
-      /* 代理的長寬一定要跟預覽「完全同一個比例」。
-         不用 (w*r)|0 直接截掉小數，例如 3024×4032 會變成 675×900 —— 比例差了
-         千分之一。畫布是用 object-contain 排版的，它會照畫布「自己的」比例去留黑邊，
-         比例一變、黑邊就變，圖片就整個位移了半個像素左右 ——
-         那就是主人說的「拖濾鏡滑桿時圖片會異常位移」。
-         改成先把 w:h 約分，再取「不超過 PROXY_SIZE 的最大整數倍」，
-         比例就跟原圖一模一樣，位移的來源從根本上消失。 */
-      const PROXY_SIZE = 900;
-      let fw = pw, fh = ph;
-      if (fw > PROXY_SIZE || fh > PROXY_SIZE) {
-        const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
-        const g = gcd(pw, ph) || 1;
-        const aw = pw / g, ah = ph / g;
-        const m = Math.floor(PROXY_SIZE / Math.max(aw, ah));
-        if (m >= 1) { fw = aw * m; fh = ah * m; }
-        else {
-          // 約分後還是比 PROXY_SIZE 大（極端長寬比）才退回等比縮放
-          const r = Math.min(PROXY_SIZE / fw, PROXY_SIZE / fh);
-          fw = Math.max(1, Math.round(fw * r));
-          fh = Math.max(1, Math.round(fh * r));
-        }
-      }
-      if (fw < pw || fh < ph) {
-          const fc = document.createElement('canvas');
-          fc.width = fw; fc.height = fh;
-          const fctx = fc.getContext('2d', { willReadFrequently: true })!;
-          fctx.imageSmoothingQuality = 'high';
-          fctx.drawImage(pc, 0, 0, fw, fh);
-          const fData = fctx.getImageData(0, 0, fw, fh).data;
-          const fLen = fData.length;
-          buffers.current.fast = {
-              source: fData,
-              dest: reuse(prevBufs.fast.dest, fLen),
-              shared: reuse(prevBufs.fast.shared, fLen),
-              lutted: reuse(prevBufs.fast.lutted, fLen),
-              lut0: reuse(prevBufs.fast.lut0, fLen),
-              lut100: reuse(prevBufs.fast.lut100, fLen),
-              temp: reuse(prevBufs.fast.temp, fLen),
-              sharpenDetail: null,
-              w: fw, h: fh
-          };
-          fc.width = fc.height = 0;
-      }
 
       // 緩衝區換人了，所有跟「上一份像素」綁在一起的快取一律作廢。
       // 這件事一定要在這裡做，不能只在載入的 effect 裡做 —— 圖片是非同步解碼的，
@@ -6902,8 +6851,6 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         // 沒開銳化就先不算（合併／換圖後那一下少一大塊工作）；開了銳化時重畫前才補算
         if (!(paramsRef.current.sharpen > 0)) return;
         ownedBuffers.preview.sharpenDetail = precomputeSharpenDetail(pData, pw, ph);
-        const f = ownedBuffers.fast;
-        if (f.source) f.sharpenDetail = precomputeSharpenDetail(f.source, f.w, f.h);
       }, 10);
       pc.width = pc.height = 0;
   }, [render, getCurveLuts]);
@@ -8992,13 +8939,12 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const rawRoot = raw ? `raw:${raw.path}` : '';
   if (rawOn && !fullJobsRef.current[activeSrc]) fullJobsRef.current[activeSrc] = { input: rawRoot, bake: rawBake, session: 'raw' };
   /* ── RAW 快速通道：原生直接給像素，直接換掉預覽緩衝區的像素（不重建整套緩衝區、不重產濾鏡縮圖） ── */
-  const swapSourcePixels = (pre: Uint8ClampedArray, pw: number, ph: number, fast: Uint8ClampedArray | null, fw: number, fh: number, key: string) => {
+  const swapSourcePixels = (pre: Uint8ClampedArray, pw: number, ph: number, key: string) => {
     const cur = buffers.current;
     if (cur.preview.w !== pw || cur.preview.h !== ph || !cur.preview.source) return false;
     /* source 跟 original（發光前的原圖，「沒有其他調整」時直接畫的就是它）都要換，發光也要重算 */
     const put = (b: BufferSet, px: Uint8ClampedArray) => { b.source = px; b.original = px; b.glowKey = ''; b.sharpenDetail = null; };
     put(cur.preview, pre);
-    if (fast && cur.fast.source && cur.fast.w === fw && cur.fast.h === fh) put(cur.fast, fast);
     glowGenRef.current = 0;
     /* 跟換來源時一樣：所有跟「上一份像素」綁在一起的快取作廢 */
     filterPixelCacheRef.current = {}; cacheOrderRef.current = [];
@@ -9022,7 +8968,6 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       setTimeout(() => {
         if (buffers.current !== owned || owned.preview.source !== pre) return;
         owned.preview.sharpenDetail = precomputeSharpenDetail(pre, pw, ph);
-        if (owned.fast.source) owned.fast.sharpenDetail = precomputeSharpenDetail(owned.fast.source, owned.fast.w, owned.fast.h);
         isDirtyRef.current = true;
       }, 0);
     }
@@ -9156,19 +9101,16 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
           }
           const cur = buffers.current;
           const pw = cur.preview.w, ph = cur.preview.h;
-          /* 拖曳代理（fast）拖的時候不會畫到畫面上（拖曳中一律畫全解析度）：拖的時候不沖，每格少傳一份；放手才補上 */
-          const fw = final && cur.fast.source ? cur.fast.w : 0, fh = final && cur.fast.source ? cur.fast.h : 0;
           if (pw && ph && isGeoIdentity(geoRef.current)) {
             await ensureGpu(pw, ph);
             if (!alive) return;
             if (gpu && gpu.ok) {
               const b = rawBase({ ...DEFAULT_PARAMS, ...want });
               const pre = gpu.render(b);
-              const fast = pre && fw ? gpu.render(b, fw, fh) : null;
               if (pre) {
                 /* 切過來後第一次沖好（過場已經因為等太久收掉了的話）：一樣先蓋上現在的畫面、換好再淡過去，不要生硬地跳 */
                 if (rawFresh) veilUp();
-                if (!swapSourcePixels(pre, pw, ph, fast, fw, fh, `${srcListRef.current[safeIdxRef.current]}#rawpx${++pendingKeySeqRef.current}`)) return;
+                if (!swapSourcePixels(pre, pw, ph, `${srcListRef.current[safeIdxRef.current]}#rawpx${++pendingKeySeqRef.current}`)) return;
                 rawDevelopedRef.current = want;
                 sharp = final;
                 if (rawFresh) rawSettlingRef.current = false;
@@ -9179,10 +9121,10 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
             }
             /* 快速通道：原生照編輯頁預覽、拖曳代理的確切尺寸直接給像素 —— 拖曳中跟放手後是同一條路、同樣的像素
                （一樣的顏色、一樣的清晰度），也不用壓 JPEG、解 JPEG、重畫、讀回 */
-            const px = await rawDevelopPixels(raw.path, rawBase({ ...DEFAULT_PARAMS, ...want }), raw.look, pw, ph, fw, fh);
+            const px = await rawDevelopPixels(raw.path, rawBase({ ...DEFAULT_PARAMS, ...want }), raw.look, pw, ph, 0, 0);
             if (!px || !alive) return;
             if (rawFresh) veilUp();
-            if (!swapSourcePixels(px.pixels, pw, ph, px.fast, fw, fh, `${srcListRef.current[safeIdxRef.current]}#rawpx${++pendingKeySeqRef.current}`)) return;
+            if (!swapSourcePixels(px.pixels, pw, ph, `${srcListRef.current[safeIdxRef.current]}#rawpx${++pendingKeySeqRef.current}`)) return;
             rawDevelopedRef.current = want;
             sharp = final;
             if (rawFresh) rawSettlingRef.current = false;
