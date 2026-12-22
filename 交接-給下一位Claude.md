@@ -1,6 +1,44 @@
-# 【最新・12/21 優先讀這節】目前狀態（雲端 Claude 交接給本機 Claude）
+# 【最新・12/23 優先讀這節】
 
-> 這一節比下面所有內容新；衝突時以這節為準。下面 12/06 的內容是歷史背景。
+> 比下面所有內容新；衝突時以這節為準。
+
+## 現況
+- 工作樹 `~/Developer/abai-v134-claude`，分支 `claude/v134-fixes`，已推送。程式最新一輪是 **00fe3706**（第二十七輪）。還沒合併到 `main`。
+- 使用者說手機現在不方便測試：**他說可以之前，不安裝、不啟動、不測**。每次安裝前確認是接線（不是 Wi-Fi）而且已解鎖。
+- 手機上目前是 b38b07ce 的內容。測試版已經用 00fe3706 編好、沒有安裝：`~/Library/Application Support/ABAI-QA-1222-f7018775/run.r23a/build`。
+- 還原包：`run.r23a/backup-wired`（1116 個檔已核對）。
+- 簽章 12/23 12:24 到期，之後 App 打不開，要重編、接線重裝（資料會留著）。使用者已同意更新簽章。
+- 實機全部通過才合併到 `main`（使用者已同意）；合併前拿掉被追蹤的 `node_modules` 捷徑，並先合併 `origin/main`。不發布。
+
+## 這幾輪改了什麼（9f4aaba2 之後）
+- 放大改成「整張一起放大」：排版永遠是 1 倍，縮放只有一個矩陣，按著和放手是同一張圖。
+- 創意拼圖靜止時底色、照片、上層都由原生顯示；編輯、動畫時上層才換回網頁，交換由同一個畫面訊號決定。
+- 進出動畫頁：滑動由原生一次帶整塊；上方物件的樣子用溶接接上（`utils/canvasDissolve.ts`、`utils/motionEase.ts`）。原因是動畫第 0 秒「還沒進場」，以前一格就全部消失。
+- 「全部照片」特效由原生畫，順序：發光類 → 濾鏡與調節 → 漏光／朦朧／噪點／暗角 → 其他。
+- 照片加模糊、噪點、暗角、柔光時，中間露出一條 1 像素的縫：已修（預覽與存檔）。
+- 拍照修了一批問題（對焦鎖住、中斷後不恢復、快門鎖太久、拍完馬上離開會掉照片、橫拿自拍上下顛倒等）。
+
+## 還沒有實機結果的（第 18 輪之後都算）
+手機可以用時一次跑完，順序：
+1. `collageOverlaySwap collageGlassSwap collageMotionLeave creativePinchFilm editCollagePinchFilm`（要錄影，會請使用者按一次允許）
+2. `creativeDragFilm layoutPinchFilm tuneCollageZoom nativeEditPreview frameCrisp collageHoldThrough collageManyObjects layoutFontFirst`
+3. `editCollageAllFx`、`camera`，最後 `collageGlass`
+
+跑法：在 `run.r23a` 執行 `python3 run-case.py <這一輪的名字> <測項…>`，每批不超過 1500 秒，名字不要重複。
+
+## 電腦上的檢查
+- `verify.sh`（同下節）；`tests/native-parity/scene/*.cjs`；`tests/native-parity/layer/run.sh` 用真正的 Swift 畫。
+- `fx.cjs` 的門檻是照軟體繪圖定的：雲端 67 組都對；Mac 的 Chrome 走顯示卡會有 7 組略超過（平均差 1.20～1.33，馬賽克和銳化較大）。同一批用真正的 Swift 比標準答案都過，以 Swift 那組為準。
+
+## Codex 第二輪
+審查結果在 `審查-Codex第二輪-1223.md`。還不能合併；請他先修第 1、2 點。他的工作樹對我們唯讀。
+使用者已同意的分工：外殼、修圖、仿色、人像、藝術、點陣、AI 是 Codex；拼圖、原生畫面、拍照是 Claude。
+
+---
+
+# 【12/21】當時的狀態（雲端 Claude 交接給本機 Claude）
+
+> 比更下面的內容新；跟最上面 12/23 那節衝突時，以 12/23 為準。
 
 ## 範圍與規則（使用者 12/20 更正，必守）
 - 只做 ABAI 修圖 App。Abai Cut、影跡、高圓寺、Fenwillow、進德夜行及其他專案一律不要查、不要改、不要測。
