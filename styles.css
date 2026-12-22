@@ -805,6 +805,8 @@ button[data-shell-hit]::after {
   content: ""; position: absolute; left: 50%; top: 50%;
   width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
 }
+/* 相機設定列間距 12px，上下各延伸半個間距。 */
+button[data-shell-hit][role="switch"]::after { height: calc(100% + 12px); }
 @media (prefers-reduced-motion: reduce) {
   button[data-shell-hit], button[data-shell-hit] > div { transition: none !important; }
 }
