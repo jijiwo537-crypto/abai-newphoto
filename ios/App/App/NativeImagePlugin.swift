@@ -649,11 +649,11 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                 .transformed(by: CGAffineTransform(translationX: c.place.minX, y: Hf - c.place.maxY))
             if let o = c.optics, !ABAICollageLayerView.isGeneralFx(o) {
                 if ABAICollageLayerView.isPointFx(o) {
-                    guard let r = ABAICollageLayerView.applyPointFx(img.clampedToExtent().cropped(to: placeCI), o, photo: placeCI) else { return nil }
+                    guard let r = ABAICollageLayerView.applyPointFx(img.clampedToExtent().cropped(to: placeCI.integral), o, photo: placeCI) else { return nil }
                     img = r
                 } else {
                     guard let layers = ABAICollageLayerView.opticLayers(src, o, ctx: ABAIImageCore.context),
-                          let r = ABAICollageLayerView.applyOptics(img.clampedToExtent().cropped(to: placeCI), .init(key: "", layers: layers, scene: c.place), k: 1, height: Hf) else { return nil }
+                          let r = ABAICollageLayerView.applyOptics(img.clampedToExtent().cropped(to: placeCI.integral), .init(key: "", layers: layers, scene: c.place), k: 1, height: Hf) else { return nil }
                     img = r
                 }
             }

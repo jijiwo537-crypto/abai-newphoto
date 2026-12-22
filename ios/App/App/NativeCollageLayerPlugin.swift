@@ -1271,7 +1271,7 @@ final class FilmBox { var cg: CGImage? }
             /* 照片自己的特效：光暈層放到整張照片在畫面上的位置，跟照片合成（算好之前這格先不算畫好） */
             if let o = c.optics, Self.isPointFx(o) {
                 /* 12/8 深夜：漏光、噪點＋暗角不用光暈層，直接在螢幕解析度逐點算（公式只看照片裡的相對位置，跟網頁一樣） */
-                guard let fxImg = Self.applyPointFx(img.clampedToExtent().cropped(to: CGRect(x: px, y: py, width: c.place.width * k, height: c.place.height * k)), o,
+                guard let fxImg = Self.applyPointFx(img, o,   // 不再裁回小數邊界：邊上那排會變半透明，兩張照片之間露出一條底色
                                                     photo: CGRect(x: px, y: py, width: c.place.width * k, height: c.place.height * k)) else { ready = false; missFx += 1; continue }
                 img = fxImg
             } else if c.optics != nil, let key = c.opticsKey {
@@ -1284,7 +1284,7 @@ final class FilmBox { var cg: CGImage? }
                 }
                 guard let layers = hitLayers else { missFx += 1; continue }
                 let place = Spatial(key: key, layers: layers, scene: c.place)
-                guard let fxImg = Self.applyOptics(img.clampedToExtent().cropped(to: CGRect(x: px, y: py, width: c.place.width * k, height: c.place.height * k)), place, k: k, height: ds.height) else { ready = false; missFx += 1; continue }
+                guard let fxImg = Self.applyOptics(img, place, k: k, height: ds.height) else { ready = false; missFx += 1; continue }
                 img = fxImg
             }
             for cube in after { img = ABAIImageCore.apply(cube: cube, to: img) }

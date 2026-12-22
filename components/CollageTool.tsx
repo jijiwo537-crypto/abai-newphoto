@@ -58,6 +58,7 @@ import { imgShapeXform as frameShapeXform } from '../utils/gridShapePaint';
 import { GuidedWindowGpu, readGpuWindow } from '../utils/guidedWindowGpu';
 import { holdTimeout } from '../utils/holdTimer';
 import { panLimit, rubber, rubberK, settleAt, settled, settleTarget, SETTLE_MS } from '../utils/viewElastic';
+import { canvasCopy, canvasDissolve, canvasFree, canvasMix, smooth } from '../utils/canvasDissolve';
 import { overlayTheme, canvasPngOffMain, setCoarseCube, setWebMotion, isWebMotion, punchWorking, setLayerCamProvider, setLayerCamSetter, setLayerFitSetter, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, nativeSeriesOk, type LayerSpatial, type LayerGlobal } from '../utils/nativeCollageLayer';
 import { nativePathOf, rememberNativePath } from '../utils/nativeBridge';
 import { surfaceGl } from '../utils/fxSurfaceGl';
@@ -4171,6 +4172,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const downAtRef = useRef(0), downMovedRef = useRef(false);
   /** 進出動畫頁的過場（整張由原生當一張圖移動）進行中：第幾次；0＝沒有。過場中上層圖固定由原生顯示 */
   const slideRef = useRef(0), slideTokRef = useRef(0);
+  /** 剛進動畫頁：從靜止的樣子平順溶接到動畫第 0 秒（溶接完動畫的時鐘才開始走）。spent＝已經溶接多久 */
+  const enterMixRef = useRef<{ from: HTMLCanvasElement; spent: number } | null>(null);
+  const dropEnterMix = () => { canvasFree(enterMixRef.current?.from); enterMixRef.current = null; };
+  const startEnterMix = () => { dropEnterMix(); const c = canvasRef.current && activeTabRef.current === 'motion' ? canvasCopy(canvasRef.current) : null; if (c) enterMixRef.current = { from: c, spent: 0 }; };
   /** 原生手上那張上層圖（靜止的樣子）是照哪些內容畫的、第幾版：離開動畫頁時內容沒變就直接用，不用等重拍 */
   const stillKeyRef = useRef(''), stillGenRef = useRef(0);
   const stillLookRef = useRef<() => string>(() => '');
@@ -5160,7 +5165,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 第十四輪：一張圖模式畫布永遠畫整張（清晰度固定 1 倍，記憶體跟 1 倍時一樣）—— 放大後才交得出整張那層給原生 */
     const fitFullNow = targetCanvas === canvasRef.current && !previewCapture && fitDensity(), keepFF = forceFullPreviewRef.current;
     if (fitFullNow) forceFullPreviewRef.current = true;
-    try { return renderCollageScene({ liveMaskScale, maskScaleValue, photoRegionRef, objectsRef, committedImageTransform, liveHolesRef, committedHoles, imageState, layout, canvasRatio, chromeSelectionRef, targetCanvas, canvasRef, motionTransitionUntilRef, regionSceneStamp, selectedRegionPhotoRef, creativeSeam, regionHold, swapPaintForced, regionColour, regionSpatial, activeTab, previewCapture, baseEditingWas, baseEditGate, imageStateRef, leavingRef, activePointers, regionPaintRef, regionSliderHeld, objComposite, regionPreflight, regionSelectionFeedbackPending, decodedRegionPhotos, objDragRef, objPinchRef, objStretchRef, baseDragRef, basePinchRef, viewPinchRef, wheelUntilRef, regionGpuSceneKey, renderScale, regionColourActive, regionSpatialActive, animRef, regionEffectCapacity, regionWarmStage, regionPlacements, aroundBdRef, renderToCanvasRef, regionSpatialInput, placeOverMain, sceneColourWarmKey, regionTouches, adjustSubRef, activeTabRef, swapHoverRef, editingTextId, objCompositeBaseRef, compactSceneValue, maskSliderLive, objCompositePrewarm, objWarmStage, objPlacement, vidScratchRef, objGpuIdsRef, objFxCache, allSliderHeld, allBlendToolRef, allBlendStamp, allBlendKeyRef, allBlendDummy, allBlend, simpleAllFxRef, regionSceneKey, regionBlend, regionBlendTool, motionFrameRef, forceFullPreviewRef, motionLockRef, stageRef, sceneTileWindow, isLargeNativePhotoRegion, baseCssWRef, pinchBackingCapacity, polaPhotoRef, tunePrewarmPass, shapeSel, regionPhotoEditingRef, motionTargetFlashRef, swapSource, interactionRef, backdropSceneFingerprint, lutRevision, drawnScaleRef, lastMainDrawRef, lastPatternPaintRef, hideChromeRef, linkMode, glowIdle, guides, patternSceneIdentity, getHoleSize, holeType, customText, patternBaseRef, bvEdit, fxCanvasOf, baseVidCoverRef, maskImageState, patternType, baseMaskCanvasRef, maskTransform, maskColor, dotColor, dotGap, dotSize, dotSquash, stripeN, stripeDir, stripeA, stripeB, maskCacheKeyRef, fullMaskCanvasRef, regionDrawables, objEditImage, seamFlats, exportFlats, seamLiveRef, holeBackdropCanvasRef, regionAllRef, globalInner, aabbOf, tunePrewarmId, backdropObjectTokens, backdropObjectSerial, backdropPrefix, objDragging, objPinching, objStretching, tuningEdge, holeAngle, isHoleFullyInsideMask, basePatRef, cutMaskCacheKeyRef, editCaretRef, editingFieldRef, editingTextRef, fxTick, glowBmpRef, glowLayerCacheRef, glowLayerRef, glowMode, holeBdKeyRef, holeGlow, holeGlowColor, holeTopCacheRef, linkColor, linkGlowScratchRef, linkGlowTilesRef, linkLightCacheRef, lowerMaskCanvasRef, maxZoomRef, moShapeAmpRef, moShapeCfgRef, staticObjectTilesRef, symbolSizeTuningRef, viewTRef, waveObjectCanvasRef, sliderHeld, CreativeSeamless, applyPhotoFx, supportsResidentPhotoEffects, hasPhotoFx, getLoadedLut, warmPhotoFxSurface, warmPhotoSceneColour, awaitPhotoIdle, warmLowfiLut, PhotoSceneColour, supportsSceneColour, regionFrameOverlay: simple }); } finally { forceFullPreviewRef.current = keepFF; }
+    try { return renderCollageScene({ liveMaskScale, maskScaleValue, photoRegionRef, objectsRef, committedImageTransform, liveHolesRef, committedHoles, imageState, layout, canvasRatio, chromeSelectionRef, targetCanvas, canvasRef, motionTransitionUntilRef, regionSceneStamp, selectedRegionPhotoRef, creativeSeam, regionHold, swapPaintForced, regionColour, regionSpatial, activeTab, previewCapture, baseEditingWas, baseEditGate, imageStateRef, leavingRef, activePointers, regionPaintRef, regionSliderHeld, objComposite, regionPreflight, regionSelectionFeedbackPending, decodedRegionPhotos, objDragRef, objPinchRef, objStretchRef, baseDragRef, basePinchRef, viewPinchRef, wheelUntilRef, regionGpuSceneKey, renderScale, regionColourActive, regionSpatialActive, animRef, regionEffectCapacity, regionWarmStage, regionPlacements, aroundBdRef, renderToCanvasRef, regionSpatialInput, placeOverMain, sceneColourWarmKey, regionTouches, adjustSubRef, activeTabRef, swapHoverRef, editingTextId, objCompositeBaseRef, compactSceneValue, maskSliderLive, objCompositePrewarm, objWarmStage, objPlacement, vidScratchRef, objGpuIdsRef, objFxCache, allSliderHeld, allBlendToolRef, allBlendStamp, allBlendKeyRef, allBlendDummy, allBlend, simpleAllFxRef, regionSceneKey, regionBlend, regionBlendTool, motionFrameRef, forceFullPreviewRef, motionLockRef, stageRef, sceneTileWindow, isLargeNativePhotoRegion, baseCssWRef, pinchBackingCapacity, polaPhotoRef, tunePrewarmPass, shapeSel, regionPhotoEditingRef, motionTargetFlashRef, swapSource, interactionRef, backdropSceneFingerprint, lutRevision, drawnScaleRef, lastMainDrawRef, lastPatternPaintRef, hideChromeRef, linkMode, glowIdle, guides, patternSceneIdentity, getHoleSize, holeType, customText, patternBaseRef, bvEdit, fxCanvasOf, baseVidCoverRef, maskImageState, patternType, baseMaskCanvasRef, maskTransform, maskColor, dotColor, dotGap, dotSize, dotSquash, stripeN, stripeDir, stripeA, stripeB, maskCacheKeyRef, fullMaskCanvasRef, regionDrawables, objEditImage, seamFlats, exportFlats, seamLiveRef, holeBackdropCanvasRef, regionAllRef, globalInner, aabbOf, tunePrewarmId, backdropObjectTokens, backdropObjectSerial, backdropPrefix, objDragging, objPinching, objStretching, tuningEdge, holeAngle, isHoleFullyInsideMask, basePatRef, cutMaskCacheKeyRef, editCaretRef, editingFieldRef, editingTextRef, fxTick, glowBmpRef, glowLayerCacheRef, glowLayerRef, glowMode, holeBdKeyRef, holeGlow, holeGlowColor, holeTopCacheRef, linkColor, linkGlowScratchRef, linkGlowTilesRef, linkLightCacheRef, lowerMaskCanvasRef, maxZoomRef, moShapeAmpRef, moShapeCfgRef, staticObjectTilesRef, symbolSizeTuningRef, viewTRef, waveObjectCanvasRef, sliderHeld, CreativeSeamless, applyPhotoFx, supportsResidentPhotoEffects, hasPhotoFx, getLoadedLut, warmPhotoFxSurface, warmPhotoSceneColour, awaitPhotoIdle, warmLowfiLut, PhotoSceneColour, supportsSceneColour, regionFrameOverlay: simple }); } finally {
+      const mix = enterMixRef.current;
+      if (mix && animRef.current && targetCanvas === canvasRef.current && !previewCapture && performance.now() >= motionTransitionUntilRef.current) canvasMix(targetCanvas, mix.from, smooth(mix.spent / 240));
+ forceFullPreviewRef.current = keepFF; }
   }, [imageState, bvEdit, photoRegion, swapSource, selectedRegionPhoto, activeTab, layout, canvasRatio, imageTransform, maskColor, maskImageState, maskTransform, patternType, dotColor, dotGap, dotSize, dotSquash,
       stripeN, stripeDir, stripeA, stripeB, holes, holeType, getHoleSize, customText, holeAngle, maskScale, isHoleFullyInsideMask, objects, shapeSel, shapeSel ? selectedObj : null, editingTextId, guides, tuningEdge, objDragging, objPinching, objStretching, fxCanvasOf, fxTick, linkMode, linkColor, glowMode, holeGlow, holeGlowColor, glowIdle, patternSceneIdentity,backdropSceneFingerprint,lutRevision,fontTick,regionAll]);
 
@@ -7414,6 +7422,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
          舊版門檻是 1/30 秒：只要一格稍慢（失焦＋拖滑桿時很常見），時鐘就被壓慢，
          動畫看起來一格一格、而且變慢。 */
       if (now - last > 100) t0 += now - last - 1000 / 30;
+      const mix = enterMixRef.current;
+      if (mix) { mix.spent += Math.min(34, now - last); motionClockRef.current = 0; t0 = now; if (mix.spent >= 240) dropEnterMix(); }   // 溶接中：動畫停在第 0 秒（混合在 renderScene 畫完那一刻做，誰叫它重畫都一樣）
       last = now;
       /* 動畫播放中，背景的暖機工作（特效著色器編譯等，一支就卡主執行緒幾百毫秒）
          一律延後 —— 不然它會剛好插在進場動畫中間，物件一多就整段卡住。 */
@@ -7754,6 +7764,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (entering && ready) { stillKeyRef.current = look; stillGenRef.current = ack; }
     motionFrameAnimationRef.current?.cancel();
     if (previewTimer.current) window.clearTimeout(previewTimer.current);
+    /* 離開時畫面上是動畫播到一半的樣子（網頁顯示中）：先留一份，等一下平順變回靜止再一起滑 */
+    dropEnterMix();
+    const was = !entering && ovSideRef.current === 'web' ? canvasCopy(cv) : null;
     if (entering) {
       viewPinchRef.current = null; viewTRef.current = { k: 1, tx: 0, ty: 0 }; setViewT(viewTRef.current);
       motionClockRef.current = 0; setMotionPlaying(true); setMotionSeq(n => n + 1);
@@ -7766,11 +7779,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     motionTransitionUntilRef.current = performance.now() + 2400; setMotionTransitioning(true);
     const unpin = () => { L.pinned = false; frame.style.transform = ''; };
     motionFrameAnimationRef.current = { cancel: () => { unpin(); motionFrameAnimationRef.current = null; } };   // 過場中：尺寸改變的那個 effect 不要清掉下面釘住用的 transform
-    if (ready) setOverlaySide('native');
+    if (ready && !was) setOverlaySide('native');
     else {
       const r = frame.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) { L.pinned = true; frame.style.transform = `translate(${first.left - r.left}px,${first.top - r.top}px) scale(${first.width / r.width},${first.height / r.height})`; }   // 拍好之前停在原位
-      void captureOverlay(cv, r).then(ok => { if (slideRef.current !== token) return; if (ok) setOverlaySide('native'); else L.fitCancel(); unpin(); });
+      const still = was ? canvasCopy(cv) : null, alive = () => slideRef.current === token && canvasRef.current === cv;
+      const shot = ready ? Promise.resolve(true) : captureOverlay(still ?? cv, r);   // 拍的是靜止的樣子，不能拍到溶接到一半的
+      const settle = was && still ? canvasDissolve(cv, was, still, 160, alive) : Promise.resolve();
+      void Promise.all([shot, settle]).then(([ok]) => { canvasFree(was); canvasFree(still); if (slideRef.current !== token) return; if (ok) setOverlaySide('native'); else L.fitCancel(); unpin(); });
     }
     void done.then(why => {
       { const g = globalThis as any; (g.__abaiSlides ||= []).push(`${entering ? '進' : '出'}${ready ? '' : '（先拍）'}${why ? '：' + why : ''}`); }
@@ -7778,6 +7794,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       slideRef.current = 0; motionTransitionUntilRef.current = 0; setMotionTransitioning(false);
       motionFrameAnimationRef.current?.cancel(); if (chromeRef.current) chromeRef.current.style.visibility = '';
       if (canvasRef.current) renderToCanvasRef.current(canvasRef.current, previewScaleRef.current);
+      if (entering) startEnterMix();
     });
     return true;
   };
@@ -7797,10 +7814,18 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        等下一個 effect 才清掉重畫，所以離開時預覽會先停在動畫那一格、再跳回靜止的樣子 */
     if (!entering) { motionClockRef.current = 0; animRef.current = null; }
     if (slideOnePiece(entering)) return;
+    dropEnterMix();
+    const was = !entering && canvasRef.current ? canvasCopy(canvasRef.current) : null;
     // FLIP 過渡一開始一定要是完整的場景，不能是 viewport 的圖塊
     forceFullPreviewRef.current=true;
     if(canvasRef.current)renderToCanvasRef.current(canvasRef.current,previewScaleRef.current);
     forceFullPreviewRef.current=false;
+    if (entering) startEnterMix();
+    if (was) {   // 離開：動畫播到一半的樣子平順變回靜止（過場這段時間場景不重畫，不會打架）
+      const cv = canvasRef.current, still = cv && canvasCopy(cv);
+      if (cv && still) void canvasDissolve(cv, was, still, 200, () => canvasRef.current === cv && performance.now() < motionTransitionUntilRef.current && activeTabRef.current !== 'motion').then(() => { canvasFree(was); canvasFree(still); });
+      else canvasFree(was);
+    }
     const frame = motionFrameRef.current;
     const first = motionStartRectRef.current;
     motionFrameAnimationRef.current?.cancel();

@@ -173,6 +173,8 @@ import {
   SYMBOL_OBJECT_IN_KINDS, OBJECT_IDLE_KINDS, GLINT_IDLE_KINDS, classicObjectMotionOf, objectMotionFrame,
   motionDurationFromUi, motionUiFromDuration,
 } from '../utils/objectMotion';
+import { easeMotionFrame } from '../utils/motionEase';
+import { smooth } from '../utils/canvasDissolve';
 import { preferredVideoFrameRate } from '../utils/videoFrameRate';
 import { useSmoothSlider, snapToStep } from '../utils/smoothSlider';
 import { LiveRange } from './LiveRange';
@@ -4164,6 +4166,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const [motionTime, setMotionTime] = useState(0);
   const [motionRunSeq, setMotionRunSeq] = useState(0);
   const motionClockRef = useRef(0);
+  /** 進出動畫頁的溶接：w 0＝靜止、1＝動畫；out＝正在離開（還要再畫幾格動畫才收掉） */
+  const motionEaseRef = useRef<{ w: number; out: boolean } | null>(null);
+  const [, setMotionEaseTick] = useState(0);
   const vectorScene = useMemo(() => new ClassicVectorScene(), []);
   // 模糊圖形在手停下來之後才糊正確的那張；糊好重畫一次（擠壓中只是拉伸貼圖）
   useEffect(() => setBlurRebuildListener(() => vectorScene.flush()), [vectorScene]);
@@ -6542,13 +6547,13 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       const el = document.querySelector<HTMLElement>(`[data-layout-motion="${CSS.escape(lay.id)}"]`);
       if (!el) return;
       const chrome = document.querySelector<HTMLElement>(`[data-layout-chrome-motion="${CSS.escape(lay.id)}"]`);
-      if (index !== active || !on(lay) || !motionModeRef.current) {
+      if (index !== active || !on(lay) || !(motionModeRef.current || motionEaseRef.current?.out)) {
         if (chrome?.style.transform) chrome.style.transform = '';
         if (el.style.transform || el.style.opacity) { el.style.transform = ''; el.style.opacity = ''; }
         paintLayoutWave(el, lay, null, 0, 0, '');
         return;
       }
-      const f = frameOf(lay, time), w = el.offsetWidth, h = el.offsetHeight;
+      const e = motionEaseRef.current, f0 = frameOf(lay, time), f = e ? easeMotionFrame(f0, smooth(e.w), e.out, classicObjectMotionOf(lay.mo).in !== 'none') : f0, w = el.offsetWidth, h = el.offsetHeight;
       const transform = `translate3d(${f.dx * w}px, ${f.dy * h}px, 0) scale(${f.k * (f.fx ?? 1)}, ${f.k}) rotate(${f.rot}deg)`;
       el.style.transform = transform;
       el.style.opacity = String(Math.max(0, Math.min(1, f.a)));
@@ -6556,9 +6561,10 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       paintLayoutWave(el, lay, f, w, h, transform);
     }));
   }, [paintLayoutWave]);
+  const easedFrame = (f: ObjectMotionFrame, entrance: string) => { const e = motionEaseRef.current; return e ? easeMotionFrame(f, smooth(e.w), e.out, entrance !== 'none') : f; };
   const sceneMotionFrame = useCallback((item: FloatingImage, index: number) =>
     /* 只有在動畫頁才播放：其他頁一律畫靜止的樣子（儲存影片走自己的時間，不受影響） */
-    motionModeRef.current && hasConfiguredMotion(item) ? frameForItem(item, index, motionClockRef.current) : null,
+    (motionModeRef.current || motionEaseRef.current?.out) && hasConfiguredMotion(item) ? easedFrame(frameForItem(item, index, motionClockRef.current), classicObjectMotionOf(item.mo).in) : null,
   [hasConfiguredMotion, frameForItem]);
   const needsDomMotion = useCallback((item: FloatingImage) => {
     if (item.shape || item.text !== undefined || !hasConfiguredMotion(item)) return false;
@@ -6657,7 +6663,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     return () => observer.disconnect();
   }, [motionBarMounted]);
 
-  const wasMotionTabRef = useRef(false);
+  const wasMotionTabRef = useRef(false), easeDomRef = useRef(false);
+  easeDomRef.current = hasDomMotion;
   useEffect(() => {
     const entering = activeTab === 'motion' && !wasMotionTabRef.current;
     // 進入、離開動畫頁都把目前選中的東西放掉
@@ -6672,11 +6679,22 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     // 動畫只在動畫頁播放。離開時時鐘歸零，所有物件畫回靜止的樣子；下次進來從頭播。
     if (activeTab === 'motion') setMotionPlaying(true);
     else if (wasMotionTabRef.current) {
-      motionClockRef.current = 0;
-      setMotionTime(0);
-      vectorScene.flush();
-      paintLayoutMotion(0);
-      paintChromeMotion(0);
+      const rest = () => { motionClockRef.current = 0; setMotionTime(0); vectorScene.flush(); paintLayoutMotion(0); paintChromeMotion(0); };
+      const ease = motionEaseRef.current;
+      if (!ease?.out || !anyClassicMotion) { motionEaseRef.current = null; rest(); }
+      else {   // 0.2 秒平順回到靜止的樣子，不是一格跳回去
+        let last = performance.now();
+        const step = () => {
+          if (motionEaseRef.current !== ease) return;   // 又切進動畫頁
+          const now = performance.now(); ease.w = Math.max(0, ease.w - Math.min(34, now - last) / 200); last = now;
+          if (ease.w <= 0) { motionEaseRef.current = null; rest(); setMotionEaseTick(n => n + 1); return; }
+          if (sceneMotionRef.current) vectorScene.flush();
+          paintLayoutMotion(motionClockRef.current);
+          if (easeDomRef.current) setMotionEaseTick(n => n + 1);
+          requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }
     }
     wasMotionTabRef.current = activeTab === 'motion';
   }, [activeTab, anyClassicMotion]);
@@ -6686,7 +6704,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
      不會污染草稿，也不會在停止後留下偏移。 */
   useEffect(() => {
     // 動畫只在動畫頁播放；離開動畫頁就停在靜止的樣子
-    if (activeTab !== 'motion' || !motionPlaying) return;
+    if (activeTab !== 'motion') return;
+    if (!motionPlaying) { if (motionEaseRef.current && motionEaseRef.current.w > 0) { motionEaseRef.current = null; vectorScene.flush(); paintLayoutMotion(motionClockRef.current); setMotionEaseTick(n => n + 1); } return; }
     let raf = 0;
     let started = performance.now() - motionClockRef.current * 1000;
     let last = performance.now();
@@ -6696,6 +6715,12 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
          進場動畫才不會被那幾格吃掉、只剩頭尾兩格。 */
       /* 只有真正的卡頓（超過 0.1 秒）才扣時間；一般稍慢的格子照實際時間走，動畫不會一格一格變慢。 */
       if (now - last > 100) started += now - last - 1000 / 30;
+      const ease = motionEaseRef.current;
+      if (ease) {   // 剛進動畫頁：先從靜止的樣子平順接到第 0 秒，接完時鐘才開始走
+        ease.w += Math.min(34, now - last) / 240; started = now;
+        if (ease.w >= 1) motionEaseRef.current = null;
+        if (hasDomMotion) setMotionEaseTick(n => n + 1);
+      }
       last = now;
       // 動畫播放中，背景暖機（特效著色器編譯等）一律延後，不插進動畫中間
       deferHeavyWork(400);
@@ -6878,6 +6903,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   } | null>(null);
   const lastMotionModeRef = useRef(activeTab === 'motion');
   const motionModeRef = useRef(activeTab === 'motion');
+  /* 切進、切出動畫頁的那一次 render 就先記下（比任何重畫都早），第一格才不會先閃到動畫的樣子或靜止的樣子 */
+  if (motionModeRef.current !== (activeTab === 'motion')) motionEaseRef.current = { w: activeTab === 'motion' ? 0 : 1, out: activeTab !== 'motion' };
   motionModeRef.current = activeTab === 'motion';
   /** 動畫期間繞著哪一頁縮放（就是動畫開始時停在畫面正中間的那一頁） */
   const kAnchorRef = useRef(0);
@@ -13823,8 +13850,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                         sceneMotionFrame={sceneMotionFrame}
                         image={fImg}
                         // 向量線條在場景裡動，它看不見的點擊範圍要維持固定的物件邏輯邊界
-                        motionFrame={activeTab === 'motion' && needsDomMotion(fImg)
-                          ? frameForItem(fImg, fIdx, motionTime)
+                        motionFrame={(activeTab === 'motion' || motionEaseRef.current?.out) && needsDomMotion(fImg)
+                          ? easedFrame(frameForItem(fImg, fIdx, motionTime), classicObjectMotionOf(fImg.mo).in)
                           : null}
                         motionPickOnly={activeTab === 'motion'}
                         motionTargetFlash={activeTab === 'motion' && motionFlash?.id === fImg.id ? motionFlash.nonce : null}

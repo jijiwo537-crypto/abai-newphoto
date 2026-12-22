@@ -2931,12 +2931,23 @@ async function scenarioPro(run: string) {
         const real = await recBegin(qr), stills: any[] = []; let area = recArea(st), quiet: ((to: number) => void) | null = null;
         lines.push(`（真螢幕錄影：${real ? '開始' : '沒開成，這次只看網頁逐格'}）`); g.__abaiMotionRec = real;
         g.__abaiSlides = []; await nApi?.gestureStat?.().catch(() => null);
+        let restLook: Uint8ClampedArray | null = null;   // 第一次進動畫頁之前的樣子（靜止）
         const onePiece = (label: string, ms: number) => new Promise<void>(done => {
           const cv = st.querySelector('canvas') as HTMLCanvasElement, box = () => { const b = cv.getBoundingClientRect(); return [b.left, b.top, b.width]; };
           const first = box(), seen: { t: number; b: number[] }[] = [], t0 = performance.now();
-          const f = () => { const t = performance.now() - t0; if (parseFloat(cv.style.opacity || '1') > .5) seen.push({ t, b: box() }); if (t < ms) { requestAnimationFrame(f); return; }
+          /* 12/23 使用者：進出動畫頁，上方的東西會閃一下（單格異常抓不到：是一格換成另一個樣子、之後就一直是那樣）。
+             看得到的上層物件每一格跟上一格比：變化要分散在好幾格，不能全擠在一格。由原生顯示的那幾格看到的就是靜止的樣子 */
+          const N = 48, sm = document.createElement('canvas'); sm.width = sm.height = N; const sg = sm.getContext('2d', { willReadFrequently: true })!;
+          const shot = () => { sg.globalCompositeOperation = 'copy'; sg.drawImage(st.querySelector('canvas') as HTMLCanvasElement, 0, 0, N, N); return sg.getImageData(0, 0, N, N).data; };
+          const far = (a: Uint8ClampedArray, c: Uint8ClampedArray) => { let v = 0; for (let i = 0; i < a.length; i += 4) { const p = a[i + 3], q = c[i + 3]; v += Math.max(Math.abs(p - q), Math.abs(a[i] * p - c[i] * q) / 255, Math.abs(a[i + 1] * p - c[i + 1] * q) / 255, Math.abs(a[i + 2] * p - c[i + 2] * q) / 255); } return v / (N * N); };
+          const webNow = () => parseFloat((st.querySelector('canvas') as HTMLCanvasElement).style.opacity || '1') > .5; if (!restLook) restLook = shot();
+          const look0 = webNow() ? shot() : restLook; let prev = look0, step = 0, stepAt = 0, span = 0, looks = 0;
+          const f = () => { const t = performance.now() - t0; if (parseFloat(cv.style.opacity || '1') > .5) seen.push({ t, b: box() });
+            { const c = webNow() ? shot() : restLook!, d = far(c, prev); looks++; span = Math.max(span, far(c, look0)); if (d > step) { step = d; stepAt = t; } prev = c; }
+            if (t < ms) { requestAnimationFrame(f); return; }
             const last = box(), near = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) < 1.5), mid = seen.filter(s => !near(s.b, first) && !near(s.b, last));
             if (mid.length) { ok = false; lines.push(`✗ ${label}：網頁那層有 ${mid.length} 格在半路上露臉（${mid.slice(0, 3).map(s => `${Math.round(s.t)}ms`).join('、')}）`); } else lines.push(`✓ ${label}：物件跟照片是同一張圖在動`);
+            { const good = span > .5 && step < span * .4; if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${label}：上方物件變化最大的一格 ${step.toFixed(2)}（${Math.round(stepAt)}ms）、整段總變化 ${span.toFixed(2)}、${looks} 格（一格不能超過四成）`); }
             done(); };
           requestAnimationFrame(f);
         });
@@ -2948,9 +2959,9 @@ async function scenarioPro(run: string) {
             /* 有真螢幕錄影就不開網頁那支逐格錄影：它每格截一次圖，會拖慢畫面、還會在換手那一格誤報 */
             const on = real ? false : await filmStart(st); quiet?.(Date.now() - 80);
             const gm = window as any; gm.__abaiCellMiss = []; const tc = performance.now();
-            const piece = onePiece(label, 1400);
-            /* 0.4 秒的移動和換手做完之後（0.7 秒起），到下一次切頁為止畫面一格都不能再變 —— 晚一拍才換手、半透明疊影都會在這裡現形 */
-            const tapAt = Date.now(); quiet = to => { quiet = null; const r = st.getBoundingClientRect(), a = recArea(st); stills.push({ name: `${label}之後`, from: tapAt + 700, to, sw: window.innerWidth, x: r.left + 6, y: r.top + 6, w: r.width - 12, h: r.height - 12 });
+            const piece = onePiece(label, label.startsWith('動畫頁→') ? 1400 : 2600);   // 進入：第一次要先做貼圖，看久一點
+            /* 離開：0.16 秒溶接＋0.42 秒移動＋換手做完之後（1 秒起），到下一次切頁為止畫面一格都不能再變（進入的話動畫正在播，本來就一直變） —— 晚一拍才換手、半透明疊影都會在這裡現形 */
+            const tapAt = Date.now(); quiet = to => { quiet = null; const r = st.getBoundingClientRect(), a = recArea(st); if (label.startsWith('動畫頁→')) stills.push({ name: `${label}之後`, from: tapAt + 1000, to, sw: window.innerWidth, x: r.left + 6, y: r.top + 6, w: r.width - 12, h: r.height - 12 });
               const top = Math.min(area.y, a.y), bottom = Math.max(area.y + area.h, a.y + a.h); area = { ...area, y: top, h: bottom - top }; };
             click(tap); await sleep(1500);
             const film = on ? await filmStop() : null; await piece;
@@ -2977,7 +2988,7 @@ async function scenarioPro(run: string) {
         if (real) { const v = await recEnd(qr, 'motion', { area, still: stills }), sp = (v?.spikes ?? []) as any[]; if (!v?.n || sp.length) ok = false;
           { const f = recFlashes(v); if (!f.ok) ok = false; lines.push(f.text); }
           for (const w of (v?.still ?? []) as { name: string; frames: number; changed: number; worst: number; at: number }[]) { const bad = w.changed > 0; if (bad) ok = false;
-            lines.push(`${bad ? '✗' : '✓'} ${w.name}畫面就定住（真螢幕）：錄到 ${w.frames} 格、變了 ${w.changed} 格、局部最大差 ${w.worst}${bad ? `（在切頁後第 ${w.at + 700}ms）` : ''}（要 0 格）`); }
+            lines.push(`${bad ? '✗' : '✓'} ${w.name}畫面就定住（真螢幕）：錄到 ${w.frames} 格、變了 ${w.changed} 格、局部最大差 ${w.worst}${bad ? `（在切頁後第 ${w.at + 1000}ms）` : ''}（要 0 格）`); }
           if (v?.n) lines.push(`（真螢幕錄影平均每秒 ${(v.n / Math.max(.001, v.ms / 1000)).toFixed(0)} 格）`);
           lines.push(!v?.n ? '✗ 真螢幕錄影沒錄到畫面' : `${sp.length ? '✗' : '✓'} 真螢幕錄影：進出四次共 ${v.n} 格／${Math.round(v.ms)}ms，單格異常 ${sp.length} 格${sp.length ? '：' + sp.slice(0, 6).map(x => `第 ${x.i} 格 ${x.ms}ms（前 ${x.a}／後 ${x.b}／前後 ${x.c}${x.black ? '，閃黑' : ''}）`).join('、') : ''}（畫面存成 rec-motion-*）`); }
         const gs: any = await nApi?.gestureStat?.().catch(() => null), ran = (g.__abaiSlides ?? []) as string[], odd = ran.filter(s => s.includes('：'));
