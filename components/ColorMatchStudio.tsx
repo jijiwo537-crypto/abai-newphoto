@@ -434,8 +434,8 @@ export const ColorMatchStudio: React.FC<Props> = ({
     const my = Math.max(0, (kk - 1) * c.h * 0.5);
     setViewT({ k: kk, tx: Math.max(-mx, Math.min(mx, tx)), ty: Math.max(-my, Math.min(my, ty)) });
   }, []);
-  // 參考圖改的是顏色，不是原圖的構圖
-  useEffect(() => { if (!embedded) setViewT({ k: 1, tx: 0, ty: 0 }); }, [imageSrc, embedded]);
+  // 只在更換來源時重設。嵌入時由編輯器交接構圖，不能蓋掉剛套用的縮放。
+  useEffect(() => { if (!embedded) setViewT({ k: 1, tx: 0, ty: 0 }); }, [imageSrc]);
 
   const onStageDown = (e: React.PointerEvent) => {
     // 前後對比那顆按鈕自己有事情要做，不要被當成縮放
