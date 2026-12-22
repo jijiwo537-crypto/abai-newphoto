@@ -36,3 +36,9 @@ WebP、AVIF、HEIF 其他封裝、PSB、JP2、JXL、EXR、HDR、PBM、PPM、TGA�
 首批 a 於 07:03:39 停在安裝前，0/30 筆，無畫格，無可比較的冷啟動、記憶體或點入數據。備份腳本沿用舊目錄深度，漏掉 Application Support。已修正獨立腳本並以原清單重算，1116 份需驗證，970 份是可沿用的快取或測資，其餘 132415263 bytes 需重新讀取。手機上仍是先前安裝的同一份 QA。未改產品、AI 或 Claude 工作樹。
 
 批次 b 沿用相同簽章包，僅補執行 a 完全未開始的 30 筆。備份逐檔核對完成才可安裝，安裝前再查一次裝置和其他批次。報告預定位置 /Users/abai/Library/Application Support/ABAI-QA-shell-1222-47bff934-b/results/實機報告.md。尚未列為通過。
+
+### 12/22 09:45 實機續測
+
+b 已備份、首項逾時、07:16:44 已還原 51c35fe9。無有效量測。Capacitor 的 prepareWebView 在 webViewConfiguration 回傳後覆寫 userContentController，導致早期註冊的測試訊息和腳本遺失。c 保留建立前的非持久資料區，改在 capacitorDidLoad 向最終控制器註冊，時間早於 loadWebView。僅修改獨立測試副本。重建成功，啟動前核對三包簽章、備份路徑及手機上次還原的安裝網址。
+
+ABAI-QA-shell-1222-47bff934-c 沿用未完成的 30 筆計畫，最終報告 /Users/abai/Library/Application Support/ABAI-QA-shell-1222-47bff934-c/results/實機報告.md。未計為已驗收。
