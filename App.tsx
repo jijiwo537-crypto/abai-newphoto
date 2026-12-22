@@ -90,7 +90,11 @@ import { MOBILE_MAX_PIXELS } from './utils/exportLimits';
 function tool<T extends React.ComponentType<any>>(load: () => Promise<{ default: T }>) {
   let ready: T | undefined;
   const Lazy = React.lazy(load);
-  const Tool = (props: React.ComponentProps<T>) => React.createElement(ready ?? Lazy, props);
+  const Tool = (props: React.ComponentProps<T>) => {
+    // 預載完成只能影響下一次進入，避免重畫時重建正在編輯的工具。
+    const [Component] = React.useState(() => ready ?? Lazy);
+    return React.createElement(Component, props);
+  };
   return Object.assign(Tool, {
     warm: async () => {
       if (ready) return;
