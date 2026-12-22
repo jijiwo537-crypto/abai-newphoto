@@ -1,0 +1,4 @@
+"NSCameraUsageDescription" = "拍照时需要使用相机。";
+"NSPhotoLibraryUsageDescription" = "需要读取相册才能在 ABAI 中浏览、选择要编辑的照片和视频，并在“照片”App 中保留原图，方便以后还原。";
+"NSLocationWhenInUseUsageDescription" = "在相机中开启“位置”后，将拍摄地点记录在照片中。";
+"NSPhotoLibraryAddUsageDescription" = "将编辑好的照片存入相册。";

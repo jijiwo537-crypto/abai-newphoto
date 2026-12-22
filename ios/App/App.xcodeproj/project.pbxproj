@@ -73,6 +73,7 @@
 		AC12000000000000000000B2 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "ja"; path = "ja.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		AC12000000000000000000B1 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "en"; path = "en.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		AC12000000000000000000B0 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		AC12000000000000000000B4 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -280,7 +281,7 @@
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
-				"zh-Hant", ja, ko,
+				"zh-Hant", "zh-Hans", ja, ko,
 				en,
 				Base,
 			);
@@ -382,7 +383,7 @@
 /* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
-		AC12000000000000000000A0 = {isa = PBXVariantGroup; children = (AC12000000000000000000B0, AC12000000000000000000B1, AC12000000000000000000B2, AC12000000000000000000B3,); name = InfoPlist.strings; sourceTree = "<group>"; };
+		AC12000000000000000000A0 = {isa = PBXVariantGroup; children = (AC12000000000000000000B0, AC12000000000000000000B1, AC12000000000000000000B2, AC12000000000000000000B3, AC12000000000000000000B4,); name = InfoPlist.strings; sourceTree = "<group>"; };
 		504EC30B1FED79650016851F /* Main.storyboard */ = {
 			isa = PBXVariantGroup;
 			children = (
