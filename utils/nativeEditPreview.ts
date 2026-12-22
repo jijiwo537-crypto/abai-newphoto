@@ -22,6 +22,18 @@ interface Api {
 }
 
 export const NATIVE_EDIT_CUBE = 33;
+/** 12/22：網頁畫布真正上屏的位置（點）。getBoundingClientRect 給的是版面上的小數位置，WebKit 畫的時候會先對齊（在還沒放大的版面裡），再套放大的矩陣：
+ *  ‧ 軟體畫布（willReadFrequently，修圖頁那張）是畫進外層圖層的，四個邊各自四捨五入到「整數點」—— 直式照片版面在 88.5 點，實際畫在 89 點；
+ *  ‧ 自己一層的 GPU 畫布對齊實體像素（unit＝1／螢幕倍率）。
+ *  照版面的小數位置放原生：換手時整張照片會動 1.5 個像素，而且卡在半個像素上變糊。軟體畫布的規則用真的 WebKit 量過，見 tests/webkit/canvas-snap
+ *  host：最近一個有放大矩陣的祖先（沒有就當作沒放大）；unit：對齊到幾點 */
+export function screenRectOf(r: { left: number; top: number; width: number; height: number }, host: { left: number; top: number; k: number; tx: number; ty: number } | null, unit = 1) {
+  const n = 1 / unit, q = (v: number) => Math.round(v * n) / n, h = host && host.k > 0 ? host : { left: 0, top: 0, k: 1, tx: 0, ty: 0 };
+  const ox = h.left - h.tx, oy = h.top - h.ty, dx = (r.left - h.left) / h.k, dy = (r.top - h.top) / h.k;   // 版面裡的位置＝host 沒放大時的左上角＋裡面的位移
+  /* 量出來的框是 1/64 點一格、又除過倍率：先收掉這點誤差再四捨五入，剛好一半時才會跟 WebKit 進同一邊 */
+  const f = (v: number) => Math.round(v * 256) / 256, x0 = q(f(ox + dx)), y0 = q(f(oy + dy)), x1 = q(f(ox + dx + r.width / h.k)), y1 = q(f(oy + dy + r.height / h.k));
+  return { left: h.left + (x0 - ox) * h.k, top: h.top + (y0 - oy) * h.k, width: Math.max(0, x1 - x0) * h.k, height: Math.max(0, y1 - y0) * h.k };
+}
 export function nativeEditEnabled(): boolean {
   /* 12/9 實機：原生從原圖解到螢幕大小，比網頁 1800 長邊工作圖清楚 → 按著（網頁）vs 放手（原生）區塊最大 11～17（門檻 8），
      看得出換畫面。App 裡先維持預設關（只有測試明確設 '1' 才開），等兩邊解析度一致再打開 */
@@ -95,6 +107,15 @@ export function useNativeEditPreview(o: {
   const unpunch = () => { const s = st.current; s.want = -1; s.pending = false; if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; } if (s.watch) { cancelAnimationFrame(s.watch); s.watch = 0; } if (s.restore) { s.restore(); s.restore = null; diag.shown = false; } };
   /** 現在的顏色簽章：拖動中看 ref（live），不然看 React 狀態 */
   const curSig = () => { const o = oRef.current; return o.live ? o.live.sig() : o.sig; };
+  /** 放大矩陣掛在哪個祖先身上、畫布對齊到幾點：同一個畫布不會變，記下來（每格都問一次每個祖先的樣式太貴） */
+  const hostRef = useRef<{ cv: HTMLElement | null; host: HTMLElement | null; unit: number }>({ cv: null, host: null, unit: 1 });
+  const screenRect = (cv: HTMLCanvasElement) => {
+    const c = hostRef.current;
+    if (c.cv !== cv) { c.cv = cv; c.host = null; c.unit = cv.getContext('2d')?.getContextAttributes?.().willReadFrequently === false ? 1 / (window.devicePixelRatio || 1) : 1; for (let n = cv.parentElement; n && n !== document.body; n = n.parentElement) if (getComputedStyle(n).transformOrigin.startsWith('0px 0px') && getComputedStyle(n).transform !== 'none') { c.host = n; break; } }
+    const r = cv.getBoundingClientRect(); if (!c.host) return screenRectOf(r, null, c.unit);
+    const m = new DOMMatrix(getComputedStyle(c.host).transform), b = c.host.getBoundingClientRect();
+    return m.b || m.c || m.a !== m.d ? screenRectOf(r, null, c.unit) : screenRectOf(r, { left: b.left, top: b.top, k: m.a, tx: m.e, ty: m.f }, c.unit);
+  };
   /** 12/21 第五輪：照片現在在畫面上的位置（畫布框＋看得到的範圍）。縮放、平移中每格變，原生照著換位置 */
   const geomKey = () => { const o = oRef.current, cv = o.canvas(); if (!cv) return ''; const r = cv.getBoundingClientRect(), c = o.clip?.();
     const q = (v: number) => Math.round(v * 4) / 4; const sc = o.srcCrop?.(); return `${q(r.left)},${q(r.top)},${q(r.width)},${q(r.height)}|${c ? `${q(c.left)},${q(c.top)},${q(c.width)},${q(c.height)}` : '-'}|${o.maxSide?.() ?? 0}|${sc ? `${sc.crop.x},${sc.crop.y},${sc.crop.w},${sc.crop.h}` : ''}|${o.orient?.() ?? 0}|${o.affine?.()?.m.map(v => Math.round(v * 1e4)).join(',') ?? ''}`; };
@@ -183,7 +204,7 @@ export function useNativeEditPreview(o: {
       s.cube64 = cubeBase64(tex, NATIVE_EDIT_CUBE); s.cubeSig = sig; s.cubeId++;
     }
     const cv = o.canvas(); if (!cv) { if (live) unpunch(); return; }
-    const r = cv.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return;
+    const pr = screenRect(cv), r = { ...pr, right: pr.left + pr.width, bottom: pr.top + pr.height }; if (!(r.width > 0 && r.height > 0)) return;
     /* 放大時畫布比畫面大：原生只畫看得到的那一塊（sub＝那一塊在照片裡的位置，0～1），不用開一個比螢幕大好幾倍的畫面 */
     const c = o.clip?.() ?? new DOMRect(0, 0, innerWidth, innerHeight);
     const l = Math.max(r.left, c.left), t = Math.max(r.top, c.top), rr = Math.min(r.right, c.right), b = Math.min(r.bottom, c.bottom);
@@ -216,7 +237,7 @@ export function useNativeEditPreview(o: {
     const withCube = s.cubeSentId !== s.cubeId; s.cubeSentId = s.cubeId;
     if (withCube) diag.cubeSends++; else diag.lightSends++;
     const tShow = performance.now(); if (!withCube) diag.prepMax = Math.max(diag.prepMax, tShow - tSend);
-    const res = await api.show({ ...localArgs, sharpen: ex?.sharpen ?? 0, crop: sc ? [sc.crop.x, sc.crop.y, sc.crop.w, sc.crop.h] : [], path: o.path, x: l, y: t, w: rr - l, h: b - t, ...(withCube ? { cube: s.cube64, cubeSize: NATIVE_EDIT_CUBE } : {}), cubeId: s.cubeId, amount: 1, hdr: false, seq, orient: o.orient?.() ?? 0, affine: af ? [...af.m, af.srcW, af.srcH, af.outW, af.outH] : [], ...(maxSide > 0 ? { maxSide } : {}), ...(sub ? { sub } : { noSub: true }),
+    const res = await api.show({ ...localArgs, sharpen: ex?.sharpen ?? 0, crop: sc ? [sc.crop.x, sc.crop.y, sc.crop.w, sc.crop.h] : [], path: o.path, x: l, y: t, w: rr - l, h: b - t, ...(withCube ? { cube: s.cube64, cubeSize: NATIVE_EDIT_CUBE } : {}), cubeId: s.cubeId, photo: [r.left, r.top, r.width, r.height], amount: 1, hdr: false, seq, orient: o.orient?.() ?? 0, affine: af ? [...af.m, af.srcW, af.srcH, af.outW, af.outH] : [], ...(maxSide > 0 ? { maxSide } : {}), ...(sub ? { sub } : { noSub: true }),
       ...(bd && bd.rect.width > 0 && bd.rect.height > 0 ? { bg: [bd.rect.left, bd.rect.top, bd.rect.width, bd.rect.height], bgRGB: bd.rgb } : {}), ...(corners ? { corner: rad, corners } : {}) });
     /* 原生手上沒有這份底圖（什麼都沒改）：連底圖馬上再送一次 */
     if (res && (res as { needCube?: boolean }).needCube) { diag.needCube++; if (!withCube) { s.cubeSentId = -1; s.shownGeom = ''; return send(live); } return; }

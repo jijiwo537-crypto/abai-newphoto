@@ -41,6 +41,9 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
     /// 正在解更清楚的那一張：這段時間畫出來的不算「這一版上屏」（不然網頁會先藏起來、露出一下糊的）
     var loading = false
     var sub: CGRect? = nil { didSet { if sub != oldValue { setNeedsDisplay() } } }
+    /// 12/22（修圖預覽）：縮小照片時用跟系統合成器一樣的取樣（雙線性）。網頁的畫布就是合成器縮到螢幕像素的，
+    /// 兩邊同一種取樣，畫面從網頁換成原生（剛打開照片、特效拉回 0）才會一樣清楚。以前用 Mitchell，網頁比原生清楚 16～41%（51c35fe9 實機）
+    var likeWeb = false { didSet { if likeWeb != oldValue { setNeedsDisplay() } } }
     /// 12/21 第五輪（修圖預覽）：照片的轉向翻轉（構圖裡的 90 度轉、左右／上下翻轉）。位元：0～3＝順時針轉幾個 90 度、4＝左右翻、8＝上下翻。
     /// 跟網頁 compose 同一個順序：先翻轉、再轉，之後 sub（裁切＋看得到的那塊）以轉好的照片為準
     var orient = 0 { didSet { if orient != oldValue { colorRev &+= 1; setNeedsDisplay() } } }
@@ -280,7 +283,7 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
         /* 12/14 實機（nativeEditPreview）：縮小用 affine 是雙線性、縮超過一半會跳像素 → 邊緣小區塊跟網頁（高品質縮放）差 11～12。
            縮小時改用 Lanczos（有濾波），跟網頁一樣平順；放大仍用 affine */
         /* 12/14 實機量：Lanczos 比網頁銳利約 5%（色塊邊緣差 10）。網頁高品質縮放較柔和 → 改用 Mitchell 雙三次（B=C=1/3，不加銳） */
-        if ky < 0.999, let f = CIFilter(name: "CIBicubicScaleTransform") {
+        if !likeWeb, ky < 0.999, let f = CIFilter(name: "CIBicubicScaleTransform") {
             f.setValue(img, forKey: kCIInputImageKey); f.setValue(ky, forKey: kCIInputScaleKey); f.setValue(kx / ky, forKey: kCIInputAspectRatioKey)
             f.setValue(1.0 / 3, forKey: "inputB"); f.setValue(1.0 / 3, forKey: "inputC")
             img = (f.outputImage ?? img.transformed(by: CGAffineTransform(scaleX: kx, y: ky)))
@@ -443,6 +446,16 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         return view?.cubeId != id
     }
 
+    /// 看得到的那一塊（網頁座標，點）→ 對齊實體像素的畫面位置，以及它在照片裡的範圍（0～1，可以略超出：邊緣夾住取樣）。
+    /// 照片自己的邊四捨五入（跟合成器一樣：像素中心在照片裡才算）；被畫面裁掉的邊往外取整，不會在邊上露出一條底色
+    static func onPixels(_ r: CGRect, photo p: CGRect, origin o: CGPoint, scale: CGFloat) -> (CGRect, CGRect) {
+        let k = max(1, scale), e: CGFloat = 0.01
+        let x0 = ((o.x + r.minX) * k).rounded(r.minX > p.minX + e ? .down : .toNearestOrAwayFromZero), y0 = ((o.y + r.minY) * k).rounded(r.minY > p.minY + e ? .down : .toNearestOrAwayFromZero)
+        let x1 = max(x0 + 1, ((o.x + r.maxX) * k).rounded(r.maxX < p.maxX - e ? .up : .toNearestOrAwayFromZero)), y1 = max(y0 + 1, ((o.y + r.maxY) * k).rounded(r.maxY < p.maxY - e ? .up : .toNearestOrAwayFromZero))
+        let f = CGRect(x: x0 / k, y: y0 / k, width: (x1 - x0) / k, height: (y1 - y0) / k)
+        return (f, CGRect(x: (f.minX - o.x - p.minX) / p.width, y: (f.minY - o.y - p.minY) / p.height, width: f.width / p.width, height: f.height / p.height))
+    }
+
     private func apply(_ call: CAPPluginCall, web: WKWebView) {
         guard let v = view else { return }
         if let lk = call.getString("localKey") {
@@ -452,14 +465,20 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         if let sh = call.getDouble("sharpen") { v.sharpen = sh.isFinite ? max(0, min(100, sh)) : 0 }
         if let c = call.getArray("crop") as? [Double] { v.crop = c.count == 4 && c[2] > 0 && c[3] > 0 && c.allSatisfy({ $0.isFinite }) ? CGRect(x: c[0], y: c[1], width: c[2], height: c[3]) : nil }
+        let photo = (call.getArray("photo") as? [Double]).flatMap { $0.count == 4 && $0[2] > 0 && $0[3] > 0 && $0.allSatisfy { $0.isFinite } ? CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) : nil }
         if let x = call.getDouble("x"), let y = call.getDouble("y"), let w = call.getDouble("w"), let h = call.getDouble("h") {
-            v.frame = CGRect(x: web.frame.minX + x, y: web.frame.minY + y, width: w, height: h)
+            let r = CGRect(x: x, y: y, width: w, height: h); v.likeWeb = photo != nil
+            /* 12/22：photo＝整張照片在網頁上真正上屏的位置（點，可以有小數，見 utils/nativeEditPreview.ts screenRectOf）。原生這塊畫面的邊對齊實體像素，
+               照片照小數位置取樣：以前直接照版面的小數位置放（直式照片上緣落在 265.5 像素），系統要把上下兩排混在一起，整張變柔，還跟網頁差 1.5 個像素 */
+            if let p = photo { (v.frame, v.sub) = NativePreviewPlugin.onPixels(r, photo: p, origin: web.frame.origin, scale: web.window?.screen.scale ?? UIScreen.main.scale) }
+            else { v.frame = r.offsetBy(dx: web.frame.minX, dy: web.frame.minY) }
         }
         if let a = call.getDouble("amount") { v.amount = a }
         if let s = call.getInt("seq") { v.seq = s }
         if let o = call.getInt("orient") { v.orient = o & 15 }
         if let a = call.getArray("affine") as? [Double] { v.affine = (a.count == 10 || a.count == 13) && a.allSatisfy({ $0.isFinite }) ? a.map { CGFloat($0) } : nil }
-        if let a = call.getArray("sub") as? [Double], a.count == 4, a[2] > 0, a[3] > 0 { v.sub = CGRect(x: a[0], y: a[1], width: a[2], height: a[3]) }
+        if photo != nil { /* 上面已經算好 */ }
+        else if let a = call.getArray("sub") as? [Double], a.count == 4, a[2] > 0, a[3] > 0 { v.sub = CGRect(x: a[0], y: a[1], width: a[2], height: a[3]) }
         else if call.getArray("sub") != nil || call.getBool("noSub") == true { v.sub = nil }
         if let b = call.getString("cube"), let n = call.getInt("cubeSize") {
             v.cube = ABAIImageCore.cube(base64: b, size: n); v.cubeId = v.cube == nil ? -1 : (call.getInt("cubeId") ?? -1)
@@ -484,7 +503,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
             v.loading = true
             loadQueue.async {
                 var img: CIImage?
-                if let cg = ABAIImageCore.downsample(url, maxPixel: side) { img = CIImage(cgImage: cg) }
+                if let cg = ABAIImageCore.downsample(url, maxPixel: side, likeWeb: hasMax) { img = CIImage(cgImage: cg) }
                 DispatchQueue.main.async {
                     guard self.loadedPath == path, self.loadedSide == side else { return }
                     self.view?.loading = false; self.view?.source = img

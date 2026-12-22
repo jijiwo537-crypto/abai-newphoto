@@ -1923,13 +1923,15 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
        斜體的 @font-face 根本不存在，check 會配到系統的假斜體然後回「可以」，
        量到的就是假斜體的寬高。 */
     const italicSettled = !image.italic || knownItalic(fam) !== undefined;
-    const ready = !fontsApi || (fontCssLoaded(fam) && italicSettled && fontsApi.check(spec));
+    /* 要用這段字本身去問：中文字體拆成很多小份，不給字只問得到英數那一份，中文會用系統字量、之後也不會重量 */
+    const words = image.text || TEXT_PLACEHOLDER;
+    const ready = !fontsApi || (fontCssLoaded(fam) && italicSettled && fontsApi.check(spec, words));
     if (ready) { measure(); return; }
 
     let alive = true;
     const done = () => { if (alive) measure(); };
     Promise.all([ensureFont(fam), image.italic ? ensureItalic(fam) : Promise.resolve()])
-      .then(() => fontsApi!.load(spec))
+      .then(() => fontsApi!.load(spec, words))
       .then(done, done);
     // 真的載不到（離線、家族名打錯）就別讓框永遠停在舊尺寸
     const t = setTimeout(done, 3000);
@@ -10523,7 +10525,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     motionFrame?: ObjectMotionFrame | null,
   ) => {
     const family = fImg.fontFamily || DEFAULT_FONT;
-    await waitForFont(family, fImg.bold ? 700 : 400, !!fImg.italic);
+    await waitForFont(family, fImg.bold ? 700 : 400, !!fImg.italic, fImg.text || '');
 
     const adjustedX = fImg.x;
     const fw = fImg.width * scaleFactor;
@@ -11434,7 +11436,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         if (f.text !== undefined) {
           const family = f.sym ? SYMBOL_FONT : f.fontFamily || DEFAULT_FONT;
           ensureFont(family);
-          await waitForFont(family, f.bold ? 700 : 400, !!f.italic);
+          await waitForFont(family, f.bold ? 700 : 400, !!f.italic, f.text || '');
           continue;
         }
         if (f.shape) continue;

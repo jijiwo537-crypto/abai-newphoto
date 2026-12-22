@@ -42,7 +42,8 @@ test('font samples start before opening picker and export awaits font CSS',()=>{
  const card=panel.slice(panel.indexOf('const FontCard:'),panel.indexOf('/* ── 新增符號'));
  assert.doesNotMatch(card,/IntersectionObserver/);
  assert.match(panel,/for \(const c of FONT_CATEGORIES\) void prepareSprite\(c.id\)/);
- assert.match(panel,/await waitForFont\(family, f.bold \? 700 : 400, !!f.italic\)/);
+ /* 要連這段字本身一起等：中文字體拆成很多小份，不給字只等得到英數那一份 */
+ assert.match(panel,/await waitForFont\(family, f.bold \? 700 : 400, !!f.italic, f.text \|\| ''\)/);
 });
 test('all locales cover every key and preserve all interpolation placeholders',()=>{
  assert.ok(Object.keys(catalog).length>500);

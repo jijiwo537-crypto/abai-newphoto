@@ -83,8 +83,10 @@ enum ABAIImageCore {
 
     /// 縮小解碼：長邊最多 maxPixel，轉正方向，保留原本的色彩描述檔。
     /// 對 JPEG／HEIC，ImageIO 會在解碼時就降取樣，記憶體只花在小圖上。
-    static func downsample(_ url: URL, maxPixel: Int) -> CGImage? {
+    /// likeWeb：要跟網頁把照片畫進畫布的那張一樣（修圖預覽的工作圖），見 halved
+    static func downsample(_ url: URL, maxPixel: Int, likeWeb: Bool = false) -> CGImage? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        if let cg = autoreleasepool(invoking: { halved(src, max(1, maxPixel), likeWeb) }) { return cg }
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -92,6 +94,41 @@ enum ABAIImageCore {
             kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixel),
         ]
         return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+    }
+
+    /// 12/22：先請 ImageIO 解成 1/2、1/4、1/8（解碼時就縮），再高品質縮到剛好 —— WebKit 把照片畫進畫布就是這樣做，挑幾分之一也照它的規則。
+    /// 直接叫 ImageIO 做縮圖，HEIC（iPhone 相機預設）用的是會出現毛邊的縮法：跟原圖真值平均差 4～11、邊緣最大 212 階（這個做法 1.3～3.3、最大 71，時間一樣），
+    /// 而且跟網頁畫的不一樣，修圖預覽從網頁換成原生的那一刻邊緣會跳一下（最大 154 → 20 階）。量法見 tests/native-parity/preview。
+    /// JPEG、PNG 直接縮圖的結果跟這個做法逐點相同，一般用途照舊；修圖預覽的 JPEG 另外多解一級：硬體解碼縮一半時顏色會先糊掉（小塊顏色褪 20 階），網頁不會。
+    /// 不適用（超過 8 位元、不用縮、讀不到尺寸）回 nil，照舊走 ImageIO
+    private static func halved(_ src: CGImageSource, _ side: Int, _ likeWeb: Bool) -> CGImage? {
+        guard let type = CGImageSourceGetType(src) as String?, let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = p[kCGImagePropertyPixelWidth] as? Int, let h = p[kCGImagePropertyPixelHeight] as? Int, w > 0, h > 0, max(w, h) > side,
+              (p[kCGImagePropertyDepth] as? Int ?? 8) == 8, likeWeb || type.hasPrefix("public.hei") else { return nil }
+        var f = 1; while f < 8, max(w, h) / (f * 2) >= side, w * h / (f * f) >= 5 << 20 { f *= 2 }
+        let flat = likeWeb && type == "public.jpeg" && f > 1; if flat { f /= 2 }
+        guard let cg = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceSubsampleFactor: f, kCGImageSourceShouldCache: false] as CFDictionary), cg.bitsPerComponent == 8 else { return nil }
+        /* 轉正後的大小：網頁的工作圖寬高是無條件捨去（ImageEditor），差一個像素整張就對不齊同一個格子 */
+        let o = p[kCGImagePropertyOrientation] as? Int ?? 1, turned = o >= 5 && o <= 8, k = Double(side) / Double(max(w, h)), n = { (v: Int) in max(1, likeWeb ? Int(Double(v) * k + 1e-6) : Int((Double(v) * k).rounded())) }
+        let W = n(turned ? h : w), H = n(turned ? w : h), x = CGFloat(W), y = CGFloat(H), cs = cg.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        func sheet(_ w: Int, _ h: Int, _ q: CGInterpolationQuality) -> CGContext? { let g = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: (hasAlpha(cg) ? CGImageAlphaInfo.premultipliedLast : .noneSkipLast).rawValue); g?.interpolationQuality = q; return g }
+        var pic = cg
+        /* 要先一比一攤平：直接縮著畫的話，CG 會自己叫解碼器縮一半，顏色又糊掉。攤平後每四格平均成一半（跟網頁的軟體解碼最接近：上屏後平均差 1.1，不先縮一半是 2.2） */
+        if flat { for (d, q) in [(1, CGInterpolationQuality.none), (2, .low)] { let hw = (cg.width + d - 1) / d, hh = (cg.height + d - 1) / d
+            guard let a = sheet(hw, hh, q) else { return nil }; a.draw(pic, in: CGRect(x: 0, y: 0, width: hw, height: hh)); guard let m = a.makeImage() else { return nil }; pic = m } }
+        guard let g = sheet(W, H, .high) else { return nil }
+        switch o {   // EXIF 方向（CG 的 y 朝上）
+        case 2: g.concatenate(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: x, ty: 0))
+        case 3: g.concatenate(CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: x, ty: y))
+        case 4: g.concatenate(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: y))
+        case 5: g.concatenate(CGAffineTransform(a: 0, b: -1, c: -1, d: 0, tx: x, ty: y))
+        case 6: g.concatenate(CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: y))
+        case 7: g.concatenate(CGAffineTransform(a: 0, b: 1, c: 1, d: 0, tx: 0, ty: 0))
+        case 8: g.concatenate(CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: x, ty: 0))
+        default: break
+        }
+        g.draw(pic, in: CGRect(x: 0, y: 0, width: turned ? y : x, height: turned ? x : y))
+        return g.makeImage()
     }
 
     /// 讀成 Core Image 影像（轉正方向）。expandHDR：照片帶 HDR 增益圖時，展開成真正的高動態範圍（iOS 18 起）。

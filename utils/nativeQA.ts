@@ -380,14 +380,15 @@ async function qaUserData(mode: 'backup' | 'restore'): Promise<{ ok: boolean; de
   return { ok: true, detail: `已還原：${counts.join('、')}；localStorage ${Object.keys(ls).length} 項；備份已刪、恢復正常清檔（測試留下的照片檔之後會被自動清掉）` };
 }
 
-async function makeSized(w: number, h: number, i: number, png = false): Promise<File> {
+async function makeSized(w: number, h: number, i: number, png = false, opt: { heic?: boolean; detail?: boolean } = {}): Promise<File> {
   /* 優先在原生做（跟從相簿選的照片一樣是原生檔、記著路徑）：網頁不用開一張幾千萬像素的畫布 */
   try {
-    const q = await nativePlugin<{ makePhoto(o: { w: number; h: number; i: number; png: boolean }): Promise<{ path: string }> }>('ABAIQA');
+    const q = await nativePlugin<{ makePhoto(o: { w: number; h: number; i: number; png: boolean; heic?: boolean; detail?: boolean }): Promise<{ path: string }> }>('ABAIQA');
     if (q?.makePhoto) {
-      const { path } = await q.makePhoto({ w, h, i, png });
+      const { path } = await q.makePhoto({ w, h, i, png, ...opt });
       const { fileSrc, rememberNativeFile } = await import('./nativeBridge');
-      const f = new File([await (await fetch(fileSrc(path))).blob()], `full${i}.${png ? 'png' : 'jpg'}`, { type: png ? 'image/png' : 'image/jpeg', lastModified: Date.now() });
+      const heic = /\.heic$/i.test(path), ext = heic ? 'heic' : png ? 'png' : 'jpg';
+      const f = new File([await (await fetch(fileSrc(path))).blob()], `full${i}.${ext}`, { type: heic ? 'image/heic' : png ? 'image/png' : 'image/jpeg', lastModified: Date.now() });
       rememberNativeFile(f, path);
       return f;
     }
@@ -1502,12 +1503,16 @@ async function scenarioPro(run: string) {
   const hdJudge = async (label: string, name: string, lines: string[]) => {
     const a = `${name}-held~hd`, b = `${name}-settled~hd`; if (!hdKeys.delete(a) || !hdKeys.delete(b)) return true;
     try {
-      const s = await (heldApi as any).screenSharp({ a, b }) as { ratio: number; tiles: number; all: number };
+      const s = await (heldApi as any).screenSharp({ a, b }) as { ratio: number; tiles: number; all: number; dx?: number; dy?: number; gain?: number };
       if (s.tiles < 3) { lines.push(`（清晰度 ${label}：這一塊沒有紋理，不能比）`); return true; }
-      /* 「網頁 vs 原生」是把原生關掉當對照組，使用者操作中按著、放手都是原生，不會看到這個差別 → 只記錄（51c35fe9 誤報 116～146%） */
-      if (/網頁 vs 原生/.test(label)) { lines.push(`（參考 清晰度 ${label}：網頁對照組是原生的 ${Math.round(s.ratio * 100)}%，比了 ${s.tiles} 塊）`); return true; }
-      const good = s.ratio >= 0.9 && s.ratio <= 1.11;
-      lines.push(`${good ? '✓' : '✗'} 按著跟放手一樣清楚（${label}）：按著是放手的 ${Math.round(s.ratio * 100)}%（要 90～111%，比了 ${s.tiles} 塊）`);
+      /* 整張錯開：按著／放手、網頁／原生換手時照片都不能動，1 個像素都不行（使用者：「位置也小幅度的改變了的感覺」） */
+      const moved = !!(s.dx || s.dy), at = moved ? `；✗ 整張錯開 (${s.dx},${s.dy}) 像素（挪回去差少 ${Math.round((s.gain ?? 0) * 100)}%）` : '；位置一樣';
+      /* 12/22 更正：51c35fe9 的「網頁 vs 原生」116～146% 以前當成對照組誤報放過 —— 錯了。套柔光、遮色片時修圖會從原生換回網頁畫，
+         那一刻使用者就會看到照片糊／清楚跳一下。原因是原生放在半個像素上、縮圖方法不同，已修；從此照判。
+         網頁跟原生是兩個繪圖引擎，容許 85～120%（Mac 上用真的 WebKit 比，最多 116%）；放大看時網頁是把工作圖放大，兩邊放大的插值不同，清晰度只記錄、位移照判 */
+      const web = /網頁 vs 原生/.test(label), big = web && /放大|[\d.]+ 倍/.test(label), lo = web ? 0.85 : 0.9, hi = web ? 1.2 : 1.11;
+      const good = !moved && (big || (s.ratio >= lo && s.ratio <= hi));
+      lines.push(`${good ? '✓' : '✗'} ${web ? '網頁跟原生' : '按著跟放手'}一樣清楚、位置一樣（${label}）：${web ? '網頁是原生' : '按著是放手'}的 ${Math.round(s.ratio * 100)}%（${big ? '放大看只記錄' : `要 ${Math.round(lo * 100)}～${Math.round(hi * 100)}%`}，比了 ${s.tiles} 塊）${at}`);
       return good;
     } catch (e: any) { lines.push(`（清晰度 ${label}：比對失敗 ${String(e?.message ?? e)}）`); return true; }
   };
@@ -4212,6 +4217,17 @@ async function scenarioPro(run: string) {
                 if (!back) { ok = false; lines.push('✗ 按「原始」關掉特效後原生沒再接手'); } else lines.push('✓ 按「原始」後原生再接手'); }
               else lines.push('（找不到「原始」）'); }
             else lines.push('（找不到柔光）'); } }
+        /* 12/22：iPhone 相機拍的是 HEIC、直式照片在畫面上常落在半個點的位置（例如 88.5 點）—— 上面用的橫式 JPEG 兩樣都碰不到。
+           換一張細紋理的直式 HEIC 再比一次：解碼縮小的方法、放的位置都要跟網頁一樣（以前 HEIC 縮圖差很多、直式差 1.5 個像素） */
+        await backHome(); await sleep(800);
+        const portrait = await makeSized(3024, 4032, 1, false, { heic: true, detail: true });
+        if (!/heic/.test(portrait.type)) lines.push('（這個版本的測試照片做不出 HEIC，略過直式 HEIC）');
+        else {
+          (window as any).__abaiQAFiles = () => [portrait];
+          enterTool(TOOL_ENTRY.edit)(); await settle(); await sleep(2500);
+          await compare('直式 HEIC 細紋理');
+          if ((window as any).__abaiEditZoomTo?.(3)) { await sleep(1500); await compare('直式 HEIC 放大 3 倍'); (window as any).__abaiEditZoomTo(1); await sleep(1200); await compare('直式 HEIC 縮回 1 倍'); }
+        }
         const st = state(); if (st?.errors) { ok = false; lines.push(`✗ 原生錯誤 ${st.errors} 次：${st.lastError}`); }
         return { ok, detail: lines.join('；') };
       } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }

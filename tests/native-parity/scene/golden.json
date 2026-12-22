@@ -5,10 +5,10 @@
  "chromium/chrome:around-glow-link": "540x675:663a179427cd5973c9bb47f13a1f79f7ae94e9c4caeb438d96f7b26c2798565f",
  "chromium/chrome:gingham": "1012x675:57b83a1c8e04b501b32fedf751d5917bae0ba2c07e539c64615aeae97f22081a",
  "chromium/chrome:stripes": "900x900:614ed590e0679b54fbe023cad33f11062c6754075bbf326439df0e47986a3568",
- "chromium/chrome:full-objects": "675x675:5b649542cbe391529ae3dee46423f35c5be6c94470b801165d1ac6c7c12b6bcb",
+ "chromium/chrome:full-objects": "675x675:bcf0f890d4b1c443f636220ef6b92f7145c648bb32277dc45ba574cda6b91d47",
  "chromium/chrome:multi-photo": "1012x675:934a2eaa528b641e3e5c2f9959b8d2d9efecfdd3369c06a29f360471705cae80",
- "chromium/chrome:layout-two-pages#1": "2824x5020:0a3fe66c8386975978bda71e1a7b69b37e7d2294e9c077c92099647f16cb1047",
+ "chromium/chrome:layout-two-pages#1": "2824x5020:3e029630a33d1d3643840750d874f5722457286e577ecde1a80f2529aaa65955",
  "chromium/chrome:layout-two-pages#2": "2824x5020:ba151eee1a1693b05c7c9c0dbb460d1e99da785bb4a621218c7c3077453d5873",
- "chromium/chrome:layout-floating-photo#1": "2824x5020:f5eecee010e88bd3c3cc2834531d034946050ff7ea1473b066f5fcccb3b1738b",
+ "chromium/chrome:layout-floating-photo#1": "2824x5020:cd28c18cb2a604744ab847fd4491c392aca7ded9af8a4692869bd00047e71970",
  "chromium/chrome:layout-floating-photo#2": "2824x5020:ba151eee1a1693b05c7c9c0dbb460d1e99da785bb4a621218c7c3077453d5873"
 }

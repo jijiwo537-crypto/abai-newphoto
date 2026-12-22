@@ -13,7 +13,7 @@ export const plainTextBox = (o: any, force = false): { w: number; h: number } | 
   if (typeof document === 'undefined') return null;
   const fam = o.fontFamily || DEFAULT_FONT, size = o.size || 40;
   const font = `${o.italic ? 'italic ' : ''}${o.bold ? 800 : 400} ${size}px ${fontStack(fam)}`;
-  if (!force && (document as any).fonts?.check && !(document as any).fonts.check(font)) return null;
+  if (!force && (document as any).fonts?.check && !(document as any).fonts.check(font, o.text || ' ')) return null;   // 用這段字本身問（中文字體拆成很多小份）
   // 量字用的畫布重複使用（捏合時每一格都會量一次）
   const g = plainTextMeasure || (plainTextMeasure = document.createElement('canvas').getContext('2d'));
   if (!g) return null;

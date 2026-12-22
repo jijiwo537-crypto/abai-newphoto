@@ -1,4 +1,5 @@
 import { registerTrim } from './memoryPressure';
+import { onFontForgotten } from './fontForget';
 /* 文字縮放時的「抖動」：fillText 在不同的縮放倍率下，瀏覽器（尤其 Safari）
    會依「實際顯示字級」重新 hint 字形、把每個字的位置各自吸到像素格上。
    倍率一路連續改變時，每個字吸附的那一格各不相同，整串字就在相鄰像素間跳。
@@ -45,6 +46,13 @@ const fontReady = (font: string) => {
   if (ok) readyFonts.add(font);
   return ok;
 };
+
+/* 字體的樣式表真的到了：之前問到的「可以」、畫好的點陣都可能是系統字，丟掉重來（見 utils/fontForget） */
+onFontForgotten(mine => {
+  for (const k of [...readyFonts]) if (mine(k)) readyFonts.delete(k);
+  for (const [k, e] of [...cache]) if (mine(k)) { cache.delete(k); totalPx -= e.px; e.canvas.width = e.canvas.height = 1; }
+  for (const [k, g] of [...glowCache]) if (mine(k)) { glowCache.delete(k); glowPx -= g.px; for (const c of g.layers) c.width = c.height = 1; }
+});
 
 export const textReady = (font: string, text: string) => {
   const key = font + '\u0002' + text;

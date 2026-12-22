@@ -31,10 +31,8 @@ const VARIANTS = { 'layout-two-pages': '', 'layout-floating-photo': '?float' };
       }
       return { pages };
     }).catch(e => ({ error: String(e) }));
-    let r = await shoot();
-    /* 偶爾第一次匯出時某頁還沒畫完（時序）：不一致就同一頁再匯出一次，兩次都不同才算失敗；重試一律印出來 */
-    const same = rr => !rr.error && rr.pages.every((pg, i) => golden[`${engine}:${name}#${i + 1}`] === `${pg.w}x${pg.h}:${pg.hash}`);
-    if (!update && !same(r)) { /* 剛啟動的開發伺服器第一次載入時字型／模組還在準備：整頁重新載入再匯出 */ await p.reload(); await p.waitForFunction(() => window.__abaiLayoutExportProbe, null, { timeout: 60000 }).catch(() => {}); await p.waitForTimeout(5000); const r2 = await shoot(); console.log(`  ⚠ ${name} 第一次跟標準答案不同，整頁重新載入再匯出：${same(r2) ? '第二次相同（時序，不算失敗）' : '第二次仍不同'}`); r = r2; }
+    /* 剛開啟就匯出，第一次就要對（使用者也是這樣用）。以前不同會重新載入再比一次，把「字型還沒到就量字」的問題蓋掉了 */
+    const r = await shoot();
     if (r.error) { failed++; console.log(`✗ ${name}：${r.error}`); await p.close(); continue; }
     r.pages.forEach((pg, i) => {
       const key = `${engine}:${name}#${i + 1}`, val = `${pg.w}x${pg.h}:${pg.hash}`, want = golden[key];

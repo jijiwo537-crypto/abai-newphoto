@@ -652,7 +652,8 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     /// 第十六輪：兩張原尺寸截圖比清晰度。每 48×48 像素一塊算細節量（拉普拉斯平均），只看有紋理的塊，回傳 a÷b 的中位數（1＝一樣清楚、<1＝a 比較糊）。
-    /// 用中位數：選取框、把手那幾塊不會影響結果
+    /// 用中位數：選取框、把手那幾塊不會影響結果。
+    /// 12/22：另外量「整張錯開幾個像素」（dx、dy；−3～3）：把 b 挪一挪，挪到哪裡跟 a 最像。要比不挪明顯更像（差少三成以上）才算真的錯開，沒紋理的畫面不會誤報
     @objc func screenSharp(_ call: CAPPluginCall) {
         guard let a = call.getString("a"), let b = call.getString("b") else { call.reject("缺 a／b"); return }
         DispatchQueue.main.async {
@@ -673,9 +674,28 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
                 let da = detail(A.px), db = detail(B.px)
                 let r = zip(da, db).filter { max($0, $1) > 1.2 }.map { $0 / max(0.01, $1) }.sorted()
-                call.resolve(["ratio": r.isEmpty ? 0 : r[r.count / 2], "tiles": r.count, "all": da.count])
+                let sh = Self.wholeShift(A.px, B.px, w, h)
+                call.resolve(["ratio": r.isEmpty ? 0 : r[r.count / 2], "tiles": r.count, "all": da.count, "dx": sh.dx, "dy": sh.dy, "gain": sh.gain, "mean": sh.mean])
             }
         }
+    }
+
+    /// 兩張同尺寸截圖整張錯開幾個像素。回傳 b 相對 a 的位移、挪過去後差少了幾成、不挪的平均差（亮度 0～255）
+    static func wholeShift(_ a: [UInt8], _ b: [UInt8], _ w: Int, _ h: Int, reach R: Int = 3) -> (dx: Int, dy: Int, gain: Double, mean: Double) {
+        guard w > 4 * R + 8, h > 4 * R + 8 else { return (0, 0, 0, 0) }
+        func lum(_ g: [UInt8]) -> [Int32] { var o = [Int32](repeating: 0, count: w * h); g.withUnsafeBufferPointer { p in for i in 0..<(w * h) { o[i] = (Int32(p[i * 4]) * 54 + Int32(p[i * 4 + 1]) * 183 + Int32(p[i * 4 + 2]) * 19) >> 8 } }; return o }
+        let la = lum(a), lb = lum(b)
+        func diff(_ dx: Int, _ dy: Int) -> Double {
+            la.withUnsafeBufferPointer { p in lb.withUnsafeBufferPointer { q in
+                var s: Int64 = 0, n: Int64 = 0
+                for y in stride(from: R, to: h - R, by: 2) { for x in stride(from: R, to: w - R, by: 2) { s += Int64(abs(p[y * w + x] - q[(y + dy) * w + x + dx])); n += 1 } }
+                return Double(s) / Double(max(1, n))
+            } }
+        }
+        let zero = diff(0, 0); var best = (dx: 0, dy: 0, v: zero)
+        for dy in -R...R { for dx in -R...R where dx != 0 || dy != 0 { let v = diff(dx, dy); if v < best.v { best = (dx, dy, v) } } }
+        let gain = zero > 0.4 ? 1 - best.v / zero : 0
+        return gain >= 0.3 ? (best.dx, best.dy, gain, zero) : (0, 0, gain, zero)
     }
 
     @objc func screenDiff(_ call: CAPPluginCall) {
@@ -813,11 +833,11 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve(["scenario": s])
     }
 
-    /// makePhoto({ w, h, i, png }) → { path }：測試用的大照片直接在原生做（跟從相簿選的照片一樣是原生檔），
+    /// makePhoto({ w, h, i, png, heic, detail }) → { path }：heic＝存成 HEIC（iPhone 相機的格式）、detail＝加很多細線和小點（比清晰度、量位移要有紋理）。測試用的大照片直接在原生做（跟從相簿選的照片一樣是原生檔），
     /// 不在網頁開一張幾千萬像素的畫布（那樣網頁程序自己就會被 iOS 關掉，測到的是測試本身的問題）
     @objc func makePhoto(_ call: CAPPluginCall) {
         let w = max(16, call.getInt("w") ?? 1600), h = max(16, call.getInt("h") ?? 1200), i = call.getInt("i") ?? 0
-        let png = call.getBool("png") ?? false
+        let png = call.getBool("png") ?? false, heic = call.getBool("heic") ?? false, detail = call.getBool("detail") ?? false
         DispatchQueue.global(qos: .userInitiated).async {
             autoreleasepool {
                 let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = !png
@@ -833,6 +853,21 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                         UIColor(hue: CGFloat((i * 70 + k * 17) % 360) / 360, saturation: 0.6, brightness: CGFloat(30 + k % 50) / 100, alpha: 0.35).setFill()
                         cg.fill(CGRect(x: (k * 397) % w, y: (k * 613) % h, width: w / 25, height: h / 25))
                     }
+                    if detail {
+                        var seed: UInt64 = 20261222 &+ UInt64(i); func rnd() -> CGFloat { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return CGFloat((seed >> 33) & 0xffff) / 65535 }
+                        for k in 0..<9000 {
+                            let x = rnd() * CGFloat(w), y = rnd() * CGFloat(h), t = rnd() * 6.283, l = 12 + rnd() * 110
+                            cg.setStrokeColor(UIColor(hue: rnd(), saturation: 0.15 + rnd() * 0.5, brightness: k % 2 == 0 ? 0.08 + rnd() * 0.25 : 0.7 + rnd() * 0.3, alpha: 0.75).cgColor)
+                            cg.setLineWidth(1.5 + rnd() * 5); cg.move(to: CGPoint(x: x, y: y)); cg.addLine(to: CGPoint(x: x + cos(t) * l, y: y + sin(t) * l)); cg.strokePath()
+                        }
+                    }
+                }
+                if heic {
+                    let url = ABAIImageCore.newFileURL(ext: "heic")
+                    guard let cg = img.cgImage, let d = CGImageDestinationCreateWithURL(url as CFURL, "public.heic" as CFString, 1, nil) else { call.reject("做不出 HEIC"); return }
+                    CGImageDestinationAddImage(d, cg, [kCGImageDestinationLossyCompressionQuality: 0.95] as CFDictionary)
+                    if CGImageDestinationFinalize(d) { call.resolve(["path": url.path]) } else { call.reject("HEIC 寫檔失敗") }
+                    return
                 }
                 guard let data = png ? img.pngData() : img.jpegData(compressionQuality: 0.9) else { call.reject("做不出測試照片"); return }
                 let url = ABAIImageCore.newFileURL(ext: png ? "png" : "jpg")
