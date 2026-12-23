@@ -101,3 +101,48 @@ test('舊圖過期或離開後不重算，只有目前圖片的背景運算失�
   assert.equal(warn.mock.callCount(), 1);
   releaseDotArtWorkers();
 });
+
+test('快速換三張圖，略過仍在排隊的舊圖，不中斷正在執行的模型', async t => {
+  const saved = [globalThis.Worker, globalThis.OffscreenCanvas, globalThis.location];
+  t.after(() => { [globalThis.Worker, globalThis.OffscreenCanvas, globalThis.location] = saved; });
+  const { DotArtSession, releaseDotArtWorkers } = await loadDotArt();
+  const sent = [];
+  globalThis.location = { href: 'https://localhost/' };
+  globalThis.OffscreenCanvas = class {
+    getContext() {
+      return { createImageData: () => ({ data: new Uint8ClampedArray(4) }), putImageData() {} };
+    }
+  };
+  globalThis.Worker = class {
+    postMessage(m) {
+      if (m.type === 'run') sent.push({ width: m.width, finish: () => this.onmessage({
+        data: { id: m.id, ok: true, width: 1, height: 1, data: new Float32Array([0.75]) },
+      }) });
+      if (m.type === 'dispose') queueMicrotask(() => this.onmessage({ data: { id: -1 } }));
+    }
+    terminate() {}
+  };
+  const reads = [];
+  const start = width => {
+    const session = new DotArtSession({ width, height: 1, getContext() {
+      return { getImageData() { reads.push(width); return { data: new Uint8ClampedArray(width * 4) }; } };
+    } });
+    return { session, done: session.prepare() };
+  };
+  const a = start(4);
+  a.session.dispose();
+  const b = start(8);
+  b.session.dispose();
+  const c = start(12);
+  await new Promise(r => setImmediate(r));
+  const submitted = sent.map(m => m.width);
+  sent[0].finish();
+  await new Promise(r => setImmediate(r));
+  for (const job of sent.slice(1)) job.finish();
+  await Promise.all([a.done, b.done, c.done]);
+  releaseDotArtWorkers();
+  assert.deepEqual(submitted, [4]);
+  assert.deepEqual(sent.map(m => m.width), [4, 12]);
+  assert.deepEqual(reads, [4, 12]);
+  assert.deepEqual([a, b, c].map(x => x.session.modelReady), [false, false, true]);
+});

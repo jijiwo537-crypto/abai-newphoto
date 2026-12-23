@@ -65,6 +65,9 @@ function finishPrepared(bmp: ImageBitmap): HTMLCanvasElement {
    試過 WebGPU：iPhone 上要多載一份較大的執行檔、模型要兩份（GPU 自我檢查用），
    768px 的中間結果在 GPU 上又要好幾百 MB —— Safari 會直接把整個分頁關掉（導入圖片就崩潰），所以拿掉。 */
 let worker: Worker | null = null, seq = 0;
+// ONNX 一次只處理一張。等到前張跑完再讀像素，期間被換掉的照片就不用送進模型。
+let preparing: Promise<Cvs> | null = null;
+let modelGeneration = 0;
 type Request = { owner: Worker; res: (v: any) => void; rej: (e: any) => void };
 const pending = new Map<number, Request>();
 function rejectWorker(requests: Map<number, Request>, owner: Worker, error: unknown) {
@@ -98,6 +101,7 @@ const call = (msg: any) => new Promise<any>((res, rej) => {
  *  下次再打開點陣工具會自動重新建立。 */
 export function releaseDotArtWorkers() {
   const w = worker, ls = lineStage;
+  modelGeneration++; preparing = null;
   worker = null; lineStage = undefined; lsOwner = null;
   /* 不在運算中途硬關：手上的工作做完、模型先自己釋放，再結束執行緒。
      結果已經沒人要了，回來的訊息直接丟掉 */
@@ -252,10 +256,21 @@ export class DotArtSession {
   /** 背景跑線稿模型（第一次比較久） */
   async prepare() {
     const { signal } = this.lifetime;
-    if (signal.aborted) return;
-    try { await lineArt(this.src, signal); }
-    catch (error) { if (!signal.aborted) throw error; return; }
-    if (!signal.aborted) this.modelReady = true;
+    const generation = modelGeneration;
+    const current = () => !signal.aborted && generation === modelGeneration;
+    while (preparing && current()) {
+      try { await preparing; } catch { /* 前張失敗不影響這張 */ }
+    }
+    if (!current()) return;
+    const job = preparing = lineArt(this.src, signal);
+    try {
+      await job;
+      if (current()) this.modelReady = true;
+    } catch (error) {
+      if (current()) throw error;
+    } finally {
+      if (preparing === job) preparing = null;
+    }
   }
   private baseCanvas() { if (!this.base) this.base = stretchContrast(this.src); return this.base; }
   private async preFor(lines: number) {
