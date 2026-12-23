@@ -126,12 +126,14 @@ export function releaseDotArtWorkers() {
 export const warmLineArtModel = () => call({ type: 'warm' }).catch(() => {});
 
 const lineArtCache = new WeakMap<Cvs, Cvs>();
-async function lineArt(src: Cvs): Promise<Cvs> {
+async function lineArt(src: Cvs, signal?: AbortSignal): Promise<Cvs> {
   const hit = lineArtCache.get(src); if (hit) return hit;
   const w = src.width, h = src.height, px = ctx2d(src).getImageData(0, 0, w, h).data, plane = w * h;
   const input = new Float32Array(plane * 3);
   for (let i = 0, p = 0; p < plane; i += 4, p++) { input[p] = px[i] / 255; input[plane + p] = px[i + 1] / 255; input[2 * plane + p] = px[i + 2] / 255; }
   const out = await call({ type: 'run', data: input, width: w, height: h });
+  // 換圖後即使模型才回來，也不再把浮點陣列轉成主畫面的像素。
+  if (signal?.aborted) throw new DOMException('dot art closed', 'AbortError');
   (globalThis as any).__dotArtTiming = { wait: out.waitMs, run: out.runMs, ep: out.ep, w, h };
   const ow = out.width, oh = out.height, v = out.data as Float32Array;
   const c = canvas(ow, oh), g = ctx2d(c), img = g.createImageData(ow, oh), d = img.data;
@@ -238,9 +240,23 @@ export class DotArtSession {
   private useWorker = true;
   private sentBase: Promise<void> | null = null;
   private sentLa: Promise<void> | null = null;
+  private readonly lifetime = new AbortController();
   constructor(readonly src: Cvs) {}
+  /** 換圖立刻作廢，不必等下一張解碼和模型完成才轉交 Worker。 */
+  dispose() {
+    this.lifetime.abort();
+    if (lsOwner === this) lsOwner = null;
+    if (this.curveRun) this.curveRun.cancel = true;
+    this.onCurve = null;
+  }
   /** 背景跑線稿模型（第一次比較久） */
-  async prepare() { await lineArt(this.src); this.modelReady = true; }
+  async prepare() {
+    const { signal } = this.lifetime;
+    if (signal.aborted) return;
+    try { await lineArt(this.src, signal); }
+    catch (error) { if (!signal.aborted) throw error; return; }
+    if (!signal.aborted) this.modelReady = true;
+  }
   private baseCanvas() { if (!this.base) this.base = stretchContrast(this.src); return this.base; }
   private async preFor(lines: number) {
     let c = this.pre.get(lines);
@@ -251,7 +267,6 @@ export class DotArtSession {
     } else { this.pre.delete(lines); this.pre.set(lines, c); }   // 最近用的排到最後
     return c;
   }
-  /** 線稿版在背景執行緒算出整張的點字；不能用時回 null（改在主畫面算） */
   /** 明暗對照表算好時叫這個（畫面拿去換算滑桿位置） */
   onCurve: CurveListener | null = null;
   private curveKeys = new Set<string>();
@@ -287,12 +302,13 @@ export class DotArtSession {
     };
     setTimeout(step, 500);   // 停手一下才開始（拖數量、輪廓時每一格都會換一份，邊拖邊算會卡）
   }
-  private async lineInWorker(s: DotArtSettings, level: number): Promise<{ full: string[] } | null> {
+  /** null 才需要主執行緒接手。失效的工作連空白結果都不應該寫進快取。 */
+  private async lineInWorker(s: DotArtSettings, level: number): Promise<{ full: string[] } | 'stale' | null> {
     if (!this.useWorker || !lineStageWorker()) return null;
+    if (lsOwner !== this) { stageRevision++; lsOwner = this; this.sentBase = null; this.sentLa = null; }
+    const revision = stageRevision;
+    const current = () => lsOwner === this && revision === stageRevision;
     try {
-      if (lsOwner !== this) { stageRevision++; lsOwner = this; this.sentBase = null; this.sentLa = null; }
-      const revision = stageRevision;
-      const current = () => lsOwner === this && revision === stageRevision;
       // 換圖或離開時，舊的 createImageBitmap 可能還在解碼。絕不能用它重設下一張的工作區。
       const send = (bitmap: ImageBitmap, base: boolean) => {
         if (!current()) { bitmap.close(); return; }
@@ -300,38 +316,47 @@ export class DotArtSession {
       };
       if (!this.sentBase) this.sentBase = createImageBitmap(this.baseCanvas()).then(b => send(b, true));
       await this.sentBase;
-      if (!current()) return null;
+      if (!current()) return 'stale';
       if (s.lines > 0) {
         if (!this.sentLa) this.sentLa = lineArt(this.src).then(la => createImageBitmap(la)).then(b => send(b, false));
         await this.sentLa;
       }
-      if (!current()) return null;
+      if (!current()) return 'stale';
       const r = await lsCall({ type: 'render', lines: s.lines, thicken: s.thicken, level, width: s.width });
-      return r.skipped ? null : { full: r.full };
-    } catch (e) { console.warn('dot art worker → main thread', e); this.useWorker = false; return null; }
+      return !current() || r.skipped ? 'stale' : { full: r.full };
+    } catch (e) {
+      if (!current()) return 'stale';
+      console.warn('dot art worker → main thread', e);
+      this.useWorker = false;
+      return null;
+    }
   }
   async render(kind: 'line' | 'shade', s0: DotArtSettings): Promise<DotArtFrame | null> { return (await this.renderWithCurve(kind, s0)).frame; }
   /** 算好的成品（同一張照片、同樣設定）：線稿／陰影來回切、滑桿拖回原處時直接拿，不重算 */
   private frames = new Map<string, DotArtRender>();
   /** prewarm＝閒下來時先算好另一種（不去動明暗對照表的排程） */
   async renderWithCurve(kind: 'line' | 'shade', s0: DotArtSettings, prewarm = false): Promise<DotArtRender> {
+    if (this.lifetime.signal.aborted) return { frame: null };
     const s = this.modelReady ? s0 : { ...s0, lines: 0 };
     const fk = `${kind}|${s.lines}|${s.thicken}|${s.width}|${kind === 'line' ? Math.round(255 * (1 - (s.threshold || 0.5))) : s.threshold}`;
     const hit = this.frames.get(fk);
     if (hit) { this.frames.delete(fk); this.frames.set(fk, hit); return hit; }
     const r = await this.compute(kind, s, prewarm);
+    if (!r || this.lifetime.signal.aborted) return { frame: null };
     this.frames.set(fk, r);
     while (this.frames.size > 64) this.frames.delete(this.frames.keys().next().value as string);
     return r;
   }
-  private async compute(kind: 'line' | 'shade', s: DotArtSettings, prewarm: boolean): Promise<DotArtRender> {
+  private async compute(kind: 'line' | 'shade', s: DotArtSettings, prewarm: boolean): Promise<DotArtRender | null> {
     let full: string[] | null = null;
     if (kind === 'line') {
       const level = Math.round(255 * (1 - (s.threshold || 0.5))), ek = `${s.lines}|${s.thicken}`, key = `${ek}|${level}`;
       const w = await this.lineInWorker(s, level);
+      if (w === 'stale' || this.lifetime.signal.aborted) return null;
       if (w) full = w.full;
       if (!full) {
         const pre = await this.preFor(s.lines);
+        if (this.lifetime.signal.aborted) return null;
         let c = this.line.get(key);
         if (!c) {
           let e = this.eroded.get(ek);
@@ -345,6 +370,7 @@ export class DotArtSession {
       }
     } else {
       const pre = await this.preFor(s.lines);
+      if (this.lifetime.signal.aborted) return null;
       full = toBraille(ditherAt(pre, s.width, 2 * s.threshold), 128, s.width);
       if (!prewarm) this.sampleCurve('shade', s);
     }

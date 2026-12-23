@@ -338,6 +338,7 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
   const open = useCallback(async (file: File) => {
     // 換圖即讓舊解碼、模型及背景預算失效，不讓前一張覆蓋新選擇。
     const id = ++openId.current;
+    session.current?.dispose();
     session.current = null;
     setStatus('loading'); setFrame(null); setModelReady(false); setRendered(false);
     edits.current.clear(); undoStack.current = []; redoStack.current = []; if (setTx.current) { clearTimeout(setTx.current.timer); setTx.current = null; } setHistTick(t => t + 1);
@@ -362,7 +363,8 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
   /* 離開時把大塊記憶體馬上還回去：線稿模型的背景執行緒、光暈的暫存陣列、畫面上的畫布點陣。
      不這樣做的話它們會一直留到系統回收，接著打開藝術效果時 iPhone 可能因為記憶體不夠直接把 App 收掉重開。 */
   useEffect(() => () => {
-    ++openId.current; openedFile.current = null; session.current = null;
+    ++openId.current; openedFile.current = null;
+    session.current?.dispose(); session.current = null;
     releaseDotArtWorkers();
     glowMem = null;
     for (const c of [cvs.current, glowCvs.current]) if (c) { c.width = 0; c.height = 0; }
