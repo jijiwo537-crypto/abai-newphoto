@@ -1763,20 +1763,30 @@ async function scenarioPro(run: string) {
     const rest = async () => { for (let i = 0; i < 3; i++) await new Promise(res => requestAnimationFrame(res)); await sleep(90); };
     await rest(); const on = await grab('on'); svg.style.visibility = 'hidden';
     let off: typeof on; try { await rest(); off = await grab('off'); } finally { svg.style.visibility = ''; frame.style.stroke = ownStroke; }
-    const wide: number[] = [], got: string[] = [], shape: string[] = []; let fuzz = 0;
-    sides.forEach(([s], i) => { const A = on[i], Z = off[i], up = s === '左' || s === '右', N = up ? A.w : A.h, M = up ? A.h : A.w, prof: number[] = [];
+    /* 12/23 對照組：在同一個地方放一條一定對齊像素的線（同樣粗、同樣顏色），用同一個方法截。截圖本身會不會糊，看這條就知道 */
+    let refOn: typeof on = [];
+    { const d = devicePixelRatio, wpx = Math.max(1, Math.round((parseFloat(getComputedStyle(frame).strokeWidth) || 1) * d)), els: HTMLElement[] = [];
+      for (const [s, box] of sides) { const up = s === '左' || s === '右', c = s === '左' ? r.left : s === '右' ? r.right : s === '上' ? r.top : r.bottom, at = Math.round(c * d - wpx / 2) / d;
+        const e = document.createElement('div'); e.style.cssText = `position:fixed;z-index:2147483647;pointer-events:none;background:rgb(255,0,255);${up ? `left:${at}px;width:${wpx / d}px;top:${box.y}px;height:${box.h}px` : `top:${at}px;height:${wpx / d}px;left:${box.x}px;width:${box.w}px`}`; document.body.appendChild(e); els.push(e); }
+      svg.style.visibility = 'hidden';
+      try { await rest(); refOn = await grab('ref'); } finally { els.forEach(e => e.remove()); svg.style.visibility = ''; } }
+    const wide: number[] = [], got: string[] = [], shape: string[] = [], refShape: string[] = []; let fuzz = 0, worse = 0;
+    const profOf = (i: number, A: typeof on[number]) => { const s = sides[i][0], Z = off[i], up = s === '左' || s === '右', N = up ? A.w : A.h, M = up ? A.h : A.w, prof: number[] = [];
       for (let j = 0; j < N; j++) { const c: number[] = [];
         for (let m = 0; m < M; m++) { const k = (up ? m * A.w + j : j * A.w + m) * 4; let ab = 0, bb = 0;
           for (let q = 0; q < 3; q++) { const d = ink[q] - Z.a[k + q]; ab += (A.a[k + q] - Z.a[k + q]) * d; bb += d * d; }
           if (bb > 3600) c.push(ab / bb); }   // 底下跟線幾乎同色的地方量不到
         c.sort((a, b) => a - b); prof.push(c.length > 8 ? c[Math.floor(c.length * .9)] : 0); }   // 虛線有一半是空的：取九成位，量到的是有線的那幾段
+      return prof; };
+    const blurOf = (p: number[]) => { const k = Math.max(...p); return k < .3 ? NaN : Math.max(...p.map(v => Math.min(v / k, 1 - v / k))); };
+    sides.forEach(([s], i) => { const prof = profOf(i, on[i]), ref = refOn[i] ? profOf(i, refOn[i]) : [];
       const peak = Math.max(...prof); if (peak < .3) return;   // 這一邊被上層的照片蓋住，或底下太白
       const p = prof.map(v => v / peak), n = p.filter(v => v > .5).length; wide.push(n); got.push(`${s} ${n}`); shape.push(`${s}[${prof.filter(v => v > .02).map(v => Math.round(v * 100)).join(',')}]`);
-      p.forEach(v => { fuzz = Math.max(fuzz, Math.min(v, 1 - v)); }); });
+      const own = blurOf(prof), base = ref.length ? blurOf(ref) : NaN; fuzz = Math.max(fuzz, own); worse = Math.max(worse, own - (base >= 0 ? base : 0)); refShape.push(`${s}[${ref.filter(v => v > .02).map(v => Math.round(v * 100)).join(',')}]`); });
     if (wide.length < 2) { lines.push(`（${label}：看得到的邊不夠，量到 ${got.join('、') || '0 邊'}）`); return true; }
-    const good = new Set(wide).size === 1 && fuzz < .2;
-    lines.push(`${good ? '✓' : '✗'} 選取框四邊一樣粗、不糊（${label}）：${got.join('、')} 像素，糊邊 ${(fuzz * 100).toFixed(0)}%（要 20% 以下）`);
-    if (!good) { const d = devicePixelRatio, q = frame.getBoundingClientRect(), v = svg.getBoundingClientRect(), n = (x: number) => (x * d).toFixed(2); lines.push(`（框線每個像素的濃度 ${shape.join(' ')}；框在第 ${n(q.left)},${n(q.top)}～${n(q.right)},${n(q.bottom)} 像素、圖層在 ${n(v.left)},${n(v.top)}）`); }
+    const good = new Set(wide).size === 1 && (fuzz < .2 || worse < .06);   // 跟一定對齊的對照線一樣利，就是截圖造成的、不是框糊
+    lines.push(`${good ? '✓' : '✗'} 選取框四邊一樣粗、不糊（${label}）：${got.join('、')} 像素，糊邊 ${(fuzz * 100).toFixed(0)}%（要 20% 以下）、比對照線多 ${(worse * 100).toFixed(0)}%`);
+    if (fuzz >= .2) { const d = devicePixelRatio, q = frame.getBoundingClientRect(), v = svg.getBoundingClientRect(), n = (x: number) => (x * d).toFixed(2); lines.push(`（框線每個像素的濃度 ${shape.join(' ')}；對照線 ${refShape.join(' ')}；框在第 ${n(q.left)},${n(q.top)}～${n(q.right)},${n(q.bottom)} 像素、圖層在 ${n(v.left)},${n(v.top)}）`); }
     return good;
   };
   /* 12/9 逐格錄影檢查（使用者實測：放大縮小照片被裁掉、拖滑桿照片閃一下消失、滑桿順但畫面不跟）：
@@ -3578,7 +3588,7 @@ async function scenarioPro(run: string) {
           const t0 = performance.now(); await sleep(300); if (!nat) { await sleep(900); return true; }
           while (performance.now() - t0 < 15000 && !(state()?.ready && state().drawn >= state().gen && !g.__abaiLayerWhy)) await sleep(50);
           const good = state()?.ready && state().drawn >= state().gen && !g.__abaiLayerWhy;
-          if (!good) bad(`${what}：原生沒有接手（${g.__abaiLayerWhy || state()?.lastError || '15 秒內沒畫好'}）`);
+          if (!good) bad(`${what}：原生沒有接手（原生錯誤：${state()?.lastError || '沒有回報'}；${String(g.__abaiLayerWhy || '15 秒內沒畫好').slice(0, 60)}）`);
           return !!good;
         };
         const card = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-fx-card="${id}"]`)].find(c => c.getBoundingClientRect().height > 0);
