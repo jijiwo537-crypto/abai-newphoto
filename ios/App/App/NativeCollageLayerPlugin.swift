@@ -680,6 +680,25 @@ final class FilmBox { var cg: CGImage? }
         guard slideOnLayer else { return }
         slideOnLayer = false; layer.removeAnimation(forKey: "abaiSlide"); clipMask?.removeAnimation(forKey: "abaiSlide")
     }
+    /* 12/24 真螢幕錄影：換上不同大小的新畫面時，照片偶爾比位移晚一格到（上層圖、裁切都對，只有照片那層錯一格）。
+       蘋果的「同一個交易一起上屏」並不保證準時 → 過場到定位後，先蓋一張跟螢幕上一模一樣的截圖，底下換好、過幾格再拿掉 */
+    private var cover: UIView?
+    var coverNext = false
+    /// 換好（或確定不用換）時呼叫一次
+    var onSwapped: (() -> Void)?
+    func hideCover() { cover?.removeFromSuperview(); cover = nil }
+    private func showCover() -> Bool {
+        guard let sup = superview, window != nil, !isHidden, let c = snapshotView(afterScreenUpdates: false) else { return false }
+        hideCover()
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        c.isUserInteractionEnabled = false; c.bounds = bounds; c.center = center; c.transform = transform
+        if let m = clipMask, layer.mask === m { let k = CAShapeLayer(); k.frame = m.frame; k.path = m.path; c.layer.mask = k }
+        sup.insertSubview(c, aboveSubview: self); cover = c
+        CATransaction.commit()
+        Self.dbgInc("cover")
+        return true
+    }
+    private func swapFinished() { let f = onSwapped; onSwapped = nil; f?() }
     static var lastComp = ""
     static var snapCount = 0   // 底圖拍了幾次（不分錄影與否，測試報告看得到）
     /// 這張要畫的位置跟螢幕上那張不同（差超過 0.25 點）→ 要跟位移同一交易上屏
@@ -1592,7 +1611,7 @@ final class FilmBox { var cg: CGImage? }
                     DispatchQueue.main.async { [weak self] in self?.pendingSoloFrames -= 1 }
                 }
             } else if viaTxn { buffer.waitUntilScheduled() }
-            DispatchQueue.main.async {
+            let land = {
                 guard let self = self else { return }
                 if viaTxn {
                     /* 同一個畫面交易：換上新畫好的這張＋把它對到網頁「現在」的位置（捏合還在動就留剩下的位移，停了就歸零） */
@@ -1612,6 +1631,21 @@ final class FilmBox { var cg: CGImage? }
                 self.inFlight -= 1; Self.dbgInc("done"); if whole != nil { self.seriesFails = 0 }
                 if err.isEmpty { self.lastDrawReady = isReady } else { self.lastDrawReady = false; self.onError?(gen, err) }
                 if self.redrawAfterFlight { self.redrawAfterFlight = false; self.setNeedsDisplay() }
+            }
+            DispatchQueue.main.async {
+                guard let self = self, self.coverNext else { land(); return }
+                if !self.frameCanvasDiffers(frameCanvas), self.frameCanvasDiffers(self.sceneRect ?? self.canvasRect) { land(); return }   // 這張還是舊版面的：等新版面那張
+                self.coverNext = false
+                guard viaTxn, self.anim == nil, self.frameCanvasDiffers(frameCanvas), self.showCover() else { land(); self.swapFinished(); return }
+                let mine = self.cover
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0 / 60) { [weak self] in   // 截圖先上屏，再換底下的
+                    land()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4.0 / 60) { [weak self] in
+                        guard let self = self else { return }
+                        if self.cover === mine { self.hideCover() }
+                        self.swapFinished()
+                    }
+                }
             }
         }
         let c = (CACurrentMediaTime() - drawStart) * 1000
@@ -2346,17 +2380,15 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         /* 上一段還沒跑完又切頁：從螢幕上現在的位置接著走 */
         if let old = slide, let r = v.sceneRect { s.from = slideRect(old, r); s.begin = nil; stopSlide(); slideDone(old.id, "next") }
         gesture = nil; spring?.invalidate(); spring = nil; springFinish = nil; awaitJS = nil
+        v.hideCover(); v.coverNext = false; v.onSwapped?(); v.onSwapped = nil
         slide = s; stat("slides")
         if !v.overlayLayer.isHidden && v.overlayLayer.contents != nil { DispatchQueue.main.async { [weak self] in self?.runSlide() } }
         /* 上層圖一直沒來（不該發生）：1 秒後直接到定位，畫面不會卡在起點 */
         let id = s.id
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in if let w = self?.slide, w.id == id, w.begin == nil { self?.finishSlide("timeout") } }
     }
-    /// 過場中要不要先留著原本那張：還沒開始走（畫面釘在起點）一定留；開始後只有縮小時留到定位
-    private func slideHolds(_ v: ABAICollageLayerView) -> Bool {
-        guard let s = slide, let shown = v.shownCanvas else { return false }
-        return s.begin == nil || shown.width - 0.5 > (v.sceneRect?.width ?? .infinity)
-    }
+    /// 過場全程留著原本那張，到定位才換（移動中換畫面會有一格對不上）
+    private func slideHolds(_ v: ABAICollageLayerView) -> Bool { slide != nil && v.shownCanvas != nil }
     private func runSlide() {
         guard var s = slide, s.begin == nil, let v = view else { return }
         s.begin = CACurrentMediaTime(); slide = s
@@ -2364,8 +2396,6 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         v.applyCompositor(from: v.shownCanvas, to: v.shownCanvas)
         if v.slideRun != nil { stat("slideRuns") }
         let id = s.id
-        /* 走了兩格之後才換上新大小的畫面：那時位移和畫面已經綁在一起上屏 */
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0 / 60) { [weak self] in if let self = self, self.slide?.id == id, let v = self.view { v.holdDraw = self.slideHolds(v) } }
         /* 專業測試：走到一半時，系統動畫算出來的位置跟該在的位置差幾點 */
         DispatchQueue.main.asyncAfter(deadline: .now() + s.dur / 2) { [weak self] in
             guard let self = self, let w = self.slide, w.id == id, let v = self.view, let to = v.sceneRect, let f = v.shownCanvas, let p = v.layer.presentation() else { return }
@@ -2380,12 +2410,19 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private func finishSlide(_ why: String) {
         guard let s = slide else { return }
         if let b = s.begin { stat("slideLateMs", Swift.max(0, (CACurrentMediaTime() - b - s.dur) * 1000), max: true) }   // 收尾晚了多久（這段時間畫面已經停在定位，不影響看到的）
-        stopSlide()
+        let landing = why.isEmpty && view?.holdDraw == true
+        slide = nil; view?.slideRun = nil
         if let v = view, fitOn, let c = camCfg {
             camNow = (c.k, c.tx, c.ty); v.camT = Self.camAffine(c.k, c.tx, c.ty, c)
             v.applyCompositor(from: v.shownCanvas, to: v.shownCanvas)
         }
-        slideDone(s.id, why)
+        guard landing, let v = view else { view?.holdDraw = false; slideDone(s.id, why); return }
+        /* 蓋著截圖換好底下的畫面，才告訴網頁「到定位了」；最多等 0.5 秒 */
+        let id = s.id; var told = false
+        let tell = { [weak self] in guard !told else { return }; told = true; self?.slideDone(id, why) }
+        v.onSwapped = tell; v.coverNext = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak v] in if !told { v?.coverNext = false; v?.onSwapped = nil; v?.hideCover(); tell() } }
+        v.holdDraw = false
     }
     private func slideDone(_ id: Int, _ why: String) { notifyListeners("slideEnd", data: ["id": id, "why": why]) }
     /// 這次兩指不是縮放整張（網頁在調選中的東西）：回到手指放上來之前的樣子
@@ -2402,6 +2439,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private func setCam(_ k: CGFloat, _ tx: CGFloat, _ ty: CGFloat) {
         camNow = (k, tx, ty)
         guard let v = view, let c = camCfg else { return }
+        v.hideCover()   // 手指已經在縮放：不能蓋著舊截圖
         v.camT = Self.camAffine(k, tx, ty, c)
         v.applyCompositor(from: v.shownCanvas, to: v.shownCanvas)
         stat("minK", Double(10 - k), max: true)
