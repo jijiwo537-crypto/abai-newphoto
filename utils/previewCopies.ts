@@ -51,6 +51,9 @@ let gestureActive = false;
 export const setPreviewGesture = (on: boolean) => { gestureActive = on; };
 export const previewGesture = () => gestureActive;
 
+/** 用完的照片立刻放掉解碼記憶體（一張 1200 萬像素約 48MB），不等系統哪天回收 */
+const drop = (im: HTMLImageElement | null | undefined) => { if (im) { im.onload = im.onerror = null; im.removeAttribute('src'); } };
+
 /** 原圖縮成長邊 target 的一份，回傳網址 */
 async function shrink(im: HTMLImageElement, target: number, type: string): Promise<string> {
   const { w, h } = fitLong(im.naturalWidth, im.naturalHeight, target);
@@ -80,10 +83,10 @@ export async function ensurePreviewCopy(url: string, type = ''): Promise<void> {
     }
     try {
       const im = await loadImg(url);
-      if (owner !== session) return;
+      if (owner !== session) { drop(im); return; }
       const w = im.naturalWidth, h = im.naturalHeight, long = Math.max(w, h);
       if (!long || long <= PREVIEW_LONG * 1.15) { copies.set(url, { small: null, smallLong: long, long, orig: im, origReady: true, origLoading: false, mid: null, midLong: 0, midLoading: false, type }); return; }
-      const small = await shrink(im, PREVIEW_LONG, type);
+      const small = await shrink(im, PREVIEW_LONG, type).finally(() => drop(im));
       if (owner !== session) { URL.revokeObjectURL(small); return; }
       copies.set(url, { small, smallLong: PREVIEW_LONG, long, orig: null, origReady: false, origLoading: false, mid: null, midLong: 0, midLoading: false, type });
     } catch {
@@ -123,7 +126,7 @@ export function previewSrc(url: string, need = 0): string {
       e.midLoading = true;
       const np = nativePathOf(url);
       (np ? nativeDownsample(np, PREVIEW_MID).then(r => { if (!r) throw new Error('native'); return r.url; })
-          : loadImg(url).then(im => shrink(im, PREVIEW_MID, e.type))).then(u => { if (copies.get(url) === e) { e.mid = u; e.midLong = PREVIEW_MID; bump(); } else URL.revokeObjectURL(u); })
+          : loadImg(url).then(im => shrink(im, PREVIEW_MID, e.type).finally(() => drop(im)))).then(u => { if (copies.get(url) === e) { e.mid = u; e.midLong = PREVIEW_MID; bump(); } else URL.revokeObjectURL(u); })
         .catch(() => { e.midLoading = false; });
     }
     // 縮小時若中尺寸還在產生，先沿用已解碼的原圖。
@@ -135,7 +138,7 @@ export function previewSrc(url: string, need = 0): string {
     e.origLoading = true;
     loadImg(url).then(async im => {
       await im.decode?.();
-      if (copies.get(url) !== e) return;
+      if (copies.get(url) !== e) { drop(im); return; }
       if (!im.naturalWidth || !im.naturalHeight) { e.origLoading = false; return; }
       e.orig = im;
       e.origReady = true;
@@ -158,14 +161,14 @@ export const subscribePreviewCopies = (f: (v: number) => void) => { subs.add(f);
 
 /** 離開跨頁拼圖時收掉小副本 */
 export function forgetPreviewCopies() {
-  for (const e of copies.values()) { if (e.small && !e.nativeSmall) URL.revokeObjectURL(e.small); if (e.mid && e.mid.startsWith('blob:')) URL.revokeObjectURL(e.mid); }
+  for (const e of copies.values()) { drop(e.orig); e.orig = null; if (e.small && !e.nativeSmall) URL.revokeObjectURL(e.small); if (e.mid && e.mid.startsWith('blob:')) URL.revokeObjectURL(e.mid); }
   session++; copies.clear(); pending.clear(); viewZoom = 1; gestureActive = false;
 }
 
 /* 記憶體吃緊時：放掉已經讀進來的大原圖（還要用的時候 previewSrc 會先用小副本、再重新讀） */
 registerTrim('previewCopies', () => {
   let changed = false;
-  for (const e of copies.values()) if (e.small && e.orig) { e.orig = null; e.origReady = false; e.origLoading = false; changed = true; }
+  for (const e of copies.values()) if (e.small && e.orig) { drop(e.orig); e.orig = null; e.origReady = false; e.origLoading = false; changed = true; }
   if (changed) bump();
 });
 
@@ -178,5 +181,5 @@ const idleOrig = () => {
 registerBudget('previewCopies', {
   bytes: () => { let n = 0; for (const e of copies.values()) if (e.small && e.orig) n += e.orig.naturalWidth * e.orig.naturalHeight * 4; return n; },
   oldestIdle: () => idleOrig()?.idleAt ?? Infinity,
-  evictIdle: () => { const e = idleOrig(); if (!e) return false; e.orig = null; e.origReady = false; e.origLoading = false; return true; },
+  evictIdle: () => { const e = idleOrig(); if (!e) return false; drop(e.orig); e.orig = null; e.origReady = false; e.origLoading = false; return true; },
 });

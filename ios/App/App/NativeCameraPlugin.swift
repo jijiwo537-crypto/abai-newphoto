@@ -131,7 +131,7 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
         exposing.leave()
         endScreenFlash()
         if mine.zoomed { sessionQueue.async { self.zoomShotDone() } }
-        if #unavailable(iOS 17.0) { notifyListeners("ready", data: ["ready": true]) }
+        if #unavailable(iOS 17.0) { notifyListeners("ready", data: ["ready": true]) } else { tellReady() }
         return mine
     }
     private var interaction: UIInteraction?
@@ -481,6 +481,7 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
             let id = (n.object as? AVCaptureDevice)?.uniqueID
             self?.sessionQueue.async {
                 guard let self = self, let d = self.device, id == nil || id == d.uniqueID else { return }
+                guard d.isSubjectAreaChangeMonitoringEnabled else { return }   // 長按鎖定中：晚到的通知也不能把鎖打開
                 self.followScene(d)
             }
         }
@@ -553,9 +554,13 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
     /* 現在按快門能不能馬上拍（蘋果建議的做法）：不能的時候網頁把快門鍵變暗，不收按下去卻晚一秒才拍的那種照片。
        iOS 17 起由系統判斷；舊系統一次只能拍一張 */
     private var readiness: AnyObject?
+    /* 12/23 實機連拍：系統說「可以再拍」，但我們同時最多只處理 maxShots 張（顧記憶體），第 4 下按下去沒有反應。
+       → 快門鍵亮不亮要兩個條件都成立：系統可以、而且我們還有空位。滿了立刻變暗，一有空位馬上亮回來 */
+    private var systemReady = true
+    private func tellReady() { notifyListeners("ready", data: ["ready": systemReady && shotCount < Self.maxShots]) }
     private func watchReadiness() {
         if #available(iOS 17.0, *), readiness == nil {
-            readiness = ReadinessWatch(photoOutput) { [weak self] ok in self?.notifyListeners("ready", data: ["ready": ok]) }
+            readiness = ReadinessWatch(photoOutput) { [weak self] ok in self?.systemReady = ok; self?.tellReady() }
         }
     }
 
@@ -900,7 +905,7 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
                 try? FileManager.default.createDirectory(at: Self.pendingDir.appendingPathComponent(f), withIntermediateDirectories: true)
                 Self.writeJob(f, mine)
             }
-            if #unavailable(iOS 17.0) { self.notifyListeners("ready", data: ["ready": false]) }
+            if #unavailable(iOS 17.0) { self.notifyListeners("ready", data: ["ready": false]) } else { self.tellReady() }
             /* 系統一直沒有回覆（極少見）：放掉這一格，不然換鏡頭、關相機都會卡著等它 */
             DispatchQueue.global().asyncAfter(deadline: .now() + 20) { [weak self] in
                 guard let self = self, let stuck = self.close(id) else { return }

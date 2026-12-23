@@ -1018,7 +1018,8 @@ async function scenarioPro(run: string) {
       say(!!f.running && came < 2500, `相機突然停住：${came.toFixed(0)}ms 自己恢復（通知 ${states.join('、') || '無'}）`);
       say(Math.abs(Number(f.zoom) - 2) < 0.02, `恢復後倍率還在 2 倍（${Number(f.zoom).toFixed(2)}）`);
       await (cam as any).stats(); await sleep(2500); const v = await (cam as any).stats();
-      say(v.fps >= 24 && v.dropped <= 5, `恢復後觀景窗 ${v.fps.toFixed(1)} 格／秒、丟 ${v.dropped} 格`);
+      const hot1 = !!(await cam.rehearse()).cooled;   // 手機太燙時相機會主動降到 15～20 格（保護機制），不能算成卡
+      say(v.fps >= (hot1 ? 13 : 24) && v.dropped <= 5, `恢復後觀景窗 ${v.fps.toFixed(1)} 格／秒、丟 ${v.dropped} 格${hot1 ? '（手機太燙，降速保護中）' : ''}`);
       await cam.stop(); await cam.start({ position: 'back', ...camRect(), lut: '', amount: 0, proRAW: true, rawMode: true, uiZoom: 2 });
       const g = await cam.rehearse();
       say(Math.abs(Number(g.zoom) - 2) < 0.02 && g.raw === true, `重開相機直接就是 2 倍、RAW（${Number(g.zoom).toFixed(2)}、${g.raw}）`);
@@ -1078,7 +1079,8 @@ async function scenarioPro(run: string) {
       say(!told.length, `沒有出錯的提示${told.length ? '：' + told.join('、') : ''}`);
       const left = ((await cam.pendingShots()).shots as { id: string }[]).filter(s => ids.includes(s.id)).length;
       say(left === 0, `待沖洗的檔案有收乾淨（剩 ${left}）`);
-      say(v.fps >= 24 && v.dropped <= Math.max(8, v.frames * 0.05), `邊拍邊沖時觀景窗 ${v.fps.toFixed(1)} 格／秒、丟 ${v.dropped}／${v.frames} 格、最久晚 ${v.lagMaxMs.toFixed(0)}ms`);
+      const hot2 = !!(await cam.rehearse?.())?.cooled;
+      say(v.fps >= (hot2 ? 9 : 24) && v.dropped <= Math.max(8, v.frames * 0.05), `${hot2 ? '（手機太燙，降速保護中）' : ''}邊拍邊沖時觀景窗 ${v.fps.toFixed(1)} 格／秒、丟 ${v.dropped}／${v.frames} 格、最久晚 ${v.lagMaxMs.toFixed(0)}ms`);
       say(minFree > 300 * 1048576, `最少還剩 ${(minFree / 1048576).toFixed(0)}MB 記憶體可用（要 300 以上）`);
     } catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e).slice(0, 140)}`); }
     finally {
@@ -1761,7 +1763,7 @@ async function scenarioPro(run: string) {
     const rest = async () => { for (let i = 0; i < 3; i++) await new Promise(res => requestAnimationFrame(res)); await sleep(90); };
     await rest(); const on = await grab('on'); svg.style.visibility = 'hidden';
     let off: typeof on; try { await rest(); off = await grab('off'); } finally { svg.style.visibility = ''; frame.style.stroke = ownStroke; }
-    const wide: number[] = [], got: string[] = []; let fuzz = 0;
+    const wide: number[] = [], got: string[] = [], shape: string[] = []; let fuzz = 0;
     sides.forEach(([s], i) => { const A = on[i], Z = off[i], up = s === '左' || s === '右', N = up ? A.w : A.h, M = up ? A.h : A.w, prof: number[] = [];
       for (let j = 0; j < N; j++) { const c: number[] = [];
         for (let m = 0; m < M; m++) { const k = (up ? m * A.w + j : j * A.w + m) * 4; let ab = 0, bb = 0;
@@ -1769,11 +1771,12 @@ async function scenarioPro(run: string) {
           if (bb > 3600) c.push(ab / bb); }   // 底下跟線幾乎同色的地方量不到
         c.sort((a, b) => a - b); prof.push(c.length > 8 ? c[Math.floor(c.length * .9)] : 0); }   // 虛線有一半是空的：取九成位，量到的是有線的那幾段
       const peak = Math.max(...prof); if (peak < .3) return;   // 這一邊被上層的照片蓋住，或底下太白
-      const p = prof.map(v => v / peak), n = p.filter(v => v > .5).length; wide.push(n); got.push(`${s} ${n}`);
+      const p = prof.map(v => v / peak), n = p.filter(v => v > .5).length; wide.push(n); got.push(`${s} ${n}`); shape.push(`${s}[${prof.filter(v => v > .02).map(v => Math.round(v * 100)).join(',')}]`);
       p.forEach(v => { fuzz = Math.max(fuzz, Math.min(v, 1 - v)); }); });
     if (wide.length < 2) { lines.push(`（${label}：看得到的邊不夠，量到 ${got.join('、') || '0 邊'}）`); return true; }
     const good = new Set(wide).size === 1 && fuzz < .2;
     lines.push(`${good ? '✓' : '✗'} 選取框四邊一樣粗、不糊（${label}）：${got.join('、')} 像素，糊邊 ${(fuzz * 100).toFixed(0)}%（要 20% 以下）`);
+    if (!good) { const d = devicePixelRatio, q = frame.getBoundingClientRect(), v = svg.getBoundingClientRect(), n = (x: number) => (x * d).toFixed(2); lines.push(`（框線每個像素的濃度 ${shape.join(' ')}；框在第 ${n(q.left)},${n(q.top)}～${n(q.right)},${n(q.bottom)} 像素、圖層在 ${n(v.left)},${n(v.top)}）`); }
     return good;
   };
   /* 12/9 逐格錄影檢查（使用者實測：放大縮小照片被裁掉、拖滑桿照片閃一下消失、滑桿順但畫面不跟）：
@@ -3530,6 +3533,7 @@ async function scenarioPro(run: string) {
             const c = (st.querySelector('canvas') as HTMLCanvasElement).getBoundingClientRect(), x = c.left + c.width * .6, y = c.top + c.height * .36;
             await tapAt(x, y); await sleep(900); const a = chosen(); if (!a) return { ok: false, detail: `放了 ${n} 個，點不到貼圖（測試要修）` };
             const t = await press(pe, a.x, a.y, 60, -50); if (!speed(`${n} 個物件，拖其中一個`, t, lines)) ok = false;
+            { const q = st.querySelector('canvas')!.getBoundingClientRect(), d = devicePixelRatio; lines.push(`（畫布在第 ${(q.left * d).toFixed(2)},${(q.top * d).toFixed(2)} 像素、${(q.width * d).toFixed(2)}×${(q.height * d).toFixed(2)}）`); }
             if (!await heldSame('很多物件時拖一個', 'many', () => spot(a.x, a.y, 90), () => pe('up', 41, a.x + 60, a.y - 50), lines)) ok = false;
             await nothing(st); const z = await spread(pe, cx, cy, 45, 90); if (!speed(`${n} 個物件，兩指放大`, z, lines)) ok = false;
             if (!await heldSame('很多物件時縮放', 'many-zoom', () => st, () => lift(pe, cx, cy, 90), lines)) ok = false;
@@ -5327,6 +5331,7 @@ async function scenarioPro(run: string) {
           }
           /* 放在最後：先縮放整頁的話佈局會捲出點得到的位置，後面選不中（51c35fe9） */
           await pinch('整頁放大比清晰度', pg, 40, 80, true); await pinch('整頁縮回', pg, 80, 40);
+          { const g = window as any; lines.push(`（照片還沒準備好時留著上一張 ${g.__abaiSeamKept || 0} 次、GPU 被系統收走 ${g.__abaiSeamLost || 0} 次）`); }
         }
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
       return { ok, detail: lines.join('；') };

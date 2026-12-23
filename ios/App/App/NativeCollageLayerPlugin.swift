@@ -1054,6 +1054,16 @@ final class FilmBox { var cg: CGImage? }
         /* 12/16 re109：交易上屏時，畫面緩衝要等主執行緒那次交易送出才還回來；主執行緒卻卡在這裡等緩衝 → 互等 1 秒。
            → 交易上屏後立刻 flush（見上屏那段），這裡維持 2 格 */
         if inFlight >= 2 { Self.dbgInc("busy"); redrawAfterFlight = true; return }   // 背景還有兩格沒送出：先不畫（drawQueued 保持），做完再補
+        /* 12/23 真螢幕錄影：離開動畫頁的第一格，照片自己跳到別的位置一格（有時新畫面先到、有時位移先到）。
+           「跟位移同一個交易上屏」要在拿畫面緩衝之前就打開，以前是送出那一刻才切，那張緩衝還是照舊方式上屏 → 兩邊差一格。
+           換方式時先等背景那幾格都送完，再切、再畫（同一種方式連續畫不受影響） */
+        if anim == nil, let ml = layer as? CAMetalLayer {
+            let want = Self.compositorEnabled && (compositorOn || slideRun != nil || frameCanvasDiffers(sceneRect ?? canvasRect) || pendingSoloFrames > 0)
+            if want != ml.presentsWithTransaction {
+                if inFlight > 0 { Self.dbgInc("txnWait"); redrawAfterFlight = true; return }
+                ml.presentsWithTransaction = want; Self.dbgInc("txnSwitch")
+            }
+        }
         drawQueued = false
         syncBackdrop()
         let drawStart = CACurrentMediaTime()
@@ -1423,7 +1433,7 @@ final class FilmBox { var cg: CGImage? }
             } }
         }
         let cubeSig = Self.presentLogOn ? "畫\(placedCells.count - seamGroups + cells.filter { $0.seam != nil }.count)/\(cells.count) 缺圖\(missDec) 缺色表\(missCube)" + (seamGaps > 0 ? " 縫\(seamGaps / 2)" : "") + (moving ? " 移動" : "") + "|" + cells.map { $0.cube ?? "-" }.joined(separator: ",") : ""
-        if !viaTxn && pendingSoloFrames == 0 {
+        if !viaTxn && pendingSoloFrames == 0 && inFlight == 0 {
             (layer as? CAMetalLayer)?.presentsWithTransaction = false
         }
         if synchronizeSolo {
@@ -1593,7 +1603,6 @@ final class FilmBox { var cg: CGImage? }
                     drawable.present()
                     CATransaction.commit()
                     if synchronizeSolo { CATransaction.flush() }
-                    if !self.compositorOn && self.pendingSoloFrames == 0 { (self.layer as? CAMetalLayer)?.presentsWithTransaction = false }
                     Self.dbgInc(self.compositorOn ? "txnOn" : "txnOff")   // 12/16 偵錯：交易上屏後合成器還開著（照片有位移＋遮罩）幾次
                     if syncThis {   // 同步對帳：合成器已把畫面對到最新一版的位置 → 記最新版號，時間取下一次上屏（約 1 格後）
                         let unix = Date().timeIntervalSince1970 * 1000 + 1000.0 / 60

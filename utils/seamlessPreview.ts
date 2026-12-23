@@ -95,6 +95,12 @@ class SeamGpu {
   get lost(){return this.invalid||this.gl.isContextLost();}
   /** 這張原圖的貼圖已經是完整解析度了（不是空格子的底色，也不是先頂著的 1024 小材質） */
   ready(image:CanvasImageSource){return this.textures.has(image)&&!this.placeholder.has(image)&&!this.pendingFull.has(image);}
+  /** 現在畫這張會是真的照片（不會先出現一格深色底）。1024 的小材質也算：糊一點，但不是空的 */
+  drawable(image:CanvasImageSource,w:number,h:number,count:number){
+    if(this.placeholder.has(image))return false;
+    if(this.textures.has(image)||image instanceof HTMLCanvasElement||this.color.directUpload)return true;
+    const k=Math.min(1,(count<=2?4096:count<=4?3072:2048)/Math.max(w,h));return w*k*h*k<=1_200_000;   // 小張的當場就上傳好
+  }
   get surface(){return this.canvas as HTMLCanvasElement;}
   private evict(image:CanvasImageSource){
     const tex=this.textures.get(image);
@@ -415,11 +421,13 @@ export function disposeSeamPreview(target:HTMLCanvasElement){renderers.get(targe
    context 掉了也不會讓任何東西變空白（2D 像素還在，下次繪製時重建繪製就好）。繪製輸出 sRGB，
    WebKit 用 drawImage 讀 WebGL 畫布時就是這樣解讀（見 srgbOutput） */
 let sharedGpu:SeamGpu|null=null;
+/** 系統把 GPU 收走了：重建。次數給實機測試看（收走後每張照片的貼圖都要重新上傳） */
+function dropLostGpu(){if(!sharedGpu?.lost)return;sharedGpu.dispose();sharedGpu=null;const g=globalThis as any;g.__abaiSeamLost=(g.__abaiSeamLost||0)+1;}
 /** 回傳 false＝這次沒畫成（GPU 掉了、畫布記憶體不夠拿不到 2D）：目標畫布保留原本的像素，
  *  呼叫的一方要讓上一張繼續顯示。在 GPU 掉了的那一格不能照樣用 copy 把（全透明的）結果蓋上去，
  *  整個佈局就一下子消失。 */
 export function drawSeamShared(target:HTMLCanvasElement,cells:SeamPhoto[],rects:SeamRect[],sources:SeamTexture[],amount:number,view:SeamView):boolean{
-  if(sharedGpu?.lost){sharedGpu.dispose();sharedGpu=null;}
+  dropLostGpu();
   try{sharedGpu??=new SeamGpu(document.createElement('canvas'),false,false,true,true);}catch{return false;}
   try{sharedGpu.draw(target,cells,rects,sources,amount,view);}catch{return false;}
   if(sharedGpu.lost)return false;
@@ -440,6 +448,8 @@ export function releaseSeamShared(target:HTMLCanvasElement){sharedGpu?.forget(ta
 /** 12/15 re80：共用 GPU 畫布只會變大（1733×2310＝15MB），離開拼圖工具後一直留著 → 離開工具時縮回 1×1（著色器、照片貼圖照留，下次用到再長大） */
 export function shrinkSeamShared(){const c=(sharedGpu as unknown as {canvas?:HTMLCanvasElement}|null)?.canvas;if(c&&(c.width>1||c.height>1)){c.width=1;c.height=1;}}
 /** 上一次共用繪製有沒有用到還沒上傳完整的貼圖（深色底或 1024 小材質） */
+/** 上一次共用繪製裡有照片還只是一格深色底 */
+export function seamSharedIncomplete(){return !!sharedGpu&&sharedGpu.incomplete;}
 export function seamSharedPartial(){return !!sharedGpu&&sharedGpu.partial;}
 /** 共用 GPU 上這張原圖的貼圖已經完整（可以拿來換掉畫面上的另一份，不會先閃一下深色或糊的） */
 export function seamTextureReady(image:CanvasImageSource){return !!sharedGpu&&!sharedGpu.lost&&sharedGpu.ready(image);}
@@ -448,8 +458,18 @@ export function seamTextureReady(image:CanvasImageSource){return !!sharedGpu&&!s
  * 同一張照片換另一份解析度時用：新的那份完整上傳好（收到 abai-seam-texture、seamTextureReady 為真）之前，
  * 畫面上繼續畫舊的那份。用完要 releaseSeamShared(holder)。
  */
+/* 12/23 實機截圖：佈局放大放手後，有的格子變成深色空格兩秒以上。放大後要換一張更大的畫布，剛好貼圖不在了
+   （系統收走 GPU、或還在背景上傳），新畫布上沒有舊畫面可留，就把深色底畫了上去。
+   → 換畫布之前先問：每張照片的貼圖都能畫了嗎？不能就先在背景準備（holder 佔著，不會被回收），畫面照舊留著上一張 */
+export function seamPhotosDrawable(holder:HTMLCanvasElement,sources:SeamTexture[]){
+  const all=()=>!!sharedGpu&&!sharedGpu.lost&&sources.every(s=>!s||sharedGpu!.drawable(s.image,s.width,s.height,sources.length));
+  if(all())return true;
+  warmSeamTextures(holder,sources);
+  if(all())return true;
+  const g=globalThis as any;g.__abaiSeamKept=(g.__abaiSeamKept||0)+1;return false;
+}
 function warmSeamTextures(holder:HTMLCanvasElement,sources:SeamTexture[]){
-  if(sharedGpu?.lost){sharedGpu.dispose();sharedGpu=null;}
+  dropLostGpu();
   try{sharedGpu??=new SeamGpu(document.createElement('canvas'),false,false,true,true);}catch{return false;}
   holder.width=holder.height=1;
   const rects=sources.map(()=>({x:0,y:0,w:1,h:1})),cells=sources.map(()=>({url:'',zoom:1,offsetX:0,offsetY:0,rotation:0}));

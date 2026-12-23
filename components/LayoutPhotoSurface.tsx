@@ -4,7 +4,7 @@ import {LayoutPhotoJobs,prepareLayoutPhoto} from '../utils/layoutPhotoJobs';
 import {awaitPhotoIdle} from '../utils/photoInteractionIdle';
 import {subscribeCellPhoto,subscribeCellPrime,isEditingCell,subscribeEditingCell} from '../utils/liveCellPhoto';
 import {resolveSeamSurface} from '../utils/seamlessSurfaceGeometry';
-import {drawSeamShared,releaseSeamShared,drawSeamPreview,seamTextureEpoch,waitForSeamTexture,seamSharedPartial,type SeamTexture} from '../utils/seamlessPreview';
+import {drawSeamShared,releaseSeamShared,drawSeamPreview,seamTextureEpoch,waitForSeamTexture,seamSharedPartial,seamSharedIncomplete,seamPhotosDrawable,type SeamTexture} from '../utils/seamlessPreview';
 import {previews as seamlessPreviews} from './SeamlessLayout';
 import {drawCoveredPhoto} from '../utils/coveredPhoto';
 import {get2dWide} from '../utils/colorSpace';
@@ -64,6 +64,9 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
   const paintedView=useRef<{fwd:number[];gesture:boolean;headroom?:number;cover:{x0:number;y0:number;x1:number;y1:number}}|null>(null),settleTimer=useRef<ReturnType<typeof setTimeout>|0>(0),lastPaintAt=useRef(-1e9);
   /** 底圖重畫的計時：最後一次內容變動後 400ms 都沒再動才畫（拖滑桿中間停一下不會突然卡一下） */
   const baseTimer=useRef<ReturnType<typeof setTimeout>|0>(0),lastEditAt=useRef(-1e9),retries=useRef(0);
+  /** 畫面上現在是哪一組照片和版型（同一組才可以在貼圖沒準備好時先留著舊畫面）；holder：等的時候佔住貼圖 */
+  const shownId=useRef(''),texHolder=useRef<HTMLCanvasElement|null>(null);
+  useEffect(()=>()=>{if(texHolder.current){releaseSeamShared(texHolder.current);texHolder.current=null;}},[]);
   // 版面畫布是一般的 2D 點陣，由整個編輯器共用的 GPU 繪製（drawSeamShared）餵進來，
   // 所以永遠不會掉 context 或變灰
   const fusionLive=useRef(fusion),liveDrag=useRef(false);
@@ -134,7 +137,9 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
             return waitForSeamTexture(image,i,cells.length,signal);
           },()=>{
             if(resources.current.get(c.id)!==old)return;
-            releaseResource(old);resources.current.set(c.id,makeResource(image));schedule();
+            /* 12/23 實機：放大後照片變成深色空格。收掉舊的那份會連帶取消「正在換圖」的工作，取消時看到登記的還是舊圖，
+               就把剛載好的新圖清空了 → 一定要先登記新的，再收舊的 */
+            resources.current.set(c.id,makeResource(image));releaseResource(old);schedule();
           });
         })?.catch(error=>console.warn('layout photo upgrade failed',error));
         return;
@@ -368,6 +373,16 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
         crops.push({tx:dx*Math.cos(angle)+dy*Math.sin(angle),ty:-dx*Math.sin(angle)+dy*Math.cos(angle),scale,angle});
       });
       const fused=fusionLive.current!==undefined;
+      const contentId=JSON.stringify([width,height,gap,radius,rects,cells.map(c=>c.url)]);
+      const visible=(cv.style.display==='block'&&cv.dataset.seamPainted==='1'&&cv.style.visibility!=='hidden')||(!!bc&&!!baseState.current&&bc.style.display==='block'&&bc.style.visibility!=='hidden');
+      /** 照片的貼圖還不能畫、畫面上已經有同一組照片 → 這次不要動任何畫布，等貼圖好了（abai-seam-texture）再畫 */
+      const waitTex=!(editPresentation.current&&!fused)&&!baseSharp&&visible&&shownId.current===contentId&&!seamPhotosDrawable(texHolder.current??=document.createElement('canvas'),sources);
+      if(!waitTex&&texHolder.current){const h=texHolder.current;texHolder.current=null;requestAnimationFrame(()=>requestAnimationFrame(()=>releaseSeamShared(h)));}   // 等這次畫好、換它佔著才放手
+      if(waitTex){
+        paintedView.current=painted;lastView.current='';if(!viewOnly)baseDirty.current=true;
+        if(settleTimer.current)clearTimeout(settleTimer.current);settleTimer.current=setTimeout(()=>{settleTimer.current=0;drawRef.current(false,true);},500);
+        return;
+      }
       /* 底圖：內容（照片、特效成品、裁切、融合程度、變暗）或邊緣狀態變了才重畫。
          正在連續編輯（拖滑桿、拖照片、拖融合程度）時先不畫，只標記過期，停下來（settle）再畫一次。 */
       if(bc&&!viewOnly){
@@ -406,7 +421,7 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
             if(ok){
               Object.assign(bc.style,style);bc.style.display='block';
               {const t=bsurf.transform,inv=new DOMMatrix([t[0],t[1],t[2],t[3],t[4],t[5]]).inverse();
-              baseState.current={key,s:d,edges,partial:seamSharedPartial()?seamTextureEpoch():undefined,clip:style.clipPath,inv:[inv.a,inv.b,inv.c,inv.d,inv.e,inv.f]};}baseDirty.current=false;basePainted=true;
+              baseState.current={key,s:d,edges,partial:seamSharedPartial()?seamTextureEpoch():undefined,clip:style.clipPath,inv:[inv.a,inv.b,inv.c,inv.d,inv.e,inv.f]};}baseDirty.current=false;basePainted=true;if(!sources.some(s=>!s)&&!seamSharedIncomplete())shownId.current=contentId;
               if((import.meta as any).env?.DEV)bc.dataset.paintCount=String(Number(bc.dataset.paintCount||0)+1);
             }else{
               // 沒畫成：尺寸沒變的話原本的像素還在，照舊；尺寸變了就當作沒有底圖。等一下再試
@@ -560,6 +575,7 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
       if(bc){const b=baseState.current,stale=!b||baseDirty.current||b.edges!==edges;bc.style.visibility=detailOk&&stale?'hidden':'';}
       /* 12/15 re79：佈局放大中有一格最上面那張照片邊緣露出底下的顏色 → 逐格錄影時記下每次真的重畫（時間、尺寸、是不是手勢中、底圖藏了沒、畫成功沒） */
       {const fl=(globalThis as any).__abaiFilmLog;if(fl)fl.push({t:performance.now(),ev:'lay',sig:`${viewOnly?'v':''}${gesture?'g':''} ${cv.width}x${cv.height} hr${headroom.toFixed(2)} ok${+detailOk} rs${+detailResized} base${bc?bc.style.visibility||'shown':'-'}`});}
+      if(detailOk&&!sources.some(s=>!s)&&!seamSharedIncomplete())shownId.current=contentId;
       if(!detailOk&&retries.current++<5)schedule();else if(detailOk)retries.current=0;
     };
     // 任何一格出錯（例如畫布記憶體不夠）都不能讓佈局整個不見：底圖留著，下一格再試
