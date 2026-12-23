@@ -1929,7 +1929,10 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             if self.slide != nil {   // 過場中：新版面的範圍換了，這一格的位置照同一段過場重新對準
                 v.camT = self.slideCam(v)
                 /* 縮小的時候先留著原本那張（比較清楚），到定位再換；放大的時候馬上照新的大小畫 */
-                v.holdDraw = (v.shownCanvas?.width ?? 0) - 0.5 > (v.sceneRect?.width ?? .infinity)
+                v.holdDraw = self.slideHolds(v)
+                /* 12/23 真螢幕錄影：離開動畫頁的第一格照片會跳一格。「跟位移同一格上屏」這個設定本身也要等一次畫面交易才生效，
+                   剛打開就換新畫面還是會差一格 → 過場一收到就先打開，新畫面等過場真的開始走才換上（釘在起點時畫面完全不動） */
+                if v.inFlight == 0, let ml = v.layer as? CAMetalLayer, !ml.presentsWithTransaction { ml.presentsWithTransaction = true }
             }
             v.moving = moving && !fm; v.syncNow = call.getBool("sync") ?? false
             if !fm { self.takeCam(cam, scene: v.sceneRect, view: v) }
@@ -2349,6 +2352,11 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let id = s.id
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in if let w = self?.slide, w.id == id, w.begin == nil { self?.finishSlide("timeout") } }
     }
+    /// 過場中要不要先留著原本那張：還沒開始走（畫面釘在起點）一定留；開始後只有縮小時留到定位
+    private func slideHolds(_ v: ABAICollageLayerView) -> Bool {
+        guard let s = slide, let shown = v.shownCanvas else { return false }
+        return s.begin == nil || shown.width - 0.5 > (v.sceneRect?.width ?? .infinity)
+    }
     private func runSlide() {
         guard var s = slide, s.begin == nil, let v = view else { return }
         s.begin = CACurrentMediaTime(); slide = s
@@ -2356,6 +2364,8 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         v.applyCompositor(from: v.shownCanvas, to: v.shownCanvas)
         if v.slideRun != nil { stat("slideRuns") }
         let id = s.id
+        /* 走了兩格之後才換上新大小的畫面：那時位移和畫面已經綁在一起上屏 */
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0 / 60) { [weak self] in if let self = self, self.slide?.id == id, let v = self.view { v.holdDraw = self.slideHolds(v) } }
         /* 專業測試：走到一半時，系統動畫算出來的位置跟該在的位置差幾點 */
         DispatchQueue.main.asyncAfter(deadline: .now() + s.dur / 2) { [weak self] in
             guard let self = self, let w = self.slide, w.id == id, let v = self.view, let to = v.sceneRect, let f = v.shownCanvas, let p = v.layer.presentation() else { return }

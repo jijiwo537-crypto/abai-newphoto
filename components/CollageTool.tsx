@@ -7356,6 +7356,16 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 12/11 使用者偵錯紀錄：1 倍時還往內捏，捏合中直接改過外框尺寸（停在 1.23 倍）；放手倍率仍是 1，React 認為尺寸沒變不會寫回 →
        外框留在 1.23 倍，照片突然變大。正式重畫時直接把外框尺寸、位移寫成現在的倍率 */
     if(!motionUiOn)placeFrame(viewT);
+    /* 12/23 實機量到畫布停在第 442.45 個螢幕像素：網頁會自己取整、原生疊的上層圖不會 → 放手差 1 像素、變糊。
+       1 倍時把整個預覽框移到整數像素（最多半個像素，看不出來）；中心、畫布、原生照片都量同一個位置，會一起動 */
+    if(!motionUiOn&&viewT.k===1&&!motionFrameAnimationRef.current){
+      const s=stageRef.current,r=canvasRef.current.getBoundingClientRect(),d=window.devicePixelRatio||1;
+      if(s&&r.width>0){
+        const mx=parseFloat(s.style.marginLeft)||0,my=parseFloat(s.style.marginTop)||0,x=r.left-mx,y=r.top-my;
+        const nx=+(Math.round(x*d)/d-x).toFixed(4),ny=+(Math.round(y*d)/d-y).toFixed(4);
+        if(Math.abs(nx-mx)>.01||Math.abs(ny-my)>.01){s.style.marginLeft=`${nx}px`;s.style.marginRight=`${-nx}px`;s.style.marginTop=`${ny}px`;s.style.marginBottom=`${-ny}px`;}
+      }
+    }
     const cs=collageSizeOf(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio);
     const scale=fitScale(baseCss.w,cs.w,fitDensity()?1:viewT.k);
     /* 12/21 第十八輪：一張圖模式下放大縮小只有鏡頭在動，網頁那層的內容和解析度都沒變 → 不重畫

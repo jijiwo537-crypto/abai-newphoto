@@ -9,7 +9,7 @@ import {previews as seamlessPreviews} from './SeamlessLayout';
 import {drawCoveredPhoto} from '../utils/coveredPhoto';
 import {get2dWide} from '../utils/colorSpace';
 import {cellPhotoPlacement} from '../utils/layoutCellPhoto';
-import {previewSrc,previewZoom,usePreviewCopies} from '../utils/previewCopies';
+import {PREVIEW_MID,previewSrc,previewZoom,usePreviewCopies} from '../utils/previewCopies';
 
 /* 拖融合程度滑桿的那幾格：共用的 GPU 畫面每格都要複製進這個佈局的 2D 畫布（iOS 上是一次
    同步讀回）。拖曳中改成整個編輯器共用的一張 WebGL 畫布直接疊在原位顯示，同一組像素；
@@ -121,7 +121,8 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
       // 旋轉後的長寬方向與出血倍率必須跟實際裁切一致。
       const cover=cellPhotoPlacement(cw,ch,pw,ph,c).scale;
       const need=cover*Math.max(pw,ph)*Math.min(3,window.devicePixelRatio||1)*previewZoom()*1.1;
-      const src=previewSrc(c.url,need);
+      /* 12/23：照片少的時候先準備可以再放大一倍的那份（最多到 2048）：按著放大跟放手一樣清楚，不會放手才變清楚。照片多時照舊，顧記憶體 */
+      const src=previewSrc(c.url,cells.length*Math.max(1,liveBases)<=6?Math.max(need,Math.min(PREVIEW_MID*.97,need*1.9)):need);
       const old=resources.current.get(c.id);
       const makeResource=(image:HTMLImageElement):Resource=>({
         url:src,src0:c.url,image,input:document.createElement('canvas'),key:'',output:null,jobs:new LayoutPhotoJobs(),
