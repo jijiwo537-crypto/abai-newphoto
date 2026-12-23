@@ -142,31 +142,40 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
  const rasterKey=JSON.stringify(original?['original',effect]:effect==='ascii'?['ascii',settings.background]:['tracking',...['materials','zones','count','size','sizeVariation','pixels','blur','seed','nodeSeed','variation','imageOpacity','detection','threshold','circles','minDistance','maxRadius','minRadius','shapes'].map(k=>tracking[k])]);
   if(drawn.current.raster!==rasterKey){
    const ascii = asciiCanvas.current!, tracking2d = trackingCanvas.current!, gpu = trackingGpu.current;
-   if (original || effect === 'ascii') {
+   if (effect === 'ascii') {
     release(gpu);
-    release(effect === 'ascii' ? tracking2d : ascii);
-    const c = raster(effect === 'ascii' ? ascii : tracking2d);
+    release(tracking2d);
+    const c = raster(ascii);
     c.fillStyle='#080808';c.fillRect(0,0,im.width,im.height);
     if(original||settings.background)c.drawImage(im,0,0);
    } else {
     release(ascii);
-    if (gpu && paintTrackingMaterials(gpu,im,tracking)) {
+    // 對比沿用同一張 sRGB 紋理，只畫底圖。放手不必重建原尺寸畫布。
+    const material = original
+     ? { ...tracking, shapes: [], materials: [], imageOpacity: 1, background: '#080808' }
+     : tracking;
+    if (gpu && paintTrackingMaterials(gpu,im,material)) {
      release(tracking2d);
      gpu.style.display='block';tracking2d.style.visibility='hidden';
     } else {
      if(gpu)gpu.style.display='none';
      release(gpu);
      tracking2d.style.visibility='visible';
-     renderTracking(raster(tracking2d),im,.6,{...tracking,rasterOnly:true});
+     const c = raster(tracking2d);
+     if (original) {
+      c.fillStyle='#080808';c.fillRect(0,0,im.width,im.height);c.drawImage(im,0,0);
+     } else renderTracking(c,im,.6,{...tracking,rasterOnly:true});
     }
    }
    drawn.current.raster=rasterKey;
   }
-  if(original||effect==='ascii'){if(trackingGpu.current)trackingGpu.current.style.display='none';trackingCanvas.current!.style.visibility='visible';}
-  const vectorKey=JSON.stringify(original?['original']:effect==='ascii'?['ascii',settings]:['tracking',{...tracking,opacity:1}]);
-  vector.current.style.opacity=original?'1':effect==='tracking'?String(tracking.opacity):'1';
-  if(drawn.current.vector!==vectorKey){
-   if(original||effect==='ascii')vector.current.innerHTML='';else{const ctx=new SVGContext(vector.current);renderTracking(ctx,im,.6,{...tracking,opacity:1,vectorOnly:true});ctx.flush();}
+  if(effect==='ascii'){if(trackingGpu.current)trackingGpu.current.style.display='none';trackingCanvas.current!.style.visibility='visible';}
+  // 原圖只暫時隱藏向量層，設定和照片沒變時放手直接復用。
+  vector.current.style.visibility=original?'hidden':'visible';
+  const vectorKey=JSON.stringify(effect==='ascii'?['ascii',settings]:['tracking',{...tracking,opacity:1}]);
+  vector.current.style.opacity=effect==='tracking'?String(tracking.opacity):'1';
+  if(!original && drawn.current.vector!==vectorKey){
+   if(effect==='ascii')vector.current.innerHTML='';else{const ctx=new SVGContext(vector.current);renderTracking(ctx,im,.6,{...tracking,opacity:1,vectorOnly:true});ctx.flush();}
    drawn.current.vector=vectorKey;
   }
   if(effect==='ascii')syncVector();
