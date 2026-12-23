@@ -59,3 +59,30 @@ export async function createToolProbe() {
     },
   };
 }
+
+// 使用與觸控共用的原圖對比狀態。等待實際圖層變化，不能只量按鈕亮起。
+// 第一個可觀察到的動畫幀包含 JS 與排程時間，螢幕合成仍要看實際畫格。
+export async function measureArtCompare(pressed: boolean) {
+  const button = document.querySelector<HTMLButtonElement>('.art-compare');
+  const overlay = document.querySelector<SVGSVGElement>('.art-vectors');
+  if (!button || !overlay || (!pressed && button.getAttribute('aria-pressed') !== 'true')) {
+    throw Error('找不到對比按鈕或未按住原圖');
+  }
+  const frame = () => new Promise<void>(done => requestAnimationFrame(() => done()));
+  const visible = () => overlay.childElementCount > 0 && getComputedStyle(overlay).visibility !== 'hidden';
+  if (visible() !== pressed) throw Error('對比前的向量層不符');
+  await frame();
+  const start = performance.now();
+  button.dispatchEvent(new KeyboardEvent(pressed ? 'keydown' : 'keyup', { key: 'Enter', bubbles: true }));
+  do {
+    await frame();
+    if (performance.now() - start > 3000) throw Error('對比畫面未跟上');
+  } while (button.getAttribute('aria-pressed') !== String(pressed) || visible() === pressed);
+  const firstMs = performance.now() - start;
+  await frame();
+  const raster = Array.from(document.querySelectorAll<HTMLCanvasElement>('.art-surface canvas'))
+    .filter(c => c.offsetWidth && c.width && c.height && getComputedStyle(c).visibility === 'visible');
+  if (raster.length !== 1) throw Error('對比期間沒有唯一可見照片');
+  const [c] = raster;
+  return { firstMs, width: c.width, height: c.height, gpu: c.classList.contains('art-material-surface') };
+}
