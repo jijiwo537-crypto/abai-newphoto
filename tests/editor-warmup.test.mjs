@@ -33,4 +33,43 @@ test('背景工作依序取得空檔，長幀和觸碰重置計時，前景不�
   for (let i = 1; i <= 7; i++) await frame(243 + i * 33);
   assert.deepEqual(order, [3, 1, 2, 4]);
   await lowPower;
+  await frame(510); // 清空最後一張票留下的排程
+});
+
+test('不規則慢幀能逐件預熱，逾時仍要避開手勢和同一幀才開始的觸碰', async t => {
+  const saved = [globalThis.window, globalThis.requestAnimationFrame];
+  const { editorTurn, watchEditorTouches } = await loadUtility('editorWarmup');
+  const frames = [], order = [];
+  globalThis.window = new EventTarget();
+  globalThis.requestAnimationFrame = cb => frames.push(cb);
+  const stop = watchEditorTouches();
+  t.after(() => { stop(); [globalThis.window, globalThis.requestAnimationFrame] = saved; });
+  let time = performance.now();
+  const tick = ms => frames.shift()(time += ms);
+  const settle = () => new Promise(resolve => setTimeout(resolve, 5));
+  const a = editorTurn().then(() => order.push(1));
+  const b = editorTurn().then(() => order.push(2));
+  for (let i = 0; i < 120; i++) tick(25);
+  await settle();
+  assert.deepEqual(order, []);
+  window.dispatchEvent(new Event('pointerdown'));
+  for (let i = 0; i < 40; i++) tick(45);
+  await settle();
+  assert.deepEqual(order, []);
+  window.dispatchEvent(new Event('pointerup'));
+  tick(25); tick(25);
+  window.dispatchEvent(new Event('pointerdown'));
+  await settle();
+  assert.deepEqual(order, []);
+  window.dispatchEvent(new Event('pointerup'));
+  tick(17); tick(33);
+  await settle();
+  assert.deepEqual(order, [1]);
+  tick(45); tick(45);
+  await settle();
+  assert.deepEqual(order, [1]);
+  tick(400); await settle();
+  assert.deepEqual(order, [1, 2]);
+  await Promise.all([a, b]);
+  tick(45);
 });

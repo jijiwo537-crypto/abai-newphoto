@@ -2,7 +2,11 @@ import { isPhotoInteractionBusy } from './photoInteractionIdle';
 
 // 同一條主執行緒只發一張通行證。每一段同步工作做完，下一段重新排隊。
 // 使用者主動開啟的面板不等背景工作，也不依賴 WebKit 的 requestIdleCallback。
-type Ticket = { foreground: () => boolean; resume: () => void };
+// 25ms 一格或 17/33ms 交錯都不會進入順暢狀態。逾時可做一段，但不要連續補跑。
+const MAX_WAIT_MS = 3500;
+const SLOW_GAP_MS = 250;
+let nextSlowTurn = 0;
+type Ticket = { queuedAt: number; foreground: () => boolean; resume: () => void };
 const waiting: Ticket[] = [];
 const fingers = new Set<number>();
 let running = false;
@@ -40,17 +44,22 @@ function frame(t: number) {
   for (let i = waiting.length - 1; i >= 0; i--) {
     if (waiting[i].foreground()) waiting.splice(i, 1)[0].resume();
   }
-  if (!waiting.length) { reset(); running = false; return; }
+  if (!waiting.length) { reset(); nextSlowTurn = 0; running = false; return; }
   // 低耗電時 WebKit 有時固定在 30 Hz，不能讓預載永遠等不到兩格。
   const dt = t - lastFrame;
   const free = !blocked() && lastFrame > 0;
   steady30 = free && dt >= 29 && dt <= 37 ? steady30 + 1 : 0;
   smooth = free && (dt <= 22 || steady30 >= 5) ? smooth + 1 : 0;
   lastFrame = t;
-  if (smooth < 2) { requestAnimationFrame(frame); return; }
+  const overdue = free && t >= nextSlowTurn && t - waiting[0].queuedAt >= MAX_WAIT_MS;
+  if (smooth < 2 && !overdue) { requestAnimationFrame(frame); return; }
   // 先讓當前畫格送出，再確認這段期間沒有新手勢。
   setTimeout(() => {
-    if (smooth >= 2 && !blocked()) waiting.shift()?.resume();
+    // down/up 或 blur 即使在同一格完成也會重置 lastFrame，不能沿用舊空檔。
+    if (lastFrame === t && !blocked()) {
+      nextSlowTurn = t + SLOW_GAP_MS;
+      waiting.shift()?.resume();
+    }
     reset();
     requestAnimationFrame(frame);
   }, 0);
@@ -59,7 +68,7 @@ function frame(t: number) {
 export function editorTurn(foreground: () => boolean = () => false) {
   if (foreground()) return Promise.resolve();
   return new Promise<void>(resume => {
-    waiting.push({ foreground, resume });
+    waiting.push({ queuedAt: performance.now(), foreground, resume });
     if (!running) { running = true; requestAnimationFrame(frame); }
   });
 }

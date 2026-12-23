@@ -3968,13 +3968,17 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const runner = paced
       ? (items: typeof EFFECT_TOOLS, make: (t: typeof EFFECT_TOOLS[number]) => boolean, emit: () => void, isCancelled: () => boolean, fin: () => void) => {
           let i = 0;
+          const visible = () => activeCategoryRef.current === 'effects' && thumbSrcOf(buffersSrcRef.current) === forSrc;
+          const urgent = () => isCancelled() || visible();
           const step = () => {
             if (isCancelled()) return;
             if (i >= items.length) { emit(); fin(); return; }
+            // 前景沿用分段繪製，避免整排縮圖在同一輪 Promise 連續執行。
+            if (visible()) return runThumbChunks(items.slice(i), make, emit, isCancelled, fin);
             if (make(items[i++])) emit();
-            void editorTurn(isCancelled).then(step);
+            void editorTurn(urgent).then(step);
           };
-          void editorTurn(isCancelled).then(step);
+          void editorTurn(urgent).then(step);
         }
       : runThumbChunks;
     runner(
@@ -4044,8 +4048,12 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
           /* 特效縮圖：每一張都要把 GPU 畫好的結果搬回主執行緒，二十幾張加起來是編輯器打開時最重的一件事
              （實測佔掉近一秒、正好壓在介面進場動畫上，就是卡頓的主因）。
              停在其他分頁時，等進場結束、主執行緒有空（awaitPhotoIdle）才算；正在看特效分頁就馬上算 */
-          if (activeCategoryRef.current === 'effects') return buildFxThumbs(cur, curPixels(), cancelled, next);
-          void editorTurn(cancelled).then(() => { if (cancelled()) return; if (fxThumbsMissing(cur)) buildFxThumbs(cur, curPixels(), cancelled, next, true); else next(); });
+          const visible = () => activeCategoryRef.current === 'effects';
+          void editorTurn(() => cancelled() || visible()).then(() => {
+            if (cancelled()) return;
+            if (thumbSrcOf(buffersSrcRef.current) !== cur || !fxThumbsMissing(cur)) return next();
+            buildFxThumbs(cur, curPixels(), cancelled, next, !visible());
+          });
         }
       });
       /* 其他照片：分兩輪。第一輪先把每一張「現在這個分頁」那一排算完（濾鏡那排在背景執行緒，很快），
