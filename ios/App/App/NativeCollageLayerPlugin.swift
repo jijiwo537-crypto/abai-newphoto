@@ -298,6 +298,14 @@ final class FilmBox { var cg: CGImage? }
     private(set) var inFlight = 0
     private var redrawAfterFlight = false
     override func setNeedsDisplay() { drawQueued = true; super.setNeedsDisplay() }
+    /// 內容完全沒變的更新：正等著畫就由那一格回報；手上那格已經畫好就直接回報；都不是（上一格沒畫成）就再畫一次。
+    /// 12/24：以前最後這種情況沒有人回報，網頁會一直等
+    func reportSame() {
+        if drawQueued { return }
+        if inFlight > 0 || !lastDrawReady { setNeedsDisplay(); return }
+        let gen = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0 / 60) { [weak self] in self?.onDrawn?(gen) }
+    }
     /// 整體特效（P3 第四段）：光暈層（整張拼圖座標、第 0 列在上的 Metal 貼圖做成的 CIImage）＋強度＋混合方式，
     /// scene＝整張拼圖在畫面上的範圍（CSS 點）。光暈層只跟拼圖內容有關，捏合、平移只改 scene
     /// glow＝發光類（從還沒調色的照片取光）：整體的顏色等光疊上去之後才套
@@ -1998,11 +2006,13 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             else if v.inFlight > 0 && spatialRaw == nil { v.setNeedsDisplay() }   // 背景那一格還沒上屏：再畫一次，用它回報
             /* 整體特效放在格子、色表都換好之後：合成模式要用這一版的照片格子（12/8） */
+            self.needWork = false
             if spatialOff { v.spatial = nil; v.spatialPending = false; v.series = nil; self.spatialKey = "" }
             else if let o = spatialRaw { self.takeSpatial(o, into: v, bytes: workBytes) }
             /* 12/10：這一版用到、原生手上卻沒有的色表告訴網頁（網頁以為送過了就不會再送） */
             let missing = Array(Set(cells.compactMap { $0.cube } + cells.compactMap { $0.gcube }).filter { v.cubes[$0] == nil })
             var res: [String: Any] = missing.isEmpty ? [:] : ["missing": missing]
+            if self.needWork { res["needWork"] = true }
             if !colourFail.isEmpty { res["colourFail"] = colourFail }   // 原生烤不出來（濾鏡檔載不到）：網頁改回自己烤
             call.resolve(res)
         }
@@ -2013,37 +2023,50 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     ///   fxKey／fx＝特效參數（拖滑桿時只有這個在變，光暈層從同一份工作複本重算，800 像素很快），l/t/r/b＝整張拼圖在畫面上的範圍（CSS 點）
     private var work: (key: String, px: [UInt8], w: Int, h: Int)?
     private var spatialKey = ""
-    /// 照片還沒解好時自己重試的次數（成功就歸零；超過上限就等下一次網頁更新）
+    /// 照片還沒解好、合成或光暈層失敗時自己重試的次數（網頁有新的更新就重算；超過上限就等下一次網頁更新）
     private var spatialRetry = 0
+    private var retryTok = 0
+    /// 最新一次更新的整體特效內容（重試一律用最新的，不會把舊參數放回來）
+    private var spatialMsg: JSObject?
+    /// 最新一次更新的整張拼圖範圍（光暈層在背景算好時用）
+    private var spatialScene = CGRect.zero
+    /// 這一版的工作複本沒收到，回應裡請網頁補送
+    private var needWork = false
+    /// 專業測試：整體特效現在停在哪一步（空的＝好了）
+    private var spatialWhy = ""
+    private func retrySpatial(_ v: ABAICollageLayerView) {
+        spatialRetry += 1; retryTok += 1
+        let tok = retryTok
+        if spatialRetry <= 100 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak v] in
+            guard let self = self, let v = v, v === self.view, v.spatialPending, self.retryTok == tok, let o = self.spatialMsg else { return }
+            self.takeSpatial(o, into: v, retry: true)
+        } }
+        else if spatialRetry == 101 { v.onError?(v.generation, "光暈層一直沒好（\(spatialWhy)）") }
+    }
     /// 最新要算的整體特效鍵（主執行緒寫、背景讀；傳 nil 只讀）
     private var latestKey = ""
     private let latestLock = NSLock()
     private func latestSpatial(_ set: String?) -> String { latestLock.lock(); defer { latestLock.unlock() }; if let k = set { latestKey = k }; return latestKey }
     private let opticsQueue = DispatchQueue(label: "abai.collagelayer.optics", qos: .userInitiated)
-    private func takeSpatial(_ o: JSObject, into v: ABAICollageLayerView, bytes pre: [UInt8]? = nil) {
+    private func takeSpatial(_ o: JSObject, into v: ABAICollageLayerView, bytes pre: [UInt8]? = nil, retry: Bool = false) {
         func d(_ k: String) -> CGFloat? { (o[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
         guard let wk = o["work"] as? String, let fk = o["fxKey"] as? String, let l = d("l"), let t = d("t"), let r = d("r"), let b = d("b") else { return }
         let sent = CGRect(x: l, y: t, width: r - l, height: b - t)
         /* 一張圖模式：照片一直停在 1 倍的位置，放大只是把畫好的整張放大 → 光暈的範圍也要用 1 倍的
            （以前用網頁送來的「放大後」範圍，照片卻在 1 倍的位置 → 放大時光暈跟照片對不上） */
         let scene = fitOn ? (v.sceneRect ?? sent) : sent
+        spatialScene = scene; spatialMsg = o; retryTok += 1; if !retry { spatialRetry = 0 }
         var fx: [String: Double] = [:]
         for (k, val) in (o["fx"] as? JSObject) ?? [:] { if let n = val as? NSNumber { fx[k] = n.doubleValue } }
         /* 直接算在拼好的整張上的特效：不用工作複本，換參數就重畫 */
         if (o["series"] as? Bool) ?? false {
             let key = "series|" + fk
-            if spatialKey != key { spatialKey = key; _ = latestSpatial(key); spatialRetry += 1 }   // 還在背景算的舊光暈層不要再放上來
+            if spatialKey != key { spatialKey = key; _ = latestSpatial(key) }   // 還在背景算的舊光暈層不要再放上來
             let same = v.series == fx && v.spatial == nil && !v.spatialPending
             v.spatialPending = false
             if v.spatial != nil { v.spatial = nil }
             v.series = fx
-            if same {
-                if v.inFlight > 0 { v.setNeedsDisplay() }
-                else if !v.drawQueued && v.lastDrawReady {
-                    let gen = v.generation
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0 / 60) { [weak v] in v?.onDrawn?(gen) }
-                }
-            }
+            if same { v.reportSame() }
             return
         }
         let glow = ABAICollageLayerView.isGlow(fx)
@@ -2060,35 +2083,27 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let cellsSig = hybrid ? v.cells.map { c in "\(c.path)|\(c.cube ?? "")|\(glow ? "" : c.gcube ?? "")|\(rel(c.place))|\(rel(c.rect))" }.joined(separator: ";") : ""
         let key = wk + "|" + fk + (hybrid ? "|" + cellsSig : "")
         if key == spatialKey {
-            if v.spatial?.scene != scene { v.spatial?.scene = scene }
-            /* 內容、位置都沒變：上面格子沒變就不用重畫，照樣回報畫好 */
-            else if v.inFlight > 0 && !v.spatialPending { v.setNeedsDisplay() }
-            else if !v.drawQueued && v.lastDrawReady && !v.spatialPending {
-                let gen = v.generation
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0 / 60) { [weak v] in v?.onDrawn?(gen) }
-            }
+            if let s = v.spatial, s.scene != scene { v.spatial?.scene = scene }
+            /* 內容、位置都沒變：上面格子沒變就不用重畫，照樣回報畫好。還在算光暈層的話，算好那一次會回報 */
+            else if !v.spatialPending { v.reportSame() }
             return
         }
-        guard let wv = work, wv.key == wk else { v.spatialPending = true; return }   // 工作複本還沒到：先不算畫好
+        /* 工作複本沒收到：先不算畫好，跟網頁要（12/24：以前只是等，網頁那次沒做出來就永遠等不到） */
+        guard let wv = work, wv.key == wk else { v.spatialPending = true; needWork = true; spatialWhy = "等工作複本"; return }
         var compose: (() -> [UInt8]?)? = nil
         if hybrid {
             guard let c = v.workingComposer(web: wv.px, w: wv.w, h: wv.h, scene: scene, glow: glow) else {
                 v.spatialPending = true
                 /* 12/14 實機：照片還沒解好就放棄，畫面靜止時不會再有更新來叫它重算 → 整體柔光永遠出不來（原生跟沒套特效一模一樣）。
                    照片解好之前每 0.1 秒自己重試（最多 10 秒；期間來了新的更新就以新的為準） */
-                spatialRetry += 1
-                let n = spatialRetry
-                if n <= 100 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak v] in
-                    guard let self = self, let v = v, self.spatialRetry == n, self.spatialKey != key else { return }
-                    self.takeSpatial(o, into: v)
-                } }
+                spatialWhy = "等照片解好"
+                retrySpatial(v)
                 return
             }
-            spatialRetry = 0
             compose = c
         }
         spatialKey = key
-        v.spatialPending = true
+        v.spatialPending = true; spatialWhy = "算光暈層"
         if v.spatial != nil { v.spatial?.scene = scene }
         _ = latestSpatial(key)
         opticsQueue.async { [weak self, weak v] in
@@ -2098,7 +2113,10 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             var px = wv.px
             if let c = compose {
                 ABAICollageLayerView.timingLock.lock(); ABAICollageLayerView.composes += 1; ABAICollageLayerView.timingLock.unlock()
-                guard let r = c() else { DispatchQueue.main.async { if self.spatialKey == key { self.spatialKey = "" } }; return }   // 合成失敗：下次重來
+                guard let r = c() else {   // 合成失敗：清掉鍵、自己再試
+                    DispatchQueue.main.async { guard let v = v, self.spatialKey == key else { return }; self.spatialKey = ""; self.spatialWhy = "合成失敗"; self.retrySpatial(v) }
+                    return
+                }
                 px = r
             }
             let layers = ABAIOptics.shared.sceneLayers(fx, working: px, wv.w, wv.h)
@@ -2107,10 +2125,10 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             DispatchQueue.main.async {
                 guard let v = v, self.spatialKey == key else { return }
-                if let im = images, im.count == layers?.count, !im.isEmpty {
-                    let sc = v.spatial?.scene ?? scene
-                    v.spatial = .init(key: key, layers: im, scene: sc, glow: glow)
-                }
+                /* 12/24：光暈層沒算出來 → 以前當成畫好，畫面沒有特效，同樣內容的下一次更新也永遠不會回報。改成自己再試（最多 10 秒） */
+                guard let im = images, im.count == layers?.count, !im.isEmpty else { self.spatialKey = ""; self.spatialWhy = "光暈層沒算出來"; self.retrySpatial(v); return }
+                self.spatialRetry = 0; self.spatialWhy = ""
+                v.spatial = .init(key: key, layers: im, scene: self.spatialScene, glow: glow)   // 算的時候畫面可能又動了：用最新的範圍
                 if v.series != nil { v.series = nil }   // 從「直接算在整張上」的特效換過來：新的光暈層好了才換掉，中間不會閃一格沒有特效
                 v.spatialPending = false
                 v.setNeedsDisplay()
@@ -2570,6 +2588,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             var r: [String: Any] = self.gStat; r["active"] = self.gesture != nil; r["holding"] = self.view?.gestureScene != nil
             r["on"] = self.camCfg?.on ?? false; r["hasBase"] = self.scene0 != nil; r["spring"] = self.spring != nil; r["camK"] = Double(self.camNow.k); r["fit"] = self.fitOn
+            if let v = self.view { r["draw"] = "手上第 \(v.generation) 版、畫好=\(v.lastDrawReady)、等著畫=\(v.drawQueued)、在途=\(v.inFlight)、整體特效=\(v.series != nil ? "直接算" : v.spatial != nil ? "光暈層" : "沒有")\(v.spatialPending ? "（\(self.spatialWhy)，試了 \(self.spatialRetry) 次）" : "")" }
             self.gStat = [:]; call.resolve(r)
         }
     }
@@ -2578,7 +2597,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             self.view?.purge()
             if let v = self.view { CATransaction.begin(); CATransaction.setDisableActions(true); v.backdropImg.contents = nil; v.backdropBox.removeFromSuperlayer(); CATransaction.commit(); v.backdropSig = ""; v.backdropPlaces = [:]; v.backdropFresh = false }   // 底圖跟著原生層一起拿掉
-            self.spatialKey = ""; self.work = nil; self.themeObs?.invalidate(); self.themeObs = nil
+            self.spatialKey = ""; self.work = nil; self.spatialMsg = nil; self.themeObs?.invalidate(); self.themeObs = nil
             if let s = self.slide { self.stopSlide(); self.slideDone(s.id, "hide") }
             self.view?.removeFromSuperview()
             self.view = nil

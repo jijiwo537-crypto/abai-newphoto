@@ -111,7 +111,7 @@ interface LayerApi {
   /** 12/13：跟網頁同一個系統時鐘做位移縮放動畫（m＝從「最後位置」到「起點」的變換，WebView 的 CSS 點；start＝開始時間，Unix 毫秒） */
   animate(o: { a: number; d: number; tx: number; ty: number; start: number; delay?: number; dur: number; x1: number; y1: number; x2: number; y2: number }): Promise<void>;
   update(o: { cells: LayerCell[]; generation: number; slide?: SlideMsg; maskedMargin?: number; backs?: Back[]; solid?: Fill; fills?: Fill[]; bleed?: Bleed; whole?: boolean; cubes?: { key: string; size: number; data?: string; own?: Record<string, unknown>; glob?: Record<string, unknown> }[];
-    spatial?: SpatialMsg; spatialOff?: boolean; workspace?: { l: number; t: number; r: number; b: number }; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; sync?: boolean; sentAt?: number; scene?: { l: number; t: number; w: number; h: number }; canvas?: { l: number; t: number; r: number; b: number }; cam?: LayerCam }): Promise<{ missing?: string[]; colourFail?: string[] } | void>;
+    spatial?: SpatialMsg; spatialOff?: boolean; workspace?: { l: number; t: number; r: number; b: number }; view?: { l: number; t: number; r: number; b: number }; qaNoCube?: boolean; moving?: boolean; sync?: boolean; sentAt?: number; scene?: { l: number; t: number; w: number; h: number }; canvas?: { l: number; t: number; r: number; b: number }; cam?: LayerCam }): Promise<{ missing?: string[]; colourFail?: string[]; needWork?: boolean } | void>;
   hide(): Promise<void>;
   overlay?(o: { path: string; gen: number; l: number; t: number; w: number; h: number; k: number; tx: number; ty: number; cx: number; cy: number }): Promise<{ ok: boolean; busy?: boolean }>;
   overlayShow?(o: { on: boolean; seq: number }): Promise<void>;
@@ -241,6 +241,8 @@ const COLOUR_KEYS = new Set(['lut', 'lutAmount', ...ADJUST_KEYS.map(([k]) => k a
 const FX_PARAM_KEYS = new Set(FX_DEFS.flatMap(d => d.params.map(q => q.id)));   // 一般特效的細項（不含開關本身）
 const FX_PARAM_KEYS_SKIP = true;
 const OPTIC_KEYS = new Set(['soft', 'softThreshold', 'softRadius', 'softColor', 'fringeIntensity', 'fringeSize', 'fringeFeather', 'fringeHue', 'blur', 'leakOpacity', 'leakAngle', 'leakHue', 'colorNoise', 'vignette']);
+/** 這幾個大於 0 才算真的開了；其餘（柔光範圍、漏光角度…）只是細項，沒開的時候有值也不影響畫面 */
+const OPTIC_SWITCHES = new Set(['soft', 'fringeIntensity', 'blur', 'leakOpacity', 'colorNoise', 'vignette']);
 /** 單張照片的特效交給原生（P3 第四段之二，開關同整體特效 abaiNativeCollageSpatial）：柔光／光暈／朦朧剛好一種＋逐點顏色。
  *  回傳 { colour（給色表）, optics（給原生算光暈層） }；接不了回 null */
 export function splitPhotoOptics(fx: PhotoFx | undefined): { colour: PhotoFx; optics: Record<string, number> } | null {
@@ -254,6 +256,8 @@ export function splitPhotoOptics(fx: PhotoFx | undefined): { colour: PhotoFx; op
     const fxKeys = new Set(FX_DEFS.flatMap(d => [d.id, ...d.params.map(q => q.id)]));
     for (const [k, v] of Object.entries(fx)) {
       if (fxKeys.has(k)) continue;
+      /* 12/24 手機實測：點 VHS、低保真、暗角會連柔光範圍、漏光角度這些細項的預設值一起寫進設定，以前誤判成「混了好幾種特效」整組退回網頁畫 */
+      if (OPTIC_KEYS.has(k) && !OPTIC_SWITCHES.has(k)) continue;
       if (COLOUR_KEYS.has(k) || !v) colour[k] = v; else return null;   // 柔光等光學特效＋一般特效一起：網頁畫
     }
     for (const d of FX_DEFS) {
@@ -419,7 +423,7 @@ let frameStale = 0, frameFresh = 0;
 /** 這一格色表是新算好的照片；上一次真的送出去的各照片色表；上一次全部照片一起換新的時間 */
 const framePaths = new Set<string>(), sentCube = new Map<string, string | undefined>();
 let lastSyncAt = 0;
-const diag = { cubeBack: 0, cubeBackWhy: '', unsync: 0, cubeDistinct: 0, cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, waitMove: 0, waitWhy: '', solo: 0, hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, syncRescue: 0, staleBack: 0, staleNone: 0, staleBusy: 0, recolour: 0, recolourWeb: 0, spatialRect: '', nativeColour: 0, nativeColourFail: 0, waitMoveSkip: 0, missKeys: '', webMotion: 0, wmNoImg: 0, kept: 0 };
+const diag = { workAsk: 0, cubeBack: 0, cubeBackWhy: '', unsync: 0, cubeDistinct: 0, cells: 0, noPath: 0, punched: 0, sent: 0, gen: 0, drawn: -1, ready: false, cubeGlobal: 0, cubeOwn: 0, cubeNull: 0, optics: 0, global: '', spatial: '', errors: 0, lastError: '', hybrid: 0, plain: 0, waitNew: 0, waitMove: 0, waitWhy: '', solo: 0, hides: 0, hideWhy: '', notReady: 0, workSent: 0, workWhy: '', stale: 0, syncRescue: 0, staleBack: 0, staleNone: 0, staleBusy: 0, recolour: 0, recolourWeb: 0, spatialRect: '', nativeColour: 0, nativeColourFail: 0, waitMoveSkip: 0, missKeys: '', webMotion: 0, wmNoImg: 0, kept: 0 };
 (globalThis as unknown as { __abaiLayerState?: typeof diag }).__abaiLayerState = diag;
 
 const geoed = (photo: RegionPhoto) => {
@@ -1139,8 +1143,17 @@ export class NativeCollageLayer {
 
   /** 12/10：原生為了省記憶體會丟掉舊色表，網頁卻以為還在 → 不再送 → 原生一直缺色表、照片停在舊顏色（柔光＋拖全部照片時照片 1 秒多不跟）。
       原生回報這一版缺哪些色表：從「送過」裡拿掉，下一格補送 */
-  private gotMissing(r: { missing?: string[]; colourFail?: string[] } | void) {
+  private workAsk = 0;
+  private gotMissing(r: { missing?: string[]; colourFail?: string[]; needWork?: boolean } | void) {
     const session = this.session;
+    /* 12/24：原生沒收到這一版的工作複本（這次沒做出來，例如合成模式挖不到照片格子、要改回整張）→ 補做補送。
+       以前沒有這一步：畫面不再有變化就永遠等不到，「全部照片」的柔光停在沒套的樣子。連續要不到 5 次就停，等下一次畫面變化 */
+    if (r && r.needWork) {
+      if (this.spatial && !this.spatial.series && this.workAsk++ < 5) requestAnimationFrame(() => {
+        if (session !== this.session || !this.last || !this.shown || !this.spatial || this.spatial.series) return;
+        this.sentWork = ''; diag.workAsk++; sendWhy = 'work'; this.send(this.last.canvas, this.last.cells);
+      });
+    } else this.workAsk = 0;
     const fail = (r && r.colourFail) || [];
     if (fail.length) {
       /* 原生烤不出來（濾鏡檔載不到）：這些參數改回網頁烤，整張重畫一次換上網頁的色表 */

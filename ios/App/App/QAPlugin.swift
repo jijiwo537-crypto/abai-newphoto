@@ -256,9 +256,12 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     private let recLock = NSLock()
     /// recLive＝系統的錄影開著；recArmed＝現在要記畫格。錄影的項目接連跑時中間不真的停（recStop 帶 keep），整輪只跳一次「允許錄製螢幕」
     private var recLive = false, recArmed = false
+    /// 12/24：最新一格真正送到螢幕的原尺寸畫面。「按著 vs 放手」「網頁 vs 原生」比清晰度和位置用它裁（見 grabOnce）——
+    /// 系統快照（drawHierarchy）拍網頁那層會變糊、差一個像素，連對齊好的對照線都糊，不能當真的
+    private var recPixels: CVPixelBuffer? = nil
     @objc func recStart(_ call: CAPPluginCall) {
         let r = RPScreenRecorder.shared()
-        recLock.lock(); recFrames = []; recT0 = 0; recArmed = true; let live = recLive; recLock.unlock()
+        recLock.lock(); recFrames = []; recT0 = 0; recArmed = call.getBool("quiet") != true; let live = recLive; recLock.unlock()   // quiet：只留最新一格原尺寸，不記整段
         /* 舊的真螢幕錄影畫格先刪掉（檔名沒有時間標記，不刪會跟上一次混在一起）；同一輪後面的項目帶 keepOld，前面項目的畫格留著 */
         let rd = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-film", isDirectory: true)
         if call.getBool("keepOld") != true { for f in (try? FileManager.default.contentsOfDirectory(atPath: rd.path)) ?? [] where f.hasPrefix("rec-") { try? FileManager.default.removeItem(at: rd.appendingPathComponent(f)) } }
@@ -267,7 +270,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         r.isMicrophoneEnabled = false
         r.startCapture(handler: { [weak self] sb, type, err in
             guard let self = self, type == .video, err == nil, let pb = CMSampleBufferGetImageBuffer(sb) else { return }
-            self.recLock.lock(); let armed = self.recArmed; self.recLock.unlock(); guard armed else { return }
+            self.recLock.lock(); let armed = self.recArmed; self.recPixels = pb; self.recLock.unlock(); guard armed else { return }
             let t = CMSampleBufferGetPresentationTimeStamp(sb).seconds * 1000
             let ci = CIImage(cvPixelBuffer: pb); let sc = 216 / max(1, ci.extent.width)
             guard let cg = self.recCtx.createCGImage(ci.transformed(by: CGAffineTransform(scaleX: sc, y: sc)), from: CGRect(x: 0, y: 0, width: 216, height: (ci.extent.height * sc).rounded()), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) else { return }
@@ -385,7 +388,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             }
         }
         if live && call.getBool("keep") == true && RPScreenRecorder.shared().isRecording { done(nil); return }
-        recLock.lock(); recLive = false; recLock.unlock()
+        recLock.lock(); recLive = false; recPixels = nil; recLock.unlock()
         RPScreenRecorder.shared().stopCapture(handler: done)
     }
     /// 12/16：找原生拼圖圖層（逐格錄影要照它現在的合成器變形畫）
@@ -648,11 +651,12 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         func out(_ waited: Int) -> [String: Any] {
             var o: [String: Any] = ["w": Self.grabs[key]?.w ?? 0, "h": Self.grabs[key]?.h ?? 0, "waited": waited]
             if wantPx, let g = Self.grabs[key] { o["px"] = Data(g.px).base64EncodedString() }
+            o["real"] = realGrab
             return o
         }
-        let started = Date()
+        let started = Date(); var realGrab = false
         func attempt(_ prev: [UInt8]?) {
-            grabOnce(call, key) { px in
+            grabOnce(call, key, { realGrab = $0 }) { px in
                 guard let px = px else { return }   // 已經 reject
                 guard stable else { call.resolve(out(0)); return }
                 var same = false
@@ -668,7 +672,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         attempt(nil)
     }
 
-    private func grabOnce(_ call: CAPPluginCall, _ key: String, _ done: @escaping ([UInt8]?) -> Void) {
+    private func grabOnce(_ call: CAPPluginCall, _ key: String, _ real: @escaping (Bool) -> Void = { _ in }, _ done: @escaping ([UInt8]?) -> Void) {
         DispatchQueue.main.async {
             guard let win = self.bridge?.webView?.window else { call.reject("沒有視窗"); done(nil); return }
             let full = win.bounds
@@ -679,6 +683,17 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             guard r.width >= 4, r.height >= 4 else { call.reject("範圍太小"); done(nil); return }
             let scale = call.getBool("hd") == true ? win.screen.scale : min(1, 360 / max(r.width, r.height)) * 1.0   // hd：螢幕原本的像素（比清晰度用，只截小塊）
             let w = max(4, Int((r.width * scale).rounded())), h = max(4, Int((r.height * scale).rounded()))
+            /* 真螢幕：從系統錄到的最新一格裁（1 比 1，不經過系統快照）。錄影沒開、還沒有畫面就照舊用快照 */
+            self.recLock.lock(); let shown = call.getBool("real") == true && self.recLive ? self.recPixels : nil; self.recLock.unlock()
+            if let pb = shown {
+                let ci = CIImage(cvPixelBuffer: pb), e = ci.extent, q = e.width / full.width, s = CGFloat(w) / (r.width * q)
+                let cut = ci.cropped(to: CGRect(x: e.minX + (r.minX * q).rounded(), y: e.maxY - (r.maxY * q).rounded(), width: (r.width * q).rounded(), height: (r.height * q).rounded()))
+                let moved = cut.transformed(by: CGAffineTransform(translationX: -cut.extent.minX, y: -cut.extent.minY)), sized = abs(s - 1) < 0.002 ? moved : moved.transformed(by: CGAffineTransform(scaleX: s, y: s), highQualityDownsample: true)
+                var px = [UInt8](repeating: 0, count: w * h * 4)
+                px.withUnsafeMutableBytes { buf in self.recCtx.render(sized, toBitmap: buf.baseAddress!, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) }
+                Self.grabs[key] = (w, h, px); real(true); done(px); return
+            }
+            real(false)
             let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = true; fmt.preferredRange = .standard
             let img = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: fmt).image { _ in
                 let s = CGFloat(w) / r.width

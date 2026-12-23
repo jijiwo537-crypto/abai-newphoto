@@ -18,5 +18,7 @@ find $C -name "*.h" -exec cp {} $F/Headers/ \;
 cp $C/Capacitor.modulemap $F/Modules/module.modulemap
 swiftc $SF -parse-as-library -module-name Capacitor -import-underlying-module -F $B/fw -emit-module -emit-module-path $F/Modules/Capacitor.swiftmodule/arm64-apple-ios-macabi.swiftmodule -emit-objc-header -emit-objc-header-path $F/Headers/Capacitor-Swift.h -wmo -Onone -c $(find $C -name "*.swift") -o $B/obj/cap_swift.o
 echo "Capacitor Swift 好了"
-for m in $(find $C -name "*.m"); do clang $CF -F $B/fw -I $F/Headers -c "$m" -o "$B/obj/cap_$(basename "$m" .m | tr '+' '_').o"; done
+# .m 先複製到沒有標頭檔的資料夾再編：不然 "X.h" 讀到原始碼旁邊那份、<Capacitor/X.h> 讀到 framework 那份，同一個東西定義兩次
+mkdir -p $B/src; find $C -name "*.m" -exec cp {} $B/src/ \;
+for m in $B/src/*.m; do clang $CF -F $B/fw -I $F/Headers -c "$m" -o "$B/obj/cap_$(basename "$m" .m | tr '+' '_').o"; done
 echo "Capacitor 好了"

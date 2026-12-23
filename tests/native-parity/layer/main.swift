@@ -80,13 +80,29 @@ func spin(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
 
 final class Stage {
     let plugin = NativeCollageLayerPlugin(), v = ABAICollageLayerView.make()!
-    var drawn = -1, errors: [String] = [], last: MTLTexture?, missing: [String] = [], frames = 0
+    var drawn = -1, errors: [String] = [], last: MTLTexture?, missing: [String] = [], frames = 0, asked = false
     init(size: CGSize, k: CGFloat, px: CGSize) {
         plugin.view = v
         v.onDrawn = { [weak self] g in self?.drawn = g }
         v.onError = { [weak self] g, e in self?.errors.append("\(g)：\(e)") }
         v.bounds = CGRect(origin: .zero, size: size); v.center = CGPoint(x: size.width / 2, y: size.height / 2)
         v.autoResizeDrawable = false; v.contentScaleFactor = k; v.drawableSize = px
+    }
+    /// 送一份資料，只在原生自己說要畫的時候才畫（跟手機一樣）：多久回報畫好（nil＝一直沒回報）
+    func quietly(_ payload: [String: Any], timeout: Double = 3) -> Double? {
+        let gen = (payload["generation"] as? NSNumber)?.intValue ?? 0
+        drawn = -1; asked = false
+        guard let call = CAPPluginCall(callbackId: "mac", options: JSTypes.coerceDictionaryToJSObject(payload as NSDictionary, formattingDatesAsStrings: false) ?? [:], success: { [weak self] r, _ in
+            if r?.data?["needWork"] as? Bool == true { self?.asked = true }
+        }, error: { _ in }) else { return nil }
+        plugin.update(call)
+        let t0 = Date()
+        while Date().timeIntervalSince(t0) < timeout {
+            if v.drawQueued { autoreleasepool { v.draw() } }
+            spin(0.02)
+            if drawn == gen { return Date().timeIntervalSince(t0) }
+        }
+        return nil
     }
     /// 送一份資料、等原生回報畫好，拿最後那一格
     func show(_ payload: [String: Any], timeout: Double = 12) -> Pic? {
@@ -101,6 +117,7 @@ final class Stage {
         }
         let call = CAPPluginCall(callbackId: "mac", options: JSTypes.coerceDictionaryToJSObject(payload as NSDictionary, formattingDatesAsStrings: false) ?? [:], success: { [weak self] r, _ in
             if let m = r?.data?["missing"] as? [String] { self?.missing += m }
+            if r?.data?["needWork"] as? Bool == true { self?.asked = true }
         }, error: { [weak self] e in self?.errors.append("update：\(e?.message ?? "不明")") })
         guard let call = call else { return nil }
         plugin.update(call)
@@ -239,6 +256,26 @@ for name in args.dropFirst(2) { autoreleasepool {
         payload["generation"] = 13
         guard let again = st.show(payload) else { print("✗ \(name)：特效加回來沒有畫好 \(st.errors)"); bad += 1; return }
         let back = diff(again, nat); if back.maxd > 0 { print("✗ \(name)：特效拿掉再加回來畫面差 \(back.maxd)（\(back.at)）"); bad += 1 }
+    }
+    /* ⑤ 12/24 手機上「全部照片」套柔光後一直沒回報畫好：同一份再送一次要回報；換了內容卻沒帶工作複本要跟網頁要；補送後要畫好 */
+    if all, let sp = payload["spatial"] as? [String: Any] {
+        var light = sp; for q in ["data", "w", "h"] { light[q] = nil }
+        var p = payload; p["spatial"] = light; p["cubes"] = [[String: Any]](); p["generation"] = 14
+        let same = st.quietly(p)
+        var ok5 = same != nil && !st.asked, note = "同一份再送 \(same.map { String(format: "%.2f 秒回報", $0) } ?? "沒有回報")"
+        if sp["series"] as? Bool != true, let wk = sp["work"] as? String {
+            light["work"] = wk + "x"; p["spatial"] = light; p["generation"] = 15
+            let early = st.quietly(p, timeout: 0.6), asked = st.asked
+            var full = sp; full["work"] = wk + "x"; p["spatial"] = full; p["generation"] = 16
+            let later = st.quietly(p)
+            ok5 = ok5 && early == nil && asked && later != nil
+            note += "；沒帶工作複本：\(asked ? "有要求補送" : "沒有要求補送")\(early == nil ? "" : "、卻先回報畫好")，補送後 \(later.map { String(format: "%.2f 秒回報", $0) } ?? "沒有回報")"
+        }
+        print("\(ok5 ? "✓" : "✗") \(name)｜不會停在半路：\(note)")
+        if !ok5 { bad += 1 }
+        payload["generation"] = 17
+        guard let again = st.show(payload) else { print("✗ \(name)：換回原本那份沒有畫好 \(st.errors)"); bad += 1; return }
+        let back = diff(again, nat); if back.maxd > 0 { print("✗ \(name)：繞一圈回來畫面差 \(back.maxd)（\(back.at)）"); bad += 1 }
     }
     /* ② 縫：真正的螢幕倍率（3 倍、2 倍）、畫面左上角在小數位置，底色換成洋紅再畫一次，拼圖範圍內一個像素都不能露 */
     if !emptyCells, !all {   // 有整體特效時底色也是特效的來源（光、雜訊會取到旁邊的底色），換底色本來就會變；沒有特效的同一種版面已經查過縫

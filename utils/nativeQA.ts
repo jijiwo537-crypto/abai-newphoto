@@ -936,7 +936,10 @@ async function scenarioPro(run: string) {
       await sleep(5000);
       const v = await cam.stats();
       parts.push(`觀景窗 ${v.fps.toFixed(1)} 格／秒（鏡頭給 ${v.frames} 格、丟 ${v.dropped} 格），換上畫面延遲 平均 ${v.lagAvgMs.toFixed(1)}ms／最大 ${v.lagMaxMs.toFixed(0)}ms／超過 50ms ${v.lagSlow} 次`);
-      if (v.fps < 24 || v.dropped > 5) ok = false;
+      /* 12/24：手機太燙時相機會主動降到 15～20 格（保護機制），跟其他相機測試同一個標準，不算卡 */
+      const hot = !!(await cam.rehearse?.().catch(() => null))?.cooled;
+      if (hot) parts.push('（手機太燙，相機已自動降格數保護）');
+      if (v.fps < (hot ? 14 : 24) || v.dropped > 5) ok = false;
       const shots: number[] = []; let dims = '', soft = 0;
       for (let i = 0; i < 5; i++) {
         t = performance.now();
@@ -1705,10 +1708,14 @@ async function scenarioPro(run: string) {
   /* 第十六輪（使用者：任何縮放、移動、編輯都不能「按著糊、放手才清楚」）：以前截圖縮到長邊 360 才比，糊不糊看不出來。
      每次「按著 vs 放手」都另外截正中間 160×160 點的原尺寸像素，heldDiff 一起比清晰度 */
   const hdKeys = new Set<string>();
+  /* 12/24：真螢幕模式（測項清單帶 realScreen）：系統錄影整輪開著，截圖從錄到的最新一格裁出來＝手機真正顯示的像素。
+     系統快照拍網頁那層會變糊、差 1 個像素，連對齊好的對照線都糊。錄影會拖慢畫面，所以這個模式下跟手只記錄，流暢度另外一輪（不開錄影）判定 */
+  const realScreen = () => !!(window as any).__abaiReal;
+  let hdReal = true;
   const hdGrab = async (key: string, r: { left: number; top: number; width: number; height: number }) => {
     if (!(heldApi as any)?.screenSharp || !/-(held|settled)$/.test(key)) return;
     const w = Math.min(340, r.width), h = Math.min(340, r.height); if (w < 60 || h < 60) return;
-    try { await (heldApi as any).screenGrab({ key: `${key}~hd`, x: r.left + (r.width - w) / 2, y: r.top + (r.height - h) / 2, w, h, hd: true }); hdKeys.add(`${key}~hd`); } catch { /* 截不到就不比 */ }
+    try { await (heldApi as any).screenGrab({ key: `${key}~hd`, x: r.left + (r.width - w) / 2, y: r.top + (r.height - h) / 2, w, h, hd: true, real: realScreen() }).then((r: any) => { hdReal = !!r?.real; }); hdKeys.add(`${key}~hd`); } catch { /* 截不到就不比 */ }
   };
   const hdJudge = async (label: string, name: string, lines: string[]) => {
     const a = `${name}-held~hd`, b = `${name}-settled~hd`; if (!hdKeys.delete(a) || !hdKeys.delete(b)) return true;
@@ -1722,7 +1729,7 @@ async function scenarioPro(run: string) {
          網頁跟原生是兩個繪圖引擎，容許 85～120%（Mac 上用真的 WebKit 比，最多 116%）；放大看時網頁是把工作圖放大，兩邊放大的插值不同，清晰度只記錄、位移照判 */
       const web = /網頁 vs 原生/.test(label), big = web && /放大|[\d.]+ 倍/.test(label), lo = web ? 0.85 : 0.9, hi = web ? 1.2 : 1.11;
       const good = !moved && (big || (s.ratio >= lo && s.ratio <= hi));
-      lines.push(`${good ? '✓' : '✗'} ${web ? '網頁跟原生' : '按著跟放手'}一樣清楚、位置一樣（${label}）：${web ? '網頁是原生' : '按著是放手'}的 ${Math.round(s.ratio * 100)}%（${big ? '放大看只記錄' : `要 ${Math.round(lo * 100)}～${Math.round(hi * 100)}%`}，比了 ${s.tiles} 塊）${at}`);
+      lines.push(`${good ? '✓' : '✗'} ${web ? '網頁跟原生' : '按著跟放手'}一樣清楚、位置一樣（${label}）：${web ? '網頁是原生' : '按著是放手'}的 ${Math.round(s.ratio * 100)}%（${big ? '放大看只記錄' : `要 ${Math.round(lo * 100)}～${Math.round(hi * 100)}%`}，比了 ${s.tiles} 塊，${hdReal ? '真螢幕' : '系統快照'}）${at}`);
       return good;
     } catch (e: any) { lines.push(`（清晰度 ${label}：比對失敗 ${String(e?.message ?? e)}）`); return true; }
   };
@@ -1732,7 +1739,7 @@ async function scenarioPro(run: string) {
     if (heldApi === undefined) heldApi = await nativePlugin<HeldApi>('ABAIQA').catch(() => null);
     if (!heldApi?.screenGrab) return false;
     const r = el.getBoundingClientRect();
-    try { await heldApi.screenGrab({ key, x: r.left, y: r.top, w: r.width, h: r.height, stable }); await hdGrab(key, r); return true; } catch { return false; }
+    try { await (heldApi as any).screenGrab({ key, x: r.left, y: r.top, w: r.width, h: r.height, stable, real: realScreen() }); await hdGrab(key, r); return true; } catch { return false; }
   };
   /* 12/22（使用者：選取框不能因為放大變糊、虛線框四個邊不能看起來不一樣粗）：用真螢幕像素量。
      每一邊截一小條，框顯示、框藏起來各截一次，相減只剩框線：數它有幾個像素寬、有沒有被兩個像素平分（糊邊） */
@@ -1758,7 +1765,7 @@ async function scenarioPro(run: string) {
       return null; };
     const sides = ['左', '右', '上', '下'].map(s => [s, strip(s)] as const).filter((x): x is readonly [string, { x: number; y: number; w: number; h: number }] => !!x[1]);
     const grab = async (tag: string) => { const out: { w: number; h: number; a: Uint8Array }[] = [];
-      for (const [s, box] of sides) { const o = await api.screenGrab({ key: `frame-${tag}-${s}`, ...box, hd: true, pixels: true }), b = atob(o.px), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); out.push({ w: +o.w, h: +o.h, a }); }
+      for (const [s, box] of sides) { const o = await api.screenGrab({ real: realScreen(), key: `frame-${tag}-${s}`, ...box, hd: true, pixels: true }), b = atob(o.px), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); out.push({ w: +o.w, h: +o.h, a }); }
       return out; };
     const rest = async () => { for (let i = 0; i < 3; i++) await new Promise(res => requestAnimationFrame(res)); await sleep(90); };
     await rest(); const on = await grab('on'); svg.style.visibility = 'hidden';
@@ -1826,7 +1833,7 @@ async function scenarioPro(run: string) {
   /* 12/22 真螢幕錄影的共用工具。系統要使用者在手機上按一次「錄製螢幕」：整輪一開始先問好，之後每一項直接用；沒問到就最多等 15 秒。
      __abaiRecKeep＝後面還有要錄影的項目，系統的錄影先不停（停了再開可能又跳詢問） */
   const REC_ITEMS = /^(collageOverlaySwap|collageGlassSwap|collageMotionLeave|creativePinchFilm|editCollagePinchFilm)$/;
-  const recKeep = () => !!(window as any).__abaiRecKeep;
+  const recKeep = () => !!(window as any).__abaiRecKeep || !!(window as any).__abaiReal;
   const recBegin = async (qr: any) => { const r = await Promise.race([Promise.resolve(qr?.recStart?.({ keepOld: true })).catch(() => null), sleep(15000).then(() => null)]) as { ok?: boolean } | null; return !!r?.ok; };
   const recEnd = async (qr: any, label: string, more: object = {}) => await Promise.race([Promise.resolve(qr?.recStop?.({ label, keep: recKeep(), ...more })).catch(() => null), sleep(45000).then(() => null)]) as any;
   const recArea = (el: Element) => { const r = el.getBoundingClientRect(), x = Math.max(0, r.left), y = Math.max(0, r.top); return { sw: window.innerWidth, x, y, w: Math.min(window.innerWidth, r.right) - x, h: Math.min(window.innerHeight, r.bottom) - y }; };
@@ -3312,8 +3319,8 @@ async function scenarioPro(run: string) {
       return { ok, detail: lines.join('；') };
     };
       return [
-        { id: 'creativePinchFilm', name: '創意拼圖捏合：不裁切、放手不彈（逐格錄影）', run: pinchFilmRun(false), limitSec: 180 },
-        { id: 'editCollagePinchFilm', name: '編輯裡的拼圖捏合：不裁切、放手不彈（逐格錄影）', run: pinchFilmRun(true), limitSec: 240 },
+        { id: 'creativePinchFilm', name: '創意拼圖捏合：不裁切、放手不彈（逐格錄影）', run: pinchFilmRun(false), limitSec: 300 },
+        { id: 'editCollagePinchFilm', name: '編輯裡的拼圖捏合：不裁切、放手不彈（逐格錄影）', run: pinchFilmRun(true), limitSec: 300 },
       ]; })(),
     /* 12/20 阿白實機：創意拼圖拖動上方的照片時，底圖整個變黑（很早就有）。
        一張底圖＋照片區 3 張：找最上面那張照片 → 點選 → 單指拖 → 錄影；再拖一次（往回）；
@@ -3418,7 +3425,7 @@ async function scenarioPro(run: string) {
         return t.sort((a, b) => a - b); };
       const lift = (pe: Send, cx: number, cy: number, to: number) => { pe('up', 42, cx + to, cy); pe('up', 41, cx - to, cy); };
       const speed = (label: string, t: number[], lines: string[], p90 = 21, max = 70) => { const p = t[Math.floor(t.length * .9)] ?? 0, m = t[t.length - 1] ?? 0, good = t.length > 8 && p <= p90 && m <= max;
-        lines.push(`${good ? '✓' : '✗'} 跟手（${label}）：${t.length} 格，九成在 ${p.toFixed(0)}ms 內（要 ≤${p90}）、最慢一格 ${m.toFixed(0)}ms（要 ≤${max}）`); return good; };
+        lines.push(`${good ? '✓' : realScreen() ? '（錄影中會慢，只記錄）' : '✗'} 跟手（${label}）：${t.length} 格，九成在 ${p.toFixed(0)}ms 內（要 ≤${p90}）、最慢一格 ${m.toFixed(0)}ms（要 ≤${max}）`); return good || realScreen(); };
       const spot = (x: number, y: number, s = 90) => ({ getBoundingClientRect: () => ({ left: x - s / 2, top: y - s / 2, width: s, height: s }) }) as unknown as Element;
       /** 比畫面內容時先把選取框、把手、對齊線那些輔助線藏起來：它們按著和放手本來就不一樣，不是照片的差別 */
       const bareGrab = async (key: string, el: Element) => {
@@ -3588,7 +3595,9 @@ async function scenarioPro(run: string) {
           const t0 = performance.now(); await sleep(300); if (!nat) { await sleep(900); return true; }
           while (performance.now() - t0 < 15000 && !(state()?.ready && state().drawn >= state().gen && !g.__abaiLayerWhy)) await sleep(50);
           const good = state()?.ready && state().drawn >= state().gen && !g.__abaiLayerWhy;
-          if (!good) bad(`${what}：原生沒有接手（原生錯誤：${state()?.lastError || '沒有回報'}；${String(g.__abaiLayerWhy || '15 秒內沒畫好').slice(0, 60)}）`);
+          /* 12/24：沒畫好時把原生自己的狀態印出來（在等照片、等工作複本、還是退回） */
+          if (!good) { const api: any = await nativePlugin<any>('NativeCollageLayer').catch(() => null), gs: any = await api?.gestureStat?.().catch(() => null);
+            bad(`${what}：原生沒有接手（原生錯誤：${state()?.lastError || '沒有回報'}；${String(g.__abaiLayerWhy || '15 秒內沒畫好').slice(0, 60)}；原生狀態 ${gs?.draw || '沒有'}；補送工作複本 ${state()?.workAsk ?? 0} 次）`); }
           return !!good;
         };
         const card = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-fx-card="${id}"]`)].find(c => c.getBoundingClientRect().height > 0);
@@ -5248,10 +5257,11 @@ async function scenarioPro(run: string) {
         };
         const first = owned ? measure() : null;
         let lost = 0, drift = 0;
+        const gaps: number[] = []; let lastT = await raf(); ((window as any).__abaiFilmLog as unknown[]).length = 0;
         for (let i = 1; i <= 20; i++) {
           const d = from + (to - from) * i / 20;
           const pts: [number, number][] = [[cx - d, cy], [cx + d, cy]];
-          fire('touchmove', pts, pts); await raf();
+          fire('touchmove', pts, pts); { const t = await raf(); gaps.push(t - lastT); lastT = t; }
           if (owned) {
             const current = measure(), r = el()?.getBoundingClientRect();
             if (!current || !first || !r) lost++;
@@ -5263,13 +5273,36 @@ async function scenarioPro(run: string) {
           if (lost || drift > 2) ok = false;
         }
         tlOn = false; lines.push(`（時間線 ${label}：${tl2.slice(0, 10).join(' ')}）`);
-        const heldOk = hold ? await heldGrab(`${hk}-held`, spot, false) : false;   // 不等：停太久會先補畫清楚，量不到剛停手那一刻
+        /* 12/24：沒開錄影時量真正的流暢度（跨頁拼圖兩指縮放以前沒量過）。手勢中重畫幾次、多大張、送出花多久一起記，卡的時候看得出是不是重畫造成的 */
+        if (hold) {
+          const paints = ((window as any).__abaiFilmLog || []) as { ev: string; ms?: number; px?: number }[], sorted = gaps.slice().sort((a, b) => a - b);
+          const p90 = sorted[Math.floor(sorted.length * .9)] ?? 0, worst = sorted[sorted.length - 1] ?? 0, mean = gaps.reduce((a, b) => a + b, 0) / Math.max(1, gaps.length);
+          const smooth = p90 <= 26 && worst <= 70, count = (ev: string) => paints.filter(e => e.ev === ev);
+          if (!smooth && !realScreen()) ok = false;
+          lines.push(`${smooth ? '✓' : realScreen() ? '（錄影中會慢，只記錄）' : '✗'} 跟手（${label}${realScreen() ? '' : '，沒開錄影'}）：20 格平均 ${mean.toFixed(1)}ms、九成在 ${p90.toFixed(0)}ms 內（要 ≤26）、最慢 ${worst.toFixed(0)}ms（要 ≤70）；手勢中重畫清晰層 ${count('lay').length} 次（最大 ${(Math.max(0, ...count('lay').map(e => e.px || 0)) / 1e6).toFixed(1)}M 像素、送出最久 ${Math.max(0, ...count('lay').map(e => e.ms || 0)).toFixed(0)}ms）、底圖 ${count('base').length} 次`);
+        }
+        /* 按著比兩次：剛停手那一刻（系統縮放那張，密度 1.2～2 倍，只要不明顯變糊）；按著不放、等畫面不再補畫（照實際倍率畫好、更大的照片也換好）→ 要跟放手完全一樣，不能放手才變清楚；等了多久也記下來 */
+        const stopOk = hold ? await heldGrab(`${hk}-stop-held`, spot, false) : false;
+        if (hold) {
+          const log = ((window as any).__abaiFilmLog || []) as { t: number; ev: string }[], t0 = performance.now(), last = () => log.filter(e => e.ev === 'lay' || e.ev === 'base').reduce((m, e) => Math.max(m, e.t), t0);
+          await sleep(500); while (performance.now() - last() < 900 && performance.now() - t0 < 6000) await sleep(100);
+          const took = Math.round(last() - t0), quick = took <= 2500; if (!quick) ok = false;
+          lines.push(`${quick ? '✓' : '✗'} 按著不放，停手後 ${took}ms 到最清楚（${label}，要 ≤2500）`);
+        }
+        const heldOk = hold ? await heldGrab(`${hk}-held`, spot, false) : false;
         await raf(); const r0 = el()?.getBoundingClientRect();
         fire('touchend', [[cx - to, cy]], [[cx + to, cy]]); fire('touchend', [], [[cx - to, cy]]);
         const springSeg = label.includes('縮過下限');   // 這段放手後本來就會彈簧回位（大小往回變），只算捏合中與黑塊
         let dev = 0, dw = 0; const t0 = performance.now();
         while (performance.now() - t0 < 900) { await raf(); const r = el()?.getBoundingClientRect(); if (r && r0) { dev = Math.max(dev, Math.abs(r.left - r0.left), Math.abs(r.top - r0.top)); dw = Math.max(dw, Math.abs(r.width - r0.width) / Math.max(1, r0.width)); } }
-        if (hold) { await sleep(1200); if (heldOk && await heldGrab(`${hk}-settled`, spot, true)) { if (!await heldDiff(label, hk, lines, true)) ok = false; } else { ok = false; lines.push(`✗ ${label}：截不到畫面`); } }
+        if (hold) { await sleep(1200);
+          if (stopOk && await heldGrab(`${hk}-stop-settled`, spot, true)) {
+            const tmp: string[] = []; await heldDiff(`${label}，剛停手那一刻`, `${hk}-stop`, tmp, true);
+            const pct = Number(/按著是放手的 (\d+)%/.exec(tmp.join(' '))?.[1] ?? 100), moved = /位置錯開/.test(tmp.join(' ')) || tmp.some(x => x.startsWith('✗') && x.includes('按著 vs 放手')), fine = pct >= 75 && pct <= 155 && !moved;
+            if (!fine) ok = false;
+            lines.push(...tmp.map(x => x.startsWith('✗') && fine ? '（移動中，75～155% 都算正常）' + x.slice(1) : x));
+          }
+          if (heldOk && await heldGrab(`${hk}-settled`, spot, true)) { if (!await heldDiff(label + '，按著停住', hk, lines, true)) ok = false; } else { ok = false; lines.push(`✗ ${label}：截不到畫面`); } }
         const film = on ? await filmStop() : null;
         { const tmp: string[] = [];
           if (on && !filmJudge(label, to > from ? 'zoomIn' : 'zoomOut', film, tmp) && !(springSeg && tmp.filter(x => x.startsWith('✗')).every(x => x.includes('來回')))) {
@@ -5879,11 +5912,13 @@ async function scenarioPro(run: string) {
   if (only.includes('editorHotspots')) steps.push({ id: 'editorHotspots', name: '流暢度：修圖指定濾鏡與遮色片', run: editorHotspots });
   if (only.length) steps.splice(0, steps.length, ...steps.filter(x => only.some(o => x.id.startsWith(o))));
   const total = steps.length * rounds;
-  if (steps.slice(st.idx % steps.length).some(x => REC_ITEMS.test(x.id))) {
+  const realAsked = only.includes('realScreen');
+  if (realAsked || steps.slice(st.idx % steps.length).some(x => REC_ITEMS.test(x.id))) {
     note('要錄真正的螢幕：請在手機上按「錄製螢幕」（整輪只問這一次，最多等 2 分鐘）');
     const qr = await nativePlugin<any>('ABAIQA').catch(() => null);
     const r = await Promise.race([Promise.resolve(qr?.recStart?.({})).catch((e: unknown) => ({ ok: false, why: String(e) })), sleep(120000).then(() => null)]) as { ok?: boolean; why?: string } | null;
-    if (r?.ok) { await Promise.race([Promise.resolve(qr.recStop({ label: 'ask', keep: true })).catch(() => null), sleep(8000)]); note('錄螢幕：已允許'); }
+    if (r?.ok) { await Promise.race([Promise.resolve(qr.recStop({ label: 'ask', keep: true })).catch(() => null), sleep(8000)]); note('錄螢幕：已允許');
+      if (realAsked) { (window as any).__abaiReal = !!(await Promise.race([Promise.resolve(qr.recStart({ quiet: true, keepOld: true })).catch(() => null), sleep(8000).then(() => null)]))?.ok; note(`真螢幕模式：${(window as any).__abaiReal ? '開始（清晰度、位置用真螢幕量；跟手只記錄）' : '沒開成，照舊用系統快照'}`); } }
     else note(`錄螢幕：沒有開成（${r ? r.why || '沒有允許' : '2 分鐘內沒人按'}），要錄影的項目會標成沒測到`);
   }
   for (; st.idx < total; st.idx++) {
@@ -5934,6 +5969,8 @@ async function scenarioPro(run: string) {
     /* 12/21：有設上限的項目（會等系統回應的捏合錄影）超過上限就算卡住、報最後做到哪一步，後面的項目照樣跑 */
     stepProg = '';
     try { const lim = step.limitSec; r = lim ? await Promise.race([step.run(), sleep(lim * 1000).then((): StepOut => ({ ok: false, detail: `✗ 測試卡住超過 ${lim} 秒（最後做到：${stepProg || '還沒開始'}）` }))]) : await step.run(); } catch (e: any) { r = { ok: false, detail: `失敗：${String(e?.message ?? e)}` }; }
+    /* 12/24：逾時被放棄的項目還在背景跑、系統錄影也沒停 → 後面的項目被拖慢（r29B 玻璃那項每格 60ms 就是接在卡住的捏合後面量的）。先把它的錄影收掉 */
+    if (/測試卡住超過/.test(r.detail)) { (window as any).__abaiFilmAll = false; try { await Promise.race([Promise.resolve((window as any).__abaiRecStop?.()), sleep(12000)]); } catch { /* 沒在錄 */ } note('（上一項逾時：後面項目的流暢度可能受影響，要單獨重跑才算數）'); }
     /* 12/12：原尺寸重建的殘差截斷量測（只記錄，先不判定；有數據再決定要不要改成更高精度） */
     { const rc = (window as any).__abaiResClip; (window as any).__abaiResClip = null;
       if (rc) r = { ...r, detail: `${r.detail}；（原尺寸重建：殘差截斷 ${rc.clip}/${rc.n}（${(rc.clip / Math.max(1, rc.n) * 1e6).toFixed(1)} ppm）、超過 8 階 ${rc.big}、最多差 ${rc.max} 階）` }; }
@@ -5990,6 +6027,7 @@ async function scenarioPro(run: string) {
   }
   const endMB = await memMB();
   const bad = st.results.filter(x => !x.ok), crashes = st.results.filter(x => x.crash);
+  if ((window as any).__abaiReal) { (window as any).__abaiReal = false; const qr = await nativePlugin<any>('ABAIQA').catch(() => null); await Promise.race([Promise.resolve(qr?.recStop?.({ label: 'end' })).catch(() => null), sleep(8000)]); }
   log(`ABAIQA-SUMMARY ${JSON.stringify({ scenario: 'pro', run, rounds, total: st.results.length, failed: bad.length, crashes: crashes.length, startMB: st.startMB, endMB, roundMem: st.roundMem, results: st.results })}`);
   /* App 設定裡「複製穩定性紀錄」就能拿到整份結果（每一項上面已經各寫了一行）：最後再寫一份精簡總表 */
   for (const r of st.results.filter(x => !x.ok)) stabilityLog(`專業測試總表 ❌ ${r.name}（第 ${r.round} 輪）：${r.detail}`.slice(0, 480));

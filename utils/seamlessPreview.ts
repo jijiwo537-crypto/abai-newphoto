@@ -1,5 +1,6 @@
 import { seamGeometry, seamImageTransform, type SeamPhoto, type SeamRect } from './seamlessLayout';
 import { configureWebglWide, get2dWide } from './colorSpace';
+import { seamPixelsInWorker, seamPixelStats, smallPixels, stripPixels } from './seamPixels';
 export type SeamTexture = { image: CanvasImageSource; width: number; height: number } | null;
 export type SeamView = { width:number;height:number;xx:number;xy:number;x0:number;yx:number;yy:number;y0:number;isolated?:boolean;sealEdges?:boolean;radii?:number[];dims?:number[];crops?:{tx:number;ty:number;scale:number;angle:number}[];viewport?:number[];clip?:number[];clipGuard?:[number,number];other?:{xx:number;xy:number;x0:number;yx:number;yy:number;y0:number;clip:number[]} };
 
@@ -8,46 +9,12 @@ export type SeamView = { width:number;height:number;xx:number;xy:number;x0:numbe
  */
 /* Safari 的原圖要自己做一次色彩管理再上傳（見下面 draw 的最後一條路）：畫進 2D 畫布 → getImageData →
    預乘透明度 → 上傳原始位元組。一張 12MP 照片這樣做在主執行緒上一口氣要好幾百毫秒，拉照片進佈局時
-   整個畫面會停住。改成「一次一條」：每條約 40 萬像素（一格內就做完），中間讓出主執行緒，畫面照常更新；
-   做完才一次上傳。每條上下多畫幾排再只取中間，縮小取樣不會在條與條的交界留下接縫。算法、色彩空間完全相同。 */
+   整個畫面會停住。改成「一次一條」在背景執行緒做（見 seamPixels），做完才一次上傳；
+   背景執行緒不能用時才在主畫面一條一條做，每條之間讓出。算法、色彩空間完全相同。 */
 let seamTextureEpochValue=0;
 /** 有原圖的完整解析度材質剛換上：佈局要重畫（底圖的內容簽章也要跟著變） */
 export const seamTextureEpoch=()=>seamTextureEpochValue;
 const yieldTask=()=>new Promise<void>(r=>setTimeout(r,0));
-function premultiplyRows(data:Uint8ClampedArray){
-  // 照片幾乎都不透明：先用 32 位元快速確認，有透明像素才逐點預乘
-  const u32=new Uint32Array(data.buffer,data.byteOffset,data.byteLength>>2);let opaque=true;
-  for(let k=0;k<u32.length;k++)if((u32[k]>>>24)!==255){opaque=false;break;}
-  if(opaque)return;
-  for(let k=0;k<data.length;k+=4){const a=data[k+3]/255;if(a!==1){data[k]*=a;data[k+1]*=a;data[k+2]*=a;}}
-}
-/** 小的那張（最長邊 1024）：一次做完，給完整解析度還沒好之前先頂著 */
-function smallPixels(image:CanvasImageSource,w:number,h:number,colorSpace:'srgb'|'display-p3'){
-  const c=document.createElement('canvas');c.width=w;c.height=h;
-  const g=c.getContext('2d',{colorSpace,willReadFrequently:true}) as CanvasRenderingContext2D;g.imageSmoothingQuality='high';g.drawImage(image,0,0,w,h);
-  const data=g.getImageData(0,0,w,h).data;premultiplyRows(data);c.width=c.height=1;return data;
-}
-async function stripPixels(image:CanvasImageSource,sw:number,sh:number,w:number,h:number,colorSpace:'srgb'|'display-p3',alive:()=>boolean){
-  const out=new Uint8Array(w*h*4),rows=Math.max(16,Math.floor(400_000/w)),pad=4;
-  const strip=document.createElement('canvas');strip.width=w;
-  const ctx=()=>{const g=strip.getContext('2d',{colorSpace,willReadFrequently:true}) as CanvasRenderingContext2D;g.imageSmoothingQuality='high';return g;};
-  try{
-    // 先讓出一次：呼叫的那一格要先把（小的）材質登記好，alive() 才會成立
-    await yieldTask();
-    for(let y0=0;y0<h;y0+=rows){
-      if(!alive())return null;
-      const y1=Math.min(h,y0+rows),a=Math.max(0,y0-pad),b=Math.min(h,y1+pad);
-      if(strip.height!==b-a)strip.height=b-a;
-      const g=ctx();g.clearRect(0,0,w,b-a);
-      // 輸出第 a～b 排對應原圖的 a/h～b/h：跟整張一次縮小的取樣位置相同
-      g.drawImage(image,0,sh*a/h,sw,sh*(b-a)/h,0,0,w,b-a);
-      const data=g.getImageData(0,y0-a,w,y1-y0).data;premultiplyRows(data);
-      out.set(data,y0*w*4);
-      await yieldTask();
-    }
-    return out;
-  }finally{strip.width=strip.height=1;}
-}
 
 class SeamGpu {
   private canvas:HTMLCanvasElement|OffscreenCanvas;
@@ -299,7 +266,16 @@ class SeamGpu {
               seamTextureEpochValue++;window.dispatchEvent(new Event('abai-seam-texture'));
             }catch{if(alive())this.evict(image);}
           };
-          const attempt=async(tries:number):Promise<void>=>{
+          const k=1024/Math.max(uploadW,uploadH),pw=Math.max(1,Math.round(uploadW*k)),ph=Math.max(1,Math.round(uploadH*k));
+          const putSmall=(small:ArrayBufferView)=>{
+            if(blank(small))throw new Error('blank');
+            put(pw,ph,small);this.placeholder.delete(image);window.dispatchEvent(new Event('abai-seam-texture'));
+          };
+          const putFull=(full:ArrayBufferView)=>{
+            if(blank(full))throw new Error('blank');
+            put(uploadW,uploadH,full);this.pendingFull.delete(image);window.dispatchEvent(new Event('abai-seam-texture'));
+          };
+          const attempt=async(tries:number,background=true):Promise<void>=>{
             await yieldTask();if(!alive())return;
             // 先確定解碼完：沒解碼完就畫進畫布，iPhone 上可能畫出一片全透明（看起來就是黑格）
             if(image instanceof HTMLImageElement)await image.decode().catch(()=>{});
@@ -307,22 +283,28 @@ class SeamGpu {
             let bmp=await createImageBitmap(image as ImageBitmapSource,{imageOrientation:'from-image'}).catch(()=>null);
             // 尺寸跟原圖對不上（例如沒照 EXIF 轉向）就不用它，照舊直接畫原圖，方向與色彩不變
             if(bmp&&(bmp.width!==sw||bmp.height!==sh)){bmp.close();bmp=null;}
+            if(!alive()){bmp?.close();return;}
+            if(bmp&&background){
+              let bad:unknown=null;
+              const job=seamPixelsInWorker(bmp,{sw,sh,small:[pw,ph],full:[uploadW,uploadH],space},small=>{
+                if(!alive()){job?.cancel();return;}
+                try{putSmall(small);}catch(e){bad=e;job?.cancel();}
+              });
+              if(job){
+                // bmp 已經交給背景執行緒；那邊做不成就重新解碼、改在主畫面做
+                try{const full=await job.done;if(bad)throw bad;if(alive())putFull(full);return;}
+                catch{if(!alive())return;return attempt(tries,false);}
+              }
+            }
             try{
               const src:CanvasImageSource=bmp||image;
-              if(!alive())return;
-              const k=1024/Math.max(uploadW,uploadH),pw=Math.max(1,Math.round(uploadW*k)),ph=Math.max(1,Math.round(uploadH*k));
-              const small=smallPixels(src,pw,ph,space);
-              if(blank(small))throw new Error('blank');
-              put(pw,ph,small);this.placeholder.delete(image);window.dispatchEvent(new Event('abai-seam-texture'));
+              putSmall(smallPixels(document.createElement('canvas'),src,pw,ph,space));
               await yieldTask();if(!alive())return;
-              const full=await stripPixels(src,sw,sh,uploadW,uploadH,space,alive);
-              if(full&&alive()){
-                if(blank(full))throw new Error('blank');
-                put(uploadW,uploadH,full);this.pendingFull.delete(image);window.dispatchEvent(new Event('abai-seam-texture'));
-              }
+              const full=await stripPixels(document.createElement('canvas'),src,sw,sh,uploadW,uploadH,space,async()=>{await yieldTask();return alive();});
+              if(full&&alive()){seamPixelStats.main++;putFull(full);}
             }catch{
               if(!alive())return;
-              if(tries>0){bmp?.close();bmp=null;await new Promise(r=>setTimeout(r,700));return attempt(tries-1);}
+              if(tries>0){bmp?.close();bmp=null;await new Promise(r=>setTimeout(r,700));return attempt(tries-1,false);}
               direct();
             }finally{bmp?.close();}
           };
