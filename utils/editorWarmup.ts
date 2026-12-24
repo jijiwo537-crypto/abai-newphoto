@@ -6,7 +6,7 @@ import { isPhotoInteractionBusy } from './photoInteractionIdle';
 const MAX_WAIT_MS = 3500;
 const SLOW_GAP_MS = 250;
 let nextSlowTurn = 0;
-type Ticket = { queuedAt: number; foreground: () => boolean; resume: () => void };
+type Ticket = { queuedAt: number; foreground: () => boolean; resume: () => void; who?: string };
 const waiting: Ticket[] = [];
 const fingers = new Set<number>();
 let running = false;
@@ -58,17 +58,26 @@ function frame(t: number) {
     // down/up 或 blur 即使在同一格完成也會重置 lastFrame，不能沿用舊空檔。
     if (lastFrame === t && !blocked()) {
       nextSlowTurn = t + SLOW_GAP_MS;
-      waiting.shift()?.resume();
+      const next = waiting.shift(), log = turnLog();
+      if (next && log) {
+        // 只在專業測試時記：這一段同步工作佔了多久（訊息會排在這段工作的所有微任務之後）
+        const at = performance.now(), ch = new MessageChannel();
+        ch.port1.onmessage = () => { log.push({ at, ms: performance.now() - at, who: next.who ?? '' }); ch.port1.close(); };
+        ch.port2.postMessage(0);
+      }
+      next?.resume();
     }
     reset();
     requestAnimationFrame(frame);
   }, 0);
 }
 
+const turnLog = () => (window as any).__abaiTurnLog as { at: number; ms: number; who: string }[] | undefined;
+
 export function editorTurn(foreground: () => boolean = () => false) {
   if (foreground()) return Promise.resolve();
   return new Promise<void>(resume => {
-    waiting.push({ queuedAt: performance.now(), foreground, resume });
+    waiting.push({ queuedAt: performance.now(), foreground, resume, who: turnLog() && String(new Error().stack ?? '').split('\n').slice(1, 5).map(l => l.replace(/https?:\/\/[^/]*\//, '').replace(/\?[^:]*/, '')).join('<') });
     if (!running) { running = true; requestAnimationFrame(frame); }
   });
 }

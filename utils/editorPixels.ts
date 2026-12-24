@@ -27,8 +27,9 @@ export const SRC_IDS = new Map<string, number>();
 export const IDENTITY_BASE_LUT = Uint8Array.from({ length: 256 }, (_, i) => i);
 export const IDENTITY_CURVE_LUTS = { rgb: IDENTITY_BASE_LUT, r: IDENTITY_BASE_LUT, g: IDENTITY_BASE_LUT, b: IDENTITY_BASE_LUT };
 /** 濾鏡（強度 100）烤色表用的那條管線：點濾鏡時整顆一次烤（filmTex）、空檔時分段預先烤，兩邊一定是同一條 */
+export const filmBakeParams = () => ({ ...DEFAULT_PARAMS, lutAmount: 100, curves: DEFAULT_CURVES, hsl: DEFAULT_PARAMS.hsl }) as EditorParams;
 export const filmBakeRun = (film: Uint8ClampedArray, filmSize: number) => {
-  const pFilm = { ...DEFAULT_PARAMS, lutAmount: 100, curves: DEFAULT_CURVES, hsl: DEFAULT_PARAMS.hsl } as EditorParams;
+  const pFilm = filmBakeParams();
   return (bs: Uint8ClampedArray, bd: Uint8ClampedArray, bw: number, bh: number) => processPixels(bs, bd, bw, bh, pFilm, film, filmSize, IDENTITY_BASE_LUT, null, false, IDENTITY_CURVE_LUTS);
 };
 

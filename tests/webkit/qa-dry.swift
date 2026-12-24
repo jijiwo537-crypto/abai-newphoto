@@ -24,7 +24,11 @@ final class D: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptM
       const wrap=(P,name,ks)=>{if(!P)return;for(const k of ks||Object.getOwnPropertyNames(P)){const d=Object.getOwnPropertyDescriptor(P,k);if(!d||typeof d.value!=='function'||k==='constructor')continue;const f=d.value;
         P[k]=function(...a){const t=performance.now();try{return f.apply(this,a);}finally{const ms=performance.now()-t;add(name+'.'+k,ms);if(ms>=3)add('  慢:'+name+'.'+k+' '+where(),ms);}};}};
       wrap(self.CanvasRenderingContext2D&&CanvasRenderingContext2D.prototype,'2d',['drawImage','getImageData','putImageData','fillRect','createImageData']);wrap(self.WebGL2RenderingContext&&WebGL2RenderingContext.prototype,'gl2');wrap(self.WebGLRenderingContext&&WebGLRenderingContext.prototype,'gl1');
-      const R=window.requestAnimationFrame;window.requestAnimationFrame=f=>R(n=>{const t=performance.now();try{f(n);}finally{const ms=performance.now()-t;add('畫面回呼',ms);}});
+      /* 佔住超過 25 毫秒的一段：是哪個回呼、誰排的（畫面回呼、計時器、React 排程的訊息） */
+      const timed=(kind,f,by)=>function(...a){const t=performance.now();try{return f.apply(this,a);}finally{const ms=performance.now()-t;add(kind,ms);if(ms>=25)__say('長段 '+ms.toFixed(0)+'ms @'+(t/1000).toFixed(2)+' '+kind+' '+(f.name||'')+' ←'+by);}};
+      const R=window.requestAnimationFrame;window.requestAnimationFrame=f=>R(timed('畫面回呼',f,where()));
+      const S=window.setTimeout;window.setTimeout=(f,ms,...a)=>S(typeof f==='function'?timed('計時器',f,where()):f,ms,...a);
+      const M=Object.getOwnPropertyDescriptor(MessagePort.prototype,'onmessage');if(M)Object.defineProperty(MessagePort.prototype,'onmessage',{...M,set(f){M.set.call(this,typeof f==='function'?timed('訊息',f,where()):f);}});
       const L=console.log;console.log=(...a)=>{L.apply(console,a);const m=String(a[0]);if(m.startsWith('PROFCUT')){__say('量 '+m+'\\n'+[...T].sort((x,y)=>y[1][0]-x[1][0]).slice(0,14).map(([k,o])=>'   '+o[0].toFixed(0)+'ms／'+o[1]+' 次／最久 '+o[2].toFixed(0)+'  '+k).join('\\n'));T.clear();}};}
     """
     c.userContentController.add(self, name: "say"); c.userContentController.add(self, name: "bridge")

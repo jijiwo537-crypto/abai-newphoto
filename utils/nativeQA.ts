@@ -5695,14 +5695,16 @@ async function scenarioPro(run: string) {
       const out: string[] = []; let ok = true;
       for (const drag of [false, true]) {
         const f = await photos(1, { w: 4032, h: 3024 }); (window as any).__abaiQAFiles = () => f;
-        crumb(`剛進修圖頁：${drag ? '馬上拖' : '不碰'}`); enterTool(TOOL_ENTRY.edit)();
+        crumb(`剛進修圖頁：${drag ? '馬上拖' : '不碰'}`);
+        const turns: { at: number; ms: number; who: string }[] = (window as any).__abaiTurnLog = [];
+        enterTool(TOOL_ENTRY.edit)();
         try {
           await waitFor(() => !document.querySelector('[data-editor-initial-loading],[data-import-spinner]') && [...document.querySelectorAll('[data-editor-preview-box] canvas')].some(visible) ? true : null, 45000, '修圖頁打開');
           if (drag) {
             const b = document.querySelector<HTMLElement>('[data-edit-tab="adjust"]'); if (!b) throw new Error('找不到調節分頁'); click(b); await nextFrame();
             const ex = await waitFor(() => buttons().find(x => (x.textContent || '').includes('曝光')) ?? null, 3000, '曝光'); click(ex);
             const sl = await waitFor(() => visibleSliders().find(x => !x.disabled) ?? null, 3000, '曝光滑桿'), t = await dragSlider(sl, 90), good = smooth(t);
-            if (!good) ok = false; out.push(`${good ? '✓' : '✗'} 一進來馬上拖曝光：${fmt(t)}`);
+            if (!good) ok = false; console.log('PROFCUT 剛進修圖頁 馬上拖'); out.push(`${good ? '✓' : '✗'} 一進來馬上拖曝光：${fmt(t)}`);
           } else {
             const t0 = performance.now(), work = startFrameProbe(), gaps: { at: number; ms: number; why: string }[] = []; let last = t0;
             try {
@@ -5710,12 +5712,15 @@ async function scenarioPro(run: string) {
                 if (ms > 34) gaps.push({ at: n - t0, ms, why: Object.entries(w).filter(([, v]) => v && v.ms >= 4).map(([k, v]) => `${k} ${v!.ms.toFixed(0)}`).join('＋') || '其他運算' });
                 if (n - t0 < 8000) { work.begin(); requestAnimationFrame(tick); } else done(); }; requestAnimationFrame(tick); });
             } finally { work.close(); }
+            for (const x of [...turns].sort((a, b) => b.ms - a.ms).slice(0, 12)) note(`剛進修圖頁 背景一段 ${x.ms.toFixed(0)}ms（${((x.at - t0) / 1000).toFixed(1)} 秒）${x.who}`);
+            for (const g of gaps) note(`剛進修圖頁 停頓 ${g.ms.toFixed(0)}ms（${(g.at / 1000).toFixed(1)} 秒）${g.why}`);
+            console.log('PROFCUT 剛進修圖頁 不碰');
             const late = gaps.filter(g => g.at > 500), worst = [...late].sort((a, b) => b.ms - a.ms).slice(0, 4), good = !late.some(g => g.ms > 100);
             if (!good) ok = false;
             out.push(`${good ? '✓' : '✗'} 不碰 8 秒：超過兩格的停頓 ${late.length} 次${worst.length ? `，最久 ${worst.map(g => `${g.ms.toFixed(0)}ms（${(g.at / 1000).toFixed(1)} 秒，${g.why}）`).join('、')}` : ''}`);
           }
         } catch (e: any) { ok = false; out.push(`✗ 出錯：${String(e?.message ?? e)}`); }
-        finally { await backHome(); await sleep(800); }
+        finally { (window as any).__abaiTurnLog = undefined; await backHome(); await sleep(800); }
       }
       return { ok, detail: out.join('；') };
     } },

@@ -45,7 +45,7 @@ import {repairLutAtlas,needsLutAtlasRepair,LUT_ATLAS_REPAIR_REVISION} from '../u
 import { bakeColorLut, bakedToTexture, makeIdentityGrid, type BakedLut } from '../utils/lutBake';
 import { LutGpu } from '../utils/lutGpu';
 import { preferWebgl2, surfaceGl, isWebgl2, type GpuImage } from '../utils/fxSurfaceGl';
-import { FX_DEFS, FX_DEFAULTS, applyGlEffects, releaseLargeFxBuffers, presentFxSource, disposeFxSurface, hasActiveFx, warmFx, type FxDef } from '../utils/glEffects';
+import { FX_DEFS, FX_DEFAULTS, applyGlEffects, releaseLargeFxBuffers, presentFxSource, disposeFxSurface, hasActiveFx, startFx, warmFx, type FxDef } from '../utils/glEffects';
 import {warmLowfiLut} from '../utils/lowfiLut';
 import { editorTurn, watchEditorTouches } from '../utils/editorWarmup';
 import { isPhotoInteractionBusy, awaitPhotoIdle, deferHeavyWork as deferHeavyWorkIdle } from '../utils/photoInteractionIdle';
@@ -95,7 +95,7 @@ import { fastBlur } from '../utils/boxBlur';
 import { RAW_TOOL, rawKeyOf, type Curves, type EditorParams, type HslAdjust, HSL_BANDS, HSL_SLIDERS, DEFAULT_HSL, isHslIdentity, DEFAULT_CURVES, toneSig, DEFAULT_PARAMS } from '../utils/editorParams';
 import { type Category, STUDIO_CATS, SELF_CONTAINED_TABS, type MaskDragType, type CurveChannel, type LegacyKind, type ToolDef, MASK_TOOLS, MASK_TYPES, autoMaskSupported, MASK_TYPE_TOOLS, MASK_TYPE_TOOL_LIST, MASK_GLYPH_URL, MASK_GLYPH_ICON, isColourPanelTool, ADJUST_TOOLS, SOFT_LIGHT_TOOLS, HALATION_TOOLS, GRAIN_TOOLS, NO_EFFECT_PARAMS, EFFECT_TOOLS, effectAmountId, EFFECT_OWN_KEYS, hasLiveEffect, glowOnly, resetAllEffectParams, EFFECT_DETAIL_CAT, FX_OWNER, FX_TOOLS, FX_ROOT_PARAM, LEAK_TOOLS } from '../utils/editorTools';
 import { maskTonePixels, applyBakedCpu } from '../utils/editorMaskPixels';
-import { hslToRgb, SRC_IDS, IDENTITY_BASE_LUT, IDENTITY_CURVE_LUTS, filmBakeRun, precomputeSharpenDetail, patternIds, generateNoisePattern } from '../utils/editorPixels';
+import { hslToRgb, SRC_IDS, IDENTITY_BASE_LUT, IDENTITY_CURVE_LUTS, filmBakeRun, filmBakeParams, precomputeSharpenDetail, patternIds, generateNoisePattern } from '../utils/editorPixels';
 import { DRAFT_HISTORY_MAX, isObj, safeClone, validSnap, cleanIndexed, validHistoryItem, HIST_STASH_MAX, DRAFT_OTHER_HISTORY_MAX, type HistStash, windowOf, fitHistoryToList, type HistoryItem } from '../utils/editorHistory';
 import { LUT_CACHE, LUT_LOADING, LUT_IN_FLIGHT, THUMB_DPR, type ThumbEntry, compareBitmaps, prepareCompareBitmap, dropCompareBitmaps, thumbWorkerLuts, qaStat, type PreThumbs, preThumbPx, thumbsAlike, loadLutIntoCache, afterPaint, runThumbChunks } from '../utils/editorThumbs';
 import { type ImageEditorProps, type BufferSet, type FastSliderProps, formatExifDate } from '../utils/editorLogic';
@@ -2925,43 +2925,6 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
    * 看起來就是主人說的「開始拖動時抖一下」。
    * 在閒置時做掉，拖曳的第一幀就只剩烤表 2.2ms ＋ 畫 0.1ms。
    */
-  /**
-   * 閒著的時候，把「還沒烤過的濾鏡查色表」先烤起來。
-   *
-   * 這是「點濾鏡零延遲」真正的關鍵：有快取只解決了「再點回去」，
-   * 第一次點還是要現烤（65³ 約 16ms）。趁使用者在看縮圖、還沒按下去的時候
-   * 先把表備好，按下去就只剩換綁一張貼圖 ＋ 一個 draw call。
-   *
-   * 一次只烤一顆，烤完就把主執行緒還回去 —— 不能為了預熱反而讓介面頓。
-   */
-  const warmBakes = useCallback((p: EditorParams) => {
-    if (!lutList.length) return false;
-    const sig = bakeSigRef.current(p);
-    for (const l of lutList) {
-      if (!l.url) continue;
-      const data = lutDataRef.current[l.id];
-      if (!data) continue;                       // 這顆還沒下載解碼，跳過
-      const key = `65|${sig}|${l.id}#${data.size}`;
-      if (bakeCacheRef.current.has(key)) continue;
-      const base = new Uint8Array(256);
-      generateBaseCorrectionLut(p.exposure, p.contrast, p.brightness, base);
-      const cl = curveLutsFnRef.current(p.curves);
-      const tex = bakedToTexture(bakeColorLut(
-        (bs, bd, bw, bh) => processPixels(bs, bd, bw, bh,
-          { ...p, lutAmount: 100 }, data.data, data.size, base, null, false, cl),
-        65,
-      ));
-      const cache = bakeCacheRef.current;
-      if (cache.size >= 40) {
-        const oldest = cache.keys().next().value;
-        if (oldest !== undefined) cache.delete(oldest);
-      }
-      cache.set(key, tex);
-      return true;                               // 這一輪只烤一顆
-    }
-    return false;
-  }, [lutList]);
-
   const warmGpu = useCallback((src: Uint8ClampedArray, w: number, h: number, key: string) => {
     if (gpuWarmKeyRef.current === key) return;
     const g = getGpu();
@@ -3001,13 +2964,20 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     }
     return g || null;
   };
+  /* 掛在畫面上的兩張遮色片畫布：等到下面那支收拾時 React 已經把參照清空了，要在拿掉畫面的同一刻先縮掉 */
+  useLayoutEffect(() => () => { for (const c of [maskLiveCanvasRef.current, maskOverlayCanvasRef.current]) if (c) c.width = c.height = 0; }, []);
   /* 離開編輯器：放掉 GPU，並且標成「不准再建」。
      之前只放掉：還排在後面的重畫一跑，看到 GPU 已失效就自動重建一個新的，而那一個再也沒人收 ——
      每進出編輯器一次就多留一個，反覆進出幾次就碰到 iOS 的 GPU 環境數量上限（約 16 個），越用越卡 */
   useEffect(() => () => {
     editorGoneRef.current = true; gpuRef.current?.dispose(); gpuRef.current = null;
     /* 預覽尺寸的 0%／100% 濾鏡畫布、噪點層：離開後強制回收也還被拉住（本機量到兩張 1800×1350 共 19MB 留在主頁），直接縮掉 */
-    for (const r of [lut0CanvasRef, lut100CanvasRef, noiseLayerRef]) { const c = r.current; if (c) { c.width = c.height = 0; r.current = null; } }
+    for (const r of [lut0CanvasRef, lut100CanvasRef, noiseLayerRef,
+      // 12/25：遮色片、比較、特效快取的畫布也一樣（電腦量到回主頁後還有 4 張共 37 MB 沒放）
+      maskTempCanvasRef, maskOutCanvasRef, maskLiveAdjRef, maskLiveSrcRef, maskLiveAlphaRef, maskAlphaCanvasRef, maskBaseCopyRef, maskPrefixRef, maskNoActiveRef, maskLivePreRef,
+      cachedBlurCanvasRef, cachedSoftCanvasRef, cachedNoise2CanvasRef, cachedHalationCanvasRef, cachedVignetteCanvasRef,
+      compareSnapRef, exportC0Ref, exportC100Ref, selOverlayScratchRef, helperCanvasRef]) { const c = r.current; if (c) { c.width = c.height = 0; r.current = null; } }
+    clearMaskCaches();
     /* 12/15 re79：修圖存完回主頁、馬上開下一張 RAW 時網頁程序被 iOS 關掉 —— 上一個編輯器的 23 塊像素陣列（約 165MB）還被
        還沒跑完的計時器／閉包拉著，跟新的一起疊上去。離開時主動斷開所有大塊陣列的參照，回收時一定放得掉 */
     const empty = () => ({ source: null, dest: null, shared: null, lutted: null, lut0: null, lut100: null, temp: null, sharpenDetail: null, w: 0, h: 0 });
@@ -3398,14 +3368,18 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   useEffect(() => {
     if (activeCategory !== 'effects') return;
     const ids = EFFECT_TOOLS.map(t => t.id).filter(id => FX_TOOLS[id]);
-    let i = 0, timer = 0, dead = false;
+    let i = 0, sent = -1, timer = 0, dead = false;
     const step = () => {
       if (dead) return;
       if (isInteractingRef.current || performance.now() - lastUiInputRef.current < 400) { timer = window.setTimeout(step, 250); return; }
       const surface = fxSurfaceRef.current;
       if (!surface) return;
       try {
-        if (i < ids.length) warmFx(ids[i], surface);
+        if (i < ids.length) {
+          // 先丟給顯示卡編，編好了才排下一個空檔收結果＋試畫一次
+          if (sent !== i) { sent = i; void startFx(ids[i], surface, () => dead).catch(() => {}).then(() => editorTurn(() => dead)).then(step); return; }
+          warmFx(ids[i], surface);
+        }
         else if (i === ids.length) {
           (softPresentRef.current ||= new HalationLayer(surface)).warm();
           (halationPresentRef.current ||= new HalationLayer(surface)).warm();
@@ -3422,11 +3396,16 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   }, [activeCategory]);
   useEffect(() => {
     if (!activeSrc) return;
-    let tries = 0, timer = 0, dead = false;
+    let tries = 0, timer = 0, dead = false, shaderSent = false;
     const step = () => {
       if (dead) return;
       // 照片還沒解碼好或手指還在動：晚一點再試（最多幾秒）
       if ((!buffers.current.preview.source || isInteractingRef.current) && ++tries < 12) { timer = window.setTimeout(step, 500); return; }
+      if (!shaderSent && surfaceGpuRef.current === undefined && fxSurfaceRef.current) {
+        shaderSent = true;   // 著色器先丟給顯示卡編，編好了才排下一個空檔往下做
+        void LutGpu.start(surfaceGl(fxSurfaceRef.current), () => dead).catch(() => {}).then(() => editorTurn(() => dead)).then(step);
+        return;
+      }
       try { warmSurfaceColourRef.current(); } catch { /* 預熱失敗不影響任何功能 */ }
       /* 陰影／亮部要的底圖也先算好（整張照片縮成 256，一次算約 60 毫秒 → 分段、手指沒在動才做），第一次拖那一格就不會頓 */
       if (activeCategory === 'adjust') void (async () => {
@@ -4362,9 +4341,11 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
      正在拖滑桿、操作時不烤，不跟畫面搶。 */
   /* 一顆 65³ 整顆烤在手機上一次 20～100ms：空檔裡一口氣烤完，剛好碰上手指開始拖就是掉好幾格。
      所以拆成一段一段（每段 32768 格、約 10ms），每個空檔做一兩段；手指按在任何滑桿上、剛點過東西都先讓開。
-     每格顏色是各自獨立算的，分段烤跟整顆一次烤出來的每一格完全一樣（實測差 0）。 */
+     每格顏色是各自獨立算的，分段烤跟整顆一次烤出來的每一格完全一樣（實測差 0）。
+     12/25：分段也還是一次佔住 30～50 毫秒（蘋果核心實測）→ 改由縮圖那條背景執行緒烤，主執行緒只收結果；
+     背景開不起來才走原本的分段。 */
   useEffect(() => {
-    let stop = false, handle = 0;
+    let stop = false, handle = 0, drop: (() => void) | null = null, noWorker = false;
     const schedule = (later = false) => {
       const enqueue = () => { void editorTurn(() => stop).then(step); };
       if (later) handle = window.setTimeout(enqueue, 300);
@@ -4382,6 +4363,21 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
           if (!data) continue;
           const key = `film|65|100|${lut.id}#${data.size}`;
           if (bakeCacheRef.current.has(key)) continue;
+          const wk = noWorker ? null : getThumbWorker();
+          if (wk) {
+            if (!thumbWorkerLuts.has(lut.id)) { wk.postMessage({ lut: { id: lut.id, data: data.data, size: data.size } }); thumbWorkerLuts.add(lut.id); }
+            const onMsg = (ev: MessageEvent) => {
+              if (ev.data.film !== key) return;
+              drop?.();
+              if (!ev.data.tex) noWorker = true;                                            // 背景算失敗：剩下的回主執行緒分段算
+              else if (!bakeCacheRef.current.has(key)) bakeCacheRef.current.set(key, ev.data.tex);
+              schedule();
+            };
+            drop = () => { wk.removeEventListener('message', onMsg); drop = null; };
+            wk.addEventListener('message', onMsg);
+            wk.postMessage({ film: { key, lutId: lut.id, params: filmBakeParams() } });
+            return;
+          }
           job = { key, run: filmBakeRun(data.data, data.size), src: makeIdentityGrid(65), dst: new Uint8ClampedArray(N * 4), o: 0 };
           break;
         }
@@ -4405,7 +4401,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       schedule();
     };
     const t = window.setTimeout(() => schedule(), 1500);
-    return () => { stop = true; job = null; window.clearTimeout(t); window.clearTimeout(handle); };
+    return () => { stop = true; job = null; drop?.(); window.clearTimeout(t); window.clearTimeout(handle); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lutList, lutReadyTick]);
 
@@ -4419,8 +4415,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const step = () => {
       if (stop || i >= FX_DEFS.length) return;
       if (isPhotoInteractionBusy()) { window.setTimeout(() => idle(step), 80); return; }
-      warmFx(FX_DEFS[i++].id);
-      idle(step);
+      const id = FX_DEFS[i++].id;
+      // 先丟給顯示卡編，編好了才排下一個空檔收結果：主執行緒不用停下來等
+      void startFx(id, undefined, () => stop).catch(() => {}).then(() => idle(() => { if (stop) return; warmFx(id); idle(step); }));
     };
     // 開場那一秒讓給第一張預覽，不要跟它搶
     const t = window.setTimeout(() => idle(step), 1200);
@@ -7036,17 +7033,14 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         /* 背景暖機（GPU 貼圖、濾鏡色彩表、拖曳用的預備畫面）：儲存中不做，主執行緒讓給儲存中的畫面和儲存本身 */
         if (!saveBusyRef.current && !isDirtyRef.current && !isInteractingRef.current && performance.now() - lastUiInputRef.current > 800 && b?.source && b.w && b.h) {
             warmGpu(b.source, b.w, b.h, `${b.w}x${b.h}|${srcIdent()}`);
-            /* 貼圖暖好之後，接著一顆一顆把濾鏡的查色表也烤起來。
-               每次閒置只烤一顆，主執行緒馬上還回去。 */
-            const baked = gpuWarmKeyRef.current ? warmBakes(paramsRef.current) : false;
-            /* 查色表都烤完了才輪到這個：把「拖曳中要用的那三張全解析度畫面」
+            /* 把「拖曳中要用的那三張全解析度畫面」
                先算好，手指碰到滑桿那一下就不用停下來算（原本會卡 270～303ms）。
                一樣一次只算一份（量到約 85～115ms），不會一口氣佔住主執行緒。
 
                而且要等畫面「真的停下來 250ms 以上」才開始 —— 剛點完工具、
                或正在捲工具列的那一小段時間別去搶主執行緒，不然預熱本身
                會變成新的頓點。 */
-            if (!baked && performance.now() - lastRenderTimeRef.current > 250) warmFastPreviewRef.current();
+            if (performance.now() - lastRenderTimeRef.current > 250) warmFastPreviewRef.current();
         }
         // 換照片時，新圖還在解碼，緩衝區裡裝的還是上一張 —— 這時候畫出去就是舊照片。
         // 等緩衝區換成現在這一張再畫。

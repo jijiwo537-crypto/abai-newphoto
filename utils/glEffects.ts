@@ -892,33 +892,29 @@ export function disposeFxSurface(canvas:HTMLCanvasElement){
  releaseSharedGl(gl);
 }
 
-function compile(c: Ctx, key: string, fs: string): WebGLProgram | null {
-  const hit = c.progs.get(key);
-  if (hit) return hit;
-  const { gl } = c;
-  const mk = (type: number, src: string) => {
-    const s = gl.createShader(type)!;
-    gl.shaderSource(s, src);
-    gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-      console.warn('[glEffects] shader compile failed:', gl.getShaderInfoLog(s));
-      gl.deleteShader(s);
-      return null;
-    }
-    return s;
-  };
-  const v = mk(gl.VERTEX_SHADER, VS);
-  const f = mk(gl.FRAGMENT_SHADER, fs);
-  if (!v || !f) return null;
-  const p = gl.createProgram()!;
+type Building = { p: WebGLProgram; v: WebGLShader; f: WebGLShader };
+const building = new WeakMap<WebGLRenderingContext, Map<string, Building>>();
+/** 把編譯、連結丟給顯示卡就走，不問結果 —— 問結果那一下主執行緒會停下來等它編完（iPhone 上一支幾十毫秒） */
+function begin(c: Ctx, key: string, fs: string): Building {
+  const { gl } = c, list = building.get(gl) ?? building.set(gl, new Map()).get(gl)!, had = list.get(key);
+  if (had) return had;
+  const mk = (type: number, src: string) => { const s = gl.createShader(type)!; gl.shaderSource(s, src); gl.compileShader(s); return s; };
+  const v = mk(gl.VERTEX_SHADER, VS), f = mk(gl.FRAGMENT_SHADER, fs), p = gl.createProgram()!;
   gl.attachShader(p, v); gl.attachShader(p, f);
   gl.bindAttribLocation(p, 0, 'aPos');
   gl.linkProgram(p);
+  const b = { p, v, f }; list.set(key, b);
+  return b;
+}
+function compile(c: Ctx, key: string, fs: string): WebGLProgram | null {
+  const hit = c.progs.get(key);
+  if (hit) return hit;
+  const { gl } = c, { p, v, f } = begin(c, key, fs);
+  building.get(gl)!.delete(key);
+  const linked = gl.getProgramParameter(p, gl.LINK_STATUS);
+  if (!linked) console.warn('[glEffects] shader failed:', gl.getShaderInfoLog(v), gl.getShaderInfoLog(f), gl.getProgramInfoLog(p));
   gl.deleteShader(v); gl.deleteShader(f);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
-    console.warn('[glEffects] link failed:', gl.getProgramInfoLog(p));
-    return null;
-  }
+  if (!linked) { gl.deleteProgram(p); return null; }
   c.progs.set(key, p);
   return p;
 }
@@ -1000,6 +996,28 @@ export function presentFxSource(ctx:CanvasRenderingContext2D,w:number,h:number,s
  }catch{return false;}
 }
 
+/** 這個特效要用到的著色器（名字、原始碼） */
+const fxShaders = (d: FxDef): [string, string][] => [
+  ['__copy', `${GLSL_HEADER}\nvoid main(){ gl_FragColor = vec4(texture2D(uTex, vUv).rgb, 1.0); }`],
+  ['__blend', BLEND_FS], ['__residentColour', FX_COLOUR_SHADER],
+  ...(d.id === 'fxLowfi' ? [['__lowfiHaloSeed', LOWFI_HALO_SEED], ['__lowfiHaloBlur', LOWFI_HALO_BLUR]] as [string, string][] : []),
+  ...d.passes.map((pass, i) => [`${d.id}#${i}`, fxPassSource(d, pass)] as [string, string]),
+];
+/** 空檔預熱的前半：先把這個特效的著色器丟給顯示卡去編，等它編好才回來（這段時間主執行緒完全空著）。
+ *  之後再叫 warmFx 就只是收結果，不會停下來等 */
+export async function startFx(fxId: string, surface: HTMLCanvasElement | undefined, stale: () => boolean): Promise<void> {
+  const d = FX_DEFS.find(x => x.id === fxId), c = d && getCtx(surface);
+  if (!d || !c) return;
+  const { gl } = c, todo = fxShaders(d).filter(([k]) => !c.progs.has(k)).map(([k, fs]) => begin(c, k, fs));
+  if (!todo.length) return;
+  gl.flush();
+  const ext = gl.getExtension('KHR_parallel_shader_compile');
+  for (let n = 0; n < 40; n++) {
+    await new Promise(r => setTimeout(r, 50));
+    if (stale() || gl.isContextLost()) return;
+    if (ext ? todo.every(b => gl.getProgramParameter(b.p, ext.COMPLETION_STATUS_KHR) !== false) : n >= 3) return;
+  }
+}
 /**
  * 先把某個特效的著色器編好。
  * 第一次拖滑桿才編譯＋連結會卡一下，所以展開某個特效的參數列時就先叫這支。
@@ -1011,11 +1029,9 @@ export function warmFx(fxId: string, surface?: HTMLCanvasElement): void {
   const c = getCtx(surface);
   if (!c) return;
   try {
-    compile(c, '__copy', `${GLSL_HEADER}\nvoid main(){ gl_FragColor = vec4(texture2D(uTex, vUv).rgb, 1.0); }`);
-    compile(c, '__blend', BLEND_FS);
-    compile(c,'__residentColour',FX_COLOUR_SHADER);
-    if(fxId==='fxLowfi'){compile(c,'__lowfiHaloSeed',LOWFI_HALO_SEED);compile(c,'__lowfiHaloBlur',LOWFI_HALO_BLUR);}
-    const progs = d.passes.map((pass, i) => compile(c, `${d.id}#${i}`, fxPassSource(d, pass)));
+    const all = fxShaders(d);
+    for (const [k, fs] of all) if (!c.progs.has(k)) begin(c, k, fs);   // 全部先送出去再一支一支收，才不會編一支等一支
+    const progs = all.map(([k, fs]) => compile(c, k, fs)).slice(-d.passes.length);
     /* 編好、連結好還不夠：iPhone 的 WebGL（底下是 Metal）要到「第一次真的拿它畫」才建 GPU
        管線，那一下動輒幾百毫秒 —— 第一次點柔光ll 那段等待大半是它。這裡用一張 4×4 的
        私用小畫布每支畫一次，把那一步提前在空檔做掉。畫的是自己的小緩衝，畫面上什麼都不會變；

@@ -300,7 +300,11 @@ let invC: HTMLCanvasElement | null = null;
 const scratchInv = (w: number, h: number) => { if (!invC) invC = newCanvas(w, h); if (invC.width !== w || invC.height !== h) { invC.width = w; invC.height = h; } return invC; };
 
 /** 換照片／換尺寸時把快取清掉（id 是遮色片在清單裡的位置＋類型） */
-export const clearMaskCaches = () => { brushCaches.clear(); rangeCaches.clear(); srcStats.length = 0; };
+export const clearMaskCaches = () => {
+  // 畫布直接縮成 0：光是丟掉參照，手機 Safari 不一定馬上回收（一張預覽尺寸 9 MB，筆刷最多留 8 張）
+  for (const c of [...[...brushCaches.values(), ...rangeCaches.values()].map(x => x.c), invC]) if (c) c.width = c.height = 0;
+  invC = null; brushCaches.clear(); rangeCaches.clear(); srcStats.length = 0;
+};
 export const maskCacheId = (m: MaskSnap) => `${m.maskId}:${m.maskType}`;
 /** 選取範圍的指紋：除了調整值以外的欄位都算（調整值變了選取範圍不會變；其他任何一個變了就一定重算） */
 const SEL_SKIP = new Set<string>([...MASK_ADJ_KEYS, 'maskHsl', 'maskGrade', 'maskStrokes', 'maskBrushSize', 'maskBrushFeather', 'maskBrushFlow', 'maskBrushErase']);
