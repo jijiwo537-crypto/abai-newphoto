@@ -32,6 +32,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "screenGrab", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "screenDiff", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "screenSharp", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "overlayWhere", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "filmStart", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "recStart", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "recStop", returnType: CAPPluginReturnPromise),
@@ -736,6 +737,15 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 let da = detail(A.px), db = detail(B.px)
                 let r = zip(da, db).filter { max($0, $1) > 1.2 }.map { $0 / max(0.01, $1) }.sorted()
                 let sh = Self.wholeShift(A.px, B.px, w, h)
+                if sh.dx != 0 || sh.dy != 0 {
+                    let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-held", isDirectory: true)
+                    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                    for (n, g) in [(a, A.px), (b, B.px)] {
+                        if let pr = CGDataProvider(data: Data(g) as CFData),
+                           let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: pr, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
+                           let png = UIImage(cgImage: cg).pngData() { try? png.write(to: dir.appendingPathComponent(n.replacingOccurrences(of: "~", with: "-") + ".png")) }
+                    }
+                }
                 call.resolve(["ratio": r.isEmpty ? 0 : r[r.count / 2], "tiles": r.count, "all": da.count, "dx": sh.dx, "dy": sh.dy, "gain": sh.gain, "mean": sh.mean])
             }
         }
@@ -757,6 +767,24 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         for dy in -R...R { for dx in -R...R where dx != 0 || dy != 0 { let v = diff(dx, dy); if v < best.v { best = (dx, dy, v) } } }
         let gain = zero > 0.4 ? 1 - best.v / zero : 0
         return gain >= 0.3 ? (best.dx, best.dy, gain, zero) : (0, 0, gain, zero)
+    }
+
+    /// 12/24：很多物件時「按著 vs 放手」上層整個差 1 像素 → 記下當下上層圖（原生顯示的貼圖、文字）擺在螢幕第幾像素、網頁捲了多少（只讀不改）
+    @objc func overlayWhere(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            let s = UIScreen.main.scale
+            func p(_ r: CGRect) -> String { String(format: "%.2f,%.2f %.2f×%.2f", r.minX * s, r.minY * s, r.width * s, r.height * s) }
+            var o: [String: Any] = [:]
+            if let w = self.bridge?.webView { let c = w.scrollView.contentOffset; o["web"] = p(w.convert(w.bounds, to: nil)); o["scroll"] = String(format: "%.2f,%.2f", c.x * s, c.y * s) }
+            if let v = self.compositorView() {
+                o["native"] = p(v.convert(v.bounds, to: nil)); o["overlay"] = p(v.overlayLayer.frame); o["home"] = p(v.overlayHome); o["shown"] = v.shownCanvas.map(p) ?? "-"
+                o["hidden"] = v.overlayLayer.isHidden; o["moved"] = v.compositorOn
+                if let c = v.overlayLayer.contents { let g = c as! CGImage; o["image"] = "\(g.width)×\(g.height)" }
+            }
+            self.recLock.lock(); let pb = self.recPixels; self.recLock.unlock()
+            if let pb = pb { o["rec"] = "\(CVPixelBufferGetWidth(pb))×\(CVPixelBufferGetHeight(pb))" }
+            call.resolve(o)
+        }
     }
 
     @objc func screenDiff(_ call: CAPPluginCall) {

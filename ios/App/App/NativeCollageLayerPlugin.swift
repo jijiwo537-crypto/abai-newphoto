@@ -534,19 +534,42 @@ final class FilmBox { var cg: CGImage? }
     var liveScene: CGRect? { gestureScene ?? sceneRect }
     /* 12/21 第十四輪（使用者：要像一般的放大縮小）：簡易拼圖「一張圖、一個式子」。原生永遠用 1 倍的位置畫整張拼圖，
        縮放只是把畫好的這一張整個套 camT（不重畫、不重排）；screenClip＝螢幕上的預覽框（遮罩用），viewClip 這時是 1 倍的整張範圍（畫圖用） */
-    var camT: CGAffineTransform? = nil
+    var camT: CGAffineTransform? = nil { didSet { pickOverlay() } }
     /* 創意拼圖：網頁那層（貼圖、文字、遮罩，照片位置是透明的洞）照 1 倍畫好的一張圖。手勢中疊在照片上、跟照片同一個變形一起動 */
     let overlayLayer: CALayer = { let l = CALayer(); l.isHidden = true; l.contentsGravity = .resize; l.actions = ["contents": NSNull(), "hidden": NSNull(), "frame": NSNull(), "position": NSNull(), "bounds": NSNull(), "transform": NSNull(), "opacity": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]; return l }()
     var overlayGen = 0
+    /* 12/24 實機：上層圖有 1.8 倍的像素，1 倍時交給系統即時縮小會有鋸齒（按著＝網頁顯示是平滑的，放手＝原生顯示有鋸齒，清晰度差兩成）。
+       另外備一張剛好等於螢幕像素、事先平均縮好的：1 倍時用它，放大時才用原本那張 */
+    private var overlayFull: CGImage?, overlayFit: CGImage?
+    func setOverlayImages(_ full: CGImage, _ fit: CGImage?) { overlayFull = full; overlayFit = fit; overlayLayer.contents = nil; pickOverlay() }
+    private func pickOverlay() {
+        guard let full = overlayFull else { return }
+        let want = (camT?.a ?? 1) < 1.05 ? (overlayFit ?? full) : full
+        if let now = overlayLayer.contents, (now as AnyObject) === want { return }
+        overlayLayer.contents = want
+    }
+    static func screenSized(_ img: CGImage, _ r: CGRect) -> CGImage? {
+        let q = onPixels(r), s = UIScreen.main.scale, w = Int((q.width * s).rounded()), h = Int((q.height * s).rounded())
+        guard w > 0, h > 0, w < img.width, h < img.height,
+              let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+        c.interpolationQuality = .medium; c.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return c.makeImage()
+    }
     /// 上層圖交來時量到的範圍（1 倍）
     var overlayHome: CGRect = .zero
     /* 12/22（使用者：進出動畫頁，預覽裡每個物件錯位、時機不同）：上層圖永遠疊在「螢幕上那張」的整張範圍上。
        整張拼圖換了大小或位置（切分頁、進出動畫頁）時，照片和上層圖在同一個交易裡一起換，不會一個先到、一個後到 */
+    /* 12/24：WebKit 顯示畫布時四個邊各自取整到螢幕像素；原生這張以前照小數放 → 寬高不是整數像素時，離左上角越遠差越多（最多半個像素）。照同一個規則取整 */
+    static func onPixels(_ r: CGRect) -> CGRect {
+        let s = UIScreen.main.scale, x = pixelEdge(r.minX * s), y = pixelEdge(r.minY * s)
+        return CGRect(x: x / s, y: y / s, width: (pixelEdge(r.maxX * s) - x) / s, height: (pixelEdge(r.maxY * s) - y) / s)
+    }
     func placeOverlay(_ drawn: CGRect?) {
         guard camT != nil, let f = drawn, overlayLayer.contents != nil else { return }
         let h = overlayHome
         let same = abs(h.minX - f.minX) < 0.5 && abs(h.minY - f.minY) < 0.5 && abs(h.width - f.width) < 0.5 && abs(h.height - f.height) < 0.5
-        let r = same ? h : f
+        let r = Self.onPixels(same ? h : f)
         if overlayLayer.frame != r { CATransaction.begin(); CATransaction.setDisableActions(true); overlayLayer.frame = r; CATransaction.commit() }
     }
     /// 進出動畫頁的過場中、而且畫面是在縮小：先不換成小張的，留著原本那張縮小（清楚），到定位再換
@@ -2297,14 +2320,15 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 cg = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
             }
             try? FileManager.default.removeItem(at: url)
+            let c = Cam(on: true, rest: true, k: k, tx: tx, ty: ty, cx: cx, cy: cy, w: 1, h: 1, maxK: 6)
+            let fitR = k > 0 ? r.applying(Self.camAffine(k, tx, ty, c).inverted()) : r
+            let small = cg.flatMap { ABAICollageLayerView.screenSized($0, fitR) }
             DispatchQueue.main.async {
                 guard let v = self.view, let img = cg, k > 0, r.width > 0 else { call.resolve(["ok": false]); return }
                 if self.gesture != nil || self.spring != nil || self.slide?.begin != nil { call.resolve(["ok": false, "busy": true]); return }   // 手勢中、過場中不換（換了位置會跳）
-                let c = Cam(on: true, rest: true, k: k, tx: tx, ty: ty, cx: cx, cy: cy, w: 1, h: 1, maxK: 6)
-                let fitR = r.applying(Self.camAffine(k, tx, ty, c).inverted())
                 CATransaction.begin(); CATransaction.setDisableActions(true)
                 if v.overlayLayer.superlayer !== v.layer { v.layer.addSublayer(v.overlayLayer) }
-                v.overlayLayer.contents = img; v.overlayLayer.frame = fitR; v.overlayHome = fitR
+                v.setOverlayImages(img, small); v.overlayLayer.frame = ABAICollageLayerView.onPixels(fitR); v.overlayHome = fitR
                 v.placeOverlay(v.shownCanvas)
                 CATransaction.commit()
                 v.overlayGen = gen; self.stat("overlayIn")

@@ -7218,10 +7218,32 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   },[]);
   /* 把拼圖放到鏡頭的位置。一張圖模式：版面永遠是 1 倍大，縮放只寫一個矩陣（以中心為準；transform-origin 固定左上角，
      進出動畫頁的過場也用左上角）。以前放手後把版面改成放大後的尺寸，瀏覽器會照新尺寸重新對齊像素 → 整張圖移 1～2 個像素 */
-  const frameMatrix = (k: number) => baseCss && Math.abs(k - 1) > 1e-6 ? `translate(${baseCss.w * (1 - k) / 2}px, ${baseCss.h * (1 - k) / 2}px) scale(${k})` : '';
+  /* 12/24 實機查到（使用者：放手時上面的貼圖、文字好像動一下）：畫布在第 442.03 個像素時，網頁顯示的那張比原生顯示的高 1 個像素。
+     外面那層容器有 transform，WebKit 會把它停的位置直接取整、零頭丟掉；排版又只能切到 1/64 點，三倍螢幕的 1/3 點永遠對不準。
+     → 容器和畫布框都停在「整數點」（最多移半點，看不出來）。nudgeRef＝畫布框離正中央多少；縮放以正中央為準，這一點位移也要跟著放大 */
+  const nudgeRef = useRef({ x: 0, y: 0 });
+  const alignFrame = (): boolean => {
+    const s = stageRef.current, fr = motionFrameRef.current, wrap = fr?.parentElement; if (!s || !fr || !wrap) return false;
+    const q = (v: number) => Math.round(v * 64) / 64, off = (v: number) => Math.round(v) - v;
+    let S = s.getBoundingClientRect(); if (!(S.width > 0) || Math.abs(S.width - s.offsetWidth) > .6) return false;   // 整頁正在縮放的過場中：量到的不是排版位置
+    const mx = parseFloat(s.style.marginLeft) || 0, my = parseFloat(s.style.marginTop) || 0, sx = off(q(S.left) - mx), sy = off(q(S.top) - my);
+    if (sx !== mx || sy !== my) {
+      let still = true; for (let e = s.parentElement; e && still; e = e.parentElement) { const t = getComputedStyle(e).transform; still = t === 'none' || new DOMMatrixReadOnly(t).isIdentity; }
+      if (still) { s.style.marginLeft = `${sx}px`; s.style.marginRight = `${-sx}px`; s.style.marginTop = `${sy}px`; s.style.marginBottom = `${-sy}px`; S = s.getBoundingClientRect(); }
+    }
+    const W = new DOMMatrixReadOnly(getComputedStyle(wrap).transform), F = new DOMMatrixReadOnly(getComputedStyle(fr).transform), r = fr.getBoundingClientRect(), o = nudgeRef.current;
+    if (!(r.width > 0) || Math.abs(r.width - fr.offsetWidth * F.a) > 1) return false;
+    const nx = off(q(r.left - S.left - W.e - F.e) - o.x), ny = off(q(r.top - S.top - W.f - F.f) - o.y);
+    if (nx === o.x && ny === o.y) return false;
+    nudgeRef.current = { x: nx, y: ny }; fr.style.left = `${nx}px`; fr.style.top = `${ny}px`;
+    return true;
+  };
+  const frameMatrix = (k: number) => { const n = nudgeRef.current;
+    return baseCss && Math.abs(k - 1) > 1e-6 ? (n.x || n.y ? `translate(${n.x * (k - 1)}px, ${n.y * (k - 1)}px) ` : '') + `translate(${baseCss.w * (1 - k) / 2}px, ${baseCss.h * (1 - k) / 2}px) scale(${k})` : ''; };
   /** 選取框那層：位置、大小都用排版（不經過任何縮放、位移矩陣）。WebKit 實測：外面只要有一層小數的位移矩陣，框線就會被兩個像素平分、變糊。
       live＝縮放途中：虛線長度、像素對齊同一格就跟上 */
-  const chromeBox = (w: number, h: number, tx: number, ty: number) => ({ width: `${w}px`, height: `${h}px`, left: `calc(50% + ${tx - w / 2}px)`, top: `calc(50% + ${ty - h / 2}px)` });
+  const chromeBox = (w: number, h: number, tx: number, ty: number) => { const n = nudgeRef.current, m = baseCss && fitDensity() ? w / baseCss.w : 1;
+    return { width: `${w}px`, height: `${h}px`, left: `calc(50% + ${tx + n.x * m - w / 2}px)`, top: `calc(50% + ${ty + n.y * m - h / 2}px)` }; };
   const sizeChrome = (w: number, h: number, tx: number, ty: number, live = false) => {
     const c = chromeRef.current; if (!c) return;
     Object.assign(c.style, chromeBox(w, h, tx, ty));
@@ -7356,16 +7378,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 12/11 使用者偵錯紀錄：1 倍時還往內捏，捏合中直接改過外框尺寸（停在 1.23 倍）；放手倍率仍是 1，React 認為尺寸沒變不會寫回 →
        外框留在 1.23 倍，照片突然變大。正式重畫時直接把外框尺寸、位移寫成現在的倍率 */
     if(!motionUiOn)placeFrame(viewT);
-    /* 12/23 實機量到畫布停在第 442.45 個螢幕像素：網頁會自己取整、原生疊的上層圖不會 → 放手差 1 像素、變糊。
-       1 倍時把整個預覽框移到整數像素（最多半個像素，看不出來）；中心、畫布、原生照片都量同一個位置，會一起動 */
-    if(!motionUiOn&&viewT.k===1&&!motionFrameAnimationRef.current){
-      const s=stageRef.current,r=canvasRef.current.getBoundingClientRect(),d=window.devicePixelRatio||1;
-      if(s&&r.width>0){
-        const mx=parseFloat(s.style.marginLeft)||0,my=parseFloat(s.style.marginTop)||0,x=r.left-mx,y=r.top-my;
-        const nx=+(Math.round(x*d)/d-x).toFixed(4),ny=+(Math.round(y*d)/d-y).toFixed(4);
-        if(Math.abs(nx-mx)>.01||Math.abs(ny-my)>.01){s.style.marginLeft=`${nx}px`;s.style.marginRight=`${-nx}px`;s.style.marginTop=`${ny}px`;s.style.marginBottom=`${-ny}px`;}
-      }
-    }
+    if(!motionFrameAnimationRef.current&&(viewT.k===1||fitDensity())&&alignFrame()&&!motionUiOn)placeFrame(viewT);
     const cs=collageSizeOf(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio);
     const scale=fitScale(baseCss.w,cs.w,fitDensity()?1:viewT.k);
     /* 12/21 第十八輪：一張圖模式下放大縮小只有鏡頭在動，網頁那層的內容和解析度都沒變 → 不重畫
@@ -7383,6 +7396,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     syncDrawnRef.current={fn:renderToCanvasRef.current,ps:scale};
     camDrawnRef.current={baseCss,canvas:canvasRef.current,scale};
   },[viewT,baseCss]);
+  /* 下面的面板換了高度、但預覽大小沒變（被寬度限制住）：正中央移了 → 重新對到整數點 */
+  useLayoutEffect(()=>{
+    if(!baseCss||motionFrameAnimationRef.current||viewPinchRef.current||(viewTRef.current.k!==1&&!fitDensity())||!alignFrame())return;
+    if(!motionUiOn)placeFrame(viewTRef.current);
+    nativeLayerRef.current?.track();
+  },[stageSize.w,stageSize.h]);
   useEffect(()=>{
     if(!import.meta.env.DEV) return;
     const check=(event:Event)=>{const previous=animRef.current;try{const time=(event as CustomEvent).detail?.time;if(typeof time==='number')animRef.current=buildAnimRef.current(time);lastPatternPaintRef.current=null;if(canvasRef.current)renderToCanvasRef.current(canvasRef.current,previewScaleRef.current);}finally{animRef.current=previous;}};
@@ -7823,6 +7842,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 12/12：離開動畫頁的第一格要畫「靜止」的樣子。以前這裡還帶著動畫最後一格的狀態（animRef），
        等下一個 effect 才清掉重畫，所以離開時預覽會先停在動畫那一格、再跳回靜止的樣子 */
     if (!entering) { motionClockRef.current = 0; animRef.current = null; }
+    alignFrame();   // 先對好新版面的位置再量終點，到定位後才不會又移一下
     if (slideOnePiece(entering)) return;
     dropEnterMix();
     const was = !entering && canvasRef.current ? canvasCopy(canvasRef.current) : null;
@@ -8685,7 +8705,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   // 一個幾何終點：不要同時對寬高與子層 scale 做插值（兩者相乘會造成二段加速）。
   const displayScale = motionUiOn ? mScale : viewT.k;
   const oneImage = fitDensity();
-  const displayY = motionUiOn ? -mLift - (baseCss?.h || 0) * (1 - mScale) / 2 : viewT.ty;
+  const displayY = motionUiOn ? Math.round(-mLift - (baseCss?.h || 0) * (1 - mScale) / 2) : viewT.ty;
 
   const selectedPattern = holes.find(h => h.id === selectedTarget);
   /** 圖案選取虛線框的幾何。React 畫框與拖曳中直接改框（livePatternPaintRef）共用同一份算法，放手時不會跳一下 */

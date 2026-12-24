@@ -3439,8 +3439,16 @@ async function scenarioPro(run: string) {
         try { for (let i = 0; i < 3; i++) await raf(); await sleep(60); return await heldGrab(key, el, true); } finally { hide.forEach((x, i) => { x.style.visibility = was[i]; }); }
       };
       const heldSame = async (label: string, tag: string, el: () => Element, release: () => void, lines: string[]) => { const key = `${tag}-${Date.now() % 100000}`;
-        await sleep(350); const a = await bareGrab(`${key}-held`, el()); release(); await sleep(1500);
+        /* 12/24：上層（貼圖、文字）整個差 1 像素時要知道是誰擺歪：網頁畫布和原生那張各在第幾像素、多大張、現在誰在顯示 */
+        const where = async (t: string) => { const c = document.querySelector('[data-creative-stage] canvas') as HTMLCanvasElement | null, d = devicePixelRatio, q = c?.getBoundingClientRect();
+          const n = await (heldApi as any)?.overlayWhere?.().catch(() => null) as Record<string, unknown> | null;
+          if (c && q) lines.push(`（${t}：畫布在 ${(q.left * d).toFixed(2)},${(q.top * d).toFixed(2)} ${(q.width * d).toFixed(2)}×${(q.height * d).toFixed(2)}、實際 ${c.width}×${c.height}、${c.style.opacity === '0.001' ? '原生' : '網頁'}顯示、原生 ${n ? JSON.stringify(n).replace(/["{}]/g, '') : '沒有'}）`); };
+        await sleep(350); const a = await bareGrab(`${key}-held`, el()); await where('按著'); release(); await sleep(1500);
+        const byNative = () => (document.querySelector('[data-creative-stage] canvas') as HTMLElement | null)?.style.opacity === '0.001';
+        for (let i = 0; i < 25 && !byNative(); i++) await sleep(100);
+        if (!byNative()) lines.push(`（${label}：等了 4 秒還是網頁在顯示，這次沒比到換手）`); else await sleep(300);
         if (!a || !await bareGrab(`${key}-settled`, el())) { lines.push(`（${label}：沒有截圖接口）`); return true; }
+        await where('放手');
         return heldDiff(label, key, lines, true); };
       /** 選中的那個物件現在在螢幕哪裡（看它的選取框） */
       const chosen = () => { const el = Array.from(document.querySelectorAll('[data-creative-stage] rect[data-frame-snap]')).filter(x => !x.closest('[data-region-selection-frame]')).map(x => x.getBoundingClientRect()).filter(r => r.width > 12 && r.height > 12)[0]; return el ? { x: el.left + el.width / 2, y: el.top + el.height / 2, w: el.width, h: el.height } : null; };
