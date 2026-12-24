@@ -3,10 +3,12 @@
    跟手的速度、原生那一半、記憶體只有在手機上量才算數。
    用法：BASE_URL=http://127.0.0.1:4322/ CHANNEL=chrome node tests/native-parity/scene/qa-dry.cjs collageGlass frameCrisp
    SHOTS=資料夾 會把每次截圖存下來 */
+const PROF = process.env.PROF;
 const pw = require('playwright'), fs = require('fs'), path = require('path');
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:4322/', ids = process.argv.slice(2), SHOTS = process.env.SHOTS;
 
 const fake = scenario => {
+  window.__qaDry = true;
   const grabs = {}, bytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
   const grab = async o => {
     const x = Math.max(0, o.x), y = Math.max(0, o.y), w = Math.min(innerWidth, o.x + o.w) - x, h = Math.min(innerHeight, o.y + o.h) - y;
@@ -36,7 +38,7 @@ const fake = scenario => {
       return { ratio: r.length ? r[r.length >> 1] : 0, tiles: r.length, all: da.length, dx: gain >= .3 ? best[0] : 0, dy: gain >= .3 ? best[1] : 0, gain, mean: zero }; },
   };
   const yes = { available: async () => ({ available: true }) };
-  const plugins = { ABAIQA: qa, NativePhotos: { ...yes, authorize: async () => ({ status: 'authorized' }) }, PhotoLibrary: { ...yes, status: async () => ({ status: 'authorized' }) } };
+  const plugins = { ABAIQA: qa, ABAIHaptics: { available: async () => ({ available: true }), prepare: async () => ({}), selection: async () => ({}), notify: async () => ({}), shutter: async () => ({}), impact: async () => ({}) }, NativePhotos: { ...yes, authorize: async () => ({ status: 'authorized' }) }, PhotoLibrary: { ...yes, status: async () => ({ status: 'authorized' }) } };
   window.webkit = { messageHandlers: { bridge: { postMessage() {} } } };
   window.Capacitor = {
     PluginHeaders: Object.entries(plugins).map(([name, p]) => ({ name, methods: [...Object.keys(p).map(m => ({ name: m, rtype: 'promise' })), { name: 'addListener', rtype: 'callback' }, { name: 'removeListener', rtype: 'promise' }] })),
@@ -52,9 +54,17 @@ const fake = scenario => {
   for (const id of ids) {
     const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true }), p = await ctx.newPage(), t0 = Date.now();
     let summary = null; const done = new Promise(r => { summary = r; });
-    await p.exposeFunction('__say', m => { const s = String(m); if (process.env.VERBOSE || /✅|❌|💥|js error|出錯/.test(s)) console.log(s.slice(0, 6000)); if (/ABAIQA-SUMMARY/.test(s)) summary(s); });
+    await p.exposeFunction('__say', m => { const s = String(m); if (process.env.VERBOSE || /修圖逐一量「|✅|❌|💥|js error|出錯/.test(s)) console.log(s.slice(0, 6000)); if (/ABAIQA-SUMMARY/.test(s)) summary(s); });
     await p.exposeFunction('__shot', async ({ key, ...clip }) => { const png = await p.screenshot({ clip, scale: 'device', animations: 'allow', caret: 'initial' }); if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${String(++shot).padStart(3, '0')}-${key}.png`), png); return png.toString('base64'); });
+    /* PROF=字串：量到名字含這個字串的滑桿時印出主執行緒最花時間的函式（每量完一支就切一段） */
+    if (PROF) { const cdp = await ctx.newCDPSession(p); await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start'); let busy = Promise.resolve();
+      p.on('console', m => { const s = m.text(); if (!s.startsWith('PROFCUT')) return; busy = busy.then(async () => { const { profile: f } = await cdp.send('Profiler.stop'); await cdp.send('Profiler.start'); if (!new RegExp(PROF).test(s)) return;
+        const by = {}, all = {}, node = new Map(f.nodes.map(n => [n.id, n])), par = new Map(); f.nodes.forEach(n => (n.children || []).forEach(c => par.set(c, n.id))); let tot = 0;
+        const nm = n => `${n.callFrame.functionName || '(匿名)'} ${n.callFrame.url.split('/').pop().split('?')[0]}:${n.callFrame.lineNumber + 1}`;
+        f.samples.forEach((id, i) => { const d = f.timeDeltas[i] / 1000, n = node.get(id); const k = nm(n); if (/^\((idle|program|root)\)/.test(k)) return; tot += d; by[k] = (by[k] || 0) + d; const seen = new Set(); for (let c = id; c != null; c = par.get(c)) { const kk = nm(node.get(c)); if (!seen.has(kk)) { seen.add(kk); all[kk] = (all[kk] || 0) + d; } } });
+        const top = (o, n) => Object.entries(o).sort((x, y) => y[1] - x[1]).slice(0, n).map(([k, v]) => `    ${v.toFixed(0)}ms ${k}`).join('\n'); console.log(`${s}\n  忙碌共 ${tot.toFixed(0)}ms；自己花的：\n${top(by, 14)}\n  含裡面呼叫的：\n${top(all, 30)}`); }); }); }
     p.on('dialog', d => d.accept()); p.on('crash', () => summary('網頁當掉'));
+    if (process.env.EF_ONLY) await p.addInitScript(v => { window.__efOnly = v; }, process.env.EF_ONLY);   /* editFluency 只量名字符合的 */
     await p.addInitScript(fake, `pro-1-dry${Date.now() % 1e6}-nat:${id}`); await p.goto(BASE);
     const s = await Promise.race([done, new Promise(r => setTimeout(() => r('等太久（6 分鐘）'), 360000))]);
     let res = null; try { res = JSON.parse(s.slice(s.indexOf('{'))); } catch { /* 不是 JSON 就照原文 */ }

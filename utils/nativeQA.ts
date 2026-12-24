@@ -730,10 +730,10 @@ const PASS_TTL_STABLE = 30 * 24 * 3600 * 1000;
 const C = 'components/', CORE = ['core'];
 const QA_TOOL_OF: [RegExp, string[], string[]][] = [
   [/^(deepEditCollage|editCollage|tuneEditCollage|nativeCollageLayer|nativePhotoExport|rawSoft3|nativeEditPreview)/, [C + 'ImageEditor.tsx', C + 'CollageTool.tsx'], ['core', 'layer']],
-  [/^(deepEdit|deepBatch|edit48|editOpticNative|rawExtrasNative|batch20|editorHotspots|realRaw|nativeParity)/, [C + 'ImageEditor.tsx'], CORE],
+  [/^(deepEdit|deepBatch|edit48|editOpticNative|rawExtrasNative|batch20|editorHotspots|editFluency|realRaw|nativeParity)/, [C + 'ImageEditor.tsx'], CORE],
   [/^(deepBeauty|transferNative)$/, [C + 'BeautyStudio.tsx'], CORE],
   [/^deepMatch$/, [C + 'ColorMatchStudio.tsx'], CORE],
-  [/^art$/, [C + 'ArtStudio.tsx'], CORE],
+  [/^(art|deepArt)$/, [C + 'ArtStudio.tsx'], CORE],
   [/^dot$/, [C + 'DotArtStudio.tsx'], CORE],
   [/^camera/, [C + 'CameraInterface.tsx'], ['core', 'camera']],
   [/^frameCrisp$/, [C + 'CollageTool.tsx', C + 'GridLayoutTool.tsx'], ['core', 'layer']],
@@ -5542,9 +5542,85 @@ async function scenarioPro(run: string) {
     { id: 'saveContinueCollage', name: '畫面：創意拼圖套特效、存檔後按「繼續編輯」，畫面跟存檔前一樣（使用者回報局部白屏）', run: () => fxAfterTune(false, true) },
     { id: 'fxAfterTuneCollageRapid', name: '穩定性：創意拼圖，四張各套濾鏡＋調節後，快速連按柔光（實機清單：連按柔光閃退）', run: () => fxAfterTune(true) },
     { id: 'deepEdit', name: '全面操作：修圖（每個分頁、每個工具、每個滑桿）', run: explore(enterTool(TOOL_ENTRY.edit), () => photos(1), 120, { flowName: '流暢度：修圖' }) },
-    { id: 'deepBatch', name: '全面操作：批量修圖 3 張', run: explore(enterTool(TOOL_ENTRY.edit), () => photos(3, { mixed: true }), 80) },
+    /* 12/24：deepEdit 每個工具只拖第一支滑桿、同種按鈕略過，實際只量到兩支 → 特效和遮色片從來沒有逐一量過。
+       這項逐一套每個特效、每種遮色片、每個調節，各拖一次：手指跟不跟得上、畫面真的更新了幾格、按著和放手一不一樣。
+       用途：決定哪些還需要搬原生（順、而且按著＝放手的，搬了也看不出差別） */
+    { id: 'editFluency', name: '流暢度：修圖每個特效、遮色片、調節逐一拖（跟手、畫面更新率、按著＝放手）', limitSec: 900, run: async (): Promise<StepOut> => {
+      const f = await photos(1); (window as any).__abaiQAFiles = () => f;
+      const rows: { name: string; f: Fluency; hit: number; n: number; same: boolean }[] = [], miss: string[] = [], diffs: string[] = []; const N = 40;
+      const seen = (q: string) => [...document.querySelectorAll<HTMLElement>(q)].find(visible) ?? null;
+      const tab = async (id: string) => { const b = seen(`[data-edit-tab="${id}"]`); if (!b) throw new Error(`找不到分頁 ${id}`); click(b); await sleep(700); };
+      const box = () => seen('[data-editor-preview-box]');
+      /* 每量完一支就復原到底：留著上一支的設定會變成「好幾項疊加」，那是另一種情況（最後一段專門量） */
+      const undoAll = async () => { for (let i = 0; i < 12; i++) { const u = buttons().find(b => /^(undo|復原|撤銷|上一步)/i.test((b.getAttribute('aria-label') || b.textContent || '').trim())) as HTMLButtonElement | undefined; if (!u || u.disabled) return; click(u); await sleep(220); } };
+      const only = (window as any).__efOnly as string | undefined, wanted = (name: string) => !only || new RegExp(only).test(name);
+      const measure = async (name: string) => {
+        if (!wanted(name)) return;
+        const sl = visibleSliders().find(x => !x.disabled); if (!sl) { miss.push(name); return; }
+        /* 每格有沒有真的重畫：照片由網頁畫的時候才數得到（原生畫的由原生的次數算） */
+        const work = startFrameProbe(), key = `ef-${rows.length}-${Date.now() % 100000}`; let hit = 0, n = 0, on = true;
+        work.begin(); const tick = () => { if (!on) return; const w = work.end(); n++; if (w['GL 繪圖'] || w['2D']) hit++; work.begin(); requestAnimationFrame(tick); }; requestAnimationFrame(tick);
+        const el = box(); let same = true; const lines: string[] = [];
+        const fl = await dragSlider(sl, N, undefined, async phase => {
+          if (phase === 'held') { on = false; work.end(); if (el) { await sleep(300); await heldGrab(`${key}-held`, el, true); } }
+          if (phase === 'settled' && el) { await sleep(500); if (await heldGrab(`${key}-settled`, el, true)) same = await heldDiff(name, key, lines, true);
+            /* 清晰度那個數字在平的色塊上量到的是「有沒有加防斷層的細雜點」（不到 1 階）：整塊最多差 2 階以內看不出來，算一樣 */
+            if (!same) { const m = /區塊最大 ([\d.]+)/.exec(lines[lines.length - 1] || ''); if (m && +m[1] <= 2) same = true; } } }).finally(() => { on = false; work.close(); });
+        if (!same) diffs.push(lines.join('；'));
+        rows.push({ name, f: fl, hit, n, same });
+        if ((window as any).__qaDry) console.log(`PROFCUT ${name}`);
+        note(`修圖逐一量「${name}」${fmt(fl)}；拖動中網頁重畫 ${hit}/${n} 格${same ? '' : '；✗ 按著和放手不一樣'}`);
+      };
+      try {
+        enterTool(TOOL_ENTRY.edit)(); await settle(); await sleep(2500);
+        await tab('effects');
+        const ids = [...document.querySelectorAll<HTMLElement>('[data-fx-tool]')].map(e => e.dataset.fxTool!).filter(x => x && x !== 'fxNone');
+        for (const id of ids) {
+          const card = seen(`[data-fx-tool="${id}"]`); if (!card) { miss.push(id); continue; }
+          const name = (card.textContent || id).replace(/\s+/g, ' ').trim().slice(-14) || id;
+          if (!wanted(`特效 ${name}`)) continue;
+          crumb(`修圖逐一量：特效 ${name}`); card.scrollIntoView({ block: 'nearest', inline: 'center' }); click(card); await sleep(1400);
+          if (!visibleSliders().some(x => !x.disabled)) { const d = card.querySelector<HTMLElement>('[aria-label="調整細項"]'); if (d) { click(d); await sleep(700); } }
+          await measure(`特效 ${name}`);
+          const back = seen('[aria-label="返回特效"]'); if (back) { click(back); await sleep(400); } else if (!seen('[data-fx-tool="fxNone"]')) await tab('effects');
+          const none = seen('[data-fx-tool="fxNone"]'); if (none) { click(none); await sleep(500); }
+        }
+        await tab('adjust');
+        const adj = buttons().filter(b => b.className.includes('w-16') && b.getBoundingClientRect().top > innerHeight * .5);
+        for (const b of adj) { const name = (b.textContent || '').replace(/\s+/g, ' ').trim().slice(-10); crumb(`修圖逐一量：調節 ${name}`); b.scrollIntoView({ block: 'nearest', inline: 'center' }); click(b); await sleep(500);
+          await measure(`調節 ${name}`); await undoAll(); }
+        await tab('mask');
+        for (const t of ['linear', 'radial']) {
+          const pick = seen(`[data-mask-type="${t}"]`) ?? await (async () => { const add = buttons().find(b => /新增遮色片|^add$|^add /i.test(((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')).trim())); if (add) { click(add); await sleep(600); } return seen(`[data-mask-type="${t}"]`); })();
+          if (!pick) { miss.push(`遮色片 ${t}`); continue; }
+          click(pick); await sleep(700);
+          const hit = document.querySelector<SVGRectElement>('#mask-svg-overlay #ui-bg-hit'); if (!hit) { miss.push(`遮色片 ${t} 畫布`); continue; }
+          const r = hit.getBoundingClientRect(), y = r.top + r.height / 2, pe = (type: string, x: number) => hit.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 9, pointerType: 'touch', isPrimary: true, clientX: r.left + r.width * x, clientY: y }));
+          pe('pointerdown', .3); await nextFrame(); for (let i = 1; i <= 8; i++) { pe('pointermove', .3 + .05 * i); await nextFrame(); } pe('pointerup', .7); await sleep(800);
+          /* 紅色範圍提示拖調整時會收起、放手再出現（本來就這樣設計）：先關掉，比的才是照片 */
+          const eye = seen('[data-mask-overlay][aria-pressed="true"]'); if (eye) { click(eye); await sleep(500); }
+          for (const [id, label] of [['maskExposure', '曝光'], ['maskTemp', '色溫']] as const) { const b = seen(`[data-mask-tool="${id}"]`); if (!b) { miss.push(`遮色片 ${t} ${label}`); continue; } b.scrollIntoView({ block: 'nearest', inline: 'center' }); click(b); await sleep(500); await measure(`${t === 'linear' ? '線性' : '放射'}遮色片 ${label}`); }
+          await undoAll(); await tab('adjust'); await tab('mask');
+        }
+        /* 疊加：真的在修圖時常常是「濾鏡＋銳化＋陰影」都有了再拖別的 */
+        await tab('adjust');
+        for (const t of ['銳化', '陰影']) { const b = buttons().find(x => (x.textContent || '').includes(t)); if (!b) { miss.push(`疊加 ${t}`); continue; } b.scrollIntoView({ block: 'nearest', inline: 'center' }); click(b); await sleep(400); const sl = visibleSliders().find(x => !x.disabled); if (sl) await dragSlider(sl, 5); }
+        for (const t of ['白色', '曝光', '飽和度']) { const b = buttons().find(x => (x.textContent || '').includes(t)); if (!b) continue; b.scrollIntoView({ block: 'nearest', inline: 'center' }); click(b); await sleep(500); await measure(`疊加（銳化＋陰影）再拖${t}`); }
+        await tab('effects');
+        for (const id of ['softLight', 'halation']) { const c = seen(`[data-fx-tool="${id}"]`); if (!c || !wanted(`疊加 ${id}`)) continue; c.scrollIntoView({ block: 'nearest', inline: 'center' }); click(c); await sleep(1500); await measure(`疊加（銳化＋陰影）再拖${id === 'softLight' ? '柔光' : '光暈'}`); const none = seen('[data-fx-tool="fxNone"]'); if (none) { click(none); await sleep(500); } }
+        const slow = rows.filter(x => !smooth(x.f)), thin = rows.filter(x => x.hit > 0 && x.hit < x.n * .8), ok = rows.length >= 20 && !slow.length && !diffs.length && !thin.length;
+        const worst = [...rows].sort((a, b) => b.f.p90 - a.f.p90).slice(0, 5);
+        return { ok, detail: [`逐一拖了 ${rows.length} 支滑桿`, `${slow.length ? '✗' : '✓'} 跟手：${slow.length ? slow.map(x => `「${x.name}」${fmt(x.f)}`).join('、') : '全部順（60Hz）'}`,
+          `${thin.length ? '✗' : '✓'} 拖動中畫面更新：${thin.length ? thin.map(x => `「${x.name}」${x.hit}/${x.n} 格`).join('、') : '沒有漏格'}`, `${diffs.length ? '✗' : '✓'} 按著＝放手：${diffs.length ? diffs.slice(0, 8).join('｜') : '都一樣'}`,
+          `最慢五支：${worst.map(x => `「${x.name}」${fmt(x.f)}`).join('、')}`, miss.length ? `沒有滑桿或點不到：${miss.join('、')}` : ''].filter(Boolean).join('；') };
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}（已量 ${rows.length} 支）` }; }
+      finally { await backHome(); }
+    } },
+    { id: 'deepBatch', name: '全面操作：批量修圖 3 張', run: explore(enterTool(TOOL_ENTRY.edit), () => photos(3, { mixed: true }), 80, { flowName: '流暢度：批量修圖' }) },
     { id: 'deepBeauty', name: '全面操作：人像', run: explore(enterTool(TOOL_ENTRY.beauty), () => photos(1), 60, { flowName: '流暢度：人像' }) },
-    { id: 'deepMatch', name: '全面操作：仿色', run: explore(enterTool(TOOL_ENTRY.match), () => photos(2), 40) },
+    { id: 'deepMatch', name: '全面操作：仿色', run: explore(enterTool(TOOL_ENTRY.match), () => photos(2), 40, { flowName: '流暢度：仿色' }) },
+    /* 12/24：「還有哪些預覽真的需要搬原生」用實機數字決定；藝術效果以前只測存檔，沒量過滑桿 */
+    { id: 'deepArt', name: '全面操作：藝術效果', run: explore(enterTool(TOOL_ENTRY.art), () => photos(1), 40, { flowName: '流暢度：藝術效果' }) },
     { id: 'deepCollage', name: '全面操作：創意拼圖（排版、圖案、新增文字／圖形、特效）', run: explore(enterTool(TOOL_ENTRY.collage), () => photos(4), 140, { flowName: '流暢度：創意拼圖', stage: '[data-creative-stage]' }) },
     { id: 'deepEditCollage', name: '全面操作：編輯裡的拼圖', run: explore(pickInto('collage'), () => photos(5), 100, { flowName: '流暢度：編輯裡的拼圖', stage: '[data-creative-stage]' }) },
     { id: 'deepLayout', name: '全面操作：跨頁拼圖（頁面、新增、背景、動畫）', run: explore(enterTool(TOOL_ENTRY.layout), () => photos(4), 140, { flowName: '流暢度：跨頁拼圖', stage: 'canvas[data-layout-photo-surface], [data-layout-page] img, [data-floating-image], canvas[data-layout-base]', layoutProfile: true }) },
