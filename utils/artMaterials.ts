@@ -4,7 +4,7 @@ let gpu;
 function gpuBlur(source,w,h,radius){
  if(gpu===false)return null;
  try{
-  if(!gpu){const canvas=document.createElement('canvas'),gl=canvas.getContext('webgl',{alpha:false,antialias:false,preserveDrawingBuffer:true});if(!gl){gpu=false;return null;}
+  if(!gpu){const canvas=document.createElement('canvas'),gl=canvas.getContext('webgl',{alpha:false,antialias:false, depth: false, stencil: false,preserveDrawingBuffer:true});if(!gl){gpu=false;return null;}
    const shader=(kind,code)=>{const s=gl.createShader(kind);gl.shaderSource(s,code);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s;};
    const program=gl.createProgram();gl.attachShader(program,shader(gl.VERTEX_SHADER,'attribute vec2 p; varying vec2 uv; void main(){uv=(p+1.0)*.5;gl_Position=vec4(p,0.,1.);}'));
    gl.attachShader(program,shader(gl.FRAGMENT_SHADER,'precision highp float; uniform sampler2D image;uniform vec2 direction;uniform float sigma;varying vec2 uv;void main(){vec4 sum=vec4(0.);float total=0.;float stepSize=max(1.,sigma/8.);for(int i=-24;i<=24;i++){float d=float(i)*stepSize;float weight=exp(-d*d/(2.*sigma*sigma));sum+=texture2D(image,uv+direction*d)*weight;total+=weight;}gl_FragColor=sum/total;}'));

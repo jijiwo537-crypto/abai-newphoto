@@ -302,3 +302,14 @@ const scratchInv = (w: number, h: number) => { if (!invC) invC = newCanvas(w, h)
 /** 換照片／換尺寸時把快取清掉（id 是遮色片在清單裡的位置＋類型） */
 export const clearMaskCaches = () => { brushCaches.clear(); rangeCaches.clear(); srcStats.length = 0; };
 export const maskCacheId = (m: MaskSnap) => `${m.maskId}:${m.maskType}`;
+/** 選取範圍的指紋：除了調整值以外的欄位都算（調整值變了選取範圍不會變；其他任何一個變了就一定重算） */
+const SEL_SKIP = new Set<string>([...MASK_ADJ_KEYS, 'maskHsl', 'maskGrade', 'maskStrokes', 'maskBrushSize', 'maskBrushFeather', 'maskBrushFlow', 'maskBrushErase']);
+const strokeIds = new WeakMap<object, number>(); let strokeSeq = 0;
+export const maskSelSig = (m: MaskSnap) => {
+  const s = m.maskStrokes as unknown as object | undefined;
+  if (s && !strokeIds.has(s)) strokeIds.set(s, ++strokeSeq);
+  const brush = m.maskType === 'brush' ? `${s ? strokeIds.get(s) : 0},${m.maskStrokes?.length || 0},${m.maskBrushSize},${m.maskBrushFeather},${m.maskBrushFlow}` : '';
+  return `${MASK_SNAP_KEYS.filter(k => !SEL_SKIP.has(k)).map(k => { const v = (m as any)[k]; return typeof v === 'object' ? JSON.stringify(v) : v; }).join(',')}|${brush}`;
+};
+/** 選取範圍要看照片內容才算得出來的種類 */
+export const maskNeedsPhoto = (m: MaskSnap) => m.maskType === 'color' || m.maskType === 'luma';

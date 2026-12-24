@@ -47,11 +47,10 @@ const diag = { seq: 0, drawn: -1, shown: false, bakes: 0, bakeMs: 0, errors: 0, 
   prepMax: 0, rtMax: 0, nDrawMax: 0, nWaitMax: 0, nSkips: 0, nDraws: 0, cacheBuilds: 0, cacheHits: 0, cacheMB: 0 };
 (globalThis as any).__abaiEditNativeState = diag;
 
-function cubeBase64(tex: Uint8Array, n: number): string {
-  const f = new Float32Array(n * n * n * 4);
-  for (let i = 0; i < f.length; i++) f[i] = (i & 3) === 3 ? 1 : tex[i] / 255;
-  const bytes = new Uint8Array(f.buffer); let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+/** 色表直接送 8 位元（原生那邊換成浮點數，數值跟以前在這裡換的逐位元一樣）：一顆從 76 萬字變 19 萬字，拖滑桿每一格都要送一次 */
+function cubeBase64(tex: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < tex.length; i += 0x8000) bin += String.fromCharCode(...tex.subarray(i, i + 0x8000));
   return btoa(bin);
 }
 
@@ -201,7 +200,7 @@ export function useNativeEditPreview(o: {
       if (!tex) { sig = curSig(); tex = o.bake(); }
       if (!tex) { if (live) unpunch(); return; }   // 濾鏡資料還沒好：先讓網頁畫
       diag.bakes++; diag.bakeMs = Math.round(performance.now() - t0); if (live) { diag.liveBakes++; diag.liveBakeMax = Math.max(diag.liveBakeMax, diag.bakeMs); }
-      s.cube64 = cubeBase64(tex, NATIVE_EDIT_CUBE); s.cubeSig = sig; s.cubeId++;
+      s.cube64 = cubeBase64(tex); s.cubeSig = sig; s.cubeId++;
     }
     const cv = o.canvas(); if (!cv) { if (live) unpunch(); return; }
     const pr = screenRect(cv), r = { ...pr, right: pr.left + pr.width, bottom: pr.top + pr.height }; if (!(r.width > 0 && r.height > 0)) return;

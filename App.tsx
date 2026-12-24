@@ -113,23 +113,19 @@ const DotArtStudio = tool(() => import('./components/DotArtStudio').then(m => ({
 const GridLayoutTool = tool(() => import('./components/GridLayoutTool').then(m => ({ default: m.GridLayoutTool })));
 const CollageTool = tool(() => import('./components/CollageTool').then(m => ({ default: m.CollageTool })));
 
-const warmQueue = [ImageEditor, CameraInterface, BeautyStudio, ColorMatchStudio, ArtStudio, DotArtStudio, GridLayoutTool, CollageTool];
-function warmOnHome() {
-  let cancelled = false;
-  let next = 0;
-  let timer: number;
-  function schedule() {
-    if (cancelled || next >= warmQueue.length) return;
-    const run = () => { if (!cancelled) void warmQueue[next++].warm().then(schedule); };
-    timer = window.requestIdleCallback ? window.requestIdleCallback(run, { timeout: 600 }) : window.setTimeout(run, 80);
-  }
-  schedule();
-  return () => {
-    cancelled = true;
-    if (window.cancelIdleCallback) window.cancelIdleCallback(timer);
-    else window.clearTimeout(timer);
-  };
+/* 開場畫面還蓋著的時候一次把八個工具都載好：首頁一露出來，點哪個都直接進去、不轉圈。
+   index.html 的 tryHide 等 __abaiToolsReady 才掀開（最多等 3 秒）；載失敗的那個，點下去時會再載一次 */
+const TOOLS = [CameraInterface, ImageEditor, CollageTool, GridLayoutTool, BeautyStudio, ColorMatchStudio, ArtStudio, DotArtStudio];
+let toolsWarming: Promise<void> | null = null;
+function warmTools() {
+  return toolsWarming ??= Promise.all(TOOLS.map(t => t.warm())).then(() => { (window as any).__abaiToolsReady = true; });
 }
+
+/* 進工具時整頁轉圈：現在應該永遠不會出現（只有載失敗重試時才有）。出現過幾次記下來給專業測試查 */
+const ToolLoading: React.FC = () => {
+  useEffect(() => { const w = window as any; w.__abaiToolSpinners = (w.__abaiToolSpinners ?? 0) + 1; }, []);
+  return <ImportSpinner belowStatusBar />;
+};
 
 const TOOL_NAMES: Record<ToolKind | 'layout', string> = {
   layout: '跨頁拼圖',
@@ -210,7 +206,8 @@ const App: React.FC = () => {
     if (currentView === 'layout' && isNative()) return enableLayoutPhotoTonePreview();
   }, [currentView]);
   /* 主畫面 App 不會自己換新版：回到前景時檢查，只在首頁才重新載入。 */
-  useEffect(() => currentView === 'home' ? warmOnHome() : undefined, [currentView]);
+  /* 首頁第一次畫好之後立刻開始（那時還蓋著開場畫面） */
+  useEffect(() => { void warmTools(); }, []);
   const currentViewRef = useRef(currentView);
   /* 穩定性紀錄（App 才有）：網頁程序被關掉、程式錯誤時記下「當時在哪個工具」（見 utils/stability） */
   useEffect(() => { startStability(() => currentViewRef.current); }, []);
@@ -418,6 +415,8 @@ const App: React.FC = () => {
     } catch (err) {
       console.error('Failed to process image:', err);
     }
+    /* 工具的程式先載好才切過去：畫面停在「匯入中」，不會進去再整頁轉圈（以下各工具同） */
+    await CollageTool.warm();
     creativeImportFile.current = ready[0];
     setToolDraftState(null);
     setHistKey(null);
@@ -437,6 +436,7 @@ const App: React.FC = () => {
     let ready = files;
     try {
       ready = await normalizeImageFiles(files, (u) => setImportPreviewUrl(u));
+      await GridLayoutTool.warm();
     } catch (err) {
       console.error('Failed to process image:', err);
     } finally {
@@ -570,6 +570,7 @@ const App: React.FC = () => {
         const objectUrl = await processImageFile(file, (previewUrl) => {
           setImportPreviewUrl(previewUrl);
         });
+        await BeautyStudio.warm();
         setToolDraftState(null);
         setBeautyImage(ownEditorUrl(objectUrl));
         setBeautyKey(prev => prev + 1);
@@ -598,6 +599,7 @@ const App: React.FC = () => {
       setImportPreviewUrl(null);
       try {
         const objectUrl = await processImageFile(file, (u) => setImportPreviewUrl(u));
+        await ColorMatchStudio.warm();
         setMatchImage(ownEditorUrl(objectUrl));
         if (currentView !== 'match') { setMatchRef(null); setToolDraftState(null); }
         setCurrentView('match');
@@ -687,6 +689,7 @@ const App: React.FC = () => {
           /* 穩定性紀錄裡留一筆：RAW 進編輯沒被當成 RAW 時，看這行就知道是哪一步（沒有原生路徑／沖不出來） */
           void import('./utils/stability').then(m => m.stabilityLog(`匯入 RAW：${files[0].name}，原生路徑${path ? '有' : '沒有'}，${r ? '用 RAW 引擎沖好' : '沖不出來，改當一般照片'}`)).catch(() => {});
           if (path && r) {
+            await ImageEditor.warm();
             rawHintToEditorRef.current = true;
             upgradeImportHero(r.url);
             setEditorRaw({ src: r.url, path, protectEV: 0, look: null });
@@ -725,6 +728,7 @@ const App: React.FC = () => {
           }
         }
         if (!urls.length) throw new Error('全部都無法處理');
+        await ImageEditor.warm();
         if (firstGood && firstGood !== files[0]) setEditorFile(firstGood);
         if (bad.length) window.setTimeout(() => alert(`有 ${bad.length} 張無法處理，已略過，其餘 ${urls.length} 張照常開啟：` + '\n' + bad.slice(0, 5).join('\n') + (bad.length > 5 ? '\n' + `…等 ${bad.length} 張` : '')), 0);
         setToolDraftState(templateState());
@@ -808,6 +812,7 @@ const App: React.FC = () => {
           alert('無法開啟這份專案，原始資料已保留，可以稍後再試。');
           return;
         }
+        await GridLayoutTool.warm();
         setResume(null);
         setLayoutInitialFiles([]);
         setLayoutTemplate(null);
@@ -827,6 +832,7 @@ const App: React.FC = () => {
         } else alert(recoveryMessage(null, 'draft'));
         return;
       }
+      await (draft.tool === 'editor' ? ImageEditor : draft.tool === 'beauty' ? BeautyStudio : draft.tool === 'match' ? ColorMatchStudio : CollageTool).warm();
       setToolDraftState(draft.state ?? null);
       /* 自動恢復也要延續原歷史項目的身份；否則工具會生成新 key，
          再次儲存時歷史中就會多出一份完全相同的項目。 */
@@ -870,6 +876,16 @@ const App: React.FC = () => {
       resumeLock.current = false;
       setResuming(false);
     }
+  };
+
+  /** 開相機：程式還沒載好（剛開 App 就按）就先停在首頁，載好再滑上來，不會滑上來一頁轉圈 */
+  const cameraOpening = useRef(false);
+  const openCamera = () => {
+    if (cameraOpening.current) return;
+    cameraOpening.current = true;
+    void CameraInterface.warm().then(() => {
+      if (currentViewRef.current === 'home') return slideUp(() => setCurrentView('camera'));
+    }).finally(() => { cameraOpening.current = false; });
   };
 
   /** 不接續：兩份草稿都收掉，從乾淨的首頁開始 */
@@ -1178,7 +1194,7 @@ const App: React.FC = () => {
         </div>
       )}
 
-      <React.Suspense fallback={<ImportSpinner belowStatusBar />}>
+      <React.Suspense fallback={<ToolLoading />}>
       {currentView === 'home' && (
         <HomePage 
           dockReturnFrom={dockReturnFrom}
@@ -1225,7 +1241,7 @@ const App: React.FC = () => {
                 return ok;
               }}))
           ].sort((a,b)=>b.at-a.at)}
-          onOpenCamera={() => { void slideUp(() => setCurrentView('camera')); }} 
+          onOpenCamera={openCamera}
           onImportPhoto={handleGlobalImportClick} 
           onImportToCollage={handleCollageImportClick}
           onUseTemplate={handleUseTemplate}
@@ -1236,9 +1252,10 @@ const App: React.FC = () => {
           }}
           onOpenBeauty={handleBeautyImportClick}
           onOpenMatch={handleMatchImportClick}
-          onOpenArt={() => artFileInputRef.current?.click()}
+          onOpenArt={() => { artFileInputRef.current?.click(); void ArtStudio.warm(); }}
           onOpenDotArt={() => {
             dotArtInputRef.current?.click();
+            void DotArtStudio.warm();
             /* 使用者挑照片的這段時間，背景先把線稿模型下載、載好 */
             import('./utils/dotArt').then(m => m.warmLineArtModel()).catch(() => {});
           }}
@@ -1253,6 +1270,7 @@ const App: React.FC = () => {
           /* RAW 先用我們的 RAW 引擎沖（跟編輯器、其他工具同一個樣子），再從沖好的原生檔縮到工作尺寸 */
           const dev=isNative()&&isRawFile(file)?await processImageFile(file,u=>setImportPreviewUrl(u)).catch(()=>null):null;
           const capped=isNative()?await import('./utils/nativeImage').then(m=>m.nativeImportCapped(dev??file,MOBILE_MAX_PIXELS)).catch(()=>null):null;
+          await ArtStudio.warm();
           setArtImage(capped??ownEditorUrl(dev??await processImageFile(file,u=>setImportPreviewUrl(u))));
           setCurrentView('art');
         } catch (error) { alert(recoveryMessage(error, 'import')); }

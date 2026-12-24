@@ -56,7 +56,7 @@ import {effectDetailIcon} from '../utils/effectDetailIcons';
 import {HalationLayer} from '../utils/halationLayer';
 import {highlightHistogram,selectHighlights,highlightWeight,luminanceBin} from '../utils/highlightSelection';
 import { makeHslFast, isMaskHslIdentity } from '../utils/maskColour';
-import { maskList, snapOf, hasMaskAdj, maskAdjSig, anyMask, maskAlpha, maskCacheId, freshMask, newMaskId, MASK_SNAP_KEYS, rgbToLab, type MaskSnap, type MaskType } from '../utils/masks';
+import { maskList, snapOf, hasMaskAdj, maskAdjSig, anyMask, maskAlpha, maskCacheId, maskSelSig, maskNeedsPhoto, freshMask, newMaskId, MASK_SNAP_KEYS, rgbToLab, type MaskSnap, type MaskType } from '../utils/masks';
 import { DEFAULT_GEO, FULL_CROP, GeoParams, composeCanvas, geoAffine, geoHomography, applyMat3, isGeoIdentity, isCropFull, sameGeoPixels, validGeo } from '../utils/compose';
 import { SaveButton } from './SaveButton';
 import { ExportActionLift } from './ExportActionLift';
@@ -89,7 +89,7 @@ import { processPixelsParallel, releasePixelPool } from '../utils/pixelParallel'
 import { BATCH_MAX, BATCH_RAW_MAX } from '../utils/batchLimit';
 import { registerTrim, trimMemory } from '../utils/memoryPressure';
 import { makeToneStage, applyToneStage, applySaturation, makeToneFast, vibranceGain } from '../utils/photoToneMath';
-import { buildLocalBase, makeLocalGain, sampleLocalBase, type LocalBase } from '../utils/localTone';
+import { buildLocalBase, startLocalBase, makeLocalGain, sampleLocalBase, type LocalBase } from '../utils/localTone';
 
 import { fastBlur } from '../utils/boxBlur';
 import { RAW_TOOL, rawKeyOf, type Curves, type EditorParams, type HslAdjust, HSL_BANDS, HSL_SLIDERS, DEFAULT_HSL, isHslIdentity, DEFAULT_CURVES, toneSig, DEFAULT_PARAMS } from '../utils/editorParams';
@@ -1852,17 +1852,10 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       isDirtyRef.current=true;
     });
   },[]);
-  const linearPreviewRef = useRef<HTMLCanvasElement | null>(null);
-  const hideLinearPreview = () => {
-    const canvas = linearPreviewRef.current;
-    if (canvas) canvas.style.display = 'none';
-  };
-  useEffect(() => () => { linearPreviewRef.current?.remove(); }, []);
   const fxSurfaceShownRef=useRef(false);
   const fxInputKeyRef=useRef('');
   const legacyPreviewRef=useRef<{kind:LegacyKind;key:string}|null>(null);
   const showFxSurface=(shown:boolean)=>{
-    hideLinearPreview();
     // 兩張畫布共用同一個 absolute 方塊和上層的 transform。直接顯示 GPU 的結果：複製到 2D 的話，
     // iOS 上每格滑桿都要同步讀回一次畫面
     fxSurfaceShownRef.current=shown;
@@ -1871,8 +1864,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     // 原本的畫布保持可以點擊，縮放和遮罩手勢要用
     if(display){display.style.visibility='visible';display.style.opacity=shown?'0':'1';}
   };
-  const visibleEditorCanvas=()=>linearPreviewRef.current?.style.display === 'block'
-    ? linearPreviewRef.current : fxSurfaceShownRef.current ? fxSurfaceRef.current : displayCanvasRef.current;
+  const visibleEditorCanvas=()=>fxSurfaceShownRef.current ? fxSurfaceRef.current : displayCanvasRef.current;
   /* 去背（有透明像素）的照片：濾鏡、調節、特效的著色器大多把透明度寫成 1，
      透明的地方算完就變成一整塊黑。在顯示這一層統一補回來：用緩衝區（已經套過構圖）
      的透明度做一張遮罩，蓋在所有顯示用的畫布上 —— 不管走哪一條路算出來，
@@ -2537,16 +2529,14 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /** 這一格要挖的「調整後整張」：GPU 算的那張直接用（null＝用 maskLiveAdj） */
   const maskLiveSrcRef = useRef<HTMLCanvasElement | null>(null);
   const maskLiveAlphaRef = useRef<HTMLCanvasElement | null>(null);
-  const maskLiveLinearKeyRef = useRef('');
-  const linearMaskKey = (m: MaskSnap, w: number, h: number) =>
-    `${w}x${h}|${m.maskCx},${m.maskCy},${m.maskD},${m.maskAngle},${m.maskInvert}`;
-  const liveAlpha = (m: MaskSnap, w: number, h: number, pre: HTMLCanvasElement | null, fast: boolean) => {
+  const maskLiveSelKeyRef = useRef('');
+  const liveAlpha = (m: MaskSnap, w: number, h: number, pre: HTMLCanvasElement | null, fast: boolean, preKey = maskLivePreKeyRef.current) => {
     const alpha = maskLiveAlphaRef.current ??= document.createElement('canvas');
-    const key = m.maskType === 'linear' ? linearMaskKey(m, w, h) : '';
-    // 調線性遮色片的曝光時，漸層座標完全沒變。沿用原尺寸的同一張選取圖。
-    if (!key || maskLiveLinearKeyRef.current !== key || alpha.width !== w || alpha.height !== h) {
-      maskAlpha(alpha, maskCacheId(m), m, w, h, pre, `live|${maskLivePreKeyRef.current}`, fast);
-      maskLiveLinearKeyRef.current = key;
+    // 拖調節滑桿時選取範圍完全沒變（不管哪一種遮色片）：沿用同一張選取圖，不必每格重算
+    const key = `${maskSelSig(m)}|${w}x${h}|${fast ? 1 : 0}|${maskNeedsPhoto(m) ? preKey : ''}`;
+    if (maskLiveSelKeyRef.current !== key || alpha.width !== w || alpha.height !== h) {
+      maskAlpha(alpha, maskCacheId(m), m, w, h, pre, `live|${preKey}`, fast);
+      maskLiveSelKeyRef.current = key;
     }
     return alpha;
   };
@@ -2561,7 +2551,6 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /* 即時疊層用比較小的解析度（長邊最多 1100）：拖曳中每一格只要挖這張，手機上才跟得上手指；
      放手後整條管線用原解析度重畫一次 */
   const paintMaskLive = (m: MaskSnap) => {
-    hideLinearPreview();
     if (displayCanvasRef.current && !fxSurfaceShownRef.current) displayCanvasRef.current.style.opacity = '1';
     const el = maskLiveCanvasRef.current, la = maskLiveAdjRef.current; if (!el || !la) return;
     const adj: CanvasImageSource = maskLiveSrcRef.current || la;
@@ -2634,7 +2623,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       const pre = maskLivePreRef.current, de = displayCanvasRef.current;
       if (!full || (pre && de && pre.width === de.width && pre.height === de.height)) return true;
     }
-    if (maskInert(p)) return false;
+    const adjusting = maskSliderLiveRef.current && !overlay;   // 調節滑桿：現在是 0 也先準備好（第一格就跟得上），拖形狀時才不必做
+    if (!adjusting && maskInert(p)) return false;
     const snap = maskNoActiveRef.current, el = displayCanvasRef.current;
     if (!snap || !el || hasActiveFx(p)) return false;
     const { list, active } = maskList(p);
@@ -2649,7 +2639,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const gq = full ? maskGpu() : null;
     const k = full && ((gq && gq.fits(w, h)) || w * h <= MASK_LIVE_CPU_FULL) ? 1 : Math.min(1, MASK_LIVE_MAX / Math.max(w, h));
     const lw = Math.max(1, Math.round(w * k)), lh = Math.max(1, Math.round(h * k));
-    if (act.maskType !== 'linear' || lw !== w || lh !== h) {
+    if (!adjusting && (act.maskType !== 'linear' || lw !== w || lh !== h)) {
       // 疊層與底圖同尺寸時，paintMaskLive 同一幀會把底圖與調整一併畫上。
       const g = el.getContext('2d')!;
       g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'copy'; g.drawImage(snap, 0, 0); g.restore();
@@ -2662,6 +2652,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       maskLivePreKeyRef.current = key;
       maskLiveKeyRef.current = '';
     }
+    if (adjusting && paintMaskAdjust(act)) return true;
     liveAdjust(act, overlay);
     paintMaskLive(act);
     return true;
@@ -2676,7 +2667,6 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     return true;
   };
   const hideMaskLive = () => {
-    hideLinearPreview();
     if (displayCanvasRef.current && !fxSurfaceShownRef.current) displayCanvasRef.current.style.opacity = '1';
     const el = maskLiveCanvasRef.current;
     if (el) el.style.display = 'none';
@@ -2766,7 +2756,10 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     linearOpaqueRef.current.set(source, { photo, opaque });
     return opaque;
   };
-  const linearComposite = (m: MaskSnap, pre: HTMLCanvasElement, preKey: string) => {
+  /* 拖調節滑桿的每一格：查表、依選取範圍疊回原圖，GPU 一次畫完（以前要三、四次整張搬移）。
+     結果放進照片本身那張畫布，不另外掛一層 —— 另外掛的那一層在 iPhone 上會被「正式重畫」的那張蓋住，
+     變成拖了沒反應、放手才變；而且兩層對齊像素的方式不同，看起來像照片動了一下 */
+  const maskComposite = (m: MaskSnap, pre: HTMLCanvasElement, preKey: string) => {
     if (!linearSourceOpaque()) return null;
     const gpu = maskGpu();
     const { width, height } = pre;
@@ -2774,33 +2767,36 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const sourceKey = `${preKey}|${width}x${height}`;
     if (maskGpuSrcRef.current !== sourceKey && gpu.setSourceImage(pre, width, height)) maskGpuSrcRef.current = sourceKey;
     if (maskGpuSrcRef.current !== sourceKey || !gpu.setLut(maskLutFor(m).tex, 33)) return null;
-    return gpu.drawMasked(liveAlpha(m, width, height, pre, false), linearMaskKey(m, width, height));
+    const sel = liveAlpha(m, width, height, pre, false, preKey);
+    return gpu.drawMasked(sel, maskLiveSelKeyRef.current);
   };
   useEffect(() => {
-    if (activeCategory !== 'mask' || activeToolId !== 'maskExposure' || params.maskType !== 'linear' || !params.maskCreated) return;
-    let raf = 0;
+    if (activeCategory !== 'mask' || !params.maskCreated) return;
+    /* 遮色片畫好、手一空下來就先把 GPU 那條路整套準備好（著色器、底圖、選取圖），第一次拖調節那一格就跟得上。
+       手還在動、照片還沒重畫完就排到下一個空檔再試；只畫離屏畫布，不更動預覽 */
+    let dead = false;
     const idle = () => !isInteractingRef.current && !activeDragRef.current && !maskSliderLiveRef.current
-      && !isDirtyRef.current && activeToolIdRef.current === 'maskExposure';
-    const timer = setTimeout(() => {
-      if (!idle() || !maskGpu()) return;
-      // 將著色器初始化與貼圖上傳放在不同幀；預熱只畫離屏畫布，不更動預覽。
-      raf = requestAnimationFrame(() => {
-        const p = paramsRef.current;
-        const m = snapOf(p), base = maskNoActiveRef.current;
-        if (!idle() || !m.maskCreated || m.maskType !== 'linear' || !base || !base.width || !base.height) return;
+      && !maskPaintingRef.current && !isDirtyRef.current;
+    void (async () => {
+      for (let step = 0, tries = 0; step < 2 && tries < 40; tries++) {
+        await editorTurn(() => dead);
+        if (dead) return;
+        if (!idle()) { await new Promise(r => setTimeout(r, 120)); continue; }
+        if (step === 0) { if (!maskGpu()) return; step = 1; continue; }   // 建 GPU、編著色器自己一格
+        const p = paramsRef.current, m = snapOf(p), base = maskNoActiveRef.current;
+        if (!m.maskCreated) return;
         const { list, active } = maskList(p);
-        const key = maskPreKeyOf(p, base.width, base.height, list, active);
-        if (key !== maskNoActiveKeyRef.current) return;
-        try {
-          linearComposite(m, base, key);
-          // 後續的 2D 路徑不可誤用離屏暖機結果。
-          maskLiveSrcRef.current = null;
-          maskLiveKeyRef.current = '';
-        } catch { /* 下次使用時仍可走既有合成 */ }
-      });
-    }, 130);
-    return () => { clearTimeout(timer); cancelAnimationFrame(raf); };
-  }, [activeCategory, activeToolId, params.maskId, params.maskType, params.maskCreated]);
+        if (!base?.width || maskPreKeyOf(p, base.width, base.height, list, active) !== maskNoActiveKeyRef.current) { await new Promise(r => setTimeout(r, 120)); continue; }
+        try { maskComposite(m, base, maskNoActiveKeyRef.current); } catch { /* 用到時照樣會自己準備 */ }
+        // 後續的 2D 路徑不可誤用離屏暖機結果。
+        maskLiveSrcRef.current = null;
+        maskLiveKeyRef.current = '';
+        step = 2;
+      }
+    })();
+    return () => { dead = true; };
+  // params：每次放手（換了形狀、換了別的調整）底圖或選取圖就變了，要重新準備
+  }, [activeCategory, params]);
   const liveAdjust = (m: MaskSnap, overlay: boolean) => {
     const pre = maskLivePreRef.current; if (!pre) return;
     const la = maskLiveAdjRef.current ??= document.createElement('canvas');
@@ -2828,36 +2824,34 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     if (overlay) { lg.fillStyle = 'rgba(220,38,38,0.5)'; lg.fillRect(0, 0, la.width, la.height); }
     maskLiveKeyRef.current = key;
   };
+  /** 調節滑桿的一格：GPU 合成好直接放進照片那張畫布。做不到（沒有 GPU、照片有透明處、尺寸不同）回傳 false，走原本的合成 */
+  const paintMaskAdjust = (m: MaskSnap) => {
+    const pre = maskLivePreRef.current, disp = displayCanvasRef.current, el = maskLiveCanvasRef.current;
+    if (!pre || !disp || !el || !pre.width || pre.width !== disp.width || pre.height !== disp.height) return false;
+    try {
+      const out: CanvasImageSource | null = hasMaskAdj(m) ? maskComposite(m, pre, maskLivePreKeyRef.current) : pre;
+      const g = out && disp.getContext('2d');
+      if (!out || !g) return false;
+      g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1;
+      g.globalCompositeOperation = 'copy'; g.drawImage(out, 0, 0); g.restore();
+    } catch { return false; }
+    maskLiveKeyRef.current = ''; // GPU 共用畫布現為已合成結果，不能當成未合成的調整圖使用
+    maskLiveSrcRef.current = null;
+    el.style.display = 'none';
+    if (maskOverlayCanvasRef.current) maskOverlayCanvasRef.current.style.display = 'none';
+    if (fxSurfaceShownRef.current) showFxSurface(false);
+    else disp.style.opacity = '1';
+    maskLiveRef.current = true;
+    maskLivePaintAtRef.current = performance.now();
+    return true;
+  };
   /** 拖滑桿的每一格：疊層已經掛著就只更新疊層（不跑管線）。回傳 false 代表還沒掛好，照舊整條重畫 */
   const maskLiveFrame = (p: EditorParams, overlay: boolean) => {
     const pre = maskLivePreRef.current;
     if (!maskLiveRef.current || !pre) return false;
     const m = snapOf(p);
     if (!m.maskCreated) return false;
-    const disp = displayCanvasRef.current;
-    if (!overlay && m.maskType === 'linear' && activeToolIdRef.current === 'maskExposure' && hasMaskAdj(m)
-      && disp && maskLiveCanvasRef.current && pre.width === disp.width && pre.height === disp.height) {
-      // 同尺寸、不透明的線性曝光直接呈現 GPU 合成，避免逐格複製至 2D 畫布。
-      try {
-        const result = linearComposite(m, pre, maskLivePreKeyRef.current);
-        const g = disp.getContext('2d');
-        if (result && g) {
-          if (linearPreviewRef.current !== result) {
-            linearPreviewRef.current?.remove();
-            linearPreviewRef.current = result;
-          }
-          if (result.parentElement !== disp.parentElement) disp.parentElement?.insertBefore(result, disp.nextSibling);
-          result.className = 'absolute inset-0 w-full h-full pointer-events-none rounded-sm';
-          result.style.objectFit = 'fill';
-          result.style.display = 'block';
-          disp.style.opacity = '0';
-          maskLiveKeyRef.current = ''; // GPU 共用畫布現為已合成結果，不能當成未合成的調整圖使用。
-          maskLiveSrcRef.current = null;
-          maskLivePaintAtRef.current = performance.now();
-          return true;
-        }
-      } catch { /* 原有合成路徑接手 */ }
-    }
+    if (!overlay && paintMaskAdjust(m)) return true;
     liveAdjust(m, overlay);
     paintMaskLive(m);
     return true;
@@ -3434,6 +3428,15 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       // 照片還沒解碼好或手指還在動：晚一點再試（最多幾秒）
       if ((!buffers.current.preview.source || isInteractingRef.current) && ++tries < 12) { timer = window.setTimeout(step, 500); return; }
       try { warmSurfaceColourRef.current(); } catch { /* 預熱失敗不影響任何功能 */ }
+      /* 陰影／亮部要的底圖也先算好（整張照片縮成 256，一次算約 60 毫秒 → 分段、手指沒在動才做），第一次拖那一格就不會頓 */
+      if (activeCategory === 'adjust') void (async () => {
+        const b = buffers.current.preview, src = b.source, key = `${b.w}x${b.h}|${srcIdent()}`;
+        if (!src || !b.w || !b.h || src.length < b.w * b.h * 4 || localBaseCacheRef.current.get(src)?.key === key) return;
+        const job = startLocalBase(src, b.w, b.h), stale = () => dead || buffers.current.preview.source !== src || `${b.w}x${b.h}|${srcIdent()}` !== key;
+        do { await editorTurn(stale); if (stale()) return; } while (!job.rows(Math.max(64, Math.round(360000 / b.w))));
+        await editorTurn(stale);
+        if (!stale() && localBaseCacheRef.current.get(src)?.key !== key) localBaseCacheRef.current.set(src, { key, base: job.finish() });
+      })();
     };
     const cancel = afterPaint(step, 900);
     return () => { dead = true; cancel(); window.clearTimeout(timer); };
@@ -4780,7 +4783,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const fp = fastPreviewCacheRef.current;
     shrink(fp.baseCanvas); shrink(fp.minCanvas); shrink(fp.maxCanvas);
     fastPreviewCacheRef.current = { active: false, toolId: '', baseCanvas: null, minCanvas: null, maxCanvas: null };
-    for (const r of [grainPatternRef, noisePatternRef, helperCanvasRef, linearPreviewRef, selOverlayScratchRef, cachedBlurCanvasRef, cachedSoftCanvasRef,
+    for (const r of [grainPatternRef, noisePatternRef, helperCanvasRef, selOverlayScratchRef, cachedBlurCanvasRef, cachedSoftCanvasRef,
       cachedNoise2CanvasRef, cachedHalationCanvasRef, cachedVignetteCanvasRef, maskTempCanvasRef, maskOutCanvasRef, maskLiveCanvasRef, maskLiveAdjRef,
       maskLiveSrcRef, maskLiveAlphaRef, maskAlphaCanvasRef, maskBaseCopyRef, maskPrefixRef, maskOverlayCanvasRef, maskNoActiveRef, maskLivePreRef,
       compareSnapRef, exportC0Ref, exportC100Ref, pixelBufferCanvasRef]) { shrink(r.current); r.current = null; }
@@ -5459,8 +5462,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
           maskLivePreKeyRef.current = preKey;
           maskLiveKeyRef.current = '';
         }
-        liveAdjust(actMask, showOverlay);
-        paintMaskLive(actMask);
+        if (showOverlay || !maskSliderLiveRef.current || !paintMaskAdjust(actMask)) { liveAdjust(actMask, showOverlay); paintMaskLive(actMask); }
       } else if (showOverlay && actMask?.maskCreated && ovEl) {
         // 紅色輔助：選中的那一個的範圍，畫在自己那一層（顯示／隱藏交給 CSS，跟參考線同一幀）
         alphaOf(actMask);
@@ -5999,7 +6001,10 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
             cvs.style.filter = 'none';
             displayStaleRef.current = true;
             applyComplexEffects(ctx, b.w, b.h, pPost, Math.max(b.w, b.h) / 1080, b.shared, isInteracting, false, b.dest);
-            if (!fxSurfaceShownRef.current) presentEditorSource(ctx, b.w, b.h);
+            if (!fxSurfaceShownRef.current && !maskLiveRef.current) {
+                if (activeCategoryNowRef.current === 'mask') showFxSurface(false);
+                else presentEditorSource(ctx, b.w, b.h);
+            }
             return;
         }
     }
@@ -7124,6 +7129,12 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                     rafId = requestAnimationFrame(tick);
                     return;
                 }
+            }
+            /* 照片現在由原生那層畫（每格自己換色表），這組參數它也畫得出來：拖動中網頁不必在底下再畫一次看不到的同一張
+               （每格白花十幾毫秒，滑桿就掉格）。isDirty 留著：放手、或拖到原生畫不出來的那一格，網頁馬上補畫 */
+            if (isDirtyRef.current && !flipped && interacting && nativeEditShown() && nativeEditColourOnly(currentParams)) {
+                rafId = requestAnimationFrame(tick);
+                return;
             }
             if (isDirtyRef.current || flipped) {
                 const elapsed = now - lastRenderTimeRef.current;
@@ -10964,7 +10975,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                       />
                       {/* 改過的記號放在按鈕下面、隔一點點。固定佔位只切換透明度，
                           高度才不會跳，也不會被捲動列的邊緣裁掉 */}
-                      <span className={`w-1.5 h-1.5 rounded-full bg-white transition-opacity ${touched ? 'opacity-100' : 'opacity-0'}`} />
+                      <span data-hsl-dot={i} className={`w-1.5 h-1.5 rounded-full bg-white transition-opacity ${touched ? 'opacity-100' : 'opacity-0'}`} />
                     </button>
                   );
                 })}
@@ -10984,6 +10995,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                     const cur = paramsRef.current;
                     const next = (((cur as any)[hslKey] as HslAdjust | null) || DEFAULT_HSL).map((b, i2) =>
                       i2 === Number(bi) ? { ...b, [key]: val } : b);
+                    /* 「這個顏色調過」的白點跟著手指馬上亮（拖動中不重畫元件，只切這一個點），不是放手才出現 */
+                    { const dot = detailPanelHost.querySelector(`[data-hsl-dot="${bi}"]`), b = next[Number(bi)], lit = !!b && (b.h !== 0 || b.s !== 0 || b.l !== 0);
+                      dot?.classList.toggle('opacity-100', lit); dot?.classList.toggle('opacity-0', !lit); }
                     if (hslKey === 'maskHsl') { maskColourMoveRef.current({ ...cur, maskHsl: isHslIdentity(next) ? null : next } as EditorParams); return; }
                     const p2 = { ...cur, hsl: next };
                     paramsRef.current = p2;

@@ -86,14 +86,16 @@ test('camera editor escapes camera safe-area and transform container',()=>{
  assert.match(source,/<div className=\{\x60fixed inset-0 z-\[300\] bg-black [^\n]*data-camera-editor>/);
  assert.match(source,/<\/div>, document.body/);
 });
-test('startup logo is available with the document, without changing minimum animation duration',()=>{
+test('startup logo is available with the document, and the cover waits for the tools (max 3s)',()=>{
  const html=fs.readFileSync('index.html','utf8');
  const svg=html.match(/<div class="boot-logo">(<svg[^]*?<\/svg>)/)?.[1];
  assert.ok(svg,'first paint must contain the logo');
  assert.match(svg,/viewBox="0 0 737 342"/);
  assert.match(svg,/<path [^>]*d="M[^"]{100,}"/);
  assert.doesNotMatch(svg,/href=|<image|NaN|Infinity/);
- assert.match(html,/BOOT_MIN_MS = 3000/);
+ assert.match(html,/TOOLS_MAX_MS = 3000/);
+ assert.match(html,/if \(!window\.__abaiToolsReady && Date\.now\(\) - bootT0 < TOOLS_MAX_MS\)/);
+ assert.match(fs.readFileSync('App.tsx','utf8'),/__abaiToolsReady = true/);
  assert.match(html,/<style>html,body\{background:#000;margin:0\}/);
 });
 test('all new grid paths remain finite at square, stretched and small dimensions',async()=>{

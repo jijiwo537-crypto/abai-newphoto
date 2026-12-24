@@ -5,7 +5,7 @@ let state: {canvas:HTMLCanvasElement;gl:WebGLRenderingContext;tex:WebGLTexture;u
 function gpu() {
  if(state!==undefined)return state;
  state=null;
- const canvas=document.createElement('canvas'),gl=canvas.getContext('webgl',{alpha:true,premultipliedAlpha:true,preserveDrawingBuffer:true,antialias:false});
+ const canvas=document.createElement('canvas'),gl=canvas.getContext('webgl',{alpha:true,premultipliedAlpha:true,preserveDrawingBuffer:true,antialias:false, depth: false, stencil: false});
  if(!gl)return null;
  const shader=(type:number,code:string)=>{const s=gl.createShader(type)!;gl.shaderSource(s,code);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error('Motion shader');return s;};
  try{

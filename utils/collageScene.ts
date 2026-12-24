@@ -162,11 +162,10 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
       }
       if(regionSpatial.current?.shown)regionSpatial.current.shown.style.display='none';
       /* 12/10 使用者回報：單張照片換濾鏡沒反應、強度調不動。原生畫照片時網頁還用這條舊的顏色畫法畫在最上層擋住原生、而且不再更新 → 原生接手時這條不畫，顏色交給原生色表 */
-      /* 照片自己有特效（VHS 等）時照舊用這條：原生要每格重算整張特效才跟得上顏色（實測拖曝光 1.8 秒不動） */
-      const colourOnlyFx=!photo?.fx||Object.entries(photo.fx).every(([k,v])=>!v||k==='lut'||k==='lutAmount'||['brightness','exposure','contrast','highlights','shadows','whites','blacks','temp','tint','sat','vib'].includes(k));
-      const nativeColour=nativeTakes&&colourOnlyFx;
-      if(nativeColour)regionColour.current?.hide();
-      if(!nativeColour&&regionColourActive.current&&original&&supportsSceneColour(photo?.fx)&&!sceneGeometryGesture&&!regionTouches.current.size&&!animRef.current&&targetCanvas.width*targetCanvas.height<=((viewTRef.current?.k||1)>1?8_400_000:4_000_000)&&!objectsRef.current.some(v=>isVideoEl(v.img))){
+      /* 12/25 實機（從 0 往上拖特效，照片空了約 40 毫秒）：特效拉回 0 時「大小、角度」那些附屬數值還在，以前被當成「有特效」→ 網頁這層蓋上來、
+         原生被清空；再往上拖這層先收掉，原生的特效圖還沒好 → 中間露出空的。原生收得下就一律原生畫，0 和 1 也是同一套畫法 */
+      if(nativeTakes)regionColour.current?.hide();
+      if(!nativeTakes&&regionColourActive.current&&original&&supportsSceneColour(photo?.fx)&&!sceneGeometryGesture&&!regionTouches.current.size&&!animRef.current&&targetCanvas.width*targetCanvas.height<=((viewTRef.current?.k||1)>1?8_400_000:4_000_000)&&!objectsRef.current.some(v=>isVideoEl(v.img))){
         regionColour.current??=new PhotoSceneColour();const colour=regionColour.current;colour.onReady=()=>regionPaintRef.current();
         // 顏色端點裡是實際裁切後的照片，不只是覆蓋範圍。跟空間合成不同，照片拖動或縮放後就不能沿用之前拍的像素
         const signature=regionGpuSceneKey.current+'|crop:'+JSON.stringify([photo?.zoom,photo?.offsetX,photo?.offsetY]);

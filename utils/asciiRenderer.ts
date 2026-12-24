@@ -5,7 +5,7 @@ export const ASCII_DEFAULTS:AsciiOptions={characters:ASCII_PRESETS[0],columns:96
 export class AsciiRenderer {
  private gl:WebGLRenderingContext; private program:WebGLProgram; private textures:WebGLTexture[]=[]; private buffer:WebGLBuffer; private chars=''; private count=1;
  constructor(private canvas:HTMLCanvasElement){
-  const gl=canvas.getContext('webgl',{alpha:false,antialias:false,preserveDrawingBuffer:true});if(!gl)throw Error('此裝置暫時無法啟用藝術預覽，請重新開啟。');this.gl=gl;
+  const gl=canvas.getContext('webgl',{alpha:false,antialias:false, depth: false, stencil: false,preserveDrawingBuffer:true});if(!gl)throw Error('此裝置暫時無法啟用藝術預覽，請重新開啟。');this.gl=gl;
   const compile=(type:number,code:string)=>{const s=gl.createShader(type)!;gl.shaderSource(s,code);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s)||'Shader failed');return s;};
   const vs=compile(gl.VERTEX_SHADER,'attribute vec2 p;varying vec2 uv;void main(){uv=p*.5+.5;gl_Position=vec4(p,0.,1.);}');
   const fs=compile(gl.FRAGMENT_SHADER,`precision highp float;varying vec2 uv;uniform sampler2D photo,atlas,haloAtlas;uniform vec2 size;uniform float columns,low,high,metric,invert,colored,count,original,background,glow;

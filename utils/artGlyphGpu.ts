@@ -54,7 +54,7 @@ function blurGlyphAtlas(s,ink,sigma,cellW,cellH){
 export function paintColorGlyphs(canvas,layout,o,rect,viewport,dpr){
  try{
   let s=states.get(canvas);if(s===false)return false;
-  if(!s){const gl=canvas.getContext('webgl',{alpha:true,antialias:false,premultipliedAlpha:true,preserveDrawingBuffer:true});if(!gl){states.set(canvas,false);return false;}
+  if(!s){const gl=canvas.getContext('webgl',{alpha:true,antialias:false, depth: false, stencil: false,premultipliedAlpha:true,preserveDrawingBuffer:true});if(!gl){states.set(canvas,false);return false;}
    const shader=(type,src)=>{const sh=gl.createShader(type);gl.shaderSource(sh,src);gl.compileShader(sh);if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error('glyph shader');return sh;};
    const program=gl.createProgram();gl.attachShader(program,shader(gl.VERTEX_SHADER,'attribute vec2 p;attribute vec2 t;attribute vec3 c;varying vec2 uv;varying vec3 rgb;void main(){uv=t;rgb=c;gl_Position=vec4(p,0.,1.);}'));
    gl.attachShader(program,shader(gl.FRAGMENT_SHADER,'precision highp float;uniform sampler2D atlas;uniform sampler2D halo;uniform float glow;varying vec2 uv;varying vec3 rgb;void main(){float ink=texture2D(atlas,uv).a;float soft=texture2D(halo,uv).a*glow;float a=ink+soft*(1.-ink);gl_FragColor=vec4(rgb*a,a);}'));for(const [i,name] of ['p','t','c'].entries())gl.bindAttribLocation(program,i,name);gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error('glyph program');gl.useProgram(program);

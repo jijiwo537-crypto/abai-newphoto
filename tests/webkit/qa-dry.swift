@@ -1,0 +1,56 @@
+// 手機測項在電腦上用 WebKit（跟 iPhone 同一個核心）空跑：跟 tests/native-parity/scene/qa-dry.cjs 同一份假的原生接口，只是把 Chrome 換成 WebKit。
+// Chrome 抓不到的問題（WebGL 畫布顯示、圖層順序、只有 WebKit 才有的行為）在這裡先抓。用法見 qa-dry.sh。
+import AppKit
+import WebKit
+final class D: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply, WKUIDelegate {
+  var w: WKWebView!, win: NSWindow!, shot = 0, busy = false; let dir = ProcessInfo.processInfo.environment["SHOTS"], all = ProcessInfo.processInfo.environment["VERBOSE"] != nil
+  override init() {
+    super.init(); let a = CommandLine.arguments, c = WKWebViewConfiguration(); c.websiteDataStore = .nonPersistent()
+    if #available(macOS 14, *) { c.preferences.inactiveSchedulingPolicy = .none }   // 視窗不在螢幕上：計時器不要被放慢
+    let pre = """
+    {const H=window.webkit.messageHandlers;window.__say=m=>{H.say.postMessage(String(m))};window.__shot=o=>H.shot.postMessage(o);/* 視窗不在螢幕上時 WebKit 把計時器放慢到一秒一次、停掉畫面回呼 → 兩種都改由外面每 16 毫秒推一下 */
+      let id=1e6;const raf=new Map(),tm=new Map();window.requestAnimationFrame=f=>{raf.set(++id,f);return id;};window.cancelAnimationFrame=i=>{raf.delete(i);};
+      window.setTimeout=(f,ms=0,...a)=>{tm.set(++id,{at:performance.now()+(+ms||0),f:()=>typeof f==='function'?f(...a):(0,eval)(f)});return id;};window.clearTimeout=i=>{tm.delete(i);};
+      window.setInterval=(f,ms=0,...a)=>{const i=++id,go=()=>{tm.set(i,{at:performance.now()+Math.max(4,+ms||0),f:()=>{go();f(...a);}});};go();return i;};window.clearInterval=window.clearTimeout;
+      const run=f=>{try{f();}catch(e){__say('js error '+(e&&e.stack||e));}};
+      window.__tick=()=>{const n=performance.now();for(const [i,t] of [...tm])if(t.at<=n&&tm.has(i)){tm.delete(i);run(t.f);}const q=[...raf];raf.clear();if(q.length&&window.__slow){const e=performance.now()+window.__slow;while(performance.now()<e);}for(const [,f] of q)run(()=>f(n));};
+      for(const [k,v] of [['hidden',false],['visibilityState','visible']])Object.defineProperty(document,k,{configurable:true,get:()=>v});addEventListener('error',e=>__say('js error '+e.message));}
+    """
+    let slow = ProcessInfo.processInfo.environment["SLOW"].flatMap { Int($0) } ?? 0   // 每一格多佔幾毫秒：假裝是比較慢的手機
+    /* PROF=1：每量完一支滑桿，印出畫布／GPU 動作裡最花時間的（WebKit 沒有外部的效能分析可以接，直接包一層量） */
+    let prof = """
+    {const T=new Map(),add=(k,ms)=>{const o=T.get(k)||[0,0,0];o[0]+=ms;o[1]++;o[2]=Math.max(o[2],ms);T.set(k,o);};
+      const where=()=>(new Error().stack||'').split('\\n').slice(2,7).map(l=>l.replace(/@.*\\/([^/?]+)(\\?[^:]*)?(:\\d+):\\d+$/,'@$1$3')).join('<');
+      const wrap=(P,name,ks)=>{if(!P)return;for(const k of ks||Object.getOwnPropertyNames(P)){const d=Object.getOwnPropertyDescriptor(P,k);if(!d||typeof d.value!=='function'||k==='constructor')continue;const f=d.value;
+        P[k]=function(...a){const t=performance.now();try{return f.apply(this,a);}finally{const ms=performance.now()-t;add(name+'.'+k,ms);if(ms>=3)add('  慢:'+name+'.'+k+' '+where(),ms);}};}};
+      wrap(self.CanvasRenderingContext2D&&CanvasRenderingContext2D.prototype,'2d',['drawImage','getImageData','putImageData','fillRect','createImageData']);wrap(self.WebGL2RenderingContext&&WebGL2RenderingContext.prototype,'gl2');wrap(self.WebGLRenderingContext&&WebGLRenderingContext.prototype,'gl1');
+      const R=window.requestAnimationFrame;window.requestAnimationFrame=f=>R(n=>{const t=performance.now();try{f(n);}finally{const ms=performance.now()-t;add('畫面回呼',ms);}});
+      const L=console.log;console.log=(...a)=>{L.apply(console,a);const m=String(a[0]);if(m.startsWith('PROFCUT')){__say('量 '+m+'\\n'+[...T].sort((x,y)=>y[1][0]-x[1][0]).slice(0,14).map(([k,o])=>'   '+o[0].toFixed(0)+'ms／'+o[1]+' 次／最久 '+o[2].toFixed(0)+'  '+k).join('\\n'));T.clear();}};}
+    """
+    c.userContentController.add(self, name: "say"); c.userContentController.add(self, name: "bridge")
+    c.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "shot")
+    c.userContentController.addUserScript(WKUserScript(source: "window.__slow=\(slow);\n" + pre + "\n" + (ProcessInfo.processInfo.environment["PROF"] != nil ? prof : "") + "\n" + (try! String(contentsOfFile: a[2], encoding: .utf8)), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    w = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: c); w.uiDelegate = self; w.navigationDelegate = self
+    win = NSWindow(contentRect: w.frame, styleMask: [.borderless], backing: .buffered, defer: false); win.contentView = w
+    Timer.scheduledTimer(withTimeInterval: 0.016, repeats: true) { _ in if !self.busy { self.busy = true; self.w.evaluateJavaScript("window.__tick&&__tick();0") { _, _ in self.busy = false } } }
+    w.load(URLRequest(url: URL(string: a[1])!)); DispatchQueue.main.asyncAfter(deadline: .now() + 600) { print("等太久（10 分鐘）"); exit(3) }
+  }
+  func userContentController(_ u: WKUserContentController, didReceive m: WKScriptMessage) {
+    guard m.name == "say", let s = m.body as? String else { return }
+    if all || s.range(of: "修圖逐一量「|^量 |✅|❌|💥|js error|出錯", options: .regularExpression) != nil { print(String(s.prefix(6000))); fflush(stdout) }
+    if s.contains("ABAIQA-SUMMARY") { exit(s.contains("\"ok\":false") || !s.contains("\"ok\":true") ? 1 : 0) }
+  }
+  func userContentController(_ u: WKUserContentController, didReceive m: WKScriptMessage, replyHandler r: @escaping (Any?, String?) -> Void) {
+    guard let o = m.body as? [String: Any] else { return r(nil, "格式不對") }
+    let n = { (k: String) in CGFloat((o[k] as? NSNumber)?.doubleValue ?? 0) }, c = WKSnapshotConfiguration(); c.rect = CGRect(x: n("x"), y: n("y"), width: n("width"), height: n("height")); c.afterScreenUpdates = true
+    w.takeSnapshot(with: c) { im, e in
+      guard let t = im?.tiffRepresentation, let p = NSBitmapImageRep(data: t)?.representation(using: .png, properties: [:]) else { return r(nil, "截圖失敗 \(String(describing: e))") }
+      if let d = self.dir { self.shot += 1; try? p.write(to: URL(fileURLWithPath: d).appendingPathComponent(String(format: "%03d-", self.shot) + "\(o["key"] ?? "x").png")) }
+      r(p.base64EncodedString(), nil) }
+  }
+  func webView(_ v: WKWebView, runJavaScriptAlertPanelWithMessage s: String, initiatedByFrame f: WKFrameInfo, completionHandler h: @escaping () -> Void) { h() }
+  func webView(_ v: WKWebView, runJavaScriptConfirmPanelWithMessage s: String, initiatedByFrame f: WKFrameInfo, completionHandler h: @escaping (Bool) -> Void) { h(true) }
+  func webViewWebContentProcessDidTerminate(_ v: WKWebView) { print("💥 網頁程序被關掉"); exit(4) }
+  func webView(_ v: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { print("打不開：\(e)"); exit(4) }
+}
+let app = NSApplication.shared; app.setActivationPolicy(.prohibited); let d = D(); app.run()
