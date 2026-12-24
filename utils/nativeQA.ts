@@ -5466,12 +5466,36 @@ async function scenarioPro(run: string) {
       log(`native colour ${lines.join('；')}`);
       return { ok: !bad.length, detail: `${cases.length} 組參數、最慢 ${slow.toFixed(1)}ms${bad.length ? '；' + bad.join('；') : '，全部一致'}` };
     } },
+    /* 12/24：以前的測試把 18 個專案名額佔滿（使用者同意刪掉）。只刪主照片跟測試程式畫的合成照片「逐位元相同」的；讀不到、不一樣的一律不動 */
+    { id: 'qaCleanProjects', name: '清掉以前測試存出來的專案（只刪主照片是測試合成圖的）', run: async () => {
+      const T = await import('./toolDraft'), q = await nativePlugin<any>('ABAIQA').catch(() => null); if (!q) return { ok: false, detail: '沒有 QA 外掛' };
+      const sum = async (b: ArrayBuffer) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', b))).map(v => v.toString(16).padStart(2, '0')).join('');
+      const mine = new Set<string>();
+      for (const detail of [false, true]) for (const [w, h] of [[4032, 3024], [3024, 4032], [3000, 3000]]) for (let i = 0; i < 4; i++) {
+        const { path } = await q.makePhoto({ w, h, i, png: false, detail }); mine.add(await sum(await (await fetch(fileSrc(path))).arrayBuffer()));
+      }
+      const list = await T.listEditableProjects(); let gone = 0, kept = 0, unread = 0;
+      for (const p of list) {
+        const d = await T.loadDraft(p.id).catch(() => null), h = d?.src ? await fetch(d.src).then(r => r.arrayBuffer()).then(sum).catch(() => '') : '';
+        if (!h) { unread++; continue; }
+        if (!mine.has(h)) { kept++; continue; }
+        await T.removeEditableProject(p.id); gone++;
+      }
+      const left = (await T.listEditableProjects()).length;
+      return { ok: left === list.length - gone, detail: `原本 ${list.length} 個、刪掉測試的 ${gone} 個、不是測試的留著 ${kept} 個、讀不到所以沒動 ${unread} 個、現在剩 ${left} 個` };
+    } },
     { id: 'nativeParity', name: '原生化：照片處理 網頁 vs 原生（ΔE2000，每一項調節／濾鏡／光學／特效）', run: async () => {
       const { runNativeParity } = await import('./nativeParityQA');
       const { FX_DEFS } = await import('./glEffects');
       /* 12/24：以前拿到第一張素材是透明色卡（QA-alpha.png）：這個測試專用的原生入口不處理透明，低保真的顆粒格線又剛好壓在像素正中間，比出來的是假差異。
          這項只比顏色，改用不透明的照片；透明圖的存檔由 fullResAlpha 驗 */
-      const real1 = (await assets()).find(a => PHOTO_RE.test(a.name) && !/alpha/i.test(a.name));
+      /* 12/24 晚：色卡是大塊純色，柔焦「挑最亮的一部分」差 1 階就整塊換邊；寬度剛好 1200 時低保真的顆粒格線又壓在像素正中央。
+         兩種都不是真實照片會有的（Mac 上用同一份程式、兩張公開授權的真實照片比過：全部在原本的標準內）→ 改用真實相機照片，寬度避開 1200 */
+      let real1 = null as { name: string; path: string } | null;
+      for (const a of (await assets()).filter(x => /^CC0-.*\.dng$/i.test(x.name))) {
+        const small = await (await import('./nativeImage')).nativeDownsample(a.path, 1184);
+        if (small) { real1 = { name: a.name, path: small.path }; break; }
+      }
       const c = document.createElement('canvas');
       if (real1) {
         const im = new Image(); im.src = fileSrc(real1.path); await im.decode();
