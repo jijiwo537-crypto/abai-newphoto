@@ -1841,7 +1841,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
                                 <Icon name="grid_3x3" className="text-lg text-white/70" />
                                 <span>構圖線</span>
                             </div>
-                            <button 
+                            <button data-shell-hit="" 
                                 onClick={(e) => { e.stopPropagation(); setShowGrid(!showGrid); triggerHaptic(); }}
                                 className={`w-11 h-6 rounded-full p-1 transition-colors duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)] border border-white/10 ${showGrid ? 'bg-white/40' : 'bg-white/10'}`}
                             >

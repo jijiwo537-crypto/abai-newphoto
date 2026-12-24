@@ -1,3 +1,4 @@
+import { shellSteps } from "./nativeQAShell";
 /* iOS 模擬器自動測試（對應 ios/App/App/QAPlugin.swift、.github/workflows/ios.yml）。
  *
  * 平常不做任何事：只有 CI 用「-abaiQA 情境」打開 App 時才會跑。
@@ -6122,6 +6123,7 @@ async function scenarioPro(run: string) {
       },
     });
   }
+  steps.push(...shellSteps(only, memMB));
   if (only.includes('editorHotspots')) steps.push({ id: 'editorHotspots', name: '流暢度：修圖指定濾鏡與遮色片', run: editorHotspots });
   if (only.length) steps.splice(0, steps.length, ...steps.filter(x => only.some(o => x.id.startsWith(o))));
   const total = steps.length * rounds;

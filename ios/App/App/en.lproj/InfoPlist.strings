@@ -1,0 +1,4 @@
+"NSCameraUsageDescription" = "Use the camera to take photos.";
+"NSPhotoLibraryUsageDescription" = "Browse and select photos and videos for editing and keep originals in Photos so you can revert edits.";
+"NSLocationWhenInUseUsageDescription" = "When location is enabled in the camera, save where the photo was taken.";
+"NSPhotoLibraryAddUsageDescription" = "Save edited photos to Photos.";

@@ -1,3 +1,5 @@
+import { recoveryMessage } from './utils/shellRecovery';
+import { DEFAULT_PARAMS, resetPageScroll } from './utils/editorLogic';
 import type { ProjectCopyCommitted } from './utils/projectCapacity';
 import { HOME_TEMPLATES, type HomeTemplate, type CollageTemplate, type MultiPageTemplate, type EditTemplate } from './utils/homeTemplates';
 import { createPortal } from 'react-dom';
@@ -7,16 +9,7 @@ import { isMediaPickerOpen, watchMediaPicker } from "./utils/pickerVisibility";
 
 import { slideBack, slideUp } from './utils/pageTransition';
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
-import { CameraInterface } from './components/CameraInterface';
 import { HomePage } from './components/HomePage';
-import { DEFAULT_PARAMS, ImageEditor } from './components/ImageEditor';
-import { CollageTool } from './components/CollageTool';
-import { GridLayoutTool } from './components/GridLayoutTool';
-import { BeautyStudio } from './components/BeautyStudio';
-import { ColorMatchStudio } from './components/ColorMatchStudio';
-import { ArtStudio } from './components/ArtStudio';
-import { DotArtStudio } from './components/DotArtStudio';
-import { resetPageScroll, warmFilterThumbLuts } from './components/ImageEditor';
 import { warmCameraLuts } from './utils/cameraLuts';
 import { warmFontSamples } from './utils/fonts';
 import {warmLowfiLut} from './utils/lowfiLut';
@@ -81,7 +74,7 @@ import {
 import {
   draftTime as toolDraftTime,
   draftTool,
-  loadDraft as loadToolDraft,
+  loadDraft as loadToolDraft, forgetMissingProject,
   clearDraft as clearToolDraft,
   listEditableProjects, removeEditableProject, duplicateEditableProject, loadEditableProjectThumbnail, type EditableProject, type ProjectStatus,
   type ToolKind,
@@ -93,6 +86,50 @@ import { isNative } from './utils/native';
 import { nativeDialog, closeNativeDialog } from './utils/nativeGlass';
 import { ImportSpinner } from './components/BusySpinner';
 import { MOBILE_MAX_PIXELS } from './utils/exportLimits';
+
+// 點擊與閒置預載共用瀏覽器的模組快取。預載失敗時仍允許點擊重試。
+function tool<T extends React.ComponentType<any>>(load: () => Promise<{ default: T }>) {
+  let ready: T | undefined;
+  const Lazy = React.lazy(load);
+  const Tool = (props: React.ComponentProps<T>) => {
+    // 預載完成只能影響下一次進入，避免重畫時重建正在編輯的工具。
+    const [Component] = React.useState(() => ready ?? Lazy);
+    return React.createElement(Component, props);
+  };
+  return Object.assign(Tool, {
+    warm: async () => {
+      if (ready) return;
+      try { ready = (await load()).default; }
+      catch { /* 點擊時讓 React.lazy 再嘗試載入 */ }
+    },
+  });
+}
+const ImageEditor = tool(() => import('./components/ImageEditor').then(m => ({ default: m.ImageEditor })));
+const CameraInterface = tool(() => import('./components/CameraInterface').then(m => ({ default: m.CameraInterface })));
+const BeautyStudio = tool(() => import('./components/BeautyStudio').then(m => ({ default: m.BeautyStudio })));
+const ColorMatchStudio = tool(() => import('./components/ColorMatchStudio').then(m => ({ default: m.ColorMatchStudio })));
+const ArtStudio = tool(() => import('./components/ArtStudio').then(m => ({ default: m.ArtStudio })));
+const DotArtStudio = tool(() => import('./components/DotArtStudio').then(m => ({ default: m.DotArtStudio })));
+const GridLayoutTool = tool(() => import('./components/GridLayoutTool').then(m => ({ default: m.GridLayoutTool })));
+const CollageTool = tool(() => import('./components/CollageTool').then(m => ({ default: m.CollageTool })));
+
+const warmQueue = [ImageEditor, CameraInterface, BeautyStudio, ColorMatchStudio, ArtStudio, DotArtStudio, GridLayoutTool, CollageTool];
+function warmOnHome() {
+  let cancelled = false;
+  let next = 0;
+  let timer: number;
+  function schedule() {
+    if (cancelled || next >= warmQueue.length) return;
+    const run = () => { if (!cancelled) void warmQueue[next++].warm().then(schedule); };
+    timer = window.requestIdleCallback ? window.requestIdleCallback(run, { timeout: 600 }) : window.setTimeout(run, 80);
+  }
+  schedule();
+  return () => {
+    cancelled = true;
+    if (window.cancelIdleCallback) window.cancelIdleCallback(timer);
+    else window.clearTimeout(timer);
+  };
+}
 
 const TOOL_NAMES: Record<ToolKind | 'layout', string> = {
   layout: '跨頁拼圖',
@@ -130,7 +167,7 @@ const App: React.FC = () => {
   useEffect(() => { void warmCameraLuts(LUT_LIST.map(lut => lut.url)); }, []);
   useEffect(() => { void warmEditorLuts(LUT_LIST); }, []);
   /* 編輯器濾鏡縮圖用的查色表：主頁一出現就（閒下來後）先載好，選照片、照片在飛的時候縮圖就能先算好 */
-  useEffect(() => { const t = window.setTimeout(() => warmFilterThumbLuts(LUT_LIST), 1200); return () => window.clearTimeout(t); }, []);
+  useEffect(() => { const t = window.setTimeout(() => void import('./components/ImageEditor').then(m => m.warmFilterThumbLuts(LUT_LIST)).catch(() => undefined), 1200); return () => window.clearTimeout(t); }, []);
   useEffect(() => { void warmLowfiLut().catch(console.error); }, []);
   // 上次沒做完的東西一律先問過再接回去，不要一開 App 就直接跳進去。
   // 兩份草稿（經典拼圖／其他工具）取比較新的那一份。
@@ -173,6 +210,7 @@ const App: React.FC = () => {
     if (currentView === 'layout' && isNative()) return enableLayoutPhotoTonePreview();
   }, [currentView]);
   /* 主畫面 App 不會自己換新版：回到前景時檢查，只在首頁才重新載入。 */
+  useEffect(() => currentView === 'home' ? warmOnHome() : undefined, [currentView]);
   const currentViewRef = useRef(currentView);
   /* 穩定性紀錄（App 才有）：網頁程序被關掉、程式錯誤時記下「當時在哪個工具」（見 utils/stability） */
   useEffect(() => { startStability(() => currentViewRef.current); }, []);
@@ -281,16 +319,17 @@ const App: React.FC = () => {
     /* 給專業測試：這次存檔本身花多久（離開的總耗時扣掉它，就是額外的等待；見 nativeQA 的 exitSaveTiming） */
     const saveT0 = performance.now();
     const timing = (ok: boolean) => { (window as any).__abaiExitTiming = { saveMs: Math.round(performance.now() - saveT0), ok, at: Date.now() }; };
+    let failure: unknown;
     try {
       if (await save()) { timing(true); return 'save'; }
-    } catch { /* 快照建立或寫入失敗都留在編輯頁 */ }
+    } catch (error) { failure = error; }
     timing(false);
     exitPending.current = false;
     exitSaveStartedAt.current = 0;
     stopExitSpinner();
     setExitPromptBusy(false);
     setExitPromptOpen(false);
-    alert('儲存失敗，請再試一次');
+    alert(recoveryMessage(failure, 'save'));
     return 'cancel';
   }, [stopExitSpinner]);
 
@@ -481,7 +520,7 @@ const App: React.FC = () => {
         setEditorImages(prev => [...prev, ...urls]);
       } catch (err) {
         console.error('Failed to process image:', err);
-        alert('無法處理此圖片格式');
+        alert(recoveryMessage(err, 'import'));
       } finally {
         setIsImporting(false);
         setImportPreviewUrl(null);
@@ -537,7 +576,7 @@ const App: React.FC = () => {
         setCurrentView('beauty');
       } catch (err) {
         console.error("Failed to process image:", err);
-        alert("無法處理此圖片格式");
+        alert(recoveryMessage(err, 'import'));
       } finally {
         setIsImporting(false);
         setImportPreviewUrl(null);
@@ -564,7 +603,7 @@ const App: React.FC = () => {
         setCurrentView('match');
       } catch (err) {
         console.error('Failed to process image:', err);
-        alert('無法處理此圖片格式');
+        alert(recoveryMessage(err, 'import'));
       } finally { setIsImporting(false); setImportPreviewUrl(null); }
     }
     if (matchFileInputRef.current) matchFileInputRef.current.value = '';
@@ -578,7 +617,7 @@ const App: React.FC = () => {
         setMatchRef(ownEditorUrl(await processImageFile(file)));
       } catch (err) {
         console.error('Failed to process reference:', err);
-        alert('無法處理此圖片格式');
+        alert(recoveryMessage(err, 'import'));
       } finally { setMatchReferenceLoading(false); }
     }
     if (matchRefInputRef.current) matchRefInputRef.current.value = '';
@@ -698,7 +737,7 @@ const App: React.FC = () => {
         setCurrentView('editor');
       } catch (err) {
         console.error("Failed to process image:", err);
-        alert("無法處理此圖片格式");
+        alert(recoveryMessage(err, 'import'));
       } finally {
         setIsImporting(false);
         setImportPreviewUrl(null);
@@ -780,8 +819,14 @@ const App: React.FC = () => {
       }
       const draft = await (project ? loadToolDraft(project.id) : (preloadedDraft.current ?? loadToolDraft())).catch(() => null);
       preloadedDraft.current = null;
-      /* 開 App 時已經確認過讀得出來，這裡幾乎不可能落空；真的落空就安靜地收掉，不跳提示 */
-      if (!draft) { if (project) alert('無法開啟這份專案，原始資料已保留，可以稍後再試。'); else setResume(null); return; }
+      /* 讀取失敗仍保留入口，下次按下時重新讀取。 */
+      if (!draft) {
+        if (project && await forgetMissingProject(project.id).catch(() => false)) {
+          window.dispatchEvent(new Event('abai:projects-changed'));
+          alert('找不到這份專案，已更新專案清單。');
+        } else alert(recoveryMessage(null, 'draft'));
+        return;
+      }
       setToolDraftState(draft.state ?? null);
       /* 自動恢復也要延續原歷史項目的身份；否則工具會生成新 key，
          再次儲存時歷史中就會多出一份完全相同的項目。 */
@@ -818,9 +863,9 @@ const App: React.FC = () => {
       setResume(null);
       /* 批量草稿有幾張讀不回來：其他的照常接回，但要明講（不能默默少掉照片） */
       if (draft.lost && draft.lost > 0) window.setTimeout(() => alert(`有 ${draft.lost} 張照片沒能接回，其他的都已經回來了`), 700);
-    } catch {
-      if (project) alert('無法開啟這份專案，原始資料已保留，可以稍後再試。');
-      else setResume(null);
+    } catch (error) {
+      preloadedDraft.current = null;
+      alert(recoveryMessage(error, 'draft'));
     } finally {
       resumeLock.current = false;
       setResuming(false);
@@ -1133,6 +1178,7 @@ const App: React.FC = () => {
         </div>
       )}
 
+      <React.Suspense fallback={<ImportSpinner belowStatusBar />}>
       {currentView === 'home' && (
         <HomePage 
           dockReturnFrom={dockReturnFrom}
@@ -1209,7 +1255,7 @@ const App: React.FC = () => {
           const capped=isNative()?await import('./utils/nativeImage').then(m=>m.nativeImportCapped(dev??file,MOBILE_MAX_PIXELS)).catch(()=>null):null;
           setArtImage(capped??ownEditorUrl(dev??await processImageFile(file,u=>setImportPreviewUrl(u))));
           setCurrentView('art');
-        } catch { alert('無法處理此圖片格式'); }
+        } catch (error) { alert(recoveryMessage(error, 'import')); }
         finally { setIsImporting(false);setImportPreviewUrl(null); }
       }}/>
       {currentView === 'art' && artImage && <ArtStudio initialSrc={artImage} onClose={() => void slideBack(() => { setCurrentView('home'); setArtImage(null); })} />}
@@ -1312,8 +1358,10 @@ const App: React.FC = () => {
           離開主頁（點任何工具）的那一刻立刻收掉，不會跟真正的編輯器同時存在 */}
       {editorPrewarm && currentView === 'home' && (
         <div data-prewarm aria-hidden style={{ position: 'fixed', left: 0, top: 0, width: '100vw', height: '100dvh', transform: 'translate3d(-300vw,0,0)', opacity: 0, pointerEvents: 'none', overflow: 'hidden', zIndex: -1, contain: 'strict' }}>
+          <React.Suspense fallback={null}>
           <ImageEditor prewarm compactBottomBar fullTabs imageSrc={editorPrewarm} lutList={LUT_LIST}
             onSave={prewarmNoop} onCancel={prewarmNoop} onHome={prewarmNoop} onImportNew={prewarmNoop} />
+          </React.Suspense>
         </div>
       )}
       {currentView === 'editor' && editorImage && (
@@ -1337,6 +1385,7 @@ const App: React.FC = () => {
           originalFile={editorFile}
         />
       )}
+      </React.Suspense>
      </div>
     </div>
   );

@@ -1049,3 +1049,67 @@
 | 只能導入 10 秒以內的影片，超過 10 秒的影片已略過。 | Only videos up to 10 seconds can be imported. Videos longer than 10 seconds were skipped. |
 | 有 {0} 張照片沒能接回，其他的都已經回來了 | {0} photos couldn't be restored; everything else is back |
 | 選 1～9 張照片 | Select 1–9 photos |
+| 儲存空間不足，請清出空間後重試。 | Free up storage and try again. |
+| 請在設定中允許 ABAI 取用這張照片，再重新選取。 | Allow ABAI to access this photo in Settings, then select it again. |
+| 尚未儲存，請留在編輯頁，確認空間後再試。 | Not saved. Stay in the editor, check storage and retry. |
+| 請檢查網路，在照片中下載原圖後再選一次。 | Check your connection and download the original in Photos, then select it again. |
+| 無法讀取照片，請在照片中確認原圖可開啟後重試。 | Check that the original opens in Photos, then retry. |
+| 收合 | Collapse |
+| 相簿 | Album |
+| 更換頭像 | Change profile photo |
+| 免費終身使用，不自動扣款。 | Free for life. No automatic charges. |
+| 細調曝光、白平衡與明暗 | Fine-tune exposure, white balance and tones |
+| 重置解鎖 | Reset |
+| 終身會員 | Lifetime membership |
+| 免費解鎖終身會員 | Unlock free lifetime access |
+| 已解鎖終身會員 | Lifetime membership active |
+| 暫時無法儲存，請再試一次。 | Could not save. Please try again. |
+| NT$0 | Free |
+| 新增貼圖 | Add sticker |
+| 保存當前預設 | Save current preset |
+| 新增濾鏡 | Add filter |
+| 自訂{0} | Custom {0} |
+| 個人資料 | Profile |
+| 方案 | Plan |
+| 目前方案 | Current plan |
+| 方案詳情 | Plan details |
+| 免費 | Free |
+| 關於 | About |
+| 常見問題 | FAQ |
+| 法律 | Legal |
+| 應用程式詳情 | App details |
+| 版本 | Version |
+| 組建版本 | Build number |
+| 不登入也能修圖嗎？ | Can I edit without signing in? |
+| 可以。你不需要登入就能使用編輯工具。 | Yes. You can use the editing tools without signing in. |
+| 到哪裡繼續編輯？ | Where can I resume editing? |
+| 在「專案」開啟已儲存的草稿。草稿保存在這台裝置，不會跨裝置同步。 | Open a saved draft from Projects. Drafts stay on this device and do not sync. |
+| 刪除專案會影響已匯出的照片嗎？ | Does deleting a project remove exported photos? |
+| 不會。刪除的是可續編的草稿，不會刪除相簿裡的成品。 | No. Only the editable draft is removed. Exports already in Photos are kept. |
+| 所有 | All |
+| 草稿 | Drafts |
+| 專案分類 | Project filters |
+| 還沒有草稿 | No drafts yet |
+| 還沒有已儲存的專案 | No saved projects yet |
+| 還沒有專案 | No projects yet |
+| 新增專案 | New project |
+| 模板分類 | Template categories |
+| 還沒有收藏的模板 | No saved templates yet |
+| 瀏覽模板 | Browse templates |
+| 無法在這台裝置儲存收藏 | Favorites couldn’t be saved on this device |
+| 最多選擇 {0} 張照片 | Choose up to {0} photos |
+| 收藏模板 | Save template |
+| 選擇預覽照片 | Choose a preview photo |
+| 選擇第 {0} 格預覽照片 | Choose preview photo {0} |
+| 更換預覽照片 | Replace preview photo |
+| 預覽頁數 | Preview pages |
+| 原圖與成品對照 | Compare before and after |
+| 原圖 | Before |
+| 成品 | After |
+| {0} 頁 | Pages: {0} |
+| 無法在這台裝置儲存預覽 | Preview couldn’t be saved on this device |
+| 無法讀取這張預覽照片 | Couldn’t open this preview photo |
+| 有 {0} 張無法處理，已略過，其餘 {1} 張照常開啟： | {0} could not be processed and were skipped. The other {1} opened normally: |
+| 有 {0} 張無法處理，已略過，其餘 {1} 張照常加入： | {0} could not be processed and were skipped. The other {1} were added normally: |
+| …等 {0} 張 | …{0} in total |
+| 無法讀取相簿。 | Couldn't load the album. |

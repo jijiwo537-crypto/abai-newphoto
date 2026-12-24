@@ -798,3 +798,7 @@ html.booting .home-tile-in, html.booting .home-tile-in > *, html.booting .home-t
   .template-compare-mask { transform: translate3d(calc(-50% + .5px),0,0); }
   .template-compare-before { transform: translate3d(calc(50% - .5px),0,0); }
 }
+
+/* 相機「構圖線」開關只有 24 點高：看起來不變，可按範圍上下各多 6 點（設定列間距 12 點，不會碰到隔壁） */
+button[data-shell-hit] { position: relative; }
+button[data-shell-hit]::after { content: ""; position: absolute; left: 0; right: 0; top: -6px; bottom: -6px; }

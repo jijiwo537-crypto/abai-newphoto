@@ -5,6 +5,7 @@ import { canvas, ctx2d, overlayLines, erodedLuma, thresholdEroded, toBraille, fi
 
 interface Job { id: number; lines: number; thicken: number; level: number; width: number }
 
+let revision = 0;
 let base: Cvs | null = null, la: Cvs | null = null;
 const pre = new Map<number, Cvs>();
 const eroded = new Map<string, Eroded>();
@@ -87,7 +88,7 @@ function run() {
       c.fills[c.k++] = fillOf(full);
       if (c.k >= CURVE_N) {
         curveDone.add(c.key); curveJob = null;
-        (self as any).postMessage({ id: 0, type: 'curve', lines: c.lines, thicken: c.thicken, width: c.width, curve: c.fills });
+        (self as any).postMessage({ id: 0, type: 'curve', revision, lines: c.lines, thicken: c.thicken, width: c.width, curve: c.fills });
       }
     } catch { curveJob = null; }
   }
@@ -98,6 +99,8 @@ const schedule = () => { if (!scheduled) { scheduled = true; setTimeout(run, 0);
 self.onmessage = (e: MessageEvent) => {
   const m = e.data;
   if (m.type === 'init') {
+    if (job) { (self as any).postMessage({ id: job.id, ok: true, skipped: true }); job = null; }
+    revision = m.revision;
     base = fromBitmap(m.base); la = null; lastLines = -1;
     pre.forEach(c => { c.width = c.height = 0; }); pre.clear(); eroded.clear(); braille.clear(); thr.forEach(c => { c.width = c.height = 0; }); thr.clear(); curveDone.clear(); curveJob = null; spec = [];
     (self as any).postMessage({ id: m.id, ok: true });
