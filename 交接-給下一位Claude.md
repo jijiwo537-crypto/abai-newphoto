@@ -1,6 +1,47 @@
-# 【最新・12/23 優先讀這節】
+# 【最新・12/24 優先讀這節】
 
 > 比下面所有內容新；衝突時以這節為準。
+
+## 現況
+- 工作樹 `~/Developer/abai-v134-claude`，分支 `claude/v134-fixes`，已推送。程式最新一輪是**第三十九輪**（`git log -1` 看編號）。還沒合併到 `main`。
+- 手機上裝的是第三十七輪的程式（同 `f98f0b8b`）。第三十八、三十九輪**還沒裝**：自動模式擋下「做簽章安裝檔」，要使用者親自同意，不要換別的方法做。
+- 手機時段目前在 Claude 這邊；交還給 Codex 時要告訴他：裝機版本、還原包位置。
+- 還原包：`~/Library/Application Support/ABAI-QA-1222-f7018775/run.r23a/backup-wired`（已核對）。
+- 測試期間 App 用 `-abaiAwake` 啟動，螢幕不會自動鎖。全部測完要**不帶這個參數**再開一次。
+- 每次安裝、啟動前確認是接線（不是 Wi-Fi）而且已解鎖；使用者把 App 切到背景就停。
+- 進度 45%（完成 6、進行中 7、共 21）。實機一輪全過約 70%。不要灌水。
+
+## 第二十八到三十九輪改了什麼
+- 進出動畫頁：右下角按鈕跟照片同一刻由原生訊號帶動；上方物件跟照片同一格換手。
+- 連拍：系統會默默丟掉「前一張還沒開始就送出」的拍照，改成排隊等（`waitTurn`）。
+- 離開拼圖時把毛玻璃、馬賽克的貼圖還回去（`trimBackdropMasks`）。以前回主頁還佔 45～137MB。
+- 測試量法修正：創意拼圖捏合現在由原生處理，網頁的倍率放手才更新，所以「放手有沒有跳」要用 `overlayWhere().live` 量；跨頁捏合的位移檢查以前比對的字不對、從來沒生效，已修好。
+
+## 下一步（依序）
+1. 使用者同意後：`rebuild.sh` 做安裝檔 → 單獨一行 `devicectl device install app` 更新同一個 ABAI。
+2. 重測：`collageHoldPinch collageTour layoutPinchFilm cameraBurst collageGlass`；另外看 `frameCrisp nativeEditPreview`（要真螢幕畫面才判得準）。
+3. 要有人按一次「錄製螢幕」的五項：`collageOverlaySwap collageGlassSwap collageMotionLeave creativePinchFilm editCollagePinchFilm`。
+4. 全過才合併到 `main`：先合併 `origin/main`、拿掉被追蹤的 `node_modules` 捷徑。不發布。
+5. 交還手機給 Codex，再排他的 21 項。
+
+## 還沒確定的
+- 跨頁拼圖選取框比對照線多糊 7～10%，用系統快照量的，可能只是量測誤差。
+- 有濾鏡時的修圖預覽，同樣要真螢幕畫面才能判斷。
+- 連拍時取景每秒 20.5 格（標準 24）：新版會記錄鏡頭自己有沒有中斷，看到數字再決定。
+- 跨頁整頁放大途中會補畫 2 次，那兩格約 45 毫秒；停手瞬間約 78% 清楚，0.2 秒左右自動補清楚。
+
+## 電腦上的檢查
+- `zsh ~/Library/Caches/claude-r32/verify.sh`（型別、單元測試、建置、畫面比對）；`tests/native-parity/scene/*.cjs`（含新的 `mask-release.cjs`）；`tests/native-parity/layer/run.sh` 用真正的 Swift 畫（約 1 小時，放背景）。
+- `fx.cjs` 的門檻照軟體繪圖定的，Mac 的 Chrome 走顯示卡會有幾組略超過，以 Swift 那組為準。
+
+## 跟 Codex
+外殼、修圖、仿色、人像、藝術、點陣、AI 是 Codex；拼圖、原生畫面、**拍照（這一輪）**是 Claude。`ImageEditor.tsx` 的柔光快取由他核對，不要同時改。他的工作樹對我們唯讀；他的分支實機驗收前不合併。
+
+---
+
+# 【12/23】當時的狀態
+
+> 比更下面的內容新；跟最上面 12/24 那節衝突時，以 12/24 為準。
 
 ## 現況
 - 工作樹 `~/Developer/abai-v134-claude`，分支 `claude/v134-fixes`，已推送。程式最新一輪是 **00fe3706**（第二十七輪）。還沒合併到 `main`。
