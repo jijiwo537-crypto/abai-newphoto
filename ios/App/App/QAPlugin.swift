@@ -806,6 +806,9 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             if let w = self.bridge?.webView { let c = w.scrollView.contentOffset; o["web"] = p(w.convert(w.bounds, to: nil)); o["scroll"] = String(format: "%.2f,%.2f", c.x * s, c.y * s) }
             if let v = self.compositorView() {
                 o["native"] = p(v.convert(v.bounds, to: nil)); o["overlay"] = p(v.overlayLayer.frame); o["home"] = p(v.overlayHome); o["shown"] = v.shownCanvas.map(p) ?? "-"
+                /* 手指縮放中整層由系統變形：把變形算進去＝螢幕上現在真正的框 */
+                if let f = v.shownCanvas { let c = CGPoint(x: v.bounds.midX, y: v.bounds.midY), a = (v.layer.presentation() ?? v.layer).affineTransform()
+                    o["live"] = p(CGRect(x: c.x + (f.minX - c.x) * a.a + a.tx, y: c.y + (f.minY - c.y) * a.d + a.ty, width: f.width * a.a, height: f.height * a.d)) }
                 o["hidden"] = v.overlayLayer.isHidden; o["moved"] = v.compositorOn
                 if let c = v.overlayLayer.contents { let g = c as! CGImage; o["image"] = "\(g.width)×\(g.height)" }
             }

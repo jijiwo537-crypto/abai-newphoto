@@ -1084,6 +1084,7 @@ async function scenarioPro(run: string) {
       say(left === 0, `待沖洗的檔案有收乾淨（剩 ${left}）`);
       const hot2 = !!(await cam.rehearse?.())?.cooled;
       say(v.fps >= (hot2 ? 9 : 24) && v.dropped <= Math.max(8, v.frames * 0.05), `${hot2 ? '（手機太燙，降速保護中）' : ''}邊拍邊沖時觀景窗 ${v.fps.toFixed(1)} 格／秒、丟 ${v.dropped}／${v.frames} 格、最久晚 ${v.lagMaxMs.toFixed(0)}ms`);
+      { const gp = ((v as any).gaps ?? []) as number[][]; lines.push(`（鏡頭自己中斷 ${gp.length} 次、共 ${gp.reduce((s, x) => s + x[1], 0)}ms：${gp.map(x => `交件後 ${x[0]}ms 斷 ${x[1]}ms`).join('、')}；丟格原因 ${JSON.stringify((v as any).why ?? {})}）`); }
       say(minFree > 300 * 1048576, `最少還剩 ${(minFree / 1048576).toFixed(0)}MB 記憶體可用（要 300 以上）`);
     } catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e).slice(0, 140)}`); }
     finally {
@@ -4521,37 +4522,43 @@ async function scenarioPro(run: string) {
           lines.push(`（長按：為什麼不是原生 ${g.__abaiLayerWhy || '無'}）`); }
         /* ② 各種捏合 */
         const vk = () => +(g.__abaiViewT?.()?.k ?? 1);
-        const pinchCase = async (label: string, from: number, to: number, hold = 0) => {
+        /* 12/24：兩指縮放現在由原生接手，網頁記的倍率放手才更新 → 改量「原生畫面真正的框」（像素），按著和放手後逐次比。
+           spring：捏過頭（小於 1 倍、大於上限）放手本來就會彈回，只看最後停在哪、中間有沒有來回抖 */
+        const qa = await nativePlugin<any>('ABAIQA').catch(() => null), nat = await nativePlugin<any>('NativeCollageLayer').catch(() => null);
+        const box = async (): Promise<number[] | null> => { const o = await qa?.overlayWhere?.().catch(() => null), m = /^(-?[\d.]+),(-?[\d.]+) ([\d.]+)×([\d.]+)$/.exec(String(o?.live ?? '')); return m ? m.slice(1).map(v => +v / devicePixelRatio) : null; };
+        const home = await box(); if (!home) return { ok: false, detail: '讀不到原生畫面的位置' };
+        const pinchCase = async (label: string, from: number, to: number, hold = 0, spring = false) => {
           pe('pointerdown', 31, cx - from, cy); await raf(); pe('pointerdown', 32, cx + from, cy); await raf();
           for (let i = 1; i <= 16; i++) { const d = from + (to - from) * i / 16; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf(); }
           if (hold) await sleep(hold);
-          await raf(); const k0 = vk(), box0 = g.__abaiLayerBox; g.__abaiLayerBoxLog = [];
+          await raf(); await raf(); const b0 = await box(); if (!b0) { ok = false; lines.push(`✗ ${label}：讀不到原生畫面的位置`); return; }
           pe('pointerup', 32, cx + to, cy); await raf(); pe('pointerup', 31, cx - to, cy);
-          let lo = k0, hi = k0; const t0 = performance.now();
-          while (performance.now() - t0 < 900) { await raf(); const v = vk(); lo = Math.min(lo, v); hi = Math.max(hi, v); }
-          const blog = (g.__abaiLayerBoxLog || []) as { l: number; t: number; r: number; b: number }[]; g.__abaiLayerBoxLog = null;
-          let dev = 0; if (box0) for (const b of blog) dev = Math.max(dev, Math.abs(b.l - box0.l), Math.abs(b.t - box0.t), Math.abs(b.r - box0.r), Math.abs(b.b - box0.b));
-          const kj = Math.max(hi - k0, k0 - lo) / Math.max(k0, .01);
-          const bad = kj > 0.02 || dev > 1.5;
-          lines.push(`${bad ? '✗' : '✓'} 放手不跳（${label}）：倍率 ${k0.toFixed(2)}→${vk().toFixed(2)}、照片位置最多跳 ${dev.toFixed(1)} 點`); if (bad) ok = false; };
+          let dev = 0, back = 0, prev = b0[2], dir = 0; const t0 = performance.now();
+          while (performance.now() - t0 < 900) { await raf(); const v = await box(); if (!v) continue;
+            dev = Math.max(dev, Math.abs(v[0] - b0[0]), Math.abs(v[1] - b0[1]), Math.abs(v[0] + v[2] - b0[0] - b0[2]), Math.abs(v[1] + v[3] - b0[1] - b0[3]));
+            const d = v[2] - prev; if (Math.abs(d) > home[2] * .01) { if (dir && Math.sign(d) !== dir) back++; dir = Math.sign(d); prev = v[2]; } }
+          const end = await box(), k0 = b0[2] / home[2], k1 = (end?.[2] ?? 0) / home[2], web = vk();
+          const bad = Math.abs(k1 - web) > .02 * web || (spring ? back > 0 || k1 < .99 : dev > 1.5);
+          lines.push(`${bad ? '✗' : '✓'} ${spring ? '捏過頭放手彈回' : '放手不跳'}（${label}）：原生倍率 ${k0.toFixed(2)}→${k1.toFixed(2)}、網頁 ${web.toFixed(2)}、照片位置最多動 ${dev.toFixed(1)} 點${spring ? `、來回 ${back} 次` : ''}`); if (bad) ok = false; };
         await pinchCase('放大', 30, 80);
         await pinchCase('手停一下再放', 60, 90, 300);
-        await pinchCase('放到上限', 20, 170);
+        await pinchCase('放到上限', 20, 170, 0, true);
         await pinchCase('縮小一點', 120, 80);
-        await pinchCase('縮到 1 倍以下', 150, 10);
+        await pinchCase('縮到 1 倍以下', 150, 10, 0, true);
         /* 12/11 使用者偵錯紀錄：放大一點（1.2 倍）再一路捏到 1 倍以下才放手 → 放手照片突然變大 */
-        await pinchCase('放大一點', 50, 62); await pinchCase('從 1.2 倍捏到 1 倍以下再放', 62, 20);
+        await pinchCase('放大一點', 50, 62); await pinchCase('從 1.2 倍捏到 1 倍以下再放', 62, 20, 0, true);
         /* 12/11 使用者：沒選圖、雙指一起放開（多半縮小）時大小突然變。模擬放手事件被別層攔下（畫布收不到），
            另一根手指抬起前還動了一下：倍率不能跟著跳 */
         { await pinchCase('先放大', 30, 90);
           pe('pointerdown', 31, cx - 90, cy); await raf(); pe('pointerdown', 32, cx + 90, cy); await raf();
           for (let i = 1; i <= 8; i++) { const d = 90 - i * 5; pe('pointermove', 31, cx - d, cy); pe('pointermove', 32, cx + d, cy); await raf(); }
-          const k0 = vk();
+          await raf(); const k0 = ((await box())?.[2] ?? 0) / home[2];
           window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: cx + 50, clientY: cy, pointerType: 'touch', pointerId: 32 }));
+          await nat?.qaTouch?.({ type: 'up', id: 32, x: cx + 50, y: cy }).catch(() => {});   // 真的手指抬起時，系統一定會告訴原生（網頁被別層攔下也一樣）
           pe('pointermove', 31, cx - 50 + 60, cy); await raf(); pe('pointerup', 31, cx + 10, cy);
-          await sleep(900); const k1 = vk(); const bad = Math.abs(k1 - k0) / k0 > 0.02;
+          await sleep(900); const k1 = ((await box())?.[2] ?? 0) / home[2]; const bad = Math.abs(k1 - k0) / Math.max(.01, k0) > 0.02 || Math.abs(vk() - k1) > .02 * k1;
           lines.push(`${bad ? '✗' : '✓'} 一根先抬起（事件被攔）另一根再動：倍率 ${k0.toFixed(2)}→${k1.toFixed(2)}`); if (bad) ok = false;
-          await pinchCase('回 1 倍', 150, 10); }
+          await pinchCase('回 1 倍', 150, 10, 0, true); }
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}` + lines.join('；') }; }
       return { ok, detail: lines.join('；') };
     } },
@@ -5305,10 +5312,11 @@ async function scenarioPro(run: string) {
           lines.push(`${smooth ? '✓' : realScreen() ? '（錄影中會慢，只記錄）' : '✗'} 跟手（${label}${realScreen() ? '' : '，沒開錄影'}）：20 格平均 ${mean.toFixed(1)}ms、九成在 ${p90.toFixed(0)}ms 內（要 ≤26）、最慢 ${worst.toFixed(0)}ms（要 ≤70）；手勢中重畫清晰層 ${count('lay').length} 次（最大 ${(Math.max(0, ...count('lay').map(e => e.px || 0)) / 1e6).toFixed(1)}M 像素、送出最久 ${Math.max(0, ...count('lay').map(e => e.ms || 0)).toFixed(0)}ms）、底圖 ${count('base').length} 次`);
         }
         /* 按著比兩次：剛停手那一刻（系統縮放那張，密度 1.2～2 倍，只要不明顯變糊）；按著不放、等畫面不再補畫（照實際倍率畫好、更大的照片也換好）→ 要跟放手完全一樣，不能放手才變清楚；等了多久也記下來 */
-        const stopOk = hold ? await heldGrab(`${hk}-stop-held`, spot, false) : false;
+        const stopOk = hold ? await heldGrab(`${hk}-stop-held`, spot, false) : false; let halfOk = false;
         if (hold) {
           const log = ((window as any).__abaiFilmLog || []) as { t: number; ev: string }[], t0 = performance.now(), last = () => log.filter(e => e.ev === 'lay' || e.ev === 'base').reduce((m, e) => Math.max(m, e.t), t0);
-          await sleep(500); while (performance.now() - last() < 900 && performance.now() - t0 < 6000) await sleep(100);
+          await sleep(500); halfOk = await heldGrab(`${hk}-half-held`, spot, false);   // 手指不放半秒就要清楚了
+          while (performance.now() - last() < 900 && performance.now() - t0 < 6000) await sleep(100);
           const took = Math.round(last() - t0), quick = took <= 2500; if (!quick) ok = false;
           lines.push(`${quick ? '✓' : '✗'} 按著不放，停手後 ${took}ms 到最清楚（${label}，要 ≤2500）`);
         }
@@ -5321,10 +5329,15 @@ async function scenarioPro(run: string) {
         if (hold) { await sleep(1200);
           if (stopOk && await heldGrab(`${hk}-stop-settled`, spot, true)) {
             const tmp: string[] = []; await heldDiff(`${label}，剛停手那一刻`, `${hk}-stop`, tmp, true);
-            const pct = Number(/按著是放手的 (\d+)%/.exec(tmp.join(' '))?.[1] ?? 100), moved = /位置錯開/.test(tmp.join(' ')) || tmp.some(x => x.startsWith('✗') && x.includes('按著 vs 放手')), fine = pct >= 75 && pct <= 155 && !moved;
+            const pct = Number(/按著是放手的 (\d+)%/.exec(tmp.join(' '))?.[1] ?? 100), big = /平均差 ([\d.]+)、區塊最大 ([\d.]+)/.exec(tmp.join(' ')),
+              /* 跳位看比對出來的錯開；比較軟本來就會有小小的亮度差（實機 平均 1.8～2.3、區塊 9～19），差到這個的兩倍才算畫面不對 */
+              moved = /整張錯開/.test(tmp.join(' ')) || !!big && (+big[1] > 4.5 || +big[2] > 38), fine = pct >= 75 && pct <= 155 && !moved;
             if (!fine) ok = false;
             lines.push(...tmp.map(x => x.startsWith('✗') && fine ? '（移動中，75～155% 都算正常）' + x.slice(1) : x));
           }
+          if (halfOk && await heldGrab(`${hk}-half-settled`, spot, true)) { const tmp: string[] = []; await heldDiff(`${label}，手指不放半秒`, `${hk}-half`, tmp, true);
+            const pct = Number(/按著是放手的 (\d+)%/.exec(tmp.join(' '))?.[1] ?? 100), fine = pct >= 90 && pct <= 111 && !/整張錯開/.test(tmp.join(' ')); if (!fine) ok = false;
+            lines.push(`${fine ? '✓' : '✗'} 不用放手就變清楚（${label}）：停手半秒是放手後的 ${pct}%（要 90～111%）`); }
           if (heldOk && await heldGrab(`${hk}-settled`, spot, true)) { if (!await heldDiff(label + '，按著停住', hk, lines, true)) ok = false; } else { ok = false; lines.push(`✗ ${label}：截不到畫面`); } }
         const film = on ? await filmStop() : null;
         { const tmp: string[] = [];

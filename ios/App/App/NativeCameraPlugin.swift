@@ -590,6 +590,7 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
     public func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         statFrames += 1   // 量測（專業測試）：只在 videoQueue 上改
+        noteGap(sampleBuffer)
         if previewFrozen { return }   // 小框構圖拍照的那一下（見 capture）
         let img = CIImage(cvPixelBuffer: pb)
         let t = CACurrentMediaTime()
@@ -605,7 +606,22 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
     /// 鏡頭來不及處理而丟掉的畫面（觀景窗掉格）
     public func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         statDropped += 1
+        #if DEBUG
+        let why = CMGetAttachment(sampleBuffer, key: kCMSampleBufferAttachmentKey_DroppedFrameReason, attachmentModeOut: nil) as? String ?? "?"
+        statWhy[why, default: 0] += 1
+        #endif
+        noteGap(sampleBuffer)
     }
+    /// 專業測試用：鏡頭自己標的時間有沒有斷（斷了＝系統那段時間根本沒給畫面，不是我們來不及）。[離上次按快門幾毫秒, 斷了幾毫秒]
+    private func noteGap(_ b: CMSampleBuffer) {
+        #if DEBUG
+        let p = CMSampleBufferGetPresentationTimeStamp(b).seconds
+        if statLastPTS > 0, p - statLastPTS > 0.05, statGaps.count < 60 { statGaps.append([((CACurrentMediaTime() - statShotAt) * 1000).rounded(), ((p - statLastPTS) * 1000).rounded()]) }
+        statLastPTS = p
+        #endif
+    }
+    private var statLastPTS = 0.0, statGaps: [[Double]] = [], statWhy: [String: Int] = [:]   // videoQueue 上改
+    private var statShotAt = 0.0   // 專業測試用：上一張交給系統的時刻
 
     // MARK: 量測（專業測試用，不影響畫面）
     private var statFrames = 0, statDropped = 0            // videoQueue 上改
@@ -616,12 +632,13 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
     @objc func stats(_ call: CAPPluginCall) {
         videoQueue.async {
             let frames = self.statFrames, dropped = self.statDropped
-            self.statFrames = 0; self.statDropped = 0
+            let gaps = self.statGaps, why = self.statWhy
+            self.statFrames = 0; self.statDropped = 0; self.statGaps = []; self.statWhy = [:]; self.statLastPTS = 0
             DispatchQueue.main.async {
                 let now = CACurrentMediaTime(), sec = max(0.001, now - self.statSince)
                 call.resolve(["seconds": sec, "frames": frames, "dropped": dropped, "fps": Double(frames) / sec,
                               "lagAvgMs": self.statLagN > 0 ? self.statLagSum / Double(self.statLagN) * 1000 : 0,
-                              "lagMaxMs": self.statLagMax * 1000, "lagSlow": self.statLagSlow,
+                              "lagMaxMs": self.statLagMax * 1000, "lagSlow": self.statLagSlow, "gaps": gaps, "why": why,
                               "running": self.session.isRunning])
                 self.statSince = now; self.statLagSum = 0; self.statLagMax = 0; self.statLagN = 0; self.statLagSlow = 0
             }
@@ -957,7 +974,7 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
                 if let lost = self.close(id) { self.deliver(lost, error: ABAIImageCore.CoreError.unsupported("相機還沒準備好")) }
                 return
             }
-            self.setLaunching(id, true)
+            self.setLaunching(id, true); self.statShotAt = CACurrentMediaTime()
             self.photoOutput.capturePhoto(with: settings, delegate: self)
         }
     }
