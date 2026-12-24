@@ -7551,8 +7551,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
          所以影片一播放畫布就只剩工作尺寸的 0.55 倍，手機上大約只有螢幕實際像素的一半，
          影片看起來就糊糊的。改成「剛好對上螢幕的裝置像素」：每個螢幕像素都有自己的
          畫布像素（最清楚的程度），只是不做靜止畫面那 1.35 倍的抗鋸齒超取樣。 */
-      const liveScale = playScale();
-      try { renderToCanvasRef.current(cv, liveScale); }
+      const liveScale = playScale(), cost = (globalThis as any).__abaiPaintCost as number[] | null | undefined, t0 = cost ? performance.now() : 0;   // cost：專業測試量每次重畫花多久
+      try { renderToCanvasRef.current(cv, liveScale); cost?.push(performance.now() - t0); }
       catch (err) { console.error('影片預覽影格畫不出來', err); }
     };
     const queuePaint = () => {

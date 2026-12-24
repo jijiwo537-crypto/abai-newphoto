@@ -5815,14 +5815,20 @@ async function scenarioPro(run: string) {
             list.forEach((v, i) => { const c = v.currentTime, d = c - t[i]; if (n - moved[i] > stuck[i]) { stuck[i] = n - moved[i]; where[i] = c; } if (!d) return; run[i] += d >= -.05 ? Math.max(0, d) : d + (v.duration || 0); t[i] = c; }); }
           on = false;
           return { list, run, stuck, where, sec: (performance.now() - s0) / 1000 }; };
-        const w = await watch(7000), going = w.run.filter((r, i) => r > w.sec * .8 && w.stuck[i] < 700).length;
+        const w = await watch(7000), going = w.run.filter((r, i) => r > w.sec * .8 && w.stuck[i] < ((window as any).__qaDry ? 700 : 110)).length;
         judge(going === w.list.length, `同時播放：${going}／${w.list.length} 支在動（${w.sec.toFixed(1)} 秒內各走 ${w.run.map(r => r.toFixed(1)).join('、')} 秒；最久沒有新畫面 ${w.stuck.map((x, i) => `${Math.round(x)}ms（在 ${w.where[i].toFixed(1)} 秒）`).join('、')}）`);
         const snd = await previewAudioState(); if (snd.length || !(window as any).__qaDry) judge(snd.length === w.list.length && snd.every(x => x.playing && Math.abs(x.drift) < .1), `聲音：${snd.filter(x => x.playing).length}／${snd.length} 支有出聲，跟畫面差 ${snd.map(x => `${Math.round(x.drift * 1000)}ms`).join('、')}`);
+        /* 接成連續的那一份：第二輪的畫面要跟第一輪同一個時間點一模一樣（沒有接錯、沒有黑格） */
+        { const { loopOf, setRawTime } = await import('./videoLoop'), made = w.list.filter(v => loopOf(v)), diffs: number[] = [], cv = document.createElement('canvas'); cv.width = 54; cv.height = 96; const g = cv.getContext('2d', { willReadFrequently: true })!;
+          const at = async (v: HTMLVideoElement, t: number) => { v.pause(); await new Promise<void>(ok => { const go = () => { v.removeEventListener('seeked', go); ok(); }; v.addEventListener('seeked', go); setTimeout(go, 1500); setRawTime(v, t); }); await sleep(120); g.drawImage(v, 0, 0, 54, 96); return g.getImageData(0, 0, 54, 96).data; };
+          for (const v of made) { const l = loopOf(v)!; for (const t of [.05, 1.5]) { const a = await at(v, t), b = await at(v, l.period + t); let d = 0, sum = 0; for (let i = 0; i < a.length; i += 4) for (let c = 0; c < 3; c++) { d += Math.abs(a[i + c] - b[i + c]); sum += b[i + c]; } diffs.push(sum ? d / (a.length * .75) : 255); } void v.play().catch(() => {}); }
+          if (made.length || !(window as any).__qaDry) judge(made.length === w.list.length && diffs.every(d => d < 2), `轉回開頭不停頓：${made.length}／${w.list.length} 支接成連續，第二輪跟第一輪的畫面差 ${diffs.map(d => d.toFixed(1)).join('、')}`); await sleep(600); }
         /* 播放時的流暢度：螢幕每格間隔 */
         { const gaps: number[] = []; let p = await nextFrame().then(() => performance.now()); const e = p + 3000; while (p < e) { await nextFrame(); const n = performance.now(); gaps.push(n - p); p = n; }
           const q = [...gaps].sort((x, y) => x - y), med = q[q.length >> 1], p90 = q[Math.floor(q.length * .9)], worst = q[q.length - 1];
           judge(med <= 18.5 && p90 <= 25, `播放時每格 中位 ${med.toFixed(1)}ms、p90 ${p90.toFixed(1)}ms、最慢 ${worst.toFixed(0)}ms（約 ${Math.round(1000 * gaps.length / gaps.reduce((x, y) => x + y, 0))} 格）`); }
         console.log('PROFCUT 多支影片播放');
+        { const { paintBreakdown } = await import('./nativeQAVideoGrab'), t = await paintBreakdown(); out.push(t); note('多支影片 ' + t); }
         crumb('多支影片：縮圖');
         const edit = document.querySelector<HTMLElement>('[aria-label="編輯"]'); if (edit) { click(edit); await sleep(600); }
         for (const [tab, sel] of [['濾鏡', '[data-lut-card]'], ['特效', '[data-fx-card]']] as const) {
@@ -5839,6 +5845,12 @@ async function scenarioPro(run: string) {
       } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); }
       finally { await backHome(); await sleep(900); }
       return { ok, detail: out.join('；') };
+    } },
+    /* 只量、不判過不過：三支影片一起播時，手機上哪一種拿影格的方法最快（決定下一步怎麼改） */
+    { id: 'videoGrab', name: '量測：影片的一格怎麼拿最快（三支一起播，八種做法）', run: async (): Promise<StepOut> => {
+      const { videoGrabBench } = await import('./nativeQAVideoGrab'), files = await soundClips(3), urls = files.map(f => URL.createObjectURL(f));
+      try { const r = await videoGrabBench(urls, s => note('拿影格 ' + s)); return { ok: r.length > 0, detail: r.join('；') }; }
+      finally { urls.forEach(u => URL.revokeObjectURL(u)); await sleep(500); }
     } },
     /* 跨頁拼圖用同一套影片來源：畫面是 <video> 本人直接顯示，所以看「還沒有畫面時有沒有第一格頂著」 */
     { id: 'layoutVideos', name: '跨頁拼圖多支影片：一進來就有畫面、全部一起播、有聲音、不卡', run: async (): Promise<StepOut> => {

@@ -30,6 +30,8 @@ import { isMistFrame, MIST_RANGE_DEFAULT, MIST_FEATHER_DEFAULT, MIST_ROUND_DEFAU
 import { isStripeLikeTex, gingAngleUi, gingDirOf, GINGHAM_N_MAX, ginghamDefaultFor, polaGingFromUi, polaGingToUi, POLA_GING_DEFAULT, TEX_SWATCHES, STRIPE_DIRS, STRIPE_A, STRIPE_N_DEFAULT, STRIPE_N_MAX, isGridTex } from '../utils/pattern';
 import { maskTextureSquashFromUi, maskTextureSquashToUi } from '../utils/maskTexture';
 import { enablePreviewAudio, releasePreviewAudio, whenFirstFrame } from '../utils/videoSource';
+import { bindLoop, dropLoop, takeLoop, type LoopFile } from '../utils/videoLoop';
+import { nativeFileOf } from '../utils/nativeBridge';
 import { GeoParams, isGeoIdentity, geoCssBox } from '../utils/compose';
 import { SPECIAL_LINE_KINDS, GRID_SHAPE_KINDS, GRID_DOT_KINDS, DUAL_COLOR_SHAPE_KINDS, CUTOUT_SHAPE_KINDS, compositeInnerDefault, DOUBLE_CONTOUR_SHAPE_KINDS, SHAPE_DEFAULT_COLOR, shapeSupportsFeather, isArrowShape, isOutlineShape, cornerR, isImgShaped, imgShapeXform } from '../utils/gridShapePaint';
 import { TEXT_GLOW_MAX, GLOW_COLORS, SOFT_COLORS, TEXT_COLORS, SYMBOL_GLOW_MAX, LINE_GLOW_CAP, GRID_GLOW_CAP, shapeGlowToUi, shapeGlowFromUi } from '../utils/layoutGlow';
@@ -1141,6 +1143,17 @@ export const VideoLayer: React.FC<{
 }> = ({ image, boxW, boxH, style, videoRef, onReady, hidden, glCanvas, paused = false }) => {
   const ref = useRef<HTMLVideoElement>(null);
   const readyRef = useRef(onReady); readyRef.current = onReady;
+  /* App 裡播「同一段接很多次」的那一份，轉回開頭不停頓（見 videoLoop）。做好之前先不給網址，畫面是第一格那張 */
+  const looped = !!nativeFileOf(image.src);
+  const [made, setMade] = useState<{ src: string; loop: LoopFile | null } | null>(null);
+  useEffect(() => {
+    if (!looped) return;
+    let on = true; const src = image.src;
+    void takeLoop(src).then(loop => { if (on) setMade({ src, loop }); });
+    return () => { on = false; dropLoop(src); };
+  }, [image.src, looped]);
+  const loop = looped && made?.src === image.src ? made.loop : null;
+  const playSrc = !looped ? image.src : made?.src === image.src ? loop?.url ?? image.src : undefined;
   /* ── 形狀（圓角／外形／羽化）──────────────────────────────────────
      用 CSS 遮罩，來源是 previewMask —— **跟圖片那條路、跟匯出用的是同一支
      makeShapeMask**，所以邊緣與羽化的衰減曲線一模一樣，不是另外做一套。
@@ -1214,18 +1227,21 @@ export const VideoLayer: React.FC<{
     previewVideos.set(image.src, video);
     /* 真的交出第一格才算好：太早拿去畫，蘋果核心會把整個畫面卡住等它（見 videoSource 的 waiting） */
     whenFirstFrame(video, () => { if (ref.current === video) readyRef.current?.(); });
-    enablePreviewAudio(video, image.src);   // 編輯時聽得到這段影片的聲音（App 裡；同一段影片只有一個出聲）
-    return () => {
-      if (previewVideos.get(image.src) === video) previewVideos.delete(image.src);
-      releasePreviewAudio(video);
-    };
+    return () => { if (previewVideos.get(image.src) === video) previewVideos.delete(image.src); };
   }, [image.src]);
+  useEffect(() => {
+    const video = ref.current;
+    if (!video || !playSrc) return;
+    bindLoop(video, loop);
+    enablePreviewAudio(video, image.src);   // 編輯時聽得到這段影片的聲音（App 裡；同一段影片只有一個出聲）
+    return () => { releasePreviewAudio(video); bindLoop(video, null); };
+  }, [image.src, playSrc]);
   useEffect(() => {
     const video = ref.current;
     if (!video) return;
     if (paused) video.pause();
     else video.play().catch(() => { /* 等待下一次使用者互動 */ });
-  }, [paused, image.src]);
+  }, [paused, playSrc]);
   /* ── 圖片在形狀裡的位置與縮放（imgShapeX／Y／Zoom）──────────────────
      照片那條路是 drawImgBase 在畫的時候套上去的；影片沒有經過那一支，
      不然會「套了形狀之後怎麼拖都不會動」。這裡用完全同一條算式，
@@ -1293,7 +1309,8 @@ export const VideoLayer: React.FC<{
   const vid = (
     <video
       ref={setRef}
-      src={image.src}
+      src={playSrc}
+      onError={loop ? () => setMade({ src: image.src, loop: null }) : undefined}   // 那一份播不了：改播原檔
       autoPlay
       loop
       muted

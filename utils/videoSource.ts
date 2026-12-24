@@ -18,6 +18,7 @@ import { nativePathOf, nativeFileOf, nativePlugin, fileSrc } from './nativeBridg
 import { isNative } from './isNative';
 import { nativeFirstFrame } from './videoFirstFrame';
 import { offerPoster } from './videoPoster';
+import { bindLoop, dropLoop, loopOf, rawTime, takeLoop, type LoopFile } from './videoLoop';
 
 export const VIDEO_ACCEPT = 'video/*,.mp4,.m4v,.mov,.webm,.ogv,.3gp';
 
@@ -148,9 +149,14 @@ export const loadVideoEl = (url: string): Promise<HTMLVideoElement> => {
     const im = new Image(); im.src = f.url;
     try { await im.decode(); return im; } catch { return null; }
   });
-  return loadVideoFrom(fileSrc(path), still).catch(() => loadVideoFrom(url));
+  /* 播「同一段接很多次」的那一份，轉回開頭才不會停頓（見 videoLoop）；它播不了就退回原檔 */
+  return takeLoop(url).then(async loop => {
+    if (loop) { try { return await loadVideoFrom(loop.url, still, loop); } catch { /* 改播原檔 */ } }
+    dropLoop(url);
+    return loadVideoFrom(fileSrc(path), still).catch(() => loadVideoFrom(url));
+  });
 };
-const loadVideoFrom = (url: string, still?: Promise<HTMLImageElement | null>): Promise<HTMLVideoElement> =>
+const loadVideoFrom = (url: string, still?: Promise<HTMLImageElement | null>, loop?: LoopFile): Promise<HTMLVideoElement> =>
   new Promise((resolve, reject) => {
     const el = document.createElement('video');
     /* muted 是自動播放的唯一條件（所有瀏覽器都一樣）。
@@ -191,6 +197,7 @@ const loadVideoFrom = (url: string, still?: Promise<HTMLImageElement | null>): P
     el.addEventListener('error', fail, { once: true });
     el.addEventListener('loadedmetadata', () => { el.play().catch(() => {}); ready(); }, { once: true });
     videoStage().appendChild(el);
+    if (loop) bindLoop(el, loop);
     el.src = url;
     countFrames(el);
     if (!still) whenFirstFrame(el, live);
@@ -226,7 +233,8 @@ export const parkVideoEl = (el: any) => {
    同一段影片可能有好幾個播放元件（預覽、匯出、效果用），每段影片只讓一個出聲，不會重疊成回音。
    存影片的過程中、存好那一頁播成品時，編輯畫面的聲音先關掉（suspend），結束再打開（resume） */
 interface SoundApi {
-  soundOpen(o: { path: string }): Promise<{ id: number }>;
+  /** period、times：影片播的是接了很多次的那一份，聲音也照同一條時間軸接 */
+  soundOpen(o: { path: string; period?: number; times?: number }): Promise<{ id: number }>;
   soundSync(o: { id: number; time: number; playing: boolean; sent: number }): Promise<void>;
   soundClose(o: { id: number }): Promise<void>;
   soundState(): Promise<{ items: { id: number; playing: boolean; drift: number }[] }>;
@@ -247,7 +255,7 @@ const syncSound = (el: HTMLVideoElement, jumped = false) => {
   const now = performance.now();
   if (playing === s.told && !jumped && (!playing || now - s.at < 1000)) return;
   s.told = playing; s.at = now;
-  const o = { id: s.id, time: el.currentTime, playing, sent: Date.now() };
+  const o = { id: s.id, time: rawTime(el), playing, sent: Date.now() };
   void soundApi().then(p => p?.soundSync(o)).catch(() => {});
 };
 const syncAllSounds = () => { for (const el of [...sounds.keys()]) syncSound(el); };
@@ -266,7 +274,7 @@ const openSound = (el: HTMLVideoElement, key: string) => {
   sounds.set(el, s);
   void soundApi().then(async p => {
     if (!p) return;
-    const id = (await p.soundOpen({ path })).id;
+    const l = loopOf(el), id = (await p.soundOpen(l ? { path, period: l.period, times: l.times } : { path })).id;
     if (sounds.get(el) !== s) { if (id) await p.soundClose({ id }); return; }   // 開好之前就不要了
     s.id = id; syncSound(el);
   }).catch(() => { /* 沒有這支方法、讀不開：這支就沒有聲音，畫面不受影響 */ });
@@ -302,6 +310,7 @@ export const previewAudioState = async (): Promise<{ playing: boolean; drift: nu
 export const releaseVideoEl = (el: any) => {
   if (!isVideoEl(el)) return;
   releasePreviewAudio(el);
+  const loop = loopOf(el); if (loop) { bindLoop(el, null); dropLoop(loop.url); }
   try {
     el.pause();
     el.removeAttribute('src');

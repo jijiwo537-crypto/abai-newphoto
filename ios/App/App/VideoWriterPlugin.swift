@@ -39,6 +39,7 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "frameAt", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "frameClose", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "firstFrame", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "loopFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "soundOpen", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "soundSync", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "soundClose", returnType: CAPPluginReturnPromise),
@@ -641,6 +642,41 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// 連續循環：把原檔複製一份（系統只記「同一份資料」，瞬間完成、不多佔空間），只改檔頭寫成「同一段畫面接很多次」。
+    /// 畫面資料不重新壓縮。只放畫面軌，聲音另外播（見下面）。太短、太長、格式不支援就回報失敗，網頁改播原檔
+    private let loopQueue: OperationQueue = { let q = OperationQueue(); q.maxConcurrentOperationCount = 2; q.qualityOfService = .userInitiated; return q }()
+    @objc func loopFile(_ call: CAPPluginCall) {
+        guard let url = ABAIImageCore.fileURL(from: call.getString("path") ?? ""), FileManager.default.fileExists(atPath: url.path) else { call.reject("找不到影片檔"); return }
+        loopQueue.addOperation {
+            autoreleasepool {
+                let out = ABAIImageCore.newFileURL(ext: "mov"), precise = [AVURLAssetPreferPreciseDurationAndTimingKey: true]
+                func give(_ why: String) { try? FileManager.default.removeItem(at: out); call.reject(why) }
+                do {
+                    let length = AVURLAsset(url: url, options: precise).duration.seconds
+                    try FileManager.default.copyItem(at: url, to: out)
+                    let asset = AVURLAsset(url: out, options: precise)
+                    guard let v = asset.tracks(withMediaType: .video).first else { give("沒有畫面軌"); return }
+                    let one = v.timeRange.duration, sec = one.seconds
+                    /* 大約 10 分鐘才需要真的轉回開頭一次；總格數有上限，檔頭才不會太大 */
+                    guard one.isNumeric, sec >= 0.3, abs(v.timeRange.start.seconds) < 0.001 else { give("這段影片不適合接成連續"); return }
+                    let times = min(200, Int((600 / sec).rounded(.up)), Int(60_000 / (sec * Double(max(1, v.nominalFrameRate)))))
+                    guard times >= 2 else { give("影片夠長，不用接"); return }
+                    let movie = AVMutableMovie()
+                    movie.defaultMediaDataStorage = AVMediaDataStorage(url: out)
+                    guard let t = movie.addMutableTrack(withMediaType: .video, copySettingsFrom: v) else { give("建不了畫面軌"); return }
+                    t.preferredTransform = v.preferredTransform
+                    for i in 0..<times { try t.insertTimeRange(v.timeRange, of: v, at: CMTimeMultiply(one, multiplier: Int32(i)), copySampleData: false) }
+                    try movie.writeHeader(to: out, fileType: .mov, options: .addMovieHeaderToDestination)
+                    /* 重新打開檢查一次：長度、大小、方向都要對，才交給網頁 */
+                    guard let c = AVURLAsset(url: out, options: precise).tracks(withMediaType: .video).first,
+                          abs(c.timeRange.duration.seconds - sec * Double(times)) < 0.05,
+                          c.naturalSize == v.naturalSize, c.preferredTransform == v.preferredTransform else { give("接好的檔案不對"); return }
+                    call.resolve(["path": out.path, "period": sec, "times": times, "length": length > 0 ? length : sec])
+                } catch { give(error.localizedDescription) }
+            }
+        }
+    }
+
     // MARK: 編輯時影片的聲音
     /* 畫面上的 <video> 一律靜音，聲音由這裡播同一個檔案的聲音軌，跟著網頁回報的時間走（12/25）。
        ① iPhone 規定有聲音的 <video> 同時只能播一支，其他會被系統按暫停；
@@ -681,13 +717,17 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         soundQueue.async {
             let asset = AVURLAsset(url: url), comp = AVMutableComposition()
             guard let track = asset.tracks(withMediaType: .audio).first, track.timeRange.duration.seconds > 0.05,
-                  let only = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid),
-                  (try? only.insertTimeRange(track.timeRange, of: track, at: track.timeRange.start)) != nil else { call.resolve(["id": 0]); return }   // 沒有聲音
+                  let only = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { call.resolve(["id": 0]); return }   // 沒有聲音
+            /* 畫面播的是接了很多次的那一份：聲音也照同一條時間軸接同樣多次，轉回開頭時一樣不會斷 */
+            let period = CMTime(seconds: call.getDouble("period") ?? 0, preferredTimescale: 90_000), times = max(1, min(200, call.getInt("times") ?? 1)), joined = times > 1 && period.seconds > 0.05
+            let range = joined ? CMTimeRangeGetIntersection(track.timeRange, otherRange: CMTimeRange(start: .zero, duration: period)) : track.timeRange
+            do { for i in 0..<(joined ? times : 1) { try only.insertTimeRange(range, of: track, at: CMTimeAdd(range.start, CMTimeMultiply(period, multiplier: Int32(i)))) } }
+            catch { call.resolve(["id": 0]); return }
             /* 跟使用者正在聽的音樂一起出聲，不打斷它；也不會因此讓系統去中斷網頁裡的影片 */
             let session = AVAudioSession.sharedInstance()
             if session.category != .playback || !session.categoryOptions.contains(.mixWithOthers) { try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers]) }
             try? session.setActive(true)
-            let length = asset.duration.seconds
+            let length = joined ? period.seconds * Double(times) : asset.duration.seconds
             DispatchQueue.main.async {
                 let s = PreviewSound(item: AVPlayerItem(asset: comp), length: length), id = self.nextSoundId; self.nextSoundId += 1
                 s.watch = s.player.currentItem?.observe(\.status, options: [.new]) { [weak s] _, _ in DispatchQueue.main.async { s?.follow() } }
