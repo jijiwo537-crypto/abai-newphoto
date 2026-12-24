@@ -1707,6 +1707,8 @@ async function scenarioPro(run: string) {
   let heldApi: HeldApi | null | undefined;
   /* 第十六輪（使用者：任何縮放、移動、編輯都不能「按著糊、放手才清楚」）：以前截圖縮到長邊 360 才比，糊不糊看不出來。
      每次「按著 vs 放手」都另外截正中間 160×160 點的原尺寸像素，heldDiff 一起比清晰度 */
+  /** 暫停／恢復白屏監看（它截圖會佔住主執行緒，量到的每格時間會失真） */
+  const watchPause = async (on: boolean) => { try { await (await nativePlugin<{ whitePause(o: { on: boolean }): Promise<void> }>('ABAIQA'))?.whitePause({ on }); } catch { /* 舊版沒有 */ } };
   const hdKeys = new Set<string>();
   /* 12/24：真螢幕模式（測項清單帶 realScreen）：系統錄影整輪開著，截圖從錄到的最新一格裁出來＝手機真正顯示的像素。
      系統快照拍網頁那層會變糊、差 1 個像素，連對齊好的對照線都糊。錄影會拖慢畫面，所以這個模式下跟手只記錄，流暢度另外一輪（不開錄影）判定 */
@@ -3417,12 +3419,13 @@ async function scenarioPro(run: string) {
         .dispatchEvent(new PointerEvent('pointer' + type, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerType: 'touch', pointerId: id, isPrimary: id === 41 }));
       type Send = ReturnType<typeof sender>;
       /** 按下 → 走 n 步（一格一步）→ 停在那裡不放；回傳每格花的時間（由小到大） */
-      const press = async (pe: Send, x: number, y: number, dx: number, dy: number, n = 60) => { const t: number[] = []; let last = 0; pe('down', 41, x, y); await raf();
+      /* 12/24 用時間分析器查到：白屏監看每 0.1 秒截一次整個畫面、佔住主執行緒約 60ms，跨頁和玻璃的「跟手」因此一直被判沒過（不是 App 慢）→ 量的時候暫停 */
+      const press = async (pe: Send, x: number, y: number, dx: number, dy: number, n = 60) => { const t: number[] = []; let last = 0; await watchPause(true); pe('down', 41, x, y); await raf();
         for (let i = 1; i <= n; i++) { pe('move', 41, x + dx * i / n, y + dy * i / n); const now = await raf(); if (last) t.push(now - last); last = now; }
-        return t.sort((a, b) => a - b); };
-      const spread = async (pe: Send, cx: number, cy: number, from: number, to: number, n = 40) => { const t: number[] = []; let last = 0; pe('down', 41, cx - from, cy); await raf(); pe('down', 42, cx + from, cy); await raf();
+        await watchPause(false); return t.sort((a, b) => a - b); };
+      const spread = async (pe: Send, cx: number, cy: number, from: number, to: number, n = 40) => { const t: number[] = []; let last = 0; await watchPause(true); pe('down', 41, cx - from, cy); await raf(); pe('down', 42, cx + from, cy); await raf();
         for (let i = 1; i <= n; i++) { const d = from + (to - from) * i / n; pe('move', 41, cx - d, cy); pe('move', 42, cx + d, cy); const now = await raf(); if (last) t.push(now - last); last = now; }
-        return t.sort((a, b) => a - b); };
+        await watchPause(false); return t.sort((a, b) => a - b); };
       const lift = (pe: Send, cx: number, cy: number, to: number) => { pe('up', 42, cx + to, cy); pe('up', 41, cx - to, cy); };
       const speed = (label: string, t: number[], lines: string[], p90 = 21, max = 70) => { const p = t[Math.floor(t.length * .9)] ?? 0, m = t[t.length - 1] ?? 0, good = t.length > 8 && p <= p90 && m <= max;
         lines.push(`${good ? '✓' : realScreen() ? '（錄影中會慢，只記錄）' : '✗'} 跟手（${label}）：${t.length} 格，九成在 ${p.toFixed(0)}ms 內（要 ≤${p90}）、最慢一格 ${m.toFixed(0)}ms（要 ≤${max}）`); return good || realScreen(); };
@@ -5240,6 +5243,7 @@ async function scenarioPro(run: string) {
         (window as any).__abaiFilmLog = []; const flT0 = performance.now();
         /* 12/15 re80：錄整個預覽區會錄到頁面旁的「＋」按鈕（放大時移出畫面被當成閃一下）→ 只錄頁面本身 */
         const on = hold ? false : await filmStart((document.querySelector('[data-page-id]') as HTMLElement | null) ?? vp);
+        if (hold) await watchPause(true);
         fire('touchstart', [[cx - from, cy]], [[cx - from, cy]]); fire('touchstart', [[cx - from, cy], [cx + from, cy]], [[cx + from, cy]]); await raf();
         /* 12/14：整頁放大第一格「照片比頁面晚一格放大」→ 每格記頁面寬、照片層寬、照片層是哪一張（清晰／底圖），失敗時印出來 */
         const tl2: string[] = [], tz2 = performance.now(); let tlOn = true;
@@ -5275,6 +5279,7 @@ async function scenarioPro(run: string) {
         tlOn = false; lines.push(`（時間線 ${label}：${tl2.slice(0, 10).join(' ')}）`);
         /* 12/24：沒開錄影時量真正的流暢度（跨頁拼圖兩指縮放以前沒量過）。手勢中重畫幾次、多大張、送出花多久一起記，卡的時候看得出是不是重畫造成的 */
         if (hold) {
+          void watchPause(false);
           const paints = ((window as any).__abaiFilmLog || []) as { ev: string; ms?: number; px?: number }[], sorted = gaps.slice().sort((a, b) => a - b);
           const p90 = sorted[Math.floor(sorted.length * .9)] ?? 0, worst = sorted[sorted.length - 1] ?? 0, mean = gaps.reduce((a, b) => a + b, 0) / Math.max(1, gaps.length);
           const smooth = p90 <= 26 && worst <= 70, count = (ev: string) => paints.filter(e => e.ev === ev);
@@ -5969,6 +5974,7 @@ async function scenarioPro(run: string) {
     /* 12/21：有設上限的項目（會等系統回應的捏合錄影）超過上限就算卡住、報最後做到哪一步，後面的項目照樣跑 */
     stepProg = '';
     try { const lim = step.limitSec; r = lim ? await Promise.race([step.run(), sleep(lim * 1000).then((): StepOut => ({ ok: false, detail: `✗ 測試卡住超過 ${lim} 秒（最後做到：${stepProg || '還沒開始'}）` }))]) : await step.run(); } catch (e: any) { r = { ok: false, detail: `失敗：${String(e?.message ?? e)}` }; }
+    await watchPause(false);
     /* 12/24：逾時被放棄的項目還在背景跑、系統錄影也沒停 → 後面的項目被拖慢（r29B 玻璃那項每格 60ms 就是接在卡住的捏合後面量的）。先把它的錄影收掉 */
     if (/測試卡住超過/.test(r.detail)) { (window as any).__abaiFilmAll = false; try { await Promise.race([Promise.resolve((window as any).__abaiRecStop?.()), sleep(12000)]); } catch { /* 沒在錄 */ } note('（上一項逾時：後面項目的流暢度可能受影響，要單獨重跑才算數）'); }
     /* 12/12：原尺寸重建的殘差截斷量測（只記錄，先不判定；有數據再決定要不要改成更高精度） */

@@ -39,10 +39,13 @@ const BASE_PIXELS=6_600_000,BASE_TOTAL=12_000_000;
 /* 底圖的密度（12/24 用數值模擬對過實機與電腦的量測）：系統把畫布縮放顯示時是雙線性取樣，
    點陣只比螢幕密 1.05～1.2 倍會糊成 76～84%（這就是「按著比放手糊」和靜止時偏軟），1.4～2 倍才有 90～100%；
    剛好 1 倍或 2 倍而且對齊螢幕像素＝跟直接畫一樣清楚。
-   所以底圖只畫「螢幕的 1 倍或 2 倍、對齊螢幕像素」；手勢中底圖至少要有 1.4 倍才拿來顯示。 */
-const BASE_CLEAR=1.4;
-/** 清晰那張在手勢中補畫一次：密度最多多給 1.8 倍；又放大 1.3 倍就再補一次 */
-const GESTURE_SHARP=1.8,GESTURE_STEP=1.3;
+   所以底圖只畫「螢幕的 1 倍或 2 倍、對齊螢幕像素」。
+   手勢中（12/24 實機）：補畫一次要卡 45ms，而且補的那張密度落在 1.05～1.3 倍，停手那一刻只有 76% 清楚，
+   還不如 2 倍底圖直接縮放（1.4 倍時 92%）→ 手指在動時，現有的那張只要不低於螢幕的 0.9 倍就不補畫；
+   停手 0.16 秒（按著停住也算）再照實際倍率畫到最清楚。 */
+const MOTION_CLEAR=.9;
+/** 清晰那張在手勢中補畫一次：密度最多多給 1.8 倍、最多這麼多像素（少一點，補的那一格才不頓） */
+const GESTURE_SHARP=1.8,ZOOM_PIXELS=4_200_000;
 /** 底圖四邊固定往外多畫的量（佈局單位）：縮到 0.33 倍仍有 2 個螢幕點，裁切線只需要半個 */
 const BASE_GROW=6;
 type EdgeState={l:boolean;t:boolean;r:boolean;b:boolean}|undefined;
@@ -269,7 +272,7 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
       const aligned=(b:typeof bs)=>!!b&&b.m>0&&axisScreen&&need>0&&Math.abs(b.s/need-b.m)<=.0015*b.m&&near(phase(pa.x,b.m),b.fx)&&near(phase(pa.y,b.m),b.fy);
       /** 靜止時可以只顯示底圖：對齊的，或密很多（排頁面的小縮圖） */
       const restSharp=(b:typeof bs)=>aligned(b)||!!b&&need>0&&b.s>=need*2.002;
-      const baseSharp=baseValid&&(aligned(bs)||bs!.s>=need*BASE_CLEAR);
+      const baseSharp=baseValid&&(aligned(bs)||bs!.s>=need*MOTION_CLEAR);
       let basePainted=false;
       const detailOff=()=>{
         if(bc)bc.style.visibility='';
@@ -287,7 +290,7 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
       if(viewOnly&&fwd&&painted){
         const inv=new DOMMatrix([fwd[0],fwd[1],fwd[2],fwd[3],pa.x,pa.y]).inverse();
         const n=worldBox([[vis.left,vis.top],[vis.right,vis.top],[vis.left,vis.bottom],[vis.right,vis.bottom]],inv),c=painted.cover;
-        /* 現在比畫好的那張「放大」了多少 → 畫好的那張剩下幾倍密度。剩太少（見 BASE_CLEAR 的說明）
+        /* 現在比畫好的那張「放大」了多少 → 畫好的那張剩下幾倍密度。剩太少（見 MOTION_CLEAR 的說明）
            系統縮放顯示就會糊，要補畫；縮小時密度只會變多，直接沿用。 */
         const mag=Math.hypot(fwd[0],fwd[1])/Math.max(1e-9,Math.hypot(painted.fwd[0],painted.fwd[1])),head=painted.headroom||1;
         /* 提早補畫：不是等看得到的範圍「已經」超出畫好的那張（那一格邊上就是白的）才畫，
@@ -297,7 +300,7 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
         /* 底圖有效時，清晰那張蓋不到的地方底下一直有底圖（不會空白），縮小時清晰那張只是變小、仍然清楚：
            手勢中只有「放大到超過清晰那張的解析度」才需要重畫。 */
         const baseUnder=baseValid;
-        if((baseUnder||need.x0>=c.x0-1e-6&&need.y0>=c.y0-1e-6&&need.x1<=c.x1+1e-6&&need.y1<=c.y1+1e-6)&&(sameScale||head/mag>=Math.max(1,Math.min(BASE_CLEAR,head/GESTURE_STEP))*.9995)){
+        if((baseUnder||need.x0>=c.x0-1e-6&&need.y0>=c.y0-1e-6&&need.x1<=c.x1+1e-6&&need.y1<=c.y1+1e-6)&&(sameScale||head/mag>=MOTION_CLEAR)){
           // 畫好的那張還蓋得住、也夠清楚：手勢中不重畫。倍率變了停下來再照實際倍率畫一張
           if(!sameScale||painted.gesture)settleLater();
           return;
@@ -315,13 +318,13 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
         const zoomingIn=painted?Math.hypot(fwd![0],fwd![1])>Math.hypot(painted.fwd[0],painted.fwd[1])*1.0005:need*bs!.m>bs!.s;
         if(zoomingIn){
           /* 正在放大：只畫佈局看得到的那一塊，密度多給（預算內最多 1.8 倍）——
-             接下來再放大 1.3 倍之前，系統縮放這張都還是清楚的，不必每一格重畫
+             接下來再放大一段，系統縮放這張都還夠清楚，不必每一格重畫
              （每重畫一次都要把整張從共用的 GPU 畫面抄過來，iPhone 上很貴）。 */
           // 四周再多半成（手勢中邊放大邊移動，剛移進來的地方已經畫好；再外面底下有底圖）
           const sw=Math.max(1,Math.min(vis.right,bounds.right)-Math.max(vis.left,bounds.left)),sh=Math.max(1,Math.min(vis.bottom,bounds.bottom)-Math.max(vis.top,bounds.top));
           // 底下沒有底圖可墊時要多畫一點，不然下一格看得到的範圍又超出去、每一格都重畫
           const more=baseValid?.05:.14,most=baseValid?24:90;mx=Math.min(vw*more,most);my=Math.min(vh*more,most);
-          headroom=Math.max(1,Math.min(GESTURE_SHARP,Math.sqrt(GESTURE_PIXELS/((sw+2*mx)*(sh+2*my)*dpr*dpr))));
+          headroom=Math.max(1,Math.min(GESTURE_SHARP,Math.sqrt(ZOOM_PIXELS/((sw+2*mx)*(sh+2*my)*dpr*dpr))));
           density=dpr*headroom;
         }else{
           /* 縮小或平移到畫好的範圍外：一律照螢幕密度（清楚）。整個佈局畫得下就一次畫完，
