@@ -1062,7 +1062,7 @@ async function scenarioPro(run: string) {
         const id = `qa-${Date.now().toString(36)}${i}`; ids.push(id); press[i] = performance.now();
         const shot = cam.capture({ flash: 'off', raw: true, turns: 0, id, plan: JSON.stringify(plan) }); line.expect(id);
         void cam.snapshot({ max: 320, turns: 0, zoom: 1 }).then((r: any) => { quick[i] = performance.now() - press[i]; temp.push(r.path); });
-        call.push(shot.then((s: any) => { land[i] = performance.now(); line.landed(id, s); }, (e: any) => { refused++; line.lost(id); lines.push(`（第 ${i + 1} 張被拒：${e?.code ?? e?.message}）`); }));
+        call.push(shot.then((s: any) => { land[i] = performance.now(); line.landed(id, s); }, (e: any) => { refused++; line.lost(id); lines.push(`✗ 第 ${i + 1} 張被拒：${e?.code ?? ''} ${String(e?.message ?? e).slice(0, 80)}`); }));
         await sleep(80);   // 手指再快也要抬起來；同時讓「還沒空」的通知先到
       }
       await Promise.all(call);
@@ -1127,10 +1127,11 @@ async function scenarioPro(run: string) {
         const a = fresh({ [id]: { tries: 1 } }); void a.line.resume(); await waitUntil(() => a.roll.some(f => f.id === id) && !a.line.busy(), 40000);
         const f = a.roll.find(x => x.id === id); for (const g of a.roll) trash.push(g.path, g.clean?.path, g.raw?.path, g.raw?.look?.match, g.original, g.thumb);
         if (!f) { say(false, `${name}：沒有接著沖出來（${a.told.join('、')}）`); continue; }
-        const big = await small(f.path), qs = await small(q.path), r = like(big.d, qs.d), want = turns ? 1.5 : 2 / 3;
+        const big = await small(f.path), qs = await small(q.path), r = like(big.d, qs.d), four = (d: number[]) => Array.from({ length: 4 }, (_, y) => Array.from({ length: 4 }, (_, x) => { let t = 0; for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) t += d[((y * 4 + j) * 16 + x * 4 + i) * 3 + 1]; return Math.round(t / 16); }).join(',')).join('/'), want = turns ? 1.5 : 2 / 3;
         say(a.album.length === 1 && Math.abs(big.w / big.h - want) < 0.003, `${name}：下次打開接著沖好 ${big.w}×${big.h}（原始檔 ${s.width}×${s.height}）`);
         say(Math.abs(qs.w / qs.h - want) < 0.02 && (r === null || r > 0.8), `${name}：小圖 ${qs.w}×${qs.h}，構圖跟成品${r === null ? '（畫面太單調，只比尺寸）' : ` 相似 ${r.toFixed(2)}（要 0.8 以上）`}`);
         say(!((await cam.pendingShots()).shots as any[]).some(x => x.id === id), `${name}：做完有收乾淨`);
+        lines.push(`（${name} 亮度 4×4：成品 ${four(big.d)}；小圖 ${four(qs.d)}）`);
       }
     } catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e).slice(0, 140)}`); }
     finally { await cam.stop().catch(() => {}); for (const id of ids) await cam.shotDone({ id }).catch(() => {}); for (const p of trash) if (p) await img.remove({ path: p }).catch(() => {}); }
@@ -1713,6 +1714,8 @@ async function scenarioPro(run: string) {
   /* 12/24：真螢幕模式（測項清單帶 realScreen）：系統錄影整輪開著，截圖從錄到的最新一格裁出來＝手機真正顯示的像素。
      系統快照拍網頁那層會變糊、差 1 個像素，連對齊好的對照線都糊。錄影會拖慢畫面，所以這個模式下跟手只記錄，流暢度另外一輪（不開錄影）判定 */
   const realScreen = () => !!(window as any).__abaiReal;
+  /** Mac 接線錄影（測項清單帶 hostRec）：手機不用按任何東西；閃爍、清晰度、位置由 Mac 看影片判定，App 裡的快照數字只當參考 */
+  const hostRec = () => !!(window as any).__abaiHostRec;
   let hdReal = true;
   const hdGrab = async (key: string, r: { left: number; top: number; width: number; height: number }) => {
     if (!(heldApi as any)?.screenSharp || !/-(held|settled)$/.test(key)) return;
@@ -1731,6 +1734,7 @@ async function scenarioPro(run: string) {
          網頁跟原生是兩個繪圖引擎，容許 85～120%（Mac 上用真的 WebKit 比，最多 116%）；放大看時網頁是把工作圖放大，兩邊放大的插值不同，清晰度只記錄、位移照判 */
       const web = /網頁 vs 原生/.test(label), big = web && /放大|[\d.]+ 倍/.test(label), lo = web ? 0.85 : 0.9, hi = web ? 1.2 : 1.11;
       const good = !moved && (big || (s.ratio >= lo && s.ratio <= hi));
+      if (hostRec()) { lines.push(`（清晰度、位置由 Mac 看真螢幕判定：${name}；系統快照 ${Math.round(s.ratio * 100)}%${at.replace('✗ ', '')}，只供參考）`); return true; }
       lines.push(`${good ? '✓' : '✗'} ${web ? '網頁跟原生' : '按著跟放手'}一樣清楚、位置一樣（${label}）：${web ? '網頁是原生' : '按著是放手'}的 ${Math.round(s.ratio * 100)}%（${big ? '放大看只記錄' : `要 ${Math.round(lo * 100)}～${Math.round(hi * 100)}%`}，比了 ${s.tiles} 塊，${hdReal ? '真螢幕' : '系統快照'}）${at}`);
       return good;
     } catch (e: any) { lines.push(`（清晰度 ${label}：比對失敗 ${String(e?.message ?? e)}）`); return true; }
@@ -5926,7 +5930,16 @@ async function scenarioPro(run: string) {
   if (only.length) steps.splice(0, steps.length, ...steps.filter(x => only.some(o => x.id.startsWith(o))));
   const total = steps.length * rounds;
   const realAsked = only.includes('realScreen');
-  if (realAsked || steps.slice(st.idx % steps.length).some(x => REC_ITEMS.test(x.id))) {
+  if (only.includes('hostRec')) {
+    const qr = await nativePlugin<any>('ABAIQA').catch(() => null);
+    (window as any).__abaiHostRec = !!(await Promise.resolve(qr?.recHost?.({ on: true })).catch(() => null))?.ok;
+    if ((window as any).__abaiHostRec) {
+      const cover = document.createElement('div'); cover.style.cssText = 'position:fixed;inset:0;background:#ff00ff;z-index:2147483647';
+      document.body.appendChild(cover); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const cal = Date.now(); await sleep(500); cover.remove(); await qr.recHost({ cal }); await sleep(300);
+    }
+    note(`錄螢幕：${(window as any).__abaiHostRec ? '由 Mac 從線上錄，手機不用按' : 'Mac 錄影模式沒開成'}`);
+  } else if (realAsked || steps.slice(st.idx % steps.length).some(x => REC_ITEMS.test(x.id))) {
     note('要錄真正的螢幕：請在手機上按「錄製螢幕」（整輪只問這一次，最多等 2 分鐘）');
     const qr = await nativePlugin<any>('ABAIQA').catch(() => null);
     const r = await Promise.race([Promise.resolve(qr?.recStart?.({})).catch((e: unknown) => ({ ok: false, why: String(e) })), sleep(120000).then(() => null)]) as { ok?: boolean; why?: string } | null;

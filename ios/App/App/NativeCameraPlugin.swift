@@ -121,6 +121,12 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
     private let developQueue = DispatchQueue(label: "abai.camera.develop", qos: .userInitiated)
     private func shot(_ id: Int64) -> Shot? { shotLock.lock(); defer { shotLock.unlock() }; return shots[id] }
     private var shotCount: Int { shotLock.lock(); defer { shotLock.unlock() }; return shots.count }
+    /// 按下快門、還在等相機那條線接手的張數。12/24 實機連拍：名額以前等相機接手才扣，前一張還在準備時快門看起來仍然能按，按了卻被拒絕、少一張
+    private var asked = 0
+    private var hasRoom: Bool { shotLock.lock(); defer { shotLock.unlock() }; return shots.count + asked < Self.maxShots }
+    private func takeSlot() -> Bool { shotLock.lock(); defer { shotLock.unlock() }; guard shots.count + asked < Self.maxShots else { return false }; asked += 1; return true }
+    /// 沒拍成：名額還回去、快門亮回來
+    private func giveBack() { shotLock.lock(); asked -= 1; shotLock.unlock(); tellReady() }
     private func isExposing(_ folder: String) -> Bool { shotLock.lock(); defer { shotLock.unlock() }; return shots.values.contains { $0.folder == folder } }
     /// 在 sessionQueue 上等還在路上的照片拿到檔案（最多等這麼久；檔案的通知走系統自己的佇列，不會互相卡住）
     private func waitForShots(_ seconds: Double = 4) { if shotCount > 0 { _ = exposing.wait(timeout: .now() + seconds) } }
@@ -557,7 +563,7 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
     /* 12/23 實機連拍：系統說「可以再拍」，但我們同時最多只處理 maxShots 張（顧記憶體），第 4 下按下去沒有反應。
        → 快門鍵亮不亮要兩個條件都成立：系統可以、而且我們還有空位。滿了立刻變暗，一有空位馬上亮回來 */
     private var systemReady = true
-    private func tellReady() { notifyListeners("ready", data: ["ready": systemReady && shotCount < Self.maxShots]) }
+    private func tellReady() { notifyListeners("ready", data: ["ready": systemReady && hasRoom]) }
     private func watchReadiness() {
         if #available(iOS 17.0, *), readiness == nil {
             readiness = ReadinessWatch(photoOutput) { [weak self] ok in self?.systemReady = ok; self?.tellReady() }
@@ -885,10 +891,12 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
         /* 有給 plan：檔案直接寫進「待沖洗」（App 被關掉也還在），一落地就回網頁。名字只收英數和 - */
         let plan = call.getString("plan")
         let folder = plan == nil ? nil : (Self.folderName(call) ?? UUID().uuidString)
+        /* 按下的這一刻就佔名額，滿了馬上讓快門變暗（不等相機那條線有空） */
+        guard takeSlot() else { call.reject("上一張還在處理", "camera_busy"); return }
+        tellReady()
         sessionQueue.async {
-            guard self.shotCount < Self.maxShots else { call.reject("上一張還在處理", "camera_busy"); return }
             /* 相機還沒開好（或剛關掉）就按快門：capturePhoto 會丟例外讓 App 閃退，先擋下來 */
-            guard self.canShoot else { call.reject("相機還沒準備好", "camera_not_ready"); return }
+            guard self.canShoot else { self.giveBack(); call.reject("相機還沒準備好", "camera_not_ready"); return }
             /* 開閃光燈也照樣拍 RAW（ProRAW 支援閃光燈；閃光燈模式會先確認這個設定支援才開） */
             let settings = self.photoSettings(wantRaw: wantRaw, flash: flash)
             /* 前鏡頭沒有閃光燈：螢幕整片打白、亮度拉滿，等一下下讓測光跟上，再拍 */
@@ -898,7 +906,7 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
             let mine = Shot(call, keepRaw: wantRaw, folder: folder, plan: plan ?? "")
             if let l = self.locationPayload() { mine.captured["location"] = l }   // 只讀最後一筆位置（主執行緒寫、這裡讀，讀到上一筆也沒關係）
             let id = settings.uniqueID
-            self.shotLock.lock(); self.shots[id] = mine; self.shotLock.unlock()
+            self.shotLock.lock(); self.asked -= 1; self.shots[id] = mine; self.shotLock.unlock()
             self.exposing.enter()
             DispatchQueue.main.async { mine.task = UIApplication.shared.beginBackgroundTask(withName: "abai-shot") { mine.endTask() } }
             if let f = folder {

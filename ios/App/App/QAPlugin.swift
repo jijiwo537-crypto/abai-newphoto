@@ -35,6 +35,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "overlayWhere", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "filmStart", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "recStart", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "recHost", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "recStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "filmStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "killWeb", returnType: CAPPluginReturnPromise),
@@ -260,7 +261,28 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     /// 12/24：最新一格真正送到螢幕的原尺寸畫面。「按著 vs 放手」「網頁 vs 原生」比清晰度和位置用它裁（見 grabOnce）——
     /// 系統快照（drawHierarchy）拍網頁那層會變糊、差一個像素，連對齊好的對照線都糊，不能當真的
     private var recPixels: CVPixelBuffer? = nil
+    /* 12/24（使用者：不要每次都在手機上按「錄製螢幕」）：手機接著線時由 Mac 用 Xcode 內建的指令錄整輪，手機不會跳詢問。
+       App 這邊只記「哪一段、哪個框、什麼時間」寫進 Documents/qa-hostrec.jsonl，Mac 照同一套標準判定 */
+    private static var hostRec = false
+    private var hostFrom = 0.0
+    private static let hostQueue = DispatchQueue(label: "abai.qa.hostrec")
+    private static var hostFile: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-hostrec.jsonl") }
+    static func hostNote(_ o: [String: Any]) {
+        guard JSONSerialization.isValidJSONObject(o), var d = try? JSONSerialization.data(withJSONObject: o) else { return }
+        d.append(10)
+        hostQueue.async {
+            if let h = try? FileHandle(forWritingTo: hostFile) { h.seekToEndOfFile(); h.write(d); try? h.close() } else { try? d.write(to: hostFile) }
+        }
+    }
+    @objc func recHost(_ call: CAPPluginCall) {
+        /* 對時：網頁把整個畫面變成洋紅色的那一刻（Mac 從影片裡找到它，兩邊的時間就對上了） */
+        if let t = call.getDouble("cal") { Self.hostNote(["kind": "cal", "t": t]); call.resolve(["ok": true]); return }
+        Self.hostRec = call.getBool("on") ?? false
+        if Self.hostRec { Self.hostQueue.sync { try? FileManager.default.removeItem(at: Self.hostFile) } }
+        call.resolve(["ok": true])
+    }
     @objc func recStart(_ call: CAPPluginCall) {
+        if Self.hostRec { hostFrom = Date().timeIntervalSince1970 * 1000; call.resolve(["ok": true, "host": true]); return }
         let r = RPScreenRecorder.shared()
         recLock.lock(); recFrames = []; recT0 = 0; recArmed = call.getBool("quiet") != true; let live = recLive; recLock.unlock()   // quiet：只留最新一格原尺寸，不記整段
         /* 舊的真螢幕錄影畫格先刪掉（檔名沒有時間標記，不刪會跟上一次混在一起）；同一輪後面的項目帶 keepOld，前面項目的畫格留著 */
@@ -296,6 +318,13 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         /* 12/21 第十八輪（使用者：創意拼圖正常縮放，上方遮罩、圖案時不時閃一下）：網頁給幾段「畫面應該完全不動」的時間
            （兩指按著不動 → 放手 → 之後），錄到的每一格跟前一格比，切成小方塊看最大差 → 抓得到只有局部、半透明的一閃 */
         let still = (call.getArray("still") as? [[String: Any]]) ?? []
+        if Self.hostRec {
+            var o: [String: Any] = ["kind": "seg", "label": label, "from": hostFrom, "to": Date().timeIntervalSince1970 * 1000, "still": still]
+            if let a = call.getObject("area") { o["area"] = a }
+            if hostFrom > 0 { Self.hostNote(o) }
+            hostFrom = 0
+            call.resolve(["n": 1, "ms": 0, "host": true, "spikes": [], "flashes": [], "still": []]); return
+        }
         func num(_ o: [String: Any], _ k: String) -> Double { (o[k] as? NSNumber)?.doubleValue ?? 0 }
         recLock.lock(); recArmed = false; let live = recLive; recLock.unlock()
         let done: (Error?) -> Void = { [weak self] _ in
@@ -709,7 +738,11 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             guard ok else { call.reject("轉換失敗"); done(nil); return }
             Self.grabs[key] = (w, h, px)
-            done(px)
+            /* Mac 錄影時：比清晰度的那一小塊由 Mac 從影片裁。多停 0.12 秒，那一刻的畫面一定錄得到 */
+            if Self.hostRec, call.getBool("hd") == true {
+                Self.hostNote(["kind": "grab", "key": key, "t": Date().timeIntervalSince1970 * 1000 + 50, "sw": Double(full.width), "x": Double(r.minX), "y": Double(r.minY), "w": Double(r.width), "h": Double(r.height)])
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { done(px) }
+            } else { done(px) }
         }
     }
 
