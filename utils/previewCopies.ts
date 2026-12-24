@@ -31,7 +31,27 @@ const pending = new Map<string, Promise<void>>();
 let session = 0;
 let version = 0;
 const subs = new Set<(v: number) => void>();
-const bump = () => { version++; subs.forEach(f => f(version)); };
+const bump = () => { version++; whenPreviewStill(tell); };
+const tell = () => subs.forEach(f => f(version));
+
+/* 手指正在縮放、移動時，畫面一格都不能被「換更清楚的那份」打斷（換一份要整個編輯器重畫一次）。
+   等 0.14 秒沒有再動才換；按著停住也算停，所以按著和放手一樣會變到最清楚。 */
+const STILL_MS = 140;
+let movedAt = -1e9, stillTimer: ReturnType<typeof setTimeout> | 0 = 0;
+const waiting = new Set<() => void>();
+export const markPreviewMove = () => { movedAt = performance.now(); };
+export function whenPreviewStill(f: () => void) {
+  const left = STILL_MS - (performance.now() - movedAt);
+  if (left <= 0 && !stillTimer) { f(); return; }
+  waiting.add(f);
+  if (!stillTimer) stillTimer = setTimeout(flushStill, Math.max(1, left) + 4);
+}
+function flushStill() {
+  stillTimer = 0;
+  const left = STILL_MS - (performance.now() - movedAt);
+  if (left > 0) { stillTimer = setTimeout(flushStill, left + 4); return; }
+  const all = [...waiting]; waiting.clear(); all.forEach(f => f());
+}
 
 /** 預覽畫面目前放大幾倍（跨頁拼圖的雙指縮放）。畫到預覽上需要多少像素要乘它 */
 let viewZoom = 1;

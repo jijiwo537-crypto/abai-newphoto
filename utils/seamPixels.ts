@@ -72,9 +72,9 @@ function open():Worker|null{
     return worker=w;
   }catch{return worker=null;}
 }
-/** 在背景算好小的和完整的兩份。回傳 null＝這台不能用背景執行緒（bmp 沒有被拿走，呼叫的一方照原本的做法）。
- *  失敗會 reject（bmp 已經交出去了，要重新解碼） */
-export function seamPixelsInWorker(bmp:ImageBitmap,sizes:Sizes,small:(d:Uint8ClampedArray)=>void):{done:Promise<Uint8Array>;cancel:()=>void}|null{
+/** 在背景算好小的和完整的兩份。source 給網址＝背景自己讀檔解碼；給 ImageBitmap＝已經解好的。
+ *  回傳 null＝這台不能用背景執行緒（bmp 沒有被拿走，呼叫的一方照原本的做法）。失敗會 reject（bmp 已經交出去了，要重新解碼） */
+export function seamPixelsInWorker(source:ImageBitmap|string,sizes:Sizes,small:(d:Uint8ClampedArray)=>void):{done:Promise<Uint8Array>;cancel:()=>void}|null{
   const w=open();if(!w)return null;
   if(idle){clearTimeout(idle);idle=0;}
   const id=++serial;
@@ -82,7 +82,7 @@ export function seamPixelsInWorker(bmp:ImageBitmap,sizes:Sizes,small:(d:Uint8Cla
     // 背景卡住（系統暫停、記憶體不夠）不能讓照片永遠停在深色格子：等太久就收掉、換主畫面做
     const timer=setTimeout(()=>{seamPixelStats.failed++;drop(w,new Error('seam pixel timeout'),false);},12000);
     jobs.set(id,{small,done:d=>{seamPixelStats.worker++;res(d);},fail:rej,timer});
-    try{w.postMessage({id,bmp,...sizes},[bmp]);}
+    try{if(typeof source==='string')w.postMessage({id,url:source,...sizes});else w.postMessage({id,bmp:source,...sizes},[source]);}
     catch(e){clearTimeout(timer);jobs.delete(id);rej(e);}
   });
   return {done,cancel:()=>{if(jobs.has(id))w.postMessage({cancel:id});}};

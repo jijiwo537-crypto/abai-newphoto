@@ -15,6 +15,13 @@ let seamTextureEpochValue=0;
 /** 有原圖的完整解析度材質剛換上：佈局要重畫（底圖的內容簽章也要跟著變） */
 export const seamTextureEpoch=()=>seamTextureEpochValue;
 const yieldTask=()=>new Promise<void>(r=>setTimeout(r,0));
+/** 等下一格畫面（頁面在背景時沒有畫格，最多等 60ms） */
+const nextFrame=()=>new Promise<void>(r=>{let done=false;const go=()=>{if(!done){done=true;r();}};requestAnimationFrame(go);setTimeout(go,60);});
+/* 完整的那張一格只傳這麼多像素（2MB）。12/24 用 WebKit 量：1200 萬像素一次傳完要 18ms（iPhone 大約 40～70ms，撞上手勢就是一頓），
+   分條每條不到 1ms；全部傳完才一次換上，中途畫面一直是原本那張 */
+const UPLOAD_STEP=500_000;
+/** 某張照片的貼圖好了（detail＝那張照片）：只有正在用它的佈局要重畫 */
+const textureReady=(image:CanvasImageSource)=>window.dispatchEvent(new CustomEvent('abai-seam-texture',{detail:image}));
 
 class SeamGpu {
   private canvas:HTMLCanvasElement|OffscreenCanvas;
@@ -263,20 +270,50 @@ class SeamGpu {
               gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
               gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image as TexImageSource);gl.generateMipmap(gl.TEXTURE_2D);
               this.placeholder.delete(image);this.pendingFull.delete(image);
-              seamTextureEpochValue++;window.dispatchEvent(new Event('abai-seam-texture'));
+              seamTextureEpochValue++;textureReady(image);
             }catch{if(alive())this.evict(image);}
           };
           const k=1024/Math.max(uploadW,uploadH),pw=Math.max(1,Math.round(uploadW*k)),ph=Math.max(1,Math.round(uploadH*k));
           const putSmall=(small:ArrayBufferView)=>{
             if(blank(small))throw new Error('blank');
-            put(pw,ph,small);this.placeholder.delete(image);window.dispatchEvent(new Event('abai-seam-texture'));
+            put(pw,ph,small);this.placeholder.delete(image);textureReady(image);
           };
-          const putFull=(full:ArrayBufferView)=>{
+          const putFull=async(full:Uint8Array)=>{
             if(blank(full))throw new Error('blank');
-            put(uploadW,uploadH,full);this.pendingFull.delete(image);window.dispatchEvent(new Event('abai-seam-texture'));
+            const next=gl.createTexture();if(!next)throw new Error('texture');
+            const use=()=>{gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,next);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);};
+            const rows=Math.max(8,Math.floor(UPLOAD_STEP/uploadW));let kept=false;
+            try{
+              use();
+              gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+              gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+              gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,uploadW,uploadH,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+              for(let y=0;y<uploadH;y+=rows){
+                const h=Math.min(rows,uploadH-y);use();
+                gl.texSubImage2D(gl.TEXTURE_2D,0,0,y,uploadW,h,gl.RGBA,gl.UNSIGNED_BYTE,full.subarray(y*uploadW*4,(y+h)*uploadW*4));
+                await nextFrame();if(!alive())return;
+              }
+              use();gl.generateMipmap(gl.TEXTURE_2D);
+              const old=tex!;this.textures.set(image,next);tex=next;kept=true;gl.deleteTexture(old);
+              seamTextureEpochValue++;this.pendingFull.delete(image);textureReady(image);
+            }finally{if(!kept)gl.deleteTexture(next);}
           };
           const attempt=async(tries:number,background=true):Promise<void>=>{
             await yieldTask();if(!alive())return;
+            /* 小圖一到就先換上；完整的分條上傳。回傳 false＝背景那條路不行，換原本的做法 */
+            const inWorker=async(from:ImageBitmap|string)=>{
+              let bad:unknown=null;
+              const job=seamPixelsInWorker(from,{sw,sh,small:[pw,ph],full:[uploadW,uploadH],space},small=>{
+                if(!alive()){job?.cancel();return;}
+                try{putSmall(small);}catch(e){bad=e;job?.cancel();}
+              });
+              if(!job)return null;
+              try{const full=await job.done;if(bad)throw bad;if(alive())await putFull(full);return true;}catch{return false;}
+            };
+            const url=background&&image instanceof HTMLImageElement?image.currentSrc||image.src:'';
+            // 最順的做法：背景自己讀檔、解碼（主畫面完全不碰）。讀不到（網址已收掉、系統太舊）才往下照原本的做法
+            if(url&&await inWorker(url)===true)return;
+            if(!alive())return;
             // 先確定解碼完：沒解碼完就畫進畫布，iPhone 上可能畫出一片全透明（看起來就是黑格）
             if(image instanceof HTMLImageElement)await image.decode().catch(()=>{});
             if(!alive())return;
@@ -285,23 +322,17 @@ class SeamGpu {
             if(bmp&&(bmp.width!==sw||bmp.height!==sh)){bmp.close();bmp=null;}
             if(!alive()){bmp?.close();return;}
             if(bmp&&background){
-              let bad:unknown=null;
-              const job=seamPixelsInWorker(bmp,{sw,sh,small:[pw,ph],full:[uploadW,uploadH],space},small=>{
-                if(!alive()){job?.cancel();return;}
-                try{putSmall(small);}catch(e){bad=e;job?.cancel();}
-              });
-              if(job){
-                // bmp 已經交給背景執行緒；那邊做不成就重新解碼、改在主畫面做
-                try{const full=await job.done;if(bad)throw bad;if(alive())putFull(full);return;}
-                catch{if(!alive())return;return attempt(tries,false);}
-              }
+              const did=await inWorker(bmp);
+              if(did||!alive())return;
+              // bmp 已經交給背景執行緒；那邊做不成就重新解碼、改在主畫面做
+              if(did===false)return attempt(tries,false);
             }
             try{
               const src:CanvasImageSource=bmp||image;
               putSmall(smallPixels(document.createElement('canvas'),src,pw,ph,space));
               await yieldTask();if(!alive())return;
               const full=await stripPixels(document.createElement('canvas'),src,sw,sh,uploadW,uploadH,space,async()=>{await yieldTask();return alive();});
-              if(full&&alive()){seamPixelStats.main++;putFull(full);}
+              if(full&&alive()){seamPixelStats.main++;await putFull(full);}
             }catch{
               if(!alive())return;
               if(tries>0){bmp?.close();bmp=null;await new Promise(r=>setTimeout(r,700));return attempt(tries-1,false);}

@@ -25,7 +25,7 @@ test('preview uses resident photo textures without uploading the changing scene 
  assert.match(shader,/if\(!tex\|\|this.revisions.get\(image\)!==revision\)/);
  const uploads=shader.match(/gl\.texSubImage2D\([^;]+/g);
  assert.ok(uploads?.length);
- for(const upload of uploads)assert.match(upload,/gl\.UNSIGNED_BYTE,d\.data\)$/);
+ for(const upload of uploads)assert.match(upload,/gl\.UNSIGNED_BYTE,(?:d\.data|full\.subarray\(y\*uploadW\*4,\(y\+h\)\*uploadW\*4\))\)$/);   // 只准傳照片自己的像素（一條一條）
  assert.doesNotMatch(presenter,/this.main.style.opacity='0'/);
  assert.match(collage,/Math.ceil\(maskW\)/);
  assert.match(collage,/maskGuard-maskX, maskGuard-maskY/);
