@@ -2,13 +2,25 @@
 // Chrome 抓不到的問題（WebGL 畫布顯示、圖層順序、只有 WebKit 才有的行為）在這裡先抓。用法見 qa-dry.sh。
 import AppKit
 import WebKit
+/* 這次開起來之後才出現的 WebKit 程序各佔多少記憶體（跟 iPhone 用來決定要不要收掉的是同一種算法：phys_footprint） */
+func webkitMB(since: UInt64) -> [String: Double] {
+  var pids = [pid_t](repeating: 0, count: 4096); let n = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))); var out: [String: Double] = [:]
+  for p in pids.prefix(max(0, n)) {
+    var b = proc_bsdinfo(); guard proc_pidinfo(p, PROC_PIDTBSDINFO, 0, &b, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0, b.pbi_start_tvsec >= since, b.pbi_uid == getuid() else { continue }
+    var path = [CChar](repeating: 0, count: 4096); proc_pidpath(p, &path, 4096); let f = String(cString: path); guard f.contains("com.apple.WebKit.") else { continue }
+    var r = rusage_info_v4(); let ok = withUnsafeMutablePointer(to: &r) { $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(p, RUSAGE_INFO_V4, $0) } }; guard ok == 0 else { continue }
+    out[f.contains("WebContent") ? "web" : f.contains("GPU") ? "gpu" : "net", default: 0] += Double(r.ri_phys_footprint) / 1048576
+  }
+  return out
+}
+let launchedAt = UInt64(Date().timeIntervalSince1970) - 1
 final class D: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply, WKUIDelegate {
   var w: WKWebView!, win: NSWindow!, shot = 0, busy = false; let dir = ProcessInfo.processInfo.environment["SHOTS"], all = ProcessInfo.processInfo.environment["VERBOSE"] != nil
   override init() {
     super.init(); let a = CommandLine.arguments, c = WKWebViewConfiguration(); c.websiteDataStore = .nonPersistent()
     if #available(macOS 14, *) { c.preferences.inactiveSchedulingPolicy = .none }   // 視窗不在螢幕上：計時器不要被放慢
     let pre = """
-    {const H=window.webkit.messageHandlers;window.__say=m=>{H.say.postMessage(String(m))};window.__shot=o=>H.shot.postMessage(o);/* 視窗不在螢幕上時 WebKit 把計時器放慢到一秒一次、停掉畫面回呼 → 兩種都改由外面每 16 毫秒推一下 */
+    {const H=window.webkit.messageHandlers;window.__say=m=>{H.say.postMessage(String(m))};window.__shot=o=>H.shot.postMessage(o);window.__mem=()=>H.shot.postMessage({mem:1});/* 視窗不在螢幕上時 WebKit 把計時器放慢到一秒一次、停掉畫面回呼 → 兩種都改由外面每 16 毫秒推一下 */
       let id=1e6;const raf=new Map(),tm=new Map();window.requestAnimationFrame=f=>{raf.set(++id,f);return id;};window.cancelAnimationFrame=i=>{raf.delete(i);};
       window.setTimeout=(f,ms=0,...a)=>{tm.set(++id,{at:performance.now()+(+ms||0),f:()=>typeof f==='function'?f(...a):(0,eval)(f)});return id;};window.clearTimeout=i=>{tm.delete(i);};
       window.setInterval=(f,ms=0,...a)=>{const i=++id,go=()=>{tm.set(i,{at:performance.now()+Math.max(4,+ms||0),f:()=>{go();f(...a);}});};go();return i;};window.clearInterval=window.clearTimeout;
@@ -45,6 +57,7 @@ final class D: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptM
     if s.contains("ABAIQA-SUMMARY") { exit(s.contains("\"ok\":false") || !s.contains("\"ok\":true") ? 1 : 0) }
   }
   func userContentController(_ u: WKUserContentController, didReceive m: WKScriptMessage, replyHandler r: @escaping (Any?, String?) -> Void) {
+    if let o = m.body as? [String: Any], o["mem"] != nil { r(webkitMB(since: launchedAt), nil); return }
     guard let o = m.body as? [String: Any] else { return r(nil, "格式不對") }
     let n = { (k: String) in CGFloat((o[k] as? NSNumber)?.doubleValue ?? 0) }, c = WKSnapshotConfiguration(); c.rect = CGRect(x: n("x"), y: n("y"), width: n("width"), height: n("height")); c.afterScreenUpdates = true
     w.takeSnapshot(with: c) { im, e in

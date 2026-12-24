@@ -1,3 +1,4 @@
+import { retireGl } from './glRetire';
 import { seamGeometry, seamImageTransform, type SeamPhoto, type SeamRect } from './seamlessLayout';
 import { configureWebglWide, get2dWide } from './colorSpace';
 import { seamPixelsInWorker, seamPixelStats, smallPixels, stripPixels } from './seamPixels';
@@ -65,7 +66,7 @@ class SeamGpu {
     this.blank.width=this.blank.height=1;const empty=this.blank.getContext('2d')!;empty.fillStyle='#121212';empty.fillRect(0,0,1,1);
     this.buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,this.buffer);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
   }
-  dispose(){const gl=this.gl;for(const t of this.textures.values())gl.deleteTexture(t);for(const p of this.programs.values())gl.deleteProgram(p);gl.deleteBuffer(this.buffer);this.targetSets.clear();this.pendingFull.clear();this.placeholder.clear();this.textures.clear();this.textureBytes.clear();this.revisions.clear();this.programs.clear();this.uniforms.clear();this.lastPresentation=null;if(!gl.isContextLost())gl.getExtension('WEBGL_lose_context')?.loseContext();}
+  dispose(){const gl=this.gl;for(const t of this.textures.values())gl.deleteTexture(t);for(const p of this.programs.values())gl.deleteProgram(p);gl.deleteBuffer(this.buffer);this.targetSets.clear();this.pendingFull.clear();this.placeholder.clear();this.textures.clear();this.textureBytes.clear();this.revisions.clear();this.programs.clear();this.uniforms.clear();this.lastPresentation=null;retireGl(gl);}
   get lost(){return this.invalid||this.gl.isContextLost();}
   /** 這張原圖的貼圖已經是完整解析度了（不是空格子的底色，也不是先頂著的 1024 小材質） */
   ready(image:CanvasImageSource){return this.textures.has(image)&&!this.placeholder.has(image)&&!this.pendingFull.has(image);}

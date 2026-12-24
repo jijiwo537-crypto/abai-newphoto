@@ -1,3 +1,4 @@
+import { retireGl } from './glRetire';
 import {FX_DEFS} from './glEffects';
 import {blurRGBA} from './artMaterials';
 import {get2dWide} from './colorSpace';
@@ -384,7 +385,7 @@ class MaskGpu {
   this.blurWidth=this.blurHeight=this.inputWidth=this.inputHeight=this.width=this.height=0;
   this.lastSource=null;this.lastStamp=null;this.lastBlur='';this.activeSource=null;this.canvas.width=this.canvas.height=1;
  }
- dispose(){this.sources.clear();this.under=undefined;this.photoTextures.clear();this.gl.getExtension('WEBGL_lose_context')?.loseContext();this.canvas.width=this.canvas.height=1;this.lastSource=null;this.lastStamp=null;}
+ dispose(){this.sources.clear();this.under=undefined;this.photoTextures.clear();retireGl(this.gl);this.canvas.width=this.canvas.height=1;this.lastSource=null;this.lastStamp=null;}
 }
 /* 所有目標畫布共用一組 GPU 程式。
    每張畫布各一個 WebGL context 加六個編譯好的程式的話（每個預覽圖塊、前綴快取、每個經典場景畫布），

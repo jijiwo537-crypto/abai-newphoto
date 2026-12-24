@@ -39,6 +39,7 @@
  * · iOS 記憶體吃緊會收走 GL 上下文 → 標記 lost，呼叫端退回原本那條路
  */
 
+import { retireGl } from './glRetire';
 import { FX_DEFS, fxActive, fxPassSource, FX_BLEND_FS, FX_VS, FX_REF, type FxDef } from './glEffects';
 import {bindLowfiLut} from './lowfiLut';
 import { activeCpuFx, CPU_FX_DEFAULTS, type CpuFxDef } from './videoFxCpu';
@@ -663,7 +664,7 @@ export class VideoGl {
       if (this.noiseTex) gl.deleteTexture(this.noiseTex);
       this.noiseTex = null;
     } catch { /* 收不掉算了 */ }
-    try { this.gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch { /* 收不掉算了 */ }
+    retireGl(this.gl);
   }
 }
 

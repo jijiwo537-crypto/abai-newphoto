@@ -5724,6 +5724,34 @@ async function scenarioPro(run: string) {
       }
       return { ok, detail: out.join('；') };
     } },
+    /* 12/25：連續「進修圖 → 調一下 → 存 1200 萬像素 → 繼續編輯 → 回主頁」約 30 次，網頁程序的記憶體一直往上、最後被系統收掉（12/24 r39A、r39D）。
+       手機量不到網頁程序佔多少，用兩個看得到的：36 次都不能被收掉、最後 6 次不能比前 6 次慢超過三成；電腦（蘋果核心）空跑時直接量那個程序的記憶體 */
+    { id: 'saveLoop', name: '記憶體：連續存 36 張 1200 萬像素，不能被系統收掉、不能越存越慢', run: async (): Promise<StepOut> => {
+      const mem = (window as any).__mem as undefined | (() => Promise<Record<string, number>>), N = +((window as any).__saveLoopN || (mem ? 10 : 36)), ms: number[] = [], mb: number[] = [];
+      const file = await photos(1, { w: 4032, h: 3024 }); (window as any).__abaiQAFiles = () => file;
+      const look = async (at: string) => { if (!mem) return; const m = await mem(); note(`連續存檔 記憶體 ${at}：網頁 ${(m.web || 0).toFixed(0)}MB、GPU ${(m.gpu || 0).toFixed(0)}MB；${heapTraceSummary()}`); if (at.startsWith('回主頁')) mb.push(m.web || 0);
+        if ((window as any).__saveLoopStop === at) { note(`連續存檔 停在：${at}`); await sleep(9000); } };
+      await look('開始');
+      for (let k = 1; k <= N; k++) {
+        crumb(`連續存檔 ${k}／${N}`); const t0 = performance.now();
+        enterTool(TOOL_ENTRY.edit)(); await settle();
+        const b = document.querySelector<HTMLElement>('[data-edit-tab="adjust"]'); if (b) { click(b); await sleep(300); }
+        const tool = (window as any).__saveLoopTool; if (tool) { const t = buttons().find(x => (x.textContent || '').includes(tool)); if (t) { click(t); await sleep(300); } else note(`連續存檔 找不到 ${tool}`); }
+        const sl = visibleSliders().find(x => !x.disabled); if (sl) await dragSlider(sl, 6);
+        await look(`${k} 編輯中`);
+        if ((window as any).__saveLoopEnterOnly) { await backHome(); await sleep(700); ms.push(performance.now() - t0); await look(`回主頁 ${k}`); continue; }   // 只查進出會不會累積
+        const save = await waitFor(() => { const x = findButton(/^\s*儲存\s*$|^儲存$/) as HTMLButtonElement | null; return x && !x.disabled ? x : null; }, 20000, '儲存按鈕'); click(save);
+        const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
+        const cont = await waitFor(() => findButton(/繼續編輯|繼續調整/), 120000, `第 ${k} 次存檔完成`); await sleep(600);
+        await look(`${k} 成品頁`);
+        if (mem && k === 1) { const im = document.querySelector<HTMLImageElement>('[data-export-screen] img'); if (im) note(`連續存檔 成品 ${im.naturalWidth}×${im.naturalHeight}、檔案 ${((await (await fetch(im.src)).blob()).size / 1e6).toFixed(1)}MB；原圖檔案 ${(file[0].size / 1e6).toFixed(1)}MB`); }
+        click(cont); await sleep(900); await look(`${k} 繼續編輯`); await backHome(); await sleep(700);
+        ms.push(performance.now() - t0); await look(`回主頁 ${k}`);
+      }
+      const avg = (a: number[]) => a.reduce((x, y) => x + y, 0) / Math.max(1, a.length), first = avg(ms.slice(1, 7)), last = avg(ms.slice(-6)), slow = N > 12 && last > first * 1.3;
+      const grow = mb.length > 4 ? (mb[mb.length - 1] - mb[2]) / (mb.length - 3) : 0, leak = grow > 8;
+      return { ok: !slow && !leak, detail: `存了 ${N} 次都沒被收掉；${slow ? '✗' : '✓'} 每次平均：前 6 次 ${(first / 1000).toFixed(1)} 秒、最後 6 次 ${(last / 1000).toFixed(1)} 秒${mb.length ? `；${leak ? '✗' : '✓'} 回主頁時網頁程序 ${mb.map(x => x.toFixed(0)).join('→')}MB（每次多 ${grow.toFixed(1)}MB，要 ≤8）` : ''}` };
+    } },
     { id: 'deepBatch', name: '全面操作：批量修圖 3 張', run: explore(enterTool(TOOL_ENTRY.edit), () => photos(3, { mixed: true }), 80, { flowName: '流暢度：批量修圖' }) },
     { id: 'deepBeauty', name: '全面操作：人像', run: explore(enterTool(TOOL_ENTRY.beauty), () => photos(1), 60, { flowName: '流暢度：人像' }) },
     { id: 'deepMatch', name: '全面操作：仿色', run: explore(enterTool(TOOL_ENTRY.match), () => photos(2), 40, { flowName: '流暢度：仿色' }) },

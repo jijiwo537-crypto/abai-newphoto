@@ -1,3 +1,4 @@
+import { retireGl } from './glRetire';
 /* 畫面上每張特效畫布一個 GPU context。
    glEffects 和顯示在同一張畫布上的 HalationLayer 都對它呼叫 getContext，共用瀏覽器回傳的那一個。
    用 preferWebgl2() 標記過的畫布會拿到 WebGL2，色彩階段（LutGpu，需要 3D 貼圖）才能畫進同一個 context，
@@ -28,11 +29,11 @@ export const isWebgl2 = (gl: WebGLRenderingContext | null | undefined): gl is We
  */
 export type GpuImage = { texture: WebGLTexture; w: number; h: number; dirty?: { x: number; y: number; w: number; h: number } };
 
-/** 放掉特效畫布的 WebGL 環境（立刻 loseContext，跟以前一樣）。
+/** 放掉特效畫布的 WebGL 環境（關法見 glRetire.ts）。
  *  12/8 晚實驗：懷疑「畫一張被丟掉環境的畫布」讓 iOS 網頁程序當機，改成不丟 —— 實機兩次一過一當，沒有證據有幫助，
  *  而且環境會變多，所以預設維持立刻丟。測試開關 abaiLoseCtx='0' 改成不丟（之後要再驗可以用） */
 export function releaseSharedGl(gl: WebGLRenderingContext | null | undefined) {
   let keep = false;
   try { keep = localStorage.getItem('abaiLoseCtx') === '0'; } catch { /* 無痕 */ }
-  if (!keep) gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  if (!keep) retireGl(gl);
 }

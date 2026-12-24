@@ -16,6 +16,7 @@
  * 沒有 WebGL2 就回傳 null，外面自動退回 CPU 版本。
  */
 
+import { retireGl } from './glRetire';
 import {
   MAX_SAT_RATIO, MIN_SAT_ROOM, MAX_SAT_FRACTION, GAMUT_C,
   PROTECT_BANDS, BAND_SPAN, RED_MIN_SAT, RED_HUE_DAMP, HUE_GATE_C,
@@ -513,7 +514,6 @@ export class LutRenderer {
     gl.deleteProgram(this.prog);
     /* GPU 環境本身也交還給系統（不等不確定什麼時候才跑的回收）：
        每個畫布各自一個環境，不交還的話每次打開工具就多佔一個，iOS 上限約 16 個 */
-    try { gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch { /* 收不掉算了 */ }
-    this.canvas.width = this.canvas.height = 1;
+    retireGl(gl);
   }
 }

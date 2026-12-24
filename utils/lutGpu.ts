@@ -31,6 +31,7 @@ void main() {
   gl_Position = vec4(aPos, 0.0, 1.0);
 }`;
 
+import { retireGl } from './glRetire';
 import { GRADE_GLSL, bindGradeUniforms, type GradeFast } from './colorGrade';
 import type { LocalBase } from './localTone';
 
@@ -324,7 +325,7 @@ export class LutGpu {
     /* 建不起來（著色器編不過等）：把剛拿到的 GPU 環境交還給系統，不然它會一直佔著一個名額 */
     let g: LutGpu | null = null;
     try { g = LutGpu.build(canvas, gl, false); } finally {
-      if (!g) { try { gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch { /* 收不掉算了 */ } canvas.width = canvas.height = 1; }
+      if (!g) { retireGl(gl); canvas.width = canvas.height = 1; }
     }
     return g;
   }
@@ -976,8 +977,7 @@ precision highp float;uniform sampler2D uImage;in vec2 vUv;out vec4 fragColor;vo
       if (this.quad) gl.deleteBuffer(this.quad); gl.deleteProgram(this.prog);
       this.lost = true; return;
     }
-    const ext = this.gl.getExtension('WEBGL_lose_context');
-    try { ext?.loseContext(); } catch { /* 收不掉算了 */ }
+    retireGl(this.gl);
     /* 跟 LutRenderer.dispose 一樣：畫布本身也縮成 1×1。只交還 GPU 環境時，畫布還留著原尺寸
        （實機紀錄：修圖關掉後還佔著 3265×2449、30MB，回主頁也不放） */
     this.lost = true;

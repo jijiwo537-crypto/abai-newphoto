@@ -5,6 +5,7 @@
  * 兩邊調同一個數值就會得到同一個結果，不會有兩套色彩邏輯。
  * 這裡只取需要的部分：調節（不含曲線）＋濾鏡＋柔光＋模糊。
  */
+import { retireGl } from './glRetire';
 import { processPixels, generateBaseCorrectionLut } from './photoPixelCore';
 import { generateCurveLut } from './curveLut';
 import { fastBlur } from './boxBlur';
@@ -124,7 +125,7 @@ registerTrim('photofx-source-caches',level=>{
   const g=surfaceGpus.get(surf);
   if(level==='critical'){
     try{g?.dispose();}catch{}
-    try{surfaceGl(surf)?.getExtension('WEBGL_lose_context')?.loseContext();}catch{}
+    try{retireGl(surfaceGl(surf));}catch{}
     surfaceGpus.delete(surf);surf.width=surf.height=1;sharedColourSurface=null;
   }else if(g&&!g.lost)g.dropIdleKeyed();
 });
@@ -142,9 +143,9 @@ export function releaseDetachedPhotoFx(){
      只在回主頁呼叫，工具都已卸載；下次用到 sharedColourSurface 會重新建 */
   for(const r of opticalCanvases.splice(0)){const c=r.deref();if(!c||c.width<=1)continue;
     if(c.isConnected){opticalCanvases.push(r);continue;}
-    try{disposeFxSurface(c);}catch{}try{surfaceGl(c)?.getExtension('WEBGL_lose_context')?.loseContext();}catch{}c.width=c.height=1;}
+    try{disposeFxSurface(c);}catch{}try{retireGl(surfaceGl(c));}catch{}c.width=c.height=1;}
   const surf=sharedColourSurface;
-  if(surf&&!surf.isConnected){const g=surfaceGpus.get(surf);try{g?.dispose();}catch{}try{surfaceGl(surf)?.getExtension('WEBGL_lose_context')?.loseContext();}catch{}
+  if(surf&&!surf.isConnected){const g=surfaceGpus.get(surf);try{g?.dispose();}catch{}try{retireGl(surfaceGl(surf));}catch{}
     surfaceGpus.delete(surf);surf.width=surf.height=1;sharedColourSurface=null;}
 }
 /** 呼叫端保證是「不透明的 sRGB 2D 畫布」的來源：上傳 GPU 時直接從畫布傳（GPU 對 GPU），不用 getImageData 讀回 CPU */
