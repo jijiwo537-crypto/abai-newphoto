@@ -14,7 +14,10 @@
  */
 
 /** 檔案選擇器要接受的影片格式 */
-import { nativePathOf, fileSrc } from './nativeBridge';
+import { nativePathOf, nativeFileOf, nativePlugin, fileSrc } from './nativeBridge';
+import { isNative } from './isNative';
+import { nativeFirstFrame } from './videoFirstFrame';
+import { offerPoster } from './videoPoster';
 
 export const VIDEO_ACCEPT = 'video/*,.mp4,.m4v,.mov,.webm,.ogv,.3gp';
 
@@ -54,9 +57,45 @@ export const videoFrameSize = (el: any): { w: number; h: number } | null => {
   return e && e.tok >= 0 ? { w: e.cv.width, h: e.cv.height } : null;
 };
 /** 直接畫 <video> 的地方用這個：存影片時有原生讀出的那一格就交那一格，沒有就交影片本身 */
-export const currentVideoSource = (el: any): any => (isVideoEl(el) ? frameOverride.get(el)?.src ?? el : el);
+export const currentVideoSource = (el: any): any => (isVideoEl(el) ? frameOverride.get(el)?.src ?? (waiting.has(el) ? waiting.get(el) ?? blank() : el) : el);
 export const videoToken = (x: any): number =>
-  isVideoEl(x) ? (frameOverride.get(x)?.tok ?? Math.round((x.currentTime || 0) * 1000)) : 0;
+  isVideoEl(x) ? (frameOverride.get(x)?.tok ?? (waiting.has(x) ? -2 : frameTok(x))) : 0;
+/* 播放中看「影片真的送出第幾張新畫面」，不看播放時間（12/25）：
+   ① 影片轉回開頭時，蘋果核心回報的時間會停 0.3 秒才跳，看時間的話我們的畫面會跟著凍住；
+   ② 拖東西時畫面一秒重畫 60 次，30 格的影片時間每次都不一樣，同一張畫面會白搬兩次。
+   停著、跳時間點時（動畫頁拖進度）兩個都看：時間一換就要重拿 */
+const frameNo = new WeakMap<HTMLVideoElement, number>();
+const countFrames = (el: HTMLVideoElement) => {
+  const rvfc = (el as any).requestVideoFrameCallback; if (typeof rvfc !== 'function') return;
+  const next = () => { frameNo.set(el, (frameNo.get(el) ?? 0) + 1); rvfc.call(el, next); };
+  rvfc.call(el, next);
+};
+const frameTok = (x: HTMLVideoElement) => {
+  const n = frameNo.get(x), ms = Math.round((x.currentTime || 0) * 1000);
+  return n === undefined ? ms : !x.paused && !x.seeking ? 2e9 + n : 4e9 + n * 1e7 + ms;
+};
+
+/* ── 還沒有真的畫面的影片（12/25）─────────────────────────────────────
+   剛載入的 <video> 說「資料到了」時，畫面常常還沒解出來。這時候拿它去畫，蘋果核心會把整個畫面卡住等它，
+   最多等滿一秒，等不到就畫出黑的（電腦上實測三支影片各卡 1.0 秒）——「導入影片一開始是黑的、又卡」就是這個。
+   所以在它真的交出第一格之前（requestVideoFrameCallback 會通知），一律不碰 <video>：
+   先用原生從檔案解出來的第一格頂著（畫面大小、位置都一樣），真的有畫面了才換過去。
+   值＝頂著的那張（null＝連第一格都還沒有）；不在這裡面＝已經有真的畫面 */
+const waiting = new WeakMap<HTMLVideoElement, HTMLImageElement | null>();
+let blankCanvas: HTMLCanvasElement | null = null;
+const blank = () => blankCanvas ?? (blankCanvas = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }));
+
+/** 影片真的交出第一格時叫一次 cb（這之後拿它去畫才不會卡住畫面）。
+    fallbackMs：資料到了、卻一直沒有通知（停著不播的影片）時最多等多久；0＝不設上限 */
+export const whenFirstFrame = (el: HTMLVideoElement, cb: () => void, fallbackMs = 1200) => {
+  let done = false, timer = 0;
+  const go = () => { if (done) return; done = true; clearTimeout(timer); el.removeEventListener('timeupdate', walked); el.removeEventListener('seeked', go); el.removeEventListener('loadeddata', arm); cb(); };
+  const walked = () => { if (el.currentTime > .25) go(); };   // 已經在往前走，畫面一定有了
+  const arm = () => { if (!done && fallbackMs && !timer) timer = window.setTimeout(go, fallbackMs); };
+  (el as any).requestVideoFrameCallback?.(go);
+  el.addEventListener('timeupdate', walked); el.addEventListener('seeked', go); el.addEventListener('loadeddata', arm);
+  if (el.readyState >= 2) arm();
+};
 
 /** 一組來源裡所有的影片（重複的只留一份） */
 export const videosIn = (sources: any[]): HTMLVideoElement[] => {
@@ -77,7 +116,7 @@ export const videoTokenOf = (sources: any[]): string => {
    使用者看不到，解碼器卻會照常工作。
    opacity 不能寫 0 —— 完全透明的元素在部分裝置上跟 display:none 同一個待遇。 */
 let stage: HTMLDivElement | null = null;
-const hostOf = (): HTMLDivElement => {
+export const videoStage = (): HTMLDivElement => {
   if (stage && stage.isConnected) return stage;
   stage = document.createElement('div');
   stage.setAttribute('data-abai-video-stage', '');
@@ -88,11 +127,15 @@ const hostOf = (): HTMLDivElement => {
   return stage;
 };
 
+/* 全部疊在同一個看得到的點上：照文件流往下排的話，第二支以後就排到那一個點外面去了，
+   系統會把看不到的影片當成不用播。大小也只給一個點（畫的時候用的是影片原始尺寸，跟這裡無關） */
+const PARKED = 'position:absolute;left:0;top:0;width:1px;height:1px';
+
 /**
  * 讀一段影片，回傳一個「畫得上去、而且長得像 <img>」的元素。
  *
- * 一定要等到 `loadeddata`（readyState ≥ 2）才算好：只等 `loadedmetadata`
- * 的話寬高有了、第一格卻還沒解出來，那時候 drawImage 畫出來是空白的。
+ * 什麼時候算好：有東西可以畫的時候。App 裡是「尺寸讀到＋原生解出第一格」（很快），
+ * 其他情況要等影片自己真的交出第一格。
  */
 /* iOS App（WKWebView、capacitor:// 頁面）常常播不了 blob: 網址的影片 —— 解碼器拿不到
    可以分段讀取（Range）的來源，就只會觸發 error。從相簿選進來的影片在原生端有實體檔，
@@ -100,9 +143,14 @@ const hostOf = (): HTMLDivElement => {
 export const loadVideoEl = (url: string): Promise<HTMLVideoElement> => {
   const path = nativePathOf(url);
   if (!path) return loadVideoFrom(url);
-  return loadVideoFrom(fileSrc(path)).catch(() => loadVideoFrom(url));
+  const still = nativeFirstFrame(url).then(async f => {
+    if (!f) return null;
+    const im = new Image(); im.src = f.url;
+    try { await im.decode(); return im; } catch { return null; }
+  });
+  return loadVideoFrom(fileSrc(path), still).catch(() => loadVideoFrom(url));
 };
-const loadVideoFrom = (url: string): Promise<HTMLVideoElement> =>
+const loadVideoFrom = (url: string, still?: Promise<HTMLImageElement | null>): Promise<HTMLVideoElement> =>
   new Promise((resolve, reject) => {
     const el = document.createElement('video');
     /* muted 是自動播放的唯一條件（所有瀏覽器都一樣）。
@@ -116,18 +164,21 @@ const loadVideoFrom = (url: string): Promise<HTMLVideoElement> =>
     el.preload = 'auto';
     el.setAttribute('muted', '');
     el.setAttribute('playsinline', '');
+    el.style.cssText = PARKED;
     let settled = false;
     const fail = () => {
       if (settled) return;
-      settled = true;
-      try { el.remove(); } catch { /* 本來就不在上面 */ }
+      settled = true; clearTimeout(limit);
+      waiting.delete(el);
+      try { el.removeAttribute('src'); el.load(); el.remove(); } catch { /* 本來就不在上面 */ }
       reject(new Error('video load failed'));
     };
+    const limit = setTimeout(fail, 20000);
     const ready = () => {
-      if (settled) return;
+      if (settled || el.readyState < 1 || (waiting.has(el) && !waiting.get(el))) return;   // 尺寸有了、而且有東西可以畫
       const w = el.videoWidth, h = el.videoHeight;
       if (!w || !h) return fail();
-      settled = true;
+      settled = true; clearTimeout(limit);
       /* 這兩行就是「長得像 <img>」的全部 —— 管線讀的是 width / height，
          設好之後它跟一張圖再也分不出來。（元素不在畫面上，設了也不影響版面。） */
       el.width = w;
@@ -135,12 +186,18 @@ const loadVideoFrom = (url: string): Promise<HTMLVideoElement> =>
       el.play().catch(() => { /* 擋下來就先停著，之後互動時再播 */ });
       resolve(el);
     };
+    const live = () => { const im = waiting.get(el); waiting.delete(el); im?.removeAttribute('src'); if (!im) offerPoster(url, el); ready(); };
+    waiting.set(el, null);
     el.addEventListener('error', fail, { once: true });
-    el.addEventListener('loadeddata', ready, { once: true });
-    hostOf().appendChild(el);
+    el.addEventListener('loadedmetadata', () => { el.play().catch(() => {}); ready(); }, { once: true });
+    videoStage().appendChild(el);
     el.src = url;
-    // 已經有資料就不必等事件（同一條網址讀第二次時會走這裡）
-    if (el.readyState >= 2) ready();
+    countFrames(el);
+    if (!still) whenFirstFrame(el, live);
+    else {
+      whenFirstFrame(el, live, 0);   // 有第一格頂著，慢慢等沒關係
+      void still.then(im => { if (!waiting.has(el)) return; if (im) { waiting.set(el, im); ready(); } else whenFirstFrame(el, live); });
+    }
   });
 
 /**
@@ -155,52 +212,93 @@ const loadVideoFrom = (url: string): Promise<HTMLVideoElement> =>
 export const parkVideoEl = (el: any) => {
   if (!isVideoEl(el)) return;
   try {
-    el.style.cssText = '';
-    hostOf().appendChild(el);
+    el.style.cssText = PARKED;
+    videoStage().appendChild(el);
   } catch { /* 放不回去也不能讓畫面掛掉 */ }
 };
 
-/** 收掉一段影片：停下來、解掉解碼器、從角落拿走 */
 /* ── 編輯時聽得到影片的聲音（只在 App 裡：網頁瀏覽器不准有聲音的影片自動播放）─────────
+   <video> 一律靜音，聲音由原生播同一個檔案的聲音軌，跟著影片走（VideoWriterPlugin 的 soundOpen／soundSync，12/25）。
+   原因：iPhone 規定「有聲音的 <video> 同時只能播一支」，一支開始播，其他的就被系統按暫停 ——
+   所以導入好幾支影片時只有一支會動。靜音的 <video> 沒有這個限制，才能一起播、一起有聲音
+   （存影片時本來就是把每一支的聲音混在一起，這樣預覽也跟成品一樣）。
+   不用網頁的 <audio>：它跟畫面在同一個程序，開始播、轉回開頭時畫面會卡 0.2～0.4 秒（電腦上實測）。
    同一段影片可能有好幾個播放元件（預覽、匯出、效果用），每段影片只讓一個出聲，不會重疊成回音。
    存影片的過程中、存好那一頁播成品時，編輯畫面的聲音先關掉（suspend），結束再打開（resume） */
+interface SoundApi {
+  soundOpen(o: { path: string }): Promise<{ id: number }>;
+  soundSync(o: { id: number; time: number; playing: boolean; sent: number }): Promise<void>;
+  soundClose(o: { id: number }): Promise<void>;
+  soundState(): Promise<{ items: { id: number; playing: boolean; drift: number }[] }>;
+}
+const soundApi = () => nativePlugin<SoundApi>('VideoWriter');
 const audible = new Map<string, HTMLVideoElement>();
 let audioSuspended = 0;
-const nativeApp = () => { try { return !!(window as any).Capacitor?.isNativePlatform?.(); } catch { return false; } };
 const audioKeyOf = new WeakMap<HTMLVideoElement, string>();
+/** id：原生那邊的號碼（0＝還在開、或這支沒有聲音）；told＝最後告訴原生「在播」還是「停」，at＝什麼時候說的 */
+interface Sound { key: string; id: number; told: boolean; at: number; off: () => void }
+const sounds = new Map<HTMLVideoElement, Sound>();
+const SOUND_EVENTS = ['play', 'playing', 'pause', 'waiting', 'seeking', 'seeked', 'timeupdate', 'ended', 'emptied'];
+
+/** 告訴原生現在該不該出聲、影片在第幾秒：狀態變了馬上說，一直在播就每秒對一次 */
+const syncSound = (el: HTMLVideoElement, jumped = false) => {
+  const s = sounds.get(el); if (!s?.id) return;
+  const playing = !audioSuspended && audible.get(s.key) === el && !el.paused && !el.seeking && el.readyState >= 3 && !document.hidden;
+  const now = performance.now();
+  if (playing === s.told && !jumped && (!playing || now - s.at < 1000)) return;
+  s.told = playing; s.at = now;
+  const o = { id: s.id, time: el.currentTime, playing, sent: Date.now() };
+  void soundApi().then(p => p?.soundSync(o)).catch(() => {});
+};
+const syncAllSounds = () => { for (const el of [...sounds.keys()]) syncSound(el); };
+const dropSound = (el: HTMLVideoElement) => {
+  const s = sounds.get(el); if (!s) return;
+  sounds.delete(el); s.off();
+  if (s.id) void soundApi().then(p => p?.soundClose({ id: s.id })).catch(() => {});
+  if (!sounds.size) document.removeEventListener('visibilitychange', syncAllSounds);
+};
+const openSound = (el: HTMLVideoElement, key: string) => {
+  const path = nativeFileOf(el.currentSrc || el.src); if (!path) return;
+  const follow = (e: Event) => syncSound(el, e.type === 'seeked');
+  for (const e of SOUND_EVENTS) el.addEventListener(e, follow);
+  if (!sounds.size) document.addEventListener('visibilitychange', syncAllSounds);
+  const s: Sound = { key, id: 0, told: false, at: 0, off: () => { for (const e of SOUND_EVENTS) el.removeEventListener(e, follow); } };
+  sounds.set(el, s);
+  void soundApi().then(async p => {
+    if (!p) return;
+    const id = (await p.soundOpen({ path })).id;
+    if (sounds.get(el) !== s) { if (id) await p.soundClose({ id }); return; }   // 開好之前就不要了
+    s.id = id; syncSound(el);
+  }).catch(() => { /* 沒有這支方法、讀不開：這支就沒有聲音，畫面不受影響 */ });
+};
+
 /** 這個影片元件目前在不在畫面上用：不在（例如物件被刪掉、復原紀錄裡）就靜音，回來再出聲 */
 export const setPreviewAudioActive = (el: HTMLVideoElement, active: boolean) => {
   const key = audioKeyOf.get(el);
   if (!key) return;
   if (active) enablePreviewAudio(el, key);
-  else { if (audible.get(key) === el) audible.delete(key); try { el.muted = true; } catch { /* ignore */ } }
+  else { if (audible.get(key) === el) audible.delete(key); dropSound(el); }
 };
 export const enablePreviewAudio = (el: HTMLVideoElement | null | undefined, key: string | undefined) => {
-  if (!el || !key || !nativeApp()) return;
+  if (!el || !key || !isNative()) return;
   audioKeyOf.set(el, key);
   const cur = audible.get(key);
   if (cur && cur !== el && cur.isConnected && (cur.currentSrc || cur.src)) return;   // 這段影片已經有一個在出聲
   audible.set(key, el);
-  if (!audioSuspended) { el.muted = false; (el as any).defaultMuted = false; el.removeAttribute('muted'); }
+  if (!sounds.has(el)) openSound(el, key);
 };
 export const releasePreviewAudio = (el: any) => {
   if (!isVideoEl(el)) return;
   for (const [k, v] of audible) if (v === el) audible.delete(k);
-  try { el.muted = true; } catch { /* ignore */ }
+  dropSound(el);
 };
-export const suspendPreviewAudio = () => {
-  audioSuspended++;
-  for (const v of audible.values()) { try { v.muted = true; } catch { /* ignore */ } }
-};
-export const resumePreviewAudio = () => {
-  audioSuspended = Math.max(0, audioSuspended - 1);
-  if (audioSuspended) return;
-  for (const [k, v] of audible) {
-    if (!v.isConnected && !(v.currentSrc || v.src)) { audible.delete(k); continue; }
-    try { v.muted = false; } catch { /* ignore */ }
-  }
-};
+export const suspendPreviewAudio = () => { audioSuspended++; syncAllSounds(); };
+export const resumePreviewAudio = () => { audioSuspended = Math.max(0, audioSuspended - 1); syncAllSounds(); };
+/** 測試用：每一支有聲音的影片，聲音有沒有真的在播、比畫面快幾秒 */
+export const previewAudioState = async (): Promise<{ playing: boolean; drift: number }[]> =>
+  (await soundApi().then(p => p?.soundState()).catch(() => null))?.items ?? [];
 
+/** 收掉一段影片：停下來、解掉解碼器、從角落拿走 */
 export const releaseVideoEl = (el: any) => {
   if (!isVideoEl(el)) return;
   releasePreviewAudio(el);
@@ -268,7 +366,12 @@ const frameCache = new WeakMap<HTMLVideoElement, { cv: HTMLCanvasElement; tok: n
  */
 export const videoFrame = (el: any, maxPx = 0, freeze = false): CanvasImageSource => {
   if (!isVideoEl(el)) return el;
-  const ov = frameOverride.get(el);
+  let ov = frameOverride.get(el);
+  if (!ov && waiting.has(el)) {
+    const im = waiting.get(el);
+    if (!im) return blank();   // 什麼畫面都還沒有：絕對不能去畫 <video>（見 waiting）
+    ov = { tok: -2, src: im, w: el.videoWidth || im.naturalWidth, h: el.videoHeight || im.naturalHeight };
+  }
   const vw = ov ? ov.w : el.videoWidth | 0, vh = ov ? ov.h : el.videoHeight | 0;
   if (!vw || !vh || (!ov && el.readyState < 2)) return el;
   /* maxPx：這一格最後會被畫成多大。一段 1080p 的影片顯示在 268px 的框裡，

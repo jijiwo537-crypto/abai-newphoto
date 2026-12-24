@@ -11,6 +11,7 @@ import { shellSteps } from "./nativeQAShell";
  *   layoutvideo   跨頁拼圖選一段影片、按儲存，盯著輸出進度 */
 import { nativePlugin, fileSrc, rememberNativeFile, nativeVideoFile } from './nativeBridge';
 import { startFrameProbe, summarizeFrameWork, watchPhotoCanvas } from './nativeQAFrameProbe';
+import { previewAudioState } from './videoSource';
 import type { InspectTiledOriginal } from './tiledExport';
 
 interface QAApi { scenario(): Promise<{ scenario: string }>; log(o: { msg: string }): Promise<void>; assets?(): Promise<{ items: { name: string; path: string; size: number }[] }> }
@@ -116,6 +117,32 @@ async function encodeTest(which: 'native' | 'web', frames = 90): Promise<Blob | 
     log(`video ${which} FAILED after ${Math.round(performance.now() - t0)}ms: ${String(e?.message ?? e)}`);
     return null;
   }
+}
+
+/** n 支直式 1080×1920、3 秒、第一格就很亮的測試影片。App 裡走原生編碼並加上聲音，跟相簿選進來的一樣只交原生路徑 */
+async function soundClips(n: number): Promise<File[]> {
+  const { encodeCanvasFrames } = await import('./frameExactVideo'), out: File[] = [];
+  /* 電腦空跑：用事先做好的有聲影片 */
+  const ready = (window as any).__qaClips as string[] | undefined;
+  if (ready) { for (let k = 0; k < n; k++) out.push(new File([await (await fetch(ready[k % ready.length])).blob()], `clip${k}.mp4`, { type: 'video/mp4' })); return out; }
+  for (let k = 0; k < n; k++) {
+    const c = document.createElement('canvas'); c.width = 1080; c.height = 1920; const g = c.getContext('2d')!;
+    let audioSources: any[] | undefined;
+    if (!(window as any).__qaDry) {
+      const rate = 44100, len = rate * 3, buf = new DataView(new ArrayBuffer(44 + len * 2)), str = (o: number, t: string) => [...t].forEach((x, i) => buf.setUint8(o + i, x.charCodeAt(0)));
+      str(0, 'RIFF'); buf.setUint32(4, 36 + len * 2, true); str(8, 'WAVEfmt '); buf.setUint32(16, 16, true); buf.setUint16(20, 1, true); buf.setUint16(22, 1, true); buf.setUint32(24, rate, true); buf.setUint32(28, rate * 2, true); buf.setUint16(32, 2, true); buf.setUint16(34, 16, true); str(36, 'data'); buf.setUint32(40, len * 2, true);
+      for (let i = 0; i < len; i++) buf.setInt16(44 + i * 2, Math.sin(i / rate * 2 * Math.PI * (330 + k * 110)) * 1200, true);   // 很小聲
+      const { blobToNativeFile } = await import('./nativeImage'); const wav = await blobToNativeFile(new Blob([buf.buffer]), 'wav'); audioSources = [{ currentSrc: fileSrc(wav), src: fileSrc(wav) }];
+    }
+    const blob = await encodeCanvasFrames({ canvas: c, fps: 30, frames: 90, bitrate: 12_000_000, audioSources, draw: i => {
+      const a = g.createLinearGradient(0, 0, 1080, 1920); a.addColorStop(0, `hsl(${k * 110 + i} 75% 62%)`); a.addColorStop(1, `hsl(${k * 110 + 60 + i} 75% 45%)`); g.fillStyle = a; g.fillRect(0, 0, 1080, 1920);
+      g.fillStyle = '#fff'; g.beginPath(); g.arc(140 + (i * 9) % 800, 960, 120, 0, 7); g.fill(); for (let q = 0; q < 60; q++) { g.fillStyle = `hsla(${q * 23} 60% 60% / .6)`; g.fillRect((q * 197 + i * 3) % 1080, (q * 331) % 1920, 70, 50); } } });
+    if (!blob) throw new Error('做不出測試影片');
+    if ((window as any).__qaDry) { out.push(new File([blob], `clip${k}.mp4`, { type: 'video/mp4' })); continue; }
+    const { blobToNativeFile } = await import('./nativeImage');
+    out.push(nativeVideoFile({ path: await blobToNativeFile(blob, 'mp4'), name: `clip${k}.mp4`, type: 'video/mp4' }));
+  }
+  return out;
 }
 
 async function playbackTest(blob: Blob) {
@@ -5751,6 +5778,90 @@ async function scenarioPro(run: string) {
       const avg = (a: number[]) => a.reduce((x, y) => x + y, 0) / Math.max(1, a.length), first = avg(ms.slice(1, 7)), last = avg(ms.slice(-6)), slow = N > 12 && last > first * 1.3;
       const grow = mb.length > 4 ? (mb[mb.length - 1] - mb[2]) / (mb.length - 3) : 0, leak = grow > 8;
       return { ok: !slow && !leak, detail: `存了 ${N} 次都沒被收掉；${slow ? '✗' : '✓'} 每次平均：前 6 次 ${(first / 1000).toFixed(1)} 秒、最後 6 次 ${(last / 1000).toFixed(1)} 秒${mb.length ? `；${leak ? '✗' : '✓'} 回主頁時網頁程序 ${mb.map(x => x.toFixed(0)).join('→')}MB（每次多 ${grow.toFixed(1)}MB，要 ≤8）` : ''}` };
+    } },
+    /* 12/25 使用者：導入影片一開始是黑的；多支影片只有一支在播、其他被暫停；會不會卡；濾鏡／特效沒有縮圖；刪除慢半拍。
+       三支影片（一支當底、兩支物件，App 裡每支都有聲音 —— iPhone 規定有聲音的 <video> 同時只能播一支，沒有聲音就測不到）一次驗五件事 */
+    { id: 'collageVideos', name: '創意拼圖多支影片：一進來就有畫面、全部一起播、不卡、有縮圖、刪除立刻反應', run: async (): Promise<StepOut> => {
+      const out: string[] = []; let ok = true;
+      const judge = (good: boolean, text: string) => { if (!good) ok = false; out.push(`${good ? '✓' : '✗'} ${text}`); note(`多支影片 ${good ? '✓' : '✗'} ${text}`); };
+      const files = await soundClips(3); (window as any).__abaiQAFiles = () => files;
+      const lum = (src: CanvasImageSource, w: number, h: number) => { const c = document.createElement('canvas'); c.width = c.height = 12; const g = c.getContext('2d', { willReadFrequently: true })!;
+        g.drawImage(src, w * .3, h * .3, w * .4, h * .4, 0, 0, 12, 12); const d = g.getImageData(0, 0, 12, 12).data; let l = 0; for (let i = 0; i < d.length; i += 4) l += d[i] + d[i + 1] + d[i + 2]; return l / 144 / 3; };
+      const stageCanvas = () => [...document.querySelectorAll<HTMLCanvasElement>('[data-creative-stage] canvas')].filter(c => c.width > 200 && visible(c)).sort((x, y) => y.width * y.height - x.width * x.height)[0] ?? null;
+      const vids = () => [...document.querySelectorAll<HTMLVideoElement>('[data-abai-video-stage] video')].filter(v => v.src || v.currentSrc);
+      try {
+        crumb('多支影片：導入');
+        const t0 = performance.now(); enterTool(TOOL_ENTRY.collage)();
+        /* 從按下去到看到畫面：「讀取中」收掉之後，不可以有任何一格是黑的 */
+        let seen = 0, blackMs = 0, last = performance.now(), covered = true, lines: string[] = [];
+        await waitFor(() => document.querySelector('[data-creative-stage]'), 20000, '拼圖打開');
+        for (;;) {
+          await nextFrame(); const n = performance.now(), dt = n - last; last = n;
+          const cover = !!document.querySelector('[data-import-spinner]'), c = stageCanvas();
+          if (cover) { covered = true; if (n - t0 > 30000) break; continue; }
+          if (covered) { covered = false; lines.push(`${Math.round(n - t0)}ms 收掉讀取中`); }
+          const l = c ? lum(c, c.width, c.height) : 0;
+          if (l < 14) { blackMs += dt; if (n - t0 > 30000) break; continue; }
+          if (!seen) { seen = n; lines.push(`${Math.round(n - t0)}ms 看到畫面`); }
+          if (n - seen > 1200) break;
+        }
+        judge(!!seen && blackMs < 20, `導入：${lines.join('、') || '一直沒有畫面'}，中間黑了 ${Math.round(blackMs)}ms`);
+        await waitFor(() => vids().length >= 3 && [...document.querySelectorAll('[data-creative-stage]')].length ? true : null, 15000, '三支影片都進來'); await sleep(1500);
+        crumb('多支影片：播放');
+        /* 每一格看一次：各走了幾秒、最久多久沒有新畫面（循環影片轉回開頭那一下也算在內） */
+        const watch = async (ms: number) => { const list = vids(), t = list.map(v => v.currentTime), run = list.map(() => 0), moved = list.map(() => performance.now()), stuck = list.map(() => 0), where = list.map(() => 0), s0 = performance.now(); let on = true;
+          list.forEach((v, i) => { const cb = () => { const n = performance.now(); if (n - moved[i] > stuck[i]) { stuck[i] = n - moved[i]; where[i] = v.currentTime; } moved[i] = n; if (on) (v as any).requestVideoFrameCallback?.(cb); }; (v as any).requestVideoFrameCallback?.(cb); });
+          while (performance.now() - s0 < ms) { await nextFrame(); const n = performance.now();
+            list.forEach((v, i) => { const c = v.currentTime, d = c - t[i]; if (n - moved[i] > stuck[i]) { stuck[i] = n - moved[i]; where[i] = c; } if (!d) return; run[i] += d >= -.05 ? Math.max(0, d) : d + (v.duration || 0); t[i] = c; }); }
+          on = false;
+          return { list, run, stuck, where, sec: (performance.now() - s0) / 1000 }; };
+        const w = await watch(7000), going = w.run.filter((r, i) => r > w.sec * .8 && w.stuck[i] < 700).length;
+        judge(going === w.list.length, `同時播放：${going}／${w.list.length} 支在動（${w.sec.toFixed(1)} 秒內各走 ${w.run.map(r => r.toFixed(1)).join('、')} 秒；最久沒有新畫面 ${w.stuck.map((x, i) => `${Math.round(x)}ms（在 ${w.where[i].toFixed(1)} 秒）`).join('、')}）`);
+        const snd = await previewAudioState(); if (snd.length || !(window as any).__qaDry) judge(snd.length === w.list.length && snd.every(x => x.playing && Math.abs(x.drift) < .1), `聲音：${snd.filter(x => x.playing).length}／${snd.length} 支有出聲，跟畫面差 ${snd.map(x => `${Math.round(x.drift * 1000)}ms`).join('、')}`);
+        /* 播放時的流暢度：螢幕每格間隔 */
+        { const gaps: number[] = []; let p = await nextFrame().then(() => performance.now()); const e = p + 3000; while (p < e) { await nextFrame(); const n = performance.now(); gaps.push(n - p); p = n; }
+          const q = [...gaps].sort((x, y) => x - y), med = q[q.length >> 1], p90 = q[Math.floor(q.length * .9)], worst = q[q.length - 1];
+          judge(med <= 18.5 && p90 <= 25, `播放時每格 中位 ${med.toFixed(1)}ms、p90 ${p90.toFixed(1)}ms、最慢 ${worst.toFixed(0)}ms（約 ${Math.round(1000 * gaps.length / gaps.reduce((x, y) => x + y, 0))} 格）`); }
+        console.log('PROFCUT 多支影片播放');
+        crumb('多支影片：縮圖');
+        const edit = document.querySelector<HTMLElement>('[aria-label="編輯"]'); if (edit) { click(edit); await sleep(600); }
+        for (const [tab, sel] of [['濾鏡', '[data-lut-card]'], ['特效', '[data-fx-card]']] as const) {
+          await tapText(new RegExp(`^${tab}$`)); await sleep(2500);
+          const cards = [...document.querySelectorAll<HTMLElement>(sel)].filter(visible).slice(0, 6), ls: number[] = [];
+          for (const c of cards) { const m = c.querySelector<HTMLImageElement | HTMLCanvasElement>('canvas,img'); const mw = m instanceof HTMLImageElement ? m.naturalWidth : m?.width ?? 0, mh = m instanceof HTMLImageElement ? m.naturalHeight : m?.height ?? 0; ls.push(m && mw > 1 ? lum(m, mw, mh) : 0); }
+          judge(cards.length > 2 && ls.every(l => l > 14), `${tab}縮圖：${ls.filter(l => l > 14).length}／${cards.length} 張有畫面`);
+        }
+        crumb('多支影片：刪除');
+        const del = await waitFor(() => document.querySelector<HTMLButtonElement>('button[title="刪除"]'), 5000, '刪除鍵').catch(() => null);
+        if (!del) judge(false, '找不到刪除鍵');
+        else { console.log('PROFCUT 刪除之前'); await sleep(300); const t = performance.now(); click(del); const sync = performance.now() - t; while (document.body.contains(del) && performance.now() - t < 3000) await nextFrame();
+          const gone = performance.now() - t; await nextFrame(); await nextFrame(); const shown = performance.now() - t; judge(shown < 100, `刪除：按下那一刻 ${sync.toFixed(0)}ms、${gone.toFixed(0)}ms 反應、${shown.toFixed(0)}ms 上屏`); console.log('PROFCUT 刪除'); }
+      } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); }
+      finally { await backHome(); await sleep(900); }
+      return { ok, detail: out.join('；') };
+    } },
+    /* 跨頁拼圖用同一套影片來源：畫面是 <video> 本人直接顯示，所以看「還沒有畫面時有沒有第一格頂著」 */
+    { id: 'layoutVideos', name: '跨頁拼圖多支影片：一進來就有畫面、全部一起播、有聲音、不卡', run: async (): Promise<StepOut> => {
+      const out: string[] = []; let ok = true;
+      const judge = (good: boolean, text: string) => { if (!good) ok = false; out.push(`${good ? '✓' : '✗'} ${text}`); note(`跨頁影片 ${good ? '✓' : '✗'} ${text}`); };
+      const files = await soundClips(3); (window as any).__abaiQAFiles = () => files;
+      const vids = () => [...document.querySelectorAll<HTMLVideoElement>('#root video')].filter(v => (v.currentSrc || v.src) && visible(v));
+      try {
+        crumb('跨頁影片：導入'); const t0 = performance.now(); enterTool(TOOL_ENTRY.layout)();
+        let first = 0, bare = 0; const t = () => performance.now() - t0;
+        while (t() < 20000 && (!first || t() - first < 1500)) { await nextFrame(); if (document.querySelector('[data-import-spinner]')) continue; const list = vids(); if (list.length && !first) first = t();
+          for (const v of list) if (!v.poster && v.readyState < 2) bare++; }
+        judge(!!first && (!bare || !!(window as any).__qaDry), `導入：${first ? `${Math.round(first)}ms 出現` : '沒有出現'}，沒畫面可看的格數 ${bare}`);
+        await waitFor(() => vids().length >= 3, 15000, '三支影片都進來'); await sleep(1500);
+        const list = vids(), at = list.map(v => v.currentTime), run = list.map(() => 0), gaps: number[] = [], s0 = performance.now(); let p = s0;
+        while (performance.now() - s0 < 5000) { await nextFrame(); const n = performance.now(); gaps.push(n - p); p = n; list.forEach((v, i) => { const d = v.currentTime - at[i]; run[i] += d >= -.05 ? Math.max(0, d) : d + (v.duration || 0); at[i] = v.currentTime; }); }
+        const sec = (performance.now() - s0) / 1000, going = run.filter(r => r > sec * .75).length, q = gaps.sort((x, y) => x - y);
+        judge(going === list.length, `同時播放：${going}／${list.length} 支在動（${sec.toFixed(1)} 秒內各走 ${run.map(r => r.toFixed(1)).join('、')} 秒）`);
+        judge(q[q.length >> 1] <= 18.5 && q[Math.floor(q.length * .9)] <= 25, `播放時每格 中位 ${q[q.length >> 1].toFixed(1)}ms、p90 ${q[Math.floor(q.length * .9)].toFixed(1)}ms、最慢 ${q[q.length - 1].toFixed(0)}ms`);
+        const snd = await previewAudioState(); if (snd.length || !(window as any).__qaDry) judge(snd.length === list.length && snd.every(x => x.playing && Math.abs(x.drift) < .1), `聲音：${snd.filter(x => x.playing).length}／${list.length} 支有出聲，跟畫面差 ${snd.map(x => `${Math.round(x.drift * 1000)}ms`).join('、')}`);
+      } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); }
+      finally { await backHome(); await sleep(900); }
+      return { ok, detail: out.join('；') };
     } },
     { id: 'deepBatch', name: '全面操作：批量修圖 3 張', run: explore(enterTool(TOOL_ENTRY.edit), () => photos(3, { mixed: true }), 80, { flowName: '流暢度：批量修圖' }) },
     { id: 'deepBeauty', name: '全面操作：人像', run: explore(enterTool(TOOL_ENTRY.beauty), () => photos(1), 60, { flowName: '流暢度：人像' }) },

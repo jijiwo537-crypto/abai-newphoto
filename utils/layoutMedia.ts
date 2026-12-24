@@ -1,6 +1,7 @@
 /* 從 utils/layoutLogic.ts 原封搬出的頂層純邏輯（R32 第三步，工具自動挑選：沒有畫面、沒有 React），原文一字不改 */
 import { isSeamRaster } from './photoSeams';
 import { videoPoster } from './videoPoster';
+import { nativeFirstFrame } from './videoFirstFrame';
 import { sourceHasAlpha } from './photoFx';
 import { nativePathOf, fileSrc } from './nativeBridge';
 /** 影片要不要走「跟照片一樣」的擺法（真實大小、不用 transform 縮放）：沒旋轉、沒形狀／圓角／羽化／描邊、不透明 */
@@ -27,7 +28,10 @@ export const playableMediaUrl = (f: File, url: string) => {
  * 真正畫到畫面上的仍然是影片本人，這張只給卡片看。
  */
 export const pendingVideoPosters = new Map<string, Promise<string | undefined>>();
-export const getVideoDimensions = (url: string): Promise<{ width: number; height: number; poster?: string; posterReady: Promise<string | undefined> }> => {
+export const getVideoDimensions = async (url: string): Promise<{ width: number; height: number; poster?: string; posterReady: Promise<string | undefined> }> => {
+  /* App 裡：尺寸和第一格由原生一次給齊（不必另開一個影片元素），放上去就有畫面 */
+  const first = await nativeFirstFrame(url);
+  if (first && first.videoWidth && first.videoHeight) return { width: first.videoWidth, height: first.videoHeight, poster: first.url, posterReady: Promise.resolve(first.url) };
   return new Promise((resolve) => {
     const v = document.createElement('video');
     v.preload = 'auto';

@@ -1,6 +1,6 @@
 /* 原生影片輸出（對應 ios/App/App/VideoWriterPlugin.swift）：硬體 HEVC、切到背景也能編完。
  * 網頁版回 null，呼叫端照舊用 WebCodecs。 */
-import { nativePlugin, fileSrc, blobToBase64, nativePathOf } from './nativeBridge';
+import { nativePlugin, fileSrc, blobToBase64, nativeFileOf } from './nativeBridge';
 import { writeNativeFileFast, nativeImage, pixelsToNativeFile } from './nativeImage';
 
 interface VideoWriterApi {
@@ -21,18 +21,6 @@ const within = <T,>(p: Promise<T>, ms: number, what: string) => new Promise<T>((
   const t = setTimeout(() => rej(new Error(`${what} 逾時`)), ms);
   p.then(v => { clearTimeout(t); res(v); }, e => { clearTimeout(t); rej(e); });
 });
-
-function nativeVideoPath(src: string): string | undefined {
-  const known = nativePathOf(src);
-  if (known) return known;
-  const prefix = '/_capacitor_file_';
-  const start = src.indexOf(prefix);
-  if (start >= 0) {
-    try { return decodeURIComponent(src.slice(start + prefix.length)); }
-    catch { return undefined; }
-  }
-  return src.startsWith('file://') ? src : undefined;
-}
 
 function rawCompositionAudit(label: 'baseline' | 'jpeg' | 'repeat') {
   const audit = (window as typeof window & { __abaiNativeCompositionQA?: { mode: string; capture?: boolean } }).__abaiNativeCompositionQA;
@@ -65,7 +53,7 @@ export async function encodeCanvasFramesNative(o: {
   }
   const fps = Math.max(1, Math.min(120, o.fps));
   const video = o.repeatStaticFrames && o.audioSources?.length === 1 ? o.audioSources[0] : null;
-  const source = video && nativeVideoPath(video.currentSrc || video.src);
+  const source = video && nativeFileOf(video.currentSrc || video.src);
   const reuseDisabledReason = source
     ? await within(p.available().then(async info => {
       if (!info.repeatFrames) return '原生外掛不支援重用';
@@ -199,7 +187,7 @@ export async function encodeCanvasFramesNative(o: {
     const audio: string[] = [];
     if (o.audioSources?.length) {
       for (const v of o.audioSources) {
-        const path = nativeVideoPath(v.currentSrc || v.src);
+        const path = nativeFileOf(v.currentSrc || v.src);
         if (path && !audio.includes(path)) audio.push(path);
       }
     }
@@ -253,7 +241,7 @@ export async function encodeNativeComposition(o: {
     return null;
   };
   if (!W || !H || W % 2 || H % 2 || W * H > cap || !vw || !vh || Math.max(vw, vh) > 4096) return reject(`輸入尺寸 ${W}×${H}、素材 ${vw}×${vh}`);
-  const source = nativeVideoPath(o.video.currentSrc || o.video.src);
+  const source = nativeFileOf(o.video.currentSrc || o.video.src);
   if (!source) return reject('找不到原生素材');
   const p = await nativePlugin<VideoWriterApi>('VideoWriter');
   const avail = p ? await within(p.available(), 3000, '確認影片合成').catch(() => null) : null;

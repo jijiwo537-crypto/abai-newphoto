@@ -29,7 +29,7 @@ import { isFrameShape, frameRangeDefault, FRAME_ITEMS, frameIconURL, FRAME_SLIDE
 import { isMistFrame, MIST_RANGE_DEFAULT, MIST_FEATHER_DEFAULT, MIST_ROUND_DEFAULT, MIST_TEX_SIZE_DEFAULT, MIST_TEX_GAP_DEFAULT, mistGapToUi, mistGapFromUi, mistRangeToUi, mistRangeFromUi, mistSizeToUi, mistSizeFromUi } from '../utils/mistFrame';
 import { isStripeLikeTex, gingAngleUi, gingDirOf, GINGHAM_N_MAX, ginghamDefaultFor, polaGingFromUi, polaGingToUi, POLA_GING_DEFAULT, TEX_SWATCHES, STRIPE_DIRS, STRIPE_A, STRIPE_N_DEFAULT, STRIPE_N_MAX, isGridTex } from '../utils/pattern';
 import { maskTextureSquashFromUi, maskTextureSquashToUi } from '../utils/maskTexture';
-import { enablePreviewAudio, releasePreviewAudio } from '../utils/videoSource';
+import { enablePreviewAudio, releasePreviewAudio, whenFirstFrame } from '../utils/videoSource';
 import { GeoParams, isGeoIdentity, geoCssBox } from '../utils/compose';
 import { SPECIAL_LINE_KINDS, GRID_SHAPE_KINDS, GRID_DOT_KINDS, DUAL_COLOR_SHAPE_KINDS, CUTOUT_SHAPE_KINDS, compositeInnerDefault, DOUBLE_CONTOUR_SHAPE_KINDS, SHAPE_DEFAULT_COLOR, shapeSupportsFeather, isArrowShape, isOutlineShape, cornerR, isImgShaped, imgShapeXform } from '../utils/gridShapePaint';
 import { TEXT_GLOW_MAX, GLOW_COLORS, SOFT_COLORS, TEXT_COLORS, SYMBOL_GLOW_MAX, LINE_GLOW_CAP, GRID_GLOW_CAP, shapeGlowToUi, shapeGlowFromUi } from '../utils/layoutGlow';
@@ -1140,6 +1140,7 @@ export const VideoLayer: React.FC<{
   paused?: boolean;
 }> = ({ image, boxW, boxH, style, videoRef, onReady, hidden, glCanvas, paused = false }) => {
   const ref = useRef<HTMLVideoElement>(null);
+  const readyRef = useRef(onReady); readyRef.current = onReady;
   /* ── 形狀（圓角／外形／羽化）──────────────────────────────────────
      用 CSS 遮罩，來源是 previewMask —— **跟圖片那條路、跟匯出用的是同一支
      makeShapeMask**，所以邊緣與羽化的衰減曲線一模一樣，不是另外做一套。
@@ -1211,6 +1212,8 @@ export const VideoLayer: React.FC<{
       previous.load();
     }
     previewVideos.set(image.src, video);
+    /* 真的交出第一格才算好：太早拿去畫，蘋果核心會把整個畫面卡住等它（見 videoSource 的 waiting） */
+    whenFirstFrame(video, () => { if (ref.current === video) readyRef.current?.(); });
     enablePreviewAudio(video, image.src);   // 編輯時聽得到這段影片的聲音（App 裡；同一段影片只有一個出聲）
     return () => {
       if (previewVideos.get(image.src) === video) previewVideos.delete(image.src);
@@ -1296,7 +1299,7 @@ export const VideoLayer: React.FC<{
       muted
       playsInline
       preload="auto"
-      onLoadedData={onReady}
+      poster={image.poster && image.poster !== image.src ? image.poster : undefined}   // 影片自己的第一格出來之前先顯示這張，不會先黑
       style={box
         ? {
           position: 'absolute', left: 0, top: 0,

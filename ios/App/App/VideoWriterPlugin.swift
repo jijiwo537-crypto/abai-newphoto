@@ -38,6 +38,11 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "frameOpen", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "frameAt", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "frameClose", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "firstFrame", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "soundOpen", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "soundSync", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "soundClose", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "soundState", returnType: CAPPluginReturnPromise),
     ]
 
     private final class Job {
@@ -586,18 +591,7 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                     call.resolve(["repeat": true]); return
                 }
                 fr.delivered = nil
-                var img = CIImage(cvPixelBuffer: pb)
-                // 轉正（手機直拍的影片畫面本身是橫的，靠 preferredTransform 轉）
-                let tf = fr.track.preferredTransform
-                let orient: CGImagePropertyOrientation
-                if tf.a == 0 && tf.b == 1 && tf.c == -1 && tf.d == 0 { orient = .right }        // 直拿拍（主鏡頭）
-                else if tf.a == 0 && tf.b == -1 && tf.c == 1 && tf.d == 0 { orient = .left }
-                else if tf.a == -1 && tf.b == 0 && tf.c == 0 && tf.d == -1 { orient = .down }
-                else { orient = .up }
-                img = img.oriented(orient)
-                img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
-                let long = max(img.extent.width, img.extent.height)
-                if long > CGFloat(fr.maxSide) { let k = CGFloat(fr.maxSide) / long; img = img.transformed(by: CGAffineTransform(scaleX: k, y: k)) }
+                let img = Self.upright(pb, fr)
                 guard let data = ABAIImageCore.context.jpegRepresentation(of: img, colorSpace: ABAIImageCore.sRGB,
                         options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.95]) else { call.reject("轉不出畫面"); return }
                 let out = ABAIImageCore.newFileURL(ext: "jpg")
@@ -609,6 +603,135 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                 catch { call.reject(error.localizedDescription) }
             }
         }
+    }
+
+    /// 轉正（手機直拍的影片畫面本身是橫的，靠 preferredTransform 轉）、長邊不超過 maxSide
+    private static func upright(_ pb: CVPixelBuffer, _ fr: FrameReader) -> CIImage {
+        let tf = fr.track.preferredTransform
+        let orient: CGImagePropertyOrientation
+        if tf.a == 0 && tf.b == 1 && tf.c == -1 && tf.d == 0 { orient = .right }        // 直拿拍（主鏡頭）
+        else if tf.a == 0 && tf.b == -1 && tf.c == 1 && tf.d == 0 { orient = .left }
+        else if tf.a == -1 && tf.b == 0 && tf.c == 0 && tf.d == -1 { orient = .down }
+        else { orient = .up }
+        var img = CIImage(cvPixelBuffer: pb).oriented(orient)
+        img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
+        let long = max(img.extent.width, img.extent.height)
+        if long > CGFloat(fr.maxSide) { let k = CGFloat(fr.maxSide) / long; img = img.transformed(by: CGAffineTransform(scaleX: k, y: k)) }
+        return img
+    }
+
+    /// 導入影片時馬上要顯示的第一格（也是濾鏡、特效縮圖的來源）。只解一格，不必等播放器建好；一次最多同時解兩支
+    private let firstQueue: OperationQueue = { let q = OperationQueue(); q.maxConcurrentOperationCount = 2; q.qualityOfService = .userInitiated; return q }()
+    @objc func firstFrame(_ call: CAPPluginCall) {
+        guard let url = ABAIImageCore.fileURL(from: call.getString("path") ?? ""), FileManager.default.fileExists(atPath: url.path) else { call.reject("找不到影片檔"); return }
+        let maxSide = max(64, min(4096, call.getInt("maxSide") ?? 1440))
+        firstQueue.addOperation {
+            autoreleasepool {
+                let asset = AVURLAsset(url: url)
+                guard let track = asset.tracks(withMediaType: .video).first else { call.reject("沒有畫面軌"); return }
+                let fr = FrameReader(asset: asset, track: track, maxSide: maxSide)
+                defer { fr.reader?.cancelReading() }
+                guard fr.restart(at: .zero), let pb = fr.next.flatMap({ CMSampleBufferGetImageBuffer($0) }) else { call.reject("讀不到第一格"); return }
+                guard let data = ABAIImageCore.context.jpegRepresentation(of: Self.upright(pb, fr), colorSpace: ABAIImageCore.sRGB,
+                        options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.92]) else { call.reject("轉不出畫面"); return }
+                let out = ABAIImageCore.newFileURL(ext: "jpg"), size = track.naturalSize.applying(track.preferredTransform)
+                do { try data.write(to: out); call.resolve(["path": out.path, "videoWidth": Int(abs(size.width).rounded()), "videoHeight": Int(abs(size.height).rounded())]) }
+                catch { call.reject(error.localizedDescription) }
+            }
+        }
+    }
+
+    // MARK: 編輯時影片的聲音
+    /* 畫面上的 <video> 一律靜音，聲音由這裡播同一個檔案的聲音軌，跟著網頁回報的時間走（12/25）。
+       ① iPhone 規定有聲音的 <video> 同時只能播一支，其他會被系統按暫停；
+       ② 改用網頁的 <audio> 也不行：它跟畫面在同一個程序裡，開始播、跳回開頭時會把畫面卡住 0.2～0.4 秒（實測）。
+       播放器只碰聲音軌（不解畫面），全部在主執行緒上操作；讀檔、開聲音通道在背景做 */
+    private final class PreviewSound {
+        let player: AVPlayer, length: Double
+        var want = false, time = 0.0, at = 0.0      // 網頁最後回報：要不要播、影片在第幾秒、那時的系統時間
+        var watch: NSKeyValueObservation?
+        init(item: AVPlayerItem, length: Double) {
+            player = AVPlayer(playerItem: item); self.length = length
+            player.automaticallyWaitsToMinimizeStalling = false   // 指定「幾點幾分播到第幾秒」時一定要關掉，不然系統會丟例外
+            player.actionAtItemEnd = .pause
+            player.preventsDisplaySleepDuringVideoPlayback = false
+        }
+        /// 影片現在在第幾秒（從最後一次回報往後推；播到底就停在底）
+        func videoNow() -> Double { min(length, time + (want ? ProcessInfo.processInfo.systemUptime - at : 0)) }
+        func lead() -> Double { player.currentTime().seconds - videoNow() }
+        func follow() {
+            guard want else { if player.rate != 0 { player.pause() }; return }
+            guard let item = player.currentItem, item.status == .readyToPlay else { return }   // 還沒準備好：watch 會再叫一次
+            let now = videoNow()
+            if now + 0.12 >= min(length, item.duration.seconds) { player.pause(); return }        // 快到底了（或聲音比畫面短）：等影片轉回開頭再一起開始
+            if player.rate != 0 && abs(lead()) < 0.07 { return }                               // 已經對齊
+            /* 約好「0.12 秒之後，正好播到那時影片會在的地方」：不受開始播放的延遲影響 */
+            let host = CMTimeAdd(CMClockGetTime(CMClockGetHostTimeClock()), CMTime(seconds: 0.12, preferredTimescale: 90_000))
+            player.setRate(1, time: CMTime(seconds: now + 0.12, preferredTimescale: 90_000), atHostTime: host)
+        }
+        func close() { watch?.invalidate(); watch = nil; player.pause(); player.replaceCurrentItem(with: nil) }
+    }
+    private var sounds: [Int: PreviewSound] = [:]      // 只在主執行緒碰
+    private var nextSoundId = 1
+    private var soundWatch: Timer?, soundHeard = 0.0, soundBackground: NSObjectProtocol?
+    private let soundQueue = DispatchQueue(label: "abai.video.sound", qos: .userInitiated)
+
+    @objc func soundOpen(_ call: CAPPluginCall) {
+        guard let url = ABAIImageCore.fileURL(from: call.getString("path") ?? ""), FileManager.default.fileExists(atPath: url.path) else { call.reject("找不到影片檔"); return }
+        soundQueue.async {
+            let asset = AVURLAsset(url: url), comp = AVMutableComposition()
+            guard let track = asset.tracks(withMediaType: .audio).first, track.timeRange.duration.seconds > 0.05,
+                  let only = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid),
+                  (try? only.insertTimeRange(track.timeRange, of: track, at: track.timeRange.start)) != nil else { call.resolve(["id": 0]); return }   // 沒有聲音
+            /* 跟使用者正在聽的音樂一起出聲，不打斷它；也不會因此讓系統去中斷網頁裡的影片 */
+            let session = AVAudioSession.sharedInstance()
+            if session.category != .playback || !session.categoryOptions.contains(.mixWithOthers) { try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers]) }
+            try? session.setActive(true)
+            let length = asset.duration.seconds
+            DispatchQueue.main.async {
+                let s = PreviewSound(item: AVPlayerItem(asset: comp), length: length), id = self.nextSoundId; self.nextSoundId += 1
+                s.watch = s.player.currentItem?.observe(\.status, options: [.new]) { [weak s] _, _ in DispatchQueue.main.async { s?.follow() } }
+                self.sounds[id] = s; self.soundGuard()
+                call.resolve(["id": id])
+            }
+        }
+    }
+
+    /// 網頁每次播、停、跳、轉回開頭，以及播放中每一秒回報一次。ago＝那個時間是幾毫秒前量的
+    @objc func soundSync(_ call: CAPPluginCall) {
+        let id = call.getInt("id") ?? 0, time = call.getDouble("time") ?? 0, playing = call.getBool("playing") ?? false
+        let sent = call.getDouble("sent") ?? 0, ago = sent > 0 ? max(0, min(0.5, Date().timeIntervalSince1970 - sent / 1000)) : 0
+        DispatchQueue.main.async {
+            let now = ProcessInfo.processInfo.systemUptime; self.soundHeard = now
+            guard let s = self.sounds[id] else { call.resolve(); return }
+            s.want = playing && UIApplication.shared.applicationState != .background; s.time = max(0, time); s.at = now - ago; s.follow()
+            call.resolve()
+        }
+    }
+
+    @objc func soundClose(_ call: CAPPluginCall) {
+        let id = call.getInt("id") ?? 0
+        DispatchQueue.main.async { self.sounds.removeValue(forKey: id)?.close(); self.soundGuard(); call.resolve() }
+    }
+
+    @objc func soundState(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { call.resolve(["items": self.sounds.sorted { $0.key < $1.key }.map { ["id": $0.key, "playing": $0.value.player.rate != 0, "drift": $0.value.lead()] }]) }
+    }
+
+    /// 網頁超過 2.5 秒沒有回報（重新載入、被系統收掉）、或 App 進了背景：聲音一律停，不會自己一直播
+    private func soundGuard() {
+        if sounds.isEmpty {
+            soundWatch?.invalidate(); soundWatch = nil
+            if let o = soundBackground { NotificationCenter.default.removeObserver(o); soundBackground = nil }
+            return
+        }
+        guard soundWatch == nil else { return }
+        soundHeard = ProcessInfo.processInfo.systemUptime
+        let hush: () -> Void = { [weak self] in self?.sounds.values.forEach { $0.want = false; $0.follow() } }
+        soundWatch = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            if let self, ProcessInfo.processInfo.systemUptime - self.soundHeard > 2.5 { hush() }
+        }
+        soundBackground = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in hush() }
     }
 
     @objc func frameClose(_ call: CAPPluginCall) {

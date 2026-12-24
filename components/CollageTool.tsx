@@ -2347,7 +2347,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /** 現在當底的那一段影片（沒有影片就是 null）。換底、離開時要收掉。 */
   const baseVidRef = useRef<HTMLVideoElement | null>(null);
 
-  const addMediaFilesRef = useRef<(files: File[]) => void>(() => {});
+  const addMediaFilesRef = useRef<(files: File[], after?: Promise<boolean>) => Promise<void>>(async () => {});
   const [importBusy, setImportBusy] = useState(Boolean(initialFile));
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>, template?: CollageTemplate) => {
     /* 先把元素抓起來再 await —— 這支現在是非同步的，等解碼回來之後
@@ -2436,19 +2436,27 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       setBaseSelected(false);
       setSelectedTarget(null);
     };
-    /* 底放好之後，剩下的影片（或底是影片時剩下的全部）加成浮動物件 */
-    // 等底那一輪 render 完（版面尺寸換好）再加，物件才會放在新底的正中間
-    const addExtras = () => { if (extraVideos.length) setTimeout(() => { if (epoch === photoImportEpoch.current) addMediaFilesRef.current(extraVideos); }, 150); };
+    /* 剩下的影片（或底是影片時剩下的全部）加成浮動物件：跟底同時開始讀（不排隊），等底那一輪畫好
+       （版面尺寸換好）才放上去，物件才會在新底的正中間。這支函式等它們都放好才算導入完，
+       「讀取中」才收掉 —— 12/25 使用者：以前底是影片時根本沒有等，一收掉就是一片黑 */
+    let baseSettled!: (ok: boolean) => void; const baseReady = new Promise<boolean>(r => { baseSettled = r; });
+    const extras = extraVideos.length ? addMediaFilesRef.current(extraVideos, baseReady).catch(() => {}) : Promise.resolve();
+    const addExtras = async (base: any) => {
+      const t0 = performance.now(), frame = () => new Promise<void>(r => requestAnimationFrame(() => r()));
+      while (imageStateRef.current?.img !== base && performance.now() - t0 < 600) await frame();
+      await frame(); baseSettled(epoch === photoImportEpoch.current); await extras;
+    };
     if (baseIsVideo) {
-      loadVideoEl(url)
-        .then(v => {
-          enablePreviewAudio(v, url);   // 編輯時聽得到這段影片的聲音（App 裡）
-          place(v, v.videoWidth, v.videoHeight); addExtras();
-          /* 第一格烤成小圖：編輯面板的濾鏡／特效卡片拿它畫縮圖（影片網址畫不出卡片） */
-          void videoPoster(url).then(poster => { if (poster) setBaseVidPoster({ img: v, poster, src: url }); });
-        })
-        .catch(() => alert('這段影片讀不進來，換一個格式試試（MP4 最穩）'));
       inputEl.value = '';
+      let v: HTMLVideoElement;
+      try { v = await loadVideoEl(url); }
+      catch { baseSettled(false); alert('這段影片讀不進來，換一個格式試試（MP4 最穩）'); return; }
+      if (epoch !== photoImportEpoch.current) { baseSettled(false); releaseVideoEl(v); return; }
+      enablePreviewAudio(v, url);   // 編輯時聽得到這段影片的聲音（App 裡）
+      place(v, v.videoWidth, v.videoHeight);
+      /* 第一格：編輯面板的濾鏡／特效卡片拿它畫縮圖（影片網址畫不出卡片） */
+      void videoPoster(url).then(poster => { if (poster) setBaseVidPoster({ img: v, poster, src: url }); });
+      await addExtras(v);
       return;
     }
     try {
@@ -2459,14 +2467,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         decodedRegionPhotos.current.set(src, t.img);
         return { src, width: t.ow, height: t.oh };
       })));
-      if (epoch !== photoImportEpoch.current) return;
+      if (epoch !== photoImportEpoch.current) { baseSettled(false); return; }
       const region: PhotoRegion = { photos, arrangement: 'grid', templateIndex: 0, multi: photos.length > 1, landscape: photos[0].width > photos[0].height };
       setPhotoRegion(template ? changePhotoTemplate(region, template.count, template.layout) : region);
       (setRegionAll(false),setSelectedRegionPhoto(null));
       const img = decodedRegionPhotos.current.get(url)!;
       place(img, photos[0].width, photos[0].height, Boolean(template) || photos.length > 1);
-      addExtras();
+      await addExtras(img);
     } catch (error) {
+      baseSettled(false);
       console.error('Creative photo region import failed', error);
       alert('圖片讀取失敗，請重新選擇圖片');
     }
@@ -2794,8 +2803,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
    * 把一個檔案（圖片或影片）加成一顆物件。
    * idx：這是這一批裡的第幾個 —— 相簿多選時每一顆往右下錯開一點，
    * 不然全部疊在正中央，看起來像只加進來一個。
+   * after：輪到它才放（前一顆放好、底也放好）—— 讀取是同時進行的，但疊放順序一定照使用者選的順序；
+   * 等到的是 false 就不放了（底讀不進來、或又換了別的照片）。
    */
-  const addMediaObject = useCallback((f: File, idx = 0) => {
+  const addMediaObject = useCallback(async (f: File, idx = 0, after: Promise<boolean> = Promise.resolve(true)): Promise<boolean> => {
     const url = ownUrl(f);
     const place = (src: HTMLImageElement | HTMLVideoElement, w0: number, h0: number, poster?: string) => {
       const offs2 = getLayoutOffsetsRef.current?.();
@@ -2821,32 +2832,36 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       setColorPickerTarget(null); setActiveTab('objedit');   // 匯入完直接進編輯頁，跟新增文字一致
     };
     if (isVideoFile(f)) {
-      loadVideoEl(url).then(v => {
-        bornVidsRef.current.add(v);
-        enablePreviewAudio(v, url);   // 編輯時聽得到這段影片的聲音（App 裡）
-        /* 第一格烤成一張小圖當卡片牆的來源。長邊 512 綽綽有餘（卡片本身才 64px）。
-           存成 blob 網址而不是 data 網址：data 網址是一條四萬字的字串，
-           它會被塞進物件的指紋、快取鑰匙與歷史紀錄裡，每一次都要整條比一遍。 */
-        const done = (poster: string) => place(v, v.videoWidth, v.videoHeight, poster || url);
-        /* 第一格交給 videoPoster（另開一個影片元素跳到開頭、等畫面真的解出來才畫）。
-           最多等 1.5 秒就先放進畫面；縮圖晚到的話，編輯面板會用同一份結果補上。 */
-        void Promise.race([videoPoster(url), new Promise<undefined>(r => setTimeout(() => r(undefined), 1500))])
-          .then(p => done(p || ''));
-      }).catch(() => alert('這段影片讀不進來，換一個格式試試（MP4 最穩）'));
-      return;
+      let v: HTMLVideoElement;
+      try { v = await loadVideoEl(url); }
+      catch { if (await after) alert('這段影片讀不進來，換一個格式試試（MP4 最穩）'); return after; }
+      /* 卡片牆的縮圖＝影片第一格。App 裡這時早就好了（loadVideoEl 用的是同一張）；
+         其他情況最多等 0.3 秒就先放進畫面，晚到的話編輯面板會用同一份結果補上。
+         存成 blob 網址而不是 data 網址：data 網址是一條四萬字的字串，
+         它會被塞進物件的指紋、快取鑰匙與歷史紀錄裡，每一次都要整條比一遍。 */
+      const poster = await Promise.race([videoPoster(url), new Promise<undefined>(r => setTimeout(() => r(undefined), 300))]);
+      if (!await after) { releaseVideoEl(v); return false; }
+      bornVidsRef.current.add(v);
+      enablePreviewAudio(v, url);   // 編輯時聽得到這段影片的聲音（App 裡）
+      place(v, v.videoWidth, v.videoHeight, poster || url);
+      return true;
     }
     // 只做成品用得到的解析度（見 utils/photoTiers）；物件被放大、存檔時會自動換成更清楚的
-    void openTiered(url, f.type, TIER_OBJECT_START).then(t => place(t.img, t.ow, t.oh)).catch(() => {});
+    const t = await openTiered(url, f.type, TIER_OBJECT_START).catch(() => null);
+    if (!await after) return false;
+    if (t) place(t.img, t.ow, t.oh);
+    return true;
   }, []);
 
   /** 一次把一批檔案加成物件（相簿多選）。順序照使用者選的順序。
       RAW／HEIC 先解碼再加，不然加進來會是一個載不出來的空物件。 */
-  const addMediaFiles = useCallback((files: File[]) => {
+  const addMediaFiles = useCallback(async (files: File[], after?: Promise<boolean>) => {
     /* 照片與影片都收（順序照使用者選的）。RAW／HEIC 先解碼；影片原樣放行。 */
     if (!files.length) return;
-    normalizeImageFiles(files)
-      .then(list => list.forEach((f, i) => addMediaObject(f, i)))
-      .catch(() => files.forEach((f, i) => addMediaObject(f, i)));
+    const list = await normalizeImageFiles(files).catch(() => files);
+    let turn = after ?? Promise.resolve(true);
+    list.forEach((f, i) => { turn = addMediaObject(f, i, turn); });
+    await turn;
   }, [addMediaObject]);
   addMediaFilesRef.current = addMediaFiles;
 
@@ -6605,6 +6620,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /** 上一次「縮放／版面變了」時正式畫的那一版：只有鏡頭變就不用再畫 */
   const camDrawnRef = useRef<{ baseCss: unknown; canvas: HTMLCanvasElement; scale: number } | null>(null);
 
+  /** 影片播放中的畫布倍率：剛好對上螢幕的實際像素（見下面影片那支迴圈的說明） */
+  const playScale = () => Math.min(previewScaleRef.current, Math.max(0.25, deviceScaleRef.current * 1.02));
   const renderCanvas = useCallback(() => {
     if (!canvasRef.current || !imageState || imageExportInProgress.current) return;
     if (performance.now() < motionTransitionUntilRef.current) return;
@@ -6621,7 +6638,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 拖「全部照片」的滑桿時，整體效果那層蓋在主畫布上，而且手停下來的正式重畫已經排好（globalSettle）：
        這時 React 剛好重新整理而整張重拼一次，畫在看不到的底下、又會被那次正式重畫蓋掉 —— 只是讓拖動中某一格卡一下。跳過 */
     const coveredByGlobal = !!globalOverlay.current && !!globalSettle.current;
-    if (!alreadyDrawn && !animationOwnsPaintRef.current && !coveredByGlobal) renderToCanvas(canvasRef.current, previewScaleRef.current);
+    /* 影片播放中，按任何按鈕（刪除、複製、換層…）引起的重畫也用播放時的倍率：以前這裡用靜止的大倍率畫一次，
+       下一格影片那支迴圈又縮回來 —— 畫布和每支影片的那一格都重開兩次，按下去就慢半拍（12/25 使用者） */
+    const playing = allVideosRef.current().some(v => !v.paused);
+    if (!alreadyDrawn && !animationOwnsPaintRef.current && !coveredByGlobal) renderToCanvas(canvasRef.current, playing ? playScale() : previewScaleRef.current);
     if (afterPaintRef.current.length) afterPaintRef.current = afterPaintRef.current.filter(fn => { try { return !fn(); } catch { return false; } });
     if (chromeHoldRef.current) {
       chromeHoldRef.current = false;
@@ -7531,7 +7551,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
          所以影片一播放畫布就只剩工作尺寸的 0.55 倍，手機上大約只有螢幕實際像素的一半，
          影片看起來就糊糊的。改成「剛好對上螢幕的裝置像素」：每個螢幕像素都有自己的
          畫布像素（最清楚的程度），只是不做靜止畫面那 1.35 倍的抗鋸齒超取樣。 */
-      const liveScale = Math.min(previewScaleRef.current, Math.max(0.25, deviceScaleRef.current * 1.02));
+      const liveScale = playScale();
       try { renderToCanvasRef.current(cv, liveScale); }
       catch (err) { console.error('影片預覽影格畫不出來', err); }
     };
@@ -7612,7 +7632,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /* 編輯時的影片聲音：只有畫面上真的在用的影片出聲（刪掉的物件、換掉的底在復原紀錄裡留著元件，要靜音；復原回來再出聲） */
   useEffect(() => {
     const inUse = new Set<any>([imageState?.img, ...objects.map(o => o.img)]);
-    for (const v of bornVidsRef.current) setPreviewAudioActive(v, inUse.has(v));
+    for (const v of bornVidsRef.current) { const on = inUse.has(v); setPreviewAudioActive(v, on); if (!on) pauseVideos([v]); }   // 沒在用的也不要在背後一直解碼；復原回來時上面那支迴圈會再播
     if (isVideoEl(imageState?.img)) setPreviewAudioActive(imageState!.img as HTMLVideoElement, true);
   }, [objects, imageState]);
   /* 存好那一頁：成品影片自己有聲音，編輯畫面的影片先靜音（不然兩個聲音疊在一起）；回到編輯再打開 */
