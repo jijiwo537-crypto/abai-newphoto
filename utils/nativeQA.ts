@@ -641,9 +641,16 @@ async function scenarioDraftCheck() {
  * 多輪（例如 pro-3）＝壓力測試：同一套重複做，比較每一輪開始時的記憶體，看有沒有越用越吃記憶體。
  * 最後一行 ABAIQA-SUMMARY 是給 Mac 上 ABAI專業測試.command 讀的完整結果。 */
 interface ProResult { round: number; id: string; name: string; ok: boolean; skipped?: boolean; crash?: boolean; sec?: number; minMB?: number; canvasMB?: number; canvasAfterMB?: number; detail: string }
-interface ProState { run: string; rounds: number; idx: number; current: { id: string; name: string; round: number; at: number; minMB?: number } | null; results: ProResult[]; roundMem: Record<number, number | string>; startMB?: number | string }
+interface ProState { run: string; rounds: number; idx: number; current: { id: string; name: string; round: number; at: number; minMB?: number } | null; results: ProResult[]; roundMem: Record<number, number | string>; startMB?: number | string; projects?: string[] | null; began?: number }
 const PRO_KEY = 'abaiqa:pro';
 const R29_KEY = 'abaiQA-r29';
+/** 手機上現在的專案（kind:id，要時間就加 @時間）。任何一邊讀不到就回 null（不知道就不刪） */
+const projectIds = async (withTime = false): Promise<string[] | null> => {
+  try {
+    const a = await (await import('./toolDraft')).listEditableProjects(), b = await (await import('./collageDraft')).listLayoutProjects();
+    return [...a.map(p => ({ k: 'editable:' + p.id, at: p.at })), ...b.map((p: any) => ({ k: 'layout:' + p.id, at: Number(p.at ?? p.savedAt) }))].map(p => withTime ? `${p.k}@${p.at}` : p.k);
+  } catch { return null; }
+};
 const proLoad = (): ProState | null => { try { return JSON.parse(localStorage.getItem(PRO_KEY) || 'null'); } catch { return null; } };
 const proSave = (s: ProState) => { try { localStorage.setItem(PRO_KEY, JSON.stringify(s)); } catch { /* 存不了就算了 */ } };
 
@@ -767,8 +774,15 @@ async function scenarioPro(run: string) {
   }
   if (!/qa(Backup|Restore)UserData/.test(run)) {
     for (let k = 0; k < 8 && typeof (window as any).__abaiQAResume !== 'function'; k++) await sleep(500);
+    if (typeof (window as any).__abaiQAResume === 'function' && !r29 && proLoad()?.run !== run) {
+      /* 12/24：手機上有一份還沒存的編輯，不是這一輪測試留下的 → 可能是使用者的。以前會「接回再存」，那次專案滿 18 個存不進去、
+         測試又照跑，最後用「不儲存」離開，把使用者的草稿清掉了。現在什麼都不按、整輪不跑，留給使用者自己決定 */
+      const why = '手機上有一份還沒存的編輯（不是測試留下的）：整輪沒有跑，也沒有動它。請先在 App 裡存好或放棄，再重跑';
+      log(`ABAIQA-SUMMARY ${JSON.stringify({ scenario: 'pro', run, rounds, total: 1, failed: 1, crashes: 0, results: [{ round: 1, id: 'unsavedEdit', name: '開跑前檢查：手機上沒有未存的編輯', ok: false, sec: 0, detail: why }] })}`);
+      log(`❌ ${why}`); note('專業測試結束：手機上有未存的編輯，沒有跑'); return;
+    }
     if (typeof (window as any).__abaiQAResume === 'function') {
-      log('⚠ 開場跳出「要繼續上次的編輯嗎？」：選繼續編輯，再存成草稿退回首頁（不刪任何東西）');
+      log('⚠ 開場跳出「要繼續上次的編輯嗎？」（這一輪測試自己留下的）：選繼續編輯，再存成草稿退回首頁');
       (window as any).__abaiQAResume(); await sleep(4000);
       (window as any).__abaiQAExitAnswer = 'save'; try { await backHome(); } catch { /* 回不去也照跑，該項會自己報錯 */ }
       (window as any).__abaiQAExitAnswer = 'discard'; await sleep(1000);
@@ -781,7 +795,7 @@ async function scenarioPro(run: string) {
   NAT_MODE = natRun ? '1' : '0'; natRestore(); log(natRun ? '（這一輪原生路線全部打開）' : '（這一輪用網頁畫法）');
   let st = proLoad();
   if (!st || st.run !== run) {
-    st = { run, rounds, idx: 0, current: null, results: [], roundMem: {}, startMB: await memMB() };
+    st = { run, rounds, idx: 0, current: null, results: [], roundMem: {}, startMB: await memMB(), projects: await projectIds(), began: Date.now() };
     note(`開始，共 ${rounds} 輪；可用記憶體 ${st.startMB}MB`);
   } else if (st.current && st.current.id === 'webKillReload' && r29) {
     /* R29 後半：這次重新載入是測項自己要求的，不算閃退，改成驗收重載後的狀態 */
@@ -6075,6 +6089,14 @@ async function scenarioPro(run: string) {
     st.current = null; proSave(st);
     note(`${r.skipped ? '⏭' : r.ok ? '✅' : '❌'} ${step.name}（第 ${round} 輪）　${res.sec} 秒；網頁畫布最高 ${res.canvasMB}MB、回主頁後還佔 ${res.canvasAfterMB}MB${leak}；GPU 貼圖最高 ${gpuPeak}MB、回主頁後還佔 ${gpuAfter}MB${gpuPeakTop ? `（最高時吃最多的：${gpuPeakTop}）` : ''}；App 程序可用記憶體最低 ${res.minMB ?? '?'}MB；${res.detail}`);
     for (const x of r.extra || []) note(`${x.ok ? '✅' : '❌'} ${x.name}（第 ${round} 輪）　${x.detail}`);
+  }
+  /* 12/24：測試存出來的專案以前一直留著，把使用者 18 個專案的名額佔滿。收尾只刪「開跑前沒有、開跑後才出現」的 */
+  if (st.projects && st.began) {
+    const now = await projectIds(true), mine = (now ?? []).filter(k => !st!.projects!.includes(k.split('@')[0]) && Number(k.split('@')[1]) >= st!.began!);
+    let gone = 0;
+    for (const k of mine) { const [kind, id] = k.split('@')[0].split(/:(.*)/s);
+      try { if (kind === 'layout') await (await import('./collageDraft')).deleteLayoutProject(id); else await (await import('./toolDraft')).removeEditableProject(id); gone++; } catch { /* 刪不掉就留著，下面會寫出來 */ } }
+    note(`測試存出來的專案：${mine.length} 個，已收掉 ${gone} 個；原本的 ${st.projects.length} 個沒有動`);
   }
   const endMB = await memMB();
   const bad = st.results.filter(x => !x.ok), crashes = st.results.filter(x => x.crash);
