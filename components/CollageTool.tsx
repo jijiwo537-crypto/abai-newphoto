@@ -7784,6 +7784,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
      現在：整張（底色＋照片＋上層圖）在原生同一個圖層裡，只移動那一層（跟兩指縮放同一套）→ 不可能錯開；網頁那層在過場中不顯示。
      進：上層圖本來就由原生顯示，直接移過去，到定位才換回網頁開始播。
      出：進來時那張上層圖還能用就直接換上；內容改過（或剛編輯完馬上切頁）就先停在原位拍一張，拍好才一起動 */
+  /* 右下角「隨機圖案」按鈕：進出動畫頁時跟照片同一刻、同一條曲線移動。
+     12/24 真螢幕錄影：離開時按鈕一切頁就往下滑，照片要先等上層圖備好，晚 0.16 秒才動 → 按鈕先壓在照片上、再滑開，看起來閃一下 */
+  const shuffleRef = useRef<HTMLDivElement | null>(null);
+  const liftShuffle = (up: boolean, ease: string, why: string) => {
+    const el = shuffleRef.current, to = `translateY(${up ? -76 : 0}px)`; if (!el || el.style.transform === to) return;
+    el.style.transition = `transform 420ms ${ease}, opacity 220ms ease-out`; el.style.transform = to;
+    { const g = globalThis as any; (g.__abaiLifts ||= []).push(`${up ? '進' : '出'}：${why}`); }
+  };
   const slideOnePiece = (entering: boolean): boolean => {
     const L = nativeLayerRef.current, cv = canvasRef.current, frame = motionFrameRef.current, first = motionStartRectRef.current;
     if (simple || !creativeSoloRef.current || !L?.canSlide || !cv || !frame || !first || !(first.width > 0) || !(first.height > 0)) return false;
@@ -7803,7 +7811,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const chrome = chromeRef.current; if (chrome) chrome.style.visibility = 'hidden';   // 空格按鈕、輔助線：到定位才出現（不然它先跳到終點）
     motionTransitionUntilRef.current = 0;   // 這一次要真的畫（照新版面），之後到定位前都不重畫
     forceFullPreviewRef.current = true;
-    const done = L.slide({ l: first.left, t: first.top, w: first.width, h: first.height }, 420, [0.42, 0, 0.58, 1], () => renderToCanvasRef.current(cv, previewScaleRef.current));
+    const done = L.slide({ l: first.left, t: first.top, w: first.width, h: first.height }, 420, [0.42, 0, 0.58, 1], () => renderToCanvasRef.current(cv, previewScaleRef.current), () => { if (slideRef.current === token) liftShuffle(entering, 'cubic-bezier(0.42, 0, 0.58, 1)', '一起'); });
     forceFullPreviewRef.current = false;
     motionTransitionUntilRef.current = performance.now() + 2400; setMotionTransitioning(true);
     const unpin = () => { L.pinned = false; frame.style.transform = ''; };
@@ -7820,6 +7828,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     void done.then(why => {
       { const g = globalThis as any; (g.__abaiSlides ||= []).push(`${entering ? '進' : '出'}${ready ? '' : '（先拍）'}${why ? '：' + why : ''}`); }
       if (slideRef.current !== token) return;
+      liftShuffle(entering, 'cubic-bezier(0.42, 0, 0.58, 1)', '補');
       slideRef.current = 0; motionTransitionUntilRef.current = 0; setMotionTransitioning(false);
       motionFrameAnimationRef.current?.cancel(); if (chromeRef.current) chromeRef.current.style.visibility = '';
       if (canvasRef.current) renderToCanvasRef.current(canvasRef.current, previewScaleRef.current);
@@ -7844,6 +7853,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (!entering) { motionClockRef.current = 0; animRef.current = null; }
     alignFrame();   // 先對好新版面的位置再量終點，到定位後才不會又移一下
     if (slideOnePiece(entering)) return;
+    liftShuffle(entering, MOTION_EASE, '網頁');
     dropEnterMix();
     const was = !entering && canvasRef.current ? canvasCopy(canvasRef.current) : null;
     // FLIP 過渡一開始一定要是完整的場景，不能是 viewport 的圖塊
@@ -9890,14 +9900,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         {/* 簡易拼圖沒有圖案：不放「隨機圖案」 */}
         {imageState && !simple && (
           <div
+            ref={el => { shuffleRef.current = el; if (el && !el.style.transform) el.style.transform = `translateY(${activeTabRef.current === 'motion' ? -76 : 0}px)`; }}
             className="absolute right-2 z-[60]"
             /* 動畫頁時往上讓開播放列，並跟著圖片一起平滑移動。
                鍵盤叫出來時整顆淡掉（打字時不需要它，而且會擋到）。 */
             style={{
-              bottom: motionUiOn ? 76 : 0,
+              bottom: 0,
               opacity: kbInset ? 0 : 1,
               pointerEvents: kbInset ? 'none' : undefined,
-              transition: `bottom 420ms ${MOTION_EASE}, opacity 220ms ease-out`,
+              transition: 'opacity 220ms ease-out',
             }}
             onPointerDown={(e) => e.stopPropagation()}
           >

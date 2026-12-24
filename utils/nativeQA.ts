@@ -1714,7 +1714,7 @@ async function scenarioPro(run: string) {
   /* 12/24：真螢幕模式（測項清單帶 realScreen）：系統錄影整輪開著，截圖從錄到的最新一格裁出來＝手機真正顯示的像素。
      系統快照拍網頁那層會變糊、差 1 個像素，連對齊好的對照線都糊。錄影會拖慢畫面，所以這個模式下跟手只記錄，流暢度另外一輪（不開錄影）判定 */
   const realScreen = () => !!(window as any).__abaiReal;
-  /** Mac 接線錄影（測項清單帶 hostRec）：手機不用按任何東西；閃爍、清晰度、位置由 Mac 看影片判定，App 裡的快照數字只當參考 */
+  /** Mac 接線截真螢幕（測項清單帶 hostRec）：手機不用按任何東西；清晰度、位置由 Mac 看真螢幕判定，App 裡的快照數字只當參考。閃一下抓不到（要錄影） */
   const hostRec = () => !!(window as any).__abaiHostRec;
   let hdReal = true;
   const hdGrab = async (key: string, r: { left: number; top: number; width: number; height: number }) => {
@@ -1734,7 +1734,7 @@ async function scenarioPro(run: string) {
          網頁跟原生是兩個繪圖引擎，容許 85～120%（Mac 上用真的 WebKit 比，最多 116%）；放大看時網頁是把工作圖放大，兩邊放大的插值不同，清晰度只記錄、位移照判 */
       const web = /網頁 vs 原生/.test(label), big = web && /放大|[\d.]+ 倍/.test(label), lo = web ? 0.85 : 0.9, hi = web ? 1.2 : 1.11;
       const good = !moved && (big || (s.ratio >= lo && s.ratio <= hi));
-      if (hostRec()) { lines.push(`（清晰度、位置由 Mac 看真螢幕判定：${name}；系統快照 ${Math.round(s.ratio * 100)}%${at.replace('✗ ', '')}，只供參考）`); return true; }
+      if (hostRec() && !name.includes('-stop')) { lines.push(`（清晰度、位置由 Mac 看真螢幕判定：${name}；系統快照 ${Math.round(s.ratio * 100)}%${at.replace('✗ ', '')}，只供參考）`); return true; }
       lines.push(`${good ? '✓' : '✗'} ${web ? '網頁跟原生' : '按著跟放手'}一樣清楚、位置一樣（${label}）：${web ? '網頁是原生' : '按著是放手'}的 ${Math.round(s.ratio * 100)}%（${big ? '放大看只記錄' : `要 ${Math.round(lo * 100)}～${Math.round(hi * 100)}%`}，比了 ${s.tiles} 塊，${hdReal ? '真螢幕' : '系統快照'}）${at}`);
       return good;
     } catch (e: any) { lines.push(`（清晰度 ${label}：比對失敗 ${String(e?.message ?? e)}）`); return true; }
@@ -2956,7 +2956,7 @@ async function scenarioPro(run: string) {
         const qr: any = await nativePlugin<any>('ABAIQA').catch(() => null);
         const real = await recBegin(qr), stills: any[] = []; let area = recArea(st), quiet: ((to: number) => void) | null = null;
         lines.push(`（真螢幕錄影：${real ? '開始' : '沒開成，這次只看網頁逐格'}）`); g.__abaiMotionRec = real;
-        g.__abaiSlides = []; await nApi?.gestureStat?.().catch(() => null);
+        g.__abaiSlides = []; g.__abaiLifts = []; await nApi?.gestureStat?.().catch(() => null);
         let restLook: Uint8ClampedArray | null = null;   // 第一次進動畫頁之前的樣子（靜止）
         const onePiece = (label: string, ms: number) => new Promise<void>(done => {
           const cv = st.querySelector('canvas') as HTMLCanvasElement, box = () => { const b = cv.getBoundingClientRect(); return [b.left, b.top, b.width]; };
@@ -3008,8 +3008,14 @@ async function scenarioPro(run: string) {
             if (!on && !real) lines.push('（沒有錄影）');
           };
           await judge(`${to === 'setting' ? '進' : '再進'}動畫頁`, mo); await sleep(1000);
+          g.__abaiSendLog = []; g.__abaiWheres = []; g.__abaiTabAt = performance.now();
+          for (const ms of [750, 1000, 1300, 1700, 2100]) window.setTimeout(() => { void qr?.overlayWhere?.().then((o: any) => g.__abaiWheres?.push(`${ms}ms ${o?.hidden ? '網頁' : '原生'} ${o?.overlay} 照片 ${o?.shown} 圖 ${o?.image}`)).catch(() => {}); }, ms);
           await judge(`動畫頁→${to}`, document.querySelector(`[data-creative-tab="${to}"]`) as HTMLElement); await sleep(1000);
+          { const log = (g.__abaiSendLog ?? []) as string[], T = performance.now(); g.__abaiSendLog = null;
+            lines.push(`（到位後送原生：${log.map(x => { const m = /^(\d+)(.*)$/.exec(x); return m ? `${Math.round(+m[1] - (g.__abaiTabAt ?? T))}ms${m[2]}` : x; }).slice(-14).join(' ')}；上層圖 ${(g.__abaiWheres ?? []).join(' | ')}）`); }
         }
+        { const lifts = (g.__abaiLifts ?? []) as string[], good = lifts.length === 4 && lifts.every(x => x.endsWith('一起')); if (!good) ok = false;
+          lines.push(`${good ? '✓' : '✗'} 右下角按鈕跟照片同一刻開始移動：${lifts.join('、') || '沒有動'}（四次都要是「一起」）`); }
         quiet?.(Date.now() - 80);
         if (real) { const v = await recEnd(qr, 'motion', { area, still: stills }), sp = (v?.spikes ?? []) as any[]; if (!v?.n || sp.length) ok = false;
           { const f = recFlashes(v); if (!f.ok) ok = false; lines.push(f.text); }
@@ -5936,9 +5942,9 @@ async function scenarioPro(run: string) {
     if ((window as any).__abaiHostRec) {
       const cover = document.createElement('div'); cover.style.cssText = 'position:fixed;inset:0;background:#ff00ff;z-index:2147483647';
       document.body.appendChild(cover); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-      const cal = Date.now(); await sleep(500); cover.remove(); await qr.recHost({ cal }); await sleep(300);
+      const cal = Date.now(); await sleep(4000); const to = Date.now(); cover.remove(); await qr.recHost({ cal, to }); await sleep(300);
     }
-    note(`錄螢幕：${(window as any).__abaiHostRec ? '由 Mac 從線上錄，手機不用按' : 'Mac 錄影模式沒開成'}`);
+    note(`錄螢幕：${(window as any).__abaiHostRec ? '改由 Mac 截真螢幕，手機不用按（閃一下抓不到）' : 'Mac 截圖模式沒開成'}`);
   } else if (realAsked || steps.slice(st.idx % steps.length).some(x => REC_ITEMS.test(x.id))) {
     note('要錄真正的螢幕：請在手機上按「錄製螢幕」（整輪只問這一次，最多等 2 分鐘）');
     const qr = await nativePlugin<any>('ABAIQA').catch(() => null);

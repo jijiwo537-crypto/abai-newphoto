@@ -2438,6 +2438,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         v.applyCompositor(from: v.shownCanvas, to: v.shownCanvas)
         if v.slideRun != nil { stat("slideRuns") }
         let id = s.id
+        notifyListeners("slideBegin", data: ["id": id])   // 真的開始滑了：網頁上要跟著走的按鈕這一刻才動
         /* 專業測試：走到一半時，系統動畫算出來的位置跟該在的位置差幾點 */
         DispatchQueue.main.asyncAfter(deadline: .now() + s.dur / 2) { [weak self] in
             guard let self = self, let w = self.slide, w.id == id, let v = self.view, let to = v.sceneRect, let f = v.shownCanvas, let p = v.layer.presentation() else { return }

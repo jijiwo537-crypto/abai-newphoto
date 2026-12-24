@@ -123,7 +123,22 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
     private var shotCount: Int { shotLock.lock(); defer { shotLock.unlock() }; return shots.count }
     /// 按下快門、還在等相機那條線接手的張數。12/24 實機連拍：名額以前等相機接手才扣，前一張還在準備時快門看起來仍然能按，按了卻被拒絕、少一張
     private var asked = 0
-    private var hasRoom: Bool { shotLock.lock(); defer { shotLock.unlock() }; return shots.count + asked < Self.maxShots }
+    private var hasRoom: Bool { shotLock.lock(); defer { shotLock.unlock() }; return shots.count + asked < Self.maxShots && asked == 0 && launching.isEmpty }
+    /// 已經交給系統、系統還沒開始曝光的那一張。12/24 實機：上一張還沒開始就再交一張，系統會默默丟掉、永遠不回覆（連按間隔 0.08 秒，5 張少 2 張）
+    private var launching = Set<Int64>()
+    private func setLaunching(_ id: Int64, _ on: Bool) { shotLock.lock(); if on { launching.insert(id) } else { launching.remove(id) }; shotLock.unlock(); tellReady() }
+    /// 在 sessionQueue 上等到系統真的能收下一張（上一張已經開始曝光、而且系統說可以拍）。按下去的這張不會丟，只會晚一點點；等的時候快門是暗的
+    private func waitTurn(_ seconds: Double = 5) -> Bool {
+        let end = CACurrentMediaTime() + seconds
+        while CACurrentMediaTime() < end {
+            shotLock.lock(); let clear = launching.isEmpty; shotLock.unlock()
+            var ok = clear && canShoot
+            if ok, #available(iOS 17.0, *) { ok = photoOutput.captureReadiness == .ready }
+            if ok { return true }
+            Thread.sleep(forTimeInterval: 0.004)
+        }
+        return false
+    }
     private func takeSlot() -> Bool { shotLock.lock(); defer { shotLock.unlock() }; guard shots.count + asked < Self.maxShots else { return false }; asked += 1; return true }
     /// 沒拍成：名額還回去、快門亮回來
     private func giveBack() { shotLock.lock(); asked -= 1; shotLock.unlock(); tellReady() }
@@ -132,7 +147,7 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
     private func waitForShots(_ seconds: Double = 4) { if shotCount > 0 { _ = exposing.wait(timeout: .now() + seconds) } }
     /// 這一張結束了（拍好、失敗、逾時）：只有第一個來收的拿得到，其他都回 nil
     private func close(_ id: Int64) -> Shot? {
-        shotLock.lock(); let taken = shots.removeValue(forKey: id); shotLock.unlock()
+        shotLock.lock(); let taken = shots.removeValue(forKey: id); launching.remove(id); shotLock.unlock()
         guard let mine = taken else { return nil }
         exposing.leave()
         endScreenFlash()
@@ -820,6 +835,9 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
 
     /// 不要快門聲：系統要播快門音效之前把它丟掉。
     /// （日本、韓國等地區法規強制快門聲的機型，系統還是會播，這是硬體層級的，沒辦法關）
+    /// 系統開始處理這一張了：可以送下一張
+    public func photoOutput(_ output: AVCapturePhotoOutput, willBeginCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings) { setLaunching(resolvedSettings.uniqueID, false) }
+
     public func photoOutput(_ output: AVCapturePhotoOutput, willCapturePhotoFor resolvedSettings: AVCaptureResolvedPhotoSettings) {
         AudioServicesDisposeSystemSoundID(1108)
     }
@@ -923,6 +941,10 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
             /* 小框構圖（線框）：不是拍完再從 1x 的照片裁一小塊（那樣解析度只剩幾分之一，照片和日期都會糊），
                而是拍的那一下讓鏡頭真的變焦到框的倍率 —— 到 3x 會自動換成長焦鏡頭，超過的部分系統用超解析變焦補。
                變焦那一瞬間觀景窗停在上一格，不會看到畫面跳；拍完再變回來 */
+            guard self.waitTurn() else {
+                if let lost = self.close(id) { StabilityPlugin.write("相機：等了 5 秒系統都不能拍下一張"); self.deliver(lost, error: ABAIImageCore.CoreError.unsupported("相機還沒準備好")) }
+                return
+            }
             if let want = call.getDouble("opticalZoom") { self.zoomForShot(mine, CGFloat(want)) }
             if screenFlash {
                 let lit = DispatchSemaphore(value: 0)
@@ -935,6 +957,7 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
                 if let lost = self.close(id) { self.deliver(lost, error: ABAIImageCore.CoreError.unsupported("相機還沒準備好")) }
                 return
             }
+            self.setLaunching(id, true)
             self.photoOutput.capturePhoto(with: settings, delegate: self)
         }
     }

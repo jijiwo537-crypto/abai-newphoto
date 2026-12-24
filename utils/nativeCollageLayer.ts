@@ -124,6 +124,7 @@ interface LayerApi {
   addListener(ev: 'drawError', cb: (d: { generation: number; error: string }) => void): Promise<{ remove(): void }>;
   addListener(ev: 'cam', cb: (d: { k: number; tx: number; ty: number }) => void): Promise<{ remove(): void }>;
   addListener(ev: 'fit', cb: (d: { ok: boolean; why: string }) => void): Promise<{ remove(): void }>;
+  addListener(ev: 'slideBegin', cb: (d: { id: number }) => void): Promise<{ remove(): void }>;
   addListener(ev: 'slideEnd', cb: (d: { id: number; why: string }) => void): Promise<{ remove(): void }>;
 }
 /** 進出動畫頁的過場：整張拼圖從 l/t/w/h 這個框（CSS 點）移到這一版的新位置，dur 毫秒，曲線同 cubic-bezier */
@@ -713,6 +714,7 @@ export class NativeCollageLayer {
          以前要等高解析度也好了才回報「畫好」，放手那次重畫一定等不到，網頁自己多畫一次照片＋再重畫一次（捏合重畫 3 次的來源） */
       void retain(api.addListener('fit', d => { if (this.shown) fitSetter?.(!!d.ok, String(d.why || '')); }));
       void retain(api.addListener('cam', d => { if (!this.shown) return; const g = globalThis as any; g.__abaiNativeCamN = (g.__abaiNativeCamN || 0) + 1; camSetter?.(d.k, d.tx, d.ty); }));
+      void retain(api.addListener('slideBegin', d => { if (d.id === this.slideId) { const f = this.slideBegun; this.slideBegun = null; f?.(); } }));
       void retain(api.addListener('slideEnd', d => { if (d.id === this.slideId) this.slideWait?.(String(d.why || '')); }));
       const placed = retain(api.addListener('placed', d => {
         if (!this.shown || !this.genPaths.has(d.generation)) return;
@@ -1291,14 +1293,15 @@ export class NativeCollageLayer {
   private pendingSlide: SlideMsg | null = null;
   private slideId = 0;
   private slideWait: ((why: string) => void) | null = null;
+  private slideBegun: (() => void) | null = null;
   get canSlide() {
     try { if (localStorage.getItem('abaiMotionOnePiece') === '0' || localStorage.getItem('abaiNativeGesture') === '0') return false; } catch { /* 無痕 */ }
     return this.isSolo && this.slideOk && !this.spatial && !!this.api?.overlayShow;
   }
   /** 從 from 這個框（現在螢幕上的位置）移到新版面。paint＝照新版面畫一次，新位置和過場在同一則訊息送出。
       原生到定位時完成（沒接到、收掉、逾時也會完成，附原因） */
-  slide(from: { l: number; t: number; w: number; h: number }, dur: number, c: [number, number, number, number], paint: () => void): Promise<string> {
-    const id = ++this.slideId;
+  slide(from: { l: number; t: number; w: number; h: number }, dur: number, c: [number, number, number, number], paint: () => void, begun?: () => void): Promise<string> {
+    const id = ++this.slideId; this.slideBegun = begun ?? null;
     this.pinned = false;
     this.slideWait?.('next');
     const done = new Promise<string>(resolve => {
