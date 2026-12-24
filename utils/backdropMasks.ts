@@ -371,6 +371,19 @@ class MaskGpu {
   if(this.lastSource===canvas){this.lastSource=null;this.lastStamp=null;this.inputWidth=this.inputHeight=0;}
   for(const [key,slot]of this.photoTextures)if(slot.source===canvas){this.gl.deleteTexture(slot.texture);this.photoTextures.delete(key);}
  }
+ /** 離開拼圖：貼圖和畫布全部縮到 1×1（實機量到留著 45～137MB），編譯好的程式留著，下次第一格一樣快 */
+ trim(){
+  const gl=this.gl;if(gl.isContextLost())return;
+  for(const slot of this.sources.values())if(slot.texture!==this.input)gl.deleteTexture(slot.texture);
+  if(this.under)gl.deleteTexture(this.under.texture);
+  for(const slot of this.photoTextures.values())gl.deleteTexture(slot.texture);
+  for(const t of this.batchTextures)gl.deleteTexture(t);
+  this.sources.clear();this.seen.clear();this.under=undefined;this.photoTextures.clear();this.batchTextures=[];this.batchWidth=this.batchHeight=0;
+  gl.activeTexture(gl.TEXTURE0);
+  for(const t of [this.input,this.first,this.second]){gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([0,0,0,255]));}
+  this.blurWidth=this.blurHeight=this.inputWidth=this.inputHeight=this.width=this.height=0;
+  this.lastSource=null;this.lastStamp=null;this.lastBlur='';this.activeSource=null;this.canvas.width=this.canvas.height=1;
+ }
  dispose(){this.sources.clear();this.under=undefined;this.photoTextures.clear();this.gl.getExtension('WEBGL_lose_context')?.loseContext();this.canvas.width=this.canvas.height=1;this.lastSource=null;this.lastStamp=null;}
 }
 /* 所有目標畫布共用一組 GPU 程式。
@@ -394,6 +407,8 @@ export const warmBackdropMasks=()=>{try{maskRenderer();}catch{}};
 export const backdropMaskDiagnostics={gpuFrames:0,cpuFrames:0,uploads:0,reuses:0,lastError:'',renderMs:0,compositeMs:0,uploadMs:0,/** 只搬一塊的次數 */regions:0,/** 測試用：一律整張 */whole:false};
 const featherSurfaces=new WeakMap<HTMLCanvasElement,HTMLCanvasElement>();
 export const disposeBackdropMasks=(canvas:HTMLCanvasElement)=>{renderers.shared?.release(canvas);for(const c of regionSurfaces.values())c.width=c.height=1;const native=nativeMaskSurface.get(canvas);if(native){native.width=native.height=1;nativeMaskSurface.delete(canvas);}const f=featherSurfaces.get(canvas);if(f)f.width=f.height=1;featherSurfaces.delete(canvas);};
+/** 整個拼圖工具關掉時叫：還在用的畫布下一次畫會自己重新上傳，畫面不變 */
+export const trimBackdropMasks=()=>{try{renderers.shared?.trim();}catch{}for(const c of regionSurfaces.values())c.width=c.height=1;};
 type MaskBounds = ReturnType<typeof maskPhysicalBounds>;
 const nativeMaskSurface = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
 const nativePhotoSurfaces = new WeakMap<HTMLImageElement, HTMLCanvasElement>();

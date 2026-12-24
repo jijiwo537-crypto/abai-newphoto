@@ -27,7 +27,7 @@ import { exportTiled, lastTiledFailure, TILE_MAX_SIDE, type InspectTiledOriginal
 import { frameBudgetOk, runMeasured } from '../utils/frameBudget';
 import { isMobileDevice, MOBILE_MAX_PIXELS } from '../utils/exportLimits';
 import { reframeBasePhoto } from '../utils/reframeBasePhoto';
-import {MASK_SHAPE_ITEMS,isBackdropMask,maskSampleReach,maskGeometry,maskDefaults,drawBackdropMask,drawBackdropMaskBatch,disposeBackdropMasks,type BackdropMaskLayer,type BackdropPhotoLayer} from '../utils/backdropMasks';
+import {MASK_SHAPE_ITEMS,isBackdropMask,maskSampleReach,maskGeometry,maskDefaults,drawBackdropMask,drawBackdropMaskBatch,disposeBackdropMasks,trimBackdropMasks,type BackdropMaskLayer,type BackdropPhotoLayer} from '../utils/backdropMasks';
 import {sliderHeld,SLIDER_RELEASE_EVENT} from '../utils/sliderTouch';
 import {BackdropMaskControls} from './BackdropMaskControls';
 import { previewViewport, type SceneWindow } from '../utils/previewViewport';
@@ -8434,7 +8434,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
      元件卸載後它們要等回收才會放，網頁程序不一定回收（實機回主頁後還留 11～47MB）。只動 <img>，影片不動 */
   useLayoutEffect(() => { reopenGridPreviews(); }, []);   // 12/13：上一個工具關掉時停用了卡片原圖，這次重新開放
   useEffect(() => () => {
-    forgetTiered(); releaseGridPreviewCaches(true);
+    forgetTiered(); releaseGridPreviewCaches(true); trimBackdropMasks();
     const drop = (im: unknown) => { if (im instanceof HTMLImageElement) im.removeAttribute('src'); };
     try { for (const im of decodedRegionPhotos.current.values()) drop(im); decodedRegionPhotos.current.clear(); } catch { /* 放不掉就算了 */ }
     try { for (const o of objectsRef.current) drop((o as any).img); } catch { /* 放不掉就算了 */ }

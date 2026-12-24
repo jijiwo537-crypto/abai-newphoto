@@ -1740,6 +1740,8 @@ async function scenarioPro(run: string) {
       return good;
     } catch (e: any) { lines.push(`（清晰度 ${label}：比對失敗 ${String(e?.message ?? e)}）`); return true; }
   };
+  /** 原生那一層現在在螢幕上真正的框 [左, 上, 寬, 高]（點）。兩指縮放由原生接手，網頁記的倍率放手才更新，量「放手有沒有跳」要看這個 */
+  const liveBox = async (): Promise<number[] | null> => { const q = await nativePlugin<any>('ABAIQA').catch(() => null), o = await q?.overlayWhere?.().catch(() => null), m = /^(-?[\d.]+),(-?[\d.]+) ([\d.]+)×([\d.]+)$/.exec(String(o?.live ?? '')); return m ? m.slice(1).map(v => +v / devicePixelRatio) : null; };
   const heldGrab = async (key: string, el: Element, stable = false) => {
     /* 12/8 晚：網頁程序當機時穩定性紀錄只看得到「選第 1 張」，不知道是測試的哪一步。每個截圖階段先記一筆（立刻送給原生） */
     stabilityCrumb(`測試階段：截圖 ${key.replace(/-\d+(?=-)/, '')}`, true);
@@ -4524,8 +4526,8 @@ async function scenarioPro(run: string) {
         const vk = () => +(g.__abaiViewT?.()?.k ?? 1);
         /* 12/24：兩指縮放現在由原生接手，網頁記的倍率放手才更新 → 改量「原生畫面真正的框」（像素），按著和放手後逐次比。
            spring：捏過頭（小於 1 倍、大於上限）放手本來就會彈回，只看最後停在哪、中間有沒有來回抖 */
-        const qa = await nativePlugin<any>('ABAIQA').catch(() => null), nat = await nativePlugin<any>('NativeCollageLayer').catch(() => null);
-        const box = async (): Promise<number[] | null> => { const o = await qa?.overlayWhere?.().catch(() => null), m = /^(-?[\d.]+),(-?[\d.]+) ([\d.]+)×([\d.]+)$/.exec(String(o?.live ?? '')); return m ? m.slice(1).map(v => +v / devicePixelRatio) : null; };
+        const nat = await nativePlugin<any>('NativeCollageLayer').catch(() => null);
+        const box = liveBox;
         const home = await box(); if (!home) return { ok: false, detail: '讀不到原生畫面的位置' };
         const pinchCase = async (label: string, from: number, to: number, hold = 0, spring = false) => {
           pe('pointerdown', 31, cx - from, cy); await raf(); pe('pointerdown', 32, cx + from, cy); await raf();
@@ -4622,21 +4624,15 @@ async function scenarioPro(run: string) {
         await act('放大後平移', 'pan', async () => { await pinch(60, 60, 20); });
         await act('縮小回原尺寸以下', 'zoomOut', async () => { await pinch(120, 30); });
         /* 12/10 使用者回報：縮放放手時會彈一下。放手前最後一格倍率 vs 放手後 1 秒的倍率 */
-        { let before = 0;
+        { const home = await liveBox();   // 剛縮回 1 倍
           pe('pointerdown', 21, cx - 40, cy); await raf(); pe('pointerdown', 22, cx + 40, cy); await raf();
           for (let i = 1; i <= 20; i++) { const d = 40 + i * 3; pe('pointermove', 21, cx - d, cy); pe('pointermove', 22, cx + d, cy); await raf(); }
-          const vk = () => +((window as any).__abaiViewT?.()?.k ?? k());
-          await raf(); before = vk(); const g = window as any; const box0 = g.__abaiLayerBox; g.__abaiLayerBoxLog = []; pe('pointerup', 22, cx + 100, cy); pe('pointerup', 21, cx - 100, cy);
-          let lo = before, hi = before; const t0 = performance.now();
-          while (performance.now() - t0 < 1000) { await raf(); const v = vk(); lo = Math.min(lo, v); hi = Math.max(hi, v); }
-          const after = vk();
-          /* 12/10 使用者回報「放大後鬆手，整個畫面向內縮一下」：倍率沒變但原生照片位置跳了。放手前 vs 放手後每一次送原生的照片範圍 */
-          { const log = (g.__abaiLayerBoxLog || []) as { l: number; t: number; r: number; b: number }[]; g.__abaiLayerBoxLog = null;
-            let dev = 0; if (box0) for (const b of log) dev = Math.max(dev, Math.abs(b.l - box0.l), Math.abs(b.t - box0.t), Math.abs(b.r - box0.r), Math.abs(b.b - box0.b));
-            lines.push(`${dev > 1.5 ? '✗' : '✓'} 放手畫面不抖：照片位置最多跳 ${dev.toFixed(1)} 點（送原生 ${log.length} 次、要 ≤1.5）${log.slice(0, 6).map(b => `[${b.l.toFixed(0)},${b.t.toFixed(0)},${b.r.toFixed(0)},${b.b.toFixed(0)}]`).join('')}${box0 ? ` 放手前[${box0.l.toFixed(0)},${box0.t.toFixed(0)},${box0.r.toFixed(0)},${box0.b.toFixed(0)}]` : ''}`); if (dev > 1.5) ok = false; }
-          const jump = Math.max(hi - before, before - lo) / Math.max(before, 0.01);
-          lines.push(`${jump > 0.02 ? '✗' : '✓'} 放手不彈：放手前 ${before.toFixed(3)} → 放手後 ${after.toFixed(3)}（期間 ${lo.toFixed(3)}～${hi.toFixed(3)}）`);
-          if (jump > 0.02) ok = false; }
+          await raf(); await raf(); const b0 = await liveBox(); pe('pointerup', 22, cx + 100, cy); pe('pointerup', 21, cx - 100, cy);
+          let dev = 0, n = 0; const t0 = performance.now();
+          while (performance.now() - t0 < 1000) { await raf(); const v = await liveBox(); if (!v || !b0) continue; n++;
+            dev = Math.max(dev, Math.abs(v[0] - b0[0]), Math.abs(v[1] - b0[1]), Math.abs(v[0] + v[2] - b0[0] - b0[2]), Math.abs(v[1] + v[3] - b0[1] - b0[3])); }
+          const end = await liveBox(), web = +((window as any).__abaiViewT?.()?.k ?? k()), nk = home && end ? end[2] / home[2] : 0, good = n > 10 && dev <= 1.5 && Math.abs(nk - web) <= .02 * web;
+          lines.push(`${good ? '✓' : '✗'} 放手不彈、不抖：放手前後原生畫面最多動 ${dev.toFixed(1)} 點（看了 ${n} 次，要 ≤1.5）、原生 ${nk.toFixed(2)} 倍、網頁 ${web.toFixed(2)} 倍（要一樣）`); if (!good) ok = false; }
         /* 12/10 使用者回報「無法縮放到想要的大小」：原生模式要能放大到 4 倍以上 */
         { const v0 = (window as any).__abaiViewT?.() || {};
           await pinch(20, 150); await sleep(800); const v1 = (window as any).__abaiViewT?.() || {}, kk = +(v1.k ?? 0);
@@ -6042,6 +6038,8 @@ async function scenarioPro(run: string) {
         if (!hero.naturalWidth) { res.ok = false; res.detail += '；✗ 回主頁後主視覺沒畫出來（放掉像素誤傷畫面上那張）'; } } }
     { const im = heapImgMB(); if (im > 30 && !r.skipped && !res.crash) { res.ok = false; res.detail += `；✗ 回主頁後解碼的照片還佔 ${im}MB（要 ≤30；開它的：${heapImgTop()}；拼圖畫面還在：${!!document.querySelector('[data-creative-stage]')}、跨頁畫面還在：${!!document.querySelector('[data-grid-preview-viewport]')}、分級圖還記著：${JSON.stringify((window as any).__abaiTierHeld?.() ?? null)}）`; } else if (im > 0) res.detail += `；（回主頁後解碼的照片 ${im}MB）`; }
     const gpuAfter = gpuTraceMB();
+    /* 12/24：用過毛玻璃、馬賽克後，回主頁還留著 45～137MB 貼圖 → 從此超過 20MB 就算沒過，並列出是誰的 */
+    if (gpuAfter > 20 && !r.skipped && !res.crash) { res.ok = false; res.detail += `；✗ 回主頁後 GPU 貼圖還佔 ${gpuAfter}MB（要 ≤20；${gpuTraceTop(3)}）`; }
     // 先記下同一時刻最大的畫布，再等待後續釋放。
     /* 殘留 >20MB 就列出來，依「開它的程式位置」合計前 5 名（12/5：原生比對後一直留 40MB，50MB 門檻看不到是誰） */
     const leak = (res.canvasAfterMB ?? 0) > 20 ? (() => {
