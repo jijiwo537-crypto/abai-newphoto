@@ -20,7 +20,7 @@ for a, b in [("    private var view: ABAICollageLayerView?\n", "    var view: AB
 open(sys.argv[2], 'w', encoding='utf8').write(s)
 PY
 FILES="ABAIImageCore ABAIOptics ABAIFx ABAIFxEngine ABAIFxShaders ABAIPipeline ABAIDevelop ABAIColorCore ABAIMaskSelection ABAIDateStamp ABAICameraFx NativePreviewPlugin $EXTRA"
-swiftc $SF -Onone -module-name ABAILayerQA -F $B/fw $LF $(for f in $FILES; do echo $A/$f.swift; done) $B/app/NativeCollageLayerPlugin.swift $R/tests/native-parity/layer/main.swift $B/obj/*.o -o $B/app/layer
+swiftc $SF ${OPT:--Onone} -module-name ABAILayerQA -F $B/fw $LF $(for f in $FILES; do echo $A/$f.swift; done) $B/app/NativeCollageLayerPlugin.swift $R/tests/native-parity/layer/main.swift $B/obj/*.o -o $B/app/layer
 # 低保真的色階圖：App 裡在 public/native，測試程式從執行檔旁邊找
 mkdir -p $B/app/public/native && cp $R/public/native/lowfi-lut.png $B/app/public/native/
 echo "建好了 $(du -h $B/app/layer | cut -f1)"

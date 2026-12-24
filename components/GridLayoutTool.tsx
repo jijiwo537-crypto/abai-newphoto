@@ -4092,7 +4092,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     id: string;
     templateIndex: number;
     images: ImageCell[];
-    /** 佈局在頁面上的位移與縮放。新增時預設佔頁面七分滿。 */
+    /** 佈局在頁面上的位移與縮放。新增時預設剛好填滿整頁。 */
     t: { x: number; y: number; scale: number; rot?: number };
     /** 圖層堆疊位置：0 = 在所有一般圖片下方，N = 在全部上方。 */
     z: number;

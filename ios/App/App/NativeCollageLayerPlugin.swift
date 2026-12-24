@@ -57,6 +57,17 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     // cells with different adjustments; one cell must not cancel another's work.
     private var wantedEffectKeys: Set<String> = []
     private let wantedEffectLock = NSLock()
+    /* 12/25 使用者回報「單張編輯時滑桿拖到 1 就是 100 的效果，回到 0 才正常」：拖動中每一格都是新的強度，算好時手指早就到下一格。
+       以前「不是現在這一格要的」就丟掉 → 畫面一直沿用拖動前那張（多半是 100）；關掉特效再往上拖，也拿出關掉前那張。
+       改成照要求的先後：算好的只要比畫面上那張新就換上；特效關掉就把舊的清掉 */
+    private var effectAsk = 0
+    private var effectShown: [String: Int] = [:]
+    private func nextAsk() -> Int { effectAsk += 1; return effectAsk }
+    /// 這一份比畫面上沿用的那份新（而且這張照片還開著特效）才換上
+    private func takesOver(_ slot: String, path: String, ask: Int) -> Bool {
+        guard ask > (effectShown[slot] ?? 0), cells.contains(where: { $0.path == path && $0.optics != nil }) else { return false }
+        effectShown[slot] = ask; return true
+    }
     private func wantsEffect(_ key: String) -> Bool {
         wantedEffectLock.lock()
         defer { wantedEffectLock.unlock() }
@@ -67,7 +78,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     private func ensurePhotoOptics(_ c: Cell, source: CIImage) {
         guard let key = c.opticsKey, let fx = c.optics, photoOptics[key] == nil, !opticsPending.contains(key) else { return }
         opticsPending.insert(key)
-        let kind = Self.opticsKind(c)
+        let kind = Self.opticsKind(c), path = c.path, ask = nextAsk()
         let ctx = ciContext
         opticsQueue.async { [weak self] in
             guard let me = self else { return }
@@ -84,9 +95,9 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 guard let self = self else { return }
                 self.opticsPending.remove(key)
                 if let im = images, !im.isEmpty {
-                    if self.photoOptics.count > 12 { self.photoOptics.removeAll() }
+                    if self.photoOptics.count > 12 { self.photoOptics = self.photoOptics.filter { self.wantsEffect($0.key) } }   // 還在用的留著，不然別張照片會重算
                     self.photoOptics[key] = im; self.contentRev += 1
-                    if self.wantsEffect(key) { self.lastOpticsByPath[kind] = im }
+                    if self.takesOver(kind, path: path, ask: ask) { self.lastOpticsByPath[kind] = im }
                     self.setNeedsDisplay()
                 }
             }
@@ -164,9 +175,10 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
     private var fxPending: Set<String> = []
     /// 每張照片最近一次算好的特效結果：參數剛換、新的還在算時先畫這張（不留空白；這一格不算畫好）
     private var lastFxByPath: [String: CIImage] = [:]
-    private func ensurePhotoFx(_ key: String, _ fx: [String: Double], source: CIImage, cap: Int) {
+    private func ensurePhotoFx(_ key: String, _ path: String, _ fx: [String: Double], source: CIImage, cap: Int) {
         guard !fxPending.contains(key) else { return }
         fxPending.insert(key)
+        let ask = nextAsk()
         let ctx = ciContext
         opticsQueue.async { [weak self] in
             guard let me = self else { return }
@@ -182,10 +194,11 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 guard let self = self else { return }
                 self.fxPending.remove(key)
                 guard let im = image else { return }
-                if self.photoFx.count > 12 { self.photoFx.removeAll() }
+                /* 只留現在用得到的：以前累積 12 張才整批丟（每張可到 3000 多像素），拖滑桿時很吃記憶體，也會丟掉別張照片正在用的 */
+                if self.photoFx.count > 2 { self.photoFx = self.photoFx.filter { self.wantsEffect($0.key) } }
                 if (self.photoFx[key]?.cap ?? 0) < cap { self.photoFx[key] = (im, cap) }
                 self.contentRev += 1
-                if self.wantsEffect(key) { self.lastFxByPath[String(key.split(separator: "|").first ?? "")] = im }
+                if self.takesOver(path, path: path, ask: ask) { self.lastFxByPath[path] = im }
                 self.setNeedsDisplay()
             }
         }
@@ -201,8 +214,12 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             if cells.isEmpty {
                 hadFull = false
                 holdSince = nil
-                lastOpticsByPath.removeAll()
-                lastFxByPath.removeAll()
+            }
+            /* 特效關掉的照片：上一張特效圖不留（再打開時從很弱的強度開始，不能先閃出關掉前那張） */
+            if !lastFxByPath.isEmpty || !lastOpticsByPath.isEmpty {
+                let on = Set(cells.filter { $0.optics != nil }.map(\.path)), kinds = Set(cells.filter { $0.optics != nil }.map(Self.opticsKind))
+                if lastFxByPath.contains(where: { !on.contains($0.key) }) { lastFxByPath = lastFxByPath.filter { on.contains($0.key) } }
+                if lastOpticsByPath.contains(where: { !kinds.contains($0.key) }) { lastOpticsByPath = lastOpticsByPath.filter { kinds.contains($0.key) } }
             }
             setNeedsDisplay()
         }
@@ -345,7 +362,7 @@ final class FilmBox { var cg: CGImage? }
     final class SeriesRenderer {
         private let queue: MTLCommandQueue, ctx: CIContext
         /* 來源圖留著：拖特效滑桿時照片沒變，不用重拼；結果留著：只是重畫（選別張、拍底圖）不用重算 */
-        private var src: (sig: String, tex: MTLTexture, px: [UInt8]?)?
+        private var src: (sig: String, tex: MTLTexture, bins: [Double]?)?
         private var out: (sig: String, image: CIImage)?
         /// Core Image 畫進貼圖時，第 0 列是不是畫面上緣（第一次用到時實際畫一張 1×2 的小圖看，不靠猜）
         private var rowZeroTop: Bool?
@@ -391,17 +408,17 @@ final class FilmBox { var cg: CGImage? }
                     src = (srcSig, tex, nil)
                 }
                 guard let tex = src?.tex else { throw fail("來源貼圖") }
-                if (job.fx["fxExposureSpill"] ?? 0) > 0, src?.px == nil {   // 只有這個特效要看整張的亮度分布
+                if (job.fx["fxExposureSpill"] ?? 0) > 0, src?.bins == nil {   // 只有這個特效要看整張的亮度分布；同一張照片只算一次
                     var px = [UInt8](repeating: 0, count: w * h * 4)
                     px.withUnsafeMutableBytes { tex.getBytes($0.baseAddress!, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0) }
-                    src?.px = px
+                    src?.bins = ABAIFx.highlightBins(px)   // 像素用完就放掉，只留 256 個數字
                 }
                 if (job.fx["fxLowfi"] ?? 0) > 0, fxe.lowfiAtlas == nil {
                     guard let a = ABAICollageLayerView.lowfiAtlas else { throw fail("低保真色階圖") }
                     fxe.lowfiAtlas = a
                 }
                 out = nil
-                guard let t = fxe.apply(job.fx, src: tex, sourceRGBA: src?.px), let im = CIImage(mtlTexture: t, options: [.colorSpace: ABAIImageCore.sRGB]) else { throw fail("特效引擎") }
+                guard let t = fxe.apply(job.fx, src: tex, bins: src?.bins), let im = CIImage(mtlTexture: t, options: [.colorSpace: ABAIImageCore.sRGB]) else { throw fail("特效引擎") }
                 res = im.transformed(by: flip)
                 out = (outSig, res)
             }
@@ -1255,7 +1272,7 @@ final class FilmBox { var cg: CGImage? }
             if let o = c.optics, Self.isGeneralFx(o), let key = c.opticsKey {
                 let want = min(d.side, max(1024, Int((max(c.place.width, c.place.height) * k).rounded(.up))))
                 let hit = photoFx[key]
-                if (c.glow || ownCurrent) && (hit == nil || want > Int(Double(hit!.cap) * 1.25)) { ensurePhotoFx(key, o, source: src, cap: want) }
+                if (c.glow || ownCurrent) && (hit == nil || want > Int(Double(hit!.cap) * 1.25)) { ensurePhotoFx(key, c.path, o, source: src, cap: want) }
                 if hit == nil { ready = false }
                 guard var fxImg = hit?.image ?? lastFxByPath[c.path], fxImg.extent.width > 0, fxImg.extent.height > 0 else { ready = false; missFx += 1; continue }
                 for cube in after { fxImg = ABAIImageCore.apply(cube: cube, to: fxImg) }
@@ -2030,7 +2047,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             else if v.inFlight > 0 && spatialRaw == nil { v.setNeedsDisplay() }   // 背景那一格還沒上屏：再畫一次，用它回報
             /* 整體特效放在格子、色表都換好之後：合成模式要用這一版的照片格子（12/8） */
             self.needWork = false
-            if spatialOff { v.spatial = nil; v.spatialPending = false; v.series = nil; self.spatialKey = "" }
+            if spatialOff { v.spatial = nil; v.spatialPending = false; v.series = nil; self.spatialKey = ""; self.spatialKind = "" }
             else if let o = spatialRaw { self.takeSpatial(o, into: v, bytes: workBytes) }
             /* 12/10：這一版用到、原生手上卻沒有的色表告訴網頁（網頁以為送過了就不會再送） */
             let missing = Array(Set(cells.compactMap { $0.cube } + cells.compactMap { $0.gcube }).filter { v.cubes[$0] == nil })
@@ -2069,6 +2086,9 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     /// 最新要算的整體特效鍵（主執行緒寫、背景讀；傳 nil 只讀）
     private var latestKey = ""
     private let latestLock = NSLock()
+    /// 現在的整體特效是哪一種、工作複本是哪一份（強度不算）：拖滑桿時算好的只要是同一種、比畫面上的新，就先放上去
+    private var spatialKind = ""
+    private var spatialAsk = 0, spatialShown = 0
     private func latestSpatial(_ set: String?) -> String { latestLock.lock(); defer { latestLock.unlock() }; if let k = set { latestKey = k }; return latestKey }
     private let opticsQueue = DispatchQueue(label: "abai.collagelayer.optics", qos: .userInitiated)
     private func takeSpatial(_ o: JSObject, into v: ABAICollageLayerView, bytes pre: [UInt8]? = nil, retry: Bool = false) {
@@ -2084,6 +2104,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         /* 直接算在拼好的整張上的特效：不用工作複本，換參數就重畫 */
         if (o["series"] as? Bool) ?? false {
             let key = "series|" + fk
+            spatialKind = ""
             if spatialKey != key { spatialKey = key; _ = latestSpatial(key) }   // 還在背景算的舊光暈層不要再放上來
             let same = v.series == fx && v.spatial == nil && !v.spatialPending
             v.spatialPending = false
@@ -2126,6 +2147,8 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             compose = c
         }
         spatialKey = key
+        let kind = fx.filter { $0.value > 0 }.keys.sorted().joined(separator: ",") + "|\(glow)"; spatialKind = kind
+        spatialAsk += 1; let ask = spatialAsk
         v.spatialPending = true; spatialWhy = "算光暈層"
         if v.spatial != nil { v.spatial?.scene = scene }
         _ = latestSpatial(key)
@@ -2147,7 +2170,14 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 CIImage(mtlTexture: t.0, options: [.colorSpace: NSNull()]).map { (image: $0, strength: t.1, mix: t.2) }
             }
             DispatchQueue.main.async {
-                guard let v = v, self.spatialKey == key else { return }
+                guard let v = v else { return }
+                /* 12/25：手指已經拖到下一格，但這一份比畫面上那份新 → 先放上去（還是算「沒畫好」，等最新那份）。以前直接丟掉，整段拖完才變 */
+                if self.spatialKey != key {
+                    guard self.spatialKind == kind, ask > self.spatialShown, v.spatialPending, v.series == nil, let im = images, im.count == layers?.count, !im.isEmpty else { return }
+                    self.spatialShown = ask
+                    v.spatial = .init(key: key, layers: im, scene: self.spatialScene, glow: glow); v.setNeedsDisplay(); return
+                }
+                self.spatialShown = ask
                 /* 12/24：光暈層沒算出來 → 以前當成畫好，畫面沒有特效，同樣內容的下一次更新也永遠不會回報。改成自己再試（最多 10 秒） */
                 guard let im = images, im.count == layers?.count, !im.isEmpty else { self.spatialKey = ""; self.spatialWhy = "光暈層沒算出來"; self.retrySpatial(v); return }
                 self.spatialRetry = 0; self.spatialWhy = ""
@@ -2622,7 +2652,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             self.view?.purge()
             if let v = self.view { CATransaction.begin(); CATransaction.setDisableActions(true); v.backdropImg.contents = nil; v.backdropBox.removeFromSuperlayer(); CATransaction.commit(); v.backdropSig = ""; v.backdropPlaces = [:]; v.backdropFresh = false }   // 底圖跟著原生層一起拿掉
-            self.spatialKey = ""; self.work = nil; self.spatialMsg = nil; self.themeObs?.invalidate(); self.themeObs = nil
+            self.spatialKey = ""; self.spatialKind = ""; self.work = nil; self.spatialMsg = nil; self.themeObs?.invalidate(); self.themeObs = nil
             if let s = self.slide { self.stopSlide(); self.slideDone(s.id, "hide") }
             self.view?.removeFromSuperview()
             self.view = nil

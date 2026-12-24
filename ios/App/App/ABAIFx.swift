@@ -67,9 +67,13 @@ final class ABAIFx {
 
     /// 柔光ll 的亮部選取（utils/highlightSelection）：來源 RGBA8 → (cutoff, tie)
     static func highlightSelection(_ rgba: [UInt8], coverage: Double) -> (Float, Float) {
+        selectHighlights(highlightBins(rgba), coverage: coverage)
+    }
+    /// 整張來源的亮度分布：只跟照片有關，拖滑桿時算一次就好（幾百萬像素，每格重算要幾十毫秒）
+    static func highlightBins(_ rgba: [UInt8]) -> [Double] {
         var bins = [Double](repeating: 0, count: 256)
         accumulateHighlights(rgba, into: &bins)
-        return selectHighlights(bins, coverage: coverage)
+        return bins
     }
 
     private static func accumulateHighlights(_ rgba: [UInt8], into bins: inout [Double]) {
@@ -333,7 +337,8 @@ final class ABAIFx {
 
     /// 跑所有開著的特效：src（一般列序，第 0 列在上）→ 回傳結果貼圖（一般列序；nil＝沒有開著的特效或失敗）。
     /// sourceRGBA：柔光ll 需要整張來源的亮度直方圖；沒開柔光ll 可以不給
-    func apply(_ params: [String: Double], src: MTLTexture, sourceRGBA: [UInt8]? = nil, format: MTLPixelFormat = .rgba8Unorm, strip: Strip? = nil) -> MTLTexture? {
+    /// bins：算好的亮度分布（highlightBins），有給就不用 sourceRGBA
+    func apply(_ params: [String: Double], src: MTLTexture, sourceRGBA: [UInt8]? = nil, bins: [Double]? = nil, format: MTLPixelFormat = .rgba8Unorm, strip: Strip? = nil) -> MTLTexture? {
         let act = ABAIFx.active(params)
         guard ready, !act.isEmpty, let q = queue, let cb = q.makeCommandBuffer() else { return nil }
         let w = src.width, h = src.height
@@ -362,7 +367,7 @@ final class ABAIFx {
             setU("uTileHeight", Float(h))
         }
         if act.contains(where: { $0.id == "fxExposureSpill" }) {
-            guard let sel = strip?.highlights ?? sourceRGBA.map({
+            guard let sel = strip?.highlights ?? bins.map({ ABAIFx.selectHighlights($0, coverage: params["fxSpillRange"] ?? 20) }) ?? sourceRGBA.map({
                 ABAIFx.highlightSelection($0, coverage: params["fxSpillRange"] ?? 20)
             }) else { return nil }
             setU("uHighlightReady", 1); setU("uHighlightCut", sel.0); setU("uHighlightTie", sel.1)

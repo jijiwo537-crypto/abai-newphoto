@@ -65,6 +65,8 @@ const fake = scenario => {
         const top = (o, n) => Object.entries(o).sort((x, y) => y[1] - x[1]).slice(0, n).map(([k, v]) => `    ${v.toFixed(0)}ms ${k}`).join('\n'); console.log(`${s}\n  忙碌共 ${tot.toFixed(0)}ms；自己花的：\n${top(by, 14)}\n  含裡面呼叫的：\n${top(all, 30)}`); }); }); }
     p.on('dialog', d => d.accept()); p.on('crash', () => summary('網頁當掉'));
     if (process.env.EF_ONLY) await p.addInitScript(v => { window.__efOnly = v; }, process.env.EF_ONLY);   /* editFluency 只量名字符合的 */
+    /* 電腦上沒有原生照片層：明講用網頁畫，不然 App 一直等原生、「全部照片」的特效不會出現（12/25 查到） */
+    await p.addInitScript(() => { const get = Storage.prototype.getItem; Storage.prototype.getItem = function (k) { return k === 'abaiNativeCollage' ? '0' : get.call(this, k); }; });
     await p.addInitScript(fake, `pro-1-dry${Date.now() % 1e6}-nat:${id}`); await p.goto(BASE);
     const s = await Promise.race([done, new Promise(r => setTimeout(() => r('等太久（6 分鐘）'), 360000))]);
     let res = null; try { res = JSON.parse(s.slice(s.indexOf('{'))); } catch { /* 不是 JSON 就照原文 */ }

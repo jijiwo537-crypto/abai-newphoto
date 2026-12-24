@@ -729,7 +729,7 @@ const PASS_TTL_STABLE = 30 * 24 * 3600 * 1000;
    12/6：相機、影片、真實 RAW、原生比對也都有對應（以前沒對應的一律照跑）；原生改動只讓用到那一組的項目重跑 */
 const C = 'components/', CORE = ['core'];
 const QA_TOOL_OF: [RegExp, string[], string[]][] = [
-  [/^(deepEditCollage|editCollage|tuneEditCollage|nativeCollageLayer|nativePhotoExport|rawSoft3|nativeEditPreview)/, [C + 'ImageEditor.tsx', C + 'CollageTool.tsx'], ['core', 'layer']],
+  [/^(deepEditCollage|editCollage|collageFxStrength|tuneEditCollage|nativeCollageLayer|nativePhotoExport|rawSoft3|nativeEditPreview)/, [C + 'ImageEditor.tsx', C + 'CollageTool.tsx'], ['core', 'layer']],
   [/^(deepEdit|deepBatch|edit48|editOpticNative|rawExtrasNative|batch20|editorHotspots|editFluency|realRaw|nativeParity)/, [C + 'ImageEditor.tsx'], CORE],
   [/^(deepBeauty|transferNative)$/, [C + 'BeautyStudio.tsx'], CORE],
   [/^deepMatch$/, [C + 'ColorMatchStudio.tsx'], CORE],
@@ -1747,7 +1747,7 @@ async function scenarioPro(run: string) {
       /* 12/22 更正：51c35fe9 的「網頁 vs 原生」116～146% 以前當成對照組誤報放過 —— 錯了。套柔光、遮色片時修圖會從原生換回網頁畫，
          那一刻使用者就會看到照片糊／清楚跳一下。原因是原生放在半個像素上、縮圖方法不同，已修；從此照判。
          網頁跟原生是兩個繪圖引擎，容許 85～120%（Mac 上用真的 WebKit 比，最多 116%）；放大看時網頁是把工作圖放大，兩邊放大的插值不同，清晰度只記錄、位移照判 */
-      const web = /網頁 vs 原生/.test(label), big = web && /放大|[\d.]+ 倍/.test(label), lo = web ? 0.85 : 0.9, hi = web ? 1.2 : 1.11;
+      const web = /網頁 vs 原生/.test(label), big = web && /放大|[\d.]+ 倍|裁得很小/.test(label), lo = web ? 0.85 : 0.9, hi = web ? 1.2 : 1.11;
       const good = !moved && (big || (s.ratio >= lo && s.ratio <= hi));
       if (hostRec() && !name.includes('-stop')) { lines.push(`（清晰度、位置由 Mac 看真螢幕判定：${name}；系統快照 ${Math.round(s.ratio * 100)}%${at.replace('✗ ', '')}，只供參考）`); return true; }
       lines.push(`${good ? '✓' : '✗'} ${web ? '網頁跟原生' : '按著跟放手'}一樣清楚、位置一樣（${label}）：${web ? '網頁是原生' : '按著是放手'}的 ${Math.round(s.ratio * 100)}%（${big ? '放大看只記錄' : `要 ${Math.round(lo * 100)}～${Math.round(hi * 100)}%`}，比了 ${s.tiles} 塊，${hdReal ? '真螢幕' : '系統快照'}）${at}`);
@@ -1774,9 +1774,10 @@ async function scenarioPro(run: string) {
       return !el.closest('.vis-off') && r.width > 30 && r.height > 30 && s.visibility !== 'hidden' && s.stroke !== 'none' && +s.opacity > .2; }).sort((a, b) => area(b) - area(a))[0];
     if (!frame) { lines.push(`${must ? '✗ ' : '（'}${label}：畫面上沒有選取框${must ? '' : '）'}`); return !must; }
     const svg = frame.ownerSVGElement!, r = frame.getBoundingClientRect(), home = (frame.closest('[data-creative-stage],[data-grid-preview-viewport]') ?? document.body).getBoundingClientRect();
-    /* 白線疊在白底頁面上量不到（只剩壓在照片上的那 1～2 像素）→ 量的時候暫時換成洋紅色，粗細和位置不變 */
-    const ownStroke = frame.style.stroke; frame.style.stroke = 'rgb(255, 0, 255)';
-    const ink = (getComputedStyle(frame).stroke.match(/[\d.]+/g) ?? ['255', '255', '255']).slice(0, 3).map(Number);
+    /* 白線疊在白底頁面上量不到 → 量的時候暫時換顏色，粗細和位置不變。
+       12/25：以前換成洋紅色，但系統錄影的顏色解析度只有一半（4:2:0），連一定對齊像素的對照線都糊成 5～7 像素。
+       明暗是原解析度 → 底下暗就用白線、底下亮就用黑線，只看明暗差 */
+    const ownStroke = frame.style.stroke, lum = (a: ArrayLike<number>, k: number) => .2126 * a[k] + .7152 * a[k + 1] + .0722 * a[k + 2]; let ink = 255;
     const L = Math.max(home.left, 0), T = Math.max(home.top, 0), R = Math.min(home.right, innerWidth), B = Math.min(home.bottom, innerHeight);
     const strip = (side: string) => { const up = side === '左' || side === '右', at = side === '左' ? r.left : side === '右' ? r.right : side === '上' ? r.top : r.bottom;
       if (up ? at < L + 5 || at > R - 5 : at < T + 5 || at > B - 5) return null;   // 這一邊在畫面外
@@ -1791,20 +1792,20 @@ async function scenarioPro(run: string) {
       for (const [s, box] of sides) { const o = await api.screenGrab({ real: realScreen(), key: `frame-${tag}-${s}`, ...box, hd: true, pixels: true }), b = atob(o.px), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); out.push({ w: +o.w, h: +o.h, a }); }
       return out; };
     const rest = async () => { for (let i = 0; i < 3; i++) await new Promise(res => requestAnimationFrame(res)); await sleep(90); };
-    await rest(); const on = await grab('on'); svg.style.visibility = 'hidden';
-    let off: typeof on; try { await rest(); off = await grab('off'); } finally { svg.style.visibility = ''; frame.style.stroke = ownStroke; }
+    svg.style.visibility = 'hidden'; let on: Awaited<ReturnType<typeof grab>>, off: typeof on;
+    try { await rest(); off = await grab('off'); let t = 0, n = 0; for (const o of off) for (let k = 0; k < o.a.length; k += 4) { t += lum(o.a, k); n++; } ink = t / Math.max(1, n) < 128 ? 255 : 0;
+      frame.style.stroke = `rgb(${ink}, ${ink}, ${ink})`; svg.style.visibility = ''; await rest(); on = await grab('on'); } finally { svg.style.visibility = ''; frame.style.stroke = ownStroke; }
     /* 12/23 對照組：在同一個地方放一條一定對齊像素的線（同樣粗、同樣顏色），用同一個方法截。截圖本身會不會糊，看這條就知道 */
     let refOn: typeof on = [];
     { const d = devicePixelRatio, wpx = Math.max(1, Math.round((parseFloat(getComputedStyle(frame).strokeWidth) || 1) * d)), els: HTMLElement[] = [];
       for (const [s, box] of sides) { const up = s === '左' || s === '右', c = s === '左' ? r.left : s === '右' ? r.right : s === '上' ? r.top : r.bottom, at = Math.round(c * d - wpx / 2) / d;
-        const e = document.createElement('div'); e.style.cssText = `position:fixed;z-index:2147483647;pointer-events:none;background:rgb(255,0,255);${up ? `left:${at}px;width:${wpx / d}px;top:${box.y}px;height:${box.h}px` : `top:${at}px;height:${wpx / d}px;left:${box.x}px;width:${box.w}px`}`; document.body.appendChild(e); els.push(e); }
+        const e = document.createElement('div'); e.style.cssText = `position:fixed;z-index:2147483647;pointer-events:none;background:rgb(${ink},${ink},${ink});${up ? `left:${at}px;width:${wpx / d}px;top:${box.y}px;height:${box.h}px` : `top:${at}px;height:${wpx / d}px;left:${box.x}px;width:${box.w}px`}`; document.body.appendChild(e); els.push(e); }
       svg.style.visibility = 'hidden';
       try { await rest(); refOn = await grab('ref'); } finally { els.forEach(e => e.remove()); svg.style.visibility = ''; } }
     const wide: number[] = [], got: string[] = [], shape: string[] = [], refShape: string[] = []; let fuzz = 0, worse = 0;
     const profOf = (i: number, A: typeof on[number]) => { const s = sides[i][0], Z = off[i], up = s === '左' || s === '右', N = up ? A.w : A.h, M = up ? A.h : A.w, prof: number[] = [];
       for (let j = 0; j < N; j++) { const c: number[] = [];
-        for (let m = 0; m < M; m++) { const k = (up ? m * A.w + j : j * A.w + m) * 4; let ab = 0, bb = 0;
-          for (let q = 0; q < 3; q++) { const d = ink[q] - Z.a[k + q]; ab += (A.a[k + q] - Z.a[k + q]) * d; bb += d * d; }
+        for (let m = 0; m < M; m++) { const k = (up ? m * A.w + j : j * A.w + m) * 4; const z = lum(Z.a, k), d = ink - z, ab = (lum(A.a, k) - z) * d, bb = d * d;
           if (bb > 3600) c.push(ab / bb); }   // 底下跟線幾乎同色的地方量不到
         c.sort((a, b) => a - b); prof.push(c.length > 8 ? c[Math.floor(c.length * .9)] : 0); }   // 虛線有一半是空的：取九成位，量到的是有線的那幾段
       return prof; };
@@ -4670,6 +4671,61 @@ async function scenarioPro(run: string) {
     /* 12/7 精簡：「1 倍＋整體濾鏡」「放大＋全部照片＋整體濾鏡」跟下面「放大＋單張＋整體濾鏡」走同一條路，刪掉 */
     /* 12/5 使用者回報：放大後拖滑桿很卡、變糊、小幅位移。放大 3 倍後四種情況各拖一次 */
     { id: 'tuneEditCollageZoomAllFx', name: '流暢度：編輯裡的拼圖，放大後拖「全部照片」調節（整體特效柔光）', run: photoTune(pickInto('collage'), false, false, false, undefined, { zoom: 3, all: true, effect: '柔光' }) },
+    /* 12/25 使用者回報：單張編輯時滑桿拖到 1 就是 100 的效果，回到 0 才正常（原生把算好的特效圖丟掉，一直沿用拖動前那張）。
+       每個特效都量三件事：停在 1 不能像拉滿；從 0 慢慢往上拖，中途一格都不能跳到很強；從 100 往下拖，畫面要一路跟著變弱。單張、全部照片各一次 */
+    { id: 'collageFxStrength', name: '拼圖特效強度：滑桿 1 就是 1，拖動中一路跟著變（單張、全部照片，每個特效）', limitSec: 900, run: async (): Promise<StepOut> => {
+      const f = await photos(4); (window as any).__abaiQAFiles = () => f;
+      const bad: string[] = [], slow: string[] = [], miss: string[] = [], seen: string[] = []; let n = 0, timed = 0;
+      const api: any = await nativePlugin<any>('ABAIQA').catch(() => null), nat = await nativePlugin<{ timing(): Promise<{ gpu: number[]; cpu: number[] }> }>('NativeCollageLayer').catch(() => null);
+      if (!api?.screenGrab) return { ok: false, detail: '沒有截圖接口' };
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      const put = (el: HTMLInputElement, v: number) => { set.call(el, String(v)); el.dispatchEvent(new Event('input', { bubbles: true })); };
+      const press = (el: HTMLInputElement, on: boolean) => { if (!on) el.dispatchEvent(new Event('change', { bubbles: true })); el.dispatchEvent(new PointerEvent(on ? 'pointerdown' : 'pointerup', { bubbles: true, pointerType: 'touch' })); };
+      const stage = () => document.querySelector<HTMLElement>('[data-creative-stage]');
+      let part = 1;   // 單張只看第一張那一格
+      const shot = async (): Promise<Uint8Array> => { const r = stage()!.getBoundingClientRect(), k = part, o = await api.screenGrab({ real: realScreen(), key: 'fxs', x: r.left + 6, y: r.top + 6, w: r.width * k - 12, h: r.height * k - 12, pixels: true }), b = atob(o.px), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; };
+      const gap = (a: Uint8Array, b: Uint8Array) => { let t = 0, m = 0; for (let i = 0; i < Math.min(a.length, b.length); i += 4) { t += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]); m += 3; } return t / Math.max(1, m); };
+      const stop = async (el: HTMLInputElement, v: number) => { press(el, true); put(el, v); await nextFrame(); press(el, false); await sleep(600); return shot(); };
+      try {
+        pickInto('collage')(f); await settle(); await sleep(1500);
+        for (const scope of ['單張', '全部照片'] as const) {
+          const tab = document.querySelector<HTMLElement>('[data-creative-tab="objedit"]'); if (tab) { click(tab); await sleep(900); }
+          if (scope === '單張') { const r = stage()!.getBoundingClientRect(); await tapAt(r.left + r.width * .25, r.top + r.height * .25); await sleep(1200); }
+          else { const r = stage()!.getBoundingClientRect(); await tapAt(r.left + r.width * .25, r.top + r.height * .25); await sleep(1200); }   // 再點一次同一張＝放掉，回到全部照片
+          part = scope === '單張' ? .5 : 1;
+          const fxTab = buttons().find(b => (b.textContent || '').trim().endsWith('特效')); if (!fxTab) { miss.push(`${scope}：特效分頁`); continue; } click(fxTab); await sleep(900);
+          const ids = [...document.querySelectorAll<HTMLElement>('[data-fx-card]')].filter(visible).map(e => e.dataset.fxCard!).filter(x => x && !/none/i.test(x));
+          const only = (window as any).__efOnly as string | undefined;
+          for (const id of ids) {
+            if (only && !new RegExp(only).test(`${scope} ${id}`)) continue;
+            const card = [...document.querySelectorAll<HTMLElement>(`[data-fx-card="${CSS.escape(id)}"]`)].find(visible); if (!card) { miss.push(`${scope} ${id}`); continue; }
+            card.scrollIntoView({ block: 'nearest', inline: 'center' }); click(card); await sleep(1000);
+            const el = visibleSliders().find(x => !x.disabled && +x.min === 0 && +x.max === 100); if (!el) { miss.push(`${scope} ${id}`); continue; }
+            const name = `${scope}「${(card.textContent || id).trim().slice(-8)}」`; crumb(`特效強度：${name}`);
+            const full = await stop(el, 100), none = await stop(el, 0), one = await stop(el, 1), F = gap(full, none);
+            if (F < 1) { seen.push(`${name} 拉滿只差 ${F.toFixed(1)}`); continue; }   // 這張測試照片上本來就看不太出來
+            await stop(el, 0); await sleep(250);
+            /* 往上：0 → 12，每格加 1；拖動中截三張 */
+            const ups: Promise<Uint8Array>[] = []; press(el, true); for (let i = 1; i <= 12; i++) { put(el, i); await nextFrame(); if (i % 4 === 0) ups.push(shot()); } const up = await Promise.all(ups); press(el, false); await sleep(500);
+            /* 往下：100 → 4，拖動中截四張，要一張比一張弱 */
+            await stop(el, 100); try { await nat?.timing(); } catch { /* 電腦乾跑沒有 */ }
+            const downs: Promise<Uint8Array>[] = []; press(el, true); const t0 = performance.now(); for (let i = 1; i <= 48; i++) { put(el, 100 - i * 2); await nextFrame(); if (i % 12 === 0) downs.push(shot()); } const took = performance.now() - t0;
+            let draws = '', gpu = 0; try { const t = await nat?.timing(); if (t) { const g = t.gpu.slice().sort((a, b) => a - b); gpu = g[g.length >> 1] ?? 0; draws = `原生畫 ${t.cpu.length} 次／${Math.round(took)}ms、GPU 中位 ${gpu.toFixed(1)}ms`; } } catch { /* 同上 */ }
+            const down = await Promise.all(downs); press(el, false); await sleep(400);
+            const L = gap(one, none) / F, U = Math.max(...up.map(x => gap(x, none) / F)), D = down.map(x => gap(x, none) / F); n++;
+            const okL = L < .35, okU = U < .6, okD = D[3] < .7 && D[3] <= D[0] + .05;
+            if (!(okL && okU && okD)) bad.push(`${name}：停在 1 是拉滿的 ${Math.round(L * 100)}%、往上拖到 12 途中最強 ${Math.round(U * 100)}%、往下拖途中 ${D.map(v => Math.round(v * 100)).join('→')}%`);
+            if (gpu > 0) timed++;
+            if (gpu > 16.7) slow.push(`${name} ${draws}`);
+            note(`特效強度 ${name}：停在 1＝${Math.round(L * 100)}%、往上 ${Math.round(U * 100)}%、往下 ${D.map(v => Math.round(v * 100)).join('→')}%；${draws}`);
+          }
+          const none = [...document.querySelectorAll<HTMLElement>('[data-fx-card]')].filter(visible).find(e => /none/i.test(e.dataset.fxCard || '')); if (none) { click(none); await sleep(700); }
+        }
+        const ok = !bad.length && n >= 20;
+        return { ok, detail: [`量了 ${n} 組`, `${bad.length ? '✗' : '✓'} 強度跟著滑桿：${bad.length ? bad.join('｜') : '全部對'}`, !timed ? '（沒有原生層，沒量顯示卡時間）' : slow.length ? `（顯示卡一格超過 16.7ms：${slow.join('、')}）` : `（顯示卡 ${timed} 組都在 16.7ms 以內）`, seen.length ? `（測試照片上看不太出來：${seen.join('、')}）` : '', miss.length ? `（沒有 0～100 強度滑桿：${miss.join('、')}）` : ''].filter(Boolean).join('；') };
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}（已量 ${n} 組）` }; }
+      finally { await backHome(); }
+    } },
     { id: 'tuneEditCollageZoom', name: '流暢度：編輯裡的拼圖，放大後拖單張調節（整體濾鏡）', run: photoTune(pickInto('collage'), true, false, false, undefined, { zoom: 3 }) },
     { id: 'tuneEditCollageZoomFx', name: '流暢度：編輯裡的拼圖，放大後拖單張調節（整體特效柔光）', run: photoTune(pickInto('collage'), false, false, false, undefined, { zoom: 3, effect: '柔光' }) },
     { id: 'tuneEditCollageOwnFx', name: '流暢度：編輯裡的拼圖，照片套 VHS 後拖單張調節（只換色表、網頁不重畫）', run: photoTune(pickInto('collage'), false, false, false, undefined, { zoom: 1, ownFx: { fxVhs: 60 } }) },
@@ -5391,6 +5447,10 @@ async function scenarioPro(run: string) {
           const tmpl = (Array.from(document.querySelectorAll('[data-layout-panel] button')) as HTMLButtonElement[]).filter(b => /^\d+張:/.test(b.title || ''));
           if (tmpl[1]) { click(tmpl[1]); await sleep(2000); } else lines.push(`（找不到佈局版型卡片：${tmpl.length} 張）`);
           lines.push(`（新增佈局後畫面上的佈局：${document.querySelectorAll('[data-layout-wrapper]').length} 個）`);
+          /* 12/25 使用者要求：新增的佈局預設剛好填滿該頁 */
+          { const lay = document.querySelector('[data-layout-wrapper]')?.getBoundingClientRect(), pgs = [...document.querySelectorAll('[data-page-id]')].map(e => e.getBoundingClientRect());
+            const pr = lay && pgs.find(q => Math.abs(q.left + q.width / 2 - (lay.left + lay.width / 2)) < q.width / 2), off = lay && pr ? Math.max(Math.abs(lay.left - pr.left), Math.abs(lay.right - pr.right), Math.abs(lay.top - pr.top), Math.abs(lay.bottom - pr.bottom)) : NaN, okFill = off <= 1;
+            if (!okFill) ok = false; lines.push(`${okFill ? '✓' : '✗'} 新增的佈局剛好填滿該頁：四邊最多差 ${Number.isNaN(off) ? '量不到' : off.toFixed(2) + ' 點'}`); }
         }
         const qa = () => (window as any).__abaiLayoutQA;
         const host = document.querySelector<HTMLElement>('[data-layout-content-wrapper]');

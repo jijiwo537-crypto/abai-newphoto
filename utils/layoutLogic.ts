@@ -158,8 +158,8 @@ export const floatingScaleCeil = (item: Partial<FloatingImage> | null | undefine
   return Math.max(floatingScaleFloor(item), Math.min(10, classicPage.w / item.width, classicPage.h / item.height));
 };
 
-/** 新增佈局時預設佔頁面七分滿 */
-export const NEW_LAYOUT_SCALE = 0.7;
+/** 新增佈局時預設剛好填滿整頁（使用者 12/25 要求；佈局的比例跟頁面一樣，1 倍＝四邊貼齊頁面） */
+export const NEW_LAYOUT_SCALE = 1;
 
 export const RATIOS = [
   { id: '1:1', name: '1:1' },

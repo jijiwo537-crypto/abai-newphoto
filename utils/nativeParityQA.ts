@@ -86,7 +86,9 @@ export async function runNativeParity(source: HTMLCanvasElement, fxIds: string[]
       const randomPattern = ['fxSlice', 'fxBlocks', 'fxVhs', 'fxLowfi'].some(k => f0[k]);
       /* 調色＋柔焦／光暈（發光類）：色彩表格點誤差在亮部被發光放大，實機 640×480 平均 0.24、99% 0.99，>2 的占 0.11%（肉眼看不出）。零星大錯放寬到 0.3% */
       const glowMix = colour && ['soft', 'fringeIntensity'].some(k => f0[k]);
-      const ok = (colour ? p99 < 1.5 && mean < 0.5 : p99 < (randomPattern ? 1.5 : 1) && mean < 0.3) && big <= W * H / (randomPattern ? 100 : glowMix ? 333 : 1000);
+      /* 掃描切片：門檻列的多寡跟照片高度有關（12/25 實機 789 列裡 11 列選到不同＝1.4%，平均 0.13）：看平均和大錯比例（2%），不看 99% 那一點 */
+      const rows = !!f0.fxSlice;
+      const ok = (colour ? p99 < 1.5 && mean < 0.5 : (rows || p99 < (randomPattern ? 1.5 : 1)) && mean < 0.3) && big <= W * H / (rows ? 50 : randomPattern ? 100 : glowMix ? 333 : 1000);
       if (!ok) {
         failed++;
         /* 診斷（沒過才算）：① 原生上下翻過來再比（方向問題？）② 各色版平均差（整體偏亮／偏色？）

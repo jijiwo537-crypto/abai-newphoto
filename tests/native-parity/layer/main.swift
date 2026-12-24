@@ -211,6 +211,63 @@ let args = CommandLine.arguments
 guard args.count >= 3 else { print("用法：layer <資料夾> <作品…>"); exit(2) }
 let dir = URL(fileURLWithPath: args[1]), dump = ProcessInfo.processInfo.environment["DUMP"].map { URL(fileURLWithPath: $0) }
 var bad = 0
+/* 拖滑桿（DRAG=1）：12/25 使用者回報「單張編輯時滑桿拖到 1 就是 100 的效果，回到 0 才正常」。
+   每 16 毫秒送一個新強度（跟手指拖動一樣），收下每一格真的上屏的畫面：
+   ① 停在 1 跟沒有特效差不多（不能像 100） ② 100 → 1 拖動中畫面要一直跟著變 ③ 從 0 往上拖，一格都不能跳到很強的效果 */
+func dragCheck(_ name: String, _ payload: [String: Any], _ st: Stage) -> Bool {
+    let main = ["soft": "soft", "fringe": "fringeIntensity", "blur": "blur", "leak": "leakOpacity", "noise": "colorNoise"], id = String(name.split(separator: "-").last ?? ""), key = main[id] ?? id, all = payload["spatial"] != nil
+    var gen = 100
+    func at(_ s: Double) -> [String: Any] {
+        gen += 1; var p = payload; p["generation"] = gen
+        if all, var sp = p["spatial"] as? [String: Any], var fx = sp["fx"] as? [String: Any] {
+            fx[key] = NSNumber(value: s); sp["fx"] = fx; sp["fxKey"] = "drag\(s)"; p["spatial"] = sp
+            if s == 0 { p["spatial"] = nil; p["spatialOff"] = true }
+        }
+        if var cs = p["cells"] as? [[String: Any]] {
+            for i in cs.indices { if var o = cs[i]["optics"] as? [String: Any], o[key] != nil { o[key] = NSNumber(value: s); cs[i]["optics"] = s == 0 ? nil : o } }
+            p["cells"] = cs
+        }
+        return p
+    }
+    guard let none = st.show(at(0)), let low = st.show(at(1)), let full = st.show(at(100)) else { print("✗ \(name)｜拖滑桿：沒有畫好 \(st.errors)"); return false }
+    let F = diff(full, none).mean, L = diff(low, none).mean
+    /* 上屏的每一格縮成 1/8 存起來（只比強弱，不比細節） */
+    var shots: [(t: Double, px: [UInt8])] = []; let t0 = Date(); let W = none.w / 8, H = none.h / 8
+    func small(_ q: Pic) -> [UInt8] { var o = [UInt8](repeating: 0, count: W * H * 3); for y in 0..<H { for x in 0..<W { for c in 0..<3 { o[(y * W + x) * 3 + c] = q.px[((y * 8 + 4) * q.w + x * 8 + 4) * 4 + c] } } }; return o }
+    func gap(_ a: [UInt8], _ b: [UInt8]) -> Double { var t = 0; for i in a.indices { t += abs(Int(a[i]) - Int(b[i])) }; return Double(t) / Double(max(1, a.count)) }
+    let film: (MTLTexture, MTLCommandBuffer) -> Void = { tex, buffer in
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: tex.pixelFormat, width: tex.width, height: tex.height, mipmapped: false); d.usage = [.shaderRead]; d.storageMode = .shared
+        guard let copy = tex.device.makeTexture(descriptor: d), let b = buffer.makeBlitCommandEncoder() else { return }
+        b.copy(from: tex, to: copy); b.endEncoding()
+        buffer.addCompletedHandler { _ in DispatchQueue.main.async {
+            guard let im = CIImage(mtlTexture: copy, options: [.colorSpace: ABAIImageCore.linearP3]) else { return }
+            var px = [UInt8](repeating: 0, count: copy.width * copy.height * 4)
+            let up = im.transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(copy.height)))
+            px.withUnsafeMutableBytes { readCtx.render(up, toBitmap: $0.baseAddress!, rowBytes: copy.width * 4, bounds: CGRect(x: 0, y: 0, width: copy.width, height: copy.height), format: .RGBA8, colorSpace: P3) }
+            shots.append((Date().timeIntervalSince(t0), small(Pic(w: copy.width, h: copy.height, px: px))))
+        } }
+    }
+    func drag(_ v: [Double]) -> [Double] {   // 回傳拖動中每一格離「沒有特效」多遠（0＝沒有、1＝拉滿）
+        shots = []; MacHook.frame = film; defer { MacHook.frame = nil }
+        for s in v {
+            guard let call = CAPPluginCall(callbackId: "mac", options: JSTypes.coerceDictionaryToJSObject(at(s) as NSDictionary, formattingDatesAsStrings: false) ?? [:], success: { _, _ in }, error: { _ in }) else { continue }
+            st.plugin.update(call); let end = Date().addingTimeInterval(0.016)
+            repeat { if st.v.drawQueued { autoreleasepool { st.v.draw() } }; spin(0.002) } while Date() < end
+        }
+        spin(0.4)
+        let n0 = small(none), f = max(0.001, gap(small(full), n0)); return shots.map { gap($0.px, n0) / f }
+    }
+    _ = st.show(at(100))
+    let down = drag(stride(from: 98.0, through: 1, by: -2).map { $0 } + [1, 1, 1, 1, 1, 1])
+    let steps = zip(down, down.dropFirst()).filter { abs($0 - $1) > 0.004 }.count
+    _ = st.show(at(100)); _ = st.show(at(0))
+    let up = drag((1...12).map(Double.init)), jump = up.max() ?? 0
+    /* 測試照片很平滑，有些特效本來就只差不到 1 級：停在 1 差不到 0.6 級＝看不出來也算對；拉滿都不到 0.3 級的不看「有沒有跟著變」 */
+    let near = L < F * 0.25 || L < 0.6, moves = steps >= 6 || F < 0.3, calm = jump < 0.6
+    print("\(near && moves && calm ? "✓" : "✗") \(name)｜拖滑桿：停在 1 差 \(String(format: "%.2f", L)) 級、拉滿差 \(String(format: "%.2f", F)) 級；100→1 拖動中畫面換了 \(steps) 次（上屏 \(down.count) 格）；0→12 拖動中最強到拉滿的 \(Int(jump * 100))%（上屏 \(up.count) 格）")
+    return near && moves && calm
+}
+let dragOnly = ProcessInfo.processInfo.environment["DRAG"] != nil
 for name in args.dropFirst(2) { autoreleasepool {
     guard let d = try? Data(contentsOf: dir.appendingPathComponent(name + ".json")), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], var payload = j["payload"] as? [String: Any],
           let web = load(dir.appendingPathComponent(name + "-web.png")), let want = load(dir.appendingPathComponent(name + "-b.png")) else { print("✗ \(name)：讀不到資料"); bad += 1; return }
@@ -223,6 +280,7 @@ for name in args.dropFirst(2) { autoreleasepool {
         for i in cs.indices { cs[i]["r"] = NSNumber(value: Double(num(cs[i]["r"])) - 0.5) }; payload["cells"] = cs; payload["bleed"] = nil
     }
     let st = Stage(size: size, k: k, px: px)
+    if dragOnly { if !dragCheck(name, payload, st) { bad += 1 }; return }
     guard let nat = st.show(payload) else { print("✗ \(name)：原生沒有畫好（\(st.errors.joined(separator: "；"))，畫了 \(st.frames) 格）"); bad += 1; return }
     let got = over(web, nat), r = diff(got, want), n = Double(W * H)
     /* 特效（作品名稱 fx- 開頭，見 scene/fx.cjs）：看平均、一塊一塊的顏色、清楚程度（按著＝放手＝這一張，原生只有一套畫法）。
