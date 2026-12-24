@@ -5132,6 +5132,11 @@ async function scenarioPro(run: string) {
             for (let i = 1; i <= 16; i++) { const d = d0 * (1 + 2 * i / 16); pe2('pointermove', 21, x2 - d); pe2('pointermove', 22, x2 + d); await raf(); }
             pe2('pointerup', 22, x2 + d0 * 3); pe2('pointerup', 21, x2 - d0 * 3); await sleep(2500);
             await compare('創意拼圖：放大 3 倍');
+            /* 12/24：以前沒縮回來就接著比遮罩排版，第一組其實是在 3 倍下用一般大小的標準判（拼圖放大不補清楚是定案的做法）→ 先捏回一般大小 */
+            pe2('pointerdown', 21, x2 - d0 * 4); await raf(); pe2('pointerdown', 22, x2 + d0 * 4); await raf();
+            for (let i = 1; i <= 20; i++) { const d = d0 * (4 - 3.5 * i / 20); pe2('pointermove', 21, x2 - d); pe2('pointermove', 22, x2 + d); await raf(); }
+            pe2('pointerup', 22, x2 + d0 * .5); pe2('pointerup', 21, x2 - d0 * .5); await sleep(2500);
+            const k2 = (window as any).__abaiViewT?.()?.k; if (typeof k2 === 'number' && k2 > 1.05) { ok = false; lines.push(`✗ 創意拼圖：捏回一般大小後還在 ${k2.toFixed(2)} 倍`); }
           }
           /* P4（12/7）：遮罩排版（照片一側＋另一側是遮罩圖案）。照片照遮罩的裁切挖空、原生畫在底下；兩種方向各比一次 */
           for (const t of ['mask-right', 'mask-top']) {
@@ -5450,7 +5455,9 @@ async function scenarioPro(run: string) {
     { id: 'nativeParity', name: '原生化：照片處理 網頁 vs 原生（ΔE2000，每一項調節／濾鏡／光學／特效）', run: async () => {
       const { runNativeParity } = await import('./nativeParityQA');
       const { FX_DEFS } = await import('./glEffects');
-      const real1 = (await assets()).find(a => PHOTO_RE.test(a.name));
+      /* 12/24：以前拿到第一張素材是透明色卡（QA-alpha.png）：這個測試專用的原生入口不處理透明，低保真的顆粒格線又剛好壓在像素正中間，比出來的是假差異。
+         這項只比顏色，改用不透明的照片；透明圖的存檔由 fullResAlpha 驗 */
+      const real1 = (await assets()).find(a => PHOTO_RE.test(a.name) && !/alpha/i.test(a.name));
       const c = document.createElement('canvas');
       if (real1) {
         const im = new Image(); im.src = fileSrc(real1.path); await im.decode();

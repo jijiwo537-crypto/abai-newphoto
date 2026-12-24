@@ -24,6 +24,16 @@
 4. 全過才合併到 `main`：先合併 `origin/main`、拿掉被追蹤的 `node_modules` 捷徑。不發布。
 5. 交還手機給 Codex，再排他的 21 項。
 
+## 介面改原生（12/24 開始）
+- 使用者要求外觀跟現在一模一樣、不能帶來新問題。原生畫法在 `ios/App/App/ABAIControlArt.swift`（還沒加進 Xcode 專案），形狀由 `utils/nativeControls.ts` 從網頁真正的按鈕讀出來。
+- 比對：`BASE_URL=http://127.0.0.1:4322/ bash tests/webkit/controls.sh`，拼圖主工具列 3 種、一般滑桿 3 種位置，跟 WebKit 0 差異。
+- **還沒接上**：原生畫在網頁底下要把那一塊挖空，但拼圖頁外層底色會跟著原生照片層開關，挖空那排圖示可能瞬間消失。要在手機上接、逐格錄影看過才換。
+
+## 12/24 傍晚實機（r39A～r39D，機上仍是第三十七輪）
+- 過：`editOpticNative`、`layoutSwapHaptic`、`nativeCollageLayerColour`、`creativeDragFilm`、`collageManyObjects`、`editCollageAllFx`。
+- `nativeParity` 兩組、`nativeCollageLayer` 一組沒過，查清楚是測試本身（拿到透明色卡、放大 3 倍沒縮回來就比），已改，新版要重跑。
+- 兩次網頁程序被收掉：連存約 30 張大圖才會發生，見 `給Codex-連續存檔記憶體-1224.md`。
+
 ## 還沒確定的
 - 跨頁拼圖選取框比對照線多糊 7～10%，用系統快照量的，可能只是量測誤差。
 - 有濾鏡時的修圖預覽，同樣要真螢幕畫面才能判斷。
