@@ -149,9 +149,11 @@ const bitsToText = (b: Bits): { text: string; x0: number; y0: number; cols: numb
   }
   return { text: rows.join('\n'), x0, y0, cols: x1 - x0 + 1, rows: y1 - y0 + 1 };
 };
+/** 一個點多大：永遠跟著字寬。以前預覽最小畫 0.6，很長的直圖（字寬不到 3）點會比存出來的粗好幾倍（12/25） */
+const dotSize = (cw: number) => cw * DOT;
 /** 把點陣畫上去（ox, oy 是畫布上原點的位置、cw/ch 是一個字的寬高） */
 const drawDots = (g: CanvasRenderingContext2D, b: Bits, L: Layout, cw: number, ch: number, ox: number, oy: number, x0 = 0, y0 = 0, x1 = b.W, y1 = b.H) => {
-  const sz = Math.max(0.6, cw * DOT), h = sz / 2, px = L.x.pos, py = L.y.pos;
+  const sz = dotSize(cw), h = sz / 2, px = L.x.pos, py = L.y.pos;
   for (let y = y0; y < y1; y++) {
     const row = y * b.W, cy = oy + py[y] * ch - h;
     for (let x = x0; x < x1; x++) if (b.d[row + x]) g.rect(ox + px[x] * cw - h, cy, sz, sz);
@@ -499,7 +501,7 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
     s.raf = 0;
     const { cw, ch, dpr } = geom.current;
     /* 只擦、只畫改到的點：擦的範圍比點大一點（含反鋸齒的邊），但碰不到隔壁的點 */
-    const sz = Math.max(0.6, cw * DOT), room = Math.min(L.x.minStep * cw, L.y.minStep * ch) - sz;
+    const sz = dotSize(cw), room = Math.min(L.x.minStep * cw, L.y.minStep * ch) - sz;
     const h = sz / 2 + Math.max(0, Math.min(1.5 / dpr + 0.5, room * 0.45));
     const g = c.getContext('2d')!; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#fff'; g.beginPath();
     s.dirty.forEach(i => {

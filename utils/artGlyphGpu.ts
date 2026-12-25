@@ -1,11 +1,16 @@
 // 字型外框用目前的螢幕像素大小點陣化，只上傳一張小的字型圖集，iOS 上不必整個畫面從 Canvas2D 讀回
 const states=new WeakMap();
 import {fitArtGlyph} from './artCharacters.ts';
+import {retireGl} from './glRetire.ts';
 // 用目前的實體像素大小畫單獨的字形。光暈用可分離的 GPU 高斯模糊：WebKit 的大範圍 Canvas 陰影可能會變成方形
+const atlasCells=(count,font,ratio,cw,ch)=>{const sigma=cw*.16,pad=Math.ceil(Math.max(font*.6,sigma*4+2)),cellW=Math.ceil(Math.max(font,cw)+pad*2),cellH=Math.ceil(Math.max(font*ratio*1.6,ch)+pad*2);return{sigma,pad,cellW,cellH,width:cellW*8,height:cellH*Math.ceil(count/8)};};
+/** 字形圖最大約 3MB（12/25）。以前沒有上限：密度 24、放大 8 倍要 85MB，字符多的時候 256MB，而且捏合每一格重做一張
+ *  （電腦上每格中位 70ms、最慢 292ms）。超過就交給 2D 那條路，只畫看得到的那幾個字，一樣銳利（每格 3ms） */
+export const ATLAS_MAX_PIXELS=7e5;
+export const atlasFits=(count,font,ratio,cw,ch)=>{const a=atlasCells(count,font,ratio,cw,ch);return a.width*a.height<=ATLAS_MAX_PIXELS&&Math.max(a.width,a.height)<=8192;};
 export function makeGlyphAtlases(chars,font,ratio,cw,ch,cellFit){
- const sigma=cw*.16,pad=Math.ceil(Math.max(font*.6,sigma*4+2));
- const cellW=Math.ceil(Math.max(font,cw)+pad*2),cellH=Math.ceil(Math.max(font*ratio*1.6,ch)+pad*2);
- const ink=document.createElement('canvas');ink.width=cellW*8;ink.height=cellH*Math.ceil(chars.length/8);
+ const {sigma,pad,cellW,cellH,width,height}=atlasCells(chars.length,font,ratio,cw,ch);
+ const ink=document.createElement('canvas');ink.width=width;ink.height=height;
  const g=ink.getContext('2d');g.fillStyle='#fff';
   for(let i=0;i<chars.length;i++){
    const left=(i%8)*cellW,top=Math.floor(i/8)*cellH;
@@ -52,6 +57,7 @@ function blurGlyphAtlas(s,ink,sigma,cellW,cellH){
  if(softInk!==ink)softInk.width=softInk.height=0;
 }
 export function paintColorGlyphs(canvas,layout,o,rect,viewport,dpr){
+ {const sx=rect.width/layout.w*dpr,sy=rect.height/layout.h*dpr;if(!atlasFits(new Set(layout.chars).size,layout.cw*1.3*sx,sy/sx,layout.cw*sx,layout.ch*sy))return false;}
  try{
   let s=states.get(canvas);if(s===false)return false;
   if(!s){const gl=canvas.getContext('webgl',{alpha:true,antialias:false, depth: false, stencil: false,premultipliedAlpha:true,preserveDrawingBuffer:true});if(!gl){states.set(canvas,false);return false;}
@@ -66,11 +72,13 @@ export function paintColorGlyphs(canvas,layout,o,rect,viewport,dpr){
   const {gl}=s;if(gl.isContextLost())return false;
   const width=Math.round(viewport.width*dpr),height=Math.round(viewport.height*dpr);if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}
   const {w,h,cw,ch,lines,cols,data,cellFit}=layout,sx=rect.width/w*dpr,sy=rect.height/h*dpr,x=(rect.left-viewport.left)*dpr,y=(rect.top-viewport.top)*dpr;
-  const chars=[...new Set(layout.chars)],font=cw*1.3*sx,key=JSON.stringify([chars,font,sy/sx]);
-  if(s.key!==key){const {ink,sigma,pad,cellW,cellH}=makeGlyphAtlases(chars,font,sy/sx,cw*sx,ch*sy,cellFit);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,s.textures[0]);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,ink);blurGlyphAtlas(s,ink,sigma,cellW,cellH);Object.assign(s,{key,pad,cellW,cellH,atlasW:ink.width,atlasH:ink.height,indices:new Map(chars.map((c,i)=>[c,i]))});ink.width=ink.height=0;}
+  const chars=[...new Set(layout.chars)],font=cw*1.3*sx,key=JSON.stringify([chars,font,sy/sx,!!o.glow]);
+  if(s.key!==key){const {ink,sigma,pad,cellW,cellH}=makeGlyphAtlases(chars,font,sy/sx,cw*sx,ch*sy,cellFit);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,s.textures[0]);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,ink);if(o.glow)blurGlyphAtlas(s,ink,sigma,cellW,cellH);Object.assign(s,{key,pad,cellW,cellH,atlasW:ink.width,atlasH:ink.height,indices:new Map(chars.map((c,i)=>[c,i]))});ink.width=ink.height=0;}
   const first=Math.max(0,Math.floor(-y/(sy*ch))-1),last=Math.min(lines.length,Math.ceil((height-y)/(sy*ch))+1),capacity=(last-first)*cols*42;if(!s.vertices||s.vertices.length<capacity)s.vertices=new Float32Array(capacity);const vertices=s.vertices;let n=0;
   const vertex=(a,b,u,v,k)=>{vertices[n++]=a;vertices[n++]=b;vertices[n++]=u;vertices[n++]=v;vertices[n++]=o.color?data[k]/255:1;vertices[n++]=o.color?data[k+1]/255:1;vertices[n++]=o.color?data[k+2]/255:1;};
   for(let row=first;row<last;row++){let col=0;for(const char of lines[row].cells){const index=s.indices.get(char),column=col++;if(index===undefined||!char.trim())continue;const left=x+(column+(cellFit?0:.11))*cw*sx-s.pad,top=y+(row+.5)*ch*sy-s.cellH/2;if(left>width||left+s.cellW<0)continue;const l=left/width*2-1,r=(left+s.cellW)/width*2-1,t=1-top/height*2,b=1-(top+s.cellH)/height*2,u=(index%8)*s.cellW/s.atlasW,v=Math.floor(index/8)*s.cellH/s.atlasH,U=u+s.cellW/s.atlasW,V=v+s.cellH/s.atlasH,k=(row*cols+column)*4;vertex(l,t,u,v,k);vertex(r,t,U,v,k);vertex(l,b,u,V,k);vertex(l,b,u,V,k);vertex(r,t,U,v,k);vertex(r,b,U,V,k);}}
   gl.viewport(0,0,width,height);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.uniform1f(s.glow,o.glow?1:0);gl.bindBuffer(gl.ARRAY_BUFFER,s.buffer);gl.bufferData(gl.ARRAY_BUFFER,vertices.subarray(0,n),gl.DYNAMIC_DRAW);for(const [i,size,offset] of [[0,2,0],[1,2,8],[2,3,16]]){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,size,gl.FLOAT,false,28,offset);}gl.drawArrays(gl.TRIANGLES,0,n/7);return true;
  }catch{states.set(canvas,false);return false;}
 }
+/** 存檔用的那一張畫完就關（預覽那張一直留著用） */
+export function releaseColorGlyphs(canvas){const s=states.get(canvas);states.delete(canvas);if(s)retireGl(s.gl);}

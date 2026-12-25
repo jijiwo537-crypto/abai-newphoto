@@ -761,8 +761,8 @@ const QA_TOOL_OF: [RegExp, string[], string[]][] = [
   [/^(deepEdit|deepBatch|edit48|editOpticNative|rawExtrasNative|batch20|editorHotspots|editFluency|realRaw|nativeParity)/, [C + 'ImageEditor.tsx'], CORE],
   [/^(deepBeauty|transferNative)$/, [C + 'BeautyStudio.tsx'], CORE],
   [/^deepMatch$/, [C + 'ColorMatchStudio.tsx'], CORE],
-  [/^(art|deepArt)$/, [C + 'ArtStudio.tsx'], CORE],
-  [/^dot$/, [C + 'DotArtStudio.tsx'], CORE],
+  [/^(art|deepArt|artSameAsPreview)$/, [C + 'ArtStudio.tsx'], CORE],
+  [/^(dot|dotLine|dotSameAsPreview)$/, [C + 'DotArtStudio.tsx'], CORE],
   [/^camera/, [C + 'CameraInterface.tsx'], ['core', 'camera']],
   [/^frameCrisp$/, [C + 'CollageTool.tsx', C + 'GridLayoutTool.tsx'], ['core', 'layer']],
   /* 12/22：創意拼圖整張改由原生照片層畫 → 那一組原生程式改了也要重跑 */
@@ -2646,6 +2646,89 @@ async function scenarioPro(run: string) {
     { id: 'edit48', name: '修圖：4800 萬像素＋濾鏡＋特效', run: tool(TOOL_ENTRY.edit, () => photos(1, { w: 8064, h: 6048 }), /修下一張/, 1, filterAndFx) },
     { id: 'batch20', name: '批量修圖：20 張（上限）', run: tool(TOOL_ENTRY.edit, () => photos(20), /修下一張/, 20, async () => { await tapText(/^F5$/); }) },
     { id: 'art', name: '藝術效果：1200 萬像素', run: tool(TOOL_ENTRY.art, () => photos(1), /修下一張/, 1) },
+    /* 12/25 藝術字符存檔跟預覽用同一支畫法：每一種外觀各存一次，成品縮回預覽大小逐點比 */
+    { id: 'artSameAsPreview', name: '藝術字符：存出來的字跟預覽一樣（白色、發光、原色、中文字）', run: async (): Promise<StepOut> => {
+      const out: string[] = []; let ok = true; const files = await photos(1); (window as any).__abaiQAFiles = () => files;
+      const judge = (good: boolean, text: string) => { if (!good) ok = false; out.push(`${good ? '✓' : '✗'} ${text}`); note(`藝術字符 ${good ? '✓' : '✗'} ${text}`); };
+      const q = <T extends Element>(s: string) => document.querySelector<T>(s), tap = async (re: RegExp) => { const b = [...document.querySelectorAll<HTMLButtonElement>('.art-panel button')].find(x => re.test((x.textContent || '').trim())); if (!b) throw new Error(`找不到 ${re}`); click(b); await sleep(500); };
+      const choose = async (label: string, name: RegExp) => { const box = [...document.querySelectorAll<HTMLElement>('.art-panel .art-color')].find(x => (x.firstElementChild?.textContent || '').includes(label)), b = [...(box?.querySelectorAll('button') ?? [])].find(x => name.test(x.textContent || '')); if (!b) throw new Error(`找不到 ${label}`); click(b); await sleep(500); };
+      try {
+        enterTool(TOOL_ENTRY.art)(); await settle(); await waitFor(() => { const c = q<HTMLCanvasElement>('.art-surface canvas'); return c && c.width > 400 ? c : null; }, 20000, '字符畫好'); await sleep(900);
+        const looks: [string, () => Promise<void>][] = [['白色', async () => {}], ['白色發光', async () => { await tap(/^外觀$/); await choose('發光', /開啟/); }], ['原色發光', async () => { await choose('字符顏色', /原色/); }], ['原色', async () => { await choose('發光', /關閉/); }]];
+        for (const [name, set] of looks) {
+          crumb(`藝術字符：${name}`); await set(); await sleep(500);
+          const surface = q<HTMLElement>('.art-surface')!, view = q<HTMLElement>('.art-preview')!, a = surface.getBoundingClientRect(), b = view.getBoundingClientRect(), k = window.devicePixelRatio || 1;
+          const seen = document.createElement('canvas'); seen.width = Math.round(a.width * k); seen.height = Math.round(a.height * k); const g = seen.getContext('2d', { willReadFrequently: true })!; g.imageSmoothingQuality = 'high';
+          g.drawImage(surface.querySelector('canvas')!, 0, 0, seen.width, seen.height);
+          for (const c of document.querySelectorAll<HTMLCanvasElement>('.art-ink')) if (c.width && getComputedStyle(c).display !== 'none') g.drawImage(c, (b.left - a.left) * k, (b.top - a.top) * k);
+          const mine = g.getImageData(0, 0, seen.width, seen.height).data, t = performance.now();
+          click(await waitFor(() => findButton(/^儲存$/), 10000, '儲存')); const im = await waitFor(() => { const i = q<HTMLImageElement>('[data-export-screen] img'); return i && i.complete && i.naturalWidth > 0 ? i : null; }, 60000, '成品'); const took = performance.now() - t; const file = await createImageBitmap(await (await fetch(im.src)).blob());   // 直接讀要存的那個檔案，不讀畫面上的圖（還沒解開會讀到全黑）
+          g.clearRect(0, 0, seen.width, seen.height); g.drawImage(file, 0, 0, seen.width, seen.height); file.close(); const made = g.getImageData(0, 0, seen.width, seen.height).data;
+          let d = 0, up = 0; for (let i = 0; i < mine.length; i += 4) for (let c = 0; c < 3; c++) { const e = made[i + c] - mine[i + c]; d += Math.abs(e); up += e; }
+          /* 小字直接畫跟大字縮小，邊緣一定差一點點；4×4 平均後還差，才是字偏位、粗細或光暈不同（眼睛看得到） */
+          const W = seen.width, H = seen.height; let block = 0, blocks = 0;
+          for (let y = 0; y + 4 <= H; y += 4) for (let x = 0; x + 4 <= W; x += 4) { let e = 0; for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { const p = ((y + j) * W + x + i) * 4 + 1; e += made[p] - mine[p]; } block += Math.abs(e) / 16; blocks++; }
+          /* 左右兩半各估一次偏移（像素）：整排字往旁邊跑、越後面越歪，這裡看得出來 */
+          const shift = (x0: number, x1: number) => { let xx = 0, yy = 0, xy = 0, ex = 0, ey = 0; for (let y = 1; y < H - 1; y += 1) for (let x = x0 + 1; x < x1 - 1; x++) { const p = (y * W + x) * 4 + 1, gx = (mine[p + 4] - mine[p - 4] + made[p + 4] - made[p - 4]) / 4, gy = (mine[p + W * 4] - mine[p - W * 4] + made[p + W * 4] - made[p - W * 4]) / 4, e = made[p] - mine[p]; xx += gx * gx; yy += gy * gy; xy += gx * gy; ex -= e * gx; ey -= e * gy; } const k = xx * yy - xy * xy || 1; return [(ex * yy - ey * xy) / k, (ey * xx - ex * xy) / k]; };
+          const L = shift(0, W >> 1), R = shift(W >> 1, W), off = Math.max(...[...L, ...R].map(Math.abs));
+          const n = mine.length * .75; seen.width = seen.height = 1;
+          judge(off < .6 && block / blocks < 4 && Math.abs(up / n) < .8, `${name}：成品 ${im.naturalWidth}×${im.naturalHeight}（${Math.round(took)}ms），字的位置與濃淡差 ${(block / blocks).toFixed(2)}、整體亮度差 ${(up / n).toFixed(2)}、逐點差 ${(d / n).toFixed(2)}、偏移左 ${L.map(v => v.toFixed(2)).join('／')} 右 ${R.map(v => v.toFixed(2)).join('／')} 像素`);
+          /* 只按真的成品頁上的那顆：滑走中的複製頁上也有一顆 */ const back = await waitFor(() => [...document.querySelectorAll<HTMLButtonElement>('[data-export-screen] button')].find(x => /繼續編輯/.test(x.textContent || '')), 10000, '繼續編輯'); click(back); await waitFor(() => !q('[data-export-screen]'), 8000, '回到編輯'); await sleep(900);
+        }
+        /* 字很大的時候（密度 24、放大 8 倍）：以前字形圖要 85MB、每一格重做一張。現在只畫看得到的字：要在、要跟成品同一個位置、每一格不能慢 */
+        crumb('藝術字符：密度最低再放大八倍'); await choose('字符顏色', /原色/); await choose('發光', /開啟/); await tap(/^字符$/);
+        const dense = q<HTMLInputElement>('.art-panel input[aria-label="密度"]')!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(dense, '24'); dense.dispatchEvent(new Event('input', { bubbles: true })); dense.dispatchEvent(new Event('change', { bubbles: true })); await sleep(900);
+        click(await waitFor(() => findButton(/^儲存$/), 10000, '儲存')); const big = await waitFor(() => { const i = q<HTMLImageElement>('[data-export-screen] img'); return i && i.complete && i.naturalWidth > 0 ? i : null; }, 60000, '成品'); const saved = await createImageBitmap(await (await fetch(big.src)).blob());
+        click([...document.querySelectorAll<HTMLButtonElement>('[data-export-screen] button')].find(x => /繼續編輯/.test(x.textContent || ''))!); await waitFor(() => !q('[data-export-screen]'), 8000, '回到編輯'); await sleep(900);
+        const view = q<HTMLElement>('.art-preview')!, surface = q<HTMLElement>('.art-surface')!, base = surface.getBoundingClientRect().width, box = view.getBoundingClientRect(), frames: number[] = []; let last = performance.now();
+        for (let i = 0; i < 240 && surface.getBoundingClientRect().width / base < 7.9; i++) {
+          surface.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -40, clientX: box.left + box.width / 2, clientY: box.top + box.height * .45 }));
+          await new Promise(r => requestAnimationFrame(r)); const now = performance.now(); frames.push(now - last); last = now;
+        }
+        await sleep(700);
+        const zoom = surface.getBoundingClientRect().width / base, a = surface.getBoundingClientRect(), k = window.devicePixelRatio || 1, vis = { l: Math.max(a.left, box.left), t: Math.max(a.top, box.top), r: Math.min(a.right, box.right), b: Math.min(a.bottom, box.bottom) }, W = Math.round((vis.r - vis.l) * k / 2), H = Math.round((vis.b - vis.t) * k / 2);
+        const one = document.createElement('canvas'); one.width = W; one.height = H; const g = one.getContext('2d', { willReadFrequently: true })!; g.imageSmoothingQuality = 'high';
+        const place = (src: CanvasImageSource, r: { left: number; top: number; width: number; height: number }) => g.drawImage(src, (r.left - vis.l) * k / 2, (r.top - vis.t) * k / 2, r.width * k / 2, r.height * k / 2);
+        const photo = surface.querySelector('canvas')!; place(photo, a); const plain = g.getImageData(0, 0, W, H).data;
+        for (const c of document.querySelectorAll<HTMLCanvasElement>('.art-ink')) if (c.width && getComputedStyle(c).display !== 'none') place(c, box); const seen = g.getImageData(0, 0, W, H).data;
+        g.clearRect(0, 0, W, H); place(saved, a); const want = g.getImageData(0, 0, W, H).data; saved.close(); one.width = one.height = 1;
+        let block = 0, blocks = 0, ink = 0; for (let y = 0; y + 4 <= H; y += 4) for (let x = 0; x + 4 <= W; x += 4) { let e = 0, i2 = 0; for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { const p = ((y + j) * W + x + i) * 4 + 1; e += seen[p] - want[p]; i2 += Math.abs(seen[p] - plain[p]); } block += Math.abs(e) / 16; ink += i2 / 16; blocks++; }
+        frames.sort((x, y) => x - y); const mid = frames[frames.length >> 1] ?? 0, slow = frames[Math.floor(frames.length * .95)] ?? 0;
+        judge(zoom > 7.5 && ink / blocks > .3 && block / blocks < 4, `密度 24 放大 ${zoom.toFixed(1)} 倍：字有畫（跟底圖差 ${(ink / blocks).toFixed(1)}）、跟成品差 ${(block / blocks).toFixed(2)}、放大途中每格中位 ${mid.toFixed(0)}／p95 ${slow.toFixed(0)}ms`);
+      } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); } finally { const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(500); } await backHome(); await sleep(700); }
+      return { ok, detail: out.join('；') };
+    } },
+    /* 12/25 點陣存檔跟預覽：點的位置、大小（濃淡）、光暈都要一樣。點很密的時候預覽曾經把點放大，存出來會比較淡 */
+    { id: 'dotSameAsPreview', name: '點陣文字：存出來的點跟預覽一樣（一般、最密、發光、很長的直圖）', run: async (): Promise<StepOut> => {
+      const out: string[] = []; let ok = true; const files = await photos(1); (window as any).__abaiQAFiles = () => files;
+      const judge = (good: boolean, text: string) => { if (!good) ok = false; out.push(`${good ? '✓' : '✗'} ${text}`); note(`點陣存檔 ${good ? '✓' : '✗'} ${text}`); };
+      const q = <T extends Element>(s: string) => document.querySelector<T>(s), dots = () => q<HTMLCanvasElement>('canvas[data-dot-art-canvas]'), sum = () => { const t = q('[data-dot-art-text]')?.textContent || ''; return `${t.length}:${t.slice(-400)}`; };
+      const stable = async () => { let last = '', same = 0; await waitFor(() => { const now = dots() && dots()!.width > 100 ? sum() + dots()!.width : ''; same = now && now === last ? same + 1 : 0; last = now; return same >= 6; }, 90000, '點陣畫好').catch(e => { const c = dots(); throw new Error(`${e.message}（畫布 ${c?.width}×${c?.height}、字 ${sum().length}、${[...document.querySelectorAll('p')].map(x => x.textContent).filter(x => /無法|處理/.test(x || '')).join()}、按鈕 ${buttons().slice(0, 8).map(b => (b.textContent || b.getAttribute('aria-label') || '').trim().slice(0, 8)).join('|')}）`); }); };
+      const slide = async (label: RegExp, v: number) => { const b = buttons().find(x => label.test((x.textContent || '').trim())); if (!b) throw new Error(`找不到 ${label}`); click(b); await sleep(400); const r = [...document.querySelectorAll<HTMLInputElement>('input[type=range]')].filter(visible).at(-1)!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(r, String(v)); r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); await sleep(700); await stable(); };
+      /* 兩張都先找出「點」的外框，再縮到同一個大小比：不用知道存檔留了多少邊 */
+      const frame = (d: Uint8ClampedArray, w: number, h: number) => { let l = w, t = h, r = -1, b = -1, top = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > top) top = d[i]; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > top * (top > 250 ? .8 : .3)) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y; } return { l, t, w: r - l + 1, h: b - t + 1 }; };
+      try {
+        const reopen = async () => { await backHome(); await sleep(900); const tall = await photos(1, { w: 900, h: 3000 }); (window as any).__abaiQAFiles = () => tall; enterTool(TOOL_ENTRY.dot)(); await settle(); await stable(); await slide(/數量$/, 100); };
+        enterTool(TOOL_ENTRY.dot)(); await settle(); await stable();
+        const looks: [string, () => Promise<void>][] = [['一般', async () => {}], ['最密', () => slide(/數量$/, 100)], ['最密＋發光', () => slide(/發光$/, 60)], ['很長的直圖', reopen]];
+        for (const [name, set] of looks) {
+          crumb(`點陣存檔：${name}`); await set();
+          const c = dots()!, glow = q<HTMLCanvasElement>('canvas[data-dot-art-glow]'), pad = Math.round(c.width * .12), W = c.width + pad * 2, H = c.height + pad * 2;
+          const sheet = document.createElement('canvas'); sheet.width = W; sheet.height = H; const g = sheet.getContext('2d', { willReadFrequently: true })!; g.imageSmoothingQuality = 'high';
+          g.drawImage(c, pad, pad); const A = frame(g.getImageData(0, 0, W, H).data, W, H); g.clearRect(0, 0, W, H);
+          if (glow && glow.width && getComputedStyle(glow).display !== 'none') { const a = c.getBoundingClientRect(), b = glow.getBoundingClientRect(), k = c.width / a.width; g.globalAlpha = Number(getComputedStyle(glow).opacity); g.drawImage(glow, pad + (b.left - a.left) * k, pad + (b.top - a.top) * k, b.width * k, b.height * k); g.globalAlpha = 1; }
+          g.drawImage(c, pad, pad); const mine = g.getImageData(0, 0, W, H).data;
+          click(await waitFor(() => findButton(/^儲存$/), 10000, '儲存')); const im = await waitFor(() => { const i = q<HTMLImageElement>('[data-export-screen] img'); return i && i.complete && i.naturalWidth > 0 ? i : null; }, 60000, '成品'); const file = await createImageBitmap(await (await fetch(im.src)).blob());
+          const full = document.createElement('canvas'); full.width = file.width; full.height = file.height; const f = full.getContext('2d', { willReadFrequently: true })!; f.drawImage(file, 0, 0); const B = frame(f.getImageData(0, 0, file.width, file.height).data, file.width, file.height); full.width = full.height = 1;
+          const sx = A.w / B.w, sy = A.h / B.h; g.clearRect(0, 0, W, H); g.drawImage(file, A.l - B.l * sx, A.t - B.t * sy, file.width * sx, file.height * sy); const made = g.getImageData(0, 0, W, H).data;
+          let a1 = 0, a2 = 0, block = 0, blocks = 0; for (let y = A.t; y + 8 <= A.t + A.h; y += 8) for (let x = A.l; x + 8 <= A.l + A.w; x += 8) { let m = 0, e = 0; for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) { const p = ((y + j) * W + x + i) * 4 + 3; m += mine[p]; e += made[p]; } a1 += m; a2 += e; if (m || e) { block += Math.abs(m - e) / 64; blocks++; } }
+          sheet.width = sheet.height = 1; const ratio = a2 / a1;
+          judge(Math.abs(ratio - 1) < .06 && block / blocks < 5, `${name}：成品 ${file.width}×${file.height}，濃淡是預覽的 ${(ratio * 100).toFixed(0)}%、逐區差 ${(block / blocks).toFixed(2)}`); file.close();
+          click([...document.querySelectorAll<HTMLButtonElement>('[data-export-screen] button')].find(x => /繼續編輯/.test(x.textContent || ''))!); await waitFor(() => !q('[data-export-screen]'), 8000, '回到編輯'); await sleep(900);
+        }
+      } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); } finally { const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(500); } await backHome(); await sleep(700); }
+      return { ok, detail: out.join('；') };
+    } },
     /* 12/25 線稿模型改用手機顯示卡算：同一張照片，跟網頁 CPU 那支逐點比（同一個模型，差要小到看不出來）、時間、記憶體 */
     { id: 'dotLine', name: '點陣線稿：顯示卡算的跟原本一樣、一秒內、算完記憶體有還', run: async (): Promise<StepOut> => {
       const { lineArtEngines, releaseDotArtWorkers } = await import('./dotArt'), out: string[] = []; let ok = true;

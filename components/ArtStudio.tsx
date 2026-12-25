@@ -7,7 +7,7 @@ import {TransformWrapper,TransformComponent} from 'react-zoom-pan-pinch';
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
 import {ASCII_DEFAULTS} from '../utils/asciiRenderer';
 import {ASCII_PRESETS,withAsciiPreset,withAsciiCoverage,withAsciiMetric} from '../utils/asciiControls';
-import {SVGContext,asciiVector,paintAsciiViewport,releaseArtSampling} from '../utils/artVector';
+import {SVGContext,paintAsciiViewport,paintAsciiExport,releaseArtSampling} from '../utils/artVector';
 import {MATERIALS} from '../utils/artMaterials';
 import {trackingDefaults,renderTracking,invalidateTracking,redistributeRegions,trackingChainAngle} from '../utils/artTracking';
 import {ArtColorControls} from './ArtColorControls';
@@ -224,9 +224,10 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
    draw(false);const raster=(effect==='ascii'?asciiCanvas.current:trackingGpu.current?.style.display==='block'?trackingGpu.current:trackingCanvas.current)!;
    const c=document.createElement('canvas'),scale=Math.max(1,3200/Math.max(dimensions.w,dimensions.h));exportCanvas=c;c.width=Math.round(dimensions.w*scale);c.height=Math.round(dimensions.h*scale);
    const ctx=c.getContext('2d')!;ctx.drawImage(raster,0,0,c.width,c.height);
-   const ink=effect==='ascii'?asciiVector(image.current!,settings):vector.current!.innerHTML;
+   if(effect==='ascii')paintAsciiExport(ctx,c.width,c.height,image.current!,settings);
+   else{const ink=vector.current!.innerHTML;
    const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${c.width}" height="${c.height}" viewBox="0 0 ${dimensions.w} ${dimensions.h}"><g opacity="${effect==='tracking'?tracking.opacity:1}">${ink}</g></svg>`;
-   url=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));const overlay=new Image();try{await new Promise<void>((resolve,reject)=>{overlay.onload=()=>resolve();overlay.onerror=()=>reject(Error('向量圖層無法匯出'));overlay.src=url;});ctx.drawImage(overlay,0,0,c.width,c.height);}finally{overlay.onload=overlay.onerror=null;overlay.removeAttribute('src');}/* 12/15 re79：向量圖層解碼成 4032×3024（47MB）畫完就放，不然回主頁後還佔著 */
+   url=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));const overlay=new Image();try{await new Promise<void>((resolve,reject)=>{overlay.onload=()=>resolve();overlay.onerror=()=>reject(Error('向量圖層無法匯出'));overlay.src=url;});ctx.drawImage(overlay,0,0,c.width,c.height);}finally{overlay.onload=overlay.onerror=null;overlay.removeAttribute('src');}}/* 12/15 re79：向量圖層解碼成 4032×3024（47MB）畫完就放，不然回主頁後還佔著 */
    let blob:Blob|null;
    if(exportFormat==='heic'){heicUrl=await exportHeic(c);blob=await (await fetch(heicUrl)).blob();const preview=await new Promise<Blob|null>(resolve=>c.toBlob(resolve,'image/png'));
     if(!preview)throw Error('無法產生預覽，請重試');setExportPreview(preview);}
