@@ -17,7 +17,7 @@
 import { nativePathOf, nativeFileOf, nativePlugin, fileSrc } from './nativeBridge';
 import { isNative } from './isNative';
 import { get2dWide } from './colorSpace';
-import { drawVideoCell, guideVideo } from './videoFrameGL';
+import { closeVideoGl, drawVideoCell, guideVideo } from './videoFrameGL';
 import { nativeFirstFrame } from './videoFirstFrame';
 import { offerPoster } from './videoPoster';
 import { bindLoop, dropLoop, loopOf, rawTime, takeLoop, videoSwap, type LoopFile } from './videoLoop';
@@ -343,6 +343,7 @@ export const releaseVideoEl = (el: any) => {
     el.load();
     el.remove();
   } catch { /* 收不掉就算了，不能影響流程 */ }
+  if (!stage?.querySelector('video')) closeVideoGl();
 };
 
 /** 全部從頭開始播（導出影片時用：錄下來的第一格就要是第一格） */

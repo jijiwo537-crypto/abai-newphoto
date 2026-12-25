@@ -1263,7 +1263,12 @@ async function scenarioPro(run: string) {
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     const min = +el.min || 0, max = +el.max || 100;
     /* 還在計算、滑桿鎖住（pointer-events: none）時真人拖不動：等它解鎖再拖，不然量到的是計算、不是拖動（12/25 仿色加參考圖） */
-    for (const t = performance.now(); getComputedStyle(el).pointerEvents === 'none' && performance.now() - t < 15000;) await sleep(50);
+    /* 第五十九輪：專業仿色在手機上要算 36 秒以上，以前只等 15 秒就硬拖，量到的是「AI 還在算」那段（r57B、r57C 仿色沒過就是這樣，真人那時根本拖不動）。
+       畫面上還寫著「…中」就一直等（最多 90 秒）；等了多久記下來 */
+    const locked = () => getComputedStyle(el).pointerEvents === 'none', computing = () => [...document.querySelectorAll<HTMLElement>('[role="status"]')].some(s => /中$/.test(s.getAttribute('aria-label') || '') && visible(s));
+    const lockT0 = performance.now(); while (el.isConnected && locked() && performance.now() - lockT0 < (computing() ? 90000 : 15000)) await sleep(50);
+    const lockedFor = performance.now() - lockT0, stillLocked = locked();
+    if (lockedFor > 1000) note(`滑桿「${el.getAttribute('aria-label') || el.name || ''}」等 App 算完才能拖：等了 ${(lockedFor / 1000).toFixed(1)} 秒${stillLocked ? '，還是鎖著（這次的數字不算拖動）' : ''}${(globalThis as any).__aiColorMs ? `；其中 AI 模型 ${((globalThis as any).__aiColorMs / 1000).toFixed(1)} 秒` : ''}`);
     const pressedAt = performance.now();
     /* 真的手指按在 .slider-wrap 上時，sliderTouch 會登記「正按著滑桿」，背景工作因此讓路；這裡比照（沒有 .slider-wrap 的滑桿真實使用也不會登記，就不登記） */
     const releaseHold: (() => void) | undefined = el.closest('.slider-wrap') ? (window as any).__abaiSliderHoldForQA?.() : undefined;
@@ -1295,6 +1300,7 @@ async function scenarioPro(run: string) {
     const slowIdx = frames.map((f, i) => f > 25 ? i : -1).filter(i => i >= 0);
     if (slowIdx.length) out.slow = `慢格 ${slowIdx.length} 格（第 ${slowIdx.slice(0, 6).map(i => i + 1).join('、')} 格），這幾格 App 處理輸入最多 ${Math.round(Math.max(...slowIdx.map(i => handler[i] || 0)))}ms、整段最多 ${Math.round(Math.max(0, ...handler))}ms`;
     (out as any).slowWhy = [firstWhy, out.slow].filter(Boolean).join('；');
+    (out as any).stillLocked = stillLocked;
     return out;
   };
   /* 版面滑桿透過透明觸控區接手。用與正式手勢一樣的 PointerEvent 路徑，量按下、事件處理、其後到下一格及放手。 */
@@ -1616,7 +1622,8 @@ async function scenarioPro(run: string) {
             /* 拼圖的整體效果：記下這次拖動裡「重拼」「套整體效果」各花多少（第一格慢時才知道慢在哪一段） */
             const gs = ((window as any).__globalCompStats ||= { render: [], fx: [] }) as Record<string, number[]>;
             const n0 = Object.fromEntries(Object.entries(gs).map(([k, v]) => [k, v.length]));
-            const f = await dragSlider(sl, 20); flows.push({ name, f }); sliders++;
+            const f = await dragSlider(sl, 20); sliders++; if ((f as any).stillLocked) { note(`「${name}」的滑桿一直鎖著，不算流暢度`); continue; }
+            flows.push({ name, f });
             if (!smooth(f)) {
               const seg = Object.entries(gs).map(([k, v]) => { const a = v.slice(n0[k] ?? 0); return a.length ? `${k} ${a.length} 次、第一次 ${Math.round(a[0])}ms、最慢 ${Math.round(Math.max(...a))}ms` : ''; }).filter(Boolean).join('；');
               note(`「${name}」不夠順的細節：${seg || '沒有分段資料'}${f.slow ? `；${f.slow}` : ''}`);
@@ -6055,10 +6062,19 @@ async function scenarioPro(run: string) {
         const clips = await soundClips(2, 60), pics = await photos(2, { w: 3024, h: 4032 });
         await scene('照片當底', [...pics, ...clips]); await backHome(); await sleep(400);
         if (!dry) { await press('離開創意拼圖後馬上點工具'); await shut(); }
+        /* 第五十九輪：影片一支一支收，全收完顯示卡環境要馬上關（4K 影片一張貼圖 32MB，以前要多等 5 秒） */
+        { const { videoGlOpen } = await import('./videoFrameGL'), t = performance.now(); await waitFor(() => !vids().length ? true : null, 6000, '影片收完').catch(() => null); judge(!vids().length && !videoGlOpen(), `離開後影片剩 ${vids().length} 支（等了 ${Math.round(performance.now() - t)}ms）、影片用的顯示卡環境${videoGlOpen() ? '還開著' : '關了'}`); }
         await scene('影片當底', [clips[0], pics[0], clips[1]]); await backHome(); await sleep(1500);
         if (!dry) { await press('再點一次'); await sleep(900); const sc = document.querySelector<HTMLElement>('[data-gallery-sheet] .abg-scroll');
           if (sc) { for (let i = 0; i < 45; i++) { sc.scrollTop += 700; await sleep(110); } note(`照片加影片 相簿往下滑了 ${Math.round(sc.scrollTop)} 點`); }
-          await shut(); await press('相簿往下滑過很多張之後再點'); await shut(); }
+          await shut(); await press('相簿往下滑過很多張之後再點'); await shut();
+          /* 第五十九輪：剛存了一張新照片，還沒打開相簿就要在背景把新的第一屏備好（存一張合成測試圖） */
+          const G = await import('./nativeGallery'), lib: any = await G.photoLibrary(), { blobToNativeFile } = await import('./nativeImage'), n0 = G.galleryRewarms, top = G.cachedFirstPage('any')?.items[0]?.id;
+          await lib.save({ path: await blobToNativeFile(pics[0], 'jpg'), kind: 'photo' });
+          await waitFor(() => G.galleryRewarms > n0 ? true : null, 12000, '背景重新備好第一屏').catch(() => null); await sleep(1200);
+          const page = G.cachedFirstPage('any')?.items ?? [], ready = page.slice(0, G.FIRST_SCREEN).filter(a => G.isThumbDecoded(a.id)).length;
+          judge(G.galleryRewarms > n0 && page[0]?.id !== top && ready === Math.min(G.FIRST_SCREEN, page.length), `存了新照片後：背景重新準備 ${G.galleryRewarms - n0} 次、第一張${page[0]?.id !== top ? '是新的' : '還是舊的'}、第一屏備好 ${ready} 張`);
+          await press('剛存完新照片就點工具'); await shut(); }
       } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); }
       finally { await quiet(false); await shut().catch(() => null); await backHome(); await sleep(800); }
       return { ok, detail: out.join('；') };

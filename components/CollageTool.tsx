@@ -7655,7 +7655,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     bornVidsRef.current.clear();
     vidScratchRef.current.clear();
     baseVidRef.current = null;
-    whenIdle(() => list.forEach(releaseVideoEl));
+    /* 一次閒置只收一支：好幾支連著收會把主執行緒卡住一段，剛回主頁點工具就會慢 */
+    const next = () => { const v = list.shift(); if (v) { releaseVideoEl(v); if (list.length) whenIdle(next); } };
+    if (list.length) whenIdle(next);
   }, []);
 
   /* 分頁被切到背景時停掉：背景分頁的 rAF 會被節流成幾秒一格，

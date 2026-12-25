@@ -229,6 +229,8 @@ export function openGallery(o: { limit: number; filter: GalleryFilter; noAlpha?:
   return opening;
 }
 
+/** 測試用：相簿內容變了之後，在背景重新備好第一屏的次數 */
+export let galleryRewarms = 0;
 /** App 打開後在背景預熱相簿：哪些是去背圖、第一頁的清單、前幾十張縮圖（已解碼）。
  *  之後打開相簿一出來就是完整的，不會先灰一片。沒有相簿權限時什麼都不做（不會跳詢問）。 */
 export function warmGalleryAlpha() {
@@ -239,13 +241,24 @@ export function warmGalleryAlpha() {
       const { status } = await p.access();
       if (status !== 'authorized' && status !== 'limited') return;
       void p.warmAlpha?.({ limit: 800 }).catch(() => {});
-      for (const filter of ['images', 'any'] as GalleryFilter[]) {
-        try {
-          const r = await p.assets({ album: 'recents', filter, offset: 0, limit: 150 });
-          rememberFirstPage(filter, r);
-          prefetchThumbs(r.items.slice(0, 48).map(a => a.id));
-        } catch { /* 拿不到就等打開時再拿 */ }
-      }
+      const warm = async (thumbs: number) => {
+        for (const filter of ['images', 'any'] as GalleryFilter[]) {
+          try {
+            const r = await p.assets({ album: 'recents', filter, offset: 0, limit: 150 });
+            rememberFirstPage(filter, r);
+            prefetchThumbs(r.items.slice(0, thumbs).map(a => a.id));
+          } catch { /* 拿不到就等打開時再拿 */ }
+        }
+      };
+      await warm(48);
+      /* 相簿內容變了（剛存完作品、拍了新照片）：趁還沒打開相簿，先把新的第一屏備好。
+         相簿開著時它自己會更新；連續好幾次變動（存一整批、iCloud 同步）只在停下來 1.5 秒後做一次 */
+      let again: ReturnType<typeof setTimeout> | null = null;
+      const later = () => {
+        if (again) clearTimeout(again);
+        again = setTimeout(() => { again = null; if (document.hidden || opening) return; void warm(FIRST_SCREEN).then(() => { galleryRewarms++; }); }, 1500);
+      };
+      await p.addListener('libraryChanged', later);
     })().catch(() => {});
   }, 2500);
 }

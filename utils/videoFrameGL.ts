@@ -53,6 +53,11 @@ let used = 0;
 const rest = () => {
   const left = used + 5000 - performance.now(); idle = 0;
   if (left > 50) { idle = window.setTimeout(rest, left); return; }
+  closeVideoGl();
+};
+/** 沒有影片了就馬上關（最後一支收掉時由 releaseVideoEl 叫）：4K 影片一張貼圖就 32MB，不等那 5 秒。之後再畫會自己重開 */
+export const closeVideoGl = () => {
+  if (idle) { clearTimeout(idle); idle = 0; }
   const k = kit; if (k) { kit = undefined; k.gl.deleteTexture(k.tex); retireGl(k.gl); }
 };
 
@@ -78,6 +83,8 @@ const look = (src: CanvasImageSource, w: number, h: number) => {
   probe ??= Object.assign(document.createElement('canvas'), { width: N, height: N }).getContext('2d', { willReadFrequently: true });
   probe!.drawImage(src, 0, 0, w, h, 0, 0, N, N); return probe!.getImageData(0, 0, N, N).data;
 };
+/** 測試用：影片用的顯示卡環境還開著嗎 */
+export const videoGlOpen = () => !!kit;
 /** 測試用：這支影片走哪條、量到差多少 */
 export const videoPathOf = (el: HTMLVideoElement) => path.get(el)?.way;
 export const videoPathLog: string[] = [];
