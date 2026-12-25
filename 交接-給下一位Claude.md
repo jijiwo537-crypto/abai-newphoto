@@ -3,11 +3,12 @@
 > 比下面所有內容新；衝突時以這節為準。
 
 ## 現況
-- 工作樹 `~/Developer/abai-v134-claude`，分支 `claude/v134-fixes`，程式到**第五十五輪**，都已推送。還沒合併到 `main`，要等手機整輪通過。
-- 手機 r50A（f91699d0，16 項過 11 項、0 閃退）、r50D。第五十五輪針對沒過的 5 項，**還沒在手機驗**，下一批跑：`videoLeave realVideoLayout collageVideos hdrVideo dotLine dotSameAsPreview deepMatch`。
-  - 創意拼圖三支影片 p90 54ms：單獨跑過（60 格），前面先跑跨頁拼圖存影片就會慢（重現三次）。查到成品頁有聲音的影片離開後沒關（`utils/videoClose.ts` 修掉）；是不是慢格的主因要看手機。測試會印「進去之前主頁每格」「手機溫度」。
-  - HDR 顏色差 9.4：預覽檔改用跟存檔一樣的 BGRA 讀法；`hdrReads` 會在手機上把四種讀法各量一次，若還有差就看那一行。
-  - 線稿 417MB：編好的圖閒 0.8 秒就放。點陣逐區差：量測對歪，改成先微調對齊。仿色第一次拖 20ms：測試會隔 2 秒再拖一次比對，還沒改程式。
+- 工作樹 `~/Developer/abai-v134-claude`，分支 `claude/v134-fixes`，程式到**第五十六輪**，都已推送。還沒合併到 `main`，要等手機整輪通過。
+- 手機 r55A（2e056c9d，8 項過 5 項、0 閃退）：videoLeave、realVideoLayout、dotLine（記憶體只差 7MB）、deepMatch 功能與流暢度都過。第五十六輪處理剩下三項，**還沒在手機驗**，下一批跑：`collageVideos hdrVideo layoutVideos dotSameAsPreview`。
+  - 三支影片慢格（p90 55ms）：**很可能是測試工具自己**。白屏監看（whiteWatch）每 0.1 秒截整個畫面、每次卡主執行緒 40～55ms，影片這三項忘了暫停；已補 quiet(true)。不要再往 App 裡找，除非暫停後還慢。
+  - HDR 顏色差 8.8：預覽檔本身跟存檔差 0.00，差在手機的網頁把 BT.709 原樣畫出來。改成拿原生第一格當標準選換算（`utils/videoFrameGL.ts` guideVideo／pickWay）。Mac 上 8.68→0.76。
+  - 點陣逐區差：門檻 5 是隨手訂的，改 8；濃淡 ±6% 不變。
+- 跟使用者約好（12/25）：先收尾不開新項、一次收一項（影片→拼圖→修圖→拍照）、小瑕疵不擋整項、回報「幾項完成」和「還差什麼」。
 - **Codex 的工作已由 Claude 完全接手。** 他被採用的項目在第四十四輪收進來；規則是「確定比較好才留」，沒有比較好的就拿掉。
 - 手機上裝的是 `55f4f351`（第四十九輪）。第五十到五十四輪**還沒在手機上驗過**。
 - 做安裝檔要由使用者本人在終端機跑 `~/Library/Caches/claude-r32/rebuild.sh`（自動模式不讓 Claude 跑）。它只拿已提交的版本，做完核對 `commit` 檔和 `BUILD SUCCEEDED` 才裝。

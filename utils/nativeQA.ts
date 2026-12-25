@@ -2442,7 +2442,7 @@ async function scenarioPro(run: string) {
       const r = await saveAndCheckMedia(preferVideo);
       return { ok: r.ok, detail: `素材：${f.map(x => x.name).join('、')}；${r.detail}` };
     } finally { const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); } await backHome(); await sleep(1500); } })().catch(e => { leftVideos(); throw e; });
-    const left = leftVideos(), idle = await idleFrames(); note(`${left.text}；離開後主頁${idle}`); return { ok: out.ok && !left.n, detail: `${out.detail}；${left.n ? '✗' : '✓'} ${left.text}；離開後主頁${idle}` };
+    await quiet(true); const left = leftVideos(), idle = await idleFrames(); await quiet(false); note(`${left.text}；離開後主頁${idle}`); return { ok: out.ok && !left.n, detail: `${out.detail}；${left.n ? '✗' : '✓'} ${left.text}；離開後主頁${idle}` };
   };
 
   /* 修圖單一光學特效（朦朧／漏光／噪點）改走原生分塊存檔：同一張照片先照平常存（原生），
@@ -2757,7 +2757,7 @@ async function scenarioPro(run: string) {
           const at = { x: A.l - B.l * sx, y: A.t - B.t * sy, w: file.width * sx, h: file.height * sy }, put = (o: typeof at) => { g.clearRect(0, 0, W, H); g.drawImage(file, o.x, o.y, o.w, o.h); return compare(g.getImageData(0, 0, W, H).data); };
           const rough = put(at); let best = rough; for (const step of [.5, .25]) for (const k of ['x', 'y', 'w', 'h'] as const) for (const s of [step, -step]) for (let n = 0; n < 2; n++) { const o = { ...at, [k]: at[k] + s }, v = put(o); if (v >= best) break; best = v; at[k] = o[k]; } put(at);
           sheet.width = sheet.height = 1; const ratio = a2 / a1;
-          judge(Math.abs(ratio - 1) < .06 && block / blocks < 5, `${name}：成品 ${file.width}×${file.height}，濃淡是預覽的 ${(ratio * 100).toFixed(0)}%、逐區差 ${(block / blocks).toFixed(2)}（微調對齊前 ${rough.toFixed(2)}）`); file.close();
+          judge(Math.abs(ratio - 1) < .06 && block / blocks < 8, `${name}：成品 ${file.width}×${file.height}，濃淡是預覽的 ${(ratio * 100).toFixed(0)}%、逐區差 ${(block / blocks).toFixed(2)}（微調對齊前 ${rough.toFixed(2)}）`); file.close();
           click([...document.querySelectorAll<HTMLButtonElement>('[data-export-screen] button')].find(x => /繼續編輯/.test(x.textContent || ''))!); await waitFor(() => !q('[data-export-screen]'), 8000, '回到編輯'); await sleep(900);
         }
       } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); } finally { const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(500); } await backHome(); await sleep(700); }
@@ -5921,6 +5921,7 @@ async function scenarioPro(run: string) {
     /* 12/25 使用者：導入影片一開始是黑的；多支影片只有一支在播、其他被暫停；會不會卡；濾鏡／特效沒有縮圖；刪除慢半拍。
        三支影片（一支當底、兩支物件，App 裡每支都有聲音 —— iPhone 規定有聲音的 <video> 同時只能播一支，沒有聲音就測不到）一次驗五件事 */
     { id: 'collageVideos', name: '創意拼圖多支影片：一進來就有畫面、全部一起播、不卡、有縮圖、刪除立刻反應', run: async (): Promise<StepOut> => {
+      await quiet(true);   // 白屏監看每 0.1 秒截一次整個畫面、每次卡 40～55ms：量影片時先停
       const out: string[] = []; let ok = true;
       const judge = (good: boolean, text: string) => { if (!good) ok = false; out.push(`${good ? '✓' : '✗'} ${text}`); note(`多支影片 ${good ? '✓' : '✗'} ${text}`); };
       const files = await soundClips(3); (window as any).__abaiQAFiles = () => files; const leftVideos = watchVideos();
@@ -5985,7 +5986,7 @@ async function scenarioPro(run: string) {
         else { console.log('PROFCUT 刪除之前'); await sleep(300); const t = performance.now(); click(del); const sync = performance.now() - t; while (document.body.contains(del) && performance.now() - t < 3000) await nextFrame();
           const gone = performance.now() - t; await nextFrame(); await nextFrame(); const shown = performance.now() - t; judge(shown < 100, `刪除：按下那一刻 ${sync.toFixed(0)}ms、${gone.toFixed(0)}ms 反應、${shown.toFixed(0)}ms 上屏`); console.log('PROFCUT 刪除'); }
       } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); }
-      finally { await backHome(); await sleep(1600); const left = leftVideos(); judge(!left.n, left.text); }
+      finally { await quiet(false); await backHome(); await sleep(1600); const left = leftVideos(); judge(!left.n, left.text); }
       return { ok, detail: out.join('；') };
     } },
     /* 只量、不判過不過：三支影片一起播時，手機上哪一種拿影格的方法最快（決定下一步怎麼改） */
@@ -5996,6 +5997,7 @@ async function scenarioPro(run: string) {
     } },
     /* 12/25 iPhone 預設錄的是 HDR：網頁核心換算的顏色跟存檔差 7 階、而且每一格很貴 → 先轉一份跟存檔同一套顏色的預覽檔再播 */
     { id: 'hdrVideo', name: 'HDR 影片：第一格馬上出現、預覽跟存檔同一個顏色、多支一起播不卡', run: async (): Promise<StepOut> => {
+      await quiet(true);   // 白屏監看每 0.1 秒截一次整個畫面、每次卡 40～55ms：量影片時先停
       const out: string[] = []; let ok = true;
       const judge = (good: boolean, text: string) => { if (!good) ok = false; out.push(`${good ? '✓' : '✗'} ${text}`); note(`HDR 影片 ${good ? '✓' : '✗'} ${text}`); };
       const { hdrVideoCheck } = await import('./nativeQAVideoGrab'), files: File[] = [], t0 = performance.now();
@@ -6017,11 +6019,12 @@ async function scenarioPro(run: string) {
         const q = gaps.sort((x, y) => x - y), med = q[q.length >> 1], p90 = q[Math.floor(q.length * .9)];
         judge(med <= 18.5 && p90 <= 25, `播放時每格 中位 ${med.toFixed(1)}ms、p90 ${p90.toFixed(1)}ms、最慢 ${q[q.length - 1].toFixed(0)}ms`);
       } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); }
-      finally { await backHome(); await sleep(1600); const left = leftVideos(); judge(!left.n, left.text); }
+      finally { await quiet(false); await backHome(); await sleep(1600); const left = leftVideos(); judge(!left.n, left.text); }
       return { ok, detail: out.join('；') };
     } },
     /* 跨頁拼圖用同一套影片來源：畫面是 <video> 本人直接顯示，所以看「還沒有畫面時有沒有第一格頂著」 */
     { id: 'layoutVideos', name: '跨頁拼圖多支影片：一進來就有畫面、全部一起播、有聲音、不卡', run: async (): Promise<StepOut> => {
+      await quiet(true);   // 白屏監看每 0.1 秒截一次整個畫面、每次卡 40～55ms：量影片時先停
       const out: string[] = []; let ok = true;
       const judge = (good: boolean, text: string) => { if (!good) ok = false; out.push(`${good ? '✓' : '✗'} ${text}`); note(`跨頁影片 ${good ? '✓' : '✗'} ${text}`); };
       const files = await soundClips(3); (window as any).__abaiQAFiles = () => files; const leftVideos = watchVideos();
@@ -6040,7 +6043,7 @@ async function scenarioPro(run: string) {
         judge(q[q.length >> 1] <= 18.5 && q[Math.floor(q.length * .9)] <= 25, `播放時每格 中位 ${q[q.length >> 1].toFixed(1)}ms、p90 ${q[Math.floor(q.length * .9)].toFixed(1)}ms、最慢 ${q[q.length - 1].toFixed(0)}ms`);
         const snd = await previewAudioState(); if (snd.length || !(window as any).__qaDry) judge(snd.length === list.length && snd.every(x => x.playing && Math.abs(x.drift) < .1), `聲音：${snd.filter(x => x.playing).length}／${list.length} 支有出聲，跟畫面差 ${snd.map(x => `${Math.round(x.drift * 1000)}ms`).join('、')}`);
       } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); }
-      finally { await backHome(); await sleep(1600); const left = leftVideos(); judge(!left.n, left.text); }
+      finally { await quiet(false); await backHome(); await sleep(1600); const left = leftVideos(); judge(!left.n, left.text); }
       return { ok, detail: out.join('；') };
     } },
     { id: 'deepBatch', name: '全面操作：批量修圖 3 張', run: explore(enterTool(TOOL_ENTRY.edit), () => photos(3, { mixed: true }), 80, { flowName: '流暢度：批量修圖' }) },

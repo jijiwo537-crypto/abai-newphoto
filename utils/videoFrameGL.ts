@@ -9,20 +9,25 @@ import { isNative } from './isNative';
  *
  * 顏色：WebGL 那條不做影片的亮度曲線換算（BT.709 的 1.961 次方 → sRGB），這裡在著色器裡補上，跟 2D 畫布同一個樣子。
  * HDR、別的色域、方向特別的影片，換算方式不一樣 —— 不用猜的：每支影片第一次畫時兩條路各畫一次比一比，
- * 對得上才用，對不上（或開不了 WebGL）就一直用原本的 2D 做法，畫面永遠是對的。 */
+ * 對得上才用，對不上（或開不了 WebGL）就一直用原本的 2D 做法。
+ *
+ * 標準是「存檔的顏色」，不是網頁的 2D 畫布：iPhone 上 HDR 轉出來的預覽檔，2D 畫布跟顯示卡都差 9 階、檔案本身卻是對的（12/25 實機）。
+ * 導入時原生解出來的第一格跟存檔同一套，所以剛開始播的那一格先跟它比（guideVideo），比不出來才跟 2D 畫布比。 */
 const VERT = '#version 300 es\nout vec2 u;void main(){vec2 a=vec2(gl_VertexID&1,gl_VertexID>>1);u=vec2(a.x,1.-a.y);gl_Position=vec4(a*2.-1.,0.,1.);}';
-/* taps：縮很小時每邊多取幾點再平均（只取一點會有鋸齒、播放時閃爍）；curve 0＝原樣、1＝BT.709 → sRGB */
+/* taps：縮很小時每邊多取幾點再平均（只取一點會有鋸齒、播放時閃爍）；curve 0＝原樣、1＝BT.709 → sRGB、2＝反過來 */
 const FRAG = `#version 300 es
 precision highp float;uniform sampler2D t;uniform vec2 px;uniform int taps;uniform int curve;in vec2 u;out vec4 o;
 vec3 enc(vec3 l){return mix(l*12.92,1.055*pow(l,vec3(1./2.4))-.055,step(.0031308,l));}
+vec3 dec(vec3 v){return mix(v/12.92,pow((v+.055)/1.055,vec3(2.4)),step(.04045,v));}
 void main(){vec3 s=vec3(0.);float n=float(taps);
 for(int y=0;y<taps;y++)for(int x=0;x<taps;x++)s+=texture(t,u+px*((vec2(x,y)+.5)/n-.5)).rgb;
-s/=n*n;o=vec4(curve==1?enc(pow(max(s,vec3(0.)),vec3(1.961))):s,1.);}`;
+s/=n*n;s=max(s,vec3(0.));o=vec4(curve==1?enc(pow(s,vec3(1.961))):curve==2?pow(dec(s),vec3(1./1.961)):s,1.);}`;
 
 type Kit = { cv: HTMLCanvasElement; gl: WebGL2RenderingContext; tex: WebGLTexture; px: WebGLUniformLocation; taps: WebGLUniformLocation; curve: WebGLUniformLocation };
 let kit: Kit | null | undefined, idle = 0;
-/** 這支影片走哪條：0／1＝顯示卡（哪一種曲線）、-1＝原本的 2D；還沒決定的記試過幾次 */
-const path = new WeakMap<HTMLVideoElement, { way?: -1 | 0 | 1; tries: number }>();
+/** 這支影片走哪條：0／1／2＝顯示卡（哪一種曲線）、-1＝原本的 2D；還沒決定的記試過幾次 */
+type Way = -1 | 0 | 1 | 2;
+const path = new WeakMap<HTMLVideoElement, { way?: Way; tries: number }>();
 
 const open = (): Kit | null => {
   if (kit !== undefined) return kit;
@@ -78,7 +83,7 @@ export const videoPathOf = (el: HTMLVideoElement) => path.get(el)?.way;
 export const videoPathLog: string[] = [];
 
 /** cell：剛剛用 2D 畫好這一格的畫布。兩條路同一格比一比，決定這支影片以後走哪條 */
-const decide = (k: Kit, el: HTMLVideoElement, cell: HTMLCanvasElement, s: { way?: -1 | 0 | 1; tries: number }) => {
+const decide = (k: Kit, el: HTMLVideoElement, cell: HTMLCanvasElement, s: { way?: Way; tries: number }) => {
   const w = cell.width, h = cell.height, want = look(cell, w, h), seen: string[] = [];
   let sum = 0; for (let i = 0; i < want.length; i += 4) sum += want[i] + want[i + 1] + want[i + 2];
   if (sum / (N * N * 3) < 6) return;   // 幾乎全黑：比不出來，等下一格
@@ -93,12 +98,25 @@ const decide = (k: Kit, el: HTMLVideoElement, cell: HTMLCanvasElement, s: { way?
   videoPathLog.push(`${el.videoWidth}×${el.videoHeight}→${w}×${h} ${s.way === undefined ? '再試' : s.way < 0 ? '用原本的' : '用顯示卡'}（${seen.join('、')}）`); if (videoPathLog.length > 40) videoPathLog.shift();
 };
 
+/** 存檔用的第一格（原生解的）縮成一小張留著當顏色標準 */
+const guides = new WeakMap<HTMLVideoElement, Uint8ClampedArray>();
+export const guideVideo = (el: HTMLVideoElement, first: HTMLImageElement) => { if (first.naturalWidth) guides.set(el, look(first, first.naturalWidth, first.naturalHeight)); };
+/** 三種換算哪一種最像存檔。影片可能已經走了一兩格，不要求完全一樣，但要明顯贏過其他兩種才算數 */
+export const pickWay = (gaps: number[]): Way | undefined => { const o = gaps.map((d, i) => [d, i]).sort((a, b) => a[0] - b[0]); return o[0][0] < 4 && o[1][0] - o[0][0] > 1.5 ? o[0][1] as Way : undefined; };
+const byGuide = (k: Kit, el: HTMLVideoElement, want: Uint8ClampedArray, w: number, h: number): Way | undefined => {
+  const gaps = ([0, 1, 2] as const).map(c => { if (!paint(k, el, w, h, c) || k.gl.getError()) return 255; const got = look(k.cv, w, h); let d = 0; for (let i = 0; i < want.length; i++) d += Math.abs(want[i] - got[i]); return d / (N * N * 3); });
+  const way = pickWay(gaps);
+  videoPathLog.push(`${el.videoWidth}×${el.videoHeight}→${w}×${h} ${way === undefined ? '跟存檔第一格比不出來' : '用顯示卡、照存檔的顏色'}（${gaps.map((d, i) => `${['原樣', '換算', '反換算'][i]} ${d.toFixed(2)}`).join('、')}）`); return way;
+};
+
 /** 把影片現在這一格畫滿 cell（呼叫端已經設好尺寸）。draw2d：原本的做法 */
 export const drawVideoCell = (el: HTMLVideoElement, cell: HTMLCanvasElement, g: CanvasRenderingContext2D, draw2d: () => void) => {
   const on = (globalThis as any).__abaiVideoGL ?? isNative();
   let s = path.get(el); if (!s) path.set(el, s = { tries: 0 });
   const k = on && s.way !== -1 ? open() : null;
   if (!k) { draw2d(); return; }
+  const guide = s.way === undefined ? guides.get(el) : undefined;
+  if (guide && !el.seeking) { guides.delete(el); if (el.currentTime < .25) try { s.way = byGuide(k, el, guide, cell.width, cell.height); } catch { s.way = -1; } }
   if (s.way === undefined) { draw2d(); if (!el.paused && !el.seeking) try { decide(k, el, cell, s); } catch { s.way = -1; } return; }
   let ok = false; try { ok = paint(k, el, cell.width, cell.height, s.way); } catch { s.way = -1; }
   if (!ok) { draw2d(); return; }

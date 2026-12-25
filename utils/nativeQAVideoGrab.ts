@@ -211,7 +211,8 @@ export async function hdrVideoCheck(url: string, say: (s: string) => void): Prom
     v.pause(); await new Promise<void>(ok => { const go = () => { v.removeEventListener('seeked', go); ok(); }; v.addEventListener('seeked', go); setTimeout(go, 1500); setRawTime(v, 0); });
     let b = new Uint8ClampedArray(grid(videoFrame(v, 1100))); for (let i = 0; i < 12; i++) { await sleep(80); const n = new Uint8ClampedArray(grid(videoFrame(v, 1100))); if (gap(n, b) === 0 && i > 2) break; b = n; }
     if (saved) add(gap(b, saved) < 2, `預覽（播放中的影片）跟存檔的顏色差 ${gap(b, saved).toFixed(2)}（以前直接播原檔差 7 左右）`);
-    say(`影格走哪條：${videoPathOf(v)}`);
+    say(`影格走哪條：${videoPathOf(v)}；${(await import('./videoFrameGL')).videoPathLog.slice(-2).join('；')}`);
+    if (saved) { const at = [0, 7, 14, 21].flatMap(x => [3, 13, 23, 33].map(y => (y * 24 + x) * 4)), rgb = (a: Uint8ClampedArray) => at.map(i => `${a[i]},${a[i + 1]},${a[i + 2]}`).join(' '); say(`色點 播放 ${rgb(b)}`); say(`色點 存檔 ${rgb(saved)}`); }
     /* 差在哪一段：預覽檔本身（原生讀出來）對原檔，還是網頁播放時 */
     const l = loopOf(v), copy = l && saved ? await nativeFirstFrame(l.url) : null; if (copy && saved) { const ci = new Image(); ci.src = copy.url; await ci.decode(); const p = new Uint8ClampedArray(grid(ci)); say(`預覽檔本身對存檔差 ${gap(p, saved).toFixed(2)}、播放畫面對預覽檔差 ${gap(b, p).toFixed(2)}`); }
   } finally { releaseVideoEl(v); }

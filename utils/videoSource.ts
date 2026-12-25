@@ -17,7 +17,7 @@
 import { nativePathOf, nativeFileOf, nativePlugin, fileSrc } from './nativeBridge';
 import { isNative } from './isNative';
 import { get2dWide } from './colorSpace';
-import { drawVideoCell } from './videoFrameGL';
+import { drawVideoCell, guideVideo } from './videoFrameGL';
 import { nativeFirstFrame } from './videoFirstFrame';
 import { offerPoster } from './videoPoster';
 import { bindLoop, dropLoop, loopOf, rawTime, takeLoop, videoSwap, type LoopFile } from './videoLoop';
@@ -227,7 +227,7 @@ const loadVideoFrom = (url: string, still?: Promise<HTMLImageElement | null>, lo
     if (!still) whenFirstFrame(el, live);
     else {
       if (!copy) whenFirstFrame(el, live, 0);   // 有第一格頂著，慢慢等沒關係
-      void still.then(im => { if (!waiting.has(el)) return; if (im) { waiting.set(el, im); ready(); } else whenFirstFrame(el, live); });
+      void still.then(im => { if (!waiting.has(el)) return; if (im) { waiting.set(el, im); guideVideo(el, im); ready(); } else whenFirstFrame(el, live); });
     }
   });
 
