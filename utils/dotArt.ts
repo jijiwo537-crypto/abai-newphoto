@@ -277,9 +277,25 @@ export class DotArtSession {
     if (lsOwner === this) lsOwner = null;
     if (this.curveRun) this.curveRun.cancel = true;
     this.onCurve = null;
+    this.freeWhenIdle();
+  }
+  /** 還在用這張照片畫布的工作數。換圖、離開時手上的先做完再釋放，不會畫到一半畫布變成 0×0 */
+  private jobs = 0;
+  private async hold<T>(work: () => Promise<T>): Promise<T> {
+    this.jobs++;
+    try { return await work(); } finally { this.jobs--; this.freeWhenIdle(); }
+  }
+  /** 作廢而且沒有工作在用了：照片、對比圖、線稿、疊好的圖、擴張陣列全部放掉。
+   *  以前等系統自己回收，很長的直圖一張就留著 30MB 的畫布（12/25） */
+  private freeWhenIdle() {
+    if (!this.lifetime.signal.aborted || this.jobs) return;
+    const la = lineArtCache.get(this.src); lineArtCache.delete(this.src);
+    for (const c of [this.src, this.base, la, ...this.pre.values(), ...this.line.values()]) if (c) c.width = c.height = 0;
+    this.base = null; this.pre.clear(); this.line.clear(); this.eroded.clear(); this.frames.clear();
   }
   /** 背景跑線稿模型（第一次比較久） */
-  async prepare() {
+  prepare() { return this.hold(() => this.runModel()); }
+  private async runModel() {
     const { signal } = this.lifetime;
     const generation = modelGeneration;
     const current = () => !signal.aborted && generation === modelGeneration;
@@ -381,7 +397,7 @@ export class DotArtSession {
     const fk = `${kind}|${s.lines}|${s.thicken}|${s.width}|${kind === 'line' ? Math.round(255 * (1 - (s.threshold || 0.5))) : s.threshold}`;
     const hit = this.frames.get(fk);
     if (hit) { this.frames.delete(fk); this.frames.set(fk, hit); return hit; }
-    const r = await this.compute(kind, s, prewarm);
+    const r = await this.hold(() => this.compute(kind, s, prewarm));
     if (!r || this.lifetime.signal.aborted) return { frame: null };
     this.frames.set(fk, r);
     while (this.frames.size > 64) this.frames.delete(this.frames.keys().next().value as string);

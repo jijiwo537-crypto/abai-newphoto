@@ -2647,7 +2647,7 @@ async function scenarioPro(run: string) {
     { id: 'batch20', name: '批量修圖：20 張（上限）', run: tool(TOOL_ENTRY.edit, () => photos(20), /修下一張/, 20, async () => { await tapText(/^F5$/); }) },
     { id: 'art', name: '藝術效果：1200 萬像素', run: tool(TOOL_ENTRY.art, () => photos(1), /修下一張/, 1) },
     /* 12/25 藝術字符存檔跟預覽用同一支畫法：每一種外觀各存一次，成品縮回預覽大小逐點比 */
-    { id: 'artSameAsPreview', name: '藝術字符：存出來的字跟預覽一樣（白色、發光、原色、中文字）', run: async (): Promise<StepOut> => {
+    { id: 'artSameAsPreview', name: '藝術字符：存出來的字跟預覽一樣（白色、發光、原色、低密度放大八倍）', run: async (): Promise<StepOut> => {
       const out: string[] = []; let ok = true; const files = await photos(1); (window as any).__abaiQAFiles = () => files;
       const judge = (good: boolean, text: string) => { if (!good) ok = false; out.push(`${good ? '✓' : '✗'} ${text}`); note(`藝術字符 ${good ? '✓' : '✗'} ${text}`); };
       const q = <T extends Element>(s: string) => document.querySelector<T>(s), tap = async (re: RegExp) => { const b = [...document.querySelectorAll<HTMLButtonElement>('.art-panel button')].find(x => re.test((x.textContent || '').trim())); if (!b) throw new Error(`找不到 ${re}`); click(b); await sleep(500); };

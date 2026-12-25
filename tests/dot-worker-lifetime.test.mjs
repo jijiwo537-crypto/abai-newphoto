@@ -146,3 +146,19 @@ test('快速換三張圖，略過仍在排隊的舊圖，不中斷正在執行�
   assert.deepEqual(reads, [4, 12]);
   assert.deepEqual([a, b, c].map(x => x.session.modelReady), [false, false, true]);
 });
+
+test('換圖或離開：手上的工作做完才釋放，做完後照片和各層畫布全部歸零', async () => {
+  const { DotArtSession, DOT_ART_DEFAULTS } = await loadDotArt();
+  const board = () => ({ width: 768, height: 2560 });
+  const src = board(), base = board(), pre = board(), line = board(), session = new DotArtSession(src);
+  session.base = base; session.pre.set(9, pre); session.line.set('k', line); session.eroded.set('k', { L: new Float32Array(4) });
+  let finish; session.compute = () => new Promise(res => { finish = () => res({ frame: null }); });
+  const running = session.renderWithCurve('line', DOT_ART_DEFAULTS);
+  session.dispose();
+  assert.equal(src.width, 768, '還有工作在用，不能先清掉');
+  finish(); await running;
+  for (const c of [src, base, pre, line]) assert.deepEqual([c.width, c.height], [0, 0]);
+  assert.equal(session.pre.size + session.line.size + session.eroded.size, 0);
+  const idle = board(); new DotArtSession(idle).dispose();
+  assert.equal(idle.width, 0);
+});
