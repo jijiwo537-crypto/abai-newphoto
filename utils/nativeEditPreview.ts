@@ -56,6 +56,9 @@ function cubeBase64(tex: Uint8Array): string {
 
 /** 12/21 第七輪：原生預覽現在在不在畫面上（在的話它每格自己跟位置，縮放停下來不用叫整個編輯器重畫） */
 export const nativeEditShown = () => diag.shown;
+/* 12/26：拖滑桿時照片一秒只更新 15 次（手指是 60）。以前一版顏色要整趟走完（背景烤 18ms → 送 → 原生畫 → 上屏後再等兩格才通知）才開始烤下一版，一趟約 65ms。
+   改成接力：最多兩顆同時在烤、最多四版在路上；原生自己最多畫兩張、多的只畫最新的，所以不會塞車。烤好的順序顛倒時，舊的直接丟掉 */
+const LIVE_BAKES = 2, LIVE_FLY = 4;
 export function useNativeEditPreview(o: {
   /** 這一刻可以交給原生（純顏色、沒放大手勢、編輯器載好…）。12/21 起拖滑桿中也算（原生每格換色表） */
   eligible: boolean;
@@ -95,7 +98,7 @@ export function useNativeEditPreview(o: {
   extras?: () => { sharpen: number; local: { key: string; base: { data: Float32Array; w: number; h: number }; gain: Float32Array } | null } | null;
 }) {
   const st = useRef<{ restore: (() => void) | null; api: Api | null; listener: { remove(): void } | null; want: number; timer: number; cubeSig: string; cube64: string;
-    shownView: string | undefined; shownGeom: string; shownPath: string; localSent: string; inflight: number; inflightAt: number; pending: boolean; raf: number; watch: number; lastP: unknown; baking: boolean; warmed: boolean; cubeId: number; cubeSentId: number; radEl: HTMLElement | null; radCss: number }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '', shownView: undefined, shownGeom: '', shownPath: '', localSent: '', inflight: -1, inflightAt: 0, pending: false, raf: 0, watch: 0, lastP: undefined, baking: false, warmed: false, cubeId: 0, cubeSentId: -1, radEl: null, radCss: 0 });
+    shownView: string | undefined; shownGeom: string; shownPath: string; localSent: string; inflight: number; inflightAt: number; pending: boolean; raf: number; watch: number; lastP: unknown; baking: number; bakeNo: number; bakeDone: number; askSig: string; warmed: boolean; cubeId: number; cubeSentId: number; radEl: HTMLElement | null; radCss: number }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '', shownView: undefined, shownGeom: '', shownPath: '', localSent: '', inflight: -1, inflightAt: 0, pending: false, raf: 0, watch: 0, lastP: undefined, baking: 0, bakeNo: 0, bakeDone: 0, askSig: '', warmed: false, cubeId: 0, cubeSentId: -1, radEl: null, radCss: 0 });
   const oRef = useRef(o); oRef.current = o;
   /* 測試切換開關時要重新判斷（開關存在 localStorage，改了不會自己重畫） */
   const [, setTick] = useState(0);
@@ -119,13 +122,14 @@ export function useNativeEditPreview(o: {
   const geomKey = () => { const o = oRef.current, cv = o.canvas(); if (!cv) return ''; const r = cv.getBoundingClientRect(), c = o.clip?.();
     const q = (v: number) => Math.round(v * 4) / 4; const sc = o.srcCrop?.(); return `${q(r.left)},${q(r.top)},${q(r.width)},${q(r.height)}|${c ? `${q(c.left)},${q(c.top)},${q(c.width)},${q(c.height)}` : '-'}|${o.maxSide?.() ?? 0}|${sc ? `${sc.crop.x},${sc.crop.y},${sc.crop.w},${sc.crop.h}` : ''}|${o.orient?.() ?? 0}|${o.affine?.()?.m.map(v => Math.round(v * 1e4)).join(',') ?? ''}`; };
 
-  /* 原生已經在畫面上：換一版顏色。每格最多送一版，上一版原生還沒畫好就先排著（最多等 250ms） */
+  /* 原生已經在畫面上：換一版顏色。每格最多送一版，在路上的太多就先排著（最多等 250ms） */
   const liveNow = () => {
     const s = st.current;
     if (!s.restore) return;
     /* 只換位置（縮放、平移中，顏色沒變）：每格直接送，不等上一版畫好（原生只是換框跟裁切，不會塞車；等的話照片會比手指慢好幾格） */
-    const geomOnly = curSig() === s.cubeSig && !s.baking;
-    if (!geomOnly && (s.baking || (s.inflight > diag.drawn && performance.now() - s.inflightAt < 250))) {
+    const sig = curSig(), geomOnly = sig === s.cubeSig && !s.baking;
+    if (!geomOnly && s.baking && sig === s.askSig) return;   // 這個顏色正在烤，烤好就會送（位置也會照那時候的）
+    if (!geomOnly && (s.baking >= LIVE_BAKES || (s.inflight - diag.drawn >= LIVE_FLY && performance.now() - s.inflightAt < 250))) {
       s.pending = true;
       /* 保險：上一版的「畫好了」一直沒回來，最後的顏色也要送出去（不然放手後停在舊顏色） */
       window.clearTimeout(s.timer);
@@ -166,13 +170,13 @@ export function useNativeEditPreview(o: {
   const send = async (live: boolean) => {
     const tSend = performance.now();
     const s = st.current; let o = oRef.current;
-    if (live && s.baking) { s.pending = true; return; }   // 上一顆還在背景烤：烤好送出後接著送最新的
+    if (live && s.baking >= LIVE_BAKES) { s.pending = true; return; }   // 背景正在烤的夠多了：烤好一顆接著送最新的
     const api = s.api ??= await nativePlugin<Api>('NativePreview');
     if (!api) { if (live) unpunch(); return; }
     if (!s.listener) s.listener = await api.addListener('drawn', d => {
       diag.drawn = Math.max(diag.drawn, d.seq);
-      /* 12/21 拖動中：上一版原生畫好了，排著的最新顏色接著送（一次只讓一版在路上，原生不會塞車、也不會跳回舊顏色） */
-      if (s.pending && d.seq >= s.inflight && s.restore) { s.pending = false; void send(true); }
+      /* 12/21 拖動中：原生又畫好一版，排著的最新顏色接著送 */
+      if (s.pending && s.restore) liveNow();
       if (d.seq !== s.want || s.restore) return;
       const cv = oRef.current.canvas(); if (!cv) return;
       s.restore = punchThrough(cv.parentElement ?? cv, oRef.current.hide().filter((x): x is HTMLElement => !!x));
@@ -189,15 +193,19 @@ export function useNativeEditPreview(o: {
       const t0 = performance.now();
       let tex: Uint8Array | null = null;
       /* 拖動中：背景執行緒烤（不佔主執行緒，網頁介面照樣跟手）；烤的這段原生停在上一顆顏色 */
+      const no = ++s.bakeNo; s.askSig = sig;
       const pr = live ? o.bakeAsync?.() : null;
       if (pr) {
-        s.baking = true;
-        try { tex = await pr; } finally { s.baking = false; }
+        s.baking++;
+        try { tex = await pr; } finally { s.baking--; }
         o = oRef.current;
         if (!s.restore) return;   // 烤的時候已經讓回網頁
+        if (curSig() !== s.askSig) requestLive();   // 手指又動了：空出來的這個位子接著烤最新的
+        if (no < s.bakeDone) return;   // 比較新的那顆先烤好、已經送了：這顆過時了
         if (tex) diag.asyncBakes++;
       }
-      if (!tex) { sig = curSig(); tex = o.bake(); }
+      if (!tex) { sig = s.askSig = curSig(); tex = o.bake(); }
+      s.bakeDone = no;
       if (!tex) { if (live) unpunch(); return; }   // 濾鏡資料還沒好：先讓網頁畫
       diag.bakes++; diag.bakeMs = Math.round(performance.now() - t0); if (live) { diag.liveBakes++; diag.liveBakeMax = Math.max(diag.liveBakeMax, diag.bakeMs); }
       s.cube64 = cubeBase64(tex); s.cubeSig = sig; s.cubeId++;

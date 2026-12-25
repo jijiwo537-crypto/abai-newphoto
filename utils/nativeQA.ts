@@ -5627,9 +5627,10 @@ async function scenarioPro(run: string) {
             const tmp: string[] = []; await heldDiff(`${label}，剛停手那一刻`, `${hk}-stop`, tmp, true);
             const pct = Number(/按著是放手的 (\d+)%/.exec(tmp.join(' '))?.[1] ?? 100), big = /平均差 ([\d.]+)、區塊最大 ([\d.]+)/.exec(tmp.join(' ')),
               /* 跳位看比對出來的錯開；比較軟本來就會有小小的亮度差（實機 平均 1.8～2.3、區塊 9～19），差到這個的兩倍才算畫面不對 */
-              moved = /整張錯開/.test(tmp.join(' ')) || !!big && (+big[1] > 4.5 || +big[2] > 38), fine = pct >= 75 && pct <= 155 && !moved;
+              moved = /整張錯開/.test(tmp.join(' ')) || !!big && (+big[1] > 4.5 || +big[2] > 38), least = realScreen() ? 90 : 65, fine = pct >= least && pct <= 155 && !moved;
+            /* 12/26：清不清楚看真螢幕（要 ≥90%）；系統快照是把那一刻的底圖（密度 0.89 倍）重新取樣，固定只有 74～79%，只擋明顯變糊。半秒內要到 90% 的那條兩種都照判 */
             if (!fine) ok = false;
-            lines.push(...tmp.map(x => x.startsWith('✗') && fine ? '（移動中，75～155% 都算正常）' + x.slice(1) : x));
+            lines.push(...tmp.map(x => x.startsWith('✗') && fine ? `（剛停手，${realScreen() ? '真螢幕要' : '系統快照只記錄，低於'} ${least}%${realScreen() ? '以上' : '才算糊'}）` + x.slice(1) : x));
           }
           if (halfOk && await heldGrab(`${hk}-half-settled`, spot, true)) { const tmp: string[] = []; await heldDiff(`${label}，手指不放半秒`, `${hk}-half`, tmp, true);
             const pct = Number(/按著是放手的 (\d+)%/.exec(tmp.join(' '))?.[1] ?? 100), fine = pct >= 90 && pct <= 111 && !/整張錯開/.test(tmp.join(' ')); if (!fine) ok = false;

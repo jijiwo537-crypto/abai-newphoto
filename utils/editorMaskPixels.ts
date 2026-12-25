@@ -48,6 +48,14 @@ export function maskTonePixels(data: Uint8ClampedArray, m: MaskSnap) {
   }
 }
 
+/** 12/26：把上面那支先跑熱。第一次拖遮色片的滑桿，引擎還是冷的，33³ 個格點要算幾十毫秒（實機量到停 67ms）。
+    一次只算 4096 點、輪流用「只有曝光」和「好幾項」兩條路；分 MASK_WARM_PARTS 次、每次佔一小格，不會自己造成停頓 */
+export const MASK_WARM_PARTS = 12;
+export function warmMaskTone(m: MaskSnap, part: number) {
+  const px = new Uint8ClampedArray(4096 * 4); for (let i = 0; i < px.length; i++) px[i] = (i * 37 + part * 11) & 255;
+  maskTonePixels(px, part % 4 === 0 ? { ...m, maskExposure: 20 } : { ...m, maskExposure: 20, maskContrast: 10, maskTemp: 10 + part, maskSat: 5, maskVib: 5 });
+}
+
 /** 在 CPU 上逐點查一張烤好的 3D 表（三線性內插，跟 GPU 的 sampler3D 同一件事），寫回前加固定抖動 */
 export function applyBakedCpu(data: Uint8ClampedArray, lut: BakedLut) {
   const N = lut.size, M = N - 1, T = lut.data, k = M / 255, N2 = N * N;

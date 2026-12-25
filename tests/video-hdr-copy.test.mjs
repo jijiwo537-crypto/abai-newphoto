@@ -47,3 +47,9 @@ test('預覽檔跟存檔用同一種讀法：像素格式、顏色設定一樣�
   assert.match(read, /kCVPixelFormatType_32BGRA/); assert.match(read, /AVVideoColorPropertiesKey: c709/); assert.doesNotMatch(read, /WidthKey|HeightKey/);
   assert.match(s.slice(s.indexOf('class FrameReader'), s.indexOf('func frame(at')), /kCVPixelFormatType_32BGRA/);
 });
+
+test('HDR 測項分得出「顏色錯」和「不是同一格」', () => {
+  const q = fs.readFileSync(new URL('../utils/nativeQAVideoGrab.ts', import.meta.url), 'utf8'), i = q.indexOf('export const splitGap'), split = new Function(transformSync(q.slice(i, q.indexOf('\n};', i) + 3).replace('export ', ''), { loader: 'ts' }).code + ';return splitGap')();
+  const base = Array.from({ length: 24 * 40 * 4 }, (_, k) => 60 + k % 80), moved = base.slice(), off = base.map(x => x + 8); for (let k = 0; k < 24 * 40 * .06; k++) for (let c = 0; c < 3; c++) moved[k * 4 + c] += 120;
+  const a = split(moved, base), b = split(off, base); assert.ok(a.all > 6 && a.colour < .01); assert.ok(b.all > 7 && b.colour > 7);
+});

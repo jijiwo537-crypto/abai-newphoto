@@ -94,7 +94,7 @@ import { buildLocalBase, startLocalBase, makeLocalGain, sampleLocalBase, type Lo
 import { fastBlur } from '../utils/boxBlur';
 import { RAW_TOOL, rawKeyOf, type Curves, type EditorParams, type HslAdjust, HSL_BANDS, HSL_SLIDERS, DEFAULT_HSL, isHslIdentity, DEFAULT_CURVES, toneSig, DEFAULT_PARAMS } from '../utils/editorParams';
 import { type Category, STUDIO_CATS, SELF_CONTAINED_TABS, type MaskDragType, type CurveChannel, type LegacyKind, type ToolDef, MASK_TOOLS, MASK_TYPES, autoMaskSupported, MASK_TYPE_TOOLS, MASK_TYPE_TOOL_LIST, MASK_GLYPH_URL, MASK_GLYPH_ICON, isColourPanelTool, ADJUST_TOOLS, SOFT_LIGHT_TOOLS, HALATION_TOOLS, GRAIN_TOOLS, NO_EFFECT_PARAMS, EFFECT_TOOLS, effectAmountId, EFFECT_OWN_KEYS, hasLiveEffect, glowOnly, resetAllEffectParams, EFFECT_DETAIL_CAT, FX_OWNER, FX_TOOLS, FX_ROOT_PARAM, LEAK_TOOLS } from '../utils/editorTools';
-import { maskTonePixels, applyBakedCpu } from '../utils/editorMaskPixels';
+import { maskTonePixels, applyBakedCpu, warmMaskTone, MASK_WARM_PARTS } from '../utils/editorMaskPixels';
 import { hslToRgb, SRC_IDS, IDENTITY_BASE_LUT, IDENTITY_CURVE_LUTS, filmBakeRun, filmBakeParams, precomputeSharpenDetail, patternIds, generateNoisePattern } from '../utils/editorPixels';
 import { DRAFT_HISTORY_MAX, isObj, safeClone, validSnap, cleanIndexed, validHistoryItem, HIST_STASH_MAX, DRAFT_OTHER_HISTORY_MAX, type HistStash, windowOf, fitHistoryToList, type HistoryItem } from '../utils/editorHistory';
 import { LUT_CACHE, LUT_LOADING, LUT_IN_FLIGHT, THUMB_DPR, type ThumbEntry, compareBitmaps, prepareCompareBitmap, dropCompareBitmaps, thumbWorkerLuts, qaStat, type PreThumbs, preThumbPx, thumbsAlike, loadLutIntoCache, afterPaint, runThumbChunks } from '../utils/editorThumbs';
@@ -2770,6 +2770,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const sel = liveAlpha(m, width, height, pre, false, preKey);
     return gpu.drawMasked(sel, maskLiveSelKeyRef.current);
   };
+  const maskWarmRef = useRef(0);
   useEffect(() => {
     if (activeCategory !== 'mask' || !params.maskCreated) return;
     /* 遮色片畫好、手一空下來就先把 GPU 那條路整套準備好（著色器、底圖、選取圖），第一次拖調節那一格就跟得上。
@@ -2792,6 +2793,13 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         maskLiveSrcRef.current = null;
         maskLiveKeyRef.current = '';
         step = 2;
+      }
+      /* 還沒有任何調整時，上面那次沒跑到「算調整」那一段：分小塊先跑熱（整個編輯階段只做一次） */
+      while (maskWarmRef.current < MASK_WARM_PARTS) {
+        await editorTurn(() => dead);
+        if (dead) return;
+        if (!idle()) { await new Promise(r => setTimeout(r, 120)); continue; }
+        warmMaskTone(snapOf(paramsRef.current), maskWarmRef.current++);
       }
     })();
     return () => { dead = true; };

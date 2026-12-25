@@ -185,9 +185,18 @@ export async function videoColourAudit(urls: string[], say: (s: string) => void)
   return out;
 }
 
+/** 兩張同大小的小圖差多少：all＝整張平均；colour＝去掉差最多的 15% 再平均。
+    測試影片裡有一塊會走的白方塊（約佔 3%，前後兩個位置 6%）：停在別的一格只有那一塊不同（all 大、colour 小）；顏色換算錯是整張都偏（兩個都大）。
+    12/26：第五十九、六十輪的 7.41、6.40 就是把「不是同一格」當成「顏色錯」 */
+export const splitGap = (a: ArrayLike<number>, b: ArrayLike<number>) => {
+  const d: number[] = []; for (let i = 0; i + 3 < a.length; i += 4) d.push((Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2])) / 3);
+  d.sort((x, y) => x - y); const mean = (l: number[]) => l.reduce((t, x) => t + x, 0) / Math.max(1, l.length);
+  return { all: mean(d), colour: mean(d.slice(0, Math.ceil(d.length * .85))) };
+};
+
 /** HDR 影片：第一格馬上出現、轉好才接著播、換過去那一下不黑不跳色、預覽跟存檔同一個顏色 */
 export async function hdrVideoCheck(url: string, say: (s: string) => void): Promise<{ ok: boolean; line: string }[]> {
-  const [{ videoFrame }, { loopOf, setRawTime }, { nativeFirstFrame }, { videoPathOf }] = await Promise.all([import('./videoSource'), import('./videoLoop'), import('./videoFirstFrame'), import('./videoFrameGL')]);
+  const [{ videoFrame }, { loopOf, setRawTime }, { nativeFirstFrame }, { videoPathOf, videoPathLog }] = await Promise.all([import('./videoSource'), import('./videoLoop'), import('./videoFirstFrame'), import('./videoFrameGL')]);
   const out: { ok: boolean; line: string }[] = [], add = (ok: boolean, line: string) => { out.push({ ok, line }); say(`${ok ? '✓' : '✗'} ${line}`); };
   const c = document.createElement('canvas'); c.width = 24; c.height = 40; const g = c.getContext('2d', { willReadFrequently: true })!;
   const grid = (src: CanvasImageSource) => { g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, 24, 40); return g.getImageData(0, 0, 24, 40).data; };
@@ -209,20 +218,24 @@ export async function hdrVideoCheck(url: string, say: (s: string) => void): Prom
     add(swap > 0 && play > 0 && play < 8000, `預覽檔 ${Math.round(swap)}ms 換好、${Math.round(play)}ms 開始播（影片 ${(v.duration || 0).toFixed(1)} 秒）`);
     add(dark === 0 && jump < 4, `換過去的過程：黑的 ${dark} 格、開始播之前顏色最多差 ${jump.toFixed(1)}`);
     v.pause(); await new Promise<void>(ok => { const go = () => { v.removeEventListener('seeked', go); ok(); }; v.addEventListener('seeked', go); setTimeout(go, 1500); setRawTime(v, 0); });
-    let b = new Uint8ClampedArray(grid(videoFrame(v, 1100))); for (let i = 0; i < 12; i++) { await sleep(80); const n = new Uint8ClampedArray(grid(videoFrame(v, 1100))); if (gap(n, b) === 0 && i > 2) break; b = n; }
-    if (saved) add(gap(b, saved) < 2, `預覽（播放中的影片）跟存檔的顏色差 ${gap(b, saved).toFixed(2)}（以前直接播原檔差 7 左右）`);
+    /** 停住、跳回第一格之後，等到畫面真的是第一格（最多 2.5 秒）：回報顏色差多少、等了多久 */
+    const still = async (el: HTMLVideoElement) => { const t = performance.now(); let px = new Uint8ClampedArray(grid(videoFrame(el, 1100))), s = saved ? splitGap(px, saved) : { all: 0, colour: 0 };
+      while (saved && s.all >= 2 && performance.now() - t < 2500) { await sleep(40); px = new Uint8ClampedArray(grid(videoFrame(el, 1100))); s = splitGap(px, saved); }
+      return { px, ...s, ms: Math.round(performance.now() - t) }; };
+    const st = await still(v), b = st.px;
+    if (saved) { add(st.colour < 2, `預覽（播放中的影片）跟存檔的顏色差 ${st.colour.toFixed(2)}（以前直接播原檔差 7 左右）`); add(st.all < 2, `停住跳回第一格，${st.ms}ms 後畫面就是第一格（整張差 ${st.all.toFixed(2)}，要 <2）`); }
     say(`影格走哪條：${videoPathOf(v)}；${(await import('./videoFrameGL')).videoPathLog.slice(-2).join('；')}`);
     if (saved) { const at = [0, 7, 14, 21].flatMap(x => [3, 13, 23, 33].map(y => (y * 24 + x) * 4)), rgb = (a: Uint8ClampedArray) => at.map(i => `${a[i]},${a[i + 1]},${a[i + 2]}`).join(' '); say(`色點 播放 ${rgb(b)}`); say(`色點 存檔 ${rgb(saved)}`); }
     /* 差在哪一段：預覽檔本身（原生讀出來）對原檔，還是網頁播放時 */
     const l = loopOf(v), copy = l && saved ? await nativeFirstFrame(l.url) : null; if (copy && saved) { const ci = new Image(); ci.src = copy.url; await ci.decode(); const p = new Uint8ClampedArray(grid(ci)); say(`預覽檔本身對存檔差 ${gap(p, saved).toFixed(2)}、播放畫面對預覽檔差 ${gap(b, p).toFixed(2)}`); }
-    /* 12/26：手機忙、開播 0.6 秒後才第一次畫（趕不上跟第一格比）→ 顏色也要跟存檔一樣。第五十九輪就是這樣偏了 7 階 */
+    /* 12/26：手機忙、開播 0.6 秒後才第一次畫（趕不上跟第一格比）→ 顏色也要跟存檔一樣。第五十五輪就是這樣整支偏了 8.8 階 */
     if (saved) { const w = await loadVideoEl(url);
       try {
         const t1 = performance.now(); while (performance.now() - t1 < 15000 && !(loopOf(w) && w.currentTime > .6)) await sleep(30);
         videoFrame(w, 1100); const late = w.currentTime; await new Promise(r => requestAnimationFrame(r)); videoFrame(w, 1100);
         w.pause(); await new Promise<void>(ok => { const go = () => { w.removeEventListener('seeked', go); ok(); }; w.addEventListener('seeked', go); setTimeout(go, 1500); setRawTime(w, 0); });
-        let e = new Uint8ClampedArray(grid(videoFrame(w, 1100))); for (let i = 0; i < 12; i++) { await sleep(80); const n = new Uint8ClampedArray(grid(videoFrame(w, 1100))); if (gap(n, e) === 0 && i > 2) break; e = n; }
-        add(late > .5 && gap(e, saved) < 2, `開播 ${late.toFixed(1)} 秒才第一次畫，顏色跟存檔差 ${gap(e, saved).toFixed(2)}（要 <2）`);
+        const e = await still(w), video = videoPathLog.slice(-1)[0] ?? '';
+        add(late > .5 && e.colour < 2, `開播 ${late.toFixed(1)} 秒才第一次畫，顏色跟存檔差 ${e.colour.toFixed(2)}（要 <2；${video}）`); add(e.all < 2, `晚開始的那支停住跳回第一格，${e.ms}ms 後畫面就是第一格（整張差 ${e.all.toFixed(2)}，要 <2）`);
       } finally { releaseVideoEl(w); } }
   } finally { releaseVideoEl(v); }
   return out;

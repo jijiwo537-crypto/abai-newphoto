@@ -15,8 +15,11 @@
   - **滑桿測試白等 15 秒**：鎖定要看 `.slider-wrap`，不是 input 自己（CSS 固定讓 input 不收觸控）；修圖流暢度超時、遮色片沒跑到就是這個。
   - 對照測試：`layout-strips.cjs`（分條＝一口氣畫）、`layout-pinch.cjs`（九種縮放）、`layout-edit.cjs`（二十種編輯，改完每一格都要是新內容）；手機測項 `layoutPinchFilm` 多了「手指在動時一口氣畫大張要 0 次」「停手後變清楚時不卡」。
   - 取捨：放大中變清楚晚約 0.15 秒（但不停頓）；背後那張短暫多用最多約 26MB。
-  - **HDR 影片預覽顏色時好時壞（差 7～8 階）**：校色要在開播 0.25 秒內第一次畫到才量得到，手機忙時沒趕上，就退回跟 2D 畫布比（2D 對這種檔案本來就偏）。改成自己轉的預覽檔沒趕上時直接用固定的 BT.709 換算（`videoFrameGL.ts` 的 `markPreviewCopy`）。測項 `hdrVideo` 多了「開播 0.6 秒才第一次畫」。
-  - 第五十九輪補讀：`deepMatch`、`matchSameAsPreview` 過；`saveContinueMatch` 要跟螢幕錄影那批一起跑；`layoutPinchFilm` 剛停手清晰度 74%（要 75%），看第六十輪分條畫後的結果。
+  - **HDR 影片預覽顏色時好時壞（差 7～8 階）**：校色要在開播 0.25 秒內第一次畫到才量得到，手機忙時沒趕上，就退回跟 2D 畫布比（2D 對這種檔案本來就偏）。改成自己轉的預覽檔沒趕上時直接用固定的 BT.709 換算（`videoFrameGL.ts` 的 `markPreviewCopy`）。真的整支偏色的是第五十五輪（8.81）；第五十九輪 7.41、第六十輪 6.40 是測試取到別的一格（只有會走的白方塊不同，顏色是對的），測項改用 `splitGap` 把「顏色」和「是不是同一格」分開判。
+  - 第五十九輪補讀：`deepMatch`、`matchSameAsPreview` 過；`saveContinueMatch` 要跟螢幕錄影那批一起跑；`layoutPinchFilm` 剛停手 74%（要 75%），第六十輪一樣：那一刻是底圖、密度是螢幕的 0.89 倍，半秒內就到 94%，提早補畫也只有 76～79%，App 不改；清晰度要在錄真螢幕時判（第四十三輪真螢幕 101%），跟手看沒錄影那次。
+  - **第六十一輪（還沒上手機）**：① 修圖拖亮度、高光、黑色、色溫、色調、飽和度、自然飽和度、HSL 時，照片一秒只更新 15 次（手指 60 次，第六十輪 `editFluency` 第一次量到）：以前一版顏色整趟走完才開始下一版，`nativeEditPreview.ts` 改成接力（最多兩顆在烤、四版在路上，舊的丟掉），單元測試 `edit-live-relay.test.mjs`。② 第一支遮色片剛拖時停 67ms：算調整那段先分 12 小塊跑熱（`warmMaskTone`）。
+  - 第六十輪手機結果（0 閃退）：過＝creativePinchFilm、frameCrisp、saveContinueMatch（真螢幕）、capMatch（第二次 485ms、跟網頁版差 0）、layoutVideos、deepMatch、matchSameAsPreview、collageVideos、videoMixMove、camera、cameraRecover、cameraBurst、cameraKeep、cameraUI；沒過＝hdrVideo、layoutPinchFilm（都是判定問題，見上）、editFluency（上面兩點）。
+  - 下一次要跑：editFluency、nativeEditPreview、hdrVideo、layoutPinchFilm（不錄影一次看跟手、錄真螢幕一次看清晰度）。
   - `creativePinchFilm` 第五十九輪那一格「閃一下」逐格看過是誤判（縮過頭彈回來，邊上亮→暗→亮）；`QAPlugin.swift` 改成整張等比例縮放不算閃，真的少一塊、變黑照樣抓得到。
 - **第五十九輪**（手機還沒驗）：
   - 影片收尾：最後一支影片收掉就馬上關顯示卡環境（`closeVideoGl`；4K 一張貼圖 32MB，以前多等 5 秒），影片一次閒置只收一支。
