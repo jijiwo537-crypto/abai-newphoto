@@ -2646,6 +2646,24 @@ async function scenarioPro(run: string) {
     { id: 'edit48', name: '修圖：4800 萬像素＋濾鏡＋特效', run: tool(TOOL_ENTRY.edit, () => photos(1, { w: 8064, h: 6048 }), /修下一張/, 1, filterAndFx) },
     { id: 'batch20', name: '批量修圖：20 張（上限）', run: tool(TOOL_ENTRY.edit, () => photos(20), /修下一張/, 20, async () => { await tapText(/^F5$/); }) },
     { id: 'art', name: '藝術效果：1200 萬像素', run: tool(TOOL_ENTRY.art, () => photos(1), /修下一張/, 1) },
+    /* 12/25 線稿模型改用手機顯示卡算：同一張照片，跟網頁 CPU 那支逐點比（同一個模型，差要小到看不出來）、時間、記憶體 */
+    { id: 'dotLine', name: '點陣線稿：顯示卡算的跟原本一樣、一秒內、算完記憶體有還', run: async (): Promise<StepOut> => {
+      const { lineArtEngines, releaseDotArtWorkers } = await import('./dotArt'), out: string[] = []; let ok = true;
+      const judge = (good: boolean, text: string) => { if (!good) ok = false; out.push(`${good ? '✓' : '✗'} ${text}`); note(`點陣線稿 ${good ? '✓' : '✗'} ${text}`); };
+      const { nativeImage } = await import('./nativeImage'), memory = async () => Math.round((((await (await nativeImage())?.memory())?.available ?? 0)) / 1048576);
+      const picture = (w: number, h: number) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d', { willReadFrequently: true })!, a = g.createLinearGradient(0, 0, 0, h); a.addColorStop(0, '#5b86d6'); a.addColorStop(1, '#f0c090'); g.fillStyle = a; g.fillRect(0, 0, w, h);
+        for (let i = 0; i < 90; i++) { g.fillStyle = `hsl(${i * 47 % 360} ${30 + i % 50}% ${25 + i * 7 % 55}% / .8)`; g.beginPath(); g.ellipse((i * 211) % w, (i * 389) % h, 12 + i % 70, 8 + i * 3 % 90, i, 0, 7); g.fill(); } g.strokeStyle = '#201820'; g.lineWidth = 5; for (let i = 0; i < 24; i++) { g.beginPath(); g.moveTo((i * 97) % w, 0); g.bezierCurveTo(w * .3, h * .4, w * .8, h * .5, (i * 173) % w, h); g.stroke(); } const px = g.getImageData(0, 0, w, h).data; c.width = c.height = 1; return px; };
+      try {
+        crumb('點陣線稿'); const before = await memory(), px = picture(768, 1024), times: number[] = []; let mine: Uint8Array | Uint8ClampedArray | null = null;
+        for (const [w, h] of [[768, 1024], [768, 1024], [768, 576], [576, 768]]) { const t = performance.now(), r = await lineArtEngines.native(w === 768 && h === 1024 ? px : picture(w, h), w, h); times.push(Math.round(performance.now() - t)); if (!r) { if ((window as any).__qaDry) break; judge(false, `${w}×${h} 沒有用顯示卡算`); break; } if (!mine) mine = r.data; }
+        await sleep(600); const after = await memory();
+        if (mine) { judge(times[1] < 1000 && times[0] < 2500, `直的照片第一次 ${times[0]}ms、第二次 ${times[1]}ms；橫的 ${times[2]}ms、較小的 ${times[3]}ms`); judge(before - after < 80, `算完之後可用記憶體少了 ${before - after}MB`); }
+        const t = performance.now(), ref = (await lineArtEngines.web(px, 768, 1024)), took = Math.round(performance.now() - t); let sum = 0, worst = 0;
+        if (mine) { for (let i = 0; i < mine.length; i++) { const d = Math.abs(mine[i] - ref.data[i]); sum += d; if (d > worst) worst = d; } judge(sum / mine.length < .5 && worst <= 8, `跟網頁 CPU 版（${took}ms）逐點比：平均差 ${(sum / mine.length).toFixed(3)}、最多差 ${worst}`); }
+        else judge(ref.data.length === 768 * 1024, `電腦上只有網頁 CPU 版：${took}ms`);
+      } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); } finally { releaseDotArtWorkers(); await sleep(500); }
+      return { ok, detail: out.join('；') };
+    } },
     { id: 'dot', name: '點陣文字', run: tool(TOOL_ENTRY.dot, () => photos(1), /繼續編輯/, 1, async () => {
       await waitFor(() => { const b = findButton(/^儲存$/) as HTMLButtonElement | undefined; return b && !b.disabled && getComputedStyle(b).opacity !== '0.4' ? b : null; }, 120000, '點陣文字算好');
     }, { anyLum: true }) },

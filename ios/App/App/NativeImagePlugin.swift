@@ -66,6 +66,8 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "endBackgroundTask", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "capabilities", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "subjectMask", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "lineArt", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "lineArtRelease", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "transferFullRes", returnType: CAPPluginReturnPromise),
     ]
 
@@ -156,6 +158,21 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
             }
         }
     }
+
+    /// 點陣文字的線稿：path＝RGBA 原始像素檔，回傳每點一個位元組的灰階檔（見 ABAILineArt）
+    @objc func lineArt(_ call: CAPPluginCall) {
+        guard let url = ABAIImageCore.fileURL(from: call.getString("path") ?? ""), let rgba = try? Data(contentsOf: url),
+              let model = Bundle.main.url(forResource: "line-art", withExtension: "onnx", subdirectory: "public/models") else { call.reject("缺照片或模型"); return }
+        let t = CACurrentMediaTime()
+        ABAILineArt.shared.run(model: model, rgba: rgba, width: call.getInt("width") ?? 0, height: call.getInt("height") ?? 0) { r in
+            do {
+                let out = ABAIImageCore.newFileURL(ext: "raw")
+                try r.get().write(to: out)
+                call.resolve(["path": out.path, "ms": Int((CACurrentMediaTime() - t) * 1000)])
+            } catch { call.reject("線稿沒算成：\(error)") }
+        }
+    }
+    @objc func lineArtRelease(_ call: CAPPluginCall) { ABAILineArt.shared.release(); call.resolve() }
 
     /// 縮小解碼並存成小檔。有透明的存 PNG，其餘存 P3 JPEG。
     @objc func downsample(_ call: CAPPluginCall) {

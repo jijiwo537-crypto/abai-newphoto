@@ -27,6 +27,8 @@ export interface DotArtResult { kind: 'line' | 'shade'; width: number; text: str
 
 const MAX_INPUT_W = 768;
 
+import { isNative } from './isNative';
+import { nativeLineArt, releaseNativeLineArt } from './nativeLineArt';
 import { BLANK, canvas, ctx2d, scratchCanvas, stretchContrast, overlayLines, erodedLuma, thresholdEroded, thresholdAndThicken, ditherAt, toBraille, trimAt, trim, fillOf, curveT, CURVE_N, type Cvs, type Eroded } from './dotArtCore';
 export { curveT, CURVE_N } from './dotArtCore';
 
@@ -100,6 +102,7 @@ const call = (msg: any) => new Promise<any>((res, rej) => {
  *  記憶體立刻還給系統。不關的話它們一直留著，接著打開藝術效果之類吃記憶體的工具，iPhone 會直接把 App 收掉重開。
  *  下次再打開點陣工具會自動重新建立。 */
 export function releaseDotArtWorkers() {
+  if (isNative()) releaseNativeLineArt();
   const w = worker, ls = lineStage;
   modelGeneration++; preparing = null;
   worker = null; lineStage = undefined; lsOwner = null;
@@ -126,23 +129,45 @@ export function releaseDotArtWorkers() {
     }
   })();
 }
-/** 先把模型載好（打開工具就開始下載，按「產生」時就不用等） */
-export const warmLineArtModel = () => call({ type: 'warm' }).catch(() => {});
+/** 先把模型載好（打開工具就開始下載，按「產生」時就不用等）。App 裡是顯示卡算（nativeLineArt），不用先載網頁那支 */
+export const warmLineArtModel = () => isNative() ? Promise.resolve() : call({ type: 'warm' }).catch(() => {});
 
+const MODEL_MAX_PIXELS = 1_300_000;
+interface LineOut { data: Uint8Array | Uint8ClampedArray; width: number; height: number; waitMs: number; runMs: number; ep: string }
+/** 兩種算法：App 裡用顯示卡（失敗回 null），其他用網頁的背景執行緒。分開放是為了讓實機測試能拿同一張照片比對 */
+export const lineArtEngines = {
+  native: async (px: Uint8ClampedArray, w: number, h: number): Promise<LineOut | null> => {
+    if (!isNative()) return null;
+    const r = await nativeLineArt(px, w, h);
+    return r && { data: r.data, width: w, height: h, waitMs: 0, runMs: r.ms, ep: 'native' };
+  },
+  web: async (px: Uint8ClampedArray, w: number, h: number): Promise<LineOut> => {
+    const plane = w * h, input = new Float32Array(plane * 3);
+    for (let i = 0, p = 0; p < plane; i += 4, p++) { input[p] = px[i] / 255; input[plane + p] = px[i + 1] / 255; input[2 * plane + p] = px[i + 2] / 255; }
+    const out = await call({ type: 'run', data: input, width: w, height: h }), v = out.data as Float32Array, data = new Uint8ClampedArray(v.length);
+    for (let p = 0; p < v.length; p++) data[p] = 255 * v[p];
+    return { ...out, data };
+  },
+};
 const lineArtCache = new WeakMap<Cvs, Cvs>();
 async function lineArt(src: Cvs, signal?: AbortSignal): Promise<Cvs> {
   const hit = lineArtCache.get(src); if (hit) return hit;
-  const w = src.width, h = src.height, px = ctx2d(src).getImageData(0, 0, w, h).data, plane = w * h;
-  const input = new Float32Array(plane * 3);
-  for (let i = 0, p = 0; p < plane; i += 4, p++) { input[p] = px[i] / 255; input[plane + p] = px[i + 1] / 255; input[2 * plane + p] = px[i + 2] / 255; }
-  const out = await call({ type: 'run', data: input, width: w, height: h });
+  /* 很長的截圖：模型的中間結果跟面積成正比，太大會被系統收掉 → 縮小算完再放大回來 */
+  const k = Math.min(1, Math.sqrt(MODEL_MAX_PIXELS / (src.width * src.height)));
+  const w = k < 1 ? Math.floor(src.width * k / 4) * 4 : src.width, h = k < 1 ? Math.floor(src.height * k / 4) * 4 : src.height;
+  const from = k < 1 ? canvas(w, h) : src;
+  if (from !== src) { const g = ctx2d(from); g.imageSmoothingQuality = 'high'; g.drawImage(src as any, 0, 0, w, h); }
+  const px = ctx2d(from).getImageData(0, 0, w, h).data;
+  if (from !== src) from.width = from.height = 0;
+  const out = await lineArtEngines.native(px, w, h) ?? await lineArtEngines.web(px, w, h);
   // 換圖後即使模型才回來，也不再把浮點陣列轉成主畫面的像素。
   if (signal?.aborted) throw new DOMException('dot art closed', 'AbortError');
   (globalThis as any).__dotArtTiming = { wait: out.waitMs, run: out.runMs, ep: out.ep, w, h };
-  const ow = out.width, oh = out.height, v = out.data as Float32Array;
-  const c = canvas(ow, oh), g = ctx2d(c), img = g.createImageData(ow, oh), d = img.data;
-  for (let p = 0, i = 0; p < v.length; p++, i += 4) { const x = 255 * v[p]; d[i] = x; d[i + 1] = x; d[i + 2] = x; d[i + 3] = 255; }
+  const ow = out.width, oh = out.height, v = out.data;
+  let c = canvas(ow, oh); const g = ctx2d(c), img = g.createImageData(ow, oh), d = img.data;
+  for (let p = 0, i = 0; p < v.length; p++, i += 4) { d[i] = d[i + 1] = d[i + 2] = v[p]; d[i + 3] = 255; }
   g.putImageData(img, 0, 0);
+  if (k < 1) { const big = canvas(src.width, src.height), b = ctx2d(big); b.imageSmoothingQuality = 'high'; b.drawImage(c as any, 0, 0, src.width, src.height); c.width = c.height = 0; c = big; }
   lineArtCache.set(src, c);
   return c;
 }
