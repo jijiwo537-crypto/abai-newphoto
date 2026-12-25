@@ -1,6 +1,43 @@
-# 【最新・12/24 優先讀這節】
+# 【最新・12/25 優先讀這節】
 
 > 比下面所有內容新；衝突時以這節為準。
+
+## 現況
+- 工作樹 `~/Developer/abai-v134-claude`，分支 `claude/v134-fixes`，程式到**第五十三輪**，都已推送。還沒合併到 `main`，要等手機整輪通過。
+- **Codex 的工作已由 Claude 完全接手。** 他被採用的項目在第四十四輪收進來；規則是「確定比較好才留」，沒有比較好的就拿掉。
+- 手機上裝的是 `55f4f351`（第四十九輪）。第五十到五十三輪**還沒在手機上驗過**。
+- 做安裝檔要由使用者本人在終端機跑 `~/Library/Caches/claude-r32/rebuild.sh`（自動模式不讓 Claude 跑）。它只拿已提交的版本，做完核對 `commit` 檔和 `BUILD SUCCEEDED` 才裝。
+- 進度 45%（完成 6、進行中 7、共 21）。不要灌水。
+
+## 第四十三到五十三輪改了什麼
+- **開場**：等八個工具都備好才進主頁，手機 1205ms、點任何工具都不轉圈（使用者選的）。
+- **影片（使用者 12/25 回報的四件事）**：匯入先由原生給第一格，不再先黑；多支同時播；濾鏡、特效縮圖用第一格；刪除改成先更新畫面。
+- **影片一格搬進畫布**：`utils/videoFrameGL.ts`。`<video>` 直接畫進 2D 畫布，在 WebKit 的顯示程序每支每格要 10～15ms，網頁量到 0；改用 WebGL 上傳剩 2～3ms。每支會自己核對顏色，不對就退回舊路。
+- **循環**：原生 `loopFile` 把同一支重複寫進檔頭（約 4 分鐘），不重新編碼。「插入自己一份、每次加倍」的做法會出錯的畫面，不能用。
+- **HDR 影片**：iPhone 預設錄的就是 HDR。WebKit 自己轉的顏色跟存檔差約 7 階而且很貴 → 原生先轉一份一般亮度的預覽檔，轉好前停在第一格；存檔仍讀原檔。
+- **點陣線稿**：`ABAILineArt.swift` 用顯示卡算，14 秒 → 約 0.5 秒。長圖也先縮到 130 萬像素再算。
+- **藝術字符、點陣存檔**：跟預覽用同一支畫法。字形圖上限 3MB，超過就只畫看得到的字（以前放大 8 倍會到 85～256MB）。
+- **關 WebGL 一律走 `retireGl()`**（`utils/glRetire.ts`）：先刪貼圖、縮成 1×1、清一格、晚 60ms 才 `loseContext`。直接關的話每次留 9～117MB。
+
+## 下一步（依序）
+1. 使用者回「做好了」→ 核對 → 單獨一行安裝 → 跑 `videoGrab collageVideos layoutVideos video realVideoCollage realVideoLayout hdrVideo dotLine dot dotSameAsPreview artSameAsPreview deepArt matchSameAsPreview deepMatch`。
+2. 要按一次「錄製螢幕」的那批：`nativeEditPreview frameCrisp collageFxStrength editFluency` 等；手機涼的時候跑 `cameraBurst`；順便確認「線性遮色片的曝光要放手才變」。
+3. 全過才合併 `main`：先合併 `origin/main`、拿掉被追蹤的 `node_modules` 捷徑。不發布。
+4. 最後不帶 `-abaiAwake` 再開一次 App。
+
+## 量測的坑（都真的踩過）
+- **量速度一定用正式版**：開發版的 StrictMode 會讓畫布走到沒有顯示卡的備援，量到的是假數字。用 `~/Library/Caches/claude-r32/wk/loop.sh`（蘋果核心、正式版）。
+- **網頁量到 0 不代表不花時間**：畫圖的工作排在顯示程序。畫完讀回一個像素再停表，才是真的時間。
+- **比存檔要讀那個檔案**（`fetch(img.src)` → `createImageBitmap`），不要把畫面上的 `<img>` 畫進畫布：還沒解開會讀到全黑，看起來像存檔壞了。
+- **逐點差會把縮放的邊緣算進去**：先把 4×4 或 8×8 平均再比，才看得出顏色、位置、粗細是不是真的不同。仿色的 1.622、點陣的 18.994 都是這樣來的，不是畫錯；藝術字符的 6.297 則是真的不同。
+- **Mac 的白色小字會粗約 35%**（系統字體平滑），iPhone 沒有。
+- **系統快照不等於真螢幕**：修圖預覽、選取框的清晰度要用「錄製螢幕」量。
+- 測試按「繼續編輯」要指定 `[data-export-screen]` 裡面那顆，滑走中的複製頁上也有一顆。
+- 滑桿還鎖著（`pointer-events: none`）就拖，會量到假的「第一格很慢」。
+
+---
+
+# 【12/24】當時的狀態
 
 ## 現況
 - 工作樹 `~/Developer/abai-v134-claude`，分支 `claude/v134-fixes`，已推送。程式最新一輪是**第三十九輪**（`git log -1` 看編號）。還沒合併到 `main`。

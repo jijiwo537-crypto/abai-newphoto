@@ -760,7 +760,7 @@ const QA_TOOL_OF: [RegExp, string[], string[]][] = [
   [/^(deepEditCollage|editCollage|collageFxStrength|tuneEditCollage|nativeCollageLayer|nativePhotoExport|rawSoft3|nativeEditPreview)/, [C + 'ImageEditor.tsx', C + 'CollageTool.tsx'], ['core', 'layer']],
   [/^(deepEdit|deepBatch|edit48|editOpticNative|rawExtrasNative|batch20|editorHotspots|editFluency|realRaw|nativeParity)/, [C + 'ImageEditor.tsx'], CORE],
   [/^(deepBeauty|transferNative)$/, [C + 'BeautyStudio.tsx'], CORE],
-  [/^deepMatch$/, [C + 'ColorMatchStudio.tsx'], CORE],
+  [/^(deepMatch|matchSameAsPreview)$/, [C + 'ColorMatchStudio.tsx'], CORE],
   [/^(art|deepArt|artSameAsPreview)$/, [C + 'ArtStudio.tsx'], CORE],
   [/^(dot|dotLine|dotSameAsPreview)$/, [C + 'DotArtStudio.tsx'], CORE],
   [/^camera/, [C + 'CameraInterface.tsx'], ['core', 'camera']],
@@ -2695,6 +2695,25 @@ async function scenarioPro(run: string) {
         let block = 0, blocks = 0, ink = 0; for (let y = 0; y + 4 <= H; y += 4) for (let x = 0; x + 4 <= W; x += 4) { let e = 0, i2 = 0; for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { const p = ((y + j) * W + x + i) * 4 + 1; e += seen[p] - want[p]; i2 += Math.abs(seen[p] - plain[p]); } block += Math.abs(e) / 16; ink += i2 / 16; blocks++; }
         frames.sort((x, y) => x - y); const mid = frames[frames.length >> 1] ?? 0, slow = frames[Math.floor(frames.length * .95)] ?? 0;
         judge(zoom > 7.5 && ink / blocks > .3 && block / blocks < 4, `密度 24 放大 ${zoom.toFixed(1)} 倍：字有畫（跟底圖差 ${(ink / blocks).toFixed(1)}）、跟成品差 ${(block / blocks).toFixed(2)}、放大途中每格中位 ${mid.toFixed(0)}／p95 ${slow.toFixed(0)}ms`);
+      } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); } finally { const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(500); } await backHome(); await sleep(700); }
+      return { ok, detail: out.join('；') };
+    } },
+    /* 12/25 仿色存檔跟預覽：小區塊平均後比顏色（逐點差只會看到縮放的邊緣），分得出是色表不同還是取樣不同 */
+    { id: 'matchSameAsPreview', name: '仿色：存出來的顏色跟預覽一樣', run: async (): Promise<StepOut> => {
+      const out: string[] = []; let ok = true; const files = await photos(2); (window as any).__abaiQAFiles = () => files;
+      const judge = (good: boolean, text: string) => { if (!good) ok = false; out.push(`${good ? '✓' : '✗'} ${text}`); note(`仿色存檔 ${good ? '✓' : '✗'} ${text}`); };
+      try {
+        enterTool(TOOL_ENTRY.match)(); await settle(); const saveReady = () => { const b = findButton(/^儲存$/) as HTMLButtonElement | undefined; return b && !b.disabled ? b : null; };
+        await waitFor(saveReady, 90000, '仿色算好'); await sleep(2500);
+        const c = await waitFor(() => { const x = [...document.querySelectorAll('canvas')].filter(visible).sort((p, q2) => q2.width * q2.height - p.width * p.height)[0]; return x && x.width > 300 ? x : null; }, 20000, '預覽');
+        const W = Math.round(c.width / 2), H = Math.round(c.height / 2), sheet = document.createElement('canvas'); sheet.width = W; sheet.height = H; const g = sheet.getContext('2d', { willReadFrequently: true })!; g.imageSmoothingQuality = 'high';
+        const grab = await createImageBitmap(c); g.drawImage(grab, 0, 0, W, H); grab.close(); const mine = g.getImageData(0, 0, W, H).data;
+        click(saveReady()!); const item = await waitFor(() => findButton(/儲存圖片/), 1500, '儲存圖片').catch(() => null); if (item) click(item);
+        const im = await waitFor(() => { const i = document.querySelector<HTMLImageElement>('[data-export-screen] img'); return i && i.complete && i.naturalWidth > 0 ? i : null; }, 60000, '成品'), file = await createImageBitmap(await (await fetch(im.src)).blob());
+        g.clearRect(0, 0, W, H); g.drawImage(file, 0, 0, W, H); const made = g.getImageData(0, 0, W, H).data, size = `${file.width}×${file.height}`; file.close(); sheet.width = sheet.height = 1;
+        let d = 0; for (let i = 0; i < mine.length; i++) if (i % 4 < 3) d += Math.abs(made[i] - mine[i]);
+        const up = [0, 0, 0]; let block = 0, worst = 0, blocks = 0; for (let y = 0; y + 8 <= H; y += 8) for (let x = 0; x + 8 <= W; x += 8) { let most = 0; for (let ch = 0; ch < 3; ch++) { let e = 0; for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) { const p = ((y + j) * W + x + i) * 4 + ch; e += made[p] - mine[p]; } e /= 64; up[ch] += e; most = Math.max(most, Math.abs(e)); } block += most; worst = Math.max(worst, most); blocks++; }
+        judge(block / blocks < 1 && up.every(v => Math.abs(v / blocks) < .5), `成品 ${size}、預覽 ${c.width}×${c.height}：區塊顏色差 ${(block / blocks).toFixed(2)}（最大 ${worst.toFixed(1)}）、紅綠藍偏 ${up.map(v => (v / blocks).toFixed(2)).join('／')}、逐點差 ${(d / (mine.length * .75)).toFixed(2)}`);
       } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); } finally { const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(500); } await backHome(); await sleep(700); }
       return { ok, detail: out.join('；') };
     } },
