@@ -636,10 +636,49 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                 guard let data = ABAIImageCore.context.jpegRepresentation(of: Self.upright(pb, fr), colorSpace: ABAIImageCore.sRGB,
                         options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.92]) else { call.reject("轉不出畫面"); return }
                 let out = ABAIImageCore.newFileURL(ext: "jpg"), size = track.naturalSize.applying(track.preferredTransform)
-                do { try data.write(to: out); call.resolve(["path": out.path, "videoWidth": Int(abs(size.width).rounded()), "videoHeight": Int(abs(size.height).rounded())]) }
+                do { try data.write(to: out); call.resolve(["path": out.path, "videoWidth": Int(abs(size.width).rounded()), "videoHeight": Int(abs(size.height).rounded()), "hdr": Self.needsPreviewCopy(track)]) }
                 catch { call.reject(error.localizedDescription) }
             }
         }
+    }
+
+    /// 這支影片要不要先轉一份一般亮度的預覽檔：iPhone 預設錄的是 HDR（杜比視界／HLG）。
+    /// 網頁核心自己把 HDR 換成一般亮度的方法跟存檔時系統用的不是同一套（實測平均差 7 階），預覽跟成品就不一樣；
+    /// 而且這種影片每一格都要整張重新換算，好幾支一起播會卡
+    private static func needsPreviewCopy(_ t: AVAssetTrack) -> Bool { t.hasMediaCharacteristic(.containsHDRVideo) }
+
+    /// 轉一份預覽檔：讀法跟存檔、第一格同一套（系統把 HDR 換成 BT.709），長邊最多 1920，時間點照原片一格不動。只給畫面看，存檔照樣讀原檔
+    private static func previewCopy(of asset: AVAsset, track t: AVAssetTrack, to out: URL) throws {
+        let fail = { (why: String) in NSError(domain: "ABAI", code: 1, userInfo: [NSLocalizedDescriptionKey: why]) }
+        let c709: [String: Any] = [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2]
+        let s = t.naturalSize, k = min(1, 1920 / max(s.width, s.height, 1)), w = Int((s.width * k / 2).rounded()) * 2, h = Int((s.height * k / 2).rounded()) * 2
+        let reader = try AVAssetReader(asset: asset)
+        let read = AVAssetReaderTrackOutput(track: t, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+            kCVPixelBufferWidthKey as String: w, kCVPixelBufferHeightKey as String: h, AVVideoColorPropertiesKey: c709])
+        read.alwaysCopiesSampleData = false
+        guard reader.canAdd(read) else { throw fail("讀不了這支影片") }
+        reader.add(read)
+        let writer = try AVAssetWriter(outputURL: out, fileType: .mov)
+        let quality: [String: Any] = [AVVideoAverageBitRateKey: 24_000_000, AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel, AVVideoAllowFrameReorderingKey: false, AVVideoMaxKeyFrameIntervalKey: 30]
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: w, AVVideoHeightKey: h, AVVideoColorPropertiesKey: c709, AVVideoCompressionPropertiesKey: quality])
+        input.expectsMediaDataInRealTime = false; input.transform = t.preferredTransform
+        guard writer.canAdd(input) else { throw fail("寫不了預覽檔") }
+        writer.add(input)
+        guard reader.startReading(), writer.startWriting() else { throw reader.error ?? writer.error ?? fail("開不了頭") }
+        writer.startSession(atSourceTime: .zero)
+        while writer.status == .writing {
+            let more: Bool = autoreleasepool {
+                guard let b = read.copyNextSampleBuffer() else { return false }
+                while !input.isReadyForMoreMediaData && writer.status == .writing { usleep(500) }
+                return input.append(b)
+            }
+            if !more { break }
+        }
+        input.markAsFinished()
+        guard reader.status == .completed else { reader.cancelReading(); writer.cancelWriting(); throw reader.error ?? writer.error ?? fail("轉到一半停了") }
+        writer.endSession(atSourceTime: t.timeRange.duration)
+        let done = DispatchSemaphore(value: 0); writer.finishWriting { done.signal() }; done.wait()
+        guard writer.status == .completed else { throw writer.error ?? fail("預覽檔沒寫完") }
     }
 
     /// 連續循環：把原檔複製一份（系統只記「同一份資料」，瞬間完成、不多佔空間），只改檔頭寫成「同一段畫面接很多次」。
@@ -652,8 +691,9 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                 let out = ABAIImageCore.newFileURL(ext: "mov"), precise = [AVURLAssetPreferPreciseDurationAndTimingKey: true]
                 func give(_ why: String) { try? FileManager.default.removeItem(at: out); call.reject(why) }
                 do {
-                    let length = AVURLAsset(url: url, options: precise).duration.seconds
-                    try FileManager.default.copyItem(at: url, to: out)
+                    let original = AVURLAsset(url: url, options: precise), length = original.duration.seconds
+                    if let t = original.tracks(withMediaType: .video).first, Self.needsPreviewCopy(t) { try Self.previewCopy(of: original, track: t, to: out) }
+                    else { try FileManager.default.copyItem(at: url, to: out) }
                     let asset = AVURLAsset(url: out, options: precise)
                     guard let v = asset.tracks(withMediaType: .video).first else { give("沒有畫面軌"); return }
                     let one = v.timeRange.duration, sec = one.seconds

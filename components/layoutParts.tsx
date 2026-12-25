@@ -34,6 +34,7 @@ import { stitchKindD, GRID_SHAPE_KINDS, GRID_DOT_KINDS, DUAL_COLOR_SHAPE_KINDS, 
 import { SOFT_COLORS } from '../utils/layoutGlow';
 import { type ShapeItem, shapePickerSections, SCATTER_SECTION_LABELS, pathPatternIconParts, PATH_PATTERN_ICON_FIT } from '../utils/layoutShapes';
 import { alphaBySrc, alphaNow } from '../utils/layoutMedia';
+import { videoStill } from '../utils/videoFirstFrame';
 import { r3, polaScreenGeo, polaToLocal, polaToScreen, GLYPH_ZOOM, blurGlyphURL, PATTERN_LINE_ICON_KINDS, GLYPH_ICON_BOX, glyphIconBox, centeredGlyphIcon, emptyPromptFit, type FloatingImage } from '../utils/layoutLogic';
 export const ReplayIcon: React.FC<{ size?: number }> = ({ size = 15 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
@@ -1324,7 +1325,7 @@ export const useVideoFxGl = (
           const show = glReadyRef.current >= 3;
           if (show !== glLiveRef.current) { glLiveRef.current = show; setGlLive(show); }
         }
-        handle = useRvfc ? anyV.requestVideoFrameCallback(step) : requestAnimationFrame(step);
+        handle = useRvfc && !videoStill.has(v) ? anyV.requestVideoFrameCallback(step) : requestAnimationFrame(step);
         return;
       }
       /* 還沒掛上去：用 rAF 再問一次（不能用 rVFC —— 影片停著就永遠等不到下一格） */

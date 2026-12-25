@@ -1,4 +1,5 @@
 import { fileSrc, nativeFileOf, nativePlugin, rememberNativePath } from './nativeBridge';
+import { nativeFirstFrame } from './videoFirstFrame';
 
 /* 影片播到底轉回開頭不停頓（12/25）。
  *
@@ -7,14 +8,21 @@ import { fileSrc, nativeFileOf, nativePlugin, rememberNativePath } from './nativ
  * 根本沒有「跳回去」。這裡也一樣：原生把原檔瞬間複製一份（系統只記「同一份資料」，幾乎不多佔空間、也不重新壓縮），
  * 只改檔頭寫成「同一段接很多次」，<video> 播那一份。
  * 對外還是原本那段影片：播放時間、長度都換算回一輪；存影片、拿第一格讀的都是原檔（網址對回原檔的路徑）。
- * 做不成（檔案太短、太長、格式不支援、舊版 App）就播原檔，跟以前一樣。 */
+ * 做不成（檔案太短、太長、格式不支援、舊版 App）就播原檔，跟以前一樣。
+ *
+ * HDR 影片（iPhone 預設就是錄這種）：原生先用「跟存檔同一套」的換算轉一份一般亮度的預覽檔，再接成連續。
+ * 直接播原檔的話，網頁核心換算出來的顏色跟存檔差 7 階、而且每一格都很貴。轉檔要一兩秒，
+ * 這段時間畫面先停在第一格（顏色已經是對的），轉好才開始播（見 videoSource 的 later）。 */
 export interface LoopFile { url: string; path: string; period: number; times: number; length: number }
 interface LoopApi { loopFile(o: { path: string }): Promise<{ path: string; period: number; times: number; length: number }> }
+
+/** HDR 的預覽檔還在背景轉、播放元件還沒換過去：值＝什麼時候換好 */
+export const videoSwap = new WeakMap<HTMLVideoElement, Promise<void>>();
 
 const made = new Map<string, { job: Promise<LoopFile | null>; users: number; bye: number }>();
 const erase = (path: string) => { void import('./nativeImage').then(m => m.nativeImage()).then(n => n?.remove({ path })).catch(() => {}); };
 
-const make = async (path: string): Promise<LoopFile | null> => {
+const make = async (src: string, path: string): Promise<LoopFile | null> => {
   const api = await nativePlugin<LoopApi>('VideoWriter');
   if (!api) return null;
   let late = false;
@@ -23,7 +31,11 @@ const make = async (path: string): Promise<LoopFile | null> => {
     const url = fileSrc(r.path); rememberNativePath(url, path);
     return { ...r, url };
   });
-  return Promise.race([job, new Promise<null>(done => setTimeout(() => { late = true; done(null); }, 2500))]);
+  /* 一般影片幾十毫秒就好，2.5 秒還沒好就播原檔；HDR 要轉檔，最多等 20 秒 */
+  const giveUp = new Promise<null>(done => setTimeout(() => {
+    void nativeFirstFrame(src).then(f => setTimeout(() => { late = true; done(null); }, f?.hdr ? 17500 : 0));
+  }, 2500));
+  return Promise.race([job, giveUp]);
 };
 
 /** 要播這段影片：拿它的連續循環檔（null＝播原檔）。用完一定要 dropLoop 一次 */
@@ -31,7 +43,7 @@ export const takeLoop = (src: string): Promise<LoopFile | null> => {
   const path = nativeFileOf(src);
   if (!path) return Promise.resolve(null);
   let m = made.get(path);
-  if (!m) { m = { job: make(path).catch(() => null), users: 0, bye: 0 }; made.set(path, m); }
+  if (!m) { m = { job: make(src, path).catch(() => null), users: 0, bye: 0 }; made.set(path, m); }
   m.users++; clearTimeout(m.bye);
   return m.job;
 };

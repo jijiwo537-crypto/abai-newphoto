@@ -11,6 +11,7 @@
  */
 import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
 import { isNative } from './native';
+import { videoSwap } from './videoLoop';
 
 export const canEncodeFrames = (): boolean =>
   typeof window !== 'undefined' && typeof (window as any).VideoEncoder === 'function' && typeof (window as any).VideoFrame === 'function';
@@ -260,6 +261,8 @@ export async function seekVideosTo(videos: HTMLVideoElement[], t: number): Promi
     videos = rest;
     if (!videos.length) return;
   }
+  /* HDR 的預覽檔還在轉：等它換好再跳秒，不然跳到一半被換掉 */
+  await Promise.all(videos.map(v => videoSwap.get(v)));
   await Promise.all(videos.map(v => new Promise<void>(resolve => {
     try { if (!v.paused) v.pause(); } catch { /* 照樣跳 */ }
     const dur = isFinite(v.duration) && v.duration > 0 ? v.duration : Infinity;

@@ -5852,9 +5852,32 @@ async function scenarioPro(run: string) {
     } },
     /* 只量、不判過不過：三支影片一起播時，手機上哪一種拿影格的方法最快（決定下一步怎麼改） */
     { id: 'videoGrab', name: '量測：影片的一格怎麼拿最快（三支一起播，八種做法）', run: async (): Promise<StepOut> => {
-      const { videoGrabBench } = await import('./nativeQAVideoGrab'), files = await soundClips(3), urls = files.map(f => URL.createObjectURL(f));
-      try { const r = await videoGrabBench(urls, s => note('拿影格 ' + s)); return { ok: r.length > 0, detail: r.join('；') }; }
+      const { videoGrabBench, videoColourAudit } = await import('./nativeQAVideoGrab'), files = await soundClips(3), urls = files.map(f => URL.createObjectURL(f));
+      try { const tone = await videoColourAudit(urls, s => note('影片顏色 ' + s)), r = [...tone.map(x => x.line), ...await videoGrabBench(urls, s => note('拿影格 ' + s))]; return { ok: r.length > 0, detail: r.join('；') }; }
       finally { urls.forEach(u => URL.revokeObjectURL(u)); await sleep(500); }
+    } },
+    /* 12/25 iPhone 預設錄的是 HDR：網頁核心換算的顏色跟存檔差 7 階、而且每一格很貴 → 先轉一份跟存檔同一套顏色的預覽檔再播 */
+    { id: 'hdrVideo', name: 'HDR 影片：第一格馬上出現、預覽跟存檔同一個顏色、多支一起播不卡', run: async (): Promise<StepOut> => {
+      const out: string[] = []; let ok = true;
+      const judge = (good: boolean, text: string) => { if (!good) ok = false; out.push(`${good ? '✓' : '✗'} ${text}`); note(`HDR 影片 ${good ? '✓' : '✗'} ${text}`); };
+      const { hdrVideoCheck } = await import('./nativeQAVideoGrab'), files: File[] = [], t0 = performance.now();
+      { const { registerPlugin } = await import('@capacitor/core'), qa = registerPlugin<any>('ABAIQA'); for (let k = 0; k < 3; k++) files.push(nativeVideoFile({ path: (await qa.hdrClip({ seconds: 5, shift: k * 60 })).path, name: `hdr${k}.mp4`, type: 'video/mp4' })); }
+      note(`HDR 影片 測試影片 ${files.length} 支，做了 ${Math.round(performance.now() - t0)}ms`);
+      const url = URL.createObjectURL(files[0]);
+      try { crumb('HDR 影片：單支'); for (const r of await hdrVideoCheck(url, s => note('HDR 影片 單支 ' + s))) { if (!r.ok) ok = false; out.push(`${r.ok ? '✓' : '✗'} ${r.line}`); } } catch (e: any) { judge(false, `單支出錯：${String(e?.message ?? e)}`); } finally { URL.revokeObjectURL(url); }
+      (window as any).__abaiQAFiles = () => files; const { loopOf } = await import('./videoLoop');
+      const vids = () => [...document.querySelectorAll<HTMLVideoElement>('[data-abai-video-stage] video')].filter(v => v.src || v.currentSrc);
+      try {
+        crumb('HDR 影片：三支進創意拼圖'); const t1 = performance.now(); enterTool(TOOL_ENTRY.collage)();
+        await waitFor(() => document.querySelector('[data-creative-stage]') && !document.querySelector('[data-import-spinner]') && vids().length >= 3, 20000, '三支 HDR 進來'); const seen = performance.now() - t1;
+        await waitFor(() => vids().every(v => loopOf(v) && v.currentTime > .1), 20000, '三支都開始播').catch(() => null); const all = performance.now() - t1;
+        judge(vids().every(v => !!loopOf(v)) && all < 12000, `三支一起導入：${Math.round(seen)}ms 出現、${Math.round(all)}ms 全部開始播`); await sleep(1500);
+        const gaps: number[] = []; let p = await nextFrame().then(() => performance.now()); const e = p + 4000; while (p < e) { await nextFrame(); const n = performance.now(); gaps.push(n - p); p = n; }
+        const q = gaps.sort((x, y) => x - y), med = q[q.length >> 1], p90 = q[Math.floor(q.length * .9)];
+        judge(med <= 18.5 && p90 <= 25, `播放時每格 中位 ${med.toFixed(1)}ms、p90 ${p90.toFixed(1)}ms、最慢 ${q[q.length - 1].toFixed(0)}ms`);
+      } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); }
+      finally { await backHome(); await sleep(900); }
+      return { ok, detail: out.join('；') };
     } },
     /* 跨頁拼圖用同一套影片來源：畫面是 <video> 本人直接顯示，所以看「還沒有畫面時有沒有第一格頂著」 */
     { id: 'layoutVideos', name: '跨頁拼圖多支影片：一進來就有畫面、全部一起播、有聲音、不卡', run: async (): Promise<StepOut> => {

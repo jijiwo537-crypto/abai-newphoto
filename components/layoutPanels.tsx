@@ -31,6 +31,8 @@ import { isStripeLikeTex, gingAngleUi, gingDirOf, GINGHAM_N_MAX, ginghamDefaultF
 import { maskTextureSquashFromUi, maskTextureSquashToUi } from '../utils/maskTexture';
 import { enablePreviewAudio, releasePreviewAudio, whenFirstFrame } from '../utils/videoSource';
 import { bindLoop, dropLoop, takeLoop, type LoopFile } from '../utils/videoLoop';
+import { nativeFirstFrame, videoStill } from '../utils/videoFirstFrame';
+import { hasPhotoFx } from '../utils/photoFx';
 import { nativeFileOf } from '../utils/nativeBridge';
 import { GeoParams, isGeoIdentity, geoCssBox } from '../utils/compose';
 import { SPECIAL_LINE_KINDS, GRID_SHAPE_KINDS, GRID_DOT_KINDS, DUAL_COLOR_SHAPE_KINDS, CUTOUT_SHAPE_KINDS, compositeInnerDefault, DOUBLE_CONTOUR_SHAPE_KINDS, SHAPE_DEFAULT_COLOR, shapeSupportsFeather, isArrowShape, isOutlineShape, cornerR, isImgShaped, imgShapeXform } from '../utils/gridShapePaint';
@@ -1226,9 +1228,22 @@ export const VideoLayer: React.FC<{
     }
     previewVideos.set(image.src, video);
     /* 真的交出第一格才算好：太早拿去畫，蘋果核心會把整個畫面卡住等它（見 videoSource 的 waiting） */
-    whenFirstFrame(video, () => { if (ref.current === video) readyRef.current?.(); });
-    return () => { if (previewVideos.get(image.src) === video) previewVideos.delete(image.src); };
+    whenFirstFrame(video, () => { videoStill.delete(video); if (ref.current === video) readyRef.current?.(); });
+    return () => { videoStill.delete(video); if (previewVideos.get(image.src) === video) previewVideos.delete(image.src); };
   }, [image.src]);
+  /* 播放檔還在準備（HDR 要一兩秒）：有濾鏡的先拿第一格去算，不然會先看到沒有濾鏡的樣子 */
+  const stillFx = !playSrc && hasPhotoFx(image.fx);
+  useEffect(() => {
+    const video = ref.current;
+    if (!video || !stillFx) return;
+    let on = true;
+    void nativeFirstFrame(image.src).then(async f => {
+      if (!f || !on) return;
+      const im = new Image(); im.src = f.url; await im.decode();
+      if (on && ref.current === video) { videoStill.set(video, im); readyRef.current?.(); }
+    }).catch(() => { /* 解不出來就等影片自己的畫面 */ });
+    return () => { on = false; };
+  }, [image.src, stillFx]);
   useEffect(() => {
     const video = ref.current;
     if (!video || !playSrc) return;
@@ -1270,7 +1285,9 @@ export const VideoLayer: React.FC<{
     const on = () => { if (v.videoWidth) setNat({ w: v.videoWidth, h: v.videoHeight }); };
     on();
     v.addEventListener('loadedmetadata', on);
-    return () => v.removeEventListener('loadedmetadata', on);
+    /* 播放檔還沒好也要先照裁切擺第一格 */
+    let live = true; void nativeFirstFrame(image.src).then(f => { if (live && f?.videoWidth) setNat(n => n ?? { w: f.videoWidth, h: f.videoHeight }); });
+    return () => { live = false; v.removeEventListener('loadedmetadata', on); };
   }, [cropped, image.src]);
   /* 這裡是 fill 不是 contain：匯出是 drawImage(src, x, y, w, h)，直接把圖填滿
      整個框、不留信箱邊。預覽如果用 contain，只要圖層框的長寬比跟原圖差一點點

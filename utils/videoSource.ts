@@ -20,7 +20,7 @@ import { get2dWide } from './colorSpace';
 import { drawVideoCell } from './videoFrameGL';
 import { nativeFirstFrame } from './videoFirstFrame';
 import { offerPoster } from './videoPoster';
-import { bindLoop, dropLoop, loopOf, rawTime, takeLoop, type LoopFile } from './videoLoop';
+import { bindLoop, dropLoop, loopOf, rawTime, takeLoop, videoSwap, type LoopFile } from './videoLoop';
 
 export const VIDEO_ACCEPT = 'video/*,.mp4,.m4v,.mov,.webm,.ogv,.3gp';
 
@@ -146,19 +146,40 @@ const PARKED = 'position:absolute;left:0;top:0;width:1px;height:1px';
 export const loadVideoEl = (url: string): Promise<HTMLVideoElement> => {
   const path = nativePathOf(url);
   if (!path) return loadVideoFrom(url);
-  const still = nativeFirstFrame(url).then(async f => {
+  const first = nativeFirstFrame(url), still = first.then(async f => {
     if (!f) return null;
     const im = new Image(); im.src = f.url;
     try { await im.decode(); return im; } catch { return null; }
   });
   /* 播「同一段接很多次」的那一份，轉回開頭才不會停頓（見 videoLoop）；它播不了就退回原檔 */
-  return takeLoop(url).then(async loop => {
+  const making = takeLoop(url), hdr = first.then(f => f?.hdr ? 'hdr' as const : new Promise<never>(() => { /* 不是 HDR：等循環檔就好 */ }));
+  return Promise.race([making, hdr]).then(async loop => {
+    if (loop === 'hdr') return loadVideoFrom(fileSrc(path), still, undefined, { url, file: making }).catch(() => { dropLoop(url); return loadVideoFrom(url); });
     if (loop) { try { return await loadVideoFrom(loop.url, still, loop); } catch { /* 改播原檔 */ } }
     dropLoop(url);
     return loadVideoFrom(fileSrc(path), still).catch(() => loadVideoFrom(url));
   });
 };
-const loadVideoFrom = (url: string, still?: Promise<HTMLImageElement | null>, loop?: LoopFile): Promise<HTMLVideoElement> =>
+/* HDR 影片：預覽檔還在背景轉的時候，元件先掛著原檔（尺寸、檔案路徑都有），畫面停在第一格、不播也不出聲；
+   轉好才換過去開始播。值＝原本的網址 */
+const later = new WeakMap<HTMLVideoElement, string>();
+const holdUntil = (el: HTMLVideoElement, url: string, file: Promise<LoopFile | null>, live: () => void) => {
+  let want = true;   // 這段時間有人按播放／暫停只記下來，換好之後照最後說的做
+  const own = { play: { configurable: true, value: () => { want = true; return Promise.resolve(); } }, pause: { configurable: true, value: () => { want = false; } }, paused: { configurable: true, get: () => !want } };
+  Object.defineProperties(el, own); el.autoplay = false;
+  const done = file.then(l => {
+    for (const k of Object.keys(own)) delete (el as any)[k];
+    if (!later.has(el)) return;   // 等的時候就被收掉了（releaseVideoEl 已經還過循環檔）
+    later.delete(el); videoSwap.delete(el);
+    const original = el.src;
+    const start = (src: string, loop: LoopFile | null) => { if (loop) bindLoop(el, loop); el.autoplay = want; el.src = src; const s = sounds.get(el); if (s) { dropSound(el); openSound(el, s.key); } if (want) el.play().catch(() => {}); };
+    if (l) { el.addEventListener('error', () => { if (loopOf(el) !== l) return; bindLoop(el, null); dropLoop(url); start(original, null); }, { once: true }); start(l.url, l); }
+    else { dropLoop(url); start(original, null); }
+    whenFirstFrame(el, live, 0);
+  });
+  later.set(el, url); videoSwap.set(el, done);
+};
+const loadVideoFrom = (url: string, still?: Promise<HTMLImageElement | null>, loop?: LoopFile, copy?: { url: string; file: Promise<LoopFile | null> }): Promise<HTMLVideoElement> =>
   new Promise((resolve, reject) => {
     const el = document.createElement('video');
     /* muted 是自動播放的唯一條件（所有瀏覽器都一樣）。
@@ -177,7 +198,7 @@ const loadVideoFrom = (url: string, still?: Promise<HTMLImageElement | null>, lo
     const fail = () => {
       if (settled) return;
       settled = true; clearTimeout(limit);
-      waiting.delete(el);
+      waiting.delete(el); later.delete(el);
       try { el.removeAttribute('src'); el.load(); el.remove(); } catch { /* 本來就不在上面 */ }
       reject(new Error('video load failed'));
     };
@@ -200,11 +221,12 @@ const loadVideoFrom = (url: string, still?: Promise<HTMLImageElement | null>, lo
     el.addEventListener('loadedmetadata', () => { el.play().catch(() => {}); ready(); }, { once: true });
     videoStage().appendChild(el);
     if (loop) bindLoop(el, loop);
+    if (copy) holdUntil(el, copy.url, copy.file, live);
     el.src = url;
     countFrames(el);
     if (!still) whenFirstFrame(el, live);
     else {
-      whenFirstFrame(el, live, 0);   // 有第一格頂著，慢慢等沒關係
+      if (!copy) whenFirstFrame(el, live, 0);   // 有第一格頂著，慢慢等沒關係
       void still.then(im => { if (!waiting.has(el)) return; if (im) { waiting.set(el, im); ready(); } else whenFirstFrame(el, live); });
     }
   });
@@ -253,7 +275,7 @@ const SOUND_EVENTS = ['play', 'playing', 'pause', 'waiting', 'seeking', 'seeked'
 /** 告訴原生現在該不該出聲、影片在第幾秒：狀態變了馬上說，一直在播就每秒對一次 */
 const syncSound = (el: HTMLVideoElement, jumped = false) => {
   const s = sounds.get(el); if (!s?.id) return;
-  const playing = !audioSuspended && audible.get(s.key) === el && !el.paused && !el.seeking && el.readyState >= 3 && !document.hidden;
+  const playing = !audioSuspended && !later.has(el) && audible.get(s.key) === el && !el.paused && !el.seeking && el.readyState >= 3 && !document.hidden;
   const now = performance.now();
   if (playing === s.told && !jumped && (!playing || now - s.at < 1000)) return;
   s.told = playing; s.at = now;
@@ -313,6 +335,7 @@ export const releaseVideoEl = (el: any) => {
   if (!isVideoEl(el)) return;
   releasePreviewAudio(el);
   const loop = loopOf(el); if (loop) { bindLoop(el, null); dropLoop(loop.url); }
+  const wait = later.get(el); if (wait) { later.delete(el); dropLoop(wait); }
   try {
     el.pause();
     el.removeAttribute('src');

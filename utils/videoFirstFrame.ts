@@ -7,8 +7,12 @@ import { fileSrc, nativeFileOf, nativePlugin } from './nativeBridge';
  * 原生 AVAssetReader 只解一格，跟播放器無關；HDR 在解碼時就轉成一般亮度，方向也轉正，跟存影片時的每一格同一套。
  *
  * 同一個檔案只做一次。不是 App、或這版 App 沒有這支方法就回 null，由網頁自己的方法頂著。 */
-export interface FirstFrame { url: string; videoWidth: number; videoHeight: number }
-interface FirstFrameApi { firstFrame(o: { path: string; maxSide: number }): Promise<{ path: string; videoWidth: number; videoHeight: number }> }
+/** hdr：這支是 HDR，要先轉一份一般亮度的預覽檔才播（見 videoLoop） */
+export interface FirstFrame { url: string; videoWidth: number; videoHeight: number; hdr: boolean }
+interface FirstFrameApi { firstFrame(o: { path: string; maxSide: number }): Promise<{ path: string; videoWidth: number; videoHeight: number; hdr?: boolean }> }
+
+/** <video> 還沒有自己的畫面時，濾鏡先拿這張第一格去算（第一格交出來就拿掉）：重新打開有濾鏡的影片不會先看到沒有濾鏡的樣子 */
+export const videoStill = new WeakMap<HTMLVideoElement, HTMLImageElement>();
 
 const made = new Map<string, Promise<FirstFrame | null>>();
 
@@ -30,6 +34,6 @@ async function read(path: string): Promise<FirstFrame | null> {
   const r = await api.firstFrame({ path, maxSide: 1440 });
   try {
     const blob = await (await fetch(fileSrc(r.path))).blob();
-    return blob.size ? { url: URL.createObjectURL(blob), videoWidth: r.videoWidth, videoHeight: r.videoHeight } : null;
+    return blob.size ? { url: URL.createObjectURL(blob), videoWidth: r.videoWidth, videoHeight: r.videoHeight, hdr: !!r.hdr } : null;
   } finally { void import('./nativeImage').then(m => m.nativeImage()).then(n => n?.remove({ path: r.path })).catch(() => {}); }
 }

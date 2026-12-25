@@ -163,3 +163,54 @@ export async function videoGrabBench(urls: string[], say: (s: string) => void): 
   } finally { host.remove(); vs.forEach(releaseVideoEl); main.width = main.height = 1; cells.forEach(c => { c.width = c.height = 1; }); }
   return out;
 }
+
+/** 同一支影片的第一格：畫面上看到的（2D 畫布）、顯示卡貼圖原樣、原生解出來的（存檔用的那一套），三份顏色差多少 */
+export async function videoColourAudit(urls: string[], say: (s: string) => void): Promise<{ line: string; diff: number | null }[]> {
+  const { nativeFirstFrame } = await import('./videoFirstFrame'), out: { line: string; diff: number | null }[] = [], X = 6, Y = 10;
+  const grid = (src: CanvasImageSource) => { const c = document.createElement('canvas'); c.width = X * 8; c.height = Y * 8; const g = c.getContext('2d', { willReadFrequently: true })!; g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, X * 8, Y * 8);
+    const d = g.getImageData(0, 0, X * 8, Y * 8).data, o: number[] = []; for (let y = 0; y < Y; y++) for (let x = 0; x < X; x++) for (let k = 0; k < 3; k++) { let t = 0; for (let j = 2; j < 6; j++) for (let i = 2; i < 6; i++) t += d[((y * 8 + j) * X * 8 + x * 8 + i) * 4 + k]; o.push(Math.round(t / 16)); } return o; };
+  for (const [n, url] of urls.entries()) {
+    const v = await loadVideoEl(url);
+    try {
+      await sleep(500); v.pause(); await new Promise<void>(ok => { v.addEventListener('seeked', () => ok(), { once: true }); setTimeout(ok, 1500); v.currentTime = 0; }); await sleep(400);
+      const seen = grid(v), kit = glKit(X * 32, Y * 32); let raw: number[] = []; if (kit) { kit.up(v); raw = grid(kit.cv); kit.end(); }
+      const f = await nativeFirstFrame(url); let save: number[] | null = null; if (f) { const im = new Image(); im.src = f.url; await im.decode(); save = grid(im); }
+      const gap = (a: number[], b: number[]) => a.reduce((t, x, i) => t + Math.abs(x - b[i]), 0) / a.length, diff = save ? gap(seen, save) : null;
+      const line = `第 ${n + 1} 支 ${v.videoWidth}×${v.videoHeight}：畫面上看到的跟存檔用的顏色差 ${diff === null ? '（這裡沒有原生）' : diff.toFixed(2)}`;
+      say(line); say(`色格 ${n + 1} 看到 ${seen.join(',')}`); if (raw.length) say(`色格 ${n + 1} 原樣 ${raw.join(',')}`); if (save) say(`色格 ${n + 1} 存檔 ${save.join(',')}`);
+      out.push({ line, diff });
+    } finally { releaseVideoEl(v); }
+  }
+  return out;
+}
+
+/** HDR 影片：第一格馬上出現、轉好才接著播、換過去那一下不黑不跳色、預覽跟存檔同一個顏色 */
+export async function hdrVideoCheck(url: string, say: (s: string) => void): Promise<{ ok: boolean; line: string }[]> {
+  const [{ videoFrame }, { loopOf, setRawTime }, { nativeFirstFrame }, { videoPathOf }] = await Promise.all([import('./videoSource'), import('./videoLoop'), import('./videoFirstFrame'), import('./videoFrameGL')]);
+  const out: { ok: boolean; line: string }[] = [], add = (ok: boolean, line: string) => { out.push({ ok, line }); say(`${ok ? '✓' : '✗'} ${line}`); };
+  const c = document.createElement('canvas'); c.width = 24; c.height = 40; const g = c.getContext('2d', { willReadFrequently: true })!;
+  const grid = (src: CanvasImageSource) => { g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, 24, 40); return g.getImageData(0, 0, 24, 40).data; };
+  const gap = (a: Uint8ClampedArray, b: Uint8ClampedArray) => { let d = 0; for (let i = 0; i < a.length; i += 4) d += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]); return d / (a.length * .75); };
+  const light = (a: Uint8ClampedArray) => { let d = 0; for (let i = 0; i < a.length; i += 4) d += a[i] + a[i + 1] + a[i + 2]; return d / (a.length * .75); };
+  const t0 = performance.now(), v = await loadVideoEl(url), ready = performance.now() - t0;
+  try {
+    const first = new Uint8ClampedArray(grid(videoFrame(v, 1100))), f = await nativeFirstFrame(url), im = f ? new Image() : null; if (im) { im.src = f!.url; await im.decode(); }
+    const saved = im ? new Uint8ClampedArray(grid(im)) : null;
+    add(ready < 1500 && light(first) > 14, `${Math.round(ready)}ms 看到第一格（亮度 ${light(first).toFixed(0)}）`);
+    let swap = 0, dark = 0, jump = 0, play = 0;
+    while (performance.now() - t0 < 25000) {
+      await new Promise(r => requestAnimationFrame(r)); const n = performance.now() - t0, a = grid(videoFrame(v, 1100));
+      if (light(a) < 14) dark++;
+      if (!swap && loopOf(v)) swap = n;
+      if (!play) { if (v.currentTime > .1 && loopOf(v)) play = n; else jump = Math.max(jump, gap(a, first)); }
+      if (play && n - play > 600) break;
+    }
+    add(swap > 0 && play > 0 && play < 8000, `預覽檔 ${Math.round(swap)}ms 換好、${Math.round(play)}ms 開始播（影片 ${(v.duration || 0).toFixed(1)} 秒）`);
+    add(dark === 0 && jump < 4, `換過去的過程：黑的 ${dark} 格、開始播之前顏色最多差 ${jump.toFixed(1)}`);
+    v.pause(); await new Promise<void>(ok => { const go = () => { v.removeEventListener('seeked', go); ok(); }; v.addEventListener('seeked', go); setTimeout(go, 1500); setRawTime(v, 0); });
+    let b = new Uint8ClampedArray(grid(videoFrame(v, 1100))); for (let i = 0; i < 12; i++) { await sleep(80); const n = new Uint8ClampedArray(grid(videoFrame(v, 1100))); if (gap(n, b) === 0 && i > 2) break; b = n; }
+    if (saved) add(gap(b, saved) < 2, `預覽（播放中的影片）跟存檔的顏色差 ${gap(b, saved).toFixed(2)}（以前直接播原檔差 7 左右）`);
+    say(`影格走哪條：${videoPathOf(v)}`);
+  } finally { releaseVideoEl(v); }
+  return out;
+}

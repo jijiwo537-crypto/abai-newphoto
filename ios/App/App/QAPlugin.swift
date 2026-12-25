@@ -11,6 +11,7 @@ import Foundation
 import Capacitor
 import UIKit
 import CoreImage
+import AVFoundation
 import ImageIO
 import os
 import ReplayKit
@@ -26,6 +27,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "scenario", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "log", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "makePhoto", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "hdrClip", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "assets", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "nativeRender", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "keepFile", returnType: CAPPluginReturnPromise),
@@ -993,6 +995,47 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 let url = ABAIImageCore.newFileURL(ext: png ? "png" : "jpg")
                 do { try data.write(to: url); call.resolve(["path": url.path]) } catch { call.reject(error.localizedDescription) }
             }
+        }
+    }
+
+    /// 做一支 HDR 測試影片（10 位元 HLG、直拍轉 90 度，跟 iPhone 預設錄的同一種），放在暫存資料夾
+    @objc func hdrClip(_ call: CAPPluginCall) {
+        let secs = max(1, min(10, call.getDouble("seconds") ?? 5)), shift = call.getInt("shift") ?? 0, W = 1920, H = 1080
+        DispatchQueue.global(qos: .userInitiated).async {
+            let out = ABAIImageCore.newFileURL(ext: "mp4")
+            guard let w = try? AVAssetWriter(outputURL: out, fileType: .mp4) else { call.reject("開不了檔"); return }
+            let v = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: W, AVVideoHeightKey: H,
+                AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_2100_HLG, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020],
+                AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 12_000_000, AVVideoProfileLevelKey: "HEVC_Main10_AutoLevel"]])
+            v.transform = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 1080, ty: 0)
+            let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: v, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+                kCVPixelBufferWidthKey as String: W, kCVPixelBufferHeightKey as String: H, kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()])
+            w.add(v)
+            guard w.startWriting() else { call.reject("寫不了：\(w.error?.localizedDescription ?? "")"); return }
+            w.startSession(atSourceTime: .zero)
+            /* 底是亮度漸層（一列做好、每列照抄），上面一塊亮的往前走；顏色每 60 列換一段 */
+            let row: [UInt16] = (0..<W).map { (q: Int) -> UInt16 in UInt16(200 + q * 450 / W) << 6 }, white = [UInt16](repeating: 900 << 6, count: 240)
+            var tint: [[UInt16]] = []
+            for k in 0..<9 {
+                var line = [UInt16](repeating: 0, count: W)
+                for q in 0..<W / 2 { let cb = 420 + k * 22 + shift, cr = 620 - q * 200 / W - shift; line[q * 2] = UInt16(cb) << 6; line[q * 2 + 1] = UInt16(cr) << 6 }
+                tint.append(line)
+            }
+            for i in 0..<Int(secs * 30) {
+                while !v.isReadyForMoreMediaData && w.status == .writing { usleep(500) }
+                var pb: CVPixelBuffer?
+                guard let pool = ad.pixelBufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) == kCVReturnSuccess, let b = pb else { break }
+                CVPixelBufferLockBaseAddress(b, [])
+                if let y = CVPixelBufferGetBaseAddressOfPlane(b, 0), let c = CVPixelBufferGetBaseAddressOfPlane(b, 1) {
+                    let ys = CVPixelBufferGetBytesPerRowOfPlane(b, 0), cs = CVPixelBufferGetBytesPerRowOfPlane(b, 1), x = (200 + i * 9) % (W - 240)
+                    for r in 0..<H { memcpy(y + r * ys, row, W * 2); if abs(r - 540) < 120 { memcpy(y + r * ys + x * 2, white, 480) } }
+                    for r in 0..<H / 2 { memcpy(c + r * cs, tint[min(8, r / 60)], W * 2) }
+                }
+                CVPixelBufferUnlockBaseAddress(b, [])
+                if !ad.append(b, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: 30)) { break }
+            }
+            v.markAsFinished()
+            w.finishWriting { if w.status == .completed { call.resolve(["path": out.path]) } else { call.reject("HDR 測試影片沒做好：\(w.error?.localizedDescription ?? "")") } }
         }
     }
 

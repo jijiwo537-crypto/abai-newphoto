@@ -40,6 +40,7 @@
  */
 
 import { retireGl } from './glRetire';
+import { videoStill } from './videoFirstFrame';
 import { FX_DEFS, fxActive, fxPassSource, FX_BLEND_FS, FX_VS, FX_REF, type FxDef } from './glEffects';
 import {bindLowfiLut} from './lowfiLut';
 import { activeCpuFx, CPU_FX_DEFAULTS, type CpuFxDef } from './videoFxCpu';
@@ -544,7 +545,8 @@ export class VideoGl {
    */
   drawFrame(video: HTMLVideoElement, w: number, h: number): boolean {
     if (this.lost) return false;
-    if (!video.videoWidth || !video.videoHeight || video.readyState < 2) return false;
+    const still = videoStill.get(video);
+    if (!still && (!video.videoWidth || !video.videoHeight || video.readyState < 2)) return false;
     const gl = this.gl;
     const W = Math.max(1, Math.round(w)), H = Math.max(1, Math.round(h));
     try {
@@ -553,7 +555,7 @@ export class VideoGl {
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       /* 這一行就是整支的重點：影格直接進顯示卡，YUV→RGB 由硬體做，
          主執行緒一個像素都沒碰到。 */
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, still ?? video);
       if (this.canvas.width !== W || this.canvas.height !== H) {
         this.canvas.width = W; this.canvas.height = H;
       }
