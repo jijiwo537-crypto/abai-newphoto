@@ -388,6 +388,13 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                         i += max(1, len)
                     }
                 }
+                /* 12/26 第六十四輪：編輯裡的拼圖捏合量到 1 格異常，但畫面被後面的測項清掉、沒辦法親眼看。
+                   異常那格前後共 5 格另存成 hit-標籤-序號（不會被下一項清掉，只有同一個標籤重錄才換新的） */
+                for f in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where f.hasPrefix("hit-\(label)-") { try? FileManager.default.removeItem(at: dir.appendingPathComponent(f)) }
+                for s in spikes.prefix(8) { if let i = s["i"] as? Int { for j in max(0, i - 2)...min(fr.count - 1, i + 2) {
+                    let from = dir.appendingPathComponent(String(format: "rec-%@-%03d-%04dms.png", label, j, Int(fr[j].0)))
+                    try? FileManager.default.copyItem(at: from, to: dir.appendingPathComponent(String(format: "hit-%@-%03d-%04dms.png", label, j, Int(fr[j].0))))
+                } } }
                 var stills: [[String: Any]] = []
                 for o in still {
                     let from = num(o, "from") - wall, to = num(o, "to") - wall, sw = num(o, "sw"); guard sw > 0 else { continue }

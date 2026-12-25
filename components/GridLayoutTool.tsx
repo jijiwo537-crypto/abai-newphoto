@@ -2,7 +2,7 @@ import type { MultiPageTemplate } from '../utils/homeTemplates';
 import { pinchRotation, pinchScale } from '../utils/pinchTransform';
 import { collectRecording, videoReachesEnd, IncompleteVideoError } from '../utils/videoCompletion';
 import { createLayoutExportImages } from '../utils/layoutExportImages';
-import { shrinkSeamShared } from '../utils/seamlessPreview';
+import { shrinkSeamShared, endSeamLive } from '../utils/seamlessPreview';
 import { dropImgOnUnmount } from '../utils/imgRelease';
 import { slideBack, revealBack } from '../utils/pageTransition';
 import { texDotColorFor, texStripeColorFor } from '../utils/texColor';
@@ -6480,6 +6480,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const paintLayoutWave = useCallback((el: HTMLElement, lay: LayoutItem, f: ObjectMotionFrame | null, w: number, h: number, transform: string) => {
     const host = el.parentElement;
     let ov = host?.querySelector<HTMLCanvasElement>(':scope > canvas[data-layout-wave]') || null;
+    if (f && f.gridWave !== undefined) endSeamLive();   // 縮放時直接顯示的那張先換回一般畫布，波浪才拿得到最清楚的
     const src = el.querySelector<HTMLCanvasElement>('canvas[data-layout-photo-surface]');
     const waving = !!f && f.gridWave !== undefined && (f.waveMix ?? 1) > 1e-5 && !!src && src.width > 0 && src.style.display !== 'none';
     if (!waving || !host || !src || !f) {

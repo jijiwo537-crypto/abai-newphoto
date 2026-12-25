@@ -35,6 +35,7 @@ import { TemplatePanel } from './TemplatePanel';
 import { ComposeStudio, COMPOSE_WARMUP_CLASSES } from './ComposeStudio';
 import { safeScale, MOBILE_MAX_PIXELS } from '../utils/exportLimits';
 import { buildTransfer, exportFullRes, requireFullSize } from '../utils/fullResExport';
+import { photoDims, dimsText, studioWarmOk } from '../utils/photoDims';
 import { LUT_DEFAULT_AMOUNT, lutDefaultAmount, lutMaxAmount, bakeEditorCubeAsync, warmColourBakers, releaseColourBakers } from '../utils/photoFx';
 import { setLutCap } from '../utils/effectControlValues';
 import { GLOW_FX_IDS, hasGlow, glowSig, stripGlow, pickGlow } from '../utils/glowFx';
@@ -418,6 +419,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const [igShot, setIgShot] = useState<string>('');
   const [igBusy, setIgBusy] = useState(false);
   const [imageDimensions, setImageDimensions] = useState<string>('-');
+  /** 照片尺寸一律從這裡設（工作圖用原圖真正的尺寸；還不知道就先不顯示） */
+  const showDims = (im: HTMLImageElement) => { const d = photoDims(im, proxyImgsRef.current.has(im), fullDimsRef.current.get(activeSrcRef.current)); setImageDimensions(d ? dimsText(d) : '-'); };
   const [exifData, setExifData] = useState<{
     fileName: string;
     fileFormat: string;
@@ -529,9 +532,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       }
 
       if (active) {
-        if (originalImgRef.current) {
-          setImageDimensions(`${originalImgRef.current.naturalWidth}×${originalImgRef.current.naturalHeight}`);
-        }
+        if (originalImgRef.current) showDims(originalImgRef.current);   // 照片資訊常比圖晚讀完：手上可能是工作圖，不能拿它的寬高
         setExifData({
           fileName: name,
           fileFormat: format,
@@ -6332,7 +6333,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       const install = (im: HTMLImageElement) => {
         originalImgRef.current = im;
         // 合併後的預覽圖是預覽尺寸，顯示的尺寸維持照片原本的（存檔會烤回原尺寸）
-        if (!fullJobsRef.current[activeSrc]) setImageDimensions(`${im.naturalWidth}×${im.naturalHeight}`);
+        if (!fullJobsRef.current[activeSrc]) showDims(im);
         const g = geoRef.current;
         const sw = im.naturalWidth, sh = im.naturalHeight;
         // 撤銷回到「有裁切」的那一步時，緩衝區要照那個幾何重算，不然裁切會不見
@@ -6515,8 +6516,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       setIsPortrait(img.height > img.width);
 
       // 動態更新尺寸（工作預覽比較小：顯示原圖的真實尺寸）
-      const fd = proxyImgsRef.current.has(img) ? fullDimsRef.current.get(activeSrc) : null;
-      setImageDimensions(fd ? `${fd.w}×${fd.h}` : `${img.naturalWidth}×${img.naturalHeight}`);
+      showDims(img);
 
       noteBufferGeo(null);
       buildBuffersFromRef.current(img, img.width, img.height, true, activeSrc);
@@ -9406,8 +9406,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   }, [activeCategory]);
   useEffect(() => {
     if (!fullTabs || isBatch || isEditorLoading || prewarm || (warmed.beauty && warmed.match)) return;
-    const m = /^(\d+)×(\d+)$/.exec(imageDimensions || '');
-    if (!m || Number(m[1]) * Number(m[2]) > 8e6) return;
+    if (!studioWarmOk(imageDimensions)) return;
     let alive = true;
     void editorTurn(() => !alive).then(() => {
       if (alive) setWarmed(v => ({ ...v, [!warmed.beauty ? 'beauty' : 'match']: true }));

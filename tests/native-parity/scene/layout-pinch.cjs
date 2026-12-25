@@ -47,6 +47,7 @@ const STEPS = [   // [名稱, 兩指距離起, 迄, 格數, 手指中心移動�
     say(!r.empty && !r.twice && !r.raw && !r.marks, `${label}：每一格都有畫面、清晰的只有一張（空的 ${r.empty}、兩張一起 ${r.twice}、沒畫好就拿出來 ${r.raw}、標記不對 ${r.marks}）`);
     say(!hold.empty && !hold.twice && hold.spare.every(n => n <= 1), `${label}：停好之後只留一張清晰的（各佈局 ${hold.spare.join('、')} 張）`);
     say(!hold.big.length || !!process.env.OLD, `${label}：停手後變清楚也是分條畫（分條 ${hold.strip} 條、換上 ${hold.swaps} 次；一口氣畫的：${hold.big.join('、') || '沒有'}）`);
+    say(now / after >= .97 && now / after < 1.03, `${label}：手指剛停那一刻就跟最清楚時一樣（${(now / after * 100).toFixed(0)}%）`);   // 第六十四輪：縮放時每一格直接用原照片畫
     say(held / after > .97 && held / after < 1.03, `${label}：按著停住跟放手一樣清楚（${(held / after * 100).toFixed(0)}%）`);
   }
   if (errs.length) { bad++; console.log(errs[0]); }

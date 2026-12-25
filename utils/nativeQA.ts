@@ -5599,6 +5599,8 @@ async function scenarioPro(run: string) {
           const smooth = p90 <= 26 && worst <= 70, count = (ev: string) => paints.filter(e => e.ev === ev);
           if (!smooth && !realScreen()) ok = false;
           /* 第六十輪：清楚的那張改成在背後一格畫一條、畫好才換上 → 手指在動時不能再有一口氣畫一大張的（以前 420 萬像素停 74～78ms） */
+          /* 第六十四輪：縮放時每一格直接用原照片重畫（不抄進 2D 畫布）→ 記下直接畫了幾格、每格送出多久、多大張，慢的時候看得出是不是它 */
+          lines.push(`（直接畫，${label}：${count('live').length} 格，每格送出最久 ${Math.max(0, ...count('live').map(e => parseFloat(String((e as any).sig || '').split(' ')[1]) || 0)).toFixed(1)}ms、最大 ${(Math.max(0, ...count('live').map(e => e.px || 0)) / 1e6).toFixed(1)}M 像素）`);
           const whole = paints.filter(e => (e.ev === 'lay' || e.ev === 'base') && (e.px || 0) > 1.5e6).length; if (whole && !realScreen()) ok = false;
           lines.push(`${whole ? '✗' : '✓'} 分條畫（${label}）：手指在動時一口氣畫大張 ${whole} 次（要 0）；分 ${count('strip').length} 條（每條送出最久 ${Math.max(0, ...count('strip').map(e => e.ms || 0)).toFixed(1)}ms）、換上 ${count('swap').length + count('baseSwap').length} 次`);
           lines.push(`${smooth ? '✓' : realScreen() ? '（錄影中會慢，只記錄）' : '✗'} 跟手（${label}${realScreen() ? '' : '，沒開錄影'}）：20 格平均 ${mean.toFixed(1)}ms、九成在 ${p90.toFixed(0)}ms 內（要 ≤26）、最慢 ${worst.toFixed(0)}ms（要 ≤70）；手勢中重畫清晰層 ${count('lay').length} 次（最大 ${(Math.max(0, ...count('lay').map(e => e.px || 0)) / 1e6).toFixed(1)}M 像素、送出最久 ${Math.max(0, ...count('lay').map(e => e.ms || 0)).toFixed(0)}ms）、底圖 ${count('base').length} 次`);
@@ -5606,7 +5608,7 @@ async function scenarioPro(run: string) {
         /* 按著比兩次：剛停手那一刻（系統縮放那張，密度 1.2～2 倍，只要不明顯變糊）；按著不放、等畫面不再補畫（照實際倍率畫好、更大的照片也換好）→ 要跟放手完全一樣，不能放手才變清楚；等了多久也記下來 */
         const stopOk = hold ? await heldGrab(`${hk}-stop-held`, spot, false) : false; let halfOk = false;
         if (hold) {
-          const log = ((window as any).__abaiFilmLog || []) as { t: number; ev: string }[], t0 = performance.now(), last = () => log.filter(e => ['lay', 'base', 'strip', 'swap', 'baseSwap'].includes(e.ev)).reduce((m, e) => Math.max(m, e.t), t0);
+          const log = ((window as any).__abaiFilmLog || []) as { t: number; ev: string }[], t0 = performance.now(), last = () => log.filter(e => ['lay', 'base', 'strip', 'swap', 'baseSwap', 'live'].includes(e.ev)).reduce((m, e) => Math.max(m, e.t), t0);
           /* 停手後補清楚的這半秒也逐格量：以前一口氣畫，剛好第二次捏下去會被卡住 */
           const rest: number[] = [], r0 = performance.now(); let lr = await raf(), slowAt = 0; while (performance.now() - r0 < 500) { const t = await raf(); rest.push(t - lr); if (t - lr >= Math.max(...rest)) slowAt = t; lr = t; }
           /* 最慢那格的前後畫了什麼：分得出是我們自己畫的，還是剛才測試截圖造成的 */
@@ -5630,7 +5632,8 @@ async function scenarioPro(run: string) {
             const pct = Number(/按著是放手的 (\d+)%/.exec(tmp.join(' '))?.[1] ?? 100), big = /平均差 ([\d.]+)、區塊最大 ([\d.]+)/.exec(tmp.join(' ')),
               /* 跳位看比對出來的錯開；比較軟本來就會有小小的亮度差（實機 平均 1.8～2.3、區塊 9～19），差到這個的兩倍才算畫面不對 */
               moved = /整張錯開/.test(tmp.join(' ')) || !!big && (+big[1] > 4.5 || +big[2] > 38), least = realScreen() ? 90 : 65, fine = pct >= least && pct <= 155 && !moved;
-            /* 12/26：清不清楚看真螢幕（要 ≥90%；第四十三輪量到 101%、第六十一輪佈局放大只有 87%，還沒過）；系統快照是把那一刻的底圖（密度 0.89 倍）重新取樣，固定只有 74～79%，只擋明顯變糊。半秒內要到 90% 的那條兩種都照判 */
+            /* 12/26 使用者：放大縮小時解析度不能改變、不能變模糊 → 真螢幕標準維持 90%，不放寬（第六十一～六十三輪佈局放大 87～88%，還沒過）。
+               系統快照是把那一刻的底圖重新取樣，固定只有 74～79%，只擋明顯變糊 */
             if (!fine) ok = false;
             lines.push(...tmp.map(x => x.startsWith('✗') && fine ? `（剛停手，${realScreen() ? '真螢幕要' : '系統快照只記錄，低於'} ${least}%${realScreen() ? '以上' : '才算糊'}）` + x.slice(1) : x));
           }

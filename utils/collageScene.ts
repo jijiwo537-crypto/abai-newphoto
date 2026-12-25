@@ -407,6 +407,7 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
     /* 12/21 第十九輪：整張由原生畫（底色、墊在遮罩底下的、中間那張）。layerSolo＝網頁這層已經透明、只畫遮罩和上面的東西；
        layerWant＝打算這樣做（原生還沒畫好第一格時網頁照畫，但照片的位置、底色先交代清楚，接手那一格才一模一樣） */
     const layerSolo=!!(globalThis as any).__abaiLayerSolo?.(targetCanvas),layerWant=!!(globalThis as any).__abaiLayerSoloWanted?.(targetCanvas);
+    debugSection('layer-state');   // 12/26：「佔比」拖動第一格慢 32～36 毫秒，手機上分不出是哪一步 → 拆細
     const layerPart=(part:0|1|2)=>{if(layerWant)(globalThis as any).__abaiLayerPart?.(targetCanvas,part);};
     const priorPatternPaint = lastPatternPaintRef.current;
     debugSection('geometry');
@@ -480,6 +481,7 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
     ctx.fillStyle = '#1A1A1A'; ctx.fillRect(offs.ix, offs.iy, iw, ih); ctx.fillRect(offs.mx, offs.my, maskW, maskH);
     }
     }
+    debugSection('ground-clear');
     /** 照片＋遮罩底下那張畫完之後（還沒畫遮罩與圖案），拍下來給同一個手勢之後的每一格用 */
     const snapPatternBase = () => {
       if (!patternGestureBase || patternBaseHit || dirtyPatternRect) return;
@@ -650,6 +652,7 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
         spacedTextureRadius(actualDotSize / 2, actualDotGap, sgs, maskW, maskH, patternType), actualDotGap, dotSquash);
     }
     if (isMain) maskCacheKeyRef.current = maskKey;
+    debugSection('mask-base');
 
     const regionDecoded = new Map<string, HTMLImageElement>(decodedRegionPhotos.current);
     // ImageBitmap 會把解碼好的原圖像素釘住；

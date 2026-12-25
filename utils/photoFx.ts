@@ -940,7 +940,7 @@ export function bakeEditorCubeAsync(params: EditorParams, film: Uint8ClampedArra
   return new Promise<Uint8Array | null>(resolve => {
     const timer = setTimeout(() => { bakeWaiting.delete(id); resolve(null); }, 1500);
     bakeWaiting.set(id, tex => { clearTimeout(timer); resolve(tex); });
-    try { giveBake(worker, { id, params, film, filmSize, curves }); } catch { clearTimeout(timer); bakeWaiting.delete(id); resolve(null); }
+    try { giveBake(worker, { id, params, film, filmSize, curves, reuseTonePermutations: true }); } catch { clearTimeout(timer); bakeWaiting.delete(id); resolve(null); }
   });
 }
 

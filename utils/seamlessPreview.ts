@@ -451,6 +451,10 @@ export function drawSeamShared(target:HTMLCanvasElement,cells:SeamPhoto[],rects:
   try{sharedGpu??=new SeamGpu(document.createElement('canvas'),false,false,true,true);}catch{return false;}
   try{sharedGpu.draw(target,cells,rects,sources,amount,view);}catch{return false;}
   if(sharedGpu.lost)return false;
+  try{return copyShared(target);}finally{seamLive?.paint();}   // 共用畫布正擺在畫面上：同一格裡畫回去
+}
+function copyShared(target:HTMLCanvasElement):boolean{
+  if(!sharedGpu)return false;
   /* 還有照片只是一格底色（背景解碼中）：目標畫布上已經有有效的畫面就不蓋上去，保留上一張，好了會再通知重畫。
      但畫布是剛配置、剛換尺寸的（裡面是空的）就照樣蓋上去：還沒好的那一格先是空格子的深色，
      其他格子照常 —— 不然整塊佈局透明，底下的頁面白底就露出來（第一次把照片換進佈局時那一下變白）。
@@ -471,8 +475,8 @@ export function drawSeamShared(target:HTMLCanvasElement,cells:SeamPhoto[],rects:
    好幾個佈局同時要補時排隊，整個編輯器一格還是只畫一條；排到才配置畫布，同一時間最多多一張 */
 /** 一條最多幾個像素（75 毫秒 ÷ 420 萬 → 一條大約 9 毫秒，一格 16.7 毫秒裡還留得下系統合成的時間） */
 export const SEAM_STRIP_PIXELS=500_000;
-type SeamStripJob={target:HTMLCanvasElement;W:number;H:number;cells:SeamPhoto[];rects:SeamRect[];sources:SeamTexture[];amount:number;view:SeamView;y:number;epoch:number;done:(ok:boolean)=>void};
-const stripJobs:SeamStripJob[]=[];let stripFrame=0;
+type SeamStripJob={target:HTMLCanvasElement;W:number;H:number;cells:SeamPhoto[];rects:SeamRect[];sources:SeamTexture[];amount:number;view:SeamView;y:number;epoch:number;hidden:boolean;done:(ok:boolean)=>void};
+const stripJobs:SeamStripJob[]=[];let stripFrame=0,stripWait:ReturnType<typeof setTimeout>|0=0;
 /* 12/26：以前沒在動就一條畫兩倍（100 萬像素），手機顯示卡一格畫不完，停手後會有一格 61～75 毫秒；總共要畫的一樣多，畫小條不會比較慢 */
 const paintStrip=(j:SeamStripJob):boolean=>{
   dropLostGpu();
@@ -489,7 +493,13 @@ const paintStrip=(j:SeamStripJob):boolean=>{
   j.y+=h;return true;
 };
 const stepStrips=()=>{
-  stripFrame=0;const j=stripJobs[0];if(!j)return;
+  stripFrame=0;let j=stripJobs[0];if(!j)return;
+  if(seamLive){
+    /* 共用畫布正擺在畫面上（手指在縮放）：先不分條。停下來了、又真的有看得到的要畫，才請它收起來（它自己先補一張） */
+    const due=stripJobs.findIndex(x=>!x.hidden);
+    if(due<0||performance.now()-seamLive.at<250){if(!stripWait)stripWait=setTimeout(()=>{stripWait=0;if(!stripFrame)stripFrame=requestAnimationFrame(stepStrips);},due<0?300:60);return;}
+    seamLive.end();stripFrame=requestAnimationFrame(stepStrips);return;
+  }
   const t=performance.now(),y0=j.y;let ok=false;try{ok=paintStrip(j);}catch{ok=false;}
   {const fl=(globalThis as any).__abaiFilmLog;if(fl)fl.push({t,ev:'strip',ms:performance.now()-t,px:Math.max(0,j.y-y0)*j.W});}
   if(!ok||j.y>=j.H){const i=stripJobs.indexOf(j);if(i>=0)stripJobs.splice(i,1);if(ok)j.target.dataset.seamPainted='1';j.done(ok);}
@@ -497,15 +507,61 @@ const stepStrips=()=>{
 };
 /** 把 target（還沒顯示；輪到它才設成 W×H）一格一條畫滿，好了叫 done(true)；畫不成叫 done(false)。first＝插到最前面先畫。
     回傳的函式＝不要了（不會再叫 done） */
-export function drawSeamStrips(target:HTMLCanvasElement,W:number,H:number,cells:SeamPhoto[],rects:SeamRect[],sources:SeamTexture[],amount:number,view:SeamView,done:(ok:boolean)=>void,first=false):()=>void{
-  const job:SeamStripJob={target,W,H,cells,rects,sources,amount,view,y:0,epoch:seamTextureEpochValue,done};
+export function drawSeamStrips(target:HTMLCanvasElement,W:number,H:number,cells:SeamPhoto[],rects:SeamRect[],sources:SeamTexture[],amount:number,view:SeamView,done:(ok:boolean)=>void,first=false,hidden=false):()=>void{
+  const job:SeamStripJob={target,W,H,cells,rects,sources,amount,view,y:0,epoch:seamTextureEpochValue,hidden,done};
   if(first)stripJobs.unshift(job);else stripJobs.push(job);
   if(!stripFrame)stripFrame=requestAnimationFrame(stepStrips);
   return()=>{const i=stripJobs.indexOf(job);if(i>=0)stripJobs.splice(i,1);};
 }
+/* ── 縮放時直接畫（第六十四輪）───────────────────────────────────────
+   使用者：放大縮小時解析度不能改變、不能變模糊。先把畫好的那張跟著放大、停手再補清楚，不管怎麼調都會先軟一下（實機 87～88%）。
+   頂尖修圖、地圖的做法是每一格都用原照片照螢幕現在的倍率重畫。以前做不到是因為每畫一次都要從 WebGL 抄進 2D 畫布（那一步才慢）；
+   現在手指在動時把共用的那張 WebGL 畫布「直接擺上畫面」，不抄：貼圖本來就在它身上，不多佔照片的記憶體。
+   同一時間只有一個佈局（畫面上最大的那個）這樣顯示，底圖照樣墊在下面。 */
+type SeamLive={owner:object;share:number;at:number;box:HTMLDivElement;paint:()=>void;end:()=>void;drop:()=>void};
+let seamLive:SeamLive|null=null;
+const liveWatched=new WeakSet<HTMLCanvasElement>();
+if(typeof document!=='undefined')document.addEventListener('visibilitychange',()=>{if(!document.hidden)seamLive?.paint();});
+export const seamLiveOwner=()=>seamLive?.owner??null;
+/** 這個佈局（占畫面 share）可不可以用：沒人在用，或明顯比現在那個大 */
+export const canSeamLive=(owner:object,share:number)=>!seamLive||seamLive.owner===owner||share>seamLive.share*1.5;
+/** 收起來、不補畫（底圖頂著） */
+export function dropSeamLive(owner?:object){const v=seamLive;if(!v||owner&&v.owner!==owner)return;seamLive=null;v.box.remove();if(!owner)v.drop();}
+/** 有人要讀畫面上那張照片畫布（例如長按互換）：先換回一般的 2D 畫布 */
+export function endSeamLive(){seamLive?.end();}
+/** cap＝這段手勢最大會用到多大（先配好，手勢中不再換大小）。回傳 false＝這次不能這樣畫，照舊 */
+export function drawSeamLive(owner:object,share:number,after:HTMLElement,W:number,H:number,cap:[number,number],style:{width:number;height:number;transform:string;clip:string},cells:SeamPhoto[],rects:SeamRect[],sources:SeamTexture[],amount:number,view:SeamView,end:()=>void,drop:()=>void):boolean{
+  dropLostGpu();
+  try{sharedGpu??=new SeamGpu(document.createElement('canvas'),false,false,true,true);}catch{return false;}
+  const cv=sharedGpu.surface;
+  if(!liveWatched.has(cv)){liveWatched.add(cv);cv.addEventListener('webglcontextlost',()=>{if(seamLive?.box.contains(cv))seamLive.end();});}
+  if(seamLive?.owner!==owner){
+    if(seamLive)dropSeamLive();
+    const w=Math.max(W,cap[0]),h=Math.max(H,cap[1]);if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}
+  }
+  /** 畫布上「這個佈局」佔左下角 W×H；它的貼圖登記在外框上，不會被當成沒人用收掉 */
+  const holder=seamLive?.owner===owner?(seamLive as SeamLive).box:document.createElement('div');
+  const target=Object.assign((holder as any).__target??={}, {width:W,height:H,dataset:{}}) as HTMLCanvasElement;
+  const paint=()=>{
+    if(!sharedGpu||sharedGpu.lost||sharedGpu.surface!==cv)return false;
+    try{sharedGpu.draw(target,cells,rects,sources,amount,view);}catch{return false;}
+    if(sharedGpu.lost||sharedGpu.incomplete)return false;
+    const sx=style.width/W,sy=style.height/H;
+    Object.assign(cv.style,{position:'absolute',left:'0',top:`${(H-cv.height)*sy}px`,width:`${cv.width*sx}px`,height:`${cv.height*sy}px`,display:'block',visibility:'',pointerEvents:'none'});
+    return true;
+  };
+  if(!paint()){if(seamLive?.owner===owner)dropSeamLive(owner);sharedGpu?.forget(target);return false;}
+  Object.assign(holder.style,{position:'absolute',left:'0',top:'0',transformOrigin:'0 0',pointerEvents:'none',zIndex:'0',overflow:'hidden',width:`${style.width}px`,height:`${style.height}px`,transform:style.transform,clipPath:style.clip});
+  cv.dataset.seamPainted='1';
+  if(cv.parentElement!==holder)holder.replaceChildren(cv);
+  if(holder.previousSibling!==after)after.after(holder);
+  const release=()=>{const g=sharedGpu;requestAnimationFrame(()=>requestAnimationFrame(()=>g?.forget(target)));};   // 等接手的那張佔著貼圖才放手
+  seamLive={owner,share,at:performance.now(),box:holder as HTMLDivElement,paint,end:()=>{end();},drop:()=>{release();drop();}};
+  return true;
+}
 export function releaseSeamShared(target:HTMLCanvasElement){sharedGpu?.forget(target);}
 /** 12/15 re80：共用 GPU 畫布只會變大（1733×2310＝15MB），離開拼圖工具後一直留著 → 離開工具時縮回 1×1（著色器、照片貼圖照留，下次用到再長大） */
-export function shrinkSeamShared(){const c=(sharedGpu as unknown as {canvas?:HTMLCanvasElement}|null)?.canvas;if(c&&(c.width>1||c.height>1)){c.width=1;c.height=1;}}
+export function shrinkSeamShared(){dropSeamLive();const c=(sharedGpu as unknown as {canvas?:HTMLCanvasElement}|null)?.canvas;if(c&&(c.width>1||c.height>1)){c.width=1;c.height=1;}}
 /** 上一次共用繪製有沒有用到還沒上傳完整的貼圖（深色底或 1024 小材質） */
 /** 上一次共用繪製裡有照片還只是一格深色底 */
 export function seamSharedIncomplete(){return !!sharedGpu&&sharedGpu.incomplete;}
@@ -532,7 +588,7 @@ function warmSeamTextures(holder:HTMLCanvasElement,sources:SeamTexture[]){
   try{sharedGpu??=new SeamGpu(document.createElement('canvas'),false,false,true,true);}catch{return false;}
   holder.width=holder.height=1;
   const rects=sources.map(()=>({x:0,y:0,w:1,h:1})),cells=sources.map(()=>({url:'',zoom:1,offsetX:0,offsetY:0,rotation:0}));
-  try{sharedGpu.draw(holder,cells,rects,sources,-1,{width:1,height:1,xx:1,xy:0,x0:0,yx:0,yy:1,y0:0,isolated:true});return !sharedGpu.lost;}catch{return false;}
+  try{sharedGpu.draw(holder,cells,rects,sources,-1,{width:1,height:1,xx:1,xy:0,x0:0,yx:0,yy:1,y0:0,isolated:true});return !sharedGpu.lost;}catch{return false;}finally{seamLive?.paint();}
 }
 
 // 暫存目標也會佔用共享的 GPU 預算。取消要同步釋放，交棒時等新畫面接手才釋放。
