@@ -1,4 +1,4 @@
-import { EDITABLE_PROJECT_STORE, PROJECT_LIMIT, withProjectCapacity, type ProjectCopyCommitted } from './projectCapacity';
+import { EDITABLE_PROJECT_STORE, type ProjectCopyCommitted } from './projectCapacity';
 import { draftDatabase, decodePhoto } from './draftDatabase';
 import { memBlob } from './memBlob';
 import { isNative } from './native';
@@ -30,19 +30,18 @@ export async function listEditableProjects(): Promise<EditableProject[]> {
   return (index ?? []).map(({id,tool,at,status}):EditableProject => ({id,tool,at,status:status === 'saved' ? 'saved' : 'draft'})).sort((a,b)=>b.at-a.at);
 }
 function archiveActiveDraft() {
-  return withProjectCapacity('editable', otherCount => database.transaction(STORE,'readwrite',t => {
+  return database.transaction(STORE,'readwrite',t => {
     const store=t.objectStore(STORE);
     const meta=store.get(META_KEY) as IDBRequest<ToolDraftMeta | undefined>;
     const photo=store.get(BLOB_KEY);
     const index=store.get(PROJECTS_KEY) as IDBRequest<ProjectIndex | undefined>;
-    let archived:boolean|'full'=false;
+    let archived=false;
     index.onsuccess=()=>{
       try {
         const value=meta.result, raw=photo.result, decoded=decodePhoto(raw);
         if (!value || (!isFileRef(decoded) && (!(decoded instanceof Blob)||!decoded.size))) return;
         const h=value.state?.__histKey;
         const id=typeof h==='string' && h ? value.tool+':'+h : value.tool+':'+value.savedAt;
-        if (otherCount + (index.result?.length ?? 0) >= PROJECT_LIMIT && !index.result?.some(entry=>entry.id===id)) { archived='full'; return; }
         const status:ProjectStatus=index.result?.find(entry=>entry.id===id)?.status === 'saved' ? 'saved' : 'draft';
         const summary={id,tool:value.tool,at:value.savedAt,status};
         const entry={...summary,assets:[...assetRefs(value.state)],files:[...fileRefs(value.state),...(isFileRef(decoded)?[decoded]:[])]};
@@ -53,7 +52,7 @@ function archiveActiveDraft() {
       } catch {t.abort();}
     };
     return ()=>archived;
-  }));
+  });
 }
 const FLAG_KEY = 'abai:tool-draft';
 /** 太久以前的就不要問了 */
@@ -534,7 +533,6 @@ export async function saveDraft(tool: ToolKind, src: string | null, state: any, 
     if (!saved || !manual) return saved;
     const archived = await archiveActiveDraft();
     if (archived === true) published();
-    if (archived === 'full') alert('專案已達 18 個。請先移除不需要的專案，再儲存這份編輯。既有專案不會自動刪除。');
     return archived === true;
   } catch {
     return false;
@@ -683,7 +681,7 @@ export async function markEditableProjectSaved(id:string):Promise<boolean> {
 /** Duplicate the persisted revision without changing the active recovery snapshot. */
 export async function duplicateEditableProject(sourceId?: string, onCommitted?: ProjectCopyCommitted): Promise<boolean> {
   const unique = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const copied = await withProjectCapacity('editable', otherCount => database.transaction(STORE, 'readwrite', t => {
+  const copied = await database.transaction(STORE, 'readwrite', t => {
     const store = t.objectStore(STORE);
     const index = store.get(PROJECTS_KEY) as IDBRequest<ProjectIndex | undefined>;
     const project = sourceId ? store.get(projectKey(sourceId)) as IDBRequest<StoredProject | undefined> : undefined;
@@ -694,7 +692,6 @@ export async function duplicateEditableProject(sourceId?: string, onCommitted?: 
     last.onsuccess = () => {
       try {
         const prev = index.result ?? [];
-        if (otherCount + prev.length >= PROJECT_LIMIT) return;
         const source = project?.result;
         const meta = source?.meta ?? activeMeta?.result;
         const photo = source?.photo ?? activePhoto?.result;
@@ -710,7 +707,7 @@ export async function duplicateEditableProject(sourceId?: string, onCommitted?: 
       } catch { t.abort(); }
     };
     return () => result;
-  })).catch(() => null);
+  }).catch(() => null);
   if (!copied) return false;
   // Reuse the displayed cover before publishing the new project into the grid.
   try { onCommitted?.(copied); } catch { /* The database copy is already committed. */ }

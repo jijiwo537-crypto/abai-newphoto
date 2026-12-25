@@ -120,6 +120,13 @@ export async function ensurePreviewCopy(url: string, type = ''): Promise<void> {
   finally { if (pending.get(url) === p) pending.delete(url); }
 }
 
+/** 一整批（接回草稿）：一次最多兩張，記憶體尖峰只多兩張原圖。任何一張失敗或卡住都不擋整份（最多等 20 秒） */
+export async function ensurePreviewCopies(urls: (string | undefined)[]): Promise<void> {
+  const list = [...new Set(urls.filter((u): u is string => !!u))]; let next = 0;
+  const worker = async () => { while (next < list.length) await ensurePreviewCopy(list[next++]).catch(() => {}); };
+  await Promise.race([Promise.all([worker(), worker()]), new Promise(r => setTimeout(r, 20000))]);
+}
+
 /* need=0 是縮圖、卡片這類「不知道多大」的查詢，不算數；同一張照片可能好幾處同時在畫，
    剛剛（1.5 秒內）還有人要原圖就先不算閒置 */
 const origIdle = (e: Entry, need: number) => {

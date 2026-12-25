@@ -8,7 +8,7 @@ type Entry = {
 const keyOf = (cover: Cover) => JSON.stringify([cover.id, cover.at, Boolean(cover.thumbnail)]);
 const release = (url: string | null) => { if (url?.startsWith('blob:')) URL.revokeObjectURL(url); };
 const disk = draftDatabase('abai-project-covers-v2', ['covers']);
-const diskLimit = 24;
+const diskLimit = 400;   // 一張封面小圖約二十幾 KB；專案沒有上限後放寬，重開 App 不用再從大照片縮一次
 const retryDelays = [350, 1200, 3000];
 
 function persist(key: string, blob: Blob) {
@@ -17,12 +17,16 @@ function persist(key: string, blob: Blob) {
   void disk.transaction('covers', 'readwrite', t => {
     const store = t.objectStore('covers');
     store.put({ blob, at: Date.now() }, key);
-    const index = store.openCursor();
-    const keys: { key: IDBValidKey; at: number }[] = [];
-    index.onsuccess = () => {
-      const cursor = index.result;
-      if (cursor) { keys.push({ key: cursor.key, at: cursor.value.at }); cursor.continue(); }
-      else for (const old of keys.sort((a,b) => b.at-a.at).slice(diskLimit)) store.delete(old.key);
+    const count = store.count();
+    count.onsuccess = () => {
+      if (count.result <= diskLimit) return;   // 沒超過就不用整份翻一遍
+      const index = store.openCursor();
+      const keys: { key: IDBValidKey; at: number }[] = [];
+      index.onsuccess = () => {
+        const cursor = index.result;
+        if (cursor) { keys.push({ key: cursor.key, at: cursor.value.at }); cursor.continue(); }
+        else for (const old of keys.sort((a,b) => b.at-a.at).slice(diskLimit)) store.delete(old.key);
+      };
     };
     return () => true;
   }).catch(() => {});

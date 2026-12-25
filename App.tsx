@@ -3,7 +3,6 @@ import { DEFAULT_PARAMS, resetPageScroll } from './utils/editorLogic';
 import type { ProjectCopyCommitted } from './utils/projectCapacity';
 import { HOME_TEMPLATES, type HomeTemplate, type CollageTemplate, type MultiPageTemplate, type EditTemplate } from './utils/homeTemplates';
 import { createPortal } from 'react-dom';
-import { PROJECT_LIMIT } from './utils/projectCapacity';
 import { useSyncExternalStore } from "react";
 import { isMediaPickerOpen, watchMediaPicker } from "./utils/pickerVisibility";
 
@@ -1202,7 +1201,7 @@ const App: React.FC = () => {
           navigationBlocked={resumeAsk || resuming || isImporting || creativeImporting || mediaPickerOpen || !homeShown}
           projectIndexReady={projectIndexReady}
           projectDrafts={[
-            ...(draftChecked && resume && editableProjects.length + layoutProjects.length < PROJECT_LIMIT && !editableProjects.some(p=>p.at===resume.at) && !layoutProjects.some(p=>p.at===resume.at)
+            ...(draftChecked && resume && !editableProjects.some(p=>p.at===resume.at) && !layoutProjects.some(p=>p.at===resume.at)
               ? [{id:'current',title:TOOL_NAMES[resume.kind],at:resume.at,status:'draft' as const,open:()=>{void handleResume();},
                   thumbnail:(signal?:AbortSignal)=>resume.kind==='layout'?loadLayoutProjectThumbnail(undefined,signal):loadEditableProjectThumbnail(undefined,signal),
                   duplicate:(ready?: ProjectCopyCommitted)=>resume.kind==='layout'?duplicateLayoutProject(undefined, copy => ready?.({ ...copy, id: 'layout:'+copy.id })):duplicateEditableProject(undefined, ready),

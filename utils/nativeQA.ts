@@ -3939,12 +3939,12 @@ async function scenarioPro(run: string) {
         const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
         const all: number[] = [];
         for (const [k, start] of [[0, 15], [1, 95], [2, 15]] as const) {
-          await frame(); const times: number[] = []; let sect = '';
+          await frame(); const times: number[] = []; let sect = ''; const size = () => { const c = document.querySelector<HTMLCanvasElement>('[data-creative-stage] canvas'); return c ? `${c.width}×${c.height}` : '?'; }, was = size();
           slider.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
           for (let i = 0; i < 24; i++) { g.__abaiSceneSect = null; const t = performance.now();
             set.call(slider, String(start + (start === 15 ? i : -i))); slider.dispatchEvent(new Event('input', { bubbles: true }));
             await frame(); times.push(performance.now() - t);
-            if (i === 0) sect = JSON.stringify(g.__abaiSceneSect ?? null, (_k, v) => typeof v === "number" ? Math.round(v * 10) / 10 : v).slice(0, 420); }
+            if (i === 0) sect = `畫布 ${was} → ${size()} ` + JSON.stringify(g.__abaiSceneSect ?? null, (_k, v) => typeof v === "number" ? Math.round(v * 10) / 10 : v).slice(0, 420); }
           slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); await sleep(1500);
           const good = times[0] <= 50; if (!good) ok = false; all.push(...times.slice(1));
           lines.push(`${good ? '✓' : '✗'} 第 ${k + 1} 段第一格 ${Math.round(times[0])}ms（要 ≤50）〔網頁分段 ${sect}〕`);
@@ -3974,6 +3974,75 @@ async function scenarioPro(run: string) {
         lines.push(`（記憶體：可用 ${await memMB()}MB）`);
         return { ok: good, detail: lines.join('；') };
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；${lines.join('；')}` }; }
+    } },
+    /* 12/26：專案數量上限拿掉了（以前 18 個，怕記憶體）→ 真的塞到 200 多個，量開頁、捲動、存檔、記憶體；複本共用同一個照片檔，只刪這一項自己做出來的 */
+    { id: 'manyProjects', name: '專案 200 多個：開專案頁、捲到底、再存一份都順，封面圖只留螢幕附近的', run: async (): Promise<StepOut> => {
+      const lines: string[] = []; let ok = true; const w = window as any; const made: string[] = [];
+      const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
+      const raf = () => new Promise<number>(r => requestAnimationFrame(r));
+      const T = await import('./toolDraft'); const start = (await T.listEditableProjects()).length;
+      try {
+        const q = await nativePlugin<any>('ABAIQA').catch(() => null); if (!q || !w.__abaiQANav) return { ok: false, detail: '沒有 QA 外掛或首頁分頁開關' };
+        const path = await q.makePhoto({ w: 4032, h: 3024, i: 0, png: false, detail: false }).then((r: any) => r.path as string, () => ''), src = path ? fileSrc(path) : URL.createObjectURL((await photos(1))[0]), key = `qa-many-${Date.now()}`;
+        const save = async (k: string) => { const t = performance.now(); const r = await T.saveDraft('editor', src, { __histKey: k }, false, true); if (r) made.push(`editor:${k}`); return { r, ms: performance.now() - t }; };
+        const first = await save(key); if (!first.r) return { ok: false, detail: '第一份測試專案存不進去' };
+        const mem0 = Number(await memMB()), N = 200, t0 = performance.now(); let slow = 0;
+        for (let i = 0; i < N; i++) { const t = performance.now(); if (!await T.duplicateEditableProject(made[0], c => { made.push(c.id); })) break; slow = Math.max(slow, performance.now() - t); }
+        say(made.length === N + 1, `存到第 ${start + made.length} 個專案（要能超過 200），${N} 份共 ${((performance.now() - t0) / 1000).toFixed(1)} 秒、最慢一份 ${slow.toFixed(0)}ms`);
+        const again = await save(`${key}-b`); say(again.r && again.ms < first.ms + 400, `專案很多時再存一份 ${again.ms.toFixed(0)}ms（只有 1 份時 ${first.ms.toFixed(0)}ms，最多慢 400ms）`);
+        const tl = performance.now(); const all = await T.listEditableProjects(); say(performance.now() - tl < 100, `讀專案清單 ${(performance.now() - tl).toFixed(0)}ms（${all.length} 個，要 <100）`);
+        await sleep(600); const tn = performance.now(); w.__abaiQANav('projects');
+        const box = await waitFor(() => document.querySelector<HTMLElement>('[data-project-scroll]'), 8000, '專案頁');
+        const cards = () => Array.from(box.querySelectorAll<HTMLElement>('[data-project-card]'));
+        await waitFor(() => cards().length >= made.length || null, 8000, '專案卡片'); await raf(); say(performance.now() - tn < 500, `專案頁打開 ${(performance.now() - tn).toFixed(0)}ms（要 <500）、卡片 ${cards().length} 張`);
+        const inView = () => { const b = box.getBoundingClientRect(); return cards().filter(c => { const r = c.getBoundingClientRect(); return r.bottom > b.top + 4 && r.top < b.bottom - 4; }); };
+        const shown = (c: HTMLElement) => { const im = c.querySelector('img'); return !!im && im.complete && im.naturalWidth > 0; };
+        await waitFor(() => inView().every(shown) || null, 12000, '第一頁封面').catch(() => null);
+        let most = 0; const down: number[] = [], back: number[] = [];
+        const run = async (to: number, gaps: number[]) => { const from = box.scrollTop, n = 180; let last = await raf(); for (let i = 1; i <= n; i++) { box.scrollTop = from + (to - from) * i / n; const t = await raf(); gaps.push(t - last); last = t; if (i % 6 === 0) most = Math.max(most, box.querySelectorAll('img').length); } };
+        await run(box.scrollHeight, down); await waitFor(() => inView().every(shown) || null, 12000, '最底封面').catch(() => null);
+        say(inView().every(shown), `捲到底後看得到的 ${inView().length} 張都有封面`);
+        await run(0, back); await raf(); await raf(); say(inView().every(shown), '捲回最上面，封面馬上都在');
+        const p90 = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length * .9)];
+        say(p90(back) <= 20 && Math.max(...back) <= 50, `捲動（封面都載好）九成在 ${p90(back).toFixed(0)}ms 內（要 ≤20）、最慢 ${Math.max(...back).toFixed(0)}ms（要 ≤50）；第一次往下捲、邊捲邊載：九成 ${p90(down).toFixed(0)}ms、最慢 ${Math.max(...down).toFixed(0)}ms`);
+        const page = Math.ceil(box.clientHeight / (cards()[0].offsetHeight + 3)) * 3; say(most > 0 && most <= page * 3 + 12, `同時掛著的封面圖最多 ${most} 張（一頁約 ${page} 張，要 ≤ ${page * 3 + 12}），不跟著專案數變多`);
+        const mem1 = Number(await memMB()); if (Number.isFinite(mem0) && Number.isFinite(mem1)) say(mem0 - mem1 <= 80, `可用記憶體 ${mem0} → ${mem1}MB（少最多 80）`);
+      } catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e)}`); }
+      finally {
+        const t = performance.now(); for (const id of made) await T.removeEditableProject(id).catch(() => false);
+        const left = (await T.listEditableProjects()).length; say(left === start, `刪掉這一項做出來的 ${made.length} 份，${((performance.now() - t) / 1000).toFixed(1)} 秒，專案數回到 ${left}（原本 ${start}）`);
+        w.__abaiQANav?.('home'); await sleep(800);
+      }
+      return { ok, detail: lines.join('；') };
+    } },
+    /* 12/26 手機抓到的真閃退：20 張的跨頁拼圖接回時一次解開全部原圖（2.8GB），網頁程序被收掉、重開再接又被收掉，連續 7 次 */
+    { id: 'layoutResume20', name: '跨頁拼圖 20 張：存成專案、從專案打開，照片都在、記憶體不爆', run: async (): Promise<StepOut> => {
+      const lines: string[] = []; let ok = true; const w = window as any, prior = w.__abaiQAExitAnswer;
+      const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
+      const D = await import('./collageDraft'); const old = new Set((await D.listLayoutProjects()).map(p => p.id)); let made = '';
+      const home = () => waitFor(() => document.querySelector('[data-floating-id],[data-grid-preview-viewport]') ? null : findButton(TOOL_ENTRY.layout), 60000, '回到首頁');
+      const leave = async (how: string) => { w.__abaiQAExitAnswer = how; click(await waitFor(() => document.querySelector<HTMLElement>('button[aria-label="返回"]') || findButton(/^返回$|chevron_left|arrow_back/) || document.querySelector<HTMLElement>('header button'), 8000, '返回')); await home(); await sleep(1500); };
+      /* 一次導入很多張時照片是圖層：看圖層都在、照片都解好了（20 份小副本約 60MB）；畫面跟存檔前一不一樣由 saveContinueLayout 比 */
+      const layers = () => new Set([...document.querySelectorAll<HTMLElement>('[data-floating-id]')].map(e => e.dataset.floatingId)).size;
+      const ready = () => (layers() >= 20 && heapImgMB() >= 30) || null;
+      try {
+        const f = await photos(20); w.__abaiQAFiles = () => f; click(await home()); await settle(); await waitFor(ready, 40000, '20 張放進來').catch(e => { throw Error(`${e.message}（圖層 ${layers()}、照片 ${heapImgMB()}MB）`); }); await sleep(2500);
+        /* 導入後完全沒動過就離開不會留專案（跟以前一樣）→ 換一次比例才算編輯過 */
+        const tab = findButton(/^1:1$/) || (click(await waitFor(() => findButton(/crop|比例/), 5000, '比例分頁')), await sleep(600), findButton(/^1:1$/)); if (tab) click(tab); await sleep(2000);
+        await leave('save'); made = (await D.listLayoutProjects()).find(p => !old.has(p.id))?.id || ''; if (!made) return { ok: false, detail: '沒有存成專案' };
+        for (let round = 1; round <= 2; round++) {
+          w.__abaiQANav('projects'); const card = await waitFor(() => document.querySelector<HTMLElement>(`[data-project-card="layout:${made}"] button`), 10000, '專案卡片'); await sleep(800);
+          let peak = 0, on = true; const watch = (async () => { while (on) { peak = Math.max(peak, heapTraceMB()); await sleep(40); } })();
+          const t0 = performance.now(); click(card); await waitFor(ready, 40000, '接回後的照片'); const shown = performance.now() - t0; await sleep(5000); on = false; await watch;
+          say(!!ready(), `第 ${round} 次打開：${layers()} 張都在、照片都解好（${heapImgMB()}MB）`);
+          say(shown <= 8000, `第 ${round} 次打開：${(shown / 1000).toFixed(1)} 秒看到照片（要 ≤8）`);
+          say(peak <= 400, `第 ${round} 次打開：照片等大塊記憶體最高 ${peak}MB（要 ≤400；以前 2851MB 會閃退）`);
+          await leave(round === 1 ? 'save' : 'discard');
+        }
+        lines.push(`（可用記憶體 ${await memMB()}MB）`);
+      } catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e)}`); }
+      finally { w.__abaiQAExitAnswer = prior; if (made) await D.deleteLayoutProject(made); }
+      return { ok, detail: lines.join('；') };
     } },
     { id: 'copyProjectCover', name: '複製專案：新卡片第一格就有封面、其他卡片不閃、全程不閃黑', run: async (): Promise<StepOut> => {
       const lines: string[] = []; let ok = true; const w = window as any;
@@ -5599,8 +5668,6 @@ async function scenarioPro(run: string) {
           const smooth = p90 <= 26 && worst <= 70, count = (ev: string) => paints.filter(e => e.ev === ev);
           if (!smooth && !realScreen()) ok = false;
           /* 第六十輪：清楚的那張改成在背後一格畫一條、畫好才換上 → 手指在動時不能再有一口氣畫一大張的（以前 420 萬像素停 74～78ms） */
-          /* 第六十四輪：縮放時每一格直接用原照片重畫（不抄進 2D 畫布）→ 記下直接畫了幾格、每格送出多久、多大張，慢的時候看得出是不是它 */
-          lines.push(`（直接畫，${label}：${count('live').length} 格，每格送出最久 ${Math.max(0, ...count('live').map(e => parseFloat(String((e as any).sig || '').split(' ')[1]) || 0)).toFixed(1)}ms、最大 ${(Math.max(0, ...count('live').map(e => e.px || 0)) / 1e6).toFixed(1)}M 像素）`);
           const whole = paints.filter(e => (e.ev === 'lay' || e.ev === 'base') && (e.px || 0) > 1.5e6).length; if (whole && !realScreen()) ok = false;
           lines.push(`${whole ? '✗' : '✓'} 分條畫（${label}）：手指在動時一口氣畫大張 ${whole} 次（要 0）；分 ${count('strip').length} 條（每條送出最久 ${Math.max(0, ...count('strip').map(e => e.ms || 0)).toFixed(1)}ms）、換上 ${count('swap').length + count('baseSwap').length} 次`);
           lines.push(`${smooth ? '✓' : realScreen() ? '（錄影中會慢，只記錄）' : '✗'} 跟手（${label}${realScreen() ? '' : '，沒開錄影'}）：20 格平均 ${mean.toFixed(1)}ms、九成在 ${p90.toFixed(0)}ms 內（要 ≤26）、最慢 ${worst.toFixed(0)}ms（要 ≤70）；手勢中重畫清晰層 ${count('lay').length} 次（最大 ${(Math.max(0, ...count('lay').map(e => e.px || 0)) / 1e6).toFixed(1)}M 像素、送出最久 ${Math.max(0, ...count('lay').map(e => e.ms || 0)).toFixed(0)}ms）、底圖 ${count('base').length} 次`);
@@ -5608,7 +5675,7 @@ async function scenarioPro(run: string) {
         /* 按著比兩次：剛停手那一刻（系統縮放那張，密度 1.2～2 倍，只要不明顯變糊）；按著不放、等畫面不再補畫（照實際倍率畫好、更大的照片也換好）→ 要跟放手完全一樣，不能放手才變清楚；等了多久也記下來 */
         const stopOk = hold ? await heldGrab(`${hk}-stop-held`, spot, false) : false; let halfOk = false;
         if (hold) {
-          const log = ((window as any).__abaiFilmLog || []) as { t: number; ev: string }[], t0 = performance.now(), last = () => log.filter(e => ['lay', 'base', 'strip', 'swap', 'baseSwap', 'live'].includes(e.ev)).reduce((m, e) => Math.max(m, e.t), t0);
+          const log = ((window as any).__abaiFilmLog || []) as { t: number; ev: string }[], t0 = performance.now(), last = () => log.filter(e => ['lay', 'base', 'strip', 'swap', 'baseSwap'].includes(e.ev)).reduce((m, e) => Math.max(m, e.t), t0);
           /* 停手後補清楚的這半秒也逐格量：以前一口氣畫，剛好第二次捏下去會被卡住 */
           const rest: number[] = [], r0 = performance.now(); let lr = await raf(), slowAt = 0; while (performance.now() - r0 < 500) { const t = await raf(); rest.push(t - lr); if (t - lr >= Math.max(...rest)) slowAt = t; lr = t; }
           /* 最慢那格的前後畫了什麼：分得出是我們自己畫的，還是剛才測試截圖造成的 */
@@ -6683,7 +6750,7 @@ async function scenarioPro(run: string) {
       if (typeof m === 'number' && m > 0 && m < min) { min = m; if (s.current) { s.current.minMB = m; proSave(s); } }
       /* 12/8 深夜：仿色參考圖格子要用小縮圖（以前直接放 1600px 原圖，加多張參考圖時 223 張共 2.3GB，網頁程序被收掉） */
       /* 12/8 深夜：4800 萬像素不預先掛人像／仿色（各自整張解碼 190MB）；這一項沒點那兩個分頁，出現就是又預先掛了 */
-      if (/^(edit48|editOpticNative2?)$/.test(step.id) && document.querySelector('[data-studio-host]')) studioPrewarm = true;   // 12/12 晚：1200 萬像素也不預先掛
+      if (/^(edit48|editOpticNative2?)$/.test(step.id) && document.querySelector('[data-studio-host]>*')) studioPrewarm = true;   // 12/12 晚：1200 萬像素也不預先掛。12/26：外框一直都在（裡面是空的），要看裡面有沒有東西
       for (const im of document.querySelectorAll<HTMLImageElement>('[data-cm-ref] img')) if (im.naturalWidth > 400 && im.naturalHeight > 400) { bigRefThumb = Math.max(bigRefThumb, im.naturalWidth); break; }
       await sleep(500);
     } })();

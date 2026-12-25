@@ -2,7 +2,7 @@ import type { MultiPageTemplate } from '../utils/homeTemplates';
 import { pinchRotation, pinchScale } from '../utils/pinchTransform';
 import { collectRecording, videoReachesEnd, IncompleteVideoError } from '../utils/videoCompletion';
 import { createLayoutExportImages } from '../utils/layoutExportImages';
-import { shrinkSeamShared, endSeamLive } from '../utils/seamlessPreview';
+import { shrinkSeamShared } from '../utils/seamlessPreview';
 import { dropImgOnUnmount } from '../utils/imgRelease';
 import { slideBack, revealBack } from '../utils/pageTransition';
 import { texDotColorFor, texStripeColorFor } from '../utils/texColor';
@@ -98,7 +98,7 @@ import { settledSortSeams } from '../utils/sortSeams';
 import { swapFloatingMedia } from '../utils/swapFloatingMedia.mjs';
 import { SeamlessAmountSlider } from './SeamlessLayout';
 import {LayoutPhotoSurface,layoutGeomPreviews} from './LayoutPhotoSurface';
-import {ensurePreviewCopy,previewSrc,usePreviewCopies,setPreviewZoom,previewZoom,forgetPreviewCopies,setPreviewGesture} from '../utils/previewCopies';
+import {ensurePreviewCopy,ensurePreviewCopies,previewSrc,usePreviewCopies,setPreviewZoom,previewZoom,forgetPreviewCopies,setPreviewGesture} from '../utils/previewCopies';
 import { previewSurfaceDpr, previewEffectLongEdge } from '../utils/previewSurfaceBudget';
 import {registerTrim, trimMemory} from '../utils/memoryPressure';
 import {releaseSelectedMotionSurfaces} from '../utils/selectedMotionWarp';
@@ -6480,7 +6480,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const paintLayoutWave = useCallback((el: HTMLElement, lay: LayoutItem, f: ObjectMotionFrame | null, w: number, h: number, transform: string) => {
     const host = el.parentElement;
     let ov = host?.querySelector<HTMLCanvasElement>(':scope > canvas[data-layout-wave]') || null;
-    if (f && f.gridWave !== undefined) endSeamLive();   // 縮放時直接顯示的那張先換回一般畫布，波浪才拿得到最清楚的
     const src = el.querySelector<HTMLCanvasElement>('canvas[data-layout-photo-surface]');
     const waving = !!f && f.gridWave !== undefined && (f.waveMix ?? 1) > 1e-5 && !!src && src.width > 0 && src.style.display !== 'none';
     if (!waving || !host || !src || !f) {
@@ -6806,7 +6805,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   /* 預覽小副本（見 utils/previewCopies）：做好或換成原圖時整棵重畫一次；離開時收掉 */
   usePreviewCopies();
   useEffect(() => () => forgetPreviewCopies(), []);
-  /* 從草稿、紀錄接回來的照片沒有經過導入那一段：在背景補做小副本，做好之前先用原圖 */
+  /* 導入、接回草稿都是「先做好小副本才放上畫面」（見 restorePhotos）；這裡只補漏網的（復原紀錄等） */
   useEffect(() => {
     for (const pg of pages) for (const lay of pg.layouts) for (const c of lay.images) if (c.url) void ensurePreviewCopy(c.url);
     for (const f of floatingImages) if (f.src && !f.isVideo && f.text === undefined && !f.shape) void ensurePreviewCopy(f.src);
@@ -8627,6 +8626,12 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   // 不然「進來就沒再動過」的那一份會漏存
   useEffect(() => {
     let alive = true;
+    /* 12/26 手機：20 張 1200 萬像素的拼圖接回時，先放原圖、再同時補做 20 份小副本 → 照片同時解開 2.8GB，網頁程序被系統收掉，
+       重開又問要不要接續、一按又被收掉，連續 7 次。跟導入一樣：小副本先做好（一次兩張），再放上畫面 */
+    const restorePhotos = (d: { pages?: any[]; floatingImages?: any[] }) => ensurePreviewCopies([
+      ...(d.pages || []).flatMap((p: any) => (p.layouts || []).flatMap((l: any) => (l.images || []).map((c: any) => c.url as string))),
+      ...(d.floatingImages || []).filter(f => f.src && !f.isVideo && f.text === undefined && !f.shape).map(f => f.src),
+    ]);
     (async () => {
       /* 從首頁的歷史紀錄點回來：直接套那一份，不要理自動存檔的草稿。 */
       if (initialState && Array.isArray(initialState.pages)) {
@@ -8635,6 +8640,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         const restored = joinLegacyPages(initialState,
           previewDimensionsRef.current(initialState.selectedRatio || '3:4', !!initialState.isLandscape).width);
         rememberPageWidth(initialState.selectedRatio || '3:4', !!initialState.isLandscape, restored.pageWidth);
+        await restorePhotos(restored);
+        if (!alive) return;
         pageFrameRef.current = null; // 已在作品座標中，不可再從上一個空白畫布轉換一次
         setPages(restored.pages);
         setFloatingImages(restored.floatingImages || []);
@@ -8658,6 +8665,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         const restored = joinLegacyPages(draft,
           previewDimensionsRef.current(draft.selectedRatio, draft.isLandscape).width);
         rememberPageWidth(draft.selectedRatio || '3:4', !!draft.isLandscape, restored.pageWidth);
+        await restorePhotos(restored);
+        if (!alive) return;
         pageFrameRef.current = null; // 已在作品座標中，不可再從上一個空白畫布轉換一次
         setPages(restored.pages);
         setFloatingImages(restored.floatingImages);

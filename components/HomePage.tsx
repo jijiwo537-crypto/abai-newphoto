@@ -5,7 +5,7 @@ import type { HomeTemplate } from '../utils/homeTemplates';
 import { useDockReturnReady, type DockReturnCase, type DockExit } from '../utils/dockReturnTiming';
 import { mediaPickerExit, watchMediaPicker } from '../utils/pickerVisibility';
 import { transitionDone } from '../utils/pageTransition';
-import { PROJECT_LIMIT, type ProjectCopyCommitted } from '../utils/projectCapacity';
+import type { ProjectCopyCommitted } from '../utils/projectCapacity';
 import { House, Grid2X2, Folder, UserRound, Plus, Ellipsis, Trash2, CopyPlus } from 'lucide-react';
 import { copyStabilityReport } from '../utils/stability';
 import { dropImgOnUnmount } from '../utils/imgRelease';
@@ -81,6 +81,15 @@ function ProjectCover({ project, cache, active, onMenu, menuOpen }: {
   const [retry, refresh] = useState(0);
   const preview = cache.url(project);
   const key = cache.keyOf(project);
+  /* 專案沒有數量上限：離螢幕一頁以上的封面拿掉圖（小圖還留在快取，捲回來同一格就畫好），記憶體不跟著專案數變多 */
+  const [near, setNear] = useState(true);
+  useEffect(() => {
+    const el = host.current;
+    if (!active || !el || !('IntersectionObserver' in window)) return;
+    const o = new IntersectionObserver(entries => setNear(entries[entries.length - 1].isIntersecting), { root: el.closest('[data-project-scroll]'), rootMargin: '100% 0px' });
+    o.observe(el);
+    return () => o.disconnect();
+  }, [active]);
   useEffect(() => {
     const el = host.current;
     if (!active || !cover.current.thumbnail || !el) return;
@@ -120,7 +129,7 @@ function ProjectCover({ project, cache, active, onMenu, menuOpen }: {
       <button type="button" onClick={project.open} aria-label={`開啟${project.title}專案`}
         className="absolute inset-0 flex items-center justify-center text-white/35">
         <Folder size={24} strokeWidth={1.6} aria-hidden="true" />
-        {preview && <img src={preview} decoding="sync" onError={() => { cache.invalidate(project, preview); refresh(i => i + 1); }} alt=""
+        {preview && near && <img src={preview} decoding="sync" onError={() => { cache.invalidate(project, preview); refresh(i => i + 1); }} alt=""
           className="absolute inset-0 h-full w-full object-cover" />}
       </button>
       {project.remove && <button type="button" data-project-more aria-label={`${project.title}專案選項`}
@@ -463,14 +472,10 @@ export const HomePage: React.FC<HomePageProps> = ({
     const source = allProjects.current.find(project => project.id === id);
     const copy = source?.duplicate;
     if (!source || !copy || projectCopyPending.current) return;
-    if (allProjects.current.filter(project => project.id !== 'current').length >= PROJECT_LIMIT) {
-      alert(t('專案已達 18 個，請先移除不需要的專案。'));
-      return;
-    }
     projectCopyPending.current = true;
     try {
       if (!await copy(clone => projectCovers.shareDecodedCover(source, clone))) {
-        alert(t('無法複製專案。請確認專案數量和儲存空間。'));
+        alert(t('無法複製專案，請確認手機的儲存空間。'));
         return;
       }
       if (navRef.current === 'projects') {
@@ -478,7 +483,7 @@ export const HomePage: React.FC<HomePageProps> = ({
         else if (projectScroll.current) projectScroll.current.scrollTop = 0;
       }
     } catch {
-      alert(t('無法複製專案。請確認專案數量和儲存空間。'));
+      alert(t('無法複製專案，請確認手機的儲存空間。'));
     } finally {
       projectCopyPending.current = false;
     }

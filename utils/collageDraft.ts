@@ -1,4 +1,4 @@
-import { LAYOUT_PROJECT_STORE, PROJECT_LIMIT, withProjectCapacity, type ProjectCopyCommitted } from './projectCapacity';
+import { LAYOUT_PROJECT_STORE, type ProjectCopyCommitted } from './projectCapacity';
 import type { ProjectStatus } from './toolDraft';
 import { draftDatabase } from './draftDatabase';
 import { nativePathOf, fileSrc } from './nativeBridge';
@@ -333,9 +333,7 @@ function sweepBlobs(t: IDBTransaction) {
 
 export function archiveLayoutProject(draft: Omit<CollageDraft, 'savedAt'>, id: string): Promise<boolean> {
   if (!validId(id) || !Array.isArray(draft.pages)) return Promise.resolve(false);
-  return withProjects(() => withProjectCapacity('layout', async otherCount => {
-    const headers = await listLayoutProjects();
-    if (!headers.some(x => x.id === id) && otherCount + headers.length >= PROJECT_LIMIT) return false;
+  return withProjects(async () => {
     const at = Date.now();
     const assets: ArchiveAssets = { id, bytes: 0, added: [], refs: new Set() };
     let committed = false;
@@ -346,7 +344,6 @@ export function archiveLayoutProject(draft: Omit<CollageDraft, 'savedAt'>, id: s
         const index = s.get(PROJECT_INDEX);
         index.onsuccess = () => {
           const prev = readHeaders(index.result);
-          if (!prev.some(x => x.id === id) && otherCount + prev.length >= PROJECT_LIMIT) { t.abort(); return; }
           s.put(data, projectKey(id));
           s.put([{ id, at, status: prev.find(x=>x.id===id)?.status ?? 'draft' }, ...prev.filter(x => x.id !== id)], PROJECT_INDEX);
           sweepBlobs(t);
@@ -360,7 +357,7 @@ export function archiveLayoutProject(draft: Omit<CollageDraft, 'savedAt'>, id: s
         for (const path of assets.added) await Filesystem.deleteFile({ path, directory: Directory.Data }).catch(() => {});
       }
     }
-  }), false);
+  }, false);
 }
 
 export function markLayoutProjectSaved(id:string):Promise<boolean> {
@@ -403,8 +400,7 @@ export function restoreLayoutProject(id: string): Promise<boolean> {
  * native files to the new project's own directory before publishing it. */
 export function duplicateLayoutProject(sourceId?: string, onCommitted?: ProjectCopyCommitted): Promise<boolean> {
   if (sourceId && !validId(sourceId)) return Promise.resolve(false);
-  return withProjects(() => withProjectCapacity('layout', async otherCount => {
-    if (otherCount + (await listLayoutProjects()).length >= PROJECT_LIMIT) return false;
+  return withProjects(async () => {
     const raw = await tx<CollageDraft>(STORE_META, 'readonly', s => s.get(sourceId ? projectKey(sourceId) : META_KEY));
     if (!raw || !Array.isArray(raw.pages) || !Array.isArray(raw.floatingImages)) return false;
     const id = newLayoutProjectId();
@@ -446,7 +442,6 @@ export function duplicateLayoutProject(sourceId?: string, onCommitted?: ProjectC
         const index = store.get(PROJECT_INDEX);
         index.onsuccess = () => {
           const headers = readHeaders(index.result);
-          if (otherCount + headers.length >= PROJECT_LIMIT) { t.abort(); return; }
           store.put(data, projectKey(id));
           store.put([{ id, at, status: 'draft' }, ...headers], PROJECT_INDEX);
         };
@@ -463,7 +458,7 @@ export function duplicateLayoutProject(sourceId?: string, onCommitted?: ProjectC
         await Filesystem.rmdir({ path: 'abai-layout-projects/' + id, directory: Directory.Data, recursive: true }).catch(() => {});
       }
     }
-  }), false);
+  }, false);
 }
 
 export function deleteLayoutProject(id: string): Promise<boolean> {
