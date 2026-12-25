@@ -3,11 +3,19 @@
 > 比下面所有內容新；衝突時以這節為準。
 
 ## 現況
-- 工作樹 `~/Developer/abai-v134-claude`，分支 `claude/v134-fixes`，程式到**第五十九輪**，都已推送。還沒合併到 `main`，要等手機整輪通過。
+- 工作樹 `~/Developer/abai-v134-claude`，分支 `claude/v134-fixes`，程式到**第六十輪**，都已推送。還沒合併到 `main`，要等手機整輪通過。
 - 手機 r55A（2e056c9d，8 項過 5 項、0 閃退）：videoLeave、realVideoLayout、dotLine（記憶體只差 7MB）、deepMatch 功能與流暢度都過。第五十六輪處理剩下三項，**還沒在手機驗**，下一批跑：`collageVideos hdrVideo layoutVideos dotSameAsPreview`。
   - 三支影片慢格（p90 55ms）：**很可能是測試工具自己**。白屏監看（whiteWatch）每 0.1 秒截整個畫面、每次卡主執行緒 40～55ms，影片這三項忘了暫停；已補 quiet(true)。不要再往 App 裡找，除非暫停後還慢。
   - HDR 顏色差 8.8：預覽檔本身跟存檔差 0.00，差在手機的網頁把 BT.709 原樣畫出來。改成拿原生第一格當標準選換算（`utils/videoFrameGL.ts` guideVideo／pickWay）。Mac 上 8.68→0.76。
   - 點陣逐區差：門檻 5 是隨手訂的，改 8；濃淡 ±6% 不變。
+- **第六十輪**（手機還沒驗）：
+  - **專業仿色搬到手機顯示卡**：`ABAIColorMatch.swift`＋`utils/nativeColorMatch.ts`，Mac 上四組跟網頁版逐點相同（最多差 0.000 階）。測項 `capMatch`。
+  - **跨頁拼圖清楚的那張改成在背後一格畫一條、畫好才換上**（`seamlessPreview.ts` 的 `drawSeamStrips`、`LayoutPhotoSurface.tsx`）：放大中與停手後都不再一口氣畫幾百萬像素（實機原本停 74～78ms）。清晰層、底圖各有兩張輪流，用不到的縮成 1×1。
+  - **放大時照片小小移位的根因**：畫布顯示大小有小數（360.5）時瀏覽器會取整，整張差 0.14%。改成顯示大小用整數像素、縮小量全放在 transform（`seamlessSurfaceGeometry.ts` 的 `raster`）。
+  - **滑桿測試白等 15 秒**：鎖定要看 `.slider-wrap`，不是 input 自己（CSS 固定讓 input 不收觸控）；修圖流暢度超時、遮色片沒跑到就是這個。
+  - 對照測試：`layout-strips.cjs`（分條＝一口氣畫）、`layout-pinch.cjs`（九種縮放）、`layout-edit.cjs`（二十種編輯，改完每一格都要是新內容）；手機測項 `layoutPinchFilm` 多了「手指在動時一口氣畫大張要 0 次」「停手後變清楚時不卡」。
+  - 取捨：放大中變清楚晚約 0.15 秒（但不停頓）；背後那張短暫多用最多約 26MB。
+  - 還沒修：HDR 影片預覽和存檔的顏色差 7.41（上限 2），第五十九輪手機測到的；`creativePinchFilm` 放手那格疑似誤判。
 - **第五十九輪**（手機還沒驗）：
   - 影片收尾：最後一支影片收掉就馬上關顯示卡環境（`closeVideoGl`；4K 一張貼圖 32MB，以前多等 5 秒），影片一次閒置只收一支。
   - 相簿：內容變了（剛存完作品）1.5 秒後在背景把新的第一屏備好（`galleryRewarms`）。

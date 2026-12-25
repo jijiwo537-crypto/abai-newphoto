@@ -23,6 +23,7 @@
 		AB0000000000000000000014 /* MemoryPressurePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000004 /* MemoryPressurePlugin.swift */; };
 		AB0000000000000000000105 /* ABAIImageCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000005 /* ABAIImageCore.swift */; };
 		AB00000000000000000001F1 /* ABAILineArt.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB00000000000000000000F1 /* ABAILineArt.swift */; };
+		AB00000000000000000001F2 /* ABAIColorMatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB00000000000000000000F2 /* ABAIColorMatch.swift */; };
 		AB0000000000000000000106 /* NativeImagePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000006 /* NativeImagePlugin.swift */; };
 		AB0000000000000000000107 /* NativePhotosPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000007 /* NativePhotosPlugin.swift */; };
 		AB0000000000000000000108 /* NativePreviewPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000008 /* NativePreviewPlugin.swift */; };
@@ -92,6 +93,7 @@
 		AB0000000000000000000003 /* RawDecodePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RawDecodePlugin.swift; sourceTree = "<group>"; };
 		AB0000000000000000000004 /* MemoryPressurePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryPressurePlugin.swift; sourceTree = "<group>"; };
 		AB00000000000000000000F1 /* ABAILineArt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAILineArt.swift; sourceTree = "<group>"; };
+		AB00000000000000000000F2 /* ABAIColorMatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIColorMatch.swift; sourceTree = "<group>"; };
 		AB0000000000000000000005 /* ABAIImageCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIImageCore.swift; sourceTree = "<group>"; };
 		AB0000000000000000000006 /* NativeImagePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeImagePlugin.swift; sourceTree = "<group>"; };
 		AB0000000000000000000007 /* NativePhotosPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePhotosPlugin.swift; sourceTree = "<group>"; };
@@ -185,6 +187,7 @@
 				AB0000000000000000000004 /* MemoryPressurePlugin.swift */,
 				AB0000000000000000000005 /* ABAIImageCore.swift */,
 				AB00000000000000000000F1 /* ABAILineArt.swift */,
+				AB00000000000000000000F2 /* ABAIColorMatch.swift */,
 				AB0000000000000000000006 /* NativeImagePlugin.swift */,
 				AB0000000000000000000007 /* NativePhotosPlugin.swift */,
 				AB0000000000000000000008 /* NativePreviewPlugin.swift */,
@@ -336,6 +339,7 @@
 				AB0000000000000000000014 /* MemoryPressurePlugin.swift in Sources */,
 				AB0000000000000000000105 /* ABAIImageCore.swift in Sources */,
 				AB00000000000000000001F1 /* ABAILineArt.swift in Sources */,
+				AB00000000000000000001F2 /* ABAIColorMatch.swift in Sources */,
 				AB0000000000000000000106 /* NativeImagePlugin.swift in Sources */,
 				AB0000000000000000000107 /* NativePhotosPlugin.swift in Sources */,
 				AB0000000000000000000108 /* NativePreviewPlugin.swift in Sources */,

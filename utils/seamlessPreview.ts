@@ -179,7 +179,8 @@ class SeamGpu {
     if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p)||'Program');
     this.programs.set(count,p);return p;
   }
-  draw(target:HTMLCanvasElement,cells:SeamPhoto[],rects:SeamRect[],sources:SeamTexture[],amount:number,view:SeamView){
+  /** strip：只畫從上面數下來第 y 列起的 h 列（分條畫，見 drawSeamStrips）。用的是整張的座標、只是畫面視窗往下移，每一點的位置跟整張一起畫完全相同 */
+  draw(target:HTMLCanvasElement,cells:SeamPhoto[],rects:SeamRect[],sources:SeamTexture[],amount:number,view:SeamView,strip?:{y:number;h:number}){
     if(this.presentationOnly)this.lastPresentation=()=>this.draw(target,cells,rects,sources,amount,view);
     const gl=this.gl,w=view.width,h=view.height,count=rects.length;
     this.incomplete=false;this.partial=false;
@@ -196,9 +197,14 @@ class SeamGpu {
     }
     if(count>this.maxTextureUnits)throw new Error('佈局相片數超過 GPU 上限');
     // 共用畫布只會變大：不同大小的版面畫在它的左下角，不必每次繪製都重新配置畫面暫存
-    if(this.shared){if(this.canvas.width<target.width)this.canvas.width=target.width;if(this.canvas.height<target.height)this.canvas.height=target.height;}
+    const tall=strip?.h??target.height;
+    if(this.shared){
+      /* 分條畫時共用畫布要縮成差不多一條大：WebKit 把它畫進 2D 畫布時，每次都是先整張搬一遍 */
+      const c=this.canvas,big=!!strip&&c.width*c.height>SEAM_STRIP_PIXELS*2;
+      if(big||c.width<target.width)c.width=target.width;if(big||c.height<tall)c.height=tall;
+    }
     else{if(this.canvas.width!==target.width)this.canvas.width=target.width;if(this.canvas.height!==target.height)this.canvas.height=target.height;}
-    gl.viewport(0,0,target.width,target.height);const p=this.program(count);gl.useProgram(p);
+    gl.viewport(0,strip?strip.y+strip.h-target.height:0,target.width,target.height);const p=this.program(count);gl.useProgram(p);
     let locations=this.uniforms.get(p);if(!locations){locations=new Map();this.uniforms.set(p,locations);}
     const uniform=(name:string)=>{if(!locations!.has(name))locations!.set(name,gl.getUniformLocation(p,name));return locations!.get(name)!;};
     const loc=gl.getAttribLocation(p,'position');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
@@ -457,6 +463,46 @@ export function drawSeamShared(target:HTMLCanvasElement,cells:SeamPhoto[],rects:
   g.drawImage(src,0,src.height-h,w,h,0,0,w,h);g.restore();
   target.dataset.seamPainted='1';
   return true;
+}
+/* ── 分條畫（第六十輪）──────────────────────────────────────────────
+   放大到底圖不夠清楚時要補畫一張四百多萬像素的。一口氣畫完，手機的顯示卡要忙 75 毫秒左右，手指底下就停了四、五格。
+   跟系統相簿、地圖放大時一樣：現有的畫面先照樣跟著放大，清楚的那張在看不到的地方一格畫一條，全部畫好才一次換上來。
+   停手後換成最清楚的那張（底圖、清晰層）也這樣畫：以前一口氣畫一千萬像素，剛好又捏下去的話手指底下會卡住。
+   好幾個佈局同時要補時排隊，整個編輯器一格還是只畫一條；排到才配置畫布，同一時間最多多一張 */
+/** 一條最多幾個像素（75 毫秒 ÷ 420 萬 → 一條大約 9 毫秒，一格 16.7 毫秒裡還留得下系統合成的時間） */
+export const SEAM_STRIP_PIXELS=500_000;
+type SeamStripJob={target:HTMLCanvasElement;W:number;H:number;cells:SeamPhoto[];rects:SeamRect[];sources:SeamTexture[];amount:number;view:SeamView;y:number;epoch:number;done:(ok:boolean)=>void};
+const stripJobs:SeamStripJob[]=[];let stripFrame=0,movedAt=-1e9;
+/** 畫面正在被拖動、縮放：一條畫小一點，留時間給系統合成；沒在動就一次畫兩倍，早點變清楚 */
+export const noteSeamMotion=()=>{movedAt=performance.now();};
+const paintStrip=(j:SeamStripJob):boolean=>{
+  dropLostGpu();
+  if(!sharedGpu)sharedGpu=new SeamGpu(document.createElement('canvas'),false,false,true,true);
+  if(j.target.width!==j.W||j.target.height!==j.H){j.target.width=j.W;j.target.height=j.H;j.y=0;}
+  if(j.epoch!==seamTextureEpochValue){j.epoch=seamTextureEpochValue;j.y=0;}   // 中途有照片換成更清楚的那份：從頭畫，不能上半張糊下半張清楚
+  const w=j.W,h=Math.min(Math.max(16,Math.floor((performance.now()-movedAt<200?1:2)*SEAM_STRIP_PIXELS/w)),j.H-j.y);
+  if(h<=0)return false;
+  sharedGpu.draw(j.target,j.cells,j.rects,j.sources,j.amount,j.view,{y:j.y,h});
+  if(sharedGpu.lost||sharedGpu.incomplete)return false;
+  const g=get2dWide(j.target),src=sharedGpu.surface;if(!g)return false;
+  g.save();g.setTransform(1,0,0,1,0,0);g.globalAlpha=1;g.globalCompositeOperation='source-over';g.imageSmoothingEnabled=false;
+  g.clearRect(0,j.y,w,h);g.drawImage(src,0,src.height-h,w,h,0,j.y,w,h);g.restore();
+  j.y+=h;return true;
+};
+const stepStrips=()=>{
+  stripFrame=0;const j=stripJobs[0];if(!j)return;
+  const t=performance.now(),y0=j.y;let ok=false;try{ok=paintStrip(j);}catch{ok=false;}
+  {const fl=(globalThis as any).__abaiFilmLog;if(fl)fl.push({t,ev:'strip',ms:performance.now()-t,px:Math.max(0,j.y-y0)*j.W});}
+  if(!ok||j.y>=j.H){const i=stripJobs.indexOf(j);if(i>=0)stripJobs.splice(i,1);if(ok)j.target.dataset.seamPainted='1';j.done(ok);}
+  if(stripJobs.length&&!stripFrame)stripFrame=requestAnimationFrame(stepStrips);
+};
+/** 把 target（還沒顯示；輪到它才設成 W×H）一格一條畫滿，好了叫 done(true)；畫不成叫 done(false)。first＝插到最前面先畫。
+    回傳的函式＝不要了（不會再叫 done） */
+export function drawSeamStrips(target:HTMLCanvasElement,W:number,H:number,cells:SeamPhoto[],rects:SeamRect[],sources:SeamTexture[],amount:number,view:SeamView,done:(ok:boolean)=>void,first=false):()=>void{
+  const job:SeamStripJob={target,W,H,cells,rects,sources,amount,view,y:0,epoch:seamTextureEpochValue,done};
+  if(first)stripJobs.unshift(job);else stripJobs.push(job);
+  if(!stripFrame)stripFrame=requestAnimationFrame(stepStrips);
+  return()=>{const i=stripJobs.indexOf(job);if(i>=0)stripJobs.splice(i,1);};
 }
 export function releaseSeamShared(target:HTMLCanvasElement){sharedGpu?.forget(target);}
 /** 12/15 re80：共用 GPU 畫布只會變大（1733×2310＝15MB），離開拼圖工具後一直留著 → 離開工具時縮回 1×1（著色器、照片貼圖照留，下次用到再長大） */

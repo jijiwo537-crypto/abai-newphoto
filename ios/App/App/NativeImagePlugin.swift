@@ -68,6 +68,8 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "subjectMask", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "lineArt", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "lineArtRelease", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "colorMatch", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "colorMatchCancel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "transferFullRes", returnType: CAPPluginReturnPromise),
     ]
 
@@ -173,6 +175,28 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
     @objc func lineArtRelease(_ call: CAPPluginCall) { ABAILineArt.shared.release(); call.resolve() }
+
+    /// 「專業」仿色：path、refPath＝原圖、參考圖的 RGBA 原始像素檔，回傳仿色後的原圖（每點三個 32 位元浮點，先整張紅、再綠、再藍；見 ABAIColorMatch）。
+    /// 在背景或算到一半離開 App：iOS 不讓背景的 App 用顯示卡，回錯誤碼 background，網頁等回到前景再叫一次
+    @objc func colorMatch(_ call: CAPPluginCall) {
+        guard let mark = ABAIForeground.mark else { call.reject("在背景", "background"); return }
+        func picture(_ path: String, _ w: String, _ h: String) -> ABAIColorMatch.Picture? {
+            guard let url = ABAIImageCore.fileURL(from: call.getString(path) ?? ""), let d = try? Data(contentsOf: url) else { return nil }
+            return .init(rgba: d, w: call.getInt(w) ?? 0, h: call.getInt(h) ?? 0)
+        }
+        guard let content = picture("path", "width", "height"), let style = picture("refPath", "refWidth", "refHeight"),
+              let model = Bundle.main.url(forResource: "fwd", withExtension: "onnx", subdirectory: "public/models/cap") else { call.reject("缺照片或模型"); return }
+        let t = CACurrentMediaTime()
+        ABAIColorMatch.shared.run(model: model, content: content, style: style) { r in
+            guard ABAIForeground.mark == mark else { call.reject("算到一半離開了 App", "background"); return }
+            do {
+                let out = ABAIImageCore.newFileURL(ext: "raw")
+                try r.get().write(to: out)
+                call.resolve(["path": out.path, "ms": Int((CACurrentMediaTime() - t) * 1000)])
+            } catch { call.reject("仿色沒算成：\(error)") }
+        }
+    }
+    @objc func colorMatchCancel(_ call: CAPPluginCall) { ABAIColorMatch.shared.cancel(); call.resolve() }
 
     /// 縮小解碼並存成小檔。有透明的存 PNG，其餘存 P3 JPEG。
     @objc func downsample(_ call: CAPPluginCall) {

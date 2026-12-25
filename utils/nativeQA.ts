@@ -769,7 +769,7 @@ const QA_TOOL_OF: [RegExp, string[], string[]][] = [
   [/^(deepEditCollage|editCollage|collageFxStrength|tuneEditCollage|nativeCollageLayer|nativePhotoExport|rawSoft3|nativeEditPreview)/, [C + 'ImageEditor.tsx', C + 'CollageTool.tsx'], ['core', 'layer']],
   [/^(deepEdit|deepBatch|edit48|editOpticNative|rawExtrasNative|batch20|editorHotspots|editFluency|realRaw|nativeParity)/, [C + 'ImageEditor.tsx'], CORE],
   [/^(deepBeauty|transferNative)$/, [C + 'BeautyStudio.tsx'], CORE],
-  [/^(deepMatch|matchSameAsPreview)$/, [C + 'ColorMatchStudio.tsx'], CORE],
+  [/^(deepMatch|matchSameAsPreview|capMatch)$/, [C + 'ColorMatchStudio.tsx'], CORE],
   [/^(art|deepArt|artSameAsPreview)$/, [C + 'ArtStudio.tsx'], CORE],
   [/^(dot|dotLine|dotSameAsPreview)$/, [C + 'DotArtStudio.tsx'], CORE],
   [/^camera/, [C + 'CameraInterface.tsx'], ['core', 'camera']],
@@ -1265,7 +1265,9 @@ async function scenarioPro(run: string) {
     /* 還在計算、滑桿鎖住（pointer-events: none）時真人拖不動：等它解鎖再拖，不然量到的是計算、不是拖動（12/25 仿色加參考圖） */
     /* 第五十九輪：專業仿色在手機上要算 36 秒以上，以前只等 15 秒就硬拖，量到的是「AI 還在算」那段（r57B、r57C 仿色沒過就是這樣，真人那時根本拖不動）。
        畫面上還寫著「…中」就一直等（最多 90 秒）；等了多久記下來 */
-    const locked = () => getComputedStyle(el).pointerEvents === 'none', computing = () => [...document.querySelectorAll<HTMLElement>('[role="status"]')].some(s => /中$/.test(s.getAttribute('aria-label') || '') && visible(s));
+    /* 第六十輪：.slider-wrap 裡的滑桿本身一律是 pointer-events: none（手指由外框接，見 styles.css），看滑桿自己會以為永遠鎖著 ——
+       第五十輪起每一支滑桿都白等 15 秒，修圖流暢度那項因此超時、遮色片都沒跑到。要看的是外框（父層鎖住時會繼承 none） */
+    const touch = el.closest('.slider-wrap') ?? el, locked = () => getComputedStyle(touch).pointerEvents === 'none', computing = () => [...document.querySelectorAll<HTMLElement>('[role="status"]')].some(s => /中$/.test(s.getAttribute('aria-label') || '') && visible(s));
     const lockT0 = performance.now(); while (el.isConnected && locked() && performance.now() - lockT0 < (computing() ? 90000 : 15000)) await sleep(50);
     const lockedFor = performance.now() - lockT0, stillLocked = locked();
     if (lockedFor > 1000) note(`滑桿「${el.getAttribute('aria-label') || el.name || ''}」等 App 算完才能拖：等了 ${(lockedFor / 1000).toFixed(1)} 秒${stillLocked ? '，還是鎖著（這次的數字不算拖動）' : ''}${(globalThis as any).__aiColorMs ? `；其中 AI 模型 ${((globalThis as any).__aiColorMs / 1000).toFixed(1)} 秒` : ''}`);
@@ -2793,6 +2795,37 @@ async function scenarioPro(run: string) {
         if (mine) { for (let i = 0; i < mine.length; i++) { const d = Math.abs(mine[i] - ref.data[i]); sum += d; if (d > worst) worst = d; } judge(sum / mine.length < .5 && worst <= 8, `跟網頁 CPU 版（${took}ms）逐點比：平均差 ${(sum / mine.length).toFixed(3)}、最多差 ${worst}`); }
         else judge(ref.data.length === 768 * 1024, `電腦上只有網頁 CPU 版：${took}ms`);
       } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); } finally { releaseDotArtWorkers(); await sleep(500); }
+      return { ok, detail: out.join('；') };
+    } },
+    /* 第六十輪（12/26）專業仿色的模型改用手機顯示卡算（以前 36 秒以上）：小圖上跟網頁 CPU 那支逐點比（同一個模型、同樣 32 位元，要一樣）；
+       實際大小量時間、取消停得下來、記憶體有還、顏色對照表那步不卡畫面；最後真的走一遍：進仿色到強度滑桿拖得動 */
+    { id: 'capMatch', name: '專業仿色：顯示卡算的跟原本一樣、幾秒內能拖滑桿、能取消、記憶體有還', run: async (): Promise<StepOut> => {
+      const { colorMatchEngines, distillLut } = await import('./aiColorMatch'), { cancelNativeColorMatch } = await import('./nativeColorMatch'), { nativeImage } = await import('./nativeImage'), out: string[] = []; let ok = true;
+      const judge = (good: boolean, text: string) => { if (!good) ok = false; out.push(`${good ? '✓' : '✗'} ${text}`); note(`專業仿色 ${good ? '✓' : '✗'} ${text}`); };
+      const memory = async () => Math.round((((await (await nativeImage())?.memory())?.available ?? 0)) / 1048576);
+      const picture = (w: number, h: number, hue: number) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d', { willReadFrequently: true })!, a = g.createLinearGradient(0, 0, 0, h); a.addColorStop(0, `hsl(${hue} 60% 62%)`); a.addColorStop(1, `hsl(${hue + 40} 45% 22%)`); g.fillStyle = a; g.fillRect(0, 0, w, h);
+        for (let i = 0; i < 80; i++) { g.fillStyle = `hsl(${hue + i * 47 % 140} ${25 + i % 55}% ${18 + i * 7 % 62}% / .75)`; g.beginPath(); g.ellipse((i * 211) % w, (i * 389) % h, w * (.02 + i % 9 / 60), h * (.015 + i % 7 / 60), i, 0, 7); g.fill(); } const px = g.getImageData(0, 0, w, h).data; c.width = c.height = 1; return { px, w, h }; };
+      try {
+        crumb('專業仿色：顯示卡'); const before = await memory(), c = picture(384, 288, 205), s = picture(288, 384, 12), times: number[] = []; let last: { data: Float32Array; ms: number } | null = null;
+        for (let i = 0; i < 2; i++) { const t = performance.now(); last = await colorMatchEngines.native(c, s); times.push(Math.round(performance.now() - t)); if (!last) break; }
+        if (last) {
+          judge(times[0] < 4000 && times[1] < 3000, `實際大小（384×288＋288×384）第一次 ${times[0]}ms、第二次 ${times[1]}ms（模型 ${last.ms}ms）`);
+          let t = performance.now(); const lut = distillLut(c.px, last.data, c.w * c.h), took = Math.round(performance.now() - t); judge(took < 200 && lut.data.every(Number.isFinite), `顏色對照表 ${took}ms（以前每一格問鄰居的寫法約 7 倍）`);
+          const stopped = colorMatchEngines.native(c, s); await sleep(60); t = performance.now(); cancelNativeColorMatch(); const left = await stopped, wait = Math.round(performance.now() - t); judge(left === null && wait < 1500, `算到一半取消：${wait}ms 後停下來`);
+          const again = await colorMatchEngines.native(c, s); let far = 0; if (again) for (let i = 0; i < again.data.length; i++) far = Math.max(far, Math.abs(again.data[i] - last.data[i])); judge(!!again && far * 255 < .01, `取消之後再算一次：${again ? `跟之前最多差 ${(far * 255).toFixed(3)} 階` : '沒算成'}`);
+          await sleep(1800); const after = await memory(); judge(before - after < 80, `算四次之後可用記憶體少了 ${before - after}MB`);
+        } else judge(!!(window as any).__qaDry, '手機沒有用顯示卡算（退回網頁 CPU）');
+        crumb('專業仿色：跟網頁版逐點比'); const a = picture(128, 96, 205), b = picture(96, 128, 12), mine = await colorMatchEngines.native(a, b), t0 = performance.now(), ref = await colorMatchEngines.web(a, b), took = Math.round(performance.now() - t0); let sum = 0, worst = 0;
+        if (mine) { for (let i = 0; i < ref.data.length; i++) { const d = Math.abs(mine.data[i] - ref.data[i]) * 255; sum += d; if (!(d <= worst)) worst = d; } judge(mine.data.length === ref.data.length && sum / ref.data.length < .05 && worst < .5, `跟網頁 CPU 版（小圖 ${took}ms）逐點比：平均差 ${(sum / ref.data.length).toFixed(4)}、最大 ${worst.toFixed(3)} 階（0～255）`); }
+        else judge(ref.data.length === 128 * 96 * 3, `電腦上只有網頁 CPU 版：小圖 ${took}ms`);
+        /* 真的走一遍：進仿色（照片＋參考圖）→「AI仿色中」→ 消失 → 強度拖得動 */
+        crumb('專業仿色：真的進仿色'); const files = await photos(1); (window as any).__abaiQAFiles = () => files; enterTool(TOOL_ENTRY.match)(); await settle();
+        const add = await waitFor(() => { const b = document.querySelector<HTMLButtonElement>('[data-cm-pickref]'); return b && visible(b) && !b.disabled ? b : null; }, 30000, '新增參考圖的按鈕'); await sleep(1500); const refs = await photos(1, { w: 1200, h: 1600 }); (window as any).__abaiQAFiles = () => refs; click(add);
+        const busy = () => [...document.querySelectorAll<HTMLElement>('[role="status"]')].some(x => /AI仿色中/.test(x.getAttribute('aria-label') || '') && visible(x)), slider = () => [...document.querySelectorAll<HTMLInputElement>('input[type=range]')].filter(visible)[0];
+        await waitFor(busy, 60000, 'AI 開始算'); const t3 = performance.now(); await waitFor(() => !busy() && slider() && getComputedStyle(slider().closest('.slider-wrap') ?? slider()).pointerEvents !== 'none', 90000, 'AI 算完'); const waited = performance.now() - t3;
+        judge(!mine || waited < 6000, `加了參考圖之後「AI仿色中」顯示 ${(waited / 1000).toFixed(1)} 秒就能拖（其中模型 ${(((globalThis as any).__aiColorMs ?? 0) / 1000).toFixed(1)} 秒）`);
+        await sleep(1200); const f = await dragSlider(slider(), 60); judge(f.p90 <= 26, `算完接著拖強度：每格中位 ${f.median.toFixed(0)}、九成 ${f.p90.toFixed(0)}、最慢 ${f.max.toFixed(0)}ms`);
+      } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); } finally { await backHome(); await sleep(700); }
       return { ok, detail: out.join('；') };
     } },
     { id: 'dot', name: '點陣文字', run: tool(TOOL_ENTRY.dot, () => photos(1), /繼續編輯/, 1, async () => {
@@ -5565,13 +5598,20 @@ async function scenarioPro(run: string) {
           const p90 = sorted[Math.floor(sorted.length * .9)] ?? 0, worst = sorted[sorted.length - 1] ?? 0, mean = gaps.reduce((a, b) => a + b, 0) / Math.max(1, gaps.length);
           const smooth = p90 <= 26 && worst <= 70, count = (ev: string) => paints.filter(e => e.ev === ev);
           if (!smooth && !realScreen()) ok = false;
+          /* 第六十輪：清楚的那張改成在背後一格畫一條、畫好才換上 → 手指在動時不能再有一口氣畫一大張的（以前 420 萬像素停 74～78ms） */
+          const whole = paints.filter(e => (e.ev === 'lay' || e.ev === 'base') && (e.px || 0) > 1.5e6).length; if (whole && !realScreen()) ok = false;
+          lines.push(`${whole ? '✗' : '✓'} 分條畫（${label}）：手指在動時一口氣畫大張 ${whole} 次（要 0）；分 ${count('strip').length} 條（每條送出最久 ${Math.max(0, ...count('strip').map(e => e.ms || 0)).toFixed(1)}ms）、換上 ${count('swap').length + count('baseSwap').length} 次`);
           lines.push(`${smooth ? '✓' : realScreen() ? '（錄影中會慢，只記錄）' : '✗'} 跟手（${label}${realScreen() ? '' : '，沒開錄影'}）：20 格平均 ${mean.toFixed(1)}ms、九成在 ${p90.toFixed(0)}ms 內（要 ≤26）、最慢 ${worst.toFixed(0)}ms（要 ≤70）；手勢中重畫清晰層 ${count('lay').length} 次（最大 ${(Math.max(0, ...count('lay').map(e => e.px || 0)) / 1e6).toFixed(1)}M 像素、送出最久 ${Math.max(0, ...count('lay').map(e => e.ms || 0)).toFixed(0)}ms）、底圖 ${count('base').length} 次`);
         }
         /* 按著比兩次：剛停手那一刻（系統縮放那張，密度 1.2～2 倍，只要不明顯變糊）；按著不放、等畫面不再補畫（照實際倍率畫好、更大的照片也換好）→ 要跟放手完全一樣，不能放手才變清楚；等了多久也記下來 */
         const stopOk = hold ? await heldGrab(`${hk}-stop-held`, spot, false) : false; let halfOk = false;
         if (hold) {
-          const log = ((window as any).__abaiFilmLog || []) as { t: number; ev: string }[], t0 = performance.now(), last = () => log.filter(e => e.ev === 'lay' || e.ev === 'base').reduce((m, e) => Math.max(m, e.t), t0);
-          await sleep(500); halfOk = await heldGrab(`${hk}-half-held`, spot, false);   // 手指不放半秒就要清楚了
+          const log = ((window as any).__abaiFilmLog || []) as { t: number; ev: string }[], t0 = performance.now(), last = () => log.filter(e => ['lay', 'base', 'strip', 'swap', 'baseSwap'].includes(e.ev)).reduce((m, e) => Math.max(m, e.t), t0);
+          /* 停手後補清楚的這半秒也逐格量：以前一口氣畫，剛好第二次捏下去會被卡住 */
+          const rest: number[] = [], r0 = performance.now(); let lr = await raf(); while (performance.now() - r0 < 500) { const t = await raf(); rest.push(t - lr); lr = t; }
+          halfOk = await heldGrab(`${hk}-half-held`, spot, false);   // 手指不放半秒就要清楚了
+          { const slow = Math.max(0, ...rest), fine = slow <= 60; if (!fine && !realScreen()) ok = false;
+            lines.push(`${fine ? '✓' : realScreen() ? '（錄影中會慢，只記錄）' : '✗'} 停手後變清楚時不卡（${label}）：最慢一格 ${slow.toFixed(0)}ms（要 ≤60）`); }
           while (performance.now() - last() < 900 && performance.now() - t0 < 6000) await sleep(100);
           const took = Math.round(last() - t0), quick = took <= 2500; if (!quick) ok = false;
           lines.push(`${quick ? '✓' : '✗'} 按著不放，停手後 ${took}ms 到最清楚（${label}，要 ≤2500）`);
@@ -6069,8 +6109,8 @@ async function scenarioPro(run: string) {
           if (sc) { for (let i = 0; i < 45; i++) { sc.scrollTop += 700; await sleep(110); } note(`照片加影片 相簿往下滑了 ${Math.round(sc.scrollTop)} 點`); }
           await shut(); await press('相簿往下滑過很多張之後再點'); await shut();
           /* 第五十九輪：剛存了一張新照片，還沒打開相簿就要在背景把新的第一屏備好（存一張合成測試圖） */
-          const G = await import('./nativeGallery'), lib: any = await G.photoLibrary(), { blobToNativeFile } = await import('./nativeImage'), n0 = G.galleryRewarms, top = G.cachedFirstPage('any')?.items[0]?.id;
-          await lib.save({ path: await blobToNativeFile(pics[0], 'jpg'), kind: 'photo' });
+          const G = await import('./nativeGallery'), lib = await (await import('./nativePhotos')).nativePhotos(), { blobToNativeFile } = await import('./nativeImage'), n0 = G.galleryRewarms, top = G.cachedFirstPage('any')?.items[0]?.id;
+          await lib!.save({ path: await blobToNativeFile(pics[0], 'jpg'), kind: 'photo' });
           await waitFor(() => G.galleryRewarms > n0 ? true : null, 12000, '背景重新備好第一屏').catch(() => null); await sleep(1200);
           const page = G.cachedFirstPage('any')?.items ?? [], ready = page.slice(0, G.FIRST_SCREEN).filter(a => G.isThumbDecoded(a.id)).length;
           judge(G.galleryRewarms > n0 && page[0]?.id !== top && ready === Math.min(G.FIRST_SCREEN, page.length), `存了新照片後：背景重新準備 ${G.galleryRewarms - n0} 次、第一張${page[0]?.id !== top ? '是新的' : '還是舊的'}、第一屏備好 ${ready} 張`);

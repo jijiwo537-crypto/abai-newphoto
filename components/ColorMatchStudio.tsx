@@ -41,6 +41,7 @@ import { packWeight, buildHueProtectFrom } from '../utils/protectMask';
 import { buildSkinMap, skinWeight, withoutSkin, type SkinMap } from '../utils/skinProtect';
 import { releaseStillFaces } from '../utils/faceStill';
 import { aiColorMatchLut, warmAiColorMatch, cancelAiColorMatch, type AiEngine } from '../utils/aiColorMatch';
+import { hasNativeColorMatch } from '../utils/nativeColorMatch';
 import { sampleMaskAt } from '../utils/colorTransfer';
 import { useMatchRefs, addMatchRefs, removeMatchRef } from '../utils/matchRefs';
 /** 仿色做法：統計法三種＋AI（CAP-VSTNet 學成 LUT，見 utils/aiColorMatch） */
@@ -620,8 +621,8 @@ export const ColorMatchStudio: React.FC<Props> = ({
     luts0Ref.current = null; lutCacheRef.current = { src: null, map: new Map() };
   }, 0); }; }, []);
 
-  /* AI 模式（AI 寫實＝CAP-VSTNet）：第一次選到才算（要下載模型、算十幾秒）。
-     算好的 LUT 跟其他做法放在一起；AI 跑完背景執行緒就關掉，記憶體立刻還回去（見 aiColorMatch） */
+  /* AI 模式（AI 寫實＝CAP-VSTNet）：第一次選到才算（手機用顯示卡算 1 秒左右；電腦的瀏覽器用 CPU，要十幾秒）。
+     算好的 LUT 跟其他做法放在一起；AI 跑完記憶體立刻還回去（見 aiColorMatch） */
   const aiFor = useRef<object | null>(null);
   useEffect(() => {
     const engine = AI_ENGINE[picked];
@@ -632,10 +633,12 @@ export const ColorMatchStudio: React.FC<Props> = ({
     setBusy(true); setAiBusy(true); setAiError('');
     const map = skinRef.current?.img === srcImg ? skinRef.current.map : null;
     const skin = map && map.faces ? (u: number, v: number) => sampleMaskAt(map.skin, map.w, map.h, u, v) : undefined;
-    /* 停一下才開始：連續點好幾張參考圖時，中間經過的那幾張不會各開一次 AI（每開一次就佔幾百 MB） */
-    new Promise<void>((res, rej) => { const t = window.setTimeout(res, 350); stopWait = () => { clearTimeout(t); rej(new Error('cancelled')); }; })
-      /* AI 那段要好幾百 MB：找臉的模型（膚色已經算好了）先關掉，兩份不要同時佔著；之後換參考圖會自動重新載入 */
-      .then(() => { releaseStillFaces(); })
+    /* 停一下才開始：連續點好幾張參考圖時，中間經過的那幾張不會各開一次 AI（用網頁算的話，每開一次就佔幾百 MB）。
+       用網頁算時，找臉的模型（膚色已經算好了）也先關掉，兩份不要同時佔著；用顯示卡算不在網頁的記憶體裡，留著，換參考圖就不必重新載入 */
+    new Promise<void>((res, rej) => {
+      let t = 0; stopWait = () => { clearTimeout(t); rej(new Error('cancelled')); };
+      void hasNativeColorMatch().then(gpu => { t = window.setTimeout(() => { if (!gpu) releaseStillFaces(); res(); }, gpu ? 120 : 350); });
+    })
       .then(() => aiColorMatchLut(srcImg, srcImg.naturalWidth || srcImg.width, srcImg.naturalHeight || srcImg.height,
         refImg, refImg.naturalWidth || refImg.width, refImg.naturalHeight || refImg.height, skin, engine))
       .then(lut => {
@@ -1178,7 +1181,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
         </div>
         {(busy || referenceLoading) && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none bg-black/55 transition-opacity" role="status" aria-label={aiBusy || isAi(picked) ? 'AI仿色中' : '仿色中'}>
-            {/* 標準：一句「仿色中…」；專業（AI 要算十幾秒）：三句輪流，讓人知道它在做什麼 */}
+            {/* 標準：一句「仿色中…」；專業（AI 在電腦上要算十幾秒）：三句輪流，讓人知道它在做什麼 */}
             {/* 標準：一句「仿色中…」。專業：從頭到尾都是專業那幾句（前面先算標準表的那一小段也是），
                 四句依序各出現一次，最後一句停著（不會再繞回第一句） */}
             {aiBusy || isAi(picked)
