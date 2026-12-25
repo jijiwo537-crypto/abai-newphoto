@@ -657,9 +657,10 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                     let asset = AVURLAsset(url: out, options: precise)
                     guard let v = asset.tracks(withMediaType: .video).first else { give("沒有畫面軌"); return }
                     let one = v.timeRange.duration, sec = one.seconds
-                    /* 大約 10 分鐘才需要真的轉回開頭一次；總格數有上限，檔頭才不會太大 */
+                    /* 大約 4 分鐘才需要真的轉回開頭一次。每多接一次約 1 毫秒，導入時要等它，所以不接更多
+                       （用「整段再接自己」的倍增法可以只要 3 毫秒，但實測接出來的畫面是錯的，不能用） */
                     guard one.isNumeric, sec >= 0.3, abs(v.timeRange.start.seconds) < 0.001 else { give("這段影片不適合接成連續"); return }
-                    let times = min(200, Int((600 / sec).rounded(.up)), Int(60_000 / (sec * Double(max(1, v.nominalFrameRate)))))
+                    let times = min(80, Int((240 / sec).rounded(.up)), Int(60_000 / (sec * Double(max(1, v.nominalFrameRate)))))
                     guard times >= 2 else { give("影片夠長，不用接"); return }
                     let movie = AVMutableMovie()
                     movie.defaultMediaDataStorage = AVMediaDataStorage(url: out)

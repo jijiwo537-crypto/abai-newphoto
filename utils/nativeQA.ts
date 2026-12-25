@@ -1254,6 +1254,8 @@ async function scenarioPro(run: string) {
     stabilityCrumb(`測試階段：拖滑桿 ${el.getAttribute('aria-label') || el.name || ''}`, true);
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     const min = +el.min || 0, max = +el.max || 100;
+    /* 還在計算、滑桿鎖住（pointer-events: none）時真人拖不動：等它解鎖再拖，不然量到的是計算、不是拖動（12/25 仿色加參考圖） */
+    for (const t = performance.now(); getComputedStyle(el).pointerEvents === 'none' && performance.now() - t < 15000;) await sleep(50);
     const pressedAt = performance.now();
     /* 真的手指按在 .slider-wrap 上時，sliderTouch 會登記「正按著滑桿」，背景工作因此讓路；這裡比照（沒有 .slider-wrap 的滑桿真實使用也不會登記，就不登記） */
     const releaseHold: (() => void) | undefined = el.closest('.slider-wrap') ? (window as any).__abaiSliderHoldForQA?.() : undefined;
@@ -5820,7 +5822,9 @@ async function scenarioPro(run: string) {
         const snd = await previewAudioState(); if (snd.length || !(window as any).__qaDry) judge(snd.length === w.list.length && snd.every(x => x.playing && Math.abs(x.drift) < .1), `聲音：${snd.filter(x => x.playing).length}／${snd.length} 支有出聲，跟畫面差 ${snd.map(x => `${Math.round(x.drift * 1000)}ms`).join('、')}`);
         /* 接成連續的那一份：第二輪的畫面要跟第一輪同一個時間點一模一樣（沒有接錯、沒有黑格） */
         { const { loopOf, setRawTime } = await import('./videoLoop'), made = w.list.filter(v => loopOf(v)), diffs: number[] = [], cv = document.createElement('canvas'); cv.width = 54; cv.height = 96; const g = cv.getContext('2d', { willReadFrequently: true })!;
-          const at = async (v: HTMLVideoElement, t: number) => { v.pause(); await new Promise<void>(ok => { const go = () => { v.removeEventListener('seeked', go); ok(); }; v.addEventListener('seeked', go); setTimeout(go, 1500); setRawTime(v, t); }); await sleep(120); g.drawImage(v, 0, 0, 54, 96); return g.getImageData(0, 0, 54, 96).data; };
+          const at = async (v: HTMLVideoElement, t: number) => { v.pause(); await new Promise<void>(ok => { const go = () => { v.removeEventListener('seeked', go); ok(); }; v.addEventListener('seeked', go); setTimeout(go, 1500); setRawTime(v, t); });
+            /* 「跳到了」的通知有時比畫面早：等到連續兩次拿到同一張才算數 */
+            let last = '', same = 0; for (let i = 0; i < 12 && same < 2; i++) { await sleep(80); g.drawImage(v, 0, 0, 54, 96); const d = g.getImageData(0, 0, 54, 96).data; let h = 0; for (let j = 0; j < d.length; j += 7) h = (h * 31 + d[j]) | 0; same = String(h) === last ? same + 1 : 0; last = String(h); } return g.getImageData(0, 0, 54, 96).data; };
           for (const v of made) { const l = loopOf(v)!; for (const t of [.05, 1.5]) { const a = await at(v, t), b = await at(v, l.period + t); let d = 0, sum = 0; for (let i = 0; i < a.length; i += 4) for (let c = 0; c < 3; c++) { d += Math.abs(a[i + c] - b[i + c]); sum += b[i + c]; } diffs.push(sum ? d / (a.length * .75) : 255); } void v.play().catch(() => {}); }
           if (made.length || !(window as any).__qaDry) judge(made.length === w.list.length && diffs.every(d => d < 2), `轉回開頭不停頓：${made.length}／${w.list.length} 支接成連續，第二輪跟第一輪的畫面差 ${diffs.map(d => d.toFixed(1)).join('、')}`); await sleep(600); }
         /* 播放時的流暢度：螢幕每格間隔 */
@@ -5828,7 +5832,7 @@ async function scenarioPro(run: string) {
           const q = [...gaps].sort((x, y) => x - y), med = q[q.length >> 1], p90 = q[Math.floor(q.length * .9)], worst = q[q.length - 1];
           judge(med <= 18.5 && p90 <= 25, `播放時每格 中位 ${med.toFixed(1)}ms、p90 ${p90.toFixed(1)}ms、最慢 ${worst.toFixed(0)}ms（約 ${Math.round(1000 * gaps.length / gaps.reduce((x, y) => x + y, 0))} 格）`); }
         console.log('PROFCUT 多支影片播放');
-        { const { paintBreakdown } = await import('./nativeQAVideoGrab'), t = await paintBreakdown(); out.push(t); note('多支影片 ' + t); }
+        { const { paintBreakdown, paintTrace, playLab } = await import('./nativeQAVideoGrab'), t = await paintBreakdown(); out.push(t); note('多支影片 ' + t); for (const r of await playLab(vids(), s => note('多支影片 拆開 ' + s), stageCanvas)) out.push(r); vids().forEach(v => { void v.play().catch(() => {}); }); const steps = await paintTrace(); out.push(steps[0]); { const { videoPathLog } = await import('./videoFrameGL'), l = videoPathLog.slice(-3); note('多支影片 影格走哪條：' + l.join('；')); if (!(window as any).__qaDry) judge(l.length > 0 && l.every(x => x.includes('用顯示卡')), `影格用顯示卡搬、顏色跟原本一樣：${l.join('；') || '沒有紀錄'}`); } for (const r of steps) note('多支影片 每步 ' + r); }
         crumb('多支影片：縮圖');
         const edit = document.querySelector<HTMLElement>('[aria-label="編輯"]'); if (edit) { click(edit); await sleep(600); }
         for (const [tab, sel] of [['濾鏡', '[data-lut-card]'], ['特效', '[data-fx-card]']] as const) {

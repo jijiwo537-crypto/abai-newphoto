@@ -1,0 +1,106 @@
+import { retireGl } from './glRetire';
+import { isNative } from './isNative';
+
+/* 影片的一格用顯示卡直接搬進畫布（12/25）。
+ *
+ * 為什麼：蘋果核心把 <video> 畫進 2D 畫布，每一格都要先整張轉成一般像素（1080×1920 不管畫多小都整張轉），
+ * 實測一支影片一格 11～15 毫秒；網頁量到的卻是 0，因為工作是丟給別的程序做。創意拼圖放三支影片就把顯示卡塞滿，
+ * 手機掉到一秒三十格。WebGL 貼圖那條路是直接拿解碼器手上那塊記憶體，一格 2～3 毫秒。
+ *
+ * 顏色：WebGL 那條不做影片的亮度曲線換算（BT.709 的 1.961 次方 → sRGB），這裡在著色器裡補上，跟 2D 畫布同一個樣子。
+ * HDR、別的色域、方向特別的影片，換算方式不一樣 —— 不用猜的：每支影片第一次畫時兩條路各畫一次比一比，
+ * 對得上才用，對不上（或開不了 WebGL）就一直用原本的 2D 做法，畫面永遠是對的。 */
+const VERT = '#version 300 es\nout vec2 u;void main(){vec2 a=vec2(gl_VertexID&1,gl_VertexID>>1);u=vec2(a.x,1.-a.y);gl_Position=vec4(a*2.-1.,0.,1.);}';
+/* taps：縮很小時每邊多取幾點再平均（只取一點會有鋸齒、播放時閃爍）；curve 0＝原樣、1＝BT.709 → sRGB */
+const FRAG = `#version 300 es
+precision highp float;uniform sampler2D t;uniform vec2 px;uniform int taps;uniform int curve;in vec2 u;out vec4 o;
+vec3 enc(vec3 l){return mix(l*12.92,1.055*pow(l,vec3(1./2.4))-.055,step(.0031308,l));}
+void main(){vec3 s=vec3(0.);float n=float(taps);
+for(int y=0;y<taps;y++)for(int x=0;x<taps;x++)s+=texture(t,u+px*((vec2(x,y)+.5)/n-.5)).rgb;
+s/=n*n;o=vec4(curve==1?enc(pow(max(s,vec3(0.)),vec3(1.961))):s,1.);}`;
+
+type Kit = { cv: HTMLCanvasElement; gl: WebGL2RenderingContext; tex: WebGLTexture; px: WebGLUniformLocation; taps: WebGLUniformLocation; curve: WebGLUniformLocation };
+let kit: Kit | null | undefined, idle = 0;
+/** 這支影片走哪條：0／1＝顯示卡（哪一種曲線）、-1＝原本的 2D；還沒決定的記試過幾次 */
+const path = new WeakMap<HTMLVideoElement, { way?: -1 | 0 | 1; tries: number }>();
+
+const open = (): Kit | null => {
+  if (kit !== undefined) return kit;
+  kit = null;
+  const cv = document.createElement('canvas'); cv.width = cv.height = 2;
+  const gl = cv.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
+  if (!gl) return null;
+  const p = gl.createProgram()!;
+  for (const [t, s] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]] as const) { const o = gl.createShader(t)!; gl.shaderSource(o, s); gl.compileShader(o); gl.attachShader(p, o); gl.deleteShader(o); }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { retireGl(gl); return null; }
+  gl.useProgram(p);
+  const tex = gl.createTexture()!; gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  /* 系統把環境收走（切到背景、記憶體吃緊）：丟掉，下一格重開 */
+  cv.addEventListener('webglcontextlost', () => { if (kit?.cv === cv) kit = undefined; }, { once: true });
+  const at = (n: string) => gl.getUniformLocation(p, n)!;
+  return kit = { cv, gl, tex, px: at('px'), taps: at('taps'), curve: at('curve') };
+};
+/** 5 秒沒有影片在畫就整個關掉，記憶體還給系統 */
+let used = 0;
+const rest = () => {
+  const left = used + 5000 - performance.now(); idle = 0;
+  if (left > 50) { idle = window.setTimeout(rest, left); return; }
+  const k = kit; if (k) { kit = undefined; k.gl.deleteTexture(k.tex); retireGl(k.gl); }
+};
+
+/** 畫好的這一塊在 kit.cv 的左上角 w×h */
+const paint = (k: Kit, el: HTMLVideoElement, w: number, h: number, curve: number): boolean => {
+  const { gl, cv } = k;
+  if (gl.isContextLost()) { if (kit === k) kit = undefined; return false; }
+  if (cv.width < w || cv.height < h) { cv.width = Math.max(cv.width, w); cv.height = Math.max(cv.height, h); }
+  gl.viewport(0, cv.height - h, w, h);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, el);
+  gl.uniform2f(k.px, 1 / w, 1 / h);
+  gl.uniform1i(k.taps, Math.max(1, Math.min(6, Math.ceil(Math.max(el.videoWidth / w, el.videoHeight / h) / 2 - .05))));
+  gl.uniform1i(k.curve, curve);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  if (!idle) idle = window.setTimeout(rest, 5000);
+  used = performance.now();
+  return true;
+};
+
+const N = 40;
+let probe: CanvasRenderingContext2D | null = null;
+const look = (src: CanvasImageSource, w: number, h: number) => {
+  probe ??= Object.assign(document.createElement('canvas'), { width: N, height: N }).getContext('2d', { willReadFrequently: true });
+  probe!.drawImage(src, 0, 0, w, h, 0, 0, N, N); return probe!.getImageData(0, 0, N, N).data;
+};
+/** 測試用：這支影片走哪條、量到差多少 */
+export const videoPathOf = (el: HTMLVideoElement) => path.get(el)?.way;
+export const videoPathLog: string[] = [];
+
+/** cell：剛剛用 2D 畫好這一格的畫布。兩條路同一格比一比，決定這支影片以後走哪條 */
+const decide = (k: Kit, el: HTMLVideoElement, cell: HTMLCanvasElement, s: { way?: -1 | 0 | 1; tries: number }) => {
+  const w = cell.width, h = cell.height, want = look(cell, w, h), seen: string[] = [];
+  let sum = 0; for (let i = 0; i < want.length; i += 4) sum += want[i] + want[i + 1] + want[i + 2];
+  if (sum / (N * N * 3) < 6) return;   // 幾乎全黑：比不出來，等下一格
+  for (const c of [1, 0] as const) {
+    if (!paint(k, el, w, h, c) || k.gl.getError()) { s.way = -1; return; }   // 每格都問有沒有錯要等顯示卡回覆，只在這裡問
+    const got = look(k.cv, w, h); let d = 0, far = 0;
+    for (let i = 0; i < want.length; i++) { const x = Math.abs(want[i] - got[i]); d += x; if (x > 12) far++; }
+    const mean = d / (N * N * 3); seen.push(`${c ? '換算' : '原樣'} ${mean.toFixed(2)}／${far}`);
+    if (mean < 1.2 && far < N * N * .06) { s.way = c; break; }
+  }
+  if (s.way === undefined && ++s.tries >= 4) s.way = -1;   // 播放中剛好差一格也會對不上，多試幾次才放棄
+  videoPathLog.push(`${el.videoWidth}×${el.videoHeight}→${w}×${h} ${s.way === undefined ? '再試' : s.way < 0 ? '用原本的' : '用顯示卡'}（${seen.join('、')}）`); if (videoPathLog.length > 40) videoPathLog.shift();
+};
+
+/** 把影片現在這一格畫滿 cell（呼叫端已經設好尺寸）。draw2d：原本的做法 */
+export const drawVideoCell = (el: HTMLVideoElement, cell: HTMLCanvasElement, g: CanvasRenderingContext2D, draw2d: () => void) => {
+  const on = (globalThis as any).__abaiVideoGL ?? isNative();
+  let s = path.get(el); if (!s) path.set(el, s = { tries: 0 });
+  const k = on && s.way !== -1 ? open() : null;
+  if (!k) { draw2d(); return; }
+  if (s.way === undefined) { draw2d(); if (!el.paused && !el.seeking) try { decide(k, el, cell, s); } catch { s.way = -1; } return; }
+  let ok = false; try { ok = paint(k, el, cell.width, cell.height, s.way); } catch { s.way = -1; }
+  if (!ok) { draw2d(); return; }
+  g.drawImage(k.cv, 0, 0, cell.width, cell.height, 0, 0, cell.width, cell.height);
+};

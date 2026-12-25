@@ -16,6 +16,8 @@
 /** 檔案選擇器要接受的影片格式 */
 import { nativePathOf, nativeFileOf, nativePlugin, fileSrc } from './nativeBridge';
 import { isNative } from './isNative';
+import { get2dWide } from './colorSpace';
+import { drawVideoCell } from './videoFrameGL';
 import { nativeFirstFrame } from './videoFirstFrame';
 import { offerPoster } from './videoPoster';
 import { bindLoop, dropLoop, loopOf, rawTime, takeLoop, type LoopFile } from './videoLoop';
@@ -360,7 +362,7 @@ export const pauseVideos = (list: HTMLVideoElement[]) => {
 
    同一格只會落一次（拿播放時間當號碼牌），所以一格裡被畫幾次都不會多花；
    畫布掛在 WeakMap 上，影片被回收時它自己跟著走。 */
-const frameCache = new WeakMap<HTMLVideoElement, { cv: HTMLCanvasElement; tok: number }>();
+const frameCache = new WeakMap<HTMLVideoElement, { cv: HTMLCanvasElement; tok: number; wide?: boolean }>();
 
 /**
  * 拿這段影片「現在這一格」的畫布。
@@ -394,7 +396,8 @@ export const videoFrame = (el: any, maxPx = 0, freeze = false): CanvasImageSourc
   const k = want > 0 ? Math.min(1, want / Math.max(vw, vh)) : 1;
   const w = Math.max(1, Math.round(vw * k)), h = Math.max(1, Math.round(vh * k));
   let e = frameCache.get(el);
-  if (!e) { e = { cv: document.createElement('canvas'), tok: -1 }; frameCache.set(el, e); }
+  const wide = !!(globalThis as any).__abaiVideoCellWide;   // 量測用：影片格跟主畫布同一種色域
+  if (!e || !!e.wide !== wide) { if (e) e.cv.width = e.cv.height = 1; e = { cv: document.createElement('canvas'), tok: -1, wide }; frameCache.set(el, e); }
   const cv = e.cv;
   const tok = videoToken(el);
   /* 什麼時候要重畫這一格：
@@ -411,10 +414,10 @@ export const videoFrame = (el: any, maxPx = 0, freeze = false): CanvasImageSourc
   if (e.tok !== tok || needBigger) {
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
     // alpha:false —— 影片沒有透明度，關掉這一項瀏覽器可以少做一次混色
-    const g = cv.getContext('2d', { alpha: false });
+    const g = wide ? get2dWide(cv, { alpha: false }) : cv.getContext('2d', { alpha: false });
     if (!g) return el;
     g.imageSmoothingQuality = 'high';
-    try { g.drawImage(ov ? ov.src : el, 0, 0, w, h); } catch { return el; }
+    try { if (ov) g.drawImage(ov.src, 0, 0, w, h); else drawVideoCell(el, cv, g, () => g.drawImage(el, 0, 0, w, h)); } catch { return el; }
     e.tok = tok;
   }
   return cv;

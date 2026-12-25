@@ -2,6 +2,7 @@
    創意拼圖同時播三支影片時手機每格要 32 毫秒 —— 先量清楚時間花在哪，再決定怎麼改，不用猜的。
    每一種做法跑 2.5 秒：三支影片一起播，量「拿一格要多久」和「螢幕每格間隔」。 */
 import { loadVideoEl, releaseVideoEl } from './videoSource';
+import { get2dWide } from './colorSpace';
 
 const nextFrame = () => new Promise<number>(r => requestAnimationFrame(r));
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -18,6 +19,67 @@ export async function paintBreakdown(ms = 2500): Promise<string> {
   const s0 = performance.now(); while (performance.now() - s0 < ms) await nextFrame();
   P.drawImage = draw; const c: number[] = g.__abaiPaintCost; g.__abaiPaintCost = null;
   return `重畫 ${(c.length / ms * 1000).toFixed(0)} 次／秒，每次 中位 ${pick(c, .5).toFixed(1)}ms、p90 ${pick(c, .9).toFixed(1)}ms；其中 ${Object.entries(by).map(([k, e]) => `${k} ${(e.n / Math.max(1, c.length)).toFixed(1)} 次共 ${(e.t / Math.max(1, c.length)).toFixed(1)}ms`).join('、')}`;
+}
+
+const OPS = ['drawImage', 'fillRect', 'fill', 'stroke', 'clip', 'clearRect', 'fillText'];
+const opName = (n: string, a: any[], g: CanvasRenderingContext2D, id: (c: any) => number) => {
+  const s = a[0], m = g.getTransform(), c = g.canvas, wide = (x: any) => { try { return x.getContext('2d')?.getContextAttributes?.().colorSpace === 'display-p3' ? '廣' : ''; } catch { return ''; } };
+  const src = n !== 'drawImage' ? '' : s instanceof HTMLVideoElement ? '影片' : s instanceof HTMLCanvasElement ? `畫布#${id(s)}${wide(s)} ${s.width}×${s.height}` : `圖 ${s?.width}×${s?.height}`;
+  const wh = n === 'drawImage' ? (a.length >= 9 ? [a[7], a[8]] : a.length >= 5 ? [a[3], a[4]] : [s?.width, s?.height]) : n === 'fillRect' || n === 'clearRect' ? [a[2], a[3]] : [];
+  return `${n} ${src} → #${id(c)}${wide(c)} ${c.width}×${c.height}${wh.length ? `，畫 ${Math.round(Math.abs(wh[0] * Math.hypot(m.a, m.b)))}×${Math.round(Math.abs(wh[1] * Math.hypot(m.c, m.d)))}` : ''}${g.globalCompositeOperation !== 'source-over' ? `，${g.globalCompositeOperation}` : ''}${g.globalAlpha !== 1 ? `，透明 ${g.globalAlpha.toFixed(2)}` : ''}${g.shadowBlur ? '，陰影' : ''}${m.b ? '，有旋轉' : ''}`;
+};
+
+/** 播放中的創意拼圖：每一步畫完都等顯示卡真的做完，量那一步花多久（平均 passes 次重畫），列出最花時間的幾步 */
+export async function paintTrace(passes = 6): Promise<string[]> {
+  const g = globalThis as any, P = CanvasRenderingContext2D.prototype as any, keep = OPS.map(n => P[n]), read = P.getImageData, sum: { name: string; ms: number; n: number }[] = []; let on = false, k = 0;
+  const ids = new Map<any, number>(), id = (c: any) => { if (!ids.has(c)) ids.set(c, ids.size + 1); return ids.get(c)!; };
+  const wait = (c: CanvasRenderingContext2D) => read.call(c, 0, 0, 1, 1);
+  OPS.forEach((n, i) => { P[n] = function (...a: any[]) {
+    if (!on) return keep[i].apply(this, a);
+    wait(this); const t = performance.now(), r = keep[i].apply(this, a); wait(this); const ms = performance.now() - t, e = sum[k];
+    if (e && e.name.startsWith(n)) { e.ms += ms; e.n++; } else if (!e) sum[k] = { name: opName(n, a, this, id), ms, n: 1 };
+    k++; return r; }; });
+  g.__abaiPaintCost = []; while (g.__abaiPaintCost.length < 2) await nextFrame();
+  const paints = async (n: number) => { const s = g.__abaiPaintCost.length; while (g.__abaiPaintCost.length < s + n) await nextFrame(); };
+  /* 重畫一定從頭開始數：每次重畫完把步數歸零 */
+  const cost: number[] = []; Object.defineProperty(g, '__abaiPaintCost', { configurable: true, value: Object.assign(cost, { push: (v: number) => { k = 0; on = cost.length + 1 < passes; return Array.prototype.push.call(cost, v); } }) });
+  try { await paints(passes); } finally { OPS.forEach((n, i) => { P[n] = keep[i]; }); delete g.__abaiPaintCost; g.__abaiPaintCost = null; }
+  const probe = document.createElement('canvas'); probe.width = probe.height = 300; const pg = probe.getContext('2d')!; let base = 0; for (let i = 0; i < 6; i++) { pg.fillRect(0, 0, 9, 9); wait(pg); const t = performance.now(); pg.fillRect(0, 0, 1, 1); wait(pg); base += performance.now() - t; }
+  const rows = sum.filter(e => e?.n).map(e => ({ name: e.name, ms: e.ms / e.n })), all = rows.reduce((t, r) => t + r.ms, 0);
+  return [`一次重畫 ${rows.length} 步、每步等顯示卡做完共 ${all.toFixed(1)}ms（什麼都不畫的一步也要 ${(base / 6).toFixed(2)}ms）`, ...rows.sort((x, y) => y.ms - x.ms).slice(0, 14).map(r => `${r.ms.toFixed(1)}ms　${r.name}`)];
+}
+
+/** 在真正的拼圖裡一次關掉一樣東西，看螢幕每格間隔變成多少 —— 哪一樣關掉就變順，慢的就是它 */
+export async function playLab(vids: HTMLVideoElement[], say: (s: string) => void, stage: () => HTMLCanvasElement | null): Promise<string[]> {
+  const g = globalThis as any, P = CanvasRenderingContext2D.prototype as any, out: string[] = [], { suspendPreviewAudio, resumePreviewAudio } = await import('./videoSource'), { loopOf, bindLoop, dropLoop } = await import('./videoLoop');
+  const measure = async (name: string, ms = 1600) => {
+    await sleep(350); g.__abaiPaintCost = []; const gaps: number[] = [], busy: number[] = [], ch = new MessageChannel(); let from = 0; ch.port1.onmessage = () => { busy.push(performance.now() - from); };
+    let p = await nextFrame().then(() => performance.now()); const e = p + ms;
+    while (p < e) { await nextFrame(); const n = performance.now(); gaps.push(n - p); p = n; from = n; ch.port2.postMessage(0); }
+    ch.port1.close(); const c: number[] = g.__abaiPaintCost; g.__abaiPaintCost = null;
+    const line = `${name}：螢幕每格 中位 ${pick(gaps, .5).toFixed(1)}ms、p90 ${pick(gaps, .9).toFixed(1)}ms；網頁主執行緒一格忙 中位 ${pick(busy, .5).toFixed(1)}ms、p90 ${pick(busy, .9).toFixed(1)}ms；重畫 ${(c.length / ms * 1000).toFixed(0)} 次／秒`;
+    out.push(line); say(line);
+  };
+  /** skip 回傳 true 的那幾步不畫 */
+  const without = async (name: string, skip: (op: string, g: CanvasRenderingContext2D, a: any[]) => boolean) => {
+    const keep = OPS.map(n => P[n]); OPS.forEach((n, i) => { P[n] = function (...a: any[]) { if (skip(n, this, a)) return; return keep[i].apply(this, a); }; });
+    try { await measure(name); } finally { OPS.forEach((n, i) => { P[n] = keep[i]; }); }
+  };
+  await measure('原樣');
+  { const was = g.__abaiVideoGL; g.__abaiVideoGL = false; await measure('影格改回原本的 2D 做法'); g.__abaiVideoGL = was; }
+  g.__abaiVideoCellWide = !g.__abaiVideoCellWide; await measure(`影片格${g.__abaiVideoCellWide ? '改用廣色域' : '改回一般色域'}`); g.__abaiVideoCellWide = !g.__abaiVideoCellWide;
+  await without('不拿影片的新畫面', (n, _, a) => n === 'drawImage' && a[0] instanceof HTMLVideoElement);
+  await without('不畫圖案（填色、裁切）', n => n === 'fill' || n === 'stroke' || n === 'clip');
+  await without('主畫布不貼任何圖', (n, c) => n === 'drawImage' && c.canvas === stage());
+  await without('全部不畫', () => true);
+  suspendPreviewAudio(); try { await measure('聲音關掉'); } finally { resumePreviewAudio(); }
+  const rest = vids.slice(1); rest.forEach(v => v.pause()); await measure('只播一支'); vids[0]?.pause(); await measure('全部暫停'); vids.forEach(v => { void v.play().catch(() => {}); });
+  if (vids.some(v => loopOf(v))) {
+    const { nativeFileOf, fileSrc } = await import('./nativeBridge');
+    for (const v of vids) { const l = loopOf(v), path = l && nativeFileOf(l.url); if (!l || !path) continue; bindLoop(v, null); v.src = fileSrc(path); void v.play().catch(() => {}); dropLoop(l.url); }
+    await sleep(900); await measure('播原檔（不接成連續）');
+  }
+  return out;
 }
 
 const glKit = (w: number, h: number) => {
@@ -39,6 +101,18 @@ export async function videoGrabBench(urls: string[], say: (s: string) => void): 
   const mg = main.getContext('2d')!, cells = vs.map(() => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; }), cg = cells.map(c => c.getContext('2d', { alpha: false })!);
   const paste = (src: (i: number) => CanvasImageSource) => { mg.fillStyle = '#1a1a1a'; mg.fillRect(0, 0, 1170, 1500); vs.forEach((_, i) => mg.drawImage(src(i), 20 + i * 380, 300, 360, 640)); };
   await sleep(1200);
+  /* 網頁量到的「0 毫秒」只是把工作丟給顯示卡；這裡每拿一格都等它真的做完，才是真正的成本。順便比顏色跟現在的做法差多少 */
+  const ref = document.createElement('canvas'); ref.width = 48; ref.height = 84; const rg = ref.getContext('2d', { willReadFrequently: true })!;
+  const small = (src: CanvasImageSource) => { rg.drawImage(src, 0, 0, 48, 84); return rg.getImageData(0, 0, 48, 84).data; };
+  const real = async (name: string, grab: () => CanvasImageSource | Promise<CanvasImageSource>, target = mg) => {
+    const ms: number[] = [], idle: number[] = [], v = vs[0];
+    for (let i = 0; i < 14; i++) { await new Promise<void>(ok => { const t = setTimeout(ok, 200); (v as any).requestVideoFrameCallback?.(() => { clearTimeout(t); ok(); }); }); await nextFrame();
+      target.getImageData(0, 0, 1, 1); let t = performance.now(); target.drawImage(cells[1], 20, 300, 360, 640); target.getImageData(0, 0, 1, 1); idle.push(performance.now() - t);
+      t = performance.now(); target.drawImage(await grab(), 20, 300, 360, 640); target.getImageData(0, 0, 1, 1); ms.push(performance.now() - t); }
+    v.pause(); await sleep(250); const a = small(v), b = small(await grab()); let d = 0, top = 0; for (let i = 0; i < a.length; i++) { const x = Math.abs(a[i] - b[i]); d += x; if (x > top) top = x; } void v.play().catch(() => {}); await sleep(200);
+    const line = `真正花的時間 ${name}：一格 中位 ${pick(ms, .5).toFixed(1)}ms、p90 ${pick(ms, .9).toFixed(1)}ms（同樣大小搬一張普通畫布 ${pick(idle, .5).toFixed(1)}ms）；顏色跟直接畫影片差 平均 ${(d / (a.length * .75)).toFixed(2)}、最大 ${top}`;
+    out.push(line); say(line);
+  };
   const run = async (name: string, o: { grab: (v: HTMLVideoElement, i: number) => void | Promise<void>; early?: boolean; draw?: () => void }) => {
     const cost: number[] = [], paint: number[] = [], gaps: number[] = []; let on = true; const dirty = new Set<number>(), busy = new Set<number>();
     const one = (i: number) => { if (busy.has(i)) return; const t = performance.now(), r = o.grab(vs[i], i); cost.push(performance.now() - t); if (r) { busy.add(i); void r.finally(() => busy.delete(i)); } };
@@ -59,12 +133,29 @@ export async function videoGrabBench(urls: string[], say: (s: string) => void): 
     bmps.forEach(b => b?.close());
     if (typeof (window as any).VideoFrame === 'function') await run('⑤ VideoFrame', { grab: (v, i) => { try { const f = new (window as any).VideoFrame(v); cg[i].drawImage(f, 0, 0, W, H); f.close(); } catch { /* 這一格沒拿到 */ } }, draw: () => paste(i => cells[i]) });
     const kits = vs.map(() => glKit(W, H));
+    await real('① 影片→一般小畫布', () => { flat(vs[0], 0); return cells[0]; });
+    await real('③ 影片直接進主畫布', () => vs[0]);
+    if (typeof (window as any).VideoFrame === 'function') await real('⑤ VideoFrame→小畫布', () => { const f = new (window as any).VideoFrame(vs[0]); cg[0].drawImage(f, 0, 0, W, H); f.close(); return cells[0]; });
+    /* App 真正用的那一支（含自動核對顏色）：每支影片都量 */
+    { const { drawVideoCell, videoPathLog } = await import('./videoFrameGL'), first = vs[0]; videoPathLog.length = 0;
+      for (let i = 0; i < vs.length; i++) { vs[0] = vs[i]; await real(`★ 新做法（第 ${i + 1} 支 ${vs[i].videoWidth}×${vs[i].videoHeight}）`, () => { drawVideoCell(vs[0], cells[0], cg[0], () => cg[0].drawImage(vs[0], 0, 0, W, H)); return cells[0]; }); }
+      vs[0] = first; for (const l of videoPathLog) { out.push(l); say('核對 ' + l); } }
+    if (kits[0]) { await real('⑥ 顯示卡貼圖', () => { kits[0]!.up(vs[0]); return kits[0]!.cv; });
+      await real('⑥b 顯示卡貼圖→小畫布', () => { kits[0]!.up(vs[0]); cg[0].drawImage(kits[0]!.cv, 0, 0); return cells[0]; }); }
     if (kits.every(Boolean)) {
       await run('⑥ 顯示卡上傳、再貼進主畫布', { grab: (v, i) => kits[i]!.up(v), draw: () => paste(i => kits[i]!.cv) });
       mg.clearRect(0, 0, 1170, 1500); kits.forEach((k, i) => { k!.cv.style.cssText = `position:absolute;left:${7 + i * 127}px;top:160px;width:120px;height:213px`; host.insertBefore(k!.cv, main); });
       await run('⑦ 顯示卡上傳、直接顯示（畫布挖洞）', { grab: (v, i) => kits[i]!.up(v) });
       kits.forEach(k => { k!.cv.remove(); k!.end(); });
     }
+    /* 真正的拼圖用廣色域畫布：影片格是一般色域時，每搬一次都要換算顏色 */
+    const wideMain = document.createElement('canvas'); wideMain.width = 1170; wideMain.height = 1500; wideMain.style.cssText = main.style.cssText; host.appendChild(wideMain); const wg = get2dWide(wideMain)!;
+    const wideCells = vs.map(() => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; }), wcg = wideCells.map(c => get2dWide(c, { alpha: false })!);
+    const wpaste = (src: (i: number) => CanvasImageSource) => { wg.fillStyle = '#1a1a1a'; wg.fillRect(0, 0, 1170, 1500); vs.forEach((_, i) => wg.drawImage(src(i), 20 + i * 380, 300, 360, 640)); };
+    await run('⑨ 一般色域小畫布 → 廣色域主畫布（真正的拼圖）', { grab: flat, draw: () => wpaste(i => cells[i]) });
+    await run('⑩ 廣色域小畫布 → 廣色域主畫布', { grab: (v, i) => { wcg[i].drawImage(v, 0, 0, W, H); }, draw: () => wpaste(i => wideCells[i]) });
+    await run('⑪ 直接畫進廣色域主畫布', { grab: () => {}, draw: () => wpaste(i => vs[i]) });
+    wideMain.remove(); wideMain.width = wideMain.height = 1; wideCells.forEach(c => { c.width = c.height = 1; });
     mg.clearRect(0, 0, 1170, 1500); const back = vs.map(v => [v, v.style.cssText, v.parentNode] as const);
     vs.forEach((v, i) => { v.style.cssText = `position:absolute;left:${7 + i * 127}px;top:160px;width:120px;height:213px;object-fit:fill`; host.insertBefore(v, main); void v.play().catch(() => {}); });
     await sleep(300); await run('⑧ <video> 自己顯示在畫布底下（畫布挖洞、完全不重畫）', { grab: () => {} });
