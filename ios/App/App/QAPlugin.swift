@@ -535,7 +535,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             guard let f0 = frames.first else { call.resolve(["n": 0]); return }
             let w = f0.w, h = f0.h, gx = 6, gy = max(2, h * 6 / w)
             var lum: [[Double]] = [], dark: [Double] = [], diff: [Double] = [], t: [Double] = []
-            var prev: [UInt8]? = nil
+            var prev: [UInt8]? = nil, boxes: [(x: Int, y: Int, w: Int, h: Int)?] = []
             for f in frames {
                 guard f.w == w, f.h == h else { continue }
                 var cells = [Double](repeating: 0, count: gx * gy), cnt = [Double](repeating: 0, count: gx * gy)
@@ -550,6 +550,10 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                     let c = min(gy - 1, y * gy / h) * gx + min(gx - 1, x * gx / w); cells[c] += Double(l); cnt[c] += 1
                     if let p = prev { d += abs(Int(f.px[i]) - Int(p[i])) + abs(Int(f.px[i + 1]) - Int(p[i + 1])) + abs(Int(f.px[i + 2]) - Int(p[i + 2])) }
                 } }
+                /* 這一格的內容佔哪個框（比預覽區的深色底亮）：一整欄、一整列有兩成以上才算，角落的小按鈕不算 */
+                var cols = [Int](repeating: 0, count: w), rows = [Int](repeating: 0, count: h)
+                for y in 0..<h { for x in 0..<w { let i = (y * w + x) * 4; if (Int(f.px[i]) * 3 + Int(f.px[i + 1]) * 6 + Int(f.px[i + 2])) / 10 >= 24 { cols[x] += 1; rows[y] += 1 } } }
+                if let x0 = cols.firstIndex(where: { $0 * 5 > h }), let x1 = cols.lastIndex(where: { $0 * 5 > h }), let y0 = rows.firstIndex(where: { $0 * 5 > w }), let y1 = rows.lastIndex(where: { $0 * 5 > w }) { boxes.append((x0, y0, x1 - x0 + 1, y1 - y0 + 1)) } else { boxes.append(nil) }
                 for y in 0..<h { for x in 0..<w where isDark[y * w + x] {
                     let up = y == 0 || isDark[(y - 1) * w + x], dn = y == h - 1 || isDark[(y + 1) * w + x]
                     let lf = x == 0 || isDark[y * w + x - 1], rt = x == w - 1 || isDark[y * w + x + 1]
@@ -567,9 +571,16 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                「閃一下」的前提是前後兩格整體很像（畫面本來就停著／慢慢動）：前後兩格相像的小塊不到六成時不判這一格
                （整個畫面每格大變的快速捏合，另外有畫框單格跳、網頁蓋滿、真螢幕錄影在判） */
             func alike(_ p: [Double], _ q: [Double]) -> Double { var k = 0; for c in 0..<min(p.count, q.count) where abs(p[c] - q[c]) < 12 { k += 1 }; return Double(k) / Double(max(1, p.count)) }
+            /* 12/26 第六十輪：縮過頭彈回來時整張先小一點再變大，邊上那一小塊「亮→暗→亮」被當成閃一下（逐格看過每一格內容都對）。
+               內容的框跟前後兩格比是等比例縮放（寬、高差同樣倍數）＝在動，不是閃；真的少一塊、整塊變黑、只有一邊縮進去照樣算 */
+            func scaled(_ i: Int, _ j: Int) -> Bool {
+                guard let a = boxes[i], let b = boxes[j], a.w >= 12, a.h >= 12, b.w >= 12, b.h >= 12 else { return false }
+                let kx = Double(a.w) / Double(b.w), ky = Double(a.h) / Double(b.h)
+                return abs(kx - 1) > 0.015 && abs(ky - 1) > 0.015 && abs(kx - ky) < 0.045 && kx > 0.8 && kx < 1.25
+            }
             if lum.count >= 4 { for i in 1..<(lum.count - 2) {
                 if i <= firstNat { continue }
-                let one = alike(lum[i - 1], lum[i + 1]) >= 0.6, two = alike(lum[i - 1], lum[i + 2]) >= 0.6
+                let one = alike(lum[i - 1], lum[i + 1]) >= 0.6 && !(scaled(i, i - 1) && scaled(i, i + 1)), two = alike(lum[i - 1], lum[i + 2]) >= 0.6 && !(scaled(i, i - 1) && scaled(i + 1, i + 2))
                 for c in 0..<(gx * gy) {
                 let a = lum[i - 1][c], b = lum[i][c], n1 = lum[i + 1][c], n2 = lum[i + 2][c]
                 if one && abs(b - a) > 30 && abs(b - n1) > 30 && abs(n1 - a) < 12 { spike[i] += 1 }
