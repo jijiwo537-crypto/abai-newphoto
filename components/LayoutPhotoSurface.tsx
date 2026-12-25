@@ -4,7 +4,7 @@ import {LayoutPhotoJobs,prepareLayoutPhoto} from '../utils/layoutPhotoJobs';
 import {awaitPhotoIdle} from '../utils/photoInteractionIdle';
 import {subscribeCellPhoto,subscribeCellPrime,isEditingCell,subscribeEditingCell} from '../utils/liveCellPhoto';
 import {resolveSeamSurface} from '../utils/seamlessSurfaceGeometry';
-import {drawSeamShared,drawSeamStrips,noteSeamMotion,SEAM_STRIP_PIXELS,releaseSeamShared,drawSeamPreview,seamTextureEpoch,waitForSeamTexture,seamSharedPartial,seamSharedIncomplete,seamPhotosDrawable,type SeamTexture} from '../utils/seamlessPreview';
+import {drawSeamShared,drawSeamStrips,SEAM_STRIP_PIXELS,releaseSeamShared,drawSeamPreview,seamTextureEpoch,waitForSeamTexture,seamSharedPartial,seamSharedIncomplete,seamPhotosDrawable,type SeamTexture} from '../utils/seamlessPreview';
 import {previews as seamlessPreviews} from './SeamlessLayout';
 import {drawCoveredPhoto} from '../utils/coveredPhoto';
 import {get2dWide} from '../utils/colorSpace';
@@ -50,6 +50,9 @@ const MOTION_CLEAR=.75;
    畫好要八、九格，所以密度掉到 0.9 倍就先開始（這時還看不出軟），畫好那一刻才整張換上；
    換上之後，底圖要真的有 1 倍才換回底圖，手指在門檻附近來回時才不會一直重畫 */
 const STRIP_EARLY=.9;
+/* 12/26 真螢幕：佈局放大剛停手那一刻只有 87% 清楚（底圖剩 0.89 倍，清楚那張還沒畫好）→ 放大中底圖剩 1.2 倍就先在背後準備；
+   換上之後底圖要有 1.3 倍才換回去（門檻附近來回不重畫）。只管「底圖換清楚那張」，縮小補畫照舊 */
+const BASE_EARLY=1.2,BASE_BACK=1.3;
 /** 清晰那張在手勢中補畫一次：密度最多多給 1.8 倍、最多這麼多像素（少一點，補的那一格才不頓） */
 const GESTURE_SHARP=1.8,ZOOM_PIXELS=4_200_000;
 /** 底圖四邊固定往外多畫的量（佈局單位）：縮到 0.33 倍仍有 2 個螢幕點，裁切線只需要半個 */
@@ -140,7 +143,7 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
   useEffect(()=>{
     // 在「同一個」transform 畫格裡重畫，不要晚一格另排 rAF。來源和特效照樣快取，縮放只是重新取樣看得到的像素
     // 縮放、移動、捲動都算「正在動」：換成更清楚那份要等停手（見 previewCopies 的 whenPreviewStill）
-    const paint=()=>{markPreviewMove();noteSeamMotion();movedAt.current=performance.now();drawRef.current(true);};
+    const paint=()=>{markPreviewMove();movedAt.current=performance.now();drawRef.current(true);};
     window.addEventListener('abai-preview-transform',paint,true);window.addEventListener('abai-layout-visual',paint);
     // 原圖的完整解析度材質剛準備好（見 seamlessPreview 的 stripPixels）：照新的材質重畫
     // 只管自己正在用的照片：別的佈局、還在背景準備的候選圖好了不關這裡的事
@@ -311,7 +314,7 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
       const canStrip=viewOnly&&!!fwd&&!editPresentation.current&&!liveDrag.current;
       /** 底圖還撐得住，但快不夠清楚了：先在背後把清晰那張畫起來。已經有清晰那張（或正在畫）就用到底圖真的有 1 倍 */
       const onScreen=bounds.right>vis.left&&bounds.left<vis.right&&bounds.bottom>vis.top&&bounds.top<vis.bottom;
-      const soon=canStrip&&onScreen&&baseSharp&&!aligned(bs)&&bs!.s<need*(painted||strips.current?1:STRIP_EARLY)&&(!!painted||need*(bs!.m||1)>bs!.s);
+      const soon=canStrip&&onScreen&&baseSharp&&!aligned(bs)&&bs!.s<need*(painted||strips.current?BASE_BACK:BASE_EARLY)&&(!!painted||need*(bs!.m||1)>bs!.s);
       if(viewOnly&&baseSharp&&!soon&&!editPresentation.current&&!liveDrag.current){detailOff();if(!restSharp(bs))settleLater();return;}
       if(viewOnly&&!baseValid)settleLater();
       const worldBox=(corners:number[][],m:DOMMatrix)=>{const q=corners.map(([x,y])=>({x:m.a*x+m.c*y+m.e,y:m.b*x+m.d*y+m.f}));

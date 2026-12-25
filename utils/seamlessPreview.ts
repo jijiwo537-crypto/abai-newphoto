@@ -472,15 +472,14 @@ export function drawSeamShared(target:HTMLCanvasElement,cells:SeamPhoto[],rects:
 /** 一條最多幾個像素（75 毫秒 ÷ 420 萬 → 一條大約 9 毫秒，一格 16.7 毫秒裡還留得下系統合成的時間） */
 export const SEAM_STRIP_PIXELS=500_000;
 type SeamStripJob={target:HTMLCanvasElement;W:number;H:number;cells:SeamPhoto[];rects:SeamRect[];sources:SeamTexture[];amount:number;view:SeamView;y:number;epoch:number;done:(ok:boolean)=>void};
-const stripJobs:SeamStripJob[]=[];let stripFrame=0,movedAt=-1e9;
-/** 畫面正在被拖動、縮放：一條畫小一點，留時間給系統合成；沒在動就一次畫兩倍，早點變清楚 */
-export const noteSeamMotion=()=>{movedAt=performance.now();};
+const stripJobs:SeamStripJob[]=[];let stripFrame=0;
+/* 12/26：以前沒在動就一條畫兩倍（100 萬像素），手機顯示卡一格畫不完，停手後會有一格 61～75 毫秒；總共要畫的一樣多，畫小條不會比較慢 */
 const paintStrip=(j:SeamStripJob):boolean=>{
   dropLostGpu();
   if(!sharedGpu)sharedGpu=new SeamGpu(document.createElement('canvas'),false,false,true,true);
-  if(j.target.width!==j.W||j.target.height!==j.H){j.target.width=j.W;j.target.height=j.H;j.y=0;}
+  if(j.target.width!==j.W||j.target.height!==j.H){j.target.width=j.W;j.target.height=j.H;j.y=0;get2dWide(j.target)?.clearRect(0,0,1,1);return true;}   // 配置新畫布自己佔一格，不跟第一條擠
   if(j.epoch!==seamTextureEpochValue){j.epoch=seamTextureEpochValue;j.y=0;}   // 中途有照片換成更清楚的那份：從頭畫，不能上半張糊下半張清楚
-  const w=j.W,h=Math.min(Math.max(16,Math.floor((performance.now()-movedAt<200?1:2)*SEAM_STRIP_PIXELS/w)),j.H-j.y);
+  const w=j.W,h=Math.min(Math.max(16,Math.floor(SEAM_STRIP_PIXELS/w)),j.H-j.y);
   if(h<=0)return false;
   sharedGpu.draw(j.target,j.cells,j.rects,j.sources,j.amount,j.view,{y:j.y,h});
   if(sharedGpu.lost||sharedGpu.incomplete)return false;

@@ -24,10 +24,13 @@ const rig = async bakeMs => {
   return { shown, ...out };
 };
 test('拖 40 步：照片至少更新 30 次、只會往前、最後停在放手的值', async () => {
-  const r = await rig(() => 18); assert.ok(r.shown.length >= 30, `只更新 ${r.shown.length} 次`); assert.ok(r.shown.every((v, i) => !i || v > r.shown[i - 1])); assert.equal(r.shown.at(-1), 41); assert.ok(r.peak <= 2);
+  const r = await rig(() => 18); assert.ok(r.shown.length >= 30, `只更新 ${r.shown.length} 次`); assert.ok(r.shown.every((v, i) => !i || v > r.shown[i - 1])); assert.equal(r.shown.at(-1), 41); assert.ok(r.peak <= 3);
+});
+test('難算的顏色（一顆 45 毫秒）：三顆接力，一樣更新 32 次以上', async () => {
+  const r = await rig(() => 45); assert.ok(r.shown.length >= 32, `只更新 ${r.shown.length} 次`); assert.equal(r.shown.at(-1), 41); assert.ok(r.peak <= 3);
 });
 test('烤的時間忽快忽慢：不會跳回舊顏色，最後一樣停在放手的值', async () => {
-  const r = await rig(v => v % 3 ? 8 : 60); assert.ok(r.shown.every((v, i) => !i || v > r.shown[i - 1]), r.shown.join(',')); assert.equal(r.shown.at(-1), 41); assert.ok(r.peak <= 2);
+  const r = await rig(v => v % 3 ? 8 : 60); assert.ok(r.shown.every((v, i) => !i || v > r.shown[i - 1]), r.shown.join(',')); assert.equal(r.shown.at(-1), 41); assert.ok(r.peak <= 3);
 });
 test('遮色片算調整先跑熱：分 12 小塊、每塊只算 4096 點，不影響之後算出來的顏色', async () => {
   const code = (await build({ entryPoints: [new URL('../utils/editorMaskPixels.ts', import.meta.url).pathname], bundle: true, write: false, format: 'esm', platform: 'browser' })).outputFiles[0].text;

@@ -5608,10 +5608,12 @@ async function scenarioPro(run: string) {
         if (hold) {
           const log = ((window as any).__abaiFilmLog || []) as { t: number; ev: string }[], t0 = performance.now(), last = () => log.filter(e => ['lay', 'base', 'strip', 'swap', 'baseSwap'].includes(e.ev)).reduce((m, e) => Math.max(m, e.t), t0);
           /* 停手後補清楚的這半秒也逐格量：以前一口氣畫，剛好第二次捏下去會被卡住 */
-          const rest: number[] = [], r0 = performance.now(); let lr = await raf(); while (performance.now() - r0 < 500) { const t = await raf(); rest.push(t - lr); lr = t; }
+          const rest: number[] = [], r0 = performance.now(); let lr = await raf(), slowAt = 0; while (performance.now() - r0 < 500) { const t = await raf(); rest.push(t - lr); if (t - lr >= Math.max(...rest)) slowAt = t; lr = t; }
+          /* 最慢那格的前後畫了什麼：分得出是我們自己畫的，還是剛才測試截圖造成的 */
+          const slowBy = log.filter(e => e.t <= slowAt && e.t >= slowAt - Math.max(0, ...rest) - 34).map(e => `${e.ev}${(((e as any).px || 0) / 1e6).toFixed(1)}M`).join('、') || '那時沒有在畫';
           halfOk = await heldGrab(`${hk}-half-held`, spot, false);   // 手指不放半秒就要清楚了
           { const slow = Math.max(0, ...rest), fine = slow <= 60; if (!fine && !realScreen()) ok = false;
-            lines.push(`${fine ? '✓' : realScreen() ? '（錄影中會慢，只記錄）' : '✗'} 停手後變清楚時不卡（${label}）：最慢一格 ${slow.toFixed(0)}ms（要 ≤60）`); }
+            lines.push(`${fine ? '✓' : realScreen() ? '（錄影中會慢，只記錄）' : '✗'} 停手後變清楚時不卡（${label}）：最慢一格 ${slow.toFixed(0)}ms（要 ≤60；停手後第 ${Math.round(slowAt - r0)}ms，${slowBy}）`); }
           while (performance.now() - last() < 900 && performance.now() - t0 < 6000) await sleep(100);
           const took = Math.round(last() - t0), quick = took <= 2500; if (!quick) ok = false;
           lines.push(`${quick ? '✓' : '✗'} 按著不放，停手後 ${took}ms 到最清楚（${label}，要 ≤2500）`);
@@ -5628,7 +5630,7 @@ async function scenarioPro(run: string) {
             const pct = Number(/按著是放手的 (\d+)%/.exec(tmp.join(' '))?.[1] ?? 100), big = /平均差 ([\d.]+)、區塊最大 ([\d.]+)/.exec(tmp.join(' ')),
               /* 跳位看比對出來的錯開；比較軟本來就會有小小的亮度差（實機 平均 1.8～2.3、區塊 9～19），差到這個的兩倍才算畫面不對 */
               moved = /整張錯開/.test(tmp.join(' ')) || !!big && (+big[1] > 4.5 || +big[2] > 38), least = realScreen() ? 90 : 65, fine = pct >= least && pct <= 155 && !moved;
-            /* 12/26：清不清楚看真螢幕（要 ≥90%）；系統快照是把那一刻的底圖（密度 0.89 倍）重新取樣，固定只有 74～79%，只擋明顯變糊。半秒內要到 90% 的那條兩種都照判 */
+            /* 12/26：清不清楚看真螢幕（要 ≥90%；第四十三輪量到 101%、第六十一輪佈局放大只有 87%，還沒過）；系統快照是把那一刻的底圖（密度 0.89 倍）重新取樣，固定只有 74～79%，只擋明顯變糊。半秒內要到 90% 的那條兩種都照判 */
             if (!fine) ok = false;
             lines.push(...tmp.map(x => x.startsWith('✗') && fine ? `（剛停手，${realScreen() ? '真螢幕要' : '系統快照只記錄，低於'} ${least}%${realScreen() ? '以上' : '才算糊'}）` + x.slice(1) : x));
           }

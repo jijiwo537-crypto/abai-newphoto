@@ -18,7 +18,7 @@ const pw = require('playwright'); const BASE = process.env.BASE_URL || 'http://1
       const s = G.resolveSeamSurface(pts, W, H, W, H, bounds, { left: -1e6, top: -1e6, right: 1e6, bottom: 1e6 }, 1.3), view = { ...s.view, crops, ...extra };
       const one = document.createElement('canvas'), many = document.createElement('canvas'); one.width = s.pixelWidth; one.height = s.pixelHeight;
       const okA = S.drawSeamShared(one, cells, rects, sources, amount, view); let frames = 0; const t0 = performance.now();
-      const okB = await new Promise(done => { S.noteSeamMotion(); S.drawSeamStrips(many, s.pixelWidth, s.pixelHeight, cells, rects, sources, amount, view, done); const f = () => { frames++; requestAnimationFrame(f); }; requestAnimationFrame(f); });
+      const okB = await new Promise(done => { S.drawSeamStrips(many, s.pixelWidth, s.pixelHeight, cells, rects, sources, amount, view, done); const f = () => { frames++; requestAnimationFrame(f); }; requestAnimationFrame(f); });
       const A = read(one), B = read(many); let max = 0, n = 0, ink = 0; for (let i = 0; i < A.length; i += 4) { const a = A[i + 3] / 255, b = B[i + 3] / 255; if (A[i + 3]) ink += 4;   /* 乘上透明度再比：圓角邊上幾乎全透明的點，讀回來的顏色本來就不準 */
         for (let k = 0; k < 4; k++) { const d = k === 3 ? Math.abs(A[i + 3] - B[i + 3]) : Math.abs(A[i + k] * a - B[i + k] * b); if (d > max) max = d; if (d > 1.01) n++; } }
       res.push({ name, okA, okB, px: +(one.width * one.height / 1e6).toFixed(2), max: +max.toFixed(2), over1: n, share: n / A.length, ink: +(ink / A.length).toFixed(2), frames, ms: Math.round(performance.now() - t0) });
