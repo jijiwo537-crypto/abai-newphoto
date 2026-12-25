@@ -36,7 +36,7 @@ final class ABAILineArt {
     /// 一次只算一張
     private let queue = DispatchQueue(label: "abai.lineart", qos: .userInitiated)
     private struct Kit { let q: MTLCommandQueue, graph: MPSGraph, input: MPSGraphTensor, output: MPSGraphTensor, w: Int, h: Int }
-    private var kit: Kit?
+    private var kit: Kit?, turn = 0   // 只在 queue 上碰
 
     /// 照片（RGBA 8 位元）→ 線稿（灰階 8 位元，同樣大小）。寬高都要是 4 的倍數
     func run(model: URL, rgba: Data, width w: Int, height h: Int, done: @escaping (Result<Data, Error>) -> Void) {
@@ -44,6 +44,9 @@ final class ABAILineArt {
             autoreleasepool {
                 do { done(.success(try self.draw(model: model, rgba: rgba, w: w, h: h))) } catch { done(.failure(error)) }
             }
+            /* 編好的圖留著會連中間結果的 400 多 MB 一起佔住（12/25 實機）。同一張照片只算一次，留著也用不到：閒 0.8 秒就放掉，換照片重編只多 0.2 秒 */
+            self.turn += 1; let mine = self.turn
+            self.queue.asyncAfter(deadline: .now() + 0.8) { if self.turn == mine { autoreleasepool { self.kit = nil } } }
         }
     }
     /// 離開工具：放掉權重和顯示卡記憶體

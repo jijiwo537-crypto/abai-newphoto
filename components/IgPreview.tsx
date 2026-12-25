@@ -1,3 +1,4 @@
+import { closeOnLeave } from '../utils/videoClose';
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { Heart, MessageCircle, Bookmark } from 'lucide-react';
 
@@ -1860,12 +1861,12 @@ export const IgPreview: React.FC<IgPreviewProps> = ({
                         /* 這一頁是即時合成的畫布（有影片時）—— 直接掛上去 */
                         ? <CanvasSlot canvas={canvases[idx]!} />
                         : video
-                        ? <video src={video} autoPlay loop playsInline muted
+                        ? <video ref={closeOnLeave} src={video} autoPlay loop playsInline muted
                             className="max-w-full max-h-full object-contain" />
                         : (shots[idx] && kinds?.[idx] === 'video')
                         /* 這一頁的成品是影片 —— 要用 <video> 才會動。
                            塞進 <img> 的話畫面就是一片空白／定格。 */
-                        ? <video src={shots[idx]} autoPlay loop playsInline muted
+                        ? <video ref={closeOnLeave} src={shots[idx]} autoPlay loop playsInline muted
                             disablePictureInPicture
                             className="max-w-full max-h-full object-contain" />
                         : shots[idx]

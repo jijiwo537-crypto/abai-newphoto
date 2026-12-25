@@ -41,3 +41,9 @@ test('預覽檔播不了：退回原檔，只退一次', async () => {
   const r = rig(); await r.done(LOOP); r.el.on.error(); assert.equal(r.el.src, 'original'); assert.equal(r.bound.size, 0); assert.deepEqual(r.dropped, ['blob:1']); assert.equal(r.el.plays, 2);
   r.el.on.error(); assert.deepEqual(r.dropped, ['blob:1']);
 });
+test('預覽檔跟存檔用同一種讀法：像素格式、顏色設定一樣，而且不在讀的時候縮小', () => {
+  const s = fs.readFileSync(new URL('../ios/App/App/VideoWriterPlugin.swift', import.meta.url), 'utf8');
+  const copy = s.slice(s.indexOf('func previewCopy'), s.indexOf('writer.startSession', s.indexOf('func previewCopy'))), read = copy.match(/AVAssetReaderTrackOutput\(track: t, outputSettings: \[(.*)\]\)/)[1];
+  assert.match(read, /kCVPixelFormatType_32BGRA/); assert.match(read, /AVVideoColorPropertiesKey: c709/); assert.doesNotMatch(read, /WidthKey|HeightKey/);
+  assert.match(s.slice(s.indexOf('class FrameReader'), s.indexOf('func frame(at')), /kCVPixelFormatType_32BGRA/);
+});

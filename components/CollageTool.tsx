@@ -130,6 +130,7 @@ import {
   isVideoFile, isVideoEl, loadVideoEl, releaseVideoEl, videoToken, videoTokenOf, enablePreviewAudio, suspendPreviewAudio, resumePreviewAudio, setPreviewAudioActive,
   videosIn, rewindVideos, playVideos, pauseVideos, longestDuration, videoFrame,
 } from '../utils/videoSource';
+import { closeOnLeave } from '../utils/videoClose';
 /* IG 預覽跟經典拼圖共用同一顆元件 —— 同一份程式碼，兩邊不可能有差 */
 import { IgPreview } from './IgPreview';
 import { DEFAULT_GEO, GeoParams, composeCanvas, isGeoIdentity, geoFrameCanvas } from '../utils/compose';
@@ -9146,6 +9147,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
             <div data-export-media className="relative shadow-2xl rounded overflow-hidden max-h-[60vh] max-w-full mb-4">
               {finalIsVideo ? (
                 <video
+                  ref={closeOnLeave}
                   src={finalImage}
                   autoPlay loop muted={!isNative()} playsInline
                   /* 匯出結果只是「看成品」，不該有播放器那一套控制項

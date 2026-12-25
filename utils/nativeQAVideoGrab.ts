@@ -176,6 +176,7 @@ export async function videoColourAudit(urls: string[], say: (s: string) => void)
       const seen = grid(v), kit = glKit(X * 32, Y * 32); let raw: number[] = []; if (kit) { kit.up(v); raw = grid(kit.cv); kit.end(); }
       const f = await nativeFirstFrame(url); let save: number[] | null = null; if (f) { const im = new Image(); im.src = f.url; await im.decode(); save = grid(im); }
       const gap = (a: number[], b: number[]) => a.reduce((t, x, i) => t + Math.abs(x - b[i]), 0) / a.length, diff = save ? gap(seen, save) : null;
+      if (diff !== null && diff > 2) say(`第 ${n + 1} 支當下：播放器走到 ${v.currentTime.toFixed(3)} 秒、${v.paused ? '停著' : '還在播'}${v.seeking ? '、還在跳' : ''}`);
       const line = `第 ${n + 1} 支 ${v.videoWidth}×${v.videoHeight}：畫面上看到的跟存檔用的顏色差 ${diff === null ? '（這裡沒有原生）' : diff.toFixed(2)}`;
       say(line); say(`色格 ${n + 1} 看到 ${seen.join(',')}`); if (raw.length) say(`色格 ${n + 1} 原樣 ${raw.join(',')}`); if (save) say(`色格 ${n + 1} 存檔 ${save.join(',')}`);
       out.push({ line, diff });
@@ -211,6 +212,8 @@ export async function hdrVideoCheck(url: string, say: (s: string) => void): Prom
     let b = new Uint8ClampedArray(grid(videoFrame(v, 1100))); for (let i = 0; i < 12; i++) { await sleep(80); const n = new Uint8ClampedArray(grid(videoFrame(v, 1100))); if (gap(n, b) === 0 && i > 2) break; b = n; }
     if (saved) add(gap(b, saved) < 2, `預覽（播放中的影片）跟存檔的顏色差 ${gap(b, saved).toFixed(2)}（以前直接播原檔差 7 左右）`);
     say(`影格走哪條：${videoPathOf(v)}`);
+    /* 差在哪一段：預覽檔本身（原生讀出來）對原檔，還是網頁播放時 */
+    const l = loopOf(v), copy = l && saved ? await nativeFirstFrame(l.url) : null; if (copy && saved) { const ci = new Image(); ci.src = copy.url; await ci.decode(); const p = new Uint8ClampedArray(grid(ci)); say(`預覽檔本身對存檔差 ${gap(p, saved).toFixed(2)}、播放畫面對預覽檔差 ${gap(b, p).toFixed(2)}`); }
   } finally { releaseVideoEl(v); }
   return out;
 }

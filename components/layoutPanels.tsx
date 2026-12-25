@@ -30,6 +30,7 @@ import { isMistFrame, MIST_RANGE_DEFAULT, MIST_FEATHER_DEFAULT, MIST_ROUND_DEFAU
 import { isStripeLikeTex, gingAngleUi, gingDirOf, GINGHAM_N_MAX, ginghamDefaultFor, polaGingFromUi, polaGingToUi, POLA_GING_DEFAULT, TEX_SWATCHES, STRIPE_DIRS, STRIPE_A, STRIPE_N_DEFAULT, STRIPE_N_MAX, isGridTex } from '../utils/pattern';
 import { maskTextureSquashFromUi, maskTextureSquashToUi } from '../utils/maskTexture';
 import { enablePreviewAudio, releasePreviewAudio, whenFirstFrame } from '../utils/videoSource';
+import { closeWhenGone } from '../utils/videoClose';
 import { bindLoop, dropLoop, takeLoop, type LoopFile } from '../utils/videoLoop';
 import { nativeFirstFrame, videoStill } from '../utils/videoFirstFrame';
 import { hasPhotoFx } from '../utils/photoFx';
@@ -1216,6 +1217,7 @@ export const VideoLayer: React.FC<{
     (ref as any).current = el;
     if (videoRef) videoRef.current = el;
   };
+  useEffect(() => { const video = ref.current; return () => { if (video) closeWhenGone(video); }; }, []);
   useEffect(() => {
     const video = ref.current;
     if (!video) return;

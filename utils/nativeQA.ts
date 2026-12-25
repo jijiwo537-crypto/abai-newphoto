@@ -119,6 +119,15 @@ async function encodeTest(which: 'native' | 'web', frames = 90): Promise<Blob | 
   }
 }
 
+/** 手機溫度（0 正常～3 過熱）、有沒有開省電 */
+const phoneHealth = async (): Promise<string> => { try { const { registerPlugin } = await import('@capacitor/core'), h = await registerPlugin<any>('ABAIQA').health(); return `手機溫度 ${['正常', '微熱', '偏熱（系統會降速）', '過熱'][h.thermal] ?? h.thermal}${h.lowPower ? '、省電模式' : ''}`; } catch { return '手機溫度沒量到'; } };
+/** 什麼都不做時螢幕每格多久：這時候就慢＝系統在忙，不是正在測的那個畫面 */
+const nextFrame = () => new Promise<void>(r => requestAnimationFrame(() => r()));
+/** 從現在起 App 開過的每一支 <video> 都記下來；回傳的函式叫一次＝結束，回報還掛著檔案的有幾支（沒關就會拖慢下一個有影片的工具） */
+const watchVideos = () => { const opened: HTMLVideoElement[] = [], make = document.createElement; (document as any).createElement = function (...a: any[]) { const el = (make as any).apply(document, a); if (el instanceof HTMLVideoElement) opened.push(el); return el; };
+  return () => { delete (document as any).createElement; const left = opened.filter(v => v.hasAttribute('src')); return { n: left.length, text: `離開後還開著的影片 ${left.length}／${opened.length} 支${left.length ? `：${left.map(v => `${v.isConnected ? '還在頁面上' : '已拿掉'}${v.paused ? '停著' : '還在播'} ${v.src.slice(-18)}`).join('、')}` : ''}` }; }; };
+const idleFrames = async (ms = 1500): Promise<string> => { const g: number[] = []; let p = await nextFrame().then(() => performance.now()); const e = p + ms; while (p < e) { await nextFrame(); const n = performance.now(); g.push(n - p); p = n; } g.sort((x, y) => x - y); return `每格 中位 ${g[g.length >> 1].toFixed(1)}ms、p90 ${g[Math.floor(g.length * .9)].toFixed(1)}ms；${await phoneHealth()}`; };
+
 /** n 支直式 1080×1920、3 秒、第一格就很亮的測試影片。App 裡走原生編碼並加上聲音，跟相簿選進來的一樣只交原生路徑 */
 async function soundClips(n: number): Promise<File[]> {
   const { encodeCanvasFrames } = await import('./frameExactVideo'), out: File[] = [];
@@ -767,7 +776,7 @@ const QA_TOOL_OF: [RegExp, string[], string[]][] = [
   [/^frameCrisp$/, [C + 'CollageTool.tsx', C + 'GridLayoutTool.tsx'], ['core', 'layer']],
   /* 12/22：創意拼圖整張改由原生照片層畫 → 那一組原生程式改了也要重跑 */
   [/^(collage|creative|tuneCollage|fxAfterTuneCollage|deepCollage|rawAndVideoStress-collage|video$|realVideoCollage|nativeComposeAudit|nativeComposeAnim|globalTileAudit)/, [C + 'CollageTool.tsx'], ['core', 'video', 'layer']],
-  [/^(layout|deepLayout|rawAndVideoStress-draft|realVideoLayout)/, [C + 'GridLayoutTool.tsx'], ['core', 'video']],
+  [/^(layout|deepLayout|rawAndVideoStress-draft|realVideoLayout|videoLeave)/, [C + 'GridLayoutTool.tsx'], ['core', 'video']],
 ];
 let qaPrints: { global: string; tools: Record<string, string>; native?: Record<string, string> } | null | undefined;
 async function qaFingerprintOf(id: string): Promise<string | null> {
@@ -1232,7 +1241,6 @@ async function scenarioPro(run: string) {
      一般那一格超過 18.5ms（等於經常掉格）、或 p90 超過 25ms（每 10 格就有 1 格掉成 2 格以上）、或第一格超過 50ms */
   const smooth = (f: Fluency) => f.median <= 18.5 && f.p90 <= 25 && f.first <= 50;
   const stats = (frames: number[]): Fluency => { const first = frames[0]; const s = [...frames].sort((a, b) => a - b); return { first, median: s[Math.floor(s.length / 2)], p90: s[Math.floor(s.length * 0.9)], max: s[s.length - 1] }; };
-  const nextFrame = () => new Promise<void>(r => requestAnimationFrame(() => r()));
   const frameTimestamp = () => new Promise<number>(resolve => requestAnimationFrame(resolve));
   const measureCadence = (frames: number[], first: number, expected: number) => {
     const average = frames.reduce((sum, gap) => sum + gap, 0) / frames.length;
@@ -1612,6 +1620,7 @@ async function scenarioPro(run: string) {
             if (!smooth(f)) {
               const seg = Object.entries(gs).map(([k, v]) => { const a = v.slice(n0[k] ?? 0); return a.length ? `${k} ${a.length} 次、第一次 ${Math.round(a[0])}ms、最慢 ${Math.round(Math.max(...a))}ms` : ''; }).filter(Boolean).join('；');
               note(`「${name}」不夠順的細節：${seg || '沒有分段資料'}${f.slow ? `；${f.slow}` : ''}`);
+              if (sl.isConnected) { await sleep(2000); const again = await dragSlider(sl, 20); note(`「${name}」隔 2 秒再拖一次：${fmt(again)}（只供比對，判定看第一次）；${await phoneHealth()}`); }
             }
           }
         }
@@ -2426,11 +2435,14 @@ async function scenarioPro(run: string) {
   };
   const realMedia = (enter: RegExp, files: () => Promise<File[]>, preferVideo: boolean) => async (): Promise<StepOut> => {
     const f = await files(); (window as any).__abaiQAFiles = () => f;
-    try {
+    /* 這段時間 App 開過的每一支 <video> 都記下來：離開後還掛著檔案的＝沒關，會拖慢下一個有影片的工具 */
+    const leftVideos = watchVideos();
+    const out = await (async (): Promise<StepOut> => { try {
       click(await waitFor(() => findButton(enter), 20000, '工具入口')); await settle(); await sleep(1500);
       const r = await saveAndCheckMedia(preferVideo);
       return { ok: r.ok, detail: `素材：${f.map(x => x.name).join('、')}；${r.detail}` };
-    } finally { const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); } await backHome(); await sleep(800); }
+    } finally { const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(700); } await backHome(); await sleep(1500); } })().catch(e => { leftVideos(); throw e; });
+    const left = leftVideos(), idle = await idleFrames(); note(`${left.text}；離開後主頁${idle}`); return { ok: out.ok && !left.n, detail: `${out.detail}；${left.n ? '✗' : '✓'} ${left.text}；離開後主頁${idle}` };
   };
 
   /* 修圖單一光學特效（朦朧／漏光／噪點）改走原生分塊存檔：同一張照片先照平常存（原生），
@@ -2739,10 +2751,13 @@ async function scenarioPro(run: string) {
           g.drawImage(c, pad, pad); const mine = g.getImageData(0, 0, W, H).data;
           click(await waitFor(() => findButton(/^儲存$/), 10000, '儲存')); const im = await waitFor(() => { const i = q<HTMLImageElement>('[data-export-screen] img'); return i && i.complete && i.naturalWidth > 0 ? i : null; }, 60000, '成品'); const file = await createImageBitmap(await (await fetch(im.src)).blob());
           const full = document.createElement('canvas'); full.width = file.width; full.height = file.height; const f = full.getContext('2d', { willReadFrequently: true })!; f.drawImage(file, 0, 0); const B = frame(f.getImageData(0, 0, file.width, file.height).data, file.width, file.height); full.width = full.height = 1;
-          const sx = A.w / B.w, sy = A.h / B.h; g.clearRect(0, 0, W, H); g.drawImage(file, A.l - B.l * sx, A.t - B.t * sy, file.width * sx, file.height * sy); const made = g.getImageData(0, 0, W, H).data;
-          let a1 = 0, a2 = 0, block = 0, blocks = 0; for (let y = A.t; y + 8 <= A.t + A.h; y += 8) for (let x = A.l; x + 8 <= A.l + A.w; x += 8) { let m = 0, e = 0; for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) { const p = ((y + j) * W + x + i) * 4 + 3; m += mine[p]; e += made[p]; } a1 += m; a2 += e; if (m || e) { block += Math.abs(m - e) / 64; blocks++; } }
+          const sx = A.w / B.w, sy = A.h / B.h; g.clearRect(0, 0, W, H); g.drawImage(file, A.l - B.l * sx, A.t - B.t * sy, file.width * sx, file.height * sy); let a1 = 0, a2 = 0, block = 0, blocks = 0;
+          const compare = (made: Uint8ClampedArray) => { a1 = a2 = block = blocks = 0; for (let y = A.t; y + 8 <= A.t + A.h; y += 8) for (let x = A.l; x + 8 <= A.l + A.w; x += 8) { let m = 0, e = 0; for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) { const p = ((y + j) * W + x + i) * 4 + 3; m += mine[p]; e += made[p]; } a1 += m; a2 += e; if (m || e) { block += Math.abs(m - e) / 64; blocks++; } } return block / blocks; };
+          /* 外框只量得到整數像素；點很疏的時候，對歪半個像素就會被當成不一樣。四個邊各微調最多一個像素，找最吻合的位置再比 */
+          const at = { x: A.l - B.l * sx, y: A.t - B.t * sy, w: file.width * sx, h: file.height * sy }, put = (o: typeof at) => { g.clearRect(0, 0, W, H); g.drawImage(file, o.x, o.y, o.w, o.h); return compare(g.getImageData(0, 0, W, H).data); };
+          const rough = put(at); let best = rough; for (const step of [.5, .25]) for (const k of ['x', 'y', 'w', 'h'] as const) for (const s of [step, -step]) for (let n = 0; n < 2; n++) { const o = { ...at, [k]: at[k] + s }, v = put(o); if (v >= best) break; best = v; at[k] = o[k]; } put(at);
           sheet.width = sheet.height = 1; const ratio = a2 / a1;
-          judge(Math.abs(ratio - 1) < .06 && block / blocks < 5, `${name}：成品 ${file.width}×${file.height}，濃淡是預覽的 ${(ratio * 100).toFixed(0)}%、逐區差 ${(block / blocks).toFixed(2)}`); file.close();
+          judge(Math.abs(ratio - 1) < .06 && block / blocks < 5, `${name}：成品 ${file.width}×${file.height}，濃淡是預覽的 ${(ratio * 100).toFixed(0)}%、逐區差 ${(block / blocks).toFixed(2)}（微調對齊前 ${rough.toFixed(2)}）`); file.close();
           click([...document.querySelectorAll<HTMLButtonElement>('[data-export-screen] button')].find(x => /繼續編輯/.test(x.textContent || ''))!); await waitFor(() => !q('[data-export-screen]'), 8000, '回到編輯'); await sleep(900);
         }
       } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); } finally { const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(500); } await backHome(); await sleep(700); }
@@ -2758,7 +2773,7 @@ async function scenarioPro(run: string) {
       try {
         crumb('點陣線稿'); const before = await memory(), px = picture(768, 1024), times: number[] = []; let mine: Uint8Array | Uint8ClampedArray | null = null;
         for (const [w, h] of [[768, 1024], [768, 1024], [768, 576], [576, 768]]) { const t = performance.now(), r = await lineArtEngines.native(w === 768 && h === 1024 ? px : picture(w, h), w, h); times.push(Math.round(performance.now() - t)); if (!r) { if ((window as any).__qaDry) break; judge(false, `${w}×${h} 沒有用顯示卡算`); break; } if (!mine) mine = r.data; }
-        await sleep(600); const after = await memory();
+        await sleep(2200); const after = await memory();   // 閒 0.8 秒會自己放掉
         if (mine) { judge(times[1] < 1000 && times[0] < 2500, `直的照片第一次 ${times[0]}ms、第二次 ${times[1]}ms；橫的 ${times[2]}ms、較小的 ${times[3]}ms`); judge(before - after < 80, `算完之後可用記憶體少了 ${before - after}MB`); }
         const t = performance.now(), ref = (await lineArtEngines.web(px, 768, 1024)), took = Math.round(performance.now() - t); let sum = 0, worst = 0;
         if (mine) { for (let i = 0; i < mine.length; i++) { const d = Math.abs(mine[i] - ref.data[i]); sum += d; if (d > worst) worst = d; } judge(sum / mine.length < .5 && worst <= 8, `跟網頁 CPU 版（${took}ms）逐點比：平均差 ${(sum / mine.length).toFixed(3)}、最多差 ${worst}`); }
@@ -2948,6 +2963,8 @@ async function scenarioPro(run: string) {
     { id: 'realRaw', name: '真實 RAW：單張修圖＋濾鏡＋特效', run: needAssets(RAW_RE, ' RAW', tool(TOOL_ENTRY.edit, () => real(RAW_RE, 1), /修下一張/, 1, filterAndFx)) },
     { id: 'realRawBatch', name: '真實 RAW：批量（最多 10 張）', run: needAssets(RAW_RE, ' RAW', async () => { const n = (await assets()).filter(a => RAW_RE.test(a.name)).slice(0, 10).length; return tool(TOOL_ENTRY.edit, () => real(RAW_RE, 10), /修下一張/, n, async () => { await tapText(/^F5$/); })(); }) },
     { id: 'realVideoCollage', name: '真實影片：創意拼圖（影片當底＋一張照片）存影片', run: needAssets(VIDEO_RE, '影片', realMedia(TOOL_ENTRY.collage, async () => [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 1)], true)) },
+    /* 12/25 存完影片離開後再開別的影片工具會慢格：成品頁那支有聲音的影片要真的關掉（電腦上也跑得到） */
+    { id: 'videoLeave', name: '跨頁拼圖存影片後離開：影片全部關掉、主頁不慢', run: realMedia(TOOL_ENTRY.layout, async () => [...await soundClips(1), ...await photos(2)], true) },
     { id: 'realVideoLayout', name: '真實影片：跨頁拼圖（影片＋照片）存檔', run: needAssets(VIDEO_RE, '影片', realMedia(TOOL_ENTRY.layout, async () => [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 2)], true)) },
     { id: 'tuneEditCollage', name: '流暢度：編輯裡的拼圖，單張照片拖調節', run: photoTune(pickInto('collage')) },
     /* 12/10 使用者回報：拼圖導入照片的第一秒預覽畫面閃一下。畫面一出現就開始逐格錄影 2.5 秒 */
@@ -5906,7 +5923,8 @@ async function scenarioPro(run: string) {
     { id: 'collageVideos', name: '創意拼圖多支影片：一進來就有畫面、全部一起播、不卡、有縮圖、刪除立刻反應', run: async (): Promise<StepOut> => {
       const out: string[] = []; let ok = true;
       const judge = (good: boolean, text: string) => { if (!good) ok = false; out.push(`${good ? '✓' : '✗'} ${text}`); note(`多支影片 ${good ? '✓' : '✗'} ${text}`); };
-      const files = await soundClips(3); (window as any).__abaiQAFiles = () => files;
+      const files = await soundClips(3); (window as any).__abaiQAFiles = () => files; const leftVideos = watchVideos();
+      const idle = await idleFrames(); note(`多支影片 進去之前（主頁、什麼都沒播）：${idle}`);
       const lum = (src: CanvasImageSource, w: number, h: number) => { const c = document.createElement('canvas'); c.width = c.height = 12; const g = c.getContext('2d', { willReadFrequently: true })!;
         g.drawImage(src, w * .3, h * .3, w * .4, h * .4, 0, 0, 12, 12); const d = g.getImageData(0, 0, 12, 12).data; let l = 0; for (let i = 0; i < d.length; i += 4) l += d[i] + d[i + 1] + d[i + 2]; return l / 144 / 3; };
       const stageCanvas = () => [...document.querySelectorAll<HTMLCanvasElement>('[data-creative-stage] canvas')].filter(c => c.width > 200 && visible(c)).sort((x, y) => y.width * y.height - x.width * x.height)[0] ?? null;
@@ -5950,7 +5968,7 @@ async function scenarioPro(run: string) {
         /* 播放時的流暢度：螢幕每格間隔 */
         { const gaps: number[] = []; let p = await nextFrame().then(() => performance.now()); const e = p + 3000; while (p < e) { await nextFrame(); const n = performance.now(); gaps.push(n - p); p = n; }
           const q = [...gaps].sort((x, y) => x - y), med = q[q.length >> 1], p90 = q[Math.floor(q.length * .9)], worst = q[q.length - 1];
-          judge(med <= 18.5 && p90 <= 25, `播放時每格 中位 ${med.toFixed(1)}ms、p90 ${p90.toFixed(1)}ms、最慢 ${worst.toFixed(0)}ms（約 ${Math.round(1000 * gaps.length / gaps.reduce((x, y) => x + y, 0))} 格）`); }
+          judge(med <= 18.5 && p90 <= 25, `播放時每格 中位 ${med.toFixed(1)}ms、p90 ${p90.toFixed(1)}ms、最慢 ${worst.toFixed(0)}ms（約 ${Math.round(1000 * gaps.length / gaps.reduce((x, y) => x + y, 0))} 格）；${await phoneHealth()}；進去之前主頁：${idle}`); }
         console.log('PROFCUT 多支影片播放');
         { const { paintBreakdown, paintTrace, playLab } = await import('./nativeQAVideoGrab'), t = await paintBreakdown(); out.push(t); note('多支影片 ' + t); for (const r of await playLab(vids(), s => note('多支影片 拆開 ' + s), stageCanvas)) out.push(r); vids().forEach(v => { void v.play().catch(() => {}); }); const steps = await paintTrace(); out.push(steps[0]); { const { videoPathLog } = await import('./videoFrameGL'), l = videoPathLog.slice(-3); note('多支影片 影格走哪條：' + l.join('；')); if (!(window as any).__qaDry) judge(l.length > 0 && l.every(x => x.includes('用顯示卡')), `影格用顯示卡搬、顏色跟原本一樣：${l.join('；') || '沒有紀錄'}`); } for (const r of steps) note('多支影片 每步 ' + r); }
         crumb('多支影片：縮圖');
@@ -5967,7 +5985,7 @@ async function scenarioPro(run: string) {
         else { console.log('PROFCUT 刪除之前'); await sleep(300); const t = performance.now(); click(del); const sync = performance.now() - t; while (document.body.contains(del) && performance.now() - t < 3000) await nextFrame();
           const gone = performance.now() - t; await nextFrame(); await nextFrame(); const shown = performance.now() - t; judge(shown < 100, `刪除：按下那一刻 ${sync.toFixed(0)}ms、${gone.toFixed(0)}ms 反應、${shown.toFixed(0)}ms 上屏`); console.log('PROFCUT 刪除'); }
       } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); }
-      finally { await backHome(); await sleep(900); }
+      finally { await backHome(); await sleep(1600); const left = leftVideos(); judge(!left.n, left.text); }
       return { ok, detail: out.join('；') };
     } },
     /* 只量、不判過不過：三支影片一起播時，手機上哪一種拿影格的方法最快（決定下一步怎麼改） */
@@ -5983,8 +6001,11 @@ async function scenarioPro(run: string) {
       const { hdrVideoCheck } = await import('./nativeQAVideoGrab'), files: File[] = [], t0 = performance.now();
       { const { registerPlugin } = await import('@capacitor/core'), qa = registerPlugin<any>('ABAIQA'); for (let k = 0; k < 3; k++) files.push(nativeVideoFile({ path: (await qa.hdrClip({ seconds: 5, shift: k * 60 })).path, name: `hdr${k}.mp4`, type: 'video/mp4' })); }
       note(`HDR 影片 測試影片 ${files.length} 支，做了 ${Math.round(performance.now() - t0)}ms`);
+      try { const { registerPlugin } = await import('@capacitor/core'), { nativePathOf } = await import('./nativeBridge'), r = await registerPlugin<any>('ABAIQA').hdrReads({ path: nativePathOf(URL.createObjectURL(files[0])) }), base = r.reads[0].px as number[];
+        note(`HDR 影片 各種讀法跟存檔比：${r.reads.map((x: any) => `${x.name}（${x.tag}）${(x.px.reduce((t: number, p: number, i: number) => t + Math.abs(p - base[i]), 0) / base.length).toFixed(2)}`).join('、')}`); } catch (e: any) { note(`HDR 影片 讀法沒量到：${String(e?.message ?? e)}`); }
       const url = URL.createObjectURL(files[0]);
       try { crumb('HDR 影片：單支'); for (const r of await hdrVideoCheck(url, s => note('HDR 影片 單支 ' + s))) { if (!r.ok) ok = false; out.push(`${r.ok ? '✓' : '✗'} ${r.line}`); } } catch (e: any) { judge(false, `單支出錯：${String(e?.message ?? e)}`); } finally { URL.revokeObjectURL(url); }
+      const leftVideos = watchVideos();
       (window as any).__abaiQAFiles = () => files; const { loopOf } = await import('./videoLoop');
       const vids = () => [...document.querySelectorAll<HTMLVideoElement>('[data-abai-video-stage] video')].filter(v => v.src || v.currentSrc);
       try {
@@ -5996,14 +6017,14 @@ async function scenarioPro(run: string) {
         const q = gaps.sort((x, y) => x - y), med = q[q.length >> 1], p90 = q[Math.floor(q.length * .9)];
         judge(med <= 18.5 && p90 <= 25, `播放時每格 中位 ${med.toFixed(1)}ms、p90 ${p90.toFixed(1)}ms、最慢 ${q[q.length - 1].toFixed(0)}ms`);
       } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); }
-      finally { await backHome(); await sleep(900); }
+      finally { await backHome(); await sleep(1600); const left = leftVideos(); judge(!left.n, left.text); }
       return { ok, detail: out.join('；') };
     } },
     /* 跨頁拼圖用同一套影片來源：畫面是 <video> 本人直接顯示，所以看「還沒有畫面時有沒有第一格頂著」 */
     { id: 'layoutVideos', name: '跨頁拼圖多支影片：一進來就有畫面、全部一起播、有聲音、不卡', run: async (): Promise<StepOut> => {
       const out: string[] = []; let ok = true;
       const judge = (good: boolean, text: string) => { if (!good) ok = false; out.push(`${good ? '✓' : '✗'} ${text}`); note(`跨頁影片 ${good ? '✓' : '✗'} ${text}`); };
-      const files = await soundClips(3); (window as any).__abaiQAFiles = () => files;
+      const files = await soundClips(3); (window as any).__abaiQAFiles = () => files; const leftVideos = watchVideos();
       const vids = () => [...document.querySelectorAll<HTMLVideoElement>('#root video')].filter(v => (v.currentSrc || v.src) && visible(v));
       try {
         crumb('跨頁影片：導入'); const t0 = performance.now(); enterTool(TOOL_ENTRY.layout)();
@@ -6019,7 +6040,7 @@ async function scenarioPro(run: string) {
         judge(q[q.length >> 1] <= 18.5 && q[Math.floor(q.length * .9)] <= 25, `播放時每格 中位 ${q[q.length >> 1].toFixed(1)}ms、p90 ${q[Math.floor(q.length * .9)].toFixed(1)}ms、最慢 ${q[q.length - 1].toFixed(0)}ms`);
         const snd = await previewAudioState(); if (snd.length || !(window as any).__qaDry) judge(snd.length === list.length && snd.every(x => x.playing && Math.abs(x.drift) < .1), `聲音：${snd.filter(x => x.playing).length}／${list.length} 支有出聲，跟畫面差 ${snd.map(x => `${Math.round(x.drift * 1000)}ms`).join('、')}`);
       } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); }
-      finally { await backHome(); await sleep(900); }
+      finally { await backHome(); await sleep(1600); const left = leftVideos(); judge(!left.n, left.text); }
       return { ok, detail: out.join('；') };
     } },
     { id: 'deepBatch', name: '全面操作：批量修圖 3 張', run: explore(enterTool(TOOL_ENTRY.edit), () => photos(3, { mixed: true }), 80, { flowName: '流暢度：批量修圖' }) },

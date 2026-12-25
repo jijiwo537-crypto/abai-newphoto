@@ -28,6 +28,8 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "log", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "makePhoto", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "hdrClip", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "hdrReads", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "health", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "assets", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "nativeRender", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "keepFile", returnType: CAPPluginReturnPromise),
@@ -1036,6 +1038,36 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             v.markAsFinished()
             w.finishWriting { if w.status == .completed { call.resolve(["path": out.path]) } else { call.reject("HDR 測試影片沒做好：\(w.error?.localizedDescription ?? "")") } }
+        }
+    }
+
+    /// 手機現在熱不熱、有沒有開省電：畫面變慢時用來分辨是 App 還是系統降速
+    @objc func health(_ call: CAPPluginCall) {
+        call.resolve(["thermal": ProcessInfo.processInfo.thermalState.rawValue, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled])
+    }
+
+    /// 同一支 HDR 影片的第一格，用幾種讀法各讀一次，回報 6×10 格的平均顏色：找出預覽檔跟存檔的顏色差是哪一種讀法造成的
+    @objc func hdrReads(_ call: CAPPluginCall) {
+        guard let url = ABAIImageCore.fileURL(from: call.getString("path") ?? "") else { call.reject("沒有路徑"); return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let asset = AVURLAsset(url: url); var out: [[String: Any]] = []
+            guard let t = asset.tracks(withMediaType: .video).first else { call.reject("沒有畫面軌"); return }
+            let kinds: [(String, OSType, Bool)] = [("存檔用", kCVPixelFormatType_32BGRA, false), ("舊預覽", kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, true), ("YUV 不指定尺寸", kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, false), ("存檔用＋指定尺寸", kCVPixelFormatType_32BGRA, true)]
+            for (name, kind, sized) in kinds {
+                autoreleasepool {
+                    var set: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kind, AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2]]
+                    if sized { set[kCVPixelBufferWidthKey as String] = Int(t.naturalSize.width); set[kCVPixelBufferHeightKey as String] = Int(t.naturalSize.height) }
+                    let o = AVAssetReaderTrackOutput(track: t, outputSettings: set)
+                    guard let r = try? AVAssetReader(asset: asset), r.canAdd(o) else { return }
+                    r.add(o); guard r.startReading(), let b = o.copyNextSampleBuffer(), let pb = CMSampleBufferGetImageBuffer(b) else { return }
+                    let im = CIImage(cvPixelBuffer: pb), W = 10, H = 6; var px = [UInt8](repeating: 0, count: W * H * 4)
+                    let small = im.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: CGFloat(H) / im.extent.height, kCIInputAspectRatioKey: (CGFloat(W) / im.extent.width) / (CGFloat(H) / im.extent.height)])
+                    ABAIImageCore.context.render(small, toBitmap: &px, rowBytes: W * 4, bounds: CGRect(x: 0, y: 0, width: W, height: H), format: .RGBA8, colorSpace: ABAIImageCore.sRGB)
+                    let tag = (CVBufferCopyAttachment(pb, kCVImageBufferTransferFunctionKey, nil) as? String) ?? "沒標"
+                    out.append(["name": name, "tag": tag, "px": px.enumerated().filter { $0.offset % 4 != 3 }.map { Int($0.element) }]); r.cancelReading()
+                }
+            }
+            call.resolve(["reads": out])
         }
     }
 

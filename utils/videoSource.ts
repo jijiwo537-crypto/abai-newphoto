@@ -336,6 +336,7 @@ export const releaseVideoEl = (el: any) => {
   releasePreviewAudio(el);
   const loop = loopOf(el); if (loop) { bindLoop(el, null); dropLoop(loop.url); }
   const wait = later.get(el); if (wait) { later.delete(el); dropLoop(wait); }
+  const cell = frameCache.get(el); if (cell) { cell.cv.width = cell.cv.height = 1; frameCache.delete(el); }   // 影格畫布一張 5～8MB，不等系統回收
   try {
     el.pause();
     el.removeAttribute('src');

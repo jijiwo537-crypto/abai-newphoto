@@ -653,8 +653,8 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         let c709: [String: Any] = [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2]
         let s = t.naturalSize, k = min(1, 1920 / max(s.width, s.height, 1)), w = Int((s.width * k / 2).rounded()) * 2, h = Int((s.height * k / 2).rounded()) * 2
         let reader = try AVAssetReader(asset: asset)
-        let read = AVAssetReaderTrackOutput(track: t, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-            kCVPixelBufferWidthKey as String: w, kCVPixelBufferHeightKey as String: h, AVVideoColorPropertiesKey: c709])
+        /* 像素格式、尺寸都要跟 FrameReader 一字不差：手機上換一種格式，系統換算 HDR 走的是另一條路，顏色會差 9 階（12/25 實機）。縮小交給寫入器 */
+        let read = AVAssetReaderTrackOutput(track: t, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, AVVideoColorPropertiesKey: c709])
         read.alwaysCopiesSampleData = false
         guard reader.canAdd(read) else { throw fail("讀不了這支影片") }
         reader.add(read)

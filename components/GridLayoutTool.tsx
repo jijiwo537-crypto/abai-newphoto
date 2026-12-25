@@ -159,7 +159,8 @@ import { paintPattern, PatternOpts, isStripeLikeTex, stripeDirArg, gingAngleUi, 
 import { maskTextureSquashFromUi, maskTextureSquashToUi } from '../utils/maskTexture';
 import { PatternLayer } from './PatternLayer';
 import { ComposeStudio } from './ComposeStudio';
-import { VIDEO_ACCEPT, loadVideoEl, isVideoEl, currentVideoSource, enablePreviewAudio, releasePreviewAudio, suspendPreviewAudio, resumePreviewAudio } from '../utils/videoSource';
+import { closeOnLeave } from '../utils/videoClose';
+import { VIDEO_ACCEPT, loadVideoEl, isVideoEl, releaseVideoEl, currentVideoSource, enablePreviewAudio, releasePreviewAudio, suspendPreviewAudio, resumePreviewAudio } from '../utils/videoSource';
 import { nativePathOf, fileSrc } from '../utils/nativeBridge';
 import { VideoGl } from '../utils/videoGl';
 import { normalizeImageFiles } from '../utils/imageLoader';
@@ -5106,6 +5107,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     cell?: { layoutId: string; index: number };
   } | null>(null);
 
+  /* 構圖用的 <video> 是臨時開的：套用、取消、整個離開都要收掉（以前只有套用會收，而且沒真的關） */
+  useEffect(() => { const v = composeState?.img; return isVideoEl(v) ? () => releaseVideoEl(v) : undefined; }, [composeState?.img]);
   const openComposeFor = (id: string) => {
     const layer = floatingImages.find(f => f.id === id);
     /* 佈局小格不是 floatingImages 圖層。編輯面板會為它建立一個臨時 layer，
@@ -5228,8 +5231,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         const newH = Math.max(24, Math.round(f.width / aspect));
         return { ...f, geo: st.geo, y: f.y + (f.height - newH) / 2, height: newH };
       }));
-      // 構圖用的那個 <video> 是臨時開的，用完就收
-      if (isVideoEl(st.img)) { try { st.img.pause(); st.img.remove(); } catch { /* 收不掉算了 */ } }
       setComposeState(null);
       return;
     }
@@ -12450,6 +12451,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                       {finalKinds[i] === 'video' ? (
                         // 這一頁有影片，所以輸出的是影片
                         <video
+                          ref={closeOnLeave}
                           src={src}
                           autoPlay
                           loop
