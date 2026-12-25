@@ -129,7 +129,7 @@ const watchVideos = () => { const opened: HTMLVideoElement[] = [], make = docume
 const idleFrames = async (ms = 1500): Promise<string> => { const g: number[] = []; let p = await nextFrame().then(() => performance.now()); const e = p + ms; while (p < e) { await nextFrame(); const n = performance.now(); g.push(n - p); p = n; } g.sort((x, y) => x - y); return `每格 中位 ${g[g.length >> 1].toFixed(1)}ms、p90 ${g[Math.floor(g.length * .9)].toFixed(1)}ms；${await phoneHealth()}`; };
 
 /** n 支直式 1080×1920、3 秒、第一格就很亮的測試影片。App 裡走原生編碼並加上聲音，跟相簿選進來的一樣只交原生路徑 */
-async function soundClips(n: number): Promise<File[]> {
+async function soundClips(n: number, fps = 30): Promise<File[]> {
   const { encodeCanvasFrames } = await import('./frameExactVideo'), out: File[] = [];
   /* 電腦空跑：用事先做好的有聲影片 */
   const ready = (window as any).__qaClips as string[] | undefined;
@@ -143,7 +143,7 @@ async function soundClips(n: number): Promise<File[]> {
       for (let i = 0; i < len; i++) buf.setInt16(44 + i * 2, Math.sin(i / rate * 2 * Math.PI * (330 + k * 110)) * 1200, true);   // 很小聲
       const { blobToNativeFile } = await import('./nativeImage'); const wav = await blobToNativeFile(new Blob([buf.buffer]), 'wav'); audioSources = [{ currentSrc: fileSrc(wav), src: fileSrc(wav) }];
     }
-    const blob = await encodeCanvasFrames({ canvas: c, fps: 30, frames: 90, bitrate: 12_000_000, audioSources, draw: i => {
+    const blob = await encodeCanvasFrames({ canvas: c, fps, frames: fps * 3, bitrate: 12_000_000, audioSources, draw: q0 => { const i = q0 * 30 / fps;
       const a = g.createLinearGradient(0, 0, 1080, 1920); a.addColorStop(0, `hsl(${k * 110 + i} 75% 62%)`); a.addColorStop(1, `hsl(${k * 110 + 60 + i} 75% 45%)`); g.fillStyle = a; g.fillRect(0, 0, 1080, 1920);
       g.fillStyle = '#fff'; g.beginPath(); g.arc(140 + (i * 9) % 800, 960, 120, 0, 7); g.fill(); for (let q = 0; q < 60; q++) { g.fillStyle = `hsla(${q * 23} 60% 60% / .6)`; g.fillRect((q * 197 + i * 3) % 1080, (q * 331) % 1920, 70, 50); } } });
     if (!blob) throw new Error('做不出測試影片');
@@ -5996,6 +5996,71 @@ async function scenarioPro(run: string) {
           const gone = performance.now() - t; await nextFrame(); await nextFrame(); const shown = performance.now() - t; judge(shown < 100, `刪除：按下那一刻 ${sync.toFixed(0)}ms、${gone.toFixed(0)}ms 反應、${shown.toFixed(0)}ms 上屏`); console.log('PROFCUT 刪除'); }
       } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); }
       finally { await quiet(false); await backHome(); await sleep(1600); const left = leftVideos(); judge(!left.n, left.text); }
+      return { ok, detail: out.join('；') };
+    } },
+    /* 12/25 第五十八輪（使用者：放了影片後縮放時每個東西都錯位、播放一格一格、拖動縮放很卡；編輯完創意拼圖回主頁點工具很慢才開相簿）：
+       ① 照片當底＋照片＋影片、② 影片當底＋照片＋影片（60 格的影片），邊播邊縮放、拖動，看三件事：
+          照片跟影片是不是同一層（不同層就會錯位）、螢幕每格間隔、影片的新畫面有沒有都畫上去；
+       ② 回主頁馬上點工具，量相簿多久滑出來；再量一次「相簿往下滑過很多張」之後（以前第一屏的縮圖會被擠掉、空等 0.6 秒） */
+    { id: 'videoMixMove', name: '照片加影片：邊播邊縮放、拖動不錯位不卡；回主頁點工具馬上開相簿', run: async (): Promise<StepOut> => {
+      await quiet(true);
+      const g = globalThis as any, dry = !!(window as any).__qaDry, out: string[] = []; let ok = true;
+      const judge = (good: boolean, text: string) => { if (!good) ok = false; out.push(`${good ? '✓' : '✗'} ${text}`); note(`照片加影片 ${good ? '✓' : '✗'} ${text}`); };
+      const canvas = () => [...document.querySelectorAll<HTMLCanvasElement>('[data-creative-stage] canvas')].filter(c => c.width > 200 && visible(c)).sort((x, y) => y.width * y.height - x.width * x.height)[0] ?? null;
+      const vids = () => [...document.querySelectorAll<HTMLVideoElement>('[data-abai-video-stage] video')].filter(v => v.src || v.currentSrc);
+      const pe = (type: string, id: number, x: number, y: number) => canvas()?.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerType: 'touch', pointerId: id, isPrimary: id === 71 }));
+      const layerOn = () => !!g.__abaiLayerState?.active;
+      /** 做 act 的同時量：螢幕每格間隔、影片送出幾張新畫面、我們畫了幾次、每次多久 */
+      const watch = async (name: string, act: () => Promise<void>, tail = 0) => {
+        const list = vids(), cost: number[] = [], gaps: number[] = [], layer = { on: 0, n: 0 }; let on = true, fresh = 0;
+        list.forEach(v => { const cb = () => { fresh++; if (on) (v as any).requestVideoFrameCallback?.(cb); }; (v as any).requestVideoFrameCallback?.(cb); });
+        g.__abaiPaintCost = cost; const t0 = performance.now();
+        const clock = (async () => { let p = await nextFrame().then(() => performance.now()); while (on) { await nextFrame(); const n = performance.now(); gaps.push(n - p); p = n; layer.n++; if (layerOn()) layer.on++; } })();
+        try { await act(); if (tail) await sleep(tail); } finally { on = false; await clock; g.__abaiPaintCost = null; }
+        const sec = (performance.now() - t0) / 1000, q = [...gaps].sort((a, b) => a - b), med = q[q.length >> 1], p90 = q[Math.floor(q.length * .9)], worst = q[q.length - 1], c = [...cost].sort((a, b) => a - b);
+        const text = `${name}：每格 中位 ${med.toFixed(1)}、p90 ${p90.toFixed(1)}、最慢 ${worst.toFixed(0)}ms；影片新畫面 ${(fresh / sec / Math.max(1, list.length)).toFixed(0)} 張／秒／支、重畫 ${(cost.length / sec).toFixed(0)} 次／秒、每次 中位 ${(c[c.length >> 1] ?? 0).toFixed(1)}／p90 ${(c[Math.floor(c.length * .9)] ?? 0).toFixed(1)}ms；照片跟影片${layer.on ? `有 ${layer.on}／${layer.n} 格分兩層` : '同一層'}`;
+        judge(!layer.on && med <= 18.5 && p90 <= (dry ? 40 : 25) && worst <= 90, text);
+      };
+      const scene = async (name: string, files: File[]) => {
+        crumb(`照片加影片：${name}`); (window as any).__abaiQAFiles = () => files; enterTool(TOOL_ENTRY.collage)();
+        const nVid = files.filter(f => /video|mp4/.test(f.type + f.name)).length;
+        await waitFor(() => document.querySelector('[data-creative-stage]') && !document.querySelector('[data-import-spinner]') && vids().length >= nVid && canvas() ? true : null, 40000, '拼圖打開'); await sleep(2500);
+        /* 點空白處：取消選取，兩指才是縮放整張 */
+        const st = document.querySelector<HTMLElement>('[data-creative-stage]')!.getBoundingClientRect(); const cx = st.left + st.width / 2, cy = st.top + st.height / 2;
+        const blank = async () => { pe('pointerdown', 71, cx, st.top + 3); await nextFrame(); pe('pointerup', 71, cx, st.top + 3); await sleep(500); };
+        await blank(); note(`照片加影片 ${name}：原生照片層 ${layerOn() ? '開' : `關（${g.__abaiLayerWhy ?? ''}）`}`);
+        await watch(`${name} 只播放`, async () => { await sleep(3000); });
+        const pinch = async (a: number, b: number, n: number) => { pe('pointerdown', 71, cx - a, cy); await nextFrame(); pe('pointerdown', 72, cx + a, cy); await nextFrame();
+          for (let i = 1; i <= n; i++) { const d = a + (b - a) * i / n; pe('pointermove', 71, cx - d, cy); pe('pointermove', 72, cx + d, cy); await nextFrame(); }
+          pe('pointerup', 72, cx + b, cy); pe('pointerup', 71, cx - b, cy); };
+        const k0 = +(g.__abaiViewT?.()?.k ?? 1); await watch(`${name} 放大`, () => pinch(50, 150, 40), 500); const k1 = +(g.__abaiViewT?.()?.k ?? 1);
+        judge(k1 > k0 * 1.5, `${name}：真的放大了（${k0.toFixed(2)} → ${k1.toFixed(2)} 倍）`);
+        await watch(`${name} 縮小`, () => pinch(150, 40, 40), 500); await sleep(600);
+        /* 拖影片：點到它（選取框出現）再拖。影片物件放在畫面上的哪裡不固定，找幾個位置 */
+        await blank(); const box = canvas()!.getBoundingClientRect(); let moved = false;
+        for (const [fx, fy] of [[.5, .5], [.4, .6], [.6, .4], [.3, .3], [.7, .7]]) { const x = box.left + box.width * fx, y = box.top + box.height * fy; pe('pointerdown', 71, x, y); await nextFrame(); pe('pointerup', 71, x, y); await sleep(400);
+          if (!document.querySelector('button[title="刪除"]')) continue; moved = true;
+          await watch(`${name} 拖動`, async () => { pe('pointerdown', 71, x, y); await nextFrame(); for (let i = 1; i <= 60; i++) { pe('pointermove', 71, x + Math.sin(i / 8) * 60, y + Math.cos(i / 8) * 40 - 40); await nextFrame(); } pe('pointerup', 71, x, y); }); break; }
+        if (!moved) out.push(`（${name}：點不到物件，拖動沒測到）`);
+        note(`照片加影片 ${name}：${await phoneHealth()}`);
+      };
+      const press = async (label: string) => {
+        delete (window as any).__abaiQAFiles; const b = findButton(TOOL_ENTRY.collage); if (!b) { judge(false, `${label}：找不到工具`); return; }
+        const t = performance.now(); click(b); let host = 0, up = 0;
+        while (performance.now() - t < 5000) { await nextFrame(); const s = document.querySelector<HTMLElement>('[data-gallery-sheet]'); if (!s) continue; host ||= performance.now() - t; if (s.getBoundingClientRect().top < innerHeight * .9) { up = performance.now() - t; break; } }
+        judge(!!up && up < 250, `${label}：點下去 ${host ? host.toFixed(0) : '？'}ms 相簿建好、${up ? up.toFixed(0) : '超過 5000'}ms 開始滑出來`);
+      };
+      const shut = async () => { const s = document.querySelector<HTMLElement>('[data-gallery-sheet]'); if (!s) return; const c = [...s.querySelectorAll<HTMLElement>('button')].find(x => /返回|取消|關閉|close/i.test((x.getAttribute('aria-label') || '') + (x.textContent || ''))); if (c) click(c); await waitFor(() => !document.querySelector('[data-gallery-sheet]') ? true : null, 5000, '相簿關上').catch(() => null); await sleep(400); };
+      try {
+        const clips = await soundClips(2, 60), pics = await photos(2, { w: 3024, h: 4032 });
+        await scene('照片當底', [...pics, ...clips]); await backHome(); await sleep(400);
+        if (!dry) { await press('離開創意拼圖後馬上點工具'); await shut(); }
+        await scene('影片當底', [clips[0], pics[0], clips[1]]); await backHome(); await sleep(1500);
+        if (!dry) { await press('再點一次'); await sleep(900); const sc = document.querySelector<HTMLElement>('[data-gallery-sheet] .abg-scroll');
+          if (sc) { for (let i = 0; i < 45; i++) { sc.scrollTop += 700; await sleep(110); } note(`照片加影片 相簿往下滑了 ${Math.round(sc.scrollTop)} 點`); }
+          await shut(); await press('相簿往下滑過很多張之後再點'); await shut(); }
+      } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); }
+      finally { await quiet(false); await shut().catch(() => null); await backHome(); await sleep(800); }
       return { ok, detail: out.join('；') };
     } },
     /* 只量、不判過不過：三支影片一起播時，手機上哪一種拿影格的方法最快（決定下一步怎麼改） */

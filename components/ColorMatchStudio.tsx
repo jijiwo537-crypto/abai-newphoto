@@ -769,14 +769,18 @@ export const ColorMatchStudio: React.FC<Props> = ({
     if (embedded || !referenceSrc || !imageSrc) return;
     /* 剛打開的第一輪是預設值或剛還原的值，不算使用者的編輯 */
     if (!matchDraftArmed.current) { matchDraftArmed.current = true; if (!initialState) return; }
-    const t = window.setTimeout(() => {
+    let t = 0;
+    const save = () => {
+      /* 12/25：手還在拖強度就先不存（第一次要連整張照片一起寫，會跟滑桿搶資源），停下來再存 */
+      if (liveStrengthRef.current.pending) { t = window.setTimeout(save, 400); return; }
       try {
         const first = matchDraftSrcRef.current !== imageSrc;
         matchDraftSrcRef.current = imageSrc;
         /* 沒真的寫進去（暫停重試中、空間不足、資料庫失敗）：下一次要再帶照片，不能只存參數 */
         void saveDraft('match', first ? imageSrc : null, { picked, strength, referenceSrc }).then(ok => { if (!ok) matchDraftSrcRef.current = null; }, () => { matchDraftSrcRef.current = null; });
       } catch { matchDraftSrcRef.current = null; }
-    }, 1000);
+    };
+    t = window.setTimeout(save, 1000);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [picked, strength, referenceSrc, imageSrc, embedded]);

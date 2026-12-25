@@ -6289,7 +6289,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const gColourOnly = !gfx || (NATIVE_LAYER_GLOBAL && lutOk && (colourOnlyFx(gfx) || (NATIVE_LAYER_SPATIAL && (!!split?.spatial || !!whole))));
       /* P4：創意拼圖也可以（不是簡易拼圖時）：圖案、遮罩圖、文字／圖形都是疊在上面（或畫在別張畫布再貼回），照樣網頁畫；
          會「取樣底下畫面」的背景遮罩（毛玻璃、馬賽克…）、底是影片、四周包圍、無縫照舊整張網頁畫 */
-      const creativeOk = !simple && !isVideoEl(imageState?.img) && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));
+      /* 12/25 第五十八輪（使用者：放了影片之後，縮放時每個東西都錯位、播放一格一格、拖動縮放很卡）：畫面上只要有影片就整張由網頁畫。
+         影片每一格都在換，「網頁那層拍成一張圖交給原生、整段縮放由原生一起移」永遠等不到靜止，照片（原生）和影片、文字（網頁）就各走各的；
+         而且影片每換一格，照片那邊也要跟著重送一次。整張同一塊畫布，縮放只動鏡頭 → 不可能錯位（影片當底本來就是這樣） */
+      const creativeOk = !simple && !isVideoEl(imageState?.img) && !objectsRef.current.some(o => isVideoEl(o.img) || (o.type === 'shape' && isBackdropMask(o.kind)));
       /* 12/21 第十九輪：創意拼圖也整張由原生畫 —— 底色、墊在遮罩底下的照片、中間的照片都在原生那一層，網頁這層透明、
          只畫遮罩、圖案、貼圖、文字。沒有「網頁挖洞、等原生補照片」這回事：不會閃黑、沒有縫、手勢中也不用換人畫照片。
          開關 abaiCreativeSolo = '0' 退回第十八輪的做法。
@@ -6299,7 +6302,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || ((!gfx || soloAble) && !!splitPhotoOptics(p.fx as PhotoFx)));
       /* 給專業測試：原生層沒接手時是哪個條件擋下（12/7 實機：原生模式放大＋整體柔光拖單張仍一格 191ms） */
       if (!layerOk) (globalThis as any).__abaiLayerWhy = [!gColourOnly && `整體設定不是純顏色${gfx ? `（${Object.keys(gfx).filter(k => !!(gfx as any)[k]).join(',')}；空間=${!!split?.spatial}、開關=${NATIVE_LAYER_SPATIAL}、色表=${lutOk}）` : ''}`,
-        !(simpleOk || creativeOk) && (simple ? '簡易拼圖但有圖案／遮罩／物件' : '創意拼圖有底片影片或背景遮罩'), !region && '沒有照片區', !nativeCollageLayerWanted() && '開關沒開',
+        !(simpleOk || creativeOk) && (simple ? '簡易拼圖但有圖案／遮罩／物件' : '創意拼圖有影片或背景遮罩'), !region && '沒有照片區', !nativeCollageLayerWanted() && '開關沒開',
         !!region?.seamless && !NATIVE_LAYER_SEAM && '無縫', layout === AROUND && !creativeSolo && '四周包圍',
         region && !region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || ((!gfx || soloAble) && !!splitPhotoOptics(p.fx as PhotoFx))) && `有照片特效原生不支援（${region.photos.filter(p => p.fx && hasPhotoFx(p.fx as PhotoFx) && !supportsSceneColour(p.fx as PhotoFx) && !((!gfx || soloAble) && splitPhotoOptics(p.fx as PhotoFx))).map(p => Object.entries(p.fx as Record<string, unknown>).filter(([, v]) => !!v).map(([k, v]) => `${k}=${typeof v === 'number' ? Math.round(v) : String(v).slice(0, 12)}`).join(',')).join('／').slice(0, 300)}）`].filter(Boolean).join('、');
       else (globalThis as any).__abaiLayerWhy = '';

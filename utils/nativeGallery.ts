@@ -84,9 +84,14 @@ const decodeThumb = (id: string, url: string) => {
   im.src = url;
   void im.decode().then(() => {
     decodedThumbs.set(id, im);
-    while (decodedThumbs.size > 240) { const k = decodedThumbs.keys().next().value; if (k === undefined) break; decodedThumbs.delete(k); }
+    /* 12/25：每種相簿的第一屏不能丟。以前單純丟最舊的 —— 最舊的正好是第一屏，相簿往下滑過一次，
+       之後每次點工具都等不到「第一屏備妥」，空等滿 0.6 秒才滑出來（使用者：點工具很慢才開啟相簿） */
+    if (decodedThumbs.size > 240) { const keep = new Set<string>(); firstPages.forEach(p => p.items.slice(0, FIRST_SCREEN).forEach(a => keep.add(a.id)));
+      for (const k of [...decodedThumbs.keys()]) { if (decodedThumbs.size <= 240) break; if (!keep.has(k)) decodedThumbs.delete(k); } }
   }).catch(() => { /* 解不出來就照原本淡入 */ });
 };
+/** 相簿一打開看得到的張數 */
+export const FIRST_SCREEN = 18;
 export const isThumbDecoded = (id: string) => decodedThumbs.has(id);
 
 /* 「最近項目」第一頁的清單（依篩選分開記）：預熱或上一次打開時拿到的，下次打開先用它畫，不用等 */
@@ -144,7 +149,7 @@ async function flush() {
 
 /** 相簿一打開就先把第一頁的縮圖要好（不等格子出現在畫面上） */
 export function prefetchThumbs(ids: string[]) {
-  for (const id of ids) if (!thumbUrl.has(id) && !waiting.has(id)) { waiting.set(id, []); queued.push(id); }
+  for (const id of ids) { const url = thumbUrl.get(id); if (url) decodeThumb(id, url); else if (!waiting.has(id)) { waiting.set(id, []); queued.push(id); } }   // 網址有、解碼好的被丟掉了：重新解碼（以前跳過，永遠備不妥）
   if (queued.length && !timer) timer = setTimeout(flush, 0);
 }
 

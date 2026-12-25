@@ -14,7 +14,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
   type GalleryFilter, type LibraryAlbum, type LibraryAsset, type LibraryStatus, type PhotoLibraryApi,
   cachedThumb, exportAssets, prefetchThumbs, requestThumb, setThumbSource,
-  isThumbDecoded, cachedFirstPage, rememberFirstPage, bigThumb, rawHeroThumb, rawAssetIds,
+  isThumbDecoded, cachedFirstPage, rememberFirstPage, FIRST_SCREEN, bigThumb, rawHeroThumb, rawAssetIds,
 } from '../utils/nativeGallery';
 import { haptic } from '../utils/haptics';
 import { ImportSpinner } from './BusySpinner';
@@ -255,16 +255,17 @@ export const NativeGallery: React.FC<{
   }, [closing, onClose]);
 
   useLayoutEffect(() => { setThumbSource(api); }, [api]);
-  /* 滑上來之前先等第一屏的縮圖都準備好（預熱過的話幾乎是立刻），最多等 0.6 秒 ——
+  /* 滑上來之前先等第一屏的縮圖都準備好（預熱過的話幾乎是立刻），最多等 0.1 秒（點了就要有反應；超過就先滑上來、縮圖淡入）——
      使用者看到的相簿一出來就是完整的，不是一片灰再一格一格出現 */
   useLayoutEffect(() => {
     const t0 = performance.now();
     let r = 0;
+    prefetchThumbs(itemsRef.current.slice(0, FIRST_SCREEN).map(a => a.id));
     const tick = () => {
       if (closedRef.current) return;
-      const first = itemsRef.current.slice(0, 18);
+      const first = itemsRef.current.slice(0, FIRST_SCREEN);
       const ready = first.length > 0 && first.every(a => isThumbDecoded(a.id));
-      if (ready || performance.now() - t0 > 600) { setShown(true); return; }
+      if (ready || performance.now() - t0 > 100) { setShown(true); return; }
       r = requestAnimationFrame(tick);
     };
     r = requestAnimationFrame(tick);
