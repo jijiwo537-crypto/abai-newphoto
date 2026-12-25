@@ -68,6 +68,18 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         guard ask > (effectShown[slot] ?? 0), cells.contains(where: { $0.path == path && $0.optics != nil }) else { return false }
         effectShown[slot] = ask; return true
     }
+    /* 換成另一種特效、新的還在算的那幾格：先沿用這張照片上一種特效的樣子，都沒有就先畫沒有特效的照片。
+       以前是整張不畫 → 露出底下，第一次套特效會閃一下（實機量到比拉滿還強 10 倍的跳動）。每張照片只留最近一種 */
+    private func keepOptics(_ kind: String, _ path: String, _ im: [(image: CIImage, strength: Float, mix: Bool)]) {
+        let used = Set(cells.filter { $0.path == path && $0.optics != nil }.map(Self.opticsKind))
+        for k in lastOpticsByPath.keys where k != kind && k.hasPrefix(path + "|") && !used.contains(k) { lastOpticsByPath[k] = nil }
+        lastOpticsByPath[kind] = im; lastFxByPath[path] = nil
+    }
+    private func keepFx(_ path: String, _ im: CIImage) {
+        for k in lastOpticsByPath.keys where k.hasPrefix(path + "|") { lastOpticsByPath[k] = nil }
+        lastFxByPath[path] = im
+    }
+    private func heldOptics(_ path: String) -> [(image: CIImage, strength: Float, mix: Bool)]? { lastOpticsByPath.first { $0.key.hasPrefix(path + "|") }?.value }
     private func wantsEffect(_ key: String) -> Bool {
         wantedEffectLock.lock()
         defer { wantedEffectLock.unlock() }
@@ -97,7 +109,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 if let im = images, !im.isEmpty {
                     if self.photoOptics.count > 12 { self.photoOptics = self.photoOptics.filter { self.wantsEffect($0.key) } }   // 還在用的留著，不然別張照片會重算
                     self.photoOptics[key] = im; self.contentRev += 1
-                    if self.takesOver(kind, path: path, ask: ask) { self.lastOpticsByPath[kind] = im }
+                    if self.takesOver(kind, path: path, ask: ask) { self.keepOptics(kind, path, im) }
                     self.setNeedsDisplay()
                 }
             }
@@ -129,8 +141,9 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
         guard e.width > 0, e.height > 0, cap > 0 else { return nil }
         let k = min(1, CGFloat(cap) / max(e.width, e.height))
         let w = max(1, Int((e.width * k).rounded())), h = max(1, Int((e.height * k).rounded()))
-        let small = source.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
-            .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
+        /* 邊緣先延伸再縮（跟 buildLevel 一樣）：直接縮最外一圈會變半透明 */
+        let at0 = source.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+        let small = k < 1 ? at0.clampedToExtent().applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1]) : at0
         var px = [UInt8](repeating: 0, count: w * h * 4)
         px.withUnsafeMutableBytes { ctx.render(small, toBitmap: $0.baseAddress!, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: ABAIImageCore.sRGB) }
         let fxe = ABAIFx.shared
@@ -198,7 +211,7 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
                 if self.photoFx.count > 2 { self.photoFx = self.photoFx.filter { self.wantsEffect($0.key) } }
                 if (self.photoFx[key]?.cap ?? 0) < cap { self.photoFx[key] = (im, cap) }
                 self.contentRev += 1
-                if self.takesOver(path, path: path, ask: ask) { self.lastFxByPath[path] = im }
+                if self.takesOver(path, path: path, ask: ask) { self.keepFx(path, im) }
                 self.setNeedsDisplay()
             }
         }
@@ -217,9 +230,9 @@ final class ABAICollageLayerView: MTKView, MTKViewDelegate {
             }
             /* 特效關掉的照片：上一張特效圖不留（再打開時從很弱的強度開始，不能先閃出關掉前那張） */
             if !lastFxByPath.isEmpty || !lastOpticsByPath.isEmpty {
-                let on = Set(cells.filter { $0.optics != nil }.map(\.path)), kinds = Set(cells.filter { $0.optics != nil }.map(Self.opticsKind))
+                let on = Set(cells.filter { $0.optics != nil }.map(\.path))
                 if lastFxByPath.contains(where: { !on.contains($0.key) }) { lastFxByPath = lastFxByPath.filter { on.contains($0.key) } }
-                if lastOpticsByPath.contains(where: { !kinds.contains($0.key) }) { lastOpticsByPath = lastOpticsByPath.filter { kinds.contains($0.key) } }
+                if !lastOpticsByPath.isEmpty { lastOpticsByPath = lastOpticsByPath.filter { l in on.contains { l.key.hasPrefix($0 + "|") } } }
             }
             setNeedsDisplay()
         }
@@ -1269,12 +1282,18 @@ final class FilmBox { var cg: CGImage? }
             }
             /* 12/8：照片多解了一倍，平常是縮小著畫：縮到 0.75 以下要高品質縮小（直接線性縮細紋會閃）。
                先找金字塔裡「剛好比畫面大一點」的那一階（見 pickLevel），從它線性縮；做不了（超過記憶體上限）才每格 Lanczos */
-            if let o = c.optics, Self.isGeneralFx(o), let key = c.opticsKey {
-                let want = min(d.side, max(1024, Int((max(c.place.width, c.place.height) * k).rounded(.up))))
+            let general = c.optics.map(Self.isGeneralFx) ?? false
+            if let o = c.optics, general || (!Self.isPointFx(o) && photoOptics[c.opticsKey ?? ""] == nil && lastOpticsByPath[Self.opticsKind(c)] == nil && lastFxByPath[c.path] != nil), let key = c.opticsKey {
+                /* 特效照片的大小跟沒有特效時畫的那一階（pickLevel）一樣：以前另外縮一個大小，一碰到特效整張照片的清晰度就變一次，
+                   滑桿 1 看起來像已經套了一半（實機：色差 60%、VHS 49%） */
+                let full = max(e.width, e.height), z = max(sx, sy)
+                let want = z < 0.75 ? Int((full * pow(0.5.squareRoot(), max(1, (log(z) / log(0.5.squareRoot())).rounded(.down)))).rounded(.down)) : Int(full)
                 let hit = photoFx[key]
-                if (c.glow || ownCurrent) && (hit == nil || want > Int(Double(hit!.cap) * 1.25)) { ensurePhotoFx(key, c.path, o, source: src, cap: want) }
+                if general, (c.glow || ownCurrent) && (hit == nil || want > Int(Double(hit!.cap) * 1.25)) { ensurePhotoFx(key, c.path, o, source: src, cap: want) }
+                else if !general, c.glow || ownCurrent { ensurePhotoOptics(c, source: src) }
                 if hit == nil { ready = false }
-                guard var fxImg = hit?.image ?? lastFxByPath[c.path], fxImg.extent.width > 0, fxImg.extent.height > 0 else { ready = false; missFx += 1; continue }
+                if let h = hit, lastFxByPath[c.path] !== h.image { keepFx(c.path, h.image) }
+                if var fxImg = hit?.image ?? lastFxByPath[c.path], fxImg.extent.width > 0, fxImg.extent.height > 0 {
                 for cube in after { fxImg = ABAIImageCore.apply(cube: cube, to: fxImg) }
                 let fe = fxImg.extent
                 let placed = fxImg.transformed(by: CGAffineTransform(translationX: -fe.minX, y: -fe.minY)).clampedToExtent().samplingLinear()
@@ -1300,6 +1319,8 @@ final class FilmBox { var cg: CGImage? }
                     placedCells.append((c.dim && sp == nil && se == nil ? Self.dimmed(placed) : placed, clip, c.part))
                 }
                 continue
+                }
+                Self.dbgInc("fxWait")   // 沒有上一份可以沿用：往下照沒有特效的畫
             }
             let base = src.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
             let smax = max(sx, sy)
@@ -1347,22 +1368,25 @@ final class FilmBox { var cg: CGImage? }
                                                            width: pr.maxX.rounded(.up) - pr.minX.rounded(.down), height: pr.maxY.rounded(.up) - pr.minY.rounded(.down)))
             /* 照片自己的特效：光暈層放到整張照片在畫面上的位置，跟照片合成（算好之前這格先不算畫好） */
             if let o = c.optics, Self.isPointFx(o) {
+                if lastFxByPath[c.path] != nil { lastFxByPath[c.path] = nil }   // 換成逐點算的特效：上一種的樣子不用再留
                 /* 12/8 深夜：漏光、噪點＋暗角不用光暈層，直接在螢幕解析度逐點算（公式只看照片裡的相對位置，跟網頁一樣） */
                 guard let fxImg = Self.applyPointFx(img, o,   // 不再裁回小數邊界：邊上那排會變半透明，兩張照片之間露出一條底色
                                                     photo: CGRect(x: px, y: py, width: c.place.width * k, height: c.place.height * k)) else { ready = false; missFx += 1; continue }
                 img = fxImg
             } else if c.optics != nil, let key = c.opticsKey {
-                var hitLayers = photoOptics[key]
-                if hitLayers == nil {
-                    if c.glow || ownCurrent { ensurePhotoOptics(c, source: src) }
+                var hitLayers = general ? nil : photoOptics[key]
+                if let h = hitLayers { if lastFxByPath[c.path] != nil || lastOpticsByPath[Self.opticsKind(c)] == nil { keepOptics(Self.opticsKind(c), c.path, h) } }
+                else {
+                    if !general, c.glow || ownCurrent { ensurePhotoOptics(c, source: src) }
                     ready = false
-                    hitLayers = lastOpticsByPath[Self.opticsKind(c)]   // 新的光暈層還沒算好：先沿用這張上一份（不畫＝照片變黑）
+                    hitLayers = lastOpticsByPath[Self.opticsKind(c)] ?? heldOptics(c.path)   // 新的光暈層還沒算好：先沿用這張上一份
                     if hitLayers != nil { Self.dbgInc("opticsStale") }
                 }
-                guard let layers = hitLayers else { missFx += 1; continue }
-                let place = Spatial(key: key, layers: layers, scene: c.place)
-                guard let fxImg = Self.applyOptics(img, place, k: k, height: ds.height) else { ready = false; missFx += 1; continue }
-                img = fxImg
+                if let layers = hitLayers {
+                    let place = Spatial(key: key, layers: layers, scene: c.place)
+                    guard let fxImg = Self.applyOptics(img, place, k: k, height: ds.height) else { ready = false; missFx += 1; continue }
+                    img = fxImg
+                } else { Self.dbgInc("fxWait") }
             }
             for cube in after { img = ABAIImageCore.apply(cube: cube, to: img) }
             if let sm = c.seam, var a = seamAcc {

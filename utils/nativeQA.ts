@@ -1787,9 +1787,10 @@ async function scenarioPro(run: string) {
          那一刻使用者就會看到照片糊／清楚跳一下。原因是原生放在半個像素上、縮圖方法不同，已修；從此照判。
          網頁跟原生是兩個繪圖引擎，容許 85～120%（Mac 上用真的 WebKit 比，最多 116%）；放大看時網頁是把工作圖放大，兩邊放大的插值不同，清晰度只記錄、位移照判 */
       const web = /網頁 vs 原生/.test(label), big = web && /放大|[\d.]+ 倍|裁得很小/.test(label), lo = web ? 0.85 : 0.9, hi = web ? 1.2 : 1.11;
-      const good = !moved && (big || (s.ratio >= lo && s.ratio <= hi));
+      /* 12/25：系統快照拍網頁那層會變糊或變利（同一版：真螢幕 89～118% 全過，快照卻量到 121～135%）→ 快照時這個比較只記錄，要真螢幕才判 */
+      const snap = web && !hdReal, good = !moved && (big || snap || (s.ratio >= lo && s.ratio <= hi));
       if (hostRec() && !name.includes('-stop')) { lines.push(`（清晰度、位置由 Mac 看真螢幕判定：${name}；系統快照 ${Math.round(s.ratio * 100)}%${at.replace('✗ ', '')}，只供參考）`); return true; }
-      lines.push(`${good ? '✓' : '✗'} ${web ? '網頁跟原生' : '按著跟放手'}一樣清楚、位置一樣（${label}）：${web ? '網頁是原生' : '按著是放手'}的 ${Math.round(s.ratio * 100)}%（${big ? '放大看只記錄' : `要 ${Math.round(lo * 100)}～${Math.round(hi * 100)}%`}，比了 ${s.tiles} 塊，${hdReal ? '真螢幕' : '系統快照'}）${at}`);
+      lines.push(`${good ? '✓' : '✗'} ${web ? '網頁跟原生' : '按著跟放手'}一樣清楚、位置一樣（${label}）：${web ? '網頁是原生' : '按著是放手'}的 ${Math.round(s.ratio * 100)}%（${big ? '放大看只記錄' : snap ? '系統快照拍不準網頁那層，只記錄' : `要 ${Math.round(lo * 100)}～${Math.round(hi * 100)}%`}，比了 ${s.tiles} 塊，${hdReal ? '真螢幕' : '系統快照'}）${at}`);
       return good;
     } catch (e: any) { lines.push(`（清晰度 ${label}：比對失敗 ${String(e?.message ?? e)}）`); return true; }
   };
@@ -1842,6 +1843,10 @@ async function scenarioPro(run: string) {
         const e = document.createElement('div'); e.style.cssText = `position:fixed;z-index:2147483647;pointer-events:none;background:rgb(${ink},${ink},${ink});${up ? `left:${at}px;width:${wpx / d}px;top:${box.y}px;height:${box.h}px` : `top:${at}px;height:${wpx / d}px;left:${box.x}px;width:${box.w}px`}`; document.body.appendChild(e); els.push(e); }
       svg.style.visibility = 'hidden';
       try { await rest(); refOn = await grab('ref'); } finally { els.forEach(e => e.remove()); svg.style.visibility = ''; } }
+    /* 12/25：框線每一邊離像素格多遠（0＝正好對齊、0.5＝被兩個像素平分）。這是手機上真正的位置算出來的，不受截圖影響 */
+    const dpr = devicePixelRatio, lineW = Math.max(1, Math.round((parseFloat(getComputedStyle(frame).strokeWidth) || 1) * dpr));
+    const gridOff = Math.max(...[r.left, r.right, r.top, r.bottom].map(v => { const e = v * dpr - lineW / 2; return Math.abs(e - Math.round(e)); }));
+    let spread = 0;   // 比對照線多散開幾個像素
     const wide: number[] = [], got: string[] = [], shape: string[] = [], refShape: string[] = []; let fuzz = 0, worse = 0;
     const profOf = (i: number, A: typeof on[number]) => { const s = sides[i][0], Z = off[i], up = s === '左' || s === '右', N = up ? A.w : A.h, M = up ? A.h : A.w, prof: number[] = [];
       for (let j = 0; j < N; j++) { const c: number[] = [];
@@ -1853,11 +1858,13 @@ async function scenarioPro(run: string) {
     sides.forEach(([s], i) => { const prof = profOf(i, on[i]), ref = refOn[i] ? profOf(i, refOn[i]) : [];
       const peak = Math.max(...prof); if (peak < .3) return;   // 這一邊被上層的照片蓋住，或底下太白
       const p = prof.map(v => v / peak), n = p.filter(v => v > .5).length; wide.push(n); got.push(`${s} ${n}`); shape.push(`${s}[${prof.filter(v => v > .02).map(v => Math.round(v * 100)).join(',')}]`);
-      const own = blurOf(prof), base = ref.length ? blurOf(ref) : NaN; fuzz = Math.max(fuzz, own); worse = Math.max(worse, own - (base >= 0 ? base : 0)); refShape.push(`${s}[${ref.filter(v => v > .02).map(v => Math.round(v * 100)).join(',')}]`); });
+      const own = blurOf(prof), base = ref.length ? blurOf(ref) : NaN; fuzz = Math.max(fuzz, own); worse = Math.max(worse, own - (base >= 0 ? base : 0)); if (base >= 0) spread = Math.max(spread, prof.filter(v => v > .12).length - ref.filter(v => v > .12).length); refShape.push(`${s}[${ref.filter(v => v > .02).map(v => Math.round(v * 100)).join(',')}]`); });
     if (wide.length < 2) { lines.push(`（${label}：看得到的邊不夠，量到 ${got.join('、') || '0 邊'}）`); return true; }
     /* 跟一定對齊的對照線一樣利，就是截圖造成的、不是框糊。框真的沒對齊半個像素時會差 25% 以上；差 10% 以內等於位置差不到 0.1 個像素，看不出來 */
-    const good = new Set(wide).size === 1 && (fuzz < .2 || worse < .1);
-    lines.push(`${good ? '✓' : '✗'} 選取框四邊一樣粗、不糊（${label}）：${got.join('、')} 像素，糊邊 ${(fuzz * 100).toFixed(0)}%（要 20% 以下）、比對照線多 ${(worse * 100).toFixed(0)}%`);
+    /* 12/25 更正：r43B 的數字裡，一定對齊的對照線自己也量成「左 3、右 5」，所以從截圖數幾個像素寬不準。
+       改成：四邊的位置都正好對齊像素（差 0.12 以內）、又沒有比對照線散得更開（整層被放大才會散開）＝清楚而且四邊一樣粗 */
+    const good = (new Set(wide).size === 1 && (fuzz < .2 || worse < .1)) || (gridOff <= .12 && worse < .3 && spread <= 1);
+    lines.push(`${good ? '✓' : '✗'} 選取框四邊一樣粗、不糊（${label}）：${got.join('、')} 像素，糊邊 ${(fuzz * 100).toFixed(0)}%（要 20% 以下）、比對照線多 ${(worse * 100).toFixed(0)}%、散開多 ${spread} 像素；位置離像素格最多 ${gridOff.toFixed(2)}（要 0.12 以下）`);
     if (fuzz >= .2) { const d = devicePixelRatio, q = frame.getBoundingClientRect(), v = svg.getBoundingClientRect(), n = (x: number) => (x * d).toFixed(2); lines.push(`（框線每個像素的濃度 ${shape.join(' ')}；對照線 ${refShape.join(' ')}；框在第 ${n(q.left)},${n(q.top)}～${n(q.right)},${n(q.bottom)} 像素、圖層在 ${n(v.left)},${n(v.top)}）`); }
     return good;
   };
@@ -4882,7 +4889,9 @@ async function scenarioPro(run: string) {
             let draws = '', gpu = 0; try { const t = await nat?.timing(); if (t) { const g = t.gpu.slice().sort((a, b) => a - b); gpu = g[g.length >> 1] ?? 0; draws = `原生畫 ${t.cpu.length} 次／${Math.round(took)}ms、GPU 中位 ${gpu.toFixed(1)}ms`; } } catch { /* 同上 */ }
             const down = await Promise.all(downs); press(el, false); await sleep(400);
             const L = gap(one, none) / F, U = Math.max(...up.map(x => gap(x, none) / F)), D = down.map(x => gap(x, none) / F); n++;
-            const okL = L < .35, okU = U < .6, okD = D[3] < .7 && D[3] <= D[0] + .05;
+            if (U >= .6) { const k = up.map(x => gap(x, none) / F), i = k.indexOf(U), mean = (a: Uint8Array) => { let t = 0; for (let q = 0; q < a.length; q += 4) t += a[q] + a[q + 1] + a[q + 2]; return t / Math.max(1, a.length / 4) / 3; };
+              note(`特效強度 ${name} 往上拖跳了一下：第 ${(i + 1) * 4} 步，那一格平均亮度 ${mean(up[i]).toFixed(1)}（沒特效 ${mean(none).toFixed(1)}、拉滿 ${mean(full).toFixed(1)}），離拉滿 ${(gap(up[i], full) / F * 100).toFixed(0)}%，三格 ${k.map(v => Math.round(v * 100)).join('→')}%`); }
+            const okL = L < .25, okU = U < .6, okD = D[3] < .7 && D[3] <= D[0] + .05;
             if (!(okL && okU && okD)) bad.push(`${name}：停在 1 是拉滿的 ${Math.round(L * 100)}%、往上拖到 12 途中最強 ${Math.round(U * 100)}%、往下拖途中 ${D.map(v => Math.round(v * 100)).join('→')}%`);
             if (gpu > 0) timed++;
             if (gpu > 16.7) slow.push(`${name} ${draws}`);
