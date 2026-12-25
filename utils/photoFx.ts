@@ -835,7 +835,12 @@ const IDENTITY_CURVE_LUTS = {
    拼圖「全部照片」一起調的時候，每一種不同的調整每一格都要烤一張色彩表（一張約 6 毫秒），
    幾張照片各有自己的調整時，主執行緒一格要烤好幾張 —— 就是卡頓。改成先丟給幾個背景執行緒
    同時烤（結果跟主執行緒烤的逐位元一樣），烤好放進同一個快取，畫的時候直接拿。 */
-let bakeWorkers: Worker[] | null = null, bakeBroken = false, bakeRR = 0, bakeId = 0;
+let bakeWorkers: Worker[] | null = null, bakeBroken = false, bakeId = 0;
+/** 每個執行緒手上還有幾顆沒烤完 */
+let bakeLoad = new Map<Worker, number>();
+/** 派給手上最少的那個。以前是輪流派：每顆花的時間不一樣，會派給還在忙的、旁邊的卻閒著（第六十二輪手機：HSL 拖 39 步只更新 27 次） */
+const leastBusy = (pool: Worker[]): Worker => pool.reduce((a, b) => (bakeLoad.get(b) ?? 0) < (bakeLoad.get(a) ?? 0) ? b : a);
+const giveBake = (w: Worker, msg: object): void => { w.postMessage(msg); bakeLoad.set(w, (bakeLoad.get(w) ?? 0) + 1); };
 const bakeWaiting = new Map<number, (tex: Uint8Array | null) => void>();
 const bakeInFlight = new Map<string, Promise<void>>();
 function colourBakePool(): Worker[] | null {
@@ -849,14 +854,14 @@ function colourBakePool(): Worker[] | null {
   const dither = copyPixelDither();
   for (const w of bakeWorkers) {
     w.postMessage({ dither });
-    w.onmessage = (e: MessageEvent) => { const cb = bakeWaiting.get(e.data.id); bakeWaiting.delete(e.data.id); cb?.(e.data.tex ?? null); };
+    w.onmessage = (e: MessageEvent) => { bakeLoad.set(w, Math.max(0, (bakeLoad.get(w) ?? 0) - 1)); const cb = bakeWaiting.get(e.data.id); bakeWaiting.delete(e.data.id); cb?.(e.data.tex ?? null); };
     w.onerror = () => { bakeBroken = true; for (const cb of bakeWaiting.values()) cb(null); bakeWaiting.clear(); };
   }
   return bakeWorkers;
 }
 /** 收掉背景烤色彩表的執行緒（離開拼圖時；閒著也佔記憶體） */
 export function releaseColourBakers(): void {
-  const p = bakeWorkers; bakeWorkers = null;
+  const p = bakeWorkers; bakeWorkers = null; bakeLoad = new Map();
   for (const cb of bakeWaiting.values()) cb(null);
   bakeWaiting.clear();
   p?.forEach(w => { try { w.terminate(); } catch { /* 已經收掉了 */ } });
@@ -872,7 +877,9 @@ export function warmColourBakers(): void {
       const id = -(++bakeId);
       const fx: any = { [keys[(i + wi) % keys.length]]: i % 2 ? 40 : -40, exposure: (i * 7) % 50 };
       bakeWaiting.set(id, () => {});
-      w.postMessage({ id, params: toParams(fx), film: null, filmSize: 0, curves: IDENTITY_CURVE_LUTS, reuseTonePermutations: i < 3 });
+      const params = toParams(fx);
+      if (i % 4 === 3) params.hsl = params.hsl.map((h, k) => k === (i + wi) % 8 ? { h: 10, s: i % 8 === 3 ? 30 : -30, l: 10 } : h);   // HSL 那段也要跑熱
+      giveBake(w, { id, params, film: null, filmSize: 0, curves: IDENTITY_CURVE_LUTS, reuseTonePermutations: i < 3 });
     }
   });
 }
@@ -906,7 +913,7 @@ export function prebakeColours(list: PhotoFx[], reuseTonePermutations = false): 
   for (const [key, job] of jobs) {
     let wait = bakeInFlight.get(key);
     if (!wait) {
-      const id = ++bakeId, worker = pool[bakeRR++ % pool.length];
+      const id = ++bakeId, worker = leastBusy(pool);
       wait = new Promise<void>(resolve => {
         const timer = setTimeout(() => { bakeWaiting.delete(id); resolve(); }, 2000);
         bakeWaiting.set(id, tex => {
@@ -914,7 +921,7 @@ export function prebakeColours(list: PhotoFx[], reuseTonePermutations = false): 
           if (tex) { colorBakeCache.set(key, tex); while (colorBakeCache.size > COLOR_BAKE_MAX) colorBakeCache.delete(colorBakeCache.keys().next().value!); }
           resolve();
         });
-        worker.postMessage({ id, params: job.p, film: job.film, filmSize: job.filmSize, curves: IDENTITY_CURVE_LUTS, reuseTonePermutations });
+        giveBake(worker, { id, params: job.p, film: job.film, filmSize: job.filmSize, curves: IDENTITY_CURVE_LUTS, reuseTonePermutations });
       }).finally(() => { bakeInFlight.delete(key); });
       bakeInFlight.set(key, wait);
     }
@@ -929,11 +936,11 @@ export function bakeEditorCubeAsync(params: EditorParams, film: Uint8ClampedArra
   curves: { rgb: Uint8Array; r: Uint8Array; g: Uint8Array; b: Uint8Array }): Promise<Uint8Array | null> | null {
   const pool = colourBakePool();
   if (!pool) return null;
-  const id = ++bakeId, worker = pool[bakeRR++ % pool.length];
+  const id = ++bakeId, worker = leastBusy(pool);
   return new Promise<Uint8Array | null>(resolve => {
     const timer = setTimeout(() => { bakeWaiting.delete(id); resolve(null); }, 1500);
     bakeWaiting.set(id, tex => { clearTimeout(timer); resolve(tex); });
-    try { worker.postMessage({ id, params, film, filmSize, curves }); } catch { clearTimeout(timer); bakeWaiting.delete(id); resolve(null); }
+    try { giveBake(worker, { id, params, film, filmSize, curves }); } catch { clearTimeout(timer); bakeWaiting.delete(id); resolve(null); }
   });
 }
 
@@ -945,10 +952,10 @@ export function bakePhotoFxLutAsync(fx?: PhotoFx): Promise<{ tex: Uint8Array; si
   if (!pool) return Promise.resolve(null);
   const p = toParams(fx), film = getLoadedLut(fx.lut), amt = (fx.lutAmount ?? 100) / 100;
   const one = (f: LutData | null) => new Promise<Uint8Array | null>(resolve => {
-    const id = ++bakeId, worker = pool[bakeRR++ % pool.length];
+    const id = ++bakeId, worker = leastBusy(pool);
     const timer = setTimeout(() => { bakeWaiting.delete(id); resolve(null); }, 3000);
     bakeWaiting.set(id, tex => { clearTimeout(timer); resolve(tex && tex.length === 33 * 33 * 33 * 4 ? tex : null); });
-    worker.postMessage({ id, params: p, film: f ? f.data : null, filmSize: f ? f.size : 0, curves: IDENTITY_CURVE_LUTS });
+    giveBake(worker, { id, params: p, film: f ? f.data : null, filmSize: f ? f.size : 0, curves: IDENTITY_CURVE_LUTS });
   });
   if (!film || amt >= 1) return one(film).then(t => t ? { tex: t, size: 33 } : null);
   return Promise.all([one(film), one(null)]).then(([a, b]) => {

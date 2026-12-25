@@ -50,9 +50,7 @@ const MOTION_CLEAR=.75;
    畫好要八、九格，所以密度掉到 0.9 倍就先開始（這時還看不出軟），畫好那一刻才整張換上；
    換上之後，底圖要真的有 1 倍才換回底圖，手指在門檻附近來回時才不會一直重畫 */
 const STRIP_EARLY=.9;
-/* 12/26 真螢幕：佈局放大剛停手那一刻只有 87% 清楚（底圖剩 0.89 倍，清楚那張還沒畫好）→ 放大中底圖剩 1.2 倍就先在背後準備；
-   換上之後底圖要有 1.3 倍才換回去（門檻附近來回不重畫）。只管「底圖換清楚那張」，縮小補畫照舊 */
-const BASE_EARLY=1.2,BASE_BACK=1.3;
+/* 12/26 第六十二輪試過底圖剩 1.2 倍就先準備清楚那張：手機真螢幕上停手前就換上了，剛停手照樣 87%（換上那張停手時密度約 1.2 倍，一樣軟），撤掉 */
 /** 清晰那張在手勢中補畫一次：密度最多多給 1.8 倍、最多這麼多像素（少一點，補的那一格才不頓） */
 const GESTURE_SHARP=1.8,ZOOM_PIXELS=4_200_000;
 /** 底圖四邊固定往外多畫的量（佈局單位）：縮到 0.33 倍仍有 2 個螢幕點，裁切線只需要半個 */
@@ -314,7 +312,7 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
       const canStrip=viewOnly&&!!fwd&&!editPresentation.current&&!liveDrag.current;
       /** 底圖還撐得住，但快不夠清楚了：先在背後把清晰那張畫起來。已經有清晰那張（或正在畫）就用到底圖真的有 1 倍 */
       const onScreen=bounds.right>vis.left&&bounds.left<vis.right&&bounds.bottom>vis.top&&bounds.top<vis.bottom;
-      const soon=canStrip&&onScreen&&baseSharp&&!aligned(bs)&&bs!.s<need*(painted||strips.current?BASE_BACK:BASE_EARLY)&&(!!painted||need*(bs!.m||1)>bs!.s);
+      const soon=canStrip&&onScreen&&baseSharp&&!aligned(bs)&&bs!.s<need*(painted||strips.current?1:STRIP_EARLY)&&(!!painted||need*(bs!.m||1)>bs!.s);
       if(viewOnly&&baseSharp&&!soon&&!editPresentation.current&&!liveDrag.current){detailOff();if(!restSharp(bs))settleLater();return;}
       if(viewOnly&&!baseValid)settleLater();
       const worldBox=(corners:number[][],m:DOMMatrix)=>{const q=corners.map(([x,y])=>({x:m.a*x+m.c*y+m.e,y:m.b*x+m.d*y+m.f}));
