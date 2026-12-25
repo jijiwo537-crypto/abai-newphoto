@@ -215,6 +215,15 @@ export async function hdrVideoCheck(url: string, say: (s: string) => void): Prom
     if (saved) { const at = [0, 7, 14, 21].flatMap(x => [3, 13, 23, 33].map(y => (y * 24 + x) * 4)), rgb = (a: Uint8ClampedArray) => at.map(i => `${a[i]},${a[i + 1]},${a[i + 2]}`).join(' '); say(`色點 播放 ${rgb(b)}`); say(`色點 存檔 ${rgb(saved)}`); }
     /* 差在哪一段：預覽檔本身（原生讀出來）對原檔，還是網頁播放時 */
     const l = loopOf(v), copy = l && saved ? await nativeFirstFrame(l.url) : null; if (copy && saved) { const ci = new Image(); ci.src = copy.url; await ci.decode(); const p = new Uint8ClampedArray(grid(ci)); say(`預覽檔本身對存檔差 ${gap(p, saved).toFixed(2)}、播放畫面對預覽檔差 ${gap(b, p).toFixed(2)}`); }
+    /* 12/26：手機忙、開播 0.6 秒後才第一次畫（趕不上跟第一格比）→ 顏色也要跟存檔一樣。第五十九輪就是這樣偏了 7 階 */
+    if (saved) { const w = await loadVideoEl(url);
+      try {
+        const t1 = performance.now(); while (performance.now() - t1 < 15000 && !(loopOf(w) && w.currentTime > .6)) await sleep(30);
+        videoFrame(w, 1100); const late = w.currentTime; await new Promise(r => requestAnimationFrame(r)); videoFrame(w, 1100);
+        w.pause(); await new Promise<void>(ok => { const go = () => { w.removeEventListener('seeked', go); ok(); }; w.addEventListener('seeked', go); setTimeout(go, 1500); setRawTime(w, 0); });
+        let e = new Uint8ClampedArray(grid(videoFrame(w, 1100))); for (let i = 0; i < 12; i++) { await sleep(80); const n = new Uint8ClampedArray(grid(videoFrame(w, 1100))); if (gap(n, e) === 0 && i > 2) break; e = n; }
+        add(late > .5 && gap(e, saved) < 2, `開播 ${late.toFixed(1)} 秒才第一次畫，顏色跟存檔差 ${gap(e, saved).toFixed(2)}（要 <2）`);
+      } finally { releaseVideoEl(w); } }
   } finally { releaseVideoEl(v); }
   return out;
 }

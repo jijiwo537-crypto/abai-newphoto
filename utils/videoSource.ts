@@ -17,7 +17,7 @@
 import { nativePathOf, nativeFileOf, nativePlugin, fileSrc } from './nativeBridge';
 import { isNative } from './isNative';
 import { get2dWide } from './colorSpace';
-import { closeVideoGl, drawVideoCell, guideVideo } from './videoFrameGL';
+import { closeVideoGl, drawVideoCell, guideVideo, markPreviewCopy } from './videoFrameGL';
 import { nativeFirstFrame } from './videoFirstFrame';
 import { offerPoster } from './videoPoster';
 import { bindLoop, dropLoop, loopOf, rawTime, takeLoop, videoSwap, type LoopFile } from './videoLoop';
@@ -155,7 +155,7 @@ export const loadVideoEl = (url: string): Promise<HTMLVideoElement> => {
   const making = takeLoop(url), hdr = first.then(f => f?.hdr ? 'hdr' as const : new Promise<never>(() => { /* 不是 HDR：等循環檔就好 */ }));
   return Promise.race([making, hdr]).then(async loop => {
     if (loop === 'hdr') return loadVideoFrom(fileSrc(path), still, undefined, { url, file: making }).catch(() => { dropLoop(url); return loadVideoFrom(url); });
-    if (loop) { try { return await loadVideoFrom(loop.url, still, loop); } catch { /* 改播原檔 */ } }
+    if (loop) { try { const el = await loadVideoFrom(loop.url, still, loop); markPreviewCopy(el, !!(await first)?.hdr); return el; } catch { /* 改播原檔 */ } }   // 同一支第二次載入：預覽檔已經在，直接播它
     dropLoop(url);
     return loadVideoFrom(fileSrc(path), still).catch(() => loadVideoFrom(url));
   });
@@ -172,7 +172,7 @@ const holdUntil = (el: HTMLVideoElement, url: string, file: Promise<LoopFile | n
     if (!later.has(el)) return;   // 等的時候就被收掉了（releaseVideoEl 已經還過循環檔）
     later.delete(el); videoSwap.delete(el);
     const original = el.src;
-    const start = (src: string, loop: LoopFile | null) => { if (loop) bindLoop(el, loop); el.autoplay = want; el.src = src; const s = sounds.get(el); if (s) { dropSound(el); openSound(el, s.key); } if (want) el.play().catch(() => {}); };
+    const start = (src: string, loop: LoopFile | null) => { markPreviewCopy(el, !!loop); if (loop) bindLoop(el, loop); el.autoplay = want; el.src = src; const s = sounds.get(el); if (s) { dropSound(el); openSound(el, s.key); } if (want) el.play().catch(() => {}); };
     if (l) { el.addEventListener('error', () => { if (loopOf(el) !== l) return; bindLoop(el, null); dropLoop(url); start(original, null); }, { once: true }); start(l.url, l); }
     else { dropLoop(url); start(original, null); }
     whenFirstFrame(el, live, 0);

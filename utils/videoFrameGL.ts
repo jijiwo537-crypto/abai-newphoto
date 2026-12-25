@@ -116,6 +116,14 @@ const byGuide = (k: Kit, el: HTMLVideoElement, want: Uint8ClampedArray, w: numbe
   videoPathLog.push(`${el.videoWidth}×${el.videoHeight}→${w}×${h} ${way === undefined ? '跟存檔第一格比不出來' : '用顯示卡、照存檔的顏色'}（${gaps.map((d, i) => `${['原樣', '換算', '反換算'][i]} ${d.toFixed(2)}`).join('、')}）`); return way;
 };
 
+/* HDR 影片播的是我們自己轉的預覽檔（BT.709），換算方式每一支都一樣。跟第一格比只有剛開始播的 0.25 秒內比得準，手機忙的時候第一次畫常常已經超過，
+   以前就退回去跟 2D 畫布比 —— 可是 2D 畫布對這種檔案本來就偏 8 階，整支影片就一直偏（第五十九輪實機，時好時壞）。
+   所以沒趕上時照「這支手機上次量到的」，還沒量過就用 BT.709 → sRGB（實機每次量到的都是這個） */
+const copies = new WeakSet<HTMLVideoElement>();
+let copyWay: 0 | 1 | 2 = 1;
+/** 這支影片現在播的是不是自己轉的預覽檔（退回播原檔要取消） */
+export const markPreviewCopy = (el: HTMLVideoElement, on: boolean) => { if (on) copies.add(el); else copies.delete(el); path.delete(el); };
+
 /** 把影片現在這一格畫滿 cell（呼叫端已經設好尺寸）。draw2d：原本的做法 */
 export const drawVideoCell = (el: HTMLVideoElement, cell: HTMLCanvasElement, g: CanvasRenderingContext2D, draw2d: () => void) => {
   const on = (globalThis as any).__abaiVideoGL ?? isNative();
@@ -124,6 +132,7 @@ export const drawVideoCell = (el: HTMLVideoElement, cell: HTMLCanvasElement, g: 
   if (!k) { draw2d(); return; }
   const guide = s.way === undefined ? guides.get(el) : undefined;
   if (guide && !el.seeking) { guides.delete(el); if (el.currentTime < .25) try { s.way = byGuide(k, el, guide, cell.width, cell.height); } catch { s.way = -1; } }
+  if (copies.has(el)) { if (s.way === undefined) { s.way = copyWay; videoPathLog.push(`${el.videoWidth}×${el.videoHeight}→${cell.width}×${cell.height} 用顯示卡、預覽檔固定換算 ${copyWay}（第 ${el.currentTime.toFixed(2)} 秒才第一次畫）`); } else if (guide && s.way >= 0) copyWay = s.way as 0 | 1 | 2; }
   if (s.way === undefined) { draw2d(); if (!el.paused && !el.seeking) try { decide(k, el, cell, s); } catch { s.way = -1; } return; }
   let ok = false; try { ok = paint(k, el, cell.width, cell.height, s.way); } catch { s.way = -1; }
   if (!ok) { draw2d(); return; }
