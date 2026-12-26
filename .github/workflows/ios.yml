@@ -57,6 +57,9 @@ jobs:
           VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
       - run: npx cap sync ios
+      # 這種機器沒有內建 Metal 編譯工具，要先裝，不然 .metal 檔編不過
+      - name: 安裝 Metal 編譯工具
+        run: xcodebuild -downloadComponent MetalToolchain
       - name: 編譯（模擬器）
         # 編譯失敗一定要讓這一步變紅：輸出先存檔，失敗時把所有錯誤列出來
         run: |
@@ -177,6 +180,9 @@ jobs:
           VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
       - run: npx cap sync ios
+      # 這種機器沒有內建 Metal 編譯工具，要先裝，不然 .metal 檔編不過
+      - name: 安裝 Metal 編譯工具
+        run: xcodebuild -downloadComponent MetalToolchain
       - name: 簽名、上傳 TestFlight
         env:
           TEAM: ${{ secrets.APPLE_TEAM_ID }}
