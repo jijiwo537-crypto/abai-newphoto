@@ -2647,9 +2647,8 @@ async function scenarioPro(run: string) {
           parts[parts.length - 1] += `；亮度 CPU 重算 ${lumOf((window as any).__abaiQaCpuPreview?.()).toFixed(1)}／預覽畫布 ${lumOf((window as any).__abaiQaPreview?.()).toFixed(1)}／螢幕 ${luma(pv.d).toFixed(1)}／成品 ${luma(a.r.d).toFixed(1)}`;
         }
         if (extra && '__abaiQADate' in extra) {   // 右下角（字的位置）：成品要明顯比畫面亮（字是光加上去的）
-          const corner = (d: Uint8ClampedArray) => { let s = 0, n = 0; for (let y = Math.floor(H * .86); y < H; y++) for (let x = Math.floor(640 * .7); x < 640; x++) { const i = (y * 640 + x) * 4; s += d[i]; n++; } return s / Math.max(1, n); };
-          const up = corner(a.r.d) - corner(pv.d), gd = up >= 2; if (!gd) ok = false;
-          parts[parts.length - 1] += `；${gd ? '✓' : '✗'} 右下角日期：成品比畫面亮 ${up.toFixed(1)}（要 ≥2）`;
+          const { dateMarks } = await import('./nativeQAVideoGrab'), m = dateMarks(a.r.d, pv.d, 640, H), gd = m.right >= 10 && m.right >= 3 * (m.left + 1); if (!gd) ok = false;
+          parts[parts.length - 1] += `；${gd ? '✓' : '✗'} 右下角日期：找到筆畫 ${m.right} 塊（要 ≥10，而且是左下角 ${m.left} 塊的 3 倍以上）`;
         }
         if (label.startsWith('柔光＋陰影 1') && pv && a.r) probeRef = { nat: a.r.d, pv: pv.d, H: Math.min(a.r.H, pv.H) };
         if (isProbe && pv && a.r) {

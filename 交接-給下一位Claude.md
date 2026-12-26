@@ -1294,4 +1294,6 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 原生第一格：略過沒有畫面的記號，讀不到改請系統給縮圖；等待上限 4 → 8 秒。
 - 載入動畫的字：影片用 `utils/importHint.ts` 的 `VIDEO_IMPORT_TEXT`（先放「影片準備中」，等使用者挑；四句的翻譯都在 `locales/copy.tsv`）。
 - 測項 `videoNoBlack`（電腦上：舊版黑 120 格 ✗、新版 0 格 ✓）、單元測試 `video-first-frame-guard`。運作紀錄會寫「影片 寬×高：…又等了 N ms」，使用者再遇到時看這行就知道是哪一種。
-- 推 `main` 之前要先關掉網站自動發布（`deploy.yml` 改手動、`vercel.json` 關自動部署）：使用者 12/26 已在對話同意，但自動模式擋下，等使用者再批准一次。
+- 網站自動發布已關（使用者批准，a53a432e）：`deploy.yml` 只留手動、`vercel.json` 關自動部署。
+- 手機（a53a432e）：videoNoBlack 0.3 秒看到畫面、黑 0 格；RAW、20 張專案、主要工具全過、0 閃退。rawExtrasNative 的「右下角日期」是量法錯（比整個角落平均亮度，換照片就不準），改成找筆畫＋左下角對照（`dateMarks`）。
+- `photosDiff` 每次比對完會清掉基準：下一批一定要先跑 `photosMark`。

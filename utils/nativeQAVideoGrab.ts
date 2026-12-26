@@ -270,3 +270,12 @@ export async function importBlackWatch(t0: number) {
   }
   return { lift, seen, play, played: play > 0, black, frames, words: [...words] };
 }
+
+/** 成品右下角有沒有印上日期：4×4 小塊裡，成品比畫面明顯亮（扣掉整塊本來就有的亮度差之後 ≥12）的有幾塊；左下角沒有字，當對照。
+    以前比「整個角落平均亮多少」，照片一換、整張亮度差零點幾就會誤判（12/26 RAW 那張：字有印，平均卻只亮 1.2） */
+export const dateMarks = (made: ArrayLike<number>, seen: ArrayLike<number>, W: number, H: number): { right: number; left: number } => {
+  const count = (x0: number, x1: number) => { const v: number[] = [];
+    for (let y = Math.floor(H * .86); y + 4 <= H; y += 4) for (let x = x0; x + 4 <= x1; x += 4) { let d = 0; for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { const p = ((y + j) * W + x + i) * 4; d += made[p] - seen[p]; } v.push(d / 16); }
+    const mid = [...v].sort((p, q) => p - q)[v.length >> 1] ?? 0; return v.filter(d => d - mid >= 12).length; };
+  return { right: count(Math.floor(W * .7), W), left: count(0, Math.floor(W * .3)) };
+};
