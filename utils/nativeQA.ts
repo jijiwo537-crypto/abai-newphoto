@@ -6087,6 +6087,30 @@ async function scenarioPro(run: string) {
     } },
     /* 12/26 使用者第三次回報（下載的影片）：聲音先開始、畫面晚一點才開始的影片，空檔裡系統給的是全黑的一格。
        這一項拿 23 種格式的影片＋使用者的相機影片，一支一支導入：載入動畫收掉之後不可以黑、聲音不可以先出來、存檔讀到的第 0 秒也不可以黑 */
+    /* 12/26 使用者：影片剛導入時，連旁邊的色塊遮罩都慢出來。這一項從原生看真正的螢幕，網頁這邊不讀任何畫布（讀了就會把問題蓋掉） */
+    { id: 'videoScreen', name: '影片導入：螢幕上真正看到的（影片和旁邊的色塊都不可以晚出來）', run: async (): Promise<StepOut> => {
+      const { registerPlugin } = await import('@capacitor/core'), eye = registerPlugin<any>('ABAIQA'), out: string[] = []; let ok = true;
+      const big: { name: string; path: string }[] = ((await (qa as any)?.assets?.({ folder: 'formats' }))?.items ?? []).filter((x: any) => /4k|dji|hlg|late/i.test(x.name));
+      const cases: [string, () => Promise<File[]>][] = [['一般影片', () => soundClips(1)], ['HDR', async () => [nativeVideoFile({ path: (await eye.hdrClip({ seconds: 10 })).path, name: 'hdr.mp4', type: 'video/mp4' })]],
+        ...big.map(a => [a.name, async () => [nativeVideoFile({ path: a.path, name: a.name, type: 'video/mp4' })]] as [string, () => Promise<File[]>])];
+      for (const [name, make] of cases) for (const old of [true, false]) {
+        const files = await make(); await quiet(true); (window as any).__abaiQAFiles = () => files; (window as any).__abaiQANoStageCheck = old;
+        try {
+          crumb(`看螢幕：${name}${old ? '（舊做法）' : ''}`); await eye.eyeStart(); enterTool(TOOL_ENTRY.collage)();
+          const covered = () => document.querySelector('[data-import-spinner]');
+          await waitFor(covered, 10000, '載入動畫'); await waitFor(() => !covered() && document.querySelector('[data-creative-stage] canvas') ? true : null, 30000, '收掉載入動畫');
+          const lift = Date.now(); await sleep(3500);
+          const cv = [...document.querySelectorAll<HTMLCanvasElement>('[data-creative-stage] canvas')].map(x => x.getBoundingClientRect()).filter(r => r.width > 50).sort((x, y) => y.width * y.height - x.width * x.height)[0];
+          const r = await eye.eyeStop({ rects: [[cv.left + cv.width * .06, cv.top + cv.height * .3, cv.width * .28, cv.height * .4], [cv.left + cv.width * .7, cv.top, cv.width * .3, cv.height]] });
+          const after = (r.shots as number[][]).filter(s => s[0] >= lift), black = after.filter(s => s[1] >= 80), lastBlack = black.length ? Math.round(black[black.length - 1][0] - lift) : 0;
+          const side = after.filter(s => s[4] > 25), lastSide = side.length ? Math.round(side[side.length - 1][0] - lift) : 0;   // 右邊那一塊跟最後的樣子差很多＝色塊還沒出來
+          const good = after.length > 10 && lastBlack <= 60 && lastSide <= 60, line = `${name}：收掉載入動畫後，螢幕上影片區黑到第 ${lastBlack}ms（${black.length} 張）、旁邊色塊到第 ${lastSide}ms 才對（${side.length} 張），共看 ${after.length} 張；開頭 ${after.slice(0, 8).map(s => `${Math.round(s[0] - lift)}:${s[1]}/${s[4]}`).join(' ')}`;
+          if (!old && !good) ok = false; const mark = old ? '舊做法' : good ? '✓' : '✗'; out.push(`${mark} ${line}`); note(`看螢幕 ${mark} ${line}`);
+        } catch (e: any) { if (!old) ok = false; out.push(`✗ ${name} 出錯：${String(e?.message ?? e)}`); note(`看螢幕 ✗ ${name} 出錯：${String(e?.message ?? e)}`); await eye.eyeStop({ rects: [] }).catch(() => {}); }
+        finally { delete (window as any).__abaiQANoStageCheck; await quiet(false); await backHome(); await sleep(800); }
+      }
+      return { ok, detail: out.join('；') };
+    } },
     { id: 'videoFormats', name: '各種格式的影片導入：都不黑、聲音不搶先、存檔開頭也不黑', run: async (): Promise<StepOut> => {
       const list: { name: string; path: string }[] = ((await (qa as any)?.assets?.({ folder: 'formats' }))?.items ?? []).filter((x: any) => /\.(mov|mp4|m4v)$/i.test(x.name));
       if (!list.length) return { ok: true, detail: '沒有各種格式的測試影片（qa-assets/formats），這次沒測' };

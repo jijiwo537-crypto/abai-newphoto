@@ -32,6 +32,8 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "health", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "assets", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clearFormats", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "eyeStart", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "eyeStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "nativeRender", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "keepFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "screenGrab", returnType: CAPPluginReturnPromise),
@@ -144,6 +146,51 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             return ["name": u.lastPathComponent, "path": u.path, "size": v?.fileSize ?? 0]
         }.sorted { ($0["name"] as? String ?? "") < ($1["name"] as? String ?? "") }
         call.resolve(["items": list])
+    }
+
+    /* 12/26 使用者：導入影片時連旁邊的色塊遮罩都慢出來。網頁裡讀畫布會逼顯示晶片當場畫完，等於把問題蓋掉 ——
+       所以從原生看「螢幕現在真正顯示的樣子」，網頁那邊一個像素都不碰。每 0.05 秒一張小圖（視窗的 1/4） */
+    private static var eyeTimer: Timer?
+    private static var eyeShots: [(Double, [UInt8])] = []
+    private static var eyeSize = (0, 0)
+    @objc func eyeStart(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            Self.eyeTimer?.invalidate(); Self.eyeShots = []
+            guard let win = self.bridge?.webView?.window else { call.reject("沒有視窗"); return }
+            let W = Int(win.bounds.width / 4), H = Int(win.bounds.height / 4); Self.eyeSize = (W, H)
+            Self.eyeTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
+                guard Self.eyeShots.count < 500 else { return }
+                var px = [UInt8](repeating: 0, count: W * H * 4)
+                guard let c = CGContext(data: &px, width: W, height: H, bitsPerComponent: 8, bytesPerRow: W * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+                let at = Date().timeIntervalSince1970 * 1000
+                c.translateBy(x: 0, y: CGFloat(H)); c.scaleBy(x: 0.25, y: -0.25)
+                UIGraphicsPushContext(c); win.drawHierarchy(in: win.bounds, afterScreenUpdates: false); UIGraphicsPopContext()
+                Self.eyeShots.append((at, px))
+            }
+            call.resolve()
+        }
+    }
+    /// rects：要看的幾塊（視窗座標，點）。每一張回：時間、每一塊「黑點佔幾 %」、「跟最後一張差多少」
+    @objc func eyeStop(_ call: CAPPluginCall) {
+        let rects = (call.getArray("rects") as? [[Double]]) ?? []
+        DispatchQueue.main.async {
+            Self.eyeTimer?.invalidate(); Self.eyeTimer = nil
+            let shots = Self.eyeShots, (W, H) = Self.eyeSize; Self.eyeShots = []
+            guard let last = shots.last?.1 else { call.resolve(["shots": []]); return }
+            let list: [[Any]] = shots.map { at, px in
+                var row: [Any] = [at]
+                for r in rects where r.count == 4 {
+                    let x0 = max(0, Int(r[0] / 4) + 1), y0 = max(0, Int(r[1] / 4) + 1), x1 = min(W, Int((r[0] + r[2]) / 4) - 1), y1 = min(H, Int((r[1] + r[3]) / 4) - 1)
+                    var dark = 0, n = 0, off = 0
+                    if x1 > x0, y1 > y0 { for y in y0..<y1 { for x in x0..<x1 { let i = (y * W + x) * 4; n += 1
+                        if Int(px[i]) + Int(px[i + 1]) + Int(px[i + 2]) <= 90 { dark += 1 }
+                        off += abs(Int(px[i]) - Int(last[i])) + abs(Int(px[i + 1]) - Int(last[i + 1])) + abs(Int(px[i + 2]) - Int(last[i + 2])) } } }
+                    row.append(n > 0 ? dark * 100 / n : -1); row.append(n > 0 ? off / (n * 3) : -1)
+                }
+                return row
+            }
+            call.resolve(["shots": list])
+        }
     }
 
     /// 測完刪掉「各種影片格式」那個子資料夾（只刪這一個，其他測試素材不動）

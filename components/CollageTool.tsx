@@ -127,7 +127,7 @@ import { ImportSpinner } from './BusySpinner';
 /* 影片：包成一個「長得跟 <img> 一樣」的來源，畫布那邊一行都不必改。
    詳細的理由與做法寫在 utils/videoSource.ts 的檔頭。 */
 import {
-  isVideoFile, isVideoEl, loadVideoEl, releaseVideoEl, videoPainted, videoToken, videoTokenOf, enablePreviewAudio, suspendPreviewAudio, resumePreviewAudio, setPreviewAudioActive,
+  isVideoFile, isVideoEl, loadVideoEl, releaseVideoEl, videoPainted, isDark, videoToken, videoTokenOf, enablePreviewAudio, suspendPreviewAudio, resumePreviewAudio, setPreviewAudioActive,
   videosIn, rewindVideos, playVideos, pauseVideos, longestDuration, videoFrame,
 } from '../utils/videoSource';
 import { closeOnLeave } from '../utils/videoClose';
@@ -2314,6 +2314,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         /* 影片也一樣：畫面上每一支影片那一塊真的畫出來了（不是黑的）才收，最多再等 8 秒 */
         { const vids = () => [imageStateRef.current?.img, ...objectsRef.current.map((o: any) => o.img)].filter(isVideoEl), t0 = performance.now();
           if (vids().length) { while (!vids().every(videoPainted) && performance.now() - t0 < 8000) await new Promise<void>(r => requestAnimationFrame(() => r()));
+            /* 12/26 使用者：連旁邊的色塊遮罩都慢出來。影片、色塊、圖案在同一張畫布上，網頁只是「交代」顯示晶片去畫，
+               影片剛接上時晶片那邊會排隊，整張畫布就晚上螢幕。所以重畫一次、真的從那張畫布讀一小塊回來（讀得到＝晶片畫完了），
+               連續兩次都有東西，再等它上屏兩格才收 */
+            if (!(globalThis as any).__abaiQANoStageCheck) { let good = 0; while (good < 2 && performance.now() - t0 < 8000) { regionPaintRef.current?.(); await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+              const cv = canvasRef.current; good = cv && cv.width > 1 && (vids().every(v => isDark(v)) || !isDark(cv)) ? good + 1 : 0; } }
             await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
             stabilityCrumb(`導入：影片${vids().every(videoPainted) ? '都有畫面了' : '等逾時'}（${Math.round(performance.now() - t0)}ms）`, true); } }
         stabilityCrumb('導入：照片都準備好了，收掉讀取中', true);
