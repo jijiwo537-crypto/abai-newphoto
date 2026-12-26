@@ -47,7 +47,6 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: git apply .github/deploy-layout.patch
       # 鎖定檔是在 Linux 產生的，缺 Mac 版的建置元件（npm 的老問題），所以這裡不照鎖定檔裝
       - run: rm -f package-lock.json && npm install --no-audit --no-fund
       - run: npm run build
@@ -165,7 +164,6 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: git apply .github/deploy-layout.patch
       # 鎖定檔是在 Linux 產生的，缺 Mac 版的建置元件（npm 的老問題），所以這裡不照鎖定檔裝
       - run: rm -f package-lock.json && npm install --no-audit --no-fund
       - run: npm run build
