@@ -74,26 +74,27 @@ const seekedAt = new WeakMap<HTMLVideoElement, number>(), hopping = new WeakSet<
 const settling = (el: HTMLVideoElement) => { const t = seekedAt.get(el); return t === undefined ? 0 : Math.min(SETTLE, Math.floor((performance.now() - t) / 80)); };
 const countFrames = (el: HTMLVideoElement) => {
   const rvfc = (el as any).requestVideoFrameCallback; if (typeof rvfc !== 'function') return;
-  /* 播放器有時候停著跳完、卻一直停在舊的那一格（12/26 實機約六次有一次）。實測：再推 1～20 毫秒沒有用，跳遠一點再跳回來就會換上。
-     通知裡有「顯示的是第幾秒的畫面」：跳好 0.15 秒後跟要的時間還差 0.1 秒以上，就跳開再跳回來。
-     這段時間畫面留著原來那一格（hopping），不會閃過中間那一格。又跳走了、開始播了就不做；一次跳只做一次 */
-  let shown = -1, tried = -1;
+  /* 播放器有時候停著跳完、卻一直停在舊的那一格（12/26 實機約六次有一次）。實測：再推 1～20 毫秒沒有用；跳遠一點、
+     **等那一格真的顯示出來**再跳回來就會換上（太快跳回來會卡在跳開的那一格）。
+     通知裡有「顯示的是第幾秒的畫面」：跳好 0.15 秒後跟要的時間還差 0.1 秒以上才做，最多三輪。
+     這段時間畫面留著原來那一格（hopping），不會閃過中間那一格。別人又跳走了、開始播了就馬上停手 */
+  let shown = -1, mine = false;
+  const off = (t: number) => Math.abs(shown - t) >= .1;
+  const land = async (t: number) => {   // 跳過去，等播放器說那一格真的顯示了（最多 0.6 秒）。中途被別人接手就回 false
+    mine = true; setRawTime(el, t); const t0 = performance.now();
+    while (performance.now() - t0 < 600 && (el.seeking || off(t))) { await new Promise(r => setTimeout(r, 20)); if (!el.paused || Math.abs(rawTime(el) - t) > .02) return false; }
+    return el.paused && Math.abs(rawTime(el) - t) <= .02;
+  };
+  const rescue = async (at: number) => {
+    const end = Number.isFinite(el.duration) ? el.duration : 0; hopping.add(el);
+    try { for (let n = 0; n < 3 && off(at); n++) { const gap = .5 + n * .25, far = at + gap + .05 < end ? at + gap : Math.max(0, at - gap); if (Math.abs(far - at) < .1 || !await land(far) || !await land(at)) return; } }
+    finally { mine = false; hopping.delete(el); seekedAt.set(el, performance.now()); }
+  };
   el.addEventListener('seeked', () => {
-    if (hopping.has(el)) return;
-    const at = rawTime(el); if (tried === at) return; tried = -1;
-    setTimeout(() => {
-      if (!el.paused || el.seeking || hopping.has(el) || Math.abs(rawTime(el) - at) > 1e-4 || shown < 0 || Math.abs(shown - at) < .1) return;
-      const far = at + .55 < (Number.isFinite(el.duration) ? el.duration : 0) ? at + .5 : Math.max(0, at - .5); if (Math.abs(far - at) < .1) return;
-      tried = at; hopping.add(el);
-      const end = () => { clearTimeout(limit); el.removeEventListener('seeked', back); el.removeEventListener('play', end); hopping.delete(el); seekedAt.set(el, performance.now()); };
-      let returned = false;
-      const back = () => { if (returned) { setTimeout(end, 60); return; } returned = true; if (!el.paused || Math.abs(rawTime(el) - far) > .01) { end(); return; } setRawTime(el, at); };
-      const limit = setTimeout(end, 1500);
-      el.addEventListener('seeked', back); el.addEventListener('play', end); setRawTime(el, far);
-    }, 150);
+    seekedAt.set(el, performance.now()); if (mine) return;
+    const at = rawTime(el);
+    setTimeout(() => { if (el.paused && !el.seeking && !mine && Math.abs(rawTime(el) - at) < 1e-4 && shown >= 0 && off(at)) void rescue(at); }, 150);
   });
-  el.addEventListener('seeked', () => seekedAt.set(el, performance.now()));
-  el.addEventListener('play', () => { tried = -1; });
   const next = (_: number, m?: { mediaTime?: number }) => { frameNo.set(el, (frameNo.get(el) ?? 0) + 1); if (typeof m?.mediaTime === 'number') shown = m.mediaTime; rvfc.call(el, next); };
   rvfc.call(el, next);
 };
