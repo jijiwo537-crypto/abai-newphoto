@@ -21,7 +21,7 @@ export class SVGContext{
  fillRect(){}drawImage(){}clip(){}
 }
 let sampled=null;
-/* 「主題」（metric 4）：iOS 原生選出來的主體，跟著照片走。留長邊 720、去背好的小圖（最密 180 欄，一格還有 4 個點），約 1.5MB。
+/* 「主體」（metric 4）：iOS 原生選出來的主體，跟著照片走。留長邊 720、去背好的小圖（最密 180 欄，一格還有 4 個點），約 1.5MB。
    去背後再縮成格子，邊緣那幾格才只算主體自己的顏色，不會混到背景變成零星的亮字 */
 let subject:{source:unknown,canvas:HTMLCanvasElement}|null=null;
 export const hasArtSubject=source=>subject?.source===source;
@@ -61,7 +61,7 @@ function sourceForSampling(source){
 export function asciiLayout(source,o){
  const w=source.width,h=source.height,cols=Math.round(o.columns),rows=Math.max(1,Math.round(cols*h/w*.6)),key=`${cols}:${rows}`;
  if(sampled?.source!==source||sampled.key!==key){const c=document.createElement('canvas');c.width=cols;c.height=rows;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(sourceForSampling(source),0,0,cols,rows);sampled={source,key,data:g.getImageData(0,0,cols,rows).data,canvas:c,colors:null};}
- /* 主題：主體範圍內依明暗選字，範圍 100% 時整個主體（連黑的地方）都有字；還沒選好就先不畫字 */
+ /* 主體：主體範圍內依明暗選字，範圍 100% 時整個主體（連黑的地方）都有字；還沒選好就先不畫字 */
  if(o.metric===4)sampled.subject??=subjectCells(source,cols,rows);
  const cut=o.metric===4?sampled.subject:null,d=(cut??sampled).data,chars=artCharacters(o.characters);if(!chars.length)chars.push('@');
  const cw=w/cols,ch=h/rows,lum=i=>(d[i]*.2126+d[i+1]*.7152+d[i+2]*.0722)/255;const lines=Array.from({length:rows},()=>({text:'',cells:[]}));

@@ -1,4 +1,4 @@
-/* 專業測試：藝術效果 ASCII 的範圍「主題」（iOS 原生主體辨識）。
+/* 專業測試：藝術效果 ASCII 的範圍「主體」（iOS 原生主體辨識）。
    照片是畫出來的：木桌上一顆有明暗的紅蘋果，位置固定，所以知道哪裡該有字、哪裡不該有 */
 export const APPLE = { cx: .5, cy: .55, r: .24 };
 export async function applePhoto(w = 3000, h = 4000): Promise<File> {

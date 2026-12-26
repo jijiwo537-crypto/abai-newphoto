@@ -1318,8 +1318,8 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 手機（be75cbdb）：hdrVideo 連 8 次過；videoScreen、videoNoBlack、collageVideos、videoMixMove、layoutVideos、realVideoLayout、realVideoCollage 全過、0 閃退。
 - 未解：簡易拼圖標準答案 `layout-floating-photo` 在電腦上偶發不一致一次（之後多次都一樣），原因未查。內容本來就從黑淡入的影片，開頭照樣是黑的。
 
-## 第七十六輪（12/26）：ASCII 範圍「主題」、三個點影子、GitHub 檢查
-- ASCII「範圍」多了「主題」（metric 4，排在暗部和邊緣中間）：`utils/subjectSelect.ts` 是主體辨識唯一入口，編輯的遮色片也走它。打開範圍分頁就先在背景選；去背後再縮成格子，邊緣才不會混到背景色。實機測項 `artSubject`。
+## 第七十六輪（12/26）：ASCII 範圍「主體」、三個點影子、GitHub 檢查
+- ASCII「範圍」多了「主體」（metric 4，排在暗部和邊緣中間）：`utils/subjectSelect.ts` 是主體辨識唯一入口，編輯的遮色片也走它。打開範圍分頁就先在背景選；去背後再縮成格子，邊緣才不會混到背景色。實機測項 `artSubject`。
 - 專案縮圖右上角三個點的影子從 85% 調到 30%。
 - GitHub 檢查：① 原生比對：打包少了 `.wasm` 設定、又把本機套件路徑寫進檔案，都已修，已通過；改翻譯或共用程式後要跑 `node scripts/build-native-core.mjs`。② 核心回歸：藝術效果的檢查抓錯導入按鈕，已修，16/16。③ iOS App：`ios.yml` 拿掉兩處 `git apply .github/deploy-layout.patch`（使用者同意）。那個補丁只把滑桿的 touch-action 改成 pan-y，手機版從來沒套過。`webkit-check.yml`、`ios-compile-pr.yml`、`deploy.yml` 還有同一步，沒動。
 - 簡易拼圖標準答案：曾兩次偶發不同（第 1 頁）。抓到圖了：只有文字邊緣位移不到一個像素；延後字型、冷啟動 21 輪都沒重現，原因未定。不一樣時圖會存到 `.qa-tmp`。

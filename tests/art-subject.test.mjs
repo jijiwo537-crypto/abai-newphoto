@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {withAsciiMetric,ASCII_RANGE_LOWS} from '../utils/asciiControls.ts';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
-test('「主題」預設整個主體都有字，舊的四格範圍設定也不會變成空值',()=>{
+test('「主體」預設整個主體都有字，舊的四格範圍設定也不會變成空值',()=>{
  assert.equal(ASCII_RANGE_LOWS[4],0);assert.equal(withAsciiMetric({metric:0,low:20,ranges:[20,20,10,20]},4).low,0);
  const back=withAsciiMetric(withAsciiMetric({metric:3,low:35,ranges:[20,20,10,20,0]},4),3);assert.equal(back.low,35);
 });

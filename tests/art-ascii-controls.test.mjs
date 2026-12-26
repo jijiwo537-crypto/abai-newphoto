@@ -16,7 +16,7 @@ test('glyph glow is cached in three soft layers, not a per-frame box kernel',()=
 });
 test('range controls retain detection semantics in the requested order',()=>{
  const s=read('components/ArtStudio.tsx');
- assert.match(s,/\['亮部',0\],\['暗部',3\],\.\.\.\(isNative\(\)\?\[\['主題',4\]\]:\[\]\),\['邊緣',1\],\['色彩',2\]/);
+ assert.match(s,/\['亮部',0\],\['暗部',3\],\.\.\.\(isNative\(\)\?\[\['主體',4\]\]:\[\]\),\['邊緣',1\],\['色彩',2\]/);
  assert.match(s,/pickMetric\(Number\(metric\)\)/);
  assert.match(s,/slider\('範圍',100-settings.low,0,100/);
  assert.doesNotMatch(s,/range\('上限'|range\('下限'/);

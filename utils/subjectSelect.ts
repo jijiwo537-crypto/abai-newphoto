@@ -1,7 +1,7 @@
 import { nativeImage, blobToNativeFile } from './nativeImage';
 import { fileSrc } from './nativeBridge';
 
-/* 自動選取（主體、人物）的共用入口：編輯的遮色片、藝術效果 ASCII 的「主題」都走這裡。
+/* 自動選取（主體、人物）的共用入口：編輯的遮色片、藝術效果 ASCII 的「主體」都走這裡。
    照片縮到長邊 1536 交給 iOS 內建的影像分析（照片 App「拷貝主體」同一套），拿回灰階圖（白＝選到）。
    不是 App 回 null；沒找到、系統太舊會丟錯誤（訊息見 ABAIMaskSelection.Failure） */
 export async function selectNatively(sw: number, sh: number, draw: (g: CanvasRenderingContext2D, w: number, h: number) => void, kind: 'subject' | 'person'): Promise<ImageBitmap | null> {

@@ -126,7 +126,7 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
    try{im.removeAttribute('src');}catch{/* 放不掉就交給回收 */}
    if(cur&&cur!==im){try{cur.removeAttribute('src');}catch{/* 同上 */}}};
  },[src,sourceRevision]);
- /* 範圍「主題」：用 iOS 原生選出主體。一打開範圍分頁就先在背景選好，按下去通常馬上就有；
+ /* 範圍「主體」：用 iOS 原生辨識。一打開範圍分頁就先在背景選好，按下去通常馬上就有；
     還沒好時畫面維持原本的樣子，好了才一次換過去，不會先空一下 */
  const subjectJob=useRef<{image:HTMLImageElement;run:Promise<string>}|null>(null),subjectPick=useRef(0),[subjectWait,setSubjectWait]=useState(false);
  const findSubject=useCallback((im:HTMLImageElement):Promise<string>=>{
@@ -151,7 +151,7 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
   setSettings(s=>withAsciiMetric(s,metric));
  };
  useEffect(()=>{if(ready&&isNative()&&effect==='ascii'&&tab==='範圍'&&image.current)void findSubject(image.current);},[ready,effect,tab,sourceRevision,findSubject]);
- // 選著「主題」換了照片：新照片重新選，選不到就回到亮部
+ // 選著「主體」換了照片：新照片重新選，選不到就回到亮部
  useEffect(()=>{
   const im=image.current;subjectPick.current++;setSubjectWait(false);
   if(!ready||settings.metric!==4||!im||hasArtSubject(im))return;
@@ -294,7 +294,7 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
   <section className="art-panel" onPointerDownCapture={()=>{if(historyTimer.current)clearTimeout(historyTimer.current);remember();}}><nav aria-label="藝術工具">{tabs.map(label=><button key={label} aria-pressed={tab===label} onClick={()=>selectTab(label)}>{label}</button>)}</nav><div className={'art-controls'+(effect==='tracking'&&tab!=='效果'?' art-tracking-controls':'')}>
    {tab==='效果'&&<div className="art-effect-list art-presets">{EFFECTS.map(item=><button key={item.id} aria-pressed={effect===item.id} onClick={()=>{setEffect(item.id);setPlacing(false);}}>{item.name}</button>)}</div>}
    {effect==='ascii'&&tab==='字符'&&<><label className="art-chars">自訂字符<KeyboardSafeInput aria-label="字符序列" value={settings.characters} maxLength={48} onChange={e=>setSettings(s=>({...s,characters:e.target.value}))}/></label><div className="art-presets art-character-presets">{ASCII_PRESETS.map(x=><button key={x} aria-pressed={settings.characters===x} onClick={()=>setSettings(s=>withAsciiPreset(s,x))}>{x}</button>)}</div>{range('密度','columns',24,180)}</>}
-   {effect==='ascii'&&tab==='範圍'&&<><div className="art-presets">{[['亮部',0],['暗部',3],...(isNative()?[['主題',4]]:[]),['邊緣',1],['色彩',2]].map(([x,metric])=><button key={x} aria-pressed={(subjectWait?4:settings.metric)===metric} aria-busy={metric===4&&subjectWait} onClick={()=>void pickMetric(Number(metric))}>{x}</button>)}</div>{slider('範圍',100-settings.low,0,100,v=>setSettings(s=>withAsciiCoverage(s,v)),1,'%')}</>}
+   {effect==='ascii'&&tab==='範圍'&&<><div className="art-presets">{[['亮部',0],['暗部',3],...(isNative()?[['主體',4]]:[]),['邊緣',1],['色彩',2]].map(([x,metric])=><button key={x} aria-pressed={(subjectWait?4:settings.metric)===metric} aria-busy={metric===4&&subjectWait} onClick={()=>void pickMetric(Number(metric))}>{x}</button>)}</div>{slider('範圍',100-settings.low,0,100,v=>setSettings(s=>withAsciiCoverage(s,v)),1,'%')}</>}
    {effect==='ascii'&&tab==='外觀'&&<><div className="art-color"><span>字符顏色</span><div className="art-presets"><button aria-pressed={settings.color} onClick={()=>setSettings(s=>({...s,color:true}))}>原色</button><button aria-pressed={!settings.color} onClick={()=>setSettings(s=>({...s,color:false}))}>白色</button></div></div>{binary('保留底圖',settings.background,value=>setSettings(s=>({...s,background:value})))}{binary('發光',!!settings.glow,value=>setSettings(s=>({...s,glow:value?50:0})))}</>}
    {effect==='tracking'&&tab==='節點'&&<>{groups(['偵測','輪廓','連線','顏色'])}
     {section==='顏色'&&<ArtColorControls value={tracking.palette} onChange={color=>updateTracking('palette',color)}/>}
