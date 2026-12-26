@@ -1308,3 +1308,12 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 銳化：粗細跟著畫面寬度走是刻意的（預覽＝存檔），沒動；改的是取樣、只動明暗、不放大雜點、限制亮邊。`fxSharpenSpread` 0＝新、大於 0＝舊；讀舊資料一律走 `withDefaults()`。
 - 使用者問過、查證後**確定是刻意設計、不要改**：HSL 幅度保守、高光／陰影幅度、飽和度／對比拉到底的 7 度色相偏移。
 - 測項：`videoNoBlack`（多三種模擬＋聲音時機）、`sharpenClean`、單元測試 `video-first-frame-guard`、`sharpen-old-drafts`。
+
+## 第六十八～七十五輪（12/26，be75cbdb）：影片導入先黑的真正原因；HDR 停住跳回開頭
+- **真正原因（使用者已確認修好）**：`CollageTool` 的舞台一開始 `opacity 0`，以前只有原生照片層那條路會 `revealStage()`；有影片就不走原生層，只能等 1.2 秒保險，載入動畫先收掉就整塊黑（色塊也一起不見）。跟影片格式無關。改成網頁畫好也打開，而且一定在收載入動畫之前打開。
+- **第六十六、六十七輪的「已修好」是錯的**：`videoNoBlack` 讀的是畫布內容，畫布早就畫好、只是整層被藏著。看「使用者看到什麼」一定要用 `videoScreen`（原生 `eyeStart`／`eyeStop` 看真正的螢幕，網頁不讀畫布）。
+- 順便修好：聲音先開始、畫面晚開始的影片，空檔裡系統給的是全黑的一格 → `VideoWriterPlugin` 的 `Gaps`（第一格、存檔讀格、循環檔、HDR 預覽檔四處）。
+- HDR 停住跳時間點，播放器有時卡在舊的一格：`videoSource.ts` 的 `rescue()` 看 `mediaTime`，跳遠、等真的顯示、再跳回來。推 1～20 毫秒沒有用；太快跳回來會卡在中間那格。
+- 測項：`videoScreen`、`videoFormats`（測試影片放 `Documents/qa-assets/formats`，測完自動刪）、單元測試 `video-gap`。
+- 手機（be75cbdb）：hdrVideo 連 8 次過；videoScreen、videoNoBlack、collageVideos、videoMixMove、layoutVideos、realVideoLayout、realVideoCollage 全過、0 閃退。
+- 未解：簡易拼圖標準答案 `layout-floating-photo` 在電腦上偶發不一致一次（之後多次都一樣），原因未查。內容本來就從黑淡入的影片，開頭照樣是黑的。
