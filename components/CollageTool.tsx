@@ -2321,6 +2321,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
               const cv = canvasRef.current; good = cv && cv.width > 1 && (vids().every(v => isDark(v)) || !isDark(cv)) ? good + 1 : 0; } }
             await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
             stabilityCrumb(`導入：影片${vids().every(videoPainted) ? '都有畫面了' : '等逾時'}（${Math.round(performance.now() - t0)}ms）`, true); } }
+        /* 先打開舞台、等它上屏，才收載入動畫：中間絕對不能有一段什麼都看不到 */
+        if (!(globalThis as any).__abaiQANoStageCheck) { revealStage(); await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))); }
         stabilityCrumb('導入：照片都準備好了，收掉讀取中', true);
       }).finally(() => {
         requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -6371,6 +6373,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       layer?.begin(targetCanvas, layerOk, layerOk ? (split ? split.colour : gfx) : null, layerSpatial, soloOk || (layerOk && creativeSolo));
       /* 原生層剛收掉、改回網頁畫：網頁那邊的照片可能還是小張，補清楚（見 ensureTiers 原生層那條） */
       if (wasLayer && !layerOk && targetCanvas === canvasRef.current) window.setTimeout(() => { if (!leavingRef.current) void ensureTiersRef.current(previewScaleRef.current / SUPERSAMPLE, false); }, 0);
+      /* 12/26 使用者：導入影片，載入動畫收掉後整塊是黑的，連旁邊的色塊都晚出來。
+         舞台一開始是藏著的（避免照片一張一張冒出來），以前只有「原生畫照片」那條路會把它打開；
+         有影片（或其他不走原生的）拼圖永遠等不到，只能等 1.2 秒的保險。網頁自己畫好時也要打開 */
+      if (!layerOk && targetCanvas === canvasRef.current && !stageRevealedRef.current && !(globalThis as any).__abaiQANoStageCheck) requestAnimationFrame(() => {
+        if (stageRevealedRef.current || nativeLayerRef.current?.active) return;
+        const ps = (photoRegionRef.current?.photos || []).filter(p => p.src), vs = [imageStateRef.current?.img, ...objectsRef.current.map((o: any) => o.img)].filter(isVideoEl);
+        if (ps.length + vs.length && ps.every(p => decodedRegionPhotos.current.has(p.src)) && vs.every(videoPainted)) revealStage();
+      });
       if (layerOk && layer) {
         // 放大時蓋在畫面上的整體那層（網頁畫法）用不到了：原生照片已經帶整體顏色
         if (winOverlay.current) hideGlobalOverlay(false);

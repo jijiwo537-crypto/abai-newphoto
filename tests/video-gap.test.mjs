@@ -20,3 +20,9 @@ test('停著跳時間點：跳好之後還要再拿幾次畫面（不能把舊�
   const v = readFileSync(new URL('../utils/videoSource.ts', import.meta.url), 'utf8');
   assert.match(v, /seekedAt\.set\(el, performance\.now\(\)\)/); assert.match(v, /setRawTime\(el, at \+ \.001\)/); assert.match(v, /\(n \* 10 \+ settling\(x\)\) \* 1e7/);
 });
+test('拼圖有影片時也要打開舞台，而且要在收載入動畫之前（不能只靠 1.2 秒的保險）', () => {
+  const c = readFileSync(new URL('../components/CollageTool.tsx', import.meta.url), 'utf8');
+  assert.match(c, /if \(!layerOk && targetCanvas === canvasRef\.current && !stageRevealedRef\.current/);
+  const open = c.indexOf('revealStage(); await new Promise'), lift = c.indexOf("stabilityCrumb('導入：照片都準備好了，收掉讀取中'");
+  assert.ok(open > 0 && open < lift && lift - open < 400);
+});

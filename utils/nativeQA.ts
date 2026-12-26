@@ -6106,9 +6106,10 @@ async function scenarioPro(run: string) {
           await sleep(2000);
           const cv = [...document.querySelectorAll<HTMLCanvasElement>('[data-creative-stage] canvas')].map(x => x.getBoundingClientRect()).filter(r => r.width > 50).sort((x, y) => y.width * y.height - x.width * x.height)[0];
           const r = await eye.eyeStop({ rects: [[cv.left + cv.width * .06, cv.top + cv.height * .3, cv.width * .28, cv.height * .4], [cv.left + cv.width * .7, cv.top, cv.width * .3, cv.height], [innerWidth / 2 - 28, innerHeight / 2 - 40, 56, 90]] });
-          const after = (r.shots as number[][]).filter(s => s[0] >= lift), black = after.filter(s => s[1] >= 80), lastBlack = black.length ? Math.round(black[black.length - 1][0] - lift) : 0;
+          /* 網頁說收掉了，螢幕上還會留載入動畫一兩格（看得到轉圈）：那幾張不算 */
+          const after = (r.shots as number[][]).filter(s => s[0] >= lift && !(s[0] < lift + 200 && s[1] >= 97 && s[5] < 97)), black = after.filter(s => s[1] >= 80), lastBlack = black.length ? Math.round(black[black.length - 1][0] - lift) : 0;
           const side = after.filter(s => s[4] > 25), lastSide = side.length ? Math.round(side[side.length - 1][0] - lift) : 0;   // 右邊那一塊跟最後的樣子差很多＝色塊還沒出來
-          const good = after.length > 10 && lastBlack <= 60 && lastSide <= 60, line = `${name}：收掉載入動畫後，螢幕上影片區黑到第 ${lastBlack}ms（${black.length} 張）、旁邊色塊到第 ${lastSide}ms 才對（${side.length} 張），共看 ${after.length} 張；開頭 ${after.slice(0, 8).map(s => `${Math.round(s[0] - lift)}:${s[1]}/${s[4]}`).join(' ')}`;
+          const good = after.length > 10 && !black.length && !side.length, line = `${name}：收掉載入動畫後，螢幕上影片區黑到第 ${lastBlack}ms（${black.length} 張）、旁邊色塊到第 ${lastSide}ms 才對（${side.length} 張），共看 ${after.length} 張；開頭 ${after.slice(0, 8).map(s => `${Math.round(s[0] - lift)}:${s[1]}/${s[4]}`).join(' ')}`;
           note(`看螢幕 細節 ${name}${old ? '（舊）' : ''}：網頁卡住（第幾 ms、多久）${tick.join(',') || '沒有'}；全程 影片黑%/色塊差/轉圈處黑% ${(r.shots as number[][]).filter(s => s[0] > lift - 500 && s[0] < lift + 1200).map(s => `${Math.round(s[0] - lift)}:${s[1]}/${s[4]}/${s[5]}`).join(' ')}`); if (name === '一般影片') note(`看螢幕 細節 ${who}`);
           if (!old && !good) ok = false; const mark = old ? '舊做法' : good ? '✓' : '✗'; out.push(`${mark} ${line}`); note(`看螢幕 ${mark} ${line}`);
         } catch (e: any) { if (!old) ok = false; out.push(`✗ ${name} 出錯：${String(e?.message ?? e)}`); note(`看螢幕 ✗ ${name} 出錯：${String(e?.message ?? e)}`); await eye.eyeStop({ rects: [] }).catch(() => {}); }
