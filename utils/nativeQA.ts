@@ -54,7 +54,8 @@ const filmProg = (s: string) => { stepProg = s; log(`　…${s}`); };
 const crumb = (s: string) => { void import('./stability').then(m => m.stabilityCrumb(s)).catch(() => {}); return s; };
 const visible = (el: Element) => { const r = (el as HTMLElement).getBoundingClientRect(); return r.width > 0 && r.height > 0; };
 const buttons = () => Array.from(document.querySelectorAll('button')).filter(visible) as HTMLButtonElement[];
-const findButton = (re: RegExp) => buttons().find(b => re.test(`${b.getAttribute('aria-label') || b.getAttribute('title') || ''} ${(b.textContent || '').trim()}`.trim()));
+/* 12/26：首頁「繼續上次」的專案卡也寫著工具名稱，有舊草稿時會點到卡片、打開舊的那份 → 先找真正的按鈕，都沒有才用卡片 */
+const findButton = (re: RegExp) => { const m = buttons().filter(b => re.test(`${b.getAttribute('aria-label') || b.getAttribute('title') || ''} ${(b.textContent || '').trim()}`.trim())); return m.find(b => !b.closest('[data-project-card]')) ?? m[0]; };
 const click = (el: HTMLElement) => { el.click(); };
 
 function logButtons(tag: string) {
@@ -2428,9 +2429,11 @@ async function scenarioPro(run: string) {
     const f = new File([blob], a.name, { type: blob.type || (RAW_RE.test(a.name) ? 'image/x-adobe-dng' : 'image/jpeg'), lastModified: Date.now() });
     rememberNativeFile(f, a.path); return f;
   };
-  const real = async (re: RegExp, n: number) => { const list = (await assets()).filter(a => re.test(a.name)).slice(0, n); const out: File[] = []; for (const a of list) out.push(await asFile(a)); return out; };
+  /* BAD-* 是故意放的壞檔，只給 badDngMixed 用；一般的真實素材測試不能挑到 */
+  const usable = (re: RegExp) => (a: { name: string }) => re.test(a.name) && !/^BAD-/i.test(a.name);
+  const real = async (re: RegExp, n: number) => { const list = (await assets()).filter(usable(re)).slice(0, n); const out: File[] = []; for (const a of list) out.push(await asFile(a)); return out; };
   const needAssets = (re: RegExp, what: string, run: () => Promise<StepOut>) => async (): Promise<StepOut> => {
-    const has = (await assets()).some(a => re.test(a.name));
+    const has = (await assets()).some(usable(re));
     if (!has) return { ok: true, skipped: true, detail: `沒有放真實的${what}（桌面「ABAI測試素材」資料夾），這項略過` };
     return run();
   };
@@ -3011,7 +3014,7 @@ async function scenarioPro(run: string) {
     { id: 'cameraKeep', name: '相機：拍完立刻關掉也不會丟、小圖跟成品同構圖（橫拿、小框、前鏡頭）', run: cameraKeep },
     { id: 'cameraUI', name: '相機：從主頁進去真的按快門、拍完馬上離開', run: cameraUI },
     { id: 'realRaw', name: '真實 RAW：單張修圖＋濾鏡＋特效', run: needAssets(RAW_RE, ' RAW', tool(TOOL_ENTRY.edit, () => real(RAW_RE, 1), /修下一張/, 1, filterAndFx)) },
-    { id: 'realRawBatch', name: '真實 RAW：批量（最多 10 張）', run: needAssets(RAW_RE, ' RAW', async () => { const n = (await assets()).filter(a => RAW_RE.test(a.name)).slice(0, 10).length; return tool(TOOL_ENTRY.edit, () => real(RAW_RE, 10), /修下一張/, n, async () => { await tapText(/^F5$/); })(); }) },
+    { id: 'realRawBatch', name: '真實 RAW：批量（最多 10 張）', run: needAssets(RAW_RE, ' RAW', async () => { const n = (await assets()).filter(usable(RAW_RE)).slice(0, 10).length; return tool(TOOL_ENTRY.edit, () => real(RAW_RE, 10), /修下一張/, n, async () => { await tapText(/^F5$/); })(); }) },
     { id: 'realVideoCollage', name: '真實影片：創意拼圖（影片當底＋一張照片）存影片', run: needAssets(VIDEO_RE, '影片', realMedia(TOOL_ENTRY.collage, async () => [...await real(VIDEO_RE, 1), ...await real(PHOTO_RE, 1)], true)) },
     /* 12/25 存完影片離開後再開別的影片工具會慢格：成品頁那支有聲音的影片要真的關掉（電腦上也跑得到） */
     { id: 'videoLeave', name: '跨頁拼圖存影片後離開：影片全部關掉、主頁不慢', run: realMedia(TOOL_ENTRY.layout, async () => [...await soundClips(1), ...await photos(2)], true) },
