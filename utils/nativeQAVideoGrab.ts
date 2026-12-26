@@ -223,6 +223,11 @@ export async function hdrVideoCheck(url: string, say: (s: string) => void): Prom
       while (saved && s.all >= 2 && performance.now() - t < 2500) { await sleep(40); px = new Uint8ClampedArray(grid(videoFrame(el, 1100))); s = splitGap(px, saved); }
       return { px, ...s, ms: Math.round(performance.now() - t) }; };
     const st = await still(v), b = st.px;
+    if (saved && st.all >= 2) {   // 停在舊畫面：記下播放器的狀態、哪一招能讓它換上去
+      const d = () => splitGap(new Uint8ClampedArray(grid(videoFrame(v, 1100))), saved).all.toFixed(2), line = [`在 ${v.currentTime.toFixed(4)} 秒、${v.paused ? '停著' : '在播'}${v.seeking ? '、還在跳' : ''}、readyState ${v.readyState}`];
+      for (const [name, t] of [['推到 0.002', .002], ['推到 0.02', .02], ['跳到 0.5', .5], ['再跳回 0', 0]] as const) { setRawTime(v, t); await sleep(900); line.push(`${name}：差 ${d()}`); }
+      say(`停在舊畫面：${line.join('；')}`);
+    }
     if (saved) { add(st.colour < 2, `預覽（播放中的影片）跟存檔的顏色差 ${st.colour.toFixed(2)}（以前直接播原檔差 7 左右）`); add(st.all < 2, `停住跳回第一格，${st.ms}ms 後畫面就是第一格（整張差 ${st.all.toFixed(2)}，要 <2）`); }
     say(`影格走哪條：${videoPathOf(v)}；${(await import('./videoFrameGL')).videoPathLog.slice(-2).join('；')}`);
     if (saved) { const at = [0, 7, 14, 21].flatMap(x => [3, 13, 23, 33].map(y => (y * 24 + x) * 4)), rgb = (a: Uint8ClampedArray) => at.map(i => `${a[i]},${a[i + 1]},${a[i + 2]}`).join(' '); say(`色點 播放 ${rgb(b)}`); say(`色點 存檔 ${rgb(saved)}`); }

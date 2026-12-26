@@ -18,5 +18,5 @@ test('HDR 預覽檔不寫空檔裡的黑畫面，開頭先放第一格', () => {
 });
 test('停著跳時間點：跳好之後還要再拿幾次畫面（不能把舊的那一格記成新的）', () => {
   const v = readFileSync(new URL('../utils/videoSource.ts', import.meta.url), 'utf8');
-  assert.match(v, /addEventListener\('seeked', \(\) => seekedAt\.set/); assert.match(v, /\(n \* 10 \+ settling\(x\)\) \* 1e7/);
+  assert.match(v, /seekedAt\.set\(el, performance\.now\(\)\)/); assert.match(v, /setRawTime\(el, at \+ \.001\)/); assert.match(v, /\(n \* 10 \+ settling\(x\)\) \* 1e7/);
 });

@@ -20,7 +20,7 @@ import { get2dWide } from './colorSpace';
 import { closeVideoGl, distrustGl, drawVideoCell, guideVideo, markPreviewCopy } from './videoFrameGL';
 import { nativeFirstFrame } from './videoFirstFrame';
 import { offerPoster } from './videoPoster';
-import { bindLoop, dropLoop, loopOf, rawTime, takeLoop, videoSwap, type LoopFile } from './videoLoop';
+import { bindLoop, dropLoop, loopOf, rawTime, setRawTime, takeLoop, videoSwap, type LoopFile } from './videoLoop';
 
 export const VIDEO_ACCEPT = 'video/*,.mp4,.m4v,.mov,.webm,.ogv,.3gp';
 
@@ -73,7 +73,16 @@ const frameNo = new WeakMap<HTMLVideoElement, number>();
 const seekedAt = new WeakMap<HTMLVideoElement, number>(), SETTLE = 8;
 const settling = (el: HTMLVideoElement) => { const t = seekedAt.get(el); return t === undefined ? 0 : Math.min(SETTLE, Math.floor((performance.now() - t) / 80)); };
 const countFrames = (el: HTMLVideoElement) => {
-  el.addEventListener('seeked', () => seekedAt.set(el, performance.now()));
+  /* 播放器有時候停著跳完、卻一直沒把新的那一格換上去（12/26 實機五次有兩次，重拿也還是舊的）：
+     跳好 0.12 秒後還沒收到新的一格，就往後推 1 毫秒（同一格之內）叫它重新顯示。一次跳只推一次；又跳走了、開始播了就不推 */
+  let before = 0, pushed = false;
+  el.addEventListener('seeking', () => { if (!pushed) before = frameNo.get(el) ?? 0; });
+  el.addEventListener('seeked', () => {
+    seekedAt.set(el, performance.now());
+    if (pushed) { pushed = false; return; }
+    const at = rawTime(el);
+    setTimeout(() => { if (el.isConnected && el.paused && !el.seeking && (frameNo.get(el) ?? 0) === before && Math.abs(rawTime(el) - at) < 1e-4) { pushed = true; setRawTime(el, at + .001); } }, 120);
+  });
   const rvfc = (el as any).requestVideoFrameCallback; if (typeof rvfc !== 'function') return;
   const next = () => { frameNo.set(el, (frameNo.get(el) ?? 0) + 1); rvfc.call(el, next); };
   rvfc.call(el, next);
