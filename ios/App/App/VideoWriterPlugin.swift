@@ -632,8 +632,22 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                 guard let track = asset.tracks(withMediaType: .video).first else { call.reject("沒有畫面軌"); return }
                 let fr = FrameReader(asset: asset, track: track, maxSide: maxSide)
                 defer { fr.reader?.cancelReading() }
-                guard fr.restart(at: .zero), let pb = fr.next.flatMap({ CMSampleBufferGetImageBuffer($0) }) else { call.reject("讀不到第一格"); return }
-                guard let data = ABAIImageCore.context.jpegRepresentation(of: Self.upright(pb, fr), colorSpace: ABAIImageCore.sRGB,
+                /* 有些影片（剪過、開頭有空白）第一筆是沒有畫面的記號：往後找到真的有畫面的那一格（12/26）。
+                   還是沒有就請系統的縮圖產生器給一張 —— 沒有第一格的話，網頁只能等播放器，開頭就會是黑的 */
+                var pb: CVPixelBuffer?
+                if fr.restart(at: .zero) {
+                    var tries = 0
+                    while pb == nil, let s = fr.next, tries < 240 { pb = CMSampleBufferGetImageBuffer(s); if pb == nil { fr.next = fr.output?.copyNextSampleBuffer() }; tries += 1 }
+                }
+                var picture = pb.map { Self.upright($0, fr) }
+                if picture == nil {
+                    let g = AVAssetImageGenerator(asset: asset); g.appliesPreferredTrackTransform = true
+                    g.requestedTimeToleranceBefore = .positiveInfinity; g.requestedTimeToleranceAfter = .positiveInfinity
+                    g.maximumSize = CGSize(width: maxSide, height: maxSide)
+                    picture = (try? g.copyCGImage(at: .zero, actualTime: nil)).map { CIImage(cgImage: $0) }
+                }
+                guard let picture = picture else { call.reject("讀不到第一格"); return }
+                guard let data = ABAIImageCore.context.jpegRepresentation(of: picture, colorSpace: ABAIImageCore.sRGB,
                         options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.92]) else { call.reject("轉不出畫面"); return }
                 let out = ABAIImageCore.newFileURL(ext: "jpg"), size = track.naturalSize.applying(track.preferredTransform)
                 do { try data.write(to: out); call.resolve(["path": out.path, "videoWidth": Int(abs(size.width).rounded()), "videoHeight": Int(abs(size.height).rounded()), "hdr": Self.needsPreviewCopy(track)]) }

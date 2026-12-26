@@ -240,3 +240,33 @@ export async function hdrVideoCheck(url: string, say: (s: string) => void): Prom
   } finally { releaseVideoEl(v); }
   return out;
 }
+
+/** 模擬「影片回報有畫面了、畫出來卻是黑的」：第一次有人拿 <video> 去畫之後的 ms 毫秒內，畫出來的都是黑的 */
+export function blackVideoAtStart(ms: number): (() => void) & { count: () => number } {
+  const P = CanvasRenderingContext2D.prototype as any, G = WebGL2RenderingContext.prototype as any, draw = P.drawImage, tex = G.texImage2D;
+  const ink = Object.assign(document.createElement('canvas'), { width: 2, height: 2 }); { const g = ink.getContext('2d')!; g.fillStyle = '#000'; g.fillRect(0, 0, 2, 2); }
+  let from = 0, n = 0; const black = (x: any) => { if (!(x instanceof HTMLVideoElement)) return false; from ||= performance.now(); if (performance.now() - from > ms) return false; n++; return true; };
+  P.drawImage = function (src: any, ...a: number[]) { if (!black(src)) return draw.call(this, src, ...a); const d = a.length === 2 ? [a[0], a[1], src.videoWidth, src.videoHeight] : a.length === 4 ? a : a.slice(4); return draw.call(this, ink, d[0], d[1], d[2], d[3]); };
+  G.texImage2D = function (...a: any[]) { const i = a.length - 1; if (black(a[i])) a[i] = ink; return tex.apply(this, a); };
+  return Object.assign(() => { P.drawImage = draw; G.texImage2D = tex; }, { count: () => n });
+}
+/** 從按下去開始一格一格看創意拼圖的主畫布：載入動畫收掉之後，影片那一塊有沒有黑過；看到影片播起來 1.5 秒為止 */
+export async function importBlackWatch(t0: number) {
+  const c = document.createElement('canvas'); c.width = c.height = 12; const g = c.getContext('2d', { willReadFrequently: true })!;
+  const stage = () => [...document.querySelectorAll<HTMLCanvasElement>('[data-creative-stage] canvas')].filter(x => x.width > 200 && x.getBoundingClientRect().width > 50).sort((x, y) => y.width * y.height - x.width * x.height)[0] ?? null;
+  const words = new Set<string>(); let lift = 0, seen = 0, play = 0, black = 0, frames = 0;
+  while (performance.now() - t0 < 30000) {
+    await new Promise(r => requestAnimationFrame(r)); const n = Math.round(performance.now() - t0);
+    if (document.querySelector('[data-import-spinner]')) { const w = document.querySelector('[data-import-spinner] [data-loading-text]')?.childNodes[1]?.textContent; if (w) words.add(w); lift = 0; continue; }
+    const s = stage(); if (!s) continue;
+    lift ||= n; frames++;
+    /* 預設排版遮罩在右邊：看左邊這一塊，整塊都是影片 */
+    g.fillStyle = '#000'; g.fillRect(0, 0, 12, 12); g.drawImage(s, s.width * .08, s.height * .3, s.width * .25, s.height * .4, 0, 0, 12, 12);
+    const d = g.getImageData(0, 0, 12, 12).data; let l = 0; for (let i = 0; i < d.length; i += 4) l += d[i] + d[i + 1] + d[i + 2];
+    if (l / 432 < 8) black++; else seen ||= n;
+    const v = document.querySelector<HTMLVideoElement>('[data-abai-video-stage] video');
+    if (v && !v.paused && v.currentTime > .1) play ||= n;
+    if (play && n - play > 3500) break;
+  }
+  return { lift, seen, play, played: play > 0, black, frames, words: [...words] };
+}

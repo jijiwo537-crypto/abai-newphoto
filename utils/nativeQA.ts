@@ -6055,6 +6055,26 @@ async function scenarioPro(run: string) {
     } },
     /* 12/25 使用者：導入影片一開始是黑的；多支影片只有一支在播、其他被暫停；會不會卡；濾鏡／特效沒有縮圖；刪除慢半拍。
        三支影片（一支當底、兩支物件，App 裡每支都有聲音 —— iPhone 規定有聲音的 <video> 同時只能播一支，沒有聲音就測不到）一次驗五件事 */
+    /* 12/26 使用者：剛進創意拼圖導入影片，一開始全黑、過幾秒才出現。以前的測試只看「影片有沒有進來」，沒有看那幾秒畫面是不是黑的 */
+    { id: 'videoNoBlack', name: '創意拼圖剛導入影片：一格黑的都沒有（HDR 要轉檔的、播放器一開始交出黑畫面的）', run: async (): Promise<StepOut> => {
+      const out: string[] = []; let ok = true;
+      const judge = (good: boolean, text: string) => { if (!good) ok = false; out.push(`${good ? '✓' : '✗'} ${text}`); note(`影片不黑 ${good ? '✓' : '✗'} ${text}`); };
+      const { importBlackWatch, blackVideoAtStart } = await import('./nativeQAVideoGrab'), dry = !!(window as any).__qaDry;
+      const hdr = async () => { const { registerPlugin } = await import('@capacitor/core'); return [nativeVideoFile({ path: (await registerPlugin<any>('ABAIQA').hdrClip({ seconds: 10 })).path, name: 'hdr.mp4', type: 'video/mp4' })]; };
+      const go = async (name: string, files: File[], fake: number) => {
+        await quiet(true); (window as any).__abaiQAFiles = () => files; const undo = fake ? blackVideoAtStart(fake) : null;
+        try { crumb(`影片不黑：${name}`); const t0 = performance.now(); enterTool(TOOL_ENTRY.collage)(); const r = await importBlackWatch(t0);
+          judge(r.seen > 0 && r.black === 0 && r.played, `${name}：${r.lift}ms 收掉載入動畫、${r.seen}ms 看到畫面、${r.play}ms 開始播，黑的 ${r.black} 格（共看 ${r.frames} 格）${undo ? `，播放器交出黑畫面 ${undo.count()} 次` : ''}`);
+          judge(r.words.includes('影片準備中'), `載入動畫下面的字：${r.words.join('、') || '沒出現'}`);
+          if (undo) judge(undo.count() > 0, '「一開始是黑的」真的有模擬到');
+        } catch (e: any) { judge(false, `${name} 出錯：${String(e?.message ?? e)}`); }
+        finally { undo?.(); await quiet(false); await backHome(); await sleep(1200); }
+      };
+      if (!dry) await go('HDR 10 秒', await hdr(), 0);
+      await go('一般影片', await soundClips(1), 0);
+      await go('播放器前 2 秒都是黑的', await soundClips(1), 2000);
+      return { ok, detail: out.join('；') };
+    } },
     { id: 'collageVideos', name: '創意拼圖多支影片：一進來就有畫面、全部一起播、不卡、有縮圖、刪除立刻反應', run: async (): Promise<StepOut> => {
       await quiet(true);   // 白屏監看每 0.1 秒截一次整個畫面、每次卡 40～55ms：量影片時先停
       const out: string[] = []; let ok = true;

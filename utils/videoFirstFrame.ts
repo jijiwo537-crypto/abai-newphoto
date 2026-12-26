@@ -21,7 +21,7 @@ export function nativeFirstFrame(url: string): Promise<FirstFrame | null> {
   if (!path) return Promise.resolve(null);
   let hit = made.get(path);
   if (!hit) {
-    hit = Promise.race([read(path), new Promise<null>(r => setTimeout(() => r(null), 4000))]).catch(() => null);
+    hit = Promise.race([read(path), new Promise<null>(r => setTimeout(() => r(null), 8000))]).catch(() => null);
     made.set(path, hit);
     void hit.then(f => { if (!f) made.delete(path); });   // 失敗的不留，下次還能再試
   }

@@ -1286,3 +1286,12 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - **分工**：`任務書-Codex.md`。Claude 只做畫面引擎；檔案歸屬以那份為準。
 - **Claude 接下來**：① 拼圖改成原生單一畫面（用既有 `scripts/native-core` 同一份場景程式），以開關並行，驗過才取代兩層疊放；② 慢路（毛玻璃、馬賽克、影片底、四周包圍）與修圖剩餘特效、遮色片搬原生；③ 匯出前確認所有素材就緒（標準答案剛啟動第一次匯出曾不同，之後三次相同）。
 - 待跑：`creativePinchFilm`、`editCollagePinchFilm`、`creativeDragFilm`、`layoutPinchFilm`、`tuneCollageZoom`、`tuneCollageZoomFx`、`nativeEditPreview`。
+
+## 第六十六輪（12/26）：剛導入影片全黑、過幾秒才出現
+- 使用者回報：剛進創意拼圖導入影片，一開始全黑、幾秒後才出現。要馬上出現，不然就先放載入動畫。
+- 漏洞：影片回報「第一格好了」就換過去，但那一刻畫出來可能還是黑的；連原生第一格都沒有時，等 1.2 秒就硬放行。以前的測試沒有模擬這種情況。
+- 改法（`utils/videoSource.ts` 的 `whenVisible`）：換過去之前先看一眼，還是黑的就繼續顯示原生第一格（最多 8 秒）；沒有第一格就維持載入動畫（最多再等 3 秒）。影片自己第一格就是黑的（淡入）不等。
+- 原生第一格：略過沒有畫面的記號，讀不到改請系統給縮圖；等待上限 4 → 8 秒。
+- 載入動畫的字：影片用 `utils/importHint.ts` 的 `VIDEO_IMPORT_TEXT`（先放「影片準備中」，等使用者挑；四句的翻譯都在 `locales/copy.tsv`）。
+- 測項 `videoNoBlack`（電腦上：舊版黑 120 格 ✗、新版 0 格 ✓）、單元測試 `video-first-frame-guard`。運作紀錄會寫「影片 寬×高：…又等了 N ms」，使用者再遇到時看這行就知道是哪一種。
+- 推 `main` 之前要先關掉網站自動發布（`deploy.yml` 改手動、`vercel.json` 關自動部署）：使用者 12/26 已在對話同意，但自動模式擋下，等使用者再批准一次。

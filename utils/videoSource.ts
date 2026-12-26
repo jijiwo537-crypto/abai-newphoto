@@ -93,11 +93,37 @@ const blank = () => blankCanvas ?? (blankCanvas = Object.assign(document.createE
 export const whenFirstFrame = (el: HTMLVideoElement, cb: () => void, fallbackMs = 1200) => {
   let done = false, timer = 0;
   const go = () => { if (done) return; done = true; clearTimeout(timer); el.removeEventListener('timeupdate', walked); el.removeEventListener('seeked', go); el.removeEventListener('loadeddata', arm); cb(); };
-  const walked = () => { if (el.currentTime > .25) go(); };   // 已經在往前走，畫面一定有了
+  /* 時間在往前走不代表畫面解出來了（12/26：檔案大的影片時間先走、畫面還是黑的）：有真的通知可以等，就只看通知 */
+  const walked = () => { if (el.currentTime > .25 && !(el as any).requestVideoFrameCallback) go(); };
   const arm = () => { if (!done && fallbackMs && !timer) timer = window.setTimeout(go, fallbackMs); };
   (el as any).requestVideoFrameCallback?.(go);
   el.addEventListener('timeupdate', walked); el.addEventListener('seeked', go); el.addEventListener('loadeddata', arm);
   if (el.readyState >= 2) arm();
+};
+
+/* 12/26 使用者：剛導入影片是全黑的，過幾秒才出現。
+   「第一格好了」的通知來了，拿它去畫卻還是黑的（顯示卡那邊還沒收到、解碼器剛開）—— 不猜是哪一種，換過去之前直接看一眼：
+   畫出來幾乎全黑就先不換，繼續顯示原生解出來的第一格，等下一格再看。
+   影片本來就從黑畫面開始的（第一格自己就是黑的）不用等。最多等 8 秒 */
+let peek: CanvasRenderingContext2D | null = null;
+export const isDark = (src: CanvasImageSource): boolean => {
+  peek ??= Object.assign(document.createElement('canvas'), { width: 16, height: 16 }).getContext('2d', { willReadFrequently: true });
+  if (!peek) return false;
+  try { peek.fillRect(0, 0, 16, 16); peek.drawImage(src, 0, 0, 16, 16); const d = peek.getImageData(0, 0, 16, 16).data; let l = 0; for (let i = 0; i < d.length; i += 4) l += d[i] + d[i + 1] + d[i + 2]; return l / 768 < 6; } catch { return false; }
+};
+/** 影片現在畫得出東西了才叫 cb。maxMs：一直是黑的最多等多久；give：每次再看之前問一下還要不要 */
+const whenVisible = (el: HTMLVideoElement, maxMs: number, wanted: () => boolean, cb: (waited: number) => void) => {
+  const t0 = performance.now();
+  const look = () => {
+    if (!wanted()) return;
+    const waited = performance.now() - t0;
+    if (waited < maxMs && (el.readyState < 2 || isDark(el))) {
+      let again = false; const next = () => { if (!again) { again = true; clearTimeout(timer); look(); } };
+      const timer = setTimeout(next, 150); (el as any).requestVideoFrameCallback?.(next); return;
+    }
+    cb(waited);
+  };
+  look();
 };
 
 /** 一組來源裡所有的影片（重複的只留一份） */
@@ -215,7 +241,18 @@ const loadVideoFrom = (url: string, still?: Promise<HTMLImageElement | null>, lo
       el.play().catch(() => { /* 擋下來就先停著，之後互動時再播 */ });
       resolve(el);
     };
-    const live = () => { const im = waiting.get(el); waiting.delete(el); im?.removeAttribute('src'); if (!im) offerPoster(url, el); ready(); };
+    let turning = false;
+    const live = () => {
+      if (turning || !waiting.has(el)) return;
+      turning = true;
+      const im = waiting.get(el), dark = !!im && isDark(im);
+      /* 有第一格頂著就慢慢等；第一格本身是黑的就直接換。連第一格都沒有：畫面還蓋著載入動畫，最多再等 3 秒 */
+      whenVisible(el, im ? (dark ? 0 : 8000) : 3000, () => waiting.has(el) && el.hasAttribute('src'), waited => {
+        waiting.delete(el); im?.removeAttribute('src'); if (!im) offerPoster(url, el);
+        if (waited > 100 || !im || dark) void import('./stability').then(m => m.stabilityLog(`影片 ${el.videoWidth}×${el.videoHeight}：${!im ? '沒有第一格' : dark ? '影片自己的第一格就是黑的' : '第一格先頂著'}，回報有畫面後又等了 ${Math.round(waited)}ms`)).catch(() => {});
+        ready();
+      });
+    };
     waiting.set(el, null);
     el.addEventListener('error', fail, { once: true });
     el.addEventListener('loadedmetadata', () => { el.play().catch(() => {}); ready(); }, { once: true });
@@ -333,7 +370,7 @@ export const previewAudioState = async (): Promise<{ playing: boolean; drift: nu
 /** 收掉一段影片：停下來、解掉解碼器、從角落拿走 */
 export const releaseVideoEl = (el: any) => {
   if (!isVideoEl(el)) return;
-  releasePreviewAudio(el);
+  releasePreviewAudio(el); waiting.delete(el);
   const loop = loopOf(el); if (loop) { bindLoop(el, null); dropLoop(loop.url); }
   const wait = later.get(el); if (wait) { later.delete(el); dropLoop(wait); }
   const cell = frameCache.get(el); if (cell) { cell.cv.width = cell.cv.height = 1; frameCache.delete(el); }   // 影格畫布一張 5～8MB，不等系統回收

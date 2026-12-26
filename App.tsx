@@ -59,7 +59,7 @@ import { resumeShots } from './utils/cameraShots';
 import { BATCH_MAX, BATCH_RAW_MAX, BATCH_RAW_NOTE, batchCap } from './utils/batchLimit';
 import { rawDevelopPreview, type RawLook } from './utils/nativeCamera';
 import { upgradeImportHero, cancelImportHero, perfMark } from './utils/importHero';
-import { setRawImportHint } from './utils/importHint';
+import { setRawImportHint, setVideoImportHint } from './utils/importHint';
 import { MotionTuner, motionTunerEnabled } from './components/MotionTuner';
 import { applyCssMotion } from './utils/motionTimings';
 
@@ -249,6 +249,7 @@ const App: React.FC = () => {
   const [collageKey, setCollageKey] = useState(0);
   const [creativeImporting, setCreativeImporting] = useState(false);
   const creativeImportFile = useRef<File | null>(null);
+  useEffect(() => { if (!creativeImporting) setVideoImportHint(false); }, [creativeImporting]);   // 導入畫面收掉（不管成功失敗），影片的字也收掉
   const finishCreativeImport = useCallback((file: File) => {
     if (creativeImportFile.current !== file) return;
     creativeImportFile.current = null;
@@ -405,6 +406,7 @@ const App: React.FC = () => {
       return;
     }
     creativeImportFile.current = null;
+    setVideoImportHint(list.some(f => f.type.startsWith('video/') || /\.(mp4|mov|m4v|webm)$/i.test(f.name)));
     setCreativeImporting(true);
     setIsImporting(false);
     setImportPreviewUrl(null);

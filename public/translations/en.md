@@ -1113,3 +1113,6 @@
 | 有 {0} 張無法處理，已略過，其餘 {1} 張照常加入： | {0} could not be processed and were skipped. The other {1} were added normally: |
 | …等 {0} 張 | …{0} in total |
 | 無法讀取相簿。 | Couldn't load the album. |
+| 影片準備中 | Preparing video |
+| 正在載入影片 | Loading video |
+| 馬上就好 | Almost ready |
