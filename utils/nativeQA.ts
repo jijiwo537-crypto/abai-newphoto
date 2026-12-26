@@ -1472,7 +1472,7 @@ async function scenarioPro(run: string) {
      每個工具：進去等畫好 → 整個畫面截一張 → 儲存 → 按「繼續編輯」→ 等畫面穩定再截一張，兩張要一樣 */
   const saveContinue = (tool: string, n: number) => async (): Promise<StepOut> => {
     const f = await photos(n); (window as any).__abaiQAFiles = () => f;
-    const lines: string[] = []; let revealSlow = false;
+    const lines: string[] = []; let revealSlow = false; const reduceMo = matchMedia('(prefers-reduced-motion: reduce)').matches;
     try {
       enterTool(TOOL_ENTRY[tool])(); await settle(); await sleep(3500);
       const whole = { getBoundingClientRect: () => ({ left: 0, top: 0, width: innerWidth, height: innerHeight }) } as unknown as Element, key = `cont-${tool}-${Date.now() % 100000}`;
@@ -1488,10 +1488,13 @@ async function scenarioPro(run: string) {
       const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
       const cont = await waitFor(() => findButton(/繼續編輯|繼續調整/), 180000, '存檔完成').catch(() => null);   // 仿色的成品頁叫「繼續調整」
       if (!cont) return { ok: false, detail: '存檔沒完成（等不到「繼續編輯」）' };
-      await sleep(1500); (window as any).__abaiRevealAt = 0; const tClick = performance.now(); click(cont);
+      await sleep(1500); const shown = [...document.querySelectorAll<HTMLImageElement>('[data-export-screen] [data-export-media] img')]; (window as any).__abaiRevealAt = 0; const tClick = performance.now(); click(cont);
       /* 12/15 使用者：按「繼續編輯」好像延遲一下 → 量按下到成品頁開始滑走（要 ≤150ms；以前固定等 2 格＋300ms） */
       void (async () => { const t1 = performance.now(); while (!(window as any).__abaiRevealAt && performance.now() - t1 < 2000) await new Promise(r => requestAnimationFrame(r));
         const at = (window as any).__abaiRevealAt; const ms = at ? Math.round(at - tClick) : -1; const good = ms >= 0 && ms <= 150;
+        /* 12/26 真螢幕抓到：滑走的那頁照片變空白。開始滑的那一刻，上面每張照片都要是已經解好的 */
+        const shots = [...document.querySelectorAll<HTMLImageElement>('[data-export-media] img')].filter(x => x.closest('[aria-hidden="true"]') && !x.closest('[data-export-screen]')), blank = shots.filter(x => !x.complete || !x.naturalWidth || !shown.includes(x)).length;   // 不是原本那張＝要重新載入，手機上會空白
+        if (at && !reduceMo) { lines.push(`${shots.length && !blank ? '✓' : '✗'} 滑走的成品頁：${shots.length} 張照片、空白或要重新載入 ${blank} 張`); if (!shots.length || blank) revealSlow = true; }
         lines.push(`${good ? '✓' : '✗'} 按「繼續編輯」到開始滑：${ms < 0 ? '量不到' : ms + 'ms'}（要 ≤150）`); if (!good) revealSlow = true; })();
       /* 剛按下去那一瞬間最容易怪（跳位置、先出舊畫面、閃一下）：前 1.5 秒連拍，每張都跟存檔前比（等滑回動畫 450ms 之後才算） */
       let ok = true; await sleep(520);

@@ -23,6 +23,8 @@
     - **跨頁「每一格直接畫」撤掉**：手機真螢幕剛停手只有 59%／46%（以前 87～88%），說好只試一次。電腦上重現不了，不要再走這條。
     - 「大照片也預先掛人像／仿色」是**測試誤判**：`data-studio-host` 外框一直都在、裡面是空的，改看 `>*`。第六十四輪寫的「多吃約 190MB」沒有證實。
     - 「佔比」第一格：慢在 `ground-clear`（清畫布 25～35ms），測試多印了畫布大小，下一輪看是不是換了大小。
+    - **「繼續編輯」閃黑一格**（手機 r64F 真螢幕抓到，藝術、人像、點陣都有）：滑走的成品頁是複製品，複製的照片要重新載入，而網址同一刻被收掉 → 空白。`revealBack` 改成把原本那張已經解好的照片搬進去。測項 `saveContinue*` 多一條「滑走的成品頁」。電腦重現不了空白，手機要再看一次。
+    - r64F 的 saveContinueArt「1.8 秒時照片位置不同」是使用者手指碰到照片（本人確認），重跑即可。
     - 手機 `Documents/qa-assets` 的 `BAD-*.dng` 是故意放的壞檔，只給 `badDngMixed`；realRaw、realRawBatch、rawExtrasNative 會誤挑到它（還沒改）。
   - **第六十四輪（手機結果）**：真螢幕五項過四項，layoutPinchFilm 沒過；草稿那七項清完測試專案後全過；hdrVideo、webKillReload、batch20、deepEdit、deepLayout、layoutVideos 都過。
     - **跨頁縮放時每一格直接用原照片重畫**（`seamlessPreview.ts` 的 `drawSeamLive`、`LayoutPhotoSurface.tsx` 的 `direct`）：手指在動時把共用的 WebGL 畫布直接擺上畫面，不抄進 2D 畫布（以前慢的是那一步）。底圖墊在下面；底圖自己有 1.6 倍密才換回底圖；停著也一直用它，直到內容變了或別的佈局要用共用畫布才換回 2D。同一時間只有畫面上最大的那個佈局這樣畫，其他照舊分條。只試這一次：手機數據不好就撤，不要再調參數。

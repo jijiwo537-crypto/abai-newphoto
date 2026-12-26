@@ -93,7 +93,21 @@ export function revealBack(update: () => void, settleMs = 300): Promise<void> {
   /* 跟原本同一個位置、同一層（原本若是 absolute inset-0 就照樣；保險起見直接釘住量到的範圍） */
   Object.assign(ghost.style, { position: 'absolute', left: `${r.left - hr.left}px`, top: `${r.top - hr.top}px`, width: `${r.width}px`, height: `${r.height}px`, margin: '0' });
   ghost.querySelectorAll('video').forEach(v => { try { (v as HTMLVideoElement).muted = true; } catch { /* 無 */ } });
+  /* App 裡下方按鈕是原生的，網頁那組藏著（visibility）→ 滑走的這份要看得到 */
+  ghost.querySelectorAll<HTMLElement>('[data-export-actions] button').forEach(b => { b.style.visibility = ''; });
   host.appendChild(ghost);
+  /* 12/26 真螢幕逐格抓到：藝術、人像、點陣按「繼續編輯」時照片先變空白、黑黑一頁才滑走。
+     複製出來的 <img> 要重新載入，而成品的網址在關掉成品頁的同一刻就收掉了。
+     → 滑走的這份用「原本那張已經解好的照片」，複製的那張換回原位（原本那頁馬上就會拿掉） */
+  const copies = [...ghost.querySelectorAll('img')], moved: HTMLImageElement[] = [];
+  [...real.querySelectorAll('img')].forEach((img, i) => {
+    const copy = copies[i];
+    if (!copy || !img.complete || !img.naturalWidth) return;
+    const spot = document.createComment('');
+    img.replaceWith(spot); copy.replaceWith(img); spot.replaceWith(copy);
+    moved.push(img);
+  });
+  const drop = () => { ghost.remove(); moved.forEach(img => { if (!img.isConnected) img.removeAttribute('src'); }); };   // 滑完就把解好的像素放掉（跟 dropImgOnUnmount 一樣）
   // cloneNode keeps the strip markup, not the page the user scrolled to.
   const strips = [...real.querySelectorAll<HTMLElement>('.snap-x')];
   ghost.querySelectorAll<HTMLElement>('.snap-x').forEach((copy, i) => {
@@ -104,5 +118,5 @@ export function revealBack(update: () => void, settleMs = 300): Promise<void> {
     copy.scrollLeft = original.scrollLeft;
     copy.scrollTop = original.scrollTop;
   });
-  return revealUnder(ghost, update, () => ghost.remove(), settleMs).catch(() => { ghost.remove(); });
+  return revealUnder(ghost, update, drop, settleMs).catch(drop);
 }
