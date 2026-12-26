@@ -154,7 +154,7 @@ async function editorLeak(b) {
 const TOOLS = [
   { name: '美顏', sel: 'input[data-import-hero="beauty"]', n: 1, done: '修下一張', count: 1, minSide: 1600 },
   { name: '仿色', sel: 'input[data-import-hero="match"]', n: 1, done: '接著調色', count: 1, minSide: 1600 },
-  { name: '藝術效果', sel: 'input[type=file][hidden]:not([data-instant])', n: 1, done: '修下一張', count: 1, minSide: 1600 },
+  { name: '藝術效果', sel: 'input[type=file][hidden]:not([data-instant]):not([data-template-preview-input])', n: 1, done: '修下一張', count: 1, minSide: 1600 },
   { name: '跨頁拼圖', sel: 'input[data-allow-alpha]', n: 3, done: '拼下一組', count: 1, minSide: 2000 },
   { name: '批量編輯', sel: 'input[data-pick-modes]', n: 3, done: '修下一張', count: 3, minSide: 1600, label: /^儲存$/ },
 ];

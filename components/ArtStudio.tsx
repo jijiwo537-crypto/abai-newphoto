@@ -7,7 +7,8 @@ import {TransformWrapper,TransformComponent} from 'react-zoom-pan-pinch';
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
 import {ASCII_DEFAULTS} from '../utils/asciiRenderer';
 import {ASCII_PRESETS,withAsciiPreset,withAsciiCoverage,withAsciiMetric} from '../utils/asciiControls';
-import {SVGContext,paintAsciiViewport,paintAsciiExport,releaseArtSampling} from '../utils/artVector';
+import {SVGContext,paintAsciiViewport,paintAsciiExport,releaseArtSampling,hasArtSubject,setArtSubject} from '../utils/artVector';
+import {selectNatively,selectFailText} from '../utils/subjectSelect';
 import {MATERIALS} from '../utils/artMaterials';
 import {trackingDefaults,renderTracking,invalidateTracking,redistributeRegions,trackingChainAngle} from '../utils/artTracking';
 import {ArtColorControls} from './ArtColorControls';
@@ -125,6 +126,37 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
    try{im.removeAttribute('src');}catch{/* 放不掉就交給回收 */}
    if(cur&&cur!==im){try{cur.removeAttribute('src');}catch{/* 同上 */}}};
  },[src,sourceRevision]);
+ /* 範圍「主題」：用 iOS 原生選出主體。一打開範圍分頁就先在背景選好，按下去通常馬上就有；
+    還沒好時畫面維持原本的樣子，好了才一次換過去，不會先空一下 */
+ const subjectJob=useRef<{image:HTMLImageElement;run:Promise<string>}|null>(null),subjectPick=useRef(0),[subjectWait,setSubjectWait]=useState(false);
+ const findSubject=useCallback((im:HTMLImageElement):Promise<string>=>{
+  if(hasArtSubject(im))return Promise.resolve('');
+  if(subjectJob.current?.image===im)return subjectJob.current.run;
+  const run=(async()=>{try{
+   const mask=await selectNatively(im.naturalWidth,im.naturalHeight,(g,w,h)=>g.drawImage(im,0,0,w,h),'subject');
+   if(!mask)return '這張照片裡沒有找到明顯的主體';
+   if(image.current===im)setArtSubject(im,mask);mask.close();return '';
+  }catch(e){return selectFailText(e);}})();
+  subjectJob.current={image:im,run};
+  void run.then(()=>{if(subjectJob.current?.run===run)subjectJob.current=null;});
+  return run;
+ },[]);
+ const pickMetric=async(metric:number)=>{
+  const im=image.current,pick=++subjectPick.current;setSubjectWait(false);
+  if(metric===4&&im&&!hasArtSubject(im)){
+   setSubjectWait(true);const failed=await findSubject(im);
+   if(pick!==subjectPick.current||image.current!==im)return;
+   setSubjectWait(false);if(failed){setError(failed);return;}
+  }
+  setSettings(s=>withAsciiMetric(s,metric));
+ };
+ useEffect(()=>{if(ready&&isNative()&&effect==='ascii'&&tab==='範圍'&&image.current)void findSubject(image.current);},[ready,effect,tab,sourceRevision,findSubject]);
+ // 選著「主題」換了照片：新照片重新選，選不到就回到亮部
+ useEffect(()=>{
+  const im=image.current;subjectPick.current++;setSubjectWait(false);
+  if(!ready||settings.metric!==4||!im||hasArtSubject(im))return;
+  void findSubject(im).then(failed=>{if(image.current!==im)return;if(failed){setError(failed);setSettings(s=>s.metric===4?withAsciiMetric(s,0):s);}else setSettings(s=>({...s}));});
+ },[ready,settings.metric,sourceRevision,findSubject]);
  const drawn=useRef({source:null as HTMLImageElement|null,raster:'',vector:''});
  const draw=useCallback((original=false)=>{
   if(!ready)return;
@@ -221,6 +253,7 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
   try{
    /* 先讓「儲存中」轉圈畫上螢幕，再開始算（以前按下去要等整張算完才有反應，像延遲了一下） */
    await afterBusyPainted();
+   if(effect==='ascii'&&settings.metric===4&&image.current){const failed=await findSubject(image.current);if(failed)throw Error(failed);}
    draw(false);const raster=(effect==='ascii'?asciiCanvas.current:trackingGpu.current?.style.display==='block'?trackingGpu.current:trackingCanvas.current)!;
    const c=document.createElement('canvas'),scale=Math.max(1,3200/Math.max(dimensions.w,dimensions.h));exportCanvas=c;c.width=Math.round(dimensions.w*scale);c.height=Math.round(dimensions.h*scale);
    const ctx=c.getContext('2d')!;ctx.drawImage(raster,0,0,c.width,c.height);
@@ -261,7 +294,7 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
   <section className="art-panel" onPointerDownCapture={()=>{if(historyTimer.current)clearTimeout(historyTimer.current);remember();}}><nav aria-label="藝術工具">{tabs.map(label=><button key={label} aria-pressed={tab===label} onClick={()=>selectTab(label)}>{label}</button>)}</nav><div className={'art-controls'+(effect==='tracking'&&tab!=='效果'?' art-tracking-controls':'')}>
    {tab==='效果'&&<div className="art-effect-list art-presets">{EFFECTS.map(item=><button key={item.id} aria-pressed={effect===item.id} onClick={()=>{setEffect(item.id);setPlacing(false);}}>{item.name}</button>)}</div>}
    {effect==='ascii'&&tab==='字符'&&<><label className="art-chars">自訂字符<KeyboardSafeInput aria-label="字符序列" value={settings.characters} maxLength={48} onChange={e=>setSettings(s=>({...s,characters:e.target.value}))}/></label><div className="art-presets art-character-presets">{ASCII_PRESETS.map(x=><button key={x} aria-pressed={settings.characters===x} onClick={()=>setSettings(s=>withAsciiPreset(s,x))}>{x}</button>)}</div>{range('密度','columns',24,180)}</>}
-   {effect==='ascii'&&tab==='範圍'&&<><div className="art-presets">{['亮部','暗部','邊緣','色彩'].map((x,index)=><button key={x} aria-pressed={settings.metric===[0,3,1,2][index]} onClick={()=>setSettings(s=>withAsciiMetric(s,[0,3,1,2][index]))}>{x}</button>)}</div>{slider('範圍',100-settings.low,0,100,v=>setSettings(s=>withAsciiCoverage(s,v)),1,'%')}</>}
+   {effect==='ascii'&&tab==='範圍'&&<><div className="art-presets">{[['亮部',0],['暗部',3],...(isNative()?[['主題',4]]:[]),['邊緣',1],['色彩',2]].map(([x,metric])=><button key={x} aria-pressed={(subjectWait?4:settings.metric)===metric} aria-busy={metric===4&&subjectWait} onClick={()=>void pickMetric(Number(metric))}>{x}</button>)}</div>{slider('範圍',100-settings.low,0,100,v=>setSettings(s=>withAsciiCoverage(s,v)),1,'%')}</>}
    {effect==='ascii'&&tab==='外觀'&&<><div className="art-color"><span>字符顏色</span><div className="art-presets"><button aria-pressed={settings.color} onClick={()=>setSettings(s=>({...s,color:true}))}>原色</button><button aria-pressed={!settings.color} onClick={()=>setSettings(s=>({...s,color:false}))}>白色</button></div></div>{binary('保留底圖',settings.background,value=>setSettings(s=>({...s,background:value})))}{binary('發光',!!settings.glow,value=>setSettings(s=>({...s,glow:value?50:0})))}</>}
    {effect==='tracking'&&tab==='節點'&&<>{groups(['偵測','輪廓','連線','顏色'])}
     {section==='顏色'&&<ArtColorControls value={tracking.palette} onChange={color=>updateTracking('palette',color)}/>}

@@ -43,7 +43,7 @@ export const vectorShapeIds = () => JSON.stringify(Object.keys(VECTOR_SHAPES));
 `);
 const tmp = path.join(root, '.qa-tmp', 'abai-core.js');
 execFileSync(path.join(root, 'node_modules/.bin/esbuild'), [entry, '--bundle', '--format=iife', '--global-name=ABAICore', '--platform=neutral',
-  '--loader:.jpg=empty', '--loader:.png=empty', '--loader:.webp=empty', '--loader:.svg=dataurl', '--define:import.meta.env.DEV=false',
+  '--loader:.jpg=empty', '--loader:.png=empty', '--loader:.webp=empty', '--loader:.wasm=empty', '--loader:.svg=dataurl', '--define:import.meta.env.DEV=false',
   '--main-fields=module,main', '--minify-whitespace', '--legal-comments=none', `--outfile=${tmp}`, '--log-level=error']);
 // 畫布轉接（canvas-shim.js）要排在最前面：網頁模組載入時就可能建立畫布、讀 document
 const shim = fs.readFileSync(path.join(root, 'scripts/native-core/canvas-shim.js'), 'utf8');

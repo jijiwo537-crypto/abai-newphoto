@@ -94,6 +94,7 @@ import { buildLocalBase, startLocalBase, makeLocalGain, sampleLocalBase, type Lo
 
 import { fastBlur } from '../utils/boxBlur';
 import { RAW_TOOL, rawKeyOf, type Curves, type EditorParams, type HslAdjust, HSL_BANDS, HSL_SLIDERS, DEFAULT_HSL, isHslIdentity, DEFAULT_CURVES, toneSig, DEFAULT_PARAMS, withDefaults } from '../utils/editorParams';
+import { selectNatively, selectFailText } from '../utils/subjectSelect';
 import { type Category, STUDIO_CATS, SELF_CONTAINED_TABS, type MaskDragType, type CurveChannel, type LegacyKind, type ToolDef, MASK_TOOLS, MASK_TYPES, autoMaskSupported, MASK_TYPE_TOOLS, MASK_TYPE_TOOL_LIST, MASK_GLYPH_URL, MASK_GLYPH_ICON, isColourPanelTool, ADJUST_TOOLS, SOFT_LIGHT_TOOLS, HALATION_TOOLS, GRAIN_TOOLS, NO_EFFECT_PARAMS, EFFECT_TOOLS, effectAmountId, EFFECT_OWN_KEYS, hasLiveEffect, glowOnly, resetAllEffectParams, EFFECT_DETAIL_CAT, FX_OWNER, FX_TOOLS, FX_ROOT_PARAM, LEAK_TOOLS } from '../utils/editorTools';
 import { maskTonePixels, applyBakedCpu, warmMaskTone, MASK_WARM_PARTS } from '../utils/editorMaskPixels';
 import { hslToRgb, SRC_IDS, IDENTITY_BASE_LUT, IDENTITY_CURVE_LUTS, filmBakeRun, filmBakeParams, precomputeSharpenDetail, patternIds, generateNoisePattern } from '../utils/editorPixels';
@@ -1642,23 +1643,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
           full.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(px), b.w, b.h), 0, 0);
           draw = (g, w, h) => g.drawImage(full, 0, 0, w, h);
         }
-        const k = Math.min(1, 1536 / Math.max(sw, sh));
-        const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(sw * k)); c.height = Math.max(1, Math.round(sh * k));
-        const g = c.getContext('2d')!; g.imageSmoothingQuality = 'high'; draw(g, c.width, c.height);
-        const blob = await new Promise<Blob | null>(res => c.toBlob(res, 'image/png'));
-        c.width = 0;
-        if (!blob) return false;
-        const inPath = await blobToNativeFile(blob, 'png');
-        let outPath = '';
-        try {
-          const r = await api.subjectMask({ path: inPath, kind });
-          outPath = r.path;
-          const bmp = await createImageBitmap(await (await fetch(fileSrc(r.path))).blob());
-          autoMasks.set(maskId, bmp);
-        } finally {
-          api.remove({ path: inPath }).catch(() => {});
-          if (outPath) api.remove({ path: outPath }).catch(() => {});
-        }
+        const bmp = await selectNatively(sw, sh, draw, kind as 'subject' | 'person');
+        if (!bmp) return false;
+        autoMasks.set(maskId, bmp);
         /* 遮罩到了：這個遮色片的版本加一（快取失效、重畫）；不記進上一步／下一步 */
         const p = paramsRef.current;
         const bump = (m: MaskSnap) => m.maskId === maskId ? { ...m, maskAutoV: (m.maskAutoV || 0) + 1 } : m;
@@ -1671,7 +1658,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         autoMaskFailed.current.add(maskId);
         /* 沒選到：把這個遮色片拿掉（右邊清單不會多一顆沒作用的按鈕），再告訴使用者 */
         if (!img && notify) removeMaskById(maskId);
-        if (!img && notify) window.alert(kind === 'person' ? '這張照片裡沒有找到人物' : /17/.test(String(e?.message ?? e)) ? '自動選取主體需要 iOS 17 以上' : '這張照片裡沒有找到明顯的主體');
+        if (!img && notify) window.alert(selectFailText(e, kind as 'subject' | 'person'));
         return false;
       } finally { autoMaskJobs.current.delete(maskId); }
     })();

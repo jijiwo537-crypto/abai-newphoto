@@ -21,6 +21,25 @@ export class SVGContext{
  fillRect(){}drawImage(){}clip(){}
 }
 let sampled=null;
+/* 「主題」（metric 4）：iOS 原生選出來的主體，跟著照片走。留長邊 720、去背好的小圖（最密 180 欄，一格還有 4 個點），約 1.5MB。
+   去背後再縮成格子，邊緣那幾格才只算主體自己的顏色，不會混到背景變成零星的亮字 */
+let subject:{source:unknown,canvas:HTMLCanvasElement}|null=null;
+export const hasArtSubject=source=>subject?.source===source;
+export function setArtSubject(source,mask:CanvasImageSource&{width:number;height:number}){
+ if(subject)subject.canvas.width=subject.canvas.height=0;
+ const k=Math.min(1,720/Math.max(mask.width,mask.height)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(mask.width*k));canvas.height=Math.max(1,Math.round(mask.height*k));
+ const g=canvas.getContext('2d',{willReadFrequently:true});g.imageSmoothingQuality='high';g.drawImage(mask,0,0,canvas.width,canvas.height);
+ const px=g.getImageData(0,0,canvas.width,canvas.height);for(let i=0;i<px.data.length;i+=4)px.data[i+3]=px.data[i];
+ g.putImageData(px,0,0);g.globalCompositeOperation='source-in';g.drawImage(source,0,0,canvas.width,canvas.height);
+ subject={source,canvas};if(sampled)sampled.subject=null;
+}
+/** 縮成格子：主體佔一半以上的格子留著（不透明、只有主體的顏色），其他全透明 */
+function subjectCells(source,cols,rows){
+ if(subject?.source!==source)return null;
+ const c=document.createElement('canvas');c.width=cols;c.height=rows;const g=c.getContext('2d',{willReadFrequently:true});g.imageSmoothingQuality='high';g.drawImage(subject.canvas,0,0,cols,rows);
+ const px=g.getImageData(0,0,cols,rows);for(let i=3;i<px.data.length;i+=4)px.data[i]=px.data[i]>=128?255:0;
+ g.putImageData(px,0,0);return{data:px.data,canvas:c};
+}
 let samplingSource=null;
 /** 離開藝術效果時放掉：取樣用的原解析度複本（一張跟原圖一樣大的畫布，1200 萬像素約 48MB）和小取樣圖。
  *  以前是全域快取，離開工具後一直留著，到下次再進來換照片才換掉 */
@@ -28,7 +47,8 @@ export function releaseArtSampling(){
  // 取樣工作同步完成；工具卸載後立即歸還畫布像素，避免等待 WebKit 回收。
  if(samplingSource?.canvas)samplingSource.canvas.width=samplingSource.canvas.height=0;
  if(sampled?.canvas)sampled.canvas.width=sampled.canvas.height=0;
- samplingSource=null;sampled=null;
+ if(subject)subject.canvas.width=subject.canvas.height=0;
+ samplingSource=null;sampled=null;subject=null;
 }
 function sourceForSampling(source){
  if(samplingSource?.source===source)return samplingSource.canvas;
@@ -41,21 +61,23 @@ function sourceForSampling(source){
 export function asciiLayout(source,o){
  const w=source.width,h=source.height,cols=Math.round(o.columns),rows=Math.max(1,Math.round(cols*h/w*.6)),key=`${cols}:${rows}`;
  if(sampled?.source!==source||sampled.key!==key){const c=document.createElement('canvas');c.width=cols;c.height=rows;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(sourceForSampling(source),0,0,cols,rows);sampled={source,key,data:g.getImageData(0,0,cols,rows).data,canvas:c,colors:null};}
- const d=sampled.data,chars=artCharacters(o.characters);if(!chars.length)chars.push('@');
+ /* 主題：主體範圍內依明暗選字，範圍 100% 時整個主體（連黑的地方）都有字；還沒選好就先不畫字 */
+ if(o.metric===4)sampled.subject??=subjectCells(source,cols,rows);
+ const cut=o.metric===4?sampled.subject:null,d=(cut??sampled).data,chars=artCharacters(o.characters);if(!chars.length)chars.push('@');
  const cw=w/cols,ch=h/rows,lum=i=>(d[i]*.2126+d[i+1]*.7152+d[i+2]*.0722)/255;const lines=Array.from({length:rows},()=>({text:'',cells:[]}));
  for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){const i=(y*cols+x)*4;let v=lum(i);
- if(o.metric===3)v=1-v;else if(o.metric===2)v=(Math.max(d[i],d[i+1],d[i+2])-Math.min(d[i],d[i+1],d[i+2]))/255;
+ if(o.metric===4)v=cut?.data[i+3]?.01+.99*v:-1;else if(o.metric===3)v=1-v;else if(o.metric===2)v=(Math.max(d[i],d[i+1],d[i+2])-Math.min(d[i],d[i+1],d[i+2]))/255;
  else if(o.metric===1){const a=lum((y*cols+Math.max(0,x-1))*4),b=lum((y*cols+Math.min(cols-1,x+1))*4),a2=lum((Math.max(0,y-1)*cols+x)*4),b2=lum((Math.min(rows-1,y+1)*cols+x)*4);v=Math.min(1,Math.hypot(a-b,a2-b2)*4);}
  v=Math.max(0,Math.min(1,(v-o.low/100)/Math.max(.001,1-o.low/100)));const char=v<.001?' ':chars[Math.min(chars.length-1,Math.floor(v*chars.length))];lines[y].text+=char;lines[y].cells.push(char);
  }
- return{w,h,cols,rows,cw,ch,lines,chars,cellFit:needsCellFitting(chars),colors:sampled.canvas,data:d};
+ return{w,h,cols,rows,cw,ch,lines,chars,cellFit:needsCellFitting(chars),colors:(cut??sampled).canvas,data:d};
 }
 let inkLayout;
 /** 直接用目前的螢幕像素密度畫字；預覽跟存檔（paintAsciiExport）都走這一支 */
 export function paintAsciiViewport(target,mask,source,o,rect,viewport,dpr,colored){
  // 直接用目前的螢幕像素密度點陣化字型外框，絕不放大圖片大小的字形點陣。暫存是看得到的 viewport，
  // 不是巨大的離屏照片；每個縮放畫格都保持銳利
- const key=JSON.stringify([o.columns,o.characters,o.metric,o.low]);
+ const key=JSON.stringify([o.columns,o.characters,o.metric,o.low,o.metric===4&&hasArtSubject(source)]);
  if(inkLayout?.source!==source||inkLayout.key!==key)inkLayout={source,key,layout:asciiLayout(source,o)};
  const {cw,ch,lines,colors,w,h,cols,chars,cellFit}=inkLayout.layout;
  const width=Math.round(viewport.width*dpr),height=Math.round(viewport.height*dpr);

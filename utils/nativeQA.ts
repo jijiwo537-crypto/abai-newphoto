@@ -5853,6 +5853,36 @@ async function scenarioPro(run: string) {
       for (const x of sharpenReport()) { ok &&= x.ok; lines.push(`${x.ok ? '✓' : '✗'} ${x.text}`); log(`銳化 ${x.ok ? '✓' : '✗'} ${x.text}`); }
       return { ok, detail: lines.join('；') };
     } },
+    /* 12/26 新功能：ASCII 範圍「主題」＝iOS 原生主體辨識。只有主體上有字、換範圍時畫面不空白、存檔跟預覽同一個範圍 */
+    { id: 'artSubject', name: '藝術效果：ASCII 範圍「主題」只在主體上有字，存檔一致', run: async () => {
+      const { applePhoto, subjectSplit } = await import('./nativeQASubject'); const file = await applePhoto(); (window as any).__abaiQAFiles = () => [file];
+      const lines: string[] = []; let ok = true; const say = (good: boolean, t: string) => { ok &&= good; lines.push(`${good ? '✓' : '✗'} ${t}`); log(`主題 ${good ? '✓' : '✗'} ${t}`); };
+      const tap = (t: string) => { const b = [...document.querySelectorAll<HTMLButtonElement>('.art-panel button')].find(x => x.textContent?.trim() === t); if (!b) throw new Error('找不到「' + t + '」'); click(b); return b; };
+      const inkShare = () => { const s = document.querySelector<HTMLElement>('.art-surface')!.getBoundingClientRect(), c = document.querySelector<HTMLCanvasElement>('canvas[aria-label="即時字符圖層"]')!, v = c.getBoundingClientRect();
+        const W = 90, H = 120, t = document.createElement('canvas'); t.width = W; t.height = H; const g = t.getContext('2d', { willReadFrequently: true })!, k = c.width / v.width; g.imageSmoothingQuality = 'high';
+        g.drawImage(c, (s.left - v.left) * k, (s.top - v.top) * k, s.width * k, s.height * k, 0, 0, W, H); const d = g.getImageData(0, 0, W, H).data; t.width = 0;
+        return subjectSplit((x, y) => d[(y * W + x) * 4 + 3] > 8, W, H); };
+      try {
+        enterTool(TOOL_ENTRY.art)(); await waitFor(() => document.querySelector('.art-panel') as any, 30000, '進入藝術效果'); await sleep(2500);
+        tap('範圍'); await sleep(300); const names = [...document.querySelectorAll('.art-controls .art-presets button')].map(x => x.textContent?.trim()).join('、');
+        say(names === '亮部、暗部、主題、邊緣、色彩', `選項順序：${names}`);
+        const b = tap('主題'), t0 = performance.now(); let empty = 0, wait = 0;
+        while (performance.now() - t0 < 15000) { await new Promise(r => requestAnimationFrame(r)); const v = inkShare(); if (v.inside + v.outside < .02) empty++; if (v.outside < .02 && v.inside > .5) break; }
+        wait = Math.round(performance.now() - t0); await sleep(300);
+        const p = inkShare(); say(p.inside > .8 && p.outside < .01, `預覽：主體上 ${(p.inside * 100).toFixed(0)}% 有字（要 >80）、主體外 ${(p.outside * 100).toFixed(1)}%（要 <1），按下後 ${wait}ms 換好`);
+        say(empty === 0 && b.getAttribute('aria-pressed') === 'true', `換過去的途中沒有整片空白（${empty} 格），按鈕有亮`);
+        tap('亮部'); await sleep(500); const l = inkShare(); say(l.outside > .3, `切回亮部：主體外也有字（${(l.outside * 100).toFixed(0)}%）`);
+        tap('主題'); await sleep(250); const again = inkShare(); say(again.outside < .01 && again.inside > .8, '再按一次主題：馬上就好，不用重選');
+        click(await waitFor(() => findButton(/^\s*儲存\s*$/), 10000, '儲存按鈕'));
+        const im = await waitFor(() => { const x = document.querySelector<HTMLImageElement>('[data-export-media] img'); return x?.complete && x.naturalWidth ? x : null; }, 120000, '存檔完成'); await im.decode();
+        const W = 360, H = 480, draw = (s: CanvasImageSource) => { const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d', { willReadFrequently: true })!; g.imageSmoothingQuality = 'high'; g.drawImage(s, 0, 0, W, H); const d = g.getImageData(0, 0, W, H).data; c.width = 0; return d; };
+        const src = await createImageBitmap(file), A = draw(im), B = draw(src); src.close();
+        /* 字的筆畫之間本來就露出照片：每 6×6 一塊，塊裡最大的差超過 24 就算這塊有字 */
+        const e = subjectSplit((x, y) => { let m = 0; for (let j = 0; j < 6; j++) for (let i = 0; i < 6; i++) { const k = ((y * 6 + j) * W + x * 6 + i) * 4; m = Math.max(m, Math.abs(A[k + 1] - B[k + 1])); } return m > 24; }, W / 6, H / 6);
+        say(e.inside > .8 && e.outside < .01, `存檔：主體上 ${(e.inside * 100).toFixed(0)}% 有字、主體外 ${(e.outside * 100).toFixed(1)}%`);
+      } finally { delete (window as any).__abaiQAFiles; await backHome(); }
+      return { ok, detail: lines.join('；') };
+    } },
     { id: 'nativeParity', name: '原生化：照片處理 網頁 vs 原生（ΔE2000，每一項調節／濾鏡／光學／特效）', run: async () => {
       const { runNativeParity } = await import('./nativeParityQA');
       const { FX_DEFS } = await import('./glEffects');

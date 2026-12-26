@@ -135,7 +135,7 @@ function ProjectCover({ project, cache, active, onMenu, menuOpen }: {
       {project.remove && <button type="button" data-project-more aria-label={`${project.title}專案選項`}
         aria-expanded={menuOpen} aria-haspopup="menu" onClick={event => onMenu(event.currentTarget)}
         className="absolute right-0 top-0 flex h-11 w-11 items-start justify-end pr-[7px] pt-[6px] text-white">
-        <Ellipsis size={20} fill="currentColor" strokeWidth={1.7} aria-hidden="true" className="drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]" />
+        <Ellipsis size={20} fill="currentColor" strokeWidth={1.7} aria-hidden="true" className="drop-shadow-[0_0_2px_rgba(0,0,0,0.3)]" />
       </button>}
     </div>
   );
