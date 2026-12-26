@@ -1317,3 +1317,9 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 測項：`videoScreen`、`videoFormats`（測試影片放 `Documents/qa-assets/formats`，測完自動刪）、單元測試 `video-gap`。
 - 手機（be75cbdb）：hdrVideo 連 8 次過；videoScreen、videoNoBlack、collageVideos、videoMixMove、layoutVideos、realVideoLayout、realVideoCollage 全過、0 閃退。
 - 未解：簡易拼圖標準答案 `layout-floating-photo` 在電腦上偶發不一致一次（之後多次都一樣），原因未查。內容本來就從黑淡入的影片，開頭照樣是黑的。
+
+## 第七十六輪（12/26）：ASCII 範圍「主題」、三個點影子、GitHub 檢查
+- ASCII「範圍」多了「主題」（metric 4，排在暗部和邊緣中間）：`utils/subjectSelect.ts` 是主體辨識唯一入口，編輯的遮色片也走它。打開範圍分頁就先在背景選；去背後再縮成格子，邊緣才不會混到背景色。實機測項 `artSubject`。
+- 專案縮圖右上角三個點的影子從 85% 調到 30%。
+- GitHub 檢查：① 原生共用核心：打包少了 `.wasm` 設定，已修，核心也重新產生（改翻譯或共用程式後要跑 `node scripts/build-native-core.mjs`）。② 核心回歸的藝術效果：檢查抓錯導入按鈕，已修。③ iOS App：步驟 `git apply .github/deploy-layout.patch` 的補丁對不上現在的程式，要改工作流程檔。
+- 簡易拼圖標準答案：正常等待 67 次都一致；只有草稿還沒還原就硬叫匯出才會不同（App 裡按不到）。先前那一次的原因沒有證據，現在不一樣會把圖存到 `.qa-tmp`。

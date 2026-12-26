@@ -27,7 +27,7 @@ const VARIANTS = { 'layout-two-pages': '', 'layout-floating-photo': '?float' };
         const g = c.getContext('2d'); g.drawImage(im, 0, 0); const d = g.getImageData(0, 0, c.width, c.height).data;
         let nonFlat = 0; for (let i = 4; i < d.length; i += 4) if (d[i] !== d[0] || d[i + 1] !== d[1] || d[i + 2] !== d[2]) nonFlat++;
         const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', d))).map(x => x.toString(16).padStart(2, '0')).join('');
-        pages.push({ w: c.width, h: c.height, hash, nonFlat });
+        pages.push({ w: c.width, h: c.height, hash, nonFlat, png: c.toDataURL('image/png') });
       }
       return { pages };
     }).catch(e => ({ error: String(e) }));
@@ -38,7 +38,8 @@ const VARIANTS = { 'layout-two-pages': '', 'layout-floating-photo': '?float' };
       const key = `${engine}:${name}#${i + 1}`, val = `${pg.w}x${pg.h}:${pg.hash}`, want = golden[key];
       if (update) golden[key] = val;
       const ok = pg.nonFlat > 0 && (update || want === val);
-      if (!ok) failed++;
+      /* 不一樣時把那張圖留下來（12/26：曾經偶發一次，之後 67 次都一樣，當時沒有圖可以查） */
+      if (!ok) { failed++; const dir = path.join(__dirname, '../../../.qa-tmp'); fs.mkdirSync(dir, { recursive: true }); const f = path.join(dir, `${name}-${i + 1}-${Date.now()}.png`); fs.writeFileSync(f, Buffer.from(pg.png.split(',')[1], 'base64')); console.log(`  不一樣的那張：${f}`); }
       console.log(`${ok ? '✓' : '✗'} ${name} 第 ${i + 1} 頁：${pg.w}x${pg.h}，有畫東西 ${pg.nonFlat}${update ? '，已寫入標準答案' : !want ? '，✗ 還沒有標準答案' : want === val ? '，跟標準答案相同' : '，✗ 跟標準答案不同 ' + pg.hash.slice(0, 10)}`);
     });
     if (errs.length) console.log('  頁面錯誤：' + errs.slice(0, 2).join(' / '));
