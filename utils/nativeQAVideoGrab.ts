@@ -242,33 +242,56 @@ export async function hdrVideoCheck(url: string, say: (s: string) => void): Prom
 }
 
 /** 模擬「影片回報有畫面了、畫出來卻是黑的」：第一次有人拿 <video> 去畫之後的 ms 毫秒內，畫出來的都是黑的 */
-export function blackVideoAtStart(ms: number): (() => void) & { count: () => number } {
+/** onlyGl：只有顯示卡那條交出黑的、2D 畫布有畫面（iPhone 的 HDR 影片就是走顯示卡） */
+export function blackVideoAtStart(ms: number, onlyGl = false): (() => void) & { count: () => number } {
   const P = CanvasRenderingContext2D.prototype as any, G = WebGL2RenderingContext.prototype as any, draw = P.drawImage, tex = G.texImage2D;
   const ink = Object.assign(document.createElement('canvas'), { width: 2, height: 2 }); { const g = ink.getContext('2d')!; g.fillStyle = '#000'; g.fillRect(0, 0, 2, 2); }
   let from = 0, n = 0; const black = (x: any) => { if (!(x instanceof HTMLVideoElement)) return false; from ||= performance.now(); if (performance.now() - from > ms) return false; n++; return true; };
-  P.drawImage = function (src: any, ...a: number[]) { if (!black(src)) return draw.call(this, src, ...a); const d = a.length === 2 ? [a[0], a[1], src.videoWidth, src.videoHeight] : a.length === 4 ? a : a.slice(4); return draw.call(this, ink, d[0], d[1], d[2], d[3]); };
+  P.drawImage = function (src: any, ...a: number[]) { if (onlyGl || !black(src)) return draw.call(this, src, ...a); const d = a.length === 2 ? [a[0], a[1], src.videoWidth, src.videoHeight] : a.length === 4 ? a : a.slice(4); return draw.call(this, ink, d[0], d[1], d[2], d[3]); };
   G.texImage2D = function (...a: any[]) { const i = a.length - 1; if (black(a[i])) a[i] = ink; return tex.apply(this, a); };
   return Object.assign(() => { P.drawImage = draw; G.texImage2D = tex; }, { count: () => n });
+}
+/** 讓每支影片都走「HDR 預覽檔」那條（顯示卡直接搬、不跟 2D 比對）—— 使用者 iPhone 拍的影片就是這條 */
+export async function asPreviewCopies(): Promise<() => void> {
+  const { markPreviewCopy } = await import('./videoFrameGL'), had = (window as any).__abaiVideoGL; (window as any).__abaiVideoGL = true;
+  const mark = () => document.querySelectorAll('video').forEach(v => { if (!(v as any).__qaCopy) { (v as any).__qaCopy = true; markPreviewCopy(v, true); } });
+  const mo = new MutationObserver(mark); mo.observe(document.documentElement, { childList: true, subtree: true });
+  return () => { mo.disconnect(); (window as any).__abaiVideoGL = had; };
+}
+/** 模擬播放器播到一半沒資料（系統收走解碼器、換檔）：每秒有 0.3 秒 readyState 掉到 1、這段時間畫 <video> 什麼都畫不出來 */
+export function starveVideo(): (() => void) & { count: () => number } {
+  const M = HTMLMediaElement.prototype, own = Object.getOwnPropertyDescriptor(M, 'readyState')!, P = CanvasRenderingContext2D.prototype as any, draw = P.drawImage; let n = 0;
+  const out = () => performance.now() % 1000 < 300;
+  Object.defineProperty(M, 'readyState', { configurable: true, get() { const r = own.get!.call(this); if (r < 2 || !(this.currentTime > .1) || !out()) return r; n++; return 1; } });
+  P.drawImage = function (src: any, ...a: number[]) { if (src instanceof HTMLVideoElement && src.currentTime > .1 && out()) return; return draw.call(this, src, ...a); };
+  return Object.assign(() => { Object.defineProperty(M, 'readyState', own); P.drawImage = draw; }, { count: () => n });
 }
 /** 從按下去開始一格一格看創意拼圖的主畫布：載入動畫收掉之後，影片那一塊有沒有黑過；看到影片播起來 1.5 秒為止 */
 export async function importBlackWatch(t0: number) {
   const c = document.createElement('canvas'); c.width = c.height = 12; const g = c.getContext('2d', { willReadFrequently: true })!;
   const stage = () => [...document.querySelectorAll<HTMLCanvasElement>('[data-creative-stage] canvas')].filter(x => x.width > 200 && x.getBoundingClientRect().width > 50).sort((x, y) => y.width * y.height - x.width * x.height)[0] ?? null;
-  const words = new Set<string>(); let lift = 0, seen = 0, play = 0, black = 0, frames = 0;
+  const words = new Set<string>(); let lift = 0, seen = 0, play = 0, black = 0, frames = 0, early = 0, heard = 0, asked = 0;
+  const { previewAudioState } = await import('./videoSource');
+  /* 聲音：每 0.05 秒問一次原生「現在有沒有在出聲」。問之前、答之後都還蓋著載入動畫才算「搶先」 */
+  const covered = () => !!document.querySelector('[data-import-spinner]');
+  const listen = async () => { const was = covered(), st = await previewAudioState().catch(() => []); if (st.some(x => x.playing)) { heard ||= Math.round(performance.now() - t0); if (was && covered()) early++; } };
   while (performance.now() - t0 < 30000) {
     await new Promise(r => requestAnimationFrame(r)); const n = Math.round(performance.now() - t0);
+    if (n - asked > 50) { asked = n; void listen(); }
     if (document.querySelector('[data-import-spinner]')) { const w = document.querySelector('[data-import-spinner] [data-loading-text]')?.childNodes[1]?.textContent; if (w) words.add(w); lift = 0; continue; }
     const s = stage(); if (!s) continue;
     lift ||= n; frames++;
     /* 預設排版遮罩在右邊：看左邊這一塊，整塊都是影片 */
     g.fillStyle = '#000'; g.fillRect(0, 0, 12, 12); g.drawImage(s, s.width * .08, s.height * .3, s.width * .25, s.height * .4, 0, 0, 12, 12);
-    const d = g.getImageData(0, 0, 12, 12).data; let l = 0; for (let i = 0; i < d.length; i += 4) l += d[i] + d[i + 1] + d[i + 2];
-    if (l / 432 < 8) black++; else seen ||= n;
+    const d = g.getImageData(0, 0, 12, 12).data; let dim = 0; for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] <= 90) dim++;
+    /* 八成以上的點是黑的就算黑。12/26 重現使用者看到的樣子：影片整塊黑、上面的圖案（藍星星）還在 ——
+       以前看平均亮度，被星星拉高就漏掉了。舞台底色 #1A1A1A 肉眼一樣是黑的，也算 */
+    if (dim >= 115) black++; else seen ||= n;
     const v = document.querySelector<HTMLVideoElement>('[data-abai-video-stage] video');
     if (v && !v.paused && v.currentTime > .1) play ||= n;
     if (play && n - play > 3500) break;
   }
-  return { lift, seen, play, played: play > 0, black, frames, words: [...words] };
+  return { lift, seen, play, played: play > 0, black, frames, early, heard, words: [...words] };
 }
 
 /** 成品右下角有沒有印上日期：4×4 小塊裡，成品比畫面明顯亮（扣掉整塊本來就有的亮度差之後 ≥12）的有幾塊；左下角沒有字，當對照。

@@ -22,7 +22,7 @@ export { LUT_CACHE, LUT_LOADING, LUT_IN_FLIGHT, THUMB_DPR, type ThumbEntry, comp
 export { DRAFT_HISTORY_MAX, isObj, safeClone, validSnap, cleanIndexed, validHistoryItem, HIST_STASH_MAX, DRAFT_OTHER_HISTORY_MAX, type HistStash, windowOf, fitHistoryToList, type HistoryItem } from './editorHistory';
 export { MASK_TONE8, MASK_DITHER, maskTonePixels, applyBakedCpu } from './editorMaskPixels';
 export { type Category, STUDIO_CATS, SELF_CONTAINED_TABS, type MaskDragType, type CurveChannel, type LegacyKind, type ToolDef, MASK_TOOLS, MASK_TYPES, autoMaskSupported, MASK_TYPE_TOOLS, MASK_TYPE_TOOL_LIST, MASK_GLYPH_BODY, MASK_GLYPH_URL, MASK_GLYPH_ICON, COLOUR_PANEL_TOOLS, isColourPanelTool, ADJUST_TOOLS, SOFT_LIGHT_TOOLS, HALATION_TOOLS, GRAIN_TOOLS, NO_EFFECT_PARAMS, EFFECT_TOOLS, EFFECT_AMOUNT, effectAmountId, EFFECT_OWN_KEYS, hasLiveEffect, glowOnly, EFFECT_ALL_KEYS, resetAllEffectParams, EFFECT_DETAIL_CAT, FX_OWNER, FX_TOOLS, FX_ROOT_PARAM, LEAK_TOOLS } from './editorTools';
-export { RAW_TOOL, rawKeyOf, type Point, type Curves, type EditorParams, type HslBand, type HslAdjust, HSL_BANDS, HSL_MAX_HUE_SHIFT, HSL_MAX_SAT, HSL_MAX_LUM, HSL_CENTERS, HSL_SLIDERS, DEFAULT_HSL, isHslIdentity, DEFAULT_CURVES, toneSig, DEFAULT_PARAMS } from './editorParams';
+export { RAW_TOOL, rawKeyOf, type Point, type Curves, type EditorParams, type HslBand, type HslAdjust, HSL_BANDS, HSL_MAX_HUE_SHIFT, HSL_MAX_SAT, HSL_MAX_LUM, HSL_CENTERS, HSL_SLIDERS, DEFAULT_HSL, isHslIdentity, DEFAULT_CURVES, toneSig, DEFAULT_PARAMS, withDefaults } from './editorParams';
 
 /* iPhone 的照片選擇器關掉之後，Safari 偶爾會把整頁捲動一點點（朝著那個看不見的檔案輸入框）。
    人像／仿色的照片是照「之前量好的螢幕位置」擺的，頁面一捲就整張錯位 —— 選完圖馬上捲回原位，

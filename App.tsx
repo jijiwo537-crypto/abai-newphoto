@@ -60,6 +60,7 @@ import { BATCH_MAX, BATCH_RAW_MAX, BATCH_RAW_NOTE, batchCap } from './utils/batc
 import { rawDevelopPreview, type RawLook } from './utils/nativeCamera';
 import { upgradeImportHero, cancelImportHero, perfMark } from './utils/importHero';
 import { setRawImportHint, setVideoImportHint } from './utils/importHint';
+import { resumePreviewAudio, suspendPreviewAudio } from './utils/videoSource';
 import { MotionTuner, motionTunerEnabled } from './components/MotionTuner';
 import { applyCssMotion } from './utils/motionTimings';
 
@@ -461,6 +462,9 @@ const App: React.FC = () => {
   const [editorFile, setEditorFile] = useState<File | null>(null);
   const [motionTunerOn] = useState(motionTunerEnabled);
   const [isImporting, setIsImporting] = useState(false);
+  /* 載入動畫還蓋著的時候，影片不能先出聲（12/26 使用者） */
+  const importCovered = creativeImporting || isImporting;
+  useEffect(() => { if (!importCovered) return; suspendPreviewAudio(); return () => resumePreviewAudio(); }, [importCovered]);
   const mediaPickerOpen = useSyncExternalStore(watchMediaPicker, isMediaPickerOpen, () => false);
   /* 導入一結束（不管哪個工具、成功或失敗），「正在解析RAW」的提示都收掉 ——
      除了 RAW 剛進編輯器：編輯器自己的載入畫面接著顯示，等第一張 RAW 畫面出來才收（見 ImageEditor 的 rawFirstDone） */

@@ -5847,6 +5847,12 @@ async function scenarioPro(run: string) {
       const left = (await T.listEditableProjects()).length;
       return { ok: left === list.length - gone, detail: `原本 ${list.length} 個、刪掉測試的 ${gone} 個、不是測試的留著 ${kept} 個、讀不到所以沒動 ${unread} 個、現在剩 ${left} 個` };
     } },
+    /* 12/26 銳化換算法：雜點、細節、顏色、舊草稿的樣子、預覽跟存檔一不一樣，一次量完 */
+    { id: 'sharpenClean', name: '銳化：雜點不放大、細節一樣清楚、不變色，舊草稿維持原本的樣子', run: async () => {
+      const { sharpenReport } = await import('./nativeQASharpen'); const lines: string[] = []; let ok = true;
+      for (const x of sharpenReport()) { ok &&= x.ok; lines.push(`${x.ok ? '✓' : '✗'} ${x.text}`); log(`銳化 ${x.ok ? '✓' : '✗'} ${x.text}`); }
+      return { ok, detail: lines.join('；') };
+    } },
     { id: 'nativeParity', name: '原生化：照片處理 網頁 vs 原生（ΔE2000，每一項調節／濾鏡／光學／特效）', run: async () => {
       const { runNativeParity } = await import('./nativeParityQA');
       const { FX_DEFS } = await import('./glEffects');
@@ -6058,20 +6064,25 @@ async function scenarioPro(run: string) {
     { id: 'videoNoBlack', name: '創意拼圖剛導入影片：一格黑的都沒有（HDR 要轉檔的、播放器一開始交出黑畫面的）', run: async (): Promise<StepOut> => {
       const out: string[] = []; let ok = true;
       const judge = (good: boolean, text: string) => { if (!good) ok = false; out.push(`${good ? '✓' : '✗'} ${text}`); note(`影片不黑 ${good ? '✓' : '✗'} ${text}`); };
-      const { importBlackWatch, blackVideoAtStart } = await import('./nativeQAVideoGrab'), dry = !!(window as any).__qaDry;
+      const { importBlackWatch, blackVideoAtStart, starveVideo, asPreviewCopies } = await import('./nativeQAVideoGrab'), dry = !!(window as any).__qaDry;
       const hdr = async () => { const { registerPlugin } = await import('@capacitor/core'); return [nativeVideoFile({ path: (await registerPlugin<any>('ABAIQA').hdrClip({ seconds: 10 })).path, name: 'hdr.mp4', type: 'video/mp4' })]; };
-      const go = async (name: string, files: File[], fake: number) => {
-        await quiet(true); (window as any).__abaiQAFiles = () => files; const undo = fake ? blackVideoAtStart(fake) : null;
+      const go = async (name: string, files: File[], fake: (() => (() => void) & { count: () => number }) | null) => {
+        await quiet(true); (window as any).__abaiQAFiles = () => files; const undo = fake?.() ?? null;
         try { crumb(`影片不黑：${name}`); const t0 = performance.now(); enterTool(TOOL_ENTRY.collage)(); const r = await importBlackWatch(t0);
           judge(r.seen > 0 && r.black === 0 && r.played, `${name}：${r.lift}ms 收掉載入動畫、${r.seen}ms 看到畫面、${r.play}ms 開始播，黑的 ${r.black} 格（共看 ${r.frames} 格）${undo ? `，播放器交出黑畫面 ${undo.count()} 次` : ''}`);
+          if (!dry) judge(r.early === 0 && (r.heard > 0 || /HDR|顯示卡/.test(name)), `聲音：載入動畫還在時搶先出聲 ${r.early} 次、${r.heard}ms 開始有聲音`);
           judge(r.words.includes('影片準備中'), `載入動畫下面的字：${r.words.join('、') || '沒出現'}`);
-          if (undo) judge(undo.count() > 0, '「一開始是黑的」真的有模擬到');
+          if (undo) judge(undo.count() > 0, `「${name}」真的有模擬到（${undo.count()} 次）`);
         } catch (e: any) { judge(false, `${name} 出錯：${String(e?.message ?? e)}`); }
         finally { undo?.(); await quiet(false); await backHome(); await sleep(1200); }
       };
-      if (!dry) await go('HDR 10 秒', await hdr(), 0);
-      await go('一般影片', await soundClips(1), 0);
-      await go('播放器前 2 秒都是黑的', await soundClips(1), 2000);
+      if (!dry) await go('HDR 10 秒', await hdr(), null);
+      await go('一般影片', await soundClips(1), null);
+      await go('播放器前 2 秒都是黑的', await soundClips(1), () => blackVideoAtStart(2000));
+      /* 12/26 使用者第二次回報：載入動畫收掉後還是黑的 */
+      { const back = await asPreviewCopies(); try { await go('只有顯示卡那條一直是黑的', dry ? await soundClips(1) : await hdr(), () => blackVideoAtStart(20000, true)); } finally { back(); } }
+      await go('播到一半一直斷資料', await soundClips(1), () => starveVideo());
+      const media = await soundClips(3); await go('一次三支', media, null);
       return { ok, detail: out.join('；') };
     } },
     { id: 'collageVideos', name: '創意拼圖多支影片：一進來就有畫面、全部一起播、不卡、有縮圖、刪除立刻反應', run: async (): Promise<StepOut> => {

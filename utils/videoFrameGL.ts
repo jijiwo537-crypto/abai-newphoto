@@ -124,6 +124,9 @@ let copyWay: 0 | 1 | 2 = 1;
 /** 這支影片現在播的是不是自己轉的預覽檔（退回播原檔要取消） */
 export const markPreviewCopy = (el: HTMLVideoElement, on: boolean) => { if (on) copies.add(el); else copies.delete(el); path.delete(el); };
 
+/** 顯示卡那條一直交出黑的、2D 卻有畫面：這支影片以後都走 2D */
+export const distrustGl = (el: HTMLVideoElement) => { path.set(el, { way: -1, tries: 0 }); };
+
 /** 把影片現在這一格畫滿 cell（呼叫端已經設好尺寸）。draw2d：原本的做法 */
 export const drawVideoCell = (el: HTMLVideoElement, cell: HTMLCanvasElement, g: CanvasRenderingContext2D, draw2d: () => void) => {
   const on = (globalThis as any).__abaiVideoGL ?? isNative();

@@ -93,7 +93,7 @@ import { makeToneStage, applyToneStage, applySaturation, makeToneFast, vibranceG
 import { buildLocalBase, startLocalBase, makeLocalGain, sampleLocalBase, type LocalBase } from '../utils/localTone';
 
 import { fastBlur } from '../utils/boxBlur';
-import { RAW_TOOL, rawKeyOf, type Curves, type EditorParams, type HslAdjust, HSL_BANDS, HSL_SLIDERS, DEFAULT_HSL, isHslIdentity, DEFAULT_CURVES, toneSig, DEFAULT_PARAMS } from '../utils/editorParams';
+import { RAW_TOOL, rawKeyOf, type Curves, type EditorParams, type HslAdjust, HSL_BANDS, HSL_SLIDERS, DEFAULT_HSL, isHslIdentity, DEFAULT_CURVES, toneSig, DEFAULT_PARAMS, withDefaults } from '../utils/editorParams';
 import { type Category, STUDIO_CATS, SELF_CONTAINED_TABS, type MaskDragType, type CurveChannel, type LegacyKind, type ToolDef, MASK_TOOLS, MASK_TYPES, autoMaskSupported, MASK_TYPE_TOOLS, MASK_TYPE_TOOL_LIST, MASK_GLYPH_URL, MASK_GLYPH_ICON, isColourPanelTool, ADJUST_TOOLS, SOFT_LIGHT_TOOLS, HALATION_TOOLS, GRAIN_TOOLS, NO_EFFECT_PARAMS, EFFECT_TOOLS, effectAmountId, EFFECT_OWN_KEYS, hasLiveEffect, glowOnly, resetAllEffectParams, EFFECT_DETAIL_CAT, FX_OWNER, FX_TOOLS, FX_ROOT_PARAM, LEAK_TOOLS } from '../utils/editorTools';
 import { maskTonePixels, applyBakedCpu, warmMaskTone, MASK_WARM_PARTS } from '../utils/editorMaskPixels';
 import { hslToRgb, SRC_IDS, IDENTITY_BASE_LUT, IDENTITY_CURVE_LUTS, filmBakeRun, filmBakeParams, precomputeSharpenDetail, patternIds, generateNoisePattern } from '../utils/editorPixels';
@@ -718,6 +718,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       shared: validSnap(resumeBatch.shared) ? safeClone(resumeBatch.shared, null) : null,
       solo: cleanIndexed(resumeBatch.solo, n, validSnap),
     } : { ownGeo: {}, ownMask: {}, shared: null, solo: {} };
+    for (const snap of [resumeOnce.current.shared, ...Object.values(resumeOnce.current.solo)]) if (snap) snap.params = withDefaults(snap.params);
   }
   const ownGeoRef = useRef<Record<number, GeoParams>>(resumeOnce.current.ownGeo);
   const ownMaskRef = useRef<Record<number, Partial<EditorParams>>>(resumeOnce.current.ownMask);
@@ -4500,7 +4501,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         if (cancelled) return;
         const table = lut?.url ? lutDataRef.current[lut.id] : null;
         if (lut?.url && !table) { timer = window.setTimeout(() => void draw(index + 1), 0); return; }
-        const p = { ...DEFAULT_PARAMS, ...preset.params } as EditorParams;
+        const p = withDefaults(preset.params as Partial<EditorParams>);
         const correction = new Uint8Array(256);
         generateBaseCorrectionLut(p.exposure, p.contrast, p.brightness, correction);
         const output = new Uint8ClampedArray(original.length);
@@ -4545,7 +4546,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const idx = Math.max(0, lutList.findIndex(l => l.id === preset.lutId));
     if (idx > 0) loadLut(idx);
     // 遮色片、紅色範圍顯示留著目前這張照片自己的；其餘整體調整換成預設裡的
-    const newParams = { ...paramsRef.current, ...(JSON.parse(JSON.stringify(preset.params)) as Partial<EditorParams>) } as EditorParams;
+    const newParams = { ...paramsRef.current, ...(JSON.parse(JSON.stringify(preset.params)) as Partial<EditorParams>), fxSharpenSpread: (withDefaults(preset.params as Partial<EditorParams>) as any).fxSharpenSpread } as EditorParams;
     const f = preset.flags;
     setParams(newParams); setSelectedLutIdx(idx);
     setIsSoftActive(f.soft); setIsBlurActive(f.blur); setIsGrainActive(f.grain); setIsHalationActive(f.halation);
@@ -6400,7 +6401,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     if (resumeSrcRef.current === null) resumeSrcRef.current = activeSrc;
     const resume = resumeSrcRef.current === activeSrc ? initialStateRef.current : null;
     if (resume) {
-      if (isObj(resume.params)) setParams({ ...DEFAULT_PARAMS, ...resume.params } as EditorParams);
+      if (isObj(resume.params)) setParams(withDefaults(resume.params));
       if (isObj(resume.geo) && isObj((resume.geo as any).crop)) { geoRef.current = resume.geo; setGeo(resume.geo); }
       if (typeof resume.selectedLutIdx === 'number' && resume.selectedLutIdx >= 0 && resume.selectedLutIdx < lutList.length) setSelectedLutIdx(resume.selectedLutIdx);
     }
@@ -6492,7 +6493,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     /* 接回上次的復原紀錄（只有接續的那一張）：每一步的來源清單都要跟現在一樣才接（草稿存的時候已經篩過，這裡再確認一次） */
     const rh = resume?.history;
     if (isObj(rh) && Array.isArray(rh.items) && rh.items.length && rh.items.length <= DRAFT_HISTORY_MAX * 2 && rh.items.every(validHistoryItem)) {
-      const items = (safeClone(rh.items, []) as HistoryItem[]).map(it => ({ ...it, params: { ...DEFAULT_PARAMS, ...it.params } as EditorParams, srcs: [...srcListRef.current] }));
+      const items = (safeClone(rh.items, []) as HistoryItem[]).map(it => ({ ...it, params: withDefaults(it.params), srcs: [...srcListRef.current] }));
       writeHistory(items, Math.max(0, Math.min(items.length - 1, Number(rh.idx) || 0)));
     }
 

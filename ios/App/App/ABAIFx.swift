@@ -159,8 +159,8 @@ final class ABAIFx {
                 guard let amount = bounded("fxRgbAmount", 5, 40) else { return nil }
                 radius = amount * w / 1000
             case "fxSharpen":
-                guard let spread = bounded("fxSharpenSpread", 1, 6) else { return nil }
-                radius = spread * w / 1000
+                guard let spread = bounded("fxSharpenSpread", 0, 6) else { return nil }
+                radius = (spread > 0 ? spread : 1.6) * w / 1000   // 0＝新的算法，最遠看 1.6 個基準像素
             case "fxZoom":
                 guard let amount = bounded("fxZoomStrength", 10, 100),
                       bounded("fxZoomCy", 50, 100) != nil else { return nil }

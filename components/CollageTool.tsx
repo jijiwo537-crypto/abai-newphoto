@@ -127,7 +127,7 @@ import { ImportSpinner } from './BusySpinner';
 /* 影片：包成一個「長得跟 <img> 一樣」的來源，畫布那邊一行都不必改。
    詳細的理由與做法寫在 utils/videoSource.ts 的檔頭。 */
 import {
-  isVideoFile, isVideoEl, loadVideoEl, releaseVideoEl, videoToken, videoTokenOf, enablePreviewAudio, suspendPreviewAudio, resumePreviewAudio, setPreviewAudioActive,
+  isVideoFile, isVideoEl, loadVideoEl, releaseVideoEl, videoPainted, videoToken, videoTokenOf, enablePreviewAudio, suspendPreviewAudio, resumePreviewAudio, setPreviewAudioActive,
   videosIn, rewindVideos, playVideos, pauseVideos, longestDuration, videoFrame,
 } from '../utils/videoSource';
 import { closeOnLeave } from '../utils/videoClose';
@@ -2311,6 +2311,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
             if (ok) await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
             stabilityCrumb(`導入：原生照片${ok ? '都畫好了' : '等逾時'}（${Math.round(performance.now() - t0)}ms）`, true); }
         }
+        /* 影片也一樣：畫面上每一支影片那一塊真的畫出來了（不是黑的）才收，最多再等 8 秒 */
+        { const vids = () => [imageStateRef.current?.img, ...objectsRef.current.map((o: any) => o.img)].filter(isVideoEl), t0 = performance.now();
+          if (vids().length) { while (!vids().every(videoPainted) && performance.now() - t0 < 8000) await new Promise<void>(r => requestAnimationFrame(() => r()));
+            await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            stabilityCrumb(`導入：影片${vids().every(videoPainted) ? '都有畫面了' : '等逾時'}（${Math.round(performance.now() - t0)}ms）`, true); } }
         stabilityCrumb('導入：照片都準備好了，收掉讀取中', true);
       }).finally(() => {
         requestAnimationFrame(() => requestAnimationFrame(() => {

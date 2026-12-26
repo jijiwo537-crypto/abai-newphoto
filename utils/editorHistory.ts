@@ -1,6 +1,6 @@
 /* 從 utils/editorLogic.ts 原封搬出的頂層純邏輯（R32 第三步，工具自動挑選：沒有畫面、沒有 React），原文一字不改 */
 import { GeoParams } from './compose';
-import { type EditorParams, DEFAULT_PARAMS } from './editorParams';
+import { type EditorParams, withDefaults } from './editorParams';
 /** 草稿裡留幾步復原紀錄（太多步、每步都是整份參數，存起來沒必要） */
 export const DRAFT_HISTORY_MAX = 60;
 /* ── 接續草稿時的資料檢查 ──
@@ -40,7 +40,7 @@ export const fitHistoryToList = (st: HistStash, list: string[]): HistStash | nul
   }
   const idx = Math.max(0, Math.min(st.items.length - 1, Number(st.idx) || 0));
   if (idx < from) return null;
-  return { items: st.items.slice(from).map(it => ({ ...it, params: { ...DEFAULT_PARAMS, ...it.params } as EditorParams, srcs: [...list] })), idx: idx - from };
+  return { items: st.items.slice(from).map(it => ({ ...it, params: withDefaults(it.params), srcs: [...list] })), idx: idx - from };
 };
 export interface HistoryItem {
   params: EditorParams;

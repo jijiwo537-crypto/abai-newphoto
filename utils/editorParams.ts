@@ -159,3 +159,11 @@ export const DEFAULT_PARAMS: EditorParams = {
   maskShowOverlay: true,
   ...FX_DEFAULTS,
 };
+/** 讀舊草稿、舊復原紀錄、舊預設集：補上後來才有的欄位。
+ *  銳化 12/26 換了新算法：舊的已經用了銳化就維持原本的樣子；沒用到的換成新的，之後再拉就是新的。 */
+export const withDefaults = (p: Partial<EditorParams>): EditorParams => {
+  const out = { ...DEFAULT_PARAMS, ...p } as EditorParams;
+  if (!((p as any).fxSharpen > 0)) (out as any).fxSharpenSpread = (DEFAULT_PARAMS as any).fxSharpenSpread;
+  else if ((p as any).fxSharpenSpread === undefined) (out as any).fxSharpenSpread = 1;
+  return out;
+};

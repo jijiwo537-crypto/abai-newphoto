@@ -17,7 +17,7 @@
 import { nativePathOf, nativeFileOf, nativePlugin, fileSrc } from './nativeBridge';
 import { isNative } from './isNative';
 import { get2dWide } from './colorSpace';
-import { closeVideoGl, drawVideoCell, guideVideo, markPreviewCopy } from './videoFrameGL';
+import { closeVideoGl, distrustGl, drawVideoCell, guideVideo, markPreviewCopy } from './videoFrameGL';
 import { nativeFirstFrame } from './videoFirstFrame';
 import { offerPoster } from './videoPoster';
 import { bindLoop, dropLoop, loopOf, rawTime, takeLoop, videoSwap, type LoopFile } from './videoLoop';
@@ -111,19 +111,52 @@ export const isDark = (src: CanvasImageSource): boolean => {
   if (!peek) return false;
   try { peek.fillRect(0, 0, 16, 16); peek.drawImage(src, 0, 0, 16, 16); const d = peek.getImageData(0, 0, 16, 16).data; let l = 0; for (let i = 0; i < d.length; i += 4) l += d[i] + d[i + 1] + d[i + 2]; return l / 768 < 6; } catch { return false; }
 };
-/** 影片現在畫得出東西了才叫 cb。maxMs：一直是黑的最多等多久；give：每次再看之前問一下還要不要 */
+/* 看的時候一定要走「真的會畫上去的那一條」（12/26 第二次）：iPhone 拍的 HDR 影片是顯示卡搬的，跟 2D 畫布各走各的 ——
+   以前只看 2D 有畫面就換過去，顯示卡那條還是黑的，載入動畫一收就是一塊黑。
+   顯示卡那條連續黑了 0.6 秒、2D 卻有畫面：這支影片改走 2D，不再等 */
+const darkSince = new WeakMap<HTMLVideoElement, number>();
+const shows = (el: HTMLVideoElement): boolean => {
+  if (el.readyState < 2 || !el.videoWidth) return false;
+  const k = Math.min(1, 480 / Math.max(el.videoWidth, el.videoHeight)), cv = document.createElement('canvas');
+  cv.width = Math.max(1, Math.round(el.videoWidth * k)); cv.height = Math.max(1, Math.round(el.videoHeight * k));
+  const g = cv.getContext('2d', { alpha: false }); if (!g) return true;
+  try {
+    drawVideoCell(el, cv, g, () => g.drawImage(el, 0, 0, cv.width, cv.height));
+    if (!isDark(cv)) { darkSince.delete(el); return true; }
+    if (isDark(el)) { darkSince.delete(el); return false; }
+    const now = performance.now(), from = darkSince.get(el) ?? now; darkSince.set(el, from);
+    if (now - from > 600) { distrustGl(el); darkSince.delete(el); }
+    return false;
+  } catch { return true; } finally { cv.width = cv.height = 1; }
+};
+/* 剛接上、或停了 0.4 秒以上又恢復的頭 4 格：畫好的那一塊直接看一眼。顯示卡交出黑的、2D 卻有畫面 → 這一格當場用 2D 補上，
+   連續 10 格都這樣就整支改走 2D。平常播放不看（每看一次要等顯示卡回覆） */
+const fresh = new WeakMap<HTMLVideoElement, { n: number; at: number; bad: number }>();
+const mend = (el: HTMLVideoElement, cv: HTMLCanvasElement, g: CanvasRenderingContext2D) => {
+  const now = performance.now(), c = fresh.get(el) ?? { n: 0, at: 0, bad: 0 }; fresh.set(el, c);
+  if (now - c.at > 400) c.n = 0; c.at = now;
+  if (c.n >= 4) return;
+  if (isDark(cv) && !isDark(el)) { g.drawImage(el, 0, 0, cv.width, cv.height); if (++c.bad >= 10) distrustGl(el); } else { c.n++; c.bad = 0; }
+};
+/** 影片真的畫得出東西了（連續看到兩次）才叫 cb。maxMs：一直是黑的最多等多久；wanted：每次再看之前問一下還要不要 */
 const whenVisible = (el: HTMLVideoElement, maxMs: number, wanted: () => boolean, cb: (waited: number) => void) => {
-  const t0 = performance.now();
+  const t0 = performance.now(); let good = 0;
   const look = () => {
     if (!wanted()) return;
     const waited = performance.now() - t0;
-    if (waited < maxMs && (el.readyState < 2 || isDark(el))) {
+    if (waited < maxMs && (good = shows(el) ? good + 1 : 0) < 2) {
       let again = false; const next = () => { if (!again) { again = true; clearTimeout(timer); look(); } };
       const timer = setTimeout(next, 150); (el as any).requestVideoFrameCallback?.(next); return;
     }
     cb(waited);
   };
   look();
+};
+/** 這支影片「畫面上那一塊」已經畫好、而且不是黑的（影片本來就是黑的也算）。載入動畫要等它才收 */
+export const videoPainted = (el: any): boolean => {
+  if (!isVideoEl(el)) return true;
+  const e = frameCache.get(el); if (!e || e.tok === -1) return false;
+  return !isDark(e.cv) || (waiting.has(el) ? isDark(waiting.get(el) ?? blank()) && !!waiting.get(el) : el.readyState >= 2 && isDark(el));
 };
 
 /** 一組來源裡所有的影片（重複的只留一份） */
@@ -246,11 +279,11 @@ const loadVideoFrom = (url: string, still?: Promise<HTMLImageElement | null>, lo
       if (turning || !waiting.has(el)) return;
       turning = true;
       const im = waiting.get(el), dark = !!im && isDark(im);
-      /* 有第一格頂著就慢慢等；第一格本身是黑的就直接換。連第一格都沒有：畫面還蓋著載入動畫，最多再等 3 秒 */
-      whenVisible(el, im ? (dark ? 0 : 8000) : 3000, () => waiting.has(el) && el.hasAttribute('src'), waited => {
+      /* 有第一格頂著就慢慢等；第一格本身是黑的就直接換。連第一格都沒有：畫面還蓋著載入動畫，寧可多轉一下也不要露出黑的（最多 8 秒） */
+      whenVisible(el, dark ? 0 : 8000, () => waiting.has(el) && el.hasAttribute('src'), waited => {
         waiting.delete(el); im?.removeAttribute('src'); if (!im) offerPoster(url, el);
         if (waited > 100 || !im || dark) void import('./stability').then(m => m.stabilityLog(`影片 ${el.videoWidth}×${el.videoHeight}：${!im ? '沒有第一格' : dark ? '影片自己的第一格就是黑的' : '第一格先頂著'}，回報有畫面後又等了 ${Math.round(waited)}ms`)).catch(() => {});
-        ready();
+        ready(); syncSound(el);   // 畫面真的動起來了，聲音這時候才出來
       });
     };
     waiting.set(el, null);
@@ -312,7 +345,8 @@ const SOUND_EVENTS = ['play', 'playing', 'pause', 'waiting', 'seeking', 'seeked'
 /** 告訴原生現在該不該出聲、影片在第幾秒：狀態變了馬上說，一直在播就每秒對一次 */
 const syncSound = (el: HTMLVideoElement, jumped = false) => {
   const s = sounds.get(el); if (!s?.id) return;
-  const playing = !audioSuspended && !later.has(el) && audible.get(s.key) === el && !el.paused && !el.seeking && el.readyState >= 3 && !document.hidden;
+  const playing = !audioSuspended && !later.has(el) && !waiting.has(el) &&   // 還在用第一格頂著：畫面沒動，聲音不能先出來（12/26 使用者）
+    audible.get(s.key) === el && !el.paused && !el.seeking && el.readyState >= 3 && !document.hidden;
   const now = performance.now();
   if (playing === s.told && !jumped && (!playing || now - s.at < 1000)) return;
   s.told = playing; s.at = now;
@@ -446,6 +480,8 @@ export const videoFrame = (el: any, maxPx = 0, freeze = false): CanvasImageSourc
     ov = { tok: -2, src: im, w: el.videoWidth || im.naturalWidth, h: el.videoHeight || im.naturalHeight };
   }
   const vw = ov ? ov.w : el.videoWidth | 0, vh = ov ? ov.h : el.videoHeight | 0;
+  /* 播放器中途沒資料（剛換檔、系統收走解碼器）：留著上一格，不能去畫 <video> —— 那會是空的，畫面就黑一塊 */
+  if (!ov && el.readyState < 2) { const last = frameCache.get(el); if (last && last.tok !== -1 && last.cv.width > 1) return last.cv; }
   if (!vw || !vh || (!ov && el.readyState < 2)) return el;
   /* maxPx：這一格最後會被畫成多大。一段 1080p 的影片顯示在 268px 的框裡，
      落格時就直接落成 308px 就好 —— 落成 1920px 再讓每一次 drawImage 去做
@@ -479,7 +515,7 @@ export const videoFrame = (el: any, maxPx = 0, freeze = false): CanvasImageSourc
     const g = wide ? get2dWide(cv, { alpha: false }) : cv.getContext('2d', { alpha: false });
     if (!g) return el;
     g.imageSmoothingQuality = 'high';
-    try { if (ov) g.drawImage(ov.src, 0, 0, w, h); else drawVideoCell(el, cv, g, () => g.drawImage(el, 0, 0, w, h)); } catch { return el; }
+    try { if (ov) g.drawImage(ov.src, 0, 0, w, h); else { drawVideoCell(el, cv, g, () => g.drawImage(el, 0, 0, w, h)); mend(el, cv, g); } } catch { return el; }
     e.tok = tok;
   }
   return cv;
