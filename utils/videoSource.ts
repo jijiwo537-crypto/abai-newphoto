@@ -68,14 +68,19 @@ export const videoToken = (x: any): number =>
    ② 拖東西時畫面一秒重畫 60 次，30 格的影片時間每次都不一樣，同一張畫面會白搬兩次。
    停著、跳時間點時（動畫頁拖進度）兩個都看：時間一換就要重拿 */
 const frameNo = new WeakMap<HTMLVideoElement, number>();
+/* 停著跳時間點（12/26 實機，四次有三次）：蘋果核心先說「跳好了」，新的那一格卻晚一點才真的換上，而且停著時不一定會通知。
+   那一瞬間拿到的是舊畫面，記成「這個時間的畫面」之後就一直不更新。所以跳好之後 0.6 秒內每 80 毫秒重拿一次，最後一次為準 */
+const seekedAt = new WeakMap<HTMLVideoElement, number>(), SETTLE = 8;
+const settling = (el: HTMLVideoElement) => { const t = seekedAt.get(el); return t === undefined ? 0 : Math.min(SETTLE, Math.floor((performance.now() - t) / 80)); };
 const countFrames = (el: HTMLVideoElement) => {
+  el.addEventListener('seeked', () => seekedAt.set(el, performance.now()));
   const rvfc = (el as any).requestVideoFrameCallback; if (typeof rvfc !== 'function') return;
   const next = () => { frameNo.set(el, (frameNo.get(el) ?? 0) + 1); rvfc.call(el, next); };
   rvfc.call(el, next);
 };
 const frameTok = (x: HTMLVideoElement) => {
   const n = frameNo.get(x), ms = Math.round((x.currentTime || 0) * 1000);
-  return n === undefined ? ms : !x.paused && !x.seeking ? 2e9 + n : 4e9 + n * 1e7 + ms;
+  return n === undefined ? ms : !x.paused && !x.seeking ? 2e9 + n : 4e9 + (n * 10 + settling(x)) * 1e7 + ms;
 };
 
 /* ── 還沒有真的畫面的影片（12/25）─────────────────────────────────────
