@@ -1556,7 +1556,7 @@ final class FilmBox { var cg: CGImage? }
                            在背景時系統本來就不准用 GPU，不算失敗 */
                         self.seriesFails = UIApplication.shared.applicationState == .background ? 0 : self.seriesFails + 1
                         if self.seriesFails >= 3 { self.onError?(gen, msg) }
-                        else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.setNeedsDisplay() } }
+                        else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in if let v = self { v.setNeedsDisplay() } } }
                     }
                     return
                 }
@@ -2838,3 +2838,14 @@ enum ABAINativeCubes {
         }
     }
 }
+
+#if targetEnvironment(simulator)
+/// 模擬器的系統沒有「畫面真的上螢幕」的通知：等兩格當作已經上了，時間回 0（呼叫端本來就會當成估的）。
+/// 只有 GitHub 上的模擬器檢查會編到這段，手機版沒有
+extension CAMetalDrawable {
+    var presentedTime: CFTimeInterval { 0 }
+    func addPresentedHandler(_ done: @escaping (any CAMetalDrawable) -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0 / 60) { done(self) }
+    }
+}
+#endif
