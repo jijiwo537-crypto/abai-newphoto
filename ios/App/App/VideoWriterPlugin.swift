@@ -519,13 +519,30 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
     /* AVAssetReader 照順序解碼，每一格都是精準的那一格（網頁的 seek 慢、也不保證停在同一格）。
        輸出直接要 8 位元 BT.709：HDR（HLG／杜比視界）在解碼時由系統正規地轉成一般亮度（使用者規定不出 HDR）。
        照影片的旋轉方向轉正，長邊不超過 maxSide，存成 JPEG 暫存檔給網頁畫 */
+    /* 有些影片（下載的、剪過的）聲音先開始、畫面晚零點幾秒，時間軸上留了一段空檔。系統在空檔裡交出來的是「一張全黑的畫面」，
+       不是沒有畫面：第一格、循環檔、存檔的開頭都會變黑（12/26 實測）。相簿的做法是停在旁邊那一格真正的畫面，這裡照做：
+       開頭的空檔用第一格，中間、結尾的空檔停在前一格 */
+    private struct Gaps {
+        let empty: [CMTimeRange], first: CMTime
+        init(_ track: AVAssetTrack) {
+            empty = track.segments.filter { $0.isEmpty && $0.timeMapping.target.duration.seconds > 0 }.map { $0.timeMapping.target }
+            first = track.segments.first { !$0.isEmpty }?.timeMapping.target.start ?? .zero
+        }
+        func inside(_ t: CMTime) -> Bool { empty.contains { $0.containsTime(t) } }
+        /// 時間 t 該顯示哪一刻的畫面
+        func held(_ t: CMTime) -> CMTime {
+            if t < first { return first }
+            guard let g = empty.first(where: { $0.containsTime(t) }) else { return t }
+            return CMTimeMaximum(first, CMTimeSubtract(g.start, CMTime(value: 1, timescale: 1000)))
+        }
+    }
     private final class FrameReader {
         let asset: AVURLAsset, track: AVAssetTrack
         var reader: AVAssetReader?, output: AVAssetReaderTrackOutput?
         var last: CMSampleBuffer?, next: CMSampleBuffer?
         var delivered: CMSampleBuffer?
-        let duration: CMTime, maxSide: Int
-        init(asset: AVURLAsset, track: AVAssetTrack, maxSide: Int) { self.asset = asset; self.track = track; self.duration = asset.duration; self.maxSide = maxSide }
+        let duration: CMTime, maxSide: Int, gaps: Gaps
+        init(asset: AVURLAsset, track: AVAssetTrack, maxSide: Int) { self.gaps = Gaps(track); self.asset = asset; self.track = track; self.duration = asset.duration; self.maxSide = maxSide }
         func restart(at t: CMTime) -> Bool {
             reader?.cancelReading(); reader = nil; output = nil; last = nil; next = nil; delivered = nil
             guard let r = try? AVAssetReader(asset: asset) else { return false }
@@ -547,7 +564,8 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
             return true
         }
         /// 時間 t 正在顯示的那一格（顯示時間 ≤ t 的最後一格）
-        func frame(at t: CMTime) -> CVPixelBuffer? {
+        func frame(at wanted: CMTime) -> CVPixelBuffer? {
+            let t = gaps.held(wanted)
             let curStart = last.map { CMSampleBufferGetPresentationTimeStamp($0) }
             if reader == nil || (curStart != nil && t < curStart!) || (curStart == nil && next == nil) {
                 guard restart(at: t) else { return nil }
@@ -635,7 +653,7 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                 /* 有些影片（剪過、開頭有空白）第一筆是沒有畫面的記號：往後找到真的有畫面的那一格（12/26）。
                    還是沒有就請系統的縮圖產生器給一張 —— 沒有第一格的話，網頁只能等播放器，開頭就會是黑的 */
                 var pb: CVPixelBuffer?
-                if fr.restart(at: .zero) {
+                if fr.restart(at: fr.gaps.first) {   // 開頭有空檔就從第一格真正的畫面讀，不然拿到的是一張全黑的
                     var tries = 0
                     while pb == nil, let s = fr.next, tries < 240 { pb = CMSampleBufferGetImageBuffer(s); if pb == nil { fr.next = fr.output?.copyNextSampleBuffer() }; tries += 1 }
                 }
@@ -680,9 +698,20 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         writer.add(input)
         guard reader.startReading(), writer.startWriting() else { throw reader.error ?? writer.error ?? fail("開不了頭") }
         writer.startSession(atSourceTime: .zero)
+        let gaps = Gaps(t); var begun = false
         while writer.status == .writing {
             let more: Bool = autoreleasepool {
                 guard let b = read.copyNextSampleBuffer() else { return false }
+                let pts = CMSampleBufferGetPresentationTimeStamp(b)
+                if gaps.inside(pts) { return true }                                          // 空檔裡的黑畫面不寫：檔案會停在前一格
+                if !begun { begun = true
+                    if pts > .zero, !gaps.empty.isEmpty {                                    // 開頭的空檔：先放一份第一格頂著
+                        var at = CMSampleTimingInfo(duration: pts, presentationTimeStamp: .zero, decodeTimeStamp: .invalid), copy: CMSampleBuffer?
+                        CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: b, sampleTimingEntryCount: 1, sampleTimingArray: &at, sampleBufferOut: &copy)
+                        while !input.isReadyForMoreMediaData && writer.status == .writing { usleep(500) }
+                        if let copy = copy { guard input.append(copy) else { return false } }
+                    }
+                }
                 while !input.isReadyForMoreMediaData && writer.status == .writing { usleep(500) }
                 return input.append(b)
             }
@@ -720,7 +749,8 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                     movie.defaultMediaDataStorage = AVMediaDataStorage(url: out)
                     guard let t = movie.addMutableTrack(withMediaType: .video, copySettingsFrom: v) else { give("建不了畫面軌"); return }
                     t.preferredTransform = v.preferredTransform
-                    for i in 0..<times { try t.insertTimeRange(v.timeRange, of: v, at: CMTimeMultiply(one, multiplier: Int32(i)), copySampleData: false) }
+                    if Gaps(v).empty.isEmpty { for i in 0..<times { try t.insertTimeRange(v.timeRange, of: v, at: CMTimeMultiply(one, multiplier: Int32(i)), copySampleData: false) } }
+                    else { for i in 0..<times { try Self.insertFilled(v, into: t, at: CMTimeMultiply(one, multiplier: Int32(i))) } }
                     try movie.writeHeader(to: out, fileType: .mov, options: .addMovieHeaderToDestination)
                     /* 重新打開檢查一次：長度、大小、方向都要對，才交給網頁 */
                     guard let c = AVURLAsset(url: out, options: precise).tracks(withMediaType: .video).first,
@@ -729,6 +759,19 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                     call.resolve(["path": out.path, "period": sec, "times": times, "length": length > 0 ? length : sec])
                 } catch { give(error.localizedDescription) }
             }
+        }
+    }
+
+    /// 把一輪畫面接進去，空檔改成停在旁邊那一格（取那一格的一小段拉長）
+    private static func insertFilled(_ v: AVAssetTrack, into t: AVMutableMovieTrack, at base: CMTime) throws {
+        let gaps = Gaps(v), sliver = CMTime(value: 1, timescale: 240)
+        for s in v.segments {
+            let to = s.timeMapping.target; guard to.duration.seconds > 0 else { continue }
+            let at = CMTimeAdd(base, to.start)
+            if !s.isEmpty { try t.insertTimeRange(to, of: v, at: at, copySampleData: false); continue }
+            let from = to.start < gaps.first ? gaps.first : CMTimeSubtract(to.start, sliver)
+            try t.insertTimeRange(CMTimeRange(start: from, duration: sliver), of: v, at: at, copySampleData: false)
+            t.scaleTimeRange(CMTimeRange(start: at, duration: sliver), toDuration: to.duration)
         }
     }
 

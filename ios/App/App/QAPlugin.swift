@@ -31,6 +31,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "hdrReads", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "health", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "assets", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "clearFormats", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "nativeRender", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "keepFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "screenGrab", returnType: CAPPluginReturnPromise),
@@ -135,6 +136,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     /// 這裡列出來（檔名、完整路徑、大小），網頁那邊就能照 App 平常匯入的方式（原生檔案路徑）拿去用
     @objc func assets(_ call: CAPPluginCall) {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-assets", isDirectory: true)
+            .appendingPathComponent(call.getString("folder") == "formats" ? "formats" : "", isDirectory: true)   // formats：各種影片格式，只給 videoFormats 用
         let items = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey])) ?? []
         let list: [[String: Any]] = items.compactMap { u in
             let v = try? u.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
@@ -142,6 +144,14 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             return ["name": u.lastPathComponent, "path": u.path, "size": v?.fileSize ?? 0]
         }.sorted { ($0["name"] as? String ?? "") < ($1["name"] as? String ?? "") }
         call.resolve(["items": list])
+    }
+
+    /// 測完刪掉「各種影片格式」那個子資料夾（只刪這一個，其他測試素材不動）
+    @objc func clearFormats(_ call: CAPPluginCall) {
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-assets/formats", isDirectory: true)
+        let had = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).count
+        try? FileManager.default.removeItem(at: dir)
+        call.resolve(["removed": had, "left": FileManager.default.fileExists(atPath: dir.path)])
     }
 
     /// 原生化比對（tests/native-parity）：用原生整條照片處理（ABAIPipeline）算一張圖，結果寫成 PNG。

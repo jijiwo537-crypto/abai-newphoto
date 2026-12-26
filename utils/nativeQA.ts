@@ -6085,6 +6085,32 @@ async function scenarioPro(run: string) {
       const media = await soundClips(3); await go('一次三支', media, null);
       return { ok, detail: out.join('；') };
     } },
+    /* 12/26 使用者第三次回報（下載的影片）：聲音先開始、畫面晚一點才開始的影片，空檔裡系統給的是全黑的一格。
+       這一項拿 23 種格式的影片＋使用者的相機影片，一支一支導入：載入動畫收掉之後不可以黑、聲音不可以先出來、存檔讀到的第 0 秒也不可以黑 */
+    { id: 'videoFormats', name: '各種格式的影片導入：都不黑、聲音不搶先、存檔開頭也不黑', run: async (): Promise<StepOut> => {
+      const list: { name: string; path: string }[] = ((await (qa as any)?.assets?.({ folder: 'formats' }))?.items ?? []).filter((x: any) => /\.(mov|mp4|m4v)$/i.test(x.name));
+      if (!list.length) return { ok: true, detail: '沒有各種格式的測試影片（qa-assets/formats），這次沒測' };
+      const out: string[] = []; let ok = true;
+      const judge = (good: boolean, text: string) => { if (!good) ok = false; out.push(`${good ? '✓' : '✗'} ${text}`); note(`影片格式 ${good ? '✓' : '✗'} ${text}`); };
+      const { importBlackWatch } = await import('./nativeQAVideoGrab'), { registerPlugin } = await import('@capacitor/core'), { fileSrc } = await import('./nativeBridge'), vw = registerPlugin<any>('VideoWriter');
+      const darkAt = async (path: string, time: number) => {   // 存影片時讀到的那一格：暗點佔多少
+        const o = await vw.frameOpen({ path, maxSide: 480 });
+        try { const r = await vw.frameAt({ id: o.id, time }), bmp = await createImageBitmap(await (await fetch(fileSrc(r.path))).blob()), c = document.createElement('canvas'); c.width = c.height = 12;
+          const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(bmp, 0, 0, 12, 12); bmp.close(); const d = g.getImageData(0, 0, 12, 12).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] <= 90) n++; return n / 144; }
+        finally { await vw.frameClose({ id: o.id }).catch(() => {}); }
+      };
+      for (const a of list) {
+        const file = nativeVideoFile({ path: a.path, name: a.name, type: /\.mov$/i.test(a.name) ? 'video/quicktime' : 'video/mp4' }), fade = /fade/.test(a.name), mute = /noaudio/.test(a.name);
+        await quiet(true); (window as any).__abaiQAFiles = () => [file];
+        try { crumb(`影片格式：${a.name}`); const dark = await darkAt(a.path, 0), t0 = performance.now(); enterTool(TOOL_ENTRY.collage)(); const r = await importBlackWatch(t0);
+          const line = `${a.name}：${r.lift}ms 收掉載入動畫、${r.seen}ms 看到畫面、${r.play}ms 開始播，黑的 ${r.black}／${r.frames} 格，搶先出聲 ${r.early} 次、${r.heard}ms 有聲音，存檔第 0 秒暗點 ${Math.round(dark * 100)}%`;
+          judge(r.played && r.early === 0 && (mute || r.heard > 0) && (fade || (r.seen > 0 && r.black === 0 && dark < 0.8)), fade ? `（內容本來就從黑淡入）${line}` : line);
+        } catch (e: any) { judge(false, `${a.name} 出錯：${String(e?.message ?? e)}`); }
+        finally { await quiet(false); await backHome(); await sleep(800); }
+      }
+      const gone = await (qa as any).clearFormats?.(); note(`影片格式 測試影片已從手機刪掉 ${gone?.removed ?? '?'} 支`);
+      return { ok, detail: out.join('；') };
+    } },
     { id: 'collageVideos', name: '創意拼圖多支影片：一進來就有畫面、全部一起播、不卡、有縮圖、刪除立刻反應', run: async (): Promise<StepOut> => {
       await quiet(true);   // 白屏監看每 0.1 秒截一次整個畫面、每次卡 40～55ms：量影片時先停
       const out: string[] = []; let ok = true;
