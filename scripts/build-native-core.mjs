@@ -5,6 +5,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+/* 套件資料夾是捷徑時，打包會把它在這台電腦上的真正位置寫進檔案，換一台電腦產生就「不一樣」。統一成 node_modules/ 開頭 */
+const bundled = f => fs.readFileSync(f, 'utf8').replace(/((?:"|\/\/ ))(?:\.\.\/)+[^"\n]*?node_modules\//g, '$1node_modules/');
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const entry = path.join(root, '.qa-tmp', 'native-core-entry.ts');
 fs.mkdirSync(path.dirname(entry), { recursive: true });
@@ -47,7 +49,7 @@ execFileSync(path.join(root, 'node_modules/.bin/esbuild'), [entry, '--bundle', '
   '--main-fields=module,main', '--minify-whitespace', '--legal-comments=none', `--outfile=${tmp}`, '--log-level=error']);
 // 畫布轉接（canvas-shim.js）要排在最前面：網頁模組載入時就可能建立畫布、讀 document
 const shim = fs.readFileSync(path.join(root, 'scripts/native-core/canvas-shim.js'), 'utf8');
-const out = '/* 自動產生（scripts/build-native-core.mjs），不要手改 */\n' + shim + '\n' + fs.readFileSync(tmp, 'utf8');
+const out = '/* 自動產生（scripts/build-native-core.mjs），不要手改 */\n' + shim + '\n' + bundled(tmp);
 const file = path.join(root, 'public/native/abai-core.js');
 /* 共用核心跑在 JavaScriptCore（沒有 process、沒有 React）：網頁介面的程式被連帶打包進來的話，
    核心一載入就失敗、原生畫面整個畫不出來 —— 在這裡就擋下來，不等到手機上才發現 */
@@ -71,7 +73,7 @@ const qaTmp = path.join(root, '.qa-tmp', 'qa-scenes.js');
 execFileSync(path.join(root, 'node_modules/.bin/esbuild'), [qaEntry, '--bundle', '--format=iife', '--global-name=ABAIQAScenes', '--platform=neutral',
   '--loader:.jpg=empty', '--loader:.png=empty', '--loader:.webp=empty', '--loader:.wasm=empty', '--loader:.svg=dataurl', '--define:import.meta.env.DEV=false',
   '--main-fields=module,main', '--minify-whitespace', '--legal-comments=none', `--outfile=${qaTmp}`, '--log-level=error']);
-const qaOut = '/* 自動產生（scripts/build-native-core.mjs），不要手改：實機比對場景 */\n' + fs.readFileSync(qaTmp, 'utf8');
+const qaOut = '/* 自動產生（scripts/build-native-core.mjs），不要手改：實機比對場景 */\n' + bundled(qaTmp);
 const qaFile = path.join(root, 'public/native/qa-scenes.js');
 if (/process\.env\.NODE_ENV/.test(qaOut)) { console.error('✗ 實機比對場景混進了 React'); process.exit(1); }
 if (process.argv.includes('--check')) {
