@@ -70,21 +70,31 @@ export const videoToken = (x: any): number =>
 const frameNo = new WeakMap<HTMLVideoElement, number>();
 /* 停著跳時間點（12/26 實機，四次有三次）：蘋果核心先說「跳好了」，新的那一格卻晚一點才真的換上，而且停著時不一定會通知。
    那一瞬間拿到的是舊畫面，記成「這個時間的畫面」之後就一直不更新。所以跳好之後 0.6 秒內每 80 毫秒重拿一次，最後一次為準 */
-const seekedAt = new WeakMap<HTMLVideoElement, number>(), SETTLE = 8;
+const seekedAt = new WeakMap<HTMLVideoElement, number>(), hopping = new WeakSet<HTMLVideoElement>(), SETTLE = 8;
 const settling = (el: HTMLVideoElement) => { const t = seekedAt.get(el); return t === undefined ? 0 : Math.min(SETTLE, Math.floor((performance.now() - t) / 80)); };
 const countFrames = (el: HTMLVideoElement) => {
-  /* 播放器有時候停著跳完、卻一直沒把新的那一格換上去（12/26 實機五次有兩次，重拿也還是舊的）：
-     跳好 0.12 秒後還沒收到新的一格，就往後推 1 毫秒（同一格之內）叫它重新顯示。一次跳只推一次；又跳走了、開始播了就不推 */
-  let before = 0, pushed = false;
-  el.addEventListener('seeking', () => { if (!pushed) before = frameNo.get(el) ?? 0; });
-  el.addEventListener('seeked', () => {
-    seekedAt.set(el, performance.now());
-    if (pushed) { pushed = false; return; }
-    const at = rawTime(el);
-    setTimeout(() => { if (el.isConnected && el.paused && !el.seeking && (frameNo.get(el) ?? 0) === before && Math.abs(rawTime(el) - at) < 1e-4) { pushed = true; setRawTime(el, at + .001); } }, 120);
-  });
   const rvfc = (el as any).requestVideoFrameCallback; if (typeof rvfc !== 'function') return;
-  const next = () => { frameNo.set(el, (frameNo.get(el) ?? 0) + 1); rvfc.call(el, next); };
+  /* 播放器有時候停著跳完、卻一直停在舊的那一格（12/26 實機約六次有一次）。實測：再推 1～20 毫秒沒有用，跳遠一點再跳回來就會換上。
+     通知裡有「顯示的是第幾秒的畫面」：跳好 0.15 秒後跟要的時間還差 0.1 秒以上，就跳開再跳回來。
+     這段時間畫面留著原來那一格（hopping），不會閃過中間那一格。又跳走了、開始播了就不做；一次跳只做一次 */
+  let shown = -1, tried = -1;
+  el.addEventListener('seeked', () => {
+    if (hopping.has(el)) return;
+    const at = rawTime(el); if (tried === at) return; tried = -1;
+    setTimeout(() => {
+      if (!el.paused || el.seeking || hopping.has(el) || Math.abs(rawTime(el) - at) > 1e-4 || shown < 0 || Math.abs(shown - at) < .1) return;
+      const far = at + .55 < (Number.isFinite(el.duration) ? el.duration : 0) ? at + .5 : Math.max(0, at - .5); if (Math.abs(far - at) < .1) return;
+      tried = at; hopping.add(el);
+      const end = () => { clearTimeout(limit); el.removeEventListener('seeked', back); el.removeEventListener('play', end); hopping.delete(el); seekedAt.set(el, performance.now()); };
+      let returned = false;
+      const back = () => { if (returned) { setTimeout(end, 60); return; } returned = true; if (!el.paused || Math.abs(rawTime(el) - far) > .01) { end(); return; } setRawTime(el, at); };
+      const limit = setTimeout(end, 1500);
+      el.addEventListener('seeked', back); el.addEventListener('play', end); setRawTime(el, far);
+    }, 150);
+  });
+  el.addEventListener('seeked', () => seekedAt.set(el, performance.now()));
+  el.addEventListener('play', () => { tried = -1; });
+  const next = (_: number, m?: { mediaTime?: number }) => { frameNo.set(el, (frameNo.get(el) ?? 0) + 1); if (typeof m?.mediaTime === 'number') shown = m.mediaTime; rvfc.call(el, next); };
   rvfc.call(el, next);
 };
 const frameTok = (x: HTMLVideoElement) => {
@@ -495,7 +505,7 @@ export const videoFrame = (el: any, maxPx = 0, freeze = false): CanvasImageSourc
   }
   const vw = ov ? ov.w : el.videoWidth | 0, vh = ov ? ov.h : el.videoHeight | 0;
   /* 播放器中途沒資料（剛換檔、系統收走解碼器）：留著上一格，不能去畫 <video> —— 那會是空的，畫面就黑一塊 */
-  if (!ov && el.readyState < 2) { const last = frameCache.get(el); if (last && last.tok !== -1 && last.cv.width > 1) return last.cv; }
+  if (!ov && (el.readyState < 2 || hopping.has(el))) { const last = frameCache.get(el); if (last && last.tok !== -1 && last.cv.width > 1) return last.cv; }
   if (!vw || !vh || (!ov && el.readyState < 2)) return el;
   /* maxPx：這一格最後會被畫成多大。一段 1080p 的影片顯示在 268px 的框裡，
      落格時就直接落成 308px 就好 —— 落成 1920px 再讓每一次 drawImage 去做

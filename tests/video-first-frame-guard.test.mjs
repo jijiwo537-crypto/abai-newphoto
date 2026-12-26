@@ -26,7 +26,7 @@ test('原生第一格：沒有畫面的記號要跳過、讀不到改請系統�
 test('檢查跟真正畫上去走同一條（顯示卡那條黑、2D 有畫面時也要擋住）', () => {
   const f = src.slice(src.indexOf('const shows ='), src.indexOf('const whenVisible =')); assert.match(f, /drawVideoCell\(el, cv, g/); assert.match(f, /distrustGl\(el\)/);
 });
-test('播放器中途沒資料：交出上一格，不去畫 <video>', () => assert.match(src, /if \(!ov && el\.readyState < 2\) \{ const last = frameCache\.get\(el\); if \(last && last\.tok !== -1/));
+test('播放器中途沒資料：交出上一格，不去畫 <video>', () => assert.match(src, /if \(!ov && \(el\.readyState < 2 \|\| hopping\.has\(el\)\)\) \{ const last = frameCache\.get\(el\); if \(last && last\.tok !== -1/));
 /* 取 syncSound 真正的原文跑：什麼時候才能出聲 */
 const c = src.indexOf('const syncSound ='), d = src.indexOf('\n};\n', c) + 3, sjs = transformSync(src.slice(c, d) + '\nreturn syncSound;', { loader: 'ts' }).code;
 const speaks = ({ still = false, hold = false, covered = 0, ready = 4 }) => {
