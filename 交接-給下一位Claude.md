@@ -1,11 +1,14 @@
 # 【最新・12/28 跨頁拼圖介面十件事】
 
-- 使用者 12/28 提的十件事都做了：圖案發光深色鋸齒邊、頁面下方兩個按鈕錯位與大小、比例／直橫式連續過渡、對齊不再改變大小（創意拼圖也是）、欄位升降全程同一個原生材質、縮放時分割線粗細固定、文字工具列只留 輸入／編輯／移動、升降 320 毫秒、預覽點陣加密。手機上是 `06514db2`。
+- 使用者 12/28 提的十件事都做了：圖案發光深色鋸齒邊、頁面下方兩個按鈕錯位與大小、比例／直橫式連續過渡、對齊不再改變大小（創意拼圖也是）、欄位升降全程同一個原生材質、縮放時分割線粗細固定、文字工具列只留 輸入／編輯／移動、升降 320 毫秒、預覽點陣加密。手機上是 `3ac591a9`。
 - 主要檔案：`utils/crosspagePageMorph.ts`（換比例；佈局用舊畫面蓋著、照片畫好才換上）、`utils/crosspageNativeSheet.ts`＋`NativeGlassPlugin.swift`（升降由原生動畫，網頁替身不露出）、`utils/dragSnap.ts`、`utils/previewCopies.ts`（`sharpNeed`：4 張以下最多 3072、16 張以下 2048、再多不加）。
 - 字體預覽圖四張解開約 33MB，以前離開工具要等系統回收；改成離開當下放掉（`releaseSprites`）。
 - 新實機測項：`crossMotion`（換比例、欄位、按鈕、清晰度、佈局不變黑）、`exportGlowRepeat`（整體光暈＋濾鏡連存 8 次）。
 - 手機結果（零閃退）：crossMotion、crossPanels、crossPageCopy、crossManyPages、crossDocImport、layoutZoomJitter、layoutPinchFilm、layoutSwapHaptic、layoutPhotoSliders、layoutFontFirst、layoutVideos、creativePinchFilm、creativeDragFilm、nativePhotoExport 都過。
 - **還沒找到原因的一次**：r83D 的 nativePhotoExport「整體光暈＋濾鏡」原生 vs 網頁平均差 3.35（門檻 3），之後同一組再存 11 次都是 0.28～0.30，重現不出來。沒過時現在會印出「原地差／移位後差／有沒有手指碰到螢幕」，再出現就看那一行。
+- 推送後 GitHub「分塊存檔」紅燈（around-glow-link 1.7 倍，接縫 18 點）：這次修好「草稿記住連線」後，這項檢查第一次真的畫到連線才看到。舊版打開連線是 23 點。連線的光改成只畫光、不含線本體 → 9 點（上限 10，剩下是兩顆圓邊的抗鋸齒）；手機上新測項 `linkGlow` 分塊跟整張差 0 階。
+- `tests/native-parity/scene/golden.json` 裡 `around-glow-link`、`glow-link-heart` 兩張（Mac Chrome）還是改連線光之前的，要在 Mac 用 `CHANNEL=chrome UPDATE_GOLDEN=1` 重寫；GitHub 不比這份。
+- `creativePinchFilm`：這一版 12 次過 8 次、沒過 4 次。其中 3 次是真螢幕錄影單格異常，都在「縮到 1 倍以下再彈回」；r83V 的地圖顯示整張拼圖一起縮小一格，前後隔 50／92 毫秒（錄影漏格），研判是彈回最低點只錄到一格，不是閃。另 1 次（r83L）是逐格錄影「1 格、1 小塊」，跟 r30A、r34K、r59A 同一類，還沒找到原因。判定沒有放寬。
 - 等使用者：按鈕錯位那張截圖一直沒收到；手指試按鈕、吸附、欄位材質、發光邊緣。
 
 # 【12/27 跨頁拼圖新介面 V18】
