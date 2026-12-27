@@ -3480,7 +3480,7 @@ async function scenarioPro(run: string) {
           for (const w of ((r as any)?.still || []) as { name: string; frames: number; changed: number; worst: number; at: number }[]) { const bad = w.changed > 0; if (bad) ok = false;
             lines.push(`${bad ? '✗' : '✓'} 不閃（真螢幕，${w.name}）：錄到 ${w.frames} 格、變了 ${w.changed} 格、局部最大差 ${w.worst}${bad ? `（在第 ${w.at}ms）` : ''}（要 0 格）`); }
           const sp = r?.spikes || []; if (!r?.n) { ok = false; lines.push('✗ 真螢幕錄影沒錄到畫面'); }
-          else { if (sp.length) ok = false; lines.push(`${sp.length ? '✗' : '✓'} 真螢幕錄影逐格：${r.n} 格裡單格異常 ${sp.length} 格${sp.length ? '：' + sp.slice(0, 8).map((x: any) => x.black ? `第 ${x.i} 格 ${x.ms}ms 閃黑（全黑 ${x.a}%→${x.c}%→${x.b}%）` : `第 ${x.i} 格 ${x.ms}ms（前 ${x.a}／後 ${x.b}／前後 ${x.c}）`).join('、') : ''}`); } } catch { /* 無 */ } };
+          else { if (sp.length) ok = false; lines.push(`${sp.length ? '✗' : '✓'} 真螢幕錄影逐格：${r.n} 格裡單格異常 ${sp.length} 格${sp.length ? '：' + sp.slice(0, 8).map((x: any) => x.black ? `第 ${x.i} 格 ${x.ms}ms 閃黑（全黑 ${x.a}%→${x.c}%→${x.b}%）` : `第 ${x.i} 格 ${x.ms}ms（前 ${x.a}／後 ${x.b}／前後 ${x.c}${x.map ? `，隔 ${(x.gap || []).join('/')}ms，地圖 ${x.map}` : ''}）`).join('、') : ''}`); } } catch { /* 無 */ } };
         recJudge = recOn;   // 12/17：真錄影開成功 → 估算的同步／逐格只當參考
         g.__abaiFilmAll = true;   // 12/16：合成器跟手改完，每一格都存下來親眼看（判定只是線索）
         /* 第十八輪：兩指放上去停著 → 放手 → 等 1.2 秒，這段畫面照理一格都不能變（圖案、遮罩閃一下就是在這兩個交接點）。

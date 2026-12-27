@@ -398,10 +398,22 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                     if let c = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) { c.draw(f.1, in: CGRect(x: 0, y: 0, width: w, height: h)) }
                     return px }
                 func dist(_ a: [UInt8], _ b: [UInt8]) -> Double { var t = 0; var i = 0; while i < a.count { t += abs(Int(a[i]) - Int(b[i])) + abs(Int(a[i+1]) - Int(b[i+1])) + abs(Int(a[i+2]) - Int(b[i+2])); i += 4 }; return Double(t) / Double(a.count) }
+                /* 12/28：單格異常只有平均值，看不出是哪裡 → 9×13 的小地圖（每塊 6×9 點）：越後面的字母差越多（每級 6 階），點是沒變，大寫 A～I 是變亮、小寫 a～i 是變暗 */
+                func diffMap(_ p: [UInt8], _ q: [UInt8]) -> String {
+                    var rows: [String] = []
+                    for by in 0..<13 { var row = ""
+                        for bx in 0..<9 { var t = 0, sg = 0
+                            for y in (by * 9)..<(by * 9 + 9) { for x in (bx * 6)..<(bx * 6 + 6) { let i = (y * 54 + x) * 4; for k in 0..<3 { let d = Int(q[i + k]) - Int(p[i + k]); t += abs(d); sg += d } } }
+                            let lv = min(9, t / 162 / 6)
+                            row += lv == 0 ? "." : String(UnicodeScalar(UInt8((sg >= 0 ? 64 : 96) + lv))) }
+                        rows.append(row) }
+                    return rows.joined(separator: "/")
+                }
                 var spikes: [[String: Any]] = []
                 if small.count > 2 { for i in 1..<(small.count - 1) {
                     let a = dist(small[i-1], small[i]), b = dist(small[i], small[i+1]), c = dist(small[i-1], small[i+1])
-                    if a > 5 && b > 5 && c < 0.5 * min(a, b) { spikes.append(["i": i, "ms": Int(fr[i].0), "a": (a * 10).rounded() / 10, "b": (b * 10).rounded() / 10, "c": (c * 10).rounded() / 10]) }
+                    if a > 5 && b > 5 && c < 0.5 * min(a, b) { spikes.append(["i": i, "ms": Int(fr[i].0), "a": (a * 10).rounded() / 10, "b": (b * 10).rounded() / 10, "c": (c * 10).rounded() / 10,
+                        "map": diffMap(small[i-1], small[i]), "gap": [Int(fr[i].0 - fr[i-1].0), Int(fr[i+1].0 - fr[i].0)]]) }
                 } }
                 /* 12/16：縮放中畫面本來就一直變，單格比對抓不到「突然黑一大塊、下一格又回來」→ 另外看全黑比例：比前一格多 15 點以上、下一格又少 5 點以上 = 閃黑 */
                 func black(_ a: [UInt8]) -> Double { var n = 0; var i = 0; while i < a.count { if a[i] < 20 && a[i+1] < 20 && a[i+2] < 20 { n += 1 }; i += 4 }; return Double(n) * 400 / Double(a.count) }
