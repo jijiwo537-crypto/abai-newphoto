@@ -7,7 +7,7 @@ globalThis.Worker=class{constructor(){this.q=[];this.jobs=[];workers.push(this);
   postMessage(m){if(m.dither)return;const id=m.id,idle=workers.some(w=>w!==this&&!w.q.length);if(this.q.length&&idle)queuedBehind++;this.jobs.push(m);this.q.push(m);if(this.q.length===1)this.run();}
   run(){const m=this.q[0];setTimeout(()=>{this.q.shift();this.onmessage({data:{id:m.id,tex:new Uint8Array(4)}});if(this.q.length)this.run();},m.params.__ms??1);}
   terminate(){this.q.length=0;}};
-const out=await esbuild.build({stdin:{contents:`export * from './utils/photoFx';`,resolveDir:process.cwd(),loader:'ts'},bundle:true,format:'esm',write:false,platform:'browser',logLevel:'silent',plugins:[stub],define:{'import.meta.env':'{}','import.meta.url':'"http://localhost/"'}});
+const out=await esbuild.build({stdin:{contents:`export * from './utils/photoFx';`,resolveDir:process.cwd(),loader:'ts'},bundle:true,format:'esm',write:false,platform:'browser',logLevel:'silent',loader:{'.css':'empty'},plugins:[stub],define:{'import.meta.env':'{}','import.meta.url':'"http://localhost/"'}});
 const M=await import('data:text/javascript;base64,'+Buffer.from(out.outputFiles[0].text).toString('base64'));
 const ask=ms=>M.bakeEditorCubeAsync({__ms:ms},null,0,{});
 test('有人閒著就不會排在忙的後面',async()=>{

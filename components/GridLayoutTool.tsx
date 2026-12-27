@@ -29,7 +29,16 @@ import { motion, AnimatePresence, Reorder } from 'motion/react';
 import { useKeyboardRecovery } from '../utils/useKeyboardRecovery';
 import { KeyboardSafeInput } from './KeyboardSafeInput';
 import {CollageExportOptions,openCollageExportMenu} from './CollageExportOptions';
-import { openGlassMenu } from '../utils/nativeGlass';
+import { openGlassMenu, useNativeGlass } from '../utils/nativeGlass';
+import { FileImage, Layers, X, Undo2, Redo2, MoreHorizontal, Share, ChevronDown, ArrowUp, ArrowDown, ArrowRight, Lock, Sticker, Images, AlignLeft, AlignCenter, AlignRight, AlignStartVertical, AlignCenterVertical, AlignEndVertical, Minus, ImagePlus, Paintbrush, ArrowUpToLine, ArrowDownToLine } from 'lucide-react';
+import './CrosspageChrome.css';
+import { restackCopiedLayouts } from '../utils/crosspageDuplicate';
+import { useCrosspageNativeControls } from '../utils/crosspageNativeControls';
+import { useCrosspageNativeSheet } from '../utils/crosspageNativeSheet';
+// One timing curve for the sheet, canvas and all accompanying controls.
+const CROSS_SHEET_MS = 420;
+const crossEase = (t:number) => 1.05*(1-t)*(1-t)*t+3*(1-t)*t*t+t*t*t;
+import { isMediaPickerOpen, watchMediaPicker, beginMediaPicker, markSystemMediaPicker } from '../utils/pickerVisibility';
 import {collageVideoMime,type CollageVideoFormat,videoScaleFor,videoBitrateFor} from '../utils/collageVideoFormat';
 import {exportHeic} from '../utils/heicExport';
 import { isMobileDevice, MOBILE_MAX_PIXELS } from '../utils/exportLimits';
@@ -161,10 +170,10 @@ import { PatternLayer } from './PatternLayer';
 import { ComposeStudio } from './ComposeStudio';
 import { closeOnLeave } from '../utils/videoClose';
 import { VIDEO_ACCEPT, loadVideoEl, isVideoEl, releaseVideoEl, currentVideoSource, enablePreviewAudio, releasePreviewAudio, suspendPreviewAudio, resumePreviewAudio } from '../utils/videoSource';
-import { nativePathOf, fileSrc } from '../utils/nativeBridge';
+import { hydrateNativeFile, nativePathOf, fileSrc, nativePlugin, nativeVideoFile, rememberNativeFile } from '../utils/nativeBridge';
 import { VideoGl } from '../utils/videoGl';
 import { normalizeImageFiles } from '../utils/imageLoader';
-import { RAW_ACCEPT as RAW_ACCEPT_IMG } from '../utils/fileTypes';
+import { RAW_ACCEPT as RAW_ACCEPT_IMG, MEDIA_ACCEPT, PHOTO_EXTS, RAW_EXTS, VIDEO_EXTS } from '../utils/fileTypes';
 import { IgPreview } from './IgPreview';
 import { SaveButton } from './SaveButton';
 import type { RequestExit } from '../types';
@@ -662,7 +671,7 @@ if (isAlphaImg) {
 }
 
 return (
-  <div className="h-full flex flex-col justify-end"
+  <div data-cross-image-editor className="h-full flex flex-col justify-end"
     onClickCapture={e=>{if((e.target as Element).closest('button'))deferHeavyWork();}}
     onPointerDownCapture={isolateFxUpdates ? e=>{
       deferHeavyWork();
@@ -674,7 +683,7 @@ return (
 
     {/* 固定 5rem 滑桿與 6rem 細項列，不改變預覽空間。 */}
     <div
-      className={`flex flex-col justify-center shrink-0 overflow-hidden bg-[#111] px-8`}
+      data-cross-photo-slider={sliderArea?"shown":"empty"} className={`flex flex-col justify-center shrink-0 overflow-hidden bg-[#111] px-8`}
       style={{ height: '5rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}
     >
       {deferSlider && sliderArea ? (
@@ -3236,6 +3245,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
       const d = dir * (halfSpan + 26 * previewInv);
       return (
       <div
+        data-cross-context-pill=""
         className="absolute left-1/2 top-1/2 flex items-center gap-0.5 bg-white rounded-full p-0.5 pointer-events-auto z-50"
         style={{
           transform: `translate(-50%, -50%) translate(${d * Math.sin(rad)}px, ${d * Math.cos(rad)}px) rotate(${-image.rotation}deg)`,
@@ -4059,6 +4069,9 @@ interface GridLayoutToolProps {
   /** 濾鏡清單，跟「編輯」用的是同一份 */
   lutList?: { id: string; name: string; url: string }[];
 }
+
+/** 從「檔案」一次最多匯入幾個（跟頁數上限一樣）：不設上限，一次選很多大圖會把記憶體用完 */
+const MAX_DOCUMENT_IMPORT = 25;
 
 export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome, onRequestExit, onImportNew, initialFiles, initialTemplate, initialState, lutList = [] }) => {
   useEffect(() => () => shrinkSeamShared(), []);   // 12/15：離開工具時共用無縫 GPU 畫布縮回（不然一直佔 15MB）
@@ -5635,6 +5648,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
 
   /** 正在拖的是哪一頁（拖的就是畫布上真正的那一頁） */
   const [pageDragIdx, setPageDragIdx] = useState<number | null>(null);
+  const [crossDirectSort,setCrossDirectSort] = useState(false);
   const [pagesVisual, setPagesVisual] = useState(false);
   // 就算邊界頁移到中間，也保留排序前的外框遮罩範圍；放開時藏住的部分不能又跑出來
   const sortOriginalIndices = useRef<Map<string, number> | null>(null);
@@ -5745,7 +5759,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const settlePageDrag = () => {
     const from = dragIdxRef.current;
     if (from === null) return;
-    const stride = (previewW) * pagesScale;
+    const stride = previewWRef.current * kRef.current;
     // 頭尾之外再多給「半格」：拖到第一頁之前／最後一頁之後時會露出一小塊黑，
     // 知道自己已經到底了，但不會整個甩出去（放手仍然只會落在有效的頁次上）
     const slack = stride / 2;
@@ -5802,7 +5816,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       if (dx) {
         const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
         const from = dragIdxRef.current;
-        const stride = (previewWRef.current) * PAGES_MODE_SCALE;
+        const stride = (previewWRef.current) * kRef.current;
         const shift = pageDragShiftRef.current;
         const atEnd = dx > 0
           ? el.scrollLeft >= maxScroll - 0.5
@@ -5837,92 +5851,58 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
    * 換順序時握把在 DOM 裡會被搬位置，指標捕捉會因此掉掉，
    * 那樣就收不到放手事件（握把會一直停在按下的樣子）。
    */
-  const handlePageDragStart = (e: React.PointerEvent, idx: number) => {
-    e.preventDefault();
-    e.stopPropagation();
-    // 先按住一下下才算開始拖：手指剛碰到就跟著跑的話很容易誤觸
-    const downX = e.clientX, downY = e.clientY;
-    let armed = false;
-    let hold: number | undefined = window.setTimeout(() => {
-      hold = undefined;
-      armed = true;
-      dragMovedRef.current = false;
-      edgeScrollDoneRef.current = { left: false, right: false };
-      dragIdxRef.current = idx;
-      dragXRef.current = downX;
-      dragStartXRef.current = downX;
-      setPageDragIdx(idx);
-      setPageDragTo(idx);
-      pageDragShiftRef.current = 0;
-      setPageDragShift(0);
-      if (!dragRafRef.current) dragRafRef.current = requestAnimationFrame(dragTick);
-    }, PAGE_DRAG_HOLD_MS);
-    const onMove = (ev: PointerEvent) => {
-      if (!armed) {
-        // 還沒按滿時間就滑走＝不是要拖，取消
-        if (Math.hypot(ev.clientX - downX, ev.clientY - downY) > 12) {
-          if (hold !== undefined) { clearTimeout(hold); hold = undefined; }
-          window.removeEventListener('pointermove', onMove);
-          window.removeEventListener('pointerup', onUp);
-          window.removeEventListener('pointercancel', onUp);
-        }
-        return;
-      }
-      if (Math.abs(ev.clientX - downX) > 6) dragMovedRef.current = true;
-      dragXRef.current = ev.clientX;
-      settlePageDrag();
-    };
-    const onUp = () => {
-      if (hold !== undefined) { clearTimeout(hold); hold = undefined; }
-      if (!armed) {
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        window.removeEventListener('pointercancel', onUp);
-        return;
-      }
-      return onUpReal();
-    };
-    const onUpReal = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-      const from = dragIdxRef.current;
-      const to = pageDragToRef.current;
-      // 放手那一刻的位移要先抄下來 —— 下面就要清掉了，
-      // 收尾動畫的起點就是它（先清再讀會變成從原位起跑＝瞬移回去再滑過來）
-      const releasedShift = pageDragShiftRef.current;
-      dragIdxRef.current = null;
-      setPageDragIdx(null);
-      pageDragShiftRef.current = 0;
-      setPageDragShift(0);
-      setPageDragTo(null);
-      if (dragRafRef.current) { cancelAnimationFrame(dragRafRef.current); dragRafRef.current = 0; }
-      // 放手才真的改順序。畫面不捲動：內容本來就停在使用者放手的位置，
-      // 只要讓它從那裡平順滑回新定位就好（FLIP），不會先閃回再跳走
-      if (from !== null && to !== null) {
-        const liveDx = releasedShift / Math.max(0.01, PAGES_MODE_SCALE);
-        const remainder = liveDx - (to - from) * (previewW);
-        if (from !== to) handleMovePage(from, to);
-        window.clearTimeout(settleTimerRef.current);
-        setDragSettle({ page: to, x: remainder, s: PAGE_DRAG_SCALE, ease: false });
-        cancelAnimationFrame(settleFrameRef.current);
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-          // 頁面、照片外層和向量線條由同一個畫格時鐘驅動。各自的合成器過渡可能比畫布快一格
-          const start = performance.now();
-          const tick = (now: number) => {
-            const t = Math.min(1, (now - start) / 220);
-            flushSync(() => setDragSettle(t < 1
-              ? { page: to, x: remainder * Math.pow(1 - t, 3), s: 1 + (PAGE_DRAG_SCALE - 1) * Math.pow(1 - t, 3), ease: true } : null));
-            if (t < 1) settleFrameRef.current = requestAnimationFrame(tick);
-            else settleFrameRef.current = 0;
-          };
-          settleFrameRef.current = requestAnimationFrame(tick);
-        }));
-      }
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
+  const beginDirectPageDrag=(idx:number,x:number)=>{
+    if(dragIdxRef.current!==null||pagesCountRef.current<2||idx<0||idx>=pagesCountRef.current||crossPageBusy.current)return false;
+    cancelAnimationFrame(settleFrameRef.current);clearTimeout(settleTimerRef.current);setDragSettle(null);
+    if(crossScrollFrame.current){cancelAnimationFrame(crossScrollFrame.current);crossScrollFrame.current=undefined;}
+    dragMovedRef.current=false;edgeScrollDoneRef.current={left:false,right:false};
+    dragIdxRef.current=idx;dragXRef.current=x;dragStartXRef.current=x;
+    pageDragToRef.current=idx;pageDragShiftRef.current=0;
+    setCrossDirectSort(true);setPageDragIdx(idx);setPageDragTo(idx);setPageDragShift(0);
+    // Stronger, single Taptic feedback at pickup only, not during movement.
+    haptic('pagePickup');
+    if(!dragRafRef.current)dragRafRef.current=requestAnimationFrame(dragTick);
+    return true;
+  };
+  const moveDirectPageDrag=(x:number)=>{
+    if(dragIdxRef.current===null)return;
+    if(Math.abs(x-dragStartXRef.current)>6)dragMovedRef.current=true;
+    dragXRef.current=x;settlePageDrag();
+  };
+  const endDirectPageDrag=(cancelled=false)=>{
+    const from=dragIdxRef.current;
+    if(from===null)return;
+    const to=cancelled?from:(pageDragToRef.current??from);
+    const releasedShift=pageDragShiftRef.current;
+    dragIdxRef.current=null;pageDragShiftRef.current=0;pageDragToRef.current=null;
+    setPageDragIdx(null);setPageDragShift(0);setPageDragTo(null);
+    if(dragRafRef.current){cancelAnimationFrame(dragRafRef.current);dragRafRef.current=0;}
+    const liveDx=releasedShift/Math.max(.01,kRef.current);
+    const remainder=liveDx-(to-from)*previewWRef.current;
+    if(from!==to)handleMovePage(from,to);
+    clearTimeout(settleTimerRef.current);cancelAnimationFrame(settleFrameRef.current);
+    setDragSettle({page:to,x:remainder,s:PAGE_DRAG_SCALE,ease:false});
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      const start=performance.now();
+      const tick=(now:number)=>{
+        const t=Math.min(1,(now-start)/220),q=Math.pow(1-t,3);
+        flushSync(()=>{setDragSettle(t<1?{page:to,x:remainder*q,s:1+(PAGE_DRAG_SCALE-1)*q,ease:true}:null);if(t>=1)setCrossDirectSort(false);});
+        if(t<1)settleFrameRef.current=requestAnimationFrame(tick);else settleFrameRef.current=0;
+      };
+      settleFrameRef.current=requestAnimationFrame(tick);
+    }));
+  };
+  const handlePageDragStart=(e:React.PointerEvent,idx:number)=>{
+    e.preventDefault();e.stopPropagation();
+    const x=e.clientX;
+    let armed=false;
+    // The handle is explicitly a reorder grip, so actual drag motion starts it immediately.
+    const hold=window.setTimeout(()=>{armed=beginDirectPageDrag(idx,x);},180);
+    function cleanup(){clearTimeout(hold);window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',cancel);}
+    function move(ev:PointerEvent){if(!armed&&Math.abs(ev.clientX-x)>4){clearTimeout(hold);armed=beginDirectPageDrag(idx,x);}if(armed)moveDirectPageDrag(ev.clientX);}
+    function up(ev:PointerEvent){if(armed){moveDirectPageDrag(ev.clientX);endDirectPageDrag();}cleanup();}
+    function cancel(){if(armed)endDirectPageDrag(true);cleanup();}
+    window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);window.addEventListener('pointercancel',cancel);
   };
 
   useEffect(() => () => {
@@ -6027,8 +6007,31 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     setSelectedRatio(ratio);setIsLandscape(landscape);
   };
   const [containerSize, setContainerSize] = useState({ width: 420, height: 420 });
+  const idleViewportHeight=useRef(420);
   const [activeTab, setActiveTab] = useState<'layout' | 'ratio' | 'color' | 'add' | 'adjust' | 'pages' | 'brush' | 'motion'>('ratio');
   const mainToolsRef = useRef<HTMLDivElement>(null);
+  /* 只給實機測試用（見 __abaiLayoutQA） */
+  const crossPageActionQA=useRef<(idx:number,id:string)=>void>(()=>{}), stackQA=useRef<()=>unknown>(()=>null);
+  const moveInStackQA=useRef<(kind:'float'|'layout',id:string,dir:1|-1)=>void>(()=>{}), importCrossMediaQA=useRef<(files:File[])=>Promise<void>>(async()=>{});
+  const [crossPositionAdvanced,setCrossPositionAdvanced] = useState(false);
+  const [crossTextStart,setCrossTextStart] = useState<TextTab>('font');
+  const [crossPageFallback,setCrossPageFallback] = useState<{idx:number,x:number,y:number}|null>(null);
+  // Prototype keeps the existing document, undo, native preview and export paths.
+  const [crossClosing,setCrossClosing]=useState(false);
+  const crossCloseTimer=useRef<number|undefined>(undefined);
+  const crossScrollFrame=useRef<number|undefined>(undefined);
+  const crossDeleteTimer=useRef<number|undefined>(undefined);
+  const crossPageBusy=useRef(false);
+  const crossPageScrollPending=useRef<{target:string;anchor?:string;anchorOffset?:number;instant?:boolean}|null>(null);
+  useEffect(()=>()=>{clearTimeout(crossCloseTimer.current);clearTimeout(crossDeleteTimer.current);if(crossScrollFrame.current)cancelAnimationFrame(crossScrollFrame.current);},[]);
+  const [crossPanel, setCrossPanel] = useState<'none' | 'tools' | 'layers' | 'position' | 'media'>('none');
+  // Only commit idle geometry from the real idle viewport, not the stale ResizeObserver value on dismissal.
+  const crossPanelState=useRef({panel:crossPanel,closing:crossClosing});
+  crossPanelState.current={panel:crossPanel,closing:crossClosing};
+  if(crossPanel==='none' && !crossClosing && containerSize.height >= idleViewportHeight.current-8)idleViewportHeight.current=containerSize.height;
+  useEffect(() => {
+    if (activeTab !== 'ratio') setCrossPanel('tools');
+  }, [activeTab]);
   const [motionSub, setMotionSub] = useState<'in' | 'idle'>('in');
   /* 文字編輯頁（從下面冒出來的那一塊）只在按「編輯」時打開：點文字本身不打開 */
   const [textSheetId, setTextSheetId] = useState<string | null>(null);
@@ -6094,7 +6097,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     if (activeTab === 'pages' && normalPreviewSize.current) return normalPreviewSize.current;
     const pad = 8;
     const maxW = Math.min(450, Math.max(200, containerSize.width - pad));
-    const maxH = Math.max(200, containerSize.height - pad);
+    const maxH = Math.max(200, idleViewportHeight.current - pad);
     let ratioW = 1, ratioH = 1;
     if (ratio === '3:4') { ratioW = landscape ? 4 : 3; ratioH = landscape ? 3 : 4; }
     else if (ratio === '2:3') { ratioW = landscape ? 3 : 2; ratioH = landscape ? 2 : 3; }
@@ -6342,7 +6345,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   }, []);
   useEffect(() => () => { finalImagesRef.current.forEach(u => URL.revokeObjectURL(u)); Object.keys(finalPreviewsRef.current).map(k => finalPreviewsRef.current[k]).forEach(u => URL.revokeObjectURL(u)); }, []);
   /** 頁面順序模式：操作欄往下滑、畫布往下移到中央、每一頁下面出現握把與刪除鍵 */
-  const pagesMode = activeTab === 'pages';
+  const pagesMode = activeTab === 'pages' || crossDirectSort;
   // 移位的頁面、照片和向量線條每一格用同一個姿態。各自用 CSS 過渡的話，會在不同的提交或合成畫格開始
   useLayoutEffect(() => {
     if (!pagesMode || pageDragIdx === null) {
@@ -6634,42 +6637,15 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     if (motionFlashTimerRef.current) window.clearTimeout(motionFlashTimerRef.current);
   }, []);
 
-  const [motionBarMounted, setMotionBarMounted] = useState(false);
-  const [motionBarIn, setMotionBarIn] = useState(false);
-  const motionBarRef = useRef<HTMLDivElement>(null);
-  /* 手機上這列實際是 57px。先用實測值作首幀，掛載後再以 ResizeObserver
-     取得真正高度；如此不會先用過大的畫布蓋住按鈕、下一幀才突然縮小。 */
-  const [motionBarHeight, setMotionBarHeight] = useState(57);
-  useEffect(() => {
-    if (activeTab === 'motion') {
-      setMotionBarMounted(true);
-      let inner = 0;
-      const outer = requestAnimationFrame(() => { inner = requestAnimationFrame(() => setMotionBarIn(true)); });
-      return () => { cancelAnimationFrame(outer); if (inner) cancelAnimationFrame(inner); };
-    }
-    setMotionBarIn(false);
-    const timer = window.setTimeout(() => setMotionBarMounted(false), 460);
-    return () => window.clearTimeout(timer);
-  }, [activeTab]);
-  useLayoutEffect(() => {
-    if (!motionBarMounted || !motionBarRef.current) return;
-    const bar = motionBarRef.current;
-    const measure = () => {
-      const next = bar.getBoundingClientRect().height;
-      if (next > 0) setMotionBarHeight(prev => Math.abs(prev - next) < .25 ? prev : next);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(bar);
-    return () => observer.disconnect();
-  }, [motionBarMounted]);
+  const motionBarHeight = 57;
+  const motionSheetActive = activeTab === 'motion' && !crossClosing;
 
   const wasMotionTabRef = useRef(false), easeDomRef = useRef(false);
   easeDomRef.current = hasDomMotion;
   useEffect(() => {
-    const entering = activeTab === 'motion' && !wasMotionTabRef.current;
+    const entering = motionSheetActive && !wasMotionTabRef.current;
     // 進入、離開動畫頁都把目前選中的東西放掉
-    if ((activeTab === 'motion') !== wasMotionTabRef.current) {
+    if ((motionSheetActive) !== wasMotionTabRef.current) {
       setSelectedFloatingId(null); setSelectedBrushId(null); setSelectedIndex(null); setSelectedLayoutId(null);
     }
     if (entering) {
@@ -6678,7 +6654,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       setMotionRunSeq(n => n + 1);
     }
     // 動畫只在動畫頁播放。離開時時鐘歸零，所有物件畫回靜止的樣子；下次進來從頭播。
-    if (activeTab === 'motion') setMotionPlaying(true);
+    if (motionSheetActive) setMotionPlaying(true);
     else if (wasMotionTabRef.current) {
       const rest = () => { motionClockRef.current = 0; setMotionTime(0); vectorScene.flush(); paintLayoutMotion(0); paintChromeMotion(0); };
       const ease = motionEaseRef.current;
@@ -6697,15 +6673,15 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         requestAnimationFrame(step);
       }
     }
-    wasMotionTabRef.current = activeTab === 'motion';
-  }, [activeTab, anyClassicMotion]);
+    wasMotionTabRef.current = motionSheetActive;
+  }, [motionSheetActive, anyClassicMotion]);
 
   /* 經典拼圖動畫使用與創意拼圖相同的「進場結束後 0.72 秒平順交棒」時間函式。
      每格只更新一個輕量時間值；照片／文字／符號都不改寫幾何資料，因此動畫
      不會污染草稿，也不會在停止後留下偏移。 */
   useEffect(() => {
     // 動畫只在動畫頁播放；離開動畫頁就停在靜止的樣子
-    if (activeTab !== 'motion') return;
+    if (!motionSheetActive) return;
     if (!motionPlaying) { if (motionEaseRef.current && motionEaseRef.current.w > 0) { motionEaseRef.current = null; vectorScene.flush(); paintLayoutMotion(motionClockRef.current); setMotionEaseTick(n => n + 1); } return; }
     let raf = 0;
     let started = performance.now() - motionClockRef.current * 1000;
@@ -6738,12 +6714,12 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [activeTab, motionPlaying, motionTotal, motionRunSeq, anyClassicMotion, hasDomMotion, vectorScene, paintLayoutMotion, paintChromeMotion]);
+  }, [motionSheetActive, motionPlaying, motionTotal, motionRunSeq, anyClassicMotion, hasDomMotion, vectorScene, paintLayoutMotion, paintChromeMotion]);
   // 動畫拿掉、換頁或停住時：沒有動畫的佈局要回到原位（不能停在最後一格）
   useLayoutEffect(() => { paintLayoutMotion(motionClockRef.current); }, [pages, activePageIndex, paintLayoutMotion]);
   useLayoutEffect(() => { paintChromeMotion(motionClockRef.current); }, [selectedFloatingId, floatingImages, paintChromeMotion]);
   useEffect(() => {
-    if (activeTab !== 'motion') return;
+    if (!motionSheetActive) return;
     setSelectedFloatingId(null);
     setSelectedBrushId(null);
     setSelectedIndex(null);
@@ -6752,7 +6728,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     if (!motionTargetId || (!motionItems.some(f => f.id === motionTargetId) && !motionLayouts.some(l => l.id === motionTargetId))) {
       setMotionTargetId(motionLayouts[0]?.id || motionItems[0]?.id || null);
     }
-  }, [activeTab, activePageIndex, motionItems, motionLayouts, motionTargetId]);
+  }, [motionSheetActive, activePageIndex, motionItems, motionLayouts, motionTargetId]);
 
   /* 每一頁有自己的動畫時間軸。滑到另一頁時從該頁第 0 幀開始，避免沿用
      上一頁的循環位置；影片也一起歸零，畫面與下方播放鍵保持同一時間。 */
@@ -6770,10 +6746,10 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   useEffect(() => {
     const videos = pageVideoItems.map(item => getPreviewVideo(item.src));
     videos.forEach(video => {
-      if (activeTab === 'motion' && !motionPlaying) video.pause();
+      if (motionSheetActive && !motionPlaying) video.pause();
       else video.play().catch(() => {});
     });
-  }, [activeTab, motionPlaying, pageVideoItems]);
+  }, [motionSheetActive, motionPlaying, pageVideoItems]);
   const pagesModeRef = useRef(false);
   pagesModeRef.current = pagesMode;
   /** 排頁面時整排頁面縮成一半（用 transform，不動 previewW/H） */
@@ -6785,7 +6761,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const fitWidth = getRatioDimensions(selectedRatio, isLandscape, true).width;
   const lastFit = useRef(1);
   useLayoutEffect(() => {
-    if (!containerMeasured || !draftReady || activeTab === 'pages' || activeTab === 'motion') return;
+    if (!containerMeasured || !draftReady || crossPanel!=='none' || activeTab === 'pages' || activeTab === 'motion') return;
     rememberPageWidth(selectedRatio, isLandscape, previewW);
     const fit = Math.max(PREVIEW_MIN_SCALE, Math.min(3, fitWidth / previewW));
     // 保留使用者手動調整的倍率。只有原本貼齊視窗時才跟著重新貼齊。
@@ -6795,7 +6771,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       scaleLayoutInitializedRef.current = false;
       setUserZoom(fit);
     }
-  }, [containerMeasured, draftReady, activeTab, selectedRatio, isLandscape, previewW, fitWidth]);
+  }, [containerMeasured, draftReady, crossPanel, activeTab, selectedRatio, isLandscape, previewW, fitWidth]);
   /* 手勢期間倍率是直接寫進 DOM 的（不經過 state，才不會每一帧重繪整棵樹），
      所以這個 ref 是「現在真正的倍率」。千萬不要在 render 裡把它蓋回 state ——
      捏合中如果剛好有別的原因重繪一次，就會把手勢的值抹掉。 */
@@ -6830,7 +6806,16 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
        不再使用 userZoom：不論進入前把預覽放多大／多小，動畫頁尺寸都固定。 */
     (Math.max(100, containerSize.height - motionBarHeight - 12)) / Math.max(1, previewH),
   ));
-  const pagesScale = pagesMode ? PAGES_MODE_SCALE : activeTab === 'motion' ? motionFitScale : userZoom;
+  const panelShowing=crossPanel!=='none'&&!crossClosing&&activeTab!=='pages';
+  // Use the user's existing zoom if it already fits. Only reduce it as far as
+  // necessary to keep 12pt of vertical space above and below the visible page.
+  const panelAvailableHeight=Math.max(48,containerSize.height-(activeTab==='motion'?(motionBarHeight+12):0));
+  const temporaryPanelScale=Math.min(userZoom,Math.max(.06,(panelAvailableHeight-24)/Math.max(1,previewH)),activeTab==='motion'?motionFitScale:Infinity);
+  const pagesScale = activeTab === 'pages' ? PAGES_MODE_SCALE : panelShowing ? temporaryPanelScale : userZoom;
+  const naturalIdleTop=(idleViewportHeight.current-previewH*userZoom)/2;
+  const crossTargetTop=panelShowing
+    ? Math.max(12,Math.min(naturalIdleTop,panelAvailableHeight-previewH*pagesScale-12))
+    : ((crossClosing?idleViewportHeight.current:containerSize.height)-previewH*pagesScale)/2;
   /** 整排頁面左邊要留的空白（讓第一頁置中） */
   const stripOffset = (w: number, k: number) => Math.max(16, (w - previewW * k) / 2);
   /** 第 i 頁置中時的捲動位置 */
@@ -6862,7 +6847,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
      stacking context 而蓋住傳送出來的選中框、控制點和白色藥丸。 */
   /* 影片頁的分割線直接綁在滾動的頁面帶上，不再由外層量位置追趕。
      手指移動多少，分割線就會在同一幀移動多少。 */
-  const embeddedSeams = pagesMode || pageDragIdx !== null || anySelected || activeTab === 'motion';
+  const embeddedSeams = pagesMode || pageDragIdx !== null || anySelected || motionSheetActive;
   embeddedSeamsRef.current = embeddedSeams;
   /** 頁面控制鍵與畫布共用的定位根；不能使用 viewport-fixed，否則瀏覽器
       縮放／iOS visualViewport 改變時兩者會落在不同座標系。 */
@@ -6896,7 +6881,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     if(chrome){chrome.style.transform='';chrome.style.left=`${x/k}px`;chrome.style.top=`${fraction.y/k}px`;if(snap)snapFrames(chrome);}
   },[]);
   const kAnimRef = useRef<{
-    from: number; to: number; t0: number; fromTop: number; toTop: number;
+    from: number; to: number; t0: number; fromTop: number; toTop: number; duration:number; sheet:boolean;
   } | null>(null);
   const stripTopRef = useRef(0);
   const plusMotionTransitionRef = useRef<{
@@ -6905,11 +6890,17 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const lastMotionModeRef = useRef(activeTab === 'motion');
   const motionModeRef = useRef(activeTab === 'motion');
   /* 切進、切出動畫頁的那一次 render 就先記下（比任何重畫都早），第一格才不會先閃到動畫的樣子或靜止的樣子 */
-  if (motionModeRef.current !== (activeTab === 'motion')) motionEaseRef.current = { w: activeTab === 'motion' ? 0 : 1, out: activeTab !== 'motion' };
-  motionModeRef.current = activeTab === 'motion';
+  if (motionModeRef.current !== motionSheetActive) motionEaseRef.current = { w: motionSheetActive ? 0 : 1, out: !motionSheetActive };
+  motionModeRef.current = motionSheetActive;
   /** 動畫期間繞著哪一頁縮放（就是動畫開始時停在畫面正中間的那一頁） */
   const kAnchorRef = useRef(0);
   const pendingModeAnchorRef = useRef<number | null>(null);
+  // Preserve the real idle content anchor. A shorter viewport may clamp its scroll
+  // range while the sheet is open; that temporary clamp must not become the new
+  // content anchor when the sheet closes. User gestures/ratio changes opt out.
+  const crossSheetIdleAnchorRef = useRef<{anchor:number;w:number;zoom:number;scroll:number;viewportW:number;order:string}|null>(null);
+  const crossReturnScrollRef = useRef<{scroll:number;w:number;zoom:number;viewportW:number;order:string}|null>(null);
+  const crossWasPanelShowingRef = useRef(false);
   const prevPagesScaleRef = useRef(pagesScale);
   /** 第一次掛載只是建立真實畫布幾何，不是一次模式切換；若也跑 300ms 動畫，
       繼續編輯時恢復畫面會從舊的預設位置向下滑到正確中心。 */
@@ -6996,7 +6987,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   // 不然版面會先一步跳到目標值，動畫就整段被跳過了
   useLayoutEffect(() => {
     prevPagesScaleRef.current = pagesScale;
-    const nowMotion = activeTab === 'motion';
+    const nowMotion = motionSheetActive;
     if (nowMotion !== lastMotionModeRef.current) {
       plusMotionTransitionRef.current = {
         kind: nowMotion ? 'enter' : 'exit', from: kRef.current, to: pagesScale,
@@ -7008,8 +6999,29 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
        items-center，畫面會先往下跳，再一邊放大一邊往回走。 */
     /* 一般模式永遠以工作區的垂直中心縮放。這裡不能把負值夾成 0：
        放大到高於工作區時，夾成 0 會把上緣釘死，視覺上就不是中心放大。 */
-    const targetTop = nowMotion ? 0 :
-      (containerSize.height - previewHRef.current * pagesScale) / 2;
+    const targetTop = crossTargetTop;
+    const running=kAnimRef.current;
+    const viewport=containerRef.current, anchorColumn=pagesColRef.current;
+    const wasPanelShowing=crossWasPanelShowingRef.current;
+    crossWasPanelShowingRef.current=panelShowing;
+    if(panelShowing&&!wasPanelShowing&&viewport&&anchorColumn){
+      const anchor=pendingModeAnchorRef.current??((viewport.getBoundingClientRect().left+viewport.clientWidth/2-anchorColumn.getBoundingClientRect().left)/Math.max(.0001,kRef.current));
+      // WebKit can round the visual anchor differently when the selection layer
+      // changes backing size. Preserve the exact original scroll + fractional pose.
+      crossReturnScrollRef.current=null;
+      crossSheetIdleAnchorRef.current={anchor,w:previewW,zoom:userZoom,
+        scroll:viewport.scrollLeft-stripSubpixelXRef.current*kRef.current,viewportW:viewport.clientWidth,order:pageOrderKey};
+    }
+    const idleAnchor=crossSheetIdleAnchorRef.current;
+    // Use the same anchor throughout both halves of the transition, even if
+    // the smaller view temporarily cannot scroll far enough to center it.
+    const returningAnchor=!panelShowing&&wasPanelShowing&&idleAnchor&&
+      idleAnchor.w===previewW&&Math.abs(idleAnchor.zoom-userZoom)<.0001&&idleAnchor.viewportW===viewport?.clientWidth&&idleAnchor.order===pageOrderKey
+        ? (idleAnchor.scroll+idleAnchor.viewportW/2-stripOffset(idleAnchor.viewportW,userZoom))/userZoom:null;
+    if(returningAnchor!==null&&idleAnchor)crossReturnScrollRef.current=idleAnchor;
+    if(!panelShowing&&wasPanelShowing)crossSheetIdleAnchorRef.current=null;
+    if(returningAnchor!==null)pendingModeAnchorRef.current=returningAnchor;
+    if(running&&Math.abs(running.to-pagesScale)<.0001&&Math.abs(running.toTop-targetTop)<.01&&returningAnchor===null)return;
     if (!scaleLayoutInitializedRef.current) {
       scaleLayoutInitializedRef.current = true;
       kAnimRef.current = null;
@@ -7043,6 +7055,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     if (pendingModeAnchorRef.current !== null) {
       kAnchorRef.current = pendingModeAnchorRef.current;
       pendingModeAnchorRef.current = null;
+    } else if (running) {
+      // ResizeObserver can refine the target one frame later. Do not sample
+      // transient geometry and re-anchor the already-running animation.
     } else if (el && column && containerSize.width > 0) {
       // 擷取看得到的那一格，不是上一個目標縮放。過渡可能在到達目標前就被打斷，
       // 而捲動取整的補償已經算在欄位實際的位置裡
@@ -7056,11 +7071,12 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     kAnimRef.current = {
       from: kRef.current, to: pagesScale, t0: performance.now(),
       fromTop: stripTopRef.current, toTop: targetTop,
+      duration: crossPanel!=='none' ? CROSS_SHEET_MS : 300, sheet:crossPanel!=='none',
     };
     // 縮放動畫還在跑的時候，維持排頁面的樣子（接縫、外框、陰影都先不要回來），
     // 不然退出的瞬間會先閃一排線條再縮回去
-    setPagesVisual(true);
-  }, [pagesScale, activeTab]);
+    if(pagesMode || nowMotion || pagesVisual) setPagesVisual(true);
+  }, [pagesScale, activeTab, crossTargetTop, panelShowing, motionSheetActive]);
 
   /**
    * 把握把／刪除鍵／加號貼到目前的捲動位置上。
@@ -7090,9 +7106,17 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       if (i < 0) return;
       node.style.transform =
         /* 與兩個灰色按鈕彼此的 gap-1.5 完全相同：頁面下緣到按鈕也是 6px。 */
-        `translate3d(${left0 + k * (i * stride + previewWRef.current / 2) - rootLeft}px, ${bottom + 6 - rootTop}px, 0) translateX(-50%)`;
+        `translate3d(${left0 + k * (i * stride + previewWRef.current / 2) - rootLeft}px, ${bottom + 15 - rootTop}px, 0) translateX(-50%)`;
       node.style.visibility = 'visible';
+
     });
+    // Keep every control fixed to its true page anchor and crop the layer itself.
+    // A partially visible circle is cropped naturally rather than pushed inward.
+    const clipLayer=gridRootRef.current?.querySelector<HTMLElement>('[data-cross-page-control-layer]');
+    if(clipLayer&&rootRect&&!clipLayer.classList.contains('cross-page-controls-out')){
+      const inset=`inset(${Math.max(0,rc.top-rootTop)}px ${Math.max(0,rootRect.right-rc.right)}px ${Math.max(0,rootRect.bottom-rc.bottom)}px ${Math.max(0,rc.left-rootLeft)}px)`;
+      if(clipLayer.style.clipPath!==inset)clipLayer.style.clipPath=inset;
+    }
     // 「新增一頁」貼在最後一頁原本的位置旁邊 —— 用算的，才不會被拖曳中的
     // 最後一頁拖著跑（看起來像跟那一頁黏在一起）
     const plus = addPageBtnRef.current;
@@ -7104,8 +7128,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         /* 用跟畫布同一條 300ms 時間軸，不再用倍率反推進度。若進出前後倍率
            恰好相同，倍率差是 0，舊邏輯會直接跳到終點，形成第一下閃／抖。 */
         const linearProgress = Math.max(0, Math.min(1,
-          (performance.now() - kAnimRef.current.t0) / 300));
-        transitionProgress = 1 - Math.pow(1 - linearProgress, 3);
+          (performance.now() - kAnimRef.current.t0) / kAnimRef.current.duration));
+        transitionProgress = kAnimRef.current.sheet ? crossEase(linearProgress) : 1 - Math.pow(1 - linearProgress, 3);
         alpha = transition.kind === 'enter'
           ? 1 - transitionProgress
           /* 退出剛開始是位移最快的一段，先保持不可見；進入緩和段後再一次漸顯，
@@ -7153,8 +7177,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       // 縮放時觸控處理已經一起提交幾何和線條，閒置的過渡迴圈不能每格再做兩次
       if (!anim) { raf = requestAnimationFrame(tick); return; }
       if (anim) {
-        const t = Math.min(1, (performance.now() - anim.t0) / 300);
-        const eased = 1 - Math.pow(1 - t, 3);
+        const t = Math.min(1, (performance.now() - anim.t0) / anim.duration);
+        const eased = anim.sheet ? crossEase(t) : 1 - Math.pow(1 - t, 3);
         kRef.current = anim.from + (anim.to - anim.from) * eased;
         stripTopRef.current = anim.fromTop + (anim.toTop - anim.fromTop) * eased;
         if (t >= 1) {
@@ -7180,7 +7204,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           // kAnchorRef 存的是「內容座標」，乘上當下倍率就是它現在的位置
           const desired = Math.max(0, Math.min(
             Math.max(0, cont.scrollWidth - cont.clientWidth),
-            m + kAnchorRef.current * k - w / 2,
+            (crossReturnScrollRef.current && Math.abs(k-crossReturnScrollRef.current.zoom)<.0001 && kAnimRef.current===null)
+              ? crossReturnScrollRef.current.scroll : m + kAnchorRef.current * k - w / 2,
           ));
           cont.scrollLeft = desired;
           /* 進／出動畫頁也補回 WebKit scrollLeft 的次像素取整誤差。之前只有
@@ -7204,7 +7229,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [pagesMode, pagesScale, activeTab, positionPageCtls, applyStripGeometry]);
+  }, [pagesMode, pagesScale, activeTab, crossTargetTop, positionPageCtls, applyStripGeometry]);
 
   // 編輯器閒置時先解好濾鏡表（跟創意拼圖、首頁編輯器一樣），第一次點濾鏡就能立刻套上，
   // 不必等 LUT 下載、解碼、修復
@@ -7462,6 +7487,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   /* 影片另外一顆 —— 一個 accept 同時寫圖片與影片的話，相簿那一頁會兩種混在
      一起，找起來反而慢。走的是同一支 handleFileChange，行為完全一樣。 */
   const vidInputRef = useRef<HTMLInputElement>(null);
+  const documentInputRef = useRef<HTMLInputElement>(null);
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -7594,7 +7620,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       for (const entry of entries) {
         const { width, height } = entry.contentRect;
         if (width > 0 && height > 0) {
-          setContainerSize({ width, height });
+          if(crossPanelState.current.panel==='none'||crossPanelState.current.closing)idleViewportHeight.current=height;
+          setContainerSize(v=>v.width===width&&v.height===height?v:{ width, height });
           setContainerMeasured(true);
         }
       }
@@ -7828,16 +7855,22 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     kRef.current = pagesScale;
     /* 放大後高度超過工作區時 target 會是負值，這正是保持中心縮放所需的
        上移量。不能夾成 0，否則 state 提交後又會把畫布強制貼回頂部。 */
-    stripTopRef.current = motionModeRef.current ? 0 :
-      (containerSize.height - previewH * pagesScale) / 2;
+    stripTopRef.current = crossTargetTop;
     applyStripGeometry(pagesScale);
     // 最小 16pt 留白供拖動使用。寬頁若從 scrollLeft=0 起步，右邊會超出視窗。
     // 僅跟隨仍然置中的首頁。手動平移、縮放與模式切換保留自己的錨點。
     const viewport = containerRef.current;
-    if (viewport && containerMeasured && draftReady && !pagesMode && !motionModeRef.current) {
+    if (viewport && containerMeasured && draftReady && !pagesMode && !motionModeRef.current && crossPanel==='none' && !crossClosing) {
       const center = pageScrollLeft(0, containerSize.width, pagesScale);
       const previous = lastFirstPageCenter.current ?? 0;
-      if (activePageIndex === 0 && Math.abs(viewport.scrollLeft - previous) < 0.51
+      const restore=crossReturnScrollRef.current;
+      if(restore&&restore.w===previewW&&Math.abs(restore.zoom-pagesScale)<.0001&&restore.viewportW===viewport.clientWidth&&restore.order===pageOrderKey){
+        const desired=Math.max(0,Math.min(viewport.scrollWidth-viewport.clientWidth,restore.scroll));
+        viewport.scrollLeft=desired;
+        stripSubpixelXRef.current=(viewport.scrollLeft-desired)/Math.max(.0001,pagesScale);
+        applyStripPose(pagesScale);
+        crossReturnScrollRef.current=null;
+      }else if (activePageIndex === 0 && (lastFirstPageCenter.current===null||Math.abs(center-previous)>.51) && Math.abs(viewport.scrollLeft - previous) < 0.51
           && Math.abs(previewW * pagesScale - fitWidth) < 0.51) {
         viewport.scrollLeft = center;
       }
@@ -7847,7 +7880,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
        同一輪 layout 後重新定位，不能沿用第一次量測留下的 Y 位移。 */
     const raf = requestAnimationFrame(positionPageCtls);
     return () => cancelAnimationFrame(raf);
-  }, [pagesScale, pages.length, previewW, previewH, containerSize.width, containerSize.height, containerMeasured, draftReady, fitWidth, applyStripGeometry, positionPageCtls]);
+  }, [pagesScale, pages.length, previewW, previewH, containerSize.width, containerSize.height, containerMeasured, draftReady, fitWidth, crossTargetTop, applyStripGeometry, positionPageCtls]);
   /** 格子在畫面上的實際大小會乘上整組佈局的縮放；把螢幕位移換算成格內偏移時要跟著乘。 */
   const layoutScale = activeLayout?.t?.scale ?? 1;
 
@@ -8752,16 +8785,20 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   }, [images.length, templateIndex, selectedIndex]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>, append = false) => {
-    const picked = Array.from(e.target.files || []);
+    await importCrossMedia(Array.from(e.target.files || []));
+    e.target.value = '';
+  };
+  const importCrossMedia = async (picked: File[]) => {
     if (picked.length === 0) return;
     /* RAW／HEIC／TIFF 先解成一般 JPEG（影片與一般 JPEG 原樣放行）——
        不解的話 <img> 載不出來，圖層會是空的。 */
-    const files = await normalizeImageFiles(picked as File[]);
-    if (files.length === 0) return;
-
+    const files = picked;
     const newFloatingImages: FloatingImage[] = [];
     for (let idx = 0; idx < files.length; idx++) {
-      const f = files[idx];
+      /* 一張處理完才讀下一張：從「檔案」選的只有路徑（空殼），輪到它才讀進來 */
+      const source = isVideoFile(picked[idx]) ? picked[idx] : await hydrateNativeFile(picked[idx]);
+      if (!source.size && !isVideoFile(source)) throw new Error('讀不到 ' + source.name);
+      const [f] = await normalizeImageFiles([source]);
       const video = isVideoFile(f as File);
       const url = video ? playableMediaUrl(f as File, ownUrl(URL.createObjectURL(f))) : ownUrl(URL.createObjectURL(f));
       const dims = video ? await getVideoDimensions(url) : await getImageDimensions(url);
@@ -8838,6 +8875,23 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     if (fileInputRef.current) fileInputRef.current.value = '';
     // 影片那個選擇器也要清掉，不然同一支影片選第二次不會觸發
     if (vidInputRef.current) vidInputRef.current.value = '';
+  };
+
+  const openCrossDocuments = async () => {
+    const releasePicker=beginMediaPicker();markSystemMediaPicker();crossClose();
+    try {
+      const plugin = await nativePlugin<{pickMediaDocuments(o:{extensions:string[]}):Promise<{items?:{path:string;name:string;type:string;size:number}[];cancelled?:boolean}>}>('NativePhotos');
+      if (!plugin || !plugin.pickMediaDocuments) { documentInputRef.current?.click(); return; }
+      const result=await plugin.pickMediaDocuments({extensions:[...PHOTO_EXTS,...RAW_EXTS,...VIDEO_EXTS]});
+      if(result.cancelled||!result.items?.length)return;
+      const picked=result.items.slice(0,MAX_DOCUMENT_IMPORT);
+      const files=picked.map(it=>{
+        if(it.type.startsWith('video/')||VIDEO_EXTS.includes(it.name.split('.').pop()?.toLowerCase()||''))return nativeVideoFile(it);
+        const f=new File([],it.name,{type:it.type,lastModified:Date.now()});rememberNativeFile(f,it.path);return f;
+      });
+      await importCrossMedia(files);
+      if(result.items.length>picked.length)alert(`一次最多匯入 ${MAX_DOCUMENT_IMPORT} 個檔案，已匯入前 ${MAX_DOCUMENT_IMPORT} 個。`);
+    } catch(e){alert('無法匯入檔案：'+String(e instanceof Error?e.message:e));} finally{releasePicker();}
   };
 
   const handleReplaceFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -10351,6 +10405,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     let target = p.startScroll - (x - p.startX);
     if (target < 0) { target = 0; p.startX = x; p.startScroll = 0; }
     else if (target > max) { target = max; p.startX = x; p.startScroll = max; }
+    if(Math.abs(el.scrollLeft-target)>.5){crossSheetIdleAnchorRef.current=null;crossReturnScrollRef.current=null;}
     el.scrollLeft = target;
     // 手指真的把頁面帶動了：這一次手勢從此只能是捲頁
     panMovedRef.current = true;
@@ -10388,6 +10443,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       const z0 = userZoomRef.current, zf = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z0));
       const commit = () => { zoomSpringRef.current = 0; setPreviewGesture(false); applyStripGeometry(userZoomRef.current, false); setUserZoom(userZoomRef.current); };
       if (Math.abs(zf - z0) < 1e-4) { commit(); return; }
+      if (z0 < ZOOM_MIN - 1e-4) haptic('pageZoomRebound');
       /* 放手時超出範圍：彈簧回到範圍內（以預覽中央為錨點，跟捏合同一條式子），回完才正式提交 */
       const t0 = performance.now(); const g = globalThis as any; g.__abaiGridSprings = (g.__abaiGridSprings || 0) + 1;
       const step = () => { const u = Math.min(1, (performance.now() - t0) / 320), e = 1 - Math.pow(1 - u, 3);
@@ -12268,6 +12324,10 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   /* 實機測試掛勾（R27 文字跨頁接縫）：只讀狀態、叫既有的新增文字與靜音匯出，不改任何流程；離開拼圖就拿掉 */
   useEffect(() => {
     (window as any).__abaiLayoutQA = {
+      pageAction: (idx: number, id: string) => crossPageActionQA.current(idx, id),
+      stack: () => stackQA.current(),
+      raiseLayout: (id: string) => moveInStackQA.current('layout', id, 1),
+      importMedia: (files: File[]) => importCrossMediaQA.current(files),
       pages: () => pages.length, previewW, previewH,
       /* 僅供專業測試：把合成測試浮圖填進指定的空佈局 */
       filledTestLayout: (id: string) => !floatingImages.length && pages.some(p => p.layouts.some(l =>
@@ -12302,8 +12362,233 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   });
   useEffect(() => () => { delete (window as any).__abaiLayoutQA; }, []);
 
+  const crossSelected = floatingImages.find(f => f.id === selectedFloatingId);
+  const crossHasSelection = !!(selectedFloatingId || selectedLayoutId || selectedBrushId);
+  const crossToolLabel = crossSelected?.sym ? '符號' : crossSelected?.text !== undefined ? '文字' : crossSelected?.shape ? '貼圖' : crossSelected?.isVideo ? '影片' : selectedLayoutId && selectedIndex === null ? '佈局' : '圖片';
+  const crossClose = () => {
+    clearTimeout(crossCloseTimer.current);setCrossClosing(false);if(!crossPanelState.current.closing)stopPreviewForModeChange();
+    setTextSheetId(null); setInlineEditId(null); setColorPickerActive(false);
+    setActiveTab('ratio'); setCrossPanel('none');
+  };
+  const crossDismiss=()=>{
+    if(crossClosing)return;
+    if(window.matchMedia('(prefers-reduced-motion: reduce)').matches){crossClose();return;}
+    stopInertia();panRef.current=null;setCrossClosing(true);
+    crossCloseTimer.current=window.setTimeout(crossClose,CROSS_SHEET_MS+100);
+  };
+  const crossDeselect = () => {
+    crossClose(); setSelectedFloatingId(null); setSelectedLayoutId(null); setSelectedIndex(null); setSelectedBrushId(null);
+  };
+  const crossOpen = (id: typeof activeTab, sub: typeof addSub = 'root') => {
+    clearTimeout(crossCloseTimer.current);setCrossClosing(false);
+    if (id !== activeTab) stopPreviewForModeChange();
+    if (id === 'motion') {
+      deferHeavyWork(1500);
+      setSelectedFloatingId(null); setSelectedBrushId(null); setSelectedIndex(null); setSelectedLayoutId(null);
+      if (crossSelected && !crossSelected.isVideo) chooseMotionTarget(crossSelected.id);
+    }
+    setActiveTab(id); setCrossPanel('tools');
+    if (id === 'add') setAddSub(sub);
+    if (id === 'color') setColorPickerActive(true);
+    if (id === 'adjust' && crossSelected?.text !== undefined && !crossSelected.sym) setTextSheetId(crossSelected.id);
+  };
+  const crossOpenLayers = () => { crossClose(); setCrossPanel('layers'); };
+  const crossOpenMedia = () => { crossClose(); setCrossPanel('media'); };
+  const crossChooseLayer = (kind: 'float' | 'layout', id: string) => {
+    crossClose(); setSelectedBrushId(null); setSelectedIndex(null);
+    if (kind === 'float') { setSelectedFloatingId(id); setSelectedLayoutId(null); }
+    else {
+      const page = pages.findIndex(p => p.layouts.some(l => l.id === id));
+      if (page >= 0) handleSwitchPage(page);
+      setSelectedFloatingId(null); setSelectedLayoutId(id);
+    }
+  };
+  const crossElement = (name: string) => gridRootRef.current?.querySelector<HTMLElement>(`[data-cross-ui="${name}"]`) ?? null;
+  const crossClick = (name: string) => {
+    if(name==='menu-background') return crossOpen('color');
+    if(name==='menu-ratio') return crossOpen('ratio');
+    if(name==='menu-pages') return crossOpen('pages');
+    if(name==='menu-motion') return crossOpen('motion');
+    if(name==='menu-preview') {setIgPreview(true);return;}
+    if(name==='menu-snap-on'||name==='menu-snap-off') {
+      const enabled=name==='menu-snap-on'; enableSnappingRef.current=enabled; setEnableSnapping(enabled);
+      if(!enabled){layoutScaleSnapRef.current=null;setActiveGuidelines([]);}return;
+    }
+    crossElement(name)?.click();
+  };
+  const crossPickerOpen=useSyncExternalStore(watchMediaPicker,isMediaPickerOpen,()=>false);
+  const crossIsHeaderActive = !crossPickerOpen && draftReady && exportState === 'idle' && !igPreview && !composeState && !inlineEditId && !moreOpen && !exportOptionsOpen;
+  const crossIdle = crossPanel === 'none' && !crossHasSelection && !composeState;
+  const crossDockGlass = useNativeGlass('crosspage-dock-v4', crossIsHeaderActive && crossIdle, () => [
+    {kind:'capsule',el:crossElement('dock-main'),pad:5,buttons:[
+      {id:'media',symbol:'abai.dock.media',accessibilityLabel:'媒體'},
+      {id:'layout',symbol:'abai.dock.layout',accessibilityLabel:'佈局'},
+      {id:'text',symbol:'abai.dock.text',accessibilityLabel:'文字'},
+      {id:'materials',symbol:'abai.dock.materials',accessibilityLabel:'元素'},
+      {id:'background',symbol:'abai.dock.background',accessibilityLabel:'顏色'},
+      {id:'motion',symbol:'abai.dock.motion',accessibilityLabel:'動畫'},
+      {id:'ratio',symbol:'abai.dock.ratio',accessibilityLabel:'比例'},
+    ]},
+  ], crossClick, [crossPanel], 0);
+  const crossNativeDock = crossDockGlass.native && crossIsHeaderActive && crossIdle;
+  const crossSectionTitle = crossPanel === 'layers' ? '圖層' : crossPanel === 'position' ? '位置' : crossPanel === 'media' ? '媒體' : activeTab==='add'&&addSub!=='root' ? (addSub==='symbol'?'符號':'貼圖') :
+    ({ratio:'比例', pages:'頁面',add:'新增圖層',layout:'佈局',adjust:crossToolLabel+'編輯',color:'顏色',motion:'動畫',brush:'畫筆'} as Record<string,string>)[activeTab];
+
+  const crossPageMode = crossPanel==='tools' && activeTab==='pages';
+  const crossPageActions = (idx:number) => {
+    const count=pages.length;
+    return [
+      ...(count<25?[{id:'left',title:'向左新增',symbol:'rectangle.portrait.badge.plus'},{id:'right',title:'向右新增',symbol:'rectangle.portrait.badge.plus'},{id:'duplicate',title:'複製',symbol:'plus.square.on.square'}]:[]),
+      {id:'move-left',title:'向左移動',symbol:'arrow.left.square',enabled:idx>0},
+      {id:'move-right',title:'向右移動',symbol:'arrow.right.square',enabled:idx<count-1},
+      ...(count>1?[{id:'delete',title:'刪除',symbol:'trash',destructive:true}]:[])
+    ];
+  };
+  const crossScrollTo=(idx:number,animate=true,done?:()=>void)=>{
+    const viewport=containerRef.current;if(!viewport){done?.();return;}
+    if(crossScrollFrame.current)cancelAnimationFrame(crossScrollFrame.current);
+    const from=viewport.scrollLeft, to=Math.max(0,Math.min(viewport.scrollWidth-viewport.clientWidth,pageScrollLeft(idx,viewport.clientWidth,kRef.current)));
+    if(!animate||Math.abs(to-from)<.5||window.matchMedia('(prefers-reduced-motion: reduce)').matches){viewport.scrollLeft=to;positionPageCtls();done?.();return;}
+    const start=performance.now(),duration=330;
+    const tick=(now:number)=>{const t=Math.min(1,(now-start)/duration),ease=1-Math.pow(1-t,3);viewport.scrollLeft=from+(to-from)*ease;positionPageCtls();
+      if(t<1)crossScrollFrame.current=requestAnimationFrame(tick);
+      else{crossScrollFrame.current=undefined;done?.();}};
+    crossScrollFrame.current=requestAnimationFrame(tick);
+  };
+  const crossRemovePage=(idx:number)=>{
+    if(crossPageBusy.current||pages.length<=1||idx<0||idx>=pages.length)return;
+    const deletionID=pages[idx].id, orderBefore=pageOrderKey;
+    const nextID=pages[idx>0?idx-1:idx+1].id;
+    const currentID=pages[activePageIndex]?.id;
+    const survivor=currentID!==deletionID&&currentID?currentID:nextID;
+    const target=pages.findIndex(p=>p.id===survivor);
+    crossPageBusy.current=true;
+    const commit=()=>{
+      const current=pagesRef.current,deleteIndex=current.findIndex(p=>p.id===deletionID);
+      if(deleteIndex<0||current.length<=1||current.map(p=>p.id).join('|')!==orderBefore){crossPageBusy.current=false;return;}
+      crossPageScrollPending.current={target:survivor,instant:true};
+      handleDeletePage(deleteIndex);
+      crossPageBusy.current=false;
+    };
+    // Pan away before removing the page, so the surviving page never teleports or flashes.
+    crossScrollTo(target,true,()=>{crossDeleteTimer.current=window.setTimeout(commit,40);});
+  };
+  useLayoutEffect(()=>{
+    const pending=crossPageScrollPending.current,viewport=containerRef.current;
+    if(!pending||!viewport)return;
+    crossPageScrollPending.current=null;
+    const target=pages.findIndex(p=>p.id===pending.target);if(target<0)return;
+    if(pending.anchor){const index=pages.findIndex(p=>p.id===pending.anchor);if(index>=0){viewport.scrollLeft=Math.max(0,pageScrollLeft(index,viewport.clientWidth,kRef.current)+(pending.anchorOffset||0));positionPageCtls();}}
+    const r=requestAnimationFrame(()=>crossScrollTo(target,!pending.instant,()=>setActivePageIndex(target)));
+    return()=>cancelAnimationFrame(r);
+  },[pageOrderKey]);
+  const crossPageAction=(idx:number,id:string)=>{
+    setCrossPageFallback(null);if(crossPageBusy.current||idx<0||idx>=pages.length)return;
+    if(id==='move-left'||id==='move-right'){handleMovePage(idx,idx+(id==='move-left'?-1:1));return;}
+    if(id==='delete'){crossRemovePage(idx);return;}
+    if(!['left','right','duplicate'].includes(id)||pages.length>=25)return;
+    const insert=idx+(id==='left'?0:1), duplicate=id==='duplicate', stride=previewW, source=pages[idx];
+    const uid=(prefix:string)=>prefix+'-'+crypto.randomUUID();
+    const cloneLayout=(l:LayoutItem):LayoutItem=>({...l,id:uid('layout'),t:{...l.t},images:l.images.map(cell=>({...cell,id:uid('cell')}))});
+    const next:PageConfig= duplicate ? {...source,id:uid('page'),layouts:restackCopiedLayouts(source.layouts,floatingImages.flatMap((f,i)=>pageOfFloating(f,stride,pages.length)===idx?[i]:[]),floatingImages.length).map(cloneLayout)} : {id:uid('page'),bgColor:source.bgColor,layouts:[]};
+    const viewport=containerRef.current;
+    const oldAnchor=pages[activePageIndex]?.id;
+    crossPageScrollPending.current={target:next.id,anchor:oldAnchor,anchorOffset:viewport?viewport.scrollLeft-pageScrollLeft(activePageIndex,viewport.clientWidth,kRef.current):0};
+    setPages(prev=>[...prev.slice(0,insert),next,...prev.slice(insert)]);
+    setFloatingImages(prev=>{
+      const shifted=prev.map(f=>pageOfFloating(f,stride,pages.length)>=insert?{...f,x:f.x+stride}:f);
+      if(!duplicate)return shifted;
+      return [...shifted,...prev.filter(f=>pageOfFloating(f,stride,pages.length)===idx).map(f=>({...f,id:uid('float'),x:f.x+(insert-idx)*stride}))];
+    });
+    setBrushStrokes(prev=>{
+      const own=(b:ClassicBrushStroke)=>Math.max(0,Math.min(pages.length-1,Math.floor((b.points[0]?.x??0)/stride)));
+      const shift=(b:ClassicBrushStroke,dx:number)=>({...b,points:b.points.map(p=>({...p,x:p.x+dx}))});
+      const shifted=prev.map(b=>own(b)>=insert?shift(b,stride):b);
+      return duplicate?[...shifted,...prev.filter(b=>own(b)===idx).map(b=>({...shift(b,(insert-idx)*stride),id:uid('brush')}))]:shifted;
+    });
+    setActivePageIndex(insert); haptic('tick');
+  };
+  stackQA.current=()=>pages.map((p,i)=>({id:p.id,order:layerStack.filter(l=>l.kind==='layout'?p.layouts.some(x=>x.id===l.id):floatingImages.some(f=>f.id===l.id&&pageOfFloating(f,previewW,pages.length)===i)).map(l=>l.kind)}));
+  crossPageActionQA.current=crossPageAction;moveInStackQA.current=moveInStack;importCrossMediaQA.current=importCrossMedia;
+  const crossOpenPageMenu=(e:React.MouseEvent,idx:number)=>{
+    e.stopPropagation();const anchor=e.currentTarget as HTMLElement;
+    const items=crossPageActions(idx).map(a=>({...a,type:'action' as const}));
+    const r=anchor.getBoundingClientRect();setCrossPageFallback({idx,x:Math.max(8,Math.min(innerWidth-233,r.left+r.width/2-112)),y:Math.max(8,Math.min(innerHeight-items.length*44-24,r.top-items.length*44-10))});
+  };
+  const crossPageButtonsVisible=activeTab!=='motion' && crossPanel==='none' && !crossDirectSort && (crossIdle||pages.length>1);
+  const crossNativePageReady = useCrosspageNativeControls(crossIsHeaderActive && !crossPageFallback, gridRootRef,
+    id=>{const idx=pages.findIndex(p=>p.id===id);return idx<0?[]:crossPageActions(idx).map(a=>({...a,id:'page-action:'+id+':'+a.id}));},
+    id=>{const [,pageID,action]=id.split(':');const idx=pages.findIndex(p=>p.id===pageID);if(idx>=0)crossPageAction(idx,action);},
+    pageOrderKey, crossPageButtonsVisible, activeTab!=='motion',pageDragIdx===null?null:pages[pageDragIdx]?.id??null,
+    (id,phase,x)=>{const pageID=id.slice(5);const idx=pagesRef.current.findIndex(p=>p.id===pageID);
+      if(phase==='begin')beginDirectPageDrag(idx,x);
+      else if(phase==='move')moveDirectPageDrag(x);
+      else if(phase==='end'){moveDirectPageDrag(x);endDirectPageDrag();}
+      else if(phase==='cancel')endDirectPageDrag(true);
+    });
+  useLayoutEffect(()=>{const r=requestAnimationFrame(positionPageCtls);return()=>cancelAnimationFrame(r);},[crossIdle,crossPageMode,crossPageButtonsVisible,pages.length,pageDragIdx,pageDragShift,dragSettle,positionPageCtls]);
+  const crossPhoto = crossHasSelection && (crossSelected ? crossSelected.text===undefined&&!crossSelected.shape : selectedIndex!==null);
+  const crossEditPhoto=(sub:typeof adjustSub)=>{setAdjustSub(sub);if(sub==='tune')setTuneTool(TUNE_TOOLS[0][0]);if(sub==='shape'){setShapeMenu('root');setShapeTool('');}if(sub==='effect'){setEffectCard('');setEffectDetail(false);}crossOpen('adjust');};
+  const crossEditText=(tab:TextTab)=>{setCrossTextStart(tab);crossOpen('adjust');};
+  const crossAlign=(axis:'x'|'y',side:0|.5|1)=>{
+    if(!crossSelected)return;
+    const f=crossSelected,k=f.scale??1,r=f.rotation*Math.PI/180;
+    const w=(Math.abs(Math.cos(r))*f.width+Math.abs(Math.sin(r))*f.height)*k;
+    const h=(Math.abs(Math.sin(r))*f.width+Math.abs(Math.cos(r))*f.height)*k;
+    const page=pageOfFloating(f,previewW,pages.length);
+    const cx=page*previewW+w/2+(previewW-w)*side,cy=h/2+(previewH-h)*side;
+    patchTextLayer(f.id,axis==='x'?{x:cx-f.width/2}:{y:cy-f.height/2});haptic('snap');
+  };
+  const crossApplyPosition=(key:'x'|'y'|'rotation'|'scale',raw:string)=>{const val=Number(raw);if(!raw.trim()||!crossSelected||!Number.isFinite(val))return;const safe=key==='scale'?Math.max(floatingScaleFloor(crossSelected),Math.min(floatingScaleCeil(crossSelected),val)):val;patchTextLayer(crossSelected.id,{[key]:safe});};
+  const crossIdleHeight = `calc(${crossHasSelection?56:52}px + env(safe-area-inset-bottom, 0px))`;
+  // The earlier editor used around 304pt. Allocate only what the active tool needs.
+  const crossPanelBodyHeight = crossPanel==='media'?150:crossPanel==='layers'?225:crossPanel==='position'?(crossPositionAdvanced?205:285):
+    activeTab==='ratio'?166:activeTab==='layout'?258:activeTab==='add'?(addSub==='root'?224:268):
+    activeTab==='color'?(colorSub!=='bg'?228:patternType==='none'?275:304):
+    activeTab==='adjust'?(textEditMode?316:304):
+    activeTab==='motion'?304:290;
+  const crossPhotoPanel = crossPanel==='tools' && imageEditMode;
+  // Scrollable sheets use the complete surface. Header is a floating blur overlay
+  // and the safe area is scroll-content padding, never a stationary black strip.
+  const crossFullScroll = crossPanel!=='none' && !crossPageMode && !crossPhotoPanel;
+
+  // Old photo editor: 80pt slider + 96pt tools + 71pt category bar, and header.
+  // Keep its exact bottom-based geometry. The category bar already reserves the home indicator.
+  const crossPhotoPanelHeight='max(calc(36dvh - 6px), 304px)';
+  const crossHeight = crossPhotoPanel ? crossPhotoPanelHeight : crossPageMode ? 'calc(56px + env(safe-area-inset-bottom, 0px))' : crossPanel==='none' ? crossIdleHeight
+    : `min(calc(${crossPanelBodyHeight}px + env(safe-area-inset-bottom,0px)), calc(41dvh + env(safe-area-inset-bottom,0px)))`;
+
+  // Measure after the spacer commits, before the browser paints. No second animation
+  // target from the previous, shorter viewport during dismissal.
+  useLayoutEffect(()=>{
+    const el=containerRef.current;if(!el)return;
+    const style=getComputedStyle(el);
+    const height=el.clientHeight-parseFloat(style.paddingTop||'0')-parseFloat(style.paddingBottom||'0');
+    const width=el.clientWidth-parseFloat(style.paddingLeft||'0')-parseFloat(style.paddingRight||'0');
+    if(height<=0||width<=0)return;
+    if(crossPanel==='none'||crossClosing)idleViewportHeight.current=height;
+    setContainerSize(v=>v.width===width&&v.height===height?v:{width,height});
+  },[crossHeight,crossIdleHeight,crossClosing,crossPanel]);
+  const crossToolBodyRef=useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    if(crossFullScroll&&crossToolBodyRef.current)crossToolBodyRef.current.scrollTop=0;
+  },[crossPanel,activeTab,addSub,colorSub,crossFullScroll]);
+  const [crossSheetSettled,setCrossSheetSettled]=useState(false);
+  useLayoutEffect(()=>{
+    setCrossSheetSettled(false);
+    if(crossPanel==='none'||crossClosing)return;
+    const timer=window.setTimeout(()=>setCrossSheetSettled(true),CROSS_SHEET_MS);
+    return()=>clearTimeout(timer);
+  },[crossPanel,crossClosing]);
+  const nativeSheetReady=useCrosspageNativeSheet(crossSheetSettled&&!crossClosing&&crossIsHeaderActive&&crossPanel==='tools'&&(activeTab==='ratio'||(activeTab==='add'&&addSub!=='root')),gridRootRef,
+    [crossPanel,activeTab,addSub,selectedRatio,isLandscape,crossClosing,crossHeight].join('|'),!crossClosing,
+    id=>{
+      if(id.startsWith('material:'))setAddSub(id==='material:shape'?'shape':'symbol');
+      else if(id.startsWith('ratio:'))changePageShape(id.slice(6));
+      else if(id.startsWith('orientation:'))changePageShape(selectedRatio,id==='orientation:landscape');
+    });
   return (
-    <div ref={gridRootRef} className="safe-top flex flex-col w-full h-[100dvh] bg-black text-white relative font-sans overflow-hidden">
+    <div ref={gridRootRef} data-cross-sheet-open={crossPanel!=='none'?'true':undefined} className={`safe-top crosspage-v3 ${nativeSheetReady?'cross-native-sheet-ready':''} flex flex-col w-full h-[100dvh] bg-black text-white relative font-sans overflow-hidden ${crossNativePageReady?'cross-native-page-ready':''}`}>
       <style>{`
         /* 圓球跟「佈局調整」的滑桿一致：沿用原生 thumb + accent-color，不自己畫 */
         /* 顏色滑桿：回到原本那一版 —— 漸層畫在元件上、圓點用瀏覽器原生的
@@ -12424,16 +12709,22 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         }
       `}</style>
       {/* 構圖：跟「編輯」同一個介面，套用後 bake 回這個圖層 */}
-      {composeState && (
+      {composeState && crossSheetSettled && (
+        <div className="cross-compose-shell" style={{'--cross-photo-height':crossPhotoPanelHeight,'--cross-workspace-top':`${containerRef.current?.getBoundingClientRect().top??56}px`} as React.CSSProperties}>
         <ComposeStudio
           image={composeState.img}
           /* 影片不給梯形（見 ComposeStudio 的 hideKeystone），其餘完全一樣 */
           hideKeystone={!!composeState.vid}
+          footerHeight={71}
+          stageInset={16}
+          stageLimit={{width:previewW*pagesScale,height:previewH*pagesScale}}
+          alignCenter={{x:innerWidth/2,y:(containerRef.current?.getBoundingClientRect().top??56)+8+crossTargetTop+previewH*pagesScale/2}}
           geo={composeState.geo}
           onChange={g => setComposeState(st => (st ? { ...st, geo: g } : st))}
           onCancel={() => setComposeState(null)}
           onApply={applyComposeToLayer}
         />
+        </div>
       )}
 
       {exportState === 'success' && finalImages.length > 0 && (
@@ -12742,6 +13033,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         className="hidden"
       />
 
+      <input type="file" data-document-picker="" data-allow-alpha="" ref={documentInputRef} multiple accept={MEDIA_ACCEPT} onChange={e=>handleFileChange(e,true)} className="hidden" />
+
       {/* 主要工作區版面 */}
       {/* 整個工作區的空白（含頁面上下的黑底）都能用來取消選取：
           佈局放大時幾乎蓋滿整頁，只靠頁面內的細長空白很難點到 */}
@@ -12810,7 +13103,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                只會迫使 React 重算所有向量畫布；圖片本身沒變，文字／符號／
                圖形卻被重新配置 backing store，視覺上就會抖動甚至偏一格。
                手勢結束後再由既有收尾決定頁面即可。 */
-            if (canvasZoomRef.current || kAnimRef.current) return;
+            if (canvasZoomRef.current || kAnimRef.current || crossScrollFrame.current || dragIdxRef.current!==null) return;
             if (!containerRef.current || pages.length <= 1) return;
             const scrollLeft = e.currentTarget.scrollLeft;
             const initialLeftOffset = stripOffset(containerSize.width, pagesScale);
@@ -12831,7 +13124,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           }}
           /* iOS WebKit 會先把 touchstart 送給格子／文字等子層。改在 capture 階段
              先決定手勢歸屬，子層仍可處理單指長按，但再也不能搶走雙指縮放。 */
-          onTouchStartCapture={activeTab === 'motion' ? undefined : handleWorkspaceTouchStart}
+          onTouchStartCapture={activeTab === 'motion' ? () => {crossSheetIdleAnchorRef.current=null;} : handleWorkspaceTouchStart}
           onTouchMoveCapture={activeTab === 'motion' ? undefined : handleWorkspaceTouchMove}
           onTouchEndCapture={activeTab === 'motion' ? undefined : handleWorkspaceTouchEnd}
           onTouchCancelCapture={activeTab === 'motion' ? undefined : handleWorkspaceTouchEnd}
@@ -13688,7 +13981,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                         按鈕仍然是正的（只有選取框跟角球跟著轉）。 */}
                                     <div
                                       className="absolute left-1/2 top-1/2 flex items-center gap-0.5 bg-white rounded-full p-0.5 pointer-events-auto z-[60]"
-                                      data-layout-pill={layout.id}
+                                      data-layout-pill={layout.id} data-cross-context-pill=""
                                       style={(() => {
                                         // 用「現在真正的」尺寸算（縮放手勢中 lw／lh 是手勢開始時的尺寸，藥丸會停在原地）
                                         return {
@@ -14347,7 +14640,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                           style={{ left: b.x, top: b.y, width: b.w, height: b.h, zIndex: 500001, borderWidth: 'var(--layout-grid-stroke, 1px)',
                             boxShadow: '0 1px 3px rgba(0,0,0,.42)' }}>
                           <div
-                            className="absolute left-1/2 top-full mt-2 -translate-x-1/2 h-9 px-1 rounded-full bg-white text-black flex items-center pointer-events-auto"
+                            data-cross-context-pill="" className="absolute left-1/2 top-full mt-2 -translate-x-1/2 h-9 px-1 rounded-full bg-white text-black flex items-center pointer-events-auto"
                             style={{ boxShadow: `0 ${3 / Math.max(0.0001, kRef.current)}px ${10 / Math.max(0.0001, kRef.current)}px rgba(0,0,0,0.22)` }}
                           >
                             <button className="w-8 h-8 rounded-full flex items-center justify-center" title="下移一層"
@@ -14400,9 +14693,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                     data-classic-add-page="1"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setAddedPagesCount(prev => prev + 1);
+                      crossPageAction(pages.length-1,'right');
                     }}
-                    className="flex-shrink-0 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 border border-white/25 flex items-center justify-center text-white ml-3 cursor-pointer shadow-lg"
+                    className="cross-page-plus flex-shrink-0 w-10 h-10 ml-3 cursor-pointer" data-cross-native-page="plus"
                     title="新增一頁"
                   >
                     <Plus size={20} />
@@ -14421,18 +14714,57 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           })()}
         </div>
 
+      </div>
+
+      {/* 底部分頁控制區 */}
+      {/* 高度所有分頁都一樣：切到圖片編輯時畫布不會突然變小。
+          下限是編輯那組操作欄的實際高度（分頁列＋80＋96＋71），
+          螢幕夠高就用 36dvh − 6px（分類列改成純文字、高度 44＋26，比舊的圖示列矮 6px）。 */}
+      <div className="cross-footer-slot shrink-0" style={{height:crossClosing?crossIdleHeight:crossHeight}} aria-hidden="true"/>
+      <div data-cross-dock-layer data-cross-dock-return={crossClosing?'true':undefined} className={`cross-dock-layer cross-compact ${crossHasSelection?'cross-has-selection':''} ${crossPanel==='none'||crossClosing?'cross-dock-shown':'cross-dock-hidden'}`}
+        aria-hidden={crossPanel!=='none'} inert={crossPanel!=='none'} style={{height:crossIdleHeight,visibility:igPreview?'hidden':undefined}}>
+        {crossHasSelection ? (
+          <div className="cross-selected-dock">
+            <div className="cross-selected-scroll">
+              {crossPhoto ? <>
+                <button aria-label="濾鏡" onClick={()=>crossEditPhoto('filter')}><Sparkles/></button>
+                <button aria-label="調節" onClick={()=>crossEditPhoto('tune')}><SlidersHorizontal/></button>
+                <button aria-label="特效" onClick={()=>crossEditPhoto('effect')}><Asterisk/></button>
+                <button aria-label="造型" onClick={()=>crossEditPhoto('shape')}><Shapes/></button>
+                <button aria-label="構圖" onClick={()=>{crossEditPhoto('filter');const id=crossSelected?.id??(selectedLayoutId&&selectedIndex!==null?activePage.layouts.find(l=>l.id===selectedLayoutId)?.images[selectedIndex]?.id:undefined);if(id)openComposeFor(id);}}><Crop/></button>
+              </> : crossSelected?.text!==undefined&&!crossSelected.sym ? <>
+                <button aria-label="編輯" onClick={()=>{crossClose();setInlineEditId(crossSelected.id);}}><Type/></button>
+                <button aria-label="格式" onClick={()=>crossEditText('font')}><Type/></button>
+                <button aria-label="對齊" onClick={()=>crossEditText('layout')}><AlignCenter/></button>
+              </> : <button aria-label="樣式" onClick={()=>crossOpen('adjust')}><Palette/></button>}
+              {crossSelected && <button aria-label="位置" onClick={()=>{setCrossPositionAdvanced(false);haptic('tick');setCrossPanel('position');}}><Move/></button>}
+            </div>
+            <button className="cross-circle cross-context-close" aria-label="取消選取" onClick={crossDeselect}><X size={22}/></button>
+          </div>
+        ) : (
+          <div className={`cross-idle-dock ${crossNativeDock ? 'cross-native-hidden' : ''}`}>
+            <div data-cross-ui="dock-main" className="cross-capsule cross-main-dock">
+              <button data-cross-ui="media" aria-label="媒體" onClick={crossOpenMedia}><ImageIcon/></button>
+              <button data-cross-ui="layout" aria-label="新增佈局" onClick={()=>crossOpen('layout')}><LayoutGrid/></button>
+              <button data-cross-ui="text" aria-label="新增文字" onClick={()=>{setCrossPanel('tools');handleAddTextLayer();}}><Type/></button>
+              <button data-cross-ui="materials" aria-label="元素" onClick={()=>crossOpen('add','shape')}><Blocks/></button>
+              <button data-cross-ui="background" aria-label="顏色" onClick={()=>crossOpen('color')}><Palette/></button>
+              <button data-cross-ui="motion" aria-label="動畫" onClick={()=>crossOpen('motion')}><Film/></button>
+              <button data-cross-ui="ratio" aria-label="比例" onClick={()=>crossOpen('ratio')}><Crop/></button>
+            </div>
+          </div>
+        )}
+      </div>
+      <footer
+        className={`cross-footer flex flex-col z-[50] no-select shrink-0 ${crossPanel==='none'||crossPageMode?'cross-compact':'cross-expanded'}  ${crossHasSelection&&crossPanel==='none'?'cross-has-selection':''} ${crossClosing?'cross-closing':''}`}
+        data-classic-controller data-cross-panel={crossPanel} data-cross-tab={activeTab} data-cross-sub={addSub} onAnimationEnd={e=>{if(e.target===e.currentTarget&&crossClosing&&e.animationName==='cross-v14-exit')crossClose();}} data-cross-photo-panel={crossPhotoPanel?'true':undefined} data-cross-full-scroll={crossFullScroll?'true':undefined} data-cross-sheet-settled={crossSheetSettled&&!crossClosing?'true':undefined} data-cross-text-panel={textEditMode&&crossFullScroll?'true':undefined} data-cross-motion-panel={activeTab==='motion'&&crossPanel==='tools'?'true':undefined}
+        style={{ height:crossHeight,minHeight:crossHeight,maxHeight:crossHeight, visibility: igPreview ? 'hidden' : undefined }}
+      >
         {/* 與創意拼圖同款播放列：從工具列下方滑入，預覽同時平順縮小讓位。 */}
-        {motionBarMounted && (
+        {crossPanel==='tools' && activeTab==='motion' && (
           <div
-            ref={motionBarRef}
             data-classic-motion-time={motionTime.toFixed(3)}
-            className="absolute left-3 right-3 bottom-3 z-40 flex items-center gap-2 rounded-2xl bg-black/55 backdrop-blur-md border border-white/10 px-3 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.5)]"
-            style={{
-              opacity: motionBarIn ? 1 : 0,
-              transform: motionBarIn ? 'translateY(0)' : 'translateY(130px)',
-              transition: 'transform 420ms cubic-bezier(0.22, 0.61, 0.36, 1), opacity 420ms cubic-bezier(0.22, 0.61, 0.36, 1)',
-              pointerEvents: motionBarIn ? 'auto' : 'none',
-            }}
+            className="cross-motion-bar flex items-center gap-2 rounded-2xl bg-[#101010] border border-white/10 px-3 py-2"
             onPointerDown={e => e.stopPropagation()}
           >
             <button
@@ -14472,21 +14804,56 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
             </div>
           </div>
         )}
-      </div>
-
-      {/* 底部分頁控制區 */}
-      {/* 高度所有分頁都一樣：切到圖片編輯時畫布不會突然變小。
-          下限是編輯那組操作欄的實際高度（分頁列＋80＋96＋71），
-          螢幕夠高就用 36dvh − 6px（分類列改成純文字、高度 44＋26，比舊的圖示列矮 6px）。 */}
-      <footer
-        className="bg-[#0a0a0a] border-t border-[#1a1a1a] flex flex-col z-[50] no-select shrink-0 transition-transform duration-300 ease-out"
-        data-classic-controller
-        style={{ height: 'max(calc(36dvh - 6px), 304px)', visibility: igPreview ? 'hidden' : undefined }}
-      >
-        <div className="flex-1 flex flex-col h-full overflow-hidden">
+        {crossPageMode && <div className="cross-page-stepper-row"><button className="cross-circle" aria-label="結束頁面排序" onClick={crossDismiss}><X size={24}/></button><div className="cross-capsule cross-page-stepper">
+          <button disabled={pages.length<=1} aria-label="減少一頁" onClick={()=>crossRemovePage(pages.length-1)}><Minus size={21}/></button><span>{pages.length}</span><button disabled={pages.length>=25} aria-label="新增一頁" onClick={()=>crossPageAction(pages.length-1,'right')}><Plus size={21}/></button>
+        </div><div style={{width:44}}/></div>}
+        {crossPanel !== 'none' && !crossPageMode && <div key={crossPanel+activeTab} className="cross-sheet-head">
+          {activeTab==='add' && addSub!=='root' ? <div className="cross-material-tabs cross-native-segment" data-cross-segment="material"><button data-cross-segment-id="material:shape" aria-pressed={addSub==='shape'} onClick={()=>setAddSub('shape')}>貼圖</button><button data-cross-segment-id="material:symbol" aria-pressed={addSub==='symbol'} onClick={()=>setAddSub('symbol')}>符號</button></div> : <strong>{crossSectionTitle}</strong>}
+          <button className="cross-circle cross-sheet-close" aria-label="關閉面板" onClick={crossDismiss}><X size={22}/></button>
+        </div>}
+        {crossPanel!=='none'&&!crossPageMode&&<div className="cross-header-edge-blur" aria-hidden="true"><i/><i/><i/><i/></div>}
+        {crossPanel === 'media' && <div className="cross-media-scroll"><div className="cross-media-cards">
+          <button onClick={()=>{fileInputRef.current?.click();crossClose();}}><ImageIcon/><span>圖片</span></button>
+          <button onClick={()=>{vidInputRef.current?.click();crossClose();}}><Film/><span>影片</span></button>
+          <button onClick={openCrossDocuments}><FileImage/><span>檔案</span></button>
+        </div></div>}
+        {crossPanel === 'layers' && <div className="cross-layer-list">
+          {[...layerStack].reverse().map(entry => {
+            const f = entry.kind==='float' ? floatingImages.find(x=>x.id===entry.id) : undefined;
+            const label = f ? (f.sym ? '符號' : f.text!==undefined ? f.text || '文字' : f.shape ? '貼圖' : f.isVideo ? '影片' : '圖片') : '佈局';
+            return <div key={entry.kind+entry.id} className="cross-layer-row">
+              <button className="cross-layer-select" onClick={()=>crossChooseLayer(entry.kind,entry.id)}>
+                {f?.src && !f.isVideo ? <img src={f.src} alt="" /> : <Layers size={19}/>}
+                <span>{label}</span>
+              </button>
+              <button aria-label="向前一層" disabled={stackPos(entry.kind,entry.id)>=layerStack.length-1} onClick={()=>{moveInStack(entry.kind,entry.id,1);haptic('tick');}}><ArrowUp size={18}/></button>
+              <button aria-label="向後一層" disabled={stackPos(entry.kind,entry.id)<=0} onClick={()=>{moveInStack(entry.kind,entry.id,-1);haptic('tick');}}><ArrowDown size={18}/></button>
+            </div>;
+          })}
+          {layerStack.length===0 && <p className="cross-empty">尚未加入圖層</p>}
+        </div>}
+        {crossPanel === 'position' && crossSelected && <div className="cross-position">
+          <div className="cross-segment"><button aria-pressed={!crossPositionAdvanced} onClick={()=>setCrossPositionAdvanced(false)}>位置</button><button aria-pressed={crossPositionAdvanced} onClick={()=>setCrossPositionAdvanced(true)}>進階</button></div>
+          {crossPositionAdvanced ? <div className="cross-position-fields">
+            {([['x','X',''],['y','Y',''],['rotation','旋轉','°'],['scale','縮放','×']] as const).map(([key,label,unit])=><label key={key}>{label}<div><input type="number" key={crossSelected.id+'-'+key+'-'+crossSelected[key]} defaultValue={Math.round((crossSelected[key]??1)*100)/100} onBlur={e=>crossApplyPosition(key,e.currentTarget.value)} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();}}/><span>{unit}</span></div></label>)}
+          </div>:<>
+          <p>排列</p><div className="cross-position-row">
+            <button disabled={stackPos('float',crossSelected.id)>=layerStack.length-1} onClick={()=>moveInStack('float',crossSelected.id,1)}><ArrowUp size={24}/>向前</button>
+            <button disabled={stackPos('float',crossSelected.id)<=0} onClick={()=>moveInStack('float',crossSelected.id,-1)}><ArrowDown size={24}/>向後</button>
+          </div><p>微調</p><div className="cross-position-row">
+            {([[-1,0,'左',ArrowLeft],[1,0,'右',ArrowRight],[0,-1,'上',ArrowUp],[0,1,'下',ArrowDown]] as const).map(([dx,dy,label,G])=><button key={label} onClick={()=>{patchTextLayer(crossSelected.id,{x:crossSelected.x+dx,y:crossSelected.y+dy});haptic('tick');}}><G/>{label}</button>)}
+          </div>
+          <p>對齊</p><div className="cross-position-row">
+            {([[0,'左',AlignLeft],[.5,'居中',AlignCenter],[1,'右',AlignRight]] as const).map(([v,label,G])=><button key={label} onClick={()=>crossAlign('x',v)}><G/>{label}</button>)}
+          </div><div className="cross-position-row">
+            {([[0,'上',AlignStartVertical],[.5,'居中',AlignCenterVertical],[1,'下',AlignEndVertical]] as const).map(([v,label,G])=><button key={label} onClick={()=>crossAlign('y',v)}><G/>{label}</button>)}
+          </div>
+          </>}
+        </div>}
+        {crossPanel === 'tools' && !crossPageMode && <div className="cross-tool-shell flex-1 flex flex-col min-h-0 overflow-hidden">
           {/* 分頁列表 */}
           {/* 六個分類：一開始只看得到前五個，左右滑才看到動畫頁。點第五、六個自動捲到最右，點第一、二個捲到最左 */}
-          <div ref={mainToolsRef} className="flex px-4 pt-1 border-b border-[#1a1a1a] shrink-0 overflow-x-auto overflow-y-hidden no-scrollbar overscroll-x-contain" style={{ touchAction: 'pan-x' }} data-main-tools>
+          <div ref={mainToolsRef} className="hidden px-4 pt-1 border-b border-[#1a1a1a] shrink-0 overflow-x-auto overflow-y-hidden no-scrollbar overscroll-x-contain" style={{ touchAction: 'pan-x' }} data-main-tools>
             {['ratio', 'pages', 'add', 'adjust', 'color', 'motion'].map((id, tabIndex) => {
               let iconEl = null;
               let titleText = '';
@@ -14516,6 +14883,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                 <button 
                   key={id} 
                   onClick={() => {
+                    setCrossPanel('tools');
                     if (id !== activeTab) stopPreviewForModeChange();
                     // 進動畫頁：先把背景暖機（著色器編譯）往後推，進場動畫播完再說
                     if (id === 'motion') deferHeavyWork(1500);
@@ -14549,7 +14917,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           </div>
 
           {/* 分頁內容 */}
-          <div style={imageEditMode || textEditMode ? undefined : { '--pt': '16px', '--pb': '16px' } as React.CSSProperties} className={`flex-1 min-h-0 no-scrollbar ${imageEditMode ? '' : textEditMode ? 'px-4 py-0' : 'p-4 pb-4'} ${['ratio', 'color', 'layout', 'adjust', 'pages'].includes(activeTab) ? 'overflow-hidden' : 'overflow-y-auto overflow-x-hidden'}`}>
+          <div ref={crossToolBodyRef} style={imageEditMode || textEditMode ? undefined : { '--pt': '16px', '--pb': '16px' } as React.CSSProperties} className={`cross-tool-body flex-1 min-h-0 no-scrollbar ${imageEditMode ? '' : textEditMode ? 'px-4 py-0' : 'p-4 pb-4'} ${['ratio', 'color', 'layout', 'adjust', 'pages'].includes(activeTab) ? 'overflow-hidden' : 'overflow-y-auto overflow-x-hidden'}`}>
 
             {activeTab === 'motion' && (() => {
               // 佈局當成一張圖片：同一套面板，寫回去的時候導到佈局上
@@ -14781,22 +15149,12 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                   <TextEditorPanel
                     key={`text-editor-${layer.id}-${objectEditorRevision}`}
                     layer={layer}
-                    symbol={!!layer.sym}
+                    symbol={!!layer.sym} initialTab={crossTextStart} crosspageFixedFontTabs
                     onChange={patch => patchTextLayer(layer.id, withGlowInit(layer, patch))}
                     onTuningChange={active => handleVectorTuning(layer.id, active)}
                   />
                 );
-                // 一般文字：編輯頁從下面冒出來（打字中先收起來，不擋鍵盤）；符號照舊放在原本的面板
-                if (layer.sym) return panel;
-                if (inlineEditId === layer.id) return null;
-                if (!textSheetId) return (
-                  <div className="h-full flex items-center justify-center pb-6">
-                    <button onClick={() => setTextSheetId(layer.id)}
-                      className="h-10 px-6 rounded-full border border-white/20 text-[13px] font-bold tracking-wider text-white active:scale-95 transition-transform">編輯文字</button>
-                  </div>
-                );
-                // 同一個面板（key 固定）：編輯頁開著時換選另一段文字，只是換編輯對象，不會重新滑入
-                return <TextEditSheet key="text-sheet" onDone={() => { setTextSheetId(null); setSelectedFloatingId(null); }}>{panel}</TextEditSheet>;
+                return panel;
               }
 
               // 選到圖形：顏色／粗細／虛線
@@ -14876,7 +15234,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
             {activeTab === 'add' && (
               <div className="max-w-md mx-auto space-y-4 animate-in fade-in duration-300">
                 {addSub === 'symbol' ? (
-                  <SymbolPicker
+                  <SymbolPicker hideBack hideHeader
                         onBack={() => setAddSub('root')}
                         onPrepare={(symbol) => { prepareAddSymbolLayer(symbol); }}
                         onPick={handleAddSymbolLayer}
@@ -14894,66 +15252,14 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                      <button> 被留下來直接變成這一頁的按鈕，而按鈕上掛著
                      transition-all，就從「返回鍵那個大小」一路補間到正常大小。
                      那就是返回時看到的抖動。給了 key 就是整片換掉，不會補間。 */
-                  <div key="add-root" className="flex flex-col gap-1.5 mt-6">
-                  <div className="flex justify-center gap-1.5">
-                  <button
-                    onClick={() => {
-                      setActiveTab('layout');
-                    }}
-                    className="flex flex-col items-center justify-center py-4 px-1 bg-white/[0.012] border border-white/10 hover:border-white/30 hover:bg-white/10 rounded-2xl transition-all gap-2 active:scale-95 flex-1 max-w-[130px]"
-                  >
-                    <Icon name="grid_view" className="text-[24px] text-white/80" />
-                    <span className="text-[11px] font-bold tracking-widest text-white/90 whitespace-nowrap">新增佈局</span>
-                  </button>
-                  <button
-                    onClick={() => fileInputRef.current?.click()}
-                    className="flex flex-col items-center justify-center py-4 px-1 bg-white/[0.012] border border-white/10 hover:border-white/30 hover:bg-white/10 rounded-2xl transition-all gap-2 active:scale-95 flex-1 max-w-[130px]"
-                  >
-                    <Icon name="add_photo_alternate" className="text-[24px] text-white/80" />
-                    <span className="text-[11px] font-bold tracking-widest text-white/90 whitespace-nowrap">匯入圖片</span>
-                  </button>
-                  {/* 影片：圖示用 lucide 的 Film，跟創意拼圖那顆同一個 */}
-                  <button
-                    onClick={() => vidInputRef.current?.click()}
-                    className="flex flex-col items-center justify-center py-4 px-1 bg-white/[0.012] border border-white/10 hover:border-white/30 hover:bg-white/10 rounded-2xl transition-all gap-2 active:scale-95 flex-1 max-w-[130px]"
-                  >
-                    <Film size={24} strokeWidth={1.5} className="text-white opacity-80" />
-                    <span className="text-[11px] font-bold tracking-widest text-white/90 whitespace-nowrap">匯入影片</span>
-                  </button>
-                  </div>
-                  <div className="flex justify-center gap-1.5">
-                  <button
-                    onClick={() => handleAddTextLayer()}
-                    className="flex flex-col items-center justify-center py-4 px-1 bg-white/[0.012] border border-white/10 hover:border-white/30 hover:bg-white/10 rounded-2xl transition-all gap-2 active:scale-95 flex-1 max-w-[130px]"
-                  >
-                    {/* 跟文字編輯面板裡「字體」那一顆同一個圖示。
-                        線寬調細對齊旁邊兩顆 Material 圖標；透明度改成掛在整個
-                        圖示上（opacity-80）而不是筆畫顏色上（text-white/80）——
-                        半透明的筆畫在交疊處會疊出更亮的一塊，看起來就是發白。 */}
-                    <Type size={24} strokeWidth={1.5} className="text-white opacity-80" />
-                    <span className="text-[11px] font-bold tracking-widest text-white/90 whitespace-nowrap">新增文字</span>
-                  </button>
-                  {/* 新增符號：內容之後再補，先把位置與外觀定下來 */}
-                  <button
-                    onClick={() => setAddSub('symbol')}
-                    className="flex flex-col items-center justify-center py-4 px-1 bg-white/[0.012] border border-white/10 hover:border-white/30 hover:bg-white/10 rounded-2xl transition-all gap-2 active:scale-95 flex-1 max-w-[130px]"
-                  >
-                    {/* 圖示不能用 Material 的 emoji_symbols：專案裡那份是**子集**，
-                        只打包了真的有用到的 73 顆，emoji_symbols 不在裡面 ——
-                        用了會直接把「emoji_symbols」這串英文字印在按鈕上、
-                        還會撐爆格子蓋到隔壁兩顆。改用跟旁邊「新增文字」「新增圖形」
-                        同一套的 lucide 線條圖示。 */}
-                    <span className="text-white opacity-80 h-6 flex items-center" data-add-symbol-icon="vortex" style={{transform:'translateX(-1.125px)'}}><VortexIcon size={18} /></span>
-                    <span className="text-[11px] font-bold tracking-widest text-white/90 whitespace-nowrap">新增符號</span>
-                  </button>
-                  <button
-                    onClick={() => setAddSub('shape')}
-                    className="flex flex-col items-center justify-center py-4 px-1 bg-white/[0.012] border border-white/10 hover:border-white/30 hover:bg-white/10 rounded-2xl transition-all gap-2 active:scale-95 flex-1 max-w-[130px]"
-                  >
-                    <Blocks size={24} strokeWidth={1.5} className="text-white opacity-80 translate-x-px" />
-                    <span className="text-[11px] font-bold tracking-widest text-white/90 whitespace-nowrap">新增貼圖</span>
-                  </button>
-                  </div>
+                  <div key="add-root" className="cross-add-root">
+                    {([
+                      ['媒體',ImageIcon,()=>{setCrossPanel('media');}],
+                      ['文字',Type,()=>{setCrossTextStart('font');handleAddTextLayer();}],
+                      ['符號',Sticker,()=>setAddSub('symbol')],
+                      ['貼圖',Shapes,()=>setAddSub('shape')],
+                      ['佈局',LayoutGrid,()=>setActiveTab('layout')],
+                    ] as const).map(([label,G,action])=><button key={label} aria-label={'新增'+label} onClick={action}><div><G/></div><span>{label}</span></button>)}
                   </div>
                 ) : (
                   /* 點進「新增圖形」才看得到的圖案清單。
@@ -14961,18 +15267,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                      不會跳去編輯頁，所以可以連著加好幾個。
                      （key 的理由見上面那一頁） */
                   <div key="add-shape" className="pt-1">
-                    <div className="flex items-center gap-2 mb-3">
-                      {/* 跟登入／帳號頁那顆同款：只有一個箭頭，沒有底下的圓 */}
-                      <button
-                        onClick={() => setAddSub('root')}
-                        aria-label="返回"
-                        title="返回"
-                        className="shrink-0 w-9 h-9 -ml-2 flex items-center justify-center text-white/60 hover:text-white active:scale-90 transition-[color,transform]"
-                      >
-                        <Icon name="arrow_back" className="text-[20px]" />
-                      </button>
-                      <span className="text-[10px] font-bold text-[#888] uppercase tracking-widest">新增貼圖</span>
-                    </div>
                     {(shapePickRef.current = handleAddShapeLayer, null)}
                     <GridShapePicker onPick={onGridShapePick} />
                   </div>
@@ -15141,10 +15435,10 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
 
             {activeTab === 'ratio' && (
               <div data-page-ratio-panel="1" className="w-full min-w-0 mx-auto space-y-1.5 animate-in fade-in duration-300">
-                <div className="grid grid-cols-5 gap-1.5">
+                <div className="cross-ratio-segment cross-native-segment" data-cross-segment="ratio">
                   {RATIOS.map((item) => (
                     <button
-                      key={item.id}
+                      key={item.id} data-cross-segment-id={'ratio:'+item.id} aria-pressed={selectedRatio===item.id}
                       onClick={() => changePageShape(item.id)}
                       className={`p-1 py-3 rounded-xl border text-center transition-all flex items-center justify-center ${
                         selectedRatio === item.id
@@ -15166,9 +15460,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                   ))}
                 </div>
 
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="cross-ratio-segment cross-native-segment" data-cross-segment="orientation">
                   <button
-                    onClick={() => changePageShape(selectedRatio, false)}
+                    data-cross-segment-id="orientation:portrait" aria-pressed={!isLandscape} onClick={() => changePageShape(selectedRatio, false)}
                     className={`py-2.5 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-2 ${
                       !isLandscape
                         ? 'bg-white border-white text-black font-extrabold shadow-[0_4px_16px_rgba(255,255,255,0.15)]'
@@ -15179,7 +15473,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                     <span>直式</span>
                   </button>
                   <button
-                    onClick={() => changePageShape(selectedRatio, true)}
+                    data-cross-segment-id="orientation:landscape" aria-pressed={isLandscape} onClick={() => changePageShape(selectedRatio, true)}
                     className={`py-2.5 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-2 ${
                       isLandscape
                         ? 'bg-white border-white text-black font-extrabold shadow-[0_4px_16px_rgba(255,255,255,0.15)]'
@@ -15245,7 +15539,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
 
             {activeTab === 'color' && colorSub === 'bg' && (
               /* 工具欄維持共用高度；套用紋理才讓此頁捲動，不縮小預覽。 */
-              <div ref={colorTabRef} data-classic-background-panel data-texture-active={patternType !== 'none'} className={`max-w-md mx-auto animate-in fade-in duration-300 no-scrollbar ${patternType !== 'none' ? 'edge-scroll overflow-y-auto overflow-x-hidden overscroll-contain' : 'h-full overflow-hidden'}`}>
+              <div ref={colorTabRef} data-classic-background-panel data-texture-active={patternType !== 'none'} className={`max-w-md mx-auto animate-in fade-in duration-300 no-scrollbar ${'h-full edge-scroll overflow-y-auto overflow-x-hidden overscroll-contain'}`}>
                 {/* 外面包一層高度 auto 的盒子：ColorPickerEmbedded 的根是 h-full，
                      直接放在這個「有固定高度」的捲動格裡會整個撐滿，把下面的紋理
                      推到很遠。包一層之後 100% 會解析成 auto，它就只佔自己需要的高度。 */}
@@ -15336,11 +15630,12 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
 
 
           </div>
-        </div>
+        </div>}
       </footer>
 
       {/* 頁面順序模式：每一頁正下方的握把與刪除鍵（貼在畫面上，不受畫布裁切影響） */}
-      {pagesMode && pages.map((pg, ctlIdx) => {
+      <div data-cross-page-control-layer className={`cross-page-control-layer ${crossPageButtonsVisible?'cross-page-controls-in':'cross-page-controls-out'}`}>
+      {pages.map((pg, ctlIdx) => {
         const dragging = pageDragIdx === ctlIdx;
         const ctl = { id: pg.id, idx: ctlIdx };
         // 拖曳的位移走 React、跟頁面內容同一次 render 寫出來：
@@ -15375,30 +15670,26 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                 transition: pagesMode ? 'none' : undefined,
               }}
             >
-            <div
-              title="拖曳調整順序"
-              data-page-id={ctl.id}
+            {pages.length>1 && <button
+              title="拖曳調整順序" aria-label={`拖曳第 ${ctl.idx+1} 頁`}
+              data-page-id={ctl.id} data-cross-active-grip={dragging?"true":"false"} data-cross-native-page={`drag:${ctl.id}`}
               onPointerDown={(e) => handlePageDragStart(e, ctl.idx)}
-              className={`w-9 h-[22px] rounded-full flex flex-col items-center justify-center gap-[3px] touch-none cursor-grab active:cursor-grabbing transition-colors shadow-lg ${
+              className={`w-8 h-8 rounded-full flex flex-col items-center justify-center gap-[3px] touch-none cursor-grab active:cursor-grabbing transition-colors shadow-lg ${
                 dragging ? 'bg-white' : 'bg-white/15 hover:bg-white/25'
               }`}
             >
               <span className={`block w-4 h-[1.5px] rounded-full ${dragging ? 'bg-black' : 'bg-white/80'}`} />
               <span className={`block w-4 h-[1.5px] rounded-full ${dragging ? 'bg-black' : 'bg-white/80'}`} />
-            </div>
-            <button
-              onClick={(e) => { e.stopPropagation(); handleDeletePage(ctl.idx); }}
-              disabled={pages.length <= 1}
-              title={`刪除第 ${ctl.idx + 1} 頁`}
-              className="w-[22px] h-[22px] rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-all active:scale-90 disabled:opacity-25 shadow-lg"
-            >
-              <Trash2 size={11} />
+            </button>}
+            <button onClick={e=>crossOpenPageMenu(e,ctl.idx)} title={`第 ${ctl.idx+1} 頁更多`} aria-label={`第 ${ctl.idx+1} 頁更多`} data-cross-native-page={ctl.id} className="cross-page-menu"><MoreHorizontal size={19}/>
             </button>
             </div>
           </div>
         );
       })}
+      </div>
 
+      {crossPageFallback && <><div className="fixed inset-0 z-[70]" onClick={()=>setCrossPageFallback(null)}/><div className="cross-page-fallback fixed z-[71]" style={{left:crossPageFallback.x,top:crossPageFallback.y}}>{crossPageActions(crossPageFallback.idx).map(a=><button key={a.id} disabled={a.enabled===false} className={a.destructive?'text-red-400':''} onClick={()=>crossPageAction(crossPageFallback.idx,a.id)}>{a.title}</button>)}</div></>}
       {/* IG 貼文預覽：照著 IG 動態上的版位做一次（滿版、不圓角），看發出去長怎樣 */}
       {/* IG 貼文預覽：整組抽到 components/IgPreview.tsx，兩個拼圖工具共用同一份 */}
       {igPreview && (

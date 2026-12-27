@@ -185,8 +185,59 @@ enum ABAIGlass {
     }
 
     static func image(_ symbol: String, pointSize: CGFloat = 19, weight: UIImage.SymbolWeight = .regular) -> UIImage? {
+        // Exact ABAI Lucide glyphs, exported from the existing components.
+        if symbol.hasPrefix("abai.dock.") {
+            return UIImage(named: "CrosspageDock-" + String(symbol.dropFirst("abai.dock.".count)))?.withRenderingMode(.alwaysTemplate)
+        }
+        // Outlined peeled sticker, with a consistent visual size across iOS locales.
+        if symbol == "abai.cross.sticker" {
+            let d = pointSize + 3
+            return UIGraphicsImageRenderer(size: CGSize(width:d,height:d)).image { ctx in
+                let c = ctx.cgContext
+                c.scaleBy(x:d/24,y:d/24)
+                c.setStrokeColor(UIColor.white.cgColor)
+                c.setLineWidth(1.7); c.setLineCap(.round); c.setLineJoin(.round)
+                c.move(to:CGPoint(x:21,y:12))
+                c.addCurve(to:CGPoint(x:12,y:3),control1:CGPoint(x:21,y:7),control2:CGPoint(x:17,y:3))
+                c.addCurve(to:CGPoint(x:3,y:12),control1:CGPoint(x:7,y:3),control2:CGPoint(x:3,y:7))
+                c.addCurve(to:CGPoint(x:12,y:21),control1:CGPoint(x:3,y:17),control2:CGPoint(x:7,y:21))
+                c.addLine(to:CGPoint(x:21,y:12))
+                c.move(to:CGPoint(x:12,y:21))
+                c.addQuadCurve(to:CGPoint(x:21,y:12),control:CGPoint(x:12,y:12))
+                c.strokePath()
+            }.withRenderingMode(.alwaysTemplate)
+        }
+        // Literal T, independent of SF Symbols localization.
+        if symbol == "abai.cross.text" {
+            let d = pointSize + 4
+            return UIGraphicsImageRenderer(size: CGSize(width: d,height: d)).image { ctx in
+                let c = ctx.cgContext
+                c.setStrokeColor(UIColor.white.cgColor)
+                c.setLineWidth(d * 0.083)
+                c.setLineCap(.round)
+                c.move(to: CGPoint(x:d*0.18,y:d*0.18)); c.addLine(to: CGPoint(x:d*0.82,y:d*0.18))
+                c.move(to: CGPoint(x:d*0.50,y:d*0.18)); c.addLine(to: CGPoint(x:d*0.50,y:d*0.82))
+                c.move(to: CGPoint(x:d*0.38,y:d*0.82)); c.addLine(to: CGPoint(x:d*0.62,y:d*0.82))
+                c.strokePath()
+            }.withRenderingMode(.alwaysTemplate)
+        }
         /* 水平線：一把簡單的尺（系統的 ruler 刻度太密），線條粗細跟其他圖示一樣 */
         if symbol == "abai.level" { return rulerIcon(size: pointSize + 3) }
+        if symbol == "abai.pagegrip" {
+            // Two horizontal, rounded lines only: do not use a generic reorder SF symbol.
+            let side = pointSize
+            return UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { ctx in
+                let c = ctx.cgContext
+                c.setStrokeColor(UIColor.white.cgColor)
+                c.setLineWidth(1.7)
+                c.setLineCap(.round)
+                for y in [side * 0.36, side * 0.64] {
+                    c.move(to: CGPoint(x: side * 0.15, y: y))
+                    c.addLine(to: CGPoint(x: side * 0.85, y: y))
+                }
+                c.strokePath()
+            }.withRenderingMode(.alwaysTemplate)
+        }
         if symbol == "abai.film" {
             /* 一格底片（直的）：左右兩條齒孔帶、每邊三個齒孔，中間是畫面。
                比 SF Symbol 大一點、線條留空隙，跟旁邊的編輯、愛心看起來一樣重 */
@@ -248,9 +299,25 @@ enum ABAIGlass {
     }
 }
 
+private final class ABAIPageGripHold: UILongPressGestureRecognizer {
+    var pageControlID = ""
+    var groupID = ""
+}
 /// 只有點在按鈕（子視圖）上才接，其他地方的點擊照樣交給底下的網頁
 final class ABAIPassthroughView: UIView {
+    private var viewportClip: CGRect?
+    private let viewportMask = CAShapeLayer()
+    func setViewportClip(_ clip: CGRect) {
+        guard viewportClip != clip else { return }
+        viewportClip=clip
+        CATransaction.begin();CATransaction.setDisableActions(true)
+        viewportMask.frame=bounds
+        viewportMask.path=UIBezierPath(rect:clip).cgPath
+        layer.mask=viewportMask
+        CATransaction.commit()
+    }
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if let clip=viewportClip,!clip.contains(point) { return nil }
         let v = super.hitTest(point, with: event)
         return v === self ? nil : v
     }
@@ -644,6 +711,9 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "dialog", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "closeDialog", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "offset", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "reposition", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "crosspagePanel", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "closeCrosspagePanel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sheet", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "closeSheet", returnType: CAPPluginReturnPromise),
     ]
@@ -977,6 +1047,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private var groups: [String: ABAIPassthroughView] = [:]
+    private var crosspageMenuView: ABAICrosspageMenu?
     private var buttons: [String: [String: UIButton]] = [:]
     private let tapFeedback = UIImpactFeedbackGenerator(style: .light)
 
@@ -1189,15 +1260,21 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         let group = call.getString("group") ?? "default"
         let items = (call.getArray("items") ?? []).compactMap { $0 as? [String: Any] }
         let animate = call.getBool("animate") ?? true
+        let clip = call.getObject("clip")
         DispatchQueue.main.async {
             guard let web = self.bridge?.webView, let parent = web.superview else { call.reject("沒有畫面"); return }
             let old = self.groups[group]
             let box = ABAIPassthroughView(frame: web.frame)
             box.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            if let clip,group.hasPrefix("crosspage-page-chrome-v4") {
+                box.setViewportClip(Self.crosspageClipRect(clip))
+            }
             parent.insertSubview(box, aboveSubview: web)
             var map: [String: UIButton] = [:]
             for item in items {
                 let v = (item["kind"] as? String) == "tile" ? self.makeTile(item, group: group, into: &map) : self.makeItem(item, group: group, into: &map)
+                v.isHidden = (item["hidden"] as? Bool) ?? false
+                if group.hasPrefix("crosspage-page-chrome-v4") { v.alpha = CGFloat((item["opacity"] as? NSNumber)?.doubleValue ?? 1) }
                 box.addSubview(v)
             }
             self.groups[group] = box
@@ -1325,6 +1402,152 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func closeDialog(_ call: CAPPluginCall) {
         DispatchQueue.main.async { self.dialogView?.dismiss(nil); self.dialogView = nil; call.resolve() }
     }
+    // Crosspage-only UIKit segmented controls. No child hosting controller,
+    // no changes to WKWebView opacity, parent background, or view hierarchy.
+    private var crosspagePanelToken: String?
+    private var crosspagePanelOverlay: ABAIPassthroughView?
+    private var crosspageSegments: [String: UISegmentedControl] = [:]
+    private var crosspageSegmentOptions: [String: [String]] = [:]
+    private var crosspageSegmentIDs: [String: [String]] = [:]
+
+    private func clearCrosspagePanel(_ token: String? = nil) {
+        if let token, crosspagePanelToken != token { return }
+        crosspagePanelOverlay?.removeFromSuperview()
+        crosspagePanelOverlay=nil
+        crosspageSegments.removeAll()
+        crosspageSegmentOptions.removeAll()
+        crosspageSegmentIDs.removeAll()
+        crosspagePanelToken=nil
+    }
+
+    @objc func crosspagePanel(_ call: CAPPluginCall) {
+        guard let token=call.getString("token"),token.hasPrefix("crosspage-panel-v12-") else {
+            call.reject("Invalid crosspage segment group");return
+        }
+        let rows=(call.getArray("segments") ?? []).compactMap{$0 as? [String:Any]}
+        let interactive=call.getBool("interactive") ?? true
+        DispatchQueue.main.async {
+            guard #available(iOS 26.0,*),let web=self.bridge?.webView,
+                  let hostView=self.bridge?.viewController?.viewIfLoaded,
+                  hostView === web || web.isDescendant(of:hostView) else {
+                call.resolve(["shown":false]);return
+            }
+            if rows.isEmpty {
+                self.clearCrosspagePanel(token)
+                call.resolve(["shown":true]); return
+            }
+            if self.crosspagePanelToken != token {
+                self.clearCrosspagePanel()
+                self.crosspagePanelToken=token
+                let overlay=ABAIPassthroughView(frame:web.convert(web.bounds,to:hostView))
+                overlay.backgroundColor = .clear
+                overlay.autoresizingMask=[.flexibleWidth,.flexibleHeight]
+                // The root is often the WKWebView itself. Only plain UIViews
+                // go in this overlay, never a wrongly-parented controller view.
+                hostView.addSubview(overlay)
+                self.crosspagePanelOverlay=overlay
+            }
+            guard let overlay=self.crosspagePanelOverlay else{call.resolve(["shown":false]);return}
+            // Restrict the native overlay to the actual segments. A full-screen sibling
+            // can intercept indirect scroll input even when touch hit-testing passes through.
+            let segmentBounds=rows.map(Self.crosspageClipRect).reduce(CGRect.null){$0.union($1)}
+            guard !segmentBounds.isNull,!segmentBounds.isEmpty else {
+                self.clearCrosspagePanel(token);call.resolve(["shown":false]);return
+            }
+            overlay.autoresizingMask=[]
+            let hostRect=web.convert(segmentBounds,to:hostView)
+            if overlay.frame != hostRect {UIView.performWithoutAnimation{overlay.frame=hostRect}}
+            overlay.isUserInteractionEnabled=interactive
+            let ids=Set(rows.compactMap{$0["id"] as? String})
+            for id in Array(self.crosspageSegments.keys) where !ids.contains(id) {
+                self.crosspageSegments.removeValue(forKey:id)?.removeFromSuperview()
+                self.crosspageSegmentOptions.removeValue(forKey:id)
+                self.crosspageSegmentIDs.removeValue(forKey:id)
+            }
+            for row in rows {
+                guard let id=row["id"] as? String,let options=row["options"] as? [[String:Any]],options.count>1 else{continue}
+                let labels=options.map{$0["label"] as? String ?? ""}
+                let keys=options.map{$0["id"] as? String ?? ""}
+                let index=keys.firstIndex(of:row["selected"] as? String ?? "") ?? 0
+                let segment:UISegmentedControl
+                if let existing=self.crosspageSegments[id],self.crosspageSegmentIDs[id]==keys {
+                    segment=existing
+                    if self.crosspageSegmentOptions[id] != labels {
+                        for (i,label) in labels.enumerated(){segment.setTitle(label,forSegmentAt:i)}
+                    }
+                }else{
+                    self.crosspageSegments[id]?.removeFromSuperview()
+                    segment=UISegmentedControl(items:labels)
+                    segment.overrideUserInterfaceStyle = .dark
+                    segment.apportionsSegmentWidthsByContent=false
+                    segment.accessibilityIdentifier="crosspage-native-"+id
+                    segment.addAction(UIAction{[weak self,weak segment] _ in
+                        guard let self,let segment,self.crosspagePanelToken==token,
+                              let ids=self.crosspageSegmentIDs[id],ids.indices.contains(segment.selectedSegmentIndex) else{return}
+                        self.notifyListeners("tap",data:["group":token,"id":ids[segment.selectedSegmentIndex]])
+                    },for:.valueChanged)
+                    overlay.addSubview(segment)
+                    self.crosspageSegments[id]=segment
+                }
+                self.crosspageSegmentOptions[id]=labels;self.crosspageSegmentIDs[id]=keys
+                // Do not write the DOM's previous selection back while UIKit
+                // is tracking a drag; the native thumb owns the interaction.
+                if !segment.isTracking && segment.selectedSegmentIndex != index { segment.selectedSegmentIndex=index }
+                let rect=Self.crosspageClipRect(row).offsetBy(dx:-segmentBounds.minX,dy:-segmentBounds.minY)
+                if segment.frame != rect {UIView.performWithoutAnimation{segment.frame=rect}}
+                segment.isEnabled=interactive
+            }
+            call.resolve(["shown":true])
+        }
+    }
+    @objc func closeCrosspagePanel(_ call: CAPPluginCall) {
+        guard let token=call.getString("token"),token.hasPrefix("crosspage-panel-v12-") else{call.resolve();return}
+        DispatchQueue.main.async{self.clearCrosspagePanel(token);call.resolve()}
+    }
+
+    /// Move existing circle effect views; no rebuilding or material flash on canvas scrolling.
+    private static func crosspageClipRect(_ data: [String:Any]) -> CGRect {
+        func n(_ key:String)->CGFloat { CGFloat((data[key] as? NSNumber)?.doubleValue ?? 0) }
+        return CGRect(x:n("x"),y:n("y"),width:max(0,n("w")),height:max(0,n("h")))
+    }
+    @objc func reposition(_ call: CAPPluginCall) {
+        let group = call.getString("group") ?? ""
+        let frames = (call.getArray("frames") ?? []).compactMap { $0 as? [String: Any] }
+        let clip=call.getObject("clip")
+        DispatchQueue.main.async {
+            if let container = self.groups[group] {
+                let pageGroup=group.hasPrefix("crosspage-page-chrome-v4")
+                if pageGroup,let clip { container.setViewportClip(Self.crosspageClipRect(clip)) }
+                var fades: [(UIView,CGFloat)] = []
+                UIView.performWithoutAnimation {
+                    for frame in frames {
+                        guard let id = frame["id"] as? String, let button = self.buttons[group]?[id] else { continue }
+                        var view: UIView = button
+                        while let parent = view.superview, parent !== container { view = parent }
+                        guard view.superview === container else { continue }
+                        func n(_ key: String) -> CGFloat { CGFloat((frame[key] as? NSNumber)?.doubleValue ?? 0) }
+                        view.frame = CGRect(x: n("x"), y: n("y"), width: max(1, n("w")), height: max(1, n("h")))
+                        if button !== view { button.frame = view.bounds }
+                        view.isHidden = (frame["hidden"] as? Bool) ?? false
+                        if pageGroup, let alpha=frame["opacity"] as? NSNumber {
+                            let goal=CGFloat(alpha.doubleValue)
+                            if abs(view.alpha-goal)>0.001 { fades.append((view,goal)) }
+                        }
+                    }
+                }
+                // Native 130ms fade with stable view identity. Do not disable or remove
+                // the active gesture's UIView, even while it is transparent.
+                if !fades.isEmpty {
+                    let duration=UIAccessibility.isReduceMotionEnabled ? 0 : 0.13
+                    UIView.animate(withDuration:duration,delay:0,options:[.beginFromCurrentState,.allowUserInteraction,.curveEaseOut]) {
+                        for (view,goal) in fades { view.alpha=goal }
+                    }
+                }
+            }
+            call.resolve()
+        }
+    }
+
     /// offset({ group, x, y })：整組按鈕跟著網頁捲動位移（不重建按鈕）
     @objc func offset(_ call: CAPPluginCall) {
         let group = call.getString("group") ?? "default"
@@ -1370,6 +1593,8 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         let group = call.getString("group") ?? "default"
         let animate = call.getBool("animate") ?? true
         DispatchQueue.main.async {
+            if self.crosspageMenuView?.groupID == group { self.crosspageMenuView?.removeFromSuperview(); self.crosspageMenuView = nil }
+
             if let box = self.groups.removeValue(forKey: group) {
                 self.buttons.removeValue(forKey: group)
                 if animate {
@@ -1399,6 +1624,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
             b.setImage(ps != nil ? ABAIGlass.opticallyCentered(img) : img, for: .normal)
         }
         b.imageView?.contentMode = .center
+        if let label = spec["accessibilityLabel"] as? String { b.accessibilityLabel = label }
         if let t = spec["title"] as? String {
             b.setTitle(t, for: .normal)
             b.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
@@ -1406,11 +1632,67 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
             b.setTitleColor((spec["titleColor"] as? String) == "black" ? .black : .white, for: .normal)
             if (spec["titleColor"] as? String) == "black" { b.tintColor = .black; b.titleLabel?.font = .systemFont(ofSize: 15, weight: .bold) }
         }
+        if spec["stacked"] as? Bool == true {
+            // Explicit UIKit subviews: UIButton.Configuration scales attributed titles back
+            // to the system default on presentation/return, causing the observed size jump.
+            let icon = UIImageView(image: b.image(for: .normal))
+            icon.tintColor = .white; icon.contentMode = .scaleAspectFit
+            let label = UILabel()
+            label.text = spec["title"] as? String
+            label.font = .systemFont(ofSize: 10.5, weight: .medium)
+            label.textColor = .white; label.textAlignment = .center
+            label.adjustsFontForContentSizeCategory = false
+            b.setImage(nil, for: .normal); b.setTitle(nil, for: .normal)
+            let stack = UIStackView(arrangedSubviews: [icon,label])
+            stack.axis = .vertical; stack.alignment = .center; stack.spacing = 3
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            stack.isUserInteractionEnabled = false
+            b.addSubview(stack)
+            NSLayoutConstraint.activate([
+                stack.centerXAnchor.constraint(equalTo: b.centerXAnchor),
+                stack.centerYAnchor.constraint(equalTo: b.centerYAnchor),
+                icon.widthAnchor.constraint(equalToConstant: 22),
+                icon.heightAnchor.constraint(equalToConstant: 21),
+                label.heightAnchor.constraint(equalToConstant: 12)
+            ])
+            b.accessibilityLabel = label.text
+        }
         if let e = spec["enabled"] as? Bool, !e { b.isEnabled = false; b.alpha = 0.35 }
-        b.addAction(UIAction { [weak self] _ in
-            self?.tapFeedback.impactOccurred(intensity: 0.6)
-            self?.notifyListeners("tap", data: ["group": group, "id": id])
-        }, for: .touchUpInside)
+        if let menu = spec["menu"] as? [[String: Any]], !menu.isEmpty,
+           group.hasPrefix("crosspage-page-chrome-v4") || group == "crosspage-dock-v4" {
+            // On device the floating overlay's UIButton UIMenu did not present. The
+            // editor's context menu is instead an actual UIKit effect view & UIButtons.
+            b.addAction(UIAction { [weak self,weak b] _ in
+                guard let self,let b else { return }
+                self.showCrosspageMenu(anchor: b, group: group, items: menu)
+            }, for: .touchUpInside)
+        } else if let menu = spec["menu"] as? [[String: Any]], !menu.isEmpty {
+            func elements(_ rows: [[String: Any]]) -> [UIMenuElement] {
+                rows.compactMap { row in
+                    let title = row["title"] as? String ?? ""
+                    let image = (row["symbol"] as? String).flatMap { UIImage(systemName: $0) }
+                    if let children = row["children"] as? [[String: Any]] {
+                        let options: UIMenu.Options = row["inline"] as? Bool == true ? .displayInline : []
+                        return UIMenu(title: title, image: image, options: options, children: elements(children))
+                    }
+                    guard let actionID = row["id"] as? String else { return nil }
+                    var attributes: UIMenuElement.Attributes = []
+                    if row["enabled"] as? Bool == false { attributes.insert(.disabled) }
+                    if row["destructive"] as? Bool == true { attributes.insert(.destructive) }
+                    return UIAction(title: title, image: image, attributes: attributes, state: row["checked"] as? Bool == true ? .on : .off) { [weak self] _ in
+                        self?.tapFeedback.impactOccurred(intensity: 0.42)
+                        self?.notifyListeners("tap", data: ["group": group, "id": actionID])
+                    }
+                }
+            }
+            b.menu = UIMenu(children: elements(menu))
+            b.showsMenuAsPrimaryAction = true
+        } else if !(group.hasPrefix("crosspage-page-chrome-v4") && id.hasPrefix("drag:")) {
+            b.addAction(UIAction { [weak self] _ in
+                self?.tapFeedback.impactOccurred(intensity: 0.6)
+                self?.notifyListeners("tap", data: ["group": group, "id": id])
+            }, for: .touchUpInside)
+        }
         map[id] = b
         return b
     }
@@ -1503,9 +1785,94 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         return glass
     }
 
+    private func showCrosspageMenu(anchor: UIButton, group: String, items: [[String: Any]]) {
+        guard let web = bridge?.webView, let parent = web.superview else { return }
+        crosspageMenuView?.removeFromSuperview()
+        let rect = anchor.convert(anchor.bounds, to: parent)
+        let menu = ABAICrosspageMenu(frame: parent.bounds, anchor: rect, groupID: group, items: items)
+        menu.onPick = { [weak self] id in
+            self?.tapFeedback.impactOccurred(intensity: 0.42)
+            self?.notifyListeners("tap", data: ["group": group, "id": id])
+        }
+        menu.onDismiss = { [weak self,weak menu] in
+            if self?.crosspageMenuView === menu { self?.crosspageMenuView = nil }
+        }
+        crosspageMenuView = menu
+        parent.addSubview(menu)
+        tapFeedback.impactOccurred(intensity: 0.42)
+        menu.present()
+    }
+
+    @objc private func crosspageGripHold(_ pan: ABAIPageGripHold) {
+        guard let web = bridge?.webView else { return }
+        let x = pan.location(in: web).x
+        let phase: String
+        switch pan.state {
+        case .began: phase = "begin"
+        case .changed: phase = "move"
+        case .ended: phase = "end"
+        case .cancelled, .failed: phase = "cancel"
+        default: return
+        }
+        notifyListeners("pageDrag", data: ["group": pan.groupID, "id": pan.pageControlID, "phase": phase, "x": Double(x)])
+    }
+
+    private func installCrosspageGrip(_ item: [String: Any], group: String, button: UIButton) {
+        guard group.hasPrefix("crosspage-page-chrome-v4"), let id = item["id"] as? String, id.hasPrefix("drag:") else { return }
+        let pan = ABAIPageGripHold(target: self, action: #selector(crosspageGripHold(_:)))
+        pan.pageControlID = id; pan.groupID = group
+        pan.minimumPressDuration = 0.18
+        pan.allowableMovement = 16
+        pan.numberOfTouchesRequired = 1
+        pan.cancelsTouchesInView = true
+        button.addGestureRecognizer(pan)
+        button.accessibilityLabel = "拖曳調整頁面順序"
+    }
+
     private func makeItem(_ item: [String: Any], group: String, into map: inout [String: UIButton]) -> UIView {
         func n(_ k: String) -> CGFloat { CGFloat((item[k] as? NSNumber)?.doubleValue ?? 0) }
         let frame = CGRect(x: n("x"), y: n("y"), width: max(1, n("w")), height: max(1, n("h")))
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *),
+           (group.hasPrefix("crosspage-page-chrome-v4") || group == "crosspage-dock-v4"),
+           (item["kind"] as? String) == "circle",
+           let rows = item["menu"] as? [[String: Any]], !rows.isEmpty,
+           let vc = bridge?.viewController {
+            let id = item["id"] as? String ?? ""
+            let symbol = item["symbol"] as? String ?? "ellipsis"
+            let icon = ABAIGlass.image(symbol, pointSize: 18) ?? UIImage(systemName:"ellipsis")!
+            let model = rows.map { row in
+                ABAICrosspageSystemMenu.Row(id:row["id"] as? String ?? "", title:row["title"] as? String ?? "", symbol:row["symbol"] as? String ?? "", enabled:row["enabled"] as? Bool != false, destructive:row["destructive"] as? Bool == true)
+            }
+            let root = ABAICrosspageSystemMenu(rows:model, icon:icon, diameter:frame.height) { [weak self] choice in
+                self?.notifyListeners("tap", data:["group":group,"id":choice])
+            }
+            let holder = ABAICrosspageMenuHolder(frame:frame, parent:vc, root:root)
+            holder.accessibilityIdentifier = "crosspage-system-menu-" + id
+            // Hidden geometry proxy for the existing native-control reposition API.
+            let proxy = UIButton(frame:holder.bounds)
+            proxy.isUserInteractionEnabled=false;proxy.isHidden=true;holder.addSubview(proxy);map[id]=proxy
+            return holder
+        }
+        #endif
+        if group.hasPrefix("crosspage-page-chrome-v4") && (item["kind"] as? String) == "circle" {
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                let button = makeButton(item, group: group, into: &map)
+                var config = UIButton.Configuration.glass()
+                config.cornerStyle = .capsule
+                config.baseForegroundColor = .white
+                config.contentInsets = .zero
+                config.image = button.image(for: .normal)
+                button.overrideUserInterfaceStyle = .dark
+                button.configuration = config
+                button.frame = frame
+                button.accessibilityIdentifier = "crosspage-native-" + (item["id"] as? String ?? "")
+                installCrosspageGrip(item, group: group, button: button)
+                return button
+            }
+            #endif
+        }
         /* dark：深色玻璃（跟 ⋯ 選單同一種）；fill "white"：白底（成品頁的主要按鈕，例如「儲存圖片」） */
         let glass = ABAIGlass.view(radius: (item["shape"] as? String) == "roundedSquare" ? 11 : frame.height / 2,
                                    interactive: group != "camera-viewer", dark: (item["dark"] as? Bool) ?? false,
@@ -1526,11 +1893,161 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         let w = (frame.width - pad * 2) / CGFloat(count)
         for (i, s) in specs.enumerated() {
             let b = makeButton(s, group: group, into: &map)
+            installCrosspageGrip(s, group: group, button: b)
             b.frame = CGRect(x: pad + CGFloat(i) * w, y: 0, width: w, height: frame.height)
             b.autoresizingMask = [.flexibleHeight]
             content.addSubview(b)
         }
         return glass
+    }
+}
+
+// MARK: - Native SwiftUI contextual menu hosted by UIKit.
+@available(iOS 26.0, *)
+private struct ABAICrosspageSystemMenu: View {
+    struct Row: Identifiable {
+        let id: String
+        let title: String
+        let symbol: String
+        let enabled: Bool
+        let destructive: Bool
+    }
+    let rows: [Row]
+    let icon: UIImage
+    let diameter: CGFloat
+    let pick: (String) -> Void
+    var body: some View {
+        Menu {
+            ForEach(rows) { row in
+                Button(role:row.destructive ? .destructive : nil) {
+                    pick(row.id)
+                } label: {
+                    Label(row.title, systemImage:row.symbol)
+                }
+                .disabled(!row.enabled)
+            }
+        } label: {
+            Image(uiImage:icon).renderingMode(.template)
+                .foregroundStyle(.white)
+                .frame(width:max(12,diameter-12),height:max(12,diameter-12))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .frame(width:diameter,height:diameter)
+        .preferredColorScheme(.dark)
+        .environment(\.colorScheme,.dark)
+        .accessibilityLabel("更多")
+    }
+}
+@available(iOS 26.0, *)
+private final class ABAICrosspageMenuHolder: UIView {
+    private weak var parentController: UIViewController?
+    private let host: UIHostingController<ABAICrosspageSystemMenu>
+    init(frame:CGRect,parent:UIViewController,root:ABAICrosspageSystemMenu) {
+        parentController=parent;host=UIHostingController(rootView:root)
+        super.init(frame:frame)
+        backgroundColor = .clear
+        host.view.backgroundColor = .clear
+        host.view.frame=bounds
+        host.view.autoresizingMask=[.flexibleWidth,.flexibleHeight]
+        addSubview(host.view)
+    }
+    required init?(coder:NSCoder){fatalError()}
+    override func didMoveToWindow(){
+        super.didMoveToWindow()
+        if window != nil,host.parent == nil,let parent=parentController {
+            parent.addChild(host);host.didMove(toParent:parent)
+        } else if window == nil,host.parent != nil {
+            host.willMove(toParent:nil);host.removeFromParent()
+        }
+    }
+}
+// MARK: - Older iOS contextual menu fallback (UIKit).
+private final class ABAICrosspageMenu: UIView {
+    let groupID: String
+    private let glass: UIVisualEffectView
+    private let stack = UIStackView()
+    private let source: CGRect
+    private var dismissing = false
+    var onPick: ((String) -> Void)?
+    var onDismiss: (() -> Void)?
+
+    init(frame: CGRect, anchor: CGRect, groupID: String, items: [[String: Any]]) {
+        self.groupID = groupID
+        source = anchor
+        glass = ABAIGlass.view(radius: 28, interactive: false, dark: true, darkAlpha: 0.20)
+        super.init(frame: frame)
+        overrideUserInterfaceStyle = .dark
+        backgroundColor = .clear
+        autoresizingMask = [.flexibleWidth,.flexibleHeight]
+
+        let width = min(250,frame.width - 24)
+        let rowH: CGFloat = 42
+        let height = CGFloat(items.count) * rowH + 24 + CGFloat(max(0,items.count-1))*0.5
+        let x = min(max(12,source.midX-24),frame.width-width-12)
+        let above = source.midY-height+12
+        let y = above>safeAreaInsets.top+12 ? above : min(frame.height-height-16,source.maxY+4)
+        glass.frame = CGRect(x:x,y:max(12,y),width:width,height:height)
+        addSubview(glass)
+        stack.axis = .vertical; stack.spacing = 0
+        stack.frame = glass.bounds.insetBy(dx:16,dy:12)
+        stack.autoresizingMask = [.flexibleWidth,.flexibleHeight]
+        glass.contentView.addSubview(stack)
+        for (idx,item) in items.enumerated() {
+            let row = UIButton(type:.system)
+            let name = item["title"] as? String ?? ""
+            let id = item["id"] as? String ?? ""
+            let destructive = item["destructive"] as? Bool == true
+            let enabled = item["enabled"] as? Bool != false
+            let tint: UIColor = destructive ? .systemRed : .white
+            let icon = UIImageView(image: (item["symbol"] as? String).flatMap{UIImage(systemName:$0,withConfiguration:UIImage.SymbolConfiguration(pointSize:19,weight:.regular))})
+            icon.tintColor=tint;icon.contentMode = .center;icon.isUserInteractionEnabled=false
+            icon.translatesAutoresizingMaskIntoConstraints=false
+            let title=UILabel();title.text=name;title.font = .systemFont(ofSize:16,weight:.regular);title.textColor=tint;title.translatesAutoresizingMaskIntoConstraints=false
+            title.isUserInteractionEnabled=false
+            row.addSubview(icon);row.addSubview(title)
+            NSLayoutConstraint.activate([row.heightAnchor.constraint(equalToConstant:rowH),icon.leadingAnchor.constraint(equalTo:row.leadingAnchor,constant:3),icon.centerYAnchor.constraint(equalTo:row.centerYAnchor),icon.widthAnchor.constraint(equalToConstant:25),icon.heightAnchor.constraint(equalToConstant:25),title.leadingAnchor.constraint(equalTo:icon.trailingAnchor,constant:11),title.centerYAnchor.constraint(equalTo:row.centerYAnchor),title.trailingAnchor.constraint(lessThanOrEqualTo:row.trailingAnchor,constant:-3)])
+            row.accessibilityLabel=name;row.isEnabled=enabled;row.alpha=enabled ? 1 : 0.34
+            row.addAction(UIAction { [weak self] _ in self?.dismiss(picked:id) },for:.touchUpInside)
+            stack.addArrangedSubview(row)
+            if idx<items.count-1 {
+                let line=UIView();line.backgroundColor=UIColor.white.withAlphaComponent(0.10)
+                line.heightAnchor.constraint(equalToConstant:0.5).isActive=true
+                stack.addArrangedSubview(line)
+            }
+        }
+        let outside=UITapGestureRecognizer(target:self,action:#selector(outsideTapped(_:)))
+        outside.cancelsTouchesInView=false
+        addGestureRecognizer(outside)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    @objc private func outsideTapped(_ gesture: UITapGestureRecognizer) {
+        if !glass.frame.contains(gesture.location(in:self)) { dismiss() }
+    }
+    func present() {
+        let frame = glass.frame
+        glass.layer.anchorPoint=CGPoint(x:max(0,min(1,(source.midX-frame.minX)/frame.width)),y:max(0,min(1,(source.midY-frame.minY)/frame.height)))
+        glass.frame=frame
+        guard !UIAccessibility.isReduceMotionEnabled else{return}
+        glass.alpha=0.70
+        glass.transform=CGAffineTransform(scaleX:0.18,y:0.10)
+        glass.layer.cornerRadius=frame.height*0.42
+        stack.alpha=0
+        UIView.animate(withDuration:0.44,delay:0,usingSpringWithDamping:0.78,initialSpringVelocity:0,options:[.beginFromCurrentState,.allowUserInteraction]) {
+            self.glass.transform = .identity; self.glass.alpha=1;self.glass.layer.cornerRadius=28
+        }
+        UIView.animate(withDuration:0.22,delay:0.08,options:[.curveEaseOut,.beginFromCurrentState]) {self.stack.alpha=1}
+    }
+    func dismiss(picked:String?=nil) {
+        guard !dismissing else{return};dismissing=true;isUserInteractionEnabled=false
+        let finish = { self.removeFromSuperview(); self.onDismiss?(); if let picked { self.onPick?(picked) } }
+        if UIAccessibility.isReduceMotionEnabled{finish();return}
+        UIView.animate(withDuration:0.22,delay:0,options:[.curveEaseInOut,.beginFromCurrentState],animations:{
+            self.stack.alpha=0;self.glass.alpha=0
+            self.glass.transform=CGAffineTransform(scaleX:0.22,y:0.12)
+            self.glass.layer.cornerRadius=self.glass.bounds.height*0.35
+        },completion:{_ in finish()})
     }
 }
 

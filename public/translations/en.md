@@ -1116,3 +1116,27 @@
 | 影片準備中 | Preparing video |
 | 正在載入影片 | Loading video |
 | 馬上就好 | Almost ready |
+| 向前一層 | Bring forward |
+| 向後一層 | Send backward |
+| 媒體 | Media |
+| 減少一頁 | Remove a page |
+| 結束頁面排序 | Finish reordering |
+| 關閉面板 | Close panel |
+| 上 | Up |
+| 下 | Down |
+| 左 | Left |
+| 右 | Right |
+| 居中 | Center |
+| 向左新增 | Add to left |
+| 向右新增 | Add to right |
+| 向左移動 | Move left |
+| 向右移動 | Move right |
+| 圖層 | Layers |
+| 新增圖層 | Add layer |
+| 無法匯入檔案： | Couldn’t import files:  |
+| 向前 | Forward |
+| 向後 | Backward |
+| 尚未加入圖層 | No layers yet |
+| 微調 | Nudge |
+| 進階 | Advanced |
+| 一次最多匯入 {0} 個檔案，已匯入前 {1} 個。 | You can import up to {0} files at a time. The first {1} were imported. |

@@ -213,7 +213,8 @@ export const SymbolPicker: React.FC<{
   onPrepare?: (s: string) => void;
   /** 「編輯」的符號分頁本身就是這一頁，不需要返回鍵 */
   hideBack?: boolean;
-}> = ({ onBack, onPick, onPrepare, selected = null, hideBack = false }) => {
+  hideHeader?: boolean;
+}> = ({ onBack, onPick, onPrepare, selected = null, hideBack = false, hideHeader = false }) => {
   /* 全部選項一次建立，使用者第一次滑到底時不會再遇到分批載入或空按鈕。
      不在背景逐顆掃 alpha；那會與 iPhone 的捲動、拖曳競爭主執行緒。 */
   const onPickRef = useRef(onPick);
@@ -247,7 +248,7 @@ export const SymbolPicker: React.FC<{
 
   return (
     <div className="pt-1">
-      <div className={`flex items-center gap-2 ${hideBack ? 'mb-2 h-6' : 'mb-3'}`}>
+      {!hideHeader && <div className={`flex items-center gap-2 ${hideBack ? 'mb-2 h-6' : 'mb-3'}`}>
         {!hideBack && <button
           onClick={onBack}
           aria-label="返回"
@@ -257,7 +258,7 @@ export const SymbolPicker: React.FC<{
           <Icon name="arrow_back" className="text-[20px]" />
         </button>}
         <span className="text-[10px] font-bold text-[#888] uppercase tracking-widest">新增符號</span>
-      </div>
+      </div>}
       {/* 一次渲染完整清單，避免往下滑到一半才等待下一批。
           少數碼位在 iOS 沒有單色字身時仍會退回 Color Emoji；選單統一轉成白色（跟新增到畫布後一致）。
           濾鏡只套在整片清單這一層：每一顆符號各自一個濾鏡的話，幾百層濾鏡會讓 Safari 捲到哪才畫到哪。
@@ -265,7 +266,7 @@ export const SymbolPicker: React.FC<{
       {SYMBOL_LAYOUT ? (
         /* 有排序網站記錄的排版：一排一個不換行的容器，每排放的就是記錄的那幾顆 ——
            就算這台手機的字寬差了零點幾點，也不會被擠到下一排（不會再出現「一排只剩一顆」） */
-        <div className="flex flex-col gap-1.5 pb-4" style={{ filter: 'grayscale(1) brightness(0) invert(1)', containerType: 'inline-size' }}>
+        <div data-cross-symbol-list="" className="flex flex-col gap-1.5 pb-4" style={{ filter: 'grayscale(1) brightness(0) invert(1)', containerType: 'inline-size' }}>
           {SYMBOL_LAYOUT.rows.map((start, r) => (
             <div key={start} className={`flex flex-nowrap gap-1.5 ${start === 63 || start === 94 ? 'mt-2' : ''}`}>
               {symbolButtons.slice(start, SYMBOL_LAYOUT!.rows[r + 1] ?? symbolButtons.length)}
@@ -273,7 +274,7 @@ export const SymbolPicker: React.FC<{
           ))}
         </div>
       ) : (
-        <div className="flex flex-wrap gap-1.5 pb-4" style={{ filter: 'grayscale(1) brightness(0) invert(1)', containerType: 'inline-size' }}>
+        <div data-cross-symbol-list="" className="flex flex-wrap gap-1.5 pb-4" style={{ filter: 'grayscale(1) brightness(0) invert(1)', containerType: 'inline-size' }}>
           {symbolButtons}
         </div>
       )}
@@ -292,7 +293,9 @@ export const TextEditorPanel: React.FC<{
   onTuningChange?: (active: boolean) => void;
   /** 這邊的文字只有一行（創意拼圖）：排列頁不放行距 */
   singleLine?: boolean;
-}> = ({ layer: committedLayer, onChange: commitChange, onPickColor, symbol, onTuningChange, singleLine }) => {
+  initialTab?: TextTab;
+  crosspageFixedFontTabs?: boolean;
+}> = ({ layer: committedLayer, onChange: commitChange, onPickColor, symbol, onTuningChange, singleLine, initialTab, crosspageFixedFontTabs = false }) => {
   const [layer, setLayer] = useState(committedLayer);
   const tuningRef = useRef(false);
   useEffect(() => {
@@ -310,8 +313,8 @@ export const TextEditorPanel: React.FC<{
   };
   /* 文字的分頁（在最上面一排）：字體／顏色／描邊／陰影／粗斜體／背景／排列。
      記住上一次停在哪一頁（換一段文字時不會跳回第一頁） */
-  const [sub, setSubState] = useState<TextTab>(() => lastTextTab);
-  const setSub = (t: TextTab) => { lastTextTab = t; setSubState(t); };
+  const [sub, setSubState] = useState<TextTab>(() => initialTab ?? lastTextTab);
+  const setSub = (t: TextTab) => { if(initialTab===undefined)lastTextTab = t; setSubState(t); };
   /* 以前這裡會把「目前這段字」在全部四百多種字體裡都先下載一遍（每改一個字又來一次）：
      打開文字頁的 10 秒內發出近千個請求，每載到一份整個畫面就重算一次 —— 新增文字後拖動、縮放都很卡。
      現在點字體時才下載（按鈕轉圈），這段預熱拿掉 */
@@ -467,6 +470,30 @@ export const TextEditorPanel: React.FC<{
   // 進到字體頁才準備四張預覽圖（解碼好才顯示）
   useEffect(() => { if (!symbol && tab === 'font') for (const c of FONT_CATEGORIES) void prepareSprite(c.id); }, [symbol, tab]);
 
+  const fontCategories = (
+            <div data-font-categories className={crosspageFixedFontTabs ? "shrink-0 px-2 pt-2 pb-1 mb-2.5" : "sticky top-0 z-10 bg-[#0a0a0a] pt-2 pb-1"}>
+            <div className="flex items-center gap-1 bg-white/[0.06] rounded-full p-0.5">
+              {FONT_CATEGORIES.map(c => (
+                <button
+                  key={c.id}
+                  onClick={e => {
+                    setCat(c.id);
+                    // 換語言：回到這個語言列表的最上面（不是停在原本捲到的相對位置）
+                    let el: HTMLElement | null = crosspageFixedFontTabs ? e.currentTarget.closest('[data-text-editor]')?.querySelector<HTMLElement>('[data-text-editor-scroll]') ?? null : e.currentTarget.parentElement;
+                    while (el && !(el.scrollHeight > el.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(el).overflowY))) el = el.parentElement;
+                    if (el) el.scrollTop = 0;
+                  }}
+                  className={`flex-1 h-7 rounded-full text-[11px] font-bold tracking-widest transition-all ${
+                    cat === c.id ? 'bg-white text-black' : 'text-white/60'
+                  }`}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+            </div>
+  );
+
   return (
     <div
       data-text-editor="1" className="max-w-md mx-auto h-full flex flex-col animate-in fade-in duration-300"
@@ -483,7 +510,7 @@ export const TextEditorPanel: React.FC<{
         <div className="shrink-0 mt-1 mb-3 flex select-none" data-text-tabs>
           {tabs.map(([id, label]) => (
             /* 選中的那一頁只是字變亮（不加底色） */
-            <button key={id} onClick={() => setSub(id)}
+            <button key={id} aria-pressed={initialTab!==undefined?tab===id:undefined} onClick={() => setSub(id)}
               className={`flex-1 min-w-0 whitespace-nowrap h-7 px-0 text-[12px] font-bold tracking-wider transition-colors ${
                 tab === id ? 'text-white' : 'text-[#6b6b6b]'}`}>
               {label}
@@ -492,6 +519,7 @@ export const TextEditorPanel: React.FC<{
         </div>
       )}
 
+      {crosspageFixedFontTabs && !symbol && !colorPage && tab === 'font' && fontCategories}
       <div data-text-editor-scroll className={`flex-1 min-h-0 no-scrollbar ${colorPage ? 'overflow-hidden' : 'overflow-y-auto'} overflow-x-hidden px-2`}>
         {colorPage && (
           <ColorPickerPage
@@ -505,27 +533,7 @@ export const TextEditorPanel: React.FC<{
         {fontTabSeen && (
           <div className="space-y-2.5 pb-6" style={!colorPage && tab === 'font' ? undefined : { display: 'none' }}>
             {/* 語言按鈕固定在上面：字體列表上下捲動時它不跟著跑 */}
-            <div className="sticky top-0 z-10 bg-[#0a0a0a] pt-2 pb-1">
-            <div className="flex items-center gap-1 bg-white/[0.06] rounded-full p-0.5">
-              {FONT_CATEGORIES.map(c => (
-                <button
-                  key={c.id}
-                  onClick={e => {
-                    setCat(c.id);
-                    // 換語言：回到這個語言列表的最上面（不是停在原本捲到的相對位置）
-                    let el: HTMLElement | null = e.currentTarget.parentElement;
-                    while (el && !(el.scrollHeight > el.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(el).overflowY))) el = el.parentElement;
-                    if (el) el.scrollTop = 0;
-                  }}
-                  className={`flex-1 h-7 rounded-full text-[11px] font-bold tracking-widest transition-all ${
-                    cat === c.id ? 'bg-white text-black' : 'text-white/60'
-                  }`}
-                >
-                  {c.label}
-                </button>
-              ))}
-            </div>
-            </div>
+            {!crosspageFixedFontTabs && fontCategories}
             <div className="grid grid-cols-3 gap-2">
               {list.map(f => (
                 <FontCard

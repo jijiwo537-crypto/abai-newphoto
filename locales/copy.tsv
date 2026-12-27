@@ -1111,3 +1111,27 @@ NT$0	Free	無料	무료	免費
 影片準備中	Preparing video	動画を準備中	동영상 준비 중	影片準備中
 正在載入影片	Loading video	動画を読み込み中	동영상 불러오는 중	影片讀取中
 馬上就好	Almost ready	もうすぐ完了	거의 다 됐어요	快要完成
+向前一層	Bring forward	1つ前面へ	한 단계 앞으로	往前面一層
+向後一層	Send backward	1つ背面へ	한 단계 뒤로	往後面一層
+媒體	Media	メディア	미디어	媒體
+減少一頁	Remove a page	ページを減らす	페이지 줄이기	減少頁面
+結束頁面排序	Finish reordering	並べ替えを終了	순서 변경 종료	結束重新排列
+關閉面板	Close panel	パネルを閉じる	패널 닫기	關閉面板
+上	Up	上	위	上
+下	Down	下	아래	下
+左	Left	左	왼쪽	左
+右	Right	右	오른쪽	右
+居中	Center	中央	가운데	中央
+向左新增	Add to left	左に追加	왼쪽에 추가	在左邊新增
+向右新增	Add to right	右に追加	오른쪽에 추가	在右邊新增
+向左移動	Move left	左へ移動	왼쪽으로 이동	往左移動
+向右移動	Move right	右へ移動	오른쪽으로 이동	往右移動
+圖層	Layers	レイヤー	레이어	圖層
+新增圖層	Add layer	レイヤーを追加	레이어 추가	新增圖層
+無法匯入檔案：	Couldn’t import files: 	ファイルを読み込めません：	파일을 가져올 수 없음: 	檔案讀不進來：
+向前	Forward	前面へ	앞으로	往前面
+向後	Backward	背面へ	뒤로	往後面
+尚未加入圖層	No layers yet	レイヤーはまだありません	아직 레이어가 없음	還沒有圖層
+微調	Nudge	微調整	미세 조정	微調
+進階	Advanced	詳細設定	고급	詳細設定
+一次最多匯入 {0} 個檔案，已匯入前 {1} 個。	You can import up to {0} files at a time. The first {1} were imported.	一度に読み込めるのは{0}件までです。最初の{1}件を読み込みました。	한 번에 최대 {0}개까지 가져올 수 있습니다. 처음 {1}개를 가져왔습니다.	一次最多讀取{0}件，已讀取最前面{1}件。

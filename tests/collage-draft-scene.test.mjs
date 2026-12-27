@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-const out = await build({ entryPoints: [new URL('../utils/collageDraftScene.ts', import.meta.url).pathname], bundle: true, format: 'esm', write: false, platform: 'node', logLevel: 'silent',
+const out = await build({ entryPoints: [new URL('../utils/collageDraftScene.ts', import.meta.url).pathname], bundle: true, format: 'esm', write: false, platform: 'node', logLevel: 'silent', loader: { '.css': 'empty' },
   // 網頁專用的套件與素材：這裡用不到，換成空模組
   plugins: [{ name: 'stub', setup(b) {
     b.onResolve({ filter: /^@capacitor\/|\?url$/ }, a => ({ path: a.path, namespace: 'stub' }));

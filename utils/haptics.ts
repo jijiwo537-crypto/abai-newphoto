@@ -14,7 +14,7 @@ import { crossedZero } from './hapticDetents';
 import { isNative } from './native';
 import { nativePlugin } from './nativeBridge';
 
-type Kind = 'tick' | 'detent' | 'detentMajor' | 'press' | 'shutter' | 'snap' | 'edge' | 'edgeSoft' | 'success' | 'error';
+type Kind = 'tick' | 'detent' | 'detentMajor' | 'press' | 'shutter' | 'snap' | 'edge' | 'edgeSoft' | 'pagePickup' | 'pageZoomRebound' | 'success' | 'error';
 let api: any = null;
 let loading = false;
 
@@ -49,6 +49,8 @@ export function haptic(kind: Kind) {
       case 'tick': api.selection(); break;
       case 'detent': api.impact({ style: 'light', intensity: 0.42 }); break;
       case 'detentMajor': api.impact({ style: 'rigid', intensity: 0.62 }); break;
+      case 'pagePickup': api.impact({ style: 'medium', intensity: 1.0 }); break;
+      case 'pageZoomRebound': api.impact({ style: 'medium', intensity: 0.88 }); break;
       case 'press': api.impact({ style: 'soft', intensity: 0.55 }); break;
       case 'shutter': api.shutter(); break;
       case 'snap': api.impact({ style: 'light', intensity: 0.7 }); break;

@@ -57,6 +57,7 @@ export async function pickNativeFiles(limit: number, filter: 'images' | 'videos'
 const IMAGE_EXT = new Set([...PHOTO_EXTS, ...RAW_EXTS]);
 const VIDEO_EXT = new Set(VIDEO_EXTS);
 function mediaFilter(input: HTMLInputElement): 'images' | 'videos' | 'any' | null {
+  if (input.hasAttribute('data-document-picker')) return null;
   const accept = (input.accept || '').toLowerCase();
   if (!accept) return null;
   const parts = accept.split(',').map(s => s.trim()).filter(Boolean);

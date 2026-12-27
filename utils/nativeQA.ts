@@ -1,4 +1,5 @@
 import { shellSteps } from "./nativeQAShell";
+import { crosspageSteps } from "./nativeQACrosspage";
 /* iOS 模擬器自動測試（對應 ios/App/App/QAPlugin.swift、.github/workflows/ios.yml）。
  *
  * 平常不做任何事：只有 CI 用「-abaiQA 情境」打開 App 時才會跑。
@@ -1709,9 +1710,7 @@ async function scenarioPro(run: string) {
       }, 10000, '畫布上可點選的照片');
       if (useExistingWarmup && optimized !== undefined) setLayoutToneAudit(audit);
       await tapAt(target.x, target.y);
-      const edit = await waitFor(() => buttons().find(b => b.getAttribute('aria-label') === '編輯'), 5000, '跨頁拼圖編輯分頁');
-      click(edit);
-      const tune = await waitFor(() => buttons().find(b => b.textContent?.trim() === '調節'), 5000, '選中照片後的調節分頁');
+      const tune = await waitFor(() => document.querySelector<HTMLElement>('.cross-selected-dock button[aria-label="調節"]'), 5000, '選中照片後的調節按鈕');
       click(tune);
       const checks = compareTransition
         ? [{ name: '亮度', label: '首次從原圖調整' }, { name: '亮度', label: '已有效果後再次調整' }]
@@ -3728,7 +3727,7 @@ async function scenarioPro(run: string) {
               await see('創意拼圖，選圖形', false); await backHome(); await sleep(800); }
             { const files = await photos(4); g.__abaiQAFiles = () => files; enterTool(TOOL_ENTRY.layout)(); await settle(); await sleep(1500);
               const anyBtn = (re: RegExp) => (Array.from(document.querySelectorAll('button')) as HTMLButtonElement[]).find(b => re.test(`${b.title || ''} ${b.getAttribute('aria-label') || ''} ${b.textContent || ''}`)) ?? null;
-              const add = await waitFor(() => anyBtn(/新增內容/), 4000, '新增內容').catch(() => null); if (add) { click(add); await sleep(900); }
+              
               const nl = await waitFor(() => anyBtn(/新增佈局/), 4000, '新增佈局').catch(() => null); if (nl) { click(nl); await sleep(1500); }
               const tmpl = (Array.from(document.querySelectorAll('[data-layout-panel] button')) as HTMLButtonElement[]).filter(b => /^\d+張:/.test(b.title || '')); if (tmpl[1]) { click(tmpl[1]); await sleep(2000); }
               const host = document.querySelector<HTMLElement>('[data-layout-content-wrapper]'), id = host?.dataset.layoutId;
@@ -5571,7 +5570,7 @@ async function scenarioPro(run: string) {
       /* 跟 layoutPinchFilm 同一套：新增一個佈局、把測試照片填進去（填格入口只限專業測試） */
       if (!document.querySelector('[data-layout-wrapper]')) {
         const anyBtn = (re: RegExp) => (Array.from(document.querySelectorAll('button')) as HTMLButtonElement[]).find(b => re.test(`${b.title || ''} ${b.getAttribute('aria-label') || ''} ${b.textContent || ''}`)) ?? null;
-        const add = await waitFor(() => anyBtn(/新增內容/), 4000, '新增內容').catch(() => null); if (add) { click(add); await sleep(900); }
+        
         const nl = await waitFor(() => anyBtn(/新增佈局/), 4000, '新增佈局').catch(() => null); if (nl) { click(nl); await sleep(1500); }
         const tmpl = (Array.from(document.querySelectorAll('[data-layout-panel] button')) as HTMLButtonElement[]).filter(b => /^\d+張:/.test(b.title || ''));
         if (tmpl[1]) { click(tmpl[1]); await sleep(2000); }
@@ -6448,6 +6447,7 @@ async function scenarioPro(run: string) {
   if (!only.length || only.includes('layout916')) steps.push({
     id: 'layout916', name: '跨頁拼圖：9:16 高解析度匯出',
     run: tool(TOOL_ENTRY.layout, () => photos(2, { w: 8064, h: 6048 }), /拼下一組/, 1, async () => {
+      const openRatio = document.querySelector<HTMLElement>('[data-cross-ui="ratio"]'); if (openRatio) click(openRatio);
       const panel = await waitFor(() => document.querySelector('[data-page-ratio-panel]'), 5000, '比例面板');
       const pick = (label: string) => {
         const button = [...panel.querySelectorAll('button')].find(el => el.textContent?.trim() === label);
@@ -6817,7 +6817,7 @@ async function scenarioPro(run: string) {
       },
     });
   }
-  steps.push(...shellSteps(only, memMB));
+  steps.push(...shellSteps(only, memMB), ...crosspageSteps({ sleep, settle, memMB, photos, enterLayout: enterTool(TOOL_ENTRY.layout) }));
   if (only.includes('editorHotspots')) steps.push({ id: 'editorHotspots', name: '流暢度：修圖指定濾鏡與遮色片', run: editorHotspots });
   if (only.length) steps.splice(0, steps.length, ...steps.filter(x => only.some(o => x.id.startsWith(o))));
   const total = steps.length * rounds;
@@ -7033,8 +7033,6 @@ async function scenarioLayoutUndo() {
   await provideFiles(3, true);
   click(await waitFor(() => findButton(TOOL_ENTRY.layout), 15000, '跨頁拼圖按鈕'));
   await sleep(6000);
-  const add = await waitFor(() => findButton(/^新增內容$/), 8000, '新增內容');
-  click(add); await sleep(900);
   click(await waitFor(() => findButton(/新增佈局/), 8000, '新增佈局')); await sleep(1500);
   const tmpl = buttons().filter(b => { const r = b.getBoundingClientRect(); return r.top > innerHeight * 0.6 && r.width < innerWidth / 3; });
   log(`layoutundo: ${tmpl.length} template cards`);

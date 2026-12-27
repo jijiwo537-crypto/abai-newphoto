@@ -8,10 +8,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { nativePlugin } from './nativeBridge';
 import { isNative } from './native';
 
-export interface GlassButtonSpec { id: string; symbol?: string; title?: string; tint?: 'white' | 'red' | 'pink' | 'yellow'; enabled?: boolean; /** 白底按鈕上的黑字 */ titleColor?: 'black'; /** 圖示大小（pt，不給＝19）；有給的會照圖形本身視覺置中 */ pointSize?: number }
+export type NativeButtonMenuItem = { id:string; title?:string; symbol?:string; checked?:boolean; enabled?:boolean; destructive?:boolean; inline?:boolean; children?:NativeButtonMenuItem[] };
+export interface GlassButtonSpec { accessibilityLabel?:string; stacked?:boolean; menu?:NativeButtonMenuItem[]; id: string; symbol?: string; title?: string; tint?: 'white' | 'red' | 'pink' | 'yellow'; enabled?: boolean; /** 白底按鈕上的黑字 */ titleColor?: 'black'; /** 圖示大小（pt，不給＝19）；有給的會照圖形本身視覺置中 */ pointSize?: number }
 export type GlassItem =
   | (GlassButtonSpec & { kind: 'circle'; el: HTMLElement | null; shape?: 'roundedSquare'; /** 深色玻璃 */ dark?: boolean; /** 深色那層的濃度（不給＝0.3） */ darkAlpha?: number; /** 白底 */ fill?: 'white'; /** 白底的濃度（0～1） */ fillAlpha?: number })
-  | { kind: 'capsule'; el: HTMLElement | null; buttons: GlassButtonSpec[]; /** 左右內距（pt，不給＝8） */ pad?: number };
+  | { kind: 'capsule'; el: HTMLElement | null; buttons: GlassButtonSpec[]; dark?:boolean; darkAlpha?:number; /** 左右內距（pt，不給＝8） */ pad?: number };
 
 type HomeTabSpec = { readonly id: string; readonly label: string; readonly symbol: string; readonly selectedSymbol: string };
 interface NativeGlassApi {
@@ -134,7 +135,7 @@ export function useNativeGlass(group: string, active: boolean, items: () => Glas
       const r = it.el?.getBoundingClientRect();
       if (!r || !r.width) return null;
       const box = { x: r.left, y: r.top, w: r.width, h: r.height };
-      return it.kind === 'capsule' ? { kind: 'capsule', ...box, buttons: it.buttons, pad: it.pad } : { ...it, el: undefined, ...box };
+      return it.kind === 'capsule' ? { kind: 'capsule', ...box, buttons: it.buttons, pad: it.pad, dark: it.dark, darkAlpha: it.darkAlpha } : { ...it, el: undefined, ...box };
     }).filter(Boolean);
     void nativeGlass().then(p => p?.show({ group, items: list, animate }));
     shown.current = true;

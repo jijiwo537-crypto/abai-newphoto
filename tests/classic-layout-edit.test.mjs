@@ -40,7 +40,13 @@ test('layout edit is fixed and top-aligned while the creation picker remains scr
   assert.match(edit,/w-full min-w-0 space-y-4/);
   const ratio=source.slice(source.indexOf('data-page-ratio-panel'),source.indexOf("{activeTab === 'color'"));
   assert.match(ratio,/space-y-1\.5/);assert.match(ratio,/p-1 py-3 rounded-xl border/);
-  assert.match(ratio,/grid grid-cols-2 gap-1\.5/);assert.match(ratio,/py-2\.5 rounded-xl border/);
+  // The user replaced the old orientation grid with a draggable native segment.
+  // Verify the two original orientation actions survive and the native anchor
+  // reflects the selected state rather than asserting obsolete grid styling.
+  assert.match(ratio,/data-cross-segment="ratio"/);
+  assert.match(ratio,/data-cross-segment="orientation"/);
+  assert.match(ratio,/data-cross-segment-id="orientation:portrait" aria-pressed=\{!isLandscape\} onClick=\{\(\) => changePageShape\(selectedRatio, false\)\}/);
+  assert.match(ratio,/data-cross-segment-id="orientation:landscape" aria-pressed=\{isLandscape\} onClick=\{\(\) => changePageShape\(selectedRatio, true\)\}/);
 });
 
 test('overall page changes freeze legacy layout aspect but preserve explicitly edited shapes',()=>{

@@ -1,0 +1,422 @@
+/* First canvas-first proposal. Real iOS glass overlays the DOM anchors.
+   The fallback is intentionally simple and monochrome, not an imitation of refraction. */
+.cross-circle,.cross-capsule,.cross-page-plus {
+  background:#2a2a2a; color:white; border:1px solid rgba(255,255,255,.075);
+  box-shadow: inset 0 1px 1px rgba(255,255,255,.08);
+  display:flex;align-items:center;justify-content:center;border-radius:999px;
+}
+.cross-circle { width:44px;height:44px;flex-shrink:0; }
+.cross-circle:active,.cross-page-plus:active { background:#393939; }
+.cross-capsule { overflow:visible;position:relative; }
+.cross-native-hidden { visibility:hidden!important; pointer-events:none!important; }
+.cross-footer { background:transparent; border:none; overflow:hidden; }
+.cross-compact { padding:0 16px env(safe-area-inset-bottom, 0px); }
+.cross-idle-dock { height:60px;display:flex;align-items:center;justify-content:space-between;gap:16px; }
+.cross-main-dock { height:48px;width:min(252px,calc(100% - 64px));padding:2px 4px;justify-content:space-around; }
+.cross-main-dock button { display:grid;place-items:center;min-width:38px; height:44px; flex:1; }
+.cross-main-dock svg { width:23px;height:23px;stroke-width:1.8; }
+.cross-layer-button { width:48px;height:48px; }
+.cross-selected-dock { height:58px;border-radius:17px;background:#202020;display:flex;align-items:center;gap:4px;padding:0 8px; }
+.cross-selected-scroll { display:flex;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;touch-action:pan-x; }
+.cross-selected-scroll button { display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:70px;gap:5px;flex:none;height:58px;font-size:11px;font-weight:500;color:white; }
+.cross-selected-scroll svg { width:22px;height:22px;stroke-width:1.7; }
+.cross-context-close { width:38px;height:38px;background:#303030; }
+.cross-expanded { margin:0 5px; border-radius:34px 34px 0 0; background:#0b0b0b; border:1px solid #202020; padding-bottom:env(safe-area-inset-bottom,0px); animation:cross-sheet-in .24s cubic-bezier(.22,.8,.25,1); }
+@keyframes cross-sheet-in { from{opacity:.5;transform:translateY(18px)} to{opacity:1;transform:translateY(0)} }
+.cross-sheet-head { height:52px;min-height:52px;display:flex;align-items:center;justify-content:center;position:relative;padding-top:6px; }
+.cross-sheet-head strong { font-size:15px;font-weight:600; }
+.cross-grabber { position:absolute;top:7px;width:32px;height:4px;background:#373737;border-radius:4px; }
+.cross-sheet-close { position:absolute;right:14px;top:10px;width:35px;height:35px; }
+.cross-expanded [data-main-tools] { border-bottom:1px solid #222; }
+.cross-expanded [data-main-tools]>button { width:16.6667%!important; }
+.cross-layer-list,.cross-position { overflow:auto;padding:10px 16px 12px; }
+.cross-layer-row { display:flex;gap:12px;align-items:center;background:#202020;border-radius:13px;margin-bottom:8px;min-height:48px;padding:6px 12px; }
+.cross-layer-select { min-width:0;display:flex;align-items:center;flex:1;gap:12px;text-align:left;font-size:14px; }
+.cross-layer-select img { width:33px;height:33px;object-fit:cover;border-radius:5px; }
+.cross-layer-select span { overflow:hidden;white-space:nowrap;text-overflow:ellipsis; }
+.cross-layer-row button:disabled,.cross-position button:disabled { opacity:.25; }
+.cross-empty { text-align:center;color:#777;font-size:13px;margin:40px 0; }
+.cross-position p { font-size:13px;color:#c7c7c7;font-weight:600;margin:12px 0; }
+.cross-position-row { display:flex;border-bottom:1px solid #222;gap:8px;padding-bottom:10px; }
+.cross-position-row button { display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:48px;flex:1;border-radius:10px;background:#222;gap:5px;font-size:12px; }
+.cross-position-row svg { width:19px;height:19px; }
+@media (prefers-reduced-motion:reduce) { .cross-expanded { animation:none; } }
+.cross-selected-scroll button { min-width:58px; }
+.cross-media-cards { display:flex;gap:12px;padding:12px 16px; }
+.cross-media-cards button { flex:1;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;background:#303030;border-radius:18px;padding:14px 6px;min-height:94px;font-size:13px; }
+.cross-media-cards svg { width:27px;height:27px;stroke-width:1.8; }
+.cross-add-root button { background:#292929!important;border:0!important;min-height:78px;border-radius:17px!important; font-weight:500; }
+.cross-add-root button span { font-size:12px;letter-spacing:0;font-weight:500; }
+.cross-position-row button { background:transparent; }
+.cross-position-row button:active { background:#272727; }
+.cross-position p { margin:9px 0; }
+
+/* v2 measured from the 390pt iPhone 13 Pro workspace. */
+.cross-compact { padding:0 16px env(safe-area-inset-bottom,0px);background:transparent; }
+.cross-has-selection { padding-inline:8px; }
+.cross-idle-dock { height:48px; }
+.cross-selected-dock { height:80px; border-radius:17px; margin:0;gap:0;padding:0 8px; }
+.cross-selected-scroll { padding-right:4px; }
+.cross-selected-scroll button { min-width:68px;height:80px;gap:8px;font-size:13px;font-weight:500; }
+.cross-selected-scroll svg { width:25px;height:25px;stroke-width:1.8; }
+.cross-context-close { width:40px;height:40px; }
+.cross-page-plus { width:48px;height:48px;box-shadow:none; }
+.cross-page-plus svg { width:23px;height:23px; }
+.cross-page-menu { width:32px;height:32px;background:#282828;border-radius:50%;display:grid;place-items:center;color:white;border:1px solid #ffffff10; }
+.cross-page-stepper-row { display:flex;align-items:center;justify-content:space-between;height:56px; }
+.cross-page-stepper { height:40px; }
+.cross-page-stepper button { display:grid;place-items:center;width:40px;height:40px; }
+.cross-page-stepper button:disabled { opacity:.35; }
+.cross-page-stepper span { font-size:15px; min-width:32px;text-align:center;border-left:1px solid #ffffff20;border-right:1px solid #ffffff20; }
+.cross-page-fallback { background:#242424;padding:8px;border:1px solid #ffffff12;width:225px;border-radius:22px; }
+.cross-page-fallback button { display:block;text-align:left;padding:11px 14px;width:100%;font-size:15px; }
+.cross-expanded { margin:0 5px; border-radius:37px 37px 0 0;background:#0b0b0b;border:1px solid #202020;padding-bottom:env(safe-area-inset-bottom,0px);animation:cross-sheet-in .25s cubic-bezier(.22,.8,.25,1); }
+.cross-sheet-head { height:61px;min-height:61px; }
+.cross-sheet-head strong { font-size:17px;font-weight:600; }
+.cross-sheet-close { width:44px;height:44px; top:12px;right:14px; }
+.cross-grabber { width:36px;height:4px;top:7px; }
+.cross-sheet-head+[class*="flex-1"] { min-height:0; }
+.cross-add-root { display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr));gap:15px 10px;margin:0; }
+.cross-add-root button { min-width:0;min-height:0!important;background:transparent!important;border:0!important;display:flex;flex-direction:column;align-items:center;gap:7px;color:white; }
+.cross-add-root button>div { display:grid;place-items:center;width:min(70px,100%);aspect-ratio:1;background:#303030;border-radius:50%; }
+.cross-add-root button>div>svg { width:27px;height:27px;stroke-width:1.8; }
+.cross-add-root button>span { font-size:13px!important;letter-spacing:0!important;font-weight:500; }
+.cross-media-cards { padding:6px 16px 10px;gap:12px; }
+.cross-media-cards button { background:#303030;min-height:86px;font-weight:500; }
+.cross-media-cards svg { width:28px;height:28px; }
+.cross-layer-list { padding:8px 16px 10px; }
+.cross-layer-row { background:#222;border-radius:14px;min-height:55px; }
+.cross-layer-select { font-size:15px; }
+.cross-layer-select img { width:39px;height:39px; }
+.cross-position { flex:1;min-height:0;padding:4px 16px 12px; }
+.cross-position p { color:white;font-size:15px; margin:15px 0 7px; }
+.cross-position-row button { background:transparent;min-height:58px;font-size:13px;font-weight:500; }
+.cross-position-row svg { width:25px;height:25px;stroke-width:1.75; }
+.cross-segment { display:flex;gap:6px; }
+.cross-segment button { flex:1;height:40px;border-radius:999px;color:white;font-size:15px;font-weight:600; }
+.cross-segment button[aria-pressed=true] { background:white;color:black; }
+.cross-position-fields { display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:18px 0; }
+.cross-position-fields label { font-size:15px; }
+.cross-position-fields label>div { display:flex;align-items:center;background:#303030;margin-top:7px;padding:10px 12px;border-radius:12px; }
+.cross-position-fields input { min-width:0;width:100%;background:transparent;color:white;outline:0;font-size:17px; }
+.cross-position-fields span { color:#999;font-size:14px; }
+/* Visual QA: restore strong template contrast and constrain the scroll rail to its own width. */
+.cross-selected-scroll { overflow:hidden;overflow-x:auto;position:relative;padding-right:8px; }
+.cross-context-close { flex:0 0 40px;position:relative;z-index:1;margin-left:4px; }
+.cross-position-fields input { border:0!important;box-shadow:none!important;appearance:none; }
+/* The edit controls occupy the sheet rather than leaving a second empty tier beneath them. */
+/* Only footer and page controls change. Canvas, header, sticker/list layouts use ABAI's original styles. */
+.cross-footer { background:#0a0a0a;  }
+.cross-compact { background:transparent; }
+.cross-expanded { animation:cross-sheet-in .28s cubic-bezier(.2,.78,.2,1) both; border-radius:26px 26px 0 0; }
+.cross-media-cards,.cross-footer[data-cross-panel="tools"]>div:last-child { animation:cross-content-in .22s cubic-bezier(.2,.78,.2,1) both; }
+@keyframes cross-content-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+.cross-main-dock {width:min(275px,calc(100% - 64px));}
+.cross-media-cards {gap:8px;padding-inline:14px;}
+.cross-media-cards button {min-width:0;background:#1d1d1d;border:1px solid #ffffff12;border-radius:16px;}
+.cross-page-plus {width:40px;height:40px;}
+.cross-page-plus svg {width:20px;height:20px;}
+.cross-native-page-ready [data-cross-native-page]{opacity:0;pointer-events:none;}
+@media(prefers-reduced-motion:reduce){.cross-footer{transition:none;animation:none}.cross-sheet-head,.cross-media-cards,.cross-footer[data-cross-panel="tools"]>div:last-child{animation:none}}
+
+/* Native owns the only visible interactive surface. Inline preview opacity cannot leak a duplicate. */
+.cross-native-page-ready [data-cross-native-page]{opacity:0!important;pointer-events:none!important;box-shadow:none!important}
+.cross-page-plus,.cross-page-menu{border-radius:50%!important;aspect-ratio:1;flex:none}
+.cross-page-plus{width:40px!important;height:40px!important}
+.cross-page-menu{width:32px!important;height:32px!important}
+.cross-idle-dock{height:48px;gap:16px}
+.cross-main-dock{height:48px;width:min(275px,calc(100% - 64px));justify-content:space-evenly}
+.cross-main-dock button{height:44px;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px}
+.cross-main-dock button span{font-size:10.5px;font-weight:500;white-space:nowrap;line-height:12px}
+.cross-layer-button{height:48px;width:48px}
+.cross-material-tabs{display:flex;align-items:center;gap:4px;background:#252525;border-radius:999px;padding:3px;}
+.cross-material-tabs button{padding:8px 21px;font-size:15px;border-radius:999px;color:#b8b8b8;}
+.cross-material-tabs button[aria-pressed=true]{background:#454545;color:white;}
+.cross-expanded{animation:cross-panel-enter .36s cubic-bezier(.32,.72,0,1) both;}
+.cross-media-cards,.cross-footer[data-cross-panel="tools"]>div:last-child{animation:none}
+@keyframes cross-panel-enter{from{transform:translateY(100%)}to{transform:translateY(0)}}
+.cross-closing{animation:cross-panel-exit .26s cubic-bezier(.32,.72,0,1) both;pointer-events:none}
+@keyframes cross-panel-exit{from{transform:translateY(0)}to{transform:translateY(100%)}}
+.cross-page-fallback{animation:cross-menu-open .28s cubic-bezier(.19,1.35,.38,1) both;transform-origin:50% 100%}
+@keyframes cross-menu-open{from{opacity:0;transform:scale(.72)}to{opacity:1;transform:scale(1)}}
+@media(prefers-reduced-motion:reduce){.cross-expanded,.cross-closing,.cross-page-fallback{animation:none}}
+
+/* Icon-only bottom controls: use ABAI's original outlined icons, one centered row. */
+.cross-main-dock{width:min(275px,calc(100% - 64px));padding-inline:7px;background:#252525}
+.cross-main-dock button{display:grid;place-items:center;gap:0;color:white}
+.cross-main-dock svg,.cross-layer-button svg{width:24px;height:24px;stroke-width:1.8}
+.cross-layer-button{background:#252525}
+.cross-selected-dock{height:52px;border-radius:26px;background:#252525}
+.cross-selected-scroll button{height:52px;min-width:48px;gap:0;display:grid;place-items:center}
+.cross-selected-scroll svg{width:23px;height:23px;stroke-width:1.8}
+
+/* Independent footer layer: a spacer commits the final canvas viewport, the visible
+   panel slides on a layer above it. No moving black block is left in normal flow. */
+.cross-footer-slot{background:transparent;pointer-events:none}
+.cross-footer{position:absolute;left:0;right:0;bottom:0;width:auto;overflow:hidden}
+.cross-compact{padding:0 16px calc(env(safe-area-inset-bottom,0px) + 10px);background:transparent}
+.cross-idle-dock{height:48px;gap:16px;justify-content:space-between}
+.cross-main-dock{width:min(252px,calc(100% - 64px));background:#303030;padding-inline:5px}
+.cross-layer-button{background:#303030}
+.cross-selected-dock{background:#303030}
+.cross-expanded{margin:0 5px;background:#151515;animation:cross-panel-enter .34s cubic-bezier(.32,.72,0,1) both}
+.cross-closing{animation:cross-panel-exit .30s cubic-bezier(.32,.72,0,1) both;pointer-events:none}
+@media(prefers-reduced-motion:reduce){.cross-expanded,.cross-closing{animation:none}}
+
+/* Controls stay attached to their page. The viewport crops them, never pins them.
+   Do not unmount or disable a grip mid-gesture; opacity changes are composited. */
+.cross-page-control-layer{position:absolute;inset:0;z-index:46;pointer-events:none;overflow:hidden;transition:opacity .13s ease-out}
+.cross-page-control-layer button{pointer-events:auto}
+.cross-page-controls-in{opacity:1}
+.cross-page-controls-out{opacity:0}
+.cross-page-controls-out button{pointer-events:none}
+.cross-native-page-ready .cross-page-control-layer button{pointer-events:none!important}
+.cross-compact{padding-bottom:calc(env(safe-area-inset-bottom,0px) + 4px)}
+@media(prefers-reduced-motion:reduce){.cross-page-control-layer{transition:none}}
+
+/* Seven equally spaced tools in one actual native glass capsule; no isolated more button. */
+.cross-idle-dock{justify-content:center;gap:0}
+.cross-main-dock{width:100%;max-width:100%;padding-inline:5px}
+.cross-main-dock button{flex:1;min-width:0}
+.cross-main-dock svg{width:23px;height:23px}
+.cross-sheet-head{height:48px;min-height:48px;padding-top:3px}
+.cross-sheet-head strong{font-size:16px}
+.cross-sheet-close{width:36px;height:36px;top:6px;right:12px}
+.cross-expanded [data-cross-tab]>div{min-height:0}
+.cross-expanded .cross-media-cards{padding-top:5px;padding-bottom:5px}
+.cross-expanded .cross-media-cards button{min-height:78px}
+.cross-page-control-layer{opacity:1!important;transition:none}
+.cross-page-control-layer button{transition:opacity .13s ease-out,background-color .13s ease-out}
+.cross-page-controls-out button:not([data-cross-active-grip="true"]){opacity:0;pointer-events:none}
+.cross-page-controls-out button[data-cross-active-grip="true"]{opacity:1}
+.cross-native-page-ready .cross-page-control-layer button{opacity:0!important;pointer-events:none!important}
+@media(prefers-reduced-motion:reduce){.cross-page-control-layer button{transition:none}}
+
+/* v12: stable dark panel and native selection controls; no WebKit transparency swaps. */
+.crosspage-v3 .cross-expanded{background:#222;border:none;border-radius:26px 26px 0 0;animation:cross-panel-enter .40s cubic-bezier(.333333,.75,.666667,1) both}
+.crosspage-v3 .cross-closing{animation:cross-panel-exit .40s cubic-bezier(.333333,.75,.666667,1) both}
+.crosspage-v3 .cross-sheet-head{padding-top:0}
+.crosspage-v3 .cross-grabber{display:none}
+.crosspage-v3 .cross-native-segment{display:flex;align-items:center;gap:0;background:#303030;border-radius:999px;padding:2px;height:36px;min-height:36px;overflow:visible}
+.crosspage-v3 .cross-native-segment button{flex:1;min-width:0;height:32px;display:flex;align-items:center;justify-content:center;padding:0 4px!important;border:0!important;border-radius:999px;box-shadow:none!important;background:transparent!important;color:#ddd!important;font-size:14px!important;font-weight:500!important;transition:background-color .18s,color .18s}
+.crosspage-v3 .cross-native-segment button[aria-pressed=true]{background:#505050!important;color:white!important}
+.crosspage-v3 .cross-material-tabs{width:164px}
+.crosspage-v3 .cross-ratio-segment{width:100%}
+.crosspage-v3 .cross-ratio-segment button>div{font-family:inherit;font-size:14px;letter-spacing:0}
+.crosspage-v3 .cross-ratio-segment button svg{display:none}
+.crosspage-v3.cross-native-sheet-ready .cross-native-segment{visibility:hidden!important;pointer-events:none!important}
+@media(prefers-reduced-motion:reduce){.crosspage-v3 .cross-expanded,.crosspage-v3 .cross-closing{animation:none}}
+
+
+/* v13: match the observed SCRL charcoal-black sheet and lighter cards.
+   Keep the panel on the stable WebKit surface; do not reparent any views. */
+.crosspage-v3 .cross-expanded{
+  margin:0 8px;
+  background:linear-gradient(180deg,#0d0d0d,#090909 22%,#080808);
+  border:1px solid rgba(255,255,255,.085);
+  border-radius:36px 36px 0 0;
+  animation:cross-panel-enter .36s cubic-bezier(.333333,.75,.666667,1) both;
+}
+.crosspage-v3 .cross-closing{animation:cross-panel-exit .36s cubic-bezier(.333333,.75,.666667,1) both;pointer-events:none}
+.crosspage-v3 .cross-expanded .cross-media-cards button{background:#303030;border:0;border-radius:18px}
+@media(prefers-reduced-motion:reduce){.crosspage-v3 .cross-expanded,.crosspage-v3 .cross-closing{animation:none}}
+
+/* v14: one sheet clock, one surface. Existing editor tracks and category bar retain
+   their old heights and bottom coordinates; there is no separate black band. */
+.crosspage-v3 .cross-expanded{
+  --cross-sheet-duration:420ms;
+  --cross-sheet-ease:cubic-bezier(.333333,.35,.666667,1);
+  --cross-sheet-travel:100%;
+  background:#0b0b0b;
+  animation:cross-v14-enter var(--cross-sheet-duration) var(--cross-sheet-ease) both;
+}
+.crosspage-v3 .cross-closing{animation:cross-v14-exit var(--cross-sheet-duration,420ms) var(--cross-sheet-ease,cubic-bezier(.333333,.35,.666667,1)) both;pointer-events:none}
+@keyframes cross-v14-enter{from{transform:translateY(var(--cross-sheet-travel,100%))}to{transform:translateY(0)}}
+@keyframes cross-v14-exit{from{transform:translateY(0)}to{transform:translateY(var(--cross-sheet-travel,100%))}}
+.crosspage-v3 .cross-expanded .animate-in{animation:none!important}
+.crosspage-v3 .cross-footer[data-cross-panel="none"]{pointer-events:none}
+.cross-dock-layer{
+  position:absolute;left:0;right:0;bottom:0;z-index:49;
+  display:flex;flex-direction:column;justify-content:flex-start;
+  transition:opacity 240ms cubic-bezier(.333333,.35,.666667,1),transform 420ms cubic-bezier(.333333,.35,.666667,1);
+}
+.cross-dock-shown{opacity:1;transform:translateY(0)}
+.cross-dock-hidden{opacity:0;transform:translateY(18px);pointer-events:none}
+.crosspage-v3 .cross-expanded[data-cross-photo-panel="true"]{margin-inline:0;padding-bottom:0}
+.crosspage-v3 .cross-expanded[data-cross-photo-panel="true"] [data-cross-image-editor]>div{background:transparent!important;border-color:transparent!important}
+.crosspage-v3 .cross-expanded .cross-tool-body{overscroll-behavior:contain}
+.crosspage-v3 .cross-sheet-head{z-index:2;flex-shrink:0}
+.cross-header-edge-blur{
+  position:absolute;z-index:2;left:0;right:0;top:100%;height:20px;pointer-events:none;
+  background:linear-gradient(to bottom,rgba(8,8,8,.32),rgba(8,8,8,0));
+  -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+  -webkit-mask-image:linear-gradient(to bottom,#000 0%,rgba(0,0,0,.62) 35%,transparent 100%);
+  mask-image:linear-gradient(to bottom,#000 0%,rgba(0,0,0,.62) 35%,transparent 100%);
+}
+.crosspage-v3 .cross-footer[data-cross-motion-panel="true"]{overflow:visible;--cross-sheet-travel:calc(100% + 72px)}
+.cross-motion-bar{position:absolute;left:4px;right:4px;bottom:calc(100% + 12px);height:57px;z-index:3}
+.cross-compose-shell>div{background:#0b0b0b}
+.cross-compose-shell [data-compose-head]{margin-top:max(0px,calc(var(--cross-photo-height) - 262px))}
+.cross-compose-shell [data-compose-tabs]{background:transparent;border-color:transparent}
+.cross-compose-shell [data-compose-controls] [style*="mask-image"]{-webkit-mask-image:none!important;mask-image:none!important}
+@media(prefers-reduced-motion:reduce){
+  .crosspage-v3 .cross-expanded,.crosspage-v3 .cross-closing{animation:none}
+  .cross-dock-layer{transition:none}
+}
+/* Don't leave a clipped white object-action capsule peeking above an open sheet.
+   It remains available on the object in the normal editing view. */
+.crosspage-v3 [data-cross-context-pill]{transition:opacity .15s ease-out}
+.crosspage-v3[data-cross-sheet-open=true] [data-cross-context-pill]{opacity:0!important;pointer-events:none!important}
+.crosspage-v3[data-cross-sheet-open=true] [data-cross-context-pill] button{pointer-events:none!important}
+.cross-motion-bar{bottom:calc(100% + 13px)}
+/* No extra dark border around the photo tools, the outer rounding still marks the sheet. */
+.crosspage-v3 .cross-expanded[data-cross-photo-panel=true]{border-width:1px 0 0}
+
+/* v15: the outgoing sheet clears the dock before the dock makes its return.
+   No two rows of controls are visible at once. */
+.cross-dock-hidden{transform:translateY(60px);transition-duration:130ms,260ms}
+.cross-dock-shown[data-cross-dock-return=true]{transition-delay:338ms,338ms;transition-duration:120ms,120ms}
+.cross-compose-shell>div{top:var(--cross-workspace-top,56px)!important}
+@media(prefers-reduced-motion:reduce){.cross-dock-layer{transition:none!important}}
+
+/* v16: full-bleed scrolling. The sheet's rounded frame is the only clipping
+   boundary. Content can draw beneath the floating top glass and all the way
+   down to the screen edge. Safe-area spacing travels WITH the scroll content. */
+.crosspage-v3[data-cross-sheet-open=true] .cross-footer-slot{background:#070707}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true]{
+  --cross-sheet-header:48px;
+  --cross-scroll-safe:var(--cross-safe-bottom,env(safe-area-inset-bottom,0px));
+  padding-bottom:0;
+}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] .cross-sheet-head{
+  position:absolute;top:0;left:0;right:0;z-index:5;
+  height:var(--cross-sheet-header);min-height:var(--cross-sheet-header);
+  border-radius:35px 35px 0 0;pointer-events:none;isolation:isolate;
+}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] .cross-sheet-head>strong,
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] .cross-sheet-head>.cross-material-tabs{
+  position:relative;z-index:2;
+}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] .cross-sheet-head :is(button,.cross-native-segment){pointer-events:auto;z-index:2}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] .cross-header-edge-blur{
+  top:0;height:calc(var(--cross-sheet-header) + 22px);z-index:0;border-radius:35px 35px 0 0;
+  background:linear-gradient(to bottom,rgba(11,11,11,.82) 0%,rgba(11,11,11,.62) 45%,rgba(11,11,11,.23) 77%,rgba(11,11,11,0) 100%);
+  -webkit-backdrop-filter:blur(15px);backdrop-filter:blur(15px);
+  -webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 38%,rgba(0,0,0,.72) 68%,transparent 100%);
+  mask-image:linear-gradient(to bottom,#000 0%,#000 38%,rgba(0,0,0,.72) 68%,transparent 100%);
+}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] .cross-tool-shell{
+  border-radius:35px 35px 0 0;height:100%;min-height:0;overflow:hidden;
+}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] :is(.cross-tool-body,.cross-layer-list,.cross-position,.cross-media-scroll){
+  box-sizing:border-box;flex:1;min-height:0;height:100%;overflow-y:auto!important;overflow-x:hidden!important;
+  -webkit-overflow-scrolling:touch;overscroll-behavior:contain;scrollbar-width:none;
+  padding-top:calc(var(--cross-sheet-header) + 16px)!important;
+  padding-bottom:calc(var(--cross-scroll-safe) + 12px)!important;
+  border-radius:35px 35px 0 0;
+}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] :is(.cross-tool-body,.cross-layer-list,.cross-position,.cross-media-scroll)::-webkit-scrollbar{display:none}
+/* Nested vertical scrollers previously clipped at the header/padding boundary.
+   Remove only the nested clipping in the cross-page editor. One real scroll host. */
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] .cross-tool-body .edge-scroll{
+  margin-top:0!important;margin-bottom:0!important;height:auto!important;min-height:0!important;
+  padding-top:0!important;padding-bottom:0!important;overflow:visible!important;
+}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] .cross-tool-body :is([data-layout-panel],[data-layout-editor],[data-text-editor],[data-text-editor-scroll]){
+  height:auto!important;min-height:0!important;overflow:visible!important;
+}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] .cross-tool-body [data-layout-panel]>div{height:auto!important;overflow:visible!important}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] .cross-tool-body [data-layout-panel]>div>div.grid{padding-bottom:0!important}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true][data-cross-tab=motion] .cross-tool-body>div{padding-bottom:0!important}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true][data-cross-tab=add] .cross-tool-body>div{padding-bottom:0!important}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] [data-text-tabs]{
+  position:sticky;top:var(--cross-sheet-header);z-index:3;
+  background:rgba(11,11,11,.55);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+  border-radius:8px;
+}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] [data-text-editor-scroll] .sticky{
+  top:calc(var(--cross-sheet-header) + 38px);background:rgba(11,11,11,.58);
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] .cross-media-scroll{
+  padding-top:calc(var(--cross-sheet-header) + 5px)!important;
+}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] .cross-media-scroll .cross-media-cards{padding-top:0;padding-bottom:0}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] .cross-position{padding-top:calc(var(--cross-sheet-header) + 4px)!important}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] .cross-layer-list{padding-top:calc(var(--cross-sheet-header) + 8px)!important}
+/* Shared image editor retains its old fixed slider/buttons/category positions. */
+.crosspage-v3 .cross-expanded[data-cross-photo-panel=true] .cross-header-edge-blur{height:18px}
+/* Blur is a sibling above the scroller, not nested in an isolated header.
+   Safari/Chromium otherwise sample an empty header backdrop and recreate a
+   hard rectangular dark bar. Two independent layers fade to real transparency. */
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] .cross-sheet-head{isolation:auto}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true]>.cross-header-edge-blur{
+  left:0;right:0;top:0;z-index:4;height:calc(var(--cross-sheet-header) + 26px);
+  background:linear-gradient(to bottom,rgba(11,11,11,.65) 0%,rgba(11,11,11,.38) 39%,rgba(11,11,11,.12) 70%,transparent 100%);
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+  -webkit-mask-image:none;mask-image:none;
+}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true]>.cross-header-edge-blur::before{
+  content:"";position:absolute;inset:0;border-radius:35px 35px 0 0;
+  -webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);
+  -webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 28%,rgba(0,0,0,.55) 58%,transparent 100%);
+  mask-image:linear-gradient(to bottom,#000 0%,#000 28%,rgba(0,0,0,.55) 58%,transparent 100%);
+}
+/* fixed-height photo editor: the small upper fade does not cover its control rows */
+.crosspage-v3 .cross-expanded[data-cross-photo-panel=true]>.cross-header-edge-blur{top:48px;height:18px;z-index:3}
+/* A progressive blur uses decreasing radii toward the trailing edge. Even
+   WebKit variants that flatten the mask before compositing cannot create a
+   hard 16px-to-zero boundary. */
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true]>.cross-header-edge-blur::before{
+  content:none;
+}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true]>.cross-header-edge-blur>i{
+  position:absolute;left:0;right:0;top:0;display:block;pointer-events:none;
+  border-radius:35px 35px 0 0;
+  -webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 25%,rgba(0,0,0,.6) 62%,transparent 100%);
+  mask-image:linear-gradient(to bottom,#000 0%,#000 25%,rgba(0,0,0,.6) 62%,transparent 100%);
+}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true]>.cross-header-edge-blur>i:nth-child(1){height:100%;-webkit-backdrop-filter:blur(1px);backdrop-filter:blur(1px)}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true]>.cross-header-edge-blur>i:nth-child(2){height:83%;-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true]>.cross-header-edge-blur>i:nth-child(3){height:67%;-webkit-backdrop-filter:blur(7px);backdrop-filter:blur(7px)}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true]>.cross-header-edge-blur>i:nth-child(4){height:51%;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+
+/* v17: WebKit includes a scroll container's padding in sticky insets. The
+   header-sized offset must not be added twice. Text/category controls stack
+   immediately below the floating sheet header rather than over the cards. */
+.crosspage-v3 .cross-expanded[data-cross-text-panel=true] [data-text-tabs]{top:4px;z-index:3;background:rgba(11,11,11,.34)}
+.crosspage-v3 .cross-expanded[data-cross-text-panel=true] [data-text-editor-scroll] .sticky{top:44px;background:rgba(11,11,11,.34)}
+/* Do not rasterize the entire 5000+pt tall filtered symbol sheet into one
+   WebKit backing texture. Identical monochrome treatment per row, no reflow. */
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] [data-cross-symbol-list]{filter:none!important;touch-action:pan-y}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] [data-cross-symbol-list].flex-col>div{
+  filter:grayscale(1) brightness(0) invert(1);
+  content-visibility:auto;contain-intrinsic-size:auto 44px;
+}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] [data-cross-symbol-list].flex-wrap>button>span{
+  filter:grayscale(1) brightness(0) invert(1);
+}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true][data-cross-sub=symbol] .cross-tool-body{touch-action:pan-y}
+ /* During the moving sheet, WebKit's backdrop compositor can briefly sample
+    its own title. Keep the gradient, enable blur only once the glass settles. */
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true]:not([data-cross-sheet-settled=true])>.cross-header-edge-blur>i{
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+}
+
+/* v18: real stationary text controls. The font grid has its own full-height
+   scroll view below the two rows; nothing can draw behind either row. */
+.crosspage-v3 .cross-expanded[data-cross-text-panel=true] .cross-tool-body{
+  overflow:hidden!important;padding-bottom:0!important;display:flex;flex-direction:column;
+}
+.crosspage-v3 .cross-expanded[data-cross-text-panel=true] .cross-tool-body [data-text-editor]{
+  height:100%!important;min-height:0!important;overflow:hidden!important;width:100%;
+}
+.crosspage-v3 .cross-expanded[data-cross-text-panel=true] [data-text-tabs]{
+  position:relative;top:auto;background:transparent;-webkit-backdrop-filter:none;backdrop-filter:none;
+}
+.crosspage-v3 .cross-expanded[data-cross-text-panel=true] .cross-tool-body [data-text-editor-scroll]{
+  height:auto!important;min-height:0!important;overflow-y:auto!important;overflow-x:hidden!important;
+  padding-bottom:calc(var(--cross-scroll-safe) + 12px);
+  -webkit-overflow-scrolling:touch;overscroll-behavior:contain;
+}
+.crosspage-v3 .cross-expanded[data-cross-text-panel=true] [data-font-categories]{background:transparent}
