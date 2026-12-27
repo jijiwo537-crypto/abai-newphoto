@@ -18,6 +18,7 @@ import { paintTextBg, paintTextShadow, layoutText, drawTextRuns, drawUnderline, 
 import { BusyLayer, HeldBusy, afterBusyPainted } from './BusyLayer';
 import { waveWarp, revealPathD, drawWaveBatch, type WaveJob } from '../utils/waveWarp';
 import { snapHaptic, haptic } from '../utils/haptics';
+import { chooseSnap, snapCandidate, type SnapCandidate } from '../utils/dragSnap';
 import { hsvToHex, hexToHsv } from '../utils/hsv';
 import { canvasToUrl, revokeUrl, revokeUrlsLater } from '../utils/blobUrl';
 import { nativeImage, blobToNativeFile } from '../utils/nativeImage';
@@ -1108,6 +1109,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   }, [imageState, layout, maskScale]);
 
   /** 把位置吸附到畫布中線／邊界／遮罩交界，並回報要亮哪幾條線 */
+  const snapHoldRef = useRef<{ id?: string; x: string | null; y: string | null } | null>(null);
   const snapToGuides = useCallback((x0: number, y0: number, w0: number, h0: number, rot = 0, edgeOnly = false, selfId?: string) => {
     const offsG = getLayoutOffsetsRef.current?.();
     if (!offsG || !w0 || !h0 || !enableSnappingRef.current) return { x: x0, y: y0, guides: [] as any[] };
@@ -1116,18 +1118,20 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     // 自己的範圍也是墨水（＝選取框），不是外框
     const ext = inkExtentOf(selfId ? objectsRef.current.find((z: any) => z && z.id === selfId) : null, w0, h0, rot);
     let cx = x0 + w0 / 2, cy = y0 + h0 / 2;
-    /* 經典／創意拼圖共用 8 個螢幕像素的吸附距離。這裡先換算成
+    /* 經典／創意拼圖共用 4 個螢幕像素的吸附距離。這裡先換算成
        畫布座標，因此不同手機尺寸與預覽倍率下的吸附力道仍然一致。 */
-    const cssW = baseCssWRef.current;
+    // 預覽放大時一樣是 4 個螢幕像素（以前沒算進放大倍率，放大 3 倍時 12 個像素外就被吸走）
+    const cssW = baseCssWRef.current * Math.max(1, viewTRef.current.k);
     const perCss = cssW > 0 ? offsG.cw / cssW : 3;   // 一個畫面像素等於幾個畫布單位
     const snap = Math.max(0.75, perCss * 4);
+    const held = snapHoldRef.current?.id === selfId ? snapHoldRef.current : null;
+    const hold = { id: selfId, x: null as string | null, y: null as string | null };
     const seams = seamLinesRef.current();
     /**
      * 單軸吸附：候選是「這條線」＋「中心要位移多少才貼上去」。
      *  1. 中心線只跟「物件中心」配對 —— 邊緣碰到中心線不算對齊。
      *  2. 取最近的那一條，不是第一條符合的。
-     *  3. 兩條一樣近但要往相反方向拉，就不要動 —— 不然會這一格黏一邊、
-     *     下一格黏另一邊，看起來就是在抖。
+     *  3. 貼住之後要拖遠一點才放開；兩條差不多近就留在原本那條，不會來回跳（utils/dragSnap，跟跨頁拼圖同一套）。
      */
     const others = objLinesRef.current(selfId);
     const regionCenters = (() => {
@@ -1140,26 +1144,20 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     })();
     /* centreOnly：只跟「我的中心」配對的線（其他物件的中心）。
        邊緣碰到別人的中心不算對齊，跟畫布中線是同一條規則。 */
-    const axis = (c0: number, lo: number, hi: number, centre: number, edges: number[], seamList: number[], centreOnly: number[] = []) => {
-      const cands: { d: number }[] = [];
+    const axis = (which: 'x' | 'y', c0: number, lo: number, hi: number, centre: number, edges: number[], seamList: number[], centreOnly: number[] = []) => {
+      const cands: SnapCandidate[] = [];
       const mid = c0 + (lo + hi) / 2;
-      if (!edgeOnly) cands.push({ d: centre - mid });
-      for (const v of [...edges, ...seamList]) {
-        cands.push({ d: v - (c0 + lo) });
-        cands.push({ d: v - (c0 + hi) });
-      }
-      if (!edgeOnly) for (const v of [...seamList, ...centreOnly]) cands.push({ d: v - mid });
-      const near = cands.filter(z => Math.abs(z.d) < snap).sort((a, b) => Math.abs(a.d) - Math.abs(b.d));
-      if (!near.length) return 0;
-      const best = near[0];
-      const TIE = Math.max(0.75, snap * 0.06);
-      if (near.some(z => Math.abs(Math.abs(z.d) - Math.abs(best.d)) < TIE && Math.abs(z.d - best.d) > TIE)) return 0;
-      return best.d;
+      if (!edgeOnly) { cands.push(snapCandidate('c', centre, mid)); for (const v of [...seamList, ...centreOnly]) cands.push(snapCandidate('c', v, mid)); }
+      for (const v of [...edges, ...seamList]) cands.push(snapCandidate('a', v, c0 + lo), snapCandidate('b', v, c0 + hi));
+      const pick = chooseSnap(cands, snap, held?.[which]);
+      hold[which] = pick?.key ?? null;
+      return pick?.d ?? 0;
     };
     /* 畫布的邊界／中線／交界，再加上「其他物件的邊緣」——
        所以圖片跟圖片、圖片跟文字之間也吸得到、也會亮線。 */
-    cx += axis(cx, ext.l, ext.r, offsG.cw / 2, [0, offsG.cw, ...(edgeOnly ? [] : others.xs)], seams.xs, regionCenters.xs);
-    cy += axis(cy, ext.t, ext.b, offsG.ch / 2, [0, offsG.ch, ...(edgeOnly ? [] : others.ys)], seams.ys, regionCenters.ys);
+    cx += axis('x', cx, ext.l, ext.r, offsG.cw / 2, [0, offsG.cw, ...(edgeOnly ? [] : others.xs)], seams.xs, regionCenters.xs);
+    cy += axis('y', cy, ext.t, ext.b, offsG.ch / 2, [0, offsG.ch, ...(edgeOnly ? [] : others.ys)], seams.ys, regionCenters.ys);
+    snapHoldRef.current = hold;
     return { x: cx - w0 / 2, y: cy - h0 / 2, guides: linesAt(cx + (ext.l + ext.r) / 2, cy + (ext.t + ext.b) / 2, ext.r - ext.l, ext.b - ext.t, edgeOnly, selfId) };
   }, [linesAt, imageState, layout, maskScale]);
 
@@ -2202,6 +2200,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (st.glowSpeed !== undefined) setGlowSpeed(st.glowSpeed);
     if (st.glowMoImg) setGlowMoImg(st.glowMoImg);
     if (st.glowMoText) setGlowMoText(st.glowMoText);
+    if (st.linkMode === 'none' || st.linkMode === 'solid' || st.linkMode === 'dash') setLinkMode(st.linkMode);
     if (st.linkColor !== undefined) setLinkColor(st.linkColor);
     /* 新增進來的內容（圖片／文字／圖形）。
        文字與圖形本身就是純資料，放回去就完整了；圖片少了 img（那是 DOM 元素，

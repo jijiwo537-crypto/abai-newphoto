@@ -173,6 +173,8 @@
 | 圖片調整 | Image settings |
 | 編輯文字 | Edit text |
 | 編輯符號 | Edit symbols |
+| 輸入 | Type |
+| 移動 | Move |
 | 輸入文字 | Enter text |
 | 輸入文字... | Enter text… |
 | 字體 | Font |

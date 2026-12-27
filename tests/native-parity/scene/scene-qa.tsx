@@ -52,6 +52,17 @@ export const CASES: Record<string, any> = {
   'mask-right-star': { layout: 'mask-right', canvasRatio: '3:2', holeCount: 18, holeType: 'star', holeSize: 40, maskColor: '#A8C3E6', holes: holesIn(18, 300, 650) },
   'mask-bottom-dots': { layout: 'mask-bottom', canvasRatio: '1:1', holeCount: 12, holeType: 'heart', holeSize: 35, holes: holesIn(12, 880, 280), patternType: 'dot', dotSize: 15, dotGap: 0, maskColor: '#f4b6c2' },
   'around-glow-link': { layout: 'mask-around', canvasRatio: '4:5', holeCount: 10, holeType: 'circle', holeSize: 45, holes: holesIn(10, 520, 660), holeGlow: 60, linkMode: 'solid', maskColor: '#1f2a44' },
+  /* 圖案發光的邊：各種形狀、亮光＋深色照片、兩側都有（使用者 12/27：圖案周圍有深色鋸齒邊） */
+  ...Object.fromEntries(['star', 'circle', 'heart'].flatMap(k => [
+    [`glow-right-${k}`, { layout: 'mask-right', canvasRatio: '3:2', holeCount: 12, holeType: k, holeSize: 40, holes: holesIn(12, 300, 650), holeGlow: 60, holeGlowColor: '#ffffff', maskColor: '#f4b6c2' }],
+    [`glow-dark-${k}`, { layout: 'mask-right', canvasRatio: '3:2', holeCount: 12, holeType: k, holeSize: 40, holes: holesIn(12, 300, 650), holeGlow: 60, holeGlowColor: '#ffffff', maskColor: '#101014' }],
+    [`glow-link-${k}`, { layout: 'mask-right', canvasRatio: '3:2', holeCount: 12, holeType: k, holeSize: 40, holes: holesIn(12, 300, 650), holeGlow: 60, holeGlowColor: '#ffffff', linkMode: 'solid', maskColor: '#ffffff' }],
+    [`glow-full-${k}`, { layout: 'image-full', canvasRatio: '3:2', holeCount: 12, holeType: k, holeSize: 40, holes: holesIn(12, 900, 600), holeGlow: 60, holeGlowColor: '#ffffff', maskColor: '#ffffff' }],
+  ])),
+  'glow-shapes': { layout: 'image-full', canvasRatio: '1:1', holeCount: 0, holes: [], objects: ['star', 'heart', 'circle', 'triangle', 'square'].flatMap((kind, i) => [true, false].flatMap((filled, j) => ([['#ffffff', '#ffffff'], ['#ffd60a', '#ff2d55']] as const).map(([color, glowColor], q) =>
+    ({ id: `g${i}${j}${q}`, type: 'shape', kind, filled, color, glow: 60, glowColor, x: 30 + i * 195, y: 30 + (j * 2 + q) * 240, w: 130, h: 130, rot: i * 11, lineW: 8, dash: 0 })))) },
+  'glow-holes': { layout: 'image-full', canvasRatio: '1:1', holeCount: 0, holes: [], objects: ['star', 'heart', 'love', 'flower', 'bow'].flatMap((hole, i) => [true, false].flatMap((filled, j) => ([['#ffffff', '#ffffff'], ['#ffd60a', '#ff2d55']] as const).map(([color, glowColor], q) =>
+    ({ id: `h${i}${j}${q}`, type: 'shape', kind: 'hole', hole, filled, color, glow: 60, glowColor, x: 30 + i * 195, y: 30 + (j * 2 + q) * 240, w: 130, h: 130, rot: i * 11, lineW: 8, opacity: q ? 50 : 100 })))) },
   'gingham': { layout: 'mask-right', canvasRatio: '3:2', holeCount: 8, holeType: 'circle', holes: holesIn(8, 300, 650), patternType: 'gingham', maskColor: '#c7e8c0' },
   'stripes': { layout: 'mask-bottom', canvasRatio: '1:1', holeCount: 8, holeType: 'square', holes: holesIn(8, 880, 280), patternType: 'stripe', maskColor: '#ffd6a5' },
   'full-objects': { layout: 'image-full', canvasRatio: '1:1', holeCount: 0, objects: [

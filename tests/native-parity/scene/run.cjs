@@ -8,7 +8,7 @@ const golden = fs.existsSync(GOLDEN) ? JSON.parse(fs.readFileSync(GOLDEN, 'utf8'
 const update = !!process.env.UPDATE_GOLDEN, engine = `${process.env.BROWSER || 'chromium'}${process.env.CHANNEL ? '/' + process.env.CHANNEL : ''}`;
 const pw = require('playwright'), browserType = pw[process.env.BROWSER || 'chromium'];
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:4321/';
-const CASES = ['backdrop-masks', 'mask-right-star', 'mask-bottom-dots', 'around-glow-link', 'gingham', 'stripes', 'full-objects', 'multi-photo'];
+const CASES = ['backdrop-masks', 'mask-right-star', 'mask-bottom-dots', 'around-glow-link', 'gingham', 'stripes', 'full-objects', 'multi-photo', 'glow-right-star', 'glow-link-heart', 'glow-shapes', 'glow-holes'];
 (async () => {
   const b = await browserType.launch(process.env.CHANNEL ? { channel: process.env.CHANNEL } : {}); let failed = 0;
   for (const c of CASES) {

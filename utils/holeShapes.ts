@@ -8,6 +8,7 @@ import { HEART_MAIN, HEART_ICON, traceUnitShape, hexStarPoints, traceRadial, rad
  *
  * 這裡只做「畫」這件事：沒有 React、沒有任何工具自己的狀態。
  */
+import { shadowOnly } from './stableText';
 import { SHAPE_IMAGES } from './shapeImages';
 import { STAR_BURSTS, glintMaskCanvas, GLINT_PAD, GLINT_N } from './starBursts';
 import { isVectorShape, traceVectorShape } from './vectorShapes';
@@ -861,7 +862,7 @@ export const drawHoleShape = (
       ctx.shadowColor = gcol;
       for (const r of blurs) {
         ctx.shadowBlur = r;
-        drawTextShape(ctx, o.hole, gly, 0, 0, size, col, false, 0);
+        shadowOnly(ctx, () => drawTextShape(ctx, o.hole, gly, 0, 0, size, col, false, 0));
       }
       ctx.restore();
     }
@@ -910,11 +911,14 @@ export const drawHoleShape = (
     ctx.save();
     ctx.shadowColor = gcol;
     ctx.fillStyle = col; ctx.strokeStyle = col; ctx.lineWidth = lw;
+    /* 只畫光，本體由下面照常畫一次。以前每一層光都連本體一起畫（加上最後那次共四次），
+       邊緣半透明的那一圈疊成不透明，就變成鋸齒的硬邊（使用者 12/28） */
     for (const r of blurs) {
       ctx.shadowBlur = r;
-      if (solid) ctx.fill(); else ctx.stroke();
+      shadowOnly(ctx, () => { drawShapePath(ctx, o.hole, 0, 0, size); if (solid) ctx.fill(); else ctx.stroke(); });
     }
     ctx.restore();
+    drawShapePath(ctx, o.hole, 0, 0, size);   // 畫光時路徑移到畫布外面了，本體的路徑重新建立
   }
   // 描邊畫在本體底下、寬度加倍，本體蓋住內半邊就只剩外面那一圈
   if (sw > 0) {

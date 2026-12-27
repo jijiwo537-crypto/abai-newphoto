@@ -28,6 +28,8 @@ test('grid glow keeps the same renderer while tuning and at rest; source strokes
  const grid=fs.readFileSync(new URL('../components/GridLayoutTool.tsx',import.meta.url),'utf8');
   assert.match(grid,/density \* Math.abs\(scale\), !motionFrame/);
   assert.match(grid,/cacheGlow && GRID_SHAPE_KINDS.has\(image.shape\) && !solid/);
- assert.match(grid,/for \(let i=0;i<3;i\+\+\) ctx.stroke\(path\)/);
+ // 光底下不再疊三次白描邊：半透明的邊疊三次會變硬、變成鋸齒框（使用者 12/27）。本體的向量描邊在後面只畫一次
+ assert.doesNotMatch(grid,/for \(let i=0;i<3;i\+\+\) ctx.stroke\(path\)/);
+ assert.match(grid,/if \(!cached\)/);
  assert.match(grid,/density: number, cacheGlow = false/);
 });

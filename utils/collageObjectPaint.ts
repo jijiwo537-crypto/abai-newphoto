@@ -701,16 +701,18 @@ export function makeObjectPainter(env: ObjectPaintEnv) {
             /* 小畫布的寬高是無條件進位到整數像素的，照它真正的大小貼回去（＝像素÷縮放）。
                以前硬拉成 bw＋2×pad，每調一格發光、進位差就不一樣，發光的邊緣會微微伸縮 —— 看起來在抖 */
             ctx.drawImage(glowImg.c, -glowImg.pad, -glowImg.pad, glowImg.c.width / glowImg.kk, glowImg.c.height / glowImg.kk);
-            // 原本每一層也會連同形狀本身畫一次，照樣畫（半透明的圖形外觀不變）
-            for (let gi = 0; gi < glowRs.length; gi++) { paintShapePath(!!solid); if (!solid) fillTrackSquares(ctx, o.kind, bw, bh, ((o as any).textureBaseW || o.w) * s, ((o as any).textureBaseH || o.h) * s); }
           } else
+          /* 只畫光，本體由後面照常畫一次。以前每一層光都連本體一起畫，邊緣半透明的那一圈疊成不透明，
+             就變成鋸齒的硬邊；半透明的圖形開發光也會變得比較不透明（使用者 12/28） */
           for (const r of shapeGlowBlurs(bw, bh)) {
             ctx.shadowBlur = r * gAmt;
+            shadowOnly(ctx, () => {
             if (solid && COMPOSITE_SHAPE_KINDS.has(o.kind)) {
               drawFeatheredShapeBody(ctx, scoreKindOf(o.kind, (o as any).scoreSeed, (f as any)?.scoreAnim, scoreWaveOf(o, f)), bw, bh, o.shapeFeather, col,
                 undefined, o.innerColor || '#FFFFFF', { innerSize: o.innerSize, outlineWidth: o.outlineWidth,
                   baseW: ((o as any).textureBaseW || o.w) * s, baseH: ((o as any).textureBaseH || o.h) * s });
             } else { paintShapePath(!!solid); if (!solid) fillTrackSquares(ctx, o.kind, bw, bh, ((o as any).textureBaseW || o.w) * s, ((o as any).textureBaseH || o.h) * s); }
+            });
           }
           ctx.restore();
         }

@@ -4,7 +4,9 @@ import {readFileSync} from 'node:fs';
 
 test('image-pattern halo is not cut out again at fractional-alpha edges', () => {
   const source = readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
-  assert.match(source, /if \(!isImageHole\(holeType\)\)\s*\{\s*items\.forEach\(it => eraseGlowBody/);
+  assert.match(source, /if \(!isImageHole\(holeType\)\) items\.forEach/);
+  // 不透明的圖案也完全不挖；只有還在淡入的才挖，而且往內縮
+  assert.match(source, /it\.a < \.999[^\n]*eraseGlowBody\(gg, it\.h, it\.sz - inset \* 2/);
   // Repeated knockout removes light precisely where the body is partially
   // transparent. Retaining the halo prevents this coverage-dependent dark rim.
   const bodyAlpha = .5, haloAlpha = .6;

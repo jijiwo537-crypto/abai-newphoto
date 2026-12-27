@@ -1,4 +1,4 @@
-/* 12/28 跨頁拼圖新介面（V18）專用實機測試：複製頁的上下順序、25 頁捲動、面板捲動與開關、從「檔案」逐張匯入。
+/* 12/28 跨頁拼圖新介面（V18）專用實機測試：複製頁的上下順序、25 頁捲動、面板捲動與開關、從「檔案」逐張匯入、換比例與欄位升降的動畫。
    只用測試照片，不碰相簿、不存檔。手指的觸控與原生分段按鈕要另外用手確認（網頁送不出真的手指）。 */
 type Out = { ok: boolean; detail: string };
 type Kit = {
@@ -84,6 +84,59 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
         r.say(body.scrollTop > 100 && Math.abs(t2.top - tabs.top) < 1 && Math.abs(c2.top - cat.top) < 1, `字體捲了 ${body.scrollTop.toFixed(0)} 點，兩排分類沒有動`);
       }
       await close();
+      return r.out();
+    } },
+    { id: 'crossMotion', limitSec: 150, name: '跨頁新介面：換比例、直橫式、欄位升降的動畫連續，原生按鈕不換材質，預覽夠清楚', run: async () => {
+      const r = report(); await start(2);
+      api().pageAction(0, 'right'); await wait(() => api().pages() === 2); await k.sleep(800);
+      /* 這台網頁畫面實際一秒更新幾次 */
+      const gaps: number[] = []; let last = await frame(); for (let i = 0; i < 120; i++) { const t = await frame(); gaps.push(t - last); last = t; }
+      gaps.sort((a, b) => a - b); r.note(`網頁動畫更新 ${(1000 / gaps[60]).toFixed(0)} 次／秒`);
+      type F = { t: number; p: DOMRect; btn?: DOMRect; more?: DOMRect; plus?: DOMRect };
+      const pageOf = () => all('[data-page-id]').find(e => !e.closest('[data-cross-page-control-layer]') && !e.dataset.crossNativePage)!;
+      const grab = (): F => { const e = pageOf(), id = e.dataset.pageId; return { t: performance.now(), p: e.getBoundingClientRect(),
+        btn: one(`[data-cross-native-page="drag:${id}"]`)?.getBoundingClientRect(), more: one(`[data-cross-native-page="${id}"]`)?.getBoundingClientRect(), plus: one('[data-cross-native-page="plus"]')?.getBoundingClientRect() }; };
+      const film = async (go: () => void, ms: number) => { const f = [grab()]; go(); const end = performance.now() + ms; while (performance.now() < end) { await frame(); f.push(grab()); } return f; };
+      await open('ratio'); await k.sleep(400);
+      const seg = (id: string) => () => one(`[data-cross-segment-id="${id}"]`)?.click();
+      for (const id of ['ratio:1:1', 'ratio:9:16', 'orientation:landscape', 'orientation:portrait', 'ratio:4:5']) {
+        const f = await film(seg(id), 900), a = f[0].p, z = f[f.length - 1].p;
+        const go = Math.abs(z.width - a.width) + Math.abs(z.height - a.height), q = f.map(x => (Math.abs(x.p.width - a.width) + Math.abs(x.p.height - a.height)) / Math.max(1, go));
+        let back = 0, first = 0; for (let i = 1; i < q.length; i++) { back = Math.max(back, q[i - 1] - q[i]); if (!first && q[i] > .002) first = q[i]; }
+        const moved = f.filter((_, i) => q[i] > .002 && q[i] < .998), took = moved.length ? moved[moved.length - 1].t - moved[0].t : 0;
+        /* 兩顆按鈕：每一格都要在頁面正下方、左右對稱、跟頁面底的距離不變 */
+        const gap0 = f[0].btn ? f[0].btn.top - f[0].p.bottom : 0; let side = 0, below = 0;
+        for (const x of f) if (x.btn && x.more) { const mid = (Math.min(x.btn.left, x.more.left) + Math.max(x.btn.right, x.more.right)) / 2; side = Math.max(side, Math.abs(mid - (x.p.left + x.p.width / 2))); below = Math.max(below, Math.abs(x.btn.top - x.p.bottom - gap0)); }
+        r.say(go < 2 || moved.length >= 8 && back < .01 && first < .35 && took < 420, `${id}：過渡 ${took.toFixed(0)}ms、中間 ${moved.length} 格、第一格走 ${(first * 100).toFixed(0)}%、倒退 ${(back * 100).toFixed(1)}%`);
+        r.say(!!f[0].btn && !!f[0].more && side < 1.5 && below < 1.5, `${id}：按鈕偏離頁面中心最多 ${side.toFixed(1)} 點、離頁面底的距離變動 ${below.toFixed(1)} 點（要 <1.5）`);
+      }
+      const b = grab(); r.say(!!b.btn && !!b.plus && b.btn.width <= b.plus.width * .75, `頁面按鈕 ${b.btn?.width.toFixed(0)} 點、加號 ${b.plus?.width.toFixed(0)} 點`);
+      await close();
+      /* 欄位升降：全程不能露出網頁版的替身按鈕（一露出就是材質忽然切換），工具列收起時也不能換手 */
+      const native = !!one('.cross-idle-dock.cross-native-hidden');
+      const seen = (q: string) => all(q).some(e => e.getClientRects().length > 0 && getComputedStyle(e).visibility === 'visible' && Number(getComputedStyle(e).opacity) > 0);
+      for (const ui of ['ratio', 'materials', 'text']) {
+        let swap = 0, n = 0; const edge = () => one('footer.cross-expanded')?.getBoundingClientRect().top ?? innerHeight; let at = edge(); const t0 = performance.now(); one(`[data-cross-ui="${ui}"]`)?.click(); let ready = 0, still = innerHeight;
+        while (performance.now() - t0 < 900) { await frame(); n++; if (native && seen('footer .cross-native-segment')) swap++; still = edge(); if (Math.abs(still - at) > .5) { ready = performance.now() - t0; at = still; } }
+        const t1 = performance.now(); one('.cross-sheet-close')?.click(); let gone = 0, dock = 0; at = edge();
+        while (performance.now() - t1 < 900) { await frame(); n++; if (native && seen('footer .cross-native-segment')) swap++; if (native && seen('.cross-idle-dock')) dock++; still = edge(); if (at < innerHeight - .5 && Math.abs(still - at) > .5) { gone = performance.now() - t1; at = still; } }
+        r.say(!swap && !dock && ready > 0 && ready < 450 && gone > 0 && gone < 420 && !one('footer.cross-expanded'), `${ui}：升 ${ready.toFixed(0)}ms、降 ${gone.toFixed(0)}ms（從點下去算到停住），${n} 格裡露出替身 ${swap + dock} 格${native ? '' : '（這台沒有原生按鈕，只驗時間）'}`);
+      }
+      /* 預覽清晰度：照片的點陣至少是螢幕的 1.5 倍（原圖不夠大除外） */
+      await k.sleep(1500); const dpr = Math.min(3, devicePixelRatio || 1); let low = 9, seenPhotos = 0;
+      for (const im of all<any>('svg[data-classic-photo] image')) { const box = im.getBoundingClientRect(), href = im.getAttribute('href'); if (!href || box.width < 4 || im.getAttribute('opacity') === '0') continue;
+        const e = new Image(); e.src = href; await e.decode().catch(() => {}); if (!e.naturalWidth) continue; seenPhotos++; low = Math.min(low, Math.max(e.naturalWidth, e.naturalHeight) / (Math.max(box.width, box.height) * dpr)); e.removeAttribute('src'); }
+      r.say(seenPhotos > 0 && low >= 1.5, `照片預覽：${seenPhotos} 張，最低有螢幕的 ${low.toFixed(2)} 倍像素（要 ≥1.5）`);
+      /* 佈局裡的照片：換比例的每一格都要看得到照片（舊的還蓋著、或新的已經畫好），不能黑一下 */
+      await open('layout'); all<HTMLButtonElement>('[data-layout-panel] button').filter(b => /^\d+張:/.test(b.title))[1]?.click(); await k.sleep(800); await close();
+      const id = one('[data-layout-content-wrapper]')?.dataset.layoutId;
+      if (!id) r.say(false, '加不進佈局'); else {
+        if (!api().filledTestLayout(id) && !api().cellUrls(id).some(Boolean)) await api().fillTestLayout(id, (window as any).__abaiQAFiles()); await k.sleep(2500); await open('ratio'); await k.sleep(400);
+        let dark = 0, n = 0; const look = () => { const e = one('[data-layout-content-wrapper]'); n++; if (!e || !e.querySelector('canvas[data-layout-ghost]') && e.querySelector<HTMLElement>('[data-layout-photo-clip]')?.dataset.photosReady !== 'true') dark++; };
+        for (const to of ['ratio:1:1', 'orientation:landscape', 'ratio:9:16', 'orientation:portrait']) { const end = performance.now() + 900; seg(to)(); await frame(); while (performance.now() < end) { look(); await frame(); } }
+        r.say(n > 60 && dark === 0, `佈局換比例 ${n} 格，照片沒畫出來 ${dark} 格`); await k.sleep(1200);
+        r.say(!one('canvas[data-layout-ghost]'), '過渡用的暫存畫面都收掉了'); await close();
+      }
       return r.out();
     } },
     { id: 'crossDocImport', limitSec: 240, name: '跨頁新介面：一次匯入 25 張大圖，逐張處理、記憶體不爆', run: async () => {

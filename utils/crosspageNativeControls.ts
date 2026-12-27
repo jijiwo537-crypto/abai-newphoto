@@ -13,8 +13,11 @@ type PageGlass={
 };
 let serial=0;
 // Preserve the actual anchor, including negative/offscreen coordinates.
+/** 頁面下方那兩顆的大小：明顯比右邊的加號（40）小；手指按得到的範圍由原生補到 44 */
+export const PAGE_BUTTON = 28;
+export const PLUS_BUTTON = 40;
 export function crosspageCircleFrame(id:string,r:{left:number;top:number;right:number;bottom:number;width:number;height:number},visible=true,opacity=1):Frame{
-  const d=id==='plus'?40:32;
+  const d=id==='plus'?PLUS_BUTTON:PAGE_BUTTON;
   return {id,x:(r.left+r.right-d)/2,y:(r.top+r.bottom-d)/2,w:d,h:d,hidden:r.width<2||r.height<2||!visible,opacity};
 }
 /** UIKit owns the actual controls; the HTML anchors are permanently invisible on a native device
@@ -55,7 +58,7 @@ export function useCrosspageNativeControls(active:boolean, root:React.RefObject<
         /* 離畫面半個螢幕以上的先藏起來（玻璃不用畫），位置寫固定值＝捲動時不用一直傳。
            正在拖的那顆不能藏：藏起來系統會中斷手勢。多留半個螢幕，捲進來之前就已經擺好。 */
         if(id!==`drag:${held.current}`&&id!==`drag:${dragging}`&&(rect.right<bounds.left-bounds.width/2||rect.left>bounds.right+bounds.width/2)){
-          const d=id==='plus'?40:32;return {id,x:-1000,y:-1000,w:d,h:d,hidden:true,opacity:0};
+          const d=id==='plus'?PLUS_BUTTON:PAGE_BUTTON;return {id,x:-1000,y:-1000,w:d,h:d,hidden:true,opacity:0};
         }
         // Page controls remain mounted and retain the ongoing long-press recognizer.
         return crosspageCircleFrame(id,rect,getComputedStyle(el).visibility!=='hidden',id==='plus'?(plusVisibility.current?1:0):(visibility.current||id===`drag:${held.current}`?1:0));
@@ -66,7 +69,7 @@ export function useCrosspageNativeControls(active:boolean, root:React.RefObject<
       if(next===signature&&key===keys)return;
       pending=true;
       const rebuild=key!==keys||!initialized;
-      const work=rebuild?plugin.show({group,animate:false,clip,items:frames.map((f,i)=>({...f,kind:'circle',symbol:f.id==='plus'?'plus':f.id.startsWith('drag:')?'abai.pagegrip':'ellipsis',pointSize:f.id==='plus'?20:18,menu:menus[i]}))}):plugin.reposition({group,frames:frames.filter(f=>sent.get(f.id)!==sigs.get(f.id)),clip});
+      const work=rebuild?plugin.show({group,animate:false,clip,items:frames.map((f,i)=>({...f,kind:'circle',symbol:f.id==='plus'?'plus':f.id.startsWith('drag:')?'abai.pagegrip':'ellipsis',pointSize:f.id==='plus'?20:15,menu:menus[i]}))}):plugin.reposition({group,frames:frames.filter(f=>sent.get(f.id)!==sigs.get(f.id)),clip});
       void work.then(()=>{if(!live)return;signature=next;keys=key;sent=sigs;initialized=true;setNativeOwner(true);}).catch(async()=>{if(live){live=false;cancelAnimationFrame(raf);await plugin?.hide({group,animate:false});setNativeOwner(false);}}).finally(()=>{pending=false;if(!live)void plugin?.hide({group,animate:false});else schedule();});
     };
     void nativePlugin<PageGlass>('NativeGlass').then(async p=>{

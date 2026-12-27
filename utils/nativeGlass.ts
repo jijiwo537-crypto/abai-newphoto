@@ -15,6 +15,8 @@ export type GlassItem =
   | { kind: 'capsule'; el: HTMLElement | null; buttons: GlassButtonSpec[]; dark?:boolean; darkAlpha?:number; /** 左右內距（pt，不給＝8） */ pad?: number };
 
 type HomeTabSpec = { readonly id: string; readonly label: string; readonly symbol: string; readonly selectedSymbol: string };
+/** 只用位移進出（全程不透明，玻璃材質不會中途變）：dy＝往下多少點，delay／duration＝毫秒 */
+export type GlassSlide = { delay?: number; duration: number; dy: number };
 interface NativeGlassApi {
   available?(): Promise<{ available: boolean; liquid: boolean }>;
   homeTabs?(o: { selected: string; items: readonly HomeTabSpec[]; interactive?: boolean }): Promise<{ shown: boolean }>;
@@ -27,9 +29,9 @@ interface NativeGlassApi {
   sheet?(o: NativeSheetPage): Promise<void>;
   closeSheet?(): Promise<void>;
   addListener(ev: 'sheet', cb: (d: { id: string }) => void): Promise<{ remove: () => void }>;
-  show(o: { group: string; items: unknown[]; animate?: boolean }): Promise<void>;
+  show(o: { group: string; items: unknown[]; animate?: boolean; enter?: GlassSlide }): Promise<void>;
   update(o: { group: string; id: string; symbol?: string; tint?: string; enabled?: boolean; title?: string }): Promise<void>;
-  hide(o: { group: string; animate?: boolean }): Promise<void>;
+  hide(o: { group: string; animate?: boolean; exit?: GlassSlide }): Promise<void>;
   addListener(ev: 'tap', cb: (d: { group: string; id: string }) => void): Promise<{ remove: () => void }>;
   addListener(ev: 'menu', cb: (d: { id: string; value: unknown; projectToken?: string }) => void): Promise<{ remove: () => void }>;
   addListener(ev: 'menuClosed', cb: (d: { projectToken?: string }) => void): Promise<{ remove: () => void }>;
@@ -113,7 +115,9 @@ export function useNativeGlassAvailable() {
  * active：這組按鈕現在要不要顯示。items()：每次 render 都重新取（DOM 元素用 ref）。
  * settleMs：網頁那層有進場動畫時，等動畫走完再量位置（不然會量到滑到一半的位置）。
  */
-export function useNativeGlass(group: string, active: boolean, items: () => GlassItem[], onTap: (id: string) => void, deps: unknown[], settleMs = 0) {
+export function useNativeGlass(group: string, active: boolean, items: () => GlassItem[], onTap: (id: string) => void, deps: unknown[], settleMs = 0,
+  /** 給了就用滑動進出；回傳 null＝那一次直接切換、不做動畫 */ slide?: (hiding: boolean) => GlassSlide | null) {
+  const slideRef = useRef(slide); slideRef.current = slide;
   const native = useNativeGlassAvailable();
   const tapRef = useRef(onTap); tapRef.current = onTap;
   const itemsRef = useRef(items); itemsRef.current = items;
@@ -137,14 +141,18 @@ export function useNativeGlass(group: string, active: boolean, items: () => Glas
       const box = { x: r.left, y: r.top, w: r.width, h: r.height };
       return it.kind === 'capsule' ? { kind: 'capsule', ...box, buttons: it.buttons, pad: it.pad, dark: it.dark, darkAlpha: it.darkAlpha } : { ...it, el: undefined, ...box };
     }).filter(Boolean);
-    void nativeGlass().then(p => p?.show({ group, items: list, animate }));
+    const enter = animate ? slideRef.current?.(false) : undefined;
+    void nativeGlass().then(p => p?.show({ group, items: list, animate: animate && enter === undefined, ...(enter ? { enter } : {}) }));
     shown.current = true;
   };
 
   useLayoutEffect(() => {
     if (!native) return;
     if (!active) {
-      if (shown.current) { shown.current = false; void nativeGlass().then(p => p?.hide({ group, animate: !group.startsWith('camera-') })); }
+      if (shown.current) {
+        shown.current = false; const exit = slideRef.current?.(true);
+        void nativeGlass().then(p => p?.hide({ group, animate: exit === undefined && !group.startsWith('camera-'), ...(exit ? { exit } : {}) }));
+      }
       return;
     }
     const first = !shown.current;

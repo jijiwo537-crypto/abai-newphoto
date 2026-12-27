@@ -43,7 +43,9 @@ test('native photos preserve stacking barriers and bypass 2D photo painting',()=
  assert.ok(scene.includes('barriers.push(...entries.filter(e => e.nativePhoto).map(e => e.z))'));
  const tool=fs.readFileSync(new URL('../components/GridLayoutTool.tsx',import.meta.url),'utf8');
  assert.match(tool,/if \(pages.length < 2\) \{[\s\S]*?vectorScene.remove\('__page-seams'\);[\s\S]*?vectorScene.flush(?:Soon)?\(\);[\s\S]*?return;/);
- assert.ok(tool.includes('if (!anim) { raf = requestAnimationFrame(tick); return; }'));
+ // 沒有過渡時不做事，而且迴圈會停（以前一直空轉）
+ assert.match(tool,/if \(!anim\) return;/);
+ assert.match(tool,/if \(kAnimRef\.current \|\| pagesMode \|\| Math\.abs\(kRef\.current - pagesScale\) >= 0\.0001\) raf = requestAnimationFrame\(tick\)/);
  assert.ok(tool.includes('nativePhoto: isScenePhoto ? image.id : undefined'));
 });
 test('unchanged rounded and canvas clips do not invalidate SVG on every frame',()=>{

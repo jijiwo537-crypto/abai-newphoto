@@ -318,9 +318,19 @@ final class ABAIPassthroughView: UIView {
     }
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if let clip=viewportClip,!clip.contains(point) { return nil }
-        let v = super.hitTest(point, with: event)
-        return v === self ? nil : v
+        if let v = super.hitTest(point, with: event), v !== self { return v }
+        /* 按鈕看起來小、但手指按得到的範圍至少 44pt：沒直接按中時，給最近、範圍有蓋到的那一顆 */
+        guard minimumHitSize>0,isUserInteractionEnabled else { return nil }
+        var best:(UIButton,CGFloat)?
+        for case let button as UIButton in subviews where !button.isHidden && button.isUserInteractionEnabled && button.transform == .identity {
+            let grow=max(0,(minimumHitSize-min(button.bounds.width,button.bounds.height))/2)
+            guard button.frame.insetBy(dx:-grow,dy:-grow).contains(point) else { continue }
+            let d=hypot(point.x-button.center.x,point.y-button.center.y)
+            if best==nil || d<best!.1 { best=(button,d) }
+        }
+        return best?.0
     }
+    var minimumHitSize: CGFloat = 0
 }
 
 /// The dock is the only native surface over the web content. Let everything
@@ -1261,6 +1271,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         let items = (call.getArray("items") ?? []).compactMap { $0 as? [String: Any] }
         let animate = call.getBool("animate") ?? true
         let clip = call.getObject("clip")
+        let enter = call.getObject("enter")
         DispatchQueue.main.async {
             guard let web = self.bridge?.webView, let parent = web.superview else { call.reject("沒有畫面"); return }
             let old = self.groups[group]
@@ -1268,19 +1279,23 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
             box.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             if let clip,group.hasPrefix("crosspage-page-chrome-v4") {
                 box.setViewportClip(Self.crosspageClipRect(clip))
+                box.minimumHitSize = 44
             }
             parent.insertSubview(box, aboveSubview: web)
             var map: [String: UIButton] = [:]
             for item in items {
                 let v = (item["kind"] as? String) == "tile" ? self.makeTile(item, group: group, into: &map) : self.makeItem(item, group: group, into: &map)
                 v.isHidden = (item["hidden"] as? Bool) ?? false
-                if group.hasPrefix("crosspage-page-chrome-v4") { v.alpha = CGFloat((item["opacity"] as? NSNumber)?.doubleValue ?? 1) }
+                if group.hasPrefix("crosspage-page-chrome-v4") { Self.setPageControlShown(v, ((item["opacity"] as? NSNumber)?.doubleValue ?? 1) > 0.5, animated: false) }
                 box.addSubview(v)
             }
             self.groups[group] = box
             self.buttons[group] = map
             if let o = old { o.removeFromSuperview() }
-            if animate && old == nil {
+            if old == nil, let enter {
+                /* 只用位移進場：玻璃一旦半透明，系統會先畫成另一種材質，變回不透明那一刻就看得到「換材質」 */
+                Self.slide(box, enter, hiding: false)
+            } else if animate && old == nil {
                 box.alpha = 0
                 box.transform = CGAffineTransform(translationX: 0, y: 10)
                 UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0, options: [.allowUserInteraction]) {
@@ -1426,6 +1441,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         let rows=(call.getArray("segments") ?? []).compactMap{$0 as? [String:Any]}
         let interactive=call.getBool("interactive") ?? true
+        let motion=call.getObject("motion")
         DispatchQueue.main.async {
             guard #available(iOS 26.0,*),let web=self.bridge?.webView,
                   let hostView=self.bridge?.viewController?.viewIfLoaded,
@@ -1495,11 +1511,33 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
                 if !segment.isTracking && segment.selectedSegmentIndex != index { segment.selectedSegmentIndex=index }
                 let rect=Self.crosspageClipRect(row).offsetBy(dx:-segmentBounds.minX,dy:-segmentBounds.minY)
                 if segment.frame != rect {UIView.performWithoutAnimation{segment.frame=rect}}
-                segment.isEnabled=interactive
             }
+            if let motion { Self.followSheet(overlay, motion) }
             call.resolve(["shown":true])
         }
     }
+    /// 分段按鈕跟著網頁面板一起升降：同一條曲線、同樣長度，從網頁動畫已經走到的時間點接上。
+    /// 從第一格到最後一格都是同一個原生元件，不會中途換材質。
+    private static func followSheet(_ overlay: UIView, _ m: [String: Any]) {
+        func n(_ k: String) -> Double { (m[k] as? NSNumber)?.doubleValue ?? 0 }
+        let leaving = (m["dir"] as? String) == "out", duration = n("duration") / 1000, travel = n("travel")
+        let elapsed = max(0, Date().timeIntervalSince1970 - n("startedAt") / 1000)
+        overlay.layer.removeAnimation(forKey: "sheet")
+        guard duration > 0, travel > 0 else { return }
+        if !leaving && elapsed >= duration { return }
+        let c = (m["curve"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.floatValue }
+        let a = CABasicAnimation(keyPath: "transform.translation.y")
+        a.fromValue = leaving ? 0 : travel
+        a.toValue = leaving ? travel : 0
+        a.duration = duration
+        a.beginTime = overlay.layer.convertTime(CACurrentMediaTime(), from: nil) - elapsed
+        a.timingFunction = c.count == 4 ? CAMediaTimingFunction(controlPoints: c[0], c[1], c[2], c[3]) : CAMediaTimingFunction(name: .easeOut)
+        a.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        a.fillMode = .both
+        a.isRemovedOnCompletion = !leaving     // 收下去後停在畫面外，等網頁把這層拿掉
+        overlay.layer.add(a, forKey: "sheet")
+    }
+
     @objc func closeCrosspagePanel(_ call: CAPPluginCall) {
         guard let token=call.getString("token"),token.hasPrefix("crosspage-panel-v12-") else{call.resolve();return}
         DispatchQueue.main.async{self.clearCrosspagePanel(token);call.resolve()}
@@ -1518,7 +1556,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
             if let container = self.groups[group] {
                 let pageGroup=group.hasPrefix("crosspage-page-chrome-v4")
                 if pageGroup,let clip { container.setViewportClip(Self.crosspageClipRect(clip)) }
-                var fades: [(UIView,CGFloat)] = []
+                var shows: [(UIView,Bool)] = []
                 UIView.performWithoutAnimation {
                     for frame in frames {
                         guard let id = frame["id"] as? String, let button = self.buttons[group]?[id] else { continue }
@@ -1526,23 +1564,17 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
                         while let parent = view.superview, parent !== container { view = parent }
                         guard view.superview === container else { continue }
                         func n(_ key: String) -> CGFloat { CGFloat((frame[key] as? NSNumber)?.doubleValue ?? 0) }
-                        view.frame = CGRect(x: n("x"), y: n("y"), width: max(1, n("w")), height: max(1, n("h")))
+                        // 縮小藏起來時 transform 不是原樣，不能寫 frame；用 bounds＋center 永遠是對的
+                        view.bounds = CGRect(x: 0, y: 0, width: max(1, n("w")), height: max(1, n("h")))
+                        view.center = CGPoint(x: n("x") + max(1, n("w")) / 2, y: n("y") + max(1, n("h")) / 2)
                         if button !== view { button.frame = view.bounds }
                         view.isHidden = (frame["hidden"] as? Bool) ?? false
                         if pageGroup, let alpha=frame["opacity"] as? NSNumber {
-                            let goal=CGFloat(alpha.doubleValue)
-                            if abs(view.alpha-goal)>0.001 { fades.append((view,goal)) }
+                            shows.append((view,alpha.doubleValue>0.5))
                         }
                     }
                 }
-                // Native 130ms fade with stable view identity. Do not disable or remove
-                // the active gesture's UIView, even while it is transparent.
-                if !fades.isEmpty {
-                    let duration=UIAccessibility.isReduceMotionEnabled ? 0 : 0.13
-                    UIView.animate(withDuration:duration,delay:0,options:[.beginFromCurrentState,.allowUserInteraction,.curveEaseOut]) {
-                        for (view,goal) in fades { view.alpha=goal }
-                    }
-                }
+                for (view,shown) in shows { Self.setPageControlShown(view, shown, animated: true) }
             }
             call.resolve()
         }
@@ -1592,17 +1624,45 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func hide(_ call: CAPPluginCall) {
         let group = call.getString("group") ?? "default"
         let animate = call.getBool("animate") ?? true
+        let exit = call.getObject("exit")
         DispatchQueue.main.async {
             if self.crosspageMenuView?.groupID == group { self.crosspageMenuView?.removeFromSuperview(); self.crosspageMenuView = nil }
 
             if let box = self.groups.removeValue(forKey: group) {
                 self.buttons.removeValue(forKey: group)
-                if animate {
+                if let exit {
+                    box.isUserInteractionEnabled = false
+                    Self.slide(box, exit, hiding: true) { box.removeFromSuperview() }
+                } else if animate {
                     UIView.animate(withDuration: 0.18, animations: { box.alpha = 0 }, completion: { _ in box.removeFromSuperview() })
                 } else { box.removeFromSuperview() }
             }
             call.resolve()
         }
+    }
+
+    /// 整組原生玻璃滑進／滑出（dy＝往下多少點、delay／duration＝毫秒）。全程不透明，材質不會變；打斷時從目前位置接著走
+    private static func slide(_ box: UIView, _ spec: [String: Any], hiding: Bool, done: (() -> Void)? = nil) {
+        func n(_ k: String) -> Double { (spec[k] as? NSNumber)?.doubleValue ?? 0 }
+        if UIAccessibility.isReduceMotionEnabled { done?(); return }
+        let away = CGAffineTransform(translationX: 0, y: CGFloat(n("dy")))
+        if !hiding { UIView.performWithoutAnimation { box.transform = away } }
+        let timing = hiding ? UICubicTimingParameters(controlPoint1: CGPoint(x: 0.4, y: 0), controlPoint2: CGPoint(x: 1, y: 1))
+            : UICubicTimingParameters(controlPoint1: CGPoint(x: 0.2, y: 0.9), controlPoint2: CGPoint(x: 0.4, y: 1))
+        let run = UIViewPropertyAnimator(duration: max(0.01, n("duration") / 1000), timingParameters: timing)
+        run.addAnimations { box.transform = hiding ? away : .identity }
+        run.addCompletion { _ in done?() }
+        run.startAnimation(afterDelay: max(0, n("delay") / 1000))
+    }
+
+    /// 頁面下方的按鈕出現／消失：用大小，不用透明度（玻璃半透明會換材質）。視圖一直留著，正在拖的手勢不會斷
+    private static func setPageControlShown(_ view: UIView, _ shown: Bool, animated: Bool) {
+        let key = "abaiShown"
+        if let now = view.layer.value(forKey: key) as? Bool, now == shown { return }
+        view.layer.setValue(shown, forKey: key)
+        let goal: CGAffineTransform = shown ? .identity : CGAffineTransform(scaleX: 0.01, y: 0.01)
+        guard animated, !UIAccessibility.isReduceMotionEnabled else { view.transform = goal; return }
+        UIView.animate(withDuration: shown ? 0.22 : 0.14, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) { view.transform = goal }
     }
 
     private static func color(_ name: String) -> UIColor {
@@ -1840,7 +1900,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
            let vc = bridge?.viewController {
             let id = item["id"] as? String ?? ""
             let symbol = item["symbol"] as? String ?? "ellipsis"
-            let icon = ABAIGlass.image(symbol, pointSize: 18) ?? UIImage(systemName:"ellipsis")!
+            let icon = ABAIGlass.image(symbol, pointSize: CGFloat((item["pointSize"] as? NSNumber)?.doubleValue ?? 18)) ?? UIImage(systemName:"ellipsis")!
             let model = rows.map { row in
                 ABAICrosspageSystemMenu.Row(id:row["id"] as? String ?? "", title:row["title"] as? String ?? "", symbol:row["symbol"] as? String ?? "", enabled:row["enabled"] as? Bool != false, destructive:row["destructive"] as? Bool == true)
             }
@@ -1929,7 +1989,7 @@ private struct ABAICrosspageSystemMenu: View {
         } label: {
             Image(uiImage:icon).renderingMode(.template)
                 .foregroundStyle(.white)
-                .frame(width:max(12,diameter-12),height:max(12,diameter-12))
+                .frame(width:max(12,diameter-14),height:max(12,diameter-14))
                 .contentShape(Circle())
         }
         .buttonStyle(.glass)

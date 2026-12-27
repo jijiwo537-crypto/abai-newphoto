@@ -19,9 +19,25 @@ import { registerBudget, scheduleBudgetCheck } from './memoryBudget';
    一頁二十幾張的時候，只用一級 2048 的話預覽光照片就要兩百多 MB */
 export const PREVIEW_LONG = 1024;
 export const PREVIEW_MID = 2048;
+/** 照片少的時候，大張的用這一級：整頁照片在 3 倍螢幕上長邊約 1750 像素，2048 只多一成七，縮放顯示會軟；3072 有 1.75 倍 */
+export const PREVIEW_HIGH = 3072;
+
+/**
+ * 預覽清晰度：照片的點陣只比螢幕多一、兩成時，系統縮放顯示會糊成八成左右，要有約 2 倍才跟成品一樣利。
+ * need＝剛好夠用的像素；回傳實際要準備多少。拖動、縮放中都是同一份（不會動的時候變糊、放手才清楚）。
+ * 記憶體：解開後 3072 約 28MB、2048 約 13MB。照片越多給得越保守，最多約 260MB（iPhone 13 Pro 也安全）；
+ * 超過 16 張照舊只給剛好夠用的。絕不會因為這個去讀原圖。
+ */
+export function sharpNeed(need: number, photos: number): number {
+  if (!(need > 0) || photos > 16) return need;
+  const cap = (photos <= 4 ? PREVIEW_HIGH : PREVIEW_MID) * 0.97;
+  return Math.max(need, Math.min(cap, need * 2));
+}
+/** 這個專案裡有幾張照片（有小副本的才算，小圖本來就不佔多少） */
+export const previewPhotoCount = () => { let n = 0; for (const e of copies.values()) if (e.small) n++; return n; };
 
 interface Entry { small: string | null; smallLong: number; long: number; orig: HTMLImageElement | null; origReady: boolean; origLoading: boolean;
-  mid: string | null; midLong: number; midLoading: boolean; type: string;
+  mid: string | null; midLong: number; midLoading: boolean; midFails?: number; type: string;
   /** 畫面上是不是正在用原圖；不用了從什麼時候開始（共用記憶體預算靠它挑要放掉哪一張） */
   wantOrig?: boolean; wantAt?: number; idleAt?: number;
   /** 小副本是原生端做的檔案網址（不是 blob），收掉時不用 revoke */
@@ -145,19 +161,25 @@ export function previewSrc(url: string, need = 0): string {
   const e = url ? copies.get(url) : undefined;
   if (!e || !e.small) return url;
   if (need <= e.smallLong * 0.98) { origIdle(e, need); return e.small; }
-  // 中間那一級：原圖比 2048 大很多才值得做
-  if (e.long > PREVIEW_MID * 1.15 && need <= PREVIEW_MID * 0.98) {
+  // 中間兩級：原圖比它大很多才值得做
+  const level = [PREVIEW_MID, PREVIEW_HIGH].find(l => e.long > l * 1.15 && need <= l * 0.98);
+  if (level) {
     origIdle(e, need);
-    if (e.mid) return e.mid;
+    if (e.mid && e.midLong >= level) return e.mid;
     if (!e.midLoading) {
       e.midLoading = true;
       const np = nativePathOf(url);
-      (np ? nativeDownsample(np, PREVIEW_MID).then(r => { if (!r) throw new Error('native'); return r.url; })
-          : loadImg(url).then(im => shrink(im, PREVIEW_MID, e.type).finally(() => drop(im)))).then(u => { if (copies.get(url) === e) { e.mid = u; e.midLong = PREVIEW_MID; bump(); } else URL.revokeObjectURL(u); })
-        .catch(() => { e.midLoading = false; });
+      (np ? nativeDownsample(np, level).then(r => { if (!r) throw new Error('native'); return r.url; })
+          : loadImg(url).then(im => shrink(im, level, e.type).finally(() => drop(im)))).then(u => {
+            if (copies.get(url) !== e) { if (u.startsWith('blob:')) URL.revokeObjectURL(u); return; }
+            // 被換下來的那一級畫面上可能還在用：等換好了再收
+            const old = e.mid; e.mid = u; e.midLong = level; e.midLoading = false; bump();
+            if (old?.startsWith('blob:')) setTimeout(() => URL.revokeObjectURL(old), 10000);
+          })
+        .catch(() => { e.midFails = (e.midFails || 0) + 1; e.midLoading = e.midFails >= 3; });
     }
-    // 縮小時若中尺寸還在產生，先沿用已解碼的原圖。
-    return e.origReady ? url : e.small;
+    // 還在產生：先沿用已解碼的原圖、或小一級的那份。
+    return e.origReady ? url : e.mid ?? e.small;
   }
   e.wantOrig = true; e.wantAt = Date.now();
   if (e.origReady) return url;

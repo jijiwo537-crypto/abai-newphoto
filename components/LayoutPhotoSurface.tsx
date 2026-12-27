@@ -9,7 +9,7 @@ import {previews as seamlessPreviews} from './SeamlessLayout';
 import {drawCoveredPhoto} from '../utils/coveredPhoto';
 import {get2dWide} from '../utils/colorSpace';
 import {cellPhotoPlacement} from '../utils/layoutCellPhoto';
-import {PREVIEW_MID,markPreviewMove,previewSrc,previewZoom,usePreviewCopies,whenPreviewStill} from '../utils/previewCopies';
+import {sharpNeed,previewPhotoCount,markPreviewMove,previewSrc,previewZoom,usePreviewCopies,whenPreviewStill} from '../utils/previewCopies';
 
 /* 拖融合程度滑桿的那幾格：共用的 GPU 畫面每格都要複製進這個佈局的 2D 畫布（iOS 上是一次
    同步讀回）。拖曳中改成整個編輯器共用的一張 WebGL 畫布直接疊在原位顯示，同一組像素；
@@ -179,7 +179,7 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
       const cover=cellPhotoPlacement(cw,ch,pw,ph,c).scale;
       const need=cover*Math.max(pw,ph)*Math.min(3,window.devicePixelRatio||1)*previewZoom()*1.1;
       /* 12/23：照片少的時候先準備可以再放大一倍的那份（最多到 2048）：按著放大跟放手一樣清楚，不會放手才變清楚。照片多時照舊，顧記憶體 */
-      const src=previewSrc(c.url,cells.length*Math.max(1,liveBases)<=6?Math.max(need,Math.min(PREVIEW_MID*.97,need*1.9)):need);
+      const src=previewSrc(c.url,sharpNeed(need,cells.length*Math.max(1,liveBases)<=6?Math.max(cells.length*Math.max(1,liveBases)*2,previewPhotoCount()):99));
       const old=resources.current.get(c.id);
       const makeResource=(image:HTMLImageElement):Resource=>({
         url:src,src0:c.url,image,input:document.createElement('canvas'),key:'',output:null,jobs:new LayoutPhotoJobs(),
@@ -719,7 +719,7 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
     };
     // 任何一格出錯（例如畫布記憶體不夠）都不能讓佈局整個不見：底圖留著，下一格再試
     drawRef.current=(viewOnly=false,settle=false)=>{
-      try{drawImpl(viewOnly,settle);}
+      try{drawImpl(viewOnly,settle);if(clipHost.current)clipHost.current.dataset.photosReady=String(!cellsDark());}
       catch(e){const b=(baseSwapped.current?baseRefB:baseRef).current;if(b&&baseState.current)b.style.visibility='';console.warn('layout paint failed',e);if(retries.current++<5)schedule();}
     };
     drawRef.current();

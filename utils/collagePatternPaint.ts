@@ -448,27 +448,9 @@ export function makePatternPainter(env: makePatternPainterEnv) {
       }
       return tmp;
     };
-    /* 光暈裡的本體要比可見本體多擦除一個畫布像素。
-       只填色會在反鋸齒邊緣留下半透明亮線，星形尖角尤其明顯。 */
-    const eraseGlowBody = (
-      g: CanvasRenderingContext2D, h: any, sz: number, angle: number,
-      gx: number, gy: number, fringe = 1,
-    ) => {
-      if (isTextHole(holeType)) {
-        strokeHoleShape(g, h, sz, angle, gx, gy, '#000');
-        return;
-      }
-      g.save();
-      g.translate(gx, gy);
-      g.rotate((angle * Math.PI) / 180);
-      g.fillStyle = '#000';
-      g.strokeStyle = '#000';
-      g.lineJoin = 'round';
-      g.lineWidth = Math.max(0.75, fringe);
-      drawShapePath(g, holeType, 0, 0, sz);
-      g.fill();
-      g.restore();
-    };
+    /** 把本體從光裡挖掉（只給還在淡入的圖案，見 glowPass） */
+    const eraseGlowBody = (g: CanvasRenderingContext2D, h: any, sz: number, angle: number, gx: number, gy: number) =>
+      strokeHoleShape(g, h, sz, angle, gx, gy, '#000');
 
     const glowInto = (
       gg: CanvasRenderingContext2D, h: any, alpha: number,
@@ -741,19 +723,21 @@ export function makePatternPainter(env: makePatternPainterEnv) {
           }
         },
         gg => {
-          // 本體一律用滿透明度挖掉，剩下的才是純粹的光暈
-          // 挖除仍照「全部的本體」來，互相挖除的結果才正確
-          // 圖片遮罩的剪影邊緣本來就有半透明。再做一次 destination-out 會把覆蓋率乘上 (1-alpha)，
-          // 在光暈上挖出一圈沒光的邊。陰影在圖片下面保持連續，看得到的圖片（或遮罩挖空）之後只合成一次。
-          // 向量圖案的行為刻意不變
-          if (!isImageHole(holeType)) {
-            items.forEach(it => eraseGlowBody(gg, it.h, it.sz, it.ang, it.x, it.y, Math.max(1, s)));
-          }
-          if (pairs.length) {
+          /* 本體不透明時完全不挖：光鋪到底，圖案和線直接蓋在上面，邊緣就是「圖案接著光」。
+             以前一律挖掉再蓋：兩個半透明的邊相疊，底下的照片會漏出來，圖案周圍就是一圈深色鋸齒（使用者 12/27）。
+             還在淡入（半透明）的才要挖，不然會先看到圖案裡面的光；而且只挖到離邊緣一個像素多的地方，邊緣底下的光保持連續。
+             圖片遮罩的剪影邊緣本來就有半透明，一律不挖。 */
+          const inset = Math.max(1, s) * 1.5;
+          if (!isImageHole(holeType)) items.forEach(it => {
+            if (it.a < .999 && it.sz > inset * 3) eraseGlowBody(gg, it.h, it.sz - inset * 2, it.ang, it.x, it.y);
+          });
+          const fading = pairs.filter(pr => { const av = Math.min(hA(pr[0]).a, hA(pr[1]).a); return av > .004 && av < .999; });
+          if (fading.length && LINK_W > inset * 2) {
             gg.save();
             linkStyle(gg);
+            gg.lineWidth = LINK_W - inset * 2;
             gg.strokeStyle = '#000';
-            linkPath(gg, pairs);
+            linkPath(gg, fading);
             gg.restore();
           }
         }, box);
