@@ -95,6 +95,9 @@ jobs:
           mkdir -p shots
           xcrun simctl launch "$DEV" com.abai.photo -AppleLanguages '(zh-Hant)' -AppleLocale zh_TW
           sleep 15; xcrun simctl io "$DEV" screenshot shots/0-launch.png
+          # 開起來之後 App 還活著才算過（一開就閃退要變紅）
+          xcrun simctl spawn "$DEV" launchctl list > shots/processes.txt
+          if awk '$1 ~ /^[0-9]+$/' shots/processes.txt | grep -F "UIKitApplication:com.abai.photo["; then echo "App 開起來後正常執行中"; else echo "::error::App 開起來後不在執行中（可能一開就閃退）"; exit 1; fi
           run_qa() {
             tag=$(echo "$1" | tr ':' '-')
             xcrun simctl terminate "$DEV" com.abai.photo >/dev/null 2>&1 || true
@@ -136,7 +139,7 @@ jobs:
           xcrun simctl spawn "$DEV" log show --style compact --last 40m --predicate 'process == "App"' 2>/dev/null | grep -E "ABAIQA|⚡️|error|Error|JS Eval" | tail -600 > shots/app.log || true
           # 閃退紀錄（有的話）
           mkdir -p shots/crash
-          find ~/Library/Logs/DiagnosticReports -name 'App*' -newer xcodebuild.log -exec cp {} shots/crash/ \; 2>/dev/null || true
+          find ~/Library/Logs/DiagnosticReports -name 'App-*' -newer xcodebuild.log -exec cp {} shots/crash/ \; 2>/dev/null || true
           ls shots/crash
           cat shots/qa.log | head -400
       - uses: actions/upload-artifact@v4
