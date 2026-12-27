@@ -3,6 +3,7 @@
    元件裡的狀態由呼叫端透過 env 傳進來；這個檔不碰 React。 */
 import { selectedPatternOffset, selectedPatternPose, paintSelectedPattern, selectedPatternGlow, blurKey, type SelectedFrame } from './selectedAnimations';
 import { LinkGlowTiles } from './linkGlowTiles';
+import { shadowOnly } from './stableText';
 import { get2dWide } from './colorSpace';
 import { scenePixelEdge } from './scenePixelGrid';
 import { isImageHole, isTextHole, holeGlyph, drawTextShape as drawTextShapeRaw, drawShapePath, fillShapePath, glowAmount, glowFromUi } from './holeShapes';
@@ -679,7 +680,7 @@ export function makePatternPainter(env: makePatternPainterEnv) {
                 lg.shadowColor = linkGlowColor;
                 for (const kk of [1, 2, 3]) {
                   lg.shadowBlur = LINK_W * 3 * kk * .9;
-                  linkPath(lg, buckets.get(1)!);
+                  shadowOnly(lg, () => linkPath(lg, buckets.get(1)!));
                 }
                 lg.restore();
                 if(light){
@@ -710,7 +711,7 @@ export function makePatternPainter(env: makePatternPainterEnv) {
                   lg.shadowColor = linkGlowColor;
                   for (const kk of [1, 2, 3]) {
                     lg.shadowBlur = base * kk * 0.9;
-                    linkPath(lg, arr);
+                    shadowOnly(lg, () => linkPath(lg, arr));
                   }
                   gg.save();
                   gg.setTransform(1, 0, 0, 1, 0, 0);

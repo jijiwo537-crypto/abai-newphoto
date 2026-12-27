@@ -2970,6 +2970,26 @@ async function scenarioPro(run: string) {
     /* P5（12/7）：存檔時照片交給原生從原圖合成。同一份作品各存一次（原生合成／網頁原本的存法），成品縮成 24×24 比顏色：
        平均差要小（同一套畫法，只差縮放取樣），而且原生那次真的走原生（不是默默退回網頁）、網頁不用補照片解析度 */
     { id: 'nativePhotoExport', name: '存檔照片交給原生合成：成品跟網頁存的一樣（創意拼圖＋編輯裡的拼圖，3 張 4800 萬像素）', run: () => photoExportRun() },
+    /* 12/28：連線的光改成只有光、不含線本體。手機的畫布要真的畫得出來（本體移到畫布外很遠，只留影子），
+       中間不能是實心的硬邊，而且「整張畫」跟「平移 137,91 的小塊畫」要一樣（分塊存檔的接縫） */
+    { id: 'linkGlow', name: '連線發光：只有光沒有硬邊，分塊畫跟整張畫一樣', run: async () => {
+      const { LinkGlowTiles } = await import('./linkGlowTiles'); const lines: string[] = []; let ok = true;
+      const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
+      for (const dashed of [false, true]) {
+        const tiles = new LinkGlowTiles(), W = 420, H = 300, ox = 137, oy = 91;
+        const paint = (w: number, h: number, x: number, y: number) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d', { willReadFrequently: true })!;
+          g.fillStyle = '#802030'; g.fillRect(0, 0, w, h); g.translate(-x, -y); tiles.draw(g, 40.3, 50.7, 380.2, 250.4, 5, '#ffffff', dashed); const d = g.getImageData(0, 0, w, h).data; c.width = c.height = 1; return d; };
+        const A = paint(W, H, 0, 0), B = paint(200, 150, ox, oy);
+        let worst = 0, peak = 0, step = 0;
+        for (let y = 0; y < 150; y++) for (let x = 0; x < 200; x++) for (let k = 0; k < 3; k++) worst = Math.max(worst, Math.abs(B[(y * 200 + x) * 4 + k] - A[((y + oy) * W + x + ox) * 4 + k]));
+        for (let y = 1; y < H; y++) { const v = A[(y * W + 210) * 4 + 1], u = A[((y - 1) * W + 210) * 4 + 1]; peak = Math.max(peak, v - 32); step = Math.max(step, Math.abs(v - u)); }
+        tiles.dispose(); const n = dashed ? '虛線' : '實線';
+        say(peak > 40, `${n}：畫得出光（最亮多 ${peak} 階，要 >40）`);
+        say(step < 60, `${n}：光是連續的，相鄰像素最多差 ${step} 階（要 <60；含線本體會是一百多）`);
+        say(worst <= 8, `${n}：分塊跟整張最多差 ${worst} 階（要 ≤8）`);
+      }
+      return { ok, detail: lines.join('；') };
+    } },
     /* 12/28 r83D：整體光暈＋濾鏡這組偶發一次平均差 3.35（下一次 0.29）→ 同一組連存 8 次，任何一次不同都要抓到 */
     { id: 'exportGlowRepeat', name: '存檔照片交給原生：整體光暈＋濾鏡連存 8 次，每次都要跟網頁存的一樣', run: () => photoExportRun({ label: '編輯裡的拼圖＋整體光暈＋濾鏡', times: 8 }) },
     /* 12/9 多語言：英／日／韓／簡中各進一次每個工具，找出被切掉的字（內容比框寬、框又不讓它露出來）。

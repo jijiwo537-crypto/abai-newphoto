@@ -64,3 +64,18 @@ test('預覽清晰度：照片少給 2 倍、照片多照舊，記憶體有上�
   for (let n = 1; n <= 16; n++) worst = Math.max(worst, n <= 4 ? n * mb(3072) : 4 * mb(3072) + (n - 4) * mb(2048));
   assert.ok(worst <= 262, `最多 ${worst.toFixed(0)}MB`);
 });
+
+test('連線發光的條帶只有光、不含線本體（分塊存檔接縫、斜線硬邊）', async () => {
+  const strokes = [], ctx = { m: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }, shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0, stack: [],
+    getTransform() { return { ...this.m }; }, setTransform(a, b, c, d, e, f) { this.m = { a, b, c, d, e, f }; },
+    save() { this.stack.push([this.m, this.shadowOffsetX]); }, restore() { [this.m, this.shadowOffsetX] = this.stack.pop(); },
+    beginPath() {}, moveTo(x) { this.x = x; }, lineTo() {}, setLineDash() {}, translate() {}, rotate() {}, drawImage() {},
+    stroke() { strokes.push({ x: this.x + this.m.e, shadow: this.x + this.m.e + this.shadowOffsetX, blur: this.shadowBlur }); } };
+  const had = globalThis.document; globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
+  try {
+    const { LinkGlowTiles } = await load('linkGlowTiles.ts');
+    new LinkGlowTiles().draw(ctx, 10, 10, 110, 60, 3, '#fff', false);
+    assert.equal(strokes.length, 3);
+    for (const s of strokes) { assert.ok(s.x < -1000, '線本體要在畫布外'); assert.ok(s.shadow > 0 && s.shadow < 200, '光要落在條帶裡'); assert.ok(s.blur > 0); }
+  } finally { globalThis.document = had; }
+});
