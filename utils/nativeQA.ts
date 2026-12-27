@@ -2841,6 +2841,11 @@ async function scenarioPro(run: string) {
     { id: 'nativePhotoExport', name: '存檔照片交給原生合成：成品跟網頁存的一樣（創意拼圖＋編輯裡的拼圖，3 張 4800 萬像素）', run: async () => {
       const lines: string[] = []; let ok = true;
       const setFlag = (on: boolean) => { try { if (on) localStorage.setItem('abaiNativeCollage', '1'); else localStorage.setItem('abaiNativeCollage', '0'); } catch { /* 無痕 */ } };
+      let fine: Uint8ClampedArray | null = null;
+      /* 真的有手指碰到螢幕（這一項自己只用程式點，不會產生系統觸控）：照片可能被拖動，沒過時要看得出來 */
+      const touched: string[] = []; const seeTouch = (e: PointerEvent) => { if (e.isTrusted && touched.length < 8) touched.push(`${Math.round(e.clientX)},${Math.round(e.clientY)}`); };
+      window.addEventListener('pointerdown', seeTouch, true);
+      const only = (window as any).__abaiExportOnly as { label: string; times: number } | undefined;
       const shot = async (keepAs?: string): Promise<Uint8ClampedArray | null> => {
         const screen = await waitFor(() => document.querySelector('[data-export-screen]'), 300000, '成品頁');
         const im = await waitFor(() => Array.from(screen.querySelectorAll('img')).find(i => (i as HTMLImageElement).naturalWidth >= 400) as HTMLImageElement | undefined, 30000, '成品圖');
@@ -2856,7 +2861,10 @@ async function scenarioPro(run: string) {
         } catch { /* 存不了就算了 */ }
         const c = document.createElement('canvas'); c.width = c.height = 24; const g = c.getContext('2d', { willReadFrequently: true })!;
         g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, 24, 24);
-        try { return g.getImageData(0, 0, 24, 24).data; } catch { return null; }
+        /* 12/28：差異偶爾出現一次：留一份 96 格灰階，沒過時才分得出是「整張移了一點」還是「顏色真的不同」 */
+        const f = document.createElement('canvas'); f.width = f.height = 96; const fg = f.getContext('2d', { willReadFrequently: true })!;
+        fg.imageSmoothingQuality = 'high'; fg.drawImage(im, 0, 0, 96, 96);
+        try { fine = fg.getImageData(0, 0, 96, 96).data; return g.getImageData(0, 0, 24, 24).data; } catch { return null; }
       };
       /* 12/7：同一次進工具、兩種存法各存一次（創意拼圖每次進去預設圖案的洞會隨機重排，以前分兩次進去，兩張版面本來就不同 → 平均差 6） */
       const once = async (label: string, enter: (() => void | Promise<void>) | null, nativeOn: boolean, leave: boolean) => {
@@ -2924,10 +2932,12 @@ async function scenarioPro(run: string) {
         /* 12/8 實機：4800 萬像素那幾組的網頁對照存檔會留下約 400MB 解碼照片，接著跑 1200 萬像素的單張特效組時網頁程序被關
            → 單張特效那幾組（1200 萬像素）排最前面先跑 */
         { const big = (l: string) => Number(l === '創意拼圖' || l === '編輯裡的拼圖'); cases.sort((x, y) => big(x[0]) - big(y[0])); }   // 4800 萬像素兩組最後跑
-        for (const [label, enter] of cases) {
-          const a = await once(label, enter, true, false);
+        const todo = only ? Array.from({ length: only.times }, () => cases.find(c => c[0] === only.label)!) : cases;
+        for (const [label, enter] of todo) {
+          touched.length = 0;
+          const a = await once(label, enter, true, false), fineA = fine;
           const fxPath = String((window as any).__abaiFxPath || '');
-          const b = await once(label, null, false, true);
+          const b = await once(label, null, false, true), fineB = fine;
           /* 一般特效在成品裡超過 8192 照舊網頁畫（原生記憶體上限），不算錯 */
           if (a.how !== 'ok' && /超過 8192/.test(a.how ?? '')) { lines.push(`（${label}：照片在成品裡超過 8192，照舊網頁存）`); continue; }
           if (a.how !== 'ok') { ok = false; lines.push(`✗ ${label}：原生合成沒有用上（${a.how ?? '沒有走到分塊存檔'}）`); continue; }
@@ -2944,6 +2954,12 @@ async function scenarioPro(run: string) {
           const grid = (px: Uint8ClampedArray) => { const o: string[] = []; for (let gy = 0; gy < 3; gy++) for (let gx = 0; gx < 3; gx++) { let r = 0, g = 0, b = 0, n = 0; for (let y = gy * 8; y < gy * 8 + 8; y++) for (let x = gx * 8; x < gx * 8 + 8; x++) { const i = (y * 24 + x) * 4; r += px[i]; g += px[i + 1]; b += px[i + 2]; n++; } o.push(`${Math.round(r / n)},${Math.round(g / n)},${Math.round(b / n)}`); } return o.join(' '); };
           if (!good) lines.push(`（${label} 差很多的點 ${big} 個／576，最大在 (${at % 24},${Math.floor(at / 24)})：原生 ${a.px[at * 4]},${a.px[at * 4 + 1]},${a.px[at * 4 + 2]} 網頁 ${b.px[at * 4]},${b.px[at * 4 + 1]},${b.px[at * 4 + 2]}）`);
           if (!good && fxPath) lines.push(`（${label} 整體特效：${fxPath}）`);
+          if (!good && fineA && fineB) {
+            const at = (dx: number, dy: number) => { let s = 0, n = 0; for (let y = 8; y < 88; y++) for (let x = 8; x < 88; x++) { const i = (y * 96 + x) * 4, j = ((y + dy) * 96 + x + dx) * 4; s += Math.abs(fineA[i] - fineB[j]) + Math.abs(fineA[i + 1] - fineB[j + 1]) + Math.abs(fineA[i + 2] - fineB[j + 2]); n += 3; } return s / n; };
+            let best = [at(0, 0), 0, 0]; const zero = best[0];
+            for (let dy = -6; dy <= 6; dy++) for (let dx = -6; dx <= 6; dx++) { const v = at(dx, dy); if (v < best[0]) best = [v, dx, dy]; }
+            lines.push(`（${label} 原地差 ${zero.toFixed(2)}，移 (${best[1]},${best[2]})／96 後差 ${best[0].toFixed(2)}；真的手指碰到螢幕 ${touched.length} 次 ${touched.join(' ')}）`);
+          }
           if (!good) lines.push(`（${label} 九宮格 原生［${grid(a.px)}］網頁［${grid(b.px)}］）`);
           if (!good) ok = false;
           lines.push(`${good ? '✓' : '✗'} ${label}：原生合成 vs 網頁存法 平均差 ${mean.toFixed(2)}、最大 ${mx.toFixed(1)}（門檻 3／24）；存檔 ${a.sec.toFixed(1)} 秒 vs ${b.sec.toFixed(1)} 秒`);
@@ -2951,7 +2967,12 @@ async function scenarioPro(run: string) {
         { const h = (window as any).__abaiTierHeld?.(); if (h) { const good = h.most <= 2; if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} 連續存檔後每張照片留著的版本最多 ${h.most} 份（${h.photos} 張；門檻 2，換下來的舊版本要放掉）`); } }
         return { ok, detail: lines.join('；') };
       } catch (e: any) { return { ok: false, detail: `失敗：${String(e?.message ?? e)}；${lines.join('；')}` }; }
-      finally { natRestore(); }
+      finally { window.removeEventListener('pointerdown', seeTouch, true); natRestore(); }
+    } },
+    /* 12/28 r83D：整體光暈＋濾鏡這組偶發一次平均差 3.35（下一次 0.29）→ 同一組連存 8 次，任何一次不同都要抓到 */
+    { id: 'exportGlowRepeat', name: '存檔照片交給原生：整體光暈＋濾鏡連存 8 次，每次都要跟網頁存的一樣', run: async () => {
+      (window as any).__abaiExportOnly = { label: '編輯裡的拼圖＋整體光暈＋濾鏡', times: 8 };
+      try { return await steps.find(s => s.id === 'nativePhotoExport')!.run(); } finally { delete (window as any).__abaiExportOnly; }
     } },
     /* 12/9 多語言：英／日／韓／簡中各進一次每個工具，找出被切掉的字（內容比框寬、框又不讓它露出來）。
        換語言只換「之後新畫的畫面」，主頁還是中文，所以入口照舊用中文找；每個工具看完先換回繁中再回主頁 */

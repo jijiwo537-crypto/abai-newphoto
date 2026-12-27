@@ -361,16 +361,26 @@ export const FONT_PREVIEW_ROW: Record<string, Map<string, number>> = Object.from
 /* 字體預覽圖：先在背景完整解碼好才顯示（不會看到一半、還沒載好的圖）。四張圖一起準備 */
 export const spriteReady = new Set<string>();
 export const spriteWait = new Map<string, Promise<void>>();
+/* 弱參照：只為了離開時能當場放掉，不會讓編輯中多留一份 */
+const spriteImages = new Map<string, WeakRef<HTMLImageElement>>();
 export function prepareSprite(cat: string): Promise<void> {
   let p = spriteWait.get(cat);
   if (!p) {
     const im = new Image();
     im.src = `${import.meta.env.BASE_URL}font-previews/${cat}.png`;
+    const held = new WeakRef(im);
+    spriteImages.set(cat, held);
+    const mine = () => spriteImages.get(cat) === held;   // 離開工具時放掉的那張晚到的結果不算
     p = (im.decode ? im.decode() : new Promise<void>((res, rej) => { im.onload = () => res(); im.onerror = rej; }))
-      .then(() => { spriteReady.add(cat); }, () => { spriteWait.delete(cat); });   // 壞圖不標成就緒，下次打開再試
+      .then(() => { if (mine()) spriteReady.add(cat); }, () => { if (mine()) { spriteWait.delete(cat); spriteImages.delete(cat); } });   // 壞圖不標成就緒，下次打開再試
     spriteWait.set(cat, p);
   }
   return p;
+}
+/** 離開工具時放掉：四張解開約 33MB，以前要等系統回收才還。下次打開文字面板再解一次（解好才顯示，不會閃） */
+export function releaseSprites() {
+  for (const im of spriteImages.values()) im.deref()?.removeAttribute('src');
+  spriteImages.clear(); spriteWait.clear(); spriteReady.clear();
 }
 
 /**
