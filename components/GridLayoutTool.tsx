@@ -6093,16 +6093,36 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     if (width && Number.isInteger(width) && width > 0 && width <= 450)
       pageWidths.current.set(pageKey(ratio, landscape), width);
   };
-  const getRatioDimensions = (ratio = selectedRatio, landscape = isLandscape, fit = false) => {
-    if (activeTab === 'pages' && normalPreviewSize.current) return normalPreviewSize.current;
-    const pad = 8;
-    const maxW = Math.min(450, Math.max(200, containerSize.width - pad));
-    const maxH = Math.max(200, idleViewportHeight.current - pad);
+  const ratioUnits = (ratio: string, landscape: boolean) => {
     let ratioW = 1, ratioH = 1;
     if (ratio === '3:4') { ratioW = landscape ? 4 : 3; ratioH = landscape ? 3 : 4; }
     else if (ratio === '2:3') { ratioW = landscape ? 3 : 2; ratioH = landscape ? 2 : 3; }
     else if (ratio === '9:16') { ratioW = landscape ? 16 : 9; ratioH = landscape ? 9 : 16; }
     else if (ratio === '4:5') { ratioW = landscape ? 5 : 4; ratioH = landscape ? 4 : 5; }
+    return { ratioW, ratioH };
+  };
+  /** 沒有記頁寬（或記的不能用）的舊作品：物件座標是照舊版畫面排的，舊版底部固定 max(36dvh − 6px, 304px)。
+      新版底部只有一條，直接照現在的畫面算頁面會變大、物件全部跑位 → 用舊版的高度算回當時的頁寬 */
+  const legacyPageWidth = (ratio: string, landscape: boolean) => {
+    const el = containerRef.current, slot = gridRootRef.current?.querySelector<HTMLElement>('.cross-footer-slot');
+    if (!el || !slot) return getRatioDimensions(ratio, landscape).width;
+    const css = getComputedStyle(el), box = (a: string, b: string) => (parseFloat(a) || 0) + (parseFloat(b) || 0);
+    const w = el.clientWidth - box(css.paddingLeft, css.paddingRight);
+    const h = el.clientHeight - box(css.paddingTop, css.paddingBottom) + slot.getBoundingClientRect().height - Math.max(window.innerHeight * .36 - 6, 304);
+    const { ratioW, ratioH } = ratioUnits(ratio, landscape);
+    return ratioW * Math.max(1, Math.floor(Math.min(Math.min(450, Math.max(200, w - 8)) / ratioW, Math.max(200, h - 8) / ratioH)));
+  };
+  /** 打開作品時決定頁寬：有記而且能用就照記的，不然用舊版畫面算 */
+  const restorePageWidth = (ratio: string, landscape: boolean, saved?: number) => {
+    const ok = saved && Number.isInteger(saved) && saved > 0 && saved <= 450 && saved % ratioUnits(ratio, landscape).ratioW === 0;
+    rememberPageWidth(ratio, landscape, ok ? saved : legacyPageWidth(ratio, landscape));
+  };
+  const getRatioDimensions = (ratio = selectedRatio, landscape = isLandscape, fit = false) => {
+    if (activeTab === 'pages' && normalPreviewSize.current) return normalPreviewSize.current;
+    const pad = 8;
+    const maxW = Math.min(450, Math.max(200, containerSize.width - pad));
+    const maxH = Math.max(200, idleViewportHeight.current - pad);
+    const { ratioW, ratioH } = ratioUnits(ratio, landscape);
     /* 畫布尺寸必須是比例的整數倍。寬、高不各自 Math.round，不然標示為 3:4 的
        畫布實際會變成 341×454（不是 3:4）；一張嚴格 600×800 的照片無論怎麼
        等比縮放，都不可能同時貼齊四邊，預覽與導出自然會留下次像素白縫。
@@ -6114,8 +6134,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   };
   const { width: previewW, height: previewH } = getRatioDimensions();
   if (activeTab !== 'pages' && activeTab !== 'motion') normalPreviewSize.current = { width: previewW, height: previewH };
-  const previewDimensionsRef = useRef(getRatioDimensions);
-  previewDimensionsRef.current = getRatioDimensions;
 
   /** 觸控結束後瀏覽器還會補送一次 click，兩邊都處理的話一次點擊會被算成兩次 */
   const touchHandledAtRef = useRef(0);
@@ -8671,8 +8689,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         await clearDraft();
         if (!alive) return;
         const restored = joinLegacyPages(initialState,
-          previewDimensionsRef.current(initialState.selectedRatio || '3:4', !!initialState.isLandscape).width);
-        rememberPageWidth(initialState.selectedRatio || '3:4', !!initialState.isLandscape, restored.pageWidth);
+          legacyPageWidth(initialState.selectedRatio || '3:4', !!initialState.isLandscape));
+        restorePageWidth(initialState.selectedRatio || '3:4', !!initialState.isLandscape, restored.pageWidth);
         await restorePhotos(restored);
         if (!alive) return;
         pageFrameRef.current = null; // 已在作品座標中，不可再從上一個空白畫布轉換一次
@@ -8696,8 +8714,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       if (draft) {
         if (draft.projectId) projectIdRef.current = draft.projectId;
         const restored = joinLegacyPages(draft,
-          previewDimensionsRef.current(draft.selectedRatio, draft.isLandscape).width);
-        rememberPageWidth(draft.selectedRatio || '3:4', !!draft.isLandscape, restored.pageWidth);
+          legacyPageWidth(draft.selectedRatio || '3:4', !!draft.isLandscape));
+        restorePageWidth(draft.selectedRatio || '3:4', !!draft.isLandscape, restored.pageWidth);
         await restorePhotos(restored);
         if (!alive) return;
         pageFrameRef.current = null; // 已在作品座標中，不可再從上一個空白畫布轉換一次
