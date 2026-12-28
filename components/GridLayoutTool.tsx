@@ -12644,6 +12644,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       },
       photo: (i: number) => { const { file, ...rest } = (floatingImages[i] ?? {}) as any; return rest; },
       deselect: () => crossDeselect(),
+      /* 僅供專業測試：第 i 頁照原樣畫成圖（交給原生移動用的那張），d＝一個 CSS 點幾個像素 */
+      stagePicture: (i: number, d: number) => { const c = document.createElement('canvas'); c.width = Math.round(previewW * d); c.height = Math.round(previewH * d); return vectorScene.capture(c, { x: i * previewW, y: 0, width: previewW, height: previewH }) ? c : null; },
       exportStill: () => handleExport({ silent: true, stillOnly: true }),
     };
   });

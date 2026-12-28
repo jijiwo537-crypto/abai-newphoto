@@ -529,6 +529,21 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
       list.forEach((_, n) => { const L = shake(err[n]), R = shake(errR[n]); r.say(Math.max(L.range, R.range) < .3, `第 ${n + 1} 張${n === 2 ? '（圓角）' : ''}：左邊來回 ${L.range.toFixed(2)}、右邊 ${R.range.toFixed(2)} 像素（要 <0.3；均方 ${L.rms.toFixed(2)}／${R.rms.toFixed(2)}）`); });
       return r.out();
     } },
+    { id: 'crossStagePicture', limitSec: 120, name: '跨頁拼圖：交給原生移動的那張圖，跟畫面上看到的一樣（佈局、樣式照片、混合、文字、貼圖）', run: async () => {
+      const r = report(); await start(2); const files = await k.photos(4), qa = await nativePlugin<any>('ABAIQA').catch(() => null); if (!qa?.screenGrab) return { ok: false, detail: '這台沒有截圖接口' };
+      const W = api().previewW as number, H = api().previewH as number, D = devicePixelRatio;
+      const compare = async (label: string) => { api().deselect(); await k.sleep(900); const e = one('[data-page-id]')!, q = e.getBoundingClientRect(), g = await qa.screenGrab({ key: `stage-${label}`, x: q.left, y: q.top, w: q.width, h: q.height, hd: true, pixels: true }), a = Uint8ClampedArray.from(atob(g.px), c => c.charCodeAt(0));
+        const t0 = performance.now(), c = api().stagePicture(0, g.w / W) as HTMLCanvasElement | null; if (!c) { r.say(false, `${label}：畫不出來`); return; } const ms = performance.now() - t0, b = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data; let sum = 0, bad = 0, n = 0;
+        /* 3×3 平均再比：兩邊的圖片縮放取樣不同，單一像素的細紋不算 */
+        const at = (p: Uint8ClampedArray, w: number, x: number, y: number, ch: number) => { let v = 0; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) v += p[((y + j) * w + x + i) * 4 + ch]; return v / 9; };
+        for (let y = 4; y < Math.min(g.h, c.height) - 4; y += 2) for (let x = 4; x < Math.min(g.w, c.width) - 4; x += 2) { let d = 0; for (let ch = 0; ch < 3; ch++) d = Math.max(d, Math.abs(at(a, g.w, x, y, ch) - at(b, c.width, x, y, ch))); sum += d; n++; if (d > 20) bad++; }
+        r.say(sum / n < 1.5 && bad / n < .004, `${label}：平均差 ${(sum / n).toFixed(2)}、明顯不同 ${(bad / n * 100).toFixed(2)}%（畫一頁 ${ms.toFixed(0)} 毫秒、${c.width}×${c.height}）`); const big = performance.now(), c3 = api().stagePicture(0, D * 3) as HTMLCanvasElement; c3?.getContext('2d')!.getImageData(0, 0, 1, 1); r.note(`${label}：三倍 ${c3?.width}×${c3?.height} 畫 ${(performance.now() - big).toFixed(0)} 毫秒`); for (const v of [c, c3]) if (v) v.width = v.height = 1; };
+      api().placeFloats([{ i: 0, x: W * .08, y: H * .1, width: W * .5, height: W * .4 }, { i: 1, x: W * .35, y: H * .4, width: W * .5, height: W * .5 }]); await compare('兩張照片');
+      api().styleFloat(1, { imgShadow: 70, imgRadius: 25, imgStrokeWidth: 4, imgGlow: 10 }); await compare('陰影圓角描邊發光'); api().styleFloat(1, { imgBlend: 'multiply', feather: 40, imgShadow: 0, imgStrokeWidth: 0, imgGlow: 0, rotation: 20 }); await compare('混合羽化旋轉'); api().styleFloat(1, { imgBlend: undefined, feather: 0, opacity: 60 }); await compare('半透明');
+      api().addText({ y: 20, height: 60 }); await k.sleep(600); await close(); await compare('加文字');
+      await open('layout'); all<HTMLButtonElement>('[data-layout-panel] button').filter(b => /^\d+張:/.test(b.title))[2]?.click(); await k.sleep(900); await close(); const id = one('[data-layout-content-wrapper]')?.dataset.layoutId; await compare('空佈局'); if (id) { api().placeFloats([]); await k.sleep(200); }
+      return r.out();
+    } },
     { id: 'crossMediaPick', limitSec: 120, name: '跨頁媒體頁：點圖片、影片、檔案時欄位不會自己收掉；檔案選擇器馬上出來；選完後底部工具列不會跳', run: async () => {
       const r = report(), qa = await nativePlugin<any>('ABAIQA').catch(() => null); await start(1); const { isNative } = await import('./native');
       const foot = () => one('footer.cross-expanded'), dock = () => one('.cross-idle-dock')!, webDock = () => isNative() && !dock().classList.contains('cross-native-hidden');

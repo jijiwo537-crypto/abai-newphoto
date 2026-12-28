@@ -92,10 +92,39 @@ export class ClassicVectorScene {
     if(canvas.height!==target.canvas.height)canvas.height=target.canvas.height;
     const g=canvas.getContext('2d')!;
     g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,canvas.width,canvas.height);
+    const keys:unknown[]=[z,density,root.toString(),hr.left,hr.top,k,canvas.width,canvas.height];
+    const {jobs,cacheable}=this.collect(host,g,z,density,root,k,hr,keys);
+    // 凍住的底圖整段手勢都不變：給它一個固定戳記，遮罩就不必每格重新上傳、重算模糊
+    this.backdropCacheStamp=cacheable?JSON.stringify(keys):frozen?`frozen#${++this.backdropSerial}`:undefined;
+    slot.stamp=this.backdropCacheStamp;
+    this.replay(g,jobs);
+    return canvas;
+  }
+
+  /** 照疊放順序重播收集到的每一筆 */
+  private replay(g:CanvasRenderingContext2D,jobs:{z:number;paint:()=>void}[]) {
+    const active=this.activePhoto;this.activePhoto=null;this.capturingBackdrop=true;
+    try{for(const job of jobs.sort((a,b)=>a.z-b.z)){g.save();try{job.paint();}finally{g.restore();}}}
+    finally{this.capturingBackdrop=false;this.activePhoto=active;}
+  }
+
+  /** 把 z 以下的內容（頁面底色、紋理、佈局、照片、影片、文字、圖形）照目前的樣子畫進 target：交給原生縮放、捲動、排序用的圖。
+      region 是場景座標（一倍時的 CSS 點），密度＝target 寬 ÷ region 寬。跟畫面、玻璃遮罩用同一套繪製，不另外寫一份 */
+  capture(target: HTMLCanvasElement, region: SceneBounds, z = 400000) {
+    const host=this.host; if(!host||this.capturingBackdrop)return false;
+    const g=target.getContext('2d')!,hr=host.getBoundingClientRect(),k=Math.max(.0001,this.scale());
+    const sx=target.width/region.width,sy=target.height/region.height,root=new DOMMatrix([sx,0,0,sy,-region.x*sx,-region.y*sy]);
+    g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,target.width,target.height);g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';
+    this.replay(g,this.collect(host,g,z,sx,root,k,hr,[]).jobs);
+    return true;
+  }
+
+  /** 收集 z 以下每一樣東西怎麼畫（backdrop 與 capture 共用） */
+  private collect(host:HTMLElement,g:CanvasRenderingContext2D,z:number,density:number,root:DOMMatrix,k:number,hr:DOMRect,keys:unknown[]) {
     const screenToScene=new DOMMatrix([1/k,0,0,1/k,-hr.left/k,-hr.top/k]);
     const jobs:{z:number;paint:()=>void}[]=[];
     const tokens=this.backdropTokens,token=(o:object)=>{if(!tokens.has(o))tokens.set(o,++this.backdropSerial);return tokens.get(o);};
-    const keys:unknown[]=[z,density,root.toString(),hr.left,hr.top,k,canvas.width,canvas.height];let cacheable=true;
+    let cacheable=true;
     const cssMatrix=(node:Element)=>{
       let linear=new DOMMatrix();
       for(let n:Element|null=node;n;n=n.parentElement){const t=getComputedStyle(n).transform;if(t!=='none')linear=new DOMMatrix(t).multiply(linear);}
@@ -162,13 +191,7 @@ export class ClassicVectorScene {
       keys.push([token(entry),entry.z,revision,typeof entry.opacity==='function'?entry.opacity():entry.opacity??1]);
       jobs.push({z:entry.z,paint:()=>{g.setTransform(root);if(entry.blend)g.globalCompositeOperation=entry.blend;g.globalAlpha=typeof entry.opacity==='function'?entry.opacity():entry.opacity??1;entry.paint(g,density);}});
     }
-    // 凍住的底圖整段手勢都不變：給它一個固定戳記，遮罩就不必每格重新上傳、重算模糊
-    this.backdropCacheStamp=cacheable?JSON.stringify(keys):frozen?`frozen#${++this.backdropSerial}`:undefined;
-    slot.stamp=this.backdropCacheStamp;
-    const active=this.activePhoto;this.activePhoto=null;this.capturingBackdrop=true;
-    try{for(const job of jobs.sort((a,b)=>a.z-b.z)){g.save();try{job.paint();}finally{g.restore();}}}
-    finally{this.capturingBackdrop=false;this.activePhoto=active;}
-    return canvas;
+    return {jobs,cacheable};
   }
 
   private onScroll = () => {
