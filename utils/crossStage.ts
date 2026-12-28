@@ -153,7 +153,7 @@ export class CrossStage {
   // ── 選中的物件 ──
   private held: LiftSent | null = null; private liftGen = 0; private liftSeq = 0; private preparing = false;
   /** 現在的手勢由原生移動物件；moving＝已經真的動了 */
-  holding = false; moving = false; liftWhy = '';
+  holding = false; moving = false; liftWhy = ''; private asking = false;
   private place(v: LiftView) { return JSON.stringify([v.box, v.strip, v.k, v.seams]); }
   /** 下面、上面的東西有沒有變：各畫一張小的比對 */
   private around(v: LiftView) {
@@ -190,16 +190,17 @@ export class CrossStage {
   /** 手指按在選中的物件上：請原生接手。回 true＝已經在原生手上（多放一根手指） */
   grab(taken: () => void): boolean {
     if (this.holding) return true;
+    if (this.asking) return false;   // 兩根手指幾乎同時放下：第一根已經在請原生接手，第二根原生自己看得到
     if (!this.api || !this.held || this.preparing) { this.liftWhy = this.preparing ? '圖還在準備' : this.liftWhy || '還沒有圖'; return false; }
     const v = this.host.lift(); if (typeof v === 'string') { this.liftWhy = v; return false; }
     const h = this.held; if (h.id !== v.id || !h.key.startsWith(v.key) || h.place !== this.place(v)) { this.liftWhy = '樣子或位置變了'; return false; }
     if (h.prints !== this.around(v)) { this.liftWhy = '旁邊的東西變了'; return false; }
-    const seq = ++this.liftSeq; this.liftWhy = '';
-    void this.api.grab({ gen: h.gen, seq, config: v.config }).then((r: any) => { if (seq !== this.liftSeq) return; if (r?.ok) { this.holding = true; this.moving = false; taken(); } else { this.liftWhy = r?.why ?? '原生沒接'; this.held = null; this.dirty(); } }).catch(() => {});
+    const seq = ++this.liftSeq; this.liftWhy = ''; this.asking = true;
+    void this.api.grab({ gen: h.gen, seq, config: v.config }).then((r: any) => { this.asking = false; if (seq !== this.liftSeq) return; if (r?.ok) { this.holding = true; this.moving = false; taken(); } else { this.liftWhy = r?.why ?? '原生沒接'; this.held = null; this.dirty(); } }).catch(() => { this.asking = false; });
     return false;
   }
   /** 長按互換等別的動作要接手：原生馬上放開 */
-  letGo() { if (!this.holding) return; const seq = this.liftSeq; this.holding = this.moving = false; this.held = null; void this.api?.drop({ seq, force: true })?.catch?.(() => {}); this.dirty(); }
+  letGo() { if (!this.holding && !this.asking) return; if (!this.holding) this.liftSeq++; const seq = this.liftSeq; this.holding = this.moving = false; this.held = null; void this.api?.drop({ seq, force: true })?.catch?.(() => {}); this.dirty(); }
   private async objectEnd(d: LiftEnd & { seq: number; fingers: number }) {
     if (d.seq !== this.liftSeq || !this.holding) return;
     if (d.mode !== 'tap') this.host.dropped(d);
