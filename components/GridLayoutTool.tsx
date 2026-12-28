@@ -10394,6 +10394,18 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const lastCanvasZoomRef = useRef<{ anchorC: number; anchorPx: number } | null>(null);
   /* 整排頁面交給原生縮放（utils/crossStage）：這裡只回答「現在長什麼樣子」 */
   const stageHostRef = useRef<any>(null);
+  /** 可以由原生另外畫的虛線：上面沒有別的東西蓋著的空佈局（被蓋住的就畫進頁面圖裡，上下層才不會錯） */
+  const stageLines = (k: number) => {
+    const host = pagesContainerRef.current; if (!host) return [];
+    const hr = host.getBoundingClientRect(), things = Array.from(host.querySelectorAll<HTMLElement>('[data-layout-wrapper],[data-floating-id]')).map(e => ({ z: Number(e.style.zIndex || 0), r: e.getBoundingClientRect() }));
+    return Array.from(host.querySelectorAll<SVGPathElement>('[data-layout-overlay] path[data-grid-dash="3"]')).flatMap(p => {
+      const own = p.closest<HTMLElement>('[data-layout-wrapper]'), m = p.getScreenCTM(); if (!own || !m) return [];
+      const z = Number(own.style.zIndex || 0), r = own.getBoundingClientRect();
+      if (things.some(o => o.z > z && o.r.left < r.right && o.r.right > r.left && o.r.top < r.bottom && o.r.bottom > r.top)) return [];
+      const at = (x: number, y: number) => [(m.a * x + m.c * y + m.e - hr.left) / k, (m.b * x + m.d * y + m.f - hr.top) / k], dash = (parseFloat(p.getAttribute('stroke-dasharray') || '3') || 3) * Math.hypot(m.a, m.b) / k;
+      return [{ id: p.closest<HTMLElement>('[data-layout-overlay]')!.dataset.layoutOverlay!, lines: (p.getAttribute('d') || '').split('M').filter(Boolean).map(s => { const v = (s.match(/-?[\d.]+(?:e-?\d+)?/g) || []).map(Number); return [...at(v[0], v[1]), ...at(v[2], v[3]), dash]; }) }];
+    });
+  };
   stageHostRef.current = {
     view: () => {
       const cont = containerRef.current, col = pagesColRef.current, root = gridRootRef.current, w = containerSize.width;
@@ -10407,9 +10419,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       });
       return { ids: pages.map(p => p.id), pw: previewW, ph: previewH, l: r.left, t: r.top, w, h: r.height, k, anchorPx: w / 2,
         anchorC: (cont.scrollLeft + w / 2 - stripOffset(w, k) - stripSubpixelXRef.current * k) / k, cy: cont.getBoundingClientRect().top + (parseFloat(getComputedStyle(cont).paddingTop) || 0) + (panelShowing ? panelPageTop(previewH * k) : idlePageTop(containerSize.height, previewH * k)) + previewH * k / 2,
-        plus: pages.length - 1 < 24, min: ZOOM_MIN, max: ZOOM_MAX, controls };
+        plus: pages.length - 1 < 24, min: ZOOM_MIN, max: ZOOM_MAX, controls, lines: stageLines(k).flatMap(v => v.lines) };
     },
-    capture: (x: number, y: number, w: number, h: number, d: number) => { const c = document.createElement('canvas'); c.width = Math.round(w * d); c.height = Math.round(h * d); return vectorScene.capture(c, { x, y, width: w, height: h }) ? c : null; },
+    capture: (x: number, y: number, w: number, h: number, d: number) => { const c = document.createElement('canvas'); c.width = Math.round(w * d); c.height = Math.round(h * d); return vectorScene.capture(c, { x, y, width: w, height: h }, 400000, new Set(stageLines(kRef.current || 1).map(v => v.id))) ? c : null; },
     busy: () => isPhotoInteractionBusy() || !!canvasZoomRef.current || !!zoomSpringRef.current || !!panRef.current || !!inertiaRef.current || !!wsGestureRef.current || !!kAnimRef.current || selectionDraggingRef.current,
     still: () => !canvasZoomRef.current && !zoomSpringRef.current,
     settle: (z: number) => { const cz = lastCanvasZoomRef.current; if (!cz || Math.abs(userZoomRef.current - z) < 1e-6) return; flushSync(() => { zoomFrame(z, cz); applyStripGeometry(z, false); setUserZoom(z); }); },

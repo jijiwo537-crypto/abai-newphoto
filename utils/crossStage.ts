@@ -12,6 +12,8 @@ export type StageView = {
   l: number; t: number; w: number; h: number;
   k: number; anchorC: number; anchorPx: number; cy: number; plus: boolean; min: number; max: number;
   controls: Record<string, [page: number, dx: number, dy: number]>;
+  /** 空佈局的虛線（粗細永遠一個點，所以由原生另外畫）：每段 x1 y1 x2 y2，再來是虛線一段多長（都是整排頁面的座標） */
+  lines: number[][];
 };
 export type StageHost = {
   /** 現在的樣子；null＝這時候不能交給原生（影片在播、動畫頁、排頁面…） */
@@ -78,7 +80,7 @@ export class CrossStage {
   }
   private print(page: number, v: StageView) {
     const c = this.host.capture(page * v.pw, 0, v.pw, v.ph, 160 / v.pw); if (!c) return '';
-    const h = pixelHash(c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data); c.width = c.height = 1; return h;
+    const h = pixelHash(c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data) + '|' + v.lines.length; c.width = c.height = 1; return h;
   }
   private async sync(): Promise<void> {
     if (!this.api || !this.live) return;
@@ -103,7 +105,7 @@ export class CrossStage {
         if (!await send(id, page * v.pw, 0, v.pw, v.ph, density)) return this.later();
         this.sent.set(id, { print, density }); fresh = true;
       }
-      const q = stageClose(v), where = JSON.stringify([q, v.ids]);
+      const q = stageClose(v), where = JSON.stringify([q, v.ids, v.lines.length]);
       if (fresh || this.close !== where) {
         this.readyAt = -1; this.close = ''; await raf(); if (at !== this.version || this.host.busy()) return this.later();
         if (!await send('close', q.x, q.y, q.w, q.h, v.max * D, { from: STAGE_PAGE_ZOOM })) return this.later();
@@ -121,7 +123,7 @@ export class CrossStage {
     if (!this.ready()) { this.why = this.api ? '圖還沒準備好' : '沒有原生'; return; }
     const v = this.host.view(); if (!v) { this.why = '這時候不交給原生'; return; }
     const seq = ++this.seq, need = stagePages(v).map(p => v.ids[p.page]); this.why = '';
-    void this.api.begin({ seq, ids: v.ids, need, pw: v.pw, ph: v.ph, l: v.l, t: v.t, w: v.w, h: v.h, cy: v.cy, anchorC: v.anchorC, anchorPx: v.anchorPx, plus: v.plus, base: v.k, startDist, min: v.min, max: v.max, seam: 1.3, seamColor: colors.seam, back: colors.back, controls: v.controls })
+    void this.api.begin({ seq, ids: v.ids, need, pw: v.pw, ph: v.ph, l: v.l, t: v.t, w: v.w, h: v.h, cy: v.cy, anchorC: v.anchorC, anchorPx: v.anchorPx, plus: v.plus, base: v.k, startDist, min: v.min, max: v.max, seam: 1.3, seamColor: colors.seam, back: colors.back, controls: v.controls, lines: v.lines })
       .then((r: { ok: boolean; why?: string }) => { if (r?.ok) { this.showing = seq; if (seq !== this.seq) void this.api?.finish({ seq, force: true }); } else this.why = r?.why ?? '原生沒接'; }).catch(() => {});
   }
   private async ended(d: { seq: number; z: number }) {

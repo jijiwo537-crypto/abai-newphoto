@@ -110,12 +110,23 @@ export class ClassicVectorScene {
 
   /** 把 z 以下的內容（頁面底色、紋理、佈局、照片、影片、文字、圖形）照目前的樣子畫進 target：交給原生縮放、捲動、排序用的圖。
       region 是場景座標（一倍時的 CSS 點），密度＝target 寬 ÷ region 寬。跟畫面、玻璃遮罩用同一套繪製，不另外寫一份 */
-  capture(target: HTMLCanvasElement, region: SceneBounds, z = 400000) {
+  capture(target: HTMLCanvasElement, region: SceneBounds, z = 400000, skipLines?: Set<string>) {
     const host=this.host; if(!host||this.capturingBackdrop)return false;
     const g=target.getContext('2d')!,hr=host.getBoundingClientRect(),k=Math.max(.0001,this.scale());
     const sx=target.width/region.width,sy=target.height/region.height,root=new DOMMatrix([sx,0,0,sy,-region.x*sx,-region.y*sy]);
     g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,target.width,target.height);g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';
-    this.replay(g,this.collect(host,g,z,sx,root,k,hr,[]).jobs);
+    const {jobs,setScreen,level}=this.collect(host,g,z,sx,root,k,hr,[]);
+    /* 空佈局的虛線和加號（玻璃遮罩的底圖不含它們，所以只在這裡加） */
+    for(const node of host.querySelectorAll<SVGPathElement>('[data-layout-overlay] path')){
+      const dash=node.getAttribute('data-grid-dash'),own=node.closest<HTMLElement>('[data-layout-overlay]')!,m=node.getScreenCTM();
+      if(!m||(dash&&skipLines?.has(own.dataset.layoutOverlay!)))continue;
+      jobs.push({z:level(node)+.5,paint:()=>{
+        setScreen(m);const path=new Path2D(node.getAttribute('d')||'');
+        if(!dash){g.globalAlpha=Number(node.closest('g')?.getAttribute('opacity')??1);g.fillStyle='white';g.fill(path);return;}
+        g.strokeStyle=node.getAttribute('stroke')||'';g.lineWidth=1/Math.max(.0001,Math.hypot(m.a,m.b));g.setLineDash((node.getAttribute('stroke-dasharray')||'').split(/[ ,]+/).map(Number));g.stroke(path);
+      }});
+    }
+    this.replay(g,jobs);
     return true;
   }
 
@@ -191,7 +202,7 @@ export class ClassicVectorScene {
       keys.push([token(entry),entry.z,revision,typeof entry.opacity==='function'?entry.opacity():entry.opacity??1]);
       jobs.push({z:entry.z,paint:()=>{g.setTransform(root);if(entry.blend)g.globalCompositeOperation=entry.blend;g.globalAlpha=typeof entry.opacity==='function'?entry.opacity():entry.opacity??1;entry.paint(g,density);}});
     }
-    return {jobs,cacheable};
+    return {jobs,cacheable,setScreen,level};
   }
 
   private onScroll = () => {

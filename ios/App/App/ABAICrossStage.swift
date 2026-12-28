@@ -59,6 +59,8 @@ final class ABAICrossStageView: UIView {
         var cy: CGFloat = 0, anchorC: CGFloat = 0, anchorPx: CGFloat = 0
         var plus = false, base: CGFloat = 1, startDist: CGFloat = 1, min: CGFloat = 0.4, max: CGFloat = 3
         var seam: CGFloat = 1.3
+        /// 空佈局的虛線（粗細永遠一個點）：x1 y1 x2 y2、一段多長
+        var lines: [[CGFloat]] = []
         var controls: [String: (page: Int, dx: CGFloat, dy: CGFloat)] = [:]
     }
     struct Pose { var x: CGFloat, y: CGFloat, sx: CGFloat, sy: CGFloat }
@@ -66,6 +68,7 @@ final class ABAICrossStageView: UIView {
     private var pageLayers: [CALayer] = [], seams: [CALayer] = [], shown: [Int] = []
     private var pictures: [ABAIStagePicture?] = []
     /// 放很大時才用的特寫：預覽正中央那一塊，比整頁的圖更密
+    private let dashes = CALayer()
     private let closeUp = CALayer(); private var closeFrom: CGFloat = .infinity
     private(set) var plan = Plan(), z: CGFloat = 1
     var screenScale: CGFloat { window?.screen.scale ?? UIScreen.main.scale }
@@ -75,6 +78,7 @@ final class ABAICrossStageView: UIView {
         isUserInteractionEnabled = false; clipsToBounds = true; isHidden = true
         strip.anchorPoint = .zero; layer.addSublayer(strip)
         closeUp.anchorPoint = .zero; closeUp.zPosition = 1; closeUp.isHidden = true; closeUp.contentsGravity = .resize; strip.addSublayer(closeUp)
+        dashes.anchorPoint = .zero; dashes.zPosition = 2; strip.addSublayer(dashes)
     }
     required init?(coder: NSCoder) { nil }
 
@@ -92,6 +96,11 @@ final class ABAICrossStageView: UIView {
             }
             shown = Array(repeating: -1, count: p.ids.count)
             for (i, l) in pageLayers.enumerated() { l.bounds = CGRect(x: 0, y: 0, width: p.pw, height: p.ph); l.position = CGPoint(x: CGFloat(i) * p.pw, y: 0); l.contents = nil; l.isHidden = pics[i] == nil }
+            dashes.sublayers?.forEach { $0.removeFromSuperlayer() }
+            for (dash, group) in Dictionary(grouping: p.lines.filter { $0.count == 5 }, by: { $0[4] }) {
+                let l = CAShapeLayer(), path = CGMutablePath(); for v in group { path.move(to: CGPoint(x: v[0], y: v[1])); path.addLine(to: CGPoint(x: v[2], y: v[3])) }
+                l.path = path; l.fillColor = nil; l.strokeColor = UIColor(white: 1, alpha: 0.1).cgColor; l.lineDashPattern = [NSNumber(value: Double(dash)), NSNumber(value: Double(dash))]; dashes.addSublayer(l)
+            }
             while seams.count > max(0, p.ids.count - 1) { seams.removeLast().removeFromSuperlayer() }
             while seams.count < max(0, p.ids.count - 1) { let l = CALayer(); layer.addSublayer(l); seams.append(l) }
             for l in seams { l.backgroundColor = seamColor.cgColor }
@@ -120,6 +129,7 @@ final class ABAICrossStageView: UIView {
                 guard let pic = pictures[i] else { continue }
                 let k = pic.pick(q.sx * d); if shown[i] != k { shown[i] = k; l.contents = pic.levels[k].surface }
             }
+            dashes.sublayers?.forEach { ($0 as? CAShapeLayer)?.lineWidth = 1 / max(0.0001, q.sx) }
             let near = v < closeFrom; if closeUp.isHidden != near { closeUp.isHidden = near }
             for (i, l) in seams.enumerated() { l.frame = CGRect(x: q.x + CGFloat(i + 1) * plan.pw * q.sx - w / 2, y: q.y, width: w, height: plan.ph * q.sy) }
         }
@@ -219,6 +229,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         p.pw = n("pw"); p.ph = n("ph"); p.width = n("w"); p.cy = n("cy") - n("t"); p.anchorC = n("anchorC"); p.anchorPx = n("anchorPx")
         p.plus = call.getBool("plus") ?? false; p.base = n("base"); p.startDist = n("startDist"); p.min = n("min"); p.max = n("max"); p.seam = n("seam")
         for (id, v) in call.getObject("controls") ?? [:] { if let a = v as? [NSNumber], a.count == 3 { p.controls[id] = (page: a[0].intValue, dx: CGFloat(a[1].doubleValue), dy: CGFloat(a[2].doubleValue)) } }
+        p.lines = (call.getArray("lines") ?? []).compactMap { ($0 as? [NSNumber])?.map { CGFloat($0.doubleValue) } }
         let need = (call.getArray("need") ?? []).compactMap { $0 as? String }, box = CGRect(x: n("l"), y: n("t"), width: n("w"), height: n("h"))
         let seam = UIColor(hexString: call.getString("seamColor") ?? "#2C2C2C"), back = UIColor(hexString: call.getString("back") ?? "#070707")
         DispatchQueue.main.async {
