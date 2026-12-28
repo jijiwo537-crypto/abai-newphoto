@@ -1100,6 +1100,11 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
                 if v.superview === box { v.center = p } }
         }
     }
+    /// 那一頁被刪了：它下面的兩顆按鈕先收起來（網頁之後會整組換掉）
+    static func hideCrossControls(_ page: String) {
+        guard let me = live, let g = me.groups.keys.first(where: { $0.hasPrefix("crosspage-page-chrome-v4") }), let box = me.groups[g] else { return }
+        for id in [page, "drag:" + page] { guard var v: UIView = me.buttons[g]?[id] else { continue }; while let up = v.superview, up !== box { v = up }; if v.superview === box { setPageControlShown(v, false, animated: true) } }
+    }
     private var crosspageMenuView: ABAICrosspageMenu?
     private var buttons: [String: [String: UIButton]] = [:]
     private let tapFeedback = UIImpactFeedbackGenerator(style: .light)
@@ -1589,7 +1594,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
                     /* 使用者 12/29 附參考圖：深灰 #1A1A1A 的圓、一圈細亮邊、白色細叉。固定底色，不隨後面的畫面變深變淺 */
                     var config=UIButton.Configuration.plain()
                     config.cornerStyle = .capsule;config.contentInsets = .zero;config.baseForegroundColor = .white
-                    config.image=UIImage(systemName:"xmark",withConfiguration:UIImage.SymbolConfiguration(pointSize:18,weight:.regular))
+                    config.image=ABAICircleRim.cross
                     config.background.customView=ABAICircleRim()
                     button.configurationUpdateHandler={ b in
                         (b.configuration?.background.customView as? ABAICircleRim)?.pressed=b.isHighlighted
@@ -1708,7 +1713,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             let box = UIView(frame: CGRect(x: 0, y: 0, width: 300, height: 44)); box.alpha = 0.011; box.isUserInteractionEnabled = false; box.overrideUserInterfaceStyle = .dark
             let seg = UISegmentedControl(items: ["貼圖", "符號"]); seg.selectedSegmentIndex = 0; seg.frame = CGRect(x: 0, y: 0, width: 200, height: 36); box.addSubview(seg)
-            let b = UIButton(type: .system); var c = UIButton.Configuration.plain(); c.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)); c.background.customView = ABAICircleRim(); b.configuration = c; b.frame = CGRect(x: 220, y: 0, width: 44, height: 44); box.addSubview(b)
+            let b = UIButton(type: .system); var c = UIButton.Configuration.plain(); c.image = ABAICircleRim.cross; c.background.customView = ABAICircleRim(); b.configuration = c; b.frame = CGRect(x: 220, y: 0, width: 44, height: 44); box.addSubview(b)
             /* 玻璃第一次出現時系統要準備效果，也會停一下：一起先畫一次。濃度不到千分之五，螢幕上一階都不會變 */
             let big = ABAIGlass.view(radius: 34, interactive: false, dark: true, darkAlpha: 0.6); big.frame = CGRect(x: 8, y: web.bounds.height - 300, width: web.bounds.width - 16, height: 340); big.alpha = 0.004; big.isUserInteractionEnabled = false
             box.alpha = 0.004; host.insertSubview(big, aboveSubview: web); host.insertSubview(box, aboveSubview: big)
@@ -3033,16 +3038,30 @@ final class ABAICrosspageMotionBar: UIView {
 
 /// 欄位右上角叉叉的底：深灰圓＋上下較亮的細邊
 final class ABAICircleRim: UIView {
-    private let rim = CAGradientLayer(), ring = CAShapeLayer()
-    var pressed = false { didSet { backgroundColor = UIColor(white: pressed ? 0.22 : 26 / 255, alpha: 1) } }
+    private let face = CALayer()
+    var pressed = false { didSet { face.opacity = pressed ? 0.8 : 1 } }
     override init(frame: CGRect) {
-        super.init(frame: frame); isUserInteractionEnabled = false; pressed = false
-        rim.colors = [0.36, 0.1, 0.07, 0.22].map { UIColor(white: 1, alpha: $0).cgColor }; rim.locations = [0, 0.3, 0.7, 1]
-        ring.fillColor = nil; ring.strokeColor = UIColor.black.cgColor; ring.lineWidth = 0.67; rim.mask = ring; layer.addSublayer(rim)
+        super.init(frame: frame); isUserInteractionEnabled = false; backgroundColor = .clear
+        face.contents = Self.picture; face.contentsScale = 3; layer.addSublayer(face)
     }
     required init?(coder: NSCoder) { nil }
-    override func layoutSubviews() {
-        super.layoutSubviews(); layer.cornerRadius = bounds.height / 2; clipsToBounds = true
-        CATransaction.begin(); CATransaction.setDisableActions(true); rim.frame = bounds; ring.frame = bounds; ring.path = UIBezierPath(ovalIn: bounds.insetBy(dx: 0.34, dy: 0.34)).cgPath; CATransaction.commit()
-    }
+    override func layoutSubviews() { super.layoutSubviews(); CATransaction.begin(); CATransaction.setDisableActions(true); face.frame = bounds; CATransaction.commit() }
+    /// 使用者給的參考圖逐點量出來的：底 #1A1A1A，亮邊只在上下（正上方最亮 95、45 度約一半、左右沒有），往內 8 點慢慢收掉
+    private static let picture: CGImage? = {
+        let n = 132, c = 65.5, steps: [(Double, Double)] = [(0, 69), (0.33, 69), (0.67, 31), (1, 31), (1.33, 14), (1.67, 9), (2, 9), (3, 6), (4, 3.5), (6, 1), (8, 0)]
+        var px = [UInt8](repeating: 0, count: n * n * 4)
+        for y in 0..<n { for x in 0..<n {
+            let dx = Double(x) - c, dy = Double(y) - c, r = (dx * dx + dy * dy).squareRoot(), d = max(0, (66 - r) / 3 - 0.17), a = min(1, max(0, 66 - r))
+            guard a > 0 else { continue }
+            var light = 0.0; for k in 1..<steps.count where d <= steps[k].0 { let p = steps[k - 1], q = steps[k]; light = p.1 + (q.1 - p.1) * (d - p.0) / (q.0 - p.0); break }
+            let v = UInt8(((26 + light * pow(abs(dy) / max(1, r), 2.4)) * a).rounded()), o = (y * n + x) * 4
+            px[o] = v; px[o + 1] = v; px[o + 2] = v; px[o + 3] = UInt8((a * 255).rounded())
+        } }
+        return CGContext(data: &px, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+    }()
+    /// 叉叉：整個 16.7 點寬、線粗 2.1、圓頭（同一張參考圖）
+    static let cross: UIImage = UIGraphicsImageRenderer(size: CGSize(width: 18, height: 18)).image { _ in
+        let p = UIBezierPath(), e = 7.28; for s in [1.0, -1.0] { p.move(to: CGPoint(x: 9 - e, y: 9 - e * s)); p.addLine(to: CGPoint(x: 9 + e, y: 9 + e * s)) }
+        p.lineWidth = 2.1; p.lineCapStyle = .round; UIColor.white.setStroke(); p.stroke()
+    }.withRenderingMode(.alwaysOriginal)
 }

@@ -43,6 +43,8 @@ export type StageHost = {
   /** 原生接手了排頁面／放手了：換順序、捲到同一個位置（要在回傳前畫好） */
   sortHeld(id: string): void;
   sorted(from: number, to: number, scroll: number): void;
+  /** 刪頁動畫停好：真的把那一頁拿掉、捲到同一個位置（要在回傳前畫好） */
+  removed(idx: number): void;
   /** 現在的樣子；null＝這時候不能交給原生（影片在播、動畫頁、排頁面…） */
   view(): StageView | null;
   capture(x: number, y: number, w: number, h: number, density: number): HTMLCanvasElement | null;
@@ -197,8 +199,8 @@ export class CrossStage {
     return JSON.stringify([cut.pages[page], v.k, page, [page - 1, page, page + 1].map(i => v.ids[i] ? this.sent.get(v.ids[i])?.print ?? '' : '')]);
   }
   /** 長按抓起一頁：請原生接手。回 false＝這次由網頁自己做；taken(false, x)＝原生沒接，手指還按著就由網頁從 x 接著做 */
-  sort(idx: number, x: number, colors: { seam: string; back: string }, taken: (ok: boolean, x: number) => void): boolean {
-    if (this.sorting) return true; const no = (why: string) => { this.sortWhy = why; return false; };
+  sort(idx: number, x: number, colors: { seam: string; back: string }, taken: (ok: boolean, x: number) => void, gone?: number): boolean {
+    if (this.sorting) return gone === undefined; const no = (why: string) => { this.sortWhy = why; return false; };
     if (!this.api?.sort) return no('沒有原生'); if (this.showing || this.holding) return no('正在縮放'); const v = this.host.view(); if (!v) return no('這時候不交給原生');
     if (v.k > STAGE_PAGE_ZOOM * 1.05) return no('放太大'); if (!this.ready() && !this.same(v)) return no('圖還沒準備好');
     const cut = this.host.pieces(); if (typeof cut === 'string') return no(cut);
@@ -209,13 +211,17 @@ export class CrossStage {
       const print = this.piecePrint(cut, i, v); for (const [key, box, draw] of jobs) { if (this.sent.get(key)?.print === print) { if (want.includes(i)) need.push(key); } else late.push({ page: i, key, box, draw }); }
       const b = jobs[1]; return { a: jobs[0][0], ...(b ? { b: b[0], box: [b[1].x, b[1].y, b[1].w, b[1].h] } : null) };
     });
-    const near = v.w / 2 / v.k, seen = (i: number) => Math.abs((i + .5) * v.pw - v.anchorC) < near + v.pw / 2; if (late.some(l => seen(l.page))) return no('跨頁的那幾頁還沒準備好');
+    const near = v.w / 2 / v.k, seen = (i: number) => Math.abs((i + .5) * v.pw - v.anchorC) < near + v.pw * (gone === undefined ? .5 : 1.5); if (late.some(l => seen(l.page))) return no('跨頁的那幾頁還沒準備好');
     const seq = this.sortSeq = ++this.seq; this.sorting = 1; this.sortX = x; this.sortUp = false; this.sortWhy = '';
     const fail = (why: string) => { if (seq !== this.sortSeq) return; this.sorting = 0; this.sortWhy = why; if (!this.sortUp) taken(false, this.sortX); };
-    void this.api.sort({ seq, idx, pages, order: cut.order, ids: v.ids, need, pw: v.pw, ph: v.ph, l: v.l, t: v.t, w: v.w, h: v.h, cy: v.cy, anchorC: v.anchorC, anchorPx: v.anchorPx, plus: v.plus, base: v.k, startDist: 1, min: v.min, max: v.max, seam: 1.3, seamColor: stageHex(colors.seam), back: stageHex(colors.back), lines: v.lines, controls: v.controls })
-      .then((r: any) => { if (!r?.ok) return fail(r?.why ?? '原生沒接'); if (seq !== this.sortSeq || !this.sorting) return; this.sorting = 2; this.host.sortHeld(v.ids[idx]); taken(true, x); void this.sortRest(seq, late.sort((a, b) => Math.abs(a.page - idx) - Math.abs(b.page - idx))); }).catch(() => fail('原生沒接'));
+    void this.api.sort({ ...(gone === undefined ? null : { gone }), seq, idx, pages, order: cut.order, ids: v.ids, need, pw: v.pw, ph: v.ph, l: v.l, t: v.t, w: v.w, h: v.h, cy: v.cy, anchorC: v.anchorC, anchorPx: v.anchorPx, plus: v.plus, base: v.k, startDist: 1, min: v.min, max: v.max, seam: 1.3, seamColor: stageHex(colors.seam), back: stageHex(colors.back), lines: v.lines, controls: v.controls })
+      .then((r: any) => { if (!r?.ok) return fail(r?.why ?? '原生沒接'); if (seq !== this.sortSeq || !this.sorting) return; this.sorting = 2; if (gone !== undefined) return taken(true, x); this.host.sortHeld(v.ids[idx]); taken(true, x); void this.sortRest(seq, late.sort((a, b) => Math.abs(a.page - idx) - Math.abs(b.page - idx))); }).catch(() => fail('原生沒接'));
     return true;
   }
+  /** 刪頁：整段由原生動（gone＝同時要捲幾點）。回 false／ok=false＝網頁自己做 */
+  remove(idx: number, scroll: number, colors: { seam: string; back: string }, taken: (ok: boolean) => void) { if (this.qaWeb) return false; return this.sort(idx, 0, colors, ok => taken(ok), scroll); }
+  /** 測試用：假裝沒有原生，量網頁那一版 */
+  qaWeb = false;
   sortMove(x: number) { this.sortX = x; }
   sortLift() { this.sortUp = true; }
   /** 比較遠的頁：抓起來之後才畫，近的先 */
@@ -228,7 +234,7 @@ export class CrossStage {
   }
   private async sortEnded(d: { seq: number; from: number; to: number; scroll: number }) {
     if (d.seq !== this.sortSeq) return; if (!this.sorting) { void this.api?.sortDone({ seq: d.seq }); return; }
-    this.sorting = 0; this.host.sorted(d.from, d.to, d.scroll); for (let i = 0; i < 4; i++) await raf();
+    this.sorting = 0; if (d.to < 0) this.host.removed(d.from); else this.host.sorted(d.from, d.to, d.scroll); for (let i = 0; i < 4; i++) await raf();
     await this.qaHold; await this.api?.sortDone({ seq: d.seq }); this.dirty();
   }
   /** 測試用：先不收掉原生那一層，好比對兩邊 */

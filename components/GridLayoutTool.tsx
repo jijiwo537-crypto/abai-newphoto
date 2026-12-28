@@ -5854,6 +5854,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
    * 換順序時握把在 DOM 裡會被搬位置，指標捕捉會因此掉掉，
    * 那樣就收不到放手事件（握把會一直停在按下的樣子）。
    */
+  const crossRemoveRef=useRef<(idx:number)=>void>(()=>{});
   const [sortHeld,setSortHeld]=useState<string|null>(null);   // 原生正在排的那一頁
   const crossStageRef=useRef<CrossStage|null>(null);
   const beginDirectPageDrag=(idx:number,x:number,web=false)=>{
@@ -6041,7 +6042,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const crossCloseTimer=useRef<number|undefined>(undefined);
   const crossScrollFrame=useRef<number|undefined>(undefined);
   const crossPageBusy=useRef(false);
-  const crossPageScrollPending=useRef<{target:string;anchor?:string;anchorOffset?:number;removed?:{idx:number;scroll:number;ids:string[]}}|null>(null);
+  const crossPageScrollPending=useRef<{target:string;anchor?:string;anchorOffset?:number;removed?:{idx:number;scroll:number;ids:string[];instant?:boolean;ghost?:HTMLCanvasElement|null}}|null>(null);
   useEffect(()=>()=>{clearTimeout(crossCloseTimer.current);if(crossScrollFrame.current)cancelAnimationFrame(crossScrollFrame.current);},[]);
   const [crossPanel, setCrossPanel] = useState<'none' | 'tools' | 'layers' | 'media'>('none');
   // Only commit idle geometry from the real idle viewport, not the stale ResizeObserver value on dismissal.
@@ -10473,6 +10474,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     },
     /* base：頁面底色；own＝null 是整頁所有東西 */
     piece: (own: string[] | null, base: boolean, x: number, y: number, w: number, h: number, d: number) => { const c = document.createElement('canvas'), mine = new Set(own); c.width = Math.round(w * d); c.height = Math.round(h * d); return vectorScene.capture(c, { x, y, width: w, height: h }, 400000, undefined, !own ? undefined : { only: o => o ? mine.has(o) : base }) ? c : null; },
+    removed: (idx: number) => crossRemoveRef.current(idx),
     sortHeld: (id: string) => { setSelectedFloatingId(null); setSelectedIndex(null); setSortHeld(id); },
     sorted: (from: number, to: number, scroll: number) => { const cont = containerRef.current; flushSync(() => { handleMovePage(from, to); setSortHeld(null); }); if (cont && scroll) cont.scrollLeft += scroll; vectorScene.flush(); },
     capture: (x: number, y: number, w: number, h: number, d: number) => { const c = document.createElement('canvas'); c.width = Math.round(w * d); c.height = Math.round(h * d); return vectorScene.capture(c, { x, y, width: w, height: h }, 400000, new Set(stageLines(kRef.current || 1).map(v => v.id))) ? c : null; },
@@ -10480,7 +10482,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     still: () => !canvasZoomRef.current && !zoomSpringRef.current,
     settle: (z: number) => { const cz = lastCanvasZoomRef.current; if (!cz || Math.abs(userZoomRef.current - z) < 1e-6) return; flushSync(() => { zoomFrame(z, cz); applyStripGeometry(z, false); setUserZoom(z); }); },
   };
-  const crossStage = useMemo(() => crossStageRef.current = new CrossStage({ pieces: () => stageHostRef.current.pieces(), piece: (...a) => stageHostRef.current.piece(...a), sortHeld: id => stageHostRef.current.sortHeld(id), sorted: (...a) => stageHostRef.current.sorted(...a), lift: () => stageHostRef.current.lift(), part: (...a) => stageHostRef.current.part(...a), lifted: p => stageHostRef.current.lifted(p), released: () => stageHostRef.current.released(), dropped: r => stageHostRef.current.dropped(r), view: () => stageHostRef.current.view(), capture: (...a) => stageHostRef.current.capture(...a), busy: () => stageHostRef.current.busy(), still: () => stageHostRef.current.still(), settle: z => stageHostRef.current.settle(z) }), []);
+  const crossStage = useMemo(() => crossStageRef.current = new CrossStage({ pieces: () => stageHostRef.current.pieces(), piece: (...a) => stageHostRef.current.piece(...a), sortHeld: id => stageHostRef.current.sortHeld(id), sorted: (...a) => stageHostRef.current.sorted(...a), lift: () => stageHostRef.current.lift(), part: (...a) => stageHostRef.current.part(...a), lifted: p => stageHostRef.current.lifted(p), released: () => stageHostRef.current.released(), dropped: (r, id) => stageHostRef.current.dropped(r, id), removed: i => stageHostRef.current.removed(i), view: () => stageHostRef.current.view(), capture: (...a) => stageHostRef.current.capture(...a), busy: () => stageHostRef.current.busy(), still: () => stageHostRef.current.still(), settle: z => stageHostRef.current.settle(z) }), []);
   useEffect(() => crossStage.start(), [crossStage]);
   useEffect(() => { crossStage.dirty(); }, [crossStage, pages, floatingImages, brushStrokes, previewW, previewH, userZoom, activeTab, crossPanel, crossClosing, selectedFloatingId, selectedLayoutId, selectedIndex, activePageIndex, containerSize.width, containerSize.height, lutRevision, pagesVisual]);
   const handleWorkspaceTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
@@ -12898,12 +12900,33 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const crossRemovePage=(idx:number)=>{
     if(crossPageBusy.current||dragIdxRef.current!==null||pages.length<=1||idx<0||idx>=pages.length)return;
     const deletionID=pages[idx].id, currentID=pages[activePageIndex]?.id, viewport=containerRef.current;
-    const target=currentID!==deletionID&&currentID?currentID:pages[idx>0?idx-1:idx+1].id;
+    /* 兩邊都還有頁面：跟 iPhone 照片一樣，後面的頁往前補、被刪的那頁縮小淡出；最後一頁才由前一頁滑回來 */
+    const target=currentID!==deletionID&&currentID?currentID:pages[idx<pages.length-1?idx+1:idx-1].id;
     if(crossScrollFrame.current){cancelAnimationFrame(crossScrollFrame.current);crossScrollFrame.current=undefined;}
     cancelAnimationFrame(settleFrameRef.current);
     crossPageBusy.current=true;
-    crossPageScrollPending.current={target,removed:{idx,scroll:viewport?.scrollLeft??0,ids:pages.map(p=>p.id)}};
-    handleDeletePage(idx);
+    const middle=idx>0&&idx<pages.length-1,still=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const go=(instant:boolean)=>{
+      const ghost=middle&&!instant&&!still?crossGhost(idx):null;
+      crossPageScrollPending.current={target,removed:{idx,scroll:containerRef.current?.scrollLeft??0,ids:pages.map(p=>p.id),instant,ghost}};
+      handleDeletePage(idx);
+    };
+    let done=false;const commit=()=>{if(done)return;done=true;flushSync(()=>go(true));};crossRemoveRef.current=commit;
+    const k=Math.max(.01,kRef.current),at=pages.filter((_,i)=>i!==idx).findIndex(p=>p.id===target);
+    if(viewport&&!still){
+      const most=Math.max(0,viewport.scrollWidth-viewport.clientWidth-previewW*k),to=Math.max(0,Math.min(most,pageScrollLeft(at,viewport.clientWidth,k)));
+      if(crossStage.remove(idx,to-viewport.scrollLeft,{seam:shadeHex(WORKSPACE_BG,PAGE_SEAM_INK),back:WORKSPACE_BG},ok=>{if(done)return;if(ok)window.setTimeout(commit,1500);else{done=true;go(false);}}))return;   // 保險：原生萬一沒回報，頁面還是一定會刪掉
+    }
+    go(false);
+  };
+  /** 被刪的那一頁最後的樣子：墊在其他頁下面，縮小淡出 */
+  const crossGhost=(idx:number)=>{
+    const host=pagesContainerRef.current;if(!host)return null;
+    const c=document.createElement('canvas'),d=Math.min(2,kRef.current||1)*Math.min(3,window.devicePixelRatio||1);
+    c.width=Math.round(previewW*d);c.height=Math.round(previewH*d);
+    if(!vectorScene.capture(c,{x:idx*previewW,y:0,width:previewW,height:previewH}))return null;
+    Object.assign(c.style,{position:'absolute',top:'0',left:idx*previewW+'px',width:previewW+'px',height:previewH+'px',zIndex:'-1',pointerEvents:'none'});
+    c.setAttribute('aria-hidden','true');c.dataset.crossGhost='1';host.appendChild(c);return c;
   };
   useLayoutEffect(()=>{
     const pending=crossPageScrollPending.current,viewport=containerRef.current;
@@ -12912,22 +12935,24 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     const target=pages.findIndex(p=>p.id===pending.target);
     if(pending.removed){
       const before=pending.removed,k=Math.max(.01,kRef.current);
-      const finish=()=>{pageSlideRef.current=0;setDragSettle(null);setCrossDirectSort(false);crossPageBusy.current=false;};
+      const ghost=before.ghost,finish=()=>{if(ghost){ghost.width=ghost.height=1;ghost.remove();}pageSlideRef.current=0;setDragSettle(null);setCrossDirectSort(false);crossPageBusy.current=false;};
       if(target<0){finish();return;}
       viewport.scrollLeft=Math.max(0,pageScrollLeft(target,viewport.clientWidth,kRef.current));
       setActivePageIndex(target);
       /* 每一頁現在該在的位置跟剛剛螢幕上的位置差多少：先停在原處，再滑到定位 */
       const scrolled=(viewport.scrollLeft-before.scroll)/k;
       const from=pages.map((p,i)=>(before.ids.indexOf(p.id)-i)*previewW+scrolled);
-      if(window.matchMedia('(prefers-reduced-motion: reduce)').matches||from.every(x=>Math.abs(x)<.5)){finish();positionPageCtls();return;}
+      if(before.instant||window.matchMedia('(prefers-reduced-motion: reduce)').matches||from.every(x=>Math.abs(x)<.5)){finish();positionPageCtls();return;}
       const pose=(q:number)=>{pageSlideRef.current=from[from.length-1]*q;setDragSettle({page:-1,x:0,s:1,ease:true,slide:from.map(x=>x*q)});};
+      if(ghost)ghost.style.left=before.idx*previewW+scrolled+'px';
       setCrossDirectSort(true);pose(1);positionPageCtls();
       /* 照片、文字跟頁面同一格就位（不等下一格） */
       const settlePhotos=()=>pagesContainerRef.current?.parentElement?.dispatchEvent(new Event('abai-preview-transform'));
       let start=0;
       const tick=(now:number)=>{
         if(!start)start=now;
-        const t=Math.min(1,(now-start)/220);
+        const t=Math.min(1,(now-start)/(ghost?300:220));
+        if(ghost){const f=1-Math.pow(1-Math.min(1,t/.7),2);ghost.style.opacity=String(1-f);ghost.style.transform=`scale(${1-.1*f})`;}
         flushSync(()=>{if(t<1)pose(Math.pow(1-t,3));else finish();});
         settlePhotos();
         positionPageCtls();
@@ -15257,7 +15282,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         </div><div style={{width:44}}/></div>}
         {crossPanel !== 'none' && !crossPageMode && <div key={crossPanel+activeTab} className="cross-sheet-head">
           {activeTab==='add' && addSub!=='root' ? <div className="cross-material-tabs cross-native-segment" data-cross-segment="material"><button data-cross-segment-id="material:shape" aria-pressed={addSub==='shape'} onClick={()=>setAddSub('shape')}>貼圖</button><button data-cross-segment-id="material:symbol" aria-pressed={addSub==='symbol'} onClick={()=>setAddSub('symbol')}>符號</button></div> : <strong>{crossSectionTitle}</strong>}
-          <button className="cross-circle cross-sheet-close" aria-label="關閉面板" onClick={crossDismiss}><X size={22}/></button>
+          <button className="cross-circle cross-sheet-close" aria-label="關閉面板" onClick={crossDismiss}><X size={29} strokeWidth={1.74}/></button>
         </div>}
         {crossPanel!=='none'&&!crossPageMode&&<div className="cross-header-edge-blur" aria-hidden="true"/>}
         {crossPanel === 'media' && <div className="cross-media-scroll"><div className="cross-media-cards">

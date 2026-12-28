@@ -148,17 +148,19 @@ final class ABAICrossStageView: UIView {
         var began: CFTimeInterval = 0, seamAt: [CFTimeInterval?] = []
         /// 放手：從哪個位置、多大、捲到哪裡滑回去
         var letGo: (at: CFTimeInterval, off: CGFloat, scale: CGFloat, scroll: CGFloat, to: CGFloat)?
+        /* 刪頁：from＝被刪的那一頁、scrollTo＝同時要捲幾點、ghost＝兩邊都還有頁面（被刪的那頁縮小淡出，不會突然破一個洞） */
+        var gone = false, ghost = false, scrollTo: CGFloat = 0
         static let lift: CGFloat = 1.05, slide: CFTimeInterval = 0.22
     }
     private(set) var sort: Sort?
     private var overs: [CALayer?] = [], sortDashes: [CALayer] = [], sortBase = Pose(x: 0, y: 0, sx: 1, sy: 1)
 
-    func beginSort(_ pages: [SortPage], from: Int, x: CGFloat, now: CFTimeInterval, pictures pics: (String) -> ABAIStagePicture?) {
+    func beginSort(_ pages: [SortPage], from: Int, x: CGFloat, now: CFTimeInterval, gone: CGFloat? = nil, pictures pics: (String) -> ABAIStagePicture?) {
         var s = Sort(); s.pages = pages; s.from = from; s.to = from; s.startX = x; s.began = now; s.turnAt = -1
         s.off = Array(repeating: 0, count: pages.count); s.was = s.off; s.seamAt = Array(repeating: now - 1, count: max(0, pages.count - 1))
         let p = plan, n = CGFloat(p.ids.count), m = max(16, (p.width - p.pw * z) / 2), extra: CGFloat = p.plus ? 52 : 0
         let most = max(0, m + n * p.pw * z + extra + max(0, m - extra) - p.width), at = min(most, max(0, m + p.anchorC * z - p.anchorPx))
-        s.low = -at; s.high = most - at; sort = s; sortBase = resting(z)
+        s.low = -at; s.high = most - at; if let g = gone { s.gone = true; s.ghost = from > 0 && from < pages.count - 1; s.scrollTo = g }; sort = s; sortBase = resting(z)
         Self.quiet {
             dashes.isHidden = true
             for (i, q) in pages.enumerated() {
@@ -187,7 +189,7 @@ final class ABAICrossStageView: UIView {
         guard sort != nil else { return }
         sort = nil
         Self.quiet {
-            overs.forEach { $0?.removeFromSuperlayer() }; overs = []; sortDashes.forEach { $0.removeFromSuperlayer() }; sortDashes = []; dashes.isHidden = false
+            pageLayers.forEach { $0.opacity = 1 }; overs.forEach { $0?.removeFromSuperlayer() }; overs = []; sortDashes.forEach { $0.removeFromSuperlayer() }; sortDashes = []; dashes.isHidden = false
             for (i, l) in pageLayers.enumerated() { l.zPosition = 0; l.transform = CATransform3DIdentity; l.position = CGPoint(x: CGFloat(i) * plan.pw, y: 0) }
             for l in seams { l.opacity = 1 }
         }
@@ -234,6 +236,7 @@ final class ABAICrossStageView: UIView {
     /// 回傳：放手之後已經停好
     @discardableResult func sortApply(_ now: CFTimeInterval) -> Bool {
         guard var s = sort else { return true }
+        if s.gone { return removeApply(s, now) }
         let n = s.pages.count, d = screenScale; var scale = sortScale(s, now), done = false
         let slide = s.turnAt < 0 ? 1 : min(1, max(0, (now - s.turnAt) / Sort.slide)), e = CGFloat(1 - pow(1 - slide, 3))
         for i in 0..<n where i != s.from {
@@ -264,6 +267,39 @@ final class ABAICrossStageView: UIView {
             }
         }
         return done
+    }
+    /// 刪頁：後面的頁往前補（或前面的頁滑過來），被刪的那頁留在原地縮小淡出、墊在下面被蓋過去
+    private func removeApply(_ old: Sort, _ now: CFTimeInterval) -> Bool {
+        var s = old; let n = s.pages.count, d = screenScale, q = sortBase, u = min(1, max(0, (now - s.began) / (s.ghost ? 0.3 : Sort.slide))), e = CGFloat(1 - pow(1 - u, 3)), f = CGFloat(1 - pow(1 - min(1, u / 0.7), 2))
+        s.scroll = s.scrollTo * e; for i in 0..<n { s.off[i] = i == s.from ? s.scroll / q.sx : i > s.from ? -plan.pw * e : 0 }
+        sort = s; removed = e; let w = (plan.seam * d).rounded() / d, x0 = q.x - s.scroll
+        Self.quiet {
+            strip.position = CGPoint(x: x0, y: q.y); strip.transform = CATransform3DMakeScale(q.sx, q.sy, 1)
+            for (i, l) in pageLayers.enumerated() {
+                let dead = i == s.from, k = dead ? 1 - 0.1 * f : 1, mid = CGPoint(x: (CGFloat(i) + 0.5) * plan.pw, y: plan.ph / 2), t = CATransform3DMakeScale(k, k, 1), a: Float = dead ? (s.ghost ? Float(1 - f) : 0) : 1
+                l.zPosition = dead ? -1 : 0; l.opacity = a; l.transform = t; l.position = CGPoint(x: mid.x + s.off[i] - plan.pw / 2 * k, y: mid.y - plan.ph / 2 * k)
+                if let o = overs[i] { let b = s.pages[i].box; o.zPosition = CGFloat(100 + (sortOrder[i] ?? i)); o.opacity = a; o.transform = t; o.position = CGPoint(x: mid.x + s.off[i] + (b.minX - mid.x) * k, y: mid.y + (b.minY - mid.y) * k) }
+            }
+            /* 分割線跟著右邊那一頁走；新接在一起的那條慢慢出現 */
+            for (i, l) in seams.enumerated() {
+                let right = i + 1 == s.from ? i + 2 : i + 1, on = i != s.from && right < n
+                l.zPosition = 500; l.opacity = !on ? 0 : right == i + 2 ? Float(e) : 1
+                if on { l.frame = CGRect(x: x0 + (CGFloat(right) * plan.pw + s.off[right]) * q.sx - w / 2, y: q.y, width: w, height: plan.ph * q.sy) }
+            }
+        }
+        return u >= 1
+    }
+    private var removed: CGFloat = 0
+    /// 刪頁時頁面下方的按鈕、右邊的加號跟著各自的頁面走
+    func removeCentres() -> [String: CGPoint] {
+        guard let s = sort, s.gone else { return [:] }
+        let q = sortBase, x0 = frame.minX + q.x - s.scroll, n = CGFloat(plan.ids.count), bottom = frame.minY + q.y + plan.ph * q.sy
+        var out: [String: CGPoint] = [:]
+        for (id, c) in plan.controls where c.page != s.from {
+            out[id] = c.page < 0 ? CGPoint(x: x0 + (n - removed) * plan.pw * q.sx + c.dx, y: frame.minY + plan.cy + c.dy)
+                : CGPoint(x: x0 + ((CGFloat(c.page) + 0.5) * plan.pw + s.off[c.page]) * q.sx + c.dx, y: bottom + c.dy)
+        }
+        return out
     }
     /// 抓著的那顆握把：跟著自己那一頁走（含放大一點時往下的位移）
     func gripCentre() -> [String: CGPoint] {
@@ -444,22 +480,26 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func sort(_ call: CAPPluginCall) {
         let (p, need, box, seam, back) = readPlan(call), from = call.getInt("idx") ?? -1
         let pages: [ABAICrossStageView.SortPage] = (call.getArray("pages") ?? []).compactMap { $0 as? JSObject }.map { o in .init(a: o["a"] as? String ?? "", b: o["b"] as? String, box: Self.rect(o["box"])) }
+        let gone = call.getDouble("gone").map { CGFloat($0) }
         let order = (call.getArray("order") ?? []).compactMap { ($0 as? NSNumber)?.intValue }
         DispatchQueue.main.async {
             guard let web = self.bridge?.webView, let parent = web.superview, p.pw > 0, p.ph > 0, p.base > 0, box.width > 0, box.height > 0, pages.count == p.ids.count, pages.indices.contains(from) else { call.resolve(["ok": false, "why": "參數"]); return }
-            guard NativeGlassPlugin.gripDown else { call.resolve(["ok": false, "why": "手指已經放開"]); return }
+            guard gone != nil || NativeGlassPlugin.gripDown else { call.resolve(["ok": false, "why": "手指已經放開"]); return }
             if case .off = self.phase {} else { call.resolve(["ok": false, "why": "正在動"]); return }
             guard need.allSatisfy({ self.pictures[$0] != nil }) else { call.resolve(["ok": false, "why": "還沒有圖"]); return }
             let v = self.raise(p, box, seam, back, web, parent), now = CACurrentMediaTime()
             v.sortOrder = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
             self.sortSeq = p.seq; self.webReady = false; self.path = nil; self.phase = .sorting
             /* 先釘住握把：網頁這時候還會照舊位置更新它 */
-            v.apply(p.base, settle: 1); v.beginSort(pages, from: from, x: self.gripAt(v), now: now) { self.pictures[$0] }; v.isHidden = false; self.run()
+            v.apply(p.base, settle: 1); v.beginSort(pages, from: from, x: gone == nil ? self.gripAt(v) : 0, now: now, gone: gone) { self.pictures[$0] }; v.isHidden = false; self.run()
+            if gone != nil { NativeGlassPlugin.hideCrossControls(p.ids[from]) }
             call.resolve(["ok": true])
         }
     }
     private func gripAt(_ v: UIView) -> CGFloat { guard let web = bridge?.webView else { return NativeGlassPlugin.gripX }; return web.convert(CGPoint(x: NativeGlassPlugin.gripX, y: 0), to: v.superview).x }
     private func sortEnd(cancel: Bool) {
+        /* 刪頁動畫中途離開 App：照樣刪掉 */
+        if case .sorting = phase, let s = stage?.sort, s.gone { released = (s.from, -1, s.scrollTo); return }
         guard case .sorting = phase, let r = stage?.sortRelease(CACurrentMediaTime(), cancel: cancel) else { return }
         path = nil; released = r
     }
@@ -492,6 +532,11 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         case .off, .waiting: return
         case .sorting:
             if let g = path { let u = min(1, max(0, (now - g.at) * 1000 / g.ms)), e = CGFloat(u * u * (3 - 2 * u)); NativeGlassPlugin.grip("move", g.from + (g.to - g.from) * e); if u >= 1 { path = nil } }
+            if let s = v.sort, s.gone {
+                let rested = v.sortApply(now); NativeGlassPlugin.pinCrossControls(v.removeCentres())
+                if rested { lasted = now - beganAt; phase = .waiting; released = (s.from, -1, s.scrollTo); tellSorted() }
+                return
+            }
             v.sortMove(gripAt(v), now: now, dt: min(0.05, max(0.004, last > 0 ? stepped : 1 / 120)))
             let rested = v.sortApply(now); NativeGlassPlugin.pinCrossControls(v.gripCentre())
             if rested { lasted = now - beganAt; phase = .waiting; tellSorted() }
