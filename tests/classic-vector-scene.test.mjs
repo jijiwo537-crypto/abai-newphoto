@@ -39,7 +39,7 @@ const host={children:[],parentElement:{addEventListener:(name,fn)=>listeners.set
   querySelectorAll:selector=>selector===':scope > [data-page-id]'?pageNodes:[],appendChild(c){this.children.push(c);},
   getBoundingClientRect:()=>({left:20,top:100})};
 const scrollListeners=new Map();
-const viewport={scrollLeft:0,scrollTop:0,addEventListener:(name,fn)=>scrollListeners.set(name,fn),removeEventListener:(name)=>scrollListeners.delete(name),
+const viewport={dataset:{},scrollLeft:0,scrollTop:0,addEventListener:(name,fn)=>scrollListeners.set(name,fn),removeEventListener:(name)=>scrollListeners.delete(name),
   getBoundingClientRect:()=>viewportRect};
 let viewportRect={left:0,top:80,width:390,height:500,right:390,bottom:580};
 let zoom=1;
@@ -140,4 +140,11 @@ let deadline=performance.now()+1000;
 bounded.set('fade',{z:2,paint:noop,animateUntil:()=>deadline});frameCount=nextFrame;bounded.flush();
 assert.equal(nextFrame,frameCount+1,'active fade schedules its next frame');
 deadline=0;frameCount=nextFrame;bounded.flush();assert.equal(nextFrame,frameCount,'finished fades stop scheduling');
+// 系統捲動時往滑動方向多畫：停著左右各半，往右滑時全部放右邊，往回滑時換到左邊
+{ viewport.dataset.sceneLead='256';viewport.scrollLeft=0;viewportRect={left:0,top:80,width:390,height:500,right:390,bottom:580};actualRect={left:-64,top:16,width:518,height:628};
+  const wide=new ClassicVectorScene();wide.attach(host,viewport,()=>1);wide.set('t',{z:1,paint:noop});wide.flush();const c=host.children.at(-1),left=()=>parseFloat(c.style.transform.slice(10));
+  assert.equal(c.width,(518+256)*4.5);assert.equal(left(),-20-64-128,'idle: spare width is split evenly');
+  const go=x=>{viewport.scrollLeft=x;scrollListeners.get('scroll')();wide.flush();};
+  go(100);go(200);assert.equal(left(),-20-64,'moving right: spare width leads to the right');
+  go(150);assert.equal(left(),-20-64-256,'moving back: spare width leads to the left');delete viewport.dataset.sceneLead; }
 console.log('PASS: shared canvas, six zoom factors, fixed backing size, interleaved layers, opacity, cleanup');

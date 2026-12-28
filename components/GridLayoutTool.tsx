@@ -9983,7 +9983,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   /** 還在滑的時候要做別的事（刪頁、排頁、捲到某頁）：先讓系統停在現在這裡 */
   const haltSysScroll = () => {
     const el = containerRef.current; if (!el || !sysScrollRef.current || performance.now() - sysScrollAt.current > 200) return;
-    const left = el.scrollLeft; el.style.overflowX = 'hidden'; el.scrollLeft = left; void el.offsetWidth; el.style.overflowX = ''; el.scrollLeft = left; positionPageCtls();
+    const left = el.scrollLeft; el.scrollLeft = left > 1 ? left - 1 : left + 1; el.scrollLeft = left; positionPageCtls();
+    void nativePlugin<any>('NativeGlass').then(p => p?.haltScroll?.()).catch(() => {});
   };
   const stopInertia = () => {
     if (inertiaRef.current !== null) {

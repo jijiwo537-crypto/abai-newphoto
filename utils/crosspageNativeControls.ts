@@ -6,9 +6,9 @@ import {previewRect} from './crosspageGlass';
 type Frame={id:string;x:number;y:number;w:number;h:number;hidden:boolean;opacity:number};
 type ClipRect={x:number;y:number;w:number;h:number};
 type PageGlass={
-  show(o:{group:string;items:unknown[];animate:boolean;clip?:ClipRect;scroller?:ClipRect&{left:number}}):Promise<void>;
+  show(o:{group:string;items:unknown[];animate:boolean;clip?:ClipRect;scroller?:ClipRect&{left:number}}):Promise<{system?:boolean}|void>;
   hide(o:{group:string;animate:boolean}):Promise<void>;
-  reposition(o:{group:string;frames:Frame[];clip?:ClipRect;scroller?:ClipRect&{left:number}}):Promise<void>;
+  reposition(o:{group:string;frames:Frame[];clip?:ClipRect;scroller?:ClipRect&{left:number}}):Promise<{system?:boolean}|void>;
   addListener(ev:'tap', cb:(d:{group:string;id:string})=>void):Promise<{remove:()=>void}>;
   addListener(ev:'pageDrag', cb:(d:{group:string;id:string;phase:string;x:number})=>void):Promise<{remove:()=>void}>;
 };
@@ -37,12 +37,15 @@ export function useCrosspageNativeControls(active:boolean, root:React.RefObject<
   useEffect(()=>{
     if(!active||!isNative())return;
     let live=true, raf=0,pending=false, signature='',keys='', initialized=false;
-    let sent=new Map<string,string>(),dragging='';
+    let sent=new Map<string,string>(),dragging='',follows=false;
     let priorVisible=visibility.current,lastClip:ClipRect|undefined,holdClipUntil=0,clipTimer:number|undefined;
     let plugin:PageGlass|null=null,sub:{remove:()=>void}|undefined, dragSub:{remove:()=>void}|undefined, observer:MutationObserver|undefined,resize:ResizeObserver|undefined;
     const group='crosspage-page-chrome-v4-'+(++serial);
     const elements=()=>Array.from(root.current?.querySelectorAll<HTMLButtonElement>('[data-cross-native-page]')||[]);
     const schedule=()=>{if(live&&enabled.current&&!raf)raf=requestAnimationFrame(tick);};
+    /* 滑完再確認一次：系統如果換過捲動區塊，原生會重新找到它 */
+    let checkTimer:number|undefined,node0:HTMLElement|null=null;
+    const scrolled=()=>{schedule();clearTimeout(checkTimer);checkTimer=window.setTimeout(()=>{signature='';schedule();},200);};
     refresh.current=schedule;
     const tick=()=>{
       raf=0;if(!live||!enabled.current||pending||!plugin||!root.current)return;
@@ -69,12 +72,13 @@ export function useCrosspageNativeControls(active:boolean, root:React.RefObject<
       });
       const menus=frames.map(f=>f.id==='plus'||f.id.startsWith('drag:')?[]:menuRef.current(f.id));
       const sigs=new Map(frames.map(f=>[f.id,JSON.stringify(f)] as const));
-      const next=JSON.stringify([frames,clip]),key=JSON.stringify([frames.map(f=>f.id),menus]);
+      // 原生還沒跟上系統的捲動時，捲動量也要一起算進去＝一格一格送，按鈕不會留在原地
+      const next=JSON.stringify([frames,clip,follows?0:left]),key=JSON.stringify([frames.map(f=>f.id),menus]);
       if(next===signature&&key===keys)return;
       pending=true;
       const rebuild=key!==keys||!initialized;
       const work=rebuild?plugin.show({group,animate:false,clip,scroller,items:frames.map((f,i)=>({...f,kind:'circle',symbol:f.id==='plus'?'plus':f.id.startsWith('drag:')?'abai.pagegrip':'abai.pagedots',pointSize:f.id==='plus'?20:15,menu:menus[i]}))}):plugin.reposition({group,frames:frames.filter(f=>sent.get(f.id)!==sigs.get(f.id)),clip,scroller});
-      void work.then(()=>{if(!live)return;signature=next;keys=key;sent=sigs;initialized=true;setNativeOwner(true);}).catch(async()=>{if(live){live=false;cancelAnimationFrame(raf);await plugin?.hide({group,animate:false});setNativeOwner(false);}}).finally(()=>{pending=false;if(!live)void plugin?.hide({group,animate:false});else schedule();});
+      void work.then(d=>{if(!live)return;follows=!!d&&!!d.system;signature=next;keys=key;sent=sigs;initialized=true;setNativeOwner(true);}).catch(async()=>{if(live){live=false;cancelAnimationFrame(raf);await plugin?.hide({group,animate:false});setNativeOwner(false);}}).finally(()=>{pending=false;if(!live)void plugin?.hide({group,animate:false});else schedule();});
     };
     void nativePlugin<PageGlass>('NativeGlass').then(async p=>{
       if(!live)return;if(!p){setNativeOwner(false);return;}plugin=p;
@@ -93,18 +97,18 @@ export function useCrosspageNativeControls(active:boolean, root:React.RefObject<
         if(done)dragging='';
       });
       if(!live){sub.remove();dragSub.remove();return;}
-      const node=root.current;
+      const node=root.current;node0=node;
       if(node){
         observer=new MutationObserver(records=>{if(records.some(r=>r.type==='childList'||(r.target instanceof Element&&(r.target.matches('[data-cross-native-page]')||r.target.querySelector('[data-cross-native-page]')))))schedule();});
         observer.observe(node,{subtree:true,childList:true,attributes:true,attributeFilter:['style','class']});
         resize=new ResizeObserver(schedule);resize.observe(node);
         const viewport=node.querySelector('[data-grid-preview-viewport]');if(viewport)resize.observe(viewport);
-        node.addEventListener('scroll',schedule,true);
+        node.addEventListener('scroll',scrolled,true);
         node.addEventListener('transitionrun',schedule,true);node.addEventListener('transitionend',schedule,true);
       }
       schedule();
     }).catch(()=>{if(live)setNativeOwner(false);});
-    return()=>{live=false;if(dragging){const id='drag:'+dragging;dragging='';dragRef.current(id,'cancel',0);}clearTimeout(clipTimer);cancelAnimationFrame(raf);observer?.disconnect();resize?.disconnect();root.current?.removeEventListener('scroll',schedule,true);root.current?.removeEventListener('transitionrun',schedule,true);root.current?.removeEventListener('transitionend',schedule,true);sub?.remove();dragSub?.remove();void plugin?.hide({group,animate:false});refresh.current=()=>{};};
+    return()=>{live=false;if(dragging){const id='drag:'+dragging;dragging='';dragRef.current(id,'cancel',0);}clearTimeout(clipTimer);cancelAnimationFrame(raf);observer?.disconnect();resize?.disconnect();clearTimeout(checkTimer);node0?.removeEventListener('scroll',scrolled,true);root.current?.removeEventListener('transitionrun',schedule,true);root.current?.removeEventListener('transitionend',schedule,true);sub?.remove();dragSub?.remove();void plugin?.hide({group,animate:false});refresh.current=()=>{};};
   },[active,root]);
   return nativeOwner;
 }

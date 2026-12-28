@@ -752,6 +752,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "closeDialog", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "offset", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "reposition", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "haltScroll", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "crosspagePanel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "crosspageGlass", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "closeCrosspagePanel", returnType: CAPPluginReturnPromise),
@@ -1096,15 +1097,35 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     private var follow: [String: CGPoint] = [:], followLeft: CGFloat = 0, followSeen: [NSKeyValueObservation] = []
     private weak var scroller: UIScrollView?
     private var scrolledTo: CGFloat { scroller.map { $0.layer.bounds.origin.x } ?? followLeft }
+    private var scrollerRect = CGRect.zero, scrollerTries = 0
+    private func fitsScroller(_ s: UIScrollView, _ web: UIView) -> Bool {
+        let r = s.convert(s.bounds, to: web), q = scrollerRect
+        return abs(r.minX - q.minX) < 1.5 && abs(r.width - q.width) < 1.5 && abs(r.minY - q.minY) < 1.5 && s.contentSize.width > s.bounds.width + 1
+    }
     private func trackScroller(_ o: [String: Any]?, _ web: UIView) {
         guard let o = o else { return }
         func n(_ k: String) -> CGFloat { CGFloat((o[k] as? NSNumber)?.doubleValue ?? 0) }
-        followLeft = n("left"); let rect = CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h"))
-        func fits(_ s: UIScrollView) -> Bool { let r = s.convert(s.bounds, to: web); return abs(r.minX - rect.minX) < 1.5 && abs(r.width - rect.width) < 1.5 && abs(r.minY - rect.minY) < 1.5 && s.contentSize.width > s.bounds.width + 1 }
-        if let s = scroller, s.window != nil, fits(s) { return }
-        func find(_ v: UIView) -> UIScrollView? { if v !== web, let s = v as? UIScrollView, fits(s) { return s }; for c in v.subviews { if let s = find(c) { return s } }; return nil }
-        followSeen = []; scroller = find(web); guard let s = scroller else { return }
+        followLeft = n("left"); scrollerRect = CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h"))
+        scrollerTries = 0; seekScroller(web)
+    }
+    /// 網頁剛加頁時，系統的捲動區塊要晚一點點才建好／變寬：找不到就隔一下再找，不能只問一次
+    private func seekScroller(_ web: UIView) {
+        if let s = scroller, s.window != nil, fitsScroller(s, web) { return }
+        func find(_ v: UIView) -> UIScrollView? { if v !== web, let s = v as? UIScrollView, fitsScroller(s, web) { return s }; for c in v.subviews { if let s = find(c) { return s } }; return nil }
+        followSeen = []; scroller = find(web)
+        guard let s = scroller else {
+            let mine = scrollerTries + 1; guard mine <= 8 else { return }; scrollerTries = mine
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03 * Double(mine)) { [weak self, weak web] in guard let self, let web, self.scrollerTries == mine, self.scroller == nil, !self.follow.isEmpty else { return }; self.seekScroller(web) }
+            return
+        }
         followSeen = [s.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in self?.followScroll() }, s.layer.observe(\.bounds, options: [.new]) { [weak self] _, _ in self?.followScroll() }]
+        followScroll()
+    }
+    /// 測試用：找不到時，畫面上有哪些捲動區塊
+    private var qaScrollers: String {
+        guard let web = bridge?.webView else { return "" }; var out: [String] = []
+        func walk(_ v: UIView) { if let s = v as? UIScrollView { let r = s.convert(s.bounds, to: web); out.append("\(Int(r.minX)),\(Int(r.minY)) \(Int(r.width))x\(Int(r.height)) 內容 \(Int(s.contentSize.width))x\(Int(s.contentSize.height))") }; v.subviews.forEach(walk) }
+        walk(web); return "要找 \(scrollerRect)；有 " + out.joined(separator: "｜")
     }
     private func outer(_ button: UIView, in box: UIView) -> UIView? { var v = button; while let up = v.superview, up !== box { v = up }; return v.superview === box ? v : nil }
     private func followScroll() {
@@ -1128,7 +1149,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
             if u >= 1 { l.invalidate(); me.qaPanLink = nil; me.qaPanStep = nil; done(["ok": true, "rows": rows, "slowest": slow, "ms": (CACurrentMediaTime() - t0) * 1000, "maxHz": UIScreen.main.maximumFramesPerSecond]) } }
         l.add(to: .main, forMode: .common); me.qaPanLink = l
     }
-    static var qaFollow: [String: Any] { guard let me = live else { return [:] }; return ["system": me.scroller != nil, "left": Double(me.scrolledTo), "made": qaMade, "ids": Array(me.follow.keys), "now": me.qaNow] }
+    static var qaFollow: [String: Any] { guard let me = live else { return [:] }; return ["system": me.scroller != nil, "left": Double(me.scrolledTo), "why": me.scroller == nil ? me.qaScrollers : "", "made": qaMade, "ids": Array(me.follow.keys), "now": me.qaNow] }
     /// 每顆按鈕現在真的畫成多大（1＝正常、0＝看不到）
     private var qaNow: [String: Double] {
         guard let g = groups.keys.first(where: { $0.hasPrefix("crosspage-page-chrome-v4") }), let box = groups[g] else { return [:] }
@@ -1367,7 +1388,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
             guard let web = self.bridge?.webView, let parent = web.superview else { call.reject("沒有畫面"); return }
             let old = self.groups[group], pages = group.hasPrefix("crosspage-page-chrome-v4")
             if pages { self.trackScroller(call.getObject("scroller"), web) }
-            if pages, let box = old { self.refreshPageButtons(items, group: group, box: box, clip: clip); call.resolve(); return }
+            if pages, let box = old { self.refreshPageButtons(items, group: group, box: box, clip: clip); call.resolve(["system": self.scroller != nil]); return }
             if pages { self.follow = [:]; for i in items { if let id = i["id"] as? String { self.follow[id] = self.pageCentre(i) } } }
             let box = ABAIPassthroughView(frame: web.frame)
             box.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -1396,7 +1417,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
                     box.alpha = 1; box.transform = .identity
                 }
             }
-            call.resolve()
+            call.resolve(["system": pages && self.scroller != nil])
         }
     }
 
@@ -1807,6 +1828,8 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         func n(_ key:String)->CGFloat { CGFloat((data[key] as? NSNumber)?.doubleValue ?? 0) }
         return CGRect(x:n("x"),y:n("y"),width:max(0,n("w")),height:max(0,n("h")))
     }
+    /// 還在滑的時候要做別的事（刪頁、排頁）：讓系統停在現在這裡
+    @objc func haltScroll(_ call: CAPPluginCall) { DispatchQueue.main.async { if let s = self.scroller, s.isDecelerating { s.setContentOffset(s.contentOffset, animated: false) }; call.resolve() } }
     @objc func reposition(_ call: CAPPluginCall) {
         let group = call.getString("group") ?? ""
         let frames = (call.getArray("frames") ?? []).compactMap { $0 as? [String: Any] }
@@ -1837,7 +1860,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
                 for (view,shown) in shows { Self.setPageControlShown(view, shown, animated: true) }
             }
-            call.resolve()
+            call.resolve(["system": group.hasPrefix("crosspage-page-chrome-v4") && self.scroller != nil])
         }
     }
 
