@@ -770,11 +770,13 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             guard let button = found, let menu = button.menu, #available(iOS 17.4, *) else { call.reject("找不到那一頁的選單按鈕"); return }
             let sections = menu.children.compactMap { ($0 as? UIMenu)?.children.compactMap { $0 as? UIAction } }
             let titles = sections.flatMap { $0 }.map(\.title), b = web.convert(button.bounds, from: button)
-            button.performPrimaryAction()
+            let before = button.shown; button.performPrimaryAction()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
-                var rows: [(String, CGFloat)] = [], box: CGRect = .null
+                var rows: [(String, CGFloat)] = [], box: CGRect = .null, tree: [String] = []
                 let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
                 for w in windows { walk(w) { v in
+                    let kind = NSStringFromClass(type(of: v))
+                    if tree.count < 60, kind.contains("Menu") || (v.accessibilityLabel.map { titles.contains($0) } ?? false), !v.isDescendant(of: web) { let f = v.convert(v.bounds, to: nil); tree.append("\(kind) \(Int(f.minX)),\(Int(f.minY)),\(Int(f.width))x\(Int(f.height)) \(v.accessibilityLabel ?? "")") }
                     guard let l = v as? UILabel, let t = l.text, titles.contains(t), l.window != nil, !l.isDescendant(of: web) else { return }
                     var p: UIView? = l; while let q = p, !(q is UICollectionView) { p = q.superview }
                     guard let list = p else { return }
@@ -785,7 +787,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 let done = {
                     if let pick, let action = sections.flatMap({ $0 }).first(where: { $0.title == pick }) { action.performWithSender(button, target: nil) }
                     let r = box.isNull ? CGRect.zero : web.convert(box, from: nil)
-                    call.resolve(["rows": rows.map(\.0), "ys": rows.map { Double($0.1) }, "sections": sections.map(\.count), "opened": !box.isNull,
+                    call.resolve(["rows": rows.map(\.0), "ys": rows.map { Double($0.1) }, "sections": sections.map(\.count), "opened": !box.isNull, "shown": button.shown - before, "enabled": button.isEnabled && button.isContextMenuInteractionEnabled, "windows": windows.map { NSStringFromClass(type(of: $0)) }, "tree": tree,
                                   "button": [b.minX, b.minY, b.maxX, b.maxY].map(Double.init), "menu": [r.minX, r.minY, r.maxX, r.maxY].map(Double.init)])
                 }
                 close(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: done)

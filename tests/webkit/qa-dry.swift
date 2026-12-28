@@ -28,6 +28,8 @@ final class D: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptM
       window.__tick=()=>{const n=performance.now();for(const [i,t] of [...tm])if(t.at<=n&&tm.has(i)){tm.delete(i);run(t.f);}const q=[...raf];raf.clear();if(q.length&&window.__slow){const e=performance.now()+window.__slow;while(performance.now()<e);}for(const [,f] of q)run(()=>f(n));};
       for(const [k,v] of [['hidden',false],['visibilityState','visible']])Object.defineProperty(document,k,{configurable:true,get:()=>v});addEventListener('error',e=>__say('js error '+e.message));}
     """
+    /* STILL=1：視窗不在螢幕上時 CSS 過場不會前進（預覽會一直停在透明）→ 直接跳到過場的終點，要看畫面的測項用 */
+    let still = ProcessInfo.processInfo.environment["STILL"] == nil ? "" : "addEventListener('DOMContentLoaded',()=>{const s=document.createElement('style');s.textContent='*{transition:none!important}';document.head.append(s);});"
     let slow = ProcessInfo.processInfo.environment["SLOW"].flatMap { Int($0) } ?? 0   // 每一格多佔幾毫秒：假裝是比較慢的手機
     /* PROF=1：每量完一支滑桿，印出畫布／GPU 動作裡最花時間的（WebKit 沒有外部的效能分析可以接，直接包一層量） */
     let prof = """
@@ -45,7 +47,7 @@ final class D: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptM
     """
     c.userContentController.add(self, name: "say"); c.userContentController.add(self, name: "bridge")
     c.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "shot")
-    c.userContentController.addUserScript(WKUserScript(source: "window.__slow=\(slow);\n" + pre + "\n" + (ProcessInfo.processInfo.environment["PROF"] != nil ? prof : "") + "\n" + (try! String(contentsOfFile: a[2], encoding: .utf8)), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    c.userContentController.addUserScript(WKUserScript(source: "window.__slow=\(slow);\n" + still + pre + "\n" + (ProcessInfo.processInfo.environment["PROF"] != nil ? prof : "") + "\n" + (try! String(contentsOfFile: a[2], encoding: .utf8)), injectionTime: .atDocumentStart, forMainFrameOnly: true))
     w = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: c); w.uiDelegate = self; w.navigationDelegate = self
     win = NSWindow(contentRect: w.frame, styleMask: [.borderless], backing: .buffered, defer: false); win.contentView = w
     Timer.scheduledTimer(withTimeInterval: 0.016, repeats: true) { _ in if !self.busy { self.busy = true; self.w.evaluateJavaScript("window.__tick&&__tick();0") { _, _ in self.busy = false } } }

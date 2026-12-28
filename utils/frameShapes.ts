@@ -553,6 +553,8 @@ export const switchPhotoCell = (o: FrameOpts, i: number): Partial<FrameOpts> => 
 /** 物件座標 (x,y) 落在第幾格窗口（不管有沒有照片）；不在任何窗口裡是 -1 */
 export const polaroidWindowAt = (w: number, h: number, o: FrameParams, x: number, y: number) =>
   polaroidGeom(w, h, o.fmt).wins.findIndex(r => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+/** 第 i 格窗口在物件座標裡的位置 */
+export const polaroidWindowRect = (w: number, h: number, o: FrameParams, i: number) => polaroidGeom(w, h, o.fmt).wins[i] ?? null;
 /** 把第 i 格換成這張照片（src 空白＝清空），大小、位置歸零。回傳新的 frameOpts */
 export const setPhotoCell = (o: FrameOpts, i: number, src?: string): FrameOpts => {
   const c: PhotoCell = src ? { imageSrc: src, imageZoom: 1, imageX: 0, imageY: 0 } : {};

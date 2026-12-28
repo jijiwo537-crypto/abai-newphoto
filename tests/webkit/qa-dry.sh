@@ -1,5 +1,5 @@
 #!/bin/bash
-# 手機測項用 WebKit 空跑。需要先開 vite。用法：BASE_URL=http://127.0.0.1:4322/ [EF_ONLY=字串] [SHOTS=資料夾] [VERBOSE=1] bash tests/webkit/qa-dry.sh 測項…
+# 手機測項用 WebKit 空跑。需要先開 vite。用法：BASE_URL=http://127.0.0.1:4322/ [EF_ONLY=字串] [SHOTS=資料夾] [VERBOSE=1] [STILL=1] bash tests/webkit/qa-dry.sh 測項…
 cd "$(dirname "$0")/../.."; T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT; bad=0
 [ -n "$SHOTS" ] && mkdir -p "$SHOTS"
 swiftc -O tests/webkit/qa-dry.swift -o "$T/m" 2>"$T/err" || { cat "$T/err"; exit 1; }

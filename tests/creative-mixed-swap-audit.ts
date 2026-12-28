@@ -13,7 +13,7 @@ void(async()=>{
   for(let i=0;i<6;i++){
    const from=i%2?objectPoint():cellPoint(),to=i%2?cellPoint():objectPoint(),old=objects()[0],before=photos()[0],id=8000+i;
    pointer('pointerdown',from,id);await new Promise(r=>setTimeout(r,350));await wait(2);
-   check('hold thumbnail '+i,!!document.querySelector('[data-creative-swap-thumbnail]'));
+   check('hold thumbnail '+i,!!document.querySelector('[data-swap-lift]:not([data-ending])'));
    pointer('pointermove',to,id);await wait(2);const start=performance.now();pointer('pointerup',to,id);await frame();
    const releasedMs=performance.now()-start;
    const next=objects()[0],photo=photos()[0];

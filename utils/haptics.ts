@@ -7,7 +7,7 @@
  *   tick         切換選項、選濾鏡、開關（系統的「選取」手感）
  *   press        一般按鈕：柔和的輕觸
  *   snap         物件吸附到對齊線
- *   select       拼圖裡選中一個物件：很輕、低調的一下（同時有別的觸感就讓給它）
+ *   select       拼圖裡選中一個物件：清楚但不吵的一下（同時有別的觸感就讓給它）
  *   shutter      快門：俐落的一下＋很輕的回彈（機械快門感）
  *   success | error  存檔完成／失敗
  * 呼叫是「射後不理」：不等原生回覆，不會拖慢手勢。 */
@@ -49,7 +49,7 @@ export function haptic(kind: Kind) {
   try {
     switch (kind) {
       case 'tick': api.selection(); break;
-      case 'select': api.impact({ style: 'light', intensity: 0.4 }); break;
+      case 'select': api.impact({ style: 'medium', intensity: 0.7 }); break;   // 12/28 使用者：light 0.4 太不明顯
       case 'detent': api.impact({ style: 'light', intensity: 0.42 }); break;
       case 'detentMajor': api.impact({ style: 'rigid', intensity: 0.62 }); break;
       case 'pagePickup': api.impact({ style: 'medium', intensity: 1.0 }); break;

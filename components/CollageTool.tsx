@@ -20,6 +20,8 @@ import { waveWarp, revealPathD, drawWaveBatch, type WaveJob } from '../utils/wav
 import { snapHaptic, haptic } from '../utils/haptics';
 import { useSelectHaptic } from '../utils/selectHaptic';
 import { chooseSnap, snapCandidate, type SnapCandidate } from '../utils/dragSnap';
+import { movingFast, watchDragSpeed } from '../utils/dragSpeed';
+import { breatheSwapped, liftPhoto, prepareLift, quadOf, watchSwapFinger, type Quad, type SwapLift } from '../utils/swapLift';
 import { hsvToHex, hexToHsv } from '../utils/hsv';
 import { canvasToUrl, revokeUrl, revokeUrlsLater } from '../utils/blobUrl';
 import { nativeImage, blobToNativeFile } from '../utils/nativeImage';
@@ -42,7 +44,7 @@ import {collageVideoMime,type CollageVideoFormat,videoScaleFor,videoBitrateFor} 
 import { idleDefaults, idleSpeedToUi, idleSpeedFromUi, glintSpeedToUi, glintSpeedFromUi, glintZoomSpeedToUi, glintZoomSpeedFromUi, blinkSpeedToUi, blinkSpeedFromUi, delayToUi, delayFromUi, dashSpeedToUi, dashSpeedFromUi, holdToUi, holdFromUi, hasSpeedRange, rangedSpeedToUi, rangedSpeedFromUi, entrySpeedDefaultUi, SHARED_MID, toShared, fromShared, actualOnScale, floorActual, PATTERN_IDLE_DEFAULTS } from '../utils/animationDefaults';
 import { glintBreath, glintBlink, GLINT_IDLE_KINDS } from '../utils/objectMotion';
 import { glintHasRing } from '../utils/starBursts';
-import { isFrameShape, paintFrameShape, frameRangeDefault, FRAME_SLIDERS, FRAME_SCATTER, isScatterFrame, scatterAllNoGlow, POLAROID_DEFAULT_FORMAT, polaroidBox, polaroidResize, onFramePhotoReady, polaroidPhotoRect, photoCellHit, switchPhotoCell, polaroidWindowAt, setPhotoCell, photoCellOf, framePhotoSize } from '../utils/frameShapes';
+import { isFrameShape, paintFrameShape, frameRangeDefault, FRAME_SLIDERS, FRAME_SCATTER, isScatterFrame, scatterAllNoGlow, POLAROID_DEFAULT_FORMAT, polaroidBox, polaroidResize, onFramePhotoReady, polaroidPhotoRect, photoCellHit, switchPhotoCell, polaroidWindowAt, polaroidWindowRect, setPhotoCell, photoCellOf, framePhotoSize } from '../utils/frameShapes';
 import { isMistFrame, MIST_RANGE_DEFAULT, MIST_FEATHER_DEFAULT, MIST_ROUND_DEFAULT, MIST_TEX_SIZE_DEFAULT, MIST_TEX_GAP_DEFAULT, mistGapToUi, mistGapFromUi, mistRangeToUi, mistRangeFromUi, mistSizeToUi, mistSizeFromUi } from '../utils/mistFrame';
 import { get2dWide } from '../utils/colorSpace';
 import { buildTransfer, applyStrip } from '../utils/fullResExport';
@@ -1113,7 +1115,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const snapHoldRef = useRef<{ id?: string; x: string | null; y: string | null } | null>(null);
   const snapToGuides = useCallback((x0: number, y0: number, w0: number, h0: number, rot = 0, edgeOnly = false, selfId?: string) => {
     const offsG = getLayoutOffsetsRef.current?.();
-    if (!offsG || !w0 || !h0 || !enableSnappingRef.current) return { x: x0, y: y0, guides: [] as any[] };
+    if (!offsG || !w0 || !h0 || !enableSnappingRef.current || movingFast()) { snapHoldRef.current = null; return { x: x0, y: y0, guides: [] as any[] }; }
     /* 判定一律用「旋轉之後的外接框」—— 轉了 90 度還拿原本的寬高去比，
        線就會亮在離邊緣半個身子的地方。 */
     // 自己的範圍也是墨水（＝選取框），不是外框
@@ -1169,7 +1171,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
    */
   const snapPinchScale = useCallback((k: number, w0: number, h0: number, cx: number, cy: number, rot: number, selfId?: string) => {
     const o = getLayoutOffsetsRef.current?.();
-    if (!o || !enableSnappingRef.current) return { k, guides: [] as any[] };
+    if (!o || !enableSnappingRef.current || movingFast()) return { k, guides: [] as any[] };
     // 墨水（＝選取框）相對於縮放中心的範圍；縮放 k 倍時整組乘 k
     const ext = inkExtentOf(selfId ? objectsRef.current.find((z: any) => z && z.id === selfId) : null, w0, h0, rot);
     const bw = ext.r - ext.l, bh = ext.b - ext.t;
@@ -1376,6 +1378,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const [enableSnapping, setEnableSnapping] = useState(true);
   const enableSnappingRef = useRef(true);
   enableSnappingRef.current = enableSnapping;
+  /* 手指移動得快的時候不吸附、不亮線，慢下來才吸（見 utils/dragSpeed，跟跨頁拼圖同一套） */
+  useEffect(watchDragSpeed, []);
   const guidesRef = useRef<any[]>([]);
   const liftedPointers = useRef(new Set<number>());
   /* pointer capture 在 iOS 被系統手勢中斷時，元件偶爾收不到最後一個 cancel，
@@ -3056,8 +3060,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   };
   /* 12/14 實機：離開拼圖後這些 240×240 小縮圖畫布還留著（每進一次多 20 多張、回主頁後累積到 105 張 21MB）→ 離開時清空 */
   useEffect(()=>()=>{for(const c of swapThumbs.current.values()){c.width=c.height=0;}swapThumbs.current.clear();},[]);
-  const regionHold = useRef<{ id:number;source:PhotoSource;x:number;y:number;timer:number;active:boolean } | null>(null);
-  const [regionSwapPhoto,setRegionSwapPhoto]=useState<string|null>(null);
+  const regionHold = useRef<{ id:number;source:PhotoSource;x:number;y:number;timer:number;active:boolean;lift?:SwapLift;unprepare?:()=>void } | null>(null);
+  useEffect(watchSwapFinger,[]);
   const [swapSource,setSwapSource]=useState<PhotoSource|null>(null);
   const swapHoverRef=useRef<PhotoSource|null>(null);
   const swapPaintForced=useRef(false);
@@ -3069,8 +3073,6 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     window.addEventListener('pointerup',finish,true);window.addEventListener('pointercancel',finish,true);window.addEventListener('blur',blur);
     return ()=>{window.removeEventListener('pointerup',finish,true);window.removeEventListener('pointercancel',finish,true);window.removeEventListener('blur',blur);blur();};
   },[]);
-  const regionThumbRef=useRef<HTMLCanvasElement>(null);
-  const regionThumbPoint=useRef({x:0,y:0});
   const regionTouches=useRef(new Map<number,{x:number;y:number}>());
   const regionEditTap=useRef<{x:number;y:number;away:boolean;moved:boolean;pickHoleId?:string|null;pickSide?:'image'|'mask'|null;pickObjId?:string|null}|null>(null);
   const regionTap=useRef<{id:number;index:number|null;x:number;y:number;moved:boolean}|null>(null);
@@ -3229,11 +3231,29 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     objectsRef.current=kept;setObjects(kept);
     if((a.kind==='object'&&!pb.src&&a.id===selectedObjRef.current)){selectedObjRef.current=null;setSelectedObj(null);}
   };
-  const cancelRegionHold=()=>{
-    if(regionHold.current)window.clearTimeout(regionHold.current.timer);
-    regionHold.current=null;setRegionSwapPhoto(null);swapHoverRef.current=null;setSwapSource(null);clearPhotoDimmer();
+  /** 照片現在在螢幕上的四個角（呼吸動畫用） */
+  const sourceQuad=(t:PhotoSource):Quad|null=>{
+    const p=regionCoordinates(0,0);if(!p)return null;const {off,frame}=p,kx=frame.width/off.cw,ky=frame.height/off.ch,at=(cx:number,cy:number,w:number,h:number,rot=0)=>quadOf(frame.left+cx*kx,frame.top+cy*ky,w*kx,h*ky,rot);
+    if(t.kind==='region'){const c=regionCell(t.index);if(!c)return null;const l=Math.max(off.ix,c.x),u=Math.max(off.iy,c.y),r=Math.min(off.ix+off.iw,c.x+c.w),b=Math.min(off.iy+off.ih,c.y+c.h);return r>l&&b>u?at((l+r)/2,(u+b)/2,r-l,b-u):null;}
+    const o=objectsRef.current.find(z=>z.id===t.id);if(!o)return null;
+    if(t.kind==='object')return at(o.x+o.w/2,o.y+o.h/2,o.w,o.h,o.rot||0);
+    const win=polaroidWindowRect(o.w,o.h,(o as any).frameOpts||{},t.cell);if(!win)return null;
+    const a=(o.rot||0)*Math.PI/180,dx=win.x+win.w/2-o.w/2,dy=win.y+win.h/2-o.h/2;
+    return at(o.x+o.w/2+dx*Math.cos(a)-dy*Math.sin(a),o.y+o.h/2+dx*Math.sin(a)+dy*Math.cos(a),win.w,win.h,o.rot||0);
   };
-  useEffect(()=>()=>{if(regionHold.current)window.clearTimeout(regionHold.current.timer);clearPhotoDimmer();},[]);
+  /** 換好之後兩張照片一起輕輕呼吸一下；疊在上面的文字、貼圖不動 */
+  const breatheAfterSwap=(a:PhotoSource,b:PhotoSource)=>{
+    const ids=new Set([a,b].flatMap(t=>t.kind==='region'?[]:[t.id])),low=Math.min(...[a,b].map(t=>t.kind==='region'?-1:objectsRef.current.findIndex(o=>o.id===t.id)));
+    void breatheSwapped({quads:()=>[a,b].map(sourceQuad).filter((q):q is Quad=>!!q),
+      holes:()=>objectsRef.current.filter((o,i)=>i>low&&!ids.has(o.id)).map(o=>sourceQuad({kind:'object',id:o.id})).filter((q):q is Quad=>!!q),
+      clip:()=>{const f=regionCoordinates(0,0)?.frame,s=document.querySelector('[data-creative-stage]')?.getBoundingClientRect();if(!f||!s)return null;
+        const l=Math.max(f.left,s.left),t=Math.max(f.top,s.top),r=Math.min(f.right,s.right),e=Math.min(f.bottom,s.bottom);return r>l&&e>t?new DOMRect(l,t,r-l,e-t):null;}});
+  };
+  const cancelRegionHold=()=>{
+    if(regionHold.current){window.clearTimeout(regionHold.current.timer);regionHold.current.unprepare?.();regionHold.current.lift?.end(false);}
+    regionHold.current=null;swapHoverRef.current=null;setSwapSource(null);clearPhotoDimmer();
+  };
+  useEffect(()=>()=>{if(regionHold.current){window.clearTimeout(regionHold.current.timer);regionHold.current.lift?.end(false);}clearPhotoDimmer();},[]);
   useEffect(()=>{if(selectedObj||selectedTarget||maskSelected)(setRegionAll(false),setSelectedRegionPhoto(null));},[selectedObj,selectedTarget,maskSelected]);
   useEffect(()=>{if(baseSelected||activeTab==='motion')setRegionAll(false);},[baseSelected,activeTab]);
   const resetRegionGesture=()=>{
@@ -3244,13 +3264,6 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     regionGesture.current={centreX:cell.x+cell.w/2,centreY:cell.y+cell.h/2,index,photo:{...region.photos[index]},cx:(a.x+b.x)/2,cy:(a.y+b.y)/2,
       distance:pts.length>1?Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)):0,w:cell.w,h:cell.h};
   };
-  useLayoutEffect(()=>{
-    const c=regionThumbRef.current,img=regionSwapPhoto&&decodedRegionPhotos.current.get(regionSwapPhoto);if(!c||!img)return;
-    const size=Math.round(80*window.devicePixelRatio);c.width=c.height=size;const g=get2dWide(c);
-    // 每次長按都把原圖縮小一次，手機上會明顯卡一下；方形縮圖每張照片快取一份
-    if(g){const thumb=swapThumb(regionSwapPhoto!,img,size);g.drawImage(thumb,0,0,size,size);}
-    const p=regionThumbPoint.current;c.style.transform=`translate3d(${p.x}px,${p.y}px,0) translate(-50%,-50%)`;
-  },[regionSwapPhoto]);
   /** 畫布座標 (x,y) 底下最上面的那個物件。wantBelow：只找「圖案之下」的（true）或「之上」的（false）。
       跟著動態的位移／縮放／旋轉一起算，跟畫面上看到的位置一致。 */
   /* 點到哪一個物件：utils/collageHit.objectAt（原生共用） */
@@ -3325,7 +3338,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     }
     const holdSource=source||photoAt(e.clientX,e.clientY,true);
     if(second||!holdSource||!photoContent(holdSource)?.src)return;
-    const hold={id:e.pointerId,source:holdSource,x:e.clientX,y:e.clientY,timer:0,active:false};
+    const hold:NonNullable<typeof regionHold.current>={id:e.pointerId,source:holdSource,x:e.clientX,y:e.clientY,timer:0,active:false};
+    {const src=photoContent(holdSource)!.src;hold.unprepare=prepareLift(src,()=>{const img=decodedRegionPhotos.current.get(src);return img?.naturalWidth?swapThumb(src,img,Math.round(80*window.devicePixelRatio)):null;});}
     holdTimeout(PHOTO_SWAP_HOLD_MS,()=>{
       if(regionHold.current!==hold||regionTouches.current.size+activePointers.current.size!==1)return;
       // 按著的是「已經選中的圖案」：它有自己的拖曳，不拿起底下的照片（跟已選中的物件同一套規則）
@@ -3333,7 +3347,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       // 要用 holdSource：手指按在圖案、文字、外框上時 source 是空的，照片是另外找到的（以前用錯，長按沒反應還丟錯誤）
       const photo=photoContent(holdSource);if(!photo?.src)return;
       hold.active=true;objDragRef.current=null;baseDragRef.current=null;interactionRef.current=null;regionGesture.current=null;
-      regionThumbPoint.current={x:hold.x,y:hold.y};swapHoverRef.current=holdSource;setSwapSource(holdSource);setRegionSwapPhoto(photo.src);haptic('press');/* 12/20：長按拿起照片要有觸感（系統照片 App、頂尖拼圖 App 都有） */
+      hold.lift=liftPhoto({x:hold.x,y:hold.y,name:photo.src});swapHoverRef.current=holdSource;setSwapSource(holdSource);haptic('press');/* 12/20：長按拿起照片要有觸感（系統照片 App、頂尖拼圖 App 都有） */
       if(!regionPaintRaf.current)regionPaintRaf.current=requestAnimationFrame(()=>{regionPaintRaf.current=0;regionPaintRef.current();});
     },id=>{hold.timer=id;});regionHold.current=hold;
   };
@@ -3348,16 +3362,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if(hold?.id===e.pointerId){
       if(!hold.active&&Math.hypot(e.clientX-hold.x,e.clientY-hold.y)>8)cancelRegionHold();
       if(hold.active){
-        e.stopPropagation();e.preventDefault();regionThumbPoint.current={x:e.clientX,y:e.clientY};
+        e.stopPropagation();e.preventDefault();hold.lift?.move(e.clientX,e.clientY);
         const p=regionCoordinates(e.clientX,e.clientY);
         if(p&&regionTouches.current.has(e.pointerId))regionTouches.current.set(e.pointerId,{x:p.x,y:p.y});
         if(activePointers.current.has(e.pointerId))activePointers.current.set(e.pointerId,e);
-        if(regionThumbRef.current)regionThumbRef.current.style.transform=`translate3d(${e.clientX}px,${e.clientY}px,0) translate(-50%,-50%)`;
         const hover=photoAt(e.clientX,e.clientY,true);
         if(JSON.stringify(hover)!==JSON.stringify(swapHoverRef.current)){
           // hover 的回饋只重畫畫布。在這裡設 React state 會讓整個編輯器重新 render、每換一個目標就多畫一次場景，
           // 在照片之間拖動會卡
-          swapHoverRef.current=hover;
+          swapHoverRef.current=hover;hold.lift?.over(!!hover&&JSON.stringify(hover)!==JSON.stringify(hold.source));
           if(!regionPaintRaf.current)regionPaintRaf.current=requestAnimationFrame(()=>{regionPaintRaf.current=0;regionPaintRef.current();});
         }
         return;
@@ -3419,7 +3432,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if(hold?.id===e.pointerId){
       if(hold.active){
         e.stopPropagation();e.preventDefault();const target=e.type==='pointercancel'?null:photoAt(e.clientX,e.clientY,true);
-        if(target){swapPhotos(hold.source,target);haptic('snap');}/* 放下互換：輕脆的一下 */
+        const other=!!target&&JSON.stringify(target)!==JSON.stringify(hold.source);hold.lift?.end(other);
+        if(target){const before=photoContent(hold.source)?.src;swapPhotos(hold.source,target);haptic('snap');if(other&&photoContent(hold.source)?.src!==before)breatheAfterSwap(hold.source,target);}/* 放下互換：輕脆的一下 */
         activePointers.current.delete(e.pointerId);setObjDragging(false);objDraggingRef.current=false;
         try{e.currentTarget.releasePointerCapture(e.pointerId);}catch{}
       }
@@ -4013,7 +4027,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        算邊界的導數，再反解剛好貼線的尺寸；因此被拖的邊會吸過去，對邊支點
        完全不動，旋轉過的物件也使用同一套精確幾何。 */
     const offs = getLayoutOffsetsRef.current?.();
-    if (offs && enableSnappingRef.current) {
+    if (offs && enableSnappingRef.current && !movingFast()) {
       const bounds = (g: any) => {
         const a = aabbOf(g.w, g.h, d.rot * 180 / Math.PI);
         const cx = g.x + g.w / 2, cy = g.y + g.h / 2;
@@ -4098,7 +4112,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const source = photoAt(x, y);
       return source?.kind === 'region' && photoContent(source)?.src ? source.index : null;
     };
-    g.__abaiHitPhoto = hitPhoto;
+    g.__abaiHitPhoto = hitPhoto; g.__abaiCollageRegionOrder = () => photoRegionRef.current?.photos.map(p => p.src);
     return () => { if (g.__abaiHitPhoto === hitPhoto) delete g.__abaiHitPhoto; };
   });
   /** js＝這次兩指真的由網頁在縮放（原生沒接）；mid＝兩指現在的中點（放手彈回以它為中心） */
@@ -8917,9 +8931,6 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black" data-creative-import-loading="1">
           <ImportSpinner belowStatusBar />
         </div>, document.body)}
-      {regionSwapPhoto && createPortal(<canvas ref={regionThumbRef} data-creative-swap-thumbnail="1"
-        className="fixed pointer-events-none z-[9999] border-2 border-white rounded-[8px]"
-        style={{ left: 0, top: 0, width: 80, height: 80, boxShadow: '0 4px 14px rgba(0,0,0,.34)' }} />,document.body)}
       <style>{`
         .no-select {
             -webkit-user-select: none !important;

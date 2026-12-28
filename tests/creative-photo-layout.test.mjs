@@ -121,7 +121,7 @@ test('individual pan and zoom affect only the chosen source crop',()=>{
  const crop=photoCrop(b,300,300);assert.equal(crop.sw,400);assert.equal(crop.sx,320);
  assert.deepEqual(photoCrop(a,300,300),{sx:200,sy:0,sw:800,sh:800});
  const src=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
- assert.match(src,/createPortal\(<canvas ref=\{regionThumbRef\}/);
+ assert.match(src,/liftPhoto\(/);
  assert.match(src,/swapPhotos\(hold.source,target\)/);
  assert.match(src,/regionTouches.current.set\(e.pointerId,\{x:p.x,y:p.y\}\);resetRegionGesture\(\)/);
 });

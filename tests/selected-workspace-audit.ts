@@ -50,16 +50,16 @@ void(async()=>{
    // A second finger cancels pending photo swapping, but does not suppress pinch.
    const free=coord(g.ix+g.iw*.9,g.iy+g.ih*.1),finger={id:1,...free,target:stage},second={id:2,x:free.x-35,y:free.y,target:stage};
    pointer('pointerdown',finger);await wait(5);pointer('pointerdown',second);await new Promise(r=>setTimeout(r,400));
-   check('second finger cancels the long-press thumbnail',!document.querySelector('[data-creative-swap-thumbnail]'));
+   check('second finger cancels the long-press thumbnail',!document.querySelector('[data-swap-lift]:not([data-ending])'));
    pointer('pointerup',finger);pointer('pointerup',second);await wait();
    const photoObjects=()=>JSON.parse(stage!.dataset.photoObjects!),photoBefore=photoObjects().find((p:any)=>p.id==='test-photo');
    pointer('pointerdown',finger);await new Promise(r=>setTimeout(r,400));await wait(2);
-   const thumb=document.querySelector('[data-creative-swap-thumbnail]')?.getBoundingClientRect();
+   const thumb=document.querySelector('[data-swap-lift]:not([data-ending])')?.getBoundingClientRect();
    check('photo long press still starts and centers the thumbnail',!!thumb&&Math.hypot(thumb.x+thumb.width/2-free.x,thumb.y+thumb.height/2-free.y)<1);
    const targetPhoto=obj('test-photo'),drop=coord(targetPhoto.x+targetPhoto.w/2,targetPhoto.y+targetPhoto.h/2);
    pointer('pointermove',{...finger,...drop});pointer('pointerup',{...finger,...drop});await wait();
    check('region and added photo can still swap',photoObjects().find((p:any)=>p.id==='test-photo').src!==photoBefore.src);
-   check('swap thumbnail clears on release',!document.querySelector('[data-creative-swap-thumbnail]'));
+   check('swap thumbnail clears on release',!document.querySelector('[data-swap-lift]:not([data-ending])'));
    }
    const margin={x:stage.getBoundingClientRect().left+18,y:stage.getBoundingClientRect().top+20};
    const w0=stage.querySelector('canvas')!.parentElement!.getBoundingClientRect().width;await pinch(stage,margin.x+50,margin.y);const w1=stage.querySelector('canvas')!.parentElement!.getBoundingClientRect().width;check('no selection still pinches the entire preview',w1>w0*1.2,{before:w0,after:w1,object:stage.dataset.selectedObject,photo:stage.dataset.selectedRegionPhoto});

@@ -66,6 +66,21 @@ export function paintPageMorph(host: HTMLElement, m: PageMorph, layouts: Map<str
     pose(el, `translate(${px(cx * (mx - 1))}, ${px(cy * (my - 1))})`);
   }
 }
+/* 蓋著的舊畫面四邊都多畫一圈（把最外圈的像素往外延伸）。現在真的貼著頁面邊的那幾邊放開，讓頁面自己去切；
+   剛好切齊的話，邊上那一排像素只蓋住一半，頁面底色就透出來（切換比例時一直閃的白線）。沒貼邊的照舊切在佈局邊上。 */
+const GHOST_PAD = 4;
+export function fitLayoutGhosts(host: HTMLElement) {
+  const ghosts = host.querySelectorAll<HTMLCanvasElement>('canvas[data-layout-ghost]'); if (!ghosts.length) return;
+  const strip = host.getBoundingClientRect(), tol = 1 / (window.devicePixelRatio || 1);
+  const jobs = Array.from(ghosts, g => ({ g, box: g.closest('[data-layout-content-wrapper]')?.getBoundingClientRect(), page: g.closest('[data-page-id]')?.getBoundingClientRect() }));
+  for (const { g, box, page } of jobs) {
+    if (!box || !page) continue;
+    const px = Number(g.dataset.padX) * 100, py = Number(g.dataset.padY) * 100, half = 'var(--preview-inverse-half, 0.5px)';
+    const cut = (outer: boolean, edge: boolean, pad: number) => outer ? '0%' : edge ? `calc(${pad}% - ${half})` : `${pad}%`;
+    const clip = `inset(${cut(box.top <= strip.top + tol, false, py)} ${cut(box.right >= strip.right - tol, box.right >= page.right - tol, px)} ${cut(box.bottom >= strip.bottom - tol, false, py)} ${cut(box.left <= strip.left + tol, box.left <= page.left + tol, px)})`;
+    if (g.dataset.clip !== clip) { g.dataset.clip = clip; g.style.clipPath = clip; }
+  }
+}
 export function clearPageMorph(host: HTMLElement, page: Box) {
   const pages = Array.from(host.querySelectorAll<HTMLElement>(':scope > [data-page-id]')), column = host.parentElement;
   host.style.width = '';
@@ -87,10 +102,17 @@ export function captureLayoutGhosts(host: HTMLElement, view: DOMRect): Map<strin
       : Array.from(el.querySelectorAll<HTMLCanvasElement>('[data-layout-photo-clip] canvas')).filter(c => c.width > 1 && getComputedStyle(c).visibility !== 'hidden' && getComputedStyle(c).display !== 'none');
     if (!layers.length) continue;
     const fit = Math.min(dpr, Math.sqrt(3e6 / (r.width * r.height)));
-    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(r.width * fit)); c.height = Math.max(1, Math.round(r.height * fit));
+    const c = document.createElement('canvas'), w = Math.max(2, Math.round(r.width * fit)), h = Math.max(2, Math.round(r.height * fit)), m = Math.ceil(GHOST_PAD * fit);
+    c.width = w + m * 2; c.height = h + m * 2;
     const g = c.getContext('2d'); if (!g) continue;
-    const sx = c.width / r.width, sy = c.height / r.height;
-    try { for (const s of layers) { const b = s.getBoundingClientRect(); g.drawImage(s, (b.left - r.left) * sx, (b.top - r.top) * sy, b.width * sx, b.height * sy); } } catch { continue; }
+    const sx = w / r.width, sy = h / r.height;
+    try { for (const s of layers) { const b = s.getBoundingClientRect(); g.drawImage(s, m + (b.left - r.left) * sx, m + (b.top - r.top) * sy, b.width * sx, b.height * sy); }
+      // 最外圈往外延伸：取邊界內側第二排像素（最外一排可能是半透明的抗鋸齒）
+      const W = c.width, H = c.height, n = m + 1;
+      g.clearRect(0, 0, W, n); g.drawImage(c, 0, n, W, 1, 0, 0, W, n); g.clearRect(0, H - n, W, n); g.drawImage(c, 0, H - n - 1, W, 1, 0, H - n, W, n);
+      g.clearRect(0, 0, n, H); g.drawImage(c, n, 0, 1, H, 0, 0, n, H); g.clearRect(W - n, 0, n, H); g.drawImage(c, W - n - 1, 0, 1, H, W - n, 0, n, H);
+      c.dataset.padX = String(m / W); c.dataset.padY = String(m / H);
+    } catch { continue; }
     ghosts.set(el.dataset.layoutId || '', c);
   }
   return ghosts;
@@ -102,7 +124,8 @@ export function mountLayoutGhosts(host: HTMLElement, ghosts: Map<string, HTMLCan
     const ghost = ghosts.get(el.dataset.layoutId || ''), into = el.querySelector<HTMLElement>('[data-layout-motion]');
     if (!ghost || !into) continue;
     ghosts.delete(el.dataset.layoutId || '');
-    ghost.dataset.layoutGhost = ''; ghost.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:1;max-width:none';
+    ghost.dataset.layoutGhost = ''; const fx = 1 / (1 - 2 * Number(ghost.dataset.padX)), fy = 1 / (1 - 2 * Number(ghost.dataset.padY));
+    ghost.style.cssText = `position:absolute;left:${(1 - fx) * 50}%;top:${(1 - fy) * 50}%;width:${fx * 100}%;height:${fy * 100}%;pointer-events:none;z-index:1;max-width:none`;
     into.appendChild(ghost);
     /* 舊畫面還完整蓋著時，底下新的先不顯示（不然會從間距、圓角的縫裡露出來變成兩層）；
        換的時候新的先在底下淡入、舊的再從上面淡出，照片全程都是實的，不會透出底色 */
@@ -115,9 +138,11 @@ export function mountLayoutGhosts(host: HTMLElement, ghosts: Map<string, HTMLCan
       if ((fresh?.dataset.photosReady === 'false' && age < 1500) || age < 60) { requestAnimationFrame(wait); return; }
       const rise = fresh?.animate([{ opacity: 0 }, { opacity: 1, offset: .5 }, { opacity: 1 }], { duration: 220, fill: 'forwards' });
       const fade = ghost.animate([{ opacity: 1 }, { opacity: 1, offset: .5 }, { opacity: 0 }], { duration: 220, fill: 'forwards' });
-      let done = false; fade.onfinish = fade.oncancel = () => { if (done) return; done = true; end(rise); };
+      let done = false; const over = () => { if (done) return; done = true; end(rise, fade); };
+      fade.onfinish = fade.oncancel = over; window.setTimeout(over, 320);   // 保險：動畫沒走完也一定收掉，不會留著舊畫面
     };
     requestAnimationFrame(wait);
   }
   ghosts.forEach(dropGhost);
+  fitLayoutGhosts(host);
 }

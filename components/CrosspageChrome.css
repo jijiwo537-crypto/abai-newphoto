@@ -360,25 +360,45 @@
 }
 .crosspage-v3 .cross-expanded[data-cross-text-panel=true] [data-font-categories]{background:transparent}
 
-/* v19（12/28 使用者：欄位底部也有邊框，像一個方塊、不像從底下浮起來；關閉時底部突然由亮變暗）
-   跟系統的欄位一樣：貼滿左右和螢幕底部、只有上面兩個圓角，底部和兩側都不畫線；顏色用系統深色欄位的 #1c1c1e。 */
+/* v20（12/28 使用者附 SCRL 參考圖）：欄位是浮在畫面上的一整片深色毛玻璃 —— 左右、底部離螢幕 8 點、四個大圓角、
+   邊緣一圈細細的反光、後面的畫面模糊透出來。手機上那片是真正的系統玻璃（NativeGlassPlugin.crosspageGlass 放進 .cross-glass），
+   這裡的底只給電腦測試或放不進去時用。.cross-footer 自己不能有底色、圓角、遮罩、透明度：任何一個都會讓玻璃透不到後面的預覽。 */
+.crosspage-v3{--cross-glass-inset:8px;--cross-glass-bottom:min(8px,env(safe-area-inset-bottom,0px));--cross-glass-r:34px;--cross-glass-rb:40px;
+  --cross-glass-clip:inset(0 var(--cross-glass-inset) var(--cross-glass-bottom) var(--cross-glass-inset) round var(--cross-glass-r) var(--cross-glass-r) var(--cross-glass-rb) var(--cross-glass-rb))}
+.crosspage-v3 .cross-footer{overflow:visible}
+.cross-glass{
+  position:absolute;z-index:0;left:var(--cross-glass-inset);right:var(--cross-glass-inset);top:0;bottom:var(--cross-glass-bottom);
+  overflow:scroll;scrollbar-width:none;pointer-events:none;overscroll-behavior:none;
+  border-radius:var(--cross-glass-r) var(--cross-glass-r) var(--cross-glass-rb) var(--cross-glass-rb);
+}
+.cross-glass::-webkit-scrollbar{display:none}
+.cross-glass>div{width:100%;height:calc(100% + 37px)}
+.cross-footer.cross-compact .cross-glass{transform:translateY(110vh)}
+.cross-footer:not(.cross-compact) .cross-glass:not([data-native]){
+  background:rgba(12,12,13,.87);-webkit-backdrop-filter:blur(30px) saturate(1.5);backdrop-filter:blur(30px) saturate(1.5);
+  box-shadow:inset 0 .5px 0 rgba(255,255,255,.28),inset 0 0 0 .5px rgba(255,255,255,.09);
+}
+.cross-glass[data-native]{border-radius:0}
 .crosspage-v3 .cross-expanded,
-.crosspage-v3 .cross-expanded[data-cross-photo-panel=true]{
-  margin-inline:0;border:0;background:#1c1c1e;border-radius:34px 34px 0 0;
-  box-shadow:inset 0 .5px 0 rgba(255,255,255,.14);
+.crosspage-v3 .cross-expanded[data-cross-photo-panel=true]{margin-inline:0;border:0;background:none;border-radius:0;box-shadow:none}
+.crosspage-v3 .cross-expanded>*:not(.cross-glass){position:relative;z-index:1}
+/* 內容照玻璃的形狀裁切；標題底下的淡出改用內容自己的遮罩（不再蓋一塊底色，玻璃上不會有一條色帶） */
+.crosspage-v3 .cross-expanded>:is(.cross-tool-shell,.cross-layer-list,.cross-media-scroll){clip-path:var(--cross-glass-clip);border-radius:0!important}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] :is(.cross-tool-body,.cross-layer-list,.cross-media-scroll){
+  border-radius:0;
+  -webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 26px,rgba(0,0,0,.3) 38px,#000 calc(var(--cross-sheet-header) + 4px));
+  mask-image:linear-gradient(to bottom,transparent 0,transparent 26px,rgba(0,0,0,.3) 38px,#000 calc(var(--cross-sheet-header) + 4px));
 }
+.crosspage-v3 .cross-expanded>.cross-header-edge-blur{display:none}
 .crosspage-v3 .cross-expanded .cross-sheet-head strong{font-size:17px;font-weight:600}
-.crosspage-v3 .cross-expanded .cross-media-cards button{background:#2c2c2e}
-.crosspage-v3 .cross-expanded .cross-media-cards button:active{background:#3a3a3c}
-.crosspage-v3 .cross-expanded .cross-sheet-close{background:#2c2c2e;border-color:transparent}
-.crosspage-v3.cross-native-sheet-ready .cross-sheet-close{visibility:hidden!important;pointer-events:none!important}
-/* 標題後面：內容往上捲時，用欄位自己的顏色淡掉。以前是四層模糊 —— 會吸到圓角外面的黑色（左上角一塊暗），
-   而且升起途中先關著、停好才打開，看起來就是材質忽然變一下。 */
-.crosspage-v3 .cross-expanded[data-cross-full-scroll=true]>.cross-header-edge-blur{
-  background:linear-gradient(to bottom,#1c1c1e 0%,#1c1c1e 58%,rgba(28,28,30,.72) 74%,rgba(28,28,30,.26) 89%,rgba(28,28,30,0) 100%);
-  border-radius:34px 34px 0 0;-webkit-backdrop-filter:none;backdrop-filter:none;
-}
-.crosspage-v3 .cross-expanded[data-cross-photo-panel=true]>.cross-header-edge-blur{background:none}
+.crosspage-v3 .cross-expanded .cross-media-cards button{background:#333}
+.crosspage-v3 .cross-expanded .cross-media-cards button:active{background:#454545}
+.crosspage-v3 .cross-expanded .cross-sheet-close{background:#333;border-color:transparent}
+.crosspage-v3 .cross-expanded .cross-layer-row{background:rgba(255,255,255,.1)}
+.crosspage-v3.cross-native-sheet-ready .cross-sheet-close,
+.crosspage-v3.cross-native-sheet-ready .cross-motion-bar{visibility:hidden!important;pointer-events:none!important}
 .crosspage-v3 .cross-expanded [data-cross-photo-slider]{background:transparent}
-/* 工具列後面那一條從頭到尾都跟工作區同一個底色：開、關欄位都不換色 */
-.cross-footer-slot{background:#070707}
+.crosspage-v3 .cross-expanded>.cross-motion-bar{position:absolute;left:8px;right:8px;bottom:calc(100% + 8px)}
+.cross-motion-bar{background:rgba(12,12,13,.87);-webkit-backdrop-filter:blur(30px) saturate(1.5);backdrop-filter:blur(30px) saturate(1.5);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.14)}
+/* 工具列後面那一條是預覽區延伸過來的，底色跟工作區同一片 */
+.cross-footer-slot{background:transparent}

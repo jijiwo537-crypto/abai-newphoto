@@ -43,7 +43,7 @@ void(async()=>{
   pointer('pointerup',64,p2);pointer('pointerup',63,point(.10,.08));await wait(4);
   const before=pixel(.08,.08),last=pixel(.75,.75);
   pointer('pointerdown',71,a);await new Promise(r=>setTimeout(r,340));await wait(2);
-  const thumb=document.querySelector<HTMLCanvasElement>('[data-creative-swap-thumbnail]'),tr=thumb?.getBoundingClientRect();
+  const thumb=document.querySelector<HTMLElement>('[data-swap-lift]:not([data-ending])'),tr=thumb?.getBoundingClientRect();
   check('opaque white long-press border',!!thumb&&getComputedStyle(thumb).borderColor==='rgb(255, 255, 255)');
   check('thumbnail center follows finger',!!tr&&Math.abs(tr.left+tr.width/2-a.x)<1&&Math.abs(tr.top+tr.height/2-a.y)<1,{tr,a});
   check('held source is visibly dimmed',pixel(.08,.08)[0]<before[0]*.6,{before,during:pixel(.08,.08)});
@@ -58,7 +58,7 @@ void(async()=>{
   document.querySelector<HTMLButtonElement>('button[title="重做"]')!.click();await wait(8);
   check('redo photo swap',Math.abs(pixel(.08,.08)[0]-pixel(.08,.08)[1])<3);
   pointer('pointerdown',72,a);pointer('pointerdown',73,b);await new Promise(r=>setTimeout(r,340));await wait(2);
-  check('second finger cancels long press',!document.querySelector('[data-creative-swap-thumbnail]'));
+  check('second finger cancels long press',!document.querySelector('[data-swap-lift]:not([data-ending])'));
   pointer('pointerup',72,a);pointer('pointerup',73,b);await wait(4);
   const seam=document.querySelector<HTMLElement>('[data-creative-seamless]')!;
   seam.querySelectorAll<HTMLButtonElement>('button')[1].click();await wait(12);
@@ -106,7 +106,7 @@ void(async()=>{
     pointer('pointerdown',91,a);await new Promise(r=>setTimeout(r,340));pointer('pointermove',91,pa);pointer('pointerup',91,pa);await wait(8);
     check('base region and ordinary floating photo swap',transforms()[0].src===oa.src&&objectPhotos().find((o:any)=>o.id===oa.id).src===region0);
     pointer('pointerdown',92,pa);await new Promise(r=>setTimeout(r,340));await wait(2);
-    check('ordinary photo supports decoded long-press thumbnail',!!document.querySelector('[data-creative-swap-thumbnail]'));
+    check('ordinary photo supports decoded long-press thumbnail',!!document.querySelector('[data-swap-lift]:not([data-ending])'));
     pointer('pointermove',92,pb);pointer('pointerup',92,pb);await wait(8);
     check('ordinary photos swap without losing either content',objectPhotos().find((o:any)=>o.id===oa.id).src===ob.src&&objectPhotos().find((o:any)=>o.id===ob.id).src===region0);
     pointer('pointerdown',93,pb);await new Promise(r=>setTimeout(r,340));pointer('pointermove',93,a);pointer('pointerup',93,a);await wait(8);

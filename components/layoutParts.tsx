@@ -825,15 +825,13 @@ export const LayoutEmptyPromptLayer: React.FC<{
   cells: { x: number; y: number; w: number; h: number }[];
   width:number;
   height:number;
-  hidden?: boolean;
   /** 縮放手勢中整組佈局用 transform 放大縮小的倍率（見 holdLayoutVisual）。提示要扣掉它，
       才會在手勢途中就是「放開後」該有的大小，不會等放開才突然變。 */
   visualK?: number;
-}> = ({ cells, width, height, hidden = false, visualK = 1 }) => (
+}> = ({ cells, width, height, visualK = 1 }) => (
   <svg data-layout-empty-prompts="1" aria-hidden
     viewBox={`0 0 ${width} ${height}`}
-    className="absolute inset-0 w-full h-full pointer-events-none z-[6]"
-    style={{visibility:hidden?'hidden':'visible'}}>
+    className="absolute inset-0 w-full h-full pointer-events-none z-[6]">
     {cells.map((cell,idx)=>{
       const fit=emptyPromptFit(cell.w,cell.h,visualK);
       /* 只有一個加號，正中心對準格子中心（使用者 12/28：不要文字、加號大一點） */

@@ -40,7 +40,7 @@ void(async()=>{
    // A tap first clears any previous selected crop; the long hold owns swapping.
    pointer('pointerdown',p,3591);pointer('pointerup',p,3591);await wait();
    pointer('pointerdown',p,3600+round);await new Promise(r=>setTimeout(r,350));await wait(2);
-   check('thumbnail visible '+round,!!document.querySelector('[data-creative-swap-thumbnail]'));
+   check('thumbnail visible '+round,!!document.querySelector('[data-swap-lift]:not([data-ending])'));
    const times:number[]=[];for(let i=1;i<=8;i++){const t=performance.now();pointer('pointermove',{x:p.x+(q.x-p.x)*i/8,y:p.y+(q.y-p.y)*i/8},3600+round);await tick();times.push(performance.now()-t);}
    await tick();check('hover photograph darkens '+round,brightness(q)<light*.6,{before:light,during:brightness(q)});
    const releaseStart=performance.now();pointer('pointerup',q,3600+round);await tick();
@@ -56,7 +56,7 @@ void(async()=>{
    check('exchanged photograph pixels visible on first frame '+round,Math.abs(firstPixels-settledPixels)<4&&Math.abs(firstPixels-light)>1,{before:light,first:firstPixels,settled:settledPixels});
    const after=JSON.parse(stage.dataset.photoTransforms!);check('exchange keeps all sources '+round,after.length===count&&new Set(after.map((p:any)=>p.src)).size===count);
    check('exchange changes target sources '+round,after[from].src===before[to].src&&after[to].src===before[from].src);
-   check('thumbnail released '+round,!document.querySelector('[data-creative-swap-thumbnail]'));
+   check('thumbnail released '+round,!document.querySelector('[data-swap-lift]:not([data-ending])'));
    check('release presents without a long stall '+round,releaseMs<80,{from,to,releaseMs});
    report.samples.push({round,from,to,releaseMs,mean:times.reduce((a,b)=>a+b)/times.length,max:Math.max(...times)});
   }

@@ -95,6 +95,9 @@ async function shrink(im: HTMLImageElement, target: number, type: string): Promi
   const { w, h } = fitLong(im.naturalWidth, im.naturalHeight, target);
   const r = await resampleImage(im, w, h, /png|webp|gif|avif/i.test(type), 0.95);
   if (!r) throw new Error('shrink');
+  /* 只需要網址；這張解碼好的圖先留一下（畫面換上同一個網址時不用重新解碼、不會閃），換好就放掉。
+     以前丟著等系統回收，回主頁後還佔 27MB（12/28 實機 pickHaptic 抓到） */
+  setTimeout(() => drop(r.img), 1500);
   return r.url;
 }
 

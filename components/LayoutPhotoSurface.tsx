@@ -87,6 +87,20 @@ const releaseResource=(r:Resource)=>{r.image.onload=null;r.image.removeAttribute
  * fusion：無縫融合的程度（0..100），undefined 代表各格分開。兩種模式共用這一張 GPU 畫布和它常駐的貼圖，
  * 切換無縫只改著色器 uniform（不重新解碼、不重新上傳）
  */
+/* 倍率正在變的時候，頁面邊常落在小數像素：頁面底色自己的抗鋸齒邊會比裁切線多露一點。貼著佈局的那幾側，底色往內縮半個螢幕像素。
+   只縮底色 —— 頁面裡的東西都是絕對定位，不受 padding 影響；停下來就還原（那時四邊已經對齊像素）。 */
+type Edges={l:boolean;t:boolean;r:boolean;b:boolean};
+const pageEdges=new WeakMap<HTMLElement,Map<Element,Edges>>();
+function thinPageEdge(root:Element,edge?:Edges){
+  const page=root.closest<HTMLElement>('[data-page-id]');if(!page)return;
+  let all=pageEdges.get(page);if(!all){if(!edge)return;pageEdges.set(page,all=new Map());}
+  if(edge&&(edge.l||edge.t||edge.r||edge.b))all.set(root,edge);else all.delete(root);
+  for(const e of all.keys())if(!e.isConnected)all.delete(e);
+  const on=[...all.values()],half='var(--preview-inverse-half, 0.5px)',side=(k:keyof Edges)=>on.some(v=>v[k])?half:'0px';
+  const pad=on.length?`${side('t')} ${side('r')} ${side('b')} ${side('l')}`:'';
+  if((page.dataset.thin||'')===pad)return;
+  page.dataset.thin=pad;page.style.padding=pad;page.style.backgroundClip=pad?'content-box':'';
+}
 export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:radiusProp,geomScale=1,revision,fusion,previewId,dims}:{cells:Cell[];rects:Rect[];width:number;height:number;gap:number;radius:number;
   /** 佈局縮放（props 的 gap／radius 已經乘過；滑桿直接傳來的值要乘這個） */
   geomScale?:number;revision:number;fusion?:number;previewId?:string;
@@ -113,7 +127,7 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
   /** 畫面上現在是哪一組照片和版型（同一組才可以在貼圖沒準備好時先留著舊畫面）；holder：等的時候佔住貼圖 */
   const shownId=useRef(''),texHolder=useRef<HTMLCanvasElement|null>(null);
   /** 畫面上還有格子是深色底（照片第一次上傳中）：好了要馬上畫，不等 */
-  const darkCells=useRef(false),cellsDark=()=>darkCells.current||!shownId.current;
+  const darkCells=useRef(false),shownAll=useRef(''),cellsDark=()=>darkCells.current||!(shownId.current||shownAll.current);   // shownAll：有照片的格子都畫好了（空格不用等）
   useEffect(()=>()=>{if(texHolder.current){releaseSeamShared(texHolder.current);texHolder.current=null;}},[]);
   // 版面畫布是一般的 2D 點陣，由整個編輯器共用的 GPU 繪製（drawSeamShared）餵進來，
   // 所以永遠不會掉 context 或變灰
@@ -245,6 +259,7 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
       const outer=strip&&sealed&&axisScreen?{l:bounds.left<=strip.left+edgeTol,t:bounds.top<=strip.top+edgeTol,r:bounds.right>=strip.right-edgeTol,b:bounds.bottom>=strip.bottom-edgeTol}:undefined;
       const onPage=pageBox&&sealed&&axisScreen?{l:bounds.left<=pageBox.left+edgeTol,t:bounds.top<=pageBox.top+edgeTol,r:bounds.right>=pageBox.right-edgeTol,b:bounds.bottom>=pageBox.bottom-edgeTol}:undefined;
       const edges=JSON.stringify([outer,onPage]);
+      thinPageEdge(root,root.closest<HTMLElement>('[data-strip-live="1"]')?outer:undefined);
       /* 佈局＝一張圖片：畫出來的東西永遠不能超出佈局自己的範圍。
          貼齊頁面時，那幾邊會往外多畫一圈（grow，讓頁面邊緣去切、不透白線）；這幾張畫布在手勢中常常
          「蓋得住就不重畫」，佈局一離開邊緣（例如貼滿整頁後縮小），多畫的那圈就跟著縮小露在選中框外面。
@@ -462,7 +477,7 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
         return;
       }
       const key=JSON.stringify([width,height,gap,radius,rects,crops,radii,contents,dims||[],fused?fusionLive.current:-1,cells.map(c=>c.opacity??100),noVisibleGutter]);
-      const BIG=SEAM_STRIP_PIXELS*2,allIn=sources.every(s=>!!s),film=(ev:string,px:number,sig='')=>{const fl=(globalThis as any).__abaiFilmLog;if(fl)fl.push({t:performance.now(),ev,px,sig});};
+      const BIG=SEAM_STRIP_PIXELS*2,allIn=sources.every(s=>!!s),filled=sources.every((v,i)=>!!v||!cells[i]?.url),paintedUrls=cells.map(c=>c.url).join('|'),film=(ev:string,px:number,sig='')=>{const fl=(globalThis as any).__abaiFilmLog;if(fl)fl.push({t:performance.now(),ev,px,sig});};
       /** 分條畫的參數（跟一口氣畫的那條完全一樣） */
       const inStrips=(target:HTMLCanvasElement,W:number,H:number,view:NonNullable<typeof surface>['view'],first:boolean)=>(done:(ok:boolean)=>void)=>
         drawSeamStrips(target,W,H,cells,clips,sources,fused?fusionLive.current!:-1,{...view,dims,...(fused?{}:{isolated:true,sealEdges:noVisibleGutter,radii,crops})},done,first);
@@ -474,7 +489,7 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
           back.dataset.edges=edges;back.dataset.clip=back.style.clipPath;
           dropLiveSeam(cv);retire(cv);flat.style.display='none';
           for(const c of [cv,flat,bc])c?.removeAttribute('data-layout-photo-surface');back.setAttribute('data-layout-photo-surface','');
-          swapped.current=!swapped.current;paintedView.current=next;frontKey.current=key;frontPartial.current=seamSharedPartial()?seamTextureEpoch():-1;if(allIn)shownId.current=contentId;
+          swapped.current=!swapped.current;paintedView.current=next;frontKey.current=key;frontPartial.current=seamSharedPartial()?seamTextureEpoch():-1;if(filled)shownAll.current=paintedUrls;if(allIn)shownId.current=contentId;
           film('swap',W*H,`${W}x${H} hr${headroom.toFixed(2)}`);
           if(viewOnly||movedAt.current>since)drawRef.current(true);   // 同一格：照手指現在的位置更新裁切，順便看這張還夠不夠清楚
         },settleLater);
@@ -535,7 +550,7 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
                 Object.assign(bcBack.style,style,{visibility:'',display:'block'});
                 if(bc.hasAttribute('data-layout-photo-surface')){bc.removeAttribute('data-layout-photo-surface');bcBack.setAttribute('data-layout-photo-surface','');}
                 const px=bcBack.width*bcBack.height;retire(bc);baseSwapped.current=!baseSwapped.current;darkCells.current=false;
-                baseState.current={key,look,dark:false,s:d,m:wantM,fx,fy,box,partial:seamSharedPartial()?seamTextureEpoch():undefined};baseDirty.current=false;if(allIn)shownId.current=contentId;
+                baseState.current={key,look,dark:false,s:d,m:wantM,fx,fy,box,partial:seamSharedPartial()?seamTextureEpoch():undefined};baseDirty.current=false;if(filled)shownAll.current=paintedUrls;if(allIn)shownId.current=contentId;
                 film('baseSwap',px);drawRef.current(true);   // 對齊的話清晰那張就收掉；沒對齊就當襯底
               },baseLater);
             }else{
@@ -549,7 +564,7 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
             if(ok){
               Object.assign(bc.style,style);bc.style.display='block';
               darkCells.current=seamSharedIncomplete();
-              baseState.current={key,look,dark:darkCells.current,s:d,m:wantM,fx,fy,box,partial:seamSharedPartial()?seamTextureEpoch():undefined};baseDirty.current=false;basePainted=true;if(!sources.some(s=>!s)&&!seamSharedIncomplete())shownId.current=contentId;
+              baseState.current={key,look,dark:darkCells.current,s:d,m:wantM,fx,fy,box,partial:seamSharedPartial()?seamTextureEpoch():undefined};baseDirty.current=false;basePainted=true;if(filled&&!seamSharedIncomplete())shownAll.current=paintedUrls;if(!sources.some(s=>!s)&&!seamSharedIncomplete())shownId.current=contentId;
               film('base',bc.width*bc.height);
               if((import.meta as any).env?.DEV)bc.dataset.paintCount=String(Number(bc.dataset.paintCount||0)+1);
             }else{
@@ -714,12 +729,12 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
       /* 12/15 re79：佈局放大中有一格最上面那張照片邊緣露出底下的顏色 → 逐格錄影時記下每次真的重畫（時間、尺寸、是不是手勢中、底圖藏了沒、畫成功沒） */
       {const fl=(globalThis as any).__abaiFilmLog;if(fl)fl.push({t:performance.now(),ev:'lay',ms:performance.now()-lastPaintAt.current,px:cv.width*cv.height,sig:`${viewOnly?'v':''}${gesture?'g':''} ${cv.width}x${cv.height} hr${headroom.toFixed(2)} ok${+detailOk} rs${+detailResized} base${bc?bc.style.visibility||'shown':'-'}`});}
       if(detailOk){darkCells.current=seamSharedIncomplete();frontKey.current=flatShown||darkCells.current?'':key;frontPartial.current=seamSharedPartial()?seamTextureEpoch():-1;}
-      if(detailOk&&!sources.some(s=>!s)&&!seamSharedIncomplete())shownId.current=contentId;
+      if(detailOk&&filled&&!seamSharedIncomplete())shownAll.current=paintedUrls;if(detailOk&&!sources.some(s=>!s)&&!seamSharedIncomplete())shownId.current=contentId;
       if(!detailOk&&retries.current++<5)schedule();else if(detailOk)retries.current=0;
     };
     // 任何一格出錯（例如畫布記憶體不夠）都不能讓佈局整個不見：底圖留著，下一格再試
     drawRef.current=(viewOnly=false,settle=false)=>{
-      try{drawImpl(viewOnly,settle);if(clipHost.current)clipHost.current.dataset.photosReady=String(!cellsDark());}
+      try{drawImpl(viewOnly,settle);if(clipHost.current){clipHost.current.dataset.photosReady=String(!cellsDark());clipHost.current.dataset.painted=shownAll.current;}}
       catch(e){const b=(baseSwapped.current?baseRefB:baseRef).current;if(b&&baseState.current)b.style.visibility='';console.warn('layout paint failed',e);if(retries.current++<5)schedule();}
     };
     drawRef.current();

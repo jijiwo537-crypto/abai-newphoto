@@ -8,7 +8,9 @@ const creative = readFileSync(new URL('../components/CollageTool.tsx',import.met
 test('classic media uses a shared affine preview transform, not per-child CSS zoom layout', () => {
   const block = grid.slice(grid.indexOf('// CSS zoom 會重排每個子元素'), grid.indexOf('// CSS zoom 會重排每個子元素') + 469);
   assert.match(block, /zoom = ''/);
-  assert.match(grid,/col.style.transform=`translate\(\$\{x\}px, \$\{fraction.y\}px\) scale\(\$\{k\}\)`/);
+  assert.match(grid,/col.style.transform=`translate\(\$\{x\}px, \$\{y\}px\) scale\(\$\{kx\}, \$\{ky\}\)`/);
+  // 停著的時候四邊對齊螢幕像素；動的時候不能對齊（會抖）
+  assert.match(grid,/if\(!stripLiveRef\.current\)\{/);
   assert.match(grid,/stripLayoutFractionRef.current=\{x:m-layoutX,y:stripTopRef.current-layoutY\}/);
   assert.doesNotMatch(block, /zoom = String/);
 });

@@ -1,5 +1,5 @@
 import { shellSteps } from "./nativeQAShell";
-import { crosspageSteps } from "./nativeQACrosspage";
+import { crosspageSteps, snapSpeedCheck, swapLiftCheck } from "./nativeQACrosspage";
 /* iOS 模擬器自動測試（對應 ios/App/App/QAPlugin.swift、.github/workflows/ios.yml）。
  *
  * 平常不做任何事：只有 CI 用「-abaiQA 情境」打開 App 時才會跑。
@@ -3832,10 +3832,32 @@ async function scenarioPro(run: string) {
           } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
           return { ok, detail: lines.join('；') };
         } },
+        { id: 'collageFastNoSnap', name: '創意拼圖拖動文字：快速移動時不亮對齊線、不吸附；慢下來或停住才吸', limitSec: 90, run: async (): Promise<StepOut> => {
+          const lines: string[] = []; let ok = true; const g = window as any, say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
+          try {
+            const st = await creative(4), pe = sender(st); await nothing(st); g.__abaiCollageAddText?.(); await sleep(1300);
+            const c = (st.querySelector('canvas') as HTMLCanvasElement).getBoundingClientRect(), mx = c.left + c.width / 2, my = c.top + c.height / 2;
+            if (!chosen()) { await tapAt(mx, my); await sleep(800); } const a = chosen(); if (!a) return { ok: false, detail: '文字點不到（測試要修）' };
+            pe('down', 41, a.x, a.y); await raf();
+            const end = await snapSpeedCheck({ say, move: (x, y) => pe('move', 41, x, y), pos: chosen, guides: () => document.querySelectorAll('[data-creative-alignment-guides] line').length, home: a, line: mx, frame: raf, sleep });
+            pe('up', 41, end.x, end.y); await sleep(300); say(!document.querySelector('[data-creative-alignment-guides]'), '放手後對齊線收掉'); const f = chosen(); say(!!f && Math.abs(f.x - mx) < 1, `放手後真的停在中線上（差 ${f ? Math.abs(f.x - mx).toFixed(1) : '?'} 點）`);
+          } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
+          return { ok, detail: lines.join('；') };
+        } },
+        { id: 'collageSwapLift', name: '創意拼圖長按互換：小圖彈起、跟手、放開都是最高幀率；沒換跟有換動作不同，換好的兩張輕輕動一下', limitSec: 120, run: async (): Promise<StepOut> => {
+          const lines: string[] = []; let ok = true; const g = window as any, say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
+          try {
+            const st = await creative(4), pe = sender(st); await nothing(st); const r = st.querySelector('canvas')!.getBoundingClientRect(), hit = (x: number, y: number) => g.__abaiHitPhoto?.(x, y) ?? null;
+            const seen = new Map<number, { x: number; y: number; n: number }>(); for (let i = 1; i < 24; i++) for (let j = 1; j < 24; j++) { const x = r.left + r.width * i / 24, y = r.top + r.height * j / 24, h = hit(x, y); if (typeof h !== 'number') continue; const s = seen.get(h) ?? { x: 0, y: 0, n: 0 }; s.x += x; s.y += y; s.n++; seen.set(h, s); }
+            const mids = [...seen.values()].filter(s => s.n > 5).map(s => ({ x: s.x / s.n, y: s.y / s.n })); if (mids.length < 2) return { ok: false, detail: `只找到 ${mids.length} 張照片（測試要修）` };
+            const s = st.getBoundingClientRect(); await swapLiftCheck({ say, send: (type, x, y) => pe(type, 41, x, y), a: mids[0], b: mids[1], off: { x: s.left + s.width / 2, y: s.top + 6 }, order: () => (g.__abaiCollageRegionOrder?.() ?? []).join(), box: () => st.querySelector('canvas')!.getBoundingClientRect(), sleep });
+          } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
+          return { ok, detail: lines.join('；') };
+        } },
         { id: 'collageHoldThrough', name: '創意拼圖：照片上疊著文字也能長按拿起來；選中的文字長按是拖文字', limitSec: 120, run: async (): Promise<StepOut> => {
           const lines: string[] = []; let ok = true; const g = window as any;
           const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
-          const thumb = () => !!document.querySelector('[data-creative-swap-thumbnail]');
+          const thumb = () => g.__abaiSwapLift?.done === null;   // 小圖由原生畫，網頁裡沒有這個元素
           try {
             const st = await creative(4), pe = sender(st), p = photoSpot(st); if (!p) return { ok: false, detail: '找不到照片區的照片（測試要修）' };
             g.__abaiCollageAddText?.(); await sleep(1300);
@@ -5650,8 +5672,7 @@ async function scenarioPro(run: string) {
       fire('touchstart', ax, ay, true); await sleep(520);
       const picked = ((g.__abaiHapticLog || []) as { kind: string }[]).some(x => x.kind === 'press');
       /* 12/21 第三輪：跟著手指的縮圖只有 80 點寬，不准解開整張原圖（實機：放手後還佔 48MB，回主頁後 72MB） */
-      const thumb = document.querySelector<HTMLImageElement>('#mobile-drag-floating-thumbnail img');
-      const thumbLong = thumb && thumb.naturalWidth ? Math.max(thumb.naturalWidth, thumb.naturalHeight) : -1;
+      const thumbLong = Number(g.__abaiSwapThumbFrom ?? -1);
       for (let i = 1; i <= 10; i++) { fire('touchmove', ax + (bx - ax) * i / 10, ay + (by - ay) * i / 10, true); await raf(); }
       await raf(); fire('touchend', bx, by, false); await sleep(700);
       const hl = ((g.__abaiHapticLog || []) as { kind: string }[]).map(x => x.kind), dropped = hl.includes('snap');

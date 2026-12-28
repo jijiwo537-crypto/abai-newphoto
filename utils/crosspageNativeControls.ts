@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from 'react';
 import { nativePlugin } from './nativeBridge';
 import { isNative } from './native';
 import type {NativeButtonMenuItem} from './nativeGlass';
+import {previewRect} from './crosspageGlass';
 type Frame={id:string;x:number;y:number;w:number;h:number;hidden:boolean;opacity:number};
 type ClipRect={x:number;y:number;w:number;h:number};
 type PageGlass={
@@ -46,7 +47,7 @@ export function useCrosspageNativeControls(active:boolean, root:React.RefObject<
     const tick=()=>{
       raf=0;if(!live||!enabled.current||pending||!plugin||!root.current)return;
       const viewport=root.current.querySelector<HTMLElement>('[data-grid-preview-viewport]');if(!viewport)return;
-      const bounds=viewport.getBoundingClientRect();
+      const bounds=previewRect(viewport);
       const measured={x:bounds.left,y:bounds.top,w:bounds.width,h:bounds.height};
       if(priorVisible&&!visibility.current){holdClipUntil=performance.now()+145;clearTimeout(clipTimer);clipTimer=window.setTimeout(schedule,150);}
       if(visibility.current)holdClipUntil=0;

@@ -9,9 +9,9 @@ type Segment=Box&{id:string;options:Row[];selected:string};
 /** 面板升降：原生分段按鈕用同一條曲線跟著走（startedAt＝網頁動畫真正開始的時間） */
 type SheetMotion={dir:'in'|'out';travel:number;duration:number;startedAt:number;curve:readonly number[]};
 type SheetAPI={
-  crosspagePanel(o:{token:string;box:Box;segments:Segment[];close?:Box;interactive:boolean;motion?:SheetMotion}):Promise<{shown:boolean}>;
+  crosspagePanel(o:{token:string;box:Box;segments:Segment[];close?:Box;bar?:Box&Record<string,unknown>;interactive:boolean;motion?:SheetMotion}):Promise<{shown:boolean}>;
   closeCrosspagePanel(o:{token:string}):Promise<void>;
-  addListener(ev:'tap',cb:(d:{group:string;id:string})=>void):Promise<{remove:()=>void}>;
+  addListener(ev:'tap'|'slide',cb:(d:{group:string;id:string;value?:number})=>void):Promise<{remove:()=>void}>;
 };
 let serial=0;
 /** 這台沒有原生分段按鈕（系統太舊）：記住，之後都直接用網頁的，不再每次先藏再顯示 */
@@ -21,7 +21,7 @@ const sheetShift=(el:Element)=>{const t=getComputedStyle(el).transform;return t&
 export function sheetMotion(footer:HTMLElement):SheetMotion|undefined{
   const run=(footer.getAnimations?.()??[]).find(a=>String((a as CSSAnimation).animationName??'').startsWith('cross-v14-'));
   if(!run||run.playState==='finished')return;
-  return{dir:(run as CSSAnimation).animationName==='cross-v14-exit'?'out':'in',travel:footer.offsetHeight,duration:CROSS_SHEET_MS,
+  return{dir:(run as CSSAnimation).animationName==='cross-v14-exit'?'out':'in',travel:footer.offsetHeight+(footer.dataset.crossMotionPanel==='true'?72:0),duration:CROSS_SHEET_MS,
     startedAt:Date.now()-Number(run.currentTime??0),curve:CROSS_SHEET_CURVE};
 }
 const frame=(el:Element):Box=>{const r=el.getBoundingClientRect();return{x:r.left,y:r.top,w:r.width,h:r.height};};
@@ -29,7 +29,7 @@ const frame=(el:Element):Box=>{const r=el.getBoundingClientRect();return{x:r.lef
  * The web surface is never made transparent or reparented.
  * 從面板升起的第一格到收完最後一格都是同一組原生按鈕（位置先量好「停下來」的地方，升降交給原生動畫），
  * 不再先顯示網頁版、停好才換成原生 —— 那個交換就是看得到的「材質忽然切換」。 */
-export function useCrosspageNativeSheet(active:boolean,root:React.RefObject<HTMLDivElement|null>,version:string,interactive:boolean,onPick:(id:string)=>void){
+export function useCrosspageNativeSheet(active:boolean,root:React.RefObject<HTMLDivElement|null>,version:string,interactive:boolean,onPick:(id:string,value?:number)=>void){
   const [ready,setReady]=useState(()=>isNative()&&!unsupported);
   const pick=useRef(onPick);pick.current=onPick;
   const canTouch=useRef(interactive);canTouch.current=interactive;
@@ -40,7 +40,7 @@ export function useCrosspageNativeSheet(active:boolean,root:React.RefObject<HTML
     const token='crosspage-panel-v12-'+(++serial);
     const node=root.current;
     if(!node)return;
-    let live=true,raf=0,pending=false,until=0,signature='',moved='',api:SheetAPI|null=null,sub:{remove:()=>void}|undefined;
+    let live=true,raf=0,pending=false,until=0,signature='',moved='',api:SheetAPI|null=null,sub:{remove:()=>void}|undefined,slideSub:{remove:()=>void}|undefined;
     let ob:ResizeObserver|undefined,mutation:MutationObserver|undefined;
     const schedule=()=>{until=performance.now()+460;if(live&&!raf)raf=requestAnimationFrame(tick);};
     refresh.current=schedule;
@@ -57,8 +57,10 @@ export function useCrosspageNativeSheet(active:boolean,root:React.RefObject<HTML
       });
       /* 右上角的關閉鈕也是原生的：每一種欄位都有，跟分段按鈕放在同一層、一起升降 */
       const x=footer.querySelector<HTMLElement>('.cross-sheet-close'),close=x?still(frame(x)):undefined;
+      /* 動畫頁欄位上方那一排（播放、從頭播、循環間隔）也是原生的，內容由網頁給 */
+      const b=footer.querySelector<HTMLElement>('[data-cross-motion-bar]'),bar=b?{...still(frame(b)),...JSON.parse(b.dataset.crossMotionBar||'{}')}:undefined;
       if(!segments.length&&!close){if(signature){signature='';void api.crosspagePanel({token,box,segments,interactive:false});}return;}
-      const payload={token,box,segments,...(close?{close}:{}),interactive:canTouch.current};
+      const payload={token,box,segments,...(close?{close}:{}),...(bar?{bar}:{}),interactive:canTouch.current};
       const next=JSON.stringify(payload);
       const motion=sheetMotion(footer),phase=motion?.dir??'';
       const start=motion&&phase!==moved?motion:undefined;
@@ -78,7 +80,8 @@ export function useCrosspageNativeSheet(active:boolean,root:React.RefObject<HTML
       if(!live||!p?.crosspagePanel)return;
       api=p;
       sub=await p.addListener('tap',d=>{if(live&&canTouch.current&&d.group===token)pick.current(d.id);});
-      if(!live){sub.remove();return;}
+      slideSub=await p.addListener('slide',d=>{if(live&&canTouch.current&&d.group===token)pick.current(d.id,d.value);});
+      if(!live){sub.remove();slideSub.remove();return;}
       ob=new ResizeObserver(schedule);ob.observe(node);
       const footer=node.querySelector('.cross-expanded');if(footer)ob.observe(footer);
       // Observe only segment selection / footer geometry. Image/sticker render churn
@@ -88,7 +91,7 @@ export function useCrosspageNativeSheet(active:boolean,root:React.RefObject<HTML
       node.addEventListener('scroll',schedule,true);node.addEventListener('animationstart',schedule,true);node.addEventListener('animationend',schedule,true);
       schedule();
     }).catch(()=>{if(live)setReady(false);});
-    return()=>{live=false;cancelAnimationFrame(raf);ob?.disconnect();mutation?.disconnect();sub?.remove();node.removeEventListener('scroll',schedule,true);node.removeEventListener('animationstart',schedule,true);node.removeEventListener('animationend',schedule,true);refresh.current=()=>{};void api?.closeCrosspagePanel({token});};
+    return()=>{live=false;cancelAnimationFrame(raf);ob?.disconnect();mutation?.disconnect();sub?.remove();slideSub?.remove();node.removeEventListener('scroll',schedule,true);node.removeEventListener('animationstart',schedule,true);node.removeEventListener('animationend',schedule,true);refresh.current=()=>{};void api?.closeCrosspagePanel({token});};
   },[active,root]);
   return ready;
 }

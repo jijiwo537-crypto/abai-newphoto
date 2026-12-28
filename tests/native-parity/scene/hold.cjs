@@ -22,7 +22,7 @@ const BASE = process.env.BASE_URL || 'http://127.0.0.1:4321/';
       }
       return null;
     }, kind);
-    const thumb = () => p.evaluate(() => !!document.querySelector('[data-creative-swap-thumbnail]'));
+    const thumb = () => p.evaluate(() => !!document.querySelector('[data-swap-lift]:not([data-ending])'));
     return { p, errs, touch, find, thumb, close: () => ctx.close() };
   };
   for (const [name, kind, label] of [['solo-left-multi', 'plain', '沒有東西擋著'], ['solo-left-multi', 'hole', '壓在沒選中的圖案上'], ['solo-top-below', 'text', '壓在沒選中的文字上']]) {
@@ -49,7 +49,7 @@ const BASE = process.env.BASE_URL || 'http://127.0.0.1:4321/';
     const t = await open('solo-left-multi'), at = await t.find('plain');
     const lifted = await t.p.evaluate(({ x, y }) => new Promise(done => {
       const el = document.elementFromPoint(x, y), pe = (type, px, py) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: px, clientY: py, pointerType: 'touch', pointerId: 71, isPrimary: true, buttons: type === 'pointerup' ? 0 : 1 }));
-      let seen = false; const look = () => { seen = seen || !!document.querySelector('[data-creative-swap-thumbnail]'); };
+      let seen = false; const look = () => { seen = seen || !!document.querySelector('[data-swap-lift]:not([data-ending])'); };
       pe('pointerdown', x, y); const t0 = performance.now(); while (performance.now() - t0 < 450);   // 卡住
       setTimeout(() => { let i = 0; const step = () => { look(); if (++i <= 14) { pe('pointermove', x + 15 + 3 * i, y + 10 + 2 * i); requestAnimationFrame(step); } else setTimeout(() => { look(); pe('pointerup', x + 57, y + 38); setTimeout(() => done(seen), 300); }, 250); }; step(); }, 0);
     }), at);

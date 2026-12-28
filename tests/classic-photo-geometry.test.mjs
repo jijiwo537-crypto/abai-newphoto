@@ -60,7 +60,7 @@ test('actual drag solver snaps cross-page objects to both outer edges at all pre
   const body = source.slice(source.indexOf('  const applySnapping = ('), source.indexOf('  const [draggedFloatingIndex'));
   const code = await transform(`${snapSource}
   export function solver(k, item) {
-    const enableSnappingRef={current:true},kRef={current:k},floatingImages=[item],snapFitBaseRef={current:null},snapHoldRef={current:null};
+    const enableSnappingRef={current:true},snapNow=()=>true,kRef={current:k},floatingImages=[item],snapFitBaseRef={current:null},snapHoldRef={current:null};
     const pages=Array.from({length:3},(_,pageIdx)=>({pageIdx,left:pageIdx*300,right:(pageIdx+1)*300,top:0,bottom:400,centerX:pageIdx*300+150,centerY:200}));
     const getAllPageRects=()=>pages;
     const pageRectsNear=(p,c)=>p.filter(r=>c>=r.left&&c<=r.right);
@@ -85,11 +85,15 @@ test('actual drag solver snaps cross-page objects to both outer edges at all pre
   }
 });
 
+test('snapping needs alignment on and a finger that is not moving fast', () => {
+  assert.match(source, /const snapNow = \(\) => enableSnappingRef\.current && !movingFast\(\);/);
+});
+
 test('turning alignment off bypasses snapping and returns no guidelines', async () => {
   const body = source.slice(source.indexOf('  const applySnapping = ('), source.indexOf('  const [draggedFloatingIndex'));
   const code = await transform(`${snapSource}
   export function solver() {
-    const enableSnappingRef={current:false},kRef={current:1},floatingImages=[],snapFitBaseRef={current:null},snapHoldRef={current:null};
+    const enableSnappingRef={current:false},snapNow=()=>false,kRef={current:1},floatingImages=[],snapFitBaseRef={current:null},snapHoldRef={current:null};
     const getAllPageRects=()=>[{pageIdx:0,left:0,right:300,top:0,bottom:400,centerX:150,centerY:200}];
     const pageRectsNear=()=>[],rotExtent=(w,h)=>({bw:w,bh:h});
     const SHAPE_FIT={},GRID_SHAPE_KINDS=new Set(),seamXs=()=>[],pageGuidelinesAt=()=>[],dedupeGuidelines=g=>g;
