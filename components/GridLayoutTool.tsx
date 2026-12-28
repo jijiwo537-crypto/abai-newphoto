@@ -12796,10 +12796,13 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     if (crossRising.current) return;
     if (!foot || crossPanel !== 'none' || crossClosing || !foot.classList.contains('cross-compact') || tab === 'pages') { fill(); return; }
     const h = crossSheetHeightRef.current(panel, tab, sub, text); crossRising.current = true;
-    Object.assign(foot.style, { height: h, minHeight: h, maxHeight: h }); foot.classList.replace('cross-compact', 'cross-expanded');
+    Object.assign(foot.style, { height: h, minHeight: h, maxHeight: h }); 
+    /* 跟等一下 React 寫的一模一樣：動畫途中外框的樣式完全沒變，升起的動畫就不會被重算、頓一下 */
+    foot.className = 'cross-footer flex flex-col z-[50] no-select shrink-0 cross-expanded  '; const flags: [string, boolean][] = [['data-cross-full-scroll', true], ['data-cross-text-panel', text], ['data-cross-motion-panel', tab === 'motion']];
+    foot.setAttribute('data-cross-panel', panel); foot.setAttribute('data-cross-tab', tab); foot.setAttribute('data-cross-sub', sub); for (const [name, on] of flags) if (on) foot.setAttribute(name, 'true');
     requestAnimationFrame(() => window.setTimeout(() => { crossRising.current = false; fill();
       /* 萬一沒有真的打開（例如中途被別的動作取消）：外框收回去，不能留一個空的欄位 */
-      window.setTimeout(() => { if (crossPanelState.current.panel === 'none' && foot.classList.contains('cross-expanded')) { foot.classList.replace('cross-expanded', 'cross-compact'); Object.assign(foot.style, { height: crossIdleHeight, minHeight: crossIdleHeight, maxHeight: crossIdleHeight }); } }, 160);
+      window.setTimeout(() => { if (crossPanelState.current.panel === 'none' && foot.classList.contains('cross-expanded')) { foot.classList.replace('cross-expanded', 'cross-compact'); foot.setAttribute('data-cross-panel', 'none'); for (const [name] of flags) foot.removeAttribute(name); Object.assign(foot.style, { height: crossIdleHeight, minHeight: crossIdleHeight, maxHeight: crossIdleHeight }); } }, 160);
     }, 0));
   };
   const crossOpen = (id: typeof activeTab, sub: typeof addSub = 'root') => {
@@ -12976,7 +12979,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const crossNativePageReady = useCrosspageNativeControls(crossIsHeaderActive && !crossPageFallback, gridRootRef,
     id=>{const idx=pages.findIndex(p=>p.id===id);return idx<0?[]:crossPageActions(idx).map(a=>({...a,id:'page-action:'+id+':'+a.id}));},
     id=>{const [,pageID,action]=id.split(':');const idx=pages.findIndex(p=>p.id===pageID);if(idx>=0)crossPageAction(idx,action);},
-    pageOrderKey, crossPageButtonsVisible, activeTab!=='motion',pageDragIdx===null?sortHeld:pages[pageDragIdx]?.id??null,
+    pageOrderKey, crossPageButtonsVisible, activeTab!=='motion'&&!sortHeld&&!crossDirectSort,pageDragIdx===null?sortHeld:pages[pageDragIdx]?.id??null,
     (id,phase,x)=>{const pageID=id.slice(5);const idx=pagesRef.current.findIndex(p=>p.id===pageID);
       if(phase==='begin')beginDirectPageDrag(idx,x);
       else if(phase==='move')moveDirectPageDrag(x);

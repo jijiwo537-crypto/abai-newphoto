@@ -211,7 +211,7 @@ export class CrossStage {
     const near = v.w / 2 / v.k, seen = (i: number) => Math.abs((i + .5) * v.pw - v.anchorC) < near + v.pw / 2; if (late.some(l => seen(l.page))) return no('跨頁的那幾頁還沒準備好');
     const seq = this.sortSeq = ++this.seq; this.sorting = 1; this.sortX = x; this.sortUp = false; this.sortWhy = '';
     const fail = (why: string) => { if (seq !== this.sortSeq) return; this.sorting = 0; this.sortWhy = why; if (!this.sortUp) taken(false, this.sortX); };
-    void this.api.sort({ seq, idx, pages, order: cut.order, ids: v.ids, need, pw: v.pw, ph: v.ph, l: v.l, t: v.t, w: v.w, h: v.h, cy: v.cy, anchorC: v.anchorC, anchorPx: v.anchorPx, plus: v.plus, base: v.k, startDist: 1, min: v.min, max: v.max, seam: 1.3, seamColor: stageHex(colors.seam), back: stageHex(colors.back), lines: v.lines })
+    void this.api.sort({ seq, idx, pages, order: cut.order, ids: v.ids, need, pw: v.pw, ph: v.ph, l: v.l, t: v.t, w: v.w, h: v.h, cy: v.cy, anchorC: v.anchorC, anchorPx: v.anchorPx, plus: v.plus, base: v.k, startDist: 1, min: v.min, max: v.max, seam: 1.3, seamColor: stageHex(colors.seam), back: stageHex(colors.back), lines: v.lines, controls: v.controls })
       .then((r: any) => { if (!r?.ok) return fail(r?.why ?? '原生沒接'); if (seq !== this.sortSeq || !this.sorting) return; this.sorting = 2; this.host.sortHeld(v.ids[idx]); taken(true, x); void this.sortRest(seq, late.sort((a, b) => Math.abs(a.page - idx) - Math.abs(b.page - idx))); }).catch(() => fail('原生沒接'));
     return true;
   }
@@ -291,6 +291,7 @@ export class CrossStage {
     void this.api.grab({ gen: h.gen, seq, config: v.config }).then((r: any) => { this.asking = false; if (seq !== this.liftSeq) return; if (r?.ok) { this.holding = true; this.moving = false; taken(); } else { this.liftWhy = r?.why ?? '原生沒接'; this.held = null; this.dirty(); } }).catch(() => { this.asking = false; });
     return false;
   }
+  private turned = false;
   /** 保險：手指全部離開 0.4 秒後還以為在原生手上，就放掉（不然圖片會整個動不了）。stuck 有幾次測試會看 */
   stuck = 0;
   private handsUp = (e: TouchEvent) => {
@@ -301,9 +302,9 @@ export class CrossStage {
   letGo() { if (!this.holding && !this.asking) return; if (!this.holding) this.liftSeq++; const seq = this.liftSeq; this.holding = this.moving = false; this.held = null; void this.api?.drop({ seq, force: true })?.catch?.(() => {}); this.dirty(); }
   private async objectEnd(d: Omit<LiftEnd, 'mode'> & { mode: LiftEnd['mode'] | 'end'; seq: number; fingers: number }) {
     if (d.seq !== this.liftSeq || !this.holding) return;
-    if (d.mode !== 'tap' && d.mode !== 'end') this.host.dropped(d as LiftEnd);
+    if (d.mode !== 'tap' && d.mode !== 'end') { if (d.mode === 'pinch') this.turned = true; this.host.dropped(d as LiftEnd); }
     if (d.fingers > 0) return;   // 還有手指：等全部放開（原生會再送一次 end）
-    const shown = this.moving; this.holding = this.moving = false;
+    const shown = this.moving; this.holding = this.moving = false; if (this.turned) { this.turned = false; this.held = null; }   // 原生手上那張已經是新的大小、角度：重新對過才能再用（例如馬上復原）
     /* 只有大小、角度變了：手上的圖還是同一個物件，下一次可以接著用；停下來再換清楚的 */
     if (shown) { await raf(); await raf(); await raf(); if (d.seq === this.liftSeq && !this.holding) await this.api?.drop({ seq: d.seq }); }
     this.dirty();

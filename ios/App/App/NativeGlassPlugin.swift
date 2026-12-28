@@ -286,8 +286,8 @@ enum ABAIGlass {
             }.withRenderingMode(.alwaysTemplate)
         }
         if symbol == "abai.pagedots" {
-            /* 頁面下方的「⋯」：比系統圖示窄一點，三個點各自也小一點（15pt 時點 2.4、間距 4.6；系統是約 3.2、5.6） */
-            let k = pointSize / 15, r = 1.2 * k, gap = 4.6 * k
+            /* 頁面下方的「⋯」：照使用者給的參考圖（圓 96、點 9、點距 19.5）換算到 28 點的按鈕：點 2.6、點距 5.7 */
+            let k = pointSize / 15, r = 1.31 * k, gap = 5.69 * k
             return UIGraphicsImageRenderer(size: CGSize(width: gap * 2 + r * 2, height: r * 2)).image { ctx in
                 ctx.cgContext.setFillColor(UIColor.white.cgColor)
                 for i in 0..<3 { ctx.cgContext.fillEllipse(in: CGRect(x: CGFloat(i) * gap, y: 0, width: r * 2, height: r * 2)) }
@@ -1465,6 +1465,14 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     private var crosspagePanelToken: String?
     private var crosspageBar: ABAICrosspageMotionBar?
     /// 欄位底下那一片真正的系統玻璃（見 crosspageGlass）
+    /// 測試用：現在還看得到的那顆握把真正在哪裡
+    static var qaGripCentre: CGPoint? {
+        guard let me = live, let g = me.groups.keys.first(where: { $0.hasPrefix("crosspage-page-chrome-v4") }), let box = me.groups[g] else { return nil }
+        let on = (me.buttons[g] ?? [:]).filter { !$0.value.isHidden && $0.value.window != nil && box.isDescendant(of: box.superview ?? box) && me.shownAlpha($0.value, box) > 0.5 }
+        guard on.count == 1, let b = on.first(where: { $0.key.hasPrefix("drag:") })?.value else { return nil }
+        return b.superview?.convert(b.center, to: box.superview)
+    }
+    private func shownAlpha(_ v: UIView, _ box: UIView) -> CGFloat { var a: CGFloat = 1, n: UIView? = v; while let x = n, x !== box { a *= x.isHidden ? 0 : x.alpha; n = x.superview }; return a }
     /// 測試用：頁面按鈕那一組在不在 over 上面、幾顆看得到
     static func qaCrossButtons(over v: UIView?) -> [String: Any] {
         guard let me = live, let g = me.groups.keys.first(where: { $0.hasPrefix("crosspage-page-chrome-v4") }), let box = me.groups[g], let all = box.superview?.subviews, let at = all.firstIndex(of: box) else { return [:] }

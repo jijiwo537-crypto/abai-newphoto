@@ -248,7 +248,7 @@ final class ABAICrossStageView: UIView {
         var there = Set<Int>()
         for i in 0..<n where i != s.from || done { let at = CGFloat(i) + s.off[i] / plan.pw; if abs(at - at.rounded()) < 1e-6 { there.insert(Int(at.rounded())) } }
         for k in s.seamAt.indices { let on = there.contains(k) && there.contains(k + 1); if !on { s.seamAt[k] = nil } else if s.seamAt[k] == nil { s.seamAt[k] = now } }
-        sort = s
+        sort = s; heldScale = scale
         let q = sortBase, w = (plan.seam * d).rounded() / d, x0 = q.x - s.scroll
         Self.quiet {
             strip.position = CGPoint(x: x0, y: q.y); strip.transform = CATransform3DMakeScale(q.sx, q.sy, 1)
@@ -265,6 +265,14 @@ final class ABAICrossStageView: UIView {
         }
         return done
     }
+    /// 抓著的那顆握把：跟著自己那一頁走（含放大一點時往下的位移）
+    func gripCentre() -> [String: CGPoint] {
+        guard let s = sort, let c = plan.controls["drag:" + plan.ids[s.from]] else { return [:] }
+        let q = sortBase, k = heldScale
+        return ["drag:" + plan.ids[s.from]: CGPoint(x: frame.minX + q.x - s.scroll + ((CGFloat(s.from) + 0.5) * plan.pw + s.off[s.from]) * q.sx + c.dx, y: frame.minY + q.y + plan.ph * q.sy * (0.5 + 0.5 * k) + c.dy)]
+    }
+    private var heldScale: CGFloat = 1
+    var sortStripX: CGFloat { frame.minX + sortBase.x - (sort?.scroll ?? 0) }
     /// 跨到隔壁頁的東西之間誰在上面
     var sortOrder: [Int: Int] = [:]
 
@@ -445,6 +453,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
             let v = self.raise(p, box, seam, back, web, parent), now = CACurrentMediaTime()
             v.sortOrder = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
             self.sortSeq = p.seq; self.webReady = false; self.path = nil; self.phase = .sorting
+            /* 先釘住握把：網頁這時候還會照舊位置更新它 */
             v.apply(p.base, settle: 1); v.beginSort(pages, from: from, x: self.gripAt(v), now: now) { self.pictures[$0] }; v.isHidden = false; self.run()
             call.resolve(["ok": true])
         }
@@ -464,6 +473,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         let seq = call.getInt("seq") ?? 0
         DispatchQueue.main.async { if seq == self.sortSeq { self.webReady = true; if case .waiting = self.phase, self.stage?.sort != nil { self.stop() } }; call.resolve() }
     }
+    private func v0(_ v: ABAICrossStageView?) -> CGFloat { v?.sortStripX ?? 0 }
     /// 測試用：假裝抓著握把的手指（x；to＋ms＝自己走過去；phase＝end 放手）
     @objc func qaGrip(_ call: CAPPluginCall) {
         let x = CGFloat(call.getDouble("x") ?? 0), to = call.getDouble("to"), ms = call.getDouble("ms") ?? 600, phase = call.getString("phase") ?? "move"
@@ -483,7 +493,8 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         case .sorting:
             if let g = path { let u = min(1, max(0, (now - g.at) * 1000 / g.ms)), e = CGFloat(u * u * (3 - 2 * u)); NativeGlassPlugin.grip("move", g.from + (g.to - g.from) * e); if u >= 1 { path = nil } }
             v.sortMove(gripAt(v), now: now, dt: min(0.05, max(0.004, last > 0 ? stepped : 1 / 120)))
-            if v.sortApply(now) { lasted = now - beganAt; phase = .waiting; tellSorted() }
+            let rested = v.sortApply(now); NativeGlassPlugin.pinCrossControls(v.gripCentre())
+            if rested { lasted = now - beganAt; phase = .waiting; tellSorted() }
             return
         case .fingers:
             let f = fingers
@@ -525,7 +536,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
             var o: [String: Any] = ["ticks": self.ticks, "slowest": self.slowest * 1000, "ms": self.lasted * 1000, "maxHz": UIScreen.main.maximumFramesPerSecond, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled,
                                     "showing": self.stage?.isHidden == false, "pages": self.pictures.count, "mb": Double(self.pictures.values.reduce(self.close?.picture.bytes ?? 0) { $0 + $1.bytes }) / 1_048_576, "hitches": self.hitches, "work": (self.drawn.map { $0[2] }.max() ?? 0)]
             if let v = self.liftView { o["lift"] = ["shown": !v.isHidden, "active": v.lift.active, "gen": self.liftReady, "cx": v.lift.cfg.cx, "cy": v.lift.cfg.cy, "w": v.lift.cfg.w, "rot": v.lift.cfg.rot, "snaps": v.lift.snaps] }
-            if let s = self.stage?.sort { o["sort"] = ["from": s.from, "to": s.to, "scroll": Double(s.scroll), "off": s.off.map { Double($0) }, "released": s.letGo != nil] }
+            if let s = self.stage?.sort { o["sort"] = ["from": s.from, "to": s.to, "scroll": Double(s.scroll), "x": Double(v0(self.stage)), "grip": NativeGlassPlugin.qaGripCentre.map { [Double($0.x), Double($0.y)] } ?? [], "off": s.off.map { Double($0) }, "released": s.letGo != nil] }
             o["buttons"] = NativeGlassPlugin.qaCrossButtons(over: self.stage)
             if let v = self.stage { let q = v.pose(v.z); o["pose"] = ["x": Double(v.frame.minX + q.x), "y": Double(v.frame.minY + q.y), "z": Double(v.z)] }
             call.resolve(o)
