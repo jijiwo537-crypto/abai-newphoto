@@ -131,7 +131,7 @@ export function setLayerCamProvider(fn: (() => LayerCam | null) | null) { camPro
 interface LayerApi {
   show(): Promise<void>;
   /** series＝原生的特效引擎開得起來：「全部照片」的一般特效／漏光／噪點／暗角由原生直接算在拼好的整張上 */
-  available(): Promise<{ available: boolean; anim?: boolean; colour?: boolean; slide?: boolean; series?: boolean }>;
+  available(): Promise<{ available: boolean; anim?: boolean; colour?: boolean; slide?: boolean; morph?: boolean; series?: boolean }>;
   /** 12/13：跟網頁同一個系統時鐘做位移縮放動畫（m＝從「最後位置」到「起點」的變換，WebView 的 CSS 點；start＝開始時間，Unix 毫秒） */
   animate(o: { a: number; d: number; tx: number; ty: number; start: number; delay?: number; dur: number; x1: number; y1: number; x2: number; y2: number }): Promise<void>;
   update(o: { cells: LayerCell[]; generation: number; slide?: SlideMsg; maskedMargin?: number; backs?: Back[]; solid?: Fill; fills?: Fill[]; bleed?: Bleed; whole?: boolean; cubes?: { key: string; size: number; data?: string; own?: Record<string, unknown>; glob?: Record<string, unknown> }[];
@@ -140,6 +140,7 @@ interface LayerApi {
   overlay?(o: { path: string; gen: number; l: number; t: number; w: number; h: number; k: number; tx: number; ty: number; cx: number; cy: number }): Promise<{ ok: boolean; busy?: boolean }>;
   overlayShow?(o: { on: boolean; seq: number }): Promise<void>;
   fitCancel?(): Promise<void>;
+  morph?(o: MorphMsg): Promise<any>;
   lift?(o: Record<string, unknown>): Promise<{ ok: boolean; why?: string }>;
   liftGrab?(o: { id: string; gen: number; grip?: Grip }): Promise<{ ok: boolean }>;
   syncLog?(): Promise<{ log: number[][]; lat?: number[][] }>;
@@ -485,6 +486,16 @@ let sendWhy = '';
    兩層靠傳話同步一定會慢一拍，所以動的時候改成同一層：網頁不挖洞、自己畫照片，跟框線、圖案、底色同一個畫面一起動；
    原生照樣收到每一格的位置、在底下跟著畫（網頁沒畫到的邊緣露出的是原生照片，不是黑）。
    放手後照舊：原生畫好新位置（drawn）才挖洞交回原生。整體特效／照片光學特效網頁畫太慢，不走這條；單一畫面模式另案 */
+/** 切換比例、排版的變形過渡（ABAICollageMorph.swift）。四個數字的框＝[左, 上, 寬, 高]（畫面座標） */
+export type MorphBox = { rect: number[]; photo: number[]; scale: number };
+type MorphMsg = { do: 'hold' | 'go' | 'drop' | 'stat'; id?: number; stage?: number[]; whole?: boolean; dur?: number; reset?: boolean } & Partial<MorphBox>;
+let morphOk = false, morphApi: Promise<LayerApi | null> | null = null;
+/** 沒有原生（或舊版）回 null，呼叫端直接切換 */
+export async function collageMorph(o: MorphMsg): Promise<any> {
+  morphApi ??= nativePlugin<LayerApi>('NativeCollageLayer').then(async a => { morphOk = !!a && !!(await a.available().catch(() => null))?.morph; return morphOk ? a : null; }, () => null);
+  const a = await morphApi; if (!a?.morph) return null;
+  try { return await a.morph(o); } catch { return null; }
+}
 let webMotion = false;
 export function setWebMotion(on: boolean) { webMotion = on; (globalThis as any).__abaiWebMotionNow = on; }   // 測試用：現在是不是同一層畫
 export function isWebMotion() { return webMotion; }
@@ -634,6 +645,7 @@ export function takeSeamRegion(ctx: CanvasRenderingContext2D, region: PhotoRegio
   if (sink.part) for (const c of out) c.part = sink.part;
   sink.cells.push(...out); diag.cells += out.length;
   if (!sink.punch) return false;
+  if (sink.soloWeb) { diag.webMotion++; return false; }   // 網頁這一格自己畫整張（跟一般照片同一條規則）：無縫也自己畫，不挖洞
   if (sink.known && out.some(c => !sink!.known!.has(c.path))) { diag.waitNew++; return false; }
   diag.punched += out.length;
   if (sink.solo && sink.part === 2) {   // 四周包圍的中間那張：邊緣的柔化跟網頁畫無縫時一樣（兩層同樣的裁切，見 utils/creativeSeamless）
@@ -736,7 +748,7 @@ export class NativeCollageLayer {
         this.listeners.push(handle);
         return true;
       };
-      void api.available().then(r => { if (this.disposed) return; this.canAnim = !!r?.anim; this.slideOk = !!r?.slide; nativeColour = !!r?.colour;
+      void api.available().then(r => { if (this.disposed) return; this.canAnim = !!r?.anim; this.slideOk = !!r?.slide; morphOk = !!r?.morph; nativeColour = !!r?.colour;
         if (!r?.series && !seriesBroken) { seriesBroken = true; if (this.spatial?.series) this.onReady(); } }).catch(() => {});
       /* 12/9 晚：原生照片已經畫在新位置（只是高解析度還在解）→ 先回報「位置到了」：只記位置記號，網頁在等的位置就能挖洞。
          以前要等高解析度也好了才回報「畫好」，放手那次重畫一定等不到，網頁自己多畫一次照片＋再重畫一次（捏合重畫 3 次的來源） */
@@ -1329,6 +1341,8 @@ export class NativeCollageLayer {
   private slideId = 0;
   private slideWait: ((why: string) => void) | null = null;
   private slideBegun: ((late: number) => void) | null = null;
+  /** 切換比例、排版可以整張變形過去：整張（照片＋上層圖）都在原生那一層 */
+  get canMorph() { return morphOk && this.isSolo; }
   get canSlide() {
     try { if (localStorage.getItem('abaiMotionOnePiece') === '0' || localStorage.getItem('abaiNativeGesture') === '0') return false; } catch { /* 無痕 */ }
     return this.isSolo && this.slideOk && !this.spatial && !!this.api?.overlayShow;

@@ -1750,6 +1750,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "liftStat", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "overlayShow", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "fitCancel", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "morph", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "gestureStat", returnType: CAPPluginReturnPromise),
     ]
     private var view: ABAICollageLayerView?
@@ -1794,7 +1795,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         var o: [String: Any] = ["missFrames": m]; if let r = r { o["recoveredMs"] = r }
         call.resolve(o)
     }
-    @objc func available(_ call: CAPPluginCall) { let gpu = MTLCreateSystemDefaultDevice() != nil; call.resolve(["available": gpu, "anim": true, "colour": true, "slide": true, "series": gpu]) }
+    @objc func available(_ call: CAPPluginCall) { let gpu = MTLCreateSystemDefaultDevice() != nil; call.resolve(["available": gpu, "anim": true, "colour": true, "slide": true, "morph": true, "series": gpu]) }
     /// 專業測試：同一組參數，原生烤的色表跟網頁烤的（data＝RGBA8 base64）差多少
     @objc func cubeParity(_ call: CAPPluginCall) {
         guard let fx = call.getObject("fx"), let b = call.getString("data"), let web = Data(base64Encoded: b) else { call.reject("參數不對"); return }
@@ -2400,6 +2401,31 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             }
         }
     }
+    // MARK: 切換比例、排版的變形過渡（12/28，見 ABAICollageMorph）
+    private let morphing = ABAICollageMorph()
+    /// do＝hold（蓋住，畫面看起來沒變）／go（變成新的樣子，走完才回覆）／drop（馬上收掉）／stat
+    @objc func morph(_ call: CAPPluginCall) {
+        func box(_ k: String) -> CGRect { let a = (call.getArray(k) ?? []).compactMap { ($0 as? NSNumber)?.doubleValue }; return a.count == 4 ? CGRect(x: a[0], y: a[1], width: a[2], height: a[3]) : .zero }
+        let what = call.getString("do") ?? "", id = call.getInt("id") ?? 0, stage = box("stage"), rect = box("rect"), photo = box("photo")
+        let scale = CGFloat(call.getDouble("scale") ?? 1), dur = call.getDouble("dur") ?? 0.42, whole = call.getBool("whole") ?? false
+        DispatchQueue.main.async {
+            switch what {
+            case "hold":
+                guard let web = self.bridge?.webView else { call.resolve(["ok": false]); return }
+                let at = CGPoint(x: web.frame.minX, y: web.frame.minY), s = stage.offsetBy(dx: at.x, dy: at.y)
+                if whole { call.resolve(["ok": self.morphing.holdWhole(id: id, stage: s, web: web)]); return }
+                guard let v = self.view, v.lastDrawReady else { call.resolve(["ok": false]); return }
+                let mid = CGPoint(x: stage.midX, y: stage.midY), c = v.backs.last { $0.rect.contains(mid) }?.color
+                let color = c.map { UIColor(red: $0.red, green: $0.green, blue: $0.blue, alpha: 1) } ?? .black
+                call.resolve(["ok": self.morphing.hold(id: id, stage: s, rect: rect.offsetBy(dx: at.x, dy: at.y), photo: photo.offsetBy(dx: at.x, dy: at.y), scale: scale, color: color, picture: v, web: web)])
+            case "go":
+                let at = self.bridge?.webView?.frame.origin ?? .zero
+                self.morphing.go(id: id, to: rect.offsetBy(dx: at.x, dy: at.y), photo: photo.offsetBy(dx: at.x, dy: at.y), scale: scale, dur: dur, picture: self.view) { call.resolve(["why": $0]) }
+            case "drop": if id == 0 || id == self.morphing.id { self.morphing.drop() }; call.resolve()
+            default: let o = self.morphing.stat(); if call.getBool("reset") ?? false { self.morphing.resetStat() }; call.resolve(o)
+            }
+        }
+    }
     // MARK: 選中的物件自己一個圖層（12/28）
     private var touchFrom: [ObjectIdentifier: CGPoint] = [:]
     private lazy var snapTap = UIImpactFeedbackGenerator(style: .light)
@@ -2787,7 +2813,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             if let v = self.view { CATransaction.begin(); CATransaction.setDisableActions(true); v.backdropImg.contents = nil; v.backdropBox.removeFromSuperlayer(); CATransaction.commit(); v.backdropSig = ""; v.backdropPlaces = [:]; v.backdropFresh = false }   // 底圖跟著原生層一起拿掉
             self.spatialKey = ""; self.spatialKind = ""; self.work = nil; self.spatialMsg = nil; self.themeObs?.invalidate(); self.themeObs = nil
             if let s = self.slide { self.stopSlide(); self.slideDone(s.id, "hide") }
-            self.lift.detach()
+            self.lift.detach(); self.morphing.drop()
             self.view?.removeFromSuperview()
             self.view = nil
             if let t = self.touchRec { t.view?.removeGestureRecognizer(t); self.touchRec = nil }
