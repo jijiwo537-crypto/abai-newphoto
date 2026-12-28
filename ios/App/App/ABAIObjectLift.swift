@@ -23,7 +23,11 @@ final class ABAIObjectLift {
         var redraw = false
         /// 這次手勢是拉四個角或四邊的把手
         var grip: ABAIObjectGesture.Grip?
+        /// 佈局格子裡的照片：在格子裡移動、縮放，外形是格子，照片永遠蓋滿它
+        var cell: Cell?
     }
+    /// x、y 格子中心；w、h 照片一定要蓋滿的範圍；pw、ph 現在這個倍率下照片多大（照格子自己的方向）；rot 佈局的角度。看得到的形狀是 cellMask
+    struct Cell { var x = 0.0, y = 0.0, w = 1.0, h = 1.0, pw = 1.0, ph = 1.0, rot = 0.0 }
     /// 一張圖、它在整張拼圖裡的範圍（0～1），還有畫它的那一刻物件的中心、角度、已經放大幾倍
     struct Picture { let image: CGImage; let at: CGRect; var center = CGPoint.zero; var rot = 0.0; var k = 1.0; /** 畫它的時候已經被擠壓成幾倍寬、幾倍高 */ var sx = 1.0; var sy = 1.0 }
     enum Mode { case idle, waiting, drag, pinch, corner, side, done }
@@ -83,7 +87,7 @@ final class ABAIObjectLift {
     func detach() {
         stop(); mode = .idle
         for l in [clip, above, guideBox] { l.removeFromSuperlayer() }
-        object.contents = nil; above.contents = nil; plain = nil; big = nil; live = nil; waiting = false; fit = nil; aboveFull = nil; aboveFit = nil; cfg.id = ""
+        object.contents = nil; above.contents = nil; cellMask = nil; plain = nil; big = nil; live = nil; waiting = false; fit = nil; aboveFull = nil; aboveFit = nil; cfg.id = ""
     }
     /// 一次換好：設定、物件的圖（有給才換）、上面那層（nil＝不動、.some(nil)＝沒有東西）
     func update(_ c: Config, object p: Picture?, above a: CGImage??) {
@@ -112,8 +116,21 @@ final class ABAIObjectLift {
         if let full = aboveFull {
             if aboveBox == nil, zoom() < 1.05 { if aboveFit == nil { aboveFit = ABAICollageLayerView.screenSized(full, b) ?? full }; above.contents = aboveFit } else { above.contents = full }
         } else { above.contents = nil }
-        place()
+        maskCell(b); place()
         CATransaction.commit()
+    }
+    /// 格子的形狀（間距、圓角、無縫的羽化都在裡面，跟網頁畫佈局同一支算出來的）；範圍跟 aboveBox 一樣
+    var cellMask: CGImage? { didSet { maskLayer.contents = cellMask } }
+    private let maskLayer = CALayer()
+    private func maskCell(_ b: CGRect) {
+        guard cfg.cell != nil, cellMask != nil else { if clip.mask != nil { clip.mask = nil }; return }
+        maskLayer.actions = guideBox.actions; maskLayer.contentsGravity = .resize; maskLayer.frame = aboveBox ?? b; if clip.mask !== maskLayer { clip.mask = maskLayer }
+    }
+    /// 格子裡的照片：位移照格子的方向，永遠蓋滿格子
+    private func cellCentre(_ c: Cell, dx: Double, dy: Double, k q: Double) -> (Double, Double) {
+        let a = c.rot * .pi / 180, s = sin(a), o = cos(a), x0 = from.cx - c.x + dx, y0 = from.cy - c.y + dy
+        let mx = max(0, (c.pw * q - c.w) / 2), my = max(0, (c.ph * q - c.h) / 2), lx = min(mx, max(-mx, x0 * o + y0 * s)), ly = min(my, max(-my, -x0 * s + y0 * o))
+        return (c.x + lx * o - ly * s, c.y + lx * s + ly * o)
     }
     private func screenFit(_ p: Picture, _ b: CGRect) -> (CGImage, CGRect)? {
         let s = UIScreen.main.scale
@@ -208,7 +225,7 @@ final class ABAIObjectLift {
             let dx = Double(points[0].x - starts[0].x) * u, dy = Double(points[0].y - starts[0].y) * u
             if !moved { if hypot(dx, dy) <= cfg.slop { return }; moved = true; onMoved?() }
             var cx = from.cx + dx, cy = from.cy + dy, lit: [ABAIObjectGesture.Guide] = []
-            if cfg.snap, !speed.fast {
+            if let c = cfg.cell { (cx, cy) = cellCentre(c, dx: dx, dy: dy, k: 1) } else if cfg.snap, !speed.fast {
                 let r = ABAIObjectGesture.move(cfg.lines, cx: cx, cy: cy, ext: extent(from.w, from.h, from.rot), reach: max(0.75, u * 4), held: held)
                 cx = r.x; cy = r.y; held = r.held; lit = r.guides
             } else { held = nil }
@@ -229,8 +246,8 @@ final class ABAIObjectLift {
             if !moved { if abs(d - d0) < 2, abs((turn + 540).truncatingRemainder(dividingBy: 360) - 180) < 2 { return }; moved = true; onMoved?() }
             let lo = from.kMin, hi = max(from.kMin, from.kMax)
             var q = min(hi, max(lo, d / d0)), lit: [ABAIObjectGesture.Guide] = []
-            let rot = ABAIObjectGesture.rotation(base: from.rot, travel: turn).rotation
-            if cfg.snap, !speed.fast {
+            let rot = cfg.cell == nil ? ABAIObjectGesture.rotation(base: from.rot, travel: turn).rotation : from.rot
+            if let c = cfg.cell { (cfg.cx, cfg.cy) = cellCentre(c, dx: 0, dy: 0, k: q) } else if cfg.snap, !speed.fast {
                 var xs = [0, cfg.cw] + cfg.scaleXs, ys = [0, cfg.ch]; let near = max(0.35, u * 0.75)
                 for m in cfg.mates where m.count == 6 && abs(m[0] - from.cx) <= near && abs(m[1] - from.cy) <= near { xs += [m[0] + m[2], m[0] + m[3]]; ys += [m[1] + m[4], m[1] + m[5]] }
                 let r = ABAIObjectGesture.scale(q, cx: from.cx, cy: from.cy, ext: extent(from.w, from.h, rot), xs: xs, ys: ys, perPoint: u)
@@ -254,7 +271,7 @@ final class ABAIObjectLift {
         let how = !moved ? "tap" : mode == .drag ? "drag" : "\(mode)", r = k
         cfg.kMin = from.kMin / r; cfg.kMax = max(cfg.kMin, from.kMax / r)
         show([]); place(); moved = false; k = 1
-        cfg.grip = nil; touching = 1
+        cfg.grip = nil; touching = 1; cfg.cell?.pw *= r; cfg.cell?.ph *= r
         onEnd?(how, cfg.cx, cfg.cy, r, cfg.rot)
     }
     /// 中途被收走（換成網頁顯示、圖層要關）：停在現在的位置

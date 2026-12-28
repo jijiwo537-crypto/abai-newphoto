@@ -38,6 +38,15 @@ export type SceneEntry = {
 /** 畫面外多畫的一圈（CSS px）：快速滑動時剛滑進來的部分已經畫好了 */
 const SCENE_MARGIN = 64;
 
+/** SVG 裡的東西在畫面上的位置。WebKit 的 getScreenCTM 不算外層的 CSS 縮放（預覽不是剛好 1 倍時就偏掉、大一圈），
+ *  拿整個 SVG 實際的外框校正回來；本來就對的時候什麼都不變 */
+const screenCTM=(node:SVGGraphicsElement):DOMMatrix|null=>{
+  const m=node.getScreenCTM?.(),svg=node instanceof SVGSVGElement?node:node.ownerSVGElement,q=svg?.getScreenCTM();if(!m||!svg||!q)return m??null;
+  const box=svg.viewBox.baseVal,w=box?.width||svg.width.baseVal.value,h=box?.height||svg.height.baseVal.value,r=svg.getBoundingClientRect(),x0=box?.width?box.x:0,y0=box?.height?box.y:0;
+  const pts=[[x0,y0],[x0+w,y0],[x0,y0+h],[x0+w,y0+h]].map(([x,y])=>[q.a*x+q.c*y+q.e,q.b*x+q.d*y+q.f]),l=Math.min(...pts.map(p=>p[0])),t=Math.min(...pts.map(p=>p[1])),wide=Math.max(...pts.map(p=>p[0]))-l;
+  if(!(wide>0)||!(r.width>0))return m;const f=r.width/wide;
+  return new DOMMatrix([f,0,0,f,r.left-f*l,r.top-f*t]).multiply(m);
+};
 export class ClassicVectorScene {
   private entries = new Map<string, SceneEntry>();
   private surfaces: HTMLCanvasElement[] = [];
@@ -111,7 +120,7 @@ export class ClassicVectorScene {
   /** 把 z 以下的內容（頁面底色、紋理、佈局、照片、影片、文字、圖形）照目前的樣子畫進 target：交給原生縮放、捲動、排序用的圖。
       region 是場景座標（一倍時的 CSS 點），密度＝target 寬 ÷ region 寬。跟畫面、玻璃遮罩用同一套繪製，不另外寫一份 */
   /** part：只畫某個物件（object），或它下面（below）、上面（above）的東西。上面沒有東西時回 false */
-  capture(target: HTMLCanvasElement, region: SceneBounds, z = 400000, skipLines?: Set<string>, part?: { own: string; side: 'below' | 'object' | 'above'; only?: undefined } | { only: (own: string | null | undefined) => boolean; own?: undefined; side?: undefined }) {
+  capture(target: HTMLCanvasElement, region: SceneBounds, z = 400000, skipLines?: Set<string>, part?: { own: string; side: 'below' | 'object' | 'above'; /** 下面那張連它自己平常的樣子一起畫 */ self?: boolean; only?: undefined } | { only: (own: string | null | undefined, line?: boolean) => boolean; own?: undefined; side?: undefined; self?: undefined }) {
     const host=this.host; if(!host||this.capturingBackdrop)return false;
     const g=target.getContext('2d')!,hr=host.getBoundingClientRect(),k=Math.max(.0001,this.scale());
     const sx=target.width/region.width,sy=target.height/region.height,root=new DOMMatrix([sx,0,0,sy,-region.x*sx,-region.y*sy]);
@@ -119,18 +128,18 @@ export class ClassicVectorScene {
     const {jobs,setScreen,level}=this.collect(host,g,z,sx,root,k,hr,[]);
     /* 空佈局的虛線和加號（玻璃遮罩的底圖不含它們，所以只在這裡加） */
     for(const node of host.querySelectorAll<SVGPathElement>('[data-layout-overlay] path')){
-      const dash=node.getAttribute('data-grid-dash'),own=node.closest<HTMLElement>('[data-layout-overlay]')!,m=node.getScreenCTM();
+      const dash=node.getAttribute('data-grid-dash'),own=node.closest<HTMLElement>('[data-layout-overlay]')!,m=screenCTM(node);
       if(!m||(dash&&skipLines?.has(own.dataset.layoutOverlay!)))continue;
-      jobs.push({z:level(node)+.5,own:own.dataset.layoutOverlay,paint:()=>{
+      jobs.push({z:level(node)+.5,own:own.dataset.layoutOverlay,line:true,paint:()=>{
         setScreen(m);const path=new Path2D(node.getAttribute('d')||'');
         if(!dash){g.globalAlpha=Number(node.closest('g')?.getAttribute('opacity')??1);g.fillStyle='white';g.fill(path);return;}
         g.strokeStyle=node.getAttribute('stroke')||'';g.lineWidth=1/Math.max(.0001,Math.hypot(m.a,m.b));g.setLineDash((node.getAttribute('stroke-dasharray')||'').split(/[ ,]+/).map(Number));g.stroke(path);
       }});
     }
-    if(part?.only){const want=jobs.filter(j=>part.only(j.own));if(want.length)this.replay(g,want);return true;}
+    if(part?.only){const want=jobs.filter(j=>part.only(j.own,j.line));if(want.length)this.replay(g,want);return true;}
     if(part){
       const mine=jobs.filter(j=>j.own===part.own);if(!mine.length)return false;
-      const at=Math.min(...mine.map(j=>j.z)),want=part.side==='object'?mine:jobs.filter(j=>j.own!==part.own&&(part.side==='above')===(j.z>at));
+      const at=Math.min(...mine.map(j=>j.z)),want=part.side==='object'?mine:jobs.filter(j=>j.own===part.own?!!part.self&&part.side==='below':(part.side==='above')===(j.z>at));
       if(part.side!=='below'&&!want.length)return false;
       this.replay(g,want);return true;
     }
@@ -141,7 +150,7 @@ export class ClassicVectorScene {
   /** 收集 z 以下每一樣東西怎麼畫（backdrop 與 capture 共用） */
   private collect(host:HTMLElement,g:CanvasRenderingContext2D,z:number,density:number,root:DOMMatrix,k:number,hr:DOMRect,keys:unknown[]) {
     const screenToScene=new DOMMatrix([1/k,0,0,1/k,-hr.left/k,-hr.top/k]);
-    const jobs:{z:number;own?:string|null;paint:()=>void}[]=[],ownOf=(node:Element)=>{const w=node.closest<HTMLElement>('[data-layout-wrapper], [data-floating-id]');return w?.dataset.floatingId??w?.dataset.layoutId;};
+    const jobs:{z:number;own?:string|null;line?:boolean;paint:()=>void}[]=[],ownOf=(node:Element)=>{const w=node.closest<HTMLElement>('[data-layout-wrapper], [data-floating-id]');return w?.dataset.floatingId??w?.dataset.layoutId;};
     const tokens=this.backdropTokens,token=(o:object)=>{if(!tokens.has(o))tokens.set(o,++this.backdropSerial);return tokens.get(o);};
     let cacheable=true;
     const cssMatrix=(node:Element)=>{
@@ -174,11 +183,11 @@ export class ClassicVectorScene {
       // 版面的裁切和材質可能自己更新，跟物件登記無關
       cacheable=false;
       jobs.push({z:level(node),own:ownOf(node),paint:()=>{
-        const m=node.getScreenCTM();if(!m)return;g.globalAlpha=alpha(node);
+        const m=screenCTM(node);if(!m)return;g.globalAlpha=alpha(node);
         for(let n:Element|null=node.parentElement;n&&n!==host;n=n.parentElement){
           const clip=n.getAttribute('clip-path')?.match(/url\(#(.+)\)/)?.[1];
           if(!clip)continue;
-          const definition=document.getElementById(clip),nm=(n as SVGGraphicsElement).getScreenCTM?.();
+          const definition=document.getElementById(clip),nm=screenCTM(n as SVGGraphicsElement);
           if(!definition||!nm)continue;setScreen(nm);g.beginPath();
           for(const r of definition.querySelectorAll('rect'))g.roundRect(r.x.baseVal.value,r.y.baseVal.value,r.width.baseVal.value,r.height.baseVal.value,r.rx.baseVal.value||0);
           g.clip();
@@ -202,7 +211,11 @@ export class ClassicVectorScene {
           if(!br&&Math.abs(mm.b)<1e-9&&Math.abs(mm.c)<1e-9&&mm.a>0&&mm.d>0){const X0=Math.floor(mm.e),Y0=Math.floor(mm.f),X1=Math.ceil(mm.a*c.w+mm.e),Y1=Math.ceil(mm.d*c.h+mm.f);g.rect((X0-mm.e)/mm.a,(Y0-mm.f)/mm.d,(X1-X0)/mm.a,(Y1-Y0)/mm.d);}
           else g.roundRect(0,0,c.w,c.h,br);
           g.clip();}}
-        const {m,w,h}=cssMatrix(node);setScreen(m);g.globalAlpha=alpha(node);const mix=node.closest<HTMLElement>('[data-floating-id]')?.style.mixBlendMode;if(mix)g.globalCompositeOperation=mix as GlobalCompositeOperation;g.drawImage(node,0,0,w,h);
+        const {m,w,h}=cssMatrix(node);setScreen(m);
+        /* 佈局的底圖四邊多畫了一圈、靠自己的 clip-path 裁掉：這裡也要照裁，不然沒有間距的佈局會大一圈 */
+        const cut=/^polygon\((?:[a-z]+,)?(.+)\)$/.exec(getComputedStyle(node).clipPath)?.[1].split(',').map(p=>p.trim().split(/ +/).map(parseFloat));
+        if(cut&&cut.length>2&&cut.every(p=>p.length===2&&p.every(Number.isFinite))){g.beginPath();cut.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.closePath();g.clip();}
+        g.globalAlpha=alpha(node);const mix=node.closest<HTMLElement>('[data-floating-id]')?.style.mixBlendMode;if(mix)g.globalCompositeOperation=mix as GlobalCompositeOperation;g.drawImage(node,0,0,w,h);
       }});
     }
     for(const [entryId,entry] of this.entries)if(entry.z<z){

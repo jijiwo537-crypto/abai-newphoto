@@ -84,7 +84,7 @@ test('fusion gesture bypasses full editor state and keeps pixels at fixed full r
 test('fusion normalizes RGB by total feather weight instead of clamping it at one',()=>{
   const gpu=readFileSync(new URL('../utils/seamlessPreview.ts',import.meta.url),'utf8');
   assert.match(gpu,/float divisor=isolated\?max\(\.000001,min\(1\.,coverage\)\):max\(\.000001,coverage\)/);
-  assert.match(gpu,/color=vec4\(isolated\?toEncoded\(sum\/divisor\):sum\/divisor,isolated\?min\(1\.,coverage\):1\.\)/);
+  assert.match(gpu,/color=vec4\(isolated\?toEncoded\(sum\/divisor\):sum\/divisor,isolated\?min\(1\.,coverage\):[^;]*:1\.\)/);   // 中間那段只在拆圖層（only／skip）時才走
   const weighted=(values,weights)=>values.reduce((sum,v,i)=>sum+v*weights[i],0)/weights.reduce((a,b)=>a+b,0);
   assert.ok(Math.abs(weighted([.2,.8],[.75,.75])-.5)<1e-12);
 });

@@ -20,7 +20,8 @@ export type StageView = {
 /** 選中的物件要交給原生自己移動、縮放、旋轉時需要的東西（單位：整排頁面的座標） */
 export type LiftView = {
   id: string; key: string;
-  config: { id: string; cw: number; ch: number; cx: number; cy: number; w: number; h: number; rot: number; kMin: number; kMax: number; ink: number[]; xs: number[]; ys: number[]; seamXs: number[]; midXs: number[]; midYs: number[]; slop: number; snap: boolean; /** 縮放時不是等比變大（空格的虛線粗細固定）：途中要照目前大小重畫 */ redraw?: boolean };
+  /** cell＝格子裡的照片：物件那張是整張照片，形狀由遮罩那張決定 */
+  config: { cell?: { x: number; y: number; w: number; h: number; pw: number; ph: number; rot: number };  id: string; cw: number; ch: number; cx: number; cy: number; w: number; h: number; rot: number; kMin: number; kMax: number; ink: number[]; xs: number[]; ys: number[]; seamXs: number[]; midXs: number[]; midYs: number[]; slop: number; snap: boolean; /** 縮放時不是等比變大（空格的虛線粗細固定）：途中要照目前大小重畫 */ redraw?: boolean };
   /** 看得到的那一塊、整排頁面在它裡面的位置（CSS 點，對齊螢幕像素） */
   box: number[]; strip: number[]; k: number; wide: boolean; seams: number[]; seam: number; seamColor: string; back: string;
 };
@@ -31,7 +32,7 @@ type LiftSent = { gen: number; id: string; key: string; place: string; prints: s
 export type StageHost = {
   /** 選中的物件；字串＝這時候不能交給原生的原因 */
   lift(): LiftView | string;
-  part(own: string, side: 'below' | 'object' | 'above', x: number, y: number, w: number, h: number, density: number): HTMLCanvasElement | null;
+  part(own: string, side: 'below' | 'object' | 'above' | 'mask', x: number, y: number, w: number, h: number, density: number): HTMLCanvasElement | null;
   /** 縮放途中：照這個倍率、角度把物件重畫在 x、y、w、h（整排頁面的座標） */
   resize(id: string, k: number, rot: number, stretch?: Stretch): boolean;
   /** 原生真的開始動了 */
@@ -41,6 +42,8 @@ export type StageHost = {
   /** 原生停好：寫進作品（要在回傳前畫好） */
   /** id：抓起來的那一個（不看現在選中誰，選取剛好變了也不會掉）。回 false＝找不到它 */
   dropped(r: LiftEnd, id: string): boolean | void;
+  /** 放手後網頁那邊真的畫好新的樣子了沒（佈局的照片是另外一張畫布） */
+  painted?(id: string): boolean;
   /** 排頁面時每一頁怎麼拆 */
   pieces(): ReturnType<typeof sortPieces>;
   /** 只畫指定的東西；base＝連頁面底色 */
@@ -281,13 +284,14 @@ export class CrossStage {
       const { canvasRawOffMain } = await import('./nativeCollageLayer'), { blobToNativeFile } = await import('./nativeImage'), D = Math.max(1, window.devicePixelRatio || 1), s = v.k * D, q = this.region(v, D);
       const send = async (c: HTMLCanvasElement | null) => { if (!c) return null; const pw = c.width, ph = c.height, blob = await canvasRawOffMain(c).finally(() => { c.width = c.height = 1; }); return { path: await blobToNativeFile(blob, 'raw'), pw, ph }; };
       const o = v.config, win = liftWindow({ x: o.cx - o.w / 2, y: o.cy - o.h / 2, w: o.w, h: o.h, rot: o.rot }, s, v.wide), area = win.w * win.h;
-      if (area > 1.4e7 || Math.max(win.w, win.h) > 4096) { this.liftWhy = '物件太大'; this.held = null; return; }
-      const at4 = [win.x / (v.strip[2] * D), win.y / (v.strip[3] * D), win.w / (v.strip[2] * D), win.h / (v.strip[3] * D)], paint = (side: 'below' | 'object' | 'above', d = 1) => side === 'object' ? this.host.part(v.id, side, win.x / s, win.y / s, win.w / s, win.h / s, s * d) : this.host.part(v.id, side, q.x, q.y, q.w, q.h, s);
-      const cs = [paint('below'), paint('object'), paint('above')], more = Math.min(3, Math.sqrt(9e6 / area), 4096 / Math.max(win.w, win.h)), bigCanvas = more > 1.25 ? paint('object', more) : null, painted = performance.now() - t0;
-      if (!cs[0] || !cs[1]) { this.liftWhy = '畫不出來'; return; }
-      const [below, object, above, big] = await Promise.all([...cs, bigCanvas].map(send));
+      const thin = o.cell ? Math.min(1, Math.sqrt(1.2e7 / area), 4096 / Math.max(win.w, win.h)) : 1;   // 格子裡的照片放很大時：整張畫到夠清楚就好
+      if (!o.cell && (area > 1.4e7 || Math.max(win.w, win.h) > 4096)) { this.liftWhy = '物件太大'; this.held = null; return; }
+      const at4 = [win.x / (v.strip[2] * D), win.y / (v.strip[3] * D), win.w / (v.strip[2] * D), win.h / (v.strip[3] * D)], paint = (side: 'below' | 'object' | 'above' | 'mask', d = 1) => side === 'object' ? this.host.part(v.id, side, win.x / s, win.y / s, win.w / s, win.h / s, s * d) : this.host.part(v.id, side, q.x, q.y, q.w, q.h, s);
+      const cs = [paint('below'), paint('object', thin), paint('above')], more = Math.min(3, Math.sqrt(9e6 / area), 4096 / Math.max(win.w, win.h)), bigCanvas = more > 1.25 ? paint('object', more) : null, maskCanvas = o.cell ? paint('mask') : null, painted = performance.now() - t0;
+      if (!cs[0] || !cs[1] || o.cell && !maskCanvas) { this.liftWhy = '畫不出來'; return; }
+      const [below, object, above, big, mask] = await Promise.all([...cs, bigCanvas, maskCanvas].map(send));
       if (!this.live || at !== this.version && this.host.busy()) return;
-      const gen = ++this.liftGen, r = await this.api.lift({ gen, config: o, box: v.box, strip: v.strip, region: q.px.map(n => n / D), seams: v.seams, seam: v.seam, seamColor: stageHex(v.seamColor), back: stageHex(v.back), below, object: { ...object, at: at4 }, ...(above ? { above } : null), ...(big ? { big: { ...big, at: at4 } } : null) });
+      const gen = ++this.liftGen, r = await this.api.lift({ gen, config: o, box: v.box, strip: v.strip, region: q.px.map(n => n / D), seams: v.seams, seam: v.seam, seamColor: stageHex(v.seamColor), back: stageHex(v.back), below, object: { ...object, at: at4 }, ...(above ? { above } : null), ...(mask ? { mask } : null), ...(big ? { big: { ...big, at: at4 } } : null) });
       this.held = r?.ok ? { gen, id: v.id, key: v.key + JSON.stringify([o.w, o.h, o.rot]), place, prints } : null; this.liftWhy = r?.ok ? '' : r?.why ?? '原生沒收';
       ((globalThis as any).__abaiStage ||= {}).lift = { size: `${cs[1]!.width}`, px: `${win.w}×${win.h}×${more.toFixed(1)}`, paint: painted, all: performance.now() - t0, native: r?.ms, mb: r?.mb, above: !!above };
     } catch (e) { this.liftWhy = String((e as Error)?.message ?? e); this.held = null; } finally { this.preparing = false; }
@@ -343,6 +347,7 @@ export class CrossStage {
     /* 只有大小、角度變了：手上的圖還是同一個物件，下一次可以接著用；停下來再換清楚的 */
     /* 一定要收：上一次拖完的那一層可能還在，接著只是點一下（沒有移動）也不能留著它蓋住畫面。
        這時候又去抓別的東西也照收，除非原生已經答應接手新的那一次（編號不同就不會收） */
+    const since = performance.now(); while (!this.holding && this.host.painted?.(this.liftId) === false && performance.now() - since < 700) await raf();
     await raf(); await raf(); await raf(); if (!this.holding) await this.api?.drop({ seq: d.seq });
     this.dirty();
   }

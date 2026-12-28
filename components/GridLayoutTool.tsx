@@ -62,7 +62,7 @@ import { HEART_MAIN, HEART_ICON, unitShapeD, hexStarPoints, radialD, radialParts
 import { blurAlpha, setBlurRebuildListener, isBlurShape, blurShapeBaseD, drawBlurredShape, blurShapeDefault, blurLookValue } from '../utils/blurShapes';
 import {SHAPE_ORDER,SHAPE_SECTIONS,orderBy,type ShapeSection} from '../utils/pickerOrder';
 import {MASK_SHAPE_ITEMS,isBackdropMask,maskGeometry,maskDefaults,drawBackdropMask} from '../utils/backdropMasks';
-import {cellPhotoPlacement} from '../utils/layoutCellPhoto';
+import {cellPhotoPlacement,cellTurned,CELL_COVER_BLEED} from '../utils/layoutCellPhoto';
 import {BackdropMaskControls} from './BackdropMaskControls';
 import { paintCachedClassicGlow } from './ClassicGlowCache';
 import { photoSeamEdges, photoSeamSpans, drawSeamBleed, isSeamRaster, type SeamEdges, type SeamSpan } from '../utils/photoSeams';
@@ -114,7 +114,7 @@ let previewSeamPage: { width: number; height: number; count: number } | null = n
 import { settledSortSeams } from '../utils/sortSeams';
 import { swapFloatingMedia } from '../utils/swapFloatingMedia.mjs';
 import { SeamlessAmountSlider } from './SeamlessLayout';
-import {LayoutPhotoSurface,layoutGeomPreviews} from './LayoutPhotoSurface';
+import {LayoutPhotoSurface,layoutGeomPreviews,layoutPieces,seeThrough,type LayoutPieces} from './LayoutPhotoSurface';
 import {ensurePreviewCopy,ensurePreviewCopies,previewSrc, sharpNeed, previewPhotoCount,usePreviewCopies,setPreviewZoom,previewZoom,forgetPreviewCopies,setPreviewGesture} from '../utils/previewCopies';
 import { previewSurfaceDpr, previewEffectLongEdge } from '../utils/previewSurfaceBudget';
 import {registerTrim, trimMemory} from '../utils/memoryPressure';
@@ -7538,12 +7538,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [hoveredSwapTargetIndex, setHoveredSwapTargetIndex] = useState<number | null>(null);
-  const [activeCollisions, setActiveCollisions] = useState<{
-    left: boolean;
-    right: boolean;
-    top: boolean;
-    bottom: boolean;
-  }>({ left: false, right: false, top: false, bottom: false });
 
   // 手機觸控的狀態
   const [touchDraggedIndex, setTouchDraggedIndex] = useState<number | null>(null);
@@ -8081,97 +8075,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     }
 
     const { startX, startY, startOffsetX, startOffsetY, cellIdx } = pointerState.current;
-    if (cellIdx === -1) return;
-
-    // 格子的寬高是內容單位（previewW／previewH），手指是螢幕像素 —— 先除回去
+    /* 手指由畫布那一層（原生）移動；這裡只剩滑鼠用。以前兩邊每一格各改一次，白做一倍 */
+    if (cellIdx === -1 || e.pointerType === 'touch') return;
+    // 格子的寬高是內容單位（previewW／previewH），滑鼠是螢幕像素 —— 先除回去
     const kc = kRef.current || 1;
-    const dx = (e.clientX - startX) / kc;
-    const dy = (e.clientY - startY) / kc;
-
-    const templates = TEMPLATE_MAP[images.length] || [];
-    const activeTmpl = templates[templateIndex] || templates[0];
-    if (!activeTmpl) return;
-
-    const rawRect = activeTmpl.rects[cellIdx];
-    const rect = rawRect && resolveLayoutRect(rawRect, previewW, previewH, activeLayout?.overlaySize);
-    if (!rect) return;
-
-    const cellWidth = rect.w * previewW * layoutScale;
-    const cellHeight = rect.h * previewH * layoutScale;
-
-    if (cellWidth > 0 && cellHeight > 0) {
-      const cell = images[cellIdx];
-      const w_img = cell.naturalWidth || 800;
-      const h_img = cell.naturalHeight || 600;
-
-      const is90or270 = (cell.rotation % 180) !== 0;
-      const drawW = is90or270 ? h_img : w_img;
-      const drawH = is90or270 ? w_img : h_img;
-
-      const scaleX = cellWidth / drawW;
-      const scaleY = cellHeight / drawH;
-      const coverScale = Math.max(scaleX, scaleY);
-      const finalScale = coverScale * cell.zoom;
-
-      const rotatedImgW = is90or270 ? (h_img * finalScale) : (w_img * finalScale);
-      const rotatedImgH = is90or270 ? (w_img * finalScale) : (h_img * finalScale);
-
-      const maxShiftX = Math.max(0, (rotatedImgW - cellWidth) / 2) / cellWidth;
-      const maxShiftY = Math.max(0, (rotatedImgH - cellHeight) / 2) / cellHeight;
-
-      const calculatedOffsetX = startOffsetX + (dx / cellWidth);
-      const calculatedOffsetY = startOffsetY + (dy / cellHeight);
-
-      let newOffsetX = calculatedOffsetX;
-      let newOffsetY = calculatedOffsetY;
-
-      const snapThreshold = 0.015; // 吸附門檻
-
-      // X 方向的吸附和碰撞偵測
-      if (maxShiftX > 0) {
-        if (Math.abs(calculatedOffsetX - maxShiftX) <= snapThreshold) {
-          newOffsetX = maxShiftX;
-        } else if (Math.abs(calculatedOffsetX - (-maxShiftX)) <= snapThreshold) {
-          newOffsetX = -maxShiftX;
-        }
-      }
-
-      // Y 方向的吸附和碰撞偵測
-      if (maxShiftY > 0) {
-        if (Math.abs(calculatedOffsetY - maxShiftY) <= snapThreshold) {
-          newOffsetY = maxShiftY;
-        } else if (Math.abs(calculatedOffsetY - (-maxShiftY)) <= snapThreshold) {
-          newOffsetY = -maxShiftY;
-        }
-      }
-
-      // 嚴格限制範圍，不露出黑色空白
-      newOffsetX = Math.max(-maxShiftX, Math.min(maxShiftX, newOffsetX));
-      newOffsetY = Math.max(-maxShiftY, Math.min(maxShiftY, newOffsetY));
-
-      // 用最後限制過的位置判斷目前碰到哪些
-      const collisionMargin = 0.001;
-      const leftColliding = maxShiftX > 0 && Math.abs(newOffsetX - maxShiftX) <= collisionMargin;
-      const rightColliding = maxShiftX > 0 && Math.abs(newOffsetX - (-maxShiftX)) <= collisionMargin;
-      const topColliding = maxShiftY > 0 && Math.abs(newOffsetY - maxShiftY) <= collisionMargin;
-      const bottomColliding = maxShiftY > 0 && Math.abs(newOffsetY - (-maxShiftY)) <= collisionMargin;
-
-      setActiveCollisions({
-        left: leftColliding,
-        right: rightColliding,
-        top: topColliding,
-        bottom: bottomColliding
-      });
-
-      setImages(prev => prev.map((img, i) => {
-        if (i !== cellIdx) return img;
-        return {
-          ...img,
-          offsetX: newOffsetX,
-          offsetY: newOffsetY
-        };
-      }));
-    }
+    applyCellPan(cellIdx, startOffsetX, startOffsetY, (e.clientX - startX) / kc, (e.clientY - startY) / kc);
   };
 
   const handleContentPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -8179,7 +8087,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       e.stopPropagation();
       pointerState.current.isDraggingContent = false;
       pointerState.current.cellIdx = -1;
-      setActiveCollisions({ left: false, right: false, top: false, bottom: false });
     }
   };
 
@@ -9927,11 +9834,12 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     const templates = TEMPLATE_MAP[images.length] || [];
     const activeTmpl = templates[templateIndex] || templates[0];
     const rawRect = activeTmpl?.rects[idx];
-    const rect = rawRect && resolveLayoutRect(rawRect, previewW, previewH, activeLayout?.overlaySize);
     const cell = images[idx];
-    if (!rect || !cell) return null;
-    const cellWidth = rect.w * previewW * layoutScale;
-    const cellHeight = rect.h * previewH * layoutScale;
+    if (!rawRect || !cell || !activeLayout) return null;
+    /* 佈局可以有自己的比例和間距：照它真正的大小算（以前拿整頁的比例算，比例不同的佈局會拖到露出空白或拖不到底） */
+    const box = layoutBox(activeLayout, previewW, previewH), gutter = activeLayout.seamless || isInsetLayout(activeLayout) ? 0 : gap, rect = resolveLayoutRect(rawRect, box.w, box.h, activeLayout.overlaySize);
+    const cellWidth = rect.w * Math.max(1, box.w - gutter) * layoutScale;
+    const cellHeight = rect.h * Math.max(1, box.h - gutter) * layoutScale;
     if (cellWidth <= 0 || cellHeight <= 0) return null;
     const w_img = cell.naturalWidth || 800;
     const h_img = cell.naturalHeight || 600;
@@ -9963,10 +9871,10 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const applyCellPan = (idx: number, baseOffsetX: number, baseOffsetY: number, dx: number, dy: number) => {
     const cell = images[idx];
     if (!cell) return;
-    const lim = cellShiftLimits(idx, cell.zoom);
+    const lim = cellShiftLimits(idx, cell.zoom), turn = (activeLayout?.t?.rot || 0) * Math.PI / 180;
     if (!lim) return;
-    const nx = Math.max(-lim.maxShiftX, Math.min(lim.maxShiftX, baseOffsetX + dx / lim.cellWidth));
-    const ny = Math.max(-lim.maxShiftY, Math.min(lim.maxShiftY, baseOffsetY + dy / lim.cellHeight));
+    const nx = Math.max(-lim.maxShiftX, Math.min(lim.maxShiftX, baseOffsetX + (dx * Math.cos(turn) + dy * Math.sin(turn)) / lim.cellWidth));
+    const ny = Math.max(-lim.maxShiftY, Math.min(lim.maxShiftY, baseOffsetY + (dy * Math.cos(turn) - dx * Math.sin(turn)) / lim.cellHeight));
     setImages(prev => prev.map((c, i) => i !== idx ? c : ({ ...c, offsetX: nx, offsetY: ny })));
   };
 
@@ -10363,7 +10271,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
            按下去要照舊搬動整個物件，所以在這裡先算好、整段拖曳都用同一個答案。 */
         startInShape: kind === 'floating' ? hitFloatingShape(fImg, cx, cy) : false,
       };
-      if (kind === 'floating' || (kind === 'layout' && selectedIndex === null)) { const g = wsGestureRef.current as any; if (crossStage.grab(() => { if (wsGestureRef.current?.kind === kind) { (wsGestureRef.current as any).native = true; layoutGestureRef.current = null; } })) { g.native = true; layoutGestureRef.current = null; } }
+      if (kind === 'floating' || kind === 'cell' || (kind === 'layout' && selectedIndex === null)) { const g = wsGestureRef.current as any; if (crossStage.grab(() => { if (wsGestureRef.current?.kind === kind) { (wsGestureRef.current as any).native = true; layoutGestureRef.current = null; } })) { g.native = true; layoutGestureRef.current = null; } }
       return;
     }
 
@@ -10466,6 +10374,55 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     });
   };
   /** 整組佈局交給原生移動、縮放、旋轉：跟照片同一套，只是「物件」換成整組佈局 */
+  /* ── 格子裡的照片：id＝cell|佈局|第幾格 ── */
+  const cellOf = (id: string) => {
+    if (!id.startsWith('cell|')) return null; const [, lid, n] = id.split('|'), at = pages.findIndex(p => p.layouts.some(l => l.id === lid)), l = at < 0 ? undefined : pages[at].layouts.find(o => o.id === lid), i = Number(n);
+    return l && l.images[i]?.url ? { at, l, i } : null;
+  };
+  /** 佈局自己的座標 → 整排頁面的座標 */
+  const layoutMatrix = (at: number, l: LayoutItem, lw: number, lh: number) => new DOMMatrix().translate((at + .5) * previewW + (l.t?.x || 0), previewH / 2 + (l.t?.y || 0)).rotate(l.t?.rot || 0).scale(layoutBox(l, previewW, previewH).w * (l.t?.scale ?? 1) / lw).translate(-lw / 2, -lh / 2);
+  /** 有小方塊疊在中間的佈局是另一種畫法（SVG）：同樣拆成照片、其他格子、形狀 */
+  const insetPieces = (l: LayoutItem): LayoutPieces | string => {
+    if (l.images.some(c => hasPhotoFx(c.fx))) return '內嵌佈局套了特效';
+    const box = layoutBox(l, previewW, previewH), rects = (TEMPLATE_MAP[l.images.length]?.[l.templateIndex]?.rects ?? []).map(r => resolveLayoutRect(r, box.w, box.h, l.overlaySize)).map(r => [r.x * box.w, r.y * box.h, r.w * box.w, r.h * box.h]);
+    const draw = (g: CanvasRenderingContext2D, i: number) => { const c = l.images[i], im = c?.url ? getPreviewImg(c.url) : null, [x, y, w, h] = rects[i]; if (!im?.complete || !im.naturalWidth) return false; const p = cellPhotoPlacement(w, h, c.naturalWidth || 800, c.naturalHeight || 600, c); g.save(); g.globalAlpha = (c.opacity ?? 100) / 100; g.translate(x + w / 2 + p.dx, y + h / 2 + p.dy); g.rotate(p.angle); g.scale(p.scale, p.scale); g.drawImage(im, -(c.naturalWidth || 800) / 2, -(c.naturalHeight || 600) / 2, c.naturalWidth || 800, c.naturalHeight || 600); g.restore(); return true; };
+    const pieces: LayoutPieces = {
+      geom: i => { const c = l.images[i], r = rects[i]; if (!c?.url || !r) return '照片還沒好'; const [x, y, w, h] = r, iw = c.naturalWidth || 800, ih = c.naturalHeight || 600, p = cellPhotoPlacement(w, h, iw, ih, c), turn = cellTurned(c.rotation), W = iw * p.scale, H = ih * p.scale;
+        return { lw: box.w, lh: box.h, x: x + w / 2, y: y + h / 2, ow: w, oh: h, fw: w, fh: h, pw: (turn ? H : W) / CELL_COVER_BLEED, ph: (turn ? W : H) / CELL_COVER_BLEED, cx: x + w / 2 + p.dx, cy: y + h / 2 + p.dy, w: W, h: H, angle: p.rotation }; },
+      paint: (i, side, m, W, H) => {
+        const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d')!; g.imageSmoothingQuality = 'high'; g.setTransform(m); let ok = true;
+        if (side === 'object') ok = draw(g, i);
+        else if (side === 'mask') { g.fillRect(...(rects[i] as [number, number, number, number])); g.globalCompositeOperation = 'destination-out'; for (const r of rects.slice(i + 1)) g.fillRect(...(r as [number, number, number, number])); }
+        else rects.forEach((r, n) => { if (n === i) return; g.save(); g.beginPath(); g.rect(...(r as [number, number, number, number])); g.clip(); if (l.images[n]?.url) ok = draw(g, n) && ok; else { g.fillStyle = '#0c0c0c'; g.fill(); } g.restore(); });
+        if (!ok) { c.width = c.height = 1; return null; } return c;
+      },
+      clear: i => { const c = l.images[i], im = c?.url ? getPreviewImg(c.url) : null; return !!im && ((c.opacity ?? 100) < 100 || im.complete && seeThrough(im)); },
+      ready: () => true,
+    };
+    return pieces;
+  };
+  const piecesOf = (l: LayoutItem) => isInsetLayout(l) ? insetPieces(l) : layoutPieces.get(l.id) ?? '佈局還沒畫好';
+  const cellPart = (id: string, side: 'below' | 'object' | 'above' | 'mask', x: number, y: number, w: number, h: number, d: number) => {
+    const q = cellOf(id), pc = q && piecesOf(q.l); if (!q || !pc || typeof pc === 'string') return null; const g = pc.geom(q.i); if (typeof g === 'string') return null;
+    const W = Math.round(w * d), H = Math.round(h * d), m = new DOMMatrix([W / w, 0, 0, H / h, -x * W / w, -y * H / h]).multiply(layoutMatrix(q.at, q.l, g.lw, g.lh)), blank = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; }, area = { x, y, width: w, height: h };
+    if (side === 'object' || side === 'mask') return pc.paint(q.i, side, m, W, H);
+    if (side === 'above') { const c = blank(); if (vectorScene.capture(c, area, 400000, undefined, { own: q.l.id, side })) return c; c.width = c.height = 1; return null; }
+    /* 下面：平常就用畫面上那張（照片永遠蓋滿格子，底下留著舊的看不到）。
+       無縫融合或照片有透明時：頁面和更下層的東西 → 這個佈局的其他格子 → 空格子的虛線 */
+    if (!pc.clear(q.i)) { const c = blank(); if (vectorScene.capture(c, area, 400000, undefined, { own: q.l.id, side, self: true })) return c; c.width = c.height = 1; return null; }
+    const c = blank(), others = pc.paint(q.i, 'below', m, W, H); if (!others || !vectorScene.capture(c, area, 400000, undefined, { own: q.l.id, side })) return null;
+    const ctx = c.getContext('2d')!; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.drawImage(others, 0, 0); others.width = others.height = 1;
+    if (q.l.images.some(o => !o.url)) { const e = blank(); if (vectorScene.capture(e, area, 400000, undefined, { only: (own, line) => !!line && own === q.l.id })) ctx.drawImage(e, 0, 0); e.width = e.height = 1; }
+    return c;
+  };
+  const liftCell = () => {
+    const base = liftLayout(); if (typeof base === 'string') return base; const id = `cell|${selectedLayoutId}|${selectedIndex}`, q = cellOf(id); if (!q) return '沒有照片';
+    const pc = piecesOf(q.l); if (typeof pc === 'string') return pc; const g = pc.geom(q.i); if (typeof g === 'string') return g;
+    const c = q.l.images[q.i], m = layoutMatrix(q.at, q.l, g.lw, g.lh), K = Math.hypot(m.a, m.b), at = m.transformPoint({ x: g.x, y: g.y }), o = m.transformPoint({ x: g.cx, y: g.cy }), rot = q.l.t?.rot || 0, zoom = Math.max(1, c.zoom || 1), { zoom: _z, offsetX: _x, offsetY: _y, ...rest } = c as any;
+    return { ...base, id, key: JSON.stringify([id, q.l.t, { ...q.l, t: 0, images: q.l.images.map((im, i) => i === q.i ? rest : im) }, previewW, previewH, lutRevision]),
+      config: { ...base.config, id, cx: o.x, cy: o.y, w: g.w * K, h: g.h * K, rot: rot + g.angle, kMin: 1 / zoom, kMax: Math.max(1, 5 / zoom), xs: [], ys: [], seamXs: [], midXs: [], midYs: [], snap: false, redraw: false,
+        cell: { x: at.x, y: at.y, w: g.fw * K, h: g.fh * K, pw: g.pw * K, ph: g.ph * K, rot } } };
+  };
   const liftLayout = () => {
     const cont = containerRef.current, col = pagesColRef.current, at = pages.findIndex(p => p.layouts.some(l => l.id === selectedLayoutId)), l = at < 0 ? undefined : pages[at].layouts.find(o => o.id === selectedLayoutId);
     if (!cont || !col || !l) return '沒有選中';
@@ -10482,7 +10439,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   };
   stageHostRef.current = {
     lift: () => {
-      if (selectedLayoutId && selectedIndex === null && !selectedFloatingId) return liftLayout();
+      if (selectedLayoutId && !selectedFloatingId) return selectedIndex === null ? liftLayout() : liftCell();
       const cont = containerRef.current, col = pagesColRef.current, f = floatingImages.find(o => o.id === selectedFloatingId), at = f ? floatingImages.indexOf(f) : -1;
       if (!cont || !col || !f) return '沒有選中';
       if (pagesMode || pagesVisual || activeTab === 'motion' || kAnimRef.current || crossClosing || dragSettle || shapeSelRef.current === f.id) return '這時候不交給原生';
@@ -10497,7 +10454,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           ink: [ink.l / f.width + .5, ink.t / f.height + .5, ink.r / f.width + .5, ink.b / f.height + .5], xs: others.flatMap(o => [o.l, o.r]), ys: others.flatMap(o => [o.t, o.b]), seamXs: Array.from({ length: n - 1 }, (_, i) => (i + 1) * previewW),
           midXs: [...pages.map((_, i) => (i + .5) * previewW), ...others.map(o => o.x)], midYs: others.map(o => o.y), slop: 3 / k, snap: enableSnappingRef.current } };
     },
-    part: (own: string, side: 'below' | 'object' | 'above', x: number, y: number, w: number, h: number, d: number) => { const c = document.createElement('canvas'); c.width = Math.round(w * d); c.height = Math.round(h * d); return vectorScene.capture(c, { x, y, width: w, height: h }, 400000, undefined, { own, side }) ? c : null; },
+    painted: (id: string) => { const q = cellOf(id); return !q || (layoutPieces.get(q.l.id)?.ready() ?? true); },
+    part: (own: string, side: 'below' | 'object' | 'above' | 'mask', x: number, y: number, w: number, h: number, d: number) => {
+      if (own.startsWith('cell|')) return cellPart(own, side, x, y, w, h, d); if (side === 'mask') return null; const c = document.createElement('canvas'); c.width = Math.round(w * d); c.height = Math.round(h * d); return vectorScene.capture(c, { x, y, width: w, height: h }, 400000, undefined, { own, side }) ? c : null; },
     resize: (id: string, k: number, rot: number, stretch?: Stretch) => {
       if (stretch) {
         const f = floatingImages.find(o => o.id === id); if (!f) return false; const width = stretch.w / (f.scale || 1), height = stretch.h / (f.scale || 1);
@@ -10509,6 +10468,13 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     lifted: (pinch: boolean) => { dropLiveLayoutT(); selectionDraggingRef.current = true; setSelectionDragging(true); if (pinch) setPinchFloatingId(selectedFloatingId); },
     released: () => { dropLiveLayoutT(true); selectionDraggingRef.current = false; setSelectionDragging(false); setPinchFloatingId(null); setActiveGuidelines([]); },
     dropped: (r: { mode: string; cx: number; cy: number; k: number; rot: number; w: number; h: number }, id: string) => {
+      const cellAt = cellOf(id);
+      if (cellAt) {
+        const pc = piecesOf(cellAt.l), g = typeof pc === 'string' ? pc : pc.geom(cellAt.i); if (typeof g === 'string') return false;
+        const m = layoutMatrix(cellAt.at, cellAt.l, g.lw, g.lh).inverse(), p = m.transformPoint({ x: r.cx, y: r.cy }), at = { offsetX: (p.x - g.x) / g.ow, offsetY: (p.y - g.y) / g.oh };
+        flushSync(() => { setPages(prev => prev.map(q => q.layouts.some(l => l.id === cellAt.l.id) ? { ...q, layouts: q.layouts.map(l => l.id === cellAt.l.id ? { ...l, images: l.images.map((c, i) => i === cellAt.i ? { ...c, ...at, zoom: Math.max(1, Math.min(5, (c.zoom || 1) * (r.mode === 'pinch' ? r.k : 1))) } : c) } : l) } : q)); setSelectionDragging(false); });
+        selectionDraggingRef.current = false; return true;
+      }
       const pageAt = pages.findIndex(p => p.layouts.some(l => l.id === id)), layout = pageAt < 0 ? undefined : pages[pageAt].layouts.find(l => l.id === id);
       if (layout) {
         /* 佈局的位移是從「自己那一頁的正中央」算的 */
@@ -10565,7 +10531,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     still: () => !canvasZoomRef.current && !zoomSpringRef.current,
     settle: (z: number) => { const cz = lastCanvasZoomRef.current; if (!cz || Math.abs(userZoomRef.current - z) < 1e-6) return; flushSync(() => { zoomFrame(z, cz); applyStripGeometry(z, false); setUserZoom(z); }); },
   };
-  const crossStage = useMemo(() => crossStageRef.current = new CrossStage({ pieces: () => stageHostRef.current.pieces(), piece: (...a) => stageHostRef.current.piece(...a), sortHeld: id => stageHostRef.current.sortHeld(id), sorted: (...a) => stageHostRef.current.sorted(...a), lift: () => stageHostRef.current.lift(), resize: (id, k, rot, s) => stageHostRef.current.resize(id, k, rot, s), part: (...a) => stageHostRef.current.part(...a), lifted: p => stageHostRef.current.lifted(p), released: () => stageHostRef.current.released(), dropped: (r, id) => stageHostRef.current.dropped(r, id), removed: i => stageHostRef.current.removed(i), view: () => stageHostRef.current.view(), capture: (...a) => stageHostRef.current.capture(...a), busy: () => stageHostRef.current.busy(), still: () => stageHostRef.current.still(), settle: z => stageHostRef.current.settle(z) }), []);
+  const crossStage = useMemo(() => crossStageRef.current = new CrossStage({ pieces: () => stageHostRef.current.pieces(), piece: (...a) => stageHostRef.current.piece(...a), sortHeld: id => stageHostRef.current.sortHeld(id), sorted: (...a) => stageHostRef.current.sorted(...a), lift: () => stageHostRef.current.lift(), resize: (id, k, rot, s) => stageHostRef.current.resize(id, k, rot, s), part: (...a) => stageHostRef.current.part(...a), lifted: p => stageHostRef.current.lifted(p), released: () => stageHostRef.current.released(), dropped: (r, id) => stageHostRef.current.dropped(r, id), painted: id => stageHostRef.current.painted(id), removed: i => stageHostRef.current.removed(i), view: () => stageHostRef.current.view(), capture: (...a) => stageHostRef.current.capture(...a), busy: () => stageHostRef.current.busy(), still: () => stageHostRef.current.still(), settle: z => stageHostRef.current.settle(z) }), []);
   useEffect(() => crossStage.start(), [crossStage]);
   useEffect(() => { crossStage.dirty(); }, [crossStage, pages, floatingImages, brushStrokes, previewW, previewH, userZoom, activeTab, crossPanel, crossClosing, selectedFloatingId, selectedLayoutId, selectedIndex, activePageIndex, containerSize.width, containerSize.height, lutRevision, pagesVisual]);
   const handleWorkspaceTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
@@ -10837,7 +10803,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       setPinchFloatingId(null);
       if (endingObjectGesture) {
         setActiveGuidelines([]);
-        setActiveCollisions({ left: false, right: false, top: false, bottom: false });
       }
     });
     if (!e || e.touches.length === 0) wsTouchTargetRef.current = null;
@@ -10903,7 +10868,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         selectionDraggingRef.current = false;
         setPinchFloatingId(null);
         setActiveGuidelines([]);
-        setActiveCollisions({ left: false, right: false, top: false, bottom: false });
         wsGestureRef.current = null;
         layoutGestureRef.current = null;
         layoutGestureIdRef.current = null;
@@ -12821,6 +12785,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       },
       /* 僅供專業測試：每一組佈局現在的位置（跟 floats 同一種寫法）；poseLayout 擺到指定的樣子 */
       layouts: () => pages.flatMap((p, i) => p.layouts.map(l => { const b = layoutBox(l, previewW, previewH); return { id: l.id, x: (i + .5) * previewW + (l.t?.x || 0) - b.w / 2, y: previewH / 2 + (l.t?.y || 0) - b.h / 2, width: b.w, height: b.h, scale: l.t?.scale ?? 1, rotation: l.t?.rot || 0 }; })),
+      /** 專業測試：直接設定佈局、某一格的照片；選中某一格 */
+      patchLayout: (id: string, patch: any) => { if (typeof (window as any).__abaiQAFiles !== 'function') throw Error('僅限專業測試'); setPages(ps => ps.map(p => ({ ...p, layouts: p.layouts.map(l => l.id === id ? { ...l, ...(typeof patch === 'function' ? patch(l) : patch) } : l) }))); },
+      poseCell: (id: string, i: number, patch: any) => { if (typeof (window as any).__abaiQAFiles !== 'function') throw Error('僅限專業測試'); setPages(ps => ps.map(p => ({ ...p, layouts: p.layouts.map(l => l.id === id ? { ...l, images: l.images.map((c, n) => n === i ? { ...c, ...patch } : c) } : l) }))); },
+      cells: (id: string) => pages.flatMap(p => p.layouts).find(l => l.id === id)?.images.map(c => ({ zoom: c.zoom, offsetX: c.offsetX, offsetY: c.offsetY, rotation: c.rotation })) ?? [],
+      selectCell: (id: string, i: number) => { setSelectedFloatingId(null); setSelectedLayoutId(id); setSelectedIndex(i); },
       poseLayout: (id: string, t: { x: number; y: number; scale: number; rot: number }) => { if (typeof (window as any).__abaiQAFiles !== 'function') throw Error('僅限專業測試'); setPages(ps => ps.map(p => ({ ...p, layouts: p.layouts.map(l => l.id === id ? { ...l, t: { ...l.t, ...t } } : l) }))); },
       floats: () => floatingImages.map(f => ({ id: f.id, x: f.x, y: f.y, width: f.width, height: f.height, text: f.text, scale: f.scale, rotation: f.rotation })),
       /* 僅供專業測試：第 i 張照片的樣式、位置（樣式的預覽與存檔要逐種比對）；photo 讀回那一張的全部設定 */

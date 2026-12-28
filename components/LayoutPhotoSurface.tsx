@@ -8,7 +8,8 @@ import {drawSeamShared,drawSeamStrips,SEAM_STRIP_PIXELS,releaseSeamShared,drawSe
 import {previews as seamlessPreviews} from './SeamlessLayout';
 import {drawCoveredPhoto} from '../utils/coveredPhoto';
 import {get2dWide} from '../utils/colorSpace';
-import {cellPhotoPlacement} from '../utils/layoutCellPhoto';
+import {seamGeometry,seamImageTransform} from '../utils/seamGeometry';
+import {cellPhotoPlacement,CELL_COVER_BLEED} from '../utils/layoutCellPhoto';
 import {sharpNeed,previewPhotoCount,markPreviewMove,previewSrc,previewZoom,usePreviewCopies,whenPreviewStill} from '../utils/previewCopies';
 
 /* 拖融合程度滑桿的那幾格：共用的 GPU 畫面每格都要複製進這個佈局的 2D 畫布（iOS 上是一次
@@ -29,6 +30,18 @@ const LIVE_PREVIEW=1800;
 const OVERSCAN_PIXELS=5_000_000;
 /** 手勢中補畫的那一張（盡量是整個佈局）最多幾個實體像素；不夠就降一點解析度，停下來再畫清楚 */
 const GESTURE_PIXELS=6_000_000;
+/** 原生移動格子裡的照片時，一個佈局怎麼拆（單位：佈局自己的座標） */
+export type CellGeom={/** 佈局畫的大小 */lw:number;lh:number;/** 這一格的中心 */x:number;y:number;/** 位移 1 是多遠 */ow:number;oh:number;/** 照片一定要蓋滿的範圍 */fw:number;fh:number;/** 照片現在蓋到多大（照格子的方向） */pw:number;ph:number;
+  /** 照片中心、沒轉時的寬高、角度（度） */cx:number;cy:number;w:number;h:number;angle:number};
+export type LayoutPieces={geom(i:number):CellGeom|string;/** toPx：佈局座標 → 這張圖的像素 */paint(i:number,side:'below'|'object'|'mask',toPx:DOMMatrix,W:number,H:number):HTMLCanvasElement|null;/** 照片有透明的地方：下面不能留著它原來的樣子 */clear(i:number):boolean;/** 現在的內容已經畫在畫面上了 */ready():boolean};
+/** 照片有沒有透明的地方（縮成 64 點看一次，記住） */
+const holes=new WeakMap<object,boolean>();
+export const seeThrough=(im:CanvasImageSource)=>{
+  let v=holes.get(im);if(v!==undefined)return v;const c=document.createElement('canvas');c.width=c.height=64;const g=c.getContext('2d',{willReadFrequently:true})!;v=false;
+  try{g.drawImage(im,0,0,64,64);const a=g.getImageData(0,0,64,64).data;for(let i=3;i<a.length;i+=4)if(a[i]<250){v=true;break;}}catch{v=true;}
+  c.width=c.height=1;holes.set(im,v);return v;
+};
+export const layoutPieces=new Map<string,LayoutPieces>();
 /** 間距／圓角滑桿拖動中：直接把值交給這個佈局重畫（不經過 React，整個編輯器不必每一格重新渲染）。
  *  傳的是佈局本身的值（還沒乘佈局縮放），null＝放開、回到 props。 */
 export const layoutGeomPreviews=new Map<string,(g:{gap?:number;radius?:number}|null)=>void>();
@@ -179,6 +192,48 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
     return()=>{clean.forEach(fn=>fn());primes.forEach(fn=>fn());};
   },[cells.map(c=>c.id).join('|')]);
   useLayoutEffect(()=>{live.current.clear();},[cells]);
+  /** 上一次畫的時候用的參數（拆圖層用同一組，畫出來才會一樣） */
+  const drawn=useRef<{key:string;cells:Cell[];clips:Rect[];sources:SeamTexture[];radii:number[];crops:{tx:number;ty:number;scale:number;angle:number}[];sealed:boolean;fused:number;width:number;height:number}|null>(null);
+  useLayoutEffect(()=>{
+    if(!previewId)return;
+    const shot=(cs:Cell[],rs:Rect[],src:SeamTexture[],amount:number,view:NonNullable<ReturnType<typeof resolveSeamSurface>>['view'],W:number,H:number)=>{
+      const c=document.createElement('canvas');c.width=W;c.height=H;const ok=drawSeamShared(c,cs,rs,src,amount,view)&&!seamSharedIncomplete();releaseSeamShared(c);if(!ok)c.width=c.height=1;return ok?c:null;
+    };
+    const mine:LayoutPieces={
+      geom:i=>{
+        const d=drawn.current,s=d?.sources[i],c=d?.cells[i];if(!d||!s||!c)return `照片還沒好（${!d?'佈局還沒畫過':!c?`沒有第 ${i+1} 格`:'還在載入'}）`;
+        if(live.current.size||editPresentation.current&&d.fused<0)return '正在調特效';if((c.opacity??100)<100&&d.fused>=0)return '半透明';
+        const turn=Math.abs(Math.sin(d.crops[i].angle))>.5,r=d.clips[i];
+        if(d.fused>=0){
+          const g=seamGeometry(d.clips,i,d.width,d.height,d.fused),t=seamImageTransform(c,s.width,s.height,g),co=Math.cos(t.angle),si=Math.sin(t.angle),w=s.width*t.scale,h=s.height*t.scale;
+          return {lw:d.width,lh:d.height,x:t.cx,y:t.cy,ow:g.rw,oh:g.rh,fw:g.ew,fh:g.eh,pw:turn?h:w,ph:turn?w:h,cx:t.cx+t.tx*co-t.ty*si,cy:t.cy+t.tx*si+t.ty*co,w,h,angle:c.rotation||0};
+        }
+        const t=d.crops[i],co=Math.cos(t.angle),si=Math.sin(t.angle),x=(r.x+r.w/2)*d.width,y=(r.y+r.h/2)*d.height,w=s.width*t.scale,h=s.height*t.scale,q=cellFrame.current(i);
+        return {lw:d.width,lh:d.height,x,y,ow:q[0],oh:q[1],fw:q[0],fh:q[1],pw:(turn?h:w)/CELL_COVER_BLEED,ph:(turn?w:h)/CELL_COVER_BLEED,cx:x+t.tx*co-t.ty*si,cy:y+t.tx*si+t.ty*co,w,h,angle:c.rotation||0};
+      },
+      paint:(i,side,m,W,H)=>{
+        const d=drawn.current,s=d?.sources[i],g=mine.geom(i);if(!d||!s||typeof g==='string'||W<1||H<1)return null;
+        if(side==='object'){
+          /* 整張照片自己畫一張：同一支著色器、同一種取樣，只是範圍換成照片的外框 */
+          const k=Math.hypot(m.a,m.b),a=Math.atan2(m.b,m.a)+g.angle*Math.PI/180,at=m.transformPoint({x:g.cx,y:g.cy}),dx=at.x-W/2,dy=at.y-H/2;
+          return shot([d.cells[i]],[{x:0,y:0,w:1,h:1}],[s],-1,{width:W,height:H,xx:W,xy:0,x0:0,yx:0,yy:H,y0:0,isolated:true,sealEdges:true,radii:[0],crops:[{tx:dx*Math.cos(a)+dy*Math.sin(a),ty:-dx*Math.sin(a)+dy*Math.cos(a),scale:g.w/s.width*k,angle:a}]} as any,W,H);
+        }
+        const n=m.inverse(),view={width:d.width,height:d.height,xx:n.a*W,xy:n.c*H,x0:n.e,yx:n.b*W,yy:n.d*H,y0:n.f,...(side==='mask'?{only:i}:{skip:i}),
+          /* 佈局以外的地方不畫 */clip:undefined,...(d.fused>=0?{}:{isolated:true,sealEdges:d.sealed,radii:d.radii,crops:d.crops})} as any;
+        const c=shot(d.cells,d.clips,d.sources,d.fused,view,W,H);if(!c)return null;
+        if(side==='mask'&&d.fused<0)return c;
+        const x=get2dWide(c)!;x.save();x.globalCompositeOperation='destination-in';x.setTransform(m);
+        /* 佈局的邊：直的邊往外對齊到整數像素（跟整張擷取時同一條規則，見 ClassicVectorScene） */
+        if(Math.abs(m.b)<1e-9&&m.a>0){const p=m.transformPoint({x:0,y:0}),q=m.transformPoint({x:d.width,y:d.height}),l=Math.floor(p.x+1e-3),t=Math.floor(p.y+1e-3);x.setTransform(1,0,0,1,0,0);x.fillRect(l,t,Math.ceil(q.x-1e-3)-l,Math.ceil(q.y-1e-3)-t);}
+        else x.fillRect(0,0,d.width,d.height);
+        x.restore();return c;
+      },
+      clear:i=>{const d=drawn.current,s=d?.sources[i];return !!d&&!!s&&(d.fused>=0||(d.cells[i].opacity??100)<100||seeThrough(s.image));},
+      ready:()=>{const d=drawn.current,b=baseState.current;return !d||frontKey.current===d.key||!!b&&b.key===d.key&&!baseDirty.current;},
+    };
+    layoutPieces.set(previewId,mine);return()=>{if(layoutPieces.get(previewId)===mine)layoutPieces.delete(previewId);};
+  },[previewId]);
+  const cellFrame=useRef<(i:number)=>[number,number]>(()=>[1,1]);
   // 編輯結束（或換編輯別格）：之前延後的原尺寸成品現在排進去
   useEffect(()=>subscribeEditingCell(()=>schedule()),[]);
   useLayoutEffect(()=>{
@@ -477,6 +532,7 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
         return;
       }
       const key=JSON.stringify([width,height,gap,radius,rects,crops,radii,contents,dims||[],fused?fusionLive.current:-1,cells.map(c=>c.opacity??100),noVisibleGutter]);
+      drawn.current={key,cells,clips,sources,radii,crops,sealed:noVisibleGutter,fused:fused?fusionLive.current!:-1,width,height};cellFrame.current=i=>[rects[i].w*aw,rects[i].h*ah];
       const BIG=SEAM_STRIP_PIXELS*2,allIn=sources.every(s=>!!s),filled=sources.every((v,i)=>!!v||!cells[i]?.url),paintedUrls=cells.map(c=>c.url).join('|'),film=(ev:string,px:number,sig='')=>{const fl=(globalThis as any).__abaiFilmLog;if(fl)fl.push({t:performance.now(),ev,px,sig});};
       /** 分條畫的參數（跟一口氣畫的那條完全一樣） */
       const inStrips=(target:HTMLCanvasElement,W:number,H:number,view:NonNullable<typeof surface>['view'],first:boolean)=>(done:(ok:boolean)=>void)=>

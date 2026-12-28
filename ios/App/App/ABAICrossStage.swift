@@ -675,29 +675,34 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         c.kMin = n("kMin", 0.15); c.kMax = n("kMax", 8); c.slop = n("slop", 3); c.snap = (o["snap"] as? Bool) ?? true
         let ink = Self.nums(o["ink"]); if ink.count == 4 { c.ink = ink }
         c.lines = .init(cw: c.cw, ch: c.ch, xs: Self.nums(o["xs"]), ys: Self.nums(o["ys"]), seamXs: Self.nums(o["seamXs"]), seamYs: [], midXs: Self.nums(o["midXs"]), midYs: Self.nums(o["midYs"]))
-        c.scaleXs = c.lines.seamXs; c.mates = []; c.redraw = (o["redraw"] as? Bool) ?? old.redraw; c.grip = ABAIObjectGesture.grip(o["grip"] as? [String: Any])
+        c.scaleXs = c.lines.seamXs; c.mates = []; c.redraw = (o["redraw"] as? Bool) ?? old.redraw; c.grip = ABAIObjectGesture.grip(o["grip"] as? [String: Any]); c.cell = nil
+        if let q = o["cell"] as? [String: Any] {
+            let v = { (k: String) in (q[k] as? NSNumber)?.doubleValue ?? 0 }
+            c.cell = .init(x: v("x"), y: v("y"), w: v("w"), h: v("h"), pw: v("pw"), ph: v("ph"), rot: v("rot"))
+        }
         return c
     }
     /// 停手時先準備好三層。gen：第幾次準備（grab 時要對得上）
     @objc func lift(_ call: CAPPluginCall) {
         guard let gen = call.getInt("gen"), let cfg = call.getObject("config"), let low = call.getObject("below"), let obj = call.getObject("object") else { DispatchQueue.main.async { self.liftReady = 0; call.resolve(["ok": false]) }; return }
-        let top = call.getObject("above"), big = call.getObject("big"), box = Self.rect(call.getArray("box")), strip = Self.rect(call.getArray("strip")), region = Self.rect(call.getArray("region"))
+        let top = call.getObject("above"), shape = call.getObject("mask"), big = call.getObject("big"), box = Self.rect(call.getArray("box")), strip = Self.rect(call.getArray("strip")), region = Self.rect(call.getArray("region"))
         let seams = Self.nums(call.getArray("seams")).map { CGFloat($0) }, seamWidth = CGFloat(call.getDouble("seam") ?? 1.3), seamColor = UIColor(hexString: call.getString("seamColor") ?? "#2C2C2C"), back = UIColor(hexString: call.getString("back") ?? "#070707")
         DispatchQueue.global(qos: .userInitiated).async {
             let t0 = CACurrentMediaTime(), url = URL(fileURLWithPath: ((low["path"] as? String) ?? "").replacingOccurrences(of: "file://", with: ""))
             let pic = (try? Data(contentsOf: url, options: .alwaysMapped)).flatMap { ABAIStagePicture(rgba: $0, w: (low["pw"] as? NSNumber)?.intValue ?? 0, h: (low["ph"] as? NSNumber)?.intValue ?? 0, width: region.width, screen: 1, chain: false) }
             try? FileManager.default.removeItem(at: url)
-            let o = Self.overlayImage(obj), a = Self.overlayImage(top), b = Self.overlayImage(big), ms = (CACurrentMediaTime() - t0) * 1000
+            let o = Self.overlayImage(obj), a = Self.overlayImage(top), b = Self.overlayImage(big), m = Self.overlayImage(shape), ms = (CACurrentMediaTime() - t0) * 1000
             DispatchQueue.main.async {
-                guard self.touches != nil, let web = self.bridge?.webView, let parent = web.superview, let pic = pic, let o = o, top == nil || a != nil else { self.liftReady = 0; call.resolve(["ok": false, "why": "圖讀不到"]); return }
+                guard self.touches != nil, let web = self.bridge?.webView, let parent = web.superview, let pic = pic, let o = o, top == nil || a != nil, shape == nil || m != nil else { self.liftReady = 0; call.resolve(["ok": false, "why": "圖讀不到"]); return }
                 if let v = self.liftView, v.lift.active || !v.isHidden { call.resolve(["ok": false, "why": "正在動"]); return }
                 let v = self.liftView ?? self.makeLiftView(); self.liftView = v
                 if v.superview !== parent { parent.insertSubview(v, aboveSubview: web) }
                 v.frame = web.convert(box, to: parent); v.arrange(strip: strip, region: region, below: pic, seams: seams, seamWidth: seamWidth, seamColor: seamColor, back: back)
                 let c = self.config(cfg, .init())
+                v.lift.cellMask = m
                 v.lift.update(c, object: .init(image: o, at: Self.rect(obj["at"])), above: .some(a)); if let b = b { v.lift.sharpen(.init(image: b, at: Self.rect(big?["at"])), id: c.id) }
                 self.liftReady = gen; let px = { (i: CGImage?) in Double((i?.bytesPerRow ?? 0) * (i?.height ?? 0)) }
-                call.resolve(["ok": true, "ms": ms, "mb": (Double(pic.bytes) + px(o) + px(a) + px(b)) / 1_048_576])
+                call.resolve(["ok": true, "ms": ms, "mb": (Double(pic.bytes) + px(o) + px(a) + px(b) + px(m)) / 1_048_576])
             }
         }
     }
