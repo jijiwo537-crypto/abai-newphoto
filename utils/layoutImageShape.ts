@@ -142,9 +142,10 @@ export const makeShapeMask = (
        100 → 一路走到中心
      這樣滑桿上看到的數字就是實際的效果，調起來心裡有底。 */
   const bandW = (fp / 100) * half;
-  const r = fp > 0 ? Math.max(1, Math.round(bandW / 6)) : 0;
-  // 讓出 3r（+1 是因為離散的盒狀模糊在邊界還會留一點點）
-  const inset = r > 0 ? r * 3 + 1 : 0;
+  /* 半徑不能取整數：預覽那張遮罩邊長 240，取整數的話整條滑桿只有 20 種樣子，拖起來一格一格跳 */
+  const r = fp > 0 ? bandW / 6 : 0;
+  // 讓出 3r（最多 +1，是因為離散的盒狀模糊在邊界還會留一點點；剛離開 0 的時候也要連續）
+  const inset = r > 0 ? r * 3 + Math.min(1, r) : 0;
   g.fillStyle = '#fff';
   const R = Math.max(0, cornerR(rp, c.width, c.height) - inset);
   /* 羽化帶寬一點的時候，模糊在縮小 d 倍的那一張上算，而且**直接把那張小的交回去**，
@@ -181,7 +182,7 @@ export const makeShapeMask = (
     p => { p ? g.fill(p) : g.fill(); },
   );
 
-  if (r >= 1) {
+  if (r > 0) {
     const px = g.getImageData(0, 0, c.width, c.height);
     featherBlurPixels(px, c.width, c.height, r);
     g.putImageData(px, 0, 0);

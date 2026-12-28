@@ -34,7 +34,7 @@ export interface PhotoStyle {
   imgBlend?: string;
 }
 
-export const PHOTO_SHADOW_DEFAULTS = { imgShadowBlur: 40, imgShadowDist: 20, imgShadowAngle: 90, imgShadowColor: '#000000' } as const;
+export const PHOTO_SHADOW_DEFAULTS = { imgShadowBlur: 40, imgShadowDist: 30, imgShadowAngle: 90, imgShadowColor: '#000000' } as const;
 
 /** 有在用的混合模式；正常、沒設定、不認得的（舊版 App 打開新專案反過來也一樣安全）都回 null */
 export const photoBlend = (o: PhotoStyle): Exclude<PhotoBlend, 'normal'> | null =>
@@ -42,12 +42,16 @@ export const photoBlend = (o: PhotoStyle): Exclude<PhotoBlend, 'normal'> | null 
 
 export type ShadowSpec = { alpha: number; sigma: number; dx: number; dy: number; pad: number; color: string };
 
+/** 模糊、距離拉到 100 時佔照片短邊多少。12/28 使用者：下面範圍太大 —— 以前是 .12 和 .3，影子散到照片外面三成；
+    現在預設只露出短邊的 5～6%，貼著照片、邊緣柔，拉到底也不會變成一大片 */
+const SHADOW_BLUR = .055, SHADOW_DIST = .1;
+
 /** unit＝照片短邊（要畫的那個座標系裡有多長）。dx、dy 已經換成照片自己的座標（照片轉了角度也對） */
 export function photoShadow(o: PhotoStyle & { rotation?: number }, unit: number): ShadowSpec | null {
   const amt = Math.max(0, Math.min(100, o.imgShadow || 0)) / 100;
   if (!amt || !(unit > 0)) return null;
-  const sigma = Math.max(0, Math.min(100, o.imgShadowBlur ?? PHOTO_SHADOW_DEFAULTS.imgShadowBlur)) / 100 * unit * .12;
-  const dist = Math.max(0, Math.min(100, o.imgShadowDist ?? PHOTO_SHADOW_DEFAULTS.imgShadowDist)) / 100 * unit * .3;
+  const sigma = Math.max(0, Math.min(100, o.imgShadowBlur ?? PHOTO_SHADOW_DEFAULTS.imgShadowBlur)) / 100 * unit * SHADOW_BLUR;
+  const dist = Math.max(0, Math.min(100, o.imgShadowDist ?? PHOTO_SHADOW_DEFAULTS.imgShadowDist)) / 100 * unit * SHADOW_DIST;
   const a = ((o.imgShadowAngle ?? PHOTO_SHADOW_DEFAULTS.imgShadowAngle) - (o.rotation || 0)) * Math.PI / 180;
   return { alpha: amt, sigma, dx: Math.cos(a) * dist, dy: Math.sin(a) * dist, pad: sigma * 3 + unit * .004, color: o.imgShadowColor || PHOTO_SHADOW_DEFAULTS.imgShadowColor };
 }

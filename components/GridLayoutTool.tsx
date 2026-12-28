@@ -134,7 +134,8 @@ import { canEncodeFrames, encodeCanvasFrames, seekVideosTo } from '../utils/fram
 import { sourceHasAlpha, lutMaxAmount, warmPhotoFxSurface, markDirectSource } from '../utils/photoFx';
 import { strokeAlphaContour } from '../utils/alphaStroke';
 import { PhotoFx, ADJUST_KEYS, applyPhotoFx, releasePhotoFxSurface, settlePhotoFx, hasPhotoFx, loadLut, getLoadedLut, bakePhotoFxLut, lutDefaultAmount, colorKeyOf, getNoisePattern, warmEditorLuts } from '../utils/photoFx';
-import {awaitPhotoIdle,deferHeavyWork,holdPhotoInteraction} from '../utils/photoInteractionIdle';
+import {awaitPhotoIdle,deferHeavyWork,holdPhotoInteraction,isPhotoInteractionBusy} from '../utils/photoInteractionIdle';
+import { press, watchPress } from '../utils/tapPress';
 import { get2dWide } from '../utils/colorSpace';
 import { FX_DEFS, warmFx } from '../utils/glEffects';
 import {DEFAULT_COLORS,SHAPE_COLORS,STROKE_COLORS,TEXT_COLORS as NEW_TEXT_COLORS} from '../utils/colorPalettes';
@@ -215,7 +216,6 @@ const StyleGlyph = ({ d, fill }: { d: string; fill?: string }) => (
 );
 const STYLE_GLYPHS: Record<string, React.ReactNode> = {
   shadow: <StyleGlyph d="M6.5 4h7A2.5 2.5 0 0 1 16 6.5v7a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 4 13.5v-7A2.5 2.5 0 0 1 6.5 4z" fill="M17.5 8.2a2.6 2.6 0 0 1 2.5 2.6v6.6a2.6 2.6 0 0 1-2.6 2.6h-6.6a2.6 2.6 0 0 1-2.6-2.5h5.8a3.5 3.5 0 0 0 3.5-3.5z" />,
-  opacity: <StyleGlyph d="M12 3.6c3.4 3.6 6 6.4 6 9.8a6 6 0 0 1-12 0c0-3.4 2.6-6.2 6-9.8z" fill="M12 3.6c3.4 3.6 6 6.4 6 9.8a6 6 0 0 1-6 6z" />,
   blend: <StyleGlyph d="M14.5 9.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0zM20.5 14.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0z" fill="M14.3 9a5.5 5.5 0 0 1-4.6 6 5.5 5.5 0 0 1 4.6-6z" />,
   imgShadow: 'light_mode',
   imgShadowBlur: <StyleGlyph d="M12 8.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zM12 3.4v.1M12 20.5v.1M3.4 12h.1M20.5 12h.1M5.9 5.9l.1.1M18 18l.1.1M18.1 5.9l-.1.1M6 18l-.1.1" />,
@@ -230,7 +230,7 @@ const SHADOW_TOOLS: [keyof typeof STYLE_GLYPHS & string, string, number, number,
   ['imgShadowAngle', '方向', 0, 360, PHOTO_SHADOW_DEFAULTS.imgShadowAngle],
   ['imgShadowColor', '顏色', 0, 0, 0],
 ];
-const STYLE_TOOLS: [string, string][] = [['shadow', '陰影'], ['opacity', '透明度'], ['blend', '混合']];
+const STYLE_TOOLS: [string, string][] = [['shadow', '陰影'], ['blend', '混合']];
 
 /** 影片的影子只看外框（圓角、形狀、羽化、描邊），不讀影片畫面。w、h 含描邊，ext＝描邊佔的寬度 */
 const videoSilhouette = (o: Partial<FloatingImage>, w: number, h: number, ext: number): HTMLCanvasElement => {
@@ -517,7 +517,10 @@ const editorSlider = (
   step = 1,
   /** 預設值（滑桿自己的刻度）：雙擊白點回到這裡（見 utils/sliderTouch） */
   dflt?: number,
+  /** 值照 step 連續變、數字只顯示整數（圓角、羽化、陰影：一格一格跳看得出來） */
+  whole = false,
 ) => {
+  const shown = (v: number) => whole ? String(Math.round(v)) : step < 1 ? v.toFixed(1) : String(v);
   const input = (cls: string) => (
     <input
       /* 換濾鏡＝換一根新的滑桿（白點直接在新的強度）。key 裡要有濾鏡：不然同一根滑桿會沿用，
@@ -534,7 +537,7 @@ const editorSlider = (
           // 單獨的編輯不會讓這個面板重新 render，直接改數值標籤
           const row=e.currentTarget.closest('[data-adjust-slider]');
           const number=row?.querySelector('[data-adjust-number]');
-          if(number)number.textContent=step<1?v.toFixed(1):String(v);
+          if(number)number.textContent=shown(v);
         }
         const deliver=(x:number)=>{sliderInput.current=true;try {onVal(x);} finally {sliderInput.current=false;}};
         if(isolateFxUpdates){deliver(v);return;}
@@ -561,7 +564,7 @@ const editorSlider = (
       <div className="slider-wrap relative flex-1 min-w-0 h-11 flex items-center touch-none">
         {input('custom-range dense')}
       </div>
-      <span data-adjust-number className="text-xs font-sans tabular-nums font-bold bg-white/10 px-2 py-0.5 rounded shrink-0 text-center min-w-[2.6rem]">{step < 1 ? value.toFixed(1) : value}</span>
+      <span data-adjust-number className="text-xs font-sans tabular-nums font-bold bg-white/10 px-2 py-0.5 rounded shrink-0 text-center min-w-[2.6rem]">{shown(value)}</span>
     </div>
   );
   return (
@@ -569,7 +572,7 @@ const editorSlider = (
       <div className="flex items-center justify-between gap-2 mb-0.5">
         <span className="text-[10px] font-black text-white/40 uppercase tracking-[0.2em] pointer-events-none shrink-0">{label}</span>
         {swatches}
-        <span data-adjust-number className="text-xs font-sans tabular-nums font-bold bg-white/10 px-2 py-0.5 rounded shrink-0">{value}</span>
+        <span data-adjust-number className="text-xs font-sans tabular-nums font-bold bg-white/10 px-2 py-0.5 rounded shrink-0">{whole ? shown(value) : value}</span>
       </div>
       <div className="slider-wrap relative h-11 flex items-center justify-center touch-none">
         {input('custom-range')}
@@ -626,12 +629,12 @@ const sliderArea = (() => {
     return editorSlider('強度', fxVal(amountId, 0), 0, 100, v => setFx({ [amountId]: v }), undefined, false, 1, FX_ON_AMOUNT[effectCard] ?? 100);
   }
   if (adjustSub === 'shape') {
-    if (styleOnly && (shapeMenu === 'blend' || (shapeMenu === 'root' && shapeTool === 'opacity')))
+    if (styleOnly && shapeMenu === 'blend')
       return editorSlider('透明度', img.opacity ?? 100, 0, 100, v => set({ opacity: v }), undefined, true, 1, 100);
     if (styleOnly && shapeMenu === 'shadow') {
       const t = SHADOW_TOOLS.find(x => x[0] === shapeTool) || SHADOW_TOOLS[0];
       if (t[0] === 'imgShadowColor') return swatchStrip(img.imgShadowColor || PHOTO_SHADOW_DEFAULTS.imgShadowColor, STROKE_COLORS, c => set({ imgShadowColor: c }), true);
-      return editorSlider(t[1], (img as any)[t[0]] ?? t[4], t[2], t[3], v => set({ [t[0]]: v }), undefined, true, 1, t[4]);
+      return editorSlider(t[1], (img as any)[t[0]] ?? t[4], t[2], t[3], v => set({ [t[0]]: v }), undefined, true, .1, t[4], true);
     }
     const sub = SHAPE_SUB_TOOLS[shapeMenu];
     const subTool = sub?.find(t => t[0] === shapeTool);
@@ -646,7 +649,7 @@ const sliderArea = (() => {
       return editorSlider(
         subTool[1], preciseStroke ? (((img[k] as number) || 0) * 10) : ((img[k] as number) || 0),
         subTool[3], subTool[4],
-        v => set({ [k]: preciseStroke ? v / 10 : v }), undefined, true, 1, preciseStroke ? subTool[5] * 10 : subTool[5],
+        v => set({ [k]: preciseStroke ? v / 10 : v }), undefined, true, .1, preciseStroke ? subTool[5] * 10 : subTool[5], true,
       );
     }
     // 形狀那一頁沒有滑桿，上面那一段就留白
@@ -656,8 +659,8 @@ const sliderArea = (() => {
       const key = t[0] as 'imgRadius' | 'feather';
       // 數字一律整數（不顯示小數點）
       return editorSlider(
-        t[1], Math.round((img[key] as number) || 0), t[3], t[4],
-        v => set({ [key]: v }), undefined, true, 1, t[5],
+        t[1], (img[key] as number) || 0, t[3], t[4],
+        v => set({ [key]: v }), undefined, true, .1, t[5], true,
       );
     }
     return null;
@@ -926,8 +929,8 @@ return (
               }
             });
           }).concat(!styleOnly ? [] : STYLE_TOOLS.map(([id, label]) => toolBtn(id, label, STYLE_GLYPHS[id], shapeTool === id,
-            id === 'shadow' ? !!img.imgShadow : id === 'blend' ? !!photoBlend(img) : (img.opacity ?? 100) !== 100,
-            () => { setShapeTool(id === 'shadow' ? 'imgShadow' : id); if (id !== 'opacity') setShapeMenu(id); })))
+            id === 'shadow' ? !!img.imgShadow : !!photoBlend(img) || (img.opacity ?? 100) !== 100,
+            () => { setShapeTool(id === 'shadow' ? 'imgShadow' : id); setShapeMenu(id as any); })))
         : (
           <div className="flex items-center gap-4 animate-in slide-in-from-right duration-300">
             <button
@@ -2079,11 +2082,25 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
      例如 2000×2700 的照片以 8 倍密度會要求約 1.4 GB 的單張 RGBA 畫布，
      WebKit 會停頓甚至終止頁面。超出預算時反向降低內部密度；均勻縮放到
      預算後 W/H 保持固定，拖曳白點不再每一幀重新配置越來越大的畫布。 */
+  /* 套了樣式（圓角、羽化、描邊、陰影、濾鏡…）的圖片：整組用「畫的那一刻的大小」排好，之後移動、縮放、旋轉
+     只改最外層的變換，裡面的照片、影子、光暈完全不動也不重畫 —— 以前每動一格就重畫一張最多 800 萬像素的畫布，
+     影子又另外用版面座標擺，各自取整，所以又卡又抖。放手後大小差太多才照新的大小重畫一次。 */
+  const usedCanvasRef = useRef(false), aliveRef = useRef(true);
+  useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false; }; }, []);
+  const styledPhoto = isPlainRaster && !image.isVideo && !motionFrame && (usedCanvasRef.current
+    || !!(image.feather || image.imgRadius || image.imgGlow || image.imgStrokeWidth || image.imgShadow || isImgShaped(image.imgShape) || hasPhotoFx(image.fx)));
+  const drawnScaleRef = useRef(image.scale);
+  if (!styledPhoto || (!liveGeometry && (image.scale > drawnScaleRef.current * 1.25 || image.scale < drawnScaleRef.current * .5))) drawnScaleRef.current = image.scale;
+  /** 這一組畫布照幾倍畫、畫出來多寬多高（沒套樣式的東西就等於現在的大小） */
+  const sS = styledPhoto ? drawnScaleRef.current : image.scale, sW = styledPhoto ? image.width * sS : boxW, sH = styledPhoto ? image.height * sS : boxH;
+  const poseK = image.scale / Math.max(1e-6, sS);
   const surfacePad = ((image.imgGlow ? Math.ceil(GLOW_BLUR_UNIT * GLOW_EXTENT) : 0)
-    + imgStrokePad(image)) * image.scale;
-  const surfaceW = Math.max(1, boxW + 2 * surfacePad);
-  const surfaceH = Math.max(1, boxH + 2 * surfacePad);
-  const shapeDpr = previewSurfaceDpr(surfaceW, surfaceH, Math.min(8, geoDpr * 3));
+    + imgStrokePad(image)) * sS;
+  const surfaceW = Math.max(1, sW + 2 * surfacePad);
+  const surfaceH = Math.max(1, sH + 2 * surfacePad);
+  /* 手指正按著滑桿、或正在擠壓：每一格都要重畫，照「螢幕上真的有幾個像素」畫就好（看起來一樣清楚），放手後再補成放大也清楚的那張 */
+  const [redrawing, setRedrawing] = useState(false);
+  const shapeDpr = previewSurfaceDpr(surfaceW, surfaceH, Math.min(8, geoDpr * (styledPhoto && (redrawing || stretching) ? Math.max(.5, canvasK()) * Math.max(1, poseK) * 1.25 : 3)));
   /* 畫到預覽上用「夠清楚就好」的那一份（見 utils/previewCopies）：一般大小用小副本，
      拉大或畫面放大到小副本不夠時才換原圖。存檔、構圖照樣用原圖 */
   usePreviewCopies();
@@ -2120,7 +2137,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
   // 切掉一個直角，跟匯出也對不起來。
   const rawGlowPad = Math.round(
     ((image.imgGlow ? Math.ceil(GLOW_BLUR_UNIT * GLOW_EXTENT) : 0)
-      + imgStrokePad(image)) * image.scale,
+      + imgStrokePad(image)) * sS,
   );
   /* 選取中（正在調描邊／發光）預留空間只增不減：描邊拉回 0、發光從有到無時，
      畫布尺寸若跟著縮，瀏覽器會先清空畫布、下一格才重畫 —— iPhone 上就看到閃一下（黑／底下透出來），
@@ -2131,9 +2148,9 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
   const glowPad = padHoldRef.current;
   /* 長按拖曳互換時「變暗的那一塊」要照圖層現在的形狀走 */
   const dimShape = useMemo(
-    () => shapeParts(image, boxW, boxH),
+    () => shapeParts(image, sW, sH),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [boxW, boxH, image.imgRadius, image.feather, image.imgShape],
+    [sW, sH, image.imgRadius, image.feather, image.imgShape],
   );
   /* ── 影片也要能調 ──────────────────────────────────────────────────
      這裡不把影片排除在 canvas 那條路之外，不然濾鏡、圓角、羽化、
@@ -2159,10 +2176,8 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
     !!image.isVideo && vidReady && hasPhotoFx(image.fx),
   );
 
-  // 一旦用過 canvas 就一直用下去。
-  // 不然把滑桿拉回 0 的那一格會從 canvas 換成 <img>，新的 <img> 還沒畫上來，
-  // 圖片就會整張閃掉一下。值全是 0 的時候 canvas 畫的就是原圖，看起來一樣。
-  const usedCanvasRef = useRef(false);
+  /* 一旦用過 canvas 就一直用下去（usedCanvasRef，宣告在上面算尺寸的地方）：把滑桿拉回 0 的那一格如果從 canvas 換成 <img>，
+     新的 <img> 還沒畫上來，圖片就會整張閃掉一下。值全是 0 的時候 canvas 畫的就是原圖，看起來一樣。 */
   /** 只有效果的照片：效果畫布直接掛在這裡顯示（見 shape 畫布的 draw） */
   const fxHostRef = useRef<HTMLDivElement>(null);
   const shapeScratchRef = useRef<HTMLCanvasElement | null>(null);
@@ -2171,9 +2186,9 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
   useEffect(() => () => { const c = shapeScratchRef.current; if (c) { c.width = c.height = 1; shapeScratchRef.current = null; } }, []);
   /* 陰影：自己一張畫布，墊在照片下面。方向、距離、濃度只改位置與透明度，不必重算；模糊、顏色、輪廓變了才重畫 */
   const isRasterLayer = image.text === undefined && !image.shape;
-  const shadow = isRasterLayer ? photoShadow(image, Math.min(boxW, boxH)) : null;
+  const shadow = isRasterLayer ? photoShadow(image, Math.min(sW, sH)) : null;
   const blend = isRasterLayer ? photoBlend(image) : null;
-  const shadowExt = ((image.imgStrokeWidth || 0) ? (image.imgStrokeWidth || 0) + (image.imgStrokeGap || 0) : 0) * image.scale;
+  const shadowExt = ((image.imgStrokeWidth || 0) ? (image.imgStrokeWidth || 0) + (image.imgStrokeGap || 0) : 0) * sS;
   const shadowCanvasRef = useRef<HTMLCanvasElement>(null);
   /** 照片現在的輪廓：裁好、描好邊的那張（沒有造型就是照片本身） */
   const shapedRef = useRef<CanvasImageSource | null>(null);
@@ -2186,7 +2201,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
   drawShadowRef.current = () => {
     const c = shadowCanvasRef.current;
     if (!c || !shadow) { shadowKeyRef.current = ''; return; }
-    const cw = boxW + shadowExt * 2, ch = boxH + shadowExt * 2;
+    const cw = sW + shadowExt * 2, ch = sH + shadowExt * 2;
     /* 尺寸用照片自己的比例當鑰匙：放大縮小時影子只是跟著放大，跨過一倍才換清楚一級的那張 */
     const dens = Math.min(3, geoDpr) * Math.max(1, canvasK()), step = Math.ceil(Math.log2(Math.max(1, Math.max(cw, ch) * dens)));
     const key = JSON.stringify([image.isVideo ? shapedKey : shapedKeyRef.current, image.imgShadowBlur, shadow.color, step]);
@@ -2227,7 +2242,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
     const dpr = Math.min(4, typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1);
     /* 特效來源跟顯示畫布分開受控。用固定 2048／3072 階梯避免拖動尺寸時
        MAX 每幀改變，造成每幀重新跑整條濾鏡鏈及重新配置 GPU 紋理。 */
-    const wanted = Math.max(boxW, boxH) * dpr * Math.max(1, canvasK());
+    const wanted = Math.max(sW, sH) * dpr * Math.max(1, canvasK());
     return previewEffectLongEdge(wanted);
   };
   const fxCacheRef = useRef<{ key: string; canvas: HTMLCanvasElement } | null>(null);
@@ -2347,7 +2362,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
   const waveShadow = plainImageWave && shadow ? Math.max(0, Math.ceil(shadowExt + shadowReach(shadow) - glowPad)) : 0;
   const waveGlowPad = glowPad + waveShadow;
   const waveImagePad = plainImageWave
-    ? waveGlowPad + Math.ceil(Math.min(10, boxH * .065) * Math.max(.15, (image.mo?.amp ?? 50) / 100) + 2)
+    ? waveGlowPad + Math.ceil(Math.min(10, sH * .065) * Math.max(.15, (image.mo?.amp ?? 50) / 100) + 2)
     : 0;
   useEffect(() => {
     if (!plainImageWave) return;
@@ -2359,11 +2374,11 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
       if (!alive || !img.naturalWidth) return;
       /* 波浪另外有來源與輸出兩張畫布；同樣以可見畫面預算約束，
          否則放大過的照片一套波浪就可能同時配置兩張超大 RGBA。 */
-      const dpr = previewSurfaceDpr(boxW + waveGlowPad * 2, boxH + waveImagePad * 2,
+      const dpr = previewSurfaceDpr(sW + waveGlowPad * 2, sH + waveImagePad * 2,
         Math.max(2, Math.min(4, geoDpr * Math.max(1, canvasK()))));
-      const W = Math.max(1, Math.round((boxW + waveGlowPad * 2) * dpr));
+      const W = Math.max(1, Math.round((sW + waveGlowPad * 2) * dpr));
       const pad = waveImagePad * dpr;
-      const bodyH = Math.max(1, Math.round(boxH * dpr));
+      const bodyH = Math.max(1, Math.round(sH * dpr));
       const H = Math.max(1, Math.round(bodyH + pad * 2));
       if (canvas.width !== W) canvas.width = W;
       if (canvas.height !== H) canvas.height = H;
@@ -2381,15 +2396,15 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
       const composed = needsShapeCanvas ? shapeCanvasRef.current : null;
       const sc = shadowCanvasRef.current;
       if (shadow && sc && sc.width > 1) {
-        const w = boxW + (shadowExt + shadow.pad) * 2, h = boxH + (shadowExt + shadow.pad) * 2;
+        const w = sW + (shadowExt + shadow.pad) * 2, h = sH + (shadowExt + shadow.pad) * 2;
         sg.globalAlpha = shadow.alpha;
-        sg.drawImage(sc, (waveGlowPad + (boxW - w) / 2 + shadow.dx) * dpr, pad + ((boxH - h) / 2 + shadow.dy) * dpr, w * dpr, h * dpr);
+        sg.drawImage(sc, (waveGlowPad + (sW - w) / 2 + shadow.dx) * dpr, pad + ((sH - h) / 2 + shadow.dy) * dpr, w * dpr, h * dpr);
         sg.globalAlpha = 1;
       }
       if (composed && composed.width && composed.height && !fxHostRef.current?.childNodes.length) {
-        sg.drawImage(composed, waveShadow * dpr, pad - glowPad * dpr, (boxW + glowPad * 2) * dpr, (boxH + glowPad * 2) * dpr);
+        sg.drawImage(composed, waveShadow * dpr, pad - glowPad * dpr, (sW + glowPad * 2) * dpr, (sH + glowPad * 2) * dpr);
       } else {
-        sg.drawImage(fxSourceFor(img), waveGlowPad * dpr, pad, boxW * dpr, bodyH);
+        sg.drawImage(fxSourceFor(img), waveGlowPad * dpr, pad, sW * dpr, bodyH);
       }
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, W, H);
@@ -2408,7 +2423,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
     if (img.complete && img.naturalWidth) draw();
     else img.addEventListener('load', draw, { once: true });
     return () => { alive = false; img.removeEventListener('load', draw); };
-  }, [plainImageWave, pvSrc, image.fx, lutRevision, boxW, boxH, waveImagePad, glowPad, waveShadow, needsShapeCanvas, shadow?.alpha, shadow?.dx, shadow?.dy, shadow?.pad, shadow?.color,
+  }, [plainImageWave, pvSrc, image.fx, lutRevision, sW, sH, waveImagePad, glowPad, waveShadow, needsShapeCanvas, shadow?.alpha, shadow?.dx, shadow?.dy, shadow?.pad, shadow?.color,
       motionFrame?.gridWave, motionFrame?.gridReveal, motionFrame?.waveMix, image.mo?.amp]);
 
   useLayoutEffect(() => {
@@ -2419,20 +2434,21 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
     const draw = () => {
       if (!img.naturalWidth) return;
       const dpr = shapeDpr;
+      { const g = globalThis as any; g.__abaiStyledDraws = (g.__abaiStyledDraws || 0) + 1; }   // 測試：移動、縮放途中有沒有重畫
       // 用「版面盒吸過之後」的尺寸去推內部像素，兩邊才會剛好整數倍
-      const W = Math.max(1, Math.round(snapPx(boxW + glowPad * 2) * dpr));
-      const H = Math.max(1, Math.round(snapPx(boxH + glowPad * 2) * dpr));
+      const W = Math.max(1, Math.round(snapPx(sW + glowPad * 2) * dpr));
+      const H = Math.max(1, Math.round(snapPx(sH + glowPad * 2) * dpr));
       if (c.width !== W) c.width = W;
       if (c.height !== H) c.height = H;
       const g = c.getContext('2d');
       if (!g) return;
       g.clearRect(0, 0, W, H);
 
-      const iw = Math.max(1, Math.round(boxW * dpr));
-      const ih = Math.max(1, Math.round(boxH * dpr));
+      const iw = Math.max(1, Math.round(sW * dpr));
+      const ih = Math.max(1, Math.round(sH * dpr));
       // 描邊是往外長的，所以形狀那一張要比框大 lw 一圈
-      const lw = (image.imgStrokeWidth || 0) * image.scale * dpr;
-      const strokeGap = (image.imgStrokeGap || 0) * image.scale * dpr;
+      const lw = (image.imgStrokeWidth || 0) * sS * dpr;
+      const strokeGap = (image.imgStrokeGap || 0) * sS * dpr;
       const strokeExtent = lw + strokeGap;
       const sw = iw + strokeExtent * 2;
       const sh = ih + strokeExtent * 2;
@@ -2484,7 +2500,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
           oc.globalCompositeOperation = 'destination-in';
           if (image.feather) {
             // 有羽化才需要那張模糊過的遮罩；邊本來就是糊的，縮放貼回來看不出差別
-            const m = previewMask(boxW / boxH, image.imgRadius || 0, image.feather, kind);
+            const m = previewMask(sW / sH, image.imgRadius || 0, image.feather, kind);
             oc.drawImage(m, strokeExtent, strokeExtent, iw, ih);
           } else {
             /* 只有圓角、沒有羽化：不走那張 400px 的遮罩再拉大，
@@ -2538,7 +2554,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
         const gk = Math.min(1, 420 / Math.max(W, H));
         const glow = makeGlowCanvas(
           shaped, W * gk, H * gk, drawX * gk, drawY * gk, drawW * gk, drawH * gk,
-          (image.imgGlow / 20) * GLOW_BLUR_UNIT * image.scale * dpr * gk,
+          (image.imgGlow / 20) * GLOW_BLUR_UNIT * sS * dpr * gk,
           image.imgGlowColor || '#FFFFFF',
         );
         g.drawImage(glow, 0, 0, W, H);
@@ -2574,8 +2590,8 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
       // 第一次（或換圖）同步畫，不然會空一格。
       /* 畫布像素尺寸要變（預留空間、大小、密度變了）：這一格就同步畫完。
          改尺寸會清空畫布，延到下一格才畫的話中間那一格會是空的或被拉伸 */
-      const wantW = Math.max(1, Math.round(snapPx(boxW + glowPad * 2) * shapeDpr));
-      const wantH = Math.max(1, Math.round(snapPx(boxH + glowPad * 2) * shapeDpr));
+      const wantW = Math.max(1, Math.round(snapPx(sW + glowPad * 2) * shapeDpr));
+      const wantH = Math.max(1, Math.round(snapPx(sH + glowPad * 2) * shapeDpr));
       const resized = c.width !== wantW || c.height !== wantH;
       if (drawnSrcRef.current !== pvSrc || resized) {
         drawnSrcRef.current = pvSrc;
@@ -2592,12 +2608,18 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
   }, [
     needsShapeCanvas, pvSrc, image.feather, image.imgRadius,
     image.imgGlow, image.imgGlowColor, image.imgStrokeWidth, image.imgStrokeColor, image.imgStrokeDash, image.imgStrokeGap,
-    image.scale, boxW, boxH, glowPad,
+    sS, sW, sH, glowPad, shapeDpr,
     image.fx, lutRevision,
     image.imgShape, image.imgShapeX, image.imgShapeY, image.imgShapeZoom,
   ]);
+  const styleTick = useRef(''), styleNow = JSON.stringify([image.feather, image.imgRadius, image.imgGlow, image.imgStrokeWidth, image.imgStrokeDash, image.imgStrokeGap, image.imgShapeX, image.imgShapeY, image.imgShapeZoom]);
+  useLayoutEffect(() => {
+    const first = !styleTick.current, same = styleTick.current === styleNow; styleTick.current = styleNow;
+    if (first || same || !styledPhoto || redrawing || !isPhotoInteractionBusy()) return;
+    setRedrawing(true); void awaitPhotoIdle().then(() => { if (aliveRef.current) setRedrawing(false); });
+  }, [styleNow]);
   /* 只動模糊、顏色，或影子剛出現：照片本身不用重畫 */
-  useLayoutEffect(() => { drawShadowRef.current(); }, [!!shadow, image.imgShadowBlur, shadow?.color, image.isVideo, boxW, boxH, shadowExt, image.imgShape, image.imgRadius, image.feather]);
+  useLayoutEffect(() => { drawShadowRef.current(); }, [!!shadow, image.imgShadowBlur, shadow?.color, image.isVideo, sW, sH, shadowExt, image.imgShape, image.imgRadius, image.feather]);
 
   const handleBodyPointerDown = (e: React.PointerEvent) => {
     if (e.pointerType === 'touch') {
@@ -2990,8 +3012,8 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
       }
       const cx = image.x + image.width / 2;
       const cy = image.y + image.height / 2;
-      const w = boxW;
-      const h = boxH;
+      const w = sW;
+      const h = sH;
       return {
         left: `${exactAlignedGeometry ? cx - w / 2 : snapPx(cx - w / 2)}px`,
         top: `${exactAlignedGeometry ? cy - h / 2 : snapPx(cy - h / 2)}px`,
@@ -3013,8 +3035,8 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
        改走一般繪製，讓出來的區域一定會被重畫。
        （原本留著它是為了讓邊緣吸到整數像素，那件事現在由 snapPx 用「真正的」
        實體像素密度做掉了，不必再靠合成層。） */
-    transform: (stableVectorTransform || motionFrame || dragShift || (image.rotation % 360) !== 0)
-      ? `${dragShift ? `translate(${dragShift.tx}px, ${dragShift.ty}px) scale(${dragShift.s}) ` : ''}${motionFrame ? `translate3d(${motionFrame.dx * boxW}px, ${motionFrame.dy * boxH}px, 0) scale(${motionFrame.k * (motionFrame.fx ?? 1)}, ${motionFrame.k}) ` : ''}${stableVectorTransform ? `scale(${image.scale}) ` : ''}rotate(${image.rotation + (motionFrame?.rot || 0)}deg)`
+    transform: (stableVectorTransform || styledPhoto || motionFrame || dragShift || (image.rotation % 360) !== 0)
+      ? `${dragShift ? `translate(${dragShift.tx}px, ${dragShift.ty}px) scale(${dragShift.s}) ` : ''}${motionFrame ? `translate3d(${motionFrame.dx * boxW}px, ${motionFrame.dy * boxH}px, 0) scale(${motionFrame.k * (motionFrame.fx ?? 1)}, ${motionFrame.k}) ` : ''}${stableVectorTransform ? `scale(${image.scale}) ` : styledPhoto ? `scale(${poseK}) ` : ''}rotate(${image.rotation + (motionFrame?.rot || 0)}deg)`
       : undefined,
     /* 過場一定要跟頁面容器那邊「一模一樣」（220ms、同一條曲線）。
        兩邊的時間和曲線要一樣，不能一邊 200ms ease-out、一邊 220ms cubic-bezier(0.2,0,0,1)：
@@ -3026,7 +3048,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
   /* 圖形本體用固定 backing store + scale() 才不會重建畫布；操作 UI 不能跟著
      scale，否則選中框、控制條與白色藥丸都會一起變粗變大。外框因此使用等價的
      已縮放幾何，尺寸跟圖形完全重合，但 UI 自己維持螢幕上的固定大小。 */
-  const chromeWrapGeo: React.CSSProperties = (image.shape || image.text !== undefined || image.isVideo) ? (() => {
+  const chromeWrapGeo: React.CSSProperties = (image.shape || image.text !== undefined || image.isVideo || styledPhoto) ? (() => {
     const cx = image.x + image.width / 2;
     const cy = image.y + image.height / 2;
     const w = boxW;
@@ -3770,9 +3792,9 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
         ...(sortPage?.clipContents ? { clipPath: (() => {
           const rad = -image.rotation * Math.PI / 180;
           const cx = image.x + image.width / 2, cy = image.y + image.height / 2;
-          const localScale = stableVectorTransform ? image.scale : 1;
-          const w = stableVectorTransform ? image.width : boxW;
-          const h = stableVectorTransform ? image.height : boxH;
+          const localScale = stableVectorTransform ? image.scale : poseK;
+          const w = stableVectorTransform ? image.width : sW;
+          const h = stableVectorTransform ? image.height : sH;
           const left = sortPage.clipLeft, right = left + sortPage.totalWidth;
           const halfX = (Math.abs(Math.cos(rad)) * boxW + Math.abs(Math.sin(rad)) * boxH) / 2;
           const halfY = (Math.abs(Math.sin(rad)) * boxW + Math.abs(Math.cos(rad)) * boxH) / 2;
@@ -3809,7 +3831,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
         <canvas ref={shadowCanvasRef} data-photo-shadow={image.id} style={{
           position: 'absolute', pointerEvents: 'none', opacity: shadow.alpha, visibility: plainImageWave ? 'hidden' : undefined,
           left: -shadowExt - shadow.pad + shadow.dx, top: -shadowExt - shadow.pad + shadow.dy,
-          width: boxW + (shadowExt + shadow.pad) * 2, height: boxH + (shadowExt + shadow.pad) * 2,
+          width: sW + (shadowExt + shadow.pad) * 2, height: sH + (shadowExt + shadow.pad) * 2,
         }} />
       )}
       {image.text !== undefined && isTextEditing ? (
@@ -4021,13 +4043,13 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
                沒有捨入的浮點寬高 —— 兩者對不上時瀏覽器會用非整數倍率重取樣，
                最外面那一列就跟外面的透明混在一起，縮放的過程中沿路留下一條
                忽隱忽現的細線。改成用「同一個捨入結果 ÷ dpr」，倍率剛好是 1:1。 */
-            width: `${snapPx(boxW + glowPad * 2)}px`,
-            height: `${snapPx(boxH + glowPad * 2)}px`,
+            width: `${snapPx(sW + glowPad * 2)}px`,
+            height: `${snapPx(sH + glowPad * 2)}px`,
             pointerEvents: 'none',
           }}
         />
         <div ref={fxHostRef} style={{ visibility: plainImageWave ? 'hidden' : undefined, position: 'absolute', left: `${-glowPad}px`, top: `${-glowPad}px`,
-          width: `${snapPx(boxW + glowPad * 2)}px`, height: `${snapPx(boxH + glowPad * 2)}px`, pointerEvents: 'none' }} />
+          width: `${snapPx(sW + glowPad * 2)}px`, height: `${snapPx(sH + glowPad * 2)}px`, pointerEvents: 'none' }} />
         {plainImageWave && <canvas ref={waveImageCanvasRef} data-classic-wave-canvas={image.id} style={{ position: 'absolute', left: -waveGlowPad, top: -waveImagePad, width: boxW + waveGlowPad * 2, height: boxH + waveImagePad * 2, pointerEvents: 'none' }} />}
         </>
       ) : plainImageWave ? (
@@ -4412,6 +4434,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
 
   const workspacePointerDown = useRef<{ x: number, y: number, time: number, onBlank?: boolean, movesObject?: boolean } | null>(null);
   /** 這個位置是空白嗎（不是圖層、不是格子、也不是佈局） */
+  useEffect(watchPress, []);
+  /** 這一下真的是「點一下」才可以改變選取（見 utils/tapPress）：選著東西時長按旁邊、拖動它，都不會取消選取 */
+  const tapped = () => press.isTap(!!(selectedFloatingId || selectedLayoutId || selectedIndex !== null || selectedBrushId), performance.now());
   const isBlankTarget = (t: Element | null) =>
     !t || (!t.closest('[data-floating-id]') && !t.closest('[data-brush-id]') && !t.closest('[data-cell-id]') && !t.closest('[data-layout-wrapper]'));
   const globalFloatingTouchState = useRef<{
@@ -8570,7 +8595,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         if (willSwap) void Promise.resolve(moving).then(breathe);
       } else {
         // 單純點一下（沒移動、沒拖動）就選取格子
-        if (!dragOrMoveOccurredRef.current) {
+        if (!dragOrMoveOccurredRef.current && tapped()) {
           selectCellOrLayout(layoutId, idx);
         }
       }
@@ -8585,7 +8610,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       touchPosRef.current = null;
     } else {
       // 一般放開，沒有進入拖動狀態
-      if (!isLongPressedRef.current && !dragOrMoveOccurredRef.current) {
+      if (!isLongPressedRef.current && !dragOrMoveOccurredRef.current && tapped()) {
         selectCellOrLayout(layoutId, idx);
       }
     }
@@ -13379,11 +13404,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           workspacePointerDown.current = null;
           const target = e.target as Element | null;
           /* 放開手時才結算「要不要退出選中形狀」（見 resolveShapeExit） */
-          resolveShapeExit(Math.hypot(dx, dy) < 15);
-          if (Math.hypot(dx, dy) >= 15) {
+          resolveShapeExit(tapped());
+          if (!tapped()) {
             // 從空白處按下、也在空白處放開＝取消選取（手指滑了多少都算）。
             // 但如果這一下其實是在搬某個被選中的物件，就不算 —— 鬆手要維持選取。
-            if (startBlank && !movedObject && isBlankTarget(target)) {
+            if (startBlank && !movedObject && Math.hypot(dx, dy) >= 15 && isBlankTarget(target)) {
               setSelectedFloatingId(null);
               setSelectedIndex(null);
               setSelectedLayoutId(null);
@@ -13460,12 +13485,10 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
               const dy = e.clientY - workspacePointerDown.current.y;
               const target = e.target as Element | null;
               const endOnBlank = isBlankTarget(target);
-              resolveShapeExit(Math.hypot(dx, dy) < 15);
-              // 只要手指幾乎沒移動就算「點一下」。
-              // 原本還限制 300ms 內，按久一點就不會取消，選取框與四角圓球會留在畫面上。
-              if (Math.hypot(dx, dy) < 15) {
+              resolveShapeExit(tapped());
+              if (tapped()) {
                 if (target) applyTapSelection(target);
-              } else if (workspacePointerDown.current.onBlank && !workspacePointerDown.current.movesObject && endOnBlank) {
+              } else if (workspacePointerDown.current.onBlank && !workspacePointerDown.current.movesObject && Math.hypot(dx, dy) >= 15 && endOnBlank) {
                 // 從空白處按下、也在空白處放開：不管手指滑了多少都算「取消選取」。
                 // 不然只是點得手抖一點（超過 15px）就取消不掉，選取框與四角圓球會一直留著。
                 setSelectedFloatingId(null);
