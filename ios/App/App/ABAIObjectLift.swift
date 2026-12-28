@@ -164,6 +164,7 @@ final class ABAIObjectLift {
 
     private var unitsPerPoint: Double { guard let h = host, h.bounds.width > 0 else { return 1 }; return cfg.cw / Double(h.bounds.width * max(0.01, zoom())) }
     /// 網頁確認這次是在動選中的物件 → 從手指按下的地方接手
+    func grab(grip: ABAIObjectGesture.Grip?, starts s: [CGPoint], now p: [CGPoint]) -> Bool { cfg.grip = grip; let ok = grab(starts: s, now: p); if !ok { cfg.grip = nil }; return ok }
     func grab(starts s: [CGPoint], now p: [CGPoint]) -> Bool {
         guard attached, plain != nil, !p.isEmpty, p.count <= 2, s.count == p.count else { return false }
         speed.reset(); held = nil; mode = .waiting; redraws = 0; stale = 0; waiting = false

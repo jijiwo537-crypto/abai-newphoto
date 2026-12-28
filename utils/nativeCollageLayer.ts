@@ -7,6 +7,7 @@
  * 第一段只接「完全沒有調整」的作品（見 CollageTool 的 nativeLayerEligible）；預設關閉，
  * 打開方式：localStorage 'abaiNativeCollage' = '1'（實機驗收過才改成預設打開）。
  * 網頁先等原生真的畫出第一格才開始挖空（不會閃一下黑）。 */
+import type { Grip } from './objectGrip';
 import { isGeoIdentity, type GeoParams } from './compose';
 import { isNative, nativeFlag, nativeOnFlag } from './isNative';
 import { nativePlugin, nativePathOf } from './nativeBridge';
@@ -75,9 +76,9 @@ let camSetter: ((k: number, tx: number, ty: number) => void) | null = null;
 export function setLayerCamSetter(fn: ((k: number, tx: number, ty: number) => void) | null) { camSetter = fn; }
 /** 原生回報這次兩指有沒有接到（沒接到網頁要立刻自己接手） */
 /** 選中的物件由原生移動、縮放、旋轉完的結果（作品座標）：mode＝tap（沒動）／drag／pinch */
-export type LiftEnd = { id: string; gen: number; mode: 'tap' | 'drag' | 'pinch'; cx: number; cy: number; k: number; rot: number };
+export type LiftEnd = { id: string; gen: number; mode: 'tap' | 'drag' | 'pinch' | 'corner' | 'side'; cx: number; cy: number; k: number; rot: number; /** 放手時的寬高 */ w: number; h: number };
 /** 縮放途中：請照這個倍率重畫物件（k＝從這次縮放開始算，grown＝交回時標上的倍率） */
-export type LiftRedraw = { id: string; k: number; grown: number; rot: number };
+export type LiftRedraw = { id: string; k: number; grown: number; rot: number; stretch?: { cx: number; cy: number; w: number; h: number; sx: number; sy: number } };
 let liftSetter: ((d: LiftEnd) => void) | null = null, liftRedrawer: ((d: LiftRedraw) => void) | null = null;
 export function setLayerLiftSetter(fn: ((d: LiftEnd) => void) | null, redraw: ((d: LiftRedraw) => void) | null = null) { liftSetter = fn; liftRedrawer = redraw; }
 let fitSetter: ((ok: boolean, why: string) => void) | null = null;
@@ -140,7 +141,7 @@ interface LayerApi {
   overlayShow?(o: { on: boolean; seq: number }): Promise<void>;
   fitCancel?(): Promise<void>;
   lift?(o: Record<string, unknown>): Promise<{ ok: boolean; why?: string }>;
-  liftGrab?(o: { id: string; gen: number }): Promise<{ ok: boolean }>;
+  liftGrab?(o: { id: string; gen: number; grip?: Grip }): Promise<{ ok: boolean }>;
   syncLog?(): Promise<{ log: number[][]; lat?: number[][] }>;
   /** 專業測試專用：模擬記憶體警告（放掉原生解好的照片並重畫）；qaPurgeStat 拿之後上屏缺照片的格數與多久畫齊 */
   qaPurge?(o: { qa: string }): Promise<{ view: boolean }>;
@@ -812,7 +813,7 @@ export class NativeCollageLayer {
   /** 選中的物件自己一個圖層：把三層（或只有設定）交給原生 */
   get canLift() { return this.canHoldOverlay && !!this.api?.lift && !!this.api?.liftGrab; }
   async lift(o: Record<string, unknown>) { if (!this.api?.lift || !this.shown) return { ok: false, why: 'off' }; try { return await this.api.lift(o); } catch (e: any) { return { ok: false, why: String(e?.message ?? e) }; } }
-  async liftGrab(id: string, gen: number) { try { return !!(await this.api?.liftGrab?.({ id, gen }))?.ok; } catch { return false; } }
+  async liftGrab(id: string, gen: number, grip?: Grip) { try { return !!(await this.api?.liftGrab?.({ id, gen, ...(grip ? { grip } : null) }))?.ok; } catch { return false; } }
   /** 這次兩指是在調選中的東西：原生如果已經開始縮放整張，立刻回到原樣 */
   fitCancel() { try { void this.api?.fitCancel?.()?.catch?.(() => {}); } catch { /* 舊版沒有 */ } }
   /** 12/14 re77（導入 4 張 4800 萬像素：讀取中收掉那一刻整片黑）：等原生真的把這些照片畫出來（或逾時）。

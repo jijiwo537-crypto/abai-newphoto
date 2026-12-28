@@ -1,3 +1,4 @@
+import type { Grip } from '../utils/objectGrip';
 import type { AdjustmentInput } from '../utils/layoutLogic';
 import type { CollageTemplate } from '../utils/homeTemplates';
 import { aperturePhoto, releaseQueue } from '../utils/collageHandoff';
@@ -3902,6 +3903,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       minW: o.type === 'shape' && NO_SHRINK_KINDS.has(o.kind) ? (o.textureBaseW || o.w) : 24,
       minH: o.type === 'shape' && NO_SHRINK_KINDS.has(o.kind) ? (o.textureBaseH || o.h) : 24 };
     setObjStretching(true);
+    /* 原生接手（每秒 120 格）：放手才寫回來；沒接到就照舊由這裡做 */
+    { const d = objStretchRef.current, wide = side === 'l' || side === 'r', offs = getLayoutOffsetsRef.current?.(), seams = seamLinesRef.current();
+      if (offs) liftGrab({ kind: 'side', side, cx: o.x + o.w / 2, cy: o.y + o.h / 2, w: o.w, h: o.h, rot: o.rot || 0, min: wide ? d.minW : d.minH, cell: d.fancyKind ? fancyStretchSize(d.fancyKind, 0, d.tbw, d.tbh, wide) : 0, square: d.completeRings,
+        fx: 0, fy: 0, xs: [0, offs.cw, ...seams.xs], ys: [0, offs.ch, ...seams.ys], reach: 4 / Math.max(.001, cssK) }); }
+    if (liftOwn.current) return;
     if (o.type === 'shape' && (!o.textureBaseW || !o.textureBaseH)) {
       setObjects(prev => prev.map(z => z.id === o.id ? { ...z, textureBaseW: o.w, textureBaseH: o.h } : z));
     }
@@ -3911,7 +3917,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   };
   const moveObjStretch = (e: React.PointerEvent) => {
     const d = objStretchRef.current; if (!d || d.pointerId !== e.pointerId) return;
-    e.stopPropagation();
+    e.stopPropagation(); if (liftOwn.current) return;
     const sx = (e.clientX - d.startX) / Math.max(0.001, d.k);
     const sy = (e.clientY - d.startY) / Math.max(0.001, d.k);
     const lx = sx * Math.cos(d.rot) + sy * Math.sin(d.rot);
@@ -3974,7 +3980,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     guidesRef.current = nextGuides;
     queueMove(() => {
       setGuides(nextGuides);
-      setObjects(prev => prev.map(o => o.id === d.id ? { ...o, ...next } : o));
+      setObjects(prev => prev.map(o => o.id === d.id ? stretched({ ...o, w: d.w, h: d.h }, { cx: next.x + next.w / 2, cy: next.y + next.h / 2, w: next.w, h: next.h }) : o));
     });
   };
   const endObjStretch = (e: React.PointerEvent) => {
@@ -4196,11 +4202,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /** 會畫到框外很遠的：發光、陰影，還有字比框寬的圖案（love3） */
   const liftWide = (o: any) => inkSpreads(o) || o.kind === 'hole';
   const liftRedraw = async (d: LiftRedraw) => {
-    const own = liftOwn.current, a = own?.id === d.id ? liftPaint(d.id, 'object', previewScaleRef.current, d.k, d.rot) : null, L = nativeLayerRef.current; if (!L) return;
-    try { await L.lift({ id: d.id, live: a ? await liftFile(a.c, true) : '', liveAt: a?.at ?? [], liveK: d.grown, liveRot: d.rot }); } catch { /* 這一張沒換到：手上那張先頂著，下一次再換 */ }
+    const own = liftOwn.current, a = own?.id === d.id ? liftPaint(d.id, 'object', previewScaleRef.current, d.k, d.rot, d.stretch) : null, L = nativeLayerRef.current; if (!L) return;
+    try { await L.lift({ id: d.id, live: a ? await liftFile(a.c, true) : '', liveAt: a?.at ?? [], liveK: d.grown, liveRot: d.rot, ...(d.stretch ? { liveStretch: d.stretch } : null) }); } catch { /* 這一張沒換到：手上那張先頂著，下一次再換 */ }
   };
-  const liftPaint = (id: string, part: 'object' | 'above', scale: number, k = 1, rot?: number) => {
-    const all = objectsRef.current, was = all.find(z => z.id === id), o = was && (k !== 1 || rot !== undefined) ? { ...was, ...pinchResult(was, k, rot ?? (was.rot || 0), z => plainTextBox(z, true)) } : was, eg = imageState && layoutGeometry(layout, imageState.baseW * scale, imageState.baseH * scale, maskScaleValue.current, canvasRatio), page = getLayoutOffsets();
+  /** 擠壓後的樣子。第一次擠壓要記下原本的寬高（紋理、字的密度照原本的） */
+  const stretched = (o: any, s: { cx: number; cy: number; w: number; h: number }) => ({ ...o, x: s.cx - s.w / 2, y: s.cy - s.h / 2, w: s.w, h: s.h,
+    ...(o.type === 'shape' && (!o.textureBaseW || !o.textureBaseH) ? { textureBaseW: o.w, textureBaseH: o.h } : null), ...(o.type === 'text' && !o.sym && (!o.textStretchBaseW || !o.textStretchBaseH) ? { textStretchBaseW: o.w, textStretchBaseH: o.h } : null) });
+  const liftPaint = (id: string, part: 'object' | 'above', scale: number, k = 1, rot?: number, stretch?: LiftRedraw['stretch']) => {
+    const all = objectsRef.current, was = all.find(z => z.id === id), o = was && stretch ? stretched(was, stretch) : was && (k !== 1 || rot !== undefined) ? { ...was, ...pinchResult(was, k, rot ?? (was.rot || 0), z => plainTextBox(z, true)) } : was, eg = imageState && layoutGeometry(layout, imageState.baseW * scale, imageState.baseH * scale, maskScaleValue.current, canvasRatio), page = getLayoutOffsets();
     if (!o || !eg || !page) return null;
     const tW = Math.max(1, eg.cw | 0), tH = Math.max(1, eg.ch | 0), win = part === 'object' ? liftWindow(o, tW / page.cw, liftWide(o)) : { x: 0, y: 0, w: tW, h: tH };
     if (win.w * win.h > 24_000_000) return null;
@@ -4267,11 +4276,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     try { const big = await liftFile(a.c, true); await nativeLayerRef.current?.lift({ id, gen, big, bigAt: a.at }); } catch { /* 沒有清楚版就用原本那張 */ }
   };
   /** 手指按在（或正在拖）選中的物件：請原生接手。原生沒接就照舊由這裡移動 */
-  const liftGrab = () => {
+  const liftGrab = (grip?: Grip) => {
     const l = liftRef.current, L = nativeLayerRef.current; liftOwn.current = null; liftAwait.current = false;
     if (!l || !L || l.id !== selectedObjRef.current || ovSideRef.current !== 'native' || overlayAckRef.current !== paintSeqRef.current || shapeSelUndoRef.current || liftWhyNot(l.id)) { liftNote({ grab: '不接' }); return; }
     const own: { id: string; on: boolean } = { id: l.id, on: false }; liftOwn.current = own;
-    void L.liftGrab(l.id, l.gen).then(ok => { liftTrace(`接手 ${ok}`); if (liftOwn.current !== own) return; if (ok) own.on = true; else liftOwn.current = null; liftNote({ grab: ok ? '接了' : '原生沒接' }); });
+    void L.liftGrab(l.id, l.gen, grip).then(ok => { liftTrace(`接手 ${ok}`); if (liftOwn.current !== own) return; if (ok) own.on = true; else liftOwn.current = null; liftNote({ grab: ok ? '接了' : '原生沒接' }); });
   };
   const liftEnd = (d: LiftEnd) => {
     liftTrace(`原生放手 ${d.mode}、手指還有 ${activePointers.current.size}`);
@@ -4279,7 +4288,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (d.mode !== 'tap') {
       const o = objectsRef.current.find(z => z.id === d.id);
       if (o) {
-        const next = d.mode === 'drag' ? { ...o, x: d.cx - o.w / 2, y: d.cy - o.h / 2 } : { ...o, ...pinchResult(o, d.k, d.rot, z => plainTextBox(z, true)) };
+        const next = d.mode === 'drag' ? { ...o, x: d.cx - o.w / 2, y: d.cy - o.h / 2 } : d.mode === 'side' ? stretched(o, d) : { ...o, ...pinchResult(o, d.k, d.rot, z => plainTextBox(z, true)) };
         if (l?.id === d.id) { l.pose = poseOf(next); liftUntil.current = performance.now() + 700; }
         objectsRef.current = objectsRef.current.map(z => z.id === d.id ? next : z);
         setObjects(prev => prev.map(z => z.id === d.id ? next : z));
@@ -9925,7 +9934,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                     style={{ transform: tx }} onPointerDown={(e) => beginObjStretch(e, o, side, k)}
                     onPointerMove={moveObjStretch} onPointerUp={endObjStretch} onPointerCancel={endObjStretch}>
                     {/* 四邊擠壓的控制點：順著那一邊的細長小長條（跟跨頁拼圖同一個大小） */}
-                    <span data-stretch-bar={side} style={side === 't' || side === 'b' ? { width: stretchBarLong(ink.w * k), height: STRETCH_BAR.thick } : { width: STRETCH_BAR.thick, height: stretchBarLong(ink.h * k) }} className={`rounded-full block bg-white ${o.type === 'image' ? 'shadow-[0_1px_3px_rgba(0,0,0,0.5)]' : ''} ${objStretching ? 'invisible' : ''}`} />
+                    <span data-stretch-bar={side} style={{ opacity: objStretching ? 0 : 1, ...(side === 't' || side === 'b' ? { width: stretchBarLong(ink.w * k), height: STRETCH_BAR.thick } : { width: STRETCH_BAR.thick, height: stretchBarLong(ink.h * k) }) }} className={`rounded-full block bg-white ${o.type === 'image' ? 'shadow-[0_1px_3px_rgba(0,0,0,0.5)]' : ''} ${objStretching ? 'invisible' : ''}`} />
                   </div>
                 ))}
               </div>

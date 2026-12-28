@@ -2407,10 +2407,10 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let l = ABAIObjectLift()
         l.zoom = { [weak self] in self?.view?.camT?.a ?? 1 }
         l.onSnap = { [weak self] in self?.snapTap.impactOccurred(intensity: 0.7); self?.snapTap.prepare() }   // 跟網頁那一下 snap 同一個力道
-        l.onRedraw = { [weak self] k, grown, rot in guard let self = self else { return }; self.notifyListeners("liftRedraw", data: ["id": self.lift.cfg.id, "k": k, "grown": grown, "rot": rot]) }
+        l.onRedraw = { [weak self] k, grown, rot in guard let self = self else { return }; var d: [String: Any] = ["id": self.lift.cfg.id, "k": k, "grown": grown, "rot": rot]; if let s = self.lift.stretch { d["stretch"] = s }; self.notifyListeners("liftRedraw", data: d) }
         l.onEnd = { [weak self] mode, cx, cy, k, rot in
             guard let self = self else { return }
-            self.stat("lift_" + mode); self.notifyListeners("lift", data: ["id": self.lift.cfg.id, "gen": self.view?.overlayGen ?? 0, "mode": mode, "cx": cx, "cy": cy, "k": k, "rot": rot])
+            self.stat("lift_" + mode); self.notifyListeners("lift", data: ["id": self.lift.cfg.id, "gen": self.view?.overlayGen ?? 0, "mode": mode, "cx": cx, "cy": cy, "k": k, "rot": rot, "w": self.lift.cfg.w, "h": self.lift.cfg.h])
         }
         return l
     }()
@@ -2437,8 +2437,8 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         c.mates = (o["mates"] as? [Any])?.map { list($0) } ?? []
         c.snap = call.getBool("snap") ?? true; c.kMin = num("kMin", 0.15); c.kMax = num("kMax", 8); c.redraw = call.getBool("redraw") ?? false
         if let path = call.getString("live") {   // 縮放途中重畫好的那張
-            let at = box("liveAt"), k = num("liveK"), rot = num("liveRot")
-            DispatchQueue.global(qos: .userInteractive).async { let img = Self.picture(path); DispatchQueue.main.async { self.lift.redrawn(img.flatMap { i in at.map { .init(image: i, at: $0) } }, k: k, rot: rot, id: id); call.resolve(["ok": img != nil]) } }
+            let at = box("liveAt"), k = num("liveK"), rot = num("liveRot"), stretch = (o["liveStretch"] as? [String: Any])?.compactMapValues { ($0 as? NSNumber)?.doubleValue }
+            DispatchQueue.global(qos: .userInteractive).async { let img = Self.picture(path); DispatchQueue.main.async { self.lift.redrawn(img.flatMap { i in at.map { .init(image: i, at: $0) } }, k: k, rot: rot, id: id, stretch: stretch); call.resolve(["ok": img != nil]) } }
             return
         }
         DispatchQueue.global(qos: .userInitiated).async {
@@ -2469,11 +2469,11 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     /// 網頁確認：現在按著的手指是在動選中的物件
     @objc func liftGrab(_ call: CAPPluginCall) {
-        let gen = call.getInt("gen") ?? 0, id = call.getString("id") ?? ""
+        let gen = call.getInt("gen") ?? 0, id = call.getString("id") ?? "", grip = ABAIObjectGesture.grip(call.getObject("grip"))
         DispatchQueue.main.async {
             guard let v = self.view, self.lift.cfg.id == id, v.overlayGen == gen, !v.overlayLayer.isHidden, !self.lift.active, self.gesture == nil, self.spring == nil, self.slide == nil else { self.stat("grabNo"); call.resolve(["ok": false]); return }
             let ids = self.touchOrder.filter { self.touchPts[$0] != nil }
-            let ok = self.lift.grab(starts: ids.map { self.touchFrom[$0] ?? self.touchPts[$0]! }, now: ids.map { self.touchPts[$0]! })
+            let ok = self.lift.grab(grip: grip, starts: ids.map { self.touchFrom[$0] ?? self.touchPts[$0]! }, now: ids.map { self.touchPts[$0]! })
             self.stat(ok ? "grab" : "grabLate"); call.resolve(["ok": ok])
         }
     }
