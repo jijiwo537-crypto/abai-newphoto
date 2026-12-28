@@ -4145,14 +4145,16 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (cv) cv.style.opacity = side === 'native' ? '0.001' : '';
     overlayTheme(side === 'native');
     L?.overlayShow(side === 'native', ++ovSideSeqRef.current);
-    { const g = globalThis as any; g.__abaiOvSwaps = (g.__abaiOvSwaps || 0) + 1; }
+    { const g = globalThis as any; liftTrace(`顯示 ${side}`); g.__abaiLiftNow = () => ({ side: ovSideRef.current, seq: paintSeqRef.current, ack: overlayAckRef.current, sent: overlaySentRef.current, gen: liftRef.current?.gen, busy: liftBusy.current, own: liftOwn.current, wait: liftAwait.current, idle: liftIdle(), ptr: activePointers.current.size, not: liftWhyNot(selectedObjRef.current), paint: Math.round(performance.now() - paintAtRef.current), fails: liftFails.current.n }); g.__abaiOvSwaps = (g.__abaiOvSwaps || 0) + 1; }
   };
   /** 整張拼圖正由原生縮放（手指按著，或放手後正在彈回） */
   const nativePinching = () => nativeHiddenRef.current || (!!viewPinchRef.current && nativeOwnsPinch());
   /** 網頁那層又畫了一次（可能有新內容）→ 換回網頁顯示 */
   const overlayPainted = () => {
     if (ovSideRef.current !== 'native' || slideRef.current || liftHush.current) return;
-    if (liftStill()) { overlayAckRef.current = paintSeqRef.current; return; }   // 原生移動好的結果寫回來：手上的三層本來就是這個樣子
+    if (liftOwn.current?.on && liftRef.current) { if (liftStill()) overlayAckRef.current = paintSeqRef.current; else liftTrace('拖動中別的東西更新了'); return; }   // 手指正在原生那邊動：一定不收走，別的東西變了等放手再換
+    if (liftStill()) { overlayAckRef.current = paintSeqRef.current; return; }
+    if (liftRef.current) liftTrace('換回網頁：' + liftLost());   // 原生移動好的結果寫回來：手上的三層本來就是這個樣子
     if (nativePinching() || (activePointers.current.size && !downMovedRef.current && performance.now() - downAtRef.current < 120)) {
       if (!ovSettleTimerRef.current) ovSettleTimerRef.current = window.setTimeout(() => { ovSettleTimerRef.current = 0; if (paintSeqRef.current !== overlayAckRef.current) overlayPainted(); }, 120);
       return;
@@ -4169,6 +4171,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const objAlpha = (o: any) => o?.type === 'image' && !isVideoEl(o.img) && o.img instanceof HTMLImageElement && sourceHasAlpha(o.img);
   const renderSceneRef = useRef<(c: HTMLCanvasElement, s: number) => void>(() => {});
   const liftNote = (o: Record<string, unknown>) => { const g = globalThis as any; g.__abaiLift = { ...(g.__abaiLift || {}), ...o }; };
+  /** 最近發生的事（專業測試看原因用） */
+  const liftTrace = (t: string) => { const g = globalThis as any; g.__abaiLiftTrace = [...(g.__abaiLiftTrace || []).slice(-23), `${Math.round(performance.now()) % 100000} ${t}`]; };
+  /** 跟交給原生時比，是哪裡變了 */
+  const liftLost = () => { const l = liftRef.current; if (!l) return '沒有交出去'; const a = l.key, b = stillLookRef.current(l.id); if (a === b) return '內容一樣、位置不同'; let i = 0; while (i < a.length && a[i] === b[i]) i++; return `「${a.slice(Math.max(0, i - 30), i + 40)}」→「${b.slice(Math.max(0, i - 10), i + 40)}」`; };
   /** 原生手上那三層還是不是現在的樣子（手指正在原生那邊動，或剛寫回結果） */
   const liftStill = () => {
     const l = liftRef.current; if (!l) return false;
@@ -4246,7 +4252,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       if (redraw) { clearTimeout(liftBigTimer.current); liftBigTimer.current = window.setTimeout(() => void liftBig(id, gen), 160); }
     } catch (e: any) { why = String(e?.message ?? e); }
     finally {
-      liftBusy.current = false; if (!ok) { liftNote({ why }); if (why !== 'busy') liftFails.current = { key: key + id, n: liftFails.current.key === key + id ? liftFails.current.n + 1 : 1 }; }
+      liftBusy.current = false; liftTrace(`交給原生 ${ok ? '好' : '沒成 ' + why}；第 ${liftRef.current?.gen ?? 0} 次、現在第 ${paintSeqRef.current} 次`); if (!ok) { liftNote({ why }); if (why !== 'busy') liftFails.current = { key: key + id, n: liftFails.current.key === key + id ? liftFails.current.n + 1 : 1 }; }
       if (selectedObjRef.current && (selectedObjRef.current !== id || paintSeqRef.current !== liftRef.current?.gen)) liftSoon(60);
     }
   };
@@ -4265,9 +4271,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const l = liftRef.current, L = nativeLayerRef.current; liftOwn.current = null; liftAwait.current = false;
     if (!l || !L || l.id !== selectedObjRef.current || ovSideRef.current !== 'native' || overlayAckRef.current !== paintSeqRef.current || shapeSelUndoRef.current || liftWhyNot(l.id)) { liftNote({ grab: '不接' }); return; }
     const own: { id: string; on: boolean } = { id: l.id, on: false }; liftOwn.current = own;
-    void L.liftGrab(l.id, l.gen).then(ok => { if (liftOwn.current !== own) return; if (ok) own.on = true; else liftOwn.current = null; liftNote({ grab: ok ? '接了' : '原生沒接' }); });
+    void L.liftGrab(l.id, l.gen).then(ok => { liftTrace(`接手 ${ok}`); if (liftOwn.current !== own) return; if (ok) own.on = true; else liftOwn.current = null; liftNote({ grab: ok ? '接了' : '原生沒接' }); });
   };
   const liftEnd = (d: LiftEnd) => {
+    liftTrace(`原生放手 ${d.mode}、手指還有 ${activePointers.current.size}`);
     const l = liftRef.current; liftAwait.current = false;
     if (d.mode !== 'tap') {
       const o = objectsRef.current.find(z => z.id === d.id);
