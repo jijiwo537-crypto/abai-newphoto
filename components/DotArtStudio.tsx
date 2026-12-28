@@ -1,6 +1,8 @@
 /* 點陣文字：照片轉成可以複製貼上的點字圖案（演算法見 utils/dotArt）
    版面跟美顏同一套：上面成品（黑底白點、即時更新、可以用手指畫點／擦點），
    預覽下緣懸空放換照片、線稿／陰影、反轉；下面一塊滑桿和一排工具；右上角複製、儲存成圖片。 */
+import { ZoomDriver } from '../utils/zoomDriver';
+import { DotZoomGL } from '../utils/dotZoomGL';
 import { dropImgOnUnmount } from '../utils/imgRelease';
 import { slideBack, revealBack } from '../utils/pageTransition';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -342,6 +344,7 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
     const id = ++openId.current;
     session.current?.dispose();
     session.current = null;
+    zoomDrv.current?.set({ k: 1, tx: 0, ty: 0 });   // 換照片：回到原本大小
     setStatus('loading'); setFrame(null); setModelReady(false); setRendered(false);
     edits.current.clear(); undoStack.current = []; redoStack.current = []; if (setTx.current) { clearTimeout(setTx.current.timer); setTx.current = null; } setHistTick(t => t + 1);
     curves.current.clear(); thrPos.current = null;
@@ -471,6 +474,24 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
     o.style.left = `${-G.pad * cw}px`; o.style.top = `${-G.pad * cw}px`;
     o.style.width = `${o.width * G.cell * cw}px`; o.style.height = `${o.height * G.cell * cw}px`;
   }, []);
+  /* ── 縮放（跟編輯頁同一套手感）：兩指縮放、放大後單指移動、連點兩下放大；畫筆／擦除時單指是畫，只有兩指會動畫面。
+     放大時點由 DotZoomGL 每一格照現在的倍率重新畫，不是把畫好的圖拉大，所以不會糊 ── */
+  const zoomLayer = useRef<HTMLDivElement>(null), sharpCvs = useRef<HTMLCanvasElement>(null), sharp = useRef<DotZoomGL | null>(null), sharpBits = useRef(true);
+  const drawSharp = useCallback(() => {
+    const c = cvs.current, o = sharpCvs.current, st = box.current, b = bitsRef.current, L = layoutRef.current; if (!c || !o || !st) return;
+    const m = zoomDrv.current!.z.cam, on = !!b && !!L && c.width > 0 && !(m.k === 1 && !m.tx && !m.ty);
+    if (on && (!sharp.current || sharp.current.lost)) { sharp.current = DotZoomGL.create(o); sharpBits.current = true; }
+    const ok = on && !!sharp.current;
+    if (ok) {
+      if (sharpBits.current) { sharp.current!.bits(b!.d, b!.W, b!.H); sharpBits.current = false; }
+      const { cw, ch, dpr } = geom.current, r = c.getBoundingClientRect(), q = st.getBoundingClientRect(), k = m.k * dpr;
+      sharp.current!.draw(Math.round(st.clientWidth * dpr), Math.round(st.clientHeight * dpr), (r.left - q.left) * dpr, (r.top - q.top) * dpr, cw * k, ch * k, dotSize(cw) * k, L!.x.pos, L!.y.pos);
+    }
+    o.style.visibility = ok ? 'visible' : 'hidden'; c.style.opacity = ok ? '0' : '1';
+  }, []);
+  const zoomDrv = useRef<ZoomDriver | null>(null);
+  const zoom = zoomDrv.current ??= new ZoomDriver({ max: 6, stage: () => box.current, layer: () => zoomLayer.current, photo: () => cvs.current, commit: () => {}, paint: () => drawSharp() });
+  useEffect(() => () => { zoomDrv.current?.stop(); sharp.current?.dispose(); sharp.current = null; }, []);
   const paint = useCallback((b: Bits | null, L: Layout | null) => {
     const c = cvs.current; if (!c) return;
     if (!b || !L || !boxSize.w || !boxSize.h) { c.width = c.height = 0; return; }
@@ -486,15 +507,15 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
     g.fillStyle = '#fff'; g.beginPath();
     drawDots(g, b, L, cw, ch, 0, 0);
     g.fill();
-    paintGlow();
-  }, [boxSize, paintGlow]);
+    paintGlow(); sharpBits.current = true; drawSharp();
+  }, [boxSize, paintGlow, drawSharp]);
   useLayoutEffect(() => { paint(bits, layout); }, [bits, layout, paint]);
   /* 發光從 0 拉起來時才建那一層（之後拖滑桿只改透明度）；拉回 0 就放掉 */
   useLayoutEffect(() => { paintGlow(); }, [glowOn, paintGlow]);
 
   /* ── 畫筆：只改點陣、只重畫改到的格子（每一下都重排整張字、重畫整張，在手機上會卡到分頁被關掉） ── */
   const drawing = tool === 'draw' || tool === 'erase';
-  const stroke = useRef<{ last: [number, number] | null; changed: Map<number, number>; dirty: Set<number>; raf: number } | null>(null);
+  const stroke = useRef<{ last: [number, number] | null; changed: Map<number, number>; dirty: Set<number>; raf: number; id: number; wait: { x: number; y: number; t: number } | null } | null>(null);
   const flush = () => {
     const s = stroke.current, c = cvs.current, b = bitsRef.current, L = layoutRef.current;
     if (!s || !c || !b || !L) return;
@@ -509,7 +530,7 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
       g.clearRect(cx - h, cy - h, 2 * h, 2 * h);
       if (b.d[i]) g.rect(cx - sz / 2, cy - sz / 2, sz, sz);
     });
-    g.fill(); s.dirty.clear();
+    g.fill(); s.dirty.clear(); sharpBits.current = true; drawSharp();
     glowSoon();
   };
   /* 畫點時光暈不用每一格都重算：點先畫上去，光暈最多每 60ms 跟上一次，放開手指時一定補上最後一次 */
@@ -539,12 +560,19 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
       s.dirty.add(i);
     }
   };
-  const toDot = (ev: React.PointerEvent): [number, number] => {
+  const toDot = (ev: { clientX: number; clientY: number }): [number, number] => {
     const r = cvs.current!.getBoundingClientRect(), gm = geom.current, L = layoutRef.current;
     if (!L) return [NaN, NaN];
-    return [toAxis((ev.clientX - r.left) / gm.cw, L.x.pos), toAxis((ev.clientY - r.top) / gm.ch, L.y.pos)];
+    const k = zoom.z.cam.k;
+    return [toAxis((ev.clientX - r.left) / k / gm.cw, L.x.pos), toAxis((ev.clientY - r.top) / k / gm.ch, L.y.pos)];
   };
   const onMove = (ev: React.PointerEvent) => {
+    const s = stroke.current; if (!s || ev.pointerId !== s.id) return;
+    /* 剛按下先等一下（動了 3 點或 80 毫秒）：可能是兩指縮放的第一根手指，不要先畫一點上去 */
+    if (s.wait) { if (Math.hypot(ev.clientX - s.wait.x, ev.clientY - s.wait.y) < 3 && performance.now() - s.wait.t < 80) return; s.wait = null; }
+    strokeTo(ev);
+  };
+  const strokeTo = (ev: { clientX: number; clientY: number }) => {
     const s = stroke.current; if (!s) return;
     const [x, y] = toDot(ev);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
@@ -556,13 +584,40 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
     if (s.dirty.size && !s.raf) s.raf = requestAnimationFrame(flush);
   };
   const onDown = (ev: React.PointerEvent) => {
-    if (!drawing || !bits || stroke.current) return;
-    ev.currentTarget.setPointerCapture(ev.pointerId);
-    stroke.current = { last: null, changed: new Map(), dirty: new Set(), raf: 0 };
-    onMove(ev);
+    if (!drawing || !bits || stroke.current || pts.current.size > 1 || pinching.current) return;
+    try { ev.currentTarget.setPointerCapture(ev.pointerId); } catch { /* 手指已經離開 */ }
+    stroke.current = { last: null, changed: new Map(), dirty: new Set(), raf: 0, id: ev.pointerId, wait: { x: ev.clientX, y: ev.clientY, t: performance.now() } };
   };
-  const onUp = () => {
-    const s = stroke.current; if (!s) return;
+  /** 第二根手指來了＝要縮放：剛剛那根手指畫到的還原 */
+  const cancelStroke = () => {
+    const s = stroke.current, b = bitsRef.current, m = edits.current.get(editKey); if (!s) return;
+    if (b && m && baseBits) s.changed.forEach((v, i) => { m[i] = v; b.d[i] = v ? (v === 1 ? 1 : 0) : baseBits.d[i]; s.dirty.add(i); });
+    if (s.raf) cancelAnimationFrame(s.raf);
+    if (s.dirty.size) flush();
+    stroke.current = null;
+  };
+  const pts = useRef(new Map<number, { x: number; y: number }>()), pinching = useRef(false), drawingRef = useRef(drawing); drawingRef.current = drawing;
+  const stageDown = (ev: React.PointerEvent) => {
+    if ((ev.target as Element).closest('button,input') || !bits) return;
+    pts.current.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (drawing) { if (pts.current.size < 2) return; cancelStroke(); pinching.current = true; }
+    zoom.fingers([...pts.current.values()]);
+  };
+  useEffect(() => {
+    const mv = (e: PointerEvent) => { if (!pts.current.has(e.pointerId)) return; pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (!drawingRef.current || pinching.current) zoomDrv.current!.move([...pts.current.values()]); };
+    const up = (e: PointerEvent) => {
+      if (!pts.current.delete(e.pointerId)) return;
+      const n = pts.current.size;
+      if (!drawingRef.current) zoomDrv.current!.fingers([...pts.current.values()]);
+      else if (pinching.current && n < 2) zoomDrv.current!.fingers([]);
+      if (!n) pinching.current = false;   // 手指全部離開才能再畫，放開一根不會變成畫一筆
+    };
+    window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+    return () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); };
+  }, []);
+  const onUp = (ev: React.PointerEvent) => {
+    const s = stroke.current; if (!s || ev.pointerId !== s.id) return;
+    if (s.wait) { const w = s.wait; s.wait = null; if (ev.type === 'pointercancel') { stroke.current = null; return; } strokeTo({ clientX: w.x, clientY: w.y }); }
     commitSet();
     if (s.raf) cancelAnimationFrame(s.raf);
     flush(); stroke.current = null;
@@ -739,23 +794,27 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
       <input ref={input} hidden type="file" accept="image/*" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) open(f); }} />
 
       {/* 成品：黑底白點；筆刷／擦除時手指直接在上面畫 */}
-      <div ref={box} className="relative flex-1 min-h-0 flex items-center justify-center overflow-hidden bg-black" style={{ paddingBottom: BOTTOM_ROW - 16 }}>
+      <div ref={box} className="relative flex-1 min-h-0 flex items-center justify-center overflow-hidden bg-black" style={{ paddingBottom: BOTTOM_ROW - 16, touchAction: 'none' }}
+        onPointerDown={stageDown} onWheel={e => zoom.wheel(e.clientX, e.clientY, e.deltaY)}>
         {status === 'error' && <p className="absolute text-[12px] text-white/60">無法處理這張照片</p>}
+        <div ref={zoomLayer} data-zoom-content className="absolute inset-0 flex items-center justify-center" style={{ paddingBottom: BOTTOM_ROW - 16 }}>
         <div className={`relative ${status === 'ready' && rendered && bits ? '' : 'hidden'}`}>
           <canvas ref={glowCvs} data-dot-art-glow aria-hidden className="absolute pointer-events-none"
             style={{ opacity: GLOW_MAX * Math.min(1, glow / 100), display: glowOn ? 'block' : 'none' }} />
           <canvas ref={cvs} data-dot-art-canvas className="relative block"
-            style={{ touchAction: drawing ? 'none' : 'auto' }}
+            style={{ touchAction: 'none' }}
             onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} />
         </div>
+        </div>
+        <canvas ref={sharpCvs} data-dot-art-sharp aria-hidden className={`absolute inset-0 w-full h-full pointer-events-none ${status === 'ready' && rendered && bits ? '' : 'hidden'}`} style={{ visibility: 'hidden' }} />
         {rendered && finalText && <pre data-dot-art-text hidden>{finalText}</pre>}
         {/* 筆刷大小的空心圓：固定在點陣正中間，大小＝實際筆刷（用 DOM 畫，邊緣平滑） */}
         {sizingBrush && isBrush && bits && (() => {
           const bx = box.current?.getBoundingClientRect(), cr = cvs.current?.getBoundingClientRect();
           if (!bx || !cr || !cr.width) return null;
           /* 圈再小也至少 8px（框線 2px，太小時框線會把圈撐大、看起來偏到右下）；用中心點定位，大小怎麼變都在正中間 */
-          const D = Math.max(8, 2 * brushRad(brush) * PITCH * geom.current.cw);
-          const cx = cr.left - bx.left + cr.width / 2, cy = cr.top - bx.top + cr.height / 2;
+          const D = Math.max(8, 2 * brushRad(brush) * PITCH * geom.current.cw * zoom.z.cam.k);
+          const z1 = zoom.z.cam.k === 1, cx = z1 ? cr.left - bx.left + cr.width / 2 : bx.width / 2, cy = z1 ? cr.top - bx.top + cr.height / 2 : bx.height / 2;
           return <div data-dot-brush-ring className="absolute pointer-events-none z-20 rounded-full border-2 border-white"
             style={{ left: cx, top: cy, width: D, height: D, transform: 'translate(-50%, -50%)' }} />;
         })()}

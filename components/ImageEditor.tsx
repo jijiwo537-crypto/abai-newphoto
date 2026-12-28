@@ -15,7 +15,7 @@ import { setSaveContext } from '../utils/nativePhotos';
 import { isNative } from '../utils/native';
 import { autoMasks, isAutoMask, clearMaskCaches } from '../utils/masks';
 import { openGlassMenu } from '../utils/nativeGlass';
-import { waitEntranceStart, setPreThumbBuilder } from '../utils/importHero';
+import { waitEntranceStart, setPreThumbBuilder, importHeroActive, importHeroFlying, settleImportHero } from '../utils/importHero';
 import { nativeEncodeBase, type NativeOut } from '../utils/nativeFinish';
 import { nativeAssetIdOf, nativePathOf, fileSrc, rememberNativePath } from '../utils/nativeBridge';
 import { rawDevelopPreview, rawDevelopFull, rawDevelopPixels, rawDevelopLinear, rawDevelopSize, rawDevelopRender, stampDateOnto, type RawLook, type RawBaseParams } from '../utils/nativeCamera';
@@ -25,7 +25,7 @@ import { ms as motionMs, sec as motionSec } from '../utils/motionTimings';
 import { exposureEv } from '../utils/photoToneMath';
 import { nativeImage, blobToNativeFile, nativeImageSize, nativeDownsample, nativeIoReady, pixelsToNativeFile, removeNativeFilesLater } from '../utils/nativeImage';
 import { useNativeHdrPreview } from '../utils/nativePreview';
-import { useNativeEditPreview, NATIVE_EDIT_CUBE, nativeEditShown } from '../utils/nativeEditPreview';
+import { useNativeEditPreview, NATIVE_EDIT_CUBE, nativeEditShown, nativeEditZooms, nativeEditZoomVeto } from '../utils/nativeEditPreview';
 import { PrimariesPanel, COLOUR_PANEL_H } from './PrimariesPanel';
 import { EditBar, EditBarTab, EDIT_BAR_H } from './EditBar';
 import { BeautyStudio, type StudioResult } from './BeautyStudio';
@@ -71,7 +71,7 @@ import { canvasToUrl, revokeUrls, revokeUrlsLater } from '../utils/blobUrl';
 import { canExportHeic, exportHeic, exportHeicFromUrl } from '../utils/heicExport';
 import { PREMIUM_GLASS, SAVE_MENU_GLASS, SAVE_MENU_BUTTON } from '../utils/premiumGlass';
 import { motion, AnimatePresence } from 'motion/react';
-import { TransformWrapper, TransformComponent, ReactZoomPanPinchRef } from "react-zoom-pan-pinch";
+import { ZoomStage, type ZoomStageApi } from './ZoomStage';
 import { ChevronLeft } from 'lucide-react';
 import ExifReader from 'exifreader';
 import { Icon } from './Icon';
@@ -6680,6 +6680,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       return bakeEditorCubeAsync(nativeCubeParams(p), data?.data ?? null, data?.size ?? 0, curveLutsFnRef.current(p.curves));
     },
     extras: nativeExtras,
+    /* 縮放照片：手指由原生直接接（120 格）。進場的照片還蓋在上面時先由網頁帶（兩張一起動） */
+    zoom: () => zoomRef.current ? { on: !importHeroActive(), cam: zoomRef.current.cam(), max: zoomRef.current.max } : null,
+    onZoom: e => { const z = zoomRef.current; if (!z) return; if (e.phase === 'refuse') z.takeOver(); else if (e.phase === 'end' && !z.busy()) { z.setCam({ k: e.k ?? 1, tx: e.tx ?? 0, ty: e.ty ?? 0 }); if (e.id === undefined) z.takeOver(); } },
     warm: () => warmColourBakers(),
     release: () => releaseColourBakers(),
     bake: () => {
@@ -8680,7 +8683,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
      使用者放大過或推到一邊之後才進來的話，畫面對不上、也不好下筆。
      resetTransform 自己會判斷「本來就在原位就不動」，所以沒縮放過的人
      不會看到任何動畫。 */
-  const zoomRef = useRef<ReactZoomPanPinchRef | null>(null);
+  const zoomRef = useRef<ZoomStageApi | null>(null);
   /** 遮色片頁：取消選中（而且不是在選新種類）時預覽可以縮放；一選回某個遮色片就推回原位 */
   const maskZoomable = activeCategory === 'mask' && maskDeselected && !maskPicking;
   useEffect(() => {
@@ -9375,7 +9378,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const z = zoomRef.current, w = z?.instance.wrapperComponent;
     if (!z || !w) return;
     const r = w.getBoundingClientRect();
-    const k = Math.max(0.5, Math.min(5, v.k));
+    const k = Math.max(1, Math.min(5, v.k));
     z.setTransform(v.bx - (1 - k) * r.left, v.by - (1 - k) * r.top, k, 0);
   }, [activeCategory]);
   const studioNoop = useCallback(() => {}, []);
@@ -10150,25 +10153,22 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         onPointerUpCapture={onBoxPointerUp}
         onPointerCancelCapture={onBoxPointerUp}
       >
-        <TransformWrapper
+        <ZoomStage
           ref={zoomRef}
-          initialScale={1}
-          minScale={0.5} 
-          maxScale={5} 
-          doubleClick={{ disabled: true }}
-          wheel={{ step: 0.3 }}
-          pinch={{ step: 240 }}
-          panning={{ velocityDisabled: false }}
-          alignmentAnimation={{ sizeX: 0, sizeY: 0 }}
+          max={5}
+          photo={() => previewFitRef.current}
           /* 遮色片：沒有選中任何一個、也不是在新增的時候，預覽照常可以縮放 */
           disabled={activeCategory === 'mask' && !maskZoomable}
-          onTransformed={(_r, st) => {
+          native={() => nativeEditZooms() && !importHeroActive()}
+          onVeto={nativeEditZoomVeto}
+          onStart={settleImportHero}
+          hold={importHeroFlying}
+          onChange={st => {
             window.clearTimeout(editGestureTimer.current);
             const v = `${st.scale.toFixed(3)},${Math.round(st.positionX)},${Math.round(st.positionY)}`;
             editGestureTimer.current = window.setTimeout(() => { if (!nativeEditShown()) setEditView(v); }, 220);
           }}
         >
-          <TransformComponent wrapperClass="!w-full !h-full absolute inset-0" contentClass="!w-full !h-full flex items-center justify-center p-4">
             <div className="relative shadow-2xl w-full h-full flex items-center justify-center">
               {/* 尺寸外層，讓畫布和互動疊層一起縮放、移動 */}
               <div
@@ -10521,8 +10521,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
               )}
               </div>
             </div>
-          </TransformComponent>
-        </TransformWrapper>
+        </ZoomStage>
 
         {/* 遮色片清單（右上角，跟 Lightroom 一樣一個遮色片一格）：＋新增、點一格切換，
             下面是選中那一個的動作：顯示範圍、反轉、刪除。全部只有圖示。

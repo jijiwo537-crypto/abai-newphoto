@@ -109,7 +109,7 @@ function findTarget(): HTMLElement | null {
   document.querySelectorAll<HTMLElement>('img, canvas').forEach(el => {
     if (ghost?.contains(el) || el.closest('[data-abai-gallery]')) return;
     if (el instanceof HTMLImageElement && (!el.complete || !el.naturalWidth)) return;
-    const r = contentRect(el);
+    const seen = contentRect(el), r = unzoomed(el, seen);
     if (r.width < 40 || r.height < 40) return;
     const area = r.width * r.height;
     /* 夠大：跟預期的照片框差不多大（極寬的全景、極長的照片面積本來就小，不能用整個螢幕的比例來判斷） */
@@ -118,8 +118,9 @@ function findTarget(): HTMLElement | null {
     if (Math.abs(r.width / r.height - ar) / ar > 0.05) return;
     const st = getComputedStyle(el);
     if (st.visibility === 'hidden' || st.display === 'none') return;
-    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-    if (!hit || !(hit === el || el.contains(hit) || (el.parentElement && el.parentElement.contains(hit)))) return;
+    const mx = seen.left + seen.width / 2, my = seen.top + seen.height / 2;
+    const hit = document.elementFromPoint(mx, my);
+    if (mx > 0 && my > 0 && mx < W && my < H && (!hit || !(hit === el || el.contains(hit) || (el.parentElement && el.parentElement.contains(hit))))) return;
     if (area > bestArea) { bestArea = area; best = el; }
   });
   return best;
@@ -210,17 +211,26 @@ let landed = true, afterLand: Job[] = [];
  * 替身的位置換算成預覽框裡的座標，畫面上一個像素都不動；之後交接照舊（照片本人載好 → 替身淡掉）。
  * 找不到預覽框（其他工具）就維持原本的做法 */
 let docked = false;
+/** 這一層現在被放大幾倍 */
+const zoomOf = (box: HTMLElement) => box.offsetWidth > 0 ? box.getBoundingClientRect().width / box.offsetWidth : 1;
+/** 換回沒有縮放時的位置：使用者一進來就縮放，照片一直在動，要看的是它在那一層裡有沒有動 */
+function unzoomed(el: HTMLElement, r: DOMRect): DOMRect {
+  const box = el.closest<HTMLElement>('[data-zoom-content]'); if (!box) return r;
+  const v = zoomOf(box); if (Math.abs(v - 1) < 1e-4) { const b = box.getBoundingClientRect(), w = box.parentElement!.getBoundingClientRect(); return new DOMRect(r.left - b.left + w.left, r.top - b.top + w.top, r.width, r.height); }
+  const b = box.getBoundingClientRect(), w = box.parentElement!.getBoundingClientRect();
+  return new DOMRect(w.left + (r.left - b.left) / v, w.top + (r.top - b.top) / v, r.width / v, r.height / v);
+}
 function dockGhost(g: HTMLDivElement): boolean {
   try {
-    const box = toolRoot()?.querySelector<HTMLElement>('[data-editor-preview-box]');
-    const anchor = box?.firstElementChild as HTMLElement | null;
-    if (!box || !anchor || !end || getComputedStyle(box).position === 'static') return false;
+    /* 12/28：放進「會被縮放的那一層」（以前放在它外面）：使用者一進來就縮放時，替身留在原地、底下的照片在動 → 看到兩張照片 */
+    const root = toolRoot(), box = root?.querySelector<HTMLElement>('[data-editor-preview-box] [data-zoom-content]') ?? root?.querySelector<HTMLElement>('[data-zoom-content]');
+    if (!box || !end) return false;
     if (g.getAnimations().some(a => a.playState === 'running')) return false;   // 還在飛
-    const br = box.getBoundingClientRect();
-    const x = end.x - br.left - box.clientLeft + box.scrollLeft, y = end.y - br.top - box.clientTop + box.scrollTop;
+    const v = zoomOf(box), br = box.getBoundingClientRect();
+    const x = (end.x - br.left) / v, y = (end.y - br.top) / v;
     g.getAnimations().forEach(a => a.cancel());   // 飛行停在終點（transform 已經是原樣），拿掉不會動
     Object.assign(g.style, { position: 'absolute', zIndex: 'auto', left: `${x}px`, top: `${y}px`, transform: 'none', willChange: '' } as CSSStyleDeclaration);
-    anchor.after(g);
+    box.append(g);
     return true;
   } catch { return false; }
 }
@@ -571,10 +581,12 @@ function watch(my: number) {
          不再為了找它把藏起來的照片暫時切回不透明（透明的元素一樣點得到、量得到），省掉每格的重畫 */
       let el: HTMLElement | null = null;
       try { el = findTarget(); } catch { el = null; }
+      /* 找到過就認定是它：原生接手畫照片時會把網頁那張藏起來，以前就再也「找不到」，替身要等 11 秒才收 */
+      if (!el && target?.isConnected) el = target;
       if (el) {
         if (el !== target) { target = el; stableSince = 0; }
         hide(el);
-        const r = contentRect(el);
+        const r = unzoomed(el, contentRect(el));
         const n = { x: r.left, y: r.top, w: r.width, h: r.height };
         if (tr && Math.abs(n.x - tr.x) < 0.5 && Math.abs(n.y - tr.y) < 0.5 && Math.abs(n.w - tr.w) < 0.5 && Math.abs(n.h - tr.h) < 0.5) { if (!stableSince) stableSince = now; }
         else stableSince = 0;
@@ -641,6 +653,10 @@ export function cancelImportHero() {
 }
 
 export const importHeroActive = () => !!ghost;
+/** 照片還在飛（還沒停進編輯器裡）：這段時間不能縮放 */
+export const importHeroFlying = () => !!ghost && !docked;
+/** 使用者開始縮放了：照片本人只要已經在畫面上，馬上交接，不用等它停住 */
+export function settleImportHero() { if (ghost && docked && hiddenEl?.isConnected) { unhide(); revealEnter(); finish(ghost, 90); } }
 
 /* ── 開機預熱：進場動畫的第一次不卡 ──
  * 第一次播這種「很多塊一起淡入、位移、毛玻璃材質淡入」的動畫時，系統要先建立對應的 GPU 圖層與繪製程式，

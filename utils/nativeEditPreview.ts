@@ -18,8 +18,13 @@ import { punchThrough } from './nativePreview';
 interface Api {
   show(o: Record<string, unknown>): Promise<{ needLocal?: boolean; needCube?: boolean; side?: number } | void>;
   hide(): Promise<void>;
+  zoomOff(): Promise<{ moved: boolean; k: number; tx: number; ty: number }>;
+  zoomVeto(): Promise<void>;
   addListener(ev: 'drawn', cb: (d: { seq: number }) => void): Promise<{ remove(): void }>;
+  addListener(ev: 'zoom', cb: (d: NativeZoomEvent) => void): Promise<{ remove(): void }>;
 }
+/** 原生自己接手指縮放照片：begin＝開始動了、end＝停好了（最後的位置）、refuse＝這次接不了，網頁接手 */
+export type NativeZoomEvent = { phase: 'begin' | 'end' | 'refuse'; id?: number; k?: number; tx?: number; ty?: number };
 
 export const NATIVE_EDIT_CUBE = 33;
 /** 12/22：網頁畫布真正上屏的位置（點）。getBoundingClientRect 給的是版面上的小數位置，WebKit 畫的時候會先對齊（在還沒放大的版面裡），再套放大的矩陣：
@@ -42,7 +47,7 @@ export function nativeEditEnabled(): boolean {
   return nativeOnFlag('abaiNativeEdit');
 }
 
-const diag = { seq: 0, drawn: -1, shown: false, bakes: 0, bakeMs: 0, errors: 0, lastError: '', live: 0, liveBakes: 0, liveBakeMax: 0, asyncBakes: 0, geomSends: 0, lastRect: '', cubeSends: 0, lightSends: 0, needCube: 0, maxSide: 0, nativeSide: 0,
+const diag = { zoomOK: false, zoomEnds: 0, seq: 0, drawn: -1, shown: false, bakes: 0, bakeMs: 0, errors: 0, lastError: '', live: 0, liveBakes: 0, liveBakeMax: 0, asyncBakes: 0, geomSends: 0, lastRect: '', cubeSends: 0, lightSends: 0, needCube: 0, maxSide: 0, nativeSide: 0,
   /* 12/21 第九輪：縮放中每格花在哪（專業測試讀完自己歸零）：網頁送出前準備、送到原生回來、原生每格準備、原生拿畫布等、原生跳過 */
   prepMax: 0, rtMax: 0, nDrawMax: 0, nWaitMax: 0, nSkips: 0, nDraws: 0, cacheBuilds: 0, cacheHits: 0, cacheMB: 0 };
 (globalThis as any).__abaiEditNativeState = diag;
@@ -56,6 +61,10 @@ function cubeBase64(tex: Uint8Array): string {
 
 /** 12/21 第七輪：原生預覽現在在不在畫面上（在的話它每格自己跟位置，縮放停下來不用叫整個編輯器重畫） */
 export const nativeEditShown = () => diag.shown;
+/** 這一刻手指由原生直接接（照片是原生在畫，而且原生說它準備好了） */
+export const nativeEditZooms = () => diag.shown && diag.zoomOK;
+/** 手指按在預覽區的按鈕上：請原生這次別把它當成移動照片 */
+export const nativeEditZoomVeto = () => { if (nativeEditZooms()) void nativePlugin<Api>('NativePreview').then(a => a?.zoomVeto()).catch(() => {}); };
 /* 12/26：拖滑桿時照片一秒只更新 15 次（手指是 60）。以前一版顏色要整趟走完（背景烤 18ms → 送 → 原生畫 → 上屏後再等兩格才通知）才開始烤下一版，一趟約 65ms。
    改成接力：最多三顆同時在烤（背景執行緒就是三條）、最多六版在路上；第六十一輪兩顆、四版時手機量到 27～36 次（拖 39 步），難算的高光、黑色、自然飽和度最少；原生自己最多畫兩張、多的只畫最新的，所以不會塞車。烤好的順序顛倒時，舊的直接丟掉 */
 const LIVE_BAKES = 3, LIVE_FLY = 6;
@@ -95,10 +104,13 @@ export function useNativeEditPreview(o: {
       原圖寬高、構圖後寬高、原圖每像素大約被放大幾倍（scale）。有它就不看 orient、srcCrop */
   affine?: () => { m: number[]; srcW: number; srcH: number; outW: number; outH: number; scale: number } | null;
   /** 12/21 第六輪：空間類的兩項也交給原生（跟原生存檔同一支）：銳化強度、局部陰影亮部（底圖＋增益表；key 換了才重傳約 200KB 的底圖） */
+  /** 縮放照片由原生直接接手指（12/28）：on＝現在可以接；cam＝舞台中央為原點的倍率與位移 */
+  zoom?: () => { on: boolean; cam: { k: number; tx: number; ty: number }; max: number } | null;
+  onZoom?: (e: NativeZoomEvent) => void;
   extras?: () => { sharpen: number; local: { key: string; base: { data: Float32Array; w: number; h: number }; gain: Float32Array } | null } | null;
 }) {
   const st = useRef<{ restore: (() => void) | null; api: Api | null; listener: { remove(): void } | null; want: number; timer: number; cubeSig: string; cube64: string;
-    shownView: string | undefined; shownGeom: string; shownPath: string; localSent: string; inflight: number; inflightAt: number; pending: boolean; raf: number; watch: number; lastP: unknown; baking: number; bakeNo: number; bakeDone: number; askSig: string; warmed: boolean; cubeId: number; cubeSentId: number; radEl: HTMLElement | null; radCss: number }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '', shownView: undefined, shownGeom: '', shownPath: '', localSent: '', inflight: -1, inflightAt: 0, pending: false, raf: 0, watch: 0, lastP: undefined, baking: 0, bakeNo: 0, bakeDone: 0, askSig: '', warmed: false, cubeId: 0, cubeSentId: -1, radEl: null, radCss: 0 });
+    shownView: string | undefined; shownGeom: string; shownPath: string; localSent: string; inflight: number; inflightAt: number; pending: boolean; raf: number; watch: number; lastP: unknown; baking: number; bakeNo: number; bakeDone: number; askSig: string; warmed: boolean; cubeId: number; cubeSentId: number; radEl: HTMLElement | null; radCss: number; zoomAck: number; zoomSent: boolean; zoomL: { remove(): void } | null }>({ restore: null, api: null, listener: null, want: -1, timer: 0, cubeSig: '', cube64: '', shownView: undefined, shownGeom: '', shownPath: '', localSent: '', inflight: -1, inflightAt: 0, pending: false, raf: 0, watch: 0, lastP: undefined, baking: 0, bakeNo: 0, bakeDone: 0, askSig: '', warmed: false, cubeId: 0, cubeSentId: -1, radEl: null, radCss: 0, zoomAck: 0, zoomSent: false, zoomL: null });
   const oRef = useRef(o); oRef.current = o;
   /* 測試切換開關時要重新判斷（開關存在 localStorage，改了不會自己重畫） */
   const [, setTick] = useState(0);
@@ -106,7 +118,9 @@ export function useNativeEditPreview(o: {
   const on = isNative() && nativeEditEnabled() && o.eligible && !!o.path;
 
   /* 不再符合（空間類效果、放大手勢、離開）：同步把網頁畫布放回來，原生那張留著不用管 */
-  const unpunch = () => { const s = st.current; s.want = -1; s.pending = false; if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; } if (s.watch) { cancelAnimationFrame(s.watch); s.watch = 0; } if (s.restore) { s.restore(); s.restore = null; diag.shown = false; } };
+  const unpunch = () => { const s = st.current; s.want = -1; s.pending = false; if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; } if (s.watch) { cancelAnimationFrame(s.watch); s.watch = 0; } if (s.restore) { s.restore(); s.restore = null; diag.shown = false; }
+    s.zoomSent = false;
+    if (diag.zoomOK) { diag.zoomOK = false; void s.api?.zoomOff().then(c => { if (c.moved) oRef.current.onZoom?.({ phase: 'end', k: c.k, tx: c.tx, ty: c.ty }); }).catch(() => {}); } };
   /** 現在的顏色簽章：拖動中看 ref（live），不然看 React 狀態 */
   const curSig = () => { const o = oRef.current; return o.live ? o.live.sig() : o.sig; };
   /** 放大矩陣掛在哪個祖先身上、畫布對齊到幾點：同一個畫布不會變，記下來（每格都問一次每個祖先的樣式太貴） */
@@ -160,7 +174,7 @@ export function useNativeEditPreview(o: {
       /* 12/21 第五輪：縮放、平移中照片位置變了：原生同一格換位置（以前一開始縮放就換回網頁畫、停手再換原生） */
       /* 12/21 第七輪：位置變了就這一格直接送（c0b5e986 實機：以前排到下一格才送，送的那格又把位置記成已送，
          變成隔一格才跟一次 —— 位置變了 19 格只跟了 10 次） */
-      if (geomKey() !== s.shownGeom) { if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; } liveNow(); }
+      if (geomKey() !== s.shownGeom || !!oRef.current.zoom?.()?.on !== s.zoomSent) { s.shownGeom = ''; if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; } liveNow(); }
       s.watch = requestAnimationFrame(tick);
     };
     s.watch = requestAnimationFrame(tick);
@@ -185,6 +199,10 @@ export function useNativeEditPreview(o: {
       watchLive();
       /* 第一版在路上時又拖了：接著送最新的 */
       if (curSig() !== s.cubeSig) requestLive();
+    });
+    if (!s.zoomL && oRef.current.zoom) s.zoomL = await api.addListener('zoom', d => {
+      oRef.current.onZoom?.(d);
+      if (d.phase === 'end') { diag.zoomEnds++; s.zoomAck = d.id ?? 0; s.shownGeom = ''; liveNow(); }   // 照最後的位置送回正式那一版，上屏後原生才收起縮放用的畫面
     });
     let sig = curSig();
     if (live && s.cubeSig === sig && s.shownGeom === geomKey() && s.inflight > 0) return;   // 顏色、位置都沒變：不用再送
@@ -244,13 +262,18 @@ export function useNativeEditPreview(o: {
     const withCube = s.cubeSentId !== s.cubeId; s.cubeSentId = s.cubeId;
     if (withCube) diag.cubeSends++; else diag.lightSends++;
     const tShow = performance.now(); if (!withCube) diag.prepMax = Math.max(diag.prepMax, tShow - tSend);
-    const res = await api.show({ ...localArgs, sharpen: ex?.sharpen ?? 0, crop: sc ? [sc.crop.x, sc.crop.y, sc.crop.w, sc.crop.h] : [], path: o.path, x: l, y: t, w: rr - l, h: b - t, ...(withCube ? { cube: s.cube64, cubeSize: NATIVE_EDIT_CUBE } : {}), cubeId: s.cubeId, photo: [r.left, r.top, r.width, r.height], amount: 1, hdr: false, seq, orient: o.orient?.() ?? 0, affine: af ? [...af.m, af.srcW, af.srcH, af.outW, af.outH] : [], ...(maxSide > 0 ? { maxSide } : {}), ...(sub ? { sub } : { noSub: true }),
+    /* 照片 1 倍時在哪：現在的位置退回去（退回去的算法跟套上去的一樣，不會差半個像素） */
+    const zm = o.zoom?.() ?? null, zcx = c.left + c.width / 2, zcy = c.top + c.height / 2, zk = zm?.cam.k ?? 1;
+    const zoom = zm ? [zm.on ? 1 : 0, c.left, c.top, c.width, c.height, zk, zm.cam.tx, zm.cam.ty, zm.max, zcx + (r.left - zcx - zm.cam.tx) / zk, zcy + (r.top - zcy - zm.cam.ty) / zk, r.width / zk, r.height / zk, rad / zk, s.zoomAck] : null;
+    s.zoomSent = !!zm?.on;
+    const res = await api.show({ ...(zoom ? { zoom } : {}), ...localArgs, sharpen: ex?.sharpen ?? 0, crop: sc ? [sc.crop.x, sc.crop.y, sc.crop.w, sc.crop.h] : [], path: o.path, x: l, y: t, w: rr - l, h: b - t, ...(withCube ? { cube: s.cube64, cubeSize: NATIVE_EDIT_CUBE } : {}), cubeId: s.cubeId, photo: [r.left, r.top, r.width, r.height], amount: 1, hdr: false, seq, orient: o.orient?.() ?? 0, affine: af ? [...af.m, af.srcW, af.srcH, af.outW, af.outH] : [], ...(maxSide > 0 ? { maxSide } : {}), ...(sub ? { sub } : { noSub: true }),
       ...(bd && bd.rect.width > 0 && bd.rect.height > 0 ? { bg: [bd.rect.left, bd.rect.top, bd.rect.width, bd.rect.height], bgRGB: bd.rgb } : {}), ...(corners ? { corner: rad, corners } : {}) });
     /* 原生手上沒有這份底圖（什麼都沒改）：連底圖馬上再送一次 */
     if (res && (res as { needCube?: boolean }).needCube) { diag.needCube++; if (!withCube) { s.cubeSentId = -1; s.shownGeom = ''; return send(live); } return; }
     if (res && (res as { needLocal?: boolean }).needLocal) { if (withCube) s.cubeSentId = -1;   // 這次什麼都沒套用（色表也沒有）
       if (!('localBase' in localArgs)) { s.localSent = ''; s.shownGeom = ''; return send(live); } return; }   // 已經帶了底圖還說缺（底圖不合格）：不再重送，網頁照畫
     s.localSent = L ? L.key : s.localSent;
+    if (s.want === seq || s.restore) diag.zoomOK = !!zm?.on && !!(res && (res as { zoomOK?: boolean }).zoomOK);
     diag.rtMax = Math.max(diag.rtMax, performance.now() - tShow);
     { const r = res as { drawMs?: number; waitMs?: number; skips?: number; draws?: number; cacheBuilds?: number; cacheHits?: number; cacheMB?: number } | void;
       if (r) { diag.nDrawMax = Math.max(diag.nDrawMax, r.drawMs ?? 0); diag.nWaitMax = Math.max(diag.nWaitMax, r.waitMs ?? 0); diag.nSkips += r.skips ?? 0; diag.nDraws += r.draws ?? 0;
@@ -277,7 +300,7 @@ export function useNativeEditPreview(o: {
   /* 離開編輯器：收掉原生那層 */
   useEffect(() => () => {
     const s = st.current; unpunch(); window.clearTimeout(s.timer);
-    s.listener?.remove(); s.listener = null;
+    s.listener?.remove(); s.listener = null; s.zoomL?.remove(); s.zoomL = null; diag.zoomOK = false;
     if (s.warmed) { s.warmed = false; try { oRef.current.release?.(); } catch { /* 已經收掉 */ } }   // 背景烤色表的執行緒閒著也佔記憶體
     if (s.api) void s.api.hide().catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps

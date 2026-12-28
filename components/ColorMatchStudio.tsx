@@ -1,3 +1,4 @@
+import { ZoomDriver } from '../utils/zoomDriver';
 import { slideBack, revealBack } from '../utils/pageTransition';
 import { dropImgOnUnmount } from '../utils/imgRelease';
 import { canvasToUrl, revokeUrl, revokeUrlsLater } from '../utils/blobUrl';
@@ -417,26 +418,20 @@ export const ColorMatchStudio: React.FC<Props> = ({
   const zoomRef = useRef<HTMLDivElement>(null);
   const [viewT, setViewT] = useState({ k: 1, tx: 0, ty: 0 });
   const viewTRef = useRef(viewT);
-  viewTRef.current = viewT;
+  /* 縮放手感跟編輯頁同一套：最小就是剛好放滿、縮過頭有阻力會彈回，放大後單指拖曳有慣性 */
+  const zoomDrv = useRef<ZoomDriver | null>(null);
+  const zoom = zoomDrv.current ??= new ZoomDriver({ max: 8, stage: () => stageRef.current, layer: () => zoomRef.current, photo: () => { const b = sg.boxRef.current; return b && b.getClientRects().length ? b : stageRef.current?.querySelector('[data-color-match-zoom] canvas:not(.hidden)') ?? null; }, commit: c => { viewTRef.current = c; setViewT(v => v.k === c.k && v.tx === c.tx && v.ty === c.ty ? v : c); } });
+  useEffect(() => () => zoomDrv.current?.stop(), []);
   const ptsRef = useRef(new Map<number, { x: number; y: number }>());
-  const pinchRef = useRef<{ d0: number; k0: number; cx: number; cy: number } | null>(null);
-  const panRef = useRef<{ x: number; y: number; tx: number; ty: number } | null>(null);
 
   const stageBox = () => {
     const r = stageRef.current?.getBoundingClientRect();
     if (!r) return { x: 0, y: 0, w: 1, h: 1 };
     return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
   };
-  const applyView = useCallback((k: number, tx: number, ty: number) => {
-    const c = stageBox();
-    const kk = Math.max(0.5, Math.min(8, k));
-    // 限制平移範圍，免得把圖拖出畫面找不回來
-    const mx = Math.max(0, (kk - 1) * c.w * 0.5);
-    const my = Math.max(0, (kk - 1) * c.h * 0.5);
-    setViewT({ k: kk, tx: Math.max(-mx, Math.min(mx, tx)), ty: Math.max(-my, Math.min(my, ty)) });
-  }, []);
+  const applyView = useCallback((k: number, tx: number, ty: number) => zoomDrv.current!.set({ k, tx, ty }), []);
   // 只在更換來源時重設。嵌入時由編輯器交接構圖，不能蓋掉剛套用的縮放。
-  useEffect(() => { if (!embedded) setViewT({ k: 1, tx: 0, ty: 0 }); }, [imageSrc]);
+  useEffect(() => { if (!embedded) zoomDrv.current!.set({ k: 1, tx: 0, ty: 0 }); }, [imageSrc]);
 
   const onStageDown = (e: React.PointerEvent) => {
     // 前後對比那顆按鈕自己有事情要做，不要被當成縮放
@@ -444,42 +439,15 @@ export const ColorMatchStudio: React.FC<Props> = ({
     ptsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     // 抓不到指標就算了，別讓它把後面設定縮放狀態的程式碼一起中斷掉
     try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch { /* 沒抓到也無所謂 */ }
-    const pts = [...ptsRef.current.values()];
-    if (pts.length >= 2) {
-      panRef.current = null;
-      const c = stageBox(), v = viewTRef.current;
-      const mx = (pts[0].x + pts[1].x) / 2 - c.x;
-      const my = (pts[0].y + pts[1].y) / 2 - c.y;
-      pinchRef.current = {
-        d0: Math.max(1, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y)),
-        k0: v.k, cx: (mx - v.tx) / v.k, cy: (my - v.ty) / v.k,
-      };
-    } else if (viewTRef.current.k > 1) {
-      const v = viewTRef.current;
-      panRef.current = { x: e.clientX, y: e.clientY, tx: v.tx, ty: v.ty };
-    }
+    zoom.fingers([...ptsRef.current.values()]);
   };
   const onStageMove = (e: React.PointerEvent) => {
     if (!ptsRef.current.has(e.pointerId)) return;
     ptsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const pts = [...ptsRef.current.values()];
-    const pin = pinchRef.current;
-    if (pin && pts.length >= 2) {
-      const c = stageBox();
-      const dist = Math.max(1, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y));
-      const k = Math.max(0.5, Math.min(8, pin.k0 * (dist / pin.d0)));
-      const mx = (pts[0].x + pts[1].x) / 2 - c.x;
-      const my = (pts[0].y + pts[1].y) / 2 - c.y;
-      applyView(k, mx - pin.cx * k, my - pin.cy * k);
-      return;
-    }
-    const pan = panRef.current;
-    if (pan) applyView(viewTRef.current.k, pan.tx + (e.clientX - pan.x), pan.ty + (e.clientY - pan.y));
+    zoom.move([...ptsRef.current.values()]);
   };
   const onStageUp = (e: React.PointerEvent) => {
-    ptsRef.current.delete(e.pointerId);
-    if (ptsRef.current.size < 2) pinchRef.current = null;
-    if (ptsRef.current.size === 0) panRef.current = null;
+    if (ptsRef.current.delete(e.pointerId)) zoom.fingers([...ptsRef.current.values()]);
   };
 
   useEffect(() => {
@@ -875,13 +843,11 @@ export const ColorMatchStudio: React.FC<Props> = ({
   const onPaintedRef = useRef(onPainted); onPaintedRef.current = onPainted;
   const finishEmbedded = () => { if (embedded) embedded.onDone(takeResult()); };
   /* 跟編輯器共用預覽縮放：切過來的那一下直接跳到同一個大小（不補間，不然會看到它滑過去） */
-  const [viewJump, setViewJump] = useState(false);
   if (embedded?.viewApi) embedded.viewApi.current.match = {
-    get: () => { const v = viewTRef.current; const c = stageBox(); return centerViewToShared(v.k, v.tx, v.ty, c); },
+    get: () => { const v = zoom.z.legal(zoom.z.cam); const c = stageBox(); return centerViewToShared(v.k, v.tx, v.ty, c); },
     set: (sv) => {
       const c = stageBox(); const v = sharedToCenterView(sv, c);
-      setViewJump(true); applyView(v.k, v.tx, v.ty);
-      requestAnimationFrame(() => requestAnimationFrame(() => setViewJump(false)));
+      applyView(v.k, v.tx, v.ty);
     },
   };
 
@@ -1148,23 +1114,17 @@ export const ColorMatchStudio: React.FC<Props> = ({
         onPointerMove={onStageMove}
         onPointerUp={onStageUp}
         onPointerCancel={onStageUp}
-        onWheel={(e) => {
-          // 桌機沒有兩指，用滾輪當縮放
-          const c = stageBox(), v = viewTRef.current;
-          const k = Math.max(0.5, Math.min(8, v.k * (e.deltaY < 0 ? 1.12 : 1 / 1.12)));
-          const ax = e.clientX - c.x, ay = e.clientY - c.y;
-          applyView(k, ax - ((ax - v.tx) / v.k) * k, ay - ((ay - v.ty) / v.k) * k);
-        }}
+        onWheel={(e) => zoom.wheel(e.clientX, e.clientY, e.deltaY)}
       >
         {/* 縮放層。內距與置中原封不動搬進來，1 倍時的版面不變 */}
         <div
           ref={zoomRef}
           data-color-match-zoom
+          data-zoom-content
           className={`absolute inset-0 flex items-center justify-center ${fitPad ? 'studio-fit' : 'p-4'}`}
           style={{
             ...fitPad,
             transform: `translate(${viewT.tx}px, ${viewT.ty}px) scale(${viewT.k})`,
-            transition: pinchRef.current || panRef.current || viewJump ? 'none' : 'transform 90ms linear',
           }}
         >
           {/* 有構圖：外框只露出構圖後的範圍，裡面那層套構圖矩陣（見 studioGeo）；沒有構圖時兩層都是 display:contents */}

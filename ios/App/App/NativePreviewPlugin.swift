@@ -80,6 +80,23 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
     private var colorTexExtent = CGRect.zero
     private var statCacheBuilds = 0, statCacheHits = 0
     private var memObserver: NSObjectProtocol?
+    /// 縮放時直接從「調好色的整張照片」取樣（見 ABAIZoomView）。同一條指令佇列：還沒畫完也照順序，不會讀到半張
+    var zoomQueue: MTLCommandQueue { commandQueue }
+    var zoomable: Bool { guard let e = source?.extent, !loading, !fill else { return false }; return e.width * e.height <= 6_000_000 }
+    func zoomTexture() -> MTLTexture? {
+        guard zoomable else { return nil }
+        for _ in 0..<2 where colorTexRev != colorRev || colorTex == nil { draw() }
+        return colorTexRev == colorRev ? colorTex : nil
+    }
+    /// 停下來就先把那張備好，手指一放上來馬上能用
+    private var warmNo = 0
+    func warmZoom() {
+        warmNo += 1; let n = warmNo
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            guard let self = self, self.warmNo == n, self.zoomable, self.colorTexRev != self.colorRev || self.colorTex == nil else { return }
+            self.setNeedsDisplay()
+        }
+    }
     deinit { if let o = memObserver { NotificationCenter.default.removeObserver(o) } }
 
     /// 把最後一格存成 JPEG（長邊 maxSide），回傳檔案位置。
@@ -336,6 +353,10 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "show", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "update", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "hide", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "zoomOff", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "zoomVeto", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "zoomTouch", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "zoomStat", returnType: CAPPluginReturnPromise),
     ]
 
     private var view: ABAIMetalView?
@@ -357,7 +378,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
             if self.view == nil {
                 guard let v = ABAIMetalView.make(frame: .zero) else { call.reject("這台裝置沒有 Metal"); return }
                 parent.insertSubview(v, belowSubview: web)
-                v.onDrawn = { [weak self] s in self?.notifyListeners("drawn", data: ["seq": s]) }
+                v.onDrawn = { [weak self] s in self?.zoomBaseDrawn(s); self?.notifyListeners("drawn", data: ["seq": s]) }
                 self.view = v
             }
             /* 局部陰影亮部要的底圖這邊沒有（網頁以為傳過了）：什麼都不改、請網頁連底圖再送一次（不能先畫一張沒有陰影亮部的） */
@@ -374,9 +395,11 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
                 if call.getDouble("sharpen") == nil { v.sharpen = 0 }
             }
             self.apply(call, web: web)
+            self.takeZoom(call, web: web)
             /* 12/21 第七輪：回報原生這張解到多大（給專業測試核對「跟網頁工作圖一樣大」） */
             var r: [String: Any] = ["side": self.loadedSide]
             if let st = self.view?.takeStats() { r.merge(st) { a, _ in a } }
+            r["zoomOK"] = self.zoomCfg?.on == true && self.view?.zoomable == true
             call.resolve(r)
         }
     }
@@ -416,12 +439,176 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func hide(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
+            self.dropZoom()
             self.view?.removeFromSuperview()
             self.view = nil
             self.bgView?.removeFromSuperview(); self.bgView = nil
             self.loadedPath = nil; self.loadedSide = 0
             if let web = self.bridge?.webView { NativePreviewPlugin.setWebTransparent(web, false) }
             call.resolve()
+        }
+    }
+
+    // MARK: 縮放照片：手指由原生直接接（12/28）
+    /* 使用者：編輯的縮放手感很怪、要跟最專業的 App 一樣，而且全部要 120 格。
+       照片已經是原生在畫，縮放卻是「手指 → 網頁算 → 過橋 → 原生換框、重新配置畫布」，最多 60 格而且晚一兩格。
+       現在手指直接進原生：ABAIPhotoZoom 算位置（跟網頁 utils/photoZoom.ts 同一套公式），ABAIZoomView 當格畫。
+       網頁這段時間不動；手指放開、照片停好才把最後的位置交給網頁，網頁照它送回正式那一版，上屏了才把縮放用的畫面收起來 */
+    private struct ZoomCfg { var on: Bool; var stage: CGRect; var photo: CGRect; var radius: CGFloat; var bg: SIMD4<Float> }
+    private var zoomCfg: ZoomCfg?
+    private let zoom = ABAIPhotoZoom()
+    private var zoomView: ABAIZoomView?
+    private var zoomTex: MTLTexture?
+    private var zoomShown = false, zoomDenied = false, zoomId = 0, zoomHideSeq = -1
+    private var zoomLink: CADisplayLink?
+    private var zoomLast: CFTimeInterval = 0
+    private var zoomDrawn: ABAIPhotoZoom.Cam?
+    private var zoomRec: NativeCollageLayerPlugin.TouchTap?
+    private var zoomPts: [ObjectIdentifier: CGPoint] = [:], zoomOrder: [ObjectIdentifier] = []
+    private var zStat: [String: Double] = [:]
+    private final class Tick { let f: (CADisplayLink) -> Void; init(_ f: @escaping (CADisplayLink) -> Void) { self.f = f }; @objc func tick(_ l: CADisplayLink) { f(l) } }
+
+    /// 每次送新的一版都帶著縮放的狀態：[能不能接, 舞台左上寬高, 倍率與位移, 上限, 照片 1 倍時的左上寬高, 圓角, 收到第幾次結束]
+    private func takeZoom(_ call: CAPPluginCall, web: WKWebView) {
+        guard let z = call.getArray("zoom") as? [Double], z.count == 15, z.allSatisfy({ $0.isFinite }), z[3] > 1, z[4] > 1, z[5] > 0, z[11] > 0, z[12] > 0 else { if !zoomShown { zoomCfg = nil }; return }
+        let c = (call.getArray("bgRGB") as? [Double]) ?? [8, 8, 8]
+        let stage = CGRect(x: z[1], y: z[2], width: z[3], height: z[4]), photo = CGRect(x: z[9], y: z[10], width: z[11], height: z[12])
+        zoomCfg = ZoomCfg(on: z[0] > 0, stage: stage, photo: photo, radius: CGFloat(z[13]), bg: SIMD4(Float(c[0] / 255), Float(c[1] / 255), Float(c[2] / 255), 1))
+        zoom.max = z[8]
+        zoom.box = .init(w: z[3], h: z[4], pw: z[11], ph: z[12], ox: Double(photo.midX - stage.midX), oy: Double(photo.midY - stage.midY))
+        if zoomShown {
+            if Int(z[14]) == zoomId, !zoom.busy, !zoom.held, let s = call.getInt("seq") { zoomHideSeq = s }
+        } else if !zoom.held {
+            zoom.set(.init(k: z[5], tx: z[6], ty: z[7]))
+        }
+        if z[0] > 0 {
+            view?.warmZoom()
+            if zoomRec == nil {
+                let r = NativeCollageLayerPlugin.TouchTap(target: nil, action: nil)
+                r.onTouches = { [weak self, weak web] phase, touches in
+                    guard let self = self, let web = web else { return }
+                    for t in touches { self.zoomFinger(phase, ObjectIdentifier(t), t.location(in: web), t.timestamp) }
+                }
+                r.onReset = { [weak self] in self?.zoomReset() }
+                web.addGestureRecognizer(r); zoomRec = r
+            }
+        }
+    }
+    private func zoomReset() {
+        if !zoomPts.isEmpty { zoomPts = [:]; zoomOrder = []; zoom.fingers([], CACurrentMediaTime()); zoomRun() }
+        zoomDenied = false
+    }
+    private func zoomPoints() -> [ABAIPhotoZoom.Pt] {
+        guard let c = zoomCfg else { return [] }
+        return zoomOrder.compactMap { zoomPts[$0] }.map { .init(x: Double($0.x - c.stage.midX), y: Double($0.y - c.stage.midY)) }
+    }
+    private func zoomFinger(_ phase: Int, _ id: ObjectIdentifier, _ p: CGPoint, _ t: TimeInterval) {
+        switch phase {
+        case 0:
+            guard let c = zoomCfg, c.on, c.stage.contains(p), !zoomDenied, view?.superview != nil else { return }
+            zoomPts[id] = p; zoomOrder.append(id); zoom.fingers(zoomPoints(), t)
+        case 1:
+            guard zoomPts[id] != nil else { return }
+            zoomPts[id] = p; zoom.move(zoomPoints(), t)
+        default:
+            guard zoomPts[id] != nil else { return }
+            zoomPts[id] = nil; zoomOrder.removeAll { $0 == id }; zoom.fingers(zoomPoints(), t)
+        }
+        zoomRun()
+    }
+    /// 需要動了：把縮放用的畫面叫出來、開始每格畫
+    private func zoomRun() {
+        guard zoom.busy, zoomLink == nil, let c = zoomCfg, let v = view, let web = bridge?.webView, let parent = v.superview else { return }
+        zoomHideSeq = -1
+        if !zoomShown {
+            guard let tex = v.zoomTexture(), let dev = v.device, let z = zoomView ?? ABAIZoomView(device: dev, queue: v.zoomQueue) else { zoomRefuse(); return }
+            zoomView = z; zoomTex = tex; zoomDrawn = nil
+            let s = web.window?.screen.scale ?? UIScreen.main.scale
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            z.contentScaleFactor = s
+            if z.superview !== parent { z.removeFromSuperview(); parent.insertSubview(z, belowSubview: web) }
+            let r = c.stage.offsetBy(dx: web.frame.minX, dy: web.frame.minY)
+            let x0 = (r.minX * s).rounded(.down) / s, y0 = (r.minY * s).rounded(.down) / s
+            z.frame = CGRect(x: x0, y: y0, width: (r.maxX * s).rounded(.up) / s - x0, height: (r.maxY * s).rounded(.up) / s - y0)
+            z.isHidden = false
+            let ok = zoomDraw(first: true)
+            if !ok { z.isHidden = true }
+            CATransaction.commit()
+            guard ok else { zoomRefuse(); return }
+            zoomShown = true; zStat["starts", default: 0] += 1
+            notifyListeners("zoom", data: ["phase": "begin"])
+        }
+        zoomLast = 0
+        let l = CADisplayLink(target: Tick { [weak self] l in self?.zoomTick(l) }, selector: #selector(Tick.tick(_:)))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        l.add(to: .main, forMode: .common); zoomLink = l
+    }
+    private func zoomRefuse() {
+        zoomDenied = true; zoom.set(zoom.cam); zoomPts = [:]; zoomOrder = []; zoom.fingers([], 0); zStat["refused", default: 0] += 1
+        notifyListeners("zoom", data: ["phase": "refuse"])
+    }
+    private func zoomDraw(first: Bool) -> Bool {
+        guard let z = zoomView, let t = zoomTex, let c = zoomCfg, let web = bridge?.webView else { return false }
+        let q = zoom.cam, k = CGFloat(q.k), p = c.photo, mx = c.stage.midX, my = c.stage.midY
+        let r = CGRect(x: mx + CGFloat(q.tx) + k * (p.minX - mx) + web.frame.minX - z.frame.minX, y: my + CGFloat(q.ty) + k * (p.minY - my) + web.frame.minY - z.frame.minY, width: p.width * k, height: p.height * k)
+        guard z.draw(t, photo: r, radius: c.radius * k, bg: c.bg, first: first) else { return false }
+        zoomDrawn = q; return true
+    }
+    private func zoomTick(_ l: CADisplayLink) {
+        let now = l.targetTimestamp, dt = zoomLast > 0 ? now - zoomLast : l.duration
+        if zoomLast > 0 { zStat["ticks", default: 0] += 1; zStat["gapMax"] = Swift.max(zStat["gapMax"] ?? 0, dt * 1000); if dt > 0.0125 { zStat["late", default: 0] += 1 } }
+        zoomLast = now
+        if zoom.mode == .settle || zoom.mode == .fling { _ = zoom.step(Swift.min(dt, 0.05)) }
+        zStat["kMin"] = Swift.min(zStat["kMin"] ?? 99, zoom.cam.k)
+        /* 縮放途中顏色變了（剛放開滑桿那一版晚到）：換上新的那張 */
+        if let v = view, let t = v.zoomTexture(), t !== zoomTex { zoomTex = t; zoomDrawn = nil }
+        if zoomDrawn != zoom.cam { if zoomDraw(first: false) { zStat["draws", default: 0] += 1 } else { zStat["missed", default: 0] += 1 } }
+        guard !zoom.busy, !zoom.held, zoomDrawn == zoom.cam else { return }
+        zoomLink?.invalidate(); zoomLink = nil
+        zoomId += 1; zStat["ends", default: 0] += 1
+        let c = zoom.cam, id = zoomId
+        notifyListeners("zoom", data: ["phase": "end", "id": id, "k": c.k, "tx": c.tx, "ty": c.ty])
+        /* 保險：網頁一直沒把這個位置送回來（不該發生）就收掉，不會一直蓋著 */
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in guard let self = self, self.zoomId == id, self.zoomShown, self.zoomLink == nil, !self.zoom.held else { return }; self.zStat["timeout", default: 0] += 1; self.hideZoom() }
+    }
+    private func zoomBaseDrawn(_ seq: Int) { if zoomShown, zoomHideSeq >= 0, seq >= zoomHideSeq, zoomLink == nil, !zoom.held { zStat["handBack", default: 0] += 1; hideZoom() } }
+    private func hideZoom() {
+        zoomLink?.invalidate(); zoomLink = nil; zoomShown = false; zoomHideSeq = -1; zoomTex = nil
+        CATransaction.begin(); CATransaction.setDisableActions(true); zoomView?.isHidden = true; CATransaction.commit()
+    }
+    private func dropZoom() {
+        hideZoom(); zoomView?.removeFromSuperview(); zoomView = nil; zoomCfg = nil; zoomPts = [:]; zoomOrder = []; zoom.fingers([], 0); zoom.set(.init(k: 1, tx: 0, ty: 0))
+        if let r = zoomRec { r.view?.removeGestureRecognizer(r); zoomRec = nil }
+    }
+    /// 換回網頁畫（開始用網頁才會畫的特效、換頁…）：回報現在的位置，網頁接著用；網頁那層蓋上來之後才收
+    @objc func zoomOff(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            let was = self.zoomShown, c = self.zoom.cam
+            self.zoomCfg?.on = false; self.zoomLink?.invalidate(); self.zoomLink = nil; self.zoomPts = [:]; self.zoomOrder = []; self.zoom.fingers([], 0); self.zoom.set(c); self.zoomId += 1
+            if was { let id = self.zoomId; DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { if self.zoomId == id { self.hideZoom() } } }
+            call.resolve(["moved": was, "k": c.k, "tx": c.tx, "ty": c.ty])
+        }
+    }
+    /// 這次手指是按在預覽區裡的按鈕上：不當成移動照片
+    @objc func zoomVeto(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { if !self.zoom.busy { self.zoomDenied = true; self.zoomPts = [:]; self.zoomOrder = []; let c = self.zoom.cam; self.zoom.fingers([], 0); self.zoom.set(c) }; call.resolve() }
+    }
+    private static var qaKeys: [Int: NSObject] = [:]
+    /// 專業測試：照指定的手指位置餵同一套（真手指沒辦法自動化）
+    @objc func zoomTouch(_ call: CAPPluginCall) {
+        let ty = call.getString("type") ?? "", id = call.getInt("id") ?? 0, p = CGPoint(x: call.getDouble("x") ?? 0, y: call.getDouble("y") ?? 0)
+        DispatchQueue.main.async {
+            let k = Self.qaKeys[id] ?? NSObject(); Self.qaKeys[id] = k
+            self.zoomFinger(ty == "down" ? 0 : ty == "move" ? 1 : 2, ObjectIdentifier(k), p, CACurrentMediaTime())
+            if self.zoomPts.isEmpty { self.zoomDenied = false }
+            call.resolve()
+        }
+    }
+    @objc func zoomStat(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            var r: [String: Any] = self.zStat; r["shown"] = self.zoomShown; r["k"] = self.zoom.cam.k; r["tx"] = self.zoom.cam.tx; r["ty"] = self.zoom.cam.ty; r["mode"] = self.zoom.mode.rawValue; r["on"] = self.zoomCfg?.on ?? false
+            if call.getBool("reset") ?? false { self.zStat = [:] }
+            call.resolve(r)
         }
     }
 

@@ -1,0 +1,109 @@
+/* 12/28 照片縮放手感（編輯、美顏、仿色、藝術效果、點陣文字共用同一套，見 utils/photoZoom.ts）專用測試：
+   縮過頭有阻力並彈回剛好放滿、放大停住「按著＝放手」、單指移動有慣性且不露邊、連點兩下、每格時間；
+   以及從主頁帶照片飛進來時馬上縮放，不能看到兩張照片。只用測試照片，不碰相簿、不存檔。 */
+import { nativePlugin } from './nativeBridge';
+
+type Out = { ok: boolean; detail: string };
+type Kit = {
+  sleep(ms: number): Promise<unknown>; settle(): Promise<unknown>; photos(n: number, opt?: { w?: number; h?: number }): Promise<File[]>;
+  enter(tool: string): void; backHome(): Promise<unknown>;
+  heldGrab(key: string, el: Element, stable?: boolean): Promise<boolean>; heldDiff(label: string, name: string, lines: string[], soft?: boolean): Promise<boolean>;
+};
+const NAMES: Record<string, string> = { edit: '編輯', beauty: '美顏', match: '仿色', art: '藝術效果', dot: '點陣文字' };
+const frame = () => new Promise<number>(r => requestAnimationFrame(r));
+const shownEl = (e: Element) => { const r = e.getBoundingClientRect(); return r.width > 100 && r.height > 100 && !e.closest('[data-prewarm]') && getComputedStyle(e).visibility !== 'hidden'; };
+const content = () => Array.from(document.querySelectorAll<HTMLElement>('[data-zoom-content]')).find(shownEl) ?? null;
+const camOf = (el: HTMLElement) => { const t = getComputedStyle(el).transform, m = new DOMMatrix(t === 'none' ? '' : t); return { k: m.a, x: m.e, y: m.f }; };
+const photoOf = (el: HTMLElement) => { const l = Array.from(el.querySelectorAll<HTMLElement>('canvas,img')).filter(e => e.getBoundingClientRect().width > 60 && !e.closest('[data-import-hero]')); return l.sort((a, b) => b.getBoundingClientRect().width * b.getBoundingClientRect().height - a.getBoundingClientRect().width * a.getBoundingClientRect().height)[0]; };
+
+/** 電腦空跑時視窗沒有真的上螢幕，動畫會一直停在 0：直接跳到播完（手機上動畫會走，不會碰到） */
+const thaw = (g: HTMLElement | null) => g?.getAnimations().forEach(a => { if (a.currentTime === 0) a.finish(); });
+/** 假手指：網頁跟原生同時收到（真手指也是兩邊都收到） */
+export function zoomFingers(np: any) {
+  const on = new Map<number, Element>();
+  const send = (type: 'down' | 'move' | 'up', id: number, x: number, y: number) => {
+    if (np) void np.zoomTouch({ type, id, x, y }).catch(() => {});
+    const t = type === 'down' ? document.elementFromPoint(x, y) ?? document.body : on.get(id) ?? document.body; if (type === 'down') on.set(id, t); else if (type === 'up') on.delete(id);
+    (t.isConnected ? t : document.body).dispatchEvent(new PointerEvent(`pointer${type}`, { bubbles: true, cancelable: true, composed: true, pointerId: 50 + id, pointerType: 'touch', isPrimary: id === 1, clientX: x, clientY: y, button: 0, buttons: type === 'up' ? 0 : 1 }));
+  };
+  return { send, up: () => { for (const id of [...on.keys()]) send('up', id, 0, 0); } };
+}
+
+export function zoomSteps(q: Kit): { id: string; name: string; run: () => Promise<Out> }[] {
+  const one = (tool: string) => async (): Promise<Out> => {
+    const lines: string[] = []; let ok = true; const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
+    const np: any = tool === 'edit' ? await nativePlugin<any>('NativePreview').catch(() => null) : null, qa: any = await nativePlugin<any>('ABAIQA').catch(() => null);
+    const hand = zoomFingers(np);
+    try {
+      const f = await q.photos(1); (window as any).__abaiQAFiles = () => f;
+      q.enter(tool); if (tool === 'dot') await q.sleep(9000); else await q.settle();
+      for (let w = 0; w < 150 && !(content() && photoOf(content()!)); w++) await q.sleep(100);
+      await q.sleep(2500); try { await qa?.whitePause?.({ on: true }); } catch { /* 舊版沒有 */ }
+      const el = content(); if (!el) throw Error('找不到縮放層'); const stage = el.parentElement!, s = stage.getBoundingClientRect(), cx = s.left + s.width / 2, cy = s.top + s.height / 2 - 20;
+      const native = () => !!np && !!(window as any).__abaiEditNativeState?.shown && !!(window as any).__abaiEditNativeState?.zoomOK;
+      const isNative = native(); if (np) say(isNative, '編輯頁的手指由原生直接接');
+      const k = async () => isNative ? (await np.zoomStat({})).k as number : camOf(el).k;
+      const gaps: number[] = []; let last = 0; const tick = async () => { const n = await frame(), now = performance.now(); if (last) gaps.push(now - last); last = now; return n; };
+      const pinch = async (r0: number, r1: number, n: number, each?: () => void, mx = 0, my = 0) => { last = 0; hand.send('down', 1, cx - r0, cy); hand.send('down', 2, cx + r0, cy); await tick(); for (let i = 1; i <= n; i++) { const r = r0 + (r1 - r0) * i / n, u = i / n; hand.send('move', 1, cx - r + mx * u, cy + my * u); hand.send('move', 2, cx + r + mx * u, cy + my * u); await tick(); each?.(); } };
+      if (np) await np.zoomStat({ reset: true });
+      /* ① 縮過頭 */
+      let low = 9; await pinch(120, 10, 26, () => { low = Math.min(low, camOf(el).k); }); if (isNative) low = (await np.zoomStat({})).k; hand.up(); await q.sleep(900);
+      { const c = camOf(el); say(low < .95 && low >= .64, `縮到最小有阻力（最小 ${low.toFixed(2)} 倍，要在 0.64～0.95）`); say(Math.abs(c.k - 1) < 1e-6 && Math.abs(c.x) < .01 && Math.abs(c.y) < .01, `放手彈回剛好放滿（${c.k.toFixed(3)} 倍、位移 ${c.x.toFixed(1)},${c.y.toFixed(1)}）`); }
+      /* ② 放大後停住，按著 vs 放手 */
+      await pinch(48, 118, 30); hand.up(); await q.sleep(1200);
+      /* 已經停在合法的位置：再捏一下、捏回原來的大小按住 —— 放手不會再移動，兩張要一模一樣 */
+      await pinch(118, 128, 6); for (let i = 5; i >= 0; i--) { const r = 118 + 10 * i / 6; hand.send('move', 1, cx - r, cy); hand.send('move', 2, cx + r, cy); await tick(); }
+      await q.sleep(500); const held = await k(), key = `zoom-${tool}-${Date.now() % 100000}`;
+      const got = await q.heldGrab(`${key}-held`, stage, true); hand.up(); await q.sleep(1600);
+      const after = camOf(el).k; say(held > 1.8 && Math.abs(after - held) < .01, `放大到 ${held.toFixed(2)} 倍，放手後 ${after.toFixed(2)} 倍（要一樣）`);
+      if (got && await q.heldGrab(`${key}-settled`, stage, true)) { if (!await q.heldDiff(`${NAMES[tool]} 放大：按著 vs 放手`, key, lines, true)) ok = false; } else lines.push('（截不到圖，沒比對）');
+      if (tool === 'dot') { const c = document.querySelector<HTMLCanvasElement>('[data-dot-art-sharp]'), d = window.devicePixelRatio; say(!!c && getComputedStyle(c).visibility === 'visible' && Math.abs(c.width - Math.round(stage.clientWidth * d)) <= 1, '放大時的點照螢幕實體像素重新畫（不是拉大）'); }
+      /* ③ 單指移動＋慣性，不露邊（美顏單指是筆刷，不做） */
+      if (tool !== 'beauty') {
+        const c0 = camOf(el); last = 0; hand.send('down', 1, cx, cy); for (let i = 1; i <= 14; i++) { hand.send('move', 1, cx - i * 7, cy - i * 5); await tick(); } hand.up(); await q.sleep(60);
+        const drag = isNative ? 98 : Math.abs(camOf(el).x - c0.x); await q.sleep(2600); const c1 = camOf(el), r = photoOf(el)!.getBoundingClientRect();
+        say(drag > 60 && Math.abs(c1.x - c0.x) > 98 - 8, `單指移動跟手、放手有慣性（手指 98 點，照片總共 ${Math.abs(c1.x - c0.x).toFixed(0)} 點）`);
+        const gapX = r.width >= s.width ? Math.max(r.left - s.left, s.right - r.right) : 0, gapY = r.height >= s.height ? Math.max(r.top - s.top, s.bottom - r.bottom) : 0; say(gapX < 1.5 && gapY < 1.5, `停下來沒有露出空邊（左右 ${gapX.toFixed(1)}、上下 ${gapY.toFixed(1)}）`);
+        /* ④ 連點兩下 */
+        const tap = async () => { for (let i = 0; i < 2; i++) { hand.send('down', 1, cx + 30, cy + 20); await q.sleep(40); hand.up(); await q.sleep(90); } await q.sleep(1100); };
+        await tap(); const a = camOf(el).k; await tap(); const b = camOf(el).k; await tap(); const c = camOf(el).k;
+        say(Math.abs(a - 1) < .001 && Math.abs(b - 2.5) < .01 && Math.abs(c - 1) < .001, `連點兩下：回原本 ${a.toFixed(2)} → 放大 ${b.toFixed(2)} → 回原本 ${c.toFixed(2)}`);
+      }
+      /* ⑤ 每格時間 */
+      if (isNative) { const st = await np.zoomStat({}), late = (st.late ?? 0) / Math.max(1, st.ticks ?? 0);
+        say((st.refused ?? 0) === 0 && (st.timeout ?? 0) === 0 && (st.missed ?? 0) <= 2 && !st.shown, `原生接手沒有失敗（開始 ${st.starts}、交回 ${st.handBack ?? 0}、退回 ${st.refused ?? 0}、逾時 ${st.timeout ?? 0}、漏畫 ${st.missed ?? 0}）`);
+        say(late <= .05, `每格 8.3 毫秒（120 格）：${st.ticks} 格裡慢 ${st.late ?? 0} 格、最長 ${(st.gapMax ?? 0).toFixed(1)}ms（慢的要 ≤ 5%）`);
+      } else { const g = [...gaps].sort((a, b) => a - b), slow = g.filter(v => v > 25).length; say(slow <= g.length * .08, `每格時間：中間值 ${(g[g.length >> 1] ?? 0).toFixed(1)}ms、超過 25ms 的 ${slow}/${g.length} 格（要 ≤ 8%）`); }
+    } catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e)}`); }
+    finally { hand.up(); try { await qa?.whitePause?.({ on: false }); } catch { /* 舊版沒有 */ } await q.backHome(); }
+    return { ok, detail: lines.join('；') };
+  };
+  /** 照片剛飛進來就縮放：替身跟照片要一起動、很快收掉 */
+  const hero = async (): Promise<Out> => {
+    const lines: string[] = []; let ok = true; const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
+    const { beginImportHero } = await import('./importHero');
+    for (const tool of ['edit', 'beauty', 'match']) {
+      const np: any = tool === 'edit' ? await nativePlugin<any>('NativePreview').catch(() => null) : null, hand = zoomFingers(np);
+      try {
+        const f = await q.photos(1); (window as any).__abaiQAFiles = () => f; const url = URL.createObjectURL(f[0]), im = new Image(); im.src = url; await im.decode();
+        const ghost = () => document.querySelector<HTMLElement>('div[data-import-hero]');
+        beginImportHero(tool, new DOMRect(20, 500, 120, 120), url, im.naturalWidth / im.naturalHeight); q.enter(tool);
+        let docked = false, w = 0; for (; w < 700; w++) { await frame(); const g = ghost(); if (w > 60) thaw(g); if (g && g.closest('[data-zoom-content]')) { docked = true; break; } if (!g) break; }
+        if (!docked) { say(!ghost(), `${NAMES[tool]}：照片直接交接，沒有替身留著`); }
+        else {
+          const el = ghost()!.closest<HTMLElement>('[data-zoom-content]')!, s = el.parentElement!.getBoundingClientRect(), cx = s.left + s.width / 2, cy = s.top + s.height / 2; let apart = 0, frames = 0, gone = -1; const t0 = performance.now();
+          hand.send('down', 1, cx - 60, cy); hand.send('down', 2, cx + 60, cy);
+          for (let i = 1; i <= 150; i++) { if (i > 40) thaw(ghost()); const u = Math.sin(Math.min(1, i / 30) * Math.PI / 2), r = 60 + 50 * u; hand.send('move', 1, cx - r, cy + 20 * u); hand.send('move', 2, cx + r, cy + 20 * u); await frame(); await Promise.resolve();
+            const g = ghost(), p = photoOf(el); if (!g) { gone = performance.now() - t0; break; }
+            if (p && getComputedStyle(p).visibility !== 'hidden') { const a = g.getBoundingClientRect(), b = p.getBoundingClientRect(); frames++; if (b.width > 60) apart = Math.max(apart, Math.abs(a.left + a.width / 2 - b.left - b.width / 2), Math.abs(a.width - b.width)); } }
+          const kk = camOf(el).k; hand.up(); for (let i = 0; i < 15; i++) { await q.sleep(100); thaw(ghost()); } await q.sleep(200);
+          say(kk > 1.3, `${NAMES[tool]}：一進來就能縮放（${kk.toFixed(2)} 倍）`); say(apart < 2.5, `${NAMES[tool]}：替身跟照片一起動（最多差 ${apart.toFixed(1)} 點，看了 ${frames} 格）`); say(!ghost(), `${NAMES[tool]}：只剩一張照片（${gone < 0 ? '手指放開後' : `縮放開始 ${Math.round(gone)}ms 後`}收掉）`);
+        }
+        URL.revokeObjectURL(url); im.removeAttribute('src');
+      } catch (e: any) { ok = false; lines.push(`✗ ${NAMES[tool]} 出錯：${String(e?.message ?? e)}`); }
+      finally { hand.up(); await q.sleep(1200); document.querySelectorAll<HTMLElement>('div[data-import-hero]').forEach(thaw); await q.backHome(); await q.sleep(500); }
+    }
+    return { ok, detail: lines.join('；') };
+  };
+  return [...Object.keys(NAMES).map(t => ({ id: `zoomFeel-${t}`, name: `照片縮放手感：${NAMES[t]}`, run: one(t) })), { id: 'zoomHero', name: '照片一飛進來就縮放：不能看到兩張照片（編輯、美顏、仿色）', run: hero }];
+}

@@ -1,3 +1,4 @@
+import { ZoomDriver } from '../utils/zoomDriver';
 import { slideBack, revealBack } from '../utils/pageTransition';
 import { dropImgOnUnmount } from '../utils/imgRelease';
 import { canvasToUrl, revokeUrl, revokeUrlsLater } from '../utils/blobUrl';
@@ -62,7 +63,6 @@ const MAKEUP_HARDNESS = 12;
 // 雙指縮放時第一根手指總是會先落下，沒有這道門檻就會先畫下一筆、也會閃出筆刷圈。
 const DRAG_START_PX = 5;
 /** 預覽最小可以縮到幾倍（跟編輯器一樣可以縮小，不是只能放大） */
-const VIEW_K_MIN = 0.5;
 /** 鬆手後筆刷圈停留的時間 */
 const RING_FLASH_MS = 217;
 
@@ -413,8 +413,12 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
   const stageRef = useRef<HTMLDivElement>(null);
   const [viewT, setViewT] = useState({ k: 1, tx: 0, ty: 0 });
   const viewTRef = useRef(viewT);
-  viewTRef.current = viewT;
-  const pinchRef = useRef<{ d0: number; k0: number; cx: number; cy: number } | null>(null);
+  const viewLayerRef = useRef<HTMLDivElement>(null);
+  /* 縮放手感跟編輯頁同一套（最小就是剛好放滿、縮過頭有阻力會彈回）。這一頁單指是筆刷，所以只有兩指會動照片 */
+  const zoomRef = useRef<ZoomDriver | null>(null);
+  const zoom = zoomRef.current ??= new ZoomDriver({ max: 6, stage: () => stageRef.current, layer: () => viewLayerRef.current, photo: () => viewRef.current, commit: c => { viewTRef.current = c; setViewT(v => v.k === c.k && v.tx === c.tx && v.ty === c.ty ? v : c); } });
+  useEffect(() => () => zoomRef.current?.stop(), []);
+  const pinchRef = useRef(false);
 
   const stageCenter = () => {
     const el = stageRef.current;
@@ -423,14 +427,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
   };
 
-  const applyView = useCallback((k: number, tx: number, ty: number) => {
-    const c = stageCenter();
-    const kk = clamp(k, VIEW_K_MIN, 6);
-    // 限制平移範圍，避免把圖拖到畫面外找不回來
-    const mx = Math.max(0, (kk - 1) * c.w * 0.5);
-    const my = Math.max(0, (kk - 1) * c.h * 0.5);
-    setViewT({ k: kk, tx: clamp(tx, -mx, mx), ty: clamp(ty, -my, my) });
-  }, []);
+  const applyView = useCallback((k: number, tx: number, ty: number) => zoomRef.current!.set({ k, tx, ty }), []);
 
   const isTapOnly = useCallback(() => {
     const c = cfg.current;
@@ -913,15 +910,8 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
       // 第二根手指落下 → 進入縮放手勢，把已經畫下去的部分還原
       cancelStroke();
       gestureLockRef.current = true;
-      const [a, b] = [...pointersRef.current.values()];
-      const c = stageCenter();
-      pinchRef.current = {
-        d0: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
-        k0: viewTRef.current.k,
-        // 記錄雙指中心在「內容座標」的位置，縮放時以它為錨點
-        cx: ((a.x + b.x) / 2 - c.x - viewTRef.current.tx) / viewTRef.current.k,
-        cy: ((a.y + b.y) / 2 - c.y - viewTRef.current.ty) / viewTRef.current.k,
-      };
+      pinchRef.current = true;
+      zoom.fingers([...pointersRef.current.values()]);
       return;
     }
     if (gestureLockRef.current) return;
@@ -982,14 +972,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
 
     // 雙指：縮放 + 平移，完全不碰筆刷
     if (pinchRef.current && pointersRef.current.size >= 2) {
-      const [a, b] = [...pointersRef.current.values()];
-      const pin = pinchRef.current;
-      const c = stageCenter();
-      const d = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
-      const k = clamp(pin.k0 * (d / pin.d0), VIEW_K_MIN, 6);
-      const mx = (a.x + b.x) / 2 - c.x;
-      const my = (a.y + b.y) / 2 - c.y;
-      applyView(k, mx - pin.cx * k, my - pin.cy * k);
+      zoom.move([...pointersRef.current.values()]);
       e.preventDefault();
       return;
     }
@@ -1553,7 +1536,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     const move = (e: PointerEvent) => handleMoveRef.current(e);
     const up = (e: PointerEvent) => {
       pointersRef.current.delete(e.pointerId);
-      if (pointersRef.current.size < 2) pinchRef.current = null;
+      if (pinchRef.current && pointersRef.current.size < 2) { pinchRef.current = false; zoomRef.current!.fingers([]); }
       // 所有手指都離開才解鎖，否則放開一根手指會馬上變成畫筆
       if (pointersRef.current.size === 0) gestureLockRef.current = false;
       if (healGestRef.current) { upHealGestureRef.current(e); return; }
@@ -1693,7 +1676,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     return () => { if (ref.current === takeResult) ref.current = null; };
   });
   if (embedded?.viewApi) embedded.viewApi.current.beauty = {
-    get: () => { const v = viewTRef.current; return centerViewToShared(v.k, v.tx, v.ty, stageCenter()); },
+    get: () => { const v = zoom.z.legal(zoom.z.cam); return centerViewToShared(v.k, v.tx, v.ty, stageCenter()); },
     set: (sv) => { const v = sharedToCenterView(sv, stageCenter()); applyView(v.k, v.tx, v.ty); },
   };
   const onPaintedRef = useRef(onPainted); onPaintedRef.current = onPainted;
@@ -1958,16 +1941,11 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
         }}
         className="flex-1 relative bg-[#080808] min-h-0 overflow-hidden"
         style={{ touchAction: 'none' }}
-        onWheel={(e) => {
-          const c = stageCenter();
-          const v = viewTRef.current;
-          const k = clamp(v.k * (e.deltaY < 0 ? 1.18 : 1 / 1.18), VIEW_K_MIN, 6);
-          const ax = e.clientX - c.x, ay = e.clientY - c.y;
-          const cx = (ax - v.tx) / v.k, cy = (ay - v.ty) / v.k;
-          applyView(k, ax - cx * k, ay - cy * k);
-        }}
+        onWheel={(e) => zoom.wheel(e.clientX, e.clientY, e.deltaY)}
       >
         <div
+          ref={viewLayerRef}
+          data-zoom-content
           className={`absolute inset-0 flex items-center justify-center ${fitPad ? 'studio-fit' : 'p-4'}`}
           style={{ transform: `translate(${viewT.tx}px, ${viewT.ty}px) scale(${viewT.k})`, ...fitPad }}
         >

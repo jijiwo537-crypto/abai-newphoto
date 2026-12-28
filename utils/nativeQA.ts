@@ -1,4 +1,5 @@
 import { shellSteps } from "./nativeQAShell";
+import { zoomSteps } from "./nativeQAZoom";
 import { crosspageSteps, snapSpeedCheck, swapLiftCheck } from "./nativeQACrosspage";
 /* iOS 模擬器自動測試（對應 ios/App/App/QAPlugin.swift、.github/workflows/ios.yml）。
  *
@@ -773,6 +774,8 @@ const QA_TOOL_OF: [RegExp, string[], string[]][] = [
   [/^(deepBeauty|transferNative)$/, [C + 'BeautyStudio.tsx'], CORE],
   [/^(deepMatch|matchSameAsPreview|capMatch)$/, [C + 'ColorMatchStudio.tsx'], CORE],
   [/^(art|deepArt|artSameAsPreview)$/, [C + 'ArtStudio.tsx'], CORE],
+  [/^zoomFeel-edit$/, [C + 'ImageEditor.tsx'], CORE], [/^zoomFeel-beauty$/, [C + 'BeautyStudio.tsx'], CORE], [/^zoomFeel-match$/, [C + 'ColorMatchStudio.tsx'], CORE],
+  [/^zoomFeel-art$/, [C + 'ArtStudio.tsx'], CORE], [/^zoomFeel-dot$/, [C + 'DotArtStudio.tsx'], CORE], [/^zoomHero$/, [C + 'ImageEditor.tsx', C + 'BeautyStudio.tsx', C + 'ColorMatchStudio.tsx'], CORE],
   [/^(dot|dotLine|dotSameAsPreview)$/, [C + 'DotArtStudio.tsx'], CORE],
   [/^camera/, [C + 'CameraInterface.tsx'], ['core', 'camera']],
   [/^frameCrisp$/, [C + 'CollageTool.tsx', C + 'GridLayoutTool.tsx'], ['core', 'layer']],
@@ -6952,7 +6955,7 @@ async function scenarioPro(run: string) {
       },
     });
   }
-  steps.push(...shellSteps(only, memMB), ...crosspageSteps({ tapAt, sleep, settle, memMB, photos, recBegin, recEnd, enterLayout: enterTool(TOOL_ENTRY.layout) }));
+  steps.push(...shellSteps(only, memMB), ...zoomSteps({ sleep, settle, photos, enter: t => enterTool(TOOL_ENTRY[t])(), backHome, heldGrab, heldDiff }), ...crosspageSteps({ tapAt, sleep, settle, memMB, photos, recBegin, recEnd, enterLayout: enterTool(TOOL_ENTRY.layout) }));
   if (only.includes('editorHotspots')) steps.push({ id: 'editorHotspots', name: '流暢度：修圖指定濾鏡與遮色片', run: editorHotspots });
   if (only.length) steps.splice(0, steps.length, ...steps.filter(x => only.some(o => x.id.startsWith(o))));
   const total = steps.length * rounds;

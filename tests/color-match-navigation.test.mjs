@@ -4,7 +4,7 @@ import fs from 'node:fs';
 const source=fs.readFileSync('components/ColorMatchStudio.tsx','utf8');
 const app=fs.readFileSync('App.tsx','utf8');
 test('reference import preserves framing and presents GPU content before exposing it',()=>{
- assert.match(source,/setViewT\(\{ k: 1, tx: 0, ty: 0 \}\); \}, \[imageSrc\]\)/);
+ assert.match(source,/set\(\{ k: 1, tx: 0, ty: 0 \}\); \}, \[imageSrc\]\)/);
  assert.match(source,/useLayoutEffect\(\(\) => \{\s*const gl = glRef.current/);
  // GPU 畫布不放進畫面：先畫好、確認成功才交給 present()
  assert.ok(source.indexOf('glReadyRef.current = gl.draw(')>0);

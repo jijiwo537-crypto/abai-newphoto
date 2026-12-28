@@ -3,7 +3,7 @@ import { dropImgOnUnmount } from '../utils/imgRelease';
 import {LiveRange} from './LiveRange';
 import {isHomeScreenWebApp,isNative} from '../utils/native';
 import { safeImage, MOBILE_MAX_PIXELS } from '../utils/exportLimits';
-import {TransformWrapper,TransformComponent} from 'react-zoom-pan-pinch';
+import {ZoomStage} from './ZoomStage';
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
 import {ASCII_DEFAULTS} from '../utils/asciiRenderer';
 import {ASCII_PRESETS,withAsciiPreset,withAsciiCoverage,withAsciiMetric} from '../utils/asciiControls';
@@ -278,13 +278,13 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
  return <div ref={root} className={'art-studio safe-top'+(standalone?' art-contained':'')}>
   <header className="art-header"><button aria-label="返回" onClick={onClose}><ChevronLeft size={23}/></button><div className="art-history"><button aria-label="撤回" disabled={timeline.current.length<2&&timeline.current.at(-1)===snapshot} onClick={()=>travel()}><Undo2 size={18}/></button><button aria-label="重做" disabled={!future.current.length} onClick={()=>travel(true)}><Redo2 size={18}/></button></div><div className="art-save-menu" ref={formatMenu}><div className="art-save-pill"><button className="art-save" disabled={!ready} onClick={save}>儲存</button><i/><button aria-label="匯出選項" aria-expanded={formatOpen} onClick={e=>{/* App 裡跟其他工具一樣用原生液態玻璃面板；網頁版照舊打開網頁的面板 */const el=e.currentTarget;void openGlassMenu(el,[{id:'format',type:'choice',title:'匯出格式',value:exportFormat,options:[{label:'JPG',value:'jpg'},{label:'PNG',value:'png'},{label:'HEIC',value:'heic',enabled:canExportHeic()}]}],(_id,v)=>setExportFormat(v as 'jpg'|'png'|'heic')).then(ok=>{if(!ok)setFormatOpen(o=>!o);});}}><MoreHorizontal size={16}/></button></div>{formatOpen&&<div className="art-format" role="dialog" aria-label="匯出格式"><span>匯出格式</span><div>{(['jpg','png','heic'] as const).map(format=><button key={format} disabled={format==='heic'&&!canExportHeic()} aria-pressed={exportFormat===format} onClick={()=>setExportFormat(format)}>{format.toUpperCase()}</button>)}</div></div>}</div></header>
   <section ref={preview} className="art-preview">
-   {src?<div className="art-zoom"><TransformWrapper key={src} minScale={1} maxScale={8} centerOnInit onTransformed={syncVector} wheel={{step:.15}} doubleClick={{mode:"reset"}}><TransformComponent wrapperStyle={{width:"100%",height:"100%"}} contentStyle={{width:"100%",height:"100%",display:"flex",alignItems:"center",justifyContent:"center"}}>
+   {src?<div className="art-zoom"><ZoomStage key={src} max={8} pad="" noTap={placing} photo={()=>surface.current} onChange={syncVector}>
     <div ref={surface} className="art-surface" style={{aspectRatio:`${dimensions.w}/${dimensions.h}`,width:`min(calc(100cqw - 24px), calc((100cqh - 24px) * ${dimensions.w/dimensions.h}))`}}>
     <canvas ref={attachAscii} aria-label="字符藝術預覽" style={{display:effect==='ascii'?'block':'none'}}/>
     <canvas ref={attachTracking} aria-label="視覺追蹤預覽" style={{display:effect==='tracking'?'block':'none',cursor:placing?'crosshair':undefined}} onPointerDown={placeDown} onPointerUp={placeUp} onPointerCancel={()=>{placeStart.current=null;}}/>
     <canvas ref={attachTrackingGpu} className="art-material-surface" aria-label="即時遮罩預覽" style={{display:'none',cursor:placing?'crosshair':undefined}} onPointerDown={placeDown} onPointerUp={placeUp} onPointerCancel={()=>{placeStart.current=null;}}/>
     </div>
-   </TransformComponent></TransformWrapper></div>:<button className="art-import" onClick={()=>input.current?.click()}><ImagePlus size={28}/>匯入照片</button>}
+   </ZoomStage></div>:<button className="art-import" onClick={()=>input.current?.click()}><ImagePlus size={28}/>匯入照片</button>}
    <svg ref={vector} className="art-vectors" viewBox={`0 0 ${dimensions.w} ${dimensions.h}`} aria-label="向量藝術圖層"/>
    <canvas ref={attachAsciiInk} className="art-ink" aria-label="即時字符圖層" style={{display:effect==='ascii'&&!compare&&!settings.color?'block':'none'}}/>
    <canvas ref={attachColorInk} className="art-ink art-color-ink" aria-label="高清字符圖層" style={{display:effect==='ascii'&&!compare&&ready?'block':'none'}}/>
