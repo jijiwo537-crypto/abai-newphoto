@@ -22,10 +22,9 @@ test('animation captures the actual starting rectangle and glides with one trans
   // Leaving the layout catalog through a tab: the footer height snaps, so the end rectangle is fixed.
   assert.ok(creative.includes('footerSnapRef.current ?'));
 });
-test('playback block restores sliding entry with equal shorter entry/exit timing',()=>{
-  assert.ok(creative.includes("transform: barIn ? 'translateY(0)' : 'translateY(130px)'"));
-  assert.ok(creative.includes('transform 240ms ${MOTION_EASE}, opacity 240ms ${MOTION_EASE}'));
-  assert.ok(creative.includes('setBarMounted(false), 460'));
+test('random button and playback bar share one height, and the bar leaves the same way it came',()=>{
+  assert.ok(creative.includes("hold('shuffle', el, 0)") && creative.includes("hold('bar', el, LIFT_RISE)"));
+  assert.ok(!creative.includes('barIn'));
 });
 test('adding a selected shape does not reset palette scrolling',()=>{
   assert.ok(creative.includes('}, [activeTab, shapeSub, colorPickerTarget]);'));
@@ -60,7 +59,7 @@ test('entering or leaving the animation tab moves the whole picture as one nativ
   const native=readFileSync(new URL('../ios/App/App/NativeCollageLayerPlugin.swift',import.meta.url),'utf8');
   const layer=readFileSync(new URL('../utils/nativeCollageLayer.ts',import.meta.url),'utf8');
   // 切頁時先走「一張圖」；做不到才退回舊的兩套動畫
-  assert.ok(creative.includes('if (slideOnePiece(entering)) return;'));
+  assert.ok(creative.includes('if (slideOnePiece(entering, clock)) return;'));
   // 動畫頁也由同一張原生畫面畫照片：進出時不換模式（換模式的那幾格就是閃和錯開的來源）
   assert.ok(!creative.includes("creativeOk && activeTabRef.current !== 'motion'"));
   // 過場中不換手、不重拍、不縮放

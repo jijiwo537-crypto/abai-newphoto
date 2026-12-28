@@ -152,11 +152,11 @@ interface LayerApi {
   addListener(ev: 'liftRedraw', cb: (d: LiftRedraw) => void): Promise<{ remove(): void }>;
   addListener(ev: 'lift', cb: (d: LiftEnd) => void): Promise<{ remove(): void }>;
   addListener(ev: 'fit', cb: (d: { ok: boolean; why: string }) => void): Promise<{ remove(): void }>;
-  addListener(ev: 'slideBegin', cb: (d: { id: number }) => void): Promise<{ remove(): void }>;
+  addListener(ev: 'slideBegin', cb: (d: { id: number; at?: number }) => void): Promise<{ remove(): void }>;
   addListener(ev: 'slideEnd', cb: (d: { id: number; why: string }) => void): Promise<{ remove(): void }>;
 }
 /** 進出動畫頁的過場：整張拼圖從 l/t/w/h 這個框（CSS 點）移到這一版的新位置，dur 毫秒，曲線同 cubic-bezier */
-type SlideMsg = { id: number; l: number; t: number; w: number; h: number; dur: number; x1: number; y1: number; x2: number; y2: number };
+type SlideMsg = { id: number; now?: boolean; l: number; t: number; w: number; h: number; dur: number; x1: number; y1: number; x2: number; y2: number };
 /** 都是 WebView 的 CSS 點 */
 /** 單一畫面模式的底色塊／照片可以多畫的範圍（CSS 點） */
 type Fill = { l: number; t: number; r: number; b: number; cr: number; cg: number; cb: number };
@@ -744,7 +744,7 @@ export class NativeCollageLayer {
       void retain(api.addListener('lift', d => { if (this.shown) liftSetter?.(d); }));
       void retain(api.addListener('fit', d => { if (this.shown) fitSetter?.(!!d.ok, String(d.why || '')); }));
       void retain(api.addListener('cam', d => { if (!this.shown) return; const g = globalThis as any; g.__abaiNativeCamN = (g.__abaiNativeCamN || 0) + 1; camSetter?.(d.k, d.tx, d.ty); }));
-      void retain(api.addListener('slideBegin', d => { if (d.id === this.slideId) { const f = this.slideBegun; this.slideBegun = null; f?.(); } }));
+      void retain(api.addListener('slideBegin', d => { if (d.id === this.slideId) { const f = this.slideBegun; this.slideBegun = null; f?.(d.at ? Date.now() - d.at : 0); } }));
       void retain(api.addListener('slideEnd', d => { if (d.id === this.slideId) this.slideWait?.(String(d.why || '')); }));
       const placed = retain(api.addListener('placed', d => {
         if (!this.shown || !this.genPaths.has(d.generation)) return;
@@ -976,6 +976,7 @@ export class NativeCollageLayer {
   /** moving：畫面正在移動（捏合、平移、跟著版面位置變）→ 原生每張照片往外多畫一圈，蓋住「網頁的洞先動、原生晚一格」露出的黑 */
   private send(canvas: HTMLCanvasElement, canvasCells: CanvasCell[], moving = false, measured?: DOMRect) {
     if (!this.api || this.disposed) return;
+    if (this.pinned) return;   // 釘在起點、網頁正在播收尾：原生停在原本那張，等一下整張一起移（中途送會換成別的位置）
     (globalThis as any).__abaiLayerResend = this.resend;
     /* 12/13 實機：捏合放手時畫布換解析度（寬高變了）、新的格子還沒畫出來，這時用舊格子（舊解析度的像素座標）配新寬高重送，
        原生那一格照片變小、下一格才回來 → 看起來「彈一下、被裁切」。舊格子只能配它當時的畫布大小，等正式重畫送新格子 */
@@ -1327,14 +1328,14 @@ export class NativeCollageLayer {
   private pendingSlide: SlideMsg | null = null;
   private slideId = 0;
   private slideWait: ((why: string) => void) | null = null;
-  private slideBegun: (() => void) | null = null;
+  private slideBegun: ((late: number) => void) | null = null;
   get canSlide() {
     try { if (localStorage.getItem('abaiMotionOnePiece') === '0' || localStorage.getItem('abaiNativeGesture') === '0') return false; } catch { /* 無痕 */ }
     return this.isSolo && this.slideOk && !this.spatial && !!this.api?.overlayShow;
   }
   /** 從 from 這個框（現在螢幕上的位置）移到新版面。paint＝照新版面畫一次，新位置和過場在同一則訊息送出。
       原生到定位時完成（沒接到、收掉、逾時也會完成，附原因） */
-  slide(from: { l: number; t: number; w: number; h: number }, dur: number, c: [number, number, number, number], paint: () => void, begun?: () => void): Promise<string> {
+  slide(from: { l: number; t: number; w: number; h: number }, dur: number, c: [number, number, number, number], paint: () => void, begun?: (late: number) => void, now = false): Promise<string> {
     const id = ++this.slideId; this.slideBegun = begun ?? null;
     this.pinned = false;
     this.slideWait?.('next');
@@ -1343,7 +1344,7 @@ export class NativeCollageLayer {
       const timer = window.setTimeout(() => fin('timeout'), dur + 1600);
       this.slideWait = fin;
     });
-    this.pendingSlide = { id, ...from, dur, x1: c[0], y1: c[1], x2: c[2], y2: c[3] };
+    this.pendingSlide = { id, ...from, dur, x1: c[0], y1: c[1], x2: c[2], y2: c[3], ...(now ? { now } : {}) };
     paint();
     if (this.pendingSlide && this.last && this.shown) { sendWhy = 'slide'; this.send(this.last.canvas, this.last.cells); }
     if (this.pendingSlide) { this.pendingSlide = null; this.slideWait?.('notSent'); }

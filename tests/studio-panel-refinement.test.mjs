@@ -30,7 +30,7 @@ test('art effect choices move up only within their own page',()=>{
 });
 test('random pattern feedback uses opaque white and a longer animation',()=>{
  const s=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
- const block=s.slice(s.indexOf("{transform:'rotate(0deg) scale(1)'",s.indexOf('ref={el => { shuffleRef.current = el;')),s.indexOf('{/* 動畫頁的播放列'));
+ const block=s.slice(s.indexOf("{transform:'rotate(0deg) scale(1)'",s.indexOf('ref={shuffleHold}')),s.indexOf('{/* 動畫頁的播放列'));
  assert.match(block,/duration:680/);
  assert.match(block,/border-0 text-white active:scale-90/);
  assert.ok(!block.includes('opacity:'));
@@ -39,8 +39,8 @@ test('random pattern feedback uses opaque white and a longer animation',()=>{
 test('creative reset sits lower without moving animation playback controls',()=>{
  const s=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
  // 位置不變（動畫頁抬高 76、其他頁貼底），改用位移，進出動畫頁時才能跟照片同一刻動
- assert.match(s,/translateY\(\$\{up \? -76 : 0\}px\)/);
- assert.match(s,/translateY\(\$\{activeTabRef\.current === 'motion' \? -76 : 0\}px\)/);
+ assert.match(s,/ref=\{shuffleHold\}/);
+ assert.match(readFileSync(new URL('../utils/motionLift.ts',import.meta.url),'utf8'),/LIFT_RISE = 76/);
  assert.match(s,/bottom: 0,\s*opacity: kbInset/);
  assert.match(s,/p-3 bg-transparent border-0 text-white/);
 });

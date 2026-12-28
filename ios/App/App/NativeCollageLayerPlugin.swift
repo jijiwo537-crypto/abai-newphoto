@@ -1956,7 +1956,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let slideMsg: Slide? = call.getObject("slide").flatMap { o in
             func n(_ k: String) -> Double? { (o[k] as? NSNumber)?.doubleValue }
             guard let l = n("l"), let t = n("t"), let w = n("w"), let h = n("h"), let dur = n("dur"), w > 0, h > 0, dur > 0 else { return nil }
-            return Slide(id: Int(n("id") ?? 0), from: CGRect(x: l, y: t, width: w, height: h), dur: dur / 1000, x1: n("x1") ?? 0.42, y1: n("y1") ?? 0, x2: n("x2") ?? 0.58, y2: n("y2") ?? 1)
+            return Slide(id: Int(n("id") ?? 0), from: CGRect(x: l, y: t, width: w, height: h), dur: dur / 1000, x1: n("x1") ?? 0.42, y1: n("y1") ?? 0, x2: n("x2") ?? 0.58, y2: n("y2") ?? 1, now: o["now"] as? Bool ?? false)
         }
         let sentAt = (call.getDouble("sentAt") ?? 0), recvAt = Date().timeIntervalSince1970 * 1000
         let qaNoCube = call.getBool("qaNoCube")
@@ -2548,7 +2548,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
        網頁那層（遮罩、圖案、文字）跑網頁的動畫、照片由原生每格重畫；網頁正忙著換面板，動畫晚開始、照片先走，每個東西就對不上。
        現在整張拼圖（照片＋上層圖）在同一個圖層裡，過場只動這一個圖層（跟兩指縮放同一套）→ 任何一格都不可能錯開。
        上層圖還沒換成原生顯示之前先停在起點，換好的那一格才開始動 */
-    struct Slide { let id: Int; var from: CGRect; let dur: CFTimeInterval; let x1, y1, x2, y2: Double; var begin: CFTimeInterval? = nil
+    struct Slide { let id: Int; var from: CGRect; let dur: CFTimeInterval; let x1, y1, x2, y2: Double; var now = false; var begin: CFTimeInterval? = nil
         /// cubic-bezier：解 x(u)=t 再取 y(u)（跟網頁原本的過場同一條曲線）
         func ease(_ t: Double) -> Double {
             if t <= 0 { return 0 }; if t >= 1 { return 1 }
@@ -2577,11 +2577,17 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private func takeSlide(_ m: Slide, _ v: ABAICollageLayerView) {
         var s = m
         /* 上一段還沒跑完又切頁：從螢幕上現在的位置接著走 */
-        if let old = slide, let r = v.sceneRect { s.from = slideRect(old, r); s.begin = nil; stopSlide(); slideDone(old.id, "next") }
+        if let old = slide, let r = v.sceneRect {
+            /* 專業測試：接手的那一刻，螢幕上真正的位置跟新的起點差幾點（要是 0 才沒有瞬移） */
+            if old.begin != nil, let f = v.shownCanvas, let p = v.layer.presentation() {
+                let c = CGPoint(x: v.bounds.midX, y: v.bounds.midY), a = p.affineTransform(), at = slideRect(old, r)
+                stat("slideTurn"); stat("slideJump", Double(Swift.max(abs(c.x + (f.minX - c.x) * a.a + a.tx - at.minX), abs(c.y + (f.minY - c.y) * a.d + a.ty - at.minY))), max: true)
+            }
+            s.from = slideRect(old, r); s.begin = nil; stopSlide(); slideDone(old.id, "next") }
         gesture = nil; spring?.invalidate(); spring = nil; springFinish = nil; awaitJS = nil
         v.hideCover(); v.coverNext = false; v.onSwapped?(); v.onSwapped = nil
         slide = s; stat("slides")
-        if !v.overlayLayer.isHidden && v.overlayLayer.contents != nil { DispatchQueue.main.async { [weak self] in self?.runSlide() } }
+        if s.now || !v.overlayLayer.isHidden && v.overlayLayer.contents != nil { DispatchQueue.main.async { [weak self] in self?.runSlide() } }
         /* 上層圖一直沒來（不該發生）：1 秒後直接到定位，畫面不會卡在起點 */
         let id = s.id
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in if let w = self?.slide, w.id == id, w.begin == nil { self?.finishSlide("timeout") } }
@@ -2595,7 +2601,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         v.applyCompositor(from: v.shownCanvas, to: v.shownCanvas)
         if v.slideRun != nil { stat("slideRuns") }
         let id = s.id
-        notifyListeners("slideBegin", data: ["id": id])   // 真的開始滑了：網頁上要跟著走的按鈕這一刻才動
+        notifyListeners("slideBegin", data: ["id": id, "at": Date().timeIntervalSince1970 * 1000])   // 真的開始滑了：網頁上要跟著走的按鈕這一刻才動
         /* 專業測試：走到一半時，系統動畫算出來的位置跟該在的位置差幾點 */
         DispatchQueue.main.asyncAfter(deadline: .now() + s.dur / 2) { [weak self] in
             guard let self = self, let w = self.slide, w.id == id, let v = self.view, let to = v.sceneRect, let f = v.shownCanvas, let p = v.layer.presentation() else { return }
