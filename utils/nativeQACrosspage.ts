@@ -41,6 +41,7 @@ export async function swapLiftCheck(o: { say: (ok: boolean, t: string) => void; 
     const s = await api.stats(), rate = s.ticks / Math.max(1, s.ms) * 1000, max = Math.min(120, s.maxHz || 60);
     say(!s.showing && up()?.by?.startsWith('native') && up()?.done === swap, `${label}：原生畫、${s.showing ? '還留在畫面上' : '收掉了'}`);
     /* 省電模式系統會壓到 60：看得到就照實寫，不算錯 */
+    const slow = (s.hitches as number[][] | undefined)?.map(h => `${h[0].toFixed(0)}ms處${h[1].toFixed(0)}`).join('、'); if (slow) say(true, `${label}：慢的格 ${slow}；共 ${Number(s.ms).toFixed(0)}ms；主執行緒 ${(s.work || []).join('、') || '沒有記錄到'}`);
     const saver = !!s.lowPower, want = saver ? 60 : max; say(rate > want * .85 && s.slowest < 1000 / want * 3.2, `${label}：每秒 ${rate.toFixed(0)} 格（螢幕上限 ${max}${saver ? '、省電模式' : ''}）、最久一格 ${Number(s.slowest).toFixed(0)} 毫秒、彈到 ${Number(s.peak).toFixed(2)} 倍`); };
   const shot = async (key: string) => { const q = box(); return qa?.screenGrab?.({ key, x: q.left, y: q.top, w: q.width, h: q.height, pixels: true }); }, px = (r: any) => Uint8Array.from(atob(r.px), v => v.charCodeAt(0));
   const apart = (p: any, q: any) => { const m = px(p), n = px(q); let bad = 0; for (let i = 0; i < m.length; i += 4) if (Math.abs(m[i] - n[i]) + Math.abs(m[i + 1] - n[i + 1]) + Math.abs(m[i + 2] - n[i + 2]) > 60) bad++; return bad / (m.length / 4) * 100; };

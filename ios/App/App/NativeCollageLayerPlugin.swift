@@ -2710,7 +2710,11 @@ final class MainGapProbe: NSObject {
     static func note(_ what: String, _ t0: CFTimeInterval) {
         let ms = (CACurrentMediaTime() - t0) * 1000
         if ms > 12, slow.count < 40 { slow.append("\(what) \(Int(ms))ms") }
+        if ms > 1 { if work.count > 200 { work.removeFirst(100) }; work.append((t0, what, ms)) }
     }
+    /// 主執行緒上做過的事（1 毫秒以上），給「哪一格慢了、當時在做什麼」對照用
+    private static var work: [(t: CFTimeInterval, what: String, ms: Double)] = []
+    func since(_ t: CFTimeInterval) -> [String] { Self.work.filter { $0.t >= t }.map { "\(Int(($0.t - t) * 1000)):\($0.what) \(String(format: "%.1f", $0.ms))" } }
     func takeSlow() -> [String] { let s = Self.slow; Self.slow = []; return s }
     func take() -> [Double] {
         if !Thread.isMainThread { return DispatchQueue.main.sync { take() } }
