@@ -47,7 +47,7 @@ export function nativeEditEnabled(): boolean {
   return nativeOnFlag('abaiNativeEdit');
 }
 
-const diag = { zoomOK: false, zoomEnds: 0, seq: 0, drawn: -1, shown: false, bakes: 0, bakeMs: 0, errors: 0, lastError: '', live: 0, liveBakes: 0, liveBakeMax: 0, asyncBakes: 0, geomSends: 0, lastRect: '', cubeSends: 0, lightSends: 0, needCube: 0, maxSide: 0, nativeSide: 0,
+const diag = { eligible: false, path: false, zoomOK: false, zoomEnds: 0, seq: 0, drawn: -1, shown: false, bakes: 0, bakeMs: 0, errors: 0, lastError: '', live: 0, liveBakes: 0, liveBakeMax: 0, asyncBakes: 0, geomSends: 0, lastRect: '', cubeSends: 0, lightSends: 0, needCube: 0, maxSide: 0, nativeSide: 0,
   /* 12/21 第九輪：縮放中每格花在哪（專業測試讀完自己歸零）：網頁送出前準備、送到原生回來、原生每格準備、原生拿畫布等、原生跳過 */
   prepMax: 0, rtMax: 0, nDrawMax: 0, nWaitMax: 0, nSkips: 0, nDraws: 0, cacheBuilds: 0, cacheHits: 0, cacheMB: 0 };
 (globalThis as any).__abaiEditNativeState = diag;
@@ -118,6 +118,7 @@ export function useNativeEditPreview(o: {
   const on = isNative() && nativeEditEnabled() && o.eligible && !!o.path;
 
   /* 不再符合（空間類效果、放大手勢、離開）：同步把網頁畫布放回來，原生那張留著不用管 */
+  diag.eligible = !!o.eligible; diag.path = !!o.path;
   const unpunch = () => { const s = st.current; s.want = -1; s.pending = false; if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; } if (s.watch) { cancelAnimationFrame(s.watch); s.watch = 0; } if (s.restore) { s.restore(); s.restore = null; diag.shown = false; }
     s.zoomSent = false;
     if (diag.zoomOK) { diag.zoomOK = false; void s.api?.zoomOff().then(c => { if (c.moved) oRef.current.onZoom?.({ phase: 'end', k: c.k, tx: c.tx, ty: c.ty }); }).catch(() => {}); } };

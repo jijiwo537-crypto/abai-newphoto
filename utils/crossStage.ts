@@ -119,6 +119,16 @@ export function sortPieces(things: SortThing[], count: number, pw: number, ph: n
   return { pages, order };
 }
 type Sent = { print: string; density: number };
+/** 測試用：最近做了什麼（只在專業測試時記） */
+const trace = (what: string) => { const g = globalThis as any; if (typeof g.__abaiQAFiles !== 'function') return; const l = (g.__abaiStageLog ||= []) as [number, string][]; l.push([Math.round(performance.now()), what]); if (l.length > 80) l.splice(0, l.length - 80); };
+/** 測試用：兩次的小圖差在哪（最大差、平均差、範圍） */
+const seenPics = new Map<string, { w: number; d: Uint8ClampedArray }>();
+const traceDiff = (key: string, w: number, d: Uint8ClampedArray) => {
+  if (typeof (globalThis as any).__abaiQAFiles !== 'function') { if (seenPics.size) seenPics.clear(); return; }
+  const old = seenPics.get(key); seenPics.set(key, { w, d }); if (!old || old.d.length !== d.length) return;
+  let most = 0, sum = 0, n = 0; const b = [1e9, 1e9, 0, 0]; for (let i = 0; i < d.length; i += 4) { const v = Math.max(Math.abs(d[i] - old.d[i]), Math.abs(d[i + 1] - old.d[i + 1]), Math.abs(d[i + 2] - old.d[i + 2]), Math.abs(d[i + 3] - old.d[i + 3])); if (!v) continue; most = Math.max(most, v); sum += v; n++; const x = i / 4 % w, y = Math.floor(i / 4 / w); b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); }
+  if (n) trace(`${key} 變了：${n} 點、最多 ${most}、平均 ${(sum / n).toFixed(1)}、在 ${b.join(',')}／${w}`);
+};
 const raf = () => new Promise(r => requestAnimationFrame(r));
 
 export class CrossStage {
@@ -140,14 +150,14 @@ export class CrossStage {
   }
   /** 內容可能變了：停手後重畫（真的有變的那幾頁才送） */
   dirty(ms = 260) {
-    this.version++; if (!this.api) return;
+    this.version++; if (!this.api) return; trace(`內容可能變了 v${this.version}`);
     clearTimeout(this.timer); this.timer = window.setTimeout(() => void this.sync(), ms);
     /* 照片解碼、字體、樣式有些晚一點才畫好，過一下再核對一次 */
     this.again.forEach(clearTimeout); this.again = [1100, 3200].map(t => window.setTimeout(() => { if (!this.working) void this.sync(); }, ms + t));
   }
   private print(page: number, v: StageView) {
     const c = this.host.capture(page * v.pw, 0, v.pw, v.ph, 160 / v.pw); if (!c) return '';
-    const h = pixelHash(c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data) + '|' + v.lines.length; c.width = c.height = 1; return h;
+    const px = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data, h = pixelHash(px) + '|' + v.lines.length; traceDiff('頁 ' + v.ids[page].slice(-4), c.width, px); c.width = c.height = 1; return h;
   }
   private async sync(): Promise<void> {
     if (!this.api || !this.live) return;
@@ -172,13 +182,13 @@ export class CrossStage {
         this.readyAt = -1; await raf(); if (at !== this.version || this.host.busy()) return this.later();
         this.close = '';   // 內容變了，特寫一定要跟著重畫（途中被打斷也不會漏）
         if (!await send(id, page * v.pw, 0, v.pw, v.ph, density)) return this.later();
-        this.sent.set(id, { print, density }); fresh = true;
+        trace(`送頁 ${id.slice(-4)}（${had ? had.print === print ? `不夠清楚 ${had.density.toFixed(2)}→${density.toFixed(2)}` : '內容不同' : '第一次'}）`); this.sent.set(id, { print, density }); fresh = true;
       }
       const q = stageClose(v), where = JSON.stringify([q, v.ids, v.lines.length]);
       if (fresh || this.close !== where) {
         this.readyAt = -1; this.close = ''; await raf(); if (at !== this.version || this.host.busy()) return this.later();
         if (!await send('close', q.x, q.y, q.w, q.h, v.max * D, { from: STAGE_PAGE_ZOOM })) return this.later();
-        this.close = where;
+        this.close = where; trace(`送特寫（${fresh ? '頁有變' : '位置有變'}）`);
       }
       /* 已經不需要的頁先忘掉：拆開的圖有沒有過期是看旁邊幾頁的紀錄，太晚清會把剛畫好的誤判成過期 */
       for (const id of [...this.sent.keys()]) if (!/^[so]:/.test(id) && !want.some(p => v.ids[p.page] === id)) this.sent.delete(id);
@@ -193,7 +203,7 @@ export class CrossStage {
       }
       const ids = [...want.map(p => v.ids[p.page]), ...split]; for (const id of [...this.sent.keys()]) if (!ids.includes(id)) this.sent.delete(id);
       await this.api.keep({ ids });
-      if (at === this.version) this.readyAt = at; else this.later();
+      if (at === this.version) { this.readyAt = at; trace(`準備好 v${at}`); } else this.later();
     } catch (e) { this.why = String((e as Error)?.message ?? e); this.readyAt = -1; } finally { this.working = false; }
   }
   // ── 排頁面 ──
@@ -267,7 +277,7 @@ export class CrossStage {
   /** 下面、上面的東西有沒有變：各畫一張小的比對 */
   private around(v: LiftView) {
     const D = Math.max(1, window.devicePixelRatio || 1), q = this.region(v, D), d = 160 / q.w;
-    return (['below', 'above'] as const).map(side => { const c = this.host.part(v.id, side, q.x, q.y, q.w, q.h, d); if (!c) return '-'; const h = pixelHash(c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data); c.width = c.height = 1; return h; }).join('|');
+    return (['below', 'above'] as const).map(side => { const c = this.host.part(v.id, side, q.x, q.y, q.w, q.h, d); if (!c) return '-'; const px = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data, h = pixelHash(px); traceDiff(`${side} ${v.id.slice(-6)}`, c.width, px); c.width = c.height = 1; return h; }).join('|');
   }
   /** 看得到的範圍（整排頁面的座標），邊剛好在螢幕像素上 */
   private region(v: LiftView, D: number) {
@@ -356,7 +366,7 @@ export class CrossStage {
   begin(startDist: number, colors: { seam: string; back: string }) {
     if (!this.api) { this.why = '沒有原生'; return; }
     const v = this.host.view(); if (!v) { this.why = '這時候不交給原生'; return; }
-    if (!this.ready() && !this.same(v)) { this.why = '圖還沒準備好'; return; }
+    if (!this.ready() && !this.same(v)) { this.why = '圖還沒準備好'; trace(`縮放沒接 v${this.version}／準備好 v${this.readyAt}`); return; }
     const seq = ++this.seq, need = stagePages(v).map(p => v.ids[p.page]); this.why = '';
     void this.api.begin({ seq, ids: v.ids, need, pw: v.pw, ph: v.ph, l: v.l, t: v.t, w: v.w, h: v.h, cy: v.cy, anchorC: v.anchorC, anchorPx: v.anchorPx, plus: v.plus, base: v.k, startDist, min: v.min, max: v.max, seam: 1.3, seamColor: stageHex(colors.seam), back: stageHex(colors.back), controls: v.controls, lines: v.lines })
       .then((r: { ok: boolean; why?: string }) => { if (r?.ok) { this.showing = seq; if (seq !== this.seq) void this.api?.finish({ seq, force: true }); } else this.why = r?.why ?? '原生沒接'; }).catch(() => {});
