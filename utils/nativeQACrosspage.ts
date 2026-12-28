@@ -689,6 +689,25 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
       } finally { await qa.whitePause?.({ on: false }); await sg.qaFingers({ off: true }); }
       return r.out();
     } },
+    { id: 'crossZoomLayout', limitSec: 160, name: '跨頁拼圖：放滿照片的佈局（一大兩小、無縫、中間有小方塊）放大、縮小時不會多出一塊、沒有黑線', run: async () => {
+      const r = report(), qa = await nativePlugin<any>('ABAIQA').catch(() => null), sg = await nativePlugin<any>('ABAICrossStage').catch(() => null); if (!qa?.screenGrab || !sg?.stats) return { ok: false, detail: '這台沒有截圖接口' };
+      await start(3); const files = (window as any).__abaiQAFiles(), v = previewRect(one('[data-grid-preview-viewport]')!);
+      const grab = async (key: string) => { const s = await qa.screenGrab({ key, x: v.left, y: v.top, w: v.width, h: v.height - 4, hd: true, pixels: true }); return { w: s.w as number, h: s.h as number, a: Uint8Array.from(atob(s.px), c => c.charCodeAt(0)) }; };
+      /* 3×3 平均再比；另外找「整排都不一樣」的橫線、直線（多出一塊、黑線都會變成一整排） */
+      const apart = (p: any, q: any) => { const at = (o: any, x: number, y: number, c: number) => { let t = 0; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) t += o.a[((y + j) * o.w + x + i) * 4 + c]; return t / 9; }; let sum = 0, n = 0, bad = 0; const rows = new Map<number, number>(), cols = new Map<number, number>(); for (let y = 2; y < p.h - 2; y += 2) for (let x = 2; x < p.w - 2; x += 2) { let d = 0; for (let c = 0; c < 3; c++) d = Math.max(d, Math.abs(at(p, x, y, c) - at(q, x, y, c))); sum += d; n++; if (d > 22) { bad++; rows.set(y, (rows.get(y) ?? 0) + 1); cols.set(x, (cols.get(x) ?? 0) + 1); } } const row = Math.max(0, ...rows.values()) / (p.w / 2), col = Math.max(0, ...cols.values()) / (p.h / 2); return { mean: sum / n, bad: bad / n * 100, line: Math.max(row, col) * 100, where: [...rows.keys()].length ? `，高 ${(Math.min(...rows.keys()) / p.w * v.width).toFixed(0)}～${(Math.max(...rows.keys()) / p.w * v.width).toFixed(0)}` : '' }; };
+      await qa.whitePause?.({ on: true });
+      try { for (const pick of [0, 1, 2]) {
+        await open('layout'); const b = all<HTMLButtonElement>('[data-layout-panel] button').filter(b => /^3張:/.test(b.title))[pick]; if (!b) { r.note(`第 ${pick + 1} 種三格佈局沒有`); continue; } b.click(); await k.sleep(900); await close(); const id = [...all<HTMLElement>('[data-layout-content-wrapper]')].pop()?.dataset.layoutId; if (!id) { r.say(false, '加不進佈局'); break; }
+        await api().fillTestLayout(id, files); await k.sleep(1200); if (pick === 1) { api().patchLayout(id, { seamless: true }); await k.sleep(900); } api().deselect(); await k.sleep(900);
+        for (const z of [1.8, .55, 1.31, .82]) {
+          await wait(() => api().stage().ready(), 9000); const h = zoomHand(sg, true), now = one('[data-page-id]')!.getBoundingClientRect().width / api().previewW, g = z / now; await h.down(); for (let i = 1; i <= 16; i++) { h.move(1 + (g - 1) * i / 16); await frame(); } await h.up(); await wait(() => !api().stage().showing, 3000); await k.sleep(1100); await wait(() => api().stage().ready(), 9000);
+          const rest = await grab('zl-rest'), h2 = zoomHand(sg, true); await h2.down(); await k.sleep(200); const on = api().stage().showing > 0, d = apart(rest, await grab('zl-on')); await h2.up(); await k.sleep(700); const at = one('[data-page-id]')!.getBoundingClientRect().width / api().previewW;
+          r.say(on && d.mean < 1.5 && d.bad < .9 && d.line < 12, `${b.title.replace('3張: ', '')}${pick === 1 ? '（無縫）' : ''} ${at.toFixed(2)} 倍：換手差 ${d.mean.toFixed(2)}、明顯不同 ${d.bad.toFixed(2)}%、最長一條 ${d.line.toFixed(0)}%${d.where}${on ? '' : `（原生沒接：${api().stage().why}）`}`);
+        }
+        { const w = one('[data-page-id]')!.getBoundingClientRect().width / api().previewW, h = zoomHand(sg, true); await wait(() => api().stage().ready(), 9000); await h.down(); for (let i = 1; i <= 10; i++) { h.move(1 + (1 / w - 1) * i / 10); await frame(); } await h.up(); await k.sleep(900); }
+      } } finally { await qa.whitePause?.({ on: false }); await sg.qaFingers({ off: true }); }
+      return r.out();
+    } },
     { id: 'crossLift', limitSec: 240, name: '跨頁拼圖：照片（含陰影、羽化、描邊發光）、文字、圖形的移動、縮放、旋轉由原生每秒 120 格直接動，放手那一格看不出換手', run: async () => {
       const r = report(), qa = await nativePlugin<any>('ABAIQA').catch(() => null), sg = await nativePlugin<any>('ABAICrossStage').catch(() => null); if (!qa?.screenGrab || !sg?.drive) return { ok: false, detail: '這台沒有截圖接口' };
       await start(3); const W = api().previewW, H = api().previewH, spots = [{ i: 0, x: W * .06, y: H * .08, width: W * .5, height: W * .4 }, { i: 1, x: W * .27, y: H * .33, width: W * .46, height: W * .4 }, { i: 2, x: W * .5, y: H * .52, width: W * .45, height: W * .4 }]; api().placeFloats(spots); await k.sleep(600);
