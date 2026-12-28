@@ -378,7 +378,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
             if self.view == nil {
                 guard let v = ABAIMetalView.make(frame: .zero) else { call.reject("這台裝置沒有 Metal"); return }
                 parent.insertSubview(v, belowSubview: web)
-                v.onDrawn = { [weak self] s in self?.zoomBaseDrawn(s); self?.notifyListeners("drawn", data: ["seq": s]) }
+                v.onDrawn = { [weak self] s in self?.zoomBaseDrawn(s); guard let me = self else { return }; me.notifyListeners("drawn", data: ["seq": s, "zoomOK": me.zoomCfg?.on == true && me.view?.zoomable == true]) }
                 self.view = v
             }
             /* 局部陰影亮部要的底圖這邊沒有（網頁以為傳過了）：什麼都不改、請網頁連底圖再送一次（不能先畫一張沒有陰影亮部的） */

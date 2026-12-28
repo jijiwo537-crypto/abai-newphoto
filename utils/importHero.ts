@@ -637,6 +637,8 @@ function finish(g: HTMLDivElement, ms: number) {
   window.setTimeout(landNow, ms * 0.4);   // 替身淡到一半多一點（照片本人已經看得到）就開始
   g.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms, easing: 'ease-out', fill: 'forwards' }).finished.catch(() => {}).finally(() => {
     g.remove();
+    /* 替身裡最多疊著三張解好的照片：不清掉來源的話，要等系統自己回收才放（12/29 實機：連續匯入三次，回主頁還佔 165MB） */
+    g.querySelectorAll('img').forEach(im => im.removeAttribute('src'));
     if (tmp) void nativeImage().then(p => p?.remove({ path: tmp })).catch(() => {});
   });
 }

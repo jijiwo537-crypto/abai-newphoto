@@ -41,7 +41,8 @@ export function zoomSteps(q: Kit): { id: string; name: string; run: () => Promis
       await q.sleep(2500); try { await qa?.whitePause?.({ on: true }); } catch { /* 舊版沒有 */ }
       const el = content(); if (!el) throw Error('找不到縮放層'); const stage = el.parentElement!, s = stage.getBoundingClientRect(), cx = s.left + s.width / 2, cy = s.top + s.height / 2 - 20;
       const native = () => !!np && !!(window as any).__abaiEditNativeState?.shown && !!(window as any).__abaiEditNativeState?.zoomOK;
-      const isNative = native(); if (np) say(isNative, '編輯頁的手指由原生直接接');
+      for (let w = 0; np && w < 40 && !native(); w++) await q.sleep(100);
+      const isNative = native(), es = (window as any).__abaiEditNativeState; if (np) say(isNative, `編輯頁的手指由原生直接接（原生在畫 ${!!es?.shown}、可以接手指 ${!!es?.zoomOK}、照片長邊 ${es?.nativeSide ?? '？'}／${es?.maxSide ?? '？'}${es?.lastError ? `、${es.lastError}` : ''}）`);
       const k = async () => isNative ? (await np.zoomStat({})).k as number : camOf(el).k;
       const gaps: number[] = []; let last = 0; const tick = async () => { const n = await frame(), now = performance.now(); if (last) gaps.push(now - last); last = now; return n; };
       const pinch = async (r0: number, r1: number, n: number, each?: () => void, mx = 0, my = 0) => { last = 0; hand.send('down', 1, cx - r0, cy); hand.send('down', 2, cx + r0, cy); await tick(); for (let i = 1; i <= n; i++) { const r = r0 + (r1 - r0) * i / n, u = i / n; hand.send('move', 1, cx - r + mx * u, cy + my * u); hand.send('move', 2, cx + r + mx * u, cy + my * u); await tick(); each?.(); } };

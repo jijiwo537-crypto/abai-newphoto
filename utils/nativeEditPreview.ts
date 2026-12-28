@@ -20,7 +20,7 @@ interface Api {
   hide(): Promise<void>;
   zoomOff(): Promise<{ moved: boolean; k: number; tx: number; ty: number }>;
   zoomVeto(): Promise<void>;
-  addListener(ev: 'drawn', cb: (d: { seq: number }) => void): Promise<{ remove(): void }>;
+  addListener(ev: 'drawn', cb: (d: { seq: number; zoomOK?: boolean }) => void): Promise<{ remove(): void }>;
   addListener(ev: 'zoom', cb: (d: NativeZoomEvent) => void): Promise<{ remove(): void }>;
 }
 /** 原生自己接手指縮放照片：begin＝開始動了、end＝停好了（最後的位置）、refuse＝這次接不了，網頁接手 */
@@ -189,6 +189,8 @@ export function useNativeEditPreview(o: {
     if (!api) { if (live) unpunch(); return; }
     if (!s.listener) s.listener = await api.addListener('drawn', d => {
       diag.drawn = Math.max(diag.drawn, d.seq);
+      /* 12/29 實機：剛匯入時照片還在解，show 回來那一刻還不能接手指 → 要等真的畫好才知道。以前沒有補這一次，之後就一直由網頁縮放（60 格） */
+      if (d.zoomOK !== undefined && s.zoomSent && (d.seq === s.want || s.restore)) diag.zoomOK = d.zoomOK;
       /* 12/21 拖動中：原生又畫好一版，排著的最新顏色接著送 */
       if (s.pending && s.restore) liveNow();
       if (d.seq !== s.want || s.restore) return;

@@ -223,8 +223,8 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
         const c=shot(d.cells,d.clips,d.sources,d.fused,view,W,H);if(!c)return null;
         if(side==='mask'&&d.fused<0)return c;
         const x=get2dWide(c)!;x.save();x.globalCompositeOperation='destination-in';x.setTransform(m);
-        /* 佈局的邊：直的邊往外對齊到整數像素（跟整張擷取時同一條規則，見 ClassicVectorScene） */
-        if(Math.abs(m.b)<1e-9&&m.a>0){const p=m.transformPoint({x:0,y:0}),q=m.transformPoint({x:d.width,y:d.height}),l=Math.floor(p.x+1e-3),t=Math.floor(p.y+1e-3);x.setTransform(1,0,0,1,0,0);x.fillRect(l,t,Math.ceil(q.x-1e-3)-l,Math.ceil(q.y-1e-3)-t);}
+        /* 佈局的邊，跟畫面同一條規則：融合時著色器用像素中心決定畫不畫（四捨五入）；其他是往外對齊到整數像素（見 ClassicVectorScene） */
+        if(Math.abs(m.b)<1e-9&&m.a>0){const p=m.transformPoint({x:0,y:0}),q=m.transformPoint({x:d.width,y:d.height}),lo=d.fused>=0?Math.round:(v:number)=>Math.floor(v+1e-3),hi=d.fused>=0?Math.round:(v:number)=>Math.ceil(v-1e-3),l=lo(p.x),t=lo(p.y);x.setTransform(1,0,0,1,0,0);x.fillRect(l,t,hi(q.x)-l,hi(q.y)-t);}
         else x.fillRect(0,0,d.width,d.height);
         x.restore();return c;
       },
