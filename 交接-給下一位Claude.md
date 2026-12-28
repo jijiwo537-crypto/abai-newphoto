@@ -27,6 +27,14 @@
 
 > 比下面所有內容新；衝突時以這節為準。
 
+## 12/28 跨頁拼圖第二批（工作分支 d0a85eda，編譯成功，**還沒裝到手機、還沒上 main**）
+- 白縫：`utils/photoSeams.ts` 的 `photoSeamSpans` 只補貼住的那一段；`ClassicPhotoLayer.updateSeams` 畫。以前左右邊完全沒補。測試 `crossSeam`（把修正關掉會抓到 9～26 次白縫）。
+- 開欄位縮放掉到下面：`panelPageTop`，途中與放手共用。測試 `crossPanelZoom`。
+- 「⋯」選單改 UIKit `ABAIPageMenuButton`（NativeGlassPlugin）：電腦測不到，一定要跑 `crossMenu` 並用手點一次。
+- 選中震動 `utils/selectHaptic.ts`；四邊細長條 `STRETCH_BAR`；空格只留加號。
+- 下一步：手機存好回主頁 → 安裝 → crossReal crossTidy crossMenu crossSeam crossPanelZoom pickHaptic collagePickHaptic crossPageCopy crossPanels crossMotion crossManyPages layoutPinchFilm layoutZoomJitter → 過了才推 main。
+- 還沒解：`creativePinchFilm` 偶發沒過、存檔發光偶發差異（重現不出來）。
+
 ## 現況
 - 工作樹 `~/Developer/abai-v134-claude`，分支 `claude/v134-fixes`，程式到**第六十輪**，都已推送。還沒合併到 `main`，要等手機整輪通過。
 - 手機 r55A（2e056c9d，8 項過 5 項、0 閃退）：videoLeave、realVideoLayout、dotLine（記憶體只差 7MB）、deepMatch 功能與流暢度都過。第五十六輪處理剩下三項，**還沒在手機驗**，下一批跑：`collageVideos hdrVideo layoutVideos dotSameAsPreview`。
