@@ -143,6 +143,31 @@ final class ABAICrossStageView: UIView {
     }
 }
 
+/// 選中的物件：畫面拆成「下面、物件、上面」，手指一動就只移動物件那一層（規則與手勢在 ABAIObjectLift，跟創意拼圖同一套）
+final class ABAICrossLiftView: UIView {
+    let lift = ABAIObjectLift()
+    private let below = CALayer(), host = CALayer()
+    private var seams: [CALayer] = []
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false; clipsToBounds = true; isHidden = true
+        below.contentsGravity = .resize; layer.addSublayer(below); layer.addSublayer(host); lift.attach(to: host)
+        lift.guideColor = UIColor(red: 0x3b / 255, green: 0x82 / 255, blue: 0xf6 / 255, alpha: 1)
+    }
+    required init?(coder: NSCoder) { nil }
+    /// strip：整排頁面在這個畫面裡的位置；region：下面、上面那兩張圖蓋住的範圍（以整排左上角為準）
+    func arrange(strip: CGRect, region: CGRect, below pic: ABAIStagePicture, seams xs: [CGFloat], seamWidth: CGFloat, seamColor: UIColor, back: UIColor) {
+        ABAICrossStageView.quiet {
+            layer.backgroundColor = back.cgColor; host.frame = strip
+            below.contents = pic.levels[0].surface; below.frame = region.offsetBy(dx: strip.minX, dy: strip.minY)
+            while seams.count > xs.count { seams.removeLast().removeFromSuperlayer() }
+            while seams.count < xs.count { let l = CALayer(); layer.addSublayer(l); seams.append(l) }
+            for (l, x) in zip(seams, xs) { l.backgroundColor = seamColor.cgColor; l.frame = CGRect(x: strip.minX + x - seamWidth / 2, y: strip.minY, width: seamWidth, height: strip.height) }
+            lift.aboveBox = region
+        }
+    }
+}
+
 @objc(CrossStagePlugin)
 public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "CrossStagePlugin"
@@ -156,9 +181,13 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "finish", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stats", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "qaFingers", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "lift", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "grab", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "drop", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "drive", returnType: CAPPluginReturnPromise),
     ]
     private var touches: NativeCollageLayerPlugin.TouchTap?
-    private var order: [ObjectIdentifier] = [], points: [ObjectIdentifier: CGPoint] = [:]
+    private var order: [ObjectIdentifier] = [], points: [ObjectIdentifier: CGPoint] = [:], starts: [ObjectIdentifier: CGPoint] = [:]
     private var fake: [CGPoint]?
     private var pictures: [String: ABAIStagePicture] = [:]
     private var close: (picture: ABAIStagePicture, rect: CGRect, from: CGFloat)?
@@ -169,10 +198,10 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
     private var beganAt: CFTimeInterval = 0, ticks = 0, slowest: CFTimeInterval = 0, hitches: [[Double]] = [], lasted: CFTimeInterval = 0, drawn: [[Double]] = []
 
     public override func load() {
-        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.stop() }
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.stop(); self?.liftView?.lift.cancel(); self?.liftView?.isHidden = true }
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self = self else { return }
-            if case .off = self.phase { self.pictures = [:]; self.close = nil; self.stage?.removeFromSuperview(); self.stage = nil; self.notifyListeners("dropped", data: [:]) }
+            if case .off = self.phase { self.pictures = [:]; self.close = nil; self.stage?.removeFromSuperview(); self.stage = nil; self.closeLift(); self.notifyListeners("dropped", data: [:]) }
         }
     }
     private final class Relay { weak var p: CrossStagePlugin?; init(_ p: CrossStagePlugin) { self.p = p }
@@ -189,13 +218,14 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
                 r.onTouches = { [weak self, weak web] phase, set in
                     guard let self = self, let web = web else { return }
                     for t in set { let id = ObjectIdentifier(t)
-                        if phase == 2 { self.points[id] = nil; self.order.removeAll { $0 == id } } else { if self.points[id] == nil { self.order.append(id) }; self.points[id] = t.location(in: web) } }
+                        if phase == 2 { self.points[id] = nil; self.order.removeAll { $0 == id } } else { if self.points[id] == nil { self.order.append(id); self.starts[id] = t.location(in: web) }; self.points[id] = t.location(in: web) } }
+                    self.feedLift(phase != 1)
                 }
-                r.onReset = { [weak self] in self?.points = [:]; self?.order = [] }
+                r.onReset = { [weak self] in self?.points = [:]; self?.starts = [:]; self?.order = []; self?.feedLift(true) }
                 web.addGestureRecognizer(r); self.touches = r
             } else if !on {
                 self.stop(); if let r = self.touches { web.removeGestureRecognizer(r) }
-                self.touches = nil; self.points = [:]; self.order = []; self.pictures = [:]; self.close = nil; self.stage?.removeFromSuperview(); self.stage = nil
+                self.touches = nil; self.points = [:]; self.order = []; self.pictures = [:]; self.close = nil; self.stage?.removeFromSuperview(); self.stage = nil; self.closeLift()
             }
             call.resolve()
         }
@@ -295,6 +325,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             var o: [String: Any] = ["ticks": self.ticks, "slowest": self.slowest * 1000, "ms": self.lasted * 1000, "maxHz": UIScreen.main.maximumFramesPerSecond, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled,
                                     "showing": self.stage?.isHidden == false, "pages": self.pictures.count, "mb": Double(self.pictures.values.reduce(self.close?.picture.bytes ?? 0) { $0 + $1.bytes }) / 1_048_576, "hitches": self.hitches, "work": (self.drawn.map { $0[2] }.max() ?? 0)]
+            if let v = self.liftView { o["lift"] = ["shown": !v.isHidden, "active": v.lift.active, "gen": self.liftReady, "cx": v.lift.cfg.cx, "cy": v.lift.cfg.cy, "w": v.lift.cfg.w, "rot": v.lift.cfg.rot, "snaps": v.lift.snaps] }
             if let v = self.stage { let q = v.pose(v.z); o["pose"] = ["x": Double(v.frame.minX + q.x), "y": Double(v.frame.minY + q.y), "z": Double(v.z)] }
             call.resolve(o)
         }
@@ -302,6 +333,102 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
     /// 測試用：假裝有兩根手指（真的手指網頁送不出來）
     @objc func qaFingers(_ call: CAPPluginCall) {
         let pts = (call.getArray("pts") ?? []).compactMap { $0 as? [NSNumber] }.map { CGPoint(x: $0[0].doubleValue, y: $0[1].doubleValue) }, off = call.getBool("off") ?? false
-        DispatchQueue.main.async { self.fake = off ? nil : pts; call.resolve() }
+        DispatchQueue.main.async { let n = self.fake?.count ?? 0; self.fake = off ? nil : pts; self.feedLift(off || pts.count != n); call.resolve() }
+    }
+
+    // MARK: 選中的物件
+
+    private var liftView: ABAICrossLiftView?, liftSeq = 0, liftReady = 0
+    private lazy var snapTap = UIImpactFeedbackGenerator(style: .light)
+    private func feedLift(_ changed: Bool) {
+        guard let l = liftView?.lift, l.active, l.drive == nil else { return }
+        if changed { l.fingers(fingers) } else { l.move(fingers) }
+    }
+    private func closeLift() { liftView?.lift.detach(); liftView?.removeFromSuperview(); liftView = nil; liftReady = 0 }
+    /// 網頁畫布的原始像素（沒有預乘）→ 可以疊在別的東西上的圖
+    private static func overlayImage(_ o: JSObject?) -> CGImage? {
+        guard let o = o, let path = o["path"] as? String, let w = (o["pw"] as? NSNumber)?.intValue, let h = (o["ph"] as? NSNumber)?.intValue, w > 0, h > 0 else { return nil }
+        let url = URL(fileURLWithPath: path.hasPrefix("file://") ? String(path.dropFirst(7)) : path)
+        defer { try? FileManager.default.removeItem(at: url) }
+        guard let data = try? Data(contentsOf: url, options: .alwaysMapped), data.count >= w * h * 4,
+              let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue), let out = c.data else { return nil }
+        let ok: Bool = data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return false }
+            var src = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: base), height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w * 4)
+            var dst = vImage_Buffer(data: out, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: c.bytesPerRow), map: [UInt8] = [2, 1, 0, 3]
+            guard vImagePermuteChannels_ARGB8888(&src, &dst, &map, vImage_Flags(kvImageNoFlags)) == kvImageNoError else { return false }
+            var same = dst; return vImagePremultiplyData_RGBA8888(&dst, &same, vImage_Flags(kvImageNoFlags)) == kvImageNoError
+        }
+        return ok ? c.makeImage() : nil
+    }
+    private static func rect(_ a: Any?) -> CGRect { let v = (a as? [NSNumber])?.map { CGFloat($0.doubleValue) } ?? []; return v.count == 4 ? CGRect(x: v[0], y: v[1], width: v[2], height: v[3]) : .zero }
+    private static func nums(_ a: Any?) -> [Double] { (a as? [NSNumber])?.map { $0.doubleValue } ?? [] }
+    private func config(_ o: JSObject, _ old: ABAIObjectLift.Config) -> ABAIObjectLift.Config {
+        var c = old; let n = { (k: String, d: Double) in (o[k] as? NSNumber)?.doubleValue ?? d }
+        c.id = o["id"] as? String ?? old.id; c.cw = n("cw", old.cw); c.ch = n("ch", old.ch); c.cx = n("cx", old.cx); c.cy = n("cy", old.cy); c.w = n("w", old.w); c.h = n("h", old.h); c.rot = n("rot", old.rot)
+        c.kMin = n("kMin", 0.15); c.kMax = n("kMax", 8); c.slop = n("slop", 3); c.snap = (o["snap"] as? Bool) ?? true
+        let ink = Self.nums(o["ink"]); if ink.count == 4 { c.ink = ink }
+        c.lines = .init(cw: c.cw, ch: c.ch, xs: Self.nums(o["xs"]), ys: Self.nums(o["ys"]), seamXs: Self.nums(o["seamXs"]), seamYs: [], midXs: Self.nums(o["midXs"]), midYs: Self.nums(o["midYs"]))
+        c.scaleXs = c.lines.seamXs; c.mates = []
+        return c
+    }
+    /// 停手時先準備好三層。gen：第幾次準備（grab 時要對得上）
+    @objc func lift(_ call: CAPPluginCall) {
+        guard let gen = call.getInt("gen"), let cfg = call.getObject("config"), let low = call.getObject("below"), let obj = call.getObject("object") else { DispatchQueue.main.async { self.liftReady = 0; call.resolve(["ok": false]) }; return }
+        let top = call.getObject("above"), big = call.getObject("big"), box = Self.rect(call.getArray("box")), strip = Self.rect(call.getArray("strip")), region = Self.rect(call.getArray("region"))
+        let seams = Self.nums(call.getArray("seams")).map { CGFloat($0) }, seamWidth = CGFloat(call.getDouble("seam") ?? 1.3), seamColor = UIColor(hexString: call.getString("seamColor") ?? "#2C2C2C"), back = UIColor(hexString: call.getString("back") ?? "#070707")
+        DispatchQueue.global(qos: .userInitiated).async {
+            let t0 = CACurrentMediaTime(), url = URL(fileURLWithPath: ((low["path"] as? String) ?? "").replacingOccurrences(of: "file://", with: ""))
+            let pic = (try? Data(contentsOf: url, options: .alwaysMapped)).flatMap { ABAIStagePicture(rgba: $0, w: (low["pw"] as? NSNumber)?.intValue ?? 0, h: (low["ph"] as? NSNumber)?.intValue ?? 0, width: region.width, screen: 1, chain: false) }
+            try? FileManager.default.removeItem(at: url)
+            let o = Self.overlayImage(obj), a = Self.overlayImage(top), b = Self.overlayImage(big), ms = (CACurrentMediaTime() - t0) * 1000
+            DispatchQueue.main.async {
+                guard self.touches != nil, let web = self.bridge?.webView, let parent = web.superview, let pic = pic, let o = o, top == nil || a != nil else { self.liftReady = 0; call.resolve(["ok": false, "why": "圖讀不到"]); return }
+                if let v = self.liftView, v.lift.active || !v.isHidden { call.resolve(["ok": false, "why": "正在動"]); return }
+                let v = self.liftView ?? self.makeLiftView(); self.liftView = v
+                if v.superview !== parent { parent.insertSubview(v, aboveSubview: web) }
+                v.frame = web.convert(box, to: parent); v.arrange(strip: strip, region: region, below: pic, seams: seams, seamWidth: seamWidth, seamColor: seamColor, back: back)
+                let c = self.config(cfg, .init())
+                v.lift.update(c, object: .init(image: o, at: Self.rect(obj["at"])), above: .some(a)); if let b = b { v.lift.sharpen(.init(image: b, at: Self.rect(big?["at"])), id: c.id) }
+                self.liftReady = gen; let px = { (i: CGImage?) in Double((i?.bytesPerRow ?? 0) * (i?.height ?? 0)) }
+                call.resolve(["ok": true, "ms": ms, "mb": (Double(pic.bytes) + px(o) + px(a) + px(b)) / 1_048_576])
+            }
+        }
+    }
+    private func makeLiftView() -> ABAICrossLiftView {
+        let v = ABAICrossLiftView(frame: .zero), l = v.lift
+        l.onSnap = { [weak self] in self?.snapTap.impactOccurred(intensity: 0.7); self?.snapTap.prepare() }
+        l.onMoved = { [weak self, weak v] in guard let self = self, let v = v else { return }; v.isHidden = false; self.notifyListeners("lifted", data: ["seq": self.liftSeq, "pinch": v.lift.mode == .pinch]) }
+        l.onEnd = { [weak self] mode, cx, cy, k, rot in guard let self = self else { return }; self.notifyListeners("object", data: ["seq": self.liftSeq, "mode": mode, "cx": cx, "cy": cy, "k": k, "rot": rot, "fingers": self.fingers.count]) }
+        return v
+    }
+    /// 手指按在選中的物件上：從現在起由原生移動它
+    @objc func grab(_ call: CAPPluginCall) {
+        let gen = call.getInt("gen") ?? 0, seq = call.getInt("seq") ?? 0, cfg = call.getObject("config") ?? [:]
+        DispatchQueue.main.async {
+            guard let v = self.liftView, gen > 0, gen == self.liftReady else { call.resolve(["ok": false, "why": "原生還沒有圖"]); return }
+            let l = v.lift, now = self.fingers; if l.active || (!v.isHidden && l.cfg.id != cfg["id"] as? String) { call.resolve(["ok": false, "why": "上一次還沒收好"]); return }
+            guard !now.isEmpty, now.count <= 2 else { call.resolve(["ok": false, "why": "手指已經放開"]); return }
+            let c = self.config(cfg, l.cfg)
+            guard abs(c.cx - l.cfg.cx) < 0.05, abs(c.cy - l.cfg.cy) < 0.05, abs(c.w - l.cfg.w) < 0.05, abs(c.rot - l.cfg.rot) < 0.05, c.id == l.cfg.id else { call.resolve(["ok": false, "why": "位置不同"]); return }
+            l.update(c, object: nil, above: .none); self.liftSeq = seq; self.snapTap.prepare()
+            call.resolve(["ok": l.grab(starts: self.fake ?? self.order.compactMap { self.starts[$0] ?? self.points[$0] }, now: now)])
+        }
+    }
+    /// 網頁也畫在新位置了：收掉（又開始動了就不收）。force：長按互換等別的動作要接手
+    @objc func drop(_ call: CAPPluginCall) {
+        let seq = call.getInt("seq") ?? 0, force = call.getBool("force") ?? false
+        DispatchQueue.main.asyncAfter(deadline: .now() + (force ? 0 : 0.034)) {
+            if let v = self.liftView, force || seq == self.liftSeq { if force { v.lift.cancel() }; if !v.lift.active { v.isHidden = true } }
+            call.resolve(["hidden": self.liftView?.isHidden ?? true])
+        }
+    }
+    /// 測試用：自動走的手指，回傳每秒幾格、最久一格、跟手指差多少
+    @objc func drive(_ call: CAPPluginCall) {
+        let read = { (k: String) in (call.getArray(k) ?? []).compactMap { $0 as? [NSNumber] }.map { CGPoint(x: $0[0].doubleValue, y: $0[1].doubleValue) } }, a = read("from"), b = read("to"), ms = call.getDouble("ms") ?? 800
+        DispatchQueue.main.async {
+            guard let l = self.liftView?.lift, l.active, !a.isEmpty, a.count == b.count else { call.resolve(["ok": false, "why": "沒有接手"]); return }
+            l.drive = .init(from: a, to: b, ms: ms, done: { call.resolve($0) })
+        }
     }
 }

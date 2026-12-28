@@ -9435,7 +9435,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       panRef.current = null;
       wsGestureRef.current = null;
       setActiveGuidelines([]);
-      haptic('press');   // 12/21 拿起輕震（同上）
+      crossStage.letGo(); haptic('press');   // 12/21 拿起輕震（同上）
       raiseSwapLift(dragPoster, s.lastX, s.lastY);
       setFloatDragSrc(dragPoster);
     }, id => { floatSwapTimerRef.current = id; });
@@ -10305,6 +10305,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
            按下去要照舊搬動整個物件，所以在這裡先算好、整段拖曳都用同一個答案。 */
         startInShape: kind === 'floating' ? hitFloatingShape(fImg, cx, cy) : false,
       };
+      if (kind === 'floating') { const g = wsGestureRef.current as any; if (crossStage.grab(() => { if (wsGestureRef.current?.kind === 'floating') (wsGestureRef.current as any).native = true; })) g.native = true; }
       return;
     }
 
@@ -10407,6 +10408,31 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     });
   };
   stageHostRef.current = {
+    lift: () => {
+      const cont = containerRef.current, col = pagesColRef.current, f = floatingImages.find(o => o.id === selectedFloatingId), at = f ? floatingImages.indexOf(f) : -1;
+      if (!cont || !col || !f) return '沒有選中';
+      if (pagesMode || pagesVisual || activeTab === 'motion' || kAnimRef.current || crossClosing || dragSettle || shapeSelRef.current === f.id) return '這時候不交給原生';
+      if (f.isVideo || floatingImages.some(o => o.isVideo) || pages.some(p => p.layouts.some(l => l.images.some(c => (c as any).isVideo)))) return '有影片';
+      if (isBackdropMask(f.shape) || floatingImages.slice(at + 1).some(o => isBackdropMask(o.shape))) return '玻璃或馬賽克';
+      if (floatingImages.slice(at).some(o => (o as any).imgBlend && (o as any).imgBlend !== 'normal')) return '混合模式';
+      const D = Math.max(1, window.devicePixelRatio || 1), on = (n: number) => Math.round(n * D) / D, r = previewRect(cont), q = col.getBoundingClientRect(), k = kRef.current || 1, n = pages.length, ink = floatingInkOffsets(f, f.width, f.height, 1, 0);
+      const { x: _x, y: _y, scale: _s, rotation: _r, ...rest } = f as any, others = floatingImages.filter(o => o.id !== f.id).map(o => { const e = floatingInkOffsets(o, o.width, o.height, o.scale, o.rotation || 0), x = o.x + o.width / 2, y = o.y + o.height / 2; return { x, y, l: x + e.l, r: x + e.r, t: y + e.t, b: y + e.b }; });
+      return { id: f.id, key: JSON.stringify([rest, lutRevision]), k, wide: Object.keys(rest).some(key => /glow/i.test(key) && Number(rest[key]) > 0), box: [on(r.left), on(r.top), on(containerSize.width), on(r.height)],
+        strip: [on(q.left - r.left), on(q.top - r.top), on(n * previewW * k), on(previewH * k)], seams: Array.from({ length: n - 1 }, (_, i) => (i + 1) * previewW * k), seam: Math.round(1.3 * D) / D, seamColor: shadeHex(WORKSPACE_BG, PAGE_SEAM_INK), back: WORKSPACE_BG,
+        config: { id: f.id, cw: n * previewW, ch: previewH, cx: f.x + f.width / 2, cy: f.y + f.height / 2, w: f.width * f.scale, h: f.height * f.scale, rot: f.rotation || 0, kMin: floatingScaleFloor(f) / f.scale, kMax: floatingScaleCeil(f) / f.scale,
+          ink: [ink.l / f.width + .5, ink.t / f.height + .5, ink.r / f.width + .5, ink.b / f.height + .5], xs: others.flatMap(o => [o.l, o.r]), ys: others.flatMap(o => [o.t, o.b]), seamXs: Array.from({ length: n - 1 }, (_, i) => (i + 1) * previewW),
+          midXs: [...pages.map((_, i) => (i + .5) * previewW), ...others.map(o => o.x)], midYs: others.map(o => o.y), slop: 3 / k, snap: enableSnappingRef.current } };
+    },
+    part: (own: string, side: 'below' | 'object' | 'above', x: number, y: number, w: number, h: number, d: number) => { const c = document.createElement('canvas'); c.width = Math.round(w * d); c.height = Math.round(h * d); return vectorScene.capture(c, { x, y, width: w, height: h }, 400000, undefined, { own, side }) ? c : null; },
+    lifted: (pinch: boolean) => { selectionDraggingRef.current = true; setSelectionDragging(true); if (pinch) setPinchFloatingId(selectedFloatingId); },
+    dropped: (r: { mode: string; cx: number; cy: number; k: number; rot: number }) => {
+      const f = floatingImages.find(o => o.id === selectedFloatingId); if (!f) return;
+      let x = r.cx - f.width / 2, y = r.cy - f.height / 2, scale = f.scale * r.k;
+      /* 照片跟頁面只差不到一個像素時補到剛好（跟以前同一條規則）；位置原生已經吸好了 */
+      if (r.mode === 'drag') { const s = applySnapping(f.id, x, y, f.width, f.height, f.scale, undefined, f.rotation || 0); if (Math.hypot(s.snappedX - x, s.snappedY - y) < 1.5 / (kRef.current || 1)) { x = s.snappedX; y = s.snappedY; if (s.fitScale) scale = s.fitScale; } snapHoldRef.current = null; }
+      flushSync(() => { setFloatingImages(prev => prev.map(o => o.id === f.id ? { ...o, x, y, scale, rotation: r.mode === 'pinch' ? r.rot : o.rotation } : o)); setSelectionDragging(false); setPinchFloatingId(null); setActiveGuidelines([]); });
+      selectionDraggingRef.current = false; vectorScene.flush();
+    },
     view: () => {
       const cont = containerRef.current, col = pagesColRef.current, root = gridRootRef.current, w = containerSize.width;
       if (!cont || !col || !root || w <= 0 || pagesMode || pagesVisual || activeTab === 'motion' || kAnimRef.current || crossClosing || pageDragIdx !== null || dragSettle
@@ -10426,7 +10452,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     still: () => !canvasZoomRef.current && !zoomSpringRef.current,
     settle: (z: number) => { const cz = lastCanvasZoomRef.current; if (!cz || Math.abs(userZoomRef.current - z) < 1e-6) return; flushSync(() => { zoomFrame(z, cz); applyStripGeometry(z, false); setUserZoom(z); }); },
   };
-  const crossStage = useMemo(() => new CrossStage({ view: () => stageHostRef.current.view(), capture: (...a) => stageHostRef.current.capture(...a), busy: () => stageHostRef.current.busy(), still: () => stageHostRef.current.still(), settle: z => stageHostRef.current.settle(z) }), []);
+  const crossStage = useMemo(() => new CrossStage({ lift: () => stageHostRef.current.lift(), part: (...a) => stageHostRef.current.part(...a), lifted: p => stageHostRef.current.lifted(p), dropped: r => stageHostRef.current.dropped(r), view: () => stageHostRef.current.view(), capture: (...a) => stageHostRef.current.capture(...a), busy: () => stageHostRef.current.busy(), still: () => stageHostRef.current.still(), settle: z => stageHostRef.current.settle(z) }), []);
   useEffect(() => crossStage.start(), [crossStage]);
   useEffect(() => { crossStage.dirty(); }, [crossStage, pages, floatingImages, brushStrokes, previewW, previewH, userZoom, activeTab, crossPanel, crossClosing, selectedFloatingId, selectedLayoutId, selectedIndex, activePageIndex, containerSize.width, containerSize.height, lutRevision, pagesVisual]);
   const handleWorkspaceTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
@@ -10465,6 +10491,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     }
     const g = wsGestureRef.current;
     if (g) {
+      if ((g as any).native) return;   // 原生正在移動這個物件（ABAICrossStage），放手才寫回來
       const twoFinger = e.touches.length >= 2;
       if (g.mode === 'pinch' && twoFinger) {
         const d = Math.hypot(
@@ -12677,7 +12704,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         if (typeof (window as any).__abaiQAFiles !== 'function') throw Error('僅限專業測試');
         setFloatingImages(old => list.map(({ i, ...box }) => ({ ...old[i], ...box, scale: 1, rotation: 0 })));
       },
-      floats: () => floatingImages.map(f => ({ id: f.id, x: f.x, y: f.y, width: f.width, height: f.height, text: f.text })),
+      floats: () => floatingImages.map(f => ({ id: f.id, x: f.x, y: f.y, width: f.width, height: f.height, text: f.text, scale: f.scale, rotation: f.rotation })),
       /* 僅供專業測試：第 i 張照片的樣式、位置（樣式的預覽與存檔要逐種比對）；photo 讀回那一張的全部設定 */
       styleFloat: (i: number, patch: Partial<FloatingImage>) => {
         if (typeof (window as any).__abaiQAFiles !== 'function') throw Error('僅限專業測試');

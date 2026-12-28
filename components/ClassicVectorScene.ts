@@ -102,7 +102,7 @@ export class ClassicVectorScene {
   }
 
   /** 照疊放順序重播收集到的每一筆 */
-  private replay(g:CanvasRenderingContext2D,jobs:{z:number;paint:()=>void}[]) {
+  private replay(g:CanvasRenderingContext2D,jobs:{z:number;own?:string|null;paint:()=>void}[]) {
     const active=this.activePhoto;this.activePhoto=null;this.capturingBackdrop=true;
     try{for(const job of jobs.sort((a,b)=>a.z-b.z)){g.save();try{job.paint();}finally{g.restore();}}}
     finally{this.capturingBackdrop=false;this.activePhoto=active;}
@@ -110,7 +110,8 @@ export class ClassicVectorScene {
 
   /** 把 z 以下的內容（頁面底色、紋理、佈局、照片、影片、文字、圖形）照目前的樣子畫進 target：交給原生縮放、捲動、排序用的圖。
       region 是場景座標（一倍時的 CSS 點），密度＝target 寬 ÷ region 寬。跟畫面、玻璃遮罩用同一套繪製，不另外寫一份 */
-  capture(target: HTMLCanvasElement, region: SceneBounds, z = 400000, skipLines?: Set<string>) {
+  /** part：只畫某個物件（object），或它下面（below）、上面（above）的東西。上面沒有東西時回 false */
+  capture(target: HTMLCanvasElement, region: SceneBounds, z = 400000, skipLines?: Set<string>, part?: { own: string; side: 'below' | 'object' | 'above' }) {
     const host=this.host; if(!host||this.capturingBackdrop)return false;
     const g=target.getContext('2d')!,hr=host.getBoundingClientRect(),k=Math.max(.0001,this.scale());
     const sx=target.width/region.width,sy=target.height/region.height,root=new DOMMatrix([sx,0,0,sy,-region.x*sx,-region.y*sy]);
@@ -120,11 +121,17 @@ export class ClassicVectorScene {
     for(const node of host.querySelectorAll<SVGPathElement>('[data-layout-overlay] path')){
       const dash=node.getAttribute('data-grid-dash'),own=node.closest<HTMLElement>('[data-layout-overlay]')!,m=node.getScreenCTM();
       if(!m||(dash&&skipLines?.has(own.dataset.layoutOverlay!)))continue;
-      jobs.push({z:level(node)+.5,paint:()=>{
+      jobs.push({z:level(node)+.5,own:own.dataset.layoutOverlay,paint:()=>{
         setScreen(m);const path=new Path2D(node.getAttribute('d')||'');
         if(!dash){g.globalAlpha=Number(node.closest('g')?.getAttribute('opacity')??1);g.fillStyle='white';g.fill(path);return;}
         g.strokeStyle=node.getAttribute('stroke')||'';g.lineWidth=1/Math.max(.0001,Math.hypot(m.a,m.b));g.setLineDash((node.getAttribute('stroke-dasharray')||'').split(/[ ,]+/).map(Number));g.stroke(path);
       }});
+    }
+    if(part){
+      const mine=jobs.filter(j=>j.own===part.own);if(!mine.length)return false;
+      const at=Math.min(...mine.map(j=>j.z)),want=part.side==='object'?mine:jobs.filter(j=>j.own!==part.own&&(part.side==='above')===(j.z>at));
+      if(part.side!=='below'&&!want.length)return false;
+      this.replay(g,want);return true;
     }
     this.replay(g,jobs);
     return true;
@@ -133,7 +140,7 @@ export class ClassicVectorScene {
   /** 收集 z 以下每一樣東西怎麼畫（backdrop 與 capture 共用） */
   private collect(host:HTMLElement,g:CanvasRenderingContext2D,z:number,density:number,root:DOMMatrix,k:number,hr:DOMRect,keys:unknown[]) {
     const screenToScene=new DOMMatrix([1/k,0,0,1/k,-hr.left/k,-hr.top/k]);
-    const jobs:{z:number;paint:()=>void}[]=[];
+    const jobs:{z:number;own?:string|null;paint:()=>void}[]=[],ownOf=(node:Element)=>{const w=node.closest<HTMLElement>('[data-layout-wrapper], [data-floating-id]');return w?.dataset.floatingId??w?.dataset.layoutId;};
     const tokens=this.backdropTokens,token=(o:object)=>{if(!tokens.has(o))tokens.set(o,++this.backdropSerial);return tokens.get(o);};
     let cacheable=true;
     const cssMatrix=(node:Element)=>{
@@ -165,7 +172,7 @@ export class ClassicVectorScene {
       if(node.closest('defs')||owned(node)||level(node)>=z)continue;
       // 版面的裁切和材質可能自己更新，跟物件登記無關
       cacheable=false;
-      jobs.push({z:level(node),paint:()=>{
+      jobs.push({z:level(node),own:ownOf(node),paint:()=>{
         const m=node.getScreenCTM();if(!m)return;g.globalAlpha=alpha(node);
         for(let n:Element|null=node.parentElement;n&&n!==host;n=n.parentElement){
           const clip=n.getAttribute('clip-path')?.match(/url\(#(.+)\)/)?.[1];
@@ -185,7 +192,7 @@ export class ClassicVectorScene {
     for(const node of host.querySelectorAll<HTMLCanvasElement|HTMLImageElement|HTMLVideoElement>('[data-layout-wrapper] canvas, [data-floating-id] canvas, [data-floating-id] img, [data-floating-id] video')){
       if(owned(node)||level(node)>=z||!node.getBoundingClientRect().width||getComputedStyle(node).visibility==='hidden')continue;
       cacheable=false;
-      jobs.push({z:level(node),paint:()=>{
+      jobs.push({z:level(node),own:ownOf(node),paint:()=>{
         if(node instanceof HTMLImageElement&&(!node.complete||!node.naturalWidth))return;
         if(node instanceof HTMLVideoElement&&node.readyState<2)return;
         for(let n:HTMLElement|null=node.parentElement;n&&n!==host;n=n.parentElement){const style=getComputedStyle(n);if(style.overflow==='hidden'||style.overflow==='clip'){const c=cssMatrix(n);setScreen(c.m);g.beginPath();const br=Math.min(parseFloat(style.borderRadius)||0,c.w/2,c.h/2);
@@ -197,10 +204,10 @@ export class ClassicVectorScene {
         const {m,w,h}=cssMatrix(node);setScreen(m);g.globalAlpha=alpha(node);const mix=node.closest<HTMLElement>('[data-floating-id]')?.style.mixBlendMode;if(mix)g.globalCompositeOperation=mix as GlobalCompositeOperation;g.drawImage(node,0,0,w,h);
       }});
     }
-    for(const entry of this.entries.values())if(entry.z<z){
+    for(const [entryId,entry] of this.entries)if(entry.z<z){
       const revision=entry.backdropKey?.();if(revision===undefined)cacheable=false;
       keys.push([token(entry),entry.z,revision,typeof entry.opacity==='function'?entry.opacity():entry.opacity??1]);
-      jobs.push({z:entry.z,paint:()=>{g.setTransform(root);if(entry.blend)g.globalCompositeOperation=entry.blend;g.globalAlpha=typeof entry.opacity==='function'?entry.opacity():entry.opacity??1;entry.paint(g,density);}});
+      jobs.push({z:entry.z,own:entryId,paint:()=>{g.setTransform(root);if(entry.blend)g.globalCompositeOperation=entry.blend;g.globalAlpha=typeof entry.opacity==='function'?entry.opacity():entry.opacity??1;entry.paint(g,density);}});
     }
     return {jobs,cacheable,setScreen,level};
   }

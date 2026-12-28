@@ -14,6 +14,10 @@ final class ABAIObjectLift {
         var lines = ABAIObjectGesture.Lines(cw: 1, ch: 1, xs: [], ys: [], seamXs: [], seamYs: [], midXs: [], midYs: [])
         /// 其他物件：中心 x、y，外框的左、右、上、下（同中心時縮放可以對齊它的邊）
         var mates: [[Double]] = []
+        /// 縮放時邊緣還可以對齊的其他線（跨頁拼圖每一頁的左右兩邊）
+        var scaleXs: [Double] = []
+        /// 手指移動超過多少作品單位才算開始拖
+        var slop = 3.0
         var snap = true, kMin = 0.15, kMax = 8.0
         /// 縮放時樣子不是等比變大的（空心圖形線條粗細固定…）：縮放途中要一直換上照目前大小重畫的圖
         var redraw = false
@@ -40,6 +44,11 @@ final class ABAIObjectLift {
     /// 結果：mode＝drag／pinch／tap
     var onEnd: ((_ mode: String, _ cx: Double, _ cy: Double, _ k: Double, _ rot: Double) -> Void)?
     var onSnap: (() -> Void)?
+    /// 這次手勢真的動了（超過防誤觸的距離）
+    var onMoved: (() -> Void)?
+    var guideColor = UIColor.white
+    /// 上面那層只蓋一部分時的範圍（宿主圖層的座標）；nil＝整張
+    var aboveBox: CGRect? { didSet { if let r = aboveBox { above.frame = r } } }
     /// 請網頁照目前的大小重畫物件：k＝從這次縮放開始算的倍率、grown＝換回來時要標的倍率
     var onRedraw: ((_ k: Double, _ grown: Double, _ rot: Double) -> Void)?
 
@@ -91,9 +100,9 @@ final class ABAIObjectLift {
         guard let h = host, attached else { return }
         let b = h.bounds
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        for l in [clip, above, guideBox] where l.frame != b { l.frame = b; fit = nil; aboveFit = nil }
+        for l in [clip, above, guideBox] { let want = l === above ? aboveBox ?? b : b; if l.frame != want { l.frame = want; fit = nil; aboveFit = nil } }
         if let full = aboveFull {
-            if zoom() < 1.05 { if aboveFit == nil { aboveFit = ABAICollageLayerView.screenSized(full, b) ?? full }; above.contents = aboveFit } else { above.contents = full }
+            if aboveBox == nil, zoom() < 1.05 { if aboveFit == nil { aboveFit = ABAICollageLayerView.screenSized(full, b) ?? full }; above.contents = aboveFit } else { above.contents = full }
         } else { above.contents = nil }
         place()
         CATransaction.commit()
@@ -182,7 +191,7 @@ final class ABAIObjectLift {
         let u = unitsPerPoint
         if mode == .drag {
             let dx = Double(points[0].x - starts[0].x) * u, dy = Double(points[0].y - starts[0].y) * u
-            if !moved { if hypot(dx, dy) <= 3 { return }; moved = true }
+            if !moved { if hypot(dx, dy) <= cfg.slop { return }; moved = true; onMoved?() }
             var cx = from.cx + dx, cy = from.cy + dy, lit: [ABAIObjectGesture.Guide] = []
             if cfg.snap, !speed.fast {
                 let r = ABAIObjectGesture.move(cfg.lines, cx: cx, cy: cy, ext: extent(from.w, from.h, from.rot), reach: max(0.75, u * 4), held: held)
@@ -191,12 +200,12 @@ final class ABAIObjectLift {
             cfg.cx = cx; cfg.cy = cy; show(lit)
         } else if mode == .pinch, points.count >= 2 {
             let d = max(1, dist(points)), turn = angle(points) - a0
-            if !moved { if abs(d - d0) < 2, abs((turn + 540).truncatingRemainder(dividingBy: 360) - 180) < 2 { return }; moved = true }
+            if !moved { if abs(d - d0) < 2, abs((turn + 540).truncatingRemainder(dividingBy: 360) - 180) < 2 { return }; moved = true; onMoved?() }
             let lo = from.kMin, hi = max(from.kMin, from.kMax)
             var q = min(hi, max(lo, d / d0)), lit: [ABAIObjectGesture.Guide] = []
             let rot = ABAIObjectGesture.rotation(base: from.rot, travel: turn).rotation
             if cfg.snap, !speed.fast {
-                var xs = [0, cfg.cw], ys = [0, cfg.ch]; let near = max(0.35, u * 0.75)
+                var xs = [0, cfg.cw] + cfg.scaleXs, ys = [0, cfg.ch]; let near = max(0.35, u * 0.75)
                 for m in cfg.mates where m.count == 6 && abs(m[0] - from.cx) <= near && abs(m[1] - from.cy) <= near { xs += [m[0] + m[2], m[0] + m[3]]; ys += [m[1] + m[4], m[1] + m[5]] }
                 let r = ABAIObjectGesture.scale(q, cx: from.cx, cy: from.cy, ext: extent(from.w, from.h, rot), xs: xs, ys: ys, perPoint: u)
                 q = min(hi, max(lo, r.k)); lit = r.guides
@@ -235,7 +244,7 @@ final class ABAIObjectLift {
         let b = h.bounds, z = max(0.01, zoom()), half = 0.8 / z
         CATransaction.begin(); CATransaction.setDisableActions(true)
         while guideLayers.count < g.count {
-            let l = CAShapeLayer(); l.strokeColor = UIColor.white.cgColor; l.fillColor = nil; l.actions = guideBox.actions
+            let l = CAShapeLayer(); l.strokeColor = guideColor.cgColor; l.fillColor = nil; l.actions = guideBox.actions
             guideBox.addSublayer(l); guideLayers.append(l)
         }
         for (i, l) in guideLayers.enumerated() {
