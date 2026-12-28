@@ -53,6 +53,20 @@ final class ABAIStagePicture {
     func pick(_ need: CGFloat) -> Int { var i = 0; while i + 1 < levels.count, levels[i + 1].density >= need * 0.985 { i += 1 }; return i }
 }
 
+/// 整排頁面外圍的陰影：跟網頁那一層同一組數值（0 25 60 黑 80%）。先畫好一張、拉伸著用，縮放時不必每一格重算模糊
+final class ABAIStripShade: CALayer {
+    private static let reach: CGFloat = 90, picture: CGImage? = {
+        let m = 90, n = m * 4 + 1
+        guard let c = CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        c.setShadow(offset: CGSize(width: n * 2, height: 0), blur: 60, color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.8)); c.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+        c.fill(CGRect(x: m - n * 2, y: m, width: n - m * 2, height: n - m * 2)); return c.makeImage()
+    }()
+    override init() { super.init(); contents = Self.picture; contentsCenter = CGRect(x: 0.4995, y: 0.4995, width: 0.001, height: 0.001); zPosition = -10 }
+    override init(layer: Any) { super.init(layer: layer) }
+    required init?(coder: NSCoder) { nil }
+    func hug(_ r: CGRect) { frame = r.insetBy(dx: -Self.reach, dy: -Self.reach).offsetBy(dx: 0, dy: 25) }
+}
+
 final class ABAICrossStageView: UIView {
     struct Plan {
         var seq = 0, ids: [String] = [], pw: CGFloat = 1, ph: CGFloat = 1, width: CGFloat = 1
@@ -65,7 +79,7 @@ final class ABAICrossStageView: UIView {
         var controls: [String: (page: Int, dx: CGFloat, dy: CGFloat)] = [:]
     }
     struct Pose { var x: CGFloat, y: CGFloat, sx: CGFloat, sy: CGFloat }
-    private let strip = CALayer()
+    private let strip = CALayer(), shade = ABAIStripShade()
     private var pageLayers: [CALayer] = [], seams: [CALayer] = [], shown: [Int] = []
     private var pictures: [ABAIStagePicture?] = []
     /// 放很大時才用的特寫：預覽正中央那一塊，比整頁的圖更密
@@ -77,7 +91,7 @@ final class ABAICrossStageView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false; clipsToBounds = true; isHidden = true
-        strip.anchorPoint = .zero; layer.addSublayer(strip)
+        layer.addSublayer(shade); strip.anchorPoint = .zero; layer.addSublayer(strip)
         closeUp.anchorPoint = .zero; closeUp.zPosition = 1; closeUp.isHidden = true; closeUp.contentsGravity = .resize; strip.addSublayer(closeUp)
         dashes.anchorPoint = .zero; dashes.zPosition = 2; strip.addSublayer(dashes)
     }
@@ -125,7 +139,7 @@ final class ABAICrossStageView: UIView {
         if settle > 0 { let r = resting(v); q.x += (r.x - q.x) * settle; q.y += (r.y - q.y) * settle; q.sx += (r.sx - q.sx) * settle; q.sy += (r.sy - q.sy) * settle }
         let d = screenScale, w = (plan.seam * d).rounded() / d
         Self.quiet {
-            strip.position = CGPoint(x: q.x, y: q.y); strip.transform = CATransform3DMakeScale(q.sx, q.sy, 1)
+            strip.position = CGPoint(x: q.x, y: q.y); strip.transform = CATransform3DMakeScale(q.sx, q.sy, 1); shade.hug(CGRect(x: q.x, y: q.y, width: CGFloat(plan.ids.count) * plan.pw * q.sx, height: plan.ph * q.sy))
             for (i, l) in pageLayers.enumerated() {
                 guard let pic = pictures[i] else { continue }
                 let k = pic.pick(q.sx * d); if shown[i] != k { shown[i] = k; l.contents = pic.levels[k].surface }
@@ -250,11 +264,13 @@ final class ABAICrossStageView: UIView {
         /* 分割線只在左右兩頁都停好的格子之間出現，格子不動、線也不動 */
         var there = Set<Int>()
         for i in 0..<n where i != s.from || done { let at = CGFloat(i) + s.off[i] / plan.pw; if abs(at - at.rounded()) < 1e-6 { there.insert(Int(at.rounded())) } }
+        var homing: CGFloat?   // 放手歸位：線跟著一起淡入，停好那一刻剛好是完整的線（停好之後不再更新，淡到一半會看起來先細後粗）
+        if let g = s.letGo { let u = CGFloat(min(min(1, max(0, (now - g.at) / Sort.slide)), slide)), v = max(0, (u - 0.35) / 0.65); homing = v * v * (3 - 2 * v) }
         for k in s.seamAt.indices { let on = there.contains(k) && there.contains(k + 1); if !on { s.seamAt[k] = nil } else if s.seamAt[k] == nil { s.seamAt[k] = now } }
         sort = s; heldScale = scale
         let q = sortBase, w = (plan.seam * d).rounded() / d, x0 = q.x - s.scroll
         Self.quiet {
-            strip.position = CGPoint(x: x0, y: q.y); strip.transform = CATransform3DMakeScale(q.sx, q.sy, 1)
+            strip.position = CGPoint(x: x0, y: q.y); strip.transform = CATransform3DMakeScale(q.sx, q.sy, 1); shade.hug(CGRect(x: x0, y: q.y, width: CGFloat(n) * plan.pw * q.sx, height: plan.ph * q.sy))
             for (i, l) in pageLayers.enumerated() {
                 let held = i == s.from, k = held ? scale : 1, mid = CGPoint(x: (CGFloat(i) + 0.5) * plan.pw, y: plan.ph / 2), t = CATransform3DMakeScale(k, k, 1)
                 l.zPosition = held ? 50 : 0; l.transform = t; l.position = CGPoint(x: mid.x + s.off[i] - plan.pw / 2 * k, y: mid.y - plan.ph / 2 * k)
@@ -263,7 +279,7 @@ final class ABAICrossStageView: UIView {
             }
             for (i, l) in seams.enumerated() {
                 l.zPosition = 500; l.frame = CGRect(x: x0 + CGFloat(i + 1) * plan.pw * q.sx - w / 2, y: q.y, width: w, height: plan.ph * q.sy)
-                let u = s.seamAt[i].map { min(1, max(0, (now - $0) / 0.16)) } ?? 0; l.opacity = Float(u * u * (3 - 2 * u))
+                let u = s.seamAt[i].map { min(1, max(0, (now - $0) / 0.16)) } ?? 0; l.opacity = max(Float(u * u * (3 - 2 * u)), Float(homing ?? 0))
             }
         }
         return done
@@ -274,7 +290,7 @@ final class ABAICrossStageView: UIView {
         s.scroll = s.scrollTo * e; for i in 0..<n { s.off[i] = i == s.from ? s.scroll / q.sx : i > s.from ? -plan.pw * e : 0 }
         sort = s; removed = e; let w = (plan.seam * d).rounded() / d, x0 = q.x - s.scroll
         Self.quiet {
-            strip.position = CGPoint(x: x0, y: q.y); strip.transform = CATransform3DMakeScale(q.sx, q.sy, 1)
+            strip.position = CGPoint(x: x0, y: q.y); strip.transform = CATransform3DMakeScale(q.sx, q.sy, 1); shade.hug(CGRect(x: x0, y: q.y, width: (CGFloat(n) - e) * plan.pw * q.sx, height: plan.ph * q.sy))
             for (i, l) in pageLayers.enumerated() {
                 let dead = i == s.from, k = dead ? 1 - 0.1 * f : 1, mid = CGPoint(x: (CGFloat(i) + 0.5) * plan.pw, y: plan.ph / 2), t = CATransform3DMakeScale(k, k, 1), a: Float = dead ? (s.ghost ? Float(1 - f) : 0) : 1
                 l.zPosition = dead ? -1 : 0; l.opacity = a; l.transform = t; l.position = CGPoint(x: mid.x + s.off[i] - plan.pw / 2 * k, y: mid.y - plan.ph / 2 * k)
@@ -324,19 +340,19 @@ final class ABAICrossStageView: UIView {
 /// 選中的物件：畫面拆成「下面、物件、上面」，手指一動就只移動物件那一層（規則與手勢在 ABAIObjectLift，跟創意拼圖同一套）
 final class ABAICrossLiftView: UIView {
     let lift = ABAIObjectLift()
-    private let below = CALayer(), host = CALayer()
+    private let below = CALayer(), host = CALayer(), shade = ABAIStripShade()
     private var seams: [CALayer] = []
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false; clipsToBounds = true; isHidden = true
-        below.contentsGravity = .resize; layer.addSublayer(below); layer.addSublayer(host); lift.attach(to: host)
+        layer.addSublayer(shade); below.contentsGravity = .resize; layer.addSublayer(below); layer.addSublayer(host); lift.attach(to: host)
         lift.guideColor = UIColor(red: 0x3b / 255, green: 0x82 / 255, blue: 0xf6 / 255, alpha: 1)
     }
     required init?(coder: NSCoder) { nil }
     /// strip：整排頁面在這個畫面裡的位置；region：下面、上面那兩張圖蓋住的範圍（以整排左上角為準）
     func arrange(strip: CGRect, region: CGRect, below pic: ABAIStagePicture, seams xs: [CGFloat], seamWidth: CGFloat, seamColor: UIColor, back: UIColor) {
         ABAICrossStageView.quiet {
-            layer.backgroundColor = back.cgColor; host.frame = strip
+            layer.backgroundColor = back.cgColor; host.frame = strip; shade.hug(strip)
             below.contents = pic.levels[0].surface; below.frame = region.offsetBy(dx: strip.minX, dy: strip.minY)
             while seams.count > xs.count { seams.removeLast().removeFromSuperlayer() }
             while seams.count < xs.count { let l = CALayer(); layer.addSublayer(l); seams.append(l) }
@@ -360,6 +376,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "stats", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "qaFingers", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "lift", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "qaPatience", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "grab", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "drop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "drive", returnType: CAPPluginReturnPromise),
@@ -463,7 +480,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func begin(_ call: CAPPluginCall) {
         let (p, need, box, seam, back) = readPlan(call)
         DispatchQueue.main.async {
-            if case .sorting = self.phase { call.resolve(["ok": false, "why": "正在排頁面"]); return }
+            if self.stage?.sort != nil { call.resolve(["ok": false, "why": "正在排頁面"]); return }
             guard let web = self.bridge?.webView, let parent = web.superview, p.pw > 0, p.ph > 0, p.base > 0, p.startDist > 0, box.width > 0, box.height > 0 else { call.resolve(["ok": false, "why": "參數"]); return }
             guard self.fingers.count >= 2 else { call.resolve(["ok": false, "why": "手指已經放開"]); return }
             guard need.allSatisfy({ self.pictures[$0] != nil }), self.close != nil else { call.resolve(["ok": false, "why": "還沒有圖"]); return }
@@ -557,13 +574,32 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         }
         NativeGlassPlugin.pinCrossControls(v.controlCentres())
     }
+    /// 保險：手指放開後網頁應該 0.1 秒左右就來收掉這一層。超過時間還沒收，一定是漏了，自己收（寧可早一點換回網頁，也不能留一張不會動的圖蓋在上面）。
+    /// 正常情況一次都不該發生，測試會看 rescued
+    private var rescued = 0, patience = 1.0, liftIdle = 0
+    private func watchLift() {
+        liftIdle += 1; let n = liftIdle
+        DispatchQueue.main.asyncAfter(deadline: .now() + patience) { [weak self] in
+            guard let self = self, n == self.liftIdle, let v = self.liftView, !v.isHidden, !v.lift.active else { return }
+            v.isHidden = true; self.rescued += 1; CAPLog.print("ABAI 拿著的那一層沒人收，自己收掉")
+        }
+    }
+    private func watchStage() {
+        let at = beganAt
+        DispatchQueue.main.asyncAfter(deadline: .now() + patience + 1.2) { [weak self] in
+            guard let self = self, case .waiting = self.phase, self.beganAt == at else { return }
+            self.stop(); self.rescued += 1; CAPLog.print("ABAI 整排那一層沒人收，自己收掉")
+        }
+    }
+    /// 測試用：要停下來比對畫面時先等久一點
+    @objc func qaPatience(_ call: CAPPluginCall) { let s = call.getDouble("s") ?? 1; DispatchQueue.main.async { self.patience = s; call.resolve() } }
     private var stepped: CFTimeInterval = 1 / 120
     private func tick(_ l: CADisplayLink) {
         let now = l.targetTimestamp, dt = last > 0 ? min(0.05, now - last) : l.duration; stepped = dt
         if last > 0 { slowest = max(slowest, now - last); if now - last > 0.013, hitches.count < 80 { hitches.append([(now - beganAt) * 1000, (now - last) * 1000]) } }; last = now; ticks += 1
         let s0 = CACurrentMediaTime(); step(now, 1 - pow(0.28, CGFloat(dt * 60)))
         if let v = stage, drawn.count < 2400 { drawn.append([now, Double(v.z), (CACurrentMediaTime() - s0) * 1000]) }
-        if case .waiting = phase { link?.invalidate(); link = nil }
+        if case .waiting = phase { link?.invalidate(); link = nil; watchStage() }
     }
     private func stop() {
         link?.invalidate(); link = nil; phase = .off; stage?.isHidden = true; stage?.endSort(); NativeGlassPlugin.pinCrossControls(nil)
@@ -580,6 +616,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             var o: [String: Any] = ["ticks": self.ticks, "slowest": self.slowest * 1000, "ms": self.lasted * 1000, "maxHz": UIScreen.main.maximumFramesPerSecond, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled,
                                     "showing": self.stage?.isHidden == false, "pages": self.pictures.count, "mb": Double(self.pictures.values.reduce(self.close?.picture.bytes ?? 0) { $0 + $1.bytes }) / 1_048_576, "hitches": self.hitches, "work": (self.drawn.map { $0[2] }.max() ?? 0)]
+            o["rescued"] = self.rescued
             if let v = self.liftView { o["lift"] = ["shown": !v.isHidden, "active": v.lift.active, "gen": self.liftReady, "cx": v.lift.cfg.cx, "cy": v.lift.cfg.cy, "w": v.lift.cfg.w, "rot": v.lift.cfg.rot, "snaps": v.lift.snaps] }
             if let s = self.stage?.sort { o["sort"] = ["from": s.from, "to": s.to, "scroll": Double(s.scroll), "x": Double(self.v0(self.stage)), "grip": NativeGlassPlugin.qaGripCentre.map { [Double($0.x), Double($0.y)] } ?? [], "off": s.off.map { Double($0) }, "released": s.letGo != nil] }
             o["buttons"] = NativeGlassPlugin.qaCrossButtons(over: self.stage)
@@ -657,7 +694,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         l.onSnap = { [weak self] in self?.snapTap.impactOccurred(intensity: 0.7); self?.snapTap.prepare() }
         l.onMoved = { [weak self, weak v] in guard let self = self, let v = v else { return }; if let web = self.bridge?.webView, let parent = web.superview { parent.insertSubview(v, aboveSubview: web) }; v.isHidden = false; self.notifyListeners("lifted", data: ["seq": self.liftSeq, "pinch": v.lift.mode == .pinch]) }
         l.onEnd = { [weak self] mode, cx, cy, k, rot in guard let self = self else { return }; self.notifyListeners("object", data: ["seq": self.liftSeq, "mode": mode, "cx": cx, "cy": cy, "k": k, "rot": rot, "fingers": self.fingers.count]) }
-        l.onIdle = { [weak self] in guard let self = self else { return }; self.notifyListeners("object", data: ["seq": self.liftSeq, "mode": "end", "fingers": 0]) }
+        l.onIdle = { [weak self] in guard let self = self else { return }; self.watchLift(); self.notifyListeners("object", data: ["seq": self.liftSeq, "mode": "end", "fingers": 0]) }
         return v
     }
     /// 手指按在選中的物件上：從現在起由原生移動它

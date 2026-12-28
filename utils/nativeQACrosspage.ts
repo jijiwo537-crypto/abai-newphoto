@@ -285,6 +285,39 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
       } finally { st().qaHold = null; await qa.whitePause?.({ on: false }); }
       return r.out();
     } },
+    { id: 'crossShuffle', limitSec: 200, name: '跨頁拼圖亂玩：拖完馬上點、馬上抓別的、先後放手、甩、捲、縮放、排頁，任何時候都不會卡住、蓋住、彈回', run: async () => {
+      const r = report(), sg = await nativePlugin<any>('ABAICrossStage').catch(() => null); if (!sg?.qaFingers) return { ok: false, detail: '這台沒有測試接口' };
+      await start(2); api().pageAction(1, 'right'); await k.sleep(700); const view = one('[data-grid-preview-viewport]')!, W = api().previewW, H = api().previewH; view.scrollLeft = 0;
+      api().placeFloats([{ i: 0, x: W * .1, y: H * .1, width: W * .42, height: W * .3 }, { i: 1, x: W * .45, y: H * .6, width: W * .45, height: W * .32 }]); api().styleFloat(1, { imgShadow: 50 }); await k.sleep(400); api().addText({ y: H * .4, height: 60 }); await k.sleep(700); await close(); api().deselect(); await k.sleep(600);
+      const st = () => api().stage(), ids = api().floats().map((f: any) => f.id) as string[], base = await sg.stats(), lost0 = st().lost.length, stuck0 = st().stuck; let seed = 20261229; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647, pickOf = <T,>(a: T[]) => a[Math.floor(rnd() * a.length)];
+      const mid = (id: string) => { const q = one(`[data-floating-id="${id}"]`)!.getBoundingClientRect(); return [q.left + q.width * .3, q.top + q.height * .5]; }, spots = api().floats().map((f: any) => ({ ...f }));
+      const touch = (pts: number[][]) => { const el = (document.elementFromPoint(pts[0][0], pts[0][1]) ?? document.body) as HTMLElement, mk = (p: number[], i: number) => new Touch({ identifier: 11 + i, target: el, clientX: p[0], clientY: p[1], pageX: p[0], pageY: p[1], radiusX: 2, radiusY: 2, force: 1 } as TouchInit); let now = pts;
+        const fire = (type: string, on: number[][], ch: number) => { const e = on.map(mk), last = mk(now[ch] ?? pts[0], ch); el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: e, targetTouches: e, changedTouches: [last] })); };
+        return { down: () => { void sg.qaFingers({ pts }); for (let i = 1; i <= pts.length; i++) fire('touchstart', pts.slice(0, i), i - 1); }, move: (p: number[][]) => { void sg.qaFingers({ pts: p }); now = p; fire('touchmove', p, 0); }, lift: () => { now = now.slice(0, 1); void sg.qaFingers({ pts: now }); fire('touchend', now, 1); }, up: () => { void sg.qaFingers({ off: true }); fire('touchend', [], 0); } }; };
+      const done: string[] = []; let bad = '', moved = 0, tried = 0;
+      const acts: Record<string, () => Promise<void>> = {
+        拖: async () => { const id = pickOf(ids), [x, y] = mid(id), h = touch([[x, y]]), dx = (rnd() - .5) * 70, dy = (rnd() - .5) * 70, n = 3 + Math.floor(rnd() * 12); h.down(); await k.sleep(rnd() * 90); for (let i = 1; i <= n; i++) { h.move([[x + dx * i / n, y + dy * i / n]]); await frame(); } h.up(); },
+        點: async () => { const [x, y] = mid(pickOf(ids)); await k.tapAt(x, y); },
+        選中後拖: async () => { const id = pickOf(ids), [x, y] = mid(id); await k.tapAt(x, y); await wait(() => st().liftReady(), 900); const a = { ...api().floats().find((f: any) => f.id === id) }, h = touch([[x, y]]), d = rnd() < .5 ? 42 : -42; h.down(); await k.sleep(40 + rnd() * 60); for (let i = 1; i <= 8; i++) { h.move([[x + d * i / 8, y + 20 * i / 8]]); await frame(); } h.up(); if (rnd() < .6) { await k.sleep(rnd() * 60); const g = touch([[x + d, y + 20]]); g.down(); await k.sleep(rnd() * 50); g.up(); } await k.sleep(420); const b = api().floats().find((f: any) => f.id === id); tried++; if (b && Math.hypot(b.x - a.x, b.y - a.y) > 8) moved++; else bad ||= `選中後拖沒有動（${st().liftWhy}、選 ${api().selected?.() ?? '?'}）`; },
+        甩: async () => { const [x, y] = mid(pickOf(ids)), h = touch([[x, y]]); h.down(); h.move([[x + 18, y - 14]]); h.move([[x + 30, y - 22]]); h.up(); },
+        兩指先後放: async () => { const [x, y] = mid(pickOf(ids)), h = touch([[x - 24, y], [x + 24, y]]); h.down(); await k.sleep(rnd() * 80); for (let i = 1; i <= 8; i++) { const e = i * (rnd() < .5 ? 2 : 1); h.move([[x - 24 - e, y - i], [x + 24 + e, y + i]]); await frame(); } h.lift(); await k.sleep(rnd() * 90); h.up(); },
+        捲: async () => { view.scrollLeft += (rnd() - .5) * 160; await k.sleep(60); },
+        縮放預覽: async () => { api().deselect(); await k.sleep(90); const q = view.getBoundingClientRect(), x = q.left + q.width / 2, y = q.top + 26, h = touch([[x - 40, y], [x + 40, y]]); h.down(); for (let i = 1; i <= 8; i++) { h.move([[x - 40 - i * 2, y], [x + 40 + i * 2, y]]); await frame(); } for (let i = 7; i >= 0; i--) { h.move([[x - 40 - i * 2, y], [x + 40 + i * 2, y]]); await frame(); } h.up(); },
+        取消選取: async () => { api().deselect(); }, 復原: async () => { one('[aria-label="復原"], [title="復原"], [aria-label="上一步"]')?.click(); },
+      };
+      const names = Object.keys(acts);
+      for (let n = 0; n < 72 && !bad; n++) {
+        const name = pickOf(names); done.push(name); await acts[name](); await k.sleep(rnd() < .5 ? rnd() * 60 : rnd() * 260);
+        if (n % 6 === 5) {
+          await k.sleep(1500); const s = await sg.stats(), l = s.lift, S = st(), left = [l?.shown && '拿著的那一層還蓋著', s.showing && '整排那一層還蓋著', S.holding && '以為還抓著', S.asking && '一直在等接手', S.sorting && '一直在排頁', s.rescued > (base.rescued ?? 0) && '靠保險才收掉', S.lost.length > lost0 && `動作沒寫回（${S.lost.slice(lost0).join('、')}）`, S.stuck > stuck0 && '靠保險才放開'].filter(Boolean);
+          if (left.length) { bad = left.join('、'); break; }
+          const id = pickOf(ids), [x, y] = mid(id); api().deselect(); await k.sleep(420); if (x > 12 && x < innerWidth - 12 && document.elementFromPoint(x, y)?.closest('[data-grid-preview-viewport]')) { await k.tapAt(x, y); if (!await wait(() => !!one('[data-frame-hug]') || !!one('[data-cross-context-pill]'), 1200)) { bad = '點了沒有選中框'; break; } }
+          api().placeFloats(spots.filter((f: any) => f.text === undefined).map((f: any, i: number) => ({ i, x: f.x, y: f.y, width: f.width, height: f.height }))); await k.sleep(300);
+        }
+      }
+      await sg.qaFingers({ off: true }); r.say(!bad, bad ? `第 ${done.length} 個動作後出問題：${bad}（最後幾個：${done.slice(-8).join('→')}）` : `隨機做了 ${done.length} 個動作，每次停下來都收乾淨、點了都有選中框`); r.say(moved === tried, `選中後拖 ${tried} 次，${moved} 次都停在放手的位置`);
+      return r.out();
+    } },
     { id: 'crossMenu', limitSec: 120, name: '跨頁「⋯」選單：四段有分隔線、刪除在最下面、角落貼齊按鈕展開、放不下就換邊', run: async () => {
       const r = report(); await start(2);
       const qa = await nativePlugin<any>('ABAIQA').catch(() => null), view = one('[data-grid-preview-viewport]')!;

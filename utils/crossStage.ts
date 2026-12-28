@@ -235,7 +235,7 @@ export class CrossStage {
   private async sortEnded(d: { seq: number; from: number; to: number; scroll: number }) {
     if (d.seq !== this.sortSeq) return; if (!this.sorting) { void this.api?.sortDone({ seq: d.seq }); return; }
     this.sorting = 0; if (d.to < 0) this.host.removed(d.from); else this.host.sorted(d.from, d.to, d.scroll); for (let i = 0; i < 4; i++) await raf();
-    await this.qaHold; await this.api?.sortDone({ seq: d.seq }); this.dirty();
+    if (this.qaHold) { await this.api?.qaPatience?.({ s: 20 }); await this.qaHold; await this.api?.qaPatience?.({ s: 1 }); } await this.api?.sortDone({ seq: d.seq }); this.dirty();
   }
   /** 測試用：先不收掉原生那一層，好比對兩邊 */
   qaHold: Promise<void> | null = null;
@@ -295,10 +295,14 @@ export class CrossStage {
     const h = this.held; if (h.id !== v.id || !h.key.startsWith(v.key) || h.place !== this.place(v)) { this.liftWhy = '樣子或位置變了'; return false; }
     if (h.prints !== this.around(v)) { this.liftWhy = '旁邊的東西變了'; return false; }
     const seq = ++this.liftSeq; this.liftWhy = ''; this.asking = true; this.liftId = h.id;
-    void this.api.grab({ gen: h.gen, seq, config: v.config }).then((r: any) => { this.asking = false; if (seq !== this.liftSeq) return; if (r?.ok) { this.holding = true; this.moving = false; taken(); } else { this.liftWhy = r?.why ?? '原生沒接'; this.held = null; this.dirty(); } }).catch(() => { this.asking = false; });
+    void this.api.grab({ gen: h.gen, seq, config: v.config }).then((r: any) => { this.asking = false; if (r?.ok) this.taken = seq; if (seq !== this.liftSeq) return; if (r?.ok) { if (!this.early) { this.holding = true; this.moving = false; taken(); } this.early = false; } else { this.liftWhy = r?.why ?? '原生沒接'; this.held = null; this.clear(); this.dirty(); } }).catch(() => { this.asking = false; });
     return false;
   }
+  /** 收掉「拿在手上」那一層。原生自己會看：手指還抓著就不收 */
+  private clear() { void this.api?.drop({ seq: this.taken })?.catch?.(() => {}); }
+  private taken = 0;   // 原生最後一次答應接手的編號
   private turned = false; private liftId = '';
+  private early = false;
   /** 動作沒寫回作品的次數和原因（測試會看，一定要是 0） */
   lost: string[] = [];
   /** 保險：手指全部離開 0.4 秒後還以為在原生手上，就放掉（不然圖片會整個動不了）。stuck 有幾次測試會看 */
@@ -310,12 +314,16 @@ export class CrossStage {
   /** 長按互換等別的動作要接手：原生馬上放開 */
   letGo() { if (!this.holding && !this.asking) return; if (!this.holding) this.liftSeq++; const seq = this.liftSeq; this.holding = this.moving = false; this.held = null; void this.api?.drop({ seq, force: true })?.catch?.(() => {}); this.dirty(); }
   private async objectEnd(d: Omit<LiftEnd, 'mode'> & { mode: LiftEnd['mode'] | 'end'; seq: number; fingers: number }) {
+    /* 手指很快就放開：原生已經接手又放完了，「答應接手」的回覆才到。動作一樣要算數 */
+    if (d.seq === this.liftSeq && this.asking && !this.holding) { this.holding = true; this.early = true; this.taken = d.seq; }
     if (d.seq !== this.liftSeq || !this.holding) { if (d.mode === 'drag' || d.mode === 'pinch') this.lost.push(d.seq !== this.liftSeq ? '編號不同' : '已經放掉'); return; }
     if (d.mode !== 'tap' && d.mode !== 'end') { if (d.mode === 'pinch') this.turned = true; if (this.host.dropped(d as LiftEnd, this.liftId) === false) this.lost.push('物件不見了'); }
     if (d.fingers > 0) return;   // 還有手指：等全部放開（原生會再送一次 end）
-    const shown = this.moving; this.holding = this.moving = false; if (this.turned) { this.turned = false; this.held = null; }   // 原生手上那張已經是新的大小、角度：重新對過才能再用（例如馬上復原）
+    this.holding = this.moving = false; if (this.turned) { this.turned = false; this.held = null; }   // 原生手上那張已經是新的大小、角度：重新對過才能再用（例如馬上復原）
     /* 只有大小、角度變了：手上的圖還是同一個物件，下一次可以接著用；停下來再換清楚的 */
-    if (shown) { await raf(); await raf(); await raf(); if (d.seq === this.liftSeq && !this.holding) await this.api?.drop({ seq: d.seq }); }
+    /* 一定要收：上一次拖完的那一層可能還在，接著只是點一下（沒有移動）也不能留著它蓋住畫面。
+       這時候又去抓別的東西也照收，除非原生已經答應接手新的那一次（編號不同就不會收） */
+    await raf(); await raf(); await raf(); if (!this.holding) await this.api?.drop({ seq: d.seq });
     this.dirty();
   }
 
