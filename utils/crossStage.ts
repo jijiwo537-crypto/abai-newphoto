@@ -34,7 +34,8 @@ export type StageHost = {
   /** 原生那一層被收掉了：選中框、頁面都回到平常的樣子 */
   released(): void;
   /** 原生停好：寫進作品（要在回傳前畫好） */
-  dropped(r: LiftEnd): void;
+  /** id：抓起來的那一個（不看現在選中誰，選取剛好變了也不會掉）。回 false＝找不到它 */
+  dropped(r: LiftEnd, id: string): boolean | void;
   /** 排頁面時每一頁怎麼拆 */
   pieces(): ReturnType<typeof sortPieces>;
   /** 只畫指定的東西；base＝連頁面底色 */
@@ -287,11 +288,13 @@ export class CrossStage {
     const v = this.host.lift(); if (typeof v === 'string') { this.liftWhy = v; return false; }
     const h = this.held; if (h.id !== v.id || !h.key.startsWith(v.key) || h.place !== this.place(v)) { this.liftWhy = '樣子或位置變了'; return false; }
     if (h.prints !== this.around(v)) { this.liftWhy = '旁邊的東西變了'; return false; }
-    const seq = ++this.liftSeq; this.liftWhy = ''; this.asking = true;
+    const seq = ++this.liftSeq; this.liftWhy = ''; this.asking = true; this.liftId = h.id;
     void this.api.grab({ gen: h.gen, seq, config: v.config }).then((r: any) => { this.asking = false; if (seq !== this.liftSeq) return; if (r?.ok) { this.holding = true; this.moving = false; taken(); } else { this.liftWhy = r?.why ?? '原生沒接'; this.held = null; this.dirty(); } }).catch(() => { this.asking = false; });
     return false;
   }
-  private turned = false;
+  private turned = false; private liftId = '';
+  /** 動作沒寫回作品的次數和原因（測試會看，一定要是 0） */
+  lost: string[] = [];
   /** 保險：手指全部離開 0.4 秒後還以為在原生手上，就放掉（不然圖片會整個動不了）。stuck 有幾次測試會看 */
   stuck = 0;
   private handsUp = (e: TouchEvent) => {
@@ -301,8 +304,8 @@ export class CrossStage {
   /** 長按互換等別的動作要接手：原生馬上放開 */
   letGo() { if (!this.holding && !this.asking) return; if (!this.holding) this.liftSeq++; const seq = this.liftSeq; this.holding = this.moving = false; this.held = null; void this.api?.drop({ seq, force: true })?.catch?.(() => {}); this.dirty(); }
   private async objectEnd(d: Omit<LiftEnd, 'mode'> & { mode: LiftEnd['mode'] | 'end'; seq: number; fingers: number }) {
-    if (d.seq !== this.liftSeq || !this.holding) return;
-    if (d.mode !== 'tap' && d.mode !== 'end') { if (d.mode === 'pinch') this.turned = true; this.host.dropped(d as LiftEnd); }
+    if (d.seq !== this.liftSeq || !this.holding) { if (d.mode === 'drag' || d.mode === 'pinch') this.lost.push(d.seq !== this.liftSeq ? '編號不同' : '已經放掉'); return; }
+    if (d.mode !== 'tap' && d.mode !== 'end') { if (d.mode === 'pinch') this.turned = true; if (this.host.dropped(d as LiftEnd, this.liftId) === false) this.lost.push('物件不見了'); }
     if (d.fingers > 0) return;   // 還有手指：等全部放開（原生會再送一次 end）
     const shown = this.moving; this.holding = this.moving = false; if (this.turned) { this.turned = false; this.held = null; }   // 原生手上那張已經是新的大小、角度：重新對過才能再用（例如馬上復原）
     /* 只有大小、角度變了：手上的圖還是同一個物件，下一次可以接著用；停下來再換清楚的 */

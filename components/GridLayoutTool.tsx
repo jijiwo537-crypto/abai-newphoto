@@ -10435,8 +10435,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     part: (own: string, side: 'below' | 'object' | 'above', x: number, y: number, w: number, h: number, d: number) => { const c = document.createElement('canvas'); c.width = Math.round(w * d); c.height = Math.round(h * d); return vectorScene.capture(c, { x, y, width: w, height: h }, 400000, undefined, { own, side }) ? c : null; },
     lifted: (pinch: boolean) => { selectionDraggingRef.current = true; setSelectionDragging(true); if (pinch) setPinchFloatingId(selectedFloatingId); },
     released: () => { selectionDraggingRef.current = false; setSelectionDragging(false); setPinchFloatingId(null); setActiveGuidelines([]); },
-    dropped: (r: { mode: string; cx: number; cy: number; k: number; rot: number }) => {
-      const f = floatingImages.find(o => o.id === selectedFloatingId); if (!f) return;
+    dropped: (r: { mode: string; cx: number; cy: number; k: number; rot: number }, id: string) => {
+      const f = floatingImages.find(o => o.id === id); if (!f) return false;
       let x = r.cx - f.width / 2, y = r.cy - f.height / 2, scale = f.scale * r.k;
       /* 照片跟頁面只差不到一個像素時補到剛好（跟以前同一條規則）；位置原生已經吸好了 */
       if (r.mode === 'drag') { const s = applySnapping(f.id, x, y, f.width, f.height, f.scale, undefined, f.rotation || 0); if (Math.hypot(s.snappedX - x, s.snappedY - y) < 1.5 / (kRef.current || 1)) { x = s.snappedX; y = s.snappedY; if (s.fitScale) scale = s.fitScale; } snapHoldRef.current = null; }

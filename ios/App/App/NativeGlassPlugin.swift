@@ -1468,11 +1468,12 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     /// 測試用：現在還看得到的那顆握把真正在哪裡
     static var qaGripCentre: CGPoint? {
         guard let me = live, let g = me.groups.keys.first(where: { $0.hasPrefix("crosspage-page-chrome-v4") }), let box = me.groups[g] else { return nil }
-        let on = (me.buttons[g] ?? [:]).filter { !$0.value.isHidden && $0.value.window != nil && box.isDescendant(of: box.superview ?? box) && me.shownAlpha($0.value, box) > 0.5 }
+        let on = (me.buttons[g] ?? [:]).filter { !$0.value.isHidden && $0.value.window != nil && me.shownNow($0.value, box) }
         guard on.count == 1, let b = on.first(where: { $0.key.hasPrefix("drag:") })?.value else { return nil }
         return b.superview?.convert(b.center, to: box.superview)
     }
-    private func shownAlpha(_ v: UIView, _ box: UIView) -> CGFloat { var a: CGFloat = 1, n: UIView? = v; while let x = n, x !== box { a *= x.isHidden ? 0 : x.alpha; n = x.superview }; return a }
+    /// 收起來是縮小不是變透明（setPageControlShown），兩種都要看
+    private func shownNow(_ v: UIView, _ box: UIView) -> Bool { var n: UIView? = v; while let x = n, x !== box { if x.isHidden || x.alpha <= 0.5 || x.transform.a < 0.5 { return false }; n = x.superview }; return true }
     /// 測試用：頁面按鈕那一組在不在 over 上面、幾顆看得到
     static func qaCrossButtons(over v: UIView?) -> [String: Any] {
         guard let me = live, let g = me.groups.keys.first(where: { $0.hasPrefix("crosspage-page-chrome-v4") }), let box = me.groups[g], let all = box.superview?.subviews, let at = all.firstIndex(of: box) else { return [:] }
