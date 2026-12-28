@@ -8,7 +8,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { nativePlugin } from './nativeBridge';
 import { isNative } from './native';
 
-export type NativeButtonMenuItem = { id:string; title?:string; symbol?:string; checked?:boolean; enabled?:boolean; destructive?:boolean; inline?:boolean; children?:NativeButtonMenuItem[] };
+export type NativeButtonMenuItem = { id:string; title?:string; symbol?:string; checked?:boolean; enabled?:boolean; destructive?:boolean; inline?:boolean; /** 同一段放一起，段與段之間有分隔線 */ section?:number; children?:NativeButtonMenuItem[] };
 export interface GlassButtonSpec { accessibilityLabel?:string; stacked?:boolean; menu?:NativeButtonMenuItem[]; id: string; symbol?: string; title?: string; tint?: 'white' | 'red' | 'pink' | 'yellow'; enabled?: boolean; /** 白底按鈕上的黑字 */ titleColor?: 'black'; /** 圖示大小（pt，不給＝19）；有給的會照圖形本身視覺置中 */ pointSize?: number }
 export type GlassItem =
   | (GlassButtonSpec & { kind: 'circle'; el: HTMLElement | null; shape?: 'roundedSquare'; /** 深色玻璃 */ dark?: boolean; /** 深色那層的濃度（不給＝0.3） */ darkAlpha?: number; /** 白底 */ fill?: 'white'; /** 白底的濃度（0～1） */ fillAlpha?: number })

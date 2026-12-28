@@ -6,6 +6,7 @@ type Out = { ok: boolean; detail: string };
 type Kit = {
   sleep(ms: number): Promise<unknown>; settle(): Promise<unknown>; memMB(): Promise<number | string>;
   photos(n: number, opt?: { w?: number; h?: number }): Promise<File[]>; enterLayout(): void;
+  tapAt(x: number, y: number): Promise<unknown>;
   recBegin(q: any): Promise<boolean>; recEnd(q: any, label: string): Promise<any>;
 };
 const all = <T extends HTMLElement>(q: string) => Array.from(document.querySelectorAll<T>(q));
@@ -195,6 +196,113 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
       await open('ratio'); one('[data-cross-segment-id="ratio:9:16"]')?.click(); await k.sleep(700); await close(); await k.sleep(400);
       const more = all('[data-cross-native-page]').filter(e => e.dataset.crossNativePage !== 'plus').map(e => e.getBoundingClientRect().bottom), dk = dock();
       r.say(more.length > 0 && !!dk && Math.max(...more) <= dk.top, `9:16：按鈕底 ${Math.max(...more).toFixed(0)}、工具列頂 ${dk?.top.toFixed(0)}`);
+      return r.out();
+    } },
+    { id: 'crossMenu', limitSec: 120, name: '跨頁「⋯」選單：四段有分隔線、刪除在最下面、角落貼齊按鈕展開、放不下就換邊', run: async () => {
+      const r = report(); await start(2);
+      const qa = await nativePlugin<any>('ABAIQA').catch(() => null), view = one('[data-grid-preview-viewport]')!;
+      const ids = () => Array.from(new Set(all('[data-page-id]').map(e => e.dataset.pageId!)));
+      const more = (id: string) => one(`[data-cross-native-page="${id}"]`)!;
+      const look = async (label: string, id: string, pick?: string) => {
+        const m = await qa.pageMenu({ id, pick }).catch((e: any) => ({ error: String(e?.message ?? e) }));
+        if (m.error || !m.opened) { r.say(false, `${label}：選單沒有打開 ${m.error ?? ''}`); return; }
+        const [bl, , br, bb] = m.button as number[], [ml, mt, mr, mb] = m.menu as number[], w = mr - ml, W = innerWidth;
+        const fitR = bl + w + 8 <= W, fitL = br - w - 8 >= 0, where = `按鈕 ${bl.toFixed(0)}～${br.toFixed(0)}（底 ${bb.toFixed(0)}）、選單 ${ml.toFixed(0)}～${mr.toFixed(0)}（${mt.toFixed(0)}～${mb.toFixed(0)}）`;
+        if (fitR || fitL) { const gap = fitR ? ml - bl : mr - br; r.say(Math.abs(gap) <= 6, `${label}：${fitR ? '往右開、左緣' : '往左開、右緣'}差 ${gap.toFixed(1)} 點，${where}`); }
+        else r.say(ml >= 0 && mr <= W && ml < bl && mr > br, `${label}：兩邊都放不下，留在畫面內蓋住按鈕，${where}`);
+        r.say(mt >= 0 && mb <= innerHeight && Math.min(Math.abs(mb - bb), Math.abs(mt - bb), Math.abs(mb - (m.button as number[])[1])) <= 14, `${label}：從按鈕的位置展開`);
+        const rows = (m.rows as string[]).join('、'); r.say(rows.endsWith('刪除') || ids().length === 1 || pick === '刪除', `${label}：由上到下 ${rows}`);
+        r.say((m.sections as number[]).join() === (ids().length > 1 || pick === '刪除' ? '2,1,2,1' : '2,1,2'), `${label}：分成 ${(m.sections as number[]).join('＋')} 項`);
+      };
+      if (!qa?.pageMenu) return { ok: false, detail: '這台沒有選單接口' };
+      await look('只有一頁', ids()[0]);
+      api().pageAction(0, 'right'); await wait(() => api().pages() === 2); await k.sleep(900);
+      /* 縮成兩頁並排，左右兩顆的空位不同；直接捲動也會讓同一顆換邊 */
+      const spots: [string, number][] = [['按鈕在左邊', .25], ['按鈕在右邊', .8]];
+      for (const [label, f] of spots) { for (const id of ids()) { const q = more(id).getBoundingClientRect(); view.scrollLeft += q.left + q.width / 2 - innerWidth * f; await k.sleep(500);
+        const c = more(id).getBoundingClientRect(), x = c.left + c.width / 2; if (Math.abs(x - innerWidth * f) < 60) { await look(label, id); break; } } }
+      const n = api().pages(), last = ids()[n - 1]; view.scrollLeft = view.scrollWidth; await k.sleep(600); await look('選「刪除」', last, '刪除');
+      r.say(await wait(() => api().pages() === n - 1, 3000) && !ids().includes(last), '選單裡按刪除，真的刪掉那一頁');
+      return r.out();
+    } },
+    { id: 'crossSeam', limitSec: 200, name: '跨頁拼圖：兩張照片貼在一起，放大縮小途中不能閃出白縫（左右、上下、誰在上面、差零點幾）；沒貼住的地方不能多出東西；四邊是細長條', run: async () => {
+      const r = report(), c = document.createElement('canvas'); c.width = 900; c.height = 900; const g2 = c.getContext('2d')!, files: File[] = [];
+      for (const col of ['#101010', '#d02070']) { g2.fillStyle = col; g2.fillRect(0, 0, 900, 900); files.push(new File([await new Promise<Blob>(ok => c.toBlob(b => ok(b!), 'image/jpeg', .95))], `seam${files.length}.jpg`, { type: 'image/jpeg' })); }
+      (window as any).__abaiQAFiles = () => files; k.enterLayout(); await k.settle(); await k.sleep(1500); if (!api()) throw new Error('沒有進到跨頁拼圖');
+      const qa = await nativePlugin<any>('ABAIQA').catch(() => null); if (!qa?.screenGrab) return { ok: false, detail: '這台沒有截圖接口' };
+      const rec = await k.recBegin(qa); let real = 0, grabs = 0;
+      const W = api().previewW as number, H = api().previewH as number, box = Math.min(W, H) * .3;
+      const page = () => one('[data-page-id]')!.getBoundingClientRect();
+      /* 兩指縮放：手指停在每一個倍率上時截一張（跟真的捏合同一條路） */
+      const p0 = page(), cx = p0.left + p0.width / 2, cy = p0.top + p0.height / 2, target = (document.elementFromPoint(cx, cy) as HTMLElement | null) ?? one('[data-page-id]')!;
+      const t = (id: number, x: number) => new Touch({ identifier: id, target, clientX: x, clientY: cy, pageX: x, pageY: cy, radiusX: 2, radiusY: 2, force: 1 } as TouchInit);
+      const fire = (type: string, xs: number[], ch: number[]) => { const a = xs.map((x, i) => t(i + 1, x)); target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: a, targetTouches: a, changedTouches: ch.map(i => a[i] ?? t(i + 1, cx)) })); };
+      type Case = { label: string; up: boolean; top: 0 | 1; gap: number; long?: boolean };
+      const cases: Case[] = [{ label: '左右貼齊、右邊在上', up: false, top: 1, gap: 0 }, { label: '左右貼齊、左邊在上', up: false, top: 0, gap: 0 }, { label: '左右差 0.25、右邊在上', up: false, top: 1, gap: .25 }, { label: '上下貼齊、下面在上層', up: true, top: 1, gap: 0 }, { label: '上下差 0.25', up: true, top: 0, gap: .25 }, { label: '左邊比較長', up: false, top: 1, gap: 0, long: true }];
+      try {
+        r.say((api().floats() as unknown[]).length === 2, '匯入兩張測試照片');
+        for (const q of cases) {
+          /* 先擺好第 0 張在左／上、第 1 張在右／下，再決定誰疊在上面 */
+          const floats = api().floats() as { id: string }[], iDark = floats.findIndex(f => f.id === ((window as any).__seamDark ??= floats[0].id)), iPink = 1 - iDark;
+          const x = W / 2 + .137, y = H / 2 + .211, A = q.up ? { x: x - box / 2, y: y - box } : { x: x - box, y: y - box / 2 }, B = q.up ? { x: x - box / 2, y: y + q.gap } : { x: x + q.gap, y: y - box / 2 };
+          const a = { i: iDark, ...A, width: box, height: q.long ? box * 1.4 : box }, b = { i: iPink, ...B, width: box, height: box };
+          api().placeFloats(q.top ? [a, b] : [b, a]); await k.sleep(500);
+          fire('touchstart', [cx - 60], [0]); fire('touchstart', [cx - 60, cx + 60], [1]); await frame();
+          let worst = 0, bad = 0, n = 0, spill = 0, at = '', lo = 9, hi = 0;
+          for (let i = 0; i < 26; i++) {
+            const z = 1 + .9 * Math.sin(i / 26 * Math.PI * 2) * (Math.sin(i / 26 * Math.PI * 2) > 0 ? 1 : .35), d = 60 * z; fire('touchmove', [cx - d, cx + d], [0, 1]); await frame(); await frame();
+            const p = page(), s = p.width / W; lo = Math.min(lo, p.width / p0.width); hi = Math.max(hi, p.width / p0.width); const sx = p.left + (q.up ? x : x + q.gap / 2) * s, sy = p.top + (q.up ? y + q.gap / 2 : y) * s;
+            const rect = q.up ? { x: sx - 4, y: sy - 8, w: 8, h: 16 } : { x: sx - 8, y: sy - 4, w: 16, h: 8 }; if (rect.x < 0 || rect.y < 60 || rect.x + rect.w > innerWidth || rect.y + rect.h > innerHeight - 120) continue;
+            const read = async (key: string, o: typeof rect) => { const g = await qa.screenGrab({ key, ...o, hd: true, pixels: true, real: true }); grabs++; if (g.real) real++; return { w: g.w as number, h: g.h as number, a: Uint8Array.from(atob(g.px), v => v.charCodeAt(0)) }; };
+            const g = await read('seam', rect); let m = 0;
+            for (let yy = 1; yy < g.h - 1; yy++) for (let xx = 1; xx < g.w - 1; xx++) { const o = (yy * g.w + xx) * 4; m = Math.max(m, g.a[o + 1]); }   // 兩張照片的綠都很低，白底透出來綠就會變高
+            n++; if (m > worst) { worst = m; at = `${z.toFixed(2)} 倍`; } if (m > 70) bad++;
+            /* 左邊那張比較長：沒被右邊蓋住的那一段，照片外面要還是白的 */
+            if (q.long) { const e = await read('spill', { x: p.left + x * s - 6, y: p.top + (y - box / 2 + box * 1.2) * s, w: 12, h: 6 }), L = (xx: number) => e.a[(Math.floor(e.h / 2) * e.w + xx) * 4 + 1]; let edge = 0; while (edge < e.w && L(edge) < 128) edge++; spill = Math.max(spill, edge / e.w * 12 - 6); }
+          }
+          fire('touchend', [cx - 60], [1]); fire('touchend', [], [0]); await k.sleep(700);
+          r.say(n > 14 && hi / lo > 1.5 && !bad, `${q.label}：看了 ${n} 個倍率（${lo.toFixed(2)}～${hi.toFixed(2)} 倍），透出白底 ${bad} 次（最亮 ${worst}，在 ${at}；照片本身約 32）`);
+          if (q.long) r.say(spill < .7, `沒貼住的那一段：照片邊緣多出 ${spill.toFixed(2)} 點（要不到 0.7）`);
+        }
+        /* 四邊的細長條：上下是橫的、左右是直的 */
+        const e = one('[data-floating-id]')!.getBoundingClientRect(); await k.tapAt(e.left + e.width * .3, e.top + e.height * .3); await k.sleep(700);
+        const bars = all('[data-stretch-bar]').filter(b => { for (let e: Element | null = b; e; e = e.parentElement) { const s = getComputedStyle(e); if (s.visibility === 'hidden' || +s.opacity < .05) return false; } return true; }).map(b => { const q = b.getBoundingClientRect(); return { side: b.dataset.stretchBar!, w: q.width, h: q.height}; });
+        r.say(bars.length === 4 && bars.every(b => /[tb]/.test(b.side) ? b.w > b.h * 1.4 : b.h > b.w * 1.4), `四邊長條：${bars.map(b => `${b.side} ${b.w.toFixed(0)}×${b.h.toFixed(0)}`).join('、') || '沒有'}`);
+        r.note(`真螢幕畫面 ${real}／${grabs} 張`); if (rec && !(window as any).__qaDry) r.say(real === grabs, '全部都是真螢幕的畫面');
+      } finally { delete (window as any).__seamDark; if (rec) await k.recEnd(qa, 'crossseam'); }
+      return r.out();
+    } },
+    { id: 'crossPanelZoom', limitSec: 120, name: '跨頁拼圖：開著欄位兩指放大再縮小，頁面一直在欄位上方置中，放手不會往下掉；空佈局只有一個置中的大加號', run: async () => {
+      const r = report(); await start(1); const view = one('[data-grid-preview-viewport]')!, page = () => one('[data-page-id]')!.getBoundingClientRect();
+      const off = () => { const v = view.getBoundingClientRect(), s = one('footer.cross-expanded')?.getBoundingClientRect(), p = page(), floor = Math.min(v.bottom, s?.top ?? v.bottom); return p.top + p.height / 2 - (v.top + floor) / 2; };
+      const pinch = async (to: number[]) => { const v = view.getBoundingClientRect(), cx = v.left + v.width / 2, cy = v.top + v.height / 2, target = document.elementFromPoint(cx, cy) as HTMLElement, out: number[] = [];
+        const t = (id: number, x: number) => new Touch({ identifier: id, target, clientX: x, clientY: cy, pageX: x, pageY: cy, radiusX: 2, radiusY: 2, force: 1 } as TouchInit);
+        const fire = (type: string, xs: number[], c: number) => { const a = xs.map((x, i) => t(i + 1, x)); target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: a, targetTouches: a, changedTouches: [a[c] ?? t(c + 1, cx)] })); };
+        fire('touchstart', [cx - 80], 0); fire('touchstart', [cx - 80, cx + 80], 1); await frame(); let z = 1;
+        for (const goal of to) { const z0 = z; for (let i = 1; i <= 24; i++) { z = z0 + (goal - z0) * i / 24; fire('touchmove', [cx - 80 * z, cx + 80 * z], 0); await frame(); out.push(off()); } }
+        const last = page().top; fire('touchend', [cx - 80], 1); fire('touchend', [], 0); for (let i = 0; i < 50; i++) { await frame(); out.push(off()); } return { out, drop: page().top - last }; };
+      for (const ui of ['background', 'layout']) {
+        if (!await open(ui)) { r.say(false, `${ui} 欄位沒打開`); continue; } await k.sleep(500); r.say(Math.abs(off()) < 3, `${ui}：剛打開離置中 ${off().toFixed(1)} 點`);
+        for (const [label, to] of [['放大再縮小', [1.8, .55]], ['再縮小一次', [.7]], ['再放大一點', [1.3]]] as [string, number[]][]) { const q = await pinch(to), end = off(), worst = Math.max(...q.out.map(Math.abs)); r.say(worst < 3 && Math.abs(end) < 3, `${ui}：${label}，途中最多偏 ${worst.toFixed(1)} 點、停好偏 ${end.toFixed(1)} 點、頁高 ${page().height.toFixed(0)}`); }
+        await close(); }
+      await open('layout'); all<HTMLButtonElement>('[data-layout-panel] button').filter(b => /^\d+張:/.test(b.title))[2]?.click(); await k.sleep(900); await close();
+      const hints = all<any>('[data-layout-empty-prompt]') as unknown as SVGGElement[], page1 = page();
+      const cells = hints.map(h => { const q = h.querySelector('[data-layout-empty-plus]')!.getBoundingClientRect(), m = (h.ownerSVGElement!.getScreenCTM()!), c = new DOMPoint(+h.dataset.cx!, +h.dataset.cy!).matrixTransform(m); return { d: Math.hypot(q.left + q.width / 2 - c.x, q.top + q.height / 2 - c.y), size: q.width, cell: Math.min(+h.dataset.w!, +h.dataset.h!) * m.a }; });
+      r.say(cells.length > 0 && cells.every(c => c.d < .6 && c.size < c.cell * .6) && !hints.some(h => h.textContent!.trim()), `空格加號 ${cells.length} 個：${cells.map(c => `大小 ${c.size.toFixed(0)}（格子短邊 ${c.cell.toFixed(0)}）、離中心 ${c.d.toFixed(1)}`).join('；')}，沒有文字；頁寬 ${page1.width.toFixed(0)}`);
+      return r.out();
+    } },
+    { id: 'pickHaptic', limitSec: 120, name: '跨頁拼圖選中物件：手指點選輕震一下，新增、取消、重複點都不亂震', run: async () => {
+      const r = report(), g = window as any; await start(1);
+      const kinds = () => ((g.__abaiHapticLog || []) as { kind: string }[]).map(x => x.kind), clear = () => { g.__abaiHapticLog = []; };
+      const pic = () => { for (const e of all('[data-floating-id]')) { const q = e.getBoundingClientRect(), x = q.left + q.width / 2, y = q.top + q.height / 2; if (e === document.elementFromPoint(x, y)?.closest('[data-floating-id]')) return { x, y }; } return null; };
+      const pill = () => !!one('[data-cross-context-pill]'), view = one('[data-grid-preview-viewport]')!.getBoundingClientRect();
+      const p = pic(); if (!p) return { ok: false, detail: '畫布上沒有照片可以點' };
+      for (const round of ['第一次點照片', '取消後再點一次']) {
+        clear(); await k.tapAt(p.x, p.y); await k.sleep(500); r.say(pill() && kinds().filter(v => v === 'select').length === 1 && kinds().length === 1, `${round}：${kinds().join('、') || '沒震'}（要剛好一下）`);
+        clear(); await k.tapAt(p.x, p.y); await k.sleep(400); r.say(!kinds().includes('select'), `已經選中再點：${kinds().join('、') || '沒震'}`);
+        clear(); await k.tapAt(view.left + 6, view.top + 6); await k.sleep(500); r.say(!pill() && !kinds().includes('select'), `點空白取消：${kinds().join('、') || '沒震'}`);
+      }
+      clear(); api().pageAction(0, 'duplicate'); await k.sleep(900); r.say(!kinds().includes('select'), `複製頁面不算選中：${kinds().join('、') || '沒震'}`);
       return r.out();
     } },
     { id: 'crossReal', limitSec: 200, name: '跨頁新介面（真螢幕）：頁面下方兩顆按鈕真正畫出來的位置對齊、刪頁途中照片看得到、關欄位時底部不閃', run: async () => {

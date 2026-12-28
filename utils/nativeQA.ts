@@ -3817,6 +3817,21 @@ async function scenarioPro(run: string) {
           } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
           return { ok, detail: lines.join('；') };
         } },
+        { id: 'collagePickHaptic', name: '創意拼圖選中物件：手指點選輕震一下，新增、取消、重複點、拖動都不亂震', limitSec: 120, run: async (): Promise<StepOut> => {
+          const lines: string[] = []; let ok = true; const g = window as any;
+          const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
+          const clear = () => { g.__abaiHapticLog = []; }, kinds = () => ((g.__abaiHapticLog || []) as { kind: string }[]).map(x => x.kind), n = () => kinds().filter(v => v === 'select').length, text = () => kinds().join('、') || '沒震';
+          try {
+            const st = await creative(4), pe = sender(st);
+            clear(); g.__abaiCollageAddText?.(); await sleep(1300); say(!n(), `新增文字不算選中：${text()}`); await nothing(st);
+            const c = (st.querySelector('canvas') as HTMLCanvasElement).getBoundingClientRect(), mx = c.left + c.width / 2, my = c.top + c.height / 2;
+            clear(); await tapAt(mx, my); await sleep(700); say(!!chosen() && n() === 1, `點文字：${text()}（要剛好一下）`);
+            clear(); const a = chosen(); if (a) { pe('down', 41, a.x, a.y); for (let i = 1; i <= 12; i++) { pe('move', 41, a.x + 2 * i, a.y + 2 * i); await raf(); } pe('up', 41, a.x + 24, a.y + 24); await sleep(600); } say(!!a && !n(), `拖已經選中的文字：${text()}`);
+            clear(); await nothing(st); await sleep(400); say(!n(), `點空白取消：${text()}`);
+            const p = photoSpot(st); if (p) { clear(); await tapAt(p.x, p.y); await sleep(700); say(n() === 1, `點照片：${text()}（要剛好一下）`); } else say(false, '找不到照片（測試要修）');
+          } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
+          return { ok, detail: lines.join('；') };
+        } },
         { id: 'collageHoldThrough', name: '創意拼圖：照片上疊著文字也能長按拿起來；選中的文字長按是拖文字', limitSec: 120, run: async (): Promise<StepOut> => {
           const lines: string[] = []; let ok = true; const g = window as any;
           const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
@@ -6857,7 +6872,7 @@ async function scenarioPro(run: string) {
       },
     });
   }
-  steps.push(...shellSteps(only, memMB), ...crosspageSteps({ sleep, settle, memMB, photos, recBegin, recEnd, enterLayout: enterTool(TOOL_ENTRY.layout) }));
+  steps.push(...shellSteps(only, memMB), ...crosspageSteps({ tapAt, sleep, settle, memMB, photos, recBegin, recEnd, enterLayout: enterTool(TOOL_ENTRY.layout) }));
   if (only.includes('editorHotspots')) steps.push({ id: 'editorHotspots', name: '流暢度：修圖指定濾鏡與遮色片', run: editorHotspots });
   if (only.length) steps.splice(0, steps.length, ...steps.filter(x => only.some(o => x.id.startsWith(o))));
   const total = steps.length * rounds;

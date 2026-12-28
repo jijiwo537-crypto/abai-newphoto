@@ -9,7 +9,7 @@ void(async()=>{
   if(!prompt)throw Error('Empty-cell prompt missing');
   const svg=prompt.ownerSVGElement!;
   check('cross-page label and plus share a single SVG world matrix',svg.hasAttribute('data-layout-empty-prompts')&&svg.querySelectorAll('[data-layout-empty-prompt]').length===2);
-  check('plus is a closed filled path and label is 8px',svg.querySelector('[data-layout-empty-plus]')?.getAttribute('d')?.endsWith('Z')===true&&svg.querySelector('[data-layout-empty-label]')?.getAttribute('font-size')==='8');
+  check('plus is a closed filled path without label',svg.querySelector('[data-layout-empty-plus]')?.getAttribute('d')?.endsWith('Z')===true&&!svg.querySelector('text'));
   const layer=document.querySelector('[data-layout-grid-lines]')!;
   check('two adjacent blanks have one dashed shared segment',layer.querySelector('path')?.getAttribute('d')?.match(/M/g)?.length===1&&layer.querySelector('path')?.getAttribute('stroke-dasharray')==='3 3');
   const workspace=document.querySelector<HTMLElement>('[data-grid-preview-viewport]')!,wr=workspace.getBoundingClientRect();

@@ -397,7 +397,7 @@ export function releaseSprites() {
     手勢中由 applyLiveLayoutDom 每一格直接重算（那時不經過 React），所以提示是即時變的，不會等放開才跳。 */
 export const emptyPromptFit = (w: number, h: number, visualK = 1) => {
   const V = Math.max(1e-4, visualK);
-  return Math.max(.18, Math.min(1, w * V / 92, h * V / 60)) / V;
+  return Math.max(.18, Math.min(1, w * V / 60, h * V / 60)) / V;
 };
 /** 把「虛線＋新增圖片」那一層設成某個倍率 k 的樣子（手勢中每一格、以及 React 每次重畫後都呼叫，
     兩邊寫的是同一套值，不會留下手勢中寫進去的舊樣式） */

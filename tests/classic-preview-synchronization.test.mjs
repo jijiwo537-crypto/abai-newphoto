@@ -17,9 +17,9 @@ test('empty cell chrome updates in the same geometry frame, not a following fram
   const start = grid.indexOf('const LayoutEmptyPromptLayer');
   const prompt = grid.slice(start, grid.indexOf('export const ColorPick:', start));
   assert.doesNotMatch(prompt, /\.offsetWidth|\.offsetHeight/);
-  assert.match(prompt, /fontSize="8"/);
+  assert.doesNotMatch(prompt, /<text/);   // 使用者 12/28：空格只留一個置中的加號，不要文字
   assert.match(prompt, /viewBox=\{`0 0 \$\{width\} \$\{height\}`\}/);
-  assert.match(prompt, /d=\{SOLID_PLUS_PATH\}/);
+  assert.match(prompt, /data-layout-empty-plus="1" d="M[^"]*Z"/);
   assert.doesNotMatch(prompt, /requestAnimationFrame|previewScale|setTransform/);
 });
 

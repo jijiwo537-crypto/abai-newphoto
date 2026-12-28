@@ -51,6 +51,7 @@
 .cross-page-stepper span { font-size:15px; min-width:32px;text-align:center;border-left:1px solid #ffffff20;border-right:1px solid #ffffff20; }
 .cross-page-fallback { background:#242424;padding:8px;border:1px solid #ffffff12;width:225px;border-radius:22px; }
 .cross-page-fallback button { display:block;text-align:left;padding:11px 14px;width:100%;font-size:15px; }
+.cross-page-fallback button[data-section-start] { border-top:1px solid #ffffff1f; }
 .cross-expanded { margin:0 5px; border-radius:37px 37px 0 0;background:#0b0b0b;border:1px solid #202020;padding-bottom:env(safe-area-inset-bottom,0px);animation:cross-sheet-in .25s cubic-bezier(.22,.8,.25,1); }
 .cross-sheet-head { height:61px;min-height:61px; }
 .cross-sheet-head strong { font-size:17px;font-weight:600; }

@@ -24,7 +24,13 @@ export interface SeamItem {
 /** [左, 右, 上, 下] 哪幾邊要往外延伸 */
 export type SeamEdges = [boolean, boolean, boolean, boolean];
 
+/** 下面那張某一邊跟上面某張貼在一起的那一段：side 0 左 1 右 2 上 3 下；from～to 是那一邊的幾分之幾；gap＝兩邊實際還差多少（頁面座標） */
+export type SeamSpan = { side: 0 | 1 | 2 | 3; from: number; to: number; gap: number };
+
 const TOL = 1e-3;
+/** 照片貼照片：差不到這麼多（頁面座標，約一個螢幕像素）就當成貼在一起。
+ *  手指擺好、換比例、縮放之後常會差零點零幾，放大縮小時落在不同像素就會閃出一條白縫 */
+export const TOUCH = .35;
 
 export const isSeamRaster = (o: SeamItem) =>
   o.text === undefined && !o.shape && !o.imgRadius && !o.feather && !o.imgShape && !o.imgStrokeWidth
@@ -40,7 +46,7 @@ const rectOf = (o: SeamItem) => {
  * 每張照片哪幾邊要往外延伸。items 的順序就是疊放順序（後面的蓋在前面上）。
  * page：頁寬、頁高、頁數 —— 給了才判斷「貼頁面邊緣」；不給只判斷照片與照片。
  */
-export function photoSeamEdges(items: SeamItem[], page?: { width: number; height: number; count: number }): Map<string, SeamEdges> {
+export function photoSeamEdges(items: SeamItem[], page?: { width: number; height: number; count: number }, neighbours = true): Map<string, SeamEdges> {
   const out = new Map<string, SeamEdges>();
   const rects = items.map(o => (isSeamRaster(o) ? rectOf(o) : null));
   const onPageX = (x: number) => {
@@ -57,17 +63,37 @@ export function photoSeamEdges(items: SeamItem[], page?: { width: number; height
       e[2] = Math.abs(r.T) <= TOL; e[3] = Math.abs(r.B - page.height) <= TOL;
     }
     /* 只看蓋在自己上面的（索引比較大的）照片 */
-    for (let j = i + 1; j < items.length; j++) {
+    for (let j = i + 1; neighbours && j < items.length; j++) {
       const q = rects[j];
       if (!q) continue;
-      const vOverlap = Math.min(r.B, q.B) - Math.max(r.T, q.T) > TOL;
-      const hOverlap = Math.min(r.R, q.R) - Math.max(r.L, q.L) > TOL;
-      if (vOverlap && Math.abs(q.R - r.L) <= TOL) e[0] = true;
-      if (vOverlap && Math.abs(q.L - r.R) <= TOL) e[1] = true;
-      if (hOverlap && Math.abs(q.B - r.T) <= TOL) e[2] = true;
-      if (hOverlap && Math.abs(q.T - r.B) <= TOL) e[3] = true;
+      for (const s of touching(r, q)) e[s.side] = true;
     }
     if (e.some(Boolean)) out.set(o.id, e);
+  });
+  return out;
+}
+
+/** r（下面那張）跟 q（上面那張）貼在一起的地方 */
+function touching(r: ReturnType<typeof rectOf>, q: ReturnType<typeof rectOf>): SeamSpan[] {
+  const T = Math.max(r.T, q.T), B = Math.min(r.B, q.B), L = Math.max(r.L, q.L), R = Math.min(r.R, q.R), out: SeamSpan[] = [];
+  const add = (side: SeamSpan['side'], dist: number, a: number, b: number, lo: number, size: number) => {
+    if (b - a > TOUCH && size > 0 && Math.abs(dist) <= TOUCH) out.push({ side, from: (a - lo) / size, to: (b - lo) / size, gap: Math.max(0, dist) });
+  };
+  add(0, r.L - q.R, T, B, r.T, r.B - r.T); add(1, q.L - r.R, T, B, r.T, r.B - r.T);
+  add(2, r.T - q.B, L, R, r.L, r.R - r.L); add(3, q.T - r.B, L, R, r.L, r.R - r.L);
+  return out;
+}
+
+/**
+ * 照片貼照片：每張照片哪幾段要往外補（補的藏在上面那張底下）。只補真的貼在一起的那一段 ——
+ * 下面那張比較長時整邊都補的話，沒被蓋住的地方會看得到多出來的一條。
+ */
+export function photoSeamSpans(items: SeamItem[]): Map<string, SeamSpan[]> {
+  const rects = items.map(o => (isSeamRaster(o) ? rectOf(o) : null)), out = new Map<string, SeamSpan[]>();
+  items.forEach((o, i) => {
+    const r = rects[i]; if (!r) return;
+    const spans = rects.slice(i + 1).flatMap(q => (q ? touching(r, q) : []));
+    if (spans.length) out.set(o.id, spans);
   });
   return out;
 }
@@ -76,13 +102,21 @@ export function photoSeamEdges(items: SeamItem[], page?: { width: number; height
  * 在 2D 畫布上把照片最外面那一排像素往外延伸 pad（照片本地座標；照片佔 -w/2..w/2、-h/2..h/2）。
  * 先畫延伸、再畫照片本體，本體蓋在上面，所以照片裡面一個像素都不變。
  */
-export function drawSeamBleed(ctx: CanvasRenderingContext2D, src: CanvasImageSource, w: number, h: number, edges: SeamEdges, pad: number) {
+export function drawSeamBleed(ctx: CanvasRenderingContext2D, src: CanvasImageSource, w: number, h: number, edges: SeamEdges, pad: number, spans: SeamSpan[] = [], unit = 1) {
   if (!(pad > 0)) return;
   const sw = (src as HTMLImageElement).naturalWidth || (src as HTMLVideoElement).videoWidth || (src as HTMLCanvasElement).width || 0;
   const sh = (src as HTMLImageElement).naturalHeight || (src as HTMLVideoElement).videoHeight || (src as HTMLCanvasElement).height || 0;
   if (!sw || !sh) return;
   const l = -w / 2, t = -h / 2;
   const padL = edges[0] ? pad : 0, padR = edges[1] ? pad : 0;
+  /* 照片貼照片的那幾段（unit＝頁面座標換成這張畫布的本地長度） */
+  for (const s of spans) {
+    const p = pad + s.gap * unit, a = s.from, d = s.to - s.from;
+    if (s.side === 0) ctx.drawImage(src, 0, a * sh, 1, d * sh, l - p, t + a * h, p + 1e-3, d * h);
+    if (s.side === 1) ctx.drawImage(src, sw - 1, a * sh, 1, d * sh, l + w - 1e-3, t + a * h, p + 1e-3, d * h);
+    if (s.side === 2) ctx.drawImage(src, a * sw, 0, d * sw, 1, l + a * w, t - p, d * w, p + 1e-3);
+    if (s.side === 3) ctx.drawImage(src, a * sw, sh - 1, d * sw, 1, l + a * w, t + h - 1e-3, d * w, p + 1e-3);
+  }
   if (edges[0]) ctx.drawImage(src, 0, 0, 1, sh, l - pad, t, pad + 1e-3, h);
   if (edges[1]) ctx.drawImage(src, sw - 1, 0, 1, sh, l + w - 1e-3, t, pad + 1e-3, h);
   if (edges[2]) ctx.drawImage(src, 0, 0, sw, 1, l - padL, t - pad, w + padL + padR, pad + 1e-3);

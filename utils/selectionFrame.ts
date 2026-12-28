@@ -81,3 +81,7 @@ export const refitFrames = (root: HTMLElement) => root.querySelectorAll<SVGRectE
   if (m && el.hasAttribute('stroke-dasharray')) el.setAttribute('stroke-dasharray', frameDash(b.width * Math.hypot(m.a, m.b), b.height * Math.hypot(m.c, m.d)));
   snapFrame(el);
 });
+
+/** 四邊擠壓的細長小長條（螢幕點）。物件很小時跟著變短，不會跟角落的圓點擠在一起 */
+export const STRETCH_BAR = { long: 16, thick: 4 };
+export const stretchBarLong = (edge: number) => Math.max(6, Math.min(STRETCH_BAR.long, edge * .4));

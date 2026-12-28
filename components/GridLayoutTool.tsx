@@ -18,6 +18,7 @@ import { selectedKinds, paintSelectedAnimation } from '../utils/selectedAnimatio
 import { BusyLayer } from './BusyLayer';
 import { EditBar, EditBarTab, EDIT_BAR_PAD } from './EditBar';
 import { snapHaptic, haptic } from '../utils/haptics';
+import { useSelectHaptic } from '../utils/selectHaptic';
 import { chooseSnap, snapCandidate, type SnapCandidate } from '../utils/dragSnap';
 import { holdTimeout } from '../utils/holdTimer';
 import { hsvToHex, hexToHsv } from '../utils/hsv';
@@ -57,7 +58,7 @@ import {MASK_SHAPE_ITEMS,isBackdropMask,maskGeometry,maskDefaults,drawBackdropMa
 import {cellPhotoPlacement} from '../utils/layoutCellPhoto';
 import {BackdropMaskControls} from './BackdropMaskControls';
 import { paintCachedClassicGlow } from './ClassicGlowCache';
-import { photoSeamEdges, drawSeamBleed, isSeamRaster, type SeamEdges } from '../utils/photoSeams';
+import { photoSeamEdges, photoSeamSpans, drawSeamBleed, isSeamRaster, type SeamEdges, type SeamSpan } from '../utils/photoSeams';
 /** 影片貼著頁面邊緣或被上面的照片蓋住的那幾邊（見 utils/photoSeams）：影片在預覽裡是 <video>，
  *  沒辦法像照片那樣只延伸最外面一排像素，改成整格往那幾邊多放大 1.5 個畫面像素（約 1%，看不出來）。
  *  多出來的被頁面邊緣切掉、或藏在上面那張底下 —— 放大縮小時邊緣不管落在哪，都不會透出白縫。
@@ -98,8 +99,8 @@ function videoSeamStyle(image: any, moving: boolean, k = 1): { outer: React.CSSP
     })(),
   };
 }
-/** 預覽用：每張照片哪幾邊被上面的照片蓋住（照片貼照片），由編輯器每次畫面更新時算好 */
-let previewSeamEdges: Map<string, SeamEdges> = new Map();
+/** 預覽用：每張照片哪幾段貼著上面的照片（照片貼照片），由編輯器每次畫面更新時算好 */
+let previewSeamSpans: Map<string, SeamSpan[]> = new Map();
 /** 影片用：只有「照片貼照片」（不含頁面），以及頁面大小（判斷整條頁面最外圈） */
 let previewSeamUnder: Map<string, SeamEdges> = new Map();
 let previewSeamPage: { width: number; height: number; count: number } | null = null;
@@ -158,7 +159,7 @@ import { installCanvasShadowSpace } from '../utils/canvasShadowSpace';
 installCanvasShadowSpace();
 import { isVectorShape, VECTOR_SHAPES } from '../utils/vectorShapes';
 import { STAR_BURSTS, glintHasRing } from '../utils/starBursts';
-import { applyFrameZoom, snapFrame, snapFrames, axisAligned, crispStroke, frameDash } from '../utils/selectionFrame';
+import { applyFrameZoom, snapFrame, snapFrames, axisAligned, crispStroke, frameDash, STRETCH_BAR, stretchBarLong } from '../utils/selectionFrame';
 import { TRACK_SQUARE_KINDS, trackSquareCenters, trackSquaresD, STITCH_LINE_KINDS, stitchGapDefault, stitchPitch, stitchLineD, shapePathD } from '../utils/shapePaths';
 export { TRACK_SQUARE_KINDS, trackSquaresD, STITCH_LINE_KINDS, stitchGapDefault, shapePathD };
 import { isFrameShape, paintFrameShape, frameRangeDefault, FRAME_ITEMS, frameIconURL, setFrameShapeD, setFrameShapeItem, setFrameSprite, FRAME_SLIDERS, SCATTER_KINDS_DEFAULT, FRAME_SCATTER, isScatterFrame, scatterAllNoGlow, POLAROID_FORMATS, POLAROID_DEFAULT_FORMAT, polaroidGeom, polaroidBox, polaroidResize, loadFramePhoto, onFramePhotoReady, framePhotoReady, polaroidPhotoRect, photoCellOf, switchPhotoCell, photoCellHit, polaroidWindowAt, setPhotoCell, type FrameOpts, type FrameSprite } from '../utils/frameShapes';
@@ -3119,11 +3120,13 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
               pad: coverage,
               edgePads: [Math.abs(cx-hw)<=tolerance ? coverage : 0,
                 Math.abs(cx+hw-stripWidth)<=tolerance ? coverage : 0],
-              /* 貼頁面邊緣的那幾邊、以及「被上面那張照片蓋住」的那幾邊（照片貼照片，見 utils/photoSeams）
-                 都把最外面一排像素往外延伸：上面那張整片蓋住、頁面邊緣切掉，所以看不到重疊，也不會透出白縫 */
+              /* 照片貼照片（見 utils/photoSeams）：下面那張在貼住的那一段往外補 2 個螢幕實體像素，藏在上面那張底下，
+                 放大縮小時兩邊各自取整差一格也不會透出白縫 */
+              seams: image.rotation % 360 === 0 && still
+                ? previewSeamSpans.get(image.id)?.map(s => ({ ...s, pad: coverage / Math.max(1, window.devicePixelRatio || 1) + s.gap / Math.max(.001, image.scale) })) : undefined,
+              /* 貼頁面邊緣的那幾邊把最外面一排像素往外延伸，頁面邊緣會切掉多出來的 */
               edges: image.rotation % 360 === 0 && still
-                ? (() => { const u = previewSeamEdges.get(image.id); return [atX(cx - hw) || !!u?.[0], atX(cx + hw) || !!u?.[1],
-                  Math.abs(cy - hh) <= tolerance || !!u?.[2], Math.abs(cy + hh - canvasHeight) <= tolerance || !!u?.[3]]; })()
+                ? [atX(cx - hw), atX(cx + hw), Math.abs(cy - hh) <= tolerance, Math.abs(cy + hh - canvasHeight) <= tolerance]
                 : [false, false, false, false],
               // 一般模式下整條已經裁過一次。在同一條小數邊緣再裁每個 SVG 會讓邊緣覆蓋率相乘，
               // 排序開始、結束時反鋸齒也會切換；只有抬起的頁面需要自己的排序範圍
@@ -3598,9 +3601,9 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
               ...shapeHandleStyle,
             }} onPointerDown={(e) => handleStretchPointerDown(e, side)}
             onPointerMove={handleStretchPointerMove} onPointerUp={handleStretchPointerUp} onPointerCancel={handleStretchPointerUp}>
-            {/* 四邊擠壓的控制點：圖片也跟其他東西一樣是小圓點 */}
-            <span className="rounded-full block bg-white" style={{
-              width: 5 * previewInv, height: 5 * previewInv,
+            {/* 四邊擠壓的控制點：順著那一邊的細長小長條（四個角的圓點是縮放，一看就分得出來） */}
+            <span className="rounded-full block bg-white" data-stretch-bar={side} style={{
+              width: (horizontalHandle ? stretchBarLong(frameRect.width * kNow) : STRETCH_BAR.thick) * previewInv, height: (horizontalHandle ? STRETCH_BAR.thick : stretchBarLong(frameRect.height * kNow)) * previewInv,
               boxShadow: `0 ${previewInv}px ${3 * previewInv}px rgba(0,0,0,0.5)`,
             }} />
           </div>
@@ -5086,6 +5089,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   /** 第一次點佈局是選整個佈局（等同一張圖片被選取），再點一次才會選到裡面的格子 */
   const [selectedLayoutId, setSelectedLayoutId] = useState<string | null>(null);
+  useSelectHaptic(selectedFloatingId ? `f:${selectedFloatingId}` : selectedBrushId ? `b:${selectedBrushId}` : selectedLayoutId ? `l:${selectedLayoutId}:${selectedIndex ?? ''}` : null);
   /* 取消選取／換選取時，選中框、角球、白色藥丸那一層是直接被拆掉的。iPhone 的 WebKit 有時候不會重畫它
      讓出來的那塊（底下是佈局照片那種自己一層的畫布時最常見）—— 畫面上就留著一個已經不存在的選中框。
      選取一變就讓整個外框層重畫一次（改一下透明度、下一格改回來）：那塊一定會被重新畫過，殘影不可能留下。 */
@@ -6693,9 +6697,10 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const pagesScale = activeTab === 'pages' ? PAGES_MODE_SCALE : panelShowing ? temporaryPanelScale : userZoom;
   /** 沒開欄位時頁面的上緣：一般是上下置中；高的頁面往上靠一點，讓下面兩顆按鈕不會跑到工具列後面 */
   const idlePageTop=(room:number,height:number)=>{const middle=(room-height)/2;return Math.min(middle,Math.max(8,room-height-PAGE_BTN_ROOM));};
-  const naturalIdleTop=idlePageTop(idleViewportHeight.current,previewH*userZoom);
+  /** 開著欄位時：頁面在欄位上方的空間裡上下置中（縮放途中、放手後都用這一條，不會一放手就掉到最下面） */
+  const panelPageTop=(height:number)=>(panelAvailableHeight-height)/2;
   const crossTargetTop=panelShowing
-    ? Math.max(12,Math.min(naturalIdleTop,panelAvailableHeight-previewH*pagesScale-12))
+    ? Math.max(12,panelPageTop(previewH*pagesScale))
     : idlePageTop(crossClosing?idleViewportHeight.current:containerSize.height,previewH*pagesScale);
   /** 整排頁面左邊要留的空白（讓第一頁置中） */
   const stripOffset = (w: number, k: number) => Math.max(16, (w - previewW * k) / 2);
@@ -10070,7 +10075,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const zoomFrame = (z: number, cz: { anchorC: number; anchorPx: number }) => {
     userZoomRef.current = z;
     kRef.current = z;
-    stripTopRef.current = idlePageTop(containerSize.height, previewHRef.current * z);
+    stripTopRef.current = panelShowing ? panelPageTop(previewHRef.current * z) : idlePageTop(containerSize.height, previewHRef.current * z);
     applyStripGeometry(z, true);
     const cont = containerRef.current;
     const w = containerSize.width;
@@ -10896,9 +10901,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
 
   /** 匯出時把自由圖層畫到頁面座標系上，順序就是陣列順序。 */
   /** 匯出（含 IG 預覽）用：每張照片哪幾邊要往外延伸，照現在的照片與頁面算（見 utils/photoSeams） */
-  const exportSeamEdges = () => photoSeamEdges(floatingImages as any, { width: previewW, height: previewH, count: pages.length });
-  previewSeamEdges = useMemo(() => photoSeamEdges(floatingImages as any), [floatingImages]);
-  previewSeamUnder = previewSeamEdges;
+  const exportSeamEdges = () => photoSeamEdges(floatingImages as any, { width: previewW, height: previewH, count: pages.length }, false);
+  previewSeamSpans = useMemo(() => photoSeamSpans(floatingImages as any), [floatingImages]);
+  previewSeamUnder = useMemo(() => photoSeamEdges(floatingImages as any), [floatingImages]);
   previewSeamPage = { width: previewW, height: previewH, count: pages.length };
   const drawFloatingLayers = async (
     sources: ReturnType<typeof createLayoutExportImages>,
@@ -11210,8 +11215,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       /* 貼齊的邊沒有縫（見 utils/photoSeams）：在下面那張／貼頁面邊緣的那幾邊，把最外面一排像素往外延伸 1.5 個成品像素，
          藏在上面那張底下、或被頁面邊緣切掉。IG 預覽用的就是這一條，所以兩邊一樣。動畫中不做（位置在動） */
       if (!frame && drawW === fw && drawH === fh) {
-        const seam = exportSeamEdges().get(fImg.id);
-        if (seam) drawSeamBleed(ctx, src, fw, fh, seam, 1.5 / Math.max(.001, fImg.scale || 1));
+        const seam = exportSeamEdges().get(fImg.id), spans = photoSeamSpans(floatingImages as any).get(fImg.id), s = Math.max(.001, fImg.scale || 1);
+        if (seam || spans) drawSeamBleed(ctx, src, fw, fh, seam ?? [false, false, false, false], 1.5 / s, spans, scaleFactor / s);
       }
       ctx.drawImage(src, -drawW / 2, -drawH / 2, drawW, drawH);
       ctx.restore();
@@ -12280,6 +12285,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       cellUrls: (id: string) => pages.flatMap(p => p.layouts).find(l => l.id === id)?.images.map(c => c.url || '') ?? [],
       addPage: () => addPageBtnRef.current?.click(),
       addText: (init?: Partial<FloatingImage>) => handleAddTextLayer(init),
+      /* 僅供專業測試：把測試照片擺到指定位置（白縫測試要剛好貼齊、或差零點零幾）；只動位置、大小、上下順序 */
+      placeFloats: (list: { i: number; x: number; y: number; width: number; height: number }[]) => {
+        if (typeof (window as any).__abaiQAFiles !== 'function') throw Error('僅限專業測試');
+        setFloatingImages(old => list.map(({ i, ...box }) => ({ ...old[i], ...box, scale: 1, rotation: 0 })));
+      },
       floats: () => floatingImages.map(f => ({ id: f.id, x: f.x, y: f.y, width: f.width, height: f.height, text: f.text })),
       exportStill: () => handleExport({ silent: true, stillOnly: true }),
     };
@@ -12365,10 +12375,10 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const crossPageActions = (idx:number) => {
     const count=pages.length;
     return [
-      ...(count<25?[{id:'left',title:'向左新增',symbol:'rectangle.portrait.badge.plus'},{id:'right',title:'向右新增',symbol:'rectangle.portrait.badge.plus'},{id:'duplicate',title:'複製',symbol:'plus.square.on.square'}]:[]),
-      {id:'move-left',title:'向左移動',symbol:'arrow.left.square',enabled:idx>0},
-      {id:'move-right',title:'向右移動',symbol:'arrow.right.square',enabled:idx<count-1},
-      ...(count>1?[{id:'delete',title:'刪除',symbol:'trash',destructive:true}]:[])
+      ...(count<25?[{id:'left',title:'向左新增',symbol:'abai.page.add-left',section:0},{id:'right',title:'向右新增',symbol:'abai.page.add-right',section:0},{id:'duplicate',title:'複製',symbol:'plus.square.on.square',section:1}]:[]),
+      {id:'move-left',title:'向左移動',symbol:'abai.page.move-left',enabled:idx>0,section:2},
+      {id:'move-right',title:'向右移動',symbol:'abai.page.move-right',enabled:idx<count-1,section:2},
+      ...(count>1?[{id:'delete',title:'刪除',symbol:'trash',destructive:true,section:3}]:[])
     ];
   };
   const crossScrollTo=(idx:number,animate=true,done?:()=>void)=>{
@@ -15584,7 +15594,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       })}
       </div>
 
-      {crossPageFallback && <><div className="fixed inset-0 z-[70]" onClick={()=>setCrossPageFallback(null)}/><div className="cross-page-fallback fixed z-[71]" style={{left:crossPageFallback.x,top:crossPageFallback.y}}>{crossPageActions(crossPageFallback.idx).map(a=><button key={a.id} disabled={a.enabled===false} className={a.destructive?'text-red-400':''} onClick={()=>crossPageAction(crossPageFallback.idx,a.id)}>{a.title}</button>)}</div></>}
+      {crossPageFallback && <><div className="fixed inset-0 z-[70]" onClick={()=>setCrossPageFallback(null)}/><div className="cross-page-fallback fixed z-[71]" style={{left:crossPageFallback.x,top:crossPageFallback.y}}>{crossPageActions(crossPageFallback.idx).map((a,i,rows)=><button key={a.id} data-section-start={i>0&&rows[i-1].section!==a.section?'1':undefined} disabled={a.enabled===false} className={a.destructive?'text-red-400':''} onClick={()=>crossPageAction(crossPageFallback.idx,a.id)}>{a.title}</button>)}</div></>}
       {/* IG 貼文預覽：照著 IG 動態上的版位做一次（滿版、不圓角），看發出去長怎樣 */}
       {/* IG 貼文預覽：整組抽到 components/IgPreview.tsx，兩個拼圖工具共用同一份 */}
       {igPreview && (

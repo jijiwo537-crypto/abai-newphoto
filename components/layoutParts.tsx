@@ -836,15 +836,12 @@ export const LayoutEmptyPromptLayer: React.FC<{
     style={{visibility:hidden?'hidden':'visible'}}>
     {cells.map((cell,idx)=>{
       const fit=emptyPromptFit(cell.w,cell.h,visualK);
-      /* 上下置中：加號的墨水在 y −15.5～−1.5、字的墨水約在 7.5～15.5（實測 Chromium／WebKit），
-         整組剛好以格子中心上下對稱。以前整組偏上 2.5 個單位。 */
+      /* 只有一個加號，正中心對準格子中心（使用者 12/28：不要文字、加號大一點） */
       return <g key={idx} data-layout-empty-prompt="1"
         data-cx={cell.x+cell.w/2} data-cy={cell.y+cell.h/2} data-w={cell.w} data-h={cell.h}
         transform={`translate(${cell.x+cell.w/2} ${cell.y+cell.h/2}) scale(${fit})`}
         fill="white" opacity=".2">
-        <path data-layout-empty-plus="1" d={SOLID_PLUS_PATH} transform="translate(-8 -16.5)"/>
-        <text data-layout-empty-label="1" x="0" y="14.5" textAnchor="middle"
-          fontSize="8" fontWeight="700" fontFamily={fontStack(DEFAULT_FONT)}>新增圖片</text>
+        <path data-layout-empty-plus="1" d="M-1.1-12H1.1V-1.1H12V1.1H1.1V12H-1.1V1.1H-12V-1.1H-1.1Z"/>
       </g>;
     })}
   </svg>

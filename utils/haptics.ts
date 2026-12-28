@@ -7,6 +7,7 @@
  *   tick         切換選項、選濾鏡、開關（系統的「選取」手感）
  *   press        一般按鈕：柔和的輕觸
  *   snap         物件吸附到對齊線
+ *   select       拼圖裡選中一個物件：很輕、低調的一下（同時有別的觸感就讓給它）
  *   shutter      快門：俐落的一下＋很輕的回彈（機械快門感）
  *   success | error  存檔完成／失敗
  * 呼叫是「射後不理」：不等原生回覆，不會拖慢手勢。 */
@@ -14,7 +15,7 @@ import { crossedZero } from './hapticDetents';
 import { isNative } from './native';
 import { nativePlugin } from './nativeBridge';
 
-type Kind = 'tick' | 'detent' | 'detentMajor' | 'press' | 'shutter' | 'snap' | 'edge' | 'edgeSoft' | 'pagePickup' | 'pageZoomRebound' | 'success' | 'error';
+type Kind = 'select' | 'tick' | 'detent' | 'detentMajor' | 'press' | 'shutter' | 'snap' | 'edge' | 'edgeSoft' | 'pagePickup' | 'pageZoomRebound' | 'success' | 'error';
 let api: any = null;
 let loading = false;
 
@@ -41,12 +42,14 @@ export function haptic(kind: Kind) {
   if (!api) { load(); return; }
   const now = performance.now();
   if (now - (last[kind] ?? -1e9) < (GAP[kind] ?? 40)) return;
+  if (kind === 'select' && Object.values(last).some(t => now - (t ?? -1e9) < 150)) return;   // 長按拿起等已經震過，不要連兩下
   last[kind] = now;
   /* 給專業測試看：最近送出的觸感（只記種類與時間，最多 40 筆） */
   { const g = globalThis as { __abaiHapticLog?: { kind: string; t: number }[] }; const l = (g.__abaiHapticLog ||= []); l.push({ kind, t: Math.round(now) }); if (l.length > 40) l.splice(0, l.length - 40); }
   try {
     switch (kind) {
       case 'tick': api.selection(); break;
+      case 'select': api.impact({ style: 'light', intensity: 0.4 }); break;
       case 'detent': api.impact({ style: 'light', intensity: 0.42 }); break;
       case 'detentMajor': api.impact({ style: 'rigid', intensity: 0.62 }); break;
       case 'pagePickup': api.impact({ style: 'medium', intensity: 1.0 }); break;

@@ -18,6 +18,7 @@ import { paintTextBg, paintTextShadow, layoutText, drawTextRuns, drawUnderline, 
 import { BusyLayer, HeldBusy, afterBusyPainted } from './BusyLayer';
 import { waveWarp, revealPathD, drawWaveBatch, type WaveJob } from '../utils/waveWarp';
 import { snapHaptic, haptic } from '../utils/haptics';
+import { useSelectHaptic } from '../utils/selectHaptic';
 import { chooseSnap, snapCandidate, type SnapCandidate } from '../utils/dragSnap';
 import { hsvToHex, hexToHsv } from '../utils/hsv';
 import { canvasToUrl, revokeUrl, revokeUrlsLater } from '../utils/blobUrl';
@@ -54,7 +55,7 @@ import { exportHeic } from '../utils/heicExport';
 import { CreativeSeamless } from '../utils/creativeSeamless';
 import {drawCoveredPhoto} from '../utils/coveredPhoto';
 import { scenePixelEdge } from '../utils/scenePixelGrid';
-import { frameLine, crispStroke, snapFrame, refitFrames } from '../utils/selectionFrame';
+import { frameLine, crispStroke, snapFrame, refitFrames, STRETCH_BAR, stretchBarLong } from '../utils/selectionFrame';
 import { imgShapeXform as frameShapeXform } from '../utils/gridShapePaint';
 import { GuidedWindowGpu, readGpuWindow } from '../utils/guidedWindowGpu';
 import { holdTimeout } from '../utils/holdTimer';
@@ -1429,6 +1430,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   }, []);
   const objFileInputRef = useRef<HTMLInputElement>(null);
   const [selectedTarget, setSelectedTarget] = useState<string | null>(null);
+  useSelectHaptic(selectedObj ? `o:${selectedObj}` : selectedTarget ? `t:${selectedTarget}` : selectedRegionPhoto !== null ? `r:${selectedRegionPhoto}` : maskSelected ? 'mask' : baseSelected ? 'base' : regionAll ? 'all' : null, !simple);
   const [selectedPatternSide, setSelectedPatternSide] = useState<'image' | 'mask'>('image');
   const [colorPickerTarget, setColorPickerTarget] = useState<string | null>(null); 
   const [maskImageState, setMaskImageState] = useState<any>(null);
@@ -9902,8 +9904,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                   <div key={side} data-stretch-handle className={`absolute ${pos} ${size} pointer-events-auto flex items-center justify-center touch-none no-pointer-events`}
                     style={{ transform: tx }} onPointerDown={(e) => beginObjStretch(e, o, side, k)}
                     onPointerMove={moveObjStretch} onPointerUp={endObjStretch} onPointerCancel={endObjStretch}>
-                    {/* 四邊擠壓的控制點：圖片也跟其他東西一樣是小圓點 */}
-                    <span className={`w-[5px] h-[5px] rounded-full block bg-white ${o.type === 'image' ? 'shadow-[0_1px_3px_rgba(0,0,0,0.5)]' : ''} ${objStretching ? 'invisible' : ''}`} />
+                    {/* 四邊擠壓的控制點：順著那一邊的細長小長條（跟跨頁拼圖同一個大小） */}
+                    <span data-stretch-bar={side} style={side === 't' || side === 'b' ? { width: stretchBarLong(ink.w * k), height: STRETCH_BAR.thick } : { width: STRETCH_BAR.thick, height: stretchBarLong(ink.h * k) }} className={`rounded-full block bg-white ${o.type === 'image' ? 'shadow-[0_1px_3px_rgba(0,0,0,0.5)]' : ''} ${objStretching ? 'invisible' : ''}`} />
                   </div>
                 ))}
               </div>

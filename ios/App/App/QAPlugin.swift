@@ -49,6 +49,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "openNativeCollage", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "parityPrepare", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "parityPaint", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pageMenu", returnType: CAPPluginReturnPromise),
     ]
 
     /// 同一份紀錄也寫進 App 的 Documents/abaiqa.log，CI 從模擬器裡直接拿檔案（不靠系統紀錄）
@@ -755,6 +756,41 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func whitePause(_ call: CAPPluginCall) {
         let on = call.getBool("on") ?? false
         DispatchQueue.main.async { Self.watchPaused = on; call.resolve() }
+    }
+
+    /// pageMenu({ id, pick? })：真的打開某一頁「⋯」的系統選單，量它開在哪裡、由上到下的順序、分成幾段，再收起來。
+    /// pick＝選單項目的標題：收起來後真的執行那一項
+    @objc func pageMenu(_ call: CAPPluginCall) {
+        let id = call.getString("id") ?? "", pick = call.getString("pick")
+        DispatchQueue.main.async {
+            guard let win = self.bridge?.webView?.window, let web = self.bridge?.webView else { call.reject("沒有視窗"); return }
+            func walk(_ v: UIView, _ f: (UIView) -> Void) { f(v); v.subviews.forEach { walk($0, f) } }
+            var found: ABAIPageMenuButton?
+            walk(win) { if let b = $0 as? ABAIPageMenuButton, b.accessibilityIdentifier == "crosspage-native-" + id { found = b } }
+            guard let button = found, let menu = button.menu, #available(iOS 17.4, *) else { call.reject("找不到那一頁的選單按鈕"); return }
+            let sections = menu.children.compactMap { ($0 as? UIMenu)?.children.compactMap { $0 as? UIAction } }
+            let titles = sections.flatMap { $0 }.map(\.title), b = web.convert(button.bounds, from: button)
+            button.performPrimaryAction()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                var rows: [(String, CGFloat)] = [], box: CGRect = .null
+                let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+                for w in windows { walk(w) { v in
+                    guard let l = v as? UILabel, let t = l.text, titles.contains(t), l.window != nil, !l.isDescendant(of: web) else { return }
+                    var p: UIView? = l; while let q = p, !(q is UICollectionView) { p = q.superview }
+                    guard let list = p else { return }
+                    rows.append((t, l.convert(l.bounds, to: nil).midY)); box = box.union(list.convert(list.bounds, to: nil))
+                } }
+                rows.sort { $0.1 < $1.1 }
+                let close = { button.contextMenuInteraction?.dismissMenu() }
+                let done = {
+                    if let pick, let action = sections.flatMap({ $0 }).first(where: { $0.title == pick }) { action.performWithSender(button, target: nil) }
+                    let r = box.isNull ? CGRect.zero : web.convert(box, from: nil)
+                    call.resolve(["rows": rows.map(\.0), "ys": rows.map { Double($0.1) }, "sections": sections.map(\.count), "opened": !box.isNull,
+                                  "button": [b.minX, b.minY, b.maxX, b.maxY].map(Double.init), "menu": [r.minX, r.minY, r.maxX, r.maxY].map(Double.init)])
+                }
+                close(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: done)
+            }
+        }
     }
 
     @objc func screenGrab(_ call: CAPPluginCall) {

@@ -184,11 +184,33 @@ enum ABAIGlass {
         }.withRenderingMode(.alwaysTemplate)
     }
 
+    private static func pageIcon(_ kind: String, size d: CGFloat) -> UIImage {
+        let left = kind.hasSuffix("left")
+        return UIGraphicsImageRenderer(size: CGSize(width: d, height: d)).image { ctx in
+            let c = ctx.cgContext
+            c.scaleBy(x: d / 24, y: d / 24)
+            c.setStrokeColor(UIColor.white.cgColor); c.setLineWidth(1.7); c.setLineCap(.round); c.setLineJoin(.round)
+            let box = CGRect(x: left ? 1.5 : 5.5, y: 3.5, width: 17, height: 17), m = CGPoint(x: box.midX, y: box.midY)
+            c.addPath(UIBezierPath(roundedRect: box, cornerRadius: 4).cgPath)
+            let bar: CGFloat = left ? 22.3 : 1.7
+            c.move(to: CGPoint(x: bar, y: 2)); c.addLine(to: CGPoint(x: bar, y: 22))
+            c.move(to: CGPoint(x: m.x - 4, y: m.y)); c.addLine(to: CGPoint(x: m.x + 4, y: m.y))
+            if kind.hasPrefix("add") {
+                c.move(to: CGPoint(x: m.x, y: m.y - 4)); c.addLine(to: CGPoint(x: m.x, y: m.y + 4))
+            } else {
+                let tip = left ? m.x - 4 : m.x + 4, back: CGFloat = left ? 3 : -3
+                c.move(to: CGPoint(x: tip + back, y: m.y - 3)); c.addLine(to: CGPoint(x: tip, y: m.y)); c.addLine(to: CGPoint(x: tip + back, y: m.y + 3))
+            }
+            c.strokePath()
+        }.withRenderingMode(.alwaysTemplate)
+    }
     static func image(_ symbol: String, pointSize: CGFloat = 19, weight: UIImage.SymbolWeight = .regular) -> UIImage? {
         // Exact ABAI Lucide glyphs, exported from the existing components.
         if symbol.hasPrefix("abai.dock.") {
             return UIImage(named: "CrosspageDock-" + String(symbol.dropFirst("abai.dock.".count)))?.withRenderingMode(.alwaysTemplate)
         }
+        /* 頁面選單：方框裡一個加號或箭頭，旁邊一條直線＝原本那一頁（加在左邊／右邊一看就懂） */
+        if symbol.hasPrefix("abai.page.") { return pageIcon(String(symbol.dropFirst("abai.page.".count)), size: pointSize + 4) }
         // Outlined peeled sticker, with a consistent visual size across iOS locales.
         if symbol == "abai.cross.sticker" {
             let d = pointSize + 3
@@ -1919,8 +1941,24 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         func n(_ k: String) -> CGFloat { CGFloat((item[k] as? NSNumber)?.doubleValue ?? 0) }
         let frame = CGRect(x: n("x"), y: n("y"), width: max(1, n("w")), height: max(1, n("h")))
         #if compiler(>=6.2)
+        if #available(iOS 26.0, *), group.hasPrefix("crosspage-page-chrome-v4"), (item["kind"] as? String) == "circle",
+           let rows = item["menu"] as? [[String: Any]], !rows.isEmpty {
+            /* 每一頁的「⋯」：系統選單。新增、移動頁面後整組按鈕會重建，同一頁的沿用同一顆，選單才能好好縮回去 */
+            let id = item["id"] as? String ?? ""
+            let button: ABAIPageMenuButton
+            if let kept = buttons[group]?[id] as? ABAIPageMenuButton { button = kept } else {
+                button = ABAIPageMenuButton(type: .system)
+                button.applyGlass(ABAIGlass.image("ellipsis", pointSize: CGFloat((item["pointSize"] as? NSNumber)?.doubleValue ?? 15)))
+                button.accessibilityIdentifier = "crosspage-native-" + id
+            }
+            button.bounds = CGRect(origin: .zero, size: frame.size)
+            button.center = CGPoint(x: frame.midX, y: frame.midY)
+            button.setRows(rows) { [weak self] choice in self?.notifyListeners("tap", data: ["group": group, "id": choice]) }
+            map[id] = button
+            return button
+        }
         if #available(iOS 26.0, *),
-           (group.hasPrefix("crosspage-page-chrome-v4") || group == "crosspage-dock-v4"),
+           group == "crosspage-dock-v4",
            (item["kind"] as? String) == "circle",
            let rows = item["menu"] as? [[String: Any]], !rows.isEmpty,
            let vc = bridge?.viewController {
@@ -1985,6 +2023,51 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
             content.addSubview(b)
         }
         return glass
+    }
+}
+
+/// 頁面下方的「⋯」。選單的角落貼齊按鈕的角落展開：右邊放得下就往右（左緣對齊），放不下才往左（右緣對齊）。
+final class ABAIPageMenuButton: UIButton {
+    static let menuWidth: CGFloat = 250, margin: CGFloat = 8
+    /// 純計算：要不要往右展開。兩邊都放不下（按鈕在螢幕正中間附近）選超出比較少的那邊，系統會自己推回畫面裡
+    static func opensRight(button: CGRect, width: CGFloat) -> Bool {
+        let overRight = button.minX + menuWidth + margin - width, overLeft = margin - (button.maxX - menuWidth)
+        return overRight <= 0 || overRight <= overLeft
+    }
+    @available(iOS 26.0, *)
+    func applyGlass(_ icon: UIImage?) {
+        #if compiler(>=6.2)
+        var config = UIButton.Configuration.glass()
+        config.cornerStyle = .capsule
+        config.baseForegroundColor = .white
+        config.contentInsets = .zero
+        config.image = icon
+        overrideUserInterfaceStyle = .dark
+        configuration = config
+        #endif
+        accessibilityLabel = "更多"
+        showsMenuAsPrimaryAction = true
+        /* 選單往上開時，系統預設會把順序倒過來（刪除跑到最上面）→ 固定照我們排的順序 */
+        preferredMenuElementOrder = .fixed
+    }
+    func setRows(_ rows: [[String: Any]], pick: @escaping (String) -> Void) {
+        var sections: [(Int, [UIMenuElement])] = []
+        for row in rows {
+            guard let id = row["id"] as? String else { continue }
+            var attributes: UIMenuElement.Attributes = []
+            if row["enabled"] as? Bool == false { attributes.insert(.disabled) }
+            if row["destructive"] as? Bool == true { attributes.insert(.destructive) }
+            let action = UIAction(title: row["title"] as? String ?? "", image: ABAIGlass.image(row["symbol"] as? String ?? "", pointSize: 18), attributes: attributes) { _ in pick(id) }
+            let section = (row["section"] as? NSNumber)?.intValue ?? 0
+            if sections.last?.0 == section { sections[sections.count - 1].1.append(action) } else { sections.append((section, [action])) }
+        }
+        menu = UIMenu(children: sections.map { UIMenu(options: .displayInline, children: $0.1) })
+    }
+    override func menuAttachmentPoint(for configuration: UIContextMenuConfiguration) -> CGPoint {
+        var point = super.menuAttachmentPoint(for: configuration)
+        guard let window else { return point }
+        point.x = Self.opensRight(button: convert(bounds, to: window), width: window.bounds.width) ? bounds.minX : bounds.maxX
+        return point
     }
 }
 
@@ -2073,9 +2156,13 @@ private final class ABAICrosspageMenu: UIView {
 
         let width = min(250,frame.width - 24)
         let rowH: CGFloat = 42
-        let height = CGFloat(items.count) * rowH + 24 + CGFloat(max(0,items.count-1))*0.5
-        let x = min(max(12,source.midX-24),frame.width-width-12)
-        let above = source.midY-height+12
+        func section(_ i: Int) -> Int { (items[i]["section"] as? NSNumber)?.intValue ?? 0 }
+        let lines = items.indices.dropFirst().filter { section($0) != section($0 - 1) }.count
+        let height = CGFloat(items.count) * rowH + 24 + CGFloat(lines) * 0.5
+        /* 角落貼齊按鈕的角落：右邊放得下就往右，放不下才往左 */
+        let right = ABAIPageMenuButton.opensRight(button: source, width: frame.width)
+        let x = min(max(8, right ? source.minX : source.maxX - width), frame.width - width - 8)
+        let above = source.maxY-height
         let y = above>safeAreaInsets.top+12 ? above : min(frame.height-height-16,source.maxY+4)
         glass.frame = CGRect(x:x,y:max(12,y),width:width,height:height)
         addSubview(glass)
@@ -2090,7 +2177,7 @@ private final class ABAICrosspageMenu: UIView {
             let destructive = item["destructive"] as? Bool == true
             let enabled = item["enabled"] as? Bool != false
             let tint: UIColor = destructive ? .systemRed : .white
-            let icon = UIImageView(image: (item["symbol"] as? String).flatMap{UIImage(systemName:$0,withConfiguration:UIImage.SymbolConfiguration(pointSize:19,weight:.regular))})
+            let icon = UIImageView(image: (item["symbol"] as? String).flatMap{ABAIGlass.image($0,pointSize:19)})
             icon.tintColor=tint;icon.contentMode = .center;icon.isUserInteractionEnabled=false
             icon.translatesAutoresizingMaskIntoConstraints=false
             let title=UILabel();title.text=name;title.font = .systemFont(ofSize:16,weight:.regular);title.textColor=tint;title.translatesAutoresizingMaskIntoConstraints=false
@@ -2100,7 +2187,7 @@ private final class ABAICrosspageMenu: UIView {
             row.accessibilityLabel=name;row.isEnabled=enabled;row.alpha=enabled ? 1 : 0.34
             row.addAction(UIAction { [weak self] _ in self?.dismiss(picked:id) },for:.touchUpInside)
             stack.addArrangedSubview(row)
-            if idx<items.count-1 {
+            if idx<items.count-1, section(idx) != section(idx+1) {
                 let line=UIView();line.backgroundColor=UIColor.white.withAlphaComponent(0.10)
                 line.heightAnchor.constraint(equalToConstant:0.5).isActive=true
                 stack.addArrangedSubview(line)

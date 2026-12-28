@@ -1,3 +1,4 @@
+import type { SeamSpan } from '../utils/photoSeams';
 const NS = 'http://www.w3.org/2000/svg';
 let nextId = 0;
 const edgeSources = new WeakMap<HTMLImageElement, { src: string; urls: string[] }>();
@@ -15,6 +16,8 @@ function originalEdgeSources(source: HTMLImageElement) {
 }
 export type PhotoClip = { x: number; y: number; width: number; height: number } | null;
 export type PhotoPaint = { source: HTMLImageElement; width: number; height: number;
+  /** 跟上面那張照片貼在一起的幾段，各自往外補 pad（本地座標） */
+  seams?: (SeamSpan & { pad: number })[];
   radius: number; pad: number; edgePads?: number[]; edges: boolean[]; clip: PhotoClip; dim: number };
 
 /**
@@ -31,6 +34,7 @@ export class ClassicPhotoLayer {
   private shade = document.createElementNS(NS, 'rect');
   private strips: SVGSVGElement[] = [];
   private images: SVGImageElement[] = [];
+  private seamStrips: { side: number; svg: SVGSVGElement; image: SVGImageElement }[] = [];
   private src = '';
   private clipId = `classic-photo-clip-${++nextId}`;
   private roundId = `classic-photo-round-${nextId}`;
@@ -120,6 +124,7 @@ export class ClassicPhotoLayer {
         this.images.forEach((image,i)=>attr(image,{href:urls[i]}));
       } else this.swapTo(source.src, urls);
     } else this.dropPending();
+    this.updateSeams(photo, photo.seams?.length ? originalEdgeSources(source) : []);
     const leftPad=photo.edgePads?.[0] ?? pad, rightPad=photo.edgePads?.[1] ?? pad;
     const boxes = [
       [-w / 2 - leftPad, -h / 2, leftPad * 2, h],
@@ -131,6 +136,33 @@ export class ClassicPhotoLayer {
       const display = edges[i] && !radius ? '' : 'none';
       if (strip.style.display !== display) strip.style.display = display;
       const [x,y,width,height] = boxes[i]; attr(strip, { x,y,width,height });
+    });
+  }
+  /* 貼著上面那張照片的幾段：把那一段最外面一排像素往外補，藏在上面那張底下。
+     兩張照片的邊各自取整到螢幕像素，縮放時會差一格，沒有補就會閃出一條白縫 */
+  private updateSeams(photo: PhotoPaint, urls: string[]) {
+    const { width: w, height: h } = photo, list = photo.radius ? [] : photo.seams ?? [];
+    while (this.seamStrips.length > list.length) this.seamStrips.pop()!.svg.remove();
+    list.forEach((s, i) => {
+      let strip = this.seamStrips[i];
+      if (!strip) {
+        const svg = document.createElementNS(NS, 'svg'), image = document.createElementNS(NS, 'image');
+        svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('overflow', 'hidden'); svg.dataset.seam = '1';
+        image.setAttribute('preserveAspectRatio', 'none'); image.setAttribute('width', '1'); image.setAttribute('height', '1');
+        svg.append(image); this.content.prepend(svg); this.seamStrips[i] = strip = { side: -1, svg, image };
+      }
+      const upright = s.side < 2, d = s.to - s.from;
+      const box = upright
+        ? { x: (s.side ? w / 2 : -w / 2) - s.pad, y: -h / 2 + s.from * h, width: s.pad * 2, height: d * h, viewBox: `0 ${s.from} 1 ${d}` }
+        : { x: -w / 2 + s.from * w, y: (s.side === 3 ? h / 2 : -h / 2) - s.pad, width: d * w, height: s.pad * 2, viewBox: `${s.from} 0 ${d} 1` };
+      for (const [name, value] of Object.entries(box)) if (strip.svg.getAttribute(name) !== String(value)) strip.svg.setAttribute(name, String(value));
+      const href = urls[s.side] || ''; strip.side = s.side;
+      const old = strip.image; if (old.getAttribute('href') === href) return;
+      if (!old.getAttribute('href')) { old.setAttribute('href', href); return; }
+      /* 換解析度時：新的那條載好才拿掉舊的，中間不會空一格 */
+      const next = old.cloneNode() as SVGImageElement; next.setAttribute('href', href);
+      next.addEventListener('load', () => old.remove(), { once: true }); next.addEventListener('error', () => old.remove(), { once: true });
+      strip.svg.append(next); strip.image = next;
     });
   }
   remove() { this.dropPending(); this.root.remove(); }
