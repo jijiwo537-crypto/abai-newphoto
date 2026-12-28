@@ -4152,7 +4152,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /** 網頁那層又畫了一次（可能有新內容）→ 換回網頁顯示 */
   const overlayPainted = () => {
     if (ovSideRef.current !== 'native' || slideRef.current || liftHush.current) return;
-    if (liftOwn.current?.on && liftRef.current) { if (liftStill()) overlayAckRef.current = paintSeqRef.current; else liftTrace('拖動中別的東西更新了'); return; }   // 手指正在原生那邊動：一定不收走，別的東西變了等放手再換
+    if (liftOwn.current?.on && liftRef.current) { if (liftStill()) overlayAckRef.current = paintSeqRef.current; else liftTrace('拖動中別的東西更新了 ' + liftLost()); return; }   // 手指正在原生那邊動：一定不收走，別的東西變了等放手再換
     if (liftStill()) { overlayAckRef.current = paintSeqRef.current; return; }
     if (liftRef.current) liftTrace('換回網頁：' + liftLost());   // 原生移動好的結果寫回來：手上的三層本來就是這個樣子
     if (nativePinching() || (activePointers.current.size && !downMovedRef.current && performance.now() - downAtRef.current < 120)) {

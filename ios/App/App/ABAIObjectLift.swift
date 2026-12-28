@@ -277,7 +277,7 @@ final class ABAIObjectLift {
     }
     /// 專業測試：現在的狀態
     var stat: [String: Any] {
-        ["id": cfg.id, "attached": attached, "mode": "\(mode)", "cw": cfg.cw, "ch": cfg.ch, "cx": cfg.cx, "cy": cfg.cy, "w": cfg.w, "h": cfg.h, "rot": cfg.rot, "grown": grown, "guides": guides.count, "snaps": snaps, "fast": speed.fast, "big": big != nil, "redraws": redraws, "stale": stale, "above": aboveFull != nil,
+        ["id": cfg.id, "attached": attached, "mode": "\(mode)", "cw": cfg.cw, "ch": cfg.ch, "cx": cfg.cx, "cy": cfg.cy, "w": cfg.w, "h": cfg.h, "rot": cfg.rot, "grown": grown, "guides": guides.count, "snaps": snaps, "fast": speed.fast, "big": big != nil, "box": [object.frame.minX, object.frame.minY, object.frame.width, object.frame.height].map { Double($0) }, "pic": [Double(object.bounds.width), Double(object.bounds.height)], "kMin": cfg.kMin, "kMax": cfg.kMax, "redraws": redraws, "stale": stale, "above": aboveFull != nil,
          "px": plain.map { "\($0.image.width)x\($0.image.height)" } ?? "", "bigPx": big.map { "\($0.image.width)x\($0.image.height)" } ?? ""]
     }
 }
