@@ -2485,7 +2485,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             guard self.lift.active, !a.isEmpty, a.count == b.count else { call.resolve(["ok": false, "why": self.lift.active ? "點數不對" : "沒有接手"]); return }
             self.lift.drive = .init(from: a, to: b, ms: ms, done: { r in
                 for (i, k) in self.touchOrder.enumerated() where i < b.count { self.touchPts[k] = b[i] }
-                var q = r; q["ok"] = true; call.resolve(q)
+                var q = r; if q["ok"] == nil { q["ok"] = true }; call.resolve(q)
             })
         }
     }

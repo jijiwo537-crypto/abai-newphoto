@@ -3854,10 +3854,11 @@ async function scenarioPro(run: string) {
           return { ok, detail: lines.join('；') };
         } },
         { id: 'collageLift120', name: '創意拼圖移動、縮放、旋轉物件：原生圖層每秒 120 格、緊跟手指、按著＝放手、放手不跳', limitSec: 240, run: async (): Promise<StepOut> => {
-          const lines: string[] = []; let ok = true; const g = window as any, say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
+          const lines: string[] = []; let ok = true; const g = window as any, say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); stepProg = lines.join('；'); };
           const nat = await nativePlugin<any>('NativeCollageLayer').catch(() => null); if (!nat?.liftDrive) return { ok: false, detail: '✗ 這一版沒有原生物件圖層' };
           const fast = (label: string, d: any) => { const rate = d.ticks / Math.max(1, d.ms) * 1000, want = d.lowPower ? 60 : Math.min(120, d.maxHz || 60);
             say(!!d.ok && rate > want * .85 && d.slowest < 1000 / want * 3.2, `${label}：每秒 ${rate.toFixed(0)} 格（螢幕上限 ${want}${d.lowPower ? '、省電模式' : ''}）、最久一格 ${Number(d.slowest).toFixed(0)} 毫秒、畫面真的換了 ${d.steps} 次${d.ok ? '' : `；${d.why}`}`); };
+          const drive = (o: any) => Promise.race([nat.liftDrive(o), sleep(o.ms + 2500).then(async () => ({ ok: false, ticks: 0, ms: 1, slowest: 0, off: 99, steps: 0, why: '沒有走完 ' + JSON.stringify(await nat.liftStat()) }))]) as Promise<any>;
           try {
             const st = await creative(4), pe = sender(st), m0 = await memMB();
             for (const [name, add] of [['文字', () => g.__abaiCollageAddText?.()], ['空心發光星形', () => g.__abaiCollageAddOutline?.()], ['貼圖', async () => { await g.__abaiCollageAddMany?.(); }]] as const) {
@@ -3868,14 +3869,14 @@ async function scenarioPro(run: string) {
               const grab = async (two = false) => { pe('down', 41, two ? a.x - 60 : a.x, a.y); if (two) { await raf(); pe('down', 42, a.x + 60, a.y); } for (let i = 0; i < 20; i++) { await sleep(25); const s = await nat.liftStat(); if (s.mode === (two ? 'pinch' : 'drag')) return true; } return false; };
               /* 移動 */
               const went = await grab(); say(went, `${name}：手指按下，原生接手（${g.__abaiLift?.grab ?? '沒問'}）`);
-              if (went) { await watchPause(true); const d = await nat.liftDrive({ from: [a.x, a.y], to: [a.x + 70, a.y - 84], ms: 900 }); await watchPause(false); fast(`${name}移動`, d); say(d.off < .6, `${name}移動時跟手指最多差 ${Number(d.off).toFixed(2)} 點（要 <0.6）`);
+              if (went) { await watchPause(true); const d = await drive({ from: [a.x, a.y], to: [a.x + 70, a.y - 84], ms: 900 }); await watchPause(false); fast(`${name}移動`, d); say(d.off < .6, `${name}移動時跟手指最多差 ${Number(d.off).toFixed(2)} 點（要 <0.6）`);
                 pe('move', 41, a.x + 70, a.y - 84); await sleep(400); const s = await nat.liftStat();
                 if (!await heldSame(`${name}移動`, `lift-${name === '文字' ? 't' : name === '貼圖' ? 'i' : 's'}`, () => spot(a.x + 70, a.y - 84, Math.max(90, a.w * 1.1)), () => pe('up', 41, a.x + 70, a.y - 84), lines)) ok = false;
                 const e = chosen(), ex = c.left + s.cx / s.cw * c.width, ey = c.top + s.cy / s.ch * c.height; say(!!e && Math.hypot(e.x - ex, e.y - ey) < .8, `${name}放手後選取框就在物件上（差 ${e ? Math.hypot(e.x - ex, e.y - ey).toFixed(2) : '?'} 點）`);
                 pe('down', 41, a.x + 70, a.y - 84); await sleep(150); for (let i = 1; i <= 12; i++) { pe('move', 41, a.x + 70 - 70 * i / 12, a.y - 84 + 84 * i / 12); await raf(); } await sleep(200); pe('up', 41, a.x, a.y); await sleep(900); }
               /* 縮放＋旋轉 */
               await liftReady(nat); const b = chosen() ?? a; a.x = b.x; a.y = b.y; const pinched = await grab(true); say(pinched, `${name}：兩指按下，原生接手（${g.__abaiLift?.grab ?? '沒問'}）`);
-              if (pinched) { await watchPause(true); const to = [a.x - 72, a.y - 34, a.x + 72, a.y + 34], d = await nat.liftDrive({ from: [a.x - 60, a.y, a.x + 60, a.y], to, ms: 1200 }); await watchPause(false); fast(`${name}縮放旋轉`, d);
+              if (pinched) { await watchPause(true); const to = [a.x - 72, a.y - 34, a.x + 72, a.y + 34], d = await drive({ from: [a.x - 60, a.y, a.x + 60, a.y], to, ms: 1200 }); await watchPause(false); fast(`${name}縮放旋轉`, d);
                 pe('move', 41, to[0], to[1]); pe('move', 42, to[2], to[3]); await sleep(500); const s = await nat.liftStat(), k = Math.hypot(144, 68) / 120;
                 say(Math.abs(s.grown - k) < .03 && Math.abs(Math.abs(s.rot - s0.rot) - 25.3) < 1.5, `${name}大小、角度照手指走（放大 ${Number(s.grown).toFixed(2)} 倍、應 ${k.toFixed(2)}；轉 ${(s.rot - s0.rot).toFixed(1)} 度、應 ±25.3）`);
                 if (name === '空心發光星形') say(s.redraws >= 8 && s.stale < .12, `縮放途中換上重畫的 ${s.redraws} 次、線條粗細最多差 ${(s.stale * 100).toFixed(1)}%（要 <12%）`);

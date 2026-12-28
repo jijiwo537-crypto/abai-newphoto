@@ -223,7 +223,7 @@ final class ABAIObjectLift {
     }
     /// 中途被收走（換成網頁顯示、圖層要關）：停在現在的位置
     func cancel() { guard active else { return }; if mode == .drag || mode == .pinch { finish() }; stop(); mode = .idle }
-    private func stop() { link?.invalidate(); link = nil; show([]) }
+    private func stop() { link?.invalidate(); link = nil; show([]); if let d = drive { drive = nil; d.done(["ok": false, "why": "途中被收走", "ticks": d.gaps.count, "ms": d.ms, "slowest": 0, "off": d.off, "steps": d.steps]) } }
 
     // MARK: 對齊線
 
