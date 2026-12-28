@@ -254,8 +254,9 @@ final class ABAICrossStageView: UIView {
             strip.position = CGPoint(x: x0, y: q.y); strip.transform = CATransform3DMakeScale(q.sx, q.sy, 1)
             for (i, l) in pageLayers.enumerated() {
                 let held = i == s.from, k = held ? scale : 1, mid = CGPoint(x: (CGFloat(i) + 0.5) * plan.pw, y: plan.ph / 2), t = CATransform3DMakeScale(k, k, 1)
-                l.zPosition = held ? 1000 : 0; l.transform = t; l.position = CGPoint(x: mid.x + s.off[i] - plan.pw / 2 * k, y: mid.y - plan.ph / 2 * k)
-                if let o = overs[i] { let b = s.pages[i].box; o.zPosition = held ? 1001 : CGFloat(100 + (sortOrder[i] ?? i)); o.transform = t; o.position = CGPoint(x: mid.x + s.off[i] + (b.minX - mid.x) * k, y: mid.y + (b.minY - mid.y) * k) }
+                l.zPosition = held ? 50 : 0; l.transform = t; l.position = CGPoint(x: mid.x + s.off[i] - plan.pw / 2 * k, y: mid.y - plan.ph / 2 * k)
+                if let o = overs[i] { let b = s.pages[i].box; o.zPosition = CGFloat(100 + (sortOrder[i] ?? i));   /* 跨頁的東西之間照原本的前後順序（跟網頁一樣），抓著的頁面不會蓋掉隔壁頁跨過來的照片 */
+                     o.transform = t; o.position = CGPoint(x: mid.x + s.off[i] + (b.minX - mid.x) * k, y: mid.y + (b.minY - mid.y) * k) }
             }
             for (i, l) in seams.enumerated() {
                 l.zPosition = 500; l.frame = CGRect(x: x0 + CGFloat(i + 1) * plan.pw * q.sx - w / 2, y: q.y, width: w, height: plan.ph * q.sy)
