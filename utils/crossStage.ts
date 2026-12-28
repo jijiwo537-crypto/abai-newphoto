@@ -172,6 +172,8 @@ export class CrossStage {
         if (!await send('close', q.x, q.y, q.w, q.h, v.max * D, { from: STAGE_PAGE_ZOOM })) return this.later();
         this.close = where;
       }
+      /* 已經不需要的頁先忘掉：拆開的圖有沒有過期是看旁邊幾頁的紀錄，太晚清會把剛畫好的誤判成過期 */
+      for (const id of [...this.sent.keys()]) if (!/^[so]:/.test(id) && !want.some(p => v.ids[p.page] === id)) this.sent.delete(id);
       /* 有東西跨到隔壁頁：排頁面時要拆開的那幾頁也先畫好 */
       const cut = this.host.pieces(), split: string[] = [];
       if (typeof cut !== 'string') for (const { page } of want) {

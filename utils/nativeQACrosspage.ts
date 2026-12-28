@@ -303,7 +303,7 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
         兩指先後放: async () => { const [x, y] = mid(pickOf(ids)), h = touch([[x - 24, y], [x + 24, y]]); h.down(); await k.sleep(rnd() * 80); for (let i = 1; i <= 8; i++) { const e = i * (rnd() < .5 ? 2 : 1); h.move([[x - 24 - e, y - i], [x + 24 + e, y + i]]); await frame(); } h.lift(); await k.sleep(rnd() * 90); h.up(); },
         捲: async () => { view.scrollLeft += (rnd() - .5) * 160; await k.sleep(60); },
         縮放預覽: async () => { api().deselect(); await k.sleep(90); const q = view.getBoundingClientRect(), x = q.left + q.width / 2, y = q.top + 26, h = touch([[x - 40, y], [x + 40, y]]); h.down(); for (let i = 1; i <= 8; i++) { h.move([[x - 40 - i * 2, y], [x + 40 + i * 2, y]]); await frame(); } for (let i = 7; i >= 0; i--) { h.move([[x - 40 - i * 2, y], [x + 40 + i * 2, y]]); await frame(); } h.up(); },
-        取消選取: async () => { api().deselect(); }, 復原: async () => { one('[aria-label="復原"], [title="復原"], [aria-label="上一步"]')?.click(); },
+        取消選取: async () => { api().deselect(); }, 復原: async () => { if (done[done.length - 2] !== '選中後拖') return; one('[aria-label="復原"], [title="復原"], [aria-label="上一步"]')?.click(); },
       };
       const names = Object.keys(acts);
       for (let n = 0; n < 72 && !bad; n++) {
