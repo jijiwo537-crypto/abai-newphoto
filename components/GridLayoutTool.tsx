@@ -41,7 +41,8 @@ import { previewRect, useCrosspageGlass } from '../utils/crosspageGlass';
 import { restackCopiedLayouts } from '../utils/crosspageDuplicate';
 import { MediaPhotoIcon, MediaVideoIcon, MediaFileIcon } from './CrossMediaIcons';
 import { useCrosspageNativeControls } from '../utils/crosspageNativeControls';
-import { CrossStage } from '../utils/crossStage';
+import { CrossStage, sortPieces, type SortThing } from '../utils/crossStage';
+import { liftWindow } from '../utils/objectLift';
 import { useCrosspageNativeSheet } from '../utils/crosspageNativeSheet';
 import { CROSS_DOCK_ENTER, CROSS_DOCK_EXIT, CROSS_SHEET_EASE, CROSS_SHEET_MS, crossEase } from '../utils/crosspageSheetMotion';
 import { isWebPickerOpen, mediaPickerExit, watchMediaPicker, beginMediaPicker } from '../utils/pickerVisibility';
@@ -5853,7 +5854,13 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
    * 換順序時握把在 DOM 裡會被搬位置，指標捕捉會因此掉掉，
    * 那樣就收不到放手事件（握把會一直停在按下的樣子）。
    */
-  const beginDirectPageDrag=(idx:number,x:number)=>{
+  const [sortHeld,setSortHeld]=useState<string|null>(null);   // 原生正在排的那一頁
+  const crossStageRef=useRef<CrossStage|null>(null);
+  const beginDirectPageDrag=(idx:number,x:number,web=false)=>{
+    if(!web&&dragIdxRef.current===null&&pagesCountRef.current>1&&idx>=0&&idx<pagesCountRef.current&&!crossPageBusy.current&&!dragSettle){
+      if(crossScrollFrame.current){cancelAnimationFrame(crossScrollFrame.current);crossScrollFrame.current=undefined;}
+      if(crossStageRef.current?.sort(idx,x,{seam:shadeHex(WORKSPACE_BG,PAGE_SEAM_INK),back:WORKSPACE_BG},(ok,at)=>{if(!ok)beginDirectPageDrag(idx,at,true);})){haptic('pagePickup');return true;}
+    }
     if(dragIdxRef.current!==null||pagesCountRef.current<2||idx<0||idx>=pagesCountRef.current||crossPageBusy.current)return false;
     cancelAnimationFrame(settleFrameRef.current);clearTimeout(settleTimerRef.current);setDragSettle(null);
     if(crossScrollFrame.current){cancelAnimationFrame(crossScrollFrame.current);crossScrollFrame.current=undefined;}
@@ -5862,16 +5869,18 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     pageDragToRef.current=idx;pageDragShiftRef.current=0;
     setCrossDirectSort(true);setPageDragIdx(idx);setPageDragTo(idx);setPageDragShift(0);
     // Stronger, single Taptic feedback at pickup only, not during movement.
-    haptic('pagePickup');
+    if(!web)haptic('pagePickup');
     if(!dragRafRef.current)dragRafRef.current=requestAnimationFrame(dragTick);
     return true;
   };
   const moveDirectPageDrag=(x:number)=>{
+    if(crossStageRef.current?.sorting){crossStageRef.current.sortMove(x);return;}
     if(dragIdxRef.current===null)return;
     if(Math.abs(x-dragStartXRef.current)>6)dragMovedRef.current=true;
     dragXRef.current=x;settlePageDrag();
   };
   const endDirectPageDrag=(cancelled=false)=>{
+    if(crossStageRef.current?.sorting){crossStageRef.current.sortLift();return;}
     const from=dragIdxRef.current;
     if(from===null)return;
     const to=cancelled?from:(pageDragToRef.current??from);
@@ -10447,12 +10456,30 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         anchorC: (cont.scrollLeft + w / 2 - stripOffset(w, k) - stripSubpixelXRef.current * k) / k, cy: cont.getBoundingClientRect().top + (parseFloat(getComputedStyle(cont).paddingTop) || 0) + (panelShowing ? panelPageTop(previewH * k) : idlePageTop(containerSize.height, previewH * k)) + previewH * k / 2,
         plus: pages.length - 1 < 24, min: ZOOM_MIN, max: ZOOM_MAX, controls, lines: stageLines(k).flatMap(v => v.lines) };
     },
+    pieces: () => {
+      const host = pagesContainerRef.current; if (!host) return '沒有頁面';
+      const k = Math.max(.0001, kRef.current || 1), hr = host.getBoundingClientRect(), things: SortThing[] = [], z = (id: string, attr: string) => Number(host.querySelector<HTMLElement>(`[${attr}="${CSS.escape(id)}"]`)?.style.zIndex || 0);
+      pages.forEach((p, page) => p.layouts.forEach(l => { const r = host.querySelector<HTMLElement>(`[data-layout-wrapper][data-layout-id="${CSS.escape(l.id)}"]`)?.getBoundingClientRect(); if (!r) return;
+        things.push({ id: l.id, page, z: Number(host.querySelector<HTMLElement>(`[data-layout-wrapper][data-layout-id="${CSS.escape(l.id)}"]`)!.style.zIndex || 0), mixes: false, box: { l: (r.left - hr.left) / k, r: (r.right - hr.left) / k, t: (r.top - hr.top) / k, b: (r.bottom - hr.top) / k } }); }));
+      for (const f of floatingImages) {
+        const e = floatingInkOffsets(f, f.width, f.height, f.scale, f.rotation || 0), cx = f.x + f.width / 2, cy = f.y + f.height / 2, o = f as any, soft = Object.keys(o).some(key => /glow/i.test(key) && Number(o[key]) > 0), reach = shadowReach(photoShadow(o, Math.min(f.width, f.height) * f.scale));
+        let box = { l: cx + e.l, r: cx + e.r, t: cy + e.t, b: cy + e.b }; if (reach) box = { l: box.l - reach, r: box.r + reach, t: box.t - reach, b: box.b + reach };
+        if (soft) { const w = liftWindow({ x: cx - f.width * f.scale / 2, y: cy - f.height * f.scale / 2, w: f.width * f.scale, h: f.height * f.scale, rot: f.rotation || 0 }, 1, true); box = { l: w.x, t: w.y, r: w.x + w.w, b: w.y + w.h }; }
+        things.push({ id: f.id, page: pageOfFloating(f, previewW, pages.length), z: z(f.id, 'data-floating-id'), box, mixes: isBackdropMask(f.shape) || !!o.imgBlend && o.imgBlend !== 'normal' });
+      }
+      if (brushStrokes.length && things.some(t => t.box.l < t.page * previewW - .3 || t.box.r > (t.page + 1) * previewW + .3)) return '有塗鴉';
+      return sortPieces(things, pages.length, previewW, previewH);
+    },
+    /* base：頁面底色；own＝null 是整頁所有東西 */
+    piece: (own: string[] | null, base: boolean, x: number, y: number, w: number, h: number, d: number) => { const c = document.createElement('canvas'), mine = new Set(own); c.width = Math.round(w * d); c.height = Math.round(h * d); return vectorScene.capture(c, { x, y, width: w, height: h }, 400000, undefined, !own ? undefined : { only: o => o ? mine.has(o) : base }) ? c : null; },
+    sortHeld: (id: string) => { setSelectedFloatingId(null); setSelectedIndex(null); setSortHeld(id); },
+    sorted: (from: number, to: number, scroll: number) => { const cont = containerRef.current; flushSync(() => { handleMovePage(from, to); setSortHeld(null); }); if (cont && scroll) cont.scrollLeft += scroll; vectorScene.flush(); },
     capture: (x: number, y: number, w: number, h: number, d: number) => { const c = document.createElement('canvas'); c.width = Math.round(w * d); c.height = Math.round(h * d); return vectorScene.capture(c, { x, y, width: w, height: h }, 400000, new Set(stageLines(kRef.current || 1).map(v => v.id))) ? c : null; },
     busy: () => isPhotoInteractionBusy() || !!canvasZoomRef.current || !!zoomSpringRef.current || !!panRef.current || !!inertiaRef.current || !!wsGestureRef.current || !!kAnimRef.current || selectionDraggingRef.current,
     still: () => !canvasZoomRef.current && !zoomSpringRef.current,
     settle: (z: number) => { const cz = lastCanvasZoomRef.current; if (!cz || Math.abs(userZoomRef.current - z) < 1e-6) return; flushSync(() => { zoomFrame(z, cz); applyStripGeometry(z, false); setUserZoom(z); }); },
   };
-  const crossStage = useMemo(() => new CrossStage({ lift: () => stageHostRef.current.lift(), part: (...a) => stageHostRef.current.part(...a), lifted: p => stageHostRef.current.lifted(p), dropped: r => stageHostRef.current.dropped(r), view: () => stageHostRef.current.view(), capture: (...a) => stageHostRef.current.capture(...a), busy: () => stageHostRef.current.busy(), still: () => stageHostRef.current.still(), settle: z => stageHostRef.current.settle(z) }), []);
+  const crossStage = useMemo(() => crossStageRef.current = new CrossStage({ pieces: () => stageHostRef.current.pieces(), piece: (...a) => stageHostRef.current.piece(...a), sortHeld: id => stageHostRef.current.sortHeld(id), sorted: (...a) => stageHostRef.current.sorted(...a), lift: () => stageHostRef.current.lift(), part: (...a) => stageHostRef.current.part(...a), lifted: p => stageHostRef.current.lifted(p), dropped: r => stageHostRef.current.dropped(r), view: () => stageHostRef.current.view(), capture: (...a) => stageHostRef.current.capture(...a), busy: () => stageHostRef.current.busy(), still: () => stageHostRef.current.still(), settle: z => stageHostRef.current.settle(z) }), []);
   useEffect(() => crossStage.start(), [crossStage]);
   useEffect(() => { crossStage.dirty(); }, [crossStage, pages, floatingImages, brushStrokes, previewW, previewH, userZoom, activeTab, crossPanel, crossClosing, selectedFloatingId, selectedLayoutId, selectedIndex, activePageIndex, containerSize.width, containerSize.height, lutRevision, pagesVisual]);
   const handleWorkspaceTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
@@ -12927,11 +12954,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     const items=crossPageActions(idx).map(a=>({...a,type:'action' as const}));
     const r=anchor.getBoundingClientRect();setCrossPageFallback({idx,x:Math.max(8,Math.min(innerWidth-233,r.left+r.width/2-112)),y:Math.max(8,Math.min(innerHeight-items.length*44-24,r.top-items.length*44-10))});
   };
-  const crossPageButtonsVisible=activeTab!=='motion' && crossPanel==='none' && (!crossDirectSort||!!dragSettle?.slide) && (crossIdle||pages.length>1);
+  const crossPageButtonsVisible=activeTab!=='motion' && crossPanel==='none' && !sortHeld && (!crossDirectSort||!!dragSettle?.slide) && (crossIdle||pages.length>1);
   const crossNativePageReady = useCrosspageNativeControls(crossIsHeaderActive && !crossPageFallback, gridRootRef,
     id=>{const idx=pages.findIndex(p=>p.id===id);return idx<0?[]:crossPageActions(idx).map(a=>({...a,id:'page-action:'+id+':'+a.id}));},
     id=>{const [,pageID,action]=id.split(':');const idx=pages.findIndex(p=>p.id===pageID);if(idx>=0)crossPageAction(idx,action);},
-    pageOrderKey, crossPageButtonsVisible, activeTab!=='motion',pageDragIdx===null?null:pages[pageDragIdx]?.id??null,
+    pageOrderKey, crossPageButtonsVisible, activeTab!=='motion',pageDragIdx===null?sortHeld:pages[pageDragIdx]?.id??null,
     (id,phase,x)=>{const pageID=id.slice(5);const idx=pagesRef.current.findIndex(p=>p.id===pageID);
       if(phase==='begin')beginDirectPageDrag(idx,x);
       else if(phase==='move')moveDirectPageDrag(x);

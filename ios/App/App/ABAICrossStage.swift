@@ -27,7 +27,7 @@ final class ABAIStagePicture {
     }
     static func buffer(_ s: IOSurface) -> vImage_Buffer { vImage_Buffer(data: s.baseAddress, height: vImagePixelCount(s.height), width: vImagePixelCount(s.width), rowBytes: s.bytesPerRow) }
     /// data：RGBA 一列接一列（網頁畫布的原始像素）
-    init?(rgba data: Data, w: Int, h: Int, width: CGFloat, screen: CGFloat, chain: Bool) {
+    init?(rgba data: Data, w: Int, h: Int, width: CGFloat, screen: CGFloat, chain: Bool, alpha: Bool = false) {
         guard width > 0, w > 0, h > 0, data.count >= w * h * 4, let top = Self.surface(w, h) else { return nil }
         top.lock(options: [], seed: nil)
         var ok = false
@@ -35,6 +35,7 @@ final class ABAIStagePicture {
             guard let base = raw.baseAddress else { return }
             var src = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: base), height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w * 4), dst = Self.buffer(top), map: [UInt8] = [2, 1, 0, 3]
             ok = vImagePermuteChannels_ARGB8888(&src, &dst, &map, vImage_Flags(kvImageNoFlags)) == kvImageNoError
+            if ok, alpha { var same = dst; ok = vImagePremultiplyData_RGBA8888(&dst, &same, vImage_Flags(kvImageNoFlags)) == kvImageNoError }
         }
         guard ok else { top.unlock(options: [], seed: nil); return nil }
         var list: [(CGFloat, IOSurface)] = [(CGFloat(w) / width, top)], sum = top.allocationSize
@@ -134,6 +135,138 @@ final class ABAICrossStageView: UIView {
             for (i, l) in seams.enumerated() { l.frame = CGRect(x: q.x + CGFloat(i + 1) * plan.pw * q.sx - w / 2, y: q.y, width: w, height: plan.ph * q.sy) }
         }
     }
+    // MARK: 排頁面：被抓的那一頁跟著手指，其他頁讓位
+
+    struct SortPage { var a = "", b: String?, box = CGRect.zero }
+    struct Sort {
+        var pages: [SortPage] = [], from = 0, to = 0
+        /// 手指、起點（邊緣自動捲動會回頭補起點）、捲了多少（螢幕的點）
+        var startX: CGFloat = 0, moved = false, scroll: CGFloat = 0, low: CGFloat = 0, high: CGFloat = 0
+        var endLeft = false, endRight = false
+        /// 每一頁讓開多少（整排頁面的座標）、正在從哪裡滑過去
+        var off: [CGFloat] = [], was: [CGFloat] = [], turnAt: CFTimeInterval = 0
+        var began: CFTimeInterval = 0, seamAt: [CFTimeInterval?] = []
+        /// 放手：從哪個位置、多大、捲到哪裡滑回去
+        var letGo: (at: CFTimeInterval, off: CGFloat, scale: CGFloat, scroll: CGFloat, to: CGFloat)?
+        static let lift: CGFloat = 1.05, slide: CFTimeInterval = 0.22
+    }
+    private(set) var sort: Sort?
+    private var overs: [CALayer?] = [], sortDashes: [CALayer] = [], sortBase = Pose(x: 0, y: 0, sx: 1, sy: 1)
+
+    func beginSort(_ pages: [SortPage], from: Int, x: CGFloat, now: CFTimeInterval, pictures pics: (String) -> ABAIStagePicture?) {
+        var s = Sort(); s.pages = pages; s.from = from; s.to = from; s.startX = x; s.began = now; s.turnAt = -1
+        s.off = Array(repeating: 0, count: pages.count); s.was = s.off; s.seamAt = Array(repeating: now - 1, count: max(0, pages.count - 1))
+        let p = plan, n = CGFloat(p.ids.count), m = max(16, (p.width - p.pw * z) / 2), extra: CGFloat = p.plus ? 52 : 0
+        let most = max(0, m + n * p.pw * z + extra + max(0, m - extra) - p.width), at = min(most, max(0, m + p.anchorC * z - p.anchorPx))
+        s.low = -at; s.high = most - at; sort = s; sortBase = resting(z)
+        Self.quiet {
+            dashes.isHidden = true
+            for (i, q) in pages.enumerated() {
+                if q.b != nil { let l = CALayer(); l.anchorPoint = .zero; l.contentsGravity = .resize; l.bounds = CGRect(origin: .zero, size: q.box.size); strip.addSublayer(l); overs.append(l) } else { overs.append(nil) }
+                /* 空佈局的虛線跟著自己那一頁走（另外畫好的頁面圖裡已經有虛線） */
+                let mine = q.a == p.ids[i] ? p.lines.filter { $0.count == 5 && Int(($0[0] + $0[2]) / 2 / p.pw) == i } : []
+                for (dash, group) in Dictionary(grouping: mine, by: { $0[4] }) {
+                    let l = CAShapeLayer(), path = CGMutablePath(), dx = CGFloat(i) * p.pw; for v in group { path.move(to: CGPoint(x: v[0] - dx, y: v[1])); path.addLine(to: CGPoint(x: v[2] - dx, y: v[3])) }
+                    l.path = path; l.fillColor = nil; l.strokeColor = UIColor(white: 1, alpha: 0.1).cgColor; l.lineWidth = 1 / z; l.lineDashPattern = [NSNumber(value: Double(dash)), NSNumber(value: Double(dash))]; pageLayers[i].addSublayer(l); sortDashes.append(l)
+                }
+            }
+        }
+        sortPictures(pics); sortApply(now)
+    }
+    /// 拖到比較遠的頁面時，那幾頁的圖是抓起來之後才畫好送來的
+    func sortPictures(_ pics: (String) -> ABAIStagePicture?) {
+        guard let s = sort else { return }
+        Self.quiet {
+            for (i, q) in s.pages.enumerated() {
+                if let pic = pics(q.a) { pictures[i] = pic; pageLayers[i].contents = pic.levels[pic.pick(z * screenScale)].surface; pageLayers[i].isHidden = false } else { pictures[i] = nil; pageLayers[i].isHidden = true }
+                if let b = q.b { overs[i]?.contents = pics(b)?.levels[0].surface }
+            }
+        }
+    }
+    func endSort() {
+        guard sort != nil else { return }
+        sort = nil
+        Self.quiet {
+            overs.forEach { $0?.removeFromSuperlayer() }; overs = []; sortDashes.forEach { $0.removeFromSuperlayer() }; sortDashes = []; dashes.isHidden = false
+            for (i, l) in pageLayers.enumerated() { l.zPosition = 0; l.transform = CATransform3DIdentity; l.position = CGPoint(x: CGFloat(i) * plan.pw, y: 0) }
+            for l in seams { l.opacity = 1 }
+        }
+    }
+    /// 手指走到 x（螢幕座標，跟 frame 同一個座標系）；dt：這一格多久
+    func sortMove(_ x: CGFloat, now: CFTimeInterval, dt: CFTimeInterval) {
+        guard var s = sort, s.letGo == nil else { return }
+        let n = s.pages.count, stride = plan.pw * z, edge: CGFloat = 80
+        if abs(x - s.startX) > 6 { s.moved = true }
+        if s.moved {
+            /* 靠近左右邊緣自動捲：越靠邊越快，最快每秒 780 點；捲到底就鎖住，往反方向捲過才解開 */
+            var v: CGFloat = 0; if x < frame.minX + edge { v = -min(1, (frame.minX + edge - x) / edge) } else if x > frame.maxX - edge { v = min(1, (x - frame.maxX + edge) / edge) }
+            if (v < 0 && s.endLeft) || (v > 0 && s.endRight) { v = 0 }
+            let shift = x - s.startX, from = CGFloat(s.from)
+            if v > 0, s.scroll >= s.high - 0.5 || shift >= (CGFloat(n - 1) - from) * stride + stride / 2 - 0.5 { v = 0; s.endRight = true }
+            if v < 0, s.scroll <= s.low + 0.5 || shift <= -from * stride - stride / 2 + 0.5 { v = 0; s.endLeft = true }
+            if v != 0, !waiting(v, s) {
+                let next = min(s.high, max(s.low, s.scroll + v * 780 * CGFloat(dt))), did = next - s.scroll
+                s.scroll = next; s.startX -= did; if did > 0 { s.endLeft = false }; if did < 0 { s.endRight = false }
+            }
+        }
+        let from = CGFloat(s.from), raw = min((CGFloat(n - 1) - from) * stride + stride / 2, max(-from * stride - stride / 2, x - s.startX))
+        s.off[s.from] = raw / z
+        let to = min(n - 1, max(0, s.from + Int((raw / max(1, stride)).rounded())))
+        if to != s.to { s.to = to; s.was = s.off; s.turnAt = now }
+        sort = s
+    }
+    /// 要捲進來的那一頁還沒畫好：先停在它前面，不捲進一塊空白
+    private func waiting(_ v: CGFloat, _ s: Sort) -> Bool {
+        for i in pictures.indices where pictures[i] == nil {
+            let x = sortBase.x - s.scroll + (CGFloat(i) * plan.pw + s.off[i]) * z, right = x + plan.pw * z
+            if v > 0 ? (x < bounds.width + 24 && right > bounds.width / 2) : (right > -24 && x < bounds.width / 2) { return true }
+        }
+        return false
+    }
+    /// 放手：馬上決定停在哪裡。回傳（從第幾頁、到第幾頁、捲了幾點）
+    func sortRelease(_ now: CFTimeInterval, cancel: Bool) -> (from: Int, to: Int, scroll: CGFloat)? {
+        guard var s = sort, s.letGo == nil else { return nil }
+        if cancel, s.to != s.from { s.to = s.from; s.was = s.off; s.turnAt = now }
+        let to = min(s.high, max(s.low, s.scroll.rounded()))
+        s.letGo = (now, s.off[s.from], sortScale(s, now), s.scroll, to); sort = s; return (s.from, s.to, to)
+    }
+    private func sortScale(_ s: Sort, _ now: CFTimeInterval) -> CGFloat { let u = min(1, max(0, (now - s.began) / 0.18)); return 1 + (Sort.lift - 1) * CGFloat(1 - pow(1 - u, 3)) }
+    /// 回傳：放手之後已經停好
+    @discardableResult func sortApply(_ now: CFTimeInterval) -> Bool {
+        guard var s = sort else { return true }
+        let n = s.pages.count, d = screenScale; var scale = sortScale(s, now), done = false
+        let slide = s.turnAt < 0 ? 1 : min(1, max(0, (now - s.turnAt) / Sort.slide)), e = CGFloat(1 - pow(1 - slide, 3))
+        for i in 0..<n where i != s.from {
+            let want: CGFloat = s.from < s.to && i > s.from && i <= s.to ? -plan.pw : s.to < s.from && i >= s.to && i < s.from ? plan.pw : 0
+            s.off[i] = slide >= 1 ? want : s.was[i] + (want - s.was[i]) * e
+        }
+        if let g = s.letGo {
+            let u = min(1, max(0, (now - g.at) / Sort.slide)), q = CGFloat(pow(1 - u, 3)), home = CGFloat(s.to - s.from) * plan.pw
+            s.off[s.from] = home + (g.off - home) * q; scale = 1 + (g.scale - 1) * q; s.scroll = g.to + (g.scroll - g.to) * q; done = u >= 1 && slide >= 1
+        }
+        /* 分割線只在左右兩頁都停好的格子之間出現，格子不動、線也不動 */
+        var there = Set<Int>()
+        for i in 0..<n where i != s.from || done { let at = CGFloat(i) + s.off[i] / plan.pw; if abs(at - at.rounded()) < 1e-6 { there.insert(Int(at.rounded())) } }
+        for k in s.seamAt.indices { let on = there.contains(k) && there.contains(k + 1); if !on { s.seamAt[k] = nil } else if s.seamAt[k] == nil { s.seamAt[k] = now } }
+        sort = s
+        let q = sortBase, w = (plan.seam * d).rounded() / d, x0 = q.x - s.scroll
+        Self.quiet {
+            strip.position = CGPoint(x: x0, y: q.y); strip.transform = CATransform3DMakeScale(q.sx, q.sy, 1)
+            for (i, l) in pageLayers.enumerated() {
+                let held = i == s.from, k = held ? scale : 1, mid = CGPoint(x: (CGFloat(i) + 0.5) * plan.pw, y: plan.ph / 2), t = CATransform3DMakeScale(k, k, 1)
+                l.zPosition = held ? 1000 : 0; l.transform = t; l.position = CGPoint(x: mid.x + s.off[i] - plan.pw / 2 * k, y: mid.y - plan.ph / 2 * k)
+                if let o = overs[i] { let b = s.pages[i].box; o.zPosition = held ? 1001 : CGFloat(100 + (sortOrder[i] ?? i)); o.transform = t; o.position = CGPoint(x: mid.x + s.off[i] + (b.minX - mid.x) * k, y: mid.y + (b.minY - mid.y) * k) }
+            }
+            for (i, l) in seams.enumerated() {
+                l.zPosition = 500; l.frame = CGRect(x: x0 + CGFloat(i + 1) * plan.pw * q.sx - w / 2, y: q.y, width: w, height: plan.ph * q.sy)
+                let u = s.seamAt[i].map { min(1, max(0, (now - $0) / 0.16)) } ?? 0; l.opacity = Float(u * u * (3 - 2 * u))
+            }
+        }
+        return done
+    }
+    /// 跨到隔壁頁的東西之間誰在上面
+    var sortOrder: [Int: Int] = [:]
+
     func controlCentres() -> [String: CGPoint] {
         let q = pose(z), right = q.x + CGFloat(plan.ids.count) * plan.pw * z, bottom = q.y + plan.ph * z
         return plan.controls.mapValues { c in
@@ -185,6 +318,9 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "grab", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "drop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "drive", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "sort", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "sortDone", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "qaGrip", returnType: CAPPluginReturnPromise),
     ]
     private var touches: NativeCollageLayerPlugin.TouchTap?
     private var order: [ObjectIdentifier] = [], points: [ObjectIdentifier: CGPoint] = [:], starts: [ObjectIdentifier: CGPoint] = [:]
@@ -193,12 +329,13 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
     private var close: (picture: ABAIStagePicture, rect: CGRect, from: CGFloat)?
     private var stage: ABAICrossStageView?
     private var link: CADisplayLink?, last: CFTimeInterval = 0
-    private enum Phase { case off, fingers, settling(CFTimeInterval, CGFloat, CGFloat, CFTimeInterval), waiting }
+    private enum Phase { case off, fingers, settling(CFTimeInterval, CGFloat, CGFloat, CFTimeInterval), waiting, sorting }
     private var phase = Phase.off
     private var beganAt: CFTimeInterval = 0, ticks = 0, slowest: CFTimeInterval = 0, hitches: [[Double]] = [], lasted: CFTimeInterval = 0, drawn: [[Double]] = []
 
     public override func load() {
-        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.stop(); self?.liftView?.lift.cancel(); self?.liftView?.isHidden = true }
+        NativeGlassPlugin.onGrip = { [weak self] phase, _ in if phase == "end" || phase == "cancel" { self?.sortEnd(cancel: phase == "cancel") } }
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.sortEnd(cancel: true); self?.stop(); self?.liftView?.lift.cancel(); self?.liftView?.isHidden = true }
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self = self else { return }
             if case .off = self.phase { self.pictures = [:]; self.close = nil; self.stage?.removeFromSuperview(); self.stage = nil; self.closeLift(); self.notifyListeners("dropped", data: [:]) }
@@ -233,15 +370,15 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
     /// id 是頁面編號；'close'＝預覽正中央的特寫（x、y、h＝在整排裡的位置，from＝放到幾倍以上才用）
     @objc func page(_ call: CAPPluginCall) {
         guard let id = call.getString("id"), let path = call.getString("path"), let w = call.getDouble("w"), let pw = call.getInt("pw"), let ph = call.getInt("ph") else { call.reject("缺參數"); return }
-        let screen = UIScreen.main.scale, close = id == "close"
+        let screen = UIScreen.main.scale, close = id == "close", alpha = call.getBool("alpha") ?? false, single = call.getBool("single") ?? false
         let rect = CGRect(x: call.getDouble("x") ?? 0, y: call.getDouble("y") ?? 0, width: w, height: call.getDouble("h") ?? 0), from = CGFloat(call.getDouble("from") ?? 2)
         DispatchQueue.global(qos: .userInitiated).async {
             let url = URL(fileURLWithPath: path.hasPrefix("file://") ? String(path.dropFirst(7)) : path), t0 = CACurrentMediaTime()
-            let pic = (try? Data(contentsOf: url, options: .alwaysMapped)).flatMap { ABAIStagePicture(rgba: $0, w: pw, h: ph, width: CGFloat(w), screen: screen, chain: !close) }
+            let pic = (try? Data(contentsOf: url, options: .alwaysMapped)).flatMap { ABAIStagePicture(rgba: $0, w: pw, h: ph, width: CGFloat(w), screen: screen, chain: !close && !single, alpha: alpha) }
             try? FileManager.default.removeItem(at: url)
             let ms = (CACurrentMediaTime() - t0) * 1000
             DispatchQueue.main.async {
-                if self.touches != nil, let pic = pic { if close { self.close = (pic, rect, from) } else { self.pictures[id] = pic } }
+                if self.touches != nil, let pic = pic { if close { self.close = (pic, rect, from) } else { self.pictures[id] = pic; if case .sorting = self.phase { self.stage?.sortPictures { self.pictures[$0] } } } }
                 call.resolve(["ok": pic != nil, "ms": ms, "mb": Double(pic?.bytes ?? 0) / 1_048_576])
             }
         }
@@ -252,7 +389,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
     }
     private var fingers: [CGPoint] { fake ?? order.compactMap { points[$0] } }
 
-    @objc func begin(_ call: CAPPluginCall) {
+    private func readPlan(_ call: CAPPluginCall) -> (plan: ABAICrossStageView.Plan, need: [String], box: CGRect, seam: UIColor, back: UIColor) {
         let n = { (k: String) in CGFloat(call.getDouble(k) ?? 0) }
         var p = ABAICrossStageView.Plan()
         p.seq = call.getInt("seq") ?? 0; p.ids = (call.getArray("ids") ?? []).compactMap { $0 as? String }
@@ -261,22 +398,71 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         for (id, v) in call.getObject("controls") ?? [:] { if let a = v as? [NSNumber], a.count == 3 { p.controls[id] = (page: a[0].intValue, dx: CGFloat(a[1].doubleValue), dy: CGFloat(a[2].doubleValue)) } }
         p.lines = (call.getArray("lines") ?? []).compactMap { ($0 as? [NSNumber])?.map { CGFloat($0.doubleValue) } }
         let need = (call.getArray("need") ?? []).compactMap { $0 as? String }, box = CGRect(x: n("l"), y: n("t"), width: n("w"), height: n("h"))
-        let seam = UIColor(hexString: call.getString("seamColor") ?? "#2C2C2C"), back = UIColor(hexString: call.getString("back") ?? "#070707")
+        return (p, need, box, UIColor(hexString: call.getString("seamColor") ?? "#2C2C2C"), UIColor(hexString: call.getString("back") ?? "#070707"))
+    }
+    /// 把那一層放到位、開始每秒 120 格
+    private func raise(_ p: ABAICrossStageView.Plan, _ box: CGRect, _ seam: UIColor, _ back: UIColor, _ web: UIView, _ parent: UIView) -> ABAICrossStageView {
+        let v = stage ?? ABAICrossStageView(frame: .zero); stage = v; v.endSort()
+        if v.superview !== parent { parent.insertSubview(v, aboveSubview: web) }
+        v.frame = web.convert(box, to: parent)
+        v.load(p, pictures: p.ids.map { self.pictures[$0] }, close: close, seamColor: seam, back: back)
+        beganAt = CACurrentMediaTime(); ticks = 0; slowest = 0; hitches = []; last = 0; drawn = []; lasted = 0
+        return v
+    }
+    private func run() {
+        guard link == nil else { return }
+        let l = CADisplayLink(target: Relay(self), selector: #selector(Relay.tick(_:)))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120); l.add(to: .main, forMode: .common); link = l
+    }
+    @objc func begin(_ call: CAPPluginCall) {
+        let (p, need, box, seam, back) = readPlan(call)
         DispatchQueue.main.async {
+            if case .sorting = self.phase { call.resolve(["ok": false, "why": "正在排頁面"]); return }
             guard let web = self.bridge?.webView, let parent = web.superview, p.pw > 0, p.ph > 0, p.base > 0, p.startDist > 0, box.width > 0, box.height > 0 else { call.resolve(["ok": false, "why": "參數"]); return }
             guard self.fingers.count >= 2 else { call.resolve(["ok": false, "why": "手指已經放開"]); return }
             guard need.allSatisfy({ self.pictures[$0] != nil }), self.close != nil else { call.resolve(["ok": false, "why": "還沒有圖"]); return }
-            let v = self.stage ?? ABAICrossStageView(frame: .zero); self.stage = v
-            if v.superview !== parent { parent.insertSubview(v, aboveSubview: web) }
-            v.frame = web.convert(box, to: parent)
-            v.load(p, pictures: p.ids.map { self.pictures[$0] }, close: self.close, seamColor: seam, back: back)
-            self.phase = .fingers; self.beganAt = CACurrentMediaTime(); self.ticks = 0; self.slowest = 0; self.hitches = []; self.last = 0; self.drawn = []; self.lasted = 0
-            self.step(CACurrentMediaTime(), 1); v.isHidden = false
-            if self.link == nil {
-                let l = CADisplayLink(target: Relay(self), selector: #selector(Relay.tick(_:)))
-                l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120); l.add(to: .main, forMode: .common); self.link = l
-            }
+            let v = self.raise(p, box, seam, back, web, parent)
+            self.phase = .fingers; self.step(CACurrentMediaTime(), 1); v.isHidden = false; self.run()
             call.resolve(["ok": true])
+        }
+    }
+
+    // MARK: 排頁面
+    private var sortSeq = 0, webReady = false
+    private var path: (from: CGFloat, to: CGFloat, at: CFTimeInterval, ms: Double)?
+    /// 長按抓起一頁：整排交給原生。手指從 NativeGlassPlugin 的握把直接來
+    @objc func sort(_ call: CAPPluginCall) {
+        let (p, need, box, seam, back) = readPlan(call), from = call.getInt("idx") ?? -1
+        let pages: [ABAICrossStageView.SortPage] = (call.getArray("pages") ?? []).compactMap { $0 as? JSObject }.map { o in .init(a: o["a"] as? String ?? "", b: o["b"] as? String, box: Self.rect(o["box"])) }
+        let order = (call.getArray("order") ?? []).compactMap { ($0 as? NSNumber)?.intValue }
+        DispatchQueue.main.async {
+            guard let web = self.bridge?.webView, let parent = web.superview, p.pw > 0, p.ph > 0, p.base > 0, box.width > 0, box.height > 0, pages.count == p.ids.count, pages.indices.contains(from) else { call.resolve(["ok": false, "why": "參數"]); return }
+            guard NativeGlassPlugin.gripDown else { call.resolve(["ok": false, "why": "手指已經放開"]); return }
+            if case .off = self.phase {} else { call.resolve(["ok": false, "why": "正在動"]); return }
+            guard need.allSatisfy({ self.pictures[$0] != nil }) else { call.resolve(["ok": false, "why": "還沒有圖"]); return }
+            let v = self.raise(p, box, seam, back, web, parent), now = CACurrentMediaTime()
+            v.sortOrder = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
+            self.sortSeq = p.seq; self.webReady = false; self.path = nil; self.phase = .sorting
+            v.apply(p.base, settle: 1); v.beginSort(pages, from: from, x: self.gripAt(v), now: now) { self.pictures[$0] }; v.isHidden = false; self.run()
+            call.resolve(["ok": true])
+        }
+    }
+    private func gripAt(_ v: UIView) -> CGFloat { guard let web = bridge?.webView else { return NativeGlassPlugin.gripX }; return web.convert(CGPoint(x: NativeGlassPlugin.gripX, y: 0), to: v.superview).x }
+    private func sortEnd(cancel: Bool) {
+        guard case .sorting = phase, let r = stage?.sortRelease(CACurrentMediaTime(), cancel: cancel) else { return }
+        path = nil; notifyListeners("sorted", data: ["seq": sortSeq, "from": r.from, "to": r.to, "scroll": Double(r.scroll)])
+    }
+    /// 網頁也換好順序、畫好了：停好就收掉
+    @objc func sortDone(_ call: CAPPluginCall) {
+        let seq = call.getInt("seq") ?? 0
+        DispatchQueue.main.async { if seq == self.sortSeq { self.webReady = true; if case .waiting = self.phase, self.stage?.sort != nil { self.stop() } }; call.resolve() }
+    }
+    /// 測試用：假裝抓著握把的手指（x；to＋ms＝自己走過去；phase＝end 放手）
+    @objc func qaGrip(_ call: CAPPluginCall) {
+        let x = CGFloat(call.getDouble("x") ?? 0), to = call.getDouble("to"), ms = call.getDouble("ms") ?? 600, phase = call.getString("phase") ?? "move"
+        DispatchQueue.main.async {
+            if let to = to { self.path = (x, CGFloat(to), CACurrentMediaTime(), ms) } else { NativeGlassPlugin.grip(phase, phase == "end" ? NativeGlassPlugin.gripX : x) }
+            call.resolve()
         }
     }
     static func rubber(_ raw: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { raw < lo ? lo * pow(raw / lo, 0.35) : raw > hi ? hi * pow(raw / hi, 0.35) : raw }
@@ -287,6 +473,11 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         let p = v.plan
         switch phase {
         case .off, .waiting: return
+        case .sorting:
+            if let g = path { let u = min(1, max(0, (now - g.at) * 1000 / g.ms)), e = CGFloat(u * u * (3 - 2 * u)); NativeGlassPlugin.grip("move", g.from + (g.to - g.from) * e); if u >= 1 { path = nil } }
+            v.sortMove(gripAt(v), now: now, dt: min(0.05, max(0.004, last > 0 ? stepped : 1 / 120)))
+            if v.sortApply(now) { lasted = now - beganAt; phase = .waiting; if webReady { stop() } }
+            return
         case .fingers:
             let f = fingers
             if f.count >= 2 {
@@ -303,15 +494,16 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         }
         NativeGlassPlugin.pinCrossControls(v.controlCentres())
     }
+    private var stepped: CFTimeInterval = 1 / 120
     private func tick(_ l: CADisplayLink) {
-        let now = l.targetTimestamp, dt = last > 0 ? min(0.05, now - last) : l.duration
+        let now = l.targetTimestamp, dt = last > 0 ? min(0.05, now - last) : l.duration; stepped = dt
         if last > 0 { slowest = max(slowest, now - last); if now - last > 0.013, hitches.count < 80 { hitches.append([(now - beganAt) * 1000, (now - last) * 1000]) } }; last = now; ticks += 1
         let s0 = CACurrentMediaTime(); step(now, 1 - pow(0.28, CGFloat(dt * 60)))
         if let v = stage, drawn.count < 2400 { drawn.append([now, Double(v.z), (CACurrentMediaTime() - s0) * 1000]) }
         if case .waiting = phase { link?.invalidate(); link = nil }
     }
     private func stop() {
-        link?.invalidate(); link = nil; phase = .off; stage?.isHidden = true; NativeGlassPlugin.pinCrossControls(nil)
+        link?.invalidate(); link = nil; phase = .off; stage?.isHidden = true; stage?.endSort(); NativeGlassPlugin.pinCrossControls(nil)
     }
     /// 網頁也停在同一個位置、畫好了：收掉
     @objc func finish(_ call: CAPPluginCall) {
@@ -326,6 +518,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
             var o: [String: Any] = ["ticks": self.ticks, "slowest": self.slowest * 1000, "ms": self.lasted * 1000, "maxHz": UIScreen.main.maximumFramesPerSecond, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled,
                                     "showing": self.stage?.isHidden == false, "pages": self.pictures.count, "mb": Double(self.pictures.values.reduce(self.close?.picture.bytes ?? 0) { $0 + $1.bytes }) / 1_048_576, "hitches": self.hitches, "work": (self.drawn.map { $0[2] }.max() ?? 0)]
             if let v = self.liftView { o["lift"] = ["shown": !v.isHidden, "active": v.lift.active, "gen": self.liftReady, "cx": v.lift.cfg.cx, "cy": v.lift.cfg.cy, "w": v.lift.cfg.w, "rot": v.lift.cfg.rot, "snaps": v.lift.snaps] }
+            if let s = self.stage?.sort { o["sort"] = ["from": s.from, "to": s.to, "scroll": Double(s.scroll), "off": s.off.map { Double($0) }, "released": s.letGo != nil] }
             if let v = self.stage { let q = v.pose(v.z); o["pose"] = ["x": Double(v.frame.minX + q.x), "y": Double(v.frame.minY + q.y), "z": Double(v.z)] }
             call.resolve(o)
         }

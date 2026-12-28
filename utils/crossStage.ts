@@ -33,6 +33,13 @@ export type StageHost = {
   lifted(pinch: boolean): void;
   /** 原生停好：寫進作品（要在回傳前畫好） */
   dropped(r: LiftEnd): void;
+  /** 排頁面時每一頁怎麼拆 */
+  pieces(): ReturnType<typeof sortPieces>;
+  /** 只畫指定的東西；base＝連頁面底色 */
+  piece(own: string[] | null, base: boolean, x: number, y: number, w: number, h: number, density: number): HTMLCanvasElement | null;
+  /** 原生接手了排頁面／放手了：換順序、捲到同一個位置（要在回傳前畫好） */
+  sortHeld(id: string): void;
+  sorted(from: number, to: number, scroll: number): void;
   /** 現在的樣子；null＝這時候不能交給原生（影片在播、動畫頁、排頁面…） */
   view(): StageView | null;
   capture(x: number, y: number, w: number, h: number, density: number): HTMLCanvasElement | null;
@@ -75,6 +82,29 @@ export function pixelHash(a: Uint8ClampedArray) {
   for (let i = 0; i < v.length; i++) h = Math.imul(h ^ v[i], 16777619);
   return (h >>> 0).toString(36);
 }
+/** 排頁面時每一頁怎麼拆：plain＝整頁一張圖；不然是「頁面本身」＋「會超出頁面、要另外疊在上面的東西」 */
+export type SortPiece = { below: string[]; above: string[]; box: { x: number; y: number; w: number; h: number } } | null;
+export type SortThing = { id: string; page: number; z: number; box: { l: number; t: number; r: number; b: number }; /** 混合模式、玻璃：一定要跟後面的東西一起畫 */ mixes: boolean };
+const hits = (a: SortThing['box'], b: SortThing['box']) => a.l < b.r - .01 && a.r > b.l + .01 && a.t < b.b - .01 && a.b > b.t + .01;
+/** 有東西超出自己那一頁時，那一頁跟被它蓋到的頁要拆開。回傳每一頁的拆法、疊的順序；字串＝沒辦法照原樣拆（交給網頁） */
+export function sortPieces(things: SortThing[], count: number, pw: number, ph: number): { pages: SortPiece[]; order: number[] } | string {
+  const pages: SortPiece[] = Array.from({ length: count }, () => null), out = things.filter(t => t.box.l < t.page * pw - .3 || t.box.r > (t.page + 1) * pw + .3);
+  if (!out.length) return { pages, order: pages.map((_, i) => i) };
+  const touched = new Set<number>(); for (const t of out) for (let i = Math.max(0, Math.floor((t.box.l + .3) / pw)); i <= Math.min(count - 1, Math.floor((t.box.r - .3) / pw)); i++) touched.add(i).add(t.page);
+  const tops = new Map<number, SortThing[]>();
+  for (const i of touched) {
+    const mine = things.filter(t => t.page === i).sort((a, b) => a.z - b.z), cut = mine.findIndex(t => out.includes(t) || out.some(o => o.page !== i && o.z < t.z && hits(o.box, t.box)));
+    const above = cut < 0 ? [] : mine.slice(cut); if (above.some(t => t.mixes)) return '跨頁的東西有混合模式或玻璃';
+    tops.set(i, above); const l = Math.min(...above.map(t => t.box.l)), r = Math.max(...above.map(t => t.box.r)), x = Math.max(0, l - 1), right = Math.min(count * pw, r + 1);
+    pages[i] = { below: mine.filter(t => !above.includes(t)).map(t => t.id), above: above.map(t => t.id), box: above.length ? { x, y: 0, w: Math.max(1, right - x), h: ph } : { x: i * pw, y: 0, w: 1, h: 1 } };
+  }
+  /* 兩頁的東西疊在一起時，誰在上面要跟現在一樣 */
+  const under = new Map<number, Set<number>>(), all = [...touched];
+  for (const i of all) for (const j of all) if (i !== j) for (const a of tops.get(i)!) for (const b of tops.get(j)!) if (a.z < b.z && hits(a.box, b.box)) (under.get(j) ?? under.set(j, new Set()).get(j)!).add(i);
+  const order: number[] = [], rest = new Set(pages.map((_, i) => i));
+  while (rest.size) { const next = [...rest].find(i => ![...(under.get(i) ?? [])].some(j => rest.has(j))); if (next === undefined) return '兩頁的東西互相交疊'; rest.delete(next); order.push(next); }
+  return { pages, order };
+}
 type Sent = { print: string; density: number };
 const raf = () => new Promise(r => requestAnimationFrame(r));
 
@@ -89,7 +119,7 @@ export class CrossStage {
     void nativePlugin<any>('ABAICrossStage').then(async p => {
       if (!p || !this.live) return; await p.watch({ on: true }); this.api = p;
       this.subs.push(await p.addListener('end', (d: { seq: number; z: number }) => void this.ended(d)), await p.addListener('dropped', () => { this.sent.clear(); this.close = ''; this.held = null; this.dirty(1500); }),
-        await p.addListener('lifted', (d: any) => { if (d.seq === this.liftSeq) { this.moving = true; this.host.lifted(!!d.pinch); } }), await p.addListener('object', (d: any) => void this.objectEnd(d)));
+        await p.addListener('lifted', (d: any) => { if (d.seq === this.liftSeq) { this.moving = true; this.host.lifted(!!d.pinch); } }), await p.addListener('object', (d: any) => void this.objectEnd(d)), await p.addListener('sorted', (d: any) => void this.sortEnded(d)));
       this.dirty();
     }).catch(() => { this.api = null; });
     return () => { this.live = false; clearTimeout(this.timer); this.again.forEach(clearTimeout); this.subs.forEach(s => s.remove()); this.subs = []; this.sent.clear(); void this.api?.watch({ on: false })?.catch?.(() => {}); this.api = null; };
@@ -107,14 +137,14 @@ export class CrossStage {
   }
   private async sync(): Promise<void> {
     if (!this.api || !this.live) return;
-    if (this.working || this.host.busy() || this.showing || this.holding) { clearTimeout(this.timer); this.timer = window.setTimeout(() => void this.sync(), 200); return; }
+    if (this.working || this.host.busy() || this.showing || this.holding || this.sorting) { clearTimeout(this.timer); this.timer = window.setTimeout(() => void this.sync(), 200); return; }
     await this.prepare();
     const v = this.host.view(); if (!v) { this.readyAt = -1; this.why = '這時候不交給原生'; return; }
     this.working = true; const at = this.version, D = Math.max(1, window.devicePixelRatio || 1);
     try {
       const { canvasRawOffMain } = await import('./nativeCollageLayer'), { blobToNativeFile } = await import('./nativeImage'), want = stagePages(v);
-      const send = async (id: string, x: number, y: number, w: number, h: number, density: number, more: object = {}) => {
-        const t0 = performance.now(), c = this.host.capture(x, y, w, h, density); if (!c) return false;
+      const send = async (id: string, x: number, y: number, w: number, h: number, density: number, more: object = {}, draw = () => this.host.capture(x, y, w, h, density)) => {
+        const t0 = performance.now(), c = draw(); if (!c) return false;
         const paint = performance.now() - t0, pw = c.width, ph = c.height, blob = await canvasRawOffMain(c).finally(() => { c.width = c.height = 1; }); if (!this.live) return false;
         const path = await blobToNativeFile(blob, 'raw'), r = await this.api.page({ id, path, w, h, x, y, pw, ph, ...more }); if (!r?.ok) return false;
         const g = globalThis as any; (g.__abaiStage ||= {})[id === 'close' ? 'close' : 'page'] = { size: `${pw}×${ph}`, paint, all: performance.now() - t0, native: r.ms, mb: r.mb }; return true;
@@ -136,11 +166,70 @@ export class CrossStage {
         if (!await send('close', q.x, q.y, q.w, q.h, v.max * D, { from: STAGE_PAGE_ZOOM })) return this.later();
         this.close = where;
       }
-      const ids = want.map(p => v.ids[p.page]); for (const id of [...this.sent.keys()]) if (!ids.includes(id)) this.sent.delete(id);
+      /* 有東西跨到隔壁頁：排頁面時要拆開的那幾頁也先畫好 */
+      const cut = this.host.pieces(), split: string[] = [];
+      if (typeof cut !== 'string') for (const { page } of want) {
+        for (const [key, box, draw] of this.pieceJobs(cut, page, v, D)) {
+          split.push(key); const print = this.piecePrint(cut, page, v); if (this.sent.get(key)?.print === print) continue;
+          await raf(); if (at !== this.version || this.host.busy()) return this.later();
+          if (!await send(key, box.x, box.y, box.w, box.h, v.k * D, { single: true, alpha: key.startsWith('o:') }, draw)) return this.later(); this.sent.set(key, { print, density: v.k * D });
+        }
+      }
+      const ids = [...want.map(p => v.ids[p.page]), ...split]; for (const id of [...this.sent.keys()]) if (!ids.includes(id)) this.sent.delete(id);
       await this.api.keep({ ids });
       if (at === this.version) this.readyAt = at; else this.later();
     } catch (e) { this.why = String((e as Error)?.message ?? e); this.readyAt = -1; } finally { this.working = false; }
   }
+  // ── 排頁面 ──
+  /** 0＝沒有、1＝正在請原生接手、2＝原生拿著 */
+  sorting = 0; sortWhy = ''; private sortSeq = 0; private sortX = 0; private sortUp = false;
+  private pieceJobs(cut: Exclude<ReturnType<typeof sortPieces>, string>, page: number, v: StageView, D: number) {
+    const p = cut.pages[page], id = v.ids[page], out: [string, { x: number; y: number; w: number; h: number }, () => HTMLCanvasElement | null][] = []; if (!p) return out;
+    const a = { x: page * v.pw, y: 0, w: v.pw, h: v.ph }; out.push(['s:' + id, a, () => this.host.piece(p.below, true, a.x, a.y, a.w, a.h, v.k * D)]);
+    if (p.above.length) out.push(['o:' + id, p.box, () => this.host.piece(p.above, false, p.box.x, p.box.y, p.box.w, p.box.h, v.k * D)]);
+    return out;
+  }
+  private piecePrint(cut: Exclude<ReturnType<typeof sortPieces>, string>, page: number, v: StageView) {
+    return JSON.stringify([cut.pages[page], v.k, page, [page - 1, page, page + 1].map(i => v.ids[i] ? this.sent.get(v.ids[i])?.print ?? '' : '')]);
+  }
+  /** 長按抓起一頁：請原生接手。回 false＝這次由網頁自己做；taken(false, x)＝原生沒接，手指還按著就由網頁從 x 接著做 */
+  sort(idx: number, x: number, colors: { seam: string; back: string }, taken: (ok: boolean, x: number) => void): boolean {
+    if (this.sorting) return true; const no = (why: string) => { this.sortWhy = why; return false; };
+    if (!this.api?.sort) return no('沒有原生'); if (this.showing || this.holding) return no('正在縮放'); const v = this.host.view(); if (!v) return no('這時候不交給原生');
+    if (v.k > STAGE_PAGE_ZOOM * 1.05) return no('放太大'); if (!this.ready() && !this.same(v)) return no('圖還沒準備好');
+    const cut = this.host.pieces(); if (typeof cut === 'string') return no(cut);
+    const D = Math.max(1, window.devicePixelRatio || 1), want = stagePages(v).map(p => p.page), need: string[] = [], late: { page: number; key: string; box: any; draw: () => HTMLCanvasElement | null }[] = [];
+    const pages = v.ids.map((id, i) => {
+      const jobs = this.pieceJobs(cut, i, v, D);
+      if (!jobs.length) { if (this.sent.has(id)) { if (want.includes(i)) need.push(id); return { a: id }; } late.push({ page: i, key: 's:' + id, box: { x: i * v.pw, y: 0, w: v.pw, h: v.ph }, draw: () => this.host.piece(null, true, i * v.pw, 0, v.pw, v.ph, v.k * D) }); return { a: 's:' + id }; }
+      const print = this.piecePrint(cut, i, v); for (const [key, box, draw] of jobs) { if (this.sent.get(key)?.print === print) { if (want.includes(i)) need.push(key); } else late.push({ page: i, key, box, draw }); }
+      const b = jobs[1]; return { a: jobs[0][0], ...(b ? { b: b[0], box: [b[1].x, b[1].y, b[1].w, b[1].h] } : null) };
+    });
+    const near = v.w / 2 / v.k, seen = (i: number) => Math.abs((i + .5) * v.pw - v.anchorC) < near + v.pw / 2; if (late.some(l => seen(l.page))) return no('跨頁的那幾頁還沒準備好');
+    const seq = this.sortSeq = ++this.seq; this.sorting = 1; this.sortX = x; this.sortUp = false; this.sortWhy = '';
+    const fail = (why: string) => { if (seq !== this.sortSeq) return; this.sorting = 0; this.sortWhy = why; if (!this.sortUp) taken(false, this.sortX); };
+    void this.api.sort({ seq, idx, pages, order: cut.order, ids: v.ids, need, pw: v.pw, ph: v.ph, l: v.l, t: v.t, w: v.w, h: v.h, cy: v.cy, anchorC: v.anchorC, anchorPx: v.anchorPx, plus: v.plus, base: v.k, startDist: 1, min: v.min, max: v.max, seam: 1.3, seamColor: stageHex(colors.seam), back: stageHex(colors.back), lines: v.lines })
+      .then((r: any) => { if (!r?.ok) return fail(r?.why ?? '原生沒接'); if (seq !== this.sortSeq || !this.sorting) return; this.sorting = 2; this.host.sortHeld(v.ids[idx]); taken(true, x); void this.sortRest(seq, late.sort((a, b) => Math.abs(a.page - idx) - Math.abs(b.page - idx))); }).catch(() => fail('原生沒接'));
+    return true;
+  }
+  sortMove(x: number) { this.sortX = x; }
+  sortLift() { this.sortUp = true; }
+  /** 比較遠的頁：抓起來之後才畫，近的先 */
+  private async sortRest(seq: number, late: { key: string; box: any; draw: () => HTMLCanvasElement | null }[]) {
+    const { canvasRawOffMain } = await import('./nativeCollageLayer'), { blobToNativeFile } = await import('./nativeImage');
+    for (const l of late) {
+      await raf(); if (this.sorting !== 2 || seq !== this.sortSeq || !this.live) return; const c = l.draw(); if (!c) continue; const pw = c.width, ph = c.height;
+      const blob = await canvasRawOffMain(c).finally(() => { c.width = c.height = 1; }), path = await blobToNativeFile(blob, 'raw'); await this.api?.page({ id: l.key, path, ...l.box, pw, ph, single: true, alpha: l.key.startsWith('o:') });
+    }
+  }
+  private async sortEnded(d: { seq: number; from: number; to: number; scroll: number }) {
+    if (d.seq !== this.sortSeq) return; if (!this.sorting) { void this.api?.sortDone({ seq: d.seq }); return; }
+    this.sorting = 0; this.host.sorted(d.from, d.to, d.scroll); for (let i = 0; i < 4; i++) await raf();
+    await this.qaHold; await this.api?.sortDone({ seq: d.seq }); this.dirty();
+  }
+  /** 測試用：先不收掉原生那一層，好比對兩邊 */
+  qaHold: Promise<void> | null = null;
+
   private later() { clearTimeout(this.timer); this.timer = window.setTimeout(() => void this.sync(), 260); }
   ready() { return !!this.api && this.readyAt === this.version; }
   /** 剛取消選取、剛收起欄位：狀態變了但畫面沒變，當場核對一次就能用，不必等下一次整理 */

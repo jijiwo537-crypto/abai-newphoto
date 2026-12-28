@@ -2001,6 +2001,11 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         menu.present()
     }
 
+    /// 抓著頁面的那根手指：原生整排頁面（CrossStagePlugin）直接讀，不繞網頁
+    private(set) static var gripX: CGFloat = 0, gripDown = false
+    static var onGrip: ((String, CGFloat) -> Void)?
+    static func grip(_ phase: String, _ x: CGFloat) { gripX = x; gripDown = phase == "begin" || phase == "move"; onGrip?(phase, x) }
+
     @objc private func crosspageGripHold(_ pan: ABAIPageGripHold) {
         guard let web = bridge?.webView else { return }
         let x = pan.location(in: web).x
@@ -2012,6 +2017,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         case .cancelled, .failed: phase = "cancel"
         default: return
         }
+        Self.grip(phase, x)
         notifyListeners("pageDrag", data: ["group": pan.groupID, "id": pan.pageControlID, "phase": phase, "x": Double(x)])
     }
 

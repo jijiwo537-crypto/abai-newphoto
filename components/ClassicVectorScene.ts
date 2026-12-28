@@ -111,7 +111,7 @@ export class ClassicVectorScene {
   /** 把 z 以下的內容（頁面底色、紋理、佈局、照片、影片、文字、圖形）照目前的樣子畫進 target：交給原生縮放、捲動、排序用的圖。
       region 是場景座標（一倍時的 CSS 點），密度＝target 寬 ÷ region 寬。跟畫面、玻璃遮罩用同一套繪製，不另外寫一份 */
   /** part：只畫某個物件（object），或它下面（below）、上面（above）的東西。上面沒有東西時回 false */
-  capture(target: HTMLCanvasElement, region: SceneBounds, z = 400000, skipLines?: Set<string>, part?: { own: string; side: 'below' | 'object' | 'above' }) {
+  capture(target: HTMLCanvasElement, region: SceneBounds, z = 400000, skipLines?: Set<string>, part?: { own: string; side: 'below' | 'object' | 'above'; only?: undefined } | { only: (own: string | null | undefined) => boolean; own?: undefined; side?: undefined }) {
     const host=this.host; if(!host||this.capturingBackdrop)return false;
     const g=target.getContext('2d')!,hr=host.getBoundingClientRect(),k=Math.max(.0001,this.scale());
     const sx=target.width/region.width,sy=target.height/region.height,root=new DOMMatrix([sx,0,0,sy,-region.x*sx,-region.y*sy]);
@@ -127,6 +127,7 @@ export class ClassicVectorScene {
         g.strokeStyle=node.getAttribute('stroke')||'';g.lineWidth=1/Math.max(.0001,Math.hypot(m.a,m.b));g.setLineDash((node.getAttribute('stroke-dasharray')||'').split(/[ ,]+/).map(Number));g.stroke(path);
       }});
     }
+    if(part?.only){const want=jobs.filter(j=>part.only(j.own));if(want.length)this.replay(g,want);return true;}
     if(part){
       const mine=jobs.filter(j=>j.own===part.own);if(!mine.length)return false;
       const at=Math.min(...mine.map(j=>j.z)),want=part.side==='object'?mine:jobs.filter(j=>j.own!==part.own&&(part.side==='above')===(j.z>at));

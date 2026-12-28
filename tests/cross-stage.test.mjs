@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 const out = await build({ entryPoints: ['utils/crossStage.ts'], bundle: true, write: false, format: 'esm', platform: 'neutral', external: ['./nativeCollageLayer', './nativeImage', './nativeBridge', './isNative'].map(s => s), plugins: [{ name: 'stub', setup(b) { b.onResolve({ filter: /native|isNative/ }, a => a.kind === 'entry-point' ? null : { path: a.path, namespace: 'stub' }); b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const isNative=()=>false;export const nativePlugin=async()=>null;export const canvasPngOffMain=0,blobToNativeFile=0;' })); } }] });
-const { stagePages, stageClose, stageHex, pixelHash } = await import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'));
+const { stagePages, stageClose, stageHex, sortPieces, pixelHash } = await import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'));
 const base = { ids: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'], pw: 300, w: 390, min: .4, max: 3 };
 
 test('正中央那一頁用最高密度，旁邊的只要夠用；放到任何倍率，看得到的頁都有夠清楚的圖', () => {
@@ -26,4 +26,13 @@ test('放到兩倍以上時，看得到的範圍都在特寫裡', () => {
 });
 test('交給原生的顏色一定是 #RRGGBB', () => {
   assert.equal(stageHex('rgb(6, 6, 6)'), '#060606'); assert.equal(stageHex('rgba(255, 0, 16, .5)'), '#ff0010'); assert.equal(stageHex('#2C2C2C'), '#2C2C2C');
+});
+test('排頁面怎麼拆：沒有跨頁就整頁一張；跨頁的東西跟著自己那一頁、前後順序不變；拆不了就說原因', () => {
+  const t = (id, page, z, l, r, more = {}) => ({ id, page, z, mixes: false, box: { l, r, t: 10, b: 90 }, ...more });
+  assert.deepEqual(sortPieces([t('a', 0, 1, 10, 90), t('b', 1, 2, 110, 190)], 3, 100, 100), { pages: [null, null, null], order: [0, 1, 2] });
+  const got = sortPieces([t('a', 0, 5, 60, 130), t('b', 1, 2, 120, 180), t('c', 1, 9, 105, 125), t('d', 2, 1, 210, 290)], 3, 100, 100);
+  assert.deepEqual(got.pages[0].above, ['a']); assert.deepEqual([got.pages[1].below, got.pages[1].above], [['b'], ['c']]); assert.equal(got.pages[2], null);
+  assert.ok(got.order.indexOf(1) > got.order.indexOf(0)); assert.deepEqual(got.pages[0].box, { x: 59, y: 0, w: 72, h: 100 });
+  assert.equal(typeof sortPieces([t('a', 0, 5, 60, 130, { mixes: true })], 2, 100, 100), 'string');
+  assert.equal(typeof sortPieces([t('a', 0, 5, 60, 130), t('b', 1, 4, 90, 140), t('c', 1, 6, 105, 125), t('e', 0, 7, 100, 120), ], 2, 100, 100), 'string');
 });
