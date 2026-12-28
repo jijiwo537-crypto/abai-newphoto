@@ -145,6 +145,6 @@ deadline=0;frameCount=nextFrame;bounded.flush();assert.equal(nextFrame,frameCoun
   const wide=new ClassicVectorScene();wide.attach(host,viewport,()=>1);wide.set('t',{z:1,paint:noop});wide.flush();const c=host.children.at(-1),left=()=>parseFloat(c.style.transform.slice(10));
   assert.equal(c.width,(518+256)*4.5);assert.equal(left(),-20-64-128,'idle: spare width is split evenly');
   const go=x=>{viewport.scrollLeft=x;scrollListeners.get('scroll')();wide.flush();};
-  go(100);go(200);assert.equal(left(),-20-64,'moving right: spare width leads to the right');
-  go(150);assert.equal(left(),-20-64-256,'moving back: spare width leads to the left');delete viewport.dataset.sceneLead; }
+  go(100);go(200);assert.equal(left(),-20-12,'moving right: almost all spare width leads to the right');
+  go(150);assert.equal(left(),-20-(128+256-12),'moving back: spare width leads to the left');delete viewport.dataset.sceneLead; }
 console.log('PASS: shared canvas, six zoom factors, fixed backing size, interleaved layers, opacity, cleanup');

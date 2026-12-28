@@ -214,12 +214,15 @@ export class ClassicVectorScene {
   }
 
   /** 系統捲動時（每秒 120 格，不等網頁）多畫的寬度，全部放在正在滑過去的那一邊；停著時左右各半 */
-  private travel = 0; private seenLeft = NaN;
+  private travel = 0; private seenLeft = NaN; private stepped = 0; private rest: ReturnType<typeof setTimeout> | undefined;
   private lead() { return Number(this.viewport?.dataset.sceneLead) || 0; }
-  private margins() { const e = this.lead(), d = this.travel; return { l: SCENE_MARGIN + e * (d < 0 ? 1 : d > 0 ? 0 : .5), r: SCENE_MARGIN + e * (d > 0 ? 1 : d < 0 ? 0 : .5) }; }
+  /** 後面那一邊只留一點點，其餘全部給前面；總寬不變，畫布不用重新配置 */
+  private margins() { const e = this.lead(), d = e ? this.travel : 0, all = SCENE_MARGIN * 2 + e, back = 12; return { l: d < 0 ? all - back : d > 0 ? back : all / 2, r: d > 0 ? all - back : d < 0 ? back : all / 2 }; }
   private onScroll = () => {
     const viewport = this.viewport;
-    if (viewport && this.lead()) { const now = viewport.scrollLeft; if (Math.abs(now - this.seenLeft) > .5) this.travel = Math.sign(now - this.seenLeft) || 0; this.seenLeft = now; }
+    if (viewport && this.lead()) { const now = viewport.scrollLeft; if (Math.abs(now - this.seenLeft) > .5) this.stepped = Math.abs(now - this.seenLeft); if (Math.abs(now - this.seenLeft) > .5) this.travel = Math.sign(now - this.seenLeft) || 0; this.seenLeft = now;
+      /* 停下來就換回左右各半：下一次不管往哪邊滑，一開始都已經畫好了 */
+      clearTimeout(this.rest); this.rest = setTimeout(() => { if (this.travel && this.viewport) { this.travel = 0; this.stepped = 0; this.invalidate(); } }, 160); }
     // 雙指縮放時先設 scrollLeft、馬上畫最後的姿態，瀏覽器之後才送 scroll 事件；這時再畫一次，
     // 同一個手勢每層都會畫兩遍
     if (!viewport || (viewport.scrollLeft === this.paintedScrollLeft
@@ -231,7 +234,7 @@ export class ClassicVectorScene {
       const k = Math.max(.0001, this.scale());
       if (Math.abs(k - painted.k) <= 1e-9 * k) {
         const hr = host.getBoundingClientRect(), vr = viewport.getBoundingClientRect(), m = SCENE_MARGIN / 2;
-        const want = this.lead() ? (SCENE_MARGIN + this.lead()) * .6 : m, ml = this.travel < 0 ? want : this.lead() ? 8 : m, mr = this.travel > 0 ? want : this.lead() ? 8 : m;
+        const want = this.lead() ? (SCENE_MARGIN * 2 + this.lead()) * (this.stepped > 30 ? .85 : .55) : m, ml = this.travel < 0 ? want : this.lead() ? 4 : m, mr = this.travel > 0 ? want : this.lead() ? 4 : m;
         const x0 = (vr.left - hr.left - ml) / k, y0 = (vr.top - hr.top - m) / k;
         const x1 = (vr.right - hr.left + mr) / k, y1 = (vr.bottom - hr.top + m) / k;
         if (x0 >= painted.x && y0 >= painted.y && x1 <= painted.x + painted.w && y1 <= painted.y + painted.h) return;
@@ -306,6 +309,7 @@ export class ClassicVectorScene {
   };
 
   private detach() {
+    clearTimeout(this.rest);
     if (this.frame) cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.viewport?.removeEventListener('scroll', this.onScroll);
