@@ -1446,6 +1446,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     private var crosspageBar: ABAICrosspageMotionBar?
     /// 欄位底下那一片真正的系統玻璃（見 crosspageGlass）
     private weak var crosspageGlassView: UIVisualEffectView?
+    private var crosspageGlassSize: NSKeyValueObservation?
     private var crosspagePanelOverlay: ABAIPassthroughView?
     private var crosspageSegments: [String: UISegmentedControl] = [:]
     private var crosspageSegmentOptions: [String: [String]] = [:]
@@ -1627,7 +1628,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
                 return nil
             }
             guard let host = find(web.scrollView) else { call.resolve(["attached": false]); return }
-            let glass: UIVisualEffectView
+            let glass: UIVisualEffectView, was = self.crosspageGlassView?.superview === host ? self.crosspageGlassView!.frame.height : -1
             if let old = self.crosspageGlassView, old.superview === host { glass = old } else {
                 self.crosspageGlassView?.removeFromSuperview()
                 glass = ABAIGlass.view(radius: top, interactive: false, dark: true, darkAlpha: alpha)
@@ -1635,6 +1636,11 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
                 glass.accessibilityIdentifier = "crosspage-sheet-glass"
                 host.insertSubview(glass, at: 0)
                 self.crosspageGlassView = glass
+                /* 網頁改這塊的高度時，系統是直接改圖層、不一定會通知裡面的東西跟著變大：自己盯著圖層的大小，同一刻就跟上 */
+                self.crosspageGlassSize = host.layer.observe(\.bounds, options: [.new]) { [weak glass] layer, _ in
+                    guard let glass, glass.frame != layer.bounds else { return }
+                    UIView.performWithoutAnimation { glass.frame = layer.bounds }
+                }
             }
             #if compiler(>=6.2)
             if #available(iOS 26.0, *) {
@@ -1648,7 +1654,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
             #endif
             UIView.performWithoutAnimation { glass.frame = CGRect(origin: host.contentOffset, size: host.bounds.size) }
             glass.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            call.resolve(["attached": true, "liquid": ABAIGlass.isLiquid, "w": glass.bounds.width, "h": glass.bounds.height])
+            call.resolve(["attached": true, "liquid": ABAIGlass.isLiquid, "w": glass.bounds.width, "h": glass.bounds.height, "was": was, "bottom": glass.convert(glass.bounds, to: web).maxY])
         }
     }
 

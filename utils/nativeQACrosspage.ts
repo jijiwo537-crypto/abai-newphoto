@@ -440,6 +440,7 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
       r.say(white < 4, `露出的部分看不到加號圖標（亮的像素 ${white} 個）`);
       const rec = await k.recBegin(qa);
       try {
+        const api2 = native ? await nativePlugin<any>('NativeGlass') : null, sized = async (label: string) => { if (!api2) return; const want = one('.cross-glass')!.getBoundingClientRect(), g = await api2.crosspageGlass({ extra: 37, alpha: .6, top: 34, bottom: 0 }); r.say(Math.abs(g.was - want.height) < 1 && Math.abs(g.bottom - want.bottom) < 1, `${label}：玻璃高 ${Number(g.was).toFixed(0)}（要 ${want.height.toFixed(0)}）、底在 ${Number(g.bottom).toFixed(0)}（螢幕 ${innerHeight}）`); };
         if (native) { const g = (window as any).__abaiCrossGlass; r.say(!!g?.attached, `原生玻璃已放好（${JSON.stringify(g ?? null)}）`); }
         /* 每一種欄位：左右離螢幕 8 點、兩側一路直到螢幕最底，玻璃外面是工作區底色 */
         for (const ui of ['media', 'layout', 'materials', 'background', 'ratio', 'motion', 'layers']) {
@@ -449,6 +450,7 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
           const at = (x: number, y: number) => { const X = Math.min(whole.w - 1, Math.round(x * sc)), Y = Math.min(whole.h - 1, Math.round((y - f.top + 80) * sc)), i = (Y * whole.w + X) * 4; return (whole.a[i] + whole.a[i + 1] + whole.a[i + 2]) / 3; };
           const y = f.top + f.height / 2, gutter = Math.max(at(3, y), at(innerWidth - 3, y)), corner = Math.max(at(10, f.top + 2), at(innerWidth - 10, f.top + 2)); let rim = 0; for (let d = -1.5; d <= 2; d += .34) rim = Math.max(rim, at(innerWidth / 2, f.top + d));
           const inside = at(innerWidth / 2 + 90, f.top + 12);
+          await sized(ui);
           const box = one('.cross-glass')!.getBoundingClientRect(), base = at(innerWidth / 2, innerHeight - 2), sides = (ui === 'motion' ? [11] : [11, 14, 20]).flatMap(x => [at(x, innerHeight - 2), at(innerWidth - x, innerHeight - 2)]);   // 動畫欄左下有內容，只看最外側
           r.say(box.bottom > innerHeight + 30 && sides.every(v => Math.abs(v - base) < 9), `${ui}：最底一排中間 ${base.toFixed(0)}、兩側 ${sides.map(v => v.toFixed(0)).join('／')}（不往內收，要一樣）`);
           r.say(gutter < 14 && corner < 24, `${ui}：兩側留白亮度 ${gutter.toFixed(0)}、左右上角外 ${corner.toFixed(0)}`); r.say(rim > inside + 4 && rim < 200, `${ui}：上緣反光 ${rim.toFixed(0)}、裡面 ${inside.toFixed(0)}`);
@@ -466,7 +468,8 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
         const q = page(), lit = await grab('lit', 60, f.top + 6, 40, 8), through = lum(lit), edge = Math.min(f.bottom - 60, q.bottom); await grab('look-zoomed', 0, f.top - 80, innerWidth, innerHeight - f.top + 80);
         /* 再放大到白頁蓋過整個螢幕底：玻璃外面（最左 3 點）是亮的白頁，玻璃裡面從左緣到中間一樣暗，才是真的沒有往內收 */
         for (let i = 1; i <= 24; i++) { const z = 2.6 + i / 24 * 1.2; fire('touchmove', [cx - 50 * z, cx + 50 * z], 0); await frame(); } await k.sleep(150);
-        const wide = page(); if (wide.bottom > innerHeight && wide.left < 0) { const g = await grab('foot-zoomed', 0, innerHeight - 8, 60, 6), v = (x: number) => { const i = (Math.floor(g.h / 2) * g.w + Math.round(x * g.w / 60)) * 4; return (g.a[i] + g.a[i + 1] + g.a[i + 2]) / 3; }; const xs = [11, 14, 20, 30].map(v); r.say(v(3) > 120 && xs.every(q => q < 90 && Math.abs(q - xs[3]) < 25), `白頁蓋滿時螢幕最底：玻璃外 ${v(3).toFixed(0)}、玻璃裡由左往右 ${xs.map(q => q.toFixed(0)).join('／')}（左緣到底都是直的）`); }
+        const wide = page(); if (wide.bottom > innerHeight && wide.left < 0) { const g = await grab('foot-zoomed', 0, innerHeight - 8, 60, 6), v = (x: number) => { const i = (Math.floor(g.h / 2) * g.w + Math.round(x * g.w / 60)) * 4; return (g.a[i] + g.a[i + 1] + g.a[i + 2]) / 3; }; const xs = [11, 14, 20, 30].map(v); r.say(v(3) > 120 && xs.every(q => q < 90 && Math.abs(q - xs[3]) < 25), `白頁蓋滿時螢幕最底：玻璃外 ${v(3).toFixed(0)}、玻璃裡由左往右 ${xs.map(q => q.toFixed(0)).join('／')}（左緣到底都是直的）`);
+          const col = await grab('col', 24, f.top - 10, 12, innerHeight - f.top + 10), step = col.h / 12; r.note(`由上到下亮度 ${Array.from({ length: 12 }, (_, n) => { const i = (Math.floor((n + .5) * step) * col.w + (col.w >> 1)) * 4; return ((col.a[i] + col.a[i + 1] + col.a[i + 2]) / 3).toFixed(0); }).join('、')}`); }
         else r.note(`頁面放大後底部 ${wide.bottom.toFixed(0)}，沒蓋滿螢幕底，這項沒量`);
         fire('touchend', [cx - 130], 1); fire('touchend', [], 0); await k.sleep(700);
         r.say(q.bottom > f.top + 40, `頁面伸進欄位後面 ${(q.bottom - f.top).toFixed(0)} 點（到 ${edge.toFixed(0)}）`);
@@ -583,6 +586,7 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
       const ended = new Promise(ok => { mr.onstop = ok; }); mr.start(); for (let i = 0; i < 60; i++) { vx.fillStyle = '#2a6fd6'; vx.fillRect(0, 0, 480, 480); await frame(); } mr.stop(); await ended;
       const had = api().floats().length; await api().importMedia([new File(parts, `qa.${mime.slice(6)}`, { type: mime })]); await wait(() => api().floats().length > had, 10000); await k.sleep(1200); const vi = api().floats().length - 1;
       if (vi < had) r.say(false, '影片加不進來'); else { api().deselect(); api().styleFloat(0, { ...clean, opacity: 0 }); api().styleFloat(1, { ...clean, opacity: 0 }); const place = { ...clean, x: W * .25, y: H * .3, width: W * .5, height: W * .5 }; api().styleFloat(vi, place); await k.sleep(900); const v0 = await screen(); api().styleFloat(vi, { ...place, imgShadow: 80, imgShadowDist: 40, imgRadius: 30, opacity: 80 }); await k.sleep(900); const p = await screen(), d = apart(p, await saved()), ch = apart(p, v0);
+        const mid = (q: Uint8ClampedArray) => { const i = (Math.floor(N * H / W * .45) * N + N / 2) * 4; return `${q[i]},${q[i + 1]},${q[i + 2]}`; }; const e2 = await saved(), p2 = await screen(); r.note(`影片正中間顏色：沒樣式 ${mid(v0)}、有樣式 ${mid(p)}、再看一次 ${mid(p2)}、再存一次 ${mid(e2)}，第二次差 ${apart(p2, e2).mean.toFixed(2)}`);
         r.say(d.mean < 3.5 && d.bad < 1.5 && ch.mean > 1, `影片陰影＋圓角＋半透明：預覽跟存檔差 ${d.mean.toFixed(2)}／${d.bad.toFixed(2)}%（有套上：變了 ${ch.mean.toFixed(1)}）`); }
       const mb1 = await k.memMB(); if (typeof mb0 === 'number' && typeof mb1 === 'number') r.say(mb1 - mb0 < 160, `記憶體 ${mb0.toFixed(0)}→${mb1.toFixed(0)}MB`);
       return r.out(); } },
