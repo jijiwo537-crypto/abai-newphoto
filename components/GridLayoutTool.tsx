@@ -12741,6 +12741,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         setFloatingImages(old => old.map((f, k) => k === i ? { ...f, ...patch } : f));
       },
       photo: (i: number) => { const { file, ...rest } = (floatingImages[i] ?? {}) as any; return rest; },
+      selected: () => selectedFloatingId,
       deselect: () => crossDeselect(),
       /* 僅供專業測試：原生縮放那一層的狀態 */
       stage: () => crossStage,
