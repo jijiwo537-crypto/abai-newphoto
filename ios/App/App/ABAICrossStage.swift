@@ -247,6 +247,13 @@ final class ABAICrossStageView: UIView {
         s.letGo = (now, s.off[s.from], sortScale(s, now), s.scroll, to); sort = s; return (s.from, s.to, to)
     }
     private func sortScale(_ s: Sort, _ now: CFTimeInterval) -> CGFloat { let u = min(1, max(0, (now - s.began) / 0.18)); return 1 + (Sort.lift - 1) * CGFloat(1 - pow(1 - u, 3)) }
+    /// 跨頁的照片伸出整排頁面外面的那一截：平常（網頁）是裁掉的，原生也要裁在同一條線上，不然開始和結束會閃一截出來。
+    /// free：0＝裁齊、1＝完全不裁（抓起來的那一頁隨著放大慢慢露出、放手縮回來時慢慢收進去）
+    private func trim(_ o: CALayer, _ size: CGSize, at p: CGPoint, k: CGFloat, left: CGFloat, right: CGFloat, free: CGFloat) {
+        let a = min(size.width, max(0, (left - p.x) / k) * (1 - free)), b = min(size.width - a, max(0, p.x / k + size.width - right / k) * (1 - free)), w = size.width - a - b
+        o.isHidden = w < 0.01; guard w >= 0.01 else { return }
+        o.contentsRect = CGRect(x: a / size.width, y: 0, width: w / size.width, height: 1); o.bounds = CGRect(x: 0, y: 0, width: w, height: size.height); o.position = CGPoint(x: p.x + a * k, y: p.y)
+    }
     /// 回傳：放手之後已經停好
     @discardableResult func sortApply(_ now: CFTimeInterval) -> Bool {
         guard var s = sort else { return true }
@@ -275,7 +282,8 @@ final class ABAICrossStageView: UIView {
                 let held = i == s.from, k = held ? scale : 1, mid = CGPoint(x: (CGFloat(i) + 0.5) * plan.pw, y: plan.ph / 2), t = CATransform3DMakeScale(k, k, 1)
                 l.zPosition = held ? 50 : 0; l.transform = t; l.position = CGPoint(x: mid.x + s.off[i] - plan.pw / 2 * k, y: mid.y - plan.ph / 2 * k)
                 if let o = overs[i] { let b = s.pages[i].box; o.zPosition = CGFloat(100 + (sortOrder[i] ?? i));   /* 跨頁的東西之間照原本的前後順序（跟網頁一樣），抓著的頁面不會蓋掉隔壁頁跨過來的照片 */
-                     o.transform = t; o.position = CGPoint(x: mid.x + s.off[i] + (b.minX - mid.x) * k, y: mid.y + (b.minY - mid.y) * k) }
+                     o.transform = t; let px = CGFloat(i) * plan.pw + s.off[i]
+                     trim(o, b.size, at: CGPoint(x: mid.x + s.off[i] + (b.minX - mid.x) * k, y: mid.y + (b.minY - mid.y) * k), k: k, left: min(0, px), right: max(CGFloat(n) * plan.pw, px + plan.pw), free: held ? min(1, max(0, (scale - 1) / (Sort.lift - 1))) : 0) }
             }
             for (i, l) in seams.enumerated() {
                 l.zPosition = 500; l.frame = CGRect(x: x0 + CGFloat(i + 1) * plan.pw * q.sx - w / 2, y: q.y, width: w, height: plan.ph * q.sy)
@@ -294,7 +302,8 @@ final class ABAICrossStageView: UIView {
             for (i, l) in pageLayers.enumerated() {
                 let dead = i == s.from, k = dead ? 1 - 0.1 * f : 1, mid = CGPoint(x: (CGFloat(i) + 0.5) * plan.pw, y: plan.ph / 2), t = CATransform3DMakeScale(k, k, 1), a: Float = dead ? (s.ghost ? Float(1 - f) : 0) : 1
                 l.zPosition = dead ? -1 : 0; l.opacity = a; l.transform = t; l.position = CGPoint(x: mid.x + s.off[i] - plan.pw / 2 * k, y: mid.y - plan.ph / 2 * k)
-                if let o = overs[i] { let b = s.pages[i].box; o.zPosition = CGFloat(100 + (sortOrder[i] ?? i)); o.opacity = a; o.transform = t; o.position = CGPoint(x: mid.x + s.off[i] + (b.minX - mid.x) * k, y: mid.y + (b.minY - mid.y) * k) }
+                if let o = overs[i] { let b = s.pages[i].box; o.zPosition = CGFloat(100 + (sortOrder[i] ?? i)); o.opacity = a; o.transform = t; let px = CGFloat(i) * plan.pw + s.off[i]
+                     trim(o, b.size, at: CGPoint(x: mid.x + s.off[i] + (b.minX - mid.x) * k, y: mid.y + (b.minY - mid.y) * k), k: k, left: min(0, px), right: max((CGFloat(n) - e) * plan.pw, px + plan.pw), free: 0) }
             }
             /* 分割線跟著右邊那一頁走；新接在一起的那條慢慢出現 */
             for (i, l) in seams.enumerated() {

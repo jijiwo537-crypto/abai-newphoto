@@ -89,12 +89,21 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
     }
     @objc func prepareMediaDocuments(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            let exts = call.getArray("extensions", String.self) ?? [], key = exts.joined(separator: ",")
-            if self.readyDocuments?.key != key { self.readyDocuments = nil; let picker = self.documentPicker(exts); self.readyDocuments = (key, picker)
-                /* 檔案選擇器的畫面由系統另一個程式畫：先把畫面載入，第一次點下去才不用等它啟動 */
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self, weak picker] in if let p = picker, self?.readyDocuments?.picker === p { p.loadViewIfNeeded() } } }
+            self.readyDocument(call.getArray("extensions", String.self) ?? [])
             call.resolve()
         }
+    }
+    private func readyDocument(_ exts: [String]) {
+        let key = exts.joined(separator: ","); guard readyDocuments?.key != key else { return }
+        readyDocuments = nil; let picker = documentPicker(exts); readyDocuments = (key, picker); documentExts = exts
+        /* 檔案選擇器的畫面由系統另一個程式畫：先把畫面載入，第一次點下去才不用等它啟動 */
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self, weak picker] in if let p = picker, self?.readyDocuments?.picker === p { p.loadViewIfNeeded() } }
+    }
+    private var documentExts: [String]?
+    /// 用掉一個就馬上再備一個（等它收完，不跟收起的動畫搶）：連續點兩次「檔案」，第二次一樣快
+    private func readyNextDocument() {
+        guard let exts = documentExts else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in if let s = self, s.mediaDocumentCall == nil { s.readyDocument(exts) } }
     }
 
     @objc func pickMediaDocuments(_ call: CAPPluginCall) {
@@ -113,7 +122,7 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
 
     public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         if let call = mediaDocumentCall {
-            mediaDocumentCall = nil
+            mediaDocumentCall = nil; readyNextDocument()
             if urls.isEmpty { call.resolve(["cancelled": true]); return }
             DispatchQueue.global(qos: .userInitiated).async {
                 var items: [[String: Any]] = []
@@ -171,8 +180,7 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
     }
 
     public func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        mediaDocumentCall?.resolve(["cancelled": true])
-        mediaDocumentCall = nil
+        if mediaDocumentCall != nil { mediaDocumentCall?.resolve(["cancelled": true]); mediaDocumentCall = nil; readyNextDocument() }
         lutPickCall?.resolve(["cancelled": true])
         lutPickCall = nil
     }

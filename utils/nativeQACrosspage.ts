@@ -545,7 +545,7 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
       await start(1); const files = [await solid('#c81414'), await solid('#14a01e')]; api().placeFloats([]); await k.sleep(200); await api().importMedia(files); await wait(() => api().floats().length === 2); await k.sleep(500);
       const W = api().previewW, H = api().previewH; api().placeFloats([{ i: 0, x: W * .3, y: H * .3, width: W * .4, height: W * .31 }]); api().deselect(); await k.sleep(700);
       const el = () => one('[data-floating-id]')!, rect = () => el().getBoundingClientRect(), D = devicePixelRatio;
-      const grab = async (key: string, q: { x: number; y: number; w: number; h: number }) => { const s = await qa.screenGrab({ key, ...q, hd: true, pixels: true, real: true }); return { w: s.w as number, h: s.h as number, a: Uint8Array.from(atob(s.px), c => c.charCodeAt(0)) }; };
+      const grab = async (key: string, q: { x: number; y: number; w: number; h: number }) => { const s = await qa.screenGrab({ key, ...q, hd: true, pixels: true }); return { w: s.w as number, h: s.h as number, a: Uint8Array.from(atob(s.px), c => c.charCodeAt(0)) }; };
       const at = rect(); await k.tapAt(at.left + at.width / 2, at.top + at.height / 2); await k.sleep(600);
       const move = async (dx: number, dy: number, n: number) => { const q = rect(), x0 = q.left + q.width / 2, y0 = q.top + q.height / 2, target = document.elementFromPoint(x0, y0) as HTMLElement; const fire = (type: string, x: number, y: number, down = true) => { const t = new Touch({ identifier: 5, target, clientX: x, clientY: y, pageX: x, pageY: y, radiusX: 2, radiusY: 2, force: 1 } as TouchInit); target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: down ? [t] : [], targetTouches: down ? [t] : [], changedTouches: [t] })); };
         fire('touchstart', x0, y0); await frame(); for (let i = 1; i <= n; i++) { fire('touchmove', x0 + dx * i / n, y0 + dy * i / n); await frame(); } fire('touchend', x0 + dx, y0 + dy, false); await k.sleep(120); };
@@ -869,8 +869,8 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
       const sheet = () => wait(() => !!one('footer[data-cross-sheet-settled="true"] [data-cross-image-editor]'), 4000), mode = () => one('[data-cross-image-editor]')?.dataset.crossImageEditor;
       const words = () => one('[data-cross-image-editor]')?.textContent ?? '';
       tool('edit').click(); await sheet(); r.say(mode() === 'edit' && !/造型/.test(words()) && /濾鏡/.test(words()) && /調節/.test(words()) && /構圖/.test(words()), '編輯：有濾鏡、調節、構圖，沒有造型'); await close();
-      await pick(a); tool('style').click(); await sheet(); const missing = ['形狀', '圓角', '羽化', '描邊', '發光', '陰影', '透明度', '混合'].filter(t => !words().includes(t));
-      r.say(mode() === 'style' && !missing.length && !/濾鏡|構圖/.test(words()), `樣式：${missing.length ? `少了 ${missing.join('、')}` : '造型原本的功能加上陰影、透明度、混合都在'}`);
+      await pick(a); tool('style').click(); await sheet(); const missing = ['形狀', '圓角', '羽化', '描邊', '發光', '陰影', '混合'].filter(t => !words().includes(t)), extra = words().includes('透明度');
+      r.say(mode() === 'style' && !missing.length && !extra && !/濾鏡|構圖/.test(words()), `樣式：${missing.length ? `少了 ${missing.join('、')}` : extra ? '透明度應該已經拿掉（混合裡就能調）' : '造型原本的功能加上陰影、混合都在，透明度已拿掉'}`);
       const f = one('footer.cross-expanded')!.getBoundingClientRect(), last = all('[data-cross-image-editor] button').map(x => x.getBoundingClientRect()).filter(q => q.width > 0).reduce((m, q) => Math.max(m, q.bottom), 0);
       r.say(last < innerHeight - 4 && innerHeight - last < 80, `樣式欄位高 ${f.height.toFixed(0)} 點，按鈕離螢幕底 ${(innerHeight - last).toFixed(0)} 點`);
       const qa = await nativePlugin<any>('ABAIQA').catch(() => null), snap = async (key: string) => { await k.sleep(350); await qa?.screenGrab?.({ key, x: 0, y: 0, w: innerWidth, h: innerHeight, hd: true, real: true }).catch?.(() => null); };
