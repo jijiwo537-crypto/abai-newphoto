@@ -315,7 +315,7 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
           await k.sleep(1500); const s = await sg.stats(), l = s.lift, S = st(), left = [l?.shown && '拿著的那一層還蓋著', s.showing && '整排那一層還蓋著', S.holding && '以為還抓著', S.asking && '一直在等接手', S.sorting && '一直在排頁', s.rescued > (base.rescued ?? 0) && '靠保險才收掉', S.lost.length > lost0 && `動作沒寫回（${S.lost.slice(lost0).join('、')}）`, S.stuck > stuck0 && '靠保險才放開'].filter(Boolean);
           if (left.length) { bad = left.join('、'); break; }
           const id = pickOf(ids), [x, y] = mid(id); api().deselect(); await k.sleep(420); if (x > 12 && x < innerWidth - 12 && document.elementFromPoint(x, y)?.closest('[data-grid-preview-viewport]')) { await k.tapAt(x, y); if (!await wait(() => !!one('[data-frame-hug]') || !!one('[data-cross-context-pill]'), 1200)) { bad = '點了沒有選中框'; break; } }
-          api().placeFloats(spots.filter((f: any) => f.text === undefined).map((f: any, i: number) => ({ i, x: f.x, y: f.y, width: f.width, height: f.height }))); await k.sleep(300);
+          /* placeFloats 只留下有列出來的物件：三個都要列，不然文字會被測試自己刪掉 */ api().placeFloats(api().floats().map((g: any, i: number) => { const f = spots.find((v: any) => v.id === g.id)!; return { i, x: f.x, y: f.y, width: f.width, height: f.height }; })); await k.sleep(300);
         }
       }
       await sg.qaFingers({ off: true }); r.say(!bad, bad ? `第 ${done.length} 個動作後出問題：${bad}（最後幾個：${done.slice(-8).join('→')}）` : `隨機做了 ${done.length} 個動作，每次停下來都收乾淨、點了都有選中框（避開膠囊 ${hits.length} 次：${[...new Set(hits)].join('、')}）`); r.say(moved === tried, `選中後拖 ${tried} 次，${moved} 次都停在放手的位置`);
