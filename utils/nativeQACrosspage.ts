@@ -82,6 +82,27 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
   const close = async () => { one('.cross-sheet-close')?.click(); const ok = await wait(() => !one('footer.cross-expanded')); await k.sleep(500); return ok; };
   const report = () => { const lines: string[] = []; let ok = true; return { say: (pass: boolean, text: string) => { if (!pass) ok = false; lines.push(`${pass ? '✓' : '✗'} ${text}`); }, note: (t: string) => lines.push(t), out: (): Out => ({ ok, detail: lines.join('；') }) }; };
 
+  /** 用原生的測試手指移動、縮放、旋轉選中的東西（照片、文字、佈局共用） */
+  const liftRig = (r: ReturnType<typeof report>, qa: any, sg: any) => {
+      const v = previewRect(one('[data-grid-preview-viewport]')!), grab = async (key: string) => { const s = await qa.screenGrab({ key, x: v.left, y: v.top, w: v.width, h: v.height - 4, hd: true, pixels: true }); return { w: s.w as number, h: s.h as number, a: Uint8Array.from(atob(s.px), c => c.charCodeAt(0)) }; };
+      const apart = (p: any, q: any) => { let sum = 0, bad = 0, n = 0, bx = [1e9, 1e9, 0, 0]; const at = (o: any, x: number, y: number, c: number) => { let t = 0; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) t += o.a[((y + j) * o.w + x + i) * 4 + c]; return t / 9; }; for (let y = 3; y < p.h - 3; y += 3) for (let x = 3; x < p.w - 3; x += 3) { let d = 0; for (let c = 0; c < 3; c++) d = Math.max(d, Math.abs(at(p, x, y, c) - at(q, x, y, c))); sum += d; n++; if (d > 20) { bad++; bx = [Math.min(bx[0], x), Math.min(bx[1], y), Math.max(bx[2], x), Math.max(bx[3], y)]; } } return { mean: sum / n, bad: bad / n * 100, where: bad ? `在 ${bx.map(z => (z / p.w * v.width).toFixed(0)).join(',')}` : '' }; };
+      const cx = v.left + v.width / 2, cy = v.top + v.height * .45, target = () => (document.elementFromPoint(cx, cy) ?? document.body) as HTMLElement;
+      const hand = () => { const el = target(), t = (id: number, [x, y]: number[]) => new Touch({ identifier: id, target: el, clientX: x, clientY: y, pageX: x, pageY: y, radiusX: 2, radiusY: 2, force: 1 } as TouchInit), fire = (type: string, pts: number[][], c = 0) => { const e = pts.map((p, i) => t(i + 1, p)); el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: e, targetTouches: e, changedTouches: [e[c] ?? t(1, [cx, cy])] })); };
+        return { down: async (pts: number[][]) => { await sg.qaFingers({ pts }); for (let i = 1; i <= pts.length; i++) fire('touchstart', pts.slice(0, i), i - 1); await wait(() => api().stage().holding, 600); }, move: (pts: number[][]) => fire('touchmove', pts), start: (pts: number[][]) => fire('touchstart', pts, pts.length - 1), lift: (pts: number[][]) => fire('touchend', pts), up: async () => { await sg.qaFingers({ off: true }); fire('touchend', []); } }; };
+      const pick = async (id: string) => { api().deselect(); await k.sleep(200); const q = one(`[data-floating-id="${id}"], [data-layout-content-wrapper][data-layout-id="${id}"]`)!.getBoundingClientRect(); await k.tapAt(q.left + q.width * .15, q.top + q.height * .5); const t0 = performance.now(); const up = await wait(() => api().stage().liftReady(), 6000); await k.sleep(260); return up ? performance.now() - t0 - 260 : -1; };
+      const one2 = async (name: string, id: string) => { const ready = await pick(id); if (ready < 0) { r.say(false, `${name}：原生沒準備好（${api().stage().liftWhy}）`); return; } const info = (window as any).__abaiStage?.lift; r.note(`${name}：選中後 ${ready.toFixed(0)} 毫秒準備好（畫 ${info?.paint?.toFixed(0)}、${info?.px}、${info?.mb?.toFixed(0)}MB）`);
+        const get = () => [...api().floats(), ...api().layouts()].find((f: any) => f.id === id);
+        for (const [what, from, to] of [['移動', [[cx, cy]], [[cx + 46, cy + 61]]], ['縮放旋轉', [[cx - 60, cy], [cx + 60, cy]], [[cx - 88, cy - 34], [cx + 88, cy + 34]]]] as [string, number[][], number[][]][]) {
+          if (what !== '移動') await pick(id); await wait(() => api().stage().liftReady(), 5000); const before = { ...get() }, h = hand(), t0 = performance.now(); await h.down(from); if (!api().stage().holding) { r.say(false, `${name}${what}：原生沒接手（${api().stage().liftWhy}；選中 ${!!one('[data-frame-hug]')}、按在 ${target().tagName}.${String(target().className).slice(0, 60)}）`); await h.up(); await k.sleep(600); continue; } const took = performance.now() - t0;
+          const _m = (h.move(from.map(([x, y]) => [x + 14, y])), 0), d = await sg.drive({ from, to, ms: 900 }), n = (await sg.stats()).lift, held = await grab('lift-held'); await h.up(); const gone = await (async () => { const e = performance.now() + 2500; while (performance.now() < e) { if (!(await sg.stats()).lift?.shown) return true; await frame(); } return false; })(); await k.sleep(60); const now = get(); api().stage(); 
+          api().deselect(); await k.sleep(450); const settled = await grab('lift-settled');   // 取消選取：選取框、白色膠囊不算
+          const off = Math.hypot(now.x + now.width / 2 - n.cx, now.y + now.height / 2 - n.cy), size = Math.abs(now.width * now.scale - n.w), a = apart(held, settled), hz = d.ticks / d.ms * 1000, max = Math.min(120, d.maxHz);
+          r.say(d.lowPower || hz > max * .93 && d.slowest < 26, `${name}${what}：每秒 ${hz.toFixed(0)} 格（上限 ${max}）、最久一格 ${d.slowest?.toFixed(0)} 毫秒、接手 ${took.toFixed(0)} 毫秒`);
+          r.say(gone && off < .3 && size < .3 && Math.hypot(now.x - before.x, now.y - before.y) + Math.abs(now.scale - before.scale) * 100 > 5, `${name}${what}：放手後寫回作品，位置差 ${off.toFixed(2)}、大小差 ${size.toFixed(2)}${api().stage().lost.length ? `（沒寫回：${api().stage().lost.join('、')}）` : ''}`); r.say(a.mean < 1.6 && a.bad < 1.2, `${name}${what}：放手前後畫面平均差 ${a.mean.toFixed(2)}、明顯不同 ${a.bad.toFixed(2)}%${a.where}`); await k.sleep(300); }
+      };
+      return { grab, apart, hand, pick, one2, cx, cy };
+  };
+
   return [
     { id: 'crossPageCopy', limitSec: 90, name: '跨頁新介面：複製、插入、移動、刪除頁面，物件與上下順序都對', run: async () => {
       const r = report(); await start(1);
@@ -671,22 +692,7 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
     { id: 'crossLift', limitSec: 240, name: '跨頁拼圖：照片（含陰影、羽化、描邊發光）、文字、圖形的移動、縮放、旋轉由原生每秒 120 格直接動，放手那一格看不出換手', run: async () => {
       const r = report(), qa = await nativePlugin<any>('ABAIQA').catch(() => null), sg = await nativePlugin<any>('ABAICrossStage').catch(() => null); if (!qa?.screenGrab || !sg?.drive) return { ok: false, detail: '這台沒有截圖接口' };
       await start(3); const W = api().previewW, H = api().previewH, spots = [{ i: 0, x: W * .06, y: H * .08, width: W * .5, height: W * .4 }, { i: 1, x: W * .27, y: H * .33, width: W * .46, height: W * .4 }, { i: 2, x: W * .5, y: H * .52, width: W * .45, height: W * .4 }]; api().placeFloats(spots); await k.sleep(600);
-      const v = previewRect(one('[data-grid-preview-viewport]')!), grab = async (key: string) => { const s = await qa.screenGrab({ key, x: v.left, y: v.top, w: v.width, h: v.height - 4, hd: true, pixels: true }); return { w: s.w as number, h: s.h as number, a: Uint8Array.from(atob(s.px), c => c.charCodeAt(0)) }; };
-      const apart = (p: any, q: any) => { let sum = 0, bad = 0, n = 0, bx = [1e9, 1e9, 0, 0]; const at = (o: any, x: number, y: number, c: number) => { let t = 0; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) t += o.a[((y + j) * o.w + x + i) * 4 + c]; return t / 9; }; for (let y = 3; y < p.h - 3; y += 3) for (let x = 3; x < p.w - 3; x += 3) { let d = 0; for (let c = 0; c < 3; c++) d = Math.max(d, Math.abs(at(p, x, y, c) - at(q, x, y, c))); sum += d; n++; if (d > 20) { bad++; bx = [Math.min(bx[0], x), Math.min(bx[1], y), Math.max(bx[2], x), Math.max(bx[3], y)]; } } return { mean: sum / n, bad: bad / n * 100, where: bad ? `在 ${bx.map(z => (z / p.w * v.width).toFixed(0)).join(',')}` : '' }; };
-      const cx = v.left + v.width / 2, cy = v.top + v.height * .45, target = () => (document.elementFromPoint(cx, cy) ?? document.body) as HTMLElement;
-      const hand = () => { const el = target(), t = (id: number, [x, y]: number[]) => new Touch({ identifier: id, target: el, clientX: x, clientY: y, pageX: x, pageY: y, radiusX: 2, radiusY: 2, force: 1 } as TouchInit), fire = (type: string, pts: number[][], c = 0) => { const e = pts.map((p, i) => t(i + 1, p)); el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: e, targetTouches: e, changedTouches: [e[c] ?? t(1, [cx, cy])] })); };
-        return { down: async (pts: number[][]) => { await sg.qaFingers({ pts }); for (let i = 1; i <= pts.length; i++) fire('touchstart', pts.slice(0, i), i - 1); await wait(() => api().stage().holding, 600); }, move: (pts: number[][]) => fire('touchmove', pts), start: (pts: number[][]) => fire('touchstart', pts, pts.length - 1), lift: (pts: number[][]) => fire('touchend', pts), up: async () => { await sg.qaFingers({ off: true }); fire('touchend', []); } }; };
-      const pick = async (id: string) => { api().deselect(); await k.sleep(200); const q = one(`[data-floating-id="${id}"]`)!.getBoundingClientRect(); await k.tapAt(q.left + q.width * .15, q.top + q.height * .5); const t0 = performance.now(); const up = await wait(() => api().stage().liftReady(), 6000); await k.sleep(260); return up ? performance.now() - t0 - 260 : -1; };
-      const one2 = async (name: string, id: string) => { const ready = await pick(id); if (ready < 0) { r.say(false, `${name}：原生沒準備好（${api().stage().liftWhy}）`); return; } const info = (window as any).__abaiStage?.lift; r.note(`${name}：選中後 ${ready.toFixed(0)} 毫秒準備好（畫 ${info?.paint?.toFixed(0)}、${info?.px}、${info?.mb?.toFixed(0)}MB）`);
-        const get = () => api().floats().find((f: any) => f.id === id);
-        for (const [what, from, to] of [['移動', [[cx, cy]], [[cx + 46, cy + 61]]], ['縮放旋轉', [[cx - 60, cy], [cx + 60, cy]], [[cx - 88, cy - 34], [cx + 88, cy + 34]]]] as [string, number[][], number[][]][]) {
-          if (what !== '移動') await pick(id); await wait(() => api().stage().liftReady(), 5000); const before = { ...get() }, h = hand(), t0 = performance.now(); await h.down(from); if (!api().stage().holding) { r.say(false, `${name}${what}：原生沒接手（${api().stage().liftWhy}；選中 ${!!one('[data-frame-hug]')}、按在 ${target().tagName}.${String(target().className).slice(0, 60)}）`); await h.up(); await k.sleep(600); continue; } const took = performance.now() - t0;
-          const _m = (h.move(from.map(([x, y]) => [x + 14, y])), 0), d = await sg.drive({ from, to, ms: 900 }), n = (await sg.stats()).lift, held = await grab('lift-held'); await h.up(); const gone = await (async () => { const e = performance.now() + 2500; while (performance.now() < e) { if (!(await sg.stats()).lift?.shown) return true; await frame(); } return false; })(); await k.sleep(60); const now = get(); api().stage(); 
-          api().deselect(); await k.sleep(450); const settled = await grab('lift-settled');   // 取消選取：選取框、白色膠囊不算
-          const off = Math.hypot(now.x + now.width / 2 - n.cx, now.y + now.height / 2 - n.cy), size = Math.abs(now.width * now.scale - n.w), a = apart(held, settled), hz = d.ticks / d.ms * 1000, max = Math.min(120, d.maxHz);
-          r.say(d.lowPower || hz > max * .93 && d.slowest < 26, `${name}${what}：每秒 ${hz.toFixed(0)} 格（上限 ${max}）、最久一格 ${d.slowest?.toFixed(0)} 毫秒、接手 ${took.toFixed(0)} 毫秒`);
-          r.say(gone && off < .3 && size < .3 && Math.hypot(now.x - before.x, now.y - before.y) + Math.abs(now.scale - before.scale) * 100 > 5, `${name}${what}：放手後寫回作品，位置差 ${off.toFixed(2)}、大小差 ${size.toFixed(2)}${api().stage().lost.length ? `（沒寫回：${api().stage().lost.join('、')}）` : ''}`); r.say(a.mean < 1.6 && a.bad < 1.2, `${name}${what}：放手前後畫面平均差 ${a.mean.toFixed(2)}、明顯不同 ${a.bad.toFixed(2)}%${a.where}`); await k.sleep(300); }
-      };
+      const { hand, pick, one2, cx, cy } = liftRig(r, qa, sg);
       await qa.whitePause?.({ on: true }); try {
         const id = api().floats()[1].id as string;
         for (const [name, st] of [['照片', {}], ['陰影照片', { imgShadow: 70 }], ['羽化陰影照片', { feather: 40, imgShadow: 60 }], ['圓角描邊發光照片', { feather: 0, imgShadow: 0, imgRadius: 30, imgStrokeWidth: 4, imgGlow: 12 }]] as [string, any][]) { api().placeFloats(spots); api().styleFloat(1, st); await k.sleep(700); await one2(name, api().floats()[1]?.id ?? id); }
@@ -701,6 +707,46 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
         }
         api().addText({ y: H * .12, height: 60 }); await k.sleep(700); await close(); await one2('文字', api().floats().slice(-1)[0].id);
       } finally { await qa.whitePause?.({ on: false }); await sg.qaFingers({ off: true }); }
+      return r.out();
+    } },
+    { id: 'crossLayoutLift', limitSec: 240, name: '跨頁拼圖：整組佈局（放了照片、空的、上面疊著照片）的移動、縮放、旋轉由原生每秒 120 格直接動，放手看不出換手，空格的虛線不變粗', run: async () => {
+      const r = report(), qa = await nativePlugin<any>('ABAIQA').catch(() => null), sg = await nativePlugin<any>('ABAICrossStage').catch(() => null); if (!qa?.screenGrab || !sg?.drive) return { ok: false, detail: '這台沒有截圖接口' };
+      await start(3); await open('layout'); all<HTMLButtonElement>('[data-layout-panel] button').filter(b => /^\d+張:/.test(b.title))[1]?.click(); await k.sleep(900); await close();
+      const id = one('[data-layout-content-wrapper]')?.dataset.layoutId; if (!id) return { ok: false, detail: '✗ 加不進佈局' }; api().poseLayout(id, { x: 6, y: -10, scale: .62, rot: 0 }); await k.sleep(500);
+      const { one2 } = liftRig(r, qa, sg), W = api().previewW, H = api().previewH; await qa.whitePause?.({ on: true });
+      try {
+        const n0 = api().stage().redraws; await one2('空佈局', id); r.say(api().stage().redraws > n0, `空佈局縮放途中照新的大小重畫了 ${api().stage().redraws - n0} 次（虛線、加號粗細不變）`);
+        api().poseLayout(id, { x: 0, y: 0, scale: .6, rot: 0 }); api().placeFloats([{ i: 0, x: W * .05, y: H * .05, width: W * .4, height: W * .3 }, { i: 1, x: W * .55, y: H * .6, width: W * .4, height: W * .3 }]); await k.sleep(700); await one2('上下都有照片的佈局', id);
+        const files = (window as any).__abaiQAFiles(); if (api().floats().length !== files.length) { api().deselect(); await api().importMedia(files.slice(0, files.length - api().floats().length)); await k.sleep(1500); }
+        await api().fillTestLayout(id, files); await k.sleep(900); api().poseLayout(id, { x: 0, y: 0, scale: .6, rot: 0 }); await k.sleep(500); await one2('放了照片的佈局', id);
+      } finally { await qa.whitePause?.({ on: false }); await sg.qaFingers({ off: true }); }
+      return r.out();
+    } },
+    { id: 'crossParts', limitSec: 120, name: '跨頁拼圖：選中的東西（照片、文字、空佈局、放了照片的佈局）拆成下面、本身、上面三張，疊回去跟原本一模一樣；縮放途中重畫也一樣', run: async () => {
+      const r = report(); await start(3); await open('layout'); all<HTMLButtonElement>('[data-layout-panel] button').filter(b => /^\d+張:/.test(b.title))[1]?.click(); await k.sleep(900); await close();
+      const id = one('[data-layout-content-wrapper]')?.dataset.layoutId; if (!id) return { ok: false, detail: '✗ 加不進佈局' }; const W = api().previewW, H = api().previewH, host = api().stage().host, D = 2;
+      const px = (c: HTMLCanvasElement) => c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data, check = (name: string, own: string) => {
+        const full = api().stagePicture(0, D) as HTMLCanvasElement | null, parts = (['below', 'object', 'above'] as const).map(side => host.part(own, side, 0, 0, W, H, D) as HTMLCanvasElement | null); if (!full || !parts[0] || !parts[1]) { r.say(false, `${name}：畫不出來`); return; }
+        const sum = document.createElement('canvas'); sum.width = full.width; sum.height = full.height; const c = sum.getContext('2d')!; for (const q of parts) if (q) c.drawImage(q, 0, 0, sum.width, sum.height);
+        const a = px(full), b = px(sum); let bad = 0, most = 0, ink = 0; for (let i = 0; i < a.length; i += 4) { const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])); most = Math.max(most, d); if (d > 6) bad++; } const o = px(parts[1]!); for (let i = 3; i < o.length; i += 4) if (o[i] > 8) ink++;
+        r.say(bad / (a.length / 4) < .0004 && ink > 50, `${name}：疊回去不同的像素 ${(bad / (a.length / 4) * 100).toFixed(3)}%（最多差 ${most}）、本身有 ${ink} 個像素`); for (const q of [full, sum, ...parts]) if (q) q.width = q.height = 1; };
+      api().placeFloats([{ i: 0, x: W * .05, y: H * .05, width: W * .4, height: W * .3 }, { i: 1, x: W * .5, y: H * .5, width: W * .4, height: W * .3 }]); api().poseLayout(id, { x: 6, y: -10, scale: .62, rot: 0 }); await k.sleep(700); check('空佈局', id); check('照片', api().floats()[0].id); api().poseLayout(id, { x: 6, y: -10, scale: .62, rot: 17 }); await k.sleep(500); check('轉了角度的空佈局', id);
+      for (let i = 0; i < 1; i++) { api().raiseLayout(id); await k.sleep(300); } check('夾在兩張照片中間的佈局', id);
+      const files = (window as any).__abaiQAFiles(); await api().importMedia(files.slice(0, files.length - api().floats().length)); await k.sleep(1500); await api().fillTestLayout(id, files); await k.sleep(1200); api().poseLayout(id, { x: -4, y: 9, scale: .7, rot: 11 }); await k.sleep(600); check('放了照片的佈局', id);
+      return r.out();
+    } },
+    { id: 'crossGlide120', limitSec: 120, name: '跨頁拼圖新增、移動頁面後自動捲過去：系統捲動每秒 120 格，按鈕、加號同一格跟著；捲到一半做別的事不會卡住或跳位', run: async () => {
+      const r = report(), sg = await nativePlugin<any>('ABAICrossStage').catch(() => null), qa = await nativePlugin<any>('ABAIQA').catch(() => null), g = window as any; if (!sg?.stats) return { ok: false, detail: '這台沒有測試接口' };
+      await start(2); await close(); api().deselect(); await k.sleep(500); const view = one('[data-grid-preview-viewport]')!, W = api().previewW; await qa?.whitePause?.({ on: true });
+      try {
+        for (const [name, go, n] of [['右邊加一頁', () => api().pageAction(0, 'right'), 2], ['再加一頁', () => api().pageAction(1, 'right'), 3], ['複製一頁', () => api().pageAction(2, 'duplicate'), 4], ['第四頁往左移', () => api().pageAction(3, 'left'), 4]] as [string, () => void, number][]) {
+          await k.sleep(500); g.__abaiStage && (g.__abaiStage.glide = null); const x0 = view.scrollLeft; go(); await wait(() => api().pages() === n && !!g.__abaiStage?.glide, 2500); await k.sleep(200); const d = g.__abaiStage?.glide, f = (await sg.stats()).follow; if (!d) { r.say(Math.abs(view.scrollLeft - x0) < 1, `${name}：沒有捲（本來就在位置上）`); continue; }
+          const hz = d.ticks / .33; r.say(!!d.ok && d.finished && hz > 120 * .9 && d.slowest < 13, `${name}：${d.ok ? `每秒 ${hz.toFixed(0)} 格、最久一格 ${Number(d.slowest).toFixed(0)} 毫秒${d.finished ? '' : '、沒走完'}` : '原生沒接手（網頁自己捲）'}`); r.say(!!f?.system && Math.abs(view.scrollLeft - x0) > W * .3, `${name}：捲了 ${(view.scrollLeft - x0).toFixed(0)} 點`);
+        }
+        /* 剛開始捲就刪頁：不能兩邊搶著捲 */
+        const n = api().pages(); api().pageAction(n - 1, 'right'); await wait(() => api().pages() === n + 1); await k.sleep(90); api().pageAction(n, 'delete'); const ok = await wait(() => api().pages() === n, 4000); await k.sleep(900); const x = view.scrollLeft; await k.sleep(300);
+        r.say(ok && Math.abs(view.scrollLeft - x) < .6 && x <= view.scrollWidth - view.clientWidth + 1, `捲到一半刪頁：${ok ? '刪好' : '沒刪掉'}、停在 ${x.toFixed(0)}（最多 ${view.scrollWidth - view.clientWidth}）`); r.say(await wait(() => api().stage().ready(), 6000), '之後縮放用的圖也準備好');
+      } finally { await qa?.whitePause?.({ on: false }); }
       return r.out();
     } },
     { id: 'crossSort120', limitSec: 180, name: '跨頁拼圖長按排頁面：抓著的頁面、讓位、靠邊自動捲、放手歸位都由原生每秒 120 格直接動；跨兩頁的照片不會被切開；換手看不出來', run: async () => {

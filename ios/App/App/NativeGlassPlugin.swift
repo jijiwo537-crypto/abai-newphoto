@@ -753,6 +753,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "offset", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "reposition", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "haltScroll", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "glideTo", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "crosspagePanel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "crosspageGlass", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "closeCrosspagePanel", returnType: CAPPluginReturnPromise),
@@ -1831,6 +1832,35 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     private static func crosspageClipRect(_ data: [String:Any]) -> CGRect {
         func n(_ key:String)->CGFloat { CGFloat((data[key] as? NSNumber)?.doubleValue ?? 0) }
         return CGRect(x:n("x"),y:n("y"),width:max(0,n("w")),height:max(0,n("h")))
+    }
+    /// 自動捲到某一頁（新增、移動頁面後）：每秒 120 格由系統的捲動區塊走，按鈕、加號同一格跟著。
+    /// 剛加頁時內容要晚一點才變寬：最多等 0.15 秒；等不到就回 ok=false，由網頁自己捲
+    private var glide: CADisplayLink?, glideStep: ((CADisplayLink) -> Void)?, glideDone: ((Bool) -> Void)?
+    @objc private func glideTick(_ l: CADisplayLink) { glideStep?(l) }
+    private func stopGlide(_ finished: Bool) { glide?.invalidate(); glide = nil; glideStep = nil; let d = glideDone; glideDone = nil; d?(finished) }
+    @objc func glideTo(_ call: CAPPluginCall) {
+        let from = CGFloat(call.getDouble("from") ?? 0), to = CGFloat(call.getDouble("to") ?? 0), ms = call.getDouble("ms") ?? 330, stop = call.getBool("stop") ?? false
+        DispatchQueue.main.async {
+            self.stopGlide(false); if stop { call.resolve(["ok": true]); return }
+            let asked = CACurrentMediaTime(); var t0 = 0.0, ticks = 0, slow = 0.0, last = 0.0
+            self.glideDone = { done in call.resolve(["ok": true, "finished": done, "ticks": ticks, "slowest": slow]) }
+            let l = CADisplayLink(target: self, selector: #selector(self.glideTick(_:))); l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+            self.glideStep = { [weak self] l in
+                guard let self else { l.invalidate(); return }
+                guard let s = self.scroller, s.window != nil, s.contentSize.width - s.bounds.width >= to - 1.5, t0 > 0 || abs(s.contentOffset.x - from) < 1.5 else {
+                    if t0 > 0 { self.stopGlide(false); return }   // 走到一半區塊沒了：網頁那邊會補到終點
+                    if CACurrentMediaTime() - asked > 0.15 { self.glideDone = nil; self.stopGlide(false); call.resolve(["ok": false]) } else if let web = self.bridge?.webView { self.scrollerTries = 9; self.seekScroller(web) }
+                    return
+                }
+                if s.isTracking || s.isDragging { self.stopGlide(false); return }   // 手指放上來：聽手指的
+                if t0 == 0 { t0 = l.timestamp } else if last > 0 { slow = max(slow, (l.targetTimestamp - last) * 1000) }
+                last = l.targetTimestamp; ticks += 1
+                let u = min(1, max(0, (l.targetTimestamp - t0) * 1000 / ms)), e = CGFloat(1 - pow(1 - u, 3)), q = UIScreen.main.scale
+                s.contentOffset = CGPoint(x: u >= 1 ? to : ((from + (to - from) * e) * q).rounded() / q, y: s.contentOffset.y)
+                if u >= 1 { self.stopGlide(true) }
+            }
+            l.add(to: .main, forMode: .common); self.glide = l
+        }
     }
     /// 還在滑的時候要做別的事（刪頁、排頁）：讓系統停在現在這裡
     @objc func haltScroll(_ call: CAPPluginCall) { DispatchQueue.main.async { if let s = self.scroller, s.isDecelerating { s.setContentOffset(s.contentOffset, animated: false) }; call.resolve() } }

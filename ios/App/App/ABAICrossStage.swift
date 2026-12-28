@@ -388,6 +388,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "qaPan", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "qaPatience", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "grab", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "redrawn", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "drop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "drive", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sort", returnType: CAPPluginReturnPromise),
@@ -674,7 +675,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         c.kMin = n("kMin", 0.15); c.kMax = n("kMax", 8); c.slop = n("slop", 3); c.snap = (o["snap"] as? Bool) ?? true
         let ink = Self.nums(o["ink"]); if ink.count == 4 { c.ink = ink }
         c.lines = .init(cw: c.cw, ch: c.ch, xs: Self.nums(o["xs"]), ys: Self.nums(o["ys"]), seamXs: Self.nums(o["seamXs"]), seamYs: [], midXs: Self.nums(o["midXs"]), midYs: Self.nums(o["midYs"]))
-        c.scaleXs = c.lines.seamXs; c.mates = []
+        c.scaleXs = c.lines.seamXs; c.mates = []; c.redraw = (o["redraw"] as? Bool) ?? old.redraw
         return c
     }
     /// 停手時先準備好三層。gen：第幾次準備（grab 時要對得上）
@@ -704,6 +705,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         let v = ABAICrossLiftView(frame: .zero), l = v.lift
         l.onSnap = { [weak self] in self?.snapTap.impactOccurred(intensity: 0.7); self?.snapTap.prepare() }
         l.onMoved = { [weak self, weak v] in guard let self = self, let v = v else { return }; if let web = self.bridge?.webView, let parent = web.superview { parent.insertSubview(v, aboveSubview: web) }; v.isHidden = false; self.notifyListeners("lifted", data: ["seq": self.liftSeq, "pinch": v.lift.mode == .pinch]) }
+        l.onRedraw = { [weak self] k, grown, rot in guard let self = self else { return }; self.notifyListeners("redraw", data: ["seq": self.liftSeq, "k": k, "grown": grown, "rot": rot]) }
         l.onEnd = { [weak self] mode, cx, cy, k, rot in guard let self = self else { return }; self.notifyListeners("object", data: ["seq": self.liftSeq, "mode": mode, "cx": cx, "cy": cy, "k": k, "rot": rot, "fingers": self.fingers.count]) }
         l.onIdle = { [weak self] in guard let self = self else { return }; self.watchLift(); self.notifyListeners("object", data: ["seq": self.liftSeq, "mode": "end", "fingers": 0]) }
         return v
@@ -721,6 +723,11 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
             l.update(c, object: nil, above: .none); self.liftSeq = seq; self.snapTap.prepare()
             call.resolve(["ok": l.grab(starts: self.fake ?? self.order.compactMap { self.starts[$0] ?? self.points[$0] }, now: now)])
         }
+    }
+    /// 縮放途中照目前大小重畫好的那張（佈局裡空格的虛線、加號粗細固定，不能只把舊圖放大）
+    @objc func redrawn(_ call: CAPPluginCall) {
+        let o = call.getObject("object"), id = call.getString("id") ?? "", grown = call.getDouble("grown") ?? 0, rot = call.getDouble("rot") ?? 0
+        DispatchQueue.global(qos: .userInteractive).async { let img = Self.overlayImage(o); DispatchQueue.main.async { self.liftView?.lift.redrawn(img.map { .init(image: $0, at: Self.rect(o?["at"])) }, k: grown, rot: rot, id: id); call.resolve() } }
     }
     /// 網頁也畫在新位置了：收掉（又開始動了就不收）。force：長按互換等別的動作要接手
     @objc func drop(_ call: CAPPluginCall) {

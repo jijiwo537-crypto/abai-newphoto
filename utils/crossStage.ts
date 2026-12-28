@@ -19,7 +19,7 @@ export type StageView = {
 /** 選中的物件要交給原生自己移動、縮放、旋轉時需要的東西（單位：整排頁面的座標） */
 export type LiftView = {
   id: string; key: string;
-  config: { id: string; cw: number; ch: number; cx: number; cy: number; w: number; h: number; rot: number; kMin: number; kMax: number; ink: number[]; xs: number[]; ys: number[]; seamXs: number[]; midXs: number[]; midYs: number[]; slop: number; snap: boolean };
+  config: { id: string; cw: number; ch: number; cx: number; cy: number; w: number; h: number; rot: number; kMin: number; kMax: number; ink: number[]; xs: number[]; ys: number[]; seamXs: number[]; midXs: number[]; midYs: number[]; slop: number; snap: boolean; /** 縮放時不是等比變大（空格的虛線粗細固定）：途中要照目前大小重畫 */ redraw?: boolean };
   /** 看得到的那一塊、整排頁面在它裡面的位置（CSS 點，對齊螢幕像素） */
   box: number[]; strip: number[]; k: number; wide: boolean; seams: number[]; seam: number; seamColor: string; back: string;
 };
@@ -29,6 +29,8 @@ export type StageHost = {
   /** 選中的物件；字串＝這時候不能交給原生的原因 */
   lift(): LiftView | string;
   part(own: string, side: 'below' | 'object' | 'above', x: number, y: number, w: number, h: number, density: number): HTMLCanvasElement | null;
+  /** 縮放途中：照這個倍率、角度把物件重畫在 x、y、w、h（整排頁面的座標） */
+  resize(id: string, k: number, rot: number): boolean;
   /** 原生真的開始動了 */
   lifted(pinch: boolean): void;
   /** 原生那一層被收掉了：選中框、頁面都回到平常的樣子 */
@@ -125,7 +127,7 @@ export class CrossStage {
     void nativePlugin<any>('ABAICrossStage').then(async p => {
       if (!p || !this.live) return; await p.watch({ on: true }); this.api = p;
       this.subs.push(await p.addListener('end', (d: { seq: number; z: number }) => void this.ended(d)), await p.addListener('dropped', () => { this.sent.clear(); this.close = ''; this.held = null; this.dirty(1500); }),
-        await p.addListener('lifted', (d: any) => { if (d.seq === this.liftSeq) { this.moving = true; this.host.lifted(!!d.pinch); } }), await p.addListener('object', (d: any) => void this.objectEnd(d)), await p.addListener('sorted', (d: any) => void this.sortEnded(d)));
+        await p.addListener('lifted', (d: any) => { if (d.seq === this.liftSeq) { this.moving = true; this.host.lifted(!!d.pinch); } }), await p.addListener('object', (d: any) => void this.objectEnd(d)), await p.addListener('redraw', (d: any) => void this.redraw(d)), await p.addListener('sorted', (d: any) => void this.sortEnded(d)));
       this.dirty();
     }).catch(() => { this.api = null; });
     return () => { this.live = false; for (const t of ['touchend', 'touchcancel'] as const) window.removeEventListener(t, this.handsUp, { capture: true }); clearTimeout(this.timer); this.again.forEach(clearTimeout); this.subs.forEach(s => s.remove()); this.subs = []; this.sent.clear(); void this.api?.watch({ on: false })?.catch?.(() => {}); this.api = null; };
@@ -302,6 +304,19 @@ export class CrossStage {
   }
   /** 收掉「拿在手上」那一層。原生自己會看：手指還抓著就不收 */
   private clear() { void this.api?.drop({ seq: this.taken })?.catch?.(() => {}); }
+  /** 縮放途中重畫：一次一張，原生等這張回來才會要下一張；畫不出來也要回，不然它會白等 */
+  redraws = 0;
+  private async redraw(d: { seq: number; k: number; grown: number; rot: number }) {
+    const id = this.liftId, v = this.host.lift(), reply = (object?: object) => this.api?.redrawn({ id, grown: d.grown, rot: d.rot, ...(object ? { object } : null) })?.catch?.(() => {});
+    if (d.seq !== this.liftSeq || !this.holding || typeof v === 'string' || v.id !== id || !this.host.resize(id, d.k, d.rot)) return void reply();
+    try {
+      const D = Math.max(1, window.devicePixelRatio || 1), s = v.k * D, o = v.config, w = o.w * d.k, h = o.h * d.k, q = this.region(v, D), all = liftWindow({ x: o.cx - w / 2, y: o.cy - h / 2, w, h, rot: d.rot }, s, v.wide);
+      const x = Math.max(all.x, q.px[0]), y = Math.max(all.y, q.px[1]), pw = Math.min(all.x + all.w, q.px[0] + q.px[2]) - x, ph = Math.min(all.y + all.h, q.px[1] + q.px[3]) - y; if (pw < 1 || ph < 1) return void reply();
+      const c = this.host.part(id, 'object', x / s, y / s, pw / s, ph / s, s); if (!c) return void reply();
+      const { canvasRawOffMain } = await import('./nativeCollageLayer'), { blobToNativeFile } = await import('./nativeImage'), cw = c.width, ch = c.height, blob = await canvasRawOffMain(c).finally(() => { c.width = c.height = 1; });
+      this.redraws++; void reply({ path: await blobToNativeFile(blob, 'raw'), pw: cw, ph: ch, at: [x / (v.strip[2] * D), y / (v.strip[3] * D), pw / (v.strip[2] * D), ph / (v.strip[3] * D)] });
+    } catch { void reply(); }
+  }
   private taken = 0;   // 原生最後一次答應接手的編號
   private turned = false; private liftId = '';
   private early = false;
