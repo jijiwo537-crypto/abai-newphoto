@@ -161,7 +161,9 @@ private func meanLuma(_ px: [UInt8]) -> Double {
     return s / Double(max(1, n))
 }
 private func verifySRGBEffects() throws {
-    let w = 191, h = 127
+    /* 高度用偶數（照片都是）：奇數時正中間那一列剛好落在 VHS 抖動 90 段的交界上，
+       整張和分段各自四捨五入到不同邊，會差一列，不是存檔的錯 */
+    let w = 191, h = 128
     let image = scene(w, h)
     var srcPx = [UInt8](repeating: 0, count: w*h*4)
     CIContext(options: [.workingColorSpace: p3]).render(image, toBitmap: &srcPx, rowBytes: w*4, bounds: image.extent, format: .RGBA8, colorSpace: p3)
@@ -172,6 +174,7 @@ private func verifySRGBEffects() throws {
         ["fxBlocks": 75, "fxBlocksAmount": 26],
         ["fxExposureSpill": 45],
         ["fxLowfi": 75, "fxLowfiAberration": 62, "fxLowfiFilter": 80],
+        ["fxBlocks": 75, "fxVhs": 65],   // 12/12 起兩種可以一起分塊：成品要跟整張一樣
     ]
     let engine = ABAIFx.shared
     guard let atlas = ABAIPipeline.loadLowfiAtlas(URL(fileURLWithPath: "public/native/lowfi-lut.png")) else { throw Failure.badImage }
@@ -204,14 +207,15 @@ private func verifySRGBEffects() throws {
     }
     let rejected = dir.appendingPathComponent("rejected.jpg")
     do {
-        try pipeline.exportTiledColour(image, to: rejected, fx: ["fxBlocks": 75, "fxVhs": 65],
+        try pipeline.exportTiledColour(image, to: rejected, fx: ["fxBlocks": 75, "fxVhs": 65, "fxExposureSpill": 45],   // 三種以上才交還
                                        format: .jpeg, useSRGBEffects: true)
         throw Failure.unexpectedSupport
     } catch ABAIPipeline.TiledExportError.requiresFullScene {
         guard !FileManager.default.fileExists(atPath: rejected.path) else { throw Failure.mismatch }
     }
-    /* 修圖存檔的單一光學效果（朦朧／漏光／噪點）：分塊跟整張一樣，兩種同時開就交還網頁 */
-    for (name, settings) in [("朦朧", ["blur": 40.0]), ("漏光", ["leakOpacity": 60.0, "leakAngle": 45, "leakHue": 15]), ("噪點", ["colorNoise": 50.0])] {
+    /* 修圖存檔的單一光學效果（朦朧／漏光／噪點）：分塊跟整張一樣，疊在一起也一樣；柔光混別的才交還網頁 */
+    for (name, settings) in [("朦朧", ["blur": 40.0]), ("漏光", ["leakOpacity": 60.0, "leakAngle": 45, "leakHue": 15]), ("噪點", ["colorNoise": 50.0]),
+                             ("噪點＋朦朧＋漏光", ["colorNoise": 30.0, "blur": 40.0, "leakOpacity": 30.0])] {   // 12/14 起可以一層疊一層
         let full = dir.appendingPathComponent("o-full.jpg"), strips = dir.appendingPathComponent("o-strips.jpg")
         try pipeline.exportTiledColour(image, to: full, fx: settings, format: .jpeg, quality: 1, stripPixels: w * h, useSRGBEffects: true)
         try pipeline.exportTiledColour(image, to: strips, fx: settings, format: .jpeg, quality: 1, stripPixels: w * 13, useSRGBEffects: true)
@@ -227,10 +231,10 @@ private func verifySRGBEffects() throws {
         guard abs(m - srcMean) < 60 else { print("❌ \(name) 成品亮度跟來源差太多"); throw Failure.mismatch }
     }
     do {
-        try pipeline.exportTiledColour(image, to: rejected, fx: ["blur": 40, "leakOpacity": 30], format: .jpeg, useSRGBEffects: true)
+        try pipeline.exportTiledColour(image, to: rejected, fx: ["blur": 40, "soft": 30], format: .jpeg, useSRGBEffects: true)
         throw Failure.unexpectedSupport
     } catch ABAIPipeline.TiledExportError.requiresFullScene {
-        print("✅ 兩種光學同時開：交還網頁")
+        print("✅ 柔光混別的光學：交還網頁")
     }
 }
 

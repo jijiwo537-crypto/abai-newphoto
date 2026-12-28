@@ -15,7 +15,6 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import ImageIO
 import UniformTypeIdentifiers
-import UIKit
 
 /// App 和相簿編輯擴充共用的編輯清單格式（存在 Photos 的 adjustmentData 裡）
 enum ABAIAdjustment {

@@ -12,7 +12,6 @@
 import Foundation
 import CoreImage
 import CoreGraphics
-import UIKit
 
 enum ABAIDateStamp {
 
@@ -95,7 +94,7 @@ enum ABAIDateStamp {
                                                  space: ABAIImageCore.sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         // 用「往下為正」的座標畫（跟字形的定義一樣）
         ctx.translateBy(x: 0, y: CGFloat(H)); ctx.scaleBy(x: 1, y: -1)
-        ctx.setFillColor(UIColor(red: 1.0, green: 0.5, blue: 0.16, alpha: 1).cgColor)
+        ctx.setFillColor(CGColor(colorSpace: CGColorSpace(name: CGColorSpace.extendedSRGB)!, components: [1.0, 0.5, 0.16, 1])!)
         let skew = tan(7 * CGFloat.pi / 180)
         var penX = CGFloat(pad)
         let baseY = CGFloat(pad)
