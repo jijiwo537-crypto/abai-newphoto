@@ -41,6 +41,7 @@ import { previewRect, useCrosspageGlass } from '../utils/crosspageGlass';
 import { restackCopiedLayouts } from '../utils/crosspageDuplicate';
 import { MediaPhotoIcon, MediaVideoIcon, MediaFileIcon } from './CrossMediaIcons';
 import { useCrosspageNativeControls } from '../utils/crosspageNativeControls';
+import { CrossStage } from '../utils/crossStage';
 import { useCrosspageNativeSheet } from '../utils/crosspageNativeSheet';
 import { CROSS_DOCK_ENTER, CROSS_DOCK_EXIT, CROSS_SHEET_EASE, CROSS_SHEET_MS, crossEase } from '../utils/crosspageSheetMotion';
 import { isWebPickerOpen, mediaPickerExit, watchMediaPicker, beginMediaPicker } from '../utils/pickerVisibility';
@@ -10347,6 +10348,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
          連續捏兩次時，第二次一定要從第一次的結果接著算。 */
       if (zoomSpringRef.current) { cancelAnimationFrame(zoomSpringRef.current); zoomSpringRef.current = 0; }   // 回彈中又捏：從現在的倍率接著
       canvasZoomRef.current = { startDist: d, baseZoom: k0, anchorC, anchorPx, lastZoom: k0 };
+      lastCanvasZoomRef.current = { anchorC, anchorPx };
+      crossStage.begin(d, { seam: shadeHex(WORKSPACE_BG, PAGE_SEAM_INK), back: WORKSPACE_BG });
       setPreviewGesture(true);
       // 手勢接手目前的姿態。還在跑的模式過渡絕不能在兩次觸控取樣之間再寫一次姿態
       kAnimRef.current = null;
@@ -10388,6 +10391,32 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     pagesColRef.current?.dispatchEvent(new Event('abai-preview-transform'));
   };
   const zoomSpringRef = useRef(0);
+  const lastCanvasZoomRef = useRef<{ anchorC: number; anchorPx: number } | null>(null);
+  /* 整排頁面交給原生縮放（utils/crossStage）：這裡只回答「現在長什麼樣子」 */
+  const stageHostRef = useRef<any>(null);
+  stageHostRef.current = {
+    view: () => {
+      const cont = containerRef.current, col = pagesColRef.current, root = gridRootRef.current, w = containerSize.width;
+      if (!cont || !col || !root || w <= 0 || pagesMode || pagesVisual || activeTab === 'motion' || kAnimRef.current || crossClosing || pageDragIdx !== null || dragSettle
+        || floatingImages.some(f => f.isVideo) || pages.some(p => p.layouts.some(l => l.images.some(c => (c as any).isVideo)))) return null;
+      const r = previewRect(cont), q = col.getBoundingClientRect(), k = kRef.current || 1, controls: Record<string, [number, number, number]> = {};
+      root.querySelectorAll<HTMLElement>('[data-cross-native-page]').forEach(el => {
+        const id = el.dataset.crossNativePage!, b = el.getBoundingClientRect(), i = id === 'plus' ? -1 : pages.findIndex(p => p.id === id.replace('drag:', '')); if (id !== 'plus' && i < 0) return;
+        controls[id] = i < 0 ? [-1, b.left + b.width / 2 - (q.left + pages.length * previewW * k), b.top + b.height / 2 - (q.top + previewH * k / 2)]
+          : [i, b.left + b.width / 2 - (q.left + (i + .5) * previewW * k), b.top + b.height / 2 - (q.top + previewH * k)];
+      });
+      return { ids: pages.map(p => p.id), pw: previewW, ph: previewH, l: r.left, t: r.top, w, h: r.height, k, anchorPx: w / 2,
+        anchorC: (cont.scrollLeft + w / 2 - stripOffset(w, k) - stripSubpixelXRef.current * k) / k, cy: cont.getBoundingClientRect().top + (parseFloat(getComputedStyle(cont).paddingTop) || 0) + (panelShowing ? panelPageTop(previewH * k) : idlePageTop(containerSize.height, previewH * k)) + previewH * k / 2,
+        plus: pages.length - 1 < 24, min: ZOOM_MIN, max: ZOOM_MAX, controls };
+    },
+    capture: (i: number, d: number) => { const c = document.createElement('canvas'); c.width = Math.round(previewW * d); c.height = Math.round(previewH * d); return vectorScene.capture(c, { x: i * previewW, y: 0, width: previewW, height: previewH }) ? c : null; },
+    busy: () => isPhotoInteractionBusy() || !!canvasZoomRef.current || !!zoomSpringRef.current || !!panRef.current || !!inertiaRef.current || !!wsGestureRef.current || !!kAnimRef.current || selectionDraggingRef.current,
+    still: () => !canvasZoomRef.current && !zoomSpringRef.current,
+    settle: (z: number) => { const cz = lastCanvasZoomRef.current; if (!cz || Math.abs(userZoomRef.current - z) < 1e-6) return; flushSync(() => { zoomFrame(z, cz); applyStripGeometry(z, false); setUserZoom(z); }); },
+  };
+  const crossStage = useMemo(() => new CrossStage({ view: () => stageHostRef.current.view(), capture: (i, d) => stageHostRef.current.capture(i, d), busy: () => stageHostRef.current.busy(), still: () => stageHostRef.current.still(), settle: z => stageHostRef.current.settle(z) }), []);
+  useEffect(() => crossStage.start(), [crossStage]);
+  useEffect(() => { crossStage.dirty(); }, [crossStage, pages, floatingImages, brushStrokes, previewW, previewH, userZoom, activeTab, crossPanel, crossClosing, selectedFloatingId, selectedLayoutId, selectedIndex, activePageIndex, containerSize.width, containerSize.height, lutRevision, pagesVisual]);
   const handleWorkspaceTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
     // 長按拖曳圖片時，任何捲頁 / 物件位移都不該發生
     if (isLongPressedRef.current || touchDragState.current || floatSwapRef.current?.dragging) {
@@ -12644,6 +12673,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       },
       photo: (i: number) => { const { file, ...rest } = (floatingImages[i] ?? {}) as any; return rest; },
       deselect: () => crossDeselect(),
+      /* 僅供專業測試：原生縮放那一層的狀態 */
+      stage: () => crossStage,
       /* 僅供專業測試：第 i 頁照原樣畫成圖（交給原生移動用的那張），d＝一個 CSS 點幾個像素 */
       stagePicture: (i: number, d: number) => { const c = document.createElement('canvas'); c.width = Math.round(previewW * d); c.height = Math.round(previewH * d); return vectorScene.capture(c, { x: i * previewW, y: 0, width: previewW, height: previewH }) ? c : null; },
       exportStill: () => handleExport({ silent: true, stillOnly: true }),

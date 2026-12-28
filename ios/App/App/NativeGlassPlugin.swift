@@ -1079,7 +1079,19 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    private var groups: [String: ABAIPassthroughView] = [:]
+    private var groups: [String: ABAIPassthroughView] = [:] { didSet { Self.live = self } }
+    private static weak var live: NativeGlassPlugin?
+    /// 整排頁面由原生縮放時，頁面下方的按鈕跟右邊的加號由同一格的位置決定（網頁送來的位置先不套）
+    private static var pinned: [String: CGPoint]?
+    static func pinCrossControls(_ at: [String: CGPoint]?) {
+        pinned = at
+        guard let at = at, let me = live, let group = me.groups.keys.first(where: { $0.hasPrefix("crosspage-page-chrome-v4") }), let box = me.groups[group] else { return }
+        UIView.performWithoutAnimation {
+            for (id, p) in at { guard let button = me.buttons[group]?[id] else { continue }
+                var v: UIView = button; while let up = v.superview, up !== box { v = up }
+                if v.superview === box { v.center = p } }
+        }
+    }
     private var crosspageMenuView: ABAICrosspageMenu?
     private var buttons: [String: [String: UIButton]] = [:]
     private let tapFeedback = UIImpactFeedbackGenerator(style: .light)
@@ -1686,7 +1698,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
                         func n(_ key: String) -> CGFloat { CGFloat((frame[key] as? NSNumber)?.doubleValue ?? 0) }
                         // 縮小藏起來時 transform 不是原樣，不能寫 frame；用 bounds＋center 永遠是對的
                         view.bounds = CGRect(x: 0, y: 0, width: max(1, n("w")), height: max(1, n("h")))
-                        view.center = CGPoint(x: n("x") + max(1, n("w")) / 2, y: n("y") + max(1, n("h")) / 2)
+                        view.center = (pageGroup ? Self.pinned?[id] : nil) ?? CGPoint(x: n("x") + max(1, n("w")) / 2, y: n("y") + max(1, n("h")) / 2)
                         if button !== view { button.frame = view.bounds }
                         view.isHidden = (frame["hidden"] as? Bool) ?? false
                         if pageGroup, let alpha=frame["opacity"] as? NSNumber {
