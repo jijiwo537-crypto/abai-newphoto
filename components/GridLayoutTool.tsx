@@ -10409,12 +10409,12 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         anchorC: (cont.scrollLeft + w / 2 - stripOffset(w, k) - stripSubpixelXRef.current * k) / k, cy: cont.getBoundingClientRect().top + (parseFloat(getComputedStyle(cont).paddingTop) || 0) + (panelShowing ? panelPageTop(previewH * k) : idlePageTop(containerSize.height, previewH * k)) + previewH * k / 2,
         plus: pages.length - 1 < 24, min: ZOOM_MIN, max: ZOOM_MAX, controls };
     },
-    capture: (i: number, d: number) => { const c = document.createElement('canvas'); c.width = Math.round(previewW * d); c.height = Math.round(previewH * d); return vectorScene.capture(c, { x: i * previewW, y: 0, width: previewW, height: previewH }) ? c : null; },
+    capture: (x: number, y: number, w: number, h: number, d: number) => { const c = document.createElement('canvas'); c.width = Math.round(w * d); c.height = Math.round(h * d); return vectorScene.capture(c, { x, y, width: w, height: h }) ? c : null; },
     busy: () => isPhotoInteractionBusy() || !!canvasZoomRef.current || !!zoomSpringRef.current || !!panRef.current || !!inertiaRef.current || !!wsGestureRef.current || !!kAnimRef.current || selectionDraggingRef.current,
     still: () => !canvasZoomRef.current && !zoomSpringRef.current,
     settle: (z: number) => { const cz = lastCanvasZoomRef.current; if (!cz || Math.abs(userZoomRef.current - z) < 1e-6) return; flushSync(() => { zoomFrame(z, cz); applyStripGeometry(z, false); setUserZoom(z); }); },
   };
-  const crossStage = useMemo(() => new CrossStage({ view: () => stageHostRef.current.view(), capture: (i, d) => stageHostRef.current.capture(i, d), busy: () => stageHostRef.current.busy(), still: () => stageHostRef.current.still(), settle: z => stageHostRef.current.settle(z) }), []);
+  const crossStage = useMemo(() => new CrossStage({ view: () => stageHostRef.current.view(), capture: (...a) => stageHostRef.current.capture(...a), busy: () => stageHostRef.current.busy(), still: () => stageHostRef.current.still(), settle: z => stageHostRef.current.settle(z) }), []);
   useEffect(() => crossStage.start(), [crossStage]);
   useEffect(() => { crossStage.dirty(); }, [crossStage, pages, floatingImages, brushStrokes, previewW, previewH, userZoom, activeTab, crossPanel, crossClosing, selectedFloatingId, selectedLayoutId, selectedIndex, activePageIndex, containerSize.width, containerSize.height, lutRevision, pagesVisual]);
   const handleWorkspaceTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {

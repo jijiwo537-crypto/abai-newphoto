@@ -16,20 +16,30 @@ export type StageView = {
 export type StageHost = {
   /** 現在的樣子；null＝這時候不能交給原生（影片在播、動畫頁、排頁面…） */
   view(): StageView | null;
-  capture(page: number, density: number): HTMLCanvasElement | null;
+  capture(x: number, y: number, w: number, h: number, density: number): HTMLCanvasElement | null;
   busy(): boolean;
   /** 網頁自己的縮放（含回彈）已經停好 */
   still(): boolean;
   /** 原生停在 z：網頁對到同一個倍率 */
   settle(z: number): void;
 };
-/** 每一頁要多清楚：放到最大時還看得到的頁要三倍，越旁邊的頁在畫面上越不可能放很大。以預覽正中央為準，跟縮放的錨點一樣 */
+/** 整頁的圖最多兩倍；再放大時正中央另外有一塊三倍的特寫（整頁都做三倍要兩倍多的記憶體，而且放那麼大時大部分在畫面外） */
+export const STAGE_PAGE_ZOOM = 2;
+/** 特寫的範圍（整排頁面的座標）：放到 STAGE_PAGE_ZOOM 倍以上時畫面看得到的那一塊，四周多留一點給拉過頭的彈性 */
+export function stageClose(v: Pick<StageView, 'ids' | 'pw' | 'ph' | 'w' | 'h' | 't' | 'cy' | 'anchorC'>) {
+  const pad = 6, hw = v.w / 2 / STAGE_PAGE_ZOOM + pad, up = (v.cy - v.t) / STAGE_PAGE_ZOOM + pad, down = (v.t + v.h - v.cy) / STAGE_PAGE_ZOOM + pad;
+  const y = Math.max(0, v.ph / 2 - up), bottom = Math.min(v.ph, v.ph / 2 + down);
+  /* 物件超出整排左右兩端的部分網頁會裁掉，特寫也不能畫到外面 */
+  const x = Math.max(0, v.anchorC - hw), right = Math.min(v.ids.length * v.pw, v.anchorC + hw);
+  return { x, y, w: Math.max(1, right - x), h: Math.max(1, bottom - y) };
+}
+/** 每一頁要多清楚：越旁邊的頁在畫面上越不可能放很大。以預覽正中央為準，跟縮放的錨點一樣 */
 export function stagePages(v: Pick<StageView, 'ids' | 'pw' | 'w' | 'anchorC' | 'min' | 'max'>) {
   const out: { page: number; zoom: number }[] = [];
   v.ids.forEach((_, i) => {
     const far = Math.max(0, i * v.pw - v.anchorC, v.anchorC - (i + 1) * v.pw), seen = far > 0 ? v.w / 2 / far : Infinity;
     if (seen < v.min * .92) return;   // 縮到最小也看不到
-    out.push({ page: i, zoom: Math.ceil(Math.max(1, Math.min(v.max, seen)) * 2) / 2 });
+    out.push({ page: i, zoom: Math.ceil(Math.max(1, Math.min(STAGE_PAGE_ZOOM, seen)) * 2) / 2 });
   });
   /* 靠兩端時內容會停在邊上、錨點不在正中央：看得到的範圍比上面算的寬，左右各多算一頁 */
   const first = out[0]?.page ?? 0, last = out[out.length - 1]?.page ?? 0;
@@ -46,7 +56,7 @@ const raf = () => new Promise(r => requestAnimationFrame(r));
 
 export class CrossStage {
   private api: any = null; private sent = new Map<string, Sent>(); private timer = 0; private again: number[] = [];
-  private version = 0; private readyAt = -1; private working = false; private seq = 0; private subs: { remove(): void }[] = []; private live = true;
+  private close = ''; private version = 0; private readyAt = -1; private working = false; private seq = 0; private subs: { remove(): void }[] = []; private live = true;
   /** 現在這次手勢由原生顯示 */
   showing = 0; why = '';
   constructor(private host: StageHost) {}
@@ -54,7 +64,7 @@ export class CrossStage {
     this.live = true; if (!isNative()) return () => {};
     void nativePlugin<any>('ABAICrossStage').then(async p => {
       if (!p || !this.live) return; await p.watch({ on: true }); this.api = p;
-      this.subs.push(await p.addListener('end', (d: { seq: number; z: number }) => void this.ended(d)), await p.addListener('dropped', () => { this.sent.clear(); this.dirty(1500); }));
+      this.subs.push(await p.addListener('end', (d: { seq: number; z: number }) => void this.ended(d)), await p.addListener('dropped', () => { this.sent.clear(); this.close = ''; this.dirty(1500); }));
       this.dirty();
     }).catch(() => { this.api = null; });
     return () => { this.live = false; clearTimeout(this.timer); this.again.forEach(clearTimeout); this.subs.forEach(s => s.remove()); this.subs = []; this.sent.clear(); void this.api?.watch({ on: false })?.catch?.(() => {}); this.api = null; };
@@ -67,7 +77,7 @@ export class CrossStage {
     this.again.forEach(clearTimeout); this.again = [1100, 3200].map(t => window.setTimeout(() => { if (!this.working) void this.sync(); }, ms + t));
   }
   private print(page: number, v: StageView) {
-    const c = this.host.capture(page, 160 / v.pw); if (!c) return '';
+    const c = this.host.capture(page * v.pw, 0, v.pw, v.ph, 160 / v.pw); if (!c) return '';
     const h = pixelHash(c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data); c.width = c.height = 1; return h;
   }
   private async sync(): Promise<void> {
@@ -76,19 +86,28 @@ export class CrossStage {
     const v = this.host.view(); if (!v) { this.readyAt = -1; this.why = '這時候不交給原生'; return; }
     this.working = true; const at = this.version, D = Math.max(1, window.devicePixelRatio || 1);
     try {
-      const { canvasPngOffMain } = await import('./nativeCollageLayer'), { blobToNativeFile } = await import('./nativeImage'), want = stagePages(v);
+      const { canvasRawOffMain } = await import('./nativeCollageLayer'), { blobToNativeFile } = await import('./nativeImage'), want = stagePages(v);
+      const send = async (id: string, x: number, y: number, w: number, h: number, density: number, more: object = {}) => {
+        const t0 = performance.now(), c = this.host.capture(x, y, w, h, density); if (!c) return false;
+        const paint = performance.now() - t0, pw = c.width, ph = c.height, blob = await canvasRawOffMain(c).finally(() => { c.width = c.height = 1; }); if (!this.live) return false;
+        const path = await blobToNativeFile(blob, 'raw'), r = await this.api.page({ id, path, w, h, x, y, pw, ph, ...more }); if (!r?.ok) return false;
+        const g = globalThis as any; (g.__abaiStage ||= {})[id === 'close' ? 'close' : 'page'] = { size: `${pw}×${ph}`, paint, all: performance.now() - t0, native: r.ms, mb: r.mb }; return true;
+      };
+      let fresh = false;
       for (const { page, zoom } of want) {
         if (!this.live || at !== this.version || this.host.busy()) return this.later();
         const id = v.ids[page], density = zoom * D, had = this.sent.get(id), print = this.print(page, v);
         if (!print) return this.later();
         if (had?.print === print && had.density >= density - .01) continue;
         this.readyAt = -1; await raf(); if (at !== this.version || this.host.busy()) return this.later();
-        const t0 = performance.now(), c = this.host.capture(page, density); if (!c) return this.later();
-        const ms = performance.now() - t0, blob = await canvasPngOffMain(c).catch(() => new Promise<Blob | null>(r => c.toBlob(r, 'image/png'))); c.width = c.height = 1;
-        if (!blob || !this.live) return this.later();
-        const path = await blobToNativeFile(blob, 'png'), r = await this.api.page({ id, path, w: v.pw });
-        if (!r?.ok) return this.later();
-        this.sent.set(id, { print, density }); (globalThis as any).__abaiStage = { page, zoom, paint: ms, all: performance.now() - t0, native: r.ms, mb: r.mb };
+        if (!await send(id, page * v.pw, 0, v.pw, v.ph, density)) return this.later();
+        this.sent.set(id, { print, density }); fresh = true;
+      }
+      const q = stageClose(v), where = JSON.stringify([q, v.ids]);
+      if (fresh || this.close !== where) {
+        this.readyAt = -1; this.close = ''; await raf(); if (at !== this.version || this.host.busy()) return this.later();
+        if (!await send('close', q.x, q.y, q.w, q.h, v.max * D, { from: STAGE_PAGE_ZOOM })) return this.later();
+        this.close = where;
       }
       const ids = want.map(p => v.ids[p.page]); for (const id of [...this.sent.keys()]) if (!ids.includes(id)) this.sent.delete(id);
       await this.api.keep({ ids });

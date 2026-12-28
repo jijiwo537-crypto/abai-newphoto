@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 const out = await build({ entryPoints: ['utils/crossStage.ts'], bundle: true, write: false, format: 'esm', platform: 'neutral', external: ['./nativeCollageLayer', './nativeImage', './nativeBridge', './isNative'].map(s => s), plugins: [{ name: 'stub', setup(b) { b.onResolve({ filter: /native|isNative/ }, a => a.kind === 'entry-point' ? null : { path: a.path, namespace: 'stub' }); b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const isNative=()=>false;export const nativePlugin=async()=>null;export const canvasPngOffMain=0,blobToNativeFile=0;' })); } }] });
-const { stagePages, pixelHash } = await import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'));
+const { stagePages, stageClose, pixelHash } = await import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'));
 const base = { ids: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'], pw: 300, w: 390, min: .4, max: 3 };
 
 test('正中央那一頁用最高密度，旁邊的只要夠用；放到任何倍率，看得到的頁都有夠清楚的圖', () => {
@@ -10,10 +10,17 @@ test('正中央那一頁用最高密度，旁邊的只要夠用；放到任何�
     const got = new Map(stagePages({ ...base, anchorC }).map(p => [p.page, p.zoom]));
     for (let z = .4; z <= 3; z += .05) for (let i = 0; i < 8; i++) {
       const left = (i * 300 - anchorC) * z + 195, right = left + 300 * z;
-      if (right > .5 && left < 389.5) assert.ok((got.get(i) ?? 0) >= Math.max(1, z) - 1e-6, `anchor ${anchorC} zoom ${z.toFixed(2)} page ${i}`);
+      if (right > .5 && left < 389.5) assert.ok((got.get(i) ?? 0) >= Math.max(1, Math.min(2, z)) - 1e-6, `anchor ${anchorC} zoom ${z.toFixed(2)} page ${i}`);
     }
-    assert.ok([...got.values()].filter(z => z === 3).length <= 2);
+    assert.ok([...got.values()].filter(z => z === 2).length <= 3);
   }
 });
-test('只有幾頁時不會要不存在的頁', () => { assert.deepEqual(stagePages({ ...base, ids: ['a'], anchorC: 150 }), [{ page: 0, zoom: 3 }]); });
+test('只有幾頁時不會要不存在的頁', () => { assert.deepEqual(stagePages({ ...base, ids: ['a'], anchorC: 150 }), [{ page: 0, zoom: 2 }]); });
 test('畫面差一個像素就看得出來', () => { const a = new Uint8ClampedArray(400), b = a.slice(); b[201] = 1; assert.notEqual(pixelHash(a), pixelHash(b)); assert.equal(pixelHash(a), pixelHash(a.slice())); });
+test('放到兩倍以上時，看得到的範圍都在特寫裡', () => {
+  const v = { ids: ['a', 'b'], pw: 300, ph: 400, w: 390, h: 640, t: 60, cy: 350, anchorC: 170 }, q = stageClose(v);
+  for (let z = 2; z <= 3.3; z += .05) {
+    assert.ok(q.x <= Math.max(0, v.anchorC - v.w / 2 / z) && q.x + q.w >= v.anchorC + v.w / 2 / z);
+    assert.ok(q.y <= Math.max(0, v.ph / 2 - (v.cy - v.t) / z) + 1e-6 && q.y + q.h >= Math.min(v.ph, v.ph / 2 + (v.t + v.h - v.cy) / z) - 1e-6);
+  }
+});

@@ -12,23 +12,42 @@ import Foundation
 import Capacitor
 import UIKit
 import WebKit
+import Accelerate
+import IOSurface
 
-/// 一頁的圖：同一張縮成幾種大小，縮小顯示時挑最接近的那張（不會閃爍、不會糊）
+/// 一頁的圖：同一張縮成幾種大小，縮小顯示時挑最接近的那張（不會閃爍、不會糊）。
+/// 放在 IOSurface 裡：畫面直接用這塊記憶體，換大小的那一格不用再複製上傳
 final class ABAIStagePicture {
-    let levels: [(density: CGFloat, image: CGImage)]
+    let levels: [(density: CGFloat, surface: IOSurface)]
     let bytes: Int
-    init?(_ top: CGImage, width: CGFloat, screen: CGFloat) {
-        guard width > 0 else { return nil }
-        var list: [(CGFloat, CGImage)] = [(CGFloat(top.width) / width, top)], sum = top.bytesPerRow * top.height
-        while let last = list.last, last.0 / 1.4 > screen * 0.36 {
-            let w = max(1, Int((CGFloat(last.1.width) / 1.4).rounded())), h = max(1, Int((CGFloat(last.1.height) / 1.4).rounded()))
-            guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: top.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!,
-                                    bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { break }
-            c.interpolationQuality = .high; c.draw(last.1, in: CGRect(x: 0, y: 0, width: w, height: h))
-            guard let im = c.makeImage() else { break }
-            list.append((CGFloat(w) / width, im)); sum += im.bytesPerRow * h
+    static func surface(_ w: Int, _ h: Int) -> IOSurface? {
+        let s = IOSurface(properties: [.width: w, .height: h, .bytesPerElement: 4, .pixelFormat: kCVPixelFormatType_32BGRA])
+        if let s = s, let space = CGColorSpace(name: CGColorSpace.sRGB)?.copyPropertyList() { IOSurfaceSetValue(s as IOSurfaceRef, "IOSurfaceColorSpace" as CFString, space) }
+        return s
+    }
+    static func buffer(_ s: IOSurface) -> vImage_Buffer { vImage_Buffer(data: s.baseAddress, height: vImagePixelCount(s.height), width: vImagePixelCount(s.width), rowBytes: s.bytesPerRow) }
+    /// data：RGBA 一列接一列（網頁畫布的原始像素）
+    init?(rgba data: Data, w: Int, h: Int, width: CGFloat, screen: CGFloat, chain: Bool) {
+        guard width > 0, w > 0, h > 0, data.count >= w * h * 4, let top = Self.surface(w, h) else { return nil }
+        top.lock(options: [], seed: nil)
+        var ok = false
+        data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var src = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: base), height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w * 4), dst = Self.buffer(top), map: [UInt8] = [2, 1, 0, 3]
+            ok = vImagePermuteChannels_ARGB8888(&src, &dst, &map, vImage_Flags(kvImageNoFlags)) == kvImageNoError
         }
-        levels = list.map { (density: $0.0, image: $0.1) }; bytes = sum
+        guard ok else { top.unlock(options: [], seed: nil); return nil }
+        var list: [(CGFloat, IOSurface)] = [(CGFloat(w) / width, top)], sum = top.allocationSize
+        while chain, let last = list.last, last.0 / 1.4 > screen * 0.36 {
+            let nw = max(1, Int((CGFloat(last.1.width) / 1.4).rounded())), nh = max(1, Int((CGFloat(last.1.height) / 1.4).rounded()))
+            guard let next = Self.surface(nw, nh) else { break }
+            next.lock(options: [], seed: nil)
+            var src = Self.buffer(last.1), dst = Self.buffer(next)
+            guard vImageScale_ARGB8888(&src, &dst, nil, vImage_Flags(kvImageHighQualityResampling)) == kvImageNoError else { next.unlock(options: [], seed: nil); break }
+            list.append((CGFloat(nw) / width, next)); sum += next.allocationSize
+        }
+        for l in list { l.1.unlock(options: [], seed: nil) }
+        levels = list.map { (density: $0.0, surface: $0.1) }; bytes = sum
     }
     func pick(_ need: CGFloat) -> Int { var i = 0; while i + 1 < levels.count, levels[i + 1].density >= need * 0.985 { i += 1 }; return i }
 }
@@ -46,6 +65,8 @@ final class ABAICrossStageView: UIView {
     private let strip = CALayer()
     private var pageLayers: [CALayer] = [], seams: [CALayer] = [], shown: [Int] = []
     private var pictures: [ABAIStagePicture?] = []
+    /// 放很大時才用的特寫：預覽正中央那一塊，比整頁的圖更密
+    private let closeUp = CALayer(); private var closeFrom: CGFloat = .infinity
     private(set) var plan = Plan(), z: CGFloat = 1
     var screenScale: CGFloat { window?.screen.scale ?? UIScreen.main.scale }
 
@@ -53,13 +74,16 @@ final class ABAICrossStageView: UIView {
         super.init(frame: frame)
         isUserInteractionEnabled = false; clipsToBounds = true; isHidden = true
         strip.anchorPoint = .zero; layer.addSublayer(strip)
+        closeUp.anchorPoint = .zero; closeUp.zPosition = 1; closeUp.isHidden = true; closeUp.contentsGravity = .resize; strip.addSublayer(closeUp)
     }
     required init?(coder: NSCoder) { nil }
 
     static func quiet(_ work: () -> Void) { CATransaction.begin(); CATransaction.setDisableActions(true); work(); CATransaction.commit() }
 
-    func load(_ p: Plan, pictures pics: [ABAIStagePicture?], seamColor: UIColor, back: UIColor) {
+    func load(_ p: Plan, pictures pics: [ABAIStagePicture?], close: (picture: ABAIStagePicture, rect: CGRect, from: CGFloat)?, seamColor: UIColor, back: UIColor) {
         Self.quiet {
+            closeUp.contents = close?.picture.levels[0].surface; closeUp.isHidden = true; closeFrom = close?.from ?? .infinity
+            if let c = close { closeUp.bounds = CGRect(origin: .zero, size: c.rect.size); closeUp.position = c.rect.origin }
             plan = p; pictures = pics; z = p.base; layer.backgroundColor = back.cgColor
             while pageLayers.count > p.ids.count { pageLayers.removeLast().removeFromSuperlayer() }
             while pageLayers.count < p.ids.count {
@@ -94,8 +118,9 @@ final class ABAICrossStageView: UIView {
             strip.position = CGPoint(x: q.x, y: q.y); strip.transform = CATransform3DMakeScale(q.sx, q.sy, 1)
             for (i, l) in pageLayers.enumerated() {
                 guard let pic = pictures[i] else { continue }
-                let k = pic.pick(q.sx * d); if shown[i] != k { shown[i] = k; l.contents = pic.levels[k].image }
+                let k = pic.pick(q.sx * d); if shown[i] != k { shown[i] = k; l.contents = pic.levels[k].surface }
             }
+            let near = v < closeFrom; if closeUp.isHidden != near { closeUp.isHidden = near }
             for (i, l) in seams.enumerated() { l.frame = CGRect(x: q.x + CGFloat(i + 1) * plan.pw * q.sx - w / 2, y: q.y, width: w, height: plan.ph * q.sy) }
         }
     }
@@ -126,17 +151,18 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
     private var order: [ObjectIdentifier] = [], points: [ObjectIdentifier: CGPoint] = [:]
     private var fake: [CGPoint]?
     private var pictures: [String: ABAIStagePicture] = [:]
+    private var close: (picture: ABAIStagePicture, rect: CGRect, from: CGFloat)?
     private var stage: ABAICrossStageView?
     private var link: CADisplayLink?, last: CFTimeInterval = 0
     private enum Phase { case off, fingers, settling(CFTimeInterval, CGFloat, CGFloat, CFTimeInterval), waiting }
     private var phase = Phase.off
-    private var beganAt: CFTimeInterval = 0, ticks = 0, slowest: CFTimeInterval = 0, lasted: CFTimeInterval = 0, drawn: [[Double]] = []
+    private var beganAt: CFTimeInterval = 0, ticks = 0, slowest: CFTimeInterval = 0, hitches: [[Double]] = [], lasted: CFTimeInterval = 0, drawn: [[Double]] = []
 
     public override func load() {
-        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.close() }
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.stop() }
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self = self else { return }
-            if case .off = self.phase { self.pictures = [:]; self.stage?.removeFromSuperview(); self.stage = nil; self.notifyListeners("dropped", data: [:]) }
+            if case .off = self.phase { self.pictures = [:]; self.close = nil; self.stage?.removeFromSuperview(); self.stage = nil; self.notifyListeners("dropped", data: [:]) }
         }
     }
     private final class Relay { weak var p: CrossStagePlugin?; init(_ p: CrossStagePlugin) { self.p = p }
@@ -158,24 +184,26 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
                 r.onReset = { [weak self] in self?.points = [:]; self?.order = [] }
                 web.addGestureRecognizer(r); self.touches = r
             } else if !on {
-                self.close(); if let r = self.touches { web.removeGestureRecognizer(r) }
-                self.touches = nil; self.points = [:]; self.order = []; self.pictures = [:]; self.stage?.removeFromSuperview(); self.stage = nil
+                self.stop(); if let r = self.touches { web.removeGestureRecognizer(r) }
+                self.touches = nil; self.points = [:]; self.order = []; self.pictures = [:]; self.close = nil; self.stage?.removeFromSuperview(); self.stage = nil
             }
             call.resolve()
         }
     }
+    /// id 是頁面編號；'close'＝預覽正中央的特寫（x、y、h＝在整排裡的位置，from＝放到幾倍以上才用）
     @objc func page(_ call: CAPPluginCall) {
-        guard let id = call.getString("id"), let path = call.getString("path"), let w = call.getDouble("w") else { call.reject("缺參數"); return }
-        let screen = UIScreen.main.scale
-        DispatchQueue.global(qos: .utility).async {
+        guard let id = call.getString("id"), let path = call.getString("path"), let w = call.getDouble("w"), let pw = call.getInt("pw"), let ph = call.getInt("ph") else { call.reject("缺參數"); return }
+        let screen = UIScreen.main.scale, close = id == "close"
+        let rect = CGRect(x: call.getDouble("x") ?? 0, y: call.getDouble("y") ?? 0, width: w, height: call.getDouble("h") ?? 0), from = CGFloat(call.getDouble("from") ?? 2)
+        DispatchQueue.global(qos: .userInitiated).async {
             let url = URL(fileURLWithPath: path.hasPrefix("file://") ? String(path.dropFirst(7)) : path), t0 = CACurrentMediaTime()
-            var pic: ABAIStagePicture?
-            if let src = CGImageSourceCreateWithURL(url as CFURL, nil), let im = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) {
-                pic = ABAIStagePicture(im, width: CGFloat(w), screen: screen)
-            }
+            let pic = (try? Data(contentsOf: url, options: .alwaysMapped)).flatMap { ABAIStagePicture(rgba: $0, w: pw, h: ph, width: CGFloat(w), screen: screen, chain: !close) }
             try? FileManager.default.removeItem(at: url)
             let ms = (CACurrentMediaTime() - t0) * 1000
-            DispatchQueue.main.async { if self.touches != nil, let pic = pic { self.pictures[id] = pic }; call.resolve(["ok": pic != nil, "ms": ms, "mb": Double(pic?.bytes ?? 0) / 1_048_576]) }
+            DispatchQueue.main.async {
+                if self.touches != nil, let pic = pic { if close { self.close = (pic, rect, from) } else { self.pictures[id] = pic } }
+                call.resolve(["ok": pic != nil, "ms": ms, "mb": Double(pic?.bytes ?? 0) / 1_048_576])
+            }
         }
     }
     @objc func keep(_ call: CAPPluginCall) {
@@ -196,12 +224,12 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             guard let web = self.bridge?.webView, let parent = web.superview, p.pw > 0, p.ph > 0, p.base > 0, p.startDist > 0, box.width > 0, box.height > 0 else { call.resolve(["ok": false, "why": "參數"]); return }
             guard self.fingers.count >= 2 else { call.resolve(["ok": false, "why": "手指已經放開"]); return }
-            guard need.allSatisfy({ self.pictures[$0] != nil }) else { call.resolve(["ok": false, "why": "還沒有圖"]); return }
+            guard need.allSatisfy({ self.pictures[$0] != nil }), self.close != nil else { call.resolve(["ok": false, "why": "還沒有圖"]); return }
             let v = self.stage ?? ABAICrossStageView(frame: .zero); self.stage = v
             if v.superview !== parent { parent.insertSubview(v, aboveSubview: web) }
             v.frame = web.convert(box, to: parent)
-            v.load(p, pictures: p.ids.map { self.pictures[$0] }, seamColor: seam, back: back)
-            self.phase = .fingers; self.beganAt = CACurrentMediaTime(); self.ticks = 0; self.slowest = 0; self.last = 0; self.drawn = []; self.lasted = 0
+            v.load(p, pictures: p.ids.map { self.pictures[$0] }, close: self.close, seamColor: seam, back: back)
+            self.phase = .fingers; self.beganAt = CACurrentMediaTime(); self.ticks = 0; self.slowest = 0; self.hitches = []; self.last = 0; self.drawn = []; self.lasted = 0
             self.step(CACurrentMediaTime(), 1); v.isHidden = false
             if self.link == nil {
                 let l = CADisplayLink(target: Relay(self), selector: #selector(Relay.tick(_:)))
@@ -236,26 +264,26 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
     }
     private func tick(_ l: CADisplayLink) {
         let now = l.targetTimestamp, dt = last > 0 ? min(0.05, now - last) : l.duration
-        if last > 0 { slowest = max(slowest, now - last) }; last = now; ticks += 1
+        if last > 0 { slowest = max(slowest, now - last); if now - last > 0.013, hitches.count < 80 { hitches.append([(now - beganAt) * 1000, (now - last) * 1000]) } }; last = now; ticks += 1
         let s0 = CACurrentMediaTime(); step(now, 1 - pow(0.28, CGFloat(dt * 60)))
         if let v = stage, drawn.count < 2400 { drawn.append([now, Double(v.z), (CACurrentMediaTime() - s0) * 1000]) }
         if case .waiting = phase { link?.invalidate(); link = nil }
     }
-    private func close() {
+    private func stop() {
         link?.invalidate(); link = nil; phase = .off; stage?.isHidden = true; NativeGlassPlugin.pinCrossControls(nil)
     }
     /// 網頁也停在同一個位置、畫好了：收掉
     @objc func finish(_ call: CAPPluginCall) {
         let seq = call.getInt("seq") ?? 0
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.034) {
-            if let v = self.stage, v.plan.seq == seq { if case .waiting = self.phase { self.close() } else if call.getBool("force") == true { self.close() } }
+            if let v = self.stage, v.plan.seq == seq { if case .waiting = self.phase { self.stop() } else if call.getBool("force") == true { self.stop() } }
             call.resolve()
         }
     }
     @objc func stats(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             var o: [String: Any] = ["ticks": self.ticks, "slowest": self.slowest * 1000, "ms": self.lasted * 1000, "maxHz": UIScreen.main.maximumFramesPerSecond, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled,
-                                    "showing": self.stage?.isHidden == false, "pages": self.pictures.count, "mb": Double(self.pictures.values.reduce(0) { $0 + $1.bytes }) / 1_048_576, "work": (self.drawn.map { $0[2] }.max() ?? 0)]
+                                    "showing": self.stage?.isHidden == false, "pages": self.pictures.count, "mb": Double(self.pictures.values.reduce(self.close?.picture.bytes ?? 0) { $0 + $1.bytes }) / 1_048_576, "hitches": self.hitches, "work": (self.drawn.map { $0[2] }.max() ?? 0)]
             if let v = self.stage { let q = v.pose(v.z); o["pose"] = ["x": Double(v.frame.minX + q.x), "y": Double(v.frame.minY + q.y), "z": Double(v.z)] }
             call.resolve(o)
         }

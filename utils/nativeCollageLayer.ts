@@ -107,6 +107,23 @@ export async function canvasPngOffMain(cv: HTMLCanvasElement): Promise<Blob> {
   const id = ++pngSeq;
   return new Promise<Blob>((ok, no) => { pngWaits.set(id, { ok, no }); pngWorker!.postMessage({ id, bmp, colorSpace }, [bmp]); });
 }
+/** 畫布的原始像素（RGBA）：不壓縮，讀回放在背景執行緒，主執行緒只複製一次畫面 */
+export async function canvasRawOffMain(cv: HTMLCanvasElement): Promise<Blob> {
+  const w = cv.width, h = cv.height;
+  try {
+    if (rawBroken || typeof OffscreenCanvas === 'undefined') throw new Error('不支援');
+    const bmp = await createImageBitmap(cv);
+    rawWorker ||= new Worker(new URL('./canvasRaw.worker.ts', import.meta.url), { type: 'module' });
+    const worker = rawWorker;
+    return await new Promise<Blob>((ok, no) => {
+      const id = ++pngSeq, done = () => { worker.removeEventListener('message', hear); worker.removeEventListener('error', fail); };
+      const hear = (e: MessageEvent<{ id: number; blob?: Blob }>) => { if (e.data.id !== id) return; done(); if (e.data.blob) ok(e.data.blob); else no(new Error('讀不到')); };
+      const fail = () => { done(); rawBroken = true; rawWorker = null; no(new Error('背景執行緒壞了')); };
+      worker.addEventListener('message', hear); worker.addEventListener('error', fail); worker.postMessage({ id, bmp }, [bmp]);
+    });
+  } catch { return new Blob([cv.getContext('2d')!.getImageData(0, 0, w, h).data]); }
+}
+let rawWorker: Worker | null = null, rawBroken = false;
 let camProvider: (() => LayerCam | null) | null = null;
 /** CollageTool 登記：送原生時問現在的鏡頭（倍率、平移、舞台中心與大小、上限、能不能原生接手勢） */
 export function setLayerCamProvider(fn: (() => LayerCam | null) | null) { camProvider = fn; }
