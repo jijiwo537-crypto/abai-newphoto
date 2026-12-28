@@ -1135,18 +1135,22 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     /// 測試用：建立過幾顆頁面按鈕（刪頁、加頁時留著的不可以重做，重做玻璃會閃一下）
     private(set) static var qaMade = 0
+    /// 測試用：滑動時主執行緒上做了什麼 [時間, 花多久毫秒, 名稱]
+    static var qaWork: [(CFTimeInterval, Double, String)]?
+    static func qaTime(_ name: String, _ from: CFTimeInterval) { if qaWork != nil { qaWork?.append((from, (CACurrentMediaTime() - from) * 1000, name)) } }
     /// 測試用：照指定的速度用系統的捲動走一段，逐格記下 [時間（毫秒，1970 起算）, 捲到哪, 按鈕偏離頁面最多幾點]
     private var qaPanLink: CADisplayLink?, qaPanStep: ((CADisplayLink) -> Void)?
     @objc private func qaPanTick(_ l: CADisplayLink) { qaPanStep?(l) }
     static func qaPan(to: CGFloat, ms: Double, done: @escaping ([String: Any]) -> Void) {
         guard let me = live, let s = me.scroller, let g = me.groups.keys.first(where: { $0.hasPrefix("crosspage-page-chrome-v4") }), let box = me.groups[g] else { done(["ok": false]); return }
-        let from = s.contentOffset.x, t0 = CACurrentMediaTime(); var rows: [[Double]] = [], last: CFTimeInterval = 0, slow = 0.0
+        let from = s.contentOffset.x, t0 = CACurrentMediaTime(); var rows: [[Double]] = [], last: CFTimeInterval = 0, slow = 0.0, late: [String] = [], mine = 0.0; qaWork = []
         me.qaPanLink?.invalidate(); let l = CADisplayLink(target: me, selector: #selector(qaPanTick(_:))); l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
         me.qaPanStep = { [weak me] l in guard let me = me else { l.invalidate(); return }
+            let began = CACurrentMediaTime(); defer { mine = max(mine, (CACurrentMediaTime() - began) * 1000) }
             let u = min(1, (l.targetTimestamp - t0) * 1000 / ms), e = CGFloat(1 - pow(1 - u, 3)); s.contentOffset = CGPoint(x: ((from + (to - from) * e) * 3).rounded() / 3, y: s.contentOffset.y)
             var off = 0.0; for (id, p) in me.follow { guard let b = me.buttons[g]?[id], let v = me.outer(b, in: box), !v.isHidden else { continue }; off = max(off, abs(Double(v.center.x + s.layer.bounds.origin.x - p.x))) }
-            if last > 0 { slow = max(slow, (l.targetTimestamp - last) * 1000) }; last = l.targetTimestamp; rows.append([Date().timeIntervalSince1970 * 1000, Double(s.contentOffset.x), off])
-            if u >= 1 { l.invalidate(); me.qaPanLink = nil; me.qaPanStep = nil; done(["ok": true, "rows": rows, "slowest": slow, "ms": (CACurrentMediaTime() - t0) * 1000, "maxHz": UIScreen.main.maximumFramesPerSecond]) } }
+            if last > 0 { let gap = (l.targetTimestamp - last) * 1000; slow = max(slow, gap); if gap > 10 { let did = (qaWork ?? []).filter { $0.0 > began - gap / 1000 - 0.004 && $0.1 > 0.3 }.map { "\($0.2) \(String(format: "%.1f", $0.1))" }.joined(separator: "+"); late.append("\(Int((began - t0) * 1000))毫秒處停 \(Int(gap))\(did.isEmpty ? "" : "（\(did)）")") } }; last = l.targetTimestamp; rows.append([Date().timeIntervalSince1970 * 1000, Double(s.contentOffset.x), off])
+            if u >= 1 { l.invalidate(); me.qaPanLink = nil; me.qaPanStep = nil; qaWork = nil; done(["ok": true, "late": late, "tick": mine, "rows": rows, "slowest": slow, "ms": (CACurrentMediaTime() - t0) * 1000, "maxHz": UIScreen.main.maximumFramesPerSecond]) } }
         l.add(to: .main, forMode: .common); me.qaPanLink = l
     }
     static var qaFollow: [String: Any] { guard let me = live else { return [:] }; return ["system": me.scroller != nil, "left": Double(me.scrolledTo), "why": me.scroller == nil ? me.qaScrollers : "", "made": qaMade, "ids": Array(me.follow.keys), "now": me.qaNow] }
@@ -1834,7 +1838,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         let group = call.getString("group") ?? ""
         let frames = (call.getArray("frames") ?? []).compactMap { $0 as? [String: Any] }
         let clip=call.getObject("clip")
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { let qa0 = CACurrentMediaTime(); defer { Self.qaTime("擺按鈕", qa0) }
             if let container = self.groups[group] {
                 let pageGroup=group.hasPrefix("crosspage-page-chrome-v4")
                 if pageGroup, let web = self.bridge?.webView { self.trackScroller(call.getObject("scroller"), web) }
