@@ -1357,3 +1357,10 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - GitHub 檢查：① 原生比對：打包少了 `.wasm` 設定、又把本機套件路徑寫進檔案，都已修，已通過；改翻譯或共用程式後要跑 `node scripts/build-native-core.mjs`。② 核心回歸：藝術效果的檢查抓錯導入按鈕，已修，16/16。③ iOS App：`ios.yml` 拿掉兩處 `git apply .github/deploy-layout.patch`（使用者同意）。那個補丁只把滑桿的 touch-action 改成 pan-y，手機版從來沒套過。`webkit-check.yml`、`ios-compile-pr.yml`、`deploy.yml` 還有同一步，沒動。另外換到 `xcode-27` 機器（App 用到 iOS 27 的功能）、先裝 Metal 編譯工具、補上模擬器沒有的上螢幕通知。這種機器常分不到（15 分鐘後自己取消，重跑就好），跑模擬器測試會整台卡死，所以推送時只編譯＋開 App 截圖；原本那五項（nativePhotoExport、nativeCollageLayer、nativeEditPreview、tuneEditCollageZoomPlain、nativeComposeAnim）動到相關程式時一定要在手機上跑（使用者 12/27 同意）。
 - 簡易拼圖標準答案：曾兩次偶發不同（第 1 頁）。抓到圖了：只有文字邊緣位移不到一個像素；延後字型、冷啟動 21 輪都沒重現，原因未定。不一樣時圖會存到 `.qa-tmp`。
 - Mac 暫存 `claude-r32`、`claude-mac`、`abai-r32-check-derived` 已刪；建置腳本搬到測試資料夾 `run.r23a/tools/`。
+
+## 12/28 跨頁拼圖介面第三批（7d769a01，已推工作分支，**還沒裝到手機、還沒實機驗證、還沒推 main**）
+- 欄位的底是真正的系統玻璃：網頁在欄位最底層放一塊空的捲動區 `.cross-glass`，原生 `crosspageGlass` 找到「內容剛好高 37 點」的那個 UIScrollView，把玻璃插進去（`utils/crosspageGlass.ts`）。`.cross-footer` 不能有底色、裁切、遮罩、透明度，否則玻璃透不到後面。電腦上沒有原生，用網頁毛玻璃代替。
+- 預覽區往下延伸到螢幕最底（外層負外距＋內層下內距）。要「看得到的範圍」一律用 `previewRect()`，不要直接量 `[data-grid-preview-viewport]`。
+- 動畫頁上方那排：原生 `ABAICrosspageMotionBar`，內容由 `data-cross-motion-bar` 給。
+- 三個點點沒反應：系統選單要從按鈕往上找得到畫面控制器才叫得出來，所以按鈕自己掛一個；叫不出來就開自己的玻璃選單（`onMissing`）。
+- 待辦：實機跑 r84E；120 幀清單要先給使用者確認才能動工。
