@@ -31,6 +31,15 @@ export const emojiSafeInk = (text: string, fontPx: number, ink: { left: number; 
   };
 };
 
+/** 目前的對齊方式（textBaseline 'middle'）比基線低多少。WebKit 的中線是用取整數的字體上下緣算的：不跟字級成正比，
+    字體分份下載途中還會變。所以不快取，要用的當下才問 —— 跟馬上要畫的那一次一定一致 */
+export const midOffset = (ctx: CanvasRenderingContext2D) => {
+  if (ctx.textBaseline !== 'middle') return 0;
+  const mid = ctx.measureText('H').actualBoundingBoxAscent; ctx.textBaseline = 'alphabetic';
+  const v = ctx.measureText('H').actualBoundingBoxAscent - mid; ctx.textBaseline = 'middle';
+  return Number.isFinite(v) ? v : 0;
+};
+
 type Entry = { canvas: HTMLCanvasElement; x: number; y: number; w: number; h: number; px: number };
 const cache = new Map<string, Entry>();
 const MAX_ENTRIES = 48;
@@ -109,7 +118,7 @@ function stableEntry(ctx: CanvasRenderingContext2D, mode: 'fill' | 'stroke', tex
   const ready = textReady(ctx.font, text);
   // 這幾個字還沒到：不做快取貼圖，直接畫（到齊之後會重畫，不會留下備用字型的貼圖）
   if (!ready) return null;
-  const key = [mode, text, ctx.font, spacing, ctx.textAlign, ctx.textBaseline, style,
+  const key = [mode, text, ctx.font, spacing, ctx.textAlign, ctx.textBaseline, midOffset(ctx), style,
     mode === 'stroke' ? `${ctx.lineWidth}|${ctx.lineJoin}|${ctx.miterLimit}` : '', level, ready].join('\u0001');
   let hit = cache.get(key);
   if (hit) { cache.delete(key); cache.set(key, hit); }
@@ -441,11 +450,18 @@ function drawGlowDirect(ctx: CanvasRenderingContext2D, hit: Entry, x: number, y:
   return true;
 }
 
+/** 橫向、直向倍率差不到 1% 時校正成完全相等。預覽畫布的寬高各自取整數，兩個方向會差約千分之一；
+    WebKit 只要不完全相等，「線條」的影子就整個不畫（空心圖形發光沒有光，12/28 查到）。校正的位移不到 0.1 像素 */
+export const evenScale = (m: { a: number; b: number; c: number; d: number; e: number; f: number }) => {
+  const flip = m.a * m.d - m.b * m.c < 0 ? -1 : 1, p = (m.a + flip * m.d) / 2, q = (m.b - flip * m.c) / 2, tiny = Math.hypot(p, q) * .01;
+  return Math.hypot(m.a - p, m.b - q) < tiny ? { a: p, b: q, c: -flip * q, d: flip * p, e: m.e, f: m.f } : m;
+};
+
 /** 只畫 draw() 的「影子」（發光），不畫本體：本體畫到畫布外面很遠的地方，影子用 shadowOffset 移回原位。
  *  shadowOffset 是螢幕像素、不受矩陣影響，所以旋轉、縮放都對得上。 */
 export function shadowOnly(ctx: CanvasRenderingContext2D, draw: () => void) {
   const OFF = 20000;
-  const m = ctx.getTransform();
+  const m = evenScale(ctx.getTransform());
   ctx.save();
   ctx.setTransform(m.a, m.b, m.c, m.d, m.e - OFF, m.f);
   ctx.shadowOffsetX = OFF; ctx.shadowOffsetY = 0;

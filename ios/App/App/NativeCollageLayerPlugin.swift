@@ -564,7 +564,9 @@ final class FilmBox { var cg: CGImage? }
     var liveScene: CGRect? { gestureScene ?? sceneRect }
     /* 12/21 第十四輪（使用者：要像一般的放大縮小）：簡易拼圖「一張圖、一個式子」。原生永遠用 1 倍的位置畫整張拼圖，
        縮放只是把畫好的這一張整個套 camT（不重畫、不重排）；screenClip＝螢幕上的預覽框（遮罩用），viewClip 這時是 1 倍的整張範圍（畫圖用） */
-    var camT: CGAffineTransform? = nil { didSet { pickOverlay() } }
+    var camT: CGAffineTransform? = nil { didSet { pickOverlay(); if (oldValue?.a ?? 1) != (camT?.a ?? 1) { onOverlayPlaced?() } } }
+    /// 上層圖換了位置、大小或放大倍率：掛在它底下的物件圖層跟著排
+    var onOverlayPlaced: (() -> Void)?
     /* 創意拼圖：網頁那層（貼圖、文字、遮罩，照片位置是透明的洞）照 1 倍畫好的一張圖。手勢中疊在照片上、跟照片同一個變形一起動 */
     let overlayLayer: CALayer = { let l = CALayer(); l.isHidden = true; l.contentsGravity = .resize; l.actions = ["contents": NSNull(), "hidden": NSNull(), "frame": NSNull(), "position": NSNull(), "bounds": NSNull(), "transform": NSNull(), "opacity": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]; return l }()
     var overlayGen = 0
@@ -600,7 +602,7 @@ final class FilmBox { var cg: CGImage? }
         let h = overlayHome
         let same = abs(h.minX - f.minX) < 0.5 && abs(h.minY - f.minY) < 0.5 && abs(h.width - f.width) < 0.5 && abs(h.height - f.height) < 0.5
         let r = Self.onPixels(same ? h : f)
-        if overlayLayer.frame != r { CATransaction.begin(); CATransaction.setDisableActions(true); overlayLayer.frame = r; CATransaction.commit() }
+        if overlayLayer.frame != r { CATransaction.begin(); CATransaction.setDisableActions(true); overlayLayer.frame = r; onOverlayPlaced?(); CATransaction.commit() }
     }
     /// 進出動畫頁的過場中、而且畫面是在縮小：先不換成小張的，留著原本那張縮小（清楚），到定位再換
     var holdDraw = false { didSet { if oldValue && !holdDraw { setNeedsDisplay() } } }
@@ -1742,6 +1744,10 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "qaPurgeStat", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "qaTouch", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "overlay", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "lift", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "liftGrab", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "liftDrive", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "liftStat", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "overlayShow", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "fitCancel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "gestureStat", returnType: CAPPluginReturnPromise),
@@ -2268,7 +2274,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         r.onReset = { [weak self] in
             guard let self = self else { return }
             if self.gesture != nil { self.endGesture() }
-            self.touchPts = [:]; self.touchOrder = []
+            self.touchPts = [:]; self.touchFrom = [:]; self.touchOrder = []; if self.lift.active { self.lift.fingers([]) }
         }
         web.addGestureRecognizer(r); touchRec = r
     }
@@ -2299,15 +2305,18 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private func touch(_ phase: Int, id: ObjectIdentifier, at p: CGPoint) {
         switch phase {
         case 0:
-            touchPts[id] = p; touchOrder.append(id)
+            touchPts[id] = p; touchFrom[id] = p; touchOrder.append(id)
+            if lift.active { lift.fingers(touchOrder.compactMap { touchPts[$0] }); return }   // 這幾根手指是在動選中的物件
             if gesture != nil { abortGesture(); return }
             if touchOrder.count == 2 { startGesture() }
         case 1:
             guard touchPts[id] != nil else { return }
             touchPts[id] = p
+            if lift.active { lift.move(touchOrder.compactMap { touchPts[$0] }); return }
             moveGesture()
         default:
-            touchPts[id] = nil; touchOrder.removeAll { $0 == id }
+            touchPts[id] = nil; touchFrom[id] = nil; touchOrder.removeAll { $0 == id }
+            if lift.active { lift.fingers(touchOrder.compactMap { touchPts[$0] }); return }
             if let g = gesture, g.ids.contains(id) { endGesture() }
         }
     }
@@ -2382,6 +2391,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 if self.gesture != nil || self.spring != nil || self.slide?.begin != nil { call.resolve(["ok": false, "busy": true]); return }   // 手勢中、過場中不換（換了位置會跳）
                 CATransaction.begin(); CATransaction.setDisableActions(true)
                 if v.overlayLayer.superlayer !== v.layer { v.layer.addSublayer(v.overlayLayer) }
+                self.lift.detach()
                 v.setOverlayImages(img, small); v.overlayLayer.frame = ABAICollageLayerView.onPixels(fitR); v.overlayHome = fitR
                 v.placeOverlay(v.shownCanvas)
                 CATransaction.commit()
@@ -2389,6 +2399,98 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.resolve(["ok": true])
             }
         }
+    }
+    // MARK: 選中的物件自己一個圖層（12/28）
+    private var touchFrom: [ObjectIdentifier: CGPoint] = [:]
+    private lazy var snapTap = UIImpactFeedbackGenerator(style: .light)
+    private lazy var lift: ABAIObjectLift = {
+        let l = ABAIObjectLift()
+        l.zoom = { [weak self] in self?.view?.camT?.a ?? 1 }
+        l.onSnap = { [weak self] in self?.snapTap.impactOccurred(intensity: 0.7); self?.snapTap.prepare() }   // 跟網頁那一下 snap 同一個力道
+        l.onRedraw = { [weak self] k, grown, rot in guard let self = self else { return }; self.notifyListeners("liftRedraw", data: ["id": self.lift.cfg.id, "k": k, "grown": grown, "rot": rot]) }
+        l.onEnd = { [weak self] mode, cx, cy, k, rot in
+            guard let self = self else { return }
+            self.stat("lift_" + mode); self.notifyListeners("lift", data: ["id": self.lift.cfg.id, "gen": self.view?.overlayGen ?? 0, "mode": mode, "cx": cx, "cy": cy, "k": k, "rot": rot])
+        }
+        return l
+    }()
+    private static func picture(_ path: String?) -> CGImage? {
+        guard let path = path, !path.isEmpty else { return nil }
+        let url = URL(fileURLWithPath: path.hasPrefix("file://") ? String(path.dropFirst(7)) : path)
+        defer { try? FileManager.default.removeItem(at: url) }
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+    }
+    /// 收下三層。below／object／above 是圖檔（沒給＝沿用手上那張；above 給空字串＝上面沒有東西）；big＝只補放大用的清楚版
+    @objc func lift(_ call: CAPPluginCall) {
+        let gen = call.getInt("gen") ?? 0, id = call.getString("id") ?? "", o = call.options ?? [:]
+        func num(_ k: String, _ d: Double = 0) -> Double { (o[k] as? NSNumber)?.doubleValue ?? d }
+        func list(_ v: Any?) -> [Double] { (v as? [Any])?.compactMap { ($0 as? NSNumber)?.doubleValue } ?? [] }
+        func box(_ k: String) -> CGRect? { let v = list(o[k]); return v.count == 4 ? CGRect(x: v[0], y: v[1], width: v[2], height: v[3]) : nil }
+        let below = call.getString("below"), object = call.getString("object"), above = call.getString("above"), big = call.getString("big")
+        let objectAt = box("objectAt"), bigAt = box("bigAt"), page = box("page"), cam = list(o["cam"])
+        var c = ABAIObjectLift.Config()
+        c.id = id; c.cw = num("cw", 1); c.ch = num("ch", 1); c.cx = num("cx"); c.cy = num("cy"); c.w = num("w", 1); c.h = num("h", 1); c.rot = num("rot")
+        let ink = list(o["ink"]); if ink.count == 4 { c.ink = ink }
+        let n = o["lines"] as? [String: Any] ?? [:]
+        c.lines = .init(cw: c.cw, ch: c.ch, xs: list(n["xs"]), ys: list(n["ys"]), seamXs: list(n["seamXs"]), seamYs: list(n["seamYs"]), midXs: list(n["midXs"]), midYs: list(n["midYs"]))
+        c.mates = (o["mates"] as? [Any])?.map { list($0) } ?? []
+        c.snap = call.getBool("snap") ?? true; c.kMin = num("kMin", 0.15); c.kMax = num("kMax", 8); c.redraw = call.getBool("redraw") ?? false
+        if let path = call.getString("live") {   // 縮放途中重畫好的那張
+            let at = box("liveAt"), k = num("liveK"), rot = num("liveRot")
+            DispatchQueue.global(qos: .userInteractive).async { let img = Self.picture(path); DispatchQueue.main.async { self.lift.redrawn(img.flatMap { i in at.map { .init(image: i, at: $0) } }, k: k, rot: rot, id: id); call.resolve(["ok": img != nil]) } }
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let imgBelow = Self.picture(below), imgObject = Self.picture(object), imgAbove = Self.picture(above), imgBig = Self.picture(big)
+            var home: CGRect? = nil, small: CGImage? = nil
+            if let r = page, cam.count == 5, cam[0] > 0 {
+                let m = Cam(on: true, rest: true, k: cam[0], tx: cam[1], ty: cam[2], cx: cam[3], cy: cam[4], w: 1, h: 1, maxK: 6)
+                let q = r.applying(Self.camAffine(m.k, m.tx, m.ty, m).inverted()); home = q
+                small = imgBelow.flatMap { ABAICollageLayerView.screenSized($0, q) }
+            }
+            DispatchQueue.main.async {
+                func no(_ why: String) { self.stat("liftNo_" + why); call.resolve(["ok": false, "why": why]) }
+                guard let v = self.view else { no("view"); return }
+                if let b = imgBig, let at = bigAt { if !self.lift.active { self.lift.sharpen(.init(image: b, at: at), id: id) }; call.resolve(["ok": self.lift.cfg.id == id]); return }
+                guard !self.lift.active, self.gesture == nil, self.spring == nil, self.slide == nil else { no("busy"); return }
+                if below != nil && imgBelow == nil || object != nil && (imgObject == nil || objectAt == nil) || !(above ?? "").isEmpty && imgAbove == nil { no("file"); return }
+                if below == nil && !self.lift.attached || object == nil && self.lift.cfg.id != id { no("missing"); return }
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                if v.overlayLayer.superlayer !== v.layer { v.layer.addSublayer(v.overlayLayer) }
+                if let img = imgBelow, let q = home { v.setOverlayImages(img, small); v.overlayLayer.frame = ABAICollageLayerView.onPixels(q); v.overlayHome = q; v.placeOverlay(v.shownCanvas) }
+                self.lift.attach(to: v.overlayLayer); v.onOverlayPlaced = { [weak self] in self?.lift.layout() }
+                self.lift.update(c, object: imgObject.flatMap { p in objectAt.map { .init(image: p, at: $0) } }, above: above == nil ? .none : .some(imgAbove))
+                CATransaction.commit()
+                v.overlayGen = gen; self.stat("liftIn"); self.snapTap.prepare()
+                call.resolve(["ok": true])
+            }
+        }
+    }
+    /// 網頁確認：現在按著的手指是在動選中的物件
+    @objc func liftGrab(_ call: CAPPluginCall) {
+        let gen = call.getInt("gen") ?? 0, id = call.getString("id") ?? ""
+        DispatchQueue.main.async {
+            guard let v = self.view, self.lift.cfg.id == id, v.overlayGen == gen, !v.overlayLayer.isHidden, !self.lift.active, self.gesture == nil, self.spring == nil, self.slide == nil else { self.stat("grabNo"); call.resolve(["ok": false]); return }
+            let ids = self.touchOrder.filter { self.touchPts[$0] != nil }
+            let ok = self.lift.grab(starts: ids.map { self.touchFrom[$0] ?? self.touchPts[$0]! }, now: ids.map { self.touchPts[$0]! })
+            self.stat(ok ? "grab" : "grabLate"); call.resolve(["ok": ok])
+        }
+    }
+    /// 專業測試：讓按著的手指在原生這邊照螢幕更新率走一段（from／to＝[x,y] 或 [x1,y1,x2,y2]），回報每一格的時間與誤差
+    @objc func liftDrive(_ call: CAPPluginCall) {
+        func pts(_ k: String) -> [CGPoint] { let v = (call.options?[k] as? [Any])?.compactMap { ($0 as? NSNumber)?.doubleValue } ?? []; return stride(from: 0, to: v.count - 1, by: 2).map { CGPoint(x: v[$0], y: v[$0 + 1]) } }
+        let a = pts("from"), b = pts("to"), ms = call.getDouble("ms") ?? 800
+        DispatchQueue.main.async {
+            guard self.lift.active, !a.isEmpty, a.count == b.count else { call.resolve(["ok": false, "why": self.lift.active ? "點數不對" : "沒有接手"]); return }
+            self.lift.drive = .init(from: a, to: b, ms: ms, done: { r in
+                for (i, k) in self.touchOrder.enumerated() where i < b.count { self.touchPts[k] = b[i] }
+                var q = r; q["ok"] = true; call.resolve(q)
+            })
+        }
+    }
+    @objc func liftStat(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { var r = self.lift.stat; r["gen"] = self.view?.overlayGen ?? 0; r["shown"] = self.view.map { !$0.overlayLayer.isHidden } ?? false; call.resolve(r) }
     }
     /* 12/21 第十八輪（使用者：創意拼圖正常縮放，上方遮罩、圖案時不時閃一下）。以前每次捏合開始和結束都換一次手：
        網頁那層和原生這張有 1～3 格同時在畫面上，半透明的遮罩、陰影疊兩次＝閃一下。
@@ -2420,6 +2522,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
            它就是最外層的，commit 當下就送去上屏，網頁那層晚一步才到 → 中間空一格。
            所以不自己開交易：改動併進這一輪主執行緒的交易，跟網頁的圖層同一次送出（這一層的隱含動畫已經用 actions 關掉） */
         if show, v.overlayLayer.superlayer !== v.layer { v.layer.addSublayer(v.overlayLayer) }
+        if !show { lift.cancel() }
         v.overlayLayer.isHidden = !show
         v.placeOverlay(v.shownCanvas)
         stat(why)
@@ -2678,6 +2781,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             if let v = self.view { CATransaction.begin(); CATransaction.setDisableActions(true); v.backdropImg.contents = nil; v.backdropBox.removeFromSuperlayer(); CATransaction.commit(); v.backdropSig = ""; v.backdropPlaces = [:]; v.backdropFresh = false }   // 底圖跟著原生層一起拿掉
             self.spatialKey = ""; self.spatialKind = ""; self.work = nil; self.spatialMsg = nil; self.themeObs?.invalidate(); self.themeObs = nil
             if let s = self.slide { self.stopSlide(); self.slideDone(s.id, "hide") }
+            self.lift.detach()
             self.view?.removeFromSuperview()
             self.view = nil
             if let t = self.touchRec { t.view?.removeGestureRecognizer(t); self.touchRec = nil }

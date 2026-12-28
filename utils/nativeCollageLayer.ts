@@ -74,6 +74,12 @@ export type LayerCam = { on: boolean; rest: boolean; k: number; tx: number; ty: 
 let camSetter: ((k: number, tx: number, ty: number) => void) | null = null;
 export function setLayerCamSetter(fn: ((k: number, tx: number, ty: number) => void) | null) { camSetter = fn; }
 /** 原生回報這次兩指有沒有接到（沒接到網頁要立刻自己接手） */
+/** 選中的物件由原生移動、縮放、旋轉完的結果（作品座標）：mode＝tap（沒動）／drag／pinch */
+export type LiftEnd = { id: string; gen: number; mode: 'tap' | 'drag' | 'pinch'; cx: number; cy: number; k: number; rot: number };
+/** 縮放途中：請照這個倍率重畫物件（k＝從這次縮放開始算，grown＝交回時標上的倍率） */
+export type LiftRedraw = { id: string; k: number; grown: number; rot: number };
+let liftSetter: ((d: LiftEnd) => void) | null = null, liftRedrawer: ((d: LiftRedraw) => void) | null = null;
+export function setLayerLiftSetter(fn: ((d: LiftEnd) => void) | null, redraw: ((d: LiftRedraw) => void) | null = null) { liftSetter = fn; liftRedrawer = redraw; }
 let fitSetter: ((ok: boolean, why: string) => void) | null = null;
 export function setLayerFitSetter(fn: ((ok: boolean, why: string) => void) | null) { fitSetter = fn; }
 /* 12/21 第十八輪：創意拼圖的上層（圖案、文字、遮罩）由網頁顯示還是原生顯示，兩邊要在同一格換。
@@ -116,6 +122,8 @@ interface LayerApi {
   overlay?(o: { path: string; gen: number; l: number; t: number; w: number; h: number; k: number; tx: number; ty: number; cx: number; cy: number }): Promise<{ ok: boolean; busy?: boolean }>;
   overlayShow?(o: { on: boolean; seq: number }): Promise<void>;
   fitCancel?(): Promise<void>;
+  lift?(o: Record<string, unknown>): Promise<{ ok: boolean; why?: string }>;
+  liftGrab?(o: { id: string; gen: number }): Promise<{ ok: boolean }>;
   syncLog?(): Promise<{ log: number[][]; lat?: number[][] }>;
   /** 專業測試專用：模擬記憶體警告（放掉原生解好的照片並重畫）；qaPurgeStat 拿之後上屏缺照片的格數與多久畫齊 */
   qaPurge?(o: { qa: string }): Promise<{ view: boolean }>;
@@ -123,6 +131,8 @@ interface LayerApi {
   addListener(ev: 'drawn' | 'placed', cb: (d: { generation: number }) => void): Promise<{ remove(): void }>;
   addListener(ev: 'drawError', cb: (d: { generation: number; error: string }) => void): Promise<{ remove(): void }>;
   addListener(ev: 'cam', cb: (d: { k: number; tx: number; ty: number }) => void): Promise<{ remove(): void }>;
+  addListener(ev: 'liftRedraw', cb: (d: LiftRedraw) => void): Promise<{ remove(): void }>;
+  addListener(ev: 'lift', cb: (d: LiftEnd) => void): Promise<{ remove(): void }>;
   addListener(ev: 'fit', cb: (d: { ok: boolean; why: string }) => void): Promise<{ remove(): void }>;
   addListener(ev: 'slideBegin', cb: (d: { id: number }) => void): Promise<{ remove(): void }>;
   addListener(ev: 'slideEnd', cb: (d: { id: number; why: string }) => void): Promise<{ remove(): void }>;
@@ -712,6 +722,8 @@ export class NativeCollageLayer {
         if (!r?.series && !seriesBroken) { seriesBroken = true; if (this.spatial?.series) this.onReady(); } }).catch(() => {});
       /* 12/9 晚：原生照片已經畫在新位置（只是高解析度還在解）→ 先回報「位置到了」：只記位置記號，網頁在等的位置就能挖洞。
          以前要等高解析度也好了才回報「畫好」，放手那次重畫一定等不到，網頁自己多畫一次照片＋再重畫一次（捏合重畫 3 次的來源） */
+      void retain(api.addListener('liftRedraw', d => { if (this.shown) liftRedrawer?.(d); }));
+      void retain(api.addListener('lift', d => { if (this.shown) liftSetter?.(d); }));
       void retain(api.addListener('fit', d => { if (this.shown) fitSetter?.(!!d.ok, String(d.why || '')); }));
       void retain(api.addListener('cam', d => { if (!this.shown) return; const g = globalThis as any; g.__abaiNativeCamN = (g.__abaiNativeCamN || 0) + 1; camSetter?.(d.k, d.tx, d.ty); }));
       void retain(api.addListener('slideBegin', d => { if (d.id === this.slideId) { const f = this.slideBegun; this.slideBegun = null; f?.(); } }));
@@ -780,6 +792,10 @@ export class NativeCollageLayer {
   /** 上層圖換成原生顯示／網頁顯示的保險（主要走主題色，見 NativeCollageLayerPlugin 的 watchTheme）。舊版原生沒有這個方法 → 回 false，網頁照舊自己顯示 */
   get canHoldOverlay() { return this.shown && !!this.api?.overlayShow; }
   overlayShow(on: boolean, seq: number) { try { void this.api?.overlayShow?.({ on, seq })?.catch?.(() => {}); } catch { /* 舊版沒有 */ } }
+  /** 選中的物件自己一個圖層：把三層（或只有設定）交給原生 */
+  get canLift() { return this.canHoldOverlay && !!this.api?.lift && !!this.api?.liftGrab; }
+  async lift(o: Record<string, unknown>) { if (!this.api?.lift || !this.shown) return { ok: false, why: 'off' }; try { return await this.api.lift(o); } catch (e: any) { return { ok: false, why: String(e?.message ?? e) }; } }
+  async liftGrab(id: string, gen: number) { try { return !!(await this.api?.liftGrab?.({ id, gen }))?.ok; } catch { return false; } }
   /** 這次兩指是在調選中的東西：原生如果已經開始縮放整張，立刻回到原樣 */
   fitCancel() { try { void this.api?.fitCancel?.()?.catch?.(() => {}); } catch { /* 舊版沒有 */ } }
   /** 12/14 re77（導入 4 張 4800 萬像素：讀取中收掉那一刻整片黑）：等原生真的把這些照片畫出來（或逾時）。

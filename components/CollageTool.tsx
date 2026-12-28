@@ -21,6 +21,8 @@ import { snapHaptic, haptic } from '../utils/haptics';
 import { useSelectHaptic } from '../utils/selectHaptic';
 import { snapMove, snapScale, type SnapLines } from '../utils/objectSnap';
 import { movingFast, watchDragSpeed } from '../utils/dragSpeed';
+import { liftBlock, liftWindow, pinchRange, pinchResult, poseOf, samePose, sameShape, withoutPose, type Pose } from '../utils/objectLift';
+import type { LiftPart } from '../utils/collageScene';
 import { breatheSwapped, liftPhoto, prepareLift, quadOf, watchSwapFinger, type Quad, type SwapLift } from '../utils/swapLift';
 import { hsvToHex, hexToHsv } from '../utils/hsv';
 import { canvasToUrl, revokeUrl, revokeUrlsLater } from '../utils/blobUrl';
@@ -63,7 +65,7 @@ import { GuidedWindowGpu, readGpuWindow } from '../utils/guidedWindowGpu';
 import { holdTimeout } from '../utils/holdTimer';
 import { panLimit, rubber, rubberK, settleAt, settled, settleTarget, SETTLE_MS } from '../utils/viewElastic';
 import { canvasCopy, canvasDissolve, canvasFree, canvasMix, smooth } from '../utils/canvasDissolve';
-import { overlayTheme, canvasPngOffMain, setCoarseCube, setWebMotion, isWebMotion, punchWorking, setLayerCamProvider, setLayerCamSetter, setLayerFitSetter, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, nativeSeriesOk, type LayerSpatial, type LayerGlobal } from '../utils/nativeCollageLayer';
+import { overlayTheme, canvasPngOffMain, setCoarseCube, setWebMotion, isWebMotion, punchWorking, setLayerCamProvider, setLayerCamSetter, setLayerFitSetter, setLayerLiftSetter, type LiftEnd, type LiftRedraw, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, nativeSeriesOk, type LayerSpatial, type LayerGlobal } from '../utils/nativeCollageLayer';
 import { nativePathOf, rememberNativePath } from '../utils/nativeBridge';
 import { surfaceGl } from '../utils/fxSurfaceGl';
 import {emptyCellSeparators,SOLID_PLUS_PATH} from '../utils/photoCellChrome';
@@ -169,7 +171,7 @@ import { AROUND, FULL, type CanvasRatio, CANVAS_RATIO_VALUES, isCanvasRatio, can
 export { creativePreviewFit, resolveMaskPhotoTransform };
 import { preferredVideoFrameRate } from '../utils/videoFrameRate';
 import { openTiered, ensureTier, tierOf, forgetTiered } from '../utils/photoTiers';
-import { makeObjectPainter, shapePathCache, shapePathBox, hugsShapeInk, FRAME_BITE, selectionFrameGap, measuredShapeInk, imgShapeRef, imgShapeInkOf, strokeImgShapeOutline, objectSelectionInk, lowResGlowCache, scoreWaveOf, waveSrcCache, motionSpriteCache, waveSrcVer, lowResGlowPathIds, lowResGlowSerial, releaseLowResGlow, lowResShapeGlow, easeOutBack, SPEED_SLOW, SPEED_FAST, durFromSpeed, MoCfg, MO_DEFAULT, moOf, TEXT_PLACEHOLDER } from '../utils/collageObjectPaint';
+import { inkSpreads, makeObjectPainter, shapePathCache, shapePathBox, hugsShapeInk, FRAME_BITE, selectionFrameGap, measuredShapeInk, imgShapeRef, imgShapeInkOf, strokeImgShapeOutline, objectSelectionInk, lowResGlowCache, scoreWaveOf, waveSrcCache, motionSpriteCache, waveSrcVer, lowResGlowPathIds, lowResGlowSerial, releaseLowResGlow, lowResShapeGlow, easeOutBack, SPEED_SLOW, SPEED_FAST, durFromSpeed, MoCfg, MO_DEFAULT, moOf, TEXT_PLACEHOLDER } from '../utils/collageObjectPaint';
 import { hashId, FLAT, GONE, easeOutCubic, easeInOut, easeOutBounce, LINK_EASES, linkEase, glowIdleAmp, inFrame, inFlipX, idleFrame, composeMo, buildCollageAnim } from '../utils/collageAnim';
 import type { MoFrame } from '../utils/collageAnim';
 import { makePatternPainter, drawTextShape, LINK_TYPES, linkableType, segDist, linkEdges, GLOW_BASE, hslToHex, GLOW_SWATCHES, nearestGlowSwatch } from '../utils/collagePatternPaint';
@@ -3589,6 +3591,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
               /* 拍立得：選中之後再點照片窗口 → 改成選中裡面的照片 */
               polaPhotoIfTap: o.type === 'shape' && o.kind === 'frame-polaroid' ? polaCellAt(o, x, y) + 1 : 0,
             };
+            liftGrab();
             /* pointerdown 只是按下，不代表已經拖動。真正超過移動門檻時，
                handlePointerMove 才會隱藏框；輕點同一物件不再閃一下。 */
             return;
@@ -3603,6 +3606,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
               id: cur0.id, startX: x, startY: y, ox: cur0.x, oy: cur0.y,
               selectOnly: true, pickId: o.id, moved: false,
             };
+            liftGrab();
             return;
           }
           /* 什麼都還沒選：這一下只能「點選」，不能順手拖走。
@@ -3629,6 +3633,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           e.stopPropagation();
           // fromBlank：這一下沒點在物件身上。放開時若完全沒移動，就當成「點旁邊」取消選取。
           objDragRef.current = { id: cur.id, startX: x, startY: y, ox: cur.x, oy: cur.y, fromBlank: true, moved: false };
+          liftGrab();
           return;
         }
       }
@@ -3788,16 +3793,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           id: oo.id,
           d0: Math.max(1, Math.hypot(pts2[0].clientX - pts2[1].clientX, pts2[0].clientY - pts2[1].clientY)),
           a0: Math.atan2(pts2[1].clientY - pts2[0].clientY, pts2[1].clientX - pts2[0].clientX) * 180 / Math.PI,
-          w0: oo.w, h0: oo.h, size0: oo.size || 0, rot0: oo.rot || 0,
-          /* 普通文字的 w/h 同時包含四邊擠壓比例；整體雙指縮放時基準盒也要
-             一起等比放大，否則字級放大一次、w/base 又放大一次，文字會以
-             k² 變大而選中框只有 k，兩者便愈縮放愈分離。 */
-          textStretchBaseW0: oo.type === 'text' && !oo.sym
-            ? ((oo as any).textStretchBaseW || oo.w) : 0,
-          textStretchBaseH0: oo.type === 'text' && !oo.sym
-            ? ((oo as any).textStretchBaseH || oo.h) : 0,
-          textureBaseW0: (oo as any).textureBaseW || oo.w,
-          textureBaseH0: (oo as any).textureBaseH || oo.h,
+          w0: oo.w, h0: oo.h, rot0: oo.rot || 0,
+          base: oo,
           cx0: oo.x + oo.w / 2, cy0: oo.y + oo.h / 2,
           /* 已經進到「選中形狀」的話，兩指捏的是**圖片在形狀裡的大小**，
              不是整個物件 —— 物件本身的大小與角度在這個狀態下不動。 */
@@ -3810,6 +3807,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
              提前跑吸附（否則靠近畫布邊時會在尚未拖動前突然放大）。 */
           gestureStarted: false,
         };
+        if (!liftOwn.current && !shapeSelRef.current) liftGrab();
         setObjPinching(true);
       }
     } else if (activePointers.current.size === 2 && !regionScenePinch.current && selectedTarget) {
@@ -4136,7 +4134,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const startEnterMix = () => { dropEnterMix(); const c = canvasRef.current && activeTabRef.current === 'motion' ? canvasCopy(canvasRef.current) : null; if (c) enterMixRef.current = { from: c, spent: 0 }; };
   /** 原生手上那張上層圖（靜止的樣子）是照哪些內容畫的、第幾版：離開動畫頁時內容沒變就直接用，不用等重拍 */
   const stillKeyRef = useRef(''), stillGenRef = useRef(0);
-  const stillLookRef = useRef<() => string>(() => '');
+  const stillLookRef = useRef<(skip?: string) => string>(() => '');
   const setOverlaySide = (side: 'web' | 'native') => {
     const L = nativeLayerRef.current, cv = canvasRef.current;
     if (ovSideRef.current === side || (side === 'native' && (!L?.canHoldOverlay || !cv))) return;
@@ -4153,7 +4151,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const nativePinching = () => nativeHiddenRef.current || (!!viewPinchRef.current && nativeOwnsPinch());
   /** 網頁那層又畫了一次（可能有新內容）→ 換回網頁顯示 */
   const overlayPainted = () => {
-    if (ovSideRef.current !== 'native' || slideRef.current) return;
+    if (ovSideRef.current !== 'native' || slideRef.current || liftHush.current) return;
+    if (liftStill()) { overlayAckRef.current = paintSeqRef.current; return; }   // 原生移動好的結果寫回來：手上的三層本來就是這個樣子
     if (nativePinching() || (activePointers.current.size && !downMovedRef.current && performance.now() - downAtRef.current < 120)) {
       if (!ovSettleTimerRef.current) ovSettleTimerRef.current = window.setTimeout(() => { ovSettleTimerRef.current = 0; if (paintSeqRef.current !== overlayAckRef.current) overlayPainted(); }, 120);
       return;
@@ -4161,6 +4160,130 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     setOverlaySide('web');
   };
   const overlayPaintedRef = useRef(overlayPainted); overlayPaintedRef.current = overlayPainted;
+  /* 12/28（使用者：移動、縮放、旋轉物件都要 120 幀，用原生畫的做法）：選中的物件自己一個原生圖層。
+     選中後把畫面分三層交給原生（物件下面／物件本身／物件上面），疊起來跟整張一模一樣。手指按下時這裡只判斷「是不是在動它」，
+     之後的移動、縮放、旋轉、吸附、對齊線、震動全部在原生（ABAIObjectLift），放手才把結果寫回作品 */
+  const liftRef = useRef<{ id: string; gen: number; key: string; pose: Pose; drawn: Pose } | null>(null);
+  const liftOwn = useRef<{ id: string; on: boolean } | null>(null), liftPartRef = useRef<LiftPart | null>(null);
+  const liftBusy = useRef(false), liftHush = useRef(false), liftAwait = useRef(false), liftUntil = useRef(0), liftTimer = useRef(0), liftBigTimer = useRef(0), liftFails = useRef<{ key: string; n: number }>({ key: '', n: 0 });
+  const objAlpha = (o: any) => o?.type === 'image' && !isVideoEl(o.img) && o.img instanceof HTMLImageElement && sourceHasAlpha(o.img);
+  const renderSceneRef = useRef<(c: HTMLCanvasElement, s: number) => void>(() => {});
+  const liftNote = (o: Record<string, unknown>) => { const g = globalThis as any; g.__abaiLift = { ...(g.__abaiLift || {}), ...o }; };
+  /** 原生手上那三層還是不是現在的樣子（手指正在原生那邊動，或剛寫回結果） */
+  const liftStill = () => {
+    const l = liftRef.current; if (!l) return false;
+    if (!liftOwn.current) { if (performance.now() > liftUntil.current) return false; const o = objectsRef.current.find(z => z.id === l.id); if (!o || !samePose(poseOf(o), l.pose)) return false; }
+    return stillLookRef.current(l.id) === l.key;
+  };
+  const liftWhyNot = (id: string | null): string => {
+    if (!id) return '沒有選中';
+    if (simple || activeTabRef.current === 'motion' || motionLockRef.current || !imageState) return '不在編輯';
+    if (!nativeLayerRef.current?.canLift || !fitDensity()) return '原生層沒開';
+    if (editingTextRef.current || shapeSelRef.current || polaPhotoRef.current || composeState) return '正在改內容';
+    if (isVideoEl(imageState.img) || allVideosRef.current().length) return '有影片';
+    if (objComposite.current?.shown && objComposite.current.shown.style.display !== 'none') return '照片特效編輯中';
+    return liftBlock(objectsRef.current.find(z => z.id === id), objectsRef.current, isBackdropMask, isVideoEl);
+  };
+  /** 只畫一部分到自己的畫布：物件本身（可以超出頁面）或疊在它上面的東西 */
+  /** 縮放時不是整張等比變大的：圖形的線條粗細、虛線、紋理固定 → 縮放途中要一直照目前大小重畫 */
+  const liftVaries = (o: any) => o.type === 'shape';
+  /** 會畫到框外很遠的：發光、陰影，還有字比框寬的圖案（love3） */
+  const liftWide = (o: any) => inkSpreads(o) || o.kind === 'hole';
+  const liftRedraw = async (d: LiftRedraw) => {
+    const own = liftOwn.current, a = own?.id === d.id ? liftPaint(d.id, 'object', previewScaleRef.current, d.k, d.rot) : null, L = nativeLayerRef.current; if (!L) return;
+    try { await L.lift({ id: d.id, live: a ? await liftFile(a.c, true) : '', liveAt: a?.at ?? [], liveK: d.grown, liveRot: d.rot }); } catch { /* 這一張沒換到：手上那張先頂著，下一次再換 */ }
+  };
+  const liftPaint = (id: string, part: 'object' | 'above', scale: number, k = 1, rot?: number) => {
+    const all = objectsRef.current, was = all.find(z => z.id === id), o = was && (k !== 1 || rot !== undefined) ? { ...was, ...pinchResult(was, k, rot ?? (was.rot || 0), z => plainTextBox(z, true)) } : was, eg = imageState && layoutGeometry(layout, imageState.baseW * scale, imageState.baseH * scale, maskScaleValue.current, canvasRatio), page = getLayoutOffsets();
+    if (!o || !eg || !page) return null;
+    const tW = Math.max(1, eg.cw | 0), tH = Math.max(1, eg.ch | 0), win = part === 'object' ? liftWindow(o, tW / page.cw, liftWide(o)) : { x: 0, y: 0, w: tW, h: tH };
+    if (win.w * win.h > 24_000_000) return null;
+    const c = document.createElement('canvas'), want: LiftPart = { id, part }, keep: [SceneWindow | null, boolean, boolean] = [sceneTileWindow.current, hideChromeRef.current, forceFullPreviewRef.current];
+    try { if (o !== was) objectsRef.current = all.map(z => z.id === id ? o : z); liftPartRef.current = want; sceneTileWindow.current = part === 'object' ? win : null; hideChromeRef.current = true; forceFullPreviewRef.current = true; renderSceneRef.current(c, scale); }
+    finally { objectsRef.current = all; liftPartRef.current = null; [sceneTileWindow.current, hideChromeRef.current, forceFullPreviewRef.current] = keep; }
+    if (!want.ok) { canvasFree(c); return null; }
+    return { c, at: [win.x / tW, win.y / tH, win.w / tW, win.h / tH] };
+  };
+  const liftFile = async (c: HTMLCanvasElement, free: boolean) => { try { return await blobToNativeFile(await canvasPngOffMain(c), 'png'); } finally { if (free) canvasFree(c); } };
+  const liftConfig = (id: string) => {
+    const o = objectsRef.current.find(z => z.id === id)!, page = getLayoutOffsets()!, cx = o.x + o.w / 2, cy = o.y + o.h / 2, range = pinchRange(o, page, objAlpha(o));
+    let ink = [0, 0, 1, 1]; try { const i = objectSelectionInk(o, 1, 0); if (i.w > 0) ink = [i.x / o.w, i.y / o.h, (i.x + i.w) / o.w, (i.y + i.h) / o.h]; } catch { /* 量不到就用整個框 */ }
+    const mates = objectsRef.current.filter(z => z && z.id !== id && z.w && z.h).map(z => { const a = inkExtentOf(z, z.w, z.h, z.rot || 0); return [z.x + z.w / 2, z.y + z.h / 2, a.l, a.r, a.t, a.b]; });
+    return { id, cw: page.cw, ch: page.ch, cx, cy, w: o.w, h: o.h, rot: o.rot || 0, ink, lines: snapLines(id), mates, snap: !!enableSnappingRef.current, kMin: range.min, kMax: range.max, redraw: liftVaries(o) };
+  };
+  const liftSoon = (ms: number) => { clearTimeout(liftTimer.current); liftTimer.current = window.setTimeout(() => void liftSync(), ms); };
+  const liftIdle = () => !activePointers.current.size && !regionTouches.current.size && !objStretchRef.current && !viewPinchRef.current && !slideRef.current && !nativeHiddenRef.current && !liftOwn.current && !isWebMotion();
+  /** 讓原生手上的三層＝現在的樣子。只有位置變了就只送設定；大小、角度變了多送物件那張；其他任何東西變了就三層重送 */
+  const liftSync = async (): Promise<void> => {
+    const L = nativeLayerRef.current, id = selectedObjRef.current, cv = canvasRef.current, el = stageRef.current;
+    if (liftBusy.current || !id || !L || !cv || !el || liftWhyNot(id) || !liftIdle()) return;
+    if (performance.now() - paintAtRef.current < 60) { liftSoon(40); return; }
+    const key = stillLookRef.current(id), l = liftRef.current, o = objectsRef.current.find(z => z.id === id)!, pose = poseOf(o), t0 = performance.now();
+    if (liftFails.current.key === key + id && liftFails.current.n > 1) return;
+    const keep = !!l && l.id === id && l.key === key && overlayAckRef.current === paintSeqRef.current, redraw = !keep || !sameShape(l!.drawn, pose);
+    if (keep && !redraw && l!.gen === paintSeqRef.current && samePose(l!.pose, pose)) { if (ovSideRef.current !== 'native') setOverlaySide('native'); return; }
+    liftBusy.current = true; let ok = false, why = '';
+    try {
+      const msg: Record<string, unknown> = liftConfig(id), files: Promise<unknown>[] = [], put = (k: string, c: HTMLCanvasElement, free: boolean) => files.push(liftFile(c, free).then(p => { msg[k] = p; }));
+      if (!keep) {
+        const fresh = overlayAckRef.current === paintSeqRef.current, want: LiftPart = { id, part: 'prefix' };
+        try { liftPartRef.current = want; liftHush.current = true; regionPaintRef.current?.(); } finally { liftPartRef.current = null; liftHush.current = false; }
+        if (fresh) overlayAckRef.current = paintSeqRef.current;   // 只是多畫一次，內容沒變
+        if (!want.ok || !backdropPrefix.current?.canvas.width) { why = '底下那層留不下來'; return; }
+        put('below', backdropPrefix.current.canvas, false);
+        const list = objectsRef.current.filter(z => !z.below); msg.above = '';
+        if (list.findIndex(z => z.id === id) < list.length - 1) { const a = liftPaint(id, 'above', previewScaleRef.current); if (!a) { why = '上面那層畫不出來'; return; } put('above', a.c, true); }
+      }
+      if (redraw) { const a = liftPaint(id, 'object', previewScaleRef.current); if (!a) { why = '物件畫不出來'; return; } msg.objectAt = a.at; put('object', a.c, true); }
+      const gen = msg.gen = paintSeqRef.current, r = cv.getBoundingClientRect(), sb = el.getBoundingClientRect(), v = viewTRef.current, drawMs = performance.now() - t0;
+      if (!keep) { msg.page = [r.left, r.top, r.width, r.height]; msg.cam = [v.k, v.tx, v.ty, sb.left + sb.width / 2, sb.top + sb.height / 2]; overlaySentRef.current = 0; stillGenRef.current = 0; liftRef.current = null; }
+      await Promise.all(files);
+      const got = await L.lift(msg); ok = got.ok; why = got.why || '';
+      if (!ok) return;
+      liftRef.current = { id, gen, key, pose, drawn: redraw ? pose : l!.drawn };
+      if (paintSeqRef.current === gen) { overlayAckRef.current = gen; if (liftIdle()) setOverlaySide('native'); }
+      liftNote({ id, ms: Math.round(performance.now() - t0), drawMs: Math.round(drawMs), kind: keep ? redraw ? '物件' : '設定' : '三層', n: ((globalThis as any).__abaiLift?.n || 0) + 1 });
+      if (redraw) { clearTimeout(liftBigTimer.current); liftBigTimer.current = window.setTimeout(() => void liftBig(id, gen), 160); }
+    } catch (e: any) { why = String(e?.message ?? e); }
+    finally {
+      liftBusy.current = false; if (!ok) { liftNote({ why }); if (why !== 'busy') liftFails.current = { key: key + id, n: liftFails.current.key === key + id ? liftFails.current.n + 1 : 1 }; }
+      if (selectedObjRef.current && (selectedObjRef.current !== id || paintSeqRef.current !== liftRef.current?.gen)) liftSoon(60);
+    }
+  };
+  /** 放大、旋轉時用的清楚版：同一個樣子畫細一點，最長 2048 */
+  const liftBig = async (id: string, gen: number): Promise<void> => {
+    if (liftRef.current?.id !== id || liftRef.current.gen !== gen && !samePose(liftRef.current.pose, liftRef.current.drawn)) return;
+    if (!liftIdle() || liftBusy.current) { liftBigTimer.current = window.setTimeout(() => void liftBig(id, gen), 200); return; }
+    const o = objectsRef.current.find(z => z.id === id), page = getLayoutOffsets(); if (!o || !page || liftVaries(o) || liftWhyNot(id)) return;
+    const k = previewScaleRef.current, now = liftWindow(o, k, liftWide(o)), more = Math.min(4, pinchRange(o, page, objAlpha(o)).max, 2048 / Math.max(1, now.w, now.h));
+    if (more < 1.15) return;
+    const a = liftPaint(id, 'object', k * more); if (!a) return;
+    try { const big = await liftFile(a.c, true); await nativeLayerRef.current?.lift({ id, gen, big, bigAt: a.at }); } catch { /* 沒有清楚版就用原本那張 */ }
+  };
+  /** 手指按在（或正在拖）選中的物件：請原生接手。原生沒接就照舊由這裡移動 */
+  const liftGrab = () => {
+    const l = liftRef.current, L = nativeLayerRef.current; liftOwn.current = null; liftAwait.current = false;
+    if (!l || !L || l.id !== selectedObjRef.current || ovSideRef.current !== 'native' || overlayAckRef.current !== paintSeqRef.current || shapeSelUndoRef.current || liftWhyNot(l.id)) { liftNote({ grab: '不接' }); return; }
+    const own: { id: string; on: boolean } = { id: l.id, on: false }; liftOwn.current = own;
+    void L.liftGrab(l.id, l.gen).then(ok => { if (liftOwn.current !== own) return; if (ok) own.on = true; else liftOwn.current = null; liftNote({ grab: ok ? '接了' : '原生沒接' }); });
+  };
+  const liftEnd = (d: LiftEnd) => {
+    const l = liftRef.current; liftAwait.current = false;
+    if (d.mode !== 'tap') {
+      const o = objectsRef.current.find(z => z.id === d.id);
+      if (o) {
+        const next = d.mode === 'drag' ? { ...o, x: d.cx - o.w / 2, y: d.cy - o.h / 2 } : { ...o, ...pinchResult(o, d.k, d.rot, z => plainTextBox(z, true)) };
+        if (l?.id === d.id) { l.pose = poseOf(next); liftUntil.current = performance.now() + 700; }
+        objectsRef.current = objectsRef.current.map(z => z.id === d.id ? next : z);
+        setObjects(prev => prev.map(z => z.id === d.id ? next : z));
+      }
+    }
+    if (!activePointers.current.size) liftOwn.current = null;
+    liftNote({ ended: d.mode, at: performance.now() }); liftSoon(140);
+  };
+  const liftEndRef = useRef(liftEnd); liftEndRef.current = liftEnd; const liftRedrawRef = useRef(liftRedraw); liftRedrawRef.current = liftRedraw;
+  useEffect(() => { if (simple) return; setLayerLiftSetter(d => liftEndRef.current(d), d => void liftRedrawRef.current(d)); return () => { setLayerLiftSetter(null); clearTimeout(liftTimer.current); clearTimeout(liftBigTimer.current); }; }, [simple]);
+  useEffect(() => { if (selectedObj && !simple) liftSoon(30); }, [selectedObj, simple]);
   /** 兩指是要縮放整張拼圖嗎：沒有選中任何照片、圖案、物件、底圖，也沒開著構圖。選中時兩指是在調那一個（網頁處理）。
       12/21 第十八輪：以前原生只看到兩根手指就縮放整張，選中照片用兩指調它的大小時，整張拼圖也跟著動 */
   const pinchIsSceneRef = useRef<() => boolean>(() => true);
@@ -4213,7 +4336,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /** 把網頁那層（靜止的樣子）拍成一張圖交給原生。r＝它在新版面的框 */
   const captureOverlay = async (cv: HTMLCanvasElement, r: { left: number; top: number; width: number; height: number }): Promise<boolean> => {
     const L = nativeLayerRef.current, el = stageRef.current; if (!L?.active || !el || !cv.width) return false;
-    const seq = overlaySentRef.current = paintSeqRef.current, sb = el.getBoundingClientRect(), look = stillLookRef.current();
+    const seq = overlaySentRef.current = paintSeqRef.current, sb = el.getBoundingClientRect(), look = stillLookRef.current(); liftRef.current = null;
     try {
       const b = await canvasPngOffMain(cv).catch(() => new Promise<Blob | null>(res => cv.toBlob(res, 'image/png')));
       if (!b) return false;
@@ -4236,7 +4359,13 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       if (ovSideRef.current === 'native' && !(parseFloat(cv.style.opacity || '1') < .5)) setOverlaySide('web');
       if (ovSideRef.current === 'native' && overlayAckRef.current !== seq) overlayPainted();
       const busy = activePointers.current.size > 0 || regionTouches.current.size > 0 || !!viewPinchRef.current || nativeHiddenRef.current || isWebMotion();
-      if (overlayAckRef.current === seq) {
+      if (liftBusy.current || liftOwn.current) return;
+      const lifted = selectedObjRef.current, lk = liftFails.current.n > 1 && lifted ? stillLookRef.current(lifted) + lifted : '';
+      if (lifted && !liftWhyNot(lifted) && !(lk && lk === liftFails.current.key)) {
+        const l = liftRef.current; if (l?.id === lifted && l.gen === seq && overlayAckRef.current === seq) { if (!busy) setOverlaySide('native'); } else if (!busy && performance.now() - paintAtRef.current > 120) void liftSync();
+        return;
+      }
+      if (overlayAckRef.current === seq && (!liftRef.current || liftRef.current.gen === seq)) {
         if (!busy) setOverlaySide('native');
         if (!busy && ovSideRef.current === 'native' && ovCamRef.current !== seq) syncOverlayCam(seq);
         return;
@@ -4244,7 +4373,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       if (seq === overlaySentRef.current || performance.now() - paintAtRef.current < 300 || busy) return;
       const win = (cv as any).__abaiWin as { x: number; y: number; w: number; h: number; tW: number; tH: number } | undefined;
       if (!cv.width || (win && (win.x > 0 || win.y > 0 || win.w < win.tW - 1 || win.h < win.tH - 1))) { g.__abaiOv.why = '畫布只畫了一塊'; return; }   // 看實際畫到的範圍（不是 CSS 定位）
-      overlaySentRef.current = seq;
+      overlaySentRef.current = seq; liftRef.current = null;
       const r = cv.getBoundingClientRect(), sb = el.getBoundingClientRect(), v = viewTRef.current, e0 = performance.now();
       const send = (b: Blob | null) => { if (!b) { g.__abaiOv.why = '轉圖失敗'; overlaySentRef.current = 0; return; }
         g.__abaiOv.encodeMs = Math.round(performance.now() - e0);
@@ -4592,6 +4721,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         if (distanceTravel < 2 && Math.abs(initialAngleDelta) < 2) return;
         pin.gestureStarted = true;
       }
+      if (liftOwn.current) { liftAwait.current = true; return; }   // 原生正在縮放、旋轉它
       /* 「選中形狀」時兩指捏的是圖片在形狀裡的大小 —— 物件的大小與角度都不動。
          縮回 1 倍以下沒有意義（圖就蓋不滿形狀了），所以下限就是 1。
          倍率變小時位移要跟著夾回可拖的範圍，不然圖會被推出去露出空隙。 */
@@ -4605,38 +4735,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         })));
         return;
       }
-      const pinchedObject = objectsRef.current.find(o => o.id === pin.id);
-      /* 圖片／影片使用「絕對尺寸」下限，不能再用單次手勢倍率當下限：
-         單次最低 0.30 仍可藉由多次手勢一直縮小。現在以畫布面積的 1/25
-         為圖片最小面積；在 1:1 畫布與 1:1 圖片上，正好等於邊長的 1/5。
-         每次手勢都從當前 w0/h0 反推可縮倍率，因此無論捏幾次都不能突破。 */
-      const layoutNow = getLayoutOffsetsRef.current?.();
-      const imageAreaFloor = layoutNow
-        ? Math.max(1, layoutNow.cw * layoutNow.ch) / 25
-        : 1;
-      const absoluteImageMinK = Math.sqrt(
-        imageAreaFloor / Math.max(1, pin.w0 * pin.h0),
-      );
-      /* 去背圖：最小可以縮到畫布面積的 1/100（一般照片 1/25），
-         放大最多剛好塞滿整張畫布 */
-      const alphaObj = pinchedObject?.type === 'image' && !isVideoEl(pinchedObject.img)
-        && pinchedObject.img instanceof HTMLImageElement && sourceHasAlpha(pinchedObject.img);
-      const alphaMinK = layoutNow ? Math.sqrt(Math.max(1, layoutNow.cw * layoutNow.ch) / 100 / Math.max(1, pin.w0 * pin.h0)) : 0.15;
-      /* 文字：最小字級＝畫布短邊的 4.3%（框高約 6%）。用「字級」算、不用框高：框上下有固定的最小留白，
-         字很小時放開後框會重新量得比較高，用框高算的話下一次又能再縮一段（變成兩段式）。
-         已經比這個小的不強迫放大，只是不能再縮 */
-      const textMinK = pinchedObject?.type === 'text' && layoutNow && pin.size0
-        ? Math.min(1, Math.min(layoutNow.cw, layoutNow.ch) * 0.043 / Math.max(1e-6, pin.size0))
-        : 0.15;
-      const pinchMin = pinchedObject?.type === 'image' ? (alphaObj ? alphaMinK : absoluteImageMinK) : textMinK;
-      /* 文字：最大只到比畫布大一點（框的寬、高最多是畫布的 1.2 倍），不能無止境放大；
-         已經比這個大的不強迫縮小，只是不能再放大 */
-      const textMax = pinchedObject?.type === 'text' && layoutNow
-        ? Math.max(1, Math.min(8, layoutNow.cw * 1.2 / Math.max(1, pin.w0), layoutNow.ch * 1.2 / Math.max(1, pin.h0)))
-        : 8;
-      const pinchMax = alphaObj && layoutNow
-        ? Math.max(pinchMin, Math.min(8, layoutNow.cw / Math.max(1, pin.w0), layoutNow.ch / Math.max(1, pin.h0)))
-        : Math.max(pinchMin, textMax);
+      /* 最小、最大可以到幾倍：從手勢開始時的大小算，無論捏幾次都不能突破（規則見 utils/objectLift，原生同一份數字） */
+      const { min: pinchMin, max: pinchMax } = pinchRange(pin.base, getLayoutOffsetsRef.current?.(), objAlpha(pin.base));
       let k = Math.max(pinchMin, Math.min(pinchMax, dist / pin.d0));
       const { rotation: nrot } = pinchRotation(pin.rot0, ang - pin.a0);
       /* 倍率也吸一下：讓外接框的某一邊剛好落在畫布邊界／遮罩交界上。
@@ -4646,32 +4746,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       snapHaptic(guidesRef.current.length, pinchSnap.guides.length);
       guidesRef.current = pinchSnap.guides;
       queueMove(() => {
-        let nw = pin.w0 * k, nh = pin.h0 * k;
-        /* 文字：捏合中的框也用「放開後重新量框」的同一支 plainTextBox 量（照當下字級），
-           不用「起手的框 × 倍數」—— 框的固定留白不會跟著被放大縮小，捏合中與放開後完全一致，放開時不會跳。
-           被四邊擠壓過的文字維持原本的擠壓比例。在這裡（每一格畫面只跑一次）量，不在每個觸控事件裡量 */
-        let tBaseW = pin.textStretchBaseW0 * k, tBaseH = pin.textStretchBaseH0 * k;
-        if (pinchedObject?.type === 'text' && !pinchedObject.sym && pin.size0) {
-          const box = plainTextBox({ ...pinchedObject, size: pin.size0 * k }, true);
-          if (box) {
-            const rx = pin.w0 / Math.max(1e-6, pin.textStretchBaseW0), ry = pin.h0 / Math.max(1e-6, pin.textStretchBaseH0);
-            nw = box.w * rx; nh = box.h * ry; tBaseW = box.w; tBaseH = box.h;
-          }
-        }
-        const sx0 = pin.cx0 - nw / 2, sy0 = pin.cy0 - nh / 2;
+        const next = pinchResult(pin.base, k, nrot, z => plainTextBox(z, true));   // 每一格畫面只量一次
         setGuides(pinchSnap.guides);
-        setObjects(prev => prev.map(o => o.id === pin.id
-          ? { ...o, w: nw, h: nh, size: pin.size0 ? pin.size0 * k : o.size,
-              ...(o.type === 'text' && !o.sym ? {
-                textStretchBaseW: tBaseW,
-                textStretchBaseH: tBaseH,
-              } : null),
-              /* 整體縮放時紋理與圖形一起縮放，網格數量保持不變；
-                 四邊擠壓走另一條路徑，不會改這兩個基準。 */
-              textureBaseW: pin.textureBaseW0 * k,
-              textureBaseH: pin.textureBaseH0 * k,
-              x: sx0, y: sy0, rot: nrot }
-          : o));
+        setObjects(prev => prev.map(o => o.id === pin.id ? { ...o, ...next } : o));
       });
       return;
     }
@@ -4686,6 +4763,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           setObjDragging(true);
         }
       }
+      if (liftOwn.current) { if (d.moved) liftAwait.current = true; return; }   // 原生正在移動它
       /* selectOnly 有兩種：
          · pickId 不存在＝什麼都還沒選，這一下只能點選，不搬東西
          · pickId 存在＝已經有選中的物件，只是手指剛好按在別的物件上；
@@ -4934,6 +5012,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       setSelectedObj(objDragRef.current.pickId ?? objDragRef.current.id);
       setSelectedTarget(null);
     }
+    if (![...activePointers.current.keys()].some(id => id !== e.pointerId)) { if (!liftAwait.current) liftOwn.current = null; else window.setTimeout(() => { if (liftAwait.current && !activePointers.current.size) { liftAwait.current = false; liftOwn.current = null; } }, 400); }
     objDragRef.current = null;
     baseDragRef.current = null;
     objDraggingRef.current = false;
@@ -5123,7 +5202,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 第十四輪：一張圖模式畫布永遠畫整張（清晰度固定 1 倍，記憶體跟 1 倍時一樣）—— 放大後才交得出整張那層給原生 */
     const fitFullNow = targetCanvas === canvasRef.current && !previewCapture && fitDensity(), keepFF = forceFullPreviewRef.current;
     if (fitFullNow) forceFullPreviewRef.current = true;
-    try { return renderCollageScene({ liveMaskScale, maskScaleValue, photoRegionRef, objectsRef, committedImageTransform, liveHolesRef, committedHoles, imageState, layout, canvasRatio, chromeSelectionRef, targetCanvas, canvasRef, motionTransitionUntilRef, regionSceneStamp, selectedRegionPhotoRef, creativeSeam, regionHold, swapPaintForced, regionColour, regionSpatial, activeTab, previewCapture, baseEditingWas, baseEditGate, imageStateRef, leavingRef, activePointers, regionPaintRef, regionSliderHeld, objComposite, regionPreflight, regionSelectionFeedbackPending, decodedRegionPhotos, objDragRef, objPinchRef, objStretchRef, baseDragRef, basePinchRef, viewPinchRef, wheelUntilRef, regionGpuSceneKey, renderScale, regionColourActive, regionSpatialActive, animRef, regionEffectCapacity, regionWarmStage, regionPlacements, aroundBdRef, renderToCanvasRef, regionSpatialInput, placeOverMain, sceneColourWarmKey, regionTouches, adjustSubRef, activeTabRef, swapHoverRef, editingTextId, objCompositeBaseRef, compactSceneValue, maskSliderLive, objCompositePrewarm, objWarmStage, objPlacement, vidScratchRef, objGpuIdsRef, objFxCache, allSliderHeld, allBlendToolRef, allBlendStamp, allBlendKeyRef, allBlendDummy, allBlend, simpleAllFxRef, regionSceneKey, regionBlend, regionBlendTool, motionFrameRef, forceFullPreviewRef, motionLockRef, stageRef, sceneTileWindow, isLargeNativePhotoRegion, baseCssWRef, pinchBackingCapacity, polaPhotoRef, tunePrewarmPass, shapeSel, regionPhotoEditingRef, motionTargetFlashRef, swapSource, interactionRef, backdropSceneFingerprint, lutRevision, drawnScaleRef, lastMainDrawRef, lastPatternPaintRef, hideChromeRef, linkMode, glowIdle, guides, patternSceneIdentity, getHoleSize, holeType, customText, patternBaseRef, bvEdit, fxCanvasOf, baseVidCoverRef, maskImageState, patternType, baseMaskCanvasRef, maskTransform, maskColor, dotColor, dotGap, dotSize, dotSquash, stripeN, stripeDir, stripeA, stripeB, maskCacheKeyRef, fullMaskCanvasRef, regionDrawables, objEditImage, seamFlats, exportFlats, seamLiveRef, holeBackdropCanvasRef, regionAllRef, globalInner, aabbOf, tunePrewarmId, backdropObjectTokens, backdropObjectSerial, backdropPrefix, objDragging, objPinching, objStretching, tuningEdge, holeAngle, isHoleFullyInsideMask, basePatRef, cutMaskCacheKeyRef, editCaretRef, editingFieldRef, editingTextRef, fxTick, glowBmpRef, glowLayerCacheRef, glowLayerRef, glowMode, holeBdKeyRef, holeGlow, holeGlowColor, holeTopCacheRef, linkColor, linkGlowScratchRef, linkGlowTilesRef, linkLightCacheRef, lowerMaskCanvasRef, maxZoomRef, moShapeAmpRef, moShapeCfgRef, staticObjectTilesRef, symbolSizeTuningRef, viewTRef, waveObjectCanvasRef, sliderHeld, CreativeSeamless, applyPhotoFx, supportsResidentPhotoEffects, hasPhotoFx, getLoadedLut, warmPhotoFxSurface, warmPhotoSceneColour, awaitPhotoIdle, warmLowfiLut, PhotoSceneColour, supportsSceneColour, regionFrameOverlay: simple }); } finally {
+    try { return renderCollageScene({ liftPart: liftPartRef.current, liveMaskScale, maskScaleValue, photoRegionRef, objectsRef, committedImageTransform, liveHolesRef, committedHoles, imageState, layout, canvasRatio, chromeSelectionRef, targetCanvas, canvasRef, motionTransitionUntilRef, regionSceneStamp, selectedRegionPhotoRef, creativeSeam, regionHold, swapPaintForced, regionColour, regionSpatial, activeTab, previewCapture, baseEditingWas, baseEditGate, imageStateRef, leavingRef, activePointers, regionPaintRef, regionSliderHeld, objComposite, regionPreflight, regionSelectionFeedbackPending, decodedRegionPhotos, objDragRef, objPinchRef, objStretchRef, baseDragRef, basePinchRef, viewPinchRef, wheelUntilRef, regionGpuSceneKey, renderScale, regionColourActive, regionSpatialActive, animRef, regionEffectCapacity, regionWarmStage, regionPlacements, aroundBdRef, renderToCanvasRef, regionSpatialInput, placeOverMain, sceneColourWarmKey, regionTouches, adjustSubRef, activeTabRef, swapHoverRef, editingTextId, objCompositeBaseRef, compactSceneValue, maskSliderLive, objCompositePrewarm, objWarmStage, objPlacement, vidScratchRef, objGpuIdsRef, objFxCache, allSliderHeld, allBlendToolRef, allBlendStamp, allBlendKeyRef, allBlendDummy, allBlend, simpleAllFxRef, regionSceneKey, regionBlend, regionBlendTool, motionFrameRef, forceFullPreviewRef, motionLockRef, stageRef, sceneTileWindow, isLargeNativePhotoRegion, baseCssWRef, pinchBackingCapacity, polaPhotoRef, tunePrewarmPass, shapeSel, regionPhotoEditingRef, motionTargetFlashRef, swapSource, interactionRef, backdropSceneFingerprint, lutRevision, drawnScaleRef, lastMainDrawRef, lastPatternPaintRef, hideChromeRef, linkMode, glowIdle, guides, patternSceneIdentity, getHoleSize, holeType, customText, patternBaseRef, bvEdit, fxCanvasOf, baseVidCoverRef, maskImageState, patternType, baseMaskCanvasRef, maskTransform, maskColor, dotColor, dotGap, dotSize, dotSquash, stripeN, stripeDir, stripeA, stripeB, maskCacheKeyRef, fullMaskCanvasRef, regionDrawables, objEditImage, seamFlats, exportFlats, seamLiveRef, holeBackdropCanvasRef, regionAllRef, globalInner, aabbOf, tunePrewarmId, backdropObjectTokens, backdropObjectSerial, backdropPrefix, objDragging, objPinching, objStretching, tuningEdge, holeAngle, isHoleFullyInsideMask, basePatRef, cutMaskCacheKeyRef, editCaretRef, editingFieldRef, editingTextRef, fxTick, glowBmpRef, glowLayerCacheRef, glowLayerRef, glowMode, holeBdKeyRef, holeGlow, holeGlowColor, holeTopCacheRef, linkColor, linkGlowScratchRef, linkGlowTilesRef, linkLightCacheRef, lowerMaskCanvasRef, maxZoomRef, moShapeAmpRef, moShapeCfgRef, staticObjectTilesRef, symbolSizeTuningRef, viewTRef, waveObjectCanvasRef, sliderHeld, CreativeSeamless, applyPhotoFx, supportsResidentPhotoEffects, hasPhotoFx, getLoadedLut, warmPhotoFxSurface, warmPhotoSceneColour, awaitPhotoIdle, warmLowfiLut, PhotoSceneColour, supportsSceneColour, regionFrameOverlay: simple }); } finally {
       const mix = enterMixRef.current;
       if (mix && animRef.current && targetCanvas === canvasRef.current && !previewCapture && performance.now() >= motionTransitionUntilRef.current) canvasMix(targetCanvas, mix.from, smooth(mix.spent / 240));
  forceFullPreviewRef.current = keepFF; }
@@ -5870,7 +5949,13 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         { id: id(), type: 'image', img, src, ...at(.6, .36, u * .13, u * .13), rot: -15 } as any]);
       return 4;
     };
-    return () => { delete (window as any).__abaiCollageSetPhotoFx; delete (window as any).__abaiCollageAddText; delete (window as any).__abaiCollageAddMany; };
+    /* 專業測試（12/28 物件自己一個原生圖層）：空心、會發光的星形 —— 線條粗細不跟著放大，縮放途中要一直重畫 */
+    (window as any).__abaiCollageAddOutline = () => {
+      const offs = (getLayoutOffsetsRef.current ?? getLayoutOffsets)(); if (!offs) return false; const w = Math.min(offs.cw, offs.ch) * .3;
+      setObjects(prev => [...prev, { id: 'qa-' + Math.random().toString(36).slice(2, 7), type: 'shape', kind: 'star8', filled: false, lineBase: w, textureBaseW: w, textureBaseH: w, lineW: 6, dash: 0, color: '#ffd60a', glow: 40, glowColor: '#5ac8fa', opacity: 100, x: offs.cw / 2 - w / 2, y: offs.ch / 2 - w / 2, w, h: w, rot: 0 } as any]);
+      return true;
+    };
+    return () => { delete (window as any).__abaiCollageAddOutline; delete (window as any).__abaiCollageSetPhotoFx; delete (window as any).__abaiCollageAddText; delete (window as any).__abaiCollageAddMany; };
   }, [lutList]);
   const guidedBufs = useRef({ raw: new Uint8Array(0) });
   const guidedState = useRef<{ oGen: number; dKey: string; pAll: boolean; pRect: { x0: number; y0: number; pw: number; ph: number } | null }>({ oGen: -1, dKey: '', pAll: false, pRect: null });
@@ -6597,7 +6682,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const playing = allVideosRef.current().some(v => !v.paused);
     if (!alreadyDrawn && !animationOwnsPaintRef.current && !coveredByGlobal) renderToCanvas(canvasRef.current, playing ? playScale() : previewScaleRef.current);
     if (afterPaintRef.current.length) afterPaintRef.current = afterPaintRef.current.filter(fn => { try { return !fn(); } catch { return false; } });
-    if (chromeHoldRef.current) {
+    if (chromeHoldRef.current && !liftAwait.current) {   // 原生還沒把結果寫回來：框不要先在舊的位置出現
       chromeHoldRef.current = false;
       if (chromeHoldTimer.current != null) { clearTimeout(chromeHoldTimer.current); chromeHoldTimer.current = null; }
       // 跟剛畫好的畫布同一格出現
@@ -7106,7 +7191,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if(canvasRef.current){lastPatternPaintRef.current=null;renderToCanvasRef.current(canvasRef.current,previewScaleRef.current);}
     if(import.meta.env.DEV&&stageRef.current)stageRef.current.dataset.photoTransforms=JSON.stringify(photoRegionRef.current?.photos.map(p=>({src:p.src,zoom:p.zoom||1,x:p.offsetX||0,y:p.offsetY||0})));
   };
-  renderToCanvasRef.current = renderToCanvas;
+  renderToCanvasRef.current = renderToCanvas; renderSceneRef.current = renderScene;
   /** 分塊存檔畫一塊：成品座標的 win 那一塊畫進 c（c 會被設成 win 的大小）。跟整張存走同一條 renderToCanvas */
   const renderTileRef = useRef((c: HTMLCanvasElement, scale: number, win: { x: number; y: number; w: number; h: number }) => {
     const prior = hideChromeRef.current;
@@ -7128,6 +7213,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     decodedRegionPhotos: decodedRegionPhotos.current,
     fxCanvasOf,
     /* 測試用：整張由原生畫的比對（tests/native-parity/scene/solo.cjs）—— 重畫主畫面、拿主畫布、問原生層狀態 */
+    /* 測試用：選中的物件交給原生的三層（tests/webkit/object-lift.sh） */
+    lift: { paint: liftPaint, varies: (id: string) => liftVaries(objectsRef.current.find(z => z.id === id)), block: (id: string) => liftBlock(objectsRef.current.find(z => z.id === id), objectsRef.current, isBackdropMask, isVideoEl), pinch: (id: string, k: number, rot: number) => pinchResult(objectsRef.current.find(z => z.id === id), k, rot, z => plainTextBox(z, true)), put: (list: any[]) => { objectsRef.current = list; }, below: (id: string) => { const want: LiftPart = { id, part: 'prefix' }; liftPartRef.current = want; try { regionPaintRef.current?.(); } finally { liftPartRef.current = null; } return want.ok ? backdropPrefix.current?.canvas : null; } },
     paint: () => regionPaintRef.current?.(), canvas: () => canvasRef.current, layer: () => nativeLayerRef.current, previewScale: () => previewScaleRef.current, nativePath: nativeCellPath, offsets: () => getLayoutOffsets(), fitBase: () => { const o = getLayoutOffsets(); if (o) flushSync(() => setImageTransform((t: any) => clampBaseTransform(t, o))); },
     /* QA：用原生畫面打開「現在這份作品」（跟草稿存的內容一樣：作品設定＋圖案＋物件，不含照片元素） */
     openNative: () => import('../utils/nativeCollageOpen').then(m => m.openDraftInNative({ ...envSrcRef.current, __completeDraft: 1, holes, objects: objectsRef.current.map(({ img, ...rest }: any) => rest) }, photoUrlRef.current)),
@@ -7751,7 +7838,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   }, []);
 
   /** 網頁那層靜止時的樣子由哪些內容決定（動畫的參數不算）：離開動畫頁時跟進來時一樣，就直接用原生手上那張 */
-  stillLookRef.current = () => { try { return JSON.stringify([objects.map(({ mo: _mo, ...o }: any) => o), holes, layout, canvasRatio, imageTransform, maskColor, maskTransform, maskScale, patternType, dotColor, dotGap, dotSize, dotSquash,
+  stillLookRef.current = (skip?: string) => { try { return JSON.stringify([objects.map(({ mo: _mo, ...o }: any) => o.id === skip ? withoutPose(o) : o), holes, layout, canvasRatio, imageTransform, maskColor, maskTransform, maskScale, patternType, dotColor, dotGap, dotSize, dotSquash,
     stripeN, stripeDir, stripeA, stripeB, holeType, customText, holeAngle, linkMode, linkColor, glowMode, holeGlow, holeGlowColor, glowIdle, patternSceneIdentity, backdropSceneFingerprint, lutRevision, fontTick, [moShape.idle, moShape.amp],
     maskImageState && { ...maskImageState, img: undefined }, photoRegion && { ...photoRegion, photos: photoRegion.photos.map(p => p.src) }], compactSceneValue); } catch { return ''; } };
   /* 12/22（使用者：進出動畫頁的時候，預覽畫面每個物件會錯位、時機不同）

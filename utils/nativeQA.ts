@@ -3743,6 +3743,8 @@ async function scenarioPro(run: string) {
       /** 選中的那個物件現在在螢幕哪裡（看它的選取框） */
       const chosen = () => { const el = Array.from(document.querySelectorAll('[data-creative-stage] rect[data-frame-snap]')).filter(x => !x.closest('[data-region-selection-frame]')).map(x => x.getBoundingClientRect()).filter(r => r.width > 12 && r.height > 12)[0]; return el ? { x: el.left + el.width / 2, y: el.top + el.height / 2, w: el.width, h: el.height } : null; };
       const creative = async (n = 3) => { const f = await photos(n); (window as any).__abaiQAFiles = () => f; click(await waitFor(() => findButton(TOOL_ENTRY.collage), 20000, '創意拼圖入口')); const st = await stageOf(); await settle(); await sleep(2500); return st; };
+      /** 等選中的物件交給原生（三層都送到、而且跟現在畫的是同一份），回傳花多久 */
+      const liftReady = async (nat: any) => { const t0 = performance.now(); while (performance.now() - t0 < 4000) { const s = await nat?.liftStat?.().catch(() => null), l = (window as any).__abaiLift; if (!s) return '沒有原生'; if (s.attached && s.shown && s.id === l?.id && !(await sleep(120), false)) { const e = await nat.liftStat(); if (e.gen === s.gen && e.id === s.id) return `${(performance.now() - t0).toFixed(0)} 毫秒內、交出去花 ${l.ms}、其中畫 ${l.drawMs}`; } await sleep(40); } return `4 秒還沒好：${(window as any).__abaiLift?.why ?? '不知道原因'}`; };
       const nothing = async (st: HTMLElement) => { const r = st.getBoundingClientRect(); await tapAt(r.left + 4, r.top + 4); await sleep(900); };
       /** 畫面上點得到照片區照片的一點（由上往下找） */
       const photoSpot = (st: HTMLElement) => { const r = st.getBoundingClientRect(), hit = (window as any).__abaiHitPhoto as ((x: number, y: number) => number | null) | undefined;
@@ -3840,9 +3842,51 @@ async function scenarioPro(run: string) {
             const st = await creative(4), pe = sender(st); await nothing(st); g.__abaiCollageAddText?.(); await sleep(1300);
             const c = (st.querySelector('canvas') as HTMLCanvasElement).getBoundingClientRect(), mx = c.left + c.width / 2, my = c.top + c.height / 2;
             if (!chosen()) { await tapAt(mx, my); await sleep(800); } const a = chosen(); if (!a) return { ok: false, detail: '文字點不到（測試要修）' };
-            pe('down', 41, a.x, a.y); await raf();
-            const end = await snapSpeedCheck({ say, move: (x, y) => pe('move', 41, x, y), pos: chosen, guides: () => document.querySelectorAll('[data-creative-alignment-guides] line').length, home: a, line: mx, frame: raf, sleep });
+            /* 12/28 起：移動、吸附、對齊線都在原生。位置跟線的數量問原生 */
+            const nat = await nativePlugin<any>('NativeCollageLayer').catch(() => null), cw = await liftReady(nat); let live: any = null, on = !!nat?.liftStat, base = 0;
+            pe('down', 41, a.x, a.y); await sleep(120); if (on) { live = await nat.liftStat(); say(live.mode === 'drag', `按下去由原生接手（${live.mode}；${g.__abaiLift?.grab ?? '沒問'}；${cw}）`); }
+            const watch = (async () => { while (on) { live = await nat.liftStat().catch(() => live); await sleep(0); } })();
+            const byNative = !!live, end = await snapSpeedCheck({ say, move: (x, y) => pe('move', 41, x, y), pos: byNative ? () => ({ x: c.left + live.cx / live.cw * c.width, y: c.top + live.cy / live.ch * c.height }) : chosen, guides: byNative ? () => live.guides : () => document.querySelectorAll('[data-creative-alignment-guides] line').length,
+              ...(byNative ? { snaps: () => live.snaps - base, clear: () => { base = live.snaps; }, slack: 48 } : {}), home: a, line: mx, frame: raf, sleep });
+            on = false; await watch;
             pe('up', 41, end.x, end.y); await sleep(300); say(!document.querySelector('[data-creative-alignment-guides]'), '放手後對齊線收掉'); const f = chosen(); say(!!f && Math.abs(f.x - mx) < 1, `放手後真的停在中線上（差 ${f ? Math.abs(f.x - mx).toFixed(1) : '?'} 點）`);
+          } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
+          return { ok, detail: lines.join('；') };
+        } },
+        { id: 'collageLift120', name: '創意拼圖移動、縮放、旋轉物件：原生圖層每秒 120 格、緊跟手指、按著＝放手、放手不跳', limitSec: 240, run: async (): Promise<StepOut> => {
+          const lines: string[] = []; let ok = true; const g = window as any, say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
+          const nat = await nativePlugin<any>('NativeCollageLayer').catch(() => null); if (!nat?.liftDrive) return { ok: false, detail: '✗ 這一版沒有原生物件圖層' };
+          const fast = (label: string, d: any) => { const rate = d.ticks / Math.max(1, d.ms) * 1000, want = d.lowPower ? 60 : Math.min(120, d.maxHz || 60);
+            say(!!d.ok && rate > want * .85 && d.slowest < 1000 / want * 3.2, `${label}：每秒 ${rate.toFixed(0)} 格（螢幕上限 ${want}${d.lowPower ? '、省電模式' : ''}）、最久一格 ${Number(d.slowest).toFixed(0)} 毫秒、畫面真的換了 ${d.steps} 次${d.ok ? '' : `；${d.why}`}`); };
+          try {
+            const st = await creative(4), pe = sender(st), m0 = await memMB();
+            for (const [name, add] of [['文字', () => g.__abaiCollageAddText?.()], ['空心發光星形', () => g.__abaiCollageAddOutline?.()], ['貼圖', async () => { await g.__abaiCollageAddMany?.(); }]] as const) {
+              await nothing(st); await add(); await sleep(1300); const c = st.querySelector('canvas')!.getBoundingClientRect();
+              const aim = name === '貼圖' ? { x: c.left + c.width * .6, y: c.top + c.height * .36 } : { x: c.left + c.width / 2, y: c.top + c.height / 2 };
+              if (!chosen()) { await tapAt(aim.x, aim.y); await sleep(700); } const a = chosen(); if (!a) { say(false, `${name}：點不到（測試要修）`); continue; }
+              const ready = await liftReady(nat), s0 = await nat.liftStat(); say(s0.attached && s0.shown, `${name}：選中後交給原生（${ready}、物件圖 ${s0.px}）`); if (!s0.attached) continue;
+              const grab = async (two = false) => { pe('down', 41, two ? a.x - 60 : a.x, a.y); if (two) { await raf(); pe('down', 42, a.x + 60, a.y); } for (let i = 0; i < 20; i++) { await sleep(25); const s = await nat.liftStat(); if (s.mode === (two ? 'pinch' : 'drag')) return true; } return false; };
+              /* 移動 */
+              const went = await grab(); say(went, `${name}：手指按下，原生接手（${g.__abaiLift?.grab ?? '沒問'}）`);
+              if (went) { await watchPause(true); const d = await nat.liftDrive({ from: [a.x, a.y], to: [a.x + 70, a.y - 84], ms: 900 }); await watchPause(false); fast(`${name}移動`, d); say(d.off < .6, `${name}移動時跟手指最多差 ${Number(d.off).toFixed(2)} 點（要 <0.6）`);
+                pe('move', 41, a.x + 70, a.y - 84); await sleep(400); const s = await nat.liftStat();
+                if (!await heldSame(`${name}移動`, `lift-${name === '文字' ? 't' : name === '貼圖' ? 'i' : 's'}`, () => spot(a.x + 70, a.y - 84, Math.max(90, a.w * 1.1)), () => pe('up', 41, a.x + 70, a.y - 84), lines)) ok = false;
+                const e = chosen(), ex = c.left + s.cx / s.cw * c.width, ey = c.top + s.cy / s.ch * c.height; say(!!e && Math.hypot(e.x - ex, e.y - ey) < .8, `${name}放手後選取框就在物件上（差 ${e ? Math.hypot(e.x - ex, e.y - ey).toFixed(2) : '?'} 點）`);
+                pe('down', 41, a.x + 70, a.y - 84); await sleep(150); for (let i = 1; i <= 12; i++) { pe('move', 41, a.x + 70 - 70 * i / 12, a.y - 84 + 84 * i / 12); await raf(); } await sleep(200); pe('up', 41, a.x, a.y); await sleep(900); }
+              /* 縮放＋旋轉 */
+              await liftReady(nat); const b = chosen() ?? a; a.x = b.x; a.y = b.y; const pinched = await grab(true); say(pinched, `${name}：兩指按下，原生接手（${g.__abaiLift?.grab ?? '沒問'}）`);
+              if (pinched) { await watchPause(true); const to = [a.x - 72, a.y - 34, a.x + 72, a.y + 34], d = await nat.liftDrive({ from: [a.x - 60, a.y, a.x + 60, a.y], to, ms: 1200 }); await watchPause(false); fast(`${name}縮放旋轉`, d);
+                pe('move', 41, to[0], to[1]); pe('move', 42, to[2], to[3]); await sleep(500); const s = await nat.liftStat(), k = Math.hypot(144, 68) / 120;
+                say(Math.abs(s.grown - k) < .03 && Math.abs(Math.abs(s.rot - s0.rot) - 25.3) < 1.5, `${name}大小、角度照手指走（放大 ${Number(s.grown).toFixed(2)} 倍、應 ${k.toFixed(2)}；轉 ${(s.rot - s0.rot).toFixed(1)} 度、應 ±25.3）`);
+                if (name === '空心發光星形') say(s.redraws >= 8 && s.stale < .12, `縮放途中換上重畫的 ${s.redraws} 次、線條粗細最多差 ${(s.stale * 100).toFixed(1)}%（要 <12%）`);
+                if (!await heldSame(`${name}縮放旋轉`, `liftz-${name === '文字' ? 't' : name === '貼圖' ? 'i' : 's'}`, () => spot(a.x, a.y, Math.max(90, a.w * 1.3)), () => { pe('up', 42, to[2], to[3]); pe('up', 41, to[0], to[1]); }, lines)) ok = false; }
+            }
+            /* 很快地連續拖十次、拖到一半多一根手指：不能卡住、不能跑掉 */
+            const q = chosen(); if (q) { let bad = 0; for (let i = 0; i < 10; i++) { const p = chosen() ?? q, dx = i % 2 ? -34 : 34; pe('down', 41, p.x, p.y); await sleep(40); for (let j = 1; j <= 8; j++) { pe('move', 41, p.x + dx * j / 8, p.y); await raf(); } pe('up', 41, p.x + dx, p.y); await sleep(260); const e = chosen(); if (!e || Math.abs(e.x - p.x - dx) > 5) bad++; }
+              say(!bad, `連續快拖 10 次，每次都停在手指放開的地方（${bad} 次不對）`);
+              const p = chosen() ?? q; await liftReady(nat); pe('down', 41, p.x, p.y); await sleep(120); pe('move', 41, p.x + 20, p.y); await raf(); pe('down', 42, p.x + 90, p.y); await sleep(120); pe('move', 42, p.x + 110, p.y); await sleep(120); pe('up', 42, p.x + 110, p.y); await sleep(100); pe('up', 41, p.x + 20, p.y); await sleep(900); const s = await nat.liftStat(); say(s.mode === 'idle' && !!chosen(), `拖到一半加一根手指再放開：正常結束（${s.mode}）`); }
+            await nothing(st); const m1 = await memMB(); if (typeof m0 === 'number' && typeof m1 === 'number') say(m0 - m1 < 200, `可用記憶體 ${m0} → ${m1}MB（不能少超過 200）`);
+            if (g.__abaiLift?.why) lines.push(`（最後一次沒交出去的原因：${g.__abaiLift.why}）`);
           } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
           return { ok, detail: lines.join('；') };
         } },

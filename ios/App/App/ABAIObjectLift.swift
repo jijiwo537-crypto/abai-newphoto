@@ -1,0 +1,283 @@
+import UIKit
+
+/// 拼圖裡選中的那個物件：自己一個原生圖層。
+/// 畫面分三層（物件下面、物件本身、物件上面）都掛在上層圖那個圖層底下，疊起來跟整張一模一樣。
+/// 手指一動只改中間那層的位置、大小、角度，不重畫、不經過網頁；對齊、吸附、震動、對齊線也都在這裡，
+/// 放手才把結果告訴網頁寫進作品。規則在 ABAIObjectGesture。
+final class ABAIObjectLift {
+    /// 物件與吸附的資料，單位都是作品座標
+    struct Config {
+        var id = "", cw = 1.0, ch = 1.0
+        var cx = 0.0, cy = 0.0, w = 1.0, h = 1.0, rot = 0.0
+        /// 看得到的範圍佔外框的比例（左、上、右、下）
+        var ink = [0.0, 0.0, 1.0, 1.0]
+        var lines = ABAIObjectGesture.Lines(cw: 1, ch: 1, xs: [], ys: [], seamXs: [], seamYs: [], midXs: [], midYs: [])
+        /// 其他物件：中心 x、y，外框的左、右、上、下（同中心時縮放可以對齊它的邊）
+        var mates: [[Double]] = []
+        var snap = true, kMin = 0.15, kMax = 8.0
+        /// 縮放時樣子不是等比變大的（空心圖形線條粗細固定…）：縮放途中要一直換上照目前大小重畫的圖
+        var redraw = false
+    }
+    /// 一張圖、它在整張拼圖裡的範圍（0～1），還有畫它的那一刻物件的中心、角度、已經放大幾倍
+    struct Picture { let image: CGImage; let at: CGRect; var center = CGPoint.zero; var rot = 0.0; var k = 1.0 }
+    enum Mode { case idle, waiting, drag, pinch, done }
+
+    private weak var host: CALayer?
+    private let clip = CALayer(), object = CALayer(), above = CALayer(), guideBox = CALayer()
+    private var guideLayers: [CAShapeLayer] = []
+    private(set) var cfg = Config()
+    private var plain: Picture?, big: Picture?, live: Picture?, aboveFull: CGImage?, aboveFit: CGImage?
+    /// 1 倍時用的那張：先平均縮成剛好等於螢幕像素（跟上層圖同一種縮法）
+    private var fit: (image: CGImage, frame: CGRect)?
+    /// 從換上 plain 那一刻起累積放大幾倍
+    private var grown = 1.0
+    /// 上一次請網頁重畫時的大小、還在等的那一次、第幾次
+    private var asked = 1.0, askedRot = 0.0, waiting = false, askedAt = 0.0
+    private(set) var redraws = 0, stale = 0.0
+
+    /// 現在整張拼圖放大幾倍
+    var zoom: () -> CGFloat = { 1 }
+    /// 結果：mode＝drag／pinch／tap
+    var onEnd: ((_ mode: String, _ cx: Double, _ cy: Double, _ k: Double, _ rot: Double) -> Void)?
+    var onSnap: (() -> Void)?
+    /// 請網頁照目前的大小重畫物件：k＝從這次縮放開始算的倍率、grown＝換回來時要標的倍率
+    var onRedraw: ((_ k: Double, _ grown: Double, _ rot: Double) -> Void)?
+
+    private(set) var mode = Mode.idle
+    var active: Bool { mode != .idle }
+    var attached: Bool { clip.superlayer != nil }
+    private var points: [CGPoint] = [], starts: [CGPoint] = []
+    private var from = Config(), d0 = 1.0, a0 = 0.0, k = 1.0, moved = false
+    private var held: ABAIObjectGesture.Held?, guides: [ABAIObjectGesture.Guide] = [], speed = ABAIObjectGesture.Speed()
+    private var link: CADisplayLink?
+    private(set) var snaps = 0
+
+    init() {
+        let still: [String: CAAction] = ["contents": NSNull(), "position": NSNull(), "bounds": NSNull(), "transform": NSNull(), "hidden": NSNull(), "frame": NSNull(), "path": NSNull(), "sublayers": NSNull(), "anchorPoint": NSNull(), "lineWidth": NSNull(), "opacity": NSNull()]
+        for l in [clip, object, above, guideBox] { l.actions = still; l.contentsGravity = .resize }
+        object.minificationFilter = .trilinear; object.allowsEdgeAntialiasing = false
+        clip.masksToBounds = true; clip.addSublayer(object)
+    }
+
+    // MARK: 圖層
+
+    func attach(to layer: CALayer) {
+        host = layer
+        if clip.superlayer !== layer { for l in [clip, above, guideBox] { l.removeFromSuperlayer(); layer.addSublayer(l) } }
+    }
+    func detach() {
+        stop(); mode = .idle
+        for l in [clip, above, guideBox] { l.removeFromSuperlayer() }
+        object.contents = nil; above.contents = nil; plain = nil; big = nil; live = nil; waiting = false; fit = nil; aboveFull = nil; aboveFit = nil; cfg.id = ""
+    }
+    /// 一次換好：設定、物件的圖（有給才換）、上面那層（nil＝不動、.some(nil)＝沒有東西）
+    func update(_ c: Config, object p: Picture?, above a: CGImage??) {
+        cfg = c
+        if var p = p { p.center = CGPoint(x: c.cx, y: c.cy); p.rot = c.rot; plain = p; big = nil; live = nil; waiting = false; fit = nil; grown = 1; asked = 1; askedRot = c.rot }
+        if let a = a { aboveFull = a; aboveFit = nil }
+        layout()
+    }
+    /// 放大、旋轉時用的清楚版（同一個物件、同一個樣子，只是畫得更細）
+    func sharpen(_ p: Picture, id: String) { guard id == cfg.id, plain != nil else { return }; var q = p; q.center = CGPoint(x: cfg.cx, y: cfg.cy); q.rot = cfg.rot; q.k = grown; big = q; place() }
+    /// 縮放途中重畫好的那張（中心照這次縮放開始時的，縮放時中心不動）
+    func redrawn(_ p: Picture?, k: Double, rot: Double, id: String) {
+        waiting = false; guard id == cfg.id, plain != nil, let p = p, k > 0 else { return }
+        var q = p; q.center = CGPoint(x: from.cx, y: from.cy); q.rot = rot; q.k = k; live = q; redraws += 1; place()
+    }
+
+
+    /// 上層圖那個圖層換了位置或大小、放大倍率變了
+    func layout() {
+        guard let h = host, attached else { return }
+        let b = h.bounds
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for l in [clip, above, guideBox] where l.frame != b { l.frame = b; fit = nil; aboveFit = nil }
+        if let full = aboveFull {
+            if zoom() < 1.05 { if aboveFit == nil { aboveFit = ABAICollageLayerView.screenSized(full, b) ?? full }; above.contents = aboveFit } else { above.contents = full }
+        } else { above.contents = nil }
+        place()
+        CATransaction.commit()
+    }
+    private func screenFit(_ p: Picture, _ b: CGRect) -> (CGImage, CGRect)? {
+        let s = UIScreen.main.scale
+        let r = CGRect(x: p.at.minX * b.width * s, y: p.at.minY * b.height * s, width: p.at.width * b.width * s, height: p.at.height * b.height * s), q = r.integral
+        guard q.width > 0, q.height > 0, q.width <= 4096, q.height <= 4096,
+              let c = CGContext(data: nil, width: Int(q.width), height: Int(q.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+        c.interpolationQuality = .medium
+        c.draw(p.image, in: CGRect(x: r.minX - q.minX, y: q.maxY - r.maxY, width: r.width, height: r.height))
+        return c.makeImage().map { ($0, CGRect(x: q.minX / s, y: q.minY / s, width: q.width / s, height: q.height / s)) }
+    }
+    /// 物件那層照現在的位置、大小、角度擺好
+    private func place() {
+        guard let h = host, attached, let p = plain, cfg.cw > 0 else { return }
+        let b = h.bounds, u = b.width / CGFloat(cfg.cw), z = max(0.01, zoom())
+        let same = abs(grown - p.k) < 1e-4 && abs(cfg.rot - p.rot) < 1e-3
+        var pic = p, frame = CGRect.zero
+        if !same, let g = live ?? big { pic = g }
+        var image = pic.image; let size = grown / pic.k, turned = cfg.rot - pic.rot
+        if mode == .pinch, cfg.redraw, moved { stale = max(stale, abs(log(size))) }
+        frame = CGRect(x: pic.at.minX * b.width, y: pic.at.minY * b.height, width: pic.at.width * b.width, height: pic.at.height * b.height)
+        if same, z < 1.05 {
+            if fit == nil, let f = screenFit(p, b) { fit = (f.0, f.1) }
+            if let f = fit { image = f.image; frame = f.frame }
+        }
+        guard frame.width > 0, frame.height > 0 else { return }
+        /* 圖是照「畫圖那一刻的中心」擺的；只有移動時對齊整數個螢幕像素，跟停下來時一樣銳利 */
+        let home = CGPoint(x: pic.center.x * u, y: pic.center.y * u)
+        var dx = CGFloat(cfg.cx) * u - home.x, dy = CGFloat(cfg.cy) * u - home.y
+        if same { let s = UIScreen.main.scale * z; dx = (dx * s).rounded() / s; dy = (dy * s).rounded() / s }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if object.contents == nil || (object.contents as AnyObject) !== image { object.contents = image }
+        object.bounds = CGRect(origin: .zero, size: frame.size)
+        object.anchorPoint = CGPoint(x: (home.x - frame.minX) / frame.width, y: (home.y - frame.minY) / frame.height)
+        object.position = CGPoint(x: home.x + dx, y: home.y + dy)
+        object.setAffineTransform(same ? .identity : CGAffineTransform(rotationAngle: CGFloat(turned * .pi / 180)).scaledBy(x: CGFloat(size), y: CGFloat(size)))
+        CATransaction.commit()
+    }
+    /// 大小變了就請網頁重畫；一次只等一張，回來了才請下一張（最久等 0.4 秒，避免漏了一次就停住）
+    private func askRedraw() {
+        guard cfg.redraw, mode == .pinch, moved, abs(log(grown / asked)) > 0.004 || abs(cfg.rot - askedRot) > 0.5 else { return }
+        let now = CACurrentMediaTime(); if waiting, now - askedAt < 0.4 { return }
+        waiting = true; askedAt = now; asked = grown; askedRot = cfg.rot; onRedraw?(k, grown, cfg.rot)
+    }
+
+    // MARK: 手指
+
+    private var unitsPerPoint: Double { guard let h = host, h.bounds.width > 0 else { return 1 }; return cfg.cw / Double(h.bounds.width * max(0.01, zoom())) }
+    /// 網頁確認這次是在動選中的物件 → 從手指按下的地方接手
+    func grab(starts s: [CGPoint], now p: [CGPoint]) -> Bool {
+        guard attached, plain != nil, !p.isEmpty, p.count <= 2, s.count == p.count else { return false }
+        speed.reset(); held = nil; mode = .waiting; redraws = 0; stale = 0; waiting = false
+        begin(p.count == 2 ? p : s, p); return true
+    }
+    private func begin(_ s: [CGPoint], _ p: [CGPoint]) {
+        points = p; starts = s; from = cfg; moved = false; k = 1; held = nil
+        if p.count >= 2 { mode = .pinch; d0 = max(1, dist(s)); a0 = angle(s) } else { mode = .drag }
+        if link == nil {
+            let l = CADisplayLink(target: Ticker { [weak self] in self?.step($0) }, selector: #selector(Ticker.tick(_:)))
+            l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+            l.add(to: .main, forMode: .common); link = l
+        }
+        apply()
+    }
+    private func dist(_ p: [CGPoint]) -> Double { Double(hypot(p[0].x - p[1].x, p[0].y - p[1].y)) }
+    private func angle(_ p: [CGPoint]) -> Double { Double(atan2(p[1].y - p[0].y, p[1].x - p[0].x)) * 180 / .pi }
+    /// 手指數目變了。p＝還按著的手指（照放上來的順序）
+    func fingers(_ p: [CGPoint]) {
+        switch mode {
+        case .idle, .waiting: return
+        case .drag where p.count == 2: finish(); begin(p, p)          // 第二根手指放上來：先記下拖到哪裡，再開始縮放
+        case .drag, .pinch, .done:
+            if mode != .done { finish() }
+            if p.isEmpty { stop(); mode = .idle } else { mode = .done }   // 剩下那根手指不接著拖
+        }
+    }
+    func move(_ p: [CGPoint]) {
+        guard mode == .drag || mode == .pinch, p.count == points.count else { return }
+        points = p; apply()
+    }
+    private func apply() {
+        speed.add(CACurrentMediaTime() * 1000, points)
+        let u = unitsPerPoint
+        if mode == .drag {
+            let dx = Double(points[0].x - starts[0].x) * u, dy = Double(points[0].y - starts[0].y) * u
+            if !moved { if hypot(dx, dy) <= 3 { return }; moved = true }
+            var cx = from.cx + dx, cy = from.cy + dy, lit: [ABAIObjectGesture.Guide] = []
+            if cfg.snap, !speed.fast {
+                let r = ABAIObjectGesture.move(cfg.lines, cx: cx, cy: cy, ext: extent(from.w, from.h, from.rot), reach: max(0.75, u * 4), held: held)
+                cx = r.x; cy = r.y; held = r.held; lit = r.guides
+            } else { held = nil }
+            cfg.cx = cx; cfg.cy = cy; show(lit)
+        } else if mode == .pinch, points.count >= 2 {
+            let d = max(1, dist(points)), turn = angle(points) - a0
+            if !moved { if abs(d - d0) < 2, abs((turn + 540).truncatingRemainder(dividingBy: 360) - 180) < 2 { return }; moved = true }
+            let lo = from.kMin, hi = max(from.kMin, from.kMax)
+            var q = min(hi, max(lo, d / d0)), lit: [ABAIObjectGesture.Guide] = []
+            let rot = ABAIObjectGesture.rotation(base: from.rot, travel: turn).rotation
+            if cfg.snap, !speed.fast {
+                var xs = [0, cfg.cw], ys = [0, cfg.ch]; let near = max(0.35, u * 0.75)
+                for m in cfg.mates where m.count == 6 && abs(m[0] - from.cx) <= near && abs(m[1] - from.cy) <= near { xs += [m[0] + m[2], m[0] + m[3]]; ys += [m[1] + m[4], m[1] + m[5]] }
+                let r = ABAIObjectGesture.scale(q, cx: from.cx, cy: from.cy, ext: extent(from.w, from.h, rot), xs: xs, ys: ys, perPoint: u)
+                q = min(hi, max(lo, r.k)); lit = r.guides
+            }
+            grown *= q / k; k = q
+            cfg.w = from.w * q; cfg.h = from.h * q; cfg.rot = rot; show(lit); askRedraw()
+        }
+        place()
+    }
+    private func extent(_ w: Double, _ h: Double, _ rot: Double) -> ABAIObjectGesture.Extent {
+        let r = rot * .pi / 180, c = cos(r), s = sin(r)
+        var e = ABAIObjectGesture.Extent(l: .infinity, r: -.infinity, t: .infinity, b: -.infinity)
+        for fx in [cfg.ink[0], cfg.ink[2]] { for fy in [cfg.ink[1], cfg.ink[3]] {
+            let x = (fx - 0.5) * w, y = (fy - 0.5) * h, X = x * c - y * s, Y = x * s + y * c
+            e.l = min(e.l, X); e.r = max(e.r, X); e.t = min(e.t, Y); e.b = max(e.b, Y)
+        } }
+        return e
+    }
+    private func finish() {
+        let how = !moved ? "tap" : mode == .pinch ? "pinch" : "drag", r = k
+        cfg.kMin = from.kMin / r; cfg.kMax = max(cfg.kMin, from.kMax / r)
+        show([]); place(); moved = false; k = 1
+        onEnd?(how, cfg.cx, cfg.cy, r, cfg.rot)
+    }
+    /// 中途被收走（換成網頁顯示、圖層要關）：停在現在的位置
+    func cancel() { guard active else { return }; if mode == .drag || mode == .pinch { finish() }; stop(); mode = .idle }
+    private func stop() { link?.invalidate(); link = nil; show([]) }
+
+    // MARK: 對齊線
+
+    private func show(_ g: [ABAIObjectGesture.Guide]) {
+        if g.count > guides.count { snaps += 1; onSnap?() }
+        guard g != guides || !g.isEmpty else { return }
+        guides = g
+        guard let h = host, cfg.cw > 0, cfg.ch > 0 else { return }
+        let b = h.bounds, z = max(0.01, zoom()), half = 0.8 / z
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        while guideLayers.count < g.count {
+            let l = CAShapeLayer(); l.strokeColor = UIColor.white.cgColor; l.fillColor = nil; l.actions = guideBox.actions
+            guideBox.addSublayer(l); guideLayers.append(l)
+        }
+        for (i, l) in guideLayers.enumerated() {
+            guard i < g.count else { if l.path != nil { l.path = nil; l.removeAllAnimations() }; continue }
+            let v = g[i].vertical, len = v ? b.width : b.height, at = min(len - half, max(half, CGFloat(g[i].at / (v ? cfg.cw : cfg.ch)) * len))
+            let p = CGMutablePath()
+            p.move(to: v ? CGPoint(x: at, y: 0) : CGPoint(x: 0, y: at)); p.addLine(to: v ? CGPoint(x: at, y: b.height) : CGPoint(x: b.width, y: at))
+            l.frame = b; l.lineWidth = 1.6 / z; l.lineDashPattern = [NSNumber(value: Double(6 / z)), NSNumber(value: Double(5 / z))]; l.path = p
+            if l.animation(forKey: "march") == nil, !UIAccessibility.isReduceMotionEnabled {
+                let a = CABasicAnimation(keyPath: "lineDashPhase"); a.fromValue = 0; a.toValue = -11 / z; a.duration = 0.6; a.repeatCount = .infinity
+                a.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120); l.add(a, forKey: "march")
+            }
+        }
+        CATransaction.commit()
+    }
+
+    // MARK: 每一格
+
+    private final class Ticker { let f: (CADisplayLink) -> Void; init(_ f: @escaping (CADisplayLink) -> Void) { self.f = f }; @objc func tick(_ l: CADisplayLink) { f(l) } }
+    /// 專業測試：自動走的手指。每一格照時間算出位置，走完停住
+    struct Drive { var from: [CGPoint]; var to: [CGPoint]; var ms: Double; var began = 0.0; var done: ([String: Any]) -> Void; var last = 0.0; var gaps: [Double] = []; var off = 0.0; var steps = 0; var shown = CGPoint(x: -1e9, y: 0) }
+    var drive: Drive?
+    private func step(_ l: CADisplayLink) {
+        if var d = drive {
+            let now = l.timestamp * 1000; if d.began == 0 { d.began = now } else { d.gaps.append(now - d.last) }; d.last = now
+            let t = min(1, (now - d.began) / d.ms), e = t * t * (3 - 2 * t)
+            let p = zip(d.from, d.to).map { CGPoint(x: $0.x + ($1.x - $0.x) * CGFloat(e), y: $0.y + ($1.y - $0.y) * CGFloat(e)) }
+            drive = d; move(p)
+            if let q = object.presentation()?.position, hypot(q.x - d.shown.x, q.y - d.shown.y) > 0.01 { d.shown = q; d.steps += 1 }
+            if mode == .drag, moved, guides.isEmpty { let u = unitsPerPoint; d.off = max(d.off, hypot(cfg.cx - from.cx - Double(p[0].x - starts[0].x) * u, cfg.cy - from.cy - Double(p[0].y - starts[0].y) * u) / u) }
+            if t >= 1 {
+                drive = nil; let g = d.gaps.sorted(), sum = g.reduce(0, +)
+                d.done(["ticks": g.count, "ms": sum, "slowest": g.last ?? 0, "p95": g.isEmpty ? 0 : g[Int(Double(g.count - 1) * 0.95)], "off": d.off, "steps": d.steps, "maxHz": UIScreen.main.maximumFramesPerSecond, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled])
+            } else { drive = d }
+            return
+        }
+        /* 手指停住也要繼續看：慢下來才吸附 */
+        if mode == .drag || mode == .pinch { apply() }
+    }
+    /// 專業測試：現在的狀態
+    var stat: [String: Any] {
+        ["id": cfg.id, "attached": attached, "mode": "\(mode)", "cw": cfg.cw, "ch": cfg.ch, "cx": cfg.cx, "cy": cfg.cy, "w": cfg.w, "h": cfg.h, "rot": cfg.rot, "grown": grown, "guides": guides.count, "snaps": snaps, "fast": speed.fast, "big": big != nil, "redraws": redraws, "stale": stale, "above": aboveFull != nil,
+         "px": plain.map { "\($0.image.width)x\($0.image.height)" } ?? "", "bigPx": big.map { "\($0.image.width)x\($0.image.height)" } ?? ""]
+    }
+}

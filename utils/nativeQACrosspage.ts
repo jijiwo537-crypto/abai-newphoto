@@ -15,16 +15,17 @@ const one = <T extends HTMLElement>(q: string) => document.querySelector<T>(q);
 const frame = () => new Promise<number>(r => requestAnimationFrame(r));
 
 /** 對齊線只在手指慢的時候出現（跨頁、創意拼圖共用的測法）。move 送一次手指位置；pos 讀物件現在的中心 */
-export async function snapSpeedCheck(o: { say: (ok: boolean, t: string) => void; move: (x: number, y: number) => void; pos: () => { x: number; y: number } | null; guides: () => number; home: { x: number; y: number }; line: number; frame: () => Promise<any>; sleep: (ms: number) => Promise<any> }) {
+export async function snapSpeedCheck(o: { say: (ok: boolean, t: string) => void; move: (x: number, y: number) => void; pos: () => { x: number; y: number } | null; guides: () => number; home: { x: number; y: number }; line: number; frame: () => Promise<any>; sleep: (ms: number) => Promise<any>; snaps?: () => number; clear?: () => void; slack?: number }) {
   const { say, move, pos, guides, home, line, frame, sleep } = o, y = home.y + 31;   // 往下移開，先離開上下的對齊線
-  const snaps = () => (((window as any).__abaiHapticLog || []) as { kind: string }[]).filter(v => v.kind === 'snap').length, clear = () => { (window as any).__abaiHapticLog = []; };
+  /* 原生自己移動物件時，位置和震動次數要問原生（問一次晚一格，所以容許多一格的移動量；真正差多少由 collageLift120 在原生量） */
+  const slack = o.slack ?? 24, snaps = o.snaps ?? (() => (((window as any).__abaiHapticLog || []) as { kind: string }[]).filter(v => v.kind === 'snap').length), clear = o.clear ?? (() => { (window as any).__abaiHapticLog = []; });
   const dx0 = home.x - (pos()?.x ?? home.x); let x = home.x;
   const go = async (to: number, perFrame: number, each?: () => void) => { while (Math.abs(to - x) > .01) { x += Math.sign(to - x) * Math.min(perFrame, Math.abs(to - x)); move(x, y); await frame(); each?.(); } };
   move(x, y - 15); await frame(); move(x, y); await frame(); await go(line - 110 + dx0, 6); await sleep(250); clear();
   let shown = 0, off = 0, n = 0;
   for (let k = 0; k < 4; k++) await go(line + (k % 2 ? -110 : 110) + dx0, 22, () => { n++; if (guides()) shown++; const p = pos(); if (p) off = Math.max(off, Math.abs(p.x - (x - dx0))); });
   say(shown === 0 && snaps() === 0, `快速來回穿過中線 ${n} 格：對齊線亮了 ${shown} 格、震了 ${snaps()} 次（都要 0）`);
-  if (pos()) say(off <= 24, `快速移動時物件緊跟手指（最多差 ${off.toFixed(1)} 點，要在一格的移動量內）`);
+  if (pos()) say(off <= slack, `快速移動時物件緊跟手指（最多差 ${off.toFixed(1)} 點，要在一格的移動量內）`);
   await sleep(300); clear(); let slow = 0; await go(line + dx0, 1.2, () => { if (guides()) slow++; }); await frame();
   say(slow > 0 && guides() > 0 && snaps() > 0, `慢慢靠近中線：線有亮（${slow} 格）、有震 ${snaps()} 次`);
   await go(line - 100 + dx0, 6); await sleep(250); clear();
@@ -46,6 +47,9 @@ export async function swapLiftCheck(o: { say: (ok: boolean, t: string) => void; 
   const shot = async (key: string) => { const q = box(); return qa?.screenGrab?.({ key, x: q.left, y: q.top, w: q.width, h: q.height, pixels: true }); }, px = (r: any) => Uint8Array.from(atob(r.px), v => v.charCodeAt(0));
   const apart = (p: any, q: any) => { const m = px(p), n = px(q); let bad = 0; for (let i = 0; i < m.length; i += 4) if (Math.abs(m[i] - n[i]) + Math.abs(m[i + 1] - n[i + 1]) + Math.abs(m[i + 2] - n[i + 2]) > 60) bad++; return bad / (m.length / 4) * 100; };
   const { isNative } = await import('./native'); if (isNative()) say(native, '手機上小圖一定要由原生畫');
+  /* 白屏監看每 0.1 秒截一次整個畫面、佔住主執行緒：量到的 18～25 毫秒是它造成的（12/28 查到，不是 App 慢）→ 量的時候暫停 */
+  await qa?.whitePause?.({ on: true });
+  try {
   const before = order(), rest = await shot('lift-rest');
   send('down', a.x, a.y); await sleep(620); say(up()?.done === null, '長按拿起來'); await glide(a, b); await sleep(120); const over = !!up()?.over; await glide(b, off); await sleep(120); say(over && !up()?.over, `移到別張上面會變小變透明（${over ? '有' : '沒有'}），離開就恢復（${up()?.over ? '沒有' : '有'}）`);
   send('up', off.x, off.y); await speed('沒換放開', false); say(order() === before, '沒換：照片沒動'); const back = await shot('lift-back'); if (rest && back) { const d = apart(rest, back); say(d < .3, `沒換放開後畫面跟原來一樣（差 ${d.toFixed(2)}%）`); }
@@ -53,6 +57,7 @@ export async function swapLiftCheck(o: { say: (ok: boolean, t: string) => void; 
   const wait = performance.now() - t0; await sleep(110); const mid = await shot('lift-mid'); await speed('換成功', true); await sleep(500); const end = await shot('lift-end'); say(order() !== before, '換成功：兩張照片對調');
   if (native) { say(g.__abaiBreathed?.shown === 2, `換好的兩張一起呼吸（${g.__abaiBreathed?.shown ?? 0} 張、放手後 ${wait.toFixed(0)} 毫秒開始）`); }
   if (mid && end && rest) { const now = apart(mid, end), old = apart(rest, end); say(old > 3 && now < old * .5, `動的是換好的新照片，不是舊照片閃回來（途中跟結果差 ${now.toFixed(1)}%、舊畫面差 ${old.toFixed(1)}%）`); }
+  } finally { await qa?.whitePause?.({ on: false }); }
 }
 export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promise<Out>; limitSec: number }[] {
   const api = () => (window as any).__abaiLayoutQA;
