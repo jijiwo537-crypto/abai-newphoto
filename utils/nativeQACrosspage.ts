@@ -250,7 +250,9 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
         const fitR = bl + w + 8 <= W, fitL = br - w - 8 >= 0, where = `按鈕 ${bl.toFixed(0)}～${br.toFixed(0)}（底 ${bb.toFixed(0)}）、選單 ${ml.toFixed(0)}～${mr.toFixed(0)}（${mt.toFixed(0)}～${mb.toFixed(0)}）`;
         if (fitR || fitL) { const gap = fitR ? ml - bl : mr - br; r.say(Math.abs(gap) <= 6, `${label}：${fitR ? '往右開、左緣' : '往左開、右緣'}差 ${gap.toFixed(1)} 點，${where}`); }
         else r.say(ml >= 0 && mr <= W && ml < bl && mr > br, `${label}：兩邊都放不下，留在畫面內蓋住按鈕，${where}`);
-        r.say(mt >= 0 && mb <= innerHeight && Math.min(Math.abs(mb - bb), Math.abs(mt - bb), Math.abs(mb - (m.button as number[])[1])) <= 14, `${label}：從按鈕的位置展開`);
+        /* 系統選單裡的捲動框比看得到的高很多，量它的底沒有意義：用每一列真正的位置，往外加半列就是看得到的上下緣 */
+        const ys = m.ys as number[], half = ys.length > 1 ? Math.min(...ys.slice(1).map((y, i) => y - ys[i])) / 2 : 22, vt = ys[0] - half, vb = ys[ys.length - 1] + half, bt = (m.button as number[])[1];
+        const near = Math.min(Math.abs(vb - bb), Math.abs(vt - bb), Math.abs(vb - bt), Math.abs(vt - bt)); r.say(vt >= 0 && vb <= innerHeight && near <= 26, `${label}：從按鈕的位置展開（選單 ${vt.toFixed(0)}～${vb.toFixed(0)}、按鈕 ${bt.toFixed(0)}～${bb.toFixed(0)}，最近 ${near.toFixed(0)} 點）`);
         const rows = (m.rows as string[]).join('、'); r.say(rows.endsWith('刪除') || ids().length === 1 || pick === '刪除', `${label}：由上到下 ${rows}`);
         r.say((m.sections as number[]).join() === (ids().length > 1 || pick === '刪除' ? '2,1,2,1' : '2,1,2'), `${label}：分成 ${(m.sections as number[]).join('＋')} 項`);
       };
@@ -447,7 +449,7 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
           const at = (x: number, y: number) => { const X = Math.min(whole.w - 1, Math.round(x * sc)), Y = Math.min(whole.h - 1, Math.round((y - f.top + 80) * sc)), i = (Y * whole.w + X) * 4; return (whole.a[i] + whole.a[i + 1] + whole.a[i + 2]) / 3; };
           const y = f.top + f.height / 2, gutter = Math.max(at(3, y), at(innerWidth - 3, y)), corner = Math.max(at(10, f.top + 2), at(innerWidth - 10, f.top + 2)); let rim = 0; for (let d = -1.5; d <= 2; d += .34) rim = Math.max(rim, at(innerWidth / 2, f.top + d));
           const inside = at(innerWidth / 2 + 90, f.top + 12);
-          const box = one('.cross-glass')!.getBoundingClientRect(), base = at(innerWidth / 2, innerHeight - 2), sides = [11, 14, 20].flatMap(x => [at(x, innerHeight - 2), at(innerWidth - x, innerHeight - 2)]);
+          const box = one('.cross-glass')!.getBoundingClientRect(), base = at(innerWidth / 2, innerHeight - 2), sides = (ui === 'motion' ? [11] : [11, 14, 20]).flatMap(x => [at(x, innerHeight - 2), at(innerWidth - x, innerHeight - 2)]);   // 動畫欄左下有內容，只看最外側
           r.say(box.bottom > innerHeight + 30 && sides.every(v => Math.abs(v - base) < 9), `${ui}：最底一排中間 ${base.toFixed(0)}、兩側 ${sides.map(v => v.toFixed(0)).join('／')}（不往內收，要一樣）`);
           r.say(gutter < 14 && corner < 24, `${ui}：兩側留白亮度 ${gutter.toFixed(0)}、左右上角外 ${corner.toFixed(0)}`); r.say(rim > inside + 4 && rim < 200, `${ui}：上緣反光 ${rim.toFixed(0)}、裡面 ${inside.toFixed(0)}`);
           if (ui === 'motion') { const b = one('.cross-motion-bar')!.getBoundingClientRect(), q = page(), top = q.top - previewRect(view).top, low = b.top - q.bottom;
@@ -462,6 +464,10 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
         const fire = (type: string, xs: number[], c: number) => { const a = xs.map((x, i) => touch(i + 1, x)); target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: a, targetTouches: a, changedTouches: [touch(c + 1, xs[c] ?? cx)] } as TouchEventInit)); };
         fire('touchstart', [cx - 50], 0); fire('touchstart', [cx - 50, cx + 50], 1); await frame(); for (let i = 1; i <= 24; i++) { const z = 1 + i / 24 * 1.6; fire('touchmove', [cx - 50 * z, cx + 50 * z], 0); await frame(); } await k.sleep(150);
         const q = page(), lit = await grab('lit', 60, f.top + 6, 40, 8), through = lum(lit), edge = Math.min(f.bottom - 60, q.bottom); await grab('look-zoomed', 0, f.top - 80, innerWidth, innerHeight - f.top + 80);
+        /* 再放大到白頁蓋過整個螢幕底：玻璃外面（最左 3 點）是亮的白頁，玻璃裡面從左緣到中間一樣暗，才是真的沒有往內收 */
+        for (let i = 1; i <= 24; i++) { const z = 2.6 + i / 24 * 1.2; fire('touchmove', [cx - 50 * z, cx + 50 * z], 0); await frame(); } await k.sleep(150);
+        const wide = page(); if (wide.bottom > innerHeight && wide.left < 0) { const g = await grab('foot-zoomed', 0, innerHeight - 8, 60, 6), v = (x: number) => { const i = (Math.floor(g.h / 2) * g.w + Math.round(x * g.w / 60)) * 4; return (g.a[i] + g.a[i + 1] + g.a[i + 2]) / 3; }; const xs = [11, 14, 20, 30].map(v); r.say(v(3) > 120 && xs.every(q => q < 90 && Math.abs(q - xs[3]) < 25), `白頁蓋滿時螢幕最底：玻璃外 ${v(3).toFixed(0)}、玻璃裡由左往右 ${xs.map(q => q.toFixed(0)).join('／')}（左緣到底都是直的）`); }
+        else r.note(`頁面放大後底部 ${wide.bottom.toFixed(0)}，沒蓋滿螢幕底，這項沒量`);
         fire('touchend', [cx - 130], 1); fire('touchend', [], 0); await k.sleep(700);
         r.say(q.bottom > f.top + 40, `頁面伸進欄位後面 ${(q.bottom - f.top).toFixed(0)} 點（到 ${edge.toFixed(0)}）`);
         r.say(dark < 24 && through > dark + 5 && through < 70, `玻璃：後面沒東西 ${dark.toFixed(0)}、後面是白頁 ${through.toFixed(0)}（要透得出來、又夠深）`);
@@ -553,6 +559,7 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
       await check('陰影最糊', { imgShadow: 100, imgShadowBlur: 100, imgShadowDist: 0 });
       await check('轉 30 度＋放大 1.3', { imgShadow: 70, imgShadowDist: 40, imgShadowAngle: 0, rotation: 30, scale: 1.3 });
       await check('圓角＋描邊＋間隙＋陰影＋縮小', { imgShadow: 70, imgRadius: 40, imgStrokeWidth: 6, imgStrokeGap: 4, scale: .8 });
+      for (const [name, o] of [['同上但不縮小', { scale: 1 }], ['同上但沒有間隙', { imgStrokeGap: 0 }], ['同上但沒有陰影', { imgShadow: 0 }]] as [string, any][]) { const v = await look(name, { imgShadow: 70, imgRadius: 40, imgStrokeWidth: 6, imgStrokeGap: 4, scale: .8, ...o }); r.note(`（找原因用）${name}：${v.d.mean.toFixed(2)}／${v.d.bad.toFixed(2)}%`); }
       await check('形狀＋放大描邊', { imgShape: 'circle', imgStrokeWidth: 6, imgShadow: 60, scale: 1.4 });
       await check('羽化＋陰影', { feather: 40, imgShadow: 80, imgShadowDist: 40 }); await check('半透明＋陰影＋發光', { opacity: 45, imgShadow: 80, imgShadowDist: 40, imgGlow: 60 });
       await check('下面那張也有陰影', { imgShadow: 50, opacity: 70 }, { imgShadow: 80, rotation: -12 });

@@ -81,7 +81,9 @@ enum ABAIMaskSelection {
         let photo = CIImage(cgImage: cg)
         guard let solid = solidKernel?.apply(extent: full, arguments: [photo, mask]) else { throw Failure.invalidImage }
         let near = solid.clampedToExtent().applyingGaussianBlur(sigma: max(2, max(full.width, full.height) / 420)).cropped(to: full)
-        guard let clean = cleanKernel?.apply(extent: full, arguments: [photo, mask, near]) else { throw Failure.invalidImage }
+        /* 毛邊寬的地方，最外圈離主體太遠、近的那份補不到：再用範圍大四倍的那一份 */
+        let far = solid.clampedToExtent().applyingGaussianBlur(sigma: max(8, max(full.width, full.height) / 105)).cropped(to: full)
+        guard let clean = cleanKernel?.apply(extent: full, arguments: [photo, mask, near, far]) else { throw Failure.invalidImage }
         let box = CGRect(x: crop.minX / full.width, y: 1 - crop.maxY / full.height, width: crop.width / full.width, height: crop.height / full.height)
         return (clean.cropped(to: crop).transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY)), box)
     }
@@ -89,10 +91,10 @@ enum ABAIMaskSelection {
         kernel vec4 solid(__sample p, __sample m) { float w = smoothstep(0.9, 1.0, m.r); return vec4(p.rgb * w, w); }
         """)
     private static let cleanKernel = CIColorKernel(source: """
-        kernel vec4 clean(__sample p, __sample m, __sample n) {
+        kernel vec4 clean(__sample p, __sample m, __sample n, __sample f) {
             float a = clamp(m.r, 0.0, 1.0);
-            vec3 inside = n.rgb / max(n.a, 0.0001);
-            float t = (1.0 - smoothstep(0.8, 1.0, a)) * smoothstep(0.02, 0.2, n.a);
+            vec3 inside = mix(f.rgb / max(f.a, 0.0001), n.rgb / max(n.a, 0.0001), smoothstep(0.01, 0.12, n.a));
+            float t = (1.0 - smoothstep(0.8, 1.0, a)) * smoothstep(0.0, 0.01, f.a);
             return vec4(mix(p.rgb, inside, t) * a, a);
         }
         """)
