@@ -294,7 +294,13 @@ export class CrossStage {
   /** 下面、上面的東西有沒有變：各畫一張小的比對 */
   private around(v: LiftView) {
     const D = Math.max(1, window.devicePixelRatio || 1), q = this.region(v, D), d = 160 / q.w;
-    return (['below', 'above'] as const).map(side => { const c = this.host.part(v.id, side, q.x, q.y, q.w, q.h, d); if (!c) return '-'; const px = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data, h = pixelHash(px); traceDiff(`${side} ${v.id.slice(-6)}`, c.width, px); c.width = c.height = 1; return h; }).join('|');
+    return (['below', 'above'] as const).map(side => { const c = this.host.part(v.id, side, q.x, q.y, q.w, q.h, d); if (!c) return '-'; const px = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data; if (side === 'below' && v.config.cell) this.leaveOut(px, c.width, c.height, this.host.part(v.id, 'mask', q.x, q.y, q.w, q.h, d)); const h = pixelHash(px); traceDiff(`${side} ${v.id.slice(-6)}`, c.width, px); c.width = c.height = 1; return h; }).join('|');
+  }
+  /** 格子裡的照片：自己那一格不比（下面那張留著它原來的樣子，拿在手上時整格都被它蓋住）—— 剛移動完馬上再縮放才接得到 */
+  private leaveOut(px: Uint8ClampedArray, w: number, h: number, mask: HTMLCanvasElement | null) {
+    if (!mask) return; const m = mask.getContext('2d')!.getImageData(0, 0, w, h).data, row = new Uint8Array(w * h), R = 3; mask.width = mask.height = 1;
+    for (let y = 0; y < h; y++) for (let x = 0, last = -99; x < w + R; x++) { if (x < w && m[(y * w + x) * 4 + 3]) last = x; const at = x - R; if (at >= 0 && last >= at - R) row[y * w + at] = 1; }
+    for (let x = 0; x < w; x++) for (let y = 0, last = -99; y < h + R; y++) { if (y < h && row[y * w + x]) last = y; const at = y - R; if (at >= 0 && last >= at - R) px.fill(0, (at * w + x) * 4, (at * w + x) * 4 + 4); }
   }
   /** 看得到的範圍（整排頁面的座標），邊剛好在螢幕像素上 */
   private region(v: LiftView, D: number) {

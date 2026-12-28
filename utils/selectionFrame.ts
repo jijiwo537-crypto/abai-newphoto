@@ -69,10 +69,11 @@ const snapNow = (el: SVGRectElement) => {
   const b = el.getBBox();
   /* 貼著照片的框（side −1＝左／上，1＝右／下）：內緣落在照片邊緣那個像素的裡側 —— 照片邊緣只佔半個像素時由框線蓋住，
      不會露出一條底色；最多蓋到照片不到一個螢幕像素。其他的框：線的中心落在最近的整數像素 */
-  const at = (v: number, k: number, o: number, base: number, side: number) => { const px = base + (k * v + o) * z * d;
+  /* 上面把 <svg> 挪到整數像素了，照片沒有跟著挪 → 照片的邊要照挪之前的位置算（以前照挪之後的算，最多差半個像素，有的邊露縫、有的蓋到照片） */
+  const at = (v: number, k: number, o: number, base: number, side: number, moved: number) => { const px = base + (k * v + o) * z * d + (hug ? moved : 0);
     const line = hug ? (side < 0 ? Math.ceil(px - .1) - wide / 2 : Math.floor(px + .1) + wide / 2) : n(px / d) + half;
     return ((line - base) / d / z - o) / k; };
-  const x0 = at(b.x, m.a, m.e, L, -1), x1 = at(b.x + b.width, m.a, m.e, L, 1), y0 = at(b.y, m.d, m.f, T, -1), y1 = at(b.y + b.height, m.d, m.f, T, 1);
+  const mx = q.left * d - L, my = q.top * d - T, x0 = at(b.x, m.a, m.e, L, -1, mx), x1 = at(b.x + b.width, m.a, m.e, L, 1, mx), y0 = at(b.y, m.d, m.f, T, -1, my), y1 = at(b.y + b.height, m.d, m.f, T, 1, my);
   const px = (v: number) => `${Math.round(v * 1e5) / 1e5}px`;
   st.setProperty('x', px(x0)); st.setProperty('y', px(y0)); st.setProperty('width', px(Math.max(0, x1 - x0))); st.setProperty('height', px(Math.max(0, y1 - y0)));
 };

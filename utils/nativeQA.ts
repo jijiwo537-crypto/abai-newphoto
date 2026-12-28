@@ -3246,7 +3246,7 @@ async function scenarioPro(run: string) {
         await sleep(1800); let s = await api?.morph?.({ do: 'stat' });
         say(!s?.active && (s?.turns ?? 0) >= 1 && (s?.midOff ?? 99) < 4, `連續快按 8 下：從半路接著走 ${s?.turns ?? 0} 次、走到一半的位置最多差 ${(s?.midOff ?? -1).toFixed(2)} 點、最後${s?.active ? '還蓋著' : '收乾淨'}`);
         /* ③ 上一步也一樣 */
-        const un = document.querySelector<HTMLElement>('[aria-label="上一步"],[aria-label="復原"]'); if (un) await one('上一步', un); else lines.push('（找不到上一步的按鈕，跳過）');
+        const un = document.querySelector<HTMLElement>('[aria-label="上一步"],[aria-label="復原"],[title="復原"]'); if (un) await one('上一步', un); else lines.push('（找不到上一步的按鈕，跳過）');
         if (real) { const v = await recEnd(qr, 'switch', { area: recArea(st) }), sp = (v?.spikes ?? []) as any[], fl = recFlashes(v); say(fl.ok, fl.text.slice(2)); say(!!v?.n && !sp.length, `真螢幕錄影 ${v?.n ?? 0} 格：單格異常 ${sp.length} 格${sp.slice(0, 5).map(x => `、第 ${x.i} 格 ${x.ms}ms`).join('')}`); } else lines.push('（真螢幕錄影沒開成）');
         /* ④ 按下去馬上碰畫面：立刻收掉，不留舊圖 */
         click(ratio(1)); await sleep(70); const r = st.getBoundingClientRect(), at = { bubbles: true, pointerId: 77, pointerType: 'touch', clientX: r.left + 8, clientY: r.top + 8 };
