@@ -929,7 +929,15 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                            let png = UIImage(cgImage: cg).pngData() { try? png.write(to: dir.appendingPathComponent(n.replacingOccurrences(of: "~", with: "-") + ".png")) }
                     }
                 }
-                call.resolve(["ratio": r.isEmpty ? 0 : r[r.count / 2], "tiles": r.count, "all": da.count, "dx": sh.dx, "dy": sh.dy, "gain": sh.gain, "mean": sh.mean])
+                /* 不一樣清楚時直接把數字帶回來（那一塊正中間連續 14 點的紅、綠、藍），不用另外拿圖 */
+                var why = ""
+                if let m = r.isEmpty ? nil : Optional(r[r.count / 2]), m < 0.9 || m > 1.11 {
+                    let at = zip(da, db).enumerated().max { abs($0.element.0 - $0.element.1) < abs($1.element.0 - $1.element.1) }!.offset, cols = stride(from: 1, to: w - 1 - T, by: T).count
+                    let y = 1 + (at / cols) * T + T / 2, x0 = 1 + (at % cols) * T + 16
+                    func row(_ g: [UInt8], _ yy: Int) -> String { (0..<14).map { i in let p = (yy * w + x0 + i) * 4; return "\(g[p]).\(g[p + 1]).\(g[p + 2])" }.joined(separator: " ") }
+                    why = String(format: "細節 %.2f/%.2f、第 %d 塊 %.2f/%.2f", da.reduce(0, +) / Double(da.count), db.reduce(0, +) / Double(db.count), at, da[at], db[at]) + "；按 \(row(A.px, y)) | \(row(A.px, y + 1))；放 \(row(B.px, y)) | \(row(B.px, y + 1))"
+                }
+                call.resolve(["why": why, "ratio": r.isEmpty ? 0 : r[r.count / 2], "tiles": r.count, "all": da.count, "dx": sh.dx, "dy": sh.dy, "gain": sh.gain, "mean": sh.mean])
             }
         }
     }

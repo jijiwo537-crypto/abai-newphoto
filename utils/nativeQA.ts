@@ -1797,7 +1797,7 @@ async function scenarioPro(run: string) {
   const hdJudge = async (label: string, name: string, lines: string[]) => {
     const a = `${name}-held~hd`, b = `${name}-settled~hd`; if (!hdKeys.delete(a) || !hdKeys.delete(b)) return true;
     try {
-      const s = await (heldApi as any).screenSharp({ a, b }) as { ratio: number; tiles: number; all: number; dx?: number; dy?: number; gain?: number };
+      const s = await (heldApi as any).screenSharp({ a, b }) as { ratio: number; tiles: number; all: number; dx?: number; dy?: number; gain?: number; why?: string };
       if (s.tiles < 3) { lines.push(`（清晰度 ${label}：這一塊沒有紋理，不能比）`); return true; }
       /* 整張錯開：按著／放手、網頁／原生換手時照片都不能動，1 個像素都不行（使用者：「位置也小幅度的改變了的感覺」） */
       const moved = !!(s.dx || s.dy), at = moved ? `；✗ 整張錯開 (${s.dx},${s.dy}) 像素（挪回去差少 ${Math.round((s.gain ?? 0) * 100)}%）` : '；位置一樣';
@@ -1808,7 +1808,7 @@ async function scenarioPro(run: string) {
       /* 12/25：系統快照拍網頁那層會變糊或變利（同一版：真螢幕 89～118% 全過，快照卻量到 121～135%）→ 快照時這個比較只記錄，要真螢幕才判 */
       const snap = web && !hdReal, good = !moved && (big || snap || (s.ratio >= lo && s.ratio <= hi));
       if (hostRec() && !name.includes('-stop')) { lines.push(`（清晰度、位置由 Mac 看真螢幕判定：${name}；系統快照 ${Math.round(s.ratio * 100)}%${at.replace('✗ ', '')}，只供參考）`); return true; }
-      lines.push(`${good ? '✓' : '✗'} ${web ? '網頁跟原生' : '按著跟放手'}一樣清楚、位置一樣（${label}）：${web ? '網頁是原生' : '按著是放手'}的 ${Math.round(s.ratio * 100)}%（${big ? '放大看只記錄' : snap ? '系統快照拍不準網頁那層，只記錄' : `要 ${Math.round(lo * 100)}～${Math.round(hi * 100)}%`}，比了 ${s.tiles} 塊，${hdReal ? '真螢幕' : '系統快照'}）${at}`);
+      lines.push(`${good ? '✓' : '✗'} ${web ? '網頁跟原生' : '按著跟放手'}一樣清楚、位置一樣（${label}）：${web ? '網頁是原生' : '按著是放手'}的 ${Math.round(s.ratio * 100)}%（${big ? '放大看只記錄' : snap ? '系統快照拍不準網頁那層，只記錄' : `要 ${Math.round(lo * 100)}～${Math.round(hi * 100)}%`}，比了 ${s.tiles} 塊，${hdReal ? '真螢幕' : '系統快照'}）${at}${good || !s.why ? '' : `；〔${s.why}〕`}`);
       return good;
     } catch (e: any) { lines.push(`（清晰度 ${label}：比對失敗 ${String(e?.message ?? e)}）`); return true; }
   };
@@ -3267,14 +3267,14 @@ async function scenarioPro(run: string) {
         /** 網頁那層有沒有洞（有洞＝照片還是另一層在畫） */
         const holes = () => { sg.globalCompositeOperation = 'copy'; sg.drawImage(st.querySelector('canvas') as HTMLCanvasElement, 0, 0, 40, 40); const d = sg.getImageData(0, 0, 40, 40).data; let n = 0; for (let y = 2; y < 38; y++) for (let x = 2; x < 38; x++) if (d[(y * 40 + x) * 4 + 3] < 250) n++; return n; };
         const before = holes(), real = await recBegin(qr), gaps: number[] = []; let bad = 0, n = 0, last = 0;
-        for (const speed of [4, 11, 23]) {
+        for (const [speed, probe] of [[4, 0], [11, 0], [23, 0], [9, 1]]) {
           slider.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' })); await sleep(60); last = 0;
-          for (let i = 1; i <= 70; i++) { set.call(slider, String(50 + 45 * Math.sin(i * speed / 60))); slider.dispatchEvent(new Event('input', { bubbles: true })); const t = await new Promise<number>(r => requestAnimationFrame(r)); if (last) gaps.push(t - last); last = t;
-            if (i % 6 === 0) { n++; if (holes() > 0 || parseFloat((st.querySelector('canvas') as HTMLCanvasElement).style.opacity || '1') < .5) bad++; } }
+          for (let i = 1; i <= 70; i++) { set.call(slider, String(50 + 45 * Math.sin(i * speed / 60))); slider.dispatchEvent(new Event('input', { bubbles: true })); const t = await new Promise<number>(r => requestAnimationFrame(r)); if (last && !probe) gaps.push(t - last); last = t;
+            if (probe && i % 3 === 0) { n++; if (holes() > 0 || parseFloat((st.querySelector('canvas') as HTMLCanvasElement).style.opacity || '1') < .5) bad++; } }
           slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' })); await sleep(1300);
         }
         gaps.sort((a, b) => a - b); const p90 = gaps[Math.floor(gaps.length * .9)] ?? 0; say(!bad, `拖動中同一層：查 ${n} 次、有洞或沒顯示 ${bad} 次（停著時交給原生的有 ${before} 塊）`); say(p90 <= 25, `拖動每格 p90 ${p90.toFixed(1)}ms、最慢 ${(gaps[gaps.length - 1] ?? 0).toFixed(0)}ms`);
-        const hand = (g.__abaiWmHandoff ?? []).slice(-3) as any[]; say(hand.length === 3 && hand.every(h => !h.forced), `放開後交回原生：${hand.map(h => `${h.ms}ms${h.forced ? '（等到逾時）' : ''}`).join('、') || '沒有交回'}`);
+        const hand = (g.__abaiWmHandoff ?? []).slice(-4) as any[]; say(hand.length === 4 && hand.every(h => !h.forced), `放開後交回原生：${hand.map(h => `${h.ms}ms${h.forced ? '（等到逾時）' : ''}`).join('、') || '沒有交回'}`);
         if (real) { const v = await recEnd(qr, 'occupancy', { area: recArea(st) }), sp = (v?.spikes ?? []) as any[]; say(!!v?.n && !sp.length, `真螢幕錄影 ${v?.n ?? 0} 格：單格異常 ${sp.length} 格${sp.slice(0, 5).map(x => `、第 ${x.i} 格 ${x.ms}ms`).join('')}`); } else lines.push('（真螢幕錄影沒開成）');
         await sleep(600); const now = g.__abaiLiftNow?.(); say(now?.side === 'native' && now.seq === now.ack, `最後停好：上層 ${now?.side}、第 ${now?.seq} 次／手上 ${now?.ack}`);
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
@@ -4163,15 +4163,16 @@ async function scenarioPro(run: string) {
         const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
         const all: number[] = [];
         for (const [k, start] of [[0, 15], [1, 95], [2, 15]] as const) {
-          await frame(); const times: number[] = []; let sect = ''; const size = () => { const c = document.querySelector<HTMLCanvasElement>('[data-creative-stage] canvas'); return c ? `${c.width}×${c.height}` : '?'; }, was = size();
-          slider.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+          await frame(); const times: number[] = []; let sect = ''; const size = () => { const c = document.querySelector<HTMLCanvasElement>('[data-creative-stage] canvas'); return c ? `${c.width}×${c.height}` : '?'; }, was = size(); let ready = 0;
+          /* 12/28：真手指是先碰到滑桿、過幾格才開始移動；碰到的那一下就先備好。碰到→備好的時間另外記，不藏起來 */
+          const touch = performance.now(); slider.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); await frame(); await frame(); ready = performance.now() - touch;
           for (let i = 0; i < 24; i++) { g.__abaiSceneSect = null; const t = performance.now();
             set.call(slider, String(start + (start === 15 ? i : -i))); slider.dispatchEvent(new Event('input', { bubbles: true }));
             await frame(); times.push(performance.now() - t);
             if (i === 0) sect = `畫布 ${was} → ${size()} ` + JSON.stringify(g.__abaiSceneSect ?? null, (_k, v) => typeof v === "number" ? Math.round(v * 10) / 10 : v).slice(0, 420); }
           slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); await sleep(1500);
-          const good = times[0] <= 50; if (!good) ok = false; all.push(...times.slice(1));
-          lines.push(`${good ? '✓' : '✗'} 第 ${k + 1} 段第一格 ${Math.round(times[0])}ms（要 ≤50）〔網頁分段 ${sect}〕`);
+          const good = times[0] <= 50 && ready <= 120; if (!good) ok = false; all.push(...times.slice(1));
+          lines.push(`${good ? '✓' : '✗'} 第 ${k + 1} 段第一格 ${Math.round(times[0])}ms（要 ≤50）、手指碰到後 ${Math.round(ready)}ms 備好（要 ≤120）〔網頁分段 ${sect}〕`);
         }
         all.sort((a, b) => a - b); const p90 = Math.round(all[Math.floor(all.length * 0.9)] ?? 0);
         if (p90 > 25) ok = false; lines.push(`${p90 > 25 ? '✗' : '✓'} 之後每格 p90 ${p90}ms、最慢 ${Math.round(all[all.length - 1] ?? 0)}ms（p90 要 ≤25）`);

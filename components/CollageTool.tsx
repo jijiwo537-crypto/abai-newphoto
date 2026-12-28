@@ -10434,6 +10434,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                       liveMaskScale.current=occupancyFromSlider(layout, v);
                       const output=document.querySelector('[data-creative-occupancy-value]');
                       if(output)output.textContent=occupancyLabel(layout, liveMaskScale.current);
+                      paint();
+                    };
+                    const paint = () => {
                       if(occupancyFrame.current)return;
                       occupancyFrame.current=requestAnimationFrame(()=>{
                         occupancyFrame.current=0;
@@ -10476,7 +10479,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                           <RegionLiveRange
                             min={0} max={max} step={1}
                             value={value}
-                            onStart={()=>{seamLiveRef.current=true;}}
+                            onStart={()=>{
+                              seamLiveRef.current=true;dropSwitch();webHoldRef.current(true);
+                              /* 手指一碰就先用現在的大小畫一次（照片上傳、換成同一層畫的那一下在這裡付掉），開始拖的第一格就跟後面一樣快 */
+                              if(viewTRef.current.k===1&&liveMaskScale.current===null){liveMaskScale.current=maskScale;paint();}
+                            }}
                             onChange={apply}
                             onCommit={commit}
                             label="佔比"
