@@ -1700,8 +1700,10 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
             let box = UIView(frame: CGRect(x: 0, y: 0, width: 300, height: 44)); box.alpha = 0.011; box.isUserInteractionEnabled = false; box.overrideUserInterfaceStyle = .dark
             let seg = UISegmentedControl(items: ["貼圖", "符號"]); seg.selectedSegmentIndex = 0; seg.frame = CGRect(x: 0, y: 0, width: 200, height: 36); box.addSubview(seg)
             let b = UIButton(type: .system); var c = UIButton.Configuration.plain(); c.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)); c.background.customView = ABAICircleRim(); b.configuration = c; b.frame = CGRect(x: 220, y: 0, width: 44, height: 44); box.addSubview(b)
-            host.insertSubview(box, at: 0)   // 在網頁底下，看不到
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { box.removeFromSuperview() }
+            /* 玻璃第一次出現時系統要準備效果，也會停一下：一起先畫一次。濃度不到千分之五，螢幕上一階都不會變 */
+            let big = ABAIGlass.view(radius: 34, interactive: false, dark: true, darkAlpha: 0.6); big.frame = CGRect(x: 8, y: web.bounds.height - 300, width: web.bounds.width - 16, height: 340); big.alpha = 0.004; big.isUserInteractionEnabled = false
+            box.alpha = 0.004; host.insertSubview(big, aboveSubview: web); host.insertSubview(box, aboveSubview: big)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { box.removeFromSuperview(); big.removeFromSuperview() }
         }
     }
     @objc func closeCrosspagePanel(_ call: CAPPluginCall) {

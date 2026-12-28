@@ -227,7 +227,7 @@ final class ABAICrossStageView: UIView {
     func sortRelease(_ now: CFTimeInterval, cancel: Bool) -> (from: Int, to: Int, scroll: CGFloat)? {
         guard var s = sort, s.letGo == nil else { return nil }
         if cancel, s.to != s.from { s.to = s.from; s.was = s.off; s.turnAt = now }
-        let to = min(s.high, max(s.low, s.scroll.rounded()))
+        let to = min(s.high.rounded(.down), max(s.low, s.scroll.rounded()))   // 網頁只能停在整數點
         s.letGo = (now, s.off[s.from], sortScale(s, now), s.scroll, to); sort = s; return (s.from, s.to, to)
     }
     private func sortScale(_ s: Sort, _ now: CFTimeInterval) -> CGFloat { let u = min(1, max(0, (now - s.began) / 0.18)); return 1 + (Sort.lift - 1) * CGFloat(1 - pow(1 - u, 3)) }
@@ -613,7 +613,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
             guard !now.isEmpty, now.count <= 2 else { call.resolve(["ok": false, "why": "手指已經放開"]); return }
             let c = self.config(cfg, l.cfg)
             /* 位置以網頁為準（剛復原、剛對齊時只有位置變了，圖還是同一張）；大小、角度不同就要重畫，不能接 */
-            guard abs(c.w - l.cfg.w) < 0.05, abs(c.rot - l.cfg.rot) < 0.05, c.id == l.cfg.id else { call.resolve(["ok": false, "why": "位置不同"]); return }
+            guard abs(c.w - l.cfg.w) < 0.05, abs(c.rot - l.cfg.rot) < 0.05, c.id == l.cfg.id else { call.resolve(["ok": false, "why": "樣子不同 \(c.w)/\(l.cfg.w) \(c.rot)/\(l.cfg.rot)"]); return }
             l.update(c, object: nil, above: .none); self.liftSeq = seq; self.snapTap.prepare()
             call.resolve(["ok": l.grab(starts: self.fake ?? self.order.compactMap { self.starts[$0] ?? self.points[$0] }, now: now)])
         }

@@ -1041,7 +1041,7 @@ import { TEXT_GLOW_MAX, GLOW_COLORS, SOFT_COLORS, TEXT_COLORS, SYMBOL_GLOW_MAX, 
 import { imgStrokePad, IMG_SHAPES, clampImgZoom, zoomAboutShapeCenter, imgShapePan, drawImgBase, makeShapeMask, previewMask, maskUrlCache, buildMaskUrl, maskWarmQueue } from '../utils/layoutImageShape';
 import { SHAPE_TOOLS, SHAPE_SUB_TOOLS, WAVE_LIKE_KINDS, stitchWidthForGap, lineOutlineW, strokeLineOutline, lineWFromUi, lineWToUi, SHAPE_DEFAULT_LINEW, shapeSupportsStretch, shapeTexOptions, NO_TEXTURE_SHAPE_IDS, texKey, PATTERN_NONE, strokeCapOf, shapeHasNoDash, arrowShaftUi, arrowResize, type ShapeItem, shapePickerSections, ADD_SHAPE_ITEMS, SCATTER_SECTION_LABELS, SHAPE_PATTERNS, shapePatternUrl, PATH_PATTERN_ICONS, pathPatternIconParts, PATH_PATTERN_ICON_FIT, scatterShapeItems, scatterIconCache } from '../utils/layoutShapes';
 import { releaseSprites, classicSymbolPlacementCache, prepareClassicSymbolPlacement, resolveLayoutRect, isInsetLayout, type ImageCell, EMPTY_CELLS, MIN_LAYOUT_SCALE, floatingAlphaKnown, classicPage, floatingScaleFloor, floatingScaleCeil, NEW_LAYOUT_SCALE, RATIOS, layoutBox, LONG_PRESS_MS, type LiveDraw, type LivePage, r3, polaScreenGeo, polaToLocal, polaToScreen, GLYPH_ZOOM, blurGlyphURL, preDecodeIcon, PATTERN_LINE_ICON_KINDS, GLYPH_ICON_BOX, glyphIconBox, centeredGlyphIcon, FONT_PREVIEW_ROW, spriteReady, prepareSprite, emptyPromptFit, applyLayoutOverlay, type TextTab, TEXT_LINE_HEIGHT, TEXT_ARRANGE, type ImageAdjustPanelProps, type AlignmentGuideline, TEXT_PLACEHOLDER, WORKSPACE_BG, PAGE_SEAM_INK, CARD_W, CARD_H, CARD_DPR, cardThumbCache, putCardThumb, cardSourceThumbCache, BLANK_CARD_SRC, type FloatingImage, classicVectorDraft, publishClassicVectorDraft, clearClassicVectorDraft, subscribeClassicVectorDraft, type ClassicBrushKind, type ClassicBrushPoint, type ClassicBrushStroke, type SwapSource, type SwapTarget, videoDeco, classicScoreKd, classicScenePathD, classicScenePath, makeShapeItem, makeSymbolItem, classicSpriteCache, spriteCache, markArchivedLayoutOutput } from '../utils/layoutLogic';
-import { ReplayIcon, CompactSlider, CustomColorButton, swatchStrip, ColorPickerPage, PolaroidFormatPicker, PolaroidPhotoControls, PolaPhotoLayer, GapSlider, ScatterKindsPicker, GridShapePicker, ShapeGlyph, SmoothRange, VortexIcon, SymbolGlyph, LayoutEmptyPromptLayer, ColorPick, TextEditSheet, useImgIsAlpha, ColorPickerEmbedded, type FloatingImageComponentProps, DecoCanvas, useVideoFxGl, GlCanvasHost, LayoutGeomSlider } from './layoutParts.tsx';
+import { ReplayIcon, CompactSlider, CustomColorButton, swatchStrip, ColorPickerPage, PolaroidFormatPicker, PolaroidPhotoControls, PolaPhotoLayer, GapSlider, ScatterKindsPicker, GridShapePicker, WarmShapes, ShapeGlyph, SmoothRange, VortexIcon, SymbolGlyph, LayoutEmptyPromptLayer, ColorPick, TextEditSheet, useImgIsAlpha, ColorPickerEmbedded, type FloatingImageComponentProps, DecoCanvas, useVideoFxGl, GlCanvasHost, LayoutGeomSlider } from './layoutParts.tsx';
 import { makeLayout, warmGlyphIconsWhenIdle, SymbolPicker, TextEditorPanel, ShapeEditorPanel, isPointInImgShape, shapeParts, drawCardCover, queueCardThumb, VideoLayer, scatterItemOf } from './layoutPanels.tsx';
 export { symbolFontReady, shapeTexDisabled, warmGlyphIconsWhenIdle, SymbolPicker, TextEditorPanel, ShapeEditorPanel, isPointInImgShape, setCardHighQuality } from './layoutPanels.tsx';
 export { swatchStrip, ColorPickerPage, PolaroidFormatPicker, PolaroidPhotoControls, GapSlider, ScatterKindsPicker, GridShapePicker, ShapeGlyph, SmoothRange, CrossStarIcon, ShapeLineIcon, RadialIcon, VortexIcon, CenteredGlyphIcon, HoleGlyph, SymbolGlyph, ColorPick, TextEditSheet, ImgShapeIcon, PathPatternIcon } from './layoutParts.tsx';
@@ -12788,7 +12788,24 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const crossDeselect = () => {
     crossClose(); setSelectedFloatingId(null); setSelectedLayoutId(null); setSelectedIndex(null); setSelectedBrushId(null);
   };
+  /* 欄位要在按下的下一格就開始升。內容要先做好（25～130 毫秒）才升的話，手指會感覺頓一下；
+     所以先讓外框開始升（這時只露出最上緣），下一格再把內容放進去，動畫是同一個、不會重來。 */
+  const crossSheetHeightRef = useRef<(panel: string, tab: string, sub: string, text: boolean) => string>(null!), crossRising = useRef(false);
+  const crossRise = (panel: string, tab: string, sub: string, fill: () => void, text = false) => {
+    const foot = gridRootRef.current?.querySelector<HTMLElement>('footer[data-classic-controller]');
+    if (crossRising.current) return;
+    if (!foot || crossPanel !== 'none' || crossClosing || !foot.classList.contains('cross-compact') || tab === 'pages') { fill(); return; }
+    const h = crossSheetHeightRef.current(panel, tab, sub, text); crossRising.current = true;
+    Object.assign(foot.style, { height: h, minHeight: h, maxHeight: h }); foot.classList.replace('cross-compact', 'cross-expanded');
+    requestAnimationFrame(() => window.setTimeout(() => { crossRising.current = false; fill();
+      /* 萬一沒有真的打開（例如中途被別的動作取消）：外框收回去，不能留一個空的欄位 */
+      window.setTimeout(() => { if (crossPanelState.current.panel === 'none' && foot.classList.contains('cross-expanded')) { foot.classList.replace('cross-expanded', 'cross-compact'); Object.assign(foot.style, { height: crossIdleHeight, minHeight: crossIdleHeight, maxHeight: crossIdleHeight }); } }, 160);
+    }, 0));
+  };
   const crossOpen = (id: typeof activeTab, sub: typeof addSub = 'root') => {
+    if (id === 'adjust') crossOpenNow(id, sub); else crossRise('tools', id, sub, () => crossOpenNow(id, sub));
+  };
+  const crossOpenNow = (id: typeof activeTab, sub: typeof addSub = 'root') => {
     clearTimeout(crossCloseTimer.current);setCrossClosing(false);
     if (id !== activeTab) stopPreviewForModeChange();
     if (id === 'motion') {
@@ -12802,7 +12819,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     if (id === 'adjust' && crossSelected?.text !== undefined && !crossSelected.sym) setTextSheetId(crossSelected.id);
   };
   const crossOpenLayers = () => { crossClose(); setCrossPanel('layers'); };
-  const crossOpenMedia = () => { crossClose(); setCrossPanel('media'); };
+  const crossOpenMedia = () => crossRise('media', 'ratio', 'root', () => { crossClose(); setCrossPanel('media'); });
   const crossChooseLayer = (kind: 'float' | 'layout', id: string) => {
     crossClose(); setSelectedBrushId(null); setSelectedIndex(null);
     if (kind === 'float') { setSelectedFloatingId(id); setSelectedLayoutId(null); }
@@ -12969,11 +12986,15 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   useLayoutEffect(()=>{const r=requestAnimationFrame(positionPageCtls);return()=>cancelAnimationFrame(r);},[crossIdle,crossPageMode,crossPageButtonsVisible,pages.length,pageDragIdx,pageDragShift,dragSettle,positionPageCtls]);
   const crossIdleHeight = `calc(52px + env(safe-area-inset-bottom, 0px))`;
   // The earlier editor used around 304pt. Allocate only what the active tool needs.
-  const crossPanelBodyHeight = crossPanel==='media'?150:crossPanel==='layers'?225:
-    activeTab==='ratio'?182:activeTab==='layout'?258:activeTab==='add'?(addSub==='root'?224:268):
-    activeTab==='color'?(colorSub!=='bg'?228:patternType==='none'?275:304):
-    activeTab==='adjust'?(textEditMode?316:304):
-    activeTab==='motion'?304:290;
+  const crossSheetHeight = (panel: string, tab: string, sub: string, text: boolean) => {
+    const body = panel==='media'?150:panel==='layers'?225:
+      tab==='ratio'?182:tab==='layout'?258:tab==='add'?(sub==='root'?224:268):
+      tab==='color'?(colorSub!=='bg'?228:patternType==='none'?275:304):
+      tab==='adjust'?(text?316:304):
+      tab==='motion'?304:290;
+    return `min(calc(${body+(panel==='media'?32:21)}px + env(safe-area-inset-bottom,0px)), calc(41dvh + 21px + env(safe-area-inset-bottom,0px)))`;
+  };
+  crossSheetHeightRef.current = crossSheetHeight;
   const crossPhotoPanel = crossPanel==='tools' && imageEditMode;
   // Scrollable sheets use the complete surface. Header is a floating blur overlay
   // and the safe area is scroll-content padding, never a stationary black strip.
@@ -12984,7 +13005,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   /* 樣式沒有最下面那排分類，只要標題＋滑桿＋一排工具 */
   const crossPhotoPanelHeight=photoStyleOpen&&crossPhotoKind&&crossPhotoKind!=='cell'?'calc(259px + env(safe-area-inset-bottom, 0px))':'max(calc(36dvh + 20px), 330px)';
   const crossHeight = crossPhotoPanel ? crossPhotoPanelHeight : crossPageMode ? 'calc(56px + env(safe-area-inset-bottom, 0px))' : crossPanel==='none' ? crossIdleHeight
-    : `min(calc(${crossPanelBodyHeight+(crossPanel==='media'?32:21)}px + env(safe-area-inset-bottom,0px)), calc(41dvh + 21px + env(safe-area-inset-bottom,0px)))`;
+    : crossSheetHeight(crossPanel, activeTab, addSub, textEditMode);
 
   // Measure after the spacer commits, before the browser paints. No second animation
   // target from the previous, shorter viewport during dismissal.
@@ -15165,7 +15186,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
               {crossPhotoTools ? crossPhotoTools.map(([id,label,,Glyph])=><button key={id} data-cross-photo-tool={id} aria-label={label} className="cross-photo-tool" disabled={id==='photo-cutout'&&!!cutting} onClick={()=>crossPhotoTool(id)}><Glyph/><span>{label}</span></button>) : <>
               <button data-cross-ui="media" aria-label="媒體" onClick={crossOpenMedia}><ImageIcon/></button>
               <button data-cross-ui="layout" aria-label="新增佈局" onClick={()=>crossOpen('layout')}><LayoutGrid/></button>
-              <button data-cross-ui="text" aria-label="新增文字" onClick={()=>{setCrossPanel('tools');handleAddTextLayer();}}><Type/></button>
+              <button data-cross-ui="text" aria-label="新增文字" onClick={()=>crossRise('tools','adjust','root',()=>{setCrossPanel('tools');handleAddTextLayer();},true)}><Type/></button>
               <button data-cross-ui="materials" aria-label="元素" onClick={()=>crossOpen('add','shape')}><Blocks/></button>
               <button data-cross-ui="background" aria-label="顏色" onClick={()=>crossOpen('color')}><Palette/></button>
               <button data-cross-ui="motion" aria-label="動畫" onClick={()=>crossOpen('motion')}><Film/></button>
@@ -15178,6 +15199,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         data-classic-controller data-cross-panel={crossPanel} data-cross-tab={activeTab} data-cross-sub={addSub} onAnimationEnd={e=>{if(e.target===e.currentTarget&&crossClosing&&e.animationName==='cross-v14-exit')crossClose();}} data-cross-photo-panel={crossPhotoPanel?'true':undefined} data-cross-full-scroll={crossFullScroll?'true':undefined} data-cross-sheet-settled={crossSheetSettled&&!crossClosing?'true':undefined} data-cross-text-panel={textEditMode&&crossFullScroll?'true':undefined} data-cross-motion-panel={activeTab==='motion'&&crossPanel==='tools'?'true':undefined}
         style={{ height:crossHeight,minHeight:crossHeight,maxHeight:crossHeight, visibility: igPreview ? 'hidden' : undefined }}
       >
+        <WarmShapes/>
         {/* 欄位的底：原生玻璃就插在這一塊裡面（utils/crosspageGlass.ts）。一直都在，沒開欄位時停在畫面外 */}
         <div className="cross-glass" data-cross-glass data-native={crossGlass?'true':undefined} aria-hidden="true"><div/></div>
         {/* 與創意拼圖同款播放列：從工具列下方滑入，預覽同時平順縮小讓位。 */}

@@ -446,6 +446,17 @@ export const GridShapePicker = React.memo(({ onPick }: { onPick: (it: any) => vo
     ))}
   </>
 ));
+/** 貼圖清單第一次做要一百多毫秒：進來閒著時先在畫面外做一次（可被打斷、不會卡到手勢），之後打開就快 */
+let shapesWarm = false;
+export const WarmShapes = React.memo(() => {
+  const [on, setOn] = React.useState(false);
+  React.useEffect(() => {
+    if (shapesWarm) return; let off = 0;
+    const t = window.setTimeout(() => { React.startTransition(() => setOn(true)); off = window.setTimeout(() => { shapesWarm = true; setOn(false); }, 900); }, 1200);
+    return () => { clearTimeout(t); clearTimeout(off); };
+  }, []);
+  return on ? <div aria-hidden="true" inert style={{ position: 'fixed', left: 0, top: 0, width: 340, height: 300, overflow: 'hidden', visibility: 'hidden', pointerEvents: 'none', contain: 'strict' }}><GridShapePicker onPick={() => {}} /></div> : null;
+});
 export const ShapeGlyph: React.FC<{ item: ShapeItem; size?: number }> = ({ item, size = 20 }) => {
   const maskId = React.useId().replace(/:/g, '');
   // 樂譜：寬寬的，照比例畫成按鈕寬度的大約八成（比其他圖示大）
