@@ -1376,3 +1376,7 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - **去背**：`ABAIMaskSelection.cutout`（系統主體辨識、最長 3072、邊緣補主體顏色、照片邊框那兩格不淡掉）→ `utils/photoCutout.ts` → 主體留在原位、框縮到主體大小。iOS 16 沒有這個能力，會顯示原因。
 - **順便修掉的舊問題**：照片放大或縮小後，存檔的描邊粗細多乘了一次倍率。
 - 專門測項：`crossPhotoDock`、`crossPhotoStyle`；更新 `crossGlass`、`crossTidy`、`crossReal`；單元測試 `tests/photo-style.test.mjs`。
+- 實機（iPhone 13 Pro、iOS 27.2.1，r84E2～E6）：這批與上一批共 22 項全過、0 閃退、相簿 8575 → 8575。實機才抓到的兩個問題：
+  - 欄位玻璃沒有跟著欄位變高（一直停在 126 點，下半截沒有玻璃；後面是黑的所以看不出來）→ `NativeGlassPlugin` 盯著圖層大小同一刻跟上，測試直接量玻璃真正的高度。
+  - 去背最外圈帶著原背景的淡色 → 補第二層較大範圍的主體顏色。
+- **120 幀（使用者 12/28 已同意全部做）**：實機量到網頁一秒只更新 59 次，是 WebKit 的刻意限制，公開 API 沒有開關（iOS 27.3 SDK 查過）；只有私有 API 能關，有審核風險，**沒有使用者明確同意不要用**。不用私有 API 就得讓物件、選取框、對齊線在手勢中由原生畫（手指也由原生讀，見 `SwapThumbPlugin.swift`、`NativeCollageLayerPlugin.swift`）。
