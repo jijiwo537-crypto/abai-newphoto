@@ -16,6 +16,15 @@ const content = () => Array.from(document.querySelectorAll<HTMLElement>('[data-z
 const camOf = (el: HTMLElement) => { const t = getComputedStyle(el).transform, m = new DOMMatrix(t === 'none' ? '' : t); return { k: m.a, x: m.e, y: m.f }; };
 const photoOf = (el: HTMLElement) => { const l = Array.from(el.querySelectorAll<HTMLElement>('canvas,img')).filter(e => e.getBoundingClientRect().width > 60 && !e.closest('[data-import-hero]')); return l.sort((a, b) => b.getBoundingClientRect().width * b.getBoundingClientRect().height - a.getBoundingClientRect().width * a.getBoundingClientRect().height)[0]; };
 
+/** 12/28：清晰度要用有紋理的照片量。原本那張幾乎全平（細節 0.9／255），量到的 85% 只是每點差 1 階的捨入，看不出真的糊不糊。
+ *  在同一張照片上加細線、斜紋、小方塊、文字（合成的，不碰相簿） */
+const textured = async (f: File): Promise<File> => {
+  const b = await createImageBitmap(f), c = document.createElement('canvas'); c.width = b.width; c.height = b.height; const g = c.getContext('2d')!; g.drawImage(b, 0, 0); b.close();
+  const u = Math.max(2, Math.round(c.width / 450)); g.globalAlpha = .55;
+  for (let y = 0, j = 0; y < c.height; y += u * 24, j++) for (let x = 0, i = 0; x < c.width; x += u * 24, i++) { const n = (i * 7 + j * 13) % 4; g.fillStyle = (i + j) % 2 ? '#f4efe4' : '#1c2230';
+    if (n === 0) for (let k = 0; k < 12; k++) g.fillRect(x + k * u * 2, y, u, u * 22); else if (n === 1) for (let k = 0; k < 11; k++) g.fillRect(x, y + k * u * 2, u * 22, u); else if (n === 2) for (let k = 0; k < 11; k++) g.fillRect(x + k * u * 2, y + k * u * 2, u * 3, u * 3); else { g.font = `700 ${u * 16}px sans-serif`; g.fillText('永A8', x, y + u * 17); } }
+  const blob = await new Promise<Blob>((ok, no) => c.toBlob(v => v ? ok(v) : no(Error('做不出測試照片')), 'image/jpeg', .95)); c.width = c.height = 1; return new File([blob], 'qa-texture.jpg', { type: 'image/jpeg' });
+};
 /** 電腦空跑時視窗沒有真的上螢幕，動畫會一直停在 0：直接跳到播完（手機上動畫會走，不會碰到） */
 const thaw = (g: HTMLElement | null) => g?.getAnimations().forEach(a => { if (a.currentTime === 0) a.finish(); });
 /** 假手指：網頁跟原生同時收到（真手指也是兩邊都收到） */
@@ -35,7 +44,7 @@ export function zoomSteps(q: Kit): { id: string; name: string; run: () => Promis
     const np: any = tool === 'edit' ? await nativePlugin<any>('NativePreview').catch(() => null) : null, qa: any = await nativePlugin<any>('ABAIQA').catch(() => null);
     const hand = zoomFingers(np);
     try {
-      const f = await q.photos(1); (window as any).__abaiQAFiles = () => f;
+      const f = await q.photos(1); if (tool === 'edit' || tool === 'match') f[0] = await textured(f[0]); (window as any).__abaiQAFiles = () => f;
       q.enter(tool); if (tool === 'dot') await q.sleep(9000); else await q.settle();
       for (let w = 0; w < 150 && !(content() && photoOf(content()!)); w++) await q.sleep(100);
       await q.sleep(2500); try { await qa?.whitePause?.({ on: true }); } catch { /* 舊版沒有 */ }
