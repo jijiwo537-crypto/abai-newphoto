@@ -160,10 +160,11 @@ private func meanLuma(_ px: [UInt8]) -> Double {
     for i in stride(from: 0, to: px.count, by: 4) { s += 0.2126 * Double(px[i]) + 0.7152 * Double(px[i+1]) + 0.0722 * Double(px[i+2]); n += 1 }
     return s / Double(max(1, n))
 }
-private func verifySRGBEffects() throws {
-    /* 高度用偶數（照片都是）：奇數時正中間那一列剛好落在 VHS 抖動 90 段的交界上，
-       整張和分段各自四捨五入到不同邊，會差一列，不是存檔的錯 */
-    let w = 191, h = 128
+/* 偶數、奇數高度都跑。奇數高度時有幾列剛好壓在 VHS 抖動 90 段的交界（段位置正好是整數，127 高是第 63 列），
+   整張和分段的浮點誤差可能落到不同邊：那一列橫移量不同（兩邊都合理），PNG 逐列量過只有這種列會差。
+   所以奇數高度的「區塊錯位＋VHS」把抖動關掉比，其他列照樣要一樣；抖動開著的由偶數高度比 */
+private func verifySRGBEffects(height h: Int) throws {
+    let w = 191
     let image = scene(w, h)
     var srcPx = [UInt8](repeating: 0, count: w*h*4)
     CIContext(options: [.workingColorSpace: p3]).render(image, toBitmap: &srcPx, rowBytes: w*4, bounds: image.extent, format: .RGBA8, colorSpace: p3)
@@ -174,7 +175,7 @@ private func verifySRGBEffects() throws {
         ["fxBlocks": 75, "fxBlocksAmount": 26],
         ["fxExposureSpill": 45],
         ["fxLowfi": 75, "fxLowfiAberration": 62, "fxLowfiFilter": 80],
-        ["fxBlocks": 75, "fxVhs": 65],   // 12/12 起兩種可以一起分塊：成品要跟整張一樣
+        h % 2 == 0 ? ["fxBlocks": 75, "fxVhs": 65] : ["fxBlocks": 75, "fxVhs": 65, "fxVhsJitter": 0],   // 12/12 起兩種可以一起分塊：成品要跟整張一樣
     ]
     let engine = ABAIFx.shared
     guard let atlas = ABAIPipeline.loadLowfiAtlas(URL(fileURLWithPath: "public/native/lowfi-lut.png")) else { throw Failure.badImage }
@@ -288,7 +289,7 @@ do {
     try verifySpatialEffects()
     try verifySpecialEffects()
     try verifyLowfiSharedHalo()
-    try verifySRGBEffects()
+    for h in [128, 127] { try verifySRGBEffects(height: h) }
     try verifyEncoders(large: CommandLine.arguments.contains("--large"))
 } catch {
     print("❌", error)
