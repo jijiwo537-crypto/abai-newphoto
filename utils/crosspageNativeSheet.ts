@@ -9,7 +9,7 @@ type Segment=Box&{id:string;options:Row[];selected:string};
 /** 面板升降：原生分段按鈕用同一條曲線跟著走（startedAt＝網頁動畫真正開始的時間） */
 type SheetMotion={dir:'in'|'out';travel:number;duration:number;startedAt:number;curve:readonly number[]};
 type SheetAPI={
-  crosspagePanel(o:{token:string;box:Box;segments:Segment[];interactive:boolean;motion?:SheetMotion}):Promise<{shown:boolean}>;
+  crosspagePanel(o:{token:string;box:Box;segments:Segment[];close?:Box;interactive:boolean;motion?:SheetMotion}):Promise<{shown:boolean}>;
   closeCrosspagePanel(o:{token:string}):Promise<void>;
   addListener(ev:'tap',cb:(d:{group:string;id:string})=>void):Promise<{remove:()=>void}>;
 };
@@ -25,7 +25,7 @@ export function sheetMotion(footer:HTMLElement):SheetMotion|undefined{
     startedAt:Date.now()-Number(run.currentTime??0),curve:CROSS_SHEET_CURVE};
 }
 const frame=(el:Element):Box=>{const r=el.getBoundingClientRect();return{x:r.left,y:r.top,w:r.width,h:r.height};};
-/** Only the mounted crosspage tool can create this native sheet. Live DOM content stays in place. UIKit supplies native segmented controls over their anchors.
+/** Only the mounted crosspage tool can create this native sheet. Live DOM content stays in place. UIKit supplies the native segmented controls and close button over their anchors.
  * The web surface is never made transparent or reparented.
  * 從面板升起的第一格到收完最後一格都是同一組原生按鈕（位置先量好「停下來」的地方，升降交給原生動畫），
  * 不再先顯示網頁版、停好才換成原生 —— 那個交換就是看得到的「材質忽然切換」。 */
@@ -55,8 +55,10 @@ export function useCrosspageNativeSheet(active:boolean,root:React.RefObject<HTML
         const buttons=Array.from(el.querySelectorAll<HTMLButtonElement>('[data-cross-segment-id]'));
         return {...still(frame(el)),id:el.dataset.crossSegment!,options:buttons.map(b=>({id:b.dataset.crossSegmentId!,label:(b.textContent||'').trim()})),selected:buttons.find(b=>b.getAttribute('aria-pressed')==='true')?.dataset.crossSegmentId??''};
       });
-      if(!segments.length){if(signature){signature='';void api.crosspagePanel({token,box,segments,interactive:false});}return;}
-      const payload={token,box,segments,interactive:canTouch.current};
+      /* 右上角的關閉鈕也是原生的：每一種欄位都有，跟分段按鈕放在同一層、一起升降 */
+      const x=footer.querySelector<HTMLElement>('.cross-sheet-close'),close=x?still(frame(x)):undefined;
+      if(!segments.length&&!close){if(signature){signature='';void api.crosspagePanel({token,box,segments,interactive:false});}return;}
+      const payload={token,box,segments,...(close?{close}:{}),interactive:canTouch.current};
       const next=JSON.stringify(payload);
       const motion=sheetMotion(footer),phase=motion?.dir??'';
       const start=motion&&phase!==moved?motion:undefined;
@@ -81,7 +83,7 @@ export function useCrosspageNativeSheet(active:boolean,root:React.RefObject<HTML
       const footer=node.querySelector('.cross-expanded');if(footer)ob.observe(footer);
       // Observe only segment selection / footer geometry. Image/sticker render churn
       // doesn't keep an otherwise idle native loop alive.
-      mutation=new MutationObserver(records=>{if(records.some(r=>r.target instanceof Element&&(r.target.matches('[data-cross-segment], [data-cross-segment-id], .cross-expanded')||r.target.closest('[data-cross-segment]'))))schedule();});
+      mutation=new MutationObserver(records=>{if(records.some(r=>r.target instanceof Element&&(r.target.matches('[data-cross-segment], [data-cross-segment-id], .cross-expanded, .cross-sheet-head')||r.target.closest('[data-cross-segment]'))))schedule();});
       if(footer)mutation.observe(footer,{subtree:true,childList:true,attributes:true,attributeFilter:['aria-pressed','class','style']});
       node.addEventListener('scroll',schedule,true);node.addEventListener('animationstart',schedule,true);node.addEventListener('animationend',schedule,true);
       schedule();

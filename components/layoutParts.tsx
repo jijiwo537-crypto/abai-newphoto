@@ -1144,7 +1144,7 @@ export interface FloatingImageComponentProps {
    * 排頁面拖曳中，這一層要跟著自己那一頁一起移動（順便跟著那一頁整組縮小）。
    * live = 正在被手指拖的那一頁（不加動畫），其餘是讓開的頁面（200ms 滑過去）。
    */
-  dragShift?: { tx: number; ty: number; s: number; live: boolean } | null;
+  dragShift?: { tx: number; ty: number; s: number; live: boolean; /** 每一格都給準確位置（刪頁滑動），不再另外緩動 */ exact?: boolean } | null;
   sortPage?: { index: number; width: number; height: number; totalWidth: number; clipLeft: number; clipContents: boolean } | null;
   onSwapTouchStart?: (e: React.TouchEvent) => void;
   onSwapTouchMove?: (e: React.TouchEvent) => void;

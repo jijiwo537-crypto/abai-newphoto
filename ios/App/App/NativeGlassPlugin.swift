@@ -1424,6 +1424,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     private var crosspageSegments: [String: UISegmentedControl] = [:]
     private var crosspageSegmentOptions: [String: [String]] = [:]
     private var crosspageSegmentIDs: [String: [String]] = [:]
+    private var crosspageClose: UIButton?
 
     private func clearCrosspagePanel(_ token: String? = nil) {
         if let token, crosspagePanelToken != token { return }
@@ -1432,6 +1433,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         crosspageSegments.removeAll()
         crosspageSegmentOptions.removeAll()
         crosspageSegmentIDs.removeAll()
+        crosspageClose=nil
         crosspagePanelToken=nil
     }
 
@@ -1442,13 +1444,14 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         let rows=(call.getArray("segments") ?? []).compactMap{$0 as? [String:Any]}
         let interactive=call.getBool("interactive") ?? true
         let motion=call.getObject("motion")
+        let closeBox=call.getObject("close").map(Self.crosspageClipRect)
         DispatchQueue.main.async {
             guard #available(iOS 26.0,*),let web=self.bridge?.webView,
                   let hostView=self.bridge?.viewController?.viewIfLoaded,
                   hostView === web || web.isDescendant(of:hostView) else {
                 call.resolve(["shown":false]);return
             }
-            if rows.isEmpty {
+            if rows.isEmpty && closeBox == nil {
                 self.clearCrosspagePanel(token)
                 call.resolve(["shown":true]); return
             }
@@ -1466,7 +1469,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
             guard let overlay=self.crosspagePanelOverlay else{call.resolve(["shown":false]);return}
             // Restrict the native overlay to the actual segments. A full-screen sibling
             // can intercept indirect scroll input even when touch hit-testing passes through.
-            let segmentBounds=rows.map(Self.crosspageClipRect).reduce(CGRect.null){$0.union($1)}
+            let segmentBounds=(rows.map(Self.crosspageClipRect)+(closeBox.map{[$0]} ?? [])).reduce(CGRect.null){$0.union($1)}
             guard !segmentBounds.isNull,!segmentBounds.isEmpty else {
                 self.clearCrosspagePanel(token);call.resolve(["shown":false]);return
             }
@@ -1512,6 +1515,29 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
                 let rect=Self.crosspageClipRect(row).offsetBy(dx:-segmentBounds.minX,dy:-segmentBounds.minY)
                 if segment.frame != rect {UIView.performWithoutAnimation{segment.frame=rect}}
             }
+            #if compiler(>=6.2)
+            if let closeBox {
+                let button:UIButton
+                if let existing=self.crosspageClose { button=existing } else {
+                    button=UIButton(type:.system)
+                    var config=UIButton.Configuration.glass()
+                    config.cornerStyle = .capsule;config.contentInsets = .zero;config.baseForegroundColor = .white
+                    config.image=UIImage(systemName:"xmark",withConfiguration:UIImage.SymbolConfiguration(pointSize:15,weight:.semibold))
+                    button.overrideUserInterfaceStyle = .dark
+                    button.configuration=config
+                    button.accessibilityLabel="關閉面板"
+                    button.accessibilityIdentifier="crosspage-native-close"
+                    button.addAction(UIAction{[weak self] _ in
+                        guard let self,self.crosspagePanelToken==token else{return}
+                        self.notifyListeners("tap",data:["group":token,"id":"close"])
+                    },for:.touchUpInside)
+                    overlay.addSubview(button);self.crosspageClose=button
+                }
+                overlay.minimumHitSize=44
+                let rect=closeBox.offsetBy(dx:-segmentBounds.minX,dy:-segmentBounds.minY)
+                if button.frame != rect {UIView.performWithoutAnimation{button.frame=rect}}
+            } else { self.crosspageClose?.removeFromSuperview();self.crosspageClose=nil }
+            #endif
             if let motion { Self.followSheet(overlay, motion) }
             call.resolve(["shown":true])
         }
@@ -2007,6 +2033,9 @@ private final class ABAICrosspageMenuHolder: UIView {
     init(frame:CGRect,parent:UIViewController,root:ABAICrosspageSystemMenu) {
         parentController=parent;host=UIHostingController(rootView:root)
         super.init(frame:frame)
+        /* 這顆只有 28 點、跟著頁面到處移動：不關掉的話，系統會替它避開瀏海、底部橫條和鍵盤，
+           圖示就自己往旁邊推，跟左邊那顆握把錯開（12/28 使用者截圖：低了約 33 點） */
+        host.safeAreaRegions = []
         backgroundColor = .clear
         host.view.backgroundColor = .clear
         host.view.frame=bounds

@@ -1710,8 +1710,9 @@ async function scenarioPro(run: string) {
       }, 10000, '畫布上可點選的照片');
       if (useExistingWarmup && optimized !== undefined) setLayoutToneAudit(audit);
       await tapAt(target.x, target.y);
-      const tune = await waitFor(() => document.querySelector<HTMLElement>('.cross-selected-dock button[aria-label="調節"]'), 5000, '選中照片後的調節按鈕');
+      const tune = await waitFor(() => document.querySelector<HTMLElement>('[data-cross-context-pill] button[title="圖片調整"]'), 5000, '選中照片後白色膠囊的圖片調整');
       click(tune);
+      click(await waitFor(() => buttons().find(b => b.textContent?.trim() === '調節'), 5000, '圖片編輯的調節分頁'));
       const checks = compareTransition
         ? [{ name: '亮度', label: '首次從原圖調整' }, { name: '亮度', label: '已有效果後再次調整' }]
         : ['曝光'].map(name => ({ name, label: name }));
@@ -1916,7 +1917,7 @@ async function scenarioPro(run: string) {
   };
   /* 12/22 真螢幕錄影的共用工具。系統要使用者在手機上按一次「錄製螢幕」：整輪一開始先問好，之後每一項直接用；沒問到就最多等 15 秒。
      __abaiRecKeep＝後面還有要錄影的項目，系統的錄影先不停（停了再開可能又跳詢問） */
-  const REC_ITEMS = /^(collageOverlaySwap|collageGlassSwap|collageMotionLeave|creativePinchFilm|editCollagePinchFilm)$/;
+  const REC_ITEMS = /^(collageOverlaySwap|collageGlassSwap|collageMotionLeave|creativePinchFilm|editCollagePinchFilm|crossReal)$/;
   const recKeep = () => !!(window as any).__abaiRecKeep || !!(window as any).__abaiReal;
   const recBegin = async (qr: any) => { const r = await Promise.race([Promise.resolve(qr?.recStart?.({ keepOld: true })).catch(() => null), sleep(15000).then(() => null)]) as { ok?: boolean } | null; return !!r?.ok; };
   const recEnd = async (qr: any, label: string, more: object = {}) => await Promise.race([Promise.resolve(qr?.recStop?.({ label, keep: recKeep(), ...more })).catch(() => null), sleep(45000).then(() => null)]) as any;
@@ -6856,7 +6857,7 @@ async function scenarioPro(run: string) {
       },
     });
   }
-  steps.push(...shellSteps(only, memMB), ...crosspageSteps({ sleep, settle, memMB, photos, enterLayout: enterTool(TOOL_ENTRY.layout) }));
+  steps.push(...shellSteps(only, memMB), ...crosspageSteps({ sleep, settle, memMB, photos, recBegin, recEnd, enterLayout: enterTool(TOOL_ENTRY.layout) }));
   if (only.includes('editorHotspots')) steps.push({ id: 'editorHotspots', name: '流暢度：修圖指定濾鏡與遮色片', run: editorHotspots });
   if (only.length) steps.splice(0, steps.length, ...steps.filter(x => only.some(o => x.id.startsWith(o))));
   const total = steps.length * rounds;
