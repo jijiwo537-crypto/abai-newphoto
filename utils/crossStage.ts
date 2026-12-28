@@ -55,7 +55,7 @@ export type StageHost = {
   removed(idx: number): void;
   /** 現在的樣子；null＝這時候不能交給原生（影片在播、動畫頁、排頁面…） */
   view(): StageView | null;
-  capture(x: number, y: number, w: number, h: number, density: number): HTMLCanvasElement | null;
+  capture(x: number, y: number, w: number, h: number, density: number, copy?: boolean): HTMLCanvasElement | null;
   busy(): boolean;
   /** 網頁自己的縮放（含回彈）已經停好 */
   still(): boolean;
@@ -118,7 +118,14 @@ export function sortPieces(things: SortThing[], count: number, pw: number, ph: n
   while (rest.size) { const next = [...rest].find(i => ![...(under.get(i) ?? [])].some(j => rest.has(j))); if (next === undefined) return '兩頁的東西互相交疊'; rest.delete(next); order.push(next); }
   return { pages, order };
 }
-type Sent = { print: string; density: number };
+type Print = { hash: string; px: Uint8ClampedArray };
+type Sent = { print: string; density: number; /** 畫這張的時候作品是第幾版、縮小看的樣子 */ content?: number; px?: Uint8ClampedArray };
+/** 內容沒變、只是照片換了比較清楚的那份：兩張小圖幾乎一樣（真的多了、少了東西一定過不了） */
+export function nearlySame(a: Uint8ClampedArray | undefined, b: Uint8ClampedArray) {
+  if (!a || a.length !== b.length) return false; let sum = 0, bad = 0;
+  for (let i = 0; i < b.length; i += 4) { const v = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])); sum += v; if (v > 64) bad++; }
+  const n = b.length / 4; return sum / n < 3 && bad / n < .002;
+}
 /** 測試用：最近做了什麼（只在專業測試時記） */
 const trace = (what: string) => { const g = globalThis as any; if (typeof g.__abaiQAFiles !== 'function') return; const l = (g.__abaiStageLog ||= []) as [number, string][]; l.push([Math.round(performance.now()), what]); if (l.length > 80) l.splice(0, l.length - 80); };
 /** 測試用：兩次的小圖差在哪（最大差、平均差、範圍） */
@@ -133,7 +140,9 @@ const raf = () => new Promise(r => requestAnimationFrame(r));
 
 export class CrossStage {
   private api: any = null; private sent = new Map<string, Sent>(); private timer = 0; private again: number[] = [];
-  private close = ''; private version = 0; private readyAt = -1; private working = false; private seq = 0; private subs: { remove(): void }[] = []; private live = true;
+  private close: { q: ReturnType<typeof stageClose>; key: string } | null = null; private closeOld = false; private version = 0; private readyAt = -1;
+  /** 作品內容第幾版；手上整套圖是哪一版畫的（-1＝還不能用） */
+  private content = 0; private readyContent = -1; private working = false; private seq = 0; private subs: { remove(): void }[] = []; private live = true;
   /** 現在這次手勢由原生顯示 */
   showing = 0; why = '';
   constructor(private host: StageHost) {}
@@ -142,22 +151,28 @@ export class CrossStage {
     for (const t of ['touchend', 'touchcancel'] as const) window.addEventListener(t, this.handsUp, { capture: true, passive: true });
     void nativePlugin<any>('ABAICrossStage').then(async p => {
       if (!p || !this.live) return; await p.watch({ on: true }); this.api = p;
-      this.subs.push(await p.addListener('end', (d: { seq: number; z: number }) => void this.ended(d)), await p.addListener('dropped', () => { this.sent.clear(); this.close = ''; this.held = null; this.dirty(1500); }),
+      this.subs.push(await p.addListener('end', (d: { seq: number; z: number }) => void this.ended(d)), await p.addListener('dropped', () => { this.sent.clear(); this.close = null; this.readyContent = -1; this.held = null; this.dirty(1500); }),
         await p.addListener('lifted', (d: any) => { if (d.seq === this.liftSeq) { this.moving = true; this.host.lifted(!!d.pinch); } }), await p.addListener('object', (d: any) => void this.objectEnd(d)), await p.addListener('redraw', (d: any) => void this.redraw(d)), await p.addListener('sorted', (d: any) => void this.sortEnded(d)));
       this.dirty();
     }).catch(() => { this.api = null; });
     return () => { this.live = false; for (const t of ['touchend', 'touchcancel'] as const) window.removeEventListener(t, this.handsUp, { capture: true }); clearTimeout(this.timer); this.again.forEach(clearTimeout); this.subs.forEach(s => s.remove()); this.subs = []; this.sent.clear(); void this.api?.watch({ on: false })?.catch?.(() => {}); this.api = null; };
   }
   /** 內容可能變了：停手後重畫（真的有變的那幾頁才送） */
-  dirty(ms = 260) {
-    this.version++; if (!this.api) return; trace(`內容可能變了 v${this.version}`);
+  /** view：只是看的方式變了（縮放、捲動、選取、欄位），作品內容沒動 —— 手上的圖還能用，不必等重送 */
+  dirty(ms = 260, view = false) {
+    this.version++; if (!view) this.content++; if (!this.api) return; trace(`內容可能變了 v${this.version}`);
     clearTimeout(this.timer); this.timer = window.setTimeout(() => void this.sync(), ms);
     /* 照片解碼、字體、樣式有些晚一點才畫好，過一下再核對一次 */
     this.again.forEach(clearTimeout); this.again = [1100, 3200].map(t => window.setTimeout(() => { if (!this.working) void this.sync(); }, ms + t));
   }
-  private print(page: number, v: StageView) {
-    const c = this.host.capture(page * v.pw, 0, v.pw, v.ph, 160 / v.pw); if (!c) return '';
-    const px = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data, h = pixelHash(px) + '|' + v.lines.length; traceDiff('頁 ' + v.ids[page].slice(-4), c.width, px); c.width = c.height = 1; return h;
+  private print(page: number, v: StageView): Print | null {
+    const c = this.host.capture(page * v.pw, 0, v.pw, v.ph, 160 / v.pw); if (!c) return null;
+    const px = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data, h = pixelHash(px) + '|' + v.lines.length; traceDiff('頁 ' + v.ids[page].slice(-4), c.width, px); c.width = c.height = 1; return { hash: h, px };
+  }
+  /** 正中央那張特寫還蓋得住：位置只差一點點（四周本來就多畫了 6 點），頁面順序、分割線一樣 */
+  private closeFits(v: StageView) {
+    const c = this.close; if (!c || c.key !== JSON.stringify([v.ids, v.lines.length])) return false; const q = stageClose(v), n = 3;
+    return q.x >= c.q.x - n && q.y >= c.q.y - n && q.x + q.w <= c.q.x + c.q.w + n && q.y + q.h <= c.q.y + c.q.h + n;
   }
   private async sync(): Promise<void> {
     if (!this.api || !this.live) return;
@@ -176,19 +191,21 @@ export class CrossStage {
       let fresh = false;
       for (const { page, zoom } of want) {
         if (!this.live || at !== this.version || this.host.busy()) return this.later();
-        const id = v.ids[page], density = zoom * D, had = this.sent.get(id), print = this.print(page, v);
-        if (!print) return this.later();
-        if (had?.print === print && had.density >= density - .01) continue;
-        this.readyAt = -1; await raf(); if (at !== this.version || this.host.busy()) return this.later();
-        this.close = '';   // 內容變了，特寫一定要跟著重畫（途中被打斷也不會漏）
+        const id = v.ids[page], density = zoom * D, had = this.sent.get(id), now = this.print(page, v);
+        if (!now) return this.later(); const print = now.hash, content = this.content;
+        if (had?.print === print && had.density >= density - .01) { had.content = content; continue; }
+        /* 只是照片換了清楚的那份：舊的照樣能用，換好之前縮放還是原生接 */
+        if (!(had && had.content === content && had.density >= density - .01 && nearlySame(had.px, now.px))) { this.readyAt = -1; this.readyContent = -1; }
+        await raf(); if (at !== this.version || this.host.busy()) return this.later();
+        this.closeOld = true;   // 內容變了，特寫一定要跟著重畫（途中被打斷也不會漏）
         if (!await send(id, page * v.pw, 0, v.pw, v.ph, density)) return this.later();
-        trace(`送頁 ${id.slice(-4)}（${had ? had.print === print ? `不夠清楚 ${had.density.toFixed(2)}→${density.toFixed(2)}` : '內容不同' : '第一次'}）`); this.sent.set(id, { print, density }); fresh = true;
+        trace(`送頁 ${id.slice(-4)}（${had ? had.print === print ? `不夠清楚 ${had.density.toFixed(2)}→${density.toFixed(2)}` : '內容不同' : '第一次'}）`); this.sent.set(id, { print, density, content, px: now.px }); fresh = true;
       }
-      const q = stageClose(v), where = JSON.stringify([q, v.ids, v.lines.length]);
-      if (fresh || this.close !== where) {
-        this.readyAt = -1; this.close = ''; await raf(); if (at !== this.version || this.host.busy()) return this.later();
+      const q = stageClose(v), fits = this.closeFits(v);
+      if (fresh || this.closeOld || !fits) {
+        if (!fits) { this.readyAt = -1; this.readyContent = -1; } this.closeOld = true; await raf(); if (at !== this.version || this.host.busy()) return this.later();
         if (!await send('close', q.x, q.y, q.w, q.h, v.max * D, { from: STAGE_PAGE_ZOOM })) return this.later();
-        this.close = where; trace(`送特寫（${fresh ? '頁有變' : '位置有變'}）`);
+        this.close = { q, key: JSON.stringify([v.ids, v.lines.length]) }; this.closeOld = false; trace(`送特寫（${fresh ? '頁有變' : '位置有變'}）`);
       }
       /* 已經不需要的頁先忘掉：拆開的圖有沒有過期是看旁邊幾頁的紀錄，太晚清會把剛畫好的誤判成過期 */
       for (const id of [...this.sent.keys()]) if (!/^[so]:/.test(id) && !want.some(p => v.ids[p.page] === id)) this.sent.delete(id);
@@ -203,7 +220,7 @@ export class CrossStage {
       }
       const ids = [...want.map(p => v.ids[p.page]), ...split]; for (const id of [...this.sent.keys()]) if (!ids.includes(id)) this.sent.delete(id);
       await this.api.keep({ ids });
-      if (at === this.version) { this.readyAt = at; trace(`準備好 v${at}`); } else this.later();
+      if (at === this.version) { this.readyAt = at; this.readyContent = this.content; trace(`準備好 v${at}`); } else this.later();
     } catch (e) { this.why = String((e as Error)?.message ?? e); this.readyAt = -1; } finally { this.working = false; }
   }
   // ── 排頁面 ──
@@ -264,9 +281,9 @@ export class CrossStage {
   ready() { return !!this.api && this.readyAt === this.version; }
   /** 剛取消選取、剛收起欄位：狀態變了但畫面沒變，當場核對一次就能用，不必等下一次整理 */
   private same(v: StageView) {
-    if (!this.close || this.close !== JSON.stringify([stageClose(v), v.ids, v.lines.length])) return false;
+    if (!this.closeFits(v)) return false;
     const D = Math.max(1, window.devicePixelRatio || 1);
-    return stagePages(v).every(({ page, zoom }) => { const had = this.sent.get(v.ids[page]); return !!had && had.density >= zoom * D - .01 && had.print === this.print(page, v); });
+    return stagePages(v).every(({ page, zoom }) => { const had = this.sent.get(v.ids[page]); return !!had && had.density >= zoom * D - .01 && (this.readyContent === this.content || !this.closeOld && had.print === this.print(page, v)?.hash); });
   }
 
   // ── 選中的物件 ──
@@ -376,6 +393,6 @@ export class CrossStage {
     const t0 = performance.now(); while (this.live && d.seq === this.seq && !this.host.still() && performance.now() - t0 < 1500) await raf();
     if (d.seq === this.seq) { if (this.host.still()) this.host.settle(d.z); await raf(); await raf(); await raf(); }
     if (this.showing === d.seq) this.showing = 0;
-    await this.api?.finish({ seq: d.seq }); this.dirty();
+    await this.api?.finish({ seq: d.seq }); this.dirty(260, true);
   }
 }

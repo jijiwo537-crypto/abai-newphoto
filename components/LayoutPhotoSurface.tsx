@@ -33,7 +33,7 @@ const GESTURE_PIXELS=6_000_000;
 /** 原生移動格子裡的照片時，一個佈局怎麼拆（單位：佈局自己的座標） */
 export type CellGeom={/** 佈局畫的大小 */lw:number;lh:number;/** 這一格的中心 */x:number;y:number;/** 位移 1 是多遠 */ow:number;oh:number;/** 照片一定要蓋滿的範圍 */fw:number;fh:number;/** 照片現在蓋到多大（照格子的方向） */pw:number;ph:number;
   /** 照片中心、沒轉時的寬高、角度（度） */cx:number;cy:number;w:number;h:number;angle:number};
-export type LayoutPieces={geom(i:number):CellGeom|string;/** toPx：佈局座標 → 這張圖的像素 */paint(i:number,side:'below'|'object'|'mask',toPx:DOMMatrix,W:number,H:number):HTMLCanvasElement|null;/** 照片有透明的地方：下面不能留著它原來的樣子 */clear(i:number):boolean;/** 現在的內容已經畫在畫面上了 */ready():boolean};
+export type LayoutPieces={geom(i:number):CellGeom|string;/** toPx：佈局座標 → 這張圖的像素 */paint(i:number,side:'below'|'object'|'mask'|'all',toPx:DOMMatrix,W:number,H:number):HTMLCanvasElement|null;/** 整個佈局照任何大小直接從照片畫一張（unit：佈局的 0～1 → 這張圖的像素）。正在調特效、照片還沒好時回 null */whole?(unit:DOMMatrix,W:number,H:number):HTMLCanvasElement|null;/** 照片有透明的地方：下面不能留著它原來的樣子 */clear(i:number):boolean;/** 現在的內容已經畫在畫面上了 */ready():boolean};
 /** 照片有沒有透明的地方（縮成 64 點看一次，記住） */
 const holes=new WeakMap<object,boolean>();
 export const seeThrough=(im:CanvasImageSource)=>{
@@ -212,13 +212,14 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
         return {lw:d.width,lh:d.height,x,y,ow:q[0],oh:q[1],fw:q[0],fh:q[1],pw:(turn?h:w)/CELL_COVER_BLEED,ph:(turn?w:h)/CELL_COVER_BLEED,cx:x+t.tx*co-t.ty*si,cy:y+t.tx*si+t.ty*co,w,h,angle:c.rotation||0};
       },
       paint:(i,side,m,W,H)=>{
-        const d=drawn.current,s=d?.sources[i],g=mine.geom(i);if(!d||!s||typeof g==='string'||W<1||H<1)return null;
+        const d=drawn.current,s=d?.sources[i];if(!d||W<1||H<1)return null;
+        if(side!=='all'){const g=mine.geom(i);if(!s||typeof g==='string')return null;
         if(side==='object'){
           /* 整張照片自己畫一張：同一支著色器、同一種取樣，只是範圍換成照片的外框 */
           const k=Math.hypot(m.a,m.b),a=Math.atan2(m.b,m.a)+g.angle*Math.PI/180,at=m.transformPoint({x:g.cx,y:g.cy}),dx=at.x-W/2,dy=at.y-H/2;
           return shot([d.cells[i]],[{x:0,y:0,w:1,h:1}],[s],-1,{width:W,height:H,xx:W,xy:0,x0:0,yx:0,yy:H,y0:0,isolated:true,sealEdges:true,radii:[0],crops:[{tx:dx*Math.cos(a)+dy*Math.sin(a),ty:-dx*Math.sin(a)+dy*Math.cos(a),scale:g.w/s.width*k,angle:a}]} as any,W,H);
-        }
-        const n=m.inverse(),view={width:d.width,height:d.height,xx:n.a*W,xy:n.c*H,x0:n.e,yx:n.b*W,yy:n.d*H,y0:n.f,...(side==='mask'?{only:i}:{skip:i}),
+        }}
+        const n=m.inverse(),view={width:d.width,height:d.height,xx:n.a*W,xy:n.c*H,x0:n.e,yx:n.b*W,yy:n.d*H,y0:n.f,...(side==='all'?null:side==='mask'?{only:i}:{skip:i}),
           /* 佈局以外的地方不畫 */clip:undefined,...(d.fused>=0?{}:{isolated:true,sealEdges:d.sealed,radii:d.radii,crops:d.crops})} as any;
         const c=shot(d.cells,d.clips,d.sources,d.fused,view,W,H);if(!c)return null;
         if(side==='mask'&&d.fused<0)return c;
@@ -228,6 +229,7 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
         else x.fillRect(0,0,d.width,d.height);
         x.restore();return c;
       },
+      whole:(u,W,H)=>{const d=drawn.current;return !d||live.current.size||editPresentation.current||!mine.ready()||d.cells.some((c,i)=>!!c.url&&!d.sources[i])?null:mine.paint(-1,'all',u.scale(1/d.width,1/d.height),W,H);},
       clear:i=>{const d=drawn.current,s=d?.sources[i];return !!d&&!!s&&(d.fused>=0||(d.cells[i].opacity??100)<100||seeThrough(s.image));},
       ready:()=>{const d=drawn.current,b=baseState.current;return !d||frontKey.current===d.key||!!b&&b.key===d.key&&!baseDirty.current;},
     };

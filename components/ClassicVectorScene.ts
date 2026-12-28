@@ -4,6 +4,7 @@
  */
 import { ClassicPhotoLayer, type PhotoPaint } from './ClassicPhotoLayer';
 import {disposeBackdropMasks} from '../utils/backdropMasks';
+import {screenCTM} from '../utils/screenCTM';
 
 export type SceneBounds = { x: number; y: number; width: number; height: number };
 export const sceneRectBounds = (ctx: CanvasRenderingContext2D, x: number, y: number,
@@ -38,15 +39,6 @@ export type SceneEntry = {
 /** 畫面外多畫的一圈（CSS px）：快速滑動時剛滑進來的部分已經畫好了 */
 const SCENE_MARGIN = 64;
 
-/** SVG 裡的東西在畫面上的位置。WebKit 的 getScreenCTM 不算外層的 CSS 縮放（預覽不是剛好 1 倍時就偏掉、大一圈），
- *  拿整個 SVG 實際的外框校正回來；本來就對的時候什麼都不變 */
-const screenCTM=(node:SVGGraphicsElement):DOMMatrix|null=>{
-  const m=node.getScreenCTM?.(),svg=node instanceof SVGSVGElement?node:node.ownerSVGElement,q=svg?.getScreenCTM();if(!m||!svg||!q)return m??null;
-  const box=svg.viewBox.baseVal,w=box?.width||svg.width.baseVal.value,h=box?.height||svg.height.baseVal.value,r=svg.getBoundingClientRect(),x0=box?.width?box.x:0,y0=box?.height?box.y:0;
-  const pts=[[x0,y0],[x0+w,y0],[x0,y0+h],[x0+w,y0+h]].map(([x,y])=>[q.a*x+q.c*y+q.e,q.b*x+q.d*y+q.f]),l=Math.min(...pts.map(p=>p[0])),t=Math.min(...pts.map(p=>p[1])),wide=Math.max(...pts.map(p=>p[0]))-l;
-  if(!(wide>0)||!(r.width>0))return m;const f=r.width/wide;
-  return new DOMMatrix([f,0,0,f,r.left-f*l,r.top-f*t]).multiply(m);
-};
 export class ClassicVectorScene {
   private entries = new Map<string, SceneEntry>();
   private surfaces: HTMLCanvasElement[] = [];
@@ -120,12 +112,12 @@ export class ClassicVectorScene {
   /** 把 z 以下的內容（頁面底色、紋理、佈局、照片、影片、文字、圖形）照目前的樣子畫進 target：交給原生縮放、捲動、排序用的圖。
       region 是場景座標（一倍時的 CSS 點），密度＝target 寬 ÷ region 寬。跟畫面、玻璃遮罩用同一套繪製，不另外寫一份 */
   /** part：只畫某個物件（object），或它下面（below）、上面（above）的東西。上面沒有東西時回 false */
-  capture(target: HTMLCanvasElement, region: SceneBounds, z = 400000, skipLines?: Set<string>, part?: { own: string; side: 'below' | 'object' | 'above'; /** 下面那張連它自己平常的樣子一起畫 */ self?: boolean; only?: undefined } | { only: (own: string | null | undefined, line?: boolean) => boolean; own?: undefined; side?: undefined; self?: undefined }) {
+  capture(target: HTMLCanvasElement, region: SceneBounds, z = 400000, skipLines?: Set<string>, part?: { own: string; side: 'below' | 'object' | 'above'; /** 下面那張連它自己平常的樣子一起畫 */ self?: boolean; only?: undefined } | { only: (own: string | null | undefined, line?: boolean) => boolean; own?: undefined; side?: undefined; self?: undefined }, /** 佈局的照片直接從原圖照這張的大小畫（unit：佈局的 0～1 → 像素），不抄畫面上那張：那張的清楚度跟著目前的倍率走 */ whole?: (layout: string, unit: DOMMatrix, W: number, H: number) => HTMLCanvasElement | null) {
     const host=this.host; if(!host||this.capturingBackdrop)return false;
     const g=target.getContext('2d')!,hr=host.getBoundingClientRect(),k=Math.max(.0001,this.scale());
     const sx=target.width/region.width,sy=target.height/region.height,root=new DOMMatrix([sx,0,0,sy,-region.x*sx,-region.y*sy]);
     g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,target.width,target.height);g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';
-    const {jobs,setScreen,level}=this.collect(host,g,z,sx,root,k,hr,[]);
+    const {jobs,setScreen,level}=this.collect(host,g,z,sx,root,k,hr,[],whole);
     /* 空佈局的虛線和加號（玻璃遮罩的底圖不含它們，所以只在這裡加） */
     for(const node of host.querySelectorAll<SVGPathElement>('[data-layout-overlay] path')){
       const dash=node.getAttribute('data-grid-dash'),own=node.closest<HTMLElement>('[data-layout-overlay]')!,m=screenCTM(node);
@@ -148,16 +140,17 @@ export class ClassicVectorScene {
   }
 
   /** 收集 z 以下每一樣東西怎麼畫（backdrop 與 capture 共用） */
-  private collect(host:HTMLElement,g:CanvasRenderingContext2D,z:number,density:number,root:DOMMatrix,k:number,hr:DOMRect,keys:unknown[]) {
+  private collect(host:HTMLElement,g:CanvasRenderingContext2D,z:number,density:number,root:DOMMatrix,k:number,hr:DOMRect,keys:unknown[],whole?:(layout:string,unit:DOMMatrix,W:number,H:number)=>HTMLCanvasElement|null) {
+    const sheets=new Map<HTMLElement,boolean>();
     const screenToScene=new DOMMatrix([1/k,0,0,1/k,-hr.left/k,-hr.top/k]);
     const jobs:{z:number;own?:string|null;line?:boolean;paint:()=>void}[]=[],ownOf=(node:Element)=>{const w=node.closest<HTMLElement>('[data-layout-wrapper], [data-floating-id]');return w?.dataset.floatingId??w?.dataset.layoutId;};
     const tokens=this.backdropTokens,token=(o:object)=>{if(!tokens.has(o))tokens.set(o,++this.backdropSerial);return tokens.get(o);};
     let cacheable=true;
-    const cssMatrix=(node:Element)=>{
+    const cssMatrix=(node:Element,exactW=0,exactH=0)=>{
       let linear=new DOMMatrix();
       for(let n:Element|null=node;n;n=n.parentElement){const t=getComputedStyle(n).transform;if(t!=='none')linear=new DOMMatrix(t).multiply(linear);}
       linear.e=linear.f=0;
-      const rect=node.getBoundingClientRect(),w=(node as HTMLElement).offsetWidth||rect.width,h=(node as HTMLElement).offsetHeight||rect.height;
+      const rect=node.getBoundingClientRect(),w=exactW||(node as HTMLElement).offsetWidth||rect.width,h=exactH||(node as HTMLElement).offsetHeight||rect.height;
       const corners=[[0,0],[w,0],[0,h],[w,h]].map(([x,y])=>linear.transformPoint({x,y}));
       const minX=Math.min(...corners.map(p=>p.x)),minY=Math.min(...corners.map(p=>p.y));
       const spanX=Math.max(...corners.map(p=>p.x))-minX,spanY=Math.max(...corners.map(p=>p.y))-minY;
@@ -211,6 +204,8 @@ export class ClassicVectorScene {
           if(!br&&Math.abs(mm.b)<1e-9&&Math.abs(mm.c)<1e-9&&mm.a>0&&mm.d>0){const X0=Math.floor(mm.e),Y0=Math.floor(mm.f),X1=Math.ceil(mm.a*c.w+mm.e),Y1=Math.ceil(mm.d*c.h+mm.f);g.rect((X0-mm.e)/mm.a,(Y0-mm.f)/mm.d,(X1-X0)/mm.a,(Y1-Y0)/mm.d);}
           else g.roundRect(0,0,c.w,c.h,br);
           g.clip();}}
+        const sheet=whole?node.closest<HTMLElement>('[data-layout-photo-clip]'):null;
+        if(sheet){if(!sheets.has(sheet))sheets.set(sheet,this.paintSheet(sheet,g,whole!,cssMatrix,setScreen,alpha));if(sheets.get(sheet))return;}
         const {m,w,h}=cssMatrix(node);setScreen(m);
         /* 佈局的底圖四邊多畫了一圈、靠自己的 clip-path 裁掉：這裡也要照裁，不然沒有間距的佈局會大一圈 */
         const cut=/^polygon\((?:[a-z]+,)?(.+)\)$/.exec(getComputedStyle(node).clipPath)?.[1].split(',').map(p=>p.trim().split(/ +/).map(parseFloat));
@@ -224,6 +219,16 @@ export class ClassicVectorScene {
       jobs.push({z:entry.z,own:entryId,paint:()=>{g.setTransform(root);if(entry.blend)g.globalCompositeOperation=entry.blend;g.globalAlpha=typeof entry.opacity==='function'?entry.opacity():entry.opacity??1;entry.paint(g,density);}});
     }
     return {jobs,cacheable,setScreen,level};
+  }
+
+  /** 整個佈局的照片照這張圖的大小畫上去；一次畫一段，不必開很大的暫存。回 false＝畫不了（照舊抄畫面上那張） */
+  private paintSheet(sheet:HTMLElement,g:CanvasRenderingContext2D,whole:(layout:string,unit:DOMMatrix,W:number,H:number)=>HTMLCanvasElement|null,cssMatrix:(n:Element,w?:number,h?:number)=>{m:DOMMatrix;w:number;h:number},setScreen:(m:DOMMatrix)=>void,alpha:(n:Element)=>number){
+    const id=sheet.closest<HTMLElement>('[data-layout-wrapper]')?.dataset.layoutId,w=parseFloat(sheet.style.width),h=parseFloat(sheet.style.height);if(!id||!(w>0)||!(h>0))return false;
+    setScreen(cssMatrix(sheet,w,h).m);const t=g.getTransform().scale(w,h),p=[[0,0],[1,0],[0,1],[1,1]].map(([x,y])=>t.transformPoint({x,y}));
+    const x0=Math.max(0,Math.floor(Math.min(...p.map(q=>q.x)))-1),y0=Math.max(0,Math.floor(Math.min(...p.map(q=>q.y)))-1),x1=Math.min(g.canvas.width,Math.ceil(Math.max(...p.map(q=>q.x)))+1),y1=Math.min(g.canvas.height,Math.ceil(Math.max(...p.map(q=>q.y)))+1);if(x1<=x0||y1<=y0)return true;
+    const step=Math.max(64,Math.floor(3e6/(x1-x0)));g.globalAlpha=alpha(sheet);
+    for(let y=y0;y<y1;y+=step){const H=Math.min(step,y1-y),c=whole(id,new DOMMatrix([1,0,0,1,-x0,-y]).multiply(t),x1-x0,H);if(!c)return false;g.setTransform(1,0,0,1,0,0);g.drawImage(c,x0,y);c.width=c.height=1;}
+    return true;
   }
 
   /** 系統捲動時（每秒 120 格，不等網頁）多畫的寬度，全部放在正在滑過去的那一邊；停著時左右各半 */

@@ -120,6 +120,7 @@ import { previewSurfaceDpr, previewEffectLongEdge } from '../utils/previewSurfac
 import {registerTrim, trimMemory} from '../utils/memoryPressure';
 import {releaseSelectedMotionSurfaces} from '../utils/selectedMotionWarp';
 registerTrim('selected-animation-surfaces', releaseSelectedMotionSurfaces);
+import {screenCTM} from '../utils/screenCTM';
 import {subscribeCellPhoto,updateCellPhoto,primeCellPhoto,setEditingCell} from '../utils/liveCellPhoto';
 import { FONT_PREVIEW_INDEX, FONT_PREVIEW_CELL } from '../utils/fontPreviewIndex';
 import { isFontDownloaded, isFontDownloading, onFontStoreChange } from '../utils/fontStore';
@@ -10189,7 +10190,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     const lockedTarget = wsTouchTargetRef.current;
     const selectedObjectPinch = e.touches.length >= 2
       && !!lockedTarget && lockedTarget.kind !== 'canvas';
-    if (scope === 'none' && !selectedObjectPinch) return;
+    /* 單指按在選中的那一格上：挪格子裡的照片（按在按鈕、把手上不算） */
+    const onCell = e.touches.length === 1 && lockedTarget?.kind === 'cell' && scope === 'none' ? (e.target as Element).closest?.('[data-cell-id]') : null;
+    const cellDrag = !!onCell && Number(onCell.getAttribute('data-cell-id')) === selectedIndex && !!onCell.closest(`[data-layout-id="${selectedLayoutId}"]`)
+      && !(e.target as Element).closest('button, [data-stretch-handle], .cursor-nwse-resize, .cursor-nesw-resize');
+    if (scope === 'none' && !selectedObjectPinch && !cellDrag) return;
     const gestureFloatingId = lockedTarget?.kind === 'floating'
       ? (lockedTarget.floatingId || null)
       : selectedFloatingId;
@@ -10198,6 +10203,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     const twoFingerOnSelection = selectedObjectPinch;
     const kind: 'floating' | 'cell' | 'layout' | null =
       selectedObjectPinch && lockedTarget.kind !== 'canvas' ? lockedTarget.kind
+      : cellDrag ? 'cell'
       : scope === 'floating' ? 'floating'
       : scope === 'layout' ? 'layout'
       : twoFingerOnSelection ? (selectedFloatingId ? 'floating' : selectedIndex !== null ? 'cell' : 'layout')
@@ -10366,7 +10372,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     const host = pagesContainerRef.current; if (!host) return [];
     const hr = host.getBoundingClientRect(), things = Array.from(host.querySelectorAll<HTMLElement>('[data-layout-wrapper],[data-floating-id]')).map(e => ({ z: Number(e.style.zIndex || 0), r: e.getBoundingClientRect() }));
     return Array.from(host.querySelectorAll<SVGPathElement>('[data-layout-overlay] path[data-grid-dash="3"]')).flatMap(p => {
-      const own = p.closest<HTMLElement>('[data-layout-wrapper]'), m = p.getScreenCTM(); if (!own || !m) return [];
+      const own = p.closest<HTMLElement>('[data-layout-wrapper]'), m = screenCTM(p); if (!own || !m) return [];
       const z = Number(own.style.zIndex || 0), r = own.getBoundingClientRect();
       if (things.some(o => o.z > z && o.r.left < r.right && o.r.right > r.left && o.r.top < r.bottom && o.r.bottom > r.top)) return [];
       const at = (x: number, y: number) => [(m.a * x + m.c * y + m.e - hr.left) / k, (m.b * x + m.d * y + m.f - hr.top) / k], dash = (parseFloat(p.getAttribute('stroke-dasharray') || '3') || 3) * Math.hypot(m.a, m.b) / k;
@@ -10526,14 +10532,17 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     removed: (idx: number) => crossRemoveRef.current(idx),
     sortHeld: (id: string) => { setSelectedFloatingId(null); setSelectedIndex(null); setSortHeld(id); },
     sorted: (from: number, to: number, scroll: number) => { const cont = containerRef.current; flushSync(() => { handleMovePage(from, to); setSortHeld(null); }); if (cont && scroll) cont.scrollLeft += scroll; vectorScene.flush(); },
-    capture: (x: number, y: number, w: number, h: number, d: number) => { const c = document.createElement('canvas'); c.width = Math.round(w * d); c.height = Math.round(h * d); return vectorScene.capture(c, { x, y, width: w, height: h }, 400000, new Set(stageLines(kRef.current || 1).map(v => v.id))) ? c : null; },
-    busy: () => performance.now() - sysScrollAt.current < 180 || isPhotoInteractionBusy() || !!canvasZoomRef.current || !!zoomSpringRef.current || !!panRef.current || !!inertiaRef.current || !!wsGestureRef.current || !!kAnimRef.current || selectionDraggingRef.current,
+    /* copy：抄畫面上那張（測試比對用） */
+    capture: (x: number, y: number, w: number, h: number, d: number, copy = false) => { const c = document.createElement('canvas'); c.width = Math.round(w * d); c.height = Math.round(h * d); return vectorScene.capture(c, { x, y, width: w, height: h }, 400000, new Set(stageLines(kRef.current || 1).map(v => v.id)), undefined, copy ? undefined : (id, unit, W, H) => layoutPieces.get(id)?.whole?.(unit, W, H) ?? null) ? c : null; },
+    busy: () => isLongPressedRef.current || !!touchDragState.current || !!floatSwapRef.current?.dragging || performance.now() - sysScrollAt.current < 180 || isPhotoInteractionBusy() || !!canvasZoomRef.current || !!zoomSpringRef.current || !!panRef.current || !!inertiaRef.current || !!wsGestureRef.current || !!kAnimRef.current || selectionDraggingRef.current,
     still: () => !canvasZoomRef.current && !zoomSpringRef.current,
     settle: (z: number) => { const cz = lastCanvasZoomRef.current; if (!cz || Math.abs(userZoomRef.current - z) < 1e-6) return; flushSync(() => { zoomFrame(z, cz); applyStripGeometry(z, false); setUserZoom(z); }); },
   };
   const crossStage = useMemo(() => crossStageRef.current = new CrossStage({ pieces: () => stageHostRef.current.pieces(), piece: (...a) => stageHostRef.current.piece(...a), sortHeld: id => stageHostRef.current.sortHeld(id), sorted: (...a) => stageHostRef.current.sorted(...a), lift: () => stageHostRef.current.lift(), resize: (id, k, rot, s) => stageHostRef.current.resize(id, k, rot, s), part: (...a) => stageHostRef.current.part(...a), lifted: p => stageHostRef.current.lifted(p), released: () => stageHostRef.current.released(), dropped: (r, id) => stageHostRef.current.dropped(r, id), painted: id => stageHostRef.current.painted(id), removed: i => stageHostRef.current.removed(i), view: () => stageHostRef.current.view(), capture: (...a) => stageHostRef.current.capture(...a), busy: () => stageHostRef.current.busy(), still: () => stageHostRef.current.still(), settle: z => stageHostRef.current.settle(z) }), []);
   useEffect(() => crossStage.start(), [crossStage]);
-  useEffect(() => { crossStage.dirty(); }, [crossStage, pages, floatingImages, brushStrokes, previewW, previewH, userZoom, activeTab, crossPanel, crossClosing, selectedFloatingId, selectedLayoutId, selectedIndex, activePageIndex, containerSize.width, containerSize.height, lutRevision, pagesVisual]);
+  /* 內容變了、只是看的方式變了分開記：縮放、點選之後手上的圖還能用，馬上再縮放一樣由原生接 */
+  useEffect(() => { crossStage.dirty(); }, [crossStage, pages, floatingImages, brushStrokes, previewW, previewH, lutRevision, pagesVisual, touchDraggedIndex, floatDragSrc]);
+  useEffect(() => { crossStage.dirty(260, true); }, [crossStage, userZoom, activeTab, crossPanel, crossClosing, selectedFloatingId, selectedLayoutId, selectedIndex, activePageIndex, containerSize.width, containerSize.height]);
   const handleWorkspaceTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
     // 長按拖曳圖片時，任何捲頁 / 物件位移都不該發生
     if (isLongPressedRef.current || touchDragState.current || floatSwapRef.current?.dragging) {
@@ -13679,7 +13688,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
             }
             if (sysScrollRef.current && (sysPanRef.current || (window as any).__abaiSysPan)) {
               /* 手指在滑、系統正在捲：停下來再換「目前頁」。滑到一半重算整個介面，文字、分割線那一層會來不及畫 */
-              clearTimeout(sysIdleTimer.current); sysIdleTimer.current = window.setTimeout(() => { sysPanRef.current = false; if (canvasZoomRef.current || dragIdxRef.current !== null) return; setActivePageIndex(Math.min(closestIdx, pagesRef.current.length - 1)); crossStageRef.current?.dirty(); }, 140);
+              clearTimeout(sysIdleTimer.current); sysIdleTimer.current = window.setTimeout(() => { sysPanRef.current = false; if (canvasZoomRef.current || dragIdxRef.current !== null) return; setActivePageIndex(Math.min(closestIdx, pagesRef.current.length - 1)); crossStageRef.current?.dirty(260, true); }, 140);
             } else if (closestIdx !== activePageIndex) {
               setActivePageIndex(closestIdx);
             }

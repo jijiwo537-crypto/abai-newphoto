@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 const out = await build({ entryPoints: ['utils/crossStage.ts'], bundle: true, write: false, format: 'esm', platform: 'neutral', external: ['./nativeCollageLayer', './nativeImage', './nativeBridge', './isNative'].map(s => s), plugins: [{ name: 'stub', setup(b) { b.onResolve({ filter: /native|isNative/ }, a => a.kind === 'entry-point' ? null : { path: a.path, namespace: 'stub' }); b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const isNative=()=>false;export const nativePlugin=async()=>null;export const canvasPngOffMain=0,blobToNativeFile=0;' })); } }] });
-const { stagePages, stageClose, stageHex, sortPieces, pixelHash } = await import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'));
+const { stagePages, stageClose, stageHex, sortPieces, pixelHash, nearlySame } = await import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'));
 const base = { ids: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'], pw: 300, w: 390, min: .4, max: 3 };
 
 test('正中央那一頁用最高密度，旁邊的只要夠用；放到任何倍率，看得到的頁都有夠清楚的圖', () => {
@@ -35,4 +35,12 @@ test('排頁面怎麼拆：沒有跨頁就整頁一張；跨頁的東西跟著�
   assert.ok(got.order.indexOf(1) > got.order.indexOf(0)); assert.deepEqual(got.pages[0].box, { x: 59, y: 0, w: 72, h: 100 });
   assert.equal(typeof sortPieces([t('a', 0, 5, 60, 130, { mixes: true })], 2, 100, 100), 'string');
   assert.equal(typeof sortPieces([t('a', 0, 5, 60, 130), t('b', 1, 4, 90, 140), t('c', 1, 6, 105, 125), t('e', 0, 7, 100, 120), ], 2, 100, 100), 'string');
+});
+
+test('照片換成清楚一點的那份算同一張；多一條線、少一塊、整片變色都不算', () => {
+  const W = 160, H = 212, a = new Uint8ClampedArray(W * H * 4).fill(120), soft = a.slice(); for (let i = 0; i < soft.length; i += 4) soft[i] += i % 112 === 0 ? 40 : 1;
+  assert.ok(nearlySame(a, soft)); assert.ok(!nearlySame(undefined, a)); assert.ok(!nearlySame(a, a.slice(4)));
+  const line = a.slice(); for (let x = 0; x < W; x++) line[(50 * W + x) * 4] = 255; assert.ok(!nearlySame(a, line), '多一條線');
+  const block = a.slice(); for (let y = 20; y < 32; y++) for (let x = 20; x < 32; x++) block[(y * W + x) * 4 + 1] = 0; assert.ok(!nearlySame(a, block), '少一塊');
+  assert.ok(!nearlySame(a, a.map(v => v + 6)), '整片變色');
 });

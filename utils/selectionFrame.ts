@@ -1,3 +1,4 @@
+import { screenCTM } from './screenCTM';
 /* 12/21 第十八輪（使用者：選中框不是圖片的一部分，放大不能模糊；虛線框四個邊不能看起來不一樣粗）。
    所有選取框共用這一套：
    1. 線寬取整數個螢幕像素；沒旋轉的框再把四條邊推到整數像素（snapFrame）→ 四邊一定都是同樣幾個像素。
@@ -88,7 +89,7 @@ export const snapFrames = (root: HTMLElement) => root.querySelectorAll<SVGRectEl
 
 /** 拼圖縮放的每一格：框那一層剛換成新的大小 → 虛線照新的長度重排、四邊重新對齊像素（不等放手） */
 export const refitFrames = (root: HTMLElement) => root.querySelectorAll<SVGRectElement>('rect[data-frame-snap]').forEach(el => {
-  const b = el.getBBox(), m = el.getScreenCTM();
+  const b = el.getBBox(), m = screenCTM(el);
   if (m && el.hasAttribute('stroke-dasharray')) el.setAttribute('stroke-dasharray', frameDash(b.width * Math.hypot(m.a, m.b), b.height * Math.hypot(m.c, m.d)));
   snapFrame(el);
 });

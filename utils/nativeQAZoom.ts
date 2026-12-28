@@ -23,7 +23,10 @@ const textured = async (f: File): Promise<File> => {
   const u = Math.max(2, Math.round(c.width / 450)); g.globalAlpha = .55;
   for (let y = 0, j = 0; y < c.height; y += u * 24, j++) for (let x = 0, i = 0; x < c.width; x += u * 24, i++) { const n = (i * 7 + j * 13) % 4; g.fillStyle = (i + j) % 2 ? '#f4efe4' : '#1c2230';
     if (n === 0) for (let k = 0; k < 12; k++) g.fillRect(x + k * u * 2, y, u, u * 22); else if (n === 1) for (let k = 0; k < 11; k++) g.fillRect(x, y + k * u * 2, u * 22, u); else if (n === 2) for (let k = 0; k < 11; k++) g.fillRect(x + k * u * 2, y + k * u * 2, u * 3, u * 3); else { g.font = `700 ${u * 16}px sans-serif`; g.fillText('永A8', x, y + u * 17); } }
-  const blob = await new Promise<Blob>((ok, no) => c.toBlob(v => v ? ok(v) : no(Error('做不出測試照片')), 'image/jpeg', .95)); c.width = c.height = 1; return new File([blob], 'qa-texture.jpg', { type: 'image/jpeg' });
+  const blob = await new Promise<Blob>((ok, no) => c.toBlob(v => v ? ok(v) : no(Error('做不出測試照片')), 'image/jpeg', .95)); c.width = c.height = 1; const file = new File([blob], 'qa-texture.jpg', { type: 'image/jpeg' });
+  /* 跟從相簿選的一樣：手機上有一份檔案、記著路徑，原生才接得到 */
+  try { const { rememberNativeFile } = await import('./nativeBridge'), { isNative } = await import('./isNative'); if (isNative()) { const { blobToNativeFile } = await import('./nativeImage'); rememberNativeFile(file, await blobToNativeFile(blob, 'jpg')); } } catch { /* 電腦上空跑沒有原生 */ }
+  return file;
 };
 /** 電腦空跑時視窗沒有真的上螢幕，動畫會一直停在 0：直接跳到播完（手機上動畫會走，不會碰到） */
 const thaw = (g: HTMLElement | null) => g?.getAnimations().forEach(a => { if (a.currentTime === 0) a.finish(); });
