@@ -23,7 +23,7 @@ test('layout creation and common editing are separate routes without sidebar tab
   const picker = source.slice(source.indexOf('allTemplatesFlattened.map'), source.indexOf('/* 調整滑桿：靠上對齊'));
   assert.ok(picker.includes('handleAddLayoutToPage(activePageIndex, idx, count)'));
   assert.ok(!picker.includes('setTemplateIndex('));
-  assert.match(source,/e.stopPropagation\(\); setObjectEditorRevision\(v=>v\+1\); setActiveTab\('adjust'\);/);
+  assert.match(source,/e.stopPropagation\(\); setObjectEditorRevision\(v=>v\+1\); setPhotoStyleOpen\(false\); setActiveTab\('adjust'\);/);
 });
 
 test('rounded layout photos have no dark backing and use the inner padded dimensions', () => {

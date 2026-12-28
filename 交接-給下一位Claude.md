@@ -1364,3 +1364,15 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 動畫頁上方那排：原生 `ABAICrosspageMotionBar`，內容由 `data-cross-motion-bar` 給。
 - 三個點點沒反應：系統選單要從按鈕往上找得到畫面控制器才叫得出來，所以按鈕自己掛一個；叫不出來就開自己的玻璃選單（`onMissing`）。
 - 待辦：實機跑 r84E；120 幀清單要先給使用者確認才能動工。
+
+## 12/28 跨頁拼圖介面第四批：欄位底部拉直、選中照片的四顆按鈕、樣式（陰影／透明度／混合）、一鍵去背
+
+- **欄位**：只有上面兩角是圓的，左右各留 8 點，兩側直直往下伸到螢幕外 40 點（`utils/crosspageGlass.ts` 的 `CROSS_GLASS`＋`CrosspageChrome.css` 的 `--cross-glass-*`，兩邊數字要一起改）。
+- **選中照片**：下排主工具列換成「替換、編輯、樣式、去背」（`crossPhotoTools`）；影片沒有去背，佈局裡的格子沒有樣式。編輯不再有造型（`styleMoved`），造型原本的功能搬到樣式（`styleOnly`）。創意拼圖、修圖不受影響。
+- **樣式**（`utils/photoStyle.ts`，預覽與存檔同一支）：
+  - 陰影：先做剪影再模糊（不能直接拿照片投影，瀏覽器會把畫布外的不透明照片整個略過）；方向以畫面為準，照片轉了也不變；拖距離、方向、強度只移動那張影子畫布，不重算。
+  - 混合：預覽用 `mix-blend-mode`，存檔用 `blendLayer`。**混合要在一般色域算**：廣色域算出來的實光、差異化會跟預覽差很多。
+  - 有混合，或半透明又有陰影／發光時，存檔先把整層畫好再疊（`photo-group`），跟預覽同一個順序。
+- **去背**：`ABAIMaskSelection.cutout`（系統主體辨識、最長 3072、邊緣補主體顏色、照片邊框那兩格不淡掉）→ `utils/photoCutout.ts` → 主體留在原位、框縮到主體大小。iOS 16 沒有這個能力，會顯示原因。
+- **順便修掉的舊問題**：照片放大或縮小後，存檔的描邊粗細多乘了一次倍率。
+- 專門測項：`crossPhotoDock`、`crossPhotoStyle`；更新 `crossGlass`、`crossTidy`、`crossReal`；單元測試 `tests/photo-style.test.mjs`。

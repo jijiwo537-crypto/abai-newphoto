@@ -1142,3 +1142,19 @@
 | 微調 | Nudge |
 | 進階 | Advanced |
 | 一次最多匯入 {0} 個檔案，已匯入前 {1} 個。 | You can import up to {0} files at a time. The first {1} were imported. |
+| 正常 | Normal |
+| 變暗 | Darken |
+| 色彩增值 | Multiply |
+| 加深顏色 | Color Burn |
+| 變亮 | Lighten |
+| 濾色 | Screen |
+| 加亮顏色 | Color Dodge |
+| 覆蓋 | Overlay |
+| 柔和光 | Soft Light |
+| 實光 | Hard Light |
+| 差異化 | Difference |
+| 排除 | Exclusion |
+| 混合 | Blend |
+| 替換 | Replace |
+| 去背 | Cut Out |
+| 這台裝置不支援自動去背 | Automatic background removal isn't supported on this device |

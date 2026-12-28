@@ -6826,5 +6826,101 @@
     "ja": "一度に読み込めるのは{0}件までです。最初の{1}件を読み込みました。",
     "ko": "한 번에 최대 {0}개까지 가져올 수 있습니다. 처음 {1}개를 가져왔습니다.",
     "en": "You can import up to {0} files at a time. The first {1} were imported."
+  },
+  "正常": {
+    "zh-Hans": "正常",
+    "ja": "通常",
+    "ko": "표준",
+    "en": "Normal"
+  },
+  "變暗": {
+    "zh-Hans": "变暗",
+    "ja": "比較（暗）",
+    "ko": "어둡게 하기",
+    "en": "Darken"
+  },
+  "色彩增值": {
+    "zh-Hans": "色彩增值",
+    "ja": "乗算",
+    "ko": "곱하기",
+    "en": "Multiply"
+  },
+  "加深顏色": {
+    "zh-Hans": "加深颜色",
+    "ja": "焼き込みカラー",
+    "ko": "색상 번",
+    "en": "Color Burn"
+  },
+  "變亮": {
+    "zh-Hans": "变亮",
+    "ja": "比較（明）",
+    "ko": "밝게 하기",
+    "en": "Lighten"
+  },
+  "濾色": {
+    "zh-Hans": "滤色",
+    "ja": "スクリーン",
+    "ko": "스크린",
+    "en": "Screen"
+  },
+  "加亮顏色": {
+    "zh-Hans": "加亮颜色",
+    "ja": "覆い焼きカラー",
+    "ko": "색상 닷지",
+    "en": "Color Dodge"
+  },
+  "覆蓋": {
+    "zh-Hans": "覆盖",
+    "ja": "オーバーレイ",
+    "ko": "오버레이",
+    "en": "Overlay"
+  },
+  "柔和光": {
+    "zh-Hans": "柔和光",
+    "ja": "ソフトライト",
+    "ko": "소프트 라이트",
+    "en": "Soft Light"
+  },
+  "實光": {
+    "zh-Hans": "实光",
+    "ja": "ハードライト",
+    "ko": "하드 라이트",
+    "en": "Hard Light"
+  },
+  "差異化": {
+    "zh-Hans": "差异化",
+    "ja": "差の絶対値",
+    "ko": "차이",
+    "en": "Difference"
+  },
+  "排除": {
+    "zh-Hans": "排除",
+    "ja": "除外",
+    "ko": "제외",
+    "en": "Exclusion"
+  },
+  "混合": {
+    "zh-Hans": "混合",
+    "ja": "描画モード",
+    "ko": "혼합",
+    "en": "Blend"
+  },
+  "替換": {
+    "zh-Hans": "替换",
+    "ja": "置き換え",
+    "ko": "교체",
+    "en": "Replace"
+  },
+  "去背": {
+    "zh-Hans": "去背",
+    "ja": "切り抜き",
+    "ko": "배경 제거",
+    "en": "Cut Out"
+  },
+  "這台裝置不支援自動去背": {
+    "zh-Hans": "这台装置不支援自动去背",
+    "ja": "この端末では自動切り抜きを利用できません",
+    "ko": "이 기기에서는 자동 배경 제거를 지원하지 않습니다",
+    "en": "Automatic background removal isn't supported on this device"
   }
 }

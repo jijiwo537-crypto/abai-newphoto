@@ -360,16 +360,16 @@
 }
 .crosspage-v3 .cross-expanded[data-cross-text-panel=true] [data-font-categories]{background:transparent}
 
-/* v20（12/28 使用者附 SCRL 參考圖）：欄位是浮在畫面上的一整片深色毛玻璃 —— 左右、底部離螢幕 8 點、四個大圓角、
+/* v20（12/28 使用者附 SCRL 參考圖）：欄位是浮在畫面上的一整片深色毛玻璃 —— 左右離螢幕 8 點、上面兩個大圓角、兩側直直往下伸到螢幕外（下面不收圓角、看不到底線）、
    邊緣一圈細細的反光、後面的畫面模糊透出來。手機上那片是真正的系統玻璃（NativeGlassPlugin.crosspageGlass 放進 .cross-glass），
    這裡的底只給電腦測試或放不進去時用。.cross-footer 自己不能有底色、圓角、遮罩、透明度：任何一個都會讓玻璃透不到後面的預覽。 */
-.crosspage-v3{--cross-glass-inset:8px;--cross-glass-bottom:min(8px,env(safe-area-inset-bottom,0px));--cross-glass-r:34px;--cross-glass-rb:40px;
-  --cross-glass-clip:inset(0 var(--cross-glass-inset) var(--cross-glass-bottom) var(--cross-glass-inset) round var(--cross-glass-r) var(--cross-glass-r) var(--cross-glass-rb) var(--cross-glass-rb))}
+.crosspage-v3{--cross-glass-inset:8px;--cross-glass-bottom:-40px;--cross-glass-r:34px;
+  --cross-glass-clip:inset(0 var(--cross-glass-inset) 0 var(--cross-glass-inset) round var(--cross-glass-r) var(--cross-glass-r) 0 0)}
 .crosspage-v3 .cross-footer{overflow:visible}
 .cross-glass{
   position:absolute;z-index:0;left:var(--cross-glass-inset);right:var(--cross-glass-inset);top:0;bottom:var(--cross-glass-bottom);
   overflow:scroll;scrollbar-width:none;pointer-events:none;overscroll-behavior:none;
-  border-radius:var(--cross-glass-r) var(--cross-glass-r) var(--cross-glass-rb) var(--cross-glass-rb);
+  border-radius:var(--cross-glass-r) var(--cross-glass-r) 0 0;
 }
 .cross-glass::-webkit-scrollbar{display:none}
 .cross-glass>div{width:100%;height:calc(100% + 37px)}
@@ -402,3 +402,8 @@
 .cross-motion-bar{background:rgba(12,12,13,.87);-webkit-backdrop-filter:blur(30px) saturate(1.5);backdrop-filter:blur(30px) saturate(1.5);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.14)}
 /* 工具列後面那一條是預覽區延伸過來的，底色跟工作區同一片 */
 .cross-footer-slot{background:transparent}
+/* 選中照片時的下排：替換、編輯、樣式、去背（跟主工具列同一條膠囊，只換裡面的按鈕） */
+.cross-main-dock .cross-photo-tool{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.cross-main-dock .cross-photo-tool svg{width:20px;height:20px}
+.cross-main-dock .cross-photo-tool span{font-size:10.5px;font-weight:500;line-height:12px;white-space:nowrap}
+.cross-main-dock .cross-photo-tool:disabled{opacity:.35}

@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { nativePlugin } from './nativeBridge';
 import { isNative } from './native';
 
-/** 欄位玻璃的形狀與濃度：網頁內容的裁切圓角、原生玻璃讀同一份 */
-export const CROSS_GLASS = { inset: 8, top: 34, bottom: 40, alpha: .6 } as const;
+/** 欄位玻璃的形狀與濃度：網頁內容的裁切圓角、原生玻璃讀同一份。
+ *  只有上面兩個角是圓的；左右兩邊一路直直往下、伸到螢幕外面（below），所以下面沒有角、也看不到底線 */
+export const CROSS_GLASS = { inset: 8, top: 34, bottom: 0, below: 40, alpha: .6 } as const;
 /** 底層那塊空的捲動區內容剛好比框高這麼多：原生靠這個數字認出它（不會認到別的捲動區） */
 export const CROSS_GLASS_EXTRA = 37;
 type GlassAPI = { crosspageGlass(o: { extra: number; alpha: number; top: number; bottom: number }): Promise<{ attached: boolean; liquid?: boolean; w?: number; h?: number }> };

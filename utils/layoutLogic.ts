@@ -468,6 +468,10 @@ export type ImageAdjustPanelProps = {
   onSliderOpenChange?: (open: boolean) => void;
   /** 佈局裡的格子沒有「形狀」那一組，傳 true 就把它藏起來 */
   hideShape?: boolean;
+  /** 只有「樣式」那一頁：造型＋陰影、透明度、混合，下面沒有分類列（跨頁拼圖選中照片時的「樣式」） */
+  styleOnly?: boolean;
+  /** 造型、透明度搬到「樣式」了：這裡只剩濾鏡、調節、特效、構圖，去背圖也一樣（跨頁拼圖的「編輯」） */
+  styleMoved?: boolean;
   /** 影片物件沒有「構圖」——構圖是把裁切的結果烤成一張圖，烤完就不是影片了 */
   hideCompose?: boolean;
   /** 只留「濾鏡」「調節」「特效」三個分類（簡易拼圖：沒有造型、構圖） */
@@ -604,6 +608,9 @@ export interface FloatingImage {
   /** 圖片描邊（相框線）寬度 px（未縮放）與顏色 */
   imgStrokeWidth?: number;
   imgStrokeColor?: string;
+  /** 陰影與混合（見 utils/photoStyle） */
+  imgShadow?: number; imgShadowBlur?: number; imgShadowDist?: number; imgShadowAngle?: number; imgShadowColor?: string;
+  imgBlend?: string;
   /** 描邊的虛線長度（0＝實線，1~100 是「一段有幾倍線寬」的比例） */
   imgStrokeDash?: number;
   /** 描邊與圖片輪廓之間的距離 px（未縮放），介面以 0～100 對應 0～10。 */

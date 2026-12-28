@@ -66,6 +66,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "endBackgroundTask", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "capabilities", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "subjectMask", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "cutout", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "lineArt", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "lineArtRelease", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "colorMatch", returnType: CAPPluginReturnPromise),
@@ -156,6 +157,24 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                     let gray = CGColorSpaceCreateDeviceGray()
                     try ABAIImageCore.context.writePNGRepresentation(of: fitted, to: out, format: .L8, colorSpace: gray, options: [:])
                     call.resolve(["path": out.path, "width": Int(fitted.extent.width.rounded()), "height": Int(fitted.extent.height.rounded())])
+                } catch { call.reject(error.localizedDescription) }
+            }
+        }
+    }
+
+    /// cutout({ path }) → { path, width, height, box: [x, y, w, h] }：一鍵去背。輸出透明 PNG（原本的色域），box＝主體佔原圖的哪一塊（0～1）
+    @objc func cutout(_ call: CAPPluginCall) {
+        guard let url = ABAIImageCore.fileURL(from: call.getString("path") ?? "") else { call.reject("沒有路徑"); return }
+        guard #available(iOS 17, *) else { call.reject(ABAIMaskSelection.Failure.unavailable.localizedDescription); return }
+        queue.async {
+            autoreleasepool {
+                do {
+                    guard let src = CIImage(contentsOf: url, options: [.applyOrientationProperty: true]) else { call.reject("讀不到這張照片"); return }
+                    let r = try ABAIMaskSelection.cutout(src, context: ABAIImageCore.context)
+                    let out = ABAIImageCore.newFileURL(ext: "png")
+                    let space = src.colorSpace?.model == .rgb ? src.colorSpace! : CGColorSpace(name: CGColorSpace.sRGB)!
+                    try ABAIImageCore.context.writePNGRepresentation(of: r.image, to: out, format: .RGBA8, colorSpace: space, options: [:])
+                    call.resolve(["path": out.path, "width": Int(r.image.extent.width), "height": Int(r.image.extent.height), "box": [r.box.minX, r.box.minY, r.box.width, r.box.height].map { Double($0) }])
                 } catch { call.reject(error.localizedDescription) }
             }
         }

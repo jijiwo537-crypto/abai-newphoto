@@ -51,7 +51,7 @@ import { isNative } from '../utils/isNative';
 import { nativeImage } from '../utils/nativeImage';
 import { stabilityLog } from '../utils/stability';
 import { idleDefaults, idleSpeedToUi, idleSpeedFromUi, glintSpeedToUi, glintSpeedFromUi, glintZoomSpeedToUi, glintZoomSpeedFromUi, blinkSpeedToUi, blinkSpeedFromUi, delayToUi, delayFromUi, holdToUi, holdFromUi, hasSpeedRange, rangedSpeedToUi, rangedSpeedFromUi, entrySpeedDefaultUi, SHARED_MID, toShared, fromShared, actualOnScale, floorActual } from '../utils/animationDefaults';
-import { ArrowLeft, ChevronLeft, Download, Plus, Trash2, RotateCw, Sliders, SlidersHorizontal, LayoutGrid, Sparkles, Asterisk, MoveUp, MoveDown, Check, RefreshCw, Maximize2, Move, Smartphone, Image as ImageIcon, Crop, Palette, Magnet, Type, Bold, Italic, Underline, Copy, GalleryHorizontal, ChevronRight, Heart, Circle, Square, Star, Hexagon, Blocks, MessageCircle, Bookmark, Volume2, VolumeX, Shapes, Film, Play, Pause } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, Download, Plus, Trash2, RotateCw, Sliders, SlidersHorizontal, UserRound, LayoutGrid, Sparkles, Asterisk, MoveUp, MoveDown, Check, RefreshCw, Maximize2, Move, Smartphone, Image as ImageIcon, Crop, Palette, Magnet, Type, Bold, Italic, Underline, Copy, GalleryHorizontal, ChevronRight, Heart, Circle, Square, Star, Hexagon, Blocks, MessageCircle, Bookmark, Volume2, VolumeX, Shapes, Film, Play, Pause } from 'lucide-react';
 import { Icon } from './Icon';
 import { ClassicVectorScene, sceneRectBounds, unionSceneBounds, type SceneBounds } from './ClassicVectorScene';
 import { HEART_MAIN, HEART_ICON, unitShapeD, hexStarPoints, radialD, radialParts, radialPartD, spinnerAlpha } from '../utils/heartShapes';
@@ -160,6 +160,7 @@ import {
 import { SHAPE_IMAGES, ICON_IMAGES } from '../utils/shapeImages';
 import { installCanvasShadowSpace } from '../utils/canvasShadowSpace';
 installCanvasShadowSpace();
+import { PHOTO_BLENDS, PHOTO_SHADOW_DEFAULTS, photoBlend, photoShadow, shadowReach, paintPhotoShadow, blendLayer } from '../utils/photoStyle';
 import { isVectorShape, VECTOR_SHAPES } from '../utils/vectorShapes';
 import { STAR_BURSTS, glintHasRing } from '../utils/starBursts';
 import { applyFrameZoom, snapFrame, snapFrames, axisAligned, crispStroke, frameDash, STRETCH_BAR, stretchBarLong } from '../utils/selectionFrame';
@@ -176,6 +177,8 @@ import { closeOnLeave } from '../utils/videoClose';
 import { VIDEO_ACCEPT, loadVideoEl, isVideoEl, releaseVideoEl, currentVideoSource, enablePreviewAudio, releasePreviewAudio, suspendPreviewAudio, resumePreviewAudio } from '../utils/videoSource';
 import { hydrateNativeFile, nativePathOf, fileSrc, nativePlugin, nativeVideoFile, rememberNativeFile } from '../utils/nativeBridge';
 import { VideoGl } from '../utils/videoGl';
+import { cutoutPhoto } from '../utils/photoCutout';
+import { selectFailText } from '../utils/subjectSelect';
 import { normalizeImageFiles } from '../utils/imageLoader';
 import { RAW_ACCEPT as RAW_ACCEPT_IMG, MEDIA_ACCEPT, PHOTO_EXTS, RAW_EXTS, VIDEO_EXTS } from '../utils/fileTypes';
 import { IgPreview } from './IgPreview';
@@ -202,13 +205,49 @@ export { shapeMiterLimit, measureShapeInk, fillTrackSquares, strokeOutlineBody, 
 export type { TrackOutline } from '../utils/gridShapePaint';
 SPECIAL_LINE_KINDS.add('stitch-plus'); SPECIAL_LINE_KINDS.add('stitch-x'); SPECIAL_LINE_KINDS.add('slash');
 
+/* 樣式頁多出來的三顆：跟旁邊的圖示同樣的線條粗細 */
+const StyleGlyph = ({ d, fill }: { d: string; fill?: string }) => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    {fill && <path d={fill} fill="currentColor" stroke="none" opacity=".45" />}<path d={d} />
+  </svg>
+);
+const STYLE_GLYPHS: Record<string, React.ReactNode> = {
+  shadow: <StyleGlyph d="M6.5 4h7A2.5 2.5 0 0 1 16 6.5v7a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 4 13.5v-7A2.5 2.5 0 0 1 6.5 4z" fill="M17.5 8.2a2.6 2.6 0 0 1 2.5 2.6v6.6a2.6 2.6 0 0 1-2.6 2.6h-6.6a2.6 2.6 0 0 1-2.6-2.5h5.8a3.5 3.5 0 0 0 3.5-3.5z" />,
+  opacity: <StyleGlyph d="M12 3.6c3.4 3.6 6 6.4 6 9.8a6 6 0 0 1-12 0c0-3.4 2.6-6.2 6-9.8z" fill="M12 3.6c3.4 3.6 6 6.4 6 9.8a6 6 0 0 1-6 6z" />,
+  blend: <StyleGlyph d="M14.5 9.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0zM20.5 14.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0z" fill="M14.3 9a5.5 5.5 0 0 1-4.6 6 5.5 5.5 0 0 1 4.6-6z" />,
+  imgShadow: 'light_mode',
+  imgShadowBlur: <StyleGlyph d="M12 8.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zM12 3.4v.1M12 20.5v.1M3.4 12h.1M20.5 12h.1M5.9 5.9l.1.1M18 18l.1.1M18.1 5.9l-.1.1M6 18l-.1.1" />,
+  imgShadowDist: <StyleGlyph d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4" />,
+  imgShadowAngle: <StyleGlyph d="M12 3.8a8.2 8.2 0 1 0 0 16.4 8.2 8.2 0 0 0 0-16.4zM12 12l4.4 3.6" />,
+  imgShadowColor: 'palette',
+};
+const SHADOW_TOOLS: [keyof typeof STYLE_GLYPHS & string, string, number, number, number][] = [
+  ['imgShadow', '強度', 0, 100, 0],
+  ['imgShadowBlur', '模糊', 0, 100, PHOTO_SHADOW_DEFAULTS.imgShadowBlur],
+  ['imgShadowDist', '距離', 0, 100, PHOTO_SHADOW_DEFAULTS.imgShadowDist],
+  ['imgShadowAngle', '方向', 0, 360, PHOTO_SHADOW_DEFAULTS.imgShadowAngle],
+  ['imgShadowColor', '顏色', 0, 0, 0],
+];
+const STYLE_TOOLS: [string, string][] = [['shadow', '陰影'], ['opacity', '透明度'], ['blend', '混合']];
+
+/** 影片的影子只看外框（圓角、形狀、羽化、描邊），不讀影片畫面。w、h 含描邊，ext＝描邊佔的寬度 */
+const videoSilhouette = (o: Partial<FloatingImage>, w: number, h: number, ext: number): HTMLCanvasElement => {
+  const k = Math.min(1, 1024 / Math.max(w, h)), W = Math.max(2, Math.round(w * k)), H = Math.max(2, Math.round(h * k)), e = ext * k;
+  if (o.feather && !e) return makeShapeMask(W, H, o.imgRadius || 0, o.feather, o.imgShape);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d')!, r = o.imgRadius ? cornerR(o.imgRadius, W - e * 2, H - e * 2) + e : 0;
+  withImgOutline(g, 0, 0, W, H, o.imgShape, r, r, p => { g.fillStyle = '#000'; p ? g.fill(p) : g.fill(); });
+  return c;
+};
+
 export const ImageAdjustPanel: React.FC<ImageAdjustPanelProps> = ({
   img, set, lutList, loadingLut, setLoadingLut, lutRevision, setLutRevision,
-  adjustSub, setAdjustSub, effectCard: effectCardProp, setEffectCard: setEffectCardProp, effectDetail: effectDetailProp, setEffectDetail: setEffectDetailProp,
+  adjustSub: adjustSubProp, setAdjustSub, effectCard: effectCardProp, setEffectCard: setEffectCardProp, effectDetail: effectDetailProp, setEffectDetail: setEffectDetailProp,
   shapeMenu, setShapeMenu, shapeTool, setShapeTool, tuneTool, setTuneTool,
   setTuningEdge, openComposeFor, composeOpen, onLeaveCompose, hideShape, hideCompose, onlyFilterTune, deferSlider, onSliderOpenChange, inlineSlider,
-  isolateFxUpdates, onAdjustmentStart, onAdjustmentCommit, alphaHint, warmFxFor,
+  isolateFxUpdates, onAdjustmentStart, onAdjustmentCommit, alphaHint, warmFxFor, styleOnly, styleMoved,
 }) => {
+const adjustSub = styleOnly ? 'shape' : styleMoved && adjustSubProp === 'shape' ? 'filter' : adjustSubProp;
 /* 選中哪一顆特效、細項有沒有打開：面板自己先記一份、馬上換。
    這兩個值放在整個跨頁拼圖那一層 —— 每點一次卡片整個編輯器都要重新 render，
    滑桿就比按鈕慢一拍。現在面板自己的狀態先變（只重畫面板），上層低優先度跟上。 */
@@ -405,7 +444,7 @@ const CATS = ([
   ['shape', 'shapes', '造型'],
   // 構圖圖標跟「編輯」那邊用同一顆（crop）
   ['compose', 'crop', '構圖'],
-] as const).filter(c => !(hideShape && c[0] === 'shape') && !(hideCompose && c[0] === 'compose') && !(isAlphaImg && c[0] === 'effect')
+] as const).filter(c => !((hideShape || styleMoved) && c[0] === 'shape') && !(hideCompose && c[0] === 'compose') && !(isAlphaImg && c[0] === 'effect')
     && !(onlyFilterTune && c[0] !== 'filter' && c[0] !== 'tune' && c[0] !== 'effect'))
   .map(c => (isAlphaImg && c[0] === 'shape' ? [c[0], c[1], '外觀'] : c) as readonly [string, string, string]);
 useEffect(() => { if (isAlphaImg && adjustSub === 'effect') setAdjustSub('filter' as any); }, [isAlphaImg, adjustSub]);
@@ -556,7 +595,7 @@ const sliderArea = (() => {
       v => setFx({ lutAmount: v * cap / 100 }), undefined, false, 1, 100);
   }
   if (adjustSub === 'tune') {
-    const t = TUNE_TOOLS.find(x => x[0] === tuneTool && (x[0] !== 'opacity' || (img.opacity ?? 100) !== 100)) || (deferSlider ? null : TUNE_TOOLS[0]);
+    const t = TUNE_TOOLS.find(x => x[0] === tuneTool && (x[0] !== 'opacity' || (!styleMoved && (img.opacity ?? 100) !== 100))) || (deferSlider ? null : TUNE_TOOLS[0]);
     if (!t) return null;
     const isOpacity = t[0] === 'opacity';
     return editorSlider(
@@ -585,6 +624,13 @@ const sliderArea = (() => {
     return editorSlider('強度', fxVal(amountId, 0), 0, 100, v => setFx({ [amountId]: v }), undefined, false, 1, FX_ON_AMOUNT[effectCard] ?? 100);
   }
   if (adjustSub === 'shape') {
+    if (styleOnly && (shapeMenu === 'blend' || (shapeMenu === 'root' && shapeTool === 'opacity')))
+      return editorSlider('透明度', img.opacity ?? 100, 0, 100, v => set({ opacity: v }), undefined, true, 1, 100);
+    if (styleOnly && shapeMenu === 'shadow') {
+      const t = SHADOW_TOOLS.find(x => x[0] === shapeTool) || SHADOW_TOOLS[0];
+      if (t[0] === 'imgShadowColor') return swatchStrip(img.imgShadowColor || PHOTO_SHADOW_DEFAULTS.imgShadowColor, STROKE_COLORS, c => set({ imgShadowColor: c }), true);
+      return editorSlider(t[1], (img as any)[t[0]] ?? t[4], t[2], t[3], v => set({ [t[0]]: v }), undefined, true, 1, t[4]);
+    }
     const sub = SHAPE_SUB_TOOLS[shapeMenu];
     const subTool = sub?.find(t => t[0] === shapeTool);
     if (subTool) {
@@ -617,13 +663,15 @@ const sliderArea = (() => {
   return null;
 })();
 
-const sliderShown = !isAlphaImg && (fxDetailOpen || !!sliderArea);
+/* 跨頁拼圖把造型搬去「樣式」之後，去背圖的編輯頁就是一般的濾鏡、調節、構圖 */
+const alphaPanel = isAlphaImg && !styleOnly && !styleMoved;
+const sliderShown = !alphaPanel && (fxDetailOpen || !!sliderArea);
 useEffect(() => { onSliderOpenChange?.(sliderShown); }, [sliderShown, onSliderOpenChange]);
 
 /* 去背圖：只能調描邊與發光。兩根滑桿各一排，顏色鈕在滑桿右邊（跟文字的描邊／發光同一款）。
    外層的手勢處理跟一般面板一模一樣，拖滑桿的復原紀錄、先讓滑桿順的機制都照舊。 */
 if (alphaState === null) return <div className="h-full bg-[#0A0A0A]" aria-busy="true" />;
-if (isAlphaImg) {
+if (alphaPanel) {
   /* 描邊：滑桿看起來 0～100，實際值是 0～10（原本的 10 分之一） */
   const mine = alphaVals.id === img.id ? alphaVals : { id: img.id } as typeof alphaVals;
   const strokeUi = mine.s ?? Math.max(0, Math.min(100, Math.round((img.imgStrokeWidth || 0) * 10)));
@@ -675,7 +723,7 @@ if (isAlphaImg) {
 }
 
 return (
-  <div data-cross-image-editor className="h-full flex flex-col justify-end"
+  <div data-cross-image-editor={styleOnly ? 'style' : 'edit'} className="h-full flex flex-col justify-end"
     onClickCapture={e=>{if((e.target as Element).closest('button'))deferHeavyWork();}}
     onPointerDownCapture={isolateFxUpdates ? e=>{
       deferHeavyWork();
@@ -753,7 +801,7 @@ return (
       })}
 
       {/* 圖片透明度已從調節拿掉；只有舊專案裡已經調過透明度的那張還會出現這顆，讓它能調回 100 */}
-      {adjustSub === 'tune' && TUNE_TOOLS.filter(([id]) => id !== 'opacity' || (img.opacity ?? 100) !== 100).map(([id, label, icon, , , dflt]) =>
+      {adjustSub === 'tune' && TUNE_TOOLS.filter(([id]) => id !== 'opacity' || (!styleMoved && (img.opacity ?? 100) !== 100)).map(([id, label, icon, , , dflt]) =>
         toolBtn(id, label, icon, tuneTool === id,
           id === 'opacity' ? (img.opacity ?? 100) !== 100 : fxVal(id, dflt) !== dflt,
           () => setTuneTool(id))
@@ -875,7 +923,9 @@ return (
                 setShapeTool(id);
               }
             });
-          })
+          }).concat(!styleOnly ? [] : STYLE_TOOLS.map(([id, label]) => toolBtn(id, label, STYLE_GLYPHS[id], shapeTool === id,
+            id === 'shadow' ? !!img.imgShadow : id === 'blend' ? !!photoBlend(img) : (img.opacity ?? 100) !== 100,
+            () => { setShapeTool(id === 'shadow' ? 'imgShadow' : id); if (id !== 'opacity') setShapeMenu(id); })))
         : (
           <div className="flex items-center gap-4 animate-in slide-in-from-right duration-300">
             <button
@@ -884,6 +934,7 @@ return (
                  原本一律跳回圓角，所以從形狀退出來亮的是圓角，
                  看起來就像「剛剛按的那一顆根本沒被選過」。
                  這三顆在根選單沒有自己的滑桿，所以上面那一段照樣留白。 */
+              data-shape-back=""
               onClick={() => { setShapeMenu('root'); setShapeTool(shapeMenu); }}
               className="flex flex-col items-center justify-center gap-2 shrink-0 group w-12"
             >
@@ -892,7 +943,28 @@ return (
               </div>
             </button>
             <div className="w-[1px] h-8 bg-white/10 mx-2" />
-            {shapeMenu === 'imgShape'
+            {shapeMenu === 'shadow' ? SHADOW_TOOLS.map(([id, label, , , dflt]) => toolBtn(id, label, STYLE_GLYPHS[id], shapeTool === id,
+                id === 'imgShadowColor' ? !!img.imgShadowColor && img.imgShadowColor.toUpperCase() !== '#000000' : ((img as any)[id] ?? dflt) !== dflt,
+                () => setShapeTool(id)))
+              : shapeMenu === 'blend' ? PHOTO_BLENDS.map(([id, label]) => {
+                  /* 每張卡片直接用這張照片、真的用那一種混合，疊在同一塊彩色底上：一眼看得出差別 */
+                  const active = (photoBlend(img) ?? 'normal') === id;
+                  return (
+                    <button key={id} data-blend-card={id} aria-pressed={active} onClick={() => { if (!active) set({ imgBlend: id === 'normal' ? undefined : id }); }}
+                      className="flex flex-col items-center gap-2 shrink-0 group w-[64px]">
+                      <div className="relative w-full h-[76px] rounded-lg bg-[#111] overflow-hidden">
+                        <div className="absolute inset-0" style={{ isolation: 'isolate', background: 'linear-gradient(150deg,#ffe08a 0%,#ff7a59 34%,#7a5cff 66%,#16204a 100%)' }}>
+                          <div className="absolute inset-0" style={{ mixBlendMode: id }}><CardSourceThumb src={cardSrc} /></div>
+                        </div>
+                        <div className="absolute inset-x-0 bottom-0 h-[16px] bg-[#0b0b0b]/90 flex items-center justify-center pb-[4px]">
+                          <span style={{ textTransform: 'none' }} className={`text-[8px] font-black tracking-widest leading-none whitespace-nowrap ${active ? 'text-white' : 'text-white/60'}`}>{label}</span>
+                        </div>
+                        {active && <span data-sel-ring="wide" aria-hidden="true" />}
+                      </div>
+                    </button>
+                  );
+                })
+              : shapeMenu === 'imgShape'
               /* 形狀那一頁：按下去直接換外形。再按一次同一顆就回到方形，
                  不然選了愛心就沒有路可以退回去了。 */
               ? IMG_SHAPES.map(({ id, label, glyph }) => {
@@ -927,7 +999,7 @@ return (
     </div>
 
     {/* 3. 分類列：跟編輯同一個元件（只有文字、選中的有底線、下面留空間好按） */}
-    <EditBar>
+    {styleOnly ? <div className="shrink-0" style={{ height: 'env(safe-area-inset-bottom, 0px)' }} /> : <EditBar>
       {CATS.map(([id, , label]) => (
         <EditBarTab
           key={id}
@@ -950,7 +1022,7 @@ return (
           }}
         />
       ))}
-    </EditBar>
+    </EditBar>}
   </div>
 );
 };
@@ -2092,10 +2164,38 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
   const fxFlatRef = useRef<{ key: string; cv: HTMLCanvasElement; ready: boolean } | null>(null);
   useEffect(() => () => { const f = fxFlatRef.current; if (f) { f.cv.width = f.cv.height = 1; fxFlatRef.current = null; } }, []);
   useEffect(() => () => { const c = shapeScratchRef.current; if (c) { c.width = c.height = 1; shapeScratchRef.current = null; } }, []);
+  /* 陰影：自己一張畫布，墊在照片下面。方向、距離、濃度只改位置與透明度，不必重算；模糊、顏色、輪廓變了才重畫 */
+  const isRasterLayer = image.text === undefined && !image.shape;
+  const shadow = isRasterLayer ? photoShadow(image, Math.min(boxW, boxH)) : null;
+  const blend = isRasterLayer ? photoBlend(image) : null;
+  const shadowExt = ((image.imgStrokeWidth || 0) ? (image.imgStrokeWidth || 0) + (image.imgStrokeGap || 0) : 0) * image.scale;
+  const shadowCanvasRef = useRef<HTMLCanvasElement>(null);
+  /** 照片現在的輪廓：裁好、描好邊的那張（沒有造型就是照片本身） */
+  const shapedRef = useRef<CanvasImageSource | null>(null);
+  const shadowKeyRef = useRef('');
+  /** shapedRef 那張是用哪一組造型畫的：影子只在輪廓真的換了才重算 */
+  const shapedKeyRef = useRef('');
+  const shapedKey = shadow ? JSON.stringify([pvSrc, image.width, image.height, image.imgRadius, image.feather, image.imgShape, image.imgShapeX, image.imgShapeY, image.imgShapeZoom,
+    image.imgStrokeWidth, image.imgStrokeGap, image.imgStrokeDash]) : '';
+  const drawShadowRef = useRef<() => void>(() => {});
+  drawShadowRef.current = () => {
+    const c = shadowCanvasRef.current;
+    if (!c || !shadow) { shadowKeyRef.current = ''; return; }
+    const cw = boxW + shadowExt * 2, ch = boxH + shadowExt * 2;
+    /* 尺寸用照片自己的比例當鑰匙：放大縮小時影子只是跟著放大，跨過一倍才換清楚一級的那張 */
+    const dens = Math.min(3, geoDpr) * Math.max(1, canvasK()), step = Math.ceil(Math.log2(Math.max(1, Math.max(cw, ch) * dens)));
+    const key = JSON.stringify([image.isVideo ? shapedKey : shapedKeyRef.current, image.imgShadowBlur, shadow.color, step]);
+    if (key === shadowKeyRef.current) return;
+    const source = image.isVideo ? videoSilhouette(image, cw, ch, shadowExt) : shapedRef.current;
+    if (!source) return;
+    const k = 2 ** step / Math.max(cw, ch);
+    paintPhotoShadow(c, source, cw * k, ch * k, { sigma: shadow.sigma * k, pad: shadow.pad * k, color: shadow.color });
+    shadowKeyRef.current = key;
+  };
   const plainFxDisplay = !image.feather && !image.imgRadius && !image.imgGlow && !image.imgStrokeWidth && !isImgShaped(image.imgShape);
   /** 這一層身上有沒有「需要 canvas 才畫得出來」的東西 */
   const hasShapeWork = !!(image.feather || image.imgRadius || image.imgGlow || image.imgStrokeWidth
-    || isImgShaped(image.imgShape) || hasPhotoFx(image.fx));
+    || image.imgShadow || isImgShaped(image.imgShape) || hasPhotoFx(image.fx));
   /** 影片要不要走 GPU：有顏色調整就要（形狀那幾項另外處理，見下面） */
   const videoWantsGl = isVid && !glDead && vidReady && hasPhotoFx(image.fx);
   const wantsShapeCanvas = image.text === undefined && !isVid && shapeImgReady && hasShapeWork;
@@ -2238,8 +2338,11 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
   const plainImageWave = image.text === undefined && !image.shape && !image.isVideo
     && motionFrame?.gridWave !== undefined
     && (motionFrame.waveMix ?? 1) > 1e-5;
+  /** 影子比光暈留的邊還遠時，波浪那張畫布多留這麼多 */
+  const waveShadow = plainImageWave && shadow ? Math.max(0, Math.ceil(shadowExt + shadowReach(shadow) - glowPad)) : 0;
+  const waveGlowPad = glowPad + waveShadow;
   const waveImagePad = plainImageWave
-    ? glowPad + Math.ceil(Math.min(10, boxH * .065) * Math.max(.15, (image.mo?.amp ?? 50) / 100) + 2)
+    ? waveGlowPad + Math.ceil(Math.min(10, boxH * .065) * Math.max(.15, (image.mo?.amp ?? 50) / 100) + 2)
     : 0;
   useEffect(() => {
     if (!plainImageWave) return;
@@ -2251,9 +2354,9 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
       if (!alive || !img.naturalWidth) return;
       /* 波浪另外有來源與輸出兩張畫布；同樣以可見畫面預算約束，
          否則放大過的照片一套波浪就可能同時配置兩張超大 RGBA。 */
-      const dpr = previewSurfaceDpr(boxW + glowPad * 2, boxH + waveImagePad * 2,
+      const dpr = previewSurfaceDpr(boxW + waveGlowPad * 2, boxH + waveImagePad * 2,
         Math.max(2, Math.min(4, geoDpr * Math.max(1, canvasK()))));
-      const W = Math.max(1, Math.round((boxW + glowPad * 2) * dpr));
+      const W = Math.max(1, Math.round((boxW + waveGlowPad * 2) * dpr));
       const pad = waveImagePad * dpr;
       const bodyH = Math.max(1, Math.round(boxH * dpr));
       const H = Math.max(1, Math.round(bodyH + pad * 2));
@@ -2271,10 +2374,17 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
       sg.imageSmoothingEnabled = true;
       sg.imageSmoothingQuality = 'high';
       const composed = needsShapeCanvas ? shapeCanvasRef.current : null;
-      if (composed && composed.width && composed.height) {
-        sg.drawImage(composed, 0, pad - glowPad * dpr, W, (boxH + glowPad * 2) * dpr);
+      const sc = shadowCanvasRef.current;
+      if (shadow && sc && sc.width > 1) {
+        const w = boxW + (shadowExt + shadow.pad) * 2, h = boxH + (shadowExt + shadow.pad) * 2;
+        sg.globalAlpha = shadow.alpha;
+        sg.drawImage(sc, (waveGlowPad + (boxW - w) / 2 + shadow.dx) * dpr, pad + ((boxH - h) / 2 + shadow.dy) * dpr, w * dpr, h * dpr);
+        sg.globalAlpha = 1;
+      }
+      if (composed && composed.width && composed.height && !fxHostRef.current?.childNodes.length) {
+        sg.drawImage(composed, waveShadow * dpr, pad - glowPad * dpr, (boxW + glowPad * 2) * dpr, (boxH + glowPad * 2) * dpr);
       } else {
-        sg.drawImage(fxSourceFor(img), glowPad * dpr, pad, boxW * dpr, bodyH);
+        sg.drawImage(fxSourceFor(img), waveGlowPad * dpr, pad, boxW * dpr, bodyH);
       }
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, W, H);
@@ -2287,13 +2397,13 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
         * Math.max(.15, (image.mo?.amp ?? 50) / 100) * (motionFrame?.waveMix ?? 1);
       const phase = motionFrame?.gridWave ?? 0;
       // GPU 逐像素正弦位移，沒有直條切片（utils/waveWarp）
-      const warped = waveWarp(scratch, 0, 0, W, H, amp, 1 / Math.max(1, W), -phase, shownW);
+      const warped = waveWarp(scratch, 0, 0, W, H, amp, 1 / Math.max(1, W - 2 * waveShadow * dpr), -phase, shownW);
       if (warped) ctx.drawImage(warped.canvas, 0, 0, warped.w, warped.h, 0, -warped.padY, warped.w, warped.h);
     };
     if (img.complete && img.naturalWidth) draw();
     else img.addEventListener('load', draw, { once: true });
     return () => { alive = false; img.removeEventListener('load', draw); };
-  }, [plainImageWave, pvSrc, image.fx, lutRevision, boxW, boxH, waveImagePad, glowPad, needsShapeCanvas,
+  }, [plainImageWave, pvSrc, image.fx, lutRevision, boxW, boxH, waveImagePad, glowPad, waveShadow, needsShapeCanvas, shadow?.alpha, shadow?.dx, shadow?.dy, shadow?.pad, shadow?.color,
       motionFrame?.gridWave, motionFrame?.gridReveal, motionFrame?.waveMix, image.mo?.amp]);
 
   useLayoutEffect(() => {
@@ -2333,6 +2443,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
       if (host && plainFxDisplay && base !== img && base instanceof HTMLCanvasElement) {
         if (base.parentElement !== host || host.childNodes.length !== 1) host.replaceChildren(base);
         Object.assign(base.style, { position: 'absolute', left: '0', top: '0', width: '100%', height: '100%', display: 'block', pointerEvents: 'none' });
+        shapedRef.current = img; shapedKeyRef.current = shapedKey; drawShadowRef.current();
         return;
       }
       if (host && host.childNodes.length) host.replaceChildren();
@@ -2412,6 +2523,8 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
         shaped = off;
         drawW = off.width; drawH = off.height; drawX = ox; drawY = oy;
       }
+      /* 效果不會改變輪廓：沒有造型時直接用原圖當影子的形狀，不必把 GPU 那張讀回來 */
+      shapedRef.current = shaped === base ? img : shaped; shapedKeyRef.current = shapedKey; drawShadowRef.current();
 
       // 發光：跟文字同一組模糊半徑（(強度/20)×14 的 ×1、×2、×3 三層）。
       // 光暈本身很平滑，所以算在有上限的小張上再放大貼回來，
@@ -2478,6 +2591,8 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
     image.fx, lutRevision,
     image.imgShape, image.imgShapeX, image.imgShapeY, image.imgShapeZoom,
   ]);
+  /* 只動模糊、顏色，或影子剛出現：照片本身不用重畫 */
+  useLayoutEffect(() => { drawShadowRef.current(); }, [!!shadow, image.imgShadowBlur, shadow?.color, image.isVideo, boxW, boxH, shadowExt, image.imgShape, image.imgRadius, image.feather]);
 
   const handleBodyPointerDown = (e: React.PointerEvent) => {
     if (e.pointerType === 'touch') {
@@ -3022,6 +3137,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
     const registeredMotionFrame = motionFrame;
     scene.set(image.id, {
       nativePhoto: isScenePhoto ? image.id : undefined,
+      blend: blend ?? undefined,
       z: (dragShift?.live ? 450100 : 60) + stackIndex * 2,
       opacity: () => {
         const current = { ...committedImage, ...classicVectorDraft(committedImage.id) };
@@ -3662,6 +3778,8 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
         zIndex: (dragShift?.live ? 450100 : 60) + stackIndex * 2,
         touchAction: touchMode,
         opacity: (isCanvasVector ? 1 : (image.opacity ?? 100) / 100) * (motionFrame?.a ?? 1),
+        /* 照片由共用場景畫的時候，混合掛在場景那一層（這一層只負責點擊） */
+        mixBlendMode: blend && !(isSceneInk && scene) ? blend : undefined,
         /* 照片可以預先升成移動用合成層；Canvas／SVG 圖形則必須和頁面留在
            同一個 paint surface。否則 iOS 會讓小圖形的獨立貼圖與頁面在不同
            實體像素上取整，預覽捏合時就會上下或左右跳一格。 */
@@ -3675,6 +3793,13 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
       onTouchEnd={motionPickOnly ? undefined : onSwapTouchEnd}
       onTouchCancel={motionPickOnly ? undefined : onSwapTouchEnd}
     >
+      {shadow && !(isSceneInk && scene) && (
+        <canvas ref={shadowCanvasRef} data-photo-shadow={image.id} style={{
+          position: 'absolute', pointerEvents: 'none', opacity: shadow.alpha, visibility: plainImageWave ? 'hidden' : undefined,
+          left: -shadowExt - shadow.pad + shadow.dx, top: -shadowExt - shadow.pad + shadow.dy,
+          width: boxW + (shadowExt + shadow.pad) * 2, height: boxH + (shadowExt + shadow.pad) * 2,
+        }} />
+      )}
       {image.text !== undefined && isTextEditing ? (
         <div
           ref={textRef}
@@ -3891,15 +4016,15 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
         />
         <div ref={fxHostRef} style={{ visibility: plainImageWave ? 'hidden' : undefined, position: 'absolute', left: `${-glowPad}px`, top: `${-glowPad}px`,
           width: `${snapPx(boxW + glowPad * 2)}px`, height: `${snapPx(boxH + glowPad * 2)}px`, pointerEvents: 'none' }} />
-        {plainImageWave && <canvas ref={waveImageCanvasRef} data-classic-wave-canvas={image.id} style={{ position: 'absolute', left: -glowPad, top: -waveImagePad, width: boxW + glowPad * 2, height: boxH + waveImagePad * 2, pointerEvents: 'none' }} />}
+        {plainImageWave && <canvas ref={waveImageCanvasRef} data-classic-wave-canvas={image.id} style={{ position: 'absolute', left: -waveGlowPad, top: -waveImagePad, width: boxW + waveGlowPad * 2, height: boxH + waveImagePad * 2, pointerEvents: 'none' }} />}
         </>
       ) : plainImageWave ? (
         <canvas
           ref={waveImageCanvasRef}
           data-classic-wave-canvas={image.id}
           style={{
-            position: 'absolute', left: -glowPad, top: `${-waveImagePad}px`,
-            width: boxW + glowPad * 2, height: `${boxH + waveImagePad * 2}px`,
+            position: 'absolute', left: -waveGlowPad, top: `${-waveImagePad}px`,
+            width: boxW + waveGlowPad * 2, height: `${boxH + waveImagePad * 2}px`,
             pointerEvents: 'none',
           }}
         />
@@ -4901,7 +5026,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   /* 一開始不選任何一顆造型工具（見 CATS 那邊的說明）：進造型頁時全部是暗的 */
   const [shapeTool, setShapeTool] = useState('');
   /** 形狀分頁：root 是總覽，其餘是形狀／描邊／發光的子選單 */
-  const [shapeMenu, setShapeMenu] = useState<'root' | 'stroke' | 'glow' | 'imgShape'>('root');
+  const [shapeMenu, setShapeMenu] = useState<'root' | 'stroke' | 'glow' | 'imgShape' | 'shadow' | 'blend'>('root');
+  /** 照片面板現在是「編輯」還是「樣式」（跨頁拼圖選中照片時，下排各有一顆） */
+  const [photoStyleOpen, setPhotoStyleOpen] = useState(false);
+  /** 正在去背的那一張（照片 id 或格子 id） */
+  const [cutting, setCutting] = useState<string | null>(null);
   /* ── 形狀的第二段選取 ────────────────────────────────────────────
      選中圖片之後再點一次圖片，才進到「選中形狀」：
        · 外框改成沿著形狀描一圈，方框與四顆角球收起來
@@ -5304,7 +5433,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     setSelectedLayoutId(null);
     setEditingTextId(id);
     // 新增完直接進文字編輯頁，省掉「再按一次工具列的編輯」那一步
-    setObjectEditorRevision(v=>v+1); setActiveTab('adjust');
+    setObjectEditorRevision(v=>v+1); setPhotoStyleOpen(false); setActiveTab('adjust');
   };
 
   /**
@@ -7424,6 +7553,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   /* 影片另外一顆 —— 一個 accept 同時寫圖片與影片的話，相簿那一頁會兩種混在
      一起，找起來反而慢。走的是同一支 handleFileChange，行為完全一樣。 */
   const vidInputRef = useRef<HTMLInputElement>(null);
+  /** 「替換」：只換選中那一張（照片、影片各一個選擇器） */
+  const swapPhotoInputRef = useRef<HTMLInputElement>(null);
+  const swapVideoInputRef = useRef<HTMLInputElement>(null);
   const documentInputRef = useRef<HTMLInputElement>(null);
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -8818,6 +8950,59 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     if (fileInputRef.current) fileInputRef.current.value = '';
     // 影片那個選擇器也要清掉，不然同一支影片選第二次不會觸發
     if (vidInputRef.current) vidInputRef.current.value = '';
+  };
+
+  /* 替換選中的照片／影片：中心、角度、樣式、濾鏡、動畫、上下順序都留著，畫面上佔的面積不變，比例換成新照片的。
+     裁切（構圖）是對舊照片做的，不能套到新照片上 */
+  const handleSwapMedia = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.target, picked = input.files?.[0], id = selectedFloatingId;
+    if (!picked || !id) { input.value = ''; return; }
+    try {
+      const source = isVideoFile(picked) ? picked : await hydrateNativeFile(picked);
+      const [f] = await normalizeImageFiles([source]), video = isVideoFile(f as File);
+      const url = video ? playableMediaUrl(f as File, ownUrl(URL.createObjectURL(f))) : ownUrl(URL.createObjectURL(f));
+      const dims = video ? await getVideoDimensions(url) : await getImageDimensions(url);
+      if (!video) { await ensurePreviewCopy(url, (f as File).type); await predecodePreviews([url]); }
+      setFloatingImages(prev => prev.map(o => {
+        if (o.id !== id) return o;
+        const area = o.width * o.height, aspect = dims.width / dims.height, width = Math.sqrt(area * aspect), height = area / width;
+        return { ...o, src: url, width, height, x: o.x + (o.width - width) / 2, y: o.y + (o.height - height) / 2,
+          origSrc: undefined, geo: undefined, imgShapeX: 0, imgShapeY: 0, imgShapeZoom: 1,
+          isVideo: video || undefined, poster: video ? (dims as any).poster : undefined };
+      }));
+      haptic('tick');
+    } catch (err) { alert('無法匯入檔案：' + String(err instanceof Error ? err.message : err)); }
+    finally { input.value = ''; }
+  };
+  /* 一鍵去背：主體留在原地，框縮到剛好包住主體。原本的圓角、形狀、羽化是給整張照片用的，去背後不再適用 */
+  const cutoutSelected = async () => {
+    if (cutting) return;
+    const layer = floatingImages.find(o => o.id === selectedFloatingId && o.text === undefined && !o.shape && !o.isVideo);
+    const layoutId = selectedLayoutId, index = selectedIndex;
+    const cell = !layer && index !== null ? activePage.layouts.find(l => l.id === layoutId)?.images[index] : undefined;
+    const src = layer?.src ?? cell?.url, id = layer?.id ?? cell?.id;
+    if (!src || !id) return;
+    setCutting(id);
+    try {
+      const cut = await cutoutPhoto(src);
+      if (!cut) { alert('這台裝置不支援自動去背'); return; }
+      const url = ownUrl(cut.url);
+      alphaBySrc.set(url, true);
+      await ensurePreviewCopy(url, 'image/png'); await predecodePreviews([url]);
+      if (layer) setFloatingImages(prev => prev.map(o => {
+        /* 去背途中照片被換掉、刪掉就不套 */
+        if (o.id !== id || o.src !== src) return o;
+        const [bx, by, bw, bh] = cut.box, width = o.width * bw, height = o.height * bh, s = o.scale || 1, a = (o.rotation || 0) * Math.PI / 180;
+        const ox = (bx + bw / 2 - .5) * o.width * s, oy = (by + bh / 2 - .5) * o.height * s;
+        const cx = o.x + o.width / 2 + ox * Math.cos(a) - oy * Math.sin(a), cy = o.y + o.height / 2 + ox * Math.sin(a) + oy * Math.cos(a);
+        return { ...o, src: url, width, height, x: cx - width / 2, y: cy - height / 2, origSrc: undefined, geo: undefined,
+          imgRadius: 0, feather: 0, imgShape: undefined, imgShapeX: 0, imgShapeY: 0, imgShapeZoom: 1 };
+      }));
+      else setPages(prev => prev.map(p => ({ ...p, layouts: p.layouts.map(l => l.id !== layoutId ? l : { ...l,
+        images: l.images.map(c => c.id !== id || c.url !== src ? c : { ...c, url, file: undefined as any, naturalWidth: cut.width, naturalHeight: cut.height, zoom: 1, offsetX: 0, offsetY: 0 }) }) })));
+      haptic('success');
+    } catch (err) { alert(selectFailText(err)); }
+    finally { setCutting(null); }
   };
 
   const openCrossDocuments = async () => {
@@ -10975,6 +11160,27 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     };
     for (const fImg of layers) {
       const frame = fImg.isVideo ? null : motionFrame;
+      /* 有混合，或半透明又帶著陰影／發光：先把這一層完整畫成一張，再整張疊上去（跟預覽同一個順序）。
+         分開疊的話，半透明的照片會透出自己的影子，混合也會變成影子、照片各混一次 */
+      const fBlend = fImg.text === undefined && !fImg.shape ? photoBlend(fImg) : null;
+      const groupAlpha = (fImg.opacity ?? 100) / 100 * (frame?.a ?? 1);
+      if (fImg.text === undefined && !fImg.shape && (fBlend || (groupAlpha < 1 && (fImg.imgShadow || fImg.imgGlow)))) {
+        if (groupAlpha <= 0) continue;
+        const off = scratch('photo-group', ctx.canvas.width, ctx.canvas.height), g = get2dWide(off)!;
+        g.save();
+        try {
+          g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+          g.clearRect(0, 0, off.width, off.height);
+          g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+          g.setTransform(ctx.getTransform());
+          await drawFloatingLayers(sources, g, [{ ...fImg, opacity: 100, imgBlend: undefined }], scaleFactor, live, frame ? { ...frame, a: 1 } : null, release);
+        } finally { g.restore(); }
+        /* 存大張照片時這幾張跟成品一樣大：用完就還，不要等系統回收 */
+        const used: HTMLCanvasElement[] = [off];
+        blendLayer(ctx, off, fBlend ?? 'source-over', groupAlpha, (key, w, h) => { const c = scratch(key, w, h); used.push(c); return c; });
+        if (!live) for (const c of used) c.width = c.height = 1;
+        continue;
+      }
       if(isBackdropMask(fImg.shape)){
         ctx.save();try{
           ctx.globalAlpha*=((fImg.opacity??100)/100)*(frame?.a??1);
@@ -11041,7 +11247,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           * Math.max(.15, (fImg.mo?.amp ?? 50) / 100));
         const amplitude = fullAmp * Math.max(0, Math.min(1, frame.waveMix ?? 1));
         // 留給發光：最大那層模糊是長邊 × 0.135 × 強度，散到約 1.3 倍
-        const pad = Math.max(24 * scaleFactor, Math.max(bw, bh) * (.22 + .19 * glowAmount((fImg.shapeGlow ?? (fImg as any).glow) as any)), fullAmp * 2 + 4);
+        const basePad = Math.max(24 * scaleFactor, Math.max(bw, bh) * (.22 + .19 * glowAmount((fImg.shapeGlow ?? (fImg as any).glow) as any)), fullAmp * 2 + 4);
+        // 影子伸得更遠就多留一點；波長照原本的寬度算，加了影子波浪不會變長
+        const pad = Math.max(basePad, shadowReach(photoShadow(fImg, Math.min(fw, fh) * s)) + 4 * scaleFactor);
         const W = Math.max(2, Math.ceil(bw + pad * 2));
         const H = Math.max(2, Math.ceil(bh + pad * 2));
         const off = scratch(`wave-object|${fImg.id}`, W, H);
@@ -11057,7 +11265,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         const y0 = cy - H / 2;
         const reveal = frame.gridReveal === undefined ? 1 : Math.max(0, Math.min(1, frame.gridReveal));
         // GPU 逐像素正弦位移，沒有直條切片（utils/waveWarp）
-        const warped = waveWarp(off, 0, 0, W, H, amplitude, 1.1 / W, -frame.gridWave, W * reveal);
+        const warped = waveWarp(off, 0, 0, W, H, amplitude, 1.1 / Math.max(1, W - 2 * (pad - basePad)), -frame.gridWave, W * reveal);
         if (warped) ctx.drawImage(warped.canvas, 0, 0, warped.w, warped.h, x0, y0 - warped.padY, warped.w, warped.h);
         continue;
       }
@@ -11169,14 +11377,15 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       // 有圓角、羽化或描邊就先在離屏畫布上處理好，再整張貼回來。
       // 離屏尺寸含 fImg.scale，放大過的圖才不會先畫小張再拉大而變糊。
       // 描邊往外長，所以離屏要比圖片本身大 lw 一圈；貼回去時也要跟著放大
-      const strokeLw = (fImg.imgStrokeWidth || 0) * scaleFactor * fImg.scale;
+      /* 這裡已經在 ctx.scale(fImg.scale) 裡面，描邊跟照片本身一樣不能再乘一次倍率（以前多乘了一次，照片放大後成品的邊比預覽粗） */
+      const strokeLw = (fImg.imgStrokeWidth || 0) * scaleFactor;
       let drawW = fw, drawH = fh;
       const kind = fImg.imgShape;
       if (fImg.imgRadius || fImg.feather || fImg.imgStrokeWidth || isImgShaped(kind)) {
         const iw = Math.max(1, Math.round(fw * fImg.scale * q));
         const ih = Math.max(1, Math.round(fh * fImg.scale * q));
         const lw = strokeLw * fImg.scale * q;
-        const strokeGap = (fImg.imgStrokeGap || 0) * scaleFactor * fImg.scale * fImg.scale * q;
+        const strokeGap = (fImg.imgStrokeGap || 0) * scaleFactor * fImg.scale * q;
         const strokeExtent = lw + strokeGap;
         const off = scratch('off', iw + strokeExtent * 2, ih + strokeExtent * 2);
         const oc = get2dWide(off)!;
@@ -11241,6 +11450,23 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         const exportGap = (fImg.imgStrokeGap || 0) * scaleFactor;
         drawW = fw + (strokeLw + exportGap) * 2;
         drawH = fh + (strokeLw + exportGap) * 2;
+      }
+
+      // 陰影：跟預覽同一支，形狀取自已經裁好、描好邊的那一張（影片用外框，不必每一格重算）
+      const fShadow = photoShadow(fImg, Math.min(fw, fh));
+      if (fShadow) {
+        const px = (fImg.scale || 1) * q, key = live ? `shadow|${JSON.stringify([fImg.id, drawW * px, drawH * px, fShadow, fImg.imgRadius, fImg.feather, kind, fImg.imgShapeX, fImg.imgShapeY, fImg.imgShapeZoom, fImg.imgStrokeDash, fImg.src])}` : '';
+        let sc = live?.cache.get(key) as HTMLCanvasElement | undefined;
+        if (!sc) {
+          const outline = fImg.isVideo ? videoSilhouette(fImg, drawW * px, drawH * px, (drawW - fw) / 2 * px) : src;
+          sc = paintPhotoShadow(document.createElement('canvas'), outline, drawW * px, drawH * px, { sigma: fShadow.sigma * px, pad: fShadow.pad * px, color: fShadow.color });
+          live?.cache.set(key, sc);
+        }
+        ctx.save();
+        ctx.globalAlpha *= fShadow.alpha;
+        ctx.drawImage(sc, -drawW / 2 - fShadow.pad + fShadow.dx, -drawH / 2 - fShadow.pad + fShadow.dy, drawW + fShadow.pad * 2, drawH + fShadow.pad * 2);
+        ctx.restore();
+        if (!live) sc.width = sc.height = 1;
       }
 
       // 發光：跟預覽同一支（文字那三層的濃淡），形狀取自已經裁好的那一張。
@@ -12341,12 +12567,41 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         setFloatingImages(old => list.map(({ i, ...box }) => ({ ...old[i], ...box, scale: 1, rotation: 0 })));
       },
       floats: () => floatingImages.map(f => ({ id: f.id, x: f.x, y: f.y, width: f.width, height: f.height, text: f.text })),
+      /* 僅供專業測試：第 i 張照片的樣式、位置（樣式的預覽與存檔要逐種比對）；photo 讀回那一張的全部設定 */
+      styleFloat: (i: number, patch: Partial<FloatingImage>) => {
+        if (typeof (window as any).__abaiQAFiles !== 'function') throw Error('僅限專業測試');
+        setFloatingImages(old => old.map((f, k) => k === i ? { ...f, ...patch } : f));
+      },
+      photo: (i: number) => { const { file, ...rest } = (floatingImages[i] ?? {}) as any; return rest; },
+      deselect: () => crossDeselect(),
       exportStill: () => handleExport({ silent: true, stillOnly: true }),
     };
   });
   useEffect(() => () => { delete (window as any).__abaiLayoutQA; }, []);
 
   const crossSelected = floatingImages.find(f => f.id === selectedFloatingId);
+  /* 選中照片（或影片、佈局裡的一格）：下排換成這張照片要用的按鈕 */
+  const crossCell = !crossSelected && selectedLayoutId && selectedIndex !== null ? activePage.layouts.find(l => l.id === selectedLayoutId)?.images[selectedIndex] : undefined;
+  const crossPhotoKind = crossSelected ? (crossSelected.text === undefined && !crossSelected.shape ? (crossSelected.isVideo ? 'video' : 'photo') : null) : crossCell?.url ? 'cell' : null;
+  const crossPhotoTools = !crossPhotoKind ? null : ([
+    ['photo-replace', '替換', 'arrow.triangle.2.circlepath', RefreshCw],
+    ['photo-edit', '編輯', 'slider.horizontal.3', SlidersHorizontal],
+    /* 佈局裡的格子由佈局決定外形，沒有自己的樣式 */
+    ...(crossPhotoKind !== 'cell' ? [['photo-style', '樣式', 'paintbrush', Paintbrush] as const] : []),
+    /* 影片不能一鍵去背 */
+    ...(crossPhotoKind !== 'video' ? [['photo-cutout', '去背', 'person.and.background.dotted', UserRound] as const] : []),
+  ] as (readonly [string, string, string, React.FC<any>])[]);
+  const crossPhotoTool = (id: string) => {
+    if (id === 'photo-replace') {
+      if (crossPhotoKind === 'cell') { setSlotToUpload(selectedIndex); replaceInputRef.current?.click(); }
+      else (crossPhotoKind === 'video' ? swapVideoInputRef : swapPhotoInputRef).current?.click();
+    } else if (id === 'photo-cutout') void cutoutSelected();
+    else {
+      const style = id === 'photo-style';
+      if (style) { setShapeMenu('root'); setShapeTool(''); }
+      setPhotoStyleOpen(style); setObjectEditorRevision(v => v + 1); setActiveTab('adjust'); setCrossPanel('tools');
+    }
+  };
   const crossHasSelection = !!(selectedFloatingId || selectedLayoutId || selectedBrushId);
   const crossToolLabel = crossSelected?.sym ? '符號' : crossSelected?.text !== undefined ? '文字' : crossSelected?.shape ? '貼圖' : crossSelected?.isVideo ? '影片' : selectedLayoutId && selectedIndex === null ? '佈局' : '圖片';
   const crossClose = () => {
@@ -12398,6 +12653,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       const enabled=name==='menu-snap-on'; enableSnappingRef.current=enabled; setEnableSnapping(enabled);
       if(!enabled){layoutScaleSnapRef.current=null;setActiveGuidelines([]);}return;
     }
+    if (name.startsWith('photo-')) { crossPhotoTool(name); return; }
     crossElement(name)?.click();
   };
   const crossPickerOpen=useSyncExternalStore(watchMediaPicker,isMediaPickerOpen,()=>false);
@@ -12406,7 +12662,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   /* 欄位一開始降下去，工具列就從下面滑上來接（不等欄位完全收完）；選中東西時工具列不變，要做的事都在物件旁邊的白色膠囊 */
   const crossDockActive = crossIsHeaderActive && !composeState && (crossPanel === 'none' || crossClosing);
   const crossDockGlass = useNativeGlass('crosspage-dock-v4', crossDockActive, () => [
-    {kind:'capsule',el:crossElement('dock-main'),pad:5,buttons:[
+    {kind:'capsule',el:crossElement('dock-main'),pad:5,buttons:crossPhotoTools?crossPhotoTools.map(([id,title,symbol])=>({id,title,symbol,stacked:true,enabled:id!=='photo-cutout'||!cutting})):[
       {id:'media',symbol:'abai.dock.media',accessibilityLabel:'媒體'},
       {id:'layout',symbol:'abai.dock.layout',accessibilityLabel:'佈局'},
       {id:'text',symbol:'abai.dock.text',accessibilityLabel:'文字'},
@@ -12415,11 +12671,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       {id:'motion',symbol:'abai.dock.motion',accessibilityLabel:'動畫'},
       {id:'ratio',symbol:'abai.dock.ratio',accessibilityLabel:'比例'},
     ]},
-  ], crossClick, [], 0, hiding => hiding ? (crossPanel !== 'none' ? CROSS_DOCK_EXIT : null) : crossClosing ? CROSS_DOCK_ENTER : { ...CROSS_DOCK_ENTER, delay: 0 });
+  ], crossClick, [crossPhotoKind, !!cutting], 0, hiding => hiding ? (crossPanel !== 'none' ? CROSS_DOCK_EXIT : null) : crossClosing ? CROSS_DOCK_ENTER : { ...CROSS_DOCK_ENTER, delay: 0 });
   /* 有原生工具列時，網頁那排從頭到尾不露面（只負責給位置），才不會兩種材質中途交換 */
   const crossNativeDock = crossDockGlass.native && crossIsHeaderActive && !composeState;
   const crossSectionTitle = crossPanel === 'layers' ? '圖層' : crossPanel === 'media' ? '媒體' : activeTab==='add'&&addSub!=='root' ? (addSub==='symbol'?'符號':'貼圖') :
-    ({ratio:'比例', pages:'頁面',add:'新增圖層',layout:'佈局',adjust:crossToolLabel+'編輯',color:'顏色',motion:'動畫',brush:'畫筆'} as Record<string,string>)[activeTab];
+    ({ratio:'比例', pages:'頁面',add:'新增圖層',layout:'佈局',adjust:photoStyleOpen&&crossPhotoKind?'樣式':crossToolLabel+'編輯',color:'顏色',motion:'動畫',brush:'畫筆'} as Record<string,string>)[activeTab];
 
   const crossPageMode = crossPanel==='tools' && activeTab==='pages';
   const crossPageActions = (idx:number) => {
@@ -12550,7 +12806,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
 
   // Old photo editor: 80pt slider + 96pt tools + 71pt category bar, and header.
   // Keep its exact bottom-based geometry. The category bar already reserves the home indicator.
-  const crossPhotoPanelHeight='max(calc(36dvh - 6px), 304px)';
+  /* 樣式沒有最下面那排分類，只要標題＋滑桿＋一排工具 */
+  const crossPhotoPanelHeight=photoStyleOpen&&crossPhotoKind&&crossPhotoKind!=='cell'?'calc(233px + env(safe-area-inset-bottom, 0px))':'max(calc(36dvh - 6px), 304px)';
   const crossHeight = crossPhotoPanel ? crossPhotoPanelHeight : crossPageMode ? 'calc(56px + env(safe-area-inset-bottom, 0px))' : crossPanel==='none' ? crossIdleHeight
     : `min(calc(${crossPanelBodyHeight}px + env(safe-area-inset-bottom,0px)), calc(41dvh + env(safe-area-inset-bottom,0px)))`;
 
@@ -13033,6 +13290,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         onChange={handleReplaceFileChange}
         className="hidden"
       />
+      <input type="file" data-allow-alpha="" data-swap-photo="" ref={swapPhotoInputRef} accept={RAW_ACCEPT_IMG} onChange={handleSwapMedia} className="hidden" />
+      <input type="file" data-swap-video="" ref={swapVideoInputRef} accept={VIDEO_ACCEPT} onChange={handleSwapMedia} className="hidden" />
 
       <input type="file" data-document-picker="" data-allow-alpha="" ref={documentInputRef} multiple accept={MEDIA_ACCEPT} onChange={e=>handleFileChange(e,true)} className="hidden" />
 
@@ -13810,7 +14069,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                           </button>
                                           {/* 跟浮動圖片同一顆「圖片調整」，進的是同一個編輯面板 */}
                                           <button
-                                            onClick={(e) => { e.stopPropagation(); setObjectEditorRevision(v=>v+1); setActiveTab('adjust'); }}
+                                            onClick={(e) => { e.stopPropagation(); setObjectEditorRevision(v=>v+1); setPhotoStyleOpen(false); setActiveTab('adjust'); }}
                                             title="圖片調整"
                                             style={{ width: 26 / Math.max(0.0001, kRef.current), height: 26 / Math.max(0.0001, kRef.current) }}
                                             className="text-black hover:text-neutral-400 rounded-full transition-colors flex items-center justify-center"
@@ -14031,7 +14290,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                         );
                                       })()}
                                       <button
-                                        onClick={(e) => { e.stopPropagation(); setObjectEditorRevision(v=>v+1); setActiveTab('adjust'); }}
+                                        onClick={(e) => { e.stopPropagation(); setObjectEditorRevision(v=>v+1); setPhotoStyleOpen(false); setActiveTab('adjust'); }}
                                         title="佈局調整"
                                         style={{ width: 28 * layoutUiInv, height: 28 * layoutUiInv }}
                                         className="rounded-full hover:bg-black/10 flex items-center justify-center text-black"
@@ -14237,7 +14496,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                               setInlineEditId(null);
                               if (!fImg.sym) setTextSheetId(fImg.id);
                             }
-                            setObjectEditorRevision(v=>v+1); setActiveTab('adjust');
+                            setObjectEditorRevision(v=>v+1); setPhotoStyleOpen(false); setActiveTab('adjust');
                             return;
                           }
                           if (action === 'copy') {
@@ -14728,14 +14987,15 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       <div data-cross-dock-layer data-cross-dock-return={crossClosing?'true':undefined} className={`cross-dock-layer cross-compact ${crossNativeDock?'cross-dock-native':''} ${crossPanel==='none'||crossClosing?'cross-dock-shown':'cross-dock-hidden'}`}
         aria-hidden={crossPanel!=='none'} inert={crossPanel!=='none'} style={{height:crossIdleHeight,visibility:igPreview?'hidden':undefined}}>
           <div className={`cross-idle-dock ${crossNativeDock ? 'cross-native-hidden' : ''}`}>
-            <div data-cross-ui="dock-main" className="cross-capsule cross-main-dock">
+            <div data-cross-ui="dock-main" className="cross-capsule cross-main-dock" data-cross-dock={crossPhotoKind??'main'}>
+              {crossPhotoTools ? crossPhotoTools.map(([id,label,,Glyph])=><button key={id} data-cross-photo-tool={id} aria-label={label} className="cross-photo-tool" disabled={id==='photo-cutout'&&!!cutting} onClick={()=>crossPhotoTool(id)}><Glyph/><span>{label}</span></button>) : <>
               <button data-cross-ui="media" aria-label="媒體" onClick={crossOpenMedia}><ImageIcon/></button>
               <button data-cross-ui="layout" aria-label="新增佈局" onClick={()=>crossOpen('layout')}><LayoutGrid/></button>
               <button data-cross-ui="text" aria-label="新增文字" onClick={()=>{setCrossPanel('tools');handleAddTextLayer();}}><Type/></button>
               <button data-cross-ui="materials" aria-label="元素" onClick={()=>crossOpen('add','shape')}><Blocks/></button>
               <button data-cross-ui="background" aria-label="顏色" onClick={()=>crossOpen('color')}><Palette/></button>
               <button data-cross-ui="motion" aria-label="動畫" onClick={()=>crossOpen('motion')}><Film/></button>
-              <button data-cross-ui="ratio" aria-label="比例" onClick={()=>crossOpen('ratio')}><Crop/></button>
+              <button data-cross-ui="ratio" aria-label="比例" onClick={()=>crossOpen('ratio')}><Crop/></button></>}
             </div>
           </div>
       </div>
@@ -15193,7 +15453,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                   tuneTool={tuneTool} setTuneTool={setTuneTool}
                   setTuningEdge={setTuningEdge} openComposeFor={openComposeFor}
                   composeOpen={!!composeState} onLeaveCompose={applyComposeToLayer}
-                  hideShape={!!selCell}
+                  styleMoved styleOnly={photoStyleOpen && !selCell}
                   /* 滑桿那一欄跟創意拼圖同一款：名稱、軌道、數字排成一排 */
                   inlineSlider
                   isolateFxUpdates={!!selCell||liveFloat}

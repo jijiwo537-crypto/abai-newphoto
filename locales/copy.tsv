@@ -1137,3 +1137,19 @@ NT$0	Free	無料	무료	免費
 微調	Nudge	微調整	미세 조정	微調
 進階	Advanced	詳細設定	고급	詳細設定
 一次最多匯入 {0} 個檔案，已匯入前 {1} 個。	You can import up to {0} files at a time. The first {1} were imported.	一度に読み込めるのは{0}件までです。最初の{1}件を読み込みました。	한 번에 최대 {0}개까지 가져올 수 있습니다. 처음 {1}개를 가져왔습니다.	一次最多讀取{0}件，已讀取最前面{1}件。
+正常	Normal	通常	표준	一般
+變暗	Darken	比較（暗）	어둡게 하기	比較暗
+色彩增值	Multiply	乗算	곱하기	相乘
+加深顏色	Color Burn	焼き込みカラー	색상 번	加深顏色
+變亮	Lighten	比較（明）	밝게 하기	比較亮
+濾色	Screen	スクリーン	스크린	濾色
+加亮顏色	Color Dodge	覆い焼きカラー	색상 닷지	加亮顏色
+覆蓋	Overlay	オーバーレイ	오버레이	覆蓋
+柔和光	Soft Light	ソフトライト	소프트 라이트	柔和光
+實光	Hard Light	ハードライト	하드 라이트	實光
+差異化	Difference	差の絶対値	차이	差的絕對值
+排除	Exclusion	除外	제외	排除
+混合	Blend	描画モード	혼합	混合模式
+替換	Replace	置き換え	교체	替換
+去背	Cut Out	切り抜き	배경 제거	去背
+這台裝置不支援自動去背	Automatic background removal isn't supported on this device	この端末では自動切り抜きを利用できません	이 기기에서는 자동 배경 제거를 지원하지 않습니다	這台裝置無法使用自動去背

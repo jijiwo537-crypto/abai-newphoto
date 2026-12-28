@@ -27,6 +27,8 @@ export type SceneEntry = {
   nativePhoto?: string;
   z: number;
   opacity?: number | (() => number);
+  /** 跟下面的東西怎麼混合（CSS 與畫布同名的模式）；沒給＝一般蓋上去 */
+  blend?: GlobalCompositeOperation & string;
   animateUntil?: number | (() => number);
   /** 下層線條的版本號；undefined 表示內容是動態或不明的，不快取 */
   backdropKey?: () => unknown;
@@ -152,13 +154,13 @@ export class ClassicVectorScene {
           if(!br&&Math.abs(mm.b)<1e-9&&Math.abs(mm.c)<1e-9&&mm.a>0&&mm.d>0){const X0=Math.floor(mm.e),Y0=Math.floor(mm.f),X1=Math.ceil(mm.a*c.w+mm.e),Y1=Math.ceil(mm.d*c.h+mm.f);g.rect((X0-mm.e)/mm.a,(Y0-mm.f)/mm.d,(X1-X0)/mm.a,(Y1-Y0)/mm.d);}
           else g.roundRect(0,0,c.w,c.h,br);
           g.clip();}}
-        const {m,w,h}=cssMatrix(node);setScreen(m);g.globalAlpha=alpha(node);g.drawImage(node,0,0,w,h);
+        const {m,w,h}=cssMatrix(node);setScreen(m);g.globalAlpha=alpha(node);const mix=node.closest<HTMLElement>('[data-floating-id]')?.style.mixBlendMode;if(mix)g.globalCompositeOperation=mix as GlobalCompositeOperation;g.drawImage(node,0,0,w,h);
       }});
     }
     for(const entry of this.entries.values())if(entry.z<z){
       const revision=entry.backdropKey?.();if(revision===undefined)cacheable=false;
       keys.push([token(entry),entry.z,revision,typeof entry.opacity==='function'?entry.opacity():entry.opacity??1]);
-      jobs.push({z:entry.z,paint:()=>{g.setTransform(root);g.globalAlpha=typeof entry.opacity==='function'?entry.opacity():entry.opacity??1;entry.paint(g,density);}});
+      jobs.push({z:entry.z,paint:()=>{g.setTransform(root);if(entry.blend)g.globalCompositeOperation=entry.blend;g.globalAlpha=typeof entry.opacity==='function'?entry.opacity():entry.opacity??1;entry.paint(g,density);}});
     }
     // 凍住的底圖整段手勢都不變：給它一個固定戳記，遮罩就不必每格重新上傳、重算模糊
     this.backdropCacheStamp=cacheable?JSON.stringify(keys):frozen?`frozen#${++this.backdropSerial}`:undefined;
@@ -322,6 +324,7 @@ export class ClassicVectorScene {
       photo.root.dataset.classicPhoto = entry.nativePhoto;
       photo.root.style.zIndex = String(entry.z);
       photo.root.style.opacity = String(typeof entry.opacity === 'function' ? entry.opacity() : entry.opacity ?? 1);
+      photo.root.style.mixBlendMode = entry.blend ?? '';
       // 這個 1×1 的 context 只拿來當仿射變換堆疊，什麼都不畫進去。排序和動態完全沿用場景原本的變換
       if (!this.photoContext) {
         const scratch = document.createElement('canvas'); scratch.width = scratch.height = 1;

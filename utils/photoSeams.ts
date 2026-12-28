@@ -10,7 +10,7 @@
  *   ‧ 照片貼著頁面邊緣：往外延伸，頁面的邊緣把多出來的切掉。
  * 延伸的是照片最外面那一排像素（不是放大照片），照片內容、位置、大小、吸附結果全部不變。
  *
- * 只處理「方方正正、不透明」的照片：沒有旋轉、沒有圓角／羽化／形狀／描邊、不透明度 100%。
+ * 只處理「方方正正、不透明」的照片：沒有旋轉、沒有圓角／羽化／形狀／描邊／陰影／混合、不透明度 100%。
  * 其他的東西邊緣本來就不是一刀切齊的直線，不適用。 */
 
 export interface SeamItem {
@@ -19,6 +19,7 @@ export interface SeamItem {
   rotation?: number; opacity?: number;
   text?: unknown; shape?: unknown;
   imgRadius?: number; feather?: number; imgShape?: unknown; imgStrokeWidth?: number;
+  imgShadow?: number; imgBlend?: string;
 }
 
 /** [左, 右, 上, 下] 哪幾邊要往外延伸 */
@@ -34,6 +35,8 @@ export const TOUCH = .35;
 
 export const isSeamRaster = (o: SeamItem) =>
   o.text === undefined && !o.shape && !o.imgRadius && !o.feather && !o.imgShape && !o.imgStrokeWidth
+  /* 跟下面混合的那張不是蓋住，而是透得到下面：不能把別人的邊藏在它底下 */
+  && !o.imgShadow && (!o.imgBlend || o.imgBlend === 'normal')
   && ((o.rotation || 0) % 360 === 0) && (o.opacity ?? 100) >= 100 && o.scale > 0;
 
 const rectOf = (o: SeamItem) => {
