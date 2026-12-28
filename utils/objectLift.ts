@@ -37,8 +37,8 @@ export function liftWindow(o: { x: number; y: number; w: number; h: number; rot?
 export function pinchRange(o: any, page: { cw: number; ch: number } | null | undefined, alpha: boolean): { min: number; max: number } {
   const w = Math.max(1, o.w || 0), h = Math.max(1, o.h || 0), area = page ? Math.max(1, page.cw * page.ch) : 0;
   if (o.type === 'image') {
-    if (alpha) { const min = page ? Math.sqrt(area / 100 / Math.max(1, o.w * o.h)) : .15; return { min, max: page ? Math.max(min, Math.min(8, page.cw / w, page.ch / h)) : Math.max(min, 8) }; }
-    const min = Math.sqrt((page ? area / 25 : 1) / Math.max(1, o.w * o.h)); return { min, max: Math.max(min, 8) };
+    if (alpha) { const min = page ? Math.min(1, Math.sqrt(area / 100 / Math.max(1, o.w * o.h))) : .15; return { min, max: page ? Math.max(min, Math.min(8, page.cw / w, page.ch / h)) : Math.max(min, 8) }; }
+    const min = Math.min(1, Math.sqrt((page ? area / 25 : 1) / Math.max(1, o.w * o.h))); return { min, max: Math.max(min, 8) };
   }
   if (o.type === 'text' && page) {
     const min = o.size ? Math.min(1, Math.min(page.cw, page.ch) * .043 / Math.max(1e-6, o.size)) : .15;

@@ -24,6 +24,8 @@ test('縮放範圍：照片不小於畫布的 1/25、去背圖不超出畫布、
   const text = obj({ type: 'text', size: 20, w: 1500, h: 50 }), t = L.pinchRange(text, page, false);
   assert.equal(t.min, 1); assert.equal(t.max, 1);
   assert.deepEqual(L.pinchRange(obj({}), page, false), { min: .15, max: 8 });
+  /* 本來就比下限小的貼圖：手指一碰不能突然變大 */
+  for (const alpha of [false, true]) assert.equal(L.pinchRange(obj({ type: 'image', w: 20, h: 20 }), page, alpha).min, 1);
 });
 test('縮放後中心不動；文字照放手後會量到的框', () => {
   const s = obj({ size: 0 }), n = L.pinchResult(s, 1.5, 30, () => null);
