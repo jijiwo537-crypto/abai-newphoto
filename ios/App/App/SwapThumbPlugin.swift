@@ -127,6 +127,7 @@ public class SwapThumbPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "SwapThumbPlugin"
     public let jsName = "ABAISwapThumb"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "watch", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "prepare", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "begin", returnType: CAPPluginReturnPromise),
@@ -152,6 +153,8 @@ public class SwapThumbPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     /// 拼圖打開時先裝好（手指已經按著才裝就收不到了），關掉時拿掉
+    /// 網頁端先問「在不在」才會用這個外掛（見 nativeBridge 的 nativePlugin）；沒有這個回應就會一直退回網頁畫
+    @objc func available(_ call: CAPPluginCall) { call.resolve(["available": true]) }
     @objc func watch(_ call: CAPPluginCall) {
         let on = call.getBool("on") ?? true
         DispatchQueue.main.async {

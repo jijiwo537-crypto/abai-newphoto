@@ -44,6 +44,7 @@ export async function swapLiftCheck(o: { say: (ok: boolean, t: string) => void; 
     const saver = !!s.lowPower, want = saver ? 60 : max; say(rate > want * .85 && s.slowest < 1000 / want * 3.2, `${label}：每秒 ${rate.toFixed(0)} 格（螢幕上限 ${max}${saver ? '、省電模式' : ''}）、最久一格 ${Number(s.slowest).toFixed(0)} 毫秒、彈到 ${Number(s.peak).toFixed(2)} 倍`); };
   const shot = async (key: string) => { const q = box(); return qa?.screenGrab?.({ key, x: q.left, y: q.top, w: q.width, h: q.height, pixels: true }); }, px = (r: any) => Uint8Array.from(atob(r.px), v => v.charCodeAt(0));
   const apart = (p: any, q: any) => { const m = px(p), n = px(q); let bad = 0; for (let i = 0; i < m.length; i += 4) if (Math.abs(m[i] - n[i]) + Math.abs(m[i + 1] - n[i + 1]) + Math.abs(m[i + 2] - n[i + 2]) > 60) bad++; return bad / (m.length / 4) * 100; };
+  const { isNative } = await import('./native'); if (isNative()) say(native, '手機上小圖一定要由原生畫');
   const before = order(), rest = await shot('lift-rest');
   send('down', a.x, a.y); await sleep(620); say(up()?.done === null, '長按拿起來'); await glide(a, b); await sleep(120); const over = !!up()?.over; await glide(b, off); await sleep(120); say(over && !up()?.over, `移到別張上面會變小變透明（${over ? '有' : '沒有'}），離開就恢復（${up()?.over ? '沒有' : '有'}）`);
   send('up', off.x, off.y); await speed('沒換放開', false); say(order() === before, '沒換：照片沒動'); const back = await shot('lift-back'); if (rest && back) { const d = apart(rest, back); say(d < .3, `沒換放開後畫面跟原來一樣（差 ${d.toFixed(2)}%）`); }

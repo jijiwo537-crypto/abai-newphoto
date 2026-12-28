@@ -43,6 +43,7 @@ public class FingerLatchPlugin: CAPPlugin, CAPBridgedPlugin, WKScriptMessageHand
     public let identifier = "FingerLatchPlugin"
     public let jsName = "ABAIFingerLatch"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "watch", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stats", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "fakeFinger", returnType: CAPPluginReturnPromise),
@@ -75,6 +76,8 @@ public class FingerLatchPlugin: CAPPlugin, CAPBridgedPlugin, WKScriptMessageHand
     private final class Weak: NSObject, WKScriptMessageHandler { weak var p: FingerLatchPlugin?; init(_ p: FingerLatchPlugin) { self.p = p }
         func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) { p?.userContentController(c, didReceive: m) } }
 
+    /// 網頁端先問「在不在」才會用這個外掛（見 nativeBridge 的 nativePlugin）；沒有這個回應就會一直退回網頁畫
+    @objc func available(_ call: CAPPluginCall) { call.resolve(["available": true]) }
     @objc func watch(_ call: CAPPluginCall) {
         let on = call.getBool("on") ?? true
         DispatchQueue.main.async {
