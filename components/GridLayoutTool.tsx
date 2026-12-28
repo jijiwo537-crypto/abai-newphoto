@@ -10119,6 +10119,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   };
 
   const applyTapSelection = (target: Element) => {
+    /* 點到的是選中框自己的把手（四角圓點、四邊長條）：把手的感應範圍比看到的大，物件小的時候會蓋到物件上。
+       那還是在點「選中的這個東西」，不是點空白，不可以取消選取 */
+    if (target.closest('[data-stretch-handle], .cursor-nwse-resize, .cursor-nesw-resize')) return;
     const brushEl = target.closest('[data-brush-id]');
     if (brushEl) {
       const id = brushEl.getAttribute('data-brush-id');
