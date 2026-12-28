@@ -3,6 +3,7 @@
    網頁在底下照舊跟著動，所以原生沒準備好、沒接到，畫面就跟以前一樣，不會更差。
    為什麼要這樣：WebKit 在 iOS 畫圖片時把每張的邊各自取整到螢幕像素、而且關掉邊緣平滑（GraphicsContextCG::drawNativeImage），
    文字、線條不會取整 → 縮放途中每張照片各自跳半格到一格。只有整排是同一個畫面才不會。 */
+import type { Grip } from './objectGrip';
 import { isNative } from './isNative';
 import { nativePlugin } from './nativeBridge';
 import { liftWindow } from './objectLift';
@@ -23,14 +24,16 @@ export type LiftView = {
   /** 看得到的那一塊、整排頁面在它裡面的位置（CSS 點，對齊螢幕像素） */
   box: number[]; strip: number[]; k: number; wide: boolean; seams: number[]; seam: number; seamColor: string; back: string;
 };
-export type LiftEnd = { mode: 'drag' | 'pinch' | 'tap'; cx: number; cy: number; k: number; rot: number };
+export type LiftEnd = { mode: 'drag' | 'pinch' | 'corner' | 'side' | 'tap'; cx: number; cy: number; k: number; rot: number; /** 放手時的寬高（已乘倍率） */ w: number; h: number };
+/** 擠壓途中：中心、寬高（已乘倍率）、從原樣算起的寬高倍率 */
+export interface Stretch { cx: number; cy: number; w: number; h: number; sx: number; sy: number }
 type LiftSent = { gen: number; id: string; key: string; place: string; prints: string };
 export type StageHost = {
   /** 選中的物件；字串＝這時候不能交給原生的原因 */
   lift(): LiftView | string;
   part(own: string, side: 'below' | 'object' | 'above', x: number, y: number, w: number, h: number, density: number): HTMLCanvasElement | null;
   /** 縮放途中：照這個倍率、角度把物件重畫在 x、y、w、h（整排頁面的座標） */
-  resize(id: string, k: number, rot: number): boolean;
+  resize(id: string, k: number, rot: number, stretch?: Stretch): boolean;
   /** 原生真的開始動了 */
   lifted(pinch: boolean): void;
   /** 原生那一層被收掉了：選中框、頁面都回到平常的樣子 */
@@ -291,7 +294,7 @@ export class CrossStage {
   }
   liftReady() { const v = this.host.lift(); return typeof v !== 'string' && this.held?.id === v.id && this.held.place === this.place(v) && this.held.key === v.key + JSON.stringify([v.config.w, v.config.h, v.config.rot]); }
   /** 手指按在選中的物件上：請原生接手。回 true＝已經在原生手上（多放一根手指） */
-  grab(taken: () => void): boolean {
+  grab(taken: () => void, grip?: Grip & { fx: number; fy: number }): boolean {
     if (this.holding) return true;
     if (this.asking) return false;   // 兩根手指幾乎同時放下：第一根已經在請原生接手，第二根原生自己看得到
     if (!this.api || !this.held || this.preparing) { this.liftWhy = this.preparing ? '圖還在準備' : this.liftWhy || '還沒有圖'; return false; }
@@ -299,18 +302,18 @@ export class CrossStage {
     const h = this.held; if (h.id !== v.id || !h.key.startsWith(v.key) || h.place !== this.place(v)) { this.liftWhy = '樣子或位置變了'; return false; }
     if (h.prints !== this.around(v)) { this.liftWhy = '旁邊的東西變了'; return false; }
     const seq = ++this.liftSeq; this.liftWhy = ''; this.asking = true; this.liftId = h.id;
-    void this.api.grab({ gen: h.gen, seq, config: v.config }).then((r: any) => { this.asking = false; if (r?.ok) this.taken = seq; if (seq !== this.liftSeq) return; if (r?.ok) { if (!this.early) { this.holding = true; this.moving = false; taken(); } this.early = false; } else { this.liftWhy = r?.why ?? '原生沒接'; this.held = null; this.clear(); this.dirty(); } }).catch(() => { this.asking = false; });
+    void this.api.grab({ gen: h.gen, seq, config: { ...v.config, grip: grip ?? null } }).then((r: any) => { this.asking = false; if (r?.ok) this.taken = seq; if (seq !== this.liftSeq) return; if (r?.ok) { if (!this.early) { this.holding = true; this.moving = false; taken(); } this.early = false; } else { this.liftWhy = r?.why ?? '原生沒接'; this.held = null; this.clear(); this.dirty(); } }).catch(() => { this.asking = false; });
     return false;
   }
   /** 收掉「拿在手上」那一層。原生自己會看：手指還抓著就不收 */
   private clear() { void this.api?.drop({ seq: this.taken })?.catch?.(() => {}); }
   /** 縮放途中重畫：一次一張，原生等這張回來才會要下一張；畫不出來也要回，不然它會白等 */
   redraws = 0;
-  private async redraw(d: { seq: number; k: number; grown: number; rot: number }) {
-    const id = this.liftId, v = this.host.lift(), reply = (object?: object) => this.api?.redrawn({ id, grown: d.grown, rot: d.rot, ...(object ? { object } : null) })?.catch?.(() => {});
-    if (d.seq !== this.liftSeq || !this.holding || typeof v === 'string' || v.id !== id || !this.host.resize(id, d.k, d.rot)) return void reply();
+  private async redraw(d: { seq: number; k: number; grown: number; rot: number; stretch?: Stretch }) {
+    const id = this.liftId, v = this.host.lift(), reply = (object?: object) => this.api?.redrawn({ id, grown: d.grown, rot: d.rot, ...(d.stretch ? { stretch: d.stretch } : null), ...(object ? { object } : null) })?.catch?.(() => {});
+    if (d.seq !== this.liftSeq || !this.holding || typeof v === 'string' || v.id !== id || !this.host.resize(id, d.k, d.rot, d.stretch)) return void reply();
     try {
-      const D = Math.max(1, window.devicePixelRatio || 1), s = v.k * D, o = v.config, w = o.w * d.k, h = o.h * d.k, q = this.region(v, D), all = liftWindow({ x: o.cx - w / 2, y: o.cy - h / 2, w, h, rot: d.rot }, s, v.wide);
+      const D = Math.max(1, window.devicePixelRatio || 1), s = v.k * D, o = v.config, w = d.stretch?.w ?? o.w * d.k, h = d.stretch?.h ?? o.h * d.k, q = this.region(v, D), all = liftWindow({ x: (d.stretch?.cx ?? o.cx) - w / 2, y: (d.stretch?.cy ?? o.cy) - h / 2, w, h, rot: d.rot }, s, v.wide);
       const x = Math.max(all.x, q.px[0]), y = Math.max(all.y, q.px[1]), pw = Math.min(all.x + all.w, q.px[0] + q.px[2]) - x, ph = Math.min(all.y + all.h, q.px[1] + q.px[3]) - y; if (pw < 1 || ph < 1) return void reply();
       const c = this.host.part(id, 'object', x / s, y / s, pw / s, ph / s, s); if (!c) return void reply();
       const { canvasRawOffMain } = await import('./nativeCollageLayer'), { blobToNativeFile } = await import('./nativeImage'), cw = c.width, ch = c.height, blob = await canvasRawOffMain(c).finally(() => { c.width = c.height = 1; });
@@ -333,8 +336,8 @@ export class CrossStage {
   private async objectEnd(d: Omit<LiftEnd, 'mode'> & { mode: LiftEnd['mode'] | 'end'; seq: number; fingers: number }) {
     /* 手指很快就放開：原生已經接手又放完了，「答應接手」的回覆才到。動作一樣要算數 */
     if (d.seq === this.liftSeq && this.asking && !this.holding) { this.holding = true; this.early = true; this.taken = d.seq; }
-    if (d.seq !== this.liftSeq || !this.holding) { if (d.mode === 'drag' || d.mode === 'pinch') this.lost.push(d.seq !== this.liftSeq ? '編號不同' : '已經放掉'); return; }
-    if (d.mode !== 'tap' && d.mode !== 'end') { if (d.mode === 'pinch') this.turned = true; if (this.host.dropped(d as LiftEnd, this.liftId) === false) this.lost.push('物件不見了'); }
+    if (d.seq !== this.liftSeq || !this.holding) { if (d.mode !== 'tap' && d.mode !== 'end') this.lost.push(d.seq !== this.liftSeq ? '編號不同' : '已經放掉'); return; }
+    if (d.mode !== 'tap' && d.mode !== 'end') { if (d.mode !== 'drag') this.turned = true; if (this.host.dropped(d as LiftEnd, this.liftId) === false) this.lost.push('物件不見了'); }
     if (d.fingers > 0) return;   // 還有手指：等全部放開（原生會再送一次 end）
     this.holding = this.moving = false; if (this.turned) { this.turned = false; this.held = null; }   // 原生手上那張已經是新的大小、角度：重新對過才能再用（例如馬上復原）
     /* 只有大小、角度變了：手上的圖還是同一個物件，下一次可以接著用；停下來再換清楚的 */

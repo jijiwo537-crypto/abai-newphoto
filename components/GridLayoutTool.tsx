@@ -41,7 +41,7 @@ import { previewRect, useCrosspageGlass } from '../utils/crosspageGlass';
 import { restackCopiedLayouts } from '../utils/crosspageDuplicate';
 import { MediaPhotoIcon, MediaVideoIcon, MediaFileIcon } from './CrossMediaIcons';
 import { useCrosspageNativeControls } from '../utils/crosspageNativeControls';
-import { CrossStage, sortPieces, type SortThing } from '../utils/crossStage';
+import { CrossStage, sortPieces, type SortThing, type Stretch } from '../utils/crossStage';
 import { liftWindow } from '../utils/objectLift';
 import { useCrosspageNativeSheet } from '../utils/crosspageNativeSheet';
 import { CROSS_DOCK_ENTER, CROSS_DOCK_EXIT, CROSS_SHEET_EASE, CROSS_SHEET_MS, crossEase } from '../utils/crosspageSheetMotion';
@@ -1712,6 +1712,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
   onDragStart,
   onDragMove,
   onDragEnd,
+  onGrip,
   onScaleStart,
   onScaleMove,
   onStretchMove,
@@ -2796,8 +2797,9 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
         break;
     }
 
-    const currentCx = image.x + halfW;
-    const currentCy = image.y + halfH;
+    /* 中心永遠是照片框的中心：選了形狀時 halfW 是形狀那個正方形的一半，拿它算中心，一抓就會跳 */
+    const currentCx = image.x + image.width / 2;
+    const currentCy = image.y + image.height / 2;
 
     const pivotX = currentCx + image.scale * (oppositeLocalX * Math.cos(R) - oppositeLocalY * Math.sin(R));
     const pivotY = currentCy + image.scale * (oppositeLocalX * Math.sin(R) + oppositeLocalY * Math.cos(R));
@@ -2815,10 +2817,17 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
       oppositeLocalY,
       rotationRad: R,
     };
+    const kx = dragLocalX - oppositeLocalX, ky = dragLocalY - oppositeLocalY, sc = image.scale || 1;
+    nativeGrip.current = false;
+    onGrip?.({ kind: 'corner', px: pivotX, py: pivotY, kx: sc * (kx * Math.cos(R) - ky * Math.sin(R)), ky: sc * (kx * Math.sin(R) + ky * Math.cos(R)), d0: 0, kMin: floatingScaleFloor(image) / sc, kMax: floatingScaleCeil(image) / sc,
+      fx: (e.clientX - containerRect.left) / kDown, fy: (e.clientY - containerRect.top) / kDown }, () => { if (scaleStart.current) nativeGrip.current = true; });
     onScaleStart?.();
   };
 
+  /** 這次拉把手由原生移動：網頁這邊不動，放手才寫回來（見 onGrip） */
+  const nativeGrip = useRef(false);
   const handleScalePointerMove = (e: React.PointerEvent) => {
+    if (nativeGrip.current) { e.stopPropagation(); return; }
     if (e.buttons === 0) {
       scaleStart.current = null;
       onScaleEnd?.();
@@ -2908,6 +2917,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
         e.currentTarget.releasePointerCapture(e.pointerId);
       } catch (err) {}
       scaleStart.current = null;
+      nativeGrip.current = false;
       onScaleEnd?.();
     }
   };
@@ -2919,6 +2929,12 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
     stretchStart.current = { pointerId: e.pointerId, side, startX: e.clientX, startY: e.clientY,
       width: image.width, height: image.height, x: image.x, y: image.y,
       rotationRad: image.rotation * Math.PI / 180 };
+    nativeGrip.current = false;
+    { const box = pagesContainerRef.current?.getBoundingClientRect(), k = canvasK(), sc = image.scale || 1, wide = side === 'l' || side === 'r', still = NO_SHRINK_KINDS.has(image.shape || '');
+      if (box) onGrip?.({ kind: 'side', side, cx: image.x + image.width / 2, cy: image.y + image.height / 2, w: image.width * sc, h: image.height * sc, rot: image.rotation || 0,
+        min: sc * (still ? (wide ? image.shapeTextureBaseW || image.width : image.shapeTextureBaseH || image.height) : 24), square: image.shape === 'grid-orbits',
+        cell: isFancyKind(image.shape) ? sc * fancyStretchSize(scoreKindOf(image.shape!, (image as any).scoreSeed), 0, image.shapeTextureBaseW || image.width, image.shapeTextureBaseH || image.height, wide) : 0,
+        fx: (e.clientX - box.left) / k, fy: (e.clientY - box.top) / k }, () => { if (stretchStart.current) nativeGrip.current = true; }); }
     if (image.shape && !image.shapeLineBase) onChange({ shapeLineBase: Math.max(image.width, image.height) });
     if (image.shape && (!image.shapeTextureBaseW || !image.shapeTextureBaseH)) {
       onChange({ shapeTextureBaseW: image.width, shapeTextureBaseH: image.height });
@@ -2930,7 +2946,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
   };
   const handleStretchPointerMove = (e: React.PointerEvent) => {
     const d = stretchStart.current; if (!d || d.pointerId !== e.pointerId) return;
-    e.stopPropagation();
+    e.stopPropagation(); if (nativeGrip.current) return;
     const k = canvasK() * Math.max(0.01, image.scale || 1);
     const sx = (e.clientX - d.startX) / k, sy = (e.clientY - d.startY) / k;
     const lx = sx * Math.cos(d.rotationRad) + sy * Math.sin(d.rotationRad);
@@ -2967,7 +2983,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
   const handleStretchPointerUp = (e: React.PointerEvent) => {
     if (stretchStart.current?.pointerId !== e.pointerId) return;
     e.stopPropagation(); try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
-    stretchStart.current = null; setIsScaling(false); onScaleEnd?.();
+    stretchStart.current = null; nativeGrip.current = false; setIsScaling(false); onScaleEnd?.();
   };
 
   /* 外框的幾何：選取框那一組要搬到另一層去畫（見 chromeLayer），
@@ -9778,6 +9794,12 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     ox: number; oy: number;
   } | null>(null);
 
+  /** 拉四個角、四邊：請原生接手（每秒 120 格）；taken＝原生答應了，網頁這邊就不動。貼齊的線在這裡一起給 */
+  const crossGrip = (grip: any, taken: () => void, id?: string) => {
+    const n = pages.length, xs = Array.from({ length: n + 1 }, (_, i) => i * previewW), ys = [0, previewH];
+    if (grip.kind === 'corner' && !grip.d0) for (const o of floatingImages) if (o.id !== id) { const w = o.width * o.scale / 2, h = o.height * o.scale / 2, x = o.x + o.width / 2, y = o.y + o.height / 2; xs.push(x - w, x + w); ys.push(y - h, y + h); }
+    crossStageRef.current?.grab(taken, { ...grip, xs, ys, reach: 4 / Math.max(.001, kRef.current || 1) });
+  };
   const handleLayoutCornerDown = (e: React.PointerEvent, corner: 'tl' | 'tr' | 'bl' | 'br') => {
     e.stopPropagation();
     const wrapper = (e.currentTarget as HTMLElement).closest('[data-layout-wrapper]') as HTMLElement | null;
@@ -9802,12 +9824,15 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       baseScale: base.scale || 1, baseX: base.x, baseY: base.y,
       ox, oy,
     };
+    const strip = pagesContainerRef.current?.getBoundingClientRect(), k = kRef.current || 1, sc = base.scale || 1, mine = layoutCornerRef.current as any;
+    if (strip) crossGrip({ kind: 'corner', px: (pivotX - strip.left) / k, py: (pivotY - strip.top) / k, kx: ox * 2, ky: oy * 2, d0: dist / k, kMin: MIN_LAYOUT_SCALE / sc, kMax: 4 / sc, fx: (e.clientX - strip.left) / k, fy: (e.clientY - strip.top) / k },
+      () => { if (layoutCornerRef.current === mine) mine.native = true; });
   };
 
   const handleLayoutCornerMove = (e: React.PointerEvent) => {
     const g = layoutCornerRef.current;
     if (!g || g.pointerId !== e.pointerId) return;
-    e.stopPropagation();
+    e.stopPropagation(); if ((g as any).native) return;
     const dist = Math.hypot(e.clientX - g.pivotX, e.clientY - g.pivotY);
     const scale = Math.max(MIN_LAYOUT_SCALE, Math.min(4, g.baseScale * dist / g.startDist));
     const ratio = scale / g.baseScale;
@@ -10473,27 +10498,33 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           midXs: [...pages.map((_, i) => (i + .5) * previewW), ...others.map(o => o.x)], midYs: others.map(o => o.y), slop: 3 / k, snap: enableSnappingRef.current } };
     },
     part: (own: string, side: 'below' | 'object' | 'above', x: number, y: number, w: number, h: number, d: number) => { const c = document.createElement('canvas'); c.width = Math.round(w * d); c.height = Math.round(h * d); return vectorScene.capture(c, { x, y, width: w, height: h }, 400000, undefined, { own, side }) ? c : null; },
-    resize: (id: string, k: number, rot: number) => {
+    resize: (id: string, k: number, rot: number, stretch?: Stretch) => {
+      if (stretch) {
+        const f = floatingImages.find(o => o.id === id); if (!f) return false; const width = stretch.w / (f.scale || 1), height = stretch.h / (f.scale || 1);
+        flushSync(() => setFloatingImages(prev => prev.map(o => o.id === id ? { ...o, width, height, x: stretch.cx - width / 2, y: stretch.cy - height / 2 } : o))); return true;
+      }
       const l = pages.flatMap(p => p.layouts).find(o => o.id === id); if (!l) return false;
       applyLiveLayoutDom(l, { x: l.t?.x || 0, y: l.t?.y || 0, scale: (l.t?.scale ?? 1) * k, rot }); return true;
     },
     lifted: (pinch: boolean) => { dropLiveLayoutT(); selectionDraggingRef.current = true; setSelectionDragging(true); if (pinch) setPinchFloatingId(selectedFloatingId); },
     released: () => { dropLiveLayoutT(true); selectionDraggingRef.current = false; setSelectionDragging(false); setPinchFloatingId(null); setActiveGuidelines([]); },
-    dropped: (r: { mode: string; cx: number; cy: number; k: number; rot: number }, id: string) => {
+    dropped: (r: { mode: string; cx: number; cy: number; k: number; rot: number; w: number; h: number }, id: string) => {
       const pageAt = pages.findIndex(p => p.layouts.some(l => l.id === id)), layout = pageAt < 0 ? undefined : pages[pageAt].layouts.find(l => l.id === id);
       if (layout) {
         /* 佈局的位移是從「自己那一頁的正中央」算的 */
-        const t = { ...layout.t, x: r.cx - (pageAt + .5) * previewW, y: r.cy - previewH / 2, scale: (layout.t?.scale ?? 1) * r.k, rot: r.mode === 'pinch' ? r.rot : layout.t?.rot || 0 };
+        const t = { ...layout.t, x: r.cx - (pageAt + .5) * previewW, y: r.cy - previewH / 2, scale: r.mode === 'corner' ? r.w / layoutBox(layout, previewW, previewH).w : (layout.t?.scale ?? 1) * r.k, rot: r.mode === 'pinch' ? r.rot : layout.t?.rot || 0 };
         layoutVisualBase.current.delete(id);
         flushSync(() => { setPages(prev => prev.map(p => p.layouts.some(l => l.id === id) ? { ...p, layouts: p.layouts.map(l => l.id === id ? { ...l, t } : l) } : p)); setSelectionDragging(false); setPinchFloatingId(null); setActiveGuidelines([]); });
         applyLiveLayoutDom({ ...layout, t }, t);   // 途中重畫時直接改過的虛線層、外框，一起對回新的大小
         selectionDraggingRef.current = false; vectorScene.flush(); return true;
       }
       const f = floatingImages.find(o => o.id === id); if (!f) return false;
-      let x = r.cx - f.width / 2, y = r.cy - f.height / 2, scale = f.scale * r.k;
+      /* 拉把手：用放手時的實際大小（接手前網頁可能已經先動了一點點，不能再乘一次） */
+      const width = r.mode === 'side' ? r.w / (f.scale || 1) : f.width, height = r.mode === 'side' ? r.h / (f.scale || 1) : f.height;
+      let x = r.cx - width / 2, y = r.cy - height / 2, scale = r.mode === 'side' ? f.scale : r.mode === 'corner' ? r.w / f.width : f.scale * r.k;
       /* 照片跟頁面只差不到一個像素時補到剛好（跟以前同一條規則）；位置原生已經吸好了 */
       if (r.mode === 'drag') { const s = applySnapping(f.id, x, y, f.width, f.height, f.scale, undefined, f.rotation || 0); if (Math.hypot(s.snappedX - x, s.snappedY - y) < 1.5 / (kRef.current || 1)) { x = s.snappedX; y = s.snappedY; if (s.fitScale) scale = s.fitScale; } snapHoldRef.current = null; }
-      flushSync(() => { setFloatingImages(prev => prev.map(o => o.id === f.id ? { ...o, x, y, scale, rotation: r.mode === 'pinch' ? r.rot : o.rotation } : o)); setSelectionDragging(false); setPinchFloatingId(null); setActiveGuidelines([]); });
+      flushSync(() => { setFloatingImages(prev => prev.map(o => o.id === f.id ? { ...o, x, y, width, height, scale, rotation: r.mode === 'pinch' ? r.rot : o.rotation } : o)); setSelectionDragging(false); setPinchFloatingId(null); setActiveGuidelines([]); });
       selectionDraggingRef.current = false; vectorScene.flush();
     },
     view: () => {
@@ -10534,7 +10565,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     still: () => !canvasZoomRef.current && !zoomSpringRef.current,
     settle: (z: number) => { const cz = lastCanvasZoomRef.current; if (!cz || Math.abs(userZoomRef.current - z) < 1e-6) return; flushSync(() => { zoomFrame(z, cz); applyStripGeometry(z, false); setUserZoom(z); }); },
   };
-  const crossStage = useMemo(() => crossStageRef.current = new CrossStage({ pieces: () => stageHostRef.current.pieces(), piece: (...a) => stageHostRef.current.piece(...a), sortHeld: id => stageHostRef.current.sortHeld(id), sorted: (...a) => stageHostRef.current.sorted(...a), lift: () => stageHostRef.current.lift(), resize: (id, k, rot) => stageHostRef.current.resize(id, k, rot), part: (...a) => stageHostRef.current.part(...a), lifted: p => stageHostRef.current.lifted(p), released: () => stageHostRef.current.released(), dropped: (r, id) => stageHostRef.current.dropped(r, id), removed: i => stageHostRef.current.removed(i), view: () => stageHostRef.current.view(), capture: (...a) => stageHostRef.current.capture(...a), busy: () => stageHostRef.current.busy(), still: () => stageHostRef.current.still(), settle: z => stageHostRef.current.settle(z) }), []);
+  const crossStage = useMemo(() => crossStageRef.current = new CrossStage({ pieces: () => stageHostRef.current.pieces(), piece: (...a) => stageHostRef.current.piece(...a), sortHeld: id => stageHostRef.current.sortHeld(id), sorted: (...a) => stageHostRef.current.sorted(...a), lift: () => stageHostRef.current.lift(), resize: (id, k, rot, s) => stageHostRef.current.resize(id, k, rot, s), part: (...a) => stageHostRef.current.part(...a), lifted: p => stageHostRef.current.lifted(p), released: () => stageHostRef.current.released(), dropped: (r, id) => stageHostRef.current.dropped(r, id), removed: i => stageHostRef.current.removed(i), view: () => stageHostRef.current.view(), capture: (...a) => stageHostRef.current.capture(...a), busy: () => stageHostRef.current.busy(), still: () => stageHostRef.current.still(), settle: z => stageHostRef.current.settle(z) }), []);
   useEffect(() => crossStage.start(), [crossStage]);
   useEffect(() => { crossStage.dirty(); }, [crossStage, pages, floatingImages, brushStrokes, previewW, previewH, userZoom, activeTab, crossPanel, crossClosing, selectedFloatingId, selectedLayoutId, selectedIndex, activePageIndex, containerSize.width, containerSize.height, lutRevision, pagesVisual]);
   const handleWorkspaceTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
@@ -14848,6 +14879,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                           setActiveGuidelines([]);
                         }}
                         onScaleStart={() => {}}
+                        onGrip={(grip, taken) => crossGrip(grip, taken, fImg.id)}
                         onScaleMove={(
                           newX,
                           newY,

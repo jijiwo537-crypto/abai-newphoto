@@ -1097,6 +1097,8 @@ export interface FloatingImageComponentProps {
   onDragStart?: () => void;
   onDragMove?: (rawX: number, rawY: number) => void;
   onDragEnd?: () => void;
+  /** 拉角落、拉四邊：請原生接手；taken＝原生答應了 */
+  onGrip?: (grip: Record<string, unknown>, taken: () => void) => void;
   onScaleStart?: () => void;
   onScaleMove?: (
     newX: number,

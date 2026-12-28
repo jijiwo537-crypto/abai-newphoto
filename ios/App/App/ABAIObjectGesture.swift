@@ -76,6 +76,62 @@ enum ABAIObjectGesture {
         return (b.k, g)
     }
 
+    /// 拉四個角、拉四邊（規則同 utils/objectGrip.ts）。單位都是作品座標、物件現在看到的大小
+    struct Grip {
+        var side: Character? = nil                      // nil＝拉角落
+        var px = 0.0, py = 0.0, kx = 0.0, ky = 0.0, d0 = 0.0, kMin = 0.0, kMax = 1.0
+        var cx = 0.0, cy = 0.0, w = 0.0, h = 0.0, rot = 0.0, min = 24.0, cell = 0.0, square = false
+        /// 手指按下去的地方
+        var fx = 0.0, fy = 0.0
+        var xs: [Double] = [], ys: [Double] = [], reach = 0.0
+    }
+    /// 網頁送來的把手資料
+    static func grip(_ o: [String: Any]?) -> Grip? {
+        guard let o = o, let kind = o["kind"] as? String else { return nil }
+        func n(_ k: String) -> Double { (o[k] as? NSNumber)?.doubleValue ?? 0 }
+        func l(_ k: String) -> [Double] { (o[k] as? [Any])?.compactMap { ($0 as? NSNumber)?.doubleValue } ?? [] }
+        var g = Grip(); g.fx = n("fx"); g.fy = n("fy"); g.xs = l("xs"); g.ys = l("ys"); g.reach = n("reach")
+        if kind == "corner" { g.px = n("px"); g.py = n("py"); g.kx = n("kx"); g.ky = n("ky"); g.d0 = n("d0"); g.kMin = n("kMin"); g.kMax = n("kMax"); return g }
+        guard let side = (o["side"] as? String)?.first else { return nil }
+        g.side = side; g.cx = n("cx"); g.cy = n("cy"); g.w = n("w"); g.h = n("h"); g.rot = n("rot"); g.min = n("min"); g.cell = n("cell"); g.square = (o["square"] as? Bool) ?? false
+        return g
+    }
+    static func corner(_ g: Grip, x: Double, y: Double, snap: Bool) -> (k: Double, guides: [Guide]) {
+        let vx = x - g.px, vy = y - g.py, len2 = g.kx * g.kx + g.ky * g.ky
+        func clamp(_ v: Double) -> Double { Swift.max(g.kMin, Swift.min(g.kMax, v)) }
+        guard len2 > 0 else { return (1, []) }
+        if g.d0 > 0 { return (clamp(hypot(vx, vy) / g.d0), []) }
+        let k = clamp((vx * g.kx + vy * g.ky) / len2); guard snap else { return (k, []) }
+        func best(_ lines: [Double], _ p: Double, _ d: Double) -> (k: Double, at: Double)? {
+            guard abs(d) > 1e-5 else { return nil }
+            var hit: (k: Double, at: Double)?, near = g.reach
+            for v in lines { let off = abs(p + k * d - v), s = (v - p) / d; if off < near, s > 0 { near = off; hit = (s, v) } }
+            return hit
+        }
+        let a = best(g.xs, g.px, g.kx), b = best(g.ys, g.py, g.ky)
+        if let a = a, b == nil || a.k >= b!.k { return (clamp(a.k), [Guide(vertical: true, at: a.at)]) }
+        if let b = b { return (clamp(b.k), [Guide(vertical: false, at: b.at)]) }
+        return (k, [])
+    }
+    static func side(_ g: Grip, x: Double, y: Double, snap: Bool) -> (cx: Double, cy: Double, w: Double, h: Double, guides: [Guide]) {
+        typealias Box = (cx: Double, cy: Double, w: Double, h: Double)
+        let r = g.rot * .pi / 180, c = cos(r), s = sin(r), dx = x - g.fx, dy = y - g.fy, wide = g.side == "l" || g.side == "r", dir = g.side == "r" || g.side == "b" ? 1.0 : -1.0, from = wide ? g.w : g.h
+        func at(_ q0: Double) -> Box {
+            let q = Swift.max(g.min, g.cell > 0 ? Swift.max(g.cell, (q0 / g.cell + 0.5).rounded(.down) * g.cell) : q0), move = (q - from) / 2 * dir
+            return wide ? (g.cx + move * c, g.cy + move * s, q, g.square ? q : g.h) : (g.cx - move * s, g.cy + move * c, g.square ? q : g.w, q)
+        }
+        let now = at(from + dir * (wide ? dx * c + dy * s : -dx * s + dy * c)), plain = (now.cx, now.cy, now.w, now.h, [Guide]())
+        guard snap, g.cell <= 0 else { return plain }
+        func box(_ o: Box) -> [Double] { let hw = (o.w * abs(c) + o.h * abs(s)) / 2, hh = (o.w * abs(s) + o.h * abs(c)) / 2; return [o.cx - hw, o.cx + hw, o.cy - hh, o.cy + hh] }
+        let q = wide ? now.w : now.h, b0 = box(now), b1 = box(at(q + 1)); var e = -1, most = 1e-5
+        for i in 0..<4 { let d = abs(b1[i] - b0[i]); if d > most + 1e-9 { most = d; e = i } }
+        guard e >= 0 else { return plain }
+        var line: Double?, near = g.reach
+        for v in e < 2 ? g.xs : g.ys { let d = abs(v - b0[e]); if d < near { near = d; line = v } }
+        guard let to = line.map({ q + ($0 - b0[e]) / (b1[e] - b0[e]) }), to >= g.min else { return plain }
+        let o = at(to); return (o.cx, o.cy, o.w, o.h, [Guide(vertical: e < 2, at: line!)])
+    }
+
     private static func turn(_ d: Double) -> Double { (d.truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360) }
     /// 兩指旋轉：剛開始 8 度內不轉，之後 24 度內平順補回；靠近 0/90/180/270 貼正
     static func rotation(base: Double, travel: Double) -> (rotation: Double, straight: Bool) {

@@ -30,6 +30,16 @@ for c in j["turns"] as! [[String: Any]] {
     let m = G.rotation(base: d(c["base"]), travel: d(c["travel"])), g = o(c["out"])
     check(near(m.rotation, d(g["rotation"])) && m.straight == (g["straight"] as! Bool), "旋轉 \(c) 原生 \(m)")
 }
+for c in j["grips"] as! [[String: Any]] {
+    let v = o(c["g"]), x = d(c["x"]), y = d(c["y"]), snap = c["snap"] as! Bool, r = o(c["out"]); var g = G.Grip(); g.xs = a(v["xs"]); g.ys = a(v["ys"]); g.reach = d(v["reach"])
+    if v["kind"] as! String == "corner" {
+        g.px = d(v["px"]); g.py = d(v["py"]); g.kx = d(v["kx"]); g.ky = d(v["ky"]); g.d0 = d(v["d0"]); g.kMin = d(v["kMin"]); g.kMax = d(v["kMax"])
+        let m = G.corner(g, x: x, y: y, snap: snap); check(near(m.k, d(r["k"])) && same(m.guides, r["guides"]), "角落 \(c) 原生 \(m)")
+    } else {
+        g.side = Character(v["side"] as! String); g.cx = d(v["cx"]); g.cy = d(v["cy"]); g.w = d(v["w"]); g.h = d(v["h"]); g.rot = d(v["rot"]); g.min = d(v["min"]); g.cell = d(v["cell"]); g.square = v["square"] as! Bool; g.fx = d(v["fx"]); g.fy = d(v["fy"])
+        let m = G.side(g, x: x, y: y, snap: snap); check(near(m.cx, d(r["cx"])) && near(m.cy, d(r["cy"])) && near(m.w, d(r["w"])) && near(m.h, d(r["h"])) && same(m.guides, r["guides"]), "四邊 \(c) 原生 \(m)")
+    }
+}
 for run in j["speeds"] as! [[[String: Any]]] {
     var s = G.Speed()
     for c in run { let f = s.add(d(c["t"]), (c["p"] as! [[NSNumber]]).map { CGPoint(x: $0[0].doubleValue, y: $0[1].doubleValue) }); check(f == (c["fast"] as! Bool), "速度 \(c) 原生 \(f)") }

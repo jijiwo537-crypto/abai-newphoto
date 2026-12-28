@@ -21,10 +21,12 @@ final class ABAIObjectLift {
         var snap = true, kMin = 0.15, kMax = 8.0
         /// 縮放時樣子不是等比變大的（空心圖形線條粗細固定…）：縮放途中要一直換上照目前大小重畫的圖
         var redraw = false
+        /// 這次手勢是拉四個角或四邊的把手
+        var grip: ABAIObjectGesture.Grip?
     }
     /// 一張圖、它在整張拼圖裡的範圍（0～1），還有畫它的那一刻物件的中心、角度、已經放大幾倍
-    struct Picture { let image: CGImage; let at: CGRect; var center = CGPoint.zero; var rot = 0.0; var k = 1.0 }
-    enum Mode { case idle, waiting, drag, pinch, done }
+    struct Picture { let image: CGImage; let at: CGRect; var center = CGPoint.zero; var rot = 0.0; var k = 1.0; /** 畫它的時候已經被擠壓成幾倍寬、幾倍高 */ var sx = 1.0; var sy = 1.0 }
+    enum Mode { case idle, waiting, drag, pinch, corner, side, done }
 
     private weak var host: CALayer?
     private let clip = CALayer(), object = CALayer(), above = CALayer(), guideBox = CALayer()
@@ -34,9 +36,9 @@ final class ABAIObjectLift {
     /// 1 倍時用的那張：先平均縮成剛好等於螢幕像素（跟上層圖同一種縮法）
     private var fit: (image: CGImage, frame: CGRect)?
     /// 從換上 plain 那一刻起累積放大幾倍
-    private var grown = 1.0
+    private var grown = 1.0, sx = 1.0, sy = 1.0
     /// 上一次請網頁重畫時的大小、還在等的那一次、第幾次
-    private var asked = 1.0, askedRot = 0.0, waiting = false, askedAt = 0.0
+    private var asked = 1.0, askedX = 1.0, askedY = 1.0, askedRot = 0.0, waiting = false, askedAt = 0.0
     private(set) var redraws = 0, stale = 0.0
 
     /// 現在整張拼圖放大幾倍
@@ -53,6 +55,8 @@ final class ABAIObjectLift {
     var aboveBox: CGRect? { didSet { if let r = aboveBox { above.frame = r } } }
     /// 請網頁照目前的大小重畫物件：k＝從這次縮放開始算的倍率、grown＝換回來時要標的倍率
     var onRedraw: ((_ k: Double, _ grown: Double, _ rot: Double) -> Void)?
+    /// 正在擠壓：現在的中心、寬高、擠壓倍率（請網頁照這個樣子重畫）
+    var stretch: [String: Double]? { mode == .side ? ["cx": cfg.cx, "cy": cfg.cy, "w": cfg.w, "h": cfg.h, "sx": sx, "sy": sy] : nil }
 
     private(set) var mode = Mode.idle
     var active: Bool { mode != .idle }
@@ -84,16 +88,18 @@ final class ABAIObjectLift {
     /// 一次換好：設定、物件的圖（有給才換）、上面那層（nil＝不動、.some(nil)＝沒有東西）
     func update(_ c: Config, object p: Picture?, above a: CGImage??) {
         cfg = c
-        if var p = p { p.center = CGPoint(x: c.cx, y: c.cy); p.rot = c.rot; plain = p; big = nil; live = nil; waiting = false; fit = nil; grown = 1; asked = 1; askedRot = c.rot }
+        if var p = p { p.center = CGPoint(x: c.cx, y: c.cy); p.rot = c.rot; plain = p; big = nil; live = nil; waiting = false; fit = nil; grown = 1; sx = 1; sy = 1; asked = 1; askedX = 1; askedY = 1; askedRot = c.rot }
         if let a = a { aboveFull = a; aboveFit = nil }
         layout()
     }
     /// 放大、旋轉時用的清楚版（同一個物件、同一個樣子，只是畫得更細）
-    func sharpen(_ p: Picture, id: String) { guard id == cfg.id, plain != nil else { return }; var q = p; q.center = CGPoint(x: cfg.cx, y: cfg.cy); q.rot = cfg.rot; q.k = grown; big = q; place() }
+    func sharpen(_ p: Picture, id: String) { guard id == cfg.id, plain != nil else { return }; var q = p; q.center = CGPoint(x: cfg.cx, y: cfg.cy); q.rot = cfg.rot; q.k = grown; q.sx = sx; q.sy = sy; big = q; place() }
     /// 縮放途中重畫好的那張（中心照這次縮放開始時的，縮放時中心不動）
-    func redrawn(_ p: Picture?, k: Double, rot: Double, id: String) {
+    func redrawn(_ p: Picture?, k: Double, rot: Double, id: String, stretch s: [String: Double]? = nil) {
         waiting = false; guard id == cfg.id, plain != nil, let p = p, k > 0 else { return }
-        var q = p; q.center = CGPoint(x: from.cx, y: from.cy); q.rot = rot; q.k = k; live = q; redraws += 1; place()
+        var q = p; q.center = CGPoint(x: from.cx, y: from.cy); q.rot = rot; q.k = k; q.sx = sx; q.sy = sy
+        if let s = s, let x = s["cx"], let y = s["cy"] { q.center = CGPoint(x: x, y: y); q.sx = s["sx"] ?? sx; q.sy = s["sy"] ?? sy }
+        live = q; redraws += 1; place()
     }
 
 
@@ -123,11 +129,11 @@ final class ABAIObjectLift {
     private func place() {
         guard let h = host, attached, let p = plain, cfg.cw > 0 else { return }
         let b = h.bounds, u = b.width / CGFloat(cfg.cw), z = max(0.01, zoom())
-        let same = abs(grown - p.k) < 1e-4 && abs(cfg.rot - p.rot) < 1e-3
+        let same = abs(grown - p.k) < 1e-4 && abs(cfg.rot - p.rot) < 1e-3 && abs(sx - p.sx) + abs(sy - p.sy) < 1e-4
         var pic = p, frame = CGRect.zero
         if !same, let g = live ?? big { pic = g }
-        var image = pic.image; let size = grown / pic.k, turned = cfg.rot - pic.rot
-        if mode == .pinch, cfg.redraw, moved { stale = max(stale, abs(log(size))) }
+        var image = pic.image; let size = grown / pic.k, wide = size * sx / pic.sx, tall = size * sy / pic.sy
+        if gripping || mode == .pinch, cfg.redraw || mode == .side, moved { stale = max(stale, abs(log(wide)), abs(log(tall))) }
         frame = CGRect(x: pic.at.minX * b.width, y: pic.at.minY * b.height, width: pic.at.width * b.width, height: pic.at.height * b.height)
         if same, z < 1.05 {
             if fit == nil, let f = screenFit(p, b) { fit = (f.0, f.1) }
@@ -143,14 +149,15 @@ final class ABAIObjectLift {
         object.bounds = CGRect(origin: .zero, size: frame.size)
         object.anchorPoint = CGPoint(x: (home.x - frame.minX) / frame.width, y: (home.y - frame.minY) / frame.height)
         object.position = CGPoint(x: home.x + dx, y: home.y + dy)
-        object.setAffineTransform(same ? .identity : CGAffineTransform(rotationAngle: CGFloat(turned * .pi / 180)).scaledBy(x: CGFloat(size), y: CGFloat(size)))
+        /* 圖裡已經帶著畫它那時的角度：先轉正、照物件自己的寬高方向放大，再轉到現在的角度 */
+        object.setAffineTransform(same ? .identity : CGAffineTransform(rotationAngle: CGFloat(cfg.rot * .pi / 180)).scaledBy(x: CGFloat(wide), y: CGFloat(tall)).rotated(by: CGFloat(-pic.rot * .pi / 180)))
         CATransaction.commit()
     }
     /// 大小變了就請網頁重畫；一次只等一張，回來了才請下一張（最久等 0.4 秒，避免漏了一次就停住）
     private func askRedraw() {
-        guard cfg.redraw, mode == .pinch, moved, abs(log(grown / asked)) > 0.004 || abs(cfg.rot - askedRot) > 0.5 else { return }
+        guard moved, mode == .side || cfg.redraw && (mode == .pinch || mode == .corner), abs(log(grown / asked)) > 0.004 || abs(cfg.rot - askedRot) > 0.5 || abs(log(sx / askedX)) + abs(log(sy / askedY)) > 0.004 else { return }
         let now = CACurrentMediaTime(); if waiting, now - askedAt < 0.4 { return }
-        waiting = true; askedAt = now; asked = grown; askedRot = cfg.rot; onRedraw?(k, grown, cfg.rot)
+        waiting = true; askedAt = now; asked = grown; askedX = sx; askedY = sy; askedRot = cfg.rot; onRedraw?(k, grown, cfg.rot)
     }
 
     // MARK: 手指
@@ -164,7 +171,7 @@ final class ABAIObjectLift {
     }
     private func begin(_ s: [CGPoint], _ p: [CGPoint]) {
         points = p; starts = s; from = cfg; moved = false; k = 1; held = nil
-        if p.count >= 2 { mode = .pinch; d0 = max(1, dist(s)); a0 = angle(s) } else { mode = .drag }
+        if let g = cfg.grip { mode = g.side == nil ? .corner : .side; points = [p[0]]; starts = [s[0]] } else if p.count >= 2 { mode = .pinch; d0 = max(1, dist(s)); a0 = angle(s) } else { mode = .drag }
         if link == nil {
             let l = CADisplayLink(target: Ticker { [weak self] in self?.step($0) }, selector: #selector(Ticker.tick(_:)))
             l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
@@ -178,16 +185,21 @@ final class ABAIObjectLift {
     func fingers(_ p: [CGPoint]) {
         switch mode {
         case .idle, .waiting: return
+        case .corner where p.count > touching, .side where p.count > touching: touching = p.count   // 多放一根手指不影響正在拉的把手
         case .drag where p.count == 2: finish(); begin(p, p)          // 第二根手指放上來：先記下拖到哪裡，再開始縮放
-        case .drag, .pinch, .done:
+        case .drag, .pinch, .corner, .side, .done:
             if mode != .done { finish() }
             if p.isEmpty { stop(); mode = .idle; onIdle?() } else { mode = .done }   // 剩下那根手指不接著拖
         }
     }
     func move(_ p: [CGPoint]) {
+        if gripping, let q = p.first { points = [q]; apply(); return }
         guard mode == .drag || mode == .pinch, p.count == points.count else { return }
         points = p; apply()
     }
+    /// 正在拉把手；touching＝這時候按著幾根手指
+    private var gripping: Bool { mode == .corner || mode == .side }
+    private var touching = 1
     private func apply() {
         speed.add(CACurrentMediaTime() * 1000, points)
         let u = unitsPerPoint
@@ -200,6 +212,17 @@ final class ABAIObjectLift {
                 cx = r.x; cy = r.y; held = r.held; lit = r.guides
             } else { held = nil }
             cfg.cx = cx; cfg.cy = cy; show(lit)
+        } else if gripping, let g = cfg.grip {
+            let dx = Double(points[0].x - starts[0].x) * u, dy = Double(points[0].y - starts[0].y) * u, x = g.fx + dx, y = g.fy + dy, snap = cfg.snap && !speed.fast
+            if !moved { if hypot(dx, dy) <= u * 0.5 { return }; moved = true; onMoved?() }
+            if mode == .corner {
+                let r = ABAIObjectGesture.corner(g, x: x, y: y, snap: snap); grown *= r.k / k; k = r.k
+                cfg.w = from.w * k; cfg.h = from.h * k; cfg.cx = g.px + (from.cx - g.px) * k; cfg.cy = g.py + (from.cy - g.py) * k; show(r.guides)
+            } else {
+                let r = ABAIObjectGesture.side(g, x: x, y: y, snap: snap); sx *= r.w / max(1e-6, cfg.w); sy *= r.h / max(1e-6, cfg.h)
+                cfg.w = r.w; cfg.h = r.h; cfg.cx = r.cx; cfg.cy = r.cy; show(r.guides)
+            }
+            askRedraw()
         } else if mode == .pinch, points.count >= 2 {
             let d = max(1, dist(points)), turn = angle(points) - a0
             if !moved { if abs(d - d0) < 2, abs((turn + 540).truncatingRemainder(dividingBy: 360) - 180) < 2 { return }; moved = true; onMoved?() }
@@ -227,13 +250,14 @@ final class ABAIObjectLift {
         return e
     }
     private func finish() {
-        let how = !moved ? "tap" : mode == .pinch ? "pinch" : "drag", r = k
+        let how = !moved ? "tap" : mode == .drag ? "drag" : "\(mode)", r = k
         cfg.kMin = from.kMin / r; cfg.kMax = max(cfg.kMin, from.kMax / r)
         show([]); place(); moved = false; k = 1
+        cfg.grip = nil; touching = 1
         onEnd?(how, cfg.cx, cfg.cy, r, cfg.rot)
     }
     /// 中途被收走（換成網頁顯示、圖層要關）：停在現在的位置
-    func cancel() { guard active else { return }; if mode == .drag || mode == .pinch { finish() }; stop(); mode = .idle; onIdle?() }
+    func cancel() { guard active else { return }; if mode == .drag || mode == .pinch || gripping { finish() }; stop(); mode = .idle; onIdle?() }
     private func stop() { link?.invalidate(); link = nil; show([]); if let d = drive { drive = nil; d.done(["ok": false, "why": "途中被收走", "ticks": d.gaps.count, "ms": d.ms, "slowest": 0, "off": d.off, "steps": d.steps]) } }
 
     // MARK: 對齊線
@@ -284,7 +308,7 @@ final class ABAIObjectLift {
             return
         }
         /* 手指停住也要繼續看：慢下來才吸附 */
-        if mode == .drag || mode == .pinch { apply() }
+        if mode == .drag || mode == .pinch || gripping { apply() }
     }
     /// 專業測試：現在的狀態
     var stat: [String: Any] {
