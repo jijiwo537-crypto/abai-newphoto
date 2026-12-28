@@ -51,6 +51,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "parityPaint", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pageMenu", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "presented", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pace", returnType: CAPPluginReturnPromise),
     ]
 
     /// 同一份紀錄也寫進 App 的 Documents/abaiqa.log，CI 從模擬器裡直接拿檔案（不靠系統紀錄）
@@ -762,6 +763,18 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     /// pageMenu({ id, pick? })：真的打開某一頁「⋯」的系統選單，量它開在哪裡、由上到下的順序、分成幾段，再收起來。
     /// pick＝選單項目的標題：收起來後真的執行那一項
     /// 現在蓋在 App 上面的系統畫面（例如檔案選擇器）；cancel＝當成使用者按取消，關掉它
+    /// 每一格記：離開始幾毫秒、欄位真正畫在哪個高度。off＝停下來把紀錄交出去
+    private final class Pace { var link: CADisplayLink?, t0: CFTimeInterval = 0, rows: [[Double]] = []
+        @objc func tick(_ l: CADisplayLink) { rows.append([(CACurrentMediaTime() - t0) * 1000, Double(NativeGlassPlugin.qaPanelTop ?? -1), (l.targetTimestamp - t0) * 1000]) } }
+    private static let pacer = Pace()
+    @objc func pace(_ call: CAPPluginCall) {
+        let off = call.getBool("off") ?? false
+        DispatchQueue.main.async {
+            let p = Self.pacer; p.link?.invalidate(); p.link = nil
+            if off { call.resolve(["rows": p.rows]); return }
+            p.rows = []; p.t0 = CACurrentMediaTime(); let l = CADisplayLink(target: p, selector: #selector(Pace.tick(_:))); l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120); l.add(to: .main, forMode: .common); p.link = l; call.resolve()
+        }
+    }
     @objc func presented(_ call: CAPPluginCall) {
         let cancel = call.getBool("cancel") ?? false
         DispatchQueue.main.async {

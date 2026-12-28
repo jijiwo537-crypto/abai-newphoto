@@ -285,6 +285,14 @@ enum ABAIGlass {
                 c.fillPath()
             }.withRenderingMode(.alwaysTemplate)
         }
+        if symbol == "abai.pagedots" {
+            /* 頁面下方的「⋯」：比系統圖示窄一點，三個點各自也小一點（15pt 時點 2.4、間距 4.6；系統是約 3.2、5.6） */
+            let k = pointSize / 15, r = 1.2 * k, gap = 4.6 * k
+            return UIGraphicsImageRenderer(size: CGSize(width: gap * 2 + r * 2, height: r * 2)).image { ctx in
+                ctx.cgContext.setFillColor(UIColor.white.cgColor)
+                for i in 0..<3 { ctx.cgContext.fillEllipse(in: CGRect(x: CGFloat(i) * gap, y: 0, width: r * 2, height: r * 2)) }
+            }.withRenderingMode(.alwaysTemplate)
+        }
         if symbol == "abai.raw" {
             /* 24×24 的設計稿，跟著 pointSize 等比例縮放（19pt 時剛好跟其他 SF Symbol 一樣大） */
             let k = (pointSize + 3) / 24
@@ -1457,6 +1465,14 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     private var crosspagePanelToken: String?
     private var crosspageBar: ABAICrosspageMotionBar?
     /// 欄位底下那一片真正的系統玻璃（見 crosspageGlass）
+    /// 測試用：頁面按鈕那一組在不在 over 上面、幾顆看得到
+    static func qaCrossButtons(over v: UIView?) -> [String: Any] {
+        guard let me = live, let g = me.groups.keys.first(where: { $0.hasPrefix("crosspage-page-chrome-v4") }), let box = me.groups[g], let all = box.superview?.subviews, let at = all.firstIndex(of: box) else { return [:] }
+        let under = v.flatMap { all.firstIndex(of: $0) } ?? -1
+        return ["above": at > under, "buttons": (me.buttons[g] ?? [:]).values.filter { !$0.isHidden && $0.alpha > 0.5 && $0.window != nil }.count]
+    }
+    /// 測試用：欄位玻璃現在這一格真正畫在哪個高度
+    static var qaPanelTop: CGFloat? { guard let v = live?.crosspageGlassView, let w = v.window, let p = v.layer.presentation() else { return nil }; return p.convert(p.bounds, to: w.layer.presentation() ?? w.layer).minY }
     private weak var crosspageGlassView: UIVisualEffectView?
     private var crosspageGlassSize: NSKeyValueObservation?
     private var crosspagePanelOverlay: ABAIPassthroughView?
@@ -2044,7 +2060,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
             let button: ABAIPageMenuButton
             if let kept = buttons[group]?[id] as? ABAIPageMenuButton { button = kept; kept.leaveController() } else {
                 button = ABAIPageMenuButton(type: .system)
-                button.applyGlass(ABAIGlass.image("ellipsis", pointSize: CGFloat((item["pointSize"] as? NSNumber)?.doubleValue ?? 15)))
+                button.applyGlass(ABAIGlass.image(item["symbol"] as? String ?? "ellipsis", pointSize: CGFloat((item["pointSize"] as? NSNumber)?.doubleValue ?? 15)))
                 button.accessibilityIdentifier = "crosspage-native-" + id
             }
             button.bounds = CGRect(origin: .zero, size: frame.size)

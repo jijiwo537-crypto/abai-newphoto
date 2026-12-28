@@ -403,7 +403,8 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
     /// 把那一層放到位、開始每秒 120 格
     private func raise(_ p: ABAICrossStageView.Plan, _ box: CGRect, _ seam: UIColor, _ back: UIColor, _ web: UIView, _ parent: UIView) -> ABAICrossStageView {
         let v = stage ?? ABAICrossStageView(frame: .zero); stage = v; v.endSort()
-        if v.superview !== parent { parent.insertSubview(v, aboveSubview: web) }
+        /* 每次都重排：頁面按鈕那一組重建後會插在網頁正上方，不重排就會被這一層蓋住（縮放時按鈕不見） */
+        parent.insertSubview(v, aboveSubview: web)
         v.frame = web.convert(box, to: parent)
         v.load(p, pictures: p.ids.map { self.pictures[$0] }, close: close, seamColor: seam, back: back)
         beganAt = CACurrentMediaTime(); ticks = 0; slowest = 0; hitches = []; last = 0; drawn = []; lasted = 0
@@ -519,6 +520,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
                                     "showing": self.stage?.isHidden == false, "pages": self.pictures.count, "mb": Double(self.pictures.values.reduce(self.close?.picture.bytes ?? 0) { $0 + $1.bytes }) / 1_048_576, "hitches": self.hitches, "work": (self.drawn.map { $0[2] }.max() ?? 0)]
             if let v = self.liftView { o["lift"] = ["shown": !v.isHidden, "active": v.lift.active, "gen": self.liftReady, "cx": v.lift.cfg.cx, "cy": v.lift.cfg.cy, "w": v.lift.cfg.w, "rot": v.lift.cfg.rot, "snaps": v.lift.snaps] }
             if let s = self.stage?.sort { o["sort"] = ["from": s.from, "to": s.to, "scroll": Double(s.scroll), "off": s.off.map { Double($0) }, "released": s.letGo != nil] }
+            o["buttons"] = NativeGlassPlugin.qaCrossButtons(over: self.stage)
             if let v = self.stage { let q = v.pose(v.z); o["pose"] = ["x": Double(v.frame.minX + q.x), "y": Double(v.frame.minY + q.y), "z": Double(v.z)] }
             call.resolve(o)
         }
@@ -591,8 +593,9 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
     private func makeLiftView() -> ABAICrossLiftView {
         let v = ABAICrossLiftView(frame: .zero), l = v.lift
         l.onSnap = { [weak self] in self?.snapTap.impactOccurred(intensity: 0.7); self?.snapTap.prepare() }
-        l.onMoved = { [weak self, weak v] in guard let self = self, let v = v else { return }; v.isHidden = false; self.notifyListeners("lifted", data: ["seq": self.liftSeq, "pinch": v.lift.mode == .pinch]) }
+        l.onMoved = { [weak self, weak v] in guard let self = self, let v = v else { return }; if let web = self.bridge?.webView, let parent = web.superview { parent.insertSubview(v, aboveSubview: web) }; v.isHidden = false; self.notifyListeners("lifted", data: ["seq": self.liftSeq, "pinch": v.lift.mode == .pinch]) }
         l.onEnd = { [weak self] mode, cx, cy, k, rot in guard let self = self else { return }; self.notifyListeners("object", data: ["seq": self.liftSeq, "mode": mode, "cx": cx, "cy": cy, "k": k, "rot": rot, "fingers": self.fingers.count]) }
+        l.onIdle = { [weak self] in guard let self = self else { return }; self.notifyListeners("object", data: ["seq": self.liftSeq, "mode": "end", "fingers": 0]) }
         return v
     }
     /// 手指按在選中的物件上：從現在起由原生移動它

@@ -42,6 +42,8 @@ final class ABAIObjectLift {
     /// 現在整張拼圖放大幾倍
     var zoom: () -> CGFloat = { 1 }
     /// 結果：mode＝drag／pinch／tap
+    /// 手指全部離開（一根一根放開時，最後一根離開也會叫；網頁靠這個知道手勢真的結束了）
+    var onIdle: (() -> Void)?
     var onEnd: ((_ mode: String, _ cx: Double, _ cy: Double, _ k: Double, _ rot: Double) -> Void)?
     var onSnap: (() -> Void)?
     /// 這次手勢真的動了（超過防誤觸的距離）
@@ -179,7 +181,7 @@ final class ABAIObjectLift {
         case .drag where p.count == 2: finish(); begin(p, p)          // 第二根手指放上來：先記下拖到哪裡，再開始縮放
         case .drag, .pinch, .done:
             if mode != .done { finish() }
-            if p.isEmpty { stop(); mode = .idle } else { mode = .done }   // 剩下那根手指不接著拖
+            if p.isEmpty { stop(); mode = .idle; onIdle?() } else { mode = .done }   // 剩下那根手指不接著拖
         }
     }
     func move(_ p: [CGPoint]) {
@@ -231,7 +233,7 @@ final class ABAIObjectLift {
         onEnd?(how, cfg.cx, cfg.cy, r, cfg.rot)
     }
     /// 中途被收走（換成網頁顯示、圖層要關）：停在現在的位置
-    func cancel() { guard active else { return }; if mode == .drag || mode == .pinch { finish() }; stop(); mode = .idle }
+    func cancel() { guard active else { return }; if mode == .drag || mode == .pinch { finish() }; stop(); mode = .idle; onIdle?() }
     private func stop() { link?.invalidate(); link = nil; show([]); if let d = drive { drive = nil; d.done(["ok": false, "why": "途中被收走", "ticks": d.gaps.count, "ms": d.ms, "slowest": 0, "off": d.off, "steps": d.steps]) } }
 
     // MARK: 對齊線

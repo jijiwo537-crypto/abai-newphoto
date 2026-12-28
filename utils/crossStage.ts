@@ -31,6 +31,8 @@ export type StageHost = {
   part(own: string, side: 'below' | 'object' | 'above', x: number, y: number, w: number, h: number, density: number): HTMLCanvasElement | null;
   /** 原生真的開始動了 */
   lifted(pinch: boolean): void;
+  /** 原生那一層被收掉了：選中框、頁面都回到平常的樣子 */
+  released(): void;
   /** 原生停好：寫進作品（要在回傳前畫好） */
   dropped(r: LiftEnd): void;
   /** 排頁面時每一頁怎麼拆 */
@@ -116,13 +118,14 @@ export class CrossStage {
   constructor(private host: StageHost) {}
   start() {
     this.live = true; if (!isNative()) return () => {};
+    for (const t of ['touchend', 'touchcancel'] as const) window.addEventListener(t, this.handsUp, { capture: true, passive: true });
     void nativePlugin<any>('ABAICrossStage').then(async p => {
       if (!p || !this.live) return; await p.watch({ on: true }); this.api = p;
       this.subs.push(await p.addListener('end', (d: { seq: number; z: number }) => void this.ended(d)), await p.addListener('dropped', () => { this.sent.clear(); this.close = ''; this.held = null; this.dirty(1500); }),
         await p.addListener('lifted', (d: any) => { if (d.seq === this.liftSeq) { this.moving = true; this.host.lifted(!!d.pinch); } }), await p.addListener('object', (d: any) => void this.objectEnd(d)), await p.addListener('sorted', (d: any) => void this.sortEnded(d)));
       this.dirty();
     }).catch(() => { this.api = null; });
-    return () => { this.live = false; clearTimeout(this.timer); this.again.forEach(clearTimeout); this.subs.forEach(s => s.remove()); this.subs = []; this.sent.clear(); void this.api?.watch({ on: false })?.catch?.(() => {}); this.api = null; };
+    return () => { this.live = false; for (const t of ['touchend', 'touchcancel'] as const) window.removeEventListener(t, this.handsUp, { capture: true }); clearTimeout(this.timer); this.again.forEach(clearTimeout); this.subs.forEach(s => s.remove()); this.subs = []; this.sent.clear(); void this.api?.watch({ on: false })?.catch?.(() => {}); this.api = null; };
   }
   /** 內容可能變了：停手後重畫（真的有變的那幾頁才送） */
   dirty(ms = 260) {
@@ -288,13 +291,18 @@ export class CrossStage {
     void this.api.grab({ gen: h.gen, seq, config: v.config }).then((r: any) => { this.asking = false; if (seq !== this.liftSeq) return; if (r?.ok) { this.holding = true; this.moving = false; taken(); } else { this.liftWhy = r?.why ?? '原生沒接'; this.held = null; this.dirty(); } }).catch(() => { this.asking = false; });
     return false;
   }
+  /** 保險：手指全部離開 0.4 秒後還以為在原生手上，就放掉（不然圖片會整個動不了）。stuck 有幾次測試會看 */
+  stuck = 0;
+  private handsUp = (e: TouchEvent) => {
+    if (e.touches.length || (!this.holding && !this.asking)) return; const seq = this.liftSeq;
+    window.setTimeout(() => { if (seq === this.liftSeq && (this.holding || this.asking)) { this.stuck++; this.asking = false; this.holding = true; this.letGo(); this.host.released(); } }, 400);
+  };
   /** 長按互換等別的動作要接手：原生馬上放開 */
   letGo() { if (!this.holding && !this.asking) return; if (!this.holding) this.liftSeq++; const seq = this.liftSeq; this.holding = this.moving = false; this.held = null; void this.api?.drop({ seq, force: true })?.catch?.(() => {}); this.dirty(); }
-  private async objectEnd(d: LiftEnd & { seq: number; fingers: number }) {
+  private async objectEnd(d: Omit<LiftEnd, 'mode'> & { mode: LiftEnd['mode'] | 'end'; seq: number; fingers: number }) {
     if (d.seq !== this.liftSeq || !this.holding) return;
-    if (d.mode !== 'tap') this.host.dropped(d);
-    if (d.fingers > 0 && d.mode !== 'tap') return;   // 還有手指：拖完接著縮放
-    if (d.fingers > 0) return;
+    if (d.mode !== 'tap' && d.mode !== 'end') this.host.dropped(d as LiftEnd);
+    if (d.fingers > 0) return;   // 還有手指：等全部放開（原生會再送一次 end）
     const shown = this.moving; this.holding = this.moving = false;
     /* 只有大小、角度變了：手上的圖還是同一個物件，下一次可以接著用；停下來再換清楚的 */
     if (shown) { await raf(); await raf(); await raf(); if (d.seq === this.liftSeq && !this.holding) await this.api?.drop({ seq: d.seq }); }

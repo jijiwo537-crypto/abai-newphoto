@@ -70,7 +70,7 @@ export function useCrosspageNativeControls(active:boolean, root:React.RefObject<
       if(next===signature&&key===keys)return;
       pending=true;
       const rebuild=key!==keys||!initialized;
-      const work=rebuild?plugin.show({group,animate:false,clip,items:frames.map((f,i)=>({...f,kind:'circle',symbol:f.id==='plus'?'plus':f.id.startsWith('drag:')?'abai.pagegrip':'ellipsis',pointSize:f.id==='plus'?20:15,menu:menus[i]}))}):plugin.reposition({group,frames:frames.filter(f=>sent.get(f.id)!==sigs.get(f.id)),clip});
+      const work=rebuild?plugin.show({group,animate:false,clip,items:frames.map((f,i)=>({...f,kind:'circle',symbol:f.id==='plus'?'plus':f.id.startsWith('drag:')?'abai.pagegrip':'abai.pagedots',pointSize:f.id==='plus'?20:15,menu:menus[i]}))}):plugin.reposition({group,frames:frames.filter(f=>sent.get(f.id)!==sigs.get(f.id)),clip});
       void work.then(()=>{if(!live)return;signature=next;keys=key;sent=sigs;initialized=true;setNativeOwner(true);}).catch(async()=>{if(live){live=false;cancelAnimationFrame(raf);await plugin?.hide({group,animate:false});setNativeOwner(false);}}).finally(()=>{pending=false;if(!live)void plugin?.hide({group,animate:false});else schedule();});
     };
     void nativePlugin<PageGlass>('NativeGlass').then(async p=>{
