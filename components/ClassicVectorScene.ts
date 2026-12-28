@@ -213,8 +213,13 @@ export class ClassicVectorScene {
     return {jobs,cacheable,setScreen,level};
   }
 
+  /** 系統捲動時（每秒 120 格，不等網頁）多畫的寬度，全部放在正在滑過去的那一邊；停著時左右各半 */
+  private travel = 0; private seenLeft = NaN;
+  private lead() { return Number(this.viewport?.dataset.sceneLead) || 0; }
+  private margins() { const e = this.lead(), d = this.travel; return { l: SCENE_MARGIN + e * (d < 0 ? 1 : d > 0 ? 0 : .5), r: SCENE_MARGIN + e * (d > 0 ? 1 : d < 0 ? 0 : .5) }; }
   private onScroll = () => {
     const viewport = this.viewport;
+    if (viewport && this.lead()) { const now = viewport.scrollLeft; if (Math.abs(now - this.seenLeft) > .5) this.travel = Math.sign(now - this.seenLeft) || 0; this.seenLeft = now; }
     // 雙指縮放時先設 scrollLeft、馬上畫最後的姿態，瀏覽器之後才送 scroll 事件；這時再畫一次，
     // 同一個手勢每層都會畫兩遍
     if (!viewport || (viewport.scrollLeft === this.paintedScrollLeft
@@ -226,8 +231,9 @@ export class ClassicVectorScene {
       const k = Math.max(.0001, this.scale());
       if (Math.abs(k - painted.k) <= 1e-9 * k) {
         const hr = host.getBoundingClientRect(), vr = viewport.getBoundingClientRect(), m = SCENE_MARGIN / 2;
-        const x0 = (vr.left - hr.left - m) / k, y0 = (vr.top - hr.top - m) / k;
-        const x1 = (vr.right - hr.left + m) / k, y1 = (vr.bottom - hr.top + m) / k;
+        const want = this.lead() ? (SCENE_MARGIN + this.lead()) * .6 : m, ml = this.travel < 0 ? want : this.lead() ? 8 : m, mr = this.travel > 0 ? want : this.lead() ? 8 : m;
+        const x0 = (vr.left - hr.left - ml) / k, y0 = (vr.top - hr.top - m) / k;
+        const x1 = (vr.right - hr.left + mr) / k, y1 = (vr.bottom - hr.top + m) / k;
         if (x0 >= painted.x && y0 >= painted.y && x1 <= painted.x + painted.w && y1 <= painted.y + painted.h) return;
       }
     }
@@ -345,9 +351,10 @@ export class ClassicVectorScene {
     // 手勢、動畫、靜止時都用同樣的超取樣
     const dpr = Math.max(1, window.devicePixelRatio || 1) * 1.5;
     // 暫存畫布固定是螢幕大小，不跟著物件大小。物件再大也不會配出巨大的點陣，放開手指時解析度也不變
-    const w = Math.max(1, Math.ceil(vr.width + SCENE_MARGIN * 2));
+    const side = this.margins(), w = Math.max(1, Math.ceil(vr.width + side.l + side.r));
     const h = Math.max(1, Math.ceil(vr.height + SCENE_MARGIN * 2));
-    const x = (vr.left - hr.left - SCENE_MARGIN) / k;
+    const x = (vr.left - hr.left - side.l) / k;
+    { const log = (window as any).__abaiScenePaints; if (log) log.push([performance.timeOrigin + performance.now(), viewport.scrollLeft - side.l, viewport.scrollLeft - side.l + w]); }   // 測試：畫到哪裡
     const y = (vr.top - hr.top - SCENE_MARGIN) / k;
     this.paintedRegion = { x, y, w: w / k, h: h / k, k };
     const entries = [...this.entries.values()].sort((a, b) => a.z - b.z);
@@ -412,7 +419,7 @@ export class ClassicVectorScene {
       if (nativeZoom) {
         const origin = canvas.getBoundingClientRect();
         const localToScreen = origin.width / w;
-        canvas.style.left = `${(vr.left - SCENE_MARGIN - origin.left) / localToScreen}px`;
+        canvas.style.left = `${(vr.left - side.l - origin.left) / localToScreen}px`;
         canvas.style.top = `${(vr.top - SCENE_MARGIN - origin.top) / localToScreen}px`;
       }
       canvas.style.zIndex = String(run[0].z);

@@ -247,6 +247,8 @@ select:focus, select:focus-visible {
 .home-base-surface { background-color: rgb(var(--abai-home-surface-rgb)); }
 
 .home-scroll { overscroll-behavior-y: none; }
+/* 跨頁拼圖沒有選東西時，左右滑交給系統捲動（裡面每一層都要允許，只要有一層是 none 系統就不會接手） */
+[data-grid-preview-viewport][data-sys-scroll="1"], [data-grid-preview-viewport][data-sys-scroll="1"] * { touch-action: pan-x !important; }
 [data-project-panel] { --project-header-height: calc(env(safe-area-inset-top, 0px) + 105px); }
 
 /* Preserve the existing press scale; remove WebKit's dark tap overlay on all eight tiles. */

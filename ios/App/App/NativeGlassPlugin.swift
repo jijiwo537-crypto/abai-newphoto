@@ -1091,6 +1091,49 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     private static weak var live: NativeGlassPlugin?
     /// 整排頁面由原生縮放時，頁面下方的按鈕跟右邊的加號由同一格的位置決定（網頁送來的位置先不套）
     private static var pinned: [String: CGPoint]?
+    /* 左右滑頁面由系統的捲動負責（WebKit 為那一塊建立的 UIScrollView，跟相簿同一個引擎）。
+       按鈕記的是「在整排頁面裡的位置」，系統每捲一格就在同一格把按鈕擺過去 → 永遠跟頁面、分割線一起動，不必等網頁算好再送過來 */
+    private var follow: [String: CGPoint] = [:], followLeft: CGFloat = 0, followSeen: [NSKeyValueObservation] = []
+    private weak var scroller: UIScrollView?
+    private var scrolledTo: CGFloat { scroller.map { $0.layer.bounds.origin.x } ?? followLeft }
+    private func trackScroller(_ o: [String: Any]?, _ web: UIView) {
+        guard let o = o else { return }
+        func n(_ k: String) -> CGFloat { CGFloat((o[k] as? NSNumber)?.doubleValue ?? 0) }
+        followLeft = n("left"); let rect = CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h"))
+        func fits(_ s: UIScrollView) -> Bool { let r = s.convert(s.bounds, to: web); return abs(r.minX - rect.minX) < 1.5 && abs(r.width - rect.width) < 1.5 && abs(r.minY - rect.minY) < 1.5 && s.contentSize.width > s.bounds.width + 1 }
+        if let s = scroller, s.window != nil, fits(s) { return }
+        func find(_ v: UIView) -> UIScrollView? { if v !== web, let s = v as? UIScrollView, fits(s) { return s }; for c in v.subviews { if let s = find(c) { return s } }; return nil }
+        followSeen = []; scroller = find(web); guard let s = scroller else { return }
+        followSeen = [s.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in self?.followScroll() }, s.layer.observe(\.bounds, options: [.new]) { [weak self] _, _ in self?.followScroll() }]
+    }
+    private func outer(_ button: UIView, in box: UIView) -> UIView? { var v = button; while let up = v.superview, up !== box { v = up }; return v.superview === box ? v : nil }
+    private func followScroll() {
+        guard Self.pinned == nil, !follow.isEmpty, let g = groups.keys.first(where: { $0.hasPrefix("crosspage-page-chrome-v4") }), let box = groups[g] else { return }
+        let x = scrolledTo
+        UIView.performWithoutAnimation { for (id, p) in follow { guard let b = buttons[g]?[id], let v = outer(b, in: box) else { continue }; let c = CGPoint(x: p.x - x, y: p.y); if v.center != c { v.center = c } } }
+    }
+    /// 測試用：建立過幾顆頁面按鈕（刪頁、加頁時留著的不可以重做，重做玻璃會閃一下）
+    private(set) static var qaMade = 0
+    /// 測試用：照指定的速度用系統的捲動走一段，逐格記下 [時間（毫秒，1970 起算）, 捲到哪, 按鈕偏離頁面最多幾點]
+    private var qaPanLink: CADisplayLink?, qaPanStep: ((CADisplayLink) -> Void)?
+    @objc private func qaPanTick(_ l: CADisplayLink) { qaPanStep?(l) }
+    static func qaPan(to: CGFloat, ms: Double, done: @escaping ([String: Any]) -> Void) {
+        guard let me = live, let s = me.scroller, let g = me.groups.keys.first(where: { $0.hasPrefix("crosspage-page-chrome-v4") }), let box = me.groups[g] else { done(["ok": false]); return }
+        let from = s.contentOffset.x, t0 = CACurrentMediaTime(); var rows: [[Double]] = [], last: CFTimeInterval = 0, slow = 0.0
+        me.qaPanLink?.invalidate(); let l = CADisplayLink(target: me, selector: #selector(qaPanTick(_:))); l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        me.qaPanStep = { [weak me] l in guard let me = me else { l.invalidate(); return }
+            let u = min(1, (l.targetTimestamp - t0) * 1000 / ms), e = CGFloat(1 - pow(1 - u, 3)); s.contentOffset = CGPoint(x: ((from + (to - from) * e) * 3).rounded() / 3, y: s.contentOffset.y)
+            var off = 0.0; for (id, p) in me.follow { guard let b = me.buttons[g]?[id], let v = me.outer(b, in: box), !v.isHidden else { continue }; off = max(off, abs(Double(v.center.x + s.layer.bounds.origin.x - p.x))) }
+            if last > 0 { slow = max(slow, (l.targetTimestamp - last) * 1000) }; last = l.targetTimestamp; rows.append([Date().timeIntervalSince1970 * 1000, Double(s.contentOffset.x), off])
+            if u >= 1 { l.invalidate(); me.qaPanLink = nil; me.qaPanStep = nil; done(["ok": true, "rows": rows, "slowest": slow, "ms": (CACurrentMediaTime() - t0) * 1000, "maxHz": UIScreen.main.maximumFramesPerSecond]) } }
+        l.add(to: .main, forMode: .common); me.qaPanLink = l
+    }
+    static var qaFollow: [String: Any] { guard let me = live else { return [:] }; return ["system": me.scroller != nil, "left": Double(me.scrolledTo), "made": qaMade, "ids": Array(me.follow.keys), "now": me.qaNow] }
+    /// 每顆按鈕現在真的畫成多大（1＝正常、0＝看不到）
+    private var qaNow: [String: Double] {
+        guard let g = groups.keys.first(where: { $0.hasPrefix("crosspage-page-chrome-v4") }), let box = groups[g] else { return [:] }
+        return (buttons[g] ?? [:]).compactMapValues { b in guard let v = outer(b, in: box), v.window != nil else { return 0 }; let p = v.layer.presentation() ?? v.layer; return v.isHidden ? 0 : Double(p.opacity) * Double(p.transform.m11) }
+    }
     static func pinCrossControls(_ at: [String: CGPoint]?) {
         pinned = at
         guard let at = at, let me = live, let group = me.groups.keys.first(where: { $0.hasPrefix("crosspage-page-chrome-v4") }), let box = me.groups[group] else { return }
@@ -1322,7 +1365,10 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         let enter = call.getObject("enter")
         DispatchQueue.main.async {
             guard let web = self.bridge?.webView, let parent = web.superview else { call.reject("沒有畫面"); return }
-            let old = self.groups[group]
+            let old = self.groups[group], pages = group.hasPrefix("crosspage-page-chrome-v4")
+            if pages { self.trackScroller(call.getObject("scroller"), web) }
+            if pages, let box = old { self.refreshPageButtons(items, group: group, box: box, clip: clip); call.resolve(); return }
+            if pages { self.follow = [:]; for i in items { if let id = i["id"] as? String { self.follow[id] = self.pageCentre(i) } } }
             let box = ABAIPassthroughView(frame: web.frame)
             box.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             if let clip,group.hasPrefix("crosspage-page-chrome-v4") {
@@ -1334,7 +1380,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
             for item in items {
                 let v = (item["kind"] as? String) == "tile" ? self.makeTile(item, group: group, into: &map) : self.makeItem(item, group: group, into: &map)
                 v.isHidden = (item["hidden"] as? Bool) ?? false
-                if group.hasPrefix("crosspage-page-chrome-v4") { Self.setPageControlShown(v, ((item["opacity"] as? NSNumber)?.doubleValue ?? 1) > 0.5, animated: false) }
+                if pages { Self.qaMade += 1; v.center = self.placed(item["id"] as? String ?? "") ?? v.center; Self.setPageControlShown(v, ((item["opacity"] as? NSNumber)?.doubleValue ?? 1) > 0.5, animated: false) }
                 box.addSubview(v)
             }
             self.groups[group] = box
@@ -1352,6 +1398,37 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             call.resolve()
         }
+    }
+
+    /// 網頁給的 x 已經加上捲動量＝在整排頁面裡的位置
+    private func pageCentre(_ f: [String: Any]) -> CGPoint { func n(_ k: String) -> CGFloat { CGFloat((f[k] as? NSNumber)?.doubleValue ?? 0) }; return CGPoint(x: n("x") + max(1, n("w")) / 2, y: n("y") + max(1, n("h")) / 2) }
+    private func placed(_ id: String) -> CGPoint? { Self.pinned?[id] ?? follow[id].map { CGPoint(x: $0.x - scrolledTo, y: $0.y) } }
+    /// 頁數、順序變了：還在的頁沿用同一顆按鈕，只拿掉不見的、補上新的。整組重做的話玻璃會重新長出來，全部的按鈕一起閃一下
+    private func refreshPageButtons(_ items: [[String: Any]], group: String, box: ABAIPassthroughView, clip: [String: Any]?) {
+        if let clip { box.setViewportClip(Self.crosspageClipRect(clip)) }
+        let ids = Set(items.compactMap { $0["id"] as? String }); var map = buttons[group] ?? [:]
+        for (id, b) in map where !ids.contains(id) {
+            map[id] = nil; follow[id] = nil; guard let v = outer(b, in: box) else { continue }
+            v.isUserInteractionEnabled = false; let gone = v.isHidden || (v.layer.value(forKey: "abaiShown") as? Bool) == false
+            if gone { v.removeFromSuperview() } else { Self.setPageControlShown(v, false, animated: true); DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { v.removeFromSuperview() } }
+        }
+        for item in items {
+            guard let id = item["id"] as? String else { continue }
+            follow[id] = pageCentre(item); let shown = ((item["opacity"] as? NSNumber)?.doubleValue ?? 1) > 0.5, hidden = (item["hidden"] as? Bool) ?? false
+            if let b = map[id], let v = outer(b, in: box) {
+                if let m = b as? ABAIPageMenuButton, let rows = item["menu"] as? [[String: Any]], !rows.isEmpty { dress(m, rows, group) }
+                UIView.performWithoutAnimation { v.isHidden = hidden; if let p = placed(id) { v.center = p } }
+                Self.setPageControlShown(v, shown, animated: true)
+            } else {
+                let v = makeItem(item, group: group, into: &map); Self.qaMade += 1; v.isHidden = hidden; if let p = placed(id) { v.center = p }
+                Self.setPageControlShown(v, false, animated: false); box.addSubview(v); Self.setPageControlShown(v, shown, animated: true)
+            }
+        }
+        buttons[group] = map
+    }
+    private func dress(_ button: ABAIPageMenuButton, _ rows: [[String: Any]], _ group: String) {
+        button.setRows(rows) { [weak self] choice in self?.notifyListeners("tap", data: ["group": group, "id": choice]) }
+        button.onMissing = { [weak self, weak button] in if let self, let button { self.showCrosspageMenu(anchor: button, group: group, items: rows) } }
     }
 
     @objc func update(_ call: CAPPluginCall) {
@@ -1737,6 +1814,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             if let container = self.groups[group] {
                 let pageGroup=group.hasPrefix("crosspage-page-chrome-v4")
+                if pageGroup, let web = self.bridge?.webView { self.trackScroller(call.getObject("scroller"), web) }
                 if pageGroup,let clip { container.setViewportClip(Self.crosspageClipRect(clip)) }
                 var shows: [(UIView,Bool)] = []
                 UIView.performWithoutAnimation {
@@ -1748,7 +1826,8 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
                         func n(_ key: String) -> CGFloat { CGFloat((frame[key] as? NSNumber)?.doubleValue ?? 0) }
                         // 縮小藏起來時 transform 不是原樣，不能寫 frame；用 bounds＋center 永遠是對的
                         view.bounds = CGRect(x: 0, y: 0, width: max(1, n("w")), height: max(1, n("h")))
-                        view.center = (pageGroup ? Self.pinned?[id] : nil) ?? CGPoint(x: n("x") + max(1, n("w")) / 2, y: n("y") + max(1, n("h")) / 2)
+                        if pageGroup { self.follow[id] = self.pageCentre(frame) }
+                        view.center = (pageGroup ? self.placed(id) : nil) ?? CGPoint(x: n("x") + max(1, n("w")) / 2, y: n("y") + max(1, n("h")) / 2)
                         if button !== view { button.frame = view.bounds }
                         view.isHidden = (frame["hidden"] as? Bool) ?? false
                         if pageGroup, let alpha=frame["opacity"] as? NSNumber {
@@ -1810,6 +1889,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             if self.crosspageMenuView?.groupID == group { self.crosspageMenuView?.removeFromSuperview(); self.crosspageMenuView = nil }
 
+            if group.hasPrefix("crosspage-page-chrome-v4"), self.groups[group] != nil { self.follow = [:]; self.followSeen = []; self.scroller = nil }
             if let box = self.groups.removeValue(forKey: group) {
                 self.buttons.removeValue(forKey: group)
                 if let exit {
@@ -2094,8 +2174,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
             button.bounds = CGRect(origin: .zero, size: frame.size)
             button.center = CGPoint(x: frame.midX, y: frame.midY)
             button.controller = bridge?.viewController
-            button.setRows(rows) { [weak self] choice in self?.notifyListeners("tap", data: ["group": group, "id": choice]) }
-            button.onMissing = { [weak self, weak button] in if let self, let button { self.showCrosspageMenu(anchor: button, group: group, items: rows) } }
+            dress(button, rows, group)
             map[id] = button
             return button
         }

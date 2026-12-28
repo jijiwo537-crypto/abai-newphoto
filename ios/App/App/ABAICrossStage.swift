@@ -385,6 +385,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "stats", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "qaFingers", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "lift", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "qaPan", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "qaPatience", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "grab", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "drop", returnType: CAPPluginReturnPromise),
@@ -600,6 +601,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
             self.stop(); self.rescued += 1; CAPLog.print("ABAI 整排那一層沒人收，自己收掉")
         }
     }
+    @objc func qaPan(_ call: CAPPluginCall) { let to = CGFloat(call.getDouble("to") ?? 0), ms = call.getDouble("ms") ?? 600; DispatchQueue.main.async { NativeGlassPlugin.qaPan(to: to, ms: ms) { call.resolve($0) } } }
     /// 測試用：要停下來比對畫面時先等久一點
     @objc func qaPatience(_ call: CAPPluginCall) { let s = call.getDouble("s") ?? 1; DispatchQueue.main.async { self.patience = s; call.resolve() } }
     private var stepped: CFTimeInterval = 1 / 120
@@ -625,7 +627,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             var o: [String: Any] = ["ticks": self.ticks, "slowest": self.slowest * 1000, "ms": self.lasted * 1000, "maxHz": UIScreen.main.maximumFramesPerSecond, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled,
                                     "showing": self.stage?.isHidden == false, "pages": self.pictures.count, "mb": Double(self.pictures.values.reduce(self.close?.picture.bytes ?? 0) { $0 + $1.bytes }) / 1_048_576, "hitches": self.hitches, "work": (self.drawn.map { $0[2] }.max() ?? 0)]
-            o["rescued"] = self.rescued
+            o["rescued"] = self.rescued; o["follow"] = NativeGlassPlugin.qaFollow
             if let v = self.liftView { o["lift"] = ["shown": !v.isHidden, "active": v.lift.active, "gen": self.liftReady, "cx": v.lift.cfg.cx, "cy": v.lift.cfg.cy, "w": v.lift.cfg.w, "rot": v.lift.cfg.rot, "snaps": v.lift.snaps] }
             if let s = self.stage?.sort { o["sort"] = ["from": s.from, "to": s.to, "scroll": Double(s.scroll), "x": Double(self.v0(self.stage)), "grip": NativeGlassPlugin.qaGripCentre.map { [Double($0.x), Double($0.y)] } ?? [], "off": s.off.map { Double($0) }, "released": s.letGo != nil] }
             o["buttons"] = NativeGlassPlugin.qaCrossButtons(over: self.stage)

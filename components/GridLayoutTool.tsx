@@ -5860,6 +5860,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const beginDirectPageDrag=(idx:number,x:number,web=false)=>{
     if(!web&&dragIdxRef.current===null&&pagesCountRef.current>1&&idx>=0&&idx<pagesCountRef.current&&!crossPageBusy.current&&!dragSettle){
       if(crossScrollFrame.current){cancelAnimationFrame(crossScrollFrame.current);crossScrollFrame.current=undefined;}
+      haltSysScroll();
       if(crossStageRef.current?.sort(idx,x,{seam:shadeHex(WORKSPACE_BG,PAGE_SEAM_INK),back:WORKSPACE_BG},(ok,at)=>{if(!ok)beginDirectPageDrag(idx,at,true);})){haptic('pagePickup');return true;}
     }
     if(dragIdxRef.current!==null||pagesCountRef.current<2||idx<0||idx>=pagesCountRef.current||crossPageBusy.current)return false;
@@ -8525,6 +8526,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   };
 
   const handleCellTouchEnd = (e: React.TouchEvent<HTMLDivElement>, idx: number, layoutId: string) => {
+    if (e.type === 'touchcancel') dragOrMoveOccurredRef.current = true;   // 系統接手去捲頁了：這一下不是點選
     // 雙指的兩次 touchend 都不能當成點格子。WebKit 不一定送出足夠的 pointermove。
     if (wasZoomingRef.current || e.type === 'touchcancel') dragOrMoveOccurredRef.current = true;
 
@@ -9974,6 +9976,15 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   } | null>(null);
   const inertiaRef = useRef<number | null>(null);
 
+  /* 沒選東西時左右滑由系統捲動（每秒 120 格）；選了東西、畫筆、排頁、取色時手指是別的用途，照舊由這裡處理 */
+  const sysScroll = isNative() && !anySelected && !selectedBrushId && !inlineEditId && !colorPickerActive && !pagesMode && pageDragIdx === null && !sortHeld && activeTab !== 'brush' && activeTab !== 'motion';
+  const sysScrollRef = useRef(sysScroll); sysScrollRef.current = sysScroll;
+  const sysScrollAt = useRef(-1e9), sysIdleTimer = useRef(0), sysPanRef = useRef(false);
+  /** 還在滑的時候要做別的事（刪頁、排頁、捲到某頁）：先讓系統停在現在這裡 */
+  const haltSysScroll = () => {
+    const el = containerRef.current; if (!el || !sysScrollRef.current || performance.now() - sysScrollAt.current > 200) return;
+    const left = el.scrollLeft; el.style.overflowX = 'hidden'; el.scrollLeft = left; void el.offsetWidth; el.style.overflowX = ''; el.scrollLeft = left; positionPageCtls();
+  };
   const stopInertia = () => {
     if (inertiaRef.current !== null) {
       cancelAnimationFrame(inertiaRef.current);
@@ -10376,7 +10387,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     // 沒有接管物件手勢 → 準備手動捲頁。
     // （手勢沒有落在「已選中的那個物件」身上時就屬於畫布，可以左右滑動。）
     const el = containerRef.current;
-    if (!el || e.touches.length !== 1) return;
+    if (!el || e.touches.length !== 1 || sysScrollRef.current) return;
     panRef.current = {
       startX: e.touches[0].clientX,
       startScroll: el.scrollLeft,
@@ -10481,7 +10492,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     sortHeld: (id: string) => { setSelectedFloatingId(null); setSelectedIndex(null); setSortHeld(id); },
     sorted: (from: number, to: number, scroll: number) => { const cont = containerRef.current; flushSync(() => { handleMovePage(from, to); setSortHeld(null); }); if (cont && scroll) cont.scrollLeft += scroll; vectorScene.flush(); },
     capture: (x: number, y: number, w: number, h: number, d: number) => { const c = document.createElement('canvas'); c.width = Math.round(w * d); c.height = Math.round(h * d); return vectorScene.capture(c, { x, y, width: w, height: h }, 400000, new Set(stageLines(kRef.current || 1).map(v => v.id))) ? c : null; },
-    busy: () => isPhotoInteractionBusy() || !!canvasZoomRef.current || !!zoomSpringRef.current || !!panRef.current || !!inertiaRef.current || !!wsGestureRef.current || !!kAnimRef.current || selectionDraggingRef.current,
+    busy: () => performance.now() - sysScrollAt.current < 180 || isPhotoInteractionBusy() || !!canvasZoomRef.current || !!zoomSpringRef.current || !!panRef.current || !!inertiaRef.current || !!wsGestureRef.current || !!kAnimRef.current || selectionDraggingRef.current,
     still: () => !canvasZoomRef.current && !zoomSpringRef.current,
     settle: (z: number) => { const cz = lastCanvasZoomRef.current; if (!cz || Math.abs(userZoomRef.current - z) < 1e-6) return; flushSync(() => { zoomFrame(z, cz); applyStripGeometry(z, false); setUserZoom(z); }); },
   };
@@ -10743,6 +10754,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   };
 
   const handleWorkspaceTouchEnd = (e?: React.TouchEvent<HTMLDivElement>) => {
+    /* 系統開始捲動時會取消網頁這邊的觸控：從這裡知道是手指在滑，不是程式自己捲的 */
+    if (e?.type === 'touchcancel' && sysScrollRef.current && !canvasZoomRef.current) { sysPanRef.current = true; crossSheetIdleAnchorRef.current = null; crossReturnScrollRef.current = null; workspacePointerDown.current = null; }
     // 雙指縮放必須等最後一根手指也離開才收尾，避免中途重排造成畫面跳動。
     if (canvasZoomRef.current && e && e.touches.length > 0) return;
     const endingObjectGesture = !!wsGestureRef.current;
@@ -12890,6 +12903,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   };
   const crossScrollTo=(idx:number,animate=true,done?:()=>void)=>{
     const viewport=containerRef.current;if(!viewport){done?.();return;}
+    haltSysScroll();
     if(crossScrollFrame.current)cancelAnimationFrame(crossScrollFrame.current);
     const from=viewport.scrollLeft, to=Math.max(0,Math.min(viewport.scrollWidth-viewport.clientWidth,pageScrollLeft(idx,viewport.clientWidth,kRef.current)));
     if(!animate||Math.abs(to-from)<.5||window.matchMedia('(prefers-reduced-motion: reduce)').matches){viewport.scrollLeft=to;positionPageCtls();done?.();return;}
@@ -12903,6 +12917,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
      以前先捲開 0.33 秒、再等 0.04 秒才真的刪 → 感覺慢半拍。 */
   const crossRemovePage=(idx:number)=>{
     if(crossPageBusy.current||dragIdxRef.current!==null||pages.length<=1||idx<0||idx>=pages.length)return;
+    haltSysScroll();
     const deletionID=pages[idx].id, currentID=pages[activePageIndex]?.id, viewport=containerRef.current;
     /* 兩邊都還有頁面：跟 iPhone 照片一樣，後面的頁往前補、被刪的那頁縮小淡出；最後一頁才由前一頁滑回來 */
     const target=currentID!==deletionID&&currentID?currentID:pages[idx<pages.length-1?idx+1:idx-1].id;
@@ -13587,10 +13602,13 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
             paddingBottom: `calc(8px + ${crossClosing?crossIdleHeight:crossHeight})` }}
           ref={containerRef}
           data-grid-preview-viewport="1"
+          data-sys-scroll={sysScroll ? '1' : undefined}
+          data-scene-lead={isNative() && pages.length > 1 && activeTab !== 'motion' ? 256 : undefined}
           onScroll={(e) => {
             /* 分割線在縮放容器外，必須跟 scroll 事件同一幀重定位。只靠
                activePageIndex 的 React 更新會等到滑動停下才移動。 */
             positionPageCtls();
+            if (sysScrollRef.current) sysScrollAt.current = performance.now();
             /* 整體 pinch 時 scrollLeft 每一幀都會改。這時更新 activePageIndex
                只會迫使 React 重算所有向量畫布；圖片本身沒變，文字／符號／
                圖形卻被重新配置 backing store，視覺上就會抖動甚至偏一格。
@@ -13610,7 +13628,10 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                 closestIdx = i;
               }
             }
-            if (closestIdx !== activePageIndex) {
+            if (sysScrollRef.current && (sysPanRef.current || (window as any).__abaiSysPan)) {
+              /* 手指在滑、系統正在捲：停下來再換「目前頁」。滑到一半重算整個介面，文字、分割線那一層會來不及畫 */
+              clearTimeout(sysIdleTimer.current); sysIdleTimer.current = window.setTimeout(() => { sysPanRef.current = false; if (canvasZoomRef.current || dragIdxRef.current !== null) return; setActivePageIndex(Math.min(closestIdx, pagesRef.current.length - 1)); crossStageRef.current?.dirty(); }, 140);
+            } else if (closestIdx !== activePageIndex) {
               setActivePageIndex(closestIdx);
             }
           }}

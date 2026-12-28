@@ -274,15 +274,37 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
         for (const [name, idx, look] of [['刪正在看的中間頁', 1, 1], ['刪正在看的第一頁', 0, 0], ['刪最後一頁', 3, 3], ['刪左邊那一頁', 0, 1]] as [string, number, number][]) {
           view.scrollLeft += rows()[look].x + stride / 2 - (v.left + v.width / 2); await k.sleep(900); if (!await wait(() => st().ready(), 9000)) { r.say(false, `${name}：圖沒準備好（${st().why}）`); break; } await k.sleep(300);
           const was = rows(), photos = api().floats().filter((f: any) => f.text === undefined).map((f: any) => ({ id: f.id, page: Math.floor((f.x + f.width / 2) / W), x: f.x })); let open2 = () => {}; st().qaHold = new Promise<void>(res => { open2 = res; });
+          /* 全程盯著每一顆按鈕：留下的頁和加號要是同一顆、大小不變；重做或縮小再放大＝看到閃一下 */
+          const f0 = (await sg.stats()).follow, dead = was[idx].id, keep = Object.keys(f0.now).filter(id => f0.now[id] > .99 && id !== dead && id !== 'drag:' + dead), low: Record<string, number> = {}; let watching = true, looks = 0;
+          const eye = (async () => { while (watching) { const n = (await sg.stats()).follow.now; looks++; for (const id of keep) low[id] = Math.min(low[id] ?? 1, n[id] ?? 0); await frame(); } })();
           const t0 = performance.now(); api().pageAction(idx, 'delete'); const took = await wait(() => st().sorting === 2, 900); const began = performance.now() - t0; if (!took) { r.say(false, `${name}：原生沒接手（${st().sortWhy}）`); open2(); st().qaHold = null; await k.sleep(900); continue; }
           await wait(() => api().pages() === was.length - 1, 1500); const all2 = performance.now() - t0; await k.sleep(500); const s = await sg.stats(), held = await grab('del-held'), now = rows(), slip = now[0].x - (s.sort?.x ?? 0); open2(); st().qaHold = null; await k.sleep(500); const after = await grab('del-after'), gone = !(await sg.stats()).showing, a = apart(held, after), hz = s.ticks / s.ms * 1000, max = Math.min(120, s.maxHz);
           const want = was.map(p => p.id).filter((_, i) => i !== idx), moved = photos.every((f: any) => { const g = api().floats().find((o: any) => o.id === f.id); return f.page === idx ? !g : !!g && Math.abs(g.x - f.x + (f.page > idx ? W : 0)) < .01; });
           r.say(s.lowPower || hz > max * .9 && s.slowest < 13, `${name}：按下 ${began.toFixed(0)} 毫秒內開始、${all2.toFixed(0)} 毫秒停好、每秒 ${hz.toFixed(0)} 格（上限 ${max}）、最久一格 ${s.slowest.toFixed(0)} 毫秒`);
+          watching = false; await eye; const f1 = (await sg.stats()).follow, blink = keep.filter(id => (low[id] ?? 0) < .99 || !f1.ids.includes(id)); r.say(keep.length > 0 && !blink.length && f1.made === f0.made && !f1.ids.includes(dead), `${name}：留下的 ${keep.length} 顆按鈕（含加號${keep.includes('plus') ? '' : '不在畫面附近'}）看了 ${looks} 次，閃了 ${blink.length} 顆、重做 ${f1.made - f0.made} 顆${blink.length ? `（${blink.map(b => `${b.slice(0, 9)} 最小 ${(low[b] ?? 0).toFixed(2)}`).join('、')}）` : ''}`);
           r.say(gone && now.map(p => p.id).join() === want.join() && moved, `${name}：留下的頁與照片都對`); r.say(a.mean < 1.6 && a.bad < 1.2 && Math.abs(slip) < .4, `${name}：換手前後畫面平均差 ${a.mean.toFixed(2)}、明顯不同 ${a.bad.toFixed(2)}%、左右差 ${slip.toFixed(2)} 點`);
           if (name === '刪正在看的中間頁') { const mid = now.findIndex(p => Math.abs(p.x + stride / 2 - v.left - v.width / 2) < 2); r.say(now[mid]?.id === was[idx + 1].id, `中間頁刪掉後，補上來的是後面那一頁${mid < 0 ? '（沒有停在正中間）' : ''}`); }
           if (api().pages() < 4) { const n = api().pages(); api().pageAction(n - 1, 'right'); await wait(() => api().pages() === n + 1); await k.sleep(700); }
         }
       } finally { st().qaHold = null; await qa.whitePause?.({ on: false }); }
+      return r.out();
+    } },
+    { id: 'crossPan120', limitSec: 150, name: '跨頁拼圖左右滑：系統捲動每秒 120 格；分割線、下方按鈕、加號跟頁面同一格走；甩很快也不會空一塊', run: async () => {
+      const r = report(), sg = await nativePlugin<any>('ABAICrossStage').catch(() => null), g = window as any; if (!sg?.qaPan) return { ok: false, detail: '這台沒有測試接口' };
+      await start(3); for (let n = 2; n <= 8; n++) { api().pageAction(n - 2, 'right'); await wait(() => api().pages() === n); await k.sleep(650); }
+      const view = one('[data-grid-preview-viewport]')!, W = api().previewW, H = api().previewH; api().placeFloats([0, 1, 2].map(i => ({ i, x: W * (i * 2 + .2), y: H * .1, width: W * .6, height: W * .4 }))); api().addText({ y: H * .6, height: 60 }); await k.sleep(700); await close(); api().deselect(); await k.sleep(900);
+      const allow = (e: Element | null) => { let n = e; while (n) { if (!/pan-x|auto|manipulation/.test(getComputedStyle(n).touchAction)) return `${n.tagName}.${String((n as any).className).slice(0, 30)}`; if (n === view) return ''; n = n.parentElement; } return '不在預覽裡'; };
+      const q = one('[data-floating-id]')!.getBoundingClientRect(), v = view.getBoundingClientRect(), no = [allow(document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2)), allow(document.elementFromPoint(v.left + v.width / 2, v.top + 10))].filter(Boolean); r.say(!no.length, `沒選東西時，照片上、空白處都交給系統滑${no.length ? `（擋住的：${no.join('、')}）` : ''}`);
+      const f0 = (await sg.stats()).follow; r.say(!!f0?.system, '原生找到系統的捲動區塊'); g.__abaiSysPan = true; const most = view.scrollWidth - view.clientWidth;
+      try { for (const [name, to, ms] of [['慢慢滑一頁', W, 900], ['甩過去到最後', most, 700], ['很快甩回來', 0, 420]] as [string, number, number][]) {
+        g.__abaiScenePaints = [[0, view.scrollLeft - 192, view.scrollLeft + view.clientWidth + 192]]; const d = await sg.qaPan({ to, ms }), paints = g.__abaiScenePaints as number[][]; g.__abaiScenePaints = null; if (!d?.ok) { r.say(false, `${name}：沒有捲動區塊`); continue; }
+        const rows = d.rows as number[][], hz = (rows.length - 1) / (rows[rows.length - 1][0] - rows[0][0]) * 1000, max = Math.min(120, d.maxHz), off = Math.max(...rows.map(x => x[2]));
+        /* 每一格：網頁那時（畫完再加一格送出去的時間）畫好的範圍有沒有蓋住螢幕 */
+        let bare = 0, bareN = 0, fast = 0; rows.forEach(([t, x], i) => { if (i) fast = Math.max(fast, Math.abs(x - rows[i - 1][1]) / (t - rows[i - 1][0]) * 1000); let p = paints[0]; for (const c of paints) if (c[0] + 12 <= t) p = c; const miss = Math.max(0, p[1] - x, x + view.clientWidth - p[2], 0), real = Math.min(miss, Math.max(0, x < 0 || x > most ? 0 : miss)); if (real > .5) { bareN++; bare = Math.max(bare, real); } });
+        r.say(hz > max * .93 && d.slowest < 13, `${name}：每秒 ${hz.toFixed(0)} 格（上限 ${max}）、最久一格 ${d.slowest.toFixed(0)} 毫秒、最快每秒 ${fast.toFixed(0)} 點`); r.say(off < .35, `${name}：按鈕、加號跟頁面最多差 ${off.toFixed(2)} 點`); r.say(!bareN, `${name}：文字、分割線來不及畫的 ${bareN} 格（最多空 ${bare.toFixed(0)} 點；網頁畫了 ${paints.length - 1} 次）`); await k.sleep(600);
+        r.say(Math.abs(view.scrollLeft - to) <= 1, `${name}：停下來網頁也在同一個位置（差 ${Math.abs(view.scrollLeft - to).toFixed(1)}）`); }
+      } finally { g.__abaiSysPan = false; g.__abaiScenePaints = null; }
+      await k.sleep(500); const p2 = (await sg.stats()).follow; r.say(p2.made === f0.made, `滑動全程沒有重做任何按鈕（重做 ${p2.made - f0.made} 顆）`); r.say(await wait(() => api().stage().ready(), 6000), '停下來後，縮放、排頁用的圖也準備好');
       return r.out();
     } },
     { id: 'crossShuffle', limitSec: 200, name: '跨頁拼圖亂玩：拖完馬上點、馬上抓別的、先後放手、甩、捲、縮放、排頁，任何時候都不會卡住、蓋住、彈回', run: async () => {
