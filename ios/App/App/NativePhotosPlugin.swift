@@ -90,7 +90,9 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
     @objc func prepareMediaDocuments(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             let exts = call.getArray("extensions", String.self) ?? [], key = exts.joined(separator: ",")
-            if self.readyDocuments?.key != key { self.readyDocuments = nil; self.readyDocuments = (key, self.documentPicker(exts)) }
+            if self.readyDocuments?.key != key { self.readyDocuments = nil; let picker = self.documentPicker(exts); self.readyDocuments = (key, picker)
+                /* 檔案選擇器的畫面由系統另一個程式畫：先把畫面載入，第一次點下去才不用等它啟動 */
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self, weak picker] in if let p = picker, self?.readyDocuments?.picker === p { p.loadViewIfNeeded() } } }
             call.resolve()
         }
     }

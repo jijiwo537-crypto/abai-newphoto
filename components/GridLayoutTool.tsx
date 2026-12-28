@@ -2105,7 +2105,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
      拉大或畫面放大到小副本不夠時才換原圖。存檔、構圖照樣用原圖 */
   usePreviewCopies();
   const requestedSrc = image.text !== undefined || image.isVideo || !image.src ? image.src
-    : previewSrc(image.src, sharpNeed(Math.max(boxW, boxH) * Math.min(3, window.devicePixelRatio || 1) * previewZoom() * 1.1, previewPhotoCount()));
+    : previewSrc(image.src, sharpNeed(Math.max(sW, sH) * Math.min(3, window.devicePixelRatio || 1) * previewZoom() * (styledPhoto ? 1.6 : 1.1), previewPhotoCount()));
   // 同一張照片切換解析度時，場景繼續使用上一個可畫的元素。不能提前把新網址
   // 傳給 paint，否則新元素還沒載入的那格會直接略過整張照片。
   const [ready, setReady] = useState<{ original:string; src:string; el:HTMLImageElement } | null>(null);
