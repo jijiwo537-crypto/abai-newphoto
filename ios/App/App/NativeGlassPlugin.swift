@@ -1561,9 +1561,15 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
                 let button:UIButton
                 if let existing=self.crosspageClose { button=existing } else {
                     button=UIButton(type:.system)
-                    var config=UIButton.Configuration.glass()
+                    /* 使用者 12/29 附參考圖：深灰 #1A1A1A 的圓、一圈細亮邊、白色細叉。固定底色，不隨後面的畫面變深變淺 */
+                    var config=UIButton.Configuration.plain()
                     config.cornerStyle = .capsule;config.contentInsets = .zero;config.baseForegroundColor = .white
-                    config.image=UIImage(systemName:"xmark",withConfiguration:UIImage.SymbolConfiguration(pointSize:15,weight:.semibold))
+                    config.image=UIImage(systemName:"xmark",withConfiguration:UIImage.SymbolConfiguration(pointSize:18,weight:.regular))
+                    config.background.customView=ABAICircleRim()
+                    button.configurationUpdateHandler={ b in
+                        (b.configuration?.background.customView as? ABAICircleRim)?.pressed=b.isHighlighted
+                        UIView.animate(withDuration:b.isHighlighted ? 0.1:0.32,delay:0,usingSpringWithDamping:0.7,initialSpringVelocity:0,options:[.allowUserInteraction,.beginFromCurrentState]){b.transform=b.isHighlighted ? CGAffineTransform(scaleX:1.08,y:1.08):.identity}
+                    }
                     button.overrideUserInterfaceStyle = .dark
                     button.configuration=config
                     button.accessibilityLabel="關閉面板"
@@ -2977,5 +2983,21 @@ final class ABAICrosspageMotionBar: UIView {
         name.frame = CGRect(x: x, y: 8, width: w * 0.6, height: 16)
         value.frame = CGRect(x: x + w * 0.6, y: 8, width: w * 0.4, height: 16)
         slider.frame = CGRect(x: x, y: 22, width: w, height: 32)
+    }
+}
+
+/// 欄位右上角叉叉的底：深灰圓＋上下較亮的細邊
+final class ABAICircleRim: UIView {
+    private let rim = CAGradientLayer(), ring = CAShapeLayer()
+    var pressed = false { didSet { backgroundColor = UIColor(white: pressed ? 0.22 : 26 / 255, alpha: 1) } }
+    override init(frame: CGRect) {
+        super.init(frame: frame); isUserInteractionEnabled = false; pressed = false
+        rim.colors = [0.36, 0.1, 0.07, 0.22].map { UIColor(white: 1, alpha: $0).cgColor }; rim.locations = [0, 0.3, 0.7, 1]
+        ring.fillColor = nil; ring.strokeColor = UIColor.black.cgColor; ring.lineWidth = 0.67; rim.mask = ring; layer.addSublayer(rim)
+    }
+    required init?(coder: NSCoder) { nil }
+    override func layoutSubviews() {
+        super.layoutSubviews(); layer.cornerRadius = bounds.height / 2; clipsToBounds = true
+        CATransaction.begin(); CATransaction.setDisableActions(true); rim.frame = bounds; ring.frame = bounds; ring.path = UIBezierPath(ovalIn: bounds.insetBy(dx: 0.34, dy: 0.34)).cgPath; CATransaction.commit()
     }
 }

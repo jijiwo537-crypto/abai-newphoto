@@ -12954,9 +12954,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   // Old photo editor: 80pt slider + 96pt tools + 71pt category bar, and header.
   // Keep its exact bottom-based geometry. The category bar already reserves the home indicator.
   /* 樣式沒有最下面那排分類，只要標題＋滑桿＋一排工具 */
-  const crossPhotoPanelHeight=photoStyleOpen&&crossPhotoKind&&crossPhotoKind!=='cell'?'calc(233px + env(safe-area-inset-bottom, 0px))':'max(calc(36dvh - 6px), 304px)';
+  const crossPhotoPanelHeight=photoStyleOpen&&crossPhotoKind&&crossPhotoKind!=='cell'?'calc(259px + env(safe-area-inset-bottom, 0px))':'max(calc(36dvh + 20px), 330px)';
   const crossHeight = crossPhotoPanel ? crossPhotoPanelHeight : crossPageMode ? 'calc(56px + env(safe-area-inset-bottom, 0px))' : crossPanel==='none' ? crossIdleHeight
-    : `min(calc(${crossPanelBodyHeight}px + env(safe-area-inset-bottom,0px)), calc(41dvh + env(safe-area-inset-bottom,0px)))`;
+    : `min(calc(${crossPanelBodyHeight+(crossPanel==='media'?32:21)}px + env(safe-area-inset-bottom,0px)), calc(41dvh + 21px + env(safe-area-inset-bottom,0px)))`;
 
   // Measure after the spacer commits, before the browser paints. No second animation
   // target from the previous, shorter viewport during dismissal.

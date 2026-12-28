@@ -65,6 +65,11 @@ export function stagePages(v: Pick<StageView, 'ids' | 'pw' | 'w' | 'anchorC' | '
   if (first > 0) out.unshift({ page: first - 1, zoom: 1 }); if (last < v.ids.length - 1) out.push({ page: last + 1, zoom: 1 });
   return out;
 }
+/** 顏色一律換成 #RRGGBB 再交給原生：原生讀不懂 rgb(…)，會變成白色（分割線曾經因此縮放時變白） */
+export function stageHex(c: string) {
+  const m = /rgba?\(\s*(\d+)\D+(\d+)\D+(\d+)/.exec(c); if (!m) return c;
+  return '#' + [1, 2, 3].map(i => Math.min(255, Number(m[i])).toString(16).padStart(2, '0')).join('');
+}
 export function pixelHash(a: Uint8ClampedArray) {
   const v = new Uint32Array(a.buffer, a.byteOffset, a.byteLength >> 2); let h = 2166136261;
   for (let i = 0; i < v.length; i++) h = Math.imul(h ^ v[i], 16777619);
@@ -176,7 +181,7 @@ export class CrossStage {
       if (!cs[0] || !cs[1]) { this.liftWhy = '畫不出來'; return; }
       const [below, object, above, big] = await Promise.all([...cs, bigCanvas].map(send));
       if (!this.live || at !== this.version && this.host.busy()) return;
-      const gen = ++this.liftGen, r = await this.api.lift({ gen, config: o, box: v.box, strip: v.strip, region: q.px.map(n => n / D), seams: v.seams, seam: v.seam, seamColor: v.seamColor, back: v.back, below, object: { ...object, at: at4 }, ...(above ? { above } : null), ...(big ? { big: { ...big, at: at4 } } : null) });
+      const gen = ++this.liftGen, r = await this.api.lift({ gen, config: o, box: v.box, strip: v.strip, region: q.px.map(n => n / D), seams: v.seams, seam: v.seam, seamColor: stageHex(v.seamColor), back: stageHex(v.back), below, object: { ...object, at: at4 }, ...(above ? { above } : null), ...(big ? { big: { ...big, at: at4 } } : null) });
       this.held = r?.ok ? { gen, id: v.id, key: v.key + JSON.stringify([o.w, o.h, o.rot]), place, prints } : null; this.liftWhy = r?.ok ? '' : r?.why ?? '原生沒收';
       ((globalThis as any).__abaiStage ||= {}).lift = { size: `${cs[1]!.width}`, px: `${win.w}×${win.h}×${more.toFixed(1)}`, paint: painted, all: performance.now() - t0, native: r?.ms, mb: r?.mb, above: !!above };
     } catch (e) { this.liftWhy = String((e as Error)?.message ?? e); this.held = null; } finally { this.preparing = false; }
@@ -190,11 +195,11 @@ export class CrossStage {
     const h = this.held; if (h.id !== v.id || !h.key.startsWith(v.key) || h.place !== this.place(v)) { this.liftWhy = '樣子或位置變了'; return false; }
     if (h.prints !== this.around(v)) { this.liftWhy = '旁邊的東西變了'; return false; }
     const seq = ++this.liftSeq; this.liftWhy = '';
-    void this.api.grab({ gen: h.gen, seq, config: v.config }).then((r: any) => { if (seq !== this.liftSeq) return; if (r?.ok) { this.holding = true; this.moving = false; taken(); } else this.liftWhy = r?.why ?? '原生沒接'; }).catch(() => {});
+    void this.api.grab({ gen: h.gen, seq, config: v.config }).then((r: any) => { if (seq !== this.liftSeq) return; if (r?.ok) { this.holding = true; this.moving = false; taken(); } else { this.liftWhy = r?.why ?? '原生沒接'; this.held = null; this.dirty(); } }).catch(() => {});
     return false;
   }
   /** 長按互換等別的動作要接手：原生馬上放開 */
-  letGo() { if (!this.holding) return; const seq = this.liftSeq; this.holding = this.moving = false; void this.api?.drop({ seq, force: true })?.catch?.(() => {}); }
+  letGo() { if (!this.holding) return; const seq = this.liftSeq; this.holding = this.moving = false; this.held = null; void this.api?.drop({ seq, force: true })?.catch?.(() => {}); this.dirty(); }
   private async objectEnd(d: LiftEnd & { seq: number; fingers: number }) {
     if (d.seq !== this.liftSeq || !this.holding) return;
     if (d.mode !== 'tap') this.host.dropped(d);
@@ -212,7 +217,7 @@ export class CrossStage {
     const v = this.host.view(); if (!v) { this.why = '這時候不交給原生'; return; }
     if (!this.ready() && !this.same(v)) { this.why = '圖還沒準備好'; return; }
     const seq = ++this.seq, need = stagePages(v).map(p => v.ids[p.page]); this.why = '';
-    void this.api.begin({ seq, ids: v.ids, need, pw: v.pw, ph: v.ph, l: v.l, t: v.t, w: v.w, h: v.h, cy: v.cy, anchorC: v.anchorC, anchorPx: v.anchorPx, plus: v.plus, base: v.k, startDist, min: v.min, max: v.max, seam: 1.3, seamColor: colors.seam, back: colors.back, controls: v.controls, lines: v.lines })
+    void this.api.begin({ seq, ids: v.ids, need, pw: v.pw, ph: v.ph, l: v.l, t: v.t, w: v.w, h: v.h, cy: v.cy, anchorC: v.anchorC, anchorPx: v.anchorPx, plus: v.plus, base: v.k, startDist, min: v.min, max: v.max, seam: 1.3, seamColor: stageHex(colors.seam), back: stageHex(colors.back), controls: v.controls, lines: v.lines })
       .then((r: { ok: boolean; why?: string }) => { if (r?.ok) { this.showing = seq; if (seq !== this.seq) void this.api?.finish({ seq, force: true }); } else this.why = r?.why ?? '原生沒接'; }).catch(() => {});
   }
   private async ended(d: { seq: number; z: number }) {

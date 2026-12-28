@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 const out = await build({ entryPoints: ['utils/crossStage.ts'], bundle: true, write: false, format: 'esm', platform: 'neutral', external: ['./nativeCollageLayer', './nativeImage', './nativeBridge', './isNative'].map(s => s), plugins: [{ name: 'stub', setup(b) { b.onResolve({ filter: /native|isNative/ }, a => a.kind === 'entry-point' ? null : { path: a.path, namespace: 'stub' }); b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const isNative=()=>false;export const nativePlugin=async()=>null;export const canvasPngOffMain=0,blobToNativeFile=0;' })); } }] });
-const { stagePages, stageClose, pixelHash } = await import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'));
+const { stagePages, stageClose, stageHex, pixelHash } = await import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'));
 const base = { ids: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'], pw: 300, w: 390, min: .4, max: 3 };
 
 test('正中央那一頁用最高密度，旁邊的只要夠用；放到任何倍率，看得到的頁都有夠清楚的圖', () => {
@@ -23,4 +23,7 @@ test('放到兩倍以上時，看得到的範圍都在特寫裡', () => {
     assert.ok(q.x <= Math.max(0, v.anchorC - v.w / 2 / z) && q.x + q.w >= v.anchorC + v.w / 2 / z);
     assert.ok(q.y <= Math.max(0, v.ph / 2 - (v.cy - v.t) / z) + 1e-6 && q.y + q.h >= Math.min(v.ph, v.ph / 2 + (v.t + v.h - v.cy) / z) - 1e-6);
   }
+});
+test('交給原生的顏色一定是 #RRGGBB', () => {
+  assert.equal(stageHex('rgb(6, 6, 6)'), '#060606'); assert.equal(stageHex('rgba(255, 0, 16, .5)'), '#ff0010'); assert.equal(stageHex('#2C2C2C'), '#2C2C2C');
 });

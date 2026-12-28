@@ -251,7 +251,7 @@
    boundary. Content can draw beneath the floating top glass and all the way
    down to the screen edge. Safe-area spacing travels WITH the scroll content. */
 .crosspage-v3 .cross-expanded[data-cross-full-scroll=true]{
-  --cross-sheet-header:48px;
+  --cross-sheet-header:74px;
   --cross-scroll-safe:var(--cross-safe-bottom,env(safe-area-inset-bottom,0px));
   padding-bottom:0;
 }
@@ -387,10 +387,10 @@
 .crosspage-v3 .cross-expanded[data-cross-full-scroll=true] :is(.cross-tool-body,.cross-layer-list,.cross-media-scroll){
   border-radius:0;
   /* 標題底下的淡出：頭尾都沒有斜率的曲線（11 段），看不到開始也看不到結束；淡完的位置就是第一排內容的上緣，停著時內容完全不受影響 */
-  -webkit-mask-image:linear-gradient(to bottom,transparent 0,rgba(0,0,0,0) 28px,rgba(0,0,0,0.028) 31.6px,rgba(0,0,0,0.104) 35.2px,rgba(0,0,0,0.216) 38.8px,rgba(0,0,0,0.352) 42.4px,rgba(0,0,0,0.5) 46px,rgba(0,0,0,0.648) 49.6px,rgba(0,0,0,0.784) 53.2px,rgba(0,0,0,0.896) 56.8px,rgba(0,0,0,0.972) 60.4px,rgba(0,0,0,1) 64px);
-  mask-image:linear-gradient(to bottom,transparent 0,rgba(0,0,0,0) 28px,rgba(0,0,0,0.028) 31.6px,rgba(0,0,0,0.104) 35.2px,rgba(0,0,0,0.216) 38.8px,rgba(0,0,0,0.352) 42.4px,rgba(0,0,0,0.5) 46px,rgba(0,0,0,0.648) 49.6px,rgba(0,0,0,0.784) 53.2px,rgba(0,0,0,0.896) 56.8px,rgba(0,0,0,0.972) 60.4px,rgba(0,0,0,1) 64px);
+  -webkit-mask-image:linear-gradient(to bottom,transparent 0,rgba(0,0,0,0) 49px,rgba(0,0,0,0.028) 52.6px,rgba(0,0,0,0.104) 56.2px,rgba(0,0,0,0.216) 59.8px,rgba(0,0,0,0.352) 63.4px,rgba(0,0,0,0.5) 67px,rgba(0,0,0,0.648) 70.6px,rgba(0,0,0,0.784) 74.2px,rgba(0,0,0,0.896) 77.8px,rgba(0,0,0,0.972) 81.4px,rgba(0,0,0,1) 85px);
+  mask-image:linear-gradient(to bottom,transparent 0,rgba(0,0,0,0) 49px,rgba(0,0,0,0.028) 52.6px,rgba(0,0,0,0.104) 56.2px,rgba(0,0,0,0.216) 59.8px,rgba(0,0,0,0.352) 63.4px,rgba(0,0,0,0.5) 67px,rgba(0,0,0,0.648) 70.6px,rgba(0,0,0,0.784) 74.2px,rgba(0,0,0,0.896) 77.8px,rgba(0,0,0,0.972) 81.4px,rgba(0,0,0,1) 85px);
 }
-.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] .cross-layer-list{padding-top:64px!important}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] .cross-layer-list{padding-top:85px!important}
 /* 文字欄位：上面兩排固定，字型在下面自己捲，捲到兩排底下時一樣慢慢淡掉、不是一刀切 */
 .crosspage-v3 .cross-expanded[data-cross-text-panel=true] .cross-tool-body [data-text-editor-scroll]{
   margin-top:-7px;padding-top:14px;-webkit-mask-image:linear-gradient(to bottom,transparent 0,rgba(0,0,0,0) 0px,rgba(0,0,0,0.028) 1.4px,rgba(0,0,0,0.104) 2.8px,rgba(0,0,0,0.216) 4.2px,rgba(0,0,0,0.352) 5.6px,rgba(0,0,0,0.5) 7px,rgba(0,0,0,0.648) 8.4px,rgba(0,0,0,0.784) 9.8px,rgba(0,0,0,0.896) 11.2px,rgba(0,0,0,0.972) 12.6px,rgba(0,0,0,1) 14px);mask-image:linear-gradient(to bottom,transparent 0,rgba(0,0,0,0) 0px,rgba(0,0,0,0.028) 1.4px,rgba(0,0,0,0.104) 2.8px,rgba(0,0,0,0.216) 4.2px,rgba(0,0,0,0.352) 5.6px,rgba(0,0,0,0.5) 7px,rgba(0,0,0,0.648) 8.4px,rgba(0,0,0,0.784) 9.8px,rgba(0,0,0,0.896) 11.2px,rgba(0,0,0,0.972) 12.6px,rgba(0,0,0,1) 14px);
@@ -400,16 +400,20 @@
   overflow:hidden!important;touch-action:none;overscroll-behavior:none;-webkit-mask-image:none;mask-image:none;
 }
 .crosspage-v3 .cross-expanded>.cross-header-edge-blur{display:none}
-.crosspage-v3 .cross-expanded .cross-sheet-head strong{font-size:17px;font-weight:600}
+/* 標題列（使用者 12/29 附參考圖）：高 74 點，標題與叉叉同一條中線；叉叉直徑 44 點、離玻璃上緣 15、右緣 16；內容從 85 點開始 */
+.crosspage-v3 .cross-expanded .cross-sheet-head,
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] .cross-sheet-head{height:74px;min-height:74px}
+.crosspage-v3 .cross-expanded .cross-sheet-head strong{font-size:16px;font-weight:600}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] :is(.cross-tool-body,.cross-layer-list,.cross-media-scroll){padding-top:85px!important}
 /* 媒體三個按鈕：圖標與字是同一組、整組在卡片正中間 */
-.crosspage-v3 .cross-expanded .cross-media-cards{gap:10px;padding-inline:20px}
+.crosspage-v3 .cross-expanded .cross-media-cards{gap:12px;padding-inline:24px}
 .crosspage-v3 .cross-expanded .cross-media-cards button{
-  height:84px;min-height:84px;padding:0;gap:7px;border-radius:20px;background:rgba(255,255,255,.1);color:#fff;
+  height:84px;min-height:84px;padding:0;gap:7px;border-radius:20px;background:#333;color:#fff;
   font-size:13px;font-weight:600;line-height:17px;letter-spacing:.02em;transition:background .18s ease-out,transform .18s ease-out;
 }
-.crosspage-v3 .cross-expanded .cross-media-cards button:active{background:rgba(255,255,255,.2);transform:scale(.97)}
+.crosspage-v3 .cross-expanded .cross-media-cards button:active{background:#474747;transform:scale(.97)}
 .crosspage-v3 .cross-expanded .cross-media-cards svg{width:29px;height:28px;stroke-width:1.7}
-.crosspage-v3 .cross-expanded .cross-sheet-close{background:#333;border-color:transparent}
+.crosspage-v3 .cross-expanded .cross-sheet-close{width:44px;height:44px;top:15px;right:24px;background:#1a1a1a;border-color:transparent;box-shadow:inset 0 .5px 0 rgba(255,255,255,.34),inset 0 0 0 .5px rgba(255,255,255,.12)}
 .crosspage-v3 .cross-expanded .cross-layer-row{background:rgba(255,255,255,.1)}
 .crosspage-v3.cross-native-sheet-ready .cross-sheet-close,
 .crosspage-v3.cross-native-sheet-ready .cross-motion-bar{visibility:hidden!important;pointer-events:none!important}
