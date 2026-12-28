@@ -19,7 +19,7 @@ import { BusyLayer, HeldBusy, afterBusyPainted } from './BusyLayer';
 import { waveWarp, revealPathD, drawWaveBatch, type WaveJob } from '../utils/waveWarp';
 import { snapHaptic, haptic } from '../utils/haptics';
 import { useSelectHaptic } from '../utils/selectHaptic';
-import { chooseSnap, snapCandidate, type SnapCandidate } from '../utils/dragSnap';
+import { snapMove, snapScale, type SnapLines } from '../utils/objectSnap';
 import { movingFast, watchDragSpeed } from '../utils/dragSpeed';
 import { breatheSwapped, liftPhoto, prepareLift, quadOf, watchSwapFinger, type Quad, type SwapLift } from '../utils/swapLift';
 import { hsvToHex, hexToHsv } from '../utils/hsv';
@@ -1066,49 +1066,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     return { xs, ys, cxs, cys };
   };
 
-  const linesAt = useCallback((cx: number, cy: number, bw: number, bh: number, edgeOnly = false, selfId?: string) => {
-    const o = getLayoutOffsetsRef.current?.();
-    if (!o) return [] as any[];
-    const seams = seamLinesRef.current();
-    const others = objLinesRef.current(selfId);
-    const out: any[] = [];
-    const EPS_C = 0.75;   // 中線是精準吸附
-    const EPS_E = 0.6;    // 邊只留給次像素捨入；有縫就不該畫線
-    const L = cx - bw / 2, R = cx + bw / 2, T = cy - bh / 2, B = cy + bh / 2;
-    const xs = [0, o.cw, ...seams.xs, ...(edgeOnly ? [] : others.xs)];
-    const ys = [0, o.ch, ...seams.ys, ...(edgeOnly ? [] : others.ys)];
-    /* 底圖與遮罩各自的中心。不只「整張成品畫布」的中心會亮線，
-       左右／上下排版時，物件移到某一半的正中央完全沒有回饋。 */
-    const regionCenters = (() => {
-      const st = imageState;
-      if (!st) return { xs: [] as number[], ys: [] as number[] };
-      return {
-        xs: [o.ix + o.iw / 2, ...(o.mw > 0 ? [o.mx + o.mw / 2] : [])],
-        ys: [o.iy + o.ih / 2, ...(o.mh > 0 ? [o.my + o.mh / 2] : [])],
-      };
-    })();
-    if (!edgeOnly && Math.abs(cx - o.cw / 2) < EPS_C) out.push({ x: o.cw / 2 });
-    if (!edgeOnly && Math.abs(cy - o.ch / 2) < EPS_C) out.push({ y: o.ch / 2 });
-    if (!edgeOnly) {
-      for (const v of regionCenters.xs) if (Math.abs(cx - v) < EPS_C) out.push({ x: v });
-      for (const v of regionCenters.ys) if (Math.abs(cy - v) < EPS_C) out.push({ y: v });
-    }
-    for (const v of xs) {
-      if (Math.abs(L - v) < EPS_E || Math.abs(R - v) < EPS_E) out.push({ x: v });
-      else if (!edgeOnly && seams.xs.includes(v) && Math.abs(cx - v) < EPS_C) out.push({ x: v });
-    }
-    for (const v of ys) {
-      if (Math.abs(T - v) < EPS_E || Math.abs(B - v) < EPS_E) out.push({ y: v });
-      else if (!edgeOnly && seams.ys.includes(v) && Math.abs(cy - v) < EPS_C) out.push({ y: v });
-    }
-    /* 物件跟物件**只對邊緣**，不對中心 —— 中線只留給畫布自己那一條。
-       物件的中心線亮起來太容易，一堆物件在畫面上時會整片都是線。 */
-    // 同一條線可能被多個來源推進來（例如畫布邊界剛好也是交界）
-    const seen = new Set<string>();
-    return out.filter(g => {
-      const k = (g.x !== undefined ? 'x' : 'y') + Math.round((g.x !== undefined ? g.x : g.y) * 10);
-      if (seen.has(k)) return false; seen.add(k); return true;
-    });
+  /** 現在可以對齊的線（規則本身在 utils/objectSnap，原生同一套） */
+  const snapLines = useCallback((selfId?: string): SnapLines | null => {
+    const o = getLayoutOffsetsRef.current?.(); if (!o) return null;
+    const seams = seamLinesRef.current(), others = objLinesRef.current(selfId);
+    /* 底圖與遮罩各自的中心：左右／上下排版時，物件移到某一半的正中央也要有回饋 */
+    return { cw: o.cw, ch: o.ch, xs: others.xs, ys: others.ys, seamXs: seams.xs, seamYs: seams.ys,
+      midXs: imageState ? [o.ix + o.iw / 2, ...(o.mw > 0 ? [o.mx + o.mw / 2] : [])] : [],
+      midYs: imageState ? [o.iy + o.ih / 2, ...(o.mh > 0 ? [o.my + o.mh / 2] : [])] : [] };
   }, [imageState, layout, maskScale]);
 
   /** 把位置吸附到畫布中線／邊界／遮罩交界，並回報要亮哪幾條線 */
@@ -1120,7 +1085,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        線就會亮在離邊緣半個身子的地方。 */
     // 自己的範圍也是墨水（＝選取框），不是外框
     const ext = inkExtentOf(selfId ? objectsRef.current.find((z: any) => z && z.id === selfId) : null, w0, h0, rot);
-    let cx = x0 + w0 / 2, cy = y0 + h0 / 2;
+    const cx = x0 + w0 / 2, cy = y0 + h0 / 2;
     /* 經典／創意拼圖共用 4 個螢幕像素的吸附距離。這裡先換算成
        畫布座標，因此不同手機尺寸與預覽倍率下的吸附力道仍然一致。 */
     // 預覽放大時一樣是 4 個螢幕像素（以前沒算進放大倍率，放大 3 倍時 12 個像素外就被吸走）
@@ -1128,41 +1093,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const perCss = cssW > 0 ? offsG.cw / cssW : 3;   // 一個畫面像素等於幾個畫布單位
     const snap = Math.max(0.75, perCss * 4);
     const held = snapHoldRef.current?.id === selfId ? snapHoldRef.current : null;
-    const hold = { id: selfId, x: null as string | null, y: null as string | null };
-    const seams = seamLinesRef.current();
-    /**
-     * 單軸吸附：候選是「這條線」＋「中心要位移多少才貼上去」。
-     *  1. 中心線只跟「物件中心」配對 —— 邊緣碰到中心線不算對齊。
-     *  2. 取最近的那一條，不是第一條符合的。
-     *  3. 貼住之後要拖遠一點才放開；兩條差不多近就留在原本那條，不會來回跳（utils/dragSnap，跟跨頁拼圖同一套）。
-     */
-    const others = objLinesRef.current(selfId);
-    const regionCenters = (() => {
-      const st = imageState;
-      if (!st) return { xs: [] as number[], ys: [] as number[] };
-      return {
-        xs: [offsG.ix + offsG.iw / 2, ...(offsG.mw > 0 ? [offsG.mx + offsG.mw / 2] : [])],
-        ys: [offsG.iy + offsG.ih / 2, ...(offsG.mh > 0 ? [offsG.my + offsG.mh / 2] : [])],
-      };
-    })();
-    /* centreOnly：只跟「我的中心」配對的線（其他物件的中心）。
-       邊緣碰到別人的中心不算對齊，跟畫布中線是同一條規則。 */
-    const axis = (which: 'x' | 'y', c0: number, lo: number, hi: number, centre: number, edges: number[], seamList: number[], centreOnly: number[] = []) => {
-      const cands: SnapCandidate[] = [];
-      const mid = c0 + (lo + hi) / 2;
-      if (!edgeOnly) { cands.push(snapCandidate('c', centre, mid)); for (const v of [...seamList, ...centreOnly]) cands.push(snapCandidate('c', v, mid)); }
-      for (const v of [...edges, ...seamList]) cands.push(snapCandidate('a', v, c0 + lo), snapCandidate('b', v, c0 + hi));
-      const pick = chooseSnap(cands, snap, held?.[which]);
-      hold[which] = pick?.key ?? null;
-      return pick?.d ?? 0;
-    };
-    /* 畫布的邊界／中線／交界，再加上「其他物件的邊緣」——
-       所以圖片跟圖片、圖片跟文字之間也吸得到、也會亮線。 */
-    cx += axis('x', cx, ext.l, ext.r, offsG.cw / 2, [0, offsG.cw, ...(edgeOnly ? [] : others.xs)], seams.xs, regionCenters.xs);
-    cy += axis('y', cy, ext.t, ext.b, offsG.ch / 2, [0, offsG.ch, ...(edgeOnly ? [] : others.ys)], seams.ys, regionCenters.ys);
-    snapHoldRef.current = hold;
-    return { x: cx - w0 / 2, y: cy - h0 / 2, guides: linesAt(cx + (ext.l + ext.r) / 2, cy + (ext.t + ext.b) / 2, ext.r - ext.l, ext.b - ext.t, edgeOnly, selfId) };
-  }, [linesAt, imageState, layout, maskScale]);
+    const r = snapMove(snapLines(selfId)!, cx, cy, ext, snap, held, edgeOnly);
+    snapHoldRef.current = { id: selfId, ...r.hold };
+    return { x: r.x - w0 / 2, y: r.y - h0 / 2, guides: r.guides as any[] };
+  }, [snapLines]);
 
   /**
    * 兩指縮放時把「倍率」也吸一下：找一個倍率讓外接框的某一邊剛好落在
@@ -1174,11 +1108,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (!o || !enableSnappingRef.current || movingFast()) return { k, guides: [] as any[] };
     // 墨水（＝選取框）相對於縮放中心的範圍；縮放 k 倍時整組乘 k
     const ext = inkExtentOf(selfId ? objectsRef.current.find((z: any) => z && z.id === selfId) : null, w0, h0, rot);
-    const bw = ext.r - ext.l, bh = ext.b - ext.t;
-    if (bw < 1 || bh < 1) return { k, guides: [] as any[] };
     const shown = Math.max(1, baseCssWRef.current * Math.max(1, viewTRef.current.k));
     const perCss = o.cw / shown;
-    const snap = Math.max(0.75, perCss * 4);
     const centreEps = Math.max(0.35, perCss * 0.75);
     const xs = [0, o.cw], ys = [0, o.ch];
     /* 縮放時通常只認整張畫布外緣。唯一例外是另一個物件跟目前物件
@@ -1191,23 +1122,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       xs.push(zcx + a.l, zcx + a.r);
       ys.push(zcy + a.t, zcy + a.b);
     }
-    const cands: { k: number; axis: 'x' | 'y'; line: number; delta: number }[] = [];
-    // 邊在 c + e×k：哪一個 k 讓這條邊剛好落在線上
-    const push = (axis: 'x' | 'y', c: number, v: number, e: number) => {
-      if (Math.abs(e) < 1e-6) return;
-      const cand = (v - c) / e;
-      cands.push({ k: cand, axis, line: v, delta: Math.abs(cand - k) * Math.abs(e) });
-    };
-    for (const v of xs) { push('x', cx, v, ext.l); push('x', cx, v, ext.r); }
-    for (const v of ys) { push('y', cy, v, ext.t); push('y', cy, v, ext.b); }
-    const best = cands.filter(c => c.k > 0.05 && c.k <= 8 && c.delta < snap)
-      .sort((a, b) => a.delta - b.delta)[0];
-    const bestK = best ? best.k : k;
-    if (!best) return { k, guides: [] as any[] };
-    const guides: any[] = [];
-    for (const v of xs) if (Math.min(Math.abs(cx + ext.l * bestK - v), Math.abs(cx + ext.r * bestK - v)) < centreEps) guides.push({ x: v });
-    for (const v of ys) if (Math.min(Math.abs(cy + ext.t * bestK - v), Math.abs(cy + ext.b * bestK - v)) < centreEps) guides.push({ y: v });
-    return { k: bestK, guides };
+    return snapScale(k, cx, cy, ext, xs, ys, perCss) as { k: number; guides: any[] };
   }, []);
 
   /* ── 構圖：跟「編輯」「經典拼圖」共用同一個 ComposeStudio ──────────────

@@ -67,35 +67,6 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
   const report = () => { const lines: string[] = []; let ok = true; return { say: (pass: boolean, text: string) => { if (!pass) ok = false; lines.push(`${pass ? '✓' : '✗'} ${text}`); }, note: (t: string) => lines.push(t), out: (): Out => ({ ok, detail: lines.join('；') }) }; };
 
   return [
-    { id: 'latchProbe', limitSec: 60, name: '一秒跟手 120 次的機制本身：方塊每一格都在手指該在的地方，拖動、兩指都是，放手不跳', run: async () => {
-      const r = report(); const { beginLatch, watchLatchFinger, latchApi } = await import('./fingerLatch'); const off = watchLatchFinger(); await k.sleep(500); const L = latchApi();
-      if (!L?.stats) { off(); return { ok: !!(window as any).__qaDry, detail: '這台沒有原生（電腦上略過）' }; }
-      const wrap = document.createElement('div'); wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:#222;'; document.body.append(wrap);
-      try {
-        for (const zoom of [1, .7]) for (const kind of ['drag', 'pinch'] as const) {
-          const host = document.createElement('div'), el = document.createElement('div'), S = 140, cx = innerWidth / 2, cy = innerHeight / 2;
-          host.style.cssText = `position:absolute;left:0;top:0;width:100%;height:100%;zoom:${zoom};`; el.style.cssText = `position:absolute;width:${S}px;height:${S}px;background:linear-gradient(45deg,#e44,#4ae);`;
-          host.append(el); wrap.append(host);
-          const put = (x: number, y: number, s: number, deg: number) => { el.style.left = `${x / zoom - S / 2}px`; el.style.top = `${y / zoom - S / 2}px`; el.style.transform = `rotate(${deg}deg) scale(${s})`; };
-          put(cx, cy, 1, 0); await k.sleep(200);
-          const o = { on: true, kind, t0: Date.now() + 250, x: cx, y: cy, ax: kind === 'drag' ? 120 : .4, ay: kind === 'drag' ? 90 : 0, w: 900, r: 70, turn: .5 }; await L.fakeFinger(o);
-          const at = () => { const u = Math.max(0, Date.now() - o.t0) / o.w * 2 * Math.PI, sn = Math.sin(u); if (kind === 'drag') return [{ x: cx + o.ax * sn, y: cy + o.ay * (1 - Math.cos(u)) / 2 }]; const q = o.r * (1 + o.ax * sn), a = o.turn * sn; return [{ x: cx - q * Math.cos(a), y: cy - q * Math.sin(a) }, { x: cx + q * Math.cos(a), y: cy + q * Math.sin(a) }]; };
-          const latch = beginLatch([el]); if (!latch) { r.say(false, '開不起來'); break; }
-          const until = performance.now() + 2600; let frames = 0;
-          while (performance.now() < until) { const f = at(); if (kind === 'drag') put(f[0].x, f[0].y, 1, 0); else { const d = Math.hypot(f[1].x - f[0].x, f[1].y - f[0].y), a = Math.atan2(f[1].y - f[0].y, f[1].x - f[0].x) * 180 / Math.PI; put(cx, cy, d / (2 * o.r), a); }
-            latch.shot(f, kind === 'drag' ? { x: true, y: true } : { s: true, r: true }, { x: cx, y: cy }); frames++; await frame(); }
-          latch.end(); await k.sleep(600); const s = await L.stats(); await L.fakeFinger({ on: false });
-          const path = (s.path as number[][]).filter(v => v[6] >= 0).slice(12, -12), err = path.map(v => kind === 'drag' ? Math.hypot(v[1] - v[4], v[2] - v[5]) : Math.hypot(v[1] - cx, v[2] - cy)), sorted = [...err].sort((a, b) => a - b), p95 = sorted[Math.floor(err.length * .95)] ?? 99;
-          let still = 0; for (let i = 1; i < path.length; i++) if (path[i].slice(1, 4).every((v, j) => Math.abs(v - path[i - 1][j + 1]) < .01)) still++;
-          const rate = s.ticks / s.ms * 1000, end = el.getBoundingClientRect();
-          r.say(s.attached === 1 && !s.why, `${kind}（倍率 ${zoom}）：接上 ${s.attached} 層，花 ${Number(s.attachMs).toFixed(0)}ms${s.why ? `、${s.why}` : ''}；網頁送到 ${s.commits} 次、缺對照 ${s.missing} 次、補最多 ${Number(s.maxFix).toFixed(1)} 點`);
-          r.say(rate > (s.lowPower ? 50 : 100) && s.slowest < 30, `${kind}：每秒 ${rate.toFixed(0)} 格（網頁自己 ${(frames / 2.6).toFixed(0)}）、最久一格 ${Number(s.slowest).toFixed(1)}ms、沒動的格 ${still}/${path.length}`);
-          r.say(p95 < 1 && still < path.length * .12, `${kind}：每一格離手指該在的地方 九成五 ${p95.toFixed(2)} 點、最多 ${(sorted[sorted.length - 1] ?? 99).toFixed(2)} 點（要 <1）；停在 ${(end.left + end.width / 2).toFixed(0)},${(end.top + end.height / 2).toFixed(0)}`);
-          host.remove();
-        }
-      } finally { wrap.remove(); await L.fakeFinger({ on: false }).catch(() => {}); off(); }
-      return r.out();
-    } },
     { id: 'crossPageCopy', limitSec: 90, name: '跨頁新介面：複製、插入、移動、刪除頁面，物件與上下順序都對', run: async () => {
       const r = report(); await start(1);
       await open('layout'); const tmpl = all<HTMLButtonElement>('[data-layout-panel] button').filter(b => /^\d+張:/.test(b.title));

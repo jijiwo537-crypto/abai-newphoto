@@ -31,7 +31,7 @@
 		AB0000000000000000000109 /* NativeCameraPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000009 /* NativeCameraPlugin.swift */; };
 		AB000000000000000000010A /* HapticsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000000000000000000000A /* HapticsPlugin.swift */; };
 		AB0000000000000000000E1A /* SwapThumbPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000E0A /* SwapThumbPlugin.swift */; };
-		AB0000000000000000000E1B /* FingerLatchPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000E0B /* FingerLatchPlugin.swift */; };
+		AB0000000000000000000E1B /* ABAIObjectGesture.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000E0B /* ABAIObjectGesture.swift */; };
 		AB0000000000000000000A04 /* NativeGlassPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000A03 /* NativeGlassPlugin.swift */; };
 		AB0000000000000000000B72 /* CleanupRipple.metal in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000B71 /* CleanupRipple.metal */; };
 		AB0000000000000000000A06 /* ABAIRawDevelop.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000A05 /* ABAIRawDevelop.swift */; };
@@ -104,7 +104,7 @@
 		AB0000000000000000000009 /* NativeCameraPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCameraPlugin.swift; sourceTree = "<group>"; };
 		AB000000000000000000000A /* HapticsPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HapticsPlugin.swift; sourceTree = "<group>"; };
 		AB0000000000000000000E0A /* SwapThumbPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwapThumbPlugin.swift; sourceTree = "<group>"; };
-		AB0000000000000000000E0B /* FingerLatchPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FingerLatchPlugin.swift; sourceTree = "<group>"; };
+		AB0000000000000000000E0B /* ABAIObjectGesture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIObjectGesture.swift; sourceTree = "<group>"; };
 		AB0000000000000000000A03 /* NativeGlassPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeGlassPlugin.swift; sourceTree = "<group>"; };
 		AB0000000000000000000B71 /* CleanupRipple.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = CleanupRipple.metal; sourceTree = "<group>"; };
 		AB0000000000000000000A05 /* ABAIRawDevelop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIRawDevelop.swift; sourceTree = "<group>"; };
@@ -199,7 +199,7 @@
 				AB0000000000000000000009 /* NativeCameraPlugin.swift */,
 				AB000000000000000000000A /* HapticsPlugin.swift */,
 				AB0000000000000000000E0A /* SwapThumbPlugin.swift */,
-				AB0000000000000000000E0B /* FingerLatchPlugin.swift */,
+				AB0000000000000000000E0B /* ABAIObjectGesture.swift */,
 				AB0000000000000000000A03 /* NativeGlassPlugin.swift */,
 				AB0000000000000000000B71 /* CleanupRipple.metal */,
 				AB0000000000000000000A05 /* ABAIRawDevelop.swift */,
@@ -353,7 +353,7 @@
 				AB0000000000000000000109 /* NativeCameraPlugin.swift in Sources */,
 				AB000000000000000000010A /* HapticsPlugin.swift in Sources */,
 				AB0000000000000000000E1A /* SwapThumbPlugin.swift in Sources */,
-				AB0000000000000000000E1B /* FingerLatchPlugin.swift in Sources */,
+				AB0000000000000000000E1B /* ABAIObjectGesture.swift in Sources */,
 				AB0000000000000000000A04 /* NativeGlassPlugin.swift in Sources */,
 				AB0000000000000000000B72 /* CleanupRipple.metal in Sources */,
 				AB0000000000000000000A06 /* ABAIRawDevelop.swift in Sources */,
