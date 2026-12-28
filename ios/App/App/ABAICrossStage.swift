@@ -336,7 +336,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
 
     public override func load() {
         NativeGlassPlugin.onGrip = { [weak self] phase, _ in if phase == "end" || phase == "cancel" { self?.sortEnd(cancel: phase == "cancel") } }
-        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.sortEnd(cancel: true); self?.stop(); self?.liftView?.lift.cancel(); self?.liftView?.isHidden = true }
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.sortEnd(cancel: true); self?.tellSorted(); self?.stop(); self?.liftView?.lift.cancel(); self?.liftView?.isHidden = true }
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self = self else { return }
             if case .off = self.phase { self.pictures = [:]; self.close = nil; self.stage?.removeFromSuperview(); self.stage = nil; self.closeLift(); self.notifyListeners("dropped", data: [:]) }
@@ -452,7 +452,12 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
     private func gripAt(_ v: UIView) -> CGFloat { guard let web = bridge?.webView else { return NativeGlassPlugin.gripX }; return web.convert(CGPoint(x: NativeGlassPlugin.gripX, y: 0), to: v.superview).x }
     private func sortEnd(cancel: Bool) {
         guard case .sorting = phase, let r = stage?.sortRelease(CACurrentMediaTime(), cancel: cancel) else { return }
-        path = nil; notifyListeners("sorted", data: ["seq": sortSeq, "from": r.from, "to": r.to, "scroll": Double(r.scroll)])
+        path = nil; released = r
+    }
+    private var released: (from: Int, to: Int, scroll: CGFloat)?
+    private func tellSorted() {
+        guard let r = released else { return }; released = nil
+        notifyListeners("sorted", data: ["seq": sortSeq, "from": r.from, "to": r.to, "scroll": Double(r.scroll)])
     }
     /// 網頁也換好順序、畫好了：停好就收掉
     @objc func sortDone(_ call: CAPPluginCall) {
@@ -478,7 +483,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         case .sorting:
             if let g = path { let u = min(1, max(0, (now - g.at) * 1000 / g.ms)), e = CGFloat(u * u * (3 - 2 * u)); NativeGlassPlugin.grip("move", g.from + (g.to - g.from) * e); if u >= 1 { path = nil } }
             v.sortMove(gripAt(v), now: now, dt: min(0.05, max(0.004, last > 0 ? stepped : 1 / 120)))
-            if v.sortApply(now) { lasted = now - beganAt; phase = .waiting; if webReady { stop() } }
+            if v.sortApply(now) { lasted = now - beganAt; phase = .waiting; tellSorted() }
             return
         case .fingers:
             let f = fingers
@@ -607,7 +612,8 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
             let l = v.lift, now = self.fingers; if l.active || (!v.isHidden && l.cfg.id != cfg["id"] as? String) { call.resolve(["ok": false, "why": "上一次還沒收好"]); return }
             guard !now.isEmpty, now.count <= 2 else { call.resolve(["ok": false, "why": "手指已經放開"]); return }
             let c = self.config(cfg, l.cfg)
-            guard abs(c.cx - l.cfg.cx) < 0.05, abs(c.cy - l.cfg.cy) < 0.05, abs(c.w - l.cfg.w) < 0.05, abs(c.rot - l.cfg.rot) < 0.05, c.id == l.cfg.id else { call.resolve(["ok": false, "why": "位置不同"]); return }
+            /* 位置以網頁為準（剛復原、剛對齊時只有位置變了，圖還是同一張）；大小、角度不同就要重畫，不能接 */
+            guard abs(c.w - l.cfg.w) < 0.05, abs(c.rot - l.cfg.rot) < 0.05, c.id == l.cfg.id else { call.resolve(["ok": false, "why": "位置不同"]); return }
             l.update(c, object: nil, above: .none); self.liftSeq = seq; self.snapTap.prepare()
             call.resolve(["ok": l.grab(starts: self.fake ?? self.order.compactMap { self.starts[$0] ?? self.points[$0] }, now: now)])
         }

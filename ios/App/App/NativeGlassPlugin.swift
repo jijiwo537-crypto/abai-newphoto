@@ -1669,7 +1669,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
                 glass.isUserInteractionEnabled = false
                 glass.accessibilityIdentifier = "crosspage-sheet-glass"
                 host.insertSubview(glass, at: 0)
-                self.crosspageGlassView = glass
+                self.crosspageGlassView = glass; self.warmCrosspagePanel(web)
                 /* 網頁改這塊的高度時，系統是直接改圖層、不一定會通知裡面的東西跟著變大：自己盯著圖層的大小，同一刻就跟上 */
                 self.crosspageGlassSize = host.layer.observe(\.bounds, options: [.new]) { [weak glass] layer, _ in
                     guard let glass, glass.frame != layer.bounds else { return }
@@ -1692,6 +1692,18 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// 第一次打開欄位時才建立分段按鈕、關閉鈕會停 50 毫秒：進來就先做一組看不見的，讓系統把材質、圖示都載好
+    private static var warmed = false
+    private func warmCrosspagePanel(_ web: UIView) {
+        guard !Self.warmed, let host = web.superview else { return }; Self.warmed = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            let box = UIView(frame: CGRect(x: 0, y: 0, width: 300, height: 44)); box.alpha = 0.011; box.isUserInteractionEnabled = false; box.overrideUserInterfaceStyle = .dark
+            let seg = UISegmentedControl(items: ["貼圖", "符號"]); seg.selectedSegmentIndex = 0; seg.frame = CGRect(x: 0, y: 0, width: 200, height: 36); box.addSubview(seg)
+            let b = UIButton(type: .system); var c = UIButton.Configuration.plain(); c.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)); c.background.customView = ABAICircleRim(); b.configuration = c; b.frame = CGRect(x: 220, y: 0, width: 44, height: 44); box.addSubview(b)
+            host.insertSubview(box, at: 0)   // 在網頁底下，看不到
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { box.removeFromSuperview() }
+        }
+    }
     @objc func closeCrosspagePanel(_ call: CAPPluginCall) {
         guard let token=call.getString("token"),token.hasPrefix("crosspage-panel-v12-") else{call.resolve();return}
         DispatchQueue.main.async{self.clearCrosspagePanel(token);call.resolve()}
