@@ -29,14 +29,16 @@ const frame=(el:Element):Box=>{const r=el.getBoundingClientRect();return{x:r.lef
  * The web surface is never made transparent or reparented.
  * 從面板升起的第一格到收完最後一格都是同一組原生按鈕（位置先量好「停下來」的地方，升降交給原生動畫），
  * 不再先顯示網頁版、停好才換成原生 —— 那個交換就是看得到的「材質忽然切換」。 */
-export function useCrosspageNativeSheet(active:boolean,root:React.RefObject<HTMLDivElement|null>,version:string,interactive:boolean,onPick:(id:string,value?:number)=>void){
+export function useCrosspageNativeSheet(active:boolean,root:React.RefObject<HTMLDivElement|null>,version:string,interactive:boolean,onPick:(id:string,value?:number)=>void,
+  /** 欄位還開著，只是相簿暫時蓋在上面：這段時間換網頁那顆關閉鈕頂著，相簿滑下去時它就在原位，不會空一塊再突然冒出來 */ covered=false){
   const [ready,setReady]=useState(()=>isNative()&&!unsupported);
   const pick=useRef(onPick);pick.current=onPick;
   const canTouch=useRef(interactive);canTouch.current=interactive;
+  const coveredRef=useRef(covered);coveredRef.current=covered;
   const refresh=useRef<()=>void>(()=>{});
   useLayoutEffect(()=>{refresh.current();},[version,interactive]);
   useLayoutEffect(()=>{
-    if(!active||!isNative()||unsupported){setReady(isNative()&&!unsupported);return;}
+    if(!active||!isNative()||unsupported){setReady(!coveredRef.current&&isNative()&&!unsupported);return;}
     const token='crosspage-panel-v12-'+(++serial);
     const node=root.current;
     if(!node)return;

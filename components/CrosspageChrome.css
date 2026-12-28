@@ -386,13 +386,29 @@
 .crosspage-v3 .cross-expanded>:is(.cross-tool-shell,.cross-layer-list,.cross-media-scroll){clip-path:var(--cross-glass-clip);border-radius:0!important}
 .crosspage-v3 .cross-expanded[data-cross-full-scroll=true] :is(.cross-tool-body,.cross-layer-list,.cross-media-scroll){
   border-radius:0;
-  -webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 26px,rgba(0,0,0,.3) 38px,#000 calc(var(--cross-sheet-header) + 4px));
-  mask-image:linear-gradient(to bottom,transparent 0,transparent 26px,rgba(0,0,0,.3) 38px,#000 calc(var(--cross-sheet-header) + 4px));
+  /* 標題底下的淡出：頭尾都沒有斜率的曲線（11 段），看不到開始也看不到結束；淡完的位置就是第一排內容的上緣，停著時內容完全不受影響 */
+  -webkit-mask-image:linear-gradient(to bottom,transparent 0,rgba(0,0,0,0) 28px,rgba(0,0,0,0.028) 31.6px,rgba(0,0,0,0.104) 35.2px,rgba(0,0,0,0.216) 38.8px,rgba(0,0,0,0.352) 42.4px,rgba(0,0,0,0.5) 46px,rgba(0,0,0,0.648) 49.6px,rgba(0,0,0,0.784) 53.2px,rgba(0,0,0,0.896) 56.8px,rgba(0,0,0,0.972) 60.4px,rgba(0,0,0,1) 64px);
+  mask-image:linear-gradient(to bottom,transparent 0,rgba(0,0,0,0) 28px,rgba(0,0,0,0.028) 31.6px,rgba(0,0,0,0.104) 35.2px,rgba(0,0,0,0.216) 38.8px,rgba(0,0,0,0.352) 42.4px,rgba(0,0,0,0.5) 46px,rgba(0,0,0,0.648) 49.6px,rgba(0,0,0,0.784) 53.2px,rgba(0,0,0,0.896) 56.8px,rgba(0,0,0,0.972) 60.4px,rgba(0,0,0,1) 64px);
+}
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] .cross-layer-list{padding-top:64px!important}
+/* 文字欄位：上面兩排固定，字型在下面自己捲，捲到兩排底下時一樣慢慢淡掉、不是一刀切 */
+.crosspage-v3 .cross-expanded[data-cross-text-panel=true] .cross-tool-body [data-text-editor-scroll]{
+  margin-top:-7px;padding-top:14px;-webkit-mask-image:linear-gradient(to bottom,transparent 0,rgba(0,0,0,0) 0px,rgba(0,0,0,0.028) 1.4px,rgba(0,0,0,0.104) 2.8px,rgba(0,0,0,0.216) 4.2px,rgba(0,0,0,0.352) 5.6px,rgba(0,0,0,0.5) 7px,rgba(0,0,0,0.648) 8.4px,rgba(0,0,0,0.784) 9.8px,rgba(0,0,0,0.896) 11.2px,rgba(0,0,0,0.972) 12.6px,rgba(0,0,0,1) 14px);mask-image:linear-gradient(to bottom,transparent 0,rgba(0,0,0,0) 0px,rgba(0,0,0,0.028) 1.4px,rgba(0,0,0,0.104) 2.8px,rgba(0,0,0,0.216) 4.2px,rgba(0,0,0,0.352) 5.6px,rgba(0,0,0,0.5) 7px,rgba(0,0,0,0.648) 8.4px,rgba(0,0,0,0.784) 9.8px,rgba(0,0,0,0.896) 11.2px,rgba(0,0,0,0.972) 12.6px,rgba(0,0,0,1) 14px);
+}
+/* 媒體頁只有三個按鈕：不能上下滑，上面也不需要淡出 */
+.crosspage-v3 .cross-expanded[data-cross-full-scroll=true] .cross-media-scroll{
+  overflow:hidden!important;touch-action:none;overscroll-behavior:none;-webkit-mask-image:none;mask-image:none;
 }
 .crosspage-v3 .cross-expanded>.cross-header-edge-blur{display:none}
 .crosspage-v3 .cross-expanded .cross-sheet-head strong{font-size:17px;font-weight:600}
-.crosspage-v3 .cross-expanded .cross-media-cards button{background:#333}
-.crosspage-v3 .cross-expanded .cross-media-cards button:active{background:#454545}
+/* 媒體三個按鈕：圖標與字是同一組、整組在卡片正中間 */
+.crosspage-v3 .cross-expanded .cross-media-cards{gap:10px;padding-inline:20px}
+.crosspage-v3 .cross-expanded .cross-media-cards button{
+  height:84px;min-height:84px;padding:0;gap:7px;border-radius:20px;background:rgba(255,255,255,.1);color:#fff;
+  font-size:13px;font-weight:600;line-height:17px;letter-spacing:.02em;transition:background .18s ease-out,transform .18s ease-out;
+}
+.crosspage-v3 .cross-expanded .cross-media-cards button:active{background:rgba(255,255,255,.2);transform:scale(.97)}
+.crosspage-v3 .cross-expanded .cross-media-cards svg{width:29px;height:28px;stroke-width:1.7}
 .crosspage-v3 .cross-expanded .cross-sheet-close{background:#333;border-color:transparent}
 .crosspage-v3 .cross-expanded .cross-layer-row{background:rgba(255,255,255,.1)}
 .crosspage-v3.cross-native-sheet-ready .cross-sheet-close,

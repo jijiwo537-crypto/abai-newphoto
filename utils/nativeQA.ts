@@ -3870,9 +3870,9 @@ async function scenarioPro(run: string) {
               /* 移動 */
               const went = await grab(); say(went, `${name}：手指按下，原生接手（${g.__abaiLift?.grab ?? '沒問'}）`);
               if (went) { await watchPause(true); const d = await drive({ from: [a.x, a.y], to: [a.x + 70, a.y - 84], ms: 900 }); await watchPause(false); fast(`${name}移動`, d); say(d.off < .6, `${name}移動時跟手指最多差 ${Number(d.off).toFixed(2)} 點（要 <0.6）`);
-                pe('move', 41, a.x + 70, a.y - 84); await sleep(400); const s = await nat.liftStat();
+                pe('move', 41, a.x + 70, a.y - 84); await sleep(400); const s = await nat.liftStat(); lines.push(`（${name}寬：選中時 ${a.w.toFixed(1)} 點、原生記 ${(s.w / s.cw * c.width).toFixed(1)}、圖層 ${s.pic?.map((v: number) => v.toFixed(1))}、放大 ${s.grown}、範圍 ${Number(s.kMin).toFixed(2)}～${Number(s.kMax).toFixed(2)}）`);
                 if (!await heldSame(`${name}移動`, `lift-${name === '文字' ? 't' : name === '貼圖' ? 'i' : 's'}`, () => spot(a.x + 70, a.y - 84, Math.max(90, a.w * 1.1)), () => pe('up', 41, a.x + 70, a.y - 84), lines)) ok = false;
-                const e = chosen(), ex = c.left + s.cx / s.cw * c.width, ey = c.top + s.cy / s.ch * c.height; say(!!e && Math.hypot(e.x - ex, e.y - ey) < .8, `${name}放手後選取框就在物件上（差 ${e ? Math.hypot(e.x - ex, e.y - ey).toFixed(2) : '?'} 點）`);
+                const e = chosen(); lines.push(`（${name}放手後寬 ${e?.w.toFixed(1)}、圖層 ${(await nat.liftStat()).pic?.map((v: number) => v.toFixed(1))}）`); const ex = c.left + s.cx / s.cw * c.width, ey = c.top + s.cy / s.ch * c.height; say(!!e && Math.hypot(e.x - ex, e.y - ey) < .8, `${name}放手後選取框就在物件上（差 ${e ? Math.hypot(e.x - ex, e.y - ey).toFixed(2) : '?'} 點）`);
                 pe('down', 41, a.x + 70, a.y - 84); await sleep(150); for (let i = 1; i <= 12; i++) { pe('move', 41, a.x + 70 - 70 * i / 12, a.y - 84 + 84 * i / 12); await raf(); } await sleep(200); pe('up', 41, a.x, a.y); await sleep(900); }
               /* 縮放＋旋轉 */
               await liftReady(nat); const b = chosen() ?? a; a.x = b.x; a.y = b.y; const pinched = await grab(true); say(pinched, `${name}：兩指按下，原生接手（${g.__abaiLift?.grab ?? '沒問'}）`); if (!pinched) { pe('up', 42, a.x + 60, a.y); pe('up', 41, a.x - 60, a.y); await sleep(600); }
@@ -3882,7 +3882,7 @@ async function scenarioPro(run: string) {
                 if (name === '空心發光星形') say(s.redraws >= 8 && s.stale < .12, `縮放途中換上重畫的 ${s.redraws} 次、線條粗細最多差 ${(s.stale * 100).toFixed(1)}%（要 <12%）`);
                 if (!await heldSame(`${name}縮放旋轉`, `liftz-${name === '文字' ? 't' : name === '貼圖' ? 'i' : 's'}`, () => spot(a.x, a.y, Math.max(90, a.w * 1.3)), () => { pe('up', 42, to[2], to[3]); pe('up', 41, to[0], to[1]); }, lines)) ok = false; }
               if (!went || !st.isConnected || (await nat.liftStat()).mode !== 'idle') { pe('up', 42, a.x, a.y); pe('up', 41, a.x, a.y); await sleep(600); }
-              if (name === '貼圖' || !ok) lines.push(`（經過：${(g.__abaiLiftTrace || []).slice(-14).join(' | ')}；現在 ${JSON.stringify(g.__abaiLiftNow?.() ?? '')}）`);
+              if (name === '貼圖' || !ok) lines.push(`（經過：${(g.__abaiLiftTrace || []).slice(-24).join(' | ')}；現在 ${JSON.stringify(g.__abaiLiftNow?.() ?? '')}）`);
             }
             /* 很快地連續拖十次、拖到一半多一根手指：不能卡住、不能跑掉 */
             const q = chosen(); if (q) { let bad = 0; for (let i = 0; i < 10; i++) { const p = chosen() ?? q, dx = i % 2 ? -34 : 34; pe('down', 41, p.x, p.y); await sleep(40); for (let j = 1; j <= 8; j++) { pe('move', 41, p.x + dx * j / 8, p.y); await raf(); } pe('up', 41, p.x + dx, p.y); await sleep(260); const e = chosen(); if (!e || Math.abs(e.x - p.x - dx) > 5) bad++; }

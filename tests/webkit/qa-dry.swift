@@ -29,7 +29,7 @@ final class D: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptM
       for(const [k,v] of [['hidden',false],['visibilityState','visible']])Object.defineProperty(document,k,{configurable:true,get:()=>v});addEventListener('error',e=>__say('js error '+e.message));}
     """
     /* STILL=1：視窗不在螢幕上時 CSS 過場不會前進（預覽會一直停在透明）→ 直接跳到過場的終點，要看畫面的測項用 */
-    let still = ProcessInfo.processInfo.environment["STILL"] == nil ? "" : "addEventListener('DOMContentLoaded',()=>{const s=document.createElement('style');s.textContent='*{transition:none!important}';document.head.append(s);});"
+    let still = ProcessInfo.processInfo.environment["STILL"] == nil ? "" : "addEventListener('DOMContentLoaded',()=>{const s=document.createElement('style');s.textContent='*{transition:none!important;animation:none!important}';document.head.append(s);});"
     let slow = ProcessInfo.processInfo.environment["SLOW"].flatMap { Int($0) } ?? 0   // 每一格多佔幾毫秒：假裝是比較慢的手機
     /* PROF=1：每量完一支滑桿，印出畫布／GPU 動作裡最花時間的（WebKit 沒有外部的效能分析可以接，直接包一層量） */
     let prof = """

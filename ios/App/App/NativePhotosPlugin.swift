@@ -28,6 +28,7 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
         CAPPluginMethod(name: "pick", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pickLutFiles", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pickMediaDocuments", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "prepareMediaDocuments", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "authorize", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "save", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "readAdjustment", returnType: CAPPluginReturnPromise),
@@ -75,6 +76,25 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
     }
 
     /// Real iOS Files browser. Only user-selected, supported media is copied into the sandbox.
+    /// 系統的檔案選擇器第一次建立要等一下（型別查詢、連上系統的檔案服務）。媒體欄位一打開就先備一個，點「檔案」時直接用。
+    private var readyDocuments: (key: String, picker: UIDocumentPickerViewController)?
+    private func documentPicker(_ exts: [String]) -> UIDocumentPickerViewController {
+        let key = exts.joined(separator: ",")
+        if let ready = readyDocuments, ready.key == key { readyDocuments = nil; return ready.picker }
+        let types = Array(Set([UTType.image, .movie] + exts.compactMap { UTType(filenameExtension: $0) }))
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.allowsMultipleSelection = true
+        picker.modalPresentationStyle = .fullScreen
+        return picker
+    }
+    @objc func prepareMediaDocuments(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            let exts = call.getArray("extensions", String.self) ?? [], key = exts.joined(separator: ",")
+            if self.readyDocuments?.key != key { self.readyDocuments = nil; self.readyDocuments = (key, self.documentPicker(exts)) }
+            call.resolve()
+        }
+    }
+
     @objc func pickMediaDocuments(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard self.lutPickCall == nil, self.mediaDocumentCall == nil,
@@ -82,11 +102,8 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
                 call.reject("檔案選擇器目前無法開啟"); return
             }
             let exts = call.getArray("extensions", String.self) ?? []
-            let types = Array(Set([UTType.image, .movie] + exts.compactMap { UTType(filenameExtension: $0) }))
-            let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
-            picker.allowsMultipleSelection = true
+            let picker = self.documentPicker(exts)
             picker.delegate = self
-            picker.modalPresentationStyle = .fullScreen
             self.mediaDocumentCall = call
             host.present(picker, animated: true)
         }

@@ -53,14 +53,25 @@ const snapNow = (el: SVGRectElement) => {
   const st = el.style, clear = () => ['x', 'y', 'width', 'height'].forEach(k => st.removeProperty(k));
   clear(); svg.style.removeProperty('margin-left'); svg.style.removeProperty('margin-top');
   const m = el.getCTM(), q = svg.getBoundingClientRect(), css = parseFloat(getComputedStyle(svg).width), z = css > 0 ? q.width / css : 0;
+  const hug = el.hasAttribute('data-frame-hug');
+  if (hug && m && z > 0 && isFinite(z) && (m.a <= 0 || Math.abs(m.b) > 1e-5 || el.dataset.frameSnap === 'off')) {
+    /* 轉了角度的照片：線往外推半條，內緣就是照片的邊 */
+    const b = el.getBBox(), w = parseFloat(getComputedStyle(el).strokeWidth) || 1;
+    st.setProperty('x', `${r4(b.x - w / 2)}px`); st.setProperty('y', `${r4(b.y - w / 2)}px`); st.setProperty('width', `${r4(b.width + w)}px`); st.setProperty('height', `${r4(b.height + w)}px`); return;
+  }
   if (!m || !(z > 0) || !isFinite(z) || m.a <= 0 || Math.abs(m.b) > 1e-5 || el.dataset.frameSnap === 'off') return;
   const d = window.devicePixelRatio || 1, wide = Math.max(1, Math.round((parseFloat(getComputedStyle(el).strokeWidth) || 1) * (el.getAttribute('vector-effect') ? 1 : z) * d)), half = wide % 2 ? .5 : 0;
   const n = (v: number) => Math.round(v * d - half);
   // 瀏覽器畫 <svg> 前先把它的左上角取整 → 先把 <svg> 本身移到整數像素，再算線要落在哪
   const L = Math.round(q.left * d), T = Math.round(q.top * d);
   svg.style.marginLeft = `${r4((L - q.left * d) / d / z)}px`; svg.style.marginTop = `${r4((T - q.top * d) / d / z)}px`;
-  const b = el.getBBox(), at = (v: number, k: number, o: number, base: number) => ((n((base + (k * v + o) * z * d) / d) + half - base) / d / z - o) / k;
-  const x0 = at(b.x, m.a, m.e, L), x1 = at(b.x + b.width, m.a, m.e, L), y0 = at(b.y, m.d, m.f, T), y1 = at(b.y + b.height, m.d, m.f, T);
+  const b = el.getBBox();
+  /* 貼著照片的框（side −1＝左／上，1＝右／下）：內緣落在照片邊緣那個像素的裡側 —— 照片邊緣只佔半個像素時由框線蓋住，
+     不會露出一條底色；最多蓋到照片不到一個螢幕像素。其他的框：線的中心落在最近的整數像素 */
+  const at = (v: number, k: number, o: number, base: number, side: number) => { const px = base + (k * v + o) * z * d;
+    const line = hug ? (side < 0 ? Math.ceil(px - .1) - wide / 2 : Math.floor(px + .1) + wide / 2) : n(px / d) + half;
+    return ((line - base) / d / z - o) / k; };
+  const x0 = at(b.x, m.a, m.e, L, -1), x1 = at(b.x + b.width, m.a, m.e, L, 1), y0 = at(b.y, m.d, m.f, T, -1), y1 = at(b.y + b.height, m.d, m.f, T, 1);
   const px = (v: number) => `${Math.round(v * 1e5) / 1e5}px`;
   st.setProperty('x', px(x0)); st.setProperty('y', px(y0)); st.setProperty('width', px(Math.max(0, x1 - x0))); st.setProperty('height', px(Math.max(0, y1 - y0)));
 };

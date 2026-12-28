@@ -398,7 +398,7 @@ const AvatarView: React.FC<{
   );
 };
 
-const PROJECT_FOLDER_PATH = "M4.05 20L3 7Q2.85 5 5 5H10.4Q11.5 5 12 5.7L14.3 8H22Q24.2 8 24 10L23.05 20Q22.85 22 21.05 22H6.05Q4.2 22 4.05 20Z";
+import { PROJECT_FOLDER_PATH } from './CrossMediaIcons';
 
 const NAV_ITEMS = [
   { id: 'home', label: '首頁', icon: House, symbol: 'house', selectedSymbol: 'house.fill' },

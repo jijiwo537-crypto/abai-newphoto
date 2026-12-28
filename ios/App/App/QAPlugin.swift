@@ -50,6 +50,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "parityPrepare", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "parityPaint", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pageMenu", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "presented", returnType: CAPPluginReturnPromise),
     ]
 
     /// 同一份紀錄也寫進 App 的 Documents/abaiqa.log，CI 從模擬器裡直接拿檔案（不靠系統紀錄）
@@ -760,6 +761,18 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// pageMenu({ id, pick? })：真的打開某一頁「⋯」的系統選單，量它開在哪裡、由上到下的順序、分成幾段，再收起來。
     /// pick＝選單項目的標題：收起來後真的執行那一項
+    /// 現在蓋在 App 上面的系統畫面（例如檔案選擇器）；cancel＝當成使用者按取消，關掉它
+    @objc func presented(_ call: CAPPluginCall) {
+        let cancel = call.getBool("cancel") ?? false
+        DispatchQueue.main.async {
+            guard let top = self.bridge?.viewController?.presentedViewController, !top.isBeingDismissed else { call.resolve([:]); return }
+            let name = String(describing: type(of: top))
+            guard cancel, let picker = top as? UIDocumentPickerViewController else { call.resolve(["name": name]); return }
+            picker.delegate?.documentPickerWasCancelled?(picker)
+            picker.dismiss(animated: true) { call.resolve(["name": name]) }
+        }
+    }
+
     @objc func pageMenu(_ call: CAPPluginCall) {
         let id = call.getString("id") ?? "", pick = call.getString("pick")
         DispatchQueue.main.async {
