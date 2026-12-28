@@ -584,10 +584,19 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
       /* 影片也有陰影：外框的影子，預覽跟存檔一樣 */
       const vc = document.createElement('canvas'); vc.width = vc.height = 480; const vx = vc.getContext('2d')!, mime = ['video/mp4', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t))!, mr = new MediaRecorder(vc.captureStream(30), { mimeType: mime }), parts: Blob[] = []; mr.ondataavailable = e => parts.push(e.data);
       const ended = new Promise(ok => { mr.onstop = ok; }); mr.start(); for (let i = 0; i < 60; i++) { vx.fillStyle = '#2a6fd6'; vx.fillRect(0, 0, 480, 480); await frame(); } mr.stop(); await ended;
-      const had = api().floats().length; await api().importMedia([new File(parts, `qa.${mime.slice(6)}`, { type: mime })]); await wait(() => api().floats().length > had, 10000); await k.sleep(1200); const vi = api().floats().length - 1;
-      if (vi < had) r.say(false, '影片加不進來'); else { api().deselect(); api().styleFloat(0, { ...clean, opacity: 0 }); api().styleFloat(1, { ...clean, opacity: 0 }); const place = { ...clean, x: W * .25, y: H * .3, width: W * .5, height: W * .5 }; api().styleFloat(vi, place); await k.sleep(900); const v0 = await screen(); api().styleFloat(vi, { ...place, imgShadow: 80, imgShadowDist: 40, imgRadius: 30, opacity: 80 }); await k.sleep(900); const p = await screen(), d = apart(p, await saved()), ch = apart(p, v0);
-        const mid = (q: Uint8ClampedArray) => { const i = (Math.floor(N * H / W * .45) * N + N / 2) * 4; return `${q[i]},${q[i + 1]},${q[i + 2]}`; }; const e2 = await saved(), p2 = await screen(); r.note(`影片正中間顏色：沒樣式 ${mid(v0)}、有樣式 ${mid(p)}、再看一次 ${mid(p2)}、再存一次 ${mid(e2)}，第二次差 ${apart(p2, e2).mean.toFixed(2)}`);
-        r.say(d.mean < 3.5 && d.bad < 1.5 && ch.mean > 1, `影片陰影＋圓角＋半透明：預覽跟存檔差 ${d.mean.toFixed(2)}／${d.bad.toFixed(2)}%（有套上：變了 ${ch.mean.toFixed(1)}）`); }
+      const had = api().floats().length;
+      /* 手機上用 App 自己做的正常影片（現場錄的那種是一段一段的，系統有時播不出來）；電腦上才用現場錄的 */
+      const made = await qa.hdrClip?.({ seconds: 6 }).catch(() => null); let clip: File; if (made?.path) { const { nativeVideoFile } = await import('./nativeBridge') as any; clip = nativeVideoFile({ path: made.path, name: 'qa.mp4', type: 'video/mp4' }); } else clip = new File(parts, `qa.${mime.slice(6)}`, { type: mime });
+      await api().importMedia([clip]); await wait(() => api().floats().length > had, 10000); await k.sleep(1200); const vi = api().floats().length - 1;
+      if (vi < had) r.say(false, '影片加不進來'); else { api().deselect(); api().styleFloat(0, { ...clean, opacity: 0 }); api().styleFloat(1, { ...clean, opacity: 0 }); const place = { ...clean, x: W * .25, y: H * .3, width: W * .5, height: W * .5 }; api().styleFloat(vi, place);
+        const vid = () => one<HTMLVideoElement>(`[data-floating-id="${api().photo(vi).id}"] video`), state = () => { const v = vid(); return v ? `準備 ${v.readyState}、時間 ${v.currentTime.toFixed(2)}／${Number(v.duration).toFixed(1)}、${v.videoWidth}×${v.videoHeight}${v.error ? `、錯誤 ${v.error.code}` : ''}` : '沒有播放器'; };
+        const shown = await wait(() => { const v = vid(); return !!v && v.readyState >= 3 && v.currentTime > .1; }, 15000); r.say(shown, `影片有播出來（${state()}）`); await k.sleep(500);
+        /* 停在同一格再比：預覽在播、存檔取的是固定那一格，畫面本來就不同，所以只比影片外面和影子 */
+        const v0 = await screen(); api().styleFloat(vi, { ...place, imgShadow: 80, imgShadowDist: 40, imgRadius: 30, opacity: 80 }); await k.sleep(900); const p = await screen(), ex = await saved();
+        const hide = (q: Uint8ClampedArray) => { const o = q.slice(), x0 = Math.floor(N * .25) - 1, x1 = Math.ceil(N * .75) + 1, y0 = Math.floor(N * H / W * .3) - 1, y1 = Math.ceil(N * (H / W * .3 + .5)) + 1; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = (y * N + x) * 4; o[i] = o[i + 1] = o[i + 2] = 0; } return o; };
+        const d = apart(hide(p), hide(ex)), ch = apart(hide(p), hide(v0));
+        const spot = (q: Uint8ClampedArray) => { const i = (Math.floor(N * H / W * .45) * N + N / 2) * 4; return Math.max(Math.abs(q[i] - q[i + 1]), Math.abs(q[i] - 92)) > 6; }; r.say(spot(p) && spot(ex), `影片畫面蓋在影子上面，預覽 ${spot(p) ? '有' : '沒有'}、存檔 ${spot(ex) ? '有' : '沒有'}`);
+        r.say(d.mean < 1.6 && d.bad < .9 && ch.mean > .3, `影片陰影＋圓角＋半透明：預覽跟存檔差 ${d.mean.toFixed(2)}／${d.bad.toFixed(2)}%（有套上：變了 ${ch.mean.toFixed(1)}）`); }
       const mb1 = await k.memMB(); if (typeof mb0 === 'number' && typeof mb1 === 'number') r.say(mb1 - mb0 < 160, `記憶體 ${mb0.toFixed(0)}→${mb1.toFixed(0)}MB`);
       return r.out(); } },
     { id: 'crossReal', limitSec: 200, name: '跨頁新介面（真螢幕）：頁面下方兩顆按鈕真正畫出來的位置對齊、刪頁途中照片看得到、關欄位時底部不閃', run: async () => {
