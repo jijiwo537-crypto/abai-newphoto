@@ -342,7 +342,7 @@ export function EditorExportCard({ src, index, isBatch, poster, near }: {
         scrollSnapStop: 'always',
         ...(!decoded && poster ? { backgroundImage: `url("${poster}")`, backgroundPosition: 'center', backgroundRepeat: 'no-repeat', backgroundSize: 'contain', borderRadius: 4 } : {}),
       }}>
-      <div data-export-media className="relative shadow-2xl rounded overflow-hidden max-h-[60vh]">
+      <div data-export-media className="relative rounded overflow-hidden max-h-[60vh]">
         {near && <img ref={dropImgOnUnmount} src={src} alt={`Final Result ${index + 1}`}
           decoding="async" onLoad={e => {
             const img = e.currentTarget;

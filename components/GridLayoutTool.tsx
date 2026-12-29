@@ -8129,7 +8129,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       container.style.overflow = 'hidden';
       container.style.border = 'none';
       container.style.backgroundColor = '#000000';
-      container.style.boxShadow = '0 12px 30px rgba(0,0,0,0.6)';
       container.style.pointerEvents = 'none';
 
       const cloneImg = document.createElement('img');
@@ -13317,7 +13316,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
               >
                 {finalImages.map((src, i) => (
                   <div key={src} className="shrink-0 snap-center flex flex-col items-center">
-                    <div data-export-media className="relative shadow-2xl rounded overflow-hidden">
+                    <div data-export-media className="relative rounded overflow-hidden">
                       {finalKinds[i] === 'video' ? (
                         // 這一頁有影片，所以輸出的是影片
                         <video
@@ -13849,7 +13848,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                   : undefined,
                                 transformOrigin: 'center center',
                                 transition: pagesMode ? 'none' : undefined,
-                                boxShadow: lifted ? '0 18px 40px rgba(0,0,0,0.55)' : undefined,
                                 /* 唯一分割線是 400000；被長按拿起的整頁必須連同
                                    背景、佈局一起越過它，視覺上才真的是被拿起。 */
                                 zIndex: lifted ? 450000 : undefined,

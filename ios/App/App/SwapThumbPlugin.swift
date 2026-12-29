@@ -79,8 +79,6 @@ final class ABAISwapThumbView: UIView {
         picture.layer.borderColor = UIColor.white.cgColor; picture.layer.borderWidth = 2
         /* 旋轉時邊緣要平滑 */
         picture.layer.allowsEdgeAntialiasing = true; layer.allowsEdgeAntialiasing = true
-        layer.shadowColor = UIColor.black.cgColor; layer.shadowOpacity = 0.34; layer.shadowRadius = 9; layer.shadowOffset = CGSize(width: 0, height: 5)
-        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 8).cgPath
         addSubview(picture)
     }
     required init?(coder: NSCoder) { nil }

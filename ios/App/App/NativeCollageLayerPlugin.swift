@@ -1137,6 +1137,80 @@ final class FilmBox { var cg: CGImage? }
         return base.matchedToWorkingSpace(from: ABAIImageCore.sRGB)
     }
 
+    // MARK: 切換比例的動畫（ABAICollageRatio）用的照片
+    /// 要哪一張（photo＝第幾張、part＝1 是墊在遮罩底下的）；was＝現在應該在的位置（核對用）；place＝走完的位置；crop＝一路上看得到的範圍（0～1）；more＝畫大幾倍（越走越小的照大的畫）
+    struct RatioAsk { let photo: Int, part: Int, was: CGRect?, place: CGRect, crop: CGRect, more: CGFloat }
+    struct RatioPlate { let crop: CGRect; let image: CGImage }
+    /// 照片跟 draw() 走同一串（同一階縮圖、同一組色表、同一份特效），畫成一張張可以自己動的圖。湊不齊就回傳原因，不勉強
+    func ratioPlates(_ asks: [RatioAsk], cells held: [Cell], done: @escaping ([RatioPlate]?, String) -> Void) {
+        let k = contentScaleFactor, H = drawableSize.height
+        if spatial != nil || series != nil || spatialPending || qaNoCube { done(nil, "整張的特效"); return }
+        var jobs: [(img: CIImage, px: CGRect, crop: CGRect)] = []
+        for a in asks {
+            let same = held.filter { ($0.part == 1) == (a.part == 1) }
+            guard a.photo < same.count else { done(nil, "照片數量對不上"); return }
+            let c = same[a.photo]
+            if let w = a.was, max(abs(w.minX - c.place.minX), abs(w.minY - c.place.minY), abs(w.width - c.place.width), abs(w.height - c.place.height)) > 0.75 { done(nil, "照片位置對不上"); return }
+            guard c.seam == nil, let d = decoded[c.path], a.place.width > 0, a.place.height > 0 else { done(nil, "照片還沒好"); return }
+            if a.crop.width <= 0 || a.crop.height <= 0 { jobs.append((CIImage.empty(), .zero, .zero)); continue }
+            var own: [ABAIImageCore.Cube] = [], glob: [ABAIImageCore.Cube] = []
+            if let q = c.cube { guard let u = cubes[q] else { done(nil, "色表還沒好"); return }; own = [u] }
+            if let q = c.gcube { guard let u = cubes[q] else { done(nil, "色表還沒好"); return }; glob = [u] }
+            let before = c.optics == nil ? own + glob : (c.glow ? [] : own), after = c.optics == nil ? [] : (c.glow ? own + glob : glob)
+            let q = k * a.more, e = d.image.extent, sx = a.place.width * q / e.width, sy = a.place.height * q / e.height, scale = max(sx, sy)
+            /* 有自己特效的照片：用現成算好的那張；沒特效的用畫面上正在用的那一階，清晰度才會一樣 */
+            var src = d.image, chain = before
+            if let o = c.optics, Self.isGeneralFx(o) {
+                guard let key = c.opticsKey, let f = photoFx[key] else { done(nil, "照片的特效還沒好"); return }
+                src = f.image; chain = []
+            } else if scale < 0.75, let l = levels[c.path] ?? levels[c.path + Self.secondSlot] {
+                let f = Double(scale) / pow(0.5.squareRoot(), Double(l.level)); if f >= 0.45 && f <= 1.45 { src = l.image }
+            }
+            for cube in chain { src = ABAIImageCore.apply(cube: cube, to: src) }
+            let se = src.extent, zx = a.place.width * q / se.width, zy = a.place.height * q / se.height
+            let px = a.place.minX * q, py = H * a.more - a.place.maxY * q, full = CGRect(x: px, y: py, width: a.place.width * q, height: a.place.height * q)
+            let base = src.transformed(by: CGAffineTransform(translationX: -se.minX, y: -se.minY)).clampedToExtent()
+            var img = (min(zx, zy) < 0.45
+                ? base.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: zy, kCIInputAspectRatioKey: zx / zy]).cropped(to: CGRect(x: 0, y: 0, width: full.width, height: full.height)).clampedToExtent()
+                : base.samplingLinear().transformed(by: CGAffineTransform(scaleX: zx, y: zy))).transformed(by: CGAffineTransform(translationX: px, y: py))
+            /* 要畫的那一塊對齊到像素；換回「佔整張照片的哪裡」給動畫用 */
+            /* 超出照片的那一兩點（格子之間、照片和色塊交界多伸的）由上面延伸出去的邊緣顏色補 */
+            let l = (full.minX + a.crop.minX * full.width).rounded(.down), rr = (full.minX + a.crop.maxX * full.width).rounded(.up)
+            let t = (full.maxY - a.crop.minY * full.height).rounded(.up), b = (full.maxY - a.crop.maxY * full.height).rounded(.down)
+            let area = CGRect(x: l, y: b, width: rr - l, height: t - b)
+            guard area.width >= 1, area.height >= 1, area.width <= 8192, area.height <= 8192 else { done(nil, "照片太大"); return }
+            img = img.cropped(to: area)
+            if let o = c.optics, !Self.isGeneralFx(o) {
+                if Self.isPointFx(o) { guard let f = Self.applyPointFx(img, o, photo: full) else { done(nil, "照片的特效畫不出來"); return }; img = f }
+                else {
+                    guard let key = c.opticsKey, let layers = photoOptics[key] else { done(nil, "照片的特效還沒好"); return }
+                    guard let f = Self.applyOptics(img, Spatial(key: key, layers: layers, scene: a.place), k: q, height: H * a.more) else { done(nil, "照片的特效畫不出來"); return }
+                    img = f
+                }
+            }
+            for cube in after { img = ABAIImageCore.apply(cube: cube, to: img) }
+            if c.dim { img = Self.dimmed(img) }
+            jobs.append((img.cropped(to: area), area, CGRect(x: (area.minX - full.minX) / full.width, y: (full.maxY - area.maxY) / full.height, width: area.width / full.width, height: area.height / full.height)))
+        }
+        if jobs.reduce(0, { $0 + $1.px.width * $1.px.height }) > 40_000_000 { done(nil, "照片太大"); return }
+        let ctx = ciContext
+        renderQueue.async {
+            var out: [RatioPlate] = [], bad = false
+            autoreleasepool {
+                for j in jobs {
+                    if j.px.width < 1 { out.append(RatioPlate(crop: .zero, image: Self.clearDot)); continue }
+                    guard let cg = ctx.createCGImage(j.img, from: j.px, format: .RGBA8, colorSpace: ABAIImageCore.displayP3) else { bad = true; return }
+                    out.append(RatioPlate(crop: j.crop, image: cg))
+                }
+            }
+            DispatchQueue.main.async { done(bad ? nil : out, bad ? "照片畫不出來" : "") }
+        }
+    }
+    private static let clearDot: CGImage = {
+        let c = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        return c.makeImage()!
+    }()
+
     /// 12/8 量測：每格 CPU 準備（draw 開始到 commit）與 GPU 執行時間（ms），給專業測試看原生慢在哪
     static var timing: (cpu: [Double], gpu: [Double]) = ([], [])
     static var composes = 0, composeSkips = 0
@@ -2424,7 +2498,9 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     // MARK: 切換比例、排版的變形過渡（12/28，見 ABAICollageMorph）
     private let morphing = ABAICollageMorph()
-    /// do＝hold（蓋住，畫面看起來沒變）／go（變成新的樣子，走完才回覆）／drop（馬上收掉）／stat
+    /// 比例動畫用的照片：第一次開始時手上的那幾格（連按時底下的新版面還沒到，沿用這份）
+    private var ratioCells: [ABAICollageLayerView.Cell] = []
+    /// do＝hold（蓋住，畫面看起來沒變）／go（比例的動畫：開始動就回覆）／drop（收掉；after＝等動畫走完再收）／stat
     @objc func morph(_ call: CAPPluginCall) {
         func box(_ k: String) -> CGRect { let a = (call.getArray(k) ?? []).compactMap { ($0 as? NSNumber)?.doubleValue }; return a.count == 4 ? CGRect(x: a[0], y: a[1], width: a[2], height: a[3]) : .zero }
         let what = call.getString("do") ?? "", id = call.getInt("id") ?? 0, stage = box("stage"), rect = box("rect")
@@ -2439,7 +2515,28 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 let mid = CGPoint(x: stage.midX, y: stage.midY), c = v.backs.last { $0.rect.contains(mid) }?.color
                 let color = c.map { UIColor(red: $0.red, green: $0.green, blue: $0.blue, alpha: 1) } ?? .black
                 call.resolve(["ok": self.morphing.hold(id: id, stage: s, rect: rect.offsetBy(dx: at.x, dy: at.y), color: color, picture: v, web: web)])
-            case "drop": if id == 0 || id == self.morphing.id { self.morphing.drop() }; call.resolve()
+            case "go":
+                guard let web = self.bridge?.webView, let v = self.view, let plan = ABAICollageRatio.Plan(call.options ?? [:]) else { call.resolve(["ok": false, "why": "資料不對"]); return }
+                let at = CGPoint(x: web.frame.minX, y: web.frame.minY), s = stage.offsetBy(dx: at.x, dy: at.y), again = self.morphing.riding
+                if !again { guard v.lastDrawReady else { call.resolve(["ok": false, "why": "原生畫面還沒好"]); return }; self.ratioCells = v.cells }
+                let asks = plan.plates.map { p in ABAICollageLayerView.RatioAsk(photo: p.photo, part: p.part, was: again ? nil : p.was.offsetBy(dx: stage.minX, dy: stage.minY), place: p.place.offsetBy(dx: stage.minX, dy: stage.minY), crop: p.crop, more: plan.more) }
+                let t0 = CACurrentMediaTime()
+                let mid = CGPoint(x: stage.midX, y: stage.midY), c = v.backs.last { $0.rect.contains(mid) }?.color
+                let color = c.map { UIColor(red: $0.red, green: $0.green, blue: $0.blue, alpha: 1) } ?? .black
+                v.ratioPlates(asks, cells: self.ratioCells) { [weak self] plates, why in
+                    guard let self = self else { return }
+                    guard let plates = plates else { call.resolve(["ok": false, "why": why]); return }
+                    plan.loadSheet { sheet in
+                        guard sheet != nil || !plan.needsSheet else { call.resolve(["ok": false, "why": "圖案的圖讀不到"]); return }
+                        let left = self.morphing.go(id: id, stage: s, color: color, plan: plan, plates: plates, sheet: sheet, web: web)
+                        call.resolve(["ok": left > 0, "ms": left * 1000, "prep": (CACurrentMediaTime() - t0) * 1000])
+                    }
+                }
+            case "drop":
+                guard id == 0 || id == self.morphing.id else { call.resolve(); return }
+                let left = call.getBool("after") ?? false ? self.morphing.left : 0
+                if left <= 0 { self.morphing.drop(); call.resolve(); return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + left) { if id == 0 || id == self.morphing.id { self.morphing.drop() }; call.resolve() }
             default: let o = self.morphing.stat(); if call.getBool("reset") ?? false { self.morphing.resetStat() }; call.resolve(o)
             }
         }

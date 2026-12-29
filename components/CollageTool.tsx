@@ -50,6 +50,7 @@ import { glintHasRing } from '../utils/starBursts';
 import { isFrameShape, paintFrameShape, frameRangeDefault, FRAME_SLIDERS, FRAME_SCATTER, isScatterFrame, scatterAllNoGlow, POLAROID_DEFAULT_FORMAT, polaroidBox, polaroidResize, onFramePhotoReady, polaroidPhotoRect, photoCellHit, switchPhotoCell, polaroidWindowAt, polaroidWindowRect, setPhotoCell, photoCellOf, framePhotoSize } from '../utils/frameShapes';
 import { isMistFrame, MIST_RANGE_DEFAULT, MIST_FEATHER_DEFAULT, MIST_ROUND_DEFAULT, MIST_TEX_SIZE_DEFAULT, MIST_TEX_GAP_DEFAULT, mistGapToUi, mistGapFromUi, mistRangeToUi, mistRangeFromUi, mistSizeToUi, mistSizeFromUi } from '../utils/mistFrame';
 import { get2dWide } from '../utils/colorSpace';
+import { planRatio, packRatio, mixPose, ratioBlock, ratioEase, RATIO_MS, RATIO_CURVE, type RatioPlan, type RatioPose } from '../utils/ratioStage';
 import { buildTransfer, applyStrip } from '../utils/fullResExport';
 import { CREATIVE_PHOTO_LIMIT, PHOTO_SWAP_HOLD_MS, PHOTO_LAYOUT_COUNTS, regionRects, photoCrop, photoTemplates, quickPhotoTemplateIndices, changePhotoTemplate, photoRegionHit, paintPhotoRegion, drawDimmedPhoto, clearPhotoDimmer, seamlessPhotoBase } from '../utils/creativePhotoLayout';
 import { hasActiveFx, type FxScene, type FxPlacement } from '../utils/glEffects';
@@ -4226,8 +4227,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /** 擠壓後的樣子。第一次擠壓要記下原本的寬高（紋理、字的密度照原本的） */
   const stretched = (o: any, s: { cx: number; cy: number; w: number; h: number }) => ({ ...o, x: s.cx - s.w / 2, y: s.cy - s.h / 2, w: s.w, h: s.h,
     ...(o.type === 'shape' && (!o.textureBaseW || !o.textureBaseH) ? { textureBaseW: o.w, textureBaseH: o.h } : null), ...(o.type === 'text' && !o.sym && (!o.textStretchBaseW || !o.textStretchBaseH) ? { textStretchBaseW: o.w, textStretchBaseH: o.h } : null) });
-  const liftPaint = (id: string, part: 'object' | 'above', scale: number, k = 1, rot?: number, stretch?: LiftRedraw['stretch']) => {
-    const all = objectsRef.current, was = all.find(z => z.id === id), o = was && stretch ? stretched(was, stretch) : was && (k !== 1 || rot !== undefined) ? { ...was, ...pinchResult(was, k, rot ?? (was.rot || 0), z => plainTextBox(z, true)) } : was, eg = imageState && layoutGeometry(layout, imageState.baseW * scale, imageState.baseH * scale, maskScaleValue.current, liveRatio.current ?? canvasRatio), page = getLayoutOffsets();
+  const liftPaint = (id: string, part: 'object' | 'above', scale: number, k = 1, rot?: number, stretch?: LiftRedraw['stretch'], shift?: [number, number]) => {
+    const all = objectsRef.current, was = all.find(z => z.id === id), o = was && shift ? { ...was, x: was.x + shift[0], y: was.y + shift[1] } : was && stretch ? stretched(was, stretch) : was && (k !== 1 || rot !== undefined) ? { ...was, ...pinchResult(was, k, rot ?? (was.rot || 0), z => plainTextBox(z, true)) } : was, eg = imageState && layoutGeometry(layout, imageState.baseW * scale, imageState.baseH * scale, maskScaleValue.current, liveRatio.current ?? canvasRatio), page = getLayoutOffsets();
     if (!o || !eg || !page) return null;
     const tW = Math.max(1, eg.cw | 0), tH = Math.max(1, eg.ch | 0), win = part === 'object' ? liftWindow(o, tW / page.cw, liftWide(o)) : { x: 0, y: 0, w: tW, h: tH };
     if (win.w * win.h > 24_000_000) return null;
@@ -4235,7 +4236,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     try { if (o !== was) objectsRef.current = all.map(z => z.id === id ? o : z); liftPartRef.current = want; sceneTileWindow.current = part === 'object' ? win : null; hideChromeRef.current = true; forceFullPreviewRef.current = true; renderSceneRef.current(c, scale); }
     finally { objectsRef.current = all; liftPartRef.current = null; [sceneTileWindow.current, hideChromeRef.current, forceFullPreviewRef.current] = keep; }
     if (!want.ok) { canvasFree(c); return null; }
-    return { c, at: [win.x / tW, win.y / tH, win.w / tW, win.h / tH] };
+    return { c, at: [win.x / tW, win.y / tH, win.w / tW, win.h / tH], page: [tW, tH] };
   };
   const liftFile = async (c: HTMLCanvasElement, free: boolean) => { try { return await blobToNativeFile(await canvasPngOffMain(c), 'png'); } finally { if (free) canvasFree(c); } };
   const liftConfig = (id: string) => {
@@ -5989,7 +5990,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       setObjects(prev => [...prev, { id: 'qa-' + Math.random().toString(36).slice(2, 7), type: 'shape', kind: 'star8', filled: false, lineBase: w, textureBaseW: w, textureBaseH: w, lineW: 6, dash: 0, color: '#ffd60a', glow: 40, glowColor: '#5ac8fa', opacity: 100, x: offs.cw / 2 - w / 2, y: offs.ch / 2 - w / 2, w, h: w, rot: 0 } as any]);
       return true;
     };
-    return () => { delete (window as any).__abaiCollageAddOutline; delete (window as any).__abaiCollageSetPhotoFx; delete (window as any).__abaiCollageAddText; delete (window as any).__abaiCollageAddMany; };
+    /* 專業測試：圖案發光的作品（切換比例走網頁那條） */
+    (window as any).__abaiCollageSetGlow = (v: number) => setHoleGlow(v);
+    return () => { delete (window as any).__abaiCollageSetGlow; delete (window as any).__abaiCollageAddOutline; delete (window as any).__abaiCollageSetPhotoFx; delete (window as any).__abaiCollageAddText; delete (window as any).__abaiCollageAddMany; };
   }, [lutList]);
   const guidedBufs = useRef({ raw: new Uint8Array(0) });
   const guidedState = useRef<{ oGen: number; dKey: string; pAll: boolean; pRect: { x0: number; y0: number; pw: number; ph: number } | null }>({ oGen: -1, dKey: '', pAll: false, pRect: null });
@@ -7262,6 +7265,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     hit: (x: number, y: number) => ({ hole: holesRef.current.find(h => checkHitHole(x, y, h, imageState?.globalScale || 1, getLayoutOffsets(), 'image'))?.id, obj: (objectAt(x, y, false) || objectAt(x, y, true)) as any }),
     /* 測試用：把底圖換成一個影片元件（影片原生合成的比對：每一格的畫面用 setVideoFrameOverride 餵） */
     setBaseImg: (el: any) => setImageState((st: any) => st ? { ...st, img: el } : st),
+    /* 測試用：切換比例的動畫拆成的那些圖層（tests/native-parity/scene/ratio.cjs） */
+    ratioPlan: (target: CanvasRatio) => { const plan = planRatioTo(target, true); return typeof plan === 'string' ? plan : { plan, sheet: packRatio(plan.sprites, (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }, get2dWide) }; }, setRatio: (r: CanvasRatio) => flushSync(() => setCanvasRatio(r)),
     /* 測試用：改照片區的設定（例如打開無縫），比對各種作品 */
     patchRegion: (patch: any) => setPhotoRegion((r: any) => r ? { ...r, ...patch } : r),
     state: () => ({ ...envSrcRef.current, holes, objects: objectsRef.current, imageState }),
@@ -7929,7 +7934,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /* 12/28（使用者：切換比例、排版時圖片一直閃，要有流暢的過渡而不是硬切）：
      按下去先由原生蓋住（畫面看起來沒變），新版面在底下排好、照片和上層圖都換好，再由原生整張連續變形過去（ABAICollageMorph.swift）。
      連續按：從畫面上這一刻的樣子接著變。碰到畫面、切頁就立刻收掉，露出底下已經好的那一版 */
-  const switchRef = useRef<{ tok: number; one: boolean; ready: boolean } | null>(null), switchWait = useRef<(() => void) | null>(null);
+  const switchRef = useRef<{ tok: number; one: boolean; ready: boolean; ride?: boolean } | null>(null), switchWait = useRef<(() => void) | null>(null);
+  /** 正在走的比例動畫（原生）：從哪裡、到哪裡、什麼時候開始的 */
+  const ratioWay = useRef<{ target: CanvasRatio; from: RatioPose; to: RatioPose; t0: number; ms: number } | null>(null);
   const pictureBox = () => { const r = motionFrameRef.current?.getBoundingClientRect(); return r && r.width > 0 && imageStateRef.current ? { rect: [r.left, r.top, r.width, r.height] } : null; };
   const frames = (n: number) => new Promise<void>(done => { const f = () => { if (n-- > 0) requestAnimationFrame(f); else done(); }; f(); });
   /** 新版面排好、不再重畫了（圖案重新產生會多畫一次） */
@@ -7945,7 +7952,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (one && !simple && paintSeqRef.current !== overlayAckRef.current) overlayPaintedRef.current();
   };
   const dropSwitch = () => {
-    endRatioRef.current();
+    endRatioRef.current(); ratioWay.current = null;
     const w = switchRef.current; if (!w) return;
     const L = nativeLayerRef.current, first = switchWait.current; switchWait.current = null; first?.();
     if (w.one) { if (L) L.pinned = false; if (!w.ready) { if (!simple) setOverlaySide('web'); regionPaintRef.current?.(); } }
@@ -7953,15 +7960,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     void (w.one && !w.ready ? frames(3) : Promise.resolve()).then(() => collageMorph({ do: 'drop', id: w.tok }));
   };
   useEffect(() => () => { if (switchRef.current) { switchRef.current = null; void collageMorph({ do: 'drop' }); } }, []);
-  const switchSmoothly = (change: () => void) => {
-    endRatioRef.current();
+  const switchSmoothly = (change: () => void, ride?: (tok: number, stage: number[]) => Promise<any>) => {
+    endRatioRef.current(); if (!ride) ratioWay.current = null;
     const L = nativeLayerRef.current, cv = canvasRef.current, el = stageRef.current, was = switchRef.current, from = pictureBox(), note = (o: object) => { const g = globalThis as any; (g.__abaiSwitch ||= []).push(o); if (g.__abaiSwitch.length > 40) g.__abaiSwitch.shift(); };
     if (!el || !cv || !from || activeTabRef.current === 'motion' || motionLockRef.current || viewPinchRef.current || (slideRef.current && !was?.one)) { dropSwitch(); change(); return; }
     if (switchWait.current) { const first = switchWait.current; switchWait.current = null; flushSync(first); }
     const sb = el.getBoundingClientRect(), stage = [sb.left, sb.top, sb.width, sb.height], tok = ++slideTokRef.current, t0 = performance.now();
     const alive = () => switchRef.current?.tok === tok;
-    const one = !!L?.canMorph && (simple ? soloViewRef.current && !isWebMotion() : creativeSoloRef.current && !isWebMotion() && ovSideRef.current === 'native');
-    switchRef.current = { tok, one, ready: false };
+    const one = !!was?.ride && !!ride || !!L?.canMorph && (simple ? soloViewRef.current && !isWebMotion() : creativeSoloRef.current && !isWebMotion() && ovSideRef.current === 'native');
+    switchRef.current = { tok, one, ready: false, ride: one && !!ride };
     if (!one) {
       /* 網頁自己畫整張（有影片、背景遮罩…）或原生手上還沒有最新的樣子：停在現在的畫面，新的好了就換 */
       let ran = false; const run = () => { if (!ran) { ran = true; change(); } }; switchWait.current = run;
@@ -7978,10 +7985,17 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     }
     slideRef.current = tok; L!.pinned = true;   // 原生停在現在這一版、上層圖也不換手，直到蓋好
     if (chromeRef.current) chromeRef.current.style.visibility = 'hidden';
-    const hold = collageMorph({ do: 'hold', id: tok, stage, ...from });
-    change();
+    let ran = false; const run = () => { if (!ran) { ran = true; change(); } };
+    const still = () => collageMorph({ do: 'hold', id: tok, stage, ...from }), hold = ride ? null : still();
+    if (ride) switchWait.current = run; else run();   // 比例動畫：開始動了才換底下的新版面（換版面很花時間，先換會讓動畫晚開始）
     void (async () => {
-      const ok = !!(await hold)?.ok; if (!alive()) return;
+      let went: any = null, ok = false;
+      if (ride) {
+        went = await ride(tok, stage).catch(() => null); if (!alive()) return;
+        ok = !!went?.ok || !!(await still())?.ok; if (!alive()) return;   // 原生說不行：停在現在的畫面，備好直接換
+        switchWait.current = null; flushSync(run);
+      } else ok = !!(await hold)?.ok;
+      if (!alive()) return;
       await paintsSettled(alive); if (!alive()) return;
       L!.pinned = false; regionPaintRef.current?.();   // 蓋好了：新版面送給原生
       let good = ok;
@@ -7990,8 +8004,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const lim = performance.now() + 700; while (alive() && !L!.quiet() && performance.now() < lim) await frames(1);
       await frames(2); if (!alive()) return;
       switchRef.current!.ready = true;
-      note({ kind: '備好才換', wait: Math.round(performance.now() - t0) });
-      await collageMorph({ do: 'drop', id: tok }); if (alive()) endSwitch(tok);
+      if (!went?.ok) note({ kind: '備好才換', wait: Math.round(performance.now() - t0), why: went?.why });
+      if (went?.ok) note({ kind: '比例', by: '原生', ms: Math.round(went.ms), wait: Math.round(performance.now() - t0), start: Math.round(went.startMs), prep: Math.round(went.prep), nodes: went.nodes });
+      await collageMorph({ do: 'drop', id: tok, after: !!went?.ok }); if (alive()) { endSwitch(tok); ratioWay.current = null; }
     })();
   };
   /* 12/29（使用者：排版、比例切換的過渡看起來像疊畫；排版不要動畫，只有比例要）：
@@ -8040,9 +8055,49 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   };
   const ratioTouchFn = useRef((e: Event) => { if (!(e.target instanceof Element && e.target.closest('[data-photo-ratio-control]'))) endRatioRef.current(); }), ratioTouch = ratioTouchFn.current;
   useEffect(() => () => { const a = ratioRun.current; ratioRun.current = null; if (a) cancelAnimationFrame(a.raf); window.removeEventListener('pointerdown', ratioTouch, true); window.removeEventListener('click', ratioTouch, true); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  /* 12/29（使用者：不能改成純原生嗎）：整張拆成一件一件交給原生圖層一起動（utils/ratioStage、ABAICollageRatio.swift），
+     網頁只在開始前算一次位置、畫一次圖案；動的時候網頁在底下換新版面，畫面完全不經過它。
+     還拆不開的作品（影片、毛玻璃、連線、發光…）照舊由下面那條每格重畫 */
+  const ratioWhy = (): string => {
+    const L = nativeLayerRef.current;
+    if (simple || !imageState || !imageTransform || !baseCss || !motionFrameRef.current || activeTabRef.current === 'motion' || motionLockRef.current || viewPinchRef.current) return '不在編輯';
+    if (!ratioWay.current && !(L?.canMorph && creativeSoloRef.current && !isWebMotion() && ovSideRef.current === 'native' && (!slideRef.current || switchRef.current))) return '畫面不在原生';
+    if (objects.some(o => o.below || o.type === 'shape' && isBackdropMask(o.kind))) return '有毛玻璃、馬賽克或圖案底下的物件';
+    if (!/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(maskColor)) return '色塊顏色';
+    const fx = photoRegion?.globalFx;
+    return ratioBlock({ layout, patternType, maskImage: !!maskImageState, linkMode, glowMode, holes, region: photoRegion ? { ...photoRegion, globalFx: fx && !splitPhotoOptics(fx as any) && supportsSceneColour(fx as any) ? undefined : fx } as any : null, video: isVideoEl(imageState.img) || !!allVideosRef.current().length });
+  };
+  const planRatioTo = (target: CanvasRatio, test = false): RatioPlan | string => {
+    const why = ratioWhy(); if (why && !(test && why === '畫面不在原生')) return why;
+    const { baseW, baseH } = imageState!, stage = stageRef.current!.getBoundingClientRect(), g = layoutGeometry(layout, baseW, baseH, maskScale, canvasRatio), to = layoutGeometry(layout, baseW, baseH, maskScale, target);
+    const place = (w: number, h: number, v = { k: 1, tx: 0, ty: 0 }): [number, number, number, number] => [(stage.width - w * v.k) / 2 + v.tx, (stage.height - h * v.k) / 2 + v.ty, w * v.k, h * v.k];
+    const fit = creativePreviewFit(stage.width, stage.height, to.cw, to.ch), shown = objects.filter(o => o.w && o.h);
+    const now: RatioPose = { box: place(baseCss!.w, baseCss!.h), g, image: { x: imageTransform!.x, y: imageTransform!.y, w: imageTransform!.w, h: imageTransform!.h }, holes: Object.fromEntries(holes.map(h => [h.id, [h.x, h.y]])), objects: Object.fromEntries(shown.map(o => [o.id, [o.x + o.w / 2, o.y + o.h / 2]])) };
+    const w = ratioWay.current, seen = w ? mixPose(w.from, w.to, ratioEase((performance.now() - w.t0) / w.ms)) : { ...now, box: place(baseCss!.w, baseCss!.h, viewTRef.current) };
+    const boxB = place(to.cw * fit, to.ch * fit), dpr = window.devicePixelRatio || 1;
+    return planRatio({ layout, region: photoRegion as any, baseW, baseH, gs: imageState!.globalScale || 1, now, seen, to, boxB, origin: [stage.left, stage.top], dpr,
+      maskColor, patternType, dotColor, dotGap, dotSize, dotSquash, stripeN, stripeDir, stripeA, stripeB, holes, holeType, customText, holeAngle, sizeOf: getHoleSize, inside: (h, mw, mh) => isHoleFullyInsideMask(h, 1, mw, mh),
+      /* 物件大小不跟著比例變，只是整張顯示的倍率不同：照走完那一刻的倍率畫 */
+      objects: shown.map(o => ({ id: o.id, paint: (scale, shift) => { const a = liftPaint(o.id, 'object', scale, 1, undefined, undefined, shift); return a && { c: a.c, at: [a.at[0] * a.page[0] / scale, a.at[1] * a.page[1] / scale, a.at[2] * a.page[0] / scale, a.at[3] * a.page[1] / scale] }; } })) });
+  };
+  const rideRatio = (target: CanvasRatio): boolean => {
+    const t0 = performance.now(), plan = planRatioTo(target), sheet = typeof plan === 'string' ? null : packRatio(plan.sprites, (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }, get2dWide);
+    const g = globalThis as any; g.__abaiRatioWhy = typeof plan === 'string' ? plan : sheet ? '' : '圖案太大張';
+    if (typeof plan === 'string' || !sheet) { if (ratioWay.current) { flushSync(() => setRatioPick(target)); switchSmoothly(() => { setRatioPick(null); setViewT(v => v.k === 1 && !v.tx && !v.ty ? v : { k: 1, tx: 0, ty: 0 }); setCanvasRatio(target); }); ratioWay.current = null; return true; } return false; }
+    flushSync(() => setRatioPick(target));
+    switchSmoothly(() => { setRatioPick(null); setViewT(v => v.k === 1 && !v.tx && !v.ty ? v : { k: 1, tx: 0, ty: 0 }); setCanvasRatio(target); }, async (id, stage) => {
+      const file = plan.sprites.length ? await liftFile(sheet.canvas, true) : ''; if (switchRef.current?.tok !== id) return null;
+      const way = { target, from: plan.start, to: plan.end, t0: performance.now(), ms: RATIO_MS };
+      const r = await collageMorph({ do: 'go', id, stage, nodes: plan.nodes, sheet: file, at: sheet.at, ms: RATIO_MS, more: plan.more, curve: RATIO_CURVE }); if (!r?.ok) { g.__abaiRatioWhy = r?.why ?? '原生沒回應'; ratioWay.current = null; return r; }
+      way.t0 = performance.now() - Math.max(0, RATIO_MS - r.ms); if (switchRef.current?.tok === id) ratioWay.current = way;
+      return { ...r, startMs: performance.now() - t0, nodes: plan.sprites.length };
+    });
+    return true;
+  };
   const ratioSmoothly = (target: CanvasRatio) => {
     const stage = stageRef.current, was = ratioRun.current;
-    if (target === (was?.target ?? canvasRatio)) return;
+    if (target === (was?.target ?? ratioWay.current?.target ?? canvasRatio)) return;
+    if (!was && rideRatio(target)) return;
     if (!stage || !imageState || !baseCss || !canvasRef.current || activeTabRef.current === 'motion' || motionLockRef.current || viewPinchRef.current || (!was && slideRef.current && !switchRef.current)) { dropSwitch(); setCanvasRatio(target); return; }
     if (!was) dropSwitch();
     const b = stage.getBoundingClientRect(), cs = collageSizeOf(layout, imageState.baseW, imageState.baseH, maskScale, target), fit = creativePreviewFit(b.width, b.height, cs.w, cs.h);
@@ -9067,7 +9122,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const ratioControls = <div className="flex flex-col min-w-0" data-photo-ratio-control>
     <span className="text-[10px] font-bold text-[#888] mb-2 tracking-widest">比例</span>
     <div className="h-9 grid grid-cols-5 gap-1 bg-[#111] border border-[#222] p-1 rounded-[6px]">
-      {CANVAS_RATIO_BUTTONS.map(([label,portrait,landscape])=><button key={label} onClick={()=>ratioSmoothly(nextCanvasRatio(ratioRun.current?.target??canvasRatio,portrait,landscape,!!photoRegion?.landscape) as CanvasRatio)} className={`min-w-0 rounded-[3px] text-[9px] font-bold tabular-nums ${ratioButtonActive(ratioPick??canvasRatio,portrait,landscape)?'bg-white text-black':'text-[#777]'}`}>{label}</button>)}
+      {CANVAS_RATIO_BUTTONS.map(([label,portrait,landscape])=><button key={label} onClick={()=>ratioSmoothly(nextCanvasRatio(ratioRun.current?.target??ratioWay.current?.target??canvasRatio,portrait,landscape,!!photoRegion?.landscape) as CanvasRatio)} className={`min-w-0 rounded-[3px] text-[9px] font-bold tabular-nums ${ratioButtonActive(ratioPick??canvasRatio,portrait,landscape)?'bg-white text-black':'text-[#777]'}`}>{label}</button>)}
     </div>
   </div>;
   const layoutThumbnail=(rects:any[],active=false,large=false) => large?<svg viewBox="0 0 100 100" className="w-full h-full text-white/60">
@@ -9412,7 +9467,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
             </button>
           </header>
           <div className="flex-1 flex flex-col items-center justify-center p-6 relative">
-            <div data-export-media className="relative shadow-2xl rounded overflow-hidden max-h-[60vh] max-w-full mb-4">
+            <div data-export-media className="relative rounded overflow-hidden max-h-[60vh] max-w-full mb-4">
               {finalIsVideo ? (
                 <video
                   ref={closeOnLeave}

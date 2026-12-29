@@ -1132,7 +1132,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
           }}
         >
           {/* 有構圖：外框只露出構圖後的範圍，裡面那層套構圖矩陣（見 studioGeo）；沒有構圖時兩層都是 display:contents */}
-          <div ref={sg.boxRef} className={sg.gh ? 'relative flex items-center justify-center max-w-full max-h-full overflow-hidden rounded-sm shadow-2xl' : ''}
+          <div ref={sg.boxRef} className={sg.gh ? 'relative flex items-center justify-center max-w-full max-h-full overflow-hidden rounded-sm' : ''}
             style={sg.gh ? { aspectRatio: sg.ratio } : { display: 'contents' }}>
           {sg.gh && <img src={sg.sizer} alt="" aria-hidden="true" draggable={false} className="block max-w-full max-h-full invisible" />}
           <div ref={wrapRef} data-studio-geo={sg.gh ? 'on' : 'off'} style={sg.gh ? sg.wrapStyle : { display: 'contents' }}>
@@ -1263,7 +1263,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
           </button>
         </header>
         <div className="flex-1 flex items-center justify-center p-6">
-          <div data-export-media className="relative shadow-2xl rounded overflow-hidden max-h-[62vh]">
+          <div data-export-media className="relative rounded overflow-hidden max-h-[62vh]">
             <img ref={dropImgOnUnmount} src={finalPreview || finalUrl} alt="仿色結果" className="max-w-full max-h-[62vh] object-contain allow-callout" />
             <div className="absolute inset-0 pointer-events-none ring-1 ring-white/10 rounded" />
           </div>
