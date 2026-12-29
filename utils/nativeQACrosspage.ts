@@ -524,15 +524,17 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
       const pages = () => all('[data-page-id]'), seen = () => all<any>('[data-layout-empty-plus]').filter((e: Element) => { for (let n: Element | null = e; n; n = n.parentElement) { const s = getComputedStyle(n); if (s.visibility === 'hidden' || s.display === 'none' || +s.opacity < .05) return false; } return true; }).length;
       let worst = 0, at = '', looks = 0, gone = 0; const bad: string[] = [];
       let inside = 0, dark = 0, byNative = 0; const odd: string[] = [], sg = await nativePlugin<any>('ABAICrossStage').catch(() => null), why: string[] = [];
+      /* 截圖拍到的是「螢幕上那一格」，比網頁剛寫的位置晚 1～2 格：記下最近幾格的位置，這幾格之間頁面還在走的，就不拿來判「頁面裡面」 */
+      let live = true; const past: { t: number; q: DOMRect[] }[] = []; const watch = () => { if (!live) return; past.push({ t: performance.now(), q: pages().map(e => e.getBoundingClientRect()) }); if (past.length > 12) past.shift(); requestAnimationFrame(watch); }; watch();
       /* 整張畫面一次拍下來，沿著每一頁的四條邊逐點看：邊上往內、往外各 3 個螢幕像素都不能有頁面底色 */
       const look = async (label: string) => { if (seen() !== 4) gone++;
         /* 由原生播的時候，網頁的頁面停在原地不動：要用原生真正畫的位置（每一頁挪了多少、抓著的那頁放大多少、同時捲了多少）去量，不然會量到頁面外面 */
-        const off = async () => { if (api().stage().sorting !== 2) return null; const o = (await sg?.stats?.().catch(() => null)) as any; return api().stage().sorting === 2 && o?.sort?.off?.length ? o.sort as { off: number[]; from: number; scroll: number; scale: number } : null; }, o0 = await off();
+        const t0 = performance.now(), off = async () => { if (api().stage().sorting !== 2) return null; const o = (await sg?.stats?.().catch(() => null)) as any; return api().stage().sorting === 2 && o?.sort?.off?.length ? o.sort as { off: number[]; from: number; scroll: number; scale: number } : null; }, o0 = await off();
         const place = (e: Element, i: number, s: Awaited<ReturnType<typeof off>>) => { const b = e.getBoundingClientRect(); if (!s) return b; const z = b.width / (e as HTMLElement).offsetWidth, k = i === s.from ? s.scale : 1; return new DOMRect(b.left + s.off[i] * z - s.scroll - b.width * (k - 1) / 2, b.top - b.height * (k - 1) / 2, b.width * k, b.height * k); };
         const boxes = pages().map((e: Element, i: number) => ({ i, q: place(e, i, o0), on: !!e.querySelector('[data-layout-content-wrapper]') })), D = devicePixelRatio; if (o0) byNative++;
         const g = await qa.screenGrab({ key: `look-${label}`, x: 0, y: 0, w: innerWidth, h: innerHeight, hd: true, pixels: true }), a = Uint8Array.from(atob(g.px), v => v.charCodeAt(0));
         /* 截圖跟量位置不是同一格：這段時間頁面又走了超過 1 點，邊上量到的可能是旁邊的按鈕，只有明顯的白（頁面底色）才算 */
-        const o1 = await off(), swapped = !o0 !== !o1, slid = swapped ? 9 : Math.max(...pages().map((e: Element, i: number) => { const n = place(e, i, o1), o = boxes[i]?.q; return o ? Math.max(Math.abs(n.left - o.left), Math.abs(n.right - o.right), Math.abs(n.top - o.top), Math.abs(n.bottom - o.bottom)) : 0; })), limit = slid > 1 ? 120 : 45;
+        const o1 = await off(), swapped = !o0 !== !o1, slid = swapped ? 9 : Math.max(...pages().map((e: Element, i: number) => { const n = place(e, i, o1), o = boxes[i]?.q; return o ? Math.max(Math.abs(n.left - o.left), Math.abs(n.right - o.right), Math.abs(n.top - o.top), Math.abs(n.bottom - o.bottom)) : 0; }), ...(o0 ? [] : past.filter(h => h.t > t0 - 60).flatMap(h => h.q.map((n, i) => { const o = boxes[i]?.q; return o ? Math.max(Math.abs(n.left - o.left), Math.abs(n.right - o.right)) : 9; })))), limit = slid > 1 ? 120 : 45;
         const G = (x: number, y: number) => x < 0 || y < 0 || x >= g.w || y >= g.h ? -1 : a[(y * g.w + x) * 4 + 1];
         for (const { i, q, on } of boxes) { if (!on) continue;
           for (const side of ['左', '右', '上', '下']) { const across = side === '左' || side === '右', at0 = side === '左' ? q.left : side === '右' ? q.right : side === '上' ? q.top : q.bottom, sign = side === '左' || side === '上' ? 1 : -1; let m = -1;
@@ -543,11 +545,14 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
               const deep = across ? G(Math.round(at0 * D) + sign * 24, Math.round(other * D)) : G(Math.round(other * D), Math.round(at0 * D) + sign * 24); if (deep >= 0 && limit === 45) { inside++; if (deep > 45 || deep < 12) { dark++; if (odd.length < 8) odd.push(`${label} ${i + 1}${side} ${t.toFixed(2)}＝${deep}${o0 ? '（原生在畫）' : '（網頁在畫）'}`); } } }
             if (m < 0) continue; looks++; if (m >= 45 && m < limit) continue; if (m >= 45) bad.push(`${label} ${i + 1}${side} ${m}`); if (m > worst) { worst = m; at = `${label}、第 ${i + 1} 頁${side}邊`; } } } };
       view.scrollLeft = 0; await k.sleep(800); await look('放著'); const rest = worst;
-      for (const [idx, dx] of [[0, 90], [1, -70]] as [number, number][]) {
-        view.scrollLeft = idx ? view.scrollWidth * .35 : 0; await k.sleep(700); await wait(() => api().stage().ready()); const x0 = innerWidth / 2; api().pageSort('begin', x0, idx); await frame(); await look('剛拿起'); await k.sleep(400); if (sg?.stats && api().stage().sorting !== 2) why.push(api().stage().sortWhy || '沒說原因'); await look('拿著不動');
-        for (let i = 1; i <= 6; i++) { api().pageSort('move', x0 + dx * i / 6 + .37); await frame(); await frame(); await look(`拖了 ${(dx * i / 6).toFixed(0)}`); }
-        api().pageSort('end', 0); for (let i = 0; i < 5; i++) { await k.sleep(45); await look('放手途中'); } await k.sleep(900); await look('放手後');
-      }
+      /* 原生要真的有手指按著才接（qaGrip 假裝一根）；不假裝的那一輪就是備援的網頁版。兩種都看 */
+      for (const mine of sg?.qaGrip ? [true, false] : [false]) for (const [idx, dx] of [[0, 90], [1, -70]] as [number, number][]) {
+        const by = mine ? '原生' : '網頁', grip = async (o: any) => { if (mine) await sg.qaGrip(o); };
+        view.scrollLeft = idx ? view.scrollWidth * .35 : 0; await k.sleep(700); if (mine && !await wait(() => api().stage().ready(), 9000)) why.push('圖沒準備好'); const x0 = innerWidth / 2;
+        await grip({ phase: 'begin', x: x0 }); api().pageSort('begin', x0, idx); await frame(); await look(`${by}剛拿起`); await k.sleep(400); if (mine && api().stage().sorting !== 2) why.push(api().stage().sortWhy || '沒說原因'); await look(`${by}拿著不動`);
+        for (let i = 1; i <= 6; i++) { const x = x0 + dx * i / 6 + .37; await grip({ x: x - dx / 6, to: x, ms: 16 }); api().pageSort('move', x); await frame(); await frame(); await look(`${by}拖了 ${(dx * i / 6).toFixed(0)}`); }
+        await grip({ phase: 'end' }); api().pageSort('end', 0); for (let i = 0; i < 5; i++) { await k.sleep(45); await look(`${by}放手途中`); } await k.sleep(900); await look(`${by}放手後`);
+      } live = false;
       r.say(inside > 200 && !dark, `真的看得到格子：頁面裡面看了 ${inside} 點、不是格子的 ${dark} 點${odd.length ? `（${odd.join('、')}）` : ''}`); r.say(!sg?.stats || byNative > 8 && !why.length, `由原生在畫時看了 ${byNative} 次${why.length ? `（原生沒接：${why.join('、')}）` : ''}`); r.say(!gone, `加號不見的時候 ${gone} 次`); r.say(worst < 45, `四邊看了 ${looks} 次，最亮 ${worst}（放著時 ${rest}；格子約 18、頁面底色 255）${worst >= 45 ? `，在${at}；超過的 ${bad.length} 次：${bad.slice(0, 24).join('、')}` : ''}`);
       return r.out();
     } },
@@ -1150,7 +1155,7 @@ const { TEMPLATE_MAP } = await import('./layoutTemplates'), at = TEMPLATE_MAP[4]
           if (!await close()) r.say(false, `${ui} 關不掉`);
         }
         /* 把頁面放大到伸進欄位後面：玻璃要透得出後面（白頁底下亮一點、沒有頁面的地方近黑），而且字還看得清楚 */
-        await open('ratio'); await k.sleep(400); const f = one('footer.cross-expanded')!.getBoundingClientRect(), dark = lum(await grab('dark', 60, f.top + 6, 40, 8)), gap = f.top - page().bottom; await k.sleep(800); { const f2 = one('footer.cross-expanded')!.getBoundingClientRect(); r.note(`欄位打開 0.4 秒時：亮度 ${dark.toFixed(0)}、頁面底離欄位 ${gap.toFixed(1)} 點；再等 0.8 秒：亮度 ${lum(await grab('dark2', 60, f2.top + 6, 40, 8)).toFixed(0)}、離 ${(f2.top - page().bottom).toFixed(1)} 點、欄位移動 ${(f2.top - f.top).toFixed(1)} 點`); }
+        await open('ratio'); await k.sleep(400); const f = one('footer.cross-expanded')!.getBoundingClientRect(), dark = lum(await grab('dark', 60, f.top + 6, 40, 8)), deep = lum(await grab('deep', innerWidth / 2 - 20, innerHeight - 6, 40, 4)), gap = f.top - page().bottom; await k.sleep(800); { const f2 = one('footer.cross-expanded')!.getBoundingClientRect(); r.note(`欄位打開 0.4 秒時：亮度 ${dark.toFixed(0)}、頁面底離欄位 ${gap.toFixed(1)} 點；再等 0.8 秒：亮度 ${lum(await grab('dark2', 60, f2.top + 6, 40, 8)).toFixed(0)}、離 ${(f2.top - page().bottom).toFixed(1)} 點、欄位移動 ${(f2.top - f.top).toFixed(1)} 點`); }
         const v = previewRect(view), cx = innerWidth / 2, cy = (v.top + f.top) / 2, target = document.elementFromPoint(cx, cy) as HTMLElement, touch = (id: number, x: number) => new Touch({ identifier: id, target, clientX: x, clientY: cy, pageX: x, pageY: cy, radiusX: 2, radiusY: 2, force: 1 } as TouchInit);
         const fire = (type: string, xs: number[], c: number) => { const a = xs.map((x, i) => touch(i + 1, x)); target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: a, targetTouches: a, changedTouches: [touch(c + 1, xs[c] ?? cx)] } as TouchEventInit)); };
         fire('touchstart', [cx - 50], 0); fire('touchstart', [cx - 50, cx + 50], 1); await frame(); for (let i = 1; i <= 24; i++) { const z = 1 + i / 24 * 1.6; fire('touchmove', [cx - 50 * z, cx + 50 * z], 0); await frame(); } await k.sleep(150);
@@ -1162,7 +1167,8 @@ const { TEMPLATE_MAP } = await import('./layoutTemplates'), at = TEMPLATE_MAP[4]
         else r.note(`頁面放大後底部 ${wide.bottom.toFixed(0)}，沒蓋滿螢幕底，這項沒量`);
         fire('touchend', [cx - 130], 1); fire('touchend', [], 0); await k.sleep(700);
         r.say(q.bottom > f.top + 40, `頁面伸進欄位後面 ${(q.bottom - f.top).toFixed(0)} 點（到 ${edge.toFixed(0)}）`);
-        r.say(dark < 24 && through > dark + 5 && through < 70, `玻璃：後面沒東西 ${dark.toFixed(0)}、後面是白頁 ${through.toFixed(0)}（要透得出來、又夠深）`);
+        /* 深不深看最底那一排（沒有反光）。上緣 6～14 點內是系統玻璃的反光區，會隨手機狀態變（同一份程式 12/28 量過 14～30），只要求後面有白頁時明顯更亮 */
+        r.say(deep < 24 && dark < 36 && through > dark + 5 && through < 70, `玻璃：底部 ${deep.toFixed(0)}、上緣後面沒東西 ${dark.toFixed(0)}、後面是白頁 ${through.toFixed(0)}（要透得出來、又夠深）`);
         await close();
         /* 文字、照片編輯欄位也是同一片玻璃：外面留白是黑的、裡面沒有另外一塊實心底色 */
         for (const [name, enter] of [['照片', async () => { const f = one('[data-floating-id]')!.getBoundingClientRect(); await k.tapAt(f.left + f.width / 2, f.top + f.height / 2); await k.sleep(400); all<HTMLButtonElement>('[data-cross-context-pill] button').find(b => /編輯|調整|調節/.test(`${b.title}${b.getAttribute('aria-label') ?? ''}`))?.click(); }], ['文字', async () => { api().deselect(); await k.sleep(300); one('[data-cross-ui="text"]')?.click(); }]] as [string, () => Promise<void>][]) {
