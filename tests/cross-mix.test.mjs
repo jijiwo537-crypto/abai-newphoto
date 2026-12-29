@@ -44,3 +44,7 @@ test('實機測試：備份一定最先、還原一定最後，沒點名也會�
 test('拖玻璃沒有物件圖，準備完不能因此當成沒準備好', () => {
   const s = readFileSync('utils/crossStage.ts', 'utf8'); assert.doesNotMatch(s, /cs\[1\]!/); assert.match(s, /size: `\$\{object\?\.pw \?\? 0\}`/);
 });
+test('合成圖層在主執行緒建立；背景準備貼圖時不能碰到它', () => {
+  const s = readFileSync('ios/App/App/ABAIMixLayer.swift', 'utf8'); assert.match(s, /lazy var metal: CAMetalLayer = \{\s+dispatchPrecondition\(condition: \.onQueue\(\.main\)\)/); assert.doesNotMatch(s.split('init?()')[1].split('\n    }')[0], /metal/);
+  const c = readFileSync('ios/App/App/ABAICrossStage.swift', 'utf8').split('private static func stack(')[1].split('\n    }')[0]; assert.doesNotMatch(c, /\.metal\b|\.set\(/);
+});

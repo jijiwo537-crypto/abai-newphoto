@@ -40,6 +40,8 @@ const SHAPES = {
   install: (u, app) => ['device', 'install', 'app', '--device', u, app],
   start: (u, scenario, commit) => ['device', 'process', 'launch', '--device', u, '--terminate-existing', QA_ID, '-abaiQA', scenario, '-abaiSHA', commit],
   normal: u => ['device', 'process', 'launch', '--device', u, '--terminate-existing', QA_ID],
+  /* 測試自己截的對照圖（合成素材），只在沒過時拿 */
+  pictures: (u, to) => ['device', 'copy', 'from', '--device', u, '--domain-type', 'appDataContainer', '--domain-identifier', QA_ID, '--source', 'Documents/qa-held', '--destination', to],
   log: (u, to) => ['device', 'copy', 'from', '--device', u, '--domain-type', 'appDataContainer', '--domain-identifier', QA_ID, '--source', 'Documents/abaiqa.log', '--destination', to],
 };
 /** 組出要給 devicectl 的參數；最後再整串檢查一次，出現別的 ABAI 代號、移除或清空的字眼就拒絕 */

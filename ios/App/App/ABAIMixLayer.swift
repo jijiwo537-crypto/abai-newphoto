@@ -7,7 +7,15 @@ final class ABAIMixLayer {
     enum Above { case picture(MTLTexture, CGRect, blend: Int); case glass(ABAIMixEngine.Glass, ABAIMixEngine.Pose) }
     /// 會動的那個：照片（怎麼混合）或玻璃
     enum Mine { case picture(blend: Int); case glass(ABAIMixEngine.Glass) }
-    let metal = CAMetalLayer()
+    /// 一定要在主執行緒建立（第一次用到是 set）。貼圖是在背景準備的，圖層如果也在背景建立，
+    /// 系統不會把它送上螢幕：程式每格都畫了，手機上卻是黑的（12/30 實機：畫了 190 格、上螢幕 0 格）
+    private(set) lazy var metal: CAMetalLayer = {
+        dispatchPrecondition(condition: .onQueue(.main))
+        let l = CAMetalLayer(); l.device = engine.device; l.pixelFormat = .bgra8Unorm; l.framebufferOnly = false; l.isOpaque = false; l.maximumDrawableCount = 3; l.allowsNextDrawableTimeout = true
+        l.colorspace = CGColorSpace(name: CGColorSpace.sRGB); l.wantsExtendedDynamicRangeContent = false
+        l.actions = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "contents": NSNull()]
+        return l
+    }()
     private let engine: ABAIMixEngine
     private var below: MTLTexture?, above: [Above] = [], mask: MTLTexture?, region = CGRect.zero, scale: CGFloat = 3
     private(set) var mine = Mine.picture(blend: 0)
@@ -19,9 +27,7 @@ final class ABAIMixLayer {
 
     init?() {
         guard let e = ABAIMixEngine.shared else { return nil }
-        engine = e; metal.device = e.device; metal.pixelFormat = .bgra8Unorm; metal.framebufferOnly = false; metal.isOpaque = false; metal.maximumDrawableCount = 3; metal.allowsNextDrawableTimeout = true
-        metal.colorspace = CGColorSpace(name: CGColorSpace.sRGB); metal.wantsExtendedDynamicRangeContent = false
-        metal.actions = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "contents": NSNull()]
+        engine = e
     }
     /// region：這塊畫面在宿主圖層裡的範圍（點）；下面、上面每一張都照它的像素畫好
     func set(below b: MTLTexture, above a: [Above], mine m: Mine, mask k: MTLTexture?, region r: CGRect) {

@@ -9,7 +9,7 @@ export async function main(argv, io) {
   /* 所有手機動作只從這裡出去 */
   const phone = async (kind, values = [], o = {}) => {
     const args = deviceArgs(kind, ...values), json = at(`last-${kind}.json`);
-    if (kind === 'log') { await must('xcrun', ['devicectl', ...args], o); return null; }
+    if (kind === 'log' || kind === 'pictures') { await must('xcrun', ['devicectl', ...args], o); return null; }
     fs.rmSync(json, { force: true }); await must('xcrun', ['devicectl', '--json-output', json, ...args], o); return JSON.parse(fs.readFileSync(json, 'utf8'));
   };
   const ready = async () => { const u = pickDevice(await phone('list'), io.testDevice); const l = await phone('lock', [u]); if (l?.result?.passcodeRequired !== false) throw new Refused('手機是鎖著的，請先解鎖'); return u; };
@@ -75,8 +75,8 @@ export async function main(argv, io) {
     } finally { await phone('normal', [u]).catch(e => say(`回到正常模式失敗：${e.message}`)); }
     if (!seen.summary) throw Error(seen.started ? '超過時間還沒跑完' : 'App 沒有開始測試');
     const v = verdict(seen.summary, items); fs.writeFileSync(join(dir, 'summary.json'), JSON.stringify({ commit, bundle: QA_ID, items, verdict: v, summary: seen.summary }, null, 1));
-    say(`${v.ok ? '全部通過' : '沒有全部通過'}：${JSON.stringify(v)}\n結果：${join(dir, 'summary.json')}`); if (!v.ok) return 1;
-    return 0;
+    say(`${v.ok ? '全部通過' : '沒有全部通過'}：${JSON.stringify(v)}\n結果：${join(dir, 'summary.json')}`); 
+    if (v.ok) return 0; await phone('pictures', [u, join(dir, 'pictures')]).catch(() => say('沒有對照圖')); return 1;
   };
   const results = () => {
     const d = fs.existsSync(at('results')) ? fs.readdirSync(at('results')).filter(x => /^\d+$/.test(x)).sort().at(-1) : null;

@@ -1007,7 +1007,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         let name = call.getString("name") ?? "diff"
         DispatchQueue.main.async {
         guard let A = Self.grabs[a], let B = Self.grabs[b] else { call.reject("找不到截圖"); return }
-        if call.getBool("keepA") != true { Self.grabs[a] = nil }; Self.grabs[b] = nil   // keepA：同一張基準要跟好幾張比（12/8 繼續編輯連拍）
+        if call.getBool("keepA") != true { Self.grabs[a] = nil }; if call.getBool("keepB") != true { Self.grabs[b] = nil }   // keepA：同一張基準要跟好幾張比（12/8 繼續編輯連拍）
         guard A.w == B.w, A.h == B.h else { call.reject("尺寸不同"); return }
         let blurR = call.getInt("blur") ?? 0
         DispatchQueue.global(qos: .userInitiated).async {

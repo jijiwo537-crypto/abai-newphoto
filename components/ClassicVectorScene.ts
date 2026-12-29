@@ -39,6 +39,10 @@ export type SceneEntry = {
 /** 畫面外多畫的一圈（CSS px）：快速滑動時剛滑進來的部分已經畫好了 */
 const SCENE_MARGIN = 64;
 
+/** 一件東西整體怎麼疊：of＝同一件東西；mix＝混合模式；alpha＝整體透明度；fade＝這一塊要乘的透明度（併成一張時是 1）；whole＝自己一塊就要先畫成一張 */
+type SceneLook={of:object;mix:GlobalCompositeOperation|null;alpha:number;fade:number;whole?:boolean};
+type SceneJob={z:number;own?:string|null;line?:boolean;look?:SceneLook;paint:()=>void};
+
 export class ClassicVectorScene {
   private entries = new Map<string, SceneEntry>();
   private surfaces: HTMLCanvasElement[] = [];
@@ -104,10 +108,25 @@ export class ClassicVectorScene {
   }
 
   /** 照疊放順序重播收集到的每一筆 */
-  private replay(g:CanvasRenderingContext2D,jobs:{z:number;own?:string|null;paint:()=>void}[]) {
-    const active=this.activePhoto;this.activePhoto=null;this.capturingBackdrop=true;
-    try{for(const job of jobs.sort((a,b)=>a.z-b.z)){g.save();try{job.paint();}finally{g.restore();}}}
-    finally{this.capturingBackdrop=false;this.activePhoto=active;}
+  private replay(g:CanvasRenderingContext2D,jobs:SceneJob[]) {
+    const active=this.activePhoto;this.activePhoto=null;this.capturingBackdrop=true;let under:HTMLCanvasElement|null=null;
+    const one=(job:SceneJob)=>{g.save();try{job.paint();}finally{g.restore();}};
+    try{
+      const list=jobs.sort((a,b)=>a.z-b.z);
+      for(let i=0;i<list.length;){
+        const look=list[i].look;let n=1;while(look&&i+n<list.length&&list[i+n].look?.of===look.of)n++;
+        /* 同一件東西分成影子、照片幾塊：有混合或半透明時先併成一張，再整張疊上去（畫面和成品都是這個順序）。
+           各自疊的話，照片會跟自己的影子再混一次 */
+        if(!look||!(look.whole||n>1)||!look.mix&&look.alpha>=1){for(let j=0;j<n;j++){const l=list[i+j].look;g.save();try{if(l){if(l.mix)g.globalCompositeOperation=l.mix;l.fade=l.alpha;}one(list[i+j]);}finally{g.restore();}}i+=n;continue;}
+        const c=g.canvas,all=(t:CanvasRenderingContext2D)=>{t.setTransform(1,0,0,1,0,0);t.globalAlpha=1;t.globalCompositeOperation='source-over';t.filter='none';};
+        under??=document.createElement('canvas');if(under.width!==c.width)under.width=c.width;if(under.height!==c.height)under.height=c.height;
+        const u=under.getContext('2d')!;all(u);u.clearRect(0,0,c.width,c.height);u.drawImage(c,0,0);
+        g.save();all(g);g.clearRect(0,0,c.width,c.height);g.restore();
+        for(let j=0;j<n;j++){list[i+j].look!.fade=1;one(list[i+j]);}
+        u.globalAlpha=look.alpha;if(look.mix)u.globalCompositeOperation=look.mix;u.drawImage(c,0,0);
+        g.save();all(g);g.clearRect(0,0,c.width,c.height);g.drawImage(under,0,0);g.restore();i+=n;
+      }
+    }finally{if(under)under.width=under.height=1;this.capturingBackdrop=false;this.activePhoto=active;}
   }
 
   /** 把 z 以下的內容（頁面底色、紋理、佈局、照片、影片、文字、圖形）照目前的樣子畫進 target：交給原生縮放、捲動、排序用的圖。
@@ -158,7 +177,7 @@ export class ClassicVectorScene {
   private collect(host:HTMLElement,g:CanvasRenderingContext2D,z:number,density:number,root:DOMMatrix,k:number,hr:DOMRect,keys:unknown[],whole?:(layout:string,unit:DOMMatrix,W:number,H:number)=>HTMLCanvasElement|null) {
     const sheets=new Map<HTMLElement,boolean>();
     const screenToScene=new DOMMatrix([1/k,0,0,1/k,-hr.left/k,-hr.top/k]);
-    const jobs:{z:number;own?:string|null;line?:boolean;paint:()=>void}[]=[],ownOf=(node:Element)=>{const w=node.closest<HTMLElement>('[data-layout-wrapper], [data-floating-id]');return w?.dataset.floatingId??w?.dataset.layoutId;};
+    const jobs:SceneJob[]=[],ownOf=(node:Element)=>{const w=node.closest<HTMLElement>('[data-layout-wrapper], [data-floating-id]');return w?.dataset.floatingId??w?.dataset.layoutId;};
     const tokens=this.backdropTokens,token=(o:object)=>{if(!tokens.has(o))tokens.set(o,++this.backdropSerial);return tokens.get(o);};
     let cacheable=true;
     const cssMatrix=(node:Element,exactW=0,exactH=0)=>{
@@ -210,7 +229,8 @@ export class ClassicVectorScene {
     for(const node of host.querySelectorAll<HTMLCanvasElement|HTMLImageElement|HTMLVideoElement>('[data-layout-wrapper] canvas, [data-floating-id] canvas, [data-floating-id] img, [data-floating-id] video')){
       if(owned(node)||level(node)>=z||!node.getBoundingClientRect().width||getComputedStyle(node).visibility==='hidden')continue;
       cacheable=false;
-      jobs.push({z:level(node),own:ownOf(node),paint:()=>{
+      const float=node.closest<HTMLElement>('[data-floating-id]'),look:SceneLook|undefined=float?{of:float,mix:(float.style.mixBlendMode||null) as GlobalCompositeOperation|null,alpha:Number(getComputedStyle(float).opacity),fade:1}:undefined;
+      jobs.push({z:level(node),own:ownOf(node),look,paint:()=>{
         if(node instanceof HTMLImageElement&&(!node.complete||!node.naturalWidth))return;
         if(node instanceof HTMLVideoElement&&node.readyState<2)return;
         for(let n:HTMLElement|null=node.parentElement;n&&n!==host;n=n.parentElement){const style=getComputedStyle(n);if(style.overflow==='hidden'||style.overflow==='clip'){const c=cssMatrix(n);setScreen(c.m);g.beginPath();const br=Math.min(parseFloat(style.borderRadius)||0,c.w/2,c.h/2);
@@ -225,13 +245,14 @@ export class ClassicVectorScene {
         /* 佈局的底圖四邊多畫了一圈、靠自己的 clip-path 裁掉：這裡也要照裁，不然沒有間距的佈局會大一圈 */
         const cut=/^polygon\((?:[a-z]+,)?(.+)\)$/.exec(getComputedStyle(node).clipPath)?.[1].split(',').map(p=>p.trim().split(/ +/).map(parseFloat));
         if(cut&&cut.length>2&&cut.every(p=>p.length===2&&p.every(Number.isFinite))){g.beginPath();cut.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.closePath();g.clip();}
-        g.globalAlpha=alpha(node);const mix=node.closest<HTMLElement>('[data-floating-id]')?.style.mixBlendMode;if(mix)g.globalCompositeOperation=mix as GlobalCompositeOperation;g.drawImage(node,0,0,w,h);
+        g.globalAlpha=look?look.alpha>0?alpha(node)/look.alpha*look.fade:0:alpha(node);g.drawImage(node,0,0,w,h);
       }});
     }
     for(const [entryId,entry] of this.entries)if(entry.z<z){
       const revision=entry.backdropKey?.();if(revision===undefined)cacheable=false;
       keys.push([token(entry),entry.z,revision,typeof entry.opacity==='function'?entry.opacity():entry.opacity??1]);
-      jobs.push({z:entry.z,own:entryId,paint:()=>{g.setTransform(root);if(entry.blend)g.globalCompositeOperation=entry.blend;g.globalAlpha=typeof entry.opacity==='function'?entry.opacity():entry.opacity??1;entry.paint(g,density);}});
+      const see=typeof entry.opacity==='function'?entry.opacity():entry.opacity??1,look:SceneLook|undefined=entry.blend?{of:entry,mix:entry.blend as GlobalCompositeOperation,alpha:see,fade:1,whole:true}:undefined;
+      jobs.push({z:entry.z,own:entryId,look,paint:()=>{g.setTransform(root);g.globalAlpha=look?look.fade:see;entry.paint(g,density);}});
     }
     return {jobs,cacheable,setScreen,level};
   }
