@@ -119,5 +119,27 @@ export function zoomSteps(q: Kit): { id: string; name: string; run: () => Promis
     }
     return { ok, detail: lines.join('；') };
   };
-  return [...Object.keys(NAMES).map(t => ({ id: `zoomFeel-${t}`, name: `照片縮放手感：${NAMES[t]}`, run: one(t) })), { id: 'zoomHero', name: '照片一飛進來就縮放：不能看到兩張照片（編輯、美顏、仿色）', run: hero }];
+  /** 12/29 使用者：「放到比較大的時候，四周有一圈東西在上面，過一陣子又消失」。純灰照片蓋滿舞台時，每個像素都該是同一個灰 */
+  const ring = async (): Promise<Out> => {
+    const lines: string[] = []; let ok = true; const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
+    const np: any = await nativePlugin<any>('NativePreview').catch(() => null), qa: any = await nativePlugin<any>('ABAIQA').catch(() => null), hand = zoomFingers(np); if (!qa?.screenGrab) return { ok: false, detail: '這台沒有截圖接口' };
+    try {
+      const c = document.createElement('canvas'); c.width = 1500; c.height = 2000; const g = c.getContext('2d')!; g.fillStyle = '#a0a0a0'; g.fillRect(0, 0, 1500, 2000); const blob = await new Promise<Blob>(r => c.toBlob(b => r(b!), 'image/jpeg', .95)), f = new File([blob], 'qa-gray.jpg', { type: 'image/jpeg' });
+      try { const { rememberNativeFile } = await import('./nativeBridge'), { blobToNativeFile } = await import('./nativeImage'); rememberNativeFile(f, await blobToNativeFile(blob, 'jpg')); } catch { /* 電腦上空跑 */ }
+      (window as any).__abaiQAFiles = () => [f]; q.enter('edit'); await q.settle(); for (let w = 0; w < 150 && !(content() && photoOf(content()!)); w++) await q.sleep(100); await q.sleep(2500);
+      const native = () => !!np && !!(window as any).__abaiEditNativeState?.zoomOK; for (let w = 0; w < 50 && !native(); w++) await q.sleep(100); say(native(), '手指由原生直接接');
+      const s = content()!.parentElement!.getBoundingClientRect(), cx = s.left + s.width / 2, cy = s.top + s.height / 2;
+      const odd = async (key: string) => { const r = await qa.screenGrab({ key, x: s.left, y: s.top, w: s.width, h: s.height, hd: true, pixels: true }), a = Uint8Array.from(atob(r.px), v => v.charCodeAt(0)), W = r.w as number, H = r.h as number, z = W / s.width, at = (x: number, y: number) => a[(Math.min(H - 1, y) * W + Math.min(W - 1, x)) * 4 + 1], base = at(W >> 1, H >> 1);
+        let edge = 0, inner = 0, ne = 0, ni = 0, most = 0; for (let y = 1; y < H - 1; y += 2) for (let x = 1; x < W - 1; x += 2) { const d = Math.abs(at(x, y) - base), near = Math.min(x, y, W - 1 - x, H - 1 - y) < 16 * z; if (near) { ne++; if (d > 3) edge++; } else { ni++; if (d > 3) inner++; } most = Math.max(most, d); }
+        const row = [0, 4, 8, 12, 15, 18, 24].map(p => at(Math.round(p * z) + 1, H >> 1)), col = [0, 4, 8, 12, 15, 18, 24].map(p => at(W >> 1, H - 2 - Math.round(p * z))); return { edge: edge / ne * 100, inner: inner / ni * 100, most, base, row, col }; };
+      const show = (o: Awaited<ReturnType<typeof odd>>) => `最外圈 16 點有 ${o.edge.toFixed(1)}%、裡面有 ${o.inner.toFixed(1)}% 的像素不是照片的灰（${o.base}），最多差 ${o.most}；左邊往裡 ${o.row.join(',')}、下面往裡 ${o.col.join(',')}`;
+      for (const [name, to] of [['放大一點', 110], ['放到很大', 185]] as [string, number][]) {
+        hand.send('down', 1, cx - 45, cy); hand.send('down', 2, cx + 45, cy); await frame(); for (let i = 1; i <= 24; i++) { const r = 45 + (to - 45) * i / 24; hand.send('move', 1, cx - r, cy); hand.send('move', 2, cx + r, cy); await frame(); }
+        await q.sleep(150); const held = await odd('ring-held'); hand.up(); await q.sleep(1500); const after = await odd('ring-after'); say(held.edge < .5, `${name}、還按著：${show(held)}`); say(after.edge < .5 && Math.abs(after.edge - held.edge) < .5, `${name}、放手停好：${show(after)}`);
+        hand.send('down', 1, cx - 185, cy); hand.send('down', 2, cx + 185, cy); await frame(); for (let i = 1; i <= 24; i++) { const r = 185 - 160 * i / 24; hand.send('move', 1, cx - r, cy); hand.send('move', 2, cx + r, cy); await frame(); } hand.up(); await q.sleep(1300);
+      }
+    } catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e)}`); } finally { hand.up(); await q.backHome(); }
+    return { ok, detail: lines.join('；') };
+  };
+  return [{ id: 'zoomRing', name: '編輯：放大到很大時，照片四周沒有多出一圈東西（按著、放手都一樣）', run: ring }, ...Object.keys(NAMES).map(t => ({ id: `zoomFeel-${t}`, name: `照片縮放手感：${NAMES[t]}`, run: one(t) })), { id: 'zoomHero', name: '照片一飛進來就縮放：不能看到兩張照片（編輯、美顏、仿色）', run: hero }];
 }
