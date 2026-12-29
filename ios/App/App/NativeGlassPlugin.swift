@@ -960,7 +960,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         let store = UserDefaults.standard
         if call.getBool("reset") == true {
             #if DEBUG
-            guard Bundle.main.bundleIdentifier == "com.abai.photo.quality" else {
+            guard ABAIVariant.diagnostics else {
                 call.reject("QA reset unavailable")
                 return
             }
@@ -1269,7 +1269,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
                     else { self.playHomeDockEntrance(overlay) }
                     self.homeTabOverlay = overlay
                     self.homeTabController = controller
-                    if Bundle.main.bundleIdentifier == "com.abai.photo.quality" {
+                    if ABAIVariant.diagnostics {
                         DispatchQueue.main.async { [weak overlay, weak controller] in
                             guard let overlay, let controller, controller.view.window != nil else { return }
                             let bar = overlay.convert(controller.tabBar.bounds, from: controller.tabBar)
@@ -1325,7 +1325,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
                 self.homeTabOverlay = overlay
                 self.homeTabController = controller
                 self.homeTabModel = model
-                if Bundle.main.bundleIdentifier == "com.abai.photo.quality" {
+                if ABAIVariant.diagnostics {
                     DispatchQueue.main.async { [weak overlay, weak controller] in
                         guard let overlay, let view = controller?.view, view.window != nil,
                               overlay.bounds.width > 0, view.bounds.height > 0 else { return }

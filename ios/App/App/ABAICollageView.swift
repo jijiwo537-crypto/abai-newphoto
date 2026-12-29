@@ -303,6 +303,7 @@ final class ABAICollageViewController: UIViewController, PHPickerViewControllerD
     private enum PickTarget { case mask, base }
     private var pickTarget: PickTarget = .mask
     private func pickPhoto(for t: PickTarget) {
+        guard ABAIVariant.photos else { return }
         pickTarget = t
         var cfg = PHPickerConfiguration(); cfg.filter = .images; cfg.selectionLimit = 1
         let p = PHPickerViewController(configuration: cfg); p.delegate = self

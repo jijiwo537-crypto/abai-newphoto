@@ -187,6 +187,7 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
 
     /// 參數：limit（0＝不限）、filter（images／videos／any）
     @objc func pick(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.reject(ABAIVariant.noPhotos); return }
         DispatchQueue.main.async {
             guard self.pickCall == nil, let host = self.bridge?.viewController,
                   host.viewIfLoaded?.window != nil, host.presentedViewController == nil else {
@@ -270,6 +271,8 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
 
     /// level：addOnly（只存新照片）或 readWrite（改原本那張需要）
     @objc func authorize(_ call: CAPPluginCall) {
+        /* 測試 App 存檔不進相簿（見 save），所以「只存」當成可以，「讀寫」一律拒絕 */
+        guard ABAIVariant.photos else { call.resolve(["status": call.getString("level") == "readWrite" ? "denied" : "authorized"]); return }
         let level: PHAccessLevel = (call.getString("level") == "readWrite") ? .readWrite : .addOnly
         PHPhotoLibrary.requestAuthorization(for: level) { status in
             let s: String
@@ -289,6 +292,10 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
     /// 參數：path、kind（photo／video）、assetId（選擇性）、adjustment（編輯清單 JSON，選擇性）
     @objc func save(_ call: CAPPluginCall) {
         guard let url = ABAIImageCore.fileURL(from: call.getString("path") ?? "") else { call.reject("沒有路徑"); return }
+        if ABAIVariant.isQA {
+            do { call.resolve(["saved": true, "mode": "created", "rawMode": 0, "assetId": try ABAIVariant.keep(url)]) } catch { call.reject(error.localizedDescription) }
+            return
+        }
         let isVideo = call.getString("kind") == "video"
         let assetId = call.getString("assetId")
         let adjustment = call.getString("adjustment")
@@ -317,6 +324,7 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
 
     /// rawMode：0＝成品主檔＋DNG 附屬，1＝只存成品。前一種被系統拒絕才退到下一種
     private func createNew(url: URL, isVideo: Bool, raw: URL? = nil, rawMode: Int = 0, attempt: Int = 0, finish: @escaping (Result<[String: Any], Error>) -> Void) {
+        guard ABAIVariant.photos else { finish(.failure(NSError(domain: "abai", code: 1, userInfo: [NSLocalizedDescriptionKey: ABAIVariant.noPhotos]))); return }
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
                 finish(.failure(NSError(domain: "abai", code: 1, userInfo: [NSLocalizedDescriptionKey: "沒有存到相簿的權限"]))); return
@@ -356,6 +364,7 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
     /// 改原本那一張：Photos 保留原圖，加上我們的成品和編輯清單
     private func editOriginal(asset: PHAsset, rendered: URL, adjustment: String,
                               finish: @escaping (Result<[String: Any], Error>) -> Void) {
+        guard ABAIVariant.photos else { finish(.failure(NSError(domain: "abai", code: 1, userInfo: [NSLocalizedDescriptionKey: ABAIVariant.noPhotos]))); return }
         let opts = PHContentEditingInputRequestOptions()
         opts.isNetworkAccessAllowed = true
         opts.canHandleAdjustmentData = { _ in false }
@@ -393,6 +402,7 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
 
     /// 回傳 adjustment（上次在 ABAI 的編輯清單 JSON）和 originalPath（原圖的複本）
     @objc func readAdjustment(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.resolve([:]); return }
         guard let id = call.getString("assetId"),
               let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject else {
             call.resolve([:]); return

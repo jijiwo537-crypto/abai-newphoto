@@ -69,12 +69,14 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
     }
 
     @objc func access(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.resolve(["status": "denied"]); return }
         let s = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         if s == .authorized || s == .limited { startObserving() }
         call.resolve(["status": Self.statusName(s)])
     }
 
     @objc func request(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.resolve(["status": "denied"]); return }
         PHPhotoLibrary.requestAuthorization(for: .readWrite) { s in
             self.startObserving()
             call.resolve(["status": Self.statusName(s)])
@@ -82,7 +84,7 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
     }
 
     private func startObserving() {
-        guard !observing else { return }
+        guard ABAIVariant.photos, !observing else { return }
         observing = true
         PHPhotoLibrary.shared().register(self)
     }
@@ -127,6 +129,7 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
     }
 
     @objc func albums(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.reject(ABAIVariant.noPhotos); return }
         let filter = call.getString("filter") ?? "any"
         work.async {
             var out: [[String: Any]] = []
@@ -152,6 +155,7 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
     }
 
     @objc func assets(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.reject(ABAIVariant.noPhotos); return }
         let album = call.getString("album") ?? "recents"
         let filter = call.getString("filter") ?? "any"
         let offset = max(0, call.getInt("offset") ?? 0)
@@ -314,6 +318,7 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
 
     /// 網頁：這幾張是不是去背圖（只會傳「可能透明」的那些來）
     @objc func alphaFlags(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.reject(ABAIVariant.noPhotos); return }
         let ids = call.getArray("ids", String.self) ?? []
         work.async {
             let fetched = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
@@ -332,6 +337,7 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
     /// 低優先度、一張一張做，不搶畫面；沒有相簿權限就什麼都不做（不會跳詢問）。
     private var warming = false
     @objc func warmAlpha(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.reject(ABAIVariant.noPhotos); return }
         let limit = max(1, min(3000, call.getInt("limit") ?? 800))
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard status == .authorized || status == .limited else { call.resolve(["checked": 0]); return }
@@ -378,6 +384,7 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
 
     /// rawIds({ ids }) → { raw: [id] }：其中哪幾張導入時是 RAW（只看檔案類型與有沒有編輯過，很快）
     @objc func rawIds(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.reject(ABAIVariant.noPhotos); return }
         let ids = (call.getArray("ids") as? [String]) ?? []
         work.async {
             var out: [String] = []
@@ -391,6 +398,7 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
     /// rawHero({ id, size }) → { path }：RAW 照片導入過場用的預覽，用編輯器同一套 RAW 引擎沖（無銳化、同樣的明暗），
     /// 飛的時候看到的就是進編輯後的樣子。不用等整張匯出：直接從相簿讀 RAW 檔到暫存、沖長邊 size 的一張。不是 RAW 回 {}
     @objc func rawHero(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.reject(ABAIVariant.noPhotos); return }
         let id = call.getString("id") ?? ""
         let size = CGFloat(max(256, min(2048, call.getInt("size") ?? 1024)))
         work.async {
@@ -409,6 +417,7 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
     }
 
     @objc func thumbs(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.reject(ABAIVariant.noPhotos); return }
         let ids = (call.getArray("ids") as? [String]) ?? []
         let size = max(64, min(1024, call.getInt("size") ?? 360))
         /* 導入過場用的大縮圖：RAW 照片不給（Apple 沖的預覽有銳化，跟編輯器裡我們沖的無銳化版本不一樣，換過去會跳一下） */
@@ -455,6 +464,7 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
     // MARK: 匯出原檔
 
     @objc func export(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.reject(ABAIVariant.noPhotos); return }
         let ids = (call.getArray("ids") as? [String]) ?? []
         work.async {
             let fetched = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
@@ -563,6 +573,7 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
     // MARK: 權限相關
 
     @objc func manageLimited(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.reject(ABAIVariant.noPhotos); return }
         DispatchQueue.main.async {
             guard let vc = self.bridge?.viewController else { call.resolve(); return }
             self.startObserving()

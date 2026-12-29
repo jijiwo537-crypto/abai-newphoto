@@ -75,7 +75,14 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     private static var mainPing: CFTimeInterval = 0
     private static var stuckReported = false
     private static var watchdog: DispatchSourceTimer?
-    private static var scenarioName: String {
+    private static let scenarioName: String = {
+        let s = launchArgument()
+        guard !s.isEmpty, ABAIVariant.isQA else { return s }
+        let args = ProcessInfo.processInfo.arguments, i = args.firstIndex(of: "-abaiCommit")
+        if ABAIVariant.allows(s, commit: i.flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "") { return s }
+        write("QA REFUSED scenario=\(s) commit=\(ABAIVariant.commit)"); return ""
+    }()
+    private static func launchArgument() -> String {
         if let v = UserDefaults.standard.string(forKey: "abaiQA"), !v.isEmpty { return v }
         let args = ProcessInfo.processInfo.arguments
         if let i = args.firstIndex(of: "-abaiQA"), i + 1 < args.count { return args[i + 1] }
@@ -89,6 +96,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         /* 測試期間（和兩輪測試之間的等待）手機不要自動鎖：鎖了之後沒有人在旁邊就接不下去。只有電腦帶這兩個參數打開時才算，平常開 App 不受影響 */
         if !s.isEmpty || ProcessInfo.processInfo.arguments.contains("-abaiAwake") { DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = true } }
         guard !s.isEmpty else { return }
+        if ABAIVariant.isQA { Self.write("QA IDENTITY bundle=\(Bundle.main.bundleIdentifier ?? "") commit=\(ABAIVariant.commit) scenario=\(s)") }
         Self.write("native loaded scenario=\(s) args=\(ProcessInfo.processInfo.arguments.dropFirst().joined(separator: " "))")
         /* App 切到背景、收到記憶體警告、網頁的處理程序被系統收掉：都記下來 */
         let nc = NotificationCenter.default

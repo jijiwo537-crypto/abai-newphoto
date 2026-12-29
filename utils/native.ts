@@ -24,6 +24,7 @@ export const isHomeScreenWebApp = (): boolean =>
 
 export { isNative } from './isNative';
 import { isNative } from './isNative';
+import { IS_QA_APP } from './appVariant';
 
 /**
  * App 的自訂網址協定。第三方登入授權完，系統瀏覽器要靠它把使用者送回 App。
@@ -32,7 +33,7 @@ import { isNative } from './isNative';
  *   ② iOS 專案 Info.plist 的 CFBundleURLSchemes
  *   ③ Supabase 後台 → Authentication → URL Configuration → Redirect URLs
  */
-export const APP_SCHEME = 'com.abai.photo';
+export const APP_SCHEME = IS_QA_APP ? 'com.abai.photo.qa' : 'com.abai.photo';
 
 /**
  * App 啟動時做一次的原生設定。網頁環境會在第一行就回去，一個外掛都不會載。

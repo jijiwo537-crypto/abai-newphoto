@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --import ./tests/support/collage-source.mjs --test tests/*.test.mjs",
+    "qa:app": "node scripts/qa-app/cli.mjs",
     "test:golden": "CHANNEL=chrome node tests/native-parity/scene/run.cjs && CHANNEL=chrome node tests/native-parity/scene/layout-golden.cjs"
   },
   "dependencies": {

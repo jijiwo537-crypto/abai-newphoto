@@ -1470,3 +1470,12 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 八種都接手、120 格、漏 0 格，圖層自己畫的不是黑的、顯示卡沒出錯；但系統截圖整塊不同。**手機上到底黑不黑還沒有人看過，不能說沒問題。**
 - 上一版「停手後跟系統同一次更新」沒生效：手指按著不動時每格都走 `apply()→place()`，一直被當成有變動。現在 `posed` 一樣就不重畫（也省電）。
 - 判定拆成三個：系統回報真的顯示到螢幕的格數（`addPresentedHandler`）、讀回內容用一般圖層蓋在同一位置比對（`stand`）、原本的系統截圖。系統截圖沒過就照樣算沒過，不放寬。
+
+### 12/30 獨立的「ABAI 測試」App 與固定入口（阿白同意建立）
+- **以後實機測試只用這個，不再用使用者的 ABAI 跑。** 代號 `com.abai.photo.qa`，資料自成一份；不登入、沒有回跳網址、沒有共用容器與鑰匙圈群組。這是「不要裝成另一個 App」的唯一例外；使用者的 ABAI 仍是 `com.abai.photo.quality`。
+- 指令：`node scripts/qa-app/cli.mjs check｜compile｜build｜install｜run 項目…｜results`。規則都在 `scripts/qa-app/rules.mjs`（手機序號雜湊、動作、測試名單），不接受其他參數；要改就改檔、走提交。
+  - `compile` 不簽章，只檢查編得過；`build` 要簽章，團隊編號放在 `~/Library/Application Support/ABAI-QA-App/team.txt`，不會自動申請描述檔，第一次由阿白在 Xcode 處理。
+  - 只編、只跑已提交的版本；安裝前核對代號、版本、權限；手機上的 App 也會自己核對版本，不符就不跑。
+- 相簿：瀏覽、選照片、讀原圖一律擋下；「存到相簿」改放 App 自己的 `Documents/qa-saved`（留 3 份）。所以**真的存進相簿、從相簿匯入、相機、真實 RAW／影片素材這些測試不在名單上**，要另外安排。
+- 新增會碰相簿的原生程式時，要先用 `ABAIVariant.photos` 擋（`tests/qa-app.test.mjs` 會查）。改了 `Info.plist` 要同步 `Info-QA.plist`（同一個測試會查）。
+- 使用者的 ABAI 目前仍接受舊的測試參數；新入口在手機上驗證可用後再關掉。

@@ -179,7 +179,7 @@ public class NativeCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoData
 
     private func reportCameraStart(_ state: String, detail: String? = nil) {
         #if DEBUG
-        guard Bundle.main.bundleIdentifier == "com.abai.photo.quality",
+        guard ABAIVariant.diagnostics,
               let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
         let record: [String: Any] = ["state": state, "detail": detail ?? "", "at": Date().timeIntervalSince1970]
         if let bytes = try? JSONSerialization.data(withJSONObject: record) {

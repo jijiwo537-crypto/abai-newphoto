@@ -1,6 +1,7 @@
 import { shellSteps } from "./nativeQAShell";
 import { zoomSteps } from "./nativeQAZoom";
 import { QA_BACKUP, isProtect, protectOrder } from "./qaProtect";
+import { IS_QA_APP } from "./appVariant";   // 獨立測試 App 裡沒有使用者的作品，留下的草稿都是測試自己的
 import { crosspageSteps, snapSpeedCheck, swapLiftCheck } from "./nativeQACrosspage";
 /* iOS 模擬器自動測試（對應 ios/App/App/QAPlugin.swift、.github/workflows/ios.yml）。
  *
@@ -819,7 +820,7 @@ async function scenarioPro(run: string) {
     for (let k = 0; k < 8 && typeof (window as any).__abaiQAResume !== 'function'; k++) await sleep(500);
     /* 12/28 使用者：「之後都不用問我手機上的專案存好了沒，現在都是測試版，你可以隨意覆蓋」→ 名字帶 -over 的這一輪不停下來：
        照下面那段先接回、存成草稿（不刪東西），存不進去（專案滿了）才放棄 */
-    if (typeof (window as any).__abaiQAResume === 'function' && !r29 && proLoad()?.run !== run && !run.includes('-over')) {
+    if (typeof (window as any).__abaiQAResume === 'function' && !r29 && proLoad()?.run !== run && !run.includes('-over') && !IS_QA_APP) {
       /* 12/24：手機上有一份還沒存的編輯，不是這一輪測試留下的 → 可能是使用者的。以前會「接回再存」，那次專案滿 18 個存不進去、
          測試又照跑，最後用「不儲存」離開，把使用者的草稿清掉了。現在什麼都不按、整輪不跑，留給使用者自己決定 */
       const why = '手機上有一份還沒存的編輯（不是測試留下的）：整輪沒有跑，也沒有動它。請先在 App 裡存好或放棄，再重跑';
