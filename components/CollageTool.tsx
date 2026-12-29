@@ -68,7 +68,7 @@ import { panLimit, rubber, rubberK, settleAt, settled, settleTarget, SETTLE_MS }
 import { canvasCopy, canvasDissolve, canvasFree, canvasMix, smooth } from '../utils/canvasDissolve';
 import { LIFT_RISE, MotionLift } from '../utils/motionLift';
 import { atRest, planOutro, settleAnim } from '../utils/motionOutro';
-import { overlayTheme, canvasPngOffMain, setCoarseCube, setWebMotion, isWebMotion, collageMorph, punchWorking, setLayerCamProvider, setLayerCamSetter, setLayerFitSetter, setLayerLiftSetter, type LiftEnd, type LiftRedraw, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, nativeSeriesOk, type LayerSpatial, type LayerGlobal } from '../utils/nativeCollageLayer';
+import { overlayTheme, veilNative, canvasPngOffMain, setCoarseCube, setWebMotion, isWebMotion, collageMorph, punchWorking, setLayerCamProvider, setLayerCamSetter, setLayerFitSetter, setLayerLiftSetter, type LiftEnd, type LiftRedraw, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, nativeSeriesOk, type LayerSpatial, type LayerGlobal } from '../utils/nativeCollageLayer';
 import { nativePathOf, rememberNativePath } from '../utils/nativeBridge';
 import { surfaceGl } from '../utils/fxSurfaceGl';
 import {emptyCellSeparators,SOLID_PLUS_PATH} from '../utils/photoCellChrome';
@@ -7174,6 +7174,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
      第三輪把簡易拼圖也拉進手勢中同一層畫：編輯過的照片手勢中改由網頁畫、放手再交回原生，兩種畫法來回換 → 位置／清晰度跳。
      簡易拼圖退回手機 v134 原本做法（手勢中照樣原生畫），創意拼圖不變 */
   const webHoldRef = useRef<(on: boolean) => void>(() => {});
+  /** 拖佔比、切換比例中（到原生穩定接回為止）：整張由網頁畫，底下那張原生照片要蓋住（見 veilNative）。兩指縮放不算 */
+  const webHeldRef = useRef(false), veilAfterPaint = () => { if (!simple) veilNative(webHeldRef.current && ovSideRef.current === 'web'); };
   const nativeOwnsPinchRef = useRef(nativeOwnsPinch); nativeOwnsPinchRef.current = nativeOwnsPinch;
   useEffect(() => {
     if (simple) return;
@@ -7187,7 +7189,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const wmCount = () => +(g.__abaiLayerState?.webMotion ?? 0);
     const stopSettle = () => { if (settleRaf) cancelAnimationFrame(settleRaf); settleRaf = 0; };
     const handBack = (forced: boolean) => {
-      stopSettle(); const drew = wmCount() > wm0; on = false; hard = false; setWebMotion(false);
+      stopSettle(); const drew = wmCount() > wm0; on = false; hard = false; webHeldRef.current = false; setWebMotion(false);
       /* 測試用：放手到交回原生多久、是不是等到逾時才強迫交回 */
       if (upAt) { (g.__abaiWmHandoff ||= []).push({ ms: Math.round(performance.now() - upAt), forced, drew }); if (g.__abaiWmHandoff.length > 40) g.__abaiWmHandoff.shift(); }
       upAt = 0;
@@ -7205,7 +7207,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         settle();
       });
     };
-    const down = (e: PointerEvent) => { const s = stage(); if (s && e.target instanceof Node && s.contains(e.target)) { ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); stopSettle(); } };
+    const down = (e: PointerEvent) => { const s = stage(); if (s && e.target instanceof Node && s.contains(e.target)) { ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); stopSettle(); if (!held && webHeldRef.current) { webHeldRef.current = false; veilNative(false); } } };
     const move = (e: PointerEvent) => {
       const p = ptrs.get(e.pointerId); if (!p) return;
       if (!downMovedRef.current && ptrs.size === 1 && Math.hypot(e.clientX - p.x, e.clientY - p.y) >= 3) { downMovedRef.current = true; if (paintSeqRef.current !== overlayAckRef.current) overlayPaintedRef.current(); }
@@ -7231,7 +7233,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       if (want === held) return;
       if (want) {
         if (!allowed() || !nativeLayerRef.current?.active || activeTabRef.current === 'motion') return;
-        held = true; hard = true; stopSettle(); if (!on) { on = true; wm0 = wmCount(); setWebMotion(true); }
+        held = true; webHeldRef.current = true; hard = true; stopSettle(); if (!on) { on = true; wm0 = wmCount(); setWebMotion(true); }
       } else { held = false; if (!on || ptrs.size) return; upAt = performance.now(); calm = 0; stopSettle(); settle(); }
     };
     window.addEventListener('pointerdown', down, true); window.addEventListener('pointermove', move, true);
@@ -7241,7 +7243,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   }, [simple]);
   regionPaintRef.current=()=>{
     if(imageExportInProgress.current)return;
-    if(canvasRef.current){lastPatternPaintRef.current=null;renderToCanvasRef.current(canvasRef.current,previewScaleRef.current);}
+    if(canvasRef.current){lastPatternPaintRef.current=null;renderToCanvasRef.current(canvasRef.current,previewScaleRef.current);if(webHeldRef.current)veilAfterPaint();}
     if(import.meta.env.DEV&&stageRef.current)stageRef.current.dataset.photoTransforms=JSON.stringify(photoRegionRef.current?.photos.map(p=>({src:p.src,zoom:p.zoom||1,x:p.offsetX||0,y:p.offsetY||0})));
   };
   renderToCanvasRef.current = renderToCanvas; renderSceneRef.current = renderScene;
@@ -8003,14 +8005,18 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     liveRatio.current = ratio; viewTRef.current = { k: 1, tx: 0, ty: 0 };
     const w = b.w * b.k, h = b.h * b.k;
     if (frame.parentElement) { frame.parentElement.style.transition = 'none'; frame.parentElement.style.transform = `translate(${b.tx}px, ${b.ty}px)`; }
-    frame.style.transition = 'none'; frame.style.transform = ''; frame.style.width = `${w}px`; frame.style.height = `${h}px`; sizeChrome(w, h, b.tx, b.ty);
+    /* 排版位置只會落在整數點上（一次跳 3 個像素），慢下來的那段看起來會抖 → 動畫中排版大小固定是終點，中間的樣子用位移＋縮放走，位置是連續的 */
+    const end = ratioRun.current?.to, W = end ? end.w : w, H = end ? end.h : h;
+    frame.style.transition = 'none'; frame.style.width = `${W}px`; frame.style.height = `${H}px`;
+    frame.style.transform = Math.abs(W - w) < .01 && Math.abs(H - h) < .01 ? '' : `translate(${(W - w) / 2}px, ${(H - h) / 2}px) scale(${w / W}, ${h / H})`;
+    sizeChrome(w, h, b.tx, b.ty);
     return true;
   };
   const paintRatio = (b: RatioBox, ratio: number) => {
     const canvas = canvasRef.current; if (!canvas || !imageState || !placeRatio(b, ratio)) return;
     const cs = collageSizeOf(layout, imageState.baseW, imageState.baseH, maskScale, ratio);
     baseCssWRef.current = b.w; previewScaleRef.current = fitScale(b.w, cs.w, 1); lastPatternPaintRef.current = null;
-    renderToCanvasRef.current(canvas, previewScaleRef.current);
+    renderToCanvasRef.current(canvas, previewScaleRef.current); veilAfterPaint();
     const rect = document.querySelector('[data-base-selection-rect]') as SVGRectElement | null;
     if (rect) {
       const g = layoutGeometry(layout, imageState.baseW, imageState.baseH, maskScale, ratio);
@@ -10518,7 +10524,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                         if(frame.parentElement){frame.parentElement.style.transition='none';frame.parentElement.style.transform='translate(0px,0px)';}
                         frame.style.transition='none';frame.style.transform='';frame.style.width=`${cs.w*fit}px`;frame.style.height=`${cs.h*fit}px`;sizeChrome(cs.w*fit,cs.h*fit,0,0);
                         baseCssWRef.current=cs.w*fit;previewScaleRef.current=scale;lastPatternPaintRef.current=null;
-                        renderToCanvasRef.current(canvas,scale);
+                        renderToCanvasRef.current(canvas,scale); veilAfterPaint();
                         /* 底圖的虛線選中框：拖佔比時就跟著變（這段刻意不經過 React，框也直接改） */
                         const rect=document.querySelector('[data-base-selection-rect]') as SVGRectElement|null;
                         if(rect){

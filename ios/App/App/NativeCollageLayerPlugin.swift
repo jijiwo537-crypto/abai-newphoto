@@ -492,6 +492,19 @@ final class FilmBox { var cg: CGImage? }
         let fill = UIColor(red: color.red, green: color.green, blue: color.blue, alpha: 1).cgColor
         if stageFill.backgroundColor != fill { stageFill.backgroundColor = fill }
     }
+    /* 12/29：網頁自己畫整張拼圖時，用背景原本的顏色蓋住這一層的照片（這一層照樣畫、照樣上屏，掀開時已經是最新的）。
+       顏色跟 workspace 同一份；跟網頁畫面同一次送出，所以不開交易（見 setOverlay） */
+    private let veil: CALayer = { let l = CALayer(); let off: [String: CAAction] = ["backgroundColor": NSNull(), "frame": NSNull(), "position": NSNull(), "bounds": NSNull(), "sublayers": NSNull(), "hidden": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]; l.actions = off; return l }()
+    var veiled: Bool { veil.superlayer != nil }
+    func setVeil(_ on: Bool) {
+        guard on != veiled else { return }
+        guard on, let parent = superview, let base = workspace.backgroundColor ?? (stageFill.superlayer != nil ? UIColor.black.cgColor : nil) else { veil.removeFromSuperlayer(); return }
+        veil.frame = CGRect(origin: CGPoint(x: center.x - bounds.midX, y: center.y - bounds.midY), size: bounds.size); veil.backgroundColor = base; veil.sublayers = nil
+        func patch(_ r: CGRect, _ c: CGColor?) { let l = CALayer(); l.actions = veil.actions; l.frame = r; l.backgroundColor = c; veil.addSublayer(l) }
+        for b in backs { patch(b.rect, UIColor(red: b.color.red, green: b.color.green, blue: b.color.blue, alpha: b.color.alpha).cgColor) }
+        if stageFill.superlayer != nil { patch(stageFill.frame, stageFill.backgroundColor) }
+        parent.layer.insertSublayer(veil, above: layer)
+    }
     var backs: [(rect: CGRect, color: CIColor)] = [] {
         didSet {
             if let parent = superview {
@@ -519,7 +532,7 @@ final class FilmBox { var cg: CGImage? }
         CATransaction.commit()
     }
     override func willMove(toSuperview newSuperview: UIView?) {
-        if newSuperview !== superview { workspace.removeFromSuperlayer() }
+        if newSuperview !== superview { workspace.removeFromSuperlayer(); veil.removeFromSuperlayer() }
         super.willMove(toSuperview: newSuperview)
     }
     /* 12/21 第十八輪（使用者：絕對不能有縫、縮放後每張照片位置好像動了一點）：格子邊剛好落在半個像素上時，
@@ -2524,16 +2537,17 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private var ovWant = false, ovSeq = 0
     private var themeObs: NSKeyValueObservation?
     /// 主題色代碼：#010203＝原生這張顯示；其他＝網頁那層顯示
-    private static func themeSaysNative(_ c: UIColor?) -> Bool {
+    private static func themeSaysNative(_ c: UIColor?, _ blue: Int = 3) -> Bool {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         guard let c = c, c.getRed(&r, green: &g, blue: &b, alpha: &a) else { return false }
-        return Int((r * 255).rounded()) == 1 && Int((g * 255).rounded()) == 2 && Int((b * 255).rounded()) == 3
+        return Int((r * 255).rounded()) == 1 && Int((g * 255).rounded()) == 2 && Int((b * 255).rounded()) == blue
     }
     private func watchTheme(_ web: WKWebView) {
         guard themeObs == nil else { return }
         themeObs = web.observe(\.themeColor, options: [.new]) { [weak self] w, _ in
             guard let self = self else { return }
-            self.setOverlay(Self.themeSaysNative(w.themeColor), "ovTheme")
+            let c = w.themeColor; self.setOverlay(Self.themeSaysNative(c), "ovTheme")
+            let on = Self.themeSaysNative(c, 4); if let v = self.view, v.veiled != on { v.setVeil(on); self.stat(v.veiled ? "veilOn" : "veilOff") }
         }
     }
     private func setOverlay(_ on: Bool, _ why: String) {
@@ -2798,7 +2812,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func gestureStat(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             var r: [String: Any] = self.gStat; r["active"] = self.gesture != nil; r["holding"] = self.view?.gestureScene != nil
-            r["on"] = self.camCfg?.on ?? false; r["hasBase"] = self.scene0 != nil; r["spring"] = self.spring != nil; r["camK"] = Double(self.camNow.k); r["fit"] = self.fitOn
+            r["on"] = self.camCfg?.on ?? false; r["hasBase"] = self.scene0 != nil; r["spring"] = self.spring != nil; r["camK"] = Double(self.camNow.k); r["fit"] = self.fitOn; r["veiled"] = self.view?.veiled ?? false
             if let v = self.view { r["draw"] = "手上第 \(v.generation) 版、畫好=\(v.lastDrawReady)、等著畫=\(v.drawQueued)、在途=\(v.inFlight)、整體特效=\(v.series != nil ? "直接算" : v.spatial != nil ? "光暈層" : "沒有")\(v.spatialPending ? "（\(self.spatialWhy)，試了 \(self.spatialRetry) 次）" : "")" }
             self.gStat = [:]; call.resolve(r)
         }

@@ -429,6 +429,28 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                    同一格有 2 塊以上才算（排除雜訊）。moving＝前後兩格本來就在動（過場中），這時網點、條紋剛好移半格也會像一閃 → 由網頁看佔多少塊再判；
                    連續幾格的只在畫面本來靜止時算（移動中東西經過一塊再離開，也會連續幾格不同） */
                 var flashes: [[String: Any]] = []
+                /* 12/29（使用者影片：切換比例時圖片出現兩張）：畫面上的拼圖一定是一個完整的長方形。
+                   照片跟色塊大小差一格時，外框會變成十字形 → 四個角有兩個以上是背景色，就是疊了兩張 */
+                var doubles: [[String: Any]] = [], boxed = 0
+                if call.getBool("oneBox") == true, let ar = call.getObject("area"), num(ar, "sw") > 0, fr.count > 0 {
+                    let q = Double(fr[0].1.width) / num(ar, "sw"), box = CGRect(x: num(ar, "x") * q, y: num(ar, "y") * q, width: num(ar, "w") * q, height: num(ar, "h") * q).integral
+                    for (i, f) in fr.enumerated() { autoreleasepool {
+                        guard let cut = f.1.cropping(to: box) else { return }
+                        let w = cut.width, h = cut.height; var px = [UInt8](repeating: 0, count: w * h * 4)
+                        guard w > 20, h > 20, let g = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return }
+                        g.interpolationQuality = .none; g.draw(cut, in: CGRect(x: 0, y: 0, width: w, height: h))
+                        let bg = (Int(px[(w + 1) * 4]), Int(px[(w + 1) * 4 + 1]), Int(px[(w + 1) * 4 + 2]))
+                        func fg(_ x: Int, _ y: Int) -> Bool { let k = (y * w + x) * 4; return max(abs(Int(px[k]) - bg.0), abs(Int(px[k + 1]) - bg.1), abs(Int(px[k + 2]) - bg.2)) > 22 }
+                        var col = [Int](repeating: 0, count: w), row = [Int](repeating: 0, count: h)
+                        for y in 0..<h { for x in 0..<w where fg(x, y) { col[x] += 1; row[y] += 1 } }
+                        /* 邊條要夠長才算（排除畫面角落的小按鈕） */
+                        let cm = (col.max() ?? 0) * 2 / 5, rm = (row.max() ?? 0) * 2 / 5
+                        guard cm > 10, rm > 10, let x0 = col.firstIndex(where: { $0 > cm }), let x1 = col.lastIndex(where: { $0 > cm }), let y0 = row.firstIndex(where: { $0 > rm }), let y1 = row.lastIndex(where: { $0 > rm }), x1 - x0 > 12, y1 - y0 > 12 else { return }
+                        boxed += 1
+                        let empty = [(x0 + 1, y0 + 1), (x1 - 1, y0 + 1), (x0 + 1, y1 - 1), (x1 - 1, y1 - 1)].filter { !fg($0.0, $0.1) }.count
+                        if empty >= 2 { doubles.append(["i": i, "ms": Int(f.0), "empty": empty, "box": [x0, y0, x1, y1]]) }
+                    } }
+                }
                 if let ar = call.getObject("area"), num(ar, "sw") > 0, num(ar, "w") > 1, num(ar, "h") > 1, fr.count > 3 {
                     let q = Double(fr[0].1.width) / num(ar, "sw"), box = CGRect(x: num(ar, "x") * q, y: num(ar, "y") * q, width: num(ar, "w") * q, height: num(ar, "h") * q).integral
                     let gw = 36, gh = max(4, Int((36 * box.height / max(1, box.width)).rounded())), size = gw * gh
@@ -491,7 +513,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                     }
                     stills.append(["name": (o["name"] as? String) ?? "", "frames": idx.count, "changed": changed, "worst": (worst * 10).rounded() / 10, "at": at])
                 }
-                call.resolve(["n": fr.count, "ms": fr.last?.0 ?? 0, "wall": wall, "spikes": spikes, "flashes": flashes, "still": stills])
+                call.resolve(["n": fr.count, "ms": fr.last?.0 ?? 0, "wall": wall, "spikes": spikes, "flashes": flashes, "still": stills, "doubles": doubles, "boxed": boxed])
             }
         }
         if live && call.getBool("keep") == true && RPScreenRecorder.shared().isRecording { done(nil); return }

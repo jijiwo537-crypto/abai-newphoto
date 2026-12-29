@@ -85,9 +85,14 @@ let fitSetter: ((ok: boolean, why: string) => void) | null = null;
 export function setLayerFitSetter(fn: ((ok: boolean, why: string) => void) | null) { fitSetter = fn; }
 /* 12/21 第十八輪：創意拼圖的上層（圖案、文字、遮罩）由網頁顯示還是原生顯示，兩邊要在同一格換。
    主題色跟網頁畫面走同一次更新交給 App，原生一收到就切換（NativeCollageLayerPlugin 的 watchTheme）。#010203＝原生顯示、#000000＝網頁顯示 */
-export function overlayTheme(native: boolean) {
+/* 12/29（使用者影片：切換比例時圖片出現兩張、照片從色塊後面超出來）：網頁自己畫整張的時候，原生那張照片還在底下跟著走，
+   位置早晚差一格就從邊緣露出來（量到最多 41 像素）。#010204＝網頁這張已經是完整的一整張 → 原生用背景色把自己的照片蓋住。
+   跟網頁畫面同一次送出，所以蓋上、掀開都不會差格 */
+let themeNative = false, themeVeil = false;
+export function overlayTheme(native: boolean) { themeNative = native; writeTheme(); }
+function writeTheme() {
   const m = document.querySelector('meta[name="theme-color"]'); if (!m) return;
-  const c = native ? '#010203' : '#000000'; if (m.getAttribute('content') !== c) m.setAttribute('content', c);
+  const c = themeNative ? '#010203' : themeVeil ? '#010204' : '#000000'; if (m.getAttribute('content') !== c) m.setAttribute('content', c);
 }
 let pngWorker: Worker | null = null, pngBroken = false, pngSeq = 0;
 const pngWaits = new Map<number, { ok: (b: Blob) => void; no: (e: unknown) => void }>();
@@ -496,7 +501,15 @@ export async function collageMorph(o: MorphMsg): Promise<any> {
   try { return await a.morph(o); } catch { return null; }
 }
 let webMotion = false;
-export function setWebMotion(on: boolean) { webMotion = on; (globalThis as any).__abaiWebMotionNow = on; }   // 測試用：現在是不是同一層畫
+/** 網頁最近一次重畫是不是自己畫了整張（一個洞都沒有）；畫之前記下計數，畫完比一次 */
+let whole = false, wholeAt = { p: 0, n: 0, w: 0 };
+/** 網頁剛畫完主畫面：want＝這段時間整張由網頁顯示 → 把底下的原生照片蓋住；有洞（照片還沒解好）就不蓋 */
+export function veilNative(want: boolean) {
+  if (diag.punched !== wholeAt.p || diag.wmNoImg !== wholeAt.n) whole = false; else if (diag.webMotion !== wholeAt.w) whole = true;
+  wholeAt = { p: diag.punched, n: diag.wmNoImg, w: diag.webMotion };
+  const on = want && webMotion && whole; if (on !== themeVeil) { themeVeil = on; writeTheme(); }
+}
+export function setWebMotion(on: boolean) { webMotion = on; (globalThis as any).__abaiWebMotionNow = on; if (!on) { whole = false; if (themeVeil) { themeVeil = false; writeTheme(); } } }   // 測試用：現在是不是同一層畫
 export function isWebMotion() { return webMotion; }
 const gestureNow = () => { try { return !!(globalThis as any).__abaiViewMoving?.(); } catch { return false; } };
 const geomKey = (path: string, cw: number, v: number[]) => '#' + path + '|' + cw + '|' + v.map(x => Math.round(x * 2)).join(',');   // 螢幕座標，半點為單位
