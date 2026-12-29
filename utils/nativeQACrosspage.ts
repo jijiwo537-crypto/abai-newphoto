@@ -2,6 +2,12 @@
    只用測試照片，不碰相簿、不存檔。手指的觸控與原生分段按鈕要另外用手確認（網頁送不出真的手指）。 */
 import { nativePlugin } from './nativeBridge';
 import { previewRect } from './crosspageGlass';
+/** 出事時把畫面縮成寬 48 點，附在結果裡（RGB、base64） */
+const tinyShot = (p: { w: number; h: number; a: Uint8Array }) => { const W = 48, H = Math.round(p.h * W / p.w); let o = ''; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = (Math.floor((y + .5) * p.h / H) * p.w + Math.floor((x + .5) * p.w / W)) * 4; o += String.fromCharCode(p.a[i], p.a[i + 1], p.a[i + 2]); } return `IMG${W}x${H}:${btoa(o)}:`; };
+
+/** 測試中有沒有真的手指碰到螢幕（測試自己送的觸控 isTrusted 是 false）。只記錄、附在結果裡，不改判定 */
+function realTouches() { const seen: string[] = [], hear = (e: Event) => { if (!e.isTrusted) return; const t = (e as TouchEvent).touches?.[0]; seen.push(`${Math.round(performance.now())}ms(${Math.round(t?.clientX ?? 0)},${Math.round(t?.clientY ?? 0)})×${(e as TouchEvent).touches?.length ?? 1}`); }; addEventListener('touchstart', hear, { capture: true, passive: true });
+  return { text: () => `真的手指碰到 ${seen.length} 次${seen.length ? `：${seen.slice(-6).join('、')}` : ''}`, stop: () => removeEventListener('touchstart', hear, true) }; }
 
 type Out = { ok: boolean; detail: string };
 type Kit = {
@@ -756,25 +762,25 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
       const apart = (p: any, q: any) => { const at = (o: any, x: number, y: number, c: number) => { let t = 0; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) t += o.a[((y + j) * o.w + x + i) * 4 + c]; return t / 9; }; let sum = 0, n = 0, bad = 0; const rows = new Map<number, number>(), cols = new Map<number, number>();
         /* 一整條：至少 3 個取樣點厚（6 個像素＝2 點）才算「多出一塊」；一兩個像素的邊緣是系統快照把網頁那層糊開半個像素 */
         const thick = (m: Map<number, number>, full: number) => { let most = 0; for (const y of m.keys()) most = Math.max(most, Math.min(m.get(y) ?? 0, m.get(y + 2) ?? 0, m.get(y + 4) ?? 0)); return most / full; }; for (let y = 2; y < p.h - 2; y += 2) for (let x = 2; x < p.w - 2; x += 2) { let d = 0; for (let c = 0; c < 3; c++) d = Math.max(d, Math.abs(at(p, x, y, c) - at(q, x, y, c))); sum += d; n++; if (d > 22) { bad++; rows.set(y, (rows.get(y) ?? 0) + 1); cols.set(x, (cols.get(x) ?? 0) + 1); } } const row = thick(rows, p.w / 2), col = thick(cols, p.h / 2); return { mean: sum / n, bad: bad / n * 100, line: Math.max(row, col) * 100, where: [...rows.keys()].length ? `，高 ${(Math.min(...rows.keys()) / p.w * v.width).toFixed(0)}～${(Math.max(...rows.keys()) / p.w * v.width).toFixed(0)}` : '' }; };
-      await qa.whitePause?.({ on: true });
+      const touched = realTouches(); await qa.whitePause?.({ on: true });
       try { for (const pick of [0, 1, 2]) {
         await start(3); const files = (window as any).__abaiQAFiles(), box = previewRect(one('[data-grid-preview-viewport]')!); Object.assign(v, { left: box.left, top: box.top, width: box.width, height: box.height }); await open('layout'); const b = all<HTMLButtonElement>('[data-layout-panel] button').filter(b => /^3張:/.test(b.title))[pick]; if (!b) { r.note(`第 ${pick + 1} 種三格佈局沒有`); continue; } b.click(); await k.sleep(900); await close(); const id = [...all<HTMLElement>('[data-layout-content-wrapper]')].pop()?.dataset.layoutId; if (!id) { r.say(false, '加不進佈局'); break; }
         await api().importMedia(files.slice(0, files.length - api().floats().length)); await k.sleep(1500); await api().fillTestLayout(id, files); await k.sleep(1200); if (pick === 1) { api().patchLayout(id, { seamless: true }); await k.sleep(900); } api().deselect(); await k.sleep(900);
         for (const z of [1.8, .55, 1.31, .82]) {
           await wait(() => api().stage().ready(), 9000); const h = zoomHand(sg, true), now = one('[data-page-id]')!.getBoundingClientRect().width / api().previewW, g = z / now; await h.down(); for (let i = 1; i <= 16; i++) { h.move(1 + (g - 1) * i / 16); await frame(); } const t0 = performance.now(); await h.up(); await wait(() => !api().stage().showing, 3000); await k.sleep(1100); await wait(() => api().stage().ready(), 9000); const readyMs = performance.now() - t0;
-          const rest = await grab('zl-rest'), h2 = zoomHand(sg, true); await h2.down(); await k.sleep(200); const on = api().stage().showing > 0, d = apart(rest, await grab('zl-on')); await h2.up(); await k.sleep(700); const at = one('[data-page-id]')!.getBoundingClientRect().width / api().previewW;
-          r.say(on && d.mean < 1.5 && d.bad < .9 && d.line < 12, `${b.title.replace('3張: ', '')}${pick === 1 ? '（無縫）' : ''} ${at.toFixed(2)} 倍：換手差 ${d.mean.toFixed(2)}、明顯不同 ${d.bad.toFixed(2)}%、最長一條 ${d.line.toFixed(0)}%${d.where}、放手後 ${readyMs.toFixed(0)} 毫秒準備好${on ? '' : `（原生沒接：${api().stage().why}；${(((window as any).__abaiStageLog ?? []) as [number, string][]).filter(v => v[0] > t0).slice(-16).map(v => `${v[0] - Math.round(t0)} ${v[1]}`).join(' | ')}）`}`);
+          const rest = await grab('zl-rest'), h2 = zoomHand(sg, true); await h2.down(); await k.sleep(200); const on = api().stage().showing > 0, held = await grab('zl-on'), d = apart(rest, held); await h2.up(); await k.sleep(700); const at = one('[data-page-id]')!.getBoundingClientRect().width / api().previewW;
+          r.say(on && d.mean < 1.5 && d.bad < .9 && d.line < 12, `${b.title.replace('3張: ', '')}${pick === 1 ? '（無縫）' : ''} ${at.toFixed(2)} 倍：換手差 ${d.mean.toFixed(2)}、明顯不同 ${d.bad.toFixed(2)}%、最長一條 ${d.line.toFixed(0)}%${d.where}、放手後 ${readyMs.toFixed(0)} 毫秒準備好${on ? '' : `（原生沒接：${api().stage().why}；${(((window as any).__abaiStageLog ?? []) as [number, string][]).filter(v => v[0] > t0).slice(-16).map(v => `${v[0] - Math.round(t0)} ${v[1]}`).join(' | ')}）`}${d.mean > 20 ? `；${tinyShot(rest)}${tinyShot(held)}顯示卡重啟 ${(window as any).__abaiSeamLost ?? 0} 次；佈局 ${JSON.stringify(api().layouts())}；現在 ${Math.round(performance.now())}ms、${touched.text()}` : ''}`);
         }
         { const w = one('[data-page-id]')!.getBoundingClientRect().width / api().previewW, h = zoomHand(sg, true); await wait(() => api().stage().ready(), 9000); await h.down(); for (let i = 1; i <= 10; i++) { h.move(1 + (1 / w - 1) * i / 10); await frame(); } await h.up(); await k.sleep(900); }
-      } } finally { await qa.whitePause?.({ on: false }); await sg.qaFingers({ off: true }); }
-      return r.out();
+      } } finally { touched.stop(); await qa.whitePause?.({ on: false }); await sg.qaFingers({ off: true }); }
+      r.note(touched.text()); return r.out();
     } },
     { id: 'crossZoomStress', limitSec: 420, name: '跨頁拼圖：放滿照片的佈局（一般、無縫）連續放大縮小很多次，照片不能有任何一刻消失', run: async () => {
       /* 12/29：crossZoomLayout 有一次抓到無縫佈局縮放後整片照片不見約 3 秒、自己回來。偶發的要多做幾次、放手後一路盯著看 */
       const r = report(), g = window as any, qa = await nativePlugin<any>('ABAIQA').catch(() => null), sg = await nativePlugin<any>('ABAICrossStage').catch(() => null); if (!qa?.screenGrab || !sg?.stats) return { ok: false, detail: '這台沒有截圖接口' };
-      const v = previewRect(one('[data-grid-preview-viewport]') ?? document.body); let looks = 0, last: any = null;
+      const v = previewRect(one('[data-grid-preview-viewport]') ?? document.body); let looks = 0, last: any = null; const touched = realTouches();
       /** 出事時把那張畫面縮成寬 48 點附在結果裡（RGB、base64） */
-      const tiny = () => { const a = Uint8Array.from(atob(last.px), c => c.charCodeAt(0)), W = 48, H = Math.round(last.h * W / last.w); let o = ''; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = (Math.floor((y + .5) * last.h / H) * last.w + Math.floor((x + .5) * last.w / W)) * 4; o += String.fromCharCode(a[i], a[i + 1], a[i + 2]); } return `IMG${W}x${H}:${btoa(o)}:`; }, shape = () => JSON.stringify(api().layouts());
+      const tiny = () => tinyShot({ w: last.w, h: last.h, a: Uint8Array.from(atob(last.px), c => c.charCodeAt(0)) }), shape = () => JSON.stringify(api().layouts());
       try { for (const seam of [true, false]) {
         await start(3); Object.assign(v, previewRect(one('[data-grid-preview-viewport]')!)); await open('layout'); all<HTMLButtonElement>('[data-layout-panel] button').filter(b => /^3張:/.test(b.title))[1]?.click(); await k.sleep(900); await close(); const id = [...all<HTMLElement>('[data-layout-content-wrapper]')].pop()?.dataset.layoutId; if (!id) { r.say(false, '加不進佈局'); break; }
         const files = g.__abaiQAFiles(); await api().importMedia(files.slice(0, files.length - api().floats().length)); await k.sleep(1500); await api().fillTestLayout(id, files); await k.sleep(1200); if (seam) { api().patchLayout(id, { seamless: true }); await k.sleep(900); } api().deselect(); await k.sleep(1200);
@@ -784,10 +790,10 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
         const base = await see(), was = shape(), first = tiny(), gone: string[] = []; g.__abaiFilmLog = [];
         for (const [turn, z] of [1.8, .55, 1.31, .82, 2.2, .6, 1.31, .9, 1.7, .5, 1.31, .82].entries()) { const now = one('[data-page-id]')!.getBoundingClientRect().width / api().previewW, f = z / now, h = zoomHand(sg, true); await wait(() => api().stage().ready(), 4000); await h.down(); for (let i = 1; i <= 16; i++) { h.move(1 + (f - 1) * i / 16); await frame(); } const t0 = performance.now(); await h.up(); await wait(() => !api().stage().showing, 3000);
           const bad: string[] = []; while (performance.now() - t0 < 2600) { const t = performance.now(), m = await see(); m.forEach((c, i) => { const b = base[i]; if (c && b && Math.max(...c.map((x, j) => Math.abs(x - b[j]))) > 45) bad.push(`${Math.round(t - t0)}ms 第 ${i + 1} 格 ${c.map(x => Math.round(x)).join(',')}（原本 ${b.map(x => Math.round(x)).join(',')}）`); }); await k.sleep(60); }
-          if (bad.length) { const log = (g.__abaiFilmLog as any[]).filter(e => e.t > t0 - 600).slice(-14).map(e => `${Math.round(e.t - t0)} ${e.ev}${((e.px || 0) / 1e6).toFixed(1)}M ${e.sig ?? ''}`).join(' | '), cv = all<HTMLCanvasElement>('[data-layout-photo-clip] canvas').map(c => `${c.width}x${c.height}${c.style.display === 'none' ? '藏' : ''}${c.style.visibility === 'hidden' ? '隱' : ''}`).join('、'); gone.push(`第 ${turn + 1} 次（${z} 倍）看到 ${bad.length} 次：${bad.slice(0, 3).join('；')}…${bad[bad.length - 1]}；畫布 ${cv}；畫了 ${log}；佈局${shape() === was ? '沒變' : `變了 ${was} → ${shape()}`}；${gone.length ? '' : first}${tiny()}`); } }
+          if (bad.length) { const log = (g.__abaiFilmLog as any[]).filter(e => e.t > t0 - 600).slice(-14).map(e => `${Math.round(e.t - t0)} ${e.ev}${((e.px || 0) / 1e6).toFixed(1)}M ${e.sig ?? ''}`).join(' | '), cv = all<HTMLCanvasElement>('[data-layout-photo-clip] canvas').map(c => `${c.width}x${c.height}${c.style.display === 'none' ? '藏' : ''}${c.style.visibility === 'hidden' ? '隱' : ''}`).join('、'); gone.push(`第 ${turn + 1} 次（${z} 倍）看到 ${bad.length} 次：${bad.slice(0, 3).join('；')}…${bad[bad.length - 1]}；畫布 ${cv}；畫了 ${log}；顯示卡重啟 ${g.__abaiSeamLost ?? 0} 次；現在 ${Math.round(performance.now())}ms、${touched.text()}；佈局${shape() === was ? '沒變' : `變了 ${was} → ${shape()}`}；${gone.length ? '' : first}${tiny()}`); } }
         r.say(!gone.length, `${seam ? '無縫' : '一般'}佈局連續縮放 12 次：照片不見 ${gone.length} 次${gone.length ? `：${gone.slice(0, 3).join(' ／／ ')}` : ''}`);
-      } } finally { delete g.__abaiFilmLog; await sg.qaFingers({ off: true }); }
-      r.note(`總共看了 ${looks} 張`); return r.out();
+      } } finally { touched.stop(); delete g.__abaiFilmLog; await sg.qaFingers({ off: true }); }
+      r.note(`總共看了 ${looks} 張、${touched.text()}`); return r.out();
     } },
     { id: 'crossLift', limitSec: 240, name: '跨頁拼圖：照片（含陰影、羽化、描邊發光）、文字、圖形的移動、縮放、旋轉由原生每秒 120 格直接動，放手那一格看不出換手', run: async () => {
       const r = report(), qa = await nativePlugin<any>('ABAIQA').catch(() => null), sg = await nativePlugin<any>('ABAICrossStage').catch(() => null); if (!qa?.screenGrab || !sg?.drive) return { ok: false, detail: '這台沒有截圖接口' };
