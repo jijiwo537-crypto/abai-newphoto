@@ -191,7 +191,7 @@ export function useNativeEditPreview(o: {
     const api = s.api ??= await nativePlugin<Api>('NativePreview');
     if (!api) { if (live) unpunch(); return; }
     if (!s.listener) s.listener = await api.addListener('drawn', d => {
-      diag.drawn = Math.max(diag.drawn, d.seq); mark('畫', 0);
+      diag.drawn = Math.max(diag.drawn, d.seq); mark('畫', d.seq);
       /* 12/29 實機：剛匯入時照片還在解，show 回來那一刻還不能接手指 → 要等真的畫好才知道。以前沒有補這一次，之後就一直由網頁縮放（60 格） */
       if (d.zoomOK !== undefined && s.zoomSent && (d.seq === s.want || s.restore)) diag.zoomOK = d.zoomOK;
       /* 12/21 拖動中：原生又畫好一版，排著的最新顏色接著送 */

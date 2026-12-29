@@ -2781,7 +2781,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         // 後續的 2D 路徑不可誤用離屏暖機結果。
         maskLiveSrcRef.current = null;
         maskLiveKeyRef.current = '';
-        step = 2;
+        step = 2; (globalThis as any).__abaiMaskWarm = { at: performance.now(), key: `${maskGpuSrcRef.current}`, sel: maskLiveSelKeyRef.current };   // 專業測試看有沒有趕上
       }
       /* 還沒有任何調整時，上面那次沒跑到「算調整」那一段：分小塊先跑熱（整個編輯階段只做一次） */
       while (maskWarmRef.current < MASK_WARM_PARTS) {

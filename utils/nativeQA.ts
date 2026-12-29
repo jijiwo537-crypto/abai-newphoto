@@ -6231,7 +6231,9 @@ async function scenarioPro(run: string) {
           if (phase === 'settled' && el) { await sleep(500); if (await heldGrab(`${key}-settled`, el, true)) same = await heldDiff(name, key, lines, true);
             /* 清晰度那個數字在平的色塊上量到的是「有沒有加防斷層的細雜點」（不到 1 階）：整塊最多差 2 階以內看不出來，算一樣 */
             if (!same) { const m = /區塊最大 ([\d.]+)/.exec(lines[lines.length - 1] || ''); if (m && +m[1] <= 2) same = true; } } }).finally(() => { on = false; work.close(); (window as any).__abaiEditTrace = null; });
-        if (stalls.length || hit < n * .9 || fl.first > 40) { const of = (q: string) => trace.filter(v => v[1] === q).map(v => v[2]), sum = (a: number[]) => a.length ? `${a.length} 次、中位 ${[...a].sort((x, y) => x - y)[a.length >> 1].toFixed(0)}、最久 ${Math.max(...a).toFixed(0)}（前六 ${a.slice(0, 6).map(v => v.toFixed(0)).join(' ')}）` : '0 次'; note(`修圖慢在哪「${name}」：背景算色表 ${sum(of('烤'))}；主執行緒準備 ${sum(of('備'))}；送到原生 ${sum(of('送'))}；上屏 ${of('畫').length} 次；停頓 ${stalls.join('、') || '沒有'}；第一格 ${JSON.stringify((fl as any).slowWhy ?? '')}`); }
+        /* 原生畫好幾版：數每一個不同的版號。以前每個網頁畫格只看一次最新版號，同一格裡上屏兩版會少算（12/30 實機：高光上屏 37 版只數到 30） */
+        const paints = new Set(trace.filter(v => v[1] === '畫').map(v => v[2])).size; if (byNative && paints > byNative) { hit += paints - byNative; byNative = paints; }
+        if (stalls.length || hit < n * .9 || fl.first > 40) { const of = (q: string) => trace.filter(v => v[1] === q).map(v => v[2]), sum = (a: number[]) => a.length ? `${a.length} 次、中位 ${[...a].sort((x, y) => x - y)[a.length >> 1].toFixed(0)}、最久 ${Math.max(...a).toFixed(0)}（前六 ${a.slice(0, 6).map(v => v.toFixed(0)).join(' ')}）` : '0 次'; const mw = (window as any).__abaiMaskWarm; note(`修圖慢在哪「${name}」：${name.includes('遮色片') ? `遮色片提早準備 ${mw ? `在拖之前 ${(began - mw.at).toFixed(0)} 毫秒完成（${String(mw.key).slice(-60)}）` : '沒做'}；` : ''}背景算色表 ${sum(of('烤'))}；主執行緒準備 ${sum(of('備'))}；送到原生 ${sum(of('送'))}；上屏 ${of('畫').length} 次；停頓 ${stalls.join('、') || '沒有'}；第一格 ${JSON.stringify((fl as any).slowWhy ?? '')}`); }
         if (!same) diffs.push(lines.join('；'));
         rows.push({ name, f: fl, hit, n, same, byNative });
         if ((window as any).__qaDry) console.log(`PROFCUT ${name}`);
