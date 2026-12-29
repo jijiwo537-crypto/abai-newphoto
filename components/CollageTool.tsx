@@ -8007,6 +8007,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (frame.parentElement) { frame.parentElement.style.transition = 'none'; frame.parentElement.style.transform = `translate(${b.tx}px, ${b.ty}px)`; }
     /* 排版位置只會落在整數點上（一次跳 3 個像素），慢下來的那段看起來會抖 → 動畫中排版大小固定是終點，中間的樣子用位移＋縮放走，位置是連續的 */
     const end = ratioRun.current?.to, W = end ? end.w : w, H = end ? end.h : h;
+    /* 自己一層：跟背景畫在同一層的話，縮放後的邊不滿一點，WebKit 擦舊畫面時會漏掉最底下那一排，畫面上留一條細線（12/29 真螢幕檢查抓到） */
+    frame.style.willChange = end ? 'transform' : '';
     frame.style.transition = 'none'; frame.style.width = `${W}px`; frame.style.height = `${H}px`;
     frame.style.transform = Math.abs(W - w) < .01 && Math.abs(H - h) < .01 ? '' : `translate(${(W - w) / 2}px, ${(H - h) / 2}px) scale(${w / W}, ${h / H})`;
     sizeChrome(w, h, b.tx, b.ty);
