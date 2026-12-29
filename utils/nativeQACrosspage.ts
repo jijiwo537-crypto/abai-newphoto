@@ -491,7 +491,7 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
     } },
     { id: 'crossSeamGuide', limitSec: 150, name: '跨頁拼圖：對齊線碰到兩頁的分割線時整條移到旁邊，虛線完整露出來（原生、網頁一樣）；照片照樣吸在原本的位置', run: async () => {
       const r = report(), qa = await nativePlugin<any>('ABAIQA').catch(() => null), sg = await nativePlugin<any>('ABAICrossStage').catch(() => null); if (!qa?.screenGrab || !sg?.qaFingers) return { ok: false, detail: '這台沒有截圖接口' };
-      await start(2); api().pageAction(1, 'right'); await k.sleep(900); const W = api().previewW, H = api().previewH, view = one('[data-grid-preview-viewport]')!, w = W * .4, h = W * .3, y = H * .5; if (all('[data-page-id]').length < 2) return { ok: false, detail: '✗ 沒有兩頁' };
+      await start(2); if (api().pages() < 2) api().pageAction(0, 'right'); await wait(() => all('[data-page-id]').length > 1); await k.sleep(900); const W = api().previewW, H = api().previewH, view = one('[data-grid-preview-viewport]')!, w = W * .4, h = W * .3, y = H * .5; if (all('[data-page-id]').length < 2) return { ok: false, detail: '✗ 沒有兩頁' };
       const { pick } = liftRig(r, qa, sg), d = window.devicePixelRatio || 3, seamX = () => all('[data-page-id]')[1].getBoundingClientRect().left, per = () => all('[data-page-id]')[1].getBoundingClientRect().width / W;
       /** 分割線附近 40 點寬、放照片以外的一段：哪幾行像素是藍色虛線、哪幾行是分割線 */
       const strip = async () => { const top = one('[data-page-id]')!.getBoundingClientRect().top + 12, x = Math.round(seamX()) - 20, s = await qa.screenGrab({ key: 'seam-guide', x, y: top, w: 40, h: 120, hd: true, pixels: true }), a = Uint8Array.from(atob(s.px), c => c.charCodeAt(0)), blue: number[] = [];

@@ -3255,6 +3255,8 @@ async function scenarioPro(run: string) {
           say(log?.kind === '備好才換' && log.wait < 500 && !mid && !(await api?.morph?.({ do: 'stat' }))?.active, `${label}：${log?.kind ?? '沒紀錄'}${log?.why ? `（${log.why}）` : ''}、按下後 ${log?.wait ?? '?'}ms 換好、中間的樣子 ${mid} 格`);
         };
         await morphRatio('比例 1', ratio(1)); await morphRatio('比例 2', ratio(2)); await jump('排版 左', lay('mask-left')); await morphRatio('排版左＋比例 3', ratio(3)); await jump('排版 下', lay('mask-bottom')); await morphRatio('排版下＋比例 1', ratio(1), true); await jump('四周包圍', lay('mask-around')); await morphRatio('四周包圍＋比例 4', ratio(4)); await jump('滿版', lay('full')); await jump('排版 右', lay('mask-right')); await morphRatio('排版右＋比例 2', ratio(2), true);
+        if (real) { const v = await recEnd(qr, 'switch', { area: recArea(st) }), sp = (v?.spikes ?? []) as any[], fl = recFlashes(v); say(fl.ok, fl.text.slice(2)); say(!!v?.n && !sp.length, `真螢幕錄影 ${v?.n ?? 0} 格：單格異常 ${sp.length} 格${sp.slice(0, 5).map(x => `、第 ${x.i} 格 ${x.ms}ms`).join('')}`); } else lines.push('（真螢幕錄影沒開成）');
+        const real2 = await recBegin(qr);
         /* ③ 連續快按：接著現在的樣子走，最後停在最後按的那個 */
         const turned = g.__abaiSwitch.length; let leap = 0, prev = frame(), watch = true; const spy = () => { if (!watch) return; const q = frame(); leap = Math.max(leap, ...q.map((v, k) => Math.abs(v - prev[k]))); prev = q; requestAnimationFrame(spy); }; requestAnimationFrame(spy);
         for (const [i, ms] of [[1, 90], [2, 130], [3, 60], [4, 200], [1, 40], [0, 160], [3, 0]] as [number, number][]) { click(ratio(i)); await sleep(ms); } await sleep(1300); watch = false;
@@ -3262,7 +3264,7 @@ async function scenarioPro(run: string) {
         for (const [b, ms] of [[ratio(1), 120], [lay('mask-top'), 80], [ratio(4), 60], [lay('mask-right'), 200], [ratio(2), 0]] as [HTMLElement, number][]) { click(b); await sleep(ms); } await sleep(1800); let s = await api?.morph?.({ do: 'stat' }); say(!s?.active && ratio(2).className.includes('bg-white'), `比例、排版交錯快按：最後${s?.active ? '還蓋著舊圖' : '收乾淨'}`);
         /* ④ 上一步 */
         const un = document.querySelector<HTMLElement>('[aria-label="上一步"],[aria-label="復原"],[title="復原"]'); if (un) await jump('上一步', un); else lines.push('（找不到上一步的按鈕，跳過）');
-        if (real) { const v = await recEnd(qr, 'switch', { area: recArea(st) }), sp = (v?.spikes ?? []) as any[], fl = recFlashes(v); say(fl.ok, fl.text.slice(2)); say(!!v?.n && !sp.length, `真螢幕錄影 ${v?.n ?? 0} 格：單格異常 ${sp.length} 格${sp.slice(0, 5).map(x => `、第 ${x.i} 格 ${x.ms}ms`).join('')}`); } else lines.push('（真螢幕錄影沒開成）');
+        if (real2) { const v = await recEnd(qr, 'switch2', { area: recArea(st) }), sp = (v?.spikes ?? []) as any[]; say(!!v?.n && !sp.length, `連按時真螢幕錄影 ${v?.n ?? 0} 格：單格異常 ${sp.length} 格${sp.slice(0, 5).map(x => `、第 ${x.i} 格 ${x.ms}ms`).join('')}`); lines.push(`（連按來回切，同一塊本來就會變過去又變回來，區塊只供參考：${recFlashes(v).text.slice(2, 160)}）`); }
         gaps.sort((a, b) => a - b); const p90 = gaps[Math.floor(gaps.length * .9)] ?? 0; say(gaps.length > 40 && p90 <= 25, `比例動畫每格中間值 ${(gaps[gaps.length >> 1] ?? 0).toFixed(1)}ms、p90 ${p90.toFixed(1)}ms、最慢 ${(gaps[gaps.length - 1] ?? 0).toFixed(0)}ms（${gaps.length} 格）`);
         /* ⑤ 半路碰畫面：立刻到定位 */
         click(ratio(1)); await sleep(150); const r = st.getBoundingClientRect(), at = { bubbles: true, pointerId: 77, pointerType: 'touch', clientX: r.left + 8, clientY: r.top + 8 };
