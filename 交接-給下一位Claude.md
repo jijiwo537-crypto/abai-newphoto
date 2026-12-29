@@ -2,6 +2,15 @@
 
 > 比下面所有內容新；衝突時以這節為準。分支 `claude/v134-fixes`，`origin/main` 還停在舊版，要手機測過才合併。
 
+
+## 12/29 縮放手感與「四周那一圈」（最新）
+- **縮放放手就停，沒有慣性**（使用者明確要求，別再加回來）。五頁共用 `utils/photoZoom.ts` ＝ `ios/App/App/ABAIPhotoZoom.swift`，改一邊一定要改另一邊，並跑 `tests/native-parity/zoom`。
+- 放大途中照片的邊當下就不離開舞台；只有拉過頭才彈回。
+- **原生縮放時網頁那層不會動**：預覽區裡不能放陰影、外框這類固定裝飾，會變成一圈蓋在照片上。測試：`zoomRing`。
+- 殘影測試：`crossPinchTrail`（縮放途中、快速來回、放手後）、`crossPinchLines`（逐像素找細線）。`crossPhotoTrail` 平常不再故意關掉防殘影，要證明抓得到時設 `__abaiProveTrail`。
+- 測試點空格＝按「新增圖片」，測試照片會自動補進去；要測空佈局先讓 `__abaiQAFiles` 回空陣列。
+- 手機連跑一小時會發熱，流暢度項目會差 5～15 毫秒：先放涼再判定。
+
 ## 架構（改之前先看）
 - **一次手勢只由一層畫**。原生接手時整個預覽都由原生畫，網頁在底下照舊；放手寫回作品、網頁畫好才收掉原生。兩層各動各的一定會分離，不要再走回頭路。
 - 跨頁拼圖：`utils/crossStage.ts`（什麼時候準備圖、接手、交回）＋ `ABAICrossStage.swift`（整排頁面縮放、排頁、刪頁）＋ `ABAIObjectLift.swift`（選中的物件、整組佈局、格子裡的照片、角落和四邊把手）。網頁那邊只回答「現在長什麼樣子」（`GridLayoutTool` 的 `stageHostRef`）。
