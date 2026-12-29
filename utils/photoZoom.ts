@@ -7,7 +7,7 @@
    ‧ 放手就停（12/29 使用者：「為什麼鬆手了圖片還在繼續移動」）：沒有慣性；只有拉過頭的才很快彈回。
    ‧ 兩指先後離開：剩下那一根要真的拖動（超過 6 點）才會移動照片。
    ‧ 放大後單指拖：到邊有阻力。
-   ‧ 連點兩下不放大（12/29 使用者不要）；只有藝術效果保留原本的「放大後點兩下回原本大小」。
+   ‧ 連點兩下不放大（12/29 使用者不要，藝術效果也一樣）。
    座標一律以舞台正中央為原點。 */
 export type Cam = { k: number; tx: number; ty: number };
 /** 舞台寬高；照片 1 倍時的寬高、中心離舞台中心多遠 */
@@ -33,8 +33,6 @@ export class PhotoZoom {
   cam: Cam = { k: 1, tx: 0, ty: 0 };
   box: ZoomBox = { w: 1, h: 1, pw: 1, ph: 1, ox: 0, oy: 0 };
   max = 5;
-  /** 放大後連點兩下回原本大小（只有藝術效果開） */
-  tapReset = false;
   mode: 'idle' | 'pinch' | 'wait' | 'pan' | 'settle' = 'idle';
   /** ox、oy：開始時已經拉過頭多少（放手才彈回，途中不會跳） */
   private pin = { d0: 1, k0: 1, px: 0, py: 0, ox: 0, oy: 0 };
@@ -43,8 +41,7 @@ export class PhotoZoom {
   private from: Cam = { k: 1, tx: 0, ty: 0 };
   private to: Cam = { k: 1, tx: 0, ty: 0 };
   private at = 0;
-  private n = 0; private down = 0; private downAt: Pt = { x: 0, y: 0 }; private clean = false;
-  private lastTap = -9; private lastTapAt: Pt = { x: 0, y: 0 };
+  private n = 0;
 
   /** 手指或動畫正在動照片 */
   get busy() { return this.mode === 'pinch' || this.mode === 'pan' || this.mode === 'settle'; }
@@ -66,16 +63,15 @@ export class PhotoZoom {
   }
 
   /** 手指數量變了（剛按下、放開、第二根來了）。t＝秒 */
-  fingers(p: Pt[], t: number) {
+  fingers(p: Pt[], _t: number) {
     const was = this.n; this.n = p.length;
     if (p.length >= 2) {
-      this.clean = false; if (this.mode === 'pinch' && was >= 2 && p.length > was) return;   // 第三根手指：不理它
+      if (this.mode === 'pinch' && was >= 2 && p.length > was) return;   // 第三根手指：不理它
       const c = this.cam, mx = (p[0].x + p[1].x) / 2, my = (p[0].y + p[1].y) / 2;
       this.pin = { d0: Math.max(1, Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y)), k0: zoomUnrubber(c.k, this.max), px: (mx - c.tx) / c.k, py: (my - c.ty) / c.k, ox: c.tx - clamp(c.tx, this.rx()), oy: c.ty - clamp(c.ty, this.ry()) };
       this.mid = { x: mx, y: my }; this.mode = 'pinch'; return;
     }
     if (p.length === 1) {
-      if (was === 0) { this.down = t; this.downAt = p[0]; this.clean = this.mode === 'idle'; }
       if (this.mode === 'pinch') { if (this.cam.k > 1.001 && this.cam.k <= this.max + 1e-9) this.grab(p[0]); else this.go(this.legal(this.cam, this.mid)); return; }
       /* 正在彈回的繼續彈 */
       if (this.mode !== 'settle' && this.cam.k > 1.001) this.grab(p[0]);
@@ -84,18 +80,12 @@ export class PhotoZoom {
     if (this.mode === 'pinch') { this.go(this.legal(this.cam, this.mid)); return; }
     if (this.mode === 'pan') { this.go(this.legal(this.cam)); return; }   // 放手就停；拉過邊的才彈回
     if (this.mode === 'wait') this.go(this.legal(this.cam));
-    if (this.tapReset && was === 1 && this.clean && t - this.down < .28 && this.mode === 'idle') {
-      const d = this.downAt, q = this.lastTapAt;
-      if (t - this.lastTap < .35 && Math.hypot(d.x - q.x, d.y - q.y) < 40) { this.lastTap = -9; if (this.cam.k > 1.05) this.go({ k: 1, tx: 0, ty: 0 }); }
-      else { this.lastTap = t; this.lastTapAt = d; }
-    }
   }
   private grab(p: Pt) {
     this.pan = { x: p.x, y: p.y, tx: unedge(this.cam.tx, this.rx()), ty: unedge(this.cam.ty, this.ry()) };
     this.mode = 'wait';
   }
   move(p: Pt[], _t: number) {
-    if (this.clean && p[0] && Math.hypot(p[0].x - this.downAt.x, p[0].y - this.downAt.y) > ZOOM_SLOP) this.clean = false;
     if (this.mode === 'pinch' && p.length >= 2) {
       const k = zoomRubber(this.pin.k0 * Math.max(1, Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y)) / this.pin.d0, this.max);
       const mx = (p[0].x + p[1].x) / 2, my = (p[0].y + p[1].y) / 2; this.mid = { x: mx, y: my };

@@ -68,6 +68,7 @@ class MainViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(HapticsPlugin())
         bridge?.registerPluginInstance(SwapThumbPlugin())
         bridge?.registerPluginInstance(CrossStagePlugin())
+        bridge?.registerPluginInstance(ToolZoomPlugin())
         bridge?.registerPluginInstance(NativeGlassPlugin())
         bridge?.registerPluginInstance(VideoWriterPlugin())
         bridge?.registerPluginInstance(PhotoLibraryPlugin())

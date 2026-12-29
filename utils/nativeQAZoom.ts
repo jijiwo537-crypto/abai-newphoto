@@ -44,7 +44,7 @@ export function zoomFingers(np: any) {
 export function zoomSteps(q: Kit): { id: string; name: string; run: () => Promise<Out> }[] {
   const one = (tool: string) => async (): Promise<Out> => {
     const lines: string[] = []; let ok = true; const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
-    const np: any = tool === 'edit' ? await nativePlugin<any>('NativePreview').catch(() => null) : null, qa: any = await nativePlugin<any>('ABAIQA').catch(() => null);
+    const np: any = tool === 'edit' ? await nativePlugin<any>('NativePreview').catch(() => null) : tool === 'beauty' || tool === 'match' ? await nativePlugin<any>('ABAIToolZoom').catch(() => null) : null, qa: any = await nativePlugin<any>('ABAIQA').catch(() => null), tz = () => (window as any).__abaiToolZoom;
     const hand = zoomFingers(np);
     try {
       const f = await q.photos(1); if (tool === 'edit' || tool === 'match') f[0] = await textured(f[0]); (window as any).__abaiQAFiles = () => f;
@@ -52,9 +52,10 @@ export function zoomSteps(q: Kit): { id: string; name: string; run: () => Promis
       for (let w = 0; w < 150 && !(content() && photoOf(content()!)); w++) await q.sleep(100);
       await q.sleep(2500); try { await qa?.whitePause?.({ on: true }); } catch { /* 舊版沒有 */ }
       const el = content(); if (!el) throw Error('找不到縮放層'); const stage = el.parentElement!, s = stage.getBoundingClientRect(), cx = s.left + s.width / 2, cy = s.top + s.height / 2 - 20;
-      const native = () => !!np && !!(window as any).__abaiEditNativeState?.shown && !!(window as any).__abaiEditNativeState?.zoomOK;
+      const native = () => !!np && (tool === 'edit' ? !!(window as any).__abaiEditNativeState?.shown && !!(window as any).__abaiEditNativeState?.zoomOK : !!tz()?.armed);
       const w0 = performance.now(); for (let w = 0; np && w < 200 && !native(); w++) await q.sleep(100); const waited = performance.now() - w0;
-      const isNative = native(), es = (window as any).__abaiEditNativeState; if (np) say(isNative, `編輯頁的手指由原生直接接（原生在畫 ${!!es?.shown}、可以接手指 ${!!es?.zoomOK}、照片長邊 ${es?.nativeSide ?? '？'}／${es?.maxSide ?? '？'}${es?.lastError ? `、${es.lastError}` : ''}；多等了 ${(waited / 1000).toFixed(1)} 秒${isNative ? '' : `；狀態 ${JSON.stringify(es)}`}）`);
+      const isNative = native(), es = (window as any).__abaiEditNativeState; if (np && tool !== 'edit') say(isNative, `照片已備好給原生畫（多等了 ${(waited / 1000).toFixed(1)} 秒、送了 ${tz()?.stat.sends} 次${tz()?.stat.why ? `、${tz().stat.why}` : ''}）`);
+      if (np && tool === 'edit') say(isNative, `編輯頁的手指由原生直接接（原生在畫 ${!!es?.shown}、可以接手指 ${!!es?.zoomOK}、照片長邊 ${es?.nativeSide ?? '？'}／${es?.maxSide ?? '？'}${es?.lastError ? `、${es.lastError}` : ''}；多等了 ${(waited / 1000).toFixed(1)} 秒${isNative ? '' : `；狀態 ${JSON.stringify(es)}`}）`);
       if (np) say(waited < 1500, `進來 2.5 秒後原生就準備好了（再等 ${waited.toFixed(0)} 毫秒，要 <1500）`);
       const k = async () => isNative ? (await np.zoomStat({})).k as number : camOf(el).k;
       const gaps: number[] = []; let last = 0; const tick = async () => { const n = await frame(), now = performance.now(); if (last) gaps.push(now - last); last = now; return n; };
@@ -67,7 +68,7 @@ export function zoomSteps(q: Kit): { id: string; name: string; run: () => Promis
       await pinch(48, 118, 30); hand.up(); await q.sleep(1200);
       /* 已經停在合法的位置：再捏一下、捏回原來的大小按住 —— 放手不會再移動，兩張要一模一樣 */
       await pinch(118, 128, 6); for (let i = 5; i >= 0; i--) { const r = 118 + 10 * i / 6; hand.send('move', 1, cx - r, cy); hand.send('move', 2, cx + r, cy); await tick(); }
-      await q.sleep(500); const held = await k(), key = `zoom-${tool}-${Date.now() % 100000}`;
+      await q.sleep(500); if (np && tool !== 'edit') say(!!tz()?.stat.punched && !!(await np.zoomStat({})).shown, '按著時看到的是原生那張'); const held = await k(), key = `zoom-${tool}-${Date.now() % 100000}`;
       const got = await q.heldGrab(`${key}-held`, stage, true); hand.up(); await q.sleep(1600);
       const after = camOf(el).k; say(held > 1.8 && Math.abs(after - held) < .01, `放大到 ${held.toFixed(2)} 倍，放手後 ${after.toFixed(2)} 倍（要一樣）`);
       if (got && await q.heldGrab(`${key}-settled`, stage, true)) { if (!await q.heldDiff(`${NAMES[tool]} 放大：按著 vs 放手`, key, lines, true)) ok = false; } else lines.push('（截不到圖，沒比對）');
@@ -80,7 +81,7 @@ export function zoomSteps(q: Kit): { id: string; name: string; run: () => Promis
         const gapX = r.width >= s.width ? Math.max(r.left - s.left, s.right - r.right) : 0, gapY = r.height >= s.height ? Math.max(r.top - s.top, s.bottom - r.bottom) : 0; say(gapX < 1.5 && gapY < 1.5, `停下來沒有露出空邊（左右 ${gapX.toFixed(1)}、上下 ${gapY.toFixed(1)}）`);
         /* ④ 連點兩下 */
         const tap = async () => { for (let i = 0; i < 2; i++) { hand.send('down', 1, cx + 30, cy + 20); await q.sleep(40); hand.up(); await q.sleep(90); } await q.sleep(1100); };
-        const z0 = camOf(el).k; await tap(); const a = camOf(el).k; say(Math.abs(a - (tool === 'art' ? 1 : z0)) < .01, `放大 ${z0.toFixed(2)} 倍時連點兩下 → ${a.toFixed(2)}（${tool === 'art' ? '藝術效果：回原本大小' : '不變'}）`);
+        const z0 = camOf(el).k; await tap(); const a = camOf(el).k; say(Math.abs(a - z0) < .01, `放大 ${z0.toFixed(2)} 倍時連點兩下 → ${a.toFixed(2)}（不變）`);
         if (a > 1.01) { for (let i = 0; i < 3 && camOf(el).k > 1.001; i++) { hand.send('down', 1, cx - 130, cy); hand.send('down', 2, cx + 130, cy); for (let j = 1; j <= 14; j++) { hand.send('move', 1, cx - 130 + j * 8, cy); hand.send('move', 2, cx + 130 - j * 8, cy); await tick(); } hand.up(); await q.sleep(700); } }
         const b0 = camOf(el).k; await tap(); const b = camOf(el).k; say(Math.abs(b0 - 1) < .001 && Math.abs(b - 1) < .001, `原本大小時連點兩下：${b0.toFixed(2)} → ${b.toFixed(2)}（不能放大）`);
       }
@@ -88,6 +89,9 @@ export function zoomSteps(q: Kit): { id: string; name: string; run: () => Promis
       if (isNative) { const st = await np.zoomStat({}), late = (st.late ?? 0) / Math.max(1, st.ticks ?? 0);
         say((st.refused ?? 0) === 0 && (st.timeout ?? 0) === 0 && (st.missed ?? 0) <= 2 && !st.shown, `原生接手沒有失敗（開始 ${st.starts}、交回 ${st.handBack ?? 0}、退回 ${st.refused ?? 0}、逾時 ${st.timeout ?? 0}、漏畫 ${st.missed ?? 0}）`);
         say(late <= .05, `每格 8.3 毫秒（120 格）：${st.ticks} 格裡慢 ${st.late ?? 0} 格、最長 ${(st.gapMax ?? 0).toFixed(1)}ms（慢的要 ≤ 5%）`);
+        if (tool !== 'edit') { /* 照片一改，原生手上那張馬上作廢；備好新的才再接 —— 不能拿舊照片出來 */
+          const t = tz(), n = t.stat.sends, cv = photoOf(el) as HTMLCanvasElement, x = cv.getContext('2d')!, was = x.getImageData(0, 0, 1, 1); x.putImageData(was, 0, 0); const stale = t.armed; for (let i = 0; i < 40 && !t.armed; i++) await q.sleep(100);
+          say(!stale && t.armed && t.stat.sends === n + 1, `照片改過：舊的那張馬上不用、重新送了一次（送 ${n} → ${t.stat.sends}）；原生佔 ${(st.mb ?? 0).toFixed(0)}MB`); }
       } else { const g = [...gaps].sort((a, b) => a - b), slow = g.filter(v => v > 25).length; say(slow <= g.length * .08, `每格時間：中間值 ${(g[g.length >> 1] ?? 0).toFixed(1)}ms、超過 25ms 的 ${slow}/${g.length} 格（要 ≤ 8%）`); }
     } catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e)}`); }
     finally { hand.up(); try { await qa?.whitePause?.({ on: false }); } catch { /* 舊版沒有 */ } await q.backHome(); }

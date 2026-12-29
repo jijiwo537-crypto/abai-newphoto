@@ -55,6 +55,8 @@ final class ABAIZoomView: UIView {
         layer.actions = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "contents": NSNull()]
     }
     required init?(coder: NSCoder) { nil }
+    /// 照片像素的色彩空間（編輯頁是 P3；從網頁畫布複製來的是 sRGB）
+    func space(_ s: CGColorSpace?) { if let s = s { metal.colorspace = s } }
 
     /// photo：整張照片現在在這塊畫布裡的位置（點）。first＝剛接手的那一格：跟「顯示出來」同一次上屏，不會露出舊的一格
     func draw(_ tex: MTLTexture, photo: CGRect, radius: CGFloat, bg: SIMD4<Float>, first: Bool) -> Bool {

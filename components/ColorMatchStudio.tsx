@@ -419,9 +419,10 @@ export const ColorMatchStudio: React.FC<Props> = ({
   const [viewT, setViewT] = useState({ k: 1, tx: 0, ty: 0 });
   const viewTRef = useRef(viewT);
   /* 縮放手感跟編輯頁同一套：最小就是剛好放滿、縮過頭有阻力會彈回，放大後單指拖曳有慣性 */
+  const zoomNativeOk = useRef(false);
   const zoomDrv = useRef<ZoomDriver | null>(null);
-  const zoom = zoomDrv.current ??= new ZoomDriver({ max: 8, stage: () => stageRef.current, layer: () => zoomRef.current, photo: () => { const b = sg.boxRef.current; return b && b.getClientRects().length ? b : stageRef.current?.querySelector('[data-color-match-zoom] canvas:not(.hidden)') ?? null; }, commit: c => { viewTRef.current = c; setViewT(v => v.k === c.k && v.tx === c.tx && v.ty === c.ty ? v : c); } });
-  useEffect(() => () => zoomDrv.current?.stop(), []);
+  const zoom = zoomDrv.current ??= new ZoomDriver({ max: 8, native: { two: false, canvas: () => canvasRef.current, blocks: '[data-cm-compare],[data-cm-float]', ok: () => zoomNativeOk.current }, stage: () => stageRef.current, layer: () => zoomRef.current, photo: () => { const b = sg.boxRef.current; return b && b.getClientRects().length ? b : stageRef.current?.querySelector('[data-color-match-zoom] canvas:not(.hidden)') ?? null; }, commit: c => { viewTRef.current = c; setViewT(v => v.k === c.k && v.tx === c.tx && v.ty === c.ty ? v : c); } });
+  useEffect(() => { const d = zoomDrv.current!; d.tool?.start(); return () => { d.stop(); d.tool?.stop(); }; }, []);
   const ptsRef = useRef(new Map<number, { x: number; y: number }>());
 
   const stageBox = () => {
@@ -997,6 +998,9 @@ export const ColorMatchStudio: React.FC<Props> = ({
      iPhone 上 4800 萬像素的 <img> 會先回報「解好了」、真正畫上去卻晚一拍 —— 第一次進仿色就閃一下黑。
      畫布的像素是現成的，畫好的下一格（兩次 rAF 確認已經上畫面）才回報，編輯器的預覽才讓開。 */
   const [phShown, setPhShown] = useState(false);
+  /* 縮放交給原生 120 格畫的條件：照片就是那一張畫布（沒有構圖矩陣、沒有壓暗的「仿色中」） */
+  zoomNativeOk.current = !sg.gh && (ready || phShown) && !busy && !referenceLoading;
+  useEffect(() => { zoomDrv.current?.tool?.sync(); }, [sg.gh, ready, phShown, busy, referenceLoading]);
   useLayoutEffect(() => {
     if (ready || !srcImg) { setPhShown(false); return; }
     const cvs = canvasRef.current;
@@ -1134,7 +1138,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
           <div ref={wrapRef} data-studio-geo={sg.gh ? 'on' : 'off'} style={sg.gh ? sg.wrapStyle : { display: 'contents' }}>
           <canvas
             ref={canvasRef}
-            className={`${sg.gh ? 'block w-full h-full' : 'max-w-full max-h-full object-contain rounded-sm shadow-2xl'} ${ready || phShown ? '' : 'hidden'}`}
+            className={`${sg.gh ? 'block w-full h-full' : 'max-w-full max-h-full object-contain rounded-sm'} ${ready || phShown ? '' : 'hidden'}`}
           />
           </div>
           </div>

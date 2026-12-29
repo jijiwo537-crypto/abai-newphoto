@@ -20,8 +20,6 @@ const UI = 'button,input,select,textarea,a,[data-zoom-block],[data-mask-stack],[
 
 export const ZoomStage = forwardRef<ZoomStageApi, {
   children: React.ReactNode; max?: number; disabled?: boolean;
-  /** 放大後連點兩下回原本大小 */
-  tapReset?: boolean;
   /** 照片四周留的空 */
   pad?: string;
   /** 照片本人（量它 1 倍時多大、在哪） */
@@ -38,7 +36,7 @@ export const ZoomStage = forwardRef<ZoomStageApi, {
 }>(function ZoomStage(props, ref) {
   const P = useRef(props); P.current = props;
   const wrap = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
-  const z = useRef<PhotoZoom | null>(null); const Z = z.current ??= new PhotoZoom(); Z.max = props.max ?? 5; Z.tapReset = !!props.tapReset;
+  const z = useRef<PhotoZoom | null>(null); const Z = z.current ??= new PhotoZoom(); Z.max = props.max ?? 5;
   const state = useRef({ scale: 1, positionX: 0, positionY: 0 });
   const pts = useRef(new Map<number, Pt>()), owner = useRef<'js' | 'native' | 'none'>('none'), raf = useRef(0), last = useRef(0), shown = useRef<Cam | null>(null), tween = useRef(0), started = useRef(false);
 

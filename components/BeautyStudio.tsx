@@ -415,9 +415,10 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
   const viewTRef = useRef(viewT);
   const viewLayerRef = useRef<HTMLDivElement>(null);
   /* 縮放手感跟編輯頁同一套（最小就是剛好放滿、縮過頭有阻力會彈回）。這一頁單指是筆刷，所以只有兩指會動照片 */
+  const zoomNativeOk = useRef(false);
   const zoomRef = useRef<ZoomDriver | null>(null);
-  const zoom = zoomRef.current ??= new ZoomDriver({ max: 6, stage: () => stageRef.current, layer: () => viewLayerRef.current, photo: () => viewRef.current, commit: c => { viewTRef.current = c; setViewT(v => v.k === c.k && v.tx === c.tx && v.ty === c.ty ? v : c); } });
-  useEffect(() => () => zoomRef.current?.stop(), []);
+  const zoom = zoomRef.current ??= new ZoomDriver({ max: 6, native: { two: true, canvas: () => viewRef.current, blocks: 'button,label,input', ok: () => zoomNativeOk.current }, stage: () => stageRef.current, layer: () => viewLayerRef.current, photo: () => viewRef.current, commit: c => { viewTRef.current = c; setViewT(v => v.k === c.k && v.tx === c.tx && v.ty === c.ty ? v : c); } });
+  useEffect(() => { const d = zoomRef.current!; d.tool?.start(); return () => { d.stop(); d.tool?.stop(); }; }, []);
   const pinchRef = useRef(false);
 
   const stageCenter = () => {
@@ -1040,6 +1041,9 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
      放開手指：從「這一筆之前」的像素切出工作範圍，丟到背景執行緒補洞（不會卡畫面），
      回來後整塊寫回（紅色提示一起被蓋掉）、記成一步。算的時候不接新的筆。 */
   const [patchBusy, setPatchBusy] = useState(false);
+  /* 縮放交給原生 120 格畫的條件：照片就是那一張畫布（沒有構圖矩陣、沒有跟著照片動的修補框） */
+  zoomNativeOk.current = !sg.gh && !isLoading && !healEdit;
+  useEffect(() => { zoomRef.current?.tool?.sync(); }, [sg.gh, isLoading, healEdit, tool]);
   const patchBusyRef = useRef(false);
   const patchWorkerRef = useRef<Worker | null | undefined>(undefined);
   const patchJobRef = useRef(0);
