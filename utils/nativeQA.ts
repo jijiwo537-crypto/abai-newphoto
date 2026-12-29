@@ -3993,13 +3993,11 @@ async function scenarioPro(run: string) {
               const grab = async (two = false) => { pe('down', 41, two ? a.x - 60 : a.x, a.y); if (two) { await raf(); pe('down', 42, a.x + 60, a.y); } for (let i = 0; i < 20; i++) { await sleep(25); const s = await nat.liftStat(); if (s.mode === (two ? 'pinch' : 'drag')) return true; } return false; };
               /* 移動 */
               const went = await grab(); say(went, `${name}：手指按下，原生接手（${g.__abaiLift?.grab ?? '沒問'}）`);
-              if (went) { await watchPause(true); const d = await drive({ from: [a.x, a.y], to: [a.x + 70, a.y - 84], ms: 900 }); await watchPause(false); fast(`${name}移動`, d); say(d.off < .6, `${name}移動時跟手指最多差 ${Number(d.off).toFixed(2)} 點（要 <0.6）`);
+              if (went) { /* 只有原生那邊在動的話，網頁會以為手指停著不動、變成長按互換照片（真手指兩邊都收得到）→ 先讓網頁也看到手指動了 */ pe('move', 41, a.x + 12, a.y); await raf(); pe('move', 41, a.x, a.y); await raf();
+                await watchPause(true); const d = await drive({ from: [a.x, a.y], to: [a.x + 70, a.y - 84], ms: 900 }); await watchPause(false); fast(`${name}移動`, d); say(d.off < .6, `${name}移動時跟手指最多差 ${Number(d.off).toFixed(2)} 點（要 <0.6）`);
                 pe('move', 41, a.x + 70, a.y - 84); await sleep(400); const s = await nat.liftStat(); lines.push(`（${name}寬：選中時 ${a.w.toFixed(1)} 點、原生記 ${(s.w / s.cw * c.width).toFixed(1)}、圖層 ${s.pic?.map((v: number) => v.toFixed(1))}、放大 ${s.grown}、範圍 ${Number(s.kMin).toFixed(2)}～${Number(s.kMax).toFixed(2)}）`);
-                /* 貼圖按著跟放手差很多：把兩邊看到的東西畫成小地圖（y 黃、n 深藍、. 底色）直接看出是大小、位置還是內容不同 */
-                const chart = async (label: string) => { if (name !== '貼圖') return; const qa = await nativePlugin<any>('ABAIQA'), q = spot(a.x + 70, a.y - 84, Math.max(90, a.w * 1.1)), r = await qa.screenGrab({ key: 'chart', ...q, pixels: true }), p = Uint8Array.from(atob(r.px), v => v.charCodeAt(0)); let t = ''; for (let y = 0; y < 14; y++) { for (let x = 0; x < 20; x++) { const i = (Math.floor((y + .5) / 14 * r.h) * r.w + Math.floor((x + .5) / 20 * r.w)) * 4; t += p[i] > 200 && p[i + 2] < 90 ? 'y' : p[i] < 80 && p[i + 2] > 100 ? 'n' : p[i + 2] > 200 ? '.' : 'x'; } t += '/'; } lines.push(`（${label} ${t}）`); };
-                await chart('按著');
                 if (!await heldSame(`${name}移動`, `lift-${name === '文字' ? 't' : name === '貼圖' ? 'i' : 's'}`, () => spot(a.x + 70, a.y - 84, Math.max(90, a.w * 1.1)), () => pe('up', 41, a.x + 70, a.y - 84), lines)) ok = false;
-                await chart('放手'); const e = chosen(); lines.push(`（${name}放手後寬 ${e?.w.toFixed(1)}、圖層 ${(await nat.liftStat()).pic?.map((v: number) => v.toFixed(1))}）`); const ex = c.left + s.cx / s.cw * c.width, ey = c.top + s.cy / s.ch * c.height; say(!!e && Math.hypot(e.x - ex, e.y - ey) < .8, `${name}放手後選取框就在物件上（差 ${e ? Math.hypot(e.x - ex, e.y - ey).toFixed(2) : '?'} 點）`);
+                const e = chosen(); lines.push(`（${name}放手後寬 ${e?.w.toFixed(1)}、圖層 ${(await nat.liftStat()).pic?.map((v: number) => v.toFixed(1))}）`); const ex = c.left + s.cx / s.cw * c.width, ey = c.top + s.cy / s.ch * c.height; say(!!e && Math.hypot(e.x - ex, e.y - ey) < .8, `${name}放手後選取框就在物件上（差 ${e ? Math.hypot(e.x - ex, e.y - ey).toFixed(2) : '?'} 點）`);
                 pe('down', 41, a.x + 70, a.y - 84); await sleep(150); for (let i = 1; i <= 12; i++) { pe('move', 41, a.x + 70 - 70 * i / 12, a.y - 84 + 84 * i / 12); await raf(); } await sleep(200); pe('up', 41, a.x, a.y); await sleep(900); }
               /* 縮放＋旋轉 */
               await liftReady(nat); const b = chosen() ?? a; a.x = b.x; a.y = b.y; const pinched = await grab(true); say(pinched, `${name}：兩指按下，原生接手（${g.__abaiLift?.grab ?? '沒問'}）`); if (!pinched) { pe('up', 42, a.x + 60, a.y); pe('up', 41, a.x - 60, a.y); await sleep(600); }
@@ -4018,6 +4016,10 @@ async function scenarioPro(run: string) {
               if (!went || !st.isConnected || (await nat.liftStat()).mode !== 'idle') { pe('up', 42, a.x, a.y); pe('up', 41, a.x, a.y); await sleep(600); }
               if (name === '貼圖' || !ok) lines.push(`（經過：${(g.__abaiLiftTrace || []).slice(-24).join(' | ')}；現在 ${JSON.stringify(g.__abaiLiftNow?.() ?? '')}）`);
             }
+            /* 按著貼圖不動＝長按互換：原生要放開，手指再拖時只有縮圖動、貼圖留在原地；放回自己身上＝什麼都沒發生 */
+            { await liftReady(nat); const p = chosen(); if (!p) say(false, '長按：沒有選中貼圖（測試要修）'); else { pe('down', 41, p.x, p.y); let on = false; for (let i = 0; i < 10 && !on; i++) { await sleep(20); on = (await nat.liftStat()).mode === 'drag'; } await sleep(500); const m = (await nat.liftStat()).mode; say(on && m === 'idle', `長按貼圖拿起縮圖：原生先接手（${on ? '有' : '沒有'}）、長按成立後放開（${m}）`);
+              const z0 = await nat.liftStat(); for (let i = 1; i <= 10; i++) { pe('move', 41, p.x + 4 * i, p.y + 3 * i); await raf(); } const z1 = await nat.liftStat(); say(Math.hypot(z1.cx - z0.cx, z1.cy - z0.cy) < .01, `拖縮圖時貼圖留在原地`); for (let i = 9; i >= 0; i--) { pe('move', 41, p.x + 4 * i, p.y + 3 * i); await raf(); } pe('up', 41, p.x, p.y); await sleep(1200);
+              const e = chosen(); say(!!e && Math.hypot(e.x - p.x, e.y - p.y) < .8, `放回自己身上：貼圖沒有移動（差 ${e ? Math.hypot(e.x - p.x, e.y - p.y).toFixed(2) : '?'} 點）`); } }
             /* 很快地連續拖十次、拖到一半多一根手指：不能卡住、不能跑掉 */
             const q = chosen(); if (q) { let bad = 0; for (let i = 0; i < 10; i++) { const p = chosen() ?? q, dx = i % 2 ? -34 : 34; pe('down', 41, p.x, p.y); await sleep(40); for (let j = 1; j <= 8; j++) { pe('move', 41, p.x + dx * j / 8, p.y); await raf(); } pe('up', 41, p.x + dx, p.y); await sleep(260); const e = chosen(); if (!e || Math.abs(e.x - p.x - dx) > 5) bad++; }
               say(!bad, `連續快拖 10 次，每次都停在手指放開的地方（${bad} 次不對）`);
@@ -7862,7 +7864,7 @@ export async function runNativeQA(forced?: string) {
   /* 模擬的手指也要送進原生（真手指原生自己收得到）。以前每個測試各送各的，漏送的項目等於沒測到原生縮放（51c35fe9 tuneCollageZoom） */
   { const api = nativePlugin<any>('NativeCollageLayer').catch(() => null); let nat: any = null; void api.then(a => { nat = a; });
     for (const [ev, type] of [['pointerdown', 'down'], ['pointermove', 'move'], ['pointerup', 'up'], ['pointercancel', 'up']] as const)
-      window.addEventListener(ev, e => { if (e.isTrusted || e.pointerType !== 'touch' || !nat?.qaTouch || !(e.target instanceof Element) || !e.target.closest('[data-creative-stage]')) return;
+      window.addEventListener(ev, e => { if (e.isTrusted || e.pointerType !== 'touch' || !nat?.qaTouch || !(e.target instanceof Element) || !(e.target.closest('[data-creative-stage]') || e.target.closest('[data-stretch-handle]') && document.querySelector('[data-creative-stage]'))) return;   // 四邊的把手畫在畫面框外面（真手指原生一樣收得到）
         void nat.qaTouch({ type, id: e.pointerId, x: e.clientX, y: e.clientY }).catch(() => {}); }, true); }
   log(`start ${scenario}`);
   if (scenario === 'template-cold-scroll') {

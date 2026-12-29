@@ -3276,6 +3276,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const grab=interactionRef.current;if(grab?.type==='move_hole'&&grab.hitItself&&!grab.pickId)return;
       // 要用 holdSource：手指按在圖案、文字、外框上時 source 是空的，照片是另外找到的（以前用錯，長按沒反應還丟錯誤）
       const photo=photoContent(holdSource);if(!photo?.src)return;
+      if(liftOwn.current){liftOwn.current=null;liftAwait.current=false;nativeLayerRef.current?.liftDrop();}   // 選中的貼圖原本由原生拖著：接下來手指拖的是縮圖，貼圖留在原地
       hold.active=true;objDragRef.current=null;baseDragRef.current=null;interactionRef.current=null;regionGesture.current=null;
       hold.lift=liftPhoto({x:hold.x,y:hold.y,name:photo.src});swapHoverRef.current=holdSource;setSwapSource(holdSource);haptic('press');/* 12/20：長按拿起照片要有觸感（系統照片 App、頂尖拼圖 App 都有） */
       if(!regionPaintRaf.current)regionPaintRaf.current=requestAnimationFrame(()=>{regionPaintRaf.current=0;regionPaintRef.current();});

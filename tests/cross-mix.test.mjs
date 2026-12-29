@@ -28,3 +28,8 @@ test('原生、網頁的混合模式名稱同一份、同一個順序', () => {
 test('依序畫進同一張時，疊在上面的玻璃一定重新看底圖', () => {
   const s = readFileSync('components/ClassicVectorScene.ts', 'utf8'); assert.match(s, /if\(this\.capturingBackdrop \|\| !this\.host\)\{this\.backdropCacheStamp=undefined;return target\.canvas;\}/); assert.match(s, /this\.replay\(g,jobs\);this\.backdropCacheStamp=slot\.stamp;/);
 });
+test('創意拼圖：長按互換成立時，原生放開選中的貼圖（不然縮圖和貼圖會一起動）', () => {
+  const s = readFileSync('components/CollageTool.tsx', 'utf8'), at = s.indexOf('holdTimeout(PHOTO_SWAP_HOLD_MS'), body = s.slice(at, s.indexOf('hold.lift=liftPhoto', at));
+  assert.ok(at > 0); assert.match(body, /if\(liftOwn\.current\)\{liftOwn\.current=null;liftAwait\.current=false;nativeLayerRef\.current\?\.liftDrop\(\);\}/); assert.ok(body.indexOf('liftDrop') < body.indexOf('hold.active=true'));
+  assert.match(readFileSync('ios/App/App/NativeCollageLayerPlugin.swift', 'utf8'), /func liftDrop\(_ call: CAPPluginCall\) \{ DispatchQueue\.main\.async \{ self\.lift\.cancel\(\)/);
+});

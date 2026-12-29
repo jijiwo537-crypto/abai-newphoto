@@ -148,6 +148,7 @@ interface LayerApi {
   morph?(o: MorphMsg): Promise<any>;
   lift?(o: Record<string, unknown>): Promise<{ ok: boolean; why?: string }>;
   liftGrab?(o: { id: string; gen: number; grip?: Grip }): Promise<{ ok: boolean }>;
+  liftDrop?(): Promise<void>;
   syncLog?(): Promise<{ log: number[][]; lat?: number[][] }>;
   /** 專業測試專用：模擬記憶體警告（放掉原生解好的照片並重畫）；qaPurgeStat 拿之後上屏缺照片的格數與多久畫齊 */
   qaPurge?(o: { qa: string }): Promise<{ view: boolean }>;
@@ -838,6 +839,8 @@ export class NativeCollageLayer {
   get canLift() { return this.canHoldOverlay && !!this.api?.lift && !!this.api?.liftGrab; }
   async lift(o: Record<string, unknown>) { if (!this.api?.lift || !this.shown) return { ok: false, why: 'off' }; try { return await this.api.lift(o); } catch (e: any) { return { ok: false, why: String(e?.message ?? e) }; } }
   async liftGrab(id: string, gen: number, grip?: Grip) { try { return !!(await this.api?.liftGrab?.({ id, gen, ...(grip ? { grip } : null) }))?.ok; } catch { return false; } }
+  /** 按著不動變成長按互換照片：原生放開這個物件，不跟著縮圖一起動 */
+  liftDrop() { try { void this.api?.liftDrop?.()?.catch?.(() => {}); } catch { /* 舊版沒有 */ } }
   /** 這次兩指是在調選中的東西：原生如果已經開始縮放整張，立刻回到原樣 */
   fitCancel() { try { void this.api?.fitCancel?.()?.catch?.(() => {}); } catch { /* 舊版沒有 */ } }
   /** 12/14 re77（導入 4 張 4800 萬像素：讀取中收掉那一刻整片黑）：等原生真的把這些照片畫出來（或逾時）。

@@ -1842,6 +1842,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "lift", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "liftGrab", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "liftDrive", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "liftDrop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "liftStat", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "overlayShow", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "fitCancel", returnType: CAPPluginReturnPromise),
@@ -2618,6 +2619,8 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             self.stat(ok ? "grab" : "grabLate"); call.resolve(["ok": ok])
         }
     }
+    /// 按著不動變成「長按互換照片」：手指接下來拖的是縮圖，不是這個物件 → 停在現在的位置
+    @objc func liftDrop(_ call: CAPPluginCall) { DispatchQueue.main.async { self.lift.cancel(); call.resolve() } }
     /// 專業測試：讓按著的手指在原生這邊照螢幕更新率走一段（from／to＝[x,y] 或 [x1,y1,x2,y2]），回報每一格的時間與誤差
     @objc func liftDrive(_ call: CAPPluginCall) {
         func pts(_ k: String) -> [CGPoint] { let v = (call.options?[k] as? [Any])?.compactMap { ($0 as? NSNumber)?.doubleValue } ?? []; return stride(from: 0, to: v.count - 1, by: 2).map { CGPoint(x: v[$0], y: v[$0 + 1]) } }
