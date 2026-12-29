@@ -93,8 +93,10 @@ final class ABAIObjectLift {
     private var due = false
     /// 上一格是直接上屏的（loose）、停手幾格了（calm）
     private var loose = false, calm = 0
+    /// 上一次畫的時候物件的樣子；一樣就不用重畫（手指按著不動時每格都會走到這裡）
+    private var posed: [Double] = []
     func blend(_ m: ABAIMixLayer?) {
-        if m !== mix { mix?.close(); mix = m; if let l = m?.metal { clip.insertSublayer(l, at: 0) } }
+        if m !== mix { posed = []; loose = false; mix?.close(); mix = m; if let l = m?.metal { clip.insertSublayer(l, at: 0) } }
         CATransaction.begin(); CATransaction.setDisableActions(true); object.isHidden = m != nil; above.isHidden = m != nil; CATransaction.commit()
     }
     /// 有改變才畫；手指在動時由每格的時鐘畫，一格最多一次
@@ -203,7 +205,12 @@ final class ABAIObjectLift {
     /// 物件那層照現在的位置、大小、角度擺好
     private func place() {
         guard let h = host, attached, let p = plain, cfg.cw > 0 else { return }
-        if mix != nil { due = true; if link == nil { paint(true) }; return }
+        if mix != nil {
+            let now: [Double] = [cfg.cx, cfg.cy, cfg.w, cfg.h, cfg.rot, grown, sx, sy, Double(turnNo), Double(redraws), big == nil ? 0 : 1, Double(h.bounds.width), Double(h.bounds.height)]
+            if now != posed { posed = now; due = true }
+            if link == nil { paint(true) }
+            return
+        }
         let (_, image, frame, home, move, turn) = spot(p, h.bounds, fitted: true)
         guard frame.width > 0, frame.height > 0 else { return }
         CATransaction.begin(); CATransaction.setDisableActions(true)

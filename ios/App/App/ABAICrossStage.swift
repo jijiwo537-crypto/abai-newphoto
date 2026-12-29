@@ -675,7 +675,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
             o["rescued"] = self.rescued; o["follow"] = NativeGlassPlugin.qaFollow
             if let v = self.liftView { o["lift"] = ["shown": !v.isHidden, "active": v.lift.active, "gen": self.liftReady, "cx": v.lift.cfg.cx, "cy": v.lift.cfg.cy, "w": v.lift.cfg.w, "h": v.lift.cfg.h, "rot": v.lift.cfg.rot, "snaps": v.lift.snaps, "mixed": v.lift.mix?.frames ?? -1, "missed": v.lift.mix?.missed ?? 0] }
             if let s = self.stage?.sort { o["sort"] = ["from": s.from, "to": s.to, "scroll": Double(s.scroll), "x": Double(self.v0(self.stage)), "grip": NativeGlassPlugin.qaGripCentre.map { [Double($0.x), Double($0.y)] } ?? [], "off": s.off.map { Double($0) }, "released": s.letGo != nil, "scale": Double(self.stage?.heldScale ?? 1)] }
-            if let m = self.liftView?.lift.mix, var l = o["lift"] as? [String: Any] { l["gpuErr"] = m.errors; if call.getBool("shot") == true, let c = m.shot() { l["shot"] = c }; o["lift"] = l }
+            if let m = self.liftView?.lift.mix, var l = o["lift"] as? [String: Any] { l["gpuErr"] = m.errors; l["onScreen"] = m.shown; if let on = call.getBool("stand") { m.stand(on) }; if call.getBool("shot") == true, let c = m.shot() { l["shot"] = c }; o["lift"] = l }
             o["buttons"] = NativeGlassPlugin.qaCrossButtons(over: self.stage)
             if let v = self.stage { let q = v.pose(v.z); o["pose"] = ["x": Double(v.frame.minX + q.x), "y": Double(v.frame.minY + q.y), "z": Double(v.z)] }
             call.resolve(o)

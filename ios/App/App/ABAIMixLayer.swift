@@ -12,6 +12,8 @@ final class ABAIMixLayer {
     private var below: MTLTexture?, above: [Above] = [], mask: MTLTexture?, region = CGRect.zero, scale: CGFloat = 3
     private(set) var mine = Mine.picture(blend: 0)
     private(set) var frames = 0, missed = 0, errors = 0
+    /// 系統回報真的顯示到螢幕上的格數（畫了但沒上螢幕的不算）
+    private(set) var shown = 0
     private var last: [ABAIMixEngine.Item] = []
     var isGlass: Bool { if case .glass = mine { return true }; return false }
 
@@ -47,19 +49,35 @@ final class ABAIMixLayer {
         for a in above { switch a { case let .picture(t, r, blend): items.append(.image(t, ABAIMixEngine.quad(r), blend: blend, mask: nil)); case let .glass(g, q): items.append(.glass(g, q)) } }
         guard engine.draw(items, into: d.texture, cb) else { missed += 1; return }
         last = items; cb.addCompletedHandler { [weak self] c in if c.status == .error { DispatchQueue.main.async { self?.errors += 1 } } }
+        d.addPresentedHandler { [weak self] q in if q.presentedTime > 0 { DispatchQueue.main.async { self?.shown += 1 } } }
         if still { cb.commit(); cb.waitUntilScheduled(); d.present() } else { cb.present(d); cb.commit() }
         frames += 1
     }
-    /// 專業測試：把現在這一格另外畫一次讀回來，回平均色（不經過螢幕、不經過系統截圖）
-    func shot() -> [Double]? {
+    /// 專業測試：把現在這一格另外畫一次讀回來（不經過螢幕、不經過系統截圖）
+    private func read() -> (px: [UInt8], w: Int, h: Int)? {
         guard let b = below, !last.isEmpty else { return nil }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: b.width, height: b.height, mipmapped: false); d.usage = [.renderTarget, .shaderRead]; d.storageMode = .shared
         guard let t = engine.device.makeTexture(descriptor: d), let cb = engine.queue.makeCommandBuffer(), engine.draw(last, into: t, cb) else { return nil }
         cb.commit(); cb.waitUntilCompleted(); guard cb.status == .completed else { return nil }
-        let row = b.width * 4; var px = [UInt8](repeating: 0, count: row * b.height), sum = [0.0, 0.0, 0.0], n = 0.0
+        let row = b.width * 4; var px = [UInt8](repeating: 0, count: row * b.height)
         t.getBytes(&px, bytesPerRow: row, from: MTLRegionMake2D(0, 0, b.width, b.height), mipmapLevel: 0)
-        for y in stride(from: 0, to: b.height, by: 7) { for x in stride(from: 0, to: b.width, by: 7) { let i = y * row + x * 4; for c in 0..<3 { sum[c] += Double(px[i + 2 - c]) }; n += 1 } }
+        return (px, b.width, b.height)
+    }
+    /// 平均色
+    func shot() -> [Double]? {
+        guard let r = read() else { return nil }
+        var sum = [0.0, 0.0, 0.0], n = 0.0
+        for y in stride(from: 0, to: r.h, by: 7) { for x in stride(from: 0, to: r.w, by: 7) { let i = (y * r.w + x) * 4; for c in 0..<3 { sum[c] += Double(r.px[i + 2 - c]) }; n += 1 } }
         return sum.map { $0 / max(1, n) }
     }
-    func close() { metal.removeFromSuperlayer(); last = []; below = nil; above = []; mask = nil; engine.rest() }
+    /// 讀回來的那張用一般圖層蓋在同一個位置：系統截圖拍不到 Metal 時，用它核對內容和位置（不能證明螢幕真的有顯示，那要看 shown）
+    private var double: CALayer?
+    func stand(_ on: Bool) {
+        CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
+        double?.removeFromSuperlayer(); double = nil
+        guard on, let r = read(), let p = CGDataProvider(data: Data(r.px) as CFData), let up = metal.superlayer, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let i = CGImage(width: r.w, height: r.h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: r.w * 4, space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue), provider: p, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return }
+        let l = CALayer(); l.contents = i; l.contentsGravity = .resize; l.frame = metal.frame; up.insertSublayer(l, above: metal); double = l
+    }
+    func close() { stand(false); metal.removeFromSuperlayer(); last = []; below = nil; above = []; mask = nil; engine.rest() }
 }
