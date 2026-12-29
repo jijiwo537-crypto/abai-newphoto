@@ -12798,7 +12798,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         setFloatingImages(old => list.map(({ i, ...box }) => ({ ...old[i], ...box, scale: 1, rotation: 0 })));
       },
       /* 僅供專業測試：每一組佈局現在的位置（跟 floats 同一種寫法）；poseLayout 擺到指定的樣子 */
-      layouts: () => pages.flatMap((p, i) => p.layouts.map(l => { const b = layoutBox(l, previewW, previewH); return { id: l.id, x: (i + .5) * previewW + (l.t?.x || 0) - b.w / 2, y: previewH / 2 + (l.t?.y || 0) - b.h / 2, width: b.w, height: b.h, scale: l.t?.scale ?? 1, rotation: l.t?.rot || 0 }; })),
+      layouts: () => pages.flatMap((p, i) => p.layouts.map(l => { const b = layoutBox(l, previewW, previewH); return { id: l.id, x: (i + .5) * previewW + (l.t?.x || 0) - b.w / 2, y: previewH / 2 + (l.t?.y || 0) - b.h / 2, width: b.w, height: b.h, scale: l.t?.scale ?? 1, rotation: l.t?.rot || 0, cells: l.images.map(c => [c.url?.slice(-6), c.zoom, c.offsetX, c.offsetY, c.rotation]) }; })),
       /** 專業測試：直接設定佈局、某一格的照片；選中某一格 */
       patchLayout: (id: string, patch: any) => { if (typeof (window as any).__abaiQAFiles !== 'function') throw Error('僅限專業測試'); setPages(ps => ps.map(p => ({ ...p, layouts: p.layouts.map(l => l.id === id ? { ...l, ...(typeof patch === 'function' ? patch(l) : patch) } : l) }))); },
       poseCell: (id: string, i: number, patch: any) => { if (typeof (window as any).__abaiQAFiles !== 'function') throw Error('僅限專業測試'); setPages(ps => ps.map(p => ({ ...p, layouts: p.layouts.map(l => l.id === id ? { ...l, images: l.images.map((c, n) => n === i ? { ...c, ...patch } : c) } : l) }))); },
