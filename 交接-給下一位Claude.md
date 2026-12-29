@@ -1430,3 +1430,12 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 使用者已選：比例動畫「各自滑到新位置」、0.4 秒（跟現在一樣）。使用者說**不是什麼都要 120 格**（例如滑桿）。
 - **離開動畫頁**補漏：圖案呼吸（預設常駐）、縮放II、波浪、訊號、花式排列的常駐不在 k／dx／a 這些數字裡，是畫的時候另外算的，`settleFrame` 沒收到，`atRest` 還誤認為靜止 → 退回 0.16 秒淡入淡出。改成 `calm`、`waveMix`、`settleTag` 一起收。新增常駐動畫時，要確認 `settleFrame` 收得到它。剩下：圖片的「會動的虛線」描邊，收尾最後 0.1 秒仍是淡入。
 - 電腦回歸檢查（zoom、layout-pinch）沒過的幾條，正式版 a4a3c25b 也一樣沒過，不是這批造成的；兩版要分開單獨跑，同時跑會互相干擾。
+
+## 12/29 下午實機結果（r85N95～r85P07，手機上是 44f8be4a，0 閃退）
+- **修好一個真問題**：跨頁拼圖慢慢拖選中的照片，0.25 秒內只走 3～10 點時會被「長按互換」搶走、照片跳回原位。現在拖超過 3 點就不算長按（`GridLayoutTool.tsx` 兩個 `holdTimeout`）。`crossSeamGuide` 會查「沒有被搶走」。
+- 通過：跨頁 35 項左右（縮放、排頁、刪頁、左右滑、對齊線、互換、欄位、玻璃、樣式）、五個工具縮放手感、`zoomRing`、`zoomHero`、`collageSwitch/OneLayer/OccupancyFirst/MotionToggle/MotionLeave/SwapLift/FastNoSnap/HoldPinch/HoldThrough/Seam/ManyObjects/OverlaySwap`。
+- `crossPan120` 第一次有 1 格文字晚了 22 點（極限速度甩），後兩次都過 → 偶發，未根治。
+- 測試本身修正：`crossSortLook` 以前沒假裝手指，量到的一直是網頁備援；現在原生、網頁都量。`crossGlass` 深度改在沒有反光處量（系統玻璃上緣反光會變，同一份程式 14～30）。`collageSwitch` 的閃爍用準確時間分出動畫中與動畫外。
+- **還沒過、擋住 main**：`collageLift120`：貼圖移動按著 vs 放手平均差 57（要接近 0），從 r85N5 起一直都這樣，main 沒有這個功能；右邊把手原生沒接（退回網頁，功能正常）。查這項需要的搜尋被系統擋下，不要換方法繞。
+- `editFluency`：線性遮色片 曝光中位約 56 格／秒、第一格 66ms；調節 高光 39 個值更新 31 次。
+- main 仍是 a4a3c25b。
