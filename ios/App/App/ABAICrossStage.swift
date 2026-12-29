@@ -332,7 +332,7 @@ final class ABAICrossStageView: UIView {
         let q = sortBase, k = heldScale
         return ["drag:" + plan.ids[s.from]: CGPoint(x: frame.minX + q.x - s.scroll + ((CGFloat(s.from) + 0.5) * plan.pw + s.off[s.from]) * q.sx + c.dx, y: frame.minY + q.y + plan.ph * q.sy * (0.5 + 0.5 * k) + c.dy)]
     }
-    private var heldScale: CGFloat = 1
+    private(set) var heldScale: CGFloat = 1
     var sortStripX: CGFloat { frame.minX + sortBase.x - (sort?.scroll ?? 0) }
     /// 跨到隔壁頁的東西之間誰在上面
     var sortOrder: [Int: Int] = [:]

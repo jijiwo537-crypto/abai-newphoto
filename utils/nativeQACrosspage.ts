@@ -523,7 +523,7 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
       r.say(all('[data-layout-empty-prompt]').length === 4, `兩頁各加一個空佈局（${all('[data-layout-empty-prompt]').length} 格）`);
       const pages = () => all('[data-page-id]'), seen = () => all<any>('[data-layout-empty-plus]').filter((e: Element) => { for (let n: Element | null = e; n; n = n.parentElement) { const s = getComputedStyle(n); if (s.visibility === 'hidden' || s.display === 'none' || +s.opacity < .05) return false; } return true; }).length;
       let worst = 0, at = '', looks = 0, gone = 0; const bad: string[] = [];
-      let inside = 0, dark = 0, byNative = 0; const odd: string[] = [], sg = await nativePlugin<any>('ABAICrossStage').catch(() => null);
+      let inside = 0, dark = 0, byNative = 0; const odd: string[] = [], sg = await nativePlugin<any>('ABAICrossStage').catch(() => null), why: string[] = [];
       /* 整張畫面一次拍下來，沿著每一頁的四條邊逐點看：邊上往內、往外各 3 個螢幕像素都不能有頁面底色 */
       const look = async (label: string) => { if (seen() !== 4) gone++;
         /* 由原生播的時候，網頁的頁面停在原地不動：要用原生真正畫的位置（每一頁挪了多少、抓著的那頁放大多少、同時捲了多少）去量，不然會量到頁面外面 */
@@ -544,11 +544,11 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
             if (m < 0) continue; looks++; if (m >= 45 && m < limit) continue; if (m >= 45) bad.push(`${label} ${i + 1}${side} ${m}`); if (m > worst) { worst = m; at = `${label}、第 ${i + 1} 頁${side}邊`; } } } };
       view.scrollLeft = 0; await k.sleep(800); await look('放著'); const rest = worst;
       for (const [idx, dx] of [[0, 90], [1, -70]] as [number, number][]) {
-        view.scrollLeft = idx ? view.scrollWidth * .35 : 0; await k.sleep(700); const x0 = innerWidth / 2; api().pageSort('begin', x0, idx); await frame(); await look('剛拿起'); await k.sleep(400); await look('拿著不動');
+        view.scrollLeft = idx ? view.scrollWidth * .35 : 0; await k.sleep(700); await wait(() => api().stage().ready()); const x0 = innerWidth / 2; api().pageSort('begin', x0, idx); await frame(); await look('剛拿起'); await k.sleep(400); if (sg?.stats && api().stage().sorting !== 2) why.push(api().stage().sortWhy || '沒說原因'); await look('拿著不動');
         for (let i = 1; i <= 6; i++) { api().pageSort('move', x0 + dx * i / 6 + .37); await frame(); await frame(); await look(`拖了 ${(dx * i / 6).toFixed(0)}`); }
         api().pageSort('end', 0); for (let i = 0; i < 5; i++) { await k.sleep(45); await look('放手途中'); } await k.sleep(900); await look('放手後');
       }
-      r.say(inside > 200 && !dark, `真的看得到格子：頁面裡面看了 ${inside} 點、不是格子的 ${dark} 點${odd.length ? `（${odd.join('、')}）` : ''}`); r.note(`由原生在畫時看了 ${byNative} 次`); r.say(!gone, `加號不見的時候 ${gone} 次`); r.say(worst < 45, `四邊看了 ${looks} 次，最亮 ${worst}（放著時 ${rest}；格子約 18、頁面底色 255）${worst >= 45 ? `，在${at}；超過的 ${bad.length} 次：${bad.slice(0, 24).join('、')}` : ''}`);
+      r.say(inside > 200 && !dark, `真的看得到格子：頁面裡面看了 ${inside} 點、不是格子的 ${dark} 點${odd.length ? `（${odd.join('、')}）` : ''}`); r.say(!sg?.stats || byNative > 8 && !why.length, `由原生在畫時看了 ${byNative} 次${why.length ? `（原生沒接：${why.join('、')}）` : ''}`); r.say(!gone, `加號不見的時候 ${gone} 次`); r.say(worst < 45, `四邊看了 ${looks} 次，最亮 ${worst}（放著時 ${rest}；格子約 18、頁面底色 255）${worst >= 45 ? `，在${at}；超過的 ${bad.length} 次：${bad.slice(0, 24).join('、')}` : ''}`);
       return r.out();
     } },
     { id: 'crossSortInk', limitSec: 120, name: '跨頁拼圖長按排頁面：放手到停好，文字、符號、貼圖一直黏在自己那一頁上，不會抖一下', run: async () => {
@@ -1150,7 +1150,7 @@ const { TEMPLATE_MAP } = await import('./layoutTemplates'), at = TEMPLATE_MAP[4]
           if (!await close()) r.say(false, `${ui} 關不掉`);
         }
         /* 把頁面放大到伸進欄位後面：玻璃要透得出後面（白頁底下亮一點、沒有頁面的地方近黑），而且字還看得清楚 */
-        await open('ratio'); await k.sleep(400); const f = one('footer.cross-expanded')!.getBoundingClientRect(), dark = lum(await grab('dark', 60, f.top + 6, 40, 8));
+        await open('ratio'); await k.sleep(400); const f = one('footer.cross-expanded')!.getBoundingClientRect(), dark = lum(await grab('dark', 60, f.top + 6, 40, 8)), gap = f.top - page().bottom; await k.sleep(800); { const f2 = one('footer.cross-expanded')!.getBoundingClientRect(); r.note(`欄位打開 0.4 秒時：亮度 ${dark.toFixed(0)}、頁面底離欄位 ${gap.toFixed(1)} 點；再等 0.8 秒：亮度 ${lum(await grab('dark2', 60, f2.top + 6, 40, 8)).toFixed(0)}、離 ${(f2.top - page().bottom).toFixed(1)} 點、欄位移動 ${(f2.top - f.top).toFixed(1)} 點`); }
         const v = previewRect(view), cx = innerWidth / 2, cy = (v.top + f.top) / 2, target = document.elementFromPoint(cx, cy) as HTMLElement, touch = (id: number, x: number) => new Touch({ identifier: id, target, clientX: x, clientY: cy, pageX: x, pageY: cy, radiusX: 2, radiusY: 2, force: 1 } as TouchInit);
         const fire = (type: string, xs: number[], c: number) => { const a = xs.map((x, i) => touch(i + 1, x)); target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: a, targetTouches: a, changedTouches: [touch(c + 1, xs[c] ?? cx)] } as TouchEventInit)); };
         fire('touchstart', [cx - 50], 0); fire('touchstart', [cx - 50, cx + 50], 1); await frame(); for (let i = 1; i <= 24; i++) { const z = 1 + i / 24 * 1.6; fire('touchmove', [cx - 50 * z, cx + 50 * z], 0); await frame(); } await k.sleep(150);
