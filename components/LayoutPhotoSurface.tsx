@@ -33,7 +33,7 @@ const GESTURE_PIXELS=6_000_000;
 /** 原生移動格子裡的照片時，一個佈局怎麼拆（單位：佈局自己的座標） */
 export type CellGeom={/** 佈局畫的大小 */lw:number;lh:number;/** 這一格的中心 */x:number;y:number;/** 位移 1 是多遠 */ow:number;oh:number;/** 照片一定要蓋滿的範圍 */fw:number;fh:number;/** 照片現在蓋到多大（照格子的方向） */pw:number;ph:number;
   /** 照片中心、沒轉時的寬高、角度（度） */cx:number;cy:number;w:number;h:number;angle:number};
-export type LayoutPieces={geom(i:number):CellGeom|string;/** toPx：佈局座標 → 這張圖的像素 */paint(i:number,side:'below'|'object'|'mask'|'all',toPx:DOMMatrix,W:number,H:number):HTMLCanvasElement|null;/** 整個佈局照任何大小直接從照片畫一張（unit：佈局的 0～1 → 這張圖的像素）。正在調特效、照片還沒好時回 null */whole?(unit:DOMMatrix,W:number,H:number):HTMLCanvasElement|null;/** 照片有透明的地方：下面不能留著它原來的樣子 */clear(i:number):boolean;/** 現在的內容已經畫在畫面上了 */ready():boolean};
+export type LayoutPieces={geom(i:number):CellGeom|string;/** 每一格真正露出來的框（佈局座標）、圓角；空格也有 */frame?(i:number):{x:number;y:number;w:number;h:number;r:number}|null;/** 上次畫的時候佈局多大 */size?():[number,number]|null;/** toPx：佈局座標 → 這張圖的像素 */paint(i:number,side:'below'|'object'|'mask'|'all',toPx:DOMMatrix,W:number,H:number):HTMLCanvasElement|null;/** 整個佈局照任何大小直接從照片畫一張（unit：佈局的 0～1 → 這張圖的像素）。正在調特效、照片還沒好時回 null */whole?(unit:DOMMatrix,W:number,H:number):HTMLCanvasElement|null;/** 照片有透明的地方：下面不能留著它原來的樣子 */clear(i:number):boolean;/** 現在的內容已經畫在畫面上了 */ready():boolean};
 /** 照片有沒有透明的地方（縮成 64 點看一次，記住） */
 const holes=new WeakMap<object,boolean>();
 export const seeThrough=(im:CanvasImageSource)=>{
@@ -200,6 +200,8 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
       const c=document.createElement('canvas');c.width=W;c.height=H;const ok=drawSeamShared(c,cs,rs,src,amount,view)&&!seamSharedIncomplete();releaseSeamShared(c);if(!ok)c.width=c.height=1;return ok?c:null;
     };
     const mine:LayoutPieces={
+      frame:i=>{const d=drawn.current,r=d?.clips[i];return d&&r?{x:r.x*d.width,y:r.y*d.height,w:r.w*d.width,h:r.h*d.height,r:d.radii[i]||0}:null;},
+      size:()=>drawn.current&&[drawn.current.width,drawn.current.height],
       geom:i=>{
         const d=drawn.current,s=d?.sources[i],c=d?.cells[i];if(!d||!s||!c)return `照片還沒好（${!d?'佈局還沒畫過':!c?`沒有第 ${i+1} 格`:'還在載入'}）`;
         if(live.current.size||editPresentation.current&&d.fused<0)return '正在調特效';if((c.opacity??100)<100&&d.fused>=0)return '半透明';

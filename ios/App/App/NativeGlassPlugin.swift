@@ -1169,6 +1169,11 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
                 if v.superview === box { v.center = p } }
         }
     }
+    /// 頁面下方按鈕、加號真正在動的那一層（切換比例時跟頁面一起走）
+    static func crossControlLayers() -> [String: CALayer] {
+        guard let me = live, let g = me.groups.keys.first(where: { $0.hasPrefix("crosspage-page-chrome-v4") }), let box = me.groups[g] else { return [:] }
+        return (me.buttons[g] ?? [:]).compactMapValues { button in var v: UIView = button; while let up = v.superview, up !== box { v = up }; return v.superview === box ? v.layer : nil }
+    }
     /// 那一頁被刪了：它下面的兩顆按鈕先收起來（網頁之後會整組換掉）
     static func hideCrossControls(_ page: String) {
         guard let me = live, let g = me.groups.keys.first(where: { $0.hasPrefix("crosspage-page-chrome-v4") }), let box = me.groups[g] else { return }

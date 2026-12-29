@@ -192,7 +192,7 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
         btn: one(`[data-cross-native-page="drag:${id}"]`)?.getBoundingClientRect(), more: one(`[data-cross-native-page="${id}"]`)?.getBoundingClientRect(), plus: one('[data-cross-native-page="plus"]')?.getBoundingClientRect() }; };
       const film = async (go: () => void, ms: number) => { const f = [grab()]; go(); const end = performance.now() + ms; while (performance.now() < end) { await frame(); f.push(grab()); } return f; };
       await open('ratio'); await k.sleep(400);
-      const seg = (id: string) => () => one(`[data-cross-segment-id="${id}"]`)?.click();
+      const seg = (id: string) => () => one(`[data-cross-segment-id="${id}"]`)?.click(), st0 = api().stage(); if (st0) st0.qaWeb = true;   // 這裡量網頁那一版（影片、玻璃、混合模式的作品還在用）；原生的在 crossRatioRide
       for (const id of ['ratio:1:1', 'ratio:9:16', 'orientation:landscape', 'orientation:portrait', 'ratio:4:5']) {
         const f = await film(seg(id), 900), a = f[0].p, z = f[f.length - 1].p;
         const go = Math.abs(z.width - a.width) + Math.abs(z.height - a.height), q = f.map(x => (Math.abs(x.p.width - a.width) + Math.abs(x.p.height - a.height)) / Math.max(1, go));
@@ -221,6 +221,7 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
         r.say(n > 60 && dark === 0, `佈局換比例 ${n} 格，照片沒畫出來 ${dark} 格`); await k.sleep(1200);
         r.say(!one('canvas[data-layout-ghost]'), '過渡用的暫存畫面都收掉了'); await close();
       }
+      if (st0) st0.qaWeb = false;
       /* 欄位升降：全程不能露出網頁版的替身按鈕（一露出就是材質忽然切換），工具列收起時也不能換手 */
       const native = !!one('.cross-idle-dock.cross-native-hidden');
       const seen = (q: string) => all(q).some(e => e.getClientRects().length > 0 && getComputedStyle(e).visibility === 'visible' && Number(getComputedStyle(e).opacity) > 0);
@@ -1068,6 +1069,39 @@ const { TEMPLATE_MAP } = await import('./layoutTemplates'), at = TEMPLATE_MAP[4]
       for (const ui of ['layout', 'materials', 'background']) { await open(ui); await k.sleep(250); const e = one('.cross-tool-body')!, mask = getComputedStyle(e).maskImage || (getComputedStyle(e) as any).webkitMaskImage, stops = [...mask.matchAll(/rgba?\(0, 0, 0(?:, ([\d.]+))?\) ([\d.]+)px/g)].map(v => [+v[2], v[1] === undefined ? 1 : +v[1]]);
         let jump = 0, bend = 0; const slope = stops.slice(1).map((v, i) => (v[1] - stops[i][1]) / Math.max(.01, v[0] - stops[i][0])); slope.forEach((v, i) => { jump = Math.max(jump, v); if (i) bend = Math.max(bend, Math.abs(v - slope[i - 1])); });
         r.say(stops.length >= 10 && jump < .06 && bend < .015 && slope[0] < .012 && slope[slope.length - 1] < .012 && parseFloat(getComputedStyle(e).paddingTop) >= stops[stops.length - 1][0] - .5, `${ui}：淡出 ${stops.length} 段，每點最多變 ${(jump * 100).toFixed(1)}%、頭尾 ${(slope[0] * 100).toFixed(1)}%／${(slope[slope.length - 1] * 100).toFixed(1)}%；停著時不蓋到第一排`); const list = one('.cross-tool-body .edge-scroll, .cross-tool-body [data-layout-panel]') ?? e; e.scrollTop = list.scrollTop = 34; await k.sleep(150); await look(ui); await close(); }
+      return r.out();
+    } },
+    { id: 'crossRatioRide', limitSec: 200, name: '跨頁拼圖切換比例、直式橫式（原生圖層）：按下就動、一直往前走、按鈕跟著頁面、停的位置跟新版面一樣、連按接著走、半路碰畫面馬上讓開', run: async () => {
+      const r = report(), qa = await nativePlugin<any>('ABAIQA').catch(() => null), sg = await nativePlugin<any>('ABAICrossStage').catch(() => null), g = window as any; if (!sg?.ride) return { ok: false, detail: '這台沒有原生圖層' };
+      await start(4); api().pageAction(0, 'right'); await wait(() => api().pages() === 2); await k.sleep(900); await open('ratio'); await k.sleep(1500);
+      const stat = (reset = false): Promise<any> => sg.ride({ do: 'stat', reset }), press = (id: string) => one(`[data-cross-segment-id="${id}"]`)?.click(), page = () => all('[data-page-id]').find(e => !e.closest('[data-cross-page-control-layer]') && !e.dataset.crossNativePage)!;
+      /* 整排（所有頁）在螢幕上的位置：第一頁的左上角、整排的寬高 */
+      const strip = () => { const ps = all('[data-page-id]').filter(e => !e.closest('[data-cross-page-control-layer]') && !e.dataset.crossNativePage).map(e => e.getBoundingClientRect()); return [ps[0].left, ps[0].top, ps[ps.length - 1].right - ps[0].left, ps[0].height]; };
+      const starts: number[] = [], runs: { from: number; to: number; label: string }[] = []; g.__abaiCrossRide = []; await stat(true); const rec = await k.recBegin(qa);
+      const one1 = async (label: string, id: string) => { const was = strip(), n = g.__abaiCrossRide.length, seen: { at: number; s: number[]; b: Record<string, number[]> }[] = [], from = Date.now(); press(id); const t0 = performance.now(); let layers = 0;
+        while (performance.now() - t0 < 2500 && g.__abaiCrossRide.length === n) { const s = await stat(); if (s?.riding && s.strip?.length === 4) seen.push({ at: s.at, s: s.strip, b: s.buttons ?? {} }); layers = Math.max(layers, s?.layers ?? 0); await k.sleep(5); }
+        await k.sleep(500); runs.push({ from, to: Date.now() - 100, label }); const now = strip(), log = g.__abaiCrossRide[n], d = now.map((v, i) => Math.abs(v - was[i])), total = Math.max(...d); if (total < 2) return; const x = d.indexOf(total), dir = Math.sign(now[x] - was[x]);
+        let back = 0, wide = 0; for (let i = 1; i < seen.length; i++) if ((seen[i].s[x] - seen[i - 1].s[x]) * dir < -.6) back++;
+        /* 按鈕：離頁面底的距離、離那一頁中心的距離，整段都不變 */
+        const gapOf = (v: typeof seen[0]) => { const id0 = page().dataset.pageId!, a = v.b[`drag:${id0}`], b = v.b[id0]; return a && b ? [(a[0] + b[0]) / 2 - v.s[0] - v.s[2] / 4, a[1] - v.s[1] - v.s[3]] : null; }, gs = seen.map(gapOf).filter(Boolean) as number[][];
+        for (const j of [0, 1]) if (gs.length) wide = Math.max(wide, Math.max(...gs.map(v => v[j])) - Math.min(...gs.map(v => v[j])));
+        const end = seen.filter(s => s.at >= .9999).pop(), left = await stat(); if (log?.start) starts.push(log.start);
+        r.say(log?.by === '原生' && log.start < 260 && log.wait < 1600 && seen.length > 8 && !back && gs.length > 5 && wide < 1.5 && !left?.active && !left?.rescued && (!end || end.s.every((v, i) => Math.abs(v - now[i]) < .7)), `${label}：${log?.by ?? `不是原生（${g.__abaiCrossRideWhy || log?.why || '不明'}）`}、按下 ${log?.start ?? '?'}ms 開始動（換版面 ${log?.change ?? '?'}、畫圖 ${log?.paint ?? '?'}、送過去 ${log?.send ?? '?'}）、${layers} 個圖層、看了 ${seen.length} 次往回 ${back} 次、按鈕跟頁面的距離變動 ${wide.toFixed(2)} 點、${end ? `停的位置差 ${Math.max(...end.s.map((v, i) => Math.abs(v - now[i]))).toFixed(2)} 點` : '沒看到停的那刻'}、${log?.wait ?? '?'}ms 收完${left?.active ? '、還蓋著' : ''}${left?.rescued ? '、沒人收自己收掉' : ''}`); };
+      for (const id of ['ratio:1:1', 'ratio:9:16', 'orientation:landscape', 'ratio:4:5', 'orientation:portrait', 'ratio:3:4']) await one1(`照片 ${id}`, id);
+      /* 佈局：貼滿的（一整張）、有間距圓角的（一格一格）、空的（虛線和加號） */
+      await close(); api().placeFloats([]); await open('layout'); all<HTMLButtonElement>('[data-layout-panel] button').filter(b => /^\d+張:/.test(b.title))[2]?.click(); await k.sleep(900); await close(); await open('ratio'); await k.sleep(900); await one1('空佈局', 'ratio:1:1'); await one1('空佈局', 'ratio:4:5');
+      const lay = one('[data-layout-content-wrapper]')?.dataset.layoutId; if (!lay) r.say(false, '加不進佈局'); else { await api().fillTestLayout(lay, await k.photos(4)); await wait(() => api().filledTestLayout(lay)); await k.sleep(1800); await one1('貼滿的佈局', 'ratio:9:16'); await one1('貼滿的佈局', 'orientation:landscape'); await one1('貼滿的佈局', 'orientation:portrait'); }
+      if (rec) { const v = await k.recEnd(qa, '換比例'), sp = (v?.spikes ?? []) as any[], still = ((v?.flashes ?? []) as any[]).filter(f => { const at = (v.wall ?? 0) + f.ms; return !runs.some(q => at >= q.from && at <= q.to); });
+        r.say(!!v?.n && !sp.length && !still.length, `真螢幕錄影 ${v?.n ?? 0} 格：單格異常 ${sp.length} 格${sp.slice(0, 5).map(x => `、第 ${x.i} 格 ${x.ms}ms`).join('')}、停著時閃 ${still.length} 塊`); } else r.note('真螢幕錄影沒開成，閃爍沒有檢查到');
+      starts.sort((a, b) => a - b); r.note(`按下到開始動：中間值 ${starts[starts.length >> 1] ?? '?'}ms、最久 ${starts[starts.length - 1] ?? '?'}ms`);
+      /* 連按：從現在的樣子接著走，相鄰兩次看到的位置不會跳 */
+      await stat(true); let watch = true, looks = 0, leap = 0, prev: number[] | null = null, prevT = 0; void (async () => { while (watch) { const s = await stat(), t = performance.now(), q = s?.riding ? s.strip as number[] : null; if (q) looks++; if (q && prev && t - prevT < 40) leap = Math.max(leap, ...q.map((v, i) => Math.abs(v - prev![i]))); prev = q; prevT = t; await k.sleep(4); } })();
+      for (const [id, ms] of [['ratio:1:1', 180], ['ratio:9:16', 220], ['ratio:4:5', 60], ['orientation:landscape', 260], ['orientation:portrait', 200], ['ratio:2:3', 90], ['ratio:9:16', 0]] as [string, number][]) { press(id); await k.sleep(ms); }
+      await k.sleep(1800); watch = false; const c = await stat(), q0 = page().getBoundingClientRect(); r.say((c?.turns ?? 0) >= 1 && looks > 10 && leap < 90 && !c?.active && !c?.rescued && Math.abs(q0.width / q0.height - 9 / 16) < .01, `連按 7 下：原生走 ${c?.rides ?? 0} 趟、半路接著走 ${c?.turns ?? 0} 次、看了 ${looks} 次相鄰最多差 ${leap.toFixed(0)} 點、最後是 ${(q0.width / q0.height).toFixed(3)}（要 0.563）${c?.active ? '、還蓋著' : ''}`);
+      /* 半路碰畫面：馬上露出真正的畫面，而且已經是新的比例 */
+      press('ratio:1:1'); await wait(() => api().stage()?.riding); await k.sleep(200); const v0 = previewRect(one('[data-grid-preview-viewport]')!); one('[data-grid-preview-viewport]')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 91, pointerType: 'touch', clientX: v0.left + 4, clientY: v0.top + 4 })); const cut = strip(); await k.sleep(60); const after = await stat(); await k.sleep(700); r.say(!after?.active && !api().stage()?.riding && strip().every((v, i) => Math.abs(v - cut[i]) < .6) && Math.abs(page().getBoundingClientRect().width / page().getBoundingClientRect().height - 1) < .01, `半路碰畫面：${after?.active ? '還蓋著' : '馬上讓開'}，已經停在新的比例`);
+      /* 停好後照常交回原生移動 */
+      await wait(() => api().stage()?.ready(), 6000); r.say(!!api().stage()?.ready(), `停好後滑動、縮放的原生畫面備好了${api().stage()?.why ? `（${api().stage().why}）` : ''}`);
       return r.out();
     } },
     { id: 'crossRatioEdge', limitSec: 150, name: '跨頁拼圖切換比例、直式橫式：貼齊頁面的佈局途中和停好後，邊上都不能閃出頁面底色', run: async () => {

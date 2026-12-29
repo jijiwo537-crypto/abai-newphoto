@@ -55,7 +55,7 @@ final class ABAICollageMorph {
     /// 比例動畫：蓋上會動的那一份（第一格跟現在的畫面一樣），系統自己一格一格走。途中再叫一次＝從現在的位置接著走。回傳還要多久
     func go(id: Int, stage: CGRect, color: UIColor, plan: ABAICollageRatio.Plan, plates: [ABAICollageLayerView.RatioPlate], sheet: CGImage?, web: UIView) -> Double {
         guard let parent = web.superview, stage.width > 1, stage.height > 1 else { return 0 }
-        let before = box != nil ? ride : nil, next = ABAICollageRatio(plan: plan, plates: plates, sheet: sheet, scale: UIScreen.main.scale, from: before)
+        let before = box != nil ? ride : nil, next = ABAICollageRatio(plan: plan, plates: plates, sheet: sheet.map { ABAICollageRatio.Sheet($0) }, scale: UIScreen.main.scale, from: before)
         let b = UIView(frame: stage); b.clipsToBounds = true; b.isUserInteractionEnabled = false; b.backgroundColor = color
         CATransaction.begin(); CATransaction.setDisableActions(true)
         b.layer.addSublayer(next.root); parent.insertSubview(b, belowSubview: web); box?.removeFromSuperview()

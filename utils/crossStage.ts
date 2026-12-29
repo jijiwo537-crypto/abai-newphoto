@@ -176,7 +176,7 @@ export class CrossStage {
   }
   private async sync(): Promise<void> {
     if (!this.api || !this.live) return;
-    if (this.working || this.host.busy() || this.showing || this.holding || this.sorting) { clearTimeout(this.timer); this.timer = window.setTimeout(() => void this.sync(), 200); return; }
+    if (this.working || this.riding || this.host.busy() || this.showing || this.holding || this.sorting) { clearTimeout(this.timer); this.timer = window.setTimeout(() => void this.sync(), 200); return; }
     await this.prepare();
     const v = this.host.view(); if (!v) { this.readyAt = -1; this.why = '這時候不交給原生'; return; }
     this.working = true; const at = this.version, D = Math.max(1, window.devicePixelRatio || 1);
@@ -223,6 +223,14 @@ export class CrossStage {
       if (at === this.version) { this.readyAt = at; this.readyContent = this.content; trace(`準備好 v${at}`); } else this.later();
     } catch (e) { this.why = String((e as Error)?.message ?? e); this.readyAt = -1; } finally { this.working = false; }
   }
+  // ── 切換比例的動畫（ABAICrossRide.swift、utils/crossRatio.ts）──
+  /** 正在由原生走比例動畫：這段時間不接手勢、不準備別的圖 */
+  riding = false;
+  get canRide() { return !!this.api?.ride && !this.showing && !this.holding && !this.sorting; }
+  async ride(o: Record<string, unknown>, limit = 400): Promise<any> {
+    try { return await Promise.race([this.api.ride(o), new Promise(done => setTimeout(() => done({ ok: false, why: '原生沒回應' }), limit))]); } catch (e) { return { ok: false, why: String((e as Error)?.message ?? e) }; }
+  }
+
   // ── 排頁面 ──
   /** 0＝沒有、1＝正在請原生接手、2＝原生拿著 */
   sorting = 0; sortWhy = ''; private sortSeq = 0; private sortX = 0; private sortUp = false;
@@ -238,7 +246,7 @@ export class CrossStage {
   /** 長按抓起一頁：請原生接手。回 false＝這次由網頁自己做；taken(false, x)＝原生沒接，手指還按著就由網頁從 x 接著做 */
   sort(idx: number, x: number, colors: { seam: string; back: string }, taken: (ok: boolean, x: number) => void, gone?: number): boolean {
     if (this.sorting) return gone === undefined; const no = (why: string) => { this.sortWhy = why; return false; };
-    if (!this.api?.sort) return no('沒有原生'); if (this.showing || this.holding) return no('正在縮放'); const v = this.host.view(); if (!v) return no('這時候不交給原生');
+    if (!this.api?.sort) return no('沒有原生'); if (this.riding) return no('正在換比例'); if (this.showing || this.holding) return no('正在縮放'); const v = this.host.view(); if (!v) return no('這時候不交給原生');
     if (v.k > STAGE_PAGE_ZOOM * 1.05) return no('放太大'); if (!this.ready() && !this.same(v)) return no('圖還沒準備好');
     const cut = this.host.pieces(); if (typeof cut === 'string') return no(cut);
     const D = Math.max(1, window.devicePixelRatio || 1), want = stagePages(v).map(p => p.page), need: string[] = [], late: { page: number; key: string; box: any; draw: () => HTMLCanvasElement | null }[] = [];
@@ -308,7 +316,7 @@ export class CrossStage {
     return { px: [x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0)], x: x0 / s, y: y0 / s, w: Math.max(1, x1 - x0) / s, h: Math.max(1, y1 - y0) / s };
   }
   private async prepare(): Promise<void> {
-    if (this.preparing || this.holding) return;
+    if (this.preparing || this.holding || this.riding) return;
     const v = this.host.lift(); if (typeof v === 'string') { this.liftWhy = v; return; }
     const place = this.place(v), prints = this.around(v), old = this.held;
     if (old && old.id === v.id && old.key === v.key + JSON.stringify([v.config.w, v.config.h, v.config.rot]) && old.place === place && old.prints === prints) return;
@@ -334,6 +342,7 @@ export class CrossStage {
   grab(taken: () => void, grip?: Grip & { fx: number; fy: number }): boolean {
     if (this.holding) return true;
     if (this.asking) return false;   // 兩根手指幾乎同時放下：第一根已經在請原生接手，第二根原生自己看得到
+    if (this.riding) { this.liftWhy = '正在換比例'; return false; }
     if (!this.api || !this.held || this.preparing) { this.liftWhy = this.preparing ? '圖還在準備' : this.liftWhy || '還沒有圖'; return false; }
     const v = this.host.lift(); if (typeof v === 'string') { this.liftWhy = v; return false; }
     const h = this.held; if (h.id !== v.id || !h.key.startsWith(v.key) || h.place !== this.place(v)) { this.liftWhy = '樣子或位置變了'; return false; }
@@ -387,7 +396,7 @@ export class CrossStage {
 
   /** 兩指按下、確定是縮放整個預覽：交給原生（接不到就由網頁照舊做完） */
   begin(startDist: number, colors: { seam: string; back: string }) {
-    if (!this.api) { this.why = '沒有原生'; return; }
+    if (!this.api) { this.why = '沒有原生'; return; } if (this.riding) { this.why = '正在換比例'; return; }
     const v = this.host.view(); if (!v) { this.why = '這時候不交給原生'; return; }
     if (!this.ready() && !this.same(v)) { this.why = '圖還沒準備好'; trace(`縮放沒接 v${this.version}／準備好 v${this.readyAt}`); return; }
     const seq = ++this.seq, need = stagePages(v).map(p => v.ids[p.page]); this.why = '';

@@ -42,7 +42,8 @@ import { previewRect, useCrosspageGlass } from '../utils/crosspageGlass';
 import { restackCopiedLayouts } from '../utils/crosspageDuplicate';
 import { MediaPhotoIcon, MediaVideoIcon, MediaFileIcon } from './CrossMediaIcons';
 import { useCrosspageNativeControls } from '../utils/crosspageNativeControls';
-import { CrossStage, sortPieces, type SortThing, type Stretch } from '../utils/crossStage';
+import { planCross, packCross, crossNow, CROSS_RIDE_CURVE, CROSS_RIDE_MS, type CrossLook, type CrossNode, type CrossPaint, type CrossPart, type CrossThing } from '../utils/crossRatio';
+import { CrossStage, sortPieces, stageHex, type SortThing, type Stretch } from '../utils/crossStage';
 import { liftWindow } from '../utils/objectLift';
 import { useCrosspageNativeSheet } from '../utils/crosspageNativeSheet';
 import { CROSS_DOCK_ENTER, CROSS_DOCK_EXIT, CROSS_SHEET_EASE, CROSS_SHEET_MS, crossEase } from '../utils/crosspageSheetMotion';
@@ -6040,14 +6041,20 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     if (host && view && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) layoutGhosts.current = captureLayoutGhosts(host, view.getBoundingClientRect());
   };
   const changePageShape = (ratio = selectedRatio, landscape = isLandscape) => {
+    rideRef.current.settle();
     if (ratio === selectedRatio && landscape === isLandscape) return;
-    keepLayoutLook();
-    // 改頁面之前先把舊版面凍結。使用者明確改過的版面比例、方向、裁切或變形絕不能蓋掉
-    setPages(prev => prev.map(p => p.layouts.some(l => !l.ratio) ? {...p,
-      layouts: p.layouts.map(l => l.ratio ? l : {...l, ratio: selectedRatio, landscape: isLandscape}),
-    } : p));
-    setSelectedRatio(ratio);setIsLandscape(landscape);
+    const change = () => {
+      // 改頁面之前先把舊版面凍結。使用者明確改過的版面比例、方向、裁切或變形絕不能蓋掉
+      setPages(prev => prev.map(p => p.layouts.some(l => !l.ratio) ? {...p,
+        layouts: p.layouts.map(l => l.ratio ? l : {...l, ratio: selectedRatio, landscape: isLandscape}),
+      } : p));
+      setSelectedRatio(ratio);setIsLandscape(landscape);
+    };
+    /* 先交給原生（每件東西各自一個圖層，最高 120 幀）；拆不開的作品（影片、玻璃、混合模式…）照舊由網頁一格一格畫 */
+    if (!rideRef.current.go(change)) { keepLayoutLook(); change(); }
   };
+  /** 切換比例的原生動畫（實作在下面 crossRide）：settle＝還沒換好的那一次先換好 */
+  const rideRef = useRef<{ go: (change: () => void) => boolean; settle: () => void }>({ go: () => false, settle: () => {} });
   const [containerSize, setContainerSize] = useState({ width: 420, height: 420 });
   const idleViewportHeight=useRef(420);
   const [activeTab, setActiveTab] = useState<'layout' | 'ratio' | 'color' | 'add' | 'adjust' | 'pages' | 'brush' | 'motion'>('ratio');
@@ -10388,6 +10395,14 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       return [{ id: p.closest<HTMLElement>('[data-layout-overlay]')!.dataset.layoutOverlay!, lines: (p.getAttribute('d') || '').split('M').filter(Boolean).map(s => { const v = (s.match(/-?[\d.]+(?:e-?\d+)?/g) || []).map(Number); return [...at(v[0], v[1]), ...at(v[2], v[3]), dash]; }) }];
     });
   };
+  /** 浮在上面的東西真正有顏色的範圍（含陰影、發光；整排頁面的座標） */
+  const inkBox = (f: FloatingImage) => {
+    const e = floatingInkOffsets(f, f.width, f.height, f.scale, f.rotation || 0), cx = f.x + f.width / 2, cy = f.y + f.height / 2, o = f as any, soft = Object.keys(o).some(key => /glow/i.test(key) && Number(o[key]) > 0), reach = shadowReach(photoShadow(o, Math.min(f.width, f.height) * f.scale));
+    const a = (f.rotation || 0) * Math.PI / 180, line = f.text === undefined && !f.shape ? imgStrokePad(f) * f.scale * (Math.abs(Math.cos(a)) + Math.abs(Math.sin(a))) : 0;   // 照片的描邊畫在外面
+    let box = { l: cx + e.l - line, r: cx + e.r + line, t: cy + e.t - line, b: cy + e.b + line }; if (reach) box = { l: box.l - reach, r: box.r + reach, t: box.t - reach, b: box.b + reach };
+    if (soft) { const w = liftWindow({ x: cx - f.width * f.scale / 2, y: cy - f.height * f.scale / 2, w: f.width * f.scale, h: f.height * f.scale, rot: f.rotation || 0 }, 1, true); box = { l: w.x, t: w.y, r: w.x + w.w, b: w.y + w.h }; }
+    return box;
+  };
   /** 整組佈局交給原生移動、縮放、旋轉：跟照片同一套，只是「物件」換成整組佈局 */
   /* ── 格子裡的照片：id＝cell|佈局|第幾格 ── */
   const cellOf = (id: string) => {
@@ -10528,10 +10543,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       pages.forEach((p, page) => p.layouts.forEach(l => { const r = host.querySelector<HTMLElement>(`[data-layout-wrapper][data-layout-id="${CSS.escape(l.id)}"]`)?.getBoundingClientRect(); if (!r) return;
         things.push({ id: l.id, page, z: Number(host.querySelector<HTMLElement>(`[data-layout-wrapper][data-layout-id="${CSS.escape(l.id)}"]`)!.style.zIndex || 0), mixes: false, box: { l: (r.left - hr.left) / k, r: (r.right - hr.left) / k, t: (r.top - hr.top) / k, b: (r.bottom - hr.top) / k } }); }));
       for (const f of floatingImages) {
-        const e = floatingInkOffsets(f, f.width, f.height, f.scale, f.rotation || 0), cx = f.x + f.width / 2, cy = f.y + f.height / 2, o = f as any, soft = Object.keys(o).some(key => /glow/i.test(key) && Number(o[key]) > 0), reach = shadowReach(photoShadow(o, Math.min(f.width, f.height) * f.scale));
-        let box = { l: cx + e.l, r: cx + e.r, t: cy + e.t, b: cy + e.b }; if (reach) box = { l: box.l - reach, r: box.r + reach, t: box.t - reach, b: box.b + reach };
-        if (soft) { const w = liftWindow({ x: cx - f.width * f.scale / 2, y: cy - f.height * f.scale / 2, w: f.width * f.scale, h: f.height * f.scale, rot: f.rotation || 0 }, 1, true); box = { l: w.x, t: w.y, r: w.x + w.w, b: w.y + w.h }; }
-        things.push({ id: f.id, page: pageOfFloating(f, previewW, pages.length), z: z(f.id, 'data-floating-id'), box, mixes: isBackdropMask(f.shape) || !!o.imgBlend && o.imgBlend !== 'normal' });
+        things.push({ id: f.id, page: pageOfFloating(f, previewW, pages.length), z: z(f.id, 'data-floating-id'), box: inkBox(f), mixes: isBackdropMask(f.shape) || !!(f as any).imgBlend && (f as any).imgBlend !== 'normal' });
       }
       if (brushStrokes.length && things.some(t => t.box.l < t.page * previewW - .3 || t.box.r > (t.page + 1) * previewW + .3)) return '有塗鴉';
       return sortPieces(things, pages.length, previewW, previewH);
@@ -10548,6 +10560,124 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     settle: (z: number) => { const cz = lastCanvasZoomRef.current; if (!cz || Math.abs(userZoomRef.current - z) < 1e-6) return; flushSync(() => { zoomFrame(z, cz); applyStripGeometry(z, false); setUserZoom(z); }); },
   };
   const crossStage = useMemo(() => crossStageRef.current = new CrossStage({ pieces: () => stageHostRef.current.pieces(), piece: (...a) => stageHostRef.current.piece(...a), sortHeld: id => stageHostRef.current.sortHeld(id), sorted: (...a) => stageHostRef.current.sorted(...a), lift: () => stageHostRef.current.lift(), resize: (id, k, rot, s) => stageHostRef.current.resize(id, k, rot, s), part: (...a) => stageHostRef.current.part(...a), lifted: p => stageHostRef.current.lifted(p), released: () => stageHostRef.current.released(), dropped: (r, id) => stageHostRef.current.dropped(r, id), painted: id => stageHostRef.current.painted(id), removed: i => stageHostRef.current.removed(i), view: () => stageHostRef.current.view(), capture: (...a) => stageHostRef.current.capture(...a), busy: () => stageHostRef.current.busy(), still: () => stageHostRef.current.still(), settle: z => stageHostRef.current.settle(z) }), []);
+  /* ── 切換比例、直式橫式：整排拆成一件一件交給原生一起動（utils/crossRatio、ABAICrossRide.swift）──
+     順序：先請原生蓋上一張跟現在一模一樣的畫面 → 網頁在底下直接換到新比例（不播自己的動畫）→ 量新的位置、每件東西畫一張 →
+     原生從舊位置走到新位置 → 網頁也畫好了才露出來。動的時候畫面完全不經過網頁。 */
+  type RideRun = { nodes: CrossNode[]; t0: number; ms: number };
+  const rideTok = useRef(0), rideWait = useRef<(() => void) | null>(null), rideRun = useRef<RideRun | null>(null);
+  /** 現在畫面上每一件東西在哪裡；字串＝有拆不開的東西 */
+  const rideLook = (): CrossLook | string => {
+    const cont = containerRef.current, col = pagesColRef.current, host = pagesContainerRef.current, root = gridRootRef.current; if (!cont || !col || !host || !root) return '還沒有畫面';
+    const D = Math.max(1, window.devicePixelRatio || 1), on = (v: number) => Math.round(v * D) / D, r = previewRect(cont), q = col.getBoundingClientRect(), n = pages.length, X = on(r.left), Y = on(r.top), sx = q.left - X, sy = q.top - Y, kx = q.width / (n * previewW), ky = q.height / previewH;
+    const at = (x: number, y: number, w: number, h: number): [number, number, number, number] => [sx + x * kx, sy + y * ky, w * kx, h * ky], things: CrossThing[] = [], level = (attr: string, id: string) => Number(host.querySelector<HTMLElement>(`[${attr}="${CSS.escape(id)}"]`)?.style.zIndex || 0);
+    for (const f of floatingImages) {
+      const w = Math.max(.01, f.width * f.scale), h = Math.max(.01, f.height * f.scale), x = f.x + f.width / 2 - w / 2, y = f.y + f.height / 2 - h / 2, e = inkBox(f), pad = 1.5 / D / kx;
+      things.push({ id: f.id, z: level('data-floating-id', f.id), place: at(x, y, w, h), parts: [{ id: `物:${f.id}`, place: at(x, y, w, h), ink: [(e.l - pad - x) / w, (e.t - pad - y) / h, (e.r - e.l + pad * 2) / w, (e.b - e.t + pad * 2) / h] }] });
+    }
+    for (const [i, p] of pages.entries()) for (const l of p.layouts) {
+      const b = layoutBox(l, previewW, previewH), s = l.t?.scale ?? 1, w = b.w * s, h = b.h * s, place = at((i + .5) * previewW + (l.t?.x || 0) - w / 2, previewH / 2 + (l.t?.y || 0) - h / 2, w, h), rot = l.t?.rot || 0, parts: CrossPart[] = [], inset = isInsetLayout(l), pc = layoutPieces.get(l.id);
+      const size = pc?.size?.(); if (!inset && size && (Math.abs(size[0] - w) > .5 || Math.abs(size[1] - h) > .5)) return '佈局還沒畫好';
+      const spread = !inset && !l.seamless && (l.gap > 0 || l.radius > 0);
+      if (!spread) { const a = rot * Math.PI / 180, W = w * Math.abs(Math.cos(a)) + h * Math.abs(Math.sin(a)), H = w * Math.abs(Math.sin(a)) + h * Math.abs(Math.cos(a)); parts.push({ id: `局:${l.id}`, place, ink: [.5 - W / w / 2, .5 - H / h / 2, W / w, H / h], seal: !rot }); }
+      else {
+        /* 間距、圓角不跟著佈局一起放大縮小：每一格各自一件，格子的框和裡面的照片各走各的 */
+        if (!pc?.frame || !size) return '佈局還沒畫好'; const kw = place[2] / size[0], kh = place[3] / size[1], box = (x: number, y: number, W: number, H: number): [number, number, number, number] => [place[0] + x * kw, place[1] + y * kh, W * kw, H * kh];
+        for (const [c, im] of l.images.entries()) {
+          const fr = pc.frame(c); if (!fr) return '佈局還沒畫好'; const cell = box(fr.x, fr.y, fr.w, fr.h), radius = fr.r * kw, id = `照:${l.id}:${c}`;
+          if (!im.url) { parts.push({ id, place: cell, ink: [0, 0, 1, 1], cell, radius, color: '#121212' }); continue; }
+          if ((im.opacity ?? 100) < 100) return '佈局裡有半透明的照片'; const g = pc.geom(c); if (typeof g === 'string') return g;
+          /* 照片可能轉了任意角度：圖照轉好的外框畫，所以整件的框用外框 */
+          const a = g.angle * Math.PI / 180, W = g.w * Math.abs(Math.cos(a)) + g.h * Math.abs(Math.sin(a)), H = g.w * Math.abs(Math.sin(a)) + g.h * Math.abs(Math.cos(a)); parts.push({ id, place: box(g.cx - W / 2, g.cy - H / 2, W, H), ink: [0, 0, 1, 1], cell, radius });
+        }
+      }
+      /* 空格的虛線（粗細不變）和加號 */
+      for (const [j, node] of Array.from(host.querySelectorAll<SVGPathElement>(`[data-layout-overlay="${CSS.escape(l.id)}"] path`)).entries()) {
+        const m = screenCTM(node), d = node.getAttribute('d') || ''; if (!m || !d) continue; const id = `空:${l.id}:${j}`;
+        if (node.getAttribute('data-grid-dash')) {
+          const lines = d.split('M').filter(Boolean).map(v => { const t = (v.match(/-?[\d.]+(?:e-?\d+)?/g) || []).map(Number), P = (x: number, y: number) => [m.a * x + m.c * y + m.e - X, m.b * x + m.d * y + m.f - Y]; return [...P(t[0], t[1]), ...P(t[2], t[3])]; });
+          parts.push({ id, place, ink: [0, 0, 1, 1], lines, dash: (parseFloat(node.getAttribute('stroke-dasharray') || '3') || 3) * Math.hypot(m.a, m.b), ink2: '#FFFFFF1A' });
+        } else { const v = node.getBoundingClientRect(); if (v.width && v.height) parts.push({ id: `加:${l.id}:${j}`, place: [v.left - X, v.top - Y, v.width, v.height], ink: [-.02, -.02, 1.04, 1.04] }); }
+      }
+      things.push({ id: l.id, z: 59 + (l.z ?? 0) * 2, place, ...(spread && rot ? { rot } : null), parts });
+    }
+    const controls: Record<string, [number, number]> = {}; root.querySelectorAll<HTMLElement>('[data-cross-native-page]').forEach(el => { const b = el.getBoundingClientRect(); if (b.width) controls[el.dataset.crossNativePage!] = [b.left + b.width / 2 - X, b.top + b.height / 2 - Y]; });
+    return { w: on(containerSize.width), h: on(r.height), strip: [sx, sy, q.width, q.height], things, controls,
+      pages: pages.map(p => { const o = pagePattern(p); return { id: p.id, color: stageHex(p.bgColor || '#ffffff'), ...(o.type === 'none' ? null : { pattern: o.type === 'stripe' ? 'fill' as const : 'width' as const, patternKey: JSON.stringify(o) }) }; }) };
+  };
+  /** 拆不開、或這時候不適合的原因；空字串＝可以 */
+  const rideWhy = (look: CrossLook | string): string => {
+    if (!crossStage.canRide || crossStage.qaWeb) return '沒有原生'; if (typeof look === 'string') return look;
+    if (pagesMode || pagesVisual || activeTab === 'motion' || motionModeRef.current || crossClosing || pageDragIdx !== null || dragSettle || canvasZoomRef.current || zoomSpringRef.current || panRef.current || inertiaRef.current || selectionDraggingRef.current || inlineEditId || !draftReady || !containerMeasured) return '正在做別的事';
+    if (kAnimRef.current && !rideRun.current) return '網頁正在動'; if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return '減少動態';
+    if (floatingImages.some(f => f.isVideo) || pages.some(p => p.layouts.some(l => l.images.some(c => (c as any).isVideo)))) return '有影片';
+    if (floatingImages.some(f => isBackdropMask(f.shape))) return '玻璃或馬賽克'; if (floatingImages.some(f => (f as any).imgBlend && (f as any).imgBlend !== 'normal')) return '混合模式';
+    if (brushStrokes.length) return '有塗鴉'; if (pages.some(p => pagePattern(p).type === 'gingham')) return '格紋';
+    if (look.pages.some(p => !/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(p.color))) return '頁面顏色';
+    /* 看得到的照片加起來太大張：圖會太多，照舊由網頁畫 */
+    const D = Math.max(1, window.devicePixelRatio || 1); let area = 0;
+    for (const t of look.things) for (const p of t.parts) if (!p.lines && !p.color) { const c = p.cell ?? [p.place[0] + p.ink[0] * p.place[2], p.place[1] + p.ink[1] * p.place[3], p.ink[2] * p.place[2], p.ink[3] * p.place[3]]; area += Math.max(0, Math.min(look.w, c[0] + c[2]) - Math.max(0, c[0])) * Math.max(0, Math.min(look.h, c[1] + c[3]) - Math.max(0, c[1])) * D * D; }
+    return area > 1.1e7 ? '東西太多' : '';
+  };
+  const ridePaint: CrossPaint = {
+    pattern: (page, w, h, g) => { paintPattern(g, w, h, pagePattern(pages[page])); return true; },
+    part: (thing, part, rect, w, h, g) => {
+      const cont = containerRef.current!, col = pagesColRef.current!, D = Math.max(1, window.devicePixelRatio || 1), on = (v: number) => Math.round(v * D) / D, r = previewRect(cont), q = col.getBoundingClientRect(), kx = q.width / (pages.length * previewW), ky = q.height / previewH;
+      const x = (rect[0] - (q.left - on(r.left))) / kx, y = (rect[1] - (q.top - on(r.top))) / ky, area = { x, y, width: rect[2] / kx, height: rect[3] / ky };
+      if (part.id.startsWith('物:')) { if (vectorScene.paintOne(g, thing.id, area, w, h)) return true; }
+      const put = (c: HTMLCanvasElement | null) => { if (!c) return false; g.drawImage(c, 0, 0); c.width = c.height = 1; return true; };
+      if (part.cell) {
+        const pc = layoutPieces.get(thing.id), size = pc?.size?.(), i = Number(part.id.slice(part.id.lastIndexOf(':') + 1)); if (!pc || !size) return false; const s = w / rect[2], kw = thing.place[2] / size[0], kh = thing.place[3] / size[1];
+        return put(pc.paint(i, 'object', new DOMMatrix([kw * s, 0, 0, kh * s, (thing.place[0] - rect[0]) * s, (thing.place[1] - rect[1]) * s]), w, h));
+      }
+      const plus = part.id.startsWith('加:'), c = document.createElement('canvas'); c.width = w; c.height = h;
+      return vectorScene.capture(c, area, 400000, new Set([thing.id]), { only: (own, line) => own === thing.id && !!line === plus }, (id, unit, W, H) => layoutPieces.get(id)?.whole?.(unit, W, H) ?? null) ? put(c) : false;
+    },
+  };
+  /** 佈局的照片都用新的大小畫好了沒（畫面上的） */
+  const ridePainted = () => pages.every(p => p.layouts.every(l => layoutPieces.get(l.id)?.ready() ?? true)) && !Array.from(pagesContainerRef.current?.querySelectorAll<HTMLElement>('[data-layout-photo-clip]') ?? []).some(e => e.dataset.photosReady === 'false');
+  const rideHost = useRef({ look: rideLook, why: rideWhy, paint: ridePaint, painted: ridePainted }); rideHost.current = { look: rideLook, why: rideWhy, paint: ridePaint, painted: ridePainted };
+  const rideNote = (o: object) => { const g = globalThis as any; (g.__abaiCrossRide ||= []).push(o); if (g.__abaiCrossRide.length > 40) g.__abaiCrossRide.shift(); };
+  /** 馬上收掉（碰到畫面、離開）：網頁底下早就在新的位置 */
+  const rideStop = useRef(() => {}); rideStop.current = () => {
+    if (!crossStage.riding) return; rideTok.current++; const first = rideWait.current; rideWait.current = null; if (first) flushSync(first);
+    crossStage.riding = false; rideRun.current = null; void crossStage.ride({ do: 'drop', id: 0 }); crossStage.dirty();
+  };
+  const rideGo = (change: () => void): boolean => {
+    const t0 = performance.now(), a = rideLook(), why = rideWhy(a); (globalThis as any).__abaiCrossRideWhy = why; if (why || typeof a === 'string') { rideStop.current(); return false; }
+    const tok = ++rideTok.current, again = !!rideRun.current, frames = async (n: number) => { while (n--) await new Promise(r => requestAnimationFrame(r)); }, alive = () => tok === rideTok.current;
+    const D = Math.max(1, window.devicePixelRatio || 1), v = previewRect(containerRef.current!), stage = [Math.round(v.left * D) / D, Math.round(v.top * D) / D, a.w, a.h], seam = Math.round(1.3 * D) / D;
+    crossStage.riding = true; let ran = false; const run = () => { if (!ran) { ran = true; change(); } }; rideWait.current = run;
+    const quit = (reason: string) => { if (!alive()) return; rideNote({ why: reason, wait: Math.round(performance.now() - t0) }); (globalThis as any).__abaiCrossRideWhy = reason; crossStage.riding = false; rideRun.current = null; void crossStage.ride({ do: 'drop', id: tok }); crossStage.dirty(); };
+    void (async () => {
+      const h = await crossStage.ride({ do: 'hold', id: tok, stage, back: stageHex(WORKSPACE_BG), controls: a.controls }, 250); if (!alive()) return;
+      if (!h?.ok) { rideWait.current = null; crossStage.riding = false; rideRun.current = null; keepLayoutLook(); flushSync(run); void crossStage.ride({ do: 'drop', id: tok }); rideNote({ why: h?.why ?? '沒蓋住' }); (globalThis as any).__abaiCrossRideWhy = h?.why ?? '沒蓋住'; return; }
+      rideWait.current = null; flushSync(run);
+      /* 網頁自己的過渡直接走到底：同一條路、同一個終點，只是不播 */
+      for (let i = 0; i < 3 && kAnimRef.current; i++) { const m = kAnimRef.current; m.t0 = performance.now() - m.duration * .9999; animFrameRef.current(); if (kAnimRef.current === m) { m.t0 = performance.now() - m.duration; animFrameRef.current(); } }
+      const committed = performance.now(); let b = rideHost.current.look(); while (typeof b === 'string' && performance.now() - committed < 400) { await frames(1); if (!alive()) return; b = rideHost.current.look(); }
+      if (typeof b === 'string') { await frames(2); quit(b); return; }
+      const past = rideRun.current, now = past ? crossNow(past.nodes, 1 - Math.pow(1 - Math.min(1, (performance.now() - past.t0) / past.ms), 3)) : undefined;
+      const plan = planCross(a, b, { dpr: D, seam, seamColor: stageHex(shadeHex(WORKSPACE_BG, PAGE_SEAM_INK)), now, paint: rideHost.current.paint }); if (typeof plan === 'string') { quit(plan); return; }
+      const sheet = plan.sprites.length ? packCross(plan.sprites, (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }) : null; if (typeof sheet === 'string') { quit(sheet); return; }
+      (globalThis as any).__abaiCrossRidePeek?.({ plan, sheet, a, b, stage });   // 只給比對測試看
+      const drawn = performance.now(); let file: object = {};
+      if (sheet) { const { canvasRawOffMain } = await import('../utils/nativeCollageLayer'), { blobToNativeFile } = await import('../utils/nativeImage'), sw = sheet.canvas.width, sh = sheet.canvas.height, blob = await canvasRawOffMain(sheet.canvas).finally(() => { sheet.canvas.width = sheet.canvas.height = 1; }); file = { sheet: await blobToNativeFile(blob, 'raw'), sw, sh, at: sheet.at }; if (!alive()) return; }
+      const r = await crossStage.ride({ do: 'go', id: tok, stage, back: stageHex(WORKSPACE_BG), nodes: plan.nodes, controls: plan.controls, ms: CROSS_RIDE_MS, curve: CROSS_RIDE_CURVE, ...file }, 900); if (!alive()) return; if (!r?.ok) { quit(r?.why ?? '原生沒接'); return; }
+      const began = performance.now(); rideRun.current = { nodes: plan.nodes, t0: began - Math.max(0, CROSS_RIDE_MS - r.ms), ms: CROSS_RIDE_MS };
+      const lim = began + 2000; await frames(2); while (alive() && performance.now() < lim && !rideHost.current.painted()) await frames(1); await frames(2); if (!alive()) return;
+      await crossStage.ride({ do: 'drop', id: tok, after: true }, 1500); if (!alive()) return;
+      rideNote({ by: '原生', start: Math.round(began - t0), change: Math.round(committed - t0), paint: Math.round(drawn - committed), send: Math.round(began - drawn), nodes: r.layers, wait: Math.round(performance.now() - t0), again });
+      crossStage.riding = false; rideRun.current = null; crossStage.dirty();
+    })().catch(e => { if (!alive()) return; rideWait.current = null; if (!ran) flushSync(run); quit(String(e?.message ?? e)); });
+    return true;
+  };
+  rideRef.current = { go: rideGo, settle: () => { const first = rideWait.current; if (first) { rideWait.current = null; flushSync(first); } } };
+  /* 手指碰到畫面：馬上露出真正的畫面，手勢照平常走（按比例按鈕不算） */
+  useEffect(() => {
+    const touch = (e: Event) => { if (e.target instanceof Node && containerRef.current?.contains(e.target)) rideStop.current(); };
+    window.addEventListener('touchstart', touch, { capture: true, passive: true }); window.addEventListener('pointerdown', touch, true);
+    return () => { window.removeEventListener('touchstart', touch, true); window.removeEventListener('pointerdown', touch, true); rideTok.current++; if (crossStageRef.current?.riding) { crossStageRef.current.riding = false; void crossStageRef.current.ride({ do: 'drop', id: 0 }); } };
+  }, []);
   useEffect(() => crossStage.start(), [crossStage]);
   /* 內容變了、只是看的方式變了分開記：縮放、點選之後手上的圖還能用，馬上再縮放一樣由原生接 */
   useEffect(() => { crossStage.dirty(); }, [crossStage, pages, floatingImages, brushStrokes, previewW, previewH, lutRevision, pagesVisual, touchDraggedIndex, floatDragSrc]);

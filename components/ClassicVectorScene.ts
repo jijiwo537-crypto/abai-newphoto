@@ -139,6 +139,15 @@ export class ClassicVectorScene {
     return true;
   }
 
+  /** 只畫一件浮在上面的東西（照片、文字、圖形），不必把整個場景收集一遍；不是這裡管的（或有混合模式）回 false */
+  paintOne(g: CanvasRenderingContext2D, id: string, region: SceneBounds, w: number, h: number) {
+    const e=this.entries.get(id);if(!e||e.blend||this.capturingBackdrop)return false;
+    const at=g.getTransform(),sx=w/region.width,sy=h/region.height,active=this.activePhoto;g.save();this.activePhoto=null;this.capturingBackdrop=true;
+    try{g.setTransform(at.multiply(new DOMMatrix([sx,0,0,sy,-region.x*sx,-region.y*sy])));g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';g.globalAlpha=typeof e.opacity==='function'?e.opacity():e.opacity??1;e.paint(g,sx);}
+    finally{this.capturingBackdrop=false;this.activePhoto=active;g.restore();}
+    return true;
+  }
+
   /** 收集 z 以下每一樣東西怎麼畫（backdrop 與 capture 共用） */
   private collect(host:HTMLElement,g:CanvasRenderingContext2D,z:number,density:number,root:DOMMatrix,k:number,hr:DOMRect,keys:unknown[],whole?:(layout:string,unit:DOMMatrix,W:number,H:number)=>HTMLCanvasElement|null) {
     const sheets=new Map<HTMLElement,boolean>();

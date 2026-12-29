@@ -1922,7 +1922,7 @@ async function scenarioPro(run: string) {
   };
   /* 12/22 真螢幕錄影的共用工具。系統要使用者在手機上按一次「錄製螢幕」：整輪一開始先問好，之後每一項直接用；沒問到就最多等 15 秒。
      __abaiRecKeep＝後面還有要錄影的項目，系統的錄影先不停（停了再開可能又跳詢問） */
-  const REC_ITEMS = /^(collageOverlaySwap|collageGlassSwap|collageMotionLeave|collageSwitch|collageOneLayer|creativePinchFilm|editCollagePinchFilm|crossReal)$/;
+  const REC_ITEMS = /^(collageOverlaySwap|collageGlassSwap|collageMotionLeave|collageSwitch|collageOneLayer|creativePinchFilm|editCollagePinchFilm|crossReal|crossRatioRide)$/;
   const recKeep = () => !!(window as any).__abaiRecKeep || !!(window as any).__abaiReal;
   let recWhy = '';
   const recBegin = async (qr: any) => { const r = await Promise.race([Promise.resolve(qr?.recStart?.({ keepOld: true })).catch(() => null), sleep(15000).then(() => null)]) as { ok?: boolean; why?: string } | null; recWhy = r?.ok ? '' : r?.why || '等不到允許'; return !!r?.ok; };

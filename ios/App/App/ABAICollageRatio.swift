@@ -8,11 +8,16 @@ final class ABAICollageRatio {
     struct Plate { let photo: Int, part: Int, was: CGRect, crop: CGRect, place: CGRect }
     final class Node {
         let id: String, a: CGRect, b: CGRect, clip: Bool, color: CGColor?, img: Int?, plate: Int?, on: [Bool]?, kids: [Node], mask: [Node]
+        /// 跨頁拼圖用的（utils/crossRatio.ts）：圖只有整件的這一塊、圓角從多少到多少、固定的旋轉、整排外圍的影子、粗細不變的虛線
+        let crop: CGRect?, radius: (CGFloat, CGFloat), turn: CGFloat, shade: Bool, lines: Lines?
         init?(_ o: [String: Any], _ plates: inout [Plate], _ count: inout Int) {
             guard let id = o["id"] as? String, let a = Plan.rect(o["a"]), let b = Plan.rect(o["b"]) else { return nil }
             self.id = id; self.a = a; self.b = b; clip = o["clip"] as? Bool ?? false; count += 1
             if let c = o["color"] as? String { guard let v = Plan.color(c) else { return nil }; color = v } else { color = nil }
             img = (o["img"] as? NSNumber)?.intValue
+            crop = Plan.rect(o["crop"]); turn = CGFloat((o["turn"] as? NSNumber)?.doubleValue ?? 0) * .pi / 180; shade = o["shade"] as? Bool ?? false
+            let r = (o["radius"] as? [Any])?.compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } } ?? []; radius = r.count == 2 ? (r[0], r[1]) : (0, 0)
+            if let v = o["lines"] as? [String: Any] { guard let q = Lines(v) else { return nil }; lines = q } else { lines = nil }
             on = (o["on"] as? [Any])?.map { ($0 as? NSNumber)?.boolValue ?? true }
             if let p = o["plate"] as? [String: Any] {
                 guard let was = Plan.rect(p["was"]), let crop = Plan.rect(p["crop"]) else { return nil }
@@ -24,6 +29,18 @@ final class ABAICollageRatio {
             kids = k; mask = m
         }
     }
+    struct Lines {
+        var a: [[CGFloat]], b: [[CGFloat]], dash: (CGFloat, CGFloat), color: CGColor
+        init?(_ o: [String: Any]) {
+            func list(_ k: String) -> [[CGFloat]]? { (o[k] as? [[Any]])?.map { $0.compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } } } }
+            guard let a = list("a"), let b = list("b"), a.count == b.count, (a + b).allSatisfy({ $0.count == 4 }), let d = (o["dash"] as? [Any])?.compactMap({ ($0 as? NSNumber)?.doubleValue }), d.count == 2, let c = (o["color"] as? String).flatMap(Plan.color) else { return nil }
+            self.a = a; self.b = b; dash = (CGFloat(d[0]), CGFloat(d[1])); color = c
+        }
+        static func path(_ v: [[CGFloat]], _ o: CGPoint) -> CGPath { let p = CGMutablePath(); for s in v { p.move(to: CGPoint(x: s[0] - o.x, y: s[1] - o.y)); p.addLine(to: CGPoint(x: s[2] - o.x, y: s[3] - o.y)) }; return p }
+        static func mix(_ a: [[CGFloat]], _ b: [[CGFloat]], _ e: CGFloat) -> [[CGFloat]] { zip(a, b).map { p, q in zip(p, q).map { $0 + ($1 - $0) * e } } }
+    }
+    /// 所有的圖排在一張上（網頁送來的圖檔、或直接是一塊畫面記憶體）
+    struct Sheet { let contents: Any, w: CGFloat, h: CGFloat; init(_ i: CGImage) { contents = i; w = CGFloat(i.width); h = CGFloat(i.height) }; init(_ s: IOSurface) { contents = s; w = CGFloat(s.width); h = CGFloat(s.height) } }
     struct Plan {
         let nodes: [Node], plates: [Plate], sprites: [CGRect], more: CGFloat, seconds: Double, curve: [Float], count: Int
         private let path: String
@@ -43,6 +60,7 @@ final class ABAICollageRatio {
         static func color(_ s: String) -> CGColor? {
             guard s.hasPrefix("#"), let v = UInt32(s.dropFirst(), radix: 16) else { return nil }
             func f(_ x: UInt32) -> CGFloat { CGFloat(x & 255) / 255 }
+            if s.count == 9 { return CGColor(srgbRed: f(v >> 24), green: f(v >> 16), blue: f(v >> 8), alpha: f(v)) }
             if s.count == 7 { return CGColor(srgbRed: f(v >> 16), green: f(v >> 8), blue: f(v), alpha: 1) }
             if s.count == 4 { return CGColor(srgbRed: f((v >> 8 & 15) * 17), green: f((v >> 4 & 15) * 17), blue: f((v & 15) * 17), alpha: 1) }
             return nil
@@ -63,7 +81,8 @@ final class ABAICollageRatio {
     private var begin = CACurrentMediaTime()
     private let plan: Plan, curve: CAMediaTimingFunction
     /// 每一件從哪裡到哪裡（預覽區座標；照片是整張的框）：途中改按別的比例時，用來算現在在哪裡
-    private var ways: [String: (a: CGRect, b: CGRect)] = [:]
+    private struct Way { var a: CGRect, b: CGRect, radius: (CGFloat, CGFloat), lines: Lines? }
+    private var ways: [String: Way] = [:]
     private var moves: [(CALayer, CAAnimation, String)] = []
     var left: Double { max(0, begin + plan.seconds - CACurrentMediaTime()) }
     /// 走了多少（已經過曲線）
@@ -71,7 +90,7 @@ final class ABAICollageRatio {
     /// 專業測試：整張拼圖現在在畫面上的框
     var shownPage: [Double] { guard let l = root.sublayers?.first else { return [] }; let p = l.presentation() ?? l; return [p.position.x, p.position.y, p.bounds.width, p.bounds.height].map(Double.init) }
 
-    init(plan: Plan, plates: [ABAICollageLayerView.RatioPlate], sheet: CGImage?, scale: CGFloat, from: ABAICollageRatio?) {
+    init(plan: Plan, plates: [ABAICollageLayerView.RatioPlate], sheet: Sheet?, scale: CGFloat, from: ABAICollageRatio?) {
         self.plan = plan; count = plan.count
         curve = CAMediaTimingFunction(controlPoints: plan.curve[0], plan.curve[1], plan.curve[2], plan.curve[3])
         let e = CGFloat(from?.progress ?? 0)
@@ -80,22 +99,36 @@ final class ABAICollageRatio {
     static func mix(_ a: CGRect, _ b: CGRect, _ e: CGFloat) -> CGRect {
         CGRect(x: a.minX + (b.minX - a.minX) * e, y: a.minY + (b.minY - a.minY) * e, width: a.width + (b.width - a.width) * e, height: a.height + (b.height - a.height) * e)
     }
-    private func make(_ n: Node, _ oa: CGPoint, _ ob: CGPoint, _ plates: [ABAICollageLayerView.RatioPlate], _ sheet: CGImage?, _ scale: CGFloat, _ from: ABAICollageRatio?, _ e: CGFloat) -> CALayer {
+    private func make(_ n: Node, _ oa: CGPoint, _ ob: CGPoint, _ plates: [ABAICollageLayerView.RatioPlate], _ sheet: Sheet?, _ scale: CGFloat, _ from: ABAICollageRatio?, _ e: CGFloat) -> CALayer {
         var a = n.a, b = n.b
-        if let w = from?.ways[n.id] { a = Self.mix(w.a, w.b, e) }
-        ways[n.id] = (a, b)
-        let l = CALayer(); l.anchorPoint = .zero; l.contentsScale = scale; l.isOpaque = false
+        var r = n.radius, lines = n.lines
+        if let w = from?.ways[n.id] { a = Self.mix(w.a, w.b, e); r.0 = w.radius.0 + (w.radius.1 - w.radius.0) * e
+            if let q = w.lines, q.b.count == lines?.a.count { lines!.a = Lines.mix(q.a, q.b, e); lines!.dash.0 = q.dash.0 + (q.dash.1 - q.dash.0) * e } }
+        ways[n.id] = Way(a: a, b: b, radius: r, lines: lines)
+        if let v = lines {   // 粗細永遠一個點，所以不是圖：線的兩端自己走
+            let l = CAShapeLayer(); l.anchorPoint = .zero; l.fillColor = nil; l.strokeColor = v.color; l.lineWidth = 1; l.contentsScale = scale
+            let to = Lines.path(v.b, ob), d = [NSNumber(value: Double(v.dash.1)), NSNumber(value: Double(v.dash.1))]; l.path = to; l.lineDashPattern = d
+            move(l, "path", Lines.path(v.a, oa), to); move(l, "lineDashPattern", [NSNumber(value: Double(v.dash.0)), NSNumber(value: Double(v.dash.0))], d); return l
+        }
+        let l = n.shade ? ABAIStripShade() : CALayer(); l.anchorPoint = .zero; l.contentsScale = scale; l.isOpaque = false
+        if n.shade { a = ABAIStripShade.around(a); b = ABAIStripShade.around(b) }
         if let i = n.plate, i < plates.count {
             let c = plates[i].crop; func cut(_ r: CGRect) -> CGRect { CGRect(x: r.minX + c.minX * r.width, y: r.minY + c.minY * r.height, width: c.width * r.width, height: c.height * r.height) }
             a = cut(a); b = cut(b); l.contents = plates[i].image; l.contentsGravity = .resize
         } else if let i = n.img, i < plan.sprites.count, let s = sheet {
-            let r = plan.sprites[i], w = CGFloat(s.width), h = CGFloat(s.height)
-            l.contents = s; l.contentsGravity = .resize; l.contentsRect = CGRect(x: r.minX / w, y: r.minY / h, width: r.width / w, height: r.height / h)
+            let r = plan.sprites[i], w = s.w, h = s.h
+            if let c = n.crop { func cut(_ r: CGRect) -> CGRect { CGRect(x: r.minX + c.minX * r.width, y: r.minY + c.minY * r.height, width: c.width * r.width, height: c.height * r.height) }; a = cut(a); b = cut(b) }
+            l.contents = s.contents; l.contentsGravity = .resize; l.contentsRect = CGRect(x: r.minX / w, y: r.minY / h, width: r.width / w, height: r.height / h)
         }
         if let c = n.color { l.backgroundColor = c }
         l.masksToBounds = n.clip
-        l.position = CGPoint(x: b.minX - ob.x, y: b.minY - ob.y); l.bounds = CGRect(origin: .zero, size: b.size)
-        let p0 = CGPoint(x: a.minX - oa.x, y: a.minY - oa.y)
+        if n.clip, n.color == nil, r.0 <= 0.01, r.1 <= 0.01, n.id.hasPrefix("格:") { l.allowsEdgeAntialiasing = true }
+        if r.0 > 0.01 || r.1 > 0.01 { l.cornerRadius = r.1; if abs(r.0 - r.1) > 0.0001 { move(l, "cornerRadius", r.0, r.1) } }
+        /// 轉了角度的：繞自己的中心轉，角度整段不變，所以左上角也是走直線
+        func corner(_ q: CGRect) -> CGPoint { guard n.turn != 0 else { return q.origin }; let c = cos(n.turn), s = sin(n.turn), x = -q.width / 2, y = -q.height / 2; return CGPoint(x: q.midX + x * c - y * s, y: q.midY + x * s + y * c) }
+        if n.turn != 0 { l.setAffineTransform(CGAffineTransform(rotationAngle: n.turn)); l.allowsEdgeAntialiasing = true }
+        l.position = CGPoint(x: corner(b).x - ob.x, y: corner(b).y - ob.y); l.bounds = CGRect(origin: .zero, size: b.size)
+        let p0 = CGPoint(x: corner(a).x - oa.x, y: corner(a).y - oa.y)
         if abs(p0.x - l.position.x) > 0.0001 || abs(p0.y - l.position.y) > 0.0001 { move(l, "position", NSValue(cgPoint: p0), NSValue(cgPoint: l.position)) }
         if abs(a.width - b.width) > 0.0001 || abs(a.height - b.height) > 0.0001 { move(l, "bounds.size", NSValue(cgSize: a.size), NSValue(cgSize: b.size)) }
         if let on = n.on, on.count > 1, on.contains(false) {   // 半路才出現、消失的（紋理的邊、超出遮罩的圖案）
@@ -115,9 +148,11 @@ final class ABAICollageRatio {
         q.duration = plan.seconds; q.fillMode = .both; q.isRemovedOnCompletion = false
         q.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
     }
-    private func move(_ l: CALayer, _ key: String, _ from: NSValue, _ to: NSValue) {
+    private func move(_ l: CALayer, _ key: String, _ from: Any, _ to: Any) {
         let q = CABasicAnimation(keyPath: key); q.fromValue = from; q.toValue = to; q.timingFunction = curve; time(q); moves.append((l, q, key))
     }
+    /// 不在這棵圖層裡、但要一起走的（跨頁拼圖頁面下方的原生按鈕）。l 已經放在終點
+    func along(_ l: CALayer, from a: CGPoint) { move(l, "position", NSValue(cgPoint: a), NSValue(cgPoint: l.position)) }
     /// 全部一起開始（呼叫端包在同一個交易裡）
     func start() { begin = CACurrentMediaTime(); for (l, q, key) in moves { q.beginTime = begin; l.add(q, forKey: "ratio." + key) }; moves = [] }
 

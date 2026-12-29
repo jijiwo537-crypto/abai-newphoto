@@ -64,7 +64,8 @@ final class ABAIStripShade: CALayer {
     override init() { super.init(); contents = Self.picture; contentsCenter = CGRect(x: 0.4995, y: 0.4995, width: 0.001, height: 0.001); zPosition = -10 }
     override init(layer: Any) { super.init(layer: layer) }
     required init?(coder: NSCoder) { nil }
-    func hug(_ r: CGRect) { frame = r.insetBy(dx: -Self.reach, dy: -Self.reach).offsetBy(dx: 0, dy: 25) }
+    static func around(_ r: CGRect) -> CGRect { r.insetBy(dx: -reach, dy: -reach).offsetBy(dx: 0, dy: 25) }
+    func hug(_ r: CGRect) { frame = Self.around(r) }
 }
 
 final class ABAICrossStageView: UIView {
@@ -394,6 +395,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "sort", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sortDone", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "qaGrip", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "ride", returnType: CAPPluginReturnPromise),
     ]
     private var touches: NativeCollageLayerPlugin.TouchTap?
     private var order: [ObjectIdentifier] = [], points: [ObjectIdentifier: CGPoint] = [:], starts: [ObjectIdentifier: CGPoint] = [:]
@@ -408,7 +410,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
 
     public override func load() {
         NativeGlassPlugin.onGrip = { [weak self] phase, _ in if phase == "end" || phase == "cancel" { self?.sortEnd(cancel: phase == "cancel") } }
-        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.sortEnd(cancel: true); self?.tellSorted(); self?.stop(); self?.liftView?.lift.cancel(); self?.liftView?.isHidden = true }
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.sortEnd(cancel: true); self?.tellSorted(); self?.stop(); self?.riding.drop(); self?.liftView?.lift.cancel(); self?.liftView?.isHidden = true }
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self = self else { return }
             if case .off = self.phase { self.pictures = [:]; self.close = nil; self.stage?.removeFromSuperview(); self.stage = nil; self.closeLift(); self.notifyListeners("dropped", data: [:]) }
@@ -434,7 +436,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
                 r.onReset = { [weak self] in self?.points = [:]; self?.starts = [:]; self?.order = []; self?.feedLift(true) }
                 web.addGestureRecognizer(r); self.touches = r
             } else if !on {
-                self.stop(); if let r = self.touches { web.removeGestureRecognizer(r) }
+                self.stop(); self.riding.drop(); if let r = self.touches { web.removeGestureRecognizer(r) }
                 self.touches = nil; self.points = [:]; self.order = []; self.pictures = [:]; self.close = nil; self.stage?.removeFromSuperview(); self.stage = nil; self.closeLift()
             }
             call.resolve()
@@ -498,6 +500,47 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
             let v = self.raise(p, box, seam, back, web, parent)
             self.phase = .fingers; self.step(CACurrentMediaTime(), 1); v.isHidden = false; self.run()
             call.resolve(["ok": true])
+        }
+    }
+
+    // MARK: 切換比例
+    private let riding = ABAICrossRide()
+    /// hold＝蓋上跟現在一樣的畫面、go＝開始走、drop＝收掉（after＝走完才收）
+    @objc func ride(_ call: CAPPluginCall) {
+        let what = call.getString("do") ?? "", id = call.getInt("id") ?? 0, back = UIColor(hexString: call.getString("back") ?? "#070707")
+        let v = (call.getArray("stage") ?? []).compactMap { ($0 as? NSNumber)?.doubleValue }, box = v.count == 4 ? CGRect(x: v[0], y: v[1], width: v[2], height: v[3]) : .zero
+        let spots = (call.getObject("controls") ?? [:]).compactMapValues { ($0 as? [NSNumber])?.map { CGFloat($0.doubleValue) } }
+        switch what {
+        case "hold":
+            DispatchQueue.main.async {
+                guard let web = self.bridge?.webView, case .off = self.phase, self.liftView?.lift.active != true else { call.resolve(["ok": false, "why": "正在動"]); return }
+                call.resolve(["ok": self.riding.hold(id: id, box: box, back: back, web: web, controls: spots.filter { $0.value.count == 2 }.mapValues { CGPoint(x: $0[0], y: $0[1]) })])
+            }
+        case "go":
+            guard let plan = ABAICollageRatio.Plan(call.options ?? [:]) else { call.resolve(["ok": false, "why": "資料不對"]); return }
+            let path = call.getString("sheet") ?? "", w = call.getInt("sw") ?? 0, h = call.getInt("sh") ?? 0
+            DispatchQueue.global(qos: .userInteractive).async {
+                var sheet: ABAICollageRatio.Sheet?
+                if !path.isEmpty {
+                    let url = URL(fileURLWithPath: path.hasPrefix("file://") ? String(path.dropFirst(7)) : path)
+                    if let s = (try? Data(contentsOf: url, options: .alwaysMapped)).flatMap({ ABAIStagePicture(rgba: $0, w: w, h: h, width: CGFloat(w), screen: 1, chain: false, alpha: true) })?.levels.first?.surface { sheet = .init(s) }
+                    try? FileManager.default.removeItem(at: url)
+                }
+                DispatchQueue.main.async {
+                    guard let web = self.bridge?.webView, id == self.riding.id, self.riding.active else { call.resolve(["ok": false, "why": "已經收掉了"]); return }
+                    guard sheet != nil || !plan.needsSheet else { call.resolve(["ok": false, "why": "圖讀不到"]); return }
+                    let left = self.riding.go(box: box, back: back, plan: plan, sheet: sheet, web: web, controls: spots.filter { $0.value.count == 4 }.mapValues { (CGPoint(x: $0[0], y: $0[1]), CGPoint(x: $0[2], y: $0[3])) })
+                    call.resolve(["ok": left > 0, "ms": left * 1000, "layers": plan.count])
+                }
+            }
+        case "drop":
+            DispatchQueue.main.async {
+                guard id == 0 || id == self.riding.id else { call.resolve(["ok": true]); return }
+                let left = call.getBool("after") ?? false ? self.riding.left : 0
+                if left <= 0 { self.riding.drop(); call.resolve(["ok": true]); return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + left) { if id == 0 || id == self.riding.id { self.riding.drop() }; call.resolve(["ok": true]) }
+            }
+        default: DispatchQueue.main.async { call.resolve(self.riding.stat(reset: call.getBool("reset") ?? false)) }
         }
     }
 

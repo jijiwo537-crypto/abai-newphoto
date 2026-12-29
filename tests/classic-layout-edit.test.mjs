@@ -54,8 +54,8 @@ test('overall page changes freeze legacy layout aspect but preserve explicitly e
   const body=source.match(/const changePageShape = \(ratio = selectedRatio, landscape = isLandscape\) => \{([\s\S]*?)\n  \};/)[1];
   let pages=[{id:'p',layouts:[{id:'old',t:{x:2,y:3,scale:.9}},{id:'edited',ratio:'2:3',landscape:true,t:{x:4,y:5,scale:1.1}}]}];
   const original=structuredClone(pages), changes=[];
-  new Function('selectedRatio','isLandscape','setPages','setSelectedRatio','setIsLandscape','ratio','landscape','keepLayoutLook',body)(
-    '3:4',false,fn=>{pages=fn(pages);},v=>changes.push(v),v=>changes.push(v),'9:16',true,()=>{});
+  new Function('selectedRatio','isLandscape','setPages','setSelectedRatio','setIsLandscape','ratio','landscape','keepLayoutLook','rideRef',body)(
+    '3:4',false,fn=>{pages=fn(pages);},v=>changes.push(v),v=>changes.push(v),'9:16',true,()=>{},{current:{go:()=>false,settle(){}}});
   assert.equal(pages[0].layouts[0].ratio,'3:4');assert.equal(pages[0].layouts[0].landscape,false);
   assert.deepEqual(pages[0].layouts[0].t,original[0].layouts[0].t);
   assert.deepEqual(pages[0].layouts[1],original[0].layouts[1]);assert.deepEqual(changes,['9:16',true]);
