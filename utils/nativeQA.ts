@@ -3238,13 +3238,14 @@ async function scenarioPro(run: string) {
         const holes = () => { sg.globalCompositeOperation = 'copy'; sg.drawImage(cv(), 0, 0, 32, 32); const d = sg.getImageData(0, 0, 32, 32).data; let n = 0; for (let y = 2; y < 30; y++) for (let x = 2; x < 30; x++) if (d[(y * 32 + x) * 4 + 3] < 250) n++; return n; };
         g.__abaiSwitch = []; await api?.morph?.({ do: 'stat', reset: true }); const real = await recBegin(qr), gaps: number[] = [];
         /* ① 比例：按下就動、一格一格走過去；途中沒有蓋任何舊圖，照片、色塊、圖案都在同一張上 */
-        const morphRatio = async (label: string, b: HTMLElement, probe = false) => {
+        const runs: { label: string; from: number; to: number }[] = [];
+        const morphRatio = async (label: string, b: HTMLElement, probe = false) => { const pressed = Date.now();
           const was = frame(), n = g.__abaiSwitch.length, seen: number[][] = []; let split = 0, covered = 0, checked = 0, last = 0; click(b); const t0 = performance.now(), first = { ms: 0 };
           while (performance.now() - t0 < 1500 && g.__abaiSwitch.length === n) {
             const t = await new Promise<number>(r => requestAnimationFrame(r)); const now = frame(); seen.push(now); if (!first.ms && !near(now, was, .5)) first.ms = performance.now() - t0; if (last && !probe && first.ms) gaps.push(t - last); last = t;
             if (probe && g.__abaiSwitch.length === n && seen.length > 1) { checked++; if (holes() || parseFloat(cv().style.opacity || '1') < .5) split++; if ((await api?.morph?.({ do: 'stat' }))?.active) covered++; }
           }
-          const log = g.__abaiSwitch[n]; const end = frame(); await sleep(900); const now = frame(); let step = 0, back = 0; const total = Math.max(...now.map((v, k) => Math.abs(v - was[k]))), axis = now.map((v, k) => Math.abs(v - was[k])).indexOf(total), dir = Math.sign(now[axis] - was[axis]);
+          runs.push({ label, from: pressed, to: Date.now() + 60 }); const log = g.__abaiSwitch[n]; const end = frame(); await sleep(900); const now = frame(); let step = 0, back = 0; const total = Math.max(...now.map((v, k) => Math.abs(v - was[k]))), axis = now.map((v, k) => Math.abs(v - was[k])).indexOf(total), dir = Math.sign(now[axis] - was[axis]);
           for (let i = 1; i < seen.length; i++) { step = Math.max(step, ...seen[i].map((v, k) => Math.abs(v - seen[i - 1][k]))); if ((seen[i][axis] - seen[i - 1][axis]) * dir < -.6) back++; }
           say(log?.kind === '比例' && log.frames > (probe ? 5 : 14) && !back && near(end, now, .6) && !split && !covered && (probe || step < Math.max(8, total * .3)), `${label}：${log?.kind ?? '沒有過渡'} ${log?.ms ?? '?'}ms 畫了 ${log?.frames ?? 0} 格、按下 ${first.ms.toFixed(0)}ms 開始動、最大一步 ${step.toFixed(0)}／全程 ${total.toFixed(0)} 點、往回跳 ${back} 次${probe ? `、途中查 ${checked} 次：照片在別層 ${split}、蓋著舊圖 ${covered}` : ''}、每格重畫最久 ${log?.cost ?? '?'}ms`);
         };
@@ -3256,7 +3257,10 @@ async function scenarioPro(run: string) {
           say(log?.kind === '備好才換' && log.wait < 500 && !mid && !(await api?.morph?.({ do: 'stat' }))?.active, `${label}：${log?.kind ?? '沒紀錄'}${log?.why ? `（${log.why}）` : ''}、按下後 ${log?.wait ?? '?'}ms 換好、中間的樣子 ${mid} 格`);
         };
         await morphRatio('比例 1', ratio(1)); await morphRatio('比例 2', ratio(2)); await jump('排版 左', lay('mask-left')); await morphRatio('排版左＋比例 3', ratio(3)); await jump('排版 下', lay('mask-bottom')); await morphRatio('排版下＋比例 1', ratio(1), true); await jump('四周包圍', lay('mask-around')); await morphRatio('四周包圍＋比例 4', ratio(4)); await jump('滿版', lay('full')); await jump('排版 右', lay('mask-right')); await morphRatio('排版右＋比例 2', ratio(2), true);
-        if (real) { const v = await recEnd(qr, 'switch', { area: recArea(st) }), sp = (v?.spikes ?? []) as any[], fl = recFlashes(v); say(fl.ok, fl.text.slice(2)); say(!!v?.n && !sp.length, `真螢幕錄影 ${v?.n ?? 0} 格：單格異常 ${sp.length} 格${sp.slice(0, 5).map(x => `、第 ${x.i} 格 ${x.ms}ms`).join('')}`); } else lines.push(`（真螢幕錄影沒開成：${recWhy}，閃爍沒有檢查到）`);
+        if (real) { const v = await recEnd(qr, 'switch', { area: recArea(st) }), sp = (v?.spikes ?? []) as any[];
+          /* 比例動畫正在走的那半秒，每一塊本來就一直變：照「移動中」的規則判（佔 12% 以上才算閃）。原生只看整張平均動多少，畫面素的時候會誤以為沒在動。其他時間一塊都不准閃 */
+          for (const f of (v?.flashes ?? []) as any[]) { const at = (v.wall ?? 0) + f.ms, on = v.wall ? runs.find(q => at >= q.from && at <= q.to) : undefined; if (on) f.moving = true; f.when = on ? `${on.label}開始後 ${Math.round(at - on.from)}ms` : '不在動畫中'; }
+          const fl = recFlashes(v); say(fl.ok, fl.text.slice(2)); if (v?.flashes?.length) lines.push(`（閃的時間：${(v.flashes as any[]).slice(0, 8).map(f => `第 ${f.i} 格 ${f.when}`).join('、')}）`); say(!!v?.n && !sp.length, `真螢幕錄影 ${v?.n ?? 0} 格：單格異常 ${sp.length} 格${sp.slice(0, 5).map(x => `、第 ${x.i} 格 ${x.ms}ms`).join('')}`); } else lines.push(`（真螢幕錄影沒開成：${recWhy}，閃爍沒有檢查到）`);
         const real2 = await recBegin(qr);
         /* ③ 連續快按：接著現在的樣子走，最後停在最後按的那個 */
         const turned = g.__abaiSwitch.length; let leap = 0, prev = frame(), watch = true; const spy = () => { if (!watch) return; const q = frame(); leap = Math.max(leap, ...q.map((v, k) => Math.abs(v - prev[k]))); prev = q; requestAnimationFrame(spy); }; requestAnimationFrame(spy);

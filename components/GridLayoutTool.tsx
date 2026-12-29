@@ -8305,6 +8305,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
          但已經過了「手指剛放上去那一瞬間」。 */
       holdTimeout(LONG_PRESS_MS, () => {
         const point = pendingLongPressPosRef.current || { x: touch.clientX, y: touch.clientY };
+        if (selectionDraggingRef.current && Math.hypot(point.x - touch.clientX, point.y - touch.clientY) > 3) return;   // 選中的格子照片、佈局已經在拖了，不是長按（同自由照片）
         isLongPressedRef.current = true;
 
         // 長按觸發時，確定指標的內容拖動完全關掉
@@ -9363,7 +9364,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     if (floatSwapTimerRef.current) clearTimeout(floatSwapTimerRef.current);
     holdTimeout(LONG_PRESS_MS, () => {
       const s = floatSwapRef.current;
-      if (!s || s.swiping) return;
+      /* 選中的照片移動 3 點就開始跟手；慢慢拖的話，長按時間到了可能還沒走到取消長按的 10 點 →
+         以前照片會被長按搶走、跳回原位，這次拖動白拖。已經在拖就不是長按（3 點以內是手抖，照樣可以長按互換） */
+      if (!s || s.swiping || selectionDraggingRef.current && Math.hypot(s.lastX - s.startX, s.lastY - s.startY) > 3) return;
       // 使用計時結束這一刻的真實觸點，不沿用剛按下時可能已有漂移的舊座標。
       s.startX = s.lastX;
       s.startY = s.lastY;

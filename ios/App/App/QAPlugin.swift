@@ -491,7 +491,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                     }
                     stills.append(["name": (o["name"] as? String) ?? "", "frames": idx.count, "changed": changed, "worst": (worst * 10).rounded() / 10, "at": at])
                 }
-                call.resolve(["n": fr.count, "ms": fr.last?.0 ?? 0, "spikes": spikes, "flashes": flashes, "still": stills])
+                call.resolve(["n": fr.count, "ms": fr.last?.0 ?? 0, "wall": wall, "spikes": spikes, "flashes": flashes, "still": stills])
             }
         }
         if live && call.getBool("keep") == true && RPScreenRecorder.shared().isRecording { done(nil); return }

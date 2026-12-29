@@ -509,6 +509,7 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
           const n = s.blue.length, lo = s.blue[0] ?? 0, hi = (s.blue[n - 1] ?? 0) + 1, side = name === '右頁的照片' ? 1 : -1, half = Math.max(1, Math.round(1.3 * d)) / d / 2 * s.px, clear = side > 0 ? lo - (s.seam + half) : (s.seam - half) - hi, x1 = api().floats()[0].x;
           r.say(holding === native && n >= 4 && n <= 6 && hi - lo === n && clear > -.6 && clear < 3.5, `${name}（${by}）：虛線 ${n} 像素寬、在分割線${lo > s.seam ? '右' : '左'}邊、離分割線 ${clear.toFixed(1)} 像素${holding === native ? '' : `（接手的不對：${api().stage().liftWhy}）`}`);
           r.say(Math.abs(x1 - to) < .35, `${name}（${by}）：照片吸在原本的位置（差 ${(x1 - to).toFixed(2)}${lift && Math.abs(x1 - to) >= .35 ? `；原生 ${JSON.stringify(lift)}、沒寫回 ${api().stage().lost.join('、') || '無'}、保險 ${api().stage().stuck}` : ''}）`);
+          r.say(!api().stage().lost.length, `${name}（${by}）：慢慢拖到一半沒有被長按互換搶走${api().stage().lost.length ? `（${api().stage().lost.join('、')}）` : ''}`);
           const o = outcome[name]; if (o && n) r.say(Math.abs(o[0] - (lo - s.seam)) <= 1.2, `${name}：原生跟網頁畫在同一個地方（差 ${(o[0] - (lo - s.seam)).toFixed(1)} 像素）`); else outcome[name] = [lo - s.seam];
         }
       } finally { await sg.qaFingers({ off: true }); }
