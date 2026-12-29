@@ -10194,7 +10194,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     const onCell = e.touches.length === 1 && lockedTarget?.kind === 'cell' && scope === 'none' ? (e.target as Element).closest?.('[data-cell-id]') : null;
     const cellDrag = !!onCell && Number(onCell.getAttribute('data-cell-id')) === selectedIndex && !!onCell.closest(`[data-layout-id="${selectedLayoutId}"]`)
       && !(e.target as Element).closest('button, [data-stretch-handle], .cursor-nwse-resize, .cursor-nesw-resize');
-    if (scope === 'none' && !selectedObjectPinch && !cellDrag) return;
+    /* 單指按在選中的整組佈局上：跟按在佈局外面拖一樣，由這裡（原生）搬。以前交給佈局自己的處理器，那條沒有接原生 */
+    const layoutDrag = e.touches.length === 1 && lockedTarget?.kind === 'layout' && selectedIndex === null && scope === 'none'
+      && !!(e.target as Element).closest?.(`[data-layout-id="${selectedLayoutId}"]`) && !(e.target as Element).closest('button, [data-stretch-handle], .cursor-nwse-resize, .cursor-nesw-resize');
+    if (layoutDrag) layoutGestureRef.current = null;
+    if (scope === 'none' && !selectedObjectPinch && !cellDrag && !layoutDrag) return;
     const gestureFloatingId = lockedTarget?.kind === 'floating'
       ? (lockedTarget.floatingId || null)
       : selectedFloatingId;
@@ -10204,6 +10208,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     const kind: 'floating' | 'cell' | 'layout' | null =
       selectedObjectPinch && lockedTarget.kind !== 'canvas' ? lockedTarget.kind
       : cellDrag ? 'cell'
+      : layoutDrag ? 'layout'
       : scope === 'floating' ? 'floating'
       : scope === 'layout' ? 'layout'
       : twoFingerOnSelection ? (selectedFloatingId ? 'floating' : selectedIndex !== null ? 'cell' : 'layout')

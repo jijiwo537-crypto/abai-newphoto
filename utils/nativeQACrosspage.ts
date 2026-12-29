@@ -744,7 +744,7 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
         const files = (window as any).__abaiQAFiles(); api().deselect(); await api().importMedia(files.slice(0, files.length - api().floats().length)); await k.sleep(1500); await api().fillTestLayout(id, files); await k.sleep(1200); api().poseLayout(id, { x: 0, y: 0, scale: .6, rot: 0 }); await k.sleep(500); await one2('放了照片的佈局', id);
         api().deselect(); await api().importMedia(files.slice(0, 2)); await wait(() => api().floats().length === 2); await k.sleep(1500); api().poseLayout(id, { x: 0, y: 0, scale: .6, rot: 0 }); api().placeFloats([{ i: 0, x: W * .05, y: H * .05, width: W * .4, height: W * .3 }, { i: 1, x: W * .55, y: H * .6, width: W * .4, height: W * .3 }]); await k.sleep(700); await one2('上下都有照片的佈局', id);
         api().deselect(); api().placeFloats([]); api().patchLayout(id, (l: any) => ({ ...l, images: l.images.map((c: any) => ({ ...c, url: '', file: undefined, naturalWidth: 0, naturalHeight: 0 })) })); api().poseLayout(id, { x: 6, y: -10, scale: .62, rot: 0 }); await k.sleep(700);
-        const n0 = api().stage().redraws; await one2('空佈局', id); r.say(api().stage().redraws > n0, `空佈局縮放途中照新的大小重畫了 ${api().stage().redraws - n0} 次（虛線、加號粗細不變）`);
+        const n0 = api().stage().redraws; await one2('空佈局', id); const lf = (await sg.stats()).lift, hv = api().stage().host.lift(); r.say(api().stage().redraws > n0, `（虛線 ${all('[data-layout-overlay] path').length} 條、要重畫 ${typeof hv === 'string' ? hv : hv.config.redraw}、原生重畫 ${lf?.redraws}、最多差 ${lf?.stale}）空佈局縮放途中照新的大小重畫了 ${api().stage().redraws - n0} 次（虛線、加號粗細不變）`);
       } finally { await qa.whitePause?.({ on: false }); await sg.qaFingers({ off: true }); }
       return r.out();
     } },
