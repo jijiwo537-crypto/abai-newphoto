@@ -1929,7 +1929,7 @@ async function scenarioPro(run: string) {
   const recEnd = async (qr: any, label: string, more: object = {}) => await Promise.race([Promise.resolve(qr?.recStop?.({ label, keep: recKeep(), ...more })).catch(() => null), sleep(45000).then(() => null)]) as any;
   const recArea = (el: Element) => { const r = el.getBoundingClientRect(), x = Math.max(0, r.left), y = Math.max(0, r.top); return { sw: window.innerWidth, x, y, w: Math.min(window.innerWidth, r.right) - x, h: Math.min(window.innerHeight, r.bottom) - y }; };
   /** 真螢幕每一格只能看到一張拼圖（外框是完整長方形）。照片、色塊大小差一格就會變十字形 */
-  const recOneBox = (v: any) => { const d = (v?.doubles ?? []) as any[], n = v?.boxed ?? 0; return { ok: n > 20 && !d.length, text: `真螢幕逐格看外框 ${n} 格：疊出兩張、照片超出來 ${d.length} 格${d.slice(0, 6).map(x => `、第 ${x.i} 格 ${x.ms}ms`).join('')}` }; };
+  const recOneBox = (v: any) => { const d = (v?.doubles ?? []) as any[], n = v?.boxed ?? 0; return { ok: n > 20 && !d.length, text: `真螢幕逐格看外框 ${n} 格：疊出兩張、照片超出來 ${d.length} 格${d.slice(0, 6).map(x => `、第 ${x.i} 格 ${x.ms}ms`).join('')}${d.filter((_, i) => i % Math.ceil(d.length / 6) === 0).map(x => `〔${x.i}：空角 ${x.empty}、外框 ${x.box}／${x.size}、底 ${x.bg}、四角 ${x.corners}、橫 ${x.rows}、直 ${x.cols}〕`).join('')}` }; };
   /** 局部一閃：畫面本來沒在動時，一塊都不能閃；過場移動中，網點、條紋剛好移半格也會像一閃，佔到 12% 以上才算（整層不見是 5% 以上的大塊，另外由整張比對抓）。
       guides＝這一項會拖東西：對齊時本來就會短暫出現一條貫穿畫布的虛線（只有一塊寬、很多塊長），不算閃 */
   const recFlashes = (v: any, guides = false) => {

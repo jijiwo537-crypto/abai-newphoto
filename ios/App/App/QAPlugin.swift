@@ -448,7 +448,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                         guard cm > 10, rm > 10, let x0 = col.firstIndex(where: { $0 > cm }), let x1 = col.lastIndex(where: { $0 > cm }), let y0 = row.firstIndex(where: { $0 > rm }), let y1 = row.lastIndex(where: { $0 > rm }), x1 - x0 > 12, y1 - y0 > 12 else { return }
                         boxed += 1
                         let empty = [(x0 + 1, y0 + 1), (x1 - 1, y0 + 1), (x0 + 1, y1 - 1), (x1 - 1, y1 - 1)].filter { !fg($0.0, $0.1) }.count
-                        if empty >= 2 { doubles.append(["i": i, "ms": Int(f.0), "empty": empty, "box": [x0, y0, x1, y1]]) }
+                        if empty >= 2 { let c4 = [(x0 + 1, y0 + 1), (x1 - 1, y0 + 1), (x0 + 1, y1 - 1), (x1 - 1, y1 - 1)].map { p -> String in let k = (p.1 * w + p.0) * 4; return "\(px[k]).\(px[k + 1]).\(px[k + 2])" }; doubles.append(["i": i, "ms": Int(f.0), "empty": empty, "box": [x0, y0, x1, y1], "size": [w, h], "bg": "\(bg.0).\(bg.1).\(bg.2)", "corners": c4.joined(separator: " "), "rows": [row[y0], row[y0 + 2], row[y0 + 6], row[y1 - 6], row[y1 - 2], row[y1]], "cols": [col[x0], col[x0 + 2], col[x0 + 6], col[x1 - 6], col[x1 - 2], col[x1]]]) }
                     } }
                 }
                 if let ar = call.getObject("area"), num(ar, "sw") > 0, num(ar, "w") > 1, num(ar, "h") > 1, fr.count > 3 {
