@@ -12765,7 +12765,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         const layout = pages.flatMap(p => p.layouts).find(l => l.id === id);
         if (!layout || !layout.images.length || layout.images.some(c => c.url) ||
             !files.length || floatingImages.length !== files.length || floatingImages.some(f => !f.src || f.text || f.sym))
-          throw Error('需空白佈局與完整測試照片');
+          throw Error(`需空白佈局與完整測試照片（格子 ${layout?.images.length ?? '沒有'}、已有照片的 ${layout?.images.filter(c => c.url).length ?? 0}、浮圖 ${floatingImages.length}／${files.length}）`);
         const pics = await Promise.all(floatingImages.map(async (f, i) => {
           const img = new Image();
           try {

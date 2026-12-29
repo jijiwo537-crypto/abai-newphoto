@@ -14,6 +14,7 @@ import { TEMPLATE_MAP } from './layoutTemplates';
 import { SYMBOL_FONT } from './fonts';
 import { videoPoster } from './videoPoster';
 import { sourceHasAlpha } from './photoFx';
+import { alphaOnce } from './alphaOnce';
 import { PhotoFx } from './photoFx';
 import { FX_DEFS } from './glEffects';
 import { DEFAULT_COLORS, SHAPE_COLORS, TEXT_COLORS as NEW_TEXT_COLORS } from './colorPalettes';
@@ -115,17 +116,9 @@ export const MIN_LAYOUT_SCALE = 0.4;
    的預設物件壓到約 16px，任何螢幕都只剩幾顆實體像素，不可能保留細節。 */
 export const MIN_FLOATING_SCALE = 0.2;
 export const MIN_FLOATING_IMAGE_SCALE = MIN_FLOATING_SCALE * 2;
-export const floatingIsAlpha = (item: Partial<FloatingImage> | null | undefined): boolean => {
-  if (!item || item.text !== undefined || item.shape || (item as any).isVideo || !item.src) return false;
-  const known = floatingAlpha.get(item.src);
-  if (known !== undefined) return known;
-  const im = new Image();
-  /* 等真的解碼完才看透明像素：大圖（RAW 沖出來的）剛 onload 時畫出來可能是一片透明 */
-  im.onload = () => { const src = item.src!; void (im.decode ? im.decode() : Promise.resolve()).catch(() => {}).then(() => floatingAlpha.set(src, sourceHasAlpha(im))); };
-  im.src = item.src;
-  if (im.complete && im.naturalWidth) { const v = sourceHasAlpha(im); floatingAlpha.set(item.src, v); return v; }
-  return false;
-};
+const lookAlpha = alphaOnce(floatingAlpha, sourceHasAlpha);
+export const floatingIsAlpha = (item: Partial<FloatingImage> | null | undefined): boolean =>
+  !item || item.text !== undefined || item.shape || (item as any).isVideo || !item.src ? false : lookAlpha(item.src);
 /** 已經知道是不是去背圖就回 true／false；還沒判斷過回 null（面板會自己等） */
 export const floatingAlphaKnown = (item: Partial<FloatingImage> | null | undefined): boolean | null => {
   if (!item || item.text !== undefined || item.shape || (item as any).isVideo || !item.src) return false;
