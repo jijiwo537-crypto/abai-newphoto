@@ -1424,4 +1424,9 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 跨頁**對齊線**碰到分割線：`utils/seamGuide.ts`＝`ABAIObjectLift.guidePlace`，畫在物件那一邊，只改畫的位置、不改吸附。
 - 五個工具**點兩下放大**拿掉（使用者不喜歡）；藝術效果留原本的「放大後點兩下回原本大小」。
 - 跨頁「自己跳出來的面板」＝儲存旁邊「⋯」的原生選單；程式裡只有按那顆按鈕會開。`__abaiMenus` 記錄開啟時間，測試失敗時會附上。
-- 測試：改 `collageSwitch`、`zoomFeel-*`，新增 `crossSeamGuide`、`tests/seam-guide.test.mjs`。**還沒在實機跑**（手機沒插線）。
+- 測試：改 `collageSwitch`、`zoomFeel-*`，新增 `crossSeamGuide`、`tests/seam-guide.test.mjs`。
+- 實機 r85N94（d53d3c01，0 閃退）：collageOneLayer、zoomRing、zoomFeel-edit、zoomFeel-art 過；`collageSwitch` 只剩「局部一閃」沒過（多半落在連續快按那段，來回切換本來就會變回去；已拆成兩段錄影分開判）、`crossSeamGuide` 沒量到（測試沒先開兩頁，已修）。**這兩項要重跑**。
+- 對齊線在電腦上量過：物件在左頁、右頁、騎在線上三種，虛線都完整 5 像素、跟分割線隔 1 像素，物件停的位置不變；原生與網頁算式 3,864 筆完全相同。
+- 使用者已選：比例動畫「各自滑到新位置」、0.4 秒（跟現在一樣）。使用者說**不是什麼都要 120 格**（例如滑桿）。
+- **離開動畫頁**補漏：圖案呼吸（預設常駐）、縮放II、波浪、訊號、花式排列的常駐不在 k／dx／a 這些數字裡，是畫的時候另外算的，`settleFrame` 沒收到，`atRest` 還誤認為靜止 → 退回 0.16 秒淡入淡出。改成 `calm`、`waveMix`、`settleTag` 一起收。新增常駐動畫時，要確認 `settleFrame` 收得到它。剩下：圖片的「會動的虛線」描邊，收尾最後 0.1 秒仍是淡入。
+- 電腦回歸檢查（zoom、layout-pinch）沒過的幾條，正式版 a4a3c25b 也一樣沒過，不是這批造成的；兩版要分開單獨跑，同時跑會互相干擾。
