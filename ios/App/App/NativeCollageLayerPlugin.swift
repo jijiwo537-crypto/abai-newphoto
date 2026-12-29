@@ -498,12 +498,17 @@ final class FilmBox { var cg: CGImage? }
     var veiled: Bool { veil.superlayer != nil }
     func setVeil(_ on: Bool) {
         guard on != veiled else { return }
-        guard on, let parent = superview, let base = workspace.backgroundColor ?? (stageFill.superlayer != nil ? UIColor.black.cgColor : nil) else { veil.removeFromSuperlayer(); return }
-        veil.frame = CGRect(origin: CGPoint(x: center.x - bounds.midX, y: center.y - bounds.midY), size: bounds.size); veil.backgroundColor = base; veil.sublayers = nil
-        func patch(_ r: CGRect, _ c: CGColor?) { let l = CALayer(); l.actions = veil.actions; l.frame = r; l.backgroundColor = c; veil.addSublayer(l) }
+        guard on, let parent = superview, paintWorkspace(on: veil) else { veil.removeFromSuperlayer(); return }
+        parent.layer.insertSublayer(veil, above: layer)
+    }
+    /// 把 l 鋪成「照片外面原本的底色」，跟這個畫面一樣大
+    private func paintWorkspace(on l: CALayer) -> Bool {
+        guard let base = workspace.backgroundColor ?? (stageFill.superlayer != nil ? UIColor.black.cgColor : nil) else { return false }
+        l.frame = CGRect(origin: CGPoint(x: center.x - bounds.midX, y: center.y - bounds.midY), size: bounds.size); l.backgroundColor = base; l.sublayers = nil
+        func patch(_ r: CGRect, _ c: CGColor?) { let q = CALayer(); q.actions = veil.actions; q.frame = r; q.backgroundColor = c; l.addSublayer(q) }
         for b in backs { patch(b.rect, UIColor(red: b.color.red, green: b.color.green, blue: b.color.blue, alpha: b.color.alpha).cgColor) }
         if stageFill.superlayer != nil { patch(stageFill.frame, stageFill.backgroundColor) }
-        parent.layer.insertSublayer(veil, above: layer)
+        return true
     }
     var backs: [(rect: CGRect, color: CIColor)] = [] {
         didSet {
@@ -759,10 +764,12 @@ final class FilmBox { var cg: CGImage? }
     /* 12/24 真螢幕錄影：換上不同大小的新畫面時，照片偶爾比位移晚一格到（上層圖、裁切都對，只有照片那層錯一格）。
        蘋果的「同一個交易一起上屏」並不保證準時 → 過場到定位後，先蓋一張跟螢幕上一模一樣的截圖，底下換好、過幾格再拿掉 */
     private var cover: UIView?
+    /* 12/29 真螢幕錄影：離開動畫頁到定位時，截圖只蓋住拼圖本身；底下的照片早一格歸位，會從上緣露出 28 點 → 截圖後面連外圍一起鋪底色 */
+    private var coverBack: CALayer?
     var coverNext = false
     /// 換好（或確定不用換）時呼叫一次
     var onSwapped: (() -> Void)?
-    func hideCover() { cover?.removeFromSuperview(); cover = nil }
+    func hideCover() { cover?.removeFromSuperview(); cover = nil; coverBack?.removeFromSuperlayer(); coverBack = nil }
     private func showCover() -> Bool {
         guard let sup = superview, window != nil, !isHidden, let c = snapshotView(afterScreenUpdates: false) else { return false }
         hideCover()
@@ -770,6 +777,7 @@ final class FilmBox { var cg: CGImage? }
         c.isUserInteractionEnabled = false; c.bounds = bounds; c.center = center; c.transform = transform
         if let m = clipMask, layer.mask === m { let k = CAShapeLayer(); k.frame = m.frame; k.path = m.path; c.layer.mask = k }
         sup.insertSubview(c, aboveSubview: self); cover = c
+        let q = CALayer(); q.actions = veil.actions; if paintWorkspace(on: q) { sup.layer.insertSublayer(q, below: c.layer); coverBack = q }
         CATransaction.commit()
         Self.dbgInc("cover")
         return true
