@@ -769,6 +769,24 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
       } } finally { await qa.whitePause?.({ on: false }); await sg.qaFingers({ off: true }); }
       return r.out();
     } },
+    { id: 'crossZoomStress', limitSec: 420, name: '跨頁拼圖：放滿照片的佈局（一般、無縫）連續放大縮小很多次，照片不能有任何一刻消失', run: async () => {
+      /* 12/29：crossZoomLayout 有一次抓到無縫佈局縮放後整片照片不見約 3 秒、自己回來。偶發的要多做幾次、放手後一路盯著看 */
+      const r = report(), g = window as any, qa = await nativePlugin<any>('ABAIQA').catch(() => null), sg = await nativePlugin<any>('ABAICrossStage').catch(() => null); if (!qa?.screenGrab || !sg?.stats) return { ok: false, detail: '這台沒有截圖接口' };
+      const v = previewRect(one('[data-grid-preview-viewport]') ?? document.body); let looks = 0;
+      try { for (const seam of [true, false]) {
+        await start(3); Object.assign(v, previewRect(one('[data-grid-preview-viewport]')!)); await open('layout'); all<HTMLButtonElement>('[data-layout-panel] button').filter(b => /^3張:/.test(b.title))[1]?.click(); await k.sleep(900); await close(); const id = [...all<HTMLElement>('[data-layout-content-wrapper]')].pop()?.dataset.layoutId; if (!id) { r.say(false, '加不進佈局'); break; }
+        const files = g.__abaiQAFiles(); await api().importMedia(files.slice(0, files.length - api().floats().length)); await k.sleep(1500); await api().fillTestLayout(id, files); await k.sleep(1200); if (seam) { api().patchLayout(id, { seamless: true }); await k.sleep(900); } api().deselect(); await k.sleep(1200);
+        /** 三個格子中間各取一小塊的平均顏色（佈局座標 → 現在螢幕上的位置） */
+        const spots = [[.5, .75], [.25, .25], [.75, .25]], see = async () => { const q = one(`[data-layout-content-wrapper][data-layout-id="${id}"]`)!.getBoundingClientRect(), vw = { l: v.left, t: v.top, r: v.left + v.width, b: v.top + v.height - 4 }, s2 = await qa.screenGrab({ key: 'st', x: vw.l, y: vw.t, w: vw.r - vw.l, h: vw.b - vw.t, pixels: true }), a = Uint8Array.from(atob(s2.px), c => c.charCodeAt(0)), z = s2.w / (vw.r - vw.l); looks++;
+          return spots.map(([x, y]) => { const X = q.left + q.width * x, Y = q.top + q.height * y; if (X < vw.l + 12 || X > vw.r - 12 || Y < vw.t + 12 || Y > vw.b - 12) return null; const m = [0, 0, 0]; let n = 0; for (let j = -5; j <= 5; j++) for (let i = -5; i <= 5; i++) { const o = (Math.round((Y - vw.t) * z + j) * s2.w + Math.round((X - vw.l) * z + i)) * 4; for (let c = 0; c < 3; c++) m[c] += a[o + c]; n++; } return m.map(c => c / n); }); };
+        const base = await see(), gone: string[] = []; g.__abaiFilmLog = [];
+        for (const [turn, z] of [1.8, .55, 1.31, .82, 2.2, .6, 1.31, .9, 1.7, .5, 1.31, .82].entries()) { const now = one('[data-page-id]')!.getBoundingClientRect().width / api().previewW, f = z / now, h = zoomHand(sg, true); await wait(() => api().stage().ready(), 4000); await h.down(); for (let i = 1; i <= 16; i++) { h.move(1 + (f - 1) * i / 16); await frame(); } const t0 = performance.now(); await h.up(); await wait(() => !api().stage().showing, 3000);
+          const bad: string[] = []; while (performance.now() - t0 < 2600) { const t = performance.now(), m = await see(); m.forEach((c, i) => { const b = base[i]; if (c && b && Math.max(...c.map((x, j) => Math.abs(x - b[j]))) > 45) bad.push(`${Math.round(t - t0)}ms 第 ${i + 1} 格 ${c.map(x => Math.round(x)).join(',')}（原本 ${b.map(x => Math.round(x)).join(',')}）`); }); await k.sleep(60); }
+          if (bad.length) { const log = (g.__abaiFilmLog as any[]).filter(e => e.t > t0 - 600).slice(-14).map(e => `${Math.round(e.t - t0)} ${e.ev}${((e.px || 0) / 1e6).toFixed(1)}M ${e.sig ?? ''}`).join(' | '), cv = all<HTMLCanvasElement>('[data-layout-photo-clip] canvas').map(c => `${c.width}x${c.height}${c.style.display === 'none' ? '藏' : ''}${c.style.visibility === 'hidden' ? '隱' : ''}`).join('、'); gone.push(`第 ${turn + 1} 次（${z} 倍）看到 ${bad.length} 次：${bad.slice(0, 3).join('；')}…${bad[bad.length - 1]}；畫布 ${cv}；畫了 ${log}`); } }
+        r.say(!gone.length, `${seam ? '無縫' : '一般'}佈局連續縮放 12 次：照片不見 ${gone.length} 次${gone.length ? `：${gone.slice(0, 3).join(' ／／ ')}` : ''}`);
+      } } finally { delete g.__abaiFilmLog; await sg.qaFingers({ off: true }); }
+      r.note(`總共看了 ${looks} 張`); return r.out();
+    } },
     { id: 'crossLift', limitSec: 240, name: '跨頁拼圖：照片（含陰影、羽化、描邊發光）、文字、圖形的移動、縮放、旋轉由原生每秒 120 格直接動，放手那一格看不出換手', run: async () => {
       const r = report(), qa = await nativePlugin<any>('ABAIQA').catch(() => null), sg = await nativePlugin<any>('ABAICrossStage').catch(() => null); if (!qa?.screenGrab || !sg?.drive) return { ok: false, detail: '這台沒有截圖接口' };
       await start(3); const W = api().previewW, H = api().previewH, spots = [{ i: 0, x: W * .06, y: H * .08, width: W * .5, height: W * .4 }, { i: 1, x: W * .27, y: H * .33, width: W * .46, height: W * .4 }, { i: 2, x: W * .5, y: H * .52, width: W * .45, height: W * .4 }]; api().placeFloats(spots); await k.sleep(600);
