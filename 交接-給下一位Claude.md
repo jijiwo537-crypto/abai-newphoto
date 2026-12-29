@@ -1417,3 +1417,11 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
   - 欄位玻璃沒有跟著欄位變高（一直停在 126 點，下半截沒有玻璃；後面是黑的所以看不出來）→ `NativeGlassPlugin` 盯著圖層大小同一刻跟上，測試直接量玻璃真正的高度。
   - 去背最外圈帶著原背景的淡色 → 補第二層較大範圍的主體顏色。
 - **120 幀（使用者 12/28 已同意全部做）**：實機量到網頁一秒只更新 59 次，是 WebKit 的刻意限制，公開 API 沒有開關（iOS 27.3 SDK 查過）；只有私有 API 能關，有審核風險，**沒有使用者明確同意不要用**。不用私有 API 就得讓物件、選取框、對齊線在手勢中由原生畫（手指也由原生讀，見 `SwapThumbPlugin.swift`、`NativeCollageLayerPlugin.swift`）。
+
+## 12/29 使用者第二批（比例、排版、對齊線、點兩下）
+- 創意拼圖**比例**：`CollageTool.ratioSmoothly`，途中的比例放在 `liveRatio`（`liveMaskScale` 同時有值），跟拖佔比同一條即時畫法，畫面永遠只有一張。結束才 `setCanvasRatio`。碰到別的地方（window 的 pointerdown／click）立刻到定位。網頁畫，上限約每秒 60 格；連續 3 格超過 45ms 就直接到定位。
+- 創意拼圖**排版**、上一步：使用者不要動畫。`switchSmoothly` 只剩「蓋住 → 備好 → 拿掉」，原生的疊畫變形（go、ABAIMorphPath）已刪。
+- 跨頁**對齊線**碰到分割線：`utils/seamGuide.ts`＝`ABAIObjectLift.guidePlace`，畫在物件那一邊，只改畫的位置、不改吸附。
+- 五個工具**點兩下放大**拿掉（使用者不喜歡）；藝術效果留原本的「放大後點兩下回原本大小」。
+- 跨頁「自己跳出來的面板」＝儲存旁邊「⋯」的原生選單；程式裡只有按那顆按鈕會開。`__abaiMenus` 記錄開啟時間，測試失敗時會附上。
+- 測試：改 `collageSwitch`、`zoomFeel-*`，新增 `crossSeamGuide`、`tests/seam-guide.test.mjs`。**還沒在實機跑**（手機沒插線）。
