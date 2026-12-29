@@ -8046,11 +8046,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       window.addEventListener('pointerdown', ratioTouch, true); window.addEventListener('click', ratioTouch, true);
     }
     /* 起步要柔、到定位也要柔（臨界阻尼）；第一格先照現在的樣子畫一次，換成同一層畫的那一下在這裡付掉，畫好才開始算時間 */
-    const ease = (u: number) => (1 - (1 + 9 * u) * Math.exp(-9 * u)) / (1 - 10 * Math.exp(-9)), mix = (x: number, y: number, e: number) => x + (y - x) * e;
+    const ease = (u: number) => (1 - (1 + 6.5 * u) * Math.exp(-6.5 * u)) / (1 - 7.5 * Math.exp(-6.5)), mix = (x: number, y: number, e: number) => x + (y - x) * e;
     const tick = (now: number) => {
       if (ratioRun.current !== run) return;
       if (!run.t0 && run.n) run.t0 = now - 1000 / 60;   // 途中改按別的：不停頓，馬上接著走
-      const u = run.t0 ? Math.min(1, (now - run.t0) / 380) : 0, e = ease(u);
+      const u = run.t0 ? Math.min(1, (now - run.t0) / 400) : 0, e = ease(u);
       if (u >= 1) { paintRatio(to, canvasRatioValue(target)); run.n++; endRatioRef.current(); return; }
       run.now = { w: mix(from.w, to.w, e), h: mix(from.h, to.h, e), k: mix(from.k, 1, e), tx: mix(from.tx, 0, e), ty: mix(from.ty, 0, e) };
       const s0 = performance.now(); paintRatio(run.now, run.now.w / run.now.h); run.n++; run.cost.push(Math.round(performance.now() - s0));
