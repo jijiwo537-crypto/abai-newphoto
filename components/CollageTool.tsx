@@ -8076,7 +8076,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (previewTimer.current) window.clearTimeout(previewTimer.current);
     /* 離開時畫面上是動畫播到一半的樣子（網頁顯示中）：先留一份，等一下平順變回靜止再一起滑 */
     const mixing = !!enterMixRef.current; dropEnterMix(); outroRef.current = 0;
-    const was = (back || !entering) && ovSideRef.current === 'web' ? canvasCopy(cv) : null, playing = !entering && !!was && !mixing && !atRest(buildAnimRef.current(clock) as any, motionEndRef.current, holesRef.current, objectsRef.current);
+    const was = (back || !entering) && ovSideRef.current === 'web' ? canvasCopy(cv) : null, playing = !entering && !!was && !mixing && !atRest(buildAnimRef.current(clock) as any, motionEndRef.current, holesRef.current, objectsRef.current, moShapeCfgRef.current.idle);
     if (entering) {
       viewPinchRef.current = null; viewTRef.current = { k: 1, tx: 0, ty: 0 }; setViewT(viewTRef.current);
       motionClockRef.current = 0; setMotionPlaying(true); setMotionSeq(n => n + 1);

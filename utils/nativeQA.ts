@@ -3313,6 +3313,9 @@ async function scenarioPro(run: string) {
         click(tab('motion')); await sleep(1500); g.__abaiOutro = null; const t0 = performance.now(); leaving = 1; click(tab('setting')); for (let i = 0; i < 200 && document.querySelector('[data-motion-bar]'); i++) await sleep(20); const gone = performance.now() - t0; leaving = 0;
         const out = (g.__abaiOutro ?? []) as number[]; say(out.length > 8 && out[out.length - 1] === 1 && out.every((v, i) => !i || v - out[i - 1] < .16), `離開時動畫播到結尾才停：畫了 ${out.length} 格、最後進度 ${out[out.length - 1] ?? '沒播'}`);
         const levels = new Set(seen.map(v => Math.round(v))).size; say(levels > 8, `播放列離場看得到：${levels} 個不同高度、切頁後 ${Math.round(gone)}ms 收掉`); await sleep(900);
+        /* 進場早就播完、圖案正在呼吸（預設的常駐）時離開：也要慢慢收回，不能退回淡入淡出 */
+        g.__abaiOutro = null; click(tab('motion')); await sleep(5200); g.__abaiOutro = null; click(tab('setting')); await sleep(1300);
+        { const calm = (g.__abaiOutro ?? []) as number[]; say(calm.length > 8 && calm[calm.length - 1] === 1, `圖案呼吸到一半離開也是慢慢收回：畫了 ${calm.length} 格、最後進度 ${calm[calm.length - 1] ?? '沒播（退回淡入淡出）'}`); }
         /* ② 各種時間點反悔 */
         for (const ms of [90, 160, 240, 330, 430, 560, 700, 120, 60, 380, 200, 500]) { click(tab(g.__abaiInMotion ? 'setting' : 'motion')); g.__abaiInMotion = !g.__abaiInMotion; await sleep(ms); }
         if (g.__abaiInMotion) { click(tab('setting')); g.__abaiInMotion = false; } await sleep(2600); on = false;

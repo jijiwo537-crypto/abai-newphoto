@@ -3,7 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 const load = async f => { const r = await build({ entryPoints: [f], bundle: true, format: 'esm', write: false, platform: 'browser', define: { 'import.meta.env.DEV': 'false' }, loader: { '.jpg': 'empty', '.wasm': 'empty', '.css': 'empty', '.png': 'empty', '.webp': 'empty', '.svg': 'dataurl' }}); return import('data:text/javascript;base64,' + Buffer.from(r.outputFiles[0].text).toString('base64')); };
-const { planOutro, settleAnim, settleFrame, atRest } = await load('utils/motionOutro.ts'), { MotionLift, LIFT_RISE, LIFT_MS } = await load('utils/motionLift.ts'), { buildCollageAnim } = await load('utils/collageAnim.ts');
+const { fancyMotionTag, fancyMotionUnitsTag, ctxOf, IDLES } = await load('utils/fancyMotion.ts');
+const { planOutro, settleAnim, settleFrame, settleTag, atRest } = await load('utils/motionOutro.ts'), { MotionLift, LIFT_RISE, LIFT_MS } = await load('utils/motionLift.ts'), { buildCollageAnim } = await load('utils/collageAnim.ts');
 const holes = Array.from({ length: 12 }, (_, i) => ({ id: `h${i}`, x: i * 20, y: i * 7 }));
 const anim = (inn, idle, t, glow = 'none') => buildCollageAnim({ holes, moShape: { in: inn, idle, delay: .2, dur: 1.6, amp: 80, speed: 1 }, moLink: { ease: 'ease', delay: 0, dur: 1 }, hasLink: true, glowIdle: glow, glowAmp: 100, glowSpeed: 100, glowMoImg: null, glowMoText: null }, t);
 
@@ -28,6 +29,15 @@ test('發光、散落圖形、實驗動畫都收得回來；沒有在動的就�
   assert.equal(settleFrame({ k: 1, dx: 0, dy: 0, rot: 0, a: 1, lab: { id: 'lab-A-L01', amount: .8 } }, 1).lab.amount, 0); assert.equal(settleFrame({ k: 1, dx: 0, dy: 0, rot: 0, a: 1, lab: { id: 'lab-A-E01', amount: .8 } }, 1).lab.amount, .8);
   const s = settleFrame({ k: 1, dx: 0, dy: 0, rot: 0, a: 1, scatterItem: () => ({ k: 1.4, dx: .2, dy: 0, rot: 0, a: 1, idleT: 2 }) }, 1).scatterItem(0, 1, 0); assert.equal(s.k, 1); assert.equal(s.dx, 0);
   assert.ok(atRest(anim('pop', 'none', 3), 1.8, holes, [])); assert.ok(!atRest(anim('pop', 'none', 1), 1.8, holes, [])); assert.ok(!atRest(anim('pop', 'float', 3.3), 1.8, holes, [])); assert.ok(!atRest(anim('pop', 'none', 3.1, 'breath'), 1.8, holes, []));
+});
+test('畫的時候才算的常駐動作也收得回來：波浪、縮放II、訊號、花式排列、圖案呼吸', () => {
+  const base = { k: 1, dx: 0, dy: 0, rot: 0, a: 1, idleT: 3 };
+  assert.equal(settleFrame({ ...base, waveMix: 1, gridWave: 2.3 }, 1).waveMix, 0); assert.equal(settleFrame({ k: 1, dx: 0, dy: 0, rot: 0, a: 1, waveMix: 1, gridWave: 2.3 }, .5).waveMix, .5);
+  assert.equal(settleFrame({ ...base, ringReveal: .2 }, 1).ringReveal, 1); assert.equal(settleFrame(base, .4).calm, .4); assert.equal(settleFrame({ ...base, lab: { id: 'lab-P-L02', amount: 1 } }, 1).calm, 1);
+  assert.equal(settleTag('fx-in-flip:0.5000;fx-idle-wave:1.2000,0.800,2.0000,pop', .5), 'fx-in-flip:0.5000;fx-idle-wave:1.2000,0.4000,2.0000,pop'); assert.equal(settleFrame({ ...base, scoreAnim: .4 }, 1).scoreAnim, .4);
+  const stars = Array.from({ length: 9 }, (_, i) => ({ x: 10 + i * 9, y: 20 + (i * 17) % 50, r: 5 })), c = ctxOf(stars, 100, 100, 'fancy-ring');
+  for (const { id } of IDLES) { const tag = fancyMotionTag({ in: 'none', idle: id, delay: 0, dur: 1, speed: 1, amp: 70 }, 4.37), us = fancyMotionUnitsTag(settleTag(tag, 1), c); us?.forEach(u => assert.ok(Math.abs(u.dx) < 1e-9 && Math.abs(u.dy) < 1e-9 && Math.abs(u.rot) < 1e-9 && Math.abs(u.s - 1) < 1e-9 && Math.abs(u.a - 1) < 1e-9 && Math.abs((u.sx ?? 1) - 1) < 1e-9, id)); }
+  assert.ok(!atRest(anim('pop', 'pattern-breathe', 9), 1.8, holes, [], 'pattern-breathe')); assert.ok(atRest(anim('pop', 'none', 9), 1.8, holes, [], 'none')); assert.ok(!atRest(anim('pop', 'none', 9), 1.8, holes, [{ id: 'o', type: 'text', mo: { in: 'none', idle: 'symbol-breathe2', delay: 0, dur: 1, amp: 50, speed: 1 } }], 'none'));
 });
 test('按鈕和播放列的距離從頭到尾一樣；反覆快速切換高度不會跳', () => {
   let now = 1000; const real = performance.now; performance.now = () => now;
