@@ -116,3 +116,6 @@ test('網頁程式：測試 App 不登入、不用原本的回跳；沒帶編譯
   assert.match(read('utils/supabase.ts'), /isAuthReady = !IS_QA_APP && /); assert.match(read('utils/native.ts'), /IS_QA_APP \? 'com\.abai\.photo\.qa' : 'com\.abai\.photo'/);
   assert.match(read('utils/appVariant.ts'), /VITE_ABAI_APP \?\? ''\) === 'qa'/); for (const f of execFileSync('git', ['ls-files', '.env*', 'vite.config.*', '.github'], { encoding: 'utf8' }).trim().split('\n').filter(Boolean)) assert.doesNotMatch(read(f), /VITE_ABAI_APP|com\.abai\.photo\.qa/, f);
 });
+test('上架版：正式程式不能用到只有測試版才編進去的東西', () => {
+  const dir = 'ios/App/App/'; for (const f of readdirSync(dir).filter(f => f.endsWith('.swift') && f !== 'QAPlugin.swift')) assert.doesNotMatch(read(dir + f).replace(/^#if DEBUG[\s\S]*?^#endif/gm, ''), /\bQAPlugin\./, f);
+});
