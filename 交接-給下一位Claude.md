@@ -1431,6 +1431,17 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - **離開動畫頁**補漏：圖案呼吸（預設常駐）、縮放II、波浪、訊號、花式排列的常駐不在 k／dx／a 這些數字裡，是畫的時候另外算的，`settleFrame` 沒收到，`atRest` 還誤認為靜止 → 退回 0.16 秒淡入淡出。改成 `calm`、`waveMix`、`settleTag` 一起收。新增常駐動畫時，要確認 `settleFrame` 收得到它。剩下：圖片的「會動的虛線」描邊，收尾最後 0.1 秒仍是淡入。
 - 電腦回歸檢查（zoom、layout-pinch）沒過的幾條，正式版 a4a3c25b 也一樣沒過，不是這批造成的；兩版要分開單獨跑，同時跑會互相干擾。
 
+## 12/29 傍晚：工具縮放 120 格、比例動畫兩張圖
+
+- **美顏、仿色縮放**：手指期間由原生畫（`ABAIToolZoom.swift`＋`utils/toolZoom.ts`，掛在 `ZoomDriver` 的 `native`）。照片停著時把畫布原樣複製給原生；畫布被任何人畫過就馬上作廢重送。原生沒備好就照舊由網頁畫。藝術效果、點陣文字每格照螢幕像素重畫（約 60 格），直接搬會變成「放手才清楚」，還沒動。
+- **點兩下**：全部工具都拿掉了（使用者：藝術效果也不要）。
+- **創意拼圖切換比例／拖佔比出現兩張圖**（使用者影片）：網頁自己畫整張時，原生照片還在底下跟著走，差一格就露出來。現在用主題色 `#010204` 通知原生用背景色蓋住（`veilNative`／`setVeil`），跟網頁畫面同一次送出。
+- 比例動畫改用位移＋縮放（`placeRatio`），途中排版大小不變；一定要 `will-change: transform`，不然畫面上會留一條細線。
+- **離開動畫頁到定位時照片從上緣露出一格**：`showCover` 的截圖後面連外圍一起鋪底色。
+- 新檢查 `recOneBox`：真螢幕逐格看拼圖外框是不是完整長方形。
+- **還沒做**：創意拼圖比例動畫搬原生（使用者希望純原生）；跨頁比例切換、含影片／毛玻璃／馬賽克／混合模式的物件 120 格；collageLift120 貼圖；editFluency 滑桿第一格約 66ms。main 還沒更新。
+- collageMotionLeave 偶爾報 2～5 塊（0%）的一閃：測試圖細格紋在慢速移動時的邊緣，沒有放寬標準。
+
 ## 12/29 下午實機結果（r85N95～r85P07，手機上是 44f8be4a，0 閃退）
 - **修好一個真問題**：跨頁拼圖慢慢拖選中的照片，0.25 秒內只走 3～10 點時會被「長按互換」搶走、照片跳回原位。現在拖超過 3 點就不算長按（`GridLayoutTool.tsx` 兩個 `holdTimeout`）。`crossSeamGuide` 會查「沒有被搶走」。
 - 通過：跨頁 35 項左右（縮放、排頁、刪頁、左右滑、對齊線、互換、欄位、玻璃、樣式）、五個工具縮放手感、`zoomRing`、`zoomHero`、`collageSwitch/OneLayer/OccupancyFirst/MotionToggle/MotionLeave/SwapLift/FastNoSnap/HoldPinch/HoldThrough/Seam/ManyObjects/OverlaySwap`。
