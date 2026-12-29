@@ -347,7 +347,7 @@ export class CrossStage {
       if (!this.live || at !== this.version && this.host.busy()) return;
       const gen = ++this.liftGen, r = await this.api.lift({ gen, config: o, ...(mix ? { mix } : null), box: v.box, strip: v.strip, region: q.px.map(n => n / D), seams: v.seams, seam: v.seam, seamColor: stageHex(v.seamColor), back: stageHex(v.back), below, object: { ...object, at: at4 }, ...(above ? { above } : null), ...(mask ? { mask } : null), ...(big ? { big: { ...big, at: at4 } } : null) });
       this.held = r?.ok ? { gen, id: v.id, key: v.key + JSON.stringify([o.w, o.h, o.rot]), place, prints } : null; this.liftWhy = r?.ok ? '' : r?.why ?? '原生沒收';
-      ((globalThis as any).__abaiStage ||= {}).lift = { size: `${cs[1]!.width}`, px: `${win.w}×${win.h}×${more.toFixed(1)}`, paint: painted, all: performance.now() - t0, native: r?.ms, mb: r?.mb, above: !!above };
+      ((globalThis as any).__abaiStage ||= {}).lift = { size: `${object?.pw ?? 0}`, px: `${win.w}×${win.h}×${more.toFixed(1)}`, paint: painted, all: performance.now() - t0, native: r?.ms, mb: r?.mb, above: !!above };
     } catch (e) { this.liftWhy = String((e as Error)?.message ?? e); this.held = null; } finally { this.preparing = false; }
   }
   /** 上面的東西由下往上拆：一般的併成一張，玻璃交參數（原生每格自己算），混合模式的各自一張。字串＝太多了，交給網頁 */

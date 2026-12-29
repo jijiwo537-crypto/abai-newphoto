@@ -4244,7 +4244,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const o = objectsRef.current.find(z => z.id === id)!, page = getLayoutOffsets()!, cx = o.x + o.w / 2, cy = o.y + o.h / 2, range = pinchRange(o, page, objAlpha(o));
     let ink = [0, 0, 1, 1]; try { const i = objectSelectionInk(o, 1, 0); if (i.w > 0) ink = [i.x / o.w, i.y / o.h, (i.x + i.w) / o.w, (i.y + i.h) / o.h]; } catch { /* 量不到就用整個框 */ }
     const mates = objectsRef.current.filter(z => z && z.id !== id && z.w && z.h).map(z => { const a = inkExtentOf(z, z.w, z.h, z.rot || 0); return [z.x + z.w / 2, z.y + z.h / 2, a.l, a.r, a.t, a.b]; });
-    return { id, cw: page.cw, ch: page.ch, cx, cy, w: o.w, h: o.h, rot: o.rot || 0, ink, lines: snapLines(id), mates, snap: !!enableSnappingRef.current, kMin: range.min, kMax: range.max, redraw: liftVaries(o) };
+    return { id, cw: page.cw, ch: page.ch, cx, cy, w: o.w, h: o.h, rot: o.rot || 0, ink, lines: snapLines(id), mates, snap: !!enableSnappingRef.current, kMin: range.min, kMax: range.max,
+      redraw: liftVaries(o) || o.type === 'image' && Math.max(o.w, o.h) * previewScaleRef.current < 900 };   // 照片也照現在的大小重畫：按著跟放手同一種清楚（很大的照片重畫太慢，用清楚版縮小）
   };
   const liftSoon = (ms: number) => { clearTimeout(liftTimer.current); liftTimer.current = window.setTimeout(() => void liftSync(), ms); };
   const liftIdle = () => !activePointers.current.size && !regionTouches.current.size && !objStretchRef.current && !viewPinchRef.current && !slideRef.current && !nativeHiddenRef.current && !liftOwn.current && !isWebMotion();

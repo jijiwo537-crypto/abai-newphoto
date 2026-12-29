@@ -1,5 +1,6 @@
 import { shellSteps } from "./nativeQAShell";
 import { zoomSteps } from "./nativeQAZoom";
+import { QA_BACKUP, isProtect, protectOrder } from "./qaProtect";
 import { crosspageSteps, snapSpeedCheck, swapLiftCheck } from "./nativeQACrosspage";
 /* iOS 模擬器自動測試（對應 ios/App/App/QAPlugin.swift、.github/workflows/ios.yml）。
  *
@@ -3995,10 +3996,11 @@ async function scenarioPro(run: string) {
               const went = await grab(); say(went, `${name}：手指按下，原生接手（${g.__abaiLift?.grab ?? '沒問'}）`);
               if (went) { /* 只有原生那邊在動的話，網頁會以為手指停著不動、變成長按互換照片（真手指兩邊都收得到）→ 先讓網頁也看到手指動了 */ pe('move', 41, a.x + 12, a.y); await raf(); pe('move', 41, a.x, a.y); await raf();
                 await watchPause(true); const d = await drive({ from: [a.x, a.y], to: [a.x + 70, a.y - 84], ms: 900 }); await watchPause(false); fast(`${name}移動`, d); say(d.off < .6, `${name}移動時跟手指最多差 ${Number(d.off).toFixed(2)} 點（要 <0.6）`);
-                pe('move', 41, a.x + 70, a.y - 84); await sleep(400); const s = await nat.liftStat(); lines.push(`（${name}寬：選中時 ${a.w.toFixed(1)} 點、原生記 ${(s.w / s.cw * c.width).toFixed(1)}、圖層 ${s.pic?.map((v: number) => v.toFixed(1))}、放大 ${s.grown}、範圍 ${Number(s.kMin).toFixed(2)}～${Number(s.kMax).toFixed(2)}）`);
-                if (!await heldSame(`${name}移動`, `lift-${name === '文字' ? 't' : name === '貼圖' ? 'i' : 's'}`, () => spot(a.x + 70, a.y - 84, Math.max(90, a.w * 1.1)), () => pe('up', 41, a.x + 70, a.y - 84), lines)) ok = false;
+                /* 剛好對齊別的東西時會有白色虛線（放手就消失，本來就該這樣）→ 挪開一點再比畫面 */
+                let tx = 70, ty = -84; pe('move', 41, a.x + tx, a.y + ty); await sleep(400); for (let i = 0; i < 10 && (await nat.liftStat()).guides; i++) { tx -= 5; ty -= 4; pe('move', 41, a.x + tx, a.y + ty); await sleep(250); } const s = await nat.liftStat(); lines.push(`（${name}寬：選中時 ${a.w.toFixed(1)} 點、原生記 ${(s.w / s.cw * c.width).toFixed(1)}、圖層 ${s.pic?.map((v: number) => v.toFixed(1))}、放大 ${s.grown}、範圍 ${Number(s.kMin).toFixed(2)}～${Number(s.kMax).toFixed(2)}）`);
+                if (!await heldSame(`${name}移動`, `lift-${name === '文字' ? 't' : name === '貼圖' ? 'i' : 's'}`, () => spot(a.x + tx, a.y + ty, Math.max(90, a.w * 1.1)), () => pe('up', 41, a.x + tx, a.y + ty), lines)) ok = false;
                 const e = chosen(); lines.push(`（${name}放手後寬 ${e?.w.toFixed(1)}、圖層 ${(await nat.liftStat()).pic?.map((v: number) => v.toFixed(1))}）`); const ex = c.left + s.cx / s.cw * c.width, ey = c.top + s.cy / s.ch * c.height; say(!!e && Math.hypot(e.x - ex, e.y - ey) < .8, `${name}放手後選取框就在物件上（差 ${e ? Math.hypot(e.x - ex, e.y - ey).toFixed(2) : '?'} 點）`);
-                pe('down', 41, a.x + 70, a.y - 84); await sleep(150); for (let i = 1; i <= 12; i++) { pe('move', 41, a.x + 70 - 70 * i / 12, a.y - 84 + 84 * i / 12); await raf(); } await sleep(200); pe('up', 41, a.x, a.y); await sleep(900); }
+                pe('down', 41, a.x + tx, a.y + ty); await sleep(150); for (let i = 1; i <= 12; i++) { pe('move', 41, a.x + tx - tx * i / 12, a.y + ty - ty * i / 12); await raf(); } await sleep(200); pe('up', 41, a.x, a.y); await sleep(900); }
               /* 縮放＋旋轉 */
               await liftReady(nat); const b = chosen() ?? a; a.x = b.x; a.y = b.y; const pinched = await grab(true); say(pinched, `${name}：兩指按下，原生接手（${g.__abaiLift?.grab ?? '沒問'}）`); if (!pinched) { pe('up', 42, a.x + 60, a.y); pe('up', 41, a.x - 60, a.y); await sleep(600); }
               if (pinched) { await watchPause(true); const to = [a.x - 72, a.y - 34, a.x + 72, a.y + 34], d = await drive({ from: [a.x - 60, a.y, a.x + 60, a.y], to, ms: 1200 }); await watchPause(false); fast(`${name}縮放旋轉`, d);
@@ -7081,7 +7083,7 @@ async function scenarioPro(run: string) {
   }
   steps.push(...shellSteps(only, memMB), ...zoomSteps({ sleep, settle, photos, enter: t => enterTool(TOOL_ENTRY[t])(), backHome, heldGrab, heldDiff }), ...crosspageSteps({ tapAt, sleep, settle, memMB, photos, recBegin, recEnd, enterLayout: enterTool(TOOL_ENTRY.layout) }));
   if (only.includes('editorHotspots')) steps.push({ id: 'editorHotspots', name: '流暢度：修圖指定濾鏡與遮色片', run: editorHotspots });
-  if (only.length) steps.splice(0, steps.length, ...steps.filter(x => only.some(o => x.id.startsWith(o))));
+  steps.splice(0, steps.length, ...protectOrder(steps, only.length ? steps.filter(x => only.some(o => x.id.startsWith(o))) : steps));
   const total = steps.length * rounds;
   const realAsked = only.includes('realScreen');
   if (only.includes('hostRec')) {
@@ -7105,7 +7107,7 @@ async function scenarioPro(run: string) {
     const round = Math.floor(st.idx / steps.length) + 1, step = steps[st.idx % steps.length];
     (window as any).__abaiRecKeep = steps.slice(st.idx % steps.length + 1).some(x => REC_ITEMS.test(x.id));
     if (st.idx % steps.length === 0 && st.roundMem[round] == null) { st.roundMem[round] = await memMB(); note(`── 第 ${round} 輪開始，可用記憶體 ${st.roundMem[round]}MB`); }
-    const fp = smartSkip ? await qaFingerprintOf(step.id) : null;
+    const fp = smartSkip && !isProtect(step.id) ? await qaFingerprintOf(step.id) : null;
     if (fp) {
       const prev = passedLoad()[step.id];
       /* 連續乾淨通過 3 次以上的項目：有效期 30 天（一直沒問題的不用常跑）；其他 14 天 */
@@ -7204,6 +7206,7 @@ async function scenarioPro(run: string) {
       else delete m[step.id];
       passedSave(m);
     }
+    if (step.id === QA_BACKUP && !r.ok) { note('✗ 使用者的草稿沒有備份成功：後面的測試都不跑'); st.idx = total - 1; }
     st.current = null; proSave(st);
     note(`${r.skipped ? '⏭' : r.ok ? '✅' : '❌'} ${step.name}（第 ${round} 輪）　${res.sec} 秒；網頁畫布最高 ${res.canvasMB}MB、回主頁後還佔 ${res.canvasAfterMB}MB${leak}；GPU 貼圖最高 ${gpuPeak}MB、回主頁後還佔 ${gpuAfter}MB${gpuPeakTop ? `（最高時吃最多的：${gpuPeakTop}）` : ''}；App 程序可用記憶體最低 ${res.minMB ?? '?'}MB；${res.detail}`);
     for (const x of r.extra || []) note(`${x.ok ? '✅' : '❌'} ${x.name}（第 ${round} 輪）　${x.detail}`);

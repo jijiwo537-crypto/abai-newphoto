@@ -37,6 +37,8 @@ final class ABAIObjectLift {
     private let clip = CALayer(), object = CALayer(), above = CALayer(), guideBox = CALayer()
     private var guideLayers: [CAShapeLayer] = []
     private(set) var cfg = Config()
+    /// 途中重畫的那張，用跟停下來時同一種方法縮成螢幕像素（按著跟放手才會一樣清楚）；第幾次換圖
+    private var liveFit: (image: CGImage, frame: CGRect)?, turnNo = 0
     private var plain: Picture?, big: Picture?, live: Picture?, aboveFull: CGImage?, aboveFit: CGImage?
     /// 1 倍時用的那張：先平均縮成剛好等於螢幕像素（跟上層圖同一種縮法）
     private var fit: (image: CGImage, frame: CGRect)?
@@ -89,13 +91,19 @@ final class ABAIObjectLift {
     /// 這次要跟底下一起合成（玻璃、馬賽克、混合模式）：整疊改由它畫，原本那幾個系統圖層先收起來
     private(set) var mix: ABAIMixLayer?
     private var due = false
+    /// 上一格是直接上屏的（loose）、停手幾格了（calm）
+    private var loose = false, calm = 0
     func blend(_ m: ABAIMixLayer?) {
         if m !== mix { mix?.close(); mix = m; if let l = m?.metal { clip.insertSublayer(l, at: 0) } }
         CATransaction.begin(); CATransaction.setDisableActions(true); object.isHidden = m != nil; above.isHidden = m != nil; CATransaction.commit()
     }
     /// 有改變才畫；手指在動時由每格的時鐘畫，一格最多一次
     private func paint(_ still: Bool) {
-        guard due, let m = mix, let h = host, let p = plain, cfg.cw > 0 else { return }; due = false
+        guard let m = mix, let h = host, let p = plain, cfg.cw > 0 else { return }
+        var still = still
+        /* 手指停住幾格後，同一張改成跟系統畫面同一次更新：放手換手不會差一格，系統截圖也拍得到 */
+        if !due { guard loose else { return }; if !still { calm += 1; if calm < 4 { return }; still = true } }
+        due = false; calm = 0; loose = !still
         let u = h.bounds.width / CGFloat(cfg.cw)
         if m.isGlass { m.draw(nil, corners: [], pose: .init(cx: cfg.cx * u, cy: cfg.cy * u, w: cfg.w * u, h: cfg.h * u, rot: cfg.rot), still: still); return }
         let (pic, _, frame, home, move, turn) = spot(p, h.bounds, fitted: false)
@@ -112,12 +120,12 @@ final class ABAIObjectLift {
     func detach() {
         stop(); mode = .idle; blend(nil)
         for l in [clip, above, guideBox] { l.removeFromSuperlayer() }
-        object.contents = nil; above.contents = nil; cellMask = nil; plain = nil; big = nil; live = nil; waiting = false; fit = nil; aboveFull = nil; aboveFit = nil; cfg.id = ""
+        object.contents = nil; above.contents = nil; cellMask = nil; plain = nil; big = nil; live = nil; liveFit = nil; turnNo += 1; waiting = false; fit = nil; aboveFull = nil; aboveFit = nil; cfg.id = ""
     }
     /// 一次換好：設定、物件的圖（有給才換）、上面那層（nil＝不動、.some(nil)＝沒有東西）
     func update(_ c: Config, object p: Picture?, above a: CGImage??) {
         cfg = c
-        if var p = p { p.center = CGPoint(x: c.cx, y: c.cy); p.rot = c.rot; plain = p; big = nil; live = nil; waiting = false; fit = nil; grown = 1; sx = 1; sy = 1; asked = 1; askedX = 1; askedY = 1; askedRot = c.rot }
+        if var p = p { p.center = CGPoint(x: c.cx, y: c.cy); p.rot = c.rot; plain = p; big = nil; live = nil; liveFit = nil; turnNo += 1; waiting = false; fit = nil; grown = 1; sx = 1; sy = 1; asked = 1; askedX = 1; askedY = 1; askedRot = c.rot }
         if let a = a { aboveFull = a; aboveFit = nil }
         layout()
     }
@@ -125,10 +133,17 @@ final class ABAIObjectLift {
     func sharpen(_ p: Picture, id: String) { guard id == cfg.id, plain != nil else { return }; var q = p; q.center = CGPoint(x: cfg.cx, y: cfg.cy); q.rot = cfg.rot; q.k = grown; q.sx = sx; q.sy = sy; big = q; place() }
     /// 縮放途中重畫好的那張（中心照這次縮放開始時的，縮放時中心不動）
     func redrawn(_ p: Picture?, k: Double, rot: Double, id: String, stretch s: [String: Double]? = nil) {
-        waiting = false; guard id == cfg.id, plain != nil, let p = p, k > 0 else { return }
+        guard id == cfg.id, plain != nil, let p = p, k > 0 else { waiting = false; return }
         var q = p; q.center = CGPoint(x: from.cx, y: from.cy); q.rot = rot; q.k = k; q.sx = sx; q.sy = sy
         if let s = s, let x = s["cx"], let y = s["cy"] { q.center = CGPoint(x: x, y: y); q.sx = s["sx"] ?? sx; q.sy = s["sy"] ?? sy }
-        live = q; redraws += 1; place()
+        let no = turnNo, put = { [weak self] (f: (CGImage, CGRect)?) in
+            guard let self = self, self.turnNo == no else { return }
+            self.waiting = false; self.live = q; self.liveFit = f.map { ($0.0, $0.1) }; self.redraws += 1; self.place()
+            if self.mode == .pinch || self.gripping { self.askRedraw() }   // 重畫的這段時間又變了大小：再要一張，停住時一定是最後的樣子
+        }
+        guard mix == nil, let b = host?.bounds, zoom() < 1.05, Double(p.image.width) > Double(p.at.width * b.width * UIScreen.main.scale) * 1.1 else { put(nil); return }
+        let s = UIScreen.main.scale
+        DispatchQueue.global(qos: .userInteractive).async { let f = Self.screenFit(p, b, s); DispatchQueue.main.async { put(f) } }
     }
 
 
@@ -157,8 +172,7 @@ final class ABAIObjectLift {
         let mx = max(0, (c.pw * q - c.w) / 2), my = max(0, (c.ph * q - c.h) / 2), lx = min(mx, max(-mx, x0 * o + y0 * s)), ly = min(my, max(-my, -x0 * s + y0 * o))
         return (c.x + lx * o - ly * s, c.y + lx * s + ly * o)
     }
-    private func screenFit(_ p: Picture, _ b: CGRect) -> (CGImage, CGRect)? {
-        let s = UIScreen.main.scale
+    private static func screenFit(_ p: Picture, _ b: CGRect, _ s: CGFloat) -> (CGImage, CGRect)? {
         let r = CGRect(x: p.at.minX * b.width * s, y: p.at.minY * b.height * s, width: p.at.width * b.width * s, height: p.at.height * b.height * s), q = r.integral
         guard q.width > 0, q.height > 0, q.width <= 4096, q.height <= 4096,
               let c = CGContext(data: nil, width: Int(q.width), height: Int(q.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -176,9 +190,9 @@ final class ABAIObjectLift {
         if gripping || mode == .pinch, cfg.redraw || mode == .side, moved { stale = max(stale, abs(log(wide)), abs(log(tall))) }
         var frame = CGRect(x: pic.at.minX * b.width, y: pic.at.minY * b.height, width: pic.at.width * b.width, height: pic.at.height * b.height)
         if fitted, same, z < 1.05 {
-            if fit == nil, let f = screenFit(p, b) { fit = (f.0, f.1) }
+            if fit == nil, let f = Self.screenFit(p, b, UIScreen.main.scale) { fit = (f.0, f.1) }
             if let f = fit { image = f.image; frame = f.frame }
-        }
+        } else if fitted, !same, live != nil, z < 1.05, let f = liveFit { image = f.image; frame = f.frame }
         /* 圖是照「畫圖那一刻的中心」擺的；只有移動時對齊整數個螢幕像素，跟停下來時一樣銳利 */
         let home = CGPoint(x: pic.center.x * u, y: pic.center.y * u)
         var dx = CGFloat(cfg.cx) * u - home.x, dy = CGFloat(cfg.cy) * u - home.y

@@ -1459,3 +1459,9 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - **collageLift120 一直沒過的原因**（兩個都是測試）：四邊把手畫在 `[data-creative-stage]` 外面，模擬手指沒送進原生；原生自己走 0.9 秒時網頁以為手指停著，變成「長按互換照片」，截到的是互換縮圖。
 - 順便查到真的問題：選中的貼圖按著不動再拖，縮圖和貼圖會一起動 → 長按成立時 `liftDrop` 讓原生放開。
 - 手機上要測：collageLift120、crossMixLift（新）、crossRatioRide、crossRatioEdge、crossMotion、collageSwitch、collageOneLayer、collageMotionLeave／Toggle、互換與排頁面、crossLift／crossLayoutLift／crossGrip／crossParts、editFluency。
+
+### 12/30 第一次實機（928ddc90，Dot 跑 collageLift120、crossMixLift：0/2，沒有閃退）
+- **資料保護**：跨頁的測試項以前接在「還原」後面 → 還原做完才開始測。現在 `utils/qaProtect.ts` 固定備份最先、還原最後，沒點名也自動加上；備份失敗就整輪不跑。注意：上一輪中斷留下的備份會被沿用，中斷之後使用者自己新做的草稿會被那份蓋掉 → 中斷後要先單獨跑一次 `qaRestoreUserData`。
+- 毛玻璃等四組「沒準備好」：原生其實接好了，`prepare()` 最後記尺寸時讀了不存在的物件圖。
+- 其餘四組 120 格、漏 0 格，但截圖整塊不同：以前就記過系統截圖拍 Metal 剛換的那格會全黑；**還沒證實**。現在停手 4 格後改成跟系統畫面同一次更新，並回報圖層自己畫的平均色和顯示卡錯誤，下一次就分得出來。
+- 貼圖移動的差異是對齊虛線（測試改成先挪開）；縮放、擠壓按著比放手銳利 21～27%：途中重畫的那張改用跟停下來時同一種縮圖方法。

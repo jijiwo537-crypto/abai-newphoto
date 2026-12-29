@@ -33,3 +33,14 @@ test('創意拼圖：長按互換成立時，原生放開選中的貼圖（不�
   assert.ok(at > 0); assert.match(body, /if\(liftOwn\.current\)\{liftOwn\.current=null;liftAwait\.current=false;nativeLayerRef\.current\?\.liftDrop\(\);\}/); assert.ok(body.indexOf('liftDrop') < body.indexOf('hold.active=true'));
   assert.match(readFileSync('ios/App/App/NativeCollageLayerPlugin.swift', 'utf8'), /func liftDrop\(_ call: CAPPluginCall\) \{ DispatchQueue\.main\.async \{ self\.lift\.cancel\(\)/);
 });
+const order = await build({ entryPoints: ['utils/qaProtect.ts'], bundle: true, write: false, format: 'esm', logLevel: 'error' });
+const { protectOrder } = await import('data:text/javascript;base64,' + Buffer.from(order.outputFiles[0].text).toString('base64'));
+test('實機測試：備份一定最先、還原一定最後，沒點名也會加上', () => {
+  const s = id => ({ id }), all = ['a', 'qaBackupUserData', 'qaRestoreUserData', 'b', 'crossX'].map(s), ids = l => protectOrder(all, l.map(id => all.find(x => x.id === id))).map(x => x.id);
+  assert.deepEqual(ids(['a', 'crossX']), ['qaBackupUserData', 'a', 'crossX', 'qaRestoreUserData']); assert.deepEqual(ids(['a', 'qaBackupUserData', 'qaRestoreUserData', 'crossX']), ['qaBackupUserData', 'a', 'crossX', 'qaRestoreUserData']);
+  assert.deepEqual(ids(['qaRestoreUserData']), ['qaRestoreUserData']); assert.throws(() => protectOrder([s('a')], [s('a')]), /不跑測試/);
+  const qa = readFileSync('utils/nativeQA.ts', 'utf8'); assert.match(qa, /step\.id === QA_BACKUP && !r\.ok\) \{[^}]*st\.idx = total - 1/); assert.ok(qa.indexOf('...protectOrder(steps') > qa.indexOf('...crosspageSteps({'));
+});
+test('拖玻璃沒有物件圖，準備完不能因此當成沒準備好', () => {
+  const s = readFileSync('utils/crossStage.ts', 'utf8'); assert.doesNotMatch(s, /cs\[1\]!/); assert.match(s, /size: `\$\{object\?\.pw \?\? 0\}`/);
+});
