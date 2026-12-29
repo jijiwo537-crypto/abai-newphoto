@@ -6223,13 +6223,15 @@ async function scenarioPro(run: string) {
         const work = startFrameProbe(), key = `ef-${rows.length}-${Date.now() % 100000}`; let hit = 0, n = 0, on = true, byNative = 0;
         /* 照片由原生那層畫的時候網頁不重畫：改數原生畫好幾版。該更新幾次＝滑桿真的換了幾個值（有的滑桿總共只有 36 格，拖 40 步也只會換 36 次） */
         const nat = () => { const d = (window as any).__abaiEditNativeState; return d?.shown ? d.drawn as number : -1; }; let lastN = nat(), lastV = sl.value;
-        work.begin(); const tick = () => { if (!on) return; const w = work.end(), d = nat(); if (sl.value !== lastV) { lastV = sl.value; n++; } if (d >= 0 && d !== lastN) { hit++; byNative++; } else if (w['GL 繪圖'] || w['2D']) hit++; lastN = d; work.begin(); requestAnimationFrame(tick); }; requestAnimationFrame(tick);
+        const trace: [number, string, number][] = (window as any).__abaiEditTrace = [], began = performance.now(); let tickAt = began; const stalls: string[] = [];
+        work.begin(); const tick = () => { if (!on) return; const w = work.end(), d = nat(), nowT = performance.now(); if (nowT - tickAt > 40 && stalls.length < 6) stalls.push(`第 ${Math.round(tickAt - began)} 毫秒起停 ${Math.round(nowT - tickAt)}（${Object.entries(w).filter(([, v]) => v).map(([q, v]) => `${q} ${typeof v === 'number' ? Math.round(v * 10) / 10 : JSON.stringify(v)}`).join('、') || '沒有繪圖'}）`); tickAt = nowT; if (sl.value !== lastV) { lastV = sl.value; n++; } if (d >= 0 && d !== lastN) { hit++; byNative++; } else if (w['GL 繪圖'] || w['2D']) hit++; lastN = d; work.begin(); requestAnimationFrame(tick); }; requestAnimationFrame(tick);
         const el = box(); let same = true; const lines: string[] = [];
         const fl = await dragSlider(sl, N, undefined, async phase => {
           if (phase === 'held') { on = false; work.end(); if (el) { await sleep(300); await heldGrab(`${key}-held`, el, true); } }
           if (phase === 'settled' && el) { await sleep(500); if (await heldGrab(`${key}-settled`, el, true)) same = await heldDiff(name, key, lines, true);
             /* 清晰度那個數字在平的色塊上量到的是「有沒有加防斷層的細雜點」（不到 1 階）：整塊最多差 2 階以內看不出來，算一樣 */
-            if (!same) { const m = /區塊最大 ([\d.]+)/.exec(lines[lines.length - 1] || ''); if (m && +m[1] <= 2) same = true; } } }).finally(() => { on = false; work.close(); });
+            if (!same) { const m = /區塊最大 ([\d.]+)/.exec(lines[lines.length - 1] || ''); if (m && +m[1] <= 2) same = true; } } }).finally(() => { on = false; work.close(); (window as any).__abaiEditTrace = null; });
+        if (stalls.length || hit < n * .9 || fl.first > 40) { const of = (q: string) => trace.filter(v => v[1] === q).map(v => v[2]), sum = (a: number[]) => a.length ? `${a.length} 次、中位 ${[...a].sort((x, y) => x - y)[a.length >> 1].toFixed(0)}、最久 ${Math.max(...a).toFixed(0)}（前六 ${a.slice(0, 6).map(v => v.toFixed(0)).join(' ')}）` : '0 次'; note(`修圖慢在哪「${name}」：背景算色表 ${sum(of('烤'))}；主執行緒準備 ${sum(of('備'))}；送到原生 ${sum(of('送'))}；上屏 ${of('畫').length} 次；停頓 ${stalls.join('、') || '沒有'}；第一格 ${JSON.stringify((fl as any).slowWhy ?? '')}`); }
         if (!same) diffs.push(lines.join('；'));
         rows.push({ name, f: fl, hit, n, same, byNative });
         if ((window as any).__qaDry) console.log(`PROFCUT ${name}`);

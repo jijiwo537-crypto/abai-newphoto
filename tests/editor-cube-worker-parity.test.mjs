@@ -29,3 +29,19 @@ test('背景執行緒烤的修圖色表跟主執行緒逐位元一樣',()=>{
     assert.equal(diff,0,`${JSON.stringify(extra)} film=${!!f}：差 ${diff} 個位元組`);
   }
 });
+
+/* 12/30：白平衡、曝光、色調的結果會留著給下一次用 → 接著拖別的，要跟「從頭算」逐位元一樣 */
+test('沿用上一次的色調結果，跟每次從頭算逐位元一樣',async()=>{
+  const grid=makeIdentityGrid(33),run=(P,p,f)=>{const o=new Uint8ClampedArray(grid.length);P(grid,o,grid.length/4,1,p,f?.data??null,f?.size??0,new Uint8Array(0),null,false,curves,null,null,true);return o;};
+  const hsl=n=>DEFAULT_PARAMS.hsl.map((h,k)=>k===n?{h:20,s:-30,l:10}:h);
+  const steps=[{vib:10},{vib:55},{vib:-40},{vib:55,exposure:30},{vib:20,exposure:30},{sat:40,exposure:30},{highlights:30},{hsl:hsl(2)},{hsl:hsl(5)},{temp:20,vib:5},{temp:20,vib:9},{temp:21,vib:9},{tint:-8,hsl:hsl(1)},{contrast:20,sat:-60},{contrast:20,whites:10,sat:-60},{contrast:20,blacks:10,sat:-60},{shadows:20,vib:3},{shadows:-20,vib:3},{brightness:9,vib:3}];
+  const real=Math.random;
+  for(const f of [null,film])for(const s of steps){
+    const p={...DEFAULT_PARAMS,...s},warm=run(processPixels,p,f),again=run(processPixels,p,f);
+    /* 先算一組完全不同的，留著的那份一定作廢 → 這次就是從頭算 */
+    run(processPixels,{...DEFAULT_PARAMS,exposure:-77,vib:1,tint:33},null);
+    const cold=run(processPixels,p,f);
+    assert.deepEqual(Buffer.from(warm.buffer).equals(Buffer.from(cold.buffer)),true,JSON.stringify(s));assert.ok(Buffer.from(again.buffer).equals(Buffer.from(cold.buffer)),JSON.stringify(s));
+  }
+  Math.random=real;
+});

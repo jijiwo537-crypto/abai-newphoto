@@ -124,3 +124,10 @@ test('給 App 的參數不會被 devicectl 當成自己的選項（短選項會�
   assert.deepEqual(mine, ['-abaiQA', '-abaiSHA']); for (const x of mine) assert.doesNotMatch(x, /[tqvjdh]/); assert.ok(read('ios/App/App/QAPlugin.swift').includes('"-abaiSHA"'));
   assert.match(read('scripts/qa-app/runner.mjs'), /'devicectl', '--json-output', json, \.\.\.args/);
 });
+
+test('含刪除字樣只放行 crossDelete120 這一個測試代號，別的位置、別的寫法照樣擋', () => {
+  const go = s => R.deviceArgs('start', 'U', s, SHA), ok = R.scenarioFor('1800000000000', ['crossSort120', 'crossDelete120']);
+  assert.ok(go(ok).includes(ok));
+  for (const s of ['crossDelete120', 'delete', ok + ',delete', ok.replace('crossDelete120', 'crossdelete120'), ok.replace('crossDelete120', 'crossDelete1200'), ok + ' --remove-existing-content']) assert.throws(() => go(s), R.Refused);
+  for (const [k, ...v] of [['install', 'U', '/x/crossDelete120'], ['log', 'U', '/x/crossDelete120'], ['pictures', 'U', '/x/crossDelete120'], ['normal', 'crossDelete120'], ['start', 'crossDelete120', ok, SHA]]) assert.throws(() => R.deviceArgs(k, ...v), R.Refused);
+});

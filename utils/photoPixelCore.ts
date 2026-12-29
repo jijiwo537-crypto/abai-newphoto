@@ -9,6 +9,10 @@ const isHslIdentity=(x:any)=>!x||x.every((b:any)=>b.h===0&&b.s===0&&b.l===0);
 const ditherTable=Float32Array.from({length:4096},()=> (Math.random()-.5)*.75);
 export const copyPixelDither=()=>ditherTable.slice();
 export const setPixelDither=(value:Float32Array)=>ditherTable.set(value);
+/* 白平衡、曝光、色調這三步的結果留一份：拖飽和度、自然飽和度、HSL、曲線、濾鏡強度時它們都沒變，不必每換一個值就整段重算。
+   存的就是原本接著往下算的那三個 32 位元小數，所以結果逐位元一樣 */
+const toneGrid={key:'',v:new Float32Array(0)};
+const toneKeyOf=(p:EditorParams,local:boolean)=>[p.exposure,p.brightness,p.contrast,p.shadows,p.highlights,p.whites||0,p.blacks||0,p.temp,p.tint,local?1:0].join();
 const masterLUT_R=new Float32Array(32768),masterLUT_G=new Float32Array(32768),masterLUT_B=new Float32Array(32768);
 
 /**
@@ -234,6 +238,9 @@ export const processPixels = (
 
   const symmetricTone = reuseTonePermutations && !hasTempTint && !hasCurves && !hasLut &&
     !hasHsl && !grade && !hasVib && satMult === 1 && !local;
+  const toneKey = symmetricTone ? '' : toneKeyOf(p, !!local), toneHit = !symmetricTone && toneGrid.key === toneKey && toneGrid.v.length > 0;
+  if (!symmetricTone && !toneHit) { if (!toneGrid.v.length) toneGrid.v = new Float32Array(32768 * 3); toneGrid.key = ''; }
+  const toneV = toneGrid.v;
   if (symmetricTone) {
       bakeSymmetricToneGrid(gridLin, toneFast);
   } else for (let l_b = 0; l_b < MASTER_DIM; l_b++) {
@@ -246,11 +253,13 @@ export const processPixels = (
               // 1～3. 白平衡 → 曝光 → 色調曲線（utils/photoToneMath），這裡不再用舊的 8 位元基本表。
               // 肩部和色調曲線會保留色相（最大／最小通道，見 photoToneMath.hueTone），所以每個網格點都當成一個顏色算，
               // 不是逐通道
-              {
+              if (toneHit) { const at = masterIdx * 3; r = toneV[at]; g = toneV[at + 1]; b = toneV[at + 2]; }
+              else {
                   const x = gridLin[l_r], y = gridLin[l_g], z = gridLin[l_b];
                   if (wbM) toneFast.applyLinear(wbM[0] * x + wbM[1] * y + wbM[2] * z, wbM[3] * x + wbM[4] * y + wbM[5] * z, wbM[6] * x + wbM[7] * y + wbM[8] * z, tc);
                   else toneFast.applyLinear(x, y, z, tc);
                   r = tc[0]; g = tc[1]; b = tc[2];
+                  const at = masterIdx * 3; toneV[at] = r; toneV[at + 1] = g; toneV[at + 2] = b;
               }
 
               // 4. 曲線：跟曲線編輯器畫的完全一樣（不做部分混合），在 256 個表格項目之間內插
@@ -372,6 +381,8 @@ export const processPixels = (
           }
       }
   }
+
+  if (!symmetricTone) toneGrid.key = toneKey;   // 整段算完才算數
 
   // 把主 LUT 套到像素上
   const len = sourceData.length;

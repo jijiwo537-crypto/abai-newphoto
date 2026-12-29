@@ -48,10 +48,12 @@ const SHAPES = {
 export function deviceArgs(kind, ...values) {
   if (!Object.hasOwn(SHAPES, kind)) refuse(`不允許的手機動作：${kind}`);
   const args = SHAPES[kind](...values);
-  for (const a of args) {
+  for (const [i, a] of args.entries()) {
     if (typeof a !== 'string' || !a) refuse('手機動作的參數不完整');
     if (/com\.abai\.photo/i.test(a) && a !== QA_ID) refuse(`只能操作 ${QA_ID}，不能碰 ${a}`);
-    if (/uninstall|remove-existing|erase|reset|delete/i.test(a)) refuse(`不允許移除或清空：${a}`);
+    /* 使用者 12/30 同意的唯一例外：開測試時，測試清單裡剛好叫 crossDelete120 的那一項（只刪測試臨時建的頁面） */
+    const checked = kind === 'start' && args[i - 1] === '-abaiQA' && scenarioOK(a) ? a.split(':')[1].split(',').filter(x => x !== 'crossDelete120').join(',') : a;
+    if (/uninstall|remove-existing|erase|reset|delete/i.test(checked)) refuse(`不允許移除或清空：${a}`);
   }
   if (kind === 'start' && (!scenarioOK(values[1]) || !/^[0-9a-f]{40}$/.test(values[2]))) refuse('測試名稱或版本編號格式不對');
   return args;

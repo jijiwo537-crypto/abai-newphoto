@@ -51,6 +51,8 @@ const diag = { eligible: false, path: false, zoomOK: false, zoomEnds: 0, seq: 0,
   /* 12/21 第九輪：縮放中每格花在哪（專業測試讀完自己歸零）：網頁送出前準備、送到原生回來、原生每格準備、原生拿畫布等、原生跳過 */
   prepMax: 0, rtMax: 0, nDrawMax: 0, nWaitMax: 0, nSkips: 0, nDraws: 0, cacheBuilds: 0, cacheHits: 0, cacheMB: 0 };
 (globalThis as any).__abaiEditNativeState = diag;
+/** 專業測試開著記錄時才記：每一版色表花在哪（烤＝背景算、備＝主執行緒準備、送＝原生收下、畫＝上屏），平常是 null、不花時間 */
+const mark = (what: string, ms: number) => { const t = (globalThis as any).__abaiEditTrace as [number, string, number][] | null | undefined; if (t && t.length < 600) t.push([performance.now(), what, ms]); };
 
 /** 色表直接送 8 位元（原生那邊換成浮點數，數值跟以前在這裡換的逐位元一樣）：一顆從 76 萬字變 19 萬字，拖滑桿每一格都要送一次 */
 function cubeBase64(tex: Uint8Array): string {
@@ -189,7 +191,7 @@ export function useNativeEditPreview(o: {
     const api = s.api ??= await nativePlugin<Api>('NativePreview');
     if (!api) { if (live) unpunch(); return; }
     if (!s.listener) s.listener = await api.addListener('drawn', d => {
-      diag.drawn = Math.max(diag.drawn, d.seq);
+      diag.drawn = Math.max(diag.drawn, d.seq); mark('畫', 0);
       /* 12/29 實機：剛匯入時照片還在解，show 回來那一刻還不能接手指 → 要等真的畫好才知道。以前沒有補這一次，之後就一直由網頁縮放（60 格） */
       if (d.zoomOK !== undefined && s.zoomSent && (d.seq === s.want || s.restore)) diag.zoomOK = d.zoomOK;
       /* 12/21 拖動中：原生又畫好一版，排著的最新顏色接著送 */
@@ -218,7 +220,7 @@ export function useNativeEditPreview(o: {
       const pr = live ? o.bakeAsync?.() : null;
       if (pr) {
         s.baking++;
-        try { tex = await pr; } finally { s.baking--; }
+        try { tex = await pr; } finally { s.baking--; mark('烤', performance.now() - t0); }
         o = oRef.current;
         if (!s.restore) return;   // 烤的時候已經讓回網頁
         if (curSig() !== s.askSig) requestLive();   // 手指又動了：空出來的這個位子接著烤最新的
@@ -231,7 +233,7 @@ export function useNativeEditPreview(o: {
       diag.bakes++; diag.bakeMs = Math.round(performance.now() - t0); if (live) { diag.liveBakes++; diag.liveBakeMax = Math.max(diag.liveBakeMax, diag.bakeMs); }
       s.cube64 = cubeBase64(tex); s.cubeSig = sig; s.cubeId++;
     }
-    const cv = o.canvas(); if (!cv) { if (live) unpunch(); return; }
+    const tPrep = performance.now(), cv = o.canvas(); if (!cv) { if (live) unpunch(); return; }
     const pr = screenRect(cv), r = { ...pr, right: pr.left + pr.width, bottom: pr.top + pr.height }; if (!(r.width > 0 && r.height > 0)) return;
     /* 放大時畫布比畫面大：原生只畫看得到的那一塊（sub＝那一塊在照片裡的位置，0～1），不用開一個比螢幕大好幾倍的畫面 */
     const c = o.clip?.() ?? new DOMRect(0, 0, innerWidth, innerHeight);
@@ -264,7 +266,7 @@ export function useNativeEditPreview(o: {
     /* 12/21 第七輪：色表（約 190KB 文字）只在換了才送；縮放、平移中只送位置。原生手上不是這一版會回 needCube，再連色表送一次 */
     const withCube = s.cubeSentId !== s.cubeId; s.cubeSentId = s.cubeId;
     if (withCube) diag.cubeSends++; else diag.lightSends++;
-    const tShow = performance.now(); if (!withCube) diag.prepMax = Math.max(diag.prepMax, tShow - tSend);
+    const tShow = performance.now(); mark('備', tShow - tPrep); if (!withCube) diag.prepMax = Math.max(diag.prepMax, tShow - tSend);
     /* 照片 1 倍時在哪：現在的位置退回去（退回去的算法跟套上去的一樣，不會差半個像素） */
     const zm = o.zoom?.() ?? null, zcx = c.left + c.width / 2, zcy = c.top + c.height / 2, zk = zm?.cam.k ?? 1;
     const zoom = zm ? [zm.on ? 1 : 0, c.left, c.top, c.width, c.height, zk, zm.cam.tx, zm.cam.ty, zm.max, zcx + (r.left - zcx - zm.cam.tx) / zk, zcy + (r.top - zcy - zm.cam.ty) / zk, r.width / zk, r.height / zk, rad / zk, s.zoomAck] : null;
@@ -277,7 +279,7 @@ export function useNativeEditPreview(o: {
       if (!('localBase' in localArgs)) { s.localSent = ''; s.shownGeom = ''; return send(live); } return; }   // 已經帶了底圖還說缺（底圖不合格）：不再重送，網頁照畫
     s.localSent = L ? L.key : s.localSent;
     if (s.want === seq || s.restore) diag.zoomOK = !!zm?.on && !!(res && (res as { zoomOK?: boolean }).zoomOK);
-    diag.rtMax = Math.max(diag.rtMax, performance.now() - tShow);
+    diag.rtMax = Math.max(diag.rtMax, performance.now() - tShow); mark('送', performance.now() - tShow);
     { const r = res as { drawMs?: number; waitMs?: number; skips?: number; draws?: number; cacheBuilds?: number; cacheHits?: number; cacheMB?: number } | void;
       if (r) { diag.nDrawMax = Math.max(diag.nDrawMax, r.drawMs ?? 0); diag.nWaitMax = Math.max(diag.nWaitMax, r.waitMs ?? 0); diag.nSkips += r.skips ?? 0; diag.nDraws += r.draws ?? 0;
         /* 12/21 第十輪：原生顏色快取（縮放、平移時只取樣、不重算整條修圖）用了幾次、建了幾次、現在佔多少 MB */
