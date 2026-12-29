@@ -414,6 +414,12 @@ type MaskBounds = ReturnType<typeof maskPhysicalBounds>;
 const nativeMaskSurface = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
 const nativePhotoSurfaces = new WeakMap<HTMLImageElement, HTMLCanvasElement>();
 
+/** 交給原生每一格自己算材質用的設定（ios/App/App/ABAIMixStage.swift 的 Glass）：
+    材質、外形、強度、格數、磚數、折射、模糊佔短邊的比例、羽化、不透明度。位置大小由原生跟著手指算 */
+export function maskPlan(kind: string, settings: MaskSettings, opacity = 1): number[] {
+ const row = nativeMaskLayer({kind,w:1,h:1,matrix:new DOMMatrix(),settings,opacity},{left:0,top:0,width:1,height:1},false),shape=maskGeometry(kind,settings);
+ return [row[14],shape==='star'?2:shape==='circle'?1:0,row[17],row[19],row[20],row[21],row[22],row[28],opacity];
+}
 function nativeMaskLayer(layer: BackdropMaskLayer, bounds: MaskBounds, batch: boolean) {
  const {kind,w,h,settings,matrix:m,opacity}=layer;
  const inv=m.inverse(),shape=maskGeometry(kind,settings);

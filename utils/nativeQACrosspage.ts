@@ -858,6 +858,20 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
       } finally { await qa.whitePause?.({ on: false }); await sg.qaFingers({ off: true }); }
       return r.out();
     } },
+    { id: 'crossMixLift', limitSec: 300, name: '跨頁拼圖：毛玻璃、馬賽克、玻璃磚、負片、混合模式的照片，還有上面蓋著玻璃的照片，移動、縮放、旋轉由原生每秒 120 格重新合成，放手看不出換手', run: async () => {
+      const r = report(), qa = await nativePlugin<any>('ABAIQA').catch(() => null), sg = await nativePlugin<any>('ABAICrossStage').catch(() => null); if (!qa?.screenGrab || !sg?.drive) return { ok: false, detail: '這台沒有截圖接口' };
+      await start(3); const W = api().previewW, H = api().previewH, spots = [{ i: 0, x: W * .06, y: H * .1, width: W * .6, height: W * .5 }, { i: 1, x: W * .2, y: H * .3, width: W * .5, height: W * .46 }, { i: 2, x: W * .56, y: H * .56, width: W * .4, height: W * .36 }]; api().placeFloats(spots); await k.sleep(600);
+      const { one2 } = liftRig(r, qa, sg), src = [0, 1, 2].map(i => api().photo(i).src as string), plain = { shape: undefined, maskShape: undefined, maskAmount: undefined, maskCells: undefined, imgBlend: undefined, imgShadow: 0, opacity: 100 };
+      await qa.whitePause?.({ on: true }); try {
+        const id = api().floats()[1].id as string;
+        /* mine＝拖的那個、over＝蓋在它上面的那個 */
+        for (const [name, mine, over] of [['毛玻璃', { src: '', shape: 'mask-frost' }], ['馬賽克', { src: '', shape: 'mask-mosaic' }], ['半透明玻璃磚', { src: '', shape: 'mask-bricks', opacity: 70 }], ['負片，上面還有毛玻璃', { src: '', shape: 'mask-negative' }, { src: '', shape: 'mask-frost' }], ['色彩增值照片（帶影子）', { imgBlend: 'multiply', imgShadow: 60 }], ['覆蓋照片，上面有馬賽克', { imgBlend: 'overlay' }, { src: '', shape: 'mask-mosaic' }], ['普通照片，上面有毛玻璃', {}, { src: '', shape: 'mask-frost' }], ['普通照片，上面有混合照片', {}, { imgBlend: 'difference' }]] as [string, any, any?][]) {
+          api().placeFloats(spots); for (const i of [1, 2]) api().styleFloat(i, { ...plain, src: src[i], ...(i === 1 ? mine : over) }); await k.sleep(800); await one2(name, id);
+          const n = (await sg.stats()).lift; r.say(n?.mixed > 60 && n.missed <= 1, `${name}：原生合成了 ${n?.mixed ?? 0} 格、漏掉 ${n?.missed ?? 0} 格`);
+        }
+      } finally { await qa.whitePause?.({ on: false }); await sg.qaFingers({ off: true }); }
+      return r.out();
+    } },
     { id: 'crossLayoutLift', limitSec: 240, name: '跨頁拼圖：整組佈局（放了照片、空的、上面疊著照片）的移動、縮放、旋轉由原生每秒 120 格直接動，放手看不出換手，空格的虛線不變粗', run: async () => {
       const r = report(), qa = await nativePlugin<any>('ABAIQA').catch(() => null), sg = await nativePlugin<any>('ABAICrossStage').catch(() => null); if (!qa?.screenGrab || !sg?.drive) return { ok: false, detail: '這台沒有截圖接口' };
       await start(3); await open('layout'); all<HTMLButtonElement>('[data-layout-panel] button').filter(b => /^\d+張:/.test(b.title))[1]?.click(); await k.sleep(900); await close();

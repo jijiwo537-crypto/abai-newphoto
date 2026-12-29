@@ -43,7 +43,7 @@ import { restackCopiedLayouts } from '../utils/crosspageDuplicate';
 import { MediaPhotoIcon, MediaVideoIcon, MediaFileIcon } from './CrossMediaIcons';
 import { useCrosspageNativeControls } from '../utils/crosspageNativeControls';
 import { planCross, packCross, crossNow, CROSS_RIDE_CURVE, CROSS_RIDE_MS, type CrossLook, type CrossNode, type CrossPaint, type CrossPart, type CrossThing } from '../utils/crossRatio';
-import { CrossStage, sortPieces, stageHex, type SortThing, type Stretch } from '../utils/crossStage';
+import { CrossStage, sortPieces, stageHex, type LiftView, type SortThing, type Stretch } from '../utils/crossStage';
 import { liftWindow } from '../utils/objectLift';
 import { useCrosspageNativeSheet } from '../utils/crosspageNativeSheet';
 import { CROSS_DOCK_ENTER, CROSS_DOCK_EXIT, CROSS_SHEET_EASE, CROSS_SHEET_MS, crossEase } from '../utils/crosspageSheetMotion';
@@ -63,7 +63,7 @@ import { ClassicVectorScene, sceneRectBounds, unionSceneBounds, type SceneBounds
 import { HEART_MAIN, HEART_ICON, unitShapeD, hexStarPoints, radialD, radialParts, radialPartD, spinnerAlpha } from '../utils/heartShapes';
 import { blurAlpha, setBlurRebuildListener, isBlurShape, blurShapeBaseD, drawBlurredShape, blurShapeDefault, blurLookValue } from '../utils/blurShapes';
 import {SHAPE_ORDER,SHAPE_SECTIONS,orderBy,type ShapeSection} from '../utils/pickerOrder';
-import {MASK_SHAPE_ITEMS,isBackdropMask,maskGeometry,maskDefaults,drawBackdropMask} from '../utils/backdropMasks';
+import {MASK_SHAPE_ITEMS,isBackdropMask,maskGeometry,maskDefaults,drawBackdropMask,maskPlan} from '../utils/backdropMasks';
 import {cellPhotoPlacement,cellTurned,CELL_COVER_BLEED} from '../utils/layoutCellPhoto';
 import {BackdropMaskControls} from './BackdropMaskControls';
 import { paintCachedClassicGlow } from './ClassicGlowCache';
@@ -10453,15 +10453,20 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       config: { ...base.config, id, cx: o.x, cy: o.y, w: g.w * K, h: g.h * K, rot: rot + g.angle, kMin: 1 / zoom, kMax: Math.max(1, 5 / zoom), xs: [], ys: [], seamXs: [], midXs: [], midYs: [], snap: false, redraw: false,
         cell: { x: at.x, y: at.y, w: g.fw * K, h: g.fh * K, pw: g.pw * K, ph: g.ph * K, rot } } };
   };
+  /* 會透出底下的東西（玻璃、馬賽克、混合模式）：移動時原生每格重新合成。沒有這種東西回 undefined，照平常分三層就好 */
+  const mixes = (mine: any, above: any[]): LiftView['mix'] => {
+    const one = (o: any) => isBackdropMask(o.shape) ? { glass: maskPlan(o.shape, o, (o.opacity ?? 100) / 100) } : o.text === undefined && !o.shape && photoBlend(o) ? { blend: photoBlend(o)! } : null, self = mine && one(mine), up = above.flatMap(o => { const m = one(o); return m ? [{ id: o.id as string, ...m, pose: [o.x + o.width / 2, o.y + o.height / 2, o.width * o.scale, o.height * o.scale, o.rotation || 0], wide: Object.keys(o).some(key => /glow|shadow/i.test(key) && Number(o[key]) > 0) }] : []; });
+    return self || up.length ? { ...self, above: up } : undefined;
+  };
   const liftLayout = () => {
     const cont = containerRef.current, col = pagesColRef.current, at = pages.findIndex(p => p.layouts.some(l => l.id === selectedLayoutId)), l = at < 0 ? undefined : pages[at].layouts.find(o => o.id === selectedLayoutId);
     if (!cont || !col || !l) return '沒有選中';
     if (pagesMode || pagesVisual || activeTab === 'motion' || kAnimRef.current || crossClosing || dragSettle) return '這時候不交給原生';
     if (floatingImages.some(o => o.isVideo) || pages.some(p => p.layouts.some(o => o.images.some(c => (c as any).isVideo)))) return '有影片';
-    const above = floatingImages.slice(l.z ?? 0); if (above.some(o => isBackdropMask(o.shape))) return '玻璃或馬賽克'; if (above.some(o => (o as any).imgBlend && (o as any).imgBlend !== 'normal')) return '混合模式';
+    const mix = mixes(null, floatingImages.slice(l.z ?? 0));
     const D = Math.max(1, window.devicePixelRatio || 1), on = (v: number) => Math.round(v * D) / D, r = previewRect(cont), q = col.getBoundingClientRect(), k = kRef.current || 1, n = pages.length, box = layoutBox(l, previewW, previewH), scale = l.t?.scale ?? 1;
     const { t: _t, ...rest } = l as any, others = floatingImages.map(o => { const e = floatingInkOffsets(o, o.width, o.height, o.scale, o.rotation || 0), x = o.x + o.width / 2, y = o.y + o.height / 2; return { x, y, l: x + e.l, r: x + e.r, t: y + e.t, b: y + e.b }; });
-    return { id: l.id, key: JSON.stringify([rest, previewW, previewH, lutRevision]), k, wide: false, box: [on(r.left), on(r.top), on(containerSize.width), on(r.height)],
+    return { id: l.id, mix, key: JSON.stringify([rest, previewW, previewH, lutRevision]), k, wide: false, box: [on(r.left), on(r.top), on(containerSize.width), on(r.height)],
       strip: [on(q.left - r.left), on(q.top - r.top), on(n * previewW * k), on(previewH * k)], seams: Array.from({ length: n - 1 }, (_, i) => (i + 1) * previewW * k), seam: Math.round(1.3 * D) / D, seamColor: shadeHex(WORKSPACE_BG, PAGE_SEAM_INK), back: WORKSPACE_BG,
       config: { id: l.id, cw: n * previewW, ch: previewH, cx: (at + .5) * previewW + (l.t?.x || 0), cy: previewH / 2 + (l.t?.y || 0), w: box.w * scale, h: box.h * scale, rot: l.t?.rot || 0, kMin: Math.min(1, MIN_LAYOUT_SCALE / scale), kMax: Math.max(1, 4 / scale), ink: [0, 0, 1, 1],
         xs: others.flatMap(o => [o.l, o.r]), ys: others.flatMap(o => [o.t, o.b]), seamXs: Array.from({ length: n - 1 }, (_, i) => (i + 1) * previewW), midXs: [...pages.map((_, i) => (i + .5) * previewW), ...others.map(o => o.x)], midYs: others.map(o => o.y),
@@ -10474,17 +10479,16 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       if (!cont || !col || !f) return '沒有選中';
       if (pagesMode || pagesVisual || activeTab === 'motion' || kAnimRef.current || crossClosing || dragSettle || shapeSelRef.current === f.id) return '這時候不交給原生';
       if (f.isVideo || floatingImages.some(o => o.isVideo) || pages.some(p => p.layouts.some(l => l.images.some(c => (c as any).isVideo)))) return '有影片';
-      if (isBackdropMask(f.shape) || floatingImages.slice(at + 1).some(o => isBackdropMask(o.shape))) return '玻璃或馬賽克';
-      if (floatingImages.slice(at).some(o => (o as any).imgBlend && (o as any).imgBlend !== 'normal')) return '混合模式';
       const D = Math.max(1, window.devicePixelRatio || 1), on = (n: number) => Math.round(n * D) / D, r = previewRect(cont), q = col.getBoundingClientRect(), k = kRef.current || 1, n = pages.length, ink = floatingInkOffsets(f, f.width, f.height, 1, 0);
       const { x: _x, y: _y, scale: _s, rotation: _r, ...rest } = f as any, others = floatingImages.filter(o => o.id !== f.id).map(o => { const e = floatingInkOffsets(o, o.width, o.height, o.scale, o.rotation || 0), x = o.x + o.width / 2, y = o.y + o.height / 2; return { x, y, l: x + e.l, r: x + e.r, t: y + e.t, b: y + e.b }; });
-      return { id: f.id, key: JSON.stringify([rest, lutRevision]), k, wide: Object.keys(rest).some(key => /glow/i.test(key) && Number(rest[key]) > 0), box: [on(r.left), on(r.top), on(containerSize.width), on(r.height)],
+      return { id: f.id, mix: mixes(f, floatingImages.slice(at + 1)), key: JSON.stringify([rest, lutRevision]), k, wide: Object.keys(rest).some(key => /glow/i.test(key) && Number(rest[key]) > 0), box: [on(r.left), on(r.top), on(containerSize.width), on(r.height)],
         strip: [on(q.left - r.left), on(q.top - r.top), on(n * previewW * k), on(previewH * k)], seams: Array.from({ length: n - 1 }, (_, i) => (i + 1) * previewW * k), seam: Math.round(1.3 * D) / D, seamColor: shadeHex(WORKSPACE_BG, PAGE_SEAM_INK), back: WORKSPACE_BG,
         config: { id: f.id, cw: n * previewW, ch: previewH, cx: f.x + f.width / 2, cy: f.y + f.height / 2, w: f.width * f.scale, h: f.height * f.scale, rot: f.rotation || 0, kMin: floatingScaleFloor(f) / f.scale, kMax: floatingScaleCeil(f) / f.scale,
           ink: [ink.l / f.width + .5, ink.t / f.height + .5, ink.r / f.width + .5, ink.b / f.height + .5], xs: others.flatMap(o => [o.l, o.r]), ys: others.flatMap(o => [o.t, o.b]), seamXs: Array.from({ length: n - 1 }, (_, i) => (i + 1) * previewW),
           midXs: [...pages.map((_, i) => (i + .5) * previewW), ...others.map(o => o.x)], midYs: others.map(o => o.y), slop: 3 / k, snap: enableSnappingRef.current } };
     },
     painted: (id: string) => { const q = cellOf(id); return !q || (layoutPieces.get(q.l.id)?.ready() ?? true); },
+    between: (own: string, a: string | null, b: string | null, x: number, y: number, w: number, h: number, d: number) => { const c = document.createElement('canvas'); c.width = Math.round(w * d); c.height = Math.round(h * d); if (vectorScene.capture(c, { x, y, width: w, height: h }, 400000, undefined, { between: [a ?? cellOf(own)?.l.id ?? own, b] })) return c; c.width = c.height = 1; return null; },
     part: (own: string, side: 'below' | 'object' | 'above' | 'mask', x: number, y: number, w: number, h: number, d: number) => {
       if (own.startsWith('cell|')) return cellPart(own, side, x, y, w, h, d); if (side === 'mask') return null; const c = document.createElement('canvas'); c.width = Math.round(w * d); c.height = Math.round(h * d); return vectorScene.capture(c, { x, y, width: w, height: h }, 400000, undefined, { own, side }) ? c : null; },
     resize: (id: string, k: number, rot: number, stretch?: Stretch) => {
@@ -10559,7 +10563,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     still: () => !canvasZoomRef.current && !zoomSpringRef.current,
     settle: (z: number) => { const cz = lastCanvasZoomRef.current; if (!cz || Math.abs(userZoomRef.current - z) < 1e-6) return; flushSync(() => { zoomFrame(z, cz); applyStripGeometry(z, false); setUserZoom(z); }); },
   };
-  const crossStage = useMemo(() => crossStageRef.current = new CrossStage({ pieces: () => stageHostRef.current.pieces(), piece: (...a) => stageHostRef.current.piece(...a), sortHeld: id => stageHostRef.current.sortHeld(id), sorted: (...a) => stageHostRef.current.sorted(...a), lift: () => stageHostRef.current.lift(), resize: (id, k, rot, s) => stageHostRef.current.resize(id, k, rot, s), part: (...a) => stageHostRef.current.part(...a), lifted: p => stageHostRef.current.lifted(p), released: () => stageHostRef.current.released(), dropped: (r, id) => stageHostRef.current.dropped(r, id), painted: id => stageHostRef.current.painted(id), removed: i => stageHostRef.current.removed(i), view: () => stageHostRef.current.view(), capture: (...a) => stageHostRef.current.capture(...a), busy: () => stageHostRef.current.busy(), still: () => stageHostRef.current.still(), settle: z => stageHostRef.current.settle(z) }), []);
+  const crossStage = useMemo(() => crossStageRef.current = new CrossStage({ pieces: () => stageHostRef.current.pieces(), piece: (...a) => stageHostRef.current.piece(...a), sortHeld: id => stageHostRef.current.sortHeld(id), sorted: (...a) => stageHostRef.current.sorted(...a), lift: () => stageHostRef.current.lift(), resize: (id, k, rot, s) => stageHostRef.current.resize(id, k, rot, s), part: (...a) => stageHostRef.current.part(...a), between: (...a) => stageHostRef.current.between(...a), lifted: p => stageHostRef.current.lifted(p), released: () => stageHostRef.current.released(), dropped: (r, id) => stageHostRef.current.dropped(r, id), painted: id => stageHostRef.current.painted(id), removed: i => stageHostRef.current.removed(i), view: () => stageHostRef.current.view(), capture: (...a) => stageHostRef.current.capture(...a), busy: () => stageHostRef.current.busy(), still: () => stageHostRef.current.still(), settle: z => stageHostRef.current.settle(z) }), []);
   /* ── 切換比例、直式橫式：整排拆成一件一件交給原生一起動（utils/crossRatio、ABAICrossRide.swift）──
      順序：先請原生蓋上一張跟現在一模一樣的畫面 → 網頁在底下直接換到新比例（不播自己的動畫）→ 量新的位置、每件東西畫一張 →
      原生從舊位置走到新位置 → 網頁也畫好了才露出來。動的時候畫面完全不經過網頁。 */

@@ -1,4 +1,5 @@
 import UIKit
+import Metal
 
 /// 拼圖裡選中的那個物件：自己一個原生圖層。
 /// 畫面分三層（物件下面、物件本身、物件上面）都掛在上層圖那個圖層底下，疊起來跟整張一模一樣。
@@ -29,7 +30,7 @@ final class ABAIObjectLift {
     /// x、y 格子中心；w、h 照片一定要蓋滿的範圍；pw、ph 現在這個倍率下照片多大（照格子自己的方向）；rot 佈局的角度。看得到的形狀是 cellMask
     struct Cell { var x = 0.0, y = 0.0, w = 1.0, h = 1.0, pw = 1.0, ph = 1.0, rot = 0.0 }
     /// 一張圖、它在整張拼圖裡的範圍（0～1），還有畫它的那一刻物件的中心、角度、已經放大幾倍
-    struct Picture { let image: CGImage; let at: CGRect; var center = CGPoint.zero; var rot = 0.0; var k = 1.0; /** 畫它的時候已經被擠壓成幾倍寬、幾倍高 */ var sx = 1.0; var sy = 1.0 }
+    struct Picture { let image: CGImage; let at: CGRect; var center = CGPoint.zero; var rot = 0.0; var k = 1.0; /** 畫它的時候已經被擠壓成幾倍寬、幾倍高 */ var sx = 1.0; var sy = 1.0; /** 會透出底下的東西時，合成用的同一張圖 */ var tex: MTLTexture? }
     enum Mode { case idle, waiting, drag, pinch, corner, side, done }
 
     private weak var host: CALayer?
@@ -85,6 +86,23 @@ final class ABAIObjectLift {
         clip.masksToBounds = true; clip.addSublayer(object)
     }
 
+    /// 這次要跟底下一起合成（玻璃、馬賽克、混合模式）：整疊改由它畫，原本那幾個系統圖層先收起來
+    private(set) var mix: ABAIMixLayer?
+    private var due = false
+    func blend(_ m: ABAIMixLayer?) {
+        if m !== mix { mix?.close(); mix = m; if let l = m?.metal { clip.insertSublayer(l, at: 0) } }
+        CATransaction.begin(); CATransaction.setDisableActions(true); object.isHidden = m != nil; above.isHidden = m != nil; CATransaction.commit()
+    }
+    /// 有改變才畫；手指在動時由每格的時鐘畫，一格最多一次
+    private func paint(_ still: Bool) {
+        guard due, let m = mix, let h = host, let p = plain, cfg.cw > 0 else { return }; due = false
+        let u = h.bounds.width / CGFloat(cfg.cw)
+        if m.isGlass { m.draw(nil, corners: [], pose: .init(cx: cfg.cx * u, cy: cfg.cy * u, w: cfg.w * u, h: cfg.h * u, rot: cfg.rot), still: still); return }
+        let (pic, _, frame, home, move, turn) = spot(p, h.bounds, fitted: false)
+        let c = [CGPoint(x: frame.minX, y: frame.minY), CGPoint(x: frame.maxX, y: frame.minY), CGPoint(x: frame.minX, y: frame.maxY), CGPoint(x: frame.maxX, y: frame.maxY)].map { q -> CGPoint in let r = CGPoint(x: q.x - home.x, y: q.y - home.y).applying(turn); return CGPoint(x: r.x + home.x + move.x, y: r.y + home.y + move.y) }
+        m.draw(pic.tex, corners: c, pose: .init(cx: 0, cy: 0, w: 1, h: 1, rot: 0), still: still)
+    }
+
     // MARK: 圖層
 
     func attach(to layer: CALayer) {
@@ -92,7 +110,7 @@ final class ABAIObjectLift {
         if clip.superlayer !== layer { for l in [clip, above, guideBox] { l.removeFromSuperlayer(); layer.addSublayer(l) } }
     }
     func detach() {
-        stop(); mode = .idle
+        stop(); mode = .idle; blend(nil)
         for l in [clip, above, guideBox] { l.removeFromSuperlayer() }
         object.contents = nil; above.contents = nil; cellMask = nil; plain = nil; big = nil; live = nil; waiting = false; fit = nil; aboveFull = nil; aboveFit = nil; cfg.id = ""
     }
@@ -130,7 +148,7 @@ final class ABAIObjectLift {
     var cellMask: CGImage? { didSet { maskLayer.contents = cellMask } }
     private let maskLayer = CALayer()
     private func maskCell(_ b: CGRect) {
-        guard cfg.cell != nil, cellMask != nil else { if clip.mask != nil { clip.mask = nil }; return }
+        guard cfg.cell != nil, cellMask != nil, mix == nil else { if clip.mask != nil { clip.mask = nil }; return }
         maskLayer.actions = guideBox.actions; maskLayer.contentsGravity = .resize; maskLayer.frame = aboveBox ?? b; if clip.mask !== maskLayer { clip.mask = maskLayer }
     }
     /// 格子裡的照片：位移照格子的方向，永遠蓋滿格子
@@ -149,37 +167,42 @@ final class ABAIObjectLift {
         c.draw(p.image, in: CGRect(x: r.minX - q.minX, y: q.maxY - r.maxY, width: r.width, height: r.height))
         return c.makeImage().map { ($0, CGRect(x: q.minX / s, y: q.minY / s, width: q.width / s, height: q.height / s)) }
     }
-    /// 物件那層照現在的位置、大小、角度擺好
-    private func place() {
-        guard let h = host, attached, let p = plain, cfg.cw > 0 else { return }
-        let b = h.bounds, u = b.width / CGFloat(cfg.cw), z = max(0.01, zoom())
+    /// 物件現在該用哪張圖、擺在哪：圖、像素、原本的範圍、畫它那一刻的中心、移動多少、縮放旋轉
+    private func spot(_ p: Picture, _ b: CGRect, fitted: Bool) -> (Picture, CGImage, CGRect, CGPoint, CGPoint, CGAffineTransform) {
+        let u = b.width / CGFloat(cfg.cw), z = max(0.01, zoom())
         let same = abs(grown - p.k) < 1e-4 && abs(cfg.rot - p.rot) < 1e-3 && abs(sx - p.sx) + abs(sy - p.sy) < 1e-4
-        var pic = p, frame = CGRect.zero
-        if !same, let g = live ?? big { pic = g }
+        var pic = p; if !same, let g = live ?? big { pic = g }
         var image = pic.image; let size = grown / pic.k, wide = size * sx / pic.sx, tall = size * sy / pic.sy
         if gripping || mode == .pinch, cfg.redraw || mode == .side, moved { stale = max(stale, abs(log(wide)), abs(log(tall))) }
-        frame = CGRect(x: pic.at.minX * b.width, y: pic.at.minY * b.height, width: pic.at.width * b.width, height: pic.at.height * b.height)
-        if same, z < 1.05 {
+        var frame = CGRect(x: pic.at.minX * b.width, y: pic.at.minY * b.height, width: pic.at.width * b.width, height: pic.at.height * b.height)
+        if fitted, same, z < 1.05 {
             if fit == nil, let f = screenFit(p, b) { fit = (f.0, f.1) }
             if let f = fit { image = f.image; frame = f.frame }
         }
-        guard frame.width > 0, frame.height > 0 else { return }
         /* 圖是照「畫圖那一刻的中心」擺的；只有移動時對齊整數個螢幕像素，跟停下來時一樣銳利 */
         let home = CGPoint(x: pic.center.x * u, y: pic.center.y * u)
         var dx = CGFloat(cfg.cx) * u - home.x, dy = CGFloat(cfg.cy) * u - home.y
         if same { let s = UIScreen.main.scale * z; dx = (dx * s).rounded() / s; dy = (dy * s).rounded() / s }
+        /* 圖裡已經帶著畫它那時的角度：先轉正、照物件自己的寬高方向放大，再轉到現在的角度 */
+        return (pic, image, frame, home, CGPoint(x: dx, y: dy), same ? .identity : CGAffineTransform(rotationAngle: CGFloat(cfg.rot * .pi / 180)).scaledBy(x: CGFloat(wide), y: CGFloat(tall)).rotated(by: CGFloat(-pic.rot * .pi / 180)))
+    }
+    /// 物件那層照現在的位置、大小、角度擺好
+    private func place() {
+        guard let h = host, attached, let p = plain, cfg.cw > 0 else { return }
+        if mix != nil { due = true; if link == nil { paint(true) }; return }
+        let (_, image, frame, home, move, turn) = spot(p, h.bounds, fitted: true)
+        guard frame.width > 0, frame.height > 0 else { return }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         if object.contents == nil || (object.contents as AnyObject) !== image { object.contents = image }
         object.bounds = CGRect(origin: .zero, size: frame.size)
         object.anchorPoint = CGPoint(x: (home.x - frame.minX) / frame.width, y: (home.y - frame.minY) / frame.height)
-        object.position = CGPoint(x: home.x + dx, y: home.y + dy)
-        /* 圖裡已經帶著畫它那時的角度：先轉正、照物件自己的寬高方向放大，再轉到現在的角度 */
-        object.setAffineTransform(same ? .identity : CGAffineTransform(rotationAngle: CGFloat(cfg.rot * .pi / 180)).scaledBy(x: CGFloat(wide), y: CGFloat(tall)).rotated(by: CGFloat(-pic.rot * .pi / 180)))
+        object.position = CGPoint(x: home.x + move.x, y: home.y + move.y)
+        object.setAffineTransform(turn)
         CATransaction.commit()
     }
     /// 大小變了就請網頁重畫；一次只等一張，回來了才請下一張（最久等 0.4 秒，避免漏了一次就停住）
     private func askRedraw() {
-        guard moved, mode == .side || cfg.redraw && (mode == .pinch || mode == .corner), abs(log(grown / asked)) > 0.004 || abs(cfg.rot - askedRot) > 0.5 || abs(log(sx / askedX)) + abs(log(sy / askedY)) > 0.004 else { return }
+        guard mix?.isGlass != true, moved, mode == .side || cfg.redraw && (mode == .pinch || mode == .corner), abs(log(grown / asked)) > 0.004 || abs(cfg.rot - askedRot) > 0.5 || abs(log(sx / askedX)) + abs(log(sy / askedY)) > 0.004 else { return }
         let now = CACurrentMediaTime(); if waiting, now - askedAt < 0.4 { return }
         waiting = true; askedAt = now; asked = grown; askedX = sx; askedY = sy; askedRot = cfg.rot; onRedraw?(k, grown, cfg.rot)
     }
@@ -198,7 +221,7 @@ final class ABAIObjectLift {
         points = p; starts = s; from = cfg; moved = false; k = 1; held = nil
         if let g = cfg.grip { mode = g.side == nil ? .corner : .side; points = [p[0]]; starts = [s[0]] } else if p.count >= 2 { mode = .pinch; d0 = max(1, dist(s)); a0 = angle(s) } else { mode = .drag }
         if link == nil {
-            let l = CADisplayLink(target: Ticker { [weak self] in self?.step($0) }, selector: #selector(Ticker.tick(_:)))
+            let l = CADisplayLink(target: Ticker { [weak self] in self?.step($0); self?.paint(false) }, selector: #selector(Ticker.tick(_:)))
             l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
             l.add(to: .main, forMode: .common); link = l
         }
@@ -283,7 +306,7 @@ final class ABAIObjectLift {
     }
     /// 中途被收走（換成網頁顯示、圖層要關）：停在現在的位置
     func cancel() { guard active else { return }; if mode == .drag || mode == .pinch || gripping { finish() }; stop(); mode = .idle; onIdle?() }
-    private func stop() { link?.invalidate(); link = nil; show([]); if let d = drive { drive = nil; d.done(["ok": false, "why": "途中被收走", "ticks": d.gaps.count, "ms": d.ms, "slowest": 0, "off": d.off, "steps": d.steps]) } }
+    private func stop() { link?.invalidate(); link = nil; paint(true); show([]); if let d = drive { drive = nil; d.done(["ok": false, "why": "途中被收走", "ticks": d.gaps.count, "ms": d.ms, "slowest": 0, "off": d.off, "steps": d.steps]) } }
 
     // MARK: 對齊線
 
@@ -326,7 +349,7 @@ final class ABAIObjectLift {
             let t = min(1, (now - d.began) / d.ms), e = t * t * (3 - 2 * t)
             let p = zip(d.from, d.to).map { CGPoint(x: $0.x + ($1.x - $0.x) * CGFloat(e), y: $0.y + ($1.y - $0.y) * CGFloat(e)) }
             drive = d; move(p)
-            if let q = object.presentation()?.position, hypot(q.x - d.shown.x, q.y - d.shown.y) > 0.01 { d.shown = q; d.steps += 1 }
+            if let q = mix == nil ? object.presentation()?.position : CGPoint(x: cfg.cx, y: cfg.cy), hypot(q.x - d.shown.x, q.y - d.shown.y) > 0.01 { d.shown = q; d.steps += 1 }
             if mode == .drag, moved, guides.isEmpty { let u = unitsPerPoint; d.off = max(d.off, hypot(cfg.cx - from.cx - Double(p[0].x - starts[0].x) * u, cfg.cy - from.cy - Double(p[0].y - starts[0].y) * u) / u) }
             if t >= 1 {
                 drive = nil; let g = d.gaps.sorted(), sum = g.reduce(0, +)
@@ -339,7 +362,7 @@ final class ABAIObjectLift {
     }
     /// 專業測試：現在的狀態
     var stat: [String: Any] {
-        ["id": cfg.id, "attached": attached, "mode": "\(mode)", "cw": cfg.cw, "ch": cfg.ch, "cx": cfg.cx, "cy": cfg.cy, "w": cfg.w, "h": cfg.h, "rot": cfg.rot, "grown": grown, "guides": guides.count, "snaps": snaps, "fast": speed.fast, "big": big != nil, "box": [object.frame.minX, object.frame.minY, object.frame.width, object.frame.height].map { Double($0) }, "pic": [Double(object.bounds.width), Double(object.bounds.height)], "kMin": cfg.kMin, "kMax": cfg.kMax, "redraws": redraws, "stale": stale, "above": aboveFull != nil,
+        ["id": cfg.id, "attached": attached, "mode": "\(mode)", "cw": cfg.cw, "ch": cfg.ch, "cx": cfg.cx, "cy": cfg.cy, "w": cfg.w, "h": cfg.h, "rot": cfg.rot, "grown": grown, "guides": guides.count, "snaps": snaps, "mix": mix.map { ["glass": $0.isGlass, "frames": $0.frames, "missed": $0.missed] as [String: Any] } ?? NSNull(), "fast": speed.fast, "big": big != nil, "box": [object.frame.minX, object.frame.minY, object.frame.width, object.frame.height].map { Double($0) }, "pic": [Double(object.bounds.width), Double(object.bounds.height)], "kMin": cfg.kMin, "kMax": cfg.kMax, "redraws": redraws, "stale": stale, "above": aboveFull != nil,
          "px": plain.map { "\($0.image.width)x\($0.image.height)" } ?? "", "bigPx": big.map { "\($0.image.width)x\($0.image.height)" } ?? ""]
     }
 }

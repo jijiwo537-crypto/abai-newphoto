@@ -37,6 +37,8 @@
 		AB0000000000000000000E1F /* ABAICollageMorph.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000E0F /* ABAICollageMorph.swift */; };
 		AB0000000000000000000F1F /* ABAICollageRatio.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000F0F /* ABAICollageRatio.swift */; };
 		AB0000000000000000000F3F /* ABAICrossRide.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000F2F /* ABAICrossRide.swift */; };
+		AB0000000000000000002F3F /* ABAIMixLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000002F2F /* ABAIMixLayer.swift */; };
+		AB0000000000000000001F3F /* ABAIMixStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000001F2F /* ABAIMixStage.swift */; };
 		AB0000000000000000000E1C /* ABAIObjectLift.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000E0C /* ABAIObjectLift.swift */; };
 		AB0000000000000000000E1D /* ABAICrossStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000E0D /* ABAICrossStage.swift */; };
 		AB0000000000000000000E3D /* ABAIToolZoom.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000E2D /* ABAIToolZoom.swift */; };
@@ -118,6 +120,8 @@
 		AB0000000000000000000E0F /* ABAICollageMorph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICollageMorph.swift; sourceTree = "<group>"; };
 		AB0000000000000000000F0F /* ABAICollageRatio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICollageRatio.swift; sourceTree = "<group>"; };
 		AB0000000000000000000F2F /* ABAICrossRide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICrossRide.swift; sourceTree = "<group>"; };
+		AB0000000000000000002F2F /* ABAIMixLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIMixLayer.swift; sourceTree = "<group>"; };
+		AB0000000000000000001F2F /* ABAIMixStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIMixStage.swift; sourceTree = "<group>"; };
 		AB0000000000000000000E0C /* ABAIObjectLift.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIObjectLift.swift; sourceTree = "<group>"; };
 		AB0000000000000000000E0D /* ABAICrossStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICrossStage.swift; sourceTree = "<group>"; };
 		AB0000000000000000000E2D /* ABAIToolZoom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIToolZoom.swift; sourceTree = "<group>"; };
@@ -221,6 +225,8 @@
 				AB0000000000000000000E0F /* ABAICollageMorph.swift */,
 				AB0000000000000000000F0F /* ABAICollageRatio.swift */,
 				AB0000000000000000000F2F /* ABAICrossRide.swift */,
+				AB0000000000000000002F2F /* ABAIMixLayer.swift */,
+				AB0000000000000000001F2F /* ABAIMixStage.swift */,
 				AB0000000000000000000E0C /* ABAIObjectLift.swift */,
 				AB0000000000000000000E0D /* ABAICrossStage.swift */,
 				AB0000000000000000000E2D /* ABAIToolZoom.swift */,
@@ -383,6 +389,8 @@
 				AB0000000000000000000E1F /* ABAICollageMorph.swift in Sources */,
 				AB0000000000000000000F1F /* ABAICollageRatio.swift in Sources */,
 				AB0000000000000000000F3F /* ABAICrossRide.swift in Sources */,
+				AB0000000000000000002F3F /* ABAIMixLayer.swift in Sources */,
+				AB0000000000000000001F3F /* ABAIMixStage.swift in Sources */,
 				AB0000000000000000000E1C /* ABAIObjectLift.swift in Sources */,
 				AB0000000000000000000E1D /* ABAICrossStage.swift in Sources */,
 				AB0000000000000000000E3D /* ABAIToolZoom.swift in Sources */,

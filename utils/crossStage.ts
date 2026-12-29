@@ -22,6 +22,8 @@ export type LiftView = {
   id: string; key: string;
   /** cell＝格子裡的照片：物件那張是整張照片，形狀由遮罩那張決定 */
   config: { cell?: { x: number; y: number; w: number; h: number; pw: number; ph: number; rot: number };  id: string; cw: number; ch: number; cx: number; cy: number; w: number; h: number; rot: number; kMin: number; kMax: number; ink: number[]; xs: number[]; ys: number[]; seamXs: number[]; midXs: number[]; midYs: number[]; slop: number; snap: boolean; /** 縮放時不是等比變大（空格的虛線粗細固定）：途中要照目前大小重畫 */ redraw?: boolean };
+  /** 有會透出底下東西的（玻璃、馬賽克、混合模式）：自己是哪一種、上面由下往上有哪些（pose＝中心、寬高、角度） */
+  mix?: { glass?: number[]; blend?: string; above: { id: string; glass?: number[]; blend?: string; pose: number[]; wide: boolean }[] };
   /** 看得到的那一塊、整排頁面在它裡面的位置（CSS 點，對齊螢幕像素） */
   box: number[]; strip: number[]; k: number; wide: boolean; seams: number[]; seam: number; seamColor: string; back: string;
 };
@@ -33,6 +35,8 @@ export type StageHost = {
   /** 選中的物件；字串＝這時候不能交給原生的原因 */
   lift(): LiftView | string;
   part(own: string, side: 'below' | 'object' | 'above' | 'mask', x: number, y: number, w: number, h: number, density: number): HTMLCanvasElement | null;
+  /** 疊在 a（null＝own 自己）上面、b 下面的東西；沒有東西回 null */
+  between(own: string, a: string | null, b: string | null, x: number, y: number, w: number, h: number, density: number): HTMLCanvasElement | null;
   /** 縮放途中：照這個倍率、角度把物件重畫在 x、y、w、h（整排頁面的座標） */
   resize(id: string, k: number, rot: number, stretch?: Stretch): boolean;
   /** 原生真的開始動了 */
@@ -302,7 +306,7 @@ export class CrossStage {
   /** 下面、上面的東西有沒有變：各畫一張小的比對 */
   private around(v: LiftView) {
     const D = Math.max(1, window.devicePixelRatio || 1), q = this.region(v, D), d = 160 / q.w;
-    return (['below', 'above'] as const).map(side => { const c = this.host.part(v.id, side, q.x, q.y, q.w, q.h, d); if (!c) return '-'; const px = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data; if (side === 'below' && v.config.cell) this.leaveOut(px, c.width, c.height, this.host.part(v.id, 'mask', q.x, q.y, q.w, q.h, d)); const h = pixelHash(px); traceDiff(`${side} ${v.id.slice(-6)}`, c.width, px); c.width = c.height = 1; return h; }).join('|');
+    return (['below', 'above'] as const).map(side => { const c = this.host.part(v.id, side, q.x, q.y, q.w, q.h, d); if (!c) return '-'; const px = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data; if (side === 'below' && v.config.cell) this.leaveOut(px, c.width, c.height, this.host.part(v.id, 'mask', q.x, q.y, q.w, q.h, d)); const h = pixelHash(px); traceDiff(`${side} ${v.id.slice(-6)}`, c.width, px); c.width = c.height = 1; return h; }).join('|') + (v.mix ? JSON.stringify(v.mix) : '');   // 玻璃、混合的位置和設定在小圖上看不出來，一起比
   }
   /** 格子裡的照片：自己那一格不比（下面那張留著它原來的樣子，拿在手上時整格都被它蓋住）—— 剛移動完馬上再縮放才接得到 */
   private leaveOut(px: Uint8ClampedArray, w: number, h: number, mask: HTMLCanvasElement | null) {
@@ -311,9 +315,15 @@ export class CrossStage {
     for (let x = 0; x < w; x++) for (let y = 0, last = -99; y < h + R; y++) { if (y < h && row[y * w + x]) last = y; const at = y - R; if (at >= 0 && last >= at - R) px.fill(0, (at * w + x) * 4, (at * w + x) * 4 + 4); }
   }
   /** 看得到的範圍（整排頁面的座標），邊剛好在螢幕像素上 */
-  private region(v: LiftView, D: number) {
+  /** 玻璃看得到自己外面一圈：合成用的圖四周多畫一點（跟網頁場景多畫的一樣最多 64 點），邊上才不會糊得不一樣 */
+  private skirt(v: LiftView, D: number) {
+    if (!v.mix) return 0; const s = v.k * D, all = [...(v.mix.glass ? [{ glass: v.mix.glass, pose: [0, 0, v.config.w * 1.5, v.config.h * 1.5] }] : []), ...v.mix.above];
+    return Math.min(64 * D, Math.ceil(Math.max(0, ...all.map(o => !o.glass ? 0 : o.glass[0] === 2 ? Math.min(o.pose[2], o.pose[3]) * s * o.glass[6] * 4 + 4 : o.glass[0] === 0 ? o.pose[2] * s / o.glass[3] + 4 : 4))));
+  }
+  /** pad：四周多幾個像素（可以超出整排頁面，那裡是透明的） */
+  private region(v: LiftView, D: number, pad = 0) {
     const s = v.k * D, x0 = Math.max(0, Math.round(-v.strip[0] * D)), y0 = Math.max(0, Math.round(-v.strip[1] * D)), x1 = Math.min(Math.round(v.strip[2] * D), x0 + Math.round((v.box[2] - Math.max(0, v.strip[0])) * D)), y1 = Math.min(Math.round(v.strip[3] * D), y0 + Math.round((v.box[3] - Math.max(0, v.strip[1])) * D));
-    return { px: [x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0)], x: x0 / s, y: y0 / s, w: Math.max(1, x1 - x0) / s, h: Math.max(1, y1 - y0) / s };
+    const w = Math.max(1, x1 - x0) + pad * 2, h = Math.max(1, y1 - y0) + pad * 2; return { px: [x0 - pad, y0 - pad, w, h], x: (x0 - pad) / s, y: (y0 - pad) / s, w: w / s, h: h / s };
   }
   private async prepare(): Promise<void> {
     if (this.preparing || this.holding || this.riding) return;
@@ -322,20 +332,37 @@ export class CrossStage {
     if (old && old.id === v.id && old.key === v.key + JSON.stringify([v.config.w, v.config.h, v.config.rot]) && old.place === place && old.prints === prints) return;
     this.preparing = true; const at = this.version, t0 = performance.now();
     try {
-      const { canvasRawOffMain } = await import('./nativeCollageLayer'), { blobToNativeFile } = await import('./nativeImage'), D = Math.max(1, window.devicePixelRatio || 1), s = v.k * D, q = this.region(v, D);
+      const { canvasRawOffMain } = await import('./nativeCollageLayer'), { blobToNativeFile } = await import('./nativeImage'), D = Math.max(1, window.devicePixelRatio || 1), s = v.k * D, q = this.region(v, D, this.skirt(v, D));
       const send = async (c: HTMLCanvasElement | null) => { if (!c) return null; const pw = c.width, ph = c.height, blob = await canvasRawOffMain(c).finally(() => { c.width = c.height = 1; }); return { path: await blobToNativeFile(blob, 'raw'), pw, ph }; };
       const o = v.config, win = liftWindow({ x: o.cx - o.w / 2, y: o.cy - o.h / 2, w: o.w, h: o.h, rot: o.rot }, s, v.wide), area = win.w * win.h;
       const thin = o.cell ? Math.min(1, Math.sqrt(1.2e7 / area), 4096 / Math.max(win.w, win.h)) : 1;   // 格子裡的照片放很大時：整張畫到夠清楚就好
-      if (!o.cell && (area > 1.4e7 || Math.max(win.w, win.h) > 4096)) { this.liftWhy = '物件太大'; this.held = null; return; }
+      if (!o.cell && !v.mix?.glass && (area > 1.4e7 || Math.max(win.w, win.h) > 4096)) { this.liftWhy = '物件太大'; this.held = null; return; }
       const at4 = [win.x / (v.strip[2] * D), win.y / (v.strip[3] * D), win.w / (v.strip[2] * D), win.h / (v.strip[3] * D)], paint = (side: 'below' | 'object' | 'above' | 'mask', d = 1) => side === 'object' ? this.host.part(v.id, side, win.x / s, win.y / s, win.w / s, win.h / s, s * d) : this.host.part(v.id, side, q.x, q.y, q.w, q.h, s);
-      const cs = [paint('below'), paint('object', thin), paint('above')], more = Math.min(3, Math.sqrt(9e6 / area), 4096 / Math.max(win.w, win.h)), bigCanvas = more > 1.25 ? paint('object', more) : null, maskCanvas = o.cell ? paint('mask') : null, painted = performance.now() - t0;
-      if (!cs[0] || !cs[1] || o.cell && !maskCanvas) { this.liftWhy = '畫不出來'; return; }
+      const glass = !!v.mix?.glass, cs = [paint('below'), glass ? null : paint('object', thin), v.mix ? null : paint('above')], more = glass ? 1 : Math.min(3, Math.sqrt((v.mix ? 5e6 : 9e6) / area), 4096 / Math.max(win.w, win.h)), bigCanvas = more > 1.25 ? paint('object', more) : null, maskCanvas = o.cell ? paint('mask') : null, painted = performance.now() - t0;
+      if (!cs[0] || !cs[1] && !glass || o.cell && !maskCanvas) { this.liftWhy = '畫不出來'; return; }
+      const layers = v.mix && this.stack(v, q, s); if (typeof layers === 'string') { for (const c of [...cs, bigCanvas, maskCanvas]) if (c) c.width = c.height = 1; this.liftWhy = layers; this.held = null; return; }
       const [below, object, above, big, mask] = await Promise.all([...cs, bigCanvas, maskCanvas].map(send));
       if (!this.live || at !== this.version && this.host.busy()) return;
-      const gen = ++this.liftGen, r = await this.api.lift({ gen, config: o, box: v.box, strip: v.strip, region: q.px.map(n => n / D), seams: v.seams, seam: v.seam, seamColor: stageHex(v.seamColor), back: stageHex(v.back), below, object: { ...object, at: at4 }, ...(above ? { above } : null), ...(mask ? { mask } : null), ...(big ? { big: { ...big, at: at4 } } : null) });
+      const mix = v.mix && { ...(glass ? { glass: v.mix.glass } : { blend: v.mix.blend ?? 'normal' }), above: await Promise.all(layers!.map(async ({ canvas, ...m }) => canvas ? { ...m, ...(await send(canvas))! } : m)) };
+      if (!this.live || at !== this.version && this.host.busy()) return;
+      const gen = ++this.liftGen, r = await this.api.lift({ gen, config: o, ...(mix ? { mix } : null), box: v.box, strip: v.strip, region: q.px.map(n => n / D), seams: v.seams, seam: v.seam, seamColor: stageHex(v.seamColor), back: stageHex(v.back), below, object: { ...object, at: at4 }, ...(above ? { above } : null), ...(mask ? { mask } : null), ...(big ? { big: { ...big, at: at4 } } : null) });
       this.held = r?.ok ? { gen, id: v.id, key: v.key + JSON.stringify([o.w, o.h, o.rot]), place, prints } : null; this.liftWhy = r?.ok ? '' : r?.why ?? '原生沒收';
       ((globalThis as any).__abaiStage ||= {}).lift = { size: `${cs[1]!.width}`, px: `${win.w}×${win.h}×${more.toFixed(1)}`, paint: painted, all: performance.now() - t0, native: r?.ms, mb: r?.mb, above: !!above };
     } catch (e) { this.liftWhy = String((e as Error)?.message ?? e); this.held = null; } finally { this.preparing = false; }
+  }
+  /** 上面的東西由下往上拆：一般的併成一張，玻璃交參數（原生每格自己算），混合模式的各自一張。字串＝太多了，交給網頁 */
+  private stack(v: LiftView, q: { px: number[]; x: number; y: number; w: number; h: number }, s: number) {
+    type Layer = { canvas?: HTMLCanvasElement; at?: number[]; blend?: string; glass?: number[]; pose?: number[] };
+    const out: Layer[] = [], quit = (why: string) => { for (const l of out) if (l.canvas) l.canvas.width = l.canvas.height = 1; return why; }, [X, Y, W, H] = q.px; let last: string | null = null, sum = 0;
+    const flat = (next: string | null) => { const c = this.host.between(v.id, last, next, q.x, q.y, q.w, q.h, s); if (c) { out.push({ canvas: c, at: [0, 0, c.width, c.height] }); sum += c.width * c.height; } };
+    for (const m of v.mix!.above) {
+      flat(m.id); last = m.id; const [cx, cy, w, h, rot] = m.pose;
+      if (m.glass) out.push({ glass: m.glass, pose: [cx * s - X, cy * s - Y, w * s, h * s, rot] });
+      else { const a = liftWindow({ x: cx - w / 2, y: cy - h / 2, w, h, rot }, s, m.wide), l = Math.max(a.x, X), t = Math.max(a.y, Y), pw = Math.min(a.x + a.w, X + W) - l, ph = Math.min(a.y + a.h, Y + H) - t; if (pw < 1 || ph < 1) continue;
+        const c = this.host.part(m.id, 'object', l / s, t / s, pw / s, ph / s, s); if (!c) return quit('上面的混合模式畫不出來'); out.push({ canvas: c, at: [l - X, t - Y, c.width, c.height], blend: m.blend }); sum += c.width * c.height; }
+      if (sum > 1.6e7 || out.length > 16) return quit('上面疊了太多層');
+    }
+    flat(null); return out;
   }
   liftReady() { const v = this.host.lift(); return typeof v !== 'string' && this.held?.id === v.id && this.held.place === this.place(v) && this.held.key === v.key + JSON.stringify([v.config.w, v.config.h, v.config.rot]); }
   /** 手指按在選中的物件上：請原生接手。回 true＝已經在原生手上（多放一根手指） */
@@ -359,7 +386,7 @@ export class CrossStage {
     const id = this.liftId, v = this.host.lift(), reply = (object?: object) => this.api?.redrawn({ id, grown: d.grown, rot: d.rot, ...(d.stretch ? { stretch: d.stretch } : null), ...(object ? { object } : null) })?.catch?.(() => {});
     if (d.seq !== this.liftSeq || !this.holding || typeof v === 'string' || v.id !== id || !this.host.resize(id, d.k, d.rot, d.stretch)) return void reply();
     try {
-      const D = Math.max(1, window.devicePixelRatio || 1), s = v.k * D, o = v.config, w = d.stretch?.w ?? o.w * d.k, h = d.stretch?.h ?? o.h * d.k, q = this.region(v, D), all = liftWindow({ x: (d.stretch?.cx ?? o.cx) - w / 2, y: (d.stretch?.cy ?? o.cy) - h / 2, w, h, rot: d.rot }, s, v.wide);
+      const D = Math.max(1, window.devicePixelRatio || 1), s = v.k * D, o = v.config, w = d.stretch?.w ?? o.w * d.k, h = d.stretch?.h ?? o.h * d.k, q = this.region(v, D, this.skirt(v, D)), all = liftWindow({ x: (d.stretch?.cx ?? o.cx) - w / 2, y: (d.stretch?.cy ?? o.cy) - h / 2, w, h, rot: d.rot }, s, v.wide);
       const x = Math.max(all.x, q.px[0]), y = Math.max(all.y, q.px[1]), pw = Math.min(all.x + all.w, q.px[0] + q.px[2]) - x, ph = Math.min(all.y + all.h, q.px[1] + q.px[3]) - y; if (pw < 1 || ph < 1) return void reply();
       const c = this.host.part(id, 'object', x / s, y / s, pw / s, ph / s, s); if (!c) return void reply();
       const { canvasRawOffMain } = await import('./nativeCollageLayer'), { blobToNativeFile } = await import('./nativeImage'), cw = c.width, ch = c.height, blob = await canvasRawOffMain(c).finally(() => { c.width = c.height = 1; });

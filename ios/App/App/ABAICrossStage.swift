@@ -14,6 +14,7 @@ import UIKit
 import WebKit
 import Accelerate
 import IOSurface
+import Metal
 
 /// 一頁的圖：同一張縮成幾種大小，縮小顯示時挑最接近的那張（不會閃爍、不會糊）。
 /// 放在 IOSurface 裡：畫面直接用這塊記憶體，換大小的那一格不用再複製上傳
@@ -360,10 +361,10 @@ final class ABAICrossLiftView: UIView {
     }
     required init?(coder: NSCoder) { nil }
     /// strip：整排頁面在這個畫面裡的位置；region：下面、上面那兩張圖蓋住的範圍（以整排左上角為準）
-    func arrange(strip: CGRect, region: CGRect, below pic: ABAIStagePicture, seams xs: [CGFloat], seamWidth: CGFloat, seamColor: UIColor, back: UIColor) {
+    func arrange(strip: CGRect, region: CGRect, below pic: ABAIStagePicture, seams xs: [CGFloat], seamWidth: CGFloat, seamColor: UIColor, back: UIColor, mix: ABAIMixLayer?) {
         ABAICrossStageView.quiet {
             layer.backgroundColor = back.cgColor; host.frame = strip; shade.hug(strip)
-            below.contents = pic.levels[0].surface; below.frame = region.offsetBy(dx: strip.minX, dy: strip.minY)
+            lift.blend(mix); below.isHidden = mix != nil; below.contents = mix == nil ? pic.levels[0].surface : nil; below.frame = region.offsetBy(dx: strip.minX, dy: strip.minY)
             while seams.count > xs.count { seams.removeLast().removeFromSuperlayer() }
             while seams.count < xs.count { let l = CALayer(); layer.addSublayer(l); seams.append(l) }
             for (l, x) in zip(seams, xs) { l.backgroundColor = seamColor.cgColor; l.frame = CGRect(x: strip.minX + x - seamWidth / 2, y: strip.minY, width: seamWidth, height: strip.height) }
@@ -672,7 +673,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
             var o: [String: Any] = ["ticks": self.ticks, "slowest": self.slowest * 1000, "ms": self.lasted * 1000, "maxHz": UIScreen.main.maximumFramesPerSecond, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled,
                                     "showing": self.stage?.isHidden == false, "pages": self.pictures.count, "mb": Double(self.pictures.values.reduce(self.close?.picture.bytes ?? 0) { $0 + $1.bytes }) / 1_048_576, "hitches": self.hitches, "work": (self.drawn.map { $0[2] }.max() ?? 0)]
             o["rescued"] = self.rescued; o["follow"] = NativeGlassPlugin.qaFollow
-            if let v = self.liftView { o["lift"] = ["shown": !v.isHidden, "active": v.lift.active, "gen": self.liftReady, "cx": v.lift.cfg.cx, "cy": v.lift.cfg.cy, "w": v.lift.cfg.w, "h": v.lift.cfg.h, "rot": v.lift.cfg.rot, "snaps": v.lift.snaps] }
+            if let v = self.liftView { o["lift"] = ["shown": !v.isHidden, "active": v.lift.active, "gen": self.liftReady, "cx": v.lift.cfg.cx, "cy": v.lift.cfg.cy, "w": v.lift.cfg.w, "h": v.lift.cfg.h, "rot": v.lift.cfg.rot, "snaps": v.lift.snaps, "mixed": v.lift.mix?.frames ?? -1, "missed": v.lift.mix?.missed ?? 0] }
             if let s = self.stage?.sort { o["sort"] = ["from": s.from, "to": s.to, "scroll": Double(s.scroll), "x": Double(self.v0(self.stage)), "grip": NativeGlassPlugin.qaGripCentre.map { [Double($0.x), Double($0.y)] } ?? [], "off": s.off.map { Double($0) }, "released": s.letGo != nil, "scale": Double(self.stage?.heldScale ?? 1)] }
             o["buttons"] = NativeGlassPlugin.qaCrossButtons(over: self.stage)
             if let v = self.stage { let q = v.pose(v.z); o["pose"] = ["x": Double(v.frame.minX + q.x), "y": Double(v.frame.minY + q.y), "z": Double(v.z)] }
@@ -693,7 +694,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         guard let l = liftView?.lift, l.active, l.drive == nil else { return }
         if changed { l.fingers(fingers) } else { l.move(fingers) }
     }
-    private func closeLift() { liftView?.lift.detach(); liftView?.removeFromSuperview(); liftView = nil; liftReady = 0 }
+    private func closeLift() { liftMix = false; liftView?.lift.detach(); liftView?.removeFromSuperview(); liftView = nil; liftReady = 0 }
     /// 網頁畫布的原始像素（沒有預乘）→ 可以疊在別的東西上的圖
     private static func overlayImage(_ o: JSObject?) -> CGImage? {
         guard let o = o, let path = o["path"] as? String, let w = (o["pw"] as? NSNumber)?.intValue, let h = (o["ph"] as? NSNumber)?.intValue, w > 0, h > 0 else { return nil }
@@ -729,25 +730,56 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func lift(_ call: CAPPluginCall) {
         guard let gen = call.getInt("gen"), let cfg = call.getObject("config"), let low = call.getObject("below"), let obj = call.getObject("object") else { DispatchQueue.main.async { self.liftReady = 0; call.resolve(["ok": false]) }; return }
         let top = call.getObject("above"), shape = call.getObject("mask"), big = call.getObject("big"), box = Self.rect(call.getArray("box")), strip = Self.rect(call.getArray("strip")), region = Self.rect(call.getArray("region"))
-        let seams = Self.nums(call.getArray("seams")).map { CGFloat($0) }, seamWidth = CGFloat(call.getDouble("seam") ?? 1.3), seamColor = UIColor(hexString: call.getString("seamColor") ?? "#2C2C2C"), back = UIColor(hexString: call.getString("back") ?? "#070707")
+        let seams = Self.nums(call.getArray("seams")).map { CGFloat($0) }, seamWidth = CGFloat(call.getDouble("seam") ?? 1.3), seamColor = UIColor(hexString: call.getString("seamColor") ?? "#2C2C2C"), back = UIColor(hexString: call.getString("back") ?? "#070707"), blend = call.getObject("mix")
         DispatchQueue.global(qos: .userInitiated).async {
             let t0 = CACurrentMediaTime(), url = URL(fileURLWithPath: ((low["path"] as? String) ?? "").replacingOccurrences(of: "file://", with: ""))
-            let pic = (try? Data(contentsOf: url, options: .alwaysMapped)).flatMap { ABAIStagePicture(rgba: $0, w: (low["pw"] as? NSNumber)?.intValue ?? 0, h: (low["ph"] as? NSNumber)?.intValue ?? 0, width: region.width, screen: 1, chain: false) }
+            let pic = (try? Data(contentsOf: url, options: .alwaysMapped)).flatMap { ABAIStagePicture(rgba: $0, w: (low["pw"] as? NSNumber)?.intValue ?? 0, h: (low["ph"] as? NSNumber)?.intValue ?? 0, width: region.width, screen: 1, chain: false, alpha: blend != nil) }
             try? FileManager.default.removeItem(at: url)
-            let o = Self.overlayImage(obj), a = Self.overlayImage(top), b = Self.overlayImage(big), m = Self.overlayImage(shape), ms = (CACurrentMediaTime() - t0) * 1000
+            let o = blend?["glass"] != nil ? Self.speck : Self.overlayImage(obj), a = Self.overlayImage(top), b = Self.overlayImage(big), m = Self.overlayImage(shape)
+            /* 會透出底下的東西：每一層先變成貼圖，拖動時每格重新合成 */
+            let stack = blend.flatMap { Self.stack($0, below: pic, object: o, big: b, mask: m) }, ms = (CACurrentMediaTime() - t0) * 1000
             DispatchQueue.main.async {
+                if blend != nil, stack == nil { self.liftReady = 0; call.resolve(["ok": false, "why": "合成畫不出來"]); return }
                 guard self.touches != nil, let web = self.bridge?.webView, let parent = web.superview, let pic = pic, let o = o, top == nil || a != nil, shape == nil || m != nil else { self.liftReady = 0; call.resolve(["ok": false, "why": "圖讀不到"]); return }
                 if let v = self.liftView, v.lift.active || !v.isHidden { call.resolve(["ok": false, "why": "正在動"]); return }
                 let v = self.liftView ?? self.makeLiftView(); self.liftView = v
                 if v.superview !== parent { parent.insertSubview(v, aboveSubview: web) }
-                v.frame = web.convert(box, to: parent); v.arrange(strip: strip, region: region, below: pic, seams: seams, seamWidth: seamWidth, seamColor: seamColor, back: back)
+                v.frame = web.convert(box, to: parent); stack.map { $0.0.set(below: $0.1, above: $0.2, mine: $0.3, mask: $0.4, region: region) }
+                v.arrange(strip: strip, region: region, below: pic, seams: seams, seamWidth: seamWidth, seamColor: seamColor, back: back, mix: stack?.0); self.liftMix = stack != nil
                 let c = self.config(cfg, .init())
                 v.lift.cellMask = m
-                v.lift.update(c, object: .init(image: o, at: Self.rect(obj["at"])), above: .some(a)); if let b = b { v.lift.sharpen(.init(image: b, at: Self.rect(big?["at"])), id: c.id) }
-                self.liftReady = gen; let px = { (i: CGImage?) in Double((i?.bytesPerRow ?? 0) * (i?.height ?? 0)) }
-                call.resolve(["ok": true, "ms": ms, "mb": (Double(pic.bytes) + px(o) + px(a) + px(b) + px(m)) / 1_048_576])
+                v.lift.update(c, object: .init(image: o, at: Self.rect(obj["at"]), tex: stack?.5), above: .some(a)); if let b = b { v.lift.sharpen(.init(image: b, at: Self.rect(big?["at"]), tex: stack?.6), id: c.id) }
+                self.liftReady = gen
+                let pictures: [CGImage?] = [o, a, b, m]; var bytes = 0
+                for i in pictures { if let i = i { bytes += i.bytesPerRow * i.height } }
+                /* 合成時每張圖另外有一份貼圖 */
+                let sum: Int = pic.bytes + (stack == nil ? bytes : bytes * 2) + (stack?.7 ?? 0)
+                call.resolve(["ok": true, "ms": ms, "mb": Double(sum) / 1_048_576])
             }
         }
+    }
+    private var liftMix = false
+    private static let speck: CGImage? = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)?.makeImage()
+    /// 網頁交來的疊放順序 → 合成要用的貼圖。最後一個數字是上面那幾層佔多少記憶體
+    private static func stack(_ q: JSObject, below: ABAIStagePicture?, object: CGImage?, big: CGImage?, mask: CGImage?) -> (ABAIMixLayer, MTLTexture, [ABAIMixLayer.Above], ABAIMixLayer.Mine, MTLTexture?, MTLTexture?, MTLTexture?, Int)? {
+        guard let e = ABAIMixEngine.shared, let l = ABAIMixLayer(), let s = below?.levels.first?.surface, let object = object else { return nil }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: s.width, height: s.height, mipmapped: false); d.usage = .shaderRead
+        guard let low = e.device.makeTexture(descriptor: d, iosurface: s as IOSurfaceRef, plane: 0) else { return nil }
+        func mode(_ o: JSObject) -> Int { ABAIMixEngine.blends.firstIndex(of: o["blend"] as? String ?? "normal") ?? 0 }
+        var list: [ABAIMixLayer.Above] = [], bytes = 0
+        for a in (q["above"] as? [Any])?.compactMap({ $0 as? JSObject }) ?? [] {
+            if a["glass"] != nil {
+                let p = nums(a["pose"]); guard let g = ABAIMixEngine.Glass(nums(a["glass"])), p.count == 5 else { return nil }
+                list.append(.glass(g, .init(cx: p[0], cy: p[1], w: p[2], h: p[3], rot: p[4])))
+            } else { guard let i = overlayImage(a), let t = ABAIMixLayer.texture(i) else { return nil }; bytes += i.bytesPerRow * i.height; list.append(.picture(t, rect(a["at"]), blend: mode(a))) }
+        }
+        var mine = ABAIMixLayer.Mine.picture(blend: mode(q)), t: MTLTexture?, sharp: MTLTexture?
+        if q["glass"] != nil { guard let g = ABAIMixEngine.Glass(nums(q["glass"])) else { return nil }; mine = .glass(g) } else {
+            t = ABAIMixLayer.texture(object, chain: true); if t == nil { return nil }
+            if let b = big { sharp = ABAIMixLayer.texture(b, chain: true); if sharp == nil { return nil } }
+        }
+        let m = mask.flatMap { ABAIMixLayer.texture($0) }; if mask != nil, m == nil { return nil }
+        return (l, low, list, mine, m, t, sharp, bytes)
     }
     private func makeLiftView() -> ABAICrossLiftView {
         let v = ABAICrossLiftView(frame: .zero), l = v.lift
@@ -775,7 +807,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
     /// 縮放途中照目前大小重畫好的那張（佈局裡空格的虛線、加號粗細固定，不能只把舊圖放大）
     @objc func redrawn(_ call: CAPPluginCall) {
         let o = call.getObject("object"), id = call.getString("id") ?? "", grown = call.getDouble("grown") ?? 0, rot = call.getDouble("rot") ?? 0, stretch = (call.getObject("stretch"))?.compactMapValues { ($0 as? NSNumber)?.doubleValue }
-        DispatchQueue.global(qos: .userInteractive).async { let img = Self.overlayImage(o); DispatchQueue.main.async { self.liftView?.lift.redrawn(img.map { .init(image: $0, at: Self.rect(o?["at"])) }, k: grown, rot: rot, id: id, stretch: stretch); call.resolve() } }
+        DispatchQueue.global(qos: .userInteractive).async { let img = Self.overlayImage(o), tex = self.liftMix ? img.flatMap { ABAIMixLayer.texture($0) } : nil; DispatchQueue.main.async { self.liftView?.lift.redrawn(img.map { .init(image: $0, at: Self.rect(o?["at"]), tex: tex) }, k: grown, rot: rot, id: id, stretch: stretch); call.resolve() } }
     }
     /// 網頁也畫在新位置了：收掉（又開始動了就不收）。force：長按互換等別的動作要接手
     @objc func drop(_ call: CAPPluginCall) {

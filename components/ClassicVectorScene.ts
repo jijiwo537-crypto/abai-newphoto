@@ -75,7 +75,8 @@ export class ClassicVectorScene {
   /** frozen：手指正拖著／縮放這個遮罩本身 —— 它底下的東西不可能變，同一個視角就沿用
       上一格抓好的底圖，不再每一格把整個下層場景重畫一次（多遮罩時這是最大的成本）。 */
   backdrop(target: CanvasRenderingContext2D, z: number, density: number, root: DOMMatrix, frozen=false) {
-    if(this.capturingBackdrop || !this.host)return target.canvas;
+    /* 正在把整疊依序畫進同一張：每畫完一個玻璃，底圖就變了，不能說「跟上一次一樣」（不然疊在上面的玻璃會看不到下面那個） */
+    if(this.capturingBackdrop || !this.host){this.backdropCacheStamp=undefined;return target.canvas;}
     const host=this.host, hr=host.getBoundingClientRect(), k=Math.max(.0001,this.scale());
     const view=JSON.stringify([z,density,root.toString(),hr.left,hr.top,k,target.canvas.width,target.canvas.height]);
     
@@ -98,7 +99,7 @@ export class ClassicVectorScene {
     // 凍住的底圖整段手勢都不變：給它一個固定戳記，遮罩就不必每格重新上傳、重算模糊
     this.backdropCacheStamp=cacheable?JSON.stringify(keys):frozen?`frozen#${++this.backdropSerial}`:undefined;
     slot.stamp=this.backdropCacheStamp;
-    this.replay(g,jobs);
+    this.replay(g,jobs);this.backdropCacheStamp=slot.stamp;
     return canvas;
   }
 
@@ -112,7 +113,8 @@ export class ClassicVectorScene {
   /** 把 z 以下的內容（頁面底色、紋理、佈局、照片、影片、文字、圖形）照目前的樣子畫進 target：交給原生縮放、捲動、排序用的圖。
       region 是場景座標（一倍時的 CSS 點），密度＝target 寬 ÷ region 寬。跟畫面、玻璃遮罩用同一套繪製，不另外寫一份 */
   /** part：只畫某個物件（object），或它下面（below）、上面（above）的東西。上面沒有東西時回 false */
-  capture(target: HTMLCanvasElement, region: SceneBounds, z = 400000, skipLines?: Set<string>, part?: { own: string; side: 'below' | 'object' | 'above'; /** 下面那張連它自己平常的樣子一起畫 */ self?: boolean; only?: undefined } | { only: (own: string | null | undefined, line?: boolean) => boolean; own?: undefined; side?: undefined; self?: undefined }, /** 佈局的照片直接從原圖照這張的大小畫（unit：佈局的 0～1 → 像素），不抄畫面上那張：那張的清楚度跟著目前的倍率走 */ whole?: (layout: string, unit: DOMMatrix, W: number, H: number) => HTMLCanvasElement | null) {
+  /** between：只畫疊在 between[0] 上面、between[1] 下面的東西（between[1] 沒有＝一直到最上面） */
+  capture(target: HTMLCanvasElement, region: SceneBounds, z = 400000, skipLines?: Set<string>, part?: { between: [string, string | null]; only?: undefined; own?: undefined; side?: undefined; self?: undefined } | { own: string; side: 'below' | 'object' | 'above'; /** 下面那張連它自己平常的樣子一起畫 */ self?: boolean; only?: undefined; between?: undefined } | { only: (own: string | null | undefined, line?: boolean) => boolean; own?: undefined; side?: undefined; self?: undefined; between?: undefined }, /** 佈局的照片直接從原圖照這張的大小畫（unit：佈局的 0～1 → 像素），不抄畫面上那張：那張的清楚度跟著目前的倍率走 */ whole?: (layout: string, unit: DOMMatrix, W: number, H: number) => HTMLCanvasElement | null) {
     const host=this.host; if(!host||this.capturingBackdrop)return false;
     const g=target.getContext('2d')!,hr=host.getBoundingClientRect(),k=Math.max(.0001,this.scale());
     const sx=target.width/region.width,sy=target.height/region.height,root=new DOMMatrix([sx,0,0,sy,-region.x*sx,-region.y*sy]);
@@ -127,6 +129,10 @@ export class ClassicVectorScene {
         if(!dash){g.globalAlpha=Number(node.closest('g')?.getAttribute('opacity')??1);g.fillStyle='white';g.fill(path);return;}
         g.strokeStyle=node.getAttribute('stroke')||'';g.lineWidth=1/Math.max(.0001,Math.hypot(m.a,m.b));g.setLineDash((node.getAttribute('stroke-dasharray')||'').split(/[ ,]+/).map(Number));g.stroke(path);
       }});
+    }
+    if(part?.between){
+      const at=(id:string)=>jobs.filter(j=>j.own===id).map(j=>j.z),[a,b]=part.between,low=at(a),high=b===null?[Infinity]:at(b);if(!low.length||!high.length)return false;
+      const lo=Math.min(...low),hi=Math.min(...high),want=jobs.filter(j=>j.z>lo&&j.z<hi&&j.own!==a&&j.own!==b);if(want.length)this.replay(g,want);return want.length>0;
     }
     if(part?.only){const want=jobs.filter(j=>part.only(j.own,j.line));if(want.length)this.replay(g,want);return true;}
     if(part){
