@@ -91,21 +91,22 @@ final class ABAIObjectLift {
     /// 這次要跟底下一起合成（玻璃、馬賽克、混合模式）：整疊改由它畫，原本那幾個系統圖層先收起來
     private(set) var mix: ABAIMixLayer?
     private var due = false
-    /// 上一格是直接上屏的（loose）、停手幾格了（calm）
-    private var loose = false, calm = 0
+    /// 上一格是直接上屏的（loose）；手指剛按下、還沒動時先直接上屏幾格（warm）：
+    /// 切換上屏方式那一刻系統要等 10～27 毫秒才給畫布（12/30 實機），等到動了才切就會卡一格
+    private var loose = false, warm = 0
     /// 上一次畫的時候物件的樣子；一樣就不用重畫（手指按著不動時每格都會走到這裡）
     private var posed: [Double] = []
     func blend(_ m: ABAIMixLayer?) {
-        if m !== mix { posed = []; loose = false; mix?.close(); mix = m; if let l = m?.metal { clip.insertSublayer(l, at: 0) } }
+        if m !== mix { posed = []; loose = false; warm = link == nil ? 0 : 3; mix?.close(); mix = m; if let l = m?.metal { clip.insertSublayer(l, at: 0) } }
         CATransaction.begin(); CATransaction.setDisableActions(true); object.isHidden = m != nil; above.isHidden = m != nil; CATransaction.commit()
     }
     /// 有改變才畫；手指在動時由每格的時鐘畫，一格最多一次
     private func paint(_ still: Bool) {
         guard let m = mix, let h = host, let p = plain, cfg.cw > 0 else { return }
-        var still = still
-        /* 手指停住幾格後，同一張改成跟系統畫面同一次更新：放手換手不會差一格，系統截圖也拍得到 */
-        if !due { guard loose else { return }; if !still { calm += 1; if calm < 10 { return }; still = true } }
-        due = false; calm = 0; loose = !still
+        /* 手勢途中一直是直接上屏；放手（stop）才改成跟系統畫面同一次更新，換手不會差一格 */
+        if !due { guard still ? loose : warm > 0 else { return } }
+        if !still, warm > 0 { warm -= 1 }
+        due = false; loose = !still
         let u = h.bounds.width / CGFloat(cfg.cw)
         if m.isGlass { m.draw(nil, corners: [], pose: .init(cx: cfg.cx * u, cy: cfg.cy * u, w: cfg.w * u, h: cfg.h * u, rot: cfg.rot), still: still); return }
         let (pic, _, frame, home, move, turn) = spot(p, h.bounds, fitted: false)
@@ -244,7 +245,7 @@ final class ABAIObjectLift {
         if link == nil {
             let l = CADisplayLink(target: Ticker { [weak self] in self?.step($0); self?.paint(false) }, selector: #selector(Ticker.tick(_:)))
             l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
-            l.add(to: .main, forMode: .common); link = l
+            l.add(to: .main, forMode: .common); link = l; warm = 3
         }
         apply()
     }
