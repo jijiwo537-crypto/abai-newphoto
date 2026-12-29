@@ -496,18 +496,19 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
       /** 分割線附近 40 點寬、放照片以外的一段：哪幾行像素是藍色虛線、哪幾行是分割線 */
       const strip = async () => { const top = one('[data-page-id]')!.getBoundingClientRect().top + 12, x = Math.round(seamX()) - 20, s = await qa.screenGrab({ key: 'seam-guide', x, y: top, w: 40, h: 120, hd: true, pixels: true }), a = Uint8Array.from(atob(s.px), c => c.charCodeAt(0)), blue: number[] = [];
         for (let i = 0; i < s.w; i++) { let n = 0; for (let j = 0; j < s.h; j++) { const p = (j * s.w + i) * 4; if (a[p + 2] > 150 && a[p + 2] - a[p] > 70) n++; } if (n > s.h * .25) blue.push(i); } return { blue, seam: (seamX() - x) * s.w / 40, px: s.w / 40 }; };
-      const outcome: Record<string, number[]> = {};
+      /* 起點離吸附位置 14 個螢幕點：兩頁時畫面會縮小，用作品單位算的話手指可能走不到 3 點，會被當成點一下（防誤觸） */
+      const outcome: Record<string, number[]> = {}, far = 14 / per(); r.note(`畫面倍率 ${per().toFixed(3)}、起點差 ${far.toFixed(1)}`);
       try {
-        for (const [name, from, to] of [['左頁的照片', W - w - 9, W - w], ['右頁的照片', W + 9, W], ['騎在線上的照片', W - w / 2 - 9, W - w / 2]] as [string, number, number][]) for (const by of ['原生', '網頁']) {
+        for (const [name, from, to] of [['左頁的照片', W - w - far, W - w], ['右頁的照片', W + far, W], ['騎在線上的照片', W - w / 2 - far, W - w / 2]] as [string, number, number][]) for (const by of ['原生', '網頁']) {
           api().deselect(); api().placeFloats([{ i: 0, x: from, y, width: w, height: h }, { i: 1, x: W * .1, y: H * .75, width: W * .2, height: W * .1 }]); await k.sleep(500); view.scrollLeft += seamX() - innerWidth / 2; await k.sleep(700);
           const id = api().floats()[0].id as string, el = () => one(`[data-floating-id="${id}"]`)!; if (await pick(id) < 0 && by === '原生') { r.say(false, `${name}：原生沒準備好（${api().stage().liftWhy}）`); continue; }
           const q = el().getBoundingClientRect(), x0 = q.left + q.width / 2, y0 = q.top + q.height / 2, tg = (document.elementFromPoint(x0, y0) ?? document.body) as HTMLElement, fire = (type: string, x: number, down = true) => { const t = new Touch({ identifier: 5, target: tg, clientX: x, clientY: y0, pageX: x, pageY: y0, radiusX: 2, radiusY: 2, force: 1 } as TouchInit); tg.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: down ? [t] : [], targetTouches: down ? [t] : [], changedTouches: [t] })); };
-          const native = by === '原生', go = Math.sign(to - from) * 9 * per(); if (native) await sg.qaFingers({ pts: [[x0, y0]] }); fire('touchstart', x0); if (native) await wait(() => api().stage().holding, 600); const holding = api().stage().holding;
+          const native = by === '原生', go = (to - from) * per(); if (native) await sg.qaFingers({ pts: [[x0, y0]] }); fire('touchstart', x0); if (native) await wait(() => api().stage().holding, 600); const holding = api().stage().holding;
           for (let i = 1; i <= 24; i++) { const x = x0 + go * i / 24; if (native) await sg.qaFingers({ pts: [[x, y0]] }); fire('touchmove', x); await frame(); await k.sleep(12); } await k.sleep(300);
-          const s = await strip(); if (native) await sg.qaFingers({ off: true }); fire('touchend', x0 + go, false); await k.sleep(700);
+          const lift = native ? (await sg.stats()).lift : null, s = await strip(); if (native) await sg.qaFingers({ off: true }); fire('touchend', x0 + go, false); await k.sleep(700);
           const n = s.blue.length, lo = s.blue[0] ?? 0, hi = (s.blue[n - 1] ?? 0) + 1, side = name === '右頁的照片' ? 1 : -1, half = Math.max(1, Math.round(1.3 * d)) / d / 2 * s.px, clear = side > 0 ? lo - (s.seam + half) : (s.seam - half) - hi, x1 = api().floats()[0].x;
           r.say(holding === native && n >= 4 && n <= 6 && hi - lo === n && clear > -.6 && clear < 3.5, `${name}（${by}）：虛線 ${n} 像素寬、在分割線${lo > s.seam ? '右' : '左'}邊、離分割線 ${clear.toFixed(1)} 像素${holding === native ? '' : `（接手的不對：${api().stage().liftWhy}）`}`);
-          r.say(Math.abs(x1 - to) < .35, `${name}（${by}）：照片吸在原本的位置（差 ${(x1 - to).toFixed(2)}）`);
+          r.say(Math.abs(x1 - to) < .35, `${name}（${by}）：照片吸在原本的位置（差 ${(x1 - to).toFixed(2)}${lift && Math.abs(x1 - to) >= .35 ? `；原生 ${JSON.stringify(lift)}、沒寫回 ${api().stage().lost.join('、') || '無'}、保險 ${api().stage().stuck}` : ''}）`);
           const o = outcome[name]; if (o && n) r.say(Math.abs(o[0] - (lo - s.seam)) <= 1.2, `${name}：原生跟網頁畫在同一個地方（差 ${(o[0] - (lo - s.seam)).toFixed(1)} 像素）`); else outcome[name] = [lo - s.seam];
         }
       } finally { await sg.qaFingers({ off: true }); }
