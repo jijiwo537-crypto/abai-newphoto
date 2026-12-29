@@ -22,6 +22,8 @@ final class ABAIMixLayer {
     private(set) var frames = 0, missed = 0, errors = 0
     /// 系統回報真的顯示到螢幕上的格數（畫了但沒上螢幕的不算）
     private(set) var shown = 0
+    /// 專業測試：最近一段手勢裡，等系統給畫布最久幾毫秒、畫一格最久幾毫秒、切換同步方式幾次
+    var slow = (wait: 0.0, draw: 0.0, turns: 0)
     private var last: [ABAIMixEngine.Item] = []
     var isGlass: Bool { if case .glass = mine { return true }; return false }
 
@@ -41,8 +43,10 @@ final class ABAIMixLayer {
     /// corners：照片四個角（宿主圖層的點）；pose：玻璃的中心、寬高、角度（宿主圖層的點）。still＝手指沒在動：跟畫面上別的改變同一次出現
     func draw(_ tex: MTLTexture?, corners c: [CGPoint], pose p: ABAIMixEngine.Pose, still: Bool) {
         guard let low = below else { return }
-        if metal.presentsWithTransaction != still { metal.presentsWithTransaction = still }
-        guard let d = metal.nextDrawable(), let cb = engine.queue.makeCommandBuffer() else { missed += 1; return }
+        let t0 = CACurrentMediaTime(); defer { slow.draw = max(slow.draw, (CACurrentMediaTime() - t0) * 1000) }
+        if metal.presentsWithTransaction != still { metal.presentsWithTransaction = still; slow.turns += 1 }
+        let next = metal.nextDrawable(); slow.wait = max(slow.wait, (CACurrentMediaTime() - t0) * 1000)
+        guard let d = next, let cb = engine.queue.makeCommandBuffer() else { missed += 1; return }
         let s = Double(scale), x0 = Double(region.minX), y0 = Double(region.minY)
         var items: [ABAIMixEngine.Item] = [.image(low, ABAIMixEngine.quad(CGRect(x: 0, y: 0, width: low.width, height: low.height)), blend: 0, mask: nil)]
         switch mine {

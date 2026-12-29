@@ -115,7 +115,7 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
           if (n.shot) r.say(n.onScreen > 60, `${name}${what}：系統回報真的顯示到螢幕 ${n.onScreen} 格`);
           mixed = Math.max(mixed, n.mixed ?? 0); const keep = async (key: string, tag: string) => { try { await qa.screenDiff({ a: key, b: 'lift-settled', name: `${name}${what}-${tag}`, keepB: true }); } catch { /* 沒有圖可存 */ } };
           if (inside) { const b = apart(inside, settled); if (b.mean >= 1.6 || b.bad >= 1.2) await keep('lift-inside', '內容'); r.say(b.mean < 1.6 && b.bad < 1.2, `${name}${what}：合成的內容放在同一個位置，跟放手後平均差 ${b.mean.toFixed(2)}、明顯不同 ${b.bad.toFixed(2)}%${b.where}`); if (a.mean >= 1.6) r.note(`（${name}${what}：下面那行是系統截圖，不是真螢幕；要用錄影或眼睛確認）`); }
-          r.say(d.lowPower || hz > max * .93 && d.slowest < 26, `${name}${what}：每秒 ${hz.toFixed(0)} 格（上限 ${max}）、最久一格 ${d.slowest?.toFixed(0)} 毫秒、接手 ${took.toFixed(0)} 毫秒`);
+          r.say(d.lowPower || hz > max * .93 && d.slowest < 26, `${name}${what}：每秒 ${hz.toFixed(0)} 格（上限 ${max}）、最久一格 ${d.slowest?.toFixed(0)} 毫秒、接手 ${took.toFixed(0)} 毫秒${d.slowest > 12 ? `（在第 ${d.slowAt} 格；等畫布 ${d.wait?.toFixed(1)}、畫 ${d.draw?.toFixed(1)} 毫秒、切換 ${d.turns} 次）` : ''}`);
           r.say(gone && off < .3 && size < .3 && Math.hypot(now.x - before.x, now.y - before.y) + Math.abs(now.scale - before.scale) * 100 > 5, `${name}${what}：放手後寫回作品，位置差 ${off.toFixed(2)}、大小差 ${size.toFixed(2)}${api().stage().lost.length ? `（沒寫回：${api().stage().lost.join('、')}）` : ''}`); if (a.mean >= 1.6 || a.bad >= 1.2) await keep('lift-held', '畫面'); r.say(a.mean < 1.6 && a.bad < 1.2, `${name}${what}：放手前後畫面平均差 ${a.mean.toFixed(2)}、明顯不同 ${a.bad.toFixed(2)}%${a.where}`); await k.sleep(300); }
         return mixed; };
       return { grab, apart, hand, pick, one2, cx, cy };
@@ -1132,20 +1132,20 @@ const { TEMPLATE_MAP } = await import('./layoutTemplates'), at = TEMPLATE_MAP[4]
       await open('layout'); all<HTMLButtonElement>('[data-layout-panel] button').filter(b => /^\d+張:/.test(b.title))[2]?.click(); await k.sleep(900); await close(); await open('ratio'); await k.sleep(600);
       const box = () => one('[data-layout-content-wrapper]')!.getBoundingClientRect(), view = previewRect(one('[data-grid-preview-viewport]')!);
       /* 只加了空佈局（深色），所以從佈局中間直直一條、由上看到下，工作區、佈局都是暗的：任何一點變亮就是頁面白底漏出來 */
-      let looks = 0, cells = 0, leaks = 0, worst = 0, linger = 0; const where: string[] = [];
+      let looks = 0, cells = 0, leaks = 0, worst = 0, linger = 0, from = 0; const where: string[] = [], blind: string[] = [];
       const look = async (label: string, side: boolean) => { const q = box(), foot = Math.floor(one('footer.cross-expanded')!.getBoundingClientRect().top), x = Math.round(q.left + q.width * .3), y = Math.round(q.top + q.height * .2);   // 取整數：截圖範圍有小數會重新取樣、混色
         const g = side ? await qa.screenGrab({ key: 'edge', x: 0, y, w: innerWidth, h: 6, hd: true, pixels: true }) : await qa.screenGrab({ key: 'edge', x, y: view.top, w: 6, h: foot - view.top - 2, hd: true, pixels: true });
         const a = Uint8Array.from(atob(g.px), v => v.charCodeAt(0)), n = side ? g.w : g.h, V = (i: number) => a[(side ? i : i * g.w) * 4 + 1]; looks++; let m = 0, at = 0, seen = 0, first = -1, last = 0;
         for (let i = 0; i < n; i++) { const v = V(i); if (v >= 17) { if (first < 0) first = i; last = i; } if (v >= 17 && v <= 45) seen++; }
         /* 只看兩頭各 8 個螢幕像素（中間的格線本來就比較亮） */
         for (let i = Math.max(0, first); i <= last; i++) if (i - first < 8 || last - i < 8) { const v = V(i); if (v > m) { m = v; at = i; } }
-        if (seen > n * .12) cells++; if (m > worst) worst = m; if (m >= 30) { leaks++; if (where.length < 6) where.push(`${label} ${side ? '橫' : '直'}第 ${at} 點亮度 ${m}`); } };
+        if (seen > n * .12) cells++; else if (blind.length < 8) { blind.push(`${label} ${(performance.now() - from).toFixed(0)}ms 暗的 ${first}～${last}／${n}、佈局 ${Math.round(q.top)}～${Math.round(q.bottom)}`); if (blind.length <= 3) { const o = { x: 0, y: view.top, w: innerWidth, h: foot - view.top - 2 }; await qa.screenGrab({ key: 'blindA', ...o }); await qa.screenGrab({ key: 'blindB', ...o }); await qa.screenDiff({ a: 'blindA', b: 'blindB', name: `比例看不到佈局${blind.length}` }); } } if (m > worst) worst = m; if (m >= 30) { leaks++; if (where.length < 6) where.push(`${label} ${side ? '橫' : '直'}第 ${at} 點亮度 ${m}`); } };
       for (const id of ['ratio:1:1', 'ratio:2:3', 'ratio:9:16', 'ratio:4:5', 'orientation:landscape', 'orientation:portrait', 'ratio:3:4', 'ratio:9:16']) {
-        one(`[data-cross-segment-id="${id}"]`)?.click(); const t0 = performance.now(); while (performance.now() - t0 < 620) { await look(id + ' 途中', false); await frame(); }
+        one(`[data-cross-segment-id="${id}"]`)?.click(); const t0 = from = performance.now(); while (performance.now() - t0 < 620) { await look(id + ' 途中', false); await frame(); }
         await k.sleep(300); if (one('canvas[data-layout-ghost]')) linger++; await look(id + ' 停好', false);
         const page = one('[data-page-id]')!.getBoundingClientRect(), q = box(); if (Math.abs(q.left - page.left) < .4 && Math.abs(q.right - page.right) < .4) await look(id + ' 停好', true);
       }
-      r.say(looks > 24 && cells > looks * .9, `看了 ${looks} 次，${cells} 次真的看得到佈局`); r.say(!leaks, `邊上漏出頁面底色 ${leaks} 次，最亮 ${worst}（要 <30，格子本身約 18～24）${where.length ? '：' + where.join('；') : ''}`);
+      r.say(looks > 24 && cells > looks * .9, `看了 ${looks} 次，${cells} 次真的看得到佈局${blind.length ? '（看不到的：' + blind.join('、') + '）' : ''}`); r.say(!leaks, `邊上漏出頁面底色 ${leaks} 次，最亮 ${worst}（要 <30，格子本身約 18～24）${where.length ? '：' + where.join('；') : ''}`);
       r.say(!linger, `停下來 0.3 秒後舊畫面還沒收掉 ${linger} 次`);
       return r.out();
     } },

@@ -104,7 +104,7 @@ final class ABAIObjectLift {
         guard let m = mix, let h = host, let p = plain, cfg.cw > 0 else { return }
         var still = still
         /* 手指停住幾格後，同一張改成跟系統畫面同一次更新：放手換手不會差一格，系統截圖也拍得到 */
-        if !due { guard loose else { return }; if !still { calm += 1; if calm < 4 { return }; still = true } }
+        if !due { guard loose else { return }; if !still { calm += 1; if calm < 10 { return }; still = true } }
         due = false; calm = 0; loose = !still
         let u = h.bounds.width / CGFloat(cfg.cw)
         if m.isGlass { m.draw(nil, corners: [], pose: .init(cx: cfg.cx * u, cy: cfg.cy * u, w: cfg.w * u, h: cfg.h * u, rot: cfg.rot), still: still); return }
@@ -366,7 +366,7 @@ final class ABAIObjectLift {
     var drive: Drive?
     private func step(_ l: CADisplayLink) {
         if var d = drive {
-            let now = l.timestamp * 1000; if d.began == 0 { d.began = now } else { d.gaps.append(now - d.last) }; d.last = now
+            let now = l.timestamp * 1000; if d.began == 0 { d.began = now; mix?.slow = (0, 0, 0) } else { d.gaps.append(now - d.last) }; d.last = now
             let t = min(1, (now - d.began) / d.ms), e = t * t * (3 - 2 * t)
             let p = zip(d.from, d.to).map { CGPoint(x: $0.x + ($1.x - $0.x) * CGFloat(e), y: $0.y + ($1.y - $0.y) * CGFloat(e)) }
             drive = d; move(p)
@@ -374,7 +374,7 @@ final class ABAIObjectLift {
             if mode == .drag, moved, guides.isEmpty { let u = unitsPerPoint; d.off = max(d.off, hypot(cfg.cx - from.cx - Double(p[0].x - starts[0].x) * u, cfg.cy - from.cy - Double(p[0].y - starts[0].y) * u) / u) }
             if t >= 1 {
                 drive = nil; let g = d.gaps.sorted(), sum = g.reduce(0, +)
-                d.done(["ticks": g.count, "ms": sum, "slowest": g.last ?? 0, "p95": g.isEmpty ? 0 : g[Int(Double(g.count - 1) * 0.95)], "off": d.off, "steps": d.steps, "maxHz": UIScreen.main.maximumFramesPerSecond, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled])
+                let w = mix?.slow; d.done(["wait": w?.wait ?? 0, "draw": w?.draw ?? 0, "turns": w?.turns ?? 0, "slowAt": d.gaps.firstIndex(of: g.last ?? 0) ?? -1, "ticks": g.count, "ms": sum, "slowest": g.last ?? 0, "p95": g.isEmpty ? 0 : g[Int(Double(g.count - 1) * 0.95)], "off": d.off, "steps": d.steps, "maxHz": UIScreen.main.maximumFramesPerSecond, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled])
             } else { drive = d }
             return
         }
