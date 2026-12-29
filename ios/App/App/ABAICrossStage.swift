@@ -630,7 +630,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
                                     "showing": self.stage?.isHidden == false, "pages": self.pictures.count, "mb": Double(self.pictures.values.reduce(self.close?.picture.bytes ?? 0) { $0 + $1.bytes }) / 1_048_576, "hitches": self.hitches, "work": (self.drawn.map { $0[2] }.max() ?? 0)]
             o["rescued"] = self.rescued; o["follow"] = NativeGlassPlugin.qaFollow
             if let v = self.liftView { o["lift"] = ["shown": !v.isHidden, "active": v.lift.active, "gen": self.liftReady, "cx": v.lift.cfg.cx, "cy": v.lift.cfg.cy, "w": v.lift.cfg.w, "h": v.lift.cfg.h, "rot": v.lift.cfg.rot, "snaps": v.lift.snaps] }
-            if let s = self.stage?.sort { o["sort"] = ["from": s.from, "to": s.to, "scroll": Double(s.scroll), "x": Double(self.v0(self.stage)), "grip": NativeGlassPlugin.qaGripCentre.map { [Double($0.x), Double($0.y)] } ?? [], "off": s.off.map { Double($0) }, "released": s.letGo != nil] }
+            if let s = self.stage?.sort { o["sort"] = ["from": s.from, "to": s.to, "scroll": Double(s.scroll), "x": Double(self.v0(self.stage)), "grip": NativeGlassPlugin.qaGripCentre.map { [Double($0.x), Double($0.y)] } ?? [], "off": s.off.map { Double($0) }, "released": s.letGo != nil, "scale": Double(self.stage?.heldScale ?? 1)] }
             o["buttons"] = NativeGlassPlugin.qaCrossButtons(over: self.stage)
             if let v = self.stage { let q = v.pose(v.z); o["pose"] = ["x": Double(v.frame.minX + q.x), "y": Double(v.frame.minY + q.y), "z": Double(v.z)] }
             call.resolve(o)

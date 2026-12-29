@@ -523,13 +523,16 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
       r.say(all('[data-layout-empty-prompt]').length === 4, `兩頁各加一個空佈局（${all('[data-layout-empty-prompt]').length} 格）`);
       const pages = () => all('[data-page-id]'), seen = () => all<any>('[data-layout-empty-plus]').filter((e: Element) => { for (let n: Element | null = e; n; n = n.parentElement) { const s = getComputedStyle(n); if (s.visibility === 'hidden' || s.display === 'none' || +s.opacity < .05) return false; } return true; }).length;
       let worst = 0, at = '', looks = 0, gone = 0; const bad: string[] = [];
-      let inside = 0, dark = 0; const odd: string[] = [];
+      let inside = 0, dark = 0, byNative = 0; const odd: string[] = [], sg = await nativePlugin<any>('ABAICrossStage').catch(() => null);
       /* 整張畫面一次拍下來，沿著每一頁的四條邊逐點看：邊上往內、往外各 3 個螢幕像素都不能有頁面底色 */
       const look = async (label: string) => { if (seen() !== 4) gone++;
-        const boxes = pages().map((e: Element, i: number) => ({ i, q: e.getBoundingClientRect(), on: !!e.querySelector('[data-layout-content-wrapper]') })), D = devicePixelRatio;
+        /* 由原生播的時候，網頁的頁面停在原地不動：要用原生真正畫的位置（每一頁挪了多少、抓著的那頁放大多少、同時捲了多少）去量，不然會量到頁面外面 */
+        const off = async () => { if (api().stage().sorting !== 2) return null; const o = (await sg?.stats?.().catch(() => null)) as any; return api().stage().sorting === 2 && o?.sort?.off?.length ? o.sort as { off: number[]; from: number; scroll: number; scale: number } : null; }, o0 = await off();
+        const place = (e: Element, i: number, s: Awaited<ReturnType<typeof off>>) => { const b = e.getBoundingClientRect(); if (!s) return b; const z = b.width / (e as HTMLElement).offsetWidth, k = i === s.from ? s.scale : 1; return new DOMRect(b.left + s.off[i] * z - s.scroll - b.width * (k - 1) / 2, b.top - b.height * (k - 1) / 2, b.width * k, b.height * k); };
+        const boxes = pages().map((e: Element, i: number) => ({ i, q: place(e, i, o0), on: !!e.querySelector('[data-layout-content-wrapper]') })), D = devicePixelRatio; if (o0) byNative++;
         const g = await qa.screenGrab({ key: `look-${label}`, x: 0, y: 0, w: innerWidth, h: innerHeight, hd: true, pixels: true }), a = Uint8Array.from(atob(g.px), v => v.charCodeAt(0));
         /* 截圖跟量位置不是同一格：這段時間頁面又走了超過 1 點，邊上量到的可能是旁邊的按鈕，只有明顯的白（頁面底色）才算 */
-        const slid = Math.max(...pages().map((e: Element, i: number) => { const n = e.getBoundingClientRect(), o = boxes[i]?.q; return o ? Math.max(Math.abs(n.left - o.left), Math.abs(n.right - o.right), Math.abs(n.top - o.top), Math.abs(n.bottom - o.bottom)) : 0; })), limit = slid > 1 ? 120 : 45;
+        const o1 = await off(), swapped = !o0 !== !o1, slid = swapped ? 9 : Math.max(...pages().map((e: Element, i: number) => { const n = place(e, i, o1), o = boxes[i]?.q; return o ? Math.max(Math.abs(n.left - o.left), Math.abs(n.right - o.right), Math.abs(n.top - o.top), Math.abs(n.bottom - o.bottom)) : 0; })), limit = slid > 1 ? 120 : 45;
         const G = (x: number, y: number) => x < 0 || y < 0 || x >= g.w || y >= g.h ? -1 : a[(y * g.w + x) * 4 + 1];
         for (const { i, q, on } of boxes) { if (!on) continue;
           for (const side of ['左', '右', '上', '下']) { const across = side === '左' || side === '右', at0 = side === '左' ? q.left : side === '右' ? q.right : side === '上' ? q.top : q.bottom, sign = side === '左' || side === '上' ? 1 : -1; let m = -1;
@@ -537,7 +540,7 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
               /* 底部中間有頁面按鈕、上下層頁面疊在一起的地方不算 */
               if (boxes.some(o => o.i !== i && (across ? at0 : other) > o.q.left - 2 && (across ? at0 : other) < o.q.right + 2)) continue;
               for (let d = -3; d <= 3; d++) { const v = across ? G(Math.round(at0 * D) + d, Math.round(other * D)) : G(Math.round(other * D), Math.round(at0 * D) + d); if (v > m) m = v; }
-              const deep = across ? G(Math.round(at0 * D) + sign * 24, Math.round(other * D)) : G(Math.round(other * D), Math.round(at0 * D) + sign * 24); if (deep >= 0 && limit === 45) { inside++; if (deep > 45 || deep < 12) { dark++; if (odd.length < 8) odd.push(`${label} ${i + 1}${side} ${t.toFixed(2)}＝${deep}`); } } }
+              const deep = across ? G(Math.round(at0 * D) + sign * 24, Math.round(other * D)) : G(Math.round(other * D), Math.round(at0 * D) + sign * 24); if (deep >= 0 && limit === 45) { inside++; if (deep > 45 || deep < 12) { dark++; if (odd.length < 8) odd.push(`${label} ${i + 1}${side} ${t.toFixed(2)}＝${deep}${o0 ? '（原生在畫）' : '（網頁在畫）'}`); } } }
             if (m < 0) continue; looks++; if (m >= 45 && m < limit) continue; if (m >= 45) bad.push(`${label} ${i + 1}${side} ${m}`); if (m > worst) { worst = m; at = `${label}、第 ${i + 1} 頁${side}邊`; } } } };
       view.scrollLeft = 0; await k.sleep(800); await look('放著'); const rest = worst;
       for (const [idx, dx] of [[0, 90], [1, -70]] as [number, number][]) {
@@ -545,7 +548,7 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
         for (let i = 1; i <= 6; i++) { api().pageSort('move', x0 + dx * i / 6 + .37); await frame(); await frame(); await look(`拖了 ${(dx * i / 6).toFixed(0)}`); }
         api().pageSort('end', 0); for (let i = 0; i < 5; i++) { await k.sleep(45); await look('放手途中'); } await k.sleep(900); await look('放手後');
       }
-      r.say(inside > 200 && !dark, `真的看得到格子：頁面裡面看了 ${inside} 點、不是格子的 ${dark} 點${odd.length ? `（${odd.join('、')}）` : ''}`); r.say(!gone, `加號不見的時候 ${gone} 次`); r.say(worst < 45, `四邊看了 ${looks} 次，最亮 ${worst}（放著時 ${rest}；格子約 18、頁面底色 255）${worst >= 45 ? `，在${at}；超過的 ${bad.length} 次：${bad.slice(0, 24).join('、')}` : ''}`);
+      r.say(inside > 200 && !dark, `真的看得到格子：頁面裡面看了 ${inside} 點、不是格子的 ${dark} 點${odd.length ? `（${odd.join('、')}）` : ''}`); r.note(`由原生在畫時看了 ${byNative} 次`); r.say(!gone, `加號不見的時候 ${gone} 次`); r.say(worst < 45, `四邊看了 ${looks} 次，最亮 ${worst}（放著時 ${rest}；格子約 18、頁面底色 255）${worst >= 45 ? `，在${at}；超過的 ${bad.length} 次：${bad.slice(0, 24).join('、')}` : ''}`);
       return r.out();
     } },
     { id: 'crossSortInk', limitSec: 120, name: '跨頁拼圖長按排頁面：放手到停好，文字、符號、貼圖一直黏在自己那一頁上，不會抖一下', run: async () => {
