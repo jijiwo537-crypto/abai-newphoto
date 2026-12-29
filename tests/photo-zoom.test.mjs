@@ -15,10 +15,18 @@ test('縮小過頭有阻力，放手一定彈回剛好放滿、正中央', () =>
   assert.ok(low >= .65 && low < .75, `最小 ${low}`);
   z.fingers([], 2); assert.ok(run(z) < 90); assert.deepEqual(z.cam, { k: 1, tx: 0, ty: 0 });
 });
-test('兩指中間那一點一直跟著手指', () => {
-  const z = make(), a = [{ x: -40, y: 60 }, { x: 40, y: 100 }]; z.fingers(a, 1); const q = { x: 0, y: 80 };
-  for (let i = 1; i < 40; i++) { const m = { x: i, y: 80 - i }, d = 1 + i / 30; z.move([{ x: m.x - 40 * d, y: m.y - 20 * d }, { x: m.x + 40 * d, y: m.y + 20 * d }], 1 + i / 60); assert.ok(Math.hypot(z.cam.tx + q.x * z.cam.k - m.x, z.cam.ty + q.y * z.cam.k - m.y) < 1e-9); }
+test('兩指中間那一點跟著手指；照片的邊當下就不離開舞台', () => {
+  const z = make(), a = [{ x: -40, y: 60 }, { x: 40, y: 100 }]; z.fingers(a, 1); const q = { x: 0, y: 80 }; let free = 0;
+  for (let i = 1; i < 90; i++) { const m = { x: i / 3, y: 80 - i / 3 }, d = 1 + i / 30; z.move([{ x: m.x - 40 * d, y: m.y - 20 * d }, { x: m.x + 40 * d, y: m.y + 20 * d }], 1 + i / 60); const c = z.cam, l = z.legal(c);
+    assert.ok(Math.abs(l.tx - c.tx) < 1e-9 && Math.abs(l.ty - c.ty) < 1e-9, '途中就在合法位置'); if (Math.hypot(c.tx + q.x * c.k - m.x, c.ty + q.y * c.k - m.y) < 1e-9) free++; }
+  assert.ok(free > 45, `跟著手指的格數 ${free}`);
 });
+test('放手就停：拖動、兩指放大後放開，照片一點都不再動', () => {
+  const z = make(); let t = 1; const a = [{ x: -40, y: 0 }, { x: 40, y: 0 }]; z.fingers(a, t); for (let i = 1; i <= 20; i++) { t += 1 / 120; z.move([{ x: -40 - i * 5, y: 0 }, { x: 40 + i * 5, y: 0 }], t); }
+  const c0 = z.cam; z.fingers([a[0]], t); z.move([{ x: a[0].x + 3, y: 2 }], t + .01); assert.deepEqual(z.cam, c0, '先放一根、另一根微微抖動不會帶走照片'); z.fingers([], t + .02); assert.equal(z.busy, false); assert.deepEqual(z.cam, c0);
+  z.fingers([{ x: 0, y: 0 }], t += 1); for (let i = 1; i <= 20; i++) { t += 1 / 120; z.move([{ x: i * 4, y: i * 3 }], t); } const c1 = z.cam; assert.ok(c1.tx - c0.tx > 60); z.fingers([], t); assert.equal(z.busy, false); assert.deepEqual(z.cam, c1);
+});
+test('拉過邊才彈回，0.4 秒內停好', () => { const z = make(); z.set({ k: 2, tx: 0, ty: 0 }); let t = 1; z.fingers([{ x: 0, y: 0 }], t); for (let i = 1; i <= 60; i++) { t += 1 / 120; z.move([{ x: i * 10, y: 0 }], t); } z.fingers([], t); assert.equal(z.busy, true); assert.ok(run(z) <= 48); assert.deepEqual(z.cam, z.legal(z.cam)); });
 test('放大後放手：照片的邊不會離開舞台；超過上限會回到上限', () => {
   const z = make(); pinch(z, [{ x: 100, y: 200 }, { x: 110, y: 200 }], [{ x: -150, y: 0 }, { x: 180, y: 0 }]); assert.ok(z.cam.k > 5); run(z);
   assert.equal(z.cam.k, 5); const l = z.legal(z.cam); assert.ok(Math.abs(l.tx - z.cam.tx) < 1e-9 && Math.abs(l.ty - z.cam.ty) < 1e-9);
@@ -31,7 +39,7 @@ test('連點兩下放大到 2.5 倍、再點兩下回來；關掉連點就不動
 test('沒放大時單指拖不會動照片', () => { const z = make(); z.fingers([{ x: 0, y: 0 }], 1); z.move([{ x: 80, y: 0 }], 1.1); z.fingers([], 1.2); assert.deepEqual(z.cam, { k: 1, tx: 0, ty: 0 }); });
 test('原生那一份的常數跟網頁相同', () => {
   const s = fs.readFileSync('ios/App/App/ABAIPhotoZoom.swift', 'utf8'), t = fs.readFileSync('utils/photoZoom.ts', 'utf8');
-  for (const v of ['18', '2.002', '6', '2.5']) assert.ok(s.includes(v) && t.includes(v));
+  for (const v of ['26', '6', '2.5']) assert.ok(s.includes(v) && t.includes(v));
 });
 test('點陣放大：每個像素被點蓋住的面積加起來＝點的大小', () => {
   const n = 200, out = new Float32Array(n * 4), at = i => 10.3 + i * 7.77, h = 1.9; dotAxis(out, n, 20, at, h); const sum = new Array(20).fill(0);

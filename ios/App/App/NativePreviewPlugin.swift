@@ -558,7 +558,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         let now = l.targetTimestamp, dt = zoomLast > 0 ? now - zoomLast : l.duration
         if zoomLast > 0 { zStat["ticks", default: 0] += 1; zStat["gapMax"] = Swift.max(zStat["gapMax"] ?? 0, dt * 1000); if dt > 0.0125 { zStat["late", default: 0] += 1 } }
         zoomLast = now
-        if zoom.mode == .settle || zoom.mode == .fling { _ = zoom.step(Swift.min(dt, 0.05)) }
+        if zoom.mode == .settle { _ = zoom.step(Swift.min(dt, 0.05)) }
         zStat["kMin"] = Swift.min(zStat["kMin"] ?? 99, zoom.cam.k)
         /* 縮放途中顏色變了（剛放開滑桿那一版晚到）：換上新的那張 */
         if let v = view, let t = v.zoomTexture(), t !== zoomTex { zoomTex = t; zoomDrawn = nil }

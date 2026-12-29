@@ -60,7 +60,7 @@ export const ZoomStage = forwardRef<ZoomStageApi, {
     const tick = (now: number) => {
       raf.current = 0;
       const dt = last.current ? Math.min(.05, (now - last.current) / 1000) : 1 / 60; last.current = now;
-      if (Z.mode === 'settle' || Z.mode === 'fling') Z.step(dt);
+      if (Z.mode === 'settle') Z.step(dt);
       if (Z.busy && !started.current) { started.current = true; P.current.onStart?.(); }
       paint();
       if (Z.busy || Z.held) raf.current = requestAnimationFrame(tick); else started.current = false;
@@ -88,7 +88,7 @@ export const ZoomStage = forwardRef<ZoomStageApi, {
     centerView: (k = Z.cam.k, ms = 0) => animate({ k, tx: 0, ty: 0 }, ms, false),
     cam: () => Z.cam, setCam: c => jump(c), get max() { return Z.max; }, set max(v) { Z.max = v; },
     takeOver: () => { if (owner.current !== 'native' || !pts.current.size) { owner.current = 'none'; return; } owner.current = 'js'; measure(); Z.fingers(local(), performance.now() / 1000); loop(); },
-    busy: () => owner.current === 'js' && (Z.busy || Z.held) || Z.mode === 'settle' || Z.mode === 'fling' || !!tween.current,
+    busy: () => owner.current === 'js' && (Z.busy || Z.held) || Z.mode === 'settle' || !!tween.current,
   };
   useImperativeHandle(ref, () => api.current!, []);
   useLayoutEffect(() => { shown.current = null; paint(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps

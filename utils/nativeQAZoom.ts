@@ -1,5 +1,5 @@
 /* 12/28 照片縮放手感（編輯、美顏、仿色、藝術效果、點陣文字共用同一套，見 utils/photoZoom.ts）專用測試：
-   縮過頭有阻力並彈回剛好放滿、放大停住「按著＝放手」、單指移動有慣性且不露邊、連點兩下、每格時間；
+   縮過頭有阻力並彈回剛好放滿、放大停住「按著＝放手」、單指移動放手就停（12/29 使用者不要慣性）且不露邊、連點兩下、每格時間；
    以及從主頁帶照片飛進來時馬上縮放，不能看到兩張照片。只用測試照片，不碰相簿、不存檔。 */
 import { nativePlugin } from './nativeBridge';
 
@@ -72,11 +72,11 @@ export function zoomSteps(q: Kit): { id: string; name: string; run: () => Promis
       const after = camOf(el).k; say(held > 1.8 && Math.abs(after - held) < .01, `放大到 ${held.toFixed(2)} 倍，放手後 ${after.toFixed(2)} 倍（要一樣）`);
       if (got && await q.heldGrab(`${key}-settled`, stage, true)) { if (!await q.heldDiff(`${NAMES[tool]} 放大：按著 vs 放手`, key, lines, true)) ok = false; } else lines.push('（截不到圖，沒比對）');
       if (tool === 'dot') { const c = document.querySelector<HTMLCanvasElement>('[data-dot-art-sharp]'), d = window.devicePixelRatio; say(!!c && getComputedStyle(c).visibility === 'visible' && Math.abs(c.width - Math.round(stage.clientWidth * d)) <= 1, '放大時的點照螢幕實體像素重新畫（不是拉大）'); }
-      /* ③ 單指移動＋慣性，不露邊（美顏單指是筆刷，不做） */
+      /* ③ 單指移動、放手就停，不露邊（美顏單指是筆刷，不做） */
       if (tool !== 'beauty') {
-        const c0 = camOf(el); last = 0; hand.send('down', 1, cx, cy); for (let i = 1; i <= 14; i++) { hand.send('move', 1, cx - i * 7, cy - i * 5); await tick(); } hand.up(); await q.sleep(60);
-        const drag = isNative ? 98 : Math.abs(camOf(el).x - c0.x); await q.sleep(2600); const c1 = camOf(el), r = photoOf(el)!.getBoundingClientRect();
-        say(drag > 60 && Math.abs(c1.x - c0.x) > 98 - 8, `單指移動跟手、放手有慣性（手指 98 點，照片總共 ${Math.abs(c1.x - c0.x).toFixed(0)} 點）`);
+        const c0 = camOf(el); last = 0; hand.send('down', 1, cx, cy); for (let i = 1; i <= 14; i++) { hand.send('move', 1, cx - i * 7, cy - i * 5); await tick(); } await q.sleep(60); const where = async () => { if (!isNative) return camOf(el); const v = await np.zoomStat({}); return { k: v.k as number, x: s.width / 2 * (1 - v.k) + v.tx, y: s.height / 2 * (1 - v.k) + v.ty }; }, h0 = await where(); for (let i = 15; i <= 17; i++) { hand.send('move', 1, cx - i * 7, cy - i * 5); await tick(); } const h1 = await where(); hand.up();
+        const drag = Math.abs(h0.x - c0.x); await q.sleep(1200); const c1 = camOf(el), after = Math.hypot(c1.x - h1.x, c1.y - h1.y), r = photoOf(el)!.getBoundingClientRect();
+        say(drag > 80, `單指移動跟手（手指 98 點，照片走 ${drag.toFixed(0)} 點）`); say(after < 9, `還在動的時候放手，照片馬上停（放手後又走 ${after.toFixed(1)} 點，要 <9＝最後一格手指的距離）`);
         const gapX = r.width >= s.width ? Math.max(r.left - s.left, s.right - r.right) : 0, gapY = r.height >= s.height ? Math.max(r.top - s.top, s.bottom - r.bottom) : 0; say(gapX < 1.5 && gapY < 1.5, `停下來沒有露出空邊（左右 ${gapX.toFixed(1)}、上下 ${gapY.toFixed(1)}）`);
         /* ④ 連點兩下 */
         const tap = async () => { for (let i = 0; i < 2; i++) { hand.send('down', 1, cx + 30, cy + 20); await q.sleep(40); hand.up(); await q.sleep(90); } await q.sleep(1100); };

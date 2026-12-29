@@ -10169,7 +10169,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
             editGestureTimer.current = window.setTimeout(() => { if (!nativeEditShown()) setEditView(v); }, 220);
           }}
         >
-            <div className="relative shadow-2xl w-full h-full flex items-center justify-center">
+            {/* 這裡不能有陰影：原生放大照片時網頁這層不動，陰影會變成一圈暗框蓋在照片四周，交接完才消失（12/29 使用者回報、實機量到壓暗 74%） */}
+            <div className="relative w-full h-full flex items-center justify-center">
               {/* 尺寸外層，讓畫布和互動疊層一起縮放、移動 */}
               <div
                 ref={previewFitRef}

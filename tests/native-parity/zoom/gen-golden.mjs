@@ -26,6 +26,6 @@ const runs = Array.from({ length: 300 }, () => {
   }
   return { box, steps };
 });
-for (const k of ['idle', 'pinch', 'wait', 'pan', 'settle', 'fling']) if (!(seen[k] > 200)) throw Error(`亂數沒有涵蓋到 ${k}`);
+for (const k of ['idle', 'pinch', 'wait', 'pan', 'settle']) if (!(seen[k] > 200)) throw Error(`亂數沒有涵蓋到 ${k}`);
 fs.writeFileSync(`${out}/zoom.json`, JSON.stringify(runs));
 console.log(`縮放標準答案：${runs.flatMap(r => r.steps).length} 格`, seen, `最小倍率 ${min.toFixed(2)}`);

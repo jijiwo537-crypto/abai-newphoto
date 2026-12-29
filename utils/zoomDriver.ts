@@ -21,7 +21,7 @@ export class ZoomDriver {
     if (this.raf) return; this.last = 0; settleImportHero();   // 進場的替身還在就馬上交接：不會看到兩張照片
     const f = (now: number) => {
       this.raf = 0; const dt = this.last ? Math.min(.05, (now - this.last) / 1000) : 1 / 60; this.last = now;
-      if (this.z.mode === 'settle' || this.z.mode === 'fling') this.z.step(dt);
+      if (this.z.mode === 'settle') this.z.step(dt);
       this.paint();
       if (this.z.busy || this.on) this.raf = requestAnimationFrame(f); else this.o.commit(this.z.cam);
     };
