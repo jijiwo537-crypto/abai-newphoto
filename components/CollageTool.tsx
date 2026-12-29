@@ -68,7 +68,7 @@ import { panLimit, rubber, rubberK, settleAt, settled, settleTarget, SETTLE_MS }
 import { canvasCopy, canvasDissolve, canvasFree, canvasMix, smooth } from '../utils/canvasDissolve';
 import { LIFT_RISE, MotionLift } from '../utils/motionLift';
 import { atRest, planOutro, settleAnim } from '../utils/motionOutro';
-import { overlayTheme, canvasPngOffMain, setCoarseCube, setWebMotion, isWebMotion, collageMorph, type MorphBox, punchWorking, setLayerCamProvider, setLayerCamSetter, setLayerFitSetter, setLayerLiftSetter, type LiftEnd, type LiftRedraw, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, nativeSeriesOk, type LayerSpatial, type LayerGlobal } from '../utils/nativeCollageLayer';
+import { overlayTheme, canvasPngOffMain, setCoarseCube, setWebMotion, isWebMotion, collageMorph, punchWorking, setLayerCamProvider, setLayerCamSetter, setLayerFitSetter, setLayerLiftSetter, type LiftEnd, type LiftRedraw, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, nativeSeriesOk, type LayerSpatial, type LayerGlobal } from '../utils/nativeCollageLayer';
 import { nativePathOf, rememberNativePath } from '../utils/nativeBridge';
 import { surfaceGl } from '../utils/fxSurfaceGl';
 import {emptyCellSeparators,SOLID_PLUS_PATH} from '../utils/photoCellChrome';
@@ -292,6 +292,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   };
   const [maskScale, setMaskScale] = useState(DEFAULT_MASK_SCALE);
   const liveMaskScale=useRef<number|null>(null);
+  /** 切換比例的途中：現在這一格的比例（寬÷高）；這時 liveMaskScale 也有值（＝現在的佔比），走跟拖佔比同一條即時畫法 */
+  const liveRatio=useRef<number|null>(null);
   /** 拖佔比時，選中物件的框／控制點／工具列要每一格跟著重算（畫布本身不經過 React）。
       只通知那兩塊（LiveChrome）自己重畫，整個工具不重新整理 —— 不然拖滑桿會掉一半格數。 */
   const occupancyBus=useRef(new Set<()=>void>());
@@ -316,6 +318,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const occupancyFrame=useRef(0);
   useEffect(()=>()=>cancelAnimationFrame(occupancyFrame.current),[]);
   const [canvasRatio, setCanvasRatio] = useState<CanvasRatio>(initialTemplate?.ratio ?? '1:1');
+  /** 切換比例的途中：按鈕先亮在要去的那個 */
+  const [ratioPick, setRatioPick] = useState<CanvasRatio|null>(null);
   const [canvasRatioBeforeFull, setCanvasRatioBeforeFull] = useState<CanvasRatio|null>(null);
   const [holeType, setHoleType] = useState(initialPattern); 
   const [customText, setCustomText] = useState('Abai'); 
@@ -2009,7 +2013,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     setTimeout(() => { restoringRef.current = false; dirtyRef.current = false; setDirty(false); }, 260);
   };
 
-  /** 上一步／下一步：比例、排版、佔比會變的那一步，跟按按鈕一樣連續變形過去 */
+  /** 上一步／下一步：比例、排版、佔比會變的那一步，備好才換（不閃、沒有動畫） */
   const stepTo = (from: Snap | undefined, to: Snap) => {
     const shape = (s?: Snap) => { const e: any = s?.env; return JSON.stringify([e?.layout, e?.canvasRatio, e?.maskScale, e?.photoRegion?.templateIndex, e?.photoRegion?.photos?.length]); };
     if (shape(from) !== shape(to)) switchSmoothlyRef.current(() => applySnap(to)); else applySnap(to);
@@ -2594,7 +2598,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (!imageState) return null;
     let { baseW: bw, baseH: bh } = imageState;
     /* 拖佔比滑桿的期間用即時的佔比（畫布已經照它畫了）：選中框、工具列、命中判斷才跟畫面對得上。放開後即時值清空，回到狀態值。 */
-    return layoutGeometry(layout, bw, bh, liveMaskScale.current ?? maskScale, canvasRatio);
+    return layoutGeometry(layout, bw, bh, liveMaskScale.current ?? maskScale, liveRatio.current ?? canvasRatio);
   }, [imageState, layout, maskScale, canvasRatio]);
   getLayoutOffsetsRef.current = getLayoutOffsets;
   /** 拖佔比的期間，物件在畫面上的位置：跟畫布（renderToCanvas）完全同一個換算 ——
@@ -2606,7 +2610,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (liveMaskScale.current === null || !imageState) return ob;
     const { baseW, baseH } = imageState;
     const prev = layoutGeometry(layout, baseW, baseH, maskScale, canvasRatio);
-    const next = layoutGeometry(layout, baseW, baseH, liveMaskScale.current, canvasRatio);
+    const next = layoutGeometry(layout, baseW, baseH, liveMaskScale.current, liveRatio.current ?? canvasRatio);
     return { ...ob,
       x: Math.min(Math.max((ob.x + ob.w / 2) * next.cw / prev.cw, 0), next.cw) - ob.w / 2,
       y: Math.min(Math.max((ob.y + ob.h / 2) * next.ch / prev.ch, 0), next.ch) - ob.h / 2 };
@@ -2616,7 +2620,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (liveMaskScale.current === null || !imageState) return h;
     const { baseW, baseH } = imageState;
     const prev = layoutGeometry(layout, baseW, baseH, maskScale, canvasRatio);
-    const next = layoutGeometry(layout, baseW, baseH, liveMaskScale.current, canvasRatio);
+    const next = layoutGeometry(layout, baseW, baseH, liveMaskScale.current, liveRatio.current ?? canvasRatio);
     const oldW = layout === AROUND ? prev.cw : prev.iw, oldH = layout === AROUND ? prev.ch : prev.ih;
     const newW = layout === AROUND ? next.cw : next.iw, newH = layout === AROUND ? next.ch : next.ih;
     return { ...h, x: h.x / oldW * newW, y: h.y / oldH * newH };
@@ -4223,7 +4227,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const stretched = (o: any, s: { cx: number; cy: number; w: number; h: number }) => ({ ...o, x: s.cx - s.w / 2, y: s.cy - s.h / 2, w: s.w, h: s.h,
     ...(o.type === 'shape' && (!o.textureBaseW || !o.textureBaseH) ? { textureBaseW: o.w, textureBaseH: o.h } : null), ...(o.type === 'text' && !o.sym && (!o.textStretchBaseW || !o.textStretchBaseH) ? { textStretchBaseW: o.w, textStretchBaseH: o.h } : null) });
   const liftPaint = (id: string, part: 'object' | 'above', scale: number, k = 1, rot?: number, stretch?: LiftRedraw['stretch']) => {
-    const all = objectsRef.current, was = all.find(z => z.id === id), o = was && stretch ? stretched(was, stretch) : was && (k !== 1 || rot !== undefined) ? { ...was, ...pinchResult(was, k, rot ?? (was.rot || 0), z => plainTextBox(z, true)) } : was, eg = imageState && layoutGeometry(layout, imageState.baseW * scale, imageState.baseH * scale, maskScaleValue.current, canvasRatio), page = getLayoutOffsets();
+    const all = objectsRef.current, was = all.find(z => z.id === id), o = was && stretch ? stretched(was, stretch) : was && (k !== 1 || rot !== undefined) ? { ...was, ...pinchResult(was, k, rot ?? (was.rot || 0), z => plainTextBox(z, true)) } : was, eg = imageState && layoutGeometry(layout, imageState.baseW * scale, imageState.baseH * scale, maskScaleValue.current, liveRatio.current ?? canvasRatio), page = getLayoutOffsets();
     if (!o || !eg || !page) return null;
     const tW = Math.max(1, eg.cw | 0), tH = Math.max(1, eg.ch | 0), win = part === 'object' ? liftWindow(o, tW / page.cw, liftWide(o)) : { x: 0, y: 0, w: tW, h: tH };
     if (win.w * win.h > 24_000_000) return null;
@@ -5232,7 +5236,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 第十四輪：一張圖模式畫布永遠畫整張（清晰度固定 1 倍，記憶體跟 1 倍時一樣）—— 放大後才交得出整張那層給原生 */
     const fitFullNow = targetCanvas === canvasRef.current && !previewCapture && fitDensity(), keepFF = forceFullPreviewRef.current;
     if (fitFullNow) forceFullPreviewRef.current = true;
-    try { return renderCollageScene({ liftPart: liftPartRef.current, liveMaskScale, maskScaleValue, photoRegionRef, objectsRef, committedImageTransform, liveHolesRef, committedHoles, imageState, layout, canvasRatio, chromeSelectionRef, targetCanvas, canvasRef, motionTransitionUntilRef, regionSceneStamp, selectedRegionPhotoRef, creativeSeam, regionHold, swapPaintForced, regionColour, regionSpatial, activeTab, previewCapture, baseEditingWas, baseEditGate, imageStateRef, leavingRef, activePointers, regionPaintRef, regionSliderHeld, objComposite, regionPreflight, regionSelectionFeedbackPending, decodedRegionPhotos, objDragRef, objPinchRef, objStretchRef, baseDragRef, basePinchRef, viewPinchRef, wheelUntilRef, regionGpuSceneKey, renderScale, regionColourActive, regionSpatialActive, animRef, regionEffectCapacity, regionWarmStage, regionPlacements, aroundBdRef, renderToCanvasRef, regionSpatialInput, placeOverMain, sceneColourWarmKey, regionTouches, adjustSubRef, activeTabRef, swapHoverRef, editingTextId, objCompositeBaseRef, compactSceneValue, maskSliderLive, objCompositePrewarm, objWarmStage, objPlacement, vidScratchRef, objGpuIdsRef, objFxCache, allSliderHeld, allBlendToolRef, allBlendStamp, allBlendKeyRef, allBlendDummy, allBlend, simpleAllFxRef, regionSceneKey, regionBlend, regionBlendTool, motionFrameRef, forceFullPreviewRef, motionLockRef, stageRef, sceneTileWindow, isLargeNativePhotoRegion, baseCssWRef, pinchBackingCapacity, polaPhotoRef, tunePrewarmPass, shapeSel, regionPhotoEditingRef, motionTargetFlashRef, swapSource, interactionRef, backdropSceneFingerprint, lutRevision, drawnScaleRef, lastMainDrawRef, lastPatternPaintRef, hideChromeRef, linkMode, glowIdle, guides, patternSceneIdentity, getHoleSize, holeType, customText, patternBaseRef, bvEdit, fxCanvasOf, baseVidCoverRef, maskImageState, patternType, baseMaskCanvasRef, maskTransform, maskColor, dotColor, dotGap, dotSize, dotSquash, stripeN, stripeDir, stripeA, stripeB, maskCacheKeyRef, fullMaskCanvasRef, regionDrawables, objEditImage, seamFlats, exportFlats, seamLiveRef, holeBackdropCanvasRef, regionAllRef, globalInner, aabbOf, tunePrewarmId, backdropObjectTokens, backdropObjectSerial, backdropPrefix, objDragging, objPinching, objStretching, tuningEdge, holeAngle, isHoleFullyInsideMask, basePatRef, cutMaskCacheKeyRef, editCaretRef, editingFieldRef, editingTextRef, fxTick, glowBmpRef, glowLayerCacheRef, glowLayerRef, glowMode, holeBdKeyRef, holeGlow, holeGlowColor, holeTopCacheRef, linkColor, linkGlowScratchRef, linkGlowTilesRef, linkLightCacheRef, lowerMaskCanvasRef, maxZoomRef, moShapeAmpRef, moShapeCfgRef, staticObjectTilesRef, symbolSizeTuningRef, viewTRef, waveObjectCanvasRef, sliderHeld, CreativeSeamless, applyPhotoFx, supportsResidentPhotoEffects, hasPhotoFx, getLoadedLut, warmPhotoFxSurface, warmPhotoSceneColour, awaitPhotoIdle, warmLowfiLut, PhotoSceneColour, supportsSceneColour, regionFrameOverlay: simple }); } finally {
+    try { return renderCollageScene({ liftPart: liftPartRef.current, liveMaskScale, liveRatio, maskScaleValue, photoRegionRef, objectsRef, committedImageTransform, liveHolesRef, committedHoles, imageState, layout, canvasRatio, chromeSelectionRef, targetCanvas, canvasRef, motionTransitionUntilRef, regionSceneStamp, selectedRegionPhotoRef, creativeSeam, regionHold, swapPaintForced, regionColour, regionSpatial, activeTab, previewCapture, baseEditingWas, baseEditGate, imageStateRef, leavingRef, activePointers, regionPaintRef, regionSliderHeld, objComposite, regionPreflight, regionSelectionFeedbackPending, decodedRegionPhotos, objDragRef, objPinchRef, objStretchRef, baseDragRef, basePinchRef, viewPinchRef, wheelUntilRef, regionGpuSceneKey, renderScale, regionColourActive, regionSpatialActive, animRef, regionEffectCapacity, regionWarmStage, regionPlacements, aroundBdRef, renderToCanvasRef, regionSpatialInput, placeOverMain, sceneColourWarmKey, regionTouches, adjustSubRef, activeTabRef, swapHoverRef, editingTextId, objCompositeBaseRef, compactSceneValue, maskSliderLive, objCompositePrewarm, objWarmStage, objPlacement, vidScratchRef, objGpuIdsRef, objFxCache, allSliderHeld, allBlendToolRef, allBlendStamp, allBlendKeyRef, allBlendDummy, allBlend, simpleAllFxRef, regionSceneKey, regionBlend, regionBlendTool, motionFrameRef, forceFullPreviewRef, motionLockRef, stageRef, sceneTileWindow, isLargeNativePhotoRegion, baseCssWRef, pinchBackingCapacity, polaPhotoRef, tunePrewarmPass, shapeSel, regionPhotoEditingRef, motionTargetFlashRef, swapSource, interactionRef, backdropSceneFingerprint, lutRevision, drawnScaleRef, lastMainDrawRef, lastPatternPaintRef, hideChromeRef, linkMode, glowIdle, guides, patternSceneIdentity, getHoleSize, holeType, customText, patternBaseRef, bvEdit, fxCanvasOf, baseVidCoverRef, maskImageState, patternType, baseMaskCanvasRef, maskTransform, maskColor, dotColor, dotGap, dotSize, dotSquash, stripeN, stripeDir, stripeA, stripeB, maskCacheKeyRef, fullMaskCanvasRef, regionDrawables, objEditImage, seamFlats, exportFlats, seamLiveRef, holeBackdropCanvasRef, regionAllRef, globalInner, aabbOf, tunePrewarmId, backdropObjectTokens, backdropObjectSerial, backdropPrefix, objDragging, objPinching, objStretching, tuningEdge, holeAngle, isHoleFullyInsideMask, basePatRef, cutMaskCacheKeyRef, editCaretRef, editingFieldRef, editingTextRef, fxTick, glowBmpRef, glowLayerCacheRef, glowLayerRef, glowMode, holeBdKeyRef, holeGlow, holeGlowColor, holeTopCacheRef, linkColor, linkGlowScratchRef, linkGlowTilesRef, linkLightCacheRef, lowerMaskCanvasRef, maxZoomRef, moShapeAmpRef, moShapeCfgRef, staticObjectTilesRef, symbolSizeTuningRef, viewTRef, waveObjectCanvasRef, sliderHeld, CreativeSeamless, applyPhotoFx, supportsResidentPhotoEffects, hasPhotoFx, getLoadedLut, warmPhotoFxSurface, warmPhotoSceneColour, awaitPhotoIdle, warmLowfiLut, PhotoSceneColour, supportsSceneColour, regionFrameOverlay: simple }); } finally {
       const mix = enterMixRef.current;
       if (mix && animRef.current && targetCanvas === canvasRef.current && !previewCapture && performance.now() >= motionTransitionUntilRef.current) canvasMix(targetCanvas, mix.from, smooth(mix.spent / 240));
  forceFullPreviewRef.current = keepFF; }
@@ -5274,7 +5278,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const photoDirtyRect = (index: number, sC: number, exact = false) => {
     const region = photoRegionRef.current, t = imageTransform;
     if (!region || !imageState || !t) return null;
-    const offsC = layoutGeometry(layout, imageState.baseW * sC, imageState.baseH * sC, maskScaleValue.current, canvasRatio);
+    const offsC = layoutGeometry(layout, imageState.baseW * sC, imageState.baseH * sC, maskScaleValue.current, liveRatio.current ?? canvasRatio);
     const rw = t.w * sC, rh = t.h * sC, rects = regionRects(region, rw, rh), r = rects[index];
     if (!r) return null;
     // 無縫羽化最寬＝最小那一格短邊的 25%（seamGeometry：.012＋.238）；沒開無縫也留著，寧可多傳一點
@@ -5287,9 +5291,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
      以前放 lutRevision：點了整體濾鏡 F9、拖的時候 F9 的色表剛載好，整張拼圖被判成要重拼一次（實機拖動中插進一格 35ms） */
   const photoLutTokens = (region: PhotoRegion) => region.photos.map(p => { const id = (p.fx as PhotoFx | undefined)?.lut; return id ? `${id}:${lutObjectId(getLoadedLut(id))}` : ''; }).join(',');
   const globalSceneKey = (region: PhotoRegion, transform: typeof imageTransform) =>
-    JSON.stringify([{ ...region, globalFx: undefined }, transform, layout, canvasRatio, maskScaleValue.current, photoLutTokens(region)], compactSceneValue);
+    JSON.stringify([{ ...region, globalFx: undefined }, transform, layout, liveRatio.current ?? canvasRatio, maskScaleValue.current, photoLutTokens(region)], compactSceneValue);
   const globalSceneViewKey = (transform: typeof imageTransform) =>
-    JSON.stringify([transform, layout, canvasRatio, maskScaleValue.current, photoRegionRef.current ? photoLutTokens(photoRegionRef.current) : ''], compactSceneValue);
+    JSON.stringify([transform, layout, liveRatio.current ?? canvasRatio, maskScaleValue.current, photoRegionRef.current ? photoLutTokens(photoRegionRef.current) : ''], compactSceneValue);
   const globalSceneWithoutPhotoColour = (region: PhotoRegion, index: number) =>
     globalSceneKey({ ...region, photos: region.photos.map((photo, i) => i === index ? { ...photo, fx: undefined } : photo) }, imageTransform);
   const supportsResidentGlobalTune = (region: PhotoRegion | null, gfx: PhotoFx | undefined, index: number | null) => {
@@ -5428,7 +5432,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
             const cap = regionEffectCapacity(photo, dirtyIndex, w, h, Math.max(Math.abs(imageTransform.w), Math.abs(imageTransform.h)) * comp.sC);
             const scale = Math.min(1, cap / Math.max(w, h));
             const photoW = Math.max(1, Math.round(w * scale)), photoH = Math.max(1, Math.round(h * scale));
-            const offs = layoutGeometry(layout, imageState.baseW * comp.sC, imageState.baseH * comp.sC, maskScaleValue.current, canvasRatio);
+            const offs = layoutGeometry(layout, imageState.baseW * comp.sC, imageState.baseH * comp.sC, maskScaleValue.current, liveRatio.current ?? canvasRatio);
             const sx = drag.width / offs.cw, sy = drag.height / offs.ch;
             const x0 = (offs.ix + (imageTransform.x + cell.x * imageTransform.w) * comp.sC) * sx;
             const y0 = (offs.iy + (imageTransform.y + cell.y * imageTransform.h) * comp.sC) * sy;
@@ -5841,7 +5845,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   let spatialWorkFail = '';
   const nativeSpatialWorking = (colour: PhotoFx | null, hybrid = false): { w: number; h: number; data: Uint8ClampedArray } | null => {
     if (!imageState) { spatialWorkFail = '沒有底圖'; return null; }
-    const g1 = layoutGeometry(layout, imageState.baseW, imageState.baseH, maskScaleValue.current, canvasRatio);
+    const g1 = layoutGeometry(layout, imageState.baseW, imageState.baseH, maskScaleValue.current, liveRatio.current ?? canvasRatio);
     const s = 800 / Math.max(1, g1.cw, g1.ch);
     const c = document.createElement('canvas'), flat = document.createElement('canvas');
     const keepForce = forceFullPreviewRef.current;
@@ -6033,7 +6037,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /** 照片那一塊（所有格子合起來的範圍）佔整個拼圖的比例（0～1）。放大中、整體有空間特效時，蓋上去的那層和正式畫面都只到這裡 */
   const globalPhotoClip = (sC: number) => {
     if (!imageState) return null;
-    const offsC = layoutGeometry(layout, imageState.baseW * sC, imageState.baseH * sC, maskScaleValue.current, canvasRatio);
+    const offsC = layoutGeometry(layout, imageState.baseW * sC, imageState.baseH * sC, maskScaleValue.current, liveRatio.current ?? canvasRatio);
     const t = imageTransform, cw = Math.max(1e-6, offsC.cw), ch = Math.max(1e-6, offsC.ch);
     const x0 = offsC.ix + t.x * sC, y0 = offsC.iy + t.y * sC, x1 = x0 + t.w * sC, y1 = y0 + t.h * sC;
     const clamp = (v: number) => Math.max(0, Math.min(1, v));
@@ -6101,7 +6105,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       stabilityCrumb('放大拖單張：整張套好', true);
     }
     /* 調的那一張在畫面上的位置（畫面像素）：照片範圍以「拼圖寬高」為 1 的比例，再換成畫面那一塊的像素 */
-    const o = layoutGeometry(layout, imageState.baseW, imageState.baseH, maskScaleValue.current, canvasRatio);
+    const o = layoutGeometry(layout, imageState.baseW, imageState.baseH, maskScaleValue.current, liveRatio.current ?? canvasRatio);
     const m = mainWindowMap(main);
     const px = main.width / Math.max(1e-6, m.wf * o.cw), py = main.height / Math.max(1e-6, m.hf * o.ch);
     const x0 = m.fx((o.ix + t.x + cell.x * t.w) / o.cw), y0 = m.fy((o.iy + t.y + cell.y * t.h) / o.ch);
@@ -6460,14 +6464,16 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       globalInner.current = true;
       try { renderScene(targetCanvas, renderScale, false); } finally { globalInner.current = false; }
       /* 分塊存大圖時這張畫布只是整張的一塊（win＝這一塊在整張的位置）；邊緣跟畫照片時用同一個取整方式 */
-      const win = sceneTileWindow.current, eg = layoutGeometry(layout, imageState.baseW * renderScale, imageState.baseH * renderScale, maskScaleValue.current, canvasRatio);
+      const win = sceneTileWindow.current, eg = layoutGeometry(layout, imageState.baseW * renderScale, imageState.baseH * renderScale, maskScaleValue.current, liveRatio.current ?? canvasRatio);
       const pw = imageTransform.w * renderScale, ph = imageTransform.h * renderScale, px = eg.ix + imageTransform.x * renderScale, py = eg.iy + imageTransform.y * renderScale;
       const X = (v: number) => Math.min(targetCanvas.width, Math.max(0, scenePixelEdge(px + v * pw, 1, -(win?.x ?? 0)))), Y = (v: number) => Math.min(targetCanvas.height, Math.max(0, scenePixelEdge(py + v * ph, 1, -(win?.y ?? 0))));
       applyGlobalInPlace(targetCanvas, gfx, regionRects(region, pw, ph).filter((_, i) => region.photos[i]?.src).map(r => [X(r.x), Y(r.y), X(r.x + r.w), Y(r.y + r.h)]));
       return;
     }
-    const t = imageTransform;
-    const g1 = layoutGeometry(layout, imageState.baseW, imageState.baseH, maskScaleValue.current, canvasRatio);
+    /* 切換比例的途中：底圖的位置也用中間的樣子（跟 renderCollageScene 同一個換算） */
+    const t = liveRatio.current === null ? imageTransform : reframeBasePhoto(imageTransform, { ...layoutGeometry(layout, imageState.baseW, imageState.baseH, maskScaleValue.current, canvasRatio), layout },
+      { ...layoutGeometry(layout, imageState.baseW, imageState.baseH, maskScaleValue.current, liveRatio.current), layout }, imageState.baseW, imageState.baseH, !!region.multi || region.photos.length > 1, AROUND);
+    const g1 = layoutGeometry(layout, imageState.baseW, imageState.baseH, maskScaleValue.current, liveRatio.current ?? canvasRatio);
         /* 預覽：照片只要跟螢幕實際的裝置像素一樣細就好，不用畫布為了圖形邊緣多給的 SUPERSAMPLE 倍（見 regionEffectCapacity）；
        不超過 4096。存檔用成品的解析度 */
     /* 而且拼的解析度一級一級（每級 √2 倍），一定不小於螢幕需要的：放大縮小時大部分的格子都不用重拼、重算，
@@ -6620,7 +6626,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       else { winOverlay.current = null; mainUnderKey.current = ''; }
       return;
     }
-    const offsC = layoutGeometry(layout, imageState.baseW * sC, imageState.baseH * sC, maskScaleValue.current, canvasRatio);
+    const offsC = layoutGeometry(layout, imageState.baseW * sC, imageState.baseH * sC, maskScaleValue.current, liveRatio.current ?? canvasRatio);
     const kx = G.width / Math.max(1, offsC.cw), ky = G.height / Math.max(1, offsC.ch);
     const rects = regionRects(region, t.w * sC, t.h * sC);
     const tag = hashKey(key + '|' + JSON.stringify(gfx));
@@ -7922,12 +7928,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
      按下去先由原生蓋住（畫面看起來沒變），新版面在底下排好、照片和上層圖都換好，再由原生整張連續變形過去（ABAICollageMorph.swift）。
      連續按：從畫面上這一刻的樣子接著變。碰到畫面、切頁就立刻收掉，露出底下已經好的那一版 */
   const switchRef = useRef<{ tok: number; one: boolean; ready: boolean } | null>(null), switchWait = useRef<(() => void) | null>(null);
-  const pictureBox = (): MorphBox | null => {
-    const r = motionFrameRef.current?.getBoundingClientRect(), g = getLayoutOffsetsRef.current?.(), st = imageStateRef.current;
-    if (!r || !g || !st || !(r.width > 0) || !(g.cw > 0) || !(g.iw > 0)) return null;
-    const x = r.width / g.cw, y = r.height / g.ch;
-    return { rect: [r.left, r.top, r.width, r.height], photo: [r.left + g.ix * x, r.top + g.iy * y, g.iw * x, g.ih * y], scale: Math.max(g.iw * x / Math.max(1, st.baseW), g.ih * y / Math.max(1, st.baseH)) };
-  };
+  const pictureBox = () => { const r = motionFrameRef.current?.getBoundingClientRect(); return r && r.width > 0 && imageStateRef.current ? { rect: [r.left, r.top, r.width, r.height] } : null; };
   const frames = (n: number) => new Promise<void>(done => { const f = () => { if (n-- > 0) requestAnimationFrame(f); else done(); }; f(); });
   /** 新版面排好、不再重畫了（圖案重新產生會多畫一次） */
   const paintsSettled = async (alive: () => boolean) => {
@@ -7942,6 +7943,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (one && !simple && paintSeqRef.current !== overlayAckRef.current) overlayPaintedRef.current();
   };
   const dropSwitch = () => {
+    endRatioRef.current();
     const w = switchRef.current; if (!w) return;
     const L = nativeLayerRef.current, first = switchWait.current; switchWait.current = null; first?.();
     if (w.one) { if (L) L.pinned = false; if (!w.ready) { if (!simple) setOverlaySide('web'); regionPaintRef.current?.(); } }
@@ -7950,6 +7952,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   };
   useEffect(() => () => { if (switchRef.current) { switchRef.current = null; void collageMorph({ do: 'drop' }); } }, []);
   const switchSmoothly = (change: () => void) => {
+    endRatioRef.current();
     const L = nativeLayerRef.current, cv = canvasRef.current, el = stageRef.current, was = switchRef.current, from = pictureBox(), note = (o: object) => { const g = globalThis as any; (g.__abaiSwitch ||= []).push(o); if (g.__abaiSwitch.length > 40) g.__abaiSwitch.shift(); };
     if (!el || !cv || !from || activeTabRef.current === 'motion' || motionLockRef.current || viewPinchRef.current || (slideRef.current && !was?.one)) { dropSwitch(); change(); return; }
     if (switchWait.current) { const first = switchWait.current; switchWait.current = null; flushSync(first); }
@@ -7958,7 +7961,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const one = !!L?.canMorph && (simple ? soloViewRef.current && !isWebMotion() : creativeSoloRef.current && !isWebMotion() && ovSideRef.current === 'native');
     switchRef.current = { tok, one, ready: false };
     if (!one) {
-      /* 網頁自己畫整張（有影片、背景遮罩…）或原生手上還沒有最新的樣子：停在現在的畫面，新的好了再淡過去 */
+      /* 網頁自己畫整張（有影片、背景遮罩…）或原生手上還沒有最新的樣子：停在現在的畫面，新的好了就換 */
       let ran = false; const run = () => { if (!ran) { ran = true; change(); } }; switchWait.current = run;
       void Promise.race([collageMorph({ do: 'hold', id: tok, stage, whole: true }), new Promise<null>(done => setTimeout(() => done(null), 200))]).then(async r => {
         if (!alive()) { run(); return; }
@@ -7967,8 +7970,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         await paintsSettled(alive);
         const lim = performance.now() + 500; while (alive() && nativeLayerRef.current && !nativeLayerRef.current.quiet() && performance.now() < lim) await frames(1);
         await frames(2); if (!alive()) return;
-        const wait = Math.round(performance.now() - t0), why = (await collageMorph({ do: 'go', id: tok }))?.why;
-        note({ kind: '淡過去', wait, why }); endSwitch(tok);
+        note({ kind: '備好才換', wait: Math.round(performance.now() - t0) }); void collageMorph({ do: 'drop', id: tok }); endSwitch(tok);
       });
       return;
     }
@@ -7986,10 +7988,78 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const lim = performance.now() + 700; while (alive() && !L!.quiet() && performance.now() < lim) await frames(1);
       await frames(2); if (!alive()) return;
       switchRef.current!.ready = true;
-      const to = pictureBox(), wait = Math.round(performance.now() - t0), why = to ? (await collageMorph({ do: 'go', id: tok, ...to, dur: .42 }))?.why : 'noBox';
-      note({ kind: '變形', wait, why, from: from.rect, to: to?.rect });
-      if (alive()) { if (why) void collageMorph({ do: 'drop', id: tok }); endSwitch(tok); }
+      note({ kind: '備好才換', wait: Math.round(performance.now() - t0) });
+      await collageMorph({ do: 'drop', id: tok }); if (alive()) endSwitch(tok);
     })();
+  };
+  /* 12/29（使用者：排版、比例切換的過渡看起來像疊畫；排版不要動畫，只有比例要）：
+     比例＝每一格都用中間的比例真的重畫一次，照片、色塊、圖案各自走到新位置，畫面上永遠只有一張（跟拖佔比同一條路，不是新舊兩張疊著淡）。
+     途中再按別的比例就從現在的樣子接著走；碰到畫面或別的按鈕就直接到定位。 */
+  type RatioBox = { w: number; h: number; k: number; tx: number; ty: number };
+  const ratioRun = useRef<{ target: CanvasRatio; from: RatioBox; to: RatioBox; now: RatioBox; t0: number; raf: number; cost: number[]; n: number; began: number; turns: number } | null>(null);
+  const endRatioRef = useRef(() => {});
+  const placeRatio = (b: RatioBox, ratio: number) => {
+    const frame = motionFrameRef.current; if (!frame || !imageState) return false;
+    liveRatio.current = ratio; viewTRef.current = { k: 1, tx: 0, ty: 0 };
+    const w = b.w * b.k, h = b.h * b.k;
+    if (frame.parentElement) { frame.parentElement.style.transition = 'none'; frame.parentElement.style.transform = `translate(${b.tx}px, ${b.ty}px)`; }
+    frame.style.transition = 'none'; frame.style.transform = ''; frame.style.width = `${w}px`; frame.style.height = `${h}px`; sizeChrome(w, h, b.tx, b.ty);
+    return true;
+  };
+  const paintRatio = (b: RatioBox, ratio: number) => {
+    const canvas = canvasRef.current; if (!canvas || !imageState || !placeRatio(b, ratio)) return;
+    const cs = collageSizeOf(layout, imageState.baseW, imageState.baseH, maskScale, ratio);
+    baseCssWRef.current = b.w; previewScaleRef.current = fitScale(b.w, cs.w, 1); lastPatternPaintRef.current = null;
+    renderToCanvasRef.current(canvas, previewScaleRef.current);
+    const rect = document.querySelector('[data-base-selection-rect]') as SVGRectElement | null;
+    if (rect) {
+      const g = layoutGeometry(layout, imageState.baseW, imageState.baseH, maskScale, ratio);
+      rect.ownerSVGElement?.setAttribute('viewBox', `0 0 ${g.cw} ${g.ch}`);
+      for (const [n, v] of [['x', g.ix], ['y', g.iy], ['width', g.iw], ['height', g.ih]] as const) rect.setAttribute(n, String(v));
+    }
+    flushSync(() => occupancyBus.current.forEach(f => f()));
+  };
+  endRatioRef.current = () => {
+    const a = ratioRun.current; if (!a) return;
+    ratioRun.current = null; cancelAnimationFrame(a.raf); window.removeEventListener('pointerdown', ratioTouch, true); window.removeEventListener('click', ratioTouch, true);
+    placeRatio(a.to, canvasRatioValue(a.target));   // 框先到定位（半路停下來時，畫面更新不一定會重寫這些值）
+    liveRatio.current = null; liveMaskScale.current = null; seamLiveRef.current = false;
+    const same = a.target === canvasRatio;
+    flushSync(() => { setRatioPick(null); setViewT(v => v.k === 1 && !v.tx && !v.ty ? v : { k: 1, tx: 0, ty: 0 }); if (!same) setCanvasRatio(a.target); });
+    if (same) regionPaintRef.current?.();
+    webHoldRef.current(false);
+    const g = globalThis as any; (g.__abaiSwitch ||= []).push({ kind: '比例', ms: Math.round(performance.now() - a.began), frames: a.n, turns: a.turns, cost: Math.max(0, ...a.cost) }); if (g.__abaiSwitch.length > 40) g.__abaiSwitch.shift();
+  };
+  const ratioTouchFn = useRef((e: Event) => { if (!(e.target instanceof Element && e.target.closest('[data-photo-ratio-control]'))) endRatioRef.current(); }), ratioTouch = ratioTouchFn.current;
+  useEffect(() => () => { const a = ratioRun.current; ratioRun.current = null; if (a) cancelAnimationFrame(a.raf); window.removeEventListener('pointerdown', ratioTouch, true); window.removeEventListener('click', ratioTouch, true); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  const ratioSmoothly = (target: CanvasRatio) => {
+    const stage = stageRef.current, was = ratioRun.current;
+    if (target === (was?.target ?? canvasRatio)) return;
+    if (!stage || !imageState || !baseCss || !canvasRef.current || activeTabRef.current === 'motion' || motionLockRef.current || viewPinchRef.current || (!was && slideRef.current && !switchRef.current)) { dropSwitch(); setCanvasRatio(target); return; }
+    if (!was) dropSwitch();
+    const b = stage.getBoundingClientRect(), cs = collageSizeOf(layout, imageState.baseW, imageState.baseH, maskScale, target), fit = creativePreviewFit(b.width, b.height, cs.w, cs.h);
+    const from = was?.now ?? { w: baseCss.w, h: baseCss.h, ...viewTRef.current }, to = { w: cs.w * fit, h: cs.h * fit, k: 1, tx: 0, ty: 0 };
+    flushSync(() => setRatioPick(target));
+    const run = ratioRun.current = { target, from, to, now: from, t0: 0, raf: 0, cost: was?.cost ?? [], n: was?.n ?? 0, began: was?.began ?? performance.now(), turns: was ? was.turns + 1 : 0 };
+    if (was) cancelAnimationFrame(was.raf); else {
+      seamLiveRef.current = true; webHoldRef.current(true); liveMaskScale.current = maskScale; liveRatio.current = canvasRatioValue(canvasRatio);
+      window.addEventListener('pointerdown', ratioTouch, true); window.addEventListener('click', ratioTouch, true);
+    }
+    /* 起步要柔、到定位也要柔（臨界阻尼）；第一格先照現在的樣子畫一次，換成同一層畫的那一下在這裡付掉，畫好才開始算時間 */
+    const ease = (u: number) => (1 - (1 + 9 * u) * Math.exp(-9 * u)) / (1 - 10 * Math.exp(-9)), mix = (x: number, y: number, e: number) => x + (y - x) * e;
+    const tick = (now: number) => {
+      if (ratioRun.current !== run) return;
+      if (!run.t0 && run.n) run.t0 = now - 1000 / 60;   // 途中改按別的：不停頓，馬上接著走
+      const u = run.t0 ? Math.min(1, (now - run.t0) / 380) : 0, e = ease(u);
+      if (u >= 1) { paintRatio(to, canvasRatioValue(target)); run.n++; endRatioRef.current(); return; }
+      run.now = { w: mix(from.w, to.w, e), h: mix(from.h, to.h, e), k: mix(from.k, 1, e), tx: mix(from.tx, 0, e), ty: mix(from.ty, 0, e) };
+      const s0 = performance.now(); paintRatio(run.now, run.now.w / run.now.h); run.n++; run.cost.push(Math.round(performance.now() - s0));
+      /* 東西太多、每格要畫很久：一頓一頓的比直接換更難看 → 直接到定位（第一格含上傳，不算） */
+      if (run.cost.length >= 4 && run.cost.slice(-3).every(v => v > 45)) { endRatioRef.current(); return; }
+      if (!run.t0) run.t0 = performance.now();
+      run.raf = requestAnimationFrame(tick);
+    };
+    run.raf = requestAnimationFrame(tick);
   };
   const switchSmoothlyRef = useRef(switchSmoothly); switchSmoothlyRef.current = switchSmoothly;
   const slideOnePiece = (entering: boolean, clock: number): boolean => {
@@ -8989,7 +9059,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const ratioControls = <div className="flex flex-col min-w-0" data-photo-ratio-control>
     <span className="text-[10px] font-bold text-[#888] mb-2 tracking-widest">比例</span>
     <div className="h-9 grid grid-cols-5 gap-1 bg-[#111] border border-[#222] p-1 rounded-[6px]">
-      {CANVAS_RATIO_BUTTONS.map(([label,portrait,landscape])=><button key={label} onClick={()=>switchSmoothly(()=>setCanvasRatio(current=>nextCanvasRatio(current,portrait,landscape,!!photoRegion?.landscape) as CanvasRatio))} className={`min-w-0 rounded-[3px] text-[9px] font-bold tabular-nums ${ratioButtonActive(canvasRatio,portrait,landscape)?'bg-white text-black':'text-[#777]'}`}>{label}</button>)}
+      {CANVAS_RATIO_BUTTONS.map(([label,portrait,landscape])=><button key={label} onClick={()=>ratioSmoothly(nextCanvasRatio(ratioRun.current?.target??canvasRatio,portrait,landscape,!!photoRegion?.landscape) as CanvasRatio)} className={`min-w-0 rounded-[3px] text-[9px] font-bold tabular-nums ${ratioButtonActive(ratioPick??canvasRatio,portrait,landscape)?'bg-white text-black':'text-[#777]'}`}>{label}</button>)}
     </div>
   </div>;
   const layoutThumbnail=(rects:any[],active=false,large=false) => large?<svg viewBox="0 0 100 100" className="w-full h-full text-white/60">

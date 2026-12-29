@@ -474,7 +474,7 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
     o.style.left = `${-G.pad * cw}px`; o.style.top = `${-G.pad * cw}px`;
     o.style.width = `${o.width * G.cell * cw}px`; o.style.height = `${o.height * G.cell * cw}px`;
   }, []);
-  /* ── 縮放（跟編輯頁同一套手感）：兩指縮放、放大後單指移動、連點兩下放大；畫筆／擦除時單指是畫，只有兩指會動畫面。
+  /* ── 縮放（跟編輯頁同一套手感）：兩指縮放、放大後單指移動；畫筆／擦除時單指是畫，只有兩指會動畫面。
      放大時點由 DotZoomGL 每一格照現在的倍率重新畫，不是把畫好的圖拉大，所以不會糊 ── */
   const zoomLayer = useRef<HTMLDivElement>(null), sharpCvs = useRef<HTMLCanvasElement>(null), sharp = useRef<DotZoomGL | null>(null), sharpBits = useRef(true);
   const drawSharp = useCallback(() => {

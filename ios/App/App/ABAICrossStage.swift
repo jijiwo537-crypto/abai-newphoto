@@ -366,7 +366,7 @@ final class ABAICrossLiftView: UIView {
             while seams.count > xs.count { seams.removeLast().removeFromSuperlayer() }
             while seams.count < xs.count { let l = CALayer(); layer.addSublayer(l); seams.append(l) }
             for (l, x) in zip(seams, xs) { l.backgroundColor = seamColor.cgColor; l.frame = CGRect(x: strip.minX + x - seamWidth / 2, y: strip.minY, width: seamWidth, height: strip.height) }
-            lift.aboveBox = region
+            lift.aboveBox = region; lift.seams = xs; lift.seamWidth = seamWidth
         }
     }
 }

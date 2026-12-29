@@ -31,15 +31,17 @@ test('放大後放手：照片的邊不會離開舞台；超過上限會回到�
   const z = make(); pinch(z, [{ x: 100, y: 200 }, { x: 110, y: 200 }], [{ x: -150, y: 0 }, { x: 180, y: 0 }]); assert.ok(z.cam.k > 5); run(z);
   assert.equal(z.cam.k, 5); const l = z.legal(z.cam); assert.ok(Math.abs(l.tx - z.cam.tx) < 1e-9 && Math.abs(l.ty - z.cam.ty) < 1e-9);
 });
-test('連點兩下放大到 2.5 倍、再點兩下回來；關掉連點就不動', () => {
+test('連點兩下不會放大；藝術效果放大後點兩下回原本大小', () => {
   const tap = (z, t) => { z.fingers([{ x: 50, y: 50 }], t); z.fingers([], t + .05); };
-  const z = make(); tap(z, 1); tap(z, 1.2); run(z); assert.equal(z.cam.k, 2.5); tap(z, 3); tap(z, 3.2); run(z); assert.equal(z.cam.k, 1);
-  const o = make(); o.taps = false; tap(o, 1); tap(o, 1.2); assert.equal(o.busy, false); assert.equal(o.cam.k, 1);
+  for (const reset of [false, true]) {
+    const z = make(); z.tapReset = reset; tap(z, 1); tap(z, 1.2); assert.equal(z.busy, false); assert.equal(z.cam.k, 1);
+    z.set({ k: 2, tx: 0, ty: 0 }); tap(z, 3); tap(z, 3.2); run(z); assert.equal(z.cam.k, reset ? 1 : 2);
+  }
 });
 test('沒放大時單指拖不會動照片', () => { const z = make(); z.fingers([{ x: 0, y: 0 }], 1); z.move([{ x: 80, y: 0 }], 1.1); z.fingers([], 1.2); assert.deepEqual(z.cam, { k: 1, tx: 0, ty: 0 }); });
 test('原生那一份的常數跟網頁相同', () => {
   const s = fs.readFileSync('ios/App/App/ABAIPhotoZoom.swift', 'utf8'), t = fs.readFileSync('utils/photoZoom.ts', 'utf8');
-  for (const v of ['26', '6', '2.5']) assert.ok(s.includes(v) && t.includes(v));
+  for (const v of ['26', '6']) assert.ok(s.includes(v) && t.includes(v));
 });
 test('點陣放大：每個像素被點蓋住的面積加起來＝點的大小', () => {
   const n = 200, out = new Float32Array(n * 4), at = i => 10.3 + i * 7.77, h = 1.9; dotAxis(out, n, 20, at, h); const sum = new Array(20).fill(0);

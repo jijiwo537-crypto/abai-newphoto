@@ -2406,8 +2406,8 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     /// do＝hold（蓋住，畫面看起來沒變）／go（變成新的樣子，走完才回覆）／drop（馬上收掉）／stat
     @objc func morph(_ call: CAPPluginCall) {
         func box(_ k: String) -> CGRect { let a = (call.getArray(k) ?? []).compactMap { ($0 as? NSNumber)?.doubleValue }; return a.count == 4 ? CGRect(x: a[0], y: a[1], width: a[2], height: a[3]) : .zero }
-        let what = call.getString("do") ?? "", id = call.getInt("id") ?? 0, stage = box("stage"), rect = box("rect"), photo = box("photo")
-        let scale = CGFloat(call.getDouble("scale") ?? 1), dur = call.getDouble("dur") ?? 0.42, whole = call.getBool("whole") ?? false
+        let what = call.getString("do") ?? "", id = call.getInt("id") ?? 0, stage = box("stage"), rect = box("rect")
+        let whole = call.getBool("whole") ?? false
         DispatchQueue.main.async {
             switch what {
             case "hold":
@@ -2417,10 +2417,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 guard let v = self.view, v.lastDrawReady else { call.resolve(["ok": false]); return }
                 let mid = CGPoint(x: stage.midX, y: stage.midY), c = v.backs.last { $0.rect.contains(mid) }?.color
                 let color = c.map { UIColor(red: $0.red, green: $0.green, blue: $0.blue, alpha: 1) } ?? .black
-                call.resolve(["ok": self.morphing.hold(id: id, stage: s, rect: rect.offsetBy(dx: at.x, dy: at.y), photo: photo.offsetBy(dx: at.x, dy: at.y), scale: scale, color: color, picture: v, web: web)])
-            case "go":
-                let at = self.bridge?.webView?.frame.origin ?? .zero
-                self.morphing.go(id: id, to: rect.offsetBy(dx: at.x, dy: at.y), photo: photo.offsetBy(dx: at.x, dy: at.y), scale: scale, dur: dur, picture: self.view) { call.resolve(["why": $0]) }
+                call.resolve(["ok": self.morphing.hold(id: id, stage: s, rect: rect.offsetBy(dx: at.x, dy: at.y), color: color, picture: v, web: web)])
             case "drop": if id == 0 || id == self.morphing.id { self.morphing.drop() }; call.resolve()
             default: let o = self.morphing.stat(); if call.getBool("reset") ?? false { self.morphing.resetStat() }; call.resolve(o)
             }

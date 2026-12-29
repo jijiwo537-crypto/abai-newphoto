@@ -1,3 +1,4 @@
+import { guideBeside } from '../utils/seamGuide';
 import type { MultiPageTemplate } from '../utils/homeTemplates';
 import { pinchRotation, pinchScale } from '../utils/pinchTransform';
 import { collectRecording, videoReachesEnd, IncompleteVideoError } from '../utils/videoCompletion';
@@ -4610,7 +4611,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       return true;
     }).map(g => (g.type === 'horizontal' && pr && g.x0 == null)
       ? { ...g, x0: pr.left, x1: pr.right }
-      : g);
+      : g.type === 'vertical' && centerX != null ? { ...g, cx: centerX > g.coord + .75 ? g.coord + 1 : g.coord - 1 } : g);   // 只記在哪一邊，拖動時不會每一格都不同
   };
 
   /**
@@ -7726,14 +7727,15 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       paint: ctx => {
         const k = Math.max(.0001, kRef.current || 1);
         const width = 1.6 / k;
-        const totalWidth = pages.length * previewW;
+        const totalWidth = pages.length * previewW, dpr = Math.max(1, window.devicePixelRatio || 1);
+        const seams = pages.slice(1).map((_, i) => (i + 1) * previewW), seamW = Math.max(1, Math.round(1.3 * dpr)) / dpr / k;
         let bounds: SceneBounds = { x: 0, y: 0, width: 0, height: 0 };
         ctx.strokeStyle = '#3b82f6';ctx.lineWidth=width;
         ctx.setLineDash([6/k,5/k]);ctx.lineDashOffset=-(performance.now()*.018%11)/k;
         for (const guide of activeGuidelines) {
           const vertical = guide.type === 'vertical';
           const x = vertical
-            ? Math.max(0, Math.min(totalWidth - width, guide.coord - width / 2))
+            ? Math.max(0, Math.min(totalWidth - width, guideBeside(guide.coord, seams, guide.cx ?? guide.coord, seamW, width, 1 / dpr / k) - width / 2))
             : guide.x0 ?? 0;
           const y = vertical ? 0 : Math.max(0, Math.min(previewH - width, guide.coord - width / 2));
           const w = vertical ? width : (guide.x1 ?? totalWidth) - x;
@@ -13807,11 +13809,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                   >
                     {pages.map((page, pageIdx) => {
                       const previewScale = Math.max(0.0001, kRef.current || 1);
-                      const seamGuideX = pageIdx * previewW;
-                      const isSeamGuideActive = pageIdx > 0 && activeGuidelines.some(
-                        guide => guide.type === 'vertical'
-                          && Math.abs(guide.coord - seamGuideX) <= 0.75 / previewScale
-                      );
                       /* 排序模式的分隔線掛在右側頁面本體上，和頁面共用同一個
                          transform／transition；不再留在靜止的 1px flex 槽裡。 */
                       const pageMove = pageContentShift(pageIdx);

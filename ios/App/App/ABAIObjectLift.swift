@@ -55,6 +55,13 @@ final class ABAIObjectLift {
     /// 這次手勢真的動了（超過防誤觸的距離）
     var onMoved: (() -> Void)?
     var guideColor = UIColor.white
+    /// 跨頁拼圖的分割線在哪裡（宿主圖層的座標）、多粗：對齊線不能疊在上面
+    var seams: [CGFloat] = [], seamWidth: CGFloat = 0
+    /// 跟 utils/seamGuide.ts 同一條算式
+    static func guidePlace(_ at: CGFloat, seams: [CGFloat], center: CGFloat, seam: CGFloat, line: CGFloat, gap: CGFloat, near: CGFloat) -> CGFloat {
+        guard let s = seams.first(where: { abs($0 - at) <= near }) else { return at }
+        return s + (center > s + near ? 1 : -1) * (seam / 2 + gap + line / 2)
+    }
     /// 上面那層只蓋一部分時的範圍（宿主圖層的座標）；nil＝整張
     var aboveBox: CGRect? { didSet { if let r = aboveBox { above.frame = r } } }
     /// 請網頁照目前的大小重畫物件：k＝從這次縮放開始算的倍率、grown＝換回來時要標的倍率
@@ -293,7 +300,9 @@ final class ABAIObjectLift {
         }
         for (i, l) in guideLayers.enumerated() {
             guard i < g.count else { if l.path != nil { l.path = nil; l.removeAllAnimations() }; continue }
-            let v = g[i].vertical, len = v ? b.width : b.height, at = min(len - half, max(half, CGFloat(g[i].at / (v ? cfg.cw : cfg.ch)) * len))
+            let v = g[i].vertical, len = v ? b.width : b.height, raw = CGFloat(g[i].at / (v ? cfg.cw : cfg.ch)) * len
+            let beside = v ? Self.guidePlace(raw, seams: seams, center: CGFloat(cfg.cx / cfg.cw) * len, seam: seamWidth, line: half * 2, gap: 1 / UIScreen.main.scale / z, near: 0.75 * len / CGFloat(cfg.cw)) : raw
+            let at = min(len - half, max(half, beside))
             let p = CGMutablePath()
             p.move(to: v ? CGPoint(x: at, y: 0) : CGPoint(x: 0, y: at)); p.addLine(to: v ? CGPoint(x: at, y: b.height) : CGPoint(x: b.width, y: at))
             l.frame = b; l.lineWidth = 1.6 / z; l.lineDashPattern = [NSNumber(value: Double(6 / z)), NSNumber(value: Double(5 / z))]; l.path = p

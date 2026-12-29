@@ -1,5 +1,5 @@
 /* 12/28 照片縮放手感（編輯、美顏、仿色、藝術效果、點陣文字共用同一套，見 utils/photoZoom.ts）專用測試：
-   縮過頭有阻力並彈回剛好放滿、放大停住「按著＝放手」、單指移動放手就停（12/29 使用者不要慣性）且不露邊、連點兩下、每格時間；
+   縮過頭有阻力並彈回剛好放滿、放大停住「按著＝放手」、單指移動放手就停（12/29 使用者不要慣性）且不露邊、連點兩下不放大、每格時間；
    以及從主頁帶照片飛進來時馬上縮放，不能看到兩張照片。只用測試照片，不碰相簿、不存檔。 */
 import { nativePlugin } from './nativeBridge';
 
@@ -80,8 +80,9 @@ export function zoomSteps(q: Kit): { id: string; name: string; run: () => Promis
         const gapX = r.width >= s.width ? Math.max(r.left - s.left, s.right - r.right) : 0, gapY = r.height >= s.height ? Math.max(r.top - s.top, s.bottom - r.bottom) : 0; say(gapX < 1.5 && gapY < 1.5, `停下來沒有露出空邊（左右 ${gapX.toFixed(1)}、上下 ${gapY.toFixed(1)}）`);
         /* ④ 連點兩下 */
         const tap = async () => { for (let i = 0; i < 2; i++) { hand.send('down', 1, cx + 30, cy + 20); await q.sleep(40); hand.up(); await q.sleep(90); } await q.sleep(1100); };
-        await tap(); const a = camOf(el).k; await tap(); const b = camOf(el).k; await tap(); const c = camOf(el).k;
-        say(Math.abs(a - 1) < .001 && Math.abs(b - 2.5) < .01 && Math.abs(c - 1) < .001, `連點兩下：回原本 ${a.toFixed(2)} → 放大 ${b.toFixed(2)} → 回原本 ${c.toFixed(2)}`);
+        const z0 = camOf(el).k; await tap(); const a = camOf(el).k; say(Math.abs(a - (tool === 'art' ? 1 : z0)) < .01, `放大 ${z0.toFixed(2)} 倍時連點兩下 → ${a.toFixed(2)}（${tool === 'art' ? '藝術效果：回原本大小' : '不變'}）`);
+        if (a > 1.01) { for (let i = 0; i < 3 && camOf(el).k > 1.001; i++) { hand.send('down', 1, cx - 130, cy); hand.send('down', 2, cx + 130, cy); for (let j = 1; j <= 14; j++) { hand.send('move', 1, cx - 130 + j * 8, cy); hand.send('move', 2, cx + 130 - j * 8, cy); await tick(); } hand.up(); await q.sleep(700); } }
+        const b0 = camOf(el).k; await tap(); const b = camOf(el).k; say(Math.abs(b0 - 1) < .001 && Math.abs(b - 1) < .001, `原本大小時連點兩下：${b0.toFixed(2)} → ${b.toFixed(2)}（不能放大）`);
       }
       /* ⑤ 每格時間 */
       if (isNative) { const st = await np.zoomStat({}), late = (st.late ?? 0) / Math.max(1, st.ticks ?? 0);

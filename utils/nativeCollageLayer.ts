@@ -486,9 +486,8 @@ let sendWhy = '';
    兩層靠傳話同步一定會慢一拍，所以動的時候改成同一層：網頁不挖洞、自己畫照片，跟框線、圖案、底色同一個畫面一起動；
    原生照樣收到每一格的位置、在底下跟著畫（網頁沒畫到的邊緣露出的是原生照片，不是黑）。
    放手後照舊：原生畫好新位置（drawn）才挖洞交回原生。整體特效／照片光學特效網頁畫太慢，不走這條；單一畫面模式另案 */
-/** 切換比例、排版的變形過渡（ABAICollageMorph.swift）。四個數字的框＝[左, 上, 寬, 高]（畫面座標） */
-export type MorphBox = { rect: number[]; photo: number[]; scale: number };
-type MorphMsg = { do: 'hold' | 'go' | 'drop' | 'stat'; id?: number; stage?: number[]; whole?: boolean; dur?: number; reset?: boolean } & Partial<MorphBox>;
+/** 切換排版時蓋住舊畫面、備好才換（ABAICollageMorph.swift）。四個數字的框＝[左, 上, 寬, 高]（畫面座標） */
+type MorphMsg = { do: 'hold' | 'drop' | 'stat'; id?: number; stage?: number[]; rect?: number[]; whole?: boolean; reset?: boolean };
 let morphOk = false, morphApi: Promise<LayerApi | null> | null = null;
 /** 沒有原生（或舊版）回 null，呼叫端直接切換 */
 export async function collageMorph(o: MorphMsg): Promise<any> {

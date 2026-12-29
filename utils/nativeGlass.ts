@@ -222,6 +222,7 @@ export async function openGlassMenu(anchor: HTMLElement, items: GlassMenuItem[],
   if (projectMenu) return openProjectGlassMenu(anchor, items, onChange);
   const p = await nativeGlass();
   if (!p?.menu) return false;
+  const g = globalThis as any; (g.__abaiMenus ||= []).push(`${Math.round(performance.now())}ms ${anchor.getAttribute('aria-label') || anchor.title || '選單'}`); if (g.__abaiMenus.length > 20) g.__abaiMenus.shift();   // 測試用：什麼時候開過哪個選單
   menuSubs.forEach(s => s.remove()); menuSubs = [];
   menuSubs.push(await p.addListener('menu', d => { if (!d.projectToken) onChange(String(d.id), String(d.value)); }));
   menuSubs.push(await p.addListener('menuClosed', d => { if (!d?.projectToken) { menuSubs.forEach(s => s.remove()); menuSubs = []; } }));

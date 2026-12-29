@@ -10,9 +10,10 @@ export const CANVAS_RATIO_VALUES: Record<CanvasRatio, number> = {
   '4:5': 4 / 5, '5:4': 5 / 4, '9:16': 9 / 16, '16:9': 16 / 9,
 };
 export const isCanvasRatio = (ratio?: string): ratio is CanvasRatio => !!ratio && ratio in CANVAS_RATIO_VALUES;
-export const canvasRatioValue = (ratio?: string) => isCanvasRatio(ratio) ? CANVAS_RATIO_VALUES[ratio] : 1;
+/** 數字＝切換比例的途中（從舊比例慢慢變到新比例） */
+export const canvasRatioValue = (ratio?: string | number) => typeof ratio === 'number' ? ratio : isCanvasRatio(ratio) ? CANVAS_RATIO_VALUES[ratio] : 1;
 /** 保留原排版中心，以指定比例中央裁切整張成品；內容本身不拉伸。 */
-export const cropSizeToRatio = (w: number, h: number, ratio?: string) => {
+export const cropSizeToRatio = (w: number, h: number, ratio?: string | number) => {
   const r = canvasRatioValue(ratio);
   if (w / Math.max(1, h) > r) return { w: h * r, h };
   return { w, h: w / r };
@@ -52,7 +53,7 @@ export const maskDims = (layout: string, bw: number, bh: number, maskScale: numb
  * 成品尺寸，再依「佔比」重新分配照片區與遮罩區。如此 1/2 永遠代表遮罩
  * 在目前比例下仍是照片區的二分之一，切換比例也不會把某一側遮罩裁掉。
  */
-export const layoutGeometry = (layout: string, bw: number, bh: number, maskScale: number, ratio?: string) => {
+export const layoutGeometry = (layout: string, bw: number, bh: number, maskScale: number, ratio?: string | number) => {
   const legacy = maskDims(layout, bw, bh, maskScale);
   const native = layout === 'mask-bottom' || layout === 'mask-top' ? { w: bw, h: bh + legacy.mh }
     : layout === 'mask-right' || layout === 'mask-left' ? { w: bw + legacy.mw, h: bh }
@@ -83,7 +84,7 @@ export const layoutGeometry = (layout: string, bw: number, bh: number, maskScale
 };
 
 /** 原圖 w×h 在這個排版下拼完之後，整張畫布有多大 */
-export const collageSizeOf = (layout: string, w: number, h: number, maskScale: number, canvasRatio?: string) => {
+export const collageSizeOf = (layout: string, w: number, h: number, maskScale: number, canvasRatio?: string | number) => {
   const g = layoutGeometry(layout, w, h, maskScale, canvasRatio);
   return { w: g.cw, h: g.ch };
 };

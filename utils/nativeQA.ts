@@ -3224,35 +3224,52 @@ async function scenarioPro(run: string) {
       finally { if (on) await recEnd(qr, 'glassswap'); }
       return { ok, detail: lines.join('；') };
     } },
-    { id: 'collageSwitch', limitSec: 200, name: '創意拼圖切換比例、排版：連續變形過去，不閃、不硬切；連續快按、按到一半碰畫面、上一步都對', run: async (): Promise<StepOut> => {
+    { id: 'collageSwitch', limitSec: 240, name: '創意拼圖切換比例：每樣東西自己走到新位置，畫面上永遠只有一張（不疊影）；切換排版：沒有動畫、不閃，直接換；連按、半路碰畫面、上一步都對', run: async (): Promise<StepOut> => {
       const f = await photos(1); (window as any).__abaiQAFiles = () => f; const lines: string[] = []; let ok = true; const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
       try {
         click(await waitFor(() => findButton(TOOL_ENTRY.collage), 20000, '創意拼圖入口')); const st = await waitFor(() => document.querySelector('[data-creative-stage]') as HTMLElement | null, 30000, '拼圖畫面'); await sleep(3000);
         const g = window as any, api: any = await nativePlugin<any>('NativeCollageLayer').catch(() => null), qr: any = await nativePlugin<any>('ABAIQA').catch(() => null);
         if (!(await g.__abaiCollageAddMany?.())) say(false, '上層物件放不上去'); click(document.querySelector('[data-creative-tab="setting"]')!); await sleep(2500);
-        const ratio = (i: number) => document.querySelectorAll<HTMLElement>('[data-photo-ratio-control] button')[i], lay = (n: string) => document.querySelector<HTMLElement>(`[aria-label="${n === 'full' ? '滿版' : `遮罩排版 ${n}`}"]`)!;
-        const frame = () => { const r = st.querySelector('canvas')!.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; }, near = (a: number[], b: number[], t = 1.5) => a.every((v, i) => Math.abs(v - b[i]) < t);
-        g.__abaiSwitch = []; await api?.morph?.({ do: 'stat', reset: true }); const real = await recBegin(qr);
-        /* ① 一個一個按：每一次都要是「變形」，框從舊的連續走到新的 */
-        const one = async (label: string, b: HTMLElement) => {
-          const was = frame(), n = g.__abaiSwitch.length, seen: number[][] = []; click(b); const t0 = performance.now();
-          while (performance.now() - t0 < 1500) { const s = await api?.morph?.({ do: 'stat' }); if (s?.rect) seen.push(s.rect); if (g.__abaiSwitch.length > n && !s?.active) break; await sleep(4); }
-          await sleep(450); const now = frame(), log = g.__abaiSwitch[n]; let step = 0; for (let i = 1; i < seen.length; i++) step = Math.max(step, ...seen[i].map((v, k) => Math.abs(v - seen[i - 1][k]))); const total = Math.max(...now.map((v, k) => Math.abs(v - was[k])));
-          say(log?.kind === '變形' && !log.why && log.wait < 400 && seen.length > 6 && near(seen[0] ?? [], was) && near(seen[seen.length - 1] ?? [], now, 4) && (total < 4 || step < Math.max(6, total * .45)), `${label}：${log?.kind ?? '沒有過渡'}${log?.why ? `（${log.why}）` : ''}、按下後 ${log?.wait ?? '?'}ms 開始動、量到 ${seen.length} 次、最大一步 ${step.toFixed(0)}／全程 ${total.toFixed(0)} 點`);
+        const ratio = (i: number) => document.querySelectorAll<HTMLElement>('[data-photo-ratio-control] button')[i], lay = (n: string) => document.querySelector<HTMLElement>(`[aria-label="${n === 'full' ? '滿版' : `遮罩排版 ${n}`}"]`)!, cv = () => st.querySelector('canvas') as HTMLCanvasElement;
+        const frame = () => { const r = cv().getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; }, near = (a: number[], b: number[], t = 1.5) => a.every((v, i) => Math.abs(v - b[i]) < t);
+        /** 網頁那張有沒有洞（有洞＝照片還在另一層畫 → 會分開、疊影） */
+        const sm = document.createElement('canvas'); sm.width = sm.height = 32; const sg = sm.getContext('2d', { willReadFrequently: true })!;
+        const holes = () => { sg.globalCompositeOperation = 'copy'; sg.drawImage(cv(), 0, 0, 32, 32); const d = sg.getImageData(0, 0, 32, 32).data; let n = 0; for (let y = 2; y < 30; y++) for (let x = 2; x < 30; x++) if (d[(y * 32 + x) * 4 + 3] < 250) n++; return n; };
+        g.__abaiSwitch = []; await api?.morph?.({ do: 'stat', reset: true }); const real = await recBegin(qr), gaps: number[] = [];
+        /* ① 比例：按下就動、一格一格走過去；途中沒有蓋任何舊圖，照片、色塊、圖案都在同一張上 */
+        const morphRatio = async (label: string, b: HTMLElement, probe = false) => {
+          const was = frame(), n = g.__abaiSwitch.length, seen: number[][] = []; let split = 0, covered = 0, checked = 0, last = 0; click(b); const t0 = performance.now(), first = { ms: 0 };
+          while (performance.now() - t0 < 1500 && g.__abaiSwitch.length === n) {
+            const t = await new Promise<number>(r => requestAnimationFrame(r)); const now = frame(); seen.push(now); if (!first.ms && !near(now, was, .5)) first.ms = performance.now() - t0; if (last && !probe && first.ms) gaps.push(t - last); last = t;
+            if (probe && g.__abaiSwitch.length === n && seen.length > 1) { checked++; if (holes() || parseFloat(cv().style.opacity || '1') < .5) split++; if ((await api?.morph?.({ do: 'stat' }))?.active) covered++; }
+          }
+          const log = g.__abaiSwitch[n]; const end = frame(); await sleep(900); const now = frame(); let step = 0, back = 0; const total = Math.max(...now.map((v, k) => Math.abs(v - was[k]))), axis = now.map((v, k) => Math.abs(v - was[k])).indexOf(total), dir = Math.sign(now[axis] - was[axis]);
+          for (let i = 1; i < seen.length; i++) { step = Math.max(step, ...seen[i].map((v, k) => Math.abs(v - seen[i - 1][k]))); if ((seen[i][axis] - seen[i - 1][axis]) * dir < -.6) back++; }
+          say(log?.kind === '比例' && log.frames > (probe ? 5 : 14) && !back && near(end, now, .6) && !split && !covered && (probe || step < Math.max(8, total * .3)), `${label}：${log?.kind ?? '沒有過渡'} ${log?.ms ?? '?'}ms 畫了 ${log?.frames ?? 0} 格、按下 ${first.ms.toFixed(0)}ms 開始動、最大一步 ${step.toFixed(0)}／全程 ${total.toFixed(0)} 點、往回跳 ${back} 次${probe ? `、途中查 ${checked} 次：照片在別層 ${split}、蓋著舊圖 ${covered}` : ''}、每格重畫最久 ${log?.cost ?? '?'}ms`);
         };
-        await one('比例 1', ratio(1)); await one('比例 2', ratio(2)); await one('排版 左', lay('mask-left')); await one('排版 下', lay('mask-bottom')); await one('比例 3', ratio(3)); await one('滿版', lay('full')); await one('排版 右', lay('mask-right'));
-        /* ② 連續快按：接著現在的樣子走，最後停在最後按的那個 */
-        for (const [b, ms] of [[ratio(1), 260], [ratio(2), 340], [ratio(3), 120], [lay('mask-top'), 300], [ratio(1), 60], [ratio(4), 420], [lay('mask-right'), 200], [ratio(2), 0]] as [HTMLElement, number][]) { click(b); await sleep(ms); }
-        await sleep(1800); let s = await api?.morph?.({ do: 'stat' });
-        say(!s?.active && (s?.turns ?? 0) >= 1 && (s?.midOff ?? 99) < 4, `連續快按 8 下：從半路接著走 ${s?.turns ?? 0} 次、走到一半的位置最多差 ${(s?.midOff ?? -1).toFixed(2)} 點、最後${s?.active ? '還蓋著' : '收乾淨'}`);
-        /* ③ 上一步也一樣 */
-        const un = document.querySelector<HTMLElement>('[aria-label="上一步"],[aria-label="復原"],[title="復原"]'); if (un) await one('上一步', un); else lines.push('（找不到上一步的按鈕，跳過）');
+        /* ② 排版：備好才換，中間沒有任何過渡的樣子 */
+        const jump = async (label: string, b: HTMLElement) => {
+          const was = frame(), n = g.__abaiSwitch.length, seen: number[][] = []; click(b); const t0 = performance.now(); let after = 0;
+          while (performance.now() - t0 < 1800) { await new Promise(r => requestAnimationFrame(r)); seen.push(frame()); if (g.__abaiSwitch.length > n && ++after > 6) break; }
+          await sleep(500); const now = frame(), log = g.__abaiSwitch[n], mid = seen.filter(v => !near(v, was) && !near(v, now)).length;
+          say(log?.kind === '備好才換' && log.wait < 500 && !mid && !(await api?.morph?.({ do: 'stat' }))?.active, `${label}：${log?.kind ?? '沒紀錄'}${log?.why ? `（${log.why}）` : ''}、按下後 ${log?.wait ?? '?'}ms 換好、中間的樣子 ${mid} 格`);
+        };
+        await morphRatio('比例 1', ratio(1)); await morphRatio('比例 2', ratio(2)); await jump('排版 左', lay('mask-left')); await morphRatio('排版左＋比例 3', ratio(3)); await jump('排版 下', lay('mask-bottom')); await morphRatio('排版下＋比例 1', ratio(1), true); await jump('四周包圍', lay('mask-around')); await morphRatio('四周包圍＋比例 4', ratio(4)); await jump('滿版', lay('full')); await jump('排版 右', lay('mask-right')); await morphRatio('排版右＋比例 2', ratio(2), true);
+        /* ③ 連續快按：接著現在的樣子走，最後停在最後按的那個 */
+        const turned = g.__abaiSwitch.length; let leap = 0, prev = frame(), watch = true; const spy = () => { if (!watch) return; const q = frame(); leap = Math.max(leap, ...q.map((v, k) => Math.abs(v - prev[k]))); prev = q; requestAnimationFrame(spy); }; requestAnimationFrame(spy);
+        for (const [i, ms] of [[1, 90], [2, 130], [3, 60], [4, 200], [1, 40], [0, 160], [3, 0]] as [number, number][]) { click(ratio(i)); await sleep(ms); } await sleep(1300); watch = false;
+        const chain = (g.__abaiSwitch as any[]).slice(turned); say(chain.some(c => c.turns >= 2) && leap < 60 && ratio(3).className.includes('bg-white'), `連續快按 7 下比例：半路接著走 ${chain.map(c => c.turns).join('、')} 次、一格最多走 ${leap.toFixed(0)} 點、停在最後按的`);
+        for (const [b, ms] of [[ratio(1), 120], [lay('mask-top'), 80], [ratio(4), 60], [lay('mask-right'), 200], [ratio(2), 0]] as [HTMLElement, number][]) { click(b); await sleep(ms); } await sleep(1800); let s = await api?.morph?.({ do: 'stat' }); say(!s?.active && ratio(2).className.includes('bg-white'), `比例、排版交錯快按：最後${s?.active ? '還蓋著舊圖' : '收乾淨'}`);
+        /* ④ 上一步 */
+        const un = document.querySelector<HTMLElement>('[aria-label="上一步"],[aria-label="復原"],[title="復原"]'); if (un) await jump('上一步', un); else lines.push('（找不到上一步的按鈕，跳過）');
         if (real) { const v = await recEnd(qr, 'switch', { area: recArea(st) }), sp = (v?.spikes ?? []) as any[], fl = recFlashes(v); say(fl.ok, fl.text.slice(2)); say(!!v?.n && !sp.length, `真螢幕錄影 ${v?.n ?? 0} 格：單格異常 ${sp.length} 格${sp.slice(0, 5).map(x => `、第 ${x.i} 格 ${x.ms}ms`).join('')}`); } else lines.push('（真螢幕錄影沒開成）');
-        /* ④ 按下去馬上碰畫面：立刻收掉，不留舊圖 */
-        click(ratio(1)); await sleep(70); const r = st.getBoundingClientRect(), at = { bubbles: true, pointerId: 77, pointerType: 'touch', clientX: r.left + 8, clientY: r.top + 8 };
-        st.dispatchEvent(new PointerEvent('pointerdown', at)); await sleep(40); st.dispatchEvent(new PointerEvent('pointerup', at)); await sleep(400); s = await api?.morph?.({ do: 'stat' });
-        say(!s?.active, `按下 70ms 就碰畫面：${s?.active ? '舊圖還蓋著' : '立刻露出新版面'}`); await sleep(1500);
-        const now = g.__abaiLiftNow?.(), cv = st.querySelector('canvas') as HTMLCanvasElement; say(now?.side === 'native' && now.seq === now.ack && parseFloat(cv.style.opacity || '1') < .5, `最後停好：上層 ${now?.side}、第 ${now?.seq} 次／手上 ${now?.ack}`);
+        gaps.sort((a, b) => a - b); const p90 = gaps[Math.floor(gaps.length * .9)] ?? 0; say(gaps.length > 40 && p90 <= 25, `比例動畫每格中間值 ${(gaps[gaps.length >> 1] ?? 0).toFixed(1)}ms、p90 ${p90.toFixed(1)}ms、最慢 ${(gaps[gaps.length - 1] ?? 0).toFixed(0)}ms（${gaps.length} 格）`);
+        /* ⑤ 半路碰畫面：立刻到定位 */
+        click(ratio(1)); await sleep(150); const r = st.getBoundingClientRect(), at = { bubbles: true, pointerId: 77, pointerType: 'touch', clientX: r.left + 8, clientY: r.top + 8 };
+        st.dispatchEvent(new PointerEvent('pointerdown', at)); const cut = frame(); await sleep(40); st.dispatchEvent(new PointerEvent('pointerup', at)); await sleep(900); say(near(cut, frame(), .6), '半路碰畫面：那一刻就到定位，之後沒有再動');
+        /* ⑥ 停好後交回原生，跟動畫最後一格一樣 */
+        await sleep(900); const now = g.__abaiLiftNow?.(); say(now?.side === 'native' && now.seq === now.ack && parseFloat(cv().style.opacity || '1') < .5, `最後停好：上層 ${now?.side}、第 ${now?.seq} 次／手上 ${now?.ack}`);
+        const hand = (g.__abaiWmHandoff ?? []).slice(-3) as any[]; say(!!hand.length && hand.every(h => !h.forced), `交回原生：${hand.map(h => `${h.ms}ms${h.forced ? '（等到逾時）' : ''}`).join('、') || '沒有交回'}`);
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
       return { ok, detail: lines.join('；') };
     } },

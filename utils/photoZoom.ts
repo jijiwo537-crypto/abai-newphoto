@@ -7,14 +7,14 @@
    ‧ 放手就停（12/29 使用者：「為什麼鬆手了圖片還在繼續移動」）：沒有慣性；只有拉過頭的才很快彈回。
    ‧ 兩指先後離開：剩下那一根要真的拖動（超過 6 點）才會移動照片。
    ‧ 放大後單指拖：到邊有阻力。
-   ‧ 連點兩下：放大到 2.5 倍（對準點的地方）／回到原本大小。
+   ‧ 連點兩下不放大（12/29 使用者不要）；只有藝術效果保留原本的「放大後點兩下回原本大小」。
    座標一律以舞台正中央為原點。 */
 export type Cam = { k: number; tx: number; ty: number };
 /** 舞台寬高；照片 1 倍時的寬高、中心離舞台中心多遠 */
 export type ZoomBox = { w: number; h: number; pw: number; ph: number; ox: number; oy: number };
 export type Pt = { x: number; y: number };
 
-export const ZOOM_OMEGA = 26, ZOOM_SLOP = 6, ZOOM_TAP_K = 2.5;
+export const ZOOM_OMEGA = 26, ZOOM_SLOP = 6;
 const LOW = .35, HIGH = .25, EDGE = .35;
 
 export const zoomRubber = (raw: number, max: number) => raw < 1 ? 1 - (1 - raw) * LOW : raw > max ? max + (raw - max) * HIGH : raw;
@@ -33,8 +33,8 @@ export class PhotoZoom {
   cam: Cam = { k: 1, tx: 0, ty: 0 };
   box: ZoomBox = { w: 1, h: 1, pw: 1, ph: 1, ox: 0, oy: 0 };
   max = 5;
-  /** 連點兩下要不要放大（正在點照片放東西時不要） */
-  taps = true;
+  /** 放大後連點兩下回原本大小（只有藝術效果開） */
+  tapReset = false;
   mode: 'idle' | 'pinch' | 'wait' | 'pan' | 'settle' = 'idle';
   /** ox、oy：開始時已經拉過頭多少（放手才彈回，途中不會跳） */
   private pin = { d0: 1, k0: 1, px: 0, py: 0, ox: 0, oy: 0 };
@@ -84,16 +84,11 @@ export class PhotoZoom {
     if (this.mode === 'pinch') { this.go(this.legal(this.cam, this.mid)); return; }
     if (this.mode === 'pan') { this.go(this.legal(this.cam)); return; }   // 放手就停；拉過邊的才彈回
     if (this.mode === 'wait') this.go(this.legal(this.cam));
-    if (this.taps && was === 1 && this.clean && t - this.down < .28 && this.mode === 'idle') {
+    if (this.tapReset && was === 1 && this.clean && t - this.down < .28 && this.mode === 'idle') {
       const d = this.downAt, q = this.lastTapAt;
-      if (t - this.lastTap < .35 && Math.hypot(d.x - q.x, d.y - q.y) < 40) { this.lastTap = -9; this.doubleTap(d); }
+      if (t - this.lastTap < .35 && Math.hypot(d.x - q.x, d.y - q.y) < 40) { this.lastTap = -9; if (this.cam.k > 1.05) this.go({ k: 1, tx: 0, ty: 0 }); }
       else { this.lastTap = t; this.lastTapAt = d; }
     }
-  }
-  private doubleTap(p: Pt) {
-    if (this.cam.k > 1.05) { this.go({ k: 1, tx: 0, ty: 0 }); return; }
-    const c = this.cam, k = Math.min(this.max, ZOOM_TAP_K);
-    this.go(this.legal({ k, tx: p.x - (p.x - c.tx) / c.k * k, ty: p.y - (p.y - c.ty) / c.k * k }, p));
   }
   private grab(p: Pt) {
     this.pan = { x: p.x, y: p.y, tx: unedge(this.cam.tx, this.rx()), ty: unedge(this.cam.ty, this.ry()) };
