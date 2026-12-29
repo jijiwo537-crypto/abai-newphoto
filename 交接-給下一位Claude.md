@@ -1455,7 +1455,7 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - **淡陰影**：拖動中的縮圖、排頁面拿起的那一頁、原生互換縮圖，陰影全部拿掉。按鈕、把手、選單、選取線的陰影保留（淺色照片上要看得清楚）。
 - **創意拼圖比例動畫**、**跨頁拼圖切換比例**（`utils/crossRatio.ts`）都改原生圖層。不走原生的情況看 `rideWhy`：影片（播放中的影片在網頁裡，搬過去會停住）、玻璃／混合模式、塗鴉、格紋…，照舊由網頁做、約 60 格。
 - **跨頁拼圖玻璃、馬賽克、玻璃磚、負片、混合模式的物件**（還有上面蓋著這些的照片、佈局、格子照片）拖動縮放旋轉：`ABAIMixLayer`（圖層）＋`ABAIMixStage`（合成、材質）。網頁 `crossStage.stack()` 把上面的東西拆成一層層交過去；上面超過 16 層或 1600 萬像素就交回網頁。材質公式跟 `BackdropMetal` 同一份，逐點比對：`tests/native-parity/mix/run.cjs`。
-- 同一張畫布依序畫兩個玻璃時，上面那個以前看不到下面那個（底圖被當成沒變過）→ `ClassicVectorScene.captureBackdrop` 畫的途中清掉 `backdropCacheStamp`。
+- 同一張畫布依序畫兩個玻璃時，上面那個以前看不到下面那個（底圖被當成沒變過）→ `ClassicVectorScene.backdrop` 在依序畫的途中清掉 `backdropCacheStamp`。
 - **collageLift120 一直沒過的原因**（兩個都是測試）：四邊把手畫在 `[data-creative-stage]` 外面，模擬手指沒送進原生；原生自己走 0.9 秒時網頁以為手指停著，變成「長按互換照片」，截到的是互換縮圖。
 - 順便查到真的問題：選中的貼圖按著不動再拖，縮圖和貼圖會一起動 → 長按成立時 `liftDrop` 讓原生放開。
 - 手機上要測：collageLift120、crossMixLift（新）、crossRatioRide、crossRatioEdge、crossMotion、collageSwitch、collageOneLayer、collageMotionLeave／Toggle、互換與排頁面、crossLift／crossLayoutLift／crossGrip／crossParts、editFluency。
