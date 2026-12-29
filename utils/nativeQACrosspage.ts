@@ -1147,7 +1147,10 @@ const { TEMPLATE_MAP } = await import('./layoutTemplates'), at = TEMPLATE_MAP[4]
         await k.sleep(300); if (one('canvas[data-layout-ghost]')) linger++; await look(id + ' 停好', false);
         const page = one('[data-page-id]')!.getBoundingClientRect(), q = box(); if (Math.abs(q.left - page.left) < .4 && Math.abs(q.right - page.right) < .4) await look(id + ' 停好', true);
       }
-      r.say(looks > 24 && cells > looks * .9, `看了 ${looks} 次，${cells} 次真的看得到佈局（${Object.entries(phases).map(([k, v]) => `${k} ${v[0]}/${v[1]}`).join('、')}）${blind.length ? '（看不到的：' + blind.join('、') + '）' : ''}`); r.say(!leaks, `邊上漏出頁面底色 ${leaks} 次，最亮 ${worst}（要 <30，格子本身約 18～24）${where.length ? '：' + where.join('；') : ''}`);
+      /* 「蓋住」＝動畫開始前蓋著的系統快照：系統截圖拍不到這種快照（12/30 實機 8 次都是空的），所以這裡不算它有看到、也不算它沒看到；
+         真螢幕有沒有變暗由錄螢幕的 crossRatioRide 判定，那一項沒跑就不能說比例動畫驗完了 */
+      const held = phases['蓋住→蓋住'] ?? [0, 0], open2 = looks - held[1]; if (held[1] > held[0]) r.note(`（動畫開始前蓋著的那一下，系統截圖拍不到 ${held[1] - held[0]} 次：要看 crossRatioRide 的錄影）`);
+      r.say(open2 > 24 && cells - held[0] > open2 * .9, `看了 ${open2} 次，${cells - held[0]} 次真的看得到佈局（${Object.entries(phases).map(([k, v]) => `${k} ${v[0]}/${v[1]}`).join('、')}）${blind.length ? '（看不到的：' + blind.join('、') + '）' : ''}`); r.say(!leaks, `邊上漏出頁面底色 ${leaks} 次，最亮 ${worst}（要 <30，格子本身約 18～24）${where.length ? '：' + where.join('；') : ''}`);
       r.say(!linger, `停下來 0.3 秒後舊畫面還沒收掉 ${linger} 次`);
       return r.out();
     } },
