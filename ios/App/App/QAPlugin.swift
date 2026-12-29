@@ -78,7 +78,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     private static let scenarioName: String = {
         let s = launchArgument()
         guard !s.isEmpty, ABAIVariant.isQA else { return s }
-        let args = ProcessInfo.processInfo.arguments, i = args.firstIndex(of: "-abaiCommit")
+        let args = ProcessInfo.processInfo.arguments, i = args.firstIndex(of: "-abaiSHA")
         if ABAIVariant.allows(s, commit: i.flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "") { return s }
         write("QA REFUSED scenario=\(s) commit=\(ABAIVariant.commit)"); return ""
     }()

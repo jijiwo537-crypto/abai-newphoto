@@ -10,7 +10,7 @@ export async function main(argv, io) {
   const phone = async (kind, values = [], o = {}) => {
     const args = deviceArgs(kind, ...values), json = at(`last-${kind}.json`);
     if (kind === 'log') { await must('xcrun', ['devicectl', ...args], o); return null; }
-    fs.rmSync(json, { force: true }); await must('xcrun', ['devicectl', ...args, '--json-output', json], o); return JSON.parse(fs.readFileSync(json, 'utf8'));
+    fs.rmSync(json, { force: true }); await must('xcrun', ['devicectl', '--json-output', json, ...args], o); return JSON.parse(fs.readFileSync(json, 'utf8'));
   };
   const ready = async () => { const u = pickDevice(await phone('list'), io.testDevice); const l = await phone('lock', [u]); if (l?.result?.passcodeRequired !== false) throw new Refused('手機是鎖著的，請先解鎖'); return u; };
   /* 只編譯、只跑已經提交的內容 */

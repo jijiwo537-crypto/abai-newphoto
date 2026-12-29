@@ -84,7 +84,7 @@ test('沒過、超過時間、App 一直被關掉：都算失敗，也都回正�
 });
 test('不是指定的手機：讀完清單就停，不安裝、不啟動', async () => {
   const f = fake({ exec: (c, a) => { if (c === 'git') return a[0] === 'status' ? '' : SHA; if (a.includes('list')) json(a, { result: { devices: [{ hardwareProperties: { udid: 'other', reality: 'physical' }, connectionProperties: { transportType: 'wired' } }] } }); return ''; } });
-  fs.writeFileSync(join(f.root, 'installed.json'), JSON.stringify({ commit: SHA })); assert.equal(await f.go('run', 'crossMixLift'), 2); assert.equal(f.phone().length, 1); assert.deepEqual(f.phone()[0].slice(1, 4), ['devicectl', 'list', 'devices']);
+  fs.writeFileSync(join(f.root, 'installed.json'), JSON.stringify({ commit: SHA })); assert.equal(await f.go('run', 'crossMixLift'), 2); assert.equal(f.phone().length, 1); assert.deepEqual(f.phone()[0].slice(-2), ['list', 'devices']);
 });
 test('結果：身分、版本、這一輪都對才認；少跑、略過、閃退、沒過都不算通過', () => {
   const s = R.scenarioFor('1800000000000', ['crossMixLift']), id = (b, c) => `1.0 QA IDENTITY bundle=${b} commit=${c} scenario=${s}`, sum = o => '2.0 ABAIQA-SUMMARY ' + JSON.stringify({ run: s, crashes: 0, results: [{ id: 'crossMixLift', ok: true }], ...o });
@@ -118,4 +118,9 @@ test('網頁程式：測試 App 不登入、不用原本的回跳；沒帶編譯
 });
 test('上架版：正式程式不能用到只有測試版才編進去的東西', () => {
   const dir = 'ios/App/App/'; for (const f of readdirSync(dir).filter(f => f.endsWith('.swift') && f !== 'QAPlugin.swift')) assert.doesNotMatch(read(dir + f).replace(/^#if DEBUG[\s\S]*?^#endif/gm, ''), /\bQAPlugin\./, f);
+});
+test('給 App 的參數不會被 devicectl 當成自己的選項（短選項會連在一起解析：-abaiCommit 被當成 -t）', () => {
+  const a = R.deviceArgs('start', 'U', R.scenarioFor('1800000000000', ['crossMixLift']), SHA), mine = a.slice(a.indexOf(R.QA_ID) + 1).filter(x => x.startsWith('-'));
+  assert.deepEqual(mine, ['-abaiQA', '-abaiSHA']); for (const x of mine) assert.doesNotMatch(x, /[tqvjdh]/); assert.ok(read('ios/App/App/QAPlugin.swift').includes('"-abaiSHA"'));
+  assert.match(read('scripts/qa-app/runner.mjs'), /'devicectl', '--json-output', json, \.\.\.args/);
 });

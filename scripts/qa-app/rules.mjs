@@ -38,7 +38,7 @@ const SHAPES = {
   lock: u => ['device', 'info', 'lockState', '--device', u],
   processes: u => ['device', 'info', 'processes', '--device', u],
   install: (u, app) => ['device', 'install', 'app', '--device', u, app],
-  start: (u, scenario, commit) => ['device', 'process', 'launch', '--device', u, '--terminate-existing', QA_ID, '-abaiQA', scenario, '-abaiCommit', commit],
+  start: (u, scenario, commit) => ['device', 'process', 'launch', '--device', u, '--terminate-existing', QA_ID, '-abaiQA', scenario, '-abaiSHA', commit],
   normal: u => ['device', 'process', 'launch', '--device', u, '--terminate-existing', QA_ID],
   log: (u, to) => ['device', 'copy', 'from', '--device', u, '--domain-type', 'appDataContainer', '--domain-identifier', QA_ID, '--source', 'Documents/abaiqa.log', '--destination', to],
 };
