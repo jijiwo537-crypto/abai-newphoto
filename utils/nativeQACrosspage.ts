@@ -748,6 +748,8 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
       return r.out();
     } },
     { id: 'crossStyleMove', limitSec: 150, name: '跨頁拼圖：套了樣式的照片移動、縮放時不重畫、一樣順；羽化拖起來連續變化，不會一格一格跳', run: async () => {
+      /* 測試工具每 0.1 秒截一次整個畫面（查有沒有變白），那一格會慢：量流暢度時先停 */
+      const qa = await nativePlugin<any>('ABAIQA').catch(() => null); await qa?.whitePause?.({ on: true }); try {
       const r = report(), g = window as any; await start(1); const W = api().previewW, H = api().previewH, box = { i: 0, x: W * .25, y: H * .3, width: W * .5, height: W * .42 }, view = one('[data-grid-preview-viewport]')!.getBoundingClientRect(), cx = view.left + view.width / 2, cy = view.top + view.height * .4;
       const styles: [string, any][] = [['沒有樣式', {}], ['陰影', { imgShadow: 70 }], ['羽化＋陰影', { feather: 40, imgShadow: 60 }], ['圓角＋描邊＋發光', { imgRadius: 30, imgStrokeWidth: 4, imgGlow: 12 }], ['濾鏡調節＋圓角', { imgRadius: 20, fx: { brightness: 20, contrast: 15 } }]];
       const p95 = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor((a.length - 1) * .95)]; let base = 0;
@@ -759,7 +761,7 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
         const v = p95(gaps); if (!base) base = v; r.say(zoomDraws === 0 && dragDraws === 0, `${name}：縮放 90 格重畫 ${zoomDraws} 次、移動 70 格重畫 ${dragDraws} 次（都要 0）`); r.say(v < Math.max(20, base * 1.25), `${name}：95% 的格在 ${v.toFixed(1)} 毫秒內（沒樣式 ${base.toFixed(1)}）`); if (v >= Math.max(20, base * 1.25)) r.note(`（${name}慢的格：${gaps.map((q, i) => [i, q]).filter(q => q[1] > 20).slice(0, 24).map(q => `${q[0]}:${q[1].toFixed(0)}`).join(' ')}；前 90 格是縮放、後 70 格是移動；那幾格在做：${busy.join('、')}）`); }
       const { previewMask } = await import('./layoutImageShape'), sum = (f: number) => { const m = previewMask(1.2, 0, f), a = m.getContext('2d')!.getImageData(0, 0, m.width, m.height).data; let n = 0; for (let i = 3; i < a.length; i += 4) n += a[i]; return n / (a.length / 4) / 255; };
       let same = 0, jump = 0, prev = sum(0); for (let f = .5; f <= 100; f += .5) { const v = sum(f); if (Math.abs(v - prev) < 1e-5) same++; jump = Math.max(jump, Math.abs(v - prev)); prev = v; } r.say(same <= 2 && jump < .012, `羽化 200 段：跟前一段一模一樣 ${same} 段（要 ≤2）、一次最多變 ${(jump * 100).toFixed(2)}%`);
-      return r.out();
+      return r.out(); } finally { await qa?.whitePause?.({ on: false }); }
     } },
     { id: 'crossZoomJitter', limitSec: 240, name: '跨頁拼圖：放大縮小預覽時，每個物件跟頁面一起縮放，不各自抖動（量真的畫面上的邊，精準到十分之一像素）', run: async () => {
       const r = report(), qa = await nativePlugin<any>('ABAIQA').catch(() => null), sg = await nativePlugin<any>('ABAICrossStage').catch(() => null); if (!qa?.screenGrab || !sg?.stats) return { ok: false, detail: '這台沒有截圖接口' };

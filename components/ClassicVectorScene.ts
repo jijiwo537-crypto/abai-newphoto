@@ -5,6 +5,7 @@
 import { ClassicPhotoLayer, type PhotoPaint } from './ClassicPhotoLayer';
 import {disposeBackdropMasks} from '../utils/backdropMasks';
 import {screenCTM} from '../utils/screenCTM';
+import {withTextDetail} from '../utils/stableText';
 
 export type SceneBounds = { x: number; y: number; width: number; height: number };
 export const sceneRectBounds = (ctx: CanvasRenderingContext2D, x: number, y: number,
@@ -36,6 +37,8 @@ export type SceneEntry = {
   paint: (ctx: CanvasRenderingContext2D, pixelsPerUnit: number) => void | SceneBounds;
 };
 
+/** 畫面上用螢幕的幾倍細緻度畫 */
+const SCENE_SUPERSAMPLE = 1.5;
 /** 畫面外多畫的一圈（CSS px）：快速滑動時剛滑進來的部分已經畫好了 */
 const SCENE_MARGIN = 64;
 
@@ -133,7 +136,8 @@ export class ClassicVectorScene {
       region 是場景座標（一倍時的 CSS 點），密度＝target 寬 ÷ region 寬。跟畫面、玻璃遮罩用同一套繪製，不另外寫一份 */
   /** part：只畫某個物件（object），或它下面（below）、上面（above）的東西。上面沒有東西時回 false */
   /** between：只畫疊在 between[0] 上面、between[1] 下面的東西（between[1] 沒有＝一直到最上面） */
-  capture(target: HTMLCanvasElement, region: SceneBounds, z = 400000, skipLines?: Set<string>, part?: { between: [string, string | null]; only?: undefined; own?: undefined; side?: undefined; self?: undefined } | { own: string; side: 'below' | 'object' | 'above'; /** 下面那張連它自己平常的樣子一起畫 */ self?: boolean; only?: undefined; between?: undefined } | { only: (own: string | null | undefined, line?: boolean) => boolean; own?: undefined; side?: undefined; self?: undefined; between?: undefined }, /** 佈局的照片直接從原圖照這張的大小畫（unit：佈局的 0～1 → 像素），不抄畫面上那張：那張的清楚度跟著目前的倍率走 */ whole?: (layout: string, unit: DOMMatrix, W: number, H: number) => HTMLCanvasElement | null) {
+  capture(...a: Parameters<ClassicVectorScene['captureNow']>) { return withTextDetail(SCENE_SUPERSAMPLE, () => this.captureNow(...a)); }
+  private captureNow(target: HTMLCanvasElement, region: SceneBounds, z = 400000, skipLines?: Set<string>, part?: { between: [string, string | null]; only?: undefined; own?: undefined; side?: undefined; self?: undefined } | { own: string; side: 'below' | 'object' | 'above'; /** 下面那張連它自己平常的樣子一起畫 */ self?: boolean; only?: undefined; between?: undefined } | { only: (own: string | null | undefined, line?: boolean) => boolean; own?: undefined; side?: undefined; self?: undefined; between?: undefined }, /** 佈局的照片直接從原圖照這張的大小畫（unit：佈局的 0～1 → 像素），不抄畫面上那張：那張的清楚度跟著目前的倍率走 */ whole?: (layout: string, unit: DOMMatrix, W: number, H: number) => HTMLCanvasElement | null) {
     const host=this.host; if(!host||this.capturingBackdrop)return false;
     const g=target.getContext('2d')!,hr=host.getBoundingClientRect(),k=Math.max(.0001,this.scale());
     const sx=target.width/region.width,sy=target.height/region.height,root=new DOMMatrix([sx,0,0,sy,-region.x*sx,-region.y*sy]);
@@ -168,7 +172,7 @@ export class ClassicVectorScene {
   paintOne(g: CanvasRenderingContext2D, id: string, region: SceneBounds, w: number, h: number) {
     const e=this.entries.get(id);if(!e||e.blend||this.capturingBackdrop)return false;
     const at=g.getTransform(),sx=w/region.width,sy=h/region.height,active=this.activePhoto;g.save();this.activePhoto=null;this.capturingBackdrop=true;
-    try{g.setTransform(at.multiply(new DOMMatrix([sx,0,0,sy,-region.x*sx,-region.y*sy])));g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';g.globalAlpha=typeof e.opacity==='function'?e.opacity():e.opacity??1;e.paint(g,sx);}
+    try{g.setTransform(at.multiply(new DOMMatrix([sx,0,0,sy,-region.x*sx,-region.y*sy])));g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';g.globalAlpha=typeof e.opacity==='function'?e.opacity():e.opacity??1;withTextDetail(SCENE_SUPERSAMPLE,()=>e.paint(g,sx));}
     finally{this.capturingBackdrop=false;this.activePhoto=active;g.restore();}
     return true;
   }
@@ -407,7 +411,7 @@ export class ClassicVectorScene {
         width: rect.width / k, height: rect.height / k };
     });
     // 手勢、動畫、靜止時都用同樣的超取樣
-    const dpr = Math.max(1, window.devicePixelRatio || 1) * 1.5;
+    const dpr = Math.max(1, window.devicePixelRatio || 1) * SCENE_SUPERSAMPLE;
     // 暫存畫布固定是螢幕大小，不跟著物件大小。物件再大也不會配出巨大的點陣，放開手指時解析度也不變
     const side = this.margins(), w = Math.max(1, Math.ceil(vr.width + side.l + side.r));
     const h = Math.max(1, Math.ceil(vr.height + SCENE_MARGIN * 2));

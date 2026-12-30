@@ -40,6 +40,11 @@ export const midOffset = (ctx: CanvasRenderingContext2D) => {
   return Number.isFinite(v) ? v : 0;
 };
 
+/** 文字點陣要照幾倍細緻度挑（平常 1）。跨頁拼圖畫面上是超取樣 1.5 倍畫的，交給原生的圖是 1 倍：
+    不同細緻度的點陣，字的基線各自取整，會差到一個像素（抓起來那一刻字跳一下）→ 交給原生的圖用同一份點陣 */
+let detail = 1;
+export function withTextDetail<T>(k: number, run: () => T): T { const was = detail; detail = k; try { return run(); } finally { detail = was; } }
+
 type Entry = { canvas: HTMLCanvasElement; x: number; y: number; w: number; h: number; px: number };
 const cache = new Map<string, Entry>();
 const MAX_ENTRIES = 48;
@@ -97,7 +102,7 @@ export function drawStableText(ctx: CanvasRenderingContext2D, mode: 'fill' | 'st
   // 點陣最多是螢幕大小的 2 倍（2 的次方級距），一般的雙線性看起來完全一樣；'high' 每格都要做昂貴的多次縮小，
   // 縮放文字時會卡
   const smoothing = ctx.imageSmoothingEnabled, quality = ctx.imageSmoothingQuality;
-  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low';
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = detail > 1 ? 'high' : 'low';   // 借用更細的點陣時縮得比較多，要用好的縮小
   ctx.drawImage(hit.canvas, x + hit.x, y + hit.y, hit.w, hit.h);
   ctx.imageSmoothingEnabled = smoothing; ctx.imageSmoothingQuality = quality;
   return true;
@@ -110,7 +115,7 @@ function stableEntry(ctx: CanvasRenderingContext2D, mode: 'fill' | 'stroke', tex
   const m = ctx.getTransform();
   const k = Math.max(Math.hypot(m.a, m.b), Math.hypot(m.c, m.d));
   if (!(k > 0) || !Number.isFinite(k)) return null;
-  const level = Math.min(16, Math.max(1, 2 ** Math.ceil(Math.log2(k))));
+  const level = Math.min(16, Math.max(1, 2 ** Math.ceil(Math.log2(k * detail))));
   const spacing = String((ctx as any).letterSpacing || '0px');
   // 字型還沒載好時排出來的是備用字型；載好後鑰匙不同，自然重排一次。
   /* 中文字體是照 unicode-range 拆成很多小份的：字型「載好了」不代表這幾個字所在的那一份也到了。
