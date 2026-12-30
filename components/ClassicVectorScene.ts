@@ -274,10 +274,9 @@ export class ClassicVectorScene {
   /** 系統捲動時（每秒 120 格，不等網頁）多畫的寬度，全部放在正在滑過去的那一邊；停著時左右各半 */
   private travel = 0; private seenLeft = NaN; private stepped = 0; private rest: ReturnType<typeof setTimeout> | undefined;
   private lead() { return Math.min(Number(this.viewport?.dataset.sceneLead) || 0, this.leadMost); }
-  /** 整張畫布最多這麼大（跟以前一樣大）。再大的話，第一次抓起玻璃那一格系統來不及合成，會停 25～33 毫秒（實機對照：
-      大一成 8 次有 3 次、原本大小 8 次都沒有）；記憶體也不必增加 */
+  /** 整張畫布最多這麼大（比以前大不到 4%）：記憶體不必跟著增加，大螢幕機型也不會超過系統上限（16777216 像素） */
   private leadMost = Infinity;
-  /** 上下多畫多少：畫面不能上下捲時只留一點點，省下來的面積給左右（從靜止用力甩要左右各約 270 點才來得及）；放大到能上下捲時換回來 */
+  /** 上下多畫多少：畫面不能上下捲時只留一點點，省下來的面積給左右（從靜止用力甩要左右各約 280 點才來得及）；放大到能上下捲時換回來 */
   private marginY = SCENE_MARGIN;
   /** 後面那一邊只留一點點，其餘全部給前面；總寬不變，畫布不用重新配置 */
   private margins() { const e = this.lead(), d = e ? this.travel : 0, all = SCENE_MARGIN * 2 + e, back = 12; return { l: d < 0 ? all - back : d > 0 ? back : all / 2, r: d > 0 ? all - back : d < 0 ? back : all / 2 }; }
@@ -420,7 +419,7 @@ export class ClassicVectorScene {
     // 暫存畫布固定是螢幕大小，不跟著物件大小。物件再大也不會配出巨大的點陣，放開手指時解析度也不變
     // 取 8 的倍數：左右平分後畫布還是對齊螢幕像素（差半格的話整張會糊一點點）
     this.marginY = Number(viewport.dataset.sceneLead) > 0 && !(viewport.scrollHeight > viewport.clientHeight + 1) ? 16 : SCENE_MARGIN;
-    this.leadMost = Math.max(0, Math.floor((14.8e6 / (dpr * dpr * (vr.height + this.marginY * 2 + 1)) - vr.width - SCENE_MARGIN * 2 - 1) / 8) * 8);
+    this.leadMost = Math.max(0, Math.floor((15.3e6 / (dpr * dpr * (vr.height + this.marginY * 2 + 1)) - vr.width - SCENE_MARGIN * 2 - 1) / 8) * 8);
     const side = this.margins(), w = Math.max(1, Math.ceil(vr.width + side.l + side.r));
     const h = Math.max(1, Math.ceil(vr.height + this.marginY * 2));
     const x = (vr.left - hr.left - side.l) / k;

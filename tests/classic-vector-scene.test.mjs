@@ -147,9 +147,9 @@ deadline=0;frameCount=nextFrame;bounded.flush();assert.equal(nextFrame,frameCoun
   const go=x=>{viewport.scrollLeft=x;scrollListeners.get('scroll')();wide.flush();};
   go(100);go(200);assert.equal(left(),-20-12,'moving right: almost all spare width leads to the right');
   go(150);assert.equal(left(),-20-(128+256-12),'moving back: spare width leads to the left');
-  // 總面積有上限：不能上下捲時高度讓給左右；能上下捲時換回原本的分配，兩種都不會比以前大
+  // 總面積有上限：不能上下捲時高度讓給左右；能上下捲時換回原本的分配，兩種都不超過上限
   viewport.dataset.sceneLead='456';viewportRect={left:0,top:80,width:390,height:741,right:390,bottom:821};viewport.clientHeight=741;viewport.scrollHeight=741;
-  actualRect={left:-276,top:64,width:942,height:773};wide.flush();assert.deepEqual([c.width/4.5,Math.floor(c.height/4.5)],[942,773]);const flat=c.width*c.height;
-  viewport.scrollHeight=1200;actualRect={left:-224,top:16,width:838,height:869};wide.flush();assert.deepEqual([c.width/4.5,Math.floor(c.height/4.5)],[838,869]);assert.ok(Math.max(flat,c.width*c.height)<=14.8e6);
+  actualRect={left:-292,top:64,width:974,height:773};wide.flush();assert.deepEqual([c.width/4.5,Math.floor(c.height/4.5)],[974,773]);const flat=c.width*c.height;
+  viewport.scrollHeight=1200;actualRect={left:-236,top:16,width:862,height:869};wide.flush();assert.deepEqual([c.width/4.5,Math.floor(c.height/4.5)],[862,869]);assert.ok(Math.max(flat,c.width*c.height)<=15.3e6);
   delete viewport.dataset.sceneLead; }
 console.log('PASS: shared canvas, six zoom factors, fixed backing size, interleaved layers, opacity, cleanup');
